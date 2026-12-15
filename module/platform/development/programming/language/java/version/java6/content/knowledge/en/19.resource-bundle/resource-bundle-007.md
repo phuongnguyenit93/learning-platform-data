@@ -1,62 +1,62 @@
-# ResourceBundle: Tích hợp với ứng dụng classpath hiện đại trong Java
+# ResourceBundle: Integrating with Modern Classpath Applications in Java
 
-## 1. Tổng quan và mục tiêu
+## 1. Overview and Objectives
 
-`java.util.ResourceBundle` là API của Java SE để chọn và đọc **tài nguyên theo `Locale`**, điển hình là nhãn giao diện, thông báo lỗi và message templates. Trong một ứng dụng Java hiện đại chạy trên **classpath**, thách thức quan trọng không chỉ là viết `messages_vi.properties`, mà còn là **đặt file đúng runtime classpath**, đóng gói đúng JAR, chọn locale rõ ràng và kiểm soát fallback.
+`java.util.ResourceBundle` is Java SE's API for selecting and reading **locale-specific resources**, typically UI labels, error messages, and message templates. In a modern Java application running on the **classpath**, the key challenge is not only writing `messages_vi.properties`, but also **placing files on the runtime classpath**, packaging JARs properly, selecting locales explicitly, and controlling fallback.
 
-Một chương trình có thể biên dịch thành công nhưng khi deploy lại ném `MissingResourceException` vì `.properties` không nằm trong artifact cuối. Hoặc người dùng yêu cầu tiếng Việt nhưng UI hiện tiếng Anh vì fallback sang default locale của JVM. Hai trường hợp này cần được phân biệt và kiểm thử.
+A program can compile cleanly yet throw `MissingResourceException` at deployment because `.properties` files are missing from the final artifact. Or a user requests Vietnamese while the UI displays English because of fallback to the JVM default locale. Both cases must be distinguished and tested.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Đặt đúng các file trong `src/main/resources` và ánh xạ từ `i18n.messages` tới `i18n/messages_vi_VN.properties`.
-2. Dùng `ResourceBundle.getBundle` với `Locale` cụ thể, hiểu `vi_VN → vi → root`, key fallback và locale fallback.
-3. Đọc UTF-8 tiếng Việt theo hợp đồng Java SE hiện hành, đồng thời hiểu lựa chọn strict UTF-8.
-4. Định dạng tham số bằng `MessageFormat`, kể cả dấu apostrophe trong pattern.
-5. Chạy ứng dụng với class directory, một JAR hoặc nhiều JAR trên runtime classpath.
-6. Phát hiện resource bị bỏ quên, sai base name, sai class loader, missing key, cache cũ.
-7. Phân biệt classpath/unnamed module với **named modules JPMS** để không sử dụng sai `ResourceBundle.Control`.
-8. Tích hợp resource bundles vào workflow Maven/Gradle và CI.
+1. Place files properly in `src/main/resources` and map `i18n.messages` to `i18n/messages_vi_VN.properties`.
+2. Use `ResourceBundle.getBundle` with an explicit `Locale`, understanding `vi_VN → vi → root`, key fallback, and locale fallback.
+3. Read UTF-8 Vietnamese per the current Java SE contract, while understanding the strict UTF-8 option.
+4. Format parameters with `MessageFormat`, including apostrophes in patterns.
+5. Run applications with a class directory, a single JAR, or multiple JARs on the runtime classpath.
+6. Detect omitted resources, wrong base names, wrong class loaders, missing keys, and stale caches.
+7. Distinguish classpath/unnamed-module setups from **JPMS named modules** so you do not misuse `ResourceBundle.Control`.
+8. Integrate resource bundles into Maven/Gradle and CI workflows.
 
-Ví dụ chính là dự án Java 17+ có **15 kiểm tra tự động**. Mã đã được biên dịch với `javac --release 17` và chạy thành công trên OpenJDK 24 trong ba kiểu đóng gói. Các API được đối chiếu theo Javadoc Java SE 26. Chỉ sử dụng kiến thức còn áp dụng, không tái hiện cách xử lý đã lỗi thời như bắt buộc chuyển toàn bộ text UTF-8 thành escapes.
+The main example is a Java 17+ project with **15 automated checks**. The code was compiled with `javac --release 17` and run successfully on OpenJDK 24 across all three packaging modes. APIs are cross-checked against Java SE 26 Javadoc. Only currently applicable practices are used, without repeating obsolete workarounds such as forcing all UTF-8 text into escapes.
 
-## 2. Các thành phần cơ bản
+## 2. Core Components
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `ResourceBundle` | Hợp đồng tra tài nguyên theo base name + locale | `getBundle("i18n.messages", locale)` |
-| `PropertyResourceBundle` | Bundle được đọc từ file `.properties` | `messages_vi.properties` |
-| `ListResourceBundle` | Bundle hiện thực bằng class Java, có mảng key/value | Khi tài nguyên cần logic/objects khác strings |
-| `Locale` | Language/script/region/variant của người dùng | `Locale.forLanguageTag("vi-VN")` |
-| `ResourceBundle.Control` | Thay đổi formats, fallback, cache, reload trong **unnamed module** | `getNoFallbackControl(FORMAT_PROPERTIES)` |
-| `MessageFormat` | Thay parameters và định dạng ngôn ngữ | `"Xin chào, {0}!"` |
-| `ClassLoader` | Nhìn thấy resources tại runtime | `getResource("i18n/messages_vi.properties")` |
-| `ResourceBundleProvider` | Cung cấp bundles qua services cho named modules | Cơ chế JPMS khi cần |
-| Maven/Gradle resource processing | Copy source resources vào runtime output/JAR | `src/main/resources` → `target/classes` hoặc build output |
+| `ResourceBundle` | Contract for looking up resources by base name + locale | `getBundle("i18n.messages", locale)` |
+| `PropertyResourceBundle` | Bundle read from `.properties` files | `messages_vi.properties` |
+| `ListResourceBundle` | Bundle implemented as a Java class with a key/value array | When resources require logic or non-string objects |
+| `Locale` | User's language/script/region/variant | `Locale.forLanguageTag("vi-VN")` |
+| `ResourceBundle.Control` | Customizes formats, fallback, caching, and reload in **unnamed modules** | `getNoFallbackControl(FORMAT_PROPERTIES)` |
+| `MessageFormat` | Substitutes parameters and applies locale formatting | `"Xin chào, {0}!"` |
+| `ClassLoader` | Sees resources at runtime | `getResource("i18n/messages_vi.properties")` |
+| `ResourceBundleProvider` | Provides bundles via services for named modules | JPMS mechanism when needed |
+| Maven/Gradle resource processing | Copies source resources into runtime output/JAR | `src/main/resources` → `target/classes` or build output |
 
-`java.util.Properties` là container key-value tổng quát. Nó không tự triển khai quy tắc chọn locale, parent chain và cache của `ResourceBundle`. Đừng tự viết nhiều câu `if (locale...)` để đọc từng file trong khi yêu cầu của bạn chính là resource family tiêu chuẩn.
+`java.util.Properties` is a general key-value container. It does not implement `ResourceBundle`'s locale selection, parent chain, and caching rules. Do not write chains of `if (locale...)` statements to read individual files when your requirement is a standard resource family.
 
-### Khi nào không dùng ResourceBundle?
+### When Not to Use ResourceBundle?
 
-ResourceBundle thích hợp với **tài nguyên localized**. Đừng dùng nó làm nơi chứa mật khẩu, tokens, database URLs bí mật hoặc cấu hình nghiệp vụ không phụ thuộc locale. File `.properties` đóng gói trong JAR là dữ liệu có thể đọc được bởi người có artifact. Những dữ liệu này cần configuration/secret management phù hợp, không phải i18n.
+ResourceBundle fits **localized resources**. Do not use it to store passwords, tokens, secret database URLs, or locale-independent business configuration. `.properties` files packaged in a JAR can be read by anyone possessing the artifact. Such data belongs in proper configuration/secret management, not i18n.
 
-## 3. Base name, tên file và resource path
+## 3. Base Name, File Names, and Resource Paths
 
-Base name trong ví dụ:
+Base name in the example:
 
 ```java
 private static final String BASE = "i18n.messages";
 ```
 
-Đây là tên logic có dấu chấm, **không** phải URL, relative filesystem path hay file name có đuôi `.properties`. Theo convention của classpath resource lookup:
+This is a dot-separated logical name, **not** a URL, relative filesystem path, or filename ending in `.properties`. Per classpath resource lookup conventions:
 
-| Locale | Bundle name | Resource path |
+| Locale | Bundle Name | Resource Path |
 | --- | --- | --- |
 | Root | `i18n.messages` | `i18n/messages.properties` |
 | English | `i18n.messages_en` | `i18n/messages_en.properties` |
 | Vietnamese | `i18n.messages_vi` | `i18n/messages_vi.properties` |
 | Vietnamese in Viet Nam | `i18n.messages_vi_VN` | `i18n/messages_vi_VN.properties` |
 
-Ví dụ runtime directory:
+Example runtime directory:
 
 ```text
 build/classes/
@@ -68,7 +68,7 @@ build/classes/
     └── messages_vi_VN.properties
 ```
 
-Với JAR, các entries tương ứng nằm ngay tại root của archive:
+In a JAR, the corresponding entries sit directly at the archive root:
 
 ```text
 dev/example/app/BundleDemo.class
@@ -78,26 +78,26 @@ i18n/messages_vi.properties
 i18n/messages_vi_VN.properties
 ```
 
-Nếu file thực tế ở `build/classes/src/main/resources/i18n/messages_vi.properties` thì vị trí **sai**. Phải copy **nội dung bên trong** `src/main/resources` vào root của runtime classpath entry.
+If a file actually sits at `build/classes/src/main/resources/i18n/messages_vi.properties`, its location is **wrong**. You must copy **the contents inside** `src/main/resources` to the root of a runtime classpath entry.
 
-Sai:
+Wrong:
 
 ```java
 ResourceBundle.getBundle("src/main/resources/i18n/messages", locale);
 ResourceBundle.getBundle("i18n/messages_vi.properties", locale);
 ```
 
-Đúng:
+Right:
 
 ```java
 ResourceBundle.getBundle("i18n.messages", locale);
 ```
 
-`Locale.forLanguageTag("vi-VN")` dùng language tag theo BCP 47. Tuy nhiên tên file bundle được Java tạo theo quy tắc candidate suffix với dấu gạch dưới, ví dụ `_vi_VN`, không phải `messages_vi-VN.properties`.
+`Locale.forLanguageTag("vi-VN")` uses a BCP 47 language tag. However, Java constructs bundle filenames using candidate suffixes with underscores, e.g., `_vi_VN`, not `messages_vi-VN.properties`.
 
-## 4. Fallback giữa locale, region và root
+## 4. Fallback Across Locale, Region, and Root
 
-Giả sử có các resource:
+Suppose we have these resources:
 
 ```properties
 # messages.properties
@@ -117,25 +117,25 @@ region=Khu vực Việt Nam
 status=Đã sẵn sàng
 ```
 
-Với `Locale.forLanguageTag("vi-VN")`:
+With `Locale.forLanguageTag("vi-VN")`:
 
-- `status` lấy từ `messages_vi_VN.properties`, vì biến thể vùng khai báo key cụ thể.
-- `greeting` không có ở `vi_VN` nên lấy từ parent `vi`.
-- `shared` không có ở `vi_VN` hay `vi` nên lấy từ root bundle.
+- `status` comes from `messages_vi_VN.properties`, because the regional variant declares that specific key.
+- `greeting` is absent from `vi_VN` and comes from parent `vi`.
+- `shared` is absent from both `vi_VN` and `vi` and comes from the root bundle.
 
-Đây là **key fallback trong parent chain**. Nó khác với bước **fallback sang default locale** khi không tìm được bundle ứng với requested locale.
+This is **key fallback in the parent chain**. It differs from **falling back to the default locale** when no bundle is found for the requested locale.
 
-### Default locale fallback có thể khiến test thiếu ổn định
+### Default-Locale Fallback Can Make Tests Flaky
 
-Overload thông thường:
+The standard overload:
 
 ```java
 ResourceBundle.getBundle("i18n.messages", Locale.FRANCE);
 ```
 
-có thể xét thêm **`Locale.getDefault()` của JVM** tùy candidate lookup nếu thiếu resource cho requested locale. Như vậy cùng code có thể chạy ra ngôn ngữ khác nhau trên máy dev và CI.
+may consult **`Locale.getDefault()` of the JVM** during candidate lookup if resources are missing for the requested locale. Consequently, the exact same code can produce different languages on a dev laptop vs CI.
 
-Trong classpath app/unnamed module, ta có thể dùng:
+In a classpath/unnamed-module app, you can use:
 
 ```java
 ResourceBundle.Control noDefaultFallback =
@@ -146,15 +146,15 @@ ResourceBundle french = ResourceBundle.getBundle(
         "i18n.messages", Locale.FRANCE, noDefaultFallback);
 ```
 
-`getNoFallbackControl` ngăn xét **default locale của JVM**, nhưng **vẫn cho phép parent/root fallback**. Nếu không có file `messages_fr*.properties` mà có `messages.properties`, bundle được resolve về root: `french.getLocale().equals(Locale.ROOT)` là `true`.
+`getNoFallbackControl` prevents checking the **JVM's default locale**, yet **still permits parent/root fallback**. If no `messages_fr*.properties` files exist while `messages.properties` does, the bundle resolves to root: `french.getLocale().equals(Locale.ROOT)` is `true`.
 
-Đừng hiểu tên “no fallback” là xóa parent chain. Nó chỉ điều chỉnh **fallback locale bên ngoài candidate chain chính**.
+Do not interpret "no fallback" as removing the parent chain. It only adjusts **locale fallback outside the primary candidate chain**.
 
-### Locale được yêu cầu khác locale thực tế của bundle
+### Requested Locale Differs from the Actual Bundle Locale
 
-`ResourceBundle#getLocale()` trả về **locale của bundle cuối cùng được chọn**. Vì có fallback, nó không bắt buộc trùng requested locale.
+`ResourceBundle#getLocale()` returns **the locale of the bundle finally selected**. Because of fallback, it does not have to match the requested locale.
 
-Chẳng hạn:
+For example:
 
 ```java
 ResourceBundle rb = ResourceBundle.getBundle(
@@ -162,11 +162,11 @@ ResourceBundle rb = ResourceBundle.getBundle(
 System.out.println(rb.getLocale().equals(Locale.ROOT)); // true
 ```
 
-Đoạn này minh họa khi đã có biến `noDefaultFallback` và root bundle phù hợp. Nếu ứng dụng cần hiện thông báo về locale thực tế hoặc kiểm thử fallback, hãy kiểm tra `getLocale()`, không chỉ locale argument.
+This snippet assumes `noDefaultFallback` and an appropriate root bundle already exist. If the application needs to report the actual locale or test fallback, inspect `getLocale()`, not just the locale argument.
 
-### Tránh `Locale.setDefault(...)` theo từng request
+### Avoid `Locale.setDefault(...)` per Request
 
-Trong backend có hàng trăm users, mỗi request có thể có language preference riêng. `Locale.setDefault` thay đổi trạng thái toàn JVM; không dùng nó cho từng HTTP request vì gây ảnh hưởng các luồng khác. Dùng locale explicit theo người dùng:
+In a backend serving hundreds of users, each request can have a different language preference. `Locale.setDefault` mutates JVM-wide state; never call it per HTTP request because it affects other threads. Pass the user's explicit locale:
 
 ```java
 Locale userLocale = Locale.forLanguageTag("vi-VN");
@@ -174,62 +174,62 @@ ResourceBundle rb = ResourceBundle.getBundle(
         "i18n.messages", userLocale);
 ```
 
-Việc giải mã `Accept-Language` và lựa chọn trong tập locales hỗ trợ là trách nhiệm của application framework/policy. `ResourceBundle` không tự làm toàn bộ HTTP language negotiation.
+Parsing `Accept-Language` and selecting from supported locales is the responsibility of the application framework/policy. `ResourceBundle` does not perform full HTTP language negotiation on its own.
 
-## 5. UTF-8 properties trong Java hiện đại
+## 5. UTF-8 Properties in Modern Java
 
-Java 9 trở lên hỗ trợ **UTF-8 mặc định cho `PropertyResourceBundle` đọc từ `InputStream`**. Điều này cho phép ghi tiếng Việt trực tiếp:
+Java 9 and later support **UTF-8 by default for `PropertyResourceBundle` reading from an `InputStream`**. This lets you write Vietnamese directly:
 
 ```properties
 greeting=Xin chào, {0}!
 status=Đã sẵn sàng
 ```
 
-Không cần chạy `native2ascii` như một bước bắt buộc cho mọi bản dịch trên JDK hiện đại.
+Running `native2ascii` is no longer mandatory for every translation on modern JDKs.
 
-Javadoc có một điểm quan trọng: khi đọc file và gặp bytes không hợp lệ theo UTF-8, `PropertyResourceBundle` có thể **thử lại theo ISO-8859-1** vì mục tiêu tương thích. Nếu contract bắt buộc **strict UTF-8**, hãy bật system property ngay lúc JVM khởi động:
+The Javadoc notes an important detail: when reading a file and encountering invalid UTF-8 byte sequences, `PropertyResourceBundle` may **retry with ISO-8859-1** for compatibility. If your contract requires **strict UTF-8**, set the system property at JVM startup:
 
 ```bash
 java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' \
   -cp build/classes dev.example.app.BundleDemo
 ```
 
-Ở Windows PowerShell 5.1 cũng nên quote cả JVM option:
+In Windows PowerShell 5.1, quote the entire JVM option as well:
 
 ```powershell
 java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' -cp build/classes dev.example.app.BundleDemo
 ```
 
-Property name chính xác là `java.util.PropertyResourceBundle.encoding`, nhận các giá trị `UTF-8` hoặc `ISO-8859-1` theo tài liệu. Nó được đọc khi lớp `PropertyResourceBundle` khởi tạo; sửa nó sau đó không bảo đảm thay đổi cách bundle đã cache được giải mã.
+The exact property name is `java.util.PropertyResourceBundle.encoding`, accepting `UTF-8` or `ISO-8859-1` per the documentation. It is read when `PropertyResourceBundle` initializes; modifying it later is not guaranteed to affect how cached bundles are decoded.
 
-### Hai encoding ở hai bước
+### Two Encodings at Two Stages
 
-- `javac -encoding UTF-8` điều khiển compiler đọc source files `.java`.
-- `-Djava.util.PropertyResourceBundle.encoding=UTF-8` điều khiển cách `PropertyResourceBundle` decode resource files `.properties` theo contract hiện hành.
+- `javac -encoding UTF-8` controls how the compiler reads `.java` source files.
+- `-Djava.util.PropertyResourceBundle.encoding=UTF-8` controls how `PropertyResourceBundle` decodes `.properties` resource files under the current contract.
 
-Không đánh đồng nó với `Properties.load(InputStream)`, vì `Properties` có quy tắc input encoding khác. Không dùng encoding mặc định của shell/OS làm giả định bất biến cho file build.
+Do not equate it with `Properties.load(InputStream)`, since `Properties` has different input encoding rules. Never rely on the shell/OS default encoding as an invariant for build files.
 
-### Định dạng file
+### File Format
 
-Properties syntax còn bao gồm:
+Properties syntax also includes:
 
-- `#` và `!` ở đầu logical line làm comment.
-- `=` hoặc `:` phân tách key/value.
-- Các ký tự `\` đặc biệt cho escaping.
-- `\uXXXX` để mô tả Unicode escape khi cần.
-- Cơ chế continuation qua backslash ở cuối dòng theo đặc tả.
+- `#` and `!` at the start of a logical line as comments.
+- `=` or `:` separating keys and values.
+- `\` characters for escaping.
+- `\uXXXX` for Unicode escapes when needed.
+- Line continuation via trailing backslash per specification.
 
-Một file UTF-8 có code points đúng nhưng dùng escape sai vẫn có thể trả value khác. Nên kiểm thử **nội dung sau khi load từ artifact**, không chỉ nhìn file bằng editor.
+A UTF-8 file with valid code points can still yield unexpected values if escapes are malformed. Test **values after loading from the built artifact**, not just by inspecting files in an editor.
 
-## 6. Dùng MessageFormat để không hard-code vị trí từ
+## 6. Using MessageFormat to Avoid Hard-Coding Word Order
 
-Từ resource:
+Given the resource:
 
 ```properties
 greeting=Xin chào, {0}!
 ```
 
-Định dạng bằng locale tường minh:
+Format with an explicit locale:
 
 ```java
 ResourceBundle vi = ResourceBundle.getBundle(
@@ -243,33 +243,33 @@ String text = formatter.format(new Object[] {"Lan"});
 // Xin chào, Lan!
 ```
 
-Đây là đoạn minh họa bên trong method có imports `ResourceBundle`, `Locale` và `MessageFormat`. Message templates cho phép bản dịch đổi vị trí arguments khi cấu trúc câu của ngôn ngữ khác.
+This is an illustrative snippet inside a method importing `ResourceBundle`, `Locale`, and `MessageFormat`. Message templates let translations reorder arguments when sentence structures vary across languages.
 
-### Lưu ý apostrophe
+### Apostrophe Note
 
-`MessageFormat` có quoting rules riêng. Nếu muốn hiển thị dấu `'` trong pattern, phải dùng `''`:
+`MessageFormat` has its own quoting rules. To display a literal `'` in a pattern, you must write `''`:
 
 ```properties
 quote=It''s ready for {0}.
 ```
 
-Với `{0}` là `Lan`, output đúng:
+With `{0}` as `Lan`, the exact output is:
 
 ```text
 It's ready for Lan.
 ```
 
-Đừng viết một bản dịch có apostrophe đơn mà không biết quy tắc `MessageFormat`; parser có thể hiểu đó là dấu bắt đầu vùng quote, khiến placeholder không được thay đúng.
+Do not write a translation with a single apostrophe without knowing `MessageFormat` rules; the parser may treat it as starting a quoted literal region, preventing placeholders from substituting properly.
 
-### Number/date và concurrency
+### Numbers/Dates and Concurrency
 
-`MessageFormat` còn hiểu các placeholder có type, ví dụ `{0,number,integer}` hoặc `{1,date,short}`. Kết quả format số/ngày phụ thuộc locale và dữ liệu locale của JDK; khi test golden output cần chọn locale/version rõ ràng hoặc assert cấu trúc có ý nghĩa, không đoán separators ở mọi hệ thống.
+`MessageFormat` also understands typed placeholders such as `{0,number,integer}` or `{1,date,short}`. Number/date formatting depends on the locale and the JDK's locale data; when testing golden outputs, pick a specific locale/version or assert meaningful structure rather than guessing separators across all systems.
 
-`MessageFormat` là đối tượng mutable và **không đồng bộ**. Không chia sẻ một instance có thể bị chỉnh sửa giữa các request threads nếu chưa có chính sách synchronization/copying. Có thể tạo formatter ngắn hạn theo request; `ResourceBundle` được cache riêng và thường có thể dùng lại cho việc đọc.
+`MessageFormat` is mutable and **not synchronized**. Do not share a potentially modified instance across request threads without synchronization or copying. You can instantiate short-lived formatters per request; `ResourceBundle` is cached separately and can typically be reused for reads.
 
-Kết quả localization nếu đưa vào HTML, JSON hay SQL vẫn cần escaping/encoding của **ngữ cảnh đích**; `MessageFormat` không phải công cụ chống injection tổng quát.
+Localized output rendered into HTML, JSON, or SQL still requires escaping/encoding for the **target context**; `MessageFormat` is not a general-purpose injection defense.
 
-## 7. Dự án hoàn chỉnh theo layout Maven/Gradle
+## 7. Complete Project Following Maven/Gradle Layout
 
 ```text
 bundle-demo/
@@ -291,7 +291,7 @@ bundle-demo/
     └── translations.jar
 ```
 
-Java source ở `src/main/java`, còn tài nguyên ở `src/main/resources`. Với Maven/Gradle, bước resource processing thường copy chúng vào runtime output. Với `javac` thuần, **phải tự copy**. Không thêm `src/main/resources` vào base name.
+Java sources live in `src/main/java`, and resources live in `src/main/resources`. With Maven/Gradle, resource processing copies them into the runtime output. With plain `javac`, **you must copy them manually**. Never include `src/main/resources` in the base name.
 
 ### 7.1. `src/main/resources/i18n/messages.properties`
 
@@ -323,7 +323,7 @@ region=Khu vực Việt Nam
 status=Đã sẵn sàng
 ```
 
-Các file `vi`/`vi_VN` chủ động thiếu một số keys để kiểm tra parent fallback. Đây là bài học về **quan hệ keys**, không phải yêu cầu mọi locale files trong dự án production phải luôn thiếu bản dịch.
+The `vi`/`vi_VN` files intentionally omit some keys to test parent fallback. This illustrates **key relationships**, not a requirement that locale files in production projects leave translations incomplete.
 
 ### 7.5. `src/main/java/dev/example/app/BundleDemo.java`
 
@@ -439,21 +439,21 @@ public final class BundleDemo {
 }
 ```
 
-**Giải thích trọng tâm của code:**
+**Core code explanations:**
 
-- `BASE` tách khỏi tên file và giữ ổn định cho cả family.
-- `Locale.forLanguageTag("vi-VN")` rõ hơn việc dựa vào default locale của host.
-- `Control.getNoFallbackControl(FORMAT_PROPERTIES)` cố ý không fallback sang JVM default locale, nhưng vẫn có key lookup qua parent `vi`/root.
-- `getLocale()` kiểm tra bundle được resolve thực tế.
-- `MessageFormat` nhận pattern từ bundle và locale tương ứng.
-- `containsKey/keySet` có thể thấy keys ở parent chain.
-- `getResource(...)` xác minh file cụ thể hiện diện trên classpath (không phải test đầy đủ mọi bước của getBundle).
-- Test cache chỉ phản ánh fixture hiện tại; không phải cam kết mọi scope/cache policy đều trả cùng instance.
-- Phân biệt lỗi thiếu key (gọi `getString`) và thiếu family (gọi `getBundle`).
+- `BASE` is decoupled from filenames and stays stable for the entire family.
+- `Locale.forLanguageTag("vi-VN")` is more explicit than relying on the host's default locale.
+- `Control.getNoFallbackControl(FORMAT_PROPERTIES)` intentionally avoids falling back to the JVM default locale, while still performing key lookup through parent `vi`/root.
+- `getLocale()` checks the actually resolved bundle.
+- `MessageFormat` takes the pattern from the bundle and the matching locale.
+- `containsKey/keySet` can see keys in the parent chain.
+- `getResource(...)` verifies a specific file's presence on the classpath (not a full test of every `getBundle` step).
+- The cache check reflects only the current fixture; it is not a promise that all scopes/cache policies return the same instance.
+- Distinguishes missing-key errors (`getString`) from missing-family errors (`getBundle`).
 
-Mỗi `check` sẽ ném `AssertionError` nếu fail; lúc thành công in `PASS <name>` và tăng biến đếm. Ở cuối mới in `passed=15`.
+Each `check` throws `AssertionError` on failure; on success it prints `PASS <name>` and increments the counter. At the end it prints `passed=15`.
 
-### 7.6. Stdout chính xác đã kiểm thử
+### 7.6. Verified Exact Stdout
 
 ```text
 PASS exact-locale
@@ -474,13 +474,13 @@ PASS missing-base-throws
 passed=15
 ```
 
-Fixture được biên dịch bằng `javac --release 17` và chạy trên OpenJDK 24, đã xác minh **đúng 15 PASS** ở cả ba phương án class directory, một JAR và hai JAR riêng.
+The fixture was compiled with `javac --release 17` and run on OpenJDK 24, verifying **all 15 PASS** across all three packaging setups: class directory, single JAR, and two separate JARs.
 
-## 8. Cách chạy bằng class directory với javac thuần
+## 8. Running from a Class Directory with Plain javac
 
 ### 8.1. Linux/macOS
 
-Tại thư mục root của dự án:
+From the project root directory:
 
 ```bash
 mkdir -p build/classes
@@ -496,7 +496,7 @@ java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' \
   dev.example.app.BundleDemo
 ```
 
-Điểm quan trọng: `cp -R src/main/resources/. build/classes/` copy **nội dung bên trong folder resources**, để có `build/classes/i18n/messages.properties`. Compiler `javac` không tự copy `.properties` theo quy ước Maven/Gradle.
+Important point: `cp -R src/main/resources/. build/classes/` copies **the contents inside the resources folder**, yielding `build/classes/i18n/messages.properties`. The `javac` compiler does not automatically copy `.properties` following Maven/Gradle conventions.
 
 ### 8.2. Windows PowerShell
 
@@ -511,17 +511,17 @@ Copy-Item -Path src/main/resources/i18n -Destination build/classes -Recurse -For
 java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' -cp build/classes dev.example.app.BundleDemo
 ```
 
-Dấu nháy đơn quanh `-D...` có ích cho Windows PowerShell 5.1, để option được truyền như **một đối số đầy đủ**. Trên Bash/Linux cũng có thể quote như vậy.
+Single quotes around `-D...` are helpful in Windows PowerShell 5.1 so the option is passed as **a single complete argument**. You can quote similarly in Bash/Linux as well.
 
-### 8.3. Kết quả
+### 8.3. Results
 
-Sau khi resource files đã có trong classpath, chương trình in **15 PASS và `passed=15`** như phần 7.6.
+Once resource files are on the classpath, the program prints **15 PASS and `passed=15`** as shown in Section 7.6.
 
-Nếu chỉ compile Java source nhưng **quên copy resources**, `BundleDemo.class` vẫn tồn tại, nhưng runtime không có family `i18n.messages` để đọc. Chương trình sẽ thất bại trước khi in 15 PASS. Điều này cho thấy **compile success không chứng minh packaging success**.
+If you compile the Java source yet **forget to copy resources**, `BundleDemo.class` still exists, but the runtime lacks the `i18n.messages` family to read. The program fails before printing 15 PASS. This demonstrates that **compile success does not prove packaging success**.
 
-## 9. Đóng gói trong một JAR trên classpath
+## 9. Packaging in a Single JAR on the Classpath
 
-Sau khi `build/classes` chứa cả class và resource files:
+Once `build/classes` contains both classes and resource files:
 
 ```bash
 jar --create --file build/app-all.jar \
@@ -532,22 +532,22 @@ java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' \
   dev.example.app.BundleDemo
 ```
 
-PowerShell có thể viết mỗi lệnh trên một dòng:
+PowerShell can put each command on one line:
 
 ```powershell
 jar --create --file build/app-all.jar -C build/classes .
 java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' -cp build/app-all.jar dev.example.app.BundleDemo
 ```
 
-`-C build/classes .` có nghĩa lấy các entries **từ root của `build/classes`**, không đưa tên `build/classes` vào JAR entry path.
+`-C build/classes .` takes entries **from the root of `build/classes`**, without including the `build/classes` prefix in JAR entry paths.
 
-Xác minh:
+Verify:
 
 ```bash
 jar --list --file build/app-all.jar
 ```
 
-Trong kết quả cần thấy các entries:
+The output should show these entries:
 
 ```text
 dev/example/app/BundleDemo.class
@@ -557,19 +557,19 @@ i18n/messages_vi.properties
 i18n/messages_vi_VN.properties
 ```
 
-Không assert thứ tự của `jar --list` vì archive cũng có thể chứa manifest và directory entries. Hãy kiểm tra paths cụ thể.
+Do not assert the exact order of `jar --list` because the archive may also contain manifest and directory entries. Check for the specific paths.
 
-### `java -cp` khác `java -jar`
+### `java -cp` Differs from `java -jar`
 
-Lệnh `java -cp app-all.jar dev.example.app.BundleDemo` dùng **classpath** và chỉ đích danh main class.
+`java -cp app-all.jar dev.example.app.BundleDemo` uses the **classpath** and explicitly names the main class.
 
-Để chạy `java -jar app-all.jar`, JAR cần `Main-Class` trong manifest (hoặc cấu hình executable JAR tương ứng). Đừng nghĩ bất kỳ JAR có main class bên trong cũng được `java -jar` tự nhận ra. Khi dùng `-jar`, classpath resolution của Java launcher không giống lệnh `-cp` thông thường; đừng tùy tiện trộn hai cú pháp rồi mong translations JAR luôn được nạp. Bài này dùng `-cp` để minh họa classpath rõ ràng.
+To run `java -jar app-all.jar`, the JAR needs `Main-Class` in its manifest (or equivalent executable JAR configuration). Do not assume any JAR containing a main class is automatically recognized by `java -jar`. When using `-jar`, the Java launcher's classpath resolution differs from standard `-cp`; do not mix the two syntaxes carelessly and expect a translations JAR to always be loaded. This lesson uses `-cp` to keep classpath behavior explicit.
 
-## 10. Tách class JAR và translations JAR
+## 10. Separating the Class JAR and the Translations JAR
 
-Đây là tình huống phổ biến khi nhóm dịch thuật hoặc packaging muốn phát hành resource bundle riêng.
+This is a common scenario when localization or packaging teams want to ship resource bundles independently.
 
-Tạo file JAR code-only và file JAR chỉ chứa translations. Trên Linux/macOS:
+Create a code-only JAR and a translations-only JAR. On Linux/macOS:
 
 ```bash
 mkdir -p build/classes-only
@@ -586,7 +586,7 @@ java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' \
   dev.example.app.BundleDemo
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Path build/classes-only -Force |
@@ -600,13 +600,13 @@ jar --create --file build/translations.jar -C src/main/resources .
 java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' -cp "build/app-code.jar;build/translations.jar" dev.example.app.BundleDemo
 ```
 
-Cả hai JAR phải nằm trong **runtime classpath** của ứng dụng. `app-code.jar` chứa `BundleDemo.class`, còn `translations.jar` chứa `i18n/...properties`. Class loader của ứng dụng sẽ có thể tìm resources trong JAR riêng và chương trình vẫn in **15/15 PASS**.
+Both JARs must be on the application's **runtime classpath**. `app-code.jar` holds `BundleDemo.class`, while `translations.jar` holds `i18n/...properties`. The application class loader can find resources in the separate JAR, and the program still prints **15/15 PASS**.
 
-**Classpath separator:** Linux/macOS dùng dấu hai chấm `:`; Windows dùng dấu chấm phẩy `;`. Quote toàn bộ classpath string trong PowerShell nếu có dấu `;`.
+**Classpath separator:** Linux/macOS use a colon `:`; Windows uses a semicolon `;`. Quote the entire classpath string in PowerShell when it contains `;`.
 
-### Negative test: bỏ translations.jar
+### Negative Test: Omitting `translations.jar`
 
-Chạy chỉ code JAR:
+Run with only the code JAR:
 
 ```bash
 java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' \
@@ -614,26 +614,26 @@ java '-Djava.util.PropertyResourceBundle.encoding=UTF-8' \
   dev.example.app.BundleDemo
 ```
 
-Kết quả mong đợi là runtime ném:
+The expected result is that the runtime throws:
 
 ```text
 java.util.MissingResourceException:
 Can't find bundle for base name i18n.messages, locale vi_VN
 ```
 
-Trong bài test trên OpenJDK 24, trường hợp thiếu resource-only JAR kết thúc với **exit code 1**. Stack trace đầy đủ, tên file và số dòng tùy JDK, nên đừng đưa toàn bộ stack trace vào golden output.
+In the test on OpenJDK 24, omitting the resource-only JAR exits with **exit code 1**. Full stack traces, filenames, and line numbers vary by JDK, so do not put full stack traces in golden outputs.
 
-Lỗi này giúp phân biệt rõ: **bundle không nằm trên classpath** khác với **bundle có nhưng thiếu key**.
+This error cleanly distinguishes **bundle absent from the classpath** from **bundle present but missing a key**.
 
-### Tránh trùng đường dẫn resources
+### Avoid Duplicate Resource Paths
 
-Nếu hai JAR đều chứa `i18n/messages_vi.properties`, không có quy tắc “tự merge properties của cả hai file”. Resource lookup có thể phụ thuộc class loader và classpath ordering. Hãy có **một owner cho mỗi bundle name/locale**, hoặc thiết kế riêng cách tổng hợp resources. Kiểm tra duplicate paths khi build fat JAR/uber JAR.
+If two JARs both contain `i18n/messages_vi.properties`, there is no rule that "automatically merges properties from both files". Resource lookup can depend on class loader and classpath ordering. Assign **a single owner per bundle name/locale**, or design an explicit resource aggregation step. Check for duplicate paths when building fat/uber JARs.
 
-## 11. Maven và Gradle resources pipeline
+## 11. Maven and Gradle Resources Pipeline
 
-### 11.1. Gradle Java/application plugin
+### 11.1. Gradle Java/Application Plugin
 
-Một file `build.gradle` dạng Groovy DSL:
+A Groovy DSL `build.gradle`:
 
 ```groovy
 plugins {
@@ -656,9 +656,9 @@ application {
 }
 ```
 
-Đây là **cấu hình minh họa theo Java/Gradle convention**, không phải file build đã được test trong fixture CLI. `src/main/resources` là source resources directory mặc định khi áp Java plugin; Gradle copy các entries vào output của `processResources`, rồi thêm chúng vào runtime classpath.
+This is an **illustrative configuration following Java/Gradle conventions**, not a build file tested in the CLI fixture. `src/main/resources` is the default source resources directory when applying the Java plugin; Gradle copies entries into `processResources` output and adds them to the runtime classpath.
 
-Các bước thường dùng:
+Common commands:
 
 ```bash
 ./gradlew classes
@@ -666,11 +666,11 @@ Các bước thường dùng:
 ./gradlew jar
 ```
 
-Trên Windows dùng `gradlew.bat` nếu dự án có wrapper. Hãy pin Gradle version/toolchain theo quy định dự án. `options.encoding = 'UTF-8'` dành cho Java source; không tự thay thế quy tắc resource encoding của JVM. Nếu cần set `-Djava.util.PropertyResourceBundle.encoding=UTF-8` cho app trong task `run`, cấu hình `JavaExec`/`applicationDefaultJvmArgs` phù hợp, không giả định JVM property của Gradle daemon được truyền xuống ứng dụng.
+On Windows, use `gradlew.bat` if the project provides a wrapper. Pin the Gradle version/toolchain per project standards. `options.encoding = 'UTF-8'` applies to Java sources; it does not replace JVM resource encoding rules. If you need `-Djava.util.PropertyResourceBundle.encoding=UTF-8` for the app during `run`, configure `JavaExec`/`applicationDefaultJvmArgs` explicitly rather than assuming the Gradle daemon's JVM properties propagate to the application.
 
-### 11.2. Maven theo conventions
+### 11.2. Maven by Convention
 
-Một `pom.xml` tối giản:
+A minimal `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -688,32 +688,32 @@ Một `pom.xml` tối giản:
 </project>
 ```
 
-File này là ví dụ project cơ bản. Với production, hãy pin versions của Maven Compiler/Resources plugins theo toolchain được sử dụng; đừng coi việc một POM tối giản được viết ra là chứng nhận nó đã được build trên mọi Maven version.
+This file is a basic project example. For production, pin Maven Compiler/Resources plugin versions to match your toolchain; do not treat writing out a minimal POM as proof that it has been built across every Maven version.
 
-`mvn package` thường đưa resources từ `src/main/resources` vào `target/classes` cùng với classes, sau đó đóng gói vào JAR. Để chạy bằng classpath:
+`mvn package` normally places resources from `src/main/resources` into `target/classes` alongside compiled classes, then packages them into a JAR. To run via classpath:
 
 ```bash
 mvn package
 java -cp target/classes dev.example.app.BundleDemo
 ```
 
-Nếu artifact có tên `target/bundle-demo-1.0-SNAPSHOT.jar`, có thể dùng:
+If the artifact is named `target/bundle-demo-1.0-SNAPSHOT.jar`, you can run:
 
 ```bash
 jar --list --file target/bundle-demo-1.0-SNAPSHOT.jar
 ```
 
-Đường dẫn thật phụ thuộc POM/build config. Đừng hard-code một tên jar không tồn tại rồi cho rằng ResourceBundle không hoạt động.
+Actual paths depend on your POM/build configuration. Do not hard-code a nonexistent JAR filename and conclude ResourceBundle is broken.
 
-### 11.3. Resource filtering và encoding
+### 11.3. Resource Filtering and Encoding
 
-Một số build setup cấu hình **resource filtering** để thay tokens trong file. Với translations, filtering ngoài ý muốn có thể thay đổi placeholders, dấu escape hoặc nội dung Unicode. Nên tắt filtering nếu không cần, hoặc pin charset và ký hiệu token thay thế, rồi **test resource bytes sau khi build**.
+Some build setups enable **resource filtering** to substitute tokens in files. For translations, unintended filtering can alter placeholders, escape sequences, or Unicode contents. Disable filtering when unneeded, or pin the charset and replacement delimiters, and **verify resource bytes after building**.
 
-Việc file có trong `src/main/resources` không bảo đảm file có trong **fat JAR cuối cùng**. Kiểm tra jar entries và chạy chương trình kiểm thử bằng chính artifact đã publish nếu có thể.
+A file existing in `src/main/resources` does not guarantee it exists in the **final fat JAR**. Inspect JAR entries and run integration tests against the published artifact whenever possible.
 
-## 12. ClassLoader và khả năng tìm thấy resource
+## 12. ClassLoader and Resource Visibility
 
-Trong classpath app, bạn có thể probe resource path:
+In a classpath app, you can probe a resource path:
 
 ```java
 ClassLoader loader = BundleDemo.class.getClassLoader();
@@ -724,9 +724,9 @@ java.net.URL url = loader.getResource(
 System.out.println(url != null);
 ```
 
-Đây là đoạn minh họa, không phải test đầy đủ mọi bước lookup. Nó chỉ trả lời câu hỏi **class loader đó có thấy file cụ thể tại path đó không**.
+This is an illustrative snippet, not a full test of every lookup step. It only answers **whether that class loader can see that specific file at that path**.
 
-Có overload `ResourceBundle.getBundle` cho class loader explicit:
+`ResourceBundle.getBundle` has an overload accepting an explicit class loader:
 
 ```java
 ResourceBundle rb = ResourceBundle.getBundle(
@@ -735,7 +735,7 @@ ResourceBundle rb = ResourceBundle.getBundle(
         BundleDemo.class.getClassLoader());
 ```
 
-Hoặc với `Control` trong unnamed module:
+Or with `Control` in an unnamed module:
 
 ```java
 ResourceBundle rb = ResourceBundle.getBundle(
@@ -746,76 +746,76 @@ ResourceBundle rb = ResourceBundle.getBundle(
                 ResourceBundle.Control.FORMAT_PROPERTIES));
 ```
 
-Điều này quan trọng trong plugin systems, application servers, tests, custom classloaders và executable launchers. `getBundle(String, Locale)` có context caller/module riêng; đừng mặc định nó luôn tìm qua **Thread Context ClassLoader** của từng thread theo ý muốn.
+This matters in plugin systems, application servers, tests, custom classloaders, and executable launchers. `getBundle(String, Locale)` uses its own caller/module context; do not assume it always searches through every thread's **Thread Context ClassLoader** as desired.
 
-### Loader nào sở hữu translations?
+### Which Loader Owns the Translations?
 
-Nếu một library chung gọi `getBundle` bằng context của chính library, resources được đóng gói ở plugin/app khác có thể không được nhìn thấy. Khi đó hãy quyết định rõ:
+If a shared library calls `getBundle` using the library's own context, resources packaged in another plugin/app may not be visible. In that situation, decide clearly:
 
-- Library sở hữu bundle family và đóng gói resources cùng mình; hoặc
-- Application truyền `ClassLoader` / resource accessor theo một interface; hoặc
-- Library nhận thông điệp đã localized từ ứng dụng, không tự tra bundles của khách hàng.
+- The library owns the bundle family and packages resources with itself; or
+- The application passes a `ClassLoader` / resource accessor through an interface; or
+- The library receives already-localized messages from the application instead of looking up client bundles directly.
 
-Không dùng một loader “có thể tìm mọi nơi” nếu hệ thống có isolation/security constraints; đặc biệt trong module layers.
+Do not use a "search everywhere" loader if the system has isolation/security constraints, especially across module layers.
 
-### Tại sao probe thấy file mà getBundle vẫn fail?
+### Why Can a Probe See a File While `getBundle` Still Fails?
 
-`ClassLoader.getResource(...) != null` không bảo đảm toàn bộ ResourceBundle family hoạt động:
+`ClassLoader.getResource(...) != null` does not guarantee the entire ResourceBundle family works:
 
-- Base name truyền sai.
-- Requested locale và fallback policy không tìm được candidate cần thiết.
-- File có syntax/encoding lỗi.
-- Có class-based bundle trùng tên, khiến lookup strategy khác.
-- Module/caller context khác.
-- Cache và classloader scoping dẫn tới kết quả không dự đoán như test đơn giản.
+- Wrong base name passed.
+- Requested locale and fallback policy fail to find a needed candidate.
+- File has syntax or encoding errors.
+- A same-named class-based bundle exists, changing lookup precedence.
+- Different module/caller context.
+- Caching and classloader scoping produce results different from a naive check.
 
-Vì vậy hãy test **chính `getBundle` + `getString`**, không chỉ test có file tồn tại.
+Therefore, test **`getBundle` + `getString` directly**, not just file existence.
 
-## 13. MissingResourceException và các lỗi cần xử lý riêng
+## 13. MissingResourceException and Errors to Handle Separately
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động |
+| Symptom | Common Cause | Action |
 | --- | --- | --- |
-| `getBundle` ném MissingResourceException | Không có bundle family trong loader/path thích hợp | Kiểm tra base name, JAR, runtime classpath, module visibility |
-| `getString(key)` ném MissingResourceException | Bundle có nhưng key không nằm trong parent chain | Kiểm tra key spelling/coverage/fallback |
-| Trả string tiếng Anh khi yêu cầu tiếng Việt | Đang fallback sang root/default | Đọc `bundle.getLocale()`, kiểm tra file `vi`/`vi_VN` |
-| Tiếng Việt thành ký tự lạ | Source/resource encoding không thống nhất | Lưu UTF-8, kiểm tra property encoding/bytes, rebuild |
-| Chạy từ IDE được nhưng JAR fail | IDE thêm resources directory, JAR cuối thiếu | Kiểm tra `jar --list` và package task |
-| `containsKey` true dù `vi_VN` không có key | Key đến từ parent | Test translation coverage riêng |
-| Sửa file nhưng output cũ | `ResourceBundle` cache | Redeploy/clearCache/reload policy |
-| App plugin không nhìn thấy bundle | ClassLoader boundaries | Truyền đúng loader hoặc sở hữu resources rõ |
-| Classpath trên Windows không load JAR thứ hai | Dùng `:` thay cho `;` | Sửa path separator theo OS |
-| Named module gọi `Control` ném lỗi | Overload không được hỗ trợ | Dùng module-aware API/provider |
+| `getBundle` throws `MissingResourceException` | Bundle family absent in the right loader/path | Check base name, JAR, runtime classpath, module visibility |
+| `getString(key)` throws `MissingResourceException` | Bundle exists, but key missing in parent chain | Check key spelling/coverage/fallback |
+| Returns English string when Vietnamese was requested | Falling back to root/default | Inspect `bundle.getLocale()`, verify `vi`/`vi_VN` files |
+| Vietnamese turns into garbled characters | Inconsistent source/resource encoding | Save UTF-8, check property encoding/bytes, rebuild |
+| Works in IDE but fails from JAR | IDE includes resources dir; final JAR omits it | Check `jar --list` and packaging task |
+| `containsKey` is true even though `vi_VN` lacks key | Key comes from parent | Run separate translation coverage tests |
+| Edited file but output stays stale | `ResourceBundle` cache | Redeploy/`clearCache`/reload policy |
+| Plugin app cannot see bundle | ClassLoader boundaries | Pass proper loader or clarify resource ownership |
+| Classpath on Windows fails to load second JAR | Used `:` instead of `;` | Fix path separator per OS |
+| Named module calling `Control` throws error | Overload unsupported | Use module-aware API/provider |
 
-Không nên bắt mọi `MissingResourceException` rồi trả `""`: UI có thể âm thầm bị trống, và lỗi đóng gói khó được phát hiện. Với user-facing app, một policy hợp lý có thể hiển thị key/code tạm thời và ghi diagnostic, nhưng cần nhất quán theo sản phẩm, không ngầm nuốt mọi lỗi.
+Do not catch every `MissingResourceException` and return `""`: the UI can go blank silently, hiding packaging bugs. For user-facing apps, a reasonable policy might display a temporary key/code and log diagnostics, but keep it consistent across the product rather than swallowing errors silently.
 
-## 14. Cache và cập nhật translations
+## 14. Caching and Updating Translations
 
-`ResourceBundle.getBundle` có cache mặc định. Cùng base name/locale/classloader và các điều kiện cache giống nhau có thể trả lại cùng `ResourceBundle` instance thay vì đọc file nhiều lần.
+`ResourceBundle.getBundle` caches by default. The same base name/locale/classloader and caching conditions can return the same `ResourceBundle` instance instead of re-reading the file repeatedly.
 
-Các API cần biết:
+APIs to know:
 
-- `ResourceBundle.clearCache()`: clear cache thuộc phạm vi caller module.
-- `ResourceBundle.clearCache(ClassLoader loader)`: clear cache gắn với loader.
-- `ResourceBundle.Control.getTimeToLive(...)` và `needsReload(...)`: điều khiển TTL/reload trong context có hỗ trợ Control.
-- `ResourceBundle.Control.TTL_DONT_CACHE` và `TTL_NO_EXPIRATION_CONTROL`: biểu diễn policy về cache.
+- `ResourceBundle.clearCache()`: clears cache scoped to the caller module.
+- `ResourceBundle.clearCache(ClassLoader loader)`: clears cache associated with the loader.
+- `ResourceBundle.Control.getTimeToLive(...)` and `needsReload(...)`: control TTL/reload in contexts supporting Control.
+- `ResourceBundle.Control.TTL_DONT_CACHE` and `TTL_NO_EXPIRATION_CONTROL`: express caching policies.
 
-**Đừng** kỳ vọng sửa `messages_vi.properties` trên disk khi JVM đang chạy là UI tự cập nhật ngay. Nếu translations là một phần immutable của build artifact, cách đơn giản và dễ rollback là **rebuild + redeploy**.
+**Do not** expect editing `messages_vi.properties` on disk while the JVM runs to immediately update the UI. If translations are an immutable part of a build artifact, the simplest and most rollback-friendly approach is **rebuild + redeploy**.
 
-Nếu cần hot reload:
+If hot reload is required:
 
-1. Xác định source external translations, loader phù hợp và ownership của cache.
-2. Cấu hình TTL/invalidation phù hợp.
-3. Khi sửa file, xác minh loader nhìn thấy **nội dung mới** (không chỉ clear Java cache).
-4. Kiểm thử nhiều threads và requests đang dùng các bản bundle khác nhau.
-5. Đừng giả định thay JVM system property về encoding sau khi `PropertyResourceBundle` đã khởi tạo sẽ làm nó đọc lại theo charset khác.
+1. Define the external translations source, appropriate loader, and cache ownership.
+2. Configure appropriate TTL/invalidation.
+3. When editing files, confirm the loader sees **the new content** (not just clearing Java's cache).
+4. Test multiple threads and requests holding different bundle versions.
+5. Do not assume changing the JVM encoding system property after `PropertyResourceBundle` has initialized will make it re-decode under a different charset.
 
-`clearCache` không tự thêm một JAR chưa nằm trên classpath vào ClassLoader. **Cache invalidation khác resource visibility**.
+`clearCache` does not add a JAR not yet on the classpath to a ClassLoader. **Cache invalidation is distinct from resource visibility**.
 
-## 15. Ranh giới giữa classpath và JPMS named modules
+## 15. Boundary Between Classpath and JPMS Named Modules
 
-**Đây là cảnh báo quan trọng về Java hiện đại.**
+**This is an important warning in modern Java.**
 
-Trong ứng dụng trên classpath, classes nằm ở **unnamed module** và `ResourceBundle.Control` vẫn là API hợp lệ:
+In classpath applications, classes reside in the **unnamed module**, and `ResourceBundle.Control` remains a valid API:
 
 ```java
 ResourceBundle.Control control =
@@ -826,26 +826,26 @@ ResourceBundle bundle = ResourceBundle.getBundle(
         "i18n.messages", Locale.forLanguageTag("vi-VN"), control);
 ```
 
-Tuy nhiên Javadoc hiện hành nêu **`ResourceBundle.Control` không được hỗ trợ trong named modules**. Gọi overload `getBundle(..., Control)` từ named module có thể ném **`UnsupportedOperationException`**.
+However, current Javadoc states **`ResourceBundle.Control` is not supported in named modules**. Calling `getBundle(..., Control)` from a named module can throw **`UnsupportedOperationException`**.
 
-Nếu dự án chuyển sang JPMS:
+If a project migrates to JPMS:
 
-- Đọc resource bundles cùng module qua `getBundle(baseName, locale)` theo quy tắc caller module.
-- Cân nhắc `getBundle(baseName, locale, Module)` khi cần chỉ rõ module.
-- Với tài nguyên được cung cấp bởi module dịch vụ khác, dùng `java.util.spi.ResourceBundleProvider` và `uses/provides` trong `module-info.java` theo hướng dẫn Java SE.
-- Chú ý **encapsulation** của resource files trong named module; file nằm trong một JAR/module chưa chắc mọi module khác đọc được.
-- Không áp `Control.getNoFallbackControl` như một giải pháp phổ quát nếu caller thuộc named module.
+- Read resource bundles in the same module via `getBundle(baseName, locale)` under caller-module rules.
+- Consider `getBundle(baseName, locale, Module)` when targeting a specific module.
+- For resources supplied by another service module, use `java.util.spi.ResourceBundleProvider` and `uses/provides` in `module-info.java` per Java SE guidance.
+- Mind **encapsulation** of resource files in named modules; a file present inside a JAR/module is not necessarily readable by every other module.
+- Do not apply `Control.getNoFallbackControl` as a universal solution if callers live in named modules.
 
-Không có yêu cầu phải chuyển mọi ứng dụng classpath sang JPMS để dùng ResourceBundle “hiện đại”. Maven/Gradle app **không có `module-info.java`** vẫn hoàn toàn có thể đóng gói localized properties và hoạt động đúng theo API.
+There is no requirement to convert every classpath application to JPMS just to use "modern" ResourceBundle. Maven/Gradle apps **without `module-info.java`** can still package localized properties cleanly and conform to the API.
 
-## 16. Tích hợp i18n vào thiết kế ứng dụng
+## 16. Integrating i18n into Application Design
 
-Một thiết kế thường dùng:
+A common design:
 
 ```text
 HTTP/desktop/CLI request
            |
-       chọn Locale
+       select Locale
            |
            v
  LocalizationService
@@ -857,7 +857,7 @@ HTTP/desktop/CLI request
    Localized UI/API message
 ```
 
-Wrapper minh họa:
+Illustrative wrapper:
 
 ```java
 static String translate(
@@ -870,177 +870,177 @@ static String translate(
 }
 ```
 
-Đây là **method minh họa không standalone**. Thực tế có thể inject một bundle loader/fallback policy vào localization service, đặc biệt nếu ứng dụng classpath cần no-default-fallback như demo hoặc sau này chuyển JPMS.
+This is a **non-standalone illustrative method**. In practice, you can inject a bundle loader/fallback policy into the localization service, especially if a classpath app requires no-default-fallback like the demo or later migrates to JPMS.
 
-### Business logic không nên tự dịch mọi thông báo
+### Business Logic Should Not Translate Every Message Directly
 
-Tầng domain có thể giữ error codes ổn định (`ORDER_NOT_FOUND`) và application/presentation layer chuyển chúng thành localized text. Như vậy log và API machine-readable fields không phụ thuộc ngôn ngữ, trong khi UI message có thể dùng `ResourceBundle` theo từng request.
+The domain layer can emit stable error codes (`ORDER_NOT_FOUND`), while the application/presentation layer translates them into localized text. That keeps logs and machine-readable API fields language-independent, while UI messages use `ResourceBundle` per request.
 
-### Test compatibility của translations
+### Testing Translation Compatibility
 
-Các keys trong bundle giống như một API. Nếu đổi `status` thành `state` mà chưa đổi Java code, `getString("status")` sẽ fail runtime. Nên có test kiểm tra required keys và placeholder parity.
+Keys in a bundle act like an API. Renaming `status` to `state` without updating Java code causes `getString("status")` to fail at runtime. Maintain tests checking required keys and placeholder parity.
 
-Phân biệt:
+Distinguish:
 
-- **Functional fallback:** App vẫn hoạt động nhờ lấy key từ parent.
-- **Translation completeness:** File localized đã dịch đủ các câu cần thiết theo yêu cầu sản phẩm.
+- **Functional fallback:** the app keeps running by fetching keys from a parent.
+- **Translation completeness:** localized files have all required sentences translated per product standards.
 
-`bundle.containsKey(key)` có thể trả true chỉ vì root có key; nó **không chứng minh từng file localized đã dịch xong**.
+`bundle.containsKey(key)` can return `true` merely because root has the key; it **does not prove every localized file is completely translated**.
 
-## 17. Kiểm thử tích hợp trên artifact thật
+## 17. Integration Testing on Real Artifacts
 
-| Test | Thiết lập | Kết quả mong đợi |
+| Test | Setup | Expected Result |
 | --- | --- | --- |
-| Directory classpath | Classes + `i18n` cùng trong build/classes | 15/15 PASS |
-| Single JAR | app-all.jar có classes và resources | 15/15 PASS |
-| Separate translations JAR | app-code.jar + translations.jar | 15/15 PASS |
-| Missing translations JAR | Chỉ app-code.jar | MissingResourceException, exit khác 0 |
-| Locale exact | `vi-VN` có file `vi_VN` | `getLocale()` là `vi-VN` |
-| Parent language | Key greeting không có trong `vi_VN` | Lấy từ `vi` |
-| Root fallback key | Key shared không có trong `vi_VN` và `vi` | Lấy root |
-| Locale không được hỗ trợ | `Locale.FRANCE`, no-default-fallback | Trả bundle root |
+| Directory classpath | Classes + `i18n` together in `build/classes` | 15/15 PASS |
+| Single JAR | `app-all.jar` containing classes and resources | 15/15 PASS |
+| Separate translations JAR | `app-code.jar` + `translations.jar` | 15/15 PASS |
+| Missing translations JAR | Only `app-code.jar` | `MissingResourceException`, non-zero exit |
+| Exact locale | `vi-VN` has `vi_VN` file | `getLocale()` is `vi-VN` |
+| Parent language | Key `greeting` absent in `vi_VN` | Retrieved from `vi` |
+| Root fallback key | Key `shared` absent in `vi_VN` and `vi` | Retrieved from root |
+| Unsupported locale | `Locale.FRANCE`, no-default-fallback | Returns root bundle |
 | English | `messages_en.properties` | `status=Ready` |
-| UTF-8 | Tiếng Việt có dấu | Đúng ký tự, không mojibake |
-| MessageFormat | `{0}`, `It''s` | Đúng tên và apostrophe |
-| Missing key | `vi.getString("missing.key")` | Ném MissingResourceException |
-| Missing base | `getBundle("i18n.no_such_bundle")` | Ném MissingResourceException |
-| Cache | Hai lần lookup giống nhau trong fixture | Đã xác minh cache hit |
+| UTF-8 | Accented Vietnamese | Accurate characters, no mojibake |
+| MessageFormat | `{0}`, `It''s` | Proper name and apostrophe |
+| Missing key | `vi.getString("missing.key")` | Throws `MissingResourceException` |
+| Missing base | `getBundle("i18n.no_such_bundle")` | Throws `MissingResourceException` |
+| Cache | Two identical lookups in fixture | Verified cache hit |
 | ClassLoader path | `getResource("i18n/messages_vi.properties")` | Non-null |
-| Duplicate resource entries | Hai JAR trùng file path | Detect collision, không dựa vào merging |
-| Maven/Gradle final artifact | JAR do CI tạo | Entries tồn tại, chạy test bằng chính JAR |
-| Named module migration | Caller named module | Không gọi `Control` overload |
-| Translation completeness | Các keys bắt buộc của từng ngôn ngữ | Report thiếu translation theo policy |
+| Duplicate resource entries | Two JARs sharing file path | Detect collision; do not rely on merging |
+| Maven/Gradle final artifact | CI-built JAR | Entries exist; run tests using that exact JAR |
+| Named-module migration | Named-module caller | Do not invoke `Control` overloads |
+| Translation completeness | Required keys per language | Report missing translations per policy |
 
-### CI nên test từ JAR, không chỉ source directory
+### CI Should Test from the JAR, Not Just Source Directories
 
-Có thể tạo JAR rồi chạy `java -cp ...` với explicit JVM startup flags. Test phải kiểm tra:
+Build the JAR and run `java -cp ...` with explicit JVM startup flags. Tests should verify:
 
 - Process exit status.
-- Stdout chính xác ở positive fixture.
-- MissingResourceException và failure exit ở negative fixture.
-- File entries trong JAR.
-- Resource encoding và characters sau khi load.
-- Behavior trong một môi trường clean, tránh cache/test contamination từ JVM đã chạy lâu.
+- Exact stdout on the positive fixture.
+- `MissingResourceException` and failure exit on the negative fixture.
+- File entries inside the JAR.
+- Resource encoding and loaded characters.
+- Behavior in a clean environment, avoiding cache/test contamination from a long-lived JVM.
 
-Với cùng test fixture Java ở phần 7, stdout chính xác là 15 dòng PASS và `passed=15`, không phụ thuộc locale mặc định vì demo dùng no-default-locale-fallback Control.
+With the Java test fixture in Section 7, exact stdout is 15 `PASS` lines and `passed=15`, independent of default locale because the demo uses the no-default-locale-fallback Control.
 
-## 18. Lỗi thường gặp và cách tránh
+## 18. Common Mistakes and How to Avoid Them
 
-**Lỗi 1: truyền tên file thay vì base name.**  
-Sai `"i18n/messages_vi.properties"`, đúng `"i18n.messages"` cộng với `Locale`.
+**Mistake 1: passing a filename instead of the base name.**  
+Wrong: `"i18n/messages_vi.properties"`; right: `"i18n.messages"` plus `Locale`.
 
-**Lỗi 2: có file trên disk nhưng không có trong runtime classpath.**  
-`javac` không tự copy resources; Maven/Gradle phải package thành artifact; nếu dùng CLI, copy thủ công.
+**Mistake 2: files exist on disk but not on the runtime classpath.**  
+`javac` does not copy resources automatically; Maven/Gradle must package them into artifacts; when using CLI, copy manually.
 
-**Lỗi 3: chỉ đưa app-code.jar lên `-cp`.**  
-Resource family nằm trong translations.jar, nên phải thêm JAR đó vào runtime classpath.
+**Mistake 3: putting only `app-code.jar` on `-cp`.**  
+The resource family lives in `translations.jar`, so that JAR must also be on the runtime classpath.
 
-**Lỗi 4: dùng sai phân cách classpath.**  
-Windows `;`, Linux/macOS `:`. Quote chuỗi trong PowerShell.
+**Mistake 4: using the wrong classpath separator.**  
+Windows `;`, Linux/macOS `:`. Quote strings in PowerShell.
 
-**Lỗi 5: sai tên suffix locale.**  
-`messages_vi_VN.properties` không phải `messages_vi-vn.properties`. Tên file có thể case-sensitive.
+**Mistake 5: wrong locale suffix naming.**  
+`messages_vi_VN.properties`, not `messages_vi-vn.properties`. Filenames can be case-sensitive.
 
-**Lỗi 6: tưởng locale yêu cầu luôn là locale bundle thực tế.**  
-`getLocale()` có thể chỉ parent/root/default fallback; test nó.
+**Mistake 6: assuming the requested locale is always the actual bundle locale.**  
+`getLocale()` may reflect parent/root/default fallback; test it.
 
-**Lỗi 7: hiểu `getNoFallbackControl` là chặn parent lookup.**  
-Nó chặn fallback sang **JVM default locale**, không chặn `vi_VN → vi → root`.
+**Mistake 7: interpreting `getNoFallbackControl` as blocking parent lookup.**  
+It blocks fallback to the **JVM default locale**, not `vi_VN → vi → root`.
 
-**Lỗi 8: dùng `Locale.setDefault` cho từng request.**  
-Default locale thuộc toàn JVM, dễ ảnh hưởng nhiều threads. Truyền explicit locale.
+**Mistake 8: calling `Locale.setDefault` per request.**  
+Default locale is JVM-wide and affects other threads. Pass explicit locales.
 
-**Lỗi 9: dùng `Properties.load(InputStream)` và cho rằng nó có cùng charset contract như `PropertyResourceBundle`.**  
-Đọc Javadoc đúng API. Khi cần strict UTF-8 cho bundles, cấu hình system property trước khi load.
+**Mistake 9: calling `Properties.load(InputStream)` assuming it shares `PropertyResourceBundle`'s charset contract.**  
+Read each API's Javadoc carefully. When strict UTF-8 is needed for bundles, configure the system property before loading.
 
-**Lỗi 10: format `MessageFormat` pattern có apostrophe sai.**  
-`It''s` trong pattern mới tạo `It's`. Test từng translated pattern chứa `'` và `{0}`.
+**Mistake 10: formatting `MessageFormat` patterns with wrong apostrophes.**  
+`It''s` in the pattern produces `It's`. Test every translated pattern containing `'` and `{0}`.
 
-**Lỗi 11: chỉ test `containsKey` rồi bảo đảm dịch đủ.**  
-Key có thể đến từ root parent; coverage cần test trực tiếp nguồn bản dịch theo policy.
+**Mistake 11: testing only `containsKey` to claim complete translation.**  
+Keys can come from the root parent; coverage tests must check the translation sources directly per policy.
 
-**Lỗi 12: cho rằng ResourceBundle tự reload khi chỉnh file.**  
-Cache mặc định; dùng cache invalidation/reload policy hoặc deploy lại.
+**Mistake 12: assuming `ResourceBundle` auto-reloads when editing files.**  
+Default caching applies; use cache invalidation/reload policies or redeploy.
 
-**Lỗi 13: class loader plugin không thấy resources của plugin khác.**  
-Truyền đúng loader hoặc thiết kế ownership rõ. `ResourceBundle.getBundle` không mặc định tìm mọi JAR đang tồn tại.
+**Mistake 13: a plugin class loader cannot see another plugin's resources.**  
+Pass the right loader or clarify ownership. `ResourceBundle.getBundle` does not search every arbitrary JAR by default.
 
-**Lỗi 14: hai JAR cùng chứa resource path và mong keys được merge.**  
-Không có merge tự động. Phát hiện collision trong build pipeline.
+**Mistake 14: two JARs sharing a resource path and expecting keys to merge.**  
+There is no automatic merge. Detect collisions in the build pipeline.
 
-**Lỗi 15: chuyển nguyên `Control` vào named module.**  
-Overloads nhận Control không hỗ trợ trong named modules, cần module-aware API/provider.
+**Mistake 15: moving `Control` verbatim into a named module.**  
+`Control` overloads are unsupported in named modules; use module-aware APIs/providers.
 
-**Lỗi 16: hard-code tiếng Việt trong business logic.**  
-Để message ở resource family, giữ logic và error codes độc lập ngôn ngữ.
+**Mistake 16: hard-coding Vietnamese inside business logic.**  
+Keep messages in resource families; keep logic and error codes language-independent.
 
-**Lỗi 17: dùng `String.format` cho mẫu `{0}` của MessageFormat.**  
-Hai APIs dùng placeholder syntax khác nhau. Lấy template từ ResourceBundle và format đúng công cụ.
+**Mistake 17: using `String.format` on `{0}` `MessageFormat` templates.**  
+The two APIs use different placeholder syntaxes. Fetch templates from `ResourceBundle` and format with the matching tool.
 
-**Lỗi 18: xem bundle resources là nơi giấu secrets.**  
-JAR contents có thể được đọc. Secret/config management phải là cơ chế khác.
+**Mistake 18: treating bundle resources as a place to hide secrets.**  
+JAR contents can be read. Secret/config management must use a separate mechanism.
 
-**Lỗi 19: ép một method `MessageFormat` mutable dùng chung mọi threads.**  
-Không mặc định thread-safe; tạo formatter theo call hoặc kiểm soát concurrency.
+**Mistake 19: sharing a mutable `MessageFormat` across all threads.**  
+Not thread-safe by default; create formatters per call or synchronize access.
 
-**Lỗi 20: bỏ kiểm tra artifact package cuối.**  
-Build/test trong IDE có thể pass vì IDE thêm resource directory, còn release JAR có thể thiếu `i18n`; chạy integration test trên artifact.
+**Mistake 20: skipping verification of the final packaged artifact.**  
+IDE builds/tests may pass because the IDE adds resource directories, while the release JAR may omit `i18n`; run integration tests on the artifact.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Với base name `i18n.messages` và locale `vi-VN`, tên file vùng phù hợp là gì?**  
-`i18n/messages_vi_VN.properties` tại root của một classpath entry.
+**1. For base name `i18n.messages` and locale `vi-VN`, what is the right regional filename?**  
+`i18n/messages_vi_VN.properties` at the root of a classpath entry.
 
-**2. Vì sao không truyền `src/main/resources/i18n/messages` làm base name?**  
-`src/main/resources` là source path, không phải runtime resource path.
+**2. Why shouldn't you pass `src/main/resources/i18n/messages` as the base name?**  
+`src/main/resources` is a source path, not a runtime resource path.
 
-**3. Khi `vi_VN` thiếu key greeting nhưng `vi` có key, ứng dụng lấy ở đâu?**  
-Từ bundle parent `vi`.
+**3. When `vi_VN` lacks key `greeting` while `vi` has it, where does the app get it from?**  
+From parent bundle `vi`.
 
-**4. `Control.getNoFallbackControl` có chặn root key fallback không?**  
-Không. Nó chặn xét **default locale của JVM** khi lookup, vẫn dùng parent chain.
+**4. Does `Control.getNoFallbackControl` block root key fallback?**  
+No. It blocks checking the **JVM's default locale** during lookup, while still using the parent chain.
 
-**5. `getBundle` thành công nhưng `getString("unknown")` có thể fail không?**  
-Có, nếu key không ở bundle/parents; nó ném `MissingResourceException`.
+**5. Can `getBundle` succeed yet `getString("unknown")` fail?**  
+Yes, if the key is absent from the bundle and its parents; it throws `MissingResourceException`.
 
-**6. Java hiện đại có cần `native2ascii` cho toàn bộ tiếng Việt trong `.properties` không?**  
-Không. `PropertyResourceBundle` từ Java 9 đọc UTF-8 mặc định; có policy fallback nếu bytes lỗi.
+**6. Does modern Java require `native2ascii` for all Vietnamese in `.properties`?**  
+No. Since Java 9, `PropertyResourceBundle` reads UTF-8 by default, with a fallback policy if bytes are invalid.
 
-**7. Vì sao phải dùng `MessageFormat` thay vì nối chuỗi với `+` cho mọi bản dịch?**  
-Các ngôn ngữ có trật tự từ khác nhau, và template có placeholders/locale-aware formatting.
+**7. Why use `MessageFormat` instead of `+` string concatenation for all translations?**  
+Languages have different word orders, and templates support placeholders and locale-aware formatting.
 
-**8. Pattern `It''s ready for {0}.` tạo output gì khi input là `Lan`?**  
+**8. What output does pattern `It''s ready for {0}.` produce with input `Lan`?**  
 `It's ready for Lan.`
 
-**9. Muốn class JAR và translation JAR riêng, CLI cần gì?**  
-Cả hai trên runtime classpath, phân tách bằng `:` hoặc `;` theo OS.
+**9. When separating the class JAR and translations JAR, what does the CLI require?**  
+Both on the runtime classpath, separated by `:` or `;` depending on OS.
 
-**10. Dùng `java -cp app-all.jar Main` có bắt buộc JAR manifest `Main-Class` không?**  
-Không. `-cp` và main class explicit là đủ; `java -jar` mới cần executable JAR manifest.
+**10. Does running `java -cp app-all.jar Main` require a `Main-Class` JAR manifest entry?**  
+No. `-cp` with an explicit main class suffices; `java -jar` is what requires an executable JAR manifest.
 
-**11. Vì sao `getResource(...) != null` chưa đủ để kết luận mọi lookup ResourceBundle đúng?**  
-Nó chỉ kiểm tra path cụ thể trong class loader; còn base name, locale, fallback, format, cache và module context.
+**11. Why isn't `getResource(...) != null` enough to conclude all ResourceBundle lookups work?**  
+It only checks a single specific path in one class loader; base name, locale, fallback, format, cache, and module context still apply.
 
-**12. Khi chuyển từ classpath sang named module, có giữ nguyên mọi overload `getBundle(..., Control)` không?**  
-Không. Cần dùng module-aware API và `ResourceBundleProvider` khi thích hợp.
+**12. When migrating from classpath to named modules, can you keep all `getBundle(..., Control)` overloads?**  
+No. Use module-aware APIs and `ResourceBundleProvider` as appropriate.
 
-**13. Tại sao ứng dụng HTTP không nên gọi `Locale.setDefault()` cho từng request?**  
-Vì ảnh hưởng global state của JVM và các request khác.
+**13. Why shouldn't an HTTP application call `Locale.setDefault()` per request?**  
+Because it mutates global JVM state and affects other concurrent requests.
 
-**14. Muốn phát hiện file bị bỏ quên khi deploy, kiểm tra gì?**  
-JAR entries và integration test từ artifact đã package, không chỉ source tree.
+**14. To catch omitted files during deployment, what should you check?**  
+JAR entries and integration tests executed against the packaged artifact, not just the source tree.
 
-**15. `ResourceBundle.clearCache` có làm xuất hiện file trong JAR chưa được đưa vào classpath không?**  
-Không. Cache khác khả năng nhìn thấy resources của loader.
+**15. Does `ResourceBundle.clearCache` make a file in a JAR not yet on the classpath appear?**  
+No. Caching is separate from a loader's resource visibility.
 
-## Tài liệu chính thức đang được duy trì
+## Official Documentation Being Maintained
 
-- [Oracle Java SE 26 — `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): candidate locale lookup, parent key fallback, caching, ClassLoader, named modules và Control.
-- [Oracle Java SE 26 — `ResourceBundle.Control`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): `FORMAT_PROPERTIES`, `getNoFallbackControl`, TTL và reload policy cho unnamed modules.
-- [Oracle Java SE 26 — `PropertyResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): UTF-8/ISO-8859-1 reading behavior, strict charset property.
-- [Oracle Java SE 26 — `MessageFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/MessageFormat.html): patterns, quoting apostrophe, locale và thread-safety.
-- [Oracle Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): `forLanguageTag` và default locale.
-- [Oracle Java SE 26 — `ResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): provider mechanism cho JPMS.
-- [Oracle Java SE 26 — Internationalization Guide](https://docs.oracle.com/en/java/javase/26/intl/internationalization-guide.pdf): i18n API, property resource encoding, classpath và modules.
+- [Oracle Java SE 26 — `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): candidate locale lookup, parent key fallback, caching, ClassLoader, named modules, and Control.
+- [Oracle Java SE 26 — `ResourceBundle.Control`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): `FORMAT_PROPERTIES`, `getNoFallbackControl`, TTL, and reload policy for unnamed modules.
+- [Oracle Java SE 26 — `PropertyResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): UTF-8/ISO-8859-1 reading behavior and strict charset property.
+- [Oracle Java SE 26 — `MessageFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/MessageFormat.html): patterns, apostrophe quoting, locales, and thread safety.
+- [Oracle Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): `forLanguageTag` and default locale.
+- [Oracle Java SE 26 — `ResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): provider mechanism for JPMS.
+- [Oracle Java SE 26 — Internationalization Guide](https://docs.oracle.com/en/java/javase/26/intl/internationalization-guide.pdf): i18n APIs, property resource encoding, classpath, and modules.
 
-**Kết luận:** Trong một ứng dụng classpath Java hiện đại, ResourceBundle hoạt động tốt khi **base name, locale, file paths, encoding và runtime classpath được quản lý rõ ràng**. Viết test cho locale/key fallback, đóng gói resources từ JAR thật, và sử dụng `MessageFormat` khi có parameters. Khi chuyển sang named modules, đọc lại module-specific API thay vì mang nguyên `Control` từ classpath.
+**Conclusion:** In a modern Java classpath application, `ResourceBundle` works reliably when **base names, locales, file paths, encoding, and the runtime classpath are managed explicitly**. Write tests for locale/key fallback, package resources inside real JARs, and use `MessageFormat` when parameters are present. When moving to named modules, review module-specific APIs rather than bringing classpath `Control` code over unchanged.

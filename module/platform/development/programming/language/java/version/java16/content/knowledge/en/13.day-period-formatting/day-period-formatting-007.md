@@ -1,59 +1,59 @@
-# Parse giờ có day period và ảnh hưởng của ResolverStyle
+# Parsing times with day periods and the impact of ResolverStyle
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Định dạng day period. Java 16 bổ sung khả năng định dạng và phân tích day period linh hoạt qua ký hiệu mẫu `B` trong `DateTimeFormatter` và phương thức `appendDayPeriodText` của `DateTimeFormatterBuilder`. Day period có thể biểu diễn các khoảng như buổi sáng, buổi chiều, buổi tối, ban đêm, trưa hoặc nửa đêm tùy locale. Khi parse, thông tin này được kết hợp với giờ và phút để tạo `LocalTime` hoặc được dùng để kiểm tra giờ đã có. Bài học tập trung vào cách parse đúng và vai trò của `ResolverStyle` trong giai đoạn resolve.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Day period formatting. Java 16 added the ability to format and parse flexible day periods via the `B` pattern symbol in `DateTimeFormatter` and the `appendDayPeriodText` method of `DateTimeFormatterBuilder`. Day periods can represent intervals such as morning, afternoon, evening, night, noon, or midnight depending on the locale. During parsing, this information is combined with hours and minutes to create a `LocalTime` or used to validate an existing hour. This lesson focuses on proper parsing and the role of `ResolverStyle` during the resolution phase.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt day period linh hoạt với AM/PM truyền thống.
-- Dùng ký hiệu `B` để format và parse giờ theo locale.
-- Kết hợp day period với giờ 12 tiếng hoặc kiểm tra giờ 24 tiếng.
-- Giải thích hai giai đoạn parse và resolve của `DateTimeFormatter`.
-- Phân biệt hành vi của `STRICT`, `SMART` và `LENIENT` khi day period mâu thuẫn với giờ.
-- Hiểu cách parse khi đầu vào chỉ có day period mà không có giờ.
-- Viết test cho dữ liệu hợp lệ, xung đột, thiếu trường và locale khác nhau.
+- Distinguish flexible day periods from traditional AM/PM.
+- Use the `B` symbol to format and parse times by locale.
+- Combine a day period with a 12-hour clock or validate a 24-hour clock.
+- Explain the two phases of `DateTimeFormatter`: parse and resolve.
+- Distinguish the behavior of `STRICT`, `SMART`, and `LENIENT` when a day period conflicts with the hour.
+- Understand how parsing works when input contains only a day period without an hour.
+- Write tests for valid data, conflicts, missing fields, and different locales.
 
-## 1. Day period là gì?
+## 1. What is a day period?
 
-Day period là cách chia ngày thành những khoảng thời gian có tên theo ngôn ngữ và quy ước địa phương. Ví dụ tiếng Anh có thể hiển thị:
+A day period is a way of dividing the day into named time intervals according to language and local conventions. For example, English may display:
 
-- `in the morning` — buổi sáng.
-- `in the afternoon` — buổi chiều.
-- `in the evening` — buổi tối.
-- `at night` — ban đêm.
-- `noon` — buổi trưa.
-- `midnight` — nửa đêm.
+- `in the morning` — morning.
+- `in the afternoon` — afternoon.
+- `in the evening` — evening.
+- `at night` — night.
+- `noon` — noon.
+- `midnight` — midnight.
 
-Các khoảng này không nhất thiết chia ngày thành hai nửa cố định như AM và PM. Ranh giới và cách hiển thị phụ thuộc locale và dữ liệu locale của JDK. Một locale có thể phân biệt buổi sáng, buổi chiều, buổi tối và ban đêm; locale khác có thể có cách chia hoặc tên gọi khác.
+These intervals do not necessarily divide the day into two fixed halves like AM and PM. Boundaries and display text depend on the locale and the JDK's locale data. One locale may distinguish morning, afternoon, evening, and night; another locale may have different divisions or names.
 
-### 1.1. Phân biệt `a` và `B`
+### 1.1. Distinguishing `a` and `B`
 
-Trong mẫu của `DateTimeFormatter`:
+In `DateTimeFormatter` patterns:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 |---|---|---|
-| `a` | AM/PM của ngày | `AM`, `PM` |
-| `B` | Day period linh hoạt theo locale | `in the morning`, `at night` |
-| `h` | Giờ đồng hồ trong nửa ngày, từ 1 đến 12 | `1` đến `12` |
-| `K` | Giờ trong nửa ngày, từ 0 đến 11 | `0` đến `11` |
-| `H` | Giờ trong ngày, từ 0 đến 23 | `0` đến `23` |
-| `k` | Giờ đồng hồ trong ngày, từ 1 đến 24 | `1` đến `24` |
-| `m` | Phút trong giờ | `00` đến `59` |
+| `a` | AM/PM of day | `AM`, `PM` |
+| `B` | Flexible day period by locale | `in the morning`, `at night` |
+| `h` | Clock hour within half-day, from 1 to 12 | `1` to `12` |
+| `K` | Hour within half-day, from 0 to 11 | `0` to `11` |
+| `H` | Hour of day, from 0 to 23 | `0` to `23` |
+| `k` | Clock hour of day, from 1 to 24 | `1` to `24` |
+| `m` | Minute of hour | `00` to `59` |
 
-`a` chỉ cho biết giờ thuộc AM hay PM. `B` có thể cung cấp thêm ngữ nghĩa như morning, afternoon, evening hoặc night. Do đó, `B` không phải cách viết khác của `a`.
+`a` only indicates whether the hour is AM or PM. `B` can provide additional semantics such as morning, afternoon, evening, or night. Therefore, `B` is not merely another way of writing `a`.
 
-Ví dụ, với locale tiếng Anh Mỹ, `2:30 in the afternoon` có thể được hiểu là 14:30. Day period giúp phân giải giờ 12 tiếng thành giờ trong ngày.
+For example, with the US English locale, `2:30 in the afternoon` can be interpreted as 14:30. The day period helps resolve a 12-hour clock hour into the hour of day.
 
-### 1.2. Ký hiệu B có từ Java 16
+### 1.2. Symbol B introduced in Java 16
 
-Java 16 bổ sung pattern letter `B` cho day period trong `DateTimeFormatter`. Khả năng tương ứng cũng có trong `DateTimeFormatterBuilder.appendDayPeriodText(TextStyle)`.
+Java 16 added pattern letter `B` for day periods in `DateTimeFormatter`. The corresponding capability is also available in `DateTimeFormatterBuilder.appendDayPeriodText(TextStyle)`.
 
-Đây là API của `java.time` và vẫn dùng được trong Java hiện đại. Khi biên dịch hoặc chạy trên Java 15 trở xuống, không thể giả định ký hiệu `B` được hỗ trợ.
+This is a `java.time` API and remains usable in modern Java. When compiling or running on Java 15 or earlier, you cannot assume the `B` symbol is supported.
 
-## 2. Format giờ bằng day period
+## 2. Formatting times with day periods
 
-Ví dụ dùng `Locale.US` để định dạng `LocalTime`:
+Example using `Locale.US` to format a `LocalTime`:
 
 ```java
 import java.time.LocalTime;
@@ -73,17 +73,17 @@ public class DayPeriodFormatDemo {
 }
 ```
 
-Với dữ liệu locale tiếng Anh Mỹ thường gặp, kết quả có dạng:
+With typical US English locale data, the output looks like:
 
 ```text
 2:30 in the afternoon
 ```
 
-Kết quả thực tế phụ thuộc locale data của JDK. Không nên xem câu chữ ví dụ là chuỗi cố định cho mọi locale hoặc mọi môi trường.
+Actual results depend on the JDK's locale data. Do not treat example phrasing as a fixed string across all locales or environments.
 
-### 2.1. Chọn locale tường minh
+### 2.1. Choosing a locale explicitly
 
-Không nên phụ thuộc locale mặc định của máy chạy ứng dụng khi định dạng hoặc parse dữ liệu người dùng. Hãy truyền locale phù hợp với ngôn ngữ của giao diện:
+Do not rely on the host machine's default locale when formatting or parsing user data. Pass the locale matching the UI language:
 
 ```java
 DateTimeFormatter english = DateTimeFormatter.ofPattern("h:mm B", Locale.US);
@@ -93,13 +93,13 @@ DateTimeFormatter vietnamese = DateTimeFormatter.ofPattern(
 );
 ```
 
-Hai formatter có thể hiển thị day period khác nhau. Không giả định tiếng Việt luôn có cùng số khoảng hoặc cách diễn đạt với tiếng Anh.
+The two formatters may display different day periods. Do not assume Vietnamese always has the same number of periods or phrasing as English.
 
-`DateTimeFormatter` là immutable và thread-safe, nên có thể tái sử dụng formatter đã cấu hình trong nhiều lời gọi. Nếu ứng dụng hỗ trợ nhiều locale, có thể giữ formatter riêng cho từng locale thay vì thay đổi locale mặc định toàn tiến trình.
+`DateTimeFormatter` is immutable and thread-safe, so configured formatters can be reused across many calls. If an application supports multiple locales, keep a separate formatter per locale instead of changing the process-wide default locale.
 
-### 2.2. Dùng DateTimeFormatterBuilder
+### 2.2. Using DateTimeFormatterBuilder
 
-Nếu muốn tạo formatter theo từng thành phần, dùng `appendDayPeriodText`:
+If you want to build a formatter piece by piece, use `appendDayPeriodText`:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -113,17 +113,17 @@ DateTimeFormatter formatter = new DateTimeFormatterBuilder()
         .toFormatter(Locale.US);
 ```
 
-`TextStyle.FULL` yêu cầu dạng văn bản đầy đủ. `TextStyle.SHORT` hoặc `NARROW` có thể tạo cách hiển thị ngắn hơn nếu locale cung cấp. Dùng pattern `B` thường ngắn gọn hơn; builder hữu ích khi cần ghép formatter phức tạp hoặc tạo các phần optional.
+`TextStyle.FULL` requests the full text form. `TextStyle.SHORT` or `NARROW` can produce shorter displays if the locale provides them. Using pattern `B` is usually more concise; the builder is helpful when assembling complex formatters or creating optional sections.
 
-## 3. Parse giờ 12 tiếng kết hợp với day period
+## 3. Parsing 12-hour times combined with day periods
 
-Khi parse, pattern `h:mm B` cung cấp:
+When parsing, the `h:mm B` pattern provides:
 
-- `h` — giờ trong nửa ngày.
-- `m` — phút.
-- `B` — day period theo locale.
+- `h` — hour within the half-day.
+- `m` — minute.
+- `B` — day period by locale.
 
-Resolver kết hợp giờ 12 tiếng với day period để suy ra `HOUR_OF_DAY`. Ví dụ:
+The resolver combines the 12-hour clock hour with the day period to derive `HOUR_OF_DAY`. Example:
 
 ```java
 import java.time.LocalTime;
@@ -147,9 +147,9 @@ public class DayPeriodParseDemo {
 }
 ```
 
-Với locale và day period tương ứng, `h` được kết hợp với `B` để xác định giờ trong ngày. Ví dụ `2:30 in the afternoon` cho kết quả 14:30.
+With the matching locale and day period, `h` is combined with `B` to determine the hour of day. For example, `2:30 in the afternoon` yields 14:30.
 
-Một ví dụ khác:
+Another example:
 
 ```java
 LocalTime morning = LocalTime.parse(
@@ -163,19 +163,19 @@ LocalTime night = LocalTime.parse(
 );
 ```
 
-Các giá trị thường tương ứng với 10:15 và 22:15 trong locale tiếng Anh Mỹ. Ranh giới day period cụ thể do locale data quyết định; không tự suy luận rằng mọi giờ tối đều thuộc cùng một khoảng ở mọi ngôn ngữ.
+These values typically correspond to 10:15 and 22:15 in the US English locale. Specific day-period boundaries are decided by locale data; do not infer that all evening hours belong to the same period in every language.
 
-### 3.1. Vì sao h và B có thể tạo ra một giờ duy nhất?
+### 3.1. Why can h and B produce a unique hour?
 
-Trường `h` chỉ có thể biểu diễn một giờ trong chu kỳ 12 tiếng. Khi có `B`, resolver dùng day period để xác định giờ trong ngày phù hợp. Theo hợp đồng của API, nếu `HOUR_OF_AMPM` hiện diện, nó được kết hợp với day period để tạo `HOUR_OF_DAY`, có xét tới `MINUTE_OF_HOUR` nếu có.
+The `h` field can only represent an hour in a 12-hour cycle. When `B` is present, the resolver uses the day period to determine the corresponding hour of day. By the API contract, if `HOUR_OF_AMPM` is present, it is combined with the day period to yield `HOUR_OF_DAY`, taking `MINUTE_OF_HOUR` into account if present.
 
-Nếu đầu vào chỉ có `h` mà không có `a` hoặc `B`, thông tin AM/PM có thể chưa đủ để xác định một `LocalTime` duy nhất. Khi cần parse giờ 12 tiếng, hãy đưa chỉ báo AM/PM hoặc day period vào mẫu.
+If the input has only `h` without `a` or `B`, the AM/PM information may be insufficient to determine a unique `LocalTime`. When parsing 12-hour times is needed, include an AM/PM or day-period indicator in the pattern.
 
-## 4. Parse giờ 24 tiếng và dùng day period để kiểm tra
+## 4. Parsing 24-hour times and using day periods for validation
 
-Khác với `h`, `H` đã biểu diễn giờ trong ngày từ 0 đến 23. Khi parse mẫu có cả `H` và `B`, resolver không dùng day period để đổi giờ sang nửa ngày khác. Nó kiểm tra giờ đã parse có thuộc day period đó hay không, có xét phút nếu có.
+Unlike `h`, `H` already represents the hour of day from 0 to 23. When parsing a pattern containing both `H` and `B`, the resolver does not use the day period to shift the hour to the other half of the day. It checks whether the parsed hour falls within that day period, considering minutes if present.
 
-Ví dụ formatter:
+Formatter example:
 
 ```java
 DateTimeFormatter formatter = DateTimeFormatter
@@ -183,7 +183,7 @@ DateTimeFormatter formatter = DateTimeFormatter
         .withResolverStyle(ResolverStyle.STRICT);
 ```
 
-Chuỗi `14:30 in the afternoon` nhất quán: giờ 14:30 thuộc day period buổi chiều trong locale tương ứng. Chuỗi `10:30 in the afternoon` mâu thuẫn: giờ 10:30 không thuộc day period được ghi.
+The string `14:30 in the afternoon` is consistent: 14:30 falls within the afternoon day period in the corresponding locale. The string `10:30 in the afternoon` conflicts: 10:30 does not belong to the stated day period.
 
 ```java
 LocalTime valid = LocalTime.parse(
@@ -191,98 +191,98 @@ LocalTime valid = LocalTime.parse(
         formatter
 );
 
-// Lỗi resolve: 10:30 không khớp "in the afternoon".
+// Resolution error: 10:30 does not match "in the afternoon".
 LocalTime invalid = LocalTime.parse(
         "10:30 in the afternoon",
         formatter
 );
 ```
 
-Ở chế độ `STRICT`, trường hợp mâu thuẫn bị từ chối trong giai đoạn resolve. Chế độ `SMART` cũng từ chối xung đột day period với `HOUR_OF_DAY`. `LENIENT` có hành vi riêng: nó bỏ qua day period khi đã có giờ trong ngày mâu thuẫn, như trình bày ở phần tiếp theo.
+In `STRICT` mode, the conflicting case is rejected during the resolution phase. `SMART` mode also rejects conflicts between a day period and `HOUR_OF_DAY`. `LENIENT` has its own behavior: it ignores the day period when a conflicting hour of day is already present, as described in the next section.
 
-Không dùng `H` và `B` nếu mục tiêu là để day period chọn nửa ngày cho giờ 12 tiếng. Trong trường hợp đó, dùng `h` kết hợp `B`.
+Do not use `H` and `B` if the goal is for the day period to choose the half of the day for a 12-hour clock. In that case, use `h` combined with `B`.
 
-## 5. DateTimeFormatter parse theo hai giai đoạn
+## 5. DateTimeFormatter parses in two phases
 
-Để hiểu ảnh hưởng của `ResolverStyle`, cần phân biệt parse và resolve.
+To understand the impact of `ResolverStyle`, you need to distinguish parsing from resolution.
 
 ```text
-Văn bản đầu vào
+Input text
       |
       v
 Phase 1: Parse
-- Đọc chữ số, dấu phân cách và day period text
-- Ghi các field đã nhận diện
+- Read digits, separators, and day period text
+- Record recognized fields
       |
       v
 Map<Field, Value>
       |
       v
 Phase 2: Resolve
-- Kết hợp giờ 12 tiếng với day period
-- Kiểm tra giờ 24 tiếng có khớp day period
-- Xử lý giá trị theo ResolverStyle
+- Combine 12-hour clock hour with day period
+- Check whether 24-hour clock hour matches day period
+- Process values according to ResolverStyle
       |
       v
-LocalTime hoặc lỗi
+LocalTime or error
 ```
 
-**Phase 1 — Parse:** formatter đọc chuỗi theo pattern, locale và quy tắc văn bản. Ví dụ, nó nhận diện phần giờ, phút và tên day period.
+**Phase 1 — Parse:** the formatter reads the string according to the pattern, locale, and text rules. For instance, it recognizes the hour, minute, and day-period name.
 
-**Phase 2 — Resolve:** các field đã parse được kết hợp và xác thực để tạo kiểu thời gian như `LocalTime`. `ResolverStyle` điều khiển giai đoạn này.
+**Phase 2 — Resolve:** the parsed fields are combined and validated to create a temporal type such as `LocalTime`. `ResolverStyle` governs this phase.
 
-Do đó, `ResolverStyle.LENIENT` không có nghĩa mọi chuỗi tùy ý đều được chấp nhận. Chuỗi vẫn phải khớp pattern và văn bản day period phải được nhận diện theo locale. LENIENT điều chỉnh giai đoạn resolve, không bỏ qua lỗi cú pháp của phase 1.
+Therefore, `ResolverStyle.LENIENT` does not mean arbitrary strings are accepted. The string must still match the pattern and the day-period text must be recognized for the locale. LENIENT adjusts the resolution phase; it does not skip syntax errors in phase 1.
 
 ### 5.1. STRICT
 
-`STRICT` yêu cầu dữ liệu resolve nhất quán và nằm trong miền hợp lệ.
+`STRICT` requires resolved data to be consistent and within valid ranges.
 
-Với day period:
+For day periods:
 
-- `h:mm B` có thể kết hợp giờ 12 tiếng với day period để tạo giờ trong ngày.
-- `H:mm B` được kiểm tra xem giờ đã có có thuộc day period không.
-- Nếu `HOUR_OF_DAY` xung đột với day period, parse bị từ chối.
-- Nếu chỉ có day period mà không có giờ/phút/giây/nano, resolver không tự chọn midpoint để tạo giờ.
+- `h:mm B` can combine a 12-hour clock hour with the day period to produce the hour of day.
+- `H:mm B` checks whether the provided hour belongs to the day period.
+- If `HOUR_OF_DAY` conflicts with the day period, parsing is rejected.
+- If only the day period is present without hour/minute/second/nano, the resolver does not automatically pick a midpoint to create an hour.
 
-STRICT phù hợp khi dữ liệu đầu vào phải phản ánh chính xác giờ mà người gửi định cung cấp.
+STRICT is appropriate when input data must accurately reflect the time the sender intended to supply.
 
 ### 5.2. SMART
 
-`SMART` là resolver style mặc định của `DateTimeFormatter` nếu không cấu hình khác. Nó áp dụng quy tắc thông minh theo từng field.
+`SMART` is the default resolver style of `DateTimeFormatter` when not otherwise configured. It applies smart rules per field.
 
-Với day period, một điểm cần nhớ là `SMART` vẫn từ chối xung đột giữa `HOUR_OF_DAY` và day period. SMART không tự sửa giờ 10:30 thành 14:30 chỉ vì chuỗi ghi `in the afternoon`.
+For day periods, an important point to remember is that `SMART` still rejects conflicts between `HOUR_OF_DAY` and the day period. SMART does not automatically rewrite 10:30 to 14:30 just because the string says `in the afternoon`.
 
-Nếu chỉ có day period mà không có giờ, phút, giây hoặc nano, SMART có thể chọn midpoint của khoảng day period để tạo giờ. Đây là quy tắc được định nghĩa cho trường hợp chỉ parse day period.
+If only a day period is present without hour, minute, second, or nano, SMART can select the midpoint of the day-period interval to produce a time. This is the defined rule for parsing a day period alone.
 
 ### 5.3. LENIENT
 
-`LENIENT` cho phép resolver nới lỏng một số quy tắc. Với day period:
+`LENIENT` allows the resolver to relax certain rules. For day periods:
 
-- Nếu đã có `HOUR_OF_DAY` và giờ đó mâu thuẫn với day period, day period bị bỏ qua và không phát sinh lỗi xung đột.
-- Nếu chỉ có day period, resolver chọn midpoint của khoảng day period.
-- Văn bản đầu vào vẫn phải được parse theo pattern và locale.
+- If `HOUR_OF_DAY` is already present and that hour conflicts with the day period, the day period is ignored and no conflict error is thrown.
+- If only a day period is present, the resolver picks the midpoint of the day-period interval.
+- Input text must still be parsed according to the pattern and locale.
 
-LENIENT hữu ích khi day period chỉ là gợi ý phụ trong dữ liệu đầu vào và ứng dụng quyết định ưu tiên giờ 24 tiếng. Với dữ liệu cần chính xác, không nên chọn LENIENT chỉ để làm cho chuỗi lỗi được chấp nhận.
+LENIENT is useful when the day period is only a secondary hint in the input data and the application decides to prioritize the 24-hour clock hour. For data requiring accuracy, do not choose LENIENT merely to make invalid strings pass.
 
-### 5.4. Bảng so sánh hành vi
+### 5.4. Behavior comparison table
 
-| Trường hợp parse | STRICT | SMART | LENIENT |
+| Parse scenario | STRICT | SMART | LENIENT |
 |---|---|---|---|
-| `h:mm B` có giờ 12 tiếng và day period hợp lệ | Kết hợp thành giờ trong ngày | Kết hợp thành giờ trong ngày | Kết hợp thành giờ trong ngày |
-| `H:mm B` có giờ khớp day period | Chấp nhận | Chấp nhận | Chấp nhận |
-| `H:mm B` có giờ mâu thuẫn day period | Ném lỗi resolve | Ném lỗi resolve | Bỏ qua day period |
-| Chỉ có `B`, không có trường giờ/phút/giây/nano | Không tự tạo midpoint | Chọn midpoint | Chọn midpoint |
-| Văn bản day period không nhận diện được theo locale | Lỗi parse | Lỗi parse | Lỗi parse |
+| `h:mm B` with valid 12-hour clock hour and day period | Combines into hour of day | Combines into hour of day | Combines into hour of day |
+| `H:mm B` with hour matching day period | Accepted | Accepted | Accepted |
+| `H:mm B` with hour conflicting with day period | Throws resolution error | Throws resolution error | Ignores day period |
+| Only `B`, no hour/minute/second/nano fields | Does not create midpoint | Picks midpoint | Picks midpoint |
+| Day-period text unrecognized for locale | Parse error | Parse error | Parse error |
 
-Điểm khác biệt quan trọng nhất khi có `HOUR_OF_DAY` là STRICT và SMART đều từ chối xung đột, trong khi LENIENT bỏ qua day period. Đừng suy luận hành vi của day period chỉ từ ví dụ SMART xử lý ngày tháng; từng field có quy tắc resolve riêng.
+The most important difference when `HOUR_OF_DAY` is present is that STRICT and SMART both reject conflicts, while LENIENT ignores the day period. Do not infer day-period behavior solely from examples of SMART handling calendar dates; each field has its own resolution rules.
 
-## 6. Chỉ parse day period mà không có giờ
+## 6. Parsing only a day period without an hour
 
-Một trường hợp đặc biệt là đầu vào chỉ có tên day period, ví dụ `at night`. API có thể chọn midpoint của khoảng day period trong `SMART` và `LENIENT`.
+A special case is when input contains only a day-period name, such as `at night`. The API can pick the midpoint of the day-period interval in `SMART` and `LENIENT`.
 
-Theo tài liệu API, ví dụ một day period kiểu `night1` có khoảng từ 21:00 đến 06:00 thì midpoint là 01:30. Khoảng thực tế và văn bản tương ứng phụ thuộc locale.
+According to the API documentation, for example, if a `night1` day period spans 21:00 to 06:00, the midpoint is 01:30. Actual intervals and corresponding text depend on the locale.
 
-Ví dụ với locale tiếng Anh Mỹ:
+Example with the US English locale:
 
 ```java
 import java.time.LocalTime;
@@ -297,34 +297,34 @@ DateTimeFormatter periodOnly = DateTimeFormatter
 LocalTime representativeTime = LocalTime.parse("at night", periodOnly);
 ```
 
-Với day period tương ứng kiểu `night1`, giờ đại diện có thể là 01:30. Đây là midpoint được chọn để đại diện cho khoảng thời gian, không phải thời điểm chính xác mà người dùng đã cung cấp.
+With the corresponding `night1` day period, the representative time may be 01:30. This is a midpoint chosen to represent the interval, not an exact point in time provided by the user.
 
-Ở `STRICT`, chỉ có day period không đủ thông tin để tạo `LocalTime` vì không có `HOUR_OF_DAY` được resolve. Nếu nghiệp vụ cần một thời điểm chính xác, yêu cầu người dùng nhập giờ và phút thay vì tự dùng midpoint.
+In `STRICT`, having only a day period lacks enough information to create a `LocalTime` because no `HOUR_OF_DAY` is resolved. If the business logic needs an exact time, require users to enter hours and minutes instead of relying on a midpoint.
 
-### 6.1. Vì sao midpoint không phải giờ thực tế?
+### 6.1. Why is a midpoint not an actual time?
 
-Day period là một khoảng, không phải một instant. Ví dụ “buổi chiều” có thể kéo dài nhiều giờ. Chọn midpoint chỉ là quy tắc resolve để có thể tạo một `LocalTime` khi input chỉ có khoảng thời gian.
+A day period is an interval, not an instant. For example, “in the afternoon” can span several hours. Picking a midpoint is just a resolution rule so a `LocalTime` can be produced when input contains only a period.
 
-Không dùng kết quả midpoint để:
+Do not use the midpoint result to:
 
-- Ghi nhận thời điểm giao dịch.
-- Tính thời lượng hoặc deadline chính xác.
-- Lên lịch gửi thông báo chính xác đến phút.
-- Thay thế giờ do người dùng thực sự nhập.
+- Record transaction timestamps.
+- Calculate exact durations or deadlines.
+- Schedule notifications down to the minute.
+- Replace the time a user actually entered.
 
-Nếu chỉ biết day period, giữ nguyên thông tin đó như một trạng thái/khoảng thời gian ở mô hình nghiệp vụ thay vì giả vờ đã biết giờ cụ thể.
+If only the day period is known, preserve that information as a state or time-range concept in the business model rather than pretending a specific hour is known.
 
-## 7. Trường hợp noon và midnight
+## 7. Noon and midnight cases
 
-Day period có thể bao gồm những loại đặc biệt như `noon` và `midnight`. API quy định loại `midnight` cho phép cả `00:00` ở đầu ngày và `24:00` ở cuối ngày nếu giờ resolve phù hợp.
+Day periods can include special types such as `noon` and `midnight`. The API specifies that the `midnight` type allows both `00:00` at the start of the day and `24:00` at the end of the day if consistent with the resolved hour.
 
-`24:00` có ý nghĩa “kết thúc ngày”, không giống một giờ thông thường trong `LocalTime` vì `LocalTime` chỉ biểu diễn từ 00:00 đến trước 24:00. Khi parse theo SMART với ngữ cảnh ngày giờ, formatter có thể xử lý 24:00 như nửa đêm đầu ngày tiếp theo và cung cấp thông tin excess day. Với riêng `LocalTime`, kết quả cuối cùng là 00:00 vì kiểu này không giữ ngày.
+`24:00` means “end of day”, unlike an ordinary hour in `LocalTime` since `LocalTime` only represents 00:00 until before 24:00. When parsing in SMART mode with date-time context, the formatter can treat 24:00 as midnight at the start of the next day and provide excess-day information. For `LocalTime` alone, the final result is 00:00 because this type does not hold a date.
 
-Không tự viết logic kiểm tra chuỗi `midnight` bằng cách so sánh text. Hãy để formatter và locale resolver thực hiện quy tắc theo API.
+Do not write custom logic checking the string `midnight` by text comparison. Let the formatter and locale resolver enforce the rules per the API.
 
-## 8. Viết test cho ResolverStyle
+## 8. Writing tests for ResolverStyle
 
-Nên kiểm thử từng hợp đồng resolve riêng biệt. Ví dụ dùng JUnit 5:
+Each resolution contract should be tested separately. Example using JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -393,13 +393,13 @@ class DayPeriodResolverTest {
 }
 ```
 
-Các test dùng locale tường minh để kết quả không phụ thuộc locale mặc định của máy. Câu chữ day period vẫn dựa trên locale data của JDK đang chạy; nếu ứng dụng hỗ trợ nhiều JDK hoặc nhiều locale provider, hãy kiểm thử với môi trường triển khai thực tế.
+The tests use an explicit locale so results do not depend on the machine's default locale. Day-period phrasing still relies on the running JDK's locale data; if the application supports multiple JDKs or multiple locale providers, test against actual deployment environments.
 
-### 8.1. Kiểm thử midpoint khi chỉ có day period
+### 8.1. Testing midpoint when only a day period is present
 
-Có thể bổ sung test riêng cho trường hợp chỉ parse day period:
+You can add a separate test for parsing only a day period:
 
-Đặt method này bên trong class `DayPeriodResolverTest` ở phần trên:
+Place this method inside the `DayPeriodResolverTest` class above:
 
 ```java
 @Test
@@ -414,15 +414,15 @@ void smartUsesMidpointWhenOnlyDayPeriodIsParsed() {
 }
 ```
 
-Assertion `01:30` phù hợp với dữ liệu locale trong đó `night1` là khoảng 21:00–06:00. Nếu locale data khác, midpoint cũng có thể khác. Với test đa môi trường, có thể kiểm tra chính sách resolve bằng locale data được cố định trong môi trường test hoặc kiểm tra kết quả theo dữ liệu locale đang dùng.
+The `01:30` assertion matches locale data where `night1` spans 21:00–06:00. If locale data differs, the midpoint may differ as well. For cross-environment tests, you can test resolution policy with pinned locale data in the test environment or verify results against the active locale data.
 
-Không viết test yêu cầu mọi locale đều trả cùng một midpoint cho `B`.
+Do not write tests requiring every locale to return the exact same midpoint for `B`.
 
-### 8.2. Kiểm thử strict không tự suy ra midpoint
+### 8.2. Testing that strict does not infer a midpoint
 
-Nếu formatter chỉ chứa `B` và dùng STRICT, không có giờ để tạo `LocalTime`:
+If the formatter contains only `B` and uses STRICT, there is no hour to create a `LocalTime`:
 
-Đây là method test bổ sung trong cùng class `DayPeriodResolverTest`:
+This is an additional test method in the same `DayPeriodResolverTest` class:
 
 ```java
 @Test
@@ -438,72 +438,72 @@ void strictCannotCreateLocalTimeFromDayPeriodAlone() {
 }
 ```
 
-Test này kiểm tra rằng ứng dụng không vô tình dùng midpoint khi chính sách yêu cầu giờ cụ thể. Nếu API chỉ cần giữ field đã parse mà chưa resolve, có thể dùng phương thức parse cấp thấp phù hợp, nhưng không nên nhầm kết quả chưa resolve với một `LocalTime` hoàn chỉnh.
+This test checks that the application does not accidentally use a midpoint when policy requires a specific hour. If an API only needs to retain parsed fields without resolving yet, an appropriate low-level parse method can be used, but an unresolved result should not be mistaken for a complete `LocalTime`.
 
-## 9. Những lỗi thường gặp
+## 9. Common errors
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | Resolution |
 |---|---|---|
-| Xem `B` giống `a` | `B` biểu diễn day period linh hoạt, `a` chỉ AM/PM | Chọn pattern theo ý nghĩa dữ liệu |
-| Parse `h:mm` mà không có AM/PM hoặc day period | Có thể không xác định được giờ trong ngày | Bổ sung `a` hoặc `B` |
-| Dùng `HH:mm B` để day period tự sửa giờ | `H` đã là giờ trong ngày; `B` dùng để kiểm tra | Dùng `h:mm B` nếu cần suy ra nửa ngày |
-| Nghĩ SMART luôn tự sửa xung đột | Với `HOUR_OF_DAY` và day period, SMART cũng ném lỗi khi mâu thuẫn | Chọn resolver theo hợp đồng |
-| Nghĩ LENIENT bỏ qua mọi lỗi chuỗi | LENIENT chỉ nới lỏng phase resolve; phase parse vẫn phải khớp | Kiểm tra pattern và locale riêng |
-| Dùng midpoint làm giờ thực tế | Midpoint chỉ đại diện cho khoảng day period | Yêu cầu giờ cụ thể nếu cần độ chính xác |
-| Dùng locale mặc định của server | Kết quả có thể khác theo máy chạy | Truyền `Locale` tường minh |
-| Hard-code câu chữ `in the afternoon` cho mọi locale | Tên day period phụ thuộc locale data | Dùng formatter và locale tương ứng |
-| So sánh chuỗi đã format trên mọi JDK | Locale data có thể khác theo môi trường | Test parse/format theo locale và JDK mục tiêu |
+| Treating `B` the same as `a` | `B` represents flexible day periods; `a` is AM/PM only | Choose the pattern according to data semantics |
+| Parsing `h:mm` without AM/PM or day period | May be unable to determine the hour of day | Add `a` or `B` |
+| Using `HH:mm B` expecting the day period to adjust the hour | `H` is already the hour of day; `B` is used for validation | Use `h:mm B` if deriving the half of day is needed |
+| Thinking SMART always fixes conflicts automatically | For `HOUR_OF_DAY` and day period, SMART also throws on conflict | Choose resolver according to contract |
+| Thinking LENIENT ignores any string errors | LENIENT only relaxes the resolution phase; parsing phase must still match | Check pattern and locale separately |
+| Using midpoint as an actual time | Midpoint only represents a day-period interval | Require a specific hour if precision is needed |
+| Using server default locale | Results can differ depending on the host machine | Pass `Locale` explicitly |
+| Hard-coding `in the afternoon` for all locales | Day-period names depend on locale data | Use the appropriate formatter and locale |
+| Comparing formatted strings across all JDKs | Locale data can differ across environments | Test parse/format for target locales and JDKs |
 
-## 10. Khi nào nên dùng day period?
+## 10. When should you use day periods?
 
-Day period phù hợp khi hiển thị hoặc nhận giờ theo cách diễn đạt tự nhiên của người dùng:
+Day periods are suitable when displaying or accepting times in natural user phrasing:
 
-- Biểu mẫu đặt lịch cho phép nhập “2:30 in the afternoon”.
-- Giao diện hiển thị giờ phù hợp với ngôn ngữ của người dùng.
-- Ứng dụng cần diễn giải “at night” thành một khoảng thời gian mang tính mô tả.
-- Dữ liệu nhập có giờ 12 tiếng và cần day period để xác định AM/PM chi tiết hơn.
+- Scheduling forms allowing inputs like “2:30 in the afternoon”.
+- UIs displaying times matching the user's language.
+- Applications needing to interpret “at night” as a descriptive time range.
+- Inputs with 12-hour clock hours needing a day period for finer AM/PM disambiguation.
 
-Không nên dùng day period làm định dạng trao đổi máy-máy nếu cần biểu diễn giờ chính xác, ổn định. Với dữ liệu hệ thống, `LocalTime` có thể được serialize theo định dạng ISO-8601 như `14:30`; nếu cần ngày và múi giờ, chọn kiểu phù hợp như `LocalDateTime`, `OffsetDateTime` hoặc `ZonedDateTime` theo semantics nghiệp vụ.
+Day periods should not be used as a machine-to-machine exchange format when exact, stable time representation is required. For system data, `LocalTime` can be serialized in ISO-8601 format such as `14:30`; if date and time zone are needed, choose an appropriate type such as `LocalDateTime`, `OffsetDateTime`, or `ZonedDateTime` per business semantics.
 
-Day period không chứa ngày hoặc múi giờ. `14:30` trong một ngày cụ thể và múi giờ cụ thể có ý nghĩa khác với “in the afternoon” không có ngày, offset hoặc zone.
+Day periods do not contain a date or time zone. `14:30` on a specific date and time zone means something different from “in the afternoon” without a date, offset, or zone.
 
-## 11. Checklist parse day period
+## 11. Day period parsing checklist
 
-Trước khi đưa formatter vào ứng dụng, hãy kiểm tra:
+Before putting the formatter into an application, verify:
 
-1. Runtime mục tiêu là Java 16 trở lên để hỗ trợ pattern `B`?
-2. Đã chọn locale tường minh chưa?
-3. Đầu vào dùng giờ 12 tiếng (`h`) hay giờ 24 tiếng (`H`)?
-4. Day period có vai trò suy ra giờ hay chỉ xác thực giờ đã có?
-5. ResolverStyle có phù hợp với độ nghiêm ngặt của dữ liệu không?
-6. Đã test trường hợp `HOUR_OF_DAY` mâu thuẫn day period chưa?
-7. Đã quyết định có chấp nhận midpoint khi chỉ có day period không?
-8. Có phân biệt lỗi parse văn bản với lỗi resolve field không?
-9. Test có chạy trên locale/JDK data gần với production không?
-10. Dữ liệu trao đổi hệ thống có cần dùng định dạng giờ ổn định như ISO-8601 không?
+1. Is the target runtime Java 16 or later to support pattern `B`?
+2. Is the locale chosen explicitly?
+3. Does input use 12-hour (`h`) or 24-hour (`H`) clock?
+4. Is the day period responsible for deriving the hour or only validating an existing hour?
+5. Does `ResolverStyle` match data strictness?
+6. Are conflicts between `HOUR_OF_DAY` and day period tested?
+7. Have you decided whether midpoints are acceptable when only a day period is present?
+8. Are text parse errors distinguished from field resolution errors?
+9. Do tests run on locale/JDK data close to production?
+10. Does system exchange data need a stable time format like ISO-8601?
 
-## 12. Bài tập vận dụng
+## 12. Hands-on exercises
 
-**Bài 1 — Format theo locale:** Dùng `DateTimeFormatter.ofPattern("h:mm B", locale)` để format một số giờ buổi sáng, buổi chiều và ban đêm. So sánh `Locale.US` với `vi-VN` và ghi nhận sự khác biệt.
+**Exercise 1 — Format by locale:** Use `DateTimeFormatter.ofPattern("h:mm B", locale)` to format several morning, afternoon, and night times. Compare `Locale.US` with `vi-VN` and note differences.
 
-**Bài 2 — Parse giờ 12 tiếng:** Parse `2:30 in the afternoon` bằng pattern `h:mm B`. Kiểm tra kết quả `LocalTime.of(14, 30)`.
+**Exercise 2 — Parse 12-hour time:** Parse `2:30 in the afternoon` using pattern `h:mm B`. Verify the result `LocalTime.of(14, 30)`.
 
-**Bài 3 — Kiểm tra giờ 24 tiếng:** Dùng `HH:mm B` để parse một giờ phù hợp và một giờ mâu thuẫn day period. Thử cả STRICT, SMART và LENIENT.
+**Exercise 3 — Validate 24-hour time:** Use `HH:mm B` to parse a matching hour and a conflicting day-period hour. Try `STRICT`, `SMART`, and `LENIENT`.
 
-**Bài 4 — Midpoint:** Parse chuỗi chỉ có day period bằng SMART và LENIENT. Tìm midpoint theo locale data. Thử STRICT và giải thích vì sao không tạo được giờ hoàn chỉnh.
+**Exercise 4 — Midpoint:** Parse a string containing only a day period using SMART and LENIENT. Find the midpoint per locale data. Try STRICT and explain why a complete time cannot be produced.
 
-**Bài 5 — API nhập lịch:** Thiết kế parser cho biểu mẫu đặt lịch. Quy định rõ trường hợp người dùng nhập giờ 12 tiếng, giờ 24 tiếng, chỉ day period, missing và null. Viết test cho từng nhánh.
-
----
-
-## Tài liệu tham khảo
-
-- [DateTimeFormatter — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html): pattern letter B, parse hai giai đoạn và resolver style.
-- [DateTimeFormatterBuilder — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): `appendDayPeriodText(TextStyle)` và cách resolve day period.
-- [ResolverStyle — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/ResolverStyle.html): định nghĩa STRICT, SMART và LENIENT.
-- [DateTimeFormatterBuilder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): xác nhận API day period tiếp tục có trong Java hiện đại.
-- [DateTimeFormatter — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): hành vi parse/resolve và cấu hình resolver style hiện hành.
+**Exercise 5 — Scheduling input API:** Design a parser for a scheduling form. Clearly specify cases where the user enters 12-hour time, 24-hour time, day period only, missing, and null. Write tests for each branch.
 
 ---
 
-**Ghi nhớ:** `B` biểu diễn day period theo locale. Với `h`, day period giúp suy ra giờ trong ngày; với `H`, day period xác thực giờ đã có. Khi hai thông tin mâu thuẫn, STRICT và SMART từ chối, còn LENIENT bỏ qua day period. Nếu chỉ có day period, SMART và LENIENT chọn midpoint; đó là giờ đại diện cho một khoảng, không phải thời điểm chính xác do người dùng cung cấp.
+## References
+
+- [DateTimeFormatter — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html): pattern letter B, two-phase parsing, and resolver style.
+- [DateTimeFormatterBuilder — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): `appendDayPeriodText(TextStyle)` and day-period resolution.
+- [ResolverStyle — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/ResolverStyle.html): definitions of STRICT, SMART, and LENIENT.
+- [DateTimeFormatterBuilder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html): confirms day-period APIs remain available in modern Java.
+- [DateTimeFormatter — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): current parse/resolve behavior and resolver style configuration.
+
+---
+
+**Key takeaway:** `B` represents a day period by locale. With `h`, the day period helps derive the hour of day; with `H`, the day period validates the existing hour. When the two conflict, STRICT and SMART reject it, whereas LENIENT ignores the day period. If only a day period is present, SMART and LENIENT choose the midpoint; that is a representative hour for an interval, not an exact time provided by the user.

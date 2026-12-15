@@ -1,140 +1,140 @@
-# Math.nextUp và giới hạn sai số theo độ chính xác
+# Math.nextUp and Precision-Based Error Limits
 
-## 1. Số dấu phẩy động là một tập rời rạc
+## 1. Floating-Point Numbers Are a Discrete Set
 
-Giữa hai số thực khác nhau luôn còn vô số số thực. Nhưng kiểu `float` và `double` chỉ biểu diễn được một tập hữu hạn các giá trị. Vì thế, tại một giá trị đã biểu diễn được, có thể hỏi: **giá trị biểu diễn được liền kề ở phía lớn hơn là gì?**
+Between any two distinct real numbers, infinitely many real numbers remain. However, `float` and `double` can represent only a finite set of values. Thus, at any representable value, one can ask: **what is the adjacent representable value on the larger side?**
 
-`Math.nextUp` trả lời câu hỏi đó. Nó không cộng một số thập phân nhỏ cố định, không thêm một chữ số chính xác và không sửa sai số đã tích lũy trong phép tính.
+`Math.nextUp` answers that question. It does not add a fixed small decimal, does not add a digit of precision, and does not fix rounding error already accumulated in a computation.
 
-Hiểu các giá trị liền kề giúp kiểm tra ranh giới số học và hình dung giới hạn biểu diễn: một thay đổi quá nhỏ có thể bị làm tròn về chính giá trị cũ.
+Understanding adjacent values helps with numeric boundary testing and visualizing representation limits: a change that is too small may round back to the same value.
 
-API có từ Java 6 và tiếp tục hữu ích trên Java hiện đại. Ví dụ trong bài dùng Java 17+.
+The API has existed since Java 6 and remains useful in modern Java. Examples in this lesson use Java 17+.
 
-## 2. Hợp đồng của nextUp
+## 2. The Contract of `nextUp`
 
-Hai overload:
+Two overloads:
 
 ```java
 public static double nextUp(double value)
 public static float nextUp(float value)
 ```
 
-Đây là chữ ký để đối chiếu, không phải chương trình độc lập.
+These are signatures for reference, not a standalone program.
 
-Với số hữu hạn, `nextUp` đi một bước trong tập giá trị biểu diễn được theo hướng **dương vô cực**. Ví dụ:
+For finite numbers, `nextUp` takes one step in the representable value set toward **positive infinity**. Examples:
 
 ```java
-Math.nextUp(1.0);   // double liền kề lớn hơn 1.0
-Math.nextUp(1.0f);  // float liền kề lớn hơn 1.0f
-Math.nextUp(-1.0);  // lớn hơn -1.0, tức gần zero hơn
+Math.nextUp(1.0);   // adjacent double greater than 1.0
+Math.nextUp(1.0f);  // adjacent float greater than 1.0f
+Math.nextUp(-1.0);  // greater than -1.0, i.e., closer to zero
 ```
 
-“Up” nói về thứ tự số, không nói về trị tuyệt đối. Với số âm, kết quả thường có độ lớn nhỏ hơn.
+"Up" refers to numerical ordering, not absolute value. For negative numbers, the result usually has a smaller magnitude.
 
-Không cần tự tính một epsilon rồi cộng vào để tìm hàng xóm. Hợp đồng xem [Math.nextUp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#nextUp(double)).
+There is no need to compute an epsilon yourself and add it to find the neighbor. For the contract, see [Math.nextUp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#nextUp(double)).
 
-## 3. Các giá trị đặc biệt
+## 3. Special Values
 
-| Đầu vào double | Kết quả nextUp |
+| `double` input | `nextUp` result |
 | --- | --- |
-| `+0.0` hoặc `-0.0` | `Double.MIN_VALUE`, số dương khác zero nhỏ nhất |
+| `+0.0` or `-0.0` | `Double.MIN_VALUE`, the smallest nonzero positive number |
 | `-Double.MIN_VALUE` | `-0.0` |
-| `Double.MAX_VALUE` | Dương vô cực |
-| Dương vô cực | Vẫn dương vô cực |
-| Âm vô cực | `-Double.MAX_VALUE` |
+| `Double.MAX_VALUE` | Positive infinity |
+| Positive infinity | Still positive infinity |
+| Negative infinity | `-Double.MAX_VALUE` |
 | NaN | NaN |
 
-Với overload `float`, các trường hợp tương ứng dùng `Float.MIN_VALUE` và `Float.MAX_VALUE`.
+For the `float` overload, the corresponding cases use `Float.MIN_VALUE` and `Float.MAX_VALUE`.
 
-Hai hệ quả:
+Two consequences:
 
-- Không viết vòng lặp dựa trên giả định `nextUp(x)` luôn khác `x`: ở dương vô cực, nó không tiến nữa.
-- Không dùng phép so sánh thông thường để khẳng định kết quả NaN “lớn hơn” đầu vào; NaN có quy tắc riêng.
+- Do not write a loop assuming `nextUp(x)` is always different from `x`: at positive infinity, it stops advancing.
+- Do not use ordinary comparison operators to assert that a NaN result is "greater than" the input; NaN follows its own rules.
 
-Zero có dấu cần được nhận biết khi quan sát bit hoặc dạng hex, dù `+0.0 == -0.0` là `true`. Một số phép toán vẫn phân biệt hai giá trị này.
+Signed zero must be recognized when inspecting bits or hex format, even though `+0.0 == -0.0` is `true`. Some operations still distinguish these two values.
 
-## 4. Khoảng cách phụ thuộc độ lớn và kiểu số
+## 4. Spacing Depends on Magnitude and Numeric Type
 
-Trong miền số chuẩn dương của `double`, các giá trị trong khoảng `[2^e, 2^(e+1))` có khoảng cách `2^(e-52)` tới hàng xóm hữu hạn kế tiếp. Với `float`, công thức tương ứng là `2^(e-23)`.
+In the positive normal range of `double`, values in `[2^e, 2^(e+1))` have a spacing of `2^(e-52)` to the next finite neighbor. For `float`, the corresponding formula is `2^(e-23)`.
 
-Lý do: phần định trị của số chuẩn có 53 bit chính xác với `double` và 24 bit với `float`, tính cả bit đầu ngầm định.
+Reason: the significand of a normal number has 53 bits of precision for `double` and 24 bits for `float`, counting the implicit leading bit.
 
-| Vị trí | Khoảng cách phía trên |
+| Position | Upward spacing |
 | --- | --- |
-| Gần `1.0` với double | `2^-52` |
-| Gần `1.0f` với float | `2^-23` |
-| Gần `2.0` với double | `2^-51` |
-| Trong miền dưới chuẩn double | Bước cố định `2^-1074` |
+| Near `1.0` for `double` | `2^-52` |
+| Near `1.0f` for `float` | `2^-23` |
+| Near `2.0` for `double` | `2^-51` |
+| In the `double` subnormal range | Fixed step `2^-1074` |
 
-Dải số lớn hơn không giữ được cùng khoảng cách tuyệt đối nhỏ như gần zero. Vì vậy, một hằng nhỏ có thể thay đổi được giá trị nhỏ nhưng không đủ để thay đổi một giá trị rất lớn sau làm tròn.
+Larger numeric ranges do not preserve the same tiny absolute spacing as near zero. Therefore, a small constant may change a small value yet fail to change a very large value after rounding.
 
-Công thức khoảng số chuẩn không được áp dụng mù quáng cho NaN, vô cực hoặc bước từ số hữu hạn lớn nhất sang vô cực. Các loại `float`/`double` và hành vi làm tròn được quy định trong [JLS về số dấu phẩy động](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
+Do not blindly apply the normal-interval formula to NaN, infinity, or the step from the largest finite number to infinity. `float`/`double` categories and rounding behavior are specified in the [JLS on floating-point types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
 
-## 5. ULP là thước đo cục bộ, không phải một epsilon chung
+## 5. ULP Is a Local Measure, Not a Universal Epsilon
 
-ULP là viết tắt của “unit in the last place”, một đơn vị theo độ phân giải của biểu diễn ở bậc độ lớn đang xét. `Math.ulp(x)` cung cấp kích thước ULP theo hợp đồng của phương thức.
+ULP stands for "unit in the last place", one unit at the representation's resolution at the scale under consideration. `Math.ulp(x)` provides the ULP size according to the method's contract.
 
-Gần `1.0`:
+Near `1.0`:
 
 ```text
 Math.ulp(1.0) = 2^-52
 ```
 
-Nhưng không suy ra rằng:
+However, do not conclude that:
 
 ```text
-Math.nextUp(x) - x luôn bằng Math.ulp(x)
+Math.nextUp(x) - x always equals Math.ulp(x)
 ```
 
-Tại ranh giới lũy thừa 2, bước ở hai phía có thể khác nhau:
+At a power-of-2 boundary, the step on either side can differ:
 
 ```text
 1.0 - nextDown(1.0) = 2^-53
 nextUp(1.0) - 1.0   = 2^-52
 ```
 
-Với `x = -1.0`, hướng tăng đi về zero nên:
+For `x = -1.0`, the increasing direction moves toward zero, so:
 
 ```text
 nextUp(-1.0) - (-1.0) = 2^-53
 Math.ulp(-1.0)         = 2^-52
 ```
 
-`Math.ulp` có cùng kết quả cho `x` và `-x`; nó không phải phép đo mọi khoảng cách có hướng quanh `x`. Nếu cần đúng khoảng cách phía trên/phía dưới, tính từ hàng xóm phù hợp và xử lý các giá trị đặc biệt.
+`Math.ulp` gives the same result for `x` and `-x`; it is not a measurement of every directional gap around `x`. If you need the exact upward or downward gap, compute it from the appropriate neighbor and handle special values.
 
-Thuật ngữ “machine epsilon” thường dùng cho khoảng cách từ 1 tới số lớn hơn kế tiếp, tức `2^-52` ở `double`. Trong phân tích sai số, “unit roundoff” với làm tròn gần nhất thường là `2^-53`. Cần nêu định nghĩa đang dùng thay vì dùng từ epsilon cho mọi ngưỡng.
+The term "machine epsilon" commonly refers to the gap from 1 to the next larger number, namely `2^-52` in `double`. In error analysis, "unit roundoff" under round-to-nearest is usually `2^-53`. State the definition you are using rather than calling every threshold "epsilon".
 
-Xem [Math.ulp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#ulp(double)).
+See [Math.ulp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#ulp(double)).
 
-## 6. Từ bước biểu diễn tới sai số: điều gì được bảo đảm?
+## 6. From Representation Step to Error: What Is Guaranteed?
 
-Giả sử một giá trị thực nằm giữa hai giá trị dấu phẩy động hữu hạn liền kề. Nếu một bước tính được **làm tròn đúng về giá trị gần nhất**, sai số của riêng bước làm tròn đó không vượt quá nửa khoảng cách giữa hai giá trị kẹp nó; trường hợp ở chính giữa cần quy tắc xử lý hòa.
+Suppose a real value lies between two adjacent finite floating-point values. If a computation step is **correctly rounded to the nearest value**, the error of that rounding step alone does not exceed half the gap between the two bracketing values; exact midpoints follow the tie-breaking rule.
 
-Điều này không có nghĩa:
+This does not mean:
 
-- Mọi kết quả của mọi phương thức `Math` đều có cùng giới hạn 0,5 ULP.
-- Tổng sai số của một chuỗi phép tính vẫn luôn dưới 0,5 ULP.
-- Dữ liệu đầu vào đã chính xác về mặt toán học.
-- Tăng kết quả bằng một lần `nextUp` làm nó đúng hơn.
+- Every result of every `Math` method shares the same 0.5 ULP bound.
+- The total error of a chain of operations always stays under 0.5 ULP.
+- The input data is mathematically exact to begin with.
+- Incrementing a result with a single `nextUp` makes it more accurate.
 
-Hợp đồng độ chính xác của từng hàm phải được đọc riêng. Một số hàm toán học cho phép giới hạn lớn hơn một bước làm tròn đúng; phân tích toàn thuật toán còn phải xét truyền sai số, mất chữ số khi trừ các số gần nhau và điều kiện của bài toán.
+The accuracy contract of each function must be read individually. Some math functions allow bounds looser than one correctly rounded step; whole-algorithm analysis must also account for error propagation, catastrophic cancellation when subtracting close numbers, and problem conditioning.
 
-Ví dụ, một kết quả có thể đang cao hơn giá trị thực; gọi `nextUp` chỉ làm nó cao thêm. Hàng xóm biểu diễn được là thông tin về lưới số, không phải thông tin về hướng sai số của phép tính trước.
+For example, a result might already be higher than the true value; calling `nextUp` only pushes it higher. A representable neighbor tells you about the number grid, not the error direction of the preceding computation.
 
-### Một thay đổi nhỏ có thể không làm giá trị tăng
+### A Small Change Might Not Increase a Value
 
-Ở `1.0`, nửa bước phía trên là `2^-53`. Theo làm tròn gần nhất, hòa về chữ số chẵn:
+At `1.0`, half of the upward step is `2^-53`. Under round-to-nearest, ties-to-even:
 
 ```java
 double halfStep = Math.ulp(1.0) / 2.0;
 boolean unchanged = (1.0 + halfStep == 1.0);  // true
 ```
 
-Đây là đoạn minh họa ở trong một phương thức. `nextUp(1.0)` thì trả đúng hàng xóm phía trên, thay vì tạo một giá trị ở giữa rồi bị làm tròn lại.
+This is an illustrative snippet inside a method. `nextUp(1.0)` returns the exact upward neighbor instead of constructing an intermediate value that rounds back down.
 
-## 7. Ví dụ Java 17+: quan sát bằng dạng hex
+## 7. Java 17+ Example: Observing in Hex Format
 
-Tệp `NextUpDemo.java`:
+File `NextUpDemo.java`:
 
 ```java
 public final class NextUpDemo {
@@ -169,7 +169,7 @@ public final class NextUpDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 NextUpDemo.java
@@ -198,15 +198,15 @@ float gap above 1.0 = 0x1.0p-23
 nextUp(1.0) > 1.0: true
 ```
 
-Dạng hex dùng `p` cho số mũ cơ số 2: `0x1.0p-52` là `1 × 2^-52`. Nó giúp nhìn bước nhị phân rõ hơn chuỗi thập phân dài.
+Hex format uses `p` for a base-2 exponent: `0x1.0p-52` is `1 × 2^-52`. It makes binary steps much clearer than long decimal strings.
 
-Các dòng zero, NaN và vô cực cho thấy cần tách riêng những miền đó. Dòng `float gap` dùng `1.0f` để chọn overload `float`; chuyển kết quả khoảng cách sang `double` sau phép trừ chỉ để dùng cùng hàm in, không thay phép tính thành độ chính xác `double`.
+The zero, NaN, and infinity lines show why those domains must be separated. The `float gap` line uses `1.0f` to select the `float` overload; widening the gap result to `double` after subtraction is only to reuse the same print helper, not to turn the calculation into `double` precision.
 
-## 8. Ứng dụng phù hợp
+## 8. Appropriate Applications
 
-### Kiểm thử ranh giới
+### Boundary Testing
 
-Nếu một hàm có nhánh `x <= threshold`, hãy thử:
+If a function has a branch `x <= threshold`, test:
 
 ```java
 double below = Math.nextDown(threshold);
@@ -214,49 +214,49 @@ double at = threshold;
 double above = Math.nextUp(threshold);
 ```
 
-Đoạn mã giả định `threshold` là một `double` hữu hạn trong miền ứng dụng. Ba giá trị giúp thử đúng ngưỡng và hai hàng xóm gần nhất, thay vì chọn tùy ý `threshold ± 0.000001`.
+This snippet assumes `threshold` is a finite `double` in the application's domain. The three values test the exact threshold and its two closest neighbors, rather than arbitrarily choosing `threshold ± 0.000001`.
 
-Điều này chỉ kiểm tra lưới biểu diễn quanh ngưỡng. Nếu yêu cầu nghiệp vụ có sai số đo lường hoặc quy tắc làm tròn thập phân riêng, cần thêm các ca theo yêu cầu đó.
+This only checks the representation grid around the threshold. If business requirements involve measurement uncertainty or specific decimal rounding rules, add test cases for those requirements as well.
 
-### Tìm đầu mút biểu diễn được
+### Finding Representable Endpoints
 
-Với một ngưỡng hữu hạn `a`, `nextUp(a)` là ứng viên nhỏ nhất trong định dạng đó có giá trị lớn hơn `a`. Nó hữu ích khi thuật toán cần đầu mút mở/đóng theo tập số biểu diễn được.
+For a finite threshold `a`, `nextUp(a)` is the smallest candidate in that format strictly greater than `a`. It is useful when an algorithm needs open/closed endpoints over the set of representable numbers.
 
-Tuy nhiên, nếu `a` là số hữu hạn lớn nhất thì đầu mút kế tiếp là vô cực. Và `nextUp(f(x))` không tự là một cận trên đúng cho giá trị thực của một biểu thức bất kỳ nếu chưa có phân tích sai số đủ chặt.
+However, if `a` is the largest finite number, the next endpoint is infinity. And `nextUp(f(x))` is not automatically a valid upper bound for the mathematical value of an arbitrary expression without rigorous error analysis.
 
-### Quan sát độ phân giải
+### Observing Resolution
 
-So sánh bước gần `1.0`, `2.0` và một số lớn giúp hiểu vì sao cộng một gia số nhỏ có thể không còn tác dụng. Đây là công cụ để kiểm chứng giả thuyết số học, không phải thay thế bằng chứng về độ chính xác của cả thuật toán.
+Comparing the step near `1.0`, `2.0`, and a large number helps illustrate why adding a small increment may cease to have any effect. This is a tool for verifying numerical hypotheses, not a substitute for proving the accuracy of an entire algorithm.
 
-## 9. Chọn ngưỡng so sánh theo vấn đề
+## 9. Choosing a Comparison Threshold Based on the Problem
 
-Một ngưỡng tuyệt đối cố định có thể phù hợp với sai số có đơn vị đo rõ ràng. Một ngưỡng tương đối có thể phù hợp khi độ lớn biến đổi rộng. Một giới hạn ULP có thể hữu ích khi kiểm thử một thuật toán số đã có hợp đồng theo ULP.
+A fixed absolute threshold may fit errors with clear physical units. A relative threshold may fit when magnitudes vary widely. A ULP bound may be useful when testing a numerical algorithm that specifies a ULP contract.
 
-Không có một ngưỡng đúng chung cho mọi phép so sánh `double`. Cần xác định:
+There is no single universal threshold for all `double` comparisons. Determine:
 
-- Đầu vào có thể chứa NaN/vô cực không?
-- Giá trị gần zero có cần ngưỡng tuyệt đối không?
-- Sai số cho phép đến từ đo lường, làm tròn hay phân tích thuật toán?
-- Kết quả dùng cho nhánh nghiệp vụ, kiểm thử thư viện hay quan hệ thứ tự?
-- Loại `float` hay `double` thực sự được sử dụng?
+- Can inputs contain NaN/infinity?
+- Do values near zero need an absolute threshold?
+- Does the allowed error come from measurement, rounding, or algorithm analysis?
+- Is the result used for a business branch, library testing, or ordering?
+- Is `float` or `double` actually being used?
 
-Không thay mọi phép `==` bằng “chênh dưới một ULP” chỉ vì đã biết `nextUp`. Chẳng hạn hai giá trị đo khác nhau về nghiệp vụ có thể nằm gần nhau trên lưới, còn một bất biến đại số trong thuật toán lại cần kiểm chứng khác.
+Do not replace every `==` with "differs by less than one ULP" simply because you know `nextUp`. For example, two business measurements can be adjacent on the grid yet still be meaningfully distinct, while an algebraic invariant in an algorithm requires a different check.
 
-## 10. Lỗi thường gặp và bài tập
+## 10. Common Mistakes and Exercises
 
-| Lỗi suy luận | Sửa bằng |
+| Flawed reasoning | Correction |
 | --- | --- |
-| nextUp làm trị tuyệt đối tăng | Nhớ hướng là dương vô cực, gồm cả miền âm |
-| Một epsilon cố định luôn tới đúng hàng xóm | Dùng nextUp/nextDown cho hàng xóm; bước thay đổi theo miền số |
-| nextUp(x) - x luôn bằng ulp(x) | Xem bước có hướng, dấu và ranh giới lũy thừa 2 |
-| Một ULP luôn là mức sai số chấp nhận được | Đọc hợp đồng và yêu cầu của phép tính |
-| Cộng nửa ULP chắc chắn làm x tăng | Xét làm tròn và quy tắc hòa |
-| Duyệt nextUp luôn kết thúc hữu hạn theo điều kiện tự đặt | Tính đến NaN, vô cực và miền giá trị được phép |
+| `nextUp` increases absolute value | Remember the direction is positive infinity, including in the negative range |
+| A fixed epsilon always reaches the neighbor | Use `nextUp`/`nextDown` for neighbors; step size varies by numeric range |
+| `nextUp(x) - x` always equals `ulp(x)` | Account for directional step, sign, and power-of-2 boundaries |
+| One ULP is always an acceptable error | Read the contract and requirements of the computation |
+| Adding half a ULP always increases `x` | Consider rounding and tie-breaking rules |
+| Iterating `nextUp` always terminates finitely under an ad-hoc condition | Account for NaN, infinity, and allowed value ranges |
 
-Tự thực hành:
+Self-practice:
 
-1. Thay `1.0` bằng `2.0`; dự đoán bước phía trên và phía dưới rồi chạy kiểm chứng.
-2. So sánh `Math.nextUp(1.0f)` với `Math.nextUp((double) 1.0f)`; giải thích vì sao hai overload cho hàng xóm khác nhau.
-3. Thử hai giá trị kề ranh giới `Double.MIN_NORMAL`; đối chiếu bước ở miền chuẩn thấp nhất với miền dưới chuẩn.
-4. Nêu vì sao gọi `nextUp` sau một hàm toán học không tự bảo đảm tạo cận trên đúng cho giá trị toán học.
-5. Thiết kế ba ca thử cho một nhánh so sánh ngưỡng bằng `nextDown`, giá trị ngưỡng và `nextUp`.
+1. Replace `1.0` with `2.0`; predict the upward and downward steps, then run to verify.
+2. Compare `Math.nextUp(1.0f)` with `Math.nextUp((double) 1.0f)`; explain why the two overloads produce different neighbors.
+3. Test two values flanking the `Double.MIN_NORMAL` boundary; compare the step in the lowest normal range with the subnormal range.
+4. State why calling `nextUp` after a math function does not automatically guarantee a true upper bound for the mathematical value.
+5. Design three test cases for a threshold comparison branch using `nextDown`, the threshold value, and `nextUp`.

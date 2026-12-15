@@ -1,34 +1,34 @@
-# Tránh chu trình khởi tạo và công việc có thể chặn vô hạn
+# Avoiding Initialization Cycles and Potentially Unbounded Blocking Work
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện chu trình phụ thuộc trực tiếp và gián tiếp giữa các `LazyConstant`.
-- Hiểu vì sao chu trình có thể làm `get()` ném `IllegalStateException` hoặc tạo deadlock giữa nhiều luồng.
-- Thiết kế dependency graph một chiều để khởi tạo trễ an toàn.
-- Tránh đặt thao tác mạng, cơ sở dữ liệu hoặc chờ khóa không giới hạn trong computing function.
-- Hiểu giới hạn của timeout, interruption và cancellation đối với `LazyConstant.get()`.
-- Tách việc khởi tạo holder khỏi việc thực thi tác vụ bất đồng bộ dài hạn.
+- Identify direct and indirect dependency cycles among `LazyConstant` instances.
+- Understand why cycles can cause `get()` to throw `IllegalStateException` or create deadlocks across multiple threads.
+- Design a unidirectional dependency graph for safe lazy initialization.
+- Avoid placing network calls, database queries, or unbounded lock waits inside computing functions.
+- Understand the limitations of timeouts, interruption, and cancellation with respect to `LazyConstant.get()`.
+- Separate holder initialization from executing long-running asynchronous tasks.
 
-## 1. Vì sao chu trình và tác vụ chặn là rủi ro?
+## 1. Why Are Cycles and Blocking Tasks Risky?
 
-`LazyConstant<T>` được thiết kế để tính một giá trị ở lần gọi `get()` đầu tiên, sau đó giữ nguyên giá trị đã tạo. Computing function chạy trên luồng gọi `get()`. Nếu nhiều luồng cùng truy cập một holder chưa khởi tạo, chỉ một luồng chạy function; các luồng còn lại chờ kết quả.
+`LazyConstant<T>` is designed to compute a value on the first `get()` call and then retain the created value unchanged. The computing function executes on the thread calling `get()`. If multiple threads access an uninitialized holder concurrently, only one thread executes the function; the remaining threads wait for the result.
 
-Thiết kế này phù hợp với những giá trị có thể tạo một lần và có thời gian khởi tạo hữu hạn, chẳng hạn parser, metadata hoặc cấu hình bất biến. Nó có rủi ro khi computing function:
+This design fits values that can be created once with finite initialization time, such as parsers, metadata, or immutable configurations. It carries risk when the computing function:
 
-- Gọi ngược lại chính holder đang khởi tạo, trực tiếp hoặc qua một chuỗi phụ thuộc.
-- Gọi một LazyConstant khác mà cuối cùng quay lại holder ban đầu.
-- Chờ mạng, cơ sở dữ liệu, file, khóa hoặc một tác vụ khác mà không có giới hạn thời gian.
-- Giữ khóa trong lúc gọi `get()` của một holder khác, tạo thứ tự khóa không nhất quán giữa các luồng.
+- Calls back into the same holder currently initializing, directly or via a dependency chain.
+- Calls another `LazyConstant` that eventually circles back to the original holder.
+- Waits on network, database, file, lock, or another task without a time bound.
+- Holds a lock while calling `get()` on another holder, creating inconsistent lock ordering across threads.
 
-Một chu trình có thể làm khởi tạo thất bại. Một thao tác chặn vô hạn có thể khiến cả luồng đang khởi tạo lẫn những luồng khác chờ cùng holder không thể tiếp tục. API không cung cấp timeout hoặc cancellation cho `get()`.
+A cycle can cause initialization to fail. An unbounded blocking operation can stall both the initializing thread and any other threads waiting on the same holder. The API provides no timeout or cancellation for `get()`.
 
-## 2. Chu trình trực tiếp và gián tiếp
+## 2. Direct and Indirect Cycles
 
-### Chu trình trực tiếp
+### Direct Cycle
 
-Một computing function không được gọi lại `get()` của chính LazyConstant mà nó đang khởi tạo:
+A computing function must not call `get()` on the same `LazyConstant` it is currently initializing:
 
 ~~~java
 private static final LazyConstant<String> NAME =
@@ -39,11 +39,11 @@ private static String createName() {
 }
 ~~~
 
-Khi `NAME.get()` được gọi lần đầu, function `createName()` chạy. Function gọi tiếp `NAME.get()` trong khi lần khởi tạo đầu tiên chưa hoàn tất. JDK phát hiện việc gọi đệ quy và ném `IllegalStateException`. Holder không được khởi tạo thành công.
+When `NAME.get()` is called for the first time, `createName()` executes. The function calls `NAME.get()` again while the first initialization has not yet completed. The JDK detects the recursive invocation and throws `IllegalStateException`. The holder fails to initialize.
 
-### Chu trình gián tiếp qua nhiều holder
+### Indirect Cycle Across Multiple Holders
 
-Một chu trình thường khó nhận ra hơn khi mỗi thành phần có vẻ chỉ phụ thuộc vào một thành phần khác:
+A cycle is often harder to spot when each component appears to depend on only one other component:
 
 ~~~java
 final class LazyCycleExample {
@@ -63,45 +63,45 @@ final class LazyCycleExample {
 }
 ~~~
 
-Giả sử ứng dụng gọi `A.get()`:
+Suppose the application calls `A.get()`:
 
-1. LazyConstant `A` bắt đầu tính `ConfigA`.
-2. `createA()` gọi `B.get()`, nên `B` bắt đầu tính `ConfigB`.
-3. `createB()` gọi lại `A.get()`.
-4. Việc khởi tạo `A` đang diễn ra trên cùng luồng, nên JDK phát hiện đệ quy và ném `IllegalStateException`.
+1. `LazyConstant` `A` begins computing `ConfigA`.
+2. `createA()` calls `B.get()`, so `B` begins computing `ConfigB`.
+3. `createB()` calls `A.get()` again.
+4. `A`'s initialization is in progress on the same thread, so the JDK detects recursion and throws `IllegalStateException`.
 
-Trong trường hợp này, `A` và `B` đều chưa có giá trị được khởi tạo thành công. Các lần gọi sau có thể thử chạy computing function lại; chu trình chưa được sửa thì lỗi sẽ lặp lại.
+In this case, neither `A` nor `B` has a successfully initialized value. Subsequent calls may attempt to run the computing functions again; as long as the cycle remains unfixed, the failure will repeat.
 
-## 3. Chu trình giữa nhiều luồng có thể tạo deadlock
+## 3. Cross-Thread Cycles Can Create Deadlocks
 
-Phát hiện đệ quy không thay thế việc thiết kế thứ tự phụ thuộc an toàn giữa các luồng.
+Recursion detection does not replace safe dependency ordering across threads.
 
-Xét hai holder `A` và `B`, trong đó supplier của `A` gọi `B.get()`, còn supplier của `B` gọi `A.get()`. Nếu hai luồng bắt đầu cùng lúc:
+Consider two holders `A` and `B`, where `A`'s supplier calls `B.get()` and `B`'s supplier calls `A.get()`. If two threads start concurrently:
 
 ~~~text
 Thread 1                         Thread 2
 ---------                        ---------
-A.get() bắt đầu khởi tạo          B.get() bắt đầu khởi tạo
-A supplier gọi B.get()            B supplier gọi A.get()
-Chờ B hoàn tất                    Chờ A hoàn tất
+A.get() starts initializing      B.get() starts initializing
+A supplier calls B.get()         B supplier calls A.get()
+Waits for B to finish            Waits for A to finish
          \\                       //
-          \\____ chờ lẫn nhau ____//
+          \\____ mutual wait _____//
 ~~~
 
-Mỗi luồng đang thực hiện computing function của một holder và chờ holder còn lại. Đây là một thứ tự chờ vòng tròn có thể dẫn tới deadlock. Với implementation đồng bộ trên từng holder, tình huống này có thể khiến mỗi luồng giữ khóa của mình trong khi chờ khóa của holder kia. API không cam kết phát hiện hoặc phá vỡ mọi chu trình phụ thuộc giữa các luồng; không nên trông chờ kiểm tra recursive invocation giải quyết được trường hợp này.
+Each thread is executing one holder's computing function while waiting for the other holder. This is a circular wait order that can lead to deadlock. With an implementation synchronizing per holder, this situation can leave each thread holding its own lock while waiting for the other holder's lock. The API does not guarantee detecting or breaking all cross-thread dependency cycles; do not rely on recursive invocation checks to resolve this scenario.
 
-Javadoc cũng lưu ý implementation được phép đồng bộ trên chính đối tượng `LazyConstant`. Vì vậy:
+The Javadoc also notes that implementations are permitted to synchronize on the `LazyConstant` object itself. Therefore:
 
-- Không dùng holder làm monitor: tránh `synchronized (MY_CONSTANT)`.
-- Không giữ một khóa ứng dụng trong lúc gọi `get()` nếu supplier có thể cần khóa khác.
-- Không tạo các supplier phụ thuộc chéo theo thứ tự khác nhau ở những luồng khác nhau.
-- Thiết kế thứ tự khởi tạo thống nhất và loại bỏ dependency cycle trước khi chạy đồng thời.
+- Do not use the holder as a monitor: avoid `synchronized (MY_CONSTANT)`.
+- Do not hold an application lock while calling `get()` if the supplier might need another lock.
+- Do not create mutually dependent suppliers accessed in different orders across different threads.
+- Design a consistent initialization order and eliminate dependency cycles before running concurrently.
 
-## 4. Thiết kế dependency graph không có chu trình
+## 4. Designing an Acyclic Dependency Graph
 
-Hãy biểu diễn quan hệ phụ thuộc theo hướng: A → B nghĩa là computing function của A gọi `B.get()`. Đồ thị cần có hướng một chiều và không có đường quay lại node ban đầu.
+Represent dependencies directionally: A → B means A's computing function calls `B.get()`. The graph must be unidirectional with no path returning to the starting node.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~mermaid
 flowchart TD
@@ -111,7 +111,7 @@ flowchart TD
     C --> V
 ~~~
 
-Cả `Repository` và `Cache` cùng phụ thuộc vào `Settings`; `Service` sử dụng hai thành phần đó. Không có thành phần nào gọi ngược lên `Service`.
+Both `Repository` and `Cache` depend on `Settings`; `Service` uses both components. Neither component calls back up to `Service`.
 
 ~~~java
 final class Components {
@@ -133,15 +133,15 @@ final class Components {
 }
 ~~~
 
-Các kiểu `Settings`, `Repository`, `Cache` và `Service` là thành phần minh họa. Khi gọi `service()`, các dependency được tạo theo thứ tự cần thiết. Nhiều nhánh có thể cùng dùng một holder chung mà không tạo chu trình.
+`Settings`, `Repository`, `Cache`, and `Service` are illustrative components. When `service()` is called, dependencies are created in the required order. Multiple branches can share a common holder without creating a cycle.
 
-Nếu hai component cần gọi qua lại sau khi được tạo, hãy tách phần điều phối chung thành một abstraction thứ ba, hoặc dùng một cơ chế dependency injection có hỗ trợ rõ ràng cho quan hệ tham chiếu đó. Tránh để constructor của A gọi B.get() trong khi constructor của B lại gọi A.get().
+If two components must invoke each other after creation, extract the shared coordination into a third abstraction, or use a dependency injection mechanism that explicitly supports such reference relationships. Avoid having A's constructor call `B.get()` while B's constructor calls `A.get()`.
 
-## 5. Phân biệt chu trình LazyConstant với chu trình khởi tạo class
+## 5. Distinguishing LazyConstant Cycles from Class Initialization Cycles
 
-LazyConstant có thể được khai báo trong field static mà không tính nội dung ngay. Tuy nhiên, nếu static initializer gọi `get()`, supplier có thể chạy trong khi class vẫn đang được khởi tạo.
+A `LazyConstant` can be declared in a static field without computing its content immediately. However, if a static initializer calls `get()`, the supplier can execute while the class is still being initialized.
 
-Ví dụ về kiểu thiết kế dễ gây vấn đề:
+Example of a problematic design pattern:
 
 ~~~java
 final class ServiceRegistry {
@@ -153,33 +153,33 @@ final class ServiceRegistry {
 }
 ~~~
 
-Field `REGISTRY` gọi `SERVICE.get()` ngay trong quá trình khởi tạo class. Nếu constructor hoặc factory tiếp tục truy cập class khác có static initializer quay lại `ServiceRegistry`, có thể xuất hiện chu trình khởi tạo class. Theo quy tắc khởi tạo class của Java, chu trình như vậy có thể dẫn đến lỗi khởi tạo hoặc quan sát trạng thái chưa hoàn tất tùy quan hệ giữa các luồng.
+Field `REGISTRY` calls `SERVICE.get()` right during class initialization. If the constructor or factory subsequently accesses another class whose static initializer loops back to `ServiceRegistry`, a class initialization cycle can occur. Under Java's class initialization rules, such a cycle can lead to initialization errors or observation of incomplete state depending on thread interactions.
 
-Cách tổ chức tốt hơn là giữ static initializer đơn giản, chỉ khai báo holder và gọi `get()` từ phương thức được gọi sau khi các class liên quan đã khởi tạo xong. Với đồ thị phụ thuộc phức tạp, dùng một composition root hoặc container chịu trách nhiệm tạo và nối các component theo thứ tự rõ ràng.
+A better structure is to keep static initializers simple—only declaring holders—and call `get()` from methods invoked after related classes have finished initializing. For complex dependency graphs, use a composition root or container responsible for creating and wiring components in a clear order.
 
-Không nên coi việc chuyển mọi field sang `LazyConstant` là cách tự động giải quyết vòng phụ thuộc trong static initialization.
+Do not assume converting every field to `LazyConstant` automatically resolves circular dependencies in static initialization.
 
-## 6. Không đặt công việc có thể chặn vô hạn trong supplier
+## 6. Do Not Place Potentially Unbounded Blocking Work in the Supplier
 
-Supplier của LazyConstant chạy ngay trên luồng gọi `get()`. Nếu supplier thực hiện I/O đồng bộ, luồng gọi sẽ phải chờ thao tác đó hoàn tất:
+A `LazyConstant` supplier runs directly on the thread calling `get()`. If the supplier performs synchronous I/O, the calling thread must wait for that operation to finish:
 
 ~~~java
 private static final LazyConstant<RemoteConfig> CONFIG =
     LazyConstant.of(() -> RemoteConfig.loadFromServer());
 ~~~
 
-Nếu `loadFromServer()` chờ mạng vô hạn, lần gọi `CONFIG.get()` đầu tiên cũng có thể chờ vô hạn. Những luồng khác gọi `CONFIG.get()` trong thời gian đó sẽ bị chặn chờ cùng lần khởi tạo.
+If `loadFromServer()` waits indefinitely on the network, the first `CONFIG.get()` call can also wait indefinitely. Other threads calling `CONFIG.get()` during that time block waiting for the same initialization.
 
-Các thao tác cần đặc biệt thận trọng:
+Operations requiring particular caution:
 
-- HTTP request không có request timeout hoặc connect timeout.
-- Truy vấn cơ sở dữ liệu không có query timeout, socket timeout hoặc giới hạn pool.
-- Đọc file hoặc stream từ thiết bị có thể ngừng phản hồi.
-- Chờ khóa, semaphore, queue hoặc latch không có deadline.
-- Chờ một future mà tác vụ nền có thể không bao giờ hoàn tất.
-- Gọi service khác trong lúc service đó đang phụ thuộc ngược lại vào component hiện tại.
+- HTTP requests without a request timeout or connect timeout.
+- Database queries without a query timeout, socket timeout, or pool limit.
+- Reading files or streams from devices that may stop responding.
+- Waiting on locks, semaphores, queues, or latches without a deadline.
+- Waiting on a future whose background task might never complete.
+- Calling another service while that service depends back on the current component.
 
-Nếu giá trị có thể tải từ nguồn bên ngoài, hãy đặt timeout ở chính API thực hiện I/O. Ví dụ với HTTP Client:
+If a value must be loaded from an external source, configure timeouts on the I/O API itself. Example with HTTP Client:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -192,21 +192,21 @@ HttpRequest request = HttpRequest.newBuilder(uri)
     .build();
 ~~~
 
-Connect timeout giới hạn thời gian thiết lập kết nối; request timeout giới hạn thời gian thực hiện request theo hợp đồng của HTTP Client. Khi dùng trong supplier, hãy xử lý các checked exception của thao tác I/O theo quy ước ứng dụng và không nuốt lỗi.
+Connect timeout bounds the connection establishment time; request timeout bounds the request execution time per the HTTP Client contract. When used inside a supplier, handle checked I/O exceptions according to application conventions and do not swallow errors.
 
-Timeout của thao tác nền giúp computing function có cơ hội kết thúc hoặc thất bại trong thời gian hữu hạn. Nó không phải timeout của `LazyConstant.get()`; chính supplier phải gọi API có timeout phù hợp.
+Timeouts on underlying operations give the computing function a chance to finish or fail within finite time. This is not a timeout on `LazyConstant.get()` itself; the supplier itself must call APIs configured with appropriate timeouts.
 
-## 7. Interruption không phải cancellation của LazyConstant
+## 7. Interruption Is Not LazyConstant Cancellation
 
-`LazyConstant.get()` không có overload nhận `Duration`, deadline hoặc token hủy. Theo Javadoc JDK 26:
+`LazyConstant.get()` has no overload accepting a `Duration`, deadline, or cancellation token. Per the JDK 26 Javadoc:
 
-- Computing function chạy trên luồng gọi `get()`.
-- Khi nhiều luồng tranh nhau khởi tạo, chỉ một luồng chạy function; các luồng khác bị chặn cho đến khi có kết quả.
-- Interruption không hủy quá trình khởi tạo của LazyConstant.
-- Nếu computing function bị chặn vô hạn, các luồng khác dùng cùng holder cũng có thể bị chặn vô hạn.
-- API không cung cấp timeout hoặc cancellation cho quá trình khởi tạo.
+- The computing function executes on the thread calling `get()`.
+- When multiple threads race to initialize, only one thread executes the function; other threads block until a result is produced.
+- Interruption does not cancel `LazyConstant` initialization.
+- If the computing function blocks indefinitely, other threads using the same holder may also block indefinitely.
+- The API provides no timeout or cancellation for initialization.
 
-Điều này có nghĩa là không nên trông chờ `Thread.interrupt()` hoặc hủy một tác vụ đang gọi `get()` để tự động dừng supplier. Nếu thao tác bên dưới hỗ trợ interruption, supplier cần xử lý đúng exception và khôi phục trạng thái interrupt theo quy ước Java:
+This means you should not expect `Thread.interrupt()` or cancelling a task calling `get()` to automatically stop the supplier. If the underlying operation supports interruption, the supplier must handle the exception properly and restore the interrupt status per Java conventions:
 
 ~~~java
 private static RemoteConfig loadConfig() {
@@ -214,22 +214,22 @@ private static RemoteConfig loadConfig() {
         return remoteClient.fetchWithTimeout();
     } catch (InterruptedException error) {
         Thread.currentThread().interrupt();
-        throw new IllegalStateException("Tải cấu hình bị gián đoạn", error);
+        throw new IllegalStateException("Configuration loading interrupted", error);
     } catch (IOException error) {
         throw new UncheckedIOException(error);
     }
 }
 ~~~
 
-`remoteClient.fetchWithTimeout()` là hàm minh họa, cần có timeout ở tầng client. Việc khôi phục interrupt giữ lại tín hiệu cho code gọi phía trên; exception được chuyển thành unchecked vì `Supplier.get()` không khai báo checked exception.
+`remoteClient.fetchWithTimeout()` is an illustrative method that should enforce a client-level timeout. Restoring the interrupt preserves the signal for upstream callers; the exception is converted to unchecked because `Supplier.get()` does not declare checked exceptions.
 
-Nếu supplier thất bại và ném exception, LazyConstant vẫn chưa được khởi tạo. Một lần `get()` sau có thể chạy supplier lại. Hãy thiết kế retry có giới hạn và side effect an toàn; không để mọi request liên tục kích hoạt một chuỗi retry không giới hạn.
+If the supplier fails and throws an exception, the `LazyConstant` remains uninitialized. A subsequent `get()` call may rerun the supplier. Design bounded retries and safe side effects; do not let every request continuously trigger an unbounded chain of retries.
 
-## 8. Tách việc tạo holder khỏi tác vụ bất đồng bộ dài hạn
+## 8. Separating Holder Creation from Long-Running Asynchronous Tasks
 
-Nếu cần khởi chạy công việc nền, supplier có thể chỉ tạo và trả về một handle bất đồng bộ nhanh chóng, thay vì tự chờ công việc hoàn tất. Khi đó LazyConstant giữ handle, còn timeout và cancellation được quản lý ở tầng tác vụ.
+If background work must be launched, the supplier can simply create and return an asynchronous handle quickly rather than waiting for the work to finish. The `LazyConstant` then holds the handle, while timeouts and cancellation are managed at the task layer.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 private static final LazyConstant<CompletableFuture<RemoteConfig>> CONFIG_TASK =
@@ -249,21 +249,21 @@ static RemoteConfig config(Duration waitLimit)
 }
 ~~~
 
-`configExecutor` là executor do ứng dụng quản lý và cần có giới hạn tài nguyên phù hợp. Supplier chỉ tạo tác vụ và trả về `CompletableFuture`; `get()` của LazyConstant không chờ tải cấu hình hoàn tất. Phương thức `Future.get(timeout, unit)` giới hạn thời gian chờ của từng caller.
+`configExecutor` is an application-managed executor and must have appropriate resource bounds. The supplier only creates the task and returns `CompletableFuture`; `LazyConstant.get()` does not wait for configuration loading to complete. `Future.get(timeout, unit)` bounds each caller's wait time.
 
-Cần hiểu rõ các đánh đổi:
+Understand the trade-offs clearly:
 
-- LazyConstant chỉ khởi tạo một lần handle `CompletableFuture`; nó không khởi tạo lại future nếu future hoàn tất exceptional.
-- Timeout của `Future.get` chỉ kết thúc việc chờ của caller đó. Tác vụ nền có thể vẫn chạy.
-- `CompletableFuture.orTimeout` hoàn tất future bằng timeout exception, nhưng không đảm bảo dừng thao tác I/O hoặc mã đang chạy bên dưới. Vì future được chia sẻ trong LazyConstant, đặt timeout trực tiếp lên future chung cũng có thể khiến mọi caller quan sát cùng kết quả timeout.
-- Muốn hủy thật sự, cần giữ handle hủy phù hợp và dùng API nền hỗ trợ cancellation; tác vụ phải hợp tác với yêu cầu hủy và đóng tài nguyên đang dùng.
-- Executor bị cạn worker hoặc bị shutdown cũng có thể khiến công việc không hoàn tất. Hãy cấu hình queue, pool size, rejection policy và shutdown lifecycle.
+- `LazyConstant` initializes the `CompletableFuture` handle only once; it does not recreate the future if the future completes exceptionally.
+- `Future.get` timeout only ends that caller's wait. The background task may continue running.
+- `CompletableFuture.orTimeout` completes the future with a timeout exception, but does not guarantee stopping underlying I/O or running code. Because the future is shared in `LazyConstant`, applying a timeout directly to the shared future can also cause all callers to observe the same timeout result.
+- True cancellation requires keeping an appropriate cancellation handle and using an underlying API supporting cancellation; the task must cooperate with cancellation requests and close resources in use.
+- An exhausted or shut-down executor can also prevent work from completing. Configure queues, pool sizes, rejection policies, and shutdown lifecycles.
 
-Đây là một lựa chọn kiến trúc khi cần tách thời điểm khởi tạo handle khỏi thời điểm nhận kết quả. Không dùng nó nếu yêu cầu là mọi caller phải nhận một giá trị đồng bộ ngay tại `get()` mà không có cơ chế chờ riêng.
+This is an architectural option when you need to separate handle creation time from result retrieval time. Do not use it if the requirement is for every caller to obtain a value synchronously directly from `get()` without separate waiting logic.
 
-## 9. Quan sát trạng thái mà không kích hoạt khởi tạo
+## 9. Observing State Without Triggering Initialization
 
-`isInitialized()` và `orElse(other)` không gọi computing function. Chúng hữu ích cho quan sát hoặc đường xử lý không muốn chờ:
+`isInitialized()` and `orElse(other)` do not invoke the computing function. They are useful for observation or code paths that do not want to wait:
 
 ~~~java
 if (CONFIG.isInitialized()) {
@@ -273,52 +273,52 @@ if (CONFIG.isInitialized()) {
 }
 ~~~
 
-Tuy nhiên, đây không phải mẫu đồng bộ hóa để bảo đảm holder sẽ vẫn ở trạng thái chưa khởi tạo sau khi kiểm tra. Luồng khác có thể khởi tạo ngay sau khi `isInitialized()` trả về. Nếu cần giá trị, gọi `get()` và chấp nhận ngữ nghĩa chờ của nó. Nếu cần đường không chặn, dùng `orElse(fallback)` và xử lý trường hợp fallback:
+However, this is not a synchronization pattern guaranteeing the holder will remain uninitialized after the check. Another thread may initialize it right after `isInitialized()` returns. If you need the value, call `get()` and accept its waiting semantics. If you need a non-blocking path, use `orElse(fallback)` and handle the fallback case:
 
 ~~~java
 RemoteConfig current = CONFIG.orElse(DEFAULT_CONFIG);
 ~~~
 
-`orElse` trả nội dung đã khởi tạo nếu có, nếu chưa thì trả giá trị thay thế; nó không chờ supplier và không kích hoạt supplier. Nhưng fallback không có nghĩa là quá trình khởi tạo đã bị hủy hoặc sẽ không diễn ra sau đó.
+`orElse` returns the initialized content if present, otherwise the fallback value; it neither waits for nor triggers the supplier. Yet returning the fallback does not mean initialization was cancelled or will not happen later.
 
-## 10. Xử lý lỗi và thử lại có kiểm soát
+## 10. Error Handling and Controlled Retries
 
-Nếu supplier ném exception hoặc error, LazyConstant không được khởi tạo và lần gọi `get()` sau có thể thử lại. Điều này khác với một future đã được tạo và hoàn tất exceptional, vì future đó vẫn là một giá trị đã được lưu trong LazyConstant.
+If the supplier throws an exception or error, `LazyConstant` remains uninitialized and a later `get()` call can retry. This differs from an already-created future that completed exceptionally, because that future is still a value stored inside the `LazyConstant`.
 
-Khi supplier có thể thất bại tạm thời:
+When a supplier can fail transiently:
 
-1. Đặt timeout tại client hoặc API nguồn dữ liệu.
-2. Giới hạn số lần retry và thời gian backoff.
-3. Đảm bảo mỗi lần thử có thể lặp lại an toàn; không tạo giao dịch hoặc tài nguyên trùng lặp.
-4. Ghi nhận nguyên nhân lỗi, thời gian khởi tạo và số lần thử.
-5. Có đường xử lý fallback hoặc báo lỗi rõ ràng cho caller.
-6. Tránh giữ khóa ứng dụng trong khi thực hiện I/O hoặc retry.
+1. Configure timeouts on the client or data-source API.
+2. Bound retry counts and backoff durations.
+3. Ensure each attempt is safe to repeat; avoid creating duplicate transactions or resources.
+4. Log failure causes, initialization durations, and attempt counts.
+5. Provide explicit fallback paths or error reporting to callers.
+6. Avoid holding application locks while performing I/O or retries.
 
-Không dùng một vòng lặp retry vô hạn trong supplier. Vì chỉ một luồng chạy supplier và các luồng khác chờ, retry vô hạn có thể biến một lỗi dịch vụ thành điểm nghẽn toàn bộ ứng dụng.
+Do not use an infinite retry loop inside the supplier. Because only one thread runs the supplier while other threads wait, infinite retries can turn a service error into an application-wide bottleneck.
 
-## 11. Checklist thiết kế LazyConstant an toàn
+## 11. Checklist for Designing Safe LazyConstants
 
-- [ ] Vẽ dependency graph và kiểm tra không có chu trình.
-- [ ] Không gọi lại chính holder đang được khởi tạo.
-- [ ] Không tạo dependency chéo theo thứ tự khác nhau giữa nhiều luồng.
-- [ ] Không đồng bộ trực tiếp trên LazyConstant hoặc giữ khóa ứng dụng khi gọi `get()`.
-- [ ] Không gọi `get()` từ static initializer nếu supplier có thể tạo chu trình class initialization.
-- [ ] Giữ computing function ngắn, có thời gian kết thúc hữu hạn và ít side effect.
-- [ ] Đặt connect timeout, request timeout, query timeout hoặc socket timeout ở tầng I/O.
-- [ ] Không coi interruption là cơ chế hủy LazyConstant.
-- [ ] Nếu dùng tác vụ nền, quản lý timeout, cancellation, executor và đóng tài nguyên ở tầng tác vụ.
-- [ ] Giới hạn retry và bảo đảm supplier an toàn khi chạy lại sau thất bại.
-- [ ] Đo thời gian khởi tạo, số luồng chờ, lỗi timeout và số lần retry trong tải thực tế.
+- [ ] Map the dependency graph and verify there are no cycles.
+- [ ] Do not call back into the same holder currently being initialized.
+- [ ] Do not create cross-dependencies invoked in different orders across multiple threads.
+- [ ] Do not synchronize directly on `LazyConstant` or hold application locks while calling `get()`.
+- [ ] Do not call `get()` from static initializers if the supplier could create a class initialization cycle.
+- [ ] Keep the computing function short, finitely bounded, and with minimal side effects.
+- [ ] Set connect timeouts, request timeouts, query timeouts, or socket timeouts at the I/O layer.
+- [ ] Do not treat interruption as a cancellation mechanism for `LazyConstant`.
+- [ ] If using background tasks, manage timeouts, cancellation, executors, and resource closing at the task layer.
+- [ ] Bound retries and ensure the supplier is safe to rerun after failures.
+- [ ] Measure initialization duration, waiting thread counts, timeout errors, and retry counts under realistic load.
 
-## 12. Trạng thái API trong JDK 26
+## 12. API Status in JDK 26
 
-`java.lang.LazyConstant` là **preview API** trong JDK 26 theo JEP 526 (Second Preview). Muốn biên dịch và chạy ví dụ cần dùng JDK 26 và bật `--enable-preview` ở cả compiler lẫn runtime. API có thể thay đổi hoặc bị loại bỏ trong release sau; hãy xác nhận trạng thái của JDK mục tiêu trước khi đưa vào ứng dụng. Nếu production không chấp nhận phụ thuộc preview, dùng cơ chế khởi tạo trễ ổn định phù hợp với vòng đời component và vẫn áp dụng các nguyên tắc về dependency graph, timeout và cancellation đã trình bày ở trên.
+`java.lang.LazyConstant` is a **preview API** in JDK 26 under JEP 526 (Second Preview). Compiling and running examples requires JDK 26 with `--enable-preview` enabled at both compile time and runtime. The API may change or be removed in a future release; confirm the status of your target JDK before adopting it in an application. If production cannot accept preview dependencies, use a stable lazy initialization mechanism fitting the component lifecycle while still applying the principles of acyclic dependency graphs, timeouts, and cancellation covered above.
 
-## Kết luận
+## Conclusion
 
-LazyConstant phù hợp với giá trị khởi tạo một lần có dependency rõ ràng và thời gian tính toán hữu hạn. Chu trình trực tiếp hoặc gián tiếp trong cùng quá trình khởi tạo sẽ làm `get()` ném `IllegalStateException`; phụ thuộc chéo giữa nhiều luồng còn có thể tạo deadlock khi các supplier chờ holder của nhau. Supplier chạy trên caller thread, không có timeout hoặc cancellation tích hợp và interruption không tự hủy quá trình khởi tạo. Hãy thiết kế dependency graph không chu trình, tránh I/O chặn trong supplier, đặt timeout ở tầng tài nguyên thực tế và tách công việc bất đồng bộ dài hạn khỏi bước tạo holder.
+`LazyConstant` is suited for values initialized once with clear dependencies and finite computation time. Direct or indirect cycles within the same initialization cause `get()` to throw `IllegalStateException`; cross-thread circular dependencies can even cause deadlocks as suppliers wait on each other's holders. The supplier runs on the caller thread, has no built-in timeout or cancellation, and interruption does not automatically abort initialization. Design acyclic dependency graphs, avoid blocking I/O inside suppliers, set timeouts at the actual resource layer, and separate long-running asynchronous work from holder creation.
 
-## Tài liệu tham khảo
+## References
 
 - [Java 26 API – LazyConstant: Exception handling, Thread Safety and Implementation Note](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html)
 - [Java 26 Core Libraries Guide – Lazy Constants](https://docs.oracle.com/en/java/javase/26/core/lazy-constants.html)

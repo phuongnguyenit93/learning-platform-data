@@ -1,466 +1,466 @@
-# Rà soát phụ thuộc JDK nội bộ, reflective access và tùy chọn JVM không còn hỗ trợ
+# Auditing JDK-Internal Dependencies, Reflective Access, and Unsupported JVM Options
 
-## 1. Phạm vi và mục tiêu nâng cấp
+## 1. Scope and Upgrade Objectives
 
-Bài thuộc chương **Tác động nâng cấp** của module **JAVA_VERSION_JAVA25**. Khi nâng ứng dụng từ JDK cũ lên Java 25 hoặc tiếp tục lên JDK 26/27, một trong những nhóm rủi ro khó phát hiện nhất là dependency vào chi tiết triển khai của JDK: class trong package nội bộ, truy cập private bằng reflection, native access, Java agent attach và các JVM option đã bị loại bỏ hoặc mất tác dụng.
+This lesson belongs to the **Upgrade Impact** chapter of the **JAVA_VERSION_JAVA25** module. When upgrading an application from an older JDK to Java 25 or continuing on to JDK 26/27, one of the hardest risk groups to detect is dependencies on JDK implementation details: classes in internal packages, private access via reflection, native access, Java agent attach, and JVM options that have been removed or have lost effect.
 
-Mã nguồn có thể biên dịch thành công nhưng vẫn lỗi lúc chạy, bởi một thư viện bên thứ ba chỉ thực hiện reflective access khi một endpoint cụ thể được gọi. Tương tự, ứng dụng có thể khởi động trên JDK 25 nhưng thất bại trên JDK 27 vì launcher option cũ đã bị xóa hoặc một module nội bộ đã biến mất.
+Source code may compile successfully and still fail at runtime because a third-party library performs reflective access only when a specific endpoint is called. Similarly, an application may start on JDK 25 yet fail on JDK 27 because an old launcher option was removed or an internal module disappeared.
 
-Bài này lấy JDK 25 làm điểm xuất phát và dùng **JDK 27 làm mốc kiểm tra hiện hành**. Tại ngày 27/11/2026, Oracle đã phát hành JDK 27.0.1.1 ngày 17/11/2026; khi triển khai thực tế, luôn kiểm tra bản cập nhật bảo mật mới nhất của nhà cung cấp JDK đang sử dụng.
+This lesson uses JDK 25 as the starting point and **JDK 27 as the current verification baseline**. As of 27/11/2026, Oracle released JDK `27.0.1.1` on 17/11/2026; in real deployments, always check the latest security update of the JDK vendor in use.
 
-Các mục tiêu sau khi học:
+Objectives upon completing this lesson:
 
-1. Phân biệt API Java được hỗ trợ với JDK internal API.
-2. Tìm dependency tĩnh vào package nội bộ bằng `jdeps`.
-3. Kiểm tra API deprecated for removal bằng `jdeprscan`.
-4. Phát hiện native access bằng `jnativescan`.
-5. Xác định nguyên nhân `InaccessibleObjectException` và phân biệt `--add-exports` với `--add-opens`.
-6. Kiểm tra deep reflection đang sửa field `final`.
-7. Kiểm tra JNI, FFM và dynamic agent loading.
-8. Rà soát JVM options đã bị loại bỏ, đã obsolete hoặc đang deprecated.
-9. Lập ma trận kiểm thử và kế hoạch migration theo từng JDK.
-10. Giữ các compatibility flag ở phạm vi nhỏ, có người sở hữu và có thời hạn loại bỏ.
+1. Distinguish supported Java APIs from JDK-internal APIs.
+2. Find static dependencies on internal packages using `jdeps`.
+3. Check APIs deprecated for removal using `jdeprscan`.
+4. Detect native access using `jnativescan`.
+5. Identify root causes of `InaccessibleObjectException` and distinguish `--add-exports` from `--add-opens`.
+6. Check deep reflection mutating `final` fields.
+7. Audit JNI, FFM, and dynamic agent loading.
+8. Audit JVM options that are removed, obsolete, or deprecated.
+9. Build a test matrix and migration plan per JDK.
+10. Keep compatibility flags narrow in scope, assigned to an owner, and tied to a removal deadline.
 
-## 2. API được hỗ trợ và JDK internal API
+## 2. Supported APIs vs. JDK-Internal APIs
 
-### 2.1. Vì sao dependency vào nội bộ JDK có rủi ro?
+### 2.1. Why Do Dependencies on JDK Internals Pose Risks?
 
-Java SE định nghĩa các API công khai mà ứng dụng có thể dựa vào. HotSpot và JDK còn có các package phục vụ triển khai, công cụ hoặc nội bộ runtime. Những package này không phải hợp đồng tương thích dài hạn.
+Java SE defines supported public APIs that applications can rely on. HotSpot and the JDK also contain packages serving internal implementation, tooling, or runtime internals. Those packages are not long-term compatibility contracts.
 
-Ví dụ các nhóm dễ xuất hiện trong ứng dụng cũ:
+Examples commonly found in legacy applications:
 
-- `sun.*` và `com.sun.*`: nhiều package chứa implementation detail hoặc API riêng của JDK.
-- `jdk.internal.*`: package nội bộ của các module JDK.
-- Các lớp truy cập trực tiếp layout object, class loader, compiler hoặc GC.
-- Reflection vào private field/method của lớp JDK.
-- Native code phụ thuộc offset hoặc cấu trúc nội bộ của HotSpot.
+- `sun.*` and `com.sun.*`: many packages contain implementation details or JDK-private APIs.
+- `jdk.internal.*`: internal packages of JDK modules.
+- Classes directly accessing object layout, class loaders, compilers, or GC.
+- Reflection into private fields/methods of JDK classes.
+- Native code relying on HotSpot internal offsets or structures.
 
-Không kết luận mọi class bắt đầu bằng `com.sun` đều là internal API; phải kiểm tra module, tài liệu và trạng thái hỗ trợ của đúng API. Ngược lại, một class có thể truy cập được ở runtime vẫn không có nghĩa nó được hỗ trợ để dùng lâu dài.
+Do not assume every class starting with `com.sun` is an internal API; check the module, documentation, and support status of the exact API. Conversely, a class being accessible at runtime does not mean it is supported for long-term use.
 
-Một dependency nội bộ có thể bị:
+An internal dependency may be:
 
-- Đóng gói (encapsulate) khiến compile hoặc runtime không truy cập được.
-- Đổi tên, chuyển package hoặc đổi semantics.
-- Xóa khỏi JDK.
-- Yêu cầu thêm quyền module hoặc native access.
-- Làm công cụ instrumentation/monitoring không hoạt động sau nâng cấp.
+- Encapsulated so it becomes inaccessible at compile time or runtime.
+- Renamed, moved to another package, or changed in semantics.
+- Removed from the JDK.
+- Subject to additional module or native access permissions.
+- Broken for instrumentation/monitoring tools after an upgrade.
 
-### 2.2. Strong encapsulation từ JDK 17
+### 2.2. Strong Encapsulation Since JDK 17
 
-JDK 9 giới thiệu module system. Trong giai đoạn chuyển tiếp JDK 9–16, một số truy cập reflective trái phép vẫn có thể chạy với cảnh báo. Từ JDK 17, JDK áp dụng strong encapsulation mặc định cho các package nội bộ.
+JDK 9 introduced the module system. During the JDK 9–16 transition period, some unauthorized reflective accesses could still run with warnings. Starting in JDK 17, the JDK enforces strong encapsulation by default for internal packages.
 
-Nếu thư viện gọi deep reflection vào private field/method của một lớp trong module JDK mà package không được mở cho nó, thao tác như `setAccessible(true)` có thể ném `InaccessibleObjectException`.
+If a library uses deep reflection on a private field/method of a class in a JDK module whose package is not opened to it, calls such as `setAccessible(true)` can throw `InaccessibleObjectException`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 Field value = String.class.getDeclaredField("value");
-value.setAccessible(true); // Có thể bị chặn bởi strong encapsulation
+value.setAccessible(true); // Can be blocked by strong encapsulation
 ~~~
 
-Không nên khắc phục bằng cách mở rộng quyền cho toàn bộ JDK. Hãy xác định thư viện nào cần truy cập, package nào bị chặn và liệu thư viện có bản mới dùng API công khai hay không.
+Do not fix this by opening permissions for the entire JDK. Identify which library needs access, which package is blocked, and whether a newer version of the library uses public APIs.
 
-Lưu ý: `sun.misc` và `sun.reflect` không nằm trong cùng phạm vi strong encapsulation như các package `java.*`. Điều đó không biến chúng thành API được hỗ trợ. Đặc biệt, các memory-access method của `sun.misc.Unsafe` đã deprecated for removal và phát cảnh báo khi được gọi từ JDK 24 trở lên.
+Note: `sun.misc` and `sun.reflect` do not fall under the exact same strong encapsulation scope as `java.*` packages. That does not make them supported APIs. In particular, memory-access methods of `sun.misc.Unsafe` are deprecated for removal and emit warnings when called from JDK 24 onward.
 
-## 3. Kiểm kê dependency trước khi nâng JDK
+## 3. Inventorying Dependencies Before Upgrading the JDK
 
-### 3.1. Chạy jdeps để tìm JDK internal API
+### 3.1. Running `jdeps` to Find JDK-Internal APIs
 
-`jdeps` phân tích dependency ở mức class/package. Dùng `--jdk-internals` để tìm tham chiếu tĩnh tới JDK internal API:
+`jdeps` analyzes dependencies at the class/package level. Use `--jdk-internals` to find static references to JDK-internal APIs:
 
 ~~~bash
 jdeps --jdk-internals --recursive --multi-release 27 --class-path "lib/*" app.jar
 ~~~
 
-Ý nghĩa:
+Meaning of flags:
 
-- `--jdk-internals`: tìm dependency vào internal API của JDK.
-- `--recursive`: đi qua dependency runtime mà công cụ phân tích được.
-- `--multi-release 27`: chọn class version phù hợp khi phân tích multi-release JAR cho JDK 27.
-- `--class-path`: cung cấp dependency cần thiết để phân giải class.
-- `app.jar`: artifact của ứng dụng cần kiểm tra.
+- `--jdk-internals`: finds dependencies on JDK-internal APIs.
+- `--recursive`: traverses runtime dependencies the tool can resolve.
+- `--multi-release 27`: selects the matching class version when analyzing multi-release JARs for JDK 27.
+- `--class-path`: supplies dependencies required to resolve classes.
+- `app.jar`: the application artifact to inspect.
 
-Nếu ứng dụng dùng module path, thêm `--module-path` và `--add-modules` theo cấu hình triển khai. Dùng đúng classpath/module path thực tế; thiếu dependency có thể làm kết quả phân tích không đầy đủ.
+If the application uses the module path, add `--module-path` and `--add-modules` matching the deployment configuration. Use the real classpath/module path; missing dependencies can leave analysis results incomplete.
 
-Ví dụ một cảnh báo có thể cho biết class ứng dụng tham chiếu `sun.misc.Unsafe` hoặc một package `jdk.internal.*`. Ghi nhận cả artifact bên thứ ba tạo ra dependency, không chỉ source code của ứng dụng.
+For example, a warning might show an application class referencing `sun.misc.Unsafe` or a `jdk.internal.*` package. Record the third-party artifact creating the dependency as well, not only application source code.
 
-**Giới hạn:** `jdeps` phân tích bytecode dependency tĩnh. Nó không phát hiện đầy đủ truy cập reflection được tạo từ chuỗi tên class/field, method lookup động, cấu hình framework hoặc native code. Không có cảnh báo từ `jdeps` không chứng minh ứng dụng không dùng reflection vào JDK internals.
+**Limitation:** `jdeps` analyzes static bytecode dependencies. It does not fully detect reflective accesses constructed from string class/field names, dynamic method lookups, framework configs, or native code. Zero warnings from `jdeps` does not prove an application is free of reflection into JDK internals.
 
-### 3.2. Dùng jdeprscan để tìm API Java SE deprecated
+### 3.2. Using `jdeprscan` to Find Deprecated Java SE APIs
 
-`jdeprscan` kiểm tra việc sử dụng Java SE API đã deprecated. Khi dùng JDK 27, có thể tập trung vào API deprecated for removal:
+`jdeprscan` checks usage of deprecated Java SE APIs. When targeting JDK 27, you can focus on APIs deprecated for removal:
 
 ~~~bash
 jdeprscan --for-removal --class-path "lib/*" app.jar
 ~~~
 
-Công cụ cần classpath đủ để phân giải dependency. Nếu thiếu class, bổ sung thư viện vào `--class-path` rồi chạy lại.
+The tool needs a complete enough classpath to resolve dependencies. If classes are missing, add those libraries to `--class-path` and re-run.
 
-`jdeprscan` chỉ báo cáo deprecated API được định nghĩa trong Java SE. Nó không thay thế việc kiểm tra API deprecated trong thư viện bên thứ ba. Để phát hiện thay đổi ở dependency, cần kiểm tra release notes và compatibility matrix của từng thư viện.
+`jdeprscan` reports only deprecated APIs defined in Java SE. It does not replace checking deprecated APIs in third-party libraries. To catch dependency changes, inspect each library's release notes and compatibility matrix.
 
-### 3.3. Dùng jnativescan để tìm JNI và FFM
+### 3.3. Using `jnativescan` to Find JNI and FFM
 
-JDK 27 cung cấp `jnativescan` để tìm việc sử dụng native functionality trong JAR:
+JDK 27 provides `jnativescan` to locate native functionality usage in JARs:
 
 ~~~bash
 jnativescan --release 27 --class-path "app.jar:lib/*"
 ~~~
 
-Trên Windows, dùng dấu chấm phẩy giữa các đường dẫn:
+On Windows, use semicolons between paths:
 
 ~~~powershell
 jnativescan --release 27 --class-path "app.jar;lib/*"
 ~~~
 
-Kết quả có thể chỉ ra:
+Results can indicate:
 
-- Class khai báo method `native`.
-- Method gọi restricted method của FFM API.
-- Module hoặc classpath entry cần được cấp native access.
+- Classes declaring `native` methods.
+- Methods calling restricted methods of the FFM API.
+- Modules or classpath entries needing native access grants.
 
-Có thể chỉ in danh sách module cần native access:
+You can print only the list of modules needing native access:
 
 ~~~bash
 jnativescan --release 27 --class-path "app.jar:lib/*" --print-native-access
 ~~~
 
-Với ứng dụng dùng module path, cấu hình `--module-path` và `--add-modules` để công cụ phân tích đúng root module và các module phụ thuộc.
+For applications using the module path, configure `--module-path` and `--add-modules` so the tool analyzes the exact root modules and their dependencies.
 
-### 3.4. Tìm reflection trong source và dependency
+### 3.4. Searching for Reflection in Source and Dependencies
 
-Static scanner không thể nhận diện mọi reflective access. Rà soát source, cấu hình và thư viện có khả năng truy cập private member:
+Static scanners cannot identify every reflective access. Search source, configurations, and libraries likely to access private members:
 
 ~~~bash
 rg -n "setAccessible|trySetAccessible|privateLookupIn|sun\\.misc|jdk\\.internal" src
 ~~~
 
-Tìm trong cấu hình triển khai và build:
+Search deployment and build configurations:
 
-- Các chuỗi `--add-opens` và `--add-exports`.
-- JVM arguments trong Dockerfile, Helm chart, systemd, script và CI.
-- Biến môi trường `JDK_JAVA_OPTIONS` và `JAVA_TOOL_OPTIONS`.
-- Java agent, profiler, APM agent, mocking framework và serialization framework.
-- Cấu hình reflection của dependency injection, ORM, JSON/XML mapper và framework.
+- `--add-opens` and `--add-exports` strings.
+- JVM arguments in Dockerfiles, Helm charts, systemd units, scripts, and CI.
+- `JDK_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS` environment variables.
+- Java agents, profilers, APM agents, mocking frameworks, and serialization frameworks.
+- Reflection configurations of dependency injection, ORM, JSON/XML mappers, and frameworks.
 
-Nếu thư viện chỉ thực hiện reflection khi một chức năng cụ thể chạy, phải kích hoạt chức năng đó trong test. Chỉ chạy startup smoke test thường không đủ.
+If a library performs reflection only when a particular feature runs, trigger that feature in tests. A startup smoke test alone is usually insufficient.
 
-### 3.5. Lập sổ theo dõi phát hiện
+### 3.5. Creating a Findings Tracking Ledger
 
-| Phát hiện | Artifact sở hữu | Cách xác minh | Hướng xử lý |
+| Finding | Owning Artifact | How to Verify | Remediation Direction |
 | --- | --- | --- | --- |
-| Dependency vào `jdk.internal.*` | Ứng dụng hoặc thư viện | `jdeps --jdk-internals` | Nâng dependency hoặc thay API được hỗ trợ |
-| Deep reflection vào `java.*` | Framework/thư viện | Runtime test và stack trace | Nâng thư viện; chỉ dùng `--add-opens` tạm thời |
-| API Java SE deprecated for removal | Ứng dụng/dependency | `jdeprscan --for-removal` | Thay bằng API hiện hành |
-| JNI hoặc FFM restricted access | Module/JAR | `jnativescan` và runtime deny test | Cấp quyền native access có chủ đích hoặc thay tích hợp |
-| Dynamic agent attach | Agent/test tool | `-XX:-EnableDynamicAgentLoading` | Chuyển agent sang startup hoặc opt-in rõ ràng |
-| JVM option obsolete/removed | Script/container | Kiểm tra startup command trên JDK đích | Xóa hoặc dùng thay thế được hỗ trợ |
+| Dependency on `jdk.internal.*` | Application or library | `jdeps --jdk-internals` | Upgrade dependency or replace with supported API |
+| Deep reflection into `java.*` | Framework/library | Runtime test and stack trace | Upgrade library; use `--add-opens` only temporarily |
+| Java SE API deprecated for removal | Application/dependency | `jdeprscan --for-removal` | Replace with current API |
+| JNI or FFM restricted access | Module/JAR | `jnativescan` and runtime deny test | Grant intentional native access or replace integration |
+| Dynamic agent attach | Agent/test tool | `-XX:-EnableDynamicAgentLoading` | Move agent to startup or explicit opt-in |
+| Obsolete/removed JVM option | Script/container | Check startup command on target JDK | Remove or use supported replacement |
 
-Mỗi dòng cần có owner, mức độ ảnh hưởng, JDK đầu tiên bị ảnh hưởng, cách tái hiện, phương án sửa và điều kiện xóa compatibility flag. Điều này giúp tránh việc một cờ tạm thời tồn tại vô thời hạn trong production.
+Each row must have an owner, impact severity, first affected JDK, reproduction steps, remediation plan, and condition for deleting the compatibility flag. This prevents temporary flags from lingering indefinitely in production.
 
-## 4. Phân biệt exports và opens khi xử lý reflective access
+## 4. Distinguishing `exports` and `opens` When Handling Reflective Access
 
-### 4.1. --add-exports: truy cập public type trong package chưa export
+### 4.1. `--add-exports`: Accessing Public Types in Unexported Packages
 
-Cú pháp:
+Syntax:
 
 ~~~text
 --add-exports <source-module>/<package>=<target-module>
 ~~~
 
-`--add-exports` cho phép code trong target module truy cập public type/member của package được chỉ định nếu target module đọc source module. Có thể dùng ở compile time và runtime.
+`--add-exports` allows code in the target module to access public types/members of the specified package if the target module reads the source module. It can be used at compile time and runtime.
 
-Ví dụ ứng dụng trên classpath cần tham chiếu public type trong package nội bộ:
+Example where a classpath application needs to reference public types in an internal package:
 
 ~~~bash
 java --add-exports java.management/sun.management=ALL-UNNAMED -jar app.jar
 ~~~
 
-`ALL-UNNAMED` áp dụng cho code trên classpath. Với ứng dụng modular, chỉ định tên module đích cụ thể để giới hạn phạm vi.
+`ALL-UNNAMED` applies to code on the classpath. For modular applications, specify the exact target module name to limit scope.
 
-### 4.2. --add-opens: cho phép deep reflection vào package
+### 4.2. `--add-opens`: Allowing Deep Reflection into Packages
 
-Cú pháp:
+Syntax:
 
 ~~~text
 --add-opens <source-module>/<package>=<target-module>
 ~~~
 
-`--add-opens` mở package cho reflection sâu, bao gồm truy cập non-public member bằng reflection. Đây thường là option xuất hiện khi framework dùng `setAccessible(true)`.
+`--add-opens` opens a package for deep reflection, including reflective access to non-public members. This is typically the option seen when a framework calls `setAccessible(true)`.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar app.jar
 ~~~
 
-Ví dụ này mở package `java.lang` của module `java.base` cho toàn bộ code trên classpath. Chỉ dùng khi đã xác định một dependency cụ thể cần quyền này; không thêm hàng loạt package chỉ để làm cho ứng dụng khởi động.
+This example opens package `java.lang` of module `java.base` to all code on the classpath. Use it only after confirming a specific dependency requires this permission; do not add dozens of packages merely to make the application start.
 
-### 4.3. Hai option không thay thế cho nhau
+### 4.3. The Two Options Are Not Interchangeable
 
-| Nhu cầu | Option phù hợp | Phạm vi |
+| Need | Appropriate Option | Scope |
 | --- | --- | --- |
-| Truy cập public type/member trong package chưa export | `--add-exports` | Quyền truy cập public ở package được chỉ định |
-| Dùng reflection để truy cập private/protected/package-private member | `--add-opens` | Deep reflection trong package được mở |
-| Compile source có tham chiếu public internal type | `--add-exports` khi compile | Không tự mở reflection lúc runtime |
-| Reflection vào private member | `--add-opens` lúc runtime | Không làm API trở thành API được hỗ trợ |
+| Access public types/members in an unexported package | `--add-exports` | Public access to the specified package |
+| Use reflection to access private/protected/package-private members | `--add-opens` | Deep reflection in the opened package |
+| Compile source referencing public internal types | `--add-exports` at compile time | Does not open reflection at runtime |
+| Reflect on private members | `--add-opens` at runtime | Does not turn the API into a supported API |
 
-Nếu lỗi là `InaccessibleObjectException` khi gọi `setAccessible(true)`, `--add-exports` thường không giải quyết được. Cần xác định package/module và đánh giá `--add-opens` có phải compatibility workaround tạm thời phù hợp hay không.
+If the error is `InaccessibleObjectException` on `setAccessible(true)`, `--add-exports` usually will not resolve it. Identify the package/module and evaluate whether `--add-opens` is an appropriate temporary compatibility workaround.
 
-### 4.4. Xử lý compatibility flag đúng cách
+### 4.4. Handling Compatibility Flags Properly
 
-Thứ tự ưu tiên:
+Priority order:
 
-1. Nâng thư viện lên bản không cần truy cập internal JDK API.
-2. Thay dependency bằng API Java SE được hỗ trợ.
-3. Nếu chưa thể nâng cấp ngay, chỉ cấp quyền cho đúng module/package và đúng module đích.
-4. Ghi owner, lý do, test chứng minh và phiên bản thư viện cần nâng.
-5. Tạo thời hạn xóa flag và kiểm tra lại sau mỗi lần nâng dependency.
+1. Upgrade the library to a version that does not need internal JDK API access.
+2. Replace the dependency with supported Java SE APIs.
+3. If immediate upgrading is not possible, grant access only to the exact module/package and exact target module.
+4. Record owner, rationale, proof test, and target library version to upgrade to.
+5. Set a deadline to remove the flag and re-verify after each dependency upgrade.
 
-Tránh các cấu hình quá rộng như mở mọi package cho `ALL-UNNAMED` hoặc thêm nhiều `--add-opens` mà không có bằng chứng. Mỗi quyền mở rộng làm giảm lợi ích của module encapsulation và có thể che khuất dependency cần sửa.
+Avoid overly broad configurations such as opening every package to `ALL-UNNAMED` or adding numerous `--add-opens` flags without evidence. Every widened access reduces the benefits of module encapsulation and can hide dependencies that need fixing.
 
-### 4.5. Không dùng --illegal-access để khôi phục hành vi cũ
+### 4.5. Do Not Use `--illegal-access` to Restore Old Behavior
 
-`--illegal-access` là option lịch sử dùng cho relaxed strong encapsulation trong JDK 9–16. Nó đã obsolete từ JDK 17 và không khôi phục quyền truy cập trên JDK 25/26/27. Trên JDK 27, option vẫn được chấp nhận nhưng bị bỏ qua và phát cảnh báo.
+`--illegal-access` was a historical option for relaxed strong encapsulation in JDK 9–16. It has been obsolete since JDK 17 and does not restore access on JDK 25/26/27. On JDK 27, the option is still accepted, ignored, and emits a warning.
 
-Hãy xóa option này khỏi startup script. Nếu một thư viện cần compatibility access, xác định chính xác package và dùng `--add-exports` hoặc `--add-opens` trong giai đoạn chuyển tiếp.
+Remove this option from startup scripts. If a library needs compatibility access, identify the exact package and use `--add-exports` or `--add-opens` during the transition period.
 
-## 5. Deep reflection sửa final field
+## 5. Deep Reflection Mutating `final` Fields
 
-### 5.1. Vì sao đây là thay đổi riêng?
+### 5.1. Why Is This a Separate Change?
 
-`final` biểu thị field không được thay đổi sau khi khởi tạo theo mô hình Java thông thường. Một số framework cũ dùng deep reflection để ghi private final field khi deserialize hoặc tái tạo object.
+`final` denotes a field that should not change after initialization under the standard Java model. Some older frameworks use deep reflection to write private `final` fields during deserialization or object reconstruction.
 
-JDK 26 bắt đầu cảnh báo khi deep reflection sửa final field. JDK 27 tiếp tục cung cấp cơ chế kiểm soát riêng. Một compatibility flag `--add-opens` có thể giải quyết ranh giới truy cập package, nhưng không tự cấp quyền cho mọi thao tác sửa final field.
+JDK 26 began warning when deep reflection mutates `final` fields. JDK 27 continues providing dedicated controls. An `--add-opens` compatibility flag can resolve package access boundaries, yet it does not automatically grant permission for every `final`-field mutation.
 
-### 5.2. Kiểm tra bằng chế độ deny
+### 5.2. Testing with `deny` Mode
 
-Chạy test trên JDK 27 với:
+Run tests on JDK 27 with:
 
 ~~~bash
 java --illegal-final-field-mutation=deny -jar app.jar
 ~~~
 
-Nếu một module thực hiện final-field mutation trái phép, runtime ném `IllegalAccessException`. Dùng stack trace để tìm thư viện và class thực hiện thao tác.
+If a module performs unauthorized `final`-field mutation, the runtime throws `IllegalAccessException`. Use the stack trace to locate the library and class performing the mutation.
 
-Nếu một module thực sự cần quyền này trong giai đoạn chuyển tiếp, JDK có option cấp quyền tường minh:
+If a module genuinely requires this permission during transition, the JDK provides an explicit grant option:
 
 ~~~bash
 java --enable-final-field-mutation=ALL-UNNAMED -jar app.jar
 ~~~
 
-Với module path, chỉ định module cụ thể thay vì `ALL-UNNAMED`. Chỉ bật quyền sau khi xác minh framework cần nó và đã đánh giá kế hoạch nâng cấp.
+With the module path, specify the exact module instead of `ALL-UNNAMED`. Enable permission only after verifying the framework needs it and reviewing the upgrade plan.
 
-`--illegal-final-field-mutation` là option kiểm tra/chuyển tiếp và được dự kiến loại bỏ trong tương lai. Không đóng gói chế độ `allow` như một giải pháp lâu dài.
+`--illegal-final-field-mutation` is a testing/transitional option slated for removal in the future. Do not package `allow` mode as a long-term solution.
 
-### 5.3. Hướng sửa trong thư viện
+### 5.3. Library Remediation Directions
 
-- Nâng framework serialization/ORM/DI lên phiên bản hỗ trợ JDK đích.
-- Ưu tiên constructor, factory hoặc serialization proxy thay vì sửa final field sau khởi tạo.
-- Không dùng reflection để thay đổi field final của object đã được publish cho thread khác.
-- Kiểm thử record, immutable DTO và object graph sau deserialize.
-- Kiểm tra cả luồng production lẫn test; mocking/serialization library có thể là nguồn mutation.
+- Upgrade serialization/ORM/DI frameworks to versions supporting the target JDK.
+- Prefer constructors, factories, or serialization proxies instead of mutating `final` fields after initialization.
+- Do not use reflection to mutate `final` fields of objects already published to other threads.
+- Test records, immutable DTOs, and deserialized object graphs.
+- Check both production and test paths; mocking/serialization libraries can be sources of mutation.
 
-## 6. Unsafe, native access và Java agent
+## 6. `Unsafe`, Native Access, and Java Agents
 
-### 6.1. Thay memory-access method của sun.misc.Unsafe
+### 6.1. Replacing `sun.misc.Unsafe` Memory-Access Methods
 
-`sun.misc.Unsafe` vẫn còn trong JDK 25/27, nhưng nhiều memory-access method đã deprecated for removal từ JDK 23. Khi gọi các method này, JDK 24 trở lên phát cảnh báo runtime. Không hiểu cảnh báo đó thành việc toàn bộ class `Unsafe` đã bị xóa; phạm vi cảnh báo tập trung vào các memory-access method đã được thay thế.
+`sun.misc.Unsafe` still exists in JDK 25/27, but many memory-access methods have been deprecated for removal since JDK 23. When called, JDK 24 and newer emit runtime warnings. Do not misread that warning as the entire `Unsafe` class having been removed; the warning scope targets the replaced memory-access methods.
 
-Chọn API thay thế theo mục đích:
+Choose replacement APIs by purpose:
 
-| Nhu cầu cũ | API nên đánh giá |
+| Legacy Need | API to Evaluate |
 | --- | --- |
-| Truy cập/đọc/ghi field và thao tác atomic trên object Java | `VarHandle` |
-| Truy cập memory ngoài heap hoặc native memory | Foreign Function & Memory API (`java.lang.foreign`) |
-| Gọi hàm native từ Java | FFM API; giữ JNI nếu cần tương thích và đã cấp native access |
-| Base64 nội bộ cũ | `java.util.Base64` |
-| CAS/volatile trên field cụ thể | `VarHandle` với access mode tương ứng |
+| Field read/write and atomic operations on Java objects | `VarHandle` |
+| Off-heap or native memory access | Foreign Function & Memory API (`java.lang.foreign`) |
+| Calling native functions from Java | FFM API; keep JNI if compatibility requires it and native access is granted |
+| Legacy internal Base64 | `java.util.Base64` |
+| CAS/volatile on a specific field | `VarHandle` with matching access modes |
 
-Không thay mọi lời gọi `Unsafe` bằng một API duy nhất. Hãy xác định chính xác thao tác, alignment, memory ordering, lifetime và ownership của vùng nhớ trước khi chuyển đổi. Với FFM, quản lý `Arena`/`MemorySegment` đúng lifecycle để không dùng vùng nhớ sau khi đã đóng.
+Do not replace every `Unsafe` call with a single API. Identify exact operation semantics, alignment, memory ordering, lifetime, and memory ownership before migrating. With FFM, manage `Arena`/`MemorySegment` lifecycles properly so memory is not accessed after closing.
 
-### 6.2. Native access trong JDK 24 trở lên
+### 6.2. Native Access in JDK 24 and Later
 
-JNI và FFM có thể gọi native code hoặc truy cập memory ngoài JVM. Những thao tác load/link native library và các restricted method cần native access được bật tường minh.
+JNI and FFM can invoke native code or access memory outside the JVM. Operations loading/linking native libraries and restricted methods require native access to be explicitly enabled.
 
-Cấp quyền cho module cụ thể:
+Grant permission to a specific module:
 
 ~~~bash
 java --enable-native-access=com.acme.nativebridge -m com.acme.app/com.acme.Main
 ~~~
 
-Với code chạy trên classpath:
+For code running on the classpath:
 
 ~~~bash
 java --enable-native-access=ALL-UNNAMED -jar app.jar
 ~~~
 
-`ALL-UNNAMED` cấp quyền cho toàn bộ code trên classpath. Với ứng dụng modular, ưu tiên chuyển JAR chứa native integration lên module path và chỉ cấp quyền cho module cần thiết.
+`ALL-UNNAMED` grants access to all code on the classpath. For modular applications, prefer placing JARs containing native integration on the module path and granting permission only to required modules.
 
-JDK 27 vẫn có `--illegal-native-access` để điều khiển cách xử lý truy cập native chưa được cấp quyền:
+JDK 27 still provides `--illegal-native-access` to control how ungranted native access is handled:
 
-- `allow`: cho phép và không cảnh báo.
-- `warn`: cho phép nhưng cảnh báo lần đầu theo module; đây là mặc định hiện tại.
-- `deny`: ném `IllegalCallerException` khi thao tác native access trái phép.
+- `allow`: permits without warning.
+- `warn`: permits but warns once per module; this is the current default.
+- `deny`: throws `IllegalCallerException` on unauthorized native access operations.
 
-Dùng chế độ deny trong test:
+Use deny mode in tests:
 
 ~~~bash
 java --illegal-native-access=deny --enable-native-access=com.acme.nativebridge -jar app.jar
 ~~~
 
-Chỉ thêm module thực sự cần native access. `--illegal-native-access` là cơ chế chuyển tiếp, được dự kiến loại bỏ khi chế độ deny trở thành mặc định; không dùng `allow` như cấu hình production dài hạn.
+Add only modules that actually need native access. `--illegal-native-access` is a transitional mechanism slated for removal when deny mode becomes the default; do not use `allow` as a long-term production setting.
 
-### 6.3. Dynamic agent loading và Attach API
+### 6.3. Dynamic Agent Loading and the Attach API
 
-Java agent/JVM TI agent có thể được nạp lúc JVM khởi động hoặc attach vào một JVM đang chạy.
+Java agents and JVM TI agents can be loaded at JVM startup or attached to a running JVM.
 
-Khởi chạy agent ngay từ đầu:
+Launch an agent at startup:
 
 ~~~bash
 java -javaagent:observability-agent.jar -jar app.jar
 ~~~
 
-Nạp agent sau khi process đã chạy sẽ phát cảnh báo từ JDK 21 theo JEP 451. Mục tiêu của thay đổi là chuẩn bị cho việc dynamic loading bị từ chối mặc định trong một JDK tương lai.
+Loading an agent after a process is already running emits warnings starting in JDK 21 per JEP 451. The goal is to prepare for dynamic loading being disallowed by default in a future JDK.
 
-Trong JDK hiện hành, `-XX:+EnableDynamicAgentLoading` là opt-in tường minh để cho phép dynamic agent loading. Có thể chạy test với:
+In current JDKs, `-XX:+EnableDynamicAgentLoading` is the explicit opt-in allowing dynamic agent loading. You can run tests with:
 
 ~~~bash
 java -XX:-EnableDynamicAgentLoading -jar app.jar
 ~~~
 
-Nếu một thư viện hoặc test framework đang attach agent ngầm, test có thể thất bại và chỉ ra dependency cần xử lý. Có thể bật trace để tìm nơi dùng Instrumentation API:
+If a library or test framework is quietly attaching an agent, the test may fail and expose the dependency needing attention. You can trace `Instrumentation` API usage with:
 
 ~~~bash
 java -Djdk.instrument.traceUsage -jar app.jar
 ~~~
 
-Ưu tiên cấu hình profiler/APM/mocking agent lúc JVM khởi động bằng `-javaagent` hoặc `-agentlib` khi công cụ hỗ trợ. Không thêm `-XX:+EnableDynamicAgentLoading` chỉ để che cảnh báo mà chưa xác định thành phần nào đang attach.
+Prefer configuring profilers/APMs/mocking agents at JVM startup with `-javaagent` or `-agentlib` when the tool supports it. Do not add `-XX:+EnableDynamicAgentLoading` merely to hide warnings without knowing which component is attaching.
 
-### 6.4. Security Manager đã bị vô hiệu hóa
+### 6.4. Security Manager Has Been Disabled
 
-Security Manager đã bị permanently disabled từ JDK 24. Ứng dụng không thể bật lại nó để kiểm soát quyền truy cập bằng policy như trước. Nếu code gọi `System.setSecurityManager` hoặc dựa vào Security Manager để sandbox plugin, luồng đó phải được thiết kế lại.
+The Security Manager has been permanently disabled since JDK 24. Applications cannot re-enable it to enforce policy-based access control as before. If code calls `System.setSecurityManager` or relies on Security Manager to sandbox plugins, that flow must be redesigned.
 
-Không có một API Java thay thế trực tiếp cho Security Manager. Đối với code không tin cậy, dùng ranh giới tiến trình/OS/container, quyền hệ điều hành tối thiểu, filesystem/network isolation và giao thức giao tiếp có xác thực. Không xem classloader hoặc module boundary là sandbox bảo mật.
+There is no single drop-in Java API replacement for the Security Manager. For untrusted code, use process/OS/container boundaries, least-privilege OS permissions, filesystem/network isolation, and authenticated communication protocols. Do not treat classloader or module boundaries as security sandboxes.
 
-## 7. JVM options đã bị xóa, obsolete hoặc deprecated
+## 7. Removed, Obsolete, or Deprecated JVM Options
 
-### 7.1. Phân biệt ba trạng thái
+### 7.1. Distinguishing Three States
 
-| Trạng thái | Hành vi khi chạy | Cách xử lý |
+| State | Runtime Behavior | Action |
 | --- | --- | --- |
-| Removed | JVM/launcher báo option không được nhận diện và có thể dừng khởi động | Xóa option hoặc dùng thay thế được tài liệu xác nhận |
-| Obsolete | Option vẫn được nhận nhưng bị bỏ qua, thường có cảnh báo | Xóa khỏi cấu hình; không giả định nó còn tác dụng |
-| Deprecated | Option vẫn hoạt động nhưng phát cảnh báo và có thể bị xóa ở release sau | Lập kế hoạch thay thế, kiểm thử trước khi nâng tiếp |
+| Removed | JVM/launcher reports unrecognized option and may fail to start | Remove option or use a documented replacement |
+| Obsolete | Option is still accepted yet ignored, usually with a warning | Remove from configuration; do not assume it still takes effect |
+| Deprecated | Option still functions while emitting a warning and may be removed in a later release | Plan replacement and test before upgrading further |
 
-Đừng coi mọi cảnh báo là lỗi giống nhau. Một option obsolete có thể khiến ứng dụng chạy với default khác điều mà người vận hành mong đợi, dù process vẫn khởi động thành công.
+Do not treat every warning as the same error. An obsolete option can cause an application to run with defaults different from what operators expect, even when the process starts cleanly.
 
-### 7.2. Các option bị xóa trong JDK 25
+### 7.2. Options Removed in JDK 25
 
-JDK 25 đã loại bỏ các option liên quan Intel Transactional Synchronization Extensions (RTM):
+JDK 25 removed options related to Intel Transactional Synchronization Extensions (RTM):
 
-| Option đã bị xóa | Hành động |
+| Removed Option | Action |
 | --- | --- |
-| `-XX:RTMAbortRatio=` | Xóa; cơ chế RTM locking liên quan không còn được hỗ trợ |
-| `-XX:RTMRetryCount=` | Xóa |
-| `-XX:+UseRTMDeopt` | Xóa |
-| `-XX:+UseRTMLocking` | Xóa |
+| `-XX:RTMAbortRatio=` | Remove; related RTM locking mechanism is no longer supported |
+| `-XX:RTMRetryCount=` | Remove |
+| `-XX:+UseRTMDeopt` | Remove |
+| `-XX:+UseRTMLocking` | Remove |
 
-Nếu các option này còn trong script, JVM có thể báo `Unrecognized VM option`. Không thay chúng bằng một flag GC/locking khác theo phỏng đoán; bỏ cấu hình RTM và benchmark lại trên JVM hiện hành.
+If these options remain in scripts, the JVM may report `Unrecognized VM option`. Do not guess another GC/locking flag to replace them; drop the RTM configuration and re-benchmark on the current JVM.
 
-### 7.3. Các option bị xóa trong JDK 26
+### 7.3. Options Removed in JDK 26
 
-JDK 26 loại bỏ một số launcher option rất cũ:
+JDK 26 removed several legacy launcher options:
 
-| Option | Tình trạng |
+| Option | Status |
 | --- | --- |
-| `-t`, `-tm` | Bị xóa |
-| `-Xfuture` | Bị xóa |
-| `-checksource`, `-cs` | Bị xóa |
-| `-noasyncgc` | Bị xóa |
-| `-Xnoagent` | Bị xóa |
+| `-t`, `-tm` | Removed |
+| `-Xfuture` | Removed |
+| `-checksource`, `-cs` | Removed |
+| `-noasyncgc` | Removed |
+| `-Xnoagent` | Removed |
 
-Các option này thường còn sót trong script cũ, script của app server hoặc cấu hình build được sao chép qua nhiều năm. Tìm chúng trong startup command, file argument `@args.txt` và cấu hình môi trường trước khi chuyển sang JDK 26/27.
+These options often linger in legacy scripts, app server scripts, or build configs copied over many years. Search for them in startup commands, `@args.txt` argument files, and environment configs before moving to JDK 26/27.
 
-### 7.4. Các launcher option bị xóa trong JDK 27
+### 7.4. Launcher Options Removed in JDK 27
 
-JDK 27 loại bỏ các option đã deprecated trước đó:
+JDK 27 removes previously deprecated options:
 
-| Option bị xóa | Thay thế hoặc hành động |
+| Removed Option | Replacement or Action |
 | --- | --- |
-| `-noclassgc` | Dùng `-Xnoclassgc` nếu thật sự cần chức năng tương ứng |
-| `-verifyremote` | Dùng `-Xverify:remote` nếu thật sự cần cấu hình tương ứng |
-| `-noverify` | Không có thay thế; xóa option |
-| `-Xverify:none` | Không có thay thế; xóa option |
+| `-noclassgc` | Use `-Xnoclassgc` if the corresponding behavior is genuinely needed |
+| `-verifyremote` | Use `-Xverify:remote` if that mode is genuinely needed |
+| `-noverify` | No replacement; remove option |
+| `-Xverify:none` | No replacement; remove option |
 
-Không tắt bytecode verification để giải quyết lỗi class loading. Nếu ứng dụng chỉ chạy được khi tắt verification, cần điều tra class file, bytecode instrumentation, agent hoặc công cụ build đã tạo ra bytecode không hợp lệ.
+Do not disable bytecode verification to work around class-loading errors. If an application runs only with verification disabled, investigate the class files, bytecode instrumentation, agent, or build tool producing invalid bytecode.
 
-### 7.5. JVMCI và Graal JIT bị loại khỏi HotSpot JDK 27
+### 7.5. JVMCI and Graal JIT Removed from HotSpot JDK 27
 
-JDK 27 loại bỏ experimental JVM Compiler Interface (JVMCI) khỏi HotSpot. Thay đổi này bao gồm:
+JDK 27 removes the experimental JVM Compiler Interface (JVMCI) from HotSpot. This removal includes:
 
 - Module `jdk.internal.vm.ci`.
-- Module `jdk.graal.compiler` và `jdk.graal.compiler.management`.
-- Các JVMCI-specific compilation policy và configure flag.
-- Các option có chuỗi `JVMCI`.
+- Modules `jdk.graal.compiler` and `jdk.graal.compiler.management`.
+- JVMCI-specific compilation policies and configure flags.
+- Options containing `JVMCI`.
 - Option `-XX:+UseGraalJIT`.
 
-Nếu startup script hoặc hệ thống build dùng các module/flag này, phải đánh giá lại compiler runtime đang triển khai. Không giả định có thể giữ `-XX:+UseGraalJIT` trên HotSpot JDK 27. Nếu tổ chức cần Graal compiler, hãy chọn distribution/runtime được nhà cung cấp hỗ trợ và theo tài liệu của đúng vendor.
+If startup scripts or build systems use these modules/flags, re-evaluate the deployed compiler runtime. Do not assume `-XX:+UseGraalJIT` can be kept on HotSpot JDK 27. If your organization requires the Graal compiler, select a vendor-supported distribution/runtime and follow that vendor's documentation.
 
-### 7.6. Option obsolete: còn nhận nhưng không còn tác dụng
+### 7.6. Obsolete Options: Still Accepted Yet Ineffective
 
 **`--illegal-access`**
 
-Option này được dùng trong giai đoạn chuyển tiếp JDK 9–16. Nó obsolete từ JDK 17 và trên JDK 27 vẫn chỉ được nhận rồi bỏ qua, kèm cảnh báo. Xóa `--illegal-access=permit`, `warn`, `debug` hoặc `deny` khỏi cấu hình. Các giá trị này không thay thế `--add-exports` hay `--add-opens`.
+This option was used during the JDK 9–16 transition period. It became obsolete in JDK 17 and on JDK 27 is simply accepted and ignored with a warning. Remove `--illegal-access=permit`, `warn`, `debug`, or `deny` from configurations. Those values do not replace `--add-exports` or `--add-opens`.
 
 **`-XX:[+|-]UseCompressedClassPointers`**
 
-Flag này deprecated trong JDK 25 và obsolete trong JDK 27. JVM 27 luôn dùng compressed class pointers cho object; nếu truyền flag cũ, JVM in cảnh báo rằng option bị bỏ qua. Xóa cả dạng bật lẫn tắt khỏi startup command.
+This flag was deprecated in JDK 25 and became obsolete in JDK 27. JVM 27 always uses compressed class pointers for objects; passing the old flag prints a warning that the option is ignored. Remove both enabled and disabled forms from startup commands.
 
-### 7.7. Những option đang còn dùng nhưng chuẩn bị bị siết chặt
+### 7.7. Options Still Supported Yet Slated for Tightening
 
-JDK 27 vẫn có các option chuyển tiếp sau:
+JDK 27 retains the following transitional options:
 
-| Option | Trạng thái hiện tại | Cách dùng khi nâng cấp |
+| Option | Current Status | Usage During Upgrade |
 | --- | --- | --- |
-| `--illegal-native-access` | Mặc định `warn`; `deny` ném `IllegalCallerException`; option dự kiến bị xóa trong tương lai | Dùng `deny` trong test, cấp `--enable-native-access` cho module cần thiết |
-| `--illegal-final-field-mutation` | Mặc định `warn`; `deny` ném `IllegalAccessException`; option dự kiến bị xóa trong tương lai | Dùng `deny` trong test, chỉ bật `--enable-final-field-mutation` cho module thực sự cần |
-| `-XX:+EnableDynamicAgentLoading` | Cho phép dynamic agent attach tường minh | Ưu tiên nạp agent lúc startup; kiểm tra có thể tắt dynamic loading hay không |
+| `--illegal-native-access` | Default `warn`; `deny` throws `IllegalCallerException`; option slated for future removal | Use `deny` in tests; grant `--enable-native-access` to needed modules |
+| `--illegal-final-field-mutation` | Default `warn`; `deny` throws `IllegalAccessException`; option slated for future removal | Use `deny` in tests; enable `--enable-final-field-mutation` only for modules that truly need it |
+| `-XX:+EnableDynamicAgentLoading` | Explicitly permits dynamic agent attach | Prefer loading agents at startup; verify whether dynamic loading can be disabled |
 
-Đây chưa phải các option bị xóa trong JDK 27. Chúng là cơ chế giúp ứng dụng phát hiện dependency trước khi default tương lai chặt hơn. Không nhầm `--illegal-native-access=deny` với một option bị loại bỏ: đây là chế độ kiểm tra nên bật trong test/CI.
+These are not removed options in JDK 27. They are mechanisms helping applications uncover dependencies before future defaults tighten. Do not mistake `--illegal-native-access=deny` for a removed option: it is a check mode that should be enabled in test/CI.
 
-## 8. Quy trình nâng cấp từ JDK 25 lên JDK 27
+## 8. Upgrade Workflow from JDK 25 to JDK 27
 
-### 8.1. Chốt baseline và artifact
+### 8.1. Lock Baseline and Artifacts
 
-Ghi nhận trước khi thay đổi:
+Record before making changes:
 
-- Nhà cung cấp JDK, version/build và kiến trúc runtime.
-- Phiên bản JDK dùng để compile và phiên bản dùng để chạy.
-- Artifact ứng dụng, dependency trực tiếp và dependency bắc cầu.
-- Classpath/module path, native library và Java agent.
-- Toàn bộ JVM arguments từ script, container, service manager và biến môi trường.
-- Các compatibility flag `--add-opens`, `--add-exports`, `--enable-native-access` và `--enable-final-field-mutation`.
+- JDK vendor, version/build, and runtime architecture.
+- JDK version used to compile and version used to run.
+- Application artifact, direct dependencies, and transitive dependencies.
+- Classpath/module path, native libraries, and Java agents.
+- All JVM arguments from scripts, containers, service managers, and environment variables.
+- Compatibility flags `--add-opens`, `--add-exports`, `--enable-native-access`, and `--enable-final-field-mutation`.
 
-Tại thời điểm soạn bài, Oracle JDK 27.0.1.1 là bản cập nhật GA mới nhất được công bố ngày 17/11/2026. Đây là mốc tham khảo của Oracle JDK; với Temurin, Corretto, Zulu hoặc distribution khác, xác minh build và security update tương ứng của nhà cung cấp.
+At the time of writing, Oracle JDK `27.0.1.1` is the latest GA update announced on 17/11/2026. This is an Oracle JDK reference point; for Temurin, Corretto, Zulu, or other distributions, verify the corresponding vendor build and security updates.
 
-### 8.2. Chạy trên JDK đích trước khi đổi source
+### 8.2. Run on the Target JDK Before Changing Source
 
-Nếu ứng dụng hiện được compile bằng JDK 25, hãy chạy artifact đó trên JDK 27 trước khi thay đổi code. Bước này giúp phân biệt lỗi runtime/behavior với lỗi do source migration.
+If the application is currently compiled with JDK 25, run that artifact on JDK 27 before changing code. This separates runtime/behavior failures from issues introduced by source migration.
 
-Thực hiện theo thứ tự:
+Follow this sequence:
 
-1. Dùng đúng JDK 27 của môi trường đích.
-2. Chạy startup smoke test và lưu toàn bộ stderr/stdout.
-3. Ghi nhận cảnh báo obsolete/deprecated option.
-4. Kích hoạt các luồng serialization, reflection, native integration và instrumentation.
-5. Chạy integration test với dependency thật.
-6. Thu stack trace của mọi `InaccessibleObjectException`, `IllegalAccessException`, `IllegalCallerException` và lỗi khởi động JVM.
+1. Use the exact target environment's JDK 27.
+2. Run a startup smoke test and save all stderr/stdout.
+3. Record warnings about obsolete/deprecated options.
+4. Exercise serialization, reflection, native integration, and instrumentation flows.
+5. Run integration tests against real dependencies.
+6. Capture stack traces of every `InaccessibleObjectException`, `IllegalAccessException`, `IllegalCallerException`, and JVM startup failure.
 
-Sau khi biết lỗi runtime, mới quyết định nâng dependency, sửa code, đổi JVM option hoặc thay công cụ.
+Once runtime errors are known, decide which dependencies to upgrade, code to fix, JVM options to update, or tools to replace.
 
-### 8.3. Kiểm tra lại bytecode sau khi sửa
+### 8.3. Re-check Bytecode After Fixes
 
-Dùng công cụ từ JDK đích:
+Use tools from the target JDK:
 
 ~~~bash
 jdeps --jdk-internals --recursive --multi-release 27 --class-path "lib/*" app.jar
@@ -468,13 +468,13 @@ jdeprscan --for-removal --class-path "lib/*" app.jar
 jnativescan --release 27 --class-path "app.jar:lib/*"
 ~~~
 
-Nếu ứng dụng dùng multi-release JAR, chọn release 27 để phân tích đúng class version mà runtime sẽ tải. Bổ sung module path và dependency thực tế để giảm missing-dependency result.
+If the application uses multi-release JARs, select release 27 to analyze the exact class versions the runtime will load. Supply the real module path and dependencies to minimize missing-dependency results.
 
-Sau khi sửa source và nâng dependency, chạy lại các scanner. Không đánh dấu migration hoàn tất chỉ vì ứng dụng khởi động thành công.
+After fixing source and upgrading dependencies, re-run the scanners. Do not mark migration complete simply because the application starts cleanly.
 
-### 8.4. Chạy test với chế độ kiểm tra nghiêm ngặt
+### 8.4. Run Tests in Strict Verification Mode
 
-Một profile kiểm tra có thể dùng:
+One test profile you can use:
 
 ~~~bash
 java \
@@ -484,294 +484,281 @@ java \
   -jar app.jar
 ~~~
 
-Profile này giúp phát hiện:
+This profile helps surface:
 
-- JNI/FFM restricted operation chưa được cấp native access.
-- Deep reflection sửa final field trái phép.
-- Công cụ hoặc thư viện cố attach agent sau khi JVM đã chạy.
+- Restricted JNI/FFM operations lacking native access grants.
+- Unauthorized deep reflection mutating `final` fields.
+- Tools or libraries attempting to attach agents after JVM startup.
 
-Nếu một module thực sự cần native access hoặc final-field mutation, cấp quyền cụ thể cho module đó và ghi rõ lý do. Khi test dynamic agent, bảo đảm profiler/APM cần thiết được nạp lúc startup hoặc có cấu hình kiểm thử riêng; đừng vô tình vô hiệu hóa công cụ quan sát mà test đang phụ thuộc.
+If a module genuinely requires native access or `final`-field mutation, grant scoped permission to that module and document why. When testing dynamic agents, ensure needed profilers/APMs are loaded at startup or tested in a separate configuration; do not accidentally disable observability tooling that tests depend on.
 
-Các chế độ `deny` và `-XX:-EnableDynamicAgentLoading` dùng để tìm dependency, không phải mặc định là cấu hình production phù hợp cho mọi ứng dụng.
+`deny` modes and `-XX:-EnableDynamicAgentLoading` are for finding dependencies, not automatically suitable as production settings for every application.
 
-### 8.5. Rà soát command line thực tế của process
+### 8.5. Audit the Actual Process Command Line
 
-Tìm process:
+Locate processes:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Kiểm tra JVM arguments của đúng PID:
+Inspect JVM arguments of the exact PID:
 
 ~~~bash
 jcmd <pid> VM.command_line
 jcmd <pid> VM.flags -all
 ~~~
 
-Nếu ứng dụng có quyền attach, có thể dùng `RuntimeMXBean.getInputArguments()` để ghi lại input arguments trong chẩn đoán. Cần kiểm tra cả `JDK_JAVA_OPTIONS` và `JAVA_TOOL_OPTIONS` vì chúng có thể thêm option ngoài script startup.
+If the application has attach permissions, `RuntimeMXBean.getInputArguments()` can also record input arguments in diagnostics. Check both `JDK_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS` as they can inject options outside startup scripts.
 
-Đừng chỉ kiểm tra command line trong terminal của developer. Container entrypoint, systemd unit, Kubernetes environment, app server và CI runner có thể bổ sung option khác.
+Do not inspect only the command line in a developer's terminal. Container entrypoints, systemd units, Kubernetes environments, app servers, and CI runners can inject different options.
 
-### 8.6. Nâng dependency và build tool
+### 8.6. Upgrade Dependencies and Build Tools
 
-Với mỗi thư viện có reflective/native/agent integration:
+For every library with reflective/native/agent integration:
 
-- Kiểm tra release hỗ trợ JDK 27.
-- Đọc release notes về strong encapsulation, native access và final-field mutation.
-- Nâng phiên bản framework, bytecode generator, ORM, serializer, mocking framework, profiler và APM agent.
-- Kiểm tra plugin Maven/Gradle, test runner và code coverage agent.
-- Chạy test trên đúng JDK vendor/build sẽ được triển khai.
+- Check for a release supporting JDK 27.
+- Read release notes regarding strong encapsulation, native access, and `final`-field mutation.
+- Upgrade frameworks, bytecode generators, ORMs, serializers, mocking frameworks, profilers, and APM agents.
+- Check Maven/Gradle plugins, test runners, and code coverage agents.
+- Run tests on the exact JDK vendor/build that will be deployed.
 
-Không chỉ nâng dependency trực tiếp. Một thư viện bắc cầu có thể chứa bytecode hoặc reflection code đã cũ, dù source ứng dụng không tham chiếu trực tiếp tới nó.
+Do not upgrade only direct dependencies. A transitive library can contain older bytecode or reflection code even when application source does not reference it directly.
 
-## 9. Xây pipeline kiểm tra tương thích trong CI
+## 9. Building a Compatibility Check Pipeline in CI
 
-### 9.1. Tách static scan và runtime test
+### 9.1. Separate Static Scans and Runtime Tests
 
-Một pipeline migration nên có các bước độc lập:
+A migration pipeline should have independent stages:
 
 ~~~mermaid
 flowchart TD
-    A["Build artifact và thu dependency"] --> B["jdeps: JDK internal API"]
+    A["Build artifact and collect dependencies"] --> B["jdeps: JDK-internal APIs"]
     B --> C["jdeprscan: deprecated for removal"]
     C --> D["jnativescan: JNI / FFM"]
-    D --> E["Kiểm tra JVM args và environment"]
-    E --> F["Chạy test trên JDK đích"]
+    D --> E["Inspect JVM args and environment"]
+    E --> F["Run tests on target JDK"]
     F --> G["Native / final-field / agent strict mode"]
-    G --> H["Integration test và smoke test"]
-    H --> I["Xóa compatibility flag không còn cần"]
-    I --> J["Lưu baseline và phê duyệt release"]
+    G --> H["Integration tests and smoke tests"]
+    H --> I["Remove unneeded compatibility flags"]
+    I --> J["Save baseline and approve release"]
 ~~~
 
-Không gộp toàn bộ kết quả thành một con số pass/fail. Mỗi finding cần được gán owner và phân loại: code ứng dụng, thư viện bên thứ ba, JVM option, native integration hoặc công cụ vận hành.
+Do not collapse all results into a single pass/fail number. Every finding must be assigned an owner and categorized as: application code, third-party library, JVM option, native integration, or operations tooling.
 
-### 9.2. Kiểm tra option trước khi khởi động ứng dụng
+### 9.2. Validate Options Before Starting the Application
 
-Có thể dùng JDK đích để xác nhận cú pháp và khả năng nhận option:
+You can use the target JDK to verify syntax and option acceptance:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version
 ~~~
 
-Với một startup argument file, tạo bản sao kiểm thử và chạy JVM với đúng danh sách option của ứng dụng nhưng thay main class/JAR bằng `-version`. Nếu có option đã bị xóa, JVM sẽ báo lỗi khi parse arguments.
+For a startup argument file, create a test copy and run the JVM with the application's exact option list while replacing the main class/JAR with `-version`. If any removed option is present, the JVM will fail while parsing arguments.
 
-Không dùng môi trường production để thử một danh sách flag chưa xác minh. Kiểm tra riêng option, sau đó chạy ứng dụng trong staging.
+Do not use production to test an unverified flag list. Validate options separately, then run the application in staging.
 
-### 9.3. Ma trận compile và runtime
+### 9.3. Compile and Runtime Matrix
 
-| Compile | Runtime | Mục đích |
+| Compile | Runtime | Purpose |
 | --- | --- | --- |
-| JDK 25, `--release 25` | JDK 25 | Baseline hiện tại |
-| JDK 25, `--release 25` | JDK 27 | Phát hiện runtime incompatibility trước khi recompile |
-| JDK 27, `--release 25` | JDK 27 | Xác nhận source vẫn giữ baseline API 25 |
-| JDK 27, `--release 27` | JDK 27 | Đánh giá build sau khi nâng toolchain |
+| JDK 25, `--release 25` | JDK 25 | Current baseline |
+| JDK 25, `--release 25` | JDK 27 | Detect runtime incompatibilities before recompiling |
+| JDK 27, `--release 25` | JDK 27 | Confirm source still respects the Java 25 API baseline |
+| JDK 27, `--release 27` | JDK 27 | Evaluate the build after upgrading the toolchain |
 
-`--release` giới hạn API/source target theo release được chọn; nó không mô phỏng đầy đủ runtime JDK cũ. Chạy artifact thực tế trên JDK đích vẫn là bước bắt buộc.
+`--release` constrains API/source targets to the chosen release; it does not fully emulate an older JDK runtime. Running the real artifact on the target JDK remains mandatory.
 
-### 9.4. Điều kiện hoàn tất pipeline
+### 9.4. Pipeline Completion Criteria
 
-- `jdeps --jdk-internals` không còn finding chưa được giải thích.
-- `jdeprscan --for-removal` không còn API cần loại bỏ hoặc có kế hoạch xử lý đã duyệt.
-- `jnativescan` đã xác định các module cần native access.
-- Test strict mode không có native access hoặc final-field mutation ngoài dự kiến.
-- Không còn dynamic agent attach ngầm.
-- Không còn JVM option bị xóa hoặc obsolete.
-- Compatibility flag còn giữ đều có owner, lý do và ngày xem xét/xóa.
-- Integration test đi qua các luồng reflection, serialization, ORM, proxy, native library và instrumentation.
-- Ghi lại JDK vendor/version/build, startup arguments và kết quả kiểm thử trong release evidence.
+- `jdeps --jdk-internals` has no unexplained findings.
+- `jdeprscan --for-removal` has no remaining for-removal APIs or has an approved remediation plan.
+- `jnativescan` has identified all modules needing native access.
+- Strict-mode tests show no unexpected native access or `final`-field mutation.
+- No hidden dynamic agent attach remains.
+- No removed or obsolete JVM options remain.
+- Any retained compatibility flag has an owner, rationale, and review/removal date.
+- Integration tests cover reflection, serialization, ORM, proxy, native library, and instrumentation paths.
+- JDK vendor/version/build, startup arguments, and test results are saved in release evidence.
 
-### 9.5. Những gì static scan không thể chứng minh
+### 9.5. What Static Scans Cannot Prove
 
-| Công cụ/kiểm tra | Có thể phát hiện | Không chứng minh được |
+| Tool/Check | Can Detect | Cannot Prove |
 | --- | --- | --- |
-| `jdeps` | Dependency bytecode tĩnh vào JDK internal package | Reflection theo tên chuỗi, logic được tạo runtime, hành vi native |
-| `jdeprscan` | Java SE API deprecated | Deprecated API trong thư viện bên thứ ba |
-| `jnativescan` | Restricted JNI/FFM calls và native method declaration trong JAR được scan | Native library được nạp qua code ngoài JAR hoặc hành vi phát sinh từ native code |
-| Grep source/config | Một số reflection call, JVM flag, agent config | Mọi call path runtime hoặc code trong binary dependency |
-| Integration test | Hành vi của các luồng đã thực thi | Luồng chưa được test hoặc môi trường khác biệt |
+| `jdeps` | Static bytecode dependencies on JDK-internal packages | String-based reflection, runtime-generated logic, native behavior |
+| `jdeprscan` | Deprecated Java SE APIs | Deprecated APIs in third-party libraries |
+| `jnativescan` | Restricted JNI/FFM calls and `native` method declarations in scanned JARs | Native libraries loaded outside scanned JARs or behavior from native code |
+| Grep source/config | Some reflection calls, JVM flags, agent configs | All runtime call paths or code inside binary dependencies |
+| Integration tests | Behavior of executed flows | Untested flows or environment differences |
 
-Vì vậy, kết quả static scan phải kết hợp với runtime test, dependency inventory và quan sát log. Đặc biệt, một ứng dụng có thể không phát hiện reflection lỗi cho đến khi một endpoint hiếm hoặc một nhánh deserialize cụ thể được gọi.
+Therefore, static scan results must be combined with runtime tests, dependency inventories, and log observation. In particular, an application may not expose a reflection failure until a rare endpoint or specific deserialization branch runs.
 
-## 10. Bảng chẩn đoán lỗi khi nâng cấp
+## 10. Upgrade Failure Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| `InaccessibleObjectException` | Deep reflection vào package không được mở | Nâng thư viện; nếu chưa thể, chỉ mở đúng package/module bằng `--add-opens` |
-| `IllegalAccessError` khi gọi class nội bộ | Package không export cho module gọi | Thay API; `--add-exports` chỉ là workaround tạm |
-| `NoClassDefFoundError` cho `jdk.internal.*` | Module nội bộ bị xóa/không còn trong runtime | Loại dependency nội bộ hoặc thay integration |
-| `Unrecognized VM option` | JVM option đã bị xóa hoặc không tồn tại trên vendor/runtime này | Đối chiếu release notes và loại/thay option |
-| Cảnh báo option bị ignored | Option obsolete hoặc không còn tác dụng | Xóa khỏi startup config, xác minh default mới |
-| `IllegalCallerException` trong native call | Module chưa được cấp native access trong chế độ deny | Xác định module và cấp `--enable-native-access` tối thiểu |
-| `IllegalAccessException` khi deserialize | Framework sửa final field trái phép | Nâng framework; xem lại constructor/factory/proxy |
-| Dynamic agent loading warning hoặc test fail | Tool attach agent sau khi JVM chạy | Chuyển sang `-javaagent` lúc startup hoặc cấu hình opt-in có kiểm soát |
-| Cảnh báo `Unsafe` memory access | Thư viện gọi memory-access method đã deprecated | Nâng thư viện hoặc thay bằng VarHandle/FFM |
-| JVM khởi động trên JDK25 nhưng không trên JDK27 | Option/Module bị loại trong JDK27 | Kiểm tra bảng removed options, JVMCI và classpath/module path |
+| `InaccessibleObjectException` | Deep reflection into an unopened package | Upgrade library; if not yet possible, open only the exact package/module with `--add-opens` |
+| `IllegalAccessError` when calling internal class | Package not exported to calling module | Replace API; `--add-exports` is only a temporary workaround |
+| `NoClassDefFoundError` for `jdk.internal.*` | Internal module removed/absent from runtime | Remove internal dependency or change integration |
+| `Unrecognized VM option` | JVM option removed or nonexistent on this vendor/runtime | Check release notes and remove/replace option |
+| Option ignored warning | Option obsolete or no longer effective | Remove from startup config, verify new default |
+| `IllegalCallerException` in native call | Module lacks native access grant under deny mode | Identify module and grant minimal `--enable-native-access` |
+| `IllegalAccessException` during deserialization | Framework performs unauthorized `final`-field mutation | Upgrade framework; review constructors/factories/proxies |
+| Dynamic agent loading warning or test fail | Tool attaches agent to a running JVM | Switch to `-javaagent` at startup or controlled opt-in |
+| `Unsafe` memory-access warning | Library calls deprecated memory-access methods | Upgrade library or replace with `VarHandle`/FFM |
+| JVM starts on JDK 25 yet fails on JDK 27 | Option/module removed in JDK 27 | Check removed options table, JVMCI, and classpath/module path |
 
-### 10.1. Ví dụ xử lý một InaccessibleObjectException
+### 10.1. Example: Resolving an `InaccessibleObjectException`
 
-Giả sử stack trace chỉ ra thư viện cũ gọi `setAccessible(true)` lên private field trong `java.lang`.
+Suppose a stack trace shows an old library calling `setAccessible(true)` on a private field in `java.lang`.
 
-1. Xác định artifact và phiên bản tạo ra stack frame.
-2. Kiểm tra release mới của thư viện có bỏ reflective access đó không.
-3. Nâng dependency và chạy lại test.
-4. Nếu chưa thể nâng ngay, xác định source module, package và target module.
-5. Dùng một `--add-opens` đúng package trong staging để xác nhận giả thuyết.
-6. Ghi compatibility flag vào danh sách nợ kỹ thuật, đặt deadline nâng dependency.
-7. Xóa flag sau khi nâng thư viện và chạy lại integration test.
+1. Identify the artifact and version producing the stack frame.
+2. Check whether a newer library release removes that reflective access.
+3. Upgrade the dependency and re-run tests.
+4. If an immediate upgrade is not possible, identify the source module, package, and target module.
+5. Use a single scoped `--add-opens` for that exact package in staging to confirm the hypothesis.
+6. Record the compatibility flag in the tech-debt ledger with a dependency upgrade deadline.
+7. Remove the flag after upgrading the library and re-run integration tests.
 
-Không thêm `--add-opens java.base/java.lang=ALL-UNNAMED` cho tất cả môi trường chỉ vì một stack trace từ một thư viện cũ. Flag đó mở quyền rộng cho mọi code trên classpath.
+Do not add `--add-opens java.base/java.lang=ALL-UNNAMED` across all environments just because of one stack trace from an old library. That flag opens wide access to all code on the classpath.
 
-## 11. Bài thực hành: chuẩn bị ứng dụng cho JDK 27
+## 11. Practical Exercise: Preparing an Application for JDK 27
 
-**Tình huống:** một dịch vụ được build bằng JDK 25. Startup script có nhiều JVM flag cũ; một thư viện serialization dùng reflection; ứng dụng gọi native library và test agent attach động. Mục tiêu là chạy trên JDK 27 với ít compatibility exception nhất.
+**Scenario:** a service is built with JDK 25. Startup scripts contain many legacy JVM flags; a serialization library uses reflection; the application calls a native library and a test agent attaches dynamically. The goal is to run on JDK 27 with minimal compatibility exceptions.
 
-### Phần A — Kiểm kê
+### Part A — Inventory
 
-1. Ghi lại JDK vendor/version/build.
-2. Thu startup command từ container/service.
-3. Kiểm tra `JDK_JAVA_OPTIONS` và `JAVA_TOOL_OPTIONS`.
-4. Tìm `--add-opens`, `--add-exports` và các flag `-XX`.
-5. Lập danh sách thư viện có reflection, JNI, FFM hoặc Java agent.
+1. Record JDK vendor/version/build.
+2. Collect startup commands from containers/services.
+3. Check `JDK_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS`.
+4. Find `--add-opens`, `--add-exports`, and `-XX` flags.
+5. List libraries with reflection, JNI, FFM, or Java agents.
 
-**Đạt** khi có danh sách artifact và cấu hình JVM thực tế.
+**Pass** when you have the real artifact list and JVM configuration.
 
-### Phần B — Static scan
+### Part B — Static Scan
 
-1. Chạy `jdeps --jdk-internals` với classpath/module path thật.
-2. Chạy `jdeprscan --for-removal`.
-3. Chạy `jnativescan --release 27`.
-4. Lưu output và gán owner cho từng finding.
-5. Xác định dependency không thể phân tích do thiếu classpath.
+1. Run `jdeps --jdk-internals` with the real classpath/module path.
+2. Run `jdeprscan --for-removal`.
+3. Run `jnativescan --release 27`.
+4. Save outputs and assign an owner to each finding.
+5. Identify dependencies that could not be analyzed due to missing classpath entries.
 
-**Đạt** khi không còn finding không rõ nguồn gốc.
+**Pass** when no unexplained findings remain.
 
-### Phần C — Sửa reflective access
+### Part C — Fix Reflective Access
 
-1. Chạy integration test trên JDK 27.
-2. Thu stack trace của `InaccessibleObjectException`.
-3. Nâng serialization framework nếu đã có bản hỗ trợ.
-4. Chỉ thêm `--add-opens` tạm thời để xác minh lỗi, ghi owner và deadline.
-5. Chạy với `--illegal-final-field-mutation=deny`.
-6. Xác minh record/immutable DTO không cần sửa final field sau khởi tạo.
+1. Run integration tests on JDK 27.
+2. Capture stack traces of any `InaccessibleObjectException`.
+3. Upgrade the serialization framework if a supported version exists.
+4. Add `--add-opens` only temporarily to confirm the issue, recording owner and deadline.
+5. Run with `--illegal-final-field-mutation=deny`.
+6. Verify records/immutable DTOs do not need `final`-field mutation after initialization.
 
-**Đạt** khi các luồng serialize/deserialize hoạt động mà không cần final-field mutation trái phép.
+**Pass** when serialize/deserialize flows work without unauthorized `final`-field mutation.
 
-### Phần D — Sửa native và agent access
+### Part D — Fix Native and Agent Access
 
-1. Chạy `jnativescan` để xác định module/JAR cần native access.
-2. Chạy với `--illegal-native-access=deny`.
-3. Cấp `--enable-native-access` cho module thật sự cần.
-4. Chạy với `-XX:-EnableDynamicAgentLoading`.
-5. Chuyển agent cần thiết sang startup argument nếu công cụ hỗ trợ.
-6. Kiểm tra native library load và shutdown behavior.
+1. Run `jnativescan` to find modules/JARs needing native access.
+2. Run with `--illegal-native-access=deny`.
+3. Grant `--enable-native-access` to modules that truly need it.
+4. Run with `-XX:-EnableDynamicAgentLoading`.
+5. Move needed agents to startup arguments if the tool supports it.
+6. Verify native library loading and shutdown behavior.
 
-**Đạt** khi native access được cấp có chủ đích và không có agent attach ngoài dự kiến.
+**Pass** when native access is granted intentionally and no unexpected agent attach occurs.
 
-### Phần E — Dọn JVM options và phát hành
+### Part E — Clean Up JVM Options and Release
 
-1. Xóa RTM flags đã bị loại trong JDK 25.
-2. Xóa launcher options bị loại trong JDK 26/27.
-3. Xóa `--illegal-access` và `UseCompressedClassPointers` obsolete.
-4. Kiểm tra module/flag JVMCI nếu trước đây dùng Graal JIT.
-5. Chạy compile matrix, integration test và smoke test.
-6. Lưu JDK build, command line, scanner output và kết quả kiểm thử.
+1. Remove RTM flags removed in JDK 25.
+2. Remove launcher options removed in JDK 26/27.
+3. Remove obsolete `--illegal-access` and `UseCompressedClassPointers`.
+4. Check JVMCI modules/flags if Graal JIT was previously used.
+5. Run the compile matrix, integration tests, and smoke tests.
+6. Save JDK build, command lines, scanner outputs, and test results.
 
-**Đạt** khi ứng dụng chạy trên JDK 27 mà không phụ thuộc vào option đã bị xóa hoặc obsolete.
+**Pass** when the application runs on JDK 27 without relying on removed or obsolete options.
 
-## 12. Checklist trước khi hoàn tất nâng cấp
+## 12. Checklist Before Completing the Upgrade
 
-### Dependency và API nội bộ
+### Dependencies and Internal APIs
 
-- [ ] Đã chạy `jdeps --jdk-internals` trên ứng dụng và thư viện quan trọng.
-- [ ] Đã rà soát reflection theo source, cấu hình và runtime stack trace.
-- [ ] Đã chạy `jdeprscan --for-removal` với JDK đích.
-- [ ] Đã kiểm tra `sun.misc.Unsafe` memory-access methods.
-- [ ] Đã xác định mọi compatibility flag và owner.
+- [ ] Ran `jdeps --jdk-internals` on the application and critical libraries.
+- [ ] Audited reflection across source, configuration, and runtime stack traces.
+- [ ] Ran `jdeprscan --for-removal` with the target JDK.
+- [ ] Checked `sun.misc.Unsafe` memory-access methods.
+- [ ] Identified every compatibility flag and its owner.
 
-### Reflection và module access
+### Reflection and Module Access
 
-- [ ] Đã phân biệt `--add-exports` và `--add-opens`.
-- [ ] Không dùng `--illegal-access`.
-- [ ] Không mở toàn bộ package/module nếu không có lý do cụ thể.
-- [ ] Đã kiểm tra final-field mutation với chế độ deny.
-- [ ] Đã nâng framework serialization/ORM/DI/mock nếu cần.
+- [ ] Distinguished `--add-exports` from `--add-opens`.
+- [ ] Removed `--illegal-access`.
+- [ ] Avoided opening whole packages/modules without specific justification.
+- [ ] Checked `final`-field mutation with deny mode.
+- [ ] Upgraded serialization/ORM/DI/mock frameworks where needed.
 
-### Native và instrumentation
+### Native and Instrumentation
 
-- [ ] Đã chạy `jnativescan`.
-- [ ] Đã bật native access cho module cần thiết.
-- [ ] Đã chạy test với `--illegal-native-access=deny`.
-- [ ] Đã kiểm tra dynamic agent loading.
-- [ ] Agent/profiler được nạp theo cơ chế được hỗ trợ.
+- [ ] Ran `jnativescan`.
+- [ ] Enabled native access for required modules.
+- [ ] Ran tests with `--illegal-native-access=deny`.
+- [ ] Checked dynamic agent loading.
+- [ ] Loaded agents/profilers via supported mechanisms.
 
-### JVM options và release
+### JVM Options and Release
 
-- [ ] Không còn RTM flags đã bị xóa trong JDK 25.
-- [ ] Không còn launcher option bị xóa trong JDK 26/27.
-- [ ] Không còn `-noverify` hoặc `-Xverify:none`.
-- [ ] Không còn `UseCompressedClassPointers` hoặc `--illegal-access` obsolete.
-- [ ] Đã kiểm tra JVMCI/Graal JIT nếu ứng dụng từng dùng.
-- [ ] Đã kiểm thử trên đúng vendor/build JDK đích.
-- [ ] Đã kiểm tra bản cập nhật bảo mật mới nhất của nhà cung cấp.
+- [ ] Removed RTM flags removed in JDK 25.
+- [ ] Removed launcher options removed in JDK 26/27.
+- [ ] Removed `-noverify` or `-Xverify:none`.
+- [ ] Removed obsolete `UseCompressedClassPointers` or `--illegal-access`.
+- [ ] Checked JVMCI/Graal JIT if previously used.
+- [ ] Tested on the exact target JDK vendor/build.
+- [ ] Checked the vendor's latest security updates.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Vì sao dependency vào `jdk.internal.*` có rủi ro tương thích?
-2. Strong encapsulation áp dụng mặc định từ JDK nào?
-3. `jdeps --jdk-internals` phát hiện loại dependency nào?
-4. Vì sao `jdeps` không phát hiện đầy đủ reflective access?
-5. `jdeprscan` không báo cáo loại deprecated API nào?
-6. `jnativescan` giúp kiểm tra JNI/FFM như thế nào?
-7. Khác biệt giữa `--add-exports` và `--add-opens` là gì?
-8. Vì sao `--illegal-access` không còn khôi phục reflective access?
-9. Vì sao `sun.misc.Unsafe` còn tồn tại nhưng vẫn cần migration?
-10. API nào thường thay thế memory access của `Unsafe`?
-11. Vì sao JDK 26 cảnh báo khi deep reflection sửa final field?
-12. `--add-opens` có tự cấp quyền sửa final field không?
-13. `--illegal-final-field-mutation=deny` dùng để kiểm tra điều gì?
-14. Native access restriction ảnh hưởng JNI và FFM từ JDK nào?
-15. Khi nào nên dùng `--enable-native-access`?
-16. Vì sao nên ưu tiên cấp native access cho module cụ thể?
-17. Dynamic agent loading khác `-javaagent` lúc startup như thế nào?
-18. `-XX:-EnableDynamicAgentLoading` giúp phát hiện vấn đề gì?
-19. Các RTM option nào đã bị xóa trong JDK 25?
-20. Các launcher option cũ nào bị xóa trong JDK 26?
-21. Các option nào bị xóa trong JDK 27 và có thay thế?
-22. Vì sao `-noverify` và `-Xverify:none` không có thay thế?
-23. JDK 27 thay đổi JVMCI/Graal JIT của HotSpot ra sao?
-24. Vì sao `UseCompressedClassPointers` bị xem là obsolete trong JDK 27?
-25. Tại sao phải chạy artifact trên JDK đích trước khi recompile?
-26. Cần kiểm tra những biến môi trường nào có thể thêm JVM options?
-27. Vì sao static scan phải kết hợp runtime integration test?
-28. Một compatibility flag cần những thông tin gì trước khi được chấp nhận?
+1. Why do dependencies on `jdk.internal.*` create compatibility risks?
+2. Since which JDK has strong encapsulation been applied by default?
+3. Which kind of dependencies does `jdeps --jdk-internals` detect?
+4. Why does `jdeps` not detect all reflective access?
+5. Which category of deprecated APIs does `jdeprscan` not report?
+6. How does `jnativescan` help audit JNI/FFM?
+7. What is the difference between `--add-exports` and `--add-opens`?
+8. Why does `--illegal-access` no longer restore reflective access?
+9. Why does `sun.misc.Unsafe` still exist yet require migration?
+10. Which APIs typically replace `Unsafe` memory access?
+11. Why did JDK 26 start warning when deep reflection mutates `final` fields?
+12. Does `--add-opens` automatically grant permission to mutate `final` fields?
+13. What does `--illegal-final-field-mutation=deny` test for?
+14. Since which JDK do native access restrictions affect JNI and FFM?
+15. When should `--enable-native-access` be used?
+16. Why should native access be granted to specific modules?
+17. How does dynamic agent loading differ from `-javaagent` at startup?
+18. What issue does `-XX:-EnableDynamicAgentLoading` help uncover?
+19. Which RTM options were removed in JDK 25?
+20. Which legacy launcher options were removed in JDK 26?
+21. Which options removed in JDK 27 have replacements?
+22. Why do `-noverify` and `-Xverify:none` have no replacement?
+23. How did JDK 27 change HotSpot's JVMCI/Graal JIT?
+24. Why is `UseCompressedClassPointers` considered obsolete in JDK 27?
+25. Why should the artifact be run on the target JDK before recompiling?
+26. Which environment variables should be checked for injected JVM options?
+27. Why must static scans be paired with runtime integration tests?
+28. What details must a compatibility flag have before being accepted?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Oracle JDK 27 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): strong encapsulation, add-exports/add-opens, Unsafe, Security Manager, native access và final-field mutation.
+- [Oracle JDK 27 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): strong encapsulation, add-exports/add-opens, Unsafe, Security Manager, native access, and final-field mutation.
 - [Oracle JDK 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): native access, final-field mutation, deprecated/obsolete/removed options.
-- [Oracle JDK 27 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): JVMCI removal, launcher options bị xóa, UseCompressedClassPointers obsolete và các thay đổi HotSpot.
-- [Oracle JDK 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): RTM options bị xóa trong JDK 25.
-- [Oracle JDK 25 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/25/migrate/removed-tools-components.html): các API, VM option và thành phần bị xóa/deprecated trong JDK 25.
-- [Oracle JDK 26 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/26/migrate/removed-tools-components.html): launcher options và VM options bị xóa/deprecated trong JDK 26.
-- [Oracle JDK 27 — jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): phân tích dependency và tìm JDK internal API.
-- [Oracle JDK 27 — jnativescan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jnativescan.html): scan JNI, FFM restricted methods và module cần native access.
-- [OpenJDK JEP 403 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/403): strong encapsulation từ JDK 17.
-- [OpenJDK JEP 471 — Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471): lộ trình thay thế memory access của Unsafe.
-- [OpenJDK JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): native access restrictions và opt-in cho JNI/FFM.
-- [OpenJDK JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): cảnh báo và lộ trình hạn chế dynamic agent loading.
-- [OpenJDK JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500): cảnh báo và lộ trình hạn chế final-field mutation bằng deep reflection.
-- [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): Security Manager bị vô hiệu hóa từ JDK 24.
-
-
-
-
-
-
-
-
-
-
-
-
-
+- [Oracle JDK 27 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): JVMCI removal, removed launcher options, obsolete `UseCompressedClassPointers`, and HotSpot changes.
+- [Oracle JDK 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): RTM options removed in JDK 25.
+- [Oracle JDK 25 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/25/migrate/removed-tools-components.html): APIs, VM options, and components removed/deprecated in JDK 25.
+- [Oracle JDK 26 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/26/migrate/removed-tools-components.html): launcher options and VM options removed/deprecated in JDK 26.
+- [Oracle JDK 27 — jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): dependency analysis and finding JDK-internal APIs.
+- [Oracle JDK 27 — jnativescan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jnativescan.html): scanning JNI, FFM restricted methods, and modules needing native access.
+- [OpenJDK JEP 403 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/403): strong encapsulation from JDK 17.
+- [OpenJDK JEP 471 — Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471): path to replacing Unsafe memory access.
+- [OpenJDK JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): native access restrictions and opt-in for JNI/FFM.
+- [OpenJDK JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): warnings and roadmap for restricting dynamic agent loading.
+- [OpenJDK JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500): warnings and roadmap for restricting final-field mutation via deep reflection.
+- [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): Security Manager disabled since JDK 24.

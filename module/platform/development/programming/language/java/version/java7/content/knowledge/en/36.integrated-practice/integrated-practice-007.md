@@ -1,51 +1,51 @@
-# Tính toán chia để trị và điều chỉnh ngưỡng Fork/Join trong Java
+# Divide-and-Conquer Computing and Tuning Fork/Join Thresholds in Java
 
-**Chủ đề cha:** Thực hành tổng hợp  
-**Bài học:** Tính toán chia để trị và điều chỉnh ngưỡng Fork/Join  
-**Môi trường:** Java 17+; các API `java.util.concurrent.ForkJoinPool`, `ForkJoinTask`, `RecursiveTask` vẫn được hỗ trợ trong Java hiện đại.
+**Parent topic:** Integrated Practice  
+**Lesson:** Divide-and-Conquer Computing and Tuning Fork/Join Thresholds  
+**Environment:** Java 17+; `java.util.concurrent.ForkJoinPool`, `ForkJoinTask`, and `RecursiveTask` remain supported in modern Java.
 
-Khi một phép tính CPU-bound có thể chia thành nhiều phần **độc lập**, Fork/Join cho phép phân chia dữ liệu thành các công việc nhỏ, xử lý chúng trên một nhóm worker, rồi kết hợp kết quả. Điểm cần thực hành không chỉ là viết `fork()`/`join()`, mà là chọn **ngưỡng dừng chia (threshold)** hợp lý: chia quá ít làm thiếu parallelism; chia quá nhiều khiến chi phí tạo task, xếp lịch, work stealing và kết hợp kết quả vượt lợi ích.
+When a CPU-bound computation can be split into **independent** parts, Fork/Join partitions data into small tasks, processes them across a worker pool, and combines the results. The real practice challenge is not just calling `fork()`/`join()`, but picking a sensible **splitting threshold**: splitting too little leaves insufficient parallelism; splitting too much makes task creation, scheduling, work stealing, and result combination overhead outweigh the gains.
 
-Bài này xây dựng một phép tính checksum trên mảng `long[]` bằng thuật toán chia để trị, kiểm thử sự tương đương với phiên bản tuần tự, chạy nhiều giá trị threshold, diễn giải log/timing và đưa ra cách điều chỉnh phù hợp với tải thật. Nội dung tập trung vào cơ chế còn dùng được trong Java ngày nay.
+This lesson builds a divide-and-conquer checksum over a `long[]` array, verifies equivalence against a sequential implementation, tests multiple threshold values, interprets logs/timings, and outlines how to tune for real workloads. The focus is on mechanisms still relevant in Java today.
 
-## 1. Fork/Join phù hợp với bài toán nào?
+## 1. Which Problems Fit Fork/Join?
 
-Một bài toán có dạng **divide → compute → combine** thường thích hợp khi:
+A problem shaped as **divide → compute → combine** typically fits well when:
 
-- Mỗi đoạn dữ liệu có thể xử lý độc lập, chẳng hạn tính tổng, đếm, tìm giá trị lớn nhất, biến đổi ảnh theo vùng, phân tích mảng hoặc xử lý cây.
-- Kết quả từ hai nhánh có phép kết hợp đúng và rõ ràng, ví dụ `sumLeft + sumRight` hay `Math.max(left, right)`.
-- Công việc trên mỗi phần đủ nặng so với chi phí điều phối task.
-- Có nhiều lõi CPU thực sự có thể chạy đồng thời và bộ nhớ/cache đáp ứng được.
-- Task không phụ thuộc lẫn nhau theo chu trình và không bị chặn lâu bởi I/O.
+- Each data slice can be processed independently—for example, summing, counting, finding a maximum, region-based image transforms, array analysis, or tree processing.
+- Results from two branches have a valid, well-defined combine operation, such as `sumLeft + sumRight` or `Math.max(left, right)`.
+- Work per slice is substantial compared to task coordination overhead.
+- Multiple physical CPU cores can actually execute concurrently and memory/cache bandwidth can sustain them.
+- Tasks have no cyclic dependencies among one another and do not block for long on I/O.
 
-Không phải mọi vòng lặp đều nên được parallelize. Vòng lặp đơn giản chỉ cộng vài phần tử có thể chạy tuần tự nhanh hơn. Nếu việc cần làm là **đợi database/network/file**, Fork/Join tính toán CPU không phải lựa chọn đầu tiên; dùng phương án bất đồng bộ, bounded executor hoặc virtual threads tùy kiến trúc và yêu cầu. `ForkJoinPool.ManagedBlocker` tồn tại cho trường hợp blocking có chủ đích trong Fork/Join, nhưng không biến tác vụ I/O thành tính toán hiệu quả trên nhiều lõi.
+Not every loop should be parallelized. A simple loop adding a few elements may run faster sequentially. If the job is **waiting on databases, networks, or files**, CPU-oriented Fork/Join is not the first choice; choose asynchronous APIs, bounded executors, or virtual threads depending on architecture and requirements. `ForkJoinPool.ManagedBlocker` exists for deliberate blocking inside Fork/Join, yet it does not turn I/O waits into multi-core compute efficiency.
 
-## 2. Mô hình hoạt động của `ForkJoinPool`
+## 2. How `ForkJoinPool` Works
 
-`ForkJoinPool` triển khai cơ chế **work stealing**: các worker có deque task; worker xử lý công việc của mình, còn worker rảnh có thể lấy công việc thích hợp từ worker khác. Điều này giúp cân bằng tải khi những nhánh chia để trị có thời gian chạy không đều.
+`ForkJoinPool` implements **work stealing**: workers maintain task deques; each worker executes its own work while idle workers can steal eligible tasks from busy workers. This balances load when divide-and-conquer branches take uneven amounts of time.
 
-Các lớp/phương thức chính:
+Core classes and methods:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `RecursiveTask<V>` | Task có kết quả kiểu `V`; override `compute()` để xử lý. |
-| `RecursiveAction` | Task không cần kết quả trả về; cũng override `compute()`. |
-| `ForkJoinPool` | Pool thực thi các `ForkJoinTask`, hỗ trợ work stealing và các phương thức `invoke`/`submit`. |
-| `ForkJoinPool.invoke(task)` | Gửi task gốc, chờ hoàn tất và trả kết quả; lỗi từ task có thể được truyền đến caller. |
-| `fork()` | Đánh dấu một task để có thể thực hiện bất đồng bộ trong pool; không có nghĩa tạo một Java thread mới cho mỗi task. |
-| `compute()` | Thực thi logic của task ngay trong thread hiện tại theo lời gọi trực tiếp. |
-| `join()` | Chờ kết quả của task forked và trả giá trị; có thể tham gia thực thi công việc để tiến tới hoàn tất. |
-| `getParallelism()` | Mức parallelism mục tiêu mà pool cấu hình; không phải chứng cứ mọi worker luôn bận. |
-| `shutdown()`, `awaitTermination(...)` | Quản lý vòng đời pool tự tạo và đợi worker kết thúc. |
+| `RecursiveTask<V>` | Task returning a value of type `V`; override `compute()` to implement logic. |
+| `RecursiveAction` | Task returning no result; also overrides `compute()`. |
+| `ForkJoinPool` | Pool executing `ForkJoinTask` instances, supporting work stealing and `invoke`/`submit`. |
+| `ForkJoinPool.invoke(task)` | Submits the root task, awaits completion, and returns the result; task failures propagate to caller. |
+| `fork()` | Marks a task for potential asynchronous execution in the pool; does not spawn a new Java thread per task. |
+| `compute()` | Executes task logic directly on the current thread via a direct call. |
+| `join()` | Awaits a forked task's result and returns it; may assist by executing work to make progress. |
+| `getParallelism()` | Target parallelism configured for the pool; not proof that all workers are constantly busy. |
+| `shutdown()`, `awaitTermination(...)` | Manages custom pool lifecycle and awaits worker termination. |
 
-Trong chương trình Java 17, khi tự tạo `ForkJoinPool` nên dọn bằng `shutdown()`/`awaitTermination(...)`; không dùng `try (pool)` trong mã biên dịch với `--release 17` vì `ExecutorService.close()` được đưa vào từ Java 19. `ForkJoinPool.commonPool()` là pool dùng chung do JVM quản lý; **không shutdown common pool** từ một thư viện hoặc một tác vụ riêng.
+In Java 17 programs, clean up custom `ForkJoinPool` instances with `shutdown()`/`awaitTermination(...)`; do not use `try (pool)` in code compiled with `--release 17`, since `ExecutorService.close()` arrived in Java 19. `ForkJoinPool.commonPool()` is a shared pool managed by the JVM; **never shut down the common pool** from a library or individual task.
 
-### Cách chia và kết hợp một đoạn dữ liệu
+### How to split and combine a data range
 
 ```text
 Task [0, n)
      |
-     +-- size <= threshold ? -- yes --> xử lý tuần tự đoạn hiện tại
+     +-- size <= threshold ? -- yes --> process current slice sequentially
      |
      no
      |
@@ -53,55 +53,55 @@ Task [0, n)
      |                              |
      +-- compute [mid, n)           |
      |                              |
-     +-- join kết quả nhánh trái <--+
+     +-- join left branch result <--+
      |
      +-- combine(left, right)
 ```
 
-Mẫu **fork một nhánh, tự compute nhánh còn lại, rồi join** giúp thread hiện tại làm việc hữu ích và để các worker khác có cơ hội steal nhánh đã fork. Tránh fork cả hai nhánh ngay rồi chờ một nhánh, vì dễ tăng overhead không cần thiết. Khi đã `fork` task, phải bảo đảm đường chờ/kết hợp phù hợp, không bỏ quên kết quả.
+The pattern **fork one branch, compute the other directly, then join** keeps the current thread doing useful work while giving other workers a chance to steal the forked branch. Avoid forking both branches immediately and waiting on one, which adds unnecessary overhead. Once a task is forked, ensure it is properly awaited/combined rather than discarding its result.
 
-**Chỉ chia đoạn có kích thước lớn hơn threshold**. Với khoảng nửa mở `[from, to)`, midpoint an toàn là `from + (to - from) / 2`. Hai con `[from, mid)` và `[mid, to)` không trùng, không bỏ sót phần tử. Điều kiện `threshold > 0` là cần thiết để recursion chắc chắn chấm dứt.
+**Split only when slice size exceeds the threshold**. With half-open intervals `[from, to)`, a safe midpoint is `from + (to - from) / 2`. The two subranges `[from, mid)` and `[mid, to)` neither overlap nor skip elements. `threshold > 0` is required so recursion is guaranteed to terminate.
 
-## 3. Ý nghĩa của ngưỡng threshold
+## 3. Meaning of the Threshold
 
-Giả sử dữ liệu có `n` phần tử và mỗi task lá xử lý tối đa `T` phần tử:
+Suppose the dataset has `n` elements and each leaf task processes at most `T` elements:
 
-- **`T` rất nhỏ:** nhiều task lá, nhiều đối tượng task và thao tác `fork/join`; worker có nhiều việc để chia nhưng chi phí điều phối có thể lớn.
-- **`T` vừa đủ:** số task lớn hơn mức parallelism một chút để chia việc, nhưng mỗi task đủ nhiều CPU work để bù overhead.
-- **`T` rất lớn:** ít task, có thể có ít việc hơn số worker; một vài worker chạy hết công việc, những worker khác không có gì để steal.
-- **`T >= n`:** task gốc xử lý cả đoạn ngay trong `compute()`, không gọi `fork()`; nếu vẫn đi qua `pool.invoke()`, vẫn tồn tại overhead submit một task gốc.
+- **Very small `T`:** many leaf tasks, task objects, and `fork/join` operations; workers have plenty to steal, yet coordination overhead can dominate.
+- **Balanced `T`:** slightly more tasks than parallelism to distribute work, while each task performs enough CPU work to amortize overhead.
+- **Very large `T`:** few tasks, possibly fewer than worker count; some workers finish everything while others find nothing to steal.
+- **`T >= n`:** the root task processes the whole range inside `compute()` without calling `fork()`; if invoked via `pool.invoke()`, root task submission overhead still applies.
 
-Độ phức tạp tính toán tổng vẫn thường là **O(n)** đối với phép tính mỗi phần tử chi phí O(1), còn chi phí điều phối tăng theo số nhánh. Độ sâu cây cân bằng khoảng **O(log(n/T))**. Với mảng có `n = 262144` (2^18), chia đúng đôi và threshold là các lũy thừa của hai:
+Total computation complexity typically remains **O(n)** for O(1) per-element work, while coordination overhead scales with branch count. Balanced tree depth is roughly **O(log(n/T))**. For an array of `n = 262144` (2^18), halved evenly with power-of-two thresholds:
 
-| Threshold T | Số task lá | Tổng số `RecursiveTask` trong cây đầy đủ | Ý nghĩa |
+| Threshold T | Leaf tasks | Total `RecursiveTask` nodes in full tree | Interpretation |
 |---:|---:|---:|---|
-| 256 | 1024 | 2047 | Độ mịn cao, nhiều việc quản lý |
-| 1024 | 256 | 511 | Nhiều nhánh có thể được steal |
-| 4096 | 64 | 127 | Ít overhead hơn |
-| 16384 | 16 | 31 | Số nhánh nhỏ, có thể đủ với vài worker |
-| 262144 | 1 | 1 | Không chia; chỉ một task |
+| 256 | 1024 | 2047 | High granularity, heavy management overhead |
+| 1024 | 256 | 511 | Plenty of branches available for stealing |
+| 4096 | 64 | 127 | Lower overhead |
+| 16384 | 16 | 31 | Small branch count, possibly enough for a few workers |
+| 262144 | 1 | 1 | No splitting; single task |
 
-Đây là **con số chính xác của cấu trúc cây trong ví dụ** nhờ kích thước mảng và threshold đều là lũy thừa hai. Với `n` và `T` tùy ý, cây có thể không hoàn toàn cân bằng theo số phần tử; đừng hardcode bảng này thành công thức chung cho mọi workload.
+These are **exact tree counts for this example** because both array size and thresholds are powers of two. For arbitrary `n` and `T`, the tree may not balance evenly by element count; do not hardcode this table as a universal formula for all workloads.
 
-Không có ngưỡng “chuẩn” được Java cam kết. Một task xử lý 1024 phép cộng đơn giản khác hẳn một task giải mã 1024 bản ghi nặng CPU. **Threshold là quyết định hiệu năng của ứng dụng**, phải đo theo đơn vị công việc thật và kích thước dữ liệu điển hình.
+There is no "standard" threshold guaranteed by Java. A task doing 1024 simple additions differs completely from one decoding 1024 CPU-heavy records. **Threshold is an application performance decision**, measured against real work units and typical data sizes.
 
-## 4. Ví dụ Java 17+ hoàn chỉnh: tính checksum bằng chia để trị
+## 4. Complete Java 17+ Example: Divide-and-Conquer Checksum
 
-### Mục tiêu của chương trình
+### Program Goal
 
-Ta sinh **262144 giá trị `long` với seed xác định**, áp dụng một hàm tính toán thuần `work(long)` cho mỗi phần tử, rồi cộng tất cả kết quả vào checksum `long`. Hàm `work` cố ý có nhiều phép bitwise và phép nhân để bài toán có CPU work đáng kể.
+We generate **262,144 `long` values with a deterministic seed**, apply a pure compute function `work(long)` to each element, and sum all results into a `long` checksum. `work` intentionally performs multiple bitwise and multiplication operations to create meaningful CPU work.
 
-Cùng một mảng được tính bằng:
+The exact same array is computed using:
 
-1. `sequential(long[])` để tạo kết quả tham chiếu.
-2. `RecursiveTask<Long>` trên một `ForkJoinPool` có parallelism cố định trong một lần chạy.
-3. Năm threshold: `256`, `1024`, `4096`, `16384`, `262144`.
+1. `sequential(long[])` to establish a reference result.
+2. `RecursiveTask<Long>` on a `ForkJoinPool` with fixed parallelism for a run.
+3. Five thresholds: `256`, `1024`, `4096`, `16384`, `262144`.
 
-Mỗi threshold chạy **hai lượt warmup** và **năm lượt đo**, lấy median của năm thời gian `System.nanoTime()`. Mỗi lần tính đều phải ra **đúng checksum tham chiếu**, nếu lệch thì chương trình ném `AssertionError`. Khoảng thời gian đo chỉ là **thí nghiệm gợi ý**, chưa đủ điều kiện để gọi là benchmark khoa học; phần 8 sẽ chỉ cách đo nghiêm túc.
+Each threshold runs **two warmup iterations** and **five measured iterations**, taking the median of five `System.nanoTime()` durations. Every run must produce the **exact reference checksum**, throwing `AssertionError` on mismatch. Measured timings here are **exploratory observations**, not rigorous scientific benchmarks; Section 8 explains proper benchmarking.
 
-Ta dùng `long` và phép cộng `long` thay vì `double` vì cộng `long` có quy tắc overflow xác định modulo 2^64; kết quả tổng độc lập với thứ tự gộp nhánh theo ngữ nghĩa số nguyên Java. Với `double`, phép cộng **không có tính kết hợp chính xác** do làm tròn; việc gộp theo thứ tự khác nhau có thể tạo kết quả khác dù không có race.
+We use `long` and `long` addition rather than `double` because `long` addition has deterministic overflow modulo 2^64; the sum is independent of branch combination order under Java integer semantics. With `double`, addition is **not strictly associative** due to rounding; combining in different orders can produce different results even without races.
 
-Tạo tệp UTF-8 **`ForkJoinThresholdDemo.java`**:
+Create UTF-8 file **`ForkJoinThresholdDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -231,178 +231,178 @@ public final class ForkJoinThresholdDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp với **JDK 17 trở lên**:
+Compile and run from the file's directory with **JDK 17 or later**:
 
 ```bash
 javac --release 17 -encoding UTF-8 ForkJoinThresholdDemo.java
 java ForkJoinThresholdDemo
 ```
 
-Các phần stdout **cố định** theo dữ liệu trong ví dụ:
+**Deterministic** portions of stdout from the example data:
 
 ```text
 LENGTH=262144
 EXPECTED_CHECKSUM=-4389990420511303985
-POOL_PARALLELISM=<phụ thuộc số CPU mà JVM nhìn thấy, tối đa 4>
-THRESHOLD=256 MEDIAN_MS=<biến đổi> MATCH=true
-THRESHOLD=1024 MEDIAN_MS=<biến đổi> MATCH=true
-THRESHOLD=4096 MEDIAN_MS=<biến đổi> MATCH=true
-THRESHOLD=16384 MEDIAN_MS=<biến đổi> MATCH=true
-THRESHOLD=262144 MEDIAN_MS=<biến đổi> MATCH=true
+POOL_PARALLELISM=<depends on CPUs visible to JVM, capped at 4>
+THRESHOLD=256 MEDIAN_MS=<varies> MATCH=true
+THRESHOLD=1024 MEDIAN_MS=<varies> MATCH=true
+THRESHOLD=4096 MEDIAN_MS=<varies> MATCH=true
+THRESHOLD=16384 MEDIAN_MS=<varies> MATCH=true
+THRESHOLD=262144 MEDIAN_MS=<varies> MATCH=true
 ALL_MATCH=true
 ```
 
-Các phần trong dấu `<...>` là **mô tả chỗ có thể khác nhau**, không phải chuỗi chương trình in ra. Chương trình thực sự in số worker và số mili-giây đo được (định dạng ba chữ số thập phân theo `Locale.ROOT`). Trên một môi trường thử có 4 worker, một lượt chạy từng ghi nhận **xấp xỉ** 0,824 ms (256), 0,757 ms (1024), 0,742 ms (4096), 0,763 ms (16384), 2,938 ms (262144); đây **không phải tốc độ bảo đảm** và không có giá trị dùng để chọn threshold trên máy khác.
+Items in `<...>` are **descriptions of variable fields**, not literal strings printed by the program. The program actually prints the worker count and measured milliseconds (formatted to three decimal places under `Locale.ROOT`). On one test environment with 4 workers, a run recorded **approximately** 0.824 ms (256), 0.757 ms (1024), 0.742 ms (4096), 0.763 ms (16384), and 2.938 ms (262144); these are **not guaranteed speeds** and hold no value for selecting thresholds on another machine.
 
-**Diễn giải kết quả:**
+**Interpreting the results:**
 
-- `EXPECTED_CHECKSUM` âm vì phép toán `long` có thể overflow theo quy tắc xác định của Java. Giá trị âm **không phải lỗi**; nó là checksum tham chiếu tính ra từ dữ liệu seed cố định.
-- Mọi dòng `MATCH=true` chứng minh phiên bản song song cho đúng giá trị so với tính tuần tự trên **bộ dữ liệu này**; không chứng minh chương trình đã đạt tốc độ tối ưu.
-- `THRESHOLD=262144` không chia task, nhưng mã vẫn đi qua `pool.invoke`; đó là **baseline một task**, chưa phải phép đo thuần của vòng lặp `sequential`.
-- `POOL_PARALLELISM` là mục tiêu số worker của pool ta tạo, được giới hạn tối đa 4 để thí nghiệm không tự chiếm quá nhiều CPU. Nếu JVM chỉ nhìn thấy 1 CPU, parallelism là 1 và **không thể kỳ vọng tốc độ nhanh nhờ chạy đồng thời trên nhiều lõi**.
-- Task con chỉ **đọc** mảng chung; mỗi task tính `sum` cục bộ rồi trả về; caller kết hợp qua `join()`. Không có chia sẻ bộ tích lũy có thể ghi đồng thời, nên không cần `synchronized` trong vòng lặp.
-- `resultSink` được cập nhật bên ngoài thời gian tính sau mỗi lượt để giữ kết quả có đường sử dụng quan sát được. Đây không phải công cụ chống tất cả tối ưu benchmark; phép so checksum mới là điều kiện kiểm tra chính.
+- `EXPECTED_CHECKSUM` is negative because `long` arithmetic wraps deterministically in Java. A negative value is **not a bug**; it is the reference checksum computed from the fixed seed data.
+- Every `MATCH=true` line proves the parallel version matches sequential calculation on **this dataset**; it does not prove optimal speed.
+- `THRESHOLD=262144` does not split tasks, yet still runs through `pool.invoke`; it serves as a **single-task baseline**, not a pure measurement of the `sequential` loop.
+- `POOL_PARALLELISM` is the target worker count of our custom pool, capped at 4 so the experiment does not monopolize CPUs. If the JVM sees only 1 CPU, parallelism is 1 and **multi-core speedup cannot be expected**.
+- Child tasks only **read** the shared array; each computes a local `sum` and returns it; the caller combines via `join()`. There is no shared mutable accumulator written concurrently, so no `synchronized` is needed inside the loop.
+- `resultSink` is updated outside the timed window after each iteration so results have an observable consumer. This is not a replacement for full benchmark dead-code elimination defenses; the checksum comparison remains the main verification.
 
-## 5. Tại sao `fork()`/`compute()`/`join()` đúng chỗ?
+## 5. Why Is `fork()`/`compute()`/`join()` Placed This Way?
 
-Đoạn lõi trong `SumTask.compute()`:
+The core lines in `SumTask.compute()`:
 
 ```java
 SumTask left = new SumTask(values, from, mid, threshold);
 SumTask right = new SumTask(values, mid, to, threshold);
-left.fork();                      // Có thể chạy ở worker khác
-long rightResult = right.compute(); // Thread hiện tại tiếp tục làm việc
-return left.join() + rightResult; // Hợp nhất sau khi left hoàn tất
+left.fork();                      // May run on another worker
+long rightResult = right.compute(); // Current thread keeps working
+return left.join() + rightResult; // Merge after left completes
 ```
 
-Đây là **trích đoạn nằm trong `compute()`**, không phải chương trình hoàn chỉnh để biên dịch riêng.
+This is an **excerpt inside `compute()`**, not a standalone compilable program.
 
-Điểm mấu chốt là **không** gọi `left.join()` ngay sau `left.fork()` rồi mới xử lý `right`. Nếu chờ quá sớm, thread hiện tại có thể không tự xử lý công việc sẵn có, giảm khả năng phân phối. Thứ tự fork một nhánh, compute nhánh kia, rồi join thường thích hợp cho bài toán chia để trị có DAG phụ thuộc rõ ràng.
+The key is **not** calling `left.join()` right after `left.fork()` before processing `right`. Waiting too early prevents the current thread from doing available work directly, hurting distribution. Ordering fork-one, compute-the-other, then join suits divide-and-conquer problems with a clean dependency DAG.
 
-Với các nhánh cân bằng nhưng khối lượng không đều, work stealing giúp worker rảnh tìm task trong pool; nó **không cam kết** phân phối hoàn hảo hay tất cả core hoạt động liên tục. Nếu một nhánh phụ thuộc kết quả của nhánh kia, không thể mặc định chạy hai nhánh độc lập; phải thiết kế đồ thị phụ thuộc đúng trước.
+For balanced branches with uneven work, work stealing helps idle workers pull tasks from the pool; it **does not guarantee** perfect distribution or 100% core utilization. If one branch depends on the result of another, they cannot simply run independently; design the proper dependency graph first.
 
-Ngoại lệ runtime từ một nhánh có thể được phản ánh khi `join()`/`invoke()` hoàn tất bất thường. Đừng nuốt exception rồi xuất kết quả sai; cần chiến lược trả lỗi/cancel tương ứng ở tầng gọi. `cancel(true)` của `ForkJoinTask` cũng không bảo đảm interrupt một task đang chạy như cách nhiều người kỳ vọng với thread thông thường; task dài cần có **cơ chế hủy hợp tác** nếu ứng dụng yêu cầu.
+Runtime exceptions from a branch propagate when `join()`/`invoke()` completes abnormally. Never swallow exceptions and emit wrong results; enforce proper error propagation/cancellation at the caller. `ForkJoinTask.cancel(true)` also does not guarantee interrupting an actively running task the way many expect with ordinary threads; long-running tasks need **cooperative cancellation** if required by the application.
 
-## 6. Quy tắc đúng đắn khi chia và gộp kết quả
+## 6. Correctness Rules When Splitting and Combining Results
 
-**Ranh giới khoảng:** Dùng `[from, to)` để phần tử ở index `to` không được xử lý. Hai task con bao phủ chính xác đoạn cha, không chồng lấn, không bỏ sót. Với `size <= threshold` luôn quay về xử lý tuần tự, và `mid = from + size / 2` khiến đoạn con nhỏ hơn khi `size > threshold > 0`.
+**Interval boundaries:** Use `[from, to)` so the element at index `to` is excluded. Two subtasks cover the parent range exactly without overlap or gaps. Falling back to sequential execution when `size <= threshold` and computing `mid = from + size / 2` guarantees strictly smaller subranges whenever `size > threshold > 0`.
 
-**Dữ liệu bất biến trong lúc chạy:** Các task chỉ đọc `values[]`. Nếu thread khác sửa mảng khi task đang tính, chương trình có thể có data race, kết quả không còn ổn định. Để tính song song đúng, hãy đảm bảo nguồn dữ liệu không bị ghi cạnh tranh, hoặc dùng cấu trúc/đồng bộ phù hợp.
+**Immutable data during execution:** Tasks only read `values[]`. If another thread modifies the array while tasks compute, a data race occurs and results become unstable. For correct parallel computation, ensure input data is not concurrently mutated or protect it with proper structures/synchronization.
 
-**Hàm lá phải thuần hoặc có phân vùng sở hữu rõ ràng:** `work(long)` ở ví dụ không đọc/ghi shared mutable state. Với bài toán ghi ra mảng đích, mỗi task phải sở hữu một đoạn đích **không chồng lấn**; khi có chia sẻ trạng thái cần đồng bộ thích hợp, tránh tranh chấp khóa trong hot path.
+**Pure leaves or disjoint ownership:** `work(long)` in the example reads/writes no shared mutable state. For tasks writing into a destination array, each task must own a **non-overlapping** slice; any shared state requires proper synchronization, avoiding lock contention on hot paths.
 
-**Phép kết hợp phải phù hợp:** Tổng số nguyên `long` có phép cộng xác định theo mô-đun 2^64 nên có thể kết hợp các nhánh mà không đổi bit kết quả. Với số thực, `(a+b)+c` có thể khác `a+(b+c)` vì rounding; với chuỗi cần giữ thứ tự; với các phép có tác dụng phụ thì việc đổi thứ tự có thể sai. Không lấy “chạy song song ra số hơi khác” làm hợp lệ nếu hợp đồng nghiệp vụ yêu cầu bit-exact.
+**Valid combine operation:** `long` integer addition is deterministic modulo 2^64, so combining branches in any order yields identical bits. With floating-point numbers, `(a+b)+c` can differ from `a+(b+c)` due to rounding; strings require order preservation; side-effecting operations can break when reordered. Never excuse "slightly different numbers in parallel" when business contracts require bit-exact output.
 
-**Xử lý trường hợp biên:** Mảng rỗng có tổng 0 trong cài đặt này; threshold không dương bị từ chối bằng `IllegalArgumentException`; mảng quá lớn cần kiểm tra ràng buộc kích thước/index/bộ nhớ ở tầng gọi. Chia theo hai nửa giúp độ sâu stack logarithmic trong ví dụ; đừng dùng chia cực lệch tạo recursion sâu không kiểm soát.
+**Edge cases:** An empty array sums to 0 in this implementation; non-positive thresholds are rejected via `IllegalArgumentException`; very large arrays require validating size/index/memory bounds at the caller. Halving keeps stack depth logarithmic in the example; avoid heavily skewed splits that create uncontrolled recursion depth.
 
-**Overflow:** Phép `long` trong `work` và checksum có thể wrap. Bài toán checksum này chủ ý tận dụng tính chất bit-level đó; nếu đang tính **tổng tiền, số lượng quan trọng hoặc dữ liệu không cho phép overflow**, dùng kiểm tra như `Math.addExact` hoặc kiểu số phù hợp, không mặc nhiên chấp nhận wrap.
+**Overflow:** `long` operations in `work` and the checksum can wrap. This checksum problem deliberately uses bit-level wrap semantics; if summing **currency amounts, critical counts, or non-overflowing data**, use checks like `Math.addExact` or appropriate numeric types instead of silently accepting wraparound.
 
-## 7. Chọn threshold từ bằng chứng thay vì đoán
+## 7. Choosing Thresholds from Evidence Instead of Guessing
 
-Trước khi tune, phải xác định **mục tiêu**: tốc độ của một yêu cầu, throughput khi nhiều yêu cầu đồng thời, mức CPU trung bình, hoặc độ trễ đuôi. Một threshold tối ưu cho latency của một tác vụ đơn lẻ có thể làm hệ thống tổng thể tệ đi khi hàng chục request cùng tranh CPU.
+Before tuning, define the **goal**: single-request latency, throughput under concurrent requests, average CPU usage, or tail latency. A threshold optimal for single-task latency can degrade overall system performance when dozens of requests compete for CPU.
 
-Một quy trình có thể làm theo:
+A practical workflow:
 
-1. **Xây bản tuần tự đúng.** Kiểm tra kết quả với dữ liệu nhỏ/biên, mảng rỗng, một phần tử, kích thước không phải lũy thừa hai và dữ liệu lớn.
-2. **Viết chia để trị đúng.** Xác nhận `[from, mid)` và `[mid, to)` phủ kín đoạn cha, không ghi cạnh tranh và phép gộp hợp lệ.
-3. **Chọn nhóm threshold theo cấp số nhân.** Ví dụ `256 → 1024 → 4096 → 16384`, thêm `>= n` để so với một task. Những giá trị này chỉ là **các ứng viên thử**, không phải công thức chuẩn.
-4. **Giữ số worker và dữ liệu ổn định** giữa các lần thử, theo dõi `Runtime.availableProcessors()` và giới hạn CPU trong container. Không tăng pool lên hàng trăm worker chỉ vì cây có hàng nghìn task.
-5. **Warm up rồi đo nhiều lần.** Cần chú ý JIT compilation, garbage collection, frequency scaling, scheduler, nhiệt độ CPU và thứ tự chạy test. Đảo/luân phiên thứ tự threshold trong benchmark có kiểm soát để giảm thiên lệch thứ tự.
-6. **Giữ kết quả sống và xác nhận tính đúng.** Kiểm tra checksum trong và sau phép đo; tránh benchmark bị JIT loại bỏ do kết quả không được sử dụng.
-7. **Đánh giá cùng kết quả tuần tự thật.** Với workload quá nhỏ, cách nhanh nhất có thể là **không tạo ForkJoinTask**. Đo thêm thời gian vòng lặp tuần tự trực tiếp để biết overhead của một lần submit task.
-8. **Chọn threshold dựa trên tổng thể.** Khi chênh lệch thời gian nằm trong nhiễu đo, chọn cấu hình đơn giản, ít overhead và dễ kiểm soát. Sau đó đo trên dữ liệu tải thực tế, không chỉ mảng demo.
+1. **Build a correct sequential version.** Test small/edge inputs, empty arrays, single elements, non-power-of-two lengths, and large inputs.
+2. **Write correct divide-and-conquer.** Verify `[from, mid)` and `[mid, to)` cover the parent completely, with no write races and a valid combine operation.
+3. **Pick exponential threshold candidates.** E.g., `256 → 1024 → 4096 → 16384`, plus `>= n` to compare against a single task. These are **experimental candidates**, not universal magic numbers.
+4. **Keep worker count and data fixed** across trials, accounting for `Runtime.availableProcessors()` and container CPU limits. Never crank pools to hundreds of workers merely because a tree spawns thousands of tasks.
+5. **Warm up, then measure repeatedly.** Account for JIT compilation, garbage collection, frequency scaling, OS scheduler, CPU thermals, and run ordering. Rotate/randomize threshold order in controlled benchmarks to avoid order bias.
+6. **Keep results alive and verify correctness.** Verify checksums during and after measurements; prevent the JIT from eliminating dead code whose result is unused.
+7. **Compare against real sequential loops.** For very small workloads, the fastest choice may be **not creating any `ForkJoinTask`**. Measure direct sequential loops too to quantify single-task submission overhead.
+8. **Pick the threshold holistically.** When differences fall inside measurement noise, pick the simpler configuration with lower overhead and predictable behavior. Then measure on real production payloads, not just demo arrays.
 
-### Heuristic để hiểu chi phí
+### Qualitative Cost Heuristic
 
-Một cách mô tả định tính:
+A qualitative way to frame the trade-off:
 
 ```text
-Tổng thời gian ≈ công việc hữu ích / parallelism thực tế
-              + chi phí tách task, fork/join, steal
-              + chi phí truy cập bộ nhớ/cache và phối hợp
-              + ảnh hưởng JIT/GC/scheduler
+Total time ≈ useful work / effective parallelism
+           + task splitting, fork/join, and steal overhead
+           + memory/cache access and coordination cost
+           + JIT/GC/scheduler effects
 ```
 
-Đây chỉ là **mô hình giải thích**, không phải công thức dự báo chính xác: hiệu quả parallelism bị giới hạn bởi phần không thể song song, memory bandwidth và load balance. Điều chỉnh `T` thay đổi lượng overhead quản lý và độ mịn của việc phân phối tải; nó không thể vượt giới hạn CPU/memory của máy.
+This is only an **explanatory model**, not a precise predictive formula: parallel scaling is bounded by non-parallelizable sections, memory bandwidth, and load balance. Adjusting `T` shifts management overhead against load-distribution granularity; it cannot exceed the machine's CPU/memory limits.
 
-## 8. Đo hiệu năng nghiêm túc bằng JMH
+## 8. Rigorous Performance Measurement with JMH
 
-Đo `System.nanoTime()` như demo đủ để **quan sát xu hướng khi học**, không đủ để công bố threshold tối ưu. Trong benchmark thực sự, nên dùng **JMH (Java Microbenchmark Harness)** của OpenJDK, một công cụ vẫn được duy trì, để quản lý warmup, đo, fork JVM và kiểm soát tối ưu hoá compiler.
+Timing with `System.nanoTime()` like in the demo suffices to **observe learning trends**, not to publish optimal production thresholds. For serious benchmarking, use OpenJDK's **JMH (Java Microbenchmark Harness)**, an actively maintained tool managing warmup, measurements, JVM forks, and compiler optimizations.
 
-Tổ chức benchmark:
+Benchmark setup:
 
-- Dùng dữ liệu được tạo **ngoài vùng đo**, với seed/lượng dữ liệu và trạng thái bộ nhớ được kiểm soát.
-- `@Param` cho threshold và kích thước dữ liệu, thử thêm số worker nếu có lý do; giữ các biến khác cố định.
-- Trả checksum hoặc tiêu thụ nó đúng cách bằng `Blackhole`; không cho code bị loại bỏ vì kết quả không ai dùng.
-- Dùng warmup, nhiều vòng measurement, nhiều fork; theo dõi GC allocations và biến thiên (percentile/độ lệch), không chỉ một median.
-- So với `sequential` và một task `ForkJoinPool` không chia để xác định lợi ích song song và overhead điều phối.
-- Chạy trong tải đại diện, lặp trên JDK/CPU/giới hạn container sẽ triển khai; không diễn giải kết quả của máy phát triển thành hợp đồng của Java.
-- Nếu benchmark có nhiều request cùng lúc, đo **throughput và latency tổng hệ thống**; quá nhiều task song song cùng pool có thể làm độ trễ đuôi tăng.
+- Generate inputs **outside the measurement region**, controlling seeds, sizes, and memory state.
+- Use `@Param` for thresholds and input sizes, plus worker counts if relevant; hold other variables constant.
+- Return the checksum or consume it properly with `Blackhole`; never let code be eliminated due to unused outputs.
+- Use warmups, multiple measurement iterations, and multiple forks; inspect GC allocations and variance (percentiles/deviation), not a single median.
+- Compare against both `sequential` and an unsplit `ForkJoinPool` task to isolate parallel speedup from coordination overhead.
+- Run under representative load on the target JDK/CPU/container limits; do not treat dev-laptop timings as Java guarantees.
+- If multiple requests arrive concurrently, measure **overall system throughput and latency**; excessive parallel splitting on a shared pool can worsen tail latency.
 
-Không cần thêm JMH dependency để **chạy chương trình Java độc lập** ở mục 4. JMH là công cụ riêng cho phép đo nghiêm túc; không tự gắn các annotation `@Benchmark` vào tệp chưa có thư viện rồi kỳ vọng `javac` chuẩn có thể biên dịch.
+No JMH dependency is needed to **run the standalone Java program** in Section 4. JMH is a separate harness for serious benchmarking; do not drop `@Benchmark` annotations into a dependency-free file expecting plain `javac` to compile it.
 
-## 9. Shared pool, thread pool riêng và vòng đời
+## 9. Shared Pool, Dedicated Thread Pools, and Lifecycle
 
-`ForkJoinPool.commonPool()` phù hợp cho nhiều tình huống dùng chung tài nguyên, nhưng chương trình thực hành sử dụng `new ForkJoinPool(workers)` để kiểm soát mục tiêu parallelism và tránh gây nhiễu bởi những task không liên quan trên common pool.
+`ForkJoinPool.commonPool()` fits many shared-resource situations, while this practice program uses `new ForkJoinPool(workers)` to control target parallelism and avoid interference from unrelated tasks on the common pool.
 
-**Pool riêng** có chi phí tạo worker và quản lý vòng đời, nên trong ứng dụng thật thường tạo một pool có đời sống phù hợp, **tái sử dụng** giữa nhiều tác vụ thay vì tạo pool cho từng phép tính nhỏ. Không nên dùng pool riêng cho mỗi request; có thể làm số worker tăng quá mức dưới tải.
+**Dedicated pools** carry worker-creation and lifecycle costs, so real applications usually create a long-lived pool and **reuse** it across tasks instead of creating one per small computation. Never create a dedicated pool per request; doing so can explode worker counts under load.
 
-Trong Java 17+, mẫu `try/finally` với `shutdown()` và `awaitTermination(...)` vẫn hợp lệ. Với Java mới có `ExecutorService.close()`, vẫn cần xác định thời điểm đóng đúng nhưng bài này giữ source tương thích `--release 17`.
+In Java 17+, the `try/finally` pattern with `shutdown()` and `awaitTermination(...)` remains valid. On newer Java with `ExecutorService.close()`, you still must pick the right shutdown point, and this lesson keeps source compatible with `--release 17`.
 
-Không gọi `commonPool().shutdown()` để “dọn” khi thư viện dùng chung hoàn tất. Pool có thể được sử dụng bởi phần khác của ứng dụng. Khi dùng parallel streams hay các tác vụ bất đồng bộ có common pool, cân nhắc việc tranh tài nguyên với Fork/Join đang chạy.
+Never call `commonPool().shutdown()` to "clean up" when a shared library finishes. Other parts of the application may rely on it. When combining parallel streams or async common-pool tasks, account for resource contention against active Fork/Join workloads.
 
-### Blocking và cấu trúc task
+### Blocking and task structure
 
-- Task Fork/Join lý tưởng là **CPU-bound**, không chờ lock, network hoặc disk lâu.
-- Nếu cần blocking thật, thiết kế lại luồng xử lý hoặc xem xét `ForkJoinPool.ManagedBlocker` trong trường hợp phù hợp; không mặc định pool luôn bù đủ worker khi bị chặn I/O ngoài tầm kiểm soát.
-- Không giữ `synchronized` rồi `join()` theo cách tạo phụ thuộc vòng; ForkJoinTask yêu cầu đồ thị dependency **không có chu trình** để tránh deadlock.
-- `join()` chờ task; không phải API giới hạn thời gian. Nếu nghiệp vụ cần timeout/cancellation, chọn luồng điều phối và hợp đồng hủy phù hợp ở tầng trên.
+- Ideal Fork/Join tasks are **CPU-bound**, without long lock, network, or disk waits.
+- If blocking is unavoidable, redesign the flow or evaluate `ForkJoinPool.ManagedBlocker` where appropriate; never assume the pool automatically compensates infinitely for uncontrolled I/O blocking.
+- Never hold `synchronized` across `join()` in a way that creates cyclic dependencies; `ForkJoinTask` requires an **acyclic** dependency graph to avoid deadlocks.
+- `join()` awaits completion; it is not a timed API. If business rules need timeouts or cancellation, use higher-level coordination and cancellation contracts.
 
-## 10. Những lỗi thường gặp khi thực hành
+## 10. Common Practice Mistakes
 
-| Lỗi | Hệ quả và cách sửa |
+| Mistake | Consequence and fix |
 |---|---|
-| `threshold = 0` hoặc âm | Có thể làm chia đệ quy vô hạn ở một số cài đặt; validate `threshold > 0`. |
-| `mid` sai, hai đoạn giao nhau | Phần tử được tính hai lần/không tính; dùng khoảng `[from, to)` và midpoint an toàn. |
-| `fork` cả hai nhánh và `join` ngay từng nhánh | Overhead không cần thiết, worker hiện tại ít tự làm; fork một, compute một, join. |
-| `join` trước khi compute nhánh còn lại | Làm giảm cơ hội song song thực tế. |
-| Threshold quá nhỏ | Quá nhiều object/task, chi phí scheduling/GC lớn hơn lợi ích. |
-| Threshold quá lớn | Thiếu task để phân phối giữa các worker. |
-| Chia sẻ một biến `sum` mutable cho mọi task | Data race, kết quả không đúng; tổng cục bộ và combine. |
-| Giả định `double` luôn ra bit-identical khi đổi cấu trúc gộp | Sai vì floating-point rounding; cần hợp đồng số học phù hợp. |
-| Tự tạo pool cho mỗi phần tử/request | Nổ số worker và chi phí tạo pool; dùng pool có vòng đời đúng. |
-| Dùng chung common pool rồi shutdown | Làm ảnh hưởng các thành phần khác; chỉ đóng pool do mình sở hữu. |
-| Đo một lần `nanoTime()` rồi kết luận | Nhiễu JIT/GC/OS/lịch task; benchmark nhiều lượt/fork với JMH. |
-| Chỉ đo thời gian mà không so kết quả | Có thể “nhanh” vì xử lý thiếu dữ liệu hoặc bị compiler tối ưu bỏ. |
-| Bật parallelism cao hơn CPU available không có lý do | Có thể tăng context switching, contention, cache misses. |
-| Giả định work stealing bảo đảm nhanh hơn | Nó hỗ trợ cân bằng tải nhưng không bảo đảm speedup cho task quá nhỏ/không đồng đều/giới hạn bandwidth. |
+| `threshold = 0` or negative | Can cause infinite recursive splitting in some implementations; validate `threshold > 0`. |
+| Wrong `mid`, overlapping ranges | Elements computed twice or skipped; use `[from, to)` and safe midpoint math. |
+| Forking both branches and immediately joining each | Unnecessary overhead, current worker does less directly; fork one, compute one, join. |
+| Joining before computing the remaining branch | Reduces effective parallelism. |
+| Threshold too small | Too many objects/tasks; scheduling/GC overhead outweighs gains. |
+| Threshold too large | Too few tasks to distribute across workers. |
+| Sharing a mutable `sum` variable across tasks | Data race, wrong results; accumulate locally and combine. |
+| Assuming `double` stays bit-identical across combine trees | False due to floating-point rounding; choose suitable numeric contracts. |
+| Creating a pool per item/request | Worker explosion and pool creation cost; use properly scoped long-lived pools. |
+| Calling `shutdown` on the shared common pool | Breaks unrelated components; close only pools you own. |
+| Drawing conclusions from a single `nanoTime()` run | Skewed by JIT/GC/OS/scheduling noise; benchmark multiple iterations/forks with JMH. |
+| Timing without verifying output | Might look "fast" because work was skipped or optimized away. |
+| Setting parallelism far above available CPUs without reason | Can increase context switching, contention, and cache misses. |
+| Assuming work stealing guarantees speedup | Helps load balance, yet cannot overcome tiny tasks, severe skew, or bandwidth limits. |
 
-## 11. Kiểm thử bổ sung cho thuật toán của bạn
+## 11. Additional Tests for Your Algorithm
 
-Ngoài chương trình chính, nên thêm các ca kiểm thử có kỳ vọng rõ ràng trong dự án:
+Beyond the main demo, add tests with clear expectations in your project:
 
-| Ca | Kết quả cần kiểm |
+| Case | Expected check |
 |---|---|
-| Mảng rỗng, threshold dương | Tổng bằng 0; kết thúc không fork vô hạn. |
-| Mảng một phần tử | Trả đúng `work(value)`. |
-| `n` lẻ, ví dụ 7, threshold 2 | Kết quả bằng tuần tự; không bỏ/trùng phần tử tại midpoint. |
-| Threshold lớn hơn `n` | Một task leaf xử lý cả đoạn, vẫn trả checksum đúng. |
-| Threshold bằng 0 hoặc âm | `IllegalArgumentException`. |
-| Mảng có đủ `Long.MAX_VALUE`/`Long.MIN_VALUE` gây overflow | Kết quả theo hợp đồng `long`; không vô tình đổi sang tính `double`. |
-| Nhiều lần chạy cùng input | Checksum phải giống nhau, bất kể thứ tự scheduling. |
-| Parallelism 1 và nhiều worker | Vẫn đúng; hiệu năng có thể khác. |
-| Task lá chủ động ném runtime exception | Caller nhìn thấy lỗi; không chấp nhận checksum giả. |
-| Input bị chỉnh sửa cạnh tranh | Bài toán phải loại bỏ data race bằng thiết kế hoặc đồng bộ, không gắn kỳ vọng checksum. |
+| Empty array, positive threshold | Sum is 0; terminates without infinite forking. |
+| Single-element array | Returns exact `work(value)`. |
+| Odd `n`, e.g., 7, threshold 2 | Matches sequential; no missed/duplicated midpoint element. |
+| Threshold greater than `n` | Single leaf task handles whole range, returns exact checksum. |
+| Threshold zero or negative | `IllegalArgumentException`. |
+| Array containing `Long.MAX_VALUE`/`Long.MIN_VALUE` causing overflow | Matches `long` contract; never accidentally switches to `double`. |
+| Repeated runs on same input | Checksum stays identical regardless of scheduling order. |
+| Parallelism 1 and multi-worker | Both stay correct; timings may differ. |
+| Leaf task throws a runtime exception | Caller observes the error; no fake checksum returned. |
+| Concurrently mutated input | Design/synchronization must eliminate data races rather than asserting checksums over races. |
 
-Nếu cần thử workload không cân bằng, cho mỗi phần tử khối lượng CPU khác nhau **một cách xác định**, rồi đối chiếu result với sequential. Mục tiêu là thấy sự phân phối task và khả năng steal có tác dụng; không dùng sleep để mô phỏng CPU-bound work.
+To test unbalanced workloads, vary per-element CPU work **deterministically**, then compare results against sequential execution. The goal is observing task distribution and work stealing in action; never use sleep to simulate CPU-bound work.
 
-## 12. Tổng kết kiến thức cần nhớ
+## 12. Key Concepts to Remember
 
-- **Divide-and-conquer đúng** bắt đầu từ chia đoạn không trùng và phép gộp kết quả hợp lệ.
-- **Fork/Join** thực thi nhiều task trên số worker có giới hạn qua cơ chế work stealing; task không đồng nghĩa với thread.
-- **Threshold** cân bằng **số task đủ để chạy song song** với **chi phí điều phối đủ thấp**. Không có threshold mặc định tối ưu cho mọi bài toán.
-- **Kết quả đúng** phải được kiểm tra độc lập với tốc độ; ví dụ dùng checksum `long` ổn định để phát hiện xử lý thiếu/trùng.
-- **Kết quả đo** trong vòng lặp nhỏ chỉ là gợi ý; muốn chọn cấu hình có căn cứ phải benchmark bằng JMH/tải đại diện.
-- **Vòng đời pool** và lựa chọn CPU-bound so với blocking phải được thiết kế đúng trong ứng dụng thực tế.
+- **Correct divide-and-conquer** starts with disjoint range splits and a valid combine operation.
+- **Fork/Join** executes many tasks on bounded workers via work stealing; a task is not a thread.
+- **Threshold** balances **enough tasks for parallelism** against **low enough coordination overhead**. There is no single optimal threshold for all problems.
+- **Correctness** must be verified independently of speed; e.g., use a stable `long` checksum to catch skipped or duplicated items.
+- **Timings** in small loops are only hints; choose production configurations with JMH and representative load tests.
+- **Pool lifecycle** and CPU-bound vs. blocking choices must be designed deliberately in real applications.
 
-**Tài liệu hiện hành:** [ForkJoinPool — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html), [ForkJoinTask — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinTask.html), [RecursiveTask — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RecursiveTask.html), [Oracle Java Concurrency](https://docs.oracle.com/en/java/javase/25/core/concurrency.html), [OpenJDK JMH](https://github.com/openjdk/jmh). Các API và nguyên tắc nêu trên vẫn được áp dụng; ví dụ biên dịch trực tiếp bằng Java 17 mà không cần API hoặc kỹ thuật legacy.
+**Current documentation:** [ForkJoinPool — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html), [ForkJoinTask — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinTask.html), [RecursiveTask — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RecursiveTask.html), [Oracle Java Concurrency](https://docs.oracle.com/en/java/javase/25/core/concurrency.html), [OpenJDK JMH](https://github.com/openjdk/jmh). These APIs and principles remain applicable; the example compiles directly on Java 17 without legacy APIs or techniques.

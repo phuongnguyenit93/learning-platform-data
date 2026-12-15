@@ -1,109 +1,109 @@
-# Đo khởi động ứng dụng với kho AppCDS trên JDK hiện đại
+# Measuring Application Startup with an AppCDS Archive on a Modern JDK
 
-> **Java 10 — Thực hành tổng hợp.** **AppCDS** (Application Class-Data Sharing) được giới thiệu trong **JDK 10, JEP 310** để chia sẻ dữ liệu class ứng dụng, giảm một phần công việc nạp class ở các lần mở JVM tiếp theo. Đây không phải snapshot heap nghiệp vụ, không phải bảo đảm mọi ứng dụng đều khởi động nhanh hơn, và không đồng nhất với **AOT Cache** mới hơn. Bài này tập trung vào quy trình **dynamic AppCDS archive** còn được Oracle JDK 25 tài liệu hóa: dùng `-XX:ArchiveClassesAtExit` để tạo `app.jsa`, `-XX:SharedArchiveFile` để sử dụng; chứng minh lớp ứng dụng được tải từ archive; rồi đo **process-start-to-READY** với ba nhánh OFF / DEFAULT / APPCDS. Các ví dụ Java 17+ có thể chạy độc lập, không yêu cầu JDK 10 đã lỗi thời.
+> **Java 10 — Comprehensive Hands-on Project.** **AppCDS** (Application Class-Data Sharing) was introduced in **JDK 10, JEP 310** to share application class data, reducing part of the class loading work in subsequent JVM launches. It is not a business-heap snapshot, does not guarantee faster startup for every application, and is not identical to the newer **AOT Cache**. This lesson focuses on the **dynamic AppCDS archive** workflow still documented by Oracle JDK 25: using `-XX:ArchiveClassesAtExit` to create `app.jsa` and `-XX:SharedArchiveFile` to use it; proving that the application class is loaded from the archive; and measuring **process-start-to-READY** across three arms: OFF / DEFAULT / APPCDS. The Java 17+ examples can run standalone and do not require the obsolete JDK 10.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **CDS**, **AppCDS**, default/base CDS archive và dynamic AppCDS archive.
-2. Giải thích **JDK 10 / JEP 310** và **JDK 13 / JEP 350** là hai mốc khác nhau: AppCDS và dynamic archiving.
-3. Hiểu `-Xshare:off`, `-Xshare:auto` và vì sao `-Xshare:on` là chế độ test chứ không khuyến nghị mặc định production.
-4. Biết các giai đoạn create archive, verify archive usage, benchmark startup và so sánh số liệu.
-5. Biên dịch hai file Java17+ thành một JAR và dùng đúng **JAR classpath** nhất quán khi tạo và dùng kho.
-6. Dùng `-Xlog:class+load=info` để kiểm chứng chính class ứng dụng đến từ `shared objects file (top)`.
-7. Tách ba đối chứng **OFF / DEFAULT / APPCDS**, tránh gán lợi ích của default CDS cho riêng AppCDS.
-8. Đo khoảng thời gian từ khởi chạy JVM process đến mốc `APP_READY`, không lẫn thời gian JVM exit.
-9. Xây benchmark harness bằng `ProcessBuilder`, `System.nanoTime`, timeout watchdog, warmup, luân phiên thứ tự chạy và nhiều mẫu đo.
-10. Tính p50, p95, min, max và phần trăm khác biệt APPCDS so với DEFAULT.
-11. Phân biệt cold filesystem cache, warm OS cache, fresh JVM, Pod readiness và JIT warmup.
-12. Hiểu hạn chế JDK build, classpath, modified JAR, module flags, custom classloaders, Java agents, containers và quyền archive.
-13. Phân biệt dynamic AppCDS `.jsa` với **AOT cache `.aot` từ JDK 24/25**.
-14. Diễn giải startup success/failure, memory footprint, ứng dụng thực tế và chi phí bảo trì.
-15. Trả lời các bài tập và đánh giá tiêu chí GO/NO-GO.
+1. Distinguish **CDS**, **AppCDS**, the default/base CDS archive, and a dynamic AppCDS archive.
+2. Explain **JDK 10 / JEP 310** and **JDK 13 / JEP 350** as two distinct milestones: AppCDS and dynamic archiving.
+3. Understand `-Xshare:off`, `-Xshare:auto`, and why `-Xshare:on` is a testing mode rather than recommended as a production default.
+4. Know the phases: create archive, verify archive usage, benchmark startup, and compare metrics.
+5. Compile two Java 17+ files into a single JAR and use a consistent **JAR classpath** when creating and consuming the archive.
+6. Use `-Xlog:class+load=info` to verify that the application class itself comes from `shared objects file (top)`.
+7. Separate the three comparison arms **OFF / DEFAULT / APPCDS** so the benefit of default CDS is not attributed to AppCDS alone.
+8. Measure the duration from launching the JVM process to the `APP_READY` marker without mixing in JVM exit time.
+9. Build a benchmark harness using `ProcessBuilder`, `System.nanoTime`, a timeout watchdog, warmup, alternating run order, and multiple samples.
+10. Compute p50, p95, min, max, and the percentage difference of APPCDS relative to DEFAULT.
+11. Distinguish cold filesystem cache, warm OS cache, fresh JVM, Pod readiness, and JIT warmup.
+12. Understand constraints involving JDK builds, classpaths, modified JARs, module flags, custom classloaders, Java agents, containers, and archive permissions.
+13. Distinguish dynamic AppCDS `.jsa` from the **AOT cache `.aot` in JDK 24/25**.
+14. Interpret startup success/failure, memory footprint, real-world applicability, and maintenance cost.
+15. Answer the exercises and evaluate GO/NO-GO criteria.
 
-## 2. Cơ chế hoạt động của CDS và AppCDS
+## 2. How CDS and AppCDS Work
 
-### 2.1. Tại sao việc load class mất thời gian?
+### 2.1. Why Does Class Loading Take Time?
 
-JVM mới thường phải khởi tạo runtime, classloaders, module layer, nạp bytecode từ runtime image/JAR, tạo metadata, verification/linking/initialization theo yêu cầu, sau đó mới đi vào code ứng dụng. Framework còn có dependency injection, quét component, tạo proxy, mở connections và load configuration.
+A new JVM typically has to initialize the runtime, classloaders, and module layer, load bytecode from the runtime image/JAR, create metadata, perform verification/linking/initialization on demand, and only then enter application code. Frameworks also perform dependency injection, component scanning, proxy generation, opening connections, and loading configuration.
 
-**CDS** lưu sẵn những biểu diễn dữ liệu class để JVM **memory-map** và tận dụng ở lần mở sau. **AppCDS** mở rộng chia sẻ sang các lớp ứng dụng trong những điều kiện tương thích. Khi nhiều JVM dùng cùng shared archive, một số read-only metadata pages có thể chia sẻ ở OS level.
+**CDS** pre-stores representations of class data so the JVM can **memory-map** and reuse them on subsequent launches. **AppCDS** extends sharing to application classes under compatible conditions. When multiple JVMs use the same shared archive, some read-only metadata pages can be shared at the OS level.
 
-Nhưng:
-- Không phải class nào cũng có thể/must được archive.
-- AppCDS không bỏ qua nghiệp vụ startup, network hoặc DB.
-- Không giữ arbitrary runtime heap objects như `HashMap` từ lần chạy trước.
-- Không chứng minh tất cả methods đã JIT compile từ lần training.
-- Không khôi phục một JVM đã crash.
-- Có chi phí mở/map/verify archive nên lợi ích có thể nhỏ hoặc âm với ứng dụng rất nhỏ.
+However:
+- Not every class can or must be archived.
+- AppCDS does not skip business startup logic, network calls, or database initialization.
+- It does not preserve arbitrary runtime heap objects such as a `HashMap` from a previous run.
+- It does not guarantee that all methods are already JIT-compiled from the training run.
+- It does not recover a crashed JVM.
+- Opening/mapping/verifying an archive has overhead, so the benefit can be small or negative for very small applications.
 
-### 2.2. Default CDS thường đã bật
+### 2.2. Default CDS Is Usually Already Enabled
 
-Oracle JDK 25 cho biết HotSpot distributions phổ biến thường có **default CDS archive** đi cùng JDK. Khi chạy không chỉ định `-Xshare:off`, JVM có thể nạp shared classes từ base archive.
+Oracle JDK 25 notes that common HotSpot distributions typically ship with a **default CDS archive** bundled with the JDK. When run without specifying `-Xshare:off`, the JVM can load shared classes from the base archive.
 
-| Nhánh đo | JVM options | Kết luận trực tiếp |
+| Measurement Arm | JVM Options | Direct Conclusion |
 | --- | --- | --- |
-| **OFF** | `-Xshare:off` | Không cố dùng CDS |
-| **DEFAULT** | `-Xshare:auto`, không chỉ định `SharedArchiveFile` | Dùng CDS mặc định nếu hợp lệ |
-| **APPCDS** | `-Xshare:auto -XX:SharedArchiveFile=app.jsa` | Dùng kho ứng dụng được tạo sẵn nếu hợp lệ |
+| **OFF** | `-Xshare:off` | Does not attempt to use CDS |
+| **DEFAULT** | `-Xshare:auto`, without specifying `SharedArchiveFile` | Uses default CDS if valid |
+| **APPCDS** | `-Xshare:auto -XX:SharedArchiveFile=app.jsa` | Uses the prebuilt application archive if valid |
 
-**So sánh quan trọng nhất là DEFAULT → APPCDS.** OFF → APPCDS phản ánh cả default CDS và app-specific archive; không được nói toàn bộ chênh lệch do AppCDS.
+**The most important comparison is DEFAULT → APPCDS.** OFF → APPCDS reflects both default CDS and the app-specific archive; the entire difference must not be attributed solely to AppCDS.
 
-### 2.3. Static và dynamic archives
+### 2.3. Static and Dynamic Archives
 
-- **Static archive:** có thể được tạo từ classlist qua `-XX:DumpLoadedClassList` và `-Xshare:dump` theo docs hiện hành, phù hợp khi cần kiểm soát danh sách class.
-- **Dynamic archive:** từ JEP 350/JDK13, có thể ghi lúc ứng dụng kết thúc bằng `-XX:ArchiveClassesAtExit`, chỉ lưu các lớp thích hợp đã được nạp chưa có ở base archive.
-- **Default archive:** thường được JDK đóng gói sẵn (và một số chế độ cung cấp các cách tạo lại).
-- Dynamic archive nằm trên base/static archive; nguồn class load có thể biểu diễn là `shared objects file (top)`.
+- **Static archive:** can be created from a classlist via `-XX:DumpLoadedClassList` and `-Xshare:dump` per current documentation, suitable when strict control over the class list is needed.
+- **Dynamic archive:** since JEP 350/JDK 13, can be written when the application exits using `-XX:ArchiveClassesAtExit`, storing only eligible loaded classes that are not already in the base archive.
+- **Default archive:** typically pre-packaged by the JDK (and certain modes provide ways to regenerate it).
+- A dynamic archive layers on top of the base/static archive; the class load source can appear as `shared objects file (top)`.
 
-Đối với mục tiêu học và đo startup hôm nay, **dynamic archive** tránh một quy trình classlist thủ công không cần thiết. Cách static chưa biến mất khỏi HotSpot, nhưng không phải bước bắt buộc của lab.
+For today's goal of learning and measuring startup, a **dynamic archive** avoids an unnecessary manual classlist workflow. The static approach has not disappeared from HotSpot, but it is not a required step in this lab.
 
-### 2.4. Không nhầm Java heap với CDS
+### 2.4. Do Not Confuse the Java Heap with CDS
 
-Archive không lưu lại input database, object graph tùy ý, kết quả API calls, sockets, sessions hay thread states. Nó cũng **không thay thế** persistence hoặc backup. Để phục hồi dữ liệu sau restart/crash phải dùng hệ lưu trữ có hợp đồng tương ứng, không lấy AppCDS làm database.
+An archive does not save database inputs, arbitrary object graphs, API call results, sockets, sessions, or thread states. Nor does it **replace** persistence or backups. To recover data after a restart/crash, you must use a storage system with the appropriate durability contract, not treat AppCDS as a database.
 
-## 3. Dùng JDK còn được hỗ trợ, không tái lập cách cũ một cách máy móc
+## 3. Use a Supported JDK, Do Not Mechanically Replicate Old Workflows
 
-**JEP 310 trong Java 10** là xuất xứ tính năng. **Dynamic CDS qua JEP 350 trong Java 13** giúp workflow ngắn hơn. Oracle Java SE 25 vẫn tài liệu hóa:
+**JEP 310 in Java 10** is the origin of the feature. **Dynamic CDS via JEP 350 in Java 13** makes the workflow shorter. Oracle Java SE 25 still documents:
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar demo.appcds.StartupApp
 java -XX:SharedArchiveFile=app.jsa -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Đây là **mẫu lệnh** chỉ hoạt động sau khi tạo `app.jar` phù hợp, không phải yêu cầu cài Java10 runtime trong production.
+These are **command templates** that only work after creating an appropriate `app.jar`, not a requirement to install a Java 10 runtime in production.
 
-Oracle Java SE 25 cũng có `-XX:+AutoCreateSharedArchive` để có thể tự tạo/nạp archive trong những trường hợp phù hợp. Nhưng nó có thể trộn lần tạo archive với lần chạy đầu, gây nhiễu benchmark. Bài học **tách archive-creation khỏi timing** và luôn ghi rõ JDK build đã dùng.
+Oracle Java SE 25 also has `-XX:+AutoCreateSharedArchive` to automatically create/load archives in suitable cases. However, it can mix archive creation with the first run, distorting benchmarks. This lesson **separates archive creation from timing** and always records the exact JDK build used.
 
-### 3.1. Khác với AOT cache JDK24/25
+### 3.1. Differences from the JDK 24/25 AOT Cache
 
-JEP483 trong JDK24 thêm **AOT class loading/linking cache**; JEP514 trong JDK25 đơn giản hóa việc tạo cache. Trên JDK25 có workflow mẫu:
+JEP 483 in JDK 24 adds an **AOT class loading/linking cache**; JEP 514 in JDK 25 simplifies cache creation. On JDK 25, there is a sample workflow:
 
 ~~~bash
 java -XX:AOTCacheOutput=app.aot -cp app.jar demo.appcds.StartupApp
 java -XX:AOTCache=app.aot -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Các lệnh `AOTCacheOutput/AOTCache` **không phải tương đương** với `ArchiveClassesAtExit/SharedArchiveFile`. Cache `.aot` và dynamic CDS `.jsa` khác lifecycle, format và tập tối ưu, dù đều phục vụ mục tiêu startup/warmup. Đừng gộp kết quả AOT vào nhánh APPCDS hay kỳ vọng JDK17 hiểu flags AOT của JDK25.
+The `AOTCacheOutput/AOTCache` options are **not equivalent** to `ArchiveClassesAtExit/SharedArchiveFile`. An `.aot` cache and a dynamic CDS `.jsa` archive differ in lifecycle, format, and optimization set, even though both target startup/warmup. Do not merge AOT results into the APPCDS arm or expect JDK 17 to understand JDK 25 AOT flags.
 
-## 4. Định nghĩa thời gian đo
+## 4. Defining the Measured Time
 
 **Process-start-to-ready:**
 
 \[
-T_{\mathrm{ready}} = t(\mathrm{READY}) - t(\mathrm{trước\ khi\ tạo\ JVM})
+T_{\mathrm{ready}} = t(\mathrm{READY}) - t(\mathrm{before\ creating\ the\ JVM})
 \]
 
-Mốc READY trong lab là **dòng stdout sau khi ứng dụng hoàn thành một lượng công việc xác định**. Trong HTTP service thật, READY nên đại diện trạng thái đã bind port, cấu hình xong và có thể phục vụ traffic theo readiness contract.
+The READY point in the lab is the **stdout line printed after the application finishes a deterministic amount of work**. In a real HTTP service, READY should represent the state where the port is bound, configuration is complete, and the service can handle traffic according to its readiness contract.
 
-**Process-start-to-exit** khác: nó cộng cả công việc sau READY và shutdown hooks. Lệnh `time java Main` hoặc `Measure-Command` thường đo đến **exit**, không phải readiness cho service chạy lâu.
+**Process-start-to-exit** is different: it includes post-READY work and shutdown hooks. Commands like `time java Main` or `Measure-Command` typically measure until **exit**, rather than readiness for a long-running service.
 
-**Warm-OS-cache, fresh-JVM**: mỗi lần đo tạo JVM process mới nhưng OS có thể vẫn cache JDK/JAR/archive pages từ lần trước. Đó không phải cold node boot/image pull. Nếu muốn đo Kubernetes Pod scheduling-to-ready, cần thêm scheduling, image pull, container start, mounts, probes và service initialization ngoài Java.
+**Warm-OS-cache, fresh-JVM:** each measurement spawns a new JVM process, but the OS may still keep JDK/JAR/archive pages cached from the previous run. That is not a cold node boot or image pull. If you want to measure Kubernetes Pod scheduling-to-ready, you must include scheduling, image pull, container start, mounts, probes, and service initialization outside Java.
 
-## 5. Môi trường và cấu trúc project
+## 5. Environment and Project Structure
 
-Dùng **full HotSpot JDK 17+** được cập nhật, có `javac`, `jar`, `java` và quyền ghi file trong thư mục lab. Không cần Internet, root, Docker hay thư viện ngoài.
+Use an up-to-date **full HotSpot JDK 17+** with `javac`, `jar`, `java`, and write permission in the lab directory. No Internet access, root privileges, Docker, or external libraries are required.
 
 ~~~text
 appcds-lab/
@@ -117,18 +117,18 @@ appcds-lab/
 └── app.jsa
 ~~~
 
-Hai file nguồn đặt đúng tên/package. Tất cả commands tiếp theo chạy từ thư mục **appcds-lab**.
+Place the two source files with the exact names and package. All subsequent commands run from the **appcds-lab** directory.
 
-Các điều kiện:
-- Dùng cùng **JDK build** khi tạo và sử dụng archive.
-- Dùng đúng **cùng app.jar** khi training/benchmark.
-- Không thay `-cp app.jar` bằng `-cp out` giữa các pha.
-- Không tự bật JVM logs/JFR chỉ cho một nhánh.
-- Nếu có `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS`/`_JAVA_OPTIONS`, ghi lại chúng vì có thể thêm flags hoặc output.
+Conditions:
+- Use the **same JDK build** when creating and using the archive.
+- Use the exact **same app.jar** during training and benchmarking.
+- Do not switch `-cp app.jar` to `-cp out` between phases.
+- Do not enable JVM logs/JFR on only one arm.
+- If `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS`/`_JAVA_OPTIONS` are set, record them because they may inject flags or extra output.
 
-## 6. File 1: StartupApp.java, chương trình có mốc READY xác định
+## 6. File 1: `StartupApp.java`, a Program with a Deterministic READY Point
 
-Tạo `src/demo/appcds/StartupApp.java`:
+Create `src/demo/appcds/StartupApp.java`:
 
 ~~~java
 package demo.appcds;
@@ -159,8 +159,8 @@ public final class StartupApp {
         System.out.println("APP_READY entries=" + values.size()
                 + " keys=" + valid + " sum=" + sum + " date=" + date);
 
-        // Chỉ trong benchmark: giữ process còn sống tới khi
-        // parent trả lời. Thời gian đo được dừng ở dòng READY.
+        // Only during benchmarks: keep the process alive until the
+        // parent responds. Timing stops at the READY line.
         if (args.length == 1 && "--wait".equals(args[0])) {
             System.in.read();
         }
@@ -168,24 +168,24 @@ public final class StartupApp {
 }
 ~~~
 
-Hợp đồng chương trình:
-- `TreeMap` có 3 keys và mọi key thỏa pattern chỉ có chữ thường.
-- `IntStream.rangeClosed(1,1000).sum()` bằng **500500**.
-- `LocalDate.of(2026,1,1).plusDays(1)` là **2026-01-02**, không dựa vào local timezone.
-- Không có argument `--wait`: app in READY, kết thúc bình thường để có thể ghi archive lúc exit.
-- Có `--wait`: app in READY rồi đọc một byte stdin, cho phép harness **dừng đồng hồ trước shutdown**.
+Program contract:
+- `TreeMap` has 3 keys, and every key matches the lowercase-letters-only pattern.
+- `IntStream.rangeClosed(1,1000).sum()` equals **500500**.
+- `LocalDate.of(2026,1,1).plusDays(1)` is **2026-01-02**, independent of the local timezone.
+- Without the `--wait` argument: the app prints READY and exits normally so an archive can be written on exit.
+- With `--wait`: the app prints READY and then reads one byte from stdin, allowing the harness to **stop the clock before shutdown**.
 
-**Stdout chính xác khi chạy bình thường, một dòng:**
+**Exact stdout when run normally, single line:**
 
 ~~~text
 APP_READY entries=3 keys=3 sum=500500 date=2026-01-02
 ~~~
 
-Kết quả này đã được kiểm thử trên JDK24.0.2. Trên run chẩn đoán có JVM logs, thêm nhiều dòng log là bình thường; không coi logs là stdout của ứng dụng.
+This output has been verified on JDK 24.0.2. On diagnostic runs with JVM logs, multiple extra log lines are expected; do not treat log lines as application stdout.
 
-## 7. File 2: StartupBenchmark.java, harness đo thật
+## 7. File 2: `StartupBenchmark.java`, the Real Measurement Harness
 
-Tạo `src/demo/appcds/StartupBenchmark.java`. Mã chạy Java17+ không có dependencies ngoài Java SE:
+Create `src/demo/appcds/StartupBenchmark.java`. The code targets Java 17+ with no dependencies outside Java SE:
 
 ~~~java
 package demo.appcds;
@@ -355,43 +355,43 @@ public final class StartupBenchmark {
 }
 ~~~
 
-### 7.1. Mỗi sample gồm những gì?
+### 7.1. What Is Included in Each Sample?
 
-- Parent là JVM đang chạy `StartupBenchmark`.
-- Nó dùng `java.home` của chính parent để gọi **java executable cùng JDK**.
-- Bắt đầu đo `System.nanoTime` **trước** khi tạo child JVM.
-- Lấy dòng đầu tiên child in ra stdout; yêu cầu **chính xác `APP_READY`**.
-- Khi nhận marker, dừng đồng hồ, gửi newline vào stdin để child hoàn tất rồi xác nhận exit 0.
-- Một watchdog daemon thread kill child nếu quá 15 giây, tránh treo ở `readLine()`; failures không bị ghi làm sample hợp lệ.
-- Child stderr kế thừa terminal để lỗi JVM có cơ hội xuất hiện; stdout giữ đơn nhất cho marker.
+- The parent is the JVM running `StartupBenchmark`.
+- It uses the parent's `java.home` to invoke the **java executable from the same JDK**.
+- `System.nanoTime` measurement starts **before** spawning the child JVM.
+- It reads the first line printed by the child to stdout and requires an **exact match to `APP_READY`**.
+- Upon receiving the marker, it stops the clock, sends a newline to stdin so the child completes, and verifies exit code 0.
+- A watchdog daemon thread kills the child if it exceeds 15 seconds, preventing hangs on `readLine()`; failures are not recorded as valid samples.
+- Child stderr inherits the terminal so JVM errors can surface; stdout stays dedicated solely to the marker.
 
-Chi phí được đo là **OS process launch + JVM init + công việc ứng dụng trước READY + độ trễ parent nhận pipe**. Không tự gọi đây là thời gian “class verification thuần” hoặc time-to-ready của toàn Kubernetes Pod.
+The measured cost is **OS process launch + JVM init + application work before READY + parent pipe latency**. Do not label this as "pure class verification time" or the time-to-ready of an entire Kubernetes Pod.
 
-### 7.2. Warmup và thứ tự đo
+### 7.2. Warmup and Measurement Order
 
-Harness chạy 2 vòng warmup không lưu kết quả; sau đó chạy `rounds` vòng, mỗi vòng có ba nhánh. Thứ tự xoay:
+The harness runs 2 warmup rounds whose results are discarded, followed by `rounds` measured rounds, each running all three arms. The rotated order is:
 
 ~~~text
-Vòng 0: off → default → appcds
-Vòng 1: default → appcds → off
-Vòng 2: appcds → off → default
+Round 0: off → default → appcds
+Round 1: default → appcds → off
+Round 2: appcds → off → default
 ~~~
 
-Luân phiên giảm thiên lệch do OS cache và việc một nhánh luôn chạy sau. Nhưng không loại bỏ toàn bộ biến động do CPU power state, antivirus, background work và host load. Đối với benchmark production, dùng nhiều trials/hosts và có thể randomize order theo seed được ghi lại.
+Rotation reduces bias from OS caching and from one arm always running last. However, it does not eliminate all variance from CPU power states, antivirus software, background work, and host load. For production benchmarks, use more trials/hosts and consider randomizing the order with a recorded seed.
 
-### 7.3. Thống kê có ý nghĩa
+### 7.3. Meaningful Statistics
 
-Harness in:
-- `p50_ms`: median của những startup samples.
+The harness prints:
+- `p50_ms`: median of the startup samples.
 - `p95_ms`: nearest-rank percentile, index `ceil(0.95*N)-1`.
-- `min_ms` và `max_ms`.
-- Improvement p50 `100×(p50_default−p50_appcds)/p50_default`.
+- `min_ms` and `max_ms`.
+- p50 improvement: `100×(p50_default−p50_appcds)/p50_default`.
 
-**N=12** rất ít để ước lượng p95/p99 dài hạn: p95 nearest-rank tại vị trí `ceil(0.95×12)=12`, tức maximum của 12 observations. Nên dùng nhiều samples/trials hơn khi đưa ra quyết định vận hành.
+**N=12** is too small to estimate long-term p95/p99: nearest-rank p95 sits at index `ceil(0.95×12)=12`, which is the maximum of the 12 observations. Use more samples and trials when making operational decisions.
 
-## 8. Build JAR và chạy ba chế độ
+## 8. Building the JAR and Running the Three Modes
 
-Đứng tại thư mục gốc lab:
+From the lab root directory:
 
 ~~~bash
 javac --release 17 -d out src/demo/appcds/StartupApp.java src/demo/appcds/StartupBenchmark.java
@@ -399,93 +399,93 @@ jar --create --file app.jar -C out .
 jar --list --file app.jar
 ~~~
 
-JAR phải có `demo/appcds/StartupApp.class` và `demo/appcds/StartupBenchmark.class`. Dùng classpath JAR trong mọi giai đoạn; không đổi sang thư mục non-empty `out` sau khi đã tạo archive.
+The JAR must contain `demo/appcds/StartupApp.class` and `demo/appcds/StartupBenchmark.class`. Use the JAR classpath in every phase; do not switch to the non-empty `out` directory after creating the archive.
 
-### 8.1. Baseline tắt CDS
+### 8.1. Baseline with CDS Disabled
 
 ~~~bash
 java -Xshare:off -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Lệnh in dòng READY, rồi thoát. Chỉ một lần chưa phải benchmark.
+The command prints the READY line and exits. A single run is not yet a benchmark.
 
-### 8.2. CDS mặc định
+### 8.2. Default CDS
 
 ~~~bash
 java -Xshare:auto -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Chế độ auto cho phép default CDS khi hỗ trợ; **không chỉ định archive ứng dụng**, nên đây là baseline phù hợp cho lợi ích tăng thêm.
+Auto mode enables default CDS when supported; **no application archive is specified**, making this the proper baseline for incremental benefit.
 
-### 8.3. Tạo dynamic AppCDS archive
+### 8.3. Creating the Dynamic AppCDS Archive
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Sau khi thoát thành công, kiểm tra `app.jsa` tồn tại và kích thước không bằng 0. **Đừng đo thời gian của lệnh tạo archive như một lần khởi động APPCDS thường lệ**: nó vừa chạy application vừa ghi archive lên disk.
+After a successful exit, verify that `app.jsa` exists and has a non-zero size. **Do not measure the duration of this archive-creation command as a normal APPCDS startup**: it both runs the application and writes the archive to disk.
 
-Trên Windows PowerShell, nếu tự ghép đường dẫn archive từ biến, hãy truyền nguyên một argument `("-XX:ArchiveClassesAtExit="+$archivePath)`. Cú pháp nối dòng shell có thể khác; các lệnh trên cố ý viết một dòng.
+On Windows PowerShell, if you construct the archive path from a variable, pass it as a single argument `("-XX:ArchiveClassesAtExit="+$archivePath)`. Line-continuation syntax can vary across shells; the commands above are intentionally written on a single line.
 
-### 8.4. Dùng archive
+### 8.4. Using the Archive
 
 ~~~bash
 java -Xshare:auto -XX:SharedArchiveFile=app.jsa -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Ứng dụng vẫn in đúng READY. Nhưng **output này chưa chứng minh** HotSpot thực sự dùng top archive: cần bước log xác nhận.
+The application still prints the exact READY line. However, **this output alone does not prove** HotSpot actually used the top archive: a verification logging step is required.
 
-## 9. Bắt buộc xác minh class nguồn từ archive
+## 9. Mandatory Verification That Classes Load from the Archive
 
-Dùng diagnostic run riêng:
+Use a separate diagnostic run:
 
 ~~~bash
 java -Xshare:auto -XX:SharedArchiveFile=app.jsa -Xlog:class+load=info -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Tìm chính class `demo.appcds.StartupApp` với đoạn:
+Look specifically for the `demo.appcds.StartupApp` class with:
 
 ~~~text
 demo.appcds.StartupApp source: shared objects file (top)
 ~~~
 
-Trong thử nghiệm với OpenJDK24.0.2, class ứng dụng đã thực sự nạp từ **shared objects file (top)**. Tiền tố timestamp và format log không cố định; bài chỉ nêu phần text cần kiểm tra.
+In testing on OpenJDK 24.0.2, the application class did indeed load from **shared objects file (top)**. Timestamp prefixes and exact log formatting are not fixed; this lesson specifies the text substring to inspect.
 
-Nếu chỉ thấy `java.lang.Object source: shared objects file`, đó có thể là default/base archive, **không xác nhận AppCDS của StartupApp**.
+If you only see `java.lang.Object source: shared objects file`, that may come from the default/base archive and **does not confirm AppCDS for StartupApp**.
 
-Có thể dùng diagnostics CDS:
+You can also use CDS diagnostics:
 
 ~~~bash
 java -Xshare:auto -XX:SharedArchiveFile=app.jsa -Xlog:cds=info -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Hoặc fail-fast để kiểm tra trong môi trường test:
+Or fail-fast to test in a non-production environment:
 
 ~~~bash
 java -Xshare:on -XX:SharedArchiveFile=app.jsa -cp app.jar demo.appcds.StartupApp
 ~~~
 
-Theo Oracle JDK25, `-Xshare:on` chỉ dành cho test/diagnostics; archive không load được có thể làm process exit. **Không bật `-Xshare:on` trong production một cách vô điều kiện.**
+According to Oracle JDK 25, `-Xshare:on` is only for testing/diagnostics; failing to load an archive can cause the process to exit. **Do not enable `-Xshare:on` unconditionally in production.**
 
-**Không đưa verbose logs vào timing runs**, vì class load logs có thể in hàng nghìn dòng, làm tăng I/O và khiến dòng đầu của stdout không còn là APP_READY.
+**Do not include verbose logs in timing runs**, because class-load logging can print thousands of lines, increasing I/O and preventing `APP_READY` from being the first line of stdout.
 
-## 10. Chạy benchmark thực tế
+## 10. Running the Actual Benchmark
 
-Chỉ sau khi archive hợp lệ và logs xác nhận:
+Only after the archive is valid and logs confirm usage:
 
 ~~~bash
 java -cp app.jar demo.appcds.StartupBenchmark app.jar app.jsa 12
 ~~~
 
-Với `rounds=12`, harness chạy 2 warmup rounds rồi 12 sample/arm, tổng 36 measured child JVMs và 6 warmup child JVMs. Output gồm một header cố định, ba dòng với số thực, và một dòng improvement.
+With `rounds=12`, the harness runs 2 warmup rounds followed by 12 samples/arm, totaling 36 measured child JVMs and 6 warmup child JVMs. The output consists of a fixed header, three rows with floating-point numbers, and an improvement line.
 
-**Header stdout cố định:**
+**Fixed stdout header:**
 
 ~~~text
 mode,n,p50_ms,p95_ms,min_ms,max_ms
 ~~~
 
-Ví dụ định dạng, **không phải output literal**:
+Format example, **not literal output**:
 
 ~~~text
 off,12,<p50_ms>,<p95_ms>,<min_ms>,<max_ms>
@@ -494,277 +494,277 @@ appcds,12,<p50_ms>,<p95_ms>,<min_ms>,<max_ms>
 appcds_vs_default_p50_improvement_pct=<percent>
 ~~~
 
-Các dấu ngoặc trong khối trên là placeholders mô tả schema, **không phải Java tự in nguyên**. Mili-giây tùy JDK, OS, CPU, file cache, load và quyền filesystem. Bài không cam kết một tốc độ cố định.
+The angle-bracket tokens above are schema placeholders, **not literal strings printed by Java**. Milliseconds depend on JDK, OS, CPU, file cache, load, and filesystem permissions. This lesson does not promise a fixed speedup.
 
-### 10.1. Tính phần trăm cải thiện
+### 10.1. Computing the Percentage Improvement
 
 \[
 I = 100 \times \frac{p50_{\mathrm{default}} - p50_{\mathrm{appcds}}}{p50_{\mathrm{default}}}
 \]
 
-Giả sử một bộ số **minh họa**:
+Suppose an **illustrative** set of numbers:
 
-| Nhánh | p50 (ms) | p95 (ms) |
+| Arm | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: |
 | OFF | 115 | 150 |
 | DEFAULT | 80 | 105 |
 | APPCDS | 72 | 100 |
 
-Chênh lệch **APPCDS so với DEFAULT** bằng `(80−72)/80×100=10%`. Nếu chỉ so OFF với APPCDS sẽ ra ~37%, nhưng đó là **tổng** CDS + AppCDS, không đúng khi muốn đo riêng AppCDS.
+The difference **APPCDS vs. DEFAULT** is `(80−72)/80×100=10%`. Comparing OFF to APPCDS instead yields ~37%, but that is the **combined** effect of CDS + AppCDS, which is wrong when isolating AppCDS.
 
-Nếu APPCDS p50 là 90 ms, improvement từ DEFAULT 80 ms là **−12,5%**, tức ứng dụng chậm hơn trên metric đó. Kết quả âm không tự chứng minh lỗi JVM; phải kiểm archive usage, nhiễu, working set và môi trường.
+If APPCDS p50 is 90 ms, the improvement from DEFAULT 80 ms is **−12.5%**, meaning the application is slower on that metric. A negative result does not automatically prove a JVM bug; you must check archive usage, noise, working set, and environment.
 
-### 10.2. Đọc p50 và p95 đúng cách
+### 10.2. Reading p50 and p95 Properly
 
-p50 giảm có thể hữu ích cho CLI/autoscaling, nhưng service còn yêu cầu:
-- p95/p99 time-to-ready nếu đủ samples;
-- thời gian first successful request sau READY;
-- độ ổn định startup và error/timeout rate;
-- CPU startup peaks;
-- GC và post-ready warmup;
-- memory footprint nhiều replicas;
-- chi phí tạo và phát hành archives.
+A lower p50 can help CLI tools and autoscaling, but services also require:
+- p95/p99 time-to-ready with sufficient samples;
+- time to first successful request after READY;
+- startup stability and error/timeout rate;
+- startup CPU peaks;
+- GC and post-ready warmup;
+- memory footprint across multiple replicas;
+- cost of building and distributing archives.
 
-Không lấy một sample may mắn để kết luận. Không báo p99 từ 12 lần đo như một tail SLO đáng tin.
+Do not draw conclusions from one lucky sample. Do not report p99 from 12 runs as a reliable tail SLO.
 
-## 11. Tại sao benchmark có thể cho kết quả sai?
+## 11. Why Might a Benchmark Produce Misleading Results?
 
-### 11.1. Thay JDK/JAR giữa các arm
+### 11.1. Changing the JDK/JAR Between Arms
 
-Archive gắn với cấu hình JDK/runtime/app. Nếu thay một dependency hoặc regenerate `app.jar` sau khi tạo kho, AppCDS có thể bị vô hiệu; JVM `-Xshare:auto` vẫn có thể chạy ứng dụng, khiến người đo tưởng kho đang có hiệu lực.
+An archive is tied to the JDK/runtime/app configuration. If you swap a dependency or regenerate `app.jar` after creating the archive, AppCDS may become invalid; a JVM with `-Xshare:auto` can still launch the application, leading the tester to assume the archive is active.
 
-**Khắc phục:** pin JDK build, cùng JAR SHA-256, classpath/module flags; tạo lại kho khi thay artifacts và xác minh class source.
+**Fix:** pin the JDK build, keep the same JAR SHA-256, classpath/module flags; regenerate the archive when artifacts change and verify the class source.
 
-### 11.2. Classpath/module path không tương thích
+### 11.2. Incompatible Classpath/Module Path
 
-Oracle Java SE25 nêu các hạn chế đối với CDS:
-- Non-empty directories trên classpath/module-path không phải lúc nào được hỗ trợ.
-- Classpath lúc training cần tương thích với classpath lúc runtime.
-- JAR files bị sửa sau archive creation có thể khiến archive không load được.
-- Một số module options cần khớp để archived module graph hoạt động.
-- Một số flags như `--patch-module` có thể vô hiệu sharing.
+Oracle Java SE 25 lists restrictions for CDS:
+- Non-empty directories on the classpath/module-path are not always supported.
+- The classpath during training must be compatible with the runtime classpath.
+- Modifying JAR files after archive creation can prevent the archive from loading.
+- Certain module options must match for the archived module graph to work.
+- Certain flags such as `--patch-module` can disable sharing.
 
-Bài lab dùng JAR để tránh các sai khác không cần thiết.
+This lab uses a JAR to avoid unnecessary discrepancies.
 
-### 11.3. Java agents/custom classloaders
+### 11.3. Java Agents / Custom Classloaders
 
-Framework có thể sinh proxy bytecode, custom class loader, lazy classes, class redefinition, instrumentation. Không đảm bảo tất cả classes đều eligible. Một archive được tạo từ workload chưa chạm startup path chính sẽ có lợi ích hạn chế.
+Frameworks may generate proxy bytecode, custom classloaders, lazy classes, class redefinition, and instrumentation. There is no guarantee every class is eligible. An archive created from a workload that did not exercise the main startup path will have limited benefit.
 
-**Khắc phục:** training representative startup path, xem class load sources và diagnostics, dùng packaging hướng dẫn bởi framework đang sử dụng; không giả định Spring Boot fat JAR với nested JAR hoạt động y hệt JAR đơn giản của lab.
+**Fix:** train on a representative startup path, inspect class load sources and diagnostics, and follow the packaging guidance of your framework; do not assume a Spring Boot fat JAR with nested JARs behaves identically to this lab's simple JAR.
 
-### 11.4. JVM processes mới nhưng OS caches nóng
+### 11.4. Fresh JVM Processes, Warm OS Caches
 
-Mỗi sample tạo JVM mới, nhưng page cache của JDK image/JAR/`app.jsa` có thể vẫn nóng. Điều này mô phỏng “warm filesystem cache, new JVM process”, không phải host cold boot.
+Each sample launches a new JVM, yet the page cache for the JDK image/JAR/`app.jsa` may still be warm. This models "warm filesystem cache, new JVM process", not a cold host boot.
 
-Nếu mục tiêu là latency khi autoscaler tạo Pod mới:
-- Phân biệt node đã có image và node phải pull image.
-- Đo image pull, container create, service bind, readiness, dependency connect.
-- Giữ resource limits, CPU quotas, heap/GC/flags tương đương giữa arms.
+If the target is latency when an autoscaler spins up a new Pod:
+- Distinguish nodes that already have the image cached from nodes that must pull the image.
+- Measure image pull, container create, service bind, readiness, and dependency connections.
+- Keep resource limits, CPU quotas, and heap/GC/flags identical across arms.
 
-### 11.5. Logging và đo lường làm thay đổi workload
+### 11.5. Logging and Instrumentation Altering the Workload
 
-Verbose class/CDS logging, JFR profile, tracing hoặc stdout formatting có overhead. Trên ứng dụng nhỏ, overhead có thể cùng cỡ với cải thiện AppCDS. Do đó **diagnostic runs** và **timing runs** nên tách riêng. Nếu cần instrumentation trong benchmark, giữ tương đương trên cả ba arms.
+Verbose class/CDS logging, JFR profiling, tracing, or stdout formatting all add overhead. On a small app, that overhead can be on the same order of magnitude as the AppCDS gain. Therefore, **diagnostic runs** and **timing runs** should be kept separate. If instrumentation is needed in a benchmark, keep it identical across all three arms.
 
-### 11.6. Concurrency và tail statistics
+### 11.6. Concurrency and Tail Statistics
 
-p95 theo nearest-rank với 12 samples thực chất là sample max; để đánh giá p99, dùng số mẫu lớn hơn nhiều và lặp trên nhiều time windows. Balanced rotation giảm order bias nhưng không thay được random trials và kiểm soát background load.
+Nearest-rank p95 with 12 samples is effectively the sample max; to evaluate p99, collect far more samples across multiple time windows. Balanced rotation reduces order bias but cannot replace randomized trials and background-load control.
 
-### 11.7. Quy mô và mục tiêu ứng dụng
+### 11.7. Application Scale and Purpose
 
-Một CLI ngắn chạy hàng nghìn lần/ngày, một server lâu dài chỉ restart mỗi tháng và một serverless function có cold starts liên tục có **giá trị kinh tế của vài ms khác nhau**. Chỉ áp AppCDS nếu cải thiện khởi động vượt chi phí archive generation, deployment, versioning và security.
+A short-lived CLI invoked thousands of times per day, a long-lived server restarted once a month, and a serverless function experiencing constant cold starts attach **different economic value to a few milliseconds**. Only adopt AppCDS when startup gains outweigh the costs of archive generation, deployment, versioning, and security.
 
-## 12. Memory footprint không đồng nhất startup time
+## 12. Memory Footprint Is Not the Same as Startup Time
 
-CDS/AppCDS có thể giúp chia sẻ một số metadata pages giữa nhiều JVM. Tuy nhiên:
-- **RSS** riêng mỗi process có thể đếm lặp shared pages.
-- **PSS** cho phép phân bổ shared pages theo process, hữu ích khi đo aggregate memory.
-- **cgroup memory.current** tính theo phạm vi cgroup, khác phép cộng RSS.
-- `Runtime.maxMemory()` hay heap-used chỉ đo một phần memory.
+CDS/AppCDS can help share some metadata pages across multiple JVMs. However:
+- Per-process **RSS** may double-count shared pages.
+- **PSS** apportions shared pages per process, which helps when measuring aggregate memory.
+- **cgroup `memory.current`** accounts across the whole cgroup rather than summing RSS.
+- `Runtime.maxMemory()` or heap-used measures only a portion of memory.
 
-Nếu mục tiêu là giảm memory khi chạy 10 JVM replicas, hãy đo **PSS/cgroup usage cùng workload**, không lấy p50 startup làm bằng chứng tiết kiệm memory.
+If your goal is to reduce memory across 10 JVM replicas, measure **PSS/cgroup usage under the same workload**, rather than treating p50 startup improvement as proof of memory savings.
 
-## 13. AOT cache là phép thử riêng trên JDK25+
+## 13. AOT Cache Is a Separate Experiment on JDK 25+
 
-Đối với JDK25, `-XX:AOTCacheOutput=app.aot` và `-XX:AOTCache=app.aot` là một workflow AOT khác. Nó có thể lưu thêm dữ liệu liên quan class loading/linking và những artifacts chuẩn bị sẵn theo version. Cần:
-- training workload phù hợp;
-- kiểm tra JDK/OS/CPU/app artifact compatibility;
-- xác minh cache được nạp (`-Xlog:aot`);
-- so với DEFAULT và không trộn với dynamic CDS `app.jsa`.
+For JDK 25, `-XX:AOTCacheOutput=app.aot` and `-XX:AOTCache=app.aot` belong to a different AOT workflow. It can store additional data related to class loading/linking and version-prepared artifacts. It requires:
+- an appropriate training workload;
+- checking JDK/OS/CPU/app artifact compatibility;
+- verifying cache loading (`-Xlog:aot`);
+- comparing against DEFAULT without conflating it with dynamic CDS `app.jsa`.
 
-**Không** đổi `-XX:SharedArchiveFile` sang tên `app.aot` để giả vờ tạo AOT cache, hoặc nói AppCDS đã bảo đảm JIT compiled code luôn sẵn ở startup.
+**Do not** rename `-XX:SharedArchiveFile` to `app.aot` and pretend it creates an AOT cache, or claim that AppCDS guarantees JIT-compiled code is always ready at startup.
 
-## 14. Đưa AppCDS vào CI và production
+## 14. Bringing AppCDS into CI and Production
 
-Một pipeline hợp lý:
+A sensible pipeline:
 
-1. Pin JDK distribution/build và app artifact SHA.
-2. Build/test ứng dụng **không phụ thuộc** AppCDS.
-3. Chạy training có workload đại diện; tạo archive file.
-4. Xác minh file nonempty, class sources từ archive, startup exit code và correctness.
-5. Thực hiện OFF/DEFAULT/APPCDS A/B trên cùng infrastructure, nhiều trials.
-6. Thu số liệu sample raw + p50/p95, startup errors, CPU, PSS/memory.
-7. Đóng gói archive cùng app JAR/JDK image tương thích, bảo vệ quyền và integrity.
-8. Dùng `-Xshare:auto`/fallback policy khi archive lỗi; không dùng `-Xshare:on` làm production mặc định.
-9. Khi nâng app/JDK, **tạo lại** và kiểm tra archive; có rollback.
-10. Đo readiness/service SLO thật sau deployment.
+1. Pin the JDK distribution/build and application artifact SHA.
+2. Build and test the application **independently** of AppCDS.
+3. Run training with a representative workload and produce the archive file.
+4. Verify the file is non-empty, check class sources from the archive, verify startup exit code, and check correctness.
+5. Run an OFF/DEFAULT/APPCDS A/B test on the same infrastructure across multiple trials.
+6. Collect raw samples + p50/p95, startup errors, CPU, and PSS/memory.
+7. Package the archive alongside the compatible app JAR/JDK image, protecting permissions and integrity.
+8. Use `-Xshare:auto`/a fallback policy if the archive fails; do not make `-Xshare:on` the production default.
+9. When upgrading the app or JDK, **regenerate** and verify the archive, with a rollback plan.
+10. Measure actual readiness/service SLOs after deployment.
 
-### 14.1. Security và operational concerns
+### 14.1. Security and Operational Concerns
 
-Archive không được để untrusted users sửa. Khi đưa kho vào container image/volume, cần đúng ownership, filesystem permissions, integrity, versioning, rollback policy. Trên read-only filesystem, training tại runtime có thể không tạo được file; trong trường hợp đó cần tạo archive ở build/initialization stage rồi phát hành artifact được bảo vệ.
+Untrusted users must not be able to modify the archive. When placing an archive in a container image/volume, ensure proper ownership, filesystem permissions, integrity, versioning, and rollback policy. On a read-only filesystem, runtime training may fail to write the file; in that case, create the archive during the build/initialization stage and distribute the protected artifact.
 
-**Không lấy một AppCDS archive được tạo trên developer laptop và mặc định dùng lại qua mọi JDK production images.**
+**Do not take an AppCDS archive built on a developer laptop and assume it can be reused across all production JDK images.**
 
 ### 14.2. GO/NO-GO
 
-**GO to pilot** chỉ khi class sharing thật, correctness, latency distribution, error rate và archive lifecycle đều được xác nhận, đồng thời lợi ích startup quan trọng với sản phẩm. **NO-GO** khi không có cải thiện đáng tin hoặc phát sinh chi phí/bất ổn không phù hợp. Các mức như “cải thiện tối thiểu 5%” là policy riêng, không phải Java guarantee.
+**GO to pilot** only when genuine class sharing, correctness, latency distribution, error rate, and archive lifecycle are all verified, and the startup benefit matters for the product. **NO-GO** when there is no reliable improvement or it introduces disproportionate cost/instability. Thresholds like "at least 5% improvement" are team policies, not Java guarantees.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-### Bài 1 — Lịch sử
+### Exercise 1 — History
 
-**Đề:** AppCDS được giới thiệu ở JDK10 hay JDK13?
+**Prompt:** Was AppCDS introduced in JDK 10 or JDK 13?
 
-**Đáp án:** AppCDS từ **JDK10/JEP310**; JDK13/JEP350 bổ sung **dynamic CDS archives**.
+**Answer:** AppCDS came in **JDK 10 / JEP 310**; JDK 13 / JEP 350 added **dynamic CDS archives**.
 
-### Bài 2 — Ba đối chứng
+### Exercise 2 — Three Controls
 
-**Đề:** Tại sao phải thêm DEFAULT ngoài OFF/APPCDS?
+**Prompt:** Why must DEFAULT be included alongside OFF and APPCDS?
 
-**Đáp án:** Default CDS có thể đã giúp JDK khởi động nhanh. DEFAULT→APPCDS mới đo lợi ích **tăng thêm** của app archive.
+**Answer:** Default CDS may already speed up JDK startup. DEFAULT→APPCDS isolates the **incremental** benefit of the application archive.
 
-### Bài 3 — Tạo kho
+### Exercise 3 — Creating the Archive
 
-**Đề:** `-XX:ArchiveClassesAtExit=app.jsa` dùng khi nào?
+**Prompt:** When is `-XX:ArchiveClassesAtExit=app.jsa` used?
 
-**Đáp án:** Lúc training; JVM ghi archive khi thoát thành công. Không đưa chi phí dump vào latency production startup.
+**Answer:** During training; the JVM writes the archive on a clean exit. Do not include dump overhead in production startup latency.
 
-### Bài 4 — Dùng kho
+### Exercise 4 — Using the Archive
 
-**Đề:** Chỉ tạo `app.jsa` rồi chạy `java -Xshare:auto -cp app.jar Main` có dùng AppCDS chưa?
+**Prompt:** After creating `app.jsa`, does running `java -Xshare:auto -cp app.jar Main` use AppCDS?
 
-**Đáp án:** Chưa chỉ định archive ứng dụng; cần `-XX:SharedArchiveFile=app.jsa` và xác minh logs.
+**Answer:** No application archive is specified yet; `-XX:SharedArchiveFile=app.jsa` and log verification are required.
 
-### Bài 5 — Lớp từ default CDS
+### Exercise 5 — Classes from Default CDS
 
-**Đề:** Log thấy `java.lang.Object` nạp từ shared objects file. Có chứng minh `StartupApp` dùng top archive không?
+**Prompt:** The log shows `java.lang.Object` loaded from `shared objects file`. Does that prove `StartupApp` used the top archive?
 
-**Đáp án:** Không. Kiểm chính `demo.appcds.StartupApp source: shared objects file (top)`.
+**Answer:** No. Check specifically for `demo.appcds.StartupApp source: shared objects file (top)`.
 
-### Bài 6 — Stdout
+### Exercise 6 — Stdout
 
-**Đề:** App chính in gì trên dòng READY?
+**Prompt:** What does the main app print on its READY line?
 
-**Đáp án:** `APP_READY entries=3 keys=3 sum=500500 date=2026-01-02`.
+**Answer:** `APP_READY entries=3 keys=3 sum=500500 date=2026-01-02`.
 
-### Bài 7 — Readiness
+### Exercise 7 — Readiness
 
-**Đề:** App in READY ở 80 ms và exit ở 120 ms. Harness đo khoảng nào?
+**Prompt:** The app prints READY at 80 ms and exits at 120 ms. Which interval does the harness measure?
 
-**Đáp án:** Khoảng 80 ms cộng parent/IPC overhead, không đợi 120 ms để tính readiness.
+**Answer:** Around 80 ms plus parent/IPC overhead; it does not wait until the 120 ms exit to measure readiness.
 
-### Bài 8 — Improvement
+### Exercise 8 — Improvement
 
-**Đề:** DEFAULT p50 80 ms, APPCDS p50 72 ms. Cải thiện bao nhiêu?
+**Prompt:** DEFAULT p50 is 80 ms and APPCDS p50 is 72 ms. What is the improvement?
 
-**Đáp án:** `(80−72)/80×100=10%` theo p50.
+**Answer:** `(80−72)/80×100=10%` on p50.
 
-### Bài 9 — Kết quả âm
+### Exercise 9 — Negative Result
 
-**Đề:** DEFAULT 80 ms, APPCDS 92 ms. Improvement?
+**Prompt:** DEFAULT is 80 ms, APPCDS is 92 ms. What is the improvement?
 
-**Đáp án:** `(80−92)/80×100=−15%`, chậm hơn 15% theo p50 trong mẫu đó; kiểm archive usage và measurement noise.
+**Answer:** `(80−92)/80×100=−15%`, 15% slower on p50 in that sample; check archive usage and measurement noise.
 
-### Bài 10 — P95 với 12 samples
+### Exercise 10 — P95 with 12 Samples
 
-**Đề:** Nearest-rank p95 ở N=12 rơi vào mẫu nào?
+**Prompt:** Which sample does nearest-rank p95 hit at N=12?
 
-**Đáp án:** `ceil(0.95×12)=12`, sample cuối sau sort, tức max; quá ít để suy ra p95 dài hạn.
+**Answer:** `ceil(0.95×12)=12`, the last sorted sample (the maximum); far too few to infer long-term p95.
 
-### Bài 11 — JDK mismatch
+### Exercise 11 — JDK Mismatch
 
-**Đề:** Archive tạo JDK24 dùng trên JDK25 có được cam kết?
+**Prompt:** Is an archive created on JDK 24 guaranteed to work on JDK 25?
 
-**Đáp án:** Không. Regenerate trên JDK build thực dùng, verify logs và test.
+**Answer:** No. Regenerate it on the exact JDK build used, verify logs, and test.
 
-### Bài 12 — App JAR sửa
+### Exercise 12 — Modified App JAR
 
-**Đề:** Rebuild app.jar sau training. Có cần tạo lại `app.jsa`?
+**Prompt:** You rebuild `app.jar` after training. Do you need to recreate `app.jsa`?
 
-**Đáp án:** Có; JAR content/classpath mismatch có thể invalid archive.
+**Answer:** Yes; a JAR content/classpath mismatch can invalidate the archive.
 
-### Bài 13 — Logs và timing
+### Exercise 13 — Logs and Timing
 
-**Đề:** Chỉ bật `-Xlog:class+load=info` trong APPCDS khi đo p50 có công bằng không?
+**Prompt:** Is it fair to enable `-Xlog:class+load=info` only in APPCDS while measuring p50?
 
-**Đáp án:** Không. I/O/logging overhead làm bias, còn làm marker không ở dòng stdout đầu. Diagnostic riêng.
+**Answer:** No. I/O and logging overhead skew results and prevent the marker from being the first stdout line. Keep diagnostics separate.
 
-### Bài 14 — Container
+### Exercise 14 — Containers
 
-**Đề:** Harness đo startup 60 ms có nghĩa Pod scheduling-to-ready là 60 ms?
+**Prompt:** A 60 ms startup measured by the harness means Pod scheduling-to-ready is 60 ms?
 
-**Đáp án:** Không; Pod còn image pull, container creation, mounts, probes và các bước khác.
+**Answer:** No; Pod startup also includes image pull, container creation, mounts, probes, and other steps.
 
-### Bài 15 — Dynamic CDS vs AOT
+### Exercise 15 — Dynamic CDS vs. AOT
 
-**Đề:** Có thể thay `SharedArchiveFile=app.jsa` bằng `SharedArchiveFile=app.aot` để dùng AOT JDK25 không?
+**Prompt:** Can you replace `SharedArchiveFile=app.jsa` with `SharedArchiveFile=app.aot` to use JDK 25 AOT?
 
-**Đáp án:** Không. AOT workflow dùng `AOTCache`, artifact khác và cần kiểm tra riêng.
+**Answer:** No. The AOT workflow uses `AOTCache`, produces a different artifact, and must be tested separately.
 
-### Bài 16 — Persistence
+### Exercise 16 — Persistence
 
-**Đề:** `HashMap` được tạo trong training có tự được khôi phục nhờ AppCDS không?
+**Prompt:** Is a `HashMap` populated during training automatically restored by AppCDS?
 
-**Đáp án:** Không; arbitrary heap state không được persist trong AppCDS.
+**Answer:** No; arbitrary heap state is not persisted in AppCDS.
 
-### Bài 17 — Multiple JVM footprint
+### Exercise 17 — Multiple-JVM Footprint
 
-**Đề:** Vì sao cộng RSS của 10 JVM có thể đánh giá sai sharing savings?
+**Prompt:** Why can summing the RSS of 10 JVMs misrepresent sharing savings?
 
-**Đáp án:** Shared pages có thể bị đếm tại mỗi process; cân nhắc PSS/cgroup memory và CPU.
+**Answer:** Shared pages may be counted in each process; look at PSS/cgroup memory and CPU instead.
 
-### Bài 18 — Availability
+### Exercise 18 — Availability
 
-**Đề:** p50 cải thiện 20% nhưng một lần startup fail do archive mismatch. Có nên deploy ngay?
+**Prompt:** p50 improves by 20%, but one startup fails due to an archive mismatch. Should you deploy immediately?
 
-**Đáp án:** Không. Cần giải quyết compatibility, fallback, correctness, error monitoring, release lifecycle và rollback.
+**Answer:** No. You must address compatibility, fallback, correctness, error monitoring, release lifecycle, and rollback first.
 
-## 16. Checklist kết thúc thực hành
+## 16. End-of-Lab Checklist
 
-- [ ] Hiểu AppCDS được giới thiệu Java10 và vẫn còn áp dụng trên JDK hiện đại.
-- [ ] Không dùng JDK10 đã EOL làm runtime production.
-- [ ] Đã build đúng hai file Java17+ và đóng JAR.
-- [ ] Giữ nguyên JDK/JAR/classpath giữa training và benchmark.
-- [ ] Có archive `app.jsa` nonempty, được tạo ngoài timing runs.
-- [ ] `-Xlog:class+load` xác nhận StartupApp đến từ shared objects file (top).
-- [ ] Thử OFF, DEFAULT và APPCDS với cùng workload.
-- [ ] Biết OFF→APPCDS không phải lợi ích riêng của app archive.
-- [ ] Không dùng `-Xshare:on` làm production default.
-- [ ] Có READY marker đúng và mốc đo rõ ràng.
-- [ ] Harness có watchdog, child exit check, warmup, luân phiên ba arms.
-- [ ] Có N samples mỗi arm và không bỏ error samples.
-- [ ] Đọc p50/p95 và số sample đủ cẩn trọng.
-- [ ] Không dùng verbose classload/CDS logs ở timing run.
-- [ ] Phân biệt warm filesystem cache với cold host/image.
-- [ ] Chú ý container CPU quota/memory, Pod readiness và background load.
-- [ ] Có memory PSS/cgroup metrics nếu mục tiêu là footprint.
-- [ ] Không gọi dynamic CDS là persistent Java heap hoặc AOT cache.
-- [ ] Regenerate archive khi đổi JDK/build/JAR/module options.
-- [ ] Có kiểm tra integrity, quyền file và rollback.
-- [ ] Quyết định áp dụng dựa vào lợi ích đo trên ứng dụng thật, không phải một con số giả định.
+- [ ] Understand that AppCDS was introduced in Java 10 and still applies on modern JDKs.
+- [ ] Do not use EOL JDK 10 as a production runtime.
+- [ ] Built the exact two Java 17+ files and packaged the JAR.
+- [ ] Kept the same JDK/JAR/classpath between training and benchmarking.
+- [ ] Created a non-empty `app.jsa` archive outside timing runs.
+- [ ] Confirmed via `-Xlog:class+load` that `StartupApp` loads from `shared objects file (top)`.
+- [ ] Tested OFF, DEFAULT, and APPCDS with the same workload.
+- [ ] Understand that OFF→APPCDS is not the sole benefit of the app archive.
+- [ ] Do not use `-Xshare:on` as a production default.
+- [ ] Have an accurate READY marker and clearly defined measurement boundary.
+- [ ] Harness includes watchdog, child exit check, warmup, and rotation across the three arms.
+- [ ] Collected N samples per arm without discarding error samples.
+- [ ] Interpret p50/p95 and sample size carefully.
+- [ ] Do not enable verbose classload/CDS logs during timing runs.
+- [ ] Distinguish warm filesystem cache from cold host/image startup.
+- [ ] Account for container CPU quota/memory, Pod readiness, and background load.
+- [ ] Collect PSS/cgroup memory metrics if footprint is the goal.
+- [ ] Do not conflate dynamic CDS with a persistent Java heap or an AOT cache.
+- [ ] Regenerate the archive whenever the JDK/build/JAR/module options change.
+- [ ] Verify archive integrity, file permissions, and rollback readiness.
+- [ ] Base adoption decisions on measured gains in the real app, not assumed numbers.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Để đánh giá startup bằng AppCDS chính xác: **tạo kho, chứng minh thực sự sử dụng kho, rồi đo**. Một kết quả có ý nghĩa phải so ba nhóm OFF/DEFAULT/APPCDS, lấy **DEFAULT làm baseline** cho phần đóng góp bổ sung của AppCDS, dùng nhiều JVM processes mới và ghi đúng time-to-ready, sample count, p50/p95, errors cùng môi trường đo.
+To evaluate startup with AppCDS accurately: **create the archive, prove the archive is actually used, then measure**. A meaningful result compares three groups—OFF/DEFAULT/APPCDS—using **DEFAULT as the baseline** for AppCDS's incremental contribution, spawns fresh JVM processes, and accurately reports time-to-ready, sample count, p50/p95, errors, and the test environment.
 
-Đây vẫn là thực hành hợp lệ trên HotSpot JDK25 theo tài liệu Oracle, nhưng **AOT cache trên JDK24/25 là một hướng bổ sung riêng**. Không có tỷ lệ speedup được bảo đảm; với service thực, chỉ quyết định sau khi kiểm tra startup SLO, correctness, archive lifecycle và vận hành an toàn.
+This remains a valid practice on HotSpot JDK 25 per Oracle documentation, while **AOT cache in JDK 24/25 is a separate complementary option**. No fixed speedup percentage is guaranteed; for a real service, decide only after verifying startup SLOs, correctness, archive lifecycle, and safe operations.
 
-## 18. Tài liệu chính thức
+## 18. Official References
 
-- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): giới thiệu AppCDS từ JDK10.
-- [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): dynamic archiving từ JDK13.
-- [Oracle Java SE 25 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `ArchiveClassesAtExit`, `SharedArchiveFile`, classpath constraints, `-Xshare` và logging.
-- [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): default CDS, AppCDS và memory sharing.
-- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT cache JDK24.
-- [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): đơn giản hóa AOT workflow JDK25.
+- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): introduces AppCDS in JDK 10.
+- [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): dynamic archiving since JDK 13.
+- [Oracle Java SE 25 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `ArchiveClassesAtExit`, `SharedArchiveFile`, classpath constraints, `-Xshare`, and logging.
+- [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): default CDS, AppCDS, and memory sharing.
+- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): JDK 24 AOT cache.
+- [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): simplified AOT workflow in JDK 25.
 - [Oracle Java SE 25 — ProcessBuilder API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ProcessBuilder.html): child process invocation.
 - [Oracle Java SE 25 — System.nanoTime API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()): monotonic elapsed time.

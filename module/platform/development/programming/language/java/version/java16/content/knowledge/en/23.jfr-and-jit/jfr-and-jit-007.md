@@ -1,125 +1,125 @@
-# Đối chiếu allocation sample, GC log và thời gian phản hồi
+# Correlating Allocation Samples, GC Logs, and Response Times
 
-Khi ứng dụng Java chậm, chỉ nhìn một loại dữ liệu thường chưa đủ để tìm nguyên nhân. Java Flight Recorder (JFR) có thể cho biết class và stack trace nào tạo nhiều object; GC log ghi lại thời điểm, nguyên nhân và thời lượng các hoạt động garbage collection; còn metric hoặc distributed trace của ứng dụng cho biết request mất bao lâu để hoàn thành.
+When a Java application is slow, looking at only one type of data is usually not enough to find the root cause. Java Flight Recorder (JFR) can show which classes and stack traces create many objects; the GC log records the timing, causes, and durations of garbage collection activities; and application metrics or distributed traces show how long requests take to complete.
 
-Ba nguồn dữ liệu trả lời ba câu hỏi khác nhau. Allocation sample giúp tìm nơi tạo object, GC log giúp hiểu tác động của garbage collection, còn response time phản ánh trải nghiệm của người dùng. Khi căn chúng trên cùng một dòng thời gian, có thể kiểm tra giả thuyết rằng allocation pressure đang làm tăng GC và góp phần gây latency. Tuy nhiên, sự trùng thời điểm chưa tự chứng minh quan hệ nhân quả.
+These three data sources answer three different questions. Allocation samples help locate where objects are created, GC logs help understand the impact of garbage collection, and response times reflect the user's experience. By aligning them on a shared timeline, you can test the hypothesis that allocation pressure is increasing GC work and contributing to latency. However, temporal coincidence alone does not prove causality.
 
-Bài học này hướng dẫn cách thu thập, căn thời gian và đối chiếu ba nguồn dữ liệu bằng công cụ JFR, unified JVM logging và metric ứng dụng đang được sử dụng trong Java hiện đại.
+This lesson explains how to collect, time-align, and correlate these three data sources using JFR, unified JVM logging, and application metrics used in modern Java.
 
-## 1. Ba nguồn dữ liệu và câu hỏi mỗi nguồn trả lời
+## 1. Three Data Sources and the Questions Each Answers
 
-| Nguồn | Dữ liệu chính | Câu hỏi trả lời tốt |
+| Source | Primary data | Questions it answers well |
 | --- | --- | --- |
-| JFR allocation sample | Class, weight, thread, stack trace | Object nào được cấp phát và đường code nào tạo chúng? |
-| GC log | Loại GC, nguyên nhân, heap trước/sau, pause và thời lượng | JVM thu gom lúc nào, pause bao lâu và heap thay đổi ra sao? |
-| Response time metric/trace | Thời lượng request, percentile, route, status | Người dùng hoặc client phải chờ bao lâu? |
+| JFR allocation sample | Class, weight, thread, stack trace | Which objects are allocated and which code paths create them? |
+| GC log | GC type, cause, heap before/after, pauses, and duration | When did the JVM collect, how long did pauses last, and how did the heap change? |
+| Response time metric/trace | Request duration, percentiles, route, status | How long did the user or client have to wait? |
 
-Không nguồn nào thay thế hoàn toàn hai nguồn còn lại:
+None of these sources completely replaces the other two:
 
-- GC log không chỉ ra chính xác method ứng dụng đã tạo object.
-- Allocation sample không cho biết request cụ thể đã chậm bao nhiêu mili giây.
-- Response time metric không tự giải thích độ trễ đến từ GC, CPU, lock contention, I/O hay dịch vụ phụ thuộc.
+- The GC log does not pinpoint the exact application method that created the objects.
+- Allocation samples do not tell you by how many milliseconds a specific request was delayed.
+- Response time metrics do not by themselves explain whether latency comes from GC, CPU, lock contention, I/O, or downstream dependencies.
 
-Cần kết hợp chúng để xác định chuỗi sự kiện có khả năng giải thích vấn đề.
+They must be combined to identify a sequence of events capable of explaining the problem.
 
-## 2. Đọc allocation sample để tìm nguồn cấp phát
+## 2. Reading Allocation Samples to Locate Allocation Sources
 
-JDK 16 bổ sung event JFR **jdk.ObjectAllocationSample**. Event lấy mẫu hoạt động cấp phát và cung cấp những trường quan trọng:
+JDK 16 added the JFR event **jdk.ObjectAllocationSample**. The event samples allocation activity and provides important fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **objectClass** | Class của object được chọn làm mẫu |
-| **weight** | Trọng số mẫu, dùng ước lượng lượng cấp phát được đại diện |
-| **eventThread** | Thread thực hiện hoạt động cấp phát |
-| **stackTrace** | Call stack tại vị trí mẫu được ghi nhận |
-| **startTime** | Thời điểm event trong recording |
+| **objectClass** | Class of the sampled object |
+| **weight** | Sample weight, used to estimate represented allocation volume |
+| **eventThread** | Thread performing the allocation |
+| **stackTrace** | Call stack at the point where the sample was recorded |
+| **startTime** | Timestamp of the event in the recording |
 
-Trường **weight** không phải kích thước chính xác của object được chọn mẫu và số event không phải tổng số object được tạo. Khi tổng hợp weight theo class hoặc stack trace, có thể ước lượng allocation pressure trong khoảng recording.
+The **weight** field is not the exact size of the sampled object, and the event count is not the total number of objects created. Aggregating weight by class or stack trace provides an estimate of allocation pressure over the recording window.
 
-Ví dụ, một recording có thể cho thấy weight đáng kể của **byte[]** với stack trace đi qua hàm đọc file, hoặc **String** với stack trace đi qua formatter. Đây là đầu mối để xem code nào đang tạo object lặp lại.
+For example, a recording may show substantial weight for **byte[]** with stack traces passing through a file-reading method, or **String** with stack traces passing through a formatter. This provides a lead for inspecting which code is repeatedly creating objects.
 
-Có thể ghi JFR cùng lúc ứng dụng chạy:
+You can capture JFR while the application is running:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=app.jfr,settings=profile,duration=10m -jar app.jar
 ~~~
 
-Sau recording, kiểm tra tổng quan và lọc allocation sample:
+After the recording completes, inspect the summary and filter allocation samples:
 
 ~~~bash
 jfr summary app.jfr
 jfr print --events jdk.ObjectAllocationSample --stack-depth 32 app.jfr
 ~~~
 
-Trong JDK Mission Control (JMC), dùng các trang Memory và Method Profiling để xem allocation theo class, method, thread và stack trace. Các góc nhìn này giúp tìm hot spot, nhưng cần xem weight và sample count đúng nghĩa của từng chỉ số.
+In JDK Mission Control (JMC), use the Memory and Method Profiling pages to view allocations by class, method, thread, and stack trace. These views help locate hot spots, though weight and sample count must each be interpreted according to their proper meaning.
 
-## 3. Đọc GC log bằng unified logging
+## 3. Reading GC Logs with Unified Logging
 
-Từ Java 9, JVM dùng Unified JVM Logging để ghi GC và các thông tin runtime. Trong Java hiện đại, nên dùng tùy chọn **-Xlog**. Những cờ cũ như **-XX:+PrintGCDetails**, **-Xloggc** đã được thay thế hoặc deprecated; không nên dùng chúng cho cấu hình mới.
+Since Java 9, the JVM uses Unified JVM Logging to record GC and runtime information. In modern Java, use the **-Xlog** option. Legacy flags such as **-XX:+PrintGCDetails** and **-Xloggc** have been replaced or deprecated and should not be used in new configurations.
 
-Ví dụ ghi GC và safepoint log ra file có timestamp, uptime và cơ chế xoay vòng:
+Example of writing GC and safepoint logs to a file with timestamps, uptime, and rotation:
 
 ~~~bash
 java -Xlog:gc*,safepoint:file=logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M -jar app.jar
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **gc*** ghi các thông điệp thuộc nhóm GC, bao gồm các tag con.
-- **safepoint** ghi thêm thông tin về safepoint.
-- **file=logs/gc.log** đặt file đầu ra.
-- **time** ghi thời gian thực.
-- **uptime** ghi thời gian JVM đã chạy.
-- **level,tags** bổ sung mức log và tag để hiểu loại thông điệp.
-- **filecount=5,filesize=20M** giới hạn số file xoay vòng và kích thước mỗi file.
+- **gc*** logs messages belonging to the GC tag set, including sub-tags.
+- **safepoint** additionally logs safepoint information.
+- **file=logs/gc.log** sets the output file.
+- **time** records wall-clock time.
+- **uptime** records how long the JVM has been running.
+- **level,tags** adds log level and tags to clarify message types.
+- **filecount=5,filesize=20M** limits the number of rotated files and the size of each file.
 
-Hãy tạo thư mục **logs** trước khi khởi chạy. Nếu cần kiểm tra cú pháp hoặc các tag được hỗ trợ trên đúng runtime, dùng:
+Create the **logs** directory before launching. If you need to verify syntax or supported tags on the exact runtime, run:
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Với ứng dụng đã chạy, không thể thêm tùy chọn khởi động này tùy ý vào JVM hiện tại; cần cấu hình từ lúc launch hoặc dùng cơ chế logging/diagnostic đã được hỗ trợ trong môi trường đó.
+For an already-running application, you cannot arbitrarily add this startup option to the existing JVM; it must be configured at launch time or via logging/diagnostic mechanisms already supported in that environment.
 
-### Những trường cần đọc trong GC log
+### Fields to read in a GC log
 
-Một dòng GC log minh họa có thể có dạng:
+An illustrative GC log line may look like this:
 
 ~~~text
 [2026-11-27T10:15:12.345+0700][123.456s][info][gc] GC(42) Pause Young (Normal) (G1 Evacuation Pause) 512M->180M(1024M) 12.345ms
 ~~~
 
-Đây là dòng minh họa để giải thích cấu trúc, không phải output của một JVM thực tế.
+This is an illustrative line to explain structure, not output from an actual JVM.
 
-- Timestamp cho biết thời điểm sự kiện.
-- Uptime cho biết thời gian kể từ khi JVM khởi động.
-- **GC(42)** là mã nhận diện chu kỳ GC trong log.
-- **Pause Young** mô tả loại hoạt động GC.
-- **512M->180M(1024M)** biểu thị heap được dùng trước và sau sự kiện cùng dung lượng heap tương ứng theo định dạng log.
-- **12.345ms** là thời lượng pause trong ví dụ.
+- The timestamp indicates when the event occurred.
+- Uptime indicates elapsed time since JVM startup.
+- **GC(42)** is the GC cycle identifier in the log.
+- **Pause Young** describes the type of GC activity.
+- **512M->180M(1024M)** represents heap used before and after the event along with the corresponding heap capacity per the log format.
+- **12.345ms** is the pause duration in the example.
 
-Khi phân tích, không chỉ đếm số lần GC. Hãy xem loại collection, nguyên nhân, pause time, heap trước/sau và khoảng cách giữa các lần GC. Với collector có các pha concurrent, tổng thời gian một chu kỳ GC không đồng nghĩa với thời gian ứng dụng bị dừng; cần tách các pha pause khỏi công việc concurrent.
+When analyzing, do not just count GC occurrences. Inspect collection type, cause, pause time, heap before/after, and intervals between GCs. For collectors with concurrent phases, the total duration of a GC cycle does not equal the time the application was paused; separate pause phases from concurrent work.
 
-## 4. Response time phải lấy từ metric hoặc trace của ứng dụng
+## 4. Response Times Must Come from Application Metrics or Traces
 
-JFR và GC log không tự cung cấp đầy đủ response time nghiệp vụ cho mọi ứng dụng. Hãy lấy số liệu từ metric hoặc tracing đang dùng trong service.
+JFR and GC logs do not automatically supply complete business response times for every application. Obtain those figures from the metrics or tracing system used in the service.
 
-Các chỉ số thường cần:
+Metrics typically needed:
 
-- **Request count/throughput:** số request hoàn thành trong mỗi khoảng thời gian.
-- **p50:** độ trễ trung vị.
-- **p95:** 95% request hoàn thành không vượt quá giá trị này.
-- **p99:** 99% request hoàn thành không vượt quá giá trị này.
-- **Error rate:** tỷ lệ request lỗi.
-- **Route hoặc operation:** phân biệt endpoint hay tác vụ nào bị ảnh hưởng.
+- **Request count/throughput:** number of requests completed per time interval.
+- **p50:** median latency.
+- **p95:** 95% of requests complete within this value.
+- **p99:** 99% of requests complete within this value.
+- **Error rate:** proportion of failed requests.
+- **Route or operation:** distinguishes which endpoint or task is affected.
 
-Không chỉ dùng average latency. Trung bình có thể che khuất một nhóm request bị chậm nghiêm trọng; p95 và p99 giúp nhìn rõ phần đuôi phân phối.
+Do not rely solely on average latency. Averages can hide a severely slow subset of requests; p95 and p99 reveal the tail of the distribution clearly.
 
-Nếu ứng dụng chưa có metric response time, hãy bổ sung instrumentation ở tầng request hoặc dùng framework metrics/tracing hiện hành. Gắn nhãn bằng route template như **GET /orders/{id}**, tránh dùng URL đầy đủ hoặc ID người dùng làm label vì cardinality cao và có thể chứa dữ liệu nhạy cảm.
+If the application lacks response time metrics yet, add instrumentation at the request boundary or use current framework metrics/tracing. Label using route templates like **GET /orders/{id}**, avoiding full URLs or user IDs as labels due to high cardinality and potential sensitive data.
 
-### Ghi thời lượng request bằng custom JFR event
+### Recording request duration with a custom JFR event
 
-JFR cho phép ứng dụng định nghĩa event riêng. Ví dụ sau ghi thời lượng xử lý request cùng route và status:
+JFR allows applications to define custom events. The following example records request processing duration along with route and status:
 
 ~~~java
 import jdk.jfr.Category;
@@ -139,7 +139,7 @@ class RequestEvent extends Event {
 }
 ~~~
 
-Ở ranh giới xử lý request:
+At the request handling boundary:
 
 ~~~java
 RequestEvent event = new RequestEvent();
@@ -160,139 +160,139 @@ try {
 }
 ~~~
 
-Event có duration từ lúc gọi **begin()** tới **end()**. Khi recording bật event tương ứng, JFR lưu thời lượng và các field để có thể xem cùng GC và allocation trên cùng timeline.
+The event captures duration from **begin()** to **end()**. When a recording enables the corresponding event, JFR stores the duration and fields so they can be viewed alongside GC and allocations on the same timeline.
 
-Trong ứng dụng thật, cần đặt instrumentation tại ranh giới request phù hợp với cách framework xử lý exception và status. Có thể bổ sung event outcome, nhưng không ghi raw payload, token, thông tin cá nhân hoặc ID có độ cardinality cao. Nếu đã có metrics/tracing chuẩn của framework, hãy tiếp tục dùng chúng làm nguồn response time chính; custom JFR event là lựa chọn bổ sung khi cần đối chiếu trực tiếp trong recording.
+In real applications, place instrumentation at the request boundary in a way consistent with how the framework handles exceptions and statuses. You can add an outcome field, but do not record raw payloads, tokens, personal information, or high-cardinality IDs. If standard framework metrics/tracing already exist, keep using them as the primary source of response times; custom JFR events are a supplementary option when direct correlation inside a recording is needed.
 
-## 5. Thu thập ba nguồn trong cùng khoảng thời gian
+## 5. Collecting All Three Sources in the Same Time Window
 
-Để so sánh có ý nghĩa, hãy ghi JFR, bật GC logging và thu metric response time trong cùng một cửa sổ workload.
+For meaningful comparison, record JFR, enable GC logging, and collect response time metrics within the same workload window.
 
-Ví dụ khởi động JVM:
+Example JVM startup:
 
 ~~~bash
 java -Xlog:gc*,safepoint:file=logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M -XX:StartFlightRecording=filename=logs/app.jfr,settings=profile,duration=10m -jar app.jar
 ~~~
 
-Trước khi chạy:
+Before running:
 
-1. Tạo thư mục **logs**.
-2. Bảo đảm metric/tracing của service đang hoạt động.
-3. Ghi lại phiên bản JDK, GC đang dùng, heap size, CPU/memory limit và cấu hình workload.
-4. Chạy workload đại diện trong suốt hoặc trong phần lớn thời gian recording.
-5. Ghi lại mốc thời gian bắt đầu/kết thúc và số request hoàn thành.
+1. Create the **logs** directory.
+2. Ensure service metrics/tracing are active.
+3. Record the JDK version, GC in use, heap size, CPU/memory limits, and workload configuration.
+4. Run a representative workload throughout or across most of the recording window.
+5. Record start/end timestamps and completed request counts.
 
-**profile** thu thập nhiều dữ liệu hơn **default** và phù hợp với phiên điều tra có giới hạn. Nếu cần recording dài hạn, cân nhắc cấu hình **default** và đo overhead trong môi trường triển khai. Không bật thêm event chi tiết nếu chưa có câu hỏi cụ thể cần trả lời.
+**profile** collects more data than **default** and is suitable for bounded investigations. If long-term recording is needed, consider the **default** configuration and measure overhead in the deployment environment. Do not enable extra detailed events without a specific question to answer.
 
-## 6. Căn thời gian giữa JFR, GC log và response time
+## 6. Aligning Timestamps Across JFR, GC Logs, and Response Times
 
-Đây là bước quan trọng để tránh gán nhầm nguyên nhân.
+This is an essential step to avoid misattributing causes.
 
-### Dùng timestamp và uptime
+### Using timestamps and uptime
 
-Trong ví dụ GC logging, **time** ghi thời gian thực còn **uptime** ghi thời gian JVM đã chạy. JFR recording có timestamp của event và thời lượng đối với duration event. Metric/tracing cũng cần có timestamp hoặc bucket thời gian.
+In the GC logging example, **time** records wall-clock time while **uptime** records JVM elapsed time. JFR recordings have event timestamps and durations for duration events. Metrics/tracing must also have timestamps or time buckets.
 
-Có thể căn theo:
+You can align by:
 
-- Cùng máy và cùng JVM: dùng timestamp thực cùng uptime để kiểm tra thứ tự sự kiện.
-- Nhiều service hoặc nhiều máy: đồng bộ clock bằng cơ chế thời gian của hạ tầng và kiểm tra timezone.
-- Metric tổng hợp theo phút: chuyển event JFR/GC về cùng bucket một phút, hoặc dùng bucket ngắn hơn nếu hệ thống đủ traffic.
-- Trace theo request: dùng trace ID ở hệ thống tracing để xác định request cụ thể; không giả định trace ID tự xuất hiện trong JFR nếu chưa instrument để ghi nó.
+- Same host and same JVM: use wall-clock timestamps together with uptime to verify event ordering.
+- Multiple services or multiple hosts: synchronize clocks via infrastructure time synchronization and verify time zones.
+- Metrics aggregated by minute: map JFR/GC events into matching one-minute buckets, or use shorter buckets if traffic is sufficient.
+- Per-request traces: use the trace ID in the tracing system to identify specific requests; do not assume trace IDs appear automatically in JFR unless instrumented to record them.
 
-Không so sánh một p99 của cả mười phút với một GC pause đơn lẻ rồi kết luận pause đó gây ra p99. Hãy thu hẹp khoảng thời gian và route tương ứng.
+Do not compare a ten-minute p99 against a single GC pause and conclude that pause caused the p99. Narrow down to the corresponding time window and route.
 
-### Xây dựng timeline chung
+### Building a unified timeline
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thời gian | Allocation sample | GC log | Response time |
+| Time | Allocation sample | GC log | Response time |
 | --- | --- | --- | --- |
-| 10:00–10:01 | Weight ổn định | Young GC ngắn, đều | p95 ổn định |
-| 10:01–10:02 | Weight byte[] tăng mạnh ở một stack trace | Young GC dày hơn, pause tăng | p95 bắt đầu tăng |
-| 10:02–10:03 | Allocation vẫn cao | Có pause dài trùng thời điểm | p95/p99 tăng rõ |
-| 10:03–10:04 | Allocation giảm | GC trở lại nhịp cũ | p95 giảm dần |
+| 10:00–10:01 | Stable weight | Short, regular Young GCs | Stable p95 |
+| 10:01–10:02 | Sharp byte[] weight increase in one stack trace | More frequent Young GCs, rising pauses | p95 begins rising |
+| 10:02–10:03 | Allocation remains high | Long pause coinciding in time | p95/p99 rises sharply |
+| 10:03–10:04 | Allocation drops | GC returns to prior cadence | p95 gradually decreases |
 
-Bảng chỉ minh họa một kiểu tương quan có thể quan sát; không phải dữ liệu đo thực tế. Cần kiểm tra thêm workload, throughput, CPU, thread contention và I/O trước khi kết luận.
+The table merely illustrates one observable correlation pattern; it is not measured data. You still need to inspect workload, throughput, CPU, thread contention, and I/O before concluding.
 
-## 7. Phân tích tương quan và xác định giả thuyết
+## 7. Analyzing Correlation and Forming Hypotheses
 
-Có thể bắt đầu bằng ma trận dấu hiệu sau:
+You can start with the following symptom matrix:
 
-| Dấu hiệu quan sát | Giả thuyết cần kiểm tra |
+| Observed symptom | Hypothesis to test |
 | --- | --- |
-| Allocation weight tăng, young GC dày hơn, p95 tăng cùng khoảng thời gian | Allocation pressure có thể làm tăng công việc GC và góp phần gây latency |
-| Allocation weight cao nhưng p95 ổn định, GC pause ngắn | Allocation có thể được thu gom hiệu quả; chưa có bằng chứng nó gây latency |
-| GC pause dài trùng với request latency spike | Request đang chạy có thể bị ảnh hưởng bởi stop-the-world pause |
-| GC pause thấp nhưng p99 tăng | Kiểm tra CPU saturation, lock contention, I/O, thread pool và downstream |
-| Heap sau GC tăng dần qua nhiều chu kỳ | Kiểm tra object retention, cache tăng trưởng hoặc memory leak |
-| GC hoạt động concurrent lâu nhưng pause ngắn | Phân biệt thời gian GC concurrent với thời gian ứng dụng bị dừng; kiểm tra CPU contention |
+| Allocation weight rises, Young GCs become denser, p95 rises in the same window | Allocation pressure may be increasing GC work and contributing to latency |
+| Allocation weight is high but p95 is stable, GC pauses are short | Allocations may be collected efficiently; no evidence yet that they cause latency |
+| Long GC pause coincides with a request latency spike | In-flight requests may be affected by stop-the-world pauses |
+| GC pauses are low but p99 rises | Check CPU saturation, lock contention, I/O, thread pools, and downstream services |
+| Post-GC heap grows steadily over multiple cycles | Check object retention, growing caches, or memory leaks |
+| GC runs concurrently for a long time but pauses are short | Separate concurrent GC time from application pause time; check CPU contention |
 
-### Allocation cao không đồng nghĩa memory leak
+### High allocation does not equal a memory leak
 
-Allocation sample chỉ ra nơi object được tạo và lượng cấp phát được ước lượng. Nhiều object ngắn hạn có thể được thu gom bình thường mà không gây leak.
+Allocation samples show where objects are created and the estimated allocation volume. Many short-lived objects can be collected normally without causing a leak.
 
-Memory leak liên quan tới object không còn cần thiết nhưng vẫn được giữ tham chiếu. Khi nghi ngờ retention, cần xem heap sau GC, live object, GC root hoặc heap dump. JFR có các event và phân tích khác hỗ trợ điều tra object sống lâu; allocation sample đơn lẻ không đủ chứng minh leak.
+A memory leak involves objects that are no longer needed yet remain referenced. When retention is suspected, examine post-GC heap, live objects, GC roots, or heap dumps. JFR has other events and analyses supporting long-lived object investigation; allocation samples alone are insufficient to prove a leak.
 
-### GC pause không giải thích mọi latency spike
+### GC pauses do not explain every latency spike
 
-Một request có thể chậm do chờ database, gọi HTTP downstream, lock, queue, CPU scheduling hoặc thread pool cạn. Ngoài ra, một số collector thực hiện phần lớn công việc concurrent nên tổng thời gian GC không bằng thời gian dừng ứng dụng.
+A request can be slow because of waiting on a database, calling downstream HTTP services, locks, queues, CPU scheduling, or thread pool exhaustion. In addition, some collectors perform most of their work concurrently, so total GC time does not equal application stop time.
 
-Hãy kiểm tra xem pause có thực sự chồng lên thời gian xử lý request hay không, và so sánh độ dài pause với mức tăng latency quan sát được. Nếu latency tăng lớn hơn nhiều so với pause, có thể tồn tại thêm nguyên nhân khác.
+Check whether pauses actually overlap with request processing time, and compare pause length against the observed latency increase. If latency jumps far more than the pause duration, additional causes likely exist.
 
-## 8. Phân tích recording trong JDK Mission Control
+## 8. Analyzing Recordings in JDK Mission Control
 
-Mở file **app.jfr** bằng JDK Mission Control (JMC). Các khu vực thường hữu ích:
+Open **app.jfr** in JDK Mission Control (JMC). Commonly useful sections:
 
-- **Memory:** xem heap, allocation, GC event và pause.
-- **Method Profiling:** xem method và stack trace liên quan tới allocation hoặc CPU.
-- **Threads:** xem hoạt động, trạng thái và stack trace của thread.
-- **I/O:** xem các hoạt động I/O có thể làm request chờ.
-- **Automated Analysis:** xem các cảnh báo và dấu hiệu cần điều tra.
+- **Memory:** view heap, allocations, GC events, and pauses.
+- **Method Profiling:** view methods and stack traces related to allocations or CPU.
+- **Threads:** view thread activity, states, and stack traces.
+- **I/O:** view I/O operations that could cause requests to wait.
+- **Automated Analysis:** view warnings and signals requiring investigation.
 
-Chọn cùng khoảng thời gian với GC log và metric response time. Drill down từ một khoảng có p95 tăng tới GC event, allocation site hoặc thread có liên quan.
+Select the same time window as in the GC log and response time metrics. Drill down from a window with elevated p95 to related GC events, allocation sites, or threads.
 
-JMC hỗ trợ xem allocation sites, GC pause và các view về latency thông qua I/O và Threads. Tên tab và cách trình bày có thể thay đổi theo phiên bản JMC. Dùng JFR recording làm nguồn dữ liệu chung, rồi xác minh các event bằng **jfr summary** và **jfr print** khi cần.
+JMC supports inspecting allocation sites, GC pauses, and latency-related views through I/O and Threads. Tab names and layouts may vary by JMC version. Use the JFR recording as a shared data source, then verify events with **jfr summary** and **jfr print** as needed.
 
-## 9. Ví dụ điều tra một endpoint chậm
+## 9. Example Investigation of a Slow Endpoint
 
-Giả sử endpoint tạo báo cáo có p95 tăng từ 180 ms lên 900 ms trong một phút.
+Suppose a report-generation endpoint sees p95 rise from 180 ms to 900 ms during one minute.
 
-**Bước 1 — Kiểm tra response time**
+**Step 1 — Check response times**
 
-Metric cho thấy chỉ route **GET /reports/{id}** tăng p95; các endpoint khác gần như ổn định. Throughput không tăng đáng kể.
+Metrics show only the **GET /reports/{id}** route experienced elevated p95; other endpoints remained nearly flat. Throughput did not increase noticeably.
 
-**Bước 2 — Kiểm tra GC log**
+**Step 2 — Check the GC log**
 
-Trong cùng phút, log cho thấy nhiều young GC hơn và một số pause dài hơn baseline. Heap sau GC vẫn giảm về mức gần cũ, chưa có dấu hiệu rõ ràng về heap retention tăng liên tục.
+During that same minute, the log shows more Young GCs and several pauses longer than baseline. Post-GC heap still drops back near its prior level, showing no clear sign of continuously growing heap retention.
 
-**Bước 3 — Kiểm tra allocation sample**
+**Step 3 — Check allocation samples**
 
-JFR cho thấy weight của **byte[]** tăng mạnh. Stack trace thường đi qua hàm serialize report và tạo buffer trung gian.
+JFR shows **byte[]** weight spiked sharply. Stack traces frequently pass through a report serialization method creating intermediate buffers.
 
-**Bước 4 — Đặt giả thuyết**
+**Step 4 — Form a hypothesis**
 
-Việc serialize tạo nhiều buffer tạm thời, làm allocation pressure tăng. GC có thể góp phần kéo dài request trong những khoảng pause trùng thời điểm. Tuy nhiên, cần kiểm tra CPU và I/O để loại trừ các nguyên nhân khác.
+Serialization creates many temporary buffers, increasing allocation pressure. GC pauses coinciding with requests may contribute to stretching request durations. However, CPU and I/O must also be checked to rule out other causes.
 
-**Bước 5 — Kiểm tra code và tối ưu có mục tiêu**
+**Step 5 — Inspect code and make targeted optimizations**
 
-Xem serializer có tạo buffer mới ở mỗi phần tử hoặc sao chép dữ liệu nhiều lần không. Thay đổi cách cấp phát hoặc tái sử dụng buffer chỉ khi vòng đời và quyền sở hữu dữ liệu cho phép.
+Check whether the serializer allocates a new buffer per element or copies data repeatedly. Change allocation or reuse buffers only when object lifetimes and data ownership allow it.
 
-**Bước 6 — Đo lại**
+**Step 6 — Re-measure**
 
-Chạy cùng workload, cùng cấu hình JFR và GC logging. So sánh:
+Run the same workload with the same JFR and GC logging configuration. Compare:
 
-- Allocation weight theo request hoặc theo số request hoàn thành.
-- Tần suất GC và pause time.
-- p50, p95, p99 của endpoint.
-- Throughput, CPU và error rate.
+- Allocation weight per request or per completed request.
+- GC frequency and pause times.
+- Endpoint p50, p95, and p99.
+- Throughput, CPU, and error rate.
 
-Nếu allocation giảm nhưng p95 không thay đổi, cần tiếp tục điều tra các nguồn latency khác. Nếu cả allocation, GC pause và p95 cùng cải thiện, giả thuyết được củng cố nhưng vẫn nên xác nhận qua nhiều lần chạy.
+If allocations drop while p95 stays unchanged, continue investigating other latency sources. If allocations, GC pauses, and p95 all improve together, the hypothesis is strengthened, though it should still be verified across multiple runs.
 
-## 10. Chuẩn hóa dữ liệu khi so sánh trước và sau
+## 10. Normalizing Data When Comparing Before and After
 
-Không so sánh tổng weight của hai recording nếu số request hoặc thời lượng workload khác nhau đáng kể.
+Do not compare total weight across two recordings if request counts or workload durations differ substantially.
 
-Có thể chuẩn hóa weight theo số request hoàn thành:
+You can normalize weight by the number of completed requests:
 
 \[
 \text{Estimated allocation per request}
@@ -301,60 +301,60 @@ Có thể chuẩn hóa weight theo số request hoàn thành:
 {\text{Completed requests}}
 \]
 
-Đây là ước lượng từ sampling, không phải phép đo chính xác số byte của từng request. So sánh chỉ có ý nghĩa khi recording settings, workload và môi trường tương đương.
+This is a sampling estimate, not an exact byte measurement per request. Comparisons are only meaningful when recording settings, workloads, and environments are equivalent.
 
-Với GC log, có thể tổng hợp trong cùng bucket thời gian:
+For GC logs, you can aggregate within the same time bucket:
 
-- Số lần GC theo loại.
-- Tổng pause time trong bucket.
-- Pause dài nhất.
-- Heap trước/sau các chu kỳ liên quan.
-- Thời gian concurrent nếu collector ghi nhận.
+- GC count by type.
+- Total pause time in the bucket.
+- Longest pause.
+- Heap before/after relevant cycles.
+- Concurrent time if logged by the collector.
 
-Với response time:
+For response times:
 
-- So sánh p50, p95 và p99 theo route.
-- Dùng cùng bucket thời gian và cùng đơn vị.
-- Ghi request count để biết percentile có đủ mẫu.
-- Tách status code hoặc loại request nếu workload khác nhau.
+- Compare p50, p95, and p99 by route.
+- Use the same time buckets and units.
+- Record request counts to ensure percentiles have sufficient samples.
+- Separate status codes or request types if workloads differ.
 
-Không dùng một p99 có rất ít request để kết luận xu hướng ổn định. Cần đủ số mẫu và lặp lại thử nghiệm.
+Do not use a p99 calculated from very few requests to conclude a stable trend. Ensure sufficient sample size and repeat tests.
 
-## 11. Những lỗi phân tích thường gặp
+## 11. Common Analysis Mistakes
 
-| Lỗi | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Xem weight như kích thước object chính xác | Weight là trọng số sampling | Tổng hợp theo class/stack và xem là ước lượng |
-| Dùng số event sample làm tổng object | JFR không ghi event cho mọi allocation | Dùng weight và JMH/metric phù hợp khi cần đo định lượng |
-| Kết luận mọi GC đều làm request dừng | Có pha GC concurrent và pause riêng | Đọc pause event/log cụ thể và căn với request |
-| Dùng average latency duy nhất | Có thể che p95/p99 spike | Theo dõi percentile và request count |
-| So sánh recording có workload khác nhau | Allocation và latency thay đổi theo input | Chuẩn hóa theo request và chạy workload tương đương |
-| Kết luận memory leak từ allocation cao | Allocation không cho biết object có bị giữ lại | Kiểm tra live set, GC root và heap dump |
-| Dùng cờ GC logging cũ | Cấu hình mới dựa trên unified logging | Dùng **-Xlog** và cú pháp đúng JDK |
-| Coi tương quan là nguyên nhân | Nhiều yếu tố có thể cùng thay đổi | Kiểm tra stack, pause overlap, CPU, lock và I/O |
+| Treating weight as exact object size | Weight is a sampling weight | Aggregate by class/stack and treat as an estimate |
+| Using sample event count as total objects | JFR does not record an event for every allocation | Use weight and JMH/metrics suited for quantitative measurement |
+| Concluding every GC pauses requests | There are separate concurrent GC phases and pauses | Read specific pause events/logs and align with requests |
+| Using average latency alone | Can mask p95/p99 spikes | Track percentiles and request counts |
+| Comparing recordings with different workloads | Allocations and latency vary with input | Normalize per request and run equivalent workloads |
+| Concluding a memory leak from high allocation | Allocation does not show if objects remain retained | Check live set, GC roots, and heap dumps |
+| Using legacy GC logging flags | Modern configuration uses unified logging | Use **-Xlog** and syntax matching your JDK |
+| Treating correlation as causation | Multiple factors can change together | Check stacks, pause overlap, CPU, locks, and I/O |
 
-## 12. Quy trình thực hành
+## 12. Practical Workflow
 
-Khi điều tra một đợt tăng latency, có thể thực hiện theo trình tự:
+When investigating a latency spike, follow this sequence:
 
-1. Xác định route hoặc operation có p95/p99 tăng và ghi nhận số request.
-2. Bật GC unified logging với timestamp và uptime.
-3. Ghi JFR với cấu hình phù hợp, bao gồm allocation sample và các event GC/thread cần thiết.
-4. Chạy workload đại diện và lưu mốc thời gian.
-5. Xếp hạng allocation theo class, weight và stack trace.
-6. Đối chiếu GC pause, loại GC, heap trước/sau và thời điểm latency spike.
-7. Kiểm tra CPU, lock contention, I/O và downstream nếu GC không giải thích được toàn bộ độ trễ.
-8. Đưa ra một giả thuyết cụ thể và thay đổi có mục tiêu.
-9. Chạy lại cùng workload, chuẩn hóa allocation theo request và so sánh p50/p95/p99, GC pause, throughput và CPU.
-10. Chỉ kết luận khi xu hướng lặp lại và các nguồn dữ liệu cùng hỗ trợ giả thuyết.
+1. Identify the route or operation with rising p95/p99 and record request counts.
+2. Enable GC unified logging with timestamps and uptime.
+3. Record JFR with an appropriate configuration, including allocation samples and necessary GC/thread events.
+4. Run a representative workload and record timestamps.
+5. Rank allocations by class, weight, and stack trace.
+6. Correlate GC pauses, GC types, heap before/after, and latency spike timestamps.
+7. Check CPU, lock contention, I/O, and downstream calls if GC does not explain all latency.
+8. Form a specific hypothesis and apply targeted changes.
+9. Re-run the same workload, normalize allocations per request, and compare p50/p95/p99, GC pauses, throughput, and CPU.
+10. Conclude only when trends repeat and all data sources support the hypothesis.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Allocation sample, GC log và response time bổ sung cho nhau. JFR chỉ ra loại object và stack trace tạo allocation; GC log cho biết hoạt động thu gom và pause; metric hoặc trace của ứng dụng cho biết request thực sự chậm đến đâu.
+Allocation samples, GC logs, and response times complement one another. JFR reveals object types and stack traces generating allocations; GC logs reveal collection activity and pauses; application metrics or traces show how slow requests actually are.
 
-Hãy căn ba nguồn trên cùng timeline, xem percentile theo route, phân biệt GC pause với concurrent work và chuẩn hóa allocation weight theo số request. Allocation tăng, GC dày hơn và p95 tăng cùng lúc là một giả thuyết đáng điều tra, chưa phải bằng chứng cuối cùng. Xác minh thêm CPU, lock, I/O, heap retention và lặp lại workload trước khi kết luận nguyên nhân hoặc đánh giá một thay đổi tối ưu.
+Align these three sources on a shared timeline, inspect percentiles by route, separate GC pauses from concurrent work, and normalize allocation weight by request count. Rising allocations, denser GCs, and rising p95 occurring together form a hypothesis worth investigating, not final proof. Verify CPU, locks, I/O, heap retention, and repeat workloads before concluding root cause or evaluating an optimization.
 
-## Tài liệu tham khảo
+## References
 
 - [JDK Mission Control 9 — Using JDK Flight Recorder](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/using-jdk-flight-recorder.html)
 - [JDK Mission Control 9 User Guide](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html)
@@ -363,4 +363,3 @@ Hãy căn ba nguồn trên cùng timeline, xem percentile theo route, phân bi�
 - [Event — Java SE 16 JFR API](https://docs.oracle.com/en/java/javase/16/docs/api/jdk.jfr/jdk/jfr/Event.html)
 - [Java Flight Recorder API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/jdk/jfr/package-summary.html)
 - [JEP 328: Flight Recorder](https://openjdk.org/jeps/328)
-

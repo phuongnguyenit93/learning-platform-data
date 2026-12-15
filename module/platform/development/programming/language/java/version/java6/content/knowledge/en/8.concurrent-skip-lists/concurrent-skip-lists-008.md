@@ -1,180 +1,180 @@
-# Thao tác riêng lẻ nguyên tử và chuỗi nhiều bước chưa tự nguyên tử
+# Atomic single operations and non-atomic multi-step sequences
 
-## 1. Concurrent bảo vệ điều gì?
+## 1. What does Concurrent protect?
 
-`ConcurrentSkipListMap` và `ConcurrentSkipListSet` cho phép nhiều luồng thao tác an toàn trên cấu trúc có thứ tự. Tuy nhiên, điều đó không có nghĩa mọi đoạn mã dùng chúng đều là một đơn vị không thể bị xen vào.
+`ConcurrentSkipListMap` and `ConcurrentSkipListSet` allow multiple threads to operate safely on an ordered structure. However, that does not mean every piece of code using them is an uninterruptible unit.
 
-Cần phân biệt:
+It is necessary to distinguish:
 
-- **Thao tác có hợp đồng nguyên tử:** một điều kiện và cập nhật cụ thể được cấu trúc thực hiện như một thao tác logic.
-- **Chuỗi nhiều lời gọi do ứng dụng ghép lại:** giữa các lời gọi, luồng khác có thể thay đổi dữ liệu.
-- **Bất biến nghiệp vụ:** điều kiện phải đúng trên một hoặc nhiều khóa, có thể cần cơ chế phối hợp riêng.
+- **Operations with an atomic contract:** a specific condition and update executed by the structure as one logical operation.
+- **Multi-call sequences assembled by the application:** between calls, other threads can change the data.
+- **Business invariants:** conditions that must hold over one or more keys, which may require dedicated coordination mechanisms.
 
-“Nguyên tử” không nhất thiết là một lệnh CPU. Từ phía các bên cùng thao tác, một cập nhật được bảo đảm nguyên tử có hiệu ứng như diễn ra tại một điểm trong khoảng gọi và trả về, dù cách cài đặt có nhiều bước hoặc thử lại bên trong.
+"Atomic" does not necessarily mean a single CPU instruction. From the perspective of concurrent callers, an operation guaranteed to be atomic has the effect of occurring at a single point between invocation and return, even if the implementation has multiple steps or internal retries.
 
-Cũng không được hiểu rằng mọi phương thức có một tên gọi đều nguyên tử: các thao tác hàng loạt như putAll hoặc clear có hợp đồng khác. Bài này tập trung vào cách chọn đúng ranh giới thao tác với API hiện hành, bằng ví dụ Java 17 trở lên.
+Nor should you assume every method with a single name is atomic: bulk operations like putAll or clear have different contracts. This lesson focuses on choosing the right operation boundaries with current APIs, using Java 17 or later examples.
 
-## 2. Lỗi kiểm tra rồi thực hiện
+## 2. Check-then-act bugs
 
-### 2.1. Từng lời gọi đúng, cả ý định vẫn sai
+### 2.1. Each call is safe, yet the overall intent is still broken
 
-Giả sử muốn chỉ một worker tạo một ánh xạ:
+Suppose we want only one worker to create a mapping:
 
 ```java
-// Mẫu minh họa lỗi khi nhiều luồng cùng chạy.
+// Illustrative buggy pattern when multiple threads run concurrently.
 if (!map.containsKey(key)) {
     map.put(key, value);
     markAsCreator();
 }
 ```
 
-Một lịch xen kẽ hợp lệ:
+A valid interleaving:
 
-| Bước | Worker A | Worker B |
+| Step | Worker A | Worker B |
 | --- | --- | --- |
-| 1 | containsKey trả false | |
-| 2 | | containsKey trả false |
-| 3 | put giá trị của A | |
-| 4 | | put giá trị của B |
-| 5 | Tự ghi nhận mình là người tạo | |
-| 6 | | Cũng tự ghi nhận mình là người tạo |
+| 1 | containsKey returns false | |
+| 2 | | containsKey returns false |
+| 3 | puts A's value | |
+| 4 | | puts B's value |
+| 5 | Records itself as creator | |
+| 6 | | Also records itself as creator |
 
-Map vẫn có đúng một ánh xạ ở khóa ấy. Cấu trúc không bị hỏng. Nhưng hai worker đều tin mình vừa tạo mới, và giá trị của một bên có thể đã ghi đè bên kia.
+The map still has exactly one mapping at that key. The structure is not corrupted. Yet both workers believe they just created it anew, and one side's value may have overwritten the other's.
 
-Đây là lỗi **kiểm tra rồi thực hiện** (check-then-act). Không thể sửa chỉ bằng việc đổi map thông thường sang map đồng thời rồi giữ nguyên chuỗi.
+This is a **check-then-act** bug. It cannot be fixed simply by swapping an ordinary map for a concurrent map while keeping the same sequence.
 
-### 2.2. Gộp ý định bằng putIfAbsent
+### 2.2. Combining the intent with putIfAbsent
 
 ```java
-// Đoạn minh họa với ConcurrentSkipListMap không cho value null.
+// Illustrative snippet with ConcurrentSkipListMap forbidding null values.
 String previous = map.putIfAbsent(key, value);
 if (previous == null) {
     markAsCreator();
 }
 ```
 
-`putIfAbsent` kiểm tra hiện diện và đặt giá trị như một thao tác kết hợp nguyên tử. Vì ConcurrentSkipListMap không chứa value null, previous null phân biệt được trường hợp lần gọi này vừa đặt ánh xạ.
+`putIfAbsent` checks presence and sets the value as a combined atomic operation. Since ConcurrentSkipListMap does not hold null values, a null previous distinguishes the case where this call just installed the mapping.
 
-Hợp đồng các phép kết hợp được mô tả trong [ConcurrentMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
+The contracts of combined operations are described in [ConcurrentMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
 
-Lưu ý: biểu thức tạo value đã có thể được tính trước khi gọi putIfAbsent. Hai luồng có thể cùng tạo hai đối tượng tạm dù chỉ một value được lưu. Nếu việc tạo value có tác động bên ngoài, đừng nhầm “một ánh xạ được đặt” với “bước chuẩn bị chỉ chạy đúng một lần”.
+Note: the expression creating value may already be evaluated before calling putIfAbsent. Two threads may construct two temporary objects even though only one value is stored. If constructing value has external side effects, do not confuse "one mapping was installed" with "the preparation step ran only once".
 
-## 3. Lỗi đọc rồi ghi làm mất cập nhật
+## 3. Read-then-write bugs causing lost updates
 
-Một bộ đếm đang là 0. Hai worker cùng tăng:
+A counter is currently 0. Two workers increment it concurrently:
 
 ```java
-// Mẫu minh họa lỗi.
+// Illustrative buggy pattern.
 int previous = counts.get("x");
 counts.put("x", previous + 1);
 ```
 
-Lịch chạy:
+Execution schedule:
 
 ```text
-A đọc 0
-B đọc 0
-A ghi 1
-B ghi 1
-Kết quả cuối: 1, trong khi có hai lần tăng.
+A reads 0
+B reads 0
+A writes 1
+B writes 1
+Final result: 1, even though there were two increments.
 ```
 
-Mỗi get và put được thực hiện an toàn trên map đồng thời. Phép tính “giá trị mới dựa trên giá trị cũ hiện tại” chưa được bảo vệ như một đơn vị.
+Each get and put executes safely on the concurrent map. The calculation "new value based on the current old value" was not protected as a unit.
 
-Một cách diễn đạt đúng cho ví dụ:
+A correct expression for the example:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 counts.merge("x", 1, Integer::sum);
 ```
 
-Khi chưa có khóa, đặt 1; khi đã có, dùng cơ chế cập nhật của map để kết hợp giá trị hiện tại với 1. Với hai lần tăng hợp lệ trên dữ liệu ví dụ, kết quả là 2.
+When the key is absent, it sets 1; when present, it uses the map's update mechanism to combine the current value with 1. With two valid increments on the example data, the result is 2.
 
-Số học vẫn có hợp đồng riêng. Integer có thể tràn nếu bộ đếm vượt miền int; tính nguyên tử không tự biến int thành số nguyên không giới hạn hoặc phát hiện mọi lỗi nghiệp vụ.
+Arithmetic still has its own contract. Integer can overflow if the counter exceeds int range; atomicity does not turn int into an unbounded integer or catch every business error.
 
-### 3.1. Hàm tính có thể được thử lại
+### 3.1. The remapping function may be retried
 
-Không suy ra hàm của `compute`, `computeIfAbsent`, `computeIfPresent` hoặc `merge` trên ConcurrentSkipListMap chỉ chạy đúng một lần. Lớp không bảo đảm việc áp dụng hàm tính chỉ xảy ra một lần nguyên tử.
+Do not infer that the function passed to `compute`, `computeIfAbsent`, `computeIfPresent`, or `merge` on ConcurrentSkipListMap runs only once. The class does not guarantee that applying the compute function occurs once atomically.
 
-Vì vậy hàm nên tính giá trị mới từ đầu vào, không chứa tác động bên ngoài cần đúng một lần. Ví dụ, dùng hàm cộng là phù hợp; gửi thông báo hoặc thu phí ngay trong hàm tính là một vấn đề khác với cập nhật ánh xạ.
+Therefore, the function should compute the new value from inputs and contain no external side effects requiring exactly-once execution. For instance, using an addition function is appropriate; sending notifications or charging fees right inside the compute function is a different problem from updating a mapping.
 
-Phải phân biệt **một cập nhật được chấp nhận vào map** và **số lần gọi hàm để tính ứng viên cập nhật**. Hợp đồng chi tiết thuộc từng phương thức trong [ConcurrentSkipListMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+You must distinguish **an update accepted into the map** from **how many times the function is called to compute an update candidate**. Detailed contracts belong to each method in [ConcurrentSkipListMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-## 4. Các phép có điều kiện trên một khóa
+## 4. Conditional operations on a single key
 
-| Ý định | API thường phù hợp | Điều kiện được kết hợp |
+| Intent | Typically suitable API | Combined condition |
 | --- | --- | --- |
-| Tạo nếu chưa có | putIfAbsent(k, v) | Hiện diện + đặt |
-| Thay khi khóa vẫn tồn tại | replace(k, next) | Hiện diện + thay |
-| Thay khi value vẫn bằng expected | replace(k, expected, next) | So value + thay |
-| Xóa khi value vẫn bằng expected | remove(k, expected) | So value + xóa |
-| Kết hợp value hiện tại với đầu vào mới | merge(k, v, function) | Tính/cập nhật theo hợp đồng |
-| Lấy và xóa một đầu có thứ tự | pollFirstEntry/pollLastEntry | Chọn một đầu + lấy/xóa |
+| Create if absent | putIfAbsent(k, v) | Presence + put |
+| Replace when key still exists | replace(k, next) | Presence + replace |
+| Replace when value still equals expected | replace(k, expected, next) | Value comparison + replace |
+| Remove when value still equals expected | remove(k, expected) | Value comparison + remove |
+| Combine current value with new input | merge(k, v, function) | Compute/update per contract |
+| Retrieve and remove one ordered end | pollFirstEntry/pollLastEntry | Pick an end + get/remove |
 
-### 4.1. Không xóa nhầm giá trị mới bằng quan sát cũ
+### 4.1. Do not mistakenly delete a newer value using a stale observation
 
-Giả sử reader lấy entry `10=old`. Sau đó writer đổi ánh xạ thành `10=new`.
+Suppose a reader obtains entry `10=old`. Then a writer updates the mapping to `10=new`.
 
-Nếu reader gọi `remove(10)`, nó có thể xóa ánh xạ mới. Nếu ý định là “chỉ xóa nếu vẫn là giá trị tôi đã nhìn thấy”, dùng:
+If the reader calls `remove(10)`, it may delete the new mapping. If the intent is "remove only if it is still the value I saw", use:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 boolean removed = map.remove(saved.getKey(), saved.getValue());
 ```
 
-Với trạng thái `10=new`, expected là old nên thao tác trả false và giữ new.
+With state `10=new`, expected is old, so the operation returns false and preserves new.
 
-Điều kiện dùng quan hệ bằng của value, không yêu cầu cùng danh tính đối tượng. Nó cũng không ghi lại lịch sử: nếu value đã đổi rồi quay về một giá trị bằng expected, phép kiểm tra hiện tại vẫn có thể thành công. Khi nghiệp vụ cần nhận biết mọi lần thay đổi, phải có phiên bản hoặc giao thức khác.
+The condition uses value equality, not requiring the same object identity. It also does not record history: if the value changed and then returned to a value equal to expected, the current check can still succeed. When business logic needs to detect every change, a version or another protocol is needed.
 
-### 4.2. Điều kiện tại khóa không đồng nghĩa điều kiện trên thứ tự toàn cục
+### 4.2. Condition at a key does not mean condition over global ordering
 
-Giả sử reader gọi `floorEntry(12)` và nhận khóa 10. Sau đó một luồng thêm khóa 11. Lúc này khóa 10 vẫn có thể mang cùng value cũ, nhưng đã không còn là floor của 12.
+Suppose a reader calls `floorEntry(12)` and receives key 10. Then another thread inserts key 11. At that point, key 10 may still hold the same old value, yet it is no longer the floor of 12.
 
-Một lần replace/remove có expectedValue tại khóa 10 không kiểm tra lại việc khóa 10 còn là ứng viên floor. Đây là hai điều kiện khác nhau:
+A replace/remove with expectedValue at key 10 does not re-check whether key 10 is still the floor candidate. These are two different conditions:
 
 ```text
-Ánh xạ tại khóa 10 vẫn có value cũ?
-Khóa 10 vẫn là ứng viên đúng theo toàn bộ thứ tự hiện tại?
+Does the mapping at key 10 still have the old value?
+Is key 10 still the right candidate under the entire current ordering?
 ```
 
-Nếu phải chọn và cập nhật theo một bất biến thứ tự như vậy, cần thiết kế ranh giới phối hợp đúng với cả điều kiện chọn.
+If you must select and update according to such an ordering invariant, you must design a coordination boundary covering the selection condition as well.
 
-### 4.3. Set cũng có kết quả để dùng trực tiếp
+### 4.3. Set also has a return value to use directly
 
-Với ConcurrentSkipListSet, tránh `contains(x)` rồi `add(x)` chỉ để biết ai thêm mới. Dùng ngay boolean từ add:
+With ConcurrentSkipListSet, avoid `contains(x)` then `add(x)` just to tell who added a new item. Use the boolean from add directly:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 if (set.add(id)) {
-    // Lần gọi này đã thêm được id.
+    // This call added id.
 }
 ```
 
-Điều này không biến một tác động bên ngoài trong thân if thành phần của phép thêm. Nếu tác động ấy thất bại, phần tử đã thêm không tự quay lại trạng thái trước. Hợp đồng của set được nêu trong [ConcurrentSkipListSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html).
+This does not turn an external side effect inside the if body into part of the add operation. If that effect fails, the added element does not automatically roll back to the prior state. The set's contract is stated in [ConcurrentSkipListSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html).
 
-## 5. Bất biến nhiều khóa cần cơ chế khác
+## 5. Multi-key invariants require different mechanisms
 
-### 5.1. Giới hạn dung lượng là điều kiện trên cả tập dữ liệu
+### 5.1. Capacity limits are conditions over the entire dataset
 
-Yêu cầu: map chỉ được có tối đa một chỗ đặt.
+Requirement: the map must have at most one reservation.
 
 ```java
-// Mẫu minh họa lỗi khi nhiều luồng cùng đặt các khóa khác nhau.
+// Illustrative buggy pattern when multiple threads reserve different keys.
 if (reservations.size() < 1) {
     reservations.put(id, "reserved");
 }
 ```
 
-Hai luồng có thể cùng thấy size bằng 0, rồi thêm hai khóa khác nhau. Map cuối có size 2.
+Two threads can both see size equal to 0, then add two different keys. The final map has size 2.
 
-Ngay cả một size hoàn toàn chính xác ở thời điểm đọc cũng không giải quyết được khoảng trống giữa kiểm tra và thêm. `putIfAbsent` tại từng id cũng chưa đủ: hai id khác nhau đều có thể được đặt thành công, trong khi bất biến là giới hạn tổng.
+Even an exact size at read time does not close the gap between checking and adding. `putIfAbsent` per id is also not enough: two different ids can both be reserved successfully, while the invariant is a total limit.
 
-### 5.2. Phối hợp toàn bộ điều kiện và cập nhật
+### 5.2. Coordinating the entire condition and update
 
-Trong ví dụ nhỏ, dùng một khóa ứng dụng chung:
+In a small example, use a shared application lock:
 
 ```java
-// Đoạn minh họa: mọi bên sửa reservations phải tuân thủ gate này.
+// Illustrative snippet: every party modifying reservations must obey this gate.
 synchronized (gate) {
     if (reservations.size() < 1) {
         reservations.put(id, "reserved");
@@ -182,27 +182,27 @@ synchronized (gate) {
 }
 ```
 
-Phạm vi cần bảo vệ là cả lần kiểm tra và lần ghi. Nếu chỉ bọc mỗi put, cuộc đua vẫn còn vì hai luồng có thể đã kiểm tra trước đó.
+The scope needing protection is both the check and the write. Wrapping only the put still leaves the race because two threads could have checked beforehand.
 
-Mọi đường cập nhật liên quan đến bất biến phải tham gia cùng giao thức. ConcurrentSkipListMap không tự tuân thủ gate mà ứng dụng tạo; một writer bỏ qua gate vẫn có thể phá giới hạn.
+Every update path related to the invariant must participate in the same protocol. ConcurrentSkipListMap does not automatically obey an application-created gate; a writer bypassing the gate can still break the limit.
 
-Nếu reader cần quan sát nhiều khóa như một trạng thái nhất quán, reader ấy cũng phải tham gia cách phối hợp phù hợp. Chỉ khóa writer không tự làm mọi chuỗi đọc bên ngoài trở thành snapshot.
+If a reader needs to observe multiple keys as a consistent state, that reader must also participate in an appropriate coordination scheme. Locking only writers does not automatically make external read sequences into snapshots.
 
-Với bài toán khác, có thể chọn một luồng sở hữu dữ liệu, một bộ điều phối tài nguyên hoặc mô hình trạng thái bất biến được công bố theo phiên bản. Không cần dùng cùng một chiến lược cho mọi trường hợp, nhưng phải chỉ rõ thành phần nào bảo vệ bất biến.
+For other problems, you may choose a single data-owning thread, a resource coordinator, or an immutable state model published by version. You do not have to use the same strategy everywhere, but you must explicitly identify which component protects the invariant.
 
-### 5.3. Cẩn thận khóa và chờ
+### 5.3. Be careful with locks and waiting
 
-Không giữ gate rồi chờ một barrier mà luồng còn lại cũng phải lấy gate mới đến được barrier; cách đó có thể gây bế tắc.
+Do not hold gate and wait on a barrier that the other thread must acquire gate to reach; doing so can cause deadlock.
 
-Trong chương trình dưới đây, hai luồng chờ nhau **trước khi vào synchronized**, sau đó lần lượt kiểm tra và đặt trong vùng bảo vệ. Barrier chỉ phục vụ thí nghiệm lịch chạy, không phải một phần yêu cầu nghiệp vụ dung lượng.
+In the program below, the two threads wait for each other **before entering synchronized**, and then sequentially check and reserve inside the protected region. The barrier serves only the scheduling experiment, not the business capacity requirement.
 
-## 6. Chương trình hoàn chỉnh tạo được cuộc đua có kiểm soát
+## 6. Complete program creating controlled races
 
-Chương trình dùng hai worker và `CyclicBarrier(2)` để ép cả hai đọc/kiểm tra trước khi thực hiện bước ghi của các mẫu sai. Nhờ đó, lỗi mất cập nhật và vượt dung lượng không phụ thuộc việc chạy thử có “may mắn” gặp lịch xen kẽ hay không.
+The program uses two workers and `CyclicBarrier(2)` to force both to read/check before executing the write step in the buggy patterns. That way, lost-update and capacity-overflow bugs do not depend on whether a test run happens to "get lucky" with interleaving.
 
-Các mẫu đúng dùng API kết hợp hoặc khóa chung. Main chỉ in sau khi đã `Future.get()` cả hai tác vụ liên quan.
+The correct patterns use combined APIs or a shared lock. Main prints only after `Future.get()` completes for both relevant tasks.
 
-Lưu thành **AtomicStepsDemo.java**:
+Save as **AtomicStepsDemo.java**:
 
 ```java
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -315,14 +315,14 @@ public class AtomicStepsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 AtomicStepsDemo.java
 java AtomicStepsDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Check-then-put owners/size: 2/1
@@ -335,80 +335,80 @@ Remove stale value: false
 Current value: new
 ```
 
-### 6.1. Đọc các kết quả theo ý định
+### 6.1. Reading results by intent
 
-- `2/1`: map chỉ giữ một ánh xạ, nhưng hai worker đều đã chạy nhánh tự nhận tạo mới.
-- `1/1`: kết quả putIfAbsent cho phép đúng một worker nhận lần đặt thành công.
-- `1` so với `2`: get rồi put làm mất một lần tăng; merge giữ đúng hai lần tăng.
-- Dung lượng 2 so với 1: bảo vệ một khóa không thay thế bảo vệ điều kiện tổng.
-- Remove false và value new: phép xóa có điều kiện không xóa giá trị đã bị thay.
+- `2/1`: the map holds only one mapping, yet both workers ran the branch claiming new creation.
+- `1/1`: putIfAbsent's return value lets exactly one worker claim the successful install.
+- `1` vs `2`: get then put loses an increment; merge preserves both increments.
+- Capacity 2 vs 1: protecting a single key does not replace protecting a total condition.
+- Remove false and value new: conditional removal does not delete a value that was already replaced.
 
-Chương trình không in worker nào thắng vì danh tính ấy không được lịch chạy bảo đảm. Nó chỉ in những kết quả logic mà từng thí nghiệm đã kiểm soát.
+The program does not print which worker won because that identity is not guaranteed by the schedule. It prints only the logical outcomes controlled by each experiment.
 
-AtomicInteger trong thí nghiệm dùng để đếm có bao nhiêu worker đã đi vào nhánh; bản thân biến đếm không tạo ra hoặc sửa lỗi kiểm tra rồi put.
+AtomicInteger in the experiment counts how many workers entered a branch; the counter variable itself does not cause or fix the check-then-put bug.
 
-## 7. Một lời gọi không nhất thiết là một giao dịch toàn bộ
+## 7. A single call is not necessarily a whole transaction
 
-Các thao tác hàng loạt có thể gồm nhiều cập nhật bên trong. Ví dụ, `putAll` vào một map đang được đọc có thể bị quan sát một phần. `clear` không phải lời hứa đóng băng mọi reader rồi thay toàn bộ trạng thái trong một bước.
+Bulk operations may consist of multiple internal updates. For example, `putAll` into a map being read may be observed partially. `clear` is not a promise to freeze every reader and replace the whole state in one step.
 
-Tương tự:
+Similarly:
 
-- Iterator skip list là nhất quán yếu, không phải một lần đọc nguyên tử của toàn bộ map.
-- Góc nhìn khoảng vẫn liên kết với dữ liệu gốc.
-- Một entry điều hướng là ảnh chụp của ánh xạ, không phải quyền khóa ánh xạ.
-- `equals`, `toArray` hoặc một lượt tổng hợp không mặc nhiên là snapshot nhất quán của dữ liệu đang đổi.
+- Skip list iterators are weakly consistent, not an atomic read of the entire map.
+- Range views remain linked to the original data.
+- A navigation entry is a snapshot of a mapping, not a lock on the mapping.
+- `equals`, `toArray`, or an aggregation pass is not by default a consistent snapshot of changing data.
 
-Đừng đếm số dấu chấm gọi hàm để suy ra phạm vi nguyên tử. Hãy đọc hợp đồng phương thức và xác định bất biến mà ứng dụng đang yêu cầu.
+Do not count the number of method-call dots to deduce atomic scope. Read the method contract and identify the invariant the application requires.
 
-## 8. Cấu trúc đồng thời không bảo vệ mọi value mutable
+## 8. Concurrent structures do not protect every mutable value
 
-Giả sử value là một đối tượng có hai trường cần thay cùng nhau. Đặt đối tượng đó vào concurrent map không tự làm chuỗi sửa hai trường nguyên tử.
+Suppose a value is an object with two fields that must change together. Placing that object into a concurrent map does not automatically make the sequence of modifying both fields atomic.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Tạo một value bất biến mới rồi thay ánh xạ bằng thao tác phù hợp.
-- Đồng bộ việc sử dụng value theo cơ chế riêng.
-- Dùng kiểu value có hợp đồng đồng thời cần thiết.
-- Chuyển quyền sở hữu cập nhật cho một luồng.
+- Create a new immutable value and replace the mapping with an appropriate operation.
+- Synchronize usage of the value using a dedicated mechanism.
+- Use a value type that has the required concurrency contract.
+- Transfer update ownership to a single thread.
 
-Khóa dùng cho map cũng phải được phối hợp với nơi sửa value nếu bất biến trải qua cả hai. Có một cấu trúc đồng thời ở bên ngoài không loại bỏ quan hệ chia sẻ đối tượng bên trong.
+Locks used for the map must also be coordinated with where values are modified if an invariant spans both. Having an outer concurrent structure does not eliminate shared-object relationships inside.
 
-Tính hiển thị bộ nhớ cũng khác tính nguyên tử: việc một luồng thấy được dữ liệu đã công bố không ngăn một luồng khác xen vào giữa hai bước nghiệp vụ.
+Memory visibility also differs from atomicity: a thread seeing published data does not prevent another thread from interleaving between two business steps.
 
-## 9. Cách phân tích trước khi viết mã
+## 9. How to analyze before writing code
 
-Với mỗi yêu cầu, hãy trả lời theo thứ tự:
+For each requirement, answer in order:
 
-1. **Bất biến là gì?** Ví dụ “chỉ tạo một lần”, “mỗi lần tăng phải được tính”, “tổng không vượt giới hạn”.
-2. **Nó nằm trên một khóa hay nhiều khóa?** Điều kiện có phụ thuộc thứ tự hoặc một value ngoài map không?
-3. **Có API kết hợp đúng ý định không?** Dùng kết quả putIfAbsent/add/replace/remove thay vì kiểm tra rồi hành động.
-4. **Có hàm tính được thử lại không?** Giữ hàm tính không có tác dụng phụ cần đúng một lần.
-5. **Nếu không có API phù hợp, ai điều phối toàn bộ chuỗi?** Xác định khóa chung, chủ sở hữu hoặc mô hình phiên bản.
-6. **Kết quả sẽ được kiểm chứng thế nào?** Dùng lịch có kiểm soát và kiểm tra bất biến, không chỉ chạy nhiều lần rồi hy vọng.
+1. **What is the invariant?** E.g., "create only once", "every increment must count", "total must not exceed limit".
+2. **Does it span one key or multiple keys?** Does the condition depend on ordering or a value outside the map?
+3. **Is there a combined API matching the intent?** Use the result of putIfAbsent/add/replace/remove instead of check-then-act.
+4. **Can a compute function be retried?** Keep compute functions free of side effects requiring exactly-once execution.
+5. **If no API fits, who coordinates the whole sequence?** Identify a shared lock, owner, or versioning model.
+6. **How will the result be verified?** Use controlled schedules and invariant checks, rather than just running many times and hoping.
 
-Không giữ thêm khóa tổng thể một cách máy móc cho mọi get/put. Khóa bổ sung chỉ có ý nghĩa khi nó bảo vệ một bất biến lớn hơn phạm vi thao tác mà cấu trúc đã cung cấp, và mọi bên liên quan tuân thủ nó.
+Do not mechanically hold an overall lock around every get/put. An extra lock only makes sense when it protects an invariant larger than the operation scope already provided by the structure, and every relevant party obeys it.
 
-## 10. Lỗi thường gặp và bài tập
+## 10. Common mistakes and exercises
 
-| Lỗi | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Concurrent nên contains rồi put là đủ | Dùng putIfAbsent |
-| Get/put đều an toàn nên phép tăng cũng an toàn | Dùng cập nhật kết hợp đúng ý định |
-| PutIfAbsent giữ được giới hạn tổng giữa nhiều khóa | Bảo vệ điều kiện tổng bằng giao thức riêng |
-| Replace expected kiểm tra cả lịch sử thay đổi | Nó chỉ kiểm tra điều kiện hiện tại; cần version nếu yêu cầu lịch sử |
-| Remove theo khóa sau khi đọc entry cũ | Dùng remove có expected khi cần giữ value mới |
-| Compute/merge chạy hàm đúng một lần | Hiểu khả năng thử lại và tách tác động bên ngoài |
-| Một phương thức bulk tương đương giao dịch | Đọc hợp đồng nguyên tử cụ thể |
-| Khóa riêng một phía là đủ | Mọi đường liên quan phải cùng tham gia |
-| Dùng barrier bên trong vùng khóa độc quyền | Có thể tạo bế tắc khi bên kia không vào được |
+| Map is concurrent so contains then put is enough | Use putIfAbsent |
+| Get/put are both safe so incrementing is also safe | Use a combined update matching the intent |
+| PutIfAbsent enforces a total limit across multiple keys | Protect the total condition with a separate protocol |
+| Replace expected checks the change history too | It checks only the current condition; use version if history is needed |
+| Removing by key after reading an old entry | Use remove with expected when newer values must be preserved |
+| Compute/merge runs the function exactly once | Understand retry potential and separate external side effects |
+| One bulk method equals a transaction | Read the specific atomicity contract |
+| Locking only one side is enough | All relevant paths must participate |
+| Using a barrier inside an exclusive lock region | Can cause deadlock when the other party cannot enter |
 
-Bài tập:
+Exercises:
 
-1. Giữ nguyên hai worker trong mẫu sai tạo mới, giải thích vì sao map size vẫn là 1 dù badOwners là 2.
-2. Dùng ba worker và barrier ba bên cho get rồi put. Nếu mọi worker đọc 0 trước khi ghi, kết quả cuối vẫn có thể là 1; chuyển sang merge phải cho 3.
-3. Thử replace với expected đúng và sai. Xác nhận boolean phản ánh điều kiện tại khóa, không phải nhận định khóa có còn là floor của một mốc.
-4. Với giới hạn hai chỗ và ba worker, thiết kế lịch khiến cả ba cùng thấy còn chỗ. Nêu phạm vi phải bảo vệ để kết quả không vượt 2.
-5. Cố ý cho một writer bỏ qua gate trong một bản thử riêng và giải thích vì sao khóa của các writer còn lại chưa đủ bảo vệ bất biến.
-6. Cho value là một record bất biến chứa hai trường cần thay cùng nhau. Đề xuất cách tạo và thay value mới, rồi chỉ rõ điều kiện expected hoặc version cần kiểm tra.
+1. Keep the two workers in the buggy create-new pattern, explain why the map size is still 1 even though badOwners is 2.
+2. Use three workers and a three-party barrier for get then put. If all workers read 0 before writing, the final result can still be 1; switching to merge must give 3.
+3. Test replace with matching and mismatching expected values. Confirm the boolean reflects the condition at the key, not whether the key is still the floor of a bound.
+4. With a limit of two slots and three workers, design a schedule causing all three to see room available. State the scope that must be protected so the result never exceeds 2.
+5. Intentionally let one writer bypass gate in a separate test copy and explain why locking the remaining writers is not enough to protect the invariant.
+6. Let the value be an immutable record containing two fields that must change together. Propose how to construct and replace the new value, and specify the expected condition or version to check.
 
-Một cấu trúc đồng thời cung cấp những thao tác có hợp đồng cụ thể. Tính đúng đắn của chuỗi nghiệp vụ phụ thuộc việc ranh giới nguyên tử ấy có trùng với điều kiện ứng dụng cần bảo vệ hay không.
+A concurrent structure provides operations with specific contracts. The correctness of a business sequence depends on whether those atomic boundaries match the condition the application needs to protect.

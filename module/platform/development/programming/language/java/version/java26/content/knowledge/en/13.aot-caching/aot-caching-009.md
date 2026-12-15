@@ -1,118 +1,118 @@
-# Kiểm tra bộ đệm được dùng qua -Xlog:aot
+# Verifying cache usage with -Xlog:aot
 
-Một file `.aot` tồn tại trên đĩa chưa chứng minh JVM đã nạp và sử dụng nó. Ở chế độ mặc định `AOTMode=auto`, JVM có thể bỏ qua cache không tương thích rồi tiếp tục chạy ứng dụng theo cách thông thường. Vì vậy, ứng dụng vẫn khởi động thành công nhưng không nhận được lợi ích startup/warmup mà nhóm kỳ vọng.
+The mere existence of a `.aot` file on disk does not prove the JVM has loaded and used it. In the default `AOTMode=auto` mode, the JVM can skip an incompatible cache and continue running the application normally. As a result, the application still starts successfully without receiving the startup/warmup benefits the team expects.
 
-Trên JDK 26, unified logging với `-Xlog:aot` giúp phát hiện lý do cache không được dùng, đặc biệt là các khác biệt giữa lúc tạo cache và lúc chạy production. Khi cần kiểm tra chắc chắn trong staging hoặc CI, kết hợp log với `-XX:AOTMode=on`: JVM phải nạp cache và sẽ dừng nếu không thể dùng. Sau khi xác nhận cấu hình, production thường quay lại `auto` để ứng dụng vẫn khởi động nếu cache gặp sự cố.
+On JDK 26, unified logging with `-Xlog:aot` helps uncover why a cache was not used, especially mismatches between cache creation and production execution. When you need definite verification in staging or CI, combine logging with `-XX:AOTMode=on`: the JVM must load the cache and will stop if it cannot be used. After confirming the configuration, production typically returns to `auto` so the application still starts if the cache encounters an issue.
 
-## 1. Vai trò của -Xlog:aot
+## 1. The role of -Xlog:aot
 
-`-Xlog:aot` bật log của thành phần AOT trong HotSpot bằng unified logging. Đây là tùy chọn chẩn đoán ở runtime, không phải tùy chọn bật AOT và không tự làm cho cache được sử dụng.
+`-Xlog:aot` enables logging for the AOT component in HotSpot via unified logging. It is a runtime diagnostic option, not an option to enable AOT, and does not by itself cause the cache to be used.
 
-Log giúp trả lời những câu hỏi như:
+Logs help answer questions such as:
 
-- JVM có gặp vấn đề khi nạp AOT cache hay không?
-- Cache có khác cấu hình runtime ở thuộc tính module hoặc tùy chọn JVM nào không?
-- Tại sao archived module graph hoặc một phần tối ưu AOT không thể dùng?
-- Có cần tạo lại cache với JDK, ứng dụng hoặc cấu hình runtime hiện tại không?
+- Did the JVM encounter any issues loading the AOT cache?
+- Does the cache differ from runtime configuration in any module property or JVM option?
+- Why could the archived module graph or part of an AOT optimization not be used?
+- Does the cache need to be regenerated with the current JDK, application, or runtime configuration?
 
-Ví dụ chạy ứng dụng với cache và ghi log ra file:
+Example running the application with the cache and writing logs to a file:
 
 ```bash
 java -XX:AOTCache=app.aot -XX:AOTMode=auto -Xlog:aot:file=aot.log:time,uptime,level,tags -jar app.jar
 ```
 
-Các phần của `-Xlog` trong ví dụ:
+The `-Xlog` parts in the example:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `aot` | Chọn log tag AOT ở mức `info` mặc định |
-| `file=aot.log` | Ghi log vào file thay vì chỉ xuất ra console |
-| `time,uptime,level,tags` | Ghi thời gian thực, thời gian JVM đã chạy, mức log và tag |
+| `aot` | Selects the AOT log tag at the default `info` level |
+| `file=aot.log` | Writes logs to a file instead of only printing to the console |
+| `time,uptime,level,tags` | Logs wall-clock time, JVM uptime, log level, and tags |
 
-Nếu chỉ muốn xem nhanh trong terminal, dùng:
+If you only want a quick view in the terminal, use:
 
 ```bash
 java -XX:AOTCache=app.aot -XX:AOTMode=auto -Xlog:aot -jar app.jar
 ```
 
-`-Xlog:help` hiển thị cú pháp, các tag và mức log có trong chính JDK đang chạy. Khi cần tăng chi tiết, hãy kiểm tra tag khả dụng trước khi chọn mức `debug` hoặc `trace`; log quá chi tiết có thể tạo nhiều dữ liệu và làm tăng chi phí ghi log.
+`-Xlog:help` displays the syntax, tags, and log levels available in the exact JDK you are running. When more detail is needed, check available tags before choosing `debug` or `trace` levels; overly verbose logging can generate large volumes of data and increase logging overhead.
 
-## 2. Phân biệt log AOT với trạng thái AOTMode
+## 2. Distinguishing AOT logs from AOTMode states
 
-Trên JDK 26, `AOTMode` có các giá trị `auto`, `off`, `record`, `create` và `on`:
+On JDK 26, `AOTMode` has the values `auto`, `off`, `record`, `create`, and `on`:
 
-| Chế độ | Vai trò | Cache có được đọc khi chạy ứng dụng không? |
+| Mode | Role | Is the cache read when running the application? |
 |---|---|---|
-| `auto` | Chế độ mặc định; tự chọn theo cache và tham số được cung cấp | Có nếu cache hợp lệ; nếu không, JVM chuyển sang chạy không dùng cache |
-| `on` | Chạy production và yêu cầu nạp cache | Có; nếu không nạp được thì JVM báo lỗi và thoát |
-| `off` | Tắt AOT cache | Không |
-| `record` | Chạy workload training để ghi dữ liệu cấu hình AOT | Không phải chế độ production nạp cache để tăng tốc |
-| `create` | Dùng file cấu hình training để tạo cache | Ghi cache; không chạy workload ứng dụng trong pha assembly |
+| `auto` | Default mode; selects automatically based on cache and supplied arguments | Yes if the cache is valid; otherwise, the JVM switches to running without a cache |
+| `on` | Production run requiring cache loading | Yes; if unable to load, the JVM reports an error and exits |
+| `off` | Disables AOT cache | No |
+| `record` | Runs training workload to write AOT configuration data | Not a production mode loading a cache for speedup |
+| `create` | Uses the training configuration file to create the cache | Writes the cache; does not run the application workload in assembly |
 
-Trong `auto`, nếu chỉ định `-XX:AOTCache=app.aot` và cache không thể nạp, JVM vẫn có thể khởi động ứng dụng mà không dùng cache. Vì thế, log không có lỗi rõ ràng hoặc tiến trình trả về thành công không đủ để chứng minh cache đã được dùng.
+In `auto`, if `-XX:AOTCache=app.aot` is specified and the cache cannot be loaded, the JVM can still start the application without using the cache. Therefore, having no obvious error in logs or a successful process exit is insufficient to prove the cache was used.
 
-Trong `on`, cache được yêu cầu phải nạp được. Đây là cách kiểm tra fail-fast phù hợp cho staging/CI. Luôn chỉ định rõ `-XX:AOTCache=app.aot`; nếu bỏ đường dẫn cache, JDK 26 có thể thử dùng default CDS archive trong JDK installation, khiến phép kiểm tra không còn nhắm tới file `.aot` của ứng dụng.
+In `on`, the cache is required to load. This is the right fail-fast check for staging/CI. Always specify `-XX:AOTCache=app.aot` explicitly; if the cache path is omitted, JDK 26 may try using the default CDS archive in the JDK installation, so the check no longer targets the application's `.aot` file.
 
-## 3. Quy trình kiểm tra cache trong thực tế
+## 3. Practical cache verification workflow
 
-### Bước 1: xác nhận file cache và runtime
+### Step 1: verify the cache file and runtime
 
-Trước khi đọc log, xác nhận JVM đang dùng đúng JDK và đúng file cache:
+Before reading logs, confirm the JVM is using the right JDK and the right cache file:
 
 ```bash
 java -version
 ```
 
-Trên PowerShell, có thể kiểm tra file:
+In PowerShell, you can inspect the file:
 
 ```powershell
 Test-Path .\app.aot
 Get-Item .\app.aot | Select-Object FullName, Length, LastWriteTime
 ```
 
-Nếu file không tồn tại, không đọc được hoặc có kích thước bằng 0, cần xử lý đường dẫn/quyền truy cập hoặc tạo lại cache trước. Việc `Test-Path` trả `True` chỉ xác nhận file hiện diện, không xác nhận nội dung hợp lệ.
+If the file does not exist, is unreadable, or has zero length, fix the path/access permissions or regenerate the cache first. `Test-Path` returning `True` only confirms the file is present, not that its contents are valid.
 
-### Bước 2: chạy với auto và bật log AOT
+### Step 2: run with auto and enable AOT logging
 
 ```bash
 java -XX:AOTCache=app.aot -XX:AOTMode=auto -Xlog:aot:file=aot.log:time,uptime,level,tags -jar app.jar
 ```
 
-Sau khi ứng dụng khởi động, đọc `aot.log`. Nếu log nêu mismatch hoặc không thể ánh xạ shared spaces, hãy xử lý nguyên nhân trước khi kết luận cache có hiệu lực. Nếu không thấy thông báo lỗi, chuyển sang bước kiểm tra chi tiết và fail-fast; không lấy việc ứng dụng chạy thành công làm bằng chứng duy nhất.
+After the application starts, read `aot.log`. If the log reports a mismatch or inability to map shared spaces, resolve the cause before concluding the cache is effective. If no error messages appear, proceed to detailed inspection and fail-fast testing; do not treat the application running successfully as the sole proof.
 
-### Bước 3: xem thêm thông tin về class path
+### Step 3: inspect additional class-path information
 
-Khi cần quan sát lớp nào được nạp từ cache hoặc điều tra khác biệt đường dẫn lớp, thêm tag `class+path`:
+When you need to observe which classes are loaded from the cache or investigate class-path differences, add the `class+path` tag:
 
 ```bash
 java -XX:AOTCache=app.aot -XX:AOTMode=auto -Xlog:aot,class+path=info:file=aot-detail.log:time,uptime,level,tags -jar app.jar
 ```
 
-`-Xlog:aot,class+path=info` là cấu hình hữu ích để theo dõi nội dung lớp liên quan đến cache. Log lớp giúp nhận diện classpath/module path và nguồn lớp được nạp; nó không phải bộ đếm tổng số object được khôi phục và cũng không đo trực tiếp mức giảm startup.
+`-Xlog:aot,class+path=info` is a useful configuration for tracking class content related to the cache. Class logs help identify the classpath/module path and the source of loaded classes; they are not a counter of total restored objects and do not directly measure startup reduction.
 
-### Bước 4: yêu cầu nạp cache bằng on
+### Step 4: require cache loading with on
 
-Khi cấu hình đã sẵn sàng, chạy cùng ứng dụng và cache với chế độ fail-fast:
+Once the configuration is ready, run the same application and cache in fail-fast mode:
 
 ```bash
 java -XX:AOTCache=app.aot -XX:AOTMode=on -Xlog:aot:file=aot-check.log:time,uptime,level,tags -jar app.jar
 ```
 
-Nếu cache không hợp lệ hoặc runtime không tương thích, JVM báo lỗi và thoát thay vì âm thầm tiếp tục mà không có cache. Đây là phép kiểm tra rõ ràng nhất trong quy trình triển khai. Chạy nó trên staging/CI hoặc trong bước xác nhận image; không nên mặc định dùng `on` ở production nếu việc thêm một JVM option từ nền tảng vận hành có thể làm ứng dụng không khởi động.
+If the cache is invalid or the runtime is incompatible, the JVM reports an error and exits instead of silently continuing without a cache. This is the clearest verification in a deployment workflow. Run it on staging/CI or in an image-verification step; do not use `on` by default in production if an operations platform adding a JVM option could prevent the application from starting.
 
-### Bước 5: trở về auto trong production
+### Step 5: return to auto in production
 
-Sau khi xác nhận cache bằng `on`, dùng `auto` khi chạy production:
+After verifying the cache with `on`, use `auto` when running in production:
 
 ```bash
 java -XX:AOTCache=app.aot -XX:AOTMode=auto -Xlog:aot:file=aot-production.log:time,uptime,level,tags -jar app.jar
 ```
 
-`auto` cho phép ứng dụng tiếp tục chạy nếu cache bị thiếu hoặc không tương thích. Giữ log AOT ở mức phù hợp để có thể phát hiện khi cache bị bỏ qua sau một lần cập nhật JDK, dependency hoặc cấu hình triển khai.
+`auto` allows the application to keep running if the cache is missing or incompatible. Keep AOT logging at an appropriate level to detect when the cache gets skipped after a JDK, dependency, or deployment configuration update.
 
-## 4. Đọc các thông báo mismatch thường gặp
+## 4. Reading common mismatch messages
 
-Oracle Java SE 26 launcher guide đưa ví dụ về khác biệt module giữa lúc tạo archive và lúc chạy. Log có thể chứa các dòng như:
+The Oracle Java SE 26 launcher guide gives an example of a module mismatch between archive creation and runtime. Logs may contain lines like:
 
 ```text
 [error][aot] Mismatched values for property jdk.module.addmods
@@ -120,121 +120,121 @@ Oracle Java SE 26 launcher guide đưa ví dụ về khác biệt module giữa 
 [error][aot] subgraph jdk.internal.module.ArchivedBootLayer cannot be used because full module graph is disabled
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `jdk.module.addmods` ghi nhận các module được thêm bằng `--add-modules` hoặc được thêm ngầm bởi một tùy chọn runtime.
-- `runtime ... dump time ...` cho biết giá trị runtime khác giá trị lúc tạo cache (`dump time`).
-- `ArchivedBootLayer` là một phần của archived module graph. Khi full module graph không thể dùng, phần tối ưu dựa trên nó bị vô hiệu hóa.
+- `jdk.module.addmods` records modules added via `--add-modules` or implicitly added by a runtime option.
+- `runtime ... dump time ...` indicates the runtime value differs from the cache-creation (`dump time`) value.
+- `ArchivedBootLayer` is part of the archived module graph. When the full module graph cannot be used, optimizations relying on it are disabled.
 
-Ví dụ: cache được tạo với `--add-modules jdk.jconsole`, nhưng production lại chạy với `--add-modules jdk.incubator.vector`. Hai cấu hình khác nhau nên archived module graph không thể được sử dụng như lúc training. Hãy đồng bộ danh sách module giữa hai lần chạy hoặc tạo lại cache với đúng module cần có.
+For example, the cache was created with `--add-modules jdk.jconsole`, yet production runs with `--add-modules jdk.incubator.vector`. Because the two configurations differ, the archived module graph cannot be used as at training time. Align the module list between the two runs or regenerate the cache with the exact modules needed.
 
-Không phải mọi mismatch đều có cùng mức độ ảnh hưởng. Một số khác biệt làm vô hiệu hóa một phần tối ưu module; nếu cache chứa AOT-linked classes và full module graph không còn dùng được, việc nạp shared spaces có thể thất bại hoàn toàn. Hãy đọc toàn bộ log xung quanh thông báo đầu tiên thay vì chỉ tìm một dòng `Mismatched values` rồi kết luận toàn bộ cache chắc chắn bị loại bỏ.
+Not all mismatches have the same severity. Some differences disable only part of module optimization; if the cache contains AOT-linked classes and the full module graph can no longer be used, mapping shared spaces can fail altogether. Read the full log surrounding the first message rather than spotting a single `Mismatched values` line and assuming the entire cache was rejected.
 
-### 4.1. Tùy chọn runtime tự thêm module
+### 4.1. Runtime options that implicitly add modules
 
-Một số tùy chọn có thể làm thay đổi tập module mà không hiển thị trực tiếp dưới dạng `--add-modules` trong script. Ví dụ, bật Flight Recorder bằng `-XX:StartFlightRecording` có thể thêm module `jdk.jfr`; dùng Vector API có thể thêm `jdk.incubator.vector`.
+Some options can change the module set without appearing directly as `--add-modules` in a script. For example, enabling Flight Recorder with `-XX:StartFlightRecording` may add module `jdk.jfr`; using the Vector API may add `jdk.incubator.vector`.
 
-Nếu training không có module nhưng production tự thêm module đó, log có thể báo mismatch `jdk.module.addmods`. Khi một tùy chọn runtime cần thiết cho production, hãy đưa cùng tùy chọn vào training và assembly, sau đó tạo lại cache. Không gỡ một tùy chọn bảo mật/quan sát chỉ để làm log hết lỗi nếu ứng dụng thực sự cần tùy chọn đó.
+If training lacked a module while production implicitly adds that module, logs may report a `jdk.module.addmods` mismatch. When a runtime option is needed in production, include that same option in training and assembly, then regenerate the cache. Do not strip out a security or observability option merely to silence log errors if the application genuinely needs it.
 
-### 4.2. Thông báo không thể ánh xạ shared spaces
+### 4.2. Unable to map shared spaces message
 
-Một log có thể chứa:
+A log may contain:
 
 ```text
 [error][aot] AOT cache has aot-linked classes. It cannot be used when archived full module graph is not used.
 [error][aot] Unable to map shared spaces
 ```
 
-Đây là dấu hiệu nghiêm trọng hơn một mismatch module đơn lẻ: cache có các lớp đã liên kết AOT cần archived full module graph, nhưng runtime không thể dùng graph đó và không thể ánh xạ shared spaces. Với `AOTMode=auto`, ứng dụng có thể tiếp tục chạy mà không hưởng lợi từ cache; với `AOTMode=on`, JVM dừng khi không nạp được cache.
+This is a more serious sign than an isolated module mismatch: the cache holds AOT-linked classes requiring the archived full module graph, yet runtime cannot use that graph and cannot map shared spaces. With `AOTMode=auto`, the application can continue running without benefiting from the cache; with `AOTMode=on`, the JVM stops when unable to load the cache.
 
-Hãy kiểm tra khác biệt module và các tùy chọn làm thay đổi module graph, rồi tạo lại cache bằng cùng cấu hình runtime. Đừng cố khắc phục bằng cách thêm hàng loạt module một cách phỏng đoán; chỉ đồng bộ các module thực sự cần cho ứng dụng.
+Check module differences and options that alter the module graph, then regenerate the cache with the same runtime configuration. Do not try to fix it by guessing and adding a bunch of modules; synchronize only the modules the application actually needs.
 
-## 5. Các nhóm nguyên nhân khiến cache không được dùng
+## 5. Categories of reasons a cache is not used
 
-| Nhóm nguyên nhân | Dấu hiệu cần tìm | Cách xử lý |
+| Category | Signs to look for | Resolution |
 |---|---|---|
-| Sai file hoặc quyền truy cập | File không tồn tại, không đọc được, lỗi mở archive | Kiểm tra đường dẫn tuyệt đối/tương đối, quyền đọc, dung lượng và tính toàn vẹn file |
-| Khác JDK release | Cache được tạo bằng JDK khác với runtime | Tạo lại cache bằng đúng JDK release sẽ triển khai |
-| Khác OS hoặc CPU architecture | Cache được tạo trên hệ điều hành/kiến trúc khác | Tạo cache riêng cho từng nền tảng triển khai |
-| Khác ứng dụng hoặc classpath | JAR thay đổi, thêm/bớt dependency, thay module path hoặc nội dung ứng dụng | Tạo cache sau khi dependency được cố định; phát hành cache cùng đúng artifact ứng dụng |
-| Khác module graph | `jdk.module.addmods` hoặc thuộc tính module khác giữa dump time và runtime | Đồng bộ các tùy chọn module ở training, assembly và production |
-| JVM option không tương thích | Log AOT nêu mismatch hoặc cache không thể dùng | Rà soát JVM options, JVMTI agent và công cụ instrumentation; xác định option nào thực sự cần |
-| Cache cũ hoặc hỏng | Cache không đọc được hoặc không khớp trạng thái ứng dụng hiện tại | Tạo lại cache từ build hiện tại, không tái sử dụng artifact cũ |
+| Missing file or permissions | File does not exist, unreadable, archive open error | Check absolute/relative path, read permissions, size, and file integrity |
+| Different JDK release | Cache was created with a different JDK than runtime | Regenerate the cache using the exact JDK release to be deployed |
+| Different OS or CPU architecture | Cache was created on a different OS/architecture | Create a separate cache for each deployment platform |
+| Different application or classpath | JARs changed, dependencies added/removed, module path or app content changed | Create the cache after dependencies are locked; release the cache with the exact matching application artifact |
+| Different module graph | `jdk.module.addmods` or module properties differ between dump time and runtime | Synchronize module options across training, assembly, and production |
+| Incompatible JVM option | AOT log reports a mismatch or unusable cache | Review JVM options, JVMTI agents, and instrumentation tools; determine which options are genuinely needed |
+| Stale or corrupted cache | Cache is unreadable or does not match current application state | Regenerate the cache from the current build; do not reuse old artifacts |
 
-Oracle launcher guide nêu ba ràng buộc cơ bản của cache: ứng dụng, JDK release, OS và CPU architecture. Tài liệu AOT của OpenJDK cũng khuyến nghị training và production phải nhất quán, bao gồm JAR, classpath và workload đại diện. Một cache tạo trước khi cập nhật dependency không nên được dùng cho build mới.
+The Oracle launcher guide states three fundamental cache constraints: application, JDK release, and OS and CPU architecture. OpenJDK's AOT documentation also recommends keeping training and production consistent, including JARs, classpath, and representative workloads. A cache created prior to a dependency update should not be used for a new build.
 
-Một số tùy chọn module như `--upgrade-module-path`, `--patch-module` và `--limit-modules` làm CDS bị vô hiệu hóa. Nếu AOT cache được tạo với AOT class linking, các thay đổi làm archived module graph không còn khả dụng có thể khiến cache không thể nạp. Dùng `-Xlog:aot` để xác nhận tình huống cụ thể trên JDK đang chạy.
+Certain module options such as `--upgrade-module-path`, `--patch-module`, and `--limit-modules` disable CDS. If an AOT cache was created with AOT class linking, changes that make the archived module graph unavailable can prevent the cache from loading. Use `-Xlog:aot` to verify the exact behavior on the running JDK.
 
-## 6. Mức log và cách lưu log có kiểm soát
+## 6. Log levels and controlled log storage
 
-`-Xlog` sử dụng cú pháp chung của unified logging:
+`-Xlog` uses the standard unified logging syntax:
 
 ```text
 -Xlog:<tag-selection>:<output>:<decorators>:<output-options>
 ```
 
-Ví dụ ghi log AOT và xoay file khi log tăng lớn:
+Example writing AOT logs and rotating files as the log grows:
 
 ```bash
 java -XX:AOTCache=app.aot -XX:AOTMode=auto -Xlog:aot:file=aot.log:time,uptime,level,tags:filecount=5,filesize=10M -jar app.jar
 ```
 
-`filecount=5` giữ tối đa năm file log xoay vòng; `filesize=10M` đặt ngưỡng xoay xấp xỉ 10 MB. Kích thước thực tế không được bảo đảm chính xác tuyệt đối. Khi chạy container, đặt file log ở volume hoặc hệ thống thu thập log mà tiến trình có quyền ghi.
+`filecount=5` retains up to five rotated log files; `filesize=10M` sets a rotation threshold of roughly 10 MB. Actual sizes are not guaranteed to be strictly exact. When running in containers, place log files on a volume or log-collection path writable by the process.
 
-Để xác nhận tag và cú pháp trên runtime thực tế:
+To verify tags and syntax on the actual runtime:
 
 ```bash
 java -Xlog:help
 ```
 
-Không dùng log `debug` hoặc `trace` liên tục trên production nếu chưa đánh giá lượng log và chi phí I/O. Bật mức chi tiết trong một cửa sổ chẩn đoán, tái hiện startup cần kiểm tra, lưu log rồi trả cấu hình về mức phù hợp.
+Do not leave `debug` or `trace` logs enabled continuously in production without assessing log volume and I/O cost. Enable verbose levels during a diagnostic window, reproduce the startup under investigation, save the logs, and return configuration to an appropriate level.
 
-## 7. Kết hợp log với phép đo startup
+## 7. Combining logs with startup measurements
 
-Log trả lời câu hỏi về khả năng nạp cache; benchmark trả lời câu hỏi cache có giúp ứng dụng nhanh hơn hay không. Hai việc này không thay thế nhau.
+Logs answer the question of cache loadability; benchmarks answer whether the cache makes the application faster. The two do not replace each other.
 
-Một quy trình đo nên có ba lần chạy trên cùng máy và cùng điều kiện:
+A measurement plan should include three runs on the same machine under identical conditions:
 
-1. **Baseline:** chạy ứng dụng không chỉ định AOT cache hoặc dùng `-XX:AOTMode=off`.
-2. **Cache bắt buộc:** chạy với `-XX:AOTMode=on` để xác nhận cache nạp được và đo startup khi cache được yêu cầu.
-3. **Production mode:** chạy với `-XX:AOTMode=auto` để kiểm tra cấu hình vận hành thực tế.
+1. **Baseline:** run the application without specifying an AOT cache or using `-XX:AOTMode=off`.
+2. **Required cache:** run with `-XX:AOTMode=on` to confirm the cache loads and measure startup when the cache is required.
+3. **Production mode:** run with `-XX:AOTMode=auto` to verify the real operational configuration.
 
-Đo thời gian đến khi ứng dụng thực sự sẵn sàng nhận request, không chỉ thời gian tiến trình xuất hiện. Lặp lại nhiều lần, phân biệt cold start và warm start của filesystem page cache, so sánh median và percentile. Giữ nguyên CPU quota, memory limit, JDK patch, OS, classpath và workload.
+Measure the time until the application is genuinely ready to accept requests, not just when the process appears. Repeat multiple times, separate cold starts from warm starts of the filesystem page cache, and compare medians and percentiles. Keep CPU quota, memory limit, JDK patch, OS, classpath, and workload constant.
 
-Nếu log xác nhận cache nạp được nhưng startup không cải thiện, hãy xem lại độ bao phủ workload training, loại artifact đã được cache, thời gian materialize object và chi phí I/O. Một cache hợp lệ không có nghĩa workload training đã bao phủ đúng các đường chạy quan trọng.
+If logs confirm the cache loaded yet startup did not improve, review training workload coverage, the type of cached artifacts, object materialization time, and I/O costs. A valid cache does not mean the training workload covered the critical execution paths properly.
 
-## 8. Quy trình vận hành khuyến nghị
+## 8. Recommended operational workflow
 
-- **Trong CI:** sau khi tạo cache, chạy ứng dụng với `AOTMode=on` và `-Xlog:aot`; build chỉ đạt khi cache nạp được trên đúng runtime image mục tiêu.
-- **Trong staging:** bật `-Xlog:aot,class+path=info`, chạy smoke test và kiểm tra log mismatch trước khi phát hành.
-- **Trong production:** dùng `AOTMode=auto`; giữ log AOT ở mức đủ để phát hiện cache bị bỏ qua, đồng thời thu thập startup metrics.
-- **Khi cập nhật dependency hoặc JDK:** tạo cache mới cùng artifact mới; không dùng cache từ build trước.
-- **Khi đổi OS/CPU:** tạo cache riêng cho nền tảng mới và kiểm tra bằng `on` trước khi triển khai.
-- **Khi bật thêm agent hoặc module:** đưa các tùy chọn cần thiết vào training/assembly rồi tạo lại cache; dùng log để xác nhận module graph không bị mismatch.
-- **Khi điều tra sự cố:** lưu command line thực tế, `java -version`, cache path, `aot.log` và thông tin classpath/module path để tái hiện chính xác.
+- **In CI:** after creating the cache, run the application with `AOTMode=on` and `-Xlog:aot`; the build passes only when the cache loads on the exact target runtime image.
+- **In staging:** enable `-Xlog:aot,class+path=info`, run smoke tests, and inspect mismatch logs before release.
+- **In production:** use `AOTMode=auto`; keep AOT logging at a level sufficient to detect skipped caches while collecting startup metrics.
+- **When updating dependencies or the JDK:** build a new cache alongside the new artifact; do not reuse caches from previous builds.
+- **When changing OS/CPU:** build a dedicated cache for the new platform and verify with `on` before deploying.
+- **When enabling additional agents or modules:** include required options in training/assembly and regenerate the cache; use logs to confirm no module graph mismatch occurs.
+- **When investigating incidents:** capture the exact command line, `java -version`, cache path, `aot.log`, and classpath/module path details for accurate reproduction.
 
-## 9. Phân biệt trạng thái sử dụng và trạng thái cache tốt
+## 9. Distinguishing usage status from a good cache state
 
-| Quan sát | Có thể kết luận gì? | Chưa thể kết luận gì? |
+| Observation | What can be concluded? | What cannot yet be concluded? |
 |---|---|---|
-| File `.aot` tồn tại | File đang có trên filesystem | Cache hợp lệ hoặc đã được JVM nạp |
-| Ứng dụng khởi động thành công ở `auto` | Ứng dụng chạy được | Cache đã được dùng; JVM có thể đã fallback |
-| `-Xlog:aot` không có lỗi | Không thấy lỗi AOT được log ở mức/tag đã bật | Toàn bộ object/class trong cache đã được dùng |
-| `-Xlog:aot,class+path=info` cho thấy lớp liên quan cache | Có thêm bằng chứng về class loading và cache | Số lượng object được phục hồi hoặc mức tăng tốc thực tế |
-| `AOTMode=on` chạy thành công với cache chỉ định | JVM đã đáp ứng yêu cầu nạp cache trong lần chạy kiểm tra | Workload training đã tối ưu đủ các đường nghiệp vụ |
-| Startup benchmark tốt hơn baseline | Cache có lợi trong workload và môi trường đã đo | Mọi môi trường production đều đạt mức cải thiện tương tự |
+| `.aot` file exists | The file is present on the filesystem | That the cache is valid or was loaded by the JVM |
+| Application starts successfully in `auto` | The application runs | That the cache was used; the JVM may have fallen back |
+| `-Xlog:aot` shows no errors | No AOT errors logged at enabled levels/tags | That all objects/classes in the cache were used |
+| `-Xlog:aot,class+path=info` shows cache-related classes | Additional evidence about class loading and the cache | Number of restored objects or actual speedup |
+| `AOTMode=on` runs successfully with specified cache | The JVM satisfied the cache-loading requirement in the test run | That the training workload adequately optimized business paths |
+| Startup benchmark beats baseline | The cache is beneficial on the measured workload and environment | That every production environment will see the exact same gain |
 
-`-Xlog:aot` là công cụ chẩn đoán tương thích, không phải bảng điều khiển hiệu năng. Dùng `AOTMode=on` để kiểm tra khả năng nạp, log class path để hiểu thêm việc nạp lớp, rồi dùng benchmark để đo lợi ích thực tế.
+`-Xlog:aot` is a compatibility diagnostic tool, not a performance dashboard. Use `AOTMode=on` to test loadability, class-path logs to further understand class loading, and benchmarks to measure actual benefit.
 
-## 10. Lưu ý phiên bản JDK
+## 10. JDK version notes
 
-Các lệnh trong bài nhắm tới **JDK 26**. Trong JDK 26, chế độ fail-fast có tên `-XX:AOTMode=on`; `auto` là chế độ mặc định và có thể fallback nếu cache không nạp được. Tùy chọn, thông báo log và hành vi AOT có thể thay đổi ở JDK sau. Không sao chép nguyên lệnh hoặc suy luận trạng thái từ tài liệu của JDK mới hơn mà chưa kiểm tra `java --help`/launcher guide của release đang chạy.
+The commands in this article target **JDK 26**. In JDK 26, the fail-fast mode is named `-XX:AOTMode=on`; `auto` is the default mode and can fall back if the cache fails to load. Options, log messages, and AOT behavior may change in later JDKs. Do not copy commands verbatim or infer behavior from documentation of a newer JDK without checking `java --help` and the launcher guide of the running release.
 
-JEP 516 đưa AOT object caching sang định dạng GC-agnostic trong JDK 26, cho phép các tối ưu object cache hoạt động với các garbage collector như ZGC. Tuy nhiên, tính tương thích của AOT cache vẫn gắn với ứng dụng, JDK release, OS và CPU architecture; “any GC” không có nghĩa một file cache dùng được cho mọi ứng dụng, mọi JDK hoặc mọi nền tảng.
+JEP 516 brings AOT object caching to a GC-agnostic format in JDK 26, allowing object cache optimizations to work with garbage collectors like ZGC. However, AOT cache compatibility remains tied to the application, JDK release, OS, and CPU architecture; "any GC" does not mean one cache file works for every application, every JDK, or every platform.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 26 `java` Launcher: Ahead-of-Time Cache và `-Xlog:aot`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)
+- [Java SE 26 `java` Launcher: Ahead-of-Time Cache and `-Xlog:aot`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)
 - [Java SE 26 `java` Launcher: Unified Logging Framework](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html#enable-logging-with-the-jvm-unified-logging-framework)
 - [JEP 516: Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516)
 - [JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483)

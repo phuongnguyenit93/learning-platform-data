@@ -1,20 +1,20 @@
-# SimpleJavaFileObject và biểu diễn mã nguồn Java bằng chuỗi
+# SimpleJavaFileObject and Representing Java Source Code as a String
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu tại sao `javax.tools.JavaFileObject` có thể đại diện cho mã nguồn Java nằm trong một `String`, không cần tồn tại tệp `.java` trên đĩa.
-- Viết một lớp kế thừa `SimpleJavaFileObject`, chọn đúng `JavaFileObject.Kind.SOURCE`, xây URI ảo hợp lệ và override `getCharContent(boolean)`.
-- Đưa nhiều nguồn lưu trong bộ nhớ cho `JavaCompiler.getTask(...)`, nhận lỗi qua `DiagnosticCollector` và hiểu ý nghĩa đường dẫn ảo trong diagnostics.
-- Phân biệt **source ở bộ nhớ** với **bytecode `.class` ở bộ nhớ**: chỉ sử dụng `StringSource` chưa làm đầu ra tự động chuyển sang RAM.
-- Biết lựa chọn mới `SimpleJavaFileObject.forSource(...)` dành cho JDK 23+, bên cạnh cách subclass chạy được từ JDK 17, và nhận diện các lỗi thường gặp về tên lớp, classpath, bộ nhớ và an toàn.
+- Understand why `javax.tools.JavaFileObject` can represent Java source code stored in a `String`, without needing a `.java` file on disk.
+- Write a class extending `SimpleJavaFileObject`, choose the right `JavaFileObject.Kind.SOURCE`, construct a valid virtual URI, and override `getCharContent(boolean)`.
+- Pass multiple in-memory sources to `JavaCompiler.getTask(...)`, receive errors via `DiagnosticCollector`, and understand the meaning of virtual paths in diagnostics.
+- Distinguish **in-memory source** from **in-memory `.class` bytecode**: using `StringSource` alone does not automatically move output to RAM.
+- Know the new `SimpleJavaFileObject.forSource(...)` option for JDK 23+, alongside the subclass approach that works from JDK 17, and recognize common issues regarding class names, classpath, memory, and security.
 
-Đây là kiến thức **đang được hỗ trợ trong Java hiện đại**. Bài thực hành chính dùng JDK 17+ và API chuẩn; phần cú pháp chỉ có từ JDK 23 được ghi nhãn riêng.
+This knowledge is **supported in modern Java**. The main hands-on example uses JDK 17+ and standard APIs; syntax available only from JDK 23 onward is labeled separately.
 
-## 1. Vấn đề: `javac` cần một “tệp nguồn” nhưng nguồn chỉ là chuỗi
+## 1. The Problem: `javac` Needs a "Source File" When the Source Is Only a String
 
-Một trình soạn thảo, trình chấm bài Java hoặc công cụ sinh mã có thể đang giữ nội dung người dùng vừa nhập dưới dạng:
+A Java code editor, automated grader, or code generation tool may hold the content a user just typed as:
 
 ```java
 String code = """
@@ -27,68 +27,68 @@ String code = """
         """;
 ```
 
-Ta muốn hỏi compiler: “Mã này có hợp lệ không? Nếu hợp lệ, hãy biên dịch thành bytecode”. Nếu buộc phải tạo tệp vật lý ở mọi lần kiểm tra, ứng dụng còn phải quản lý đường dẫn, file tạm, ghi/xóa đĩa và các lần biên dịch đồng thời.
+We want to ask the compiler: "Is this code valid? If so, compile it to bytecode." If we were forced to create a physical file for every check, the application would also have to manage paths, temporary files, disk writes/deletes, and concurrent compilations.
 
-API Compiler trong JDK sử dụng trừu tượng `JavaFileObject` cho **đơn vị biên dịch** (compilation unit). Một implementation có thể đọc mã nguồn từ đĩa, từ chuỗi, từ cơ sở dữ liệu hay từ một nguồn khác. Compiler tương tác với hợp đồng của `JavaFileObject` thay vì tự suy đoán mã nguồn nhất thiết nằm ở đâu.
+The Compiler API in the JDK uses the `JavaFileObject` abstraction for a **compilation unit**. An implementation can read source code from disk, from a string, from a database, or from another source. The compiler interacts with the `JavaFileObject` contract instead of assuming where the source code must reside.
 
-`SimpleJavaFileObject` là lớp nền giúp tạo các `JavaFileObject` tùy biến mà không cần viết lại tất cả các phương thức của giao diện.
+`SimpleJavaFileObject` is a base class that helps create custom `JavaFileObject` implementations without rewriting every method of the interface.
 
 ```text
-String chứa mã Java
+String containing Java code
    |
    v
 StringSource extends SimpleJavaFileObject
    |  toUri()       -> string:///demo/Greeter.java
    |  getKind()     -> SOURCE
-   |  getCharContent(...) -> nội dung String
+   |  getCharContent(...) -> String content
    v
 JavaCompiler.getTask(..., List.of(source))
    |
    | task.call()
    v
-Java compiler  ------> Diagnostic nếu mã sai
+Java compiler  ------> Diagnostic if code is invalid
    |
-   +---------------> .class theo file manager / output options
+   +---------------> .class according to file manager / output options
 ```
 
-Điểm quan trọng: **URI ảo được dùng để định danh nguồn**, không có nghĩa compiler tải mã Java qua HTTP hay thật sự đọc đường dẫn đó từ ổ đĩa.
+Key point: **The virtual URI is used to identify the source**; it does not mean the compiler downloads Java code over HTTP or actually reads that path from disk.
 
-## 2. `JavaFileObject`, `SimpleJavaFileObject` và `Kind.SOURCE`
+## 2. `JavaFileObject`, `SimpleJavaFileObject`, and `Kind.SOURCE`
 
-Ba khái niệm liên quan:
+Three related concepts:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `FileObject` | Hợp đồng về một đối tượng file trừu tượng: URI, tên, đọc ký tự hoặc stream, v.v. |
-| `JavaFileObject` | Mở rộng `FileObject` với kiểu tệp Java (`Kind`), thông tin tên lớp và metadata liên quan. |
-| `SimpleJavaFileObject` | Lớp nền triển khai các hành vi mặc định của `JavaFileObject`, cho phép override các phương thức thực sự cần. |
+| `FileObject` | Contract for an abstract file object: URI, name, character or stream reading, etc. |
+| `JavaFileObject` | Extends `FileObject` with Java file type (`Kind`), class name information, and related metadata. |
+| `SimpleJavaFileObject` | Base class implementing default `JavaFileObject` behavior, allowing you to override only the methods actually needed. |
 
-Đối với mã nguồn Java nằm trong chuỗi, ta thường cần:
+For Java source code stored in a string, we typically need:
 
-1. **`URI`** đại diện cho tên tệp nguồn ảo, chẳng hạn `string:///demo/Greeter.java`.
-2. **`Kind.SOURCE`** đánh dấu đây là đơn vị chứa source Java, không phải bytecode.
-3. **`getCharContent(boolean ignoreEncodingErrors)`** trả nội dung Java dưới dạng `CharSequence`, thường là một `String`.
+1. **`URI`** representing the virtual source file name, such as `string:///demo/Greeter.java`.
+2. **`Kind.SOURCE`** marking this as a unit containing Java source, not bytecode.
+3. **`getCharContent(boolean ignoreEncodingErrors)`** returning the Java content as a `CharSequence`, usually a `String`.
 
-Một số giá trị của `JavaFileObject.Kind`:
+Some values of `JavaFileObject.Kind`:
 
-| Kind | Dùng cho | Phần mở rộng thường thấy |
+| Kind | Used for | Typical extension |
 | --- | --- | --- |
 | `SOURCE` | Java source | `.java` |
 | `CLASS` | Java bytecode | `.class` |
-| `HTML` | Tài liệu HTML | `.html` |
-| `OTHER` | Đối tượng file loại khác | Không có suffix cố định |
+| `HTML` | HTML documentation | `.html` |
+| `OTHER` | Other file object types | No fixed suffix |
 
-Compiler nhận **compilation units loại `SOURCE`**. Truyền đối tượng `Kind.CLASS` thay cho source vào danh sách compilation units của `getTask(...)` là sai hợp đồng, dù object có chứa những ký tự trông giống Java.
+The compiler accepts **compilation units of type `SOURCE`**. Passing a `Kind.CLASS` object instead of source into the compilation units list of `getTask(...)` violates the contract, even if the object contains characters that look like Java.
 
-### Vì sao không dùng trực tiếp `SimpleJavaFileObject` mà phải override?
+### Why Not Use `SimpleJavaFileObject` Directly Instead of Overriding?
 
-Constructor của lớp nền nhận `URI` và `Kind`. Tuy nhiên, triển khai mặc định của `getCharContent(...)` **ném `UnsupportedOperationException`**; một object chỉ có URI và Kind chưa tự có nội dung source.
+The base class constructor takes a `URI` and a `Kind`. However, the default implementation of `getCharContent(...)` **throws `UnsupportedOperationException`**; an object with only a URI and Kind does not automatically have source content.
 
-Khi override `getCharContent(...)`, compiler có thể lấy trực tiếp ký tự từ chuỗi. `openReader(...)` mặc định của lớp nền dựa trên `getCharContent(...)`, nên trong trường hợp cơ bản không cần tự viết một `Reader`. Những phương thức dùng stream nhị phân có thể vẫn không được hỗ trợ nếu không override tương ứng.
+When `getCharContent(...)` is overridden, the compiler can retrieve characters directly from the string. The base class's default `openReader(...)` relies on `getCharContent(...)`, so in the basic case you do not need to write a custom `Reader`. Methods using binary streams may still be unsupported unless overridden accordingly.
 
-## 3. Viết lớp `StringSource`: bốn dòng thiết kế quan trọng
+## 3. Writing the `StringSource` Class: Four Key Design Lines
 
-Đây là phần cốt lõi để biến chuỗi thành mã nguồn được compiler hiểu:
+Here is the core part that turns a string into source code understood by the compiler:
 
 ```java
 import java.net.URI;
@@ -112,23 +112,23 @@ public final class StringSource extends SimpleJavaFileObject {
 }
 ```
 
-**Lưu ý chạy thử:** Đây là một **lớp độc lập** có thể lưu thành `StringSource.java` khi dùng cùng compiler. Ở ví dụ chạy hoàn chỉnh phía dưới, lớp tương tự được lồng trong `StringSourceDemo` để dễ biên dịch một tệp duy nhất.
+**Trial run note:** This is a **standalone class** that can be saved as `StringSource.java` when used with the compiler. In the complete runnable example below, a similar class is nested inside `StringSourceDemo` so it is easy to compile a single file.
 
-Giải thích:
+Explanation:
 
-- `StringSource extends SimpleJavaFileObject`: kế thừa một implementation cơ bản của `JavaFileObject`.
-- `String binaryName`: tên đầy đủ dạng Java của lớp nguồn, ví dụ `demo.Greeter`. Ở bài toán nhiều đơn vị, mỗi đơn vị cần tên tương ứng và nội dung riêng.
-- `binaryName.replace('.', '/')`: biến `demo.Greeter` thành đường dẫn `demo/Greeter`; `Kind.SOURCE.extension` thêm `.java` một cách đúng nghĩa theo API.
-- `URI.create("string:///" + ...)`: tạo định danh ảo có **scheme `string`**, đường dẫn tuyệt đối `/demo/Greeter.java`. Đây chỉ là định danh, không phải đường dẫn cần tồn tại.
-- `Kind.SOURCE`: nói rõ object này đại diện cho mã nguồn.
-- `code` là `String` bất biến; compiler đọc cùng nội dung cho cả lượt biên dịch.
-- `getCharContent(...)`: trả source cho compiler. Vì nội dung đã là chuỗi ký tự trong JVM, tham số `ignoreEncodingErrors` không ảnh hưởng đến quá trình giải mã byte trong ví dụ này.
+- `StringSource extends SimpleJavaFileObject`: inherits a basic implementation of `JavaFileObject`.
+- `String binaryName`: the fully qualified Java name of the source class, e.g. `demo.Greeter`. In multi-unit scenarios, each unit needs a corresponding name and its own content.
+- `binaryName.replace('.', '/')`: turns `demo.Greeter` into the path `demo/Greeter`; `Kind.SOURCE.extension` appends `.java` cleanly via the API.
+- `URI.create("string:///" + ...)`: creates a virtual identifier with **scheme `string`** and absolute path `/demo/Greeter.java`. This is only an identifier, not a path that needs to exist.
+- `Kind.SOURCE`: explicitly states that this object represents source code.
+- `code` is an immutable `String`; the compiler reads the same content throughout the compilation pass.
+- `getCharContent(...)`: returns the source to the compiler. Because the content is already a character string in the JVM, the `ignoreEncodingErrors` parameter does not affect byte decoding in this example.
 
-Nếu `StringSource` được dùng để đại diện cho mã nguồn chưa có trên đĩa, không tự thêm logic tạo `File` hay `Path` cho URI ảo. Việc tạo file thật là trách nhiệm riêng nếu ứng dụng có nhu cầu xuất source để lưu trữ.
+If `StringSource` is used to represent source code that is not on disk, do not add logic to create a `File` or `Path` for the virtual URI. Creating real files is a separate responsibility if the application needs to export source for storage.
 
-## 4. Tên Java, package và URI ảo phải khớp
+## 4. Java Name, Package, and Virtual URI Must Match
 
-Với nguồn:
+Given the source:
 
 ```java
 package demo;
@@ -137,7 +137,7 @@ public class Greeter {
 }
 ```
 
-Hãy dùng:
+Use:
 
 ```java
 JavaFileObject source = new StringSource(
@@ -146,28 +146,28 @@ JavaFileObject source = new StringSource(
         " public static String message() { return \"Hello\"; } }");
 ```
 
-Khi đó `source.toUri()` là `string:///demo/Greeter.java`.
+Then `source.toUri()` is `string:///demo/Greeter.java`.
 
-| Dữ liệu | Giá trị hợp lệ trong ví dụ |
+| Item | Valid value in the example |
 | --- | --- |
-| Package trong `code` | `demo` |
-| Public top-level class trong `code` | `Greeter` |
-| Tên đầy đủ khi tạo `StringSource` | `demo.Greeter` |
-| URI source | `string:///demo/Greeter.java` |
+| Package in `code` | `demo` |
+| Public top-level class in `code` | `Greeter` |
+| Fully qualified name when creating `StringSource` | `demo.Greeter` |
+| Source URI | `string:///demo/Greeter.java` |
 | Kind | `JavaFileObject.Kind.SOURCE` |
-| Output thông thường (nếu `-d out`) | `out/demo/Greeter.class` |
+| Typical output (if `-d out`) | `out/demo/Greeter.class` |
 
-Với class ở **default package**, tên là `Greeter` và URI tương ứng `string:///Greeter.java`.
+For a class in the **default package**, the name is `Greeter` and the corresponding URI is `string:///Greeter.java`.
 
-Vì sao cần nhất quán? Compiler dùng tên đơn vị nguồn và URI cho các thao tác phù hợp tên lớp, thông báo lỗi, và trong một số tình huống tìm/biên dịch dependency. Nếu package hoặc public class không khớp, bạn có thể nhận lỗi kiểu “public class ... should be declared in a file named ...” hoặc gặp khó khăn khi tìm một loại phụ thuộc. **Đừng tạo URI tùy tiện như `string:///Snippet.txt` cho một compilation unit Java có public class `Greeter`.**
+Why does consistency matter? The compiler uses the source unit name and URI for class name compatibility checks, error messages, and in some situations finding or compiling dependencies. If the package or public class does not match, you may get an error like "public class ... should be declared in a file named ..." or have trouble locating a dependent type. **Do not create an arbitrary URI like `string:///Snippet.txt` for a Java compilation unit containing a public class `Greeter`.**
 
-Không nên nối chuỗi input chưa kiểm soát trực tiếp thành URI nếu đầu vào có ký tự đặc biệt hoặc đường dẫn không hợp lệ. Ứng dụng nhận source từ bên ngoài nên chuẩn hóa/kiểm tra tên lớp, tên package và nguồn trước khi tạo identifier ảo.
+Do not concatenate unchecked input strings directly into a URI if the input may contain special characters or invalid paths. Applications accepting source from outside should normalize/validate the class name, package name, and source before creating the virtual identifier.
 
-## 5. Ví dụ đầy đủ Java 17+: biên dịch chuỗi mà không tạo file `.java`
+## 5. Complete Java 17+ Example: Compiling a String Without Creating a `.java` File
 
-Ví dụ sau chạy bằng **JDK 17+ có `jdk.compiler`**. Nó tạo một nguồn tốt và một nguồn cố ý sai cú pháp, gọi compiler bằng `getTask(...).call()`, xem file `.class` được ghi và đọc diagnostics. Không có `Greeter.java` hay `Broken.java` thật trên ổ đĩa.
+The following example runs on **JDK 17+ with `jdk.compiler`**. It creates one valid source and one intentionally syntax-broken source, invokes the compiler with `getTask(...).call()`, checks that the `.class` file is written, and reads diagnostics. There is no real `Greeter.java` or `Broken.java` on disk.
 
-Tạo **`StringSourceDemo.java`**:
+Create **`StringSourceDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -258,16 +258,16 @@ public class StringSourceDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
-Từ thư mục chứa `StringSourceDemo.java`:
+From the directory containing `StringSourceDemo.java`:
 
 ```bash
 javac StringSourceDemo.java
 java StringSourceDemo
 ```
 
-Kết quả đã chạy thử trên **JDK 24**:
+Verified output on **JDK 24**:
 
 ```text
 Source URI: string:///demo/Greeter.java
@@ -278,34 +278,34 @@ Invalid source: false
 Invalid has error: true
 ```
 
-### Đọc kết quả theo trình tự
+### Reading the Output Step by Step
 
-1. `Source URI` in tên định danh nguồn ảo; **không tồn tại file `demo/Greeter.java` trên đĩa**.
-2. `Valid source: true` nghĩa compilation task cho `demo.Greeter` thành công.
-3. `Class file exists: true` chứng minh standard file manager **đã ghi `demo/Greeter.class` vào thư mục tạm**. Source nằm trong chuỗi, nhưng output vẫn là file vật lý.
-4. `Valid errors: 0` cho thấy không có diagnostic loại `ERROR` trong lần biên dịch thành công.
-5. `Invalid source: false` vì source `Broken` cố ý có biểu thức `int value = ;` sai cú pháp.
-6. `Invalid has error: true` xác nhận compiler phát `Diagnostic.Kind.ERROR`; cách kiểm tra theo `Kind` tránh phụ thuộc ngôn ngữ thông báo cụ thể.
+1. `Source URI` prints the virtual source identifier; **no `demo/Greeter.java` file exists on disk**.
+2. `Valid source: true` means the compilation task for `demo.Greeter` succeeded.
+3. `Class file exists: true` proves that the standard file manager **wrote `demo/Greeter.class` into the temporary directory**. The source is in a string, but the output is still a physical file.
+4. `Valid errors: 0` shows there were no `ERROR`-kind diagnostics in the successful compilation.
+5. `Invalid source: false` because the `Broken` source intentionally has a syntactically invalid `int value = ;` expression.
+6. `Invalid has error: true` confirms the compiler emitted `Diagnostic.Kind.ERROR`; checking by `Kind` avoids depending on the exact wording or language of the message.
 
-Chương trình tự xóa nội dung thư mục tạm bằng `Files.walk(...)` trong `finally`. Khi dùng trong sản phẩm, có thể lưu lại output nếu đây là artifact cần phát hành, nhưng phải chủ động quản lý tên và vòng đời output.
+The program cleans up the temporary directory contents using `Files.walk(...)` in `finally`. In production, you can keep the output if it is an artifact to be published, but you must actively manage output naming and lifecycle.
 
-### Vì sao dùng từng API?
+### Why Use Each API?
 
-- `ToolProvider.getSystemJavaCompiler()` lấy compiler hệ thống, có thể `null` nếu runtime không chứa compiler phù hợp.
-- `getStandardFileManager(..., Locale.ROOT, StandardCharsets.UTF_8)` chuẩn bị file manager cho các file input/output thông thường; ví dụ dùng `try-with-resources` để đóng.
-- `DiagnosticCollector<JavaFileObject>` thu lỗi và cảnh báo thành cấu trúc để ứng dụng hiển thị hoặc phân tích.
-- `getTask(null, manager, diagnostics, options, null, List.of(unit))` mô tả **một lần biên dịch** với một đơn vị nguồn lưu trong chuỗi.
-- `call()` **mới thực thi compiler**; `Boolean.TRUE.equals(...)` diễn giải kết quả thành boolean.
-- `--release 17` giới hạn ngôn ngữ/API/bytecode mục tiêu về Java 17 khi compiler hỗ trợ; `-proc:none` tắt annotation processing trong ví dụ; `-d` đặt output directory.
+- `ToolProvider.getSystemJavaCompiler()` obtains the system compiler, which can be `null` if the runtime does not include a suitable compiler.
+- `getStandardFileManager(..., Locale.ROOT, StandardCharsets.UTF_8)` prepares a file manager for normal file input/output; the example uses `try-with-resources` to close it.
+- `DiagnosticCollector<JavaFileObject>` collects errors and warnings in structured form for the application to display or analyze.
+- `getTask(null, manager, diagnostics, options, null, List.of(unit))` describes **a single compilation pass** with one source unit stored in a string.
+- `call()` **actually executes the compiler**; `Boolean.TRUE.equals(...)` interprets the result as a boolean.
+- `--release 17` constrains the target language, APIs, and bytecode to Java 17 when supported by the compiler; `-proc:none` disables annotation processing in the example; `-d` sets the output directory.
 
-Trong thực tế, file manager có thể được tái sử dụng cho nhiều lượt biên dịch **tuần tự** để tránh khởi tạo lại không cần thiết. Tuy nhiên, mỗi lượt nên có collector/định danh công việc riêng, và không dùng đồng thời một file manager nếu chưa xác minh hỗ trợ thread safety.
+In practice, a file manager can be reused across multiple **sequential** compilations to avoid unnecessary reinitialization. However, each pass should have its own collector/task identity, and you must not share one file manager concurrently without verifying thread safety support.
 
-## 6. Nhiều đơn vị nguồn: không gộp mọi public class vào một chuỗi
+## 6. Multiple Source Units: Do Not Merge All Public Classes into One String
 
-Một lượt `getTask(...)` nhận `Iterable<? extends JavaFileObject> compilationUnits`, vì vậy có thể truyền nhiều file object, mỗi object có binary name và nội dung riêng:
+A `getTask(...)` call accepts `Iterable<? extends JavaFileObject> compilationUnits`, so you can pass multiple file objects, each with its own binary name and content:
 
 ```java
-// Đoạn bên trong phương thức đã có compiler, manager và target.
+// Snippet inside a method that already has compiler, manager, and target.
 JavaFileObject api = new StringSource(
         "sample.api.Converter",
         "package sample.api; public interface Converter {" +
@@ -330,15 +330,15 @@ boolean success = Boolean.TRUE.equals(
         .call());
 ```
 
-Đây là **đoạn bổ sung**, sử dụng lại lớp `StringSource` đã giải thích; không phải chương trình `main` độc lập. Nó minh họa compiler có thể xử lý đồng thời những nguồn liên quan với nhau trong **một compilation task**, thay vì ghi tệp `.java` rồi compile riêng từng class.
+This is an **additional snippet**, reusing the `StringSource` class already explained; it is not a standalone `main` program. It illustrates that the compiler can process interrelated sources simultaneously in **a single compilation task**, instead of writing `.java` files and compiling each class separately.
 
-Đừng lấy chuỗi chứa nhiều `public class` khác tên rồi gán một `URI` bất kỳ: quy tắc tên file và public top-level type của Java vẫn được áp dụng. Một compilation unit có thể chứa các top-level type không public theo ngữ nghĩa Java, nhưng phải tuân thủ yêu cầu tên và cấu trúc mã nguồn.
+Do not take a string containing multiple differently named `public class` declarations and assign an arbitrary `URI`: Java's filename and public top-level type rules still apply. A compilation unit may contain non-public top-level types according to Java semantics, but must obey naming and source structure requirements.
 
-## 7. URI ảo giúp báo lỗi cho đúng tài liệu đang mở
+## 7. Virtual URIs Help Report Errors to the Right Open Document
 
-Khi compiler phát sinh diagnostics, `Diagnostic<? extends JavaFileObject>` thường chứa nguồn có thể truy cập qua `getSource()`. Với `StringSource`, đó là object mang URI do ta đặt.
+When the compiler emits diagnostics, `Diagnostic<? extends JavaFileObject>` usually contains the source accessible via `getSource()`. With `StringSource`, that is the object carrying the URI we assigned.
 
-Ví dụ xử lý lỗi trong một phương thức đã có `DiagnosticCollector<JavaFileObject> messages`:
+Example error handling inside a method that already has `DiagnosticCollector<JavaFileObject> messages`:
 
 ```java
 for (Diagnostic<? extends JavaFileObject> diagnostic
@@ -361,40 +361,40 @@ for (Diagnostic<? extends JavaFileObject> diagnostic
 }
 ```
 
-Đây là **đoạn minh họa có thể đặt trong phương thức**; để dùng phải có các import cần thiết như `javax.tools.Diagnostic`, `javax.tools.JavaFileObject` và `java.util.Locale`.
+This is an **illustrative snippet to place inside a method**; to use it, include the required imports such as `javax.tools.Diagnostic`, `javax.tools.JavaFileObject`, and `java.util.Locale`.
 
-Một IDE hoặc công cụ chấm bài có thể ánh xạ `string:///demo/Greeter.java` đến tab mã nguồn tương ứng, rồi dùng dòng/cột để tô vị trí lỗi. `getLineNumber()` và `getColumnNumber()` có thể trả `Diagnostic.NOPOS` khi compiler không có tọa độ; `getSource()` cũng có thể `null`. Phải xử lý những trường hợp này.
+An IDE or grading tool can map `string:///demo/Greeter.java` to the corresponding source tab, then use the line and column to highlight the error location. `getLineNumber()` and `getColumnNumber()` can return `Diagnostic.NOPOS` when the compiler has no coordinates; `getSource()` can also be `null`. These cases must be handled.
 
-**Không coi thông báo lỗi nguyên văn là giao thức ổn định:** wording và chi tiết có thể khác giữa phiên bản JDK hoặc compiler. Dùng `getKind()`, nguồn và vị trí để xử lý cấu trúc; `getMessage(Locale)` là phần mô tả cho người đọc.
+**Do not treat verbatim error messages as a stable protocol:** wording and details may differ across JDK versions or compilers. Use `getKind()`, source, and position for structured handling; `getMessage(Locale)` is the human-readable description.
 
-Vì URI chỉ là tên ảo, nên không cần và không nên thử `Files.readString(Path.of(source.toUri()))` cho scheme `string`. Muốn đọc lại source thì gọi `getCharContent(...)` hoặc dùng bộ nhớ nội bộ do ứng dụng quản lý.
+Because the URI is only a virtual name, you do not need to and should not try `Files.readString(Path.of(source.toUri()))` for the `string` scheme. To read the source back, call `getCharContent(...)` or use internal memory managed by the application.
 
-## 8. “Nguồn ở bộ nhớ” chưa đồng nghĩa “biên dịch hoàn toàn trong bộ nhớ”
+## 8. "In-Memory Source" Does Not Mean "Fully In-Memory Compilation"
 
-Đây là điểm quan trọng nhất trong tên chủ đề.
+This is the most important distinction in this topic.
 
-| Phương án | Mã `.java` lưu ở đâu? | Bytecode `.class` lưu ở đâu? | Thành phần cần tùy biến |
+| Approach | Where is `.java` source stored? | Where is `.class` bytecode stored? | Components needing customization |
 | --- | --- | --- | --- |
-| Biên dịch file thông thường | Ổ đĩa | Ổ đĩa | Dùng standard file manager |
-| **Chuỗi nguồn + standard file manager** | **RAM dưới dạng `String`** | Thường là **ổ đĩa** khi cấu hình `-d` | `StringSource` / `SimpleJavaFileObject` cho input |
-| Chuỗi nguồn + output file manager tùy biến | **RAM** | **RAM** (ví dụ `byte[]`) | Source `JavaFileObject` **và** output `JavaFileManager` |
-| Chuỗi nguồn + output ở RAM + class loader | **RAM** | **RAM** | Thêm cơ chế nạp class riêng nếu thực sự cần chạy |
+| Regular file compilation | Disk | Disk | Use standard file manager |
+| **Source string + standard file manager** | **RAM as `String`** | Usually **disk** when `-d` is configured | `StringSource` / `SimpleJavaFileObject` for input |
+| Source string + custom output file manager | **RAM** | **RAM** (e.g. `byte[]`) | Source `JavaFileObject` **and** output `JavaFileManager` |
+| Source string + RAM output + class loader | **RAM** | **RAM** | Add custom class loading mechanism if execution is actually needed |
 
-`SimpleJavaFileObject` dùng cho source chỉ làm nhiệm vụ “đưa mã nguồn từ `String` cho compiler”. Nó **không tự hứa** output nằm trong bộ nhớ. Ví dụ đầy đủ ở mục 5 chứng minh sự khác biệt này bằng `Files.exists(...Greeter.class)`.
+`SimpleJavaFileObject` used for source only performs the job of "feeding source code from a `String` to the compiler." It **does not promise** that the output stays in memory. The full example in Section 5 proves this difference with `Files.exists(...Greeter.class)`.
 
-Nếu cần lấy trực tiếp bytecode `byte[]` mà không tạo file `.class`, có thể:
+If you need to capture bytecode `byte[]` directly without creating `.class` files, you can:
 
-1. Dùng `ForwardingJavaFileManager<StandardJavaFileManager>` để bọc standard file manager.
-2. Override `getJavaFileForOutput(...)` và trả một `JavaFileObject` loại `Kind.CLASS`.
-3. Ở object output đó, override `openOutputStream()` để ghi vào `ByteArrayOutputStream`.
-4. Lưu các byte theo **binary name của class** vào map do ứng dụng quản lý; xử lý cả inner/anonymous classes khi xuất hiện.
-5. Nếu cần chạy class vừa tạo, tạo class loader có chính sách riêng để `defineClass` từ bytecode đó. Bước này độc lập với JSR 199.
+1. Use `ForwardingJavaFileManager<StandardJavaFileManager>` to wrap the standard file manager.
+2. Override `getJavaFileForOutput(...)` and return a `JavaFileObject` of kind `Kind.CLASS`.
+3. On that output object, override `openOutputStream()` to write into a `ByteArrayOutputStream`.
+4. Store the bytes keyed by the **class binary name** in a map managed by the application; handle inner/anonymous classes as well when they appear.
+5. If you need to run the generated class, create a class loader with an appropriate policy to `defineClass` from that bytecode. This step is independent of JSR 199.
 
-Không bắt buộc phải tự hiện thực output manager nếu bài toán chỉ cần kiểm tra tính hợp lệ mã nguồn, lưu kết quả biên dịch thành file hoặc dùng artifact build chuẩn.
+You do not need to implement an output manager if the problem only requires validating source code syntax, saving compiled results to files, or producing standard build artifacts.
 
-## 9. Shortcut hiện đại: `SimpleJavaFileObject.forSource(...)` trên JDK 23+
+## 9. Modern Shortcut: `SimpleJavaFileObject.forSource(...)` on JDK 23+
 
-**Từ Java 23**, `SimpleJavaFileObject` có thêm static factory method:
+**Starting in Java 23**, `SimpleJavaFileObject` includes a static factory method:
 
 ```java
 JavaFileObject source = SimpleJavaFileObject.forSource(
@@ -402,137 +402,137 @@ JavaFileObject source = SimpleJavaFileObject.forSource(
         "package demo; public class Greeter {}");
 ```
 
-Đây là một **đoạn API dành riêng cho JDK 23+**, không đưa vào ví dụ Java 17 phía trên. Để dùng, import `java.net.URI`, `javax.tools.JavaFileObject` và `javax.tools.SimpleJavaFileObject`.
+This is a **JDK 23+ specific API snippet**, omitted from the Java 17 example above. To use it, import `java.net.URI`, `javax.tools.JavaFileObject`, and `javax.tools.SimpleJavaFileObject`.
 
-Factory này tạo `JavaFileObject` dạng `Kind.SOURCE` với `URI` và nội dung `String` bạn truyền vào. Nó giải quyết trường hợp phổ biến cần biểu diễn mã nguồn bằng chuỗi **mà không phải tự viết subclass chỉ để override `getCharContent(...)`**.
+This factory creates a `Kind.SOURCE` `JavaFileObject` with the `URI` and `String` content you provide. It solves the common case of representing source code as a string **without writing a custom subclass just to override `getCharContent(...)`**.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Tự viết `StringSource extends SimpleJavaFileObject` | `SimpleJavaFileObject.forSource(...)` |
+| Criterion | Custom `StringSource extends SimpleJavaFileObject` | `SimpleJavaFileObject.forSource(...)` |
 | --- | --- | --- |
-| Mục tiêu | Biểu diễn mã nguồn dưới dạng `JavaFileObject` | Cùng mục tiêu |
-| JDK | Chạy với JDK 17+ và những JDK trước có `SimpleJavaFileObject` | **Chỉ JDK 23+** |
-| Cách cung cấp nội dung | Override `getCharContent(...)` | Truyền `String content` vào factory |
-| Tùy biến thêm hành vi | Có thể override phương thức bổ sung khi thật sự cần | Phù hợp với nguồn chuỗi đơn giản |
-| Có tự ghi `.class` vào bộ nhớ không? | Không | Không |
+| Goal | Represent source code as `JavaFileObject` | Same goal |
+| JDK | Runs on JDK 17+ and earlier JDKs with `SimpleJavaFileObject` | **JDK 23+ only** |
+| How content is supplied | Override `getCharContent(...)` | Pass `String content` to the factory |
+| Additional customization | Can override extra methods when truly needed | Suitable for simple string sources |
+| Automatically writes `.class` to memory? | No | No |
 
-Cả hai cách đều **còn giá trị hiện nay**. Nếu chạy trên JDK 23+ và chỉ cần một source chứa chuỗi, `forSource(...)` là cách gọn, phù hợp API mới. Nếu ứng dụng giữ baseline Java 17/21 hoặc cần đặc tính riêng, subclass `SimpleJavaFileObject` vẫn là cách đúng, được tài liệu Java Compiler API mô tả.
+Both approaches remain **valid today**. If running on JDK 23+ and you only need a string-backed source, `forSource(...)` is concise and idiomatic for the newer API. If the application maintains a Java 17/21 baseline or needs custom behavior, subclassing `SimpleJavaFileObject` remains the right approach as documented by the Java Compiler API.
 
-**Không dùng `forSource(...)` trong mã cần biên dịch trên JDK 17/21:** phương thức chưa tồn tại ở các bản đó, nên sẽ báo lỗi biên dịch.
+**Do not use `forSource(...)` in code that must compile on JDK 17/21:** the method does not exist in those releases, so compilation will fail.
 
-## 10. Character encoding, tính bất biến và vòng đời dữ liệu
+## 10. Character Encoding, Immutability, and Data Lifecycle
 
-### 10.1. Vì sao `getCharContent(boolean)` gần như luôn trả thẳng `String`?
+### 10.1. Why Does `getCharContent(boolean)` Almost Always Return the `String` Directly?
 
-`String` đã là chuỗi ký tự Java. Khi compiler lấy `CharSequence`, không có bước giải mã bytes từ tệp nguồn; tham số `ignoreEncodingErrors` trong phương thức này không buộc bạn tự mô phỏng lỗi UTF-8 nếu không hề nhận bytes.
+A `String` is already a Java character sequence. When the compiler retrieves `CharSequence`, there is no step decoding bytes from a source file; the `ignoreEncodingErrors` parameter in this method does not force you to simulate UTF-8 errors if you never received raw bytes.
 
-Nếu source đến từ file tải lên hoặc network, **bước chuyển bytes → String** diễn ra trước khi tạo `StringSource`. Ở bước đó, ứng dụng phải chủ động chọn charset và xử lý invalid encoding. Chuyển bytes sai thành String rồi đưa cho compiler không thể được sửa chỉ bằng `getCharContent(...)`.
+If the source comes from an uploaded file or network stream, **the bytes -> String conversion step** happens before creating `StringSource`. At that step, the application must explicitly choose the charset and handle invalid encodings. Decoding bytes wrongly into a String and then handing it to the compiler cannot be fixed solely inside `getCharContent(...)`.
 
-### 10.2. Không thay đổi source trong lúc biên dịch
+### 10.2. Do Not Mutate the Source During Compilation
 
-Khi giữ `private final String code`, một compilation unit đọc cùng nội dung giữa các lần compiler gọi `getCharContent(...)`. Đừng dùng `StringBuilder` chia sẻ có thể bị sửa từ luồng khác để trả `CharSequence`: nội dung thay đổi giữa chừng làm lỗi khó tái hiện.
+By keeping `private final String code`, a compilation unit reads the exact same content across calls to `getCharContent(...)` by the compiler. Do not use a shared `StringBuilder` that could be modified from another thread to return a `CharSequence`: changing content mid-compilation produces hard-to-reproduce errors.
 
-Nếu người dùng sửa tài liệu trong IDE, tạo một `StringSource` mới cho snapshot mới. Một compilation task thực hiện trên bộ source snapshot đã xác định; không dựa vào việc “cập nhật String bên trong” giữa quá trình compile.
+If a user edits a document in an IDE, create a new `StringSource` for the new snapshot. A compilation task operates on a fixed set of source snapshots; do not rely on "updating the inner String" mid-compilation.
 
-### 10.3. URI không phải quyền truy cập tệp
+### 10.3. A URI Is Not File Access Permission
 
-`string:///demo/Greeter.java` không cấp quyền filesystem. URI này chủ yếu là định danh và gợi ý tên, dùng trong diagnostics và tương thích tên lớp. Nếu ứng dụng dùng nhiều tab/tài liệu có cùng tên class, cần quản lý mapping theo request hoặc context; không suy đoán rằng URI duy nhất toàn hệ thống.
+`string:///demo/Greeter.java` does not grant filesystem permissions. This URI is primarily an identifier and naming hint used in diagnostics and class name matching. If an application has multiple tabs/documents with the same class name, it must manage mapping per request or context; do not assume URIs are globally unique across the system.
 
-### 10.4. Quản lý giới hạn bộ nhớ
+### 10.4. Managing Memory Limits
 
-Dùng chuỗi tránh các tệp source tạm, nhưng compiler vẫn tiêu tốn bộ nhớ cho parse tree, symbol table và bytecode. Nhiều source lớn, nhiều request đồng thời hoặc giữ `DiagnosticCollector`/`JavaFileObject` quá lâu có thể gây áp lực lên heap. Giới hạn kích thước source, số lượng compilation unit và concurrency theo yêu cầu sản phẩm.
+Using strings avoids temporary source files, but the compiler still consumes memory for parse trees, symbol tables, and bytecode. Many large sources, high concurrency, or retaining `DiagnosticCollector`/`JavaFileObject` instances too long can put pressure on the heap. Limit source size, number of compilation units, and concurrency according to product requirements.
 
-## 11. Thiết kế integration để bảo trì lâu dài
+## 11. Integration Design for Long-Term Maintainability
 
-Một phương án đóng gói trong backend hoặc IDE:
+One way to structure this in a backend or IDE:
 
 ```text
 CompileRequest
   - sourceUnits: [{binaryName, content}]
   - targetRelease: 17
-  - dependencies: danh sách classpath/module-path được chấp thuận
+  - dependencies: list of approved classpath/module-path entries
 
 CompileService
-  - kiểm tra compiler runtime
-  - tạo JavaFileObject từ mỗi source String
-  - chọn file manager, output và options
-  - gọi compilation task
-  - chuẩn hóa diagnostics
+  - verify runtime compiler availability
+  - create JavaFileObject from each source String
+  - select file manager, output, and options
+  - invoke compilation task
+  - normalize diagnostics
 
 CompileResult
   - success
   - diagnostics: [{sourceId, line, column, kind, message}]
-  - artifacts hoặc thông tin vị trí output
+  - artifacts or output location info
 ```
 
-Đây là thiết kế **minh họa của ứng dụng**, không phải các class có sẵn trong Java Compiler API.
+This is an **illustrative application design**, not built-in classes in the Java Compiler API.
 
-Một lần biên dịch có thể bao gồm nhiều đơn vị nguồn; hãy truyền `List<JavaFileObject>` vào một task khi chúng cần được kiểm tra cùng nhau. Không dùng một URI ảo như “Source.java” cho mọi tệp rồi mong diagnostics chỉ ra chính xác tài liệu nào sai.
+A single compilation pass can include multiple source units; pass a `List<JavaFileObject>` to one task when they must be checked together. Do not use a single virtual URI like "Source.java" for every file and expect diagnostics to pinpoint which document failed.
 
-Với nhiều phiên làm việc, mỗi request nên có tên nguồn và output riêng, collector riêng và cơ chế quản lý file manager rõ ràng. Nếu source phụ thuộc thư viện ngoài, cấu hình `--class-path`/`--module-path` thay vì mặc định compiler luôn nhìn thấy toàn bộ dependency đang chạy trong service host.
+Across multiple sessions, each request should have its own source names and output, its own collector, and clear file manager lifecycle management. If sources depend on external libraries, configure `--class-path`/`--module-path` instead of assuming the compiler always sees every dependency running inside the service host.
 
-Khi dùng Java Module System, API nằm trong module chuẩn `java.compiler`, còn compiler hệ thống thường được cung cấp bởi `jdk.compiler`. Ứng dụng named module có thể cần `requires java.compiler;`; runtime image cắt gọn có thể không chứa compiler, khi đó `ToolProvider.getSystemJavaCompiler()` trả `null`.
+When using the Java Module System, the API lives in the standard module `java.compiler`, while the system compiler is usually provided by `jdk.compiler`. A named-module application may need `requires java.compiler;`; a trimmed runtime image might lack the compiler, in which case `ToolProvider.getSystemJavaCompiler()` returns `null`.
 
-## 12. An toàn khi nhận source từ người dùng
+## 12. Security When Accepting User-Supplied Source
 
-**Biên dịch không tự chạy `main()`**, nhưng không vì thế mà có thể xem quá trình compile mã tùy ý là hoàn toàn an toàn.
+**Compiling does not automatically run `main()`**, but that does not mean compiling arbitrary code can be treated as completely safe.
 
-- `-proc:none` trong ví dụ chủ động vô hiệu hóa annotation processing không cần thiết. Nếu bật annotation processor/plugin tùy ý, một số mã có thể **chạy trong quá trình compile**.
-- Mã nguồn lớn hoặc được tạo có chủ ý gây tải có thể dùng nhiều CPU, RAM hoặc không gian lưu trữ. Cần giới hạn tài nguyên và số lượng request.
-- Không nhận tùy ý các compiler options, processor path, classpath hoặc đường dẫn output từ người dùng rồi đưa thẳng vào task trong môi trường có quyền cao.
-- Nếu cần **thực thi** bytecode do người dùng cung cấp, hãy dùng tiến trình/container tách biệt với quyền hạn và giới hạn phù hợp. **Nạp class tùy ý vào JVM của server** chỉ vì compile thành công là thiết kế rủi ro.
-- Dùng output tạm cô lập theo request và xóa đúng phạm vi sở hữu. Nếu một luồng ghi output file trùng với luồng khác, kết quả và diagnostics khó tin cậy.
-- Chọn `--release` tương thích với JDK compiler được triển khai. Đừng nhầm biên dịch cho target Java 17 với việc runtime host đang chạy Java 17.
+- `-proc:none` in the example intentionally disables unnecessary annotation processing. If arbitrary annotation processors/plugins are enabled, code can **execute during compilation**.
+- Huge or crafted source code can consume excessive CPU, RAM, or disk space. Enforce resource and request rate limits.
+- Do not accept arbitrary compiler options, processor paths, classpaths, or output paths from users and pass them straight into a task in a privileged environment.
+- If you need to **execute** user-provided bytecode, use an isolated process/container with appropriate permissions and limits. **Loading arbitrary classes into the server JVM** just because compilation succeeded is a risky design.
+- Use isolated temporary output per request and delete it within the proper ownership scope. If one thread writes output files colliding with another thread, results and diagnostics become unreliable.
+- Choose `--release` compatible with the deployed JDK compiler. Do not confuse compiling for target Java 17 with the host runtime actually running Java 17.
 
-`SimpleJavaFileObject` giúp biểu diễn input; nó **không cung cấp sandbox** và không chịu trách nhiệm bảo vệ runtime.
+`SimpleJavaFileObject` helps represent input; it **does not provide a sandbox** and is not responsible for protecting the runtime.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách khắc phục |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `getCharContent(...)` ném `UnsupportedOperationException` | Tạo `SimpleJavaFileObject` nhưng chưa override nội dung nguồn. | Subclass và override `getCharContent(...)` hoặc trên JDK 23+ dùng `forSource(...)`. |
-| Compiler báo sai tên file/class | URI `.java` không khớp với public top-level type. | Đặt đúng binary name, package, URI và `Kind.SOURCE`. |
-| `getTask(...)` từ chối compilation units | Đưa `Kind.CLASS`/loại khác vào danh sách source. | Mỗi unit đại diện cho source Java phải có `Kind.SOURCE`. |
-| Compiler không thấy dependency của source | Classpath/module path hoặc các compilation units thiếu. | Truyền đủ nguồn, `--class-path`/`--module-path` thích hợp. |
-| `getSystemJavaCompiler()` là `null` | Runtime image không có compiler. | Dùng JDK image có `jdk.compiler` hoặc triển khai compiler phù hợp. |
-| Mã compile được nhưng `Greeter.class` không nằm trên disk dự kiến | File manager/output options khác kỳ vọng. | Kiểm tra `-d` và vị trí output; có thể output đang ở RAM nếu custom file manager. |
-| Tưởng dùng `StringSource` nghĩa là output chắc chắn trong RAM | Mới chỉ thay thế **source Java input**. | Thêm output file manager nếu cần `byte[]` ở bộ nhớ. |
-| Diagnostic không trỏ đúng tab mã nguồn | Dùng URI trùng nhau hoặc gán source id thiếu nhất quán. | Gắn URI/identity theo tên đầy đủ và context của request. |
-| `forSource(...)` không biên dịch trên JDK 17/21 | Đây là API thêm từ JDK 23. | Dùng subclass như ví dụ chính trên JDK 17/21. |
-| Kết quả phụ thuộc ngôn ngữ thông báo | Parse text `getMessage()` theo một ngôn ngữ cụ thể. | Ưu tiên `Kind`, source, dòng/cột; coi message là mô tả. |
+| `getCharContent(...)` throws `UnsupportedOperationException` | Created `SimpleJavaFileObject` without overriding source content. | Subclass and override `getCharContent(...)`, or on JDK 23+ use `forSource(...)`. |
+| Compiler reports wrong file/class name | `.java` URI does not match the public top-level type. | Set matching binary name, package, URI, and `Kind.SOURCE`. |
+| `getTask(...)` rejects compilation units | Passed `Kind.CLASS`/another kind in the source list. | Every unit representing Java source must have `Kind.SOURCE`. |
+| Compiler cannot find source dependencies | Missing classpath/module path or compilation units. | Pass all required sources and appropriate `--class-path`/`--module-path`. |
+| `getSystemJavaCompiler()` is `null` | Runtime image lacks the compiler. | Use a JDK image containing `jdk.compiler` or deploy an appropriate compiler. |
+| Code compiles, but `Greeter.class` is not at the expected disk path | File manager/output options differ from expectations. | Check `-d` and output location; output may be in RAM if using a custom file manager. |
+| Assumed `StringSource` guarantees output is in RAM | Only replaced the **Java source input**. | Add a custom output file manager if you need `byte[]` in memory. |
+| Diagnostic points to the wrong source tab | Reused identical URIs or assigned source IDs inconsistently. | Assign URI/identity based on full name and request context. |
+| `forSource(...)` fails to compile on JDK 17/21 | This API was added in JDK 23. | Use the subclass approach as in the main example on JDK 17/21. |
+| Results depend on message language | Parsed `getMessage()` text for a specific locale. | Prefer `Kind`, source, and line/column; treat message as descriptive text. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `SimpleJavaFileObject` đã có constructor nhận URI và `Kind.SOURCE`. Có đủ để compiler đọc source String chưa?
+**Question 1.** `SimpleJavaFileObject` already has a constructor taking a URI and `Kind.SOURCE`. Is that enough for the compiler to read a String source?
 
-**Đáp:** Chưa. Với subclass tự viết cần override `getCharContent(...)` để trả nội dung. Triển khai mặc định của lớp nền ném `UnsupportedOperationException`.
+**Answer:** No. With a custom subclass, you must override `getCharContent(...)` to return the content. The base class's default implementation throws `UnsupportedOperationException`.
 
-**Câu 2.** Tạo `new StringSource("demo.Greeter", code)` có tạo tệp `demo/Greeter.java` trong thư mục dự án không?
+**Question 2.** Does creating `new StringSource("demo.Greeter", code)` create a `demo/Greeter.java` file in the project directory?
 
-**Đáp:** Không. `string:///demo/Greeter.java` là URI định danh ảo. Source nằm trong biến `String` được trả qua `getCharContent(...)`.
+**Answer:** No. `string:///demo/Greeter.java` is a virtual identifier URI. The source resides in the `String` variable returned by `getCharContent(...)`.
 
-**Câu 3.** Nếu compile thành công, có nghĩa `.class` cũng đã ở RAM?
+**Question 3.** If compilation succeeds, does that mean `.class` is also in RAM?
 
-**Đáp:** Không. Phải xem `JavaFileManager` và tùy chọn output. Standard file manager với `-d` ghi file `.class` ra thư mục; lưu class trong RAM cần file manager output tùy biến.
+**Answer:** No. You must check the `JavaFileManager` and output options. The standard file manager with `-d` writes `.class` files to a directory; keeping classes in RAM requires a custom output file manager.
 
-**Câu 4.** Đâu là thời điểm thực sự biên dịch?
+**Question 4.** When does compilation actually happen?
 
-**Đáp:** `compiler.getTask(...)` tạo `CompilationTask`; gọi `task.call()` mới chạy task.
+**Answer:** `compiler.getTask(...)` creates the `CompilationTask`; calling `task.call()` actually runs the task.
 
-**Câu 5.** Vì sao URI và package/public class nên nhất quán?
+**Question 5.** Why should the URI and package/public class be consistent?
 
-**Đáp:** Compiler dùng tên compilation unit để kiểm tra quy tắc tên file/class và hỗ trợ diagnostics. Sự không nhất quán có thể gây lỗi hoặc làm sai ánh xạ lỗi về tài liệu nguồn.
+**Answer:** The compiler uses the compilation unit name to check file/class naming rules and support diagnostics. Inconsistency can cause errors or mis-map errors back to source documents.
 
-**Câu 6.** Muốn tạo `JavaFileObject` từ `String` trên JDK 24 mà không cần subclass, nên dùng gì?
+**Question 6.** To create a `JavaFileObject` from a `String` on JDK 24 without subclassing, what should you use?
 
-**Đáp:** `SimpleJavaFileObject.forSource(URI, String)`, được bổ sung từ JDK 23. Nếu phải chạy trên JDK 17/21, sử dụng lớp `StringSource` như bài thực hành.
+**Answer:** `SimpleJavaFileObject.forSource(URI, String)`, added in JDK 23. If the code must run on JDK 17/21, use the `StringSource` class as in the hands-on lesson.
 
-## Tài liệu chuẩn đang áp dụng
+## Applicable Official Documentation
 
-- [Java SE 26 — `SimpleJavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): constructor, `getCharContent(...)`, `isNameCompatible(...)` và `forSource(...)` (từ Java 23).
-- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): ví dụ chính thức biểu diễn source trong String, `getTask(...)`, diagnostics và file manager.
-- [Java SE 26 — `JavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileObject.html): contract của `Kind` và compilation unit.
-- [Java SE 26 — `ToolProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ToolProvider.html): compiler hệ thống.
-- [Java SE 26 — `ForwardingJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): nền tảng mở rộng output manager khi cần bytecode lưu trong RAM.
+- [Java SE 26 — `SimpleJavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): constructor, `getCharContent(...)`, `isNameCompatible(...)`, and `forSource(...)` (since Java 23).
+- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): official example representing source in a String, `getTask(...)`, diagnostics, and file manager.
+- [Java SE 26 — `JavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileObject.html): `Kind` contract and compilation unit abstraction.
+- [Java SE 26 — `ToolProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ToolProvider.html): system compiler lookup.
+- [Java SE 26 — `ForwardingJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): foundation for extending the output manager when bytecode needs to be stored in RAM.
 
-**Ghi nhớ:** Khi mã Java chỉ tồn tại trong một chuỗi, hãy biến nó thành `JavaFileObject` loại `SOURCE` với URI ảo và `getCharContent(...)`. `SimpleJavaFileObject` là lớp nền gọn và hiện hành; `forSource(...)` là đường tắt từ JDK 23. Với bài toán **biên dịch hoàn toàn trong RAM**, còn phải kiểm soát **nơi compiler ghi `.class`**, vì source ở bộ nhớ **không tự đồng nghĩa output ở bộ nhớ**.
+**Key takeaway:** When Java code exists only in a string, turn it into a `JavaFileObject` of kind `SOURCE` with a virtual URI and `getCharContent(...)`. `SimpleJavaFileObject` is the clean, current base class; `forSource(...)` is the shortcut from JDK 23 onward. For **fully in-RAM compilation**, you must also control **where the compiler writes `.class` files**, because in-memory source **does not automatically mean in-memory output**.

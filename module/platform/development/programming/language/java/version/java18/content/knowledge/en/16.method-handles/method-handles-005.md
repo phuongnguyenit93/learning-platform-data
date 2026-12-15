@@ -1,23 +1,23 @@
-# findVirtual(): receiver là tham số đầu tiên và lời gọi vẫn có virtual dispatch
+# findVirtual(): Receiver as the First Parameter and Virtual Dispatch Preserved
 
-> **Chương:** MethodHandle  
-> **Module:** `JAVA_VERSION_JAVA18` — khám phá các hợp đồng API Java còn hữu ích trên JDK hiện đại, bao gồm `MethodHandles.Lookup`, `MethodType` và phương thức `MethodHandle.invokeExact()`. Ví dụ sử dụng API được hỗ trợ từ Java 18 trở lên.
+> **Chapter:** MethodHandle  
+> **Module:** `JAVA_VERSION_JAVA18` — exploring Java API contracts still useful on modern JDKs, including `MethodHandles.Lookup`, `MethodType`, and `MethodHandle.invokeExact()`. Examples use APIs supported from Java 18 onward.
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo `MethodHandle` bằng `MethodHandles.Lookup.findVirtual()` và đọc đúng chữ ký của nó.
-2. Giải thích tại sao **receiver là tham số đầu tiên của handle**, dù receiver không nằm trong danh sách tham số khai báo của phương thức Java.
-3. Chứng minh rằng handle trỏ tới phương thức instance vẫn thực hiện **virtual dispatch**: khi subclass override, implementation được gọi phụ thuộc đối tượng nhận thực tế.
-4. Phân biệt **kiểu receiver trong `MethodType`**, **kiểu tĩnh tại call site** và **kiểu thực tế của object khi chạy**.
-5. Hiểu `invokeExact()`, `invoke()`, `bindTo()` và các lỗi thường gặp mà không lẫn lộn kiểm tra chữ ký với dispatch.
+1. Create a `MethodHandle` via `MethodHandles.Lookup.findVirtual()` and read its signature correctly.
+2. Explain why the **receiver is the handle's first parameter**, even though the receiver is absent from the Java method's declared parameter list.
+3. Demonstrate that a handle pointing to an instance method still performs **virtual dispatch**: when a subclass overrides it, the executed implementation depends on the actual receiver instance.
+4. Distinguish the **receiver type in `MethodType`**, the **static type at the call site**, and the **actual runtime class of the object**.
+5. Understand `invokeExact()`, `invoke()`, `bindTo()`, and common pitfalls without confusing signature checking with dispatch.
 
-## 1. findVirtual() tìm phương thức instance như thế nào?
+## 1. How Does findVirtual() Look Up an Instance Method?
 
-`MethodHandles.Lookup.findVirtual(Class<?> refc, String name, MethodType type)` tìm một **phương thức instance có thể gọi theo quy tắc virtual invocation** trên kiểu tham chiếu `refc`.
+`MethodHandles.Lookup.findVirtual(Class<?> refc, String name, MethodType type)` locates an **instance method invocable under virtual invocation rules** on the reference type `refc`.
 
-Ví dụ:
+Example:
 
 ```java
 class Animal {
@@ -27,7 +27,7 @@ class Animal {
 }
 ```
 
-Ta tạo handle (giả sử `Animal` truy cập được từ `Lookup`):
+Create the handle (assuming `Animal` is accessible from `Lookup`):
 
 ```java
 MethodHandle speak = MethodHandles.lookup().findVirtual(
@@ -36,21 +36,21 @@ MethodHandle speak = MethodHandles.lookup().findVirtual(
         MethodType.methodType(String.class, String.class));
 ```
 
-Ba đối số của `findVirtual` có ý nghĩa:
+Meaning of the three arguments to `findVirtual`:
 
-| Đối số | Giá trị | Ý nghĩa |
+| Argument | Value | Meaning |
 | --- | --- | --- |
-| `refc` | `Animal.class` | Kiểu tham chiếu dùng để tìm phương thức và xác định kiểu receiver trong handle |
-| `name` | `"speak"` | Tên phương thức muốn tìm |
-| `type` | `MethodType.methodType(String.class, String.class)` | **Kiểu trả về `String`** và **một tham số khai báo kiểu `String`**; chưa có receiver |
+| `refc` | `Animal.class` | Reference type used to look up the method and determine the receiver type in the handle |
+| `name` | `"speak"` | Name of the method to find |
+| `type` | `MethodType.methodType(String.class, String.class)` | **Return type `String`** and **one declared parameter of type `String`**; no receiver yet |
 
-Khi lookup thành công, `speak.type()` là:
+When lookup succeeds, `speak.type()` is:
 
 ```text
 (Animal,String)String
 ```
 
-Có thể đọc như sau:
+You can read it as:
 
 ```text
      (Animal, String) -> String
@@ -58,35 +58,35 @@ Có thể đọc như sau:
     receiver  message   return
 ```
 
-**Tại sao xuất hiện `Animal`?** Vì handle hoạt động như một hàm nhận cả đối tượng đích và tham số khai báo:
+**Why does `Animal` appear?** Because the handle acts like a function taking both the target object and the declared arguments:
 
 ```java
-// Cú pháp Java thông thường:
-String value = animal.speak("chào");
+// Ordinary Java syntax:
+String value = animal.speak("hello");
 
-// Dạng gọi handle tương ứng:
-String valueViaHandle = (String) speak.invokeExact(animal, "chào");
+// Equivalent handle invocation:
+String valueViaHandle = (String) speak.invokeExact(animal, "hello");
 ```
 
-Ở lời gọi Java trực tiếp, receiver là biểu thức đứng trước dấu chấm. Với `MethodHandle` chưa gắn receiver, đối tượng đó trở thành **tham số số 0** trong `MethodType` của handle. Đây là hợp đồng quan trọng của `findVirtual()`.
+In a direct Java call, the receiver is the expression before the dot. In an unbound `MethodHandle`, that object becomes **parameter index 0** in the handle's `MethodType`. This is a core contract of `findVirtual()`.
 
-**Không thêm `Animal.class` vào `MethodType` truyền cho `findVirtual()`.** Tham số receiver được thêm vào **kiểu của handle trả về**, không được tính là tham số khai báo của `Animal.speak(String)`.
+**Do not add `Animal.class` to the `MethodType` passed to `findVirtual()`.** The receiver parameter is added to the **returned handle's type**, not counted as a declared parameter of `Animal.speak(String)`.
 
-Ví dụ sau tìm sai chữ ký vì đã thêm receiver nhầm vào danh sách tham số khai báo:
+The following example looks up the wrong signature because the receiver was mistakenly added to the declared parameter list:
 
 ```java
-// Sai: tìm phương thức speak(Animal, String), vốn không được khai báo.
+// Wrong: looks for speak(Animal, String), which is not declared.
 lookup.findVirtual(
         Animal.class,
         "speak",
         MethodType.methodType(String.class, Animal.class, String.class));
 ```
 
-Với ví dụ này, lời gọi sẽ ném `NoSuchMethodException` vì method `speak(Animal, String)` không tồn tại.
+In this example, the call throws `NoSuchMethodException` because `speak(Animal, String)` does not exist.
 
-## 2. Handle được tạo trên superclass vẫn gọi bản override của subclass
+## 2. A Handle Created on a Superclass Still Calls Subclass Overrides
 
-Giả sử mở rộng ví dụ:
+Suppose we extend the example:
 
 ```java
 class Dog extends Animal {
@@ -104,43 +104,43 @@ class Cat extends Animal {
 }
 ```
 
-Dù handle được tạo bằng `findVirtual(Animal.class, "speak", ...)`, kiểu thực tế của receiver vẫn quyết định method override nào được thực thi:
+Even though the handle was created with `findVirtual(Animal.class, "speak", ...)`, the actual runtime type of the receiver still determines which overridden method executes:
 
 ```java
 Animal first  = new Dog();
 Animal second = new Cat();
 
-String a = (String) speak.invokeExact(first, "chào");
-String b = (String) speak.invokeExact(second, "chào");
+String a = (String) speak.invokeExact(first, "hello");
+String b = (String) speak.invokeExact(second, "hello");
 
-// a = "Dog: chào"
-// b = "Cat: chào"
+// a = "Dog: hello"
+// b = "Cat: hello"
 ```
 
-Tại sao?
+Why?
 
-- **Lookup** tìm phương thức theo tên, chữ ký và quyền truy cập dựa vào `Animal.class`.
-- **Kiểu handle** giữ receiver là `Animal`: `(Animal,String)String`.
-- **Lần invocation** áp dụng ngữ nghĩa lời gọi virtual. Nếu receiver thực tế là `Dog`, bản override của `Dog` được chọn; nếu là `Cat`, bản override của `Cat` được chọn.
-- Nếu subclass **không override**, implementation kế thừa từ `Animal` được dùng.
+- **Lookup** resolves the method by name, signature, and access privileges based on `Animal.class`.
+- **Handle type** keeps the receiver as `Animal`: `(Animal,String)String`.
+- **Invocation** applies virtual invocation semantics. If the actual receiver is `Dog`, `Dog`'s override is chosen; if `Cat`, `Cat`'s override is chosen.
+- If a subclass **does not override**, the inherited implementation from `Animal` is used.
 
-Kết luận quan trọng: **chữ ký handle cố định nhưng đích override được chọn động theo receiver thực tế**. `MethodType` và virtual dispatch giải quyết hai việc khác nhau.
+Key conclusion: **the handle signature is fixed, while the overridden target is selected dynamically based on the actual receiver**. `MethodType` and virtual dispatch solve two different concerns.
 
 ```mermaid
 flowchart TD
     A["findVirtual(Animal.class, speak, (String)String)"] --> B["Handle: (Animal,String)String"]
-    B --> C{"Receiver thực tế khi invoke"}
+    B --> C{"Actual receiver at invoke"}
     C -->|new Animal| D["Animal.speak(String)"]
     C -->|new Dog| E["Dog.speak(String) override"]
     C -->|new Cat| F["Cat.speak(String) override"]
-    C -->|subclass không override| G["Animal.speak(String) kế thừa"]
+    C -->|non-overriding subclass| G["Inherited Animal.speak(String)"]
 ```
 
-Virtual dispatch ở đây tuân theo quy tắc override của Java. Một phương thức `final` không thể bị subclass override, nên tất cả receiver hợp lệ sẽ dùng implementation không bị thay thế đó. Cơ chế dispatch không khiến `private` hay `static` tự nhiên trở thành các phương thức override.
+Virtual dispatch here follows standard Java overriding rules. A `final` method cannot be overridden by subclasses, so all valid receivers use that non-overridden implementation. Dispatch mechanics do not magically turn `private` or `static` methods into overridden methods.
 
-## 3. Ví dụ hoàn chỉnh: kiểm chứng receiver và virtual dispatch
+## 3. Complete Example: Verifying Receiver and Virtual Dispatch
 
-Tạo một file duy nhất `src/demo/FindVirtualDemo.java`:
+Create a single file `src/demo/FindVirtualDemo.java`:
 
 ```java
 package demo;
@@ -173,7 +173,7 @@ public final class FindVirtualDemo {
     }
 
     public static class Lizard extends Animal {
-        // Không override speak(String).
+        // Does not override speak(String).
     }
 
     public interface Greeting {
@@ -183,7 +183,7 @@ public final class FindVirtualDemo {
     public static class FriendlyGreeting implements Greeting {
         @Override
         public String greet(String name) {
-            return "Xin chào " + name;
+            return "Hello " + name;
         }
     }
 
@@ -209,7 +209,7 @@ public final class FindVirtualDemo {
         System.out.println("lizard=" +
                 (String) speak.invokeExact(lizardAsAnimal, "Mai"));
 
-        // Kiểu tĩnh Dog không khớp receiver Animal của invokeExact.
+        // Static type Dog does not match receiver Animal for invokeExact.
         Dog dog = new Dog();
         try {
             String unused = (String) speak.invokeExact(dog, "Mai");
@@ -218,16 +218,16 @@ public final class FindVirtualDemo {
             System.out.println("exact.dogTyped=WrongMethodTypeException");
         }
 
-        // invoke(...) có thể thích ứng kiểu tham số Dog -> Animal.
+        // invoke(...) can adapt parameter type Dog -> Animal.
         String adapted = (String) speak.invoke(dog, "Mai");
         System.out.println("invoke.adapted=" + adapted);
 
-        // bindTo gắn receiver, nên handle mới không cần tham số Animal.
+        // bindTo binds the receiver, so the new handle no longer needs Animal.
         MethodHandle bound = speak.bindTo(dog);
         System.out.println("bound.type=" + bound.type());
         System.out.println("bound=" + (String) bound.invokeExact("Mai"));
 
-        // findVirtual cũng hoạt động cho phương thức instance của interface.
+        // findVirtual also works for interface instance methods.
         MethodHandle greet = MethodHandles.publicLookup().findVirtual(
                 Greeting.class,
                 "greet",
@@ -241,14 +241,14 @@ public final class FindVirtualDemo {
 }
 ```
 
-Từ thư mục chứa `src`, dùng JDK 18 trở lên:
+From the directory containing `src`, using JDK 18 or later:
 
 ```sh
 javac -encoding UTF-8 -d out src/demo/FindVirtualDemo.java
 java -cp out demo.FindVirtualDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 lookup.type=(Animal,String)String
@@ -261,20 +261,20 @@ invoke.adapted=Dog: Mai
 bound.type=(String)String
 bound=Dog: Mai
 interface.type=(Greeting,String)String
-interface=Xin chào Mai
+interface=Hello Mai
 ```
 
-Đọc kết quả:
+Reading the output:
 
-1. Cả bốn lời gọi đầu đều dùng **cùng một** `MethodHandle`, có kiểu `(Animal,String)String`. Chỉ receiver thực tế thay đổi. `Dog` và `Cat` override nên chọn method tương ứng; `Lizard` không override nên dùng method của `Animal`.
-2. `exact.dogTyped` minh họa lỗi về **chữ ký tại call site**, không phải lỗi do dispatch. Kiểu tĩnh của biểu thức `dog` là `Dog`, khác tham số đầu `Animal` mà `invokeExact` yêu cầu.
-3. `invoke.adapted` cho thấy `invoke()` có thể thích ứng tham số reference `Dog` sang `Animal`. Sau thích ứng, dispatch vẫn gọi `Dog.speak()`.
-4. `bound.type` cho thấy `bindTo(dog)` đã gắn receiver vào handle và loại tham số receiver khỏi danh sách tham số của handle mới. Nó **không vô hiệu hóa virtual dispatch**: vì đối tượng được gắn là `Dog`, phương thức được thực thi vẫn là `Dog.speak()`.
-5. `interface.type` cho thấy `findVirtual` cũng hỗ trợ phương thức instance của interface; handle nhận `Greeting` là receiver, còn triển khai `FriendlyGreeting` thực hiện lời gọi khi chạy.
+1. All first four calls use the **exact same** `MethodHandle`, with type `(Animal,String)String`. Only the actual receiver changes. `Dog` and `Cat` override, so their respective methods are chosen; `Lizard` does not override, so it uses `Animal`'s method.
+2. `exact.dogTyped` illustrates a **call-site signature error**, not a dispatch error. The static type of the expression `dog` is `Dog`, which differs from the first parameter `Animal` required by `invokeExact`.
+3. `invoke.adapted` shows that `invoke()` can adapt the reference argument `Dog` to `Animal`. After adaptation, dispatch still calls `Dog.speak()`.
+4. `bound.type` shows that `bindTo(dog)` bound the receiver into the handle and removed the receiver parameter from the new handle's parameter list. It **does not disable virtual dispatch**: because the bound object is a `Dog`, the executed method is still `Dog.speak()`.
+5. `interface.type` shows that `findVirtual` also supports interface instance methods; the handle takes `Greeting` as receiver, while the `FriendlyGreeting` implementation executes at runtime.
 
-## 4. Phân biệt ba loại kiểu: refc, kiểu tĩnh và kiểu runtime
+## 4. Distinguishing Three Kinds of Types: refc, Static Type, and Runtime Type
 
-Trong đoạn mã:
+In the snippet:
 
 ```java
 MethodHandle speak = MethodHandles.publicLookup().findVirtual(
@@ -285,66 +285,66 @@ Animal receiver = new Dog();
 String result = (String) speak.invokeExact(receiver, "Mai");
 ```
 
-cần phân biệt:
+we must distinguish:
 
-| Tầng | Giá trị trong ví dụ | Quyết định điều gì? |
+| Layer | Value in Example | What It Determines |
 | --- | --- | --- |
-| `refc` khi lookup | `Animal.class` | Kiểu để phân giải tên, chữ ký, quyền truy cập và receiver type của handle |
-| `MethodType` của handle | `(Animal,String)String` | Hợp đồng đối số/kết quả của handle |
-| Kiểu tĩnh của biểu thức receiver tại call site | `Animal` | Cùng kiểu trả về mong đợi tạo ra chữ ký mà `invokeExact` phải khớp |
-| Kiểu runtime của receiver | `Dog` | Implementation override nào được gọi qua virtual dispatch |
+| `refc` at lookup | `Animal.class` | Type used to resolve name, signature, access rights, and the handle's receiver type |
+| Handle `MethodType` | `(Animal,String)String` | Argument/result contract of the handle |
+| Static type of receiver expression at call site | `Animal` | Together with expected return type, forms the signature that `invokeExact` must match |
+| Runtime type of receiver | `Dog` | Which overridden implementation is invoked via virtual dispatch |
 
-Nếu thay duy nhất phần khai báo:
+If you change only the variable declaration:
 
 ```java
 Dog receiver = new Dog();
 String result = (String) speak.invokeExact(receiver, "Mai");
 ```
 
-lúc này call site yêu cầu chữ ký `(Dog,String)String`. Handle vẫn có kiểu `(Animal,String)String`, nên `invokeExact()` ném `WrongMethodTypeException`. Đây không phải vì `Dog` không phải `Animal`; ngược lại, `Dog` là subtype hợp lệ cho receiver của phương thức Java. Vấn đề là **`invokeExact` yêu cầu chữ ký call site giống hoàn toàn chữ ký handle**, kể cả kiểu receiver.
+now the call site requests signature `(Dog,String)String`. The handle still has type `(Animal,String)String`, so `invokeExact()` throws `WrongMethodTypeException`. This is not because `Dog` isn't an `Animal`; on the contrary, `Dog` is a valid subtype for the Java method's receiver. The issue is that **`invokeExact` requires the call-site signature to match the handle signature completely**, including the receiver type.
 
-Cách sửa đơn giản là khai báo biến dưới kiểu `Animal`, hoặc cast receiver ngay tại call site:
+The simple fix is declaring the variable as `Animal`, or casting the receiver right at the call site:
 
 ```java
 Dog dog = new Dog();
 
 String value = (String) speak.invokeExact((Animal) dog, "Mai");
-// "Dog: Mai" — ép kiểu thay đổi kiểu tĩnh của biểu thức tại call site,
-// không biến instance Dog thành Animal ở runtime.
+// "Dog: Mai" — casting changes the expression's static type at the call site,
+// without turning the Dog instance into an Animal at runtime.
 ```
 
-Ngoài ra, nếu cần chấp nhận chữ ký khác có chuyển đổi hợp lệ, bạn có thể dùng `invoke()` hoặc tạo handle thích ứng thông qua `asType()`. Đừng hiểu các API thích ứng kiểu là cách thay đổi quy tắc override.
+Alternatively, if you need to accept different signatures with valid conversions, you can use `invoke()` or create an adapted handle via `asType()`. Do not view type-adaptation APIs as a way to alter overriding rules.
 
-### Kiểu kết quả cũng là một phần của invokeExact
+### Return Type Is Also Part of invokeExact
 
 ```java
 Animal animal = new Dog();
 
-// Đúng: handle trả về String và call site mong chờ String.
+// Correct: handle returns String and call site expects String.
 String ok = (String) speak.invokeExact(animal, "Mai");
 
-// Sai: call site mong chờ Object, khác kiểu trả về String của handle.
+// Wrong: call site expects Object, differing from the handle's String return type.
 Object wrong = speak.invokeExact(animal, "Mai");
 ```
 
-Lời gọi `wrong` có thể biên dịch do `invokeExact` là phương thức *signature-polymorphic*, nhưng tại runtime nó yêu cầu `(Animal,String)Object`, không khớp `(Animal,String)String`, nên ném `WrongMethodTypeException`.
+The `wrong` call compiles because `invokeExact` is *signature-polymorphic*, yet at runtime it requests `(Animal,String)Object`, which mismatches `(Animal,String)String`, throwing `WrongMethodTypeException`.
 
-## 5. findVirtual khác findStatic(), bindTo() và findSpecial() ở điểm nào?
+## 5. How Does findVirtual Differ from findStatic(), bindTo(), and findSpecial()?
 
-| Cơ chế | Đối tượng/phương thức đích | Receiver trong handle | Hành vi chọn implementation |
+| Mechanism | Target / Object | Receiver in Handle | Implementation Selection Behavior |
 | --- | --- | --- | --- |
-| `findVirtual(Animal.class, "speak", (String)String)` | Phương thức instance, theo cơ chế virtual | Có: `Animal` đứng đầu | Áp dụng override theo receiver runtime |
-| `findStatic(Utility.class, "format", (String)String)` | Phương thức `static` | Không có receiver | Gọi static method đã được phân giải, không virtual dispatch |
-| `speak.bindTo(dog)` | Một handle có receiver đã gắn vào object cụ thể | Receiver bị ràng buộc, không còn là đối số call site | Vẫn dùng ngữ nghĩa của handle gốc; ở đây chọn override của `Dog` |
-| `findSpecial(...)` | Lời gọi có ngữ nghĩa `invokespecial` khi caller có quyền phù hợp | Có receiver theo hợp đồng special invocation | Có thể gọi implementation đặc biệt như `super`, tuân điều kiện truy cập và ngữ cảnh lookup |
+| `findVirtual(Animal.class, "speak", (String)String)` | Instance method, via virtual mechanism | Yes: `Animal` first | Applies overrides based on runtime receiver |
+| `findStatic(Utility.class, "format", (String)String)` | `static` method | No receiver | Calls resolved static method, no virtual dispatch |
+| `speak.bindTo(dog)` | A handle with receiver bound to a specific object | Receiver is bound, no longer a call-site argument | Retains the original handle's semantics; here chooses `Dog`'s override |
+| `findSpecial(...)` | Call with `invokespecial` semantics when caller has appropriate access | Has receiver per special invocation contract | Can invoke a specific implementation such as `super`, subject to access conditions and lookup context |
 
-`findSpecial()` là API khác, dành cho ngữ nghĩa lời gọi đặc biệt và có quy tắc quyền truy cập chặt chẽ; không nên thay `findVirtual()` bằng `findSpecial()` chỉ để cố “khóa” một implementation khi chưa hiểu hợp đồng caller và superclass.
+`findSpecial()` is a separate API for special invocation semantics and carries strict access rules; do not replace `findVirtual()` with `findSpecial()` merely to try to "lock in" an implementation without understanding caller and superclass contracts.
 
-Tương tự, `bindTo()` không giống `findStatic()`. Sau khi gắn một `Dog` vào handle `speak`, handle mới có chữ ký `(String)String`, nhưng vẫn gọi **phương thức instance** trên object `Dog` đã gắn. Việc không còn receiver trong danh sách đối số chỉ phản ánh bước *binding*.
+Similarly, `bindTo()` is not like `findStatic()`. After binding a `Dog` to the `speak` handle, the new handle has signature `(String)String`, yet still invokes an **instance method** on the bound `Dog` object. The absence of the receiver from the argument list simply reflects the *binding* step.
 
-### Khi findVirtual được gọi trên subclass
+### When findVirtual Is Called on a Subclass
 
-Bạn cũng có thể tạo:
+You can also create:
 
 ```java
 MethodHandle dogHandle = MethodHandles.publicLookup().findVirtual(
@@ -353,52 +353,52 @@ MethodHandle dogHandle = MethodHandles.publicLookup().findVirtual(
         MethodType.methodType(String.class, String.class));
 ```
 
-`dogHandle.type()` là `(Dog,String)String`: receiver bây giờ được khai báo là `Dog` vì `refc` là `Dog.class`. Nếu một subclass của `Dog` tiếp tục override `speak()`, handle này vẫn tuân thủ virtual dispatch đối với receiver subtype đó. Kiểu receiver của handle xác định loại đối tượng được chấp nhận tại call site, không buộc runtime chỉ gọi implementation khai báo tại `Dog`.
+`dogHandle.type()` is `(Dog,String)String`: the receiver is now declared as `Dog` because `refc` is `Dog.class`. If a subclass of `Dog` further overrides `speak()`, this handle still honors virtual dispatch for that subtype receiver. The handle's receiver type constrains what objects are accepted at the call site, rather than forcing runtime execution to call only the implementation declared on `Dog`.
 
-## 6. Tra cứu, kiểm tra quyền và ngoại lệ
+## 6. Lookup, Access Checks, and Exceptions
 
-Có hai nhóm sự cố cần phân biệt: **không tạo được handle** và **không gọi được handle hợp lệ**.
+Two categories of failures must be distinguished: **failing to create a handle** and **failing to invoke a valid handle**.
 
-### Lúc findVirtual()
+### During findVirtual()
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.publicLookup();
 
-// Nếu không có phương thức tương ứng:
+// If no matching method exists:
 lookup.findVirtual(
         Animal.class, "doesNotExist",
         MethodType.methodType(String.class, String.class));
 // -> NoSuchMethodException
 ```
 
-`findVirtual()` có thể ném `NoSuchMethodException` khi không tìm thấy phương thức khớp; hoặc `IllegalAccessException` khi lookup không có quyền truy cập phương thức đã chọn. Việc class có phương thức `private` với đúng tên không đồng nghĩa `publicLookup()` được phép tạo handle để gọi nó.
+`findVirtual()` can throw `NoSuchMethodException` when no matching method is found, or `IllegalAccessException` when the lookup lacks permission to access the selected method. The mere presence of a `private` method with the right name does not mean `publicLookup()` is allowed to create a handle for it.
 
-`Lookup` mang quyền truy cập gắn với ngữ cảnh tạo. `publicLookup()` phù hợp với public API công khai có thể truy cập được; `MethodHandles.lookup()` mang quyền của lớp caller theo hợp đồng API; `privateLookupIn()` có thể cấp quyền lookup sâu khi thỏa điều kiện truy cập và `opens` của named module. Không giả định mọi package nội bộ JDK đều mở cho reflection sâu.
+`Lookup` carries access privileges tied to its creation context. `publicLookup()` suits publicly accessible APIs; `MethodHandles.lookup()` carries the caller class's privileges under the API contract; `privateLookupIn()` can grant deep lookup access when access conditions and named-module `opens` declarations are satisfied. Do not assume internal JDK packages are open for deep reflection.
 
-### Lúc invokeExact() hoặc invoke()
+### During invokeExact() or invoke()
 
-Sau khi handle được tạo thành công:
+Once a handle is created successfully:
 
-- `invokeExact()` kiểm tra chữ ký call site so với `MethodType` của handle; nếu không khớp, ném `WrongMethodTypeException`.
-- `invoke()` dùng cơ chế chuyển kiểu theo `asType()` khi có thể; không bảo đảm mọi kiểu dữ liệu đều chuyển đổi được.
-- Receiver `null` cho phương thức instance có thể dẫn tới `NullPointerException` khi lời gọi thực hiện.
-- Nếu phương thức đích ném ngoại lệ, lời gọi qua `MethodHandle` truyền ngoại lệ đó ra caller, không bọc trong `InvocationTargetException` như `Method.invoke()`.
-- `invokeExact()` và `invoke()` được khai báo `throws Throwable`, nên mã gọi phải có chiến lược xử lý hoặc khai báo phù hợp.
+- `invokeExact()` checks the call-site signature against the handle's `MethodType`; on mismatch, it throws `WrongMethodTypeException`.
+- `invoke()` applies type conversions per `asType()` when possible; not all types are guaranteed to convert.
+- A `null` receiver for an instance method can result in `NullPointerException` when the invocation runs.
+- If the target method throws an exception, invoking via `MethodHandle` propagates that exception to the caller without wrapping it in `InvocationTargetException` as `Method.invoke()` does.
+- `invokeExact()` and `invoke()` are declared `throws Throwable`, so calling code must adopt an appropriate handling or declaration strategy.
 
-| Tín hiệu | Điểm phát sinh thường gặp | Cách kiểm tra |
+| Signal | Common Origin | How to Inspect |
 | --- | --- | --- |
-| `NoSuchMethodException` | `findVirtual` không phân giải được tên/chữ ký | Xác minh `refc`, tên, kiểu trả về và kiểu tham số **không bao gồm receiver** |
-| `IllegalAccessException` | `Lookup` không đủ quyền để tạo handle | Xem modifier, package, module, `exports`/`opens` và lookup class |
-| `WrongMethodTypeException` | `invokeExact` nhận chữ ký call site không khớp | In `handle.type()`, kiểm tra kiểu tĩnh của receiver, tham số và **kiểu kết quả** |
-| `ClassCastException` | Một phép chuyển đổi reference không hợp lệ trong đường thích ứng kiểu, tùy cơ chế invocation | Kiểm tra kiểu thực tế của object và các adapter |
-| `NullPointerException` | Lời gọi instance trên receiver `null` (hoặc do mã đích tự ném) | Kiểm tra receiver và stack trace |
-| Ngoại lệ từ thân `speak()` | Bản override được gọi phát sinh lỗi | Xử lý theo hợp đồng method đích, giữ nguyên chuỗi nguyên nhân |
+| `NoSuchMethodException` | `findVirtual` cannot resolve name/signature | Verify `refc`, name, return type, and parameter types **excluding receiver** |
+| `IllegalAccessException` | `Lookup` lacks permission to create handle | Check modifiers, package, module, `exports`/`opens`, and lookup class |
+| `WrongMethodTypeException` | `invokeExact` receives mismatched call-site signature | Print `handle.type()`, check static types of receiver, parameters, and **return type** |
+| `ClassCastException` | Invalid reference conversion in an adaptation path, depending on invocation mechanism | Check actual object type and adapters |
+| `NullPointerException` | Instance invocation on a `null` receiver (or thrown by target code) | Inspect receiver and stack trace |
+| Exception from `speak()` body | Selected override raised an error | Handle per target method contract, preserving the cause chain |
 
-**Đặc biệt:** `WrongMethodTypeException` không phải bằng chứng rằng virtual dispatch chọn sai subclass. Nó xảy ra do **hợp đồng kiểu tại call site không khớp handle**, có thể xảy ra trước khi method đích bắt đầu chạy.
+**Notably:** `WrongMethodTypeException` is not evidence that virtual dispatch picked the wrong subclass. It arises because the **call-site type contract mismatches the handle**, which can occur before the target method begins executing.
 
-## 7. Áp dụng khi xây dựng cơ chế gọi động
+## 7. Applying This When Building Dynamic Dispatchers
 
-Giả sử một bộ xử lý sự kiện có nhiều implementation cùng kế thừa `EventHandler`:
+Suppose an event processor has multiple implementations extending `EventHandler`:
 
 ```java
 public class EventHandler {
@@ -415,7 +415,7 @@ public class AuditHandler extends EventHandler {
 }
 ```
 
-Hệ thống có thể tạo **một handle** dựa trên base class:
+The system can create **a single handle** based on the base class:
 
 ```java
 MethodHandle dispatch = MethodHandles.publicLookup().findVirtual(
@@ -427,51 +427,51 @@ EventHandler handler = new AuditHandler();
 dispatch.invokeExact(handler, "LOGIN");
 ```
 
-Vì `dispatch.type()` là `(EventHandler,String)void`, kiểu tĩnh của `handler` và argument khớp handle. Tại runtime, `AuditHandler.handle()` được gọi theo virtual dispatch. Có thể đổi sang một implementation khác mà không cần tạo lại handle chỉ vì class của object thay đổi.
+Because `dispatch.type()` is `(EventHandler,String)void`, the static types of `handler` and the argument match the handle. At runtime, `AuditHandler.handle()` is invoked via virtual dispatch. You can swap to another implementation without recreating the handle merely because the object's class changed.
 
-Lưu ý đây là minh họa độc lập, với `EventHandler` và `AuditHandler` đặt trong các tệp Java public class tương ứng khi đưa vào dự án thật. Ví dụ này tập trung vào tính đa hình của handle, không giả định một phương thức instance luôn có hiệu năng tốt hơn lời gọi Java trực tiếp.
+Note that this is a standalone illustration, with `EventHandler` and `AuditHandler` placed in their respective public class Java files in a real project. This example focuses on handle polymorphism, without assuming an instance method handle is always faster than a direct Java call.
 
-### Khi nào nên dùng findVirtual()?
+### When Should You Use findVirtual()?
 
-- Khi method cần gọi là **instance method**, có thể là một phần của API từ lớp cha hoặc interface.
-- Khi hệ thống biết tên/chữ ký tại runtime và cần lưu một handle để gọi lặp lại.
-- Khi muốn giữ **đa hình thông thường của Java** cho các implementation override.
-- Khi có thể xác định và kiểm soát `MethodType`, đặc biệt nếu dùng `invokeExact()`.
+- When the method to invoke is an **instance method**, possibly part of a superclass or interface API.
+- When the system learns the name/signature at runtime and needs to store a handle for repeated invocation.
+- When you want to preserve **standard Java polymorphism** across overriding implementations.
+- When you can determine and control the `MethodType`, especially with `invokeExact()`.
 
-Nếu kiểu và phương thức đã biết tĩnh trong mã, lời gọi Java trực tiếp thường đơn giản hơn. Nếu cần metadata như annotation và danh sách method, `java.lang.reflect.Method` có thể phù hợp. Cả hai API reflection và MethodHandle đều có cơ chế kiểm soát truy cập; lựa chọn API không tự vượt qua giới hạn module.
+If types and methods are statically known in code, a direct Java call is usually simpler. If metadata such as annotations or method listings are needed, `java.lang.reflect.Method` may fit better. Both reflection and MethodHandle APIs enforce access control; choosing one API does not bypass module boundaries.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** Phương thức `Animal.speak(String)` trả `String`. Vì sao `findVirtual(Animal.class, "speak", MethodType.methodType(String.class, String.class))` tạo handle kiểu `(Animal,String)String`?
+**Question 1.** `Animal.speak(String)` returns `String`. Why does `findVirtual(Animal.class, "speak", MethodType.methodType(String.class, String.class))` produce a handle of type `(Animal,String)String`?
 
-> Vì `MethodType` truyền vào lookup mô tả kiểu trả về và tham số **khai báo** của method, còn `findVirtual` thêm receiver `Animal` làm tham số đầu tiên của handle tạo ra.
+> Because the `MethodType` passed to lookup describes the method's **declared** return type and parameters, whereas `findVirtual` prepends the receiver `Animal` as the first parameter of the resulting handle.
 
-**Câu 2.** Handle được tìm trên `Animal.class`, nhưng receiver thực tế là `new Dog()` có override `speak()`. Implementation nào được gọi?
+**Question 2.** A handle is looked up on `Animal.class`, but the actual receiver is `new Dog()` which overrides `speak()`. Which implementation is called?
 
-> `Dog.speak()`, vì `findVirtual` tạo handle có ngữ nghĩa virtual dispatch theo kiểu receiver thực tế.
+> `Dog.speak()`, because `findVirtual` creates a handle with virtual dispatch semantics based on the actual receiver type.
 
-**Câu 3.** `Dog dog = new Dog();`, handle có kiểu `(Animal,String)String`. Vì sao `(String) handle.invokeExact(dog, "Hi")` sai dù `Dog extends Animal`?
+**Question 3.** `Dog dog = new Dog();`, and the handle has type `(Animal,String)String`. Why is `(String) handle.invokeExact(dog, "Hi")` wrong even though `Dog extends Animal`?
 
-> `invokeExact()` yêu cầu kiểu call site chính xác. Biểu thức `dog` có kiểu tĩnh `Dog`, nên call site yêu cầu `(Dog,String)String`, khác handle. Có thể cast `(Animal) dog` tại call site hoặc dùng `invoke()` khi chuyển đổi được phép.
+> `invokeExact()` requires an exact call-site type. The expression `dog` has static type `Dog`, so the call site requests `(Dog,String)String`, differing from the handle. You can cast `(Animal) dog` at the call site or use `invoke()` when conversion is permitted.
 
-**Câu 4.** Khi gọi `speak.bindTo(new Dog())`, handle mới có chữ ký gì và có còn gọi method override không?
+**Question 4.** After calling `speak.bindTo(new Dog())`, what is the new handle's signature and does it still call the overridden method?
 
-> Chữ ký mới là `(String)String` vì receiver đã được gắn. Cơ chế virtual dispatch của handle gốc vẫn áp dụng, nên gọi `Dog.speak()`.
+> The new signature is `(String)String` because the receiver is bound. The original handle's virtual dispatch semantics still apply, so `Dog.speak()` is called.
 
-**Câu 5.** `WrongMethodTypeException` xảy ra khi `invokeExact()` có kiểu kết quả `Object` trong khi handle trả về `String`. Có nên kiểm tra code override của `Dog` trước không?
+**Question 5.** `WrongMethodTypeException` occurs when `invokeExact()` has result type `Object` while the handle returns `String`. Should you inspect `Dog`'s override code first?
 
-> Trước tiên kiểm tra kiểu tại call site và `handle.type()`, vì đây là lỗi chữ ký, không phải kết quả của virtual dispatch.
+> First inspect the call-site types and `handle.type()`, because this is a signature mismatch, not an outcome of virtual dispatch.
 
-**Câu 6.** Tại sao `publicLookup().findVirtual(...)` có thể báo `IllegalAccessException` dù method tồn tại?
+**Question 6.** Why can `publicLookup().findVirtual(...)` throw `IllegalAccessException` even when the method exists?
 
-> Tìm được tên/chữ ký chưa đủ. `Lookup` phải có quyền truy cập hợp lệ đến member theo Java access control và ranh giới module.
+> Finding a matching name/signature is not enough. `Lookup` must have valid access rights to the member under Java access control and module boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE API — `MethodHandles.Lookup.findVirtual()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#findVirtual(java.lang.Class,java.lang.String,java.lang.invoke.MethodType)): hợp đồng tìm method instance, kiểu receiver và quyền truy cập.
+- [Java SE API — `MethodHandles.Lookup.findVirtual()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#findVirtual(java.lang.Class,java.lang.String,java.lang.invoke.MethodType)): contract for instance method lookup, receiver types, and access checks.
 - [Java SE API — `MethodHandle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact()`, `invoke()`, `bindTo()`, `asType()`.
-- [Java SE API — `MethodType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): cách biểu diễn tham số và kiểu trả về của method handle.
-- [Java SE API — `WrongMethodTypeException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): lỗi chữ ký invocation.
-- [Java Language Specification, §15.12.4.4 — Locate Method to Invoke](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.4): quy tắc chọn implementation khi gọi method instance.
+- [Java SE API — `MethodType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): representing parameters and return types of method handles.
+- [Java SE API — `WrongMethodTypeException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): invocation signature mismatch error.
+- [Java Language Specification, §15.12.4.4 — Locate Method to Invoke](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.4): rules for selecting an implementation on instance method invocation.
 
-**Ghi nhớ:** `findVirtual()` thêm **receiver vào đầu `MethodType` của handle**; `invokeExact()` yêu cầu **chữ ký call site khớp tuyệt đối**; còn **virtual dispatch** tiếp tục chọn implementation theo **class thực tế của receiver** khi chạy.
+**Takeaway:** `findVirtual()` prepends the **receiver to the front of the handle's `MethodType`**; `invokeExact()` requires an **exact call-site signature match**; and **virtual dispatch** continues to select the implementation according to the **actual runtime class of the receiver**.

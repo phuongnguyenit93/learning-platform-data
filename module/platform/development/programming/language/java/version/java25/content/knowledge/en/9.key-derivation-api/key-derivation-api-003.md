@@ -1,27 +1,27 @@
-# Lựa chọn và khởi tạo thuật toán KDF qua hệ thống provider
+# Selecting and Initializing KDF Algorithms via the Provider System
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một ứng dụng bảo mật có thể cần nhiều khóa từ cùng một bí mật đầu vào: khóa mã hóa dữ liệu, khóa xác thực thông điệp hoặc khóa cho một phiên giao tiếp. Nếu tự cắt chuỗi byte, nối các giá trị tùy ý rồi băm để tạo khóa, ứng dụng dễ mắc lỗi về entropy, phân tách mục đích và quản lý khóa. **Key Derivation Function (KDF)** giải quyết bài toán dẫn xuất vật liệu khóa theo thuật toán và tham số được xác định rõ.
+A secure application may need multiple keys from the same input secret: a data encryption key, a message authentication key, or a key for a communication session. Manually slicing byte strings, concatenating arbitrary values, and hashing them to create keys makes an application prone to errors in entropy, purpose separation, and key management. A **Key Derivation Function (KDF)** solves the problem of deriving keying material according to a well-defined algorithm and parameter set.
 
-Java cung cấp **JCA/JCE Provider Architecture** để ứng dụng yêu cầu thuật toán bằng tên chuẩn; provider cung cấp implementation. **KDF API** trong package **javax.crypto** được giới thiệu ở Java 24 dưới dạng preview và được hoàn thiện trong **Java 25 qua JEP 510**. Đây là API chính thức trong Java 25, không cần cờ **--enable-preview**.
+Java provides the **JCA/JCE Provider Architecture** so applications request algorithms by standard name while providers supply implementations. The **KDF API** in the **javax.crypto** package was introduced in Java 24 as a preview and finalized in **Java 25 via JEP 510**. It is an official API in Java 25 and requires no **--enable-preview** flag.
 
-Bài **Lựa chọn và khởi tạo thuật toán KDF qua hệ thống provider**, thuộc chương **API dẫn xuất khóa** của lộ trình **JAVA_VERSION_JAVA25**, hướng dẫn:
+The lesson **Selecting and Initializing KDF Algorithms via the Provider System**, belonging to the **Key Derivation API** chapter of the **JAVA_VERSION_JAVA25** track, covers:
 
-1. Chọn thuật toán KDF theo tên chuẩn và hiểu vai trò của provider.
-2. Khởi tạo KDF bằng **getInstance(...)**, dùng provider mặc định hoặc chỉ định provider cụ thể.
-3. Phân biệt lựa chọn provider ngay lúc khởi tạo với **delayed provider selection**.
-4. Khám phá các dịch vụ KDF mà runtime thực sự hỗ trợ.
-5. Cấu hình **HKDFParameterSpec** cho input keying material, salt và context information.
-6. Phân biệt **deriveKey(...)** với **deriveData(...)**, kiểm tra lỗi và xác nhận provider sau khi dẫn xuất.
+1. Selecting KDF algorithms by standard name and understanding the provider's role.
+2. Initializing a KDF with **getInstance(...)**, using the default provider or specifying a particular provider.
+3. Distinguishing eager provider selection at initialization from **delayed provider selection**.
+4. Discovering which KDF services the runtime actually supports.
+5. Configuring **HKDFParameterSpec** for input keying material, salt, and context information.
+6. Distinguishing **deriveKey(...)** from **deriveData(...)**, handling errors, and verifying the provider after derivation.
 
-**Phạm vi thuật toán trong ví dụ:** HKDF theo RFC 5869, với các tên chuẩn **HKDF-SHA256**, **HKDF-SHA384** và **HKDF-SHA512**. JDK Reference Implementation cung cấp các thuật toán này qua **SunJCE**. Provider khác hoặc bản JDK khác có thể có tập thuật toán khác; ứng dụng phải kiểm tra môi trường đích thay vì giả định mọi provider giống nhau.
+**Algorithm scope in examples:** HKDF per RFC 5869, with standard names **HKDF-SHA256**, **HKDF-SHA384**, and **HKDF-SHA512**. The JDK Reference Implementation supplies these algorithms via **SunJCE**. Other providers or JDK builds may offer a different set of algorithms; applications must check the target environment rather than assuming all providers are identical.
 
-Tài liệu chính: [JEP 510](https://openjdk.org/jeps/510), [KDF Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html), [JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html).
+Primary documentation: [JEP 510](https://openjdk.org/jeps/510), [KDF Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html), [JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html).
 
-## 2. KDF làm gì và không làm gì?
+## 2. What Does a KDF Do and What Does It Not Do?
 
-KDF nhận **input keying material (IKM)** cùng tham số tùy thuật toán để tạo ra một hoặc nhiều kết quả dẫn xuất. Đầu vào có thể là shared secret từ key agreement/KEM hoặc vật liệu khóa khác có entropy đủ mạnh. Kết quả có thể được trả về dưới dạng **SecretKey** hoặc mảng byte.
+A KDF takes **input keying material (IKM)** along with algorithm-specific parameters to produce one or more derived outputs. The input can be a shared secret from key agreement/KEM or other keying material with sufficient entropy. The result can be returned as a **SecretKey** or a byte array.
 
 ~~~mermaid
 flowchart LR
@@ -34,53 +34,53 @@ flowchart LR
     K --> D["Other keying material"]
 ~~~
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **IKM** | Vật liệu khóa đầu vào; với HKDF nên có entropy phù hợp, chẳng hạn shared secret từ một giao thức mật mã. |
-| **Salt** | Tham số của bước Extract; thường không cần giữ bí mật. Có thể là giá trị ngẫu nhiên hoặc giá trị do giao thức quy định. |
-| **Info** | Context/application-specific information, dùng để phân tách mục đích dẫn xuất. |
-| **KDF algorithm** | Thuật toán như HKDF-SHA256, quy định cách tạo vật liệu khóa. |
-| **Output algorithm** | Tên thuật toán của SecretKey được tạo, ví dụ AES hoặc HmacSHA256. |
-| **Output length** | Số byte cần dẫn xuất, được giới hạn theo thuật toán. |
+| **IKM** | Input keying material; with HKDF it should have suitable entropy, such as a shared secret from a cryptographic protocol. |
+| **Salt** | Parameter for the Extract step; usually does not need to be kept secret. May be random or a protocol-defined value. |
+| **Info** | Context/application-specific information, used to separate derivation purposes. |
+| **KDF algorithm** | An algorithm like HKDF-SHA256 that defines how keying material is produced. |
+| **Output algorithm** | Algorithm name of the created SecretKey, such as AES or HmacSHA256. |
+| **Output length** | Number of bytes to derive, bounded by the algorithm. |
 
-KDF **không phải**:
+A KDF is **not**:
 
-- **KeyGenerator**: KeyGenerator tạo khóa mới theo một thuật toán; KDF dẫn xuất khóa từ IKM và tham số.
-- **KeyAgreement**: KeyAgreement thiết lập shared secret giữa các bên; KDF có thể tiếp tục dẫn xuất khóa từ shared secret đó.
-- **KEM**: Key Encapsulation Mechanism đóng gói/khôi phục secret; KDF là một bước khác trong quy trình mật mã.
-- **Password hashing**: HKDF không phải password-based KDF có chủ đích làm chậm hoặc tiêu tốn bộ nhớ để chống dò mật khẩu. Không dùng HKDF thay Argon2id, scrypt hoặc PBKDF2 khi xử lý mật khẩu người dùng.
+- **KeyGenerator**: KeyGenerator generates a new key for an algorithm; KDF derives keys from IKM and parameters.
+- **KeyAgreement**: KeyAgreement establishes a shared secret between parties; KDF can subsequently derive keys from that shared secret.
+- **KEM**: A Key Encapsulation Mechanism encapsulates/recovers a secret; KDF is a separate step in a cryptographic workflow.
+- **Password hashing**: HKDF is not a password-based KDF intentionally slowed or memory-hardened against password guessing. Do not use HKDF instead of Argon2id, scrypt, or PBKDF2 when handling user passwords.
 
-Trong Java 25, KDF thuộc module **java.base**, package **javax.crypto**. Ứng dụng Java thông thường không cần dependency ngoài JDK chỉ để gọi API KDF tích hợp.
+In Java 25, KDF resides in the **java.base** module, package **javax.crypto**. Typical Java applications do not need external dependencies beyond the JDK just to call the built-in KDF API.
 
-## 3. Provider trong JCA: tên thuật toán và implementation
+## 3. Providers in JCA: Algorithm Names and Implementations
 
-**Provider** là thành phần đăng ký các dịch vụ mật mã với JCA. Một provider có thể cung cấp Cipher, Mac, Signature, KeyStore, KDF và nhiều engine khác. Ứng dụng gọi API cấp cao thay vì phụ thuộc trực tiếp vào lớp implementation nội bộ.
+A **Provider** is a component that registers cryptographic services with JCA. One provider may offer Cipher, Mac, Signature, KeyStore, KDF, and many other engines. Applications call high-level APIs rather than depending directly on internal implementation classes.
 
-Ví dụ:
+For example:
 
 ~~~java
 KDF kdf = KDF.getInstance("HKDF-SHA256");
 ~~~
 
-Lời gọi yêu cầu một provider có dịch vụ loại **KDF** và thuật toán **HKDF-SHA256**. Trong JDK Reference Implementation Java 25, **SunJCE** cung cấp HKDF-SHA256, HKDF-SHA384 và HKDF-SHA512. Một JDK vendor khác có thể có danh sách provider hoặc chính sách cấu hình khác.
+This call requests a provider offering a service of type **KDF** and algorithm **HKDF-SHA256**. In the Java 25 JDK Reference Implementation, **SunJCE** supplies HKDF-SHA256, HKDF-SHA384, and HKDF-SHA512. Another JDK vendor may have a different provider list or configuration policy.
 
-Một số provider có thể kết nối tới phần cứng hoặc kho khóa, chẳng hạn HSM, smart card hoặc PKCS#11. Khi key material không thể trích xuất khỏi thiết bị, khả năng chọn đúng provider hỗ trợ loại khóa đó rất quan trọng. Đây là một lý do KDF API có cơ chế lựa chọn provider trì hoãn.
+Some providers can connect to hardware or key repositories such as HSMs, smart cards, or PKCS#11. When key material cannot be extracted from a device, choosing the right provider that supports that key type is critical. This is one reason the KDF API includes delayed provider selection.
 
-### Các lựa chọn khi gọi getInstance
+### Options When Calling getInstance
 
-| Cách gọi | Hành vi |
+| Call | Behavior |
 | --- | --- |
-| **KDF.getInstance("HKDF-SHA256")** | Để JCA chọn provider theo chính sách ưu tiên và khả năng hỗ trợ. |
-| **KDF.getInstance("HKDF-SHA256", "SunJCE")** | Chỉ định provider bằng tên; provider phải được đăng ký trong Security. |
-| **KDF.getInstance("HKDF-SHA256", provider)** | Chỉ định đối tượng Provider; đối tượng provider không bắt buộc đã đăng ký trong danh sách toàn cục. |
-| **KDF.getInstance(algorithm, kdfParameters)** | Khởi tạo KDF với KDFParameters nếu implementation hỗ trợ. |
-| **KDF.getInstance(algorithm, kdfParameters, provider)** | Kết hợp tham số khởi tạo KDF với provider cụ thể. |
+| **KDF.getInstance("HKDF-SHA256")** | Lets JCA select a provider according to priority policy and support. |
+| **KDF.getInstance("HKDF-SHA256", "SunJCE")** | Specifies a provider by name; the provider must be registered in Security. |
+| **KDF.getInstance("HKDF-SHA256", provider)** | Specifies a Provider object; the provider object does not have to be registered in the global list. |
+| **KDF.getInstance(algorithm, kdfParameters)** | Initializes KDF with KDFParameters if supported by the implementation. |
+| **KDF.getInstance(algorithm, kdfParameters, provider)** | Combines KDF initialization parameters with a specific provider. |
 
-**Khuyến nghị:** ứng dụng phổ thông nên bắt đầu bằng **getInstance(algorithm)** để tận dụng provider được cấu hình cho runtime. Chỉ pin provider khi có yêu cầu rõ ràng về compliance, chứng nhận, HSM hoặc tính tương thích đã được kiểm thử. Việc pin SunJCE trong mọi ứng dụng có thể làm giảm tính di động và bỏ qua provider tối ưu/hardware-backed.
+**Recommendation:** general-purpose applications should start with **getInstance(algorithm)** to leverage the provider configured for the runtime. Only pin a provider when there is an explicit requirement for compliance, certification, HSM, or tested compatibility. Pinning SunJCE in every application can reduce portability and bypass optimized/hardware-backed providers.
 
-## 4. Liệt kê provider đang cung cấp thuật toán KDF
+## 4. Listing Providers Supplying a KDF Algorithm
 
-Không nên đoán tên provider hoặc thuật toán dựa trên một máy phát triển. Hãy kiểm tra dịch vụ thực tế trên runtime:
+Do not guess provider or algorithm names based on a single development machine. Inspect actual services on the runtime:
 
 ~~~java
 import java.security.Provider;
@@ -107,19 +107,19 @@ public final class ListKdfProviders {
 }
 ~~~
 
-Trên JDK Reference Implementation Java 25, kết quả thường có dịch vụ HKDF-SHA256 của SunJCE. Output cụ thể phụ thuộc JDK distribution và cấu hình security provider.
+On the Java 25 JDK Reference Implementation, the output typically includes SunJCE's HKDF-SHA256 service. Exact output depends on the JDK distribution and security provider configuration.
 
-**Ý nghĩa các API:**
+**API meanings:**
 
-- **Security.getProviders()** trả các provider đã đăng ký.
-- **Provider.getService("KDF", algorithm)** tìm dịch vụ theo loại engine và tên thuật toán.
-- **Provider.Service** mô tả implementation đã đăng ký, gồm loại, thuật toán và lớp triển khai.
+- **Security.getProviders()** returns registered providers.
+- **Provider.getService("KDF", algorithm)** looks up a service by engine type and algorithm name.
+- **Provider.Service** describes the registered implementation, including type, algorithm, and implementation class.
 
-Danh sách trên hữu ích để chẩn đoán, nhưng **không nên tự chọn provider đầu tiên từ vòng lặp rồi mặc định đó là provider JCA sẽ chọn**. JDK Reference Implementation có thể sử dụng thuộc tính **jdk.security.provider.preferred** để xác định thứ tự ưu tiên theo thuật toán; thứ tự này có thể khác danh sách Security.getProviders(). Hãy để KDF.getInstance(...) thực hiện lựa chọn hoặc chỉ định provider rõ ràng theo chính sách đã kiểm thử.
+The listing above is useful for diagnostics, but **do not pick the first provider from the loop and assume that is what JCA will choose**. The JDK Reference Implementation may use the **jdk.security.provider.preferred** property to set per-algorithm priority order; this order can differ from the Security.getProviders() list. Let KDF.getInstance(...) handle selection or specify a provider explicitly per tested policy.
 
-## 5. Khởi tạo KDF bằng provider mặc định
+## 5. Initializing KDF with the Default Provider
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ~~~java
 import javax.crypto.KDF;
@@ -132,18 +132,18 @@ public final class KdfLookup {
 }
 ~~~
 
-**getInstance(...)** trả về đối tượng KDF nếu có ít nhất một provider phù hợp với thuật toán và các tham số khởi tạo tùy chọn. Việc lấy được đối tượng chưa đồng nghĩa provider cuối cùng đã được cố định.
+**getInstance(...)** returns a KDF object if at least one provider matches the algorithm and optional initialization parameters. Obtaining the object does not necessarily mean the final provider has been locked in.
 
-KDF API có hai giai đoạn:
+The KDF API has two stages:
 
-1. **Instantiation/initialization:** yêu cầu một KDF theo thuật toán, có thể kèm KDFParameters và provider.
-2. **Derivation:** gọi deriveKey(...) hoặc deriveData(...) với AlgorithmParameterSpec mô tả vật liệu đầu vào và kết quả cần tạo.
+1. **Instantiation/initialization:** requests a KDF by algorithm, optionally with KDFParameters and provider.
+2. **Derivation:** calls deriveKey(...) or deriveData(...) with an AlgorithmParameterSpec describing input material and desired output.
 
-Với HKDF, thông thường ta khởi tạo bằng **KDF.getInstance("HKDF-SHA256")**, sau đó truyền **HKDFParameterSpec** vào deriveKey hoặc deriveData. Không cần tạo KDFParameters chỉ để truyền IKM, salt và info; các dữ liệu này thuộc HKDFParameterSpec.
+For HKDF, we typically initialize with **KDF.getInstance("HKDF-SHA256")**, then pass **HKDFParameterSpec** to deriveKey or deriveData. You do not need to create KDFParameters just to pass IKM, salt, and info; those belong to HKDFParameterSpec.
 
-## 6. Chỉ định provider bằng tên hoặc đối tượng Provider
+## 6. Specifying a Provider by Name or Provider Object
 
-### 6.1. Chỉ định bằng tên provider
+### 6.1. Specifying by Provider Name
 
 ~~~java
 import javax.crypto.KDF;
@@ -156,9 +156,9 @@ public final class NamedProviderExample {
 }
 ~~~
 
-Overload nhận **String provider** yêu cầu provider có tên đó đã được đăng ký trong danh sách Security. Nếu tên không tồn tại, có thể nhận NoSuchProviderException; nếu provider tồn tại nhưng không hỗ trợ thuật toán, nhận NoSuchAlgorithmException.
+The **String provider** overload requires a provider with that name to be registered in the Security list. If the name does not exist, NoSuchProviderException may be thrown; if the provider exists but does not support the algorithm, NoSuchAlgorithmException is thrown.
 
-### 6.2. Chỉ định bằng đối tượng Provider
+### 6.2. Specifying by Provider Object
 
 ~~~java
 import java.security.Provider;
@@ -169,7 +169,7 @@ public final class ProviderObjectExample {
     public static void main(String[] args) throws Exception {
         Provider provider = Security.getProvider("SunJCE");
         if (provider == null) {
-            throw new IllegalStateException("SunJCE chưa được đăng ký");
+            throw new IllegalStateException("SunJCE is not registered");
         }
 
         KDF kdf = KDF.getInstance("HKDF-SHA256", provider);
@@ -178,79 +178,79 @@ public final class ProviderObjectExample {
 }
 ~~~
 
-Overload nhận đối tượng **Provider** không yêu cầu provider phải có mặt trong danh sách đăng ký toàn cục. Điều này hữu ích khi ứng dụng nạp provider theo cấu hình riêng hoặc muốn kiểm soát implementation cụ thể.
+The **Provider** object overload does not require the provider to be present in the global registration list. This is helpful when an application loads a provider from its own configuration or wants control over a specific implementation.
 
-**Đánh đổi:** pin provider làm ứng dụng phụ thuộc vào tên và dịch vụ của provider đó. Khi triển khai trên JDK khác, container khác hoặc môi trường HSM, cần kiểm thử lại provider, thuật toán, tham số và loại key material thực tế.
+**Trade-off:** pinning a provider couples the application to that provider's name and services. When deploying to a different JDK, container, or HSM environment, retest with the actual provider, algorithm, parameters, and key material type.
 
-## 7. Delayed provider selection: lựa chọn sau khi có key material
+## 7. Delayed Provider Selection: Choosing After Key Material Is Known
 
-Một đặc điểm quan trọng của **KDF.getInstance(algorithm)** là **delayed provider selection**. Khi ứng dụng không chỉ định provider, JCA có thể trì hoãn việc chọn implementation cho tới khi gọi **deriveKey(...)** hoặc **deriveData(...)**.
+A key feature of **KDF.getInstance(algorithm)** is **delayed provider selection**. When the application does not specify a provider, JCA can defer choosing the implementation until **deriveKey(...)** or **deriveData(...)** is called.
 
-Lý do: provider cần biết **key material thực tế** để xác định khả năng hỗ trợ. Ví dụ IKM có thể là một SecretKey không thể trích xuất khỏi HSM; provider phần mềm thông thường có thể không xử lý được, trong khi provider PKCS#11 được cấu hình đúng có thể hỗ trợ.
+Reason: the provider needs to inspect the **actual key material** to determine support. For example, IKM might be a non-extractable SecretKey residing in an HSM; a regular software provider may be unable to process it, whereas a properly configured PKCS#11 provider can.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant K as KDF.getInstance
     participant J as JCA Provider Selection
     participant P1 as Provider A
     participant P2 as Provider B
     A->>K: getInstance("HKDF-SHA256")
-    K-->>A: KDF object (provider có thể chưa chốt)
+    K-->>A: KDF object (provider may not be finalized)
     A->>K: deriveKey("AES", derivationSpec)
-    K->>J: Tìm provider theo thuật toán, params và key material
-    J->>P1: Kiểm tra khả năng hỗ trợ
-    P1-->>J: Không hỗ trợ key material này
-    J->>P2: Kiểm tra provider kế tiếp
-    P2-->>J: Hỗ trợ
-    J-->>K: Chọn Provider B
-    K-->>A: SecretKey dẫn xuất
+    K->>J: Find provider by algorithm, params, and key material
+    J->>P1: Check support
+    P1-->>J: Does not support this key material
+    J->>P2: Check next provider
+    P2-->>J: Supported
+    J-->>K: Select Provider B
+    K-->>A: Derived SecretKey
 ~~~
 
-**Hệ quả khi chẩn đoán:** đừng gọi **getProviderName()** hoặc **getParameters()** ngay sau getInstance nếu mục tiêu là để provider được chọn dựa trên key material thật. Các phương thức này có thể làm provider được chọn sớm chỉ dựa trên thuật toán và KDFParameters; provider đó sau đó có thể không hỗ trợ key material được đưa vào deriveKey.
+**Diagnostic consequence:** do not call **getProviderName()** or **getParameters()** immediately after getInstance if the goal is to let the provider be chosen based on actual key material. Those methods can force early provider selection based solely on algorithm and KDFParameters; that provider might later fail to handle the key material passed to deriveKey.
 
-Trình tự khuyến nghị:
+Recommended sequence:
 
-1. Gọi KDF.getInstance(algorithm) nếu muốn lựa chọn linh hoạt.
-2. Chuẩn bị đúng HKDFParameterSpec/AlgorithmParameterSpec và key material.
-3. Gọi deriveKey hoặc deriveData.
-4. Sau khi derivation thành công, đọc getProviderName() nếu cần ghi nhận provider đã thực sự được chọn.
+1. Call KDF.getInstance(algorithm) when flexible selection is desired.
+2. Prepare the appropriate HKDFParameterSpec/AlgorithmParameterSpec and key material.
+3. Call deriveKey or deriveData.
+4. After derivation succeeds, read getProviderName() if you need to record which provider was actually selected.
 
-Một khi provider đã được chọn cho đối tượng KDF, provider đó không thay đổi. Nếu lần dẫn xuất khác cần provider hoặc loại key material khác, hãy tạo đối tượng KDF mới thay vì kỳ vọng cùng instance tự chuyển provider.
+Once a provider has been selected for a KDF object, that provider does not change. If another derivation requires a different provider or key material type, create a new KDF object instead of expecting the same instance to switch providers.
 
-## 8. Phân biệt KDFParameters và HKDFParameterSpec
+## 8. Distinguishing KDFParameters and HKDFParameterSpec
 
-Hai loại tham số này phục vụ hai lớp khác nhau:
+These two parameter types serve different layers:
 
-| Loại | Dùng ở đâu | Mục đích |
+| Type | Where Used | Purpose |
 | --- | --- | --- |
-| **KDFParameters** | Một số overload KDF.getInstance(...) và KDF.getParameters() | Tham số khởi tạo riêng của implementation KDF/provider. |
-| **AlgorithmParameterSpec** | deriveKey(alg, derivationSpec) và deriveData(derivationSpec) | Mô tả đầu vào và cách thực hiện lần dẫn xuất. |
-| **HKDFParameterSpec** | Là một AlgorithmParameterSpec | Cấu hình HKDF Extract, Expand hoặc Extract-then-Expand theo RFC 5869. |
+| **KDFParameters** | Certain KDF.getInstance(...) overloads and KDF.getParameters() | Initialization parameters specific to the KDF implementation/provider. |
+| **AlgorithmParameterSpec** | deriveKey(alg, derivationSpec) and deriveData(derivationSpec) | Describes the inputs and execution mode of a derivation call. |
+| **HKDFParameterSpec** | Is an AlgorithmParameterSpec | Configures HKDF Extract, Expand, or Extract-then-Expand per RFC 5869. |
 
-Với HKDF, HKDFParameterSpec được truyền vào bước derive. Nó **không** phải đối số KDFParameters của getInstance. Việc trộn hai loại này thường dẫn đến lỗi chọn overload hoặc hiểu sai thời điểm tham số được áp dụng.
+With HKDF, HKDFParameterSpec is passed to the derive step. It is **not** the KDFParameters argument of getInstance. Mixing up these two types often causes wrong-overload errors or misunderstanding when parameters take effect.
 
-KDFParameters là interface gom nhóm các tham số khởi tạo KDF có kiểu. Một provider có thể không cần tham số khởi tạo riêng và chỉ chấp nhận null; provider khác có thể yêu cầu hoặc bổ sung tham số. Hãy đọc tài liệu provider cụ thể nếu dùng overload có KDFParameters.
+KDFParameters is a marker interface grouping typed KDF initialization parameters. One provider may require no initialization parameters and only accept null; another provider may require or supplement parameters. Read the specific provider's documentation if using an overload taking KDFParameters.
 
-## 9. Cấu hình HKDF Extract-then-Expand
+## 9. Configuring HKDF Extract-then-Expand
 
-HKDF được định nghĩa trong [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869). Quy trình gồm:
+HKDF is defined in [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869). The process consists of:
 
-1. **Extract:** dùng HMAC để chuyển IKM thành pseudorandom key (PRK), có thể kết hợp salt.
-2. **Expand:** dùng PRK cùng info và độ dài đầu ra để sinh keying material theo mục đích ứng dụng.
+1. **Extract:** uses HMAC to turn IKM into a pseudorandom key (PRK), optionally incorporating salt.
+2. **Expand:** uses PRK with info and output length to generate keying material for the application purpose.
 
-Java 25 cung cấp **HKDFParameterSpec** trong javax.crypto.spec:
+Java 25 provides **HKDFParameterSpec** in javax.crypto.spec:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| **HKDFParameterSpec.ofExtract()** | Tạo builder cho Extract hoặc Extract-then-Expand. |
-| **addIKM(byte[]) / addIKM(SecretKey)** | Thêm input keying material. Có thể gọi nhiều lần để ghép nhiều thành phần IKM. |
-| **addSalt(byte[]) / addSalt(SecretKey)** | Thêm salt; cũng có thể gọi nhiều lần. |
-| **extractOnly()** | Tạo tham số chỉ thực hiện Extract. |
-| **thenExpand(info, length)** | Tạo tham số thực hiện cả Extract và Expand. |
-| **expandOnly(prk, info, length)** | Dùng PRK đã có để chỉ thực hiện Expand. |
+| **HKDFParameterSpec.ofExtract()** | Creates a builder for Extract or Extract-then-Expand. |
+| **addIKM(byte[]) / addIKM(SecretKey)** | Adds input keying material. Can be called multiple times to append IKM parts. |
+| **addSalt(byte[]) / addSalt(SecretKey)** | Adds salt; can also be called multiple times. |
+| **extractOnly()** | Builds parameters that perform Extract only. |
+| **thenExpand(info, length)** | Builds parameters that perform both Extract and Expand. |
+| **expandOnly(prk, info, length)** | Uses an existing PRK to perform Expand only. |
 
-Ví dụ tạo tham số:
+Example parameter construction:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -268,13 +268,13 @@ HKDFParameterSpec derivationSpec =
                 .thenExpand(info, 32);
 ~~~
 
-**info** nên mô tả ngữ cảnh và mục đích dẫn xuất, chẳng hạn tên giao thức, phiên bản, hướng truyền hoặc loại khóa. Khi tạo nhiều khóa từ cùng một IKM, dùng info khác nhau để phân tách mục đích thay vì dùng cùng một đầu ra cho cả mã hóa và xác thực.
+**info** should describe the context and derivation purpose, such as protocol name, version, transmission direction, or key type. When creating multiple keys from the same IKM, use distinct info values to separate purposes rather than reusing one output for both encryption and authentication.
 
-**salt** thường không phải bí mật. Có thể lưu hoặc truyền nó cùng dữ liệu cần giải mã nếu giao thức yêu cầu hai phía tái tạo cùng key. Không tự nghĩ ra định dạng salt hoặc info nếu đang triển khai một giao thức đã có đặc tả; phải tuân theo đúng quy tắc của giao thức.
+**salt** is usually not secret. It can be stored or transmitted alongside data needed for decryption if the protocol requires both sides to reproduce the same key. Do not invent salt or info formats if implementing a protocol that already has a specification; follow the protocol rules strictly.
 
-## 10. Ví dụ hoàn chỉnh: chọn provider và dẫn xuất AES key
+## 10. Complete Example: Selecting a Provider and Deriving an AES Key
 
-Ví dụ sau dùng JDK 25, HKDF-SHA256 và provider mặc định. IKM và salt được sinh ngẫu nhiên cho mỗi lần chạy; không in khóa hoặc vật liệu bí mật ra console.
+The following example uses JDK 25, HKDF-SHA256, and the default provider. IKM and salt are generated randomly for each run; neither the key nor secret material is printed to the console.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -288,8 +288,8 @@ public final class HkdfProviderDemo {
     public static void main(String[] args) throws Exception {
         SecureRandom random = new SecureRandom();
 
-        // Ví dụ học tập: trong hệ thống thật, IKM phải đến từ
-        // một nguồn key agreement/KEM hoặc kho khóa đáng tin cậy.
+        // Learning example: in a real system, IKM must come from
+        // a key agreement/KEM source or trusted keystore.
         byte[] ikm = new byte[32];
         byte[] salt = new byte[32];
         random.nextBytes(ikm);
@@ -304,13 +304,13 @@ public final class HkdfProviderDemo {
                         .addSalt(salt)
                         .thenExpand(info, 32);
 
-        // Chưa pin provider: JCA lựa chọn provider phù hợp.
+        // Provider not pinned: JCA chooses a suitable provider.
         KDF kdf = KDF.getInstance("HKDF-SHA256");
 
-        // Dẫn xuất SecretKey AES 256-bit.
+        // Derive a 256-bit AES SecretKey.
         SecretKey aesKey = kdf.deriveKey("AES", spec);
 
-        // Chỉ kiểm tra metadata, không in key.getEncoded().
+        // Inspect metadata only; do not print key.getEncoded().
         System.out.println("KDF algorithm = " + kdf.getAlgorithm());
         System.out.println("KDF provider = " + kdf.getProviderName());
         System.out.println("Key algorithm = " + aesKey.getAlgorithm());
@@ -319,37 +319,37 @@ public final class HkdfProviderDemo {
 }
 ~~~
 
-**Điểm cần quan sát:**
+**Key observations:**
 
-- getInstance("HKDF-SHA256") yêu cầu dịch vụ theo tên chuẩn.
-- HKDFParameterSpec định nghĩa IKM, salt, info và độ dài đầu ra 32 byte.
-- deriveKey("AES", spec) trả về SecretKey có thuật toán AES.
-- getProviderName() được gọi **sau khi derive thành công**, khi provider đã được chọn.
-- Chương trình không in IKM, salt hay khóa dẫn xuất. Trong ứng dụng thật, việc quản lý và xóa bản sao byte array cần theo mô hình threat và khả năng của provider; không giả định mọi SecretKey đều có thể trích xuất hoặc xóa vật lý.
+- getInstance("HKDF-SHA256") requests the service by standard name.
+- HKDFParameterSpec defines IKM, salt, info, and 32-byte output length.
+- deriveKey("AES", spec) returns a SecretKey with algorithm AES.
+- getProviderName() is called **after derive succeeds**, once provider selection has occurred.
+- The program does not print IKM, salt, or the derived key. In real applications, managing and clearing byte array copies should follow the threat model and provider capabilities; never assume every SecretKey is extractable or physically erasable.
 
-Ví dụ này minh họa API, không thay thế thiết kế giao thức mã hóa. Khi dùng AES-GCM, cần quản lý nonce/IV duy nhất theo yêu cầu của GCM, xác thực dữ liệu bổ sung nếu có, và lưu metadata cần thiết để bên nhận tái tạo đúng khóa.
+This example illustrates the API and does not replace encryption protocol design. When using AES-GCM, unique nonces/IVs must be managed per GCM requirements, additional data authenticated if present, and required metadata stored so the recipient can reproduce the exact key.
 
-## 11. deriveKey hay deriveData?
+## 11. deriveKey or deriveData?
 
-KDF cung cấp hai cách lấy kết quả:
+KDF provides two ways to retrieve output:
 
 ~~~java
 SecretKey key = kdf.deriveKey("AES", derivationSpec);
 byte[] raw = kdf.deriveData(derivationSpec);
 ~~~
 
-| Phương thức | Kết quả | Nên dùng khi |
+| Method | Result | When to Use |
 | --- | --- | --- |
-| **deriveKey(String alg, AlgorithmParameterSpec spec)** | SecretKey với tên thuật toán đầu ra đã chỉ định. | Kết quả sẽ được dùng trực tiếp bởi Cipher, Mac hoặc API nhận SecretKey. |
-| **deriveData(AlgorithmParameterSpec spec)** | Mảng byte thô. | Ứng dụng thực sự cần keying material dạng byte, chẳng hạn một định dạng/protocol yêu cầu. |
+| **deriveKey(String alg, AlgorithmParameterSpec spec)** | SecretKey with the specified output algorithm name. | The result will be used directly by Cipher, Mac, or an API accepting SecretKey. |
+| **deriveData(AlgorithmParameterSpec spec)** | Raw byte array. | The application genuinely needs byte-form keying material, such as required by a specific format/protocol. |
 
-deriveData có thể ném **UnsupportedOperationException** nếu keying material đầu ra không thể trích xuất. Điều này đặc biệt quan trọng khi provider làm việc với key nằm trong HSM hoặc phần cứng bảo mật. Nếu mục tiêu là tạo khóa để dùng tiếp, ưu tiên deriveKey và truyền SecretKey trực tiếp sang API tiêu thụ khóa; tránh gọi getEncoded() chỉ để lấy byte array rồi dựng lại một khóa khác.
+deriveData may throw **UnsupportedOperationException** if the output keying material cannot be extracted. This is especially important when the provider operates on keys inside an HSM or security hardware. If the goal is creating a key for further cryptographic operations, prefer deriveKey and pass the SecretKey directly to the consuming API; avoid calling getEncoded() just to get a byte array and reconstruct another key.
 
-Nếu buộc phải xử lý byte array, hãy giới hạn vòng đời, không log, không ghi vào file tạm và xóa mảng khi không còn cần thiết theo khả năng của ứng dụng. Java không bảo đảm việc ghi đè byte array sẽ xóa mọi bản sao nội bộ do JVM/provider tạo ra.
+If you must handle byte arrays, limit their lifetime, never log them, never write them to temp files, and clear the arrays when no longer needed within the application's capabilities. Java does not guarantee that overwriting a byte array erases all internal copies created by the JVM/provider.
 
-## 12. Khởi tạo và kiểm tra provider cụ thể
+## 12. Instantiating and Checking a Specific Provider
 
-Khi hệ thống có yêu cầu bắt buộc dùng một provider đã được phê duyệt, hãy chọn rõ provider và kiểm tra nó tồn tại:
+When a system mandates using an approved provider, explicitly select the provider and verify it exists:
 
 ~~~java
 import java.security.Provider;
@@ -362,7 +362,7 @@ public final class ApprovedProviderKdf {
         Provider approved = Security.getProvider("SunJCE");
         if (approved == null) {
             throw new IllegalStateException(
-                    "Provider được cấu hình không có trong runtime");
+                    "Configured provider is not present in runtime");
         }
 
         return KDF.getInstance("HKDF-SHA256", approved);
@@ -370,9 +370,9 @@ public final class ApprovedProviderKdf {
 }
 ~~~
 
-Đây là ví dụ kiểm tra tên provider có đăng ký trong runtime. Trong môi trường doanh nghiệp, thay SunJCE bằng provider được tổ chức phê duyệt và xác nhận provider đó có đúng KDF algorithm, tham số, loại key material và cơ chế bảo vệ cần thiết.
+This example checks whether a provider name is registered in the runtime. In enterprise environments, replace SunJCE with the organization-approved provider and confirm that provider has the exact KDF algorithm, parameters, key material types, and protection mechanisms needed.
 
-### Sau khi derive, ghi nhận provider đã dùng
+### Recording the Used Provider After Derive
 
 ~~~java
 KDF kdf = KDF.getInstance("HKDF-SHA256");
@@ -382,82 +382,82 @@ String selectedProvider = kdf.getProviderName();
 System.out.println("Selected provider: " + selectedProvider);
 ~~~
 
-Không dùng getProviderName() trước derivation chỉ để "xem thử" provider. Tài liệu API cảnh báo việc gọi sớm có thể kích hoạt lựa chọn dựa trên thuật toán/tham số khởi tạo mà chưa xét key material thật. Nếu ứng dụng cần audit provider, ghi nhận **sau lần derive thành công** cùng tên thuật toán và phiên bản JDK/provider, nhưng không ghi dữ liệu khóa.
+Do not call getProviderName() before derivation just to "peek" at the provider. API documentation warns that calling it early can trigger selection based on algorithm/initialization parameters before considering the real key material. If the application needs to audit the provider, record it **after a successful derive** along with the algorithm name and JDK/provider version, without logging key data.
 
-## 13. KDF provider SPI: khi cần tích hợp implementation riêng
+## 13. KDF Provider SPI: Integrating Custom Implementations
 
-Một thư viện mật mã hoặc nhà cung cấp phần cứng có thể cung cấp KDF qua **JCA Provider SPI**. KDFSpi là lớp mở rộng dành cho provider muốn đăng ký một implementation KDF. Một implementation cần xử lý các điểm chính:
+A cryptographic library or hardware vendor can expose a KDF via the **JCA Provider SPI**. KDFSpi is the extension class for providers registering a KDF implementation. An implementation must address these key points:
 
-- Nhận KDFParameters trong constructor SPI nếu thuật toán có tham số khởi tạo.
-- Cung cấp engineDeriveKey(...) để trả về SecretKey.
-- Cung cấp engineDeriveData(...) nếu implementation cho phép xuất keying material dạng byte.
-- Cung cấp engineGetParameters() để mô tả tham số khởi tạo thực tế.
-- Đăng ký dịch vụ loại KDF và tên thuật toán qua Provider.
+- Accept KDFParameters in the SPI constructor if the algorithm has initialization parameters.
+- Implement engineDeriveKey(...) to return a SecretKey.
+- Implement engineDeriveData(...) if the implementation allows exporting keying material as bytes.
+- Implement engineGetParameters() to describe actual initialization parameters.
+- Register a KDF service type and algorithm name through Provider.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gọi KDF.getInstance"] --> B["JCA Provider framework"]
-    B --> C["Provider đăng ký service type KDF"]
+    A["Application calls KDF.getInstance"] --> B["JCA Provider framework"]
+    B --> C["Provider registers service type KDF"]
     C --> D["KDFSpi implementation"]
     D --> E["engineDeriveKey"]
     D --> F["engineDeriveData"]
     D --> G["engineGetParameters"]
     E --> H["SecretKey"]
-    F --> I["byte[] nếu được phép extract"]
+    F --> I["byte[] if extraction is allowed"]
 ~~~
 
-KDFSpi không phải nơi để tự phát minh thuật toán mật mã cho sản phẩm. Nếu cần provider riêng, nên tích hợp implementation đã được đánh giá độc lập, kiểm tra vector chuẩn, xử lý lỗi, side-channel, quản lý khóa và tương thích HSM. Một thuật toán có thể chạy đúng test chức năng nhưng vẫn không an toàn khi triển khai mật mã.
+KDFSpi is not the place to invent custom cryptographic algorithms for production. If a custom provider is needed, integrate an independently evaluated implementation, verify standard vectors, error handling, side-channels, key management, and HSM compatibility. An algorithm can pass functional tests and still be insecure in cryptographic deployment.
 
-Tài liệu API: [KDFSpi Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFSpi.html), [KDFParameters Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFParameters.html), [JDK Providers](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html).
+API documentation: [KDFSpi Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFSpi.html), [KDFParameters Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFParameters.html), [JDK Providers](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html).
 
-## 14. Lỗi thường gặp khi chọn provider và khởi tạo KDF
+## 14. Common Errors When Selecting Providers and Initializing KDF
 
-| Triệu chứng/exception | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom/Exception | Common Cause | How to Resolve |
 | --- | --- | --- |
-| **NoSuchAlgorithmException** từ getInstance | Không provider nào hỗ trợ tên KDF yêu cầu hoặc provider được pin không có thuật toán. | Kiểm tra tên chuẩn, Security.getProviders() và service KDF. |
-| **NoSuchProviderException** | Dùng overload tên provider nhưng provider chưa đăng ký hoặc tên sai. | Xác minh Security.getProvider(name) và cấu hình provider. |
-| **InvalidAlgorithmParameterException** | Provider không hỗ trợ KDFParameters hoặc derivation spec có giá trị không hợp lệ. | Kiểm tra đúng loại tham số và giới hạn thuật toán. |
-| **NoSuchAlgorithmException** tại deriveKey | Tên thuật toán của khóa đầu ra không được hỗ trợ hoặc không hợp lệ. | Kiểm tra tên AES, HmacSHA256 và provider hỗ trợ. |
-| **UnsupportedOperationException** từ deriveData | Provider không cho trích xuất keying material. | Dùng deriveKey nếu API đích nhận SecretKey; không ép extract. |
-| getProviderName() sớm trả provider không xử lý được key | Provider đã được chọn trước khi có key material thực. | Không gọi getProviderName()/getParameters() trước derive trong luồng delayed selection. |
-| Thuật toán có trên máy dev nhưng thiếu trên production | JDK/vendor/provider configuration khác nhau. | Kiểm tra provider và KDF service trên runtime đích trong CI/deploy. |
-| Kết quả dẫn xuất khác giữa hai phía | Khác thuật toán, salt, IKM, info, độ dài hoặc cách mã hóa byte. | Chuẩn hóa encoding và tham số theo protocol; kiểm thử bằng vector chuẩn. |
-| Test chạy song song không ổn định | Chia sẻ một đối tượng KDF giữa nhiều thread. | Dùng instance riêng hoặc đồng bộ hóa. |
+| **NoSuchAlgorithmException** from getInstance | No provider supports the requested KDF name or the pinned provider lacks the algorithm. | Check standard name, Security.getProviders(), and KDF services. |
+| **NoSuchProviderException** | Provider name overload used, but provider is unregistered or misspelled. | Verify Security.getProvider(name) and provider configuration. |
+| **InvalidAlgorithmParameterException** | Provider does not support KDFParameters or derivation spec contains invalid values. | Verify parameter types and algorithm bounds. |
+| **NoSuchAlgorithmException** at deriveKey | Output key algorithm name is unsupported or invalid. | Check AES, HmacSHA256 names and provider support. |
+| **UnsupportedOperationException** from deriveData | Provider disallows extracting keying material. | Use deriveKey if the target API takes SecretKey; do not force extraction. |
+| Early getProviderName() returns a provider unable to handle key | Provider was selected before actual key material was provided. | Do not call getProviderName()/getParameters() before derive in delayed selection flows. |
+| Algorithm works on dev machine but missing in production | Different JDK/vendor/provider configuration. | Check provider and KDF services on target runtime in CI/deploy. |
+| Derived results differ between two parties | Different algorithm, salt, IKM, info, length, or byte encoding. | Standardize encoding and parameters per protocol; verify with standard vectors. |
+| Parallel tests flaky | Sharing a KDF object across multiple threads. | Use separate instances or synchronize. |
 
-### KDF object không mặc định thread-safe
+### KDF Objects Are Not Thread-Safe by Default
 
-Theo API Java SE 25, các phương thức của một đối tượng KDF **không thread-safe**, trừ khi implementation tài liệu hóa khác. Nhiều thread cần dùng đồng thời một instance phải tự đồng bộ. Cách đơn giản và dễ kiểm soát thường là tạo một đối tượng KDF riêng cho mỗi luồng/tác vụ dẫn xuất; không dùng singleton KDF toàn cục rồi gọi đồng thời.
+Per the Java SE 25 API, methods of a KDF object are **not thread-safe**, unless documented otherwise by the implementation. Multiple threads needing concurrent access to one instance must synchronize externally. A simple and controllable approach is creating a separate KDF object per thread/derivation task; do not use a global singleton KDF and call it concurrently.
 
-Điều này không đồng nghĩa provider phải được tạo mới mỗi lần. Provider là implementation đã đăng ký trong runtime; còn đối tượng engine KDF là instance có thể mang trạng thái lựa chọn provider/tham số và phải được quản lý theo contract thread-safety.
+This does not mean the provider must be recreated every time. The provider is the implementation registered in the runtime; the KDF engine object is an instance that may hold provider-selection/parameter state and must be managed per the thread-safety contract.
 
-## 15. Lưu ý mật mã: chọn đúng KDF cho đúng loại đầu vào
+## 15. Cryptographic Notes: Choosing the Right KDF for the Input Type
 
-### 15.1. HKDF dành cho key material có entropy
+### 15.1. HKDF Is Intended for Key Material with Entropy
 
-HKDF phù hợp để trích xuất và mở rộng vật liệu khóa như shared secret từ key agreement hoặc secret được sinh bởi một giao thức. Nó giúp:
+HKDF is suited to extracting and expanding keying material such as shared secrets from key agreement or secrets generated by a protocol. It helps:
 
-- Chuẩn hóa IKM thành PRK qua Extract.
-- Dẫn xuất các khóa độc lập theo info.
-- Tạo độ dài đầu ra theo nhu cầu trong giới hạn RFC.
-- Hỗ trợ nhiều thành phần IKM/salt, kể cả SecretKey trong provider có thể xử lý key không trích xuất.
+- Normalize IKM into PRK via Extract.
+- Derive independent keys by info.
+- Produce output lengths as needed within RFC bounds.
+- Support multi-part IKM/salt, including SecretKey in providers capable of handling non-extractable keys.
 
-HKDF **không tăng entropy của một mật khẩu yếu**. Nếu IKM là mật khẩu do người dùng tự chọn, HKDF không làm việc dò mật khẩu trở nên đắt đỏ theo cách của password hashing KDF.
+HKDF **does not increase the entropy of a weak password**. If IKM is a user-chosen password, HKDF does not make password guessing expensive the way a password hashing KDF does.
 
-### 15.2. Không thay password KDF bằng HKDF
+### 15.2. Do Not Replace Password KDFs with HKDF
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable Tool |
 | --- | --- |
-| Dẫn xuất khóa từ shared secret có entropy cao | HKDF qua KDF API. |
-| Dẫn xuất nhiều khóa cho các mục đích khác nhau từ master secret | HKDF với info khác nhau cho từng mục đích. |
-| Xử lý mật khẩu người dùng để lưu xác thực | Password hashing KDF như Argon2id, scrypt hoặc PBKDF2 theo chính sách và thư viện được phê duyệt. |
-| Tạo khóa ngẫu nhiên độc lập | KeyGenerator hoặc nguồn tạo khóa phù hợp. |
-| Trao đổi/đóng gói secret | KeyAgreement hoặc KEM, rồi áp dụng KDF theo giao thức nếu cần. |
+| Deriving keys from a high-entropy shared secret | HKDF via the KDF API. |
+| Deriving multiple keys for different purposes from a master secret | HKDF with distinct info per purpose. |
+| Processing user passwords for authentication storage | Password hashing KDF such as Argon2id, scrypt, or PBKDF2 per policy and approved libraries. |
+| Creating independent random keys | KeyGenerator or appropriate key generation source. |
+| Exchanging/encapsulating a secret | KeyAgreement or KEM, then applying a KDF if specified by the protocol. |
 
-JDK Java 25 liệt kê các tên chuẩn KDF **HKDF-SHA256**, **HKDF-SHA384** và **HKDF-SHA512** trong [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html). PBKDF2WithHmacSHA256 thuộc nhóm **SecretKeyFactory** trong JCA, không phải một tên thuật toán của KDF engine này.
+Java 25 lists standard KDF names **HKDF-SHA256**, **HKDF-SHA384**, and **HKDF-SHA512** in [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html). PBKDF2WithHmacSHA256 belongs to the **SecretKeyFactory** group in JCA, not an algorithm name of this KDF engine.
 
-### 15.3. Domain separation và giới hạn độ dài
+### 15.3. Domain Separation and Length Limits
 
-Không nên tái sử dụng một key dẫn xuất cho nhiều mục đích. Dùng info phân biệt, ví dụ:
+Do not reuse a derived key for multiple purposes. Use distinct info, for example:
 
 ~~~text
 shop/v1/aes-gcm/encryption-key
@@ -465,13 +465,13 @@ shop/v1/hmac/request-authentication
 shop/v1/aes-gcm/backup-key
 ~~~
 
-Độ dài HKDF-Expand bị giới hạn ở **255 lần độ dài đầu ra của HMAC hash** theo RFC 5869. Với HKDF-SHA256, giới hạn tối đa là 255 × 32 = 8160 byte; giới hạn này không phải khuyến nghị tạo một khóa AES dài như vậy. Hãy chọn độ dài đúng theo thuật toán tiêu thụ, ví dụ 16 hoặc 32 byte cho AES.
+HKDF-Expand length is capped at **255 times the HMAC hash output length** per RFC 5869. With HKDF-SHA256, the maximum limit is 255 × 32 = 8160 bytes; this limit is not a recommendation to create an AES key that long. Choose the exact length required by the consuming algorithm, such as 16 or 32 bytes for AES.
 
-Không đưa info có chứa dữ liệu bí mật hoặc thông tin nhận diện cá nhân nếu không cần thiết. Info có thể là dữ liệu context được biết bởi cả hai phía; mục tiêu là phân tách ngữ nghĩa, không phải che giấu dữ liệu.
+Do not include secret data or personally identifiable information in info unless necessary. Info can be context data known to both sides; its goal is semantic separation, not hiding data.
 
-## 16. Kiểm thử bằng RFC 5869 test vector
+## 16. Testing with RFC 5869 Test Vectors
 
-Để kiểm tra implementation/provider, dùng test vector công khai thay vì chỉ xác nhận chương trình không ném exception. Ví dụ **RFC 5869, Test Case 1** cho HKDF-SHA256:
+To verify an implementation/provider, use published test vectors rather than only asserting that the program throws no exceptions. For example, **RFC 5869, Test Case 1** for HKDF-SHA256:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -511,66 +511,66 @@ class HkdfRfc5869Test {
 }
 ~~~
 
-Test cần JUnit 5 và JDK 25. Nó kiểm tra cả thuật toán, input, salt, info và output length theo vector chuẩn. Không thay vector bằng các giá trị ngẫu nhiên rồi chỉ kiểm tra độ dài; kết quả đúng độ dài không chứng minh thuật toán đúng.
+The test requires JUnit 5 and JDK 25. It verifies algorithm, input, salt, info, and output length against the standard vector. Never replace vectors with random values and check only the length; having the right length does not prove the algorithm is correct.
 
-### Kiểm thử provider cụ thể
+### Testing Specific Providers
 
-Nếu hệ thống yêu cầu SunJCE, có thể chạy thêm một test tạo KDF bằng provider đó và so kết quả với cùng vector. Nếu dùng provider HSM, test cần được chạy trên môi trường tích hợp có thiết bị/provider thật; mock provider không chứng minh phần cứng hoặc chính sách key non-extractable hoạt động.
+If the system requires SunJCE, you can run an additional test instantiating KDF with that provider and comparing results against the same vector. If using an HSM provider, tests must run in an integration environment with the real device/provider; mock providers do not prove hardware or non-extractable key policies work.
 
-## 17. Quy trình lựa chọn provider cho ứng dụng
+## 17. Provider Selection Workflow for Applications
 
-1. **Xác định đầu vào:** IKM là shared secret, secret key trong HSM, hay dữ liệu mật khẩu? Không chọn KDF trước khi biết loại vật liệu.
-2. **Chọn thuật toán chuẩn:** ví dụ HKDF-SHA256 nếu giao thức và yêu cầu bảo mật quy định; không tự chọn thuật toán chỉ vì provider có sẵn.
-3. **Kiểm tra runtime:** liệt kê provider/service KDF, xác nhận thuật toán và parameter support trên JDK đích.
-4. **Quyết định provider:** để JCA tự chọn khi có thể; pin provider khi compliance/hardware/interop yêu cầu.
-5. **Khởi tạo KDF:** gọi getInstance(...); tránh gọi sớm getProviderName() khi muốn delayed selection.
-6. **Tạo derivation spec:** cấu hình IKM, salt, info và output length bằng HKDFParameterSpec.
-7. **Dẫn xuất:** ưu tiên deriveKey(...) khi cần SecretKey; chỉ dùng deriveData(...) khi thật sự cần byte thô.
-8. **Ghi nhận provider:** sau lần derive thành công, ghi tên thuật toán/provider và version môi trường mà không log key material.
-9. **Kiểm thử:** chạy RFC vector, test lỗi tham số, test provider thiếu và test trên môi trường triển khai.
-10. **Đánh giá bảo mật:** xác nhận key separation, salt/info protocol, key lifecycle, quyền truy cập provider và khả năng không extract key.
+1. **Identify inputs:** is IKM a shared secret, a secret key in an HSM, or password data? Do not select a KDF before knowing the material type.
+2. **Choose standard algorithm:** e.g., HKDF-SHA256 if mandated by the protocol and security requirements; do not choose an algorithm solely because a provider offers it.
+3. **Inspect runtime:** list KDF providers/services, verify algorithm and parameter support on the target JDK.
+4. **Decide provider strategy:** let JCA select automatically when possible; pin a provider when compliance/hardware/interop requires it.
+5. **Instantiate KDF:** call getInstance(...); avoid early getProviderName() when delayed selection is desired.
+6. **Build derivation spec:** configure IKM, salt, info, and output length using HKDFParameterSpec.
+7. **Derive:** prefer deriveKey(...) when a SecretKey is needed; use deriveData(...) only when raw bytes are genuinely required.
+8. **Record provider:** after a successful derive, log algorithm/provider names and environment version without logging key material.
+9. **Test:** run RFC vectors, parameter error tests, missing provider tests, and tests in the deployment environment.
+10. **Security review:** confirm key separation, salt/info protocol, key lifecycle, provider access controls, and non-extractable key behavior.
 
-## 18. Bài tập thực hành và câu hỏi tự kiểm tra
+## 18. Practice Exercises and Self-Check Questions
 
-### Bài tập
+### Exercises
 
-**Bài A — Liệt kê provider:** viết chương trình tìm provider cung cấp KDF.HKDF-SHA256, KDF.HKDF-SHA384 và KDF.HKDF-SHA512. Ghi lại sự khác nhau giữa các JDK vendor nếu có.
+**Exercise A — List providers:** write a program to find providers supplying KDF.HKDF-SHA256, KDF.HKDF-SHA384, and KDF.HKDF-SHA512. Document differences across JDK vendors if any.
 
-**Bài B — So sánh cách chọn provider:** tạo KDF bằng getInstance(algorithm), bằng tên provider và bằng đối tượng Provider. Xử lý NoSuchAlgorithmException và NoSuchProviderException; chỉ ghi provider đã chọn sau khi derive thành công.
+**Exercise B — Compare provider selection methods:** create KDF via getInstance(algorithm), by provider name, and by Provider object. Handle NoSuchAlgorithmException and NoSuchProviderException; log the selected provider only after derivation succeeds.
 
-**Bài C — Dẫn xuất khóa:** dùng HKDF-SHA256 để tạo SecretKey AES 256-bit từ IKM, salt và info. Không in key; ghi thuật toán và provider.
+**Exercise C — Derive key:** use HKDF-SHA256 to create a 256-bit AES SecretKey from IKM, salt, and info. Do not print the key; log the algorithm and provider.
 
-**Bài D — Phân tách mục đích:** từ cùng IKM, dẫn xuất hai khóa với info khác nhau (encryption và authentication). Xác nhận output khác nhau; giải thích vì sao không tái sử dụng cùng key cho cả hai mục đích.
+**Exercise D — Purpose separation:** from the same IKM, derive two keys with different info (encryption and authentication). Verify outputs differ; explain why the same key should not be reused for both purposes.
 
-**Bài E — Kiểm thử chuẩn:** chạy RFC 5869 Test Case 1 bằng deriveData. Nếu provider không hỗ trợ, ghi rõ provider/algorithm/exception và kiểm tra provider khác đã được phê duyệt.
+**Exercise E — Standard testing:** run RFC 5869 Test Case 1 using deriveData. If a provider does not support it, record the provider/algorithm/exception and test another approved provider.
 
-**Bài F — Mô phỏng key không extractable:** tìm hiểu provider/HSM hỗ trợ SecretKey không thể lấy getEncoded(). So sánh deriveKey và deriveData, xác định API nào phù hợp cho khóa cần giữ trong thiết bị.
+**Exercise F — Simulating non-extractable keys:** research providers/HSMs supporting SecretKey whose getEncoded() cannot be retrieved. Compare deriveKey and deriveData, and identify which API suits keys that must remain in the device.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Provider trong JCA/JCE có vai trò gì đối với KDF?
-2. getInstance(algorithm) khác getInstance(algorithm, provider) ở điểm nào?
-3. Vì sao KDF API có delayed provider selection?
-4. Tại sao không nên gọi getProviderName() trước lần derive đầu tiên trong trường hợp dùng key material từ HSM?
-5. KDFParameters khác HKDFParameterSpec như thế nào?
-6. deriveKey và deriveData khác nhau ở kiểu kết quả và khả năng extract ra sao?
-7. Vì sao HKDF không phải lựa chọn thích hợp để hash mật khẩu người dùng?
-8. info giúp phân tách khóa theo mục đích như thế nào?
-9. Tại sao không nên chia sẻ một instance KDF cho nhiều thread đồng thời?
-10. Khi provider có trên máy phát triển nhưng thiếu trên production, cần kiểm tra những gì?
+1. What role does a Provider in JCA/JCE play for KDF?
+2. How does getInstance(algorithm) differ from getInstance(algorithm, provider)?
+3. Why does the KDF API have delayed provider selection?
+4. Why should getProviderName() not be called before the first derive when using key material from an HSM?
+5. How does KDFParameters differ from HKDFParameterSpec?
+6. How do deriveKey and deriveData differ in return type and extractability?
+7. Why is HKDF not an appropriate choice for hashing user passwords?
+8. How does info help separate keys by purpose?
+9. Why should a single KDF instance not be shared across multiple concurrent threads?
+10. When a provider is available on a dev machine but missing in production, what should be checked?
 
-## 19. Tài liệu chính thức
+## 19. Official References
 
-- [JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510) — trạng thái API trong Java 25.
-- [KDF — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — factory, derive methods và delayed provider selection.
-- [KDFParameters — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFParameters.html) — tham số khởi tạo KDF.
-- [KDFSpi — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFSpi.html) — SPI cho provider triển khai KDF.
-- [HKDFParameterSpec — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.html) — tham số Extract/Expand.
-- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html) — tên thuật toán KDF chuẩn.
-- [Oracle JDK Providers](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html) — dịch vụ mật mã của provider tích hợp, gồm SunJCE.
-- [JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — kiến trúc lựa chọn provider và API mật mã.
-- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function](https://www.rfc-editor.org/rfc/rfc5869) — đặc tả HKDF và test vectors.
+- [JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510) — API status in Java 25.
+- [KDF — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — factory, derive methods, and delayed provider selection.
+- [KDFParameters — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFParameters.html) — KDF initialization parameters.
+- [KDFSpi — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDFSpi.html) — SPI for providers implementing KDF.
+- [HKDFParameterSpec — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.html) — Extract/Expand parameters.
+- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html) — standard KDF algorithm names.
+- [Oracle JDK Providers](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html) — cryptographic services of built-in providers, including SunJCE.
+- [JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — provider selection architecture and cryptographic APIs.
+- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function](https://www.rfc-editor.org/rfc/rfc5869) — HKDF specification and test vectors.
 
-**Ghi chú tính hiện hành:** KDF API là preview trong JDK 24 (JEP 478), nhưng được hoàn thiện trong Java 25 (JEP 510). Các ví dụ của bài dùng API chính thức Java 25 và không cần preview flags. Luôn xác minh thuật toán/provider có trên đúng JDK và thiết bị triển khai; tên chuẩn được Java định nghĩa không đồng nghĩa mọi provider đều phải cung cấp cùng implementation.
+**Currency note:** The KDF API was previewed in JDK 24 (JEP 478) and finalized in Java 25 (JEP 510). The examples in this lesson use the official Java 25 API and do not require preview flags. Always verify algorithms/providers present on the exact deployment JDK and hardware; standard names defined by Java do not imply every provider supplies the same implementations.
 
-**Kết quả cần nộp:** chương trình liệt kê provider KDF, ví dụ getInstance với provider mặc định và provider chỉ định, chương trình HKDF tạo SecretKey, test vector RFC 5869, cùng bảng ghi nhận provider thực tế và các lỗi đã xử lý. Qua đó, bạn biết cách khởi tạo KDF qua hệ thống provider của Java 25 và kiểm chứng implementation trước khi đưa vào một quy trình bảo vệ khóa thực tế.
+**Deliverables:** a program listing KDF providers, examples of getInstance with default and explicit providers, an HKDF program creating a SecretKey, an RFC 5869 test vector check, and a log recording the actual provider and handled errors. Through this, you know how to initialize a KDF via Java 25's provider system and verify an implementation before introducing it into a real key-protection workflow.

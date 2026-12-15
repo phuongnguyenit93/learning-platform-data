@@ -1,63 +1,63 @@
-# Nhận diện thư viện kiểm thử hoặc quan sát đang tự attach agent
+# Identifying Testing or Observability Libraries That Self-Attach Agents
 
-## 1. Vì sao thư viện tự attach agent?
+## 1. Why do libraries self-attach agents?
 
-Java agent là thành phần chạy bên trong JVM và có thể quan sát hoặc thay đổi bytecode của ứng dụng. Agent thường được dùng cho profiler, APM, công cụ kiểm thử, coverage, mocking nâng cao và các công cụ chẩn đoán runtime.
+A Java agent is a component that runs inside the JVM and can observe or modify application bytecode. Agents are commonly used for profilers, APMs, testing tools, coverage, advanced mocking, and runtime diagnostic tools.
 
-Một số thư viện không yêu cầu người dùng cấu hình agent ngay từ lúc khởi động JVM. Thay vào đó, khi một tính năng được sử dụng lần đầu, thư viện tìm hoặc đóng gói một agent rồi **attach vào JVM đang chạy** để cài transformer hoặc thực hiện instrumentation. Cơ chế này thường được gọi là dynamic attach hoặc self-attach, dù thư viện có thể tạo một tiến trình phụ để thực hiện thao tác attach vào JVM đích.
+Some libraries do not require users to configure an agent at JVM startup. Instead, when a feature is first used, the library locates or bundles an agent and **attaches to the running JVM** to install a transformer or perform instrumentation. This mechanism is commonly called dynamic attach or self-attach, even though the library may spawn a child process to perform the attach operation against the target JVM.
 
-Ví dụ, một số phiên bản/cấu hình của thư viện mocking inline sử dụng Byte Buddy agent để hỗ trợ mock final class, static method hoặc constructor. Một số profiler và công cụ quan sát cũng có chế độ attach vào tiến trình đang chạy để bắt đầu instrumentation mà không cần restart ứng dụng.
+For example, some versions/configurations of inline mocking libraries use the Byte Buddy agent to support mocking final classes, static methods, or constructors. Some profilers and observability tools also have a mode that attaches to a running process to begin instrumentation without restarting the application.
 
-Không phải mọi thư viện kiểm thử hoặc quan sát đều tự attach. Nhiều công cụ dùng agent được nạp ngay lúc JVM khởi động, hoặc chỉ sử dụng API Java/JMX/JFR mà không cần Java agent. Cần nhận diện đúng cơ chế thực tế thay vì suy luận chỉ từ tên thư viện.
+Not every testing or observability library self-attaches. Many tools use an agent loaded at JVM startup, or only use Java/JMX/JFR APIs without needing a Java agent. You need to identify the actual mechanism in use rather than guessing solely from the library name.
 
-## 2. Phân biệt startup agent và dynamic attach
+## 2. Distinguishing startup agents and dynamic attach
 
-Java hỗ trợ hai cách phổ biến để khởi chạy agent:
+Java supports two common ways to launch an agent:
 
-| Cách nạp | Thời điểm | Manifest entry | Entry point |
+| Loading method | Timing | Manifest entry | Entry point |
 |---|---|---|---|
-| Startup Java agent | Khi JVM khởi động, trước `main` | `Premain-Class` | `premain(...)` |
-| Dynamic Java agent | Sau khi JVM đã chạy | `Agent-Class` | `agentmain(...)` |
+| Startup Java agent | At JVM startup, before `main` | `Premain-Class` | `premain(...)` |
+| Dynamic Java agent | After the JVM is already running | `Agent-Class` | `agentmain(...)` |
 
-### 2.1. Startup agent qua `-javaagent`
+### 2.1. Startup agent via `-javaagent`
 
-Agent có thể được chỉ định trực tiếp trên command line:
+An agent can be specified directly on the command line:
 
 ```bash
 java -javaagent:/opt/agents/observability-agent.jar -jar application.jar
 ```
 
-JAR phải khai báo `Premain-Class` trong manifest. JVM gọi `premain` trước khi gọi `main` của ứng dụng:
+The JAR must declare `Premain-Class` in its manifest. The JVM calls `premain` before calling the application's `main`:
 
 ```java
 import java.lang.instrument.Instrumentation;
 
 public final class StartupAgent {
     public static void premain(String arguments, Instrumentation instrumentation) {
-        // Đăng ký ClassFileTransformer hoặc khởi tạo instrumentation.
+        // Register ClassFileTransformer or initialize instrumentation.
     }
 }
 ```
 
-Có thể khai báo nhiều `-javaagent` trên cùng command line. JVM gọi `premain` theo thứ tự agent xuất hiện. Startup agent là lựa chọn phù hợp khi ứng dụng hoặc môi trường triển khai đã biết trước agent cần dùng.
+Multiple `-javaagent` options can be declared on the same command line. The JVM calls `premain` in the order the agents appear. Startup agents are the appropriate choice when the application or deployment environment knows in advance which agents are needed.
 
-Native JVM TI agent cũng có thể được nạp lúc khởi động qua `-agentlib` hoặc `-agentpath`. Những agent được nạp bằng các startup option này không phải dynamic attach sau khi JVM chạy.
+Native JVM TI agents can also be loaded at startup via `-agentlib` or `-agentpath`. Agents loaded with these startup options are not dynamic attach after the JVM is running.
 
-### 2.2. Dynamic attach vào JVM đang chạy
+### 2.2. Dynamic attach to a running JVM
 
-Với dynamic Java agent, JAR khai báo `Agent-Class` và class agent có method `agentmain`:
+For a dynamic Java agent, the JAR declares `Agent-Class` and the agent class has an `agentmain` method:
 
 ```java
 import java.lang.instrument.Instrumentation;
 
 public final class DynamicAgent {
     public static void agentmain(String arguments, Instrumentation instrumentation) {
-        // Khởi tạo agent sau khi JVM đích đã chạy.
+        // Initialize the agent after the target JVM is already running.
     }
 }
 ```
 
-Một công cụ attach có thể dùng Attach API để kết nối đến tiến trình JVM đích rồi nạp agent:
+An attach tool can use the Attach API to connect to the target JVM process and load the agent:
 
 ```java
 import com.sun.tools.attach.VirtualMachine;
@@ -72,15 +72,15 @@ static void attachAgent(String pid, String agentJar) throws Exception {
 }
 ```
 
-Đây là code của tiến trình công cụ attach, không phải code chạy bên trong ứng dụng đích. Module chứa code này cần truy cập `jdk.attach`. Một thư viện có thể che giấu các bước trên trong helper class hoặc tiến trình phụ, vì vậy người dùng chỉ thấy cảnh báo xuất hiện khi chạy test.
+This is code in the attach tool process, not code running inside the target application. The module containing this code needs access to `jdk.attach`. A library may hide these steps inside helper classes or a child process, so users only see the warning appear when running tests.
 
-Một JAR có thể đồng thời khai báo cả `Premain-Class` và `Agent-Class`. Chỉ nhìn manifest chưa đủ để kết luận agent đã được nạp bằng cách nào; cần kiểm tra command line, log và trace lúc chạy.
+A JAR can declare both `Premain-Class` and `Agent-Class` simultaneously. Looking at the manifest alone is not enough to conclude how the agent was loaded; you need to inspect the command line, logs, and runtime traces.
 
-## 3. Cảnh báo dynamic agent loading trong Java 21
+## 3. Dynamic agent loading warning in Java 21
 
-JEP 451 được đưa vào JDK 21 để chuẩn bị hạn chế dynamic loading agent trong tương lai. Trong Java 21, dynamic loading vẫn được cho phép mặc định, nhưng JVM phát cảnh báo khi Java agent hoặc JVM TI agent được nạp vào một JVM đang chạy.
+JEP 451 was introduced in JDK 21 to prepare for restricting dynamic agent loading in the future. In Java 21, dynamic loading is still allowed by default, but the JVM emits a warning when a Java agent or JVM TI agent is loaded into a running JVM.
 
-Ví dụ cảnh báo có thể có dạng:
+An example warning may look like:
 
 ```text
 WARNING: A Java agent has been loaded dynamically (/path/to/byte-buddy-agent.jar)
@@ -89,47 +89,47 @@ WARNING: If a serviceability tool is not in use, please run with -Djdk.instrumen
 WARNING: Dynamic loading of agents will be disallowed by default in a future release
 ```
 
-Đường dẫn JAR trong dòng đầu là manh mối quan trọng: nó cho biết agent nào vừa được nạp. Nếu thấy `byte-buddy-agent`, hãy kiểm tra dependency tree để tìm thư viện nào kéo Byte Buddy vào và gọi cơ chế attach.
+The JAR path on the first line is an important clue: it tells you which agent was just loaded. If you see `byte-buddy-agent`, check the dependency tree to find which library pulls in Byte Buddy and triggers the attach mechanism.
 
-Các điểm cần hiểu đúng:
+Points to understand accurately:
 
-- Đây là cảnh báo về agent được nạp **sau khi JVM đã khởi động**.
-- Agent được nạp từ đầu bằng `-javaagent`, `-agentlib` hoặc `-agentpath` không tạo cảnh báo dynamic loading này.
-- Trong Java 21, cảnh báo chưa có nghĩa thao tác attach đã bị chặn; agent vẫn có thể được nạp nếu JVM cho phép.
-- Cảnh báo nhằm chuẩn bị cho thay đổi bảo mật ở release tương lai, nơi dynamic loading dự kiến bị tắt mặc định.
-- Cảnh báo thường nhận diện agent qua đường dẫn JAR hoặc thư viện native được nạp.
+- This is a warning about an agent loaded **after the JVM has started**.
+- Agents loaded from the beginning via `-javaagent`, `-agentlib`, or `-agentpath` do not produce this dynamic loading warning.
+- In Java 21, the warning does not mean the attach operation was blocked; the agent can still be loaded if the JVM permits it.
+- The warning prepares for a security change in a future release, where dynamic loading is expected to be disabled by default.
+- The warning usually identifies the agent by the path to the loaded JAR or native library.
 
-Không nên bỏ qua cảnh báo trong CI chỉ vì test vẫn chạy thành công. Nó có thể chỉ ra một dependency đang dựa vào khả năng sửa đổi JVM sau startup và cần được chuẩn bị trước khi nâng JDK.
+Do not ignore the warning in CI simply because tests still pass. It may indicate a dependency relying on post-startup JVM modification capabilities that needs preparation before upgrading the JDK.
 
-## 4. Nhận diện thư viện từ warning và stack trace
+## 4. Identifying the library from the warning and stack trace
 
-Khi warning xuất hiện, hãy bắt đầu từ JAR path:
+When the warning appears, start from the JAR path:
 
 ```text
 WARNING: A Java agent has been loaded dynamically (/home/runner/.m2/repository/net/bytebuddy/byte-buddy-agent/1.x/byte-buddy-agent-1.x.jar)
 ```
 
-Đường dẫn này cho biết agent artifact. Nó chưa chắc là thư viện trực tiếp mà code test gọi. Ví dụ, test có thể dùng Mockito, MockK hoặc một framework khác; framework đó gọi Byte Buddy; Byte Buddy agent mới là JAR thực sự được attach.
+This path identifies the agent artifact. It is not necessarily the direct library that test code calls. For example, tests might use Mockito, MockK, or another framework; that framework calls Byte Buddy; and the Byte Buddy agent is the JAR actually attached.
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Agent artifact**: JAR được nạp vào JVM, ví dụ `byte-buddy-agent`.
-2. **Thư viện kích hoạt attach**: dependency gọi Attach API hoặc một helper của agent.
-3. **Tính năng làm phát sinh attach**: ví dụ inline mocking, class redefinition hoặc bắt đầu profiler.
+1. **Agent artifact**: the JAR loaded into the JVM, e.g., `byte-buddy-agent`.
+2. **Library triggering the attach**: the dependency calling the Attach API or an agent helper.
+3. **Feature causing the attach**: for example, inline mocking, class redefinition, or starting a profiler.
 
-Để tìm đúng dependency gốc, cần lần theo stack trace và dependency graph thay vì chỉ loại bỏ JAR xuất hiện trong warning.
+To find the true root dependency, trace the stack trace and dependency graph instead of merely excluding the JAR shown in the warning.
 
-## 5. Dùng `-Djdk.instrument.traceUsage` để tìm nơi gọi Instrumentation API
+## 5. Using `-Djdk.instrument.traceUsage` to find where the Instrumentation API is called
 
-Java 21 cung cấp system property `jdk.instrument.traceUsage`. Khi bật property này, các lần sử dụng API `java.lang.instrument` sẽ in thông tin trace và stack trace, giúp xác định code path liên quan đến instrumentation.
+Java 21 provides the `jdk.instrument.traceUsage` system property. When enabled, calls to the `java.lang.instrument` API print trace messages and stack traces, helping identify the code path related to instrumentation.
 
-Khởi chạy ứng dụng hoặc test JVM với:
+Launch the application or test JVM with:
 
 ```bash
 java -Djdk.instrument.traceUsage=true -jar application.jar
 ```
 
-Với Maven Surefire, có thể truyền property vào JVM chạy test thông qua cấu hình `argLine`:
+With Maven Surefire, you can pass the property to the test JVM via `argLine` configuration:
 
 ```xml
 <configuration>
@@ -137,9 +137,9 @@ Với Maven Surefire, có thể truyền property vào JVM chạy test thông qu
 </configuration>
 ```
 
-Nếu build đã dùng `argLine` cho JaCoCo hoặc agent khác, phải kết hợp property vào cấu hình hiện có; không ghi đè làm mất các JVM argument đã được plugin thêm vào.
+If the build already uses `argLine` for JaCoCo or another agent, combine the property with the existing configuration; do not overwrite and lose JVM arguments added by plugins.
 
-Với Gradle, thêm JVM argument cho test worker:
+With Gradle, add the JVM argument for test workers:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -147,70 +147,70 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Đặt property trên đúng JVM thực thi test. Trong môi trường có Gradle daemon, test worker riêng, Maven fork hoặc IDE, JVM nhận property có thể khác JVM đang chạy build tool.
+Set the property on the exact JVM executing the tests. In environments with a Gradle daemon, separate test workers, Maven forks, or IDEs, the JVM receiving the property may differ from the JVM running the build tool.
 
-Khi đọc trace:
+When reading the trace:
 
-- Tìm class nằm ngoài JDK, đặc biệt package của mocking framework, bytecode library hoặc profiler.
-- Lần theo stack từ lời gọi `Instrumentation` về framework đang khởi tạo tính năng.
-- Ghi nhận test class hoặc thao tác cụ thể khiến agent được kích hoạt.
-- So sánh trace khi bật/tắt tính năng nghi ngờ để xác định dependency nào thực sự cần instrumentation.
+- Look for classes outside the JDK, especially packages of mocking frameworks, bytecode libraries, or profilers.
+- Follow the stack from the `Instrumentation` call back to the framework initializing the feature.
+- Note the specific test class or operation that causes the agent to be triggered.
+- Compare traces with the suspected feature enabled/disabled to determine which dependency actually requires instrumentation.
 
-`jdk.instrument.traceUsage` là công cụ chẩn đoán. Nó không phải cách cho phép attach và không thay thế cấu hình agent. Sau khi xác định xong nguyên nhân, bỏ property này khỏi cấu hình thông thường nếu không còn cần trace.
+`jdk.instrument.traceUsage` is a diagnostic tool. It is not a way to allow attach and does not replace agent configuration. Once the cause is identified, remove this property from normal configurations if tracing is no longer needed.
 
-Property này theo dõi việc sử dụng API `java.lang.instrument`; nó không phải bộ trace tổng quát cho mọi lệnh Attach API hoặc mọi native JVM TI agent. Nếu warning nói về JVM TI agent native, hãy dùng đường dẫn thư viện trong warning, log của profiler/serviceability tool và command line để truy ngược nguồn nạp.
+This property tracks usage of the `java.lang.instrument` API; it is not a general tracer for every Attach API command or every native JVM TI agent. If the warning refers to a native JVM TI agent, use the library path in the warning, profiler/serviceability tool logs, and command lines to trace the loading source.
 
-## 6. Tìm dependency kéo agent vào test runtime
+## 6. Finding dependencies that pull the agent into the test runtime
 
-Agent thường là dependency bắc cầu (transitive dependency). Kiểm tra runtime classpath của test thay vì chỉ nhìn dependency trực tiếp trong file build.
+Agents are often transitive dependencies. Inspect the test runtime classpath instead of looking only at direct dependencies in the build file.
 
 ### 6.1. Maven
 
-Liệt kê dependency test và tìm các artifact liên quan đến Byte Buddy:
+List test dependencies and find artifacts related to Byte Buddy:
 
 ```bash
 mvn dependency:tree -Dscope=test -Dincludes=net.bytebuddy:*
 ```
 
-Nếu warning nêu tên một artifact khác, thay filter bằng group/artifact tương ứng hoặc xem toàn bộ test dependency tree:
+If the warning names a different artifact, replace the filter with the corresponding group/artifact or inspect the full test dependency tree:
 
 ```bash
 mvn dependency:tree -Dscope=test
 ```
 
-Xác định dependency cha trong cây để biết framework nào kéo agent vào. Đừng xóa trực tiếp dependency bắc cầu khi framework vẫn cần nó; hãy xem phiên bản framework và hướng dẫn cấu hình instrumentation.
+Identify the parent dependency in the tree to see which framework brings the agent in. Do not directly exclude a transitive dependency when the framework still needs it; check the framework version and instrumentation configuration guide.
 
 ### 6.2. Gradle
 
-Xem test runtime classpath:
+Inspect the test runtime classpath:
 
 ```bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Tra ngược dependency cụ thể:
+Trace a specific dependency:
 
 ```bash
 ./gradlew dependencyInsight --dependency byte-buddy-agent --configuration testRuntimeClasspath
 ```
 
-Trên Windows có thể dùng `gradlew.bat` thay cho `./gradlew`. Nếu test dùng configuration khác, hãy thay bằng đúng configuration mà task test đang chạy.
+On Windows, you can use `gradlew.bat` instead of `./gradlew`. If the tests use a different configuration, substitute the exact configuration used by the test task.
 
-### 6.3. Kiểm tra command line của JVM
+### 6.3. Inspecting the JVM command line
 
-`jcmd` có thể hiển thị command line của JVM đang chạy:
+`jcmd` can display the command line of a running JVM:
 
 ```bash
 jcmd <pid> VM.command_line
 ```
 
-Nếu agent xuất hiện dưới dạng `-javaagent:...`, đó là startup agent. Nếu warning xuất hiện nhưng command line không có agent tương ứng, đây là manh mối cho dynamic attach; hãy dùng `traceUsage` và log để xác nhận.
+If the agent appears as `-javaagent:...`, it is a startup agent. If the warning appears but the command line lacks a corresponding agent, that is a clue for dynamic attach; use `traceUsage` and logs to confirm.
 
-Command line chỉ cho biết argument lúc khởi động. Nó không liệt kê đầy đủ các agent được nạp sau startup.
+The command line only shows startup arguments. It does not list all agents loaded after startup.
 
-## 7. Kiểm tra manifest của agent JAR
+## 7. Inspecting the agent JAR manifest
 
-Manifest cho biết JAR có khả năng khởi chạy theo cơ chế nào. Có thể đọc `META-INF/MANIFEST.MF` bằng `jar` hoặc một đoạn Java nhỏ:
+The manifest shows which mechanisms the JAR is capable of starting with. You can read `META-INF/MANIFEST.MF` using `jar` or a small Java snippet:
 
 ```java
 import java.io.IOException;
@@ -234,139 +234,139 @@ static void inspectAgentManifest(Path jarPath) throws IOException {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `Premain-Class`: entry point dành cho startup Java agent qua `-javaagent`.
-- `Agent-Class`: entry point dành cho dynamic Java agent được nạp vào JVM đang chạy.
-- `Can-Redefine-Classes`: agent khai báo nhu cầu redefine class.
-- `Can-Retransform-Classes`: agent khai báo nhu cầu retransform class.
+- `Premain-Class`: entry point for a startup Java agent via `-javaagent`.
+- `Agent-Class`: entry point for a dynamic Java agent loaded into a running JVM.
+- `Can-Redefine-Classes`: agent declares need to redefine classes.
+- `Can-Retransform-Classes`: agent declares need to retransform classes.
 
-Nếu cả `Premain-Class` và `Agent-Class` cùng có mặt, JAR có thể hỗ trợ cả hai cơ chế. Manifest chỉ mô tả khả năng; cần xem command line và runtime trace để xác định lần chạy cụ thể đã sử dụng cơ chế nào.
+If both `Premain-Class` and `Agent-Class` are present, the JAR can support both mechanisms. The manifest only describes capabilities; inspect the command line and runtime traces to determine which mechanism a specific run used.
 
-## 8. Những thư viện thường cần kiểm tra
+## 8. Libraries commonly worth checking
 
-Một số nhóm thư viện có thể liên quan đến agent loading:
+Several categories of libraries may involve agent loading:
 
-| Nhóm | Ví dụ hoặc dấu hiệu | Điều cần kiểm tra |
+| Category | Examples or indicators | What to check |
 |---|---|---|
-| Bytecode manipulation | Byte Buddy, ASM-based instrumentation | Có artifact agent riêng và code gọi attach hay không |
-| Mocking nâng cao | Một số phiên bản/cấu hình Mockito inline, MockK hoặc framework mock final/static | Tính năng nào kích hoạt inline mock maker; framework hỗ trợ startup agent không |
-| Code coverage | JaCoCo hoặc agent coverage khác | Thường được cấu hình startup bằng `-javaagent`; xác minh command line và plugin build |
-| APM/observability | Java agent của OpenTelemetry, Elastic APM hoặc agent vendor | Được nạp startup qua `-javaagent` hay được attach bởi một công cụ quản trị |
-| Profiler/diagnostic | Công cụ profiler hoặc serviceability tool | Attach có chủ đích khi operator bắt đầu phiên profiling hay bị dependency tự kích hoạt |
+| Bytecode manipulation | Byte Buddy, ASM-based instrumentation | Whether there is a separate agent artifact and code calling attach |
+| Advanced mocking | Certain versions/configs of Mockito inline, MockK, or frameworks mocking final/static | Which feature triggers the inline mock maker; whether the framework supports a startup agent |
+| Code coverage | JaCoCo or other coverage agents | Often configured at startup via `-javaagent`; verify command line and build plugins |
+| APM/observability | OpenTelemetry Java agent, Elastic APM, or vendor agents | Loaded at startup via `-javaagent` or attached by an administration tool |
+| Profiler/diagnostic | Profiler or serviceability tools | Intentionally attached when an operator starts a profiling session or triggered automatically by a dependency |
 
-Các tên trên là gợi ý điều tra, không phải kết luận rằng mọi phiên bản đều dynamic attach. Ví dụ, JaCoCo thường chạy như startup agent do build plugin cấu hình; việc thấy JaCoCo trong test classpath không tự chứng minh nó gây warning dynamic attach. Tương tự, APM agent thường được triển khai bằng `-javaagent`, nhưng một số công cụ có chế độ attach riêng.
+These names are investigative leads, not conclusions that every version performs dynamic attach. For example, JaCoCo typically runs as a startup agent configured by a build plugin; seeing JaCoCo in the test classpath does not by itself prove it causes a dynamic attach warning. Similarly, APM agents are usually deployed with `-javaagent`, though some tools have a separate attach mode.
 
-Với Mockito hoặc MockK, hành vi phụ thuộc phiên bản, mock maker và cấu hình test. Nếu warning chỉ xuất hiện khi test mock final class, static method hoặc constructor, hãy kiểm tra cấu hình inline mocking và dependency Byte Buddy được framework sử dụng.
+For Mockito or MockK, behavior depends on version, mock maker, and test configuration. If the warning only appears when tests mock final classes, static methods, or constructors, check the inline mocking configuration and the Byte Buddy dependency used by the framework.
 
-## 9. Phân biệt warning với lỗi test
+## 9. Distinguishing warnings from test failures
 
-Trong Java 21, warning của JEP 451 thường không làm test thất bại ngay. Dynamic loading vẫn được phép mặc định, vì vậy test có thể tiếp tục chạy thành công sau khi in warning.
+In Java 21, JEP 451 warnings typically do not fail tests immediately. Dynamic loading is still allowed by default, so tests may continue running and pass after printing the warning.
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 |---|---|
-| Warning xuất hiện, test pass | Agent đã được nạp động; cần xác định dependency và chuẩn bị cho chính sách JDK tương lai |
-| Không có warning, test pass | Có thể agent được nạp từ startup, không dùng agent hoặc đường code attach không chạy; chưa đủ để kết luận không có instrumentation |
-| Có warning rồi `AgentLoadException`/lỗi khởi tạo | Attach hoặc khởi tạo agent thất bại; kiểm tra quyền attach, manifest, phiên bản agent và JVM |
-| Test fail khi tắt dynamic loading | Một tính năng đang phụ thuộc vào attach sau startup; cần chuyển sang startup agent hoặc thay đổi dependency/configuration |
+| Warning appears, tests pass | An agent was loaded dynamically; identify the dependency and prepare for future JDK policies |
+| No warning, tests pass | The agent may have been loaded at startup, no agent is used, or the attach code path did not run; insufficient alone to conclude there is no instrumentation |
+| Warning followed by `AgentLoadException`/initialization error | Attach or agent initialization failed; check attach permissions, manifest, agent version, and JVM |
+| Tests fail when dynamic loading is disabled | A feature depends on post-startup attach; switch to a startup agent or change dependency/configuration |
 
-Đừng bỏ qua một test fail chỉ bằng cách thêm cờ bật dynamic loading. Trước tiên cần xác định agent có phải thành phần cần thiết, có tương thích JDK đang dùng và có nguồn gốc đáng tin cậy không.
+Do not silence a test failure merely by adding a flag to enable dynamic loading. First determine whether the agent is necessary, compatible with the JDK in use, and from a trusted source.
 
-## 10. Cách xử lý theo nguyên nhân
+## 10. How to handle based on root cause
 
-### 10.1. Thư viện hỗ trợ startup agent
+### 10.1. Library supports a startup agent
 
-Ưu tiên cấu hình agent lúc khởi động JVM nếu tài liệu thư viện hỗ trợ. Ví dụ tổng quát:
+Prefer configuring the agent at JVM startup if the library documentation supports it. General example:
 
 ```bash
 java -javaagent:/path/to/approved-agent.jar -jar application.jar
 ```
 
-Với test, truyền `-javaagent` vào đúng JVM test worker hoặc forked test process. Không chỉ thêm vào JVM của Maven/Gradle daemon nếu test thực tế chạy trong process khác.
+For tests, pass `-javaagent` to the exact test worker JVM or forked test process. Do not add it only to the Maven/Gradle daemon JVM if tests actually run in a separate process.
 
-Startup agent phải có `Premain-Class`. Không thể tùy tiện lấy mọi JAR có `Agent-Class` rồi dùng làm `-javaagent`; hãy dùng đúng artifact và cách cấu hình được nhà cung cấp hỗ trợ.
+A startup agent must have `Premain-Class`. You cannot arbitrarily take any JAR with `Agent-Class` and use it with `-javaagent`; use the exact artifact and configuration method supported by the vendor.
 
-### 10.2. Dynamic attach là chủ đích của công cụ vận hành
+### 10.2. Dynamic attach is intentional for operational tools
 
-Nếu operator hoặc serviceability tool cần attach vào JVM đang chạy, có thể opt in rõ ràng trên HotSpot:
+If an operator or serviceability tool needs to attach to a running JVM, you can explicitly opt in on HotSpot:
 
 ```bash
 java -XX:+EnableDynamicAgentLoading -jar application.jar
 ```
 
-Trong Java 21, tùy chọn này cho phép dynamic loading và ngăn warning tương ứng. Đây là sự chấp thuận rõ ràng cho khả năng nạp code agent vào JVM đang chạy; nó không loại bỏ dynamic attach và không thay thế việc đánh giá độ tin cậy của agent.
+In Java 21, this option allows dynamic loading and suppresses the corresponding warning. This is explicit approval for the ability to load agent code into a running JVM; it does not eliminate dynamic attach and does not replace evaluating the agent's trustworthiness.
 
-Không bật cờ này toàn cục chỉ để làm log sạch nếu chưa biết thư viện nào đang attach. Hãy giới hạn phạm vi ở JVM thực sự cần công cụ serviceability đó.
+Do not enable this flag globally just to keep logs clean if you do not yet know which library is attaching. Limit its scope to the JVMs that actually need that serviceability tool.
 
-### 10.3. Kiểm tra hành vi tương lai bằng cách tắt dynamic loading
+### 10.3. Testing future behavior by disabling dynamic loading
 
-Trên HotSpot Java 21, có thể chạy thử với:
+On HotSpot Java 21, you can test with:
 
 ```bash
 java -XX:-EnableDynamicAgentLoading -jar application.jar
 ```
 
-Tùy chọn này từ chối agent được nạp động. Dùng trong một job CI hoặc môi trường test riêng để tìm dependency còn phụ thuộc attach. Một số công cụ quản trị đang được dùng có chủ đích cũng có thể không hoạt động; hãy đánh giá kết quả theo chức năng cần kiểm thử.
+This option rejects dynamically loaded agents. Use it in a separate CI job or test environment to find dependencies that still rely on attach. Some intentionally used administrative tools may also stop working; evaluate the results against the functionality being tested.
 
-### 10.4. Nâng cấp hoặc thay đổi dependency
+### 10.4. Upgrading or changing dependencies
 
-Nếu thư viện kiểm thử tự attach chỉ để hỗ trợ một tính năng, hãy kiểm tra release note và hướng dẫn mới nhất của thư viện:
+If a testing library self-attaches only to support a single feature, check the library's release notes and latest documentation:
 
-- Phiên bản mới có hỗ trợ khai báo startup agent không?
-- Có mock maker hoặc chế độ khác không cần inline instrumentation không?
-- Có thể thay thế test phụ thuộc static/final mocking bằng dependency injection hoặc seam kiểm thử rõ ràng không?
-- Agent artifact có thể được nạp một lần ở startup test worker thay vì attach trong mỗi lần chạy test không?
+- Does a newer version support declaring a startup agent?
+- Is there another mock maker or mode that does not require inline instrumentation?
+- Can tests relying on static/final mocking be replaced with dependency injection or explicit testing seams?
+- Can the agent artifact be loaded once at test worker startup instead of attaching during each test run?
 
-Không xóa agent JAR bắc cầu một cách tùy tiện. Framework có thể cần đúng phiên bản đó để khởi tạo instrumentation; loại bỏ có thể làm lỗi test hoặc gây `NoClassDefFoundError`/`AgentInitializationException`.
+Do not arbitrarily exclude a transitive agent JAR. The framework may require that exact version to initialize instrumentation; removing it can break tests or cause `NoClassDefFoundError`/`AgentInitializationException`.
 
-## 11. Rủi ro bảo mật và quyền hạn của agent
+## 11. Security risks and agent privileges
 
-Agent chạy trong tiến trình JVM đích và có thể được cấp `Instrumentation` để transform class, retransform hoặc redefine class nếu manifest và JVM cho phép. Một agent có thể quan sát hoặc thay đổi hành vi code trong tiến trình; vì vậy, quyền nạp agent tương đương một khả năng rất mạnh.
+An agent runs inside the target JVM process and may be granted `Instrumentation` to transform, retransform, or redefine classes if the manifest and JVM allow it. An agent can observe or alter code behavior inside the process; therefore, the privilege to load an agent equates to a very powerful capability.
 
-Trước khi cho phép agent:
+Before allowing an agent:
 
-- Xác minh nguồn tải, phiên bản, checksum/signature và chuỗi cung ứng dependency.
-- Kiểm tra agent có đến từ dependency trực tiếp hay transitive dependency không mong muốn.
-- Chỉ cho phép attach trên JVM và môi trường thực sự cần thiết.
-- Tránh bật `-XX:+EnableDynamicAgentLoading` rộng khắp chỉ để che warning.
-- Không tải agent JAR từ nguồn không tin cậy vào JVM đang giữ credential hoặc dữ liệu nhạy cảm.
-- Trong CI, dùng dependency lock/version pinning và theo dõi thay đổi agent artifact.
+- Verify download source, version, checksum/signature, and dependency supply chain.
+- Check whether the agent comes from a direct dependency or an unexpected transitive dependency.
+- Only allow attach on JVMs and environments where it is truly needed.
+- Avoid enabling `-XX:+EnableDynamicAgentLoading` broadly just to hide warnings.
+- Do not load agent JARs from untrusted sources into JVMs holding credentials or sensitive data.
+- In CI, use dependency locking/version pinning and monitor changes to agent artifacts.
 
-JEP 451 hướng tới cải thiện integrity mặc định của JVM bằng cách yêu cầu ứng dụng opt in rõ ràng khi cần dynamic agent loading. Đây là lý do cảnh báo cần được xem như tín hiệu về quyền hạn runtime, không chỉ là thông báo thẩm mỹ.
+JEP 451 moves toward improving JVM integrity by default by requiring applications to explicitly opt in when dynamic agent loading is needed. This is why warnings should be treated as signals about runtime privileges rather than mere cosmetic messages.
 
-## 12. Quy trình điều tra trong dự án thực tế
+## 12. Investigation workflow in real-world projects
 
-Khi test hoặc ứng dụng in warning dynamic agent loading, thực hiện theo thứ tự:
+When tests or an application print a dynamic agent loading warning, proceed in order:
 
-1. **Lưu nguyên warning**: ghi lại tên và đường dẫn agent JAR, loại agent và JVM process phát warning.
-2. **Xác định process**: kiểm tra test worker, Maven/Gradle fork, IDE hoặc process production; không mặc định warning thuộc build daemon.
-3. **Bật trace tạm thời**: chạy đúng JVM với `-Djdk.instrument.traceUsage=true` để lấy stack trace sử dụng Instrumentation API.
-4. **Tra dependency graph**: dùng Maven `dependency:tree` hoặc Gradle `dependencyInsight` để tìm dependency kéo agent và framework kích hoạt nó.
-5. **Kiểm tra startup arguments**: dùng `jcmd <pid> VM.command_line` hoặc cấu hình build để phân biệt agent startup với dynamic attach.
-6. **Kiểm tra manifest và tài liệu thư viện**: xác định `Premain-Class`, `Agent-Class`, tính năng cần agent và cách cấu hình được hỗ trợ.
-7. **Chọn hướng xử lý**: startup agent, nâng cấp/thay dependency, hoặc opt in dynamic loading cho công cụ vận hành được phê duyệt.
-8. **Thử strict mode**: chạy test với `-XX:-EnableDynamicAgentLoading` trong môi trường kiểm soát để tìm chỗ còn phụ thuộc attach.
-9. **Xác minh lại**: test vẫn pass, không có warning ngoài dự kiến, chức năng mocking/profiling/observability vẫn hoạt động và cấu hình chỉ áp dụng cho JVM cần thiết.
+1. **Save the exact warning**: record the agent JAR name and path, agent type, and the JVM process emitting the warning.
+2. **Identify the process**: check test workers, Maven/Gradle forks, IDEs, or production processes; do not assume the warning comes from the build daemon.
+3. **Temporarily enable tracing**: run the right JVM with `-Djdk.instrument.traceUsage=true` to capture Instrumentation API usage stack traces.
+4. **Inspect the dependency graph**: use Maven `dependency:tree` or Gradle `dependencyInsight` to find which dependency pulls in the agent and which framework triggers it.
+5. **Check startup arguments**: use `jcmd <pid> VM.command_line` or build configurations to distinguish startup agents from dynamic attach.
+6. **Check manifest and library documentation**: identify `Premain-Class`, `Agent-Class`, features requiring the agent, and supported configuration methods.
+7. **Choose a resolution**: startup agent, upgrade/change dependency, or opt in to dynamic loading for an approved operational tool.
+8. **Test strict mode**: run tests with `-XX:-EnableDynamicAgentLoading` in a controlled environment to find remaining attach dependencies.
+9. **Re-verify**: tests still pass, no unexpected warnings appear, mocking/profiling/observability features still work, and configurations apply only to the necessary JVMs.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Mọi `-javaagent` đều là dynamic attach | `-javaagent` nạp agent lúc JVM startup; warning JEP 451 nhắm vào dynamic loading sau startup |
-| Có Byte Buddy trong dependency tree nghĩa là chắc chắn có self-attach | Chỉ một số đường code/tính năng gọi agent; cần warning hoặc trace để xác nhận |
-| Warning JDK 21 có nghĩa agent đã bị chặn | Trong Java 21, dynamic loading vẫn được phép mặc định nhưng phát warning |
-| `-Djdk.instrument.traceUsage` cho phép agent chạy | Property này chỉ giúp trace việc dùng Instrumentation API |
-| `-XX:+EnableDynamicAgentLoading` chuyển agent sang startup | Cờ này cho phép dynamic loading; agent vẫn attach sau startup |
-| Có `Agent-Class` trong manifest chứng minh JAR đã attach | Manifest chỉ cho biết JAR có entry point dynamic; cần runtime evidence để xác nhận |
-| Không có warning nghĩa là không dùng instrumentation | Agent có thể đã được nạp lúc startup hoặc không đi qua đường dynamic attach |
-| Có thể xóa `byte-buddy-agent` khỏi classpath để hết warning | Framework có thể cần artifact đó; phải xác định dependency cha và cấu hình được hỗ trợ |
+| Every `-javaagent` is dynamic attach | `-javaagent` loads an agent at JVM startup; JEP 451 warnings target post-startup dynamic loading |
+| Having Byte Buddy in the dependency tree guarantees self-attach occurs | Only certain code paths/features invoke the agent; warnings or traces are needed to confirm |
+| The JDK 21 warning means agents are already blocked | In Java 21, dynamic loading is still allowed by default while emitting a warning |
+| `-Djdk.instrument.traceUsage` allows agents to run | This property only helps trace usage of the Instrumentation API |
+| `-XX:+EnableDynamicAgentLoading` turns an agent into a startup agent | This flag permits dynamic loading; the agent still attaches after startup |
+| Having `Agent-Class` in the manifest proves the JAR attached | The manifest only indicates the JAR has a dynamic entry point; runtime evidence is needed to confirm |
+| No warning means no instrumentation is used | An agent may have been loaded at startup or bypassed the dynamic attach path |
+| You can exclude `byte-buddy-agent` from the classpath to remove the warning | A framework may require that artifact; identify the parent dependency and supported configuration |
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): mục tiêu cảnh báo và lộ trình yêu cầu opt in cho dynamic agent loading.
-- [JDK 21 Release Notes — Prepare to Disallow the Dynamic Loading of Agents](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html): hành vi warning, `-XX:+EnableDynamicAgentLoading`, `-XX:-EnableDynamicAgentLoading` và `-Djdk.instrument.traceUsage`.
-- [Java SE 21 API — `java.lang.instrument`](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup agent, dynamic agent, `premain`, `agentmain` và manifest attributes.
-- [Java SE 21 API — `VirtualMachine`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.attach/com/sun/tools/attach/VirtualMachine.html): Attach API để kết nối tới JVM và nạp agent.
-- [Java SE 21 API — `Instrumentation`](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): transformer, redefine và retransform class.
+- [JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): warning goals and roadmap toward requiring opt-in for dynamic agent loading.
+- [JDK 21 Release Notes — Prepare to Disallow the Dynamic Loading of Agents](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html): warning behavior, `-XX:+EnableDynamicAgentLoading`, `-XX:-EnableDynamicAgentLoading`, and `-Djdk.instrument.traceUsage`.
+- [Java SE 21 API — `java.lang.instrument`](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup agents, dynamic agents, `premain`, `agentmain`, and manifest attributes.
+- [Java SE 21 API — `VirtualMachine`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.attach/com/sun/tools/attach/VirtualMachine.html): Attach API to connect to a JVM and load agents.
+- [Java SE 21 API — `Instrumentation`](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): transformers, class redefinition, and retransformation.
 
-Khi thấy warning dynamic agent loading trong Java 21, hãy bắt đầu từ đường dẫn agent JAR, sau đó dùng `-Djdk.instrument.traceUsage` và dependency tree để tìm thư viện kích hoạt attach. Phân biệt agent được nạp lúc startup với agent được nạp sau startup; ưu tiên cấu hình startup agent khi thư viện hỗ trợ, và chỉ bật `-XX:+EnableDynamicAgentLoading` khi dynamic attach là nhu cầu vận hành đã được xác nhận. Cách làm này giúp chuẩn bị cho chính sách JDK tương lai đồng thời giữ rõ ranh giới tin cậy của JVM.
+When seeing a dynamic agent loading warning in Java 21, start from the agent JAR path, then use `-Djdk.instrument.traceUsage` and the dependency tree to locate the library triggering attach. Distinguish agents loaded at startup from agents loaded post-startup; prefer startup agent configuration when the library supports it, and only enable `-XX:+EnableDynamicAgentLoading` when dynamic attach is a confirmed operational need. This approach prepares for future JDK policies while keeping JVM trust boundaries clear.

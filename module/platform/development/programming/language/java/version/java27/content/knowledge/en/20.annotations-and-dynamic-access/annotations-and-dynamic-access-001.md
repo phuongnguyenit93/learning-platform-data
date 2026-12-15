@@ -1,8 +1,8 @@
-# Annotation dựng sẵn, retention và target
+# Built-in annotations, retention, and targets
 
-Trong Java 27, **annotation** là metadata có cấu trúc được gắn vào khai báo chương trình hoặc vị trí sử dụng kiểu dữ liệu. Chúng giúp trình biên dịch, công cụ phân tích, bộ xử lý annotation và thư viện có thể nhận biết những thông tin bổ sung mà không phải thay đổi chữ ký phương thức hay cấu trúc lớp.
+In Java 27, **annotations** are structured metadata attached to program declarations or type-use positions. They enable the compiler, analysis tools, annotation processors, and libraries to recognize additional information without changing method signatures or class structures.
 
-Ví dụ quen thuộc:
+A familiar example:
 
 ~~~java
 class Parent {
@@ -19,20 +19,20 @@ class Child extends Parent {
 }
 ~~~
 
-**@Override** nói với trình biên dịch rằng **Child.label()** phải thực sự ghi đè hoặc triển khai một phương thức hợp lệ. Nếu tên hoặc chữ ký bị viết sai, trình biên dịch báo lỗi thay vì âm thầm xem đó là phương thức mới.
+**@Override** tells the compiler that **Child.label()** must actually override or implement a valid method. If the name or signature is misspelled, the compiler reports an error instead of silently treating it as a new method.
 
-Hai khái niệm chi phối việc thiết kế annotation là:
+Two concepts govern annotation design:
 
-- **Retention:** metadata còn được giữ tới giai đoạn nào — chỉ trong mã nguồn, trong tệp lớp đã biên dịch, hay còn truy cập được qua reflection khi chạy?
-- **Target:** annotation được phép đặt lên những thành phần nào — lớp, phương thức, field, tham số, record component hay vị trí sử dụng kiểu?
+- **Retention:** until which stage the metadata is kept — only in source code, in the compiled class file, or accessible via reflection at runtime?
+- **Target:** which program elements the annotation is allowed to be placed on — classes, methods, fields, parameters, record components, or type-use positions?
 
-Hiểu hai khái niệm này giúp tránh những nhầm lẫn như “cứ gắn annotation là chương trình tự kiểm tra dữ liệu” hoặc “annotation đã có trong mã nguồn thì reflection chắc chắn đọc được”.
+Understanding these two concepts prevents misconceptions such as “attaching an annotation makes the program automatically validate data” or “if an annotation is in the source code, reflection can definitely read it”.
 
-Bài viết tập trung vào API và cú pháp annotation còn áp dụng trong Java 27, tránh dùng những mô hình đã lỗi thời làm khuyến nghị phát triển mới.
+This article focuses on annotation APIs and syntax still applicable in Java 27, avoiding outdated patterns as recommendations for new development.
 
-## 1. Annotation là metadata, không phải lời gọi phương thức
+## 1. Annotations are metadata, not method calls
 
-Annotation có dạng:
+An annotation has the form:
 
 ~~~java
 @Override
@@ -41,66 +41,66 @@ public String toString() {
 }
 ~~~
 
-Hoặc có các phần tử dữ liệu:
+Or with data elements:
 
 ~~~java
 @Deprecated(since = "2.0", forRemoval = false)
 public void oldEntryPoint() {
-    // Chỉ minh họa cách đánh dấu API đang được thay thế.
+    // Only illustrates how to mark an API being replaced.
 }
 ~~~
 
-Thông tin bên trong annotation được khai báo theo một **annotation type**. Cú pháp **@Name** tại nơi sử dụng là một **annotation instance** ở cấp ngôn ngữ, không phải hành động gọi một constructor thông thường.
+The information inside an annotation is declared according to an **annotation type**. The **@Name** syntax at a use site is a language-level **annotation instance**, not an invocation of an ordinary constructor.
 
-Annotation có thể được một hệ thống sử dụng theo nhiều cách:
+Annotations can be consumed by a system in several ways:
 
-1. **Trình biên dịch** kiểm tra một số annotation dựng sẵn, ví dụ **@Override**.
-2. **Annotation processor** đọc metadata trong quá trình biên dịch để kiểm tra hoặc sinh mã nguồn.
-3. **Công cụ** đọc metadata trong tệp **.class** theo mục đích của công cụ.
-4. **Reflection** truy cập annotation có retention thích hợp khi chương trình chạy.
-5. **Framework** diễn giải annotation và quyết định hành vi như đăng ký handler hoặc cấu hình dữ liệu.
+1. **The compiler** checks certain built-in annotations, such as **@Override**.
+2. **Annotation processors** read metadata during compilation to validate or generate source code.
+3. **Tools** read metadata in **.class** files according to the tool's purpose.
+4. **Reflection** accesses annotations with appropriate retention at runtime.
+5. **Frameworks** interpret annotations and decide behavior such as registering handlers or configuring data.
 
-Tự gắn một annotation do ứng dụng định nghĩa **không tự tạo ra quy tắc nghiệp vụ hay tác dụng phụ**. Phải có trình biên dịch, processor, framework hoặc mã ứng dụng đọc và thực thi hợp đồng đó.
+Simply attaching an application-defined annotation **does not automatically create business rules or side effects**. There must be a compiler, processor, framework, or application code that reads and enforces that contract.
 
-### Phân biệt annotation với comment
+### Distinguishing annotations from comments
 
-Comment thông thường chủ yếu phục vụ người đọc mã. Annotation có cấu trúc và kiểu được kiểm tra theo quy tắc Java, nên công cụ có thể xử lý một cách đáng tin cậy hơn.
+Regular comments primarily serve human readers of the code. Annotations are structured and typed according to Java rules, so tools can process them more reliably.
 
 ~~~java
 // Important method.
 public void calculate() {}
 ~~~
 
-Comment trên không có ý nghĩa bắt buộc đối với trình biên dịch. Ngược lại:
+The comment above has no mandatory meaning to the compiler. By contrast:
 
 ~~~java
 @Deprecated(since = "2.0")
 public void calculate() {}
 ~~~
 
-**@Deprecated** có ý nghĩa chuẩn đối với các công cụ Java và những nơi sử dụng method, dù không làm method tự động ngừng hoạt động.
+**@Deprecated** has a standard meaning for Java tools and method call sites, even though it does not automatically stop the method from working.
 
-## 2. Những annotation dựng sẵn thường dùng
+## 2. Commonly used built-in annotations
 
-Java cung cấp các annotation chuẩn phù hợp với nhiều nhu cầu biên dịch và thiết kế API.
+Java provides standard annotations suited for many compilation and API design needs.
 
-| Annotation | Package | Ý nghĩa phổ biến |
+| Annotation | Package | Common meaning |
 |---|---|---|
-| **@Override** | **java.lang** | Kiểm tra ý định ghi đè hoặc triển khai phương thức |
-| **@Deprecated** | **java.lang** | Đánh dấu API không còn được khuyến nghị sử dụng |
-| **@SuppressWarnings** | **java.lang** | Yêu cầu bỏ qua nhóm cảnh báo compiler được chỉ định trong phạm vi áp dụng |
-| **@SafeVarargs** | **java.lang** | Cam kết một khai báo varargs đủ điều kiện không thực hiện thao tác không an toàn với đối số varargs |
-| **@FunctionalInterface** | **java.lang** | Kiểm tra interface đáp ứng hợp đồng functional interface |
-| **@Serial** | **java.io** | Kiểm tra ý định khai báo một số thành viên liên quan Java Object Serialization khi bảo trì mã sử dụng cơ chế này |
-| **@Native** | **java.lang.annotation** | Đánh dấu hằng field có thể được tham chiếu từ mã native theo hợp đồng công cụ |
+| **@Override** | **java.lang** | Checks the intent to override or implement a method |
+| **@Deprecated** | **java.lang** | Marks an API as no longer recommended for use |
+| **@SuppressWarnings** | **java.lang** | Requests suppressing the specified compiler warning categories within the applicable scope |
+| **@SafeVarargs** | **java.lang** | Asserts that an eligible varargs declaration does not perform unsafe operations on varargs arguments |
+| **@FunctionalInterface** | **java.lang** | Checks that an interface satisfies the functional interface contract |
+| **@Serial** | **java.io** | Checks the declaration intent of certain members related to Java Object Serialization when maintaining code that uses this mechanism |
+| **@Native** | **java.lang.annotation** | Marks a constant field that may be referenced from native code according to tool contracts |
 
-Bài này ưu tiên năm annotation đầu vì chúng được dùng rộng rãi trong mã Java hiện đại. **@Serial** vẫn là annotation hợp lệ khi bảo trì hệ thống đã sử dụng Java Object Serialization; tuy nhiên, không nên hiểu việc có annotation đó là khuyến nghị chọn serialization native của Java cho một thiết kế dữ liệu mới. **@Native** có phạm vi sử dụng chuyên biệt hơn.
+This article prioritizes the first five annotations because they are widely used in modern Java code. **@Serial** remains a valid annotation when maintaining systems that already use Java Object Serialization; however, having that annotation should not be taken as a recommendation to choose native Java serialization for a new data design. **@Native** has a more specialized scope of use.
 
-Bên cạnh đó, Java có các **meta-annotation** thuộc **java.lang.annotation** để cấu hình annotation type, đặc biệt là **@Retention**, **@Target**, **@Documented**, **@Inherited** và **@Repeatable**.
+In addition, Java has **meta-annotations** in **java.lang.annotation** to configure annotation types, especially **@Retention**, **@Target**, **@Documented**, **@Inherited**, and **@Repeatable**.
 
-## 3. @Override: kiểm tra hợp đồng ghi đè
+## 3. @Override: verifying the overriding contract
 
-**@Override** được đặt trên một khai báo phương thức để yêu cầu trình biên dịch xác minh phương thức thật sự ghi đè một phương thức lớp cha hoặc triển khai phương thức interface theo quy tắc Java.
+**@Override** is placed on a method declaration to ask the compiler to verify that the method actually overrides a superclass method or implements an interface method according to Java rules.
 
 ~~~java
 interface Formatter {
@@ -115,33 +115,33 @@ final class UppercaseFormatter implements Formatter {
 }
 ~~~
 
-Ở đây, **format(String)** trong **UppercaseFormatter** triển khai phương thức từ **Formatter**.
+Here, **format(String)** in **UppercaseFormatter** implements the method from **Formatter**.
 
-Nếu viết sai:
+If misspelled:
 
 ~~~java
 final class BrokenFormatter implements Formatter {
     // @Override
     // public String formats(String text) { return text; }
     //
-    // Lớp này sẽ không biên dịch nếu không triển khai format(String),
-    // trừ khi được khai báo abstract.
+    // This class will not compile if it does not implement format(String),
+    // unless it is declared abstract.
 }
 ~~~
 
-Với lớp đã có cách triển khai kế thừa và một phương thức mới vô tình viết sai tên, **@Override** còn giúp phát hiện trường hợp dễ bị bỏ qua vì việc thêm phương thức mới vốn vẫn hợp lệ về cú pháp.
+For a class that already has an inherited implementation and a new method accidentally has a misspelled name, **@Override** also helps catch a case that would otherwise be easy to miss because adding a new method is syntactically valid.
 
-### Quy tắc thực hành
+### Practical rules
 
-- Gắn **@Override** vào phương thức có chủ đích ghi đè.
-- Đừng dùng annotation để cố ghi đè **private**, **static** hay **final** method: quy tắc overriding không cho phép những trường hợp đó theo cùng cách.
-- **@Override** không thay thế các quy tắc về quyền truy cập, kiểu trả về và checked exception của phương thức ghi đè.
+- Attach **@Override** to methods intended to override.
+- Do not use the annotation to attempt to override **private**, **static**, or **final** methods: overriding rules do not permit those cases in the same way.
+- **@Override** does not replace the rules regarding access level, return type, and checked exceptions of the overriding method.
 
-**@Override** phục vụ kiểm tra lúc biên dịch; mã chạy không cần dùng reflection để đọc nó.
+**@Override** serves compile-time checking; runtime code does not need to use reflection to read it.
 
-## 4. @Deprecated: thông báo API nên được thay thế
+## 4. @Deprecated: signaling that an API should be replaced
 
-**@Deprecated** được sử dụng khi một class, method hoặc thành phần API không còn được khuyến nghị cho mã mới. Nó hỗ trợ cảnh báo tại nơi gọi và có thể được hiển thị trong tài liệu.
+**@Deprecated** is used when a class, method, or API element is no longer recommended for new code. It supports warnings at call sites and can be displayed in documentation.
 
 ~~~java
 public final class ReportService {
@@ -150,7 +150,7 @@ public final class ReportService {
     }
 
     /**
-     * @deprecated Dùng {@link #render(String)}.
+     * @deprecated Use {@link #render(String)}.
      */
     @Deprecated(since = "2.0", forRemoval = false)
     public String createReport(String content) {
@@ -159,49 +159,49 @@ public final class ReportService {
 }
 ~~~
 
-Các phần tử đáng chú ý:
+Notable elements:
 
-- **since:** chuỗi mô tả phiên bản mà API được đánh dấu deprecated; đây là thông tin tài liệu, không tự thay đổi khả năng tương thích.
-- **forRemoval:** **true** nếu chủ sở hữu API dự định loại bỏ phần tử trong một phiên bản tương lai; **false** không thể hiện cam kết loại bỏ.
+- **since:** a string describing the version in which the API was marked deprecated; this is documentation information and does not by itself alter compatibility.
+- **forRemoval:** **true** if the API owner intends to remove the element in a future version; **false** expresses no commitment to removal.
 
-Ví dụ trên giữ phương thức cũ làm đường chuyển tiếp, đồng thời cung cấp API thay thế. Khi phát triển mã mới, người dùng nên gọi **render(...)**.
+The example above keeps the old method as a forwarding path while providing the replacement API. When writing new code, users should call **render(...)**.
 
-**@Deprecated không vô hiệu hóa method và không tự xóa API**. Nó cũng không có nghĩa mọi annotation được giới thiệu từ lâu đều là lỗi thời: bản thân **@Deprecated** vẫn là một công cụ chuẩn hữu ích để tiến hóa API.
+**@Deprecated does not disable the method and does not automatically delete the API**. Nor does it mean that every long-standing annotation is obsolete: **@Deprecated** itself remains a useful standard tool for API evolution.
 
-### @Deprecated và Javadoc @deprecated
+### @Deprecated and Javadoc @deprecated
 
-Hai thứ có vai trò bổ sung:
+The two serve complementary roles:
 
-- Annotation **@Deprecated** tạo metadata có thể được trình biên dịch và công cụ nhận diện.
-- Thẻ Javadoc **@deprecated** giải thích lý do và gợi ý phương án thay thế cho người đọc.
+- The **@Deprecated** annotation produces metadata that the compiler and tools can recognize.
+- The Javadoc **@deprecated** tag explains the reason and suggests a replacement for human readers.
 
-Đối với API được công khai, nên sử dụng cả hai khi đánh dấu deprecated và có hướng dẫn chuyển đổi rõ ràng.
+For public APIs, both should be used when deprecating, along with clear migration guidance.
 
-## 5. @SuppressWarnings: giới hạn phạm vi bỏ cảnh báo
+## 5. @SuppressWarnings: limiting warning suppression scope
 
-**@SuppressWarnings** cho phép yêu cầu compiler không hiển thị một số nhóm cảnh báo tại một khai báo hoặc phạm vi tương ứng.
+**@SuppressWarnings** lets you ask the compiler not to display certain warning categories on a corresponding declaration or scope.
 
-Ví dụ thường gặp:
+Common example:
 
 ~~~java
 @SuppressWarnings("unchecked")
 void methodWithReviewedUncheckedOperation() {
-    // Chỉ nên suppress khi phép chuyển kiểu đã được chứng minh an toàn.
+    // Only suppress when the type cast has been proven safe.
 }
 ~~~
 
-Một số tên cảnh báo phổ biến được **javac** hỗ trợ gồm:
+Some common warning names supported by **javac** include:
 
-- **"unchecked"** — thao tác generic chưa thể kiểm tra đầy đủ tại thời điểm biên dịch.
-- **"deprecation"** — sử dụng API được đánh dấu deprecated.
-- **"removal"** — sử dụng API được đánh dấu dự kiến loại bỏ.
-- **"rawtypes"** — sử dụng raw generic type.
+- **"unchecked"** — generic operations that cannot be fully verified at compile time.
+- **"deprecation"** — use of an API marked deprecated.
+- **"removal"** — use of an API marked for removal.
+- **"rawtypes"** — use of a raw generic type.
 
-Các tên cảnh báo và chi tiết áp dụng có thể tùy compiler hoặc phiên bản. Không nên giả định mọi trình biên dịch đều hiểu mọi chuỗi cảnh báo giống nhau.
+Warning names and application details can vary by compiler or version. Do not assume every compiler interprets every warning string identically.
 
-### Ưu tiên xử lý nguyên nhân thay vì che cảnh báo
+### Prefer fixing the root cause over hiding warnings
 
-Ví dụ thay vì dùng raw type:
+For example, instead of using a raw type:
 
 ~~~java
 import java.util.List;
@@ -210,17 +210,17 @@ List<String> names = List.of("Lan", "Minh");
 String first = names.get(0);
 ~~~
 
-Mã đã có kiểu chính xác nên không cần **@SuppressWarnings("unchecked")**.
+The code is properly typed and therefore does not need **@SuppressWarnings("unchecked")**.
 
-Nếu thực sự có phép ép kiểu unchecked ở một tầng hạ tầng khó tránh, hãy giới hạn annotation vào đúng biến, method hoặc phạm vi nhỏ nhất mà Java cho phép và ghi rõ vì sao thao tác an toàn.
+If an unavoidable unchecked cast genuinely exists in an infrastructure layer, limit the annotation to the exact variable, method, or smallest scope Java permits, and document why the operation is safe.
 
-**@SuppressWarnings không làm thao tác nguy hiểm trở nên an toàn**. Nó chỉ tác động tới cảnh báo phù hợp của công cụ biên dịch.
+**@SuppressWarnings does not make a dangerous operation safe**. It only affects matching warnings from the compilation tool.
 
-## 6. @SafeVarargs: cam kết an toàn khi dùng varargs generic
+## 6. @SafeVarargs: asserting safety with generic varargs
 
-Varargs được Java biểu diễn qua một mảng. Khi dùng kiểu generic không có đầy đủ thông tin tại runtime, chẳng hạn **List<String>...**, việc truy cập qua một kiểu mảng rộng hơn có thể dẫn đến **heap pollution**.
+Varargs are represented by Java via an array. When using a generic type without full runtime type information, such as **List<String>...**, accessing it through a wider array type can lead to **heap pollution**.
 
-**@SafeVarargs** cho biết tác giả đã kiểm tra một method hoặc constructor varargs đủ điều kiện và xác nhận việc dùng tham số varargs là an toàn theo hợp đồng Java.
+**@SafeVarargs** indicates that the author has verified an eligible varargs method or constructor and confirms that the use of the varargs parameter is safe under Java's contract.
 
 ~~~java
 import java.util.ArrayList;
@@ -242,22 +242,22 @@ final class CollectionsExample {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Method không ghi giá trị sai kiểu vào mảng **sources**.
-- Method không trả mảng **sources** ra ngoài hoặc lưu lại để nơi khác chỉnh sửa.
-- Method chỉ đọc từng danh sách, tích lũy kết quả và trả về danh sách không sửa được.
-- **List.copyOf(...)** từ chối phần tử null theo hợp đồng của nó.
+- The method does not write values of the wrong type into the **sources** array.
+- The method does not return the **sources** array or store it for external modification.
+- The method only reads each list, accumulates results, and returns an unmodifiable list.
+- **List.copyOf(...)** rejects null elements according to its contract.
 
-### Những vị trí có thể dùng @SafeVarargs
+### Where @SafeVarargs can be used
 
-Trong Java hiện hành, annotation này chỉ hợp lệ với **constructor có varargs**, hoặc **method có varargs** được khai báo là **static**, **final** hay **private**. Những phương thức instance có thể bị override không đáp ứng điều kiện.
+In current Java, this annotation is only valid on **varargs constructors**, or **varargs methods** declared **static**, **final**, or **private**. Overridable instance methods are not eligible.
 
-**Không thêm @SafeVarargs để che cảnh báo mà chưa kiểm tra phần thân**. Annotation không thay đổi type erasure hoặc bổ sung kiểm tra kiểu cho mảng khi chạy.
+**Do not add @SafeVarargs to hide a warning without inspecting the body**. The annotation does not change type erasure or add runtime array type checks.
 
-## 7. @FunctionalInterface: xác nhận một hợp đồng hàm
+## 7. @FunctionalInterface: verifying a functional contract
 
-**@FunctionalInterface** yêu cầu interface là một **functional interface** hợp lệ, có đúng một phương thức trừu tượng theo quy tắc của Java.
+**@FunctionalInterface** requires the interface to be a valid **functional interface**, having exactly one abstract method under Java rules.
 
 ~~~java
 @FunctionalInterface
@@ -270,7 +270,7 @@ interface TextCheck {
 }
 ~~~
 
-Sử dụng lambda:
+Using a lambda:
 
 ~~~java
 TextCheck nonBlank = text -> text != null && !text.isBlank();
@@ -279,17 +279,17 @@ System.out.println(nonBlank.test("Java")); // true
 System.out.println(nonBlank.test("   "));  // false
 ~~~
 
-Có một default method không làm interface mất tính chất functional. Những phương thức trừu tượng có cùng chữ ký với phương thức public của **Object** cũng được xét theo quy tắc riêng, không đơn giản chỉ đếm số dòng có từ khóa abstract.
+Having a default method does not stop an interface from being functional. Abstract methods with the same signature as public methods of **Object** are also governed by specific rules rather than simply counting lines with the `abstract` keyword.
 
-Nếu vô tình thêm một abstract method độc lập thứ hai, compiler sẽ báo lỗi khi interface vẫn được gắn **@FunctionalInterface**.
+If a second independent abstract method is accidentally added, the compiler reports an error as long as the interface remains annotated with **@FunctionalInterface**.
 
-Annotation không bắt buộc để một interface đủ điều kiện dùng với lambda, nhưng nên sử dụng nếu interface được thiết kế có chủ đích làm functional interface.
+The annotation is not required for an interface to qualify for lambda expressions, but it should be used if the interface is intentionally designed as a functional interface.
 
-## 8. Tự khai báo annotation bằng @interface
+## 8. Declaring custom annotations with @interface
 
-Java dùng cú pháp **@interface** để khai báo một annotation type.
+Java uses the **@interface** syntax to declare an annotation type.
 
-Ví dụ:
+Example:
 
 ~~~java
 @interface Label {
@@ -297,21 +297,21 @@ Ví dụ:
 }
 ~~~
 
-Phương thức **value()** ở đây là một **annotation element**, không phải method xử lý nghiệp vụ thông thường. Khi annotation có duy nhất phần tử bắt buộc tên **value**, có thể sử dụng dạng rút gọn:
+The **value()** method here is an **annotation element**, not an ordinary business-logic method. When an annotation has a single required element named **value**, the shorthand form can be used:
 
 ~~~java
 @Label("public-api")
 class PublicApi {}
 ~~~
 
-Dạng đầy đủ tương đương:
+Equivalent full form:
 
 ~~~java
 @Label(value = "public-api")
 class PublicApiAlternative {}
 ~~~
 
-Annotation type có thể định nghĩa nhiều phần tử với giá trị mặc định:
+An annotation type can define multiple elements with default values:
 
 ~~~java
 @interface ApiInfo {
@@ -323,7 +323,7 @@ Annotation type có thể định nghĩa nhiều phần tử với giá trị m�
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 @ApiInfo(
@@ -334,20 +334,20 @@ Sử dụng:
 class PaymentApi {}
 ~~~
 
-Nếu không truyền **version** hoặc **tags**, Java áp dụng giá trị mặc định đã khai báo. Nếu không có default, người dùng annotation phải cung cấp phần tử bắt buộc.
+If **version** or **tags** is omitted, Java applies the declared default value. If there is no default, the annotation user must supply the required element.
 
-### Những kiểu dữ liệu được phép làm annotation element
+### Data types allowed for annotation elements
 
-Các kiểu hợp lệ gồm:
+Valid types include:
 
-- Các kiểu nguyên thủy như **boolean**, **int**, **long**, **double**.
+- Primitive types such as **boolean**, **int**, **long**, **double**.
 - **String**.
-- **Class** hoặc một dạng parameterized **Class** được phép, ví dụ **Class<?>**.
-- Enum type.
-- Một annotation type khác.
-- Mảng một chiều của các loại phù hợp nêu trên.
+- **Class** or an allowed parameterized **Class** form, such as **Class<?>**.
+- Enum types.
+- Another annotation type.
+- One-dimensional arrays of the eligible types listed above.
 
-Ví dụ:
+Example:
 
 ~~~java
 enum Severity {
@@ -363,15 +363,15 @@ enum Severity {
 }
 ~~~
 
-Không thể dùng một **List<String>** làm kiểu của annotation element, không thể dùng **null** làm giá trị phần tử và không thể khai báo một method annotation với tham số tùy ý hoặc **throws** như method ứng dụng thông thường.
+You cannot use a **List<String>** as an annotation element type, you cannot use **null** as an element value, and you cannot declare an annotation method with arbitrary parameters or **throws** clauses like ordinary application methods.
 
-Giá trị phần tử phải thuộc những dạng biểu thức annotation được ngôn ngữ cho phép, chẳng hạn hằng số biên dịch cho String/kiểu nguyên thủy, enum constant, class literal, annotation lồng nhau hoặc mảng của các giá trị phù hợp.
+Element values must belong to annotation expression forms permitted by the language, such as compile-time constants for Strings/primitives, enum constants, class literals, nested annotations, or arrays of valid values.
 
-## 9. Meta-annotation là gì?
+## 9. What is a meta-annotation?
 
-**Meta-annotation** là annotation được gắn trên chính khai báo annotation type để mô tả cách annotation mới được dùng.
+A **meta-annotation** is an annotation placed on an annotation type declaration itself to describe how the new annotation is used.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -386,11 +386,11 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **@Retention(RetentionPolicy.RUNTIME)** yêu cầu giữ metadata để reflection đọc được ở thời điểm chạy.
-- **@Target({ElementType.TYPE, ElementType.METHOD})** giới hạn nơi sử dụng annotation ở khai báo kiểu và method.
-- **Tracked.value()** là phần tử dữ liệu mà người sử dụng phải cung cấp.
+- **@Retention(RetentionPolicy.RUNTIME)** asks to keep the metadata so reflection can read it at runtime.
+- **@Target({ElementType.TYPE, ElementType.METHOD})** restricts where the annotation can be used to type and method declarations.
+- **Tracked.value()** is a data element that callers must provide.
 
 ~~~java
 @Tracked("service")
@@ -400,21 +400,21 @@ class InventoryService {
 }
 ~~~
 
-Annotation **@Tracked** trong ví dụ chỉ cung cấp metadata; chưa có logic xử lý. Muốn thống kê, ghi log hay thực hiện kiểm tra theo metadata, một processor hoặc đoạn mã reflection cần chủ động đọc và diễn giải nó.
+The **@Tracked** annotation in the example only provides metadata; there is no processing logic yet. To collect metrics, log, or perform checks based on the metadata, a processor or reflection code must actively read and interpret it.
 
-## 10. @Retention và ba mức RetentionPolicy
+## 10. @Retention and the three RetentionPolicy levels
 
-**@Retention** là meta-annotation xác định annotation còn được giữ tới giai đoạn nào.
+**@Retention** is a meta-annotation that determines until which stage an annotation is retained.
 
-| RetentionPolicy | Được giữ ở đâu? | Reflection thông thường đọc được khi chạy? | Ứng dụng thường gặp |
+| RetentionPolicy | Where is it kept? | Readable by normal reflection at runtime? | Common uses |
 |---|---|---|---|
-| **SOURCE** | Có trong mã nguồn, bị loại khỏi tệp lớp theo quy tắc retention | Không | Cảnh báo compiler, kiểm tra mã nguồn, annotation processing |
-| **CLASS** | Có thể được lưu trong tệp **.class**, nhưng không giữ như annotation có thể truy cập runtime | Không | Công cụ phân tích hoặc xử lý bytecode |
-| **RUNTIME** | Được lưu trong tệp lớp và có thể truy cập bằng cơ chế reflection phù hợp | Có | Framework hoặc ứng dụng đọc metadata lúc chạy |
+| **SOURCE** | Present in source code, discarded from class files per retention rules | No | Compiler warnings, source code checks, annotation processing |
+| **CLASS** | May be stored in **.class** files, but not kept as runtime-accessible annotations | No | Bytecode analysis or processing tools |
+| **RUNTIME** | Stored in class files and accessible via appropriate reflection mechanisms | Yes | Frameworks or applications reading metadata at runtime |
 
-Điểm quan trọng: **nếu không khai báo @Retention, retention mặc định là CLASS**, không phải RUNTIME.
+Important point: **if @Retention is omitted, the default retention is CLASS**, not RUNTIME.
 
-### SOURCE: chỉ phục vụ giai đoạn biên dịch
+### SOURCE: serving the compilation stage only
 
 ~~~java
 import java.lang.annotation.Retention;
@@ -426,11 +426,11 @@ import java.lang.annotation.RetentionPolicy;
 }
 ~~~
 
-Một annotation processor có thể đọc **@SourceReview** khi biên dịch, nhưng **Class.getAnnotation(SourceReview.class)** không dùng được để tìm metadata này khi chạy.
+An annotation processor can read **@SourceReview** during compilation, but **Class.getAnnotation(SourceReview.class)** cannot be used to find this metadata at runtime.
 
-**@Override** và **@SuppressWarnings** là những ví dụ annotation dựng sẵn có ý nghĩa chủ yếu ở cấp biên dịch.
+**@Override** and **@SuppressWarnings** are examples of built-in annotations whose meaning is primarily at the compiler level.
 
-### CLASS: giữ trong tệp lớp, không phải runtime reflection
+### CLASS: kept in class files, not runtime reflection
 
 ~~~java
 @Retention(RetentionPolicy.CLASS)
@@ -439,11 +439,11 @@ Một annotation processor có thể đọc **@SourceReview** khi biên dịch, 
 }
 ~~~
 
-Metadata của **@BytecodeMarker** có thể được công cụ làm việc với class file sử dụng theo đặc tính của chúng. Tuy nhiên, đừng mong **getAnnotation(BytecodeMarker.class)** trả về annotation này tại runtime.
+Metadata of **@BytecodeMarker** can be used by tools working with class files according to their capabilities. However, do not expect **getAnnotation(BytecodeMarker.class)** to return this annotation at runtime.
 
-Cần phân biệt công cụ phân tích bytecode với API reflection thông thường. Retention CLASS vẫn có ích dù không được reflection expose như RUNTIME.
+Distinguish bytecode analysis tools from ordinary reflection APIs. CLASS retention is still useful even though it is not exposed via reflection like RUNTIME.
 
-### RUNTIME: đọc được khi chương trình chạy
+### RUNTIME: readable while the program runs
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -455,7 +455,7 @@ Cần phân biệt công cụ phân tích bytecode với API reflection thông t
 class HealthEndpoint {}
 ~~~
 
-Sử dụng reflection:
+Using reflection:
 
 ~~~java
 Endpoint endpoint = HealthEndpoint.class.getAnnotation(Endpoint.class);
@@ -465,36 +465,36 @@ if (endpoint != null) {
 }
 ~~~
 
-**RUNTIME** không có nghĩa Java tự xử lý endpoint hoặc mở HTTP server. Nó chỉ cung cấp metadata để mã ứng dụng hoặc framework đọc và thực hiện hành vi tương ứng.
+**RUNTIME** does not mean Java automatically handles endpoints or starts an HTTP server. It only provides metadata for application code or a framework to read and perform the corresponding behavior.
 
-### Retention nào phù hợp?
+### Which retention is appropriate?
 
-- Chỉ phục vụ compiler hoặc annotation processor: thường cân nhắc **SOURCE**.
-- Phục vụ công cụ kiểm tra bytecode, không cần reflection: cân nhắc **CLASS**.
-- Thực sự cần đọc qua reflection trong chương trình đang chạy: dùng **RUNTIME**.
+- Only serving the compiler or an annotation processor: usually consider **SOURCE**.
+- Serving bytecode inspection tools without needing reflection: consider **CLASS**.
+- Actually needing to be read via reflection in a running program: use **RUNTIME**.
 
-Không nên chọn **RUNTIME** chỉ vì nghĩ nó luôn “mạnh hơn”. Nó khiến metadata có thể tồn tại và được đọc ở runtime dù không có nhu cầu thực tế. Thiết kế dựa trên consumer của metadata.
+Do not choose **RUNTIME** simply out of a belief that it is always “stronger”. It causes metadata to persist and be readable at runtime even without a real need. Design based on the consumer of the metadata.
 
-## 11. @Target và các ElementType quan trọng
+## 11. @Target and important ElementTypes
 
-**@Target** giới hạn những vị trí mà một annotation type có thể xuất hiện. Giá trị của nó là một hoặc nhiều hằng **ElementType**.
+**@Target** restricts the positions where an annotation type may appear. Its value is one or more **ElementType** constants.
 
-| ElementType | Vị trí đại diện |
+| ElementType | Represented position |
 |---|---|
-| **TYPE** | Khai báo class, interface, enum, record hoặc annotation type theo quy tắc áp dụng |
-| **FIELD** | Field của class/interface, bao gồm enum constant trong ngữ cảnh phù hợp |
-| **METHOD** | Method |
-| **PARAMETER** | Tham số hình thức của method hoặc constructor |
-| **CONSTRUCTOR** | Constructor |
-| **LOCAL_VARIABLE** | Khai báo biến cục bộ |
-| **ANNOTATION_TYPE** | Khai báo annotation type |
-| **PACKAGE** | Khai báo package |
-| **MODULE** | Khai báo module |
-| **TYPE_PARAMETER** | Khai báo tham số kiểu, ví dụ **<T>** |
-| **TYPE_USE** | Những vị trí dùng kiểu: kiểu tham số hóa, kiểu trả về, cast, generic type argument... |
-| **RECORD_COMPONENT** | Khai báo record component |
+| **TYPE** | Class, interface, enum, record, or annotation type declarations according to applicability rules |
+| **FIELD** | Class/interface fields, including enum constants in applicable contexts |
+| **METHOD** | Methods |
+| **PARAMETER** | Formal parameters of a method or constructor |
+| **CONSTRUCTOR** | Constructors |
+| **LOCAL_VARIABLE** | Local variable declarations |
+| **ANNOTATION_TYPE** | Annotation type declarations |
+| **PACKAGE** | Package declarations |
+| **MODULE** | Module declarations |
+| **TYPE_PARAMETER** | Type parameter declarations, e.g., **<T>** |
+| **TYPE_USE** | Type-use positions: parameterized types, return types, casts, generic type arguments... |
+| **RECORD_COMPONENT** | Record component declarations |
 
-Ví dụ khai báo target cho method và constructor:
+Example of declaring a target for methods and constructors:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -504,7 +504,7 @@ import java.lang.annotation.Target;
 @interface Audited {}
 ~~~
 
-Sử dụng hợp lệ:
+Valid usage:
 
 ~~~java
 class BillingService {
@@ -516,29 +516,29 @@ class BillingService {
 }
 ~~~
 
-Sử dụng **@Audited** trực tiếp lên một class sẽ không hợp lệ với target đã khai báo.
+Placing **@Audited** directly on a class would be invalid with the declared target.
 
-### Có nên bỏ @Target?
+### Should @Target be omitted?
 
-Nếu annotation không khai báo **@Target**, Java cho phép sử dụng nó trong những ngữ cảnh khai báo được ngôn ngữ xác định theo mặc định; điều đó **không có nghĩa** annotation mặc nhiên được áp dụng cho mọi vị trí **TYPE_USE**.
+If an annotation does not declare **@Target**, Java allows its use in the declaration contexts defined by the language by default; this **does not mean** the annotation is automatically applicable to all **TYPE_USE** positions.
 
-Với một annotation được thiết kế nghiêm túc, nên khai báo **@Target** tường minh để người dùng biết phạm vi sử dụng và để compiler phát hiện chỗ đặt sai.
+For a carefully designed annotation, **@Target** should be declared explicitly so users know the intended scope and the compiler catches misplaced uses.
 
-### Không đặt trùng ElementType
+### Do not duplicate ElementType values
 
 ~~~java
-// Ví dụ KHÔNG hợp lệ:
+// INVALID example:
 // @Target({ElementType.TYPE, ElementType.TYPE})
 // @interface InvalidTarget {}
 ~~~
 
-Các giá trị **ElementType** trong khai báo target không được lặp lại.
+**ElementType** values in a target declaration must not be repeated.
 
-## 12. TYPE, TYPE_PARAMETER và TYPE_USE khác nhau thế nào?
+## 12. How do TYPE, TYPE_PARAMETER, and TYPE_USE differ?
 
-Ba mục này dễ bị nhầm vì đều liên quan tới kiểu dữ liệu.
+These three are easily confused because all three relate to data types.
 
-**TYPE** hướng tới *khai báo một kiểu*:
+**TYPE** targets *the declaration of a type*:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -551,7 +551,7 @@ import java.lang.annotation.Target;
 class TaskService {}
 ~~~
 
-**TYPE_PARAMETER** hướng tới *khai báo một tham số kiểu*, ví dụ T trong class generic:
+**TYPE_PARAMETER** targets *the declaration of a type parameter*, such as `T` in a generic class:
 
 ~~~java
 @Target(ElementType.TYPE_PARAMETER)
@@ -560,7 +560,7 @@ class TaskService {}
 class Repository<@TypeParameterNote T> {}
 ~~~
 
-**TYPE_USE** hướng tới *vị trí sử dụng kiểu*, kể cả một type argument:
+**TYPE_USE** targets *a position where a type is used*, including a type argument:
 
 ~~~java
 @Target(ElementType.TYPE_USE)
@@ -571,11 +571,11 @@ class Example {
 }
 ~~~
 
-Một annotation target **TYPE_USE** có thể áp dụng tại nhiều vị trí không phải khai báo class; còn **TYPE_PARAMETER** biểu diễn rõ ý định gắn lên chính tham số generic.
+An annotation targeting **TYPE_USE** can apply in many positions that are not class declarations; whereas **TYPE_PARAMETER** explicitly expresses the intent to attach to the generic parameter itself.
 
-### TYPE_USE không tự thực thi kiểm tra null
+### TYPE_USE does not automatically enforce null checks
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.lang.annotation.Retention;
@@ -592,13 +592,13 @@ class Customer {
 }
 ~~~
 
-Annotation **@RequiredValue** không tự ngăn một phần tử null được thêm vào danh sách. Để áp dụng ràng buộc như vậy, ứng dụng phải có trình kiểm tra, công cụ phân tích hoặc mã runtime thực sự hiểu annotation.
+The **@RequiredValue** annotation does not by itself prevent a null element from being added to the list. To enforce such a constraint, the application must have a checker, analysis tool, or runtime code that actually understands the annotation.
 
-Java không cung cấp một annotation dựng sẵn phổ quát khiến mọi vị trí được gắn nhãn tự động trở thành non-null trong quá trình thực thi.
+Java does not provide a universal built-in annotation that automatically makes every labeled position non-null during execution.
 
-## 13. Annotation dùng với record component
+## 13. Annotations used with record components
 
-**ElementType.RECORD_COMPONENT** hỗ trợ gắn metadata lên component của record.
+**ElementType.RECORD_COMPONENT** supports attaching metadata to record components.
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -618,7 +618,7 @@ record Employee(
 ) {}
 ~~~
 
-Có thể lấy component qua reflection:
+Components can be retrieved via reflection:
 
 ~~~java
 for (var component : Employee.class.getRecordComponents()) {
@@ -630,31 +630,31 @@ for (var component : Employee.class.getRecordComponents()) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 id -> employee_id
 name -> full_name
 ~~~
 
-Record component có những quy tắc về cách một số annotation được lan truyền tới field, accessor hoặc constructor parameter được sinh tự động **nếu target cho phép**. Vì vậy, cần xác định rõ consumer sẽ đọc annotation ở **record component**, field, method hay parameter. Đừng mặc định mọi annotation đều hiện diện tại tất cả những vị trí đó.
+Record components have rules governing how certain annotations propagate to automatically generated fields, accessors, or constructor parameters **if the target permits**. Therefore, clearly determine whether the consumer will read the annotation on the **record component**, field, method, or parameter. Do not assume every annotation is present at all of those locations.
 
-Trong ví dụ, annotation chỉ target **RECORD_COMPONENT** nên chúng ta đọc trực tiếp từ **RecordComponent**.
+In the example, the annotation targets only **RECORD_COMPONENT**, so we read it directly from **RecordComponent**.
 
-## 14. Đọc annotation bằng reflection
+## 14. Reading annotations with reflection
 
-Với annotation có **RetentionPolicy.RUNTIME**, có thể dùng những API như:
+For annotations with **RetentionPolicy.RUNTIME**, APIs such as the following can be used:
 
-- **getAnnotation(AnnotationType.class)**: lấy một annotation phù hợp hoặc **null**.
-- **isAnnotationPresent(AnnotationType.class)**: kiểm tra sự hiện diện theo hợp đồng của phần tử.
-- **getDeclaredAnnotation(...)**: tìm annotation khai báo trực tiếp trên phần tử tương ứng.
-- **getAnnotations()** và **getDeclaredAnnotations()**: lấy các annotation theo quy tắc tương ứng.
-- **getAnnotationsByType(...)**: hữu ích khi annotation có thể lặp lại.
-- **getAnnotatedType()**, **getAnnotatedReturnType()**, **getAnnotatedParameterTypes()**: truy cập metadata trên vị trí sử dụng kiểu.
+- **getAnnotation(AnnotationType.class)**: retrieves a matching annotation or **null**.
+- **isAnnotationPresent(AnnotationType.class)**: checks presence according to the element's contract.
+- **getDeclaredAnnotation(...)**: finds an annotation declared directly on the corresponding element.
+- **getAnnotations()** and **getDeclaredAnnotations()**: retrieve annotations according to their respective rules.
+- **getAnnotationsByType(...)**: useful when an annotation is repeatable.
+- **getAnnotatedType()**, **getAnnotatedReturnType()**, **getAnnotatedParameterTypes()**: access metadata at type-use positions.
 
-Các API này thuộc nhóm reflection, bao gồm **java.lang.reflect.AnnotatedElement** và **AnnotatedType**.
+These APIs belong to the reflection family, including **java.lang.reflect.AnnotatedElement** and **AnnotatedType**.
 
-### Ví dụ đọc method annotation
+### Example: reading a method annotation
 
 ~~~java
 import java.lang.annotation.*;
@@ -682,13 +682,13 @@ class ReadAnnotationDemo {
 }
 ~~~
 
-Trong ví dụ, **getMethod("read")** tìm phương thức public tương ứng; nếu không tìm thấy, Java có thể ném **NoSuchMethodException**. Cần kiểm tra **permission != null** nếu method không được bảo đảm mang annotation.
+In the example, **getMethod("read")** looks up the corresponding public method; if not found, Java may throw **NoSuchMethodException**. Check **permission != null** if the method is not guaranteed to carry the annotation.
 
-### Declaration annotation và type-use annotation không nhất thiết được đọc cùng đường
+### Declaration annotations and type-use annotations are not necessarily read via the same path
 
-Annotation đặt trên chính method, class hoặc field và annotation đặt trên **kiểu được dùng** có thể nằm trong những cấu trúc phản chiếu khác nhau.
+An annotation placed on a method, class, or field itself and an annotation placed on the **used type** may reside in different reflective structures.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.lang.annotation.*;
@@ -718,13 +718,13 @@ class InspectTypeUse {
 }
 ~~~
 
-Ở đây, **@CheckedType** nằm trên type argument **String**, không phải annotation trực tiếp của field **values**. Vì vậy dùng **field.getAnnotatedType()** thay vì chỉ **field.getAnnotation(CheckedType.class)**.
+Here, **@CheckedType** is on the type argument **String**, not a direct annotation on the field **values**. Thus **field.getAnnotatedType()** is used instead of just **field.getAnnotation(CheckedType.class)**.
 
-**RUNTIME retention chỉ làm metadata có thể truy cập bằng những API phù hợp**, không bảo đảm một phương thức reflection bất kỳ đều tìm thấy annotation ở mọi vị trí.
+**RUNTIME retention only makes metadata accessible through the appropriate APIs**; it does not guarantee that an arbitrary reflection method will find an annotation in every position.
 
-## 15. @Documented: xuất metadata trong tài liệu API
+## 15. @Documented: including metadata in API documentation
 
-**@Documented** là meta-annotation cho biết những lần sử dụng annotation type nên được đưa vào tài liệu API do công cụ như Javadoc tạo.
+**@Documented** is a meta-annotation indicating that uses of an annotation type should be included in API documentation generated by tools such as Javadoc.
 
 ~~~java
 import java.lang.annotation.Documented;
@@ -739,9 +739,9 @@ import java.lang.annotation.Target;
 class PublicService {}
 ~~~
 
-Ý nghĩa của **@Documented** liên quan đến **tài liệu**. Nó không làm annotation có retention RUNTIME và không tự tạo kiểm tra logic.
+The meaning of **@Documented** pertains to **documentation**. It does not give an annotation RUNTIME retention and does not automatically create logic checks.
 
-Nếu muốn annotation vừa được tài liệu hóa vừa đọc qua reflection, cần khai báo thêm retention thích hợp:
+If you want an annotation to be both documented and readable via reflection, you must also declare the appropriate retention:
 
 ~~~java
 import java.lang.annotation.*;
@@ -752,11 +752,11 @@ import java.lang.annotation.*;
 @interface VisibleAtRuntime {}
 ~~~
 
-Các meta-annotation phục vụ mục tiêu khác nhau, nên không thể dùng **@Documented** thay cho **@Retention** hoặc **@Target**.
+Meta-annotations serve distinct purposes, so **@Documented** cannot be used in place of **@Retention** or **@Target**.
 
-## 16. @Inherited: kế thừa annotation trên class
+## 16. @Inherited: inheriting annotations on classes
 
-**@Inherited** là meta-annotation cho phép một số annotation gắn lên **class** được reflection xem như kế thừa từ superclass khi truy vấn annotation trên lớp con.
+**@Inherited** is a meta-annotation allowing certain annotations placed on a **class** to be treated by reflection as inherited from the superclass when querying annotations on a subclass.
 
 ~~~java
 import java.lang.annotation.*;
@@ -774,7 +774,7 @@ class BaseService {}
 class ReportService extends BaseService {}
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 Category category = ReportService.class.getAnnotation(Category.class);
@@ -782,9 +782,9 @@ Category category = ReportService.class.getAnnotation(Category.class);
 System.out.println(category.value()); // service
 ~~~
 
-**ReportService** không khai báo **@Category** trực tiếp, nhưng truy vấn qua **getAnnotation(...)** có thể tìm annotation trên superclass nhờ hợp đồng **@Inherited**.
+**ReportService** does not declare **@Category** directly, yet querying via **getAnnotation(...)** can locate the annotation on the superclass thanks to the **@Inherited** contract.
 
-Để kiểm tra có được khai báo trực tiếp hay không:
+To check whether it is declared directly:
 
 ~~~java
 Category direct =
@@ -793,24 +793,24 @@ Category direct =
 System.out.println(direct == null); // true
 ~~~
 
-### Giới hạn quan trọng
+### Important limitations
 
 **@Inherited**:
 
-- Chỉ áp dụng cho cơ chế kế thừa annotation trên **class**, không biến annotation trên interface thành annotation tự động kế thừa bởi các lớp triển khai.
-- Không khiến annotation trên method hoặc field của superclass tự trở thành annotation trên method hoặc field của lớp con.
-- Không thay thế quan hệ kế thừa class thông thường.
-- Không có ý nghĩa tìm kiếm runtime nếu annotation không được giữ với retention phù hợp.
+- Applies only to annotation inheritance on **classes**; it does not make annotations on interfaces automatically inherited by implementing classes.
+- Does not cause annotations on superclass methods or fields to automatically become annotations on subclass methods or fields.
+- Does not replace normal class inheritance relationships.
+- Has no runtime lookup effect if the annotation is not retained with an appropriate retention policy.
 
-Nếu class con khai báo annotation của cùng kiểu, khai báo trực tiếp của class con được ưu tiên khi truy vấn tương ứng.
+If a subclass declares an annotation of the same type, the subclass's direct declaration takes precedence in the corresponding lookup.
 
-Vì vậy, chỉ gắn **@Inherited** khi semantics metadata thật sự phải đi theo quan hệ superclass. Với các hợp đồng muốn tổng hợp metadata từ interface hoặc nhiều nguồn khác nhau, cần thuật toán truy vấn riêng.
+Therefore, only attach **@Inherited** when metadata semantics truly follow superclass relationships. For contracts that want to aggregate metadata from interfaces or multiple sources, a custom lookup algorithm is required.
 
-## 17. @Repeatable: cho phép gắn nhiều annotation cùng kiểu
+## 17. @Repeatable: allowing multiple annotations of the same type
 
-Trong một số trường hợp, một phần tử cần nhiều metadata cùng loại, ví dụ nhiều vai trò hoặc nhiều quy tắc cấu hình.
+In some cases, an element needs multiple pieces of metadata of the same kind, such as multiple roles or configuration rules.
 
-**@Repeatable** cho phép dùng cùng một annotation type nhiều lần tại một vị trí. Annotation được lặp cần chỉ định một **container annotation type** có phần tử **value()** là mảng của annotation được chứa.
+**@Repeatable** allows the same annotation type to be used multiple times at a single position. The repeatable annotation must specify a **container annotation type** whose **value()** element is an array of the contained annotation.
 
 ~~~java
 import java.lang.annotation.*;
@@ -833,7 +833,7 @@ import java.lang.annotation.*;
 class FileController {}
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 for (Role role : FileController.class.getAnnotationsByType(Role.class)) {
@@ -841,39 +841,39 @@ for (Role role : FileController.class.getAnnotationsByType(Role.class)) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 reader
 writer
 ~~~
 
-### Vì sao có container annotation?
+### Why is there a container annotation?
 
-Trong biểu diễn của annotation lặp, Java sử dụng một annotation container phù hợp để lưu những lần xuất hiện cần chứa chung. **getAnnotationsByType(Role.class)** được thiết kế để trả về các annotation cùng kiểu theo quy tắc truy vấn annotation lặp, bao gồm việc xem xét container.
+In the representation of repeatable annotations, Java uses an appropriate container annotation to store multiple occurrences that need to be held together. **getAnnotationsByType(Role.class)** is designed to return annotations of the same type according to repeatable-annotation lookup rules, including inspecting the container.
 
-Không nên chỉ dùng **getAnnotation(Role.class)** rồi giả định nó luôn trả đủ các annotation lặp.
+Do not rely only on **getAnnotation(Role.class)** assuming it always returns all repeated annotations.
 
-### Các ràng buộc cần thiết
+### Required constraints
 
-Container phải đáp ứng các điều kiện của ngôn ngữ, gồm:
+The container must satisfy language requirements, including:
 
-- Có phần tử **value()** trả về mảng đúng annotation được chứa.
-- Retention của container tương thích với retention của annotation lặp.
-- Target của container đáp ứng các quy tắc tương thích với target của annotation lặp.
-- Các meta-annotation liên quan, chẳng hạn **@Inherited**, cũng cần nhất quán khi thiết kế metadata được kế thừa.
+- Having a **value()** element returning an array of the exact contained annotation type.
+- Container retention being compatible with the repeatable annotation's retention.
+- Container target satisfying compatibility rules with the repeatable annotation's target.
+- Related meta-annotations, such as **@Inherited**, also needing to be consistent when designing inherited metadata.
 
-Để dùng với reflection ở runtime, trong ví dụ trên cả **Role** và **Roles** đều chọn **RUNTIME**. Việc thiết kế annotation lặp cho API công khai cần ghi rõ ý nghĩa khi người dùng gắn nhiều giá trị hoặc khi container được khai báo tường minh.
+For use with runtime reflection, in the example above both **Role** and **Roles** choose **RUNTIME**. Designing repeatable annotations for a public API should clearly document the semantics when users attach multiple values or when the container is declared explicitly.
 
-## 18. Annotation processor và runtime reflection
+## 18. Annotation processors and runtime reflection
 
-Annotation thường xuất hiện trong hai kiểu kiến trúc khác nhau.
+Annotations commonly appear in two different architectural styles.
 
-### Xử lý tại thời điểm biên dịch
+### Compile-time processing
 
-Một annotation processor được tích hợp với trình biên dịch có thể đọc metadata trong source code và hỗ trợ kiểm tra hoặc sinh mã. Những annotation như **@Generated** trong **javax.annotation.processing** có vai trò ghi dấu nguồn được tạo bởi công cụ. Khi cần metadata cho quá trình biên dịch, retention SOURCE có thể đã đủ.
+An annotation processor integrated with the compiler can read metadata in source code and assist with validation or code generation. Annotations such as **@Generated** in **javax.annotation.processing** serve to mark source generated by a tool. When metadata is only needed for compilation, SOURCE retention can be sufficient.
 
-Ví dụ annotation dành cho công cụ kiểm tra:
+Example annotation intended for a checking tool:
 
 ~~~java
 import java.lang.annotation.*;
@@ -886,11 +886,11 @@ import java.lang.annotation.*;
 interface PaymentApi {}
 ~~~
 
-Đoạn mã **không tự sinh lớp adapter**. Cần một annotation processor được cấu hình và triển khai để đọc **@GenerateAdapter** và thực hiện công việc.
+This snippet **does not automatically generate an adapter class**. A configured and implemented annotation processor is required to read **@GenerateAdapter** and perform the work.
 
-### Xử lý tại thời điểm chạy
+### Runtime processing
 
-Một framework có thể dùng reflection để đọc annotation RUNTIME:
+A framework can use reflection to read RUNTIME annotations:
 
 ~~~java
 import java.lang.annotation.*;
@@ -909,17 +909,17 @@ class Controller {
 }
 ~~~
 
-Đây chỉ là metadata. Để hoạt động như HTTP endpoint, một chương trình hoặc framework vẫn phải tìm method mang **@Route**, đăng ký route và gọi method theo giao thức của nó.
+This is only metadata. To function as an HTTP endpoint, a program or framework still has to find methods carrying **@Route**, register routes, and invoke the method according to its protocol.
 
-### Runtime retention không cấp thêm quyền reflection
+### Runtime retention does not grant extra reflection access
 
-Việc một annotation được giữ ở runtime **không tự cấp quyền** truy cập private member, vượt qua ranh giới module hoặc vô hiệu hóa cơ chế kiểm soát truy cập.
+Keeping an annotation at runtime **does not automatically grant permission** to access private members, cross module boundaries, or bypass access control.
 
-Nếu chương trình dùng Java Platform Module System (JPMS), khả năng reflection lên phần tử trong các package của module khác phụ thuộc quy tắc **exports**, **opens** và quyền truy cập tương ứng. Đừng dùng **@Retention(RUNTIME)** như một cách “mở khóa” mọi class.
+If a program uses the Java Platform Module System (JPMS), reflection capabilities on elements in packages of other modules depend on **exports**, **opens**, and corresponding access rules. Do not treat **@Retention(RUNTIME)** as a way to “unlock” every class.
 
-## 19. Ví dụ tổng hợp chạy độc lập
+## 19. Standalone comprehensive example
 
-Chương trình sau kết hợp annotation dựng sẵn, retention, target, record component, type-use annotation, annotation lặp và reflection. Toàn bộ được đặt trong một tệp **AnnotationDemo.java** để dễ thử nghiệm.
+The following program combines built-in annotations, retention, targets, record components, type-use annotations, repeatable annotations, and reflection. Everything is placed in a single **AnnotationDemo.java** file for easy experimentation.
 
 ~~~java
 import java.lang.annotation.Documented;
@@ -1032,7 +1032,7 @@ public class AnnotationDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 /items
@@ -1044,61 +1044,61 @@ item_id
 Action executed
 ~~~
 
-### Các cơ chế trong chương trình
+### Mechanisms demonstrated in the program
 
-1. **@Endpoint** có retention RUNTIME và target TYPE/METHOD; reflection đọc được metadata cả ở class và method.
-2. **methods() default {"GET"}** làm cho **@Endpoint(path="/items")** hợp lệ mà không cần truyền mảng methods.
-3. **@Role** được gắn hai lần nhờ **@Repeatable(Roles.class)**; **getAnnotationsByType(...)** lấy cả hai giá trị.
-4. **@CheckedType** được gắn lên type argument **String** của **List**. Metadata được đọc từ **AnnotatedParameterizedType**, không phải annotation trực tiếp của field.
-5. **@DisplayName** target RECORD_COMPONENT và được đọc từ **RecordComponent**.
-6. **@FunctionalInterface** kiểm tra **Action** có hợp đồng SAM phù hợp với lambda.
-7. **@Override** kiểm tra method **toString()** ghi đè một method hợp lệ của **Object**.
-8. Dù có nhiều annotation, ứng dụng chỉ thực hiện các hành vi được viết rõ trong **main()**. Metadata không tự tạo API HTTP, phân quyền hay validation.
+1. **@Endpoint** has RUNTIME retention and TYPE/METHOD targets; reflection can read metadata on both the class and the method.
+2. **methods() default {"GET"}** makes **@Endpoint(path="/items")** valid without passing a `methods` array.
+3. **@Role** is attached twice via **@Repeatable(Roles.class)**; **getAnnotationsByType(...)** retrieves both values.
+4. **@CheckedType** is placed on the **String** type argument of **List**. Metadata is read from **AnnotatedParameterizedType**, not as a direct annotation on the field.
+5. **@DisplayName** targets RECORD_COMPONENT and is read from **RecordComponent**.
+6. **@FunctionalInterface** verifies that **Action** has a SAM contract compatible with a lambda.
+7. **@Override** verifies that **toString()** overrides a valid method of **Object**.
+8. Despite having many annotations, the application only executes behaviors explicitly written in **main()**. Metadata does not automatically create HTTP APIs, authorization, or validation.
 
-Khi phát triển một framework thật, nên thiết kế chính sách khi annotation vắng mặt, khi phương thức không truy cập được qua reflection, khi có nhiều annotation trùng hoặc khi class được tải từ module khác.
+When building a real framework, define policies for when an annotation is absent, when a method is inaccessible via reflection, when multiple matching annotations exist, or when classes are loaded from other modules.
 
-## 20. Những nhầm lẫn và lỗi thường gặp
+## 20. Common misconceptions and errors
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | Resolution |
 |---|---|---|
-| **getAnnotation(...)** trả null dù annotation có trong source | Annotation dùng SOURCE/CLASS retention hoặc truy vấn sai phần tử | Đặt RUNTIME nếu thật sự cần reflection; kiểm tra đúng đối tượng phản chiếu |
-| Annotation không đặt được lên method | **@Target** không có METHOD | Điều chỉnh target theo đúng hợp đồng thiết kế |
-| Annotation đặt được lên field nhưng không đọc thấy ở type argument | FIELD và TYPE_USE là hai vị trí khác nhau | Dùng target TYPE_USE và đọc bằng API **AnnotatedType** |
-| Đánh dấu **@Required** nhưng null vẫn được truyền vào | Annotation tùy chỉnh không có logic kiểm tra | Có validator hoặc kiểm tra đầu vào thực sự |
-| **@Override** báo lỗi | Không ghi đè đúng chữ ký hoặc method không được phép override | Sửa chữ ký và xem lại quy tắc kế thừa |
-| **@FunctionalInterface** báo lỗi | Interface không đáp ứng điều kiện một abstract method | Kiểm tra các abstract method độc lập |
-| **@SuppressWarnings** không xử lý ClassCastException | Bỏ cảnh báo không sửa lỗi kiểu | Loại bỏ thao tác unchecked nguy hiểm |
-| Dùng **@SafeVarargs** để che thao tác gây heap pollution | Annotation chỉ là cam kết, không chứng minh an toàn | Rà soát mảng varargs và bảo vệ tính an toàn kiểu |
-| Quên khai báo **@Retention** | Mặc định CLASS, không phải RUNTIME | Khai báo RUNTIME khi reflection là yêu cầu |
-| Dùng **@Documented** rồi mong reflection đọc được | @Documented điều khiển xuất tài liệu, không phải retention | Khai báo @Retention phù hợp |
-| Mong annotation trên interface tự xuất hiện ở class triển khai | @Inherited không áp dụng theo interface theo cách đó | Truy vấn interface nếu hợp đồng yêu cầu |
-| Mong annotation trên method cha tự “kế thừa” khi override | @Inherited chỉ có quy tắc dành cho class annotations | Thiết kế thuật toán tìm annotation trên hierarchy của method |
-| Dùng **getAnnotation(...)** cho annotation lặp rồi thiếu giá trị | Chưa xử lý container của @Repeatable | Dùng **getAnnotationsByType(...)** |
-| Dùng annotation cho framework mà chưa cấu hình processor/runtime | Annotation không có hiệu ứng tự động | Cài đặt và cấu hình consumer của metadata |
-| Framework không đọc được private member | Giới hạn truy cập/JPMS không phụ thuộc retention | Thiết kế API reflection và cấu hình module phù hợp |
+| **getAnnotation(...)** returns null despite annotation in source | Annotation uses SOURCE/CLASS retention or wrong element is queried | Set RUNTIME if reflection is genuinely needed; check the right reflective target |
+| Annotation cannot be placed on a method | **@Target** lacks METHOD | Adjust target to match the design contract |
+| Annotation placed on field is not found on type argument | FIELD and TYPE_USE are different locations | Use TYPE_USE target and read via **AnnotatedType** APIs |
+| Marked **@Required** yet null can still be passed | Custom annotation has no built-in checking logic | Implement an actual validator or input check |
+| **@Override** reports an error | Signature does not match or method cannot be overridden | Fix signature and review inheritance rules |
+| **@FunctionalInterface** reports an error | Interface does not meet single abstract method condition | Check independent abstract methods |
+| **@SuppressWarnings** does not prevent ClassCastException | Suppressing a warning does not fix type errors | Eliminate dangerous unchecked operations |
+| Using **@SafeVarargs** to hide heap-pollution operations | Annotation is only an assertion, not a safety proof | Audit varargs array usage and preserve type safety |
+| Forgetting to declare **@Retention** | Default is CLASS, not RUNTIME | Declare RUNTIME when reflection is required |
+| Using **@Documented** expecting reflection to read it | @Documented controls doc generation, not retention | Declare appropriate @Retention |
+| Expecting interface annotations to appear on implementing classes | @Inherited does not apply to interfaces that way | Query interfaces explicitly if contract requires |
+| Expecting superclass method annotations to be “inherited” on override | @Inherited only has rules for class annotations | Implement a hierarchy traversal algorithm for methods |
+| Using **getAnnotation(...)** on repeatable annotations and missing values | @Repeatable container not unpacked | Use **getAnnotationsByType(...)** |
+| Using framework annotations without configuring processor/runtime | Annotations have no automatic effect | Install and configure the metadata consumer |
+| Framework cannot read private members | Access/JPMS limits do not depend on retention | Design reflection APIs and module configuration properly |
 
-## 21. Checklist thiết kế và sử dụng annotation
+## 21. Annotation design and usage checklist
 
-Trước khi định nghĩa một annotation mới hoặc đưa annotation vào API công khai, hãy kiểm tra:
+Before defining a new annotation or exposing an annotation in a public API, verify:
 
-- Annotation phục vụ trình biên dịch, công cụ xử lý bytecode hay mã runtime?
-- Đã chọn **RetentionPolicy.SOURCE**, **CLASS** hoặc **RUNTIME** đúng mục đích chưa?
-- Có đang ngầm dựa vào retention mặc định CLASS mà lại cần reflection không?
-- Đã khai báo **@Target** đúng các vị trí cần hỗ trợ, kể cả TYPE_USE, TYPE_PARAMETER hoặc RECORD_COMPONENT nếu có không?
-- Các phần tử annotation có dùng kiểu dữ liệu được Java cho phép không?
-- Những phần tử bắt buộc và giá trị default có rõ ràng với người sử dụng không?
-- Có nhầm metadata với validation hoặc hành vi tự động không?
-- Nếu cần tài liệu API, có nên dùng **@Documented** không?
-- Nếu muốn kế thừa metadata, các giới hạn của **@Inherited** có phù hợp không?
-- Nếu có thể lặp annotation, container **@Repeatable** đã có đúng target, retention và phương thức value chưa?
-- Nếu dùng runtime reflection, đã đọc đúng declaration annotation hay type-use annotation chưa?
-- Với Java module, có bảo đảm consumer đủ quyền truy cập cần thiết không?
-- Có dùng **@Override**, **@FunctionalInterface** để compiler phát hiện sai sót hợp đồng không?
-- Có tránh lạm dụng **@SuppressWarnings** và **@SafeVarargs** chỉ để che cảnh báo không?
-- Có tránh tạo annotation mới khi một kiểu dữ liệu, interface hoặc method rõ ràng đã diễn đạt đủ yêu cầu không?
+- Does the annotation serve the compiler, bytecode tools, or runtime code?
+- Is **RetentionPolicy.SOURCE**, **CLASS**, or **RUNTIME** chosen appropriately for the purpose?
+- Are you implicitly relying on default CLASS retention while needing reflection?
+- Is **@Target** declared for the exact supported locations, including TYPE_USE, TYPE_PARAMETER, or RECORD_COMPONENT if needed?
+- Do annotation elements use data types permitted by Java?
+- Are required elements and default values clear to callers?
+- Is metadata being confused with validation or automatic behavior?
+- If API documentation is needed, should **@Documented** be used?
+- If metadata inheritance is desired, do the limits of **@Inherited** fit?
+- If annotations can repeat, does the **@Repeatable** container have matching target, retention, and `value` method?
+- If using runtime reflection, are you reading declaration annotations or type-use annotations correctly?
+- With Java modules, are consumers ensured the necessary access permissions?
+- Are **@Override** and **@FunctionalInterface** used so the compiler catches contract errors?
+- Are **@SuppressWarnings** and **@SafeVarargs** avoided when merely masking warnings?
+- Are you avoiding creating new annotations when a clear data type, interface, or method already expresses the requirement?
 
-## Kết luận
+## Conclusion
 
-**Annotation dựng sẵn** như **@Override**, **@Deprecated**, **@SuppressWarnings**, **@SafeVarargs** và **@FunctionalInterface** cung cấp những hợp đồng với trình biên dịch và công cụ Java. Với annotation tùy chỉnh, **@Retention** quyết định metadata được giữ tới giai đoạn nào; **@Target** xác định nơi đặt annotation hợp lệ. Những meta-annotation khác như **@Documented**, **@Inherited** và **@Repeatable** bổ sung các quy tắc về tài liệu, tìm kiếm metadata theo quan hệ class và lặp annotation.
+**Built-in annotations** such as **@Override**, **@Deprecated**, **@SuppressWarnings**, **@SafeVarargs**, and **@FunctionalInterface** provide contracts with the compiler and Java tools. For custom annotations, **@Retention** determines how long metadata is kept; **@Target** determines valid placement sites. Other meta-annotations such as **@Documented**, **@Inherited**, and **@Repeatable** add rules for documentation, class-hierarchy metadata lookup, and repeated annotations.
 
-Trong Java 27, hãy thiết kế annotation theo **người hoặc công cụ sẽ tiêu thụ metadata**, không chỉ theo cú pháp viết **@Name**. RUNTIME retention không tự thực hiện validation, TYPE_USE không tự bảo đảm non-null, và @Inherited không biến mọi quan hệ kế thừa thành một hệ thống truyền metadata tự động. Khi phân biệt rõ **khai báo, lưu giữ, truy xuất và diễn giải annotation**, API trở nên dễ hiểu, ít phụ thuộc vào giả định ngầm và dễ duy trì hơn.
+In Java 27, design annotations around **the person or tool that will consume the metadata**, not merely around the **@Name** syntax. RUNTIME retention does not automatically perform validation, TYPE_USE does not automatically guarantee non-nullness, and @Inherited does not turn every inheritance relationship into an automatic metadata propagation system. By clearly separating **declaration, retention, retrieval, and interpretation** of annotations, APIs become easier to understand, less dependent on implicit assumptions, and easier to maintain.

@@ -1,25 +1,25 @@
-# Thời gian chờ kết nối, yêu cầu và xử lý hủy
+# Connection Timeouts, Request Timeouts, and Cancellation Handling
 
-Khi gọi HTTP từ Java, một thao tác có thể mất thời gian ở nhiều giai đoạn: chờ thiết lập kết nối, gửi request, chờ response header và nhận response body. `HttpClient` cung cấp hai cấu hình timeout có phạm vi khác nhau: `HttpClient.Builder.connectTimeout(...)` giới hạn thời gian thiết lập một kết nối mới, còn `HttpRequest.Builder.timeout(...)` giới hạn thời gian thực thi một request. Với request bất đồng bộ, `CompletableFuture.cancel(true)` cho phép yêu cầu hủy exchange đang chạy.
+When making HTTP calls from Java, an operation can spend time in multiple phases: waiting to establish a connection, sending the request, waiting for response headers, and receiving the response body. `HttpClient` provides two timeout configurations with different scopes: `HttpClient.Builder.connectTimeout(...)` bounds the time to establish a new connection, while `HttpRequest.Builder.timeout(...)` bounds the execution time of a single request. For asynchronous requests, `CompletableFuture.cancel(true)` lets you request cancellation of an in-flight exchange.
 
-Trong JDK 26, timeout của request trong implementation `HttpClient` tích hợp đã bao gồm cả giai đoạn tiêu thụ response body, đến khi `BodySubscriber` hoàn tất. Vì vậy, khi nâng cấp hoặc cấu hình ứng dụng, cần hiểu đúng phạm vi timeout, cách xử lý body streaming và giới hạn của việc hủy request. Các ví dụ dưới đây dùng API `java.net.http` hiện hành; không cần API legacy hay bật preview.
+In JDK 26, the request timeout in the built-in `HttpClient` implementation also covers the response body consumption phase until the `BodySubscriber` completes. Therefore, when upgrading or configuring an application, it is important to understand the exact scope of timeouts, how streaming bodies are handled, and the limits of request cancellation. The examples below use the current `java.net.http` API; no legacy APIs or preview features are needed.
 
-## 1. Phân biệt timeout kết nối và timeout request
+## 1. Distinguishing Connection Timeout and Request Timeout
 
-| Cấu hình | Đặt ở đâu | Phạm vi | Ngoại lệ thường gặp |
+| Setting | Where Configured | Scope | Common Exception |
 |---|---|---|---|
-| Connect timeout | `HttpClient.Builder.connectTimeout(Duration)` | Thời gian thiết lập kết nối mới; implementation JDK tích hợp bao gồm TLS handshake | `HttpConnectTimeoutException` |
-| Request timeout | `HttpRequest.Builder.timeout(Duration)` | Từ lúc bắt đầu thực thi request đến khi response được tạo; implementation JDK tích hợp giữ timeout đến khi response body subscriber hoàn tất | `HttpTimeoutException` |
+| Connect timeout | `HttpClient.Builder.connectTimeout(Duration)` | Time to establish a new connection; the built-in JDK implementation includes the TLS handshake | `HttpConnectTimeoutException` |
+| Request timeout | `HttpRequest.Builder.timeout(Duration)` | From the start of request execution until the response is produced; the built-in JDK implementation keeps the timeout active until the response body subscriber completes | `HttpTimeoutException` |
 
-Hai timeout có thể cùng tác động đến một request. Request timeout bao trùm quá trình thực thi rộng hơn; connect timeout đặt giới hạn riêng cho giai đoạn mở kết nối mới. Trong giai đoạn thiết lập kết nối, giới hạn nào hết trước có thể quyết định lỗi được quan sát. Ví dụ, nếu request timeout là 5 giây và connect timeout là 2 giây, kết nối mới có thể thất bại sau khoảng 2 giây. Nếu request timeout là 1 giây, request có thể hết hạn trước khi connect timeout 2 giây đến hạn.
+Both timeouts can affect the same request. The request timeout spans a broader portion of execution; the connect timeout sets a specific limit on opening a new connection. During connection establishment, whichever limit expires first can determine the observed error. For example, if the request timeout is 5 seconds and the connect timeout is 2 seconds, a new connection can fail after roughly 2 seconds. If the request timeout is 1 second, the request may expire before the 2-second connect timeout is reached.
 
-`connectTimeout` chỉ có tác dụng khi client cần tạo kết nối mới. Nếu một kết nối phù hợp đã có trong connection pool và được tái sử dụng, timeout này không giới hạn thời gian chờ trên kết nối đó. Do vậy, không thể dùng riêng connect timeout để bảo vệ toàn bộ request khỏi việc server phản hồi chậm.
+`connectTimeout` only applies when the client needs to create a new connection. If a suitable connection is already in the connection pool and gets reused, this timeout does not bound wait times on that connection. Consequently, connect timeout alone cannot protect the entire request from a slow-responding server.
 
-`HttpRequest.timeout` thuộc về từng request. Nếu không cấu hình, thời gian chờ được xem như vô hạn. Cả hai phương thức nhận `Duration` dương; giá trị bằng hoặc nhỏ hơn 0 gây `IllegalArgumentException`.
+`HttpRequest.timeout` belongs to each request. If unconfigured, the wait time is treated as infinite. Both methods accept a positive `Duration`; zero or negative values throw `IllegalArgumentException`.
 
-## 2. Đặt timeout cho client và request
+## 2. Setting Timeouts on the Client and Request
 
-Ví dụ sau giới hạn kết nối mới ở 3 giây và tổng thời gian thực thi request ở 8 giây:
+The following example limits establishing a new connection to 3 seconds and total request execution time to 8 seconds:
 
 ```java
 import java.net.URI;
@@ -51,28 +51,28 @@ public class HttpTimeoutExample {
                 System.out.println("HTTP " + response.statusCode());
                 System.out.println(response.body());
             } catch (HttpConnectTimeoutException e) {
-                System.err.println("Không thiết lập được kết nối trong thời hạn cho phép");
+                System.err.println("Could not establish connection within the allowed time");
             } catch (HttpTimeoutException e) {
-                System.err.println("Request vượt quá thời hạn thực thi");
+                System.err.println("Request exceeded execution timeout");
             }
         }
     }
 }
 ```
 
-`HttpConnectTimeoutException` là lớp con của `HttpTimeoutException`, vì vậy phải bắt loại kết nối cụ thể trước loại timeout tổng quát. Nếu bắt `HttpTimeoutException` trước, nhánh bắt `HttpConnectTimeoutException` phía sau sẽ không hợp lệ vì không thể bắt một lớp con sau lớp cha.
+`HttpConnectTimeoutException` is a subclass of `HttpTimeoutException`, so you must catch the specific connect timeout exception before the general timeout exception. Catching `HttpTimeoutException` first makes a subsequent `catch (HttpConnectTimeoutException)` block invalid because a subclass cannot be caught after its superclass.
 
-Timeout là giới hạn thời gian, không phải bảo đảm server đã nhận hay chưa nhận request. Khi timeout xảy ra, client không có kết quả response hợp lệ để trả về cho luồng gọi. Với các thao tác có tác dụng phụ như tạo đơn hàng hoặc trừ tiền, timeout không chứng minh thao tác phía server chưa được thực hiện. Ứng dụng cần thiết kế idempotency key, truy vấn trạng thái hoặc cơ chế đối soát phù hợp trước khi tự động gửi lại.
+A timeout is a time limit, not a guarantee that the server has or has not received the request. When a timeout occurs, the client has no valid response to return to the calling thread. For operations with side effects such as creating an order or charging a payment, a timeout does not prove the server-side action did not happen. The application needs idempotency keys, status queries, or reconciliation mechanisms before automatically retrying.
 
-## 3. Phạm vi request timeout trong JDK 26
+## 3. Request Timeout Scope in JDK 26
 
-Theo hợp đồng API, timeout request đo từ thời điểm bắt đầu thực thi đến ít nhất thời điểm `HttpResponse` được tạo. Khoảng thời gian này bao gồm lấy kết nối để truyền request và nhận response header. Implementation `HttpClient` tích hợp của JDK 26 kéo dài timer đến khi `BodySubscriber` của response hoàn tất.
+By the API contract, the request timeout measures from when execution starts until at least the `HttpResponse` is constructed. This span includes acquiring a connection to transmit the request and receiving response headers. The built-in `HttpClient` implementation in JDK 26 extends the timer until the response's `BodySubscriber` completes.
 
-Điểm này có ý nghĩa với body lớn hoặc server truyền dữ liệu chậm. Ví dụ, nếu response header đến sau 1 giây nhưng body cần thêm 15 giây để tải, request có timeout 5 giây vẫn có thể hết hạn trong lúc nhận body với implementation JDK tích hợp. Không nên cấu hình timeout chỉ dựa trên thời gian server trả header.
+This matters for large bodies or servers that stream data slowly. For instance, if response headers arrive after 1 second but the body takes another 15 seconds to transfer, a request with a 5-second timeout can still expire while receiving the body under the built-in JDK implementation. Do not size timeouts solely around how fast the server returns headers.
 
-`BodyHandlers.ofString()` và `BodyHandlers.ofByteArray()` thường hoàn tất subscriber sau khi body đã được nhận đầy đủ. Với handler streaming như `BodyHandlers.ofInputStream()`, việc nhận được `HttpResponse` không có nghĩa ứng dụng đã đọc hết body. Ứng dụng phải đọc stream đến hết, đóng hoặc hủy stream để request được xem là hoàn tất và tài nguyên được giải phóng. Không nên mặc định thời gian đọc stream ở phía ứng dụng được giới hạn giống hệt thời gian nhận body của subscriber; nếu cần deadline cho thao tác đọc stream, hãy quản lý riêng và luôn đóng stream khi kết thúc. Nếu bỏ quên stream, request có thể vẫn còn mở và việc shutdown client có thể bị đình trệ.
+`BodyHandlers.ofString()` and `BodyHandlers.ofByteArray()` generally complete the subscriber once the full body has been received. With a streaming handler such as `BodyHandlers.ofInputStream()`, receiving the `HttpResponse` does not mean the application has finished reading the body. The application must read the stream to the end, close it, or cancel it for the request to be considered complete and resources released. Do not assume application-side stream reading time is bounded in the exact same way as the subscriber's body reception; if you need a deadline for reading the stream, manage it separately and always close the stream when finished. Leaving a stream unclosed can keep the request open and stall client shutdown.
 
-Ví dụ quản lý stream đúng cách:
+Example of proper stream management:
 
 ```java
 import java.io.InputStream;
@@ -105,22 +105,22 @@ public class StreamingResponseExample {
                 while ((count = body.read(buffer)) != -1) {
                     totalBytes += count;
                 }
-                System.out.println("Đã đọc " + totalBytes + " byte");
+                System.out.println("Read " + totalBytes + " bytes");
             }
         }
     }
 }
 ```
 
-Đối với custom `BodySubscriber`, subscriber phải tiếp tục yêu cầu dữ liệu cho đến khi nhận `onComplete` hoặc `onError`, hoặc hủy subscription khi không còn cần dữ liệu. Nếu ứng dụng tự triển khai subscriber mà không tiêu thụ hay hủy dữ liệu, request và tài nguyên liên quan có thể tiếp tục tồn tại.
+For a custom `BodySubscriber`, the subscriber must keep requesting data until receiving `onComplete` or `onError`, or cancel the subscription when data is no longer needed. If the application implements a subscriber without consuming or canceling data, the request and associated resources may remain alive.
 
-Timeout request chỉ kiểm soát một lần thực thi HTTP. Nếu ứng dụng thực hiện nhiều request nối tiếp, retry hoặc thêm thời gian xử lý nghiệp vụ sau response, tổng thời gian của cả quy trình có thể vượt timeout của một request. Khi cần deadline cho toàn bộ nghiệp vụ, hãy quản lý deadline ở tầng ứng dụng và truyền phần thời gian còn lại cho từng request.
+A request timeout controls only a single HTTP execution. If the application performs multiple sequential requests, retries, or additional business processing after the response, the total duration of the workflow can exceed a single request's timeout. When an end-to-end business deadline is needed, manage the deadline at the application layer and pass the remaining time to each request.
 
-## 4. Timeout với sendAsync
+## 4. Timeouts with sendAsync
 
-`sendAsync()` trả về `CompletableFuture<HttpResponse<T>>` ngay sau khi gửi yêu cầu bất đồng bộ. Nếu timeout kết nối xảy ra, future hoàn tất ngoại lệ với `HttpConnectTimeoutException`. Nếu request timeout xảy ra, future hoàn tất ngoại lệ với `HttpTimeoutException`.
+`sendAsync()` returns `CompletableFuture<HttpResponse<T>>` immediately after initiating the asynchronous call. If a connection timeout occurs, the future completes exceptionally with `HttpConnectTimeoutException`. If a request timeout occurs, the future completes exceptionally with `HttpTimeoutException`.
 
-Khi dùng `join()`, lỗi bất đồng bộ thường được bọc trong `CompletionException`. Cần kiểm tra `getCause()` để phân biệt timeout kết nối với timeout request:
+When using `join()`, asynchronous errors are typically wrapped in `CompletionException`. Inspect `getCause()` to distinguish a connect timeout from a request timeout:
 
 ```java
 import java.net.URI;
@@ -153,9 +153,9 @@ public class AsyncTimeoutExample {
             } catch (CompletionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof HttpConnectTimeoutException) {
-                    System.err.println("Timeout khi thiết lập kết nối");
+                    System.err.println("Timed out establishing connection");
                 } else if (cause instanceof HttpTimeoutException) {
-                    System.err.println("Timeout khi thực thi request");
+                    System.err.println("Timed out executing request");
                 } else {
                     throw e;
                 }
@@ -165,11 +165,11 @@ public class AsyncTimeoutExample {
 }
 ```
 
-Nếu dùng `get()` thay cho `join()`, lỗi hoàn tất bất thường được bọc trong `ExecutionException`; luồng gọi cũng phải xử lý `InterruptedException`. Không nên bắt mọi `CompletionException` rồi coi đó là timeout, vì lỗi DNS, TLS, kết nối bị đóng và các lỗi I/O khác cũng có thể làm future hoàn tất bất thường.
+If using `get()` instead of `join()`, abnormal completion errors are wrapped in `ExecutionException`, and the calling thread must also handle `InterruptedException`. Do not catch every `CompletionException` and assume it is a timeout, because DNS failures, TLS errors, closed connections, and other I/O failures can also cause exceptional completion.
 
-## 5. Chủ động hủy một request bất đồng bộ
+## 5. Proactively Canceling an Asynchronous Request
 
-Khi người dùng bấm nút dừng, một màn hình không còn cần dữ liệu hoặc một tác vụ cấp cao hết deadline, ứng dụng có thể gọi `cancel(true)` trên future trả trực tiếp từ `sendAsync()`:
+When a user clicks a stop button, a screen no longer needs data, or a higher-level task hits its deadline, the application can call `cancel(true)` on the future returned directly by `sendAsync()`:
 
 ```java
 import java.net.URI;
@@ -197,37 +197,37 @@ public class CancelHttpRequestExample {
                             request,
                             HttpResponse.BodyHandlers.ofString());
 
-            // Gọi tại thời điểm ứng dụng quyết định không cần kết quả nữa.
+            // Call when the application decides it no longer needs the result.
             boolean cancellationAccepted = exchange.cancel(true);
             System.out.println("Cancellation accepted: " + cancellationAccepted);
 
             try {
                 exchange.join();
             } catch (CancellationException e) {
-                System.out.println("Future đã bị hủy");
+                System.out.println("Future was canceled");
             }
         }
     }
 }
 ```
 
-Ví dụ gọi hủy ngay để minh họa API; trong ứng dụng thực tế, lệnh `cancel(true)` thường được gọi từ callback của nút dừng, khi một tác vụ khác hoàn tất hoặc khi deadline nghiệp vụ đến hạn. Giá trị trả về cho biết future có được chuyển sang trạng thái canceled hay không. Nếu future đã hoàn tất, lệnh hủy có thể trả về `false`.
+This example cancels immediately to demonstrate the API; in real applications, `cancel(true)` is typically invoked from a stop-button callback, when another task finishes, or when a business deadline expires. The return value indicates whether the future transitioned to the canceled state. If the future has already completed, cancellation may return `false`.
 
-Implementation `HttpClient` mặc định của JDK trả về future có thể hủy. Gọi `cancel(true)` trên future chưa hoàn tất sẽ yêu cầu hủy HTTP exchange nhằm giải phóng tài nguyên sớm. Đây là thao tác best-effort: API không bảo đảm chính xác thời điểm yêu cầu hủy có hiệu lực. Request vẫn có thể đã được gửi đến server và server có thể đã bắt đầu xử lý ở một luồng khác. Tài nguyên phía client cũng có thể chỉ được giải phóng sau đó.
+The JDK's default `HttpClient` implementation returns a cancelable future. Calling `cancel(true)` on an incomplete future requests cancellation of the HTTP exchange to release resources early. This is a best-effort operation: the API does not guarantee the exact moment cancellation takes effect. The request may already have been sent to the server, and the server may already have started processing it on another thread. Client-side resources may also only be released afterward.
 
-Tài liệu JDK mô tả một số hệ quả theo giao thức:
+The JDK documentation describes several protocol-specific consequences:
 
-- Với HTTP/1.1, hủy request có thể khiến kết nối bên dưới bị đóng đột ngột.
-- Với HTTP/2, hủy request có thể khiến stream tương ứng bị reset.
-- Không nên suy diễn một hành vi hủy ở tầng transport cụ thể cho HTTP/3 nếu API không cam kết điều đó.
+- With HTTP/1.1, canceling a request may cause the underlying connection to be closed abruptly.
+- With HTTP/2, canceling a request may cause the corresponding stream to be reset.
+- Do not assume a specific transport-level cancellation behavior for HTTP/3 if the API does not guarantee it.
 
-Hủy ở client không phải lệnh rollback giao dịch trên server. Nếu request đã tạo dữ liệu, gửi email hoặc thực hiện thanh toán, việc client ngừng chờ không tự đảo ngược tác động. Với thao tác có tác dụng phụ, cần dùng idempotency key hoặc API tra cứu trạng thái để xử lý trường hợp kết quả bị mất do timeout/hủy.
+Client-side cancellation is not a server transaction rollback command. If the request already created data, sent an email, or executed a payment, stopping the client from waiting does not undo those effects. For operations with side effects, use idempotency keys or status lookup APIs to handle cases where the result was lost due to timeout or cancellation.
 
-## 6. Hủy request đồng bộ bằng interrupt
+## 6. Canceling a Synchronous Request via Interrupt
 
-`HttpClient.send()` chặn luồng gọi cho đến khi nhận response. Nếu luồng bị interrupt, implementation mặc định cố gắng hủy HTTP exchange và ném `InterruptedException`. Việc hủy vẫn không có bảo đảm thời điểm chính xác; request có thể đã tới server và server có thể đang xử lý.
+`HttpClient.send()` blocks the calling thread until a response is received. If the thread is interrupted, the default implementation attempts to cancel the HTTP exchange and throws `InterruptedException`. Cancellation still has no exact timing guarantee; the request may have reached the server and the server may be processing it.
 
-Nếu tầng hiện tại không thể tiếp tục xử lý interrupt và cần chuyển lỗi thành ngoại lệ khác, hãy khôi phục trạng thái interrupt trước khi rời khỏi tầng đó:
+If the current layer cannot handle the interruption directly and needs to translate the error into another exception, restore the interrupt flag before leaving that layer:
 
 ```java
 try {
@@ -241,60 +241,60 @@ try {
 }
 ```
 
-Nếu phương thức hiện tại có thể khai báo `throws InterruptedException`, hãy để ngoại lệ được truyền lên tầng gọi và để tầng đó quyết định cách xử lý. Không nên nuốt interrupt rồi tiếp tục chờ như thể không có yêu cầu dừng.
+If the current method can declare `throws InterruptedException`, let the exception propagate to the caller and let that layer decide how to handle it. Do not swallow the interrupt and continue waiting as if no stop request occurred.
 
-## 7. Phân biệt hủy future, timeout và shutdown client
+## 7. Distinguishing Future Cancellation, Timeout, and Client Shutdown
 
-| Thao tác | Mục đích | Phạm vi |
+| Operation | Purpose | Scope |
 |---|---|---|
-| `HttpRequest.Builder.timeout(...)` | Giới hạn thời gian thực thi một request | Một request |
-| `CompletableFuture.cancel(true)` | Chủ động yêu cầu hủy exchange đang chạy | Request gắn với future đó |
-| Interrupt luồng đang gọi `send()` | Báo luồng đồng bộ dừng chờ; `HttpClient` mặc định thử hủy exchange | Request của lần gọi đó |
-| `HttpClient.close()` hoặc `shutdown()` | Ngừng nhận request mới và để các request đã gửi hoàn tất | Toàn bộ client |
-| `HttpClient.shutdownNow()` | Yêu cầu shutdown tức thời và thử hủy các request chưa hoàn tất | Toàn bộ client; có thể làm gián đoạn nhiều request |
+| `HttpRequest.Builder.timeout(...)` | Limits execution time of a single request | One request |
+| `CompletableFuture.cancel(true)` | Proactively requests cancellation of an in-flight exchange | The request attached to that future |
+| Interrupting the thread calling `send()` | Signals the synchronous thread to stop waiting; default `HttpClient` attempts to cancel the exchange | That call's request |
+| `HttpClient.close()` or `shutdown()` | Stops accepting new requests and allows already-submitted requests to finish | Entire client |
+| `HttpClient.shutdownNow()` | Requests immediate shutdown and attempts to cancel incomplete requests | Entire client; may disrupt multiple requests |
 
-Không đóng hoặc shutdown một `HttpClient` dùng chung chỉ để hủy một request. `close()` thực hiện orderly shutdown và chờ các thao tác đã gửi hoàn tất; `shutdownNow()` có phạm vi toàn client và có thể làm gián đoạn các thao tác khác. Với request bất đồng bộ riêng lẻ, giữ lại future và hủy future đó khi không còn cần kết quả.
+Do not close or shut down a shared `HttpClient` merely to cancel one request. `close()` performs an orderly shutdown and waits for submitted operations to complete; `shutdownNow()` is client-wide and can disrupt other operations. For an individual asynchronous request, keep a reference to its future and cancel that future when the result is no longer needed.
 
-`CompletableFuture.orTimeout(...)` cũng cần được hiểu đúng: phương thức này làm future hoàn tất ngoại lệ sau một thời hạn, nhưng bản thân nó không thay thế timeout HTTP và không phải cam kết hủy exchange ở tầng mạng. Dùng `HttpRequest.timeout(...)` để giới hạn HTTP request; dùng `cancel(true)` khi ứng dụng cần chủ động yêu cầu hủy exchange.
+`CompletableFuture.orTimeout(...)` must also be understood accurately: it completes the future exceptionally after a deadline, but by itself it does not replace an HTTP timeout and does not guarantee canceling the exchange at the network layer. Use `HttpRequest.timeout(...)` to bound an HTTP request; use `cancel(true)` when the application needs to proactively request exchange cancellation.
 
-## 8. Chọn giá trị timeout và xử lý retry
+## 8. Choosing Timeout Values and Handling Retries
 
-Không có một giá trị timeout đúng cho mọi API. Hãy dựa vào độ trễ thực tế, SLA, kích thước body, số lần retry và thời gian xử lý phía server. Một số nguyên tắc thực hành:
+There is no single timeout value appropriate for every API. Base values on actual latency, SLA, body size, retry count, and server processing time. Some practical guidelines:
 
-- Đặt connect timeout ngắn hơn giới hạn tổng nếu ứng dụng cần phát hiện sớm endpoint không thể kết nối.
-- Request timeout phải đủ cho cả thời gian lấy kết nối, server xử lý, truyền response và tiêu thụ body theo cách `BodyHandler` đang dùng.
-- Tạo deadline tổng cho nghiệp vụ có nhiều bước; không để mỗi lần retry bắt đầu một timeout đầy đủ khiến tổng thời gian vượt SLA.
-- Chỉ retry khi lỗi có thể phục hồi và thao tác có tính idempotent hoặc có cơ chế chống lặp. Timeout không chứng minh server chưa thực hiện request.
-- Dùng backoff có giới hạn và jitter khi retry để tránh tạo đợt tải dồn lên server đang gặp sự cố.
-- Ghi log loại timeout, URI ở mức an toàn, thời lượng, số lần retry, giao thức thực tế và correlation/request ID; tránh ghi token, cookie hoặc dữ liệu nhạy cảm.
-- Đối với body streaming, luôn đóng hoặc hủy stream khi ngừng đọc; với publisher/subscriber tự viết, hoàn tất hoặc hủy subscription đúng quy tắc.
+- Set a connect timeout shorter than the overall limit if the application needs to detect unreachable endpoints early.
+- Request timeout must be long enough for acquiring a connection, server processing, transferring the response, and consuming the body according to the chosen `BodyHandler`.
+- Establish an overall deadline for multi-step workflows; do not let each retry start a fresh full timeout and exceed the SLA.
+- Retry only on recoverable errors and when the operation is idempotent or protected against duplicates. A timeout does not prove the server has not executed the request.
+- Use bounded backoff with jitter when retrying to avoid creating traffic spikes against a struggling server.
+- Log the timeout type, safe URI details, duration, retry count, actual protocol, and correlation/request ID; avoid logging tokens, cookies, or sensitive data.
+- For streaming bodies, always close or cancel the stream when stopping reads; for custom publishers/subscribers, complete or cancel the subscription properly.
 
-## 9. Checklist kiểm chứng trong ứng dụng Java 26
+## 9. Verification Checklist in a Java 26 Application
 
-1. Cấu hình `connectTimeout` ở `HttpClient` và `timeout` ở từng `HttpRequest`; kiểm tra cả trường hợp kết nối mới lẫn tái sử dụng connection pool.
-2. Thử endpoint không phản hồi để quan sát `HttpConnectTimeoutException` và `HttpTimeoutException` theo giới hạn được đặt.
-3. Thử response header đến nhanh nhưng body truyền chậm; xác nhận timeout với `BodyHandler` đang dùng.
-4. Nếu dùng `InputStream` hoặc custom `BodySubscriber`, xác minh code luôn đọc hết, đóng hoặc hủy body/subscription.
-5. Với `sendAsync`, kiểm tra future hoàn tất bình thường, hoàn tất ngoại lệ và bị hủy; xử lý `CompletionException` và `CancellationException` riêng.
-6. Thử interrupt khi dùng `send()` và bảo toàn trạng thái interrupt nếu xử lý tại tầng hiện tại.
-7. Thử hủy request đã bắt đầu gửi; xác minh ứng dụng không giả định server đã rollback tác vụ.
-8. Đo thời gian đầu cuối, timeout, retry và tài nguyên còn mở trong môi trường có độ trễ hoặc lỗi mạng.
+1. Configure `connectTimeout` on `HttpClient` and `timeout` on each `HttpRequest`; test both new connections and connection pool reuse.
+2. Test an unresponsive endpoint to observe `HttpConnectTimeoutException` and `HttpTimeoutException` according to the configured limits.
+3. Test fast response headers with a slow-streaming body; verify timeout behavior with the `BodyHandler` in use.
+4. When using `InputStream` or a custom `BodySubscriber`, verify that the code always reads to completion, closes, or cancels the body/subscription.
+5. With `sendAsync`, test normal completion, exceptional completion, and cancellation; handle `CompletionException` and `CancellationException` separately.
+6. Test interruption when using `send()` and preserve the interrupt flag if handled at the current layer.
+7. Test canceling a request that has already started sending; verify the application does not assume the server rolled back the operation.
+8. Measure end-to-end latency, timeouts, retries, and unclosed resources under network delay or fault conditions.
 
-## 10. Những điểm cần nhớ
+## 10. Key Points to Remember
 
-- `connectTimeout` giới hạn việc thiết lập kết nối mới; nếu tái sử dụng kết nối, timeout này không có tác dụng.
-- `HttpRequest.timeout` giới hạn thực thi một request. Với implementation `HttpClient` tích hợp của JDK 26, timer tiếp tục đến khi response body subscriber hoàn tất.
-- Không đặt request timeout đồng nghĩa thời gian chờ là vô hạn; duration không dương bị từ chối.
-- `sendAsync()` trả về future; `cancel(true)` yêu cầu hủy exchange best-effort, không bảo đảm request chưa tới server hoặc server ngừng xử lý.
-- `send()` có thể bị dừng bằng interrupt; implementation mặc định cố gắng hủy exchange và ném `InterruptedException`.
-- Body streaming phải được tiêu thụ, đóng hoặc hủy để giải phóng tài nguyên; timeout của một request không tự tạo deadline cho toàn bộ quy trình nhiều bước.
-- `close()` và `shutdownNow()` tác động đến toàn bộ client. Dùng hủy future cho một request cụ thể.
+- `connectTimeout` bounds establishing a new connection; when a connection is reused, this timeout has no effect.
+- `HttpRequest.timeout` bounds the execution of a single request. In JDK 26's built-in `HttpClient` implementation, the timer continues until the response body subscriber completes.
+- Omitting a request timeout means waiting indefinitely; non-positive durations are rejected.
+- `sendAsync()` returns a future; `cancel(true)` requests best-effort exchange cancellation and does not guarantee the request has not reached the server or that the server has stopped processing.
+- `send()` can be stopped by interruption; the default implementation attempts to cancel the exchange and throws `InterruptedException`.
+- Streaming bodies must be consumed, closed, or canceled to release resources; a single request timeout does not create a deadline for an entire multi-step workflow.
+- `close()` and `shutdownNow()` affect the entire client. Use future cancellation for a specific request.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: `HttpClient.Builder.connectTimeout`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html)
 - [Java SE 26 API: `HttpRequest.Builder.timeout`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
-- [Java SE 26 API: `HttpClient.send`, `sendAsync`, cancellation và shutdown](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [Java SE 26 API: `HttpClient.send`, `sendAsync`, cancellation and shutdown](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java SE 26 API: `HttpTimeoutException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpTimeoutException.html)
 - [Java SE 26 API: `HttpConnectTimeoutException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpConnectTimeoutException.html)
 - [Inside Java: HTTP Client Updates in Java 26](https://inside.java/2026/03/04/jdk-26-http-client/)

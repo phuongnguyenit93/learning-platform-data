@@ -1,34 +1,34 @@
-# `invokeExact()`: chữ ký tại vị trí gọi phải khớp chính xác với `MethodType`
+# `invokeExact()`: The Call-Site Signature Must Match `MethodType` Exactly
 
-## 1. Vì sao `invokeExact()` không giống lời gọi method thông thường?
+## 1. Why Is `invokeExact()` Unlike an Ordinary Method Call?
 
-Trong Java, một lời gọi method thông thường được compiler kiểm tra theo chữ ký đã biết. Chẳng hạn, khi gọi `twice(21)` với method nhận `int` và trả `int`, kiểu tham số và kết quả được xác định từ khai báo của `twice`.
+In Java, an ordinary method call is checked by the compiler against a known signature. For instance, calling `twice(21)` on a method taking `int` and returning `int` has its parameter and result types fixed by `twice`'s declaration.
 
-Với `java.lang.invoke.MethodHandle`, ta có một đối tượng đại diện cho hành vi có thể gọi động. Mỗi handle mang theo một kiểu bất biến được mô tả bằng `MethodType`, bao gồm **thứ tự và kiểu của tất cả tham số, cùng kiểu trả về**. `invokeExact()` yêu cầu chữ ký tại chính vị trí gọi (*call site*) **khớp hoàn toàn** với `handle.type()`.
+With `java.lang.invoke.MethodHandle`, we have an object representing an invocable dynamic behavior. Every handle carries an immutable type described by `MethodType`, consisting of the **order and types of all parameters, plus the return type**. `invokeExact()` requires the signature at the exact *call site* to **match `handle.type()` completely**.
 
-Ví dụ, một handle có kiểu:
+For example, a handle with type:
 
 ```text
 (int)int
 ```
 
-chỉ nhận được lời gọi `invokeExact` có **một tham số `int`** và **kết quả `int`**. Một lời gọi có đối số `Integer`, `long` hoặc kỳ vọng trả `Object` đều là một chữ ký khác. Java không tự boxing, unboxing hoặc widening bên trong `invokeExact` để sửa khác biệt đó.
+accepts only an `invokeExact` call with **one `int` argument** and an **`int` result**. A call with an `Integer` or `long` argument, or expecting an `Object` result, constitutes a different signature. Java does not perform automatic boxing, unboxing, or widening inside `invokeExact` to bridge that difference.
 
-Điều kiện này là hợp đồng hiện hành của Java SE, không phải một tính năng mới ra đời trong Java 18. Method Handle được giới thiệu từ Java 7; những thay đổi triển khai Core Reflection từ Java 18 không làm mất quy tắc khớp kiểu của `invokeExact`. Trong mô-đun **JAVA_VERSION_JAVA18** và chương **MethodHandle**, ta sẽ kiểm chứng hợp đồng còn hữu ích này trên JDK hiện đại, tránh phụ thuộc implementation cũ hoặc cơ chế legacy.
+This rule is a current Java SE contract, not a new feature invented in Java 18. Method Handles were introduced in Java 7; Core Reflection implementation changes since Java 18 did not remove `invokeExact`'s exact-matching rule. In module **JAVA_VERSION_JAVA18** and chapter **MethodHandle**, we verify this still-relevant contract on modern JDKs, avoiding reliance on old implementation details or legacy mechanisms.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Đọc một `MethodType` và xác định chính xác kiểu tham số/kiểu trả về.
-2. Giải thích cơ chế *signature polymorphism* của `invokeExact`.
-3. Dùng cast kết quả đúng vị trí để tạo call-site descriptor khớp handle.
-4. Chẩn đoán `WrongMethodTypeException` khi sai tham số, receiver hoặc kiểu trả về.
-5. Phân biệt `invokeExact`, `invoke`, `invokeWithArguments` và adapter `asType`.
-6. Sử dụng `findStatic`, `findVirtual`, `bindTo` với kiểu receiver chính xác.
-7. Kiểm thử handle trả primitive, reference, `void` và ngoại lệ từ target.
+1. Read a `MethodType` and identify parameter types and return type accurately.
+2. Explain the *signature polymorphism* mechanism of `invokeExact`.
+3. Place result casts in the right spot to produce a call-site descriptor matching the handle.
+4. Diagnose `WrongMethodTypeException` when parameters, receiver, or return type mismatch.
+5. Distinguish `invokeExact`, `invoke`, `invokeWithArguments`, and the `asType` adapter.
+6. Use `findStatic`, `findVirtual`, and `bindTo` with accurate receiver types.
+7. Test handles returning primitives, references, `void`, and exceptions propagated from targets.
 
-## 2. `MethodType` chứa những gì?
+## 2. What Does `MethodType` Contain?
 
-`java.lang.invoke.MethodType` biểu diễn một chữ ký gồm kiểu trả về và dãy kiểu tham số theo đúng thứ tự:
+`java.lang.invoke.MethodType` represents a signature comprising a return type and an ordered sequence of parameter types:
 
 ```java
 MethodType t1 = MethodType.methodType(int.class, int.class);
@@ -42,17 +42,17 @@ MethodType t3 = MethodType.methodType(void.class);
 // ()void
 ```
 
-`MethodType.methodType(returnType, parameterTypes...)` đặt **kiểu trả về trước** trong lời gọi factory, mặc dù chuỗi hiển thị `toString()` thường ghi tham số trước và kiểu trả về sau.
+`MethodType.methodType(returnType, parameterTypes...)` places the **return type first** in the factory call, even though `toString()` displays parameters first and the return type at the end.
 
-| `MethodType` | Số tham số | Kiểu tham số | Kiểu trả về |
+| `MethodType` | Parameter Count | Parameter Types | Return Type |
 | --- | ---: | --- | --- |
 | `(int)int` | 1 | `int` | `int` |
 | `(String,int)String` | 2 | `String`, `int` | `String` |
-| `()void` | 0 | Không có | `void` |
+| `()void` | 0 | None | `void` |
 | `(Greeter,String)String` | 2 | `Greeter`, `String` | `String` |
 | `(Integer)Object` | 1 | `Integer` | `Object` |
 
-Ví dụ kiểm tra metadata:
+Metadata inspection example:
 
 ```java
 MethodType type = MethodType.methodType(int.class, int.class);
@@ -63,32 +63,32 @@ System.out.println(type.parameterType(0) == int.class); // true
 System.out.println(type);                              // (int)int
 ```
 
-`MethodType` là đối tượng bất biến. Nếu cần chữ ký khác, tạo một `MethodType` mới hoặc dùng factory/transformer, chẳng hạn `changeReturnType` hay `changeParameterType`. Việc thay `MethodType` trong một biến không tự đổi `type()` của handle đã có.
+`MethodType` is immutable. If you need a different signature, create a new `MethodType` or use factories/transformers such as `changeReturnType` or `changeParameterType`. Reassigning a `MethodType` variable does not alter the `type()` of an existing handle.
 
-Khi dùng handle, hãy xem hai thứ độc lập:
+When working with handles, keep two things distinct:
 
-- `handle.type()`: chữ ký **thật của handle**, được xác định khi tạo hoặc biến đổi handle.
-- **Call-site descriptor**: chữ ký mà compiler ghi vào bytecode của **lời gọi `invokeExact` cụ thể**.
+- `handle.type()`: the **actual signature of the handle**, fixed when the handle is created or transformed.
+- **Call-site descriptor**: the signature the compiler writes into bytecode for that **specific `invokeExact` call**.
 
-`invokeExact` thành công chỉ khi hai chữ ký này có cùng arity, đúng mọi kiểu tham số theo vị trí và đúng kiểu trả về. So sánh `MethodType` dùng `equals`, không cần so sánh chuỗi đã in.
+`invokeExact` succeeds only if both signatures have the same arity, identical parameter types at each position, and identical return type. Compare `MethodType` instances using `equals`, rather than comparing printed strings.
 
-## 3. Vì sao `invokeExact()` được gọi là *signature-polymorphic*?
+## 3. Why Is `invokeExact()` Called *Signature-Polymorphic*?
 
-API hiển thị một khai báo dạng:
+The API shows a declaration like:
 
 ```java
 public final Object invokeExact(Object... args) throws Throwable
 ```
 
-**Không** suy từ khai báo đó rằng mọi lời gọi Java đều có chữ ký `(Object[])Object`. `invokeExact` là một phương thức *signature-polymorphic* đặc biệt: compiler có thể phát sinh bytecode gọi nó với descriptor lấy từ **kiểu tĩnh của các biểu thức đối số** và **kiểu kết quả tại nơi gọi**.
+Do **not** conclude from that declaration that every Java call gets signature `(Object[])Object`. `invokeExact` is a special *signature-polymorphic* method: the compiler can emit bytecode invoking it with a descriptor derived from the **static types of the argument expressions** and the **result type at the call site**.
 
-Quy tắc xác định kiểu kết quả rất quan trọng:
+The rules for determining the result type are crucial:
 
-- Nếu **cast trực tiếp trên biểu thức gọi**, kiểu của cast đó trở thành kiểu trả về của call site.
-- Nếu gọi để lấy giá trị **mà không cast trực tiếp**, kiểu trả về được phát sinh là `Object`, kể cả khi bạn gán kết quả vào một biến reference.
-- Nếu gọi ở vị trí **statement** và không dùng kết quả, kiểu trả về của call site là `void`.
+- If there is a **direct cast on the invocation expression**, the cast's type becomes the call-site return type.
+- If invoked as a value-producing **expression without a direct cast**, the generated return type is `Object`, even when assigned to a specific reference variable.
+- If invoked as a standalone **expression statement** discarding the result, the call-site return type is `void`.
 
-Ví dụ đối với handle có `type() == (int)int`:
+Example for a handle with `type() == (int)int`:
 
 ```java
 int a = (int) handle.invokeExact(21);     // call site (int)int
@@ -98,36 +98,36 @@ Object b = handle.invokeExact(21);        // call site (int)Object
 handle.invokeExact(21);                   // call site (int)void
 ```
 
-Chỉ lời gọi **đầu tiên** khớp handle. Hai lời gọi sau vẫn có thể được compiler chấp nhận theo quy tắc của phương thức signature-polymorphic, nhưng JVM ném `WrongMethodTypeException` khi thực thi lời gọi đó.
+Only the **first** call matches the handle. The next two still compile under signature-polymorphic method rules, yet the JVM throws `WrongMethodTypeException` when executing them.
 
-Đặc biệt, **không được hiểu** `int a = handle.invokeExact(21)` là một cách tự động chọn kiểu trả về `int` của handle. Với `invokeExact`, hãy viết `(int) handle.invokeExact(21)` để chỉ rõ kiểu kết quả tại call site.
+In particular, **do not assume** `int a = handle.invokeExact(21)` automatically selects the handle's `int` return type. With `invokeExact`, write `(int) handle.invokeExact(21)` to specify the call-site result type explicitly.
 
-Nếu muốn thực sự chuyển `int` sang `long`, hãy nhận `int` bằng call site chính xác trước, rồi chuyển đổi trong Java:
+If you actually want to convert `int` to `long`, first receive `int` with an exact call site, then convert in Java:
 
 ```java
 int original = (int) handle.invokeExact(21);
-long widened = original; // Java widening SAU khi invokeExact hoàn thành.
+long widened = original; // Java widening AFTER invokeExact completes.
 ```
 
-Ngược lại, `long wrong = (long) handle.invokeExact(21)` đòi hỏi call site `(int)long`, không khớp `(int)int`.
+By contrast, `long wrong = (long) handle.invokeExact(21)` requests call site `(int)long`, which mismatches `(int)int`.
 
-### Sơ đồ kiểm tra kiểu
+### Type-Checking Flowchart
 
 ```mermaid
 flowchart TD
-    A["Tạo handle bằng lookup hoặc adapter"] --> B["Đọc handle.type()"]
-    B --> C["Compiler tạo descriptor cho invokeExact tại call site"]
-    C --> D{"Các kiểu tham số và kiểu trả về đều trùng?"}
-    D -- "Có" --> E["Gọi hành vi đích; trả đúng kiểu"]
-    D -- "Không" --> F["WrongMethodTypeException"]
-    E --> G["Xử lý kết quả/ngoại lệ từ target"]
+    A["Create handle via lookup or adapter"] --> B["Read handle.type()"]
+    B --> C["Compiler emits invokeExact descriptor at call site"]
+    C --> D{"Parameter types and return type all match?"}
+    D -- "Yes" --> E["Invoke target behavior; return exact type"]
+    D -- "No" --> F["WrongMethodTypeException"]
+    E --> G["Handle result/exception from target"]
 ```
 
-Lỗi kiểu ở bước `D` khác lỗi do method đích tự ném trong bước `G`.
+A type error at step `D` differs from an exception thrown by the target method itself in step `G`.
 
-## 4. Chương trình chạy được: thành công và các lỗi chữ ký
+## 4. Runnable Program: Successes and Signature Errors
 
-Tạo file `InvokeExactDemo.java`. Ví dụ tự kiểm tra bằng `AssertionError` để không phụ thuộc cờ `-ea`.
+Create `InvokeExactDemo.java`. The example self-checks using `AssertionError` so it does not depend on the `-ea` flag.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -178,7 +178,7 @@ public final class InvokeExactDemo {
             String scenario, ThrowingAction action) throws Throwable {
         try {
             action.run();
-            throw new AssertionError("Thiếu WrongMethodTypeException: " + scenario);
+            throw new AssertionError("Missing WrongMethodTypeException: " + scenario);
         } catch (WrongMethodTypeException expected) {
             System.out.println("WRONG TYPE: " + scenario);
         }
@@ -194,59 +194,59 @@ public final class InvokeExactDemo {
         );
         check(twiceHandle.type().equals(
                 MethodType.methodType(int.class, int.class)),
-                "Sai MethodType của twice");
+                "Wrong MethodType for twice");
         System.out.println("twice.type=" + twiceHandle.type());
 
-        // Call site khớp: (int)int.
+        // Matching call site: (int)int.
         int doubled = (int) twiceHandle.invokeExact(21);
-        check(doubled == 42, "Sai kết quả");
-        check(executions == 1, "Target phải chạy một lần");
+        check(doubled == 42, "Wrong result");
+        check(executions == 1, "Target must run once");
         System.out.println("exact=" + doubled);
 
-        // Kiểu trả về ở call site là Object thay vì int.
+        // Call-site return type is Object instead of int.
         expectWrongType("return Object", () -> {
             Object ignored = twiceHandle.invokeExact(21);
             System.out.println(ignored);
         });
 
-        // Đối số là Integer thay vì int.
+        // Argument is Integer instead of int.
         expectWrongType("argument Integer", () -> {
             int ignored = (int) twiceHandle.invokeExact(Integer.valueOf(21));
             System.out.println(ignored);
         });
 
-        // Kỳ vọng long thay vì int.
+        // Expecting long instead of int.
         expectWrongType("return long", () -> {
             long ignored = (long) twiceHandle.invokeExact(21);
             System.out.println(ignored);
         });
 
-        // Lời gọi dạng statement có kiểu trả về void ở call site.
+        // Statement-form call has void return type at the call site.
         expectWrongType("discarded int result", () -> {
             twiceHandle.invokeExact(21);
         });
 
         check(executions == 1,
-                "Không lời gọi sai kiểu nào được chạy target");
+                "No mismatched call may execute the target");
 
-        // invoke có thể điều chỉnh boxing/unboxing và kiểu trả về.
+        // invoke can adapt boxing/unboxing and return type.
         Object flexible = twiceHandle.invoke(Integer.valueOf(21));
         check(flexible instanceof Integer && flexible.equals(42),
-                "invoke không trả kết quả mong đợi");
+                "invoke did not return expected result");
         System.out.println("invoke=" + flexible);
 
-        // asType tạo một handle mới có kiểu (Integer)Object.
+        // asType creates a new handle of type (Integer)Object.
         MethodHandle adapted = twiceHandle.asType(
                 MethodType.methodType(Object.class, Integer.class)
         );
         check(adapted.type().equals(
                 MethodType.methodType(Object.class, Integer.class)),
-                "Sai kiểu handle đã thích nghi");
+                "Wrong adapted handle type");
         Object adaptedValue = adapted.invokeExact(Integer.valueOf(21));
-        check(adaptedValue.equals(42), "Sai kết quả asType");
+        check(adaptedValue.equals(42), "Wrong asType result");
         System.out.println("adapted=" + adaptedValue);
 
-        // Handle instance có thêm receiver trong MethodType.
+        // Instance handle includes receiver in MethodType.
         MethodHandle say = lookup.findVirtual(
                 Greeter.class,
                 "say",
@@ -254,11 +254,11 @@ public final class InvokeExactDemo {
         );
         check(say.type().equals(MethodType.methodType(
                 String.class, Greeter.class, String.class)),
-                "Sai kiểu receiver");
+                "Wrong receiver type");
 
-        Greeter greeter = new Greeter("Xin chào, ");
+        Greeter greeter = new Greeter("Hello, ");
         String greeting = (String) say.invokeExact(greeter, "Ada");
-        check("Xin chào, Ada".equals(greeting), "Sai kết quả instance");
+        check("Hello, Ada".equals(greeting), "Wrong instance result");
         System.out.println("virtual=" + greeting);
 
         Object receiverAsObject = greeter;
@@ -270,39 +270,39 @@ public final class InvokeExactDemo {
         MethodHandle boundSay = say.bindTo(greeter);
         check(boundSay.type().equals(
                 MethodType.methodType(String.class, String.class)),
-                "bindTo phải bỏ tham số receiver");
+                "bindTo must drop receiver parameter");
         String boundGreeting = (String) boundSay.invokeExact("Ada");
-        check("Xin chào, Ada".equals(boundGreeting), "Sai kết quả bindTo");
+        check("Hello, Ada".equals(boundGreeting), "Wrong bindTo result");
         System.out.println("bound=" + boundGreeting);
 
-        // Với handle ()void, câu lệnh invokeExact không có cast.
+        // With ()void handle, invokeExact statement has no cast.
         MethodHandle touchHandle = lookup.findStatic(
                 InvokeExactDemo.class,
                 "touch",
                 MethodType.methodType(void.class)
         );
         touchHandle.invokeExact();
-        check(touches == 1, "Method void chưa chạy");
+        check(touches == 1, "void method has not run");
         System.out.println("void touched=" + touches);
 
-        // Nếu kỳ vọng Object ở call site, ()Object không khớp ()void.
+        // If Object is expected at call site, ()Object mismatches ()void.
         expectWrongType("void as Object", () -> {
             Object ignored = touchHandle.invokeExact();
             System.out.println(ignored);
         });
-        check(touches == 1, "Lời gọi sai kiểu không được chạy");
+        check(touches == 1, "Mismatched call must not run");
     }
 }
 ```
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 InvokeExactDemo.java
 java InvokeExactDemo
 ```
 
-Kết quả mong đợi (các dòng phụ thuộc dữ liệu đã cố định trong ví dụ):
+Expected output (lines depend on fixed data in the example):
 
 ```text
 twice.type=(int)int
@@ -313,20 +313,20 @@ WRONG TYPE: return long
 WRONG TYPE: discarded int result
 invoke=42
 adapted=42
-virtual=Xin chào, Ada
+virtual=Hello, Ada
 WRONG TYPE: receiver Object
-bound=Xin chào, Ada
+bound=Hello, Ada
 void touched=1
 WRONG TYPE: void as Object
 ```
 
-`WrongMethodTypeException` là lỗi khớp kiểu ở lời gọi, không phải giá trị trả về của target. Test `executions == 1` và `touches == 1` chứng minh các lời gọi có chữ ký sai **không chạy** method đích. Đây là lý do không nên catch loại lỗi này và âm thầm xem là kết quả `null`.
+`WrongMethodTypeException` is an invocation type-matching error, not a return value from the target. Checking `executions == 1` and `touches == 1` proves that mismatched calls **do not execute** the target method. That is why you should never catch this error and silently treat it as a `null` result.
 
-Lệnh `main` khai báo `throws Throwable` vì `MethodHandle.invokeExact` và `invoke` có hợp đồng cho phép truyền thẳng bất kỳ `Throwable` nào từ target. Khác với `Method.invoke` trong Core Reflection, lời gọi MethodHandle không mặc định bọc exception của target vào `InvocationTargetException`.
+`main` declares `throws Throwable` because `MethodHandle.invokeExact` and `invoke` have a contract allowing any `Throwable` from the target to propagate directly. Unlike `Method.invoke` in Core Reflection, a MethodHandle call does not wrap target exceptions in `InvocationTargetException` by default.
 
-## 5. Các tình huống sai kiểu cần nhận diện
+## 5. Type Mismatch Scenarios to Recognize
 
-Giả sử:
+Suppose:
 
 ```java
 MethodHandle mh = lookup.findStatic(
@@ -336,38 +336,38 @@ MethodHandle mh = lookup.findStatic(
 // mh.type() == (int)int
 ```
 
-| Câu lệnh | Kiểu call site | Kết quả |
+| Statement | Call-Site Type | Outcome |
 | --- | --- | --- |
-| `int x = (int) mh.invokeExact(21);` | `(int)int` | Thành công |
+| `int x = (int) mh.invokeExact(21);` | `(int)int` | Succeeds |
 | `Object x = mh.invokeExact(21);` | `(int)Object` | `WrongMethodTypeException` |
 | `Integer x = (Integer) mh.invokeExact(21);` | `(int)Integer` | `WrongMethodTypeException` |
 | `long x = (long) mh.invokeExact(21);` | `(int)long` | `WrongMethodTypeException` |
 | `int x = (int) mh.invokeExact(21L);` | `(long)int` | `WrongMethodTypeException` |
 | `int x = (int) mh.invokeExact(Integer.valueOf(21));` | `(Integer)int` | `WrongMethodTypeException` |
 | `mh.invokeExact(21);` | `(int)void` | `WrongMethodTypeException` |
-| `int x = (int) mh.invokeExact((int) 21L);` | `(int)int` | Thành công: ép kiểu đối số trước lời gọi |
+| `int x = (int) mh.invokeExact((int) 21L);` | `(int)int` | Succeeds: argument cast before call |
 
-Các cột kiểu call site được suy từ kiểu tĩnh của **biểu thức đối số** và **cast kết quả ngay trên lời gọi**. Không dùng lớp runtime của `Object` hoặc suy luận từ kiểu của biến nhận kết quả để thay thế cho thông tin này.
+The call-site type column is derived from the static types of the **argument expressions** and the **result cast directly on the call**. Do not use the runtime class of an `Object` or infer from the receiving variable's type in place of this information.
 
-### 5.1. Khi đối số khai báo là `Object`
+### 5.1. When an argument is declared as `Object`
 
 ```java
 Object boxed = Integer.valueOf(21);
-int value = (int) mh.invokeExact(boxed);       // (Object)int -> sai
+int value = (int) mh.invokeExact(boxed);       // (Object)int -> wrong
 ```
 
-Mặc dù đối tượng nằm trong `boxed` thực tế là `Integer`, kiểu tĩnh của biểu thức `boxed` vẫn là `Object`. Để gọi handle `(int)int`:
+Although the object inside `boxed` is actually an `Integer`, the static type of the expression `boxed` is still `Object`. To call a `(int)int` handle:
 
 ```java
 int argument = ((Integer) boxed).intValue();
-int value = (int) mh.invokeExact(argument);    // (int)int -> đúng
+int value = (int) mh.invokeExact(argument);    // (int)int -> right
 ```
 
-Cast/unboxing được thực hiện trong Java **trước** lời gọi; `invokeExact` không tự thích nghi.
+Casting/unboxing happens in Java **before** the call; `invokeExact` does not adapt automatically.
 
-### 5.2. Trường hợp đặc biệt của `null` không có cast
+### 5.2. Special case of uncast `null`
 
-Đối với lời gọi signature-polymorphic, đối số literal `null` không có cast được ghi nhận với kiểu symbolic `java.lang.Void` tại call site. Nếu handle đòi `String`, dùng cast đối số rõ ràng:
+For signature-polymorphic calls, an uncast `null` literal argument is recorded with symbolic type `java.lang.Void` at the call site. If the handle expects `String`, cast the argument explicitly:
 
 ```java
 MethodHandle identity = lookup.findStatic(
@@ -376,17 +376,17 @@ MethodHandle identity = lookup.findStatic(
 );
 
 String ok = (String) identity.invokeExact((String) null);
-// (String)String; target có thể trả null nếu cho phép.
+// (String)String; target may return null if permitted.
 
 String wrong = (String) identity.invokeExact(null);
-// (Void)String ở call site; không khớp (String)String.
+// (Void)String at call site; mismatches (String)String.
 ```
 
-`SomeClass.identity(String)` trong ví dụ phải tồn tại và có thể được `lookup` truy cập. Điều cần rút ra là **cast lên chính đối số null** mới ấn định kiểu mà handle yêu cầu. Việc gán kết quả vào `String` không giải quyết sai kiểu tham số.
+`SomeClass.identity(String)` in the example must exist and be accessible to `lookup`. The takeaway is that **casting the null argument itself** fixes the parameter type required by the handle. Assigning the result to `String` does not fix a parameter type mismatch.
 
-## 6. Handle cho instance method có receiver trong chữ ký
+## 6. Instance Method Handles Include Receiver in Their Signature
 
-Khi dùng `MethodHandles.Lookup.findVirtual`, `MethodType` truyền cho phương thức lookup mô tả **kiểu trả về và các tham số được khai báo** của method, không bao gồm receiver. Nhưng `MethodHandle` được tạo ra sẽ có **một tham số receiver đứng đầu**.
+When using `MethodHandles.Lookup.findVirtual`, the `MethodType` passed to lookup describes the method's **return type and declared parameters**, excluding the receiver. Yet the created `MethodHandle` will have **a receiver parameter first**.
 
 ```java
 MethodHandle say = MethodHandles.lookup().findVirtual(
@@ -398,33 +398,33 @@ MethodHandle say = MethodHandles.lookup().findVirtual(
 // say.type() == (Greeter,String)String
 ```
 
-Vì thế:
+Therefore:
 
 ```java
 InvokeExactDemo.Greeter greeter =
-        new InvokeExactDemo.Greeter("Chào ");
+        new InvokeExactDemo.Greeter("Hello ");
 String value = (String) say.invokeExact(greeter, "Java");
 ```
 
-là call site đúng kiểu. Nhưng:
+is a well-typed call site. However:
 
 ```java
 Object receiver = greeter;
 String value = (String) say.invokeExact(receiver, "Java");
 ```
 
-đòi handle kiểu `(Object,String)String`; việc receiver thực sự là instance của `Greeter` không làm `invokeExact` tự chuyển nó.
+requests a `(Object,String)String` handle; the fact that `receiver` is actually a `Greeter` instance does not make `invokeExact` convert it.
 
-Có hai giải pháp rõ ràng:
+There are two clear solutions:
 
-1. Cast receiver thành đúng class khai báo trước khi gọi: `(String) say.invokeExact((InvokeExactDemo.Greeter) receiver, "Java")`.
-2. Dùng `say.bindTo(greeter)` để tạo handle mới đã gắn receiver; kiểu còn lại là `(String)String`.
+1. Cast the receiver to the exact declared class before calling: `(String) say.invokeExact((InvokeExactDemo.Greeter) receiver, "Java")`.
+2. Call `say.bindTo(greeter)` to create a new handle with the receiver bound; the remaining type is `(String)String`.
 
-`bindTo` tạo **handle mới** và không thay đổi `type()` của handle gốc. Khi gắn receiver, hãy kiểm tra kiểu handle mới bằng `type()` trước khi xây dựng call site.
+`bindTo` creates a **new handle** and does not alter the original handle's `type()`. After binding a receiver, inspect the new handle's `type()` before writing the call site.
 
-## 7. `void` và reference return không giống nhau
+## 7. `void` and Reference Return Types Are Not the Same
 
-Handle trả `void` có `type()` mà kiểu trả về là `void.class`. Call site đúng sẽ là câu lệnh không sử dụng kết quả:
+A `void`-returning handle has `type()` with return type `void.class`. The matching call site is a statement that discards the result:
 
 ```java
 MethodHandle touch = lookup.findStatic(
@@ -432,18 +432,18 @@ MethodHandle touch = lookup.findStatic(
         "touch",
         MethodType.methodType(void.class)
 );
-touch.invokeExact(); // ()void -> đúng
+touch.invokeExact(); // ()void -> right
 ```
 
-Nhưng câu lệnh:
+By contrast, the statement:
 
 ```java
-Object result = touch.invokeExact(); // ()Object -> sai
+Object result = touch.invokeExact(); // ()Object -> wrong
 ```
 
-không có cơ chế tự biến giá trị `void` thành `null` trong `invokeExact`. Đây là khác biệt lớn so với API `Method.invoke` của Core Reflection, nơi method trả `void` được biểu diễn bằng `null` trong kết quả `Object`.
+has no mechanism to turn `void` into `null` inside `invokeExact`. This is a major difference from Core Reflection's `Method.invoke`, where a `void`-returning method is represented by returning `null` as an `Object`.
 
-Ngược lại, một method khai báo trả `Void` (lớp tham chiếu) có kiểu trả về `Void.class`, **không phải** `void.class`:
+Conversely, a method declared to return `Void` (the reference class) has return type `Void.class`, **not** `void.class`:
 
 ```java
 public static Void noReferenceValue() {
@@ -451,31 +451,31 @@ public static Void noReferenceValue() {
 }
 ```
 
-Handle tới method này có `type() == ()Void`. Lời gọi chính xác phải nêu kiểu kết quả `Void`:
+A handle to this method has `type() == ()Void`. An exact call must specify result type `Void`:
 
 ```java
 Void value = (Void) handleReturningVoidReference.invokeExact();
 ```
 
-Không thay bằng `handleReturningVoidReference.invokeExact();` nếu muốn dùng `invokeExact`: dạng statement có kiểu trả về `void` và vì vậy không khớp `()Void`.
+Do not replace this with `handleReturningVoidReference.invokeExact();` when using `invokeExact`: statement form has return type `void` and thus mismatches `()Void`.
 
-## 8. Cần chuyển đổi kiểu? Chọn `invoke` hoặc `asType`
+## 8. Need Type Conversion? Choose `invoke` or `asType`
 
-`invokeExact` thích hợp khi caller biết chính xác `MethodType` và muốn giữ hợp đồng gọi typed. Nếu đầu vào có wrapper, kiểu trả về được yêu cầu là `Object` hoặc cần widening hợp lệ, đừng trông chờ `invokeExact` tự biến đổi chúng.
+`invokeExact` is suited when the caller knows the exact `MethodType` and wants to preserve a strictly typed call contract. If inputs are wrappers, the desired return type is `Object`, or valid widening is needed, do not expect `invokeExact` to convert them automatically.
 
-### 8.1. `invoke` thử điều chỉnh theo quy tắc `asType`
+### 8.1. `invoke` attempts adaptation per `asType` rules
 
-Với handle `(int)int`:
+With a `(int)int` handle:
 
 ```java
 Object result = mh.invoke(Integer.valueOf(21));
-// Kiểu call site (Integer)Object.
-// invoke có thể unbox Integer -> int và box int -> Object.
+// Call-site type (Integer)Object.
+// invoke can unbox Integer -> int and box int -> Object.
 ```
 
-Nếu caller yêu cầu kiểu mà `asType` không hỗ trợ, `invoke` có thể ném `WrongMethodTypeException`. Trong một số trường hợp adapter được tạo nhưng cast reference thất bại ở runtime, có thể nhận `ClassCastException` hoặc lỗi unboxing nếu giá trị không hợp lệ. `invoke` **không phải** một cơ chế ép kiểu tùy ý.
+If the caller requests types that `asType` does not support, `invoke` can throw `WrongMethodTypeException`. In some cases where an adapter is created but a runtime reference cast fails, `ClassCastException` or an unboxing error can occur on invalid values. `invoke` is **not** an arbitrary coercion mechanism.
 
-### 8.2. `asType` tạo một handle có chữ ký mới
+### 8.2. `asType` creates a handle with a new signature
 
 ```java
 MethodHandle adapted = mh.asType(
@@ -486,38 +486,47 @@ MethodHandle adapted = mh.asType(
 Object result = adapted.invokeExact(Integer.valueOf(21));
 ```
 
-`asType` không sửa handle `mh`; nó cung cấp một handle mới có adapter thích hợp. `invokeExact` trên `adapted` vẫn hoàn toàn **exact** vì kiểu call site lúc này đúng `(Integer)Object`.
+`asType` does not modify `mh`; it yields a new handle with the appropriate adapter. Calling `invokeExact` on `adapted` is still completely **exact** because the call site now matches the *adapter*'s type, not because `invokeExact` performs conversions itself.
 
-| Cách gọi | Yêu cầu về kiểu | Khi nên dùng |
+A conceptually parallel inexact call:
+
+```java
+Integer boxed = 20;
+long answer = (long) twiceHandle.invoke(boxed);
+```
+
+`invoke` requests call-site type `(Integer)long`, then adapts to `(int)int`. Do not swap `invokeExact` for `invoke` just to mask a design error when an interface actually requires a fixed signature.
+
+| Invocation Style | Type Requirement | When to Use |
 | --- | --- | --- |
-| `invokeExact` | Call-site descriptor phải trùng `handle.type()` | Đường gọi có kiểu được xác định rõ |
-| `invoke` | Call-site descriptor cần có phép thích nghi hợp lệ qua `asType` | Cần boxing/unboxing/widening hoặc cast reference hợp lệ |
-| `asType(...).invokeExact` | Tạo handle adapter có kiểu mới, rồi gọi chính xác kiểu đó | Muốn chuẩn hóa chữ ký ở bước cấu hình |
-| `invokeWithArguments` | Nhận danh sách `Object`, xử lý theo cơ chế gọi tổng quát | Khi số lượng/kiểu đối số chỉ biết lúc runtime |
+| `invokeExact` | Call-site descriptor must equal `handle.type()` | Paths with well-defined static types |
+| `invoke` | Call-site descriptor must have a valid `asType` adaptation | When boxing/unboxing/widening or valid reference casts are needed |
+| `asType(...).invokeExact` | Creates an adapted handle with new type, then invokes that exact type | When normalizing signatures at an adapter boundary |
+| `invokeWithArguments` | Takes an `Object` array/list, invokes via general argument handling | When argument count/types are known only at runtime |
 
-`invokeWithArguments` trả `Object`, có cơ chế chuyển đổi và boxing cho mục đích gọi linh hoạt; không dùng nó làm bằng chứng rằng `invokeExact` có cùng khả năng thích nghi. Với API động chuyên sâu, nên cân nhắc hiệu năng, kiểm tra arity và kiểm soát lỗi chuyển đổi.
+`invokeWithArguments` returns `Object` and performs conversions and boxing for flexible invocation; do not use it as evidence that `invokeExact` shares the same adaptation rules. For intensive dynamic APIs, consider performance, arity checks, and conversion error handling.
 
-### 8.3. Không che lỗi bằng adapter một cách tùy tiện
+### 8.3. Do not arbitrarily mask bugs with adapters
 
-Nếu client nghĩ method trả `String` nhưng handle thật trả `int`, thử `asType` cho mọi chữ ký có thể làm lỗi cấu hình trở nên khó tìm. Khi thiết kế thư viện, hãy xác định **hợp đồng API** và chỉ tạo adapter cho các phép biến đổi được phép. Ghi lại cả `handle.type()` gốc và kiểu adapter đích khi debug.
+If a client expects a method returning `String` when the actual handle returns `int`, blindly trying `asType` on every signature can hide configuration bugs. When designing a library, define an **API contract** and construct adapters only for explicitly permitted transformations. Log both the original `handle.type()` and the target adapter type when debugging.
 
-## 9. Phân biệt `WrongMethodTypeException` với những lỗi khác
+## 9. Distinguishing `WrongMethodTypeException` from Other Errors
 
-| Giai đoạn | Vấn đề | Lỗi/hành vi có thể gặp |
+| Stage | Issue | Possible Error / Behavior |
 | --- | --- | --- |
-| Tạo handle bằng `findStatic`/`findVirtual` | Tên method hoặc kiểu khai báo không đúng | `NoSuchMethodException` |
-| Tạo handle qua `Lookup` | Không đủ quyền truy cập member | `IllegalAccessException` |
-| Gọi `invokeExact` | Call-site descriptor không trùng `handle.type()` | `WrongMethodTypeException` |
-| Gọi `invoke`/`asType` | Chữ ký không thể thích nghi | `WrongMethodTypeException` |
-| Chuyển đổi reference khi gọi linh hoạt | Runtime object không thể cast sang kiểu đích | `ClassCastException` |
-| Unboxing khi gọi linh hoạt | Giá trị `null` dùng ở nơi cần primitive | Có thể là `NullPointerException` |
-| Target đã chạy và ném exception | Lỗi nghiệp vụ từ method đích | `Throwable` của target được truyền thẳng |
+| Creating handle with `findStatic`/`findVirtual` | Wrong method name or declared type | `NoSuchMethodException` |
+| Creating handle via `Lookup` | Insufficient access rights to member | `IllegalAccessException` |
+| Calling `invokeExact` | Call-site descriptor does not match `handle.type()` | `WrongMethodTypeException` |
+| Calling `invoke`/`asType` | Signature cannot be adapted | `WrongMethodTypeException` |
+| Reference conversion during flexible call | Runtime object cannot cast to target type | `ClassCastException` |
+| Unboxing during flexible call | `null` value where primitive is required | Likely `NullPointerException` |
+| Target ran and threw an exception | Business error from target method | Target's `Throwable` propagated directly |
 
-`WrongMethodTypeException` nói về mismatch kiểu **ở ranh giới lời gọi**. Nếu method đích tự ném `IllegalArgumentException`, `IOException` hay một exception khác, hãy xử lý theo hợp đồng của target thay vì tự động coi đó là lỗi kiểu của handle.
+`WrongMethodTypeException` concerns a type mismatch **at the invocation boundary**. If the target method itself throws `IllegalArgumentException`, `IOException`, or another exception, handle it according to the target's contract instead of assuming a handle type bug.
 
-Khác với Core Reflection `Method.invoke`, MethodHandle **không tự bọc** lỗi target trong `InvocationTargetException`. Chữ ký `invokeExact` khai báo `throws Throwable`, nên code cần bắt, chuyển tiếp hoặc khai báo `Throwable` phù hợp với ngữ cảnh.
+Unlike Core Reflection `Method.invoke`, MethodHandle **does not wrap** target errors in `InvocationTargetException`. `invokeExact` declares `throws Throwable`, so code must catch, propagate, or declare `Throwable` appropriately for its context.
 
-### Nhật ký debug nên có
+### Useful Debug Logging
 
 ```java
 System.out.println("handle.type=" + handle.type());
@@ -525,11 +534,11 @@ System.out.println("return=" + handle.type().returnType());
 System.out.println("parameters=" + handle.type().parameterList());
 ```
 
-Đừng chỉ log `handle.getClass()`. Lớp triển khai nội bộ của MethodHandle không phải API cam kết và không có ích bằng `handle.type()` trong việc tìm lỗi exact signature.
+Do not log only `handle.getClass()`. Internal MethodHandle implementation classes are not a stable API and are far less informative than `handle.type()` when debugging exact signatures.
 
-## 10. Kiểm chứng bằng JUnit Jupiter
+## 10. Verifying with JUnit Jupiter
 
-Trong test, ngoài kiểm tra kết quả đúng, hãy thêm các trường hợp **sai kiểu có chủ đích**. Ví dụ:
+In tests, alongside checking valid results, add **deliberately mismatched** cases. For example:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -603,56 +612,56 @@ class InvokeExactDemoTest {
 }
 ```
 
-Đoạn test giả định có JUnit Jupiter API và test engine trên classpath, đồng thời class `InvokeExactDemo` ở phần 4 đã được biên dịch. Trong Maven/Gradle, dùng test task đã cấu hình sẵn; test framework quản lý discovery và báo cáo. Không cần bật Java preview hay dùng API nội bộ để chạy các test này.
+This test assumes JUnit Jupiter API and test engine are on the classpath, and `InvokeExactDemo` from Section 4 is compiled. In Maven/Gradle, run the configured test task; the test framework handles discovery and reporting. No Java preview flags or internal APIs are needed to run these tests.
 
-**Tại sao vẫn kiểm tra `mh.type()`?** Vì lỗi có thể nằm ngay trong cấu hình lookup: nếu tạo handle khác chữ ký mong đợi, assertion về metadata phát hiện sai lệch trước khi test gọi method.
+**Why still assert `mh.type()`?** Because a bug can sit in the lookup configuration itself: if the created handle has an unexpected signature, the metadata assertion detects the drift before the test invokes the method.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-- **Tưởng kiểu runtime của đối số quyết định call site:** biến khai báo `Object` vẫn tạo đối số kiểu `Object` dù chứa `Integer`.
-- **Tưởng phép gán quyết định kiểu trả về:** `Object o = mh.invokeExact(...)` không tự đọc `mh.type().returnType()`.
-- **Quên cast kết quả `int`:** dùng `(int) mh.invokeExact(...)` ngay tại vị trí lời gọi.
-- **Vứt kết quả của handle không `void`:** câu lệnh trần `mh.invokeExact(...)` có call-site return `void`.
-- **Nhầm `void.class` với `Void.class`:** `()void` và `()Void` là hai `MethodType` khác nhau.
-- **Cho rằng receiver được chuyển kiểu tự động:** `(Greeter,String)String` không trùng `(Object,String)String`.
-- **Dùng `invoke` rồi tưởng kết quả là hợp đồng của `invokeExact`:** `invoke` cho phép một số thích nghi kiểu; `invokeExact` không.
-- **Catch `WrongMethodTypeException` rồi trả `null`:** làm mất chẩn đoán lỗi cấu hình và trộn nó với kết quả hợp lệ.
-- **Coi `MethodHandle.type()` là chỉ có kiểu tham số:** kiểu trả về luôn là một phần của `MethodType`.
-- **Dùng workaround nội bộ JDK cũ:** các quy tắc này là API công khai, nên dùng trực tiếp `java.lang.invoke` hiện hành.
+- **Thinking the runtime type of an argument determines the call site:** a variable declared `Object` still emits an `Object` argument type even when holding an `Integer`.
+- **Thinking assignment determines the return type:** `Object o = mh.invokeExact(...)` does not read `mh.type().returnType()`.
+- **Forgetting to cast an `int` result:** place `(int) mh.invokeExact(...)` directly on the invocation expression.
+- **Discarding a non-`void` handle's result:** a bare statement `mh.invokeExact(...)` has call-site return `void`.
+- **Confusing `void.class` with `Void.class`:** `()void` and `()Void` are two different `MethodType`s.
+- **Assuming the receiver converts automatically:** `(Greeter,String)String` does not match `(Object,String)String`.
+- **Using `invoke` and assuming the result reflects `invokeExact`'s contract:** `invoke` allows certain type adaptations; `invokeExact` does not.
+- **Catching `WrongMethodTypeException` and returning `null`:** hides configuration diagnostics and mixes them with valid results.
+- **Treating `MethodHandle.type()` as parameter types only:** return type is always part of `MethodType`.
+- **Using old JDK internal workarounds:** these rules are public API; use current `java.lang.invoke` directly.
 
-## 12. Quy trình chẩn đoán nhanh trong ứng dụng
+## 12. Quick Diagnostic Workflow in Applications
 
-Nếu một dòng `invokeExact` ném `WrongMethodTypeException`, lần lượt:
+If an `invokeExact` line throws `WrongMethodTypeException`, proceed in order:
 
-1. In `handle.type()`, `returnType()` và `parameterList()`.
-2. Kiểm tra số lượng đối số và **kiểu tĩnh** của từng biểu thức đối số ở source.
-3. Kiểm tra cast trực tiếp trên biểu thức `invokeExact` để xác định kiểu trả về.
-4. Nếu handle là virtual, kiểm tra tham số receiver đầu tiên.
-5. Nếu handle đã qua `bindTo`, `asType`, `filterArguments` hoặc biến đổi khác, kiểm tra `type()` **sau biến đổi**, không chỉ trước.
-6. Với literal `null`, thêm cast sang đúng kiểu tham số reference.
-7. Với handle trả `void`, gọi dạng statement; với handle trả value, nhận đúng kiểu.
-8. Nếu cần chuyển đổi hợp lệ, thử `invoke` hoặc tạo adapter `asType` có chủ đích.
-9. Viết test cho một đường gọi đúng và ít nhất một đường gọi sai.
+1. Print `handle.type()`, `returnType()`, and `parameterList()`.
+2. Check the argument count and **static type** of every argument expression in source.
+3. Check any cast directly on the `invokeExact` expression to determine the return type.
+4. If the handle is virtual, check the first receiver parameter.
+5. If the handle went through `bindTo`, `asType`, `filterArguments`, or another combinator, inspect `type()` **after transformation**, not just before.
+6. For a `null` literal, add a cast to the exact reference parameter type.
+7. For a `void`-returning handle, call as a statement; for value-returning handles, receive the exact type.
+8. If valid conversion is genuinely needed, try `invoke` or create an intentional `asType` adapter.
+9. Write a pair of tests covering a valid call path and at least one mismatched call path.
 
-### Bài tự luyện
+### Self-Practice Exercises
 
-1. Tạo handle `(long)long` cho method `static long triple(long x)`; gọi đúng bằng `(long) mh.invokeExact(3L)`.
-2. Truyền `3` thay cho `3L`; giải thích vì sao lỗi không được sửa bằng widening tự động.
-3. Dùng handle trả `int` trong một statement; đoán loại lỗi và thử sửa.
-4. Viết handle `(String)String` và truyền literal `null` có/không có cast; đối chiếu descriptor.
-5. Tạo handle virtual và gọi với receiver khai báo `Object`; sửa bằng cast đúng receiver.
-6. Dùng `asType` để nhận `Integer` thành `int` và trả `Object`, rồi gọi `invokeExact` trên adapter.
-7. Tạo handle `()void` và handle `()Void`; so sánh câu lệnh gọi hợp lệ của mỗi handle.
-8. Viết một target ném `IllegalStateException`; xác minh ngoại lệ được truyền qua MethodHandle mà không bị bọc.
-9. Thêm JUnit test để kiểm tra type metadata và kết quả từng kiểu.
+1. Create a `(long)long` handle for `static long triple(long x)`; invoke it accurately with `(long) mh.invokeExact(3L)`.
+2. Pass `3` instead of `3L`; explain why the error is not fixed by automatic widening.
+3. Call an `int`-returning handle as a statement; predict the error type and fix it.
+4. Write a `(String)String` handle and pass a `null` literal with and without a cast; compare descriptors.
+5. Create a virtual handle and invoke it with a receiver declared as `Object`; fix it by casting the receiver appropriately.
+6. Use `asType` to accept `Integer` as `int` and return `Object`, then call `invokeExact` on the adapter.
+7. Create a `()void` handle and a `()Void` handle; compare valid invocation statements for each.
+8. Write a target that throws `IllegalStateException`; verify the exception propagates through `MethodHandle` without being wrapped.
+9. Add JUnit tests verifying type metadata and results for each type.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): signature-polymorphic invocation, call-site descriptor, `invokeExact`, `invoke`, `asType`, `bindTo` và `throws Throwable`.
-- [MethodType — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): cách biểu diễn kiểu tham số và trả về, `methodType`, `returnType` và `parameterType`.
-- [MethodHandles.Lookup — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): tạo handle bằng `findStatic`, `findVirtual` và quy tắc quyền truy cập.
-- [WrongMethodTypeException — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): lỗi gọi handle với method type không phù hợp.
-- [Java Virtual Machine Specification, mục 6.5 (Java SE 25)](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html): cơ chế thực thi `invokevirtual` cho phương thức signature-polymorphic.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): mối liên hệ lịch sử từ Java 18; không làm thay đổi hợp đồng `invokeExact`.
+- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): signature-polymorphic invocation, call-site descriptor, `invokeExact`, `invoke`, `asType`, `bindTo`, and `throws Throwable`.
+- [MethodType — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): representing parameter and return types, `methodType`, `returnType`, and `parameterType`.
+- [MethodHandles.Lookup — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): creating handles with `findStatic`, `findVirtual`, and access control rules.
+- [WrongMethodTypeException — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): error when invoking a handle with an incompatible method type.
+- [Java Virtual Machine Specification, Section 6.5 (Java SE 25)](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html): `invokevirtual` execution mechanics for signature-polymorphic methods.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): historical context since Java 18; does not change `invokeExact`'s contract.
 
-**Ghi nhớ:** Với `MethodHandle.invokeExact()`, chữ ký tại **chính chỗ gọi** phải trùng `handle.type()` ở cả **tham số** và **kiểu trả về**. Cast kết quả ngay trên biểu thức gọi và kiểu tĩnh của đối số là những chi tiết quyết định. Không có boxing, unboxing hay widening tự động trong `invokeExact`; khi cần thích nghi có chủ đích, hãy dùng `invoke` hoặc `asType` và kiểm thử chữ ký mới.
+**Takeaway:** With `MethodHandle.invokeExact()`, the signature at the **exact call site** must match `handle.type()` in both **parameters** and **return type**. Casting the result directly on the call expression and the static types of arguments are the decisive details. There is no automatic boxing, unboxing, or widening in `invokeExact`; when intentional adaptation is needed, use `invoke` or `asType` and test the resulting signature.

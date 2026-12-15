@@ -1,128 +1,128 @@
-# Kiểm thử chuỗi tiếng Việt, ký tự bổ sung và dữ liệu rỗng
+# Testing Vietnamese Strings, Supplementary Characters, and Empty Data
 
-## 1. Vì sao chuỗi ASCII chưa đủ để kiểm tra mã hóa?
+## 1. Why ASCII Strings Are Not Enough to Test Encoding
 
-Một hàm xử lý chuỗi có thể chạy đúng với `"Hello"` nhưng sai với tên `"Đặng"`, chữ có dấu kết hợp hoặc một ký tự nằm ngoài phạm vi một `char`.
+A string-processing function may work fine with `"Hello"` yet fail on the name `"Đặng"`, characters with combining diacritics, or a character outside the range of a single `char`.
 
-Các dữ liệu đó làm lộ những giả định thường bị che khuất:
+Those inputs expose hidden assumptions that often go unnoticed:
 
-- Một ký tự luôn chiếm một byte.
-- Một `char` luôn biểu diễn trọn vẹn một ký tự Unicode.
-- Hai chuỗi trông giống nhau luôn có cùng dữ liệu.
-- Chuỗi rỗng, khoảng trắng và null là một trường hợp.
-- Encode rồi decode có kết quả giống ban đầu là đủ chứng minh mọi thứ đúng.
+- One character always occupies one byte.
+- One `char` always represents a complete Unicode character.
+- Two strings that look identical always have the same data.
+- Empty string, whitespace, and null are all the same case.
+- Encoding and then decoding back to the original result is enough to prove everything is correct.
 
-Bài này xây một tập kiểm thử nhỏ nhưng có mục đích rõ cho ba nhóm: **tiếng Việt, ký tự bổ sung và dữ liệu rỗng**. Kiến thức áp dụng cho Java hiện đại; các API gắn với Java 6 như `String.isEmpty()`, constructor nhận `Charset` và `Normalizer` vẫn có thể được học bằng một JDK mới.
+This lesson builds a small but purposeful test set for three groups: **Vietnamese, supplementary characters, and empty data**. The concepts apply to modern Java; APIs associated with Java 6 such as `String.isEmpty()`, `Charset`-taking constructors, and `Normalizer` can still be studied using a modern JDK.
 
-Ví dụ chạy dùng JDK 17+; một số tiện ích như `StandardCharsets` hoặc `isBlank()` được bổ sung sau Java 6. Không coi toàn bộ mã minh họa là mã chỉ dùng API Java 6.
+Runnable examples use JDK 17+; certain utilities like `StandardCharsets` or `isBlank()` were added after Java 6. Do not treat the entire sample code as using only Java 6 APIs.
 
-## 2. Trước khi viết test, xác định đang đo đơn vị nào
+## 2. Before Writing a Test, Identify Which Unit You Are Measuring
 
-| Đại lượng | Ví dụ API | Ý nghĩa |
+| Quantity | Example API | Meaning |
 | --- | --- | --- |
-| Số byte UTF-8 | `text.getBytes(UTF_8).length` | Dung lượng biểu diễn theo UTF-8 |
-| Số đơn vị mã UTF-16 | `text.length()` | Số vị trí `char` trong String |
-| Số code point | `text.codePointCount(0, text.length())` | Số giá trị Unicode mà thao tác nhận diện trong phạm vi |
-| Số cụm ký tự hiển thị | Cơ chế phân đoạn theo yêu cầu | Gần với đơn vị người dùng cảm nhận; không tự bằng ba số trên |
+| UTF-8 byte count | `text.getBytes(UTF_8).length` | Representation size in UTF-8 |
+| UTF-16 code unit count | `text.length()` | Number of `char` slots in the String |
+| Code point count | `text.codePointCount(0, text.length())` | Number of Unicode values recognized in the range |
+| Visible character cluster count | Segmentation mechanism per requirement | Closer to user-perceived units; not automatically equal to the three numbers above |
 
-Ví dụ với `U+1F600`:
-
-```text
-UTF-8: 4 byte
-String.length(): 2 đơn vị mã UTF-16
-Số code point: 1
-```
-
-Với chữ `ế`:
+Example with `U+1F600`:
 
 ```text
-Dạng dựng sẵn: U+1EBF
-Dạng phân rã:  U+0065 U+0302 U+0301
+UTF-8: 4 bytes
+String.length(): 2 UTF-16 code units
+Code point count: 1
 ```
 
-Hai dạng có thể thể hiện cùng một chữ khi hiển thị, nhưng có số code point và chuỗi đơn vị mã khác nhau.
+With the letter `ế`:
 
-Vì vậy, tên một test như “độ dài đúng” là chưa đủ. Cần ghi rõ đang kiểm số byte, số `char`, số code point hay giới hạn theo ký tự hiển thị.
+```text
+Precomposed form: U+1EBF
+Decomposed form:  U+0065 U+0302 U+0301
+```
 
-Đếm code point cũng không tự kiểm chứng dữ liệu UTF-16 hợp lệ: một String có surrogate không ghép cặp vẫn có thể tồn tại. Nếu cần xác nhận nó mã hóa được nghiêm ngặt sang UTF-8, phải kiểm tra bằng cơ chế phù hợp.
+Both forms can render as the same letter visually, yet have different code point counts and code unit sequences.
 
-## 3. Lập bảng dữ liệu có khả năng bắt lỗi
+Therefore, naming a test "correct length" is not enough. State explicitly whether you are checking byte count, `char` count, code point count, or a limit based on displayed characters.
 
-Một bảng đầu vào hữu ích:
+Counting code points also does not verify valid UTF-16 data: a `String` containing an unpaired surrogate can still exist. If you need to confirm it encodes strictly to UTF-8, check with an appropriate mechanism.
 
-| Nhóm | Dữ liệu | Lỗi muốn phát hiện |
+## 3. Building an Input Table That Catches Bugs
+
+A useful input table:
+
+| Group | Data | Bug to Catch |
 | --- | --- | --- |
-| Đường cơ sở | `"abc"` | Lỗi xử lý thông thường |
-| Tiếng Việt | `"Tiếng Việt"` | Mất dấu, chọn charset sai, nhầm byte với char |
-| Chữ Đ | `"Đặng"` | Bộ lọc/ánh xạ sai ký tự tiếng Việt |
-| Dấu dựng sẵn | `U+1EBF` | Đường xử lý ký tự có dấu |
-| Dấu phân rã | `U+0065 U+0302 U+0301` | Giả định “trông giống là equals” hoặc cắt giữa dấu |
-| Ký tự bổ sung | `U+1F600` | Cắt surrogate pair hoặc đếm theo char |
-| Chuỗi hỗn hợp | `A + U+1F600 + B` | Sai chỉ số tại ranh giới BMP/ký tự bổ sung |
-| Rỗng | `""`, `byte[0]` | Sai biên, cố truy cập phần tử đầu |
-| Khoảng trắng | space, tab, xuống dòng | Nhầm empty với blank |
-| Không có giá trị | `null` | Hợp đồng null không rõ |
-| Byte lỗi | UTF-8 không hợp lệ | Thay thế âm thầm hoặc kiểm tra lỗi sai |
-| UTF-16 lỗi | Surrogate không ghép cặp | Cắt chuỗi làm hỏng dữ liệu |
+| Baseline | `"abc"` | General processing bugs |
+| Vietnamese | `"Tiếng Việt"` | Lost accents, wrong charset, confusing bytes with chars |
+| Letter Đ | `"Đặng"` | Broken filters/mappings for Vietnamese characters |
+| Precomposed accent | `U+1EBF` | Accented-character handling path |
+| Decomposed accent | `U+0065 U+0302 U+0301` | Assuming "looks alike means equals" or splitting between accents |
+| Supplementary character | `U+1F600` | Splitting surrogate pairs or counting by char |
+| Mixed string | `A + U+1F600 + B` | Off-by-one indices at BMP/supplementary boundaries |
+| Empty | `""`, `byte[0]` | Boundary errors, attempting to access the first element |
+| Whitespace | space, tab, newline | Confusing empty with blank |
+| Missing value | `null` | Unclear null contract |
+| Malformed bytes | Invalid UTF-8 | Silent replacement or broken error validation |
+| Malformed UTF-16 | Unpaired surrogate | String slicing corrupting data |
 
-Không cần nhân bản hàng trăm mẫu chỉ khác nhau về chữ cái thông thường. Nên có ít nhất một mẫu cho mỗi cơ chế sai có khả năng xảy ra.
+You do not need to duplicate hundreds of samples differing only in ordinary letters. Include at least one sample for each likely failure mechanism.
 
-Dữ liệu lỗi trong bảng không phải dữ liệu “bắt buộc phải chấp nhận”. Test phải đối chiếu đúng chính sách: thay thế có kiểm soát, báo lỗi hay từ chối ở một ranh giới đã định.
+Invalid data in the table is not data that "must be accepted". Tests must assert the exact policy: controlled replacement, error reporting, or rejection at a defined boundary.
 
-## 4. Kiểm thử tiếng Việt cần ít nhất hai kiểu so sánh
+## 4. Testing Vietnamese Needs at Least Two Types of Comparison
 
-### 4.1. So sánh chính xác để bảo toàn dữ liệu
+### 4.1. Exact Comparison for Data Preservation
 
-Nếu một hàm có nhiệm vụ encode/decode hoặc chuyển tiếp nguyên văn, kỳ vọng thường là:
+If a function's job is to encode/decode or forward verbatim, the expectation is usually:
 
 ```text
-chuỗi nhận được equals chuỗi ban đầu
+received string equals original string
 ```
 
-Không tự normalize, trim hoặc bỏ dấu trong test chỉ để nó vượt qua. Những thao tác đó có thể che mất thay đổi dữ liệu không được phép.
+Do not automatically normalize, trim, or strip accents inside tests just to make them pass. Those operations can mask unauthorized data alterations.
 
-Đặc biệt, cần có một mảng byte UTF-8 đã biết làm đối chứng. Nếu chỉ dùng một hàm encode và một hàm decode cùng mắc một giả định sai, kiểm thử đi-về vẫn có thể vượt qua.
+In particular, include a known UTF-8 byte array as an independent reference. If an encode function and a decode function share the same flawed assumption, a round-trip test can still pass.
 
-Ví dụ `ế` có UTF-8 đã biết:
+For example, `ế` has known UTF-8 bytes:
 
 ```text
 U+1EBF → E1 BA BF
 ```
 
-Test cần kiểm cả chiều:
+Tests should verify both directions:
 
-- Byte `E1 BA BF` được giải mã thành `U+1EBF`.
-- `U+1EBF` được mã hóa thành đúng ba byte đó.
+- Bytes `E1 BA BF` decode to `U+1EBF`.
+- `U+1EBF` encodes to those exact three bytes.
 
-### 4.2. So sánh tương đương sau chuẩn hóa khi yêu cầu cần
+### 4.2. Equivalence Comparison After Normalization When Required
 
-Hai giá trị:
+Two values:
 
 ```text
 U+1EBF
 U+0065 U+0302 U+0301
 ```
 
-không bằng nhau theo `String.equals` vì khác chuỗi đơn vị mã. Nếu nghiệp vụ yêu cầu coi hai dạng tương đương chuẩn tắc, có thể normalize cả hai về NFC trước khi so sánh.
+are not equal under `String.equals` because their code unit sequences differ. If business logic requires treating canonical equivalents as equal, normalize both to NFC before comparing.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 boolean equivalent = Normalizer.normalize(left, Normalizer.Form.NFC)
         .equals(Normalizer.normalize(right, Normalizer.Form.NFC));
 ```
 
-Đoạn này giả sử đã có `left`, `right` hợp lệ và import `java.text.Normalizer`.
+This snippet assumes valid `left`, `right`, and importing `java.text.Normalizer`.
 
-Điều cần kiểm là **quy tắc nghiệp vụ**, không phải một quy tắc “normalize mọi thứ cho chắc”. Nội dung chữ ký, dữ liệu cần bảo toàn nguyên văn hoặc phép so sánh byte có thể yêu cầu giữ đúng biểu diễn ban đầu.
+What must be tested is the **business rule**, not a blanket "normalize everything just to be safe" rule. Signed content, verbatim preservation data, or byte comparisons may require keeping the original representation intact.
 
-Chuẩn hóa Unicode cũng không đồng nghĩa bỏ dấu, chuyển hoa/thường hoặc so sánh theo ngôn ngữ. Đó là các yêu cầu riêng.
+Unicode normalization is also not the same as accent stripping, case folding, or locale-sensitive collation. Those are separate requirements.
 
-### 4.3. Không bỏ qua chữ Đ
+### 4.3. Do Not Overlook the Letter Đ
 
-Chỉ thử vài nguyên âm có dấu có thể bỏ sót logic xử lý sai `Đ`/`đ`. Một tập mẫu tiếng Việt nên chứa nhóm chữ này nếu hệ thống phải hỗ trợ tên hoặc văn bản tiếng Việt đầy đủ.
+Testing only a few accented vowels can miss logic that mishandles `Đ`/`đ`. A Vietnamese sample set should include this letter pair if the system must support full Vietnamese names or text.
 
-Trong ví dụ, tên `Đặng` có bốn đơn vị mã UTF-16 nhưng bảy byte UTF-8:
+In the example, the name `Đặng` has four UTF-16 code units yet seven UTF-8 bytes:
 
 ```text
 Đ: C4 90
@@ -131,82 +131,82 @@ n: 6E
 g: 67
 ```
 
-Đây cũng là một đối chứng độc lập để phát hiện chọn sai bảng mã.
+This is also an independent reference to detect choosing the wrong charset.
 
-## 5. Kiểm thử ký tự bổ sung và ranh giới cắt
+## 5. Testing Supplementary Characters and Slicing Boundaries
 
-Ký tự bổ sung là ký tự có code point lớn hơn `U+FFFF`. Trong String, nó được biểu diễn bằng một cặp surrogate gồm hai `char`.
+A supplementary character is one with a code point greater than `U+FFFF`. In a `String`, it is represented by a surrogate pair consisting of two `char`s.
 
-Vì vậy, một hàm có dạng:
+Consequently, a function of the form:
 
 ```java
 String first = value.substring(0, 1);
 ```
 
-có thể lấy một ký tự BMP hoàn chỉnh nhưng chỉ lấy nửa đầu surrogate pair khi chuỗi bắt đầu bằng một ký tự bổ sung. Đoạn này không nhất thiết ném lỗi; nó có thể tạo String chứa dữ liệu UTF-16 không hợp lệ.
+can extract a complete BMP character yet only take the first half of a surrogate pair when the string starts with a supplementary character. This snippet does not necessarily throw an error; it can create a `String` containing invalid UTF-16 data.
 
-Một test tốt không chỉ kiểm `first.length()==1`. Cần kiểm kỳ vọng thực tế:
+A good test does not only check `first.length()==1`. Check the actual expectation:
 
-- Nếu muốn lấy một code point, ranh giới cần được tính theo code point.
-- Nếu muốn lấy một ký tự hiển thị, cần quy tắc phân đoạn phù hợp; code point có thể chưa đủ.
-- Nếu đầu ra phải mã hóa UTF-8 hợp lệ, thử encoder nghiêm ngặt để phát hiện surrogate không ghép cặp.
+- If you want one code point, calculate boundaries by code point.
+- If you want one displayed character, use appropriate segmentation rules; code points alone may not suffice.
+- If the output must encode to valid UTF-8, run a strict encoder to catch unpaired surrogates.
 
-Ví dụ với chuỗi hỗn hợp:
+Example with a mixed string:
 
 ```text
 A + U+1F600 + B
 
-Vị trí char:
+char indices:
 0: A
 1: high surrogate
 2: low surrogate
 3: B
 ```
 
-Muốn trích code point thứ hai, ranh giới char là 1 và 3, không phải 1 và 2.
+To extract the second code point, the char boundaries are 1 and 3, not 1 and 2.
 
-Có thể tính bằng `offsetByCodePoints` rồi gọi `substring`. Cách này tránh cắt surrogate pair cho code point đã chọn, nhưng không bảo đảm giữ nguyên mọi cụm hiển thị gồm nhiều code point.
+You can compute indices with `offsetByCodePoints` and then call `substring`. This avoids splitting a surrogate pair for the chosen code point, though it does not guarantee preserving multi-code-point display clusters.
 
-## 6. Phân biệt empty, blank và null
+## 6. Distinguishing empty, blank, and null
 
-### Chuỗi và byte rỗng
+### Empty Strings and Byte Arrays
 
-`""` là một String hợp lệ có độ dài 0. `new byte[0]` là một mảng byte hợp lệ không có phần tử.
+`""` is a valid `String` of length 0. `new byte[0]` is a valid byte array with no elements.
 
-Với UTF-8:
+With UTF-8:
 
 ```text
-String rỗng → 0 byte
-0 byte → String rỗng
+Empty String → 0 bytes
+0 bytes → Empty String
 ```
 
-Các test nên xác nhận hàm xử lý rỗng không cố lấy `charAt(0)`, byte đầu tiên hoặc ranh giới không tồn tại.
+Tests should verify that empty-handling code does not attempt to access `charAt(0)`, the first byte, or nonexistent boundaries.
 
-### Khoảng trắng
+### Whitespace
 
-`" "` không rỗng. Nó chứa một code point space. Một chuỗi gồm space, tab và xuống dòng có thể là blank theo định nghĩa của `String.isBlank()`.
+`" "` is not empty. It contains one space code point. A string composed of space, tab, and newline can be blank by `String.isBlank()`'s definition.
 
-Không thay một yêu cầu “không rỗng” thành “không blank” nếu nghiệp vụ không yêu cầu; hai điều kiện chấp nhận dữ liệu khác nhau.
+Do not turn a "non-empty" requirement into "non-blank" unless business logic demands it; the two conditions accept different data.
 
-Khi mở rộng ngoài space ASCII, cần đọc định nghĩa khoảng trắng của API. “Nhìn trống trên màn hình” không đủ để kết luận một code point được `isBlank()` coi là khoảng trắng.
+When extending beyond ASCII space, read the API's whitespace definition. "Looks blank on screen" is not enough to conclude a code point is considered whitespace by `isBlank()`.
 
 ### Null
 
-Null là không có tham chiếu tới một đối tượng String/mảng; nó không phải String có độ dài 0.
+Null means no reference to a String/array object; it is not a String of length 0.
 
-Trước khi kiểm thử, chọn hợp đồng:
+Before testing, choose the contract:
 
-| Hợp đồng | Kỳ vọng test |
+| Contract | Test Expectation |
 | --- | --- |
-| Không cho null | Báo lỗi rõ tại ranh giới |
-| Có nhận null và giữ nghĩa “thiếu” | Kết quả giữ được sự khác biệt với rỗng |
-| Chủ động chuyển null thành rỗng | Test xác nhận chính sách này là yêu cầu, không phải tác dụng phụ |
+| Disallows null | Fails clearly at the boundary |
+| Accepts null and preserves "missing" meaning | Result preserves distinction from empty |
+| Actively converts null to empty | Test verifies this policy is intentional, not a side effect |
 
-Ví dụ trong bài chọn **từ chối mảng null** trong hàm giải mã nghiêm ngặt, đồng thời chấp nhận mảng không có byte. Không dùng một trường hợp để thay cho trường hợp còn lại.
+The lesson's example chooses to **reject null arrays** in the strict decode helper while accepting empty byte arrays. Do not substitute one case for the other.
 
-## 7. Bộ kiểm thử Java độc lập, không cần thư viện ngoài
+## 7. Standalone Java Test Suite Without External Libraries
 
-Tệp `UnicodeStringChecks.java`:
+File `UnicodeStringChecks.java`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -346,36 +346,36 @@ public final class UnicodeStringChecks {
 }
 ```
 
-### Vì sao mã dùng Unicode escape?
+### Why Does the Code Use Unicode Escapes?
 
-Các literal như `"Ti\u1EBFng Vi\u1EC7t"` trong tệp Java biểu diễn `Tiếng Việt` mà không phụ thuộc việc editor có giữ đúng các ký tự đó khi lưu mã nguồn.
+Literals such as `"Ti\u1EBFng Vi\u1EC7t"` in a Java file represent `Tiếng Việt` without depending on whether the editor preserves those characters when saving source code.
 
-Các escape là cách viết mã nguồn; chúng không có nghĩa dữ liệu lúc chạy chứa nguyên các ký tự gạch chéo, chữ u và số.
+Escapes are a source-code notation; they do not mean the runtime data literally contains backslashes, the letter u, and digits.
 
-Trong kiểm thử tích hợp, vẫn cần có dữ liệu tiếng Việt thực được lưu trong fixture/tệp/request theo đúng charset để kiểm cả đường truyền và cấu hình đọc thực tế. Escape trong mã nguồn không kiểm thử thay cho việc giải mã một tệp bên ngoài.
+In integration tests, you still need real Vietnamese data stored in fixtures/files/requests with the exact charset to test the full transmission path and actual read configuration. Escapes in source code are no substitute for testing decoding of an external file.
 
-### Vì sao không dùng từ khóa assert?
+### Why Not Use the assert Keyword?
 
-Hàm `check` tự ném `AssertionError` khi sai, nên các kiểm tra luôn chạy, không cần bật `-ea`.
+The `check` method throws `AssertionError` directly on failure, so checks always execute without needing to enable `-ea`.
 
-Nếu chuyển sang JUnit, có thể tách thành các test/parameterized test và dùng assertion của JUnit. Bộ ví dụ độc lập ở đây giúp chạy trực tiếp bằng `javac`/`java` mà không cần thiết lập dependency trước.
+When moving to JUnit, you can split them into tests/parameterized tests and use JUnit assertions. This standalone suite lets you run directly with `javac`/`java` without setting up dependencies first.
 
-### Vì sao có encoder và decoder REPORT?
+### Why Have REPORT Encoder and Decoder?
 
-Các API tiện lợi như constructor String nhận Charset có thể thay dữ liệu lỗi. Nếu test chỉ nhìn thấy “có một String được tạo”, có thể bỏ sót lỗi.
+Convenience APIs like the `String` constructor taking `Charset` can replace malformed data. If a test only checks that "a String was created", bugs can slip through.
 
-Hai hàm strict trong ví dụ làm chính sách từ chối lỗi tường minh và tạo đối tượng encoder/decoder riêng cho mỗi thao tác. Không dùng chung một đối tượng có trạng thái giữa nhiều luồng.
+The two strict helpers in the example make the error-rejection policy explicit and create separate encoder/decoder instances per operation. Do not share a single stateful instance across multiple threads.
 
-## 8. Biên dịch, chạy và stdout
+## 8. Compile, Run, and Stdout
 
-Từ thư mục chứa tệp, dùng JDK 17+:
+From the directory containing the file, using JDK 17+:
 
 ```powershell
 javac --release 17 -d out UnicodeStringChecks.java
 java -cp out UnicodeStringChecks
 ```
 
-Chỉ chạy lệnh thứ hai nếu biên dịch thành công.
+Run the second command only if compilation succeeds.
 
 Stdout:
 
@@ -388,152 +388,152 @@ PASS malformed
 checks=34
 ```
 
-Ví dụ đã được biên dịch với `--release 17` và chạy kiểm tra trên JDK 24.0.2.
+The example was compiled with `--release 17` and verified on JDK 24.0.2.
 
-Nếu một kiểm tra sai, chương trình ném `AssertionError` với nhãn của phép kiểm và không in kết quả PASS cho các nhóm chưa vượt qua. Không bắt lỗi assertion rồi vẫn in một dòng thành công chung.
+If a check fails, the program throws `AssertionError` with the check's label and does not print `PASS` lines for uncompleted groups. Do not catch the assertion failure and still print a generic success line.
 
-### 34 phép kiểm chứng minh gì?
+### What Do the 34 Checks Prove?
 
-| Nhóm | Bằng chứng chính |
+| Group | Key Evidence |
 | --- | --- |
-| Vietnamese | Độ dài, byte UTF-8 đã biết, dạng dựng sẵn/phân rã, NFC và chữ Đ |
-| Supplementary | Cặp surrogate, số byte/code point, trích ranh giới đúng và từ chối nửa cặp |
-| Empty-and-null | Rỗng hợp lệ, khoảng trắng khác rỗng, null bị từ chối |
-| Round-trip | Sáu mẫu giữ nguyên dữ liệu khi mã hóa/giải mã UTF-8 nghiêm ngặt |
-| Malformed | Byte lỗi bị từ chối trong chế độ strict; constructor thay thế theo hợp đồng |
+| Vietnamese | Length, known UTF-8 bytes, precomposed/decomposed forms, NFC, and the letter Đ |
+| Supplementary | Surrogate pair, byte/code point counts, proper boundary slicing, and rejecting a half-pair |
+| Empty-and-null | Valid empty, whitespace differs from empty, null rejected |
+| Round-trip | Six samples preserved verbatim under strict UTF-8 encoding/decoding |
+| Malformed | Malformed bytes rejected in strict mode; constructor replaces per contract |
 
-Số 34 chỉ mô tả bộ mã đã cung cấp, không phải thước đo rằng mọi hệ thống có 34 test là đầy đủ.
+The number 34 only describes the provided test code, not a metric claiming that 34 tests are sufficient for every system.
 
-## 9. Hiểu kiểm thử đi-về và giới hạn của nó
+## 9. Understanding Round-Trip Testing and Its Limits
 
-Một tính chất hữu ích là:
+A useful property is:
 
 ```text
 decodeUTF8(encodeUTF8(text)) equals text
 ```
 
-Điều kiện của bộ ví dụ là các mẫu đầu vào có biểu diễn UTF-16 hợp lệ và cả hai chiều đều dùng UTF-8 nghiêm ngặt.
+The precondition in this example suite is that the input samples have valid UTF-16 representations and both directions use strict UTF-8.
 
-Đối với dữ liệu phân rã, kỳ vọng là giữ nguyên chuỗi phân rã nếu nhiệm vụ là chuyển đổi bảo toàn nguyên văn. Việc kết quả nhìn giống dạng dựng sẵn chưa đủ; `equals` giúp kiểm dữ liệu chính xác.
+For decomposed data, the expectation is to preserve the decomposed string intact when the job is verbatim conversion. Looking visually like the precomposed form is not enough; `equals` checks the exact data.
 
-Nhưng kiểm thử đi-về chưa đủ vì:
+However, round-trip testing alone is insufficient because:
 
-1. Hai chiều có thể cùng dùng sai bảng mã so với giao thức bên ngoài.
-2. Nó chưa đối chiếu một mảng byte chuẩn độc lập.
-3. Nó không kiểm đường đọc/ghi thực tế của file, HTTP hoặc cơ sở dữ liệu.
-4. Nó không kiểm một bước cắt, trim, normalize hoặc ánh xạ khác nằm ngoài hai hàm.
+1. Both directions could share the same wrong charset relative to an external protocol.
+2. It does not compare against an independent reference byte array.
+3. It does not test actual file, HTTP, or database read/write paths.
+4. It does not test slicing, trimming, normalization, or other mappings outside those two functions.
 
-Đó là lý do ví dụ vừa dùng round-trip, vừa dùng byte đã biết cho `ế` và `Đặng`, vừa có dữ liệu cố ý bị lỗi.
+That is why the example uses round-trips alongside known bytes for `ế` and `Đặng`, as well as intentionally malformed data.
 
-Không tạo expected bằng cách gọi lại chính hàm đang cần kiểm. Nếu một hàm sai được dùng cả để tạo giá trị mong đợi và giá trị thực, test có thể vượt qua mà không cung cấp bằng chứng độc lập.
+Do not generate expected values by calling the very function under test. If a buggy function is used to produce both expected and actual values, tests can pass without providing independent evidence.
 
-## 10. Mở rộng sang đường xử lý thực tế
+## 10. Extending to a Real Processing Pipeline
 
-Bộ ví dụ kiểm tra tính chất của xử lý chuỗi/mã hóa. Nếu ứng dụng có một pipeline thật, hãy đặt các ca trên vào đúng ranh giới cần kiểm:
-
-```text
-Byte từ bên ngoài
-    ↓
-Giải mã với charset và chính sách lỗi xác định
-    ↓
-Kiểm tra/chuẩn hóa theo hợp đồng nghiệp vụ
-    ↓
-Lưu hoặc xử lý
-    ↓
-Mã hóa đầu ra theo hợp đồng
-```
-
-Ví dụ:
-
-- Với đọc tệp: fixture phải có byte UTF-8 xác định, không chỉ là String đã có sẵn trong test.
-- Với HTTP: kiểm cả metadata bảng mã, byte body và logic đọc thực sự.
-- Với lưu trữ: kiểm một vòng ghi/đọc qua hệ thống lưu trữ, không thay nó bằng biến String trong bộ nhớ.
-- Với giới hạn độ dài: kiểm đúng đơn vị mà giao thức/cột dữ liệu quy định.
-- Với cắt chuỗi hiển thị: thêm dấu kết hợp và chuỗi có nhiều code point tạo thành một cụm hiển thị.
-
-Đừng tự normalize tất cả dữ liệu ở mỗi tầng để làm các phép so sánh vượt qua. Cần một chính sách và một nơi áp dụng rõ ràng, đồng thời kiểm sự khác biệt giữa dữ liệu nguyên bản và giá trị được chuẩn hóa nếu cả hai đều cần được giữ.
-
-### Không kết luận mọi emoji đã được kiểm
-
-`U+1F600` là một mẫu tốt để bắt lỗi surrogate pair, nhưng không đại diện mọi chuỗi emoji.
-
-Một cờ, một emoji có biến thể màu da hoặc một chuỗi nối bằng ZWJ có thể gồm nhiều code point. Nếu sản phẩm có quy tắc theo “ký tự người dùng nhìn thấy”, cần test theo ranh giới cụm grapheme phù hợp và phiên bản dữ liệu Unicode đang dùng.
-
-Không thay `length()` bằng `codePointCount()` rồi khẳng định mọi thao tác hiển thị đã đúng. Cách thay đó xử lý được một lớp lỗi, chưa giải quyết toàn bộ phân đoạn văn bản.
-
-## 11. Khi test thất bại, chẩn đoán theo dữ liệu
-
-Không chỉ chụp lại ảnh console, vì font, fallback, ký tự thay thế hoặc dấu kết hợp có thể làm hai dữ liệu khác nhau trông giống nhau.
-
-Nên kiểm:
-
-1. Các byte đầu vào ở dạng hex.
-2. Charset được dùng.
-3. Code point và độ dài UTF-16.
-4. Trạng thái chuẩn hóa nếu có yêu cầu.
-5. Bước nào đã làm thay đổi dữ liệu.
-
-Một trình tự hữu ích:
+The example suite verifies string/encoding properties. If your application has a real pipeline, place these cases at the exact boundaries to verify:
 
 ```text
-Expected byte khác actual byte?
+External bytes
     ↓
-Có thể sai mã hóa, dữ liệu nguồn hoặc bước chuyển đổi.
-
-Byte đúng nhưng String sai?
+Decode with defined charset and error policy
     ↓
-Kiểm charset, phạm vi byte và chính sách lỗi.
-
-String khác equals nhưng trông giống?
+Validate/normalize per business contract
     ↓
-Kiểm code point, dấu kết hợp và chuẩn hóa.
-
-Cắt chuỗi xong không encode strict được?
+Store or process
     ↓
-Kiểm có cắt surrogate pair hay không.
+Encode output per contract
 ```
 
-Nếu cần log dữ liệu, chọn phần dữ liệu thử nghiệm phù hợp; không cần đưa toàn bộ nội dung người dùng thực vào log chỉ để kiểm bảng mã.
+For example:
 
-### Lỗi do môi trường cũng cần được cô lập
+- For file reading: fixtures must contain concrete UTF-8 bytes, not just an existing `String` inside the test.
+- For HTTP: test charset metadata, body bytes, and the actual reading logic.
+- For storage: test a full write/read cycle through the storage system, not an in-memory `String` variable.
+- For length limits: test the exact unit specified by the protocol/data column.
+- For display truncation: include combining marks and multi-code-point sequences forming one display cluster.
 
-Một ví dụ in trực tiếp `Tiếng Việt` có thể hiển thị sai vì console, dù String trong JVM đúng. Ngược lại, console có thể hiển thị một chuỗi đã mất dữ liệu bằng ký tự thay thế trông khó nhận ra.
+Do not normalize all data at every layer merely to make comparisons pass. Have a clear policy and a clear application point, and test the difference between raw data and normalized values if both must be kept.
 
-Do đó, dùng assertion về nội dung và các giá trị code point/byte khi cần, rồi kiểm đường hiển thị như một lớp riêng.
+### Do Not Conclude All Emoji Have Been Tested
 
-## 12. Lỗi thiết kế test thường gặp
+`U+1F600` is a good sample to catch surrogate pair bugs, yet does not represent every emoji sequence.
 
-| Lỗi | Hậu quả |
+A flag, an emoji with a skin-tone modifier, or a ZWJ sequence can consist of multiple code points. If a product has rules based on "user-perceived characters", test against appropriate grapheme cluster boundaries and the Unicode data version in use.
+
+Do not replace `length()` with `codePointCount()` and claim all display operations are now correct. That change fixes one class of bugs, not all of text segmentation.
+
+## 11. When a Test Fails, Diagnose from the Data
+
+Do not rely solely on console screenshots, because fonts, fallbacks, replacement glyphs, or combining marks can make two different data values look identical.
+
+Inspect:
+
+1. Input bytes in hex.
+2. Charset used.
+3. Code points and UTF-16 length.
+4. Normalization state if required.
+5. Which step altered the data.
+
+A useful sequence:
+
+```text
+Expected bytes differ from actual bytes?
+    ↓
+Likely wrong encoding, source data, or conversion step.
+
+Bytes right yet String wrong?
+    ↓
+Check charset, byte range, and error policy.
+
+Strings fail equals yet look identical?
+    ↓
+Check code points, combining marks, and normalization.
+
+String sliced and fails strict encode?
+    ↓
+Check whether a surrogate pair was split.
+```
+
+If logging data is needed, choose suitable test excerpts; there is no need to dump full real user content into logs just to inspect charsets.
+
+### Environment-Induced Issues Must Also Be Isolated
+
+An example printing `Tiếng Việt` directly can display incorrectly due to the console even when the `String` inside the JVM is right. Conversely, a console can render a string that lost data with replacement characters that are hard to notice.
+
+Therefore, assert on content and code point/byte values when needed, and verify the display path as a separate layer.
+
+## 12. Common Test Design Mistakes
+
+| Mistake | Consequence |
 | --- | --- |
-| Chỉ dùng chữ không dấu ASCII | Không bắt được sai charset hoặc giả định một byte/một ký tự |
-| Chỉ dùng một dạng chữ có dấu | Bỏ sót tương đương Unicode và dấu phân rã |
-| Chỉ kiểm String.length | Bỏ sót sai đơn vị và surrogate bị cắt |
-| Đếm code point rồi coi là số ký tự hiển thị | Vẫn có thể cắt cụm gồm nhiều code point |
-| Chuyển null thành rỗng trong helper test | Che hợp đồng null của mã đang kiểm |
-| Normalize cả expected và actual cho mọi test | Có thể che thay đổi dữ liệu không được phép |
-| Round-trip bằng cùng một giả định charset sai | Cả hai chiều cùng sai nhưng test vẫn vượt qua |
-| Bắt mọi Exception rồi coi là “đã báo lỗi đúng” | Lỗi không liên quan cũng bị chấp nhận |
-| Kiểm mỗi chuỗi trông đúng trên màn hình | Bỏ qua dữ liệu chính xác và cấu hình console |
-| Dùng constructor thay thế lỗi để kiểm “UTF-8 hợp lệ” | Dữ liệu lỗi có thể biến thành String thay vì bị từ chối |
+| Using only unaccented ASCII letters | Fails to catch wrong charset or one-byte/one-char assumptions |
+| Using only one accented form | Misses Unicode equivalence and decomposed marks |
+| Checking only String.length | Misses unit mismatches and split surrogates |
+| Counting code points and treating it as display character count | Can still split multi-code-point clusters |
+| Converting null to empty inside test helpers | Hides the null contract of the code under test |
+| Normalizing both expected and actual in every test | Can mask unauthorized data changes |
+| Round-tripping with the same wrong charset assumption | Both sides are wrong yet tests still pass |
+| Catching any Exception and treating it as "reported error properly" | Unrelated errors get accepted too |
+| Checking only that a string looks right on screen | Ignores exact data and console settings |
+| Using an error-replacing constructor to test "valid UTF-8" | Malformed data turns into a String instead of being rejected |
 
-Một test tốt phải có lý do khiến nó thất bại khi một giả định cụ thể bị vi phạm. Dữ liệu phong phú nhưng expected không rõ vẫn chưa tạo thành một bộ kiểm tra đáng tin cậy.
+A good test must have a specific reason to fail when a concrete assumption is violated. Rich test data without clear expectations still does not form a reliable test suite.
 
-## 13. Bài tập tự kiểm chứng
+## 13. Self-Verification Exercises
 
-1. Thay `mixed.substring(start, end)` bằng `mixed.substring(1, 2)`. Nhóm kiểm nào thất bại? Nó đã bắt lỗi ranh giới gì?
-2. Bỏ bước NFC khỏi phép so sánh hai dạng của `ế`. Giải thích vì sao equals thất bại dù có thể hiển thị cùng một chữ.
-3. Đổi decoder trong một bản thử nghiệm thành bảng mã khác, nhưng giữ nguyên byte UTF-8 đối chứng. Quan sát vì sao byte chuẩn độc lập bắt được lỗi.
-4. Thêm một chuỗi chỉ gồm dấu kết hợp. Quy tắc nghiệp vụ của ứng dụng nên chấp nhận hay từ chối? Đừng dùng “không rỗng” làm câu trả lời cho mọi miền dữ liệu.
-5. Viết một ca kiểm giới hạn đầu vào bằng byte UTF-8 và một ca giới hạn bằng code point. Dùng cùng một ký tự bổ sung để chứng minh hai giới hạn không tương đương.
-6. Nếu hàm của ứng dụng được quy định chuyển null thành rỗng, hãy thay đúng test hợp đồng đó và giải thích thông tin nào bị gộp; không thay mọi helper một cách ngầm định.
-7. Thêm fixture tiếng Việt thật trên đĩa và kiểm đường đọc của ứng dụng, giữ nguyên test byte/code point để phân biệt lỗi fixture với lỗi xử lý.
+1. Replace `mixed.substring(start, end)` with `mixed.substring(1, 2)`. Which check group fails? What boundary bug did it catch?
+2. Remove the NFC step from comparing the two forms of `ế`. Explain why `equals` fails even though both may display the same letter.
+3. Change the decoder in a trial copy to another charset while keeping the reference UTF-8 bytes unchanged. Observe how independent reference bytes catch the bug.
+4. Add a string consisting only of combining marks. Should an application's business rule accept or reject it? Do not use "non-empty" as the answer for every domain.
+5. Write one test case enforcing an input limit in UTF-8 bytes and another enforcing a limit in code points. Use the same supplementary character to demonstrate that the two limits are not equivalent.
+6. If an application function is specified to convert null to empty, update only that contract's test and explain what information gets merged; do not alter all helpers implicitly.
+7. Add a real Vietnamese fixture on disk and test the application's read path, keeping byte/code point tests to distinguish fixture errors from processing errors.
 
-Điểm cần nắm là **kiểm thử Unicode phải chọn đúng dữ liệu và đúng đơn vị kỳ vọng**. Tiếng Việt có dấu, ký tự bổ sung và dữ liệu rỗng không phải các ví dụ trang trí; mỗi nhóm giúp phát hiện một loại giả định sai khác nhau.
+The key takeaway is that **Unicode testing must choose both the right data and the right expected unit**. Accented Vietnamese, supplementary characters, and empty data are not decorative examples; each group exposes a distinct class of faulty assumptions.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-- [String — Javadoc Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): UTF-16, chỉ số char, code point, equals và các API chuỗi.
-- [Normalizer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Normalizer.html): các dạng chuẩn hóa Unicode, API có từ 1.6.
-- [CharsetEncoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetEncoder.html): UTF-16 lỗi và chính sách REPORT.
-- [CharsetDecoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): byte lỗi và chính sách giải mã.
-- [Unicode UAX #29 — Text Segmentation](https://www.unicode.org/reports/tr29/): phân biệt code point với cụm ký tự người dùng cảm nhận.
+- [String — Java SE 27 Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): UTF-16, char indices, code points, equals, and string APIs.
+- [Normalizer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Normalizer.html): Unicode normalization forms, API since 1.6.
+- [CharsetEncoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetEncoder.html): malformed UTF-16 and the `REPORT` policy.
+- [CharsetDecoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed bytes and decoding policies.
+- [Unicode UAX #29 — Text Segmentation](https://www.unicode.org/reports/tr29/): distinguishing code points from user-perceived character clusters.

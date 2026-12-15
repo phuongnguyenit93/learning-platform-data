@@ -1,14 +1,14 @@
-# BigDecimal, scale và chính sách làm tròn
+# BigDecimal, Scale, and Rounding Policies
 
-Trong Java 27, `BigDecimal` thuộc gói `java.math` là kiểu số thập phân có độ chính xác tùy ý, phù hợp khi cần kiểm soát chính xác giá trị và **quy tắc làm tròn**: tính giá, thuế, chiết khấu, số lượng đo lường hoặc đối soát. Khác với `double`, `BigDecimal` biểu diễn số dưới dạng **số nguyên chưa chia tỷ lệ** (*unscaled value*) và **scale**, nhờ đó các phép toán thập phân có thể cho kết quả chính xác khi kết quả toán học có biểu diễn thập phân hữu hạn.
+In Java 27, `BigDecimal` in the `java.math` package is an arbitrary-precision decimal number type suited when exact values and **rounding rules** must be controlled: pricing, taxes, discounts, measured quantities, or reconciliation. Unlike `double`, `BigDecimal` represents a number as an **unscaled integer value** (*unscaled value*) and a **scale**, enabling decimal arithmetic to produce exact results whenever the mathematical result has a finite decimal representation.
 
-Tuy nhiên, chỉ đổi `double` thành `BigDecimal` **không tự bảo đảm tính đúng đắn nghiệp vụ**. Một hệ thống vẫn có thể sai nếu làm tròn quá sớm, chọn sai `RoundingMode`, dùng không nhất quán `scale`, cộng các số tiền khác đơn vị hoặc lẫn lộn so sánh theo giá trị với so sánh bằng `equals()`.
+However, merely switching from `double` to `BigDecimal` **does not automatically guarantee business correctness**. A system can still be wrong if it rounds too early, picks the wrong `RoundingMode`, uses `scale` inconsistently, adds amounts in different currencies, or confuses numerical value comparison with `equals()`.
 
-Bài này hướng dẫn cách dùng `BigDecimal`, `MathContext` và `RoundingMode` đang được hỗ trợ trong Java 27, đồng thời xây dựng một chính sách tính toán minh bạch có thể kiểm tra bằng bài tập và ví dụ hoàn chỉnh.
+This lesson explains how to use `BigDecimal`, `MathContext`, and `RoundingMode` as supported in Java 27, and builds a transparent calculation policy verifiable through exercises and a complete example.
 
-## 1. Khi nào chọn BigDecimal thay vì double?
+## 1. When to Choose `BigDecimal` Over `double`?
 
-Các kiểu `float` và `double` dùng biểu diễn nhị phân dấu phẩy động theo IEEE 754. Một số phân số thập phân quen thuộc, chẳng hạn `0.1`, **không có biểu diễn nhị phân hữu hạn**, nên các phép toán có thể xuất hiện sai số:
+`float` and `double` use IEEE 754 binary floating-point representation. Familiar decimal fractions such as `0.1` **have no finite binary representation**, so arithmetic can introduce precision errors:
 
 ```java
 double result = 0.1 + 0.2;
@@ -16,7 +16,7 @@ System.out.println(result);        // 0.30000000000000004
 System.out.println(result == 0.3); // false
 ```
 
-Với các giá trị tạo từ chuỗi thập phân, `BigDecimal` không mang sai số chuyển đổi nhị phân này:
+For values created from decimal strings, `BigDecimal` avoids this binary conversion error:
 
 ```java
 import java.math.BigDecimal;
@@ -30,30 +30,30 @@ System.out.println(sum.toPlainString()); // 0.3
 System.out.println(sum.compareTo(new BigDecimal("0.3")) == 0); // true
 ```
 
-| Tiêu chí | `double` | `BigDecimal` |
+| Criterion | `double` | `BigDecimal` |
 |---|---|---|
-| Cơ chế biểu diễn | Nhị phân dấu phẩy động, độ chính xác hữu hạn | Số nguyên không chia tỷ lệ + scale thập phân |
-| Khả năng lưu chính xác `0.1` | Không, ở dạng số nhị phân | Có, khi tạo từ `"0.1"` |
-| Tốc độ và chi phí | Nhìn chung nhanh, ít bộ nhớ | Tốn thêm cấp phát và xử lý |
-| Phép toán | Toán tử `+`, `-`, `*`, `/` | Phương thức `add`, `subtract`, `multiply`, `divide` |
-| Chính sách làm tròn | Theo phép toán dấu phẩy động và API cụ thể | Chỉ định `RoundingMode` và `MathContext` |
-| Trường hợp thường phù hợp | Khoa học, đồ họa, mô phỏng chấp nhận sai số | Tài chính, đo lường thập phân, đối soát theo chính sách |
+| Representation mechanism | Binary floating-point, finite precision | Unscaled integer + decimal scale |
+| Exact storage of `0.1` | No, in binary form | Yes, when constructed from `"0.1"` |
+| Speed and overhead | Generally fast, low memory | Extra allocation and processing cost |
+| Operations | Operators `+`, `-`, `*`, `/` | Methods `add`, `subtract`, `multiply`, `divide` |
+| Rounding policy | Per floating-point arithmetic and specific APIs | Explicit `RoundingMode` and `MathContext` |
+| Typically suited for | Science, graphics, simulations tolerating error | Finance, decimal measurements, policy-driven reconciliation |
 
-`BigDecimal` không phải giải pháp mặc định cho mọi phép tính. Với dữ liệu cảm biến hoặc mô phỏng mà hiệu năng và mô hình sai số nhị phân là phù hợp, `double` vẫn là lựa chọn có lý. Với tiền tệ cần số chữ số thập phân theo hợp đồng nghiệp vụ, `BigDecimal` thường thích hợp hơn.
+`BigDecimal` is not the default choice for every calculation. For sensor readings or simulations where performance and binary error models fit, `double` remains a reasonable choice. For monetary amounts requiring decimal places governed by business contracts, `BigDecimal` is usually more appropriate.
 
-## 2. BigDecimal lưu giá trị bằng unscaledValue và scale
+## 2. `BigDecimal` Stores Values Using `unscaledValue` and `scale`
 
-Một `BigDecimal` được mô tả bằng:
+A `BigDecimal` is defined as:
 
 ```text
-giá trị = unscaledValue × 10^(-scale)
+value = unscaledValue × 10^(-scale)
 ```
 
-- `unscaledValue()` trả về một `BigInteger`.
-- `scale()` là số nguyên `int`, mô tả số chữ số sau dấu thập phân khi scale không âm.
-- `precision()` là số chữ số thập phân trong phần unscaled value, **không** đồng nghĩa với scale.
+- `unscaledValue()` returns a `BigInteger`.
+- `scale()` is an `int` describing the number of digits to the right of the decimal point when `scale` is non-negative.
+- `precision()` is the total number of decimal digits in the unscaled value, **not** synonymous with `scale`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.math.BigDecimal;
@@ -66,9 +66,9 @@ System.out.println(amount.precision());     // 7
 System.out.println(amount.toPlainString()); // 123.4500
 ```
 
-Cùng giá trị số học có thể có nhiều biểu diễn:
+The same numerical value can have multiple representations:
 
-| Biểu thức tạo | Unscaled value | Scale | Precision | Giá trị |
+| Construction expression | Unscaled value | Scale | Precision | Value |
 |---|---:|---:|---:|---|
 | `new BigDecimal("12.3")` | 123 | 1 | 3 | 12.3 |
 | `new BigDecimal("12.30")` | 1230 | 2 | 4 | 12.30 |
@@ -76,21 +76,21 @@ Cùng giá trị số học có thể có nhiều biểu diễn:
 | `BigDecimal.valueOf(12345, 2)` | 12345 | 2 | 5 | 123.45 |
 | `new BigDecimal("1E+3")` | 1 | -3 | 1 | 1000 |
 
-**Scale có thể âm.** Chẳng hạn `1E+3` nghĩa là `1 × 10³`, tương ứng với scale `-3`. Đừng coi scale luôn là “số chữ số sau dấu phẩy” theo nghĩa trực quan nếu có ký pháp khoa học hoặc sau bước loại số 0 ở cuối.
+**Scale can be negative.** For example, `1E+3` means `1 × 10³`, corresponding to a scale of `-3`. Do not treat scale as always meaning "number of digits after the decimal point" intuitively when scientific notation or trailing-zero stripping is involved.
 
-### Precision và scale là hai khái niệm khác nhau
+### Precision and Scale Are Distinct Concepts
 
-- `scale = 2` nói về **vị trí dấu thập phân**: `123.45` có scale 2.
-- `precision = 5` nói về **số chữ số có nghĩa được giữ**: `123.45` có precision 5.
-- Một số có thể có precision cao và scale nhỏ, hoặc scale cao nhưng precision rất thấp: `0.00001` có scale 5 và precision 1.
+- `scale = 2` refers to **decimal point position**: `123.45` has scale 2.
+- `precision = 5` refers to **significant digits retained**: `123.45` has precision 5.
+- A number can have high precision and small scale, or high scale and very low precision: `0.00001` has scale 5 and precision 1.
 
-Hai khái niệm này dẫn đến hai kiểu làm tròn khác nhau: **`setScale`** cố định số chữ số thập phân; **`MathContext`** giới hạn tổng số chữ số có nghĩa.
+These two concepts correspond to two different kinds of rounding: **`setScale`** fixes the number of decimal places; **`MathContext`** caps the total number of significant digits.
 
-## 3. Khởi tạo BigDecimal an toàn
+## 3. Constructing `BigDecimal` Safely
 
-Cách tạo `BigDecimal` ảnh hưởng trực tiếp đến giá trị được lưu.
+How you construct a `BigDecimal` directly affects the stored value.
 
-### Ưu tiên chuỗi thập phân khi nguồn là số thập phân
+### Prefer Decimal Strings When the Source Is Decimal
 
 ```java
 BigDecimal price = new BigDecimal("19.99");
@@ -100,9 +100,9 @@ BigDecimal quantity = BigDecimal.valueOf(3);
 System.out.println(price.multiply(quantity)); // 59.97
 ```
 
-Dùng `new BigDecimal("19.99")` khi dữ liệu đầu vào là chuỗi thập phân, hoặc `BigDecimal.valueOf(long)` cho số nguyên.
+Use `new BigDecimal("19.99")` when input is a decimal string, or `BigDecimal.valueOf(long)` for integers.
 
-### Không tạo giá trị thập phân bằng new BigDecimal(double)
+### Do Not Construct Decimal Values Using `new BigDecimal(double)`
 
 ```java
 BigDecimal fromBinary = new BigDecimal(0.1);
@@ -115,9 +115,9 @@ System.out.println(fromDoubleString); // 0.1
 System.out.println(fromText);         // 0.1
 ```
 
-`new BigDecimal(0.1)` lấy **giá trị nhị phân thực tế của double** và chuyển nó thành biểu diễn thập phân chính xác; vì vậy thấy phần dư dài. `BigDecimal.valueOf(double)` dùng dạng chuỗi chuẩn của `Double.toString(double)`, nên thường tạo biểu diễn ngắn dễ hiểu hơn.
+`new BigDecimal(0.1)` takes the **actual binary value of the `double`** and converts it to its exact decimal representation, exposing the long fractional residue. `BigDecimal.valueOf(double)` uses the canonical string form of `Double.toString(double)`, so it usually yields a shorter, expected representation.
 
-Tuy nhiên, `valueOf(double)` **không phục hồi** được dữ liệu đã sai lệch do tính toán bằng `double` trước đó:
+However, `valueOf(double)` **cannot recover** data already corrupted by prior `double` arithmetic:
 
 ```java
 double calculated = 0.1 + 0.2;
@@ -126,22 +126,22 @@ BigDecimal afterBinaryMath = BigDecimal.valueOf(calculated);
 System.out.println(afterBinaryMath); // 0.30000000000000004
 ```
 
-Nếu nguồn là giá tiền, số thập phân từ API hoặc file, hãy giữ chuỗi gốc hoặc chuyển trực tiếp sang giá trị decimal ở ranh giới nhập dữ liệu, thay vì qua `double`.
+If the source is prices or decimal numbers from an API or file, keep the original string or convert directly to a decimal type at the input boundary instead of passing through `double`.
 
-### Các hằng số và cách đặt tên
+### Constants and Naming
 
-`BigDecimal.ZERO`, `BigDecimal.ONE`, `BigDecimal.TWO` và `BigDecimal.TEN` là các hằng số tiện dụng. Nên đưa các tỷ lệ nghiệp vụ vào các hằng số rõ nghĩa:
+`BigDecimal.ZERO`, `BigDecimal.ONE`, `BigDecimal.TWO`, and `BigDecimal.TEN` are convenient constants. Place business rates in clearly named constants:
 
 ```java
 private static final BigDecimal VAT_RATE = new BigDecimal("0.10");
 private static final BigDecimal DISCOUNT_RATE = new BigDecimal("0.05");
 ```
 
-Các tỷ lệ trên chỉ là **giả định cho ví dụ**. Không coi `0.10` là thuế suất mặc định của mọi quốc gia, sản phẩm, thời điểm hoặc loại giao dịch.
+These rates are **illustrative assumptions for the example**. Never assume `0.10` is the default tax rate for any country, product, date, or transaction type.
 
-## 4. BigDecimal bất biến và các phép toán cơ bản
+## 4. `BigDecimal` Immutability and Basic Operations
 
-`BigDecimal` là kiểu **immutable**. Mọi phép toán trả về một đối tượng biểu diễn kết quả; nó không chỉnh sửa giá trị ban đầu.
+`BigDecimal` is **immutable**. Every operation returns a result object; it never mutates the original value.
 
 ```java
 BigDecimal balance = new BigDecimal("100.00");
@@ -153,21 +153,21 @@ balance = balance.add(new BigDecimal("25.00"));
 System.out.println(balance); // 125.00
 ```
 
-Các phương thức thường gặp:
+Common methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `add(other)` | Cộng |
-| `subtract(other)` | Trừ |
-| `multiply(other)` | Nhân |
-| `divide(other, scale, roundingMode)` | Chia với scale và chính sách làm tròn |
-| `remainder(other)` | Phần dư theo quy tắc của `BigDecimal` |
-| `abs()`, `negate()` | Giá trị tuyệt đối và đổi dấu |
-| `pow(int)` | Lũy thừa số nguyên không âm trong overload cơ bản |
-| `compareTo(other)` | So sánh thứ tự theo giá trị số học |
-| `signum()` | Trả `-1`, `0` hoặc `1` theo dấu |
+| `add(other)` | Addition |
+| `subtract(other)` | Subtraction |
+| `multiply(other)` | Multiplication |
+| `divide(other, scale, roundingMode)` | Division with target scale and rounding policy |
+| `remainder(other)` | Remainder according to `BigDecimal` rules |
+| `abs()`, `negate()` | Absolute value and sign negation |
+| `pow(int)` | Non-negative integer exponentiation in the basic overload |
+| `compareTo(other)` | Numerical value ordering comparison |
+| `signum()` | Returns `-1`, `0`, or `1` by sign |
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal a = new BigDecimal("10.50");
@@ -179,20 +179,20 @@ System.out.println(a.multiply(b)); // 21.0000
 System.out.println(a.negate());    // -10.50
 ```
 
-Giá trị `21.0000` là chính xác và có scale 4. Điều này không phải lỗi: phép nhân chính xác mặc định có preferred scale bằng **tổng** scale của hai toán hạng.
+The value `21.0000` is exact and has scale 4. This is not a bug: exact multiplication by default has a preferred scale equal to the **sum** of the two operands' scales.
 
-### Preferred scale của phép toán
+### Preferred Scale of Operations
 
-Khi không cung cấp `MathContext`, các phép toán số học trả kết quả chính xác nếu có thể:
+Without a `MathContext`, arithmetic operations return exact results whenever possible:
 
-| Phép toán | Preferred scale |
+| Operation | Preferred scale |
 |---|---|
 | `add` | `max(scale(a), scale(b))` |
 | `subtract` | `max(scale(a), scale(b))` |
 | `multiply` | `scale(a) + scale(b)` |
-| `divide` | `scale(a) - scale(b)`, nhưng có thể cần scale lớn hơn để biểu diễn thương chính xác |
+| `divide` | `scale(a) - scale(b)`, though a larger scale may be needed to represent the exact quotient |
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal one = new BigDecimal("1.20");
@@ -202,11 +202,11 @@ System.out.println(one.add(two));      // 3.20
 System.out.println(one.multiply(two)); // 2.400
 ```
 
-Nếu hiển thị đơn vị tiền với hai chữ số lẻ, đừng ngầm giả định mọi phép nhân đã trả đúng scale mong muốn. **Chính sách scale phải được áp dụng tại vị trí nghiệp vụ quy định**, không phải chỉ nhìn dạng chuỗi đang in.
+When displaying currency with two decimal places, do not silently assume every multiplication yields the desired scale. **Scale policies must be applied at the business-defined points**, not merely judged by the printed string form.
 
-## 5. setScale: cố định số chữ số sau dấu thập phân
+## 5. `setScale`: Fixing Decimal Places
 
-`setScale(newScale, roundingMode)` trả về giá trị có **scale được yêu cầu**. Khi việc giảm scale cần bỏ các chữ số khác 0, `roundingMode` quyết định cách làm tròn.
+`setScale(newScale, roundingMode)` returns a value with the **requested scale**. When decreasing scale requires discarding non-zero digits, `roundingMode` determines how to round.
 
 ```java
 import java.math.BigDecimal;
@@ -219,11 +219,11 @@ System.out.println(value.setScale(2, RoundingMode.DOWN));    // 12.34
 System.out.println(value.setScale(4, RoundingMode.UNNECESSARY)); // 12.3450
 ```
 
-Tăng scale không làm thay đổi giá trị số học, chỉ bổ sung các số 0 cần thiết trong biểu diễn. Giảm scale có thể cần làm tròn.
+Increasing scale does not alter numerical value; it only pads trailing zeros in the representation. Decreasing scale may require rounding.
 
-### Dùng UNNECESSARY để xác thực dữ liệu đầu vào
+### Using `UNNECESSARY` to Validate Input Data
 
-Nếu hệ thống yêu cầu số tiền có thể biểu diễn chính xác với tối đa hai chữ số thập phân, có thể dùng:
+If a system requires an amount to be exactly representable with at most two decimal places, you can use:
 
 ```java
 static BigDecimal requireTwoDecimalPlaces(BigDecimal amount) {
@@ -240,30 +240,30 @@ System.out.println(requireTwoDecimalPlaces(
     new BigDecimal("5.500")
 )); // 5.50
 
-// ArithmeticException: cần bỏ chữ số khác 0.
+// ArithmeticException: non-zero digits would be discarded.
 // requireTwoDecimalPlaces(new BigDecimal("5.555"));
 ```
 
-Điểm cần hiểu: cách kiểm tra này xác thực **có thể biểu diễn chính xác với scale 2**, chứ không từ chối mọi đầu vào có *dạng văn bản* chứa nhiều hơn hai chữ số sau dấu thập phân. `5.500` vẫn được chấp nhận vì loại số 0 ở cuối không làm mất giá trị. Nếu hợp đồng cần giới hạn **đúng số chữ số người dùng nhập**, phải kiểm tra chuỗi đầu vào riêng.
+Point to understand: this check validates that the value **is exactly representable at scale 2**, rather than rejecting every input whose *textual form* has more than two fractional digits. `5.500` is still accepted because dropping trailing zeros loses no value. If the contract must restrict the **exact number of digits the user typed**, validate the input string separately.
 
-Không nên dùng `setScale(2, HALF_UP)` để tự động sửa mọi dữ liệu không hợp lệ khi nghiệp vụ muốn từ chối thay vì làm tròn. **Xác thực dữ liệu** và **làm tròn kết quả tính toán** là hai trách nhiệm khác nhau.
+Do not use `setScale(2, HALF_UP)` to silently fix invalid inputs when business rules require rejection rather than rounding. **Input validation** and **rounding computed results** are two separate responsibilities.
 
-## 6. RoundingMode: tám chính sách hiện hành
+## 6. `RoundingMode`: Eight Current Policies
 
-Trong Java 27, dùng enum `java.math.RoundingMode` thay cho các hằng số `int` `BigDecimal.ROUND_*` đã deprecated.
+In Java 27, use the `java.math.RoundingMode` enum instead of the deprecated `int` constants `BigDecimal.ROUND_*`.
 
-| RoundingMode | Quy tắc |
+| RoundingMode | Rule |
 |---|---|
-| `UP` | Rời xa 0 nếu cần bỏ phần khác 0 |
-| `DOWN` | Tiến về 0 (cắt bớt, không làm tròn lên độ lớn) |
-| `CEILING` | Hướng về dương vô cực |
-| `FLOOR` | Hướng về âm vô cực |
-| `HALF_UP` | Chọn giá trị gần nhất; ở đúng giữa thì rời xa 0 |
-| `HALF_DOWN` | Chọn giá trị gần nhất; ở đúng giữa thì tiến về 0 |
-| `HALF_EVEN` | Chọn giá trị gần nhất; ở đúng giữa thì chữ số cuối được giữ là số chẵn |
-| `UNNECESSARY` | Chỉ chấp nhận kết quả chính xác, nếu cần làm tròn thì ném `ArithmeticException` |
+| `UP` | Away from zero whenever non-zero digits are discarded |
+| `DOWN` | Toward zero (truncate, never round up in magnitude) |
+| `CEILING` | Toward positive infinity |
+| `FLOOR` | Toward negative infinity |
+| `HALF_UP` | Nearest neighbor; ties round away from zero |
+| `HALF_DOWN` | Nearest neighbor; ties round toward zero |
+| `HALF_EVEN` | Nearest neighbor; ties round to make the last retained digit even |
+| `UNNECESSARY` | Accepts only exact results; throws `ArithmeticException` if rounding is needed |
 
-### HALF_UP và HALF_EVEN khác nhau ở trường hợp đúng giữa
+### `HALF_UP` vs. `HALF_EVEN` on Exact Ties
 
 ```java
 BigDecimal a = new BigDecimal("2.345");
@@ -276,9 +276,9 @@ System.out.println(b.setScale(2, RoundingMode.HALF_UP));   // 2.36
 System.out.println(b.setScale(2, RoundingMode.HALF_EVEN)); // 2.36
 ```
 
-`HALF_EVEN` còn được gọi là *round half to even* hoặc *banker's rounding*: trong tình huống đúng giữa hai giá trị có thể biểu diễn, nó ưu tiên giá trị có chữ số cuối chẵn ở vị trí đang giữ. Tính chất này có thể giúp giảm thiên lệch qua nhiều phép làm tròn trong một số phân bố dữ liệu, nhưng **không có chính sách nào mặc định đúng cho tất cả hợp đồng tài chính**.
+`HALF_EVEN` is also known as *round half to even* or *banker's rounding*: when equidistant between two representable values, it favors the value whose last retained digit is even. This property can reduce cumulative bias across many rounding operations in certain data distributions, yet **no single policy is automatically right for all financial contracts**.
 
-### Dấu âm làm thay đổi ý nghĩa CEILING/FLOOR
+### Negative Signs Change the Effect of `CEILING`/`FLOOR`
 
 ```java
 BigDecimal negative = new BigDecimal("-1.231");
@@ -289,27 +289,27 @@ System.out.println(negative.setScale(2, RoundingMode.DOWN));    // -1.23
 System.out.println(negative.setScale(2, RoundingMode.UP));      // -1.24
 ```
 
-`CEILING` không phải “luôn tăng độ lớn” và `FLOOR` không phải “luôn cắt chữ số”. Chúng hướng về hai phía của trục số. Đối với hoàn tiền hoặc điều chỉnh âm, phân biệt này có thể làm thay đổi kết quả nghiệp vụ.
+`CEILING` does not mean "always increase magnitude", and `FLOOR` does not mean "always truncate digits". They point toward opposite ends of the number line. For refunds or negative adjustments, this distinction can change the business outcome.
 
-### Chọn rounding mode theo hợp đồng, không theo thói quen
+### Choose Rounding Modes by Contract, Not Habit
 
-Ví dụ về quyết định cần được ghi thành chính sách:
+Examples of decisions that must be codified as policy:
 
-- Giá niêm yết có được nhập nhiều hơn hai chữ số thập phân không?
-- Thuế được làm tròn theo **từng dòng**, **từng loại thuế** hay **tổng hóa đơn**?
-- Một khoản giảm giá có được làm tròn trước khi tính thuế không?
-- Khoản âm (hoàn tiền, chiết khấu) có cùng quy tắc làm tròn với khoản dương không?
-- Số tiền dùng đơn vị tiền tệ nào và cần bao nhiêu chữ số lẻ?
-- Hệ thống có phải tuân thủ quy định pháp luật, chính sách nhà cung cấp thanh toán hoặc hợp đồng đối tác không?
+- Can unit list prices be entered with more than two decimal places?
+- Is tax rounded **per line**, **per tax category**, or **on the invoice total**?
+- Is a discount rounded before calculating tax?
+- Do negative amounts (refunds, credits) follow the same rounding rule as positive amounts?
+- Which currency is used and how many fractional digits does it require?
+- Must the system comply with statutory regulations, payment provider rules, or partner contracts?
 
-Nên lưu lại quy tắc trong code và tài liệu nghiệp vụ, đi kèm ví dụ ở ranh giới `x.xx5` và các trường hợp âm.
+Document rules in both code and business specifications, complete with boundary examples like `x.xx5` and negative cases.
 
-## 7. MathContext: giới hạn số chữ số có nghĩa
+## 7. `MathContext`: Limiting Significant Digits
 
-`MathContext` gồm hai thông tin:
+`MathContext` combines two settings:
 
-- `precision`: tổng **số chữ số có nghĩa** của kết quả.
-- `roundingMode`: cách chọn giá trị khi vượt quá precision.
+- `precision`: total **number of significant digits** in the result.
+- `roundingMode`: how to choose a value when precision is exceeded.
 
 ```java
 import java.math.BigDecimal;
@@ -330,20 +330,20 @@ System.out.println(bySignificantDigits); // 123.5
 System.out.println(byDecimalPlaces);     // 123.46
 ```
 
-`new MathContext(4, HALF_EVEN)` giữ **4 chữ số có nghĩa**; `setScale(2, HALF_EVEN)` giữ **2 chữ số sau dấu thập phân**. Chúng không thể thay thế lẫn nhau.
+`new MathContext(4, HALF_EVEN)` keeps **4 significant digits**; `setScale(2, HALF_EVEN)` keeps **2 digits after the decimal point**. They are not interchangeable.
 
-Một số hằng số `MathContext`:
+Standard `MathContext` constants:
 
-| Hằng số | Precision | RoundingMode |
+| Constant | Precision | RoundingMode |
 |---|---:|---|
-| `MathContext.UNLIMITED` | 0 (không giới hạn precision) | Không có tác dụng làm tròn khi precision = 0 |
+| `MathContext.UNLIMITED` | 0 (unlimited precision) | No rounding effect when precision = 0 |
 | `MathContext.DECIMAL32` | 7 | HALF_EVEN |
 | `MathContext.DECIMAL64` | 16 | HALF_EVEN |
 | `MathContext.DECIMAL128` | 34 | HALF_EVEN |
 
-Các hằng số `DECIMAL32/64/128` thể hiện mức precision theo mô hình số thập phân IEEE 754 tương ứng, không tự giới hạn miền số mũ theo định dạng IEEE đó và **không** tự giải quyết quy tắc số chữ số lẻ của một loại tiền.
+`DECIMAL32/64/128` reflect the precision levels of the corresponding IEEE 754 decimal formats; they do not enforce IEEE exponent bounds and **do not** enforce currency-specific decimal-place rules.
 
-Khi không truyền `MathContext`, cộng, trừ, nhân `BigDecimal` thường được thực hiện chính xác (trong giới hạn bộ nhớ và scale). Khi truyền một context precision hữu hạn, **phép toán có thể làm tròn ngay tại bước đó**:
+Without a `MathContext`, `BigDecimal` addition, subtraction, and multiplication are performed exactly (within memory and scale limits). When passing a finite-precision context, **the operation may round right at that step**:
 
 ```java
 var context = new MathContext(4, RoundingMode.HALF_EVEN);
@@ -354,24 +354,24 @@ BigDecimal result = new BigDecimal("123.456")
 System.out.println(result); // 123.5
 ```
 
-Nếu mô hình nghiệp vụ yêu cầu giữ độ chính xác đầy đủ trong suốt quá trình tính rồi mới làm tròn cuối kỳ, đừng truyền `MathContext` precision thấp vào tất cả các phép toán chỉ vì muốn mọi số “trông đẹp”.
+If the business model requires retaining full precision throughout intermediate calculations and rounding only at the end, do not pass a low-precision `MathContext` into every operation just to make numbers "look neat".
 
-## 8. Phép chia: trường hợp bắt buộc suy nghĩ về làm tròn
+## 8. Division: When Rounding Must Be Thought Through
 
-Một thương số có thể có hoặc không có biểu diễn thập phân hữu hạn:
+A quotient may or may not have a finite decimal representation:
 
 ```java
 BigDecimal one = BigDecimal.ONE;
 
 System.out.println(one.divide(new BigDecimal("8"))); // 0.125
 
-// ArithmeticException: phần thập phân vô hạn tuần hoàn.
+// ArithmeticException: non-terminating decimal expansion.
 // System.out.println(one.divide(new BigDecimal("3")));
 ```
 
-`divide(divisor)` yêu cầu kết quả chính xác; khi phép chia tạo số thập phân vô hạn (như `1/3`), nó ném `ArithmeticException`. Nếu mẫu số bằng `0`, phép chia cũng ném ngoại lệ.
+`divide(divisor)` requires an exact result; when division produces a repeating decimal (such as `1/3`), it throws `ArithmeticException`. Division by `0` also throws an exception.
 
-### Chia với scale và rounding mode tường minh
+### Dividing with Explicit Scale and Rounding Mode
 
 ```java
 BigDecimal ratio = BigDecimal.ONE.divide(
@@ -383,9 +383,9 @@ BigDecimal ratio = BigDecimal.ONE.divide(
 System.out.println(ratio); // 0.33
 ```
 
-Overload `divide(divisor, int scale, RoundingMode roundingMode)` xác định **số chữ số thập phân của kết quả**. Đây là một lựa chọn rõ ràng cho yêu cầu hiển thị hoặc phân bổ theo decimal places.
+The `divide(divisor, int scale, RoundingMode roundingMode)` overload fixes the **number of decimal places in the result**. This is a clear choice for display or allocation by decimal places.
 
-### Chia với MathContext
+### Dividing with `MathContext`
 
 ```java
 var context = new MathContext(4, RoundingMode.HALF_EVEN);
@@ -398,13 +398,13 @@ BigDecimal result = BigDecimal.ONE.divide(
 System.out.println(result); // 0.3333
 ```
 
-Ở đây số `4` nói về **precision**, không phải “luôn có 4 chữ số sau dấu phẩy”. Với số lớn, cùng precision có thể dẫn đến `scale` thấp hoặc âm.
+Here `4` specifies **precision**, not "always 4 digits after the decimal point". For large numbers, the same precision can yield a low or even negative `scale`.
 
-Chú ý overload `divide(divisor, RoundingMode)` sử dụng **scale của số bị chia** làm scale kết quả. Ví dụ, `BigDecimal.ONE.divide(new BigDecimal("8"), HALF_UP)` có thể làm tròn thành `0` vì `BigDecimal.ONE` có scale 0. Do dễ gây nhầm, hãy ưu tiên overload có `scale` tường minh hoặc `MathContext` phù hợp với chính sách.
+Be careful with the `divide(divisor, RoundingMode)` overload, which uses the **dividend's scale** as the result scale. For instance, `BigDecimal.ONE.divide(new BigDecimal("8"), HALF_UP)` can round to `0` because `BigDecimal.ONE` has scale 0. Because this is error-prone, prefer overloads with an explicit `scale` or a policy-matched `MathContext`.
 
-### Đừng làm tròn phép chia quá sớm
+### Do Not Round Division Results Too Early
 
-Ví dụ phân bổ `1` đơn vị tiền thành ba phần với `scale=2`:
+Consider splitting `1` monetary unit into three parts at `scale = 2`:
 
 ```java
 BigDecimal oneUnit = new BigDecimal("1.00");
@@ -419,11 +419,11 @@ System.out.println(share);                             // 0.33
 System.out.println(share.multiply(BigDecimal.valueOf(3))); // 0.99
 ```
 
-Tổng ba phần chỉ là `0.99`, thiếu `0.01`. Nếu nghiệp vụ yêu cầu **bảo toàn tổng**, cần một **thuật toán phân bổ phần dư**: ví dụ hai phần `0.33`, phần cuối nhận `0.34`; không chỉ gọi `divide` rồi nhân lại và mặc định tổng luôn bằng số gốc.
+The sum of the three shares is only `0.99`, missing `0.01`. If the business requires **preserving the sum**, you need a **remainder allocation algorithm**: for example, two shares of `0.33` and the last receiving `0.34`, rather than simply calling `divide`, multiplying back, and assuming the sum matches the original total.
 
-## 9. equals, compareTo và hệ quả với collection
+## 9. `equals`, `compareTo`, and Collection Consequences
 
-Đây là khác biệt quan trọng giữa `BigDecimal` và nhiều kiểu giá trị khác:
+This is an essential difference between `BigDecimal` and many other value types:
 
 ```java
 BigDecimal a = new BigDecimal("2.0");
@@ -431,14 +431,14 @@ BigDecimal b = new BigDecimal("2.00");
 
 System.out.println(a.equals(b));       // false
 System.out.println(a.compareTo(b));    // 0
-System.out.println(a.hashCode() == b.hashCode()); // false trong ví dụ này
+System.out.println(a.hashCode() == b.hashCode()); // false in this example
 ```
 
-- `equals()` so sánh cả **giá trị số học và biểu diễn/scale**.
-- `compareTo()` chỉ so sánh **giá trị số học**; những số cùng giá trị nhưng khác scale được xem là tương đương theo thứ tự tự nhiên.
-- `hashCode()` nhất quán với `equals()`, nhưng hai `BigDecimal` cùng giá trị số học mà khác scale **có thể có hash code khác**.
+- `equals()` compares both **numerical value and representation/scale**.
+- `compareTo()` compares **numerical value only**; numbers with the same value and different scales are equivalent under natural ordering.
+- `hashCode()` is consistent with `equals()`, so two `BigDecimal`s with the same numerical value but different scales **can have different hash codes**.
 
-Điều này ảnh hưởng đến việc dùng làm key:
+This affects using them as keys:
 
 ```java
 import java.util.HashSet;
@@ -456,9 +456,9 @@ System.out.println(hashValues.size());   // 2
 System.out.println(sortedValues.size()); // 1
 ```
 
-`HashSet` dựa trên `equals/hashCode`; `TreeSet` dùng thứ tự `compareTo` để quyết định tính duy nhất. Vì thứ tự tự nhiên của `BigDecimal` **không nhất quán với `equals`**, hai collection có thể có cách hiểu “trùng” khác nhau.
+`HashSet` relies on `equals/hashCode`; `TreeSet` relies on `compareTo` ordering to determine uniqueness. Because `BigDecimal`'s natural ordering is **inconsistent with `equals`**, the two collections have different notions of "duplicate".
 
-### So sánh giá trị số học đúng cách
+### Comparing Numerical Values Properly
 
 ```java
 BigDecimal amount = new BigDecimal("0.00");
@@ -471,13 +471,13 @@ System.out.println(isZero);     // true
 System.out.println(isPositive); // false
 ```
 
-Tránh dùng `amount.equals(BigDecimal.ZERO)` để kiểm tra số bằng 0, vì `0.00` có scale 2 còn `BigDecimal.ZERO` có scale 0.
+Avoid `amount.equals(BigDecimal.ZERO)` to test for zero, because `0.00` has scale 2 while `BigDecimal.ZERO` has scale 0.
 
-Nếu một miền dữ liệu cần equality theo số học, hãy chuẩn hóa representation ngay tại ranh giới tạo value object. Với tiền tệ cần hai chữ số lẻ, `setScale(2, UNNECESSARY)` là một cách rõ nghĩa hơn việc bỏ mọi số 0 tùy tiện.
+If a domain requires equality by numerical value, normalize representation at the boundary when constructing value objects. For currencies requiring two decimal places, `setScale(2, UNNECESSARY)` is clearer than arbitrarily stripping all trailing zeros.
 
-## 10. stripTrailingZeros và ký pháp khoa học
+## 10. `stripTrailingZeros` and Scientific Notation
 
-`stripTrailingZeros()` tạo `BigDecimal` có cùng giá trị số học nhưng bỏ các số 0 không cần thiết ở cuối biểu diễn.
+`stripTrailingZeros()` returns a `BigDecimal` with the same numerical value and unnecessary trailing zeros removed from its representation.
 
 ```java
 BigDecimal raw = new BigDecimal("600.0");
@@ -488,11 +488,11 @@ System.out.println(stripped.toPlainString()); // 600
 System.out.println(stripped.scale());         // -2
 ```
 
-`toString()` có thể dùng ký pháp khoa học; `toPlainString()` không dùng ký pháp mũ trong kết quả chuỗi. Cả hai đều chỉ là phép chuyển sang văn bản, **không tự áp dụng quy tắc làm tròn**.
+`toString()` may use scientific notation; `toPlainString()` never uses exponent notation in its output string. Both are purely textual conversions and **do not apply rounding**.
 
-`stripTrailingZeros()` hữu ích khi muốn chuẩn hóa các giá trị số học, nhưng nó có thể sinh scale âm và làm mất cách biểu diễn “2 chữ số sau dấu thập phân” của tiền tệ. Đối với DTO tiền, biên nhận hoặc khóa chứa amount, hãy chọn chính sách biểu diễn rõ ràng và nhất quán trước khi serialize hoặc so sánh.
+`stripTrailingZeros()` is useful when canonicalizing numerical values, yet it can yield a negative scale and strip away the "2 decimal places" representation of currency. For money DTOs, receipts, or keys containing amounts, choose an explicit, consistent representation policy before serializing or comparing.
 
-Cũng cần phân biệt:
+Also distinguish:
 
 ```java
 BigDecimal amount = new BigDecimal("12.30");
@@ -502,20 +502,20 @@ System.out.println(amount.toPlainString()); // 12.30
 System.out.println(amount.setScale(2));     // 12.30
 ```
 
-`toPlainString` không thay đổi đối tượng hay scale, chỉ thay cách biểu diễn văn bản. `setScale` tạo giá trị mới với scale được chọn (nếu tăng scale hoặc không cần bỏ chữ số khác 0, overload không truyền rounding mode cũng áp dụng được).
+`toPlainString` changes neither the object nor its scale, only its textual formatting. `setScale` creates a new value with the chosen scale (when increasing scale or when no non-zero digits are dropped, the overload without a rounding mode can also be used).
 
-## 11. Chính sách tiền tệ: scale không đồng nghĩa đơn vị tiền
+## 11. Currency Policies: Scale Does Not Equal Monetary Unit
 
-Một kiểu `BigDecimal` chỉ chứa **số**. Nó không biết giá trị `100.00` là 100 USD, 100 VND, số điểm thưởng hay trọng lượng hàng hóa.
+A `BigDecimal` holds only a **number**. It does not know whether `100.00` represents 100 USD, 100 VND, loyalty points, or product weight.
 
-Đối với tiền tệ, nên mô hình hóa thêm:
+For money, also model:
 
-- **Mã tiền tệ** (ví dụ `USD`, `VND`, `JPY`, `KWD`).
-- **Scale cho từng nghiệp vụ** (giá niêm yết, phí, thuế, khoản thanh toán).
-- **RoundingMode** và vị trí áp dụng.
-- Quy tắc chấp nhận đầu vào, quy tắc chuyển đổi tiền tệ và cách xử lý phần dư nếu phải phân bổ.
+- **Currency code** (for example `USD`, `VND`, `JPY`, `KWD`).
+- **Scale per operation** (list price, fee, tax, settlement amount).
+- **RoundingMode** and where it is applied.
+- Input acceptance rules, currency conversion rules, and remainder-handling rules when allocating totals.
 
-Không giả định mọi loại tiền đều có hai chữ số lẻ. `java.util.Currency.getDefaultFractionDigits()` cung cấp số chữ số thập phân **mặc định theo ISO** cho tiền tệ mà JDK biết; với một số mã, giá trị có thể là `-1`. Ngay cả khi biết mặc định theo ISO, yêu cầu thực tế của hệ thống thanh toán hoặc chính sách pháp lý có thể khác.
+Do not assume every currency has two decimal places. `java.util.Currency.getDefaultFractionDigits()` supplies the **ISO default** fraction digits for currencies known to the JDK; for some codes, it returns `-1`. Even when ISO defaults exist, actual payment-system requirements or statutory policies may differ.
 
 ```java
 import java.util.Currency;
@@ -525,7 +525,7 @@ System.out.println(Currency.getInstance("JPY").getDefaultFractionDigits()); // 0
 System.out.println(Currency.getInstance("KWD").getDefaultFractionDigits()); // 3
 ```
 
-### Value object mang rõ currency và scale
+### Value Object Carrying Explicit Currency and Scale
 
 ```java
 import java.math.BigDecimal;
@@ -542,7 +542,7 @@ record Money(Currency currency, BigDecimal amount) {
 
         if (scale < 0) {
             throw new IllegalArgumentException(
-                "Cần cấu hình scale cho tiền tệ này");
+                "Scale must be configured for this currency");
         }
 
         amount = amount.setScale(scale, RoundingMode.UNNECESSARY);
@@ -552,14 +552,14 @@ record Money(Currency currency, BigDecimal amount) {
         Objects.requireNonNull(other, "other");
 
         if (!currency.equals(other.currency())) {
-            throw new IllegalArgumentException("Không thể cộng khác tiền tệ");
+            throw new IllegalArgumentException("Cannot add different currencies");
         }
         return new Money(currency, amount.add(other.amount()));
     }
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 var usd = Currency.getInstance("USD");
@@ -569,11 +569,11 @@ var second = new Money(usd, new BigDecimal("2.25"));
 System.out.println(first.add(second).amount()); // 14.75
 ```
 
-Đây là mô hình minh họa. Trong sản phẩm thực tế, nên **tiêm chính sách scale từ miền hoặc cấu hình nghiệp vụ**, không bắt buộc lấy mặc định `Currency` cho mọi thao tác. Phải thực hiện chuyển đổi tỷ giá được kiểm soát trước khi cộng tiền khác đơn vị; phép cộng đơn thuần trên hai `BigDecimal` không phải chuyển đổi tiền tệ.
+This is an illustrative model. In real products, **inject the scale policy from the domain or business configuration**, rather than relying solely on `Currency` defaults for every operation. Controlled exchange-rate conversion must be performed before adding amounts in different currencies; simply adding two `BigDecimal`s is not currency conversion.
 
-### Số nguyên theo đơn vị nhỏ nhất
+### Integers in Minor Units
 
-Khi hệ thống thanh toán bên ngoài cung cấp giá trị theo *minor units* dưới dạng số nguyên, có thể dùng:
+When an external payment system provides values as integer *minor units*, you can use:
 
 ```java
 long cents = 12345L;
@@ -582,13 +582,13 @@ BigDecimal dollars = BigDecimal.valueOf(cents, 2);
 System.out.println(dollars); // 123.45
 ```
 
-`BigDecimal.valueOf(long unscaledValue, int scale)` biểu diễn chính xác dữ liệu dạng nguyên theo scale, nhưng scale cần đi kèm hợp đồng đơn vị tiền. Không tự lấy scale 2 với mọi loại tiền.
+`BigDecimal.valueOf(long unscaledValue, int scale)` accurately represents integer data at a given scale, but the scale must accompany the currency unit contract. Never blindly assume scale 2 for every currency.
 
-## 12. Làm tròn ở đâu quan trọng hơn làm tròn bằng gì
+## 12. Where You Round Matters More Than How You Round
 
-Ngay cả khi mọi bước đều dùng `BigDecimal` và cùng `RoundingMode`, thứ tự làm tròn có thể tạo kết quả khác nhau.
+Even when every step uses `BigDecimal` and the same `RoundingMode`, rounding order can yield different results.
 
-Giả sử có ba dòng, mỗi dòng có cơ sở tính thuế `0.05` và thuế suất minh họa `10%`:
+Suppose there are three lines, each with a taxable base of `0.05` and an illustrative `10%` tax rate:
 
 ```java
 var base = new BigDecimal("0.05");
@@ -609,36 +609,36 @@ System.out.println(lineLevelTax);    // 0.03
 System.out.println(invoiceLevelTax); // 0.02
 ```
 
-Hai kết quả **đều phù hợp với phép làm tròn đã chọn**, nhưng chúng trả lời **hai chính sách khác nhau**:
+Both results **conform to the chosen rounding mode**, yet they answer **two different policies**:
 
-- **Làm tròn từng dòng:** làm tròn thuế từng dòng rồi cộng.
-- **Làm tròn tổng:** cộng cơ sở tính thuế rồi làm tròn thuế một lần.
+- **Line-level rounding:** round tax per line, then sum.
+- **Invoice-level rounding:** sum the taxable base, then round tax once.
 
-Không có lựa chọn nào luôn đúng ở mọi quốc gia hoặc loại hóa đơn. Chính sách phải được xác định bởi quy định và hợp đồng nghiệp vụ. Nếu đang di chuyển hệ thống hoặc đối soát hai bên, hãy kiểm tra **cả vị trí làm tròn**, không chỉ `RoundingMode`.
+Neither choice is universally right for every country or invoice type. Policy must be dictated by regulations and business contracts. When migrating systems or reconciling with partners, verify **rounding points too**, not just `RoundingMode`.
 
-### Tránh làm tròn trung gian khi chưa được yêu cầu
+### Avoid Premature Intermediate Rounding
 
-Một pipeline có thể có giá niêm yết, số lượng, chiết khấu, thuế và tổng thanh toán. Hãy phân biệt:
+A calculation pipeline may include list price, quantity, discount, tax, and grand total. Distinguish:
 
-1. **Dữ liệu gốc được xác thực** (đơn vị, scale đầu vào).
-2. **Giá trị toán học chính xác** của từng phép tính, nếu có thể.
-3. **Điểm chốt nghiệp vụ** buộc kết quả phải làm tròn.
-4. **Định dạng hiển thị** cho người dùng hoặc bên thứ ba.
+1. **Validated source data** (units, input scale).
+2. **Exact mathematical values** of intermediate operations, where possible.
+3. **Business checkpoints** where policy mandates rounding.
+4. **Display formatting** for users or third parties.
 
-Nếu mọi phép nhân đều lập tức `setScale(2, HALF_UP)` mà không có lý do, kết quả cuối có thể sai với chính sách của hợp đồng.
+If every multiplication immediately calls `setScale(2, HALF_UP)` without justification, the final result can violate the contract.
 
-## 13. Ví dụ đầy đủ: tính hóa đơn với một chính sách tường minh
+## 13. Complete Example: Invoice Calculation with an Explicit Policy
 
-Ví dụ sau dùng một chính sách **minh họa**, không phải quy định thuế của bất kỳ địa phương nào:
+The following example uses an **illustrative** policy, not the tax law of any jurisdiction:
 
-- Dữ liệu giá đầu vào là giá trị tiền có thể biểu diễn đúng ở 2 chữ số sau dấu thập phân, không tự làm tròn.
-- Thành tiền từng dòng = đơn giá × số lượng (tính chính xác).
-- Tổng trước giảm giá = tổng thành tiền các dòng.
-- Chiết khấu 5% được tính trên tổng, làm tròn 2 chữ số bằng `HALF_UP`.
-- Thuế minh họa 10% được tính trên phần còn lại sau chiết khấu, làm tròn 2 chữ số bằng `HALF_UP`.
-- Tổng phải thanh toán = sau chiết khấu + thuế.
+- Input unit prices are monetary values exactly representable to 2 decimal places, without silent rounding.
+- Line subtotal = unit price × quantity (computed exactly).
+- Pre-discount subtotal = sum of line totals.
+- A 5% discount is calculated on the subtotal, rounded to 2 decimal places with `HALF_UP`.
+- An illustrative 10% tax is calculated on the post-discount taxable amount, rounded to 2 decimal places with `HALF_UP`.
+- Grand total = taxable amount + tax.
 
-Lưu toàn bộ mã sau vào file `BigDecimalPolicyDemo.java`:
+Save all of the following code in `BigDecimalPolicyDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -659,16 +659,16 @@ public class BigDecimalPolicyDemo {
             Objects.requireNonNull(unitPrice, "unitPrice");
 
             if (sku.isBlank()) {
-                throw new IllegalArgumentException("Mã hàng không được rỗng");
+                throw new IllegalArgumentException("SKU must not be blank");
             }
             if (quantity <= 0) {
-                throw new IllegalArgumentException("Số lượng phải dương");
+                throw new IllegalArgumentException("Quantity must be positive");
             }
             if (unitPrice.signum() < 0) {
-                throw new IllegalArgumentException("Đơn giá không được âm");
+                throw new IllegalArgumentException("Unit price must not be negative");
             }
 
-            // Kiểm tra chính xác, không âm thầm làm tròn đầu vào.
+            // Validate exactness; do not silently round input.
             unitPrice = unitPrice.setScale(
                 MONEY_SCALE, RoundingMode.UNNECESSARY);
         }
@@ -682,7 +682,7 @@ public class BigDecimalPolicyDemo {
         Invoice {
             lines = List.copyOf(Objects.requireNonNull(lines, "lines"));
             if (lines.isEmpty()) {
-                throw new IllegalArgumentException("Hóa đơn phải có dòng hàng");
+                throw new IllegalArgumentException("Invoice must contain lines");
             }
         }
     }
@@ -727,52 +727,52 @@ public class BigDecimalPolicyDemo {
 
         Totals totals = calculate(invoice);
 
-        System.out.println("Tạm tính: " + totals.subtotal().toPlainString());
-        System.out.println("Chiết khấu: " + totals.discount().toPlainString());
+        System.out.println("Subtotal: " + totals.subtotal().toPlainString());
+        System.out.println("Discount: " + totals.discount().toPlainString());
         System.out.println(
-            "Sau chiết khấu: " + totals.taxableAmount().toPlainString());
-        System.out.println("Thuế: " + totals.tax().toPlainString());
-        System.out.println("Thanh toán: " + totals.grandTotal().toPlainString());
+            "After discount: " + totals.taxableAmount().toPlainString());
+        System.out.println("Tax: " + totals.tax().toPlainString());
+        System.out.println("Grand total: " + totals.grandTotal().toPlainString());
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```shell
 javac BigDecimalPolicyDemo.java
 java BigDecimalPolicyDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Tạm tính: 56.48
-Chiết khấu: 2.82
-Sau chiết khấu: 53.66
-Thuế: 5.37
-Thanh toán: 59.03
+Subtotal: 56.48
+Discount: 2.82
+After discount: 53.66
+Tax: 5.37
+Grand total: 59.03
 ```
 
-Có thể kiểm tra bằng tính toán từng bước:
+You can verify step by step:
 
-| Bước | Phép tính | Kết quả |
+| Step | Calculation | Result |
 |---|---|---|
 | BOOK | 2 × 19.99 | 39.98 |
 | PEN | 3 × 5.50 | 16.50 |
-| Tổng trước giảm giá | 39.98 + 16.50 | 56.48 |
-| Chiết khấu | 56.48 × 0.05 = 2.8240 → làm tròn 2 chữ số | 2.82 |
-| Sau chiết khấu | 56.48 − 2.82 | 53.66 |
-| Thuế | 53.66 × 0.10 = 5.3660 → làm tròn 2 chữ số | 5.37 |
-| Thanh toán | 53.66 + 5.37 | 59.03 |
+| Subtotal before discount | 39.98 + 16.50 | 56.48 |
+| Discount | 56.48 × 0.05 = 2.8240 → rounded to 2 decimal places | 2.82 |
+| After discount | 56.48 − 2.82 | 53.66 |
+| Tax | 53.66 × 0.10 = 5.3660 → rounded to 2 decimal places | 5.37 |
+| Grand total | 53.66 + 5.37 | 59.03 |
 
-Trong mã, `setScale(2, UNNECESSARY)` ở đầu vào là **validation**; `setScale(2, HALF_UP)` khi tính chiết khấu/thuế là **policy rounding**. Hai quyết định khác nhau được biểu diễn bằng hai mode khác nhau để tránh “làm tròn cho tiện”.
+In the code, `setScale(2, UNNECESSARY)` on inputs performs **validation**; `setScale(2, HALF_UP)` for discount/tax performs **policy rounding**. Two distinct decisions are represented with two distinct modes rather than "rounding for convenience".
 
-Kết quả mẫu chưa xét nhiều loại tiền, trả hàng, giảm giá nhiều tầng, thuế nhiều nhóm, tỷ giá, chuyển đổi đơn vị hoặc làm tròn tiền mặt. Những yêu cầu đó cần mở rộng mô hình domain và các bài kiểm thử tương ứng.
+The sample does not yet cover multiple currencies, returns, tiered discounts, multi-rate taxes, exchange rates, unit conversions, or cash rounding. Those requirements call for extending the domain model and corresponding tests.
 
-## 14. Tính tổng BigDecimal bằng Stream và xử lý danh sách rỗng
+## 14. Summing `BigDecimal` with Streams and Handling Empty Lists
 
-Khi tổng hợp nhiều `BigDecimal`, `reduce` giúp biểu diễn phép cộng không cần mutable accumulator:
+When aggregating multiple `BigDecimal` values, `reduce` expresses summation without a mutable accumulator:
 
 ```java
 import java.math.BigDecimal;
@@ -790,7 +790,7 @@ BigDecimal total = amounts.stream()
 System.out.println(total); // 20.00
 ```
 
-`BigDecimal.ZERO` là identity cho phép cộng; stream rỗng trả về `ZERO` (scale 0), không tự trở thành `0.00`:
+`BigDecimal.ZERO` is the additive identity; an empty stream returns `ZERO` (scale 0), not `0.00` automatically:
 
 ```java
 BigDecimal emptyTotal = List.<BigDecimal>of().stream()
@@ -803,21 +803,21 @@ BigDecimal moneyTotal = emptyTotal.setScale(2, RoundingMode.UNNECESSARY);
 System.out.println(moneyTotal); // 0.00
 ```
 
-Nếu định dạng đầu ra luôn yêu cầu scale 2, chuẩn hóa tại ranh giới xuất dữ liệu hoặc dùng identity có scale mong muốn và chính sách nhất quán; đừng dựa vào việc một danh sách có phần tử hay không để quyết định dạng hiển thị.
+If output formatting always requires scale 2, normalize at the output boundary or use an identity with the desired scale and a consistent policy; do not let whether a list happens to be empty dictate display formatting.
 
-`BigDecimal` là immutable, phép cộng có tính kết hợp trong toán học chính xác và không có shared mutable state, vì vậy nó thuận tiện cho `reduce`. Tuy nhiên, **thêm `MathContext` precision hữu hạn vào mỗi bước cộng** có thể đưa làm tròn vào các kết quả trung gian; lúc đó tổng có thể phụ thuộc thứ tự/nhóm tính. Với yêu cầu đối soát, cần kiểm soát kỹ điểm làm tròn và thứ tự tổng hợp.
+`BigDecimal` is immutable, exact mathematical addition is associative, and there is no shared mutable state, making it convenient for `reduce`. However, **passing a finite-precision `MathContext` to each addition step** introduces intermediate rounding; the sum can then depend on evaluation order or grouping. For reconciliation requirements, carefully control rounding points and summation order.
 
-## 15. Lưu trữ, định dạng và trao đổi dữ liệu
+## 15. Storage, Formatting, and Data Exchange
 
-**Tính toán**, **lưu trữ** và **hiển thị** là ba bước riêng biệt:
+**Computation**, **storage**, and **display** are three separate steps:
 
-- Trong Java, biểu diễn số thập phân bằng `BigDecimal` với scale và chính sách rõ ràng.
-- Trong cơ sở dữ liệu quan hệ, thường chọn kiểu `DECIMAL(p,s)` hoặc `NUMERIC(p,s)` phù hợp với giá trị và giới hạn nghiệp vụ; không dùng `FLOAT`/`DOUBLE` cho dữ liệu yêu cầu tính toán thập phân chính xác.
-- Với JDBC, `PreparedStatement.setBigDecimal` và `ResultSet.getBigDecimal` cho phép làm việc với kiểu số thập phân. Kiểm tra hành vi của driver, cột dữ liệu và chính sách scale.
-- Với JSON và dịch vụ bên ngoài, xác định rõ hợp đồng schema: số JSON, chuỗi thập phân hay số nguyên theo *minor units*. Một số hệ sinh thái có thể chuyển JSON number qua `double`; cần tránh đánh mất độ chính xác ở ranh giới giao tiếp.
-- Với hiển thị theo quốc gia, dùng `NumberFormat`/`DecimalFormat` hoặc thư viện định dạng chuyên dụng sau khi đã tính ra giá trị đúng. Format để hiển thị **không thay thế** chính sách làm tròn nghiệp vụ.
+- In Java, represent decimals using `BigDecimal` with explicit scale and policy.
+- In relational databases, typically choose `DECIMAL(p,s)` or `NUMERIC(p,s)` matching business range and limits; never use `FLOAT`/`DOUBLE` for data requiring exact decimal arithmetic.
+- With JDBC, `PreparedStatement.setBigDecimal` and `ResultSet.getBigDecimal` handle decimal types. Verify driver behavior, column definitions, and scale policies.
+- For JSON and external services, specify the schema contract clearly: JSON number, decimal string, or integer *minor units*. Some ecosystems decode JSON numbers through `double`; avoid losing precision at the communication boundary.
+- For locale-aware display, use `NumberFormat`/`DecimalFormat` or a dedicated formatting library after computing the exact value. Display formatting **never replaces** business rounding policies.
 
-Ví dụ định dạng tách khỏi tính toán:
+Example separating formatting from computation:
 
 ```java
 import java.math.BigDecimal;
@@ -829,77 +829,77 @@ BigDecimal value = new BigDecimal("1234.50");
 var formatter = NumberFormat.getCurrencyInstance(Locale.US);
 String displayed = formatter.format(value);
 
-System.out.println(displayed); // $1,234.50 (với locale và dữ liệu mặc định tương ứng)
+System.out.println(displayed); // $1,234.50 (under corresponding locale and defaults)
 ```
 
-Nếu giá trị thực tế không phải USD, phải chỉ định đúng loại tiền và quy tắc hiển thị; không gán ký hiệu theo locale bất kể đơn vị của dữ liệu.
+If the underlying value is not USD, specify the right currency and formatting rules; never attach a currency symbol merely from a locale regardless of the data's unit.
 
-Đối với việc lưu key/caching, cần quyết định liệu `2.0` và `2.00` có phải một giá trị nghiệp vụ hay không. Nếu có, chuẩn hóa scale trước khi dùng làm key hoặc xây một value object áp dụng hợp đồng equality rõ ràng.
+For caching or map keys, decide whether `2.0` and `2.00` represent the same business value. If so, normalize scale before using as keys or wrap in a value object enforcing an explicit equality contract.
 
-## 16. Các lỗi thường gặp và cách tránh
+## 16. Common Pitfalls and How to Avoid Them
 
-| Sai lầm | Hậu quả | Giải pháp |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| `new BigDecimal(0.1)` cho giá trị tiền thập phân | Mang chính xác sai số nhị phân của `double` | Tạo từ chuỗi thập phân hoặc nguồn decimal |
-| Dùng `BigDecimal.valueOf(0.1 + 0.2)` rồi nghĩ đã sửa sai số | Sai số đã hình thành trước khi chuyển đổi | Tính bằng `BigDecimal` từ đầu |
-| Dùng toán tử `+` để cộng `BigDecimal` | Không phải phép cộng số học của `BigDecimal` | `add()`, `subtract()`, `multiply()` |
-| Gọi `add()` mà không gán kết quả | Giá trị ban đầu không thay đổi | Nhận giá trị trả về |
-| Gọi `divide(3)` và kỳ vọng tự làm tròn | `ArithmeticException` với thương vô hạn | Dùng overload có scale + `RoundingMode` |
-| Dùng `MathContext(2)` để “giữ 2 số lẻ” | Precision khác scale | Dùng `setScale(2, mode)` khi cần 2 số lẻ |
-| Luôn dùng `equals()` để so sánh số | `2.0` khác `2.00` | Dùng `compareTo` hoặc chuẩn hóa scale |
-| Dùng `stripTrailingZeros()` để chuẩn hóa tiền mà không kiểm tra | Scale có thể âm, ký pháp mũ | Chọn scale theo chính sách tiền tệ |
-| Làm tròn sau mọi phép toán | Tích lũy sai lệch giữa các bước | Làm tròn tại điểm nghiệp vụ xác định |
-| Mặc định mọi loại tiền có 2 số lẻ | Sai đơn vị tiền và quy tắc thanh toán | Mô hình hóa currency, scale và domain rules |
-| Bỏ qua số âm ở `CEILING`/`FLOOR` | Kết quả hoàn tiền hoặc điều chỉnh sai | Kiểm thử dấu âm và ranh giới |
-| Chia nhỏ tổng mà không phân bổ phần dư | Tổng từng phần khác số gốc | Có thuật toán phân bổ bảo toàn tổng |
-| Dùng `toString()` làm định dạng hiển thị bắt buộc | Có thể xuất hiện scientific notation | Dùng `toPlainString` hoặc formatter |
-| So sánh kết quả bằng `doubleValue()` | Có thể mất độ chính xác | Dùng `compareTo`, `equals` theo policy |
+| `new BigDecimal(0.1)` for decimal money values | Captures `double`'s exact binary error | Construct from decimal strings or decimal sources |
+| Using `BigDecimal.valueOf(0.1 + 0.2)` assuming error is fixed | Error already occurred before conversion | Compute with `BigDecimal` from the start |
+| Using `+` operator to add `BigDecimal`s | Not `BigDecimal` arithmetic | `add()`, `subtract()`, `multiply()` |
+| Calling `add()` without assigning the return value | Original value remains unchanged | Capture the returned value |
+| Calling `divide(3)` expecting automatic rounding | `ArithmeticException` on non-terminating quotients | Use overload with scale + `RoundingMode` |
+| Using `MathContext(2)` to "keep 2 decimal places" | Precision is not scale | Use `setScale(2, mode)` for 2 decimal places |
+| Always using `equals()` to compare numbers | `2.0` differs from `2.00` | Use `compareTo` or normalize scale |
+| Calling `stripTrailingZeros()` to normalize money blindly | Can yield negative scale and scientific notation | Choose scale by currency policy |
+| Rounding after every operation | Accumulates step-by-step drift | Round at defined business checkpoints |
+| Assuming all currencies have 2 decimal places | Wrong monetary unit and settlement rules | Model currency, scale, and domain rules |
+| Ignoring negatives under `CEILING`/`FLOOR` | Wrong refund or adjustment results | Test negative values and boundaries |
+| Splitting a total without allocating remainder | Sum of parts differs from original | Use a sum-preserving allocation algorithm |
+| Using `toString()` as a mandatory display format | Can emit scientific notation | Use `toPlainString` or a formatter |
+| Comparing results via `doubleValue()` | Can lose precision | Use `compareTo` or `equals` per policy |
 
-Khi áp dụng các chính sách làm tròn trong phần mềm tài chính, còn cần kiểm tra yêu cầu pháp lý và hợp đồng hiện hành tại nơi triển khai. Không suy ra quy định cụ thể chỉ từ tên `HALF_UP` hay `HALF_EVEN`.
+When applying rounding policies in financial software, also verify applicable statutory regulations and contracts in the target jurisdiction. Do not infer specific regulatory mandates solely from the names `HALF_UP` or `HALF_EVEN`.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Scale và precision
+### Exercise 1 — Scale and Precision
 
-Cho:
+Given:
 
 ```java
 BigDecimal value = new BigDecimal("123.4500");
 ```
 
-Hãy xác định `unscaledValue()`, `scale()`, `precision()`, `toPlainString()`. Sau đó so sánh `value.stripTrailingZeros()` với `value` bằng `equals()` và `compareTo()`.
+Determine `unscaledValue()`, `scale()`, `precision()`, and `toPlainString()`. Then compare `value.stripTrailingZeros()` with `value` using `equals()` and `compareTo()`.
 
-### Bài 2 — HALF_EVEN so với HALF_UP
+### Exercise 2 — `HALF_EVEN` vs. `HALF_UP`
 
-Đưa `2.345` và `2.355` về scale 2 bằng hai mode `HALF_EVEN` và `HALF_UP`. Giải thích tại sao kết quả khác nhau ở `2.345`.
+Round `2.345` and `2.355` to scale 2 using `HALF_EVEN` and `HALF_UP`. Explain why the results differ for `2.345`.
 
-### Bài 3 — Phép chia
+### Exercise 3 — Division
 
-Tính `1 / 3` với scale 4 và `HALF_UP`. So sánh với `new MathContext(4, HALF_UP)` khi tính `100 / 3`: vì sao kết quả không nhất thiết có 4 chữ số sau dấu thập phân?
+Compute `1 / 3` with scale 4 and `HALF_UP`. Compare with `new MathContext(4, HALF_UP)` when computing `100 / 3`: why does the result not necessarily have 4 digits after the decimal point?
 
-### Bài 4 — Kiểm tra dữ liệu
+### Exercise 4 — Data Validation
 
-Viết một hàm nhận số tiền dưới dạng chuỗi và tạo `BigDecimal` với tối đa hai chữ số lẻ, **từ chối** số thực sự cần làm tròn. Đầu vào `"10.230"` có hợp lệ không? Còn `"10.231"`?
+Write a method accepting a monetary amount as a string and constructing a `BigDecimal` with at most two decimal places, **rejecting** numbers that actually require rounding. Is `"10.230"` valid? What about `"10.231"`?
 
-### Bài 5 — Hóa đơn
+### Exercise 5 — Invoice
 
-Với hai đơn giá `19.99` × 2 và `5.50` × 3, hãy tính tạm tính, chiết khấu 5%, thuế 10% sau chiết khấu và tổng bằng `HALF_UP` tại hai bước chiết khấu/thuế, giữ scale 2.
+With two items `19.99` × 2 and `5.50` × 3, calculate subtotal, 5% discount, 10% post-discount tax, and grand total using `HALF_UP` at both discount and tax steps, keeping scale 2.
 
-### Bài 6 — Tiền khác đơn vị
+### Exercise 6 — Different Currencies
 
-Một báo cáo nhận hai khoản `100.00 USD` và `100 JPY`. Vì sao không được cộng trực tiếp hai `BigDecimal` thành `200.00` và gọi đó là tổng tiền? Cần thông tin nào nếu muốn quy đổi?
+A report receives two amounts: `100.00 USD` and `100 JPY`. Why must you never add the two `BigDecimal`s directly to get `200.00` and call it the total? What information is needed to convert them?
 
-### Bài 7 — Kiểm thử ranh giới
+### Exercise 7 — Boundary Testing
 
-Viết các trường hợp kiểm thử cho:
+Write test cases for:
 
-- Tỷ lệ chia tạo decimal vô hạn (`1/3`).
-- `setScale(2, UNNECESSARY)` với `"1.230"` và `"1.231"`.
-- `HALF_UP` với `-1.235`.
-- `compareTo` và `equals` khi so `"0"` và `"0.00"`.
-- Kết quả làm tròn thuế theo từng dòng khác làm tròn tổng.
+- Division yielding a non-terminating decimal (`1/3`).
+- `setScale(2, UNNECESSARY)` with `"1.230"` and `"1.231"`.
+- `HALF_UP` with `-1.235`.
+- `compareTo` and `equals` comparing `"0"` and `"0.00"`.
+- Line-level tax rounding differing from invoice-level rounding.
 
-### Đáp án gợi ý
+### Suggested Solutions
 
 ```java
 import java.math.BigDecimal;
@@ -937,27 +937,27 @@ static BigDecimal parseTwoPlaces(String text) {
 }
 ```
 
-`"10.230"` được chuẩn hóa thành `10.23` vì chữ số bị bỏ là 0; `"10.231"` bị từ chối bằng `ArithmeticException`. `-1.235` về scale 2 với `HALF_UP` cho `-1.24`. `0` và `0.00` bằng nhau theo `compareTo` nhưng không bằng nhau theo `equals`.
+`"10.230"` normalizes to `10.23` because the dropped digit is 0; `"10.231"` is rejected with `ArithmeticException`. `-1.235` rounded to scale 2 with `HALF_UP` yields `-1.24`. `0` and `0.00` are equal under `compareTo` but not under `equals`.
 
-## 18. Tổng kết
+## 18. Summary
 
-`BigDecimal` là một kiểu số thập phân immutable hỗ trợ số học chính xác tùy ý trong giới hạn tài nguyên. **Scale** mô tả vị trí dấu thập phân, **precision** mô tả số chữ số có nghĩa, còn **RoundingMode** mô tả quyết định khi không thể giữ mọi chữ số.
+`BigDecimal` is an immutable decimal number type supporting arbitrary-precision exact arithmetic within resource limits. **Scale** describes decimal point placement, **precision** describes the number of significant digits, and **RoundingMode** defines the decision when not all digits can be kept.
 
-Những nguyên tắc thiết yếu trong Java 27 là:
+Essential principles in Java 27:
 
-1. Tạo giá trị thập phân từ chuỗi hoặc số nguyên theo scale; tránh nhập dữ liệu tiền qua `double`.
-2. Dùng `setScale` khi cần cố định số chữ số thập phân; dùng `MathContext` khi cần precision theo chữ số có nghĩa.
-3. Chia cho số tạo decimal vô hạn phải có chính sách rounding hoặc context phù hợp.
-4. Nhớ `equals` xét cả scale còn `compareTo` xét giá trị số học.
-5. Làm tròn tại **điểm nghiệp vụ quy định**, phân biệt kiểm tra input với làm tròn kết quả.
-6. Luôn mô hình hóa đơn vị tiền, kiểm tra quy tắc phân bổ phần dư, và có bài kiểm thử các giá trị biên, giá trị âm, dữ liệu rỗng và phép chia.
+1. Construct decimal values from strings or scaled integers; avoid passing monetary data through `double`.
+2. Use `setScale` when fixing decimal places; use `MathContext` when limiting significant-digit precision.
+3. Division producing repeating decimals requires an explicit rounding policy or context.
+4. Remember `equals` checks scale as well while `compareTo` checks numerical value.
+5. Round at **business-defined checkpoints**, separating input validation from result rounding.
+6. Always model currency units, check remainder-allocation rules, and test boundary values, negative values, empty inputs, and division.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): mô hình unscaled value/scale, arithmetic, precision, `divide`, `equals` và `compareTo`.
-- [Java SE 27 API — MathContext](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/MathContext.html): precision, roundingMode và các hằng số `DECIMAL32/64/128`.
-- [Java SE 27 API — RoundingMode](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/RoundingMode.html): tám chế độ làm tròn hiện hành.
-- [Java SE 27 API — Currency](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Currency.html): mã đơn vị tiền và `getDefaultFractionDigits()`.
-- [Java SE 27 API — NumberFormat](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/NumberFormat.html): hiển thị số và tiền theo locale.
-- [Java SE 27 API — Stream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): `reduce` cho tổng hợp giá trị immutable.
-- [Java SE 27 API — PreparedStatement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): `setBigDecimal` khi ghi số thập phân bằng JDBC.
+- [Java SE 27 API — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): unscaled value/scale model, arithmetic, precision, `divide`, `equals`, and `compareTo`.
+- [Java SE 27 API — MathContext](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/MathContext.html): precision, roundingMode, and `DECIMAL32/64/128` constants.
+- [Java SE 27 API — RoundingMode](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/RoundingMode.html): the eight current rounding modes.
+- [Java SE 27 API — Currency](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Currency.html): currency codes and `getDefaultFractionDigits()`.
+- [Java SE 27 API — NumberFormat](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/NumberFormat.html): locale-aware number and currency formatting.
+- [Java SE 27 API — Stream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): `reduce` for immutable aggregation.
+- [Java SE 27 API — PreparedStatement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): `setBigDecimal` when writing decimal numbers via JDBC.

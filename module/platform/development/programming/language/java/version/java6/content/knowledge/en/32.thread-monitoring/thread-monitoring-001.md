@@ -1,34 +1,34 @@
-# ThreadMXBean và theo dõi platform thread trong Java
+# ThreadMXBean and Platform Thread Monitoring in Java
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong ứng dụng Java chạy lâu, các tình trạng CPU tăng, request bị treo, số lượng luồng tăng đột ngột hoặc deadlock thường cần được điều tra bằng **quan sát luồng**. Java có MXBean chuẩn `java.lang.management.ThreadMXBean` thuộc module `java.management` để đọc **thông tin về các platform threads** mà JVM đang quản lý.
+In long-running Java applications, situations such as rising CPU usage, hanging requests, sudden spikes in thread count, or deadlocks often need to be investigated through **thread observability**. Java provides the standard MXBean `java.lang.management.ThreadMXBean` in the `java.management` module to read **information about the platform threads** managed by the JVM.
 
-**Điểm quan trọng nhất của bài:** kể từ khi virtual threads trở thành tính năng ổn định ở Java 21, thuật ngữ “luồng Java” **không còn đồng nghĩa với “luồng được ThreadMXBean nhìn thấy”**. Theo Java SE 26, `ThreadMXBean` hỗ trợ **platform threads**, không hỗ trợ giám sát hoặc quản lý **virtual threads**. Nếu không phân biệt hai loại, bạn sẽ diễn giải sai số lượng luồng, thread dump, CPU time và deadlock detection.
+**The most important point of this lesson:** since virtual threads became a stable feature in Java 21, the term "Java thread" **is no longer synonymous with "thread visible to ThreadMXBean"**. According to Java SE 26, `ThreadMXBean` supports **platform threads** and does not support monitoring or managing **virtual threads**. Without distinguishing between the two, you will misinterpret thread counts, thread dumps, CPU time, and deadlock detection.
 
-Bài **“ThreadMXBean và theo dõi platform thread”** thuộc nhóm **Theo dõi luồng**. Các kỹ năng đạt được:
+This lesson, **"ThreadMXBean and Platform Thread Monitoring"**, belongs to the **Thread Monitoring** group. Skills gained:
 
-1. Lấy MXBean bằng `ManagementFactory.getThreadMXBean()` và hiểu `ObjectName` của nó trong JMX.
-2. Đọc đúng `getThreadCount`, `getPeakThreadCount`, `getTotalStartedThreadCount`, `getDaemonThreadCount` và `getAllThreadIds`.
-3. Dùng `ThreadInfo` để quan sát trạng thái, stack traces, `lockOwnerId` và locks mà một platform thread đang giữ.
-4. Giới hạn stack depth khi gọi `getThreadInfo`/`dumpAllThreads` để tránh thu thập quá mức.
-5. Phân biệt **CPU time (nanoseconds)** với **contention/waited time (milliseconds)** và wall-clock latency.
-6. Kiểm tra `isThreadCpuTimeSupported`, `isCurrentThreadCpuTimeSupported`, `isThreadContentionMonitoringSupported`, `isObjectMonitorUsageSupported` và `isSynchronizerUsageSupported` trước khi dùng tính năng tùy chọn.
-7. Phân biệt `findMonitorDeadlockedThreads` với `findDeadlockedThreads` cho `synchronized` và `ReentrantLock`.
-8. Hiểu lý do `getThreadInfo(virtualThreadId)` trả `null`, CPU time cho virtual thread có thể trả `-1` và thread count không chứa virtual threads.
-9. Dùng các công cụ hiện hành để quan sát virtual threads: `jcmd Thread.dump_to_file`, JDK Flight Recorder (JFR) và `jdk.management.VirtualThreadSchedulerMXBean` (JDK 24+).
-10. Viết một chương trình Java 17 cơ bản, một fixture Java 21 kiểm thử 79 trường hợp và một probe JDK 24 đọc scheduler MXBean.
-11. Thiết kế monitoring không có các tác dụng phụ nguy hiểm lên JVM production, thread pools và dữ liệu riêng tư.
+1. Obtain the MXBean via `ManagementFactory.getThreadMXBean()` and understand its `ObjectName` in JMX.
+2. Correctly read `getThreadCount`, `getPeakThreadCount`, `getTotalStartedThreadCount`, `getDaemonThreadCount`, and `getAllThreadIds`.
+3. Use `ThreadInfo` to inspect state, stack traces, `lockOwnerId`, and locks held by a platform thread.
+4. Bound stack depth when calling `getThreadInfo`/`dumpAllThreads` to avoid excessive data collection.
+5. Distinguish **CPU time (nanoseconds)** from **contention/waited time (milliseconds)** and wall-clock latency.
+6. Check `isThreadCpuTimeSupported`, `isCurrentThreadCpuTimeSupported`, `isThreadContentionMonitoringSupported`, `isObjectMonitorUsageSupported`, and `isSynchronizerUsageSupported` before using optional features.
+7. Distinguish `findMonitorDeadlockedThreads` from `findDeadlockedThreads` for `synchronized` and `ReentrantLock`.
+8. Understand why `getThreadInfo(virtualThreadId)` returns `null`, CPU time for a virtual thread can return `-1`, and thread counts do not include virtual threads.
+9. Use current tools to observe virtual threads: `jcmd Thread.dump_to_file`, JDK Flight Recorder (JFR), and `jdk.management.VirtualThreadSchedulerMXBean` (JDK 24+).
+10. Write a basic Java 17 program, a Java 21 fixture testing 79 cases, and a JDK 24 probe reading the scheduler MXBean.
+11. Design monitoring without dangerous side effects on production JVMs, thread pools, and private data.
 
-**Tài liệu chuẩn:** Java SE 26 `ThreadMXBean`/`ThreadInfo`, JDK 26 `jcmd` và `VirtualThreadSchedulerMXBean`. Các chương trình được kiểm thử thực tế trên **OpenJDK 24**: Java 17 **6/6**, Java 21 **79/79**, Java 24 scheduler probe **4/4**. Không dùng công cụ hay cách thao tác luồng đã bị deprecated như `Thread.stop`/`Thread.suspend`.
+**Official references:** Java SE 26 `ThreadMXBean`/`ThreadInfo`, JDK 26 `jcmd`, and `VirtualThreadSchedulerMXBean`. The programs were verified in practice on **OpenJDK 24**: Java 17 **6/6**, Java 21 **79/79**, Java 24 scheduler probe **4/4**. Do not use deprecated tools or thread manipulation methods such as `Thread.stop`/`Thread.suspend`.
 
-## 2. Platform thread và virtual thread
+## 2. Platform Threads and Virtual Threads
 
-### 2.1. Platform thread
+### 2.1. Platform Thread
 
-**Platform thread** là đối tượng `Thread` thường được ánh xạ tới một kernel thread do hệ điều hành lập lịch. Các platform threads bao gồm nhiều worker trong thread pools truyền thống và chính thread chạy `main`.
+A **platform thread** is a `Thread` object typically mapped 1:1 to a kernel thread scheduled by the operating system. Platform threads include many workers in traditional thread pools as well as the thread running `main`.
 
-Ở Java 21+:
+In Java 21+:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -39,11 +39,11 @@ Thread worker = Thread.ofPlatform()
 worker.join();
 ```
 
-Đây là **snippet**, không phải chương trình độc lập; ví dụ được phép dùng vì `Thread.ofPlatform` là API hiện hành. Dùng `Thread.currentThread().isVirtual()` để phân biệt trong JVM.
+This is a **snippet**, not a standalone program; this example is valid because `Thread.ofPlatform` is a current API. Use `Thread.currentThread().isVirtual()` to distinguish them inside the JVM.
 
-### 2.2. Virtual thread
+### 2.2. Virtual Thread
 
-**Virtual thread** là lightweight Java thread do JVM lập lịch lên các carrier platform threads. Trong Java 21+:
+A **virtual thread** is a lightweight Java thread scheduled by the JVM onto carrier platform threads. In Java 21+:
 
 ```java
 Thread task = Thread.ofVirtual()
@@ -54,35 +54,35 @@ Thread task = Thread.ofVirtual()
 task.join();
 ```
 
-Virtual thread không phải một kernel thread riêng theo quan hệ 1:1. **Carrier platform threads** vẫn tồn tại và có thể được ThreadMXBean tính đến, nhưng **virtual threads được chở trên carrier không xuất hiện thành các entry riêng** trong API ThreadMXBean.
+A virtual thread is not a dedicated kernel thread with a 1:1 mapping. **Carrier platform threads** still exist and can be accounted for by `ThreadMXBean`, but **virtual threads mounted on carriers do not appear as separate entries** in the `ThreadMXBean` API.
 
-### 2.3. Phạm vi giám sát chính xác
+### 2.3. Exact Monitoring Scope
 
-| API của `java.lang.management.ThreadMXBean` | Platform thread | Virtual thread |
+| `java.lang.management.ThreadMXBean` API | Platform thread | Virtual thread |
 | --- | --- | --- |
-| `getThreadCount()` | Được tính | Không được tính |
-| `getDaemonThreadCount()` | Đếm daemon platform threads | Không được tính |
-| `getPeakThreadCount()` | Được tính | Không được tính |
-| `getTotalStartedThreadCount()` | Đếm platform threads đã start | Không được tính |
-| `getAllThreadIds()` | Trả IDs của platform threads còn sống | Không trả IDs |
-| `getThreadInfo(id)` | Có thể trả `ThreadInfo` nếu còn sống | Trả `null` |
-| `getThreadCpuTime(id)` | Có thể trả ns, cần feature/enabled | Trả `-1` khi tính năng được hỗ trợ |
-| `dumpAllThreads(...)` | Bao gồm platform threads | Không bao gồm |
-| `findMonitorDeadlockedThreads()` | Tìm vòng deadlock giữa platform threads bằng monitors | Không phát hiện vòng có virtual thread |
-| `findDeadlockedThreads()` | Tìm monitor/ownable synchronizer deadlocks của platform threads | Không phát hiện vòng có virtual thread |
+| `getThreadCount()` | Counted | Not counted |
+| `getDaemonThreadCount()` | Counts daemon platform threads | Not counted |
+| `getPeakThreadCount()` | Counted | Not counted |
+| `getTotalStartedThreadCount()` | Counts started platform threads | Not counted |
+| `getAllThreadIds()` | Returns IDs of live platform threads | Does not return IDs |
+| `getThreadInfo(id)` | May return `ThreadInfo` if alive | Returns `null` |
+| `getThreadCpuTime(id)` | May return ns, requires feature/enabled | Returns `-1` when feature is supported |
+| `dumpAllThreads(...)` | Includes platform threads | Excluded |
+| `findMonitorDeadlockedThreads()` | Finds monitor deadlock cycles among platform threads | Does not detect cycles involving virtual threads |
+| `findDeadlockedThreads()` | Finds monitor/ownable synchronizer deadlocks among platform threads | Does not detect cycles involving virtual threads |
 
-**Không suy rằng ứng dụng dùng 50.000 virtual threads thì `getThreadCount()` phải khoảng 50.000.** Chỉ số này đo platform threads. Với virtual-thread-heavy application, nó không phản ánh concurrency cuối cùng của mọi user tasks.
+**Do not assume that if an application uses 50,000 virtual threads then `getThreadCount()` must be around 50,000.** This metric measures platform threads. For a virtual-thread-heavy application, it does not reflect the total concurrency of all user tasks.
 
-### 2.4. JDK version và module
+### 2.4. JDK Version and Modules
 
-- `ThreadMXBean` thuộc module **`java.management`**, tồn tại từ trước Java 17 và vẫn hiện hành trong Java SE 26.
-- `Thread.ofVirtual()` và virtual threads ổn định từ **Java 21**. Code dùng trực tiếp API này **không biên dịch với `--release 17`**.
-- `Thread.threadId()` là lựa chọn API hiện hành trong Java 21+ để lấy ID, thay vì phụ thuộc `Thread.getId()` đã được đánh dấu deprecated trong các JDK mới. Trong source Java 17 cơ bản của bài, ta **không cần** gọi `getId()`.
-- `jdk.management.VirtualThreadSchedulerMXBean` có từ **JDK 24**, thuộc module `jdk.management`, là **API riêng để quan sát scheduler**, không thay thế ThreadInfo của từng virtual thread.
+- `ThreadMXBean` belongs to the **`java.management`** module, has existed since before Java 17, and remains current in Java SE 26.
+- `Thread.ofVirtual()` and virtual threads have been stable since **Java 21**. Code directly using this API **does not compile with `--release 17`**.
+- `Thread.threadId()` is the current API choice in Java 21+ to retrieve the thread ID, rather than relying on `Thread.getId()`, which has been marked deprecated in newer JDKs. In the basic Java 17 source of this lesson, we **do not need** to call `getId()`.
+- `jdk.management.VirtualThreadSchedulerMXBean`, available since **JDK 24** in the `jdk.management` module, is a **separate API for observing the scheduler**, not a replacement for per-virtual-thread `ThreadInfo`.
 
-## 3. Lấy ThreadMXBean và nhận diện JMX MBean
+## 3. Obtaining ThreadMXBean and Identifying the JMX MBean
 
-Cách trực tiếp:
+Direct approach:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -91,15 +91,15 @@ import java.lang.management.ThreadMXBean;
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
 ```
 
-Đây là snippet phải đặt trong class/method. `ManagementFactory.getThreadMXBean()` lấy instance quản trị hệ thống luồng của JVM; JVM có **một** ThreadMXBean cho mô hình chuẩn này.
+This is a snippet that must be placed inside a class/method. `ManagementFactory.getThreadMXBean()` retrieves the JVM's thread management instance; the JVM has **one** `ThreadMXBean` in this standard model.
 
-Trong platform `MBeanServer`, tên cố định là:
+In the platform `MBeanServer`, the fixed name is:
 
 ```text
 java.lang:type=Threading
 ```
 
-Đọc qua JMX:
+Reading via JMX:
 
 ```java
 MBeanServer mbs = ManagementFactory.getPlatformMBeanServer();
@@ -107,87 +107,87 @@ ObjectName threading = new ObjectName("java.lang:type=Threading");
 int count = (Integer) mbs.getAttribute(threading, "ThreadCount");
 ```
 
-Đây là snippet, cần `MBeanServer` và `ObjectName` imports và xử lý checked JMX exceptions.
+This is a snippet requiring `MBeanServer` and `ObjectName` imports and handling checked JMX exceptions.
 
-**Không bắt buộc mở JMX remote** để dùng các method này. Khi sử dụng `ManagementFactory.getThreadMXBean()` hoặc platform server trong cùng JVM, việc lấy dữ liệu nằm ở local management interface.
+**Enabling remote JMX is not required** to use these methods. When using `ManagementFactory.getThreadMXBean()` or the platform server within the same JVM, data retrieval happens over the local management interface.
 
-### 3.1. Ý nghĩa “MXBean”
+### 3.1. Meaning of "MXBean"
 
-`ThreadMXBean` là một platform MXBean. Khi một client đọc thông qua JMX raw interface, `ThreadInfo` được ánh xạ sang một **`CompositeData`** theo Open Types. Có thể dựng lại:
+`ThreadMXBean` is a platform MXBean. When a client reads it through the raw JMX interface, `ThreadInfo` is mapped to a **`CompositeData`** according to Open Types. It can be reconstructed via:
 
 ```java
 ThreadInfo info = ThreadInfo.from((CompositeData) raw);
 ```
 
-Ở đây `raw` là kết quả Open Data từ một JMX operation; cast chỉ đúng nếu method trả dữ liệu khác null và là CompositeData. Khi gọi typed `ThreadMXBean.getThreadInfo(...)` trực tiếp, bạn **đã có `ThreadInfo`**, không cần `from`.
+Here `raw` is the Open Data result from a JMX operation; the cast is only valid if the method returns non-null data that is a `CompositeData`. When calling typed `ThreadMXBean.getThreadInfo(...)` directly, you **already have `ThreadInfo`**, so `from` is not needed.
 
-## 4. Nhóm chỉ số số lượng platform threads
+## 4. Platform Thread Count Metrics
 
-| Method | Trả về | Cách hiểu đúng |
+| Method | Return type | Correct interpretation |
 | --- | --- | --- |
-| `getThreadCount()` | `int` | Số **platform threads còn sống** tại thời điểm đo |
-| `getDaemonThreadCount()` | `int` | Số daemon platform threads còn sống |
-| `getPeakThreadCount()` | `int` | Đỉnh platform threads kể từ JVM start hoặc lần reset peak gần nhất |
-| `getTotalStartedThreadCount()` | `long` | Tổng platform threads đã được tạo và start kể từ khi JVM start |
-| `getAllThreadIds()` | `long[]` | IDs của các platform threads còn sống tại snapshot; không có virtual IDs |
-| `resetPeakThreadCount()` | `void` | **Thay đổi trạng thái metrics dùng chung**: reset peak về số đang sống |
+| `getThreadCount()` | `int` | Number of **live platform threads** at the time of measurement |
+| `getDaemonThreadCount()` | `int` | Number of live daemon platform threads |
+| `getPeakThreadCount()` | `int` | Peak platform threads since JVM start or the most recent peak reset |
+| `getTotalStartedThreadCount()` | `long` | Total platform threads created and started since JVM start |
+| `getAllThreadIds()` | `long[]` | IDs of live platform threads at the snapshot; no virtual IDs |
+| `resetPeakThreadCount()` | `void` | **Mutates shared metrics state**: resets peak to the current live count |
 
-### 4.1. Những chỉ số không tương đương
+### 4.1. Non-Equivalent Metrics
 
-`getTotalStartedThreadCount()` tích lũy và không phải “số worker hiện tại”; nó có thể lớn hơn nhiều `getThreadCount()` trong JVM có thread churn. `getPeakThreadCount()` phản ánh đỉnh, không phải trung bình. `getDaemonThreadCount()` chỉ là một tập con của platform threads còn sống, không có virtual threads.
+`getTotalStartedThreadCount()` is cumulative and is not the "current worker count"; it can be much larger than `getThreadCount()` in a JVM with thread churn. `getPeakThreadCount()` reflects the peak, not the average. `getDaemonThreadCount()` is only a subset of live platform threads, excluding virtual threads.
 
-`getAllThreadIds().length` và `getThreadCount()` không nhất thiết bằng nhau khi đọc liên tiếp, vì threads được start/terminate giữa hai lời gọi. Không tạo alert nghiêm trọng chỉ vì một snapshot lệch vài IDs.
+`getAllThreadIds().length` and `getThreadCount()` are not guaranteed to be equal when read consecutively, because threads may start or terminate between the two calls. Do not raise a critical alert simply because one snapshot differs by a few IDs.
 
-### 4.2. Thread IDs không phải định danh vĩnh viễn
+### 4.2. Thread IDs Are Not Permanent Identifiers
 
-`Thread.threadId()` (Java 19+) trả một số `long` dương, unique **trong vòng đời của thread**. Sau khi thread kết thúc, ID **có thể được tái sử dụng**. Vì vậy:
-- Không dùng thread ID làm business ID lâu dài.
-- Không lưu thread IDs trong database như identity độc nhất qua nhiều lần restart.
-- Không điều khiển synchronization chỉ dựa vào ThreadInfo snapshot và ID.
-- Nếu một ID không tồn tại lúc truy vấn, `getThreadInfo(id)` trả `null`.
+`Thread.threadId()` (Java 19+) returns a positive `long`, unique **during the lifetime of the thread**. After the thread terminates, the ID **may be reused**. Therefore:
+- Do not use thread IDs as long-term business IDs.
+- Do not store thread IDs in a database as a unique identity across restarts.
+- Do not drive synchronization solely based on a `ThreadInfo` snapshot and ID.
+- If an ID does not exist at query time, `getThreadInfo(id)` returns `null`.
 
-JDK26 tài liệu rõ `getThreadInfo(id <= 0)` ném `IllegalArgumentException`. Một ID `Long.MAX_VALUE` hợp lệ về mặt dương nhưng gần như chắc chắn không thuộc luồng sống trong fixture; `getThreadInfo` trả null.
+JDK 26 explicitly documents that `getThreadInfo(id <= 0)` throws `IllegalArgumentException`. An ID such as `Long.MAX_VALUE` is positive and valid, yet almost certainly does not belong to a live thread in the fixture; `getThreadInfo` returns `null`.
 
-### 4.3. Không reset peak trong monitoring chung
+### 4.3. Do Not Reset Peak in Shared Monitoring
 
-`resetPeakThreadCount()` **không phải phép đọc**. Nó thay global peak statistic cho JVM và có thể ảnh hưởng dashboards/alerting khác. Nếu muốn biết đỉnh kể từ thời điểm đo của *riêng* ứng dụng monitoring, hãy tính rolling maximum trong hệ thống metrics ngoài JVM thay vì reset số liệu hệ thống một cách không phối hợp.
+`resetPeakThreadCount()` **is not a read operation**. It alters the global peak statistic for the JVM and can affect other dashboards or alerting systems. If you want to know the peak since your *own* monitoring app's measurement point, compute a rolling maximum in an external metrics system rather than resetting system-wide numbers without coordination.
 
-## 5. ThreadInfo là snapshot, không phải đối tượng Thread
+## 5. ThreadInfo Is a Snapshot, Not a Thread Object
 
-`java.lang.management.ThreadInfo` là đối tượng **thông tin chụp tại một thời điểm** về platform thread. Nó không phải một handle cho phép dừng, ưu tiên hay sửa chạy của thread. Những trường hữu ích:
+`java.lang.management.ThreadInfo` is a **point-in-time information snapshot** about a platform thread. It is not a handle that lets you stop, prioritize, or alter the thread's execution. Useful fields/methods:
 
-| Field/method | Ý nghĩa |
+| Field/method | Meaning |
 | --- | --- |
-| `getThreadId()` | ID của platform thread |
-| `getThreadName()` | Tên thread tại snapshot |
-| `getThreadState()` | `Thread.State` tại snapshot |
-| `isDaemon()` | Thread daemon hay không |
+| `getThreadId()` | ID of the platform thread |
+| `getThreadName()` | Thread name at snapshot time |
+| `getThreadState()` | `Thread.State` at snapshot time |
+| `isDaemon()` | Whether the thread is a daemon |
 | `getPriority()` | Thread priority |
-| `getStackTrace()` | Stack trace được yêu cầu, có giới hạn depth |
-| `getLockName()` / `getLockInfo()` | Lock mà thread đang chờ |
-| `getLockOwnerId()` / `getLockOwnerName()` | Owner của lock nếu biết |
-| `getLockedMonitors()` | Monitors thread đang giữ, nếu request/support |
-| `getLockedSynchronizers()` | Ownable synchronizers thread đang giữ, nếu request/support |
-| `getBlockedCount()` / `getWaitedCount()` | Số lần block/wait được quan sát |
-| `getBlockedTime()` / `getWaitedTime()` | Thời gian tích lũy tương ứng, **milliseconds** và cần contention monitoring |
-| `isInNative()` | Thread đang thực thi native code theo định nghĩa JDK |
+| `getStackTrace()` | Requested stack trace, subject to depth limit |
+| `getLockName()` / `getLockInfo()` | Lock the thread is waiting on |
+| `getLockOwnerId()` / `getLockOwnerName()` | Owner of the lock if known |
+| `getLockedMonitors()` | Monitors held by the thread, if requested and supported |
+| `getLockedSynchronizers()` | Ownable synchronizers held by the thread, if requested and supported |
+| `getBlockedCount()` / `getWaitedCount()` | Observed number of times blocked/waited |
+| `getBlockedTime()` / `getWaitedTime()` | Corresponding accumulated time, in **milliseconds**, requiring contention monitoring |
+| `isInNative()` | Whether the thread is executing native code as defined by the JDK |
 
-Snapshot không atomic trên toàn JVM: giữa lúc lấy IDs và hỏi ThreadInfo, threads có thể kết thúc. Những trạng thái thay đổi nhanh không phải lúc nào cũng tái hiện được.
+A snapshot is not atomic across the entire JVM: between fetching IDs and querying `ThreadInfo`, threads can terminate. Rapidly changing states are not always reproducible.
 
-### 5.1. Thread.State và ý nghĩa chẩn đoán
+### 5.1. Thread.State and Diagnostic Meaning
 
-| State | Gợi ý nguyên nhân | Không được suy diễn |
+| State | Possible cause | What NOT to infer |
 | --- | --- | --- |
-| `NEW` | Thread chưa start | Thường không xuất hiện trong live ThreadMXBean |
-| `RUNNABLE` | Đang chạy hoặc sẵn sàng chạy trong JVM | Không chắc CPU thực sự đang dùng 100%; có thể chờ I/O native |
-| `BLOCKED` | Chờ vào `synchronized` monitor | Không đồng nghĩa deadlock |
-| `WAITING` | Chờ vô thời hạn vì `Object.wait`, `join`, parking hoặc cơ chế tương tự | Không chắc lỗi |
-| `TIMED_WAITING` | Chờ có timeout như `sleep`/timed wait/park | Không chắc hiệu năng kém |
-| `TERMINATED` | Thread đã kết thúc | ThreadMXBean getThreadInfo của ID đã chết trả null |
+| `NEW` | Thread not yet started | Typically does not appear in live `ThreadMXBean` |
+| `RUNNABLE` | Running or ready to run in the JVM | Does not guarantee 100% actual CPU usage; may be waiting on native I/O |
+| `BLOCKED` | Waiting to enter a `synchronized` monitor | Not synonymous with deadlock |
+| `WAITING` | Waiting indefinitely due to `Object.wait`, `join`, parking, or similar | Not necessarily an error |
+| `TIMED_WAITING` | Waiting with a timeout such as `sleep`/timed wait/park | Not necessarily poor performance |
+| `TERMINATED` | Thread has finished | `ThreadMXBean.getThreadInfo` for a dead ID returns `null` |
 
-Một platform thread ở `BLOCKED` có thể bình thường nếu một critical section ngắn đang được giữ bởi thread khác. Deadlock chỉ hình thành khi có **chu trình chờ locks**, không phải chỉ một thread đợi lock.
+A platform thread in `BLOCKED` can be completely normal if a short critical section is currently held by another thread. A deadlock only forms when there is a **wait-for lock cycle**, not merely one thread waiting on a lock.
 
-### 5.2. Lấy ThreadInfo theo ID và độ sâu
+### 5.2. Fetching ThreadInfo by ID and Depth
 
 ```java
 ThreadInfo noStack = bean.getThreadInfo(id);     // depth = 0
@@ -195,15 +195,15 @@ ThreadInfo fiveFrames = bean.getThreadInfo(id, 5);
 ThreadInfo[] many = bean.getThreadInfo(new long[]{id1, id2}, 8);
 ```
 
-Đây là snippet, cần `bean` và các thread IDs đã được tạo. `getThreadInfo(id)` tương đương `getThreadInfo(id,0)`; **không trả stack**. `maxDepth == 0` có nghĩa không trả stack, còn số âm ném `IllegalArgumentException`. `Integer.MAX_VALUE` có thể yêu cầu toàn bộ stack nhưng tốn chi phí và dễ lộ thông tin.
+This is a snippet requiring `bean` and already-created thread IDs. `getThreadInfo(id)` is equivalent to `getThreadInfo(id, 0)`; it **returns no stack**. `maxDepth == 0` means return no stack, while a negative value throws `IllegalArgumentException`. `Integer.MAX_VALUE` can request the full stack, but it is expensive and can expose sensitive information.
 
-Với array IDs:
+With an array of IDs:
 - `result.length == ids.length`.
-- `result[i]` tương ứng `ids[i]`.
-- Nếu thread đó virtual, đã kết thúc hoặc không tồn tại, phần tử tương ứng **`null`**.
-- Không xóa các null rồi đánh mất alignment, đặc biệt khi cùng một mảng IDs phục vụ dashboard.
+- `result[i]` corresponds to `ids[i]`.
+- If that thread is virtual, terminated, or nonexistent, the corresponding element is **`null`**.
+- Do not strip nulls and lose index alignment, especially when the same ID array drives a dashboard.
 
-### 5.3. Lấy monitors và synchronizers có guard
+### 5.3. Fetching Monitors and Synchronizers with Guards
 
 ```java
 boolean monitors = bean.isObjectMonitorUsageSupported();
@@ -213,97 +213,97 @@ ThreadInfo[] details = bean.getThreadInfo(
         selectedIds, monitors, syncs, 8);
 ```
 
-Đây là snippet (tên `selectedIds` do ứng dụng chọn). Khi `lockedMonitors` hoặc `lockedSynchronizers` được yêu cầu nhưng VM không hỗ trợ, method có thể ném `UnsupportedOperationException`. Một số overload/default implementation cũng có thể không được mọi provider hỗ trợ; cần xử lý.
+This is a snippet (`selectedIds` is chosen by the application). When `lockedMonitors` or `lockedSynchronizers` are requested but not supported by the VM, the method may throw `UnsupportedOperationException`. Some overloads or default implementations may also not be supported by every provider and must be handled accordingly.
 
-- `getLockedMonitors()` rỗng nếu không request hoặc thread không giữ monitor.
-- `getLockedSynchronizers()` rỗng nếu không request hoặc không giữ synchronizer.
-- Không coi “mảng rỗng” là bằng chứng thread không dùng bất kỳ lock nào nếu trước đó bạn **không bật** cờ thu thập tương ứng.
+- `getLockedMonitors()` is empty if not requested or if the thread holds no monitor.
+- `getLockedSynchronizers()` is empty if not requested or if the thread holds no synchronizer.
+- Do not treat an "empty array" as proof that the thread uses no locks if you did **not** enable the corresponding collection flag beforehand.
 
-### 5.4. Không dùng snapshot để điều khiển synchronization
+### 5.4. Do Not Use Snapshots to Control Synchronization
 
-Không viết “nếu ThreadInfo báo RUNNABLE thì gửi interrupt” hoặc “nếu lockOwnerId cố định thì kill thread”. Snapshot là để **quan sát/troubleshoot**; quyền sở hữu lock và trạng thái có thể thay đổi ngay sau phép đo. Quản lý vòng đời threads phải dựa trên structured concurrency, cancellation, futures, executor shutdown và synchronization contracts, không dựa trên dữ liệu giám sát đọc muộn.
+Do not write logic such as "if `ThreadInfo` reports `RUNNABLE`, send interrupt" or "if `lockOwnerId` stays fixed, kill the thread". Snapshots are for **observation/troubleshooting**; lock ownership and thread state can change immediately after measurement. Thread lifecycle management must rely on structured concurrency, cancellation, futures, executor shutdown, and synchronization contracts—not stale monitoring reads.
 
-## 6. Thread dumps và giới hạn chi phí
+## 6. Thread Dumps and Cost Limits
 
 ```java
 ThreadInfo[] dump =
         bean.dumpAllThreads(false, false, 8);
 ```
 
-Trong JDK 10+ overload ba tham số có `maxDepth`, thích hợp để bounded diagnostics. Các flag false yêu cầu không lấy owned locks; nếu cần lock details, kiểm tra capabilities và chỉ bật khi chẩn đoán.
+In JDK 10+, the three-parameter overload accepts `maxDepth`, suitable for bounded diagnostics. The `false` flags request not to collect owned locks; if lock details are needed, check capabilities and enable only during diagnosis.
 
-`dumpAllThreads` trả **platform threads**, không bao gồm virtual threads, ngay cả khi JVM có rất nhiều virtual tasks. `dumpAllThreads(true,true)` có thể tốn chi phí hơn; không đưa vào HTTP health handler chạy mỗi giây hoặc cho user bất kỳ gọi.
+`dumpAllThreads` returns **platform threads**, excluding virtual threads, even when the JVM has many virtual tasks. `dumpAllThreads(true, true)` can be more expensive; do not place it in an HTTP health handler running every second or expose it to arbitrary users.
 
-Hướng dẫn production:
-1. Lấy những số đếm lightweight thường xuyên hơn.
-2. Chỉ lấy ThreadInfo cho một số IDs đã chọn (high CPU, nghi blocked).
-3. Giới hạn `maxDepth`, số lượng threads và tần suất snapshot.
-4. Dùng thread dump sâu khi on-call điều tra sự cố thực.
-5. Quản lý quyền đọc, retention và redaction cho stack traces, lock names, paths.
-6. Có sampling/backoff và tránh ghi quá nhiều dữ liệu trong error logs.
+Production guidelines:
+1. Collect lightweight counts more frequently.
+2. Fetch `ThreadInfo` only for selected IDs (high CPU, suspected blocked).
+3. Limit `maxDepth`, thread count, and snapshot frequency.
+4. Use deep thread dumps only when on-call engineers investigate real incidents.
+5. Enforce read permissions, retention, and redaction for stack traces, lock names, and paths.
+6. Apply sampling/backoff and avoid dumping excessive data into error logs.
 
-## 7. Thread CPU time — nanoseconds, không phải wall time
+## 7. Thread CPU Time — Nanoseconds, Not Wall Time
 
-### 7.1. Các capability flags
+### 7.1. Capability Flags
 
-`ThreadMXBean` có:
-- `isThreadCpuTimeSupported()`: JVM hỗ trợ CPU time **cho platform threads bất kỳ**?
-- `isCurrentThreadCpuTimeSupported()`: JVM hỗ trợ current platform thread CPU/user time?
-- `isThreadCpuTimeEnabled()`: CPU-time measurement đang enabled hay không?
-- `setThreadCpuTimeEnabled(boolean)`: bật/tắt một khả năng tùy chọn, có thể **tốn chi phí**.
+`ThreadMXBean` provides:
+- `isThreadCpuTimeSupported()`: Does the JVM support CPU time **for any platform thread**?
+- `isCurrentThreadCpuTimeSupported()`: Does the JVM support CPU/user time for the current platform thread?
+- `isThreadCpuTimeEnabled()`: Is CPU-time measurement currently enabled?
+- `setThreadCpuTimeEnabled(boolean)`: Enables/disables an optional capability, which can be **expensive**.
 
-Không được mặc định mọi JVM đều bật CPU measurement. Trước khi gọi method có thể ném `UnsupportedOperationException`, kiểm tra support flag phù hợp.
+Do not assume every JVM enables CPU measurement by default. Before calling a method that may throw `UnsupportedOperationException`, check the appropriate support flag.
 
-### 7.2. Các phép đo
+### 7.2. Measurements
 
 ```java
 long cpuNanos = bean.getThreadCpuTime(platformThreadId);
 long userNanos = bean.getThreadUserTime(platformThreadId);
 ```
 
-Là **nanoseconds** CPU đã tiêu thụ; giá trị có precision nanoseconds nhưng **không được hứa accuracy nanoseconds**. User time là phần CPU trong user mode nếu provider phân biệt user/system; total CPU gồm user+system.
+These are **nanoseconds** of CPU consumed; the values have nanosecond precision, **not guaranteed nanosecond accuracy**. User time is the portion of CPU time spent in user mode if the provider distinguishes user/system; total CPU includes user + system.
 
-**Không nhầm**:
-- CPU time 10 ms với request latency 10 ms.
-- `ThreadInfo.getBlockedTime` 10 **milliseconds** với `getThreadCpuTime` 10 **nanoseconds**.
-- CPU time của platform carrier với CPU time được phân bổ chính xác cho từng virtual task.
+**Do not confuse**:
+- 10 ms of CPU time with 10 ms of request latency.
+- `ThreadInfo.getBlockedTime` in **milliseconds** with `getThreadCpuTime` in **nanoseconds**.
+- CPU time of a carrier platform thread with CPU time accurately attributed to each virtual task.
 
-CPU time là tích lũy theo thread; để ước lượng tỷ lệ sử dụng CPU trên một interval:
+CPU time is cumulative per thread; to estimate CPU utilization over an interval:
 ```text
 cpuDeltaNanos = cpuNanos(t2) - cpuNanos(t1)
 wallDeltaNanos = t2 - t1
 cpuRatio = cpuDeltaNanos / wallDeltaNanos
 ```
 
-Đây là **công thức ước lượng**, không đảm bảo một con số “% hệ thống” trực tiếp. Nếu thread terminate, ID bị reuse hoặc CPU measurement bị reset/bật giữa hai lần đo, delta có thể không dùng được. Nhiều CPU cores, scheduling, sample interval và permission/capability ảnh hưởng diễn giải. Nếu muốn percent process-level, dùng các metrics phù hợp với CPU/process khác.
+This is an **estimation formula**, not a guarantee of a direct "system %" figure. If the thread terminates, its ID is reused, or CPU measurement is reset/toggled between the two readings, the delta may be invalid. Multiple CPU cores, scheduling, sample interval, and permissions/capabilities affect interpretation. For process-level percentages, use appropriate CPU/process metrics instead.
 
-### 7.3. Giá trị `-1` và lỗi
+### 7.3. `-1` Return Value and Errors
 
-`getThreadCpuTime(id)`/`getThreadUserTime(id)` trả `-1` khi:
-- ID là virtual thread.
-- Thread đó không tồn tại hoặc đã chết.
-- CPU measurement bị disable.
-- Một số khả năng không có hoặc bị hạn chế theo contract.
+`getThreadCpuTime(id)` / `getThreadUserTime(id)` returns `-1` when:
+- The ID belongs to a virtual thread.
+- The thread does not exist or has terminated.
+- CPU measurement is disabled.
+- Certain capabilities are unavailable or restricted by contract.
 
-Nếu JVM **không hỗ trợ** tính năng cho thread được yêu cầu, method có thể ném `UnsupportedOperationException` thay vì trả `-1`. **Đừng chuyển `-1` thành CPU=0**; 0 là phép đo hợp lệ, -1 nghĩa **không có dữ liệu**.
+If the JVM **does not support** the feature for the requested thread, the method may throw `UnsupportedOperationException` instead of returning `-1`. **Never convert `-1` into `CPU = 0`**; `0` is a valid measurement, while `-1` means **no data available**.
 
-### 7.4. Tránh thay global setting trong production
+### 7.4. Avoid Changing Global Settings in Production
 
-`setThreadCpuTimeEnabled(true)` là thay đổi behavior của ThreadMXBean ở phạm vi JVM. Không nên bật/tắt theo request của một dashboard hoặc khi mỗi alert nổ; việc thay đổi có thể ảnh hưởng chi phí và consumers khác.
+`setThreadCpuTimeEnabled(true)` changes `ThreadMXBean` behavior across the entire JVM. It should not be toggled per dashboard request or whenever an alert fires; changing it can affect overhead and other consumers.
 
-Nếu cần thử trong một chương trình độc lập, ghi nhớ giá trị ban đầu, chỉ bật khi supported rồi **khôi phục trong `finally`**. Nhưng khôi phục cũng không “undo” mọi số liệu đã được tính trong khoảng thời gian test.
+If you need to test it in a standalone program, save the initial value, enable only when supported, and **restore it in `finally`**. Note that restoring does not "undo" metrics already accumulated during the test window.
 
-## 8. Thread contention monitoring — blocked/waited time
+## 8. Thread Contention Monitoring — Blocked/Waited Time
 
-`isThreadContentionMonitoringSupported()` cho biết VM có hỗ trợ đo contention không. Khi enabled:
-- `getBlockedCount()`: số lần thread bị chặn khi vào/reenter object monitor.
-- `getWaitedCount()`: số lần thread chờ notification/timing theo các trường hợp được JVM theo dõi.
-- `getBlockedTime()`: tổng **milliseconds** thread chờ object monitor từ khi contention measurement được bật.
-- `getWaitedTime()`: tổng **milliseconds** chờ theo cơ chế do JDK mô tả.
+`isThreadContentionMonitoringSupported()` indicates whether the VM supports contention measurement. When enabled:
+- `getBlockedCount()`: number of times the thread blocked entering or re-entering an object monitor.
+- `getWaitedCount()`: number of times the thread waited for notification/timing across JVM-tracked cases.
+- `getBlockedTime()`: total **milliseconds** the thread waited for an object monitor since contention measurement was enabled.
+- `getWaitedTime()`: total **milliseconds** waited under the mechanisms defined by the JDK.
 
-`getBlockedTime()` và `getWaitedTime()` trả **`-1` khi contention monitoring disabled**. Không suy `-1` là “chưa từng blocked”. Khi bật lại monitoring, tích lũy thời gian có thể được reset theo contract; một số counts tiếp tục là số lần lũy kế.
+`getBlockedTime()` and `getWaitedTime()` return **`-1` when contention monitoring is disabled**. Do not interpret `-1` as "never blocked". When re-enabling monitoring, accumulated times may be reset per contract; certain counts continue to be cumulative totals.
 
-### 8.1. Mẫu guard
+### 8.1. Guard Pattern
 
 ```java
 if (bean.isThreadContentionMonitoringSupported()) {
@@ -317,17 +317,17 @@ if (bean.isThreadContentionMonitoringSupported()) {
 }
 ```
 
-Đây là snippet, không tự bật/tắt trên JVM production. Nếu cần quyết định bật thật, hãy kiểm soát từ configuration/startup và đo overhead.
+This is a snippet; do not toggle it on production JVMs ad hoc. If you decide to enable it for real, control it via configuration/startup and measure overhead.
 
-### 8.2. Contention time không phải toàn bộ latency
+### 8.2. Contention Time Is Not Total Latency
 
-Một thread có thể ngủ, chờ socket I/O, chờ database, chờ condition, đợi queue, hoặc bị OS preempt. `getBlockedTime()` chỉ đo phạm vi **object monitor contention** theo API, không phải toàn bộ thời gian request trì hoãn hay tất cả công cụ synchronization.
+A thread may sleep, wait on socket I/O, wait on a database, wait on a condition, wait on a queue, or be preempted by the OS. `getBlockedTime()` only measures **object monitor contention** within the API's scope, not total request delay or all synchronization primitives.
 
-Đừng đổ lỗi cho “lock contention” chỉ vì request chậm mà không có số liệu blockCount/blockTime tương ứng.
+Do not blame "lock contention" just because a request is slow without corresponding `blockedCount`/`blockedTime` data.
 
-## 9. Object monitor và ownable synchronizer
+## 9. Object Monitors and Ownable Synchronizers
 
-### 9.1. Object monitor — `synchronized`
+### 9.1. Object Monitor — `synchronized`
 
 ```java
 synchronized (lock) {
@@ -335,31 +335,31 @@ synchronized (lock) {
 }
 ```
 
-Một platform thread chờ vào vùng `synchronized` có `Thread.State.BLOCKED`. `ThreadInfo` có thể cung cấp `getLockInfo()`, `getLockOwnerId()`, `getLockOwnerName()` và danh sách `MonitorInfo` mà owner giữ.
+A platform thread waiting to enter a `synchronized` region has `Thread.State.BLOCKED`. `ThreadInfo` can provide `getLockInfo()`, `getLockOwnerId()`, `getLockOwnerName()`, and the list of `MonitorInfo` instances held by the owner.
 
-Khi lấy monitor details cần `isObjectMonitorUsageSupported()` và request `lockedMonitors=true`. Sử dụng chi tiết để xác định **điểm tranh chấp** và critical section, không can thiệp trực tiếp vào monitor.
+Fetching monitor details requires `isObjectMonitorUsageSupported()` and requesting `lockedMonitors=true`. Use these details to identify **contention hotspots** and critical sections, not to interfere directly with monitors.
 
-### 9.2. Ownable synchronizer — `ReentrantLock`
+### 9.2. Ownable Synchronizer — `ReentrantLock`
 
-`java.util.concurrent.locks.ReentrantLock` là một `AbstractOwnableSynchronizer` có owner thread. Nó không phải Java object monitor của `synchronized`, nên:
-- `findMonitorDeadlockedThreads()` chỉ tìm deadlock **object monitors**.
-- `findDeadlockedThreads()` có thể tìm cả monitors **và ownable synchronizers**, nếu JVM hỗ trợ `isSynchronizerUsageSupported()`.
-- Khi chụp lock details, dùng `lockedSynchronizers=true` để lấy `LockInfo` tương ứng.
+`java.util.concurrent.locks.ReentrantLock` is backed by an `AbstractOwnableSynchronizer` that tracks an owner thread. It is not a Java object monitor from `synchronized`, so:
+- `findMonitorDeadlockedThreads()` finds deadlocks involving **object monitors only**.
+- `findDeadlockedThreads()` can find both monitors **and ownable synchronizers**, if the JVM supports `isSynchronizerUsageSupported()`.
+- When capturing lock details, pass `lockedSynchronizers=true` to retrieve the corresponding `LockInfo` entries.
 
-Nhiều cơ chế đồng bộ khác nhau không nhất thiết nằm trong hai nhóm có thể giám sát này. Không suy `findDeadlockedThreads()==null` nghĩa toàn bộ chương trình không thể treo.
+Many other synchronization mechanisms do not fall into these two monitorable categories. Do not infer from `findDeadlockedThreads() == null` that the entire program cannot hang.
 
-## 10. Deadlock detection và giới hạn
+## 10. Deadlock Detection and Limits
 
-### 10.1. Hai API cần chọn đúng
+### 10.1. Choosing Between the Two APIs
 
-| Method | Phạm vi deadlock | Virtual threads |
+| Method | Deadlock scope | Virtual threads |
 | --- | --- | --- |
-| `findMonitorDeadlockedThreads()` | Chu trình platform threads chờ **object monitors** | Không tìm vòng có virtual |
-| `findDeadlockedThreads()` | Chu trình platform threads chờ monitors hoặc **ownable synchronizers** | Không tìm vòng có virtual |
+| `findMonitorDeadlockedThreads()` | Cycles of platform threads waiting on **object monitors** | Does not detect cycles involving virtual threads |
+| `findDeadlockedThreads()` | Cycles of platform threads waiting on monitors or **ownable synchronizers** | Does not detect cycles involving virtual threads |
 
-`findDeadlockedThreads()` có thể ném `UnsupportedOperationException` nếu JVM không hỗ trợ monitoring ownable synchronizers. Method chỉ dành cho **troubleshooting**, chi phí có thể đáng kể.
+`findDeadlockedThreads()` may throw `UnsupportedOperationException` if the JVM does not support ownable synchronizer monitoring. The method is meant strictly for **troubleshooting** and can carry significant cost.
 
-### 10.2. Ví dụ tình huống
+### 10.2. Scenario Example
 
 ```text
 Platform A owns ReentrantLock L1, waits for L2
@@ -370,24 +370,24 @@ findDeadlockedThreads(): returns both IDs
 findMonitorDeadlockedThreads(): does not return this cycle
 ```
 
-Chương trình Java 21 trong bài dựng đúng tình huống này với `lockInterruptibly()`, phát hiện hai IDs, rồi `interrupt()` cả hai và `join()` để giải phóng locks.
+The Java 21 program in this lesson builds this exact scenario using `lockInterruptibly()`, detects both IDs, and then calls `interrupt()` on both and `join()` to release the locks.
 
-**Lưu ý đặc biệt:** Đoạn mã tạo deadlock là **fixture có giới hạn trong JVM test riêng**, không dùng trong production. Không tạo deadlock bằng hai `synchronized` không thể interrupt rồi để lại process bị treo. `ReentrantLock.lockInterruptibly` cho phép dừng vòng chờ thử nghiệm sạch sẽ.
+**Special note:** The deadlock-creating code is a **bounded fixture in an isolated test JVM**, not for production use. Do not create deadlocks using two uninterruptible `synchronized` blocks and leave the process hanging. `ReentrantLock.lockInterruptibly` allows terminating the test wait cycle cleanly.
 
-### 10.3. Phát hiện deadlock không tự sửa deadlock
+### 10.3. Detecting Deadlocks Does Not Fix Deadlocks
 
-`findDeadlockedThreads` chỉ trả IDs. Nó không:
-- Tự nhả locks.
-- Ưu tiên một thread hoặc hủy request.
-- Giải quyết tất cả application-level waits.
-- Nhìn thấy deadlocks có virtual threads trong cycle.
-- Chứng minh an toàn khi không tìm thấy cycle ở một snapshot.
+`findDeadlockedThreads` only returns IDs. It does not:
+- Automatically release locks.
+- Prioritize a thread or cancel requests.
+- Resolve all application-level waits.
+- See deadlocks that include virtual threads in the cycle.
+- Prove safety when no cycle is found in a single snapshot.
 
-Giải pháp thật phải sửa lock ordering, giảm nested locks, có timeouts/cancellation, thiết kế state ownership và kiểm thử concurrency.
+Real fixes require correcting lock ordering, reducing nested locks, using timeouts/cancellation, designing clear state ownership, and concurrency testing.
 
-## 11. Dùng JMX để giám sát ThreadMXBean
+## 11. Using JMX to Monitor ThreadMXBean
 
-Platform JMX cho phép raw client đọc:
+Platform JMX allows raw clients to read:
 ```java
 MBeanServer server = ManagementFactory.getPlatformMBeanServer();
 ObjectName on = new ObjectName("java.lang:type=Threading");
@@ -395,7 +395,7 @@ ObjectName on = new ObjectName("java.lang:type=Threading");
 Integer count = (Integer) server.getAttribute(on, "ThreadCount");
 ```
 
-Với operation `getThreadInfo`, giá trị `ThreadInfo` được ánh xạ qua Open Types:
+For the `getThreadInfo` operation, `ThreadInfo` is mapped via Open Types:
 
 ```java
 Object raw = server.invoke(
@@ -407,99 +407,99 @@ ThreadInfo converted =
         ThreadInfo.from((CompositeData) raw);
 ```
 
-Hai snippets cần imports và biến `platformId` còn sống. Tham số signature dùng `"long"`/`"int"` theo raw method signature. Nếu ID đã chết hoặc virtual, kết quả có thể null — phải kiểm tra trước khi cast.
+Both snippets require imports and a live `platformId` variable. Parameter signatures use `"long"`/`"int"` matching the raw method signature. If the ID is dead or virtual, the result can be `null`—check before casting.
 
-Điều này cho phép công cụ JMX không biết application-specific class vẫn đọc state/thread metadata. Tuy nhiên, **JMX remote connector** là một attack surface riêng: cần auth/TLS/authorization/firewall và bảo vệ diagnostic data.
+This allows JMX tools unaware of application-specific classes to read thread state and metadata. However, a **JMX remote connector** is its own attack surface: require auth/TLS/authorization/firewalling and protect diagnostic data.
 
-## 12. Quan sát virtual threads bằng công cụ đúng
+## 12. Observing Virtual Threads with the Right Tools
 
-Kể từ Java 21, JDK có công cụ riêng cho virtual threads. **Không thay `ThreadMXBean` bằng cách trộn virtual threads vào `getAllThreadIds`** hoặc tự coi carrier count là virtual count.
+Since Java 21, the JDK provides dedicated tools for virtual threads. **Do not replace `ThreadMXBean` by mixing virtual threads into `getAllThreadIds`** or treat carrier count as virtual thread count.
 
 ### 12.1. `jcmd Thread.dump_to_file`
 
-Theo tài liệu Oracle JDK 26, có thể dump **platform và virtual threads** bằng:
+According to Oracle JDK 26 documentation, you can dump **platform and virtual threads** using:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=json threads.json
 ```
 
-`<pid>` là PID thật của JVM đang chẩn đoán (thay bằng số cụ thể khi chạy); đây là **lệnh vận hành**, không phải lệnh dùng trực tiếp trong fixture. Trên JVM/OS phù hợp cần quyền attach tương ứng và đường dẫn output có thể ghi. JSON thuận tiện cho tooling; `-format=plain` cũng được JDK 26 `jcmd` mô tả.
+`<pid>` is the actual PID of the JVM being diagnosed (replace with the real number when running); this is an **operational command**, not a command used directly inside the fixture. On a supported JVM/OS, appropriate attach permissions and a writable output path are required. JSON is convenient for tooling; `-format=plain` is also documented in JDK 26 `jcmd`.
 
-Cần phân biệt:
-- `jcmd <pid> Thread.print` chủ yếu liệt kê platform threads và **các mounted virtual threads**, không phải toàn bộ virtual tasks đang unmounted.
-- `Thread.dump_to_file` liệt kê **cả platform và virtual threads**, nhưng là observation không phải **một snapshot toàn cục nhất quán** và không tự chạy deadlock detection.
-- Thu thập dump có thể lớn và chứa tên luồng, stack, path hoặc thông tin nhạy cảm. Chỉ cấp quyền cho on-call/operations có thẩm quyền, giới hạn retention.
+Important distinctions:
+- `jcmd <pid> Thread.print` mainly lists platform threads and **mounted virtual threads**, not all unmounted virtual tasks.
+- `Thread.dump_to_file` lists **both platform and virtual threads**, but it is an observation rather than **a globally consistent snapshot**, and it does not perform deadlock detection.
+- Collected dumps can be large and contain thread names, stacks, paths, or sensitive information. Restrict access to authorized on-call/operations staff and enforce retention limits.
 
 ### 12.2. `VirtualThreadSchedulerMXBean` — JDK 24+
 
-Đây là API **`jdk.management.VirtualThreadSchedulerMXBean`**, có từ **JDK 24**, không phải `java.lang.management.ThreadMXBean`. Nó được đăng ký ở:
+This is the **`jdk.management.VirtualThreadSchedulerMXBean`** API, introduced in **JDK 24**, not `java.lang.management.ThreadMXBean`. It is registered under:
 
 ```text
 jdk.management:type=VirtualThreadScheduler
 ```
 
-Thông tin khả dụng:
-- `getParallelism()`: target parallelism của scheduler.
-- `getPoolSize()`: số platform workers mà scheduler đã tạo và chưa terminate, có thể `-1` nếu unknown.
-- `getMountedVirtualThreadCount()`: ước lượng số virtual threads đang mounted, có thể `-1`.
-- `getQueuedVirtualThreadCount()`: ước lượng queue, có thể `-1`.
-- `setParallelism(int)`: **thay đổi scheduler**; không gọi khi chỉ muốn quan sát.
+Available metrics:
+- `getParallelism()`: target parallelism of the scheduler.
+- `getPoolSize()`: number of platform workers the scheduler has created that have not terminated; may return `-1` if unknown.
+- `getMountedVirtualThreadCount()`: estimate of mounted virtual threads; may return `-1`.
+- `getQueuedVirtualThreadCount()`: estimate of queued virtual threads; may return `-1`.
+- `setParallelism(int)`: **mutates the scheduler**; do not call when only observing.
 
-**Không suy từ `getPoolSize()` có chính xác bao nhiêu virtual threads đang tồn tại**; đây là số platform threads của scheduler, không phải số virtual tasks. Queued/mounted counts là estimates theo API. Bài có chương trình JDK 24 nhỏ để test scheduler API mà **chỉ đọc**.
+**Do not infer from `getPoolSize()` exactly how many virtual threads exist**; this is the count of scheduler platform threads, not virtual tasks. Queued/mounted counts are estimates per the API. This lesson includes a small JDK 24 program to test the scheduler API in **read-only** mode.
 
 ### 12.3. JDK Flight Recorder (JFR)
 
-JFR có các sự kiện hữu ích tùy cấu hình/runtime, ví dụ:
-- `jdk.VirtualThreadStart` và `jdk.VirtualThreadEnd`.
+JFR provides useful events depending on configuration and runtime, for example:
+- `jdk.VirtualThreadStart` and `jdk.VirtualThreadEnd`.
 - `jdk.VirtualThreadPinned`.
 - `jdk.VirtualThreadSubmitFailed`.
 
-Không mặc định mọi event được bật hoặc có cùng threshold ở mọi cấu hình JFR. Nên xác minh JDK 26 runtime, recording settings, event settings và retention. JFR hữu ích khi cần đo **vòng đời/sự kiện virtual threads**, thay vì dùng `ThreadMXBean.getThreadCount` làm proxy.
+Do not assume every event is enabled or shares the same threshold across all JFR configurations. Verify the JDK 26 runtime, recording settings, event settings, and retention. JFR is helpful when you need to measure **virtual thread lifecycle/events** instead of using `ThreadMXBean.getThreadCount` as a proxy.
 
-## 13. Nguyên tắc sampling và chi phí
+## 13. Sampling Principles and Overhead
 
-### 13.1. Tầng nhẹ — định kỳ
+### 13.1. Lightweight Tier — Periodic
 
-Với mỗi lần scrape nhẹ:
+For each lightweight scrape:
 - `getThreadCount()`.
 - `getDaemonThreadCount()`.
-- `getPeakThreadCount()` nhưng **không reset** tự tiện.
+- `getPeakThreadCount()`, **without resetting** it arbitrarily.
 - `getTotalStartedThreadCount()`.
-- Các JVM/OS CPU metrics phù hợp nếu cần theo dõi process tổng thể.
+- Appropriate JVM/OS CPU metrics if overall process tracking is needed.
 
-Đặt sampling interval phù hợp tải và mục tiêu quan sát. Nếu thread pool chạm ngưỡng, cần so sánh cùng queue size, request rate, blocked tasks và thời gian phản hồi trước khi kết luận leak.
+Set the sampling interval according to load and observability goals. If a thread pool hits its limit, compare alongside queue size, request rate, blocked tasks, and response times before concluding there is a leak.
 
-### 13.2. Tầng chẩn đoán — khi có tín hiệu
+### 13.2. Diagnostic Tier — On Signal
 
-Khi có dấu hiệu bất thường:
-1. Lấy `getAllThreadIds()` và một tập IDs có giới hạn.
-2. Lấy `getThreadInfo(ids, 8)` để xem trạng thái/stack ngắn.
-3. Chỉ thu chi tiết monitors/synchronizers khi capability hỗ trợ và có giá trị điều tra.
-4. Nếu nghi deadlock, dùng API tương ứng, có timeout và logging an toàn.
-5. Với virtual workloads, dùng `jcmd Thread.dump_to_file` hoặc JFR thay vì ThreadMXBean.
-6. Ghi nhận timestamp, build JDK, process identity, deployment version và sampling context.
+When anomalies occur:
+1. Fetch `getAllThreadIds()` and take a bounded subset of IDs.
+2. Fetch `getThreadInfo(ids, 8)` to inspect states and short stacks.
+3. Collect monitor/synchronizer details only when capabilities are supported and investigation warrants it.
+4. If a deadlock is suspected, invoke the appropriate API with timeouts and safe logging.
+5. For virtual workloads, use `jcmd Thread.dump_to_file` or JFR instead of `ThreadMXBean`.
+6. Record timestamp, JDK build, process identity, deployment version, and sampling context.
 
-### 13.3. Không coi stack trace là public metrics
+### 13.3. Do Not Treat Stack Traces as Public Metrics
 
-Stack traces có thể mang:
-- Tên methods/classes nội bộ.
-- File paths, package names.
-- Dữ liệu từ class names/tasks và message.
-- Thông tin lock identities/owners và timing.
+Stack traces can expose:
+- Internal method/class names.
+- File paths and package names.
+- Data embedded in class/task names and messages.
+- Lock identities/owners and timing information.
 
-Không xuất thẳng thread dump trên public `/health` hoặc logs không có access control. Khi cần export, định nghĩa retention, masking, compressed storage và audit. Mọi probes phải giới hạn tổng số threads và size output.
+Never expose raw thread dumps on public `/health` endpoints or uncontrolled logs. When exporting is necessary, define retention, masking, compressed storage, and auditing. Every probe must bound total thread count and output size.
 
-## 14. Chương trình cơ bản tương thích Java 17
+## 14. Java 17-Compatible Basic Program
 
-File `PlatformThreadBasic17.java` kiểm tra phần **platform thread** mà không cần API virtual threads. Nó:
-- Lấy ThreadMXBean.
-- Kiểm tra platform thread count và IDs có giá trị.
-- Kiểm tra thứ tự của `getThreadInfo(ids,0)`.
-- Xác nhận depth 0 không có stack frames.
-- Không gọi `Thread.getId()` đã bị deprecated trên JDK mới.
-- Không thay global CPU/contention state và không mở remote JMX.
+The file `PlatformThreadBasic17.java` tests the **platform thread** portion without requiring virtual thread APIs. It:
+- Obtains `ThreadMXBean`.
+- Verifies positive platform thread count and valid IDs.
+- Verifies index alignment of `getThreadInfo(ids, 0)`.
+- Confirms depth 0 yields zero stack frames.
+- Does not call `Thread.getId()`, which is deprecated on newer JDKs.
+- Does not mutate global CPU/contention state and does not open remote JMX.
 
-### 14.1. Toàn bộ file `PlatformThreadBasic17.java`
+### 14.1. Complete `PlatformThreadBasic17.java` File
 
 
 ```java
@@ -541,14 +541,14 @@ public final class PlatformThreadBasic17 {
 }
 ```
 
-### 14.2. Chạy trên JDK 17 trở lên
+### 14.2. Running on JDK 17 and Above
 
 ```bash
 javac --release 17 -encoding UTF-8 PlatformThreadBasic17.java
 java PlatformThreadBasic17
 ```
 
-Stdout đã xác minh trên OpenJDK 24:
+Stdout verified on OpenJDK 24:
 
 ```text
 PASS bean-present
@@ -560,38 +560,38 @@ PASS zero-stack-depth
 passed=6
 ```
 
-Bộ test không giả định có tên thread, tổng số threads, thời gian CPU hay monitor cụ thể của hệ điều hành. Do threads có thể kết thúc giữa các phép đọc, code chỉ yêu cầu **có ít nhất một ThreadInfo còn sống** chứ không đòi mọi ID trong snapshot đều còn sống.
+This test suite makes no assumptions about specific thread names, total thread counts, CPU times, or OS monitors. Because threads can terminate between reads, the code only requires **at least one live `ThreadInfo`** rather than demanding every ID in the snapshot remain alive.
 
-## 15. Chương trình Java 21: 79 kiểm thử platform vs virtual, CPU và deadlock
+## 15. Java 21 Program: 79 Checks on Platform vs. Virtual, CPU, and Deadlocks
 
-Vì cần dùng `Thread.ofVirtual` và `Thread.threadId` hiện hành, file `PlatformThreadMXBeanDemo.java` đặt baseline **Java 21** (không tương thích `--release 17`). Trong một JVM thử nghiệm riêng, chương trình:
+Because it uses current APIs `Thread.ofVirtual` and `Thread.threadId`, the file `PlatformThreadMXBeanDemo.java` sets a **Java 21** baseline (incompatible with `--release 17`). Inside an isolated test JVM, the program:
 
-1. Lấy chuẩn `ThreadMXBean` và xác minh `java.lang:type=Threading`.
-2. Khởi chạy một platform thread và một virtual thread, giữ chúng sống bằng `CountDownLatch`.
-3. Xác minh ID platform nằm trong `getAllThreadIds` và ID virtual **không nằm**.
-4. Kiểm tra `getThreadInfo` của platform có dữ liệu, virtual trả null.
-5. Kiểm tra array alignment với ID platform/virtual/missing.
-6. Kiểm tra độ sâu stack `0`/`5` và bounded `dumpAllThreads(...,4)`.
-7. Đọc platform MBeanServer raw `ThreadCount` và `ThreadInfo` dạng `CompositeData`, dựng lại bằng `ThreadInfo.from`.
-8. Chỉ đo CPU time nếu JVM hỗ trợ, khôi phục trạng thái enabled ban đầu.
-9. Chỉ bật contention timing trong JVM test nếu supported; khôi phục trong `finally`.
-10. Tạo một thread giữ object monitor và một platform thread khác bị `BLOCKED`; xác minh owner ID/name và `MonitorInfo` nếu supported.
-11. Tạo **deadlock có thể hủy bằng interrupt** với hai `ReentrantLock`, cho `findDeadlockedThreads` phát hiện và kiểm tra `findMonitorDeadlockedThreads` không nhầm loại khóa.
-12. Giải phóng monitor, interrupt/join deadlock fixture và dọn cả platform/virtual worker.
-13. Xác minh ThreadInfo của worker platform đã terminate là null.
-14. In kết quả **79/79 assertions PASS** trên OpenJDK24.
+1. Obtains standard `ThreadMXBean` and verifies `java.lang:type=Threading`.
+2. Launches one platform thread and one virtual thread, keeping both alive with a `CountDownLatch`.
+3. Verifies the platform ID is in `getAllThreadIds` and the virtual ID is **excluded**.
+4. Checks `getThreadInfo` returns data for the platform thread and `null` for the virtual thread.
+5. Verifies array alignment with platform/virtual/missing IDs.
+6. Verifies stack depths `0`/`5` and bounded `dumpAllThreads(..., 4)`.
+7. Reads raw `ThreadCount` and `ThreadInfo` as `CompositeData` from the platform `MBeanServer`, reconstructing with `ThreadInfo.from`.
+8. Measures CPU time only if supported by the JVM, restoring the initial enabled state.
+9. Enables contention timing inside the test JVM only if supported; restores it in `finally`.
+10. Creates a thread holding an object monitor and another platform thread in `BLOCKED`; verifies owner ID/name and `MonitorInfo` if supported.
+11. Creates an **interruptible deadlock** with two `ReentrantLock` instances, lets `findDeadlockedThreads` detect it, and verifies `findMonitorDeadlockedThreads` does not confuse lock types.
+12. Releases the monitor, interrupts/joins the deadlock fixture, and cleans up both platform and virtual workers.
+13. Verifies `ThreadInfo` of the terminated platform worker is `null`.
+14. Prints **79/79 assertions PASS** on OpenJDK 24.
 
-### 15.1. Chỉ dùng trong JVM test riêng
+### 15.1. For Isolated Test JVMs Only
 
-Fixture cố ý bật tùy chọn đo CPU/contention nếu được hỗ trợ để xác minh behavior, và cố ý tạo deadlock tạm thời để test detection. Đây **không phải mã monitoring production để copy chạy trong mọi request**. Test:
-- Không sử dụng network, JMX remote hoặc OS process attach.
-- Không gọi `Thread.stop()`/`Thread.suspend()`.
-- Dùng `lockInterruptibly()` để kết thúc deadlock fixture, tránh treo thread không thể cleanup.
-- Đặt timeout bounded khi chờ latch/state/deadlock.
-- Khôi phục cờ CPU/contention nếu nó đã tự bật.
-- Chỉ in tên các kiểm thử, không in stack traces hoặc tên các luồng thật khác của hệ thống.
+The fixture intentionally enables optional CPU/contention measurement if supported to verify behavior, and intentionally creates a temporary deadlock to test detection. This **is not production monitoring code to copy into every request**. The test:
+- Does not use networking, remote JMX, or OS process attach.
+- Does not call `Thread.stop()`/`Thread.suspend()`.
+- Uses `lockInterruptibly()` to terminate the deadlock fixture, avoiding unrecoverable hung threads.
+- Sets bounded timeouts when waiting on latches/states/deadlocks.
+- Restores CPU/contention flags if it modified them.
+- Prints only check names, never stack traces or unrelated system thread names.
 
-### 15.2. Toàn bộ file `PlatformThreadMXBeanDemo.java`
+### 15.2. Complete `PlatformThreadMXBeanDemo.java` File
 
 
 ```java
@@ -1009,16 +1009,16 @@ public final class PlatformThreadMXBeanDemo {
 }
 ```
 
-### 15.3. Biên dịch và chạy
+### 15.3. Compiling and Running
 
 ```bash
 javac --release 21 -encoding UTF-8 PlatformThreadMXBeanDemo.java
 java PlatformThreadMXBeanDemo
 ```
 
-Chạy bằng JDK 21 trở lên hỗ trợ virtual threads, trên JVM có `java.management`. Fixture đã được biên dịch `--release 21` và thực thi trên **OpenJDK 24**.
+Run with JDK 21 or later supporting virtual threads, on a JVM with `java.management`. The fixture was compiled with `--release 21` and executed on **OpenJDK 24**.
 
-### 15.4. Stdout thật đã xác minh
+### 15.4. Verified Actual Stdout
 
 ```text
 PASS thread-mxbean-present
@@ -1103,31 +1103,31 @@ PASS thread-management-bean-still-available
 passed=79
 ```
 
-**Kết quả:** 79/79 PASS. Tất cả các chi tiết mang tính race trong fixture đều dùng latches và bounded retry để tránh phụ thuộc một sleep cố định. Riêng việc support metrics/lock capabilities **phụ thuộc JVM**; trên OpenJDK24 đã dùng để kiểm thử, các tính năng tương ứng có sẵn nên 79 bài kiểm tra được thực thi. Nếu chạy trên provider khác, một số nhánh có thể bỏ qua và số PASS nhỏ hơn — đó không phải là lỗi dữ liệu nếu feature thực sự unsupported.
+**Result:** 79/79 PASS. All race-sensitive details in the fixture use latches and bounded retries to avoid relying on a fixed sleep. Support for metrics and lock capabilities **depends on the JVM**; on the OpenJDK 24 runtime used for testing, the corresponding features are available so all 79 checks executed. When run on another provider, some branches may be skipped and the PASS count may be lower—this is not a data error if a feature is genuinely unsupported.
 
-### 15.5. Những điểm nên đọc lại trong mã
+### 15.5. Key Sections to Review in the Code
 
-| Nhóm test | Assertions tiêu biểu | Ý nghĩa |
+| Test group | Representative assertions | Meaning |
 | --- | --- | --- |
-| Identity | `standard-threading-objectname` | MXBean đúng platform name |
-| Dual thread kinds | `platform-in-all-thread-ids`, `virtual-excluded-from-all-thread-ids` | Không nhầm platform/virtual |
-| Snapshot | `threadinfo-virtual-null`, `threadinfo-platform-not-null` | ThreadInfo chỉ hỗ trợ platform |
-| Depth | `bounded-stack-depth`, `dump-no-lock-collections` | Kiểm soát chi phí/trường nhận |
-| Batch IDs | `batch-snapshot-alignment`, `batch-virtual-is-null` | Bảo toàn index/null |
-| Invalid inputs | `zero-id-rejected`, `negative-stack-depth-rejected` | Validation API |
-| JMX raw | `jmx-threadinfo-is-composite` | Open Data được dùng qua MBeanServer |
-| CPU | `platform-cpu-nanos-nonnegative`, `virtual-cpu-not-reported` | CPU time không áp cho virtual |
-| Contention | `blocked-millis-nonnegative` | Có guard capability và enabled |
-| Object monitor | `blocked-lock-owner-platform-id`, `locked-monitor-held-by-owner` | Phân tích khóa `synchronized` |
-| Ownable deadlock | `ownable-synchronizer-deadlock-detected` | ReentrantLock cycle |
-| Monitor-only check | `monitor-only-excludes-reentrantlock-cycle` | Hai deadlock APIs không tương đương |
-| Cleanup | `deadlock-fixture-interruptibly-cleaned`, `post-termination-threadinfo-null` | Không để JVM test bị treo |
+| Identity | `standard-threading-objectname` | MXBean matches standard platform name |
+| Dual thread kinds | `platform-in-all-thread-ids`, `virtual-excluded-from-all-thread-ids` | Do not confuse platform/virtual |
+| Snapshot | `threadinfo-virtual-null`, `threadinfo-platform-not-null` | `ThreadInfo` supports platform threads only |
+| Depth | `bounded-stack-depth`, `dump-no-lock-collections` | Controls cost and returned fields |
+| Batch IDs | `batch-snapshot-alignment`, `batch-virtual-is-null` | Preserves index alignment/nulls |
+| Invalid inputs | `zero-id-rejected`, `negative-stack-depth-rejected` | API validation |
+| Raw JMX | `jmx-threadinfo-is-composite` | Open Data served through `MBeanServer` |
+| CPU | `platform-cpu-nanos-nonnegative`, `virtual-cpu-not-reported` | CPU time does not apply to virtual threads |
+| Contention | `blocked-millis-nonnegative` | Guarded by capability and enabled checks |
+| Object monitor | `blocked-lock-owner-platform-id`, `locked-monitor-held-by-owner` | `synchronized` lock analysis |
+| Ownable deadlock | `ownable-synchronizer-deadlock-detected` | `ReentrantLock` cycle |
+| Monitor-only check | `monitor-only-excludes-reentrantlock-cycle` | The two deadlock APIs are not equivalent |
+| Cleanup | `deadlock-fixture-interruptibly-cleaned`, `post-termination-threadinfo-null` | Does not leave the test JVM hanging |
 
-## 16. Probe JDK 24+: MXBean của virtual-thread scheduler
+## 16. JDK 24+ Probe: Virtual-Thread Scheduler MXBean
 
-Đây là **API bổ sung của JDK24** chứ không làm ThreadMXBean quan sát virtual threads. Probe chỉ **đọc** scheduler, không gọi `setParallelism()`. Để chạy source, cần JDK 24+ và module `jdk.management`.
+This is an **additional JDK 24 API** and does not make `ThreadMXBean` observe virtual threads. The probe only **reads** the scheduler without calling `setParallelism()`. Running the source requires JDK 24+ and the `jdk.management` module.
 
-### 16.1. File `VirtualScheduler24Probe.java`
+### 16.1. `VirtualScheduler24Probe.java` File
 
 
 ```java
@@ -1156,14 +1156,14 @@ public final class VirtualScheduler24Probe {
 }
 ```
 
-### 16.2. Biên dịch và chạy bằng JDK 24+
+### 16.2. Compiling and Running with JDK 24+
 
 ```bash
 javac --release 24 --add-modules jdk.management -encoding UTF-8 VirtualScheduler24Probe.java
 java --add-modules jdk.management VirtualScheduler24Probe
 ```
 
-Stdout OpenJDK24:
+OpenJDK 24 stdout:
 
 ```text
 PASS scheduler-mxbean-present
@@ -1173,254 +1173,254 @@ PASS pool-size-optional
 passed=4
 ```
 
-Đây chỉ là **4 assertions** về availability, ObjectName, target parallelism và khả năng `getPoolSize()` trả số hoặc sentinel `-1`. Nó không chứng minh số lượng virtual threads đang sống và không nên được dùng như một phép đếm virtual-thread chính xác.
+This consists of only **4 assertions** covering availability, `ObjectName`, target parallelism, and the fact that `getPoolSize()` returns a count or the `-1` sentinel. It does not prove how many virtual threads are alive and must not be used as an exact virtual-thread count.
 
-## 17. Quy trình xử lý sự cố trên production
+## 17. Production Troubleshooting Workflow
 
-### 17.1. CPU process tăng cao
+### 17.1. High Process CPU Usage
 
-1. Xác minh CPU cao là CPU process/host chứ không chỉ request latency.
-2. Xem `getThreadCount`, `getTotalStartedThreadCount` và peak để phân biệt thread churn với thread leak.
-3. Nếu `isThreadCpuTimeSupported()` và enabled, lấy CPU counters cho các platform IDs có thời gian sống đủ dài.
-4. So **delta trong một interval**; không so tích lũy từ threads với tuổi thọ khác nhau.
-5. Với virtual workloads, đừng gán CPU carrier trực tiếp cho một virtual user task.
-6. Dùng JFR/profiler/JDK diagnostics phù hợp để xem hotspots, và kiểm tra pool/queue/application metrics.
+1. Verify that high CPU is process/host CPU rather than just request latency.
+2. Inspect `getThreadCount`, `getTotalStartedThreadCount`, and peak to distinguish thread churn from a thread leak.
+3. If `isThreadCpuTimeSupported()` and enabled, collect CPU counters for platform IDs that live long enough.
+4. Compare **deltas over an interval**; do not compare cumulative totals across threads of different lifetimes.
+5. For virtual workloads, do not attribute carrier CPU directly to a single virtual user task.
+6. Use JFR/profilers/appropriate JDK diagnostics to inspect hotspots, and check pool/queue/application metrics.
 
-### 17.2. Requests bị treo
+### 17.2. Hanging Requests
 
-1. Xác định request đang chờ HTTP, database, lock, queue, I/O hay thread starvation.
-2. Lấy `ThreadInfo` bounded cho platform threads đang nghi ngờ.
-3. Xem state `BLOCKED`, lock owner và stack, không kết luận deadlock chỉ từ BLOCKED.
-4. Khi nghi lock cycle, gọi `findDeadlockedThreads` nếu supported.
-5. Nếu workload chủ yếu virtual threads, dùng `jcmd Thread.dump_to_file` để thấy virtual tasks.
-6. Trên phiên bản phù hợp, kết hợp JFR events/VirtualThreadSchedulerMXBean cho scheduler pressure.
+1. Identify whether requests are waiting on HTTP, database, locks, queues, I/O, or thread starvation.
+2. Collect bounded `ThreadInfo` for suspected platform threads.
+3. Check `BLOCKED` state, lock owner, and stack; do not conclude deadlock solely from `BLOCKED`.
+4. When a lock cycle is suspected, call `findDeadlockedThreads` if supported.
+5. If the workload relies primarily on virtual threads, use `jcmd Thread.dump_to_file` to inspect virtual tasks.
+6. On supported versions, combine JFR events / `VirtualThreadSchedulerMXBean` for scheduler pressure.
 
-### 17.3. Số thread tăng bất thường
+### 17.3. Abnormal Thread Count Growth
 
-- `getThreadCount` tăng có thể do pool size tăng, cached thread pool không giới hạn, thread leaks hoặc carrier workers. Nó **không** trực tiếp chứng minh số virtual tasks tăng.
-- `getTotalStartedThreadCount` tăng trong khi live count ổn định có thể do thread churn.
-- `getPeakThreadCount` bị reset bởi một thành phần khác có thể làm biểu đồ peak đột ngột giảm; tránh dùng reset trong hệ thống có nhiều monitoring clients.
-- Kiểm tra thread pool metrics riêng (active/queue/completed/rejected) và cấu hình executors thay vì chỉ dựa vào MXBean.
+- Increasing `getThreadCount` can result from pool growth, unbounded cached thread pools, thread leaks, or carrier workers. It does **not** directly prove virtual task count is growing.
+- Rising `getTotalStartedThreadCount` while live count stays flat indicates thread churn.
+- A `getPeakThreadCount` reset by another component can cause the peak chart to drop suddenly; avoid calling reset when multiple monitoring clients share the JVM.
+- Check thread pool-specific metrics (active/queue/completed/rejected) and executor configurations rather than relying solely on the MXBean.
 
-### 17.4. Deadlock không được phát hiện
+### 17.4. Undetected Deadlock
 
-Một `null` trả về từ `findDeadlockedThreads` **không loại trừ**:
-- Virtual-thread deadlocks (ngoài phạm vi).
-- Application-level circular waits trên futures/queues/network.
-- Starvation nhưng không có chu trình ownable monitor/lock.
-- Cycles liên quan cơ chế synchronization không được JVM hỗ trợ.
-- Race giữa thời điểm chẩn đoán và deadlock thực tế.
+A `null` return from `findDeadlockedThreads` **does not rule out**:
+- Virtual-thread deadlocks (out of scope).
+- Application-level circular waits across futures/queues/network.
+- Starvation without an ownable monitor/lock cycle.
+- Cycles involving synchronization mechanisms unsupported by the JVM.
+- A race between the diagnostic check and the actual deadlock.
 
-Hãy kết hợp timeout, diagnostics logs/JFR/dumps và code review cụ thể.
+Combine timeouts, diagnostic logs/JFR/dumps, and targeted code review.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-**1. Coi ThreadMXBean là virtual-thread counter.**  
-Sai. ThreadMXBean chỉ giám sát platform threads.
+**1. Treating `ThreadMXBean` as a virtual-thread counter.**  
+Incorrect. `ThreadMXBean` monitors platform threads only.
 
-**2. Nhầm carrier platform thread với virtual thread.**  
-Một carrier được tính như platform thread, không đại diện duy nhất cho một virtual request.
+**2. Confusing a carrier platform thread with a virtual thread.**  
+A carrier is counted as a platform thread and does not uniquely represent a single virtual request.
 
-**3. Coi `getAllThreadIds()` chứa mọi `Thread` object.**  
-Không chứa virtual IDs và chỉ thu live platform IDs tại thời điểm snapshot.
+**3. Assuming `getAllThreadIds()` contains every `Thread` object.**  
+It omits virtual IDs and captures only live platform IDs at snapshot time.
 
-**4. Mong `getThreadInfo(virtualId)` trả details.**  
-Theo Java SE26 nó trả null, kể cả virtual vẫn còn sống.
+**4. Expecting `getThreadInfo(virtualId)` to return details.**  
+Per Java SE 26, it returns `null`, even while the virtual thread is alive.
 
-**5. Dùng `getThreadInfo(id)` rồi kỳ vọng stack trace.**  
-Overload đơn chỉ lấy depth 0.
+**5. Calling `getThreadInfo(id)` and expecting a stack trace.**  
+The single-argument overload uses depth 0.
 
-**6. Quên check null cho ThreadInfo.**  
-ID có thể đã chết hoặc virtual/missing; đừng dereference ngay.
+**6. Forgetting to null-check `ThreadInfo`.**  
+An ID may have died, be virtual, or not exist; do not dereference immediately.
 
-**7. Dùng thread ID làm user ID vĩnh viễn.**  
-ID có thể được reuse sau termination.
+**7. Using thread IDs as permanent user IDs.**  
+IDs may be reused after termination.
 
-**8. So counts lấy ở hai thời điểm như atomic snapshot.**  
-Threads thay đổi đồng thời, số lượng có thể lệch.
+**8. Comparing counts from two timestamps as an atomic snapshot.**  
+Threads change concurrently, so counts may differ.
 
-**9. Quên giới hạn maxDepth.**  
-Huge stack dumps tốn chi phí và lộ dữ liệu.
+**9. Forgetting to bound `maxDepth`.**  
+Huge stack dumps are costly and leak internal data.
 
-**10. Lấy `dumpAllThreads(true,true)` liên tục mỗi giây.**  
-Rủi ro overhead trên JVM production; chỉ dùng khi cần điều tra.
+**10. Calling `dumpAllThreads(true, true)` continuously every second.**  
+Risks production JVM overhead; use only when investigating.
 
-**11. Cho rằng `RUNNABLE` đồng nghĩa 100% CPU.**  
-Không; Thread.State và CPU usage đo các khía cạnh khác nhau.
+**11. Assuming `RUNNABLE` means 100% CPU.**  
+False; `Thread.State` and CPU usage measure different things.
 
-**12. Cho rằng `BLOCKED` đồng nghĩa deadlock.**  
-Một thread chờ một monitor bình thường không phải deadlock.
+**12. Assuming `BLOCKED` means deadlock.**  
+A thread waiting normally on a monitor is not deadlocked.
 
-**13. Nhầm `getBlockedTime` milliseconds với `getThreadCpuTime` nanoseconds.**  
-Tạo biểu đồ sai đơn vị.
+**13. Confusing `getBlockedTime` milliseconds with `getThreadCpuTime` nanoseconds.**  
+Produces charts with wrong units.
 
-**14. Coi CPU `-1` là 0.**  
-`-1` là không đo được/không áp dụng, không phải không sử dụng CPU.
+**14. Treating CPU `-1` as 0.**  
+`-1` means unmeasurable/not applicable, not zero CPU usage.
 
-**15. Gọi CPU measurement không kiểm tra support flag.**  
-Có thể ném UnsupportedOperationException.
+**15. Calling CPU measurement without checking support flags.**  
+May throw `UnsupportedOperationException`.
 
-**16. Đặt `setThreadCpuTimeEnabled(true)` trong từng HTTP request.**  
-Là thay đổi global/overhead không kiểm soát.
+**16. Calling `setThreadCpuTimeEnabled(true)` on every HTTP request.**  
+An uncontrolled global change and overhead risk.
 
-**17. Quên contention monitoring có thể disabled.**  
-`getBlockedTime/getWaitedTime` trả -1 khi disabled.
+**17. Forgetting contention monitoring may be disabled.**  
+`getBlockedTime`/`getWaitedTime` return `-1` when disabled.
 
-**18. Gọi `setThreadContentionMonitoringEnabled` tùy tiện trong production.**  
-Có thể làm reset timing stats và ảnh hưởng các consumers khác.
+**18. Calling `setThreadContentionMonitoringEnabled` arbitrarily in production.**  
+Can reset timing stats and disrupt other consumers.
 
-**19. Lấy lockedMonitors khi JVM không hỗ trợ.**  
-Phải kiểm tra capability và xử lý UnsupportedOperationException.
+**19. Requesting `lockedMonitors` when unsupported by the JVM.**  
+Must check capabilities and handle `UnsupportedOperationException`.
 
-**20. Coi lockedMonitors rỗng là không dùng locks khi flag request là false.**  
-Dữ liệu chưa được thu, không phải bằng chứng.
+**20. Treating empty `lockedMonitors` as "no locks used" when the request flag was false.**  
+The data was simply not collected, not proof of no locks.
 
-**21. Dùng `findMonitorDeadlockedThreads` để tìm vòng chỉ có ReentrantLock.**  
-Cần `findDeadlockedThreads` nếu ownable synchronizers supported.
+**21. Using `findMonitorDeadlockedThreads` to find `ReentrantLock`-only cycles.**  
+Requires `findDeadlockedThreads` when ownable synchronizers are supported.
 
-**22. Nghĩ findDeadlockedThreads nhìn thấy virtual cycles.**  
-Không theo ThreadMXBean Java SE26.
+**22. Thinking `findDeadlockedThreads` detects virtual cycles.**  
+It does not, per Java SE 26 `ThreadMXBean`.
 
-**23. Tạo deadlock bằng synchronized rồi cố interrupt để thoát.**  
-Interrupt không giải phóng monitor acquire; fixture dùng ReentrantLock.lockInterruptibly.
+**23. Creating a deadlock with `synchronized` and trying to interrupt to exit.**  
+Interrupts do not break monitor entry acquisition; the fixture uses `ReentrantLock.lockInterruptibly`.
 
-**24. Reset peak mỗi lần scrape.**  
-Làm mất số liệu đỉnh dùng chung và che các incidents.
+**24. Resetting the peak on every scrape.**  
+Wipes shared peak metrics and hides incidents.
 
-**25. Không quản lý permissions của JMX remote.**  
-Một JMX endpoint không bảo vệ có thể lộ dữ liệu/cho phép operations.
+**25. Failing to lock down remote JMX permissions.**  
+An unprotected JMX endpoint can expose data and allow operations.
 
-**26. In stack traces đầy đủ vào public /health.**  
-Rò rỉ metadata nội bộ và tốn chi phí.
+**26. Printing full stack traces to public `/health`.**  
+Leaks internal metadata and adds overhead.
 
-**27. Trộn `jcmd Thread.print` với `Thread.dump_to_file`.**  
-Công cụ cho các tập virtual threads khác nhau; chọn đúng mục tiêu.
+**27. Treating `jcmd Thread.print` as equivalent to `Thread.dump_to_file`.**  
+They cover different sets of virtual threads; choose the right one for your goal.
 
-**28. Lấy VirtualThreadSchedulerMXBean poolSize làm virtual-thread count.**  
-Pool size là platform workers, không phải virtual instances.
+**28. Using `VirtualThreadSchedulerMXBean` `poolSize` as the virtual-thread count.**  
+Pool size is the number of platform workers, not virtual instances.
 
-**29. Dùng API JDK24+ trong project build --release 17.**  
-Không biên dịch; tách Java17/21/24 fixtures theo đúng version.
+**29. Using JDK 24+ APIs in a project built with `--release 17`.**  
+Will not compile; separate Java 17/21/24 fixtures by target version.
 
-**30. Tin stdout của demo là thuộc tính chung của mọi JVM.**  
-Các capabilities/CPU time/daemon counts khác nhau theo provider và runtime; code production cần guards.
+**30. Assuming demo stdout reflects universal behavior across every JVM.**  
+Capabilities, CPU time, and daemon counts vary by provider and runtime; production code needs guards.
 
-## 19. Checklist xây hệ thống quan sát luồng
+## 19. Thread Observability Implementation Checklist
 
-- [ ] Cần phân biệt platform vs virtual ngay từ dashboard schema.
-- [ ] Xác nhận JDK/runtime version của service.
-- [ ] Giám sát platform counts từ ThreadMXBean đúng ngữ nghĩa.
-- [ ] Không dùng platform count để suy virtual thread count.
-- [ ] Lấy `getThreadInfo` có giới hạn số IDs/maxDepth.
-- [ ] Kiểm tra ThreadInfo null/missing.
-- [ ] Không dùng thread IDs làm business identity dài hạn.
-- [ ] Đặt units nhất quán: CPU nanoseconds, contention milliseconds.
-- [ ] Kiểm tra capability/enabled flags trước CPU/time/lock detail.
-- [ ] Bật measurement trong cấu hình được kiểm soát, không theo request.
-- [ ] Không reset peak khi nhiều monitoring components dùng chung.
-- [ ] Chọn đúng deadlock method theo monitor vs ownable synchronizer.
-- [ ] Ghi nhận `findDeadlockedThreads` không thấy virtual cycles.
-- [ ] Khi có virtual threads, dùng JFR và `jcmd Thread.dump_to_file`.
-- [ ] Với JDK24+, cân nhắc scheduler-level MXBean, không gọi setParallelism khi chỉ quan sát.
-- [ ] Phân biệt worker pool active/queue metrics và platform ThreadMXBean count.
-- [ ] Có retention/redaction cho stack traces, paths và lock names.
-- [ ] Bảo vệ JMX connector bằng auth, TLS, network boundaries và permissions.
-- [ ] Kiểm thử trên đúng deployment JDK/provider; nhánh unsupported phải hoạt động an toàn.
-- [ ] Thu metrics đủ thưa để không gây chậm JVM đang có sự cố.
+- [ ] Distinguish platform vs. virtual threads right in the dashboard schema.
+- [ ] Verify the service's JDK/runtime version.
+- [ ] Monitor platform counts from `ThreadMXBean` with accurate semantics.
+- [ ] Never use platform count to infer virtual thread count.
+- [ ] Bound IDs and `maxDepth` when calling `getThreadInfo`.
+- [ ] Check for `null`/missing `ThreadInfo`.
+- [ ] Never use thread IDs as long-lived business identities.
+- [ ] Use consistent units: CPU in nanoseconds, contention in milliseconds.
+- [ ] Check capability and enabled flags before reading CPU/time/lock details.
+- [ ] Enable measurements via controlled configuration, never per request.
+- [ ] Do not reset peak when multiple monitoring components share the JVM.
+- [ ] Choose the right deadlock method for monitors vs. ownable synchronizers.
+- [ ] Note that `findDeadlockedThreads` does not see virtual cycles.
+- [ ] When virtual threads are used, utilize JFR and `jcmd Thread.dump_to_file`.
+- [ ] On JDK 24+, consider the scheduler-level MXBean without calling `setParallelism` during observation.
+- [ ] Separate worker pool active/queue metrics from platform `ThreadMXBean` counts.
+- [ ] Enforce retention and redaction for stack traces, paths, and lock names.
+- [ ] Protect JMX connectors with auth, TLS, network boundaries, and permissions.
+- [ ] Test on the exact deployment JDK/provider; unsupported branches must degrade safely.
+- [ ] Collect metrics infrequently enough to avoid slowing down a struggling JVM.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. ThreadMXBean giám sát loại thread nào trong Java SE26?**  
-Platform threads, **không** giám sát virtual threads.
+**1. Which thread type does `ThreadMXBean` monitor in Java SE 26?**  
+Platform threads; it does **not** monitor virtual threads.
 
-**2. Lấy instance ThreadMXBean thế nào?**  
+**2. How do you obtain the `ThreadMXBean` instance?**  
 `ManagementFactory.getThreadMXBean()`.
 
-**3. MBean ObjectName chuẩn là gì?**  
+**3. What is the standard MBean `ObjectName`?**  
 `java.lang:type=Threading`.
 
-**4. `getThreadCount` có tính 100.000 virtual threads đang chạy không?**  
-Không. Chỉ tính platform threads.
+**4. Does `getThreadCount` count 100,000 running virtual threads?**  
+No. It counts platform threads only.
 
-**5. `getAllThreadIds` có bao gồm virtual thread IDs không?**  
-Không.
+**5. Does `getAllThreadIds` include virtual thread IDs?**  
+No.
 
-**6. `getThreadInfo(virtualId)` trả gì?**  
+**6. What does `getThreadInfo(virtualId)` return?**  
 `null`.
 
-**7. `getThreadInfo(id)` mặc định có stack trace không?**  
-Không; tương đương depth 0.
+**7. Does `getThreadInfo(id)` return a stack trace by default?**  
+No; it is equivalent to depth 0.
 
-**8. ThreadInfo từ một ID đã chết có thể là gì?**  
+**8. What can `ThreadInfo` for a dead ID be?**  
 `null`.
 
-**9. Thread ID có được đảm bảo unique mãi mãi?**  
-Không; chỉ unique trong vòng đời và có thể reuse sau khi chấm dứt.
+**9. Are thread IDs guaranteed unique forever?**  
+No; only unique during a thread's lifetime, and they may be reused after termination.
 
-**10. `getPeakThreadCount` có ý nghĩa gì?**  
-Đỉnh live platform threads từ startup hoặc lần reset peak gần nhất.
+**10. What does `getPeakThreadCount` mean?**  
+The peak number of live platform threads since startup or the last peak reset.
 
-**11. `resetPeakThreadCount` có read-only không?**  
-Không; nó thay đổi global metric.
+**11. Is `resetPeakThreadCount` read-only?**  
+No; it mutates a global metric.
 
-**12. CPU time và blocked time dùng đơn vị gì?**  
-CPU **nanoseconds**; blocked/waited **milliseconds**.
+**12. What units do CPU time and blocked time use?**  
+CPU uses **nanoseconds**; blocked/waited use **milliseconds**.
 
-**13. CPU time = -1 có nghĩa 0% CPU không?**  
-Không. Không đo được/không áp dụng.
+**13. Does CPU time = -1 mean 0% CPU?**  
+No. Unmeasurable/not applicable.
 
-**14. Có thể gọi CPU time trên mọi JVM không?**  
-Không. Phải kiểm tra capabilities và trạng thái enabled.
+**14. Can CPU time be called on every JVM?**  
+No. You must check capabilities and enabled status.
 
-**15. Contentious blockedTime = -1 khi nào?**  
-Khi contention monitoring disabled.
+**15. When does `blockedTime` equal -1?**  
+When contention monitoring is disabled.
 
-**16. Một thread ở BLOCKED có phải deadlocked không?**  
-Không nhất thiết.
+**16. Is a thread in `BLOCKED` always deadlocked?**  
+Not necessarily.
 
-**17. findMonitorDeadlockedThreads và findDeadlockedThreads khác nhau ở đâu?**  
-Method thứ hai có thể bao gồm ownable synchronizers bên cạnh object monitors.
+**17. How do `findMonitorDeadlockedThreads` and `findDeadlockedThreads` differ?**  
+The second can include ownable synchronizers in addition to object monitors.
 
-**18. findDeadlockedThreads có phát hiện chu trình có virtual threads không?**  
-Không theo ThreadMXBean Java SE26.
+**18. Does `findDeadlockedThreads` detect cycles involving virtual threads?**  
+No, per Java SE 26 `ThreadMXBean`.
 
-**19. Làm sao dump cả platform và virtual threads?**  
-Dùng `jcmd <pid> Thread.dump_to_file -format=json <file>` trong JDK hỗ trợ.
+**19. How do you dump both platform and virtual threads?**  
+Use `jcmd <pid> Thread.dump_to_file -format=json <file>` on a supported JDK.
 
-**20. VirtualThreadSchedulerMXBean bắt đầu từ JDK mấy?**  
+**20. Which JDK introduced `VirtualThreadSchedulerMXBean`?**  
 JDK 24.
 
-**21. Scheduler poolSize có bằng virtual thread count không?**  
-Không; đó là số platform scheduler workers.
+**21. Is scheduler `poolSize` equal to the virtual thread count?**  
+No; it is the number of platform scheduler workers.
 
-**22. Có thể dùng ThreadMXBean để quyết định interrupt thread nào không?**  
-Không nên; snapshot không phải synchronization controller.
+**22. Should `ThreadMXBean` be used to decide which thread to interrupt?**  
+No; snapshots are not synchronization controllers.
 
-**23. JVM của fixture có mở JMX remote port không?**  
-Không. Nó chỉ dùng platform MBeanServer local.
+**23. Does the fixture JVM open a remote JMX port?**  
+No. It uses only the local platform `MBeanServer`.
 
-**24. Vì sao fixture deadlock dùng ReentrantLock.lockInterruptibly?**  
-Cho phép phát hiện deadlock rồi giải phóng bằng interrupt, tránh để chương trình test bị treo.
+**24. Why does the deadlock fixture use `ReentrantLock.lockInterruptibly`?**  
+It allows detecting the deadlock and then releasing it via interrupt, preventing the test program from hanging.
 
-**25. Vì sao chỉ có 79 tests trên một JVM mà JDK khác có thể ít hơn?**  
-Các tùy chọn CPU/contention/lock monitoring phụ thuộc support flags.
+**25. Why are 79 checks run on one JVM while another JDK may run fewer?**  
+Optional CPU/contention/lock monitoring depends on support flags.
 
-**26. Tại sao có ba mã nguồn Java17/21/24?**  
-Mỗi API có minimum Java version khác nhau; tách rõ giúp code biên dịch đúng target.
+**26. Why are there three source files for Java 17/21/24?**  
+Each API has a different minimum Java version; separating them keeps each compilation target valid.
 
-## 21. Nguồn tài liệu chính thức hiện hành
+## 21. Current Official References
 
 - [Oracle Java SE 26 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): platform-only scope, thread counts/IDs, CPU time, contention, stack snapshots, deadlock detection, capabilities.
 - [Oracle Java SE 26 — `ThreadInfo`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadInfo.html): ID/name/state, lock owner, blocked/waited metrics, stacks, `from(CompositeData)`.
-- [Oracle Java SE 26 — `ManagementFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): access platform MXBeans và MBeanServer.
+- [Oracle Java SE 26 — `ManagementFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): accessing platform MXBeans and `MBeanServer`.
 - [Oracle Java SE 26 — `LockInfo`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/LockInfo.html): lock identity information.
 - [Oracle Java SE 26 — `MonitorInfo`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MonitorInfo.html): owned object monitor details.
-- [Oracle Java SE 26 — `Thread`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html): platform/virtual, `isVirtual()` và `threadId()`.
-- [Oracle JDK 26 — Virtual Threads Guide](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): thread dumps, JFR và virtual-thread operations.
-- [Oracle JDK 26 — `jcmd` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `Thread.dump_to_file` options và `Thread.print`.
-- [Oracle Java SE 26 — `VirtualThreadSchedulerMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): JDK24+ scheduler-level monitoring, queued/mounted estimates.
-- [Oracle Java SE 26 — `com.sun.management.ThreadMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/com/sun/management/ThreadMXBean.html): JDK-specific extension cho allocated bytes và batch CPU metrics khi available.
+- [Oracle Java SE 26 — `Thread`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html): platform/virtual, `isVirtual()`, and `threadId()`.
+- [Oracle JDK 26 — Virtual Threads Guide](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): thread dumps, JFR, and virtual-thread operations.
+- [Oracle JDK 26 — `jcmd` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `Thread.dump_to_file` options and `Thread.print`.
+- [Oracle Java SE 26 — `VirtualThreadSchedulerMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/jdk/management/VirtualThreadSchedulerMXBean.html): JDK 24+ scheduler-level monitoring, queued/mounted estimates.
+- [Oracle Java SE 26 — `com.sun.management.ThreadMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/com/sun/management/ThreadMXBean.html): JDK-specific extension for allocated bytes and batch CPU metrics when available.
 - [Oracle Java SE 26 — `MBeanServer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServer.html): raw JMX operations/attributes.
 - [Oracle Java SE 26 — `CompositeData`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/openmbean/CompositeData.html): Open Data mapping of `ThreadInfo`.
 
-**Kết luận:** `ThreadMXBean` là công cụ chuẩn để **theo dõi platform threads**, không phải toàn bộ virtual threads. Với platform threads, dùng counts, ThreadInfo bounded snapshots, CPU/contension capabilities và deadlock methods đúng loại lock. Với virtual workloads, bổ sung JFR, `jcmd Thread.dump_to_file` và JDK24+ scheduler MXBean. Không biến thông tin giám sát thành cơ chế điều khiển synchronization, không đo “Internet/ứng dụng có khỏe hay không” chỉ từ thread count, và không thay đổi global measurement settings trong request path.
+**Conclusion:** `ThreadMXBean` is the standard tool for **monitoring platform threads**, not all virtual threads. For platform threads, use counts, bounded `ThreadInfo` snapshots, CPU/contention capabilities, and lock-appropriate deadlock methods. For virtual workloads, add JFR, `jcmd Thread.dump_to_file`, and the JDK 24+ scheduler MXBean. Do not turn monitoring data into a synchronization control mechanism, do not judge "application/Internet health" solely from thread counts, and do not modify global measurement settings on the request path.

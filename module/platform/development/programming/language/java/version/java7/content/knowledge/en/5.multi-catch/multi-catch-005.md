@@ -1,22 +1,22 @@
-# Quy tắc không gán lại tham số multi-catch trong Java
+# Rule Against Reassigning the Multi-catch Parameter in Java
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and context
 
-Trong xử lý ngoại lệ, nhiều lỗi khác loại có thể cần **cùng một cách phản ứng**: ghi nhận lỗi, chuyển thành kết quả thất bại, bổ sung ngữ cảnh rồi ném tiếp. Kể từ **Java 7**, cú pháp *multi-catch* cho phép viết nhiều loại ngoại lệ trong cùng một nhánh `catch`, ngăn cách bằng dấu `|`:
+In exception handling, errors of different types may require **the exact same response**: logging the error, translating it into a failure result, adding context, and rethrowing. Since **Java 7**, the *multi-catch* syntax lets you write multiple exception types in a single `catch` clause, separated by `|`:
 
 ~~~java
 try {
-    // Tác vụ có thể gây IOException hoặc IllegalArgumentException
+    // Task that may throw IOException or IllegalArgumentException
 } catch (IOException | IllegalArgumentException ex) {
-    // Xử lý chung cho hai loại lỗi
+    // Shared handling for both error types
 }
 ~~~
 
-Đây là đoạn minh họa cú pháp, không phải một chương trình độc lập. Quy tắc trọng tâm: **tham số `ex` trong multi-catch là `final` ngầm định (implicitly final)**. Vì vậy, không được viết phép gán mới cho `ex` trong thân nhánh `catch`, kể cả gán bằng ngoại lệ cùng loại hoặc gán lại chính nó. Quy tắc này vẫn là một phần của ngôn ngữ Java hiện đại; bài dùng **Java 21** để thực hành, không yêu cầu chạy một JDK cũ.
+This is a syntax illustration, not a standalone program. The central rule: **the `ex` parameter in a multi-catch is implicitly `final`**. Therefore, you must not write a new assignment to `ex` inside the `catch` body, including assigning an exception of the same type or reassigning it to itself. This rule remains part of the modern Java language; this lesson uses **Java 21** for hands-on practice and does not require running an outdated JDK.
 
-Sau bài học, bạn sẽ hiểu lý do không gán lại `ex`, phân biệt `final` ngầm định với `effectively final`, biết cách xử lý hoặc bao bọc ngoại lệ mà không phá hủy tham chiếu gốc, và nhận ra các lỗi biên dịch thường gặp.
+After this lesson, you will understand why `ex` cannot be reassigned, distinguish implicitly `final` from `effectively final`, know how to handle or wrap exceptions without destroying the original reference, and recognize common compile errors.
 
-## 2. Đọc đúng khai báo multi-catch
+## 2. Reading a multi-catch declaration accurately
 
 ~~~java
 catch (IOException | IllegalArgumentException ex) {
@@ -24,53 +24,53 @@ catch (IOException | IllegalArgumentException ex) {
 }
 ~~~
 
-- `IOException` là ngoại lệ **checked**, thường xuất hiện khi thao tác I/O thất bại.
-- `IllegalArgumentException` là ngoại lệ **unchecked**, thể hiện một tham số/giá trị không được chấp nhận. `NumberFormatException` là lớp con của `IllegalArgumentException`, nên cũng được nhánh này bắt.
-- `|` trong khai báo `catch` phân tách **các loại ngoại lệ thay thế**; nó **không phải** phép toán OR đang tính toán hai giá trị boolean.
-- `ex` là **một tham số duy nhất** trong khối `catch`. Khi một ngoại lệ phù hợp được ném, `ex` tham chiếu tới đối tượng ngoại lệ thực sự vừa bị bắt.
-- Chỉ **một** thân `catch` được thực thi cho ngoại lệ đó; Java không chạy một vòng lặp qua các lựa chọn kiểu.
+- `IOException` is a **checked** exception, typically occurring when an I/O operation fails.
+- `IllegalArgumentException` is an **unchecked** exception, indicating an unacceptable argument/value. `NumberFormatException` is a subclass of `IllegalArgumentException`, so it is also caught by this clause.
+- `|` in a `catch` declaration separates **alternative exception types**; it is **not** a boolean OR operator evaluating two boolean values.
+- `ex` is **a single parameter** in the `catch` block. When a matching exception is thrown, `ex` references the actual exception object just caught.
+- Only **one** `catch` body is executed for that exception; Java does not loop through the type alternatives.
 
-Multi-catch phát huy tác dụng khi **chính sách xử lý giống nhau** cho mọi loại được liệt kê. Nếu lỗi I/O cần retry nhưng dữ liệu sai cần trả lỗi validation, hai `catch` riêng thường rõ nghĩa hơn.
+Multi-catch shines when **the handling policy is identical** for every listed type. If an I/O error requires a retry while invalid data requires returning a validation error, two separate `catch` blocks are usually clearer in intent.
 
-## 3. Vì sao `ex` không được gán lại?
+## 3. Why can't `ex` be reassigned?
 
-Xem đoạn **cố ý sai, không biên dịch**:
+Look at this **intentionally invalid snippet that does not compile**:
 
 ~~~java
 try {
     throw new IOException("original");
 } catch (IOException | IllegalArgumentException ex) {
-    ex = new IOException("replacement"); // LỖI BIÊN DỊCH
+    ex = new IOException("replacement"); // COMPILE ERROR
 }
 ~~~
 
-Trình biên dịch Java 21 báo:
+The Java 21 compiler reports:
 
 ~~~text
 error: multi-catch parameter ex may not be assigned
 ~~~
 
-Dù kiểu của giá trị mới có tương thích hay không, **bản thân việc gán vào tham số multi-catch đã bị cấm**. Những cách viết sau cũng sai trong cùng hoàn cảnh:
+Regardless of whether the new value's type is compatible, **assigning to a multi-catch parameter is itself prohibited**. The following statements are also invalid in the same context:
 
 ~~~java
-// Trong catch (IOException | IllegalArgumentException ex):
-// ex = null;           // Sai: gán lại ex
-// ex = ex;             // Sai: dù giá trị tham chiếu không thay đổi
-// ex = otherException; // Sai: không được thay ex bằng tham chiếu khác
+// Inside catch (IOException | IllegalArgumentException ex):
+// ex = null;           // Wrong: reassigning ex
+// ex = ex;             // Wrong: even though the reference value does not change
+// ex = otherException; // Wrong: cannot replace ex with another reference
 ~~~
 
-Các dòng trên là ví dụ bị chú thích, không phải các lệnh cần chạy.
+The lines above are commented examples, not statements to run.
 
-### 3.1. `implicitly final` khác gì `effectively final`?
+### 3.1. How does `implicitly final` differ from `effectively final`?
 
-| Trường hợp | Có thể gán lại tham số? | Vì sao? |
+| Case | Can the parameter be reassigned? | Why? |
 | --- | --- | --- |
-| `catch (IOException | IllegalArgumentException ex)` | **Không** | `ex` là `final` **ngầm định** theo quy tắc multi-catch |
-| `catch (final IOException ex)` | **Không** | `final` được khai báo tường minh |
-| `catch (IOException ex)` không có `final` | **Có thể**, nếu phép gán hợp lệ về kiểu | Single-catch không tự động `final` |
-| `catch (IOException ex)` không gán lại trong thân | Không có phép gán thực tế; tham số có thể **effectively final** | Trạng thái này phụ thuộc cách sử dụng biến, không phải do khai báo `final` |
+| `catch (IOException \| IllegalArgumentException ex)` | **No** | `ex` is **implicitly** `final` under the multi-catch rule |
+| `catch (final IOException ex)` | **No** | `final` is explicitly declared |
+| `catch (IOException ex)` without `final` | **Yes**, if the assignment is type-compatible | Single-catch is not automatically `final` |
+| `catch (IOException ex)` not reassigned in body | No actual reassignment; the parameter can be **effectively final** | This state depends on variable usage, not a `final` declaration |
 
-Đối với **single-catch** (một loại ngoại lệ), mã sau có thể biên dịch, dù thường **không nên** viết như thế:
+For a **single-catch** (one exception type), the following code can compile, though you generally **should not** write it that way:
 
 ~~~java
 catch (IOException ex) {
@@ -78,13 +78,13 @@ catch (IOException ex) {
 }
 ~~~
 
-Đây là đoạn minh họa được đặt trong một `try/catch` phù hợp. Nếu thêm `final` vào tham số của single-catch, phép gán sẽ bị cấm.
+This is an illustrative snippet placed inside a suitable `try/catch`. Adding `final` to a single-catch parameter prohibits the assignment.
 
-**Điểm cần phân biệt:** JLS mô tả tham số multi-catch là **implicitly final**, không phải chỉ “effectively final”. Còn trong single-catch không khai báo `final`, tham số có thể *effectively final* nếu bạn không gán lại nó. Hai trạng thái có vẻ giống nhau ở code chỉ đọc, nhưng quy tắc kiểm tra phép gán khác nhau.
+**Key distinction:** the JLS describes a multi-catch parameter as **implicitly final**, not merely “effectively final”. In a single-catch without `final`, the parameter can be *effectively final* if you never reassign it. Both states look alike in read-only code, yet the assignment-checking rules differ.
 
-### 3.2. `final` khóa *tham chiếu*, không đóng băng *đối tượng*
+### 3.2. `final` locks the *reference*, not freezing the *object*
 
-`final` ngăn thay đổi giá trị tham chiếu nằm trong biến `ex`. Nó không tự biến đối tượng `Throwable` thành bất biến và không cấm:
+`final` prevents changing the reference value held in the `ex` variable. It does not make the `Throwable` object itself immutable and does not forbid:
 
 ~~~java
 String message = ex.getMessage();
@@ -92,11 +92,11 @@ String typeName = ex.getClass().getSimpleName();
 Throwable cause = ex.getCause();
 ~~~
 
-Các lệnh trên chỉ đọc thuộc tính của ngoại lệ trong một thân `catch`; chúng không gán lại `ex`. Một số API của `Throwable` có thể thay đổi trạng thái đối tượng (ví dụ bổ sung *suppressed exception*), nhưng đó là chuyện khác với quy tắc gán biến. Trong xử lý lỗi thông thường, hãy **giữ nguyên ngoại lệ gốc**, ưu tiên đọc thông tin hoặc liên kết làm `cause` thay vì tùy tiện sửa nó.
+These statements only read properties of the exception inside a `catch` body; they do not reassign `ex`. Some `Throwable` APIs can mutate object state (for example, adding a *suppressed exception*), which is separate from variable assignment rules. In normal error handling, **preserve the original exception**, preferring to read information or link it as `cause` rather than mutating it arbitrarily.
 
-## 4. Cách xử lý khi cần thêm thông tin mà không gán lại tham số
+## 4. How to handle adding information without reassigning the parameter
 
-### 4.1. Tạo biến kết quả hoặc thông điệp riêng
+### 4.1. Create separate result or message variables
 
 ~~~java
 catch (IOException | IllegalArgumentException ex) {
@@ -106,13 +106,13 @@ catch (IOException | IllegalArgumentException ex) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong một `try/catch`**, không phải chương trình độc lập. `kind` và `description` là biến cục bộ mới. Việc gán chúng không ảnh hưởng tham chiếu `ex`. Kiểm tra `instanceof` giúp phân biệt loại lỗi khi cần thông tin phụ, dù các bước xử lý chung vẫn đặt trong một khối.
+This is an **illustrative snippet inside a `try/catch`**, not a standalone program. `kind` and `description` are new local variables. Assigning them does not affect the `ex` reference. An `instanceof` check distinguishes the error type when supplemental information is needed, while shared handling steps stay in one block.
 
-Nếu logic cho từng loại bắt đầu khác nhau đáng kể, nên tách thành hai `catch` riêng để tránh một khối chứa quá nhiều phân nhánh.
+If the logic for each type begins to diverge significantly, split into two separate `catch` clauses to avoid one block with too many branches.
 
-### 4.2. Bao bọc ngoại lệ, giữ nguyên nguyên nhân gốc
+### 4.2. Wrap the exception while preserving the original cause
 
-Nếu lớp hiện tại muốn báo lỗi dưới dạng một ngoại lệ có ngữ nghĩa của ứng dụng:
+If the current layer wants to report the error as an exception with application-level semantics:
 
 ~~~java
 catch (IOException | IllegalArgumentException ex) {
@@ -120,16 +120,16 @@ catch (IOException | IllegalArgumentException ex) {
 }
 ~~~
 
-Đây là đoạn minh họa. Ngoại lệ mới `IllegalStateException` nhận `ex` làm **cause**, giữ chuỗi nguyên nhân để người gọi có thể tìm hiểu lỗi ban đầu. Bạn không cần (và không được) làm như sau:
+This is an illustrative snippet. The new `IllegalStateException` receives `ex` as its **cause**, preserving the causal chain so the caller can investigate the original error. You do not need (and are not allowed) to do this:
 
 ~~~java
-// Sai trong multi-catch:
+// Wrong in multi-catch:
 // ex = new IllegalStateException("Cannot process request", ex);
 ~~~
 
-**Lưu ý thiết kế:** Không phải mọi ngoại lệ nên được chuyển thành `IllegalStateException`. Chọn kiểu exception mới có ý nghĩa với tầng mã đang gọi; tránh “bọc” lỗi chỉ để làm mất chi tiết phân loại. Nếu muốn tiếp tục đẩy ngoại lệ gốc lên trên, cân nhắc `throw ex;` và khai báo `throws` phù hợp.
+**Design note:** Not every exception should be turned into `IllegalStateException`. Choose a new exception type that is meaningful to the calling layer; avoid “wrapping” errors just to lose classification details. If you want to keep propagating the original exception upward, consider `throw ex;` and declare an appropriate `throws` clause.
 
-### 4.3. Có thể ném lại `ex` mà không gán lại
+### 4.3. Rethrow `ex` without reassigning it
 
 ~~~java
 static int parseOrThrow(String text) throws IOException {
@@ -144,15 +144,15 @@ static int parseOrThrow(String text) throws IOException {
 }
 ~~~
 
-Đây là **phương thức minh họa**, không phải file độc lập. `throw ex;` dùng lại tham chiếu ngoại lệ đang có; nó **không** gán lại tham số. Với phân tích *precise rethrow* của trình biên dịch, khai báo `throws IOException` là đủ cho ngoại lệ checked trong ví dụ này; `IllegalArgumentException` là unchecked nên không bắt buộc liệt kê trong `throws`. Điều này không làm thay đổi quy tắc `final`.
+This is an **illustrative method**, not a standalone file. `throw ex;` reuses the existing exception reference; it does **not** reassign the parameter. With the compiler's *precise rethrow* analysis, declaring `throws IOException` suffices for the checked exception in this example; `IllegalArgumentException` is unchecked so it does not have to be listed in `throws`. This does not alter the `final` rule.
 
-Nếu phương thức gọi muốn xử lý ngoại lệ cụ thể, hãy cân nhắc việc khai báo và truyền tiếp checked exception thay vì biến mọi lỗi thành một runtime exception chung.
+If the calling method needs to handle specific exceptions, consider declaring and propagating the checked exception rather than turning every error into a generic runtime exception.
 
-## 5. Ví dụ Java hoàn chỉnh và có thể chạy
+## 5. Complete and runnable Java example
 
-Ví dụ tạo ra hai nhóm lỗi một cách **xác định** để kiểm thử. Nhánh `IOException` được chủ động ném khi nhận từ khóa `"io"` nhằm mô phỏng lỗi I/O; đây là tình huống mô phỏng, không phải thao tác đọc tệp thật. `Integer.parseInt` có thể ném `NumberFormatException` (một `IllegalArgumentException`). Nếu số âm, chương trình ném `IllegalArgumentException` trực tiếp.
+The example generates two error groups **deterministically** for testing. The `IOException` branch is deliberately thrown upon receiving the keyword `"io"` to simulate an I/O error; this is a simulated scenario, not a real file read. `Integer.parseInt` can throw `NumberFormatException` (an `IllegalArgumentException`). If the number is negative, the program throws `IllegalArgumentException` directly.
 
-Tạo `src/main/java/demo/MultiCatchParameterExample.java`:
+Create `src/main/java/demo/MultiCatchParameterExample.java`:
 
 ~~~java
 package demo;
@@ -188,14 +188,14 @@ public final class MultiCatchParameterExample {
 }
 ~~~
 
-Dùng JDK có trình biên dịch hỗ trợ `--release 21`. Từ thư mục chứa `src/`, chạy:
+Use a JDK whose compiler supports `--release 21`. From the directory containing `src/`, run:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/MultiCatchParameterExample.java
 java -cp out demo.MultiCatchParameterExample
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 21 -> OK:21
@@ -204,18 +204,18 @@ oops -> ERROR:INPUT:NumberFormatException
 io -> ERROR:IO:IOException
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `"21"` chuyển thành số 21, không có ngoại lệ, nhận `OK:21`.
-2. `"oops"` không phải literal số nguyên thập phân hợp lệ cho `Integer.parseInt`, vì vậy ném `NumberFormatException`; multi-catch bắt được vì nó là subtype của `IllegalArgumentException`.
-3. `"-2"` phân tích thành số âm, bị nhánh validation ném `IllegalArgumentException`.
-4. `"io"` gây `IOException` mô phỏng.
-5. Cả ba loại lỗi đều đi qua **một `catch`**. Chương trình kiểm tra loại ngoại lệ bằng `instanceof` để tạo nhãn và chỉ **đọc** `ex.getClass().getSimpleName()`, không gán lại tham số.
-6. `List.of(...)` là API hiện đại (từ Java 9); bài cố ý kiểm thử toàn bộ chương trình trên mức Java 21. Bản thân cú pháp multi-catch xuất hiện từ Java 7 và vẫn hữu dụng hiện nay.
+1. `"21"` parses to the integer 21 with no exception, producing `OK:21`.
+2. `"oops"` is not a valid decimal integer literal for `Integer.parseInt`, so it throws `NumberFormatException`; the multi-catch catches it because it is a subtype of `IllegalArgumentException`.
+3. `"-2"` parses into a negative number, causing the validation branch to throw `IllegalArgumentException`.
+4. `"io"` triggers the simulated `IOException`.
+5. All three error cases pass through **a single `catch`**. The program checks the exception type with `instanceof` to build a label and only **reads** `ex.getClass().getSimpleName()` without reassigning the parameter.
+6. `List.of(...)` is a modern API (from Java 9); this lesson deliberately tests the entire program at the Java 21 level. The multi-catch syntax itself has existed since Java 7 and remains useful today.
 
-## 6. Thí nghiệm bắt buộc thất bại khi biên dịch
+## 6. Mandatory compile-failure experiment
 
-Để hiểu đây là **lỗi do compiler** chứ không phải ngoại lệ xảy ra lúc chạy, có thể tạo file **riêng** `src/main/java/demo/InvalidReassignment.java`:
+To verify that this is a **compiler error** rather than a runtime exception, create a **separate** file `src/main/java/demo/InvalidReassignment.java`:
 
 ~~~java
 package demo;
@@ -227,48 +227,48 @@ public class InvalidReassignment {
         try {
             throw new IOException("original");
         } catch (IOException | IllegalArgumentException ex) {
-            ex = new IOException("replacement"); // CỐ Ý KHÔNG HỢP LỆ
+            ex = new IOException("replacement"); // INTENTIONALLY INVALID
         }
     }
 }
 ~~~
 
-Biên dịch riêng file minh họa lỗi, **không đưa nó vào lệnh biên dịch của chương trình hợp lệ phía trên**:
+Compile the error-demonstration file separately; **do not include it in the compile command for the valid program above**:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -d out src/main/java/demo/InvalidReassignment.java
 ~~~
 
-Kết quả mong đợi là lệnh `javac` kết thúc **khác 0** và có thông báo lỗi trọng tâm:
+The expected result is that `javac` exits **non-zero** with the core error message:
 
 ~~~text
 error: multi-catch parameter ex may not be assigned
 ~~~
 
-Dòng số, đường dẫn file và bố cục con trỏ `^` trong thông báo đầy đủ có thể tùy vị trí code hoặc phiên bản compiler. Đây **không** phải stdout của chương trình Java, mà là thông báo của trình biên dịch ra stderr; không có chương trình hợp lệ để chạy từ file này. Muốn sửa, bỏ phép gán, tạo biến mới hoặc bao bọc ngoại lệ như `new IllegalStateException("...", ex)`.
+Line numbers, file paths, and caret `^` formatting in the full message may vary with code position or compiler version. This is **not** stdout of a Java program, but a compiler diagnostic printed to stderr; there is no valid program to run from this file. To fix it, remove the assignment, declare a new variable, or wrap the exception as `new IllegalStateException("...", ex)`.
 
-## 7. Các quy tắc liên quan dễ bị nhầm
+## 7. Related rules that are easily confused
 
-### 7.1. Các loại ngoại lệ trong một multi-catch không được quan hệ cha–con
+### 7.1. Exception types in a multi-catch cannot have a parent–child relationship
 
-Đoạn sau **không hợp lệ**:
+The following snippet is **invalid**:
 
 ~~~java
-// Cố ý sai: FileNotFoundException là subtype của IOException
+// Intentionally wrong: FileNotFoundException is a subtype of IOException
 catch (IOException | java.io.FileNotFoundException ex) {
     // ...
 }
 ~~~
 
-Vì `IOException` đã bao phủ `FileNotFoundException`, không được đặt cả hai vào một multi-catch. Chọn `catch (IOException ex)` nếu xử lý chung; hoặc dùng hai `catch` theo thứ tự từ cụ thể tới tổng quát khi chính sách khác nhau.
+Because `IOException` already covers `FileNotFoundException`, you cannot place both in one multi-catch. Choose `catch (IOException ex)` for unified handling, or use two `catch` clauses ordered from specific to general when policies differ.
 
-Đoạn dùng trong ví dụ hoàn chỉnh, `catch (IOException | IllegalArgumentException ex)`, hợp lệ vì hai lựa chọn không kế thừa lẫn nhau.
+The form used in the complete example, `catch (IOException | IllegalArgumentException ex)`, is valid because the two alternatives do not inherit from one another.
 
-### 7.2. `ex` không mặc nhiên có mọi phương thức riêng của các lựa chọn kiểu
+### 7.2. `ex` does not automatically expose every specialized method of the type alternatives
 
-Kiểu khai báo của tham số multi-catch được tính từ **least upper bound** của các loại ngoại lệ (theo JLS), không phải “có thể gọi bất kỳ phương thức nào của từng loại”. Các phương thức `getMessage()`, `getCause()`, `getClass()` là an toàn vì có ở kiểu chung. Nếu cần hành vi chỉ có ở một subtype cụ thể, dùng kiểm tra kiểu rõ ràng hoặc tách khối `catch`.
+The declared type of a multi-catch parameter is computed from the **least upper bound** of the exception types (per the JLS), not “you can call any method from any individual type”. Methods like `getMessage()`, `getCause()`, and `getClass()` are safe because they exist on the common type. If behavior available only on a specific subtype is needed, use an explicit type check or split the `catch` blocks.
 
-Ví dụ minh họa dùng cú pháp pattern matching `instanceof` có trong Java hiện đại:
+Illustrative example using pattern matching `instanceof` in modern Java:
 
 ~~~java
 catch (IOException | IllegalArgumentException ex) {
@@ -280,76 +280,76 @@ catch (IOException | IllegalArgumentException ex) {
 }
 ~~~
 
-Đây là đoạn minh họa, không phải file chạy độc lập. `ioError` là một biến pattern mới trong nhánh đúng, không phải phép gán vào `ex`. Không cần pattern matching nếu chỉ muốn phân nhánh bằng `instanceof IOException` như ví dụ chạy được.
+This is an illustrative snippet, not a standalone runnable file. `ioError` is a new pattern variable in the true branch, not an assignment to `ex`. Pattern matching is not required if you only want to branch with `instanceof IOException` as in the runnable example.
 
-### 7.3. `final` không bắt buộc bạn phải bắt mọi ngoại lệ
+### 7.3. `final` does not force you to catch every exception
 
-Multi-catch phải phù hợp với những ngoại lệ có thể ném ra từ `try` theo quy tắc kiểm tra ngoại lệ của Java. Ngoại lệ checked cần được ném hoặc khai báo/được xử lý đúng. Không bắt rộng `Exception` chỉ để tránh khai báo `throws` khi nghiệp vụ cần phân biệt lỗi. Không bắt `Error` để “nuốt” những lỗi hệ thống nghiêm trọng như một dạng lỗi đầu vào bình thường.
+Multi-catch must match the exceptions throwable from `try` under Java's exception-checking rules. Checked exceptions must be thrown or properly declared/handled. Do not broadly catch `Exception` just to avoid a `throws` declaration when the business logic needs error differentiation. Do not catch `Error` to “swallow” serious system failures as if they were ordinary input errors.
 
-### 7.4. Tránh thay đổi nghĩa của lỗi bằng cách mất `cause`
+### 7.4. Avoid altering error meaning by losing `cause`
 
-Nếu muốn tạo lỗi mới, đừng chỉ viết một thông điệp không gắn nguyên nhân rồi vứt tham chiếu `ex`:
+If you want to create a new error, do not just write a message without attaching the cause and discard the `ex` reference:
 
 ~~~java
-// Ít thông tin hơn trong nhiều tình huống:
+// Less informative in many situations:
 throw new IllegalStateException("Cannot process request");
 
-// Có ngữ cảnh và giữ nguyên cause:
+// Contextual and preserves cause:
 throw new IllegalStateException("Cannot process request", ex);
 ~~~
 
-Hai dòng trên là các lựa chọn minh họa **bên trong `catch`**, không phải hai lệnh nối tiếp có thể thực thi cùng nhau. Giữ `cause` giúp phân tích root cause, stack trace và chuỗi lỗi, nhưng cần tránh hiển thị dữ liệu nhạy cảm từ exception trực tiếp ra người dùng.
+These two lines are illustrative options **inside `catch`**, not two sequential statements to run together. Preserving `cause` aids root-cause analysis, stack traces, and error chains, while avoiding exposing sensitive exception data directly to users.
 
-## 8. Khi nào chọn multi-catch, khi nào tách nhánh?
+## 8. When to choose multi-catch, when to split clauses?
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Situation | Appropriate choice | Reason |
 | --- | --- | --- |
-| Hai loại lỗi cần cùng phản ứng | `catch (A | B ex)` | Tránh lặp code và giữ chính sách chung |
-| Lỗi A retry được, lỗi B phải báo sai đầu vào | Hai `catch` riêng | Xử lý khác nhau về bản chất |
-| Cần phân loại nhẹ để ghi log/kết quả | Một multi-catch và `instanceof` nếu rõ ràng | Vẫn dùng được tham chiếu `final` |
-| Cần ngoại lệ có thông điệp ngữ cảnh | Tạo wrapper mới với `cause=ex` | Không gán lại `ex` |
-| Muốn đẩy nguyên lỗi lên caller | `throw ex;` và khai báo phù hợp | Giữ nguyên đối tượng lỗi |
-| Các loại được liệt kê có quan hệ subtype | Bỏ loại dư hoặc tách `catch` phù hợp | Tránh lỗi biên dịch |
-| Cố ý gán `ex = ...` | Không làm; dùng biến cục bộ mới | Multi-catch parameter implicitly final |
+| Two error types require the same response | `catch (A \| B ex)` | Avoids duplicate code and keeps a unified policy |
+| Error A is retryable, error B must report bad input | Two separate `catch` clauses | Inherently different handling |
+| Light classification needed for logging/result | One multi-catch and `instanceof` if clear | Still works with the `final` reference |
+| Need an exception with a contextual message | Create a new wrapper with `cause=ex` | Does not reassign `ex` |
+| Want to propagate the original error to caller | `throw ex;` and declare appropriately | Preserves the original error object |
+| Listed types have a subtype relationship | Remove redundant type or split `catch` appropriately | Avoids compile error |
+| Tempted to assign `ex = ...` | Do not; use a new local variable | Multi-catch parameter is implicitly final |
 
-Đặt sự rõ ràng lên trước việc giảm số dòng. Multi-catch có giá trị khi **hành động chung thực sự giống nhau**; đừng ép các lỗi khác nghĩa vào một nhánh chỉ để viết ít `catch`.
+Put clarity ahead of reducing line count. Multi-catch is valuable when **the shared action is genuinely identical**; do not force differently handled errors into one branch just to write fewer `catch`es.
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-**Câu 1.** Đoạn `catch (IOException | IllegalArgumentException ex) { ex = null; }` có biên dịch không?
+**Question 1.** Does `catch (IOException | IllegalArgumentException ex) { ex = null; }` compile?
 
-**Đáp án:** Không. Lý do là **gán lại tham số multi-catch**, không phải vì riêng `null` có kiểu sai.
+**Answer:** No. The reason is **reassigning a multi-catch parameter**, not because `null` specifically has the wrong type.
 
-**Câu 2.** Có thể viết `ex.getMessage()` hoặc truyền `ex` cho một hàm xử lý lỗi không?
+**Question 2.** Can you write `ex.getMessage()` or pass `ex` to an error-handling function?
 
-**Đáp án:** Có, nếu hàm nhận kiểu tham số tương thích. Đọc hoặc truyền tham chiếu không phải gán lại. `final` áp dụng với biến tham số, không cấm dùng đối tượng đó.
+**Answer:** Yes, if the function accepts a compatible parameter type. Reading or passing the reference is not reassignment. `final` applies to the parameter variable, not forbidding use of that object.
 
-**Câu 3.** Có thể viết `catch (IOException | FileNotFoundException ex)` không?
+**Question 3.** Can you write `catch (IOException | FileNotFoundException ex)`?
 
-**Đáp án:** Không. `FileNotFoundException` kế thừa `IOException`; các lựa chọn multi-catch không được quan hệ subtype. Chỉ bắt `IOException` hoặc tách các khối phù hợp.
+**Answer:** No. `FileNotFoundException` extends `IOException`; multi-catch alternatives cannot have a subtype relationship. Catch only `IOException` or split into appropriate blocks.
 
-**Câu 4.** Khác biệt giữa `catch (IOException ex)` và `catch (IOException | IllegalArgumentException ex)` là gì?
+**Question 4.** What is the difference between `catch (IOException ex)` and `catch (IOException | IllegalArgumentException ex)`?
 
-**Đáp án:** Single-catch không tự động `final`; multi-catch có tham số `final` ngầm định. Với single-catch, tham số có thể *effectively final* nếu không gán lại. Việc có thể gán lại trong single-catch **không đồng nghĩa nên làm vậy**.
+**Answer:** Single-catch is not automatically `final`; multi-catch has an implicitly `final` parameter. In a single-catch, the parameter can be *effectively final* if not reassigned. Being allowed to reassign in a single-catch **does not mean you should do so**.
 
-**Câu 5.** Bạn muốn ném ngoại lệ nghiệp vụ mới nhưng giữ thông tin gốc. Cách làm nào đúng?
+**Question 5.** You want to throw a new business exception while keeping the original information. What is the right way?
 
-**Đáp án:** Tạo ngoại lệ mới và truyền `ex` vào constructor nhận `cause`, ví dụ `throw new IllegalStateException("Cannot process request", ex);`. Không gán ngoại lệ mới vào `ex`.
+**Answer:** Create a new exception and pass `ex` to the constructor accepting `cause`, e.g., `throw new IllegalStateException("Cannot process request", ex);`. Do not assign the new exception to `ex`.
 
-## 10. Checklist và tài liệu đối chiếu
+## 10. Checklist and reference documentation
 
-- [ ] Chỉ kết hợp các loại ngoại lệ không kế thừa nhau và có cách xử lý chung.
-- [ ] Xác định `ex` trong multi-catch là `implicitly final`; **không** gán lại, dù gán `null`, chính nó hoặc ngoại lệ mới.
-- [ ] Khi cần kết quả hoặc thông điệp khác, tạo biến mới và không mất tham chiếu gốc.
-- [ ] Khi bọc lỗi, giữ `cause` nếu đó là cách truyền thông tin phù hợp; khi ném tiếp, dùng `throw ex;`.
-- [ ] Không nhầm multi-catch với single-catch và *effectively final*.
-- [ ] Chỉ truy cập phương thức hợp lệ từ kiểu chung hoặc phân nhánh kiểu tường minh.
-- [ ] Biên dịch ví dụ chạy được với `javac --release 21`; xem ví dụ gán lại như **negative compile test**, không như code production.
+- [ ] Combine only exception types that do not inherit from one another and share a handling policy.
+- [ ] Recognize that `ex` in multi-catch is `implicitly final`; **do not** reassign it, whether to `null`, itself, or a new exception.
+- [ ] When a different result or message is needed, declare a new variable without losing the original reference.
+- [ ] When wrapping errors, preserve `cause` when that is the proper way to carry details; when propagating, use `throw ex;`.
+- [ ] Do not confuse multi-catch with single-catch and *effectively final*.
+- [ ] Call only methods valid on the common type or explicitly branch by type.
+- [ ] Compile the runnable example with `javac --release 21`; treat the reassignment example as a **negative compile test**, not production code.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Java Language Specification SE 21 — `14.20 The `try` Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20): quy tắc tham số multi-catch final ngầm định, gán lại và kiểm tra các loại ngoại lệ thay thế.
-- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): cú pháp multi-catch và ghi chú về tham số `final`.
-- [JLS SE 21 — `4.12.4 final Variables](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.4): đối chiếu `final` với `effectively final`.
+- [Java Language Specification SE 21 — §14.20 The `try` Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20): rule for implicitly final multi-catch parameters, reassignment, and validation of alternative exception types.
+- [Dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): multi-catch syntax and notes on the `final` parameter.
+- [JLS SE 21 — §4.12.4 final Variables](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.4): contrasting `final` with `effectively final`.
 
-Cú pháp trong bài là kiến thức Java vẫn còn áp dụng; bài thực hành trên JDK hiện đại thay vì phụ thuộc Java 7 đã cũ.
+The syntax in this lesson is Java knowledge that still applies; practice on a modern JDK rather than relying on an outdated Java 7 installation.

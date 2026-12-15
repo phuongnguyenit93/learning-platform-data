@@ -1,164 +1,164 @@
-# Cách đọc đặc tả, Javadoc và release notes đúng phiên bản Java 24
+# How to Read Specifications, Javadoc, and Release Notes for the Exact Java 24 Version
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Khi tìm hiểu một API hoặc thay đổi hành vi của Java, câu hỏi đầu tiên không phải là “Java có hỗ trợ tính năng này không?” mà là **“Tính năng này được đặc tả, cung cấp và hỗ trợ như thế nào trên đúng phiên bản đang sử dụng?”**. Một đoạn mã được viết theo Javadoc của JDK mới hơn có thể không biên dịch trên JDK 24; ngược lại, một ví dụ *preview* của JDK 24 có thể đã đổi cú pháp hoặc API ở bản sau.
+When investigating a Java API or behavior change, the first question is not "Does Java support this feature?" but **"How is this feature specified, provided, and supported on the exact version in use?"**. Code written against a newer JDK's Javadoc may fail to compile on JDK 24; conversely, a *preview* example from JDK 24 may have changed syntax or APIs in a later release.
 
-Bài học này hướng dẫn tra cứu **Java SE 24 / JDK 24**, phát hành ngày **18/03/2025**, để đánh giá các khả năng như Stream Gatherers, Class-File API, cải tiến virtual threads, AOT và mật mã hậu lượng tử. Java 24 là một mốc phát hành để đối chiếu kỹ thuật, **không phải bản Java LTS**. Khi chọn JDK cho hệ thống đang vận hành, cần kiểm tra riêng phiên bản hiện được nhà cung cấp hỗ trợ và chính sách cập nhật bảo mật; đừng coi tài liệu Java 24 là tình trạng mới nhất của mọi tính năng ở thời điểm đọc.
+This lesson explains how to look up **Java SE 24 / JDK 24**, released **March 18, 2025**, to evaluate capabilities such as Stream Gatherers, the Class-File API, virtual-thread improvements, AOT, and post-quantum cryptography. Java 24 is a release milestone for technical reference, **not a Java LTS release**. When choosing a JDK for a live system, separately check which versions are currently vendor-supported along with their security update policies; do not treat Java 24 documentation as the latest status of every feature at reading time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng nguồn cho câu hỏi về **cú pháp**, **bytecode/JVM**, **hợp đồng API**, **thay đổi phát hành** hoặc **lỗi đã sửa**.
-2. Phân biệt tính năng **final/standard**, **preview**, **incubator** và **experimental** của riêng JDK 24.
-3. Đọc `@since`, mô tả phương thức, điều kiện ngoại lệ, trạng thái deprecated/preview và ghi chú tương thích trong tài liệu đúng phiên bản.
-4. Chuyển kết quả tra cứu thành quyết định biên dịch, kiểm thử và nâng cấp có thể kiểm chứng.
+1. Select the right authoritative source for questions about **syntax**, **bytecode/JVM**, **API contracts**, **release changes**, or **bug fixes**.
+2. Distinguish **final/standard**, **preview**, **incubator**, and **experimental** features specifically for JDK 24.
+3. Read `@since`, method descriptions, exception conditions, deprecated/preview markers, and compatibility notes in version-matched documentation.
+4. Turn lookup results into verifiable compilation, testing, and upgrade decisions.
 
-## 1. Bản đồ nguồn tài liệu: mỗi nguồn trả lời một loại câu hỏi
+## 1. Documentation Source Map: Each Source Answers a Distinct Question
 
-| Nguồn | Dùng để kết luận điều gì? | Giới hạn cần nhớ |
+| Source | What Can Be Concluded From It? | Limits to Remember |
 | --- | --- | --- |
-| **Java Language Specification (JLS) 24** | Ngữ pháp, hệ kiểu, quy tắc biên dịch, biểu thức, câu lệnh, phạm vi biến và các đặc điểm ngôn ngữ Java 24 | Không phải danh mục phương thức thư viện hoặc danh sách lỗi đã sửa trong một bản cập nhật JDK |
-| **Java Virtual Machine Specification (JVMS) 24** | Định dạng `.class`, bytecode, liên kết, nạp/khởi tạo lớp và các quy tắc của máy ảo | Không mô tả đầy đủ các lựa chọn tối ưu hóa của một bản HotSpot cụ thể |
-| **Java SE 24 & JDK 24 API Specification (Javadoc)** | Module, package, class, method, chữ ký, tham số, ngoại lệ, hợp đồng API và mức độ sẵn có ở JDK 24 | API trong module `jdk.*` có thể phụ thuộc JDK; không phải mọi triển khai Java SE đều cung cấp chúng |
-| **JDK 24 Tool Specifications** | Cách dùng `javac`, `java`, `javadoc`, `jdeps`, `jlink` và các tùy chọn tương ứng với JDK 24 | Tùy chọn của tool ở phiên bản mới hơn có thể khác; phải đối chiếu tool đang thực sự chạy |
-| **JDK 24 Release Notes và Migration Guide** | Thay đổi thực tế của bản phát hành: tính năng thêm/xóa, deprecated, thay đổi hành vi, lỗi/giới hạn đã biết, lưu ý tương thích | Release notes của **24 GA** và **24.0.x** có phạm vi khác nhau; thông báo của một nhà cung cấp không mặc nhiên áp dụng cho mọi bản phân phối |
-| **OpenJDK JEP** | Động cơ, mục tiêu, thiết kế và trạng thái của tính năng được đưa vào một đợt phát hành | JEP giúp giải thích thiết kế nhưng không thay thế văn bản đặc tả hoặc Javadoc cuối cùng của đúng phiên bản |
+| **Java Language Specification (JLS) 24** | Grammar, type system, compilation rules, expressions, statements, variable scope, and Java 24 language semantics | Not a catalog of library methods or bug fixes in a JDK update release |
+| **Java Virtual Machine Specification (JVMS) 24** | `.class` file format, bytecode, linking, class loading/initialization, and VM rules | Does not describe every tuning option of a specific HotSpot build |
+| **Java SE 24 & JDK 24 API Specification (Javadoc)** | Modules, packages, classes, methods, signatures, parameters, exceptions, API contracts, and availability in JDK 24 | APIs in `jdk.*` modules may be JDK-specific; not every Java SE implementation provides them |
+| **JDK 24 Tool Specifications** | Usage of `javac`, `java`, `javadoc`, `jdeps`, `jlink`, and flags corresponding to JDK 24 | Tool options in newer versions may differ; always cross-check the tool actually running |
+| **JDK 24 Release Notes and Migration Guide** | Actual release changes: added/removed features, deprecations, behavior changes, known issues/limits, compatibility notes | Release notes for **24 GA** and **24.0.x** cover different scopes; one vendor's notice does not automatically apply to all distributions |
+| **OpenJDK JEPs** | Motivation, goals, design, and status of a feature targeted at a release | JEPs explain design intent but do not replace final specification text or version-matched Javadoc |
 
-**Các điểm vào chính thức, có gắn phiên bản:**
+**Official, versioned entry points:**
 
-- [Trang tổng hợp tài liệu JDK 24](https://docs.oracle.com/en/java/javase/24/) và [chỉ mục Java SE/JDK 24 specifications](https://docs.oracle.com/en/java/javase/24/docs/specs/index.html).
-- [JLS, Java SE 24 Edition](https://docs.oracle.com/javase/specs/jls/se24/html/index.html) và [JVMS, Java SE 24 Edition](https://docs.oracle.com/javase/specs/jvms/se24/html/index.html).
-- [API Specification Java SE 24 & JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/index.html).
-- [JDK 24 Release Notes (bản phát hành đầu)](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [danh sách ghi chú các bản cập nhật 24.0.x](https://www.oracle.com/java/technologies/javase/24u-relnotes.html) và [Migration Guide JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/index.html).
-- [Danh sách tính năng OpenJDK 24](https://openjdk.org/projects/jdk/24/).
+- [JDK 24 Documentation Home](https://docs.oracle.com/en/java/javase/24/) and [Java SE/JDK 24 Specifications Index](https://docs.oracle.com/en/java/javase/24/docs/specs/index.html).
+- [JLS, Java SE 24 Edition](https://docs.oracle.com/javase/specs/jls/se24/html/index.html) and [JVMS, Java SE 24 Edition](https://docs.oracle.com/javase/specs/jvms/se24/html/index.html).
+- [Java SE 24 & JDK 24 API Specification](https://docs.oracle.com/en/java/javase/24/docs/api/index.html).
+- [JDK 24 Release Notes (initial release)](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [24.0.x update release notes list](https://www.oracle.com/java/technologies/javase/24u-relnotes.html), and [JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html).
+- [OpenJDK 24 Feature List](https://openjdk.org/projects/jdk/24/).
 
-> **Quy tắc tra cứu:** Khi hỏi “Java 24 quy định thế nào?”, ưu tiên đường dẫn có `se24` hoặc `/java/javase/24/`. Đường dẫn `/java/javase/25/`, `/26/`, `/27/` hay `latest` hữu ích để **so sánh quá trình phát triển**, nhưng không là chứng cứ cho tính năng có mặt trong Java 24.
+> **Lookup rule:** When asking "What does Java 24 specify?", prefer URLs containing `se24` or `/java/javase/24/`. Paths with `/java/javase/25/`, `/26/`, `/27/`, or `latest` are useful for **comparing evolution**, not as proof that a feature exists in Java 24.
 
-## 2. Khóa phiên bản trước khi đọc và thử mã
+## 2. Pin the Version Before Reading Documentation or Testing Code
 
-Ba khái niệm thường bị gộp làm một:
+Three concepts are often conflated:
 
-- **Java SE 24**: phiên bản của nền tảng và đặc tả chuẩn (JSR 399).
-- **JDK 24**: bộ công cụ và triển khai cụ thể của Java SE 24, gồm trình biên dịch, runtime và các API đặc thù JDK.
-- **Bản cập nhật JDK 24.0.x**: vẫn tuân theo Java SE 24 nhưng có thể mang sửa lỗi, cập nhật bảo mật, dữ liệu múi giờ và thay đổi triển khai. Ví dụ, Oracle JDK **24.0.2** được phát hành ngày **15/07/2025**; ghi chú của bản này không đồng nghĩa với toàn bộ thay đổi đã có từ 24 GA.
+- **Java SE 24**: the platform version and standard specification (JSR 399).
+- **JDK 24**: the concrete toolkit and implementation of Java SE 24, including compiler, runtime, and JDK-specific APIs.
+- **JDK 24.0.x update releases**: still conform to Java SE 24, while delivering bug fixes, security updates, time-zone data, and implementation adjustments. For example, Oracle JDK **24.0.2** was released on **July 15, 2025**; notes for this update do not imply all changes were present in 24 GA.
 
-Kiểm tra công cụ trong terminal đang dùng:
+Verify tools in your active terminal:
 
 ```bash
 java --version
 javac --version
 ```
 
-Đặc biệt trong máy có nhiều JDK, `java` và `javac` có thể trỏ đến hai bộ cài khác nhau. Cần kiểm tra cấu hình IDE, `JAVA_HOME`, đường dẫn executable và JDK của CI trước khi kết luận lỗi là do mã nguồn.
+Especially on machines with multiple JDKs, `java` and `javac` can point to two different installations. Check IDE settings, `JAVA_HOME`, executable paths, and the CI JDK before concluding an error stems from source code.
 
-Đối với mã **không dùng preview**, khi biên dịch bằng JDK 24, có thể dùng:
+For code **not using preview features**, when compiling with JDK 24, you can run:
 
 ```bash
 javac --release 24 Example.java
 ```
 
-`--release 24` yêu cầu trình biên dịch kiểm tra cú pháp, mục tiêu class file và các API được tài liệu hóa của Java 24. Nó khác việc chỉ đặt `--source 24`/`--target 24`: hai tùy chọn đó tự thân không đảm bảo mã chỉ tham chiếu các API có trong Java 24 nếu dùng một JDK mới hơn. Một `javac` mới hơn chỉ hỗ trợ các giá trị `--release` được liệt kê trong chính `javac --help`; tính năng *preview của bản cũ* không thể được giữ nguyên đơn giản bằng cách thêm `--release 24` trên JDK mới.
+`--release 24` instructs the compiler to check syntax, class-file target, and documented APIs of Java 24. It differs from simply setting `--source 24`/`--target 24`: those two options alone do not guarantee code only references APIs present in Java 24 when compiled with a newer JDK. A newer `javac` only supports the `--release` values listed by its own `javac --help`; *preview features from an older release* cannot be preserved simply by passing `--release 24` on a newer JDK.
 
-Đối với mã **dùng preview của Java 24**, phải dùng **JDK 24** và bật preview ở cả bước biên dịch lẫn chạy:
+For code **using Java 24 preview features**, you must use **JDK 24** and enable preview at both compilation and execution:
 
 ```bash
 javac --enable-preview --release 24 Example.java
 java --enable-preview Example
 ```
 
-Tùy chọn này chỉ là cơ chế thử nghiệm dành cho đúng đợt phát hành, không biến preview thành API ổn định. [Tài liệu hướng dẫn Preview Features của JDK 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) nhấn mạnh mã preview của một bản phát hành có thể không biên dịch hoặc chạy nguyên vẹn ở bản khác.
+This flag is strictly an evaluation mechanism for that exact release, not something that makes a preview API stable. The [JDK 24 Preview Features guide](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) emphasizes that preview code from one release may not compile or run unchanged on another.
 
-## 3. Đọc JLS, JVMS và Javadoc theo thứ tự hợp lý
+## 3. Reading JLS, JVMS, and Javadoc in a Logical Order
 
-### 3.1. Khi câu hỏi liên quan tới ngôn ngữ: mở JLS 24
+### 3.1. For Language Questions: Open JLS 24
 
-Ví dụ, muốn biết **khai báo `import module`** có hợp lệ trên Java 24 không, cần kiểm tra phần *Preview Features* và quy tắc khai báo `import` trong JLS 24. Nếu ví dụ trong bài viết về Java 25 chạy không cần cờ preview, điều đó **không chứng minh** Java 24 cũng vậy: `import module` còn là *second preview* ở Java 24 (JEP 494), sau đó mới thành tính năng vĩnh viễn ở Java 25 (JEP 511).
+For instance, to check whether **`import module` declarations** are valid on Java 24, inspect the *Preview Features* section and `import` declaration rules in JLS 24. If an article about Java 25 compiles an example without preview flags, that **does not prove** Java 24 behaves the same: `import module` was *second preview* in Java 24 (JEP 494) before becoming permanent in Java 25 (JEP 511).
 
-Tương tự, với `instanceof`/`switch` và kiểu nguyên thủy, phải xem đúng quy tắc JLS 24 cùng JEP 488 (*Second Preview*), không áp dụng nhầm quy tắc hoặc trạng thái của bản phát hành sau.
+Similarly, for `instanceof`/`switch` with primitive types, read JLS 24 rules alongside JEP 488 (*Second Preview*), rather than mistakenly applying rules or status from a later release.
 
-### 3.2. Khi câu hỏi liên quan tới class file và JVM: mở JVMS 24
+### 3.2. For Class-File and JVM Questions: Open JVMS 24
 
-Ví dụ, class file do `javac --release 24` tạo ra có **major version 68**. Đó là thông tin thuộc định dạng class file trong JVMS 24, không cần suy ra từ API `ClassFile`. Lệnh kiểm tra thực tế:
+For example, class files emitted by `javac --release 24` carry **major version 68**. That belongs to the class-file format defined in JVMS 24, rather than being inferred from the `ClassFile` API. Practical inspection command:
 
 ```bash
 javap -verbose Example.class
 ```
 
-Tìm dòng `major version: 68`. Nếu chạy class file đó trên JVM cũ hơn và gặp `UnsupportedClassVersionError`, hãy đối chiếu phiên bản class file với phiên bản JVM đích; việc sửa `JAVA_HOME` trong một shell không tự đổi runtime của server đang triển khai.
+Look for the `major version: 68` line. If running that class file on an older JVM throws `UnsupportedClassVersionError`, compare the class-file version against the target JVM version; changing `JAVA_HOME` in one shell does not automatically change the runtime of a deployed server.
 
-### 3.3. Khi câu hỏi liên quan tới hợp đồng thư viện: mở Javadoc 24
+### 3.3. For Library Contract Questions: Open Javadoc 24
 
-Lộ trình tra cứu trên [API Specification Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/index.html):
+Lookup path on the [Java 24 API Specification](https://docs.oracle.com/en/java/javase/24/docs/api/index.html):
 
-1. Tìm **module → package → class/interface → method**. Xác nhận tên đầy đủ để tránh nhầm type trùng tên hoặc module không có trong runtime mục tiêu.
-2. Đọc **chữ ký**, type parameter, các điều kiện `Parameters`, `Returns` và đặc biệt `Throws`; chỉ xem tên phương thức không đủ để hiểu hợp đồng.
-3. Đọc `Since`, `Deprecated`, `API Note`, `Implementation Requirements` hoặc `Implementation Note` nếu có. `Since: 24` nói rằng phần tử xuất hiện từ bản 24; **không** có nghĩa toàn bộ class chứa nó đều mới, cũng không tự khẳng định phần tử là preview.
-4. Kiểm tra trạng thái trong các trang chỉ mục [New API](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html), [Preview API](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html), [Deprecated API](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html) và [Restricted Methods](https://docs.oracle.com/en/java/javase/24/docs/api/restricted-list.html).
-5. Nếu phần tử thuộc module `jdk.*`, xác nhận runtime đích có module đó; API của JDK không mặc nhiên là API chuẩn Java SE. Nếu thấy thông báo incubator/preview, ghi rõ giới hạn này trong quyết định kỹ thuật.
+1. Locate **module → package → class/interface → method**. Verify the fully qualified name to avoid confusing identically named types or modules absent in the target runtime.
+2. Read the **signature**, type parameters, `Parameters`, `Returns`, and especially `Throws`; reading the method name alone is not enough to understand its contract.
+3. Read `Since`, `Deprecated`, `API Note`, `Implementation Requirements`, or `Implementation Note` when present. `Since: 24` indicates the element appeared in version 24; it does **not** mean the entire enclosing class is new, nor does it prove the element is preview.
+4. Check status in the [New API](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html), [Preview API](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html), [Deprecated API](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html), and [Restricted Methods](https://docs.oracle.com/en/java/javase/24/docs/api/restricted-list.html) index pages.
+5. If the element belongs to a `jdk.*` module, confirm the target runtime includes that module; JDK-specific APIs are not automatically standard Java SE APIs. If an incubator/preview banner appears, record that constraint in your technical decision.
 
-Đừng nhầm **hợp đồng API** với chi tiết cài đặt. `API Note` thường giải thích cách sử dụng; `Implementation Requirements` nêu yêu cầu đối với triển khai; `Implementation Note` thường giải thích cách triển khai cụ thể. Thông tin từ code hoặc một bản OpenJDK cụ thể không thay cho cam kết công khai trong Javadoc.
+Do not confuse **API contracts** with implementation details. `API Note` typically explains usage guidance; `Implementation Requirements` specifies requirements on implementations; `Implementation Note` typically explains how a particular implementation behaves. Reading source code or one OpenJDK build does not substitute for the public contract stated in Javadoc.
 
-**Ví dụ xác thực API Java 24:**
+**Examples of verifying Java 24 APIs:**
 
-- [`java.util.stream.Gatherers`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) có `Since: 24`. `windowFixed(int)` nêu rõ cửa sổ cuối có thể ít phần tử hơn kích thước yêu cầu và `windowSize < 1` gây `IllegalArgumentException`.
-- [`java.lang.classfile.ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) cũng có `Since: 24`, cung cấp cách phân tích, sinh và biến đổi class file. Đây là **Class-File API chuẩn hóa**, khác với chính **định dạng `.class`** được quy định trong JVMS.
-- [`java.lang.ScopedValue`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.html) hiện diện trong tài liệu Java 24 nhưng được đánh dấu **PREVIEW**. Có trong Javadoc không đồng nghĩa đã ổn định để dùng không điều kiện.
+- [`java.util.stream.Gatherers`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) has `Since: 24`. `windowFixed(int)` states that the final window may contain fewer elements than the requested size and that `windowSize < 1` throws `IllegalArgumentException`.
+- [`java.lang.classfile.ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) also carries `Since: 24`, offering parsing, generation, and transformation of class files. This is the **standardized Class-File API**, distinct from the **`.class` format** itself specified in the JVMS.
+- [`java.lang.ScopedValue`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ScopedValue.html) appears in Java 24 documentation but is marked **PREVIEW**. Appearing in Javadoc does not mean an API is stabilized for unconditional use.
 
-## 4. Phân loại tính năng của **đúng JDK 24**
+## 4. Classifying Features of **JDK 24 Specifically**
 
-| Khả năng | Trạng thái tại JDK 24 | Nguồn nên đọc trước | Hệ quả triển khai |
+| Capability | Status in JDK 24 | Source to Read First | Deployment Consequence |
 | --- | --- | --- | --- |
-| **Stream Gatherers** (JEP 485) | **Final/standard** | `Stream.gather`, `Gatherer`, `Gatherers` trong Javadoc 24 | Dùng API chuẩn, không cần `--enable-preview`; kiểm tra logic stateful, thứ tự và tiêu thụ bộ nhớ |
-| **Class-File API** (JEP 484) | **Final/standard** | `java.lang.classfile` Javadoc 24 | Có thể xử lý bytecode bằng API chính thức từ Java 24; vẫn cần kiểm tra phiên bản class file đầu vào/đầu ra |
-| **Synchronize Virtual Threads without Pinning** (JEP 491) | **Thay đổi runtime chính thức** | JEP và release notes JDK 24 | Việc chờ khóa `synchronized` không còn ghim carrier thread như trước; vẫn cần đo tải và kiểm tra các nguyên nhân chặn/pinning khác |
-| **AOT Class Loading & Linking** (JEP 483) | **Khả năng runtime chính thức** | JEP và tài liệu VM/JDK 24 | Xem điều kiện tạo/sử dụng cache AOT và đo tác động khởi động; không phải cú pháp Java mới |
-| **ML-KEM / ML-DSA** (JEP 496/497) | **Các triển khai thuật toán mật mã được bổ sung chính thức** | Security Guide, Javadoc liên quan và release notes 24 | Có thêm nền tảng cho đóng gói khóa/chữ ký hậu lượng tử; vẫn phải đánh giá giao thức, tương thích hệ thống và nhà cung cấp |
-| **KDF API** (JEP 478) | **Preview** | `javax.crypto.KDF` ở Preview API list | Không coi API Java 24 này là hợp đồng ổn định khi đóng gói sản phẩm |
-| **Scoped Values** (JEP 487) | **Fourth Preview** | `ScopedValue`, Preview API list | Ví dụ của Java 24 có thể khác Java 25+, cần đọc lại đúng bản đích |
-| **Structured Concurrency** (JEP 499) | **Fourth Preview** | `StructuredTaskScope`, Preview API list | API thử nghiệm có thể thay đổi chữ ký/hành vi giữa các lần preview |
-| **Module Import Declarations** (JEP 494), **Flexible Constructor Bodies** (JEP 492), **Simple Source Files and Instance Main Methods** (JEP 495), **Primitive Types in Patterns / `instanceof` / `switch`** (JEP 488) | **Preview ngôn ngữ** | JLS 24 và các JEP tương ứng | Dùng `--enable-preview`; không sao chép nguyên cú pháp từ tài liệu của bản sau |
-| **Vector API** (JEP 489) | **Ninth Incubator** | Module `jdk.incubator.vector` trong Javadoc 24 | Cần nạp module incubator và chấp nhận khả năng API bị thay đổi/loại bỏ trong tương lai |
+| **Stream Gatherers** (JEP 485) | **Final/standard** | `Stream.gather`, `Gatherer`, `Gatherers` in Javadoc 24 | Use as a standard API without `--enable-preview`; verify stateful logic, ordering, and memory consumption |
+| **Class-File API** (JEP 484) | **Final/standard** | `java.lang.classfile` Javadoc 24 | Process bytecode using an official API since Java 24; still verify input/output class-file versions |
+| **Synchronize Virtual Threads without Pinning** (JEP 491) | **Official runtime change** | JDK 24 JEP and release notes | Waiting on `synchronized` locks no longer pins carrier threads as before; still load-test and check other blocking/pinning causes |
+| **AOT Class Loading & Linking** (JEP 483) | **Official runtime capability** | JDK 24 JEP and VM/JDK docs | Review AOT cache creation/usage conditions and measure startup impact; not new Java syntax |
+| **ML-KEM / ML-DSA** (JEPs 496/497) | **Official cryptographic algorithm additions** | Security Guide, related Javadoc, and release notes 24 | Provides foundations for post-quantum key encapsulation/signatures; still evaluate protocols, system compatibility, and providers |
+| **KDF API** (JEP 478) | **Preview** | `javax.crypto.KDF` on Preview API list | Do not treat this Java 24 API as a stable contract when packaging products |
+| **Scoped Values** (JEP 487) | **Fourth Preview** | `ScopedValue`, Preview API list | Java 24 examples may differ from Java 25+, so check the exact target version |
+| **Structured Concurrency** (JEP 499) | **Fourth Preview** | `StructuredTaskScope`, Preview API list | Experimental API may change signatures/behavior across preview iterations |
+| **Module Import Declarations** (JEP 494), **Flexible Constructor Bodies** (JEP 492), **Simple Source Files and Instance Main Methods** (JEP 495), **Primitive Types in Patterns / `instanceof` / `switch`** (JEP 488) | **Language previews** | JLS 24 and corresponding JEPs | Use `--enable-preview`; do not copy syntax verbatim from documentation of later versions |
+| **Vector API** (JEP 489) | **Ninth Incubator** | `jdk.incubator.vector` module in Javadoc 24 | Requires adding the incubator module and accepting possible future API changes or removal |
 
-**Đừng đồng nhất các nhãn:**
+**Do not conflate labels:**
 
-- **Final/standard**: phần tính năng/API đã hoàn tất quy trình chuẩn hóa cho phiên bản đó; vẫn phải đối chiếu phạm vi Java SE hay JDK.
-- **Preview**: có để thử và lấy phản hồi, phải bật preview nếu sử dụng tính năng tương ứng; không có cam kết tương thích giữa các lần preview.
-- **Incubator**: API/module đang được ươm tạo, chẳng hạn `jdk.incubator.vector`; không được hiểu là API Java SE chính thức.
-- **Experimental**: cơ chế thử nghiệm của triển khai (ví dụ tùy chọn GC/runtime), có thể yêu cầu cờ VM riêng; không thể suy ra cách bật từ quy tắc preview của ngôn ngữ.
+- **Final/standard**: a feature/API that has completed standardization for that release; still verify whether its scope is Java SE or JDK-specific.
+- **Preview**: provided for trial and feedback, requiring preview flags to use; no compatibility guarantees between preview rounds.
+- **Incubator**: an incubating API/module such as `jdk.incubator.vector`; must not be treated as an official Java SE API.
+- **Experimental**: an experimental implementation mechanism (such as GC/runtime options) that may require dedicated VM flags; enabling rules cannot be inferred from language preview rules.
 
-**Đối chiếu trạng thái với bản mới hơn:** Java 25 đã chuẩn hóa *Scoped Values* (JEP 506), *KDF API* (JEP 510), *Module Import Declarations* (JEP 511), *Compact Source Files and Instance Main Methods* (JEP 512) và *Flexible Constructor Bodies* (JEP 513). Đây là thay đổi **sau Java 24**; không dùng trạng thái final của Java 25 để mô tả lại Java 24. Khi lập kế hoạch lên bản mới hơn, mở tài liệu Javadoc/JLS và JEP của **bản đích** để kiểm tra lại chữ ký, cú pháp và giới hạn.
+**Comparing status with newer releases:** Java 25 finalized *Scoped Values* (JEP 506), *KDF API* (JEP 510), *Module Import Declarations* (JEP 511), *Compact Source Files and Instance Main Methods* (JEP 512), and *Flexible Constructor Bodies* (JEP 513). Those changes occurred **after Java 24**; do not project Java 25's final status retroactively onto Java 24. When planning an upgrade to a newer version, open the Javadoc/JLS and JEPs of **the target version** to verify current signatures, syntax, and constraints.
 
-## 5. Đọc release notes như một tài liệu về tác động nâng cấp
+## 5. Reading Release Notes as Upgrade-Impact Documentation
 
-Javadoc trả lời “phương thức này phải hoạt động ra sao?”. Release notes bổ sung “**điều gì thay đổi khi chạy JDK này?**”. Đặc biệt với JDK 24, hãy đọc lần lượt:
+Javadoc answers "how must this method behave?". Release notes add "**what changes when running this JDK?**". Specifically for JDK 24, read in order:
 
-1. **JDK 24 GA Release Notes** để xác định các mục *Major New Functionality*, *New Features*, *Removed Features and Options*, *Deprecated Features and Options*, *Known Issues* và *Other Notes*.
-2. **JDK 24 Migration Guide** khi chuyển từ bản trước: xem tác động đến môi trường chạy, thư viện phụ thuộc, toolchain, GC, JNI và cảnh báo về API nội bộ.
-3. **Release notes của chính bản vá đang triển khai**, ví dụ `24.0.2` nếu runtime thật là `24.0.2`, để tìm thay đổi bảo mật, dữ liệu time zone và lỗi đã sửa; ghi thêm nhà cung cấp JDK/build.
-4. **JEP gốc** nếu cần mục tiêu thiết kế hoặc ranh giới tính năng; kiểm chứng kết luận thực tế bằng API specification và release notes cuối cùng.
+1. **JDK 24 GA Release Notes** to check *Major New Functionality*, *New Features*, *Removed Features and Options*, *Deprecated Features and Options*, *Known Issues*, and *Other Notes*.
+2. **JDK 24 Migration Guide** when moving from earlier releases: inspect impacts on the runtime environment, dependencies, toolchain, GC, JNI, and internal-API warnings.
+3. **Release notes for the exact patch release deployed**, e.g., `24.0.2` if the real runtime is `24.0.2`, to catch security changes, time-zone updates, and bug fixes; also note the JDK vendor/build.
+4. **The original JEP** when design goals or feature boundaries are needed; verify actual conclusions against the final API specification and release notes.
 
-Đánh giá thay đổi theo ba hướng tương thích được dùng trong tài liệu di trú JDK:
+Evaluate changes across the three compatibility dimensions used in JDK migration guides:
 
-| Dạng tương thích | Câu hỏi kiểm tra | Ví dụ cách xác minh |
+| Compatibility Dimension | Verification Question | Example Verification Methods |
 | --- | --- | --- |
-| **Source** | Mã cũ còn biên dịch được không? | Build trên JDK 24, xem lỗi cú pháp, API bị xóa hoặc cảnh báo deprecation/preview |
-| **Binary** | `.class`/JAR đã biên dịch có liên kết được không? | Chạy kiểm thử trên runtime đích, xem `NoSuchMethodError`, `UnsupportedClassVersionError`, thay đổi module hoặc phụ thuộc |
-| **Behavioral** | Mã vẫn chạy nhưng kết quả, hiệu năng, bảo mật hoặc tài nguyên có đổi không? | Regression/integration test, benchmark có điều kiện đo cố định, kiểm tra thời gian khởi động, đồng thời, GC, time zone, thuật toán bảo mật |
+| **Source** | Does existing code still compile? | Build on JDK 24; check syntax errors, removed APIs, or deprecation/preview warnings |
+| **Binary** | Do compiled `.class`/JAR files still link? | Run tests on the target runtime; watch for `NoSuchMethodError`, `UnsupportedClassVersionError`, module or dependency changes |
+| **Behavioral** | Does running code change outputs, performance, security, or resource usage? | Regression/integration tests, controlled benchmarks, checking startup time, concurrency, GC, time zones, security algorithms |
 
-Một số ví dụ đọc đúng phạm vi:
+Examples of reading within the right scope:
 
-- **JEP 491:** Release notes cho biết `synchronized` tương tác tốt hơn với virtual threads trên JDK 24. Đây là thay đổi hành vi runtime cần kiểm tra dưới tải; không có API mới nào bắt buộc người dùng phải import để hưởng lợi.
-- **JEP 483:** AOT cần quy trình và cấu hình JVM phù hợp. Chỉ thấy “Ahead-of-Time” trong danh sách tính năng chưa đủ để kết luận ứng dụng đã bật AOT hoặc khởi động nhanh hơn.
-- **JEP 496/497:** “Được bổ sung thuật toán hậu lượng tử” không có nghĩa ứng dụng TLS/PKI hoặc giao thức liên quan tự chuyển sang ML-KEM/ML-DSA. Cần xác minh nhà cung cấp, thuật toán được yêu cầu và khả năng tương tác hai đầu.
-- **JEP 486:** Security Manager bị vô hiệu hóa vĩnh viễn ở JDK 24. Nếu hệ thống cũ còn dựa vào Security Manager, phải tìm hướng thay thế kiến trúc bảo mật, thay vì tiếp tục áp dụng hướng dẫn bật nó từ những JDK trước.
+- **JEP 491:** Release notes state that `synchronized` interacts better with virtual threads on JDK 24. This is a runtime behavioral change to verify under load; there is no new API users must import to benefit.
+- **JEP 483:** AOT requires an appropriate workflow and JVM configuration. Merely seeing "Ahead-of-Time" in a feature list is not enough to conclude an application has AOT enabled or starts faster.
+- **JEPs 496/497:** "Post-quantum algorithms added" does not mean TLS/PKI applications or related protocols automatically switch to ML-KEM/ML-DSA. Verify the provider, requested algorithms, and two-way interoperability.
+- **JEP 486:** The Security Manager is permanently disabled in JDK 24. If a legacy system still relies on the Security Manager, seek an architectural security replacement instead of applying instructions from earlier JDKs to enable it.
 
-## 6. Hai ví dụ thao tác theo tài liệu Java 24
+## 6. Two Examples of Working from Java 24 Documentation
 
-### Ví dụ A — Tìm API chuẩn và chạy Stream Gatherers
+### Example A — Finding a Standard API and Running Stream Gatherers
 
-**Câu hỏi:** Có thể chia một stream thành nhóm 2 phần tử trên Java 24, không cần thư viện ngoài và không bật preview không?
+**Question:** Can a stream be split into 2-element groups in Java 24 without third-party libraries and without enabling preview?
 
-**Cách kiểm chứng:** Mở Javadoc Java 24 của `Gatherers.windowFixed(int)`; xác nhận `Since: 24`, mô tả cửa sổ cuối và trạng thái không phải Preview API. Sau đó thử:
+**Verification:** Open Java 24 Javadoc for `Gatherers.windowFixed(int)`; confirm `Since: 24`, the final-window description, and that it is not marked as a Preview API. Then test:
 
 ```java
 import java.util.List;
@@ -175,26 +175,26 @@ public class GathererDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 24:
+Compile and run with JDK 24:
 
 ```bash
 javac --release 24 GathererDemo.java
 java GathererDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [[1, 2], [3, 4], [5]]
 ```
 
-Nếu lỗi `cannot find symbol: Gatherers`, kiểm tra **JDK của trình biên dịch** và `--release` thực tế trước khi tìm cách thay API. `Gatherers` là API chuẩn **từ 24**, nên không có trên một biên dịch mục tiêu thấp hơn 24.
+If you get `cannot find symbol: Gatherers`, check **the compiler JDK** and the actual `--release` value before trying to swap APIs. `Gatherers` is a standard API **from 24 onward**, so it does not exist when targeting versions below 24.
 
-### Ví dụ B — Tính năng preview cần đúng phiên bản
+### Example B — Preview Features Require the Matching Version
 
-**Câu hỏi:** Vì sao ví dụ `import module java.base` biên dịch ở môi trường Java 25 nhưng gặp lỗi ở project Java 24?
+**Question:** Why does an `import module java.base` example compile in a Java 25 environment yet fail in a Java 24 project?
 
-JEP 494 đưa khai báo import module vào **second preview** trong Java 24. Ví dụ này minh họa tính năng thử nghiệm của **Java 24**:
+JEP 494 placed module import declarations into **second preview** in Java 24. This example demonstrates that experimental **Java 24** feature:
 
 ```java
 import module java.base;
@@ -207,42 +207,42 @@ class ModuleImportDemo {
 }
 ```
 
-Biên dịch và chạy **trên JDK 24**:
+Compile and run **on JDK 24**:
 
 ```bash
 javac --enable-preview --release 24 ModuleImportDemo.java
 java --enable-preview ModuleImportDemo
 ```
 
-Trên Java 25, tính năng này đã trở thành chính thức (JEP 511), nhưng điều đó không thay đổi điều kiện của JDK 24. Ngược lại, với các preview có API tiếp tục thay đổi qua nhiều phiên bản như Structured Concurrency, **không** tự giả định đoạn code của JDK 24 vẫn tương thích trên JDK mới.
+In Java 25, this feature became final (JEP 511), which does not alter JDK 24's requirements. Conversely, for previews whose APIs continued evolving across releases, such as Structured Concurrency, do **not** assume JDK 24 code remains compatible on newer JDKs.
 
-## 7. Quy trình tra cứu và ghi lại bằng chứng cho một quyết định kỹ thuật
+## 7. Workflow for Looking Up and Recording Evidence for a Technical Decision
 
-Giả sử nhóm cân nhắc dùng Class-File API trong công cụ phân tích `.class`. Có thể tạo một “phiếu quyết định” ngắn:
+Suppose a team considers adopting the Class-File API in a `.class` analysis tool. A short "decision record" might look like:
 
-| Câu hỏi | Thông tin cần lưu |
+| Question | Information to Record |
 | --- | --- |
-| Chạy trên phiên bản nào? | Ví dụ: `javac 24`, runtime `24.0.2+...`, nhà cung cấp và HĐH thực tế |
-| Tính năng được phát hành khi nào? | `ClassFile`: `Since: 24` trên Javadoc Java 24; tham chiếu JEP 484 |
-| Ổn định ở đích này chưa? | Class-File API là API chính thức ở JDK 24; phân biệt với các API preview khác |
-| Hợp đồng kỹ thuật cần tuân theo? | Link tới class/method cụ thể, ngoại lệ, input/output, giới hạn đọc/ghi bytecode |
-| Rủi ro vận hành/nâng cấp? | Major version class file; class file từ JDK mới có thể có cấu trúc/phiên bản mà runtime cũ không hỗ trợ; kiểm thử trên dữ liệu thực |
-| Bằng chứng kiểm thử? | Lệnh build, bộ test phân tích/biến đổi bytecode, các phiên bản JDK nguồn và đích, kết quả CI |
+| Which version does it run on? | E.g., `javac 24`, runtime `24.0.2+...`, actual vendor and OS |
+| When was the feature released? | `ClassFile`: `Since: 24` in Java 24 Javadoc; reference JEP 484 |
+| Is it stable on this target? | Class-File API is a final API in JDK 24; distinguish from preview APIs |
+| What technical contract must be respected? | Links to specific classes/methods, exceptions, inputs/outputs, bytecode read/write limits |
+| What are the operational/upgrade risks? | Class-file major version; class files from newer JDKs may have versions/structures unsupported by older runtimes; test on real data |
+| What is the verification evidence? | Build commands, bytecode parsing/transformation test suite, source and target JDK versions, CI results |
 
-Checklist tái sử dụng:
+Reusable checklist:
 
-- [ ] Xác minh `java --version`, `javac --version`, phiên bản JDK trong IDE/CI và **runtime triển khai**.
-- [ ] Dùng URL tài liệu **`se24`/`/24/`** để xác nhận cú pháp, API và trạng thái tính năng ở Java 24.
-- [ ] Phân biệt Java SE API, JDK-specific API, preview, incubator và experimental; kiểm tra module/tùy chọn cần thiết.
-- [ ] Đọc đầy đủ `Since`, `Throws`, deprecation, Preview API và release notes của đúng bản vá JDK.
-- [ ] Thực hiện kiểm thử source/binary/behavioral cho workload thực tế và thư viện phụ thuộc.
-- [ ] Nếu chuyển lên JDK mới, mở **đặc tả và Javadoc bản đích** để đối chiếu trạng thái mới, thay vì giữ nguyên nhận định từ Java 24.
+- [ ] Verify `java --version`, `javac --version`, IDE/CI JDK versions, and **deployment runtime**.
+- [ ] Use **`se24`/`/24/`** documentation URLs to confirm syntax, APIs, and feature status in Java 24.
+- [ ] Distinguish Java SE APIs, JDK-specific APIs, preview, incubator, and experimental features; check required modules/flags.
+- [ ] Read `Since`, `Throws`, deprecations, Preview API lists, and release notes for the exact JDK patch level.
+- [ ] Run source/binary/behavioral testing on real workloads and dependent libraries.
+- [ ] When moving to a newer JDK, open **the target version's specifications and Javadoc** to verify current status rather than carrying over assumptions from Java 24.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Java SE 24: JLS, JVMS và thông số JDK](https://docs.oracle.com/en/java/javase/24/docs/specs/index.html).
-2. [Java SE 24 & JDK 24 API Specification](https://docs.oracle.com/en/java/javase/24/docs/api/index.html), cùng [Javadoc Help](https://docs.oracle.com/en/java/javase/24/docs/api/help-doc.html) và [New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html).
-3. [Java SE 24 Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) và [Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html).
-4. [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [JDK 24.0.x Release Notes](https://www.oracle.com/java/technologies/javase/24u-relnotes.html) và [JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html).
-5. [OpenJDK 24 Features](https://openjdk.org/projects/jdk/24/) và các JEP: [483 (AOT)](https://openjdk.org/jeps/483), [484 (Class-File API)](https://openjdk.org/jeps/484), [485 (Stream Gatherers)](https://openjdk.org/jeps/485), [491 (Virtual Threads)](https://openjdk.org/jeps/491), [496 (ML-KEM)](https://openjdk.org/jeps/496), [497 (ML-DSA)](https://openjdk.org/jeps/497).
-6. [Java SE 25 Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) để **đối chiếu** các tính năng từng preview ở Java 24 đã trở thành chính thức về sau; không dùng để thay thế tài liệu Java 24.
+1. [Java SE 24: JLS, JVMS, and JDK specifications](https://docs.oracle.com/en/java/javase/24/docs/specs/index.html).
+2. [Java SE 24 & JDK 24 API Specification](https://docs.oracle.com/en/java/javase/24/docs/api/index.html), along with [Javadoc Help](https://docs.oracle.com/en/java/javase/24/docs/api/help-doc.html) and [New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html).
+3. [Java SE 24 Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) and [Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html).
+4. [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [JDK 24.0.x Release Notes](https://www.oracle.com/java/technologies/javase/24u-relnotes.html), and [JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html).
+5. [OpenJDK 24 Features](https://openjdk.org/projects/jdk/24/) and JEPs: [483 (AOT)](https://openjdk.org/jeps/483), [484 (Class-File API)](https://openjdk.org/jeps/484), [485 (Stream Gatherers)](https://openjdk.org/jeps/485), [491 (Virtual Threads)](https://openjdk.org/jeps/491), [496 (ML-KEM)](https://openjdk.org/jeps/496), [497 (ML-DSA)](https://openjdk.org/jeps/497).
+6. [Java SE 25 Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) to **cross-reference** features that were preview in Java 24 and later became final; do not use it as a replacement for Java 24 documentation.

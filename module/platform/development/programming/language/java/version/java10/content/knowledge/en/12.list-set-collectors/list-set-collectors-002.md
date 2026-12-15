@@ -1,60 +1,60 @@
-# Thứ tự gặp phần tử và thứ tự của danh sách kết quả khi dùng Collector trong Java
+# Encounter Order and Result List Ordering with Collectors in Java
 
-*Chủ đề: Java 10 — Collector danh sách và tập. Nội dung dùng các quy tắc Stream, Collector, List và Set đang được hỗ trợ trên Java 17+ và các JDK hiện đại. Những ví dụ dùng `var` giữ nguyên hệ thống kiểu tĩnh của Java.*
+*Topic: Java 10 — List and Set Collectors. The content uses Stream, Collector, List, and Set rules supported on Java 17+ and modern JDKs. Examples using `var` preserve Java's static type system.*
 
-## 1. Bài toán: “giữ nguyên thứ tự” thực sự có nghĩa gì?
+## 1. The Problem: What Does “Preserving Order” Actually Mean?
 
-Khi thu thập dữ liệu từ `Stream` thành một `List` hoặc `Set`, có hai câu hỏi dễ bị nhầm:
+When collecting data from a `Stream` into a `List` or `Set`, there are two easily confused questions:
 
-1. **Stream đầu vào có thứ tự gặp phần tử (*encounter order*) hay không?**
-2. **Bộ thu thập có tạo kết quả theo thứ tự ấy hay không?**
+1. **Does the input Stream have an encounter order?**
+2. **Does the collector produce a result in that order?**
 
-Ví dụ nguồn là danh sách:
+For example, when the source is a list:
 
 ~~~java
 var source = List.of("pear", "apple", "pear", "banana");
 ~~~
 
-Khi duyệt `source.stream()` theo thứ tự gặp phần tử, các giá trị là:
+When traversing `source.stream()` in encounter order, the values are:
 
 ~~~text
 pear -> apple -> pear -> banana
 ~~~
 
-Nếu chỉ chuyển thành chữ hoa rồi thu về danh sách theo một collector giữ thứ tự, kết quả phải là:
+If you simply convert to uppercase and collect into a list using an order-preserving collector, the result must be:
 
 ~~~text
 [PEAR, APPLE, PEAR, BANANA]
 ~~~
 
-Ở đây hai phần tử `"pear"` ban đầu **vẫn xuất hiện hai lần**, bởi `List` chấp nhận phần tử trùng. “Giữ thứ tự” không đồng nghĩa “loại trùng”; đó là hai yêu cầu độc lập.
+Here, the two original `"pear"` elements **still appear twice**, because `List` accepts duplicate elements. “Preserving order” is not synonymous with “removing duplicates”; those are two independent requirements.
 
-Ngược lại, nếu biến đầu vào là `HashSet` hoặc `Set.of(...)`, API **không cam kết thứ tự gặp phần tử có ý nghĩa ổn định** cho mục đích trình bày. Việc thu về một `List` không tự khôi phục “thứ tự ban đầu” không tồn tại trong hợp đồng nguồn.
+Conversely, if the input variable is a `HashSet` or `Set.of(...)`, the API **does not guarantee a meaningful, stable encounter order** for display purposes. Collecting into a `List` does not recover an “original order” that does not exist in the source contract.
 
-**Nguyên tắc trung tâm:** Collector không thể giữ một encounter order mà upstream không bảo đảm; khi upstream có encounter order, các cách gom **list có bảo đảm theo encounter order** sẽ duy trì nó, trừ khi pipeline đã chủ động thay đổi hoặc gỡ ràng buộc đó.
+**Core principle:** A collector cannot preserve an encounter order that upstream does not guarantee; when upstream has an encounter order, **list collectors guaranteed to follow encounter order** maintain it, unless the pipeline has intentionally altered or dropped that constraint.
 
-## 2. Encounter order là thuộc tính của nguồn và pipeline
+## 2. Encounter Order Is a Property of the Source and Pipeline
 
-Encounter order là thứ tự logic mà các phần tử được đưa qua một stream **có thứ tự**. Nó không đồng nghĩa với thời điểm các tác vụ thật sự chạy trên thread.
+Encounter order is the logical order in which elements are fed through an **ordered** stream. It is not synonymous with the wall-clock timing at which tasks actually execute on threads.
 
-Một số nguồn phổ biến:
+Some common sources:
 
-| Nguồn | Encounter order đáng dựa vào? | Ý nghĩa |
+| Source | Reliable encounter order? | Meaning |
 | --- | --- | --- |
-| `List.of("A","B","C").stream()` | Có | Thứ tự vị trí của `List` |
-| `ArrayList.stream()` | Có | Theo chỉ số danh sách |
-| `Arrays.stream(array)` | Có | Theo thứ tự chỉ số mảng |
-| `Stream.of("A","B","C")` | Có | Theo thứ tự đối số |
-| `LinkedHashSet.stream()` | Có | Theo thứ tự duyệt được tập này bảo đảm, thường là thứ tự thêm |
-| `TreeSet.stream()` | Có | Theo thứ tự sắp xếp của `TreeSet` |
-| `HashSet.stream()` | Không được cam kết | Thứ tự duyệt phụ thuộc triển khai và trạng thái |
-| `Set.of(...).stream()` | Không được cam kết | Không dựa vào thứ tự đối số khi in/duyệt |
-| `HashMap.keySet().stream()` | Không được cam kết | Thứ tự khóa không xác định theo hợp đồng `HashMap` |
-| `Stream.generate(supplier)` | Không được cam kết là có thứ tự | Stream được tạo không có encounter order theo hợp đồng |
+| `List.of("A","B","C").stream()` | Yes | Positional order of the `List` |
+| `ArrayList.stream()` | Yes | By list index |
+| `Arrays.stream(array)` | Yes | By array index order |
+| `Stream.of("A","B","C")` | Yes | By argument order |
+| `LinkedHashSet.stream()` | Yes | By the iteration order guaranteed by this set, typically insertion order |
+| `TreeSet.stream()` | Yes | By the sorted order of `TreeSet` |
+| `HashSet.stream()` | Not guaranteed | Iteration order depends on implementation and state |
+| `Set.of(...).stream()` | Not guaranteed | Do not rely on argument order when printing/iterating |
+| `HashMap.keySet().stream()` | Not guaranteed | Key order is unspecified by the `HashMap` contract |
+| `Stream.generate(supplier)` | Not guaranteed to be ordered | Created stream has no encounter order by contract |
 
-Nguồn `Set` không phải lúc nào cũng unordered: `LinkedHashSet` và `TreeSet` có bảo đảm thứ tự duyệt, còn `HashSet` thì không. Vì vậy, chỉ nhìn thấy tên interface `Set` không đủ để kết luận. Hãy xem **hợp đồng của cấu trúc nguồn** và các thao tác trung gian.
+A `Set` source is not always unordered: `LinkedHashSet` and `TreeSet` guarantee an iteration order, whereas `HashSet` does not. Therefore, seeing only the `Set` interface name is not enough to draw a conclusion. Check the **source structure's contract** and intermediate operations.
 
-Ví dụ:
+Example:
 
 ~~~java
 var data = List.of("C", "A", "B");
@@ -62,21 +62,21 @@ var kept = data.stream().toList();       // [C, A, B]
 var sorted = data.stream().sorted().toList(); // [A, B, C]
 ~~~
 
-`sorted()` đã **thiết lập một thứ tự mới** theo thứ tự tự nhiên của `String`, không phải giữ nguyên thứ tự nguồn. Sau đó `toList()` giữ thứ tự được xác định bởi pipeline sau `sorted()`.
+`sorted()` **established a new order** according to `String`'s natural ordering, rather than keeping the source order. Then `toList()` preserves the order determined by the pipeline after `sorted()`.
 
-### Một lưu ý về `Set.of` và `HashSet`
+### A Note on `Set.of` and `HashSet`
 
-Không nên viết test sau:
+Do not write the following test:
 
 ~~~java
 var names = Set.of("An", "Binh", "Chi");
 var list = names.stream().toList();
-// Sai nếu test yêu cầu list.equals(List.of("An", "Binh", "Chi")).
+// Wrong if the test requires list.equals(List.of("An", "Binh", "Chi")).
 ~~~
 
-Cùng một máy có thể tình cờ in đúng thứ tự ấy nhiều lần, nhưng đó không phải bảo đảm của API. Muốn thứ tự dự đoán được, hãy **sắp xếp** hoặc bắt đầu từ nguồn có thứ tự.
+The same machine might happen to print that exact order many times, but that is not an API guarantee. To get a predictable order, **sort** or start from an ordered source.
 
-## 3. Các cách gom thành `List` có bảo đảm gì?
+## 3. What Do Different Ways of Collecting into a `List` Guarantee?
 
 ### 3.1. `Collectors.toList()`
 
@@ -86,146 +86,146 @@ var result = names.stream().collect(Collectors.toList());
 // result: [B, A, B, C]
 ~~~
 
-Với stream **có encounter order**, collector `toList()` gom các phần tử theo thứ tự ấy, không tự lọc phần tử trùng. Nếu upstream chứa phần tử được lặp, kết quả vẫn chứa chúng.
+For a stream **with encounter order**, the `toList()` collector gathers elements in that order without automatically filtering duplicates. If upstream contains repeated elements, the result still contains them.
 
-**Quan trọng:** `Collectors.toList()` **không cam kết** lớp triển khai cụ thể, khả năng sửa, serializability hay thread-safety của `List` thu được. Trên JDK phổ biến bạn có thể thấy một danh sách mutable, nhưng không nên viết API/test lệ thuộc vào điều đó.
+**Important:** `Collectors.toList()` **does not guarantee** the concrete implementation class, mutability, serializability, or thread-safety of the resulting `List`. On common JDKs you may observe a mutable list, but you should not write APIs or tests that depend on that.
 
-Muốn chắc chắn có `ArrayList` để chỉnh sửa, dùng:
+To be certain you get a mutable `ArrayList`, use:
 
 ~~~java
 var mutable = names.stream()
         .collect(Collectors.toCollection(ArrayList::new));
-mutable.add("D"); // Hợp lệ: kết quả là ArrayList
+mutable.add("D"); // Valid: result is an ArrayList
 ~~~
 
-Nếu mục tiêu là danh sách không thể sửa, xem `Stream.toList()` và `Collectors.toUnmodifiableList()` dưới đây.
+If your goal is an unmodifiable list, see `Stream.toList()` and `Collectors.toUnmodifiableList()` below.
 
-### 3.2. `Collectors.toUnmodifiableList()` — từ Java 10
+### 3.2. `Collectors.toUnmodifiableList()` — Since Java 10
 
 ~~~java
 var result = names.stream()
         .collect(Collectors.toUnmodifiableList());
-// Thứ tự giữ theo encounter order: [B, A, B, C]
+// Order preserved per encounter order: [B, A, B, C]
 // result.add("D"); // UnsupportedOperationException
 ~~~
 
-Collector này tạo `List` không thể sửa, có thứ tự phần tử theo encounter order khi nguồn có thứ tự. Nó **từ chối phần tử `null`**: nếu stream đưa ra giá trị null, thao tác collect ném `NullPointerException`.
+This collector produces an unmodifiable `List` whose elements follow encounter order when the source is ordered. It **rejects `null` elements**: if the stream emits a null value, collecting throws `NullPointerException`.
 
-Đây là một trong các API collection hiện đại có từ Java 10, vẫn được sử dụng trong JDK hiện nay.
+This is one of the modern collection APIs introduced in Java 10 and still used in current JDKs.
 
-### 3.3. `Stream.toList()` — từ Java 16
+### 3.3. `Stream.toList()` — Since Java 16
 
 ~~~java
 var result = names.stream().toList();
-// Thứ tự giữ theo encounter order: [B, A, B, C]
+// Order preserved per encounter order: [B, A, B, C]
 // result.add("D"); // UnsupportedOperationException
 ~~~
 
-`Stream.toList()` trả một `List` **không thể sửa**. Khi stream có encounter order, kết quả chứa phần tử theo thứ tự đó. Không cam kết lớp triển khai cụ thể của danh sách.
+`Stream.toList()` returns an **unmodifiable** `List`. When the stream has an encounter order, the result contains elements in that order. There is no guarantee about the concrete implementation class of the list.
 
-Khác biệt thực tế:
+Practical difference:
 
 ~~~java
 var containsNull = Stream.<String>of("A", null).toList();
-// Hợp lệ, kết quả có phần tử null.
+// Valid; the result contains a null element.
 
-// Dòng này ném NullPointerException:
+// This line throws NullPointerException:
 var noNulls = Stream.<String>of("A", null)
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-Cả hai có thể cho danh sách không thể sửa, nhưng **chính sách null khác nhau**. Bài này tập trung vào thứ tự, song khi chọn API cần xét cả hợp đồng null.
+Both can produce an unmodifiable list, but their **null policies differ**. This lesson focuses on ordering, yet when choosing an API you must also consider the null contract.
 
 ### 3.4. `Collectors.toCollection(ArrayList::new)`
 
 ~~~java
 var collected = names.stream()
         .collect(Collectors.toCollection(ArrayList::new));
-// Là ArrayList với phần tử theo encounter order.
+// Is an ArrayList with elements in encounter order.
 collected.add("D");
 ~~~
 
-Cách này cho phép chọn **supplier** tạo collection, nên hợp lý khi cần kiểu cụ thể và khả năng sửa được. Với nguồn có encounter order và cấu trúc kết quả là `ArrayList`, các phần tử được ghi vào đúng thứ tự.
+This lets you specify the **supplier** that creates the collection, making it appropriate when you need a concrete type and mutability. With a source having encounter order and an `ArrayList` result structure, elements are added in that exact order.
 
-Không nên cố đoán `Collectors.toList()` luôn tạo `ArrayList` để thay cho cách viết này; hãy ghi rõ ý định bằng `toCollection(ArrayList::new)`.
+Do not assume `Collectors.toList()` always creates an `ArrayList` as a substitute for writing this; state your intent explicitly with `toCollection(ArrayList::new)`.
 
-### 3.5. `List.copyOf` sau khi gom
+### 3.5. `List.copyOf` After Collecting
 
 ~~~java
 var mutable = names.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 var published = List.copyOf(mutable);
 mutable.add("D");
-// published vẫn chứa [B, A, B, C].
+// published still contains [B, A, B, C].
 ~~~
 
-`List.copyOf` bảo toàn thứ tự duyệt của collection được copy, tạo kết quả không thể sửa và không phản ánh các thay đổi cấu trúc/thay phần tử về sau ở nguồn. Nó **từ chối phần tử null**. Không dựa vào identity của kết quả: `copyOf` có thể tái sử dụng nguồn unmodifiable phù hợp.
+`List.copyOf` preserves the iteration order of the copied collection, creates an unmodifiable result, and does not reflect later structural changes or element replacements in the source. It **rejects null elements**. Do not rely on result identity: `copyOf` may reuse an eligible unmodifiable source.
 
-## 4. Bảng so sánh các cách gom danh sách và tập
+## 4. Comparison Table of List and Set Collection Methods
 
-| API | Loại kết quả | Giữ encounter order khi upstream có thứ tự? | Có thể sửa? |
+| API | Result type | Preserves encounter order when upstream is ordered? | Modifiable? |
 | --- | --- | --- | --- |
-| `collect(Collectors.toList())` | `List<T>` | **Có** | Không được API cam kết |
-| `collect(Collectors.toUnmodifiableList())` | `List<T>` | **Có** | Không |
-| `stream.toList()` | `List<T>` | **Có** | Không |
-| `collect(Collectors.toCollection(ArrayList::new))` | `ArrayList<T>` | **Có** | Có |
-| `collect(Collectors.toSet())` | `Set<T>` | **Không cam kết thứ tự duyệt** | Không được API cam kết |
-| `collect(Collectors.toUnmodifiableSet())` | `Set<T>` | **Không cam kết thứ tự duyệt** | Không |
-| `collect(Collectors.toCollection(LinkedHashSet::new))` | `LinkedHashSet<T>` | **Có**, theo thứ tự xuất hiện đầu tiên của các giá trị khác nhau | Có |
-| `Set.copyOf(collection)` | `Set<T>` | **Không cam kết thứ tự duyệt** | Không |
-| `Collections.unmodifiableSet(new LinkedHashSet<>(source))` | Read-only view của `LinkedHashSet` | **Có**, nếu backing set được duy trì đúng | Không qua wrapper |
+| `collect(Collectors.toList())` | `List<T>` | **Yes** | Not guaranteed by API |
+| `collect(Collectors.toUnmodifiableList())` | `List<T>` | **Yes** | No |
+| `stream.toList()` | `List<T>` | **Yes** | No |
+| `collect(Collectors.toCollection(ArrayList::new))` | `ArrayList<T>` | **Yes** | Yes |
+| `collect(Collectors.toSet())` | `Set<T>` | **Iteration order not guaranteed** | Not guaranteed by API |
+| `collect(Collectors.toUnmodifiableSet())` | `Set<T>` | **Iteration order not guaranteed** | No |
+| `collect(Collectors.toCollection(LinkedHashSet::new))` | `LinkedHashSet<T>` | **Yes**, in first-appearance order of distinct values | Yes |
+| `Set.copyOf(collection)` | `Set<T>` | **Iteration order not guaranteed** | No |
+| `Collections.unmodifiableSet(new LinkedHashSet<>(source))` | Read-only view of `LinkedHashSet` | **Yes**, if backing set is properly maintained | Not through wrapper |
 
-Các cột trong bảng là **bảo đảm của API**, không phải một snapshot tình cờ của một phiên bản JDK. Với stream **không có encounter order**, ngay cả collector danh sách cũng không thể hứa phục hồi một trình tự nguồn vốn không được xác định.
+The columns in the table represent **API guarantees**, not an accidental snapshot of a particular JDK version. For a stream **without encounter order**, even a list collector cannot promise to reconstruct a source sequence that was never defined.
 
-Nếu cần kết quả có thứ tự và không thể sửa, `Stream.toList()` hoặc `Collectors.toUnmodifiableList()` thường dễ đọc hơn. Khi cần loại trùng **và** giữ thứ tự xuất hiện đầu tiên, xem mục `LinkedHashSet`.
+If you need an ordered, unmodifiable result, `Stream.toList()` or `Collectors.toUnmodifiableList()` is usually clearer. When you need to deduplicate **and** preserve first-appearance order, see the `LinkedHashSet` section.
 
-## 5. `List` giữ thứ tự và có thể chứa trùng; `Set` biểu diễn tính duy nhất
+## 5. `List` Preserves Order and Allows Duplicates; `Set` Represents Uniqueness
 
-Cho dữ liệu:
+Given data:
 
 ~~~java
 var source = List.of("A", "B", "A", "C");
 ~~~
 
-Kết quả nếu thu danh sách:
+Result when collecting into a list:
 
 ~~~java
 var list = source.stream().toList(); // [A, B, A, C]
 ~~~
 
-Các giá trị lặp được giữ lại. Nhưng:
+Repeated values are kept. However:
 
 ~~~java
 var set = source.stream().collect(Collectors.toSet());
 System.out.println(set.size()); // 3
-// Không cam kết thứ tự duyệt/in phần tử.
+// Iteration/printing order is not guaranteed.
 ~~~
 
-`Set` chỉ có một phần tử đại diện cho mỗi giá trị khác nhau theo `equals`. `Collectors.toSet()` được mô tả là **unordered collector**, nên không được dựa vào thứ tự kết quả, kể cả khi upstream đến từ `List` có thứ tự.
+A `Set` holds only one representative element for each distinct value according to `equals`. `Collectors.toSet()` is specified as an **unordered collector**, so you must not rely on the result order, even when upstream comes from an ordered `List`.
 
-**Cảnh báo thường gặp:** `Set.copyOf(source)` cũng cho set không thể sửa nhưng **không cam kết thứ tự**. Đừng dùng `Set.copyOf` để “đóng băng thứ tự” từ một danh sách.
+**Common trap:** `Set.copyOf(source)` also produces an unmodifiable set, yet **does not guarantee order**. Do not use `Set.copyOf` to “freeze the order” of a list.
 
-Khi cần tạo một danh sách **các giá trị duy nhất theo thứ tự xuất hiện đầu tiên**, có hai hướng thường dùng:
+When you need a list of **unique values in first-appearance order**, there are two common approaches:
 
 ~~~java
 var uniqueList = source.stream().distinct().toList();
-// [A, B, C] với ordered stream.
+// [A, B, C] for an ordered stream.
 
 var uniqueSet = source.stream()
         .collect(Collectors.toCollection(LinkedHashSet::new));
-// LinkedHashSet duyệt theo thứ tự A, B, C.
+// LinkedHashSet iterates in order A, B, C.
 ~~~
 
-Khác biệt:
+Differences:
 
-- `uniqueList` là một `List` không thể sửa trên Java 16+ với thứ tự gặp phần tử theo `distinct()`.
-- `uniqueSet` là `LinkedHashSet` **mutable** có thứ tự duyệt xác định theo thứ tự thêm phần tử.
-- `distinct()` trên stream **có encounter order** bảo đảm giữ phần tử đầu tiên trong mỗi nhóm phần tử bằng nhau (*stable for ordered streams*).
-- Nếu stream không có encounter order, việc chọn đại diện hoặc thứ tự giữa các giá trị không cần phản ánh lần xuất hiện đầu tiên theo một thứ tự nguồn nào đó.
+- `uniqueList` is an unmodifiable `List` on Java 16+ with encounter order after `distinct()`.
+- `uniqueSet` is a **mutable** `LinkedHashSet` with deterministic iteration order matching insertion order.
+- `distinct()` on a stream **with encounter order** guarantees preserving the first element in each equal group (*stable for ordered streams*).
+- If the stream has no encounter order, choosing a representative or ordering among values does not need to reflect first occurrence in any particular source order.
 
-## 6. `LinkedHashSet` — khi vừa cần tập vừa cần thứ tự
+## 6. `LinkedHashSet` — When You Need Both a Set and Order
 
-`LinkedHashSet` duy trì một thứ tự duyệt xác định (thông thường theo thứ tự chèn); thêm lại một phần tử đã có không tạo phần tử thứ hai hoặc thay vị trí chèn ban đầu trong các thao tác chèn thông thường.
+`LinkedHashSet` maintains a predictable iteration order (normally insertion order); re-adding an element already present neither creates a second element nor changes its original insertion position during normal insertions.
 
 ~~~java
 var names = List.of("pear", "apple", "pear", "banana");
@@ -236,18 +236,18 @@ var set = names.stream()
 System.out.println(new ArrayList<>(set)); // [pear, apple, banana]
 ~~~
 
-Đây là cách rõ ràng khi mục tiêu là **tập giá trị duy nhất** nhưng người dùng cũng mong thấy thứ tự xuất hiện đầu tiên từ danh sách nhập liệu.
+This is a clear approach when the goal is a **set of unique values** while users also expect the first-appearance order from the input list.
 
-Nếu muốn **không cho caller sửa** tập đó, có thể tạo một private backing set mới rồi chỉ xuất bản wrapper:
+If you want to **prevent callers from modifying** that set, you can create a fresh private backing set and publish only the wrapper:
 
 ~~~java
 var ordered = new LinkedHashSet<>(names);
 Set<String> readOnlyOrdered = Collections.unmodifiableSet(ordered);
 ~~~
 
-Với mã trên, `readOnlyOrdered` không thể sửa qua API wrapper và duyệt theo thứ tự của `LinkedHashSet` nền. Nhưng `ordered` vẫn là một biến mutable: nếu ai đó giữ tham chiếu và sửa nó, wrapper **sẽ phản ánh** thay đổi đó. Để có API read-only ổn định, hãy xây dựng backing set riêng ở phạm vi kín và không để lọt tham chiếu có thể sửa ra ngoài.
+In the code above, `readOnlyOrdered` cannot be mutated through the wrapper API and iterates in the underlying `LinkedHashSet`'s order. Yet `ordered` is still a mutable variable: if someone holds a reference and mutates it, the wrapper **will reflect** those changes. For a stable read-only API, construct the backing set privately in a confined scope and do not leak any mutable reference.
 
-Một hàm giúp đóng gói cách này:
+A helper method encapsulating this pattern:
 
 ~~~java
 static <T> Set<T> orderedReadOnlySet(Collection<? extends T> input) {
@@ -255,13 +255,13 @@ static <T> Set<T> orderedReadOnlySet(Collection<? extends T> input) {
 }
 ~~~
 
-Đây là một phương thức minh họa đặt trong lớp có import `Set`, `Collection`, `Collections`, `LinkedHashSet`. Nó tạo một backing set mới và chỉ trả wrapper, nhờ đó caller không trực tiếp có tham chiếu mutable. Không khẳng định đây là “deep immutable”: các phần tử có thể mutable, và phương thức cần hợp đồng rõ về null. Nếu đầu vào chứa null, `LinkedHashSet` có thể lưu null; khác với `Set.copyOf` vốn từ chối null.
+This is an illustrative method placed inside a class importing `Set`, `Collection`, `Collections`, `LinkedHashSet`. It creates a new backing set and returns only the wrapper, so callers have no direct mutable reference. Do not claim this is “deeply immutable”: elements themselves may be mutable, and the method needs a clear null contract. If the input contains null, `LinkedHashSet` can store null; unlike `Set.copyOf`, which rejects null.
 
-**Nếu đầu ra về bản chất là một danh sách để hiển thị,** không cần cố giữ nó ở dạng `Set`: `stream.distinct().toList()` thường đơn giản hơn.
+**If the output is essentially a list for display,** there is no need to force it into a `Set`: `stream.distinct().toList()` is often simpler.
 
-## 7. `sorted()` thay đổi thứ tự theo tiêu chí mới
+## 7. `sorted()` Changes Order According to a New Criterion
 
-`sorted()` tạo một encounter order theo comparator hoặc thứ tự tự nhiên, kể cả khi upstream không có thứ tự xác định:
+`sorted()` establishes an encounter order based on a comparator or natural ordering, even if upstream had no defined order:
 
 ~~~java
 var names = List.of("pear", "apple", "pear", "banana");
@@ -269,9 +269,9 @@ var alphabetically = names.stream().sorted().toList();
 // [apple, banana, pear, pear]
 ~~~
 
-Khi có nhiều phần tử bằng nhau theo comparator, `sorted()` bảo đảm **ổn định** đối với stream **có thứ tự**: các phần tử được xem là bằng nhau bởi comparator giữ nguyên thứ tự tương đối ban đầu. Với stream không có thứ tự, sự ổn định tương đối giữa các phần tử bằng nhau **không được bảo đảm**.
+When multiple elements compare equal under the comparator, `sorted()` is guaranteed to be **stable** for an **ordered** stream: elements considered equal by the comparator retain their original relative order. For an unordered stream, relative stability among equal elements **is not guaranteed**.
 
-Ví dụ danh sách đối tượng:
+Object list example:
 
 ~~~java
 record Item(String code, int priority) { }
@@ -285,11 +285,11 @@ var sorted = source.stream()
         .sorted(Comparator.comparingInt(Item::priority))
         .toList();
 
-// Vì stream có thứ tự và thuật toán sorted ổn định:
-// các Item có priority=2 vẫn theo thứ tự B rồi C.
+// Because the stream is ordered and sorted is stable:
+// Items with priority=2 remain in order B then C.
 ~~~
 
-Đoạn mã cần nằm trong lớp/phương thức với import `List` và `Comparator`; nó không phải tệp Java độc lập. Trong ứng dụng thật, khi cần thứ tự hoàn toàn xác định kể cả các phần tử có tiêu chí chính bằng nhau, có thể thêm tie-breaker:
+This snippet belongs inside a class/method with `List` and `Comparator` imported; it is not a standalone Java file. In real applications, when you need a completely deterministic order even for elements tying on the primary key, add a tie-breaker:
 
 ~~~java
 var sorted = source.stream()
@@ -298,11 +298,11 @@ var sorted = source.stream()
         .toList();
 ~~~
 
-Lúc đó, thứ tự không phụ thuộc vào sự ổn định tương đối với comparator chỉ xét `priority`. `sorted()` có chi phí sắp xếp; không tự động chèn nó chỉ để che vấn đề nguồn vốn không có encounter order.
+Then the order does not rely on relative stability for a comparator examining only `priority`. `sorted()` carries sorting overhead; do not blindly insert it just to mask the issue of a source lacking encounter order.
 
-## 8. `distinct()` và ý nghĩa “xuất hiện đầu tiên”
+## 8. `distinct()` and the Meaning of “First Occurrence”
 
-Với một stream từ `List`:
+With a stream from a `List`:
 
 ~~~java
 var names = List.of("B", "A", "B", "C", "A");
@@ -310,7 +310,7 @@ var unique = names.stream().distinct().toList();
 // [B, A, C]
 ~~~
 
-`distinct()` dựa vào `Object.equals`. Vì upstream có thứ tự, nó giữ đại diện **đầu tiên** của mỗi giá trị trùng. Nếu chuyển thành:
+`distinct()` relies on `Object.equals`. Since upstream is ordered, it keeps the **first** representative of each duplicate value. If changed to:
 
 ~~~java
 var unique = names.parallelStream()
@@ -318,9 +318,9 @@ var unique = names.parallelStream()
         .toList();
 ~~~
 
-thì với nguồn có encounter order, kết quả vẫn phải giữ thứ tự lần xuất hiện đầu tiên. Việc thực thi song song có thể phức tạp hơn/đắt hơn khi phải duy trì tính ổn định.
+then for a source with encounter order, the result must still preserve first-occurrence order. Parallel execution can be more complex or expensive when stability must be maintained.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 var unique = names.parallelStream()
@@ -329,13 +329,13 @@ var unique = names.parallelStream()
         .toList();
 ~~~
 
-`unordered()` **gỡ bỏ ràng buộc encounter order**. Không được kỳ vọng đại diện trùng lặp và thứ tự kết quả vẫn là “lần đầu trong danh sách” nữa. Kết quả cụ thể có thể tình cờ giống nhau trong một lần chạy; đó không phải bảo đảm.
+`unordered()` **removes the encounter order constraint**. You must no longer expect the retained duplicate representative and result order to be “first in the list”. A specific run may happen to produce the same output; that is not a guarantee.
 
-Nếu nghiệp vụ cần “lấy bản ghi đầu tiên theo thứ tự nhập” để quyết định ưu tiên, không dùng `unordered()` trước `distinct()`.
+If business logic requires “taking the first record in input order” to decide precedence, do not use `unordered()` before `distinct()`.
 
-## 9. Song song không đồng nghĩa danh sách kết quả bị đảo thứ tự
+## 9. Parallel Does Not Mean Result List Order Is Scrambled
 
-Một nhầm lẫn phổ biến là `parallelStream()` luôn trả kết quả lộn xộn. Với ordered stream, điều này **không đúng** cho các terminal operation có bảo đảm giữ encounter order:
+A common misconception is that `parallelStream()` always returns results in a jumbled order. For an ordered stream, that is **false** for terminal operations guaranteed to preserve encounter order:
 
 ~~~java
 var names = List.of("B", "A", "C");
@@ -348,38 +348,38 @@ var parallel = names.parallelStream()
         .map(String::toLowerCase)
         .toList();
 
-// Cả hai cùng [b, a, c].
+// Both are [b, a, c].
 ~~~
 
-Mặc dù các lời gọi `map` có thể được tính ở các thread khác nhau và **không theo thứ tự thời gian**, `Stream.toList()` tái lập encounter order cho kết quả của ordered stream.
+Although calls to `map` may execute on different threads and **out of chronological order**, `Stream.toList()` reconstructs the encounter order for an ordered stream's result.
 
-Điều tương tự áp dụng cho `collect(Collectors.toList())` và `collect(Collectors.toUnmodifiableList())` khi upstream có thứ tự, miễn là pipeline không chủ động làm mất ràng buộc đó.
+The same applies to `collect(Collectors.toList())` and `collect(Collectors.toUnmodifiableList())` when upstream is ordered, provided the pipeline does not intentionally drop that constraint.
 
-### 9.1. `forEach` khác `forEachOrdered`
+### 9.1. `forEach` Differs from `forEachOrdered`
 
 ~~~java
 var names = List.of("A", "B", "C", "D");
 
-// Không dựa vào thứ tự in khi chạy parallel:
+// Do not rely on printing order when running in parallel:
 names.parallelStream().forEach(System.out::println);
 
-// Có bảo đảm thực hiện action theo encounter order:
+// Guaranteed to perform the action in encounter order:
 names.parallelStream().forEachOrdered(System.out::println);
 ~~~
 
-`forEachOrdered` bảo đảm hành động được thực hiện theo encounter order của stream nếu có. Nó không tự tạo thứ tự cho một stream vốn unordered; và vì phải giữ thứ tự, nó có thể làm giảm một phần lợi ích song song. Đây là **terminal operation tạo side effect**, không phải collector trả `List`.
+`forEachOrdered` ensures the action is executed in the stream's encounter order if one exists. It does not invent an order for an inherently unordered stream; and because it must preserve order, it can sacrifice some parallelism benefits. This is a **side-effecting terminal operation**, not a collector returning a `List`.
 
-Không dùng hành vi của `peek` hay thứ tự dòng log từ pipeline song song để kết luận rằng danh sách cuối cùng bị mất thứ tự: hai loại quan sát khác nhau.
+Do not use `peek` behavior or log line order from a parallel pipeline as evidence that the final list lost its order: those are two different observations.
 
-### 9.2. Khi nào `unordered()` hữu ích?
+### 9.2. When Is `unordered()` Useful?
 
-Nếu nghiệp vụ **không quan tâm thứ tự**, việc cho phép pipeline unordered đôi khi mở đường cho tối ưu hóa, nhất là với một số thao tác song song có trạng thái. Nhưng chỉ dùng khi yêu cầu nghiệp vụ thật sự không đòi thứ tự.
+If business logic **does not care about order**, allowing an unordered pipeline can sometimes enable optimizations, especially with certain stateful parallel operations. Only use it when business requirements genuinely do not require ordering.
 
-Ví dụ nếu mục tiêu là kiểm tra tư cách thành viên, tập giá trị có thể phù hợp hơn danh sách hiển thị. Ngược lại, với dữ liệu cần thứ tự xếp hạng, thứ tự các bước thao tác hoặc thứ tự thời gian, **không** bỏ encounter order chỉ vì hy vọng tăng tốc.
+For instance, if the goal is membership testing, a set of values may fit better than a display list. Conversely, for data requiring ranking order, action step order, or chronological order, **do not** drop encounter order just hoping for a speedup.
 
-## 10. Chương trình Java 17+ hoàn chỉnh, có đầu ra xác định
+## 10. Complete Java 17+ Program with Deterministic Output
 
-Đoạn sau kiểm tra sự khác biệt giữa danh sách, tập, nguồn `LinkedHashSet`, xử lý trùng, `sorted()` và ordered parallel stream. Những phần không có bảo đảm thứ tự như `Collectors.toSet()` chỉ được in **kích thước**, tránh viết mẫu output dựa trên thứ tự tình cờ.
+The following snippet verifies differences among lists, sets, a `LinkedHashSet` source, duplicate handling, `sorted()`, and an ordered parallel stream. Parts lacking an ordering guarantee such as `Collectors.toSet()` print only **size**, avoiding sample output based on accidental order.
 
 ~~~java
 // File: EncounterOrderCollectorsDemo.java
@@ -446,14 +446,14 @@ public class EncounterOrderCollectorsDemo {
 }
 ~~~
 
-Lưu thành `EncounterOrderCollectorsDemo.java`, biên dịch/chạy với JDK 17+:
+Save as `EncounterOrderCollectorsDemo.java`, compile and run with JDK 17+:
 
 ~~~bash
 javac --release 17 EncounterOrderCollectorsDemo.java
 java EncounterOrderCollectorsDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 input = [pear, apple, pear, banana]
@@ -471,34 +471,34 @@ forEachOrdered = pear,apple,pear,banana
 Stream.toList blocks add = true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Ba cách gom danh sách `Collectors.toList()`, `Collectors.toUnmodifiableList()` và `Stream.toList()` cùng giữ encounter order của nguồn `List` và của phép `map`.
-2. `distinct()` loại bản ghi `pear` lặp lại, giữ thứ tự xuất hiện đầu tiên; `sorted()` sắp xếp các chuỗi theo thứ tự tự nhiên.
-3. `parallelStream().map(...).toList()` vẫn trả danh sách theo encounter order, dù tính toán có thể chạy song song.
-4. `toCollection(LinkedHashSet::new)` cho tập có thứ tự duyệt lần xuất hiện đầu; chương trình chuyển tập sang `ArrayList` trước khi in để dễ quan sát.
-5. `Collectors.toSet()` không cam kết thứ tự; vì thế chỉ in kích thước là 3, không dựa vào `toString()` của tập.
-6. `LinkedHashSet` là nguồn có thứ tự; `linkedInput.stream().toList()` giữ thứ tự duyệt xác định ấy.
-7. `toCollection(ArrayList::new)` trả danh sách mutable, nên thêm `kiwi` thành công.
-8. `forEachOrdered` trên stream song song giữ thứ tự action theo nguồn và tạo chuỗi `pear,apple,pear,banana`. Ví dụ đơn giản dùng `StringJoiner` để minh họa; trong hệ thống thực tế, nên ưu tiên các phép biến đổi không có side effect khi làm việc song song.
-9. `Stream.toList()` trả unmodifiable list, nên thao tác `add` bị chặn.
+1. All three list collection methods — `Collectors.toList()`, `Collectors.toUnmodifiableList()`, and `Stream.toList()` — preserve the encounter order of the `List` source and the `map` step.
+2. `distinct()` removes the repeated `pear` entry, keeping first-appearance order; `sorted()` sorts strings in natural order.
+3. `parallelStream().map(...).toList()` still returns a list in encounter order, even though computation may run in parallel.
+4. `toCollection(LinkedHashSet::new)` yields a set with first-appearance iteration order; the program converts the set to an `ArrayList` before printing for clarity.
+5. `Collectors.toSet()` makes no order guarantee; therefore only the size 3 is printed, without relying on the set's `toString()`.
+6. `LinkedHashSet` is an ordered source; `linkedInput.stream().toList()` preserves that deterministic iteration order.
+7. `toCollection(ArrayList::new)` returns a mutable list, so adding `kiwi` succeeds.
+8. `forEachOrdered` on the parallel stream preserves action order matching the source and builds `pear,apple,pear,banana`. The simple example uses `StringJoiner` for illustration; in real systems, prefer side-effect-free transformations when working in parallel.
+9. `Stream.toList()` returns an unmodifiable list, so `add` is blocked.
 
-## 11. Một số tình huống thực tế và cách chọn
+## 11. Real-World Scenarios and How to Choose
 
-### 11.1. Danh sách sản phẩm theo thứ tự tìm kiếm
+### 11.1. Product List in Search Ranking Order
 
-Nếu API tìm kiếm trả một `List<Product>` đã được xếp hạng, việc biến đổi để hiển thị thường phải giữ thứ tự:
+If a search API returns a ranked `List<Product>`, transforming it for display usually must preserve order:
 
 ~~~java
-// Mã minh họa khi Product có method title() và items đã được khai báo.
+// Illustrative code when Product has a title() method and items is already declared.
 var titles = items.stream()
         .map(Product::title)
         .toList();
 ~~~
 
-Kết quả vẫn theo thứ tự của `items` nếu upstream có encounter order. **Đừng đổi sang `toSet()`**, vì nó làm mất thứ tự và có thể gom các tên trùng; đó là thay đổi nghiệp vụ.
+The result remains in `items` order if upstream has an encounter order. **Do not switch to `toSet()`**, because it loses order and can collapse identical titles; that would be a business-logic change.
 
-### 11.2. Danh sách người tham dự từ lần xuất hiện đầu tiên
+### 11.2. Attendee List by First Appearance
 
 ~~~java
 var attendees = List.of("An", "Bình", "An", "Chi");
@@ -507,11 +507,11 @@ var uniqueAttendees = attendees.stream()
         .toList(); // [An, Bình, Chi]
 ~~~
 
-Nếu cần hiển thị người theo lần xuất hiện đầu tiên, `distinct().toList()` thể hiện ý định rất rõ. Nếu cần tập duy nhất có thể thêm/xóa về sau, `toCollection(LinkedHashSet::new)` có thể thích hợp.
+If you need to display people in first-appearance order, `distinct().toList()` expresses intent very clearly. If you need a unique set that allows later additions/removals, `toCollection(LinkedHashSet::new)` may be suitable.
 
-### 11.3. Danh sách từ kết quả tra cứu không có thứ tự
+### 11.3. List from an Unordered Lookup Result
 
-Giả sử dữ liệu đến từ `HashMap.values()` hoặc một tập `HashSet`. Nếu cần đầu ra xác định, hãy sắp xếp:
+Suppose data comes from `HashMap.values()` or a `HashSet`. If you need deterministic output, sort it:
 
 ~~~java
 var values = new HashSet<>(List.of("B", "A", "C"));
@@ -520,9 +520,9 @@ var display = values.stream()
         .toList(); // [A, B, C]
 ~~~
 
-Không nên tạo `List.copyOf(values)` rồi giả định thứ tự là thứ tự người dùng nhập ban đầu. Việc tạo list có thể cố định thứ tự **một lần duyệt cụ thể**, nhưng thứ tự đó không phải quy tắc nghiệp vụ đáng dựa vào.
+Do not create `List.copyOf(values)` and assume the order is the order the user originally entered. Creating a list freezes the order of **one specific traversal**, but that order is not a business rule to rely upon.
 
-### 11.4. Kết quả có thể sửa để tiếp tục xử lý
+### 11.4. A Mutable Result for Further Processing
 
 ~~~java
 var mutable = input.stream()
@@ -532,9 +532,9 @@ var mutable = input.stream()
 mutable.add("new");
 ~~~
 
-Ở đây việc chọn `ArrayList` và mutability là quyết định **rõ ràng**, không vô tình trông đợi `Collectors.toList()` luôn trả list có thể sửa.
+Here choosing `ArrayList` and mutability is an **explicit** decision, rather than accidentally expecting `Collectors.toList()` to always return a mutable list.
 
-### 11.5. Danh sách công khai không thể sửa
+### 11.5. An Unmodifiable Published List
 
 ~~~java
 var published = input.stream()
@@ -542,20 +542,20 @@ var published = input.stream()
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-Nếu đầu vào có thể chứa null, biểu thức `String::strip` đã không xử lý được null và sẽ ném ngoại lệ khi mapper chạy. Cần xác định chính sách null ở ranh giới nhận dữ liệu, không chỉ dựa vào collector. `Collectors.toUnmodifiableList` cũng tự từ chối null nếu có phần tử null đi tới collector.
+If input can contain null, `String::strip` cannot handle null and will throw an exception when the mapper runs. Define your null policy at the data boundary rather than relying solely on the collector. `Collectors.toUnmodifiableList` also rejects null itself if a null element reaches the collector.
 
-### 11.6. Tập mã không cần thứ tự
+### 11.6. A Set of Codes Without Ordering Requirements
 
 ~~~java
 var allowedCodes = source.stream()
         .collect(Collectors.toUnmodifiableSet());
 ~~~
 
-Cách này hợp lý nếu mục tiêu là các mã không trùng và không cho sửa, **không có yêu cầu thứ tự**. Nếu một nơi khác dùng kết quả để hiển thị theo thứ tự ưu tiên, cần một cấu trúc/tiêu chí sắp xếp riêng.
+This makes sense when the goal is unique, unmodifiable codes **with no ordering requirement**. If another place uses the result to display in priority order, a separate sorting structure or criterion is needed.
 
-## 12. Bẫy về thứ tự trong pipeline dài
+## 12. Ordering Pitfalls in Long Pipelines
 
-### 12.1. Thứ tự gặp phần tử không phải thứ tự chạy của mọi callback
+### 12.1. Encounter Order Is Not the Execution Order of Every Callback
 
 ~~~java
 var result = items.parallelStream()
@@ -563,13 +563,13 @@ var result = items.parallelStream()
         .toList();
 ~~~
 
-Với nguồn có thứ tự, danh sách cuối vẫn có encounter order. Nhưng `transform` có thể thực thi ở các thread khác nhau và theo thứ tự thời gian không giống thứ tự phần tử trong list. Vì thế **tránh dựa vào side effect** bên trong `map` để ghi thứ tự vào cơ sở dữ liệu, tạo số thứ tự nghiệp vụ hoặc cập nhật biến chia sẻ mà không có đồng bộ.
+With an ordered source, the final list still has encounter order. However, `transform` can execute on different threads and in a chronological order different from the list element order. Thus **avoid relying on side effects** inside `map` to write sequence numbers to a database, generate business sequence numbers, or update shared variables without synchronization.
 
-Nếu cần gán số thứ tự ổn định, hãy dùng chỉ số nguồn hoặc tạo cặp chỉ số/giá trị theo một cách có ràng buộc thứ tự rõ; đừng dùng “thời điểm callback được chạy”.
+If you need stable sequence numbers, use source indices or create index/value pairs in a way with explicit ordering constraints; do not use “when the callback ran”.
 
-### 12.2. `limit` và `skip` trên unordered stream
+### 12.2. `limit` and `skip` on Unordered Streams
 
-Với ordered stream:
+With an ordered stream:
 
 ~~~java
 var names = List.of("A", "B", "C", "D");
@@ -577,39 +577,39 @@ var firstTwo = names.stream().limit(2).toList(); // [A, B]
 var afterTwo = names.stream().skip(2).toList();  // [C, D]
 ~~~
 
-Với unordered stream, “hai phần tử đầu” không có cùng ý nghĩa cố định: `limit(2)` được phép chọn bất kỳ hai phần tử phù hợp theo các bảo đảm của pipeline. Không dùng `unordered()` nếu quy tắc xử lý đòi “đầu tiên theo thời gian/ưu tiên”.
+With an unordered stream, “the first two elements” does not have the same fixed meaning: `limit(2)` is allowed to pick any two eligible elements per pipeline guarantees. Do not use `unordered()` if processing rules require “first by time/priority”.
 
-### 12.3. `sorted()` không phải giải pháp cho mọi trường hợp
+### 12.3. `sorted()` Is Not a Cure-All
 
-`sorted()` làm rõ một thứ tự theo comparator, nhưng nếu cần thứ tự **phát sinh từ nghiệp vụ** như “mục nào được chọn trước”, việc sắp xếp theo bảng chữ cái sẽ **thay đổi ý nghĩa**. Phải nhận diện đúng yêu cầu: bảo toàn thứ tự nguồn, hay thiết lập thứ tự mới.
+`sorted()` establishes a clear order via a comparator, but if you need an order **derived from business context** such as “which item was selected first”, alphabetical sorting will **change the meaning**. You must identify the real requirement: preserve source order, or establish a new order.
 
-Nếu muốn đầu ra ổn định bất kể nguồn là `HashSet`, sắp xếp theo một khóa có tính quyết định. Với nhiều phần tử có khóa sắp xếp bằng nhau, thêm tie-breaker phù hợp để tránh kết quả quan sát phụ thuộc thứ tự đầu vào không được cam kết.
+If you want deterministic output regardless of a `HashSet` source, sort by a deterministic key. When multiple elements have equal sort keys, add an appropriate tie-breaker so observed output never depends on an unguaranteed input order.
 
-### 12.4. Không nhầm thứ tự của map với thứ tự list
+### 12.4. Do Not Confuse Map Order with List Order
 
-`Collectors.groupingBy(...)` thường trả một `Map`, và API không nên được hiểu là cam kết iteration order của khóa trừ khi chỉ rõ map supplier. `groupingByConcurrent` còn có các đặc tính thực thi khác. Đừng lấy thứ tự in `Map` làm bằng chứng cho thứ tự của các `List` giá trị. Nếu bài toán là một danh sách kết quả có thứ tự, cần kiểm tra từ **nguồn stream tới collector của danh sách** ở từng tầng.
+`Collectors.groupingBy(...)` typically returns a `Map`, and the API should not be assumed to guarantee key iteration order unless a map supplier is specified. `groupingByConcurrent` also has different execution characteristics. Do not treat `Map` print order as evidence of the order of value `List`s. If the problem involves ordered result lists, trace from the **stream source to the list collector** at each level.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Fact |
 | --- | --- |
-| “`Collectors.toList()` luôn trả `ArrayList`.” | Không có cam kết về implementation hay mutability. |
-| “`List` thu được từ stream luôn có thứ tự giống danh sách nhập.” | Chỉ khi upstream có encounter order và pipeline/collector giữ nó. |
-| “`Collectors.toSet()` giữ thứ tự nguồn List.” | Không có cam kết; collector này unordered. |
-| “`Set.copyOf(list)` đóng băng thứ tự chèn.” | Không; nó tạo tập unmodifiable, không cam kết thứ tự duyệt. |
-| “`LinkedHashSet` xóa hết thông tin thứ tự.” | Không; nó có thứ tự duyệt xác định, thường theo thứ tự chèn. |
-| “`parallelStream()` chắc chắn làm kết quả `toList()` bị xáo trộn.” | Không nếu upstream có encounter order và dùng terminal operation giữ thứ tự. |
-| “Khi danh sách cuối đúng thứ tự, callback `map` cũng chạy tuần tự đúng thứ tự.” | Không; thứ tự tính toán và thứ tự kết quả là hai chuyện khác. |
-| “`forEach` và `forEachOrdered` như nhau trên parallel stream.” | `forEachOrdered` duy trì encounter order cho action khi stream có thứ tự. |
-| “`unordered()` là một hàm trộn ngẫu nhiên.” | Không; nó chỉ loại bỏ ràng buộc thứ tự, không hứa tạo thứ tự khác. |
-| “`sorted()` luôn giữ nguyên thứ tự nguồn.” | Không; nó xác lập thứ tự theo comparator/thứ tự tự nhiên. |
-| “`distinct()` luôn giữ đối tượng xuất hiện đầu tiên bất kể upstream.” | Bảo đảm ổn định chỉ dành cho ordered streams. |
-| “`Stream.toList()` và `Collectors.toUnmodifiableList()` cùng xử lý null.” | Không; `toUnmodifiableList` từ chối null, còn `Stream.toList` không áp đặt cấm null. |
-| “Collection không thể sửa thì mọi phần tử bên trong cũng immutable.” | Không; mutability của phần tử là vấn đề riêng. |
+| “`Collectors.toList()` always returns an `ArrayList`.” | There is no guarantee regarding implementation or mutability. |
+| “A `List` collected from a stream always has the same order as the input list.” | Only when upstream has an encounter order and the pipeline/collector preserves it. |
+| “`Collectors.toSet()` preserves a List source's order.” | No guarantee; this collector is unordered. |
+| “`Set.copyOf(list)` freezes insertion order.” | No; it creates an unmodifiable set with no iteration order guarantee. |
+| “`LinkedHashSet` discards all order information.” | No; it has a deterministic iteration order, typically insertion order. |
+| “`parallelStream()` definitely scrambles `toList()` results.” | Not if upstream has an encounter order and an order-preserving terminal operation is used. |
+| “When the final list is in order, the `map` callback also ran sequentially in order.” | No; computation order and result order are two separate things. |
+| “`forEach` and `forEachOrdered` behave the same on a parallel stream.” | `forEachOrdered` maintains encounter order for the action when the stream is ordered. |
+| “`unordered()` is a random shuffle function.” | No; it only drops the ordering constraint and does not promise a different order. |
+| “`sorted()` always preserves source order.” | No; it establishes order by comparator/natural ordering. |
+| “`distinct()` always keeps the first-occurring object regardless of upstream.” | Stability is guaranteed only for ordered streams. |
+| “`Stream.toList()` and `Collectors.toUnmodifiableList()` handle null identically.” | No; `toUnmodifiableList` rejects null, whereas `Stream.toList` does not prohibit null. |
+| “An unmodifiable collection makes all elements inside immutable.” | No; element mutability is a separate concern. |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-### Bài 1 — Bảo toàn thứ tự và phần tử trùng
+### Exercise 1 — Preserving Order and Duplicates
 
 ~~~java
 var input = List.of("C", "A", "C", "B");
@@ -617,67 +617,67 @@ var result = input.stream()
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-**Hỏi:** `result` là gì?
+**Question:** What is `result`?
 
-**Đáp án:** `[C, A, C, B]`. Ordered stream giữ thứ tự; collector danh sách không loại trùng; kết quả không thể sửa.
+**Answer:** `[C, A, C, B]`. The ordered stream preserves order; the list collector does not deduplicate; the result is unmodifiable.
 
-### Bài 2 — Nguồn không bảo đảm thứ tự
+### Exercise 2 — Source Without Order Guarantee
 
 ~~~java
 var input = new HashSet<>(List.of("C", "A", "B"));
 var result = input.stream().toList();
 ~~~
 
-**Hỏi:** Có khẳng định `result.equals(List.of("C","A","B"))` được không?
+**Question:** Can you assert `result.equals(List.of("C","A","B"))`?
 
-**Đáp án:** Không. `HashSet` không cam kết encounter order; phải dùng `sorted()` hoặc nguồn có thứ tự nếu cần quy tắc cụ thể.
+**Answer:** No. `HashSet` does not guarantee an encounter order; you must use `sorted()` or an ordered source if a specific order rule is needed.
 
-### Bài 3 — Giữ thứ tự xuất hiện đầu tiên nhưng loại trùng
+### Exercise 3 — Keeping First-Appearance Order While Deduplicating
 
 ~~~java
 var input = List.of("B", "A", "B", "C", "A");
 ~~~
 
-**Yêu cầu:** Tạo danh sách không thể sửa có thứ tự `[B, A, C]`.
+**Task:** Create an unmodifiable list in order `[B, A, C]`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 var result = input.stream().distinct().toList();
 ~~~
 
-Nguồn là `List` ordered, nên `distinct` ổn định theo lần gặp đầu tiên.
+The source is an ordered `List`, so `distinct` is stable by first encounter.
 
-### Bài 4 — Vì sao không thể dựa vào `toSet()` để hiển thị?
+### Exercise 4 — Why You Cannot Rely on `toSet()` for Display
 
 ~~~java
 var result = List.of("B", "A", "C").stream()
         .collect(Collectors.toSet());
 ~~~
 
-**Đáp án:** `Collectors.toSet()` không bảo đảm kiểu cụ thể hay thứ tự duyệt. Set thích hợp cho tính duy nhất/tư cách thành viên, không phải thứ tự danh sách hiển thị.
+**Answer:** `Collectors.toSet()` guarantees neither a concrete type nor an iteration order. Sets are suited for uniqueness/membership, not display list ordering.
 
-### Bài 5 — Cần set có thứ tự xuất hiện đầu tiên
+### Exercise 5 — Needing a Set with First-Appearance Order
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 var orderedSet = input.stream()
         .collect(Collectors.toCollection(LinkedHashSet::new));
 ~~~
 
-Nó là `LinkedHashSet` mutable. Nếu chỉ cần danh sách cho UI, có thể cân nhắc `input.stream().distinct().toList()` thay vì tập.
+It is a mutable `LinkedHashSet`. If you only need a list for UI display, consider `input.stream().distinct().toList()` instead of a set.
 
-### Bài 6 — Song song
+### Exercise 6 — Parallel Execution
 
 ~~~java
 var data = List.of(3, 1, 2);
 var result = data.parallelStream().map(n -> n * 2).toList();
 ~~~
 
-**Đáp án:** `[6, 2, 4]`. Dù thực thi song song, nguồn có encounter order và `toList()` giữ nó. Không suy ra các phép nhân được chạy theo thứ tự thời gian 3, 1, 2.
+**Answer:** `[6, 2, 4]`. Despite parallel execution, the source has an encounter order and `toList()` preserves it. Do not infer that the multiplications executed chronologically in 3, 1, 2 order.
 
-### Bài 7 — `unordered()`
+### Exercise 7 — `unordered()`
 
 ~~~java
 var result = List.of("B", "A", "B")
@@ -687,24 +687,24 @@ var result = List.of("B", "A", "B")
         .toList();
 ~~~
 
-**Hỏi:** Có thể yêu cầu kết quả luôn là `[B, A]` không?
+**Question:** Can you require the result to always be `[B, A]`?
 
-**Đáp án:** Không. `unordered()` gỡ ràng buộc encounter order; kết quả không nhất thiết theo thứ tự xuất hiện đầu tiên. Việc một lần chạy cho `[B, A]` không phải hợp đồng.
+**Answer:** No. `unordered()` removes the encounter order constraint; the result does not have to follow first-appearance order. One run yielding `[B, A]` is not a contract.
 
-### Bài 8 — Thay đổi chính sách sắp xếp
+### Exercise 8 — Changing Sorting Policy
 
 ~~~java
 var source = List.of("pear", "apple", "banana");
 var output = source.stream().sorted().toList();
 ~~~
 
-**Đáp án:** `[apple, banana, pear]`. `sorted()` chủ động thay đổi thứ tự nguồn; nếu yêu cầu giữ thứ tự nhập, không dùng `sorted()`.
+**Answer:** `[apple, banana, pear]`. `sorted()` intentionally replaces the source order; if input order must be kept, do not use `sorted()`.
 
-### Bài 9 — Cần sửa danh sách kết quả
+### Exercise 9 — Needing to Modify the Result List
 
-**Hỏi:** Nên chọn `Collectors.toList()` hay cách nào nếu caller chắc chắn cần `add`?
+**Question:** Should you choose `Collectors.toList()` or something else if the caller definitely needs `add`?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 var result = source.stream()
@@ -712,9 +712,9 @@ var result = source.stream()
 result.add("new");
 ~~~
 
-`toCollection(ArrayList::new)` tạo rõ một `ArrayList` mutable. Không dựa vào mutability không được cam kết của `Collectors.toList()`.
+`toCollection(ArrayList::new)` explicitly creates a mutable `ArrayList`. Do not rely on the unguaranteed mutability of `Collectors.toList()`.
 
-### Bài 10 — Hai cách gom unmodifiable khác null thế nào?
+### Exercise 10 — How Two Unmodifiable Collection Approaches Differ on Null
 
 ~~~java
 var x = Stream.<String>of("A", null).toList();
@@ -722,30 +722,30 @@ var y = Stream.<String>of("A", null)
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-**Đáp án:** `x` chứa hai phần tử trong một unmodifiable list, gồm một `null`; việc tạo `y` ném `NullPointerException`. Khác biệt này độc lập với câu hỏi giữ thứ tự gặp phần tử.
+**Answer:** `x` holds two elements in an unmodifiable list, including one `null`; creating `y` throws `NullPointerException`. This difference is independent of encounter order preservation.
 
-## 15. Checklist khi thiết kế code thu thập kết quả
+## 15. Checklist When Designing Collection-Gathering Code
 
-- **Nguồn có ordered không?** Xác định là `List`, mảng, `LinkedHashSet`, `TreeSet` hay `HashSet/Set.of`.
-- **Đầu ra cần giữ thứ tự gì?** Thứ tự nguồn, thứ tự sắp xếp theo khóa hay không cần thứ tự?
-- **Cần giữ phần tử trùng không?** `List` giữ trùng; `Set` gom trùng; `distinct()` có thể giữ lần xuất hiện đầu trong ordered stream.
-- **Collector nào phù hợp?** `toList()`, `toUnmodifiableList()`, `toCollection(ArrayList::new)`, `toSet()`, `toCollection(LinkedHashSet::new)`.
-- **Kết quả cần mutable không?** Ghi rõ nhu cầu thay vì suy đoán implementation của `Collectors.toList()`.
-- **Có dùng parallel không?** Tách bảo đảm thứ tự **kết quả** khỏi thứ tự **thực thi callback**.
-- **Có `unordered()` không?** Nếu có, kiểm tra lại mọi logic “đầu tiên”, `distinct`, `limit` và display order.
-- **Có xử lý null không?** `Stream.toList()` và `Collectors.toUnmodifiableList()` khác nhau về null.
-- **Thứ tự có ổn định giữa các lần chạy không?** Nếu nguồn unordered mà cần xuất cố định, sắp xếp theo comparator có tie-breaker.
-- **Có test đúng hợp đồng không?** So sánh thứ tự list từ ordered source; đừng kiểm tra thứ tự duyệt của một `HashSet` hoặc `toSet()` không có cam kết.
+- **Is the source ordered?** Identify whether it is a `List`, array, `LinkedHashSet`, `TreeSet`, or `HashSet/Set.of`.
+- **What order should the output preserve?** Source order, key-sorted order, or no order needed?
+- **Should duplicates be kept?** `List` keeps duplicates; `Set` merges duplicates; `distinct()` preserves first occurrence in an ordered stream.
+- **Which collector fits?** `toList()`, `toUnmodifiableList()`, `toCollection(ArrayList::new)`, `toSet()`, `toCollection(LinkedHashSet::new)`.
+- **Does the result need to be mutable?** State the requirement explicitly instead of guessing `Collectors.toList()`'s implementation.
+- **Is parallel used?** Separate **result** ordering guarantees from **callback execution** order.
+- **Is `unordered()` used?** If so, recheck any “first”, `distinct`, `limit`, and display-order logic.
+- **Is null handled?** `Stream.toList()` and `Collectors.toUnmodifiableList()` differ on null.
+- **Is order stable across runs?** If the source is unordered and deterministic output is needed, sort by a comparator with a tie-breaker.
+- **Are tests checking the right contract?** Assert list order from ordered sources; do not test iteration order of a `HashSet` or unguaranteed `toSet()`.
 
-## 16. Tài liệu chính thức đang áp dụng
+## 16. Official Documentation Still Applicable
 
-- [Java SE API — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): stream encounter order, `sorted`, `distinct`, `unordered`, `parallel`, `forEachOrdered` và `toList`.
-- [Java SE API — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toList`, `toUnmodifiableList`, `toCollection`, `toSet` và `toUnmodifiableSet`.
-- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): thứ tự list, phần tử trùng và `copyOf`.
-- [Java SE API — `Set`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): tính duy nhất, tính không xác định về thứ tự của một số factory set.
-- [Java SE API — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashSet.html): thứ tự duyệt, phép thêm và tính duy nhất.
-- [Java SE API — `HashSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashSet.html): không bảo đảm iteration order.
-- [Java SE API — `Spliterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html): đặc tính `ORDERED` của nguồn duyệt.
-- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): phạm vi `var` từ Java 10, không thay đổi thứ tự stream hay chính sách collector.
+- [Java SE API — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): stream encounter order, `sorted`, `distinct`, `unordered`, `parallel`, `forEachOrdered`, and `toList`.
+- [Java SE API — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toList`, `toUnmodifiableList`, `toCollection`, `toSet`, and `toUnmodifiableSet`.
+- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): list ordering, duplicate elements, and `copyOf`.
+- [Java SE API — `Set`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): uniqueness and order indeterminacy of certain set factories.
+- [Java SE API — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashSet.html): iteration order, insertion, and uniqueness.
+- [Java SE API — `HashSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashSet.html): no iteration order guarantee.
+- [Java SE API — `Spliterator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html): the `ORDERED` characteristic of traversal sources.
+- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): scope of `var` since Java 10; does not alter stream ordering or collector policies.
 
-**Ghi nhớ cuối cùng:** Với một **ordered stream**, gom thành danh sách bằng `Collectors.toList()`, `Collectors.toUnmodifiableList()` hoặc `Stream.toList()` duy trì **encounter order**, cả ở pipeline song song khi vẫn giữ ràng buộc thứ tự. `Set` và `Collectors.toSet()` không có cam kết thứ tự hiển thị; nếu cần tập không trùng nhưng nhớ lần xuất hiện đầu tiên, hãy chọn `LinkedHashSet`, còn nếu cần danh sách duy nhất theo lần gặp đầu, hãy cân nhắc `distinct().toList()`.
+**Final takeaway:** For an **ordered stream**, collecting into a list with `Collectors.toList()`, `Collectors.toUnmodifiableList()`, or `Stream.toList()` maintains **encounter order**, including in parallel pipelines when the ordering constraint remains intact. `Set` and `Collectors.toSet()` have no display-order guarantee; if you need a duplicate-free set that remembers first appearance, choose `LinkedHashSet`, or if you need a unique list in first-encounter order, consider `distinct().toList()`.

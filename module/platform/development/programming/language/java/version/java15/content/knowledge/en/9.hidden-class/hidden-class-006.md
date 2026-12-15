@@ -1,47 +1,47 @@
-# Tên runtime, binary name và descriptor của hidden class (Java 15+)
+# Runtime Name, Binary Name, and Descriptor of a Hidden Class (Java 15+)
 
-> **Chủ đề cha: Hidden class.** Java 15 giới thiệu *hidden classes* qua JEP 371. Một hidden class có đối tượng `Class<?>`, có thể được thực thi và phản chiếu (reflection), nhưng **không có binary name hợp lệ để các lớp khác tham chiếu theo tên**. Vì vậy, chuỗi từ `Class.getName()` và `Class.descriptorString()` của hidden class có quy tắc đặc biệt. Đây là cơ chế vẫn được hỗ trợ trong JDK hiện đại.
+> **Parent Topic: Hidden Classes.** Java 15 introduced *hidden classes* through JEP 371. A hidden class has a `Class<?>` object and can be executed and inspected via reflection, yet it **has no valid binary name for other classes to reference by name**. Consequently, the strings returned by `Class.getName()` and `Class.descriptorString()` for a hidden class follow special rules. This mechanism continues to be supported in modern JDKs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tên trong Java source**, **canonical name**, **binary name**, **internal name**, **runtime name** và **type descriptor**.
-2. Giải thích vì sao hidden class có `getName()` nhưng **không có binary name hợp lệ**.
-3. Nhận biết dạng `N + "/" + suffix` của `Class.getName()` đối với hidden class và dạng `"L" + N_internal + "." + suffix + ";"` của `descriptorString()`.
-4. Hiểu tại sao `Class.forName()`, `ClassLoader.loadClass()` và `ClassDesc.ofDescriptor()` không thể tra cứu/mô tả hidden class theo tên đó.
-5. Viết chương trình Java 17+ dùng `MethodHandles.Lookup.defineHiddenClass()` và kiểm tra hành vi bằng những mệnh đề có kết quả xác định, không hardcode hậu tố do JVM sinh.
-6. Chọn cách nhận diện, lưu tham chiếu và ghi log hidden class phù hợp trong mã ứng dụng hoặc framework.
+1. Distinguish **source-code name**, **canonical name**, **binary name**, **internal name**, **runtime name**, and **type descriptor**.
+2. Explain why a hidden class has a `getName()` value yet **has no valid binary name**.
+3. Recognize the `N + "/" + suffix` format of `Class.getName()` for hidden classes and the `"L" + N_internal + "." + suffix + ";"` format of `descriptorString()`.
+4. Understand why `Class.forName()`, `ClassLoader.loadClass()`, and `ClassDesc.ofDescriptor()` cannot look up or describe a hidden class using those strings.
+5. Write a Java 17+ program using `MethodHandles.Lookup.defineHiddenClass()` and verify behavior with deterministic assertions without hardcoding JVM-generated suffixes.
+6. Choose appropriate ways to identify, store references to, and log hidden classes in application or framework code.
 
-## 1. Bốn khái niệm dễ bị nhầm
+## 1. Four Concepts That Are Easy to Confuse
 
-### 1.1. Tên trong source và canonical name
+### 1.1. Source Name and Canonical Name
 
-Trong Java source, bạn có thể viết tên lớp `java.util.Map.Entry` hay `edu.hidden.HiddenNamesDemo.Payload`. Với một lớp thành viên (member class) như `Payload`, dấu chấm phân tách tên trong cách viết canonical.
+In Java source code, you can write class names like `java.util.Map.Entry` or `edu.hidden.HiddenNamesDemo.Payload`. For a member class like `Payload`, dots separate names in canonical notation.
 
-`Class.getCanonicalName()` trả về tên canonical nếu loại đó có canonical name. Một **hidden class không có canonical name**, nên `hidden.getCanonicalName() == null`.
+`Class.getCanonicalName()` returns the canonical name if that type has one. A **hidden class has no canonical name**, so `hidden.getCanonicalName() == null`.
 
-Không suy ra rằng mọi lớp có `getCanonicalName() == null` đều là hidden class: local classes và anonymous classes cũng có thể không có canonical name. Để phát hiện đúng trường hợp hidden, dùng `Class.isHidden()`.
+Do not infer that every class with `getCanonicalName() == null` is a hidden class: local classes and anonymous classes can also lack canonical names. To detect hidden classes accurately, use `Class.isHidden()`.
 
-### 1.2. Binary name
+### 1.2. Binary Name
 
-*Binary name* theo Java Language Specification là cách định danh có thể dùng trong các tham chiếu danh nghĩa (*nominal references*) của JVM đối với lớp thông thường.
+A *binary name*, per the Java Language Specification, is an identifier usable in JVM *nominal references* for ordinary classes.
 
-Ví dụ:
+Examples:
 
-| Loại lớp thông thường | Canonical name | Binary name từ `getName()` |
+| Ordinary Class Kind | Canonical Name | Binary Name from `getName()` |
 | --- | --- | --- |
 | Top-level `String` | `java.lang.String` | `java.lang.String` |
 | Member class `Map.Entry` | `java.util.Map.Entry` | `java.util.Map$Entry` |
-| Member class `HiddenNamesDemo.Payload` trong package `edu.hidden` | `edu.hidden.HiddenNamesDemo.Payload` | `edu.hidden.HiddenNamesDemo$Payload` |
+| Member class `HiddenNamesDemo.Payload` in package `edu.hidden` | `edu.hidden.HiddenNamesDemo.Payload` | `edu.hidden.HiddenNamesDemo$Payload` |
 
-Dấu `$` trong binary name thường biểu diễn ranh giới lớp lồng được trình biên dịch tạo. Dấu `$` **không tự chứng minh** một lớp là hidden; lớp lồng thông thường vẫn có binary name hợp lệ.
+The `$` in a binary name usually denotes a compiler-generated nested class boundary. A `$` **does not prove** a class is hidden; ordinary nested classes still have valid binary names.
 
-### 1.3. Internal name (dạng JVM trong class file)
+### 1.3. Internal Name (JVM Form in Class Files)
 
-JVM dùng *internal form* cho binary name trong nhiều cấu trúc của class file: dấu chấm phân cách **package** chuyển thành dấu gạch chéo `/`.
+The JVM uses an *internal form* of binary names in many class-file structures: the dots separating **package** segments become forward slashes `/`.
 
-Ví dụ:
+Examples:
 
 ~~~text
 Binary:    edu.hidden.HiddenNamesDemo$Payload
@@ -51,13 +51,13 @@ Binary:    java.lang.String
 Internal:  java/lang/String
 ~~~
 
-Dấu `/` trong **internal name của một lớp thông thường** phân tách các thành phần package. Điều này **khác** dấu `/` đặc biệt xuất hiện ở **cuối runtime name của hidden class** sau tên binary gốc.
+The `/` in an **ordinary class's internal name** separates package components. This is **different** from the special `/` appearing at the **end of a hidden class's runtime name** after its original binary name.
 
-### 1.4. Descriptor (mô tả kiểu theo JVM)
+### 1.4. Descriptor (JVM Type Descriptor)
 
-JVM dùng descriptor để diễn tả các kiểu của field và phương thức. Ví dụ:
+The JVM uses descriptors to express field and method types. Examples:
 
-| Kiểu | Field/type descriptor |
+| Type | Field/Type Descriptor |
 | --- | --- |
 | `int` | `I` |
 | `long` | `J` |
@@ -67,123 +67,123 @@ JVM dùng descriptor để diễn tả các kiểu của field và phương th�
 | `int[][]` | `[[I` |
 | `edu.hidden.HiddenNamesDemo.Payload` | `Ledu/hidden/HiddenNamesDemo$Payload;` |
 
-Method descriptor đặt các descriptor của tham số trong `(...)`, sau đó là kiểu trả về. Chẳng hạn phương thức nhận `String` và `int`, trả về `void` có descriptor:
+A method descriptor places parameter descriptors inside `(...)`, followed by the return type. For example, a method taking `String` and `int` and returning `void` has the descriptor:
 
 ~~~text
 (Ljava/lang/String;I)V
 ~~~
 
-**Lưu ý:** `Class.getName()` của một **array class** có dạng riêng (ví dụ `[Ljava.lang.String;`), không hoàn toàn giống `Class.descriptorString()` của array (`[Ljava/lang/String;`). Vì vậy, không chuyển đổi giữa tên và descriptor bằng cách thay ký tự tùy ý.
+**Note:** `Class.getName()` for an **array class** has its own format (e.g., `[Ljava.lang.String;`), which is not identical to `Class.descriptorString()` for the array (`[Ljava/lang/String;`). Therefore, do not convert between names and descriptors by ad-hoc character replacement.
 
-## 2. Hidden class có tên runtime nhưng không có binary name hợp lệ
+## 2. Hidden Classes Have a Runtime Name but No Valid Binary Name
 
-### 2.1. Hidden class là gì trong phạm vi bài này?
+### 2.1. What Is a Hidden Class in the Scope of This Lesson?
 
-`MethodHandles.Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` định nghĩa một hidden class từ class-file bytes và trả về một `Lookup` có lookup class là hidden class mới. API này xuất hiện trong Java 15 và vẫn là API hiện hành.
+`MethodHandles.Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` defines a hidden class from class-file bytes and returns a `Lookup` whose lookup class is the newly created hidden class. This API appeared in Java 15 and remains the current API.
 
-Một số đặc điểm liên quan trực tiếp đến tên:
+Key characteristics directly related to naming:
 
-- Hidden class có `Class<?>` để sử dụng trong chương trình và reflection.
-- Nó **không thể được tham chiếu bằng một binary name** trong constant pool của lớp khác.
-- `Class.forName()` hoặc `ClassLoader.loadClass()` không tìm được hidden class bằng chuỗi tên runtime.
-- `Class.isHidden()` trả về `true` cho hidden class. Đây là cách kiểm tra rõ ràng hơn việc tìm chuỗi `/0x` trong tên.
-- Hidden class được định nghĩa trong **runtime package**, module và protection domain tương ứng với lookup class đã dùng để định nghĩa nó; không cần đặt vào một package đặc biệt chỉ vì tên có suffix.
-- `defineHiddenClass()` cần `Lookup` có full privilege access và class-file bytes phù hợp với package của lookup class. Không phải lấy một `publicLookup()` tùy ý rồi có thể tạo hidden class trong package nào cũng được.
+- A hidden class has a `Class<?>` for programmatic use and reflection.
+- It **cannot be referenced by a binary name** in another class's constant pool.
+- `Class.forName()` and `ClassLoader.loadClass()` cannot find a hidden class from its runtime name string.
+- `Class.isHidden()` returns `true` for a hidden class. This is a cleaner check than searching for `/0x` in the name.
+- A hidden class is defined in the **runtime package**, module, and protection domain of the lookup class used to define it; it does not get placed into a special package merely because its name has a suffix.
+- `defineHiddenClass()` requires a `Lookup` with full privilege access and class-file bytes matching the lookup class's package. You cannot grab an arbitrary `publicLookup()` and define a hidden class in any package you want.
 
-Hidden class phục vụ các tình huống triển khai lớp runtime mà không muốn lớp đó được tìm thấy qua cơ chế tra cứu danh nghĩa bằng tên, chẳng hạn code generation và language runtime. Việc “hidden” **không có nghĩa** class hoàn toàn vô hình với code đã giữ `Class<?>` hoặc `Lookup` của nó.
+Hidden classes serve scenarios where classes are implemented at runtime without wanting them discoverable through nominal name lookup, such as code generation and language runtimes. Being "hidden" **does not mean** the class is completely invisible to code that already holds its `Class<?>` or `Lookup`.
 
-### 2.2. Dạng runtime name
+### 2.2. Runtime Name Format
 
-Giả sử class-file bytes khai báo tên nội bộ:
+Suppose the class-file bytes declare the internal name:
 
 ~~~text
 edu/hidden/HiddenNamesDemo$Payload
 ~~~
 
-Gọi `defineHiddenClass()` sẽ khiến JVM tạo **runtime name** có dạng:
+Calling `defineHiddenClass()` causes the JVM to produce a **runtime name** of the form:
 
 ~~~text
 N_binary + "/" + suffix
 
-Ví dụ minh họa:
+Illustrative example:
 edu.hidden.HiddenNamesDemo$Payload/0x0000000800ABC000
 ~~~
 
-`N_binary` là binary name **gốc** biểu diễn bởi class file đã truyền vào; `suffix` là tên không đủ điều kiện (*unqualified name*) do VM bổ sung. Tên chính xác, đặc biệt chuỗi số sau `/`, là **dữ liệu do JVM sinh**; không nên ghi cứng nó trong test, giao thức hay cấu hình.
+`N_binary` is the **original** binary name represented by the supplied class file; `suffix` is an unqualified name appended by the VM. The exact name—especially the value after `/`—is **JVM-generated data**; never hardcode it in tests, protocols, or configuration.
 
-`hidden.getName()` trả về runtime name dạng trên. Do chứa dấu `/` ở vị trí không được chấp nhận trong Java binary name, toàn bộ chuỗi **không phải binary name**. Đây là khác biệt cốt lõi với một lớp thông thường có `getName()` trả về binary name.
+`hidden.getName()` returns a runtime name in the format above. Because it contains a `/` in a position not permitted in a Java binary name, the entire string **is not a binary name**. This is the fundamental difference from an ordinary class whose `getName()` returns a binary name.
 
-**Không nên:**
+**Do not:**
 
 ~~~java
-// Minh họa lỗi thiết kế, không phải chương trình độc lập.
+// Illustrates a design bug, not a standalone program.
 String name = hiddenClass.getName();
 Class<?> again = Class.forName(name); // ClassNotFoundException
 ~~~
 
-**Nên:** Khi cần tham chiếu tới chính hidden class đó, giữ `Class<?>` hoặc `Lookup` / `MethodHandle` thích hợp. Khi ghi log, có thể in `getName()` để hỗ trợ chẩn đoán, nhưng đừng coi chuỗi ấy là một danh tính có thể nạp lại sau lần chạy khác.
+**Do:** When you need to reference that hidden class, retain the `Class<?>` or an appropriate `Lookup` / `MethodHandle`. When logging, you may print `getName()` for diagnostics, but do not treat that string as an identity that can be reloaded in another run.
 
-## 3. Descriptor của hidden class: nhìn giống descriptor, nhưng không hợp lệ theo JVMS
+## 3. Hidden Class Descriptors: Looks Like a Descriptor, Yet Invalid Under JVMS
 
-### 3.1. `Class.descriptorString()` hoạt động thế nào?
+### 3.1. How Does `Class.descriptorString()` Work?
 
-Đối với lớp thông thường:
+For an ordinary class:
 
 ~~~text
-Binary:         edu.hidden.HiddenNamesDemo$Payload
-Internal:       edu/hidden/HiddenNamesDemo$Payload
+Binary:           edu.hidden.HiddenNamesDemo$Payload
+Internal:         edu/hidden/HiddenNamesDemo$Payload
 Field descriptor: Ledu/hidden/HiddenNamesDemo$Payload;
 ~~~
 
-Đối với **hidden class** định nghĩa từ cùng class-file bytes, `Class.descriptorString()` trả về một chuỗi đặc biệt:
+For a **hidden class** defined from those same class-file bytes, `Class.descriptorString()` returns a special string:
 
 ~~~text
 "L" + N_internal + "." + suffix + ";"
 
-Ví dụ minh họa:
+Illustrative example:
 Ledu/hidden/HiddenNamesDemo$Payload.0x0000000800ABC000;
 ~~~
 
-**Dấu chấm `.` trước `suffix` làm cho chuỗi này không phải field/type descriptor hợp lệ theo JVMS `4.3.2`.** Đây là **chuỗi mô tả phục vụ runtime/diagnostics**, không phải một danh tính kiểu có thể nhúng lại trong constant pool để liên kết lớp.
+**The dot `.` before `suffix` makes this string invalid as a field/type descriptor under JVMS `4.3.2`.** It is a **descriptive string for runtime/diagnostics**, not a type identity you can embed back into a constant pool to link a class.
 
-Do đó:
+Consequently:
 
-- `hidden.descriptorString()` **vẫn trả về `String`** và hữu ích để kiểm tra/ghi log.
-- `hidden.describeConstable()` trả về `Optional.empty()` vì hidden class không có **nominal descriptor**.
-- Không truyền chuỗi `hidden.descriptorString()` vào `ClassDesc.ofDescriptor()` rồi mong nhận `ClassDesc` hợp lệ; dạng này bị từ chối.
-- Tương tự, `MethodType.descriptorString()` có thể trả về chuỗi **không phải method descriptor JVMS hợp lệ** khi chữ ký chứa hidden class. Không coi mọi chuỗi `descriptorString()` là một descriptor có thể resolve thành type bằng tên.
+- `hidden.descriptorString()` **still returns a `String`** and is useful for inspection/logging.
+- `hidden.describeConstable()` returns `Optional.empty()` because a hidden class has no **nominal descriptor**.
+- Do not pass `hidden.descriptorString()` to `ClassDesc.ofDescriptor()` expecting a valid `ClassDesc`; that format is rejected.
+- Similarly, `MethodType.descriptorString()` can return a string that is **not a valid JVMS method descriptor** when the signature involves a hidden class. Do not assume every `descriptorString()` result can be resolved to a type by name.
 
-Một `ClassDesc` mô tả kiểu **theo danh nghĩa** (*nominally*): nó phải có tên/descriptor hợp lệ để có thể được giải quyết trong ngữ cảnh phù hợp. Hidden class cố ý không thỏa điều kiện đó.
+A `ClassDesc` describes a type **nominally**: it must have a valid name/descriptor so it can be resolved in an appropriate context. Hidden classes intentionally do not satisfy that condition.
 
-### 3.2. So sánh hành vi của các API
+### 3.2. Comparison of API Behaviors
 
-| API / thuộc tính | Lớp thông thường | Hidden class |
+| API / Property | Ordinary Class | Hidden Class |
 | --- | --- | --- |
 | `Class.isHidden()` | `false` | `true` |
-| `Class.getName()` | Binary name hợp lệ, ví dụ `edu.hidden.Foo` | `N + "/" + suffix`, **không phải binary name** |
-| `Class.getCanonicalName()` | Có thể có tên canonical | `null` |
-| `Class.descriptorString()` | Descriptor JVM hợp lệ | Chuỗi `L... .suffix;`, **không phải descriptor JVM** |
-| `Class.describeConstable()` | Thường có `ClassDesc` cho kiểu danh nghĩa | `Optional.empty()` |
-| `Class.forName(name)` | Có thể tra cứu theo binary name | Không tra cứu hidden class bằng runtime name |
-| `ClassLoader.loadClass(name)` | Có thể tra cứu lớp thông thường | Không tra cứu hidden class theo runtime name |
-| `Class.getPackageName()` | Package của lớp | Package runtime bình thường của hidden class |
-| Giữ `Class<?>` trực tiếp | Có thể | **Có thể**: đây là cách thao tác với class khi đã được định nghĩa |
+| `Class.getName()` | Valid binary name, e.g., `edu.hidden.Foo` | `N + "/" + suffix`, **not a binary name** |
+| `Class.getCanonicalName()` | May have a canonical name | `null` |
+| `Class.descriptorString()` | Valid JVM descriptor | String `L... .suffix;`, **not a valid JVM descriptor** |
+| `Class.describeConstable()` | Usually has a `ClassDesc` for nominal types | `Optional.empty()` |
+| `Class.forName(name)` | Can look up by binary name | Cannot look up a hidden class by its runtime name |
+| `ClassLoader.loadClass(name)` | Can look up ordinary classes | Cannot look up a hidden class by its runtime name |
+| `Class.getPackageName()` | Package of the class | Normal runtime package of the hidden class |
+| Retaining `Class<?>` directly | Possible | **Possible**: this is how you work with the class once defined |
 
-Đối với các lớp thông thường, việc một `ClassDesc` có thể được tạo không tự bảo đảm mọi lookup đều có quyền truy cập hoặc resolve thành công. Đối với hidden class, vấn đề cơ bản hơn: **không có descriptor danh nghĩa để resolve theo tên**.
+For ordinary classes, the fact that a `ClassDesc` can be constructed does not automatically guarantee every lookup has access permissions or will resolve successfully. For hidden classes, the constraint is more fundamental: **there is no nominal descriptor to resolve by name at all**.
 
-## 4. Ví dụ độc lập: quan sát runtime name của hidden class
+## 4. Standalone Example: Observing a Hidden Class's Runtime Name
 
-Ví dụ dùng Java **17+**, không có thư viện ngoài. Để đơn giản và có class-file bytes thật, chương trình khai báo một member class `Payload` rồi đọc chính file `.class` của nó làm **mẫu bytes** cho `defineHiddenClass()`. Cả lớp chủ và `Payload` đều thuộc package `edu.hidden`, phù hợp điều kiện package của `MethodHandles.lookup()`.
+The example targets Java **17+** with no external libraries. To keep things simple while having real class-file bytes, the program declares a member class `Payload` and reads its `.class` file as a **byte template** for `defineHiddenClass()`. Both the host class and `Payload` belong to package `edu.hidden`, satisfying `MethodHandles.lookup()`'s package requirement.
 
-### 4.1. Tạo tệp và biên dịch
+### 4.1. Create the File and Compile
 
-Tạo tệp ở:
+Create the file at:
 
 ~~~text
 src/edu/hidden/HiddenNamesDemo.java
 ~~~
 
-**Nội dung đầy đủ:**
+**Full contents:**
 
 ~~~java
 package edu.hidden;
@@ -196,7 +196,7 @@ public class HiddenNamesDemo {
     static class Payload {}
 
     public static void main(String[] args) throws Exception {
-        // Đọc .class bytes của một member class đã biên dịch.
+        // Read .class bytes of a compiled member class.
         byte[] bytes;
         try (InputStream in = Payload.class.getResourceAsStream(
                 "HiddenNamesDemo$Payload.class")) {
@@ -213,7 +213,7 @@ public class HiddenNamesDemo {
         Class<?> second = lookup.defineHiddenClass(
                 bytes, false).lookupClass();
 
-        // Thông tin ổn định của lớp thông thường.
+        // Stable information of the ordinary class.
         System.out.println("normalName="
                 + Payload.class.getName());
         System.out.println("normalCanonical="
@@ -223,7 +223,7 @@ public class HiddenNamesDemo {
         System.out.println("normalNominal="
                 + Payload.class.describeConstable().isPresent());
 
-        // Không in nguyên suffix; kiểm tra hình dạng có ý nghĩa.
+        // Do not print the raw suffix; check meaningful shape properties.
         System.out.println("hidden=" + first.isHidden());
         System.out.println("runtimeNamePrefix="
                 + first.getName().startsWith(
@@ -240,7 +240,7 @@ public class HiddenNamesDemo {
         System.out.println("package="
                 + first.getPackageName());
 
-        // Mỗi lần defineHiddenClass tạo một hidden class khác.
+        // Each defineHiddenClass call creates a distinct hidden class.
         System.out.println("differentRuntimeNames="
                 + !first.getName().equals(second.getName()));
         System.out.println("differentClassObjects="
@@ -250,7 +250,7 @@ public class HiddenNamesDemo {
         System.out.println("hiddenNameContainsSlash="
                 + first.getName().contains("/"));
 
-        // Không thể tìm hidden class qua binary-name lookup.
+        // Cannot find the hidden class via binary-name lookup.
         try {
             Class.forName(first.getName());
             System.out.println("lookupByName=found");
@@ -258,8 +258,8 @@ public class HiddenNamesDemo {
             System.out.println("lookupByName=not-found");
         }
 
-        // Chuỗi descriptor của hidden class không hợp lệ
-        // cho một nominal ClassDesc theo JVMS.
+        // Hidden class descriptor string is invalid
+        // for a nominal ClassDesc under JVMS.
         try {
             ClassDesc.ofDescriptor(first.descriptorString());
             System.out.println("nominalDescriptor=accepted");
@@ -267,7 +267,7 @@ public class HiddenNamesDemo {
             System.out.println("nominalDescriptor=rejected");
         }
 
-        // Array class không hidden, dù phần tử là hidden.
+        // Array class is not hidden, even though its element is hidden.
         Class<?> array = first.arrayType();
         System.out.println("arrayHidden=" + array.isHidden());
         System.out.println("arrayComponentSame="
@@ -278,14 +278,14 @@ public class HiddenNamesDemo {
 }
 ~~~
 
-Chạy từ thư mục chứa `src`:
+Run from the directory containing `src`:
 
 ~~~bash
 javac -encoding UTF-8 -d out src/edu/hidden/HiddenNamesDemo.java
 java -cp out edu.hidden.HiddenNamesDemo
 ~~~
 
-**Kết quả xác định** (đã đối chiếu khi chạy trên JDK 24):
+**Deterministic output** (verified when run on JDK 24):
 
 ~~~text
 normalName=edu.hidden.HiddenNamesDemo$Payload
@@ -310,40 +310,40 @@ arrayComponentSame=true
 arrayNominalMissing=true
 ~~~
 
-Lưu ý về thao tác chạy: `javac -d out` sinh cả `HiddenNamesDemo.class` và `HiddenNamesDemo$Payload.class` vào `out/edu/hidden/`. Classpath `out` làm cho lời gọi `getResourceAsStream("HiddenNamesDemo$Payload.class")` tìm đúng file bytes. Nếu chỉ sao chép file chính mà bỏ file `Payload.class`, chương trình cố ý ném `IllegalStateException` với thông báo rõ ràng.
+Execution note: `javac -d out` writes both `HiddenNamesDemo.class` and `HiddenNamesDemo$Payload.class` into `out/edu/hidden/`. Putting `out` on the classpath allows `getResourceAsStream("HiddenNamesDemo$Payload.class")` to locate the bytes file. If you copied only the main class file and omitted `Payload.class`, the program intentionally throws `IllegalStateException` with a clear message.
 
-### 4.2. Giải thích từng nhóm kết quả
+### 4.2. Explaining Each Group of Results
 
-**Tên lớp thông thường:** `Payload.class.getName()` là `edu.hidden.HiddenNamesDemo$Payload`. Đây là binary name hợp lệ của member class. Tên canonical thay `$` thành dấu chấm ở vị trí lớp thành viên, còn descriptor sử dụng `L...;` với `/` phân tách package.
+**Ordinary class names:** `Payload.class.getName()` is `edu.hidden.HiddenNamesDemo$Payload`. This is the valid binary name of the member class. The canonical name replaces `$` with a dot at the member-class boundary, and the descriptor uses `L...;` with `/` separating packages.
 
-**Tên hidden:** `first.isHidden()` là `true`. `first.getName()` bắt đầu bằng binary name của mẫu bytes cộng dấu `/` và hậu tố VM tạo. Chỉ kiểm tra prefix cho phép chương trình chạy ổn định dù phần suffix khác giữa các lần chạy.
+**Hidden names:** `first.isHidden()` is `true`. `first.getName()` starts with the byte template's binary name plus `/` and a VM-generated suffix. Checking only the prefix keeps the program stable even though the suffix differs between runs.
 
-**Descriptor:** `first.descriptorString()` bắt đầu bằng `Ledu/hidden/HiddenNamesDemo$Payload.` và kết thúc bằng `;`. Nhưng phần `.suffix` khiến chuỗi **không phải** descriptor kiểu hợp lệ để dùng với `ClassDesc.ofDescriptor()`. Vì thế `nominalMissing=true` và `nominalDescriptor=rejected`.
+**Descriptors:** `first.descriptorString()` starts with `Ledu/hidden/HiddenNamesDemo$Payload.` and ends with `;`. Yet the `.suffix` portion makes the string **not** a valid type descriptor for `ClassDesc.ofDescriptor()`. Thus `nominalMissing=true` and `nominalDescriptor=rejected`.
 
-**Hai hidden classes:** Hai lần gọi `defineHiddenClass(bytes, false)` tạo **hai class khác nhau** dù đầu vào là cùng byte array, cùng lookup context, cùng class loader và cùng package. Do JVM cấp suffix phân biệt, hai `getName()` khác nhau. Không suy ra “cùng binary-name gốc” nghĩa là cùng một runtime class.
+**Two hidden classes:** Two calls to `defineHiddenClass(bytes, false)` produce **two different classes**, despite identical input byte arrays, lookup contexts, class loaders, and packages. Because the JVM assigns distinct suffixes, their `getName()` values differ. Never infer that "same original binary name" implies the same runtime class.
 
-**Tra cứu bằng tên:** `Class.forName(first.getName())` ném `ClassNotFoundException`. Kết quả này là đặc tính thiết kế của hidden class, không có nghĩa class chưa được nạp hoặc không có đối tượng `Class<?>`.
+**Lookup by name:** `Class.forName(first.getName())` throws `ClassNotFoundException`. This is by design for hidden classes, not an indication that the class wasn't loaded or lacks a `Class<?>` object.
 
-**Array của hidden class:** `first.arrayType()` tạo `Class<?>` của kiểu mảng với component type là hidden class. **Array class tự nó không hidden** (`isHidden() == false`), nhưng không có nominal descriptor hợp lệ vì element type không có descriptor danh nghĩa. Điều này nhắc rằng không thể phát hiện “mảng chứa hidden class” chỉ bằng `array.isHidden()`; cần kiểm tra `array.getComponentType().isHidden()` nếu nghiệp vụ quan tâm.
+**Array of a hidden class:** `first.arrayType()` yields the `Class<?>` of the array type whose component type is the hidden class. **The array class itself is not hidden** (`isHidden() == false`), yet it lacks a valid nominal descriptor because its element type has no nominal descriptor. This is a reminder that you cannot detect an "array containing a hidden class" using `array.isHidden()` alone; check `array.getComponentType().isHidden()` if that matters to your logic.
 
-### 4.3. Vì sao không in suffix và so sánh nguyên văn?
+### 4.3. Why Not Print the Suffix and Compare Verbatim?
 
-JVM chọn suffix cho từng hidden class; tên minh họa `/0x...` **không phải một chuỗi cố định trong hợp đồng Java**. Mã kiểm thử nên xác minh:
+The JVM chooses the suffix for each hidden class; the illustrative `/0x...` name **is not a fixed string in the Java contract**. Test code should verify:
 
-- `Class.isHidden()` là `true`.
-- `getName()` có dạng `N_binary + "/" + suffix`.
-- `descriptorString()` có dạng `L + N_internal + "." + suffix + ";"`.
+- `Class.isHidden()` is `true`.
+- `getName()` has the form `N_binary + "/" + suffix`.
+- `descriptorString()` has the form `L + N_internal + "." + suffix + ";"`.
 - `getCanonicalName() == null`.
 - `describeConstable().isEmpty()`.
-- `Class.forName(hidden.getName())` không tìm được hidden class.
+- `Class.forName(hidden.getName())` cannot find the hidden class.
 
-Đừng viết kiểm thử phụ thuộc toàn bộ runtime name chứa một số hex cụ thể; đừng lưu nó làm khóa để khôi phục đối tượng hidden class ở lần chạy sau.
+Do not write tests that depend on the full runtime name containing a specific hex number; never store it as a key to reconstruct the hidden class object on a later run.
 
-## 5. Ví dụ đối chiếu: descriptor hợp lệ của lớp thông thường
+## 5. Reference Example: Valid Descriptors of Ordinary Classes
 
-Để phân biệt dễ hơn, chạy một chương trình chỉ sử dụng các lớp **không hidden**.
+To make the contrast clearer, run a program that uses only **non-hidden** classes.
 
-**Tệp `OrdinaryDescriptorDemo.java` (Java 17+):**
+**File `OrdinaryDescriptorDemo.java` (Java 17+):**
 
 ~~~java
 import java.lang.constant.ClassDesc;
@@ -374,14 +374,14 @@ public class OrdinaryDescriptorDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 OrdinaryDescriptorDemo.java
 java OrdinaryDescriptorDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 java.lang.String
@@ -394,46 +394,46 @@ Ljava/lang/String;
 true
 ~~~
 
-Giải thích:
-- `getName()` của `String.class` trả về binary name `java.lang.String`.
-- `descriptorString()` trả về descriptor `Ljava/lang/String;` hợp lệ.
-- Mảng có `getName()` dùng `[L...;` với **dấu chấm package**, còn `descriptorString()` có **dấu gạch chéo package**.
-- `MethodType.descriptorString()` trả về method descriptor `(Ljava/lang/String;I)V` (tham số String, int; kết quả void).
-- `ClassDesc.ofDescriptor("Ljava/lang/String;")` tạo được danh nghĩa kiểu `String`.
-- `Class.forName("java.lang.String")` tra cứu được lớp thông thường.
+Explanation:
+- `String.class.getName()` returns the binary name `java.lang.String`.
+- `descriptorString()` returns the valid descriptor `Ljava/lang/String;`.
+- Arrays have a `getName()` using `[L...;` with **package dots**, whereas `descriptorString()` has **package slashes**.
+- `MethodType.descriptorString()` returns the method descriptor `(Ljava/lang/String;I)V` (`String` and `int` parameters; `void` return).
+- `ClassDesc.ofDescriptor("Ljava/lang/String;")` creates a nominal descriptor for `String`.
+- `Class.forName("java.lang.String")` looks up the ordinary class.
 
-Cách so sánh này giúp thấy rõ: hidden class là **ngoại lệ có chủ đích** đối với giả định “mọi `getName()` đều là binary name, mọi `descriptorString()` đều là descriptor hợp lệ”.
+This comparison highlights that hidden classes are an **intentional exception** to the assumption that "every `getName()` is a binary name and every `descriptorString()` is a valid descriptor."
 
-## 6. Liên hệ với class loader, module và lookup
+## 6. Relationship with Class Loaders, Modules, and Lookup
 
-Một hidden class được định nghĩa từ `Lookup` trong cùng runtime package với lookup class. Trong ví dụ, package của lookup class và hidden class đều là `edu.hidden`. Đây là lý do `first.getPackageName()` vẫn có ý nghĩa bình thường dù `first.getName()` chứa suffix.
+A hidden class is defined from a `Lookup` in the same runtime package as the lookup class. In the example, both the lookup class and the hidden class are in package `edu.hidden`. That is why `first.getPackageName()` still returns a normal package even though `first.getName()` contains a suffix.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-1. **Defining class loader:** JVM ghi nhận class loader định nghĩa hidden class. Nhưng hidden class không được đưa vào cơ chế tra cứu theo binary name thông thường của loader như một lớp có tên danh nghĩa.
-2. **`Lookup` trả về:** `defineHiddenClass()` trả về `MethodHandles.Lookup` trên chính hidden class đã tạo. Đây là một capability để thao tác qua các API method handles và giữ liên hệ tới `Class<?>` tương ứng.
-3. **Runtime identity:** Hai hidden classes có thể dùng cùng loader và cùng mẫu bytes nhưng vẫn là **hai runtime classes khác nhau**. Suffix chỉ có tác dụng mô tả tên runtime; sự đồng nhất về lớp được xác định bằng `Class<?>` và identity, không bằng một “tên source” tự chế.
+1. **Defining class loader:** the JVM records the class loader that defines the hidden class. However, the hidden class is not entered into the loader's standard binary-name lookup registry like a nominally named class.
+2. **Returned `Lookup`:** `defineHiddenClass()` returns a `MethodHandles.Lookup` on the newly created hidden class itself. This serves as a capability to operate through method-handle APIs and hold a connection to the corresponding `Class<?>`.
+3. **Runtime identity:** two hidden classes can share the same loader and byte template yet remain **two distinct runtime classes**. The suffix merely decorates the runtime name; class equality is determined by `Class<?>` and identity, not by a synthetic "source name."
 
-Một số tùy chọn tạo hidden class (ví dụ `NESTMATE` và `STRONG`) liên quan đến quan hệ nest/access hoặc vòng đời. Chúng **không biến hidden class thành lớp có binary name** để `Class.forName()` tìm được. Trước khi dùng các tùy chọn ấy trong framework, đọc hợp đồng API tương ứng; bài này tập trung vào cách gọi tên và descriptor.
+Certain hidden-class creation options (such as `NESTMATE` and `STRONG`) affect nest/access relationships or lifecycle. They **do not turn a hidden class into a class with a binary name** discoverable by `Class.forName()`. Before using those options in a framework, read their API contracts; this lesson focuses on naming and descriptors.
 
-### 6.1. Hidden class có thể dùng làm kiểu của biến hoặc phương thức không?
+### 6.1. Can a Hidden Class Be Used as a Variable or Method Type?
 
-Trong **mã Java được biên dịch sẵn**, lớp khác không thể đặt binary name của hidden class vào constant pool để tham chiếu nó theo tên như một loại thông thường. Tuy nhiên lúc runtime, code đang giữ `Class<?>` hoặc `MethodHandle` có thể tương tác với hidden class và các thành viên của nó qua cơ chế hỗ trợ.
+In **pre-compiled Java code**, another class cannot put a hidden class's binary name in its constant pool to reference it by name like an ordinary type. At runtime, however, code holding `Class<?>` or `MethodHandle` can interact with the hidden class and its members through supported mechanisms.
 
-Tương tự, `MethodType` có thể chứa `Class<?>` của hidden class trong danh sách kiểu tham số/giá trị trả về lúc runtime. Nhưng `MethodType.descriptorString()` khi đó có thể là **chuỗi không hợp lệ theo JVMS** vì chứa phần hidden-class descriptor. Đừng tự biến chuỗi đó thành một định danh kiểu để lưu vào bytecode của một lớp khác.
+Likewise, `MethodType` can contain a hidden class's `Class<?>` in its runtime parameter or return type list. Yet `MethodType.descriptorString()` in that case may produce a **string invalid under JVMS** because it includes the hidden-class descriptor. Do not attempt to serialize that string as a type identifier into another class's bytecode.
 
-### 6.2. Phân biệt “không tra cứu bằng tên” và “không thể sử dụng”
+### 6.2. Distinguishing "Not Discoverable by Name" from "Unusable"
 
-Không tra cứu được qua `Class.forName()` **không phải** một cơ chế bảo mật che giấu tuyệt đối. Code nào được cấp `Class<?>`, `Lookup` hoặc `MethodHandle` phù hợp vẫn có thể thao tác với class đó theo phạm vi quyền. Không dùng tính chất hidden như một boundary phân quyền hoặc sandbox độc lập.
+Not being discoverable via `Class.forName()` **is not** an absolute security concealment mechanism. Code granted the `Class<?>`, `Lookup`, or a suitable `MethodHandle` can still interact with the class within its permitted scope. Never treat hidden status as an authorization boundary or standalone sandbox.
 
-## 7. Cách thiết kế API và logging bền vững
+## 7. Designing Resilient APIs and Logging
 
-### 7.1. Khi nhận một `Class<?>` bất kỳ
+### 7.1. When Receiving an Arbitrary `Class<?>`
 
-Không phải mọi class đều là lớp thông thường. Nếu code làm nhiệm vụ diagnostic, hãy kiểm tra loại trước khi xử lý tên:
+Not every class is an ordinary named class. If code performs diagnostics, inspect the class kind before handling its name:
 
 ~~~java
-// Đoạn minh họa bên trong một phương thức Java.
+// Illustrative snippet inside a Java method.
 static String describeType(Class<?> type) {
     if (type.isHidden()) {
         return "hidden: " + type.getName();
@@ -442,106 +442,106 @@ static String describeType(Class<?> type) {
 }
 ~~~
 
-Đoạn trên chỉ là **một method minh họa**, không phải tệp Java độc lập. Nếu cần phân biệt cả mảng có element type là hidden class, phải kiểm tra lặp `getComponentType()` hoặc dùng `componentType()` theo yêu cầu. Chỉ xét `type.isHidden()` không đủ đối với array class.
+The snippet above is **only an illustrative method**, not a standalone Java file. If you also need to distinguish arrays whose element type is a hidden class, loop through `getComponentType()` or use `componentType()` as needed. Checking `type.isHidden()` alone is not enough for array classes.
 
-**Không làm thế này:** `Class.forName(clazz.getName())` như một cách “clone” hoặc “khôi phục” bất kỳ `Class<?>`. Nó không làm việc với hidden class (và với array/primitive còn có quy tắc riêng). Hãy truyền trực tiếp `Class<?>` hoặc capability thích hợp khi cùng runtime.
+**Do not do this:** calling `Class.forName(clazz.getName())` as a way to "clone" or "restore" an arbitrary `Class<?>`. That fails for hidden classes (and arrays/primitives have their own rules too). Pass `Class<?>` or an appropriate capability directly within the same runtime.
 
-### 7.2. Chẩn đoán mà không phụ thuộc suffix
+### 7.2. Diagnostics Without Suffix Dependence
 
-Đối với logs hoặc debug:
-- Ghi `isHidden()`, package, module (nếu cần) và `getName()` như thông tin **diagnostic**.
-- Tránh dùng toàn bộ `getName()` làm mã nhận diện ổn định giữa những lần chạy hoặc phiên bản VM.
-- Khi thực sự cần liên hệ nhiều sự kiện trong cùng phiên làm việc, gán ID ứng dụng riêng cho đối tượng `Class<?>`/cấu trúc runtime mà bạn quản lý.
-- Trong mã xử lý type signature, dùng `ClassDesc`/`MethodTypeDesc` cho **nominal types**. Nếu gặp hidden class, xử lý riêng bằng `Class<?>`/`MethodType`; không ép nó thành descriptor hợp lệ.
-- Khi hiển thị tên lớp cho người dùng, không mặc định chuyển `getName()` thành “canonical class name”. `getCanonicalName()` có thể là `null`; `getName()` có thể chứa suffix hoặc dạng mảng đặc biệt.
+For logging or debugging:
+- Record `isHidden()`, package, module (if needed), and `getName()` as **diagnostic** data.
+- Avoid using full `getName()` values as stable identifiers across runs or VM versions.
+- When you genuinely need to correlate multiple events within a session, assign your own application-level ID to the `Class<?>` or runtime structure you manage.
+- In code processing type signatures, use `ClassDesc`/`MethodTypeDesc` for **nominal types**. If encountering a hidden class, handle it separately via `Class<?>`/`MethodType`; do not force it into a valid descriptor.
+- When displaying class names to users, do not blindly convert `getName()` into a "canonical class name." `getCanonicalName()` may be `null`; `getName()` may contain a suffix or array encoding.
 
-### 7.3. API nào nên dùng cho từng mục tiêu?
+### 7.3. Which API Should Be Used for Each Goal?
 
-| Nhu cầu | API / cách làm | Ghi chú |
+| Need | API / Approach | Notes |
 | --- | --- | --- |
-| Kiểm tra class có hidden không | `clazz.isHidden()` | Cách trực tiếp, không cần parse tên |
-| In tên cho log | `clazz.getName()` | Có thể chứa suffix không ổn định |
-| Lấy canonical name | `clazz.getCanonicalName()` | `null` với hidden class |
-| Lấy mô tả kiểu | `clazz.descriptorString()` | Hidden class: chuỗi **không phải** descriptor JVMS hợp lệ |
-| Lấy nominal descriptor | `clazz.describeConstable()` | `Optional.empty()` khi hidden |
-| Tạo `ClassDesc` từ descriptor hợp lệ | `ClassDesc.ofDescriptor(descriptor)` | Không dùng descriptor của hidden class |
-| Tải lớp theo binary name | `Class.forName(name)` / loader APIs | Không tìm được hidden class bằng runtime name |
-| Thao tác với class đã tạo | Giữ `Class<?>` hoặc `Lookup` | Có thể dùng reflection/method handles phù hợp |
-| Lấy kiểu phần tử của array | `arrayClass.getComponentType()` | Array không hidden dù phần tử có thể hidden |
-| Hiểu package runtime | `clazz.getPackageName()` | Suffix không tạo package mới |
-| Kiểm tra hai runtime classes giống nhau | `classA == classB` | Không dùng source name hoặc binary-name gốc |
+| Check whether a class is hidden | `clazz.isHidden()` | Direct approach, no name parsing needed |
+| Print name for logging | `clazz.getName()` | May include an unstable suffix |
+| Get canonical name | `clazz.getCanonicalName()` | `null` for hidden classes |
+| Get type representation | `clazz.descriptorString()` | Hidden class: string is **not** a valid JVMS descriptor |
+| Get nominal descriptor | `clazz.describeConstable()` | `Optional.empty()` when hidden |
+| Construct `ClassDesc` from valid descriptor | `ClassDesc.ofDescriptor(descriptor)` | Do not pass a hidden class's descriptor string |
+| Load class by binary name | `Class.forName(name)` / loader APIs | Cannot locate hidden classes by runtime name |
+| Interact with the created class | Retain `Class<?>` or `Lookup` | Use appropriate reflection/method handles |
+| Get array element type | `arrayClass.getComponentType()` | Array is not hidden even when its element can be hidden |
+| Inspect runtime package | `clazz.getPackageName()` | Suffix does not create a new package |
+| Check whether two runtime classes are identical | `classA == classB` | Do not compare source names or original binary names |
 
-## 8. Những lỗi phổ biến
+## 8. Common Mistakes
 
-**Lỗi 1 — “Mọi kết quả `Class.getName()` đều là binary name.”**  
-Sai. Với hidden class, nó có dạng `N + "/" + suffix` và không phải binary name. Với array, `getName()` còn có cú pháp riêng.
+**Mistake 1 — "Every `Class.getName()` result is a binary name."**  
+False. For hidden classes, it has the form `N + "/" + suffix` and is not a binary name. Arrays also have their own `getName()` syntax.
 
-**Lỗi 2 — “Lớp có tên runtime thì `Class.forName(name)` phải tìm được.”**  
-Sai. Hidden class cố ý không discoverable qua lookup theo tên thông thường. Giữ `Class<?>` trực tiếp.
+**Mistake 2 — "If a class has a runtime name, `Class.forName(name)` must find it."**  
+False. Hidden classes are intentionally not discoverable via normal name lookups. Retain `Class<?>` directly.
 
-**Lỗi 3 — “`descriptorString()` luôn là descriptor JVM hợp lệ.”**  
-Sai với hidden class hoặc kiểu mảng chứa hidden class. Nó có suffix với dấu chấm và không phải descriptor danh nghĩa.
+**Mistake 3 — "`descriptorString()` is always a valid JVM descriptor."**  
+False for hidden classes or array types with hidden elements. It contains a dot-separated suffix and is not a nominal descriptor.
 
-**Lỗi 4 — “`ClassDesc.ofDescriptor(hidden.descriptorString())` phải thành công.”**  
-Sai. `ClassDesc` mô tả kiểu danh nghĩa, còn hidden class không có danh tính danh nghĩa hợp lệ.
+**Mistake 4 — "`ClassDesc.ofDescriptor(hidden.descriptorString())` should succeed."**  
+False. `ClassDesc` models nominal types, and hidden classes have no valid nominal identity.
 
-**Lỗi 5 — “`getCanonicalName() == null` đủ để xác định hidden class.”**  
-Sai. Anonymous/local classes cũng có thể không có canonical name. Dùng `isHidden()`.
+**Mistake 5 — "`getCanonicalName() == null` is enough to identify a hidden class."**  
+False. Anonymous and local classes can also have no canonical name. Use `isHidden()`.
 
-**Lỗi 6 — “`$` trong tên nghĩa là hidden class.”**  
-Sai. Member class thông thường có binary name chứa `$`. Hidden class được nhận diện bằng `isHidden()`.
+**Mistake 6 — "`$` in a name means hidden class."**  
+False. Ordinary member classes have binary names containing `$`. Hidden classes are identified by `isHidden()`.
 
-**Lỗi 7 — “Suffix `0x...` là mã ID có thể lưu lâu dài.”**  
-Sai. Đó là chi tiết runtime; không hardcode, không suy ra hợp đồng ổn định hoặc khôi phục class trong lần chạy khác.
+**Mistake 7 — "The `0x...` suffix is a persistent ID you can store long-term."**  
+False. It is a runtime detail; do not hardcode it, infer stability guarantees, or attempt to reload the class across runs.
 
-**Lỗi 8 — “Hai lần define cùng bytes chỉ tạo một class.”**  
-Sai. Hai lần `defineHiddenClass()` tạo hai runtime classes khác nhau. Đối tượng `Class<?>` cũng khác nhau.
+**Mistake 8 — "Defining the same bytes twice creates only one class."**  
+False. Two `defineHiddenClass()` calls produce two distinct runtime classes with distinct `Class<?>` objects.
 
-**Lỗi 9 — “Nếu mảng có phần tử hidden thì bản thân array.isHidden() phải true.”**  
-Sai. Array class không phải hidden class, nhưng component type có thể hidden và không có nominal descriptor.
+**Mistake 9 — "If an array has a hidden element, `array.isHidden()` must be true."**  
+False. Array classes are not hidden classes, though their component type can be hidden and lack a nominal descriptor.
 
-**Lỗi 10 — “Hidden có nghĩa không ai truy cập được.”**  
-Sai. Code đã giữ `Class<?>`/`Lookup` có thể tương tác theo quyền. Hidden chủ yếu loại bỏ khả năng đặt tên/tìm theo tên danh nghĩa.
+**Mistake 10 — "Hidden means nobody can access it."**  
+False. Code holding `Class<?>`/`Lookup` can still interact within access rules. Hidden primarily removes nominal naming and discovery by name.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Một hidden class được tạo từ class file có internal name `demo/Task`. `getName()` và `descriptorString()` có những dạng nào?
+**Question 1.** A hidden class is created from a class file with internal name `demo/Task`. What forms do `getName()` and `descriptorString()` have?
 
-**Đáp án:** `getName()` có dạng `demo.Task/suffix`; `descriptorString()` có dạng `Ldemo/Task.suffix;`. `suffix` do VM sinh. Cả hai **không phải** các danh tính danh nghĩa có thể dùng như binary name hoặc field descriptor hợp lệ.
+**Answer:** `getName()` has the form `demo.Task/suffix`; `descriptorString()` has the form `Ldemo/Task.suffix;`. `suffix` is VM-generated. Neither is a nominal identity usable as a valid binary name or field descriptor.
 
-**Câu 2.** Vì sao `hidden.describeConstable()` là empty dù `hidden.getName()` không rỗng?
+**Question 2.** Why is `hidden.describeConstable()` empty even though `hidden.getName()` is non-empty?
 
-**Đáp án:** `getName()` trả chuỗi mô tả tên runtime; `describeConstable()` cần một **nominal descriptor**. Hidden class cố ý không có nominal descriptor.
+**Answer:** `getName()` returns a runtime name string; `describeConstable()` requires a **nominal descriptor**. Hidden classes intentionally have no nominal descriptor.
 
-**Câu 3.** Một member class `demo.Outer.Inner` thường có binary name gì? Có phải hidden không?
+**Question 3.** What binary name does a member class `demo.Outer.Inner` usually have? Is it hidden?
 
-**Đáp án:** Thường là `demo.Outer$Inner`. Không suy ra hidden từ dấu `$`; kiểm tra `isHidden()`.
+**Answer:** Usually `demo.Outer$Inner`. Never infer hidden status from `$`; check `isHidden()`.
 
-**Câu 4.** Dùng `Class.forName(hidden.getName())` có lấy lại hidden class không?
+**Question 4.** Can `Class.forName(hidden.getName())` retrieve a hidden class?
 
-**Đáp án:** Không. Hidden class không được discover qua cơ chế tìm theo binary name. Cần giữ `Class<?>` hoặc capability runtime đã có.
+**Answer:** No. Hidden classes are not discoverable through binary-name lookup. You must retain the `Class<?>` or runtime capability you already have.
 
-**Câu 5.** `hidden.arrayType().isHidden()` trả về gì? Vì sao vẫn phải quan tâm component type?
+**Question 5.** What does `hidden.arrayType().isHidden()` return? Why should you still care about the component type?
 
-**Đáp án:** `false` vì array class không hidden; `array.getComponentType().isHidden()` là `true` nếu component là hidden. Mảng đó cũng không có nominal descriptor hợp lệ do element type là hidden.
+**Answer:** `false`, because an array class is not hidden; `array.getComponentType().isHidden()` is `true` if the component is hidden. That array also lacks a valid nominal descriptor due to its hidden element type.
 
-**Câu 6.** Có nên dùng đầy đủ tên `pkg.Name/0x...` làm ID persistent cho một class generated không?
+**Question 6.** Should you store the full `pkg.Name/0x...` name as a persistent ID for a generated class?
 
-**Đáp án:** Không. Suffix phụ thuộc class được sinh trong runtime; dùng ID do ứng dụng quản lý nếu cần ổn định và giữ trực tiếp đối tượng `Class<?>` trong cùng tiến trình.
+**Answer:** No. The suffix depends on the runtime-defined class; use an application-managed ID if stability is needed, and hold the `Class<?>` object directly within the same process.
 
-## 10. Tóm tắt điểm cốt lõi
+## 10. Core Takeaways
 
-- **Lớp thường:** `getName()` có thể là **binary name**, `descriptorString()` trả **descriptor hợp lệ**.
-- **Hidden class:** `getName() = N_binary + "/" + suffix` là **runtime name không hợp lệ như binary name**.
-- **Hidden descriptor:** `"L" + N_internal + "." + suffix + ";"` là chuỗi mô tả nhưng **không phải descriptor hợp lệ theo JVMS**.
-- **Không có nominal identity:** `getCanonicalName() == null`, `describeConstable().isEmpty()`, và tra cứu bằng `Class.forName`/`ClassLoader.loadClass` theo runtime name không thành công.
-- **Sử dụng đúng:** Giữ `Class<?>` / `Lookup` / `MethodHandle`, kiểm tra `isHidden()`, tránh hardcode suffix do JVM sinh.
-- **Đối với mảng:** `array.isHidden()` là `false` ngay cả khi phần tử là hidden class; cần kiểm tra component type và hiểu rằng nominal descriptor không tồn tại.
+- **Ordinary classes:** `getName()` can be a **binary name**, and `descriptorString()` returns a **valid descriptor**.
+- **Hidden classes:** `getName() = N_binary + "/" + suffix` is a **runtime name invalid as a binary name**.
+- **Hidden descriptors:** `"L" + N_internal + "." + suffix + ";"` is a descriptive string, **not a valid JVMS descriptor**.
+- **No nominal identity:** `getCanonicalName() == null`, `describeConstable().isEmpty()`, and lookups via `Class.forName`/`ClassLoader.loadClass` using the runtime name fail.
+- **Proper usage:** Retain `Class<?>` / `Lookup` / `MethodHandle`, check `isHidden()`, and avoid hardcoding JVM-generated suffixes.
+- **For arrays:** `array.isHidden()` is `false` even when the element type is hidden; check the component type and note that no nominal descriptor exists.
 
-## Tài liệu chính thức (vẫn áp dụng)
+## Official Documentation (Still Applicable)
 
 - [Oracle JDK 26 — `Class`: Hidden Classes, `getName`, `descriptorString`, `describeConstable`, `isHidden`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html)
 - [Oracle JDK 24 — `MethodHandles.Lookup#defineHiddenClass`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
 - [Oracle Java 15 Release Notes — JEP 371 Hidden Classes](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html)
-- [Java Virtual Machine Specification — `4.2 Binary Names, `4.3 Descriptors](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html)
+- [Java Virtual Machine Specification — `4.2 Binary Names`, `4.3 Descriptors`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html)
 - [Java SE 26 — `ClassDesc` (nominal type descriptor)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/constant/ClassDesc.html)

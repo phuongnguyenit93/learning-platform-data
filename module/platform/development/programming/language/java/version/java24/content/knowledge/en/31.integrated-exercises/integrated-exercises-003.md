@@ -1,37 +1,37 @@
-# Thực hành: Viết công cụ đọc, sinh và biến đổi class file bằng Class-File API chuẩn
+# Practice: Building a Tool to Read, Generate, and Transform Class Files with the Standard Class-File API
 
-## 1. Bối cảnh, mục tiêu và phiên bản JDK
+## 1. Context, Objectives, and JDK Versions
 
-**Java Class-File API** trong package `java.lang.classfile` cho phép chương trình Java **đọc (parse), tạo (generate), biến đổi (transform) và kiểm tra (verify) nội dung các tệp `.class`** mà không phải tự giải mã từng byte theo định dạng JVM Class File. Từ **Java 24, JEP 484**, API này đã **chuẩn hóa** trong module `java.base`.
+The **Java Class-File API** in package `java.lang.classfile` enables Java programs to **parse, generate, transform, and verify `.class` files** without manually decoding individual bytes according to the JVM Class File Format. Starting in **Java 24, JEP 484**, this API is **standardized** in module `java.base`.
 
-Đây là bài thuộc chương **Thực hành tổng hợp Java 24** của học phần `JAVA_VERSION_JAVA24`. Bạn sẽ tự xây một công cụ dòng lệnh nhỏ có tên `ClassTool`, áp dụng cùng lúc **làm việc với bytes và `Path`, immutable class models, builders, transforms, kiểm chứng bytecode và quy trình chạy kiểm thử**. Mục tiêu là học một API có giá trị **trên JDK mới**, không phụ thuộc vào giao diện preview cũ.
+This lesson belongs to the **Java 24 Integrated Practice** chapter of module `JAVA_VERSION_JAVA24`. You will build a small command-line tool named `ClassTool`, combining **working with bytes and `Path`, immutable class models, builders, transforms, bytecode verification, and test workflows**. The goal is to learn an API that remains valid **on newer JDKs**, without relying on older preview interfaces.
 
-Sau bài học, bạn sẽ thực hiện được:
+After completing this lesson, you will be able to:
 
-1. Đọc `.class` bằng `ClassFile.of().parse(...)` và báo **internal class name, class-file major/minor version, fields, methods và descriptors**.
-2. Sinh một `.class` độc lập bằng `ClassFile.of().build(...)`, `ClassDesc`, `MethodTypeDesc` và `ClassBuilder.withMethodBody(...)`.
-3. Sử dụng **`ClassTransform.dropping(...)`** để loại một method được phép loại khỏi class; **không** tự chỉnh constant pool indexes.
-4. Kiểm tra bằng `ClassFile.verify(...)` và chạy lớp được sinh bằng `java`/`javap`.
-5. Bảo đảm class được sinh có **major version 68 (Java 24)** ngay cả khi tác giả chạy tool dưới JDK mới hơn.
-6. Phát hiện thao tác transform nguy hiểm (ví dụ xóa method còn được gọi), ngăn ghi đè ngoài ý muốn và phân biệt **verify class structure** với **test hành vi runtime**.
-7. Thiết kế bài kiểm thử dương/âm và tiêu chí nghiệm thu cụ thể cho một công cụ sửa bytecode.
+1. Parse a `.class` file with `ClassFile.of().parse(...)` and report **internal class name, class-file major/minor version, fields, methods, and descriptors**.
+2. Generate a standalone `.class` file using `ClassFile.of().build(...)`, `ClassDesc`, `MethodTypeDesc`, and `ClassBuilder.withMethodBody(...)`.
+3. Use **`ClassTransform.dropping(...)`** to remove an eligible method from a class **without** manually adjusting constant pool indexes.
+4. Check output with `ClassFile.verify(...)` and run the generated class with `java`/`javap`.
+5. Ensure the generated class has **major version 68 (Java 24)** even when running the tool on a newer JDK.
+6. Detect dangerous transforms (such as removing a method that is still called), prevent accidental overwrites, and distinguish **verifying class structure** from **testing runtime behavior**.
+7. Design positive/negative test cases and concrete acceptance criteria for a bytecode-editing tool.
 
-### 1.1. Trạng thái API: preview trước đây, **chuẩn từ Java 24**
+### 1.1. API Status: Formerly Preview, **Standard Starting in Java 24**
 
-| JDK | Trạng thái Class-File API | Cách dùng nên áp dụng hiện nay |
+| JDK | Class-File API Status | Recommended Usage Today |
 | --- | --- | --- |
-| **Java 22 — JEP 457** | Preview lần đầu | Chỉ có ý nghĩa khi nghiên cứu lịch sử API |
-| **Java 23 — JEP 466** | Preview lần hai | **Không** lấy ví dụ preview cũ làm mẫu production |
-| **Java 24 — JEP 484** | **API chuẩn (finalized)** | Dùng `java.lang.classfile` trực tiếp, **không cần `--enable-preview`** |
-| **Java 25–27** | API chuẩn vẫn được cung cấp | Dùng đúng contract của JDK mục tiêu; khi sinh bytecode cho JDK 24, cần chủ động chọn class-file version |
+| **Java 22 — JEP 457** | First preview | Relevant only for API history research |
+| **Java 23 — JEP 466** | Second preview | **Do not** use old preview examples as production templates |
+| **Java 24 — JEP 484** | **Standard API (finalized)** | Use `java.lang.classfile` directly, **no `--enable-preview` needed** |
+| **Java 25–27** | Standard API continues to be provided | Follow target JDK contract; explicitly set class-file version when generating bytecode for JDK 24 |
 
-Class-File API **không phải ASM** và không yêu cầu thêm dependency vào project cho ví dụ dưới đây. `java.lang.classfile` nằm trong **`java.base`**, có các package con `attribute`, `constantpool`, `instruction`. Những thư viện khác vẫn có thể phù hợp theo mục đích, nhưng bài này cố ý dùng **API JDK chuẩn**.
+The Class-File API is **not ASM** and requires no extra project dependencies for the examples below. `java.lang.classfile` lives in **`java.base`**, with subpackages `attribute`, `constantpool`, and `instruction`. Other libraries may still suit specific needs, but this lesson intentionally uses the **standard JDK API**.
 
-**Liên hệ phạm vi module:** Java 24 còn có Stream Gatherers, AOT, cải tiến virtual threads và các khả năng mật mã mới. Công cụ `ClassTool` tập trung riêng vào **cấu trúc class file**; nó không tự đo hiệu năng virtual threads, không bật AOT hay biến một chương trình thành “mật mã hậu lượng tử”. Mỗi tính năng cần API và phép kiểm riêng.
+**Module scope connection:** Java 24 also includes Stream Gatherers, AOT, virtual thread improvements, and new cryptographic capabilities. `ClassTool` focuses specifically on **class-file structure**; it does not measure virtual thread performance, enable AOT, or turn a program into "post-quantum cryptography." Each capability requires its own API and verification.
 
-## 2. Kiến thức nền cần biết trước khi sửa `.class`
+## 2. Background Required Before Editing `.class` Files
 
-### 2.1. `.java` khác `.class`
+### 2.1. `.java` vs. `.class`
 
 ```text
          Java source
@@ -60,81 +60,81 @@ Class-File API **không phải ASM** và không yêu cầu thêm dependency vào
             executes
 ```
 
-Một `.class` lưu **định dạng JVM** (JVMS, chương 4). Nó chứa **constant pool** với các mục chỉ tới tên lớp, field, method, literal và descriptors; cấu trúc **methods** chứa những attributes như `Code`; nhiều thông tin chỉ được đánh giá **khi cần**.
+A `.class` file uses the **JVM binary format** (JVMS, Chapter 4). It holds a **constant pool** with entries pointing to class names, fields, methods, literals, and descriptors; **methods** contain attributes such as `Code`; many structures are inflated lazily **only when needed**.
 
-**Class-File API** biểu diễn các thành phần bằng các **model bất biến** (`ClassModel`, `MethodModel`, `CodeModel`, `ClassElement`...) và dựng class mới bằng **builder/transform pipeline**. Phương pháp này tránh phải tự giữ đúng `constant_pool_index`, độ dài nhánh, stack maps, method bytes và nhiều chi tiết thấp tầng khác.
+The **Class-File API** represents elements using **immutable models** (`ClassModel`, `MethodModel`, `CodeModel`, `ClassElement`, etc.) and builds new classes through a **builder/transform pipeline**. This avoids manually maintaining `constant_pool_index`, branch offsets, stack maps, method byte lengths, and other low-level details.
 
-### 2.2. Class-file version không đồng nhất với phiên bản tool
+### 2.2. Class-File Version Is Distinct from Tool Version
 
-| Java | Major class-file version | Ví dụ |
+| Java | Major class-file version | Example |
 | --- | ---: | --- |
 | Java 21 | 65 | `javac --release 21` |
-| Java 22 | 66 | Từ `javac --release 22` |
-| Java 23 | 67 | Từ `javac --release 23` |
-| **Java 24** | **68** | Đích của bài thực hành |
-| Java 25 | 69 | Mặc định của compiler JDK 25 nếu không chỉ định `--release` |
-| Java 26 | 70 | Khi tạo bytecode bằng bản JDK tương ứng |
-| Java 27 | 71 | Khi tạo bytecode bằng bản JDK tương ứng |
+| Java 22 | 66 | From `javac --release 22` |
+| Java 23 | 67 | From `javac --release 23` |
+| **Java 24** | **68** | Target of this exercise |
+| Java 25 | 69 | Default of JDK 25 compiler without `--release` |
+| Java 26 | 70 | When producing bytecode with that JDK release |
+| Java 27 | 71 | When producing bytecode with that JDK release |
 
-Trong `Class-File API`, **`ClassFile.JAVA_24_VERSION`** có giá trị **68**, và `ClassBuilder.withVersion(major, minor)` quyết định version của class được **sinh mới**. Ở ví dụ, đặt **`withVersion(ClassFile.JAVA_24_VERSION, 0)`** để tạo class Java 24 thông thường, không bật preview.
+In the `Class-File API`, **`ClassFile.JAVA_24_VERSION`** equals **68**, and `ClassBuilder.withVersion(major, minor)` sets the version of the **newly generated** class. In our example, setting **`withVersion(ClassFile.JAVA_24_VERSION, 0)`** creates a regular non-preview Java 24 class.
 
-**Đừng nhầm:** `minor = 65535` đánh dấu **class file dùng preview features** cho một major version phù hợp; nó không cần thiết cho Class-File API chuẩn. Nếu cố lấy class phiên bản **69** (Java 25) rồi chỉ đổi header thành **68**, JVM 24 **không nhất thiết** chạy được: các constant/instructions/API phụ thuộc phiên bản và verification rules có thể khác. Ví dụ của bài sinh bytecode hợp lệ ngay từ đầu, không “đổi nhãn” từ binary tùy ý.
+**Do not confuse:** `minor = 65535` marks a **class file using preview features** for a given major version; it is unnecessary for the standard Class-File API. Taking a version **69** (Java 25) class and merely changing its header to **68** does **not** guarantee JVM 24 can run it: version-specific constants, instructions, APIs, and verification rules may differ. Our example generates valid bytecode from scratch rather than "relabeling" arbitrary binaries.
 
-### 2.3. Những loại model thường gặp
+### 2.3. Common Model Types
 
-| Kiểu | Nhiệm vụ |
+| Type | Role |
 | --- | --- |
-| `ClassFile` | Context và API `parse`, `build`, `transformClass`, `verify` |
-| `ClassModel` | Mô hình bất biến của một `.class` đã đọc |
-| `ClassBuilder` | Sinh class: flags, supertype, methods, attributes |
-| `MethodModel` | Tên method, descriptor, flags, optional `CodeModel` |
-| `CodeBuilder` | Ghi các bytecode instructions đúng thứ tự |
-| `ClassTransform` | Chọn **giữ, thay thế hoặc bỏ** class elements |
-| `ClassDesc` | Mô tả tượng trưng tên kiểu, ví dụ `java.lang.String` |
-| `MethodTypeDesc` | Mô tả tượng trưng descriptor của phương thức |
-| `ClassFile.verify(byte[])` | Trả về danh sách `VerifyError` theo khả năng kiểm tra của API |
+| `ClassFile` | Context and APIs `parse`, `build`, `transformClass`, `verify` |
+| `ClassModel` | Immutable model of a parsed `.class` |
+| `ClassBuilder` | Class generation: flags, supertype, methods, attributes |
+| `MethodModel` | Method name, descriptor, flags, optional `CodeModel` |
+| `CodeBuilder` | Emits bytecode instructions in order |
+| `ClassTransform` | Chooses to **keep, replace, or drop** class elements |
+| `ClassDesc` | Symbolic descriptor of a type name, e.g., `java.lang.String` |
+| `MethodTypeDesc` | Symbolic descriptor of a method signature |
+| `ClassFile.verify(byte[])` | Returns list of `VerifyError`s detected by the API's verifier |
 
-Đặc biệt, **`ClassModel.thisClass().asInternalName()`** trả tên nội bộ với dấu **`/`**, ví dụ `lab/GeneratedDemo`; `ClassDesc.of("lab.GeneratedDemo")` nhận **binary name** với dấu **`.`**. Nhầm hai cách biểu diễn này là một lỗi phổ biến khi tự thao tác bytecode.
+Specifically, **`ClassModel.thisClass().asInternalName()`** returns an internal name with **`/`** separators, such as `lab/GeneratedDemo`; `ClassDesc.of("lab.GeneratedDemo")` accepts a **binary name** with **`.`** separators. Mixing up these two representations is a common error when manipulating bytecode.
 
-## 3. Đề bài dự án: `ClassTool`
+## 3. Project Specification: `ClassTool`
 
-Bạn sẽ tạo **một chương trình CLI** gồm **bốn lệnh**:
+You will build **one CLI program** with **four commands**:
 
-| Lệnh | Đầu vào | Kết quả | Kiểm tra chính |
+| Command | Input | Output | Primary check |
 | --- | --- | --- | --- |
-| `generate <output.class>` | Đường dẫn tệp output mới | Sinh `lab.GeneratedDemo` có `main` và `debugFlag` | Version 68, method/code hợp lệ |
-| `inspect <input.class>` | Đường dẫn tệp có sẵn | In metadata/method names/descriptors | Class file parse được |
-| `strip-debug <input.class> <output.class>` | Tệp vừa sinh và output mới | Bỏ method `debugFlag()I`, giữ `main` | Input đúng lớp demo; không còn method debug |
-| `verify <input.class>` | Tệp có sẵn | In `VERIFY_OK` hoặc lỗi | `ClassFile.verify` không có lỗi |
+| `generate <output.class>` | New output file path | Generates `lab.GeneratedDemo` with `main` and `debugFlag` | Version 68, valid methods/code |
+| `inspect <input.class>` | Existing file path | Prints metadata/method names/descriptors | Class file parses cleanly |
+| `strip-debug <input.class> <output.class>` | Generated file and new output path | Drops `debugFlag()I`, keeps `main` | Input matches demo class; debug method gone |
+| `verify <input.class>` | Existing file path | Prints `VERIFY_OK` or errors | `ClassFile.verify` returns no errors |
 
-### 3.1. Kết quả mong muốn
+### 3.1. Expected Directory Layout
 
 ```text
 ClassTool.java
 out/
   original/
     lab/
-      GeneratedDemo.class      # có <init>, main, debugFlag
+      GeneratedDemo.class      # has <init>, main, debugFlag
   clean/
     lab/
-      GeneratedDemo.class      # có <init>, main; KHÔNG có debugFlag
+      GeneratedDemo.class      # has <init>, main; NO debugFlag
 ```
 
-Đây là **cấu trúc sau khi người học chạy các lệnh thực hành**, không phải file đã được tạo sẵn. **Tool không có quyền ghi đè tự động**: đường dẫn output mới phải chưa tồn tại. Cả bản gốc và bản biến đổi có **cùng binary class name** (`lab.GeneratedDemo`), nên được đặt ở **hai thư mục classpath khác nhau**, tránh nhầm JVM chọn phiên bản nào.
+This is the **layout after the learner runs the practice commands**, not pre-created files. **The tool never overwrites files silently**: the new output path must not already exist. Both the original and transformed classes share the **same binary class name** (`lab.GeneratedDemo`), so they are placed in **separate classpath roots** to prevent ambiguity over which version the JVM loads.
 
-### 3.2. Hợp đồng của class được sinh
+### 3.2. Contract of the Generated Class
 
-`lab.GeneratedDemo` có:
+`lab.GeneratedDemo` has:
 
-1. Constructor public `<init>()V` gọi constructor `Object`.
-2. `public static void main(String[] args)` in một chuỗi thông báo.
-3. `public static int debugFlag()` trả `7` để thực hành xóa method.
+1. Public constructor `<init>()V` calling `Object`'s constructor.
+2. `public static void main(String[] args)` printing a message.
+3. `public static int debugFlag()` returning `7` for practicing method removal.
 
-**`main` không gọi `debugFlag`**, nên trong **bài mẫu**, bỏ `debugFlag` không làm thay đổi kết quả chạy `main`. Không biến thao tác “xóa method theo tên” thành một general-purpose obfuscator: việc xóa method thực sự được nơi khác gọi sẽ có thể gây `NoSuchMethodError`, `NoSuchMethodException` (khi phản xạ), lỗi framework hoặc phá hợp đồng binary.
+**`main` does not call `debugFlag`**, so in this **sample**, dropping `debugFlag` does not alter `main`'s runtime output. Do not turn "drop method by name" into a general-purpose obfuscator: deleting a method actually invoked elsewhere can cause `NoSuchMethodError`, `NoSuchMethodException` (via reflection), framework failures, or broken binary contracts.
 
-## 4. Mã nguồn hoàn chỉnh: `ClassTool.java`
+## 4. Complete Source Code: `ClassTool.java`
 
-Tạo file **`ClassTool.java`** trong một thư mục thử nghiệm với **JDK 24+**. Chương trình dưới đây chỉ dùng JDK, không cần Gradle/Maven/ASM.
+Create **`ClassTool.java`** in a dedicated test directory with **JDK 24+**. The program uses only the JDK—no Gradle, Maven, or ASM required.
 
 ```java
 import java.io.IOException;
@@ -165,7 +165,7 @@ public final class ClassTool {
 
     private ClassTool() {}
 
-    // 1) GENERATE: tạo class file Java 24 (major 68), minor 0.
+    // 1) GENERATE: create a Java 24 (major 68), minor 0 class file.
     static byte[] generateBytes() {
         return CF.build(ClassDesc.of("lab.GeneratedDemo"), clb ->
             clb.withVersion(ClassFile.JAVA_24_VERSION, 0)
@@ -199,7 +199,7 @@ public final class ClassTool {
         );
     }
 
-    // 2) READ: parse và liệt kê metadata của file.
+    // 2) READ: parse and list file metadata.
     static void inspectBytes(byte[] bytes) {
         ClassModel model = CF.parse(bytes);
         System.out.println("class=" + model.thisClass().asInternalName());
@@ -215,7 +215,7 @@ public final class ClassTool {
         }
     }
 
-    // 3) VERIFY: từ chối output có lỗi bytecode đã phát hiện.
+    // 3) VERIFY: reject outputs with detected bytecode errors.
     static void verifyBytes(byte[] bytes) {
         List<VerifyError> errors = CF.verify(bytes);
         if (!errors.isEmpty()) {
@@ -229,7 +229,7 @@ public final class ClassTool {
         System.out.println("VERIFY_OK");
     }
 
-    // 4) TRANSFORM: chỉ cho phép xóa debugFlag từ class demo đã biết.
+    // 4) TRANSFORM: allow removing debugFlag only from the known demo class.
     static byte[] stripDebug(byte[] bytes) {
         ClassModel original = CF.parse(bytes);
         if (!INTERNAL_NAME.equals(original.thisClass().asInternalName())) {
@@ -268,7 +268,7 @@ public final class ClassTool {
         return changed;
     }
 
-    // Chỉ tạo output mới, không âm thầm ghi đè file người học có sẵn.
+    // Create new output only; never silently overwrite existing learner files.
     private static void writeNew(Path output, byte[] bytes)
             throws IOException {
         Path parent = output.toAbsolutePath().getParent();
@@ -293,7 +293,7 @@ public final class ClassTool {
 
     public static void main(String[] args) throws IOException {
         if (args.length == 0) {
-            requireArgs(args, 2); // Tạo hướng dẫn sử dụng.
+            requireArgs(args, 2); // Triggers usage message.
         }
 
         switch (args[0]) {
@@ -327,21 +327,21 @@ public final class ClassTool {
 }
 ```
 
-### 4.1. Vì sao code này tương thích từ Java 24?
+### 4.1. Why Is This Code Compatible Starting from Java 24?
 
-- `ClassFile.of()`, `ClassModel`, `ClassTransform.dropping`, `ClassBuilder.withVersion` và `withMethodBody` có trong **API chuẩn JDK 24**.
-- `ClassDesc` / `MethodTypeDesc` là **nominal descriptors** được hỗ trợ chính thức, không phải tự nối raw constant-pool indexes.
-- `JAVA_24_VERSION` bằng **68** và `minor = 0` đảm bảo class kết quả không mang “preview class file marker”.
-- Các instructions được sinh chỉ dùng `aload`, `invokespecial`, `getstatic`, `ldc`, `invokevirtual`, `bipush`, `ireturn` và `return_` — bytecode chuẩn, không yêu cầu API/runtime Java mới hơn.
-- `Files.write(..., CREATE_NEW, WRITE)` bảo vệ output khỏi **ghi đè vô ý**; người học muốn chạy lại phải chọn đường dẫn mới hoặc xóa đúng file demo sau khi xác minh.
+- `ClassFile.of()`, `ClassModel`, `ClassTransform.dropping`, `ClassBuilder.withVersion`, and `withMethodBody` are all in the **standard JDK 24 API**.
+- `ClassDesc` / `MethodTypeDesc` are officially supported **nominal descriptors**, rather than manually wiring raw constant-pool indexes.
+- `JAVA_24_VERSION` equals **68** and `minor = 0` ensures the resulting class carries no "preview class file marker".
+- The emitted instructions use only `aload`, `invokespecial`, `getstatic`, `ldc`, `invokevirtual`, `bipush`, `ireturn`, and `return_` — standard bytecode requiring no newer Java APIs/runtime.
+- `Files.write(..., CREATE_NEW, WRITE)` protects output against **accidental overwrites**; learners wishing to rerun must pick a new path or delete the demo file explicitly after verifying.
 
-**Không khởi chạy lệnh `strip-debug` trên một JAR/library thực tế khi chưa phân tích call graph, reflection, frameworks, attributes, nested classes và binary compatibility.** Tool chỉ cho phép lớp minh họa do chính bài học sinh ra. Trong code production, hãy lưu bản gốc, kiểm thử sau transform và cân nhắc giới hạn đầu vào.
+**Do not run `strip-debug` against a real JAR/library without analyzing call graphs, reflection, frameworks, attributes, nested classes, and binary compatibility.** The tool intentionally restricts itself to the demo class generated by this lesson. In production code, retain originals, test after transforms, and bound inputs carefully.
 
-## 5. Thực hành bốn lệnh trên JDK 24 trở lên
+## 5. Practicing the Four Commands on JDK 24 and Later
 
-### 5.1. Chuẩn bị môi trường
+### 5.1. Preparing the Environment
 
-Chọn một **thư mục làm việc riêng**, ví dụ `class-file-lab/`, đặt `ClassTool.java` vào đó. Xác minh:
+Choose a **dedicated working directory**, such as `class-file-lab/`, and place `ClassTool.java` inside it. Verify:
 
 ```bash
 java --version
@@ -349,48 +349,48 @@ javac --version
 javap -help
 ```
 
-**Yêu cầu:** compiler và runtime của **JDK 24 trở lên**. Không dùng `javac` của JDK 21/22/23 để biên dịch mã nguồn `ClassTool` theo API đã **chuẩn hóa** của Java 24.
+**Requirement:** compiler and runtime from **JDK 24 or later**. Do not use `javac` from JDK 21/22/23 to compile `ClassTool` against the **standardized** Java 24 API.
 
-Với **JDK 24**:
+With **JDK 24**:
 
 ```bash
 javac ClassTool.java
 ```
 
-Với **JDK 25/26/27**, nếu vẫn muốn chương trình công cụ `ClassTool` chạy được dưới **runtime Java 24**, hãy biên dịch:
+With **JDK 25/26/27**, if you still want `ClassTool` itself to run on a **Java 24 runtime**, compile with:
 
 ```bash
 javac --release 24 ClassTool.java
 ```
 
-`--release 24` khiến **chính `ClassTool.class`** sử dụng API và class-file target Java 24. Trong khi đó, **`withVersion(ClassFile.JAVA_24_VERSION, 0)`** khiến lớp `lab.GeneratedDemo` **do tool sinh ra** có class-file version 68. **Hai việc khác nhau** và đều cần chú ý khi bạn build tool bằng một JDK mới nhưng triển khai tại JDK 24.
+`--release 24` makes **`ClassTool.class` itself** use Java 24 APIs and class-file target. Meanwhile, **`withVersion(ClassFile.JAVA_24_VERSION, 0)`** makes the `lab.GeneratedDemo` class **generated by the tool** use class-file version 68. **These are two distinct things**, and both matter when building a tool on a newer JDK for deployment on JDK 24.
 
-Không cần `--enable-preview` cho Class-File API ở Java 24+. Nếu project khác dùng preview language feature, đó là một quyết định riêng và không tự làm cho bytecode Java 24 thông thường trở thành class preview.
+No `--enable-preview` is needed for the Class-File API on Java 24+. If another project uses preview language features, that is a separate choice and does not automatically make ordinary Java 24 bytecode a preview class.
 
-### 5.2. Bước 1 — Sinh class file
+### 5.2. Step 1 — Generate the Class File
 
 ```bash
 java ClassTool generate out/original/lab/GeneratedDemo.class
 ```
 
-Đầu ra dạng:
+Output looks like:
 
 ```text
 VERIFY_OK
 WROTE .../out/original/lab/GeneratedDemo.class
 ```
 
-Tool tạo thư mục `out/original/lab` nếu chưa có, sau đó ghi bytes. Lệnh có **`CREATE_NEW`**, nên nếu đã tạo file này trước đó, chạy lại sẽ báo **`FileAlreadyExistsException`**. Đó là hành vi chủ đích để không ghi đè bản gốc.
+The tool creates `out/original/lab` if missing, then writes bytes. Because it uses **`CREATE_NEW`**, running the command again when the file already exists throws **`FileAlreadyExistsException`**. That is intentional to protect the original file.
 
-**Không chọn đầu ra tùy tiện** kiểu `some/library.jar`: tool đang sinh **một class file đơn**, không tạo một ZIP/JAR. Phần mở rộng `.class` giúp người đọc hiểu đúng định dạng, nhưng Java không kiểm tra định dạng chỉ theo phần mở rộng tên file.
+**Do not choose arbitrary output names** like `some/library.jar`: the tool emits **a single class file**, not a ZIP/JAR. The `.class` extension helps readers identify the format, though Java does not validate file formats by extension alone.
 
-### 5.3. Bước 2 — Đọc và hiển thị cấu trúc
+### 5.3. Step 2 — Parse and Display Structure
 
 ```bash
 java ClassTool inspect out/original/lab/GeneratedDemo.class
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 class=lab/GeneratedDemo
@@ -402,44 +402,44 @@ methods=3
   debugFlag()I code=true
 ```
 
-Đọc từng phần:
+Reading each line:
 
-- `class=lab/GeneratedDemo`: **internal name** của Java class, dùng dấu `/`.
-- `68.0`: class major **68 = Java 24**, minor **0 = không gắn preview marker**.
-- `fields=0`: demo không khai báo field riêng. `System.out` mà method `main` tham chiếu là **field của `java.lang.System`**, không phải field của class `lab.GeneratedDemo`.
-- `methods=3`: bao gồm **constructor** `<init>`. Constructor có mặt trong `methods` của định dạng class file, không phải “field”.
-- `main([Ljava/lang/String;)V`: `[Ljava/lang/String;` là descriptor **mảng `String[]`**, `V` là **void**.
-- `debugFlag()I`: `I` là kiểu trả về **`int`**; method có body vì `code=true`.
+- `class=lab/GeneratedDemo`: **internal name** of the Java class, using `/`.
+- `68.0`: major **68 = Java 24**, minor **0 = no preview marker**.
+- `fields=0`: the demo declares no fields of its own. `System.out` referenced by `main` is a **field of `java.lang.System`**, not of `lab.GeneratedDemo`.
+- `methods=3`: includes **constructor** `<init>`. Constructors appear in `methods` in the class-file format, not as fields.
+- `main([Ljava/lang/String;)V`: `[Ljava/lang/String;` is the descriptor for **`String[]`**, `V` is **void**.
+- `debugFlag()I`: `I` is return type **`int`**; the method has a body since `code=true`.
 
-Để kiểm tra độc lập bằng công cụ JDK cổ điển vẫn hữu ích:
+Cross-checking independently with classic JDK tools remains valuable:
 
 ```bash
 javap -classpath out/original -p lab.GeneratedDemo
 javap -classpath out/original -c lab.GeneratedDemo
 ```
 
-`javap -p` hiển thị cả methods có quyền truy cập khác; `-c` cho thấy bytecode instructions; `javap -v` giúp phân tích **constant pool, flags, major/minor và attributes** khi cần.
+`javap -p` shows members of all access levels; `-c` prints bytecode instructions; `javap -v` inspects the **constant pool, flags, major/minor versions, and attributes** when needed.
 
-### 5.4. Bước 3 — Chạy class được sinh, không cần source `.java`
+### 5.4. Step 3 — Run the Generated Class Without `.java` Source
 
 ```bash
 java -cp out/original lab.GeneratedDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello from Java 24 Class-File API
 ```
 
-Lưu ý:
+Notes:
 
-- **`-cp out/original`** là **root classpath**, không phải thư mục `out/original/lab`.
-- Binary name lúc khởi chạy là **`lab.GeneratedDemo`**, không phải `lab/GeneratedDemo` và không phải đường dẫn `.class`.
-- JVM **không cần file `GeneratedDemo.java`**: bytes đã chứa đầy đủ class/method.
-- Chạy được trên JVM phù hợp không có nghĩa bytecode được sinh từ input bất kỳ là an toàn. Ví dụ này sử dụng **class do ta chủ động sinh**.
+- **`-cp out/original`** is the **classpath root**, not `out/original/lab`.
+- The launch binary name is **`lab.GeneratedDemo`**, not `lab/GeneratedDemo` and not a `.class` file path.
+- The JVM **does not need `GeneratedDemo.java`**: the bytes already contain the full class and methods.
+- Running successfully on a compatible JVM does not mean bytecode from arbitrary inputs is safe. This example runs a **class we explicitly generated ourselves**.
 
-### 5.5. Bước 4 — Biến đổi class file
+### 5.5. Step 4 — Transform the Class File
 
 ```bash
 java ClassTool strip-debug \
@@ -447,27 +447,27 @@ java ClassTool strip-debug \
     out/clean/lab/GeneratedDemo.class
 ```
 
-**Chú ý PowerShell:** các lệnh nhiều dòng dùng ký tự `\\` là cú pháp **Bash**, **không phải** continuation của PowerShell. Trên Windows, dùng **một dòng**:
+**PowerShell note:** multi-line commands with `\` are **Bash** syntax, **not** PowerShell line continuation. On Windows, put it on **one line**:
 
 ```powershell
 java ClassTool strip-debug out/original/lab/GeneratedDemo.class out/clean/lab/GeneratedDemo.class
 ```
 
-Đầu ra:
+Output:
 
 ```text
 VERIFY_OK
 WROTE .../out/clean/lab/GeneratedDemo.class
 ```
 
-Đối chiếu:
+Compare:
 
 ```bash
 java ClassTool inspect out/clean/lab/GeneratedDemo.class
 javap -classpath out/clean -p lab.GeneratedDemo
 ```
 
-Kết quả của `inspect`:
+Output of `inspect`:
 
 ```text
 class=lab/GeneratedDemo
@@ -478,9 +478,9 @@ methods=2
   main([Ljava/lang/String;)V code=true
 ```
 
-Số phương thức giảm từ **3 xuống 2**. `main` và constructor được giữ nguyên. Kết quả **không còn `debugFlag()I`**; đấy là **thay đổi binary API surface**, mặc dù bài mẫu không gọi method này.
+Method count drops from **3 to 2**. `main` and the constructor are preserved. **`debugFlag()I` is gone**; that is a **change in the binary API surface**, even though our sample never calls it.
 
-### 5.6. Bước 5 — Verify và chạy bản sau transform
+### 5.6. Step 5 — Verify and Run the Transformed Version
 
 ```bash
 java ClassTool verify out/original/lab/GeneratedDemo.class
@@ -489,7 +489,7 @@ java ClassTool verify out/clean/lab/GeneratedDemo.class
 java -cp out/clean lab.GeneratedDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 VERIFY_OK
@@ -497,12 +497,12 @@ VERIFY_OK
 Hello from Java 24 Class-File API
 ```
 
-**Không bỏ bước chạy bản biến đổi.** `ClassFile.verify(...)` giúp phát hiện nhiều loại lỗi class file, nhưng không bảo đảm mọi dependency đã sẵn sàng, mọi nhánh chạy được, phép gọi reflection còn hợp lệ hoặc ứng dụng tương thích hoàn toàn.
+**Do not skip running the transformed class.** `ClassFile.verify(...)` catches many class-file errors, but it cannot guarantee all dependencies exist, all branches execute properly, reflection calls remain valid, or the application is fully compatible.
 
-### 5.7. Lệnh kiểm tra đầy đủ theo thứ tự
+### 5.7. Complete Command Sequence in Order
 
 ```bash
-# Trong project thực hành mới, với JDK 24+:
+# In a new practice directory, with JDK 24+:
 javac ClassTool.java
 java ClassTool generate out/original/lab/GeneratedDemo.class
 java ClassTool inspect out/original/lab/GeneratedDemo.class
@@ -516,16 +516,16 @@ java ClassTool inspect out/clean/lab/GeneratedDemo.class
 java ClassTool verify out/clean/lab/GeneratedDemo.class
 java -cp out/clean lab.GeneratedDemo
 
-# Quan sát sự khác nhau về members:
+# Observe member differences:
 javap -classpath out/original -p lab.GeneratedDemo
 javap -classpath out/clean -p lab.GeneratedDemo
 ```
 
-Nếu dùng **Windows PowerShell**, chạy lệnh `strip-debug` trên một dòng như mục 5.5; các lệnh còn lại tương tự. Nếu một file output đã tồn tại, **không xóa bừa thư mục**: xem chính xác file được sinh bởi bài thực hành, rồi đổi tên output cho lần chạy mới hoặc xóa file demo có chủ đích.
+If using **Windows PowerShell**, run the `strip-debug` command on a single line as in Section 5.5; the remaining commands are identical. If an output file already exists, **do not delete directories indiscriminately**: check the exact file created by the exercise, then either pick a new output name or delete the specific demo file intentionally.
 
-## 6. Phân tích thiết kế: vì sao parse → model → transform → build?
+## 6. Design Analysis: Why Parse → Model → Transform → Build?
 
-### 6.1. API làm việc với các mô hình bất biến
+### 6.1. An API Built on Immutable Models
 
 ```text
     input .class bytes
@@ -554,15 +554,15 @@ Nếu dùng **Windows PowerShell**, chạy lệnh `strip-debug` trên một dòn
                  write new .class <-------------------------+
 ```
 
-`ClassModel` là **view bất biến** của class file; `ClassTransform` không “tự sửa bytes trong place” mà điều khiển builder của **class file mới**. Thiết kế đó giúp phép transform tách bạch:
+`ClassModel` is an **immutable view** of a class file; `ClassTransform` does not "mutate bytes in place" but drives the builder of a **new class file**. This design keeps transforms cleanly separated:
 
-- **Input**: model đã parse, vẫn có thể inspect sau transform.
-- **Predicate**: thành phần nào được giữ/bỏ.
-- **Output**: bytes mới do builder sinh, có thể verify và ghi riêng.
+- **Input**: parsed model, still inspectable after transformation.
+- **Predicate**: which elements to keep or drop.
+- **Output**: fresh bytes emitted by the builder, ready to verify and write separately.
 
-### 6.2. `ClassTransform.dropping` hoạt động ra sao?
+### 6.2. How Does `ClassTransform.dropping` Work?
 
-Đoạn trọng tâm:
+Key excerpt:
 
 ```java
 ClassTransform removeDebug = ClassTransform.dropping(
@@ -576,42 +576,42 @@ byte[] changed = ClassFile.of().transformClass(
 );
 ```
 
-Trong đoạn **minh họa cắt từ hàm** này, `originalBytes` là `byte[]` chứa class hợp lệ đã có. `ClassTransform.dropping(predicate)` chỉ **bỏ những class elements** mà `predicate` trả `true`; các elements khác được **chuyển tiếp** tới builder.
+In this **illustrative excerpt**, `originalBytes` is a `byte[]` containing an existing valid class. `ClassTransform.dropping(predicate)` simply **omits class elements** for which `predicate` returns `true`; all other elements are **forwarded** to the builder.
 
-**Tại sao kiểm tra cả method name và descriptor?** Java cho phép **overload methods**. Tìm `debugFlag` theo tên mà bỏ qua chữ ký có thể xóa nhiều overload khác nhau. Class file còn có thể chứa các method tổng hợp (synthetic), bridge methods hoặc mô hình dùng generics; đọc descriptor và flags giúp tránh chỉnh nhầm API.
+**Why check both method name and descriptor?** Java supports **method overloading**. Matching `debugFlag` by name while ignoring the signature could delete multiple different overloads. Class files can also contain synthetic methods, bridge methods, or generic erasures; checking descriptor and flags prevents accidental API edits.
 
-**Tại sao gọi `equalsString(...)`?** Các tên trong constant pool thường là `Utf8Entry`. Phương thức này có thể so sánh trực tiếp với literal mà không luôn phải tạo `String`, tận dụng cơ chế lazy inflation khi duyệt nhiều class files.
+**Why call `equalsString(...)`?** Names in the constant pool are typically `Utf8Entry` instances. This method compares directly against a literal without always allocating a `String`, leveraging lazy inflation when scanning many class files.
 
-### 6.3. Bỏ một element nghĩa là không gọi `builder.with(element)`
+### 6.3. Dropping an Element Means Not Calling `builder.with(element)`
 
-Để thấy `ClassTransform` là một phép “flat map” trên class elements, bạn có thể viết cùng logic bằng lambda:
+To see `ClassTransform` as a "flat map" over class elements, you can write the same logic as a lambda:
 
 ```java
 ClassTransform removeDebug = (builder, element) -> {
     if (element instanceof MethodModel method
             && method.methodName().equalsString("debugFlag")
             && method.methodType().equalsString("()I")) {
-        // Không chuyển method sang builder: method bị loại.
+        // Do not forward method to builder: method is dropped.
         return;
     }
-    builder.with(element); // Giữ lại mọi class element khác.
+    builder.with(element); // Keep every other class element.
 };
 ```
 
-**Không được quên `builder.with(element)`** cho các elements muốn giữ. Nếu lambda cố ý/nhầm lẫn không chuyển tiếp elements như methods, fields hoặc attributes, output có thể mất những thành phần quan trọng. `ClassTransform.dropping` là lựa chọn **ngắn và ít rủi ro** cho bài tập cụ thể này.
+**Never forget `builder.with(element)`** for elements you intend to retain. If a lambda accidentally omits forwarding methods, fields, or attributes, the output can lose essential parts. `ClassTransform.dropping` is the **shorter, lower-risk** choice for this exercise.
 
-### 6.4. Constant pool và metadata sau transform
+### 6.4. Constant Pool and Metadata After Transformation
 
-Trong mô hình class file, method references, string literals, owner types và descriptors liên quan đến **constant pool**. Builder có thể tái sử dụng/điều chỉnh các entries theo `ConstantPoolSharingOption`. Điều đó có nghĩa:
+In the class-file model, method references, string literals, owner types, and descriptors reside in the **constant pool**. The builder may reuse or rewrite entries per `ConstantPoolSharingOption`. Consequently:
 
-- **Không** dùng phép so sánh byte-for-byte giữa `original` và `clean` để nói “chỉ xóa đúng vài byte”; layout/indices/constant pool có thể thay đổi.
-- **Không** đòi tệp sau transform luôn nhỏ hơn số byte tương ứng với method bị xóa; một số entries có thể còn tồn tại theo chính sách chia sẻ constant pool.
-- Nên kiểm tra **ngữ nghĩa class model**, method list, attributes, bytecode verification và hành vi runtime.
-- Nếu cần thao tác chính xác với constant pool hoặc custom attributes, đọc Javadoc `java.lang.classfile.constantpool` và `java.lang.classfile.attribute`; tránh tự sửa binary bằng `ByteBuffer.putInt` tại offset đoán được.
+- **Do not** compare `original` and `clean` byte-for-byte claiming "only a few bytes were deleted"; layout, indexes, and the constant pool can change.
+- **Do not** expect the transformed file to always shrink by the exact byte size of the removed method; some entries may remain under constant pool sharing policies.
+- Validate **class model semantics**, method lists, attributes, bytecode verification, and runtime behavior.
+- If you need fine-grained control over constant pools or custom attributes, read the `java.lang.classfile.constantpool` and `java.lang.classfile.attribute` Javadocs; avoid patching raw binaries with `ByteBuffer.putInt` at guessed offsets.
 
-### 6.5. Sinh code và quản lý stack maps
+### 6.5. Generating Code and Managing Stack Maps
 
-Trong `generateBytes`, builder ghi instructions theo chuỗi DSL:
+In `generateBytes`, the builder writes instructions via a fluent DSL:
 
 ```java
 code.getstatic(SYSTEM, "out", PRINT_STREAM)
@@ -621,7 +621,7 @@ code.getstatic(SYSTEM, "out", PRINT_STREAM)
     .return_();
 ```
 
-Bytecode logic:
+Logical bytecode:
 
 ```text
 getstatic  java/lang/System.out : Ljava/io/PrintStream;
@@ -630,15 +630,15 @@ invokevirtual java/io/PrintStream.println(Ljava/lang/String;)V
 return
 ```
 
-Trước lệnh `invokevirtual`, operand stack chứa reference `PrintStream` và `String` phù hợp descriptor. Sau lời gọi `println` (trả `void`), stack lại rỗng trước lệnh `return`. Constructor `<init>` nạp `this` vào stack rồi gọi `Object.<init>()V`; `debugFlag` dùng `bipush(7)` rồi `ireturn`.
+Before `invokevirtual`, the operand stack holds a `PrintStream` reference and a `String` matching the descriptor. After `println` returns `void`, the stack is empty again before `return`. The constructor `<init>` pushes `this` and calls `Object.<init>()V`; `debugFlag` uses `bipush(7)` followed by `ireturn`.
 
-Với class phức tạp chứa branching, exceptions, stack maps hoặc local variables, **không thể chèn bytecode tùy tiện** mà bỏ qua verification. Class-File API hỗ trợ builder và các cơ chế tính toán liên quan, nhưng tác giả vẫn phải **hiểu kiểu giá trị trên operand stack, control flow và JVM verification rules**.
+For complex classes with branches, exception handlers, stack maps, or local variables, **you cannot inject arbitrary bytecode** and ignore verification. The Class-File API provides builders and calculation helpers, yet the author must still **understand operand stack types, control flow, and JVM verification rules**.
 
-## 7. Kiểm thử tự động trong bộ nhớ: không cần file input/output
+## 7. Automated In-Memory Testing Without File I/O
 
-Trước khi ghi tool vào pipeline xử lý nhiều `.class`, nên có một **known-answer regression test** để kiểm tra kết quả bằng chính `ClassFile` và bằng **JVM class loading**.
+Before wiring a tool into a pipeline processing many `.class` files, write a **known-answer regression test** verifying outputs via both `ClassFile` and **JVM class loading**.
 
-Tạo `ClassToolSelfTest.java` **bên cạnh `ClassTool.java`** trong project thực hành:
+Create `ClassToolSelfTest.java` **next to `ClassTool.java`** in your practice directory:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -681,13 +681,13 @@ public final class ClassToolSelfTest {
             m -> m.methodName().equalsString("debugFlag")),
             "debug method still present");
 
-        // Dùng classloader riêng vì class cùng binary name nhưng khác bytes.
+        // Use a separate classloader because the binary name is identical but bytes differ.
         Class<?> cleaned = new BytesLoader().define(after);
         try {
             cleaned.getMethod("debugFlag");
             throw new AssertionError("debugFlag was not removed");
         } catch (NoSuchMethodException expected) {
-            // Đúng: method không còn trong class sau transform.
+            // Expected: method is gone in the transformed class.
         }
         cleaned.getMethod("main", String[].class)
             .invoke(null, (Object) new String[0]);
@@ -696,7 +696,7 @@ public final class ClassToolSelfTest {
             ClassTool.stripDebug(after);
             throw new AssertionError("second stripping should fail");
         } catch (IllegalArgumentException expected) {
-            // Đúng: công cụ không im lặng khi không có debugFlag()I.
+            // Expected: tool does not succeed silently when debugFlag()I is absent.
         }
 
         System.out.println("ALL_CLASS_TOOL_TESTS_PASSED");
@@ -704,14 +704,14 @@ public final class ClassToolSelfTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ClassTool.java ClassToolSelfTest.java
 java ClassToolSelfTest
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello from Java 24 Class-File API
@@ -719,15 +719,15 @@ Hello from Java 24 Class-File API
 ALL_CLASS_TOOL_TESTS_PASSED
 ```
 
-Trong ví dụ test, `BytesLoader` cố ý định nghĩa **hai class cùng tên ở hai class loaders khác nhau** để tránh lỗi định nghĩa trùng trong một class loader. **Đây không phải kiến trúc plugin sandbox**: không bao giờ tải class file từ nguồn không tin cậy chỉ để “xem nó có chạy không”. `ClassTool.inspectBytes` và `ClassFile.verify` có thể làm việc **không thực thi class**; chạy một class thực sự phải ở môi trường an toàn có chủ đích.
+In this test, `BytesLoader` intentionally defines **two classes with the same name in separate class loaders** to avoid duplicate-definition linkage errors in a single loader. **This is not a plugin sandbox architecture**: never load untrusted class files just to "see if they run." `ClassTool.inspectBytes` and `ClassFile.verify` work **without executing the class**; actually executing a class must happen in an intentionally isolated environment.
 
-## 8. Mở rộng nâng cao: chèn lời gọi vào method body bằng `CodeTransform`
+## 8. Advanced Extension: Injecting a Call into a Method Body with `CodeTransform`
 
-Xóa method ở cấp class là dạng transform đơn giản. Class-File API còn hỗ trợ **biến đổi nội dung `Code`** của một method thông qua `CodeTransform` và `ClassTransform.transformingMethodBodies(...)`.
+Dropping a method at the class level is a simple transform. The Class-File API also supports **transforming the `Code` body** of a method via `CodeTransform` and `ClassTransform.transformingMethodBodies(...)`.
 
-**Bài tập:** chèn một dòng `System.out.println("[instrumented]")` **ở đầu `main`** nhưng vẫn giữ lại toàn bộ instructions cũ. Đừng tự chỉnh raw opcode bytes hoặc tự đoán vị trí trong constant pool.
+**Exercise:** insert `System.out.println("[instrumented]")` **at the start of `main`** while preserving all original instructions. Do not patch raw opcode bytes or guess constant pool slots.
 
-Tạo file `InstrumentMainDemo.java` **bên cạnh `ClassTool.java`**:
+Create `InstrumentMainDemo.java` **next to `ClassTool.java`**:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -767,7 +767,7 @@ public final class InstrumentMainDemo {
 
             @Override
             public void accept(CodeBuilder builder, CodeElement element) {
-                builder.with(element); // Giữ TOÀN BỘ code elements cũ.
+                builder.with(element); // Preserve ALL original code elements.
             }
         };
 
@@ -788,7 +788,7 @@ public final class InstrumentMainDemo {
             throw new AssertionError("Invalid instrumented class");
         }
 
-        // Chỉ nạp bytecode tin cậy do chính bài tập vừa tạo.
+        // Load only trusted bytecode just generated by this exercise.
         Class<?> generated = new BytesLoader().define(changed);
         generated.getMethod("main", String[].class)
             .invoke(null, (Object) new String[0]);
@@ -796,65 +796,65 @@ public final class InstrumentMainDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ClassTool.java InstrumentMainDemo.java
 java InstrumentMainDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 [instrumented]
 Hello from Java 24 Class-File API
 ```
 
-### 8.1. Vì sao cách chèn này có ý nghĩa?
+### 8.1. Why Does This Injection Pattern Matter?
 
-- `atStart(CodeBuilder)` bổ sung những **instructions mở đầu** cho stream `Code`.
-- `accept(CodeBuilder, CodeElement)` được gọi cho từng code element; `builder.with(element)` giữ lại các element cũ.
-- `ClassTransform.transformingMethodBodies(predicate, codeTransform)` chỉ áp dụng cho **method có tên và descriptor phù hợp**. Constructor `<init>` và `debugFlag` không bị đổi.
-- `cf.transformClass(...)` tạo bytes mới; `cf.verify(...)` kiểm tra output trước khi dùng.
+- `atStart(CodeBuilder)` prepends **opening instructions** to the `Code` stream.
+- `accept(CodeBuilder, CodeElement)` runs for each code element; `builder.with(element)` retains the original elements.
+- `ClassTransform.transformingMethodBodies(predicate, codeTransform)` targets only **methods matching the name and descriptor**. Constructor `<init>` and `debugFlag` remain untouched.
+- `cf.transformClass(...)` produces new bytes; `cf.verify(...)` checks the output before use.
 
-**Cẩn trọng ở bài toán phức tạp:** chèn code vào đầu method có labels, exception handlers, stack maps, synchronized blocks, constructors, branch targets hoặc metadata debug cần xét **đúng semantics**. `CodeTransform` giúp tổ chức công việc, không tự chứng minh rằng logging không làm lộ secrets, không đổi timing, không gây vòng lặp phụ hoặc không phá contract của ứng dụng.
+**Caution on complex cases:** prepending code to methods with labels, exception handlers, stack maps, `synchronized` blocks, constructors, branch targets, or debug metadata requires careful attention to **exact semantics**. `CodeTransform` structures the transformation, yet it does not guarantee logging will not leak secrets, alter timing, trigger recursive loops, or violate application contracts.
 
-### 8.2. Khi nào cần `ClassTransform.andThen(...)`?
+### 8.2. When Do You Need `ClassTransform.andThen(...)`?
 
-Khi cần nhiều phép biến đổi, API hỗ trợ **composition**:
+When chaining multiple transformations, the API supports **composition**:
 
 ```java
-// Biến độc lập trong cùng scope (minh họa):
+// Independent variables in the same scope (illustrative):
 ClassTransform pipeline = removeDebug.andThen(instrumentMain);
 byte[] output = ClassFile.of().transformClass(
     ClassFile.of().parse(originalBytes), pipeline
 );
 ```
 
-Trong đó `removeDebug` và `instrumentMain` là các `ClassTransform` được tạo như ở mục 6.2 và 8; `originalBytes` là byte[] class đầu vào. **Đây là đoạn minh họa ngắn, không phải file chương trình hoàn chỉnh.**
+Here `removeDebug` and `instrumentMain` are `ClassTransform`s built as in Sections 6.2 and 8; `originalBytes` is the input class `byte[]`. **This is a short snippet, not a standalone file.**
 
-`andThen` truyền output elements của transform trước vào transform sau, thường tránh phải tạo intermediate class bytes giữa các bước. Tuy vậy, thứ tự có thể làm thay đổi kết quả — đặc biệt khi hai transforms cùng thêm/bớt methods hoặc sửa code của cùng một method. Ghi rõ thứ tự và kiểm thử end-to-end.
+`andThen` streams output elements from the first transform directly into the second, avoiding intermediate class byte generation between stages. Still, ordering can change results—especially if two transforms both add/drop methods or modify the same method body. Document the order and test end-to-end.
 
-## 9. Kiểm thử âm và các trường hợp mép
+## 9. Negative Testing and Edge Cases
 
-Một công cụ biến đổi bytecode cần **fail rõ ràng** khi input sai; không tự ý sinh bytes từ class không hợp lệ hoặc ghi đè artifact của người dùng.
+A bytecode transformation tool must **fail loudly** on invalid input; it must never emit bytes from invalid classes or overwrite user artifacts.
 
-| Tình huống | Kỳ vọng của `ClassTool` | Vì sao quan trọng |
+| Scenario | Expected behavior of `ClassTool` | Why it matters |
 | --- | --- | --- |
-| `ClassTool` không có argument | `IllegalArgumentException` hiển thị usage | Không chạy ngầm với đường dẫn mặc định |
-| Lệnh không biết, ví dụ `delete-all` | `IllegalArgumentException` | Không nhầm command hay xoá file ngoài ý muốn |
-| `generate` vào file đã tồn tại | `FileAlreadyExistsException` | Bảo vệ file gốc |
-| `inspect` vào path không tồn tại | `NoSuchFileException` / `IOException` | Xác định đúng lỗi đường dẫn |
-| `inspect` vào file không phải `.class` hợp lệ | `IllegalArgumentException` khi parse/truy cập model, hoặc lỗi format | Phân biệt input invalid với thiếu API |
-| `strip-debug` trên `java/lang/String` hoặc class khác | `IllegalArgumentException` do class name không khớp | Không sửa nhầm library ngoài phạm vi |
-| `strip-debug` lần hai trên output đã clean | `IllegalArgumentException` vì không có `debugFlag()I` | Không silently chấp nhận biến đổi rỗng |
-| `verify` trên bytes JVM không chấp nhận | Lỗi từ parse/verify, hoặc danh sách `VerifyError` không rỗng | Ngăn dùng class bị phát hiện lỗi cấu trúc |
-| Load `.class` có major lớn hơn JVM | Có thể `UnsupportedClassVersionError` | Tool build được chưa chắc runtime cũ load được |
-| Xóa method đang được code khác gọi | Có thể `NoSuchMethodError`, `NoSuchMethodException` hoặc lỗi framework | Không chỉ dựa vào `verify` để kết luận compatibility |
+| `ClassTool` with no arguments | `IllegalArgumentException` showing usage | Does not silently run against default paths |
+| Unknown command, e.g., `delete-all` | `IllegalArgumentException` | Prevents misparsed commands or unintended deletion |
+| `generate` to an existing file | `FileAlreadyExistsException` | Protects original files |
+| `inspect` on a non-existent path | `NoSuchFileException` / `IOException` | Accurately reports path errors |
+| `inspect` on a non-`.class` file | `IllegalArgumentException` on parse/access, or format error | Distinguishes invalid input from missing API |
+| `strip-debug` on `java/lang/String` or another class | `IllegalArgumentException` due to class name mismatch | Prevents modifying out-of-scope library classes |
+| Second `strip-debug` on already-clean output | `IllegalArgumentException` because `debugFlag()I` is missing | Never silently treats a no-op transform as success |
+| `verify` on bytes rejected by JVM | Parse/verify error, or non-empty `VerifyError` list | Blocks structurally invalid classes |
+| Loading `.class` with major > JVM | Possible `UnsupportedClassVersionError` | A tool that builds does not mean older runtimes can load it |
+| Deleting a method still called elsewhere | Possible `NoSuchMethodError`, `NoSuchMethodException`, or framework error | Never treat `verify` alone as proof of compatibility |
 
-### 9.1. Thử lại lệnh transform trên bản đã clean
+### 9.1. Retrying Transform on the Already-Clean Class
 
-Trong thư mục demo đã có cả hai `.class`:
+In the demo directory containing both `.class` files:
 
 ```bash
 java ClassTool strip-debug \
@@ -862,31 +862,31 @@ java ClassTool strip-debug \
     out/clean-again/lab/GeneratedDemo.class
 ```
 
-Kỳ vọng có thông báo tương đương:
+Expect an error similar to:
 
 ```text
 java.lang.IllegalArgumentException:
     Expected exactly one debugFlag()I method, found 0
 ```
 
-Lỗi xuất hiện **trước khi ghi tệp output mới** vì `stripDebug` kiểm tra số lượng method. Không coi một command “không làm gì” là thành công khi contract yêu cầu **một debug method phải được loại**.
+The failure occurs **before creating a new output file** because `stripDebug` checks the method count. Never treat a no-op command as successful when the contract requires **one debug method to be removed**.
 
-### 9.2. Tự kiểm tra version/preview marker
+### 9.2. Checking Version and Preview Markers Yourself
 
 ```bash
 javap -v -classpath out/original lab.GeneratedDemo
 ```
 
-Trong output `javap` tìm:
+In `javap`'s output look for:
 
 ```text
 major version: 68
 minor version: 0
 ```
 
-Nếu thấy **major 69** khi đích là Java 24, hãy kiểm tra đã dùng `ClassFile.JAVA_24_VERSION` trong `ClassBuilder.withVersion` chưa. Nếu thấy **minor 65535**, class đang có **preview marker** và quy tắc tương thích JVM khác. Demo này **không yêu cầu preview**.
+If you see **major 69** when targeting Java 24, verify that `ClassFile.JAVA_24_VERSION` was passed to `ClassBuilder.withVersion`. If you see **minor 65535**, the class carries a **preview marker** and obeys preview JVM compatibility rules. This demo **does not require preview**.
 
-### 9.3. Kiểm thử thứ tự lệnh và lỗi output
+### 9.3. Testing Command Order and Output Errors
 
 ```text
 generate --> verify --> write original
@@ -895,100 +895,100 @@ strip    --> parse --> check class/method --> transform --> verify --> write new
 verify   --> verify bytes --> print result
 ```
 
-Chú ý `inspect` trong ví dụ chỉ **parse và đọc metadata**; không tự chạy `verify`. Để kiểm tra toàn diện hơn, nên kết hợp **`inspect` + `verify`** hoặc bổ sung validation chung khi mở input. Trong hệ thống xử lý class file không tin cậy, còn cần **giới hạn dung lượng, timeouts, path constraints, logging, exception boundary** và đánh giá mức tiêu thụ tài nguyên.
+Note that `inspect` in this example only **parses and prints metadata**; it does not run `verify`. For thorough validation, combine **`inspect` + `verify`** or enforce common validation on input open. Systems handling untrusted class files also need **size limits, timeouts, path constraints, safe logging, exception boundaries**, and resource-usage controls.
 
-## 10. Những bẫy khi mở rộng từ ví dụ sang công cụ thật
+## 10. Pitfalls When Scaling from Demo to Production Tool
 
-### 10.1. Parse là lazy; một tệp hỏng có thể lỗi muộn
+### 10.1. Parsing Is Lazy; Corrupt Files May Fail Late
 
-Class-File API parse theo mô hình **lazy inflation**: việc gọi `ClassFile.parse(bytes)` có thể tạo `ClassModel` mà **chưa giải mã mọi attribute/constant-pool entry**. Khi bạn gọi `model.methods()`, `method.methodTypeSymbol()`, đọc annotations hoặc duyệt code, một mục sai định dạng có thể mới ném `IllegalArgumentException`.
+The Class-File API uses **lazy inflation**: `ClassFile.parse(bytes)` can return a `ClassModel` **without decoding every attribute or constant-pool entry yet**. Only when you access `model.methods()`, `method.methodTypeSymbol()`, annotations, or code bodies might a malformed entry throw `IllegalArgumentException`.
 
-Vì vậy, **không lấy kết quả “parse() không ném lỗi” làm bằng chứng file hoàn toàn hợp lệ**. Tùy bài toán, gọi `verify`, truy cập phần mình cần và bắt lỗi có chủ đích. Khi xử lý nhiều class files, ghi rõ file nào lỗi và giữ dữ liệu đầu vào nguyên trạng để điều tra.
+Therefore, **never treat "`parse()` did not throw" as proof of a completely valid file**. Depending on your use case, invoke `verify`, inspect the required elements, and handle errors explicitly. When batch-processing class files, log which file failed and preserve original inputs for investigation.
 
-### 10.2. Class-File API không phải Java decompiler
+### 10.2. Class-File API Is Not a Java Decompiler
 
-`inspectBytes` liệt kê tên, descriptor và metadata. Nó **không khôi phục nguồn `.java` nguyên thủy**, tên biến local đã bị loại bỏ, comment hay control flow “đẹp” như code nguồn. Nếu cần xem bytecode, dùng `javap -c -v`; nếu cần decompile, đó là **một bài toán khác** và phải đánh giá pháp lý/bảo mật khi dùng nguồn bên thứ ba.
+`inspectBytes` lists names, descriptors, and metadata. It **does not recover original `.java` source code**; local variable names may be stripped, comments are gone, and control flow is bytecode rather than clean source syntax. Use `javap -c -v` to inspect bytecode; decompilation is **a separate problem** involving legal and security considerations for third-party artifacts.
 
-### 10.3. Không tự động làm việc đúng với mọi JAR
+### 10.3. It Does Not Automatically Handle Every JAR
 
-`.jar` là **ZIP container**, có thể chứa:
+A `.jar` is a **ZIP container** that may hold:
 
-- Nhiều `.class` thuộc packages khác nhau.
-- `module-info.class`, `record`, `sealed` hoặc `nestmate` attributes.
-- Multi-release classes trong `META-INF/versions/<release>/...`.
-- Resources, metadata service provider và cấu hình framework.
-- Chữ ký số (`META-INF/*.SF`, `*.RSA`, `*.EC`) có thể **không còn hợp lệ** sau khi bạn thay class bytes.
+- Many `.class` files across packages.
+- `module-info.class`, `record`, `sealed`, or `nestmate` attributes.
+- Multi-release classes under `META-INF/versions/<release>/...`.
+- Resources, service provider metadata, and framework configurations.
+- Digital signatures (`META-INF/*.SF`, `*.RSA`, `*.EC`) that become **invalid** once class bytes change.
 
-**`ClassTool` chỉ xử lý một `.class`**, không phải JAR transformer. Đừng đưa nguyên path `.jar` vào `parse` rồi chờ API tự mở ZIP. Muốn hỗ trợ JAR, phải dùng `JarFile`/`ZipFile` đúng cách, kiểm soát path traversal (Zip Slip), class name/layout, multi-release semantics, signed artifacts và tái đóng gói theo quy trình được phê duyệt.
+**`ClassTool` handles a single `.class` file**, not a JAR transformer. Never pass a `.jar` path directly to `parse` expecting the API to unpack a ZIP. Supporting JARs requires using `JarFile`/`ZipFile` safely, guarding against path traversal (Zip Slip), aligning entry paths with class names, handling multi-release semantics and signed artifacts, and repackaging through an approved pipeline.
 
-### 10.4. Rủi ro bảo mật khi tải bytecode
+### 10.4. Security Risks When Loading Bytecode
 
-**Rất quan trọng:** đọc/parse `.class` không đồng nghĩa với chạy nó. Chạy `java -cp ...` hoặc gọi `ClassLoader.defineClass(...)` **đưa code vào JVM** và có thể thực thi initializer/methods. **Không chạy file `.class` không tin cậy trên máy làm việc/CI chứa credentials** chỉ để xem nó “có lỗi verifier không”.
+**Critical:** reading/parsing `.class` files is not the same as executing them. Running `java -cp ...` or calling `ClassLoader.defineClass(...)` **loads code into the JVM** and can run initializers or methods. **Never execute untrusted `.class` files on a workstation or CI runner holding credentials** merely to see "if the verifier rejects them."
 
-`ClassFile.verify` **không phải malware scanner**, sandbox hay chứng minh chương trình không mở network/đọc secrets. Nếu bắt buộc kiểm thử bytecode không tin cậy, cần cô lập tiến trình/container/VM bằng quyền OS và network policy phù hợp; từ **Java 24 Security Manager đã bị vô hiệu hóa vĩnh viễn (JEP 486)** nên không thể dùng policy Security Manager để sandbox cùng JVM.
+`ClassFile.verify` is **not a malware scanner**, sandbox, or proof that a class will not open network connections or read secrets. If you must test untrusted bytecode, isolate the process/container/VM with strict OS permissions and network policies; since **Java 24 permanently disabled the Security Manager (JEP 486)**, you cannot rely on a Security Manager policy to sandbox code inside the same JVM.
 
-### 10.5. Binary compatibility sau transform là trách nhiệm của bạn
+### 10.5. Binary Compatibility After Transformation Is Your Responsibility
 
-Loại một method có thể phá:
+Removing a method can break:
 
-- **Direct invocation** từ class khác.
-- Reflection như `getMethod("debugFlag")`.
-- Framework tìm methods theo annotation, name, descriptor hoặc convention.
-- Service providers, serialization hooks, generated proxies, method handles.
-- Debugging/monitoring tools dựa vào method name hoặc line-number attributes.
+- **Direct invocations** from other classes.
+- Reflection calls like `getMethod("debugFlag")`.
+- Frameworks scanning methods by annotation, name, descriptor, or convention.
+- Service providers, serialization hooks, generated proxies, and method handles.
+- Debugging/monitoring tools relying on method names or line-number attributes.
 
-Với class minh họa, **`main` không dùng `debugFlag`**, nên output vẫn chạy. Trong production, cần **call-graph/binary-compatibility analysis, integration tests và kiểm tra JAR consumers**, không chỉ một test method count.
+In our demo class, **`main` never calls `debugFlag`**, so the output still runs. In production, you need **call-graph/binary-compatibility analysis, integration tests, and downstream JAR consumer checks**, not just a method-count test.
 
-### 10.6. Tài nguyên và an toàn khi ghi file
+### 10.6. Resource Limits and File-Writing Safety
 
-Code mẫu dùng `Files.readAllBytes(...)`, thích hợp với file demo nhỏ nhưng không giới hạn kích thước. Nếu nhận upload, cần:
+The sample uses `Files.readAllBytes(...)`, fine for small demo files but unbounded in size. If accepting uploads, you must:
 
-1. Giới hạn kích thước file và tổng bytecode trong một batch.
-2. Không cho người dùng kiểm soát output path tùy ý vượt thư mục được phép; chuẩn hóa path, kiểm tra symlink và quyền OS.
-3. Sử dụng **temporary file + atomic move** nếu cần giao dịch cập nhật artifact trong workflow production, với điều kiện filesystem hỗ trợ.
-4. Không sửa JDK installed modules hoặc classes của ứng dụng đang chạy bằng file overwrite.
-5. Log class name, version, digest hash, transform rule và kết quả verification; không log secrets nhúng trong bytecode/constant pool nếu không cần.
-6. Không dùng `ClassLoader` cho input chưa tin cậy chỉ để kiểm tra metadata.
+1. Cap individual file sizes and total bytecode size per batch.
+2. Never let users choose arbitrary output paths escaping an allowed directory; normalize paths, check symlinks, and enforce OS permissions.
+3. Use **temporary file + atomic move** for transactional artifact updates in production workflows where supported by the filesystem.
+4. Never overwrite installed JDK modules or live application classes in place.
+5. Log class name, version, digest hash, transform rule, and verification status; avoid logging secrets embedded in bytecode/constant pools unnecessarily.
+6. Never use `ClassLoader` on untrusted inputs just to inspect metadata.
 
-**CREATE_NEW** là lựa chọn bảo vệ phù hợp trong bài mẫu nhưng không phải cơ chế transaction hay file-lock toàn diện. Có thể cần thiết kế quyền thao tác file chặt hơn khi ứng dụng phục vụ nhiều người dùng.
+**`CREATE_NEW`** is an appropriate safeguard in this exercise, though not a full transaction or file-locking system. Stricter file-handling permissions are needed in multi-user services.
 
-## 11. Khi nào chọn Class-File API, `javap` hoặc công cụ khác?
+## 11. When to Choose Class-File API, `javap`, or Another Tool?
 
-| Mục tiêu | Công cụ/phương án |
+| Goal | Tool / Approach |
 | --- | --- |
-| Đọc nhanh flags, descriptors, bytecode của một class | `javap -v`, `javap -c`, `javap -p` |
-| Phân tích nhiều classes bằng code Java | `ClassFile.parse(...)` + `ClassModel` |
-| Sinh một class mới từ symbolic descriptors | `ClassFile.build(...)` và builders |
-| Loại/thay thế một class/method/code element | `ClassTransform`, `MethodTransform`, `CodeTransform` |
-| Xác minh class file trước khi phân phối | `ClassFile.verify(...)` **cộng với** JVM/runtime tests |
-| Di trú source Java và refactor mức AST | Java compiler/tree API, IDE hoặc static analysis phù hợp |
-| Phân tích JAR dependencies, classes missing | `jdeps` và build dependency tooling |
-| Quan sát hoạt động của JVM đang chạy | JFR, `jcmd`, logs, metrics; **khác** với công cụ sửa class file |
+| Quickly inspect flags, descriptors, and bytecode of one class | `javap -v`, `javap -c`, `javap -p` |
+| Analyze many classes programmatically in Java | `ClassFile.parse(...)` + `ClassModel` |
+| Generate a new class from symbolic descriptors | `ClassFile.build(...)` and builders |
+| Drop/replace a class, method, or code element | `ClassTransform`, `MethodTransform`, `CodeTransform` |
+| Verify class files before distribution | `ClassFile.verify(...)` **plus** JVM/runtime tests |
+| Migrate Java source and refactor ASTs | Java compiler/tree API, IDE, or static analysis tools |
+| Analyze JAR dependencies and missing classes | `jdeps` and build dependency tooling |
+| Observe a running JVM | JFR, `jcmd`, logs, metrics; **distinct** from class-file editing tools |
 
-Class-File API có thể hỗ trợ instrumentation tại build time hoặc khi tạo code, nhưng **nó không tự ghi lại JFR events** và không thay thế các công cụ observability runtime. Đặt đúng câu hỏi: *muốn biến đổi artifact trước khi chạy, hay muốn quan sát JVM khi nó đang chạy?*
+The Class-File API can support build-time instrumentation or code generation, yet **it does not record JFR events** or replace runtime observability tools. Ask the right question: *do you want to transform an artifact before execution, or observe the JVM while it runs?*
 
-## 12. Nghiệm thu và quy trình kiểm thử CI
+## 12. Acceptance and CI Testing Workflow
 
-### 12.1. Bảng kiểm tra tính đúng
+### 12.1. Correctness Test Table
 
-| ID | Bài test | Kết quả bắt buộc |
+| ID | Test | Required outcome |
 | --- | --- | --- |
-| **T01** | `generateBytes()` trả bytes hợp lệ | `verify` trả danh sách rỗng |
-| **T02** | Parse class vừa sinh | Internal name đúng `lab/GeneratedDemo` |
-| **T03** | Kiểm tra version | `major=68`, `minor=0` |
-| **T04** | Kiểm tra members | Có `<init>()V`, `main([Ljava/lang/String;)V`, `debugFlag()I` |
-| **T05** | Chạy `main` bản gốc | In `Hello from Java 24 Class-File API` |
-| **T06** | `stripDebug` | Không còn `debugFlag()I`, methods từ 3 → 2 |
-| **T07** | Verify bản sau transform | Không có `VerifyError` từ `ClassFile.verify` |
-| **T08** | Chạy `main` bản clean | In cùng thông báo như bản gốc |
-| **T09** | Tìm `debugFlag` bản clean bằng reflection | `NoSuchMethodException` |
-| **T10** | Strip lần hai | `IllegalArgumentException`, không tạo output mới |
-| **T11** | Ghi output trùng path | `FileAlreadyExistsException`, giữ nguyên bytes gốc |
-| **T12** | Dùng runtime Java 24 | Class có major 68 chạy được nếu code/API dependency tương thích |
+| **T01** | `generateBytes()` returns valid bytes | `verify` returns an empty list |
+| **T02** | Parse generated class | Internal name equals `lab/GeneratedDemo` |
+| **T03** | Check version | `major=68`, `minor=0` |
+| **T04** | Check members | Has `<init>()V`, `main([Ljava/lang/String;)V`, `debugFlag()I` |
+| **T05** | Run original `main` | Prints `Hello from Java 24 Class-File API` |
+| **T06** | `stripDebug` | No `debugFlag()I` left; methods go from 3 → 2 |
+| **T07** | Verify transformed bytes | No `VerifyError` from `ClassFile.verify` |
+| **T08** | Run clean `main` | Prints identical output as original |
+| **T09** | Look up `debugFlag` on clean class via reflection | `NoSuchMethodException` |
+| **T10** | Second strip | `IllegalArgumentException`, no new output written |
+| **T11** | Write to existing output path | `FileAlreadyExistsException`, original bytes untouched |
+| **T12** | Run on Java 24 runtime | Major-68 class executes if code/API dependencies match |
 
-Nếu chỉ có JDK 25/26/27, bạn có thể kiểm **T01–T11** trên JDK hiện hành, nhưng **không khẳng định đã chứng minh T12** khi chưa chạy thử với một runtime Java 24 thực. Ngược lại, khi **thực sự dùng JDK 24** để chạy tool và lớp được sinh, đó là phép kiểm tích hợp đúng mốc phiên bản học phần.
+If you only have JDK 25/26/27, you can validate **T01–T11** on the current JDK, yet **do not claim T12 is proven** without running on an actual Java 24 runtime. Conversely, **actually running on JDK 24** for both the tool and generated class provides end-to-end verification for this module's version target.
 
-### 12.2. CI cần làm rõ ba loại điều kiện
+### 12.2. CI Should Separate Three Verification Layers
 
 ```text
                    source ClassTool.java
@@ -1012,17 +1012,17 @@ Nếu chỉ có JDK 25/26/27, bạn có thể kiểm **T01–T11** trên JDK hi�
             +----------- PASS -------------+
 ```
 
-- **Compile target:** `javac --release 24` xác nhận tool không vô tình gọi API chỉ xuất hiện sau Java 24.
-- **Class-file target:** `withVersion(ClassFile.JAVA_24_VERSION, 0)` xác nhận bytes do tool sinh mang major đúng.
-- **Runtime verification:** chạy `ClassToolSelfTest` và smoke test trên Java 24 thực nếu đây là môi trường triển khai hỗ trợ.
+- **Compile target:** `javac --release 24` proves the tool does not accidentally invoke APIs introduced after Java 24.
+- **Class-file target:** `withVersion(ClassFile.JAVA_24_VERSION, 0)` ensures generated bytes carry the right major version.
+- **Runtime verification:** run `ClassToolSelfTest` and smoke tests on a real Java 24 runtime if that is a supported deployment target.
 
-Ngoài ba lớp trên, CI của sản phẩm cần kiểm thử dependencies, bytecode load, classpath/module-path, security và khả năng nâng cấp JDK. **Không dựa vào riêng `javap` hoặc chỉ so kích thước bytes**.
+Beyond these three layers, production CI must verify dependencies, bytecode loading, classpath/module-path resolution, security, and JDK upgrade paths. **Do not rely solely on `javap` or byte-size diffs.**
 
-## 13. Bài tập tự luyện và tiêu chí đánh giá
+## 13. Self-Practice Exercises and Grading Criteria
 
-### Bài 1 — Đọc một file do `javac` sinh
+### Exercise 1 — Inspect a `javac`-Compiled File
 
-Tự viết một lớp nhỏ:
+Write a small class yourself:
 
 ```java
 public class BasicCalculator {
@@ -1032,23 +1032,23 @@ public class BasicCalculator {
 }
 ```
 
-Biên dịch trong **project bài tập riêng**:
+Compile in a **separate exercise directory**:
 
 ```bash
 javac --release 24 BasicCalculator.java
 java ClassTool inspect BasicCalculator.class
 ```
 
-**Câu hỏi:** `ClassTool.inspect` hiển thị class name, version, method descriptors và `code=true` như thế nào?
+**Question:** How does `ClassTool.inspect` display the class name, version, method descriptors, and `code=true`?
 
-**Đáp án gợi ý:** tên class là `BasicCalculator`; class-file version **68.0**; có constructor `<init>()V` (do `javac` sinh nếu bạn không khai báo constructor) và method `add(II)I`. Mã `add` nhận **2 int** và trả **int**, không phải `()I`.
+**Suggested answer:** class name is `BasicCalculator`; class-file version **68.0**; has constructor `<init>()V` (generated by `javac` when none is declared) and method `add(II)I`. `add` takes **2 ints** and returns an **int**, not `()I`.
 
-### Bài 2 — Thêm một method mới bằng builder
+### Exercise 2 — Add a New Method Using the Builder
 
-Thay phần `generateBytes()` để sinh thêm:
+Update `generateBytes()` to also emit:
 
 ```java
-// Thêm vào chuỗi clb.withMethodBody(...) của chương trình bài tập:
+// Add to the clb.withMethodBody(...) chain in your exercise program:
 .withMethodBody(
     "answer", MethodTypeDesc.ofDescriptor("()I"),
     ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
@@ -1056,130 +1056,130 @@ Thay phần `generateBytes()` để sinh thêm:
 )
 ```
 
-**Yêu cầu nghiệm thu:** `inspect` phải có `answer()I`, `verify` pass và gọi `answer` bằng reflection trả `42`. Lưu ý `CodeBuilder.bipush` nhận một signed byte immediate trong khoảng `-128..127`; thử `200` sẽ cần chiến lược khác, ví dụ `sipush(200)`.
+**Acceptance requirement:** `inspect` must list `answer()I`, `verify` must pass, and invoking `answer` via reflection must return `42`. Note `CodeBuilder.bipush` accepts a signed byte immediate in `-128..127`; trying `200` requires another instruction such as `sipush(200)`.
 
-### Bài 3 — Đổi method bị loại
+### Exercise 3 — Change Which Method Is Dropped
 
-Tạo một method `debugText()Ljava/lang/String;` trong class được sinh, rồi sửa `ClassTransform.dropping` để chỉ bỏ `debugText` và **giữ nguyên `debugFlag()I`**.
+Add a `debugText()Ljava/lang/String;` method to the generated class, then update `ClassTransform.dropping` to drop only `debugText` and **keep `debugFlag()I`**.
 
-**Yêu cầu:** predicate phải kiểm tra cả **name** và **descriptor**. Bài test phải xác nhận số lượng methods và kết quả chạy `main`.
+**Requirement:** The predicate must match both **name** and **descriptor**. Tests must verify the method count and `main`'s runtime output.
 
-### Bài 4 — Thử giới hạn API
+### Exercise 4 — Test API Boundaries
 
-Đưa một tệp text `hello.txt` vào `ClassTool.inspect`. Hãy phân biệt:
+Pass a text file `hello.txt` to `ClassTool.inspect`. Distinguish:
 
-- Lỗi file không tồn tại.
-- Lỗi nội dung không phải class file hợp lệ.
-- Lỗi class có major vượt quá khả năng của JVM/tool.
+- File does not exist.
+- Content is not a valid class file.
+- Class major version exceeds what the JVM/tool supports.
 
-**Gợi ý:** `Files.readAllBytes` có thể ném `IOException`; `ClassFile.parse` hoặc accessor có thể ném `IllegalArgumentException` do dữ liệu sai. Khi **load để chạy**, class version quá mới có thể ném `UnsupportedClassVersionError`. Không viết một `catch (Exception ignored)` để che mọi nguyên nhân.
+**Hint:** `Files.readAllBytes` throws `IOException`; `ClassFile.parse` or model accessors throw `IllegalArgumentException` on invalid data. When **loading to execute**, an unsupported newer class version throws `UnsupportedClassVersionError`. Never write `catch (Exception ignored)` hiding all causes.
 
-### Bài 5 — Tự chứng minh Class-File API không phải sandbox
+### Exercise 5 — Prove Class-File API Is Not a Sandbox
 
-`ClassFile.verify` cho output rỗng nhưng class vẫn có `main` gọi `System.out.println`. Điều đó nói gì?
+`ClassFile.verify` returns an empty list, yet the class's `main` calls `System.out.println`. What does that tell you?
 
-**Đáp án:** verifier kiểm tra các điều kiện cấu trúc/bytecode; nó **không đánh giá mục đích của ứng dụng**, không cấm I/O hợp lệ và không thay thế OS isolation. Class được verify vẫn có thể thực hiện các thao tác cho phép đối với Java process khi nó được chạy.
+**Answer:** The verifier checks structural and bytecode rules; it **does not judge application intent**, does not block permitted I/O, and does not replace OS isolation. A verified class can perform any action allowed to the Java process once executed.
 
-### Bài 6 — Hai class loaders với cùng binary name
+### Exercise 6 — Two Class Loaders with the Same Binary Name
 
-Trong `ClassToolSelfTest`, vì sao dùng hai instance của `BytesLoader` để nạp **hai phiên bản khác nhau** của `lab.GeneratedDemo`?
+In `ClassToolSelfTest`, why use two instances of `BytesLoader` to load **two different versions** of `lab.GeneratedDemo`?
 
-**Đáp án:** trong một `ClassLoader`, một class được định danh bởi **(binary name, defining loader)**. Định nghĩa cùng một binary name hai lần trong cùng loader là lỗi linkage; dùng loaders khác nhau cho phép so sánh hai phiên bản để thử nghiệm mà không cần ghi class file.
+**Answer:** Within a `ClassLoader`, a class is uniquely identified by **(binary name, defining loader)**. Defining the same binary name twice in one loader causes a linkage error; separate loaders allow comparing both versions in tests without writing files.
 
-### Bài 7 — Instrumentation
+### Exercise 7 — Instrumentation
 
-Sửa `InstrumentMainDemo` để in:
+Modify `InstrumentMainDemo` to print:
 
 ```text
 [instrumented] lab.GeneratedDemo.main
 Hello from Java 24 Class-File API
 ```
 
-Sau đó thử áp dụng `ClassTransform.transformingMethodBodies` cho **tất cả** methods có `Code`. Vì sao cần xác định rõ method nào được phép thêm prefix?
+Then try applying `ClassTransform.transformingMethodBodies` to **all** methods with `Code`. Why must you carefully scope which methods receive the prefix?
 
-**Gợi ý:** constructor, static initializer, native/abstract methods, exception handlers và các vị trí cần có stack constraints khác nhau. Thêm code tuỳ tiện có thể làm sai bytecode, ảnh hưởng performance, logging semantics hoặc làm lộ dữ liệu.
+**Hint:** Constructors, static initializers, native/abstract methods, exception handlers, and branch targets have distinct stack constraints. Injecting code indiscriminately can break bytecode validity, hurt performance, alter logging semantics, or leak data.
 
-### Bài 8 — Bản clean có còn tương thích mọi ứng dụng?
+### Exercise 8 — Is the Clean Class Compatible with Every Application?
 
-Một class khác gọi `lab.GeneratedDemo.debugFlag()`. Sau khi bạn xóa method, `ClassFile.verify` của `GeneratedDemo` vẫn trả danh sách rỗng. Lần chạy có thể gặp lỗi gì?
+Another class calls `lab.GeneratedDemo.debugFlag()`. After you remove that method, `ClassFile.verify` on `GeneratedDemo` still returns an empty list. What errors can happen at runtime?
 
-**Đáp án:** tại điểm JVM resolve/execute callsite có thể gặp **`NoSuchMethodError`**; code dùng reflection có thể gặp **`NoSuchMethodException`**. Verify của **một class đơn** không thay thế phân tích binary compatibility của **toàn ứng dụng**.
+**Answer:** When the JVM resolves/executes the callsite, **`NoSuchMethodError`** can occur; reflective code can hit **`NoSuchMethodException`**. Verifying a **single class** does not replace **application-wide** binary compatibility analysis.
 
-### Bài 9 — Target Java 24 trên JDK 25+
+### Exercise 9 — Targeting Java 24 on JDK 25+
 
-Team chạy công cụ bằng **JDK 25** và thấy:
+A team runs the tool on **JDK 25** and observes:
 
 ```text
 ClassTool.class: major 69
 lab/GeneratedDemo.class: major 68
 ```
 
-Có mâu thuẫn không? Làm sao khiến tool tự chạy được trên runtime **Java 24**?
+Is there a contradiction? How do you make the tool itself run on a **Java 24** runtime?
 
-**Đáp án:** không mâu thuẫn. `ClassTool.class` là output của `javac`, còn `lab.GeneratedDemo.class` là output của `ClassFile.build`. Biên dịch tool bằng `javac --release 24 ClassTool.java` (trên JDK có hỗ trợ target 24), đồng thời tiếp tục dùng `withVersion(ClassFile.JAVA_24_VERSION,0)` cho generated class. Kiểm tra dependencies/API và smoke test với runtime Java 24 thật.
+**Answer:** No contradiction. `ClassTool.class` comes from `javac`, while `lab.GeneratedDemo.class` comes from `ClassFile.build`. Compile the tool with `javac --release 24 ClassTool.java` (on a JDK supporting target 24) while keeping `withVersion(ClassFile.JAVA_24_VERSION, 0)` for the generated class. Verify API/dependencies and smoke-test on a real Java 24 runtime.
 
-### Bài 10 — Thiết kế JAR transformer an toàn
+### Exercise 10 — Designing a Safe JAR Transformer
 
-Nếu muốn nâng `ClassTool` để xử lý một JAR nhiều class, hãy nêu:
+If extending `ClassTool` to process a multi-class JAR, outline:
 
-1. Cách duyệt entries và phân biệt `.class` với resources.
-2. Cách đối chiếu path bên trong ZIP với `thisClass().asInternalName()`.
-3. Cách xử lý `META-INF/versions/...` của **multi-release JAR**.
-4. Cách kiểm soát output size, duplicate entries và **Zip Slip**.
-5. Cách xử lý JAR có chữ ký số và quy trình ký lại nếu cần.
-6. Cách kiểm tra không phá method references, annotations, frameworks và module metadata.
-7. Cách chứng minh mỗi output pass verifier và tích hợp test.
+1. How to iterate entries and distinguish `.class` files from resources.
+2. How to cross-check the ZIP entry path against `thisClass().asInternalName()`.
+3. How to handle `META-INF/versions/...` in **multi-release JARs**.
+4. How to bound output size, reject duplicate entries, and prevent **Zip Slip**.
+5. How to handle signed JARs and re-signing workflows if needed.
+6. How to ensure method references, annotations, frameworks, and module metadata stay intact.
+7. How to prove every output passes verification and integration tests.
 
-**Gợi ý:** thiết kế là bài phân tích, **không** tự ý viết/sửa JAR đã ký của một thư viện trong deployment thật. Các công đoạn signing, SBOM, provenance và cập nhật dependencies phải được kiểm soát bởi pipeline xây dựng.
+**Hint:** This is a design exercise—**never** casually rewrite signed library JARs in a real deployment. Signing, SBOMs, provenance, and dependency updates belong in controlled build pipelines.
 
-### 13.1. Thang điểm gợi ý cho một bài nộp
+### 13.1. Suggested Grading Rubric for Submissions
 
-| Hạng mục | Điểm tối đa | Tiêu chí |
+| Category | Max Points | Criteria |
 | --- | ---: | --- |
-| **Đọc/inspect** | 20 | Tên, version, method descriptors đúng; xử lý file lỗi rõ ràng |
-| **Sinh class** | 20 | Binary name chuẩn, major 68, main/constructor hoạt động |
-| **Transform** | 20 | Chỉ bỏ `debugFlag()I`, giữ lại main và version |
-| **Verify/test** | 20 | `verify`, runtime run, negative tests và automated test đầy đủ |
-| **An toàn và tài liệu** | 10 | Không ghi đè, không load untrusted bytes, giải thích phạm vi |
-| **Nâng cao** | 10 | `CodeTransform` hoặc pipeline có test và giới hạn được giải thích |
-| **Tổng** | **100** | Có thể nghiệm thu độc lập dựa vào T01–T12 |
+| **Inspect/read** | 20 | Accurate name, version, method descriptors; clean invalid-file handling |
+| **Generate class** | 20 | Standard binary name, major 68, working `main` and constructor |
+| **Transform** | 20 | Drops only `debugFlag()I`, preserves `main` and version |
+| **Verify/test** | 20 | `verify`, runtime execution, negative tests, and automated tests complete |
+| **Safety and docs** | 10 | No overwrite, no untrusted class loading, clear scope explanation |
+| **Advanced** | 10 | `CodeTransform` or pipeline tested with explained limitations |
+| **Total** | **100** | Independently verifiable against T01–T12 |
 
-## 14. Checklist trước khi dùng Class-File API trong một hệ thống thực tế
+## 14. Checklist Before Using the Class-File API in Production
 
 ```text
-[ ] Sử dụng JDK 24+; java.lang.classfile là standard API, không cần preview
-[ ] Chọn target class-file major/minor phù hợp runtime đích
-[ ] Parse input bằng ClassFile.of().parse(...) thay vì sửa raw indexes
-[ ] Kiểm tra input size/path và class identity trước khi transform
-[ ] Duyệt ClassModel/MethodModel, phân biệt binary name và internal name
-[ ] Dùng MethodTypeDesc và ClassDesc thay vì tự nối descriptor sai
-[ ] ClassTransform giữ đúng các elements không cần thay đổi
-[ ] Nếu drop method: kiểm tra usages, overloads, reflection, ABI
-[ ] Nếu thay Code: kiểm tra stack maps, branches và exception handlers
-[ ] ClassFile.verify(output) không có lỗi
-[ ] Chạy end-to-end tests trên đúng JDK/runtime/provider mục tiêu
-[ ] Không dùng ClassLoader để thử bytecode chưa tin cậy trong JVM chính
-[ ] Bảo vệ output paths và không âm thầm overwrite artifacts
-[ ] Đánh giá signed JAR, multi-release JAR, JPMS, record/nest attributes
-[ ] Giữ bản gốc và log transform rule/provenance để rollback
-[ ] Đọc release notes/Javadoc khi nâng từ Java 24 sang JDK 25–27
+[ ] Use JDK 24+; java.lang.classfile is a standard API, no preview needed
+[ ] Choose class-file major/minor target matching the target runtime
+[ ] Parse inputs via ClassFile.of().parse(...) instead of patching raw indexes
+[ ] Validate input size/path and class identity before transforming
+[ ] Traverse ClassModel/MethodModel, distinguishing binary vs. internal names
+[ ] Use MethodTypeDesc and ClassDesc rather than hand-concatenating descriptors
+[ ] Ensure ClassTransform forwards all elements meant to be preserved
+[ ] When dropping a method: check callers, overloads, reflection, ABI
+[ ] When changing Code: verify stack maps, branches, and exception handlers
+[ ] ClassFile.verify(output) produces zero errors
+[ ] Run end-to-end tests on the exact target JDK/runtime/provider
+[ ] Never use ClassLoader to probe untrusted bytecode inside the main JVM
+[ ] Protect output paths and never silently overwrite artifacts
+[ ] Account for signed JARs, multi-release JARs, JPMS, record/nest attributes
+[ ] Retain originals and log transform rules/provenance for rollback
+[ ] Read release notes/Javadoc when upgrading from Java 24 to JDK 25–27
 ```
 
-## 15. Tài liệu chính thức
+## 15. Official References
 
-- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484): **chuẩn hóa API trong Java 24**, mục tiêu đọc/sinh/transform class file.
-- [Oracle JDK 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): mô hình immutable, lazy parsing, transformations, attributes, examples.
-- [Oracle JDK 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): `parse`, `build`, `transformClass`, `verify`, phiên bản `JAVA_24_VERSION`.
-- [Oracle JDK 24 — `ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html): `thisClass`, `majorVersion`/`minorVersion`, `methods` và `fields`.
+- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484): **standardized API in Java 24** for parsing, generating, and transforming class files.
+- [Oracle JDK 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): immutable models, lazy parsing, transformations, attributes, and examples.
+- [Oracle JDK 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): `parse`, `build`, `transformClass`, `verify`, `JAVA_24_VERSION`.
+- [Oracle JDK 24 — `ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html): `thisClass`, `majorVersion`/`minorVersion`, `methods`, and `fields`.
 - [Oracle JDK 24 — `ClassBuilder`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassBuilder.html): `withVersion`, `withFlags`, `withMethodBody`.
 - [Oracle JDK 24 — `CodeBuilder`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeBuilder.html): bytecode instruction builders, `getstatic`, `invokevirtual`, `bipush`, `return_`.
-- [Oracle JDK 24 — `ClassTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html) và [`CodeTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeTransform.html): `dropping`, `transformingMethodBodies`, composition.
-- [Oracle JDK 24 — `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html): constant pool entries và lưu ý lazy inflation.
-- [Oracle JDK 24 — `java.lang.classfile.attribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html): thuộc tính được đọc/bảo toàn/biến đổi.
-- [Oracle — JVM Specification Java SE 24, Chapter 4](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html): cấu trúc `.class`, constant pool, methods, attributes và binary format.
-- [Oracle JDK 24 — `javap` tool](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javap.html): công cụ kiểm tra compiled class, flags, disassembly và constant pool.
-- [Oracle JDK 27 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): đối chiếu API chuẩn trên JDK mới, kiểm tra các additions/chú thích `Since` trước khi dùng cho code target Java 24.
-- [OpenJDK JEP 457 — Class-File API (Preview)](https://openjdk.org/jeps/457) và [JEP 466 — Second Preview](https://openjdk.org/jeps/466): **chỉ để hiểu lịch sử** trước khi API chuẩn hóa, không phải cách khởi chạy đề xuất hiện nay.
-- [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): lý do không thể dựa vào Security Manager để cô lập bytecode không tin cậy trên Java 24+.
+- [Oracle JDK 24 — `ClassTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html) and [`CodeTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeTransform.html): `dropping`, `transformingMethodBodies`, composition.
+- [Oracle JDK 24 — `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html): constant pool entries and lazy inflation notes.
+- [Oracle JDK 24 — `java.lang.classfile.attribute`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html): attributes parsed, preserved, or transformed.
+- [Oracle — JVM Specification Java SE 24, Chapter 4](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html): `.class` structure, constant pool, methods, attributes, and binary format.
+- [Oracle JDK 24 — `javap` tool](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javap.html): tool for inspecting compiled classes, flags, disassembly, and constant pool.
+- [Oracle JDK 27 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): cross-reference the standard API on newer JDKs; check `Since` tags before using new additions in code targeting Java 24.
+- [OpenJDK JEP 457 — Class-File API (Preview)](https://openjdk.org/jeps/457) and [JEP 466 — Second Preview](https://openjdk.org/jeps/466): **for historical context only** prior to standardization, not recommended practice today.
+- [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): why the Security Manager cannot be relied on to isolate untrusted bytecode on Java 24+.
 
-**Tổng kết:** Từ **Java 24**, `java.lang.classfile` là **API chuẩn** để **parse → inspect → build → transform → verify** class files mà không cần một bytecode library bên ngoài. Trong bài thực hành, `ClassTool` tạo một `lab.GeneratedDemo` với **major 68**, đọc tên/method descriptors, xóa đúng `debugFlag()I` qua `ClassTransform.dropping`, kiểm tra bằng `ClassFile.verify` và chạy cả hai phiên bản để chứng minh `main` vẫn hoạt động. `CodeTransform` cho phép mở rộng sang instrument method bodies. **Kiểm chứng bytes hợp lệ không thay thế security sandbox hay regression tests**; khi áp dụng cho hệ thống thật phải bảo toàn binary compatibility, metadata, target Java version và provenance của artifact.
+**Summary:** Starting in **Java 24**, `java.lang.classfile` is a **standard API** to **parse → inspect → build → transform → verify** class files without an external bytecode library. In this practice exercise, `ClassTool` builds `lab.GeneratedDemo` at **major 68**, reads names and method descriptors, drops `debugFlag()I` cleanly via `ClassTransform.dropping`, verifies with `ClassFile.verify`, and runs both versions to prove `main` continues working. `CodeTransform` opens the door to method-body instrumentation. **Verifying valid bytes does not replace a security sandbox or regression tests**; production adoption requires preserving binary compatibility, metadata, target Java versions, and artifact provenance.

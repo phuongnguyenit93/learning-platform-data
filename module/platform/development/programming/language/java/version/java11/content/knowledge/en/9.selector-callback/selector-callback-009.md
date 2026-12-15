@@ -1,8 +1,8 @@
-# Kiểm thử wakeup, khóa bị hủy và kết nối đóng với Selector callback (Java 11+)
+# Testing wakeup, cancelled keys, and closed connections with Selector callbacks (Java 11+)
 
-## 1. Bối cảnh: vì sao cần kiểm thử vòng đời của Selector?
+## 1. Context: why test the Selector lifecycle?
 
-Trong Java NIO, `Selector` theo dõi những `SelectableChannel` đã đăng ký và cho biết kênh nào sẵn sàng cho thao tác I/O. Từ **Java 11**, ngoài kiểu chọn khóa rồi tự duyệt tập `selectedKeys()`, API có các overload dùng **callback**:
+In Java NIO, `Selector` monitors registered `SelectableChannel` instances and reports which channels are ready for I/O operations. Since **Java 11**, alongside selecting keys and manually iterating `selectedKeys()`, the API provides **callback** overloads:
 
 ```java
 selector.select(key -> handle(key));
@@ -10,41 +10,41 @@ selector.select(key -> handle(key), 1_000L);
 selector.selectNow(key -> handle(key));
 ```
 
-Callback nhận một `SelectionKey` sẵn sàng và thực hiện xử lý. Những phương thức này vẫn tồn tại trong Java hiện đại. Tuy nhiên, luồng sự kiện I/O có thể bị thay đổi **ngay khi selector đang chờ** hoặc **ngay trước lúc callback chạy**:
+The callback receives a ready `SelectionKey` and handles it. These methods remain in modern Java. However, the I/O event flow can change **while the selector is waiting** or **right before the callback runs**:
 
-- Một thread khác gọi `selector.wakeup()`.
-- Một `SelectionKey` bị hủy qua `cancel()`.
-- Kênh đã đăng ký bị đóng.
-- Peer (đầu bên kia) đóng kết nối TCP, dẫn đến EOF hoặc lỗi I/O.
-- Chính `Selector` bị đóng khi còn thao tác chờ.
+- Another thread calls `selector.wakeup()`.
+- A `SelectionKey` is cancelled via `cancel()`.
+- A registered channel is closed.
+- The peer closes the TCP connection, causing EOF or an I/O error.
+- The `Selector` itself is closed while a selection operation is waiting.
 
-Bài này kiểm thử cụ thể từng trường hợp, phân biệt hành vi API được **bảo đảm** với điều chỉ xảy ra trên một lần chạy. Ví dụ đầy đủ sử dụng Java 11+, `CountDownLatch`, `Future` và kết nối **loopback** trên máy để tránh phụ thuộc vào máy chủ Internet.
+This lesson explicitly tests each case, distinguishing **guaranteed** API behavior from what merely happens on a single run. Complete examples use Java 11+, `CountDownLatch`, `Future`, and local **loopback** connections to avoid depending on Internet servers.
 
-## 2. Ôn nhanh Selector callback: select(Consumer) hoạt động thế nào?
+## 2. Quick review of Selector callbacks: how does `select(Consumer)` work?
 
-Các phương thức Java 11 cần nhớ:
+Java 11 methods to remember:
 
-| Phương thức | Chờ sự kiện? | Vai trò |
+| Method | Waits for events? | Role |
 | --- | --- | --- |
-| `select(Consumer<SelectionKey> action)` | Có thể chờ vô thời hạn | Gọi callback cho các khóa sẵn sàng |
-| `select(Consumer<SelectionKey> action, long timeout)` | Chờ tối đa khoảng `timeout` mili giây nếu `timeout > 0`; `0` có nghĩa chờ vô thời hạn | Có giới hạn thời gian khi cần |
-| `selectNow(Consumer<SelectionKey> action)` | Không chờ | Thăm dò một lượt và gọi callback cho khóa sẵn sàng |
-| `wakeup()` | Không phải thao tác select | Đánh thức một lượt select đang chờ hoặc lượt select tiếp theo |
-| `close()` | — | Đóng selector, đánh thức lượt select đang chờ và hủy đăng ký liên quan |
+| `select(Consumer<SelectionKey> action)` | May wait indefinitely | Invokes callback for ready keys |
+| `select(Consumer<SelectionKey> action, long timeout)` | Waits up to roughly `timeout` ms if `timeout > 0`; `0` means wait indefinitely | Bounded wait time when needed |
+| `selectNow(Consumer<SelectionKey> action)` | Does not wait | Polls once and invokes callback for ready keys |
+| `wakeup()` | Not a select operation | Wakes up a waiting select or the next select |
+| `close()` | — | Closes selector, wakes waiting select, and cancels related registrations |
 
-**Giá trị trả về `int` của các overload callback** là **số khóa khác nhau được tiêu thụ (unique keys consumed)**, không nhất thiết là số lần `Consumer.accept(...)` được gọi. Javadoc cho phép một khóa được callback nhiều hơn một lần nếu các tập thao tác sẵn sàng được chia thành những phần khác nhau.
+**The `int` return value of callback overloads** is **the number of distinct keys consumed (unique keys consumed)**, not necessarily the number of `Consumer.accept(...)` calls. The Javadoc permits one key to receive multiple callbacks if ready-operation sets are split into distinct parts.
 
-Khác với `select()`/`selectNow()` truyền thống, các overload callback **không thêm** khóa sẵn sàng vào `selected-key set` theo hợp đồng lựa chọn dạng callback. Vì vậy không viết vòng lặp callback rồi lại duyệt `selectedKeys()` với giả định tập này sẽ chứa toàn bộ khóa vừa callback. Phần triển khai mặc định có những chi tiết tương thích riêng; tránh dựa vào tập được giữ rỗng tuyệt đối sau mỗi lần gọi.
+Unlike traditional `select()`/`selectNow()`, callback overloads **do not add** ready keys to the `selected-key set` under the callback selection contract. Therefore, never write a callback loop and then iterate `selectedKeys()` assuming that set holds all keys just handled by callbacks. Default implementations have compatibility details; avoid relying on the set staying strictly empty after every call.
 
-**Ràng buộc quan trọng:** `action.accept(key)` có thể chạy khi đang đồng bộ hóa trên selector và selected-key set. Không gọi `select(...)` lồng lại trên **cùng selector** trong callback: hành vi tái nhập không được đặc tả chung và có nguy cơ gây deadlock hay lỗi. Giữ callback ngắn, tránh chờ vô hạn và đồng bộ khóa theo thứ tự tùy tiện.
+**Key constraint:** `action.accept(key)` may execute while synchronized on the selector and the selected-key set. Do not make nested `select(...)` calls on **the same selector** inside a callback: reentrant behavior is not generally specified and risks deadlock or failure. Keep callbacks short and avoid unbounded waits or arbitrary lock ordering.
 
-## 3. Kiểm thử wakeup(): đánh thức đúng, không nhầm với có dữ liệu
+## 3. Testing `wakeup()`: waking properly without confusing it with having data
 
-### 3.1. wakeup không có nghĩa là có khóa sẵn sàng
+### 3.1. `wakeup` does not mean a key is ready
 
-`Selector.wakeup()` buộc một lượt lựa chọn đang chờ **trả về sớm**. Nếu chưa có lượt select nào đang chờ, hiệu lực được giữ để lượt lựa chọn kế tiếp trả về sớm (trừ khi được tiêu thụ bởi một thao tác như `selectNow()` hoặc `selectNow(Consumer)`).
+`Selector.wakeup()` forces a waiting selection operation to **return early**. If no select operation is currently waiting, its effect is retained so the next selection operation returns early (unless consumed by an operation like `selectNow()` or `selectNow(Consumer)`).
 
-Ví dụ:
+Example:
 
 ```java
 try (Selector selector = Selector.open()) {
@@ -53,32 +53,32 @@ try (Selector selector = Selector.open()) {
         throw new AssertionError("No key expected");
     }, 2_000);
 
-    System.out.println(selected); // 0 khi không có kênh được đăng ký
+    System.out.println(selected); // 0 when no channels are registered
 }
 ```
 
-Tại đây không có kênh đăng ký nên kết quả là `0`. **Không** suy ra từ `wakeup()` rằng callback chắc chắn phải chạy, hoặc rằng giá trị trả về luôn là `0`: nếu có kênh đang sẵn sàng, lần select được đánh thức vẫn **có thể** trả về số khóa dương.
+With no channels registered here, the result is `0`. **Do not** infer from `wakeup()` that the callback must run or that the return value is always `0`: if a channel is ready, the woken select **can** still return a positive key count.
 
-Các lần `wakeup()` liên tiếp trước một lượt select có hiệu lực như một lần đánh thức; không phải một hàng đợi sự kiện đếm được. `selectNow()`, kể cả bản có callback, có thể tiêu thụ hiệu lực đánh thức đã chờ.
+Consecutive `wakeup()` calls before a single selection act as one wakeup; it is not a countable event queue. `selectNow()`, including the callback variant, can consume a pending wakeup.
 
-### 3.2. wakeup từ thread khác: kiểm thử không dựa vào Thread.sleep
+### 3.2. `wakeup` from another thread: testing without relying on `Thread.sleep`
 
-Kiểm thử tốt nên dùng đồng bộ hóa có mục đích. Ví dụ Java đầy đủ ở phần 6 tạo một worker thread, dùng `CountDownLatch` để xác nhận worker đã đi tới bước chuẩn bị `select`, rồi gọi `wakeup()` và đợi `Future.get(...)` có timeout.
+Good tests use deliberate synchronization. The full Java example in section 6 spawns a worker thread, uses `CountDownLatch` to confirm the worker reached the pre-`select` step, then calls `wakeup()` and awaits `Future.get(...)` with a timeout.
 
-Điều này kiểm tra rằng **lượt select kết thúc sau tín hiệu đánh thức**, không cần đoán thời gian hệ điều hành sẽ lên lịch thread. Lưu ý latch được đếm ngay **trước** lời gọi `select`: có thể `wakeup` xảy ra trước khi thread thật sự bắt đầu chờ; đó vẫn là trường hợp được hợp đồng `wakeup` hỗ trợ.
+This verifies that **selection finishes after the wakeup signal**, without guessing OS thread-scheduling delays. Notice the latch counts down right **before** calling `select`: `wakeup` might occur before the thread actually enters the wait; that case is still covered by the `wakeup` contract.
 
-**Sai lầm:** dùng `Thread.sleep(100)` rồi cho rằng thread kia chắc chắn đang chờ trong `select`. Cách kiểm thử đó dễ thất bại ngẫu nhiên trên máy chậm hoặc lúc tải cao.
+**Pitfall:** calling `Thread.sleep(100)` and assuming the other thread is definitely blocked inside `select`. Such tests fail intermittently on slow machines or under heavy load.
 
-## 4. Kiểm thử SelectionKey bị hủy: invalid ngay, dọn đăng ký sau
+## 4. Testing cancelled `SelectionKey`: invalid immediately, deregistered later
 
-Một `SelectionKey` được tạo khi `SelectableChannel.register(selector, ops)`. Theo hợp đồng `SelectionKey`:
+A `SelectionKey` is created by `SelectableChannel.register(selector, ops)`. Per the `SelectionKey` contract:
 
-1. Khi gọi `key.cancel()`, `key.isValid()` trở thành **`false` ngay**.
-2. Khóa được đưa vào **cancelled-key set**; nó **chưa chắc lập tức biến mất** khỏi mọi tập khóa của selector.
-3. Trong **lượt selection tiếp theo**, selector xử lý những khóa bị hủy và gỡ đăng ký của chúng. Lúc đó khóa được bỏ khỏi các tập tương ứng.
-4. Khóa đã hủy **không thể trở lại hợp lệ**. Nếu cần đăng ký tiếp, dùng đăng ký mới sau khi việc hủy/gỡ đăng ký hoàn tất.
+1. Calling `key.cancel()` makes `key.isValid()` **`false` immediately**.
+2. The key is placed into the **cancelled-key set**; it **does not necessarily disappear immediately** from every selector key set.
+3. During **the next selection pass**, the selector processes cancelled keys and completes their deregistration. At that point, the key is removed from the corresponding sets.
+4. A cancelled key **can never become valid again**. To monitor again, create a new registration after cancellation/deregistration completes.
 
-Có thể dùng `Pipe.SourceChannel` để kiểm thử hủy khóa mà không cần mở TCP socket:
+You can use `Pipe.SourceChannel` to test key cancellation without opening a TCP socket:
 
 ```java
 Pipe pipe = Pipe.open();
@@ -101,11 +101,11 @@ try (Selector selector = Selector.open();
 }
 ```
 
-Đây là **mảnh mã** trong phương thức khai báo `throws Exception` với `Pipe`, `Selector`, `SelectionKey` và `SelectionKey.OP_READ` được import. Sau `selectNow(callback)`, việc xử lý cancelled-key set đã hoàn tất. **Không phải** cứ gọi `cancel()` là một thread khác đang chờ `select(...)` sẽ tự động được đánh thức: khi cần thay đổi vòng xử lý từ thread khác, gọi thêm `selector.wakeup()`.
+This is a **code snippet** inside a method declaring `throws Exception`, with `Pipe`, `Selector`, `SelectionKey`, and `SelectionKey.OP_READ` imported. After `selectNow(callback)`, cancelled-key processing is complete. Calling `cancel()` **does not** automatically wake another thread waiting in `select(...)`: when altering the loop from another thread, also call `selector.wakeup()`.
 
-### 4.1. Hủy khóa ngay trong callback
+### 4.1. Cancelling a key right inside a callback
 
-Callback được phép hủy khóa hoặc đóng kênh. Nếu đã đọc xong dữ liệu và không muốn theo dõi nữa:
+Callbacks are permitted to cancel keys or close channels. Once finished reading data and no longer wanting to monitor it:
 
 ```java
 selector.selectNow(key -> {
@@ -117,17 +117,17 @@ selector.selectNow(key -> {
 });
 ```
 
-**Đây chỉ là đoạn minh họa**, cần chắc chắn bạn đã xử lý dữ liệu I/O theo nghiệp vụ trước khi hủy. Trong ví dụ đầy đủ, chương trình ghi một byte vào `Pipe`, callback đọc byte đó rồi gọi `cancel()`; kiểm tra trạng thái ngay trong cùng lượt.
+**This is only an illustrative snippet**; make sure application-level I/O data is handled before cancelling. In the full example, the program writes one byte into `Pipe`, the callback reads that byte and then calls `cancel()`; state is verified in the same pass.
 
-**Đồng thời:** `key.isValid()` là một bước kiểm tra hữu ích nhưng không phải khóa bảo vệ khỏi tất cả race condition. Nếu thread khác hủy khóa ngay sau kiểm tra, `key.isReadable()`, `readyOps()` hoặc `interestOps()` vẫn có thể ném `CancelledKeyException`. Callback thực tế nên xử lý trường hợp khóa đã hết hiệu lực, lỗi I/O và phối hợp quyền sở hữu kênh.
+**Concurrency:** `key.isValid()` is a useful check, not a lock preventing all race conditions. If another thread cancels the key right after the check, `key.isReadable()`, `readyOps()`, or `interestOps()` can still throw `CancelledKeyException`. Practical callbacks should handle invalidated keys, I/O errors, and channel ownership coordination.
 
-Nếu khóa bị hủy hay interest set bị sửa **giữa lúc selection đang diễn ra**, Java cho phép hành vi phụ thuộc triển khai về việc callback có nhận khóa đó hay không; callback thậm chí có thể được gọi với **khóa invalid**. Vì thế không nên viết kiểm thử dựa vào số lần callback cố định khi cố tình tạo race ở nhiều thread.
+If a key is cancelled or its interest set is modified **while selection is in progress**, Java allows implementation-dependent behavior as to whether the callback receives that key; the callback may even be invoked with an **invalid key**. Never write tests asserting a fixed callback count when deliberately creating multi-thread races.
 
-## 5. Kết nối TCP đóng: phân biệt peer close và local close
+## 5. Closed TCP connections: peer close vs. local close
 
-### 5.1. Peer close không tự động đồng nghĩa SelectionKey invalid
+### 5.1. Peer close does not automatically make `SelectionKey` invalid
 
-Khi đầu bên kia đóng **đầu ghi TCP theo cách bình thường**, phía đọc có thể nhận tín hiệu **EOF**. Với `SocketChannel.read(ByteBuffer)`, EOF được biểu diễn bằng giá trị **`-1`**:
+When the remote peer gracefully closes **its TCP write half**, the reading side can receive an **EOF** signal. With `SocketChannel.read(ByteBuffer)`, EOF is represented by **`-1`**:
 
 ```java
 if (key.isReadable()) {
@@ -141,38 +141,38 @@ if (key.isReadable()) {
 }
 ```
 
-Đây là **mảnh xử lý trong callback**, cần bắt `IOException` phù hợp. `isReadable()` chỉ nói kênh sẵn sàng cho thao tác đọc, không bảo đảm đọc được byte dữ liệu dương. `read(...)` có thể trả:
+This is a **callback handling snippet** requiring appropriate `IOException` handling. `isReadable()` only indicates the channel is ready for a read attempt, not that positive data bytes will be read. `read(...)` can return:
 
-- **`n > 0`**: đọc được `n` byte.
-- **`n == 0`**: chưa có byte nào được đọc ở lần này (đặc biệt với non-blocking channel).
-- **`n == -1`**: EOF, phía đọc của kết nối đã kết thúc.
+- **`n > 0`**: `n` bytes read.
+- **`n == 0`**: no bytes read this time (especially on non-blocking channels).
+- **`n == -1`**: EOF, the connection's read stream has ended.
 
-Peer đóng kết nối **không tự đóng đối tượng `SocketChannel` bên phía bạn**. Khi đọc đến EOF, ứng dụng quyết định đóng kênh và hủy `SelectionKey` để tránh tiếp tục nhận tín hiệu OP_READ mà không còn dữ liệu. Nếu peer đóng bất thường hoặc mạng lỗi, có thể gặp `IOException` thay vì một EOF êm; cần xử lý cả hai trường hợp.
+A peer closing the connection **does not automatically close your local `SocketChannel` object**. Upon reading EOF, the application decides to close the channel and cancel the `SelectionKey` to avoid continuously receiving `OP_READ` signals with no remaining data. If the peer closes abruptly or a network failure occurs, an `IOException` may be thrown instead of a clean EOF; handle both cases.
 
-### 5.2. Local close làm khóa mất hiệu lực
+### 5.2. Local close invalidates the key
 
-Khi gọi `client.close()` trên một `SocketChannel` đã đăng ký, `SelectionKey` của nó bị hủy và `isValid()` thành **`false`. Việc loại khóa khỏi tập đăng ký hoàn thành ở một lượt select tiếp theo.
+Calling `client.close()` on a registered `SocketChannel` cancels its `SelectionKey` and sets `isValid()` to **`false`**. Removing the key from the registered key set completes on a subsequent select pass.
 
 ```java
-client.close(); // Kênh cục bộ đóng
+client.close(); // Local channel closed
 System.out.println(key.isValid()); // false
-selector.selectNow(k -> {});       // Xử lý khóa hủy đang chờ
+selector.selectNow(k -> {});       // Processes pending cancelled keys
 ```
 
-Không giả định **đóng riêng một kênh** sẽ luôn đánh thức ngay một selector đang block. Nếu đóng kênh hoặc hủy khóa ở thread khác trong vòng event loop, phối hợp gọi `selector.wakeup()` để selector trở lại và xử lý cập nhật kịp thời.
+Do not assume **closing a channel alone** will always immediately wake a blocked selector. When closing a channel or cancelling a key from another thread outside the event loop, coordinate by calling `selector.wakeup()` so the selector returns and processes updates promptly.
 
-Đừng nhầm hai cấp đóng:
+Do not confuse the two close levels:
 
-- `SocketChannel.close()`: đóng một kết nối/kênh, hủy những khóa đăng ký gắn với kênh.
-- `Selector.close()`: đóng **toàn selector**, vô hiệu hóa các khóa còn liên quan và giải phóng tài nguyên selector. Sau đó gọi selection API sẽ ném `ClosedSelectorException`.
+- `SocketChannel.close()`: closes one connection/channel and cancels registrations attached to that channel.
+- `Selector.close()`: closes **the entire selector**, invalidates remaining associated keys, and releases selector resources. Subsequent selection API calls throw `ClosedSelectorException`.
 
-## 6. Chương trình kiểm thử hoàn chỉnh: wakeup, cancel và close
+## 6. Complete test program: wakeup, cancel, and close
 
-Chương trình sau chạy trên **Java 11+**, không cần thư viện ngoài JDK hay server ở Internet. Nó có sáu nhóm kiểm thử: `wakeup`, cancel trước select, cancel trong callback, peer đóng TCP, đóng TCP cục bộ và gọi selector sau khi đóng.
+The following program runs on **Java 11+** with no external libraries or Internet servers. It includes six test groups: `wakeup`, cancel before select, cancel inside callback, peer TCP close, local TCP close, and calling selector after close.
 
-Phần TCP tạo một `ServerSocketChannel` liên kết tới **địa chỉ loopback**, một `SocketChannel` client kết nối tới đó, rồi `accept()` tạo đầu peer. Mạng ở đây chỉ nằm trên **chính máy chạy thử**; môi trường cấm binding loopback có thể từ chối test qua `IOException`.
+The TCP tests create a `ServerSocketChannel` bound to **the loopback address**, a client `SocketChannel` connecting to it, and `accept()` to obtain the peer side. Networking stays strictly on **the local test machine**; environments blocking loopback binding may fail the test with `IOException`.
 
-Tạo tệp **`SelectorCallbackTests.java`**:
+Create file **`SelectorCallbackTests.java`**:
 
 ```java
 import java.io.IOException;
@@ -360,14 +360,14 @@ public class SelectorCallbackTests {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp; `--release 11` kiểm tra mã ở mức Java 11 trên cả các JDK mới hơn:
+Compile and run from the file's directory; `--release 11` verifies Java 11 compatibility even on newer JDKs:
 
 ```bash
 javac --release 11 SelectorCallbackTests.java
 java SelectorCallbackTests
 ```
 
-**Đầu ra đã kiểm chứng trên JDK hiện đại, biên dịch với `--release 11`:**
+**Verified output on a modern JDK, compiled with `--release 11`:**
 
 ```text
 wakeup before select: count=0
@@ -380,44 +380,44 @@ closed selector: ClosedSelectorException
 ALL TESTS PASSED
 ```
 
-Mã kiểm thử dùng `check(...)` để ném `AssertionError` nếu kết quả không khớp, nên một dòng “PASSED” chỉ xuất hiện nếu **tất cả** ca đã đi qua điều kiện kiểm tra. Với môi trường hạn chế mạng loopback hoặc thread scheduling quá chậm, kiểm thử có thể thất bại do giới hạn môi trường thay vì lỗi logic của `Selector`; timeout là **giới hạn an toàn**, không phải lời hứa về thời gian phản hồi chính xác đến mili giây.
+The test code uses `check(...)` to throw `AssertionError` on mismatch, so `"PASSED"` appears only if **all** test cases satisfy every assertion. In environments restricting loopback networking or with severely slow thread scheduling, tests may fail due to environmental limits rather than a `Selector` logic bug; timeouts act as **safety bounds**, not millisecond response guarantees.
 
-## 7. Giải thích các ca và cách tránh kiểm thử nhiễu
+## 7. Explaining the test cases and avoiding flaky tests
 
-### Ca A — `wakeup` trước và trong lúc select
+### Case A — `wakeup` before and during select
 
-Không có channel nào đăng ký nên hai lần select đều trả `0`. Sau `wakeup()`, không phải xử lý callback nếu không có dữ liệu sẵn sàng. Có thể gọi từ thread khác và không cần sử dụng `Thread.sleep` để cố gắng canh đúng khoảnh khắc.
+No channels are registered, so both selects return `0`. After `wakeup()`, no callback needs to run when no data is ready. It can be called from another thread without using `Thread.sleep` to try to time the exact moment.
 
-Trong `finally`, gọi `selector.wakeup()` thêm một lần để bảo đảm có thể giải phóng worker nếu test kết thúc bất thường, sau đó `shutdownNow()` và `awaitTermination(...)`. `Selector` được đóng bằng `try`-with-resources.
+In `finally`, `selector.wakeup()` is called once more to ensure the worker can be unblocked if the test exits abnormally, followed by `shutdownNow()` and `awaitTermination(...)`. `Selector` is closed with `try`-with-resources.
 
-### Ca B — cancel trước select
+### Case B — cancel before select
 
-`cancel()` làm `isValid() == false` ngay, rồi `selectNow(action)` xử lý cancelled-key set và loại khóa khỏi `selector.keys()`. Vì kênh chưa gửi byte, callback không có dữ liệu để xử lý.
+`cancel()` sets `isValid() == false` immediately, then `selectNow(action)` processes the cancelled-key set and removes the key from `selector.keys()`. Because nothing was written to the channel, the callback has no data to handle.
 
-### Ca C — cancel trong callback
+### Case C — cancel inside callback
 
-`Pipe.SinkChannel` ghi byte `42`. `SourceChannel` được đăng ký `OP_READ` ở chế độ non-blocking. Callback nhận sự kiện đọc, lấy đúng một byte rồi hủy khóa. Sau lượt selection tiếp theo, khóa không còn nằm trong tập `keys()`. Bài kiểm thử chỉ theo dõi một khóa và một thao tác đọc, nên dễ quan sát kết quả.
+`Pipe.SinkChannel` writes byte `42`. `SourceChannel` is registered with `OP_READ` in non-blocking mode. The callback receives the read event, reads one byte, and cancels the key. After the subsequent selection pass, the key is no longer in `keys()`. Monitoring one key and one read operation makes the outcome easy to observe.
 
-### Ca D — peer đóng kết nối
+### Case D — peer closes connection
 
-Server loopback nhận kết nối rồi peer gọi `close()`. Client đang theo dõi `OP_READ`; callback đọc `-1` (EOF), đặt cờ, hủy key và đóng client. Khóa mất hiệu lực **do ứng dụng xử lý EOF và đóng kênh**, không phải chỉ vì peer đã đóng một đầu kết nối.
+The loopback server accepts the connection and then `peer.close()` runs. The client monitors `OP_READ`; the callback reads `-1` (EOF), sets the flag, cancels the key, and closes `client`. The key becomes invalid **because the application handled EOF and closed the channel**, not merely because the peer closed one side of the connection.
 
-### Ca E — local close
+### Case E — local close
 
-`client.close()` được gọi trên kênh đã đăng ký. `SelectionKey` lập tức invalid, và `selectNow(action)` xử lý việc gỡ đăng ký; không mong callback cho khóa đã bị loại trước lượt select.
+`client.close()` is called on the registered channel. `SelectionKey` immediately becomes invalid, and `selectNow(action)` processes deregistration; no callback is expected for a key invalidated before selection.
 
-### Ca F — Selector đã đóng
+### Case F — closed Selector
 
-Sau `selector.close()`, lệnh `selectNow(action)` gây `ClosedSelectorException`. Đóng selector cũng có tác dụng đánh thức lượt chọn đang chờ và vô hiệu hóa các khóa liên quan; đừng tiếp tục tái sử dụng đối tượng selector đã đóng.
+After `selector.close()`, `selectNow(action)` throws `ClosedSelectorException`. Closing the selector also wakes any waiting selection and invalidates associated keys; never attempt to reuse a closed selector object.
 
-**Lưu ý về tính xác định:** các ca này tránh tạo race tình cờ giữa hủy khóa và gọi callback. Trong ứng dụng thực, `SelectionKey` có thể bị hủy đúng thời điểm selector đang chọn và callback **có thể** được gọi với khóa invalid; đây là hành vi được Javadoc mô tả là phụ thuộc triển khai. Vì vậy, đừng ép mọi JVM/OS phải cung cấp cùng một thứ tự callback trong các bài kiểm thử race phức tạp.
+**Note on determinism:** these cases avoid creating accidental races between cancelling a key and invoking callbacks. In real applications, a `SelectionKey` may be cancelled right as the selector selects, and the callback **may** be called with an invalid key; Javadoc describes this as implementation-dependent behavior. Do not force every JVM/OS to deliver identical callback ordering in complex race tests.
 
-## 8. Thiết kế callback an toàn trong ứng dụng thực
+## 8. Designing safe callbacks in real applications
 
-Một mẫu xử lý hợp lý với `SocketChannel`:
+A reasonable handling pattern with `SocketChannel`:
 
 ```java
-// Mảnh mã bên trong event loop; cần import các lớp NIO và IOException.
+// Snippet inside event loop; requires importing NIO classes and IOException.
 selector.select(key -> {
     if (!key.isValid()) return;
 
@@ -432,11 +432,11 @@ selector.select(key -> {
                 channel.close();
             } else if (n > 0) {
                 buffer.flip();
-                // Chuyển dữ liệu qua bộ xử lý của ứng dụng.
+                // Pass data to the application's processor.
             }
         }
     } catch (java.nio.channels.CancelledKeyException ignored) {
-        // Key có thể đã bị hủy đồng thời giữa isValid và isReadable.
+        // Key may have been cancelled concurrently between isValid and isReadable.
     } catch (IOException e) {
         key.cancel();
         try {
@@ -449,72 +449,72 @@ selector.select(key -> {
 });
 ```
 
-Đây là **mảnh mã minh họa**, không phải ứng dụng server hoàn chỉnh: trong sản phẩm thực, cần quản lý buffer, protocol framing, kênh ghi, backpressure và chiến lược báo lỗi. Nếu callback ném exception, exception được đưa ra caller của `select(...)`; vì vậy cần quyết định xử lý lỗi **trong callback hay ở event loop**, tránh làm dừng toàn bộ loop ngoài ý muốn.
+This is an **illustrative snippet**, not a complete server application: production code must also manage buffers, protocol framing, write channels, backpressure, and error reporting strategies. If a callback throws an exception, it propagates to the caller of `select(...)`; decide whether to handle errors **inside the callback or in the event loop**, avoiding unintended termination of the entire loop.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Kiểm tra `key.isValid()`** trước khi truy cập `readyOps`/`interestOps`. Tuy vậy vẫn phải tính đến race sau khi kiểm tra.
-2. **Đảm bảo channel non-blocking** trước khi đăng ký: `channel.configureBlocking(false)`. Nếu đăng ký khi channel còn blocking, Java có thể ném `IllegalBlockingModeException`.
-3. **Đừng lặp select trên cùng selector trong callback**. Tác vụ nặng/chờ lâu nên được thiết kế ra ngoài callback với cơ chế phối hợp thích hợp.
-4. **Khi thay đổi interestOps từ thread khác**, nên gọi `wakeup()` để loop chú ý cập nhật kịp thời. Thay đổi interestOps giữa một lượt select chỉ chắc chắn ảnh hưởng tới lượt select kế tiếp.
-5. **Khi hủy key hoặc đóng channel từ thread khác**, dùng `wakeup()` nếu cần loop thoát chờ ngay; bản thân cancel/close channel không phải một cơ chế đánh thức bắt buộc.
-6. **Khi đóng selector**, ngừng vòng lặp và không dùng lại selector đó. `ClosedSelectorException` là dấu hiệu trạng thái vòng đời, khác lỗi dữ liệu của một kết nối đơn lẻ.
-7. **Không dựa vào số thứ tự callback**; một callback có thể được gọi nhiều lần cho cùng key trong một lượt hoặc nhận key invalid do thay đổi đồng thời, theo chi tiết triển khai.
+1. **Check `key.isValid()`** before accessing `readyOps`/`interestOps`. Still account for races after checking.
+2. **Ensure channels are non-blocking** before registering: `channel.configureBlocking(false)`. Registering a blocking channel throws `IllegalBlockingModeException`.
+3. **Never call `select` recursively on the same selector inside a callback**. Offload heavy or blocking tasks outside the callback using proper coordination.
+4. **When changing `interestOps` from another thread**, call `wakeup()` so the loop notices the update promptly. `interestOps` updates made mid-selection are only guaranteed to affect the next selection pass.
+5. **When cancelling keys or closing channels from another thread**, call `wakeup()` if the loop must exit waiting immediately; cancel/close itself is not guaranteed to act as a wakeup.
+6. **When closing the selector**, stop the loop and do not reuse that selector. `ClosedSelectorException` signals lifecycle state, distinct from a single connection's data error.
+7. **Do not rely on callback counts**; a callback may be called multiple times for the same key in one pass or receive an invalid key under concurrent changes, depending on implementation.
 
-## 9. Những lỗi thường gặp và hướng xử lý
+## 9. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / xử lý |
+| Symptom | Possible cause | Check / fix |
 | --- | --- | --- |
-| `select(...)` vẫn chờ sau khi `cancel()` từ thread khác | Hủy khóa không đồng nghĩa đánh thức selector | Gọi `selector.wakeup()` để event loop xử lý nhanh |
-| Callback không chạy sau `wakeup()` | Không có khóa sẵn sàng; wakeup chỉ đánh thức selection | Kiểm tra kết quả select và điều kiện readiness |
-| `CancelledKeyException` ở `isReadable()` | Key đã bị hủy hoặc channel đóng trước khi truy cập readyOps | Kiểm tra `isValid()`, xử lý race và vòng đời |
-| `ClosedSelectorException` sau `close()` | Gọi phương thức selection trên selector đã đóng | Dừng loop và tạo selector mới nếu cần |
-| Không phát hiện client đóng TCP | Chỉ kiểm tra readiness, chưa đọc để phát hiện EOF | Với `OP_READ`, đọc và xử lý `n == -1`; bắt `IOException` |
-| Sau EOF callback cứ chạy lại | Không đóng/hủy đăng ký kênh khi EOF | `key.cancel()`, `channel.close()` theo chính sách ứng dụng |
-| `IllegalBlockingModeException` khi register | Channel chưa được đặt non-blocking | Gọi `configureBlocking(false)` trước khi `register` |
-| Test lúc được lúc không | Dựa vào `Thread.sleep`, callback order hoặc thời điểm OS xử lý socket | Dùng latch/future, timeout, loopback và assert theo hợp đồng |
-| Test kiểm tra số callback bằng số unique keys | `select(Consumer)` có thể gọi action nhiều lần trên cùng key | Phân biệt số callback với số unique keys được trả về |
-| Vòng lặp có CPU cao hoặc không thoát | Không xử lý timeout/wakeup/EOF/cancel và lỗi I/O | Có điều kiện thoát và kiểm soát vòng đời rõ ràng |
+| `select(...)` keeps waiting after `cancel()` from another thread | Cancelling a key does not wake the selector | Call `selector.wakeup()` so event loop processes promptly |
+| Callback does not run after `wakeup()` | No ready keys; wakeup only wakes selection | Check select return count and readiness conditions |
+| `CancelledKeyException` on `isReadable()` | Key cancelled or channel closed before accessing readyOps | Check `isValid()`, handle races and lifecycle |
+| `ClosedSelectorException` after `close()` | Calling selection methods on a closed selector | Stop the loop and open a new selector if needed |
+| Peer TCP disconnect undetected | Checking readiness only, never reading to detect EOF | For `OP_READ`, read and handle `n == -1`; catch `IOException` |
+| Callback fires endlessly after EOF | Channel/key not closed or cancelled on EOF | Call `key.cancel()` and `channel.close()` per app policy |
+| `IllegalBlockingModeException` on register | Channel not set to non-blocking | Call `configureBlocking(false)` before `register` |
+| Flaky tests | Relying on `Thread.sleep`, callback order, or OS socket timing | Use latches/futures, timeouts, loopback, and contract assertions |
+| Test asserts callback count equals distinct keys | `select(Consumer)` may invoke action multiple times on one key | Distinguish callback count from returned distinct key count |
+| Loop uses high CPU or hangs | Failing to handle timeout/wakeup/EOF/cancel and I/O errors | Define clear exit conditions and lifecycle control |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** Gọi `selector.wakeup()` khi không có kênh sẵn sàng. Callback có bắt buộc được gọi không?  
-**Đáp án:** Không. `wakeup` chỉ tác động việc chờ của lượt selection; kết quả có thể bằng `0`.
+**Question 1.** `selector.wakeup()` is called with no ready channels. Must the callback run?  
+**Answer:** No. `wakeup` only affects the selection wait; the return value can be `0`.
 
-**Câu 2.** Sau `key.cancel()`, `key.isValid()` là gì? Khóa có chắc biến mất ngay khỏi `selector.keys()` chưa?  
-**Đáp án:** `false` ngay; việc gỡ đăng ký diễn ra trong một lượt selection kế tiếp.
+**Question 2.** Immediately after `key.cancel()`, what is `key.isValid()`? Is the key guaranteed gone from `selector.keys()` right away?  
+**Answer:** `false` immediately; deregistration takes place during a subsequent selection pass.
 
-**Câu 3.** Tại sao `if (key.isValid()) key.isReadable()` vẫn có thể ném `CancelledKeyException`?  
-**Đáp án:** Có thể có thread khác hủy khóa **giữa hai thao tác**; việc kiểm tra không khóa toàn bộ trạng thái.
+**Question 3.** Why can `if (key.isValid()) key.isReadable()` still throw `CancelledKeyException`?  
+**Answer:** Another thread may cancel the key **between the two calls**; the check does not lock overall state.
 
-**Câu 4.** Socket có readiness đọc nhưng `read(buffer)` trả `-1` nghĩa là gì?  
-**Đáp án:** EOF/đầu đọc đã tới kết thúc; ứng dụng nên xử lý đóng kết nối và hủy theo dõi nếu phù hợp.
+**Question 4.** A socket reports read readiness, yet `read(buffer)` returns `-1`. What does that mean?  
+**Answer:** EOF / the read stream reached end-of-stream; the application should close the connection and cancel interest if appropriate.
 
-**Câu 5.** `selector.close()` khác `socketChannel.close()` thế nào?  
-**Đáp án:** Đóng selector làm toàn bộ selector không còn dùng được và vô hiệu hóa khóa liên quan; đóng riêng channel hủy đăng ký của kênh đó, không nhất thiết đóng selector.
+**Question 5.** How does `selector.close()` differ from `socketChannel.close()`?  
+**Answer:** Closing the selector renders the entire selector unusable and invalidates associated keys; closing an individual channel cancels only that channel's registrations, without closing the selector.
 
-**Câu 6.** Có nên gọi `selector.select(...)` lần nữa ngay **bên trong** callback `select(...)` cùng selector không?  
-**Đáp án:** Không. Hành vi tái nhập không được đặc tả chung; có thể phát sinh deadlock hoặc hành vi phụ thuộc implementation.
+**Question 6.** Should you call `selector.select(...)` again directly **inside** a `select(...)` callback on the same selector?  
+**Answer:** No. Reentrant behavior is not generally specified; it can cause deadlocks or implementation-dependent behavior.
 
-**Câu 7.** Sau khi hủy key từ thread khác, muốn đánh thức vòng event loop đang chờ để cập nhật nhanh phải gọi gì?  
-**Đáp án:** `selector.wakeup()`.
+**Question 7.** After cancelling a key from another thread, what must you call to wake a waiting event loop so it updates promptly?  
+**Answer:** `selector.wakeup()`.
 
-## 11. Ghi nhớ
+## 11. Summary
 
-Với **Selector callback trong Java 11+**, cần kiểm thử riêng:
+For **Selector callbacks in Java 11+**, test each case explicitly:
 
-- **`wakeup()`:** đánh thức `select` đang chờ hoặc lượt tiếp theo, **không tạo readiness giả** và không bảo đảm callback chạy.
-- **`SelectionKey.cancel()`:** key mất hiệu lực **ngay**; đăng ký bị xóa trong **lượt select tiếp theo**. Khi phối hợp đa luồng, dùng `wakeup()` nếu cần phản hồi kịp thời.
-- **Peer close:** kênh đọc có thể cho `read() == -1` hoặc gặp lỗi I/O; phát hiện và đóng/hủy đăng ký **do ứng dụng quyết định**, không tự đồng nhất peer close với key invalid.
-- **Local channel close:** làm key invalid; selection tiếp theo hoàn tất việc gỡ đăng ký.
-- **Selector.close():** vô hiệu hóa selector và các khóa còn liên quan; tiếp tục `select` sẽ ném `ClosedSelectorException`.
+- **`wakeup()`:** wakes a waiting `select` or the next one, **creates no false readiness**, and does not guarantee callbacks run.
+- **`SelectionKey.cancel()`:** invalidates the key **immediately**; registration is removed on **the next select pass**. Across threads, use `wakeup()` when prompt response is needed.
+- **Peer close:** a reading channel may yield `read() == -1` or an I/O error; detecting and closing/cancelling **is the application's decision**, never equate peer close automatically with an invalid key.
+- **Local channel close:** invalidates the key; the next selection completes deregistration.
+- **`Selector.close()`:** invalidates the selector and remaining keys; further `select` calls throw `ClosedSelectorException`.
 
-Một bộ test tốt dùng **loopback, latch/future, timeout và assert theo hợp đồng** thay vì giả định lịch chạy thread và thứ tự callback.
+A solid test suite relies on **loopback, latches/futures, timeouts, and contract-based assertions** instead of assuming thread scheduling or callback order.
 
-### Tài liệu chính thức (các API còn được hỗ trợ)
+### Official documentation (still-supported APIs)
 
-- [Java SE 11 — Selector: select(Consumer), selectNow(Consumer), wakeup và close](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Selector.html)
-- [Java SE 25 — Selector, hành vi callback và đồng bộ hóa](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html)
-- [Java SE 11 — SelectionKey: cancel, isValid và CancelledKeyException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SelectionKey.html)
-- [Java SE 11 — SocketChannel.read: đọc EOF bằng -1](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SocketChannel.html)
-- [Java SE 11 — Pipe và Pipe.SourceChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Pipe.html)
+- [Java SE 11 — Selector: select(Consumer), selectNow(Consumer), wakeup, and close](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Selector.html)
+- [Java SE 25 — Selector, callback behavior, and synchronization](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html)
+- [Java SE 11 — SelectionKey: cancel, isValid, and CancelledKeyException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SelectionKey.html)
+- [Java SE 11 — SocketChannel.read: reading EOF as -1](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/SocketChannel.html)
+- [Java SE 11 — Pipe and Pipe.SourceChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/Pipe.html)

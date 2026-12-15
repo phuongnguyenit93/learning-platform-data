@@ -1,100 +1,100 @@
-# Pipeline CI/CD, kiểm tra artifact và phát hành có thể tái lập trong Java 27
+# CI/CD Pipelines, Artifact Verification, and Reproducible Releases in Java 27
 
-Một ứng dụng Java có thể vượt qua unit test ở máy lập trình nhưng không khởi động được trên máy chủ vì thiếu JAR phụ thuộc, dùng sai phiên bản Java, không có runtime module cần thiết hoặc có file cấu hình khác. Ngay cả khi build thành công ở CI, việc **biên dịch lại mã nguồn trên production** có thể tạo ra artifact khác với file đã được kiểm tra và phê duyệt.
+A Java application may pass unit tests on a developer's machine yet fail to start on a server because of missing dependency JARs, the wrong Java version, absent runtime modules, or differing config files. Even when CI builds cleanly, **recompiling source code for production** can yield a different artifact from the one tested and approved.
 
-Trong chương **Đóng gói và triển khai** của **Java 27**, mục tiêu là xây dựng một đường đi rõ ràng từ **source revision → build → kiểm chứng artifact → phát hành → triển khai → giám sát/rollback**, sao cho tổ chức có thể trả lời:
+In the **Packaging and Deployment** chapter of **Java 27**, the objective is to build a clear path from **source revision → build → artifact verification → publication → deployment → monitoring/rollback**, enabling an organization to answer:
 
-1. Artifact đang chạy được tạo từ **commit và cấu hình nào**?
-2. **JDK, Gradle/Maven, dependency và môi trường** nào đã tham gia build?
-3. Kết quả có thể được **build lại và so sánh từng byte** không?
-4. Artifact triển khai có **đúng là file đã được kiểm thử** không?
-5. Ai hoặc hệ thống nào có quyền **chấp thuận và thực hiện deploy**?
-6. Nếu phát hiện lỗi, có thể **truy xuất, quay lại bản trước và giải thích** được không?
+1. From **which commit and configuration** was the running artifact built?
+2. Which **JDK, Gradle/Maven, dependencies, and environment** participated in the build?
+3. Can the output be **rebuilt and compared byte-for-byte**?
+4. Is the deployed artifact **the exact file that was tested**?
+5. Who or which system is authorized to **approve and execute deployment**?
+6. If a defect appears, can we **trace it, revert to a prior version, and explain why**?
 
-Bài sử dụng những API Java SE 27 và tính năng Gradle/Maven hiện hành; không dựa trên công cụ Java đã lỗi thời hoặc các tính năng preview. Các lệnh và cấu hình là **ví dụ để áp dụng trong dự án phù hợp**, không phải lệnh được tự ý thực thi lên production.
+This lesson uses current Java SE 27 APIs and Gradle/Maven features; it does not rely on deprecated Java tools or preview features. Commands and configurations are **examples to adapt in appropriate projects**, not instructions to execute blindly against production.
 
-## 1. Tái lập build, kiểm tra artifact và promotion là ba bài toán khác nhau
+## 1. Reproducible Builds, Artifact Verification, and Promotion Are Distinct Problems
 
-| Khái niệm | Câu hỏi cần trả lời | Kết quả mong muốn |
+| Concept | Question to Answer | Desired Outcome |
 | --- | --- | --- |
-| **Repeatable build** | Chạy lại cùng lệnh trên một máy có ra kết quả ổn định không? | Ít sai khác giữa các lần build |
-| **Reproducible build** | Với cùng source, build instructions và môi trường đã xác định, một bên độc lập có thể tạo **artifact trùng từng byte** không? | Byte-for-byte equivalence |
-| **Artifact verification** | File có đúng cấu trúc, hành vi và digest/signature mong đợi không? | Artifact được kiểm tra và được tin cậy theo policy |
-| **Promotion** | Có triển khai đúng **artifact đã qua các cổng kiểm chứng** không? | Một artifact bất biến đi qua staging → production |
-| **Deployment** | Artifact chạy được, cấu hình đúng và dịch vụ khỏe mạnh không? | Phát hành vận hành ổn định |
-| **Rollback/recovery** | Có thể phục hồi khi bản mới lỗi không? | Khôi phục phiên bản và trạng thái thích hợp |
+| **Repeatable build** | Does re-running the same command on one machine yield stable results? | Minimal variance between builds |
+| **Reproducible build** | Given identical source, build instructions, and defined environment, can an independent party produce a **byte-for-byte identical artifact**? | Byte-for-byte equivalence |
+| **Artifact verification** | Does the file have the expected structure, behavior, and digest/signature? | Artifact is checked and trusted per policy |
+| **Promotion** | Is the **exact artifact that passed verification gates** being deployed? | One immutable artifact moves through staging → production |
+| **Deployment** | Does the artifact start, configure properly, and run healthily? | Stable operational release |
+| **Rollback/recovery** | Can service be restored if the new version fails? | Restore compatible version and state |
 
-**Không đánh đồng:**
+**Do not conflate these:**
 
-- Hai file có cùng **SHA-256** là bằng chứng mạnh rằng nội dung file giống nhau, **không chứng minh người tạo ra file đáng tin**.
-- Một file có **chữ ký số hợp lệ** có thể chứng minh tính toàn vẹn và người ký theo chính sách tin cậy, nhưng **không chứng minh mã nguồn an toàn hay không có lỗi**.
-- Một build **reproducible** vẫn có thể chứa dependency có lỗ hổng.
-- Một artifact đã qua test **không chắc chạy tốt trên production** nếu cấu hình, secret, schema hoặc tài nguyên khác.
-- Việc chạy lại `gradle build` sau khi staging đã qua kiểm thử là **rebuild**, không phải **promote đúng artifact**.
+- Two files sharing a **SHA-256** is strong evidence their contents match, **not proof that the creator is trustworthy**.
+- A file with a **valid digital signature** proves integrity and signer identity under a trust policy, **not that the code is secure or bug-free**.
+- A **reproducible** build can still contain vulnerable dependencies.
+- An artifact that passed tests **is not guaranteed to run well in production** if configs, secrets, schemas, or resources differ.
+- Re-running `gradle build` after staging passes is a **rebuild**, not **promoting the exact artifact**.
 
-### 1.1. Sơ đồ pipeline đề xuất
+### 1.1. Recommended Pipeline Diagram
 
 ~~~~text
-      Pull request / merge vào nhánh được bảo vệ
+      Pull request / merge into protected branch
                          |
                          v
-              Xác minh nguồn và quyền
+             Verify source and permissions
                          |
                          v
-          Toolchain JDK 27 + build tool đã khóa
+          Pinned JDK 27 toolchain + build tool
                          |
                          v
-           Resolve dependencies được kiểm soát
+            Resolve controlled dependencies
                          |
                          v
-           Compile  →  Unit/Integration tests
+            Compile  →  Unit/Integration tests
                          |
                          v
-           Package (JAR/runtime image/container)
+            Package (JAR/runtime image/container)
                          |
                          v
-           Verify structure, runtime, digest
+            Verify structure, runtime, digest
                          |
                          v
-           SBOM + provenance + ký artifact
+            SBOM + provenance + sign artifact
                          |
                          v
-              Publish immutable artifact
+               Publish immutable artifact
                          |
                          v
              Staging / smoke / acceptance
                          |
                          v
-           Approval hoặc deployment policy
+            Approval or deployment policy
                          |
                          v
-            Production: deploy by digest
+             Production: deploy by digest
                          |
                          v
-           Metrics, alerts, canary, rollback
+            Metrics, alerts, canary, rollback
 ~~~~
 
-Sơ đồ minh họa các **giai đoạn logic**. Một tổ chức có thể dùng Jenkins, GitHub Actions, GitLab CI, Azure DevOps hoặc hệ thống nội bộ; tên job và công cụ triển khai sẽ khác nhau. Yêu cầu cốt lõi là **hợp đồng, bằng chứng và quyền đi qua mỗi cổng**.
+This diagram illustrates **logical stages**. Organizations may use Jenkins, GitHub Actions, GitLab CI, Azure DevOps, or internal tooling; job names and implementation mechanics differ. The core requirement is **contracts, evidence, and authorization across every gate**.
 
-## 2. Xác định đơn vị phát hành của ứng dụng Java 27
+## 2. Defining the Release Unit of a Java 27 Application
 
-Trước khi thiết kế CI/CD, hãy quyết định **artifact cuối cùng** là gì:
+Before designing CI/CD, decide what the **final artifact** is:
 
-| Dạng | Bao gồm | Phù hợp khi | Những gì còn phải kiểm tra |
+| Form | Contains | Suitable When | What Still Needs Verification |
 | --- | --- | --- | --- |
-| **Thin JAR** | Class/resource của ứng dụng, thường không gói mọi dependency | Runtime/classpath được quản lý riêng | Đầy đủ classpath/module path khi chạy |
-| **Executable JAR** | JAR có `Main-Class` trong manifest | Chạy bằng `java -jar` | Runtime dependencies có được phân phối đúng không |
-| **Fat/uber JAR** | Gộp application classes và nhiều dependencies | Hệ đóng gói thích hợp với classpath | Trùng resource, `META-INF/services`, chữ ký cũ, license |
-| **Modular JAR** | Có `module-info.class` | Ứng dụng dùng JPMS | Module dependencies và module graph |
-| **Custom runtime image** | Runtime JDK tối giản do `jlink` tạo | Muốn kiểm soát modules/runtime | Platform, native libraries, dịch vụ phản chiếu động |
-| **Native installer/app image** | App và runtime/launcher từ `jpackage` | Phân phối desktop hoặc hệ cài đặt | OS/architecture và signing/notarization |
-| **OCI container image** | App, runtime và cấu hình filesystem/container | Dịch vụ server/container | Base image digest, user, secrets, health và resource limits |
+| **Thin JAR** | App classes/resources, usually excluding dependencies | Runtime/classpath managed separately | Complete classpath/module path at runtime |
+| **Executable JAR** | JAR with `Main-Class` in manifest | Run via `java -jar` | Whether runtime dependencies are distributed properly |
+| **Fat/uber JAR** | Combines app classes and many dependencies | Packaging model compatible with classpath | Resource collisions, `META-INF/services`, stale signatures, licenses |
+| **Modular JAR** | Includes `module-info.class` | Application uses JPMS | Module dependencies and module graph |
+| **Custom runtime image** | Minimal JDK runtime built by `jlink` | Want control over modules/runtime | Platform, native libraries, reflective/dynamic services |
+| **Native installer/app image** | App and runtime/launcher via `jpackage` | Desktop or OS-installer distribution | OS/architecture and signing/notarization |
+| **OCI container image** | App, runtime, and filesystem/container config | Server/container workloads | Base image digest, user, secrets, health, and resource limits |
 
-**JAR không đồng nghĩa executable standalone.** `jar` từ JDK tạo được archive, nhưng muốn `java -jar` phải có entry point; muốn chạy các dependency bên ngoài cần đóng gói hoặc phân phối chúng theo hợp đồng đã chọn.
+**A JAR is not automatically standalone executable.** `jar` from the JDK builds archives, yet running `java -jar` requires an entry point, and using external dependencies requires bundling or distributing them per an explicit contract.
 
-### 2.1. Một phát hành có thể có nhiều artifact
+### 2.1. One Release May Produce Multiple Artifacts
 
-Ví dụ release `1.4.2` có:
+For example, release `1.4.2` might produce:
 
 ~~~~text
 my-service-1.4.2.jar
@@ -106,20 +106,20 @@ sha256sums.txt
 container image: registry.example.test/team/my-service@sha256:...
 ~~~~
 
-Đây là **tên và địa chỉ minh họa**, không phải artifact có sẵn. Mỗi file có **digest riêng**; một bản OCI image không có cùng digest với JAR nằm bên trong. Cần xác định **đơn vị được ký và triển khai**: JAR, runtime image, container image hay toàn bộ tập release.
+These are **illustrative names and addresses**, not pre-existing artifacts. Each file has its **own digest**; an OCI image does not share the digest of the JAR inside it. Define clearly the **unit being signed and deployed**: JAR, runtime image, container image, or the entire release bundle.
 
-### 2.2. Artifact không nên chứa secret môi trường
+### 2.2. Artifacts Must Not Contain Environment Secrets
 
-Không đặt password production, token hoặc private key vào JAR, `application.properties` được gói, OCI layer hoặc metadata provenance. Cấu hình cần chia:
+Never embed production passwords, tokens, or private keys inside JARs, packaged `application.properties`, OCI layers, or provenance metadata. Separate configuration:
 
-- **Cố định lúc build:** tên/phiên bản module, bytecode target, dependency graph, feature được build.
-- **Cấp lúc deploy:** endpoint, tài khoản dịch vụ, vùng triển khai, cấu hình tài nguyên, secret được quản lý riêng.
+- **Fixed at build time:** module names/versions, bytecode target, dependency graph, built features.
+- **Provided at deploy time:** endpoints, service accounts, deployment regions, resource sizing, separately managed secrets.
 
-Nếu mỗi môi trường cần build lại JAR chỉ để đổi endpoint, cùng một commit có thể tạo nhiều artifact không tương đương và gây khó cho promotion/rollback. Ưu tiên **một binary qua các môi trường** và gắn cấu hình bên ngoài theo chính sách.
+If every environment requires rebuilding the JAR just to change an endpoint, the same commit produces multiple non-equivalent artifacts and complicates promotion and rollback. Prefer **one binary across environments** paired with externalized configuration per policy.
 
-## 3. Chọn và cố định các đầu vào của build
+## 3. Selecting and Pinning Build Inputs
 
-Một build có thể xem như một hàm:
+A build can be viewed as a pure function:
 
 ~~~~text
 artifact = build(
@@ -133,16 +133,16 @@ artifact = build(
 )
 ~~~~
 
-Một bản build chỉ có thể lặp lại khi những giá trị ảnh hưởng đến output đều **được mô tả và kiểm soát**.
+A build is repeatable only when every value affecting output is **described and controlled**.
 
-### 3.1. Source revision bất biến
+### 3.1. Immutable Source Revision
 
-- Mỗi release phải gắn với **commit SHA** hoặc một định danh content-addressed đáng tin.
-- Một **branch name** như `main` thay đổi theo thời gian; branch không đủ để tái lập byte-for-byte.
-- Tag có thể có chính sách bảo vệ, nhưng nhiều hệ thống cho phép **di chuyển tag** nếu quyền không bị khóa.
-- Source tree phải sạch hoặc mọi file được sinh ra/nhập vào từ bên ngoài phải được ghi nhận rõ.
+- Every release must tie to a **commit SHA** or trustworthy content-addressed identifier.
+- A **branch name** like `main` moves over time; a branch is insufficient for byte-for-byte reproduction.
+- Tags can have protection policies, though many systems allow **moving tags** unless permissions are locked.
+- The source tree must be clean, or any generated/externally fetched files must be explicitly tracked.
 
-Ví dụ các lệnh **chỉ để kiểm tra** trên Git:
+**Read-only inspection commands** in Git:
 
 ~~~~text
 git rev-parse HEAD
@@ -150,11 +150,11 @@ git status --porcelain
 git show -s --format='%H %cI' HEAD
 ~~~~
 
-Không đưa biến `BUILD_TIME=now()` vào manifest hoặc resource của application nếu muốn hai lần build tạo cùng bytes. Nếu cần ghi timestamp, dùng thời điểm **được chuẩn hóa và nằm trong input**; release metadata được ghi **bên ngoài** artifact cũng là một lựa chọn.
+Do not inject `BUILD_TIME=now()` into manifests or app resources if two builds must emit identical bytes. If a timestamp is required, use a **normalized input-derived timestamp**, or record release metadata **outside** the artifact.
 
-### 3.2. JDK và compiler release Java 27
+### 3.2. JDK and Java 27 Compiler Release
 
-Đối với sản phẩm chạy Java 27:
+For products running Java 27:
 
 ~~~~text
 Toolchain JDK: Java 27
@@ -163,9 +163,9 @@ Expected class file major: 71
 Runtime smoke test: Java 27
 ~~~~
 
-`--release 27` giới hạn mức cú pháp, class-file format và JDK APIs theo Java 27. **Nó không chọn JDK compiler**; compiler thực tế phải hỗ trợ release 27.
+`--release 27` constrains syntax level, class-file format, and JDK APIs to Java 27. **It does not choose the JDK compiler itself**; the compiler used must support release 27.
 
-Ví dụ Gradle Kotlin DSL (Gradle **9.8 trở lên** có hỗ trợ Java 27 theo compatibility matrix):
+Gradle Kotlin DSL example (Gradle **9.8 and newer** support Java 27 per its compatibility matrix):
 
 ~~~~kotlin
 plugins {
@@ -184,7 +184,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~~
 
-Với Maven 3 có Compiler Plugin được quản lý version và đã chọn compiler JDK 27:
+With Maven 3 using a version-managed Compiler Plugin and a JDK 27 compiler selected:
 
 ~~~~xml
 <properties>
@@ -193,47 +193,47 @@ Với Maven 3 có Compiler Plugin được quản lý version và đã chọn co
 </properties>
 ~~~~
 
-**Phải kiểm tra:** JVM chạy Gradle/Maven có thể khác compiler JDK được toolchain chọn; test JVM và production JVM cũng cần xác minh riêng. JDK major 27 chưa đủ để khóa **vendor, patch release, architecture** cho build reproducibility ở mức nghiêm ngặt.
+**Always verify:** the JVM running Gradle/Maven may differ from the compiler JDK selected by the toolchain; test JVMs and production JVMs must also be verified separately. Major version 27 alone is insufficient to pin **vendor, patch release, and architecture** for strict build reproducibility.
 
-### 3.3. Khóa công cụ build và plugin
+### 3.3. Pinning Build Tools and Plugins
 
-- **Gradle:** dùng Gradle Wrapper đã được review, quản lý distribution và plugin versions; kiểm tra checksum của distribution theo chính sách.
-- **Maven:** dùng Maven Wrapper hoặc Maven distribution được CI quản lý; khai báo phiên bản các plugin trọng yếu, ví dụ compiler, resources, jar, surefire/failsafe và publishing.
-- Các script chạy ngoài Gradle/Maven (Node, protobuf compiler, shell, code generators) cũng phải có version và input được quản lý.
+- **Gradle:** use a reviewed Gradle Wrapper, manage distribution and plugin versions, and verify the distribution checksum per policy.
+- **Maven:** use Maven Wrapper or a CI-managed Maven distribution; declare explicit versions for critical plugins such as compiler, resources, jar, surefire/failsafe, and publishing.
+- External scripts/tools outside Gradle/Maven (Node, protobuf compilers, shells, code generators) must also have pinned versions and controlled inputs.
 
-**Không trộn** một bản Gradle hoặc Maven khác nhau vào cùng release candidate khi không có lý do rõ. Plugin nâng version có thể thay đổi manifest, tài nguyên, dependency resolution hoặc cấu trúc archive.
+**Never mix** different Gradle or Maven versions across the same release candidate without clear justification. Plugin upgrades can alter manifests, resources, dependency resolution, or archive structure.
 
-### 3.4. Khóa dependency, không sử dụng bản tự thay đổi
+### 3.4. Locking Dependencies, Avoiding Mutable Versions
 
-Một version selector động như `1.+` hoặc phụ thuộc `SNAPSHOT` có thể lấy nội dung khác vào thời điểm khác. Cần có cơ chế kiểm soát **cả phụ thuộc trực tiếp và bắc cầu**:
+Dynamic version selectors like `1.+` or `SNAPSHOT` dependencies can resolve to different content over time. Control **both direct and transitive dependencies**:
 
-- **Gradle:** dependency locking và dependency verification.
-- **Maven:** quản lý versions qua POM/`dependencyManagement`, BOM được khóa version, Enforcer hoặc quy trình phê duyệt dependency phù hợp.
-- Không chỉ khóa **tọa độ (group/artifact/version)**: nếu repository cho phép thay đổi bytes dưới cùng tọa độ, cần thêm kiểm tra **checksum/signature**.
+- **Gradle:** dependency locking and dependency verification.
+- **Maven:** version management via POM/`dependencyManagement`, version-locked BOMs, Enforcer rules, or an approved dependency workflow.
+- Locking **coordinates (group/artifact/version)** alone is insufficient: if a repository permits mutating bytes under the same coordinates, add **checksum/signature** checks.
 
-Một `gradle.lockfile` giúp cố định versions, nhưng **không bảo đảm tính xác thực nội dung artifact**; một `verification-metadata.xml` kiểm tra checksum/signature, nhưng **không tự chọn thay bạn một dependency version an toàn**.
+A `gradle.lockfile` pins versions, **but does not guarantee artifact content integrity**; `verification-metadata.xml` checks checksums/signatures, **but does not select safe dependency versions for you**.
 
-## 4. Làm archive JAR/ZIP/TAR có thứ tự và timestamp ổn định
+## 4. Making JAR/ZIP/TAR Archives Ordered with Stable Timestamps
 
-Các nguồn không xác định thường gặp khi tạo archive:
+Common sources of non-determinism in archives:
 
-| Nguồn thay đổi | Biểu hiện | Biện pháp |
+| Source of Variance | Symptom | Mitigation |
 | --- | --- | --- |
-| Thứ tự đọc filesystem | Các entry JAR/ZIP đảo vị trí | Thứ tự archive ổn định |
-| File modification time | Timestamp mỗi entry khác nhau | Fixed/reproducible timestamp |
-| Permission từ filesystem | Mode khác giữa Linux/Windows | Permission được chuẩn hóa |
-| Timestamps trong manifest | Build time thay đổi | Bỏ hoặc lấy từ một input cố định |
-| Random UUID / build ID | File sinh tự thay đổi | Di chuyển metadata ra ngoài hoặc dùng input có thể kiểm chứng |
-| Đường dẫn tuyệt đối | Build directory/user bị nhúng vào output | Path-relative hoặc prefix chuẩn hóa |
-| Locale, timezone và charset | Sinh text, sort hoặc resource khác | Cấu hình tường minh |
-| Dependency hoặc plugin thay đổi | Class/resource khác | Version pin/lock + verification |
-| Compression implementation | ZIP bytes khác dù nội dung giống | Khóa công cụ, version và compression settings |
+| Filesystem traversal order | JAR/ZIP entries swap order | Deterministic archive ordering |
+| File modification time | Per-entry timestamps differ | Fixed/reproducible timestamps |
+| Filesystem permissions | Modes differ across Linux/Windows | Normalized permissions |
+| Manifest timestamps | Build time changes | Omit or derive from a fixed input |
+| Random UUIDs / build IDs | Generated files vary every run | Move metadata outside or use verifiable inputs |
+| Absolute paths | Build dir/username embedded in output | Relative paths or normalized prefixes |
+| Locale, timezone, and charset | Text generation, sorting, or resources vary | Configure explicitly |
+| Changed dependency or plugin | Classes/resources differ | Version pin/lock + verification |
+| Compression implementation | ZIP bytes differ despite same content | Pin tool, version, and compression settings |
 
-### 4.1. Gradle 9+: archive reproducible mặc định
+### 4.1. Gradle 9+: Reproducible Archives by Default
 
-Từ **Gradle 9.0**, `AbstractArchiveTask` như `Jar`, `Zip`, `Tar` sử dụng giá trị mặc định reproducible: **file order xác định, timestamp cố định và permission chuẩn hóa**.
+Starting in **Gradle 9.0**, `AbstractArchiveTask` subclasses such as `Jar`, `Zip`, and `Tar` default to reproducible settings: **deterministic file order, fixed timestamps, and normalized permissions**.
 
-Nếu muốn nêu chính sách trong `build.gradle.kts` để người đọc không phụ thuộc vào kiến thức về default:
+To state the policy explicitly in `build.gradle.kts` without relying on readers knowing the default:
 
 ~~~~kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -244,19 +244,19 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~~
 
-Hai thuộc tính trên là **đúng hướng** để có archive ổn định. Trên Gradle 9+ chúng cũng phù hợp với default hiện tại. Không đảo thành `isReproducibleFileOrder = false` hoặc `isPreserveFileTimestamps = true` chỉ vì một ví dụ cũ.
+These two settings point in the **right direction** for stable archives and match Gradle 9+ defaults. Never flip them to `isReproducibleFileOrder = false` or `isPreserveFileTimestamps = true` just because an outdated example did so.
 
-**Cần lưu ý:**
+**Keep in mind:**
 
-- Cấu hình này áp dụng với những task kế thừa `AbstractArchiveTask`; plugin đóng gói riêng có thể có cơ chế khác.
-- Fixed timestamps/ordering **không giải quyết** resource generator nhúng timestamp, dependency không ổn định hay bản compiler khác.
-- Gradle 9+ còn có cơ chế chuẩn hóa permission. Script cần bit executable phải được cấu hình có chủ đích; đừng mặc định mọi file xuất ra vẫn giữ permission như filesystem nguồn.
+- This applies to tasks extending `AbstractArchiveTask`; third-party packaging plugins may use separate mechanisms.
+- Fixed timestamps and ordering **do not fix** resource generators embedding timestamps, unstable dependencies, or differing compiler versions.
+- Gradle 9+ also normalizes permissions. Scripts needing the executable bit must be configured deliberately; do not assume outputs retain source filesystem permissions.
 
-Nguồn: [Gradle — Working with Files / Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html).
+Source: [Gradle — Working with Files / Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html).
 
 ### 4.2. Maven: `project.build.outputTimestamp`
 
-Theo hướng dẫn Maven Reproducible Builds, một POM có thể dùng:
+Per the Maven Reproducible Builds guide, a POM can specify:
 
 ~~~~xml
 <properties>
@@ -265,26 +265,26 @@ Theo hướng dẫn Maven Reproducible Builds, một POM có thể dùng:
 </properties>
 ~~~~
 
-Đây là một **thời điểm ổn định minh họa**, không nhất thiết là ngày phát hành. Maven Archiver và các plugin hỗ trợ sẽ dùng nó để chuẩn hóa timestamp trong archive entries. Cần nâng **plugins có hỗ trợ reproducible output**; một thuộc tính trong POM không tự sửa tất cả plugin tạo output khác.
+This is an **illustrative fixed timestamp**, not necessarily a release date. Maven Archiver and supporting plugins use it to normalize archive entry timestamps. Upgrade **plugins to versions supporting reproducible output**; a POM property alone does not fix arbitrary output plugins.
 
-Maven documentation ghi nhận **Maven 3.10.0** và **Maven 4.0.0-beta-5** trở đi có cơ chế bật reproducible build mode mặc định, nhưng vẫn khuyến nghị kiểm tra khả năng plugin và xác minh output thực tế. Với Maven 3 cũ hơn vẫn có thể bật thông qua property và plugin versions phù hợp.
+Maven documentation notes that **Maven 3.10.0** and **Maven 4.0.0-beta-5** onward support enabling reproducible build mode by default, though verifying plugin support and actual outputs remains recommended. Older Maven 3 releases can enable it via the property and compatible plugin versions.
 
-Không nên đặt timestamp bằng **thời điểm hiện tại** mỗi lần build:
+Never set the timestamp to the **current clock time** on each build:
 
 ~~~~xml
-<!-- PHẢN VÍ DỤ khi giá trị này đổi ở mỗi lần rebuild -->
+<!-- ANTI-PATTERN if this value changes on every rebuild -->
 <!-- <project.build.outputTimestamp>BUILD_TIME_NOW</project.build.outputTimestamp> -->
 ~~~~
 
-Nếu muốn liên kết với một mốc source, có thể dùng **commit timestamp được chuẩn hóa** theo policy, nhưng cách đưa nó vào Maven/CI phải bảo đảm hai lần rebuild nhận đúng **cùng input**. Đừng nhầm thời điểm tạo release candidate với ngày/giờ worker đang chạy build.
+If tying to a source milestone, you may use a **normalized commit timestamp** per policy, provided two rebuilds receive the **exact same input**. Do not confuse release-candidate creation time with the worker's current wall-clock time.
 
-Nguồn: [Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html).
+Source: [Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html).
 
-### 4.3. `jar --date` của JDK 27
+### 4.3. JDK 27 `jar --date`
 
-Nếu ứng dụng tạo JAR trực tiếp bằng tool `jar`, Java SE 27 có tùy chọn `--date` cho việc ghi **timestamp entries** ở chế độ create/update.
+When creating JARs directly with `jar`, Java SE 27 offers `--date` to set **entry timestamps** in create/update modes.
 
-Ví dụ giả định thư mục `build/classes` đã có class files:
+Example assuming `build/classes` already contains class files:
 
 ~~~~text
 jar --create --file app.jar --date=2026-01-01T00:00:00Z -C build/classes .
@@ -292,18 +292,18 @@ jar --list --file app.jar
 jar --validate --file app.jar
 ~~~~
 
-`--date` **không tự** chuẩn hóa toàn bộ input content, thứ tự files của mọi quy trình build, các generated resources hay dependency graph. Khi cần reproducibility, hãy ưu tiên build tool có chiến lược ổn định đầy đủ và **kiểm chứng bằng digest**, không chỉ tin vào một flag.
+`--date` **does not automatically** normalize input contents, file ordering across build steps, generated resources, or the dependency graph. When reproducibility matters, rely on a build tool with comprehensive determinism controls and **verify via digests**, not a single flag.
 
-**Phân biệt hai `--release` hoàn toàn khác nhau:**
+**Distinguish two completely different `--release` flags:**
 
-- `javac --release 27`: chọn mức Java được phép **khi biên dịch**.
-- `jar --release 27`: tạo **versioned entries của multi-release JAR** trong `META-INF/versions/27`; không phải lựa chọn compiler release.
+- `javac --release 27`: chooses the Java level allowed **during compilation**.
+- `jar --release 27`: writes **versioned entries in a multi-release JAR** under `META-INF/versions/27`; it is not a compiler release setting.
 
-Không dùng `jar --release 27` để “bảo đảm code tương thích Java 27” khi chưa có multi-release JAR design rõ ràng.
+Do not use `jar --release 27` to “ensure Java 27 compatibility” without an explicit multi-release JAR design.
 
-## 5. Kiểm tra cấu trúc JAR và runtime Java 27
+## 5. Inspecting JAR Structure and the Java 27 Runtime
 
-### 5.1. Liệt kê và kiểm tra JAR bằng JDK tool
+### 5.1. Listing and Validating JARs with JDK Tools
 
 ~~~~text
 jar --list --file build/libs/my-service.jar
@@ -311,13 +311,13 @@ jar --validate --file build/libs/my-service.jar
 jar --describe-module --file build/libs/my-service.jar
 ~~~~
 
-`jar --validate` trong Java 27 kiểm tra những lỗi như **trùng tên entry**, đường dẫn không hợp lệ hoặc API không nhất quán của một **multi-release JAR**. Nó không thực thi unit test và **không xác minh tính xác thực của publisher**.
+`jar --validate` in Java 27 catches issues such as **duplicate entry names**, invalid paths, or inconsistent APIs across a **multi-release JAR**. It does not run unit tests and **does not verify publisher authenticity**.
 
-`jar --describe-module` hữu ích khi artifact là modular JAR hoặc có automatic module name; kết quả phụ thuộc kiểu JAR và metadata thực tế. Không khẳng định chỉ cần có tệp `MANIFEST.MF` là đã trở thành JPMS module.
+`jar --describe-module` is useful when the artifact is a modular JAR or declares an automatic module name; output depends on the JAR type and actual metadata. Never claim that merely having a `MANIFEST.MF` makes an archive a JPMS module.
 
-### 5.2. Xác minh entry point
+### 5.2. Verifying the Entry Point
 
-Một JAR để chạy bằng `java -jar` cần `Main-Class` trong manifest. Ví dụ Gradle Kotlin DSL:
+A JAR launched via `java -jar` needs `Main-Class` in its manifest. Gradle Kotlin DSL example:
 
 ~~~~kotlin
 plugins {
@@ -335,9 +335,9 @@ tasks.jar {
 }
 ~~~~
 
-`application.mainClass` cấu hình entry point cho Gradle Application plugin; `Main-Class` cho phép launcher `java -jar` tìm class chính. Với project có dependency bên ngoài, một **thin JAR** vẫn cần các dependency đó trong runtime classpath; `Main-Class` **không tự tạo fat JAR**.
+`application.mainClass` configures the entry point for the Gradle Application plugin; `Main-Class` allows `java -jar` to locate the main class. If the project has external dependencies, a **thin JAR** still requires those dependencies on the runtime classpath; `Main-Class` **does not create a fat JAR**.
 
-Ví dụ một chương trình Java:
+Example Java program:
 
 ~~~~java
 package com.example;
@@ -350,54 +350,54 @@ public final class Main {
 }
 ~~~~
 
-Khi phát hành chỉ nhắm Java 27, smoke test nên chạy trên **Java 27**:
+When targeting Java 27, smoke tests should run on **Java 27**:
 
 ~~~~text
 java --version
 java -jar my-service.jar
 ~~~~
 
-Kỳ vọng ví dụ in giá trị `27` khi JVM thực thi là Java 27. Tùy policy, app được build `--release 27` có thể chạy trên JVM mới hơn có tính tương thích thích hợp, nhưng cần kiểm thử runtime ấy chứ không chỉ dựa trên version number.
+This example expects `27` when run on a Java 27 JVM. Depending on policy, apps built with `--release 27` may run on newer compatible JVMs, though you must test on that target runtime rather than relying solely on version numbers.
 
-### 5.3. Kiểm tra class-file version
+### 5.3. Checking Class-File Version
 
 ~~~~text
 javap -verbose -classpath build/libs/my-service.jar com.example.Main
 ~~~~
 
-Với bytecode bình thường được biên dịch theo **`--release 27`**, class-file major version là **71**. Nếu artifact gồm class từ nhiều nguồn, cần kiểm tra **những class liên quan trong cả runtime dependency graph**, không chỉ một class của ứng dụng.
+For normal bytecode compiled with **`--release 27`**, the class-file major version is **71**. If the artifact aggregates classes from multiple sources, check **relevant classes across the entire runtime dependency graph**, not just one application class.
 
-`UnsupportedClassVersionError` có thể xuất hiện khi deploy một JAR/class Java 27 vào JVM cũ hơn. Thấy compiler JDK 27 trong CI cũng không bảo đảm container base image đang chạy Java 27.
+`UnsupportedClassVersionError` occurs when deploying a Java 27 JAR/class onto an older JVM. Seeing a JDK 27 compiler in CI does not guarantee the container base image runs Java 27.
 
-### 5.4. Kiểm tra signatures nếu chính JAR được ký
+### 5.4. Verifying Signatures on Signed JARs
 
 ~~~~text
 jarsigner -verify -verbose -certs -strict my-service-signed.jar
 ~~~~
 
-`jarsigner` là công cụ JDK 27 để **ký và xác minh signed JAR**. `-strict` khiến các cảnh báo nghiêm trọng được xử lý nghiêm hơn. Chỉ kiểm tra được một chữ ký tồn tại/chính xác về mặt toán học **chưa đủ**: tổ chức còn phải xác minh certificate chain, trust anchor, revocation/timestamp và danh tính publisher theo chính sách.
+`jarsigner` is the JDK 27 tool for **signing and verifying signed JARs**. `-strict` elevates serious warnings into stricter failures. Confirming a signature is mathematically present and valid **is not enough**: organizations must also verify the certificate chain, trust anchors, revocation/timestamps, and publisher identity per policy.
 
-**Không tự ký một JAR bằng private key đặt trong repository.** Private key cần được giữ trong kho secret/KMS/HSM hoặc cơ chế signing đáng tin với quyền truy cập hẹp và audit được.
+**Never sign a JAR using a private key committed to the repository.** Store private keys in a secret store, KMS, or HSM with tight, auditable access controls.
 
-Nếu đang kiểm tra **OCI image**, dùng công cụ ký/xác minh cho OCI artifact, không dùng `jarsigner` để suy ra trạng thái chữ ký của toàn bộ image.
+When inspecting an **OCI image**, use OCI artifact signing/verification tools; never use `jarsigner` to infer the signature status of the entire container image.
 
-### 5.5. Kiểm tra file không chứa nội dung nhạy cảm
+### 5.5. Scanning Archives for Sensitive Contents
 
-Trước publish, xác minh archive không chứa:
+Before publishing, confirm archives do not contain:
 
-- Private key, `.env` production, token hoặc mật khẩu.
-- File test data có dữ liệu người dùng thật.
-- Debug dump, heap dump, core dump hoặc log.
-- Build caches không liên quan.
-- File cấu hình CI mang secret.
+- Private keys, production `.env` files, tokens, or passwords.
+- Test fixtures containing real user data.
+- Debug dumps, heap dumps, core dumps, or logs.
+- Unrelated build caches.
+- CI configuration files containing secrets.
 
-`jar --list` cho phép kiểm tra tên entry, nhưng **không chứng minh nội dung file an toàn**. Cần có secret scanning/kiểm tra policy, đúng nguồn dữ liệu và quyền publish.
+`jar --list` inspects entry names, **not file contents**. Enforce secret scanning, policy checks, clean data sources, and controlled publish permissions.
 
-## 6. Java 27: `jlink` và `jpackage` trong pipeline
+## 6. Java 27: `jlink` and `jpackage` in the Pipeline
 
-### 6.1. Custom runtime image bằng `jlink`
+### 6.1. Custom Runtime Image with `jlink`
 
-`jlink` ghép các JPMS modules và phụ thuộc module để tạo **runtime image riêng** cho ứng dụng. Ví dụ khi có module `com.example.app` trong thư mục `mods`:
+`jlink` combines JPMS modules and module dependencies into a **dedicated runtime image** for the application. Example with module `com.example.app` in `mods`:
 
 ~~~~text
 jlink --module-path mods --add-modules com.example.app \
@@ -405,24 +405,24 @@ jlink --module-path mods --add-modules com.example.app \
       --no-header-files --no-man-pages
 ~~~~
 
-Các dấu `\` cuối dòng trong ví dụ biểu thị **tiếp dòng trong shell POSIX**. Trên Windows PowerShell, hãy dùng lệnh một dòng hoặc cách tiếp dòng phù hợp của PowerShell.
+Trailing `\` characters indicate **POSIX shell line continuations**. On Windows PowerShell, use a single-line command or PowerShell's line continuation syntax.
 
-Sau khi tạo:
+After linking:
 
 ~~~~text
 build/runtime-image/bin/java --list-modules
 ~~~~
 
-**Các giới hạn cần chú ý:**
+**Important limitations:**
 
-- Image phụ thuộc **JDK, OS và architecture** dùng liên kết; không tự coi một image Linux là artifact portable sang Windows.
-- `jlink` không “đóng gói mọi classpath JAR” theo bất kỳ cách nào; cần module graph phù hợp.
-- Ứng dụng dùng reflection, `ServiceLoader`, JNI hoặc dynamic loading cần test đủ module/provider thực tế.
-- Nhiệm vụ cập nhật runtime image theo **bản vá bảo mật JDK** thuộc trách nhiệm người xây dựng/phát hành, không phải tự động theo sau mỗi lần phát hành JDK.
+- The image is tied to the **JDK, OS, and architecture** used to link it; never assume a Linux image is portable to Windows.
+- `jlink` cannot “bundle arbitrary classpath JARs”; it requires a valid module graph.
+- Apps using reflection, `ServiceLoader`, JNI, or dynamic loading must be tested for all real runtime modules and providers.
+- Updating the runtime image for **JDK security patches** is the responsibility of the builder/publisher—it does not happen automatically when upstream releases a JDK patch.
 
-### 6.2. `jpackage`: app image và installer
+### 6.2. `jpackage`: App Image and Installer
 
-`jpackage` tạo app image hoặc native package phù hợp hệ điều hành. Ví dụ ứng dụng classpath có `app.jar` trong `dist/input`:
+`jpackage` creates OS-appropriate app images or native installers. Example for a classpath app with `app.jar` in `dist/input`:
 
 ~~~~text
 jpackage --type app-image --name MyApp \
@@ -432,19 +432,19 @@ jpackage --type app-image --name MyApp \
     --dest dist/output
 ~~~~
 
-Ví dụ dùng shell POSIX; trên hệ khác cần đổi syntax path/continuation. `jpackage` có thể tự dùng `jlink` để tạo runtime nếu không truyền `--runtime-image`. Muốn kiểm soát runtime image do quy trình riêng xây dựng, cung cấp `--runtime-image` theo tài liệu JDK 27.
+This example assumes a POSIX shell; adapt path separators and line continuations on other OSes. `jpackage` invokes `jlink` automatically unless `--runtime-image` is supplied. To pass a pipeline-built runtime image, specify `--runtime-image` per JDK 27 docs.
 
-**Không tuyên bố native installer reproducible từng byte trên mọi OS** khi chưa kiểm chứng: metadata của installer, chữ ký số, notarization, compression, filesystem/OS tools và timestamps có thể thay đổi. Với `jlink`/`jpackage`, hãy coi **JDK vendor/patch, OS image, tooling và cấu hình signing** là input quan trọng.
+**Never claim native installers are byte-for-byte reproducible across all OSes** without verifying: installer metadata, code signatures, notarization, compression, OS tools, and timestamps can all vary. For `jlink`/`jpackage`, treat **JDK vendor/patch, OS image, tooling, and signing config** as critical inputs.
 
-Nguồn: [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html), [jpackage](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html).
+Sources: [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html), [jpackage](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html).
 
-## 7. Kiểm soát dependency và chuỗi cung ứng
+## 7. Controlling Dependencies and the Supply Chain
 
-Một build có mã nguồn không đổi vẫn có thể tạo JAR khác nếu dependency resolution bị thay đổi. Tải những artifact không được kiểm chứng còn có thể khiến mã không đáng tin được chạy **ngay trong quá trình build**, đặc biệt nếu đó là plugin hoặc annotation processor.
+A build with unchanged source code can still emit a different JAR if dependency resolution shifts. Downloading unverified artifacts can also execute untrusted code **during the build itself**, especially via plugins or annotation processors.
 
-### 7.1. Gradle dependency locking
+### 7.1. Gradle Dependency Locking
 
-Gradle cho phép khóa version cho các configuration được resolve. Ví dụ `build.gradle.kts`:
+Gradle supports locking versions across resolved configurations. Example `build.gradle.kts`:
 
 ~~~~kotlin
 plugins {
@@ -456,61 +456,61 @@ dependencyLocking {
 }
 ~~~~
 
-Sinh lock state **trong quy trình được review**, ví dụ khi đã quyết định nâng dependency:
+Generate lock state **through a reviewed workflow**, such as when intentionally upgrading a dependency:
 
 ~~~~text
 ./gradlew dependencies --write-locks
 ~~~~
 
-Kiểm tra và commit các `gradle.lockfile` được tạo theo từng project/subproject; những configuration chưa được resolve trong lượt chạy ấy có thể không có lock state tương ứng. Với build đa module và cấu hình động, phải bảo đảm các configuration được sử dụng thực tế đều được xét.
+Inspect and commit the generated `gradle.lockfile` files per project/subproject; configurations not resolved in that run may lack lock entries. For multi-module builds and dynamic setups, make sure all actively used configurations are covered.
 
-**Không tự sinh lại lock files trong bước CI release để vượt lỗi resolution**, vì làm vậy có thể âm thầm nâng dependency. Cập nhật lock file là thay đổi source/build definition cần review.
+**Never regenerate lockfiles inside a release CI step to bypass resolution errors**, as doing so can silently upgrade dependencies. Updating lockfiles is a build-definition change requiring review.
 
-`SNAPSHOT` hoặc **changing modules** có thể thay đổi nội dung trong cùng một version. Version locking không làm chúng trở nên immutable; đối với phát hành ổn định, ưu tiên version phát hành cố định và artifact repository có policy không ghi đè.
+`SNAPSHOT` or **changing modules** can alter contents under the same version label. Version locking does not make them immutable; for stable releases, prefer fixed release versions and artifact repositories with overwrite protection.
 
-Nguồn: [Gradle — Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html).
+Source: [Gradle — Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html).
 
-### 7.2. Gradle dependency verification
+### 7.2. Gradle Dependency Verification
 
-Gradle có **dependency verification** để kiểm tra checksums và, khi được cấu hình, signatures của artifact tải về. Cấu hình thường nằm tại:
+Gradle provides **dependency verification** to validate checksums and, when configured, signatures of downloaded artifacts. Configuration typically lives at:
 
 ~~~~text
 gradle/verification-metadata.xml
 ~~~~
 
-Một cách **khởi tạo metadata để review**:
+One way to **bootstrap metadata for review**:
 
 ~~~~text
 ./gradlew --write-verification-metadata sha256,pgp help
 ~~~~
 
-Sau lệnh khởi tạo, người bảo trì phải xem toàn bộ thay đổi, xác nhận hash/key từ nguồn tin cậy và commit metadata đã phê duyệt. **Đừng tự động chấp nhận mọi checksum vừa tải cùng một nguồn không đáng tin**: bản thân việc tạo file hash không xác thực nhà phát hành.
+After bootstrapping, maintainers must inspect every change, verify hashes/keys against trusted sources, and commit approved metadata. **Never blindly accept all checksums downloaded from the same untrusted source**: generating a hash file does not authenticate the publisher.
 
-Những lần CI bình thường nên **xác minh** metadata đã khóa, không **tự tạo lại** metadata khi kiểm tra thất bại. Cấu hình Gradle có thể kiểm tra cả artifact và metadata như POM.
+Normal CI builds should **verify** locked metadata rather than **regenerating** it when verification fails. Gradle can verify both artifacts and metadata such as POMs.
 
-**Hai lớp kiểm soát khác nhau:**
+**Distinct control layers:**
 
-| Cơ chế | Ngăn được | Không tự ngăn được |
+| Mechanism | Prevents | Does Not Automatically Prevent |
 | --- | --- | --- |
-| Lockfile | Version bắc cầu thay đổi ngoài dự kiến | Bytes của cùng version bị thay đổi |
-| Checksum verification | Artifact không khớp fingerprint được tin cậy | Artifact gốc vốn đã độc hại |
-| Signature verification | Artifact không khớp người ký/khóa được tin cậy | Kẻ ký được tin vẫn phát hành lỗ hổng |
-| Vulnerability scanning | Một số lỗ hổng đã được ghi nhận | Lỗ hổng chưa được biết hoặc logic nghiệp vụ sai |
+| Lockfile | Unexpected transitive version changes | Byte tampering under the same version |
+| Checksum verification | Artifacts not matching trusted fingerprints | An upstream artifact that was already malicious |
+| Signature verification | Artifacts not signed by trusted keys/identities | A trusted signer releasing a vulnerability |
+| Vulnerability scanning | Known documented vulnerabilities | Undisclosed zero-days or business-logic bugs |
 
-Nguồn: [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html).
+Source: [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html).
 
-### 7.3. Maven dependency và plugin management
+### 7.3. Maven Dependency and Plugin Management
 
-Với Maven, nên kiểm soát:
+With Maven, control:
 
-- `<dependencyManagement>` hoặc BOM **có version tường minh**.
-- Các dependency trực tiếp với tọa độ version cụ thể; tránh floating ranges khi release.
-- `<pluginManagement>` / `<plugins>` có version cố định cho plugin quan trọng.
-- Plugin repository và artifact repository từ nguồn đáng tin.
-- Chính sách snapshot/retention và cấm ghi đè release artifact.
-- Nếu cần pin cả dependency graph hiệu lực, dùng quy trình/plugin được quản trị và lưu dấu vết của resolved graph; **Maven không có lockfile chuẩn tương đương Gradle cho mọi POM theo mặc định**.
+- `<dependencyManagement>` or BOMs **with explicit versions**.
+- Direct dependencies with exact version coordinates; avoid floating ranges in releases.
+- `<pluginManagement>` / `<plugins>` with pinned versions for essential plugins.
+- Plugin and artifact repositories sourced from trusted registries.
+- Snapshot/retention policies prohibiting release artifact overwrites.
+- To pin the effective dependency graph, use governed processes/plugins and record the resolved graph; **Maven does not ship a universal default lockfile equivalent to Gradle's for every POM**.
 
-Ví dụ POM rút gọn:
+Condensed POM excerpt:
 
 ~~~~xml
 <properties>
@@ -535,31 +535,31 @@ Ví dụ POM rút gọn:
 </build>
 ~~~~
 
-Đây là **các phần tử bên trong một POM**, không phải một XML document hoàn chỉnh. Version plugin trong bài là **ví dụ version được phát hành**; dự án nên kiểm tra version ổn định được phê duyệt và khả năng tương thích với Maven/JDK 27 trước khi dùng thật.
+These are **elements inside a POM**, not a complete XML document. Plugin versions shown here are **examples of released versions**; verify approved stable versions and Maven/JDK 27 compatibility before adopting them.
 
-Không dùng lệnh cập nhật toàn bộ dependency hoặc plugin versions ngay trong pipeline release mà không review. Việc update version nên là một PR thay đổi build inputs và được chạy thử trên CI trước khi merge.
+Never run blanket dependency or plugin upgrade commands inside a release pipeline without review. Version updates should be PRs modifying build inputs and tested in CI prior to merge.
 
-### 7.4. SBOM không phải khóa phiên bản
+### 7.4. An SBOM Is Not Version Locking
 
-Một **Software Bill of Materials (SBOM)** ghi nhận thành phần của sản phẩm, thường theo những chuẩn như **CycloneDX** hoặc **SPDX**. SBOM giúp tìm phạm vi ảnh hưởng khi một dependency có vấn đề, nhưng không tự:
+A **Software Bill of Materials (SBOM)** inventories product components, typically in formats such as **CycloneDX** or **SPDX**. An SBOM helps assess impact when a dependency has an issue, yet does not by itself:
 
-- Chặn dependency nguy hiểm được tải.
-- Xác minh chữ ký publisher.
-- Làm cho JAR reproducible.
-- Thay thế vulnerability scanning.
+- Block dangerous dependencies from being downloaded.
+- Verify publisher signatures.
+- Make JARs reproducible.
+- Replace vulnerability scanning.
 
-SBOM phải gắn với **artifact cụ thể**, ideally bằng digest và nguồn dữ liệu từ **resolved dependencies** chứ không chỉ một danh sách dependency khai báo. Khi dùng plugin tạo SBOM, phải khóa phiên bản plugin, kiểm tra output và ký/attest phù hợp theo chính sách phát hành.
+An SBOM must bind to a **specific artifact**, ideally via digest and sourced from **resolved dependencies** rather than just declared dependencies. When using an SBOM plugin, pin plugin versions, inspect the output, and sign/attest per release policy.
 
-## 8. Kiểm chứng tính tái lập bằng hai build thực sự độc lập
+## 8. Verifying Reproducibility with Two Truly Independent Builds
 
-Reproducible build không được chứng minh chỉ bằng câu “đã bật reproducible flags”. Cần **thử tái lập** rồi so sánh output.
+Reproducible builds are not proven merely by saying “reproducible flags are enabled”. You must **attempt reproduction** and compare outputs.
 
-### 8.1. Kiểm tra sơ bộ tại một môi trường
+### 8.1. Preliminary Check in One Environment
 
-Một thử nghiệm đơn giản cho Gradle trên Linux/macOS:
+A simple Gradle check on Linux/macOS:
 
 ~~~~text
-# Hai lần build trên cùng một revision, ví dụ có lệnh build phù hợp.
+# Two builds on the same revision, assuming an appropriate build command.
 ./gradlew clean jar
 sha256sum build/libs/my-service.jar
 
@@ -567,119 +567,119 @@ sha256sum build/libs/my-service.jar
 sha256sum build/libs/my-service.jar
 ~~~~
 
-Nếu SHA-256 khác, artifact **không giống nhau từng byte**. Kiểm tra tên file thật trong `build/libs`, vì mặc định Java plugin đặt tên JAR theo project/version, không nhất thiết đúng `my-service.jar`.
+If the SHA-256 differs, the artifacts are **not byte-for-byte identical**. Check the actual filename in `build/libs`, since the Java plugin names JARs after project/version rather than always `my-service.jar`.
 
-Nếu SHA-256 giống nhau, đây mới là **kiểm tra repeatability sơ bộ trên cùng môi trường**. Cache, môi trường, plugin hoặc trạng thái workspace vẫn có thể che một số nguồn sai khác. Không coi nó là bằng chứng bên độc lập có thể tái lập artifact.
+If the SHA-256 matches, that is only a **preliminary same-environment repeatability check**. Shared caches, environment state, plugins, or workspace state can still mask divergences. Do not treat it as proof that an independent party can reproduce the artifact.
 
-Với PowerShell trên Windows:
+On Windows PowerShell:
 
 ~~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath "build\libs\my-service.jar"
 ~~~~
 
-Không dùng CRC32, MD5 hoặc SHA-1 làm fingerprint bảo mật chính của release; chúng có những giới hạn về khả năng chống collision.
+Never rely on CRC32, MD5, or SHA-1 as primary release security fingerprints due to collision-resistance weaknesses.
 
-### 8.2. Kiểm tra hai workspace sạch
+### 8.2. Checking Two Clean Workspaces
 
-Một kiểm thử mạnh hơn:
+A stronger test:
 
 ~~~~text
 Workspace A: checkout commit S, JDK 27 build image E, dependencies D
     → clean build → artifact A → SHA-256 H1
 
-Workspace B: checkout commit S độc lập, build image E, dependencies D
+Workspace B: independent checkout of commit S, build image E, dependencies D
     → clean build → artifact B → SHA-256 H2
 
-Điều kiện PASS: H1 == H2 và artifact được kiểm chứng đúng loại.
+PASS condition: H1 == H2 and artifact verified as expected type.
 ~~~~
 
-Nếu dùng cùng build image/container, bài test xác minh **tính tái lập trong một môi trường đã khóa**. Nếu muốn chứng minh một bên thứ ba có thể tự tái lập, cần chạy trong một **môi trường độc lập** và so sánh kết quả, không chỉ clone cùng workspace với cache chung.
+Using the same build image/container verifies **reproducibility within a locked environment**. To prove a third party can reproduce independently, run in an **independent environment** and compare outputs rather than cloning inside the same workspace with a shared cache.
 
-**Điều kiện đầu vào:**
+**Input requirements:**
 
-1. Cùng exact source commit và files sinh ra được quản lý.
-2. Cùng JDK vendor/patch, Gradle/Maven, build plugin và dependency content.
-3. Cùng giá trị timestamp chuẩn hóa.
-4. Không phụ thuộc vào current time, đường dẫn máy, random seed hay build host ID.
-5. Không thay đổi artifact **sau** bước kiểm chứng mà không tạo một digest/attestation mới.
+1. Exact same source commit and controlled generated files.
+2. Same JDK vendor/patch, Gradle/Maven, build plugins, and dependency content.
+3. Same normalized timestamp value.
+4. No dependence on current clock time, host paths, random seeds, or build host IDs.
+5. No post-verification mutation of the artifact without generating a new digest/attestation.
 
-### 8.3. Maven Artifact Plugin so sánh build
+### 8.3. Maven Artifact Plugin Build Comparison
 
-Maven hướng dẫn một phép kiểm tra thực tế:
+Maven suggests a practical check:
 
 ~~~~text
-# Build và cài artifact tham chiếu vào local repository:
+# Build and install reference artifact into local repository:
 mvn clean install
 
-# Build lại từ cùng source rồi so sánh với tham chiếu:
+# Rebuild from the same source and compare against reference:
 mvn clean verify artifact:compare
 ~~~~
 
-`artifact:compare` thuộc Maven Artifact Plugin; tùy version/plugin prefix resolution mà môi trường cần khai báo plugin hoặc gọi goal bằng tên đầy đủ. Ví dụ tường minh:
+`artifact:compare` comes from the Maven Artifact Plugin; depending on version/prefix resolution, your project may need to declare the plugin or invoke the fully qualified goal:
 
 ~~~~text
 mvn clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare
 ~~~~
 
-**Cần phân biệt:** kiểm tra sau khi `install` vào local repository **không phải độc lập về hạ tầng**. Kết quả so sánh cùng máy dễ bỏ sót những input từ hostname, locale, path hoặc state của machine. Muốn đánh giá sâu, dùng một workspace/agent tách biệt với cùng source và định nghĩa toolchain rõ ràng.
+**Keep clear:** comparing after `install` to the local repository **is not infrastructure-independent**. Same-machine comparisons can miss leaks from hostname, locale, paths, or local machine state. For deeper assurance, use an isolated workspace/agent with identical source and explicit toolchain definitions.
 
-Nguồn: [Maven — Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html), [Maven Artifact Plugin — compare](https://maven.apache.org/plugins/maven-artifact-plugin/compare-mojo.html).
+Sources: [Maven — Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html), [Maven Artifact Plugin — compare](https://maven.apache.org/plugins/maven-artifact-plugin/compare-mojo.html).
 
-### 8.4. Khi hash khác nhau, kiểm tra gì?
+### 8.4. What to Check When Hashes Differ
 
-Theo thứ tự:
+In order:
 
-1. Xác minh đang so **cùng loại artifact, cùng source commit**.
-2. Giải nén/so sánh danh sách **entry names, order, timestamps và permissions**.
-3. So sánh `MANIFEST.MF` và metadata được sinh.
-4. So sánh class files/resources để phân biệt lỗi compiler và lỗi archiver.
-5. Tìm hostname, username, workspace absolute path, timezone, build time và random UUID được nhúng vào file.
-6. Xem dependency lock/verification và classpath thứ tự có ổn định không.
-7. Đối chiếu JDK vendor/patch, build plugins, locale và compression implementation.
+1. Verify you are comparing the **same artifact type and source commit**.
+2. Unpack/compare **entry names, ordering, timestamps, and permissions**.
+3. Diff `MANIFEST.MF` and generated metadata.
+4. Compare class files and resources to separate compiler differences from archiver differences.
+5. Look for embedded hostnames, usernames, absolute workspace paths, timezones, build times, and random UUIDs.
+6. Check dependency lock/verification and classpath ordering stability.
+7. Compare JDK vendor/patch, build plugins, locale, and compression implementation.
 
-Khi cần so sánh hai archive, nên dùng một công cụ **diffoscope** hoặc công cụ phân tích archive đã được tổ chức phê duyệt. Một checksum khác chỉ báo **có sự khác biệt**, nó không giải thích nguyên nhân.
+When comparing two archives, use **diffoscope** or an organization-approved archive analyzer. A differing checksum only tells you **there is a difference**; it does not explain why.
 
-### 8.5. Chữ ký và metadata phát hành có thể làm bytes thay đổi
+### 8.5. Signing and Release Metadata Can Change Bytes
 
-Đừng ký một artifact rồi kỳ vọng nó luôn có cùng bytes với **artifact unsigned**. Các bước như `jarsigner`, timestamp server, notarization, attestation hoặc tạo image manifest có thể sinh metadata mới.
+Do not sign an artifact and expect its bytes to remain identical to the **unsigned artifact**. Steps like `jarsigner`, timestamp servers, notarization, attestation, or image manifest generation can introduce new metadata.
 
-Chính sách rõ ràng:
+Clear policy:
 
-- Kiểm chứng reproducibility trên **unsigned/build output** nếu đó là đơn vị được build lại.
-- Ghi hash của **artifact cuối cùng sau signing** khi triển khai.
-- Nếu muốn signed artifact cũng reproducible từng byte, phải kiểm soát thuật toán ký, timestamp và toàn bộ dữ liệu chữ ký; không mặc nhiên điều đó xảy ra.
-- Provenance phải nói rõ **digest của object nào** là subject, không dùng hash của bản unsigned để xác minh nhầm bản đã ký.
+- Verify reproducibility on the **unsigned build output** if that is the unit being rebuilt.
+- Record the hash of the **final post-signing artifact** when deploying.
+- If signed artifacts themselves must be byte-for-byte reproducible, you must control signing algorithms, timestamps, and all signature metadata; do not assume it happens automatically.
+- Provenance must explicitly identify **which object's digest** is the subject; never mistake the unsigned hash for the signed artifact's digest.
 
-## 9. Kiểm tra chuỗi cung ứng: SBOM, chữ ký và provenance
+## 9. Supply Chain Checks: SBOM, Signatures, and Provenance
 
-Trong phát hành Java hiện đại, câu hỏi không chỉ là “build được chưa?” mà còn là “**artifact này xuất phát từ đâu và có được sửa sau bước CI không?**”.
+In modern Java delivery, the question is not only “did it build?” but also “**where did this artifact come from, and was it altered after CI?**”.
 
-### 9.1. Digest, signature và attestation khác nhau
+### 9.1. Digests, Signatures, and Attestations Differ
 
-| Bằng chứng | Mô tả | Điều chưa được bảo đảm |
+| Evidence | Description | What It Does Not Guarantee |
 | --- | --- | --- |
-| **SHA-256 digest** | Fingerprint của chính bytes artifact | Không xác thực ai tạo ra hoặc ai phê duyệt |
-| **Digital signature** | Chứng minh một đối tượng được ký bởi khóa/định danh được tin theo policy | Người ký có thể ký mã lỗi hoặc mã độc |
-| **SBOM** | Danh sách thành phần và phiên bản của sản phẩm | Không xác minh artifact build đúng từ source |
-| **Build provenance** | Thông tin về builder, source revision, build inputs và subject digest | Chất lượng và độ tin cậy của builder còn phải được đánh giá |
-| **Test report** | Bằng chứng một tập kiểm thử đã chạy và kết quả | Không chứng minh mọi hành vi và môi trường production |
-| **Vulnerability report** | Đối chiếu thành phần với cơ sở dữ liệu lỗ hổng đã biết | Có thể thiếu lỗ hổng mới/chưa được công bố |
+| **SHA-256 digest** | Fingerprint of the artifact's exact bytes | Does not authenticate who built or approved it |
+| **Digital signature** | Proves an object was signed by a trusted key/identity per policy | A signer could still sign buggy or malicious code |
+| **SBOM** | Inventory of product components and versions | Does not prove the artifact was built faithfully from source |
+| **Build provenance** | Records builder, source revision, build inputs, and subject digest | Builder quality and trustworthiness still require evaluation |
+| **Test report** | Evidence that a test suite ran and its results | Does not guarantee all behaviors or production parity |
+| **Vulnerability report** | Matches components against known vulnerability databases | May miss newly discovered or undisclosed flaws |
 
-Các bằng chứng phải gắn với **đúng digest** và được lưu theo chính sách để có thể đối chiếu sau triển khai. Bản report tạo cho một JAR khác tên nhưng cùng version string **không đủ** làm bằng chứng kiểm thử artifact đang chạy.
+Evidence must bind to the **exact digest** and be retained per policy for post-deployment auditing. A test report from another JAR with a different name and the same version string **is insufficient** evidence for the running artifact.
 
-### 9.2. Build provenance theo mô hình SLSA
+### 9.2. SLSA Build Provenance
 
-SLSA dùng khái niệm **provenance** để mô tả một build đã tạo artifact như thế nào. Một attestation có thể gồm:
+SLSA uses **provenance** to describe how a build produced an artifact. An attestation typically includes:
 
-- **Subject:** artifact và digest SHA-256 của nó.
-- **Builder:** nền tảng hoặc hệ thống CI đã thực hiện build.
-- **Build definition:** source repository/commit, tham số build, dependency inputs hoặc cách xác định chúng.
-- **Run details:** thông tin về invocation và môi trường theo khả năng của nền tảng.
-- **Chữ ký/định danh ký:** để bên nhận xác minh attestation đến từ builder được phép, tùy cơ chế triển khai.
+- **Subject:** the artifact and its SHA-256 digest.
+- **Builder:** the platform or CI system that executed the build.
+- **Build definition:** source repository/commit, build parameters, and dependency inputs or how they are resolved.
+- **Run details:** invocation and environment metadata as supported by the platform.
+- **Signature/signing identity:** enabling verifiers to confirm the attestation came from an authorized builder, per deployment mechanism.
 
-Trong mô hình hiện hành, một dạng predicate phổ biến là **`https://slsa.dev/provenance/v1`** trong khuôn khổ **in-toto attestation**. Không tự soạn một JSON có trường tên `provenance` rồi gọi là SLSA-compliant nếu không đúng schema và **không có cơ chế xác minh danh tính builder**.
+Currently, a widely used predicate is **`https://slsa.dev/provenance/v1`** wrapped in an **in-toto attestation**. Do not hand-craft JSON with a field named `provenance` and call it SLSA-compliant if it violates the schema and **lacks builder identity verification**.
 
-Một đường đi:
+Flow:
 
 ~~~~text
 Commit S ──> Trusted CI Build B ──> Artifact sha256:H
@@ -694,27 +694,27 @@ Commit S ──> Trusted CI Build B ──> Artifact sha256:H
                         Promote
 ~~~~
 
-**Cách kiểm tra khi deploy:** so sánh digest của artifact sắp chạy với **subject digest** trong attestation, đồng thời xác thực danh tính builder, source revision/branch được phép và các điều kiện policy khác. Một chữ ký hợp lệ từ builder **không nằm trong danh sách cho phép** vẫn không đủ để deploy.
+**Verification at deploy time:** match the candidate artifact's digest against the **subject digest** in the attestation, and validate builder identity, allowed source revision/branch, and other policy constraints. Even a valid signature from a builder **outside the allowlist** must fail verification.
 
-Nguồn: [SLSA — Build Provenance](https://slsa.dev/spec/v1.0/provenance).
+Source: [SLSA — Build Provenance](https://slsa.dev/spec/v1.0/provenance).
 
-### 9.3. SBOM theo resolved graph, không chỉ declared dependencies
+### 9.3. SBOM from the Resolved Graph, Not Only Declared Dependencies
 
-Một `pom.xml` hoặc `build.gradle.kts` thường chỉ có **dependency trực tiếp**, trong khi runtime có thể kéo nhiều thư viện **transitive**. SBOM nên phản ánh những gì thật sự nằm trong **runtime artifact** và chỉ rõ nguồn dữ liệu.
+A `pom.xml` or `build.gradle.kts` usually lists only **direct dependencies**, whereas runtime pulls in many **transitive** libraries. An SBOM should reflect what is actually inside the **runtime artifact** and clearly state its data source.
 
-Một SBOM hữu ích có thể ghi:
+A useful SBOM records:
 
-- Component name, version, package URL (purl) hoặc ID thích hợp.
-- Source/license và quan hệ phụ thuộc theo khả năng của tool.
-- Digest của component hoặc file liên quan nếu có.
-- Build artifact/release version được SBOM mô tả.
-- Format/schema (CycloneDX hoặc SPDX) và tool tạo.
+- Component name, version, package URL (purl), or suitable ID.
+- Source/license and dependency relationships as supported by the tool.
+- Component or file digests where available.
+- Build artifact/release version described by the SBOM.
+- Format/schema (CycloneDX or SPDX) and generating tool.
 
-**Cẩn trọng:** fat JAR, shaded package, dependency bị relocate và native binaries có thể làm mapping “dependency đã khai báo ↔ thành phần đang ship” phức tạp. Chạy SBOM generation ở đúng giai đoạn và kiểm tra danh sách thành phần, không mặc định một plugin đã tìm thấy toàn bộ runtime content.
+**Caution:** fat JARs, shaded packages, relocated dependencies, and native binaries complicate mapping “declared dependency ↔ shipped component”. Run SBOM generation at the proper stage and audit component lists rather than assuming a plugin automatically captures all runtime content.
 
-### 9.4. Thời điểm tạo và lưu bằng chứng
+### 9.4. Timing of Evidence Generation and Storage
 
-Một thứ tự thường hợp lý:
+A sensible sequence:
 
 ~~~~text
 Build output
@@ -734,73 +734,73 @@ Build output
    +--> upload artifact + metadata to immutable repository
 ~~~~
 
-Thứ tự thực tế có thể khác tùy hệ thống ký/attest, nhưng **không được để report mô tả một bytestring rồi deploy một bytestring khác**. Nếu cần signing trước khi tạo attestation, hãy xác định rõ subject digest của bản signed. Nếu ký bản unsigned, cần một cách liên kết hai đối tượng có thể xác minh.
+Exact ordering may vary by signing/attestation tooling, yet **never let reports describe one bytestring while deploying a different bytestring**. If signing happens before attestation, bind the attestation to the signed subject digest. If signing happens after or externally, maintain a verifiable link between both objects.
 
-### 9.5. Điều gì xảy ra khi phát hiện lỗ hổng sau release?
+### 9.5. What Happens When a Vulnerability Is Disclosed Post-Release?
 
-Reproducible artifact không có nghĩa “không cần rebuild khi dependency lỗi”. Quy trình đúng:
+Reproducible artifacts do not mean “never rebuild when a dependency is flawed”. The proper workflow:
 
-1. Dùng SBOM/danh sách release tìm những artifact chứa dependency bị ảnh hưởng.
-2. Xác minh tính áp dụng (reachable/exploitable context) và mức độ ưu tiên sửa.
-3. Sửa dependency hoặc code theo PR/commit mới.
-4. Chạy pipeline và tạo **artifact mới có digest mới**.
-5. Deploy bản mới qua staging/production và theo dõi kết quả.
+1. Use SBOMs/release inventories to identify artifacts containing the affected dependency.
+2. Assess applicability (reachability/exploitability) and remediation priority.
+3. Patch the dependency or code via a new PR/commit.
+4. Run the pipeline to produce a **new artifact with a new digest**.
+5. Deploy the new artifact through staging/production and monitor.
 
-**Không sửa bytes của bản release cũ dưới cùng một tag/version bất biến**, vì làm mất khả năng truy xuất và so sánh.
+**Never overwrite the bytes of a past release under the same immutable tag/version**, as doing so destroys traceability and comparison.
 
-## 10. Thiết kế các cổng (*gates*) của pipeline CI/CD
+## 10. Designing CI/CD Pipeline Gates
 
-Một pipeline nên có các cổng **fail closed**: không đi sang phát hành nếu bằng chứng bắt buộc bị thiếu hoặc thất bại.
+Pipelines should enforce **fail-closed gates**: never advance to release if required evidence is missing or failing.
 
-### 10.1. Ma trận giai đoạn và điều kiện đạt
+### 10.1. Stage Matrix and Gate Criteria
 
-| Giai đoạn | Kiểm tra | Điều kiện qua cổng |
+| Stage | Checks | Gate Pass Condition |
 | --- | --- | --- |
-| **Source admission** | Nhánh/commit được bảo vệ, review, policy | Revision đã được phê duyệt |
-| **Environment** | JDK 27, Gradle/Maven versions, toolchain | Đúng bản hỗ trợ |
-| **Dependency resolution** | Lock, checksums/signatures, repository | Graph hợp lệ, không có mismatch |
-| **Compile** | `javac --release 27`, generated source | Không có lỗi compiler |
-| **Static quality** | Formatting, lint, analyzer theo policy | Không có vi phạm blocking |
-| **Unit tests** | Domain logic | Test suite bắt buộc PASS |
-| **Integration tests** | Database, HTTP, queue, TLS, config | Luồng tích hợp quan trọng PASS |
-| **Package** | JAR/image/OCI | Output được tạo đầy đủ |
-| **Artifact validation** | Manifest, entries, class version, runtime, secret scan | Artifact thực sự chạy đúng |
-| **Security** | Vulnerability/secret/license/policy | Không có vi phạm vượt ngưỡng |
-| **Reproducibility** | Rebuild so sánh digest khi bắt buộc | Digest/byte comparison PASS |
-| **Attestation** | SBOM, signature, provenance | Bằng chứng hợp lệ và gắn đúng digest |
-| **Publish** | Upload vào artifact registry bất biến | Có content digest và metadata |
-| **Staging** | Deploy đúng digest, smoke, observability | Trạng thái sức khỏe đạt |
-| **Production approval** | Quyền, thời điểm, policy/approval | Chấp thuận hợp lệ |
-| **Production deployment** | Deploy đúng digest từ staging | Health/SLO đạt, có rollback plan |
+| **Source admission** | Protected branch/commit, review, policy | Revision is approved |
+| **Environment** | JDK 27, Gradle/Maven versions, toolchain | Matches supported versions |
+| **Dependency resolution** | Locks, checksums/signatures, repositories | Valid graph, zero mismatches |
+| **Compile** | `javac --release 27`, generated sources | Zero compiler errors |
+| **Static quality** | Formatting, lint, policy analyzers | Zero blocking violations |
+| **Unit tests** | Domain logic | Required test suite PASS |
+| **Integration tests** | Database, HTTP, queues, TLS, config | Critical integration paths PASS |
+| **Package** | JAR/image/OCI | Complete output produced |
+| **Artifact validation** | Manifest, entries, class version, runtime, secret scan | Artifact actually starts and runs |
+| **Security** | Vulnerability/secret/license/policy | Zero violations above threshold |
+| **Reproducibility** | Rebuild digest comparison when required | Digest/byte comparison PASS |
+| **Attestation** | SBOM, signature, provenance | Valid evidence bound to exact digest |
+| **Publish** | Upload to immutable artifact registry | Content digest and metadata stored |
+| **Staging** | Deploy exact digest, smoke, observability | Health criteria met |
+| **Production approval** | Authorization, window, policy/approval | Valid approval recorded |
+| **Production deployment** | Deploy exact digest from staging | Health/SLO met, rollback plan ready |
 
-Các kiểm tra bảo mật có thể có chính sách **ngăn phát hành**, **yêu cầu duyệt ngoại lệ** hoặc **cảnh báo** tùy rủi ro; cần công bố rõ ai có thẩm quyền ngoại lệ, thời hạn và bằng chứng. Không viết automation “nếu scanner lỗi thì vẫn phát hành để tránh chậm tiến độ” như quy tắc mặc định.
+Security checks can enforce **release blocking**, **exception approval**, or **warnings** by risk tier; clearly document who holds exception authority, expiration windows, and required evidence. Never encode automation saying “if the scanner fails, release anyway to avoid delays” as a default rule.
 
-### 10.2. Pull request không được tự có quyền publish production
+### 10.2. Pull Requests Must Not Hold Production Publish Permissions
 
-Một PR từ fork hoặc nguồn chưa tin cậy có thể sửa script build để chạy mã tùy ý. Vì vậy:
+A PR from a fork or untrusted source can modify build scripts to execute arbitrary code. Therefore:
 
-- Công việc **test PR** không nhận production deploy token, private signing key hoặc secret có quyền rộng.
-- Quyền **publish/release** chỉ cấp cho workflow được bảo vệ, gắn với commit/tag và policy đã duyệt.
-- Không tái sử dụng workspace/cache/outputs không tin cậy làm input trực tiếp cho job privileged mà không kiểm tra.
-- Nếu nền tảng hỗ trợ short-lived identity/OIDC, ưu tiên credential ngắn hạn theo policy thay vì token cố định trong repository.
-- Khóa action/plugin versions và dùng nguồn tải được phê duyệt.
+- **PR validation** jobs must not receive production deploy tokens, private signing keys, or broad secrets.
+- **Publish/release** permissions belong strictly to protected workflows tied to approved commits/tags and policies.
+- Never reuse untrusted workspaces, caches, or outputs directly inside privileged jobs without validation.
+- If your platform supports short-lived identity/OIDC, prefer scoped ephemeral credentials over static repository tokens.
+- Pin action/plugin versions and use approved download sources.
 
-Điều này quan trọng vì **build scripts là code có thể thực thi**, không chỉ dữ liệu cấu hình. Một dependency hoặc plugin độc hại có thể chạy ngay ở bước resolve/build trước khi ứng dụng được đóng gói.
+This matters because **build scripts are executable code**, not inert configuration data. A malicious dependency or plugin can execute as soon as dependency resolution or build runs, long before packaging finishes.
 
-### 10.3. Chỉ build một lần cho cùng release candidate
+### 10.3. Build Once per Release Candidate
 
-Một quy trình có thể có hai loại build:
+A workflow generally has two build types:
 
-1. **Verification builds:** CI trên PR/branch để xác minh commit đang phát triển.
-2. **Release candidate build:** build từ commit đã phê duyệt, tạo artifact được lưu bất biến và gắn digest.
+1. **Verification builds:** CI on PRs/branches validating active development commits.
+2. **Release candidate build:** built from an approved commit, producing an immutable artifact identified by digest.
 
-Sau khi release candidate đã đạt staging, **production nhận chính digest đó**. Không tạo một `release.jar` mới bằng cách chạy `./gradlew build` trong job deploy.
+Once the release candidate passes staging, **production receives that exact digest**. Never build a new `release.jar` by running `./gradlew build` inside the deployment job.
 
-Nếu bắt buộc có quá trình **rebuild độc lập** để xác minh reproducibility, output của rebuild được dùng để **so sánh**, không tự trở thành artifact production khác khi chưa qua cùng cổng release.
+If an **independent rebuild** is required to verify reproducibility, its output is used for **comparison**, not silently substituted as a separate production artifact bypassing release gates.
 
-### 10.4. CI có thể song song hóa nhưng phải giữ phụ thuộc đúng
+### 10.4. Parallelize CI While Preserving Dependencies
 
-Ví dụ:
+Example:
 
 ~~~~text
                  checkout / verify commit
@@ -826,14 +826,14 @@ Ví dụ:
                  staging -> production
 ~~~~
 
-Các job song song không nên cùng **ghi đè một output directory trên shared workspace**. Mỗi job nên có working directory và artifact riêng, rồi tổng hợp bằng cách tải đúng output được gắn SHA/digest. Không cho pipeline dùng “file mới nhất trong thư mục” như cách chọn release.
+Parallel jobs must not **overwrite a shared output directory on a shared workspace**. Each job needs an isolated working directory and artifacts, passing outputs onward explicitly by SHA/digest. Never let a pipeline pick “the newest file in a folder” as the release artifact.
 
-## 11. Ví dụ pipeline mức logic cho Java 27
+## 11. Logical Pipeline Specification Example for Java 27
 
-Ví dụ này không giả vờ là cấu hình chạy được trên mọi CI provider. Nó là **đặc tả độc lập nền tảng** để ánh xạ sang Jenkins/GitHub Actions/GitLab CI/nhà cung cấp khác.
+This example does not pretend to run verbatim on every CI provider. It is a **platform-agnostic specification** to map onto Jenkins, GitHub Actions, GitLab CI, or other providers.
 
 ~~~~yaml
-# Pipeline minh họa - pseudo YAML, KHÔNG phải file provider-specific.
+# Illustrative pipeline - pseudo YAML, NOT provider-specific syntax.
 source:
   trigger: "protected branch or approved release tag"
   revision: "immutable commit SHA"
@@ -868,16 +868,16 @@ production:
   requires: "approval, environment policy, rollback plan"
 ~~~~
 
-Mỗi giá trị dạng text ở trên là **yêu cầu thiết kế**, không phải cú pháp CLI đã được provider thực thi. Khi chuyển thành file CI cụ thể, phải tham khảo tài liệu provider về authentication, artifact passing, job permissions và expression syntax. Không coi pseudo YAML là pipeline đã chạy thành công.
+Each text entry above is a **design requirement**, not executable provider CLI syntax. When translating to a concrete CI file, consult provider docs for authentication, artifact passing, job permissions, and expression syntax. Never treat pseudo YAML as a tested pipeline.
 
-### 11.1. Ví dụ chuỗi lệnh cho Gradle trong job build
+### 11.1. Gradle Command Sequence Example in a Build Job
 
-Giả định:
+Assumptions:
 
-- CI có Java 27 theo build image được kiểm soát.
-- Gradle Wrapper đã được review, version hỗ trợ Java 27.
-- `build.gradle.kts` có Java toolchain 27, `options.release.set(27)`, lock/verification theo policy.
-- `jar` task tạo một JAR và test riêng đã cấu hình.
+- CI runs Java 27 via a controlled build image.
+- Reviewed Gradle Wrapper at a version supporting Java 27.
+- `build.gradle.kts` sets Java toolchain 27, `options.release.set(27)`, and policy locking/verification.
+- `jar` task produces a JAR and tests are configured.
 
 ~~~~text
 java --version
@@ -888,17 +888,17 @@ javac --version
 
 ./gradlew --no-daemon clean build
 
-# Thay bằng tên JAR thật được task jar tạo:
+# Substitute the actual JAR name emitted by the jar task:
 jar --validate --file build/libs/my-service.jar
 jar --list --file build/libs/my-service.jar
 sha256sum build/libs/my-service.jar
 ~~~~
 
-`--no-daemon` làm giảm tái sử dụng daemon giữa các invocation của Gradle nhưng **không tự** tạo một môi trường hermetic hoặc bảo đảm reproducibility; Gradle có thể dùng một daemon tạm thời theo cấu hình JVM. Quan trọng hơn là build image, toolchain, dependency content và artifact checks.
+`--no-daemon` avoids daemon reuse across Gradle invocations, yet **does not by itself** create a hermetic environment or guarantee reproducibility; Gradle may still spawn a temporary daemon per JVM settings. Build image, toolchain, dependency content, and artifact checks matter far more.
 
-### 11.2. Ví dụ chuỗi lệnh cho Maven
+### 11.2. Maven Command Sequence Example
 
-Giả định POM có cấu hình compiler release 27, Maven toolchain nếu cần, plugin versions được quản lý và timestamp ổn định:
+Assuming the POM configures compiler release 27, Maven toolchains if needed, managed plugin versions, and a fixed output timestamp:
 
 ~~~~text
 mvn --version
@@ -909,28 +909,28 @@ jar --list --file target/my-service-1.4.2.jar
 sha256sum target/my-service-1.4.2.jar
 ~~~~
 
-`mvn verify` chỉ thực thi các plugin/goals đã được bind vào lifecycle. Nó **không tự sinh SBOM, provenance, scan dependency, ký JAR hoặc deploy** trừ khi POM/CI đã cấu hình những nhiệm vụ ấy.
+`mvn verify` executes only plugins/goals bound to the lifecycle. It **does not automatically generate SBOMs, provenance, dependency scans, JAR signatures, or deployments** unless configured in the POM/CI.
 
-### 11.3. Kiểm tra gói đúng với runtime, không chỉ compile
+### 11.3. Test the Packaged Artifact Against the Real Runtime, Not Just Compilation
 
-Nếu đóng gói bằng fat JAR, hãy thử chạy **chính fat JAR**, không chỉ chạy class trực tiếp từ IDE. Nếu dùng thin JAR, thử với **classpath runtime đã phân phối**. Nếu dùng `jlink` image, chạy chính `bin/java` trong image ấy. Nếu dùng OCI image, thử **OCI image digest cuối** trong môi trường staging.
+If packaging a fat JAR, run **the fat JAR itself**, not classes directly from an IDE. If using a thin JAR, test with the **distributed runtime classpath**. If building a `jlink` image, run **`bin/java` inside that image**. If building an OCI image, test the **final OCI image digest** in staging.
 
-Một smoke test có thể kiểm tra:
+A smoke test can verify:
 
-- JVM feature version là 27 theo hợp đồng.
-- Ứng dụng khởi động đúng entry point.
-- Configuration/secret được inject đúng nhưng không xuất hiện trong log.
-- Readiness/health endpoint phản hồi phù hợp.
-- Đường database/queue quan trọng kết nối được trong môi trường test.
-- Shutdown và restart không làm hỏng dữ liệu.
+- JVM feature version equals 27 per contract.
+- App launches via its intended entry point.
+- Configuration/secrets inject cleanly without leaking into logs.
+- Readiness/health endpoints respond as expected.
+- Critical database/queue paths connect in the test environment.
+- Shutdown and restarts do not corrupt data.
 
-Một lệnh `java --version` chỉ xác định JVM ở shell hiện tại; container hoặc process launcher vẫn có thể sử dụng một JVM khác. Cần xác minh **runtime thật của process chạy ứng dụng**.
+Running `java --version` only checks the JVM on the current shell; a container or process launcher can still invoke a different JVM. Always verify the **actual runtime of the running application process**.
 
-## 12. Phát hành bất biến: version string, digest và release manifest
+## 12. Immutable Releases: Version Strings, Digests, and Release Manifests
 
-### 12.1. Version giúp con người, digest định danh bytes
+### 12.1. Versions Are for Humans; Digests Identify Bytes
 
-Giả sử release có version `1.4.2`. Cùng tên version có thể được dùng cho nhiều định dạng:
+Suppose release `1.4.2` ships in multiple formats:
 
 ~~~~text
 my-service-1.4.2.jar                 SHA256=H1
@@ -938,11 +938,11 @@ my-service:1.4.2 (OCI tag)          digest=H2
 my-service-1.4.2-linux-x64.tar.gz    SHA256=H3
 ~~~~
 
-**H1, H2, H3 thường khác nhau.** Tag `1.4.2` của container image có thể bị thay đổi nếu registry không áp dụng chính sách immutable tags; digest `sha256:...` định danh content cụ thể. Với môi trường cần độ tin cậy, deploy theo **digest** và dùng version/tag làm metadata có thể tra cứu.
+**H1, H2, and H3 will normally differ.** A container tag `1.4.2` can be overwritten if the registry lacks immutable tag policies; `sha256:...` digests identify exact byte content. For high-reliability environments, deploy by **digest** and keep versions/tags as searchable metadata.
 
-### 12.2. Release manifest có thể dùng làm hồ sơ phát hành
+### 12.2. Release Manifest as a Release Record
 
-Ví dụ JSON về một release **minh họa**:
+Illustrative JSON for a **sample release**:
 
 ~~~~json
 {
@@ -979,91 +979,91 @@ Ví dụ JSON về một release **minh họa**:
 }
 ~~~~
 
-Đây **không phải một release manifest chuẩn bắt buộc của JDK**; tên trường do dự án định nghĩa. Các giá trị uppercase là placeholder, phải được thay bằng **định danh/hash thực sự** khi sinh bản ghi. Nếu cần chống sửa metadata, ký **manifest hoặc attestation** và giữ chúng trong hệ thống đáng tin.
+This is **not a mandatory JDK release manifest standard**; field names are project-defined. Uppercase values are placeholders that must be replaced with **real identifiers/hashes** when generating a record. To protect against metadata tampering, sign the **manifest or attestation** and store it in a trusted system.
 
-Lưu ý: file JSON metadata có thể chứa timestamp/run ID riêng và **không nhất thiết tái lập từng byte** với JAR. Hãy phân biệt **build artifact** cần reproducible với **release record** được sinh tại thời điểm phát hành. Nếu mục tiêu là tái lập metadata, các trường ngẫu nhiên và thời gian động cũng phải được đưa vào quy trình input chuẩn hóa.
+Note: a JSON metadata file may include its own timestamp or run ID and **need not be byte-for-byte reproducible** with the JAR. Distinguish the reproducible **build artifact** from the **release record** emitted at release time. If metadata itself must be reproducible, random fields and dynamic timestamps must also follow normalized input rules.
 
-### 12.3. Không sửa release artifact đã publish
+### 12.3. Never Modify Published Release Artifacts
 
-Một chính sách publication tốt:
+Good publication policy:
 
-- Artifact repository phải hỗ trợ **immutability hoặc write-once policy** cho release.
-- Không cho phép overwrite một coordinate version/digest đã phát hành.
-- Tách `SNAPSHOT`/nightly artifacts khỏi releases ổn định.
-- Gắn release metadata, SBOM và provenance với đúng artifact digest.
-- Khi có bản sửa lỗi, phát hành **version mới**; không thay bytes dưới version cũ.
-- Quy định retention và khôi phục bản cũ phục vụ rollback.
+- Artifact repositories must enforce **immutability or write-once policies** for releases.
+- Prohibit overwriting a published version/digest coordinate.
+- Separate `SNAPSHOT`/nightly artifacts from stable releases.
+- Bind release metadata, SBOM, and provenance to the exact artifact digest.
+- For fixes, publish a **new version**; never swap bytes under an old version.
+- Define retention and retrieval for prior versions to support rollback.
 
-Một repository có tính bất biến ở tầng artifact cũng cần quyền xóa/retention được kiểm soát. Nếu người vận hành có thể xóa mọi bản cũ, rollback vẫn có thể thất bại dù không có quyền overwrite.
+Immutability at the overwrite level also requires controlled deletion/retention permissions. If operators can purge all prior versions, rollback can still fail even when overwrites are blocked.
 
-## 13. OCI image và triển khai bằng digest
+## 13. OCI Images and Digest-Based Deployment
 
-Trong hệ thống Java server, một OCI container image thường gồm:
+In server-side Java systems, an OCI container image typically comprises:
 
-- Base runtime image (JRE/JDK image hoặc custom runtime).
-- JAR và resource đã được CI xây dựng.
-- Metadata về entry point, working directory, user, environment.
-- Các layer và manifest theo image format.
+- Base runtime image (JRE/JDK or custom runtime).
+- CI-built JAR and resources.
+- Entrypoint, working directory, user, and environment metadata.
+- Image layers and manifests per OCI format.
 
-### 13.1. Khóa base image bằng digest
+### 13.1. Pin Base Images by Digest
 
-Ví dụ **mẫu Dockerfile minh họa**, không thể build nguyên vẹn vì digest được để placeholder:
+**Illustrative Dockerfile template**, unbuildable as-is due to the placeholder digest:
 
 ~~~~dockerfile
-# Chọn image runtime Java 27 được phê duyệt cho OS/architecture đích.
-# Trong Dockerfile thật, thay FULL_BASE_DIGEST bằng digest SHA-256 hợp lệ.
+# Select an approved Java 27 runtime image for target OS/architecture.
+# In a real Dockerfile, replace FULL_BASE_DIGEST with a valid SHA-256 digest.
 FROM approved-registry.example.test/runtime/java27@sha256:FULL_BASE_DIGEST
 
 WORKDIR /app
 COPY my-service.jar /app/my-service.jar
 
-# Base image phải cung cấp user phù hợp hoặc định nghĩa user theo policy.
+# Base image must provide a matching user or define one per policy.
 USER 10001
 
 ENTRYPOINT ["java", "-jar", "/app/my-service.jar"]
 ~~~~
 
-**Lưu ý:** Đây là ví dụ cấu trúc, không phải image đã được kiểm chứng chạy được trên mọi Linux distribution. Phải xác minh base image có binary `java`, UID 10001 có thể thực thi và đọc file, chính sách filesystem/CA certs và khả năng tương thích libc/architecture khi cần.
+**Note:** This is a structural example, not an image verified on every Linux distribution. Verify the base image supplies `java`, UID 10001 can read and execute the files, filesystem/CA cert policies hold, and libc/architecture match.
 
-Khóa `FROM` theo digest giải quyết rủi ro **tag bị thay đổi giữa các lần build**; nhưng **không tự** khiến image hoàn toàn reproducible. Timestamp, image builder, compression, build args, labels, metadata, multi-platform manifest và layer generation vẫn có thể tạo digest khác nhau.
+Pinning `FROM` by digest eliminates **tag drift between builds**, yet **does not automatically** make the image fully reproducible. Timestamps, image builders, compression, build args, labels, metadata, multi-platform manifests, and layer construction can still produce different digests.
 
-### 13.2. Phân biệt digest manifest và digest layer
+### 13.2. Distinguishing Manifest Digests from Layer Digests
 
-OCI image gồm nhiều đối tượng content-addressed. Digest của **image manifest** thường là thứ dùng để tham chiếu bản image cần deploy; với multi-platform image index, digest index khác digest manifest cho một platform cụ thể.
+OCI images consist of multiple content-addressed objects. The **image manifest digest** typically identifies the deployable image; for multi-platform image indexes, the index digest differs from each platform-specific manifest digest.
 
-Vì vậy:
+Therefore:
 
-- Lưu **URI + digest** do registry trả về sau publish.
-- Khi deploy, nền tảng phải resolve đúng platform (ví dụ linux/amd64 hoặc linux/arm64).
-- Kiểm tra provenance/attestation nói rõ subject là **index hay platform manifest** theo policy.
-- Không chỉ lấy checksum của JAR rồi gọi đó là digest của container image.
+- Record the **URI + digest** returned by the registry upon publish.
+- At deploy time, ensure the platform resolves the right architecture (e.g., `linux/amd64` or `linux/arm64`).
+- Check whether provenance/attestations specify the **index or platform manifest** as subject per policy.
+- Never take the JAR's checksum and call it the container image digest.
 
-### 13.3. Không ghi secrets vào build args hoặc image layers
+### 13.3. Never Put Secrets in Build Args or Image Layers
 
-Secrets nên được cấp **lúc runtime** qua secret manager/secret store, hoặc qua cơ chế build secret chuyên dụng khi thật sự cần trong build. Tránh đưa secret vào:
+Supply secrets **at runtime** via a secret manager/store, or via dedicated build-secret mechanisms only when strictly needed during build. Avoid putting secrets into:
 
 ~~~~text
 Dockerfile ENV SECRET=...
 Dockerfile ARG PASSWORD=...
 RUN echo "$TOKEN" > file
-Application resource chứa production password
+Application resources containing production passwords
 ~~~~
 
-Ngay cả khi xóa file trong một layer sau đó, nội dung có thể còn nằm trong những layer trước. **Không** xây image có secret rồi mong xóa ở bước cuối là đủ.
+Even if a file is deleted in a subsequent layer, its contents remain in earlier layers. **Never** bake a secret into an image assuming a final cleanup step erases it.
 
-### 13.4. Không nhất thiết nên dùng full JDK trên production
+### 13.4. A Full JDK Is Not Always Needed in Production
 
-Với một dịch vụ đã được kiểm thử, có thể dùng:
+For a tested service, options include:
 
-- Runtime image Java 27 đã được quản trị và vá lỗi.
-- Custom `jlink` runtime image theo module graph.
-- Full JDK nếu nghiệp vụ/diagnostics có lý do rõ và được policy cho phép.
+- A managed, patched Java 27 runtime image.
+- A custom `jlink` runtime image matched to the module graph.
+- A full JDK when operational/diagnostic requirements justify it and policy permits.
 
-Lựa chọn runtime ảnh hưởng kích thước, module có sẵn, diagnostics, certificate store và khả năng cập nhật bảo mật. Không bỏ những module JDK mà framework cần chỉ để giảm vài MB rồi phát hành mà không chạy integration/smoke test.
+Runtime choice affects size, available modules, diagnostics, certificate stores, and security patching. Never strip JDK modules needed by your framework just to save a few MB without running full integration and smoke tests.
 
-## 14. Promote staging → production mà không build lại
+## 14. Promoting Staging → Production Without Rebuilding
 
-Mục tiêu promotion:
+Promotion goal:
 
 ~~~~text
 CI Build
@@ -1079,48 +1079,48 @@ CI Build
   digest H      digest H
 ~~~~
 
-Điều gì **có thể thay đổi** giữa staging và production:
+What **may change** between staging and production:
 
-- Endpoint/hostname/database URL.
-- Số instance và resource limits.
-- Secret/credential.
-- Feature flags theo chính sách.
+- Endpoints, hostnames, database URLs.
+- Instance counts and resource limits.
+- Secrets and credentials.
+- Policy-governed feature flags.
 - Network policies, ingress/TLS, autoscaling.
 
-Điều gì **không nên thay đổi**:
+What **must not change**:
 
-- Bytes của JAR/container image đã được phê duyệt.
-- Source revision/commit và dependency graph của artifact.
+- Bytes of the approved JAR/container image.
+- Source revision/commit and dependency graph of the artifact.
 - Attestation subject digest.
 
-### 14.1. Deployment record cần ghi gì?
+### 14.1. What Should a Deployment Record Capture?
 
-| Trường | Ví dụ về ý nghĩa |
+| Field | Example Meaning |
 | --- | --- |
 | Environment | staging / production |
-| Artifact reference | URI không mutable hoặc URI + digest |
+| Artifact reference | Immutable URI or URI + digest |
 | Source revision | Commit SHA |
-| Release version | Ví dụ 1.4.2 |
-| Approval | Người/quy trình/policy đã phê duyệt |
-| Deployment time | Thời điểm deploy, không phải embedded build timestamp |
-| Config revision | Phiên bản cấu hình và feature flags liên quan |
-| Migration revision | Version schema/đường nâng cấp database |
-| Health outcome | Readiness, smoke tests, metrics và kết quả rollout |
+| Release version | e.g., 1.4.2 |
+| Approval | Approving person/process/policy |
+| Deployment time | Deploy timestamp, not an embedded build timestamp |
+| Config revision | Config and feature-flag revision |
+| Migration revision | Database schema version / upgrade path |
+| Health outcome | Readiness, smoke tests, metrics, and rollout status |
 
-Vì artifact và cấu hình môi trường là **hai đầu vào độc lập**, việc rollback có thể cần khôi phục **cả deployment config** hoặc đưa cấu hình về trạng thái tương thích. Chỉ thay JAR về bản trước có thể không đủ.
+Because the artifact and environment config are **two independent inputs**, rollback may require reverting **deployment config as well** or moving config to a compatible state. Swapping only the JAR back may not suffice.
 
-### 14.2. Lý do không rebuild khi deploy
+### 14.2. Why Not Rebuild at Deploy Time?
 
-Giả sử:
+Suppose:
 
 ~~~~text
 Staging: build commit S -> JAR hash H1 -> tests PASS
 Prod:    build commit S -> JAR hash H2 -> deploy
 ~~~~
 
-Nếu **H1 != H2**, kiểm thử staging không còn trực tiếp áp dụng cho bytes đang chạy ở production. Ngay cả khi hash trùng, quy trình rebuild làm tăng bề mặt rủi ro và sự phức tạp.
+If **H1 != H2**, staging tests no longer apply directly to the bytes running in production. Even when hashes match, rebuilding widens risk surface and complexity.
 
-Phương án đúng:
+The right pattern:
 
 ~~~~text
 Build commit S -> artifact digest H
@@ -1132,87 +1132,87 @@ Build commit S -> artifact digest H
        production deploy artifact H
 ~~~~
 
-Tổ chức có thể thêm bước **rebuild độc lập để kiểm chứng** với output H2, nhưng production vẫn triển khai artifact H đã được phê duyệt hoặc một artifact được xác minh theo quy trình release cụ thể.
+An organization can add an **independent verification rebuild** producing `H2`, while production still deploys the approved artifact `H` or an artifact verified under a defined release workflow.
 
-### 14.3. Gated approval không thay bảo mật kỹ thuật
+### 14.3. Gated Approval Does Not Replace Technical Controls
 
-Một nút “Approve” do một người bấm không thay cho:
+Clicking a manual “Approve” button does not substitute for:
 
-- Kiểm tra đúng environment và immutable digest.
-- Quyền publish/deploy tách biệt.
-- Chữ ký/provenance verification.
-- Audit logs và lịch sử rollback.
-- Chính sách release windows và segregation of duties nếu cần.
+- Enforcing exact environments and immutable digests.
+- Separating publish and deploy permissions.
+- Signature and provenance verification.
+- Audit logs and rollback history.
+- Release windows and segregation of duties where required.
 
-Ngược lại, một workflow tự động có đủ các policy này có thể cho phép phát hành có kiểm soát mà không cần approval thủ công cho mọi lần deploy, tùy yêu cầu tổ chức.
+Conversely, an automated workflow enforcing all these policies can support controlled releases without manual clicks on every deploy, depending on organizational requirements.
 
-## 15. Rollout, health checks và rollback
+## 15. Rollout, Health Checks, and Rollback
 
-### 15.1. Ba chiến lược rollout thường gặp
+### 15.1. Three Common Rollout Strategies
 
-| Cách triển khai | Cách hoạt động | Ưu điểm | Cần kiểm soát |
+| Strategy | How It Works | Pros | Must Control |
 | --- | --- | --- | --- |
-| **Rolling update** | Thay dần từng instance/pod | Ít cần môi trường song song | Capacity, readiness, tương thích cũ/mới |
-| **Blue/green** | Hai môi trường chạy song song, chuyển traffic | Có đường quay lại nhanh | DB/schema, session state, chi phí gấp đôi |
-| **Canary** | Triển khai ít traffic rồi tăng dần | Quan sát rủi ro trước khi rollout toàn bộ | Routing, metrics, threshold, tự động dừng |
+| **Rolling update** | Replaces instances/pods incrementally | Minimal parallel infrastructure needed | Capacity, readiness, old/new compatibility |
+| **Blue/green** | Two parallel environments; switch traffic | Fast traffic cutover/revert | DB/schema, session state, double capacity cost |
+| **Canary** | Sends small traffic slice first, scales up gradually | Observes risk before full rollout | Routing, metrics, thresholds, auto-halt |
 
-Không có chiến lược nào loại bỏ hoàn toàn rủi ro. Với một thao tác dữ liệu **không tương thích ngược**, rollback binary có thể không khôi phục dữ liệu đã thay đổi.
+No strategy eliminates all risk. For **backward-incompatible data changes**, rolling back the binary alone cannot restore altered data.
 
-### 15.2. Health check đúng nghĩa
+### 15.2. Meaningful Health Checks
 
-Nên phân biệt:
+Distinguish:
 
-- **Liveness:** process có ở trạng thái cần được restart hay không?
-- **Readiness:** instance đã sẵn sàng **nhận traffic** chưa?
-- **Startup:** ứng dụng có cần thêm thời gian khởi tạo trước khi liveness xử lý?
-- **Smoke test nghiệp vụ:** một số luồng hoạt động thực sự đúng (ví dụ đọc dữ liệu mẫu, ghi vào môi trường test).
+- **Liveness:** is the process in a state requiring restart?
+- **Readiness:** is the instance ready to **receive traffic**?
+- **Startup:** does the app need extra initialization time before liveness runs?
+- **Business smoke tests:** verifying real core flows (e.g., sample read, test-environment write).
 
-Không định nghĩa một readiness endpoint luôn trả `200 OK` ngay cả khi database và dependency bắt buộc không thể truy cập, nếu việc đó làm traffic đến ứng dụng không phục vụ được. Ngược lại, **không ép liveness phụ thuộc vào mỗi lỗi thoáng qua của downstream** khiến hệ thống liên tục restart vô ích.
+Never define a readiness endpoint that always returns `200 OK` even when required databases or dependencies are unreachable, if doing so routes traffic to broken instances. Conversely, **never couple liveness to transient downstream blips** that would cause pointless cascading restarts.
 
-### 15.3. Rollback an toàn với database migration
+### 15.3. Safe Rollback with Database Migrations
 
-Giả sử bản v1 dùng cột `customer_name`, còn v2 muốn đổi thành `full_name`. Một migration xóa ngay cột cũ có thể làm v1 không chạy được khi rollback.
+Suppose v1 uses `customer_name` and v2 renames it to `full_name`. A migration dropping the old column immediately breaks v1 on rollback.
 
-Phương pháp thường dùng là **expand–migrate–contract**:
+The standard pattern is **expand–migrate–contract**:
 
-1. **Expand:** thêm cấu trúc mới nhưng vẫn giữ đường cũ.
-2. **Migrate:** triển khai code đọc/ghi tương thích, chuyển dữ liệu dần dần.
-3. **Verify:** xác nhận tính đầy đủ và sự tương thích trong giai đoạn cùng chạy v1/v2.
-4. **Contract:** chỉ xóa cấu trúc cũ sau khi rollback window kết thúc và mọi consumer đã cập nhật.
+1. **Expand:** add the new structure while retaining the old path.
+2. **Migrate:** deploy dual-compatible read/write code and backfill data incrementally.
+3. **Verify:** confirm completeness and compatibility while v1/v2 coexist.
+4. **Contract:** drop the old structure only after the rollback window closes and all consumers are updated.
 
-**Không** tự động chạy một database migration có tính phá hủy trong bước production deploy chỉ vì artifact Java vượt qua unit tests. Migration cần quy trình backup/recovery, compatibility review và chính sách rollback rõ.
+**Never** run destructive database migrations automatically during production deploy solely because the Java artifact passed unit tests. Migrations require backup/recovery plans, compatibility reviews, and explicit rollback policies.
 
-### 15.4. Khi nào nên dừng canary?
+### 15.4. When to Halt a Canary?
 
-Đặt ngưỡng **trước khi deploy**:
+Set thresholds **before deploying**:
 
 - Error rate, HTTP 5xx, exception rate.
-- Latency p95/p99 theo traffic.
-- JVM heap/GC pause, thread pools, saturation.
-- Database connection pool và timeout.
-- Business metrics quan trọng như số đơn thành công.
+- Traffic-adjusted p95/p99 latency.
+- JVM heap/GC pauses, thread pools, saturation.
+- Database connection pools and timeouts.
+- Critical business metrics such as successful order count.
 
-Một canary có số request quá ít có thể không đủ độ tin cậy để kết luận an toàn. Nếu thiếu dữ liệu, policy nên xác định nên **giữ ở canary, tạm dừng hay rollback**, không mặc định tăng traffic.
+A canary receiving too few requests lacks statistical confidence. When data is sparse, policy should define whether to **hold the canary, pause, or roll back**, never blindly ramping traffic up.
 
-### 15.5. Quy trình rollback có thể diễn tập
+### 15.5. A Rehearsable Rollback Runbook
 
-Một runbook thực tế cần:
+A practical runbook covers:
 
-1. Xác định bản đang chạy qua **digest**, không chỉ qua tag `latest`.
-2. Xác định digest bản trước được chấp thuận và còn trong repository.
-3. Kiểm tra database/config có còn tương thích với bản cũ không.
-4. Chuyển deployment về digest trước hoặc chuyển traffic về blue environment theo công cụ của tổ chức.
-5. Xác minh readiness, business smoke tests, metrics.
-6. Ghi lại thời điểm, người/quy trình thực hiện và nguyên nhân.
-7. Phân tích root cause sau sự cố, không xóa bằng chứng cần thiết.
+1. Identify the running version by **digest**, not just `latest`.
+2. Identify the prior approved digest still available in the repository.
+3. Verify database/config remain compatible with the older version.
+4. Revert deployment to the prior digest or shift traffic back to blue using org tooling.
+5. Verify readiness, business smoke tests, and metrics.
+6. Record timestamp, operator/workflow, and root reason.
+7. Conduct post-incident root-cause analysis without destroying evidence.
 
-**Không đưa vào runbook một lệnh xóa database hoặc hủy container hàng loạt không kiểm soát** chỉ để “quay về bản cũ”. Các thao tác rollback có thể ảnh hưởng dữ liệu, traffic và dịch vụ ngoài nên cần kế hoạch cụ thể.
+**Never include reckless database wipes or mass container deletions in a runbook** just to “get back to the old version”. Rollbacks touching data, traffic, and external systems require concrete plans.
 
-## 16. Ví dụ Java 27: xác minh digest của file artifact
+## 16. Java 27 Example: Streaming Artifact Digest Verification
 
-Ngoài lệnh `sha256sum` trên Linux/macOS và `Get-FileHash` trên PowerShell, Java SE 27 có `MessageDigest`, `Files` và `HexFormat` để tính SHA-256 theo luồng mà không phải tải toàn bộ JAR vào RAM.
+Besides `sha256sum` on Linux/macOS and `Get-FileHash` on PowerShell, Java SE 27 provides `MessageDigest`, `Files`, and `HexFormat` to compute SHA-256 in a streaming fashion without loading an entire JAR into RAM.
 
-Chương trình tự chứa dưới đây có thể lưu thành `ArtifactDigestVerifier.java`:
+The self-contained program below can be saved as `ArtifactDigestVerifier.java`:
 
 ~~~~java
 import java.io.IOException;
@@ -1272,74 +1272,74 @@ public final class ArtifactDigestVerifier {
 }
 ~~~~
 
-Ví dụ biên dịch và sử dụng với một file JAR **đã có**:
+Example compilation and execution against an **existing** JAR file:
 
 ~~~~text
 javac --release 27 ArtifactDigestVerifier.java
 java ArtifactDigestVerifier path/to/my-service.jar ACTUAL_64_HEX_SHA256
 ~~~~
 
-`ACTUAL_64_HEX_SHA256` là placeholder, không phải một checksum hợp lệ. Trong pipeline thật, **expected digest phải đến từ nguồn tin cậy**, ví dụ release manifest/attestation đã được ký hoặc registry với cơ chế bảo mật phù hợp. Nếu expected digest được tính từ chính file vừa tải trong cùng bước rồi so lại ngay, kiểm tra này **không xác minh được nguồn gốc file**.
+`ACTUAL_64_HEX_SHA256` is a placeholder, not a valid checksum. In a real pipeline, the **expected digest must come from a trusted source**, such as a signed release manifest/attestation or a secured registry. If the expected digest is computed from the freshly downloaded file in the same step and compared immediately, the check **proves nothing about file origin**.
 
-Chương trình kiểm tra **bytes của file**. Nó **không** kiểm tra chữ ký, dependency vulnerability, tính hợp lệ của JAR hoặc runtime compatibility. Các cổng kiểm tra ấy vẫn cần thiết.
+This program checks **file bytes only**. It does **not** verify signatures, dependency vulnerabilities, JAR validity, or runtime compatibility. Those gates remain essential.
 
-### 16.1. Vì sao dùng streaming?
+### 16.1. Why Use Streaming?
 
-JAR/installer/container layer có thể rất lớn. `Files.readAllBytes(path)` sẽ cần đủ bộ nhớ để tải file vào một mảng; với file lớn có thể gây áp lực heap. Dùng `Files.newInputStream` và buffer cố định giúp bộ nhớ tạm của phép tính digest **gần như không phụ thuộc kích thước artifact**.
+JARs, installers, and container layers can be huge. `Files.readAllBytes(path)` allocates memory to load the entire file into an array, risking heap pressure on large files. Using `Files.newInputStream` with a fixed buffer keeps digest memory overhead **virtually independent of artifact size**.
 
-### 16.2. Cần xử lý sai checksum theo hướng fail closed
+### 16.2. Handle Checksum Mismatches Fail-Closed
 
-Nếu SHA-256 không khớp:
+If SHA-256 mismatches:
 
-1. Dừng bước publish/deploy đang dùng file đó.
-2. Ghi nhận đường dẫn/URI, expected digest và actual digest một cách có kiểm soát.
-3. Kiểm tra có nhầm platform, version, tên file hoặc cơ chế ký/post-processing không.
-4. Nếu không có giải thích phù hợp, điều tra artifact repository, CI inputs và khả năng can thiệp chuỗi cung ứng.
-5. Chỉ thực hiện lại quá trình kiểm chứng khi đã xác định nguồn artifact đáng tin.
+1. Halt the publish/deploy step using that file.
+2. Log the path/URI, expected digest, and actual digest in a controlled way.
+3. Check for mixed-up platforms, versions, filenames, or signing/post-processing steps.
+4. If unexplained, investigate the artifact repository, CI inputs, and possible supply-chain tampering.
+5. Re-run verification only after confirming a trusted artifact source.
 
-**Không** “sửa” bằng cách tự cập nhật expected digest cho khớp file đang có trong cùng job deploy, vì điều đó loại bỏ ý nghĩa của kiểm tra.
+**Never** “fix” a mismatch by updating the expected digest inside the deploy job to match the file on disk—doing so defeats the check entirely.
 
-## 17. Ma trận xử lý sự cố trong pipeline Java 27
+## 17. Java 27 Pipeline Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra/sửa |
+| Symptom | Possible Cause | Investigation / Fix |
 | --- | --- | --- |
-| CI không tìm thấy JDK 27 | Chưa cài JDK hoặc resolver/toolchain sai | Kiểm tra JDK installation, Gradle `javaToolchains`/Maven toolchains |
-| Compiler báo `release version 27 not supported` | `javac` thực tế quá cũ | Chọn JDK 27 và compiler release thống nhất |
-| Gradle daemon lỗi trên JDK 27 | Gradle cũ hoặc plugin không tương thích | Dùng Gradle 9.8+ phù hợp, review plugin matrix |
-| Hai JAR từ cùng commit có SHA-256 khác | Timestamp, file order, random metadata, dependency/tool khác | So sánh archive entries, manifest, build inputs |
-| Maven `outputTimestamp` đã đặt mà JAR vẫn khác | Plugin sinh file không deterministic hoặc không hỗ trợ | Kiểm tra plugin versions và generated sources/resources |
-| Dependency checksum không khớp | Artifact thay đổi hoặc metadata sai | Dừng, xác minh nguồn và review verification metadata |
-| CI “tự sửa” lockfile khi chạy | Build step có quyền cập nhật dependency resolution | Tách lock update ra PR được review |
-| `jar --validate` báo lỗi | Entry trùng, đường dẫn không hợp lệ, multi-release API inconsistency | Sửa packaging task, không bỏ qua lỗi |
-| `java -jar` báo `no main manifest attribute` | Manifest không có `Main-Class` | Cấu hình entry point đúng |
-| `NoClassDefFoundError` sau deploy | Thin JAR thiếu runtime dependency hoặc module | Kiểm tra classpath/module path và phân phối |
-| `UnsupportedClassVersionError` | Runtime JVM cũ hơn class-file target | Chạy Java 27 hoặc rebuild theo đúng hợp đồng support |
-| Custom jlink image thiếu module | Module graph/reflective/service dependencies không đủ | Kiểm tra `jdeps`, service loading và integration tests |
-| Container build có digest mới mỗi lần | Base tag đổi, OCI metadata/layers không ổn định | Pin base digest, builder/toolchain, so sánh manifest/layers |
-| Attestation signature hợp lệ nhưng build bị từ chối | Builder/repo/source không nằm trong allowlist | Kiểm tra release policy và subject digest |
-| Staging PASS nhưng production khác behavior | Config, secret, data/schema hoặc resource khác | So sánh environment contract, smoke tests và observability |
-| Prod deploy nhầm artifact | Chọn theo tag mutable hoặc latest filename | Promote theo URI + digest cố định |
-| Rollback binary lỗi | Schema/config mới không tương thích bản cũ | Expand–contract migrations, kiểm tra runbook |
-| CI quét secret phát hiện token trong JAR | File resource/config bị đóng gói nhầm | Loại khỏi artifact, thu hồi/rotate credential bị lộ |
-| Build hợp lệ nhưng thiếu SBOM | Chưa cấu hình generation/bind metadata | Tạo SBOM cho đúng resolved runtime graph |
-| CI scan không chạy do provider lỗi | Job bị skip hoặc lỗi nền tảng | Cổng bắt buộc phải fail closed theo policy |
+| CI cannot find JDK 27 | JDK not installed or wrong resolver/toolchain | Inspect JDK installation, Gradle `javaToolchains`/Maven toolchains |
+| Compiler reports `release version 27 not supported` | Actual `javac` is too old | Align JDK 27 and compiler release consistently |
+| Gradle daemon fails on JDK 27 | Outdated Gradle or incompatible plugin | Use Gradle 9.8+ as compatible, review plugin matrix |
+| Two JARs from same commit have different SHA-256 | Timestamps, file order, random metadata, differing deps/tools | Compare archive entries, manifest, build inputs |
+| Maven `outputTimestamp` set yet JARs still differ | Non-deterministic or unsupported plugin | Check plugin versions and generated sources/resources |
+| Dependency checksum mismatch | Artifact changed or stale verification metadata | Halt, verify source, review verification metadata |
+| CI “auto-updates” lockfile during run | Build step allowed to alter dependency resolution | Isolate lock updates into reviewed PRs |
+| `jar --validate` fails | Duplicate entries, invalid paths, multi-release API inconsistency | Fix packaging task; never ignore errors |
+| `java -jar` reports `no main manifest attribute` | Manifest lacks `Main-Class` | Configure entry point properly |
+| `NoClassDefFoundError` after deploy | Thin JAR missing runtime dependency or module | Check classpath/module path and distribution |
+| `UnsupportedClassVersionError` | Runtime JVM older than class-file target | Run Java 27 or rebuild under proper support contract |
+| Custom `jlink` image missing module | Incomplete module graph, reflection, or service deps | Check `jdeps`, service loading, and integration tests |
+| Container build yields new digest every run | Mutable base tag, unstable OCI metadata/layers | Pin base digest, builder/toolchain; diff manifests/layers |
+| Valid attestation signature rejected | Builder/repo/source not on allowlist | Check release policy and subject digest |
+| Staging PASS yet production behaves differently | Differing config, secrets, data/schema, or resources | Compare environment contracts, smoke tests, observability |
+| Prod deployed wrong artifact | Selected by mutable tag or `latest` filename | Promote via immutable URI + digest |
+| Binary rollback fails | New schema/config incompatible with old version | Expand–contract migrations, verify runbook |
+| CI secret scan finds token in JAR | Resource/config file packaged by mistake | Strip from artifact, revoke/rotate exposed credential |
+| Build passes yet SBOM missing | Generation/metadata binding unconfigured | Generate SBOM for resolved runtime graph |
+| CI scan skipped due to provider error | Job skipped or platform error | Mandatory gates must fail closed per policy |
 
-## 18. Bài tập và tiêu chí chấp nhận
+## 18. Exercises and Acceptance Criteria
 
-### 18.1. Bài tập A — Hai lần build cùng một artifact
+### 18.1. Exercise A — Building the Same Artifact Twice
 
-1. Chọn một project Java 27 có `jar` task hoặc Maven `package`.
-2. Khóa commit, JDK distribution, build tool và các dependencies.
-3. Bật cấu hình reproducible archives/timestamp phù hợp.
-4. Build sạch trong workspace A, tính SHA-256 của JAR.
-5. Build sạch độc lập trong workspace B từ **cùng commit** và cùng môi trường đã công bố.
-6. So sánh SHA-256, liệt kê entry và phân tích sai khác nếu có.
+1. Pick a Java 27 project with a `jar` task or Maven `package`.
+2. Pin commit, JDK distribution, build tool, and dependencies.
+3. Enable appropriate reproducible archive/timestamp settings.
+4. Clean-build in workspace A and record the JAR's SHA-256.
+5. Clean-build independently in workspace B from the **exact same commit** and declared environment.
+6. Compare SHA-256 digests, list entries, and diagnose any divergence.
 
-**Tiêu chí đạt:** hai artifact có cùng digest; mọi input quan trọng được ghi lại. Nếu không đạt, phải nêu **nguyên nhân xác định được**, không chỉ xóa output rồi thử lại đến khi may mắn khớp.
+**Acceptance criteria:** both artifacts share the same digest; all critical inputs are documented. If they differ, state the **identifiable root cause** rather than deleting outputs and retrying until luck strikes.
 
-### 18.2. Bài tập B — Phân biệt nguồn artifact
+### 18.2. Exercise B — Distinguishing Artifact Provenance
 
-Chuẩn bị ba file trong môi trường test:
+Prepare three files in a test environment:
 
 ~~~~text
 app-verified.jar       digest H1
@@ -1347,101 +1347,101 @@ app-rebuilt.jar        digest H2
 app-tampered.jar       digest H3
 ~~~~
 
-Chỉ file `app-verified.jar` có digest khớp release manifest đáng tin. Kiểm thử bước deploy:
+Only `app-verified.jar` matches the trusted release manifest digest. Test the deploy gate:
 
-- Nhận `H1` thì được phép tiếp tục sau các policy khác.
-- Nhận `H2` khác `H1` thì từ chối dù cùng version string.
-- Nhận `H3` thì từ chối và tạo cảnh báo.
+- Receiving `H1` proceeds once other policies pass.
+- Receiving `H2` differing from `H1` fails despite identical version strings.
+- Receiving `H3` fails and emits an alert.
 
-**Tiêu chí đạt:** bước xác minh không tự cập nhật digest, không bỏ qua lỗi và không deploy theo `latest`.
+**Acceptance criteria:** verification never auto-updates digests, never skips errors, and never deploys by `latest`.
 
-### 18.3. Bài tập C — JAR chạy thật bằng Java 27
+### 18.3. Exercise C — Running the Real JAR on Java 27
 
-1. Biên dịch class bằng `javac --release 27` hoặc build task tương ứng.
-2. Kiểm tra class-file major version `71`.
-3. Kiểm tra `jar --validate` và manifest.
-4. Khởi động chính artifact bằng runtime Java 27.
-5. Chạy smoke test cho entry point và chức năng tối thiểu.
-6. Nếu dùng thin JAR, kiểm tra classpath dependencies đi kèm.
+1. Compile classes with `javac --release 27` or an equivalent build task.
+2. Verify class-file major version `71`.
+3. Validate `jar --validate` and the manifest.
+4. Launch the artifact on a Java 27 runtime.
+5. Run smoke tests covering the entry point and minimal functionality.
+6. If using a thin JAR, verify accompanying classpath dependencies.
 
-**Tiêu chí đạt:** artifact có cấu trúc hợp lệ, chạy được trên runtime Java 27 và không thiếu dependencies.
+**Acceptance criteria:** artifact has valid structure, executes on Java 27, and misses no dependencies.
 
-### 18.4. Bài tập D — Rollback mà không rebuild
+### 18.4. Exercise D — Rollback Without Rebuilding
 
-1. Triển khai bản A có digest `H_A` lên staging.
-2. Triển khai bản B có digest `H_B`, xác minh health.
-3. Mô phỏng một lỗi có kiểm soát trong staging.
-4. Rollback về `H_A` bằng registry artifact đã lưu, **không chạy lại compile**.
-5. Kiểm tra database/config vẫn tương thích và chạy smoke test.
+1. Deploy version A with digest `H_A` to staging.
+2. Deploy version B with digest `H_B` and verify health.
+3. Simulate a controlled failure in staging.
+4. Roll back to `H_A` using the stored registry artifact **without recompiling**.
+5. Verify database/config compatibility and run smoke tests.
 
-**Tiêu chí đạt:** version và digest hiện chạy trở lại `H_A`, không tạo artifact mới, có audit record của quyết định rollback.
+**Acceptance criteria:** active version and digest return to `H_A`, no new artifact is built, and an audit record logs the rollback decision.
 
-### 18.5. Tiêu chí tự đánh giá cho pipeline thực tế
+### 18.5. Self-Assessment Criteria for Production Pipelines
 
-| Tiêu chí | Mức cần đạt |
+| Criterion | Target Bar |
 | --- | --- |
-| Truy xuất commit | Có commit SHA chính xác cho artifact |
-| Compiler/runtime | JDK 27 và `--release 27` được xác minh |
-| Dependency graph | Version được khóa/ghi nhận, integrity policy có hiệu lực |
-| Repeatability | Có phép thử hai build và so sánh digest |
-| Security gates | Lỗi blocking không tự biến thành PASS |
-| Artifact validation | Có kiểm tra cấu trúc, runnable smoke test |
-| Release metadata | Có SHA-256 và bằng chứng SBOM/provenance theo policy |
-| Publication | Artifact bất biến, khả năng tra cứu lịch sử |
-| Promotion | Staging và production dùng **cùng digest** |
-| Recovery | Có runbook rollback, đã kiểm tra schema/config compatibility |
+| Commit traceability | Exact commit SHA recorded per artifact |
+| Compiler/runtime | JDK 27 and `--release 27` verified |
+| Dependency graph | Versions locked/recorded; integrity policy enforced |
+| Repeatability | Tested across two builds with digest comparison |
+| Security gates | Blocking failures never silently flip to PASS |
+| Artifact validation | Structural checks and runnable smoke tests pass |
+| Release metadata | SHA-256 and SBOM/provenance evidence per policy |
+| Publication | Immutable artifacts with searchable history |
+| Promotion | Staging and production use the **same digest** |
+| Recovery | Rollback runbook exists; schema/config compatibility tested |
 
-## 19. Checklist phát hành Java 27
+## 19. Java 27 Release Checklist
 
-### Trước khi build
+### Before Build
 
-- [ ] Source revision/commit đã được phê duyệt; không build phát hành từ workspace sửa dở.
-- [ ] CI runner hoặc build image được quản lý và có JDK 27 phù hợp.
-- [ ] Gradle Wrapper/Maven distribution, plugin versions và compiler release được khóa.
-- [ ] Cấu hình toolchain xác định **javac** và JVM test thực tế.
-- [ ] Dependencies trực tiếp/bắc cầu được version-lock và xác minh theo policy.
-- [ ] Không có secrets hay permission production trong job PR không tin cậy.
+- [ ] Approved source revision/commit; never build releases from dirty local workspaces.
+- [ ] Managed CI runner or build image providing compatible JDK 27.
+- [ ] Gradle Wrapper/Maven distribution, plugin versions, and compiler release pinned.
+- [ ] Toolchain config pins both **javac** and the actual test JVM.
+- [ ] Direct/transitive dependencies version-locked and verified per policy.
+- [ ] No secrets or production permissions accessible in untrusted PR jobs.
 
-### Sau khi build và trước publish
+### After Build and Before Publish
 
-- [ ] Unit/integration tests, static checks và security gates bắt buộc PASS.
-- [ ] JAR/runtime image/container image được tạo từ nguồn và toolchain đã khai báo.
-- [ ] `jar --validate`, manifest, entry point và class-file version đã kiểm tra.
-- [ ] Artifact được smoke test trên Java 27.
-- [ ] Có phép thử reproducibility theo mức cam kết; digest được ghi lại.
-- [ ] Không có secret, dump, test fixtures nhạy cảm trong artifact.
-- [ ] SBOM, provenance và chữ ký/attestation được gắn đúng subject digest.
-- [ ] Artifact đã lưu vào registry có chính sách bất biến và retention.
+- [ ] Required unit/integration tests, static checks, and security gates PASS.
+- [ ] JAR/runtime image/container image built from declared source and toolchain.
+- [ ] `jar --validate`, manifest, entry point, and class-file version checked.
+- [ ] Artifact smoke-tested on Java 27.
+- [ ] Reproducibility tested to the committed level; digest recorded.
+- [ ] No secrets, dumps, or sensitive test fixtures inside the artifact.
+- [ ] SBOM, provenance, and signatures/attestations bound to exact subject digests.
+- [ ] Artifact stored in a registry enforcing immutability and retention.
 
-### Trước và sau production deploy
+### Before and After Production Deploy
 
-- [ ] Production dùng **chính digest** staging đã xác minh, không rebuild.
-- [ ] Source revision, approval và config revision được ghi vào deployment record.
-- [ ] Secrets được cấp tại runtime, không lấy từ layer/image.
-- [ ] Có readiness/liveness/startup checks phù hợp.
-- [ ] Database migrations có chính sách tương thích ngược và rollback.
-- [ ] Canary/rolling/blue-green có ngưỡng đánh giá, thời gian quan sát và phương án dừng.
-- [ ] Đã chuẩn bị bản trước trong registry và kiểm tra quy trình rollback.
-- [ ] Alerts, tracing và metrics theo dõi đủ để xác định lỗi sau phát hành.
-- [ ] Có thông tin liên hệ, runbook và audit trail của quyết định release.
+- [ ] Production deploys the **exact digest** verified in staging, without rebuilding.
+- [ ] Source revision, approval, and config revision logged in deployment record.
+- [ ] Secrets provisioned at runtime, never embedded in layers/images.
+- [ ] Readiness/liveness/startup checks properly configured.
+- [ ] Database migrations backed by backward compatibility and rollback policy.
+- [ ] Canary/rolling/blue-green configured with thresholds, observation windows, and halt triggers.
+- [ ] Prior release retained in registry and rollback procedure tested.
+- [ ] Alerts, tracing, and metrics sufficient to diagnose post-release issues.
+- [ ] Contacts, runbooks, and release decision audit trails recorded.
 
-## 20. Tài liệu chính thức và chuẩn tham khảo
+## 20. Official Docs and Reference Standards
 
-- [Oracle Java SE 27 — jar](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): `--create`, `--date`, `--validate`, `--describe-module` và multi-release JAR.
-- [Oracle Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): compiler `--release`, class-file target và APIs nền tảng.
-- [Oracle Java SE 27 — javap](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html): xem class-file metadata.
-- [Oracle Java SE 27 — jarsigner](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jarsigner.html): ký và xác minh signed JAR.
-- [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): tạo runtime image từ JPMS modules.
-- [Oracle Java SE 27 — jpackage](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): app image và native installer.
+- [Oracle Java SE 27 — jar](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): `--create`, `--date`, `--validate`, `--describe-module`, and multi-release JARs.
+- [Oracle Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): compiler `--release`, class-file targets, and core APIs.
+- [Oracle Java SE 27 — javap](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html): inspecting class-file metadata.
+- [Oracle Java SE 27 — jarsigner](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jarsigner.html): signing and verifying signed JARs.
+- [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): building runtime images from JPMS modules.
+- [Oracle Java SE 27 — jpackage](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): app images and native installers.
 - [Oracle Java SE 27 — MessageDigest](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/MessageDigest.html): SHA-256 digest API.
-- [Oracle Java SE 27 — HexFormat](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HexFormat.html): biểu diễn digest theo hexadecimal.
-- [Gradle — Java Compatibility](https://docs.gradle.org/current/userguide/compatibility.html): Java 27 được hỗ trợ từ Gradle 9.8.0.
+- [Oracle Java SE 27 — HexFormat](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HexFormat.html): formatting digests as hexadecimal.
+- [Gradle — Java Compatibility](https://docs.gradle.org/current/userguide/compatibility.html): Java 27 supported from Gradle 9.8.0.
 - [Gradle — Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html): deterministic order, timestamps, permissions.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): khóa resolved dependency versions.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums và signatures.
-- [Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): `outputTimestamp` và kiểm chứng độc lập.
-- [Maven Artifact Plugin — compare](https://maven.apache.org/plugins/maven-artifact-plugin/compare-mojo.html): so sánh artifact với reference build.
-- [SLSA — Build Provenance](https://slsa.dev/spec/v1.0/provenance): subject, builder, build definition và attestation.
-- [CycloneDX](https://cyclonedx.org/specification/overview/) và [SPDX](https://spdx.dev/use/specifications/): các định dạng SBOM phổ biến.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): locking resolved dependency versions.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums and signatures.
+- [Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): `outputTimestamp` and independent verification.
+- [Maven Artifact Plugin — compare](https://maven.apache.org/plugins/maven-artifact-plugin/compare-mojo.html): comparing artifacts against a reference build.
+- [SLSA — Build Provenance](https://slsa.dev/spec/v1.0/provenance): subject, builder, build definition, and attestation.
+- [CycloneDX](https://cyclonedx.org/specification/overview/) and [SPDX](https://spdx.dev/use/specifications/): widely used SBOM standards.
 
-**Kết luận:** Pipeline CI/CD cho **Java 27** không kết thúc ở một lần chạy `gradle build` hoặc `mvn package` thành công. Cần cố định **source, toolchain, dependencies và archive metadata**, rồi **xác minh artifact thực sự** bằng cấu trúc, runtime smoke tests, digest và các bằng chứng chuỗi cung ứng. Sau khi release candidate đã đạt kiểm chứng, hãy **publish artifact bất biến và deploy đúng digest ấy qua staging đến production** thay vì rebuild mỗi lần triển khai. Reproducibility, integrity, provenance, authorization, observability và rollback là những lớp bổ trợ: chỉ khi phối hợp chúng mới có thể tạo ra một quy trình phát hành có thể truy vết, kiểm toán và phục hồi an toàn.
+**Conclusion:** A CI/CD pipeline for **Java 27** does not end with a green `gradle build` or `mvn package`. You must pin **source, toolchain, dependencies, and archive metadata**, then **verify the real artifact** via structural checks, runtime smoke tests, digests, and supply-chain evidence. Once a release candidate passes verification, **publish an immutable artifact and deploy that exact digest from staging to production** rather than rebuilding on every deploy. Reproducibility, integrity, provenance, authorization, observability, and rollback are complementary layers: only together do they form a traceable, auditable, and safely recoverable release workflow.

@@ -1,46 +1,46 @@
-# Thực hành trên JDK được hỗ trợ với các API có nguồn gốc từ Java 6
+# Practicing on a Supported JDK with APIs Originating in Java 6
 
-Một API xuất hiện từ Java 6 có thể vẫn là công cụ hữu ích trong JDK hiện đại. Ta học **vấn đề API giải quyết và hợp đồng hiện hành của nó**, rồi thực hành trên một JDK đang được nhà cung cấp duy trì.
+An API introduced in Java 6 can still be a useful tool in modern JDKs. We learn **the problem the API solves and its current contract**, then practice on a JDK actively maintained by a vendor.
 
-Bài này dùng ba tình huống nhỏ: tra mốc theo thứ tự bằng `NavigableMap`, xử lý hai đầu bằng `ArrayDeque`, và gọi trình biên dịch qua `JavaCompiler`. Chúng giúp nối kiến thức lịch sử của module với cách viết và chạy Java hiện nay.
+This lesson uses three small scenarios: ordered threshold lookup with `NavigableMap`, double-ended processing with `ArrayDeque`, and invoking the compiler via `JavaCompiler`. They connect the module's historical context to how Java is written and run today.
 
-## 1. Tách ba ý nghĩa của “phiên bản Java”
+## 1. Separating Three Meanings of "Java Version"
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 | --- | --- |
-| API có nguồn gốc từ phiên bản nào? | Mốc API được giới thiệu, chẳng hạn `Since: 1.6` |
-| Mã được biên dịch với mức nền nào? | Mức cú pháp, API và class file mà cấu hình biên dịch cho phép |
-| JVM nào thực sự chạy chương trình? | JDK/runtime đang được terminal hoặc IDE sử dụng |
+| Which version did the API originate in? | Introduction milestone of the API, such as `Since: 1.6` |
+| Which baseline level is the code compiled for? | Syntax level, API surface, and class file format allowed by compiler settings |
+| Which JVM actually runs the program? | JDK/runtime currently used by the terminal or IDE |
 
-Ba câu hỏi có thể có ba đáp án khác nhau. Trong bài:
+The three questions can have three different answers. In this lesson:
 
-- API trọng tâm có nguồn gốc từ Java 6.
-- Lệnh biên dịch dùng `--release 17`.
-- Ví dụ được chạy kiểm chứng trên Microsoft OpenJDK 21.0.9.
+- The core APIs originate in Java 6.
+- The compile command uses `--release 17`.
+- Examples were run and verified on Microsoft OpenJDK 21.0.9.
 
-Như vậy, kết quả là thực hành API còn áp dụng trên JDK hiện đại; nó không tuyên bố chương trình đã được kiểm thử trên Java 6.
+Thus, the outcome is practicing still-applicable APIs on a modern JDK; it does not claim the programs were tested on Java 6.
 
-Với môi trường học mới, dùng bản cập nhật được nhà cung cấp hỗ trợ của một dòng JDK phù hợp, chẳng hạn 21 hoặc 25. Trạng thái hỗ trợ và thời hạn cập nhật phụ thuộc nhà cung cấp; “LTS” không tự bảo đảm một bản vá cũ đang cài là bản nên tiếp tục dùng. Ví dụ, [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) xác định 21 và 25 là các dòng LTS trong chính sách của Oracle.
+For a fresh learning environment, use a vendor-supported update of an appropriate JDK line, such as 21 or 25. Support status and update lifetimes depend on the vendor; "LTS" does not by itself ensure an older installed patch should continue to be used. For example, the [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) identifies 21 and 25 as LTS releases under Oracle's policy.
 
-## 2. Chọn phần kiến thức còn dùng được
+## 2. Selecting Still-Usable Knowledge
 
-| API | Nguồn gốc | Bài toán hiện nay |
+| API | Origin | Modern Problem |
 | --- | --- | --- |
-| `NavigableMap` | Java 6 | Tìm khóa gần nhất theo quan hệ nhỏ hơn/lớn hơn |
-| `ArrayDeque` | Java 6 | Hàng đợi hai đầu, xử lý FIFO hoặc LIFO trong một luồng |
-| `ToolProvider` và Java Compiler API | Java 6 | Công cụ Java cần gọi trình biên dịch qua API |
-| `ServiceLoader` | Java 6 | Tìm triển khai dịch vụ được phân phối theo quy ước |
-| `Console` | Java 6 | Tương tác với thiết bị console nếu môi trường có cung cấp |
+| `NavigableMap` | Java 6 | Finding nearest keys by less-than/greater-than relations |
+| `ArrayDeque` | Java 6 | Double-ended queue, single-threaded FIFO or LIFO processing |
+| `ToolProvider` and Java Compiler API | Java 6 | Java tools needing to invoke the compiler via API |
+| `ServiceLoader` | Java 6 | Discovering service implementations distributed by convention |
+| `Console` | Java 6 | Interacting with the console device if provided by environment |
 
-Ba hàng đầu được thực hành đầy đủ bên dưới. Hai hàng cuối là hướng mở rộng; mỗi API có hợp đồng môi trường riêng. Chẳng hạn, `System.console()` có thể trả `null` nếu cách khởi chạy không cung cấp console.
+The first three rows are practiced in full below. The last two rows are extension directions; each API has its own environment contract. For example, `System.console()` can return `null` if the launch method does not provide a console.
 
-Đọc tài liệu theo **phương thức đang dùng**, không chỉ nhìn nhãn `Since` của lớp: API của một lớp có thể được bổ sung qua nhiều phiên bản. Ví dụ, các phương thức mới trên một lớp lâu đời không tự trở thành tính năng Java 6.
+Read documentation per **method being used**, not only by looking at the class's `Since` badge: a class's API can be expanded across many versions. For instance, new methods on an old class do not automatically become Java 6 features.
 
-Tham khảo hiện hành: [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html), [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html), [ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html), [ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html), [Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html).
+Current references: [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html), [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html), [ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html), [ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html), [Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html).
 
-## 3. Chuẩn bị môi trường và một thư mục riêng
+## 3. Preparing the Environment and a Dedicated Directory
 
-Mở terminal tại thư mục thực hành. Kiểm tra:
+Open a terminal in the practice directory. Check:
 
 ```powershell
 java -version
@@ -49,15 +49,15 @@ Get-Command java
 Get-Command javac
 ```
 
-Cần `java` và `javac` trỏ tới JDK đã chọn. Terminal và IDE có thể chọn JDK khác nhau; hãy kiểm tra cả SDK của dự án và cấu hình chạy nếu kết quả giữa hai nơi khác nhau.
+Both `java` and `javac` must point to the chosen JDK. Terminal and IDE may select different JDKs; check both project SDK and run configuration if results differ between them.
 
-Tạo thư mục đầu ra:
+Create output directories:
 
 ```powershell
 New-Item -ItemType Directory -Force out, generated | Out-Null
 ```
 
-Bố trí cuối cùng:
+Final layout:
 
 ```text
 java6-api-practice/
@@ -68,15 +68,15 @@ java6-api-practice/
 └── generated/
 ```
 
-Lưu tệp bằng UTF-8 không BOM. Những tệp Java trong bài không khai báo package để tập trung vào API, và mỗi lớp `public` có tệp trùng tên.
+Save files as UTF-8 without BOM. The Java files in this lesson omit package declarations to stay focused on the APIs, and each `public` class has a matching filename.
 
-`out` chứa chương trình thực hành. `generated` chứa kết quả do Compiler API tạo trong thí nghiệm thứ hai.
+`out` holds the practice programs. `generated` holds output produced by the Compiler API in the second experiment.
 
-## 4. Thí nghiệm một: tìm mốc và chọn đúng đầu cấu trúc dữ liệu
+## 4. Experiment One: Threshold Lookup and Choosing the Right End of a Data Structure
 
-### 4.1. Bài toán trước khi viết mã
+### 4.1. The Problem Before Writing Code
 
-Có ba ngưỡng:
+There are three thresholds:
 
 ```text
 0  -> START
@@ -84,13 +84,13 @@ Có ba ngưỡng:
 80 -> DISTINCTION
 ```
 
-Với điểm `75`, ngưỡng lớn nhất không vượt quá điểm là `50`. Với một danh sách công việc, thêm A trước B và xử lý theo thứ tự đến là FIFO. Với lịch sử hoàn tác, thao tác mới nhất cần được lấy ra trước, là LIFO.
+For score `75`, the greatest threshold not exceeding the score is `50`. For a task list, adding A before B and processing in arrival order is FIFO. For undo history, the most recent action must be popped first, which is LIFO.
 
-Đây là ba yêu cầu khác nhau; ta dùng API thể hiện rõ yêu cầu thay vì tự viết vòng lặp tìm kiếm và quản lý chỉ số.
+These are three different requirements; we use APIs that express the requirements directly instead of hand-writing search loops and index management.
 
-### 4.2. Chương trình hoàn chỉnh
+### 4.2. Complete Program
 
-Tệp `CollectionsPractice.java`:
+File `CollectionsPractice.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -124,7 +124,7 @@ public class CollectionsPractice {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```powershell
 javac --release 17 -d out CollectionsPractice.java
@@ -144,56 +144,56 @@ empty=null
 undo=edit-2,edit-1
 ```
 
-Kết quả đã được kiểm chứng trên JDK 21 nêu ở đầu bài.
+Results were verified on the JDK 21 mentioned at the start of the lesson.
 
-### 4.3. Đọc kết quả theo hợp đồng
+### 4.3. Reading Results Against the Contract
 
-`floorEntry(75)` tìm mục có khóa lớn nhất **nhỏ hơn hoặc bằng** `75`. `ceilingEntry(75)` tìm mục có khóa nhỏ nhất **lớn hơn hoặc bằng** `75`.
+`floorEntry(75)` finds the entry with the greatest key **less than or equal to** `75`. `ceilingEntry(75)` finds the entry with the least key **greater than or equal to** `75`.
 
-`lowerKey(50)` loại trừ chính `50`, còn `floorKey(50)` cho phép bằng. Đó là lý do kết quả lần lượt là `0` và `50`.
+`lowerKey(50)` excludes `50` itself, whereas `floorKey(50)` allows equality. That is why the results are `0` and `50` respectively.
 
-`floorEntry(-1)` trả `null` vì không có ngưỡng phù hợp. Trong mã sử dụng thực tế, phải xử lý trường hợp này trước khi gọi `getValue()` trên kết quả. Xem [các quan hệ điều hướng của NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+`floorEntry(-1)` returns `null` because no threshold matches. In real code, handle this case before calling `getValue()` on the result. See [NavigableMap navigation relations](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Với deque:
+For deque:
 
-| Mục đích | Thêm | Lấy ra |
+| Purpose | Insert | Remove |
 | --- | --- | --- |
 | FIFO | `addLast` | `pollFirst` |
 | LIFO | `push` | `pop` |
 
-`pollFirst()` trả `null` khi rỗng, còn `pop()` khi rỗng gây ngoại lệ. `ArrayDeque` không cho phần tử `null` và không tự bảo đảm an toàn cho truy cập đồng thời. Vì vậy, chương trình mẫu dùng một luồng và lấy đúng số phần tử đã thêm.
+`pollFirst()` returns `null` when empty, while `pop()` throws an exception when empty. `ArrayDeque` disallows `null` elements and does not guarantee safety under concurrent access. Therefore, the sample program uses a single thread and removes the exact number of elements added.
 
-Phép nối chuỗi trong các dòng in được đánh giá từ trái sang phải, nên hai lần lấy phần tử diễn ra theo thứ tự quan sát được. Xem [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+String concatenation in print statements evaluates left to right, so the two removals happen in the observed order. See [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-Bài học ứng dụng là lựa chọn theo ngữ nghĩa: dùng cấu trúc có thứ tự để tìm mốc, và dùng đúng đầu deque theo yêu cầu xử lý.
+The applied takeaway is choosing by semantics: use an ordered structure to look up thresholds, and use the right deque end for the processing requirement.
 
-## 5. Thí nghiệm hai: gọi trình biên dịch bằng API
+## 5. Experiment Two: Invoking the Compiler via API
 
-### 5.1. Cơ chế cần quan sát
+### 5.1. Mechanism to Observe
 
-Thông thường terminal gọi `javac`. Trong một công cụ viết bằng Java, có thể lấy `JavaCompiler` rồi gửi yêu cầu biên dịch qua API:
+Normally the terminal invokes `javac`. In a tool written in Java, you can obtain `JavaCompiler` and submit a compilation request via API:
 
 ```text
-CompilerPractice đang chạy
+CompilerPractice running
         |
         v
 ToolProvider.getSystemJavaCompiler()
         |
         v
-biên dịch GeneratedHello.java
+compile GeneratedHello.java
         |
         v
 generated/GeneratedHello.class
         |
         v
-lệnh java riêng chạy lớp đã biên dịch
+separate java command runs compiled class
 ```
 
-Biên dịch và chạy lớp là hai bước riêng. API không tự thực thi `main` của tệp vừa biên dịch.
+Compiling and running a class are two separate steps. The API does not automatically execute `main` of the newly compiled file.
 
-### 5.2. Tệp sẽ được biên dịch
+### 5.2. File to Be Compiled
 
-Tệp `GeneratedHello.java`:
+File `GeneratedHello.java`:
 
 ```java
 public class GeneratedHello {
@@ -203,9 +203,9 @@ public class GeneratedHello {
 }
 ```
 
-### 5.3. Chương trình gọi compiler
+### 5.3. Program Invoking the Compiler
 
-Tệp `CompilerPractice.java`:
+File `CompilerPractice.java`:
 
 ```java
 import javax.tools.JavaCompiler;
@@ -227,11 +227,11 @@ public class CompilerPractice {
 }
 ```
 
-`ToolProvider.getSystemJavaCompiler()` có thể trả `null` khi môi trường không cung cấp compiler. Trong JDK hiện đại, việc có module `jdk.compiler` là điều kiện liên quan; một runtime đã được rút gọn có thể không chứa nó. Xem [ToolProvider hiện hành](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html).
+`ToolProvider.getSystemJavaCompiler()` can return `null` when the environment does not supply a compiler. In modern JDKs, having the `jdk.compiler` module is the relevant condition; a stripped-down runtime might not include it. See [current ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html).
 
-Các đối số trong `compiler.run(...)` là các phần của yêu cầu biên dịch. Đường dẫn được tính từ thư mục làm việc hiện tại của chương trình, không phải tự động từ thư mục chứa tệp `.class`.
+Arguments in `compiler.run(...)` are the parts of the compilation request. Paths are resolved relative to the program's current working directory, not automatically from the directory containing the `.class` file.
 
-### 5.4. Dựng và thực hiện hai bước
+### 5.4. Build and Run in Two Steps
 
 ```powershell
 javac --release 17 -d out CompilerPractice.java
@@ -239,72 +239,72 @@ java -cp out CompilerPractice
 java -cp generated GeneratedHello
 ```
 
-Stdout của lệnh chạy `CompilerPractice`:
+Stdout from running `CompilerPractice`:
 
 ```text
 compile.exit=0
 ```
 
-Stdout của lệnh chạy `GeneratedHello`:
+Stdout from running `GeneratedHello`:
 
 ```text
 compiled.by.api
 ```
 
-Các kết quả trên đã được kiểm chứng trên Microsoft OpenJDK 21.0.9. Chỉ chạy lớp đầu ra sau khi biên dịch thành công; nếu compiler báo lỗi, xem chẩn đoán và mã thoát thay vì chạy một tệp `.class` cũ còn sót.
+The results above were verified on Microsoft OpenJDK 21.0.9. Run the output class only after compilation succeeds; if the compiler reports errors, inspect diagnostics and exit code instead of running a stale leftover `.class` file.
 
-Thử sửa `GeneratedHello.java` thành mã sai cú pháp rồi chạy lại `CompilerPractice`. Mục tiêu quan sát là compiler trả mã khác `0`, in chẩn đoán và chương trình báo thất bại. Không nên ghi cố định toàn bộ thông báo lỗi vì nội dung chẩn đoán có thể khác theo JDK và ngôn ngữ môi trường.
+Try editing `GeneratedHello.java` to contain a syntax error and re-run `CompilerPractice`. The goal is to observe the compiler returning a non-zero code, printing diagnostics, and the program reporting failure. Do not hardcode full error messages because diagnostic text can vary by JDK and locale.
 
-## 6. Dùng --release để đặt mức nền, không để “biến JDK thành Java 6”
+## 6. Use --release to Set Baseline, Not to "Turn JDK Into Java 6"
 
-`--release 17` yêu cầu biên dịch cho mức nền Java 17 được công cụ hỗ trợ, bao gồm quy tắc ngôn ngữ, class file và tập API nền tương ứng. Xem [tài liệu javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#option-release).
+`--release 17` requests compilation for the Java 17 baseline supported by the tool, including language rules, class files, and the corresponding platform API set. See [javac documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html#option-release).
 
-Trong bài, nó tạo một ranh giới biên dịch rõ ràng; API trọng tâm vẫn có thể có nguồn gốc cũ hơn. Một số cú pháp của ví dụ như dấu `<>` khi khởi tạo generic xuất hiện sau Java 6, và `--release` cũng là công cụ của JDK mới. Chúng là phần hạ tầng thực hành hiện đại, không được gán lại thành tính năng Java 6.
+In this lesson, it sets a clear compilation boundary; the focus APIs may still have older origins. Some syntax in the examples, such as the `<>` diamond when instantiating generics, appeared after Java 6, and `--release` is also a feature of newer JDKs. They are modern practice infrastructure and must not be misattributed as Java 6 features.
 
-Chỉ dùng những giá trị `--release` mà compiler đang chạy hỗ trợ. Không mặc định JDK hiện tại nhận `--release 6`. Mục tiêu bài này là vận dụng kiến thức còn hữu ích, không dựng chuỗi công cụ cũ.
+Only use `--release` values supported by the compiler you are running. Do not assume current JDKs accept `--release 6`. The goal of this lesson is applying still-useful knowledge, not setting up an obsolete toolchain.
 
-Ngoài ra, `--release` không tự chọn phiên bản thư viện ngoài JDK và không thay cho việc kiểm thử hành vi trên runtime đích của dự án.
+In addition, `--release` does not automatically pick versions of external libraries outside the JDK and does not replace testing behavior on the project's target runtime.
 
-## 7. Đọc tài liệu API theo cách có thể kiểm chứng
+## 7. Reading API Documentation in a Verifiable Way
 
-Với mỗi API, lập một ghi chú nhỏ:
+For each API, write a brief note:
 
 ```text
-Bài toán:
-Lớp/interface được dùng:
-Phương thức cụ thể:
-Điều kiện đầu vào:
-Kết quả khi không có dữ liệu:
-Ngoại lệ quan trọng:
-Điều kiện luồng/môi trường:
-Lệnh chạy và stdout quan sát:
+Problem:
+Class/interface used:
+Specific method:
+Input conditions:
+Result when no data matches:
+Important exceptions:
+Threading/environment conditions:
+Run command and observed stdout:
 ```
 
-Ví dụ, với `floorEntry` phải ghi “có thể trả null”, còn với `ArrayDeque` phải ghi “không chứa null; không tự an toàn luồng”. Với compiler, phải ghi “môi trường phải cung cấp compiler; kết quả biên dịch cần được kiểm tra”.
+For instance, for `floorEntry` note "can return null," and for `ArrayDeque` note "cannot hold null; not thread-safe." For the compiler, note "environment must supply compiler; compilation result must be checked."
 
-Cách đọc này giúp kiến thức bền hơn việc thuộc danh sách tính năng theo năm phát hành.
+This reading method builds more durable knowledge than memorizing feature lists by release year.
 
-Nếu mở rộng sang `ServiceLoader`, cần học cả cách phân phối nhà cung cấp dịch vụ và xử lý trường hợp không tìm thấy. Nếu mở rộng sang `Console`, cần kiểm tra kết quả `System.console()` trước khi dùng. Các chủ đề đó có giá trị hiện nay nhưng không cần chen toàn bộ vào hai thí nghiệm đã có.
+If extending to `ServiceLoader`, learn both how service providers are distributed and how to handle none found. If extending to `Console`, check the result of `System.console()` before use. Those topics are valuable today without needing to crowd everything into the two existing experiments.
 
-## 8. Lỗi thường gặp khi học API cũ trên JDK mới
+## 8. Common Mistakes When Learning Older APIs on Newer JDKs
 
-| Hiện tượng | Cách kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Terminal chạy được nhưng IDE không chạy được | JDK dự án và cấu hình chạy có trùng nhau không |
-| Compiler API trả `null` | Runtime đang chạy có cung cấp `jdk.compiler` không |
-| Không tìm thấy `GeneratedHello.java` | Thư mục làm việc có đúng nơi lưu mã nguồn không |
-| Chạy lại vẫn thấy output cũ sau một lỗi biên dịch | Có đang chạy class file của lượt thành công trước không |
-| `floorEntry` gây lỗi ở bước đọc giá trị | Đã xử lý kết quả `null` chưa |
-| Deque cho thứ tự ngược dự kiến | Đã chọn cặp thao tác FIFO hay LIFO đúng chưa |
-| Thấy API có `Since: 1.6` nên nghĩ mọi phương thức đều có từ Java 6 | Kiểm tra tài liệu từng phương thức |
-| Một ví dụ hiện đại dùng được nên suy ra chạy được trên JDK 6 | Tách mức cú pháp/API biên dịch khỏi nguồn gốc API |
+| Terminal runs fine but IDE fails | Do project SDK and run configuration match? |
+| Compiler API returns `null` | Does the running runtime include `jdk.compiler`? |
+| Cannot find `GeneratedHello.java` | Is the working directory where the source file is saved? |
+| Re-run still shows old output after compile error | Is an old class file from a previous success being executed? |
+| `floorEntry` fails when reading value | Was the `null` result handled? |
+| Deque produces reverse order than expected | Was the right FIFO vs. LIFO pair chosen? |
+| Saw `Since: 1.6` and assumed every method is from Java 6 | Check per-method documentation |
+| Modern example works so inferred it runs on JDK 6 | Separate compile syntax/API level from API origin |
 
-## 9. Bài tập nối tiếp
+## 9. Follow-Up Exercises
 
-1. Đổi điểm tra cứu thành `50`, `80`, `100`; dự đoán `floorEntry` và `ceilingEntry` trước khi chạy.
-2. Thêm C vào hàng đợi, rồi giải thích vì sao FIFO trả A trước còn ngăn xếp trả phần tử mới nhất trước.
-3. Cho compiler biên dịch một lớp in thông điệp khác và chỉ chạy lớp sau khi nhận `compile.exit=0`.
-4. Ghi rõ trong báo cáo cá nhân: API có nguồn gốc từ đâu, dùng compiler nào và chạy JVM nào.
-5. Chọn một API mở rộng như `ServiceLoader` hoặc `Console`, viết ra điều kiện môi trường cần kiểm tra trước khi dùng.
+1. Change the lookup scores to `50`, `80`, `100`; predict `floorEntry` and `ceilingEntry` before running.
+2. Add C to the queue, then explain why FIFO returns A first whereas the stack returns the newest item first.
+3. Have the compiler compile a class printing a different message and only run the class after receiving `compile.exit=0`.
+4. State clearly in personal notes: where the API originates, which compiler was used, and which JVM ran it.
+5. Pick an extension API like `ServiceLoader` or `Console`, and list the environment conditions to check before using it.
 
-Một bài thực hành thành công không chỉ là “mã chạy được”. Bạn cần giải thích API giải quyết bài toán gì, xử lý các trường hợp biên và chứng minh kết quả bằng lệnh chạy trên JDK phù hợp đang được duy trì.
+A successful lab is not just "the code ran." You need to explain what problem the API solves, handle edge cases, and demonstrate results with run commands on a suitable actively maintained JDK.

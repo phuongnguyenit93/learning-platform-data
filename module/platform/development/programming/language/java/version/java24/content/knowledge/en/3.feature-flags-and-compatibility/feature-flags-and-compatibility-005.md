@@ -1,273 +1,273 @@
-# Mở khóa tùy chọn experimental bằng `-XX:+UnlockExperimentalVMOptions`
+# Unlocking Experimental Options with `-XX:+UnlockExperimentalVMOptions`
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** Cờ tính năng và tương thích
-> **Mục tiêu:** hiểu vai trò của `-XX:+UnlockExperimentalVMOptions` trong HotSpot JVM; biết bật, kiểm tra, đánh giá và gỡ một tùy chọn experimental trên **JDK 24**; phân biệt cờ JVM với tính năng preview, incubator và API chuẩn. Khi đem kiến thức này sang JDK mới hơn, luôn kiểm tra trạng thái thực tế của cờ theo phiên bản.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** Feature Flags and Compatibility
+> **Objective:** understand the role of `-XX:+UnlockExperimentalVMOptions` in the HotSpot JVM; know how to enable, inspect, evaluate, and remove an experimental option on **JDK 24**; and distinguish JVM flags from preview features, incubator modules, and standard APIs. When carrying this knowledge to newer JDKs, always verify the actual status of each flag for that version.
 
-Java 24 có các thay đổi đáng chú ý như Stream Gatherers, Class-File API, cải tiến virtual threads, AOT class loading/linking và thuật toán mật mã hậu lượng tử. Các thay đổi đó **không đồng loạt thuộc nhóm experimental**. Trong Java 24, một ví dụ đúng nghĩa của tùy chọn JVM experimental là **Compact Object Headers (JEP 450)**. Tùy chọn `-XX:+UnlockExperimentalVMOptions` cho phép HotSpot chấp nhận những cờ đã được phân loại experimental, nhưng **không tự bật tất cả các tính năng experimental**.
+Java 24 includes notable changes such as Stream Gatherers, Class-File API, virtual thread improvements, AOT class loading/linking, and post-quantum cryptographic algorithms. Those changes do **not all belong to the experimental category**. In Java 24, a true example of an experimental JVM option is **Compact Object Headers (JEP 450)**. The `-XX:+UnlockExperimentalVMOptions` option allows HotSpot to accept flags classified as experimental, but it **does not automatically enable all experimental features**.
 
-Phạm vi hướng dẫn là HotSpot trên JDK 24; các JVM khác có thể không nhận cùng tập cờ `-XX`. Theo nguyên tắc chỉ sử dụng kiến thức còn phù hợp hiện nay, bài học phân biệt rõ cú pháp vẫn dùng được với trạng thái *cụ thể của một bản JDK*. Chẳng hạn Compact Object Headers đã chuyển từ experimental ở JDK 24 sang product ở JDK 25 và được bật mặc định ở JDK 27. Không nên sao chép nguyên cấu hình JDK 24 sang môi trường hiện tại.
+The scope of this guide is HotSpot on JDK 24; other JVMs may not accept the same `-XX` flags. Following the principle of using knowledge that remains accurate today, the lesson clearly separates syntax that still applies from status *specific to a particular JDK release*. For instance, Compact Object Headers moved from experimental in JDK 24 to a product option in JDK 25 and became enabled by default in JDK 27. Do not copy a JDK 24 configuration verbatim into a current environment.
 
-## 1. Hiểu ba tầng: cờ mở khóa, cờ tính năng và hành vi của ứng dụng
+## 1. Understanding the Three Layers: Unlock Flag, Feature Flag, and Application Behavior
 
-Trong cú pháp HotSpot, `-XX` mở đầu nhóm tùy chọn JVM nâng cao. Với tùy chọn kiểu boolean:
+In HotSpot syntax, `-XX` introduces advanced JVM options. For boolean options:
 
-- `-XX:+TenCo`: yêu cầu bật (`true`) một cờ.
-- `-XX:-TenCo`: yêu cầu tắt (`false`) một cờ.
-- `-XX:TenCo=GiaTri`: đặt giá trị cho một cờ nhận tham số; cú pháp chính xác tùy cờ.
+- `-XX:+FlagName`: requests enabling (`true`) a flag.
+- `-XX:-FlagName`: requests disabling (`false`) a flag.
+- `-XX:FlagName=Value`: sets a value for a flag taking an argument; exact syntax depends on the flag.
 
-Riêng `-XX:+UnlockExperimentalVMOptions` là **cờ mở khóa**. Nó chỉ cho phép cấu hình những cờ thuộc nhóm experimental; muốn sử dụng một tính năng cụ thể phải có cờ tương ứng.
+Specifically, `-XX:+UnlockExperimentalVMOptions` is an **unlock flag**. It merely permits configuring flags in the experimental category; to use a particular feature, you must also pass its corresponding flag.
 
 ```text
-Dòng lệnh khởi động JVM (HotSpot)
+JVM startup command line (HotSpot)
                 |
                 v
 -XX:+UnlockExperimentalVMOptions
-   cho phép chỉ định cờ experimental
+   permits specifying experimental flags
                 |
                 v
--XX:+<TenCoExperimentalCuThe>
-   yêu cầu bật đúng tính năng đã chọn
+-XX:+<SpecificExperimentalFlagName>
+   requests enabling the chosen feature
                 |
                 v
-JVM khởi tạo cấu hình → kiểm tra hỗ trợ → khởi chạy ứng dụng
+JVM initializes config → checks support → launches application
 ```
 
-`<TenCoExperimentalCuThe>` ở sơ đồ là ký hiệu giải thích, **không phải tên cờ thực tế**. Việc cho phép chỉ định cờ không đồng nghĩa mọi máy, mọi kiến trúc hay mọi bản JDK đều hỗ trợ tính năng đó.
+`<SpecificExperimentalFlagName>` in the diagram is an illustrative placeholder, **not a real flag name**. Allowing a flag to be specified does not mean every machine, architecture, or JDK build supports that feature.
 
-| Thành phần | Tác dụng | Điều không thể suy ra |
+| Component | Effect | What Cannot Be Inferred |
 | --- | --- | --- |
-| `-XX:+UnlockExperimentalVMOptions` | Mở quyền **khai báo** các cờ HotSpot experimental | Không bật tự động mọi cờ experimental |
-| `-XX:+UseCompactObjectHeaders` trên **JDK 24** | Yêu cầu bật Compact Object Headers | Không chạy được nếu chưa mở khóa và nếu nền tảng không đáp ứng điều kiện |
-| `java --version` | Xác nhận bản Java đang được gọi | Không cho biết toàn bộ cấu hình cờ của JVM trong ứng dụng khác |
-| `-XX:+PrintFlagsFinal` | In các cờ cùng giá trị được JVM chốt ở thời điểm khởi động | Không chứng minh ứng dụng đã đạt mục tiêu hiệu năng hoặc tương thích |
+| `-XX:+UnlockExperimentalVMOptions` | Grants permission to **declare** HotSpot experimental flags | Does not automatically enable every experimental flag |
+| `-XX:+UseCompactObjectHeaders` on **JDK 24** | Requests enabling Compact Object Headers | Cannot run if not unlocked and if the platform does not meet requirements |
+| `java --version` | Confirms the Java release being invoked | Does not reveal the full JVM flag configuration of another application |
+| `-XX:+PrintFlagsFinal` | Prints all flags and their final values resolved by the JVM at startup | Does not prove the application meets performance or compatibility targets |
 
-**Ý nghĩa đối với dự án:** Đây là cấu hình của **process JVM tại lúc khởi động**, không phải API trong mã nguồn Java và không phải công tắc bật ở thời điểm đang xử lý một request. Mỗi process Java (ứng dụng, chương trình test chạy fork, công cụ build) có bộ tùy chọn khởi động riêng.
+**Project significance:** This is configuration for the **JVM process at startup**, not a Java source-code API and not a per-request runtime toggle. Every Java process (the application, forked test processes, build tools) has its own startup options.
 
-## 2. Cú pháp thực tế: luôn khai báo cờ trước điểm vào ứng dụng
+## 2. Practical Syntax: Always Declare Flags Before the Application Entry Point
 
-Thử với JDK 24 đã cài và xác nhận phiên bản:
+Test with an installed JDK 24 and confirm its version:
 
 ```bash
 java --version
 ```
 
-Nếu muốn chỉ kiểm tra cấu hình mà không cần mã nguồn hay file JAR, dùng `-version`:
+If you only want to check configuration without source code or a JAR file, use `-version`:
 
 ```bash
-# Trên HotSpot JDK 24: mở khóa nhưng chưa bật tính năng cụ thể.
+# On HotSpot JDK 24: unlock without enabling a specific feature yet.
 java -XX:+UnlockExperimentalVMOptions -version
 
-# Trên HotSpot JDK 24: bật Compact Object Headers.
+# On HotSpot JDK 24: enable Compact Object Headers.
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version
 ```
 
-Đối với ứng dụng đóng gói sẵn:
+For a packaged application:
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -jar app.jar
 ```
 
-**Thứ tự quan trọng:** hãy đặt cờ mở khóa **trước** cờ experimental; cả hai phải nằm **trước** `-jar app.jar` hoặc tên lớp `main`. Nếu đặt `-XX:+UseCompactObjectHeaders` sau tên JAR, đó thường là đối số truyền cho ứng dụng, không phải tùy chọn khởi động JVM.
+**Order matters:** place the unlock flag **before** the experimental flag; both must appear **before** `-jar app.jar` or the `main` class name. If `-XX:+UseCompactObjectHeaders` is placed after the JAR name, it is generally passed as an application argument rather than a JVM startup option.
 
-Trên HotSpot JDK 24, thử chạy:
+On HotSpot JDK 24, try running:
 
 ```bash
 java -XX:+UseCompactObjectHeaders -version
 ```
 
-Khi chưa mở khóa, JVM từ chối tùy chọn vì thuộc loại experimental. Nội dung thông báo cụ thể phụ thuộc bản dựng và nhà cung cấp; dấu hiệu cần nhận diện là JVM báo cờ experimental phải được mở khóa. **Đừng coi lệnh này là phép thử trên JDK 25/26/27**, vì trạng thái cờ đã thay đổi ở các bản đó.
+When not unlocked, the JVM rejects the option because it is experimental. Exact message wording varies by build and vendor; the sign to recognize is the JVM reporting that the experimental flag must be unlocked. **Do not treat this command as a test on JDK 25/26/27**, since the flag's status changed in those releases.
 
-Các lỗi khi nhập tham số có thể xuất hiện trước khi `main()` chạy. Một tùy chọn bị từ chối sẽ làm quá trình khởi động thất bại; cần xử lý bằng cách kiểm tra phiên bản, cú pháp và trạng thái cờ, thay vì bỏ qua lỗi.
+Option parsing errors can occur before `main()` runs. Any rejected option causes startup to fail; handle this by checking the version, syntax, and flag status rather than ignoring errors.
 
-## 3. Ví dụ JDK 24: Compact Object Headers
+## 3. JDK 24 Example: Compact Object Headers
 
-### 3.1. Vì sao tính năng này đáng thử nghiệm?
+### 3.1. Why Is This Feature Worth Experimenting With?
 
-Mỗi đối tượng Java có phần *object header* chứa thông tin cần cho JVM, ví dụ trạng thái đồng bộ hóa hoặc thông tin kiểu. Trong triển khai HotSpot 64-bit thông dụng trước thay đổi, header chiếm khoảng 12–16 byte tùy cấu hình. **JEP 450** cho phép thử layout header 8 byte, với mục tiêu giảm bộ nhớ heap của ứng dụng có rất nhiều đối tượng nhỏ.
+Every Java object has an *object header* storing JVM metadata, such as synchronization state or type information. In common 64-bit HotSpot implementations prior to this change, the header occupied roughly 12–16 bytes depending on configuration. **JEP 450** lets you test an 8-byte header layout aimed at reducing heap usage in applications with many small objects.
 
-Đây là tối ưu **bố trí đối tượng trong bộ nhớ**, không phải cơ chế nén dữ liệu của chương trình, không thay thế garbage collector và cũng không bắt buộc phải sửa các class Java.
+This is an optimization of **in-memory object layout**, not an application data-compression scheme, not a replacement for the garbage collector, and it requires no changes to Java classes.
 
 ```text
-Ví dụ minh họa tổng quát (không theo tỉ lệ)
+General illustration (not to scale)
 
-Header thường:       [          header 12/16 byte          ][dữ liệu][padding]
-Header gọn (JDK 24): [      header 8 byte       ][dữ liệu][padding]
+Standard header:        [         12/16-byte header          ][data][padding]
+Compact header (JDK 24):[     8-byte header      ][data][padding]
 ```
 
-Lợi ích thực tế phụ thuộc đặc điểm heap, kích thước đối tượng, căn chỉnh bộ nhớ, kiến trúc và workload. Không được lấy chênh lệch vài byte trong sơ đồ để suy ra phần trăm giảm heap hoặc tăng throughput cố định.
+Actual gains depend on heap characteristics, object sizes, alignment, CPU architecture, and workload. Do not extrapolate a fixed percentage of heap reduction or throughput increase from a few-byte difference in the diagram.
 
-### 3.2. Bật trên HotSpot JDK 24
+### 3.2. Enabling on HotSpot JDK 24
 
 ```bash
-# Baseline: mặc định của JDK 24, không bật Compact Object Headers.
+# Baseline: JDK 24 default, Compact Object Headers disabled.
 java -jar app.jar
 
-# Thử nghiệm JDK 24: mở khóa và bật đúng tính năng.
+# JDK 24 experiment: unlock and enable the specific feature.
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -jar app.jar
 ```
 
-Để quan sát thay vì chạy ứng dụng, có thể đổi `-jar app.jar` thành `-version`. Để đo tác động, chạy hai cấu hình với cùng JDK, cùng workload và cùng giới hạn tài nguyên. Nếu sử dụng CDS hoặc AOT cùng layout này, cần kiểm tra các điều kiện tương thích archive của **JDK 24**; không mặc định một archive được dùng lại cho hai layout khác nhau.
+To observe behavior without launching an app, replace `-jar app.jar` with `-version`. To measure impact, run both configurations on the same JDK, workload, and resource limits. If using CDS or AOT alongside this layout, check **JDK 24** archive compatibility requirements; do not assume one archive can be reused across two different object layouts.
 
-**Những trường hợp cần kiểm thử kỹ:** thư viện/agent/JNI/native code tương tác sâu với layout đối tượng, hệ thống có giới hạn heap chặt, ứng dụng nhạy cảm với độ trễ GC và môi trường chạy ở nhiều kiến trúc. Bản thân việc JVM chấp nhận cờ **không phải** bằng chứng hệ thống đã tương thích.
+**Cases requiring thorough testing:** libraries/agents/JNI/native code that interact deeply with object layout, tightly heap-constrained systems, GC-latency-sensitive apps, and multi-architecture deployments. The JVM accepting a flag **is not** proof of system compatibility.
 
-### 3.3. Trạng thái tính năng thay đổi theo JDK
+### 3.3. How Feature Status Changes Across JDKs
 
-| Phiên bản | Trạng thái Compact Object Headers | Cách hiểu đúng |
+| Version | Compact Object Headers Status | Proper Understanding |
 | --- | --- | --- |
-| **JDK 24** | **Experimental** — JEP 450; mặc định tắt | Muốn bật trên HotSpot: `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders` |
-| **JDK 25–26** | **Product option** — JEP 519; chưa bật mặc định | Có thể dùng `-XX:+UseCompactObjectHeaders` trực tiếp, không cần cờ mở khóa experimental |
-| **JDK 27** | **Product option, bật mặc định** | Thường không cần chỉ định cờ bật; `-XX:-UseCompactObjectHeaders` vẫn có thể dùng để tắt nhưng đã có kế hoạch ngừng hỗ trợ sau này |
+| **JDK 24** | **Experimental** — JEP 450; disabled by default | To enable on HotSpot: `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders` |
+| **JDK 25–26** | **Product option** — JEP 519; disabled by default | Use `-XX:+UseCompactObjectHeaders` directly without the experimental unlock flag |
+| **JDK 27** | **Product option, enabled by default** | Usually no enable flag is needed; `-XX:-UseCompactObjectHeaders` can still disable it, though deprecation/removal is planned later |
 
-Bảng trên phản ánh tài liệu phát hành đến **tháng 11/2026**. Nếu nâng cấp tiếp, hãy kiểm tra release notes và `java --version` của runtime thực tế thay vì giả định trạng thái từ JDK 24 vẫn giữ nguyên. Một cờ có thể chuyển từ *experimental* sang *product*, đổi mặc định, thành *obsolete* hoặc bị xóa.
+This table reflects release documentation up to **November 2026**. When upgrading further, verify the release notes and `java --version` of the actual runtime rather than assuming JDK 24 status still holds. A flag can transition from *experimental* to *product*, change defaults, become *obsolete*, or be removed.
 
-## 4. Kiểm tra cờ mà JVM thực sự hỗ trợ
+## 4. Verifying Which Flags the JVM Actually Supports
 
-### 4.1. Xác nhận JDK, nhà cung cấp và HotSpot
+### 4.1. Confirming JDK, Vendor, and HotSpot
 
 ```bash
 java --version
 java -XshowSettings:properties -version
 ```
 
-Trong kết quả, kiểm tra các thông tin như `java.version`, `java.vendor`, `java.vm.name` và đường dẫn Java đang dùng. Nhiều môi trường có đồng thời nhiều JDK; terminal, IDE, CI, container hoặc runtime embedded có thể chạy các bản khác nhau.
+In the output, inspect `java.version`, `java.vendor`, `java.vm.name`, and the Java path in use. Many environments have multiple JDKs installed simultaneously; terminal, IDE, CI, containers, or embedded runtimes may invoke different builds.
 
-### 4.2. In trạng thái flags tại thời điểm khởi động
+### 4.2. Printing Flag Status at Startup
 
 ```bash
-# Trên JDK 24: liệt kê giá trị các HotSpot flags sau khi mở khóa.
+# On JDK 24: list HotSpot flag values after unlocking.
 java -XX:+UnlockExperimentalVMOptions -XX:+PrintFlagsFinal -version
 
-# Trên JDK 24: so sánh sau khi yêu cầu bật tính năng.
+# On JDK 24: compare after requesting the feature to be enabled.
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -XX:+PrintFlagsFinal -version
 ```
 
-Kết quả rất dài; khi thao tác trên Linux/macOS, lọc riêng tên cờ:
+The output is very long; on Linux/macOS, filter for the flag name:
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions -XX:+PrintFlagsFinal -version | grep UseCompactObjectHeaders
 ```
 
-Với PowerShell trên Windows:
+In PowerShell on Windows:
 
 ```powershell
 java -XX:+UnlockExperimentalVMOptions -XX:+PrintFlagsFinal -version | Select-String "UseCompactObjectHeaders"
 ```
 
-Trên JDK 24, hãy tìm dòng `UseCompactObjectHeaders`: trạng thái kiểu `{experimental}`, giá trị bật/tắt và nguồn gốc giá trị (ví dụ mặc định hay lệnh người dùng). Cách định dạng cột/ký hiệu `=` hoặc `:=` có thể khác tùy bản dựng; đọc **giá trị thực tế** quan trọng hơn ghi nhớ nguyên một mẫu kết quả.
+On JDK 24, look for the `UseCompactObjectHeaders` line: a tag like `{experimental}`, its enabled/disabled value, and its origin (default vs. user command line). Column formatting and `=` / `:=` notation may vary by build; reading the **actual value** matters more than memorizing a fixed output format.
 
-Nếu không tìm thấy cờ, **đừng tự giả định** nó là experimental cần mở khóa. Nó có thể chưa tồn tại, đã đổi tên, bị xóa hoặc chỉ được hỗ trợ bởi một bản dựng JVM khác. Kiểm tra tài liệu của JDK đang chạy trước khi thử thêm tùy chọn.
+If the flag is missing, **do not assume** it is an experimental flag waiting to be unlocked. It may not exist yet, may have been renamed or removed, or may only be supported by another JVM build. Check documentation for the active JDK before trying additional flags.
 
-### 4.3. Kiểm tra process ứng dụng thay vì chỉ lệnh thử
+### 4.3. Inspecting an Application Process Rather Than Only a Test Command
 
-Lệnh `java -version` xác nhận một invocation nhưng không thể chứng minh process ứng dụng đã khởi chạy với cùng flag. Trên một process HotSpot đang hoạt động, có thể xem cấu hình bằng công cụ JDK tương ứng:
+`java -version` verifies a single invocation, not that a running application process started with the same flags. On a live HotSpot process, inspect its configuration with JDK diagnostic tools:
 
 ```bash
 jcmd <PID> VM.command_line
 jcmd <PID> VM.flags
 ```
 
-Thay `<PID>` bằng ID process thực tế; góc ngoặc chỉ là placeholder. Các lệnh này yêu cầu quyền truy cập process thích hợp và JVM có hỗ trợ lệnh chẩn đoán. Giá trị ở `VM.flags` có thể chỉ hiển thị một tập con cờ; nếu cần toàn bộ các flag cuối cùng, dùng `-XX:+PrintFlagsFinal` ở lúc khởi động hoặc chức năng diagnostic tương ứng của JDK.
+Replace `<PID>` with the actual process ID; angle brackets are only placeholders. These commands require appropriate process permissions and a JVM supporting diagnostic commands. `VM.flags` may display only a subset of flags; for the complete final flag list, pass `-XX:+PrintFlagsFinal` at startup or use the corresponding JDK diagnostic facility.
 
-## 5. Phân biệt experimental HotSpot với các cơ chế khác của Java 24
+## 5. Distinguishing HotSpot Experimental Flags from Other Java 24 Mechanisms
 
-Đây là lỗi phổ biến nhất khi học tính năng mới: **không phải mọi JEP được công bố ở JDK 24 đều cần `UnlockExperimentalVMOptions`**.
+This is the most common mistake when learning new features: **not every JEP announced in JDK 24 requires `UnlockExperimentalVMOptions`**.
 
-| Nhóm cơ chế | Cách bật/sử dụng | Ví dụ tại **JDK 24** |
+| Mechanism Category | How to Enable / Use | Examples in **JDK 24** |
 | --- | --- | --- |
-| **Experimental VM flag** | `-XX:+UnlockExperimentalVMOptions` rồi chỉ định cờ experimental mong muốn | Compact Object Headers — JEP 450 |
-| **Diagnostic VM flag** | `-XX:+UnlockDiagnosticVMOptions` rồi chỉ định cờ diagnostic tương ứng | Tùy chọn chẩn đoán chuyên sâu của HotSpot |
-| **Preview language/API** | `--enable-preview` lúc biên dịch/chạy khi tính năng yêu cầu; với `javac` dùng `--release` cùng phiên bản hiện hành | Scoped Values (JEP 487), Structured Concurrency (JEP 499) ở trạng thái preview trong JDK 24 |
-| **Incubator API/module** | Thêm module phù hợp với `--add-modules`, cùng cấu hình biên dịch khi cần | Vector API (JEP 489) qua `jdk.incubator.vector` |
-| **API/tính năng đã chuẩn** | Dùng API hoặc cấu hình product thông thường, không cần mở khóa experimental | Stream Gatherers (JEP 485), Class-File API (JEP 484), thay đổi cách virtual threads tương tác `synchronized` (JEP 491) |
-| **Khả năng chuẩn có công đoạn cấu hình riêng** | Làm theo quy trình/cờ được tài liệu chính thức mô tả cho chính JDK đó | AOT class loading/linking (JEP 483); ML-KEM (JEP 496) và ML-DSA (JEP 497) thông qua API/provider phù hợp |
+| **Experimental VM flag** | `-XX:+UnlockExperimentalVMOptions` followed by the desired experimental flag | Compact Object Headers — JEP 450 |
+| **Diagnostic VM flag** | `-XX:+UnlockDiagnosticVMOptions` followed by the corresponding diagnostic flag | Deep HotSpot diagnostic options |
+| **Preview language/API** | `--enable-preview` at compile/run when required; with `javac`, pass `--release` for the current version | Scoped Values (JEP 487), Structured Concurrency (JEP 499) in preview status in JDK 24 |
+| **Incubator API/module** | Add the appropriate module with `--add-modules`, plus compile config when needed | Vector API (JEP 489) via `jdk.incubator.vector` |
+| **Standard API/feature** | Use normal product APIs or configuration; no experimental unlock required | Stream Gatherers (JEP 485), Class-File API (JEP 484), improved virtual thread `synchronized` interaction (JEP 491) |
+| **Standard capability with dedicated config steps** | Follow the documented workflow/flags for that exact JDK | AOT class loading/linking (JEP 483); ML-KEM (JEP 496) and ML-DSA (JEP 497) via appropriate APIs/providers |
 
-Ví dụ với một **tính năng preview thực sự** trong JDK 24, quy trình về mặt cú pháp là:
+For a genuine **preview feature** in JDK 24, the syntactic workflow is:
 
 ```bash
 javac --enable-preview --release 24 Example.java
 java --enable-preview Example
 ```
 
-Phải dùng JDK 24 cho ví dụ trên, và `Example.java` cần thật sự sử dụng tính năng preview để việc bật preview có ý nghĩa. Ngược lại, Stream Gatherers và Class-File API đã **chuẩn hóa tại JDK 24**: không cần `--enable-preview`, `--add-modules` hay `-XX:+UnlockExperimentalVMOptions` chỉ để sử dụng hai API này.
+You must use JDK 24 for that example, and `Example.java` must actually use a preview feature for enabling preview to be meaningful. Conversely, Stream Gatherers and the Class-File API were **standardized in JDK 24**: they do not require `--enable-preview`, `--add-modules`, or `-XX:+UnlockExperimentalVMOptions` merely to use those two APIs.
 
-Một nguyên tắc thực tế: **đọc trạng thái JEP và trang hướng dẫn của phiên bản JDK đích**, sau đó mới chọn cờ. Không dùng `--enable-preview`, `--add-modules` và `-XX:+UnlockExperimentalVMOptions` thay thế lẫn nhau.
+A practical rule: **check the JEP status and guide for the target JDK version first**, then choose the flag. Never use `--enable-preview`, `--add-modules`, and `-XX:+UnlockExperimentalVMOptions` interchangeably.
 
-## 6. Thử nghiệm có kiểm soát và khả năng quay lại baseline
+## 6. Controlled Experimentation and Rolling Back to Baseline
 
-Vì experimental là cơ chế chưa có cam kết ổn định như product, cách sử dụng hiệu quả nhất là **thử nghiệm để thu thập bằng chứng**, sau đó quyết định có áp dụng vào bản JDK đang vận hành hay không.
+Because experimental mechanisms carry no product-level stability guarantee, the most effective approach is **running an experiment to gather evidence**, then deciding whether to adopt it on the active JDK.
 
-### Bước 1: Xác định lý do sử dụng
+### Step 1: Define the Hypothesis
 
-Với Compact Object Headers, giả thuyết có thể là: “Ứng dụng giữ rất nhiều đối tượng nhỏ; layout header gọn giúp giảm peak heap, số lần GC hoặc RSS.” Ghi rõ chỉ số thành công, ví dụ heap live set, RSS, throughput, p95/p99 latency, startup, CPU và GC pauses. Không gán một tỷ lệ cải thiện cố định trước khi đo.
+For Compact Object Headers, a hypothesis might be: "The application retains many small objects; a compact header layout will reduce peak heap, GC frequency, or RSS." Define clear success metrics, such as live heap set, RSS, throughput, p95/p99 latency, startup time, CPU, and GC pauses. Never assume a fixed improvement percentage before measuring.
 
-### Bước 2: Tạo baseline tái lập
+### Step 2: Establish a Reproducible Baseline
 
-Chạy hệ thống không có cờ experimental; ghi chính xác bản JDK, vendor, OS, kiến trúc, container limit, `-Xms`/`-Xmx`, GC, phiên bản dependency và workload. Trong môi trường kiểm thử, có thể bổ sung unified logging phù hợp:
+Run the system without experimental flags; record the exact JDK build, vendor, OS, architecture, container limits, `-Xms`/`-Xmx`, GC, dependency versions, and workload. In test environments, you can add appropriate unified logging:
 
 ```bash
 java -Xlog:gc=info -jar app.jar
 ```
 
-### Bước 3: Thử cấu hình experimental trên cùng JDK 24
+### Step 3: Test the Experimental Config on the Same JDK 24
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -Xlog:gc=info -jar app.jar
 ```
 
-Cùng mức tài nguyên và tải đầu vào, chạy đủ số lần để tránh kết luận từ một lần đo nhiễu. Ngoài GC log, dùng JFR, profiler, hệ thống quan sát và test chức năng khi thích hợp. Nếu workload có warmup dài, đo riêng giai đoạn startup và trạng thái ổn định.
+Under identical resource limits and input load, run enough iterations to avoid drawing conclusions from noisy single runs. Beyond GC logs, use JFR, profilers, observability tooling, and functional tests as appropriate. If the workload has a long warmup, measure startup and steady state separately.
 
-### Bước 4: Kiểm thử tương thích trước khi cân nhắc dùng rộng hơn
+### Step 4: Test Compatibility Before Broader Rollout
 
-Đặc biệt kiểm tra serialization, JNI/native, các Java agent, instrumentation, memory-sensitive tooling, checkpoint/startup archives và khả năng phục hồi khi process bị khởi động lại. So sánh dữ liệu với baseline, ghi rõ các sai khác. Kiểm thử chức năng đạt không có nghĩa là cấu hình đã cho lợi ích hiệu năng.
+Pay special attention to serialization, JNI/native code, Java agents, instrumentation, memory-sensitive tooling, startup/checkpoint archives, and recovery across process restarts. Compare data against the baseline and document discrepancies. Passing functional tests does not mean the configuration yields performance gains.
 
-### Bước 5: Có cấu hình quay lại và đánh giá lại khi nâng JDK
+### Step 5: Keep a Rollback Path and Re-Evaluate on JDK Upgrades
 
-Một cách quay lại baseline trên JDK 24 là **gỡ** `-XX:+UseCompactObjectHeaders` khỏi lệnh khởi động (và gỡ cả unlock nếu không còn tính năng experimental khác). Tổ chức nên cô lập cấu hình theo phiên bản, có thể thử nghiệm theo từng nhóm phiên bản JDK trong CI/staging, không đưa hai cờ vào biến môi trường dùng chung một cách vô điều kiện.
+A clean rollback on JDK 24 is **removing** `-XX:+UseCompactObjectHeaders` from the startup command (and removing the unlock flag if no other experimental feature is active). Isolate configurations by version—for instance, testing per JDK version group in CI/staging—rather than putting both flags unconditionally in shared environment variables.
 
-Khi chuyển sang JDK 25, 26, 27 hoặc mới hơn, xét lại mặc định và ý nghĩa flag thay vì đơn thuần giữ nguyên flags cũ. Riêng JDK 27 đã bật Compact Object Headers theo mặc định, vì thế lợi ích hoặc tác dụng của thao tác “bật” sẽ không giống JDK 24.
+When moving to JDK 25, 26, 27, or newer, re-examine defaults and flag meanings instead of blindly keeping old flags. In particular, JDK 27 enables Compact Object Headers by default, so the effect of "enabling" it differs from JDK 24.
 
-## 7. Những lỗi thường gặp và cách phân tích
+## 7. Common Errors and How to Analyze Them
 
-| Triệu chứng | Khả năng cần kiểm tra | Cách xử lý phù hợp |
+| Symptom | Possibilities to Check | Appropriate Resolution |
 | --- | --- | --- |
-| JVM báo một flag thuộc loại experimental, cần unlock | Thiếu `-XX:+UnlockExperimentalVMOptions` khi dùng flag experimental trên JDK tương ứng | Chỉ bổ sung unlock nếu thực sự đang thử tính năng đó và bản JDK hỗ trợ |
-| `Unrecognized VM option` | Sai tên, sai JDK, sai JVM vendor, cờ đã bị đổi tên/xóa | Xem `java --version`, release notes, `PrintFlagsFinal` và thông báo lỗi đầy đủ |
-| Ứng dụng khởi chạy nhưng không thấy tác động | Chỉ mở khóa mà chưa bật cờ tính năng; cờ nằm sau `-jar`; hoặc hiệu quả nhỏ | Kiểm tra command line của process, giá trị cuối cùng và số liệu đo |
-| Chạy được ở máy dev nhưng lỗi ở CI/container | JDK/vendor/kiến trúc/cấu hình khởi động khác nhau | Ghim runtime cần thử, kiểm tra image và lệnh khởi động thật |
-| Một flag “experimental” cũ không cần unlock trên bản mới | Flag đã được nâng thành product | Bỏ unlock không cần thiết, đối chiếu trạng thái mới và đo lại |
-| Có `--enable-preview` mà vẫn không nhận cờ HotSpot experimental | Preview và experimental JVM là hai cơ chế độc lập | Chọn cờ đúng loại, không thử bật cả hai đại trà |
-| Cấu hình mất tác dụng trong test | Process test fork có JVM arguments riêng | Truyền cờ vào đúng JVM chạy test và xác minh process đó |
+| JVM reports a flag is experimental and must be unlocked | Missing `-XX:+UnlockExperimentalVMOptions` when passing an experimental flag on that JDK | Only add the unlock flag if genuinely testing that feature and the JDK supports it |
+| `Unrecognized VM option` | Typo, wrong JDK, wrong JVM vendor, or flag renamed/removed | Check `java --version`, release notes, `PrintFlagsFinal`, and full error text |
+| Application starts, but no effect is visible | Unlocked without enabling the feature flag; flag placed after `-jar`; or effect is small | Inspect the process command line, final flag values, and measured metrics |
+| Works on dev machine, fails in CI/container | Different JDK/vendor/architecture/startup config | Pin the test runtime, inspect the image, and check the real startup command |
+| A formerly "experimental" flag no longer needs unlocking on a newer release | The flag was promoted to a product option | Remove unnecessary unlock, check the new status, and re-benchmark |
+| Passed `--enable-preview` yet HotSpot experimental flag still fails | Preview and HotSpot experimental are two independent mechanisms | Choose the right category of flag; do not enable both indiscriminately |
+| Config has no effect during tests | Forked test processes have separate JVM arguments | Pass the flags to the actual test-runner JVM and verify that process |
 
-**Lưu ý quan trọng về phạm vi:** `-XX:+UnlockExperimentalVMOptions` không phải là cơ chế “bỏ qua mọi kiểm tra bảo mật JVM”. Nó chỉ mở quyền khai báo một nhóm cờ của HotSpot. Ngược lại, việc bật một flag cụ thể có thể đổi hành vi runtime hoặc ảnh hưởng hiệu năng/tương thích và cần được kiểm chứng theo đúng workload.
+**Important scope reminder:** `-XX:+UnlockExperimentalVMOptions` is not a mechanism to "bypass all JVM safety checks". It simply permits declaring a subset of HotSpot flags. Enabling a specific flag can still alter runtime behavior or impact performance/compatibility and must be verified against your actual workload.
 
-## 8. Bài thực hành ngắn
+## 8. Short Practice Lab
 
-Bài thực hành này giả định **HotSpot JDK 24**. Nếu đang dùng JDK 25 hoặc mới hơn, trước tiên đọc bảng thay đổi phiên bản ở mục 3.3; đừng dùng kết quả đó để kết luận hành vi của JDK 24.
+This lab assumes **HotSpot JDK 24**. If using JDK 25 or newer, read the version-change table in section 3.3 first; do not use those results to infer JDK 24 behavior.
 
-1. Chạy `java --version` và lưu lại version/vendor/VM. Giải thích vì sao JDK trên máy phát triển chưa chắc là JDK trong container.
-2. Chạy `java -XX:+UseCompactObjectHeaders -version`. Giải thích vì sao việc JVM từ chối cờ khi chưa unlock là đúng trên JDK 24.
-3. Chạy `java -XX:+UnlockExperimentalVMOptions -version` rồi `java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version`. Nêu sự khác biệt giữa **cho phép đặt flag** và **bật flag**.
-4. Dùng `-XX:+PrintFlagsFinal` để tìm `UseCompactObjectHeaders` và quan sát giá trị khi tắt/bật. Mô tả cách kiểm tra tương tự trên process ứng dụng bằng `jcmd`.
-5. Thiết kế so sánh baseline và experimental cho ứng dụng giữ nhiều đối tượng nhỏ. Nêu tối thiểu hai chỉ số hiệu năng và hai nhóm kiểm thử tương thích.
-6. Nếu chuyển ứng dụng sang JDK 27, giải thích lý do không nên giữ nguyên cặp cờ JDK 24 chỉ vì “trước đây chạy ổn”.
+1. Run `java --version` and record the version/vendor/VM. Explain why the JDK on a developer workstation may differ from the JDK inside a container.
+2. Run `java -XX:+UseCompactObjectHeaders -version`. Explain why the JVM rejecting the flag before unlocking is expected on JDK 24.
+3. Run `java -XX:+UnlockExperimentalVMOptions -version` and then `java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders -version`. Explain the difference between **permitting a flag** and **enabling a flag**.
+4. Use `-XX:+PrintFlagsFinal` to locate `UseCompactObjectHeaders` and observe its value when disabled vs. enabled. Describe how to check the same thing on a live application process with `jcmd`.
+5. Design a baseline-vs-experimental comparison for an application holding many small objects. Specify at least two performance metrics and two compatibility test categories.
+6. If migrating the application to JDK 27, explain why you should not keep the JDK 24 flag pair merely because "it worked fine before".
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao chỉ thêm `-XX:+UnlockExperimentalVMOptions` không tự làm Compact Object Headers hoạt động trên JDK 24?
-- Cờ `-XX:+UnlockDiagnosticVMOptions` khác cờ mở khóa experimental ở điểm nào?
-- Vì sao `--enable-preview` không thay thế được `-XX:+UnlockExperimentalVMOptions`?
-- Cách xác minh cờ đã áp dụng cho JVM của ứng dụng thực tế là gì?
-- Khi lên JDK mới hơn, nên kiểm tra những gì trước khi giữ hoặc bỏ một JVM flag?
+- Why does adding only `-XX:+UnlockExperimentalVMOptions` not activate Compact Object Headers on JDK 24?
+- How does `-XX:+UnlockDiagnosticVMOptions` differ from the experimental unlock flag?
+- Why cannot `--enable-preview` replace `-XX:+UnlockExperimentalVMOptions`?
+- How do you verify which flags are applied to a real running application's JVM?
+- When upgrading to a newer JDK, what should you check before keeping or removing a JVM flag?
 
-## 9. Nguồn tham khảo chính thức
+## 9. Official Reference Sources
 
-Các tài liệu sau cung cấp cú pháp và trạng thái theo từng release. Khi cần áp dụng trong dự án hôm nay, ưu tiên tài liệu **trùng JDK và vendor thực tế**, kể cả khi một blog cũ nói rằng tính năng “vẫn experimental”.
+The following documents provide syntax and per-release status. When applying to a project today, prioritize documentation **matching your actual JDK and vendor**, even if an older blog claims a feature is "still experimental".
 
-- [Oracle JDK 24 — `java` command: advanced options](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): cú pháp `-XX`, `UnlockExperimentalVMOptions`, `PrintFlagsFinal`, `--enable-preview`.
-- [Oracle — JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): cờ kích hoạt Compact Object Headers experimental và lưu ý về CDS archives trên bản 24.
-- [OpenJDK JEP 450 — Compact Object Headers (Experimental)](https://openjdk.org/jeps/450): mục đích kỹ thuật và trạng thái tại JDK 24.
-- [Oracle — Significant Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) và [OpenJDK JEP 519 — Compact Object Headers](https://openjdk.org/jeps/519): nâng từ experimental lên product.
-- [Oracle — JDK 27 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): Compact Object Headers được bật mặc định trong JDK 27.
-- [OpenJDK — JDK 24 project/JEP list](https://openjdk.org/projects/jdk/24/): phân loại chính xác những thay đổi chuẩn, preview và incubator trong phiên bản 24.
+- [Oracle JDK 24 — `java` command: advanced options](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): `-XX` syntax, `UnlockExperimentalVMOptions`, `PrintFlagsFinal`, `--enable-preview`.
+- [Oracle — JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): experimental flag enabling Compact Object Headers and notes on CDS archives in release 24.
+- [OpenJDK JEP 450 — Compact Object Headers (Experimental)](https://openjdk.org/jeps/450): technical goal and status in JDK 24.
+- [Oracle — Significant Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) and [OpenJDK JEP 519 — Compact Object Headers](https://openjdk.org/jeps/519): promotion from experimental to product.
+- [Oracle — JDK 27 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): Compact Object Headers enabled by default in JDK 27.
+- [OpenJDK — JDK 24 project/JEP list](https://openjdk.org/projects/jdk/24/): exact classification of standard, preview, and incubator changes in release 24.
 
-**Kết quả cần đạt:** có thể dùng `-XX:+UnlockExperimentalVMOptions` đúng phạm vi **khi và chỉ khi** JDK đang chạy cần mở khóa một cờ experimental cụ thể; xác minh được cờ thực sự áp dụng, đo hiệu quả/tương thích và điều chỉnh cấu hình khi trạng thái thay đổi giữa các phiên bản Java.
+**Target outcome:** use `-XX:+UnlockExperimentalVMOptions` strictly within scope **if and only if** the running JDK requires unlocking a specific experimental flag; verify the flag actually takes effect, measure performance/compatibility, and adjust configuration as status evolves across Java releases.

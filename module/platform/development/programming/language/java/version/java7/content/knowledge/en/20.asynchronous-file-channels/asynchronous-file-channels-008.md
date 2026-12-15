@@ -1,44 +1,44 @@
-# Kênh tệp bất đồng bộ trong Java: Quản lý executor cùng vòng đời kênh
+# Asynchronous File Channels in Java: Managing the Executor Alongside Channel Lifecycle
 
-## 1. Tại sao vòng đời của executor và channel phải được quản lý cùng nhau?
+## 1. Why Must Executor and Channel Lifecycles Be Managed Together?
 
-`AsynchronousFileChannel` là API NIO.2 được đưa vào từ Java 7 và **vẫn áp dụng trong Java 17+**. Nó nhận yêu cầu đọc/ghi tại những vị trí xác định trong file và trả kết quả qua `Future<Integer>` hoặc `CompletionHandler<Integer,A>`. Channel được gắn với một thread pool dùng cho các tác vụ xử lý sự kiện I/O và dispatch completion callbacks.
+`AsynchronousFileChannel` is an NIO.2 API introduced in Java 7 and **still applicable in Java 17+**. It accepts read/write requests at specified positions in a file and returns results via `Future<Integer>` or `CompletionHandler<Integer,A>`. The channel is associated with a thread pool used for processing I/O events and dispatching completion callbacks.
 
-Khi ứng dụng tự truyền `ExecutorService` vào kênh, câu hỏi không chỉ là “đọc được bao nhiêu byte?” mà còn là:
+When an application supplies its own `ExecutorService` to the channel, the questions are not just "how many bytes were read?" but also:
 
-- Ai **sở hữu** executor và có quyền shutdown?
-- Một pool có thể dùng chung giữa nhiều file channels không?
-- Khi nào được đóng kênh mà không làm hỏng tác vụ đang chờ?
-- Có thể shutdown pool khi một channel còn mở không?
-- Khi một operation timeout/cancel, buffer đã an toàn để tái sử dụng chưa?
-- Nếu mở channel thứ hai thất bại, channel đầu và pool được dọn thế nào?
-- `shutdown` khác `shutdownNow` và `awaitTermination` ở đâu?
+- Who **owns** the executor and has authority to shut it down?
+- Can one pool be shared across multiple file channels?
+- When can a channel be closed without breaking pending tasks?
+- Can the pool be shut down while a channel is still open?
+- When an operation times out or is cancelled, is the buffer safe to reuse yet?
+- If opening a second channel fails, how are the first channel and pool cleaned up?
+- How does `shutdown` differ from `shutdownNow` and `awaitTermination`?
 
-**Quy tắc quan trọng nhất:** Tài liệu Java SE 17 về `AsynchronousFileChannel.open(Path, Set, ExecutorService, ...)` nêu rõ: **shutdown executor trong khi channel còn mở dẫn tới hành vi không được đặc tả (unspecified behavior)**. Vì vậy với pool do ứng dụng sở hữu, quy trình chuẩn là:
+**Most important rule:** Java SE 17 documentation for `AsynchronousFileChannel.open(Path, Set, ExecutorService, ...)` explicitly states: **shutting down the executor while a channel is still open leads to unspecified behavior**. Therefore, with an application-owned pool, the standard flow is:
 
 ```text
-Tạo ExecutorService
+Create ExecutorService
       |
-Mở các AsynchronousFileChannel cùng dùng pool
+Open AsynchronousFileChannels sharing the pool
       |
-Gửi I/O có giới hạn, thu kết quả/exception
+Submit bounded I/O, collect results/exceptions
       |
-Ngừng nhận công việc mới; drain/abort theo policy
+Stop accepting new work; drain/abort per policy
       |
-Đóng TẤT CẢ channels còn dùng pool
+Close ALL channels still using the pool
       |
 executor.shutdown()
       |
 executor.awaitTermination(...)
       |
-Xác minh, báo trạng thái và cleanup
+Verify, report status, and clean up
 ```
 
-`channel.close()` và `executor.shutdown()` **không phải một thao tác**. Không cho callback của một channel nhỏ tự đóng pool của cả service.
+`channel.close()` and `executor.shutdown()` **are not a single operation**. Never let one small channel's callback shut down a pool shared across the service.
 
-## 2. Mở kênh có và không có executor được truyền vào
+## 2. Opening a Channel With and Without a Passed Executor
 
-### 2.1. Dùng default thread pool
+### 2.1. Using the default thread pool
 
 ```java
 import java.nio.channels.AsynchronousFileChannel;
@@ -50,13 +50,13 @@ Path source = Path.of("source.bin");
 try (AsynchronousFileChannel channel =
         AsynchronousFileChannel.open(
                 source, StandardOpenOption.READ)) {
-    // Nhận Future hoặc CompletionHandler và xử lý hoàn tất.
+    // Receive Future or CompletionHandler and process completion.
 }
 ```
 
-Đây là **mã minh họa trong phương thức** có `throws IOException`. `open(Path, OpenOption...)` dùng default pool của runtime/provider; pool này **có thể được chia sẻ**. Caller chỉ chịu trách nhiệm đóng channel của mình; **không tự shutdown default pool**.
+This is an **illustrative in-method snippet** with `throws IOException`. `open(Path, OpenOption...)` uses the runtime/provider's default pool; this pool **may be shared**. The caller is only responsible for closing its own channel; **never shut down the default pool**.
 
-### 2.2. Dùng executor do ứng dụng tạo
+### 2.2. Using an application-created executor
 
 ```java
 import java.nio.channels.AsynchronousFileChannel;
@@ -70,8 +70,8 @@ try {
     try (AsynchronousFileChannel channel =
             AsynchronousFileChannel.open(
                     source, Set.of(StandardOpenOption.READ), pool)) {
-        // Submit và chờ các logical I/O tasks cần hoàn tất.
-    } // Đóng channel trước.
+        // Submit and wait for logical I/O tasks requiring completion.
+    } // Close channel first.
 } finally {
     pool.shutdown();
     if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
@@ -80,9 +80,9 @@ try {
 }
 ```
 
-**Đây là đoạn minh họa thứ tự ownership**, chưa đầy đủ handling cho `InterruptedException` và lần `awaitTermination` thứ hai sau `shutdownNow`. Ví dụ Java 17+ chạy độc lập ở mục 9 có đủ xử lý cleanup chính.
+**This snippet illustrates ownership ordering**, without complete handling for `InterruptedException` or a second `awaitTermination` after `shutdownNow`. The standalone Java 17+ example in Section 9 includes full core cleanup handling.
 
-Chữ ký có executor:
+Signature with executor:
 
 ```java
 AsynchronousFileChannel.open(
@@ -92,75 +92,75 @@ AsynchronousFileChannel.open(
         FileAttribute<?>... attrs);
 ```
 
-- `file`: đường dẫn file thật.
-- `options`: ví dụ `READ`, `WRITE`, `CREATE_NEW`, `CREATE`, `TRUNCATE_EXISTING`.
-- `executor`: pool được gắn với channel; `null` để chọn default pool theo contract.
-- `attrs`: thuộc tính tùy chọn khi tạo file nếu provider hỗ trợ.
+- `file`: path to a real file.
+- `options`: e.g., `READ`, `WRITE`, `CREATE_NEW`, `CREATE`, `TRUNCATE_EXISTING`.
+- `executor`: pool bound to the channel; `null` selects the default pool per contract.
+- `attrs`: optional attributes when creating a file if supported by provider.
 
-`CREATE_NEW` là lựa chọn tránh overwrite tệp đã tồn tại; `TRUNCATE_EXISTING` có thể làm mất nội dung cũ. Chọn đúng theo nghiệp vụ.
+`CREATE_NEW` avoids overwriting existing files; `TRUNCATE_EXISTING` can erase old contents. Choose appropriately for the business logic.
 
-### 2.3. Ai shutdown?
+### 2.3. Who shuts down?
 
-| Trường hợp | Owner của pool | Trách nhiệm shutdown |
+| Case | Pool Owner | Shutdown Responsibility |
 | --- | --- | --- |
-| `open(path, READ)` | Runtime/provider | Caller **không** shutdown default pool |
-| `open(path, opts, ownPool)` | Job/service tạo pool | Shutdown sau khi các channels đóng |
-| Hai channels dùng chung `ownPool` | Scope bao trùm cả hai | Không shutdown khi một channel còn mở |
-| Pool được dependency injection từ service cha | Service cha | Component chỉ đóng channel do mình sở hữu |
+| `open(path, READ)` | Runtime/provider | Caller **must not** shut down default pool |
+| `open(path, opts, ownPool)` | Job/service that created pool | Shut down after channels are closed |
+| Two channels sharing `ownPool` | Scope enclosing both | Do not shut down while either channel remains open |
+| Pool dependency-injected from parent service | Parent service | Component closes only channels it owns |
 
-Không đưa tài nguyên chia sẻ vào `finally` của một component nhỏ nếu component đó không có quyền sở hữu pool.
+Do not put a shared resource into the `finally` block of a small component if that component does not own the pool.
 
-## 3. Yêu cầu của executor theo Oracle Java SE 17
+## 3. Executor Requirements per Oracle Java SE 17
 
-### 3.1. Cấu hình tối thiểu
+### 3.1. Minimum configuration
 
-Tài liệu `AsynchronousFileChannel.open` lưu ý executor cần hỗ trợ các công việc provider dùng cho I/O events và completion handlers; bản chất tasks là implementation-specific. Tối thiểu nó **nên hỗ trợ unbounded work queue** và **không chạy task trực tiếp trên caller thread của `execute`**.
+`AsynchronousFileChannel.open` documentation notes the executor must support tasks the provider uses for I/O events and completion handlers; task specifics are implementation-specific. At minimum, it **should support an unbounded work queue** and **must not run tasks directly on the caller thread of `execute`**.
 
-`Executors.newFixedThreadPool(3)` là một lựa chọn tiện để minh họa: số worker threads cố định, queue không giới hạn. Ngược lại:
+`Executors.newFixedThreadPool(3)` is a convenient illustrative choice: fixed worker threads, unbounded queue. Conversely:
 
-- Executor với **bounded queue + rejection** có thể từ chối những công việc mà provider phải submit.
-- `CallerRunsPolicy` có thể chạy internal task ngay trên caller thread, trái cảnh báo của API.
-- Một implementation của `ExecutorService` thực thi ngay task trong `execute` không nhất thiết phù hợp.
+- An executor with a **bounded queue + rejection** may reject tasks the provider must submit.
+- `CallerRunsPolicy` can run internal tasks directly on the caller thread, violating the API's warning.
+- An `ExecutorService` implementation that executes tasks immediately inside `execute` is not necessarily suitable.
 
-Không nên tự thay executor provider bằng một wrapper chỉ để có metric hoặc throttle mà bỏ qua các ràng buộc này.
+Do not wrap the provider's executor just to add metrics or throttling while violating these constraints.
 
-### 3.2. Vì sao unbounded queue không có nghĩa ứng dụng được gửi vô hạn requests?
+### 3.2. Why an unbounded queue does not mean unlimited requests can be submitted
 
-`newFixedThreadPool(3)` chỉ giới hạn worker threads; application vẫn có thể tạo hàng trăm nghìn `ByteBuffer` và `CompletableFuture` pending, gây cạn bộ nhớ hoặc backlog. Giới hạn nên nằm ở **tầng dispatcher**:
+`newFixedThreadPool(3)` only bounds worker threads; the application could still allocate hundreds of thousands of pending `ByteBuffer`s and `CompletableFuture`s, causing memory exhaustion or backlog. Limits belong at the **dispatcher layer**:
 
 ```java
 Semaphore permits = new Semaphore(8);
 
 for (Chunk chunk : chunks) {
-    permits.acquire(); // Điều phối ở thread ngoài I/O pool.
+    permits.acquire(); // Coordinate on a thread outside the I/O pool.
     CompletableFuture<Result> f = submitAsync(chunk);
 
     f.whenComplete((value, error) -> {
-        // Chỉ release sau khi logical I/O thật sự hoàn tất.
+        // Release only after logical I/O genuinely completes.
         permits.release();
     });
 }
 ```
 
-Đây là **pseudocode**: `Chunk`, `Result` và `submitAsync` do ứng dụng định nghĩa. Nếu `submitAsync` ném lỗi ngay, phải release permit ở nhánh lỗi. Nếu future wrapper bị timeout nhưng underlying I/O còn chạy, không trả buffer/permit dựa riêng vào timeout đó.
+This is **pseudocode**: `Chunk`, `Result`, and `submitAsync` are application-defined. If `submitAsync` throws immediately, release the permit in the error path. If the wrapper future times out while underlying I/O is still running, do not release buffer/permit based solely on that timeout.
 
-**Hai tầng khác nhau:** executor cần queue phù hợp API; ứng dụng cần bounded number of in-flight logical requests và tổng byte buffers.
+**Two separate layers:** the executor needs a queue meeting API requirements; the application needs a bounded number of in-flight logical requests and total buffer bytes.
 
-### 3.3. Pool size, callback latency và khả năng I/O thực tế
+### 3.3. Pool size, callback latency, and actual I/O capacity
 
-Completion handler được gọi trên thread thuộc pool liên kết với channel. Khi operation hoàn tất tức thời và caller đang là thread của pool, handler có thể được gọi trực tiếp.
+Completion handlers run on a thread from the pool associated with the channel. When an operation completes immediately and the caller is already a thread of the pool, the handler may be invoked directly.
 
-Không nên chạy parsing/nén/network blocking lâu trong handler; chúng có thể chiếm workers mà provider cần để dispatch completions khác. Tách việc nặng sang executor nghiệp vụ khác. Không giả định asynchronous API luôn tương ứng native nonblocking OS I/O; provider có thể dùng threads cho I/O.
+Do not run long parsing/compression/blocking network calls inside handlers; they can occupy workers the provider needs to dispatch other completions. Offload heavy work to a separate business executor. Do not assume asynchronous APIs always map to native non-blocking OS I/O; the provider may use threads for I/O.
 
-Chọn pool size qua đo lường throughput, latency, số requests và đặc tính storage; không có giá trị “luôn tối ưu” cho mọi workload.
+Choose pool size by measuring throughput, latency, request counts, and storage characteristics; no single size is "always optimal" for every workload.
 
-### 3.4. Phân biệt `AsynchronousChannelGroup`
+### 3.4. Distinguishing `AsynchronousChannelGroup`
 
-`AsynchronousChannelGroup` thường gắn với các asynchronous socket channels. `AsynchronousFileChannel.open(Path,Set,ExecutorService,...)` nhận trực tiếp **`ExecutorService`**, không phải `AsynchronousChannelGroup`. Đừng áp nhầm nhóm socket và lifecycle `group.shutdown` để quản lý file channel.
+`AsynchronousChannelGroup` is normally associated with asynchronous socket channels. `AsynchronousFileChannel.open(Path,Set,ExecutorService,...)` takes **`ExecutorService`** directly, not `AsynchronousChannelGroup`. Do not confuse socket groups and `group.shutdown` lifecycles with file channel management.
 
-## 4. Vòng đời khi nhiều channels chia sẻ một pool
+## 4. Lifecycle When Multiple Channels Share One Pool
 
-Giả sử source và output dùng chung pool:
+Suppose source and output share a pool:
 
 ```text
 FileIoService — owner
@@ -172,9 +172,9 @@ FileIoService — owner
     +--> Channel B: output.bin (write)
 ```
 
-Nếu channel B hoàn tất trước A, B có thể được đóng nhưng **pool vẫn phải hoạt động** cho A. Chỉ scope sở hữu cả A và B mới quyết định shutdown khi cả hai channels đã đóng.
+If channel B finishes before A, B can be closed, yet **the pool must stay alive** for A. Only the scope owning both A and B decides to shut down once both channels are closed.
 
-Snippet làm rõ ownership:
+Snippet clarifying ownership:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(3);
@@ -193,7 +193,7 @@ try {
                             StandardOpenOption.CREATE_NEW),
                     pool)) {
 
-            // Chờ tất cả reads/writes cần hoàn thành.
+            // Wait for all required reads/writes to complete.
         }
     }
 } finally {
@@ -201,43 +201,43 @@ try {
 }
 ```
 
-Đây là **minh họa**, không phải pipeline đủ logic short I/O và graceful wait. Nếu mở output lỗi, `try(input)` vẫn đóng input trước khi `finally` chạy, tránh rò channel đầu tiên.
+This is an **illustration**, not a full pipeline with short-I/O handling and graceful waiting. If opening `output` fails, `try(input)` still closes `input` before `finally` runs, avoiding leaking the first channel.
 
-Nếu pool do một service cha cung cấp cho nhiều jobs, những jobs **không được shutdown pool khi xong việc riêng**; owner cha phải ngừng nhận jobs, drain, đóng toàn bộ associated channels, rồi shutdown.
+If the pool is provided by a parent service to multiple jobs, those jobs **must not shut down the pool when finishing their own work**; the parent owner must stop accepting jobs, drain, close all associated channels, and then shut down.
 
-## 5. `close`, `shutdown`, `shutdownNow` và `awaitTermination`
+## 5. `close`, `shutdown`, `shutdownNow`, and `awaitTermination`
 
-| Method | Đối tượng | Ý nghĩa | Không bảo đảm |
+| Method | Target | Meaning | Not Guaranteed |
 | --- | --- | --- | --- |
-| `channel.close()` | Channel | Đóng file channel; outstanding operations có thể hoàn thành với `AsynchronousCloseException` | File đã ghi đầy đủ |
-| `pool.shutdown()` | Executor | Không nhận tasks mới, cho tasks đã submit tiếp tục | Đã terminated |
-| `pool.shutdownNow()` | Executor | Cố dừng/interrupt tasks theo best effort | Dừng mọi task ngay |
-| `pool.awaitTermination(timeout,unit)` | Executor | Chờ terminated/timeout/interrupt | Byte output chính xác |
-| `Future.get()` | I/O operation | Chờ kết quả một operation | Không tự biến partial read thành full read |
-| `CompletableFuture.allOf` | Logical futures | Đợi các futures được chỉ định | Các futures được complete đúng logic |
-| `channel.force(false)` | File channel | Yêu cầu flush data theo storage contract | Multi-write atomic transaction |
+| `channel.close()` | Channel | Closes file channel; outstanding operations may complete with `AsynchronousCloseException` | Complete file written |
+| `pool.shutdown()` | Executor | Rejects new tasks, allows already-submitted tasks to continue | Already terminated |
+| `pool.shutdownNow()` | Executor | Best-effort attempt to stop/interrupt tasks | Stopping all tasks immediately |
+| `pool.awaitTermination(timeout,unit)` | Executor | Waits for termination/timeout/interrupt | Exact byte output |
+| `Future.get()` | I/O operation | Waits for one operation's result | Turning partial read into full read |
+| `CompletableFuture.allOf` | Logical futures | Waits for specified futures | Logical completion correctness |
+| `channel.force(false)` | File channel | Requests data flush per storage contract | Multi-write atomic transaction |
 
-### 5.1. Thứ tự đóng channel khi cần output thành công
+### 5.1. Order of closing channels when successful output is required
 
-`AsynchronousFileChannel.close` có thể được gọi khi I/O đang chờ; Java API quy định outstanding asynchronous operations hoàn thành với `AsynchronousCloseException` trong tình huống đóng channel. Do đó, nếu cần file hoàn chỉnh:
+`AsynchronousFileChannel.close` can be called while I/O is pending; Java API specifies outstanding asynchronous operations complete with `AsynchronousCloseException` upon channel close. Thus, when a complete file is needed:
 
-1. Ngừng submit yêu cầu mới.
-2. Chờ đủ bytes hoặc nhận lỗi/EOF cho các logical requests.
-3. Verify completion và dữ liệu; gọi `force` nếu cần durability.
-4. Đóng channels.
-5. Shutdown pool **sau đó**.
+1. Stop submitting new requests.
+2. Wait for full bytes or errors/EOF for logical requests.
+3. Verify completions and data; call `force` if durability is needed.
+4. Close channels.
+5. Shut down the pool **afterward**.
 
-Trong nhánh abort, đóng channel có thể được dùng để làm các pending operations kết thúc với lỗi; file đã ghi dở vẫn có thể tồn tại. Không publish dữ liệu như thành công.
+In an abort path, closing channels can cause pending operations to terminate with errors; partially written files may still exist. Never publish such data as successful.
 
-### 5.2. `shutdown()` không đợi pool kết thúc
+### 5.2. `shutdown()` does not wait for the pool to finish
 
-`pool.isShutdown()` chỉ nói pool đã nhận yêu cầu shutdown. Cần `awaitTermination` để xác định termination; `pool.isTerminated()` là kiểm tra trạng thái cuối.
+`pool.isShutdown()` only indicates the pool received a shutdown request. `awaitTermination` is needed to wait for termination; `pool.isTerminated()` is the final state check.
 
-### 5.3. `shutdownNow()` không phải rollback
+### 5.3. `shutdownNow()` is not rollback
 
-`shutdownNow()` chỉ cố interrupt/loại tasks chưa chạy, không bảo đảm I/O đang thực hiện bị đảo ngược. Nếu storage đã ghi vài bytes, chúng có thể vẫn tồn tại. Không dùng `shutdownNow()` như thay thế cho xử lý file staging và lỗi I/O.
+`shutdownNow()` only attempts to interrupt/discard unstarted tasks; it does not guarantee in-progress I/O is reverted. If storage has already written some bytes, they may remain. Do not use `shutdownNow()` as a substitute for file staging and I/O error handling.
 
-### 5.4. Mẫu shutdown executor sau khi mọi channel đã đóng
+### 5.4. Pattern for shutting down the executor after all channels are closed
 
 ```java
 static void closeOwnedPool(ExecutorService pool)
@@ -262,22 +262,22 @@ static void closeOwnedPool(ExecutorService pool)
 }
 ```
 
-Đây là helper minh họa cần import `ExecutorService`/`TimeUnit` và chỉ được gọi **sau khi associated channels đã đóng**. Timeout 5 giây không phải chuẩn bắt buộc; dùng giá trị cấu hình phù hợp.
+This is an illustrative helper requiring imports `ExecutorService`/`TimeUnit` and must be called **only after associated channels are closed**. The 5-second timeout is not a mandatory standard; use a suitable configurable value.
 
-## 6. CompletionHandler và Future ràng buộc việc đóng kênh
+## 6. CompletionHandler and Future Constrain Channel Closing
 
-### 6.1. Một completion không nhất thiết là một logical task đã hoàn tất
+### 6.1. One completion is not necessarily a finished logical task
 
-`read`/`write` có thể trả ít byte hơn `ByteBuffer.remaining()`. Nếu một logical task cần 4 byte, callback nhận 2 byte phải tiếp tục xử lý hai byte còn lại trước khi complete logical future.
+`read`/`write` can return fewer bytes than `ByteBuffer.remaining()`. If a logical task needs 4 bytes, a callback receiving 2 bytes must continue processing the remaining two bytes before completing the logical future.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 channel.read(buffer, fileOffset, task,
         new CompletionHandler<Integer, Task>() {
             @Override
             public void completed(Integer n, Task t) {
-                // Xử lý n, gửi tiếp nếu buffer.hasRemaining().
+                // Handle n, submit remainder if buffer.hasRemaining().
             }
             @Override
             public void failed(Throwable error, Task t) {
@@ -286,66 +286,66 @@ channel.read(buffer, fileOffset, task,
         });
 ```
 
-Đây là mã minh họa; `Task` và các biến phải được định nghĩa. Không bỏ qua nhánh `failed`, vì caller có thể chờ mãi một `CompletableFuture` chưa complete.
+This is illustrative code; `Task` and variables must be defined. Never omit the `failed` branch, or callers can wait forever on an uncompleted `CompletableFuture`.
 
-### 6.2. `ByteBuffer` không được tái sử dụng khi pending
+### 6.2. `ByteBuffer` must not be reused while pending
 
 ```java
 ByteBuffer shared = ByteBuffer.allocate(4096);
 channel.read(shared, 0);
-shared.clear(); // Sai: I/O có thể đang dùng buffer.
-channel.read(shared, 4096); // Sai: hai requests tranh buffer.
+shared.clear(); // Wrong: I/O may still be using buffer.
+channel.read(shared, 4096); // Wrong: two requests contend on buffer.
 ```
 
-Chỉ `flip/clear` hay trả buffer về pool khi đã biết underlying I/O hoàn tất và không còn ai sử dụng vùng nhớ. `ByteBuffer.duplicate()`/`slice()` chia sẻ storage, không phải bản sao bytes độc lập.
+Only `flip/clear` or return a buffer to a pool once underlying I/O is known to be complete and nothing else uses that memory. `ByteBuffer.duplicate()`/`slice()` share storage; they are not independent byte copies.
 
-### 6.3. Timeout của `Future.get` không có nghĩa underlying I/O đã dừng
+### 6.3. `Future.get` timeout does not mean underlying I/O has stopped
 
-`future.get(5, TimeUnit.SECONDS)` có thể ném `TimeoutException`, nhưng operation vẫn có thể chạy. `CompletableFuture.orTimeout` cũng chỉ thay state wrapper theo deadline, không nhất thiết dừng I/O provider.
+`future.get(5, TimeUnit.SECONDS)` can throw `TimeoutException`, yet the operation may still be running. `CompletableFuture.orTimeout` also only changes wrapper state on deadline, without stopping provider I/O.
 
-Không tự động reuse buffer hoặc shutdown pool chỉ vì wrapper timeout. Cần cancellation/quiescence policy rõ ràng.
+Do not automatically reuse buffers or shut down the pool solely because a wrapper timed out. An explicit cancellation/quiescence policy is required.
 
-### 6.4. Không block trong completion callback
+### 6.4. Do not block inside completion callbacks
 
-Completion handler chạy trên thread của pool gắn với channel. Nếu callback gọi `Future.get()` chờ task khác cũng cần pool đó để hoàn tất, có nguy cơ starvation/deadlock. Callback nên ghi nhận count/error, submit phần còn lại nếu cần, complete future và để business work nặng chạy trên executor riêng.
+Completion handlers run on threads from the channel's pool. If a callback calls `Future.get()` waiting on another task that also needs that pool to finish, starvation/deadlock can occur. Callbacks should record count/error, submit any remainder, complete futures, and keep heavy business work on a separate executor.
 
-## 7. Từ RUNNING tới TERMINATED
+## 7. From RUNNING to TERMINATED
 
-Một service có thể dùng state machine:
+A service can use a state machine:
 
 ```text
-STARTING -- tạo executor, mở channel, kiểm tra quyền
+STARTING -- create executor, open channels, verify permissions
    |
-RUNNING  -- submit bounded I/O, theo dõi futures/errors
+RUNNING  -- submit bounded I/O, track futures/errors
    |
-STOPPING -- không nhận request mới
+STOPPING -- reject new requests
    |
-DRAINING -- wait/abort I/O theo policy
+DRAINING -- wait/abort I/O per policy
    |
-CLOSING  -- close toàn bộ associated channels
+CLOSING  -- close all associated channels
    |
 SHUTDOWN -- pool.shutdown/awaitTermination
    |
 TERMINATED
 ```
 
-Trường hợp lỗi:
+Failure scenarios:
 
-- **Open lỗi:** cleanup channels đã mở, shutdown pool nếu owner là job này.
-- **I/O lỗi:** fail logical future, không publish output sai; quyết định retry/abort có giới hạn.
-- **EOF hoặc short write:** xử lý theo số byte thực, không coi một completion bằng full chunk.
-- **Timeout:** không reuse buffer sớm; cần biết underlying operation còn pending.
-- **Interrupt dispatcher:** cleanup, propagate và thường khôi phục interrupt flag.
-- **Shutdown timeout:** `shutdownNow` best effort, đợi thêm, nếu chưa terminated phải báo chưa hoàn tất.
-- **Crash cứng:** `finally` không đảm bảo chạy; cần staging/recovery cho dữ liệu quan trọng.
+- **Open error:** clean up already-opened channels; shut down pool if owned by this job.
+- **I/O error:** fail logical future, do not publish bad output; apply bounded retry/abort.
+- **EOF or short write:** handle by actual byte count, never assume one completion equals a full chunk.
+- **Timeout:** do not reuse buffer early; track whether underlying operation is still pending.
+- **Interrupted dispatcher:** clean up, propagate, and typically restore the interrupt flag.
+- **Shutdown timeout:** best-effort `shutdownNow`, wait again, and report incomplete if still not terminated.
+- **Hard crash:** `finally` is not guaranteed to run; critical data requires staging/recovery.
 
-### 7.1. `force(false)` không làm nhiều writes thành atomic
+### 7.1. `force(false)` does not make multiple writes atomic
 
-Chỉ sau khi writes hoàn tất và trước close, có thể gọi `channel.force(false)` để yêu cầu flush nội dung theo contract. Nó không phải atomic transaction cho nhiều file offsets. Nếu cần replace một file quan trọng, tạo staging, verify bytes/checksum và publish theo khả năng atomic move của filesystem.
+Only after writes complete and before closing can `channel.force(false)` be called to request flushing content per contract. It is not an atomic transaction across multiple file offsets. When replacing a critical file, create staging, verify bytes/checksum, and publish via the filesystem's atomic move capabilities.
 
-### 7.2. Nhiều writes phải xác định các vùng không chồng lấp
+### 7.2. Multiple writes must define non-overlapping regions
 
-Ví dụ:
+Example:
 
 ```text
 Write offset 0:  WXYZ  → [0,4)
@@ -354,24 +354,24 @@ Write offset 8:  mnop  → [8,12)
 Result: WXYZ1234mnop
 ```
 
-Nếu ghi chồng lên cùng một khoảng byte, completion order không được đảm bảo; nội dung có thể phụ thuộc lịch I/O. Dùng phân vùng file hoặc synchronization/locking riêng.
+If writing overlaps the same byte range, completion order is not guaranteed; contents can depend on I/O scheduling. Partition file regions or use explicit synchronization/locking.
 
-## 8. Ví dụ Java 17+ độc lập đã kiểm thử
+## 8. Tested Standalone Java 17+ Example
 
-Chương trình tạo workspace tạm riêng để không đụng dữ liệu người dùng. Nó:
+The program creates its own temporary workspace so it never touches user data. It:
 
-1. Tạo file nguồn `ABCDEFGHIJKL`.
-2. Tạo custom pool ba threads tên `owned-file-io-N`.
-3. Mở hai `AsynchronousFileChannel` cùng pool, một để đọc và một để ghi.
-4. Gửi ba reads 4-byte vào offsets `0,4,8`; ghép `ABCD|EFGH|IJKL`.
-5. Gửi ba writes `WXYZ`, `1234`, `mnop` vào các vùng tách biệt; xử lý partial writes và chờ tất cả completions.
-6. Kiểm tra callbacks thuộc custom executor.
-7. Gọi `target.force(false)` sau khi writes hoàn tất; đóng target/input trước khi shutdown pool.
-8. `shutdown`/`awaitTermination` và xác minh `isTerminated`.
-9. Đọc lại output `WXYZ1234mnop`; mở channel khác bằng default pool và đọc `ABCD`.
-10. Cleanup đúng thư mục tạm do chương trình sở hữu.
+1. Creates source file `ABCDEFGHIJKL`.
+2. Creates a custom three-thread pool named `owned-file-io-N`.
+3. Opens two `AsynchronousFileChannel`s sharing the pool, one for reading and one for writing.
+4. Submits three 4-byte reads at offsets `0,4,8`; joins `ABCD|EFGH|IJKL`.
+5. Submits three writes `WXYZ`, `1234`, `mnop` into disjoint regions; handles partial writes and awaits all completions.
+6. Verifies callbacks belong to the custom executor.
+7. Calls `target.force(false)` after writes complete; closes `target`/`input` before shutting down the pool.
+8. Calls `shutdown`/`awaitTermination` and verifies `isTerminated`.
+9. Reads back output `WXYZ1234mnop`; opens another channel using the default pool and reads `ABCD`.
+10. Cleans up only the temporary workspace owned by the program.
 
-**Lưu tệp `AsyncChannelExecutorLifecycleDemo.java`:**
+**Save file `AsyncChannelExecutorLifecycleDemo.java`:**
 
 ```java
 import java.io.EOFException;
@@ -628,14 +628,14 @@ public final class AsyncChannelExecutorLifecycleDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 AsyncChannelExecutorLifecycleDemo.java
 java AsyncChannelExecutorLifecycleDemo
 ```
 
-**Stdout đã kiểm chứng thực tế trên JDK 17+:**
+**Actually verified stdout on JDK 17+:**
 
 ```text
 read.blocks=ABCD|EFGH|IJKL
@@ -649,174 +649,174 @@ checks=PASS
 workspace.cleaned=true
 ```
 
-### 8.1. Giải thích kết quả
+### 8.1. Explaining the output
 
-- `read.blocks=ABCD|EFGH|IJKL`: ba khối nguồn đọc đúng offsets; kết quả ghép theo thứ tự index thay vì thứ tự callback.
-- `handlers.ownedExecutor=true`: trong lần chạy thử, handlers chạy trên threads với tên do `ThreadFactory` của custom pool đặt.
-- `channels.closedBeforePoolShutdown=true`: channel đọc và ghi đều đã đóng trước khi đến `finally` shutdown pool.
-- `executor.shutdown=true`: đã phát lệnh shutdown.
-- `executor.terminated=true`: `awaitTermination` xác nhận pool thực sự terminated.
-- `write.result=WXYZ1234mnop`: file đích có đúng 12 byte sau khi writes hoàn tất và kênh đóng.
-- `defaultPool.read=ABCD`: một channel khác dùng default pool; chương trình chỉ đóng channel đó, không shutdown default executor.
-- `checks=PASS`: assertions kiểm tra resource ownership và nội dung đạt.
-- `workspace.cleaned=true`: chỉ workspace tạm do chương trình sở hữu được xóa.
+- `read.blocks=ABCD|EFGH|IJKL`: three source blocks read at right offsets; results joined by index order instead of callback order.
+- `handlers.ownedExecutor=true`: in the test run, handlers ran on threads named by the custom pool's `ThreadFactory`.
+- `channels.closedBeforePoolShutdown=true`: both read and write channels closed before reaching the `finally` block shutting down the pool.
+- `executor.shutdown=true`: shutdown command issued.
+- `executor.terminated=true`: `awaitTermination` confirmed the pool genuinely terminated.
+- `write.result=WXYZ1234mnop`: target file has the exact 12 bytes after writes completed and channels closed.
+- `defaultPool.read=ABCD`: another channel used the default pool; the program only closed that channel, never shutting down the default executor.
+- `checks=PASS`: assertions checking resource ownership and contents passed.
+- `workspace.cleaned=true`: only the program-owned temporary workspace was deleted.
 
-### 8.2. Giới hạn của ví dụ
+### 8.2. Example limitations
 
-Chương trình không mô phỏng provider lỗi, hủy I/O giữa chừng hay tải hàng nghìn requests. Nó coi completion trả 0 byte là no-progress error thay vì busy-loop. Timeouts 5 và 10 giây chỉ dành cho kiểm thử nhỏ, không phải cấu hình bắt buộc.
+The program does not simulate provider failures, mid-flight I/O cancellation, or thousands of concurrent requests. It treats a 0-byte completion as a no-progress error rather than busy-looping. The 5- and 10-second timeouts are solely for small test bounds, not mandatory configurations.
 
-`force(false)` yêu cầu đẩy nội dung xuống storage nhưng không làm một nhóm writes thành atomic transaction. Trong production phải xác định durability và publish/recovery policy phù hợp.
+`force(false)` requests flushing content to storage yet does not turn a group of writes into an atomic transaction. In production, define appropriate durability and publish/recovery policies.
 
-## 9. Mẫu quy trình dừng cho service thực
+## 9. Shutdown Pattern for Real Services
 
-Một service có thể dùng các trạng thái:
+A service can use these states:
 
 ```text
 STARTING
    |
-RUNNING: nhận I/O có giới hạn
+RUNNING: accept bounded I/O
    |
-STOPPING: ngừng nhận requests mới
+STOPPING: stop accepting new requests
    |
-DRAINING: chờ/abort logical operations
+DRAINING: wait/abort logical operations
    |
-CLOSING: đóng toàn bộ associated channels
+CLOSING: close all associated channels
    |
 SHUTDOWN: pool.shutdown(), awaitTermination()
    |
 TERMINATED
 ```
 
-**Graceful shutdown:** ngừng nhận jobs mới, đợi tất cả operations cần hoàn tất hoặc fail rõ, xác minh bytes, đóng channels, rồi shutdown pool và đợi termination.
+**Graceful shutdown:** stop accepting new jobs, wait for all required operations to complete or explicitly fail, verify bytes, close channels, then shut down the pool and wait for termination.
 
-**Abort:** đóng channels, xử lý `AsynchronousCloseException` và output dở dang; sau khi channels đóng mới shutdown pool; không báo output thành công khi chỉ mới dừng threads.
+**Abort:** close channels, handle `AsynchronousCloseException` and partial output; only after channels close do you shut down the pool; never report output as successful just because threads stopped.
 
-**Interrupted dispatcher:** cleanup ở scope owner, thường khôi phục interrupt flag bằng `Thread.currentThread().interrupt()`, không nuốt tín hiệu rồi tiếp tục vô hạn.
+**Interrupted dispatcher:** clean up in the owner scope, typically restore the interrupt flag via `Thread.currentThread().interrupt()`, avoiding swallowing the signal and looping indefinitely.
 
-**Khởi tạo thất bại:** khi output channel mở lỗi, scope `try(input)` phải đóng input; `finally` shutdown pool do job tạo. Không để exception thứ hai từ cleanup che mất lỗi chính mà không ghi nhận/suppressed đúng.
+**Initialization failure:** when opening the output channel fails, the `try(input)` scope must close `input`; `finally` shuts down the job-created pool. Do not let a secondary cleanup exception mask the primary error without proper logging/suppressed tracking.
 
-## 10. Lỗi phổ biến và cách khắc phục
+## 10. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `pool.shutdown` khi channel còn mở | Hành vi không được đặc tả | Đóng tất cả associated channels trước |
-| Quên shutdown custom pool | Rò thread | Owner shutdown và awaitTermination |
-| Helper shutdown shared pool | Ảnh hưởng channels khác | Owner cấp cao quản lý |
-| Dùng `CallerRunsPolicy` | Trái ràng buộc executor của channel | Executor phù hợp, throttle ở tầng app |
-| Gửi vô hạn pending requests | Cạn buffers/futures/queue | Bounded in-flight |
-| Callback block chờ future trong cùng pool | Starvation/deadlock | Callback ngắn |
-| Không xử lý `failed` | Caller chờ mãi | Complete exceptionally |
-| Một `read/write` được coi là full chunk | Thiếu bytes | Xử lý partial/EOF |
-| Reuse `ByteBuffer` khi pending | Race | Reuse sau completion thật |
-| `Future.get(timeout)` được coi đã hủy I/O | I/O vẫn có thể chạy | Quiescence/cancellation policy |
-| Đóng kênh trước writes xong | Output bị thiếu và pending errors | Drain trước close |
-| `shutdown()==true` được coi terminated | Pool có thể còn tasks | `awaitTermination` |
-| `shutdownNow` được coi chắc chắn dừng | Best effort | Chờ thêm và báo timeout |
-| Bỏ qua `InterruptedException` | Không tôn trọng cancellation | Re-interrupt, cleanup |
-| Dùng `AsynchronousChannelGroup` cho overload file channel | Sai API | Quản lý trực tiếp `ExecutorService` |
-| `force(false)` được coi atomic commit | Không có transaction | Staging/verify/publish |
-| Mở channel B lỗi gây rò A | Resource leak | Nested try-with-resources |
-| Cleanup xóa dữ liệu ngoài job | Mất dữ liệu | Chỉ xóa staging có ownership |
+| `pool.shutdown` while channel is open | Unspecified behavior | Close all associated channels first |
+| Forgetting to shut down custom pool | Thread leak | Owner shuts down and calls `awaitTermination` |
+| Helper shutting down a shared pool | Breaks other channels | Higher-level owner manages lifecycle |
+| Using `CallerRunsPolicy` | Violates channel executor constraint | Proper executor; throttle at app layer |
+| Submitting unbounded pending requests | Exhausts buffers/futures/queues | Bounded in-flight |
+| Callback blocking on a future in the same pool | Starvation/deadlock | Keep callbacks short |
+| Not handling `failed` | Caller waits forever | Complete exceptionally |
+| Treating one `read/write` as a full chunk | Missing bytes | Handle partial/EOF |
+| Reusing `ByteBuffer` while pending | Race condition | Reuse after genuine completion |
+| Treating `Future.get(timeout)` as having cancelled I/O | I/O may still be running | Quiescence/cancellation policy |
+| Closing channel before writes finish | Incomplete output and pending errors | Drain before closing |
+| Treating `shutdown()==true` as terminated | Pool may still have active tasks | Call `awaitTermination` |
+| Assuming `shutdownNow` guarantees immediate stop | Best-effort only | Wait further and report timeout |
+| Ignoring `InterruptedException` | Fails to respect cancellation | Re-interrupt, clean up |
+| Passing `AsynchronousChannelGroup` to file channel overload | Wrong API | Manage `ExecutorService` directly |
+| Treating `force(false)` as atomic commit | Not transactional | Staging/verify/publish |
+| Error opening channel B leaks A | Resource leak | Nested try-with-resources |
+| Cleanup deleting data outside the job | Data loss | Delete only job-owned staging |
 
-## 11. Kiểm thử lifecycle
+## 11. Lifecycle Testing
 
-Các ca tối thiểu:
+Minimum cases:
 
-1. Pool tự tạo + một channel, shutdown sau close.
-2. Hai channels cùng pool, không shutdown khi chỉ một channel đóng.
-3. Callback thread thuộc custom pool đã được truyền.
-4. Nhiều reads/writes đúng bytes ở các vùng không chồng lấp.
-5. Channel dùng default pool, không shutdown default pool.
-6. `shutdown()`, `awaitTermination` và `isTerminated` cho trạng thái chính xác.
-7. Output channel open lỗi sau input open; input vẫn được đóng.
-8. `CREATE_NEW` không ghi đè file đã có.
-9. Short I/O, EOF và failure callback.
-10. Timeout/cancel khi buffer còn pending.
-11. Thread bị interrupt khi chờ, cleanup đúng.
-12. Pending operation khi close, xử lý `AsynchronousCloseException`.
-13. Pool không terminated sau `shutdownNow`, phải báo trạng thái chưa dừng.
-14. Đường dẫn và file permissions/provider không hợp lệ.
+1. Self-created pool + single channel, shut down after close.
+2. Two channels sharing pool; do not shut down when only one closes.
+3. Callback threads belong to the supplied custom pool.
+4. Multiple reads/writes transfer exact bytes in non-overlapping regions.
+5. Channel using default pool; do not shut down default pool.
+6. `shutdown()`, `awaitTermination`, and `isTerminated` report accurate states.
+7. Output channel open fails after input opens; input still closes.
+8. `CREATE_NEW` does not overwrite an existing file.
+9. Short I/O, EOF, and failure callbacks.
+10. Timeout/cancel while buffer is still pending.
+11. Thread interrupted while waiting; clean up properly.
+12. Pending operation during close; handle `AsynchronousCloseException`.
+13. Pool fails to terminate after `shutdownNow`; must report non-terminated status.
+14. Invalid paths, file permissions, or unsupported provider.
 
-Đừng viết test khẳng định “shutdown pool trước close chắc chắn ném một exception X”: API đã xác định trường hợp đó là không được đặc tả. Nên kiểm tra **thứ tự ownership** bằng các fake/instrumented resources hơn là cố chạy hành vi sai.
+Do not write tests asserting "shutting down pool before close definitely throws exception X": the API specifies that scenario as unspecified behavior. Verify **ownership ordering** with fakes/instrumented resources rather than trying to rely on undefined behavior.
 
-## 12. Câu hỏi ôn tập
+## 12. Review Questions
 
-**Câu 1.** `AsynchronousFileChannel.open(file, READ)` dùng executor nào?  
-**Đáp án:** Pool mặc định do runtime/provider quản lý.
+**Q1.** Which executor does `AsynchronousFileChannel.open(file, READ)` use?  
+**Answer:** The default pool managed by the runtime/provider.
 
-**Câu 2.** Ai shutdown pool được truyền vào `open(path, opts, pool)`?  
-**Đáp án:** Owner của pool, khi mọi associated channels đã đóng.
+**Q2.** Who shuts down a pool passed to `open(path, opts, pool)`?  
+**Answer:** The owner of the pool, once all associated channels are closed.
 
-**Câu 3.** Vì sao không shutdown pool khi channel còn mở?  
-**Đáp án:** Javadoc quy định hành vi không được đặc tả, pool có thể cần cho I/O và callbacks.
+**Q3.** Why not shut down the pool while a channel is still open?  
+**Answer:** Javadoc specifies unspecified behavior; the pool may be needed for I/O and callbacks.
 
-**Câu 4.** `channel.close()` có đồng nghĩa `pool.shutdown()` không?  
-**Đáp án:** Không, đây là hai tài nguyên khác nhau.
+**Q4.** Does `channel.close()` imply `pool.shutdown()`?  
+**Answer:** No, these are two separate resources.
 
-**Câu 5.** Hai channels dùng chung pool, một channel xong có được shutdown pool?  
-**Đáp án:** Không nếu channel khác vẫn mở.
+**Q5.** Two channels share a pool; when one finishes, can you shut down the pool?  
+**Answer:** Not while the other channel remains open.
 
-**Câu 6.** `shutdown()` có chờ pool terminated không?  
-**Đáp án:** Không; dùng `awaitTermination` và `isTerminated`.
+**Q6.** Does `shutdown()` wait for the pool to terminate?  
+**Answer:** No; use `awaitTermination` and `isTerminated`.
 
-**Câu 7.** `shutdownNow()` có bảo đảm dừng ngay mọi tasks?  
-**Đáp án:** Không, chỉ best effort.
+**Q7.** Does `shutdownNow()` guarantee immediately stopping all tasks?  
+**Answer:** No, best-effort only.
 
-**Câu 8.** Vì sao tránh `CallerRunsPolicy`?  
-**Đáp án:** Provider yêu cầu executor không chạy task trực tiếp trên caller thread của `execute`.
+**Q8.** Why avoid `CallerRunsPolicy`?  
+**Answer:** The provider requires the executor not to run tasks directly on the caller thread of `execute`.
 
-**Câu 9.** Fixed pool có tự giới hạn số pending I/O không?  
-**Đáp án:** Không; ứng dụng cần bounded dispatcher.
+**Q9.** Does a fixed pool automatically bound pending I/O count?  
+**Answer:** No; the application needs a bounded dispatcher.
 
-**Câu 10.** `Future.get(timeout)` timeout có nghĩa I/O nền đã dừng không?  
-**Đáp án:** Không. Không tái sử dụng buffer chỉ vì wrapper timeout.
+**Q10.** Does `Future.get(timeout)` timing out mean background I/O stopped?  
+**Answer:** No. Do not reuse the buffer solely because the wrapper timed out.
 
-**Câu 11.** Đóng channel đang có pending writes làm gì?  
-**Đáp án:** Outstanding operations có thể hoàn thành với `AsynchronousCloseException` và output có thể dở.
+**Q11.** What happens when closing a channel that has pending writes?  
+**Answer:** Outstanding operations may complete with `AsynchronousCloseException`, and output may be partial.
 
-**Câu 12.** `force(false)` có atomic transaction cho nhiều writes không?  
-**Đáp án:** Không; nó chỉ yêu cầu flush theo storage contract.
+**Q12.** Is `force(false)` an atomic transaction across multiple writes?  
+**Answer:** No; it only requests flushing per storage contract.
 
-**Câu 13.** Vì sao dùng nested try-with-resources?  
-**Đáp án:** Đảm bảo nếu mở output thất bại thì input vẫn được đóng trước khi shutdown pool.
+**Q13.** Why use nested try-with-resources?  
+**Answer:** Ensures that if opening output fails, input is still closed before shutting down the pool.
 
-**Câu 14.** CompletionHandler chạy trên thread nào?  
-**Đáp án:** Thread thuộc pool gắn với channel; thứ tự callbacks không được bảo đảm.
+**Q14.** Which thread does CompletionHandler run on?  
+**Answer:** A thread from the pool associated with the channel; callback ordering is not guaranteed.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Phân biệt default executor với pool do ứng dụng sở hữu.
-- [ ] Xác định owner của pool và từng file channel.
-- [ ] Không shutdown pool khi có channel gắn vào còn mở.
-- [ ] Không shutdown shared pool trong callback/helper nhỏ.
-- [ ] Dùng đúng `open` overload và file options.
-- [ ] Pool đáp ứng ràng buộc queue và caller thread của JDK.
-- [ ] Giới hạn logical requests và buffer memory ở tầng app.
-- [ ] Callback nhẹ, không block chéo trên cùng pool.
-- [ ] Quản lý buffer cho tới khi I/O hoàn tất thực.
-- [ ] Xử lý partial reads/writes, EOF và lỗi.
-- [ ] Không coi timeout của future là underlying I/O đã dừng.
-- [ ] Ngừng submit trước khi drain/abort.
-- [ ] Đợi operations cần hoàn tất, không dùng `Thread.sleep` thay thế.
-- [ ] Đóng tất cả channels trước khi shutdown pool.
-- [ ] Shutdown/awaitTermination, xử lý timeout và interruption.
-- [ ] Xác minh bytes; staging/atomic publish nếu cần.
-- [ ] Cleanup chỉ resources có ownership.
-- [ ] Test cả success, failure, shared pool và pending operations.
+- [ ] Distinguish default executor from application-owned pools.
+- [ ] Identify the owner of the pool and each file channel.
+- [ ] Never shut down a pool while any attached channel remains open.
+- [ ] Never shut down a shared pool inside a callback or small helper.
+- [ ] Use the right `open` overload and file options.
+- [ ] Pool meets JDK queue and caller-thread constraints.
+- [ ] Bound logical requests and buffer memory at the application layer.
+- [ ] Keep callbacks lightweight, avoiding cross-blocking on the same pool.
+- [ ] Manage buffers until I/O genuinely completes.
+- [ ] Handle partial reads/writes, EOF, and errors.
+- [ ] Never treat a future timeout as meaning underlying I/O stopped.
+- [ ] Stop submitting before draining/aborting.
+- [ ] Await required operations rather than substituting `Thread.sleep`.
+- [ ] Close all channels before shutting down the pool.
+- [ ] `shutdown`/`awaitTermination`, handling timeouts and interruption.
+- [ ] Verify bytes; use staging/atomic publish if needed.
+- [ ] Clean up only owned resources.
+- [ ] Test success, failure, shared pool, and pending operations.
 
-## 14. Kết luận và tài liệu chính thức
+## 14. Conclusion and Official Documentation
 
-**Quản lý executor cùng vòng đời kênh** đúng nghĩa là quản lý ba dạng sở hữu: executor, file channel và từng I/O request/ByteBuffer. Với custom executor: **gửi I/O → nhận đủ completions → đóng mọi channels → shutdown và await executor**. Với pool mặc định, **chỉ đóng channel** và không tự shutdown default pool.
+**Managing the executor alongside channel lifecycle** truly means managing three forms of ownership: executor, file channel, and each I/O request/`ByteBuffer`. With a custom executor: **submit I/O → receive all completions → close all channels → shut down and await executor**. With the default pool: **close only the channel** and never shut down the default pool yourself.
 
-Những quy tắc này còn hiệu lực trong Java 17+ và cần đi cùng exception handling, kiểm soát pending operations, timeout, forced abort và xác minh output.
+These rules remain valid in Java 17+ and must be paired with exception handling, pending-operation control, timeouts, forced aborts, and output verification.
 
-Tài liệu chính thức Java SE 17:
+Official Java SE 17 Documentation:
 
-- [Oracle `AsynchronousFileChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): open overload, executor rules, close và I/O.
-- [Oracle `ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown, shutdownNow và awaitTermination.
-- [Oracle `CompletionHandler`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed callbacks.
-- [Oracle `Future`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): get, timeout, cancel.
-- [Oracle `CompletableFuture`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html): aggregation và exceptional completion.
-- [Oracle `ByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): buffer state và ownership.
+- [Oracle `AsynchronousFileChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): open overloads, executor rules, close, and I/O.
+- [Oracle `ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, and `awaitTermination`.
+- [Oracle `CompletionHandler`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed`/`failed` callbacks.
+- [Oracle `Future`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): `get`, timeout, `cancel`.
+- [Oracle `CompletableFuture`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html): aggregation and exceptional completion.
+- [Oracle `ByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): buffer state and ownership.
 - [Oracle `Executors`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Executors.html): pool factories.
-- [Oracle `AsynchronousChannelGroup`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): phân biệt socket channel group với file channel executor.
+- [Oracle `AsynchronousChannelGroup`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): distinguishing socket channel groups from file channel executors.

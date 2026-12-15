@@ -1,51 +1,51 @@
-# `Scanner` với `ReadableByteChannel` và `Charset` (Java 10+)
+# `Scanner` with `ReadableByteChannel` and `Charset` (Java 10+)
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Objective and Use Cases
 
-Khi đọc dữ liệu văn bản từ một **kênh byte** (`ReadableByteChannel`), chương trình Java cần chuyển byte thành ký tự theo một **bảng mã** (`Charset`) trước khi phân tách và diễn giải nội dung. Từ **Java 10**, `java.util.Scanner` cung cấp constructor nhận trực tiếp một `ReadableByteChannel` và **đối tượng `Charset`**:
+When reading text data from a **byte channel** (`ReadableByteChannel`), a Java program must convert bytes into characters according to a **character encoding** (`Charset`) before splitting and interpreting the content. Since **Java 10**, `java.util.Scanner` provides a constructor accepting a `ReadableByteChannel` and a **`Charset` object** directly:
 
 ~~~java
 Scanner scanner = new Scanner(channel, StandardCharsets.UTF_8);
 ~~~
 
-Trong đó:
-- `channel` là một đối tượng triển khai `java.nio.channels.ReadableByteChannel`, có thể đọc byte từ tệp, luồng I/O được thích ứng thành channel hoặc một nguồn byte phù hợp khác.
-- `StandardCharsets.UTF_8` là một `Charset` chuẩn, xác định **cách giải mã byte thành ký tự**.
-- `Scanner` thực hiện các thao tác **tách token, đọc dòng và phân tích kiểu dữ liệu** như `next()`, `nextLine()`, `nextInt()`, `hasNextInt()`.
+Where:
+- `channel` is an object implementing `java.nio.channels.ReadableByteChannel`, capable of reading bytes from a file, an adapted I/O stream, or another suitable byte source.
+- `StandardCharsets.UTF_8` is a standard `Charset` defining **how bytes are decoded into characters**.
+- `Scanner` performs **token splitting, line reading, and data type parsing** such as `next()`, `nextLine()`, `nextInt()`, and `hasNextInt()`.
 
-**Trọng tâm:** `Charset` quyết định cách hiểu **byte**; `Scanner` quyết định cách tách và phân tích **văn bản đã giải mã**. Đây là **hai tầng xử lý khác nhau**.
+**Core focus:** `Charset` decides how **bytes** are interpreted; `Scanner` decides how the **decoded text** is split and parsed. These are **two separate processing layers**.
 
-Bài học giúp bạn:
-1. Dùng đúng constructor `Scanner(ReadableByteChannel, Charset)` và phân biệt với các overload cũ.
-2. Đọc tiếng Việt có dấu bằng UTF-8 mà không phụ thuộc vào charset mặc định.
-3. Hiểu `next()`, `nextLine()`, delimiter và locale hoạt động ra sao sau bước giải mã.
-4. Quản lý vòng đời channel và scanner bằng `try-with-resources` đúng với quyền sở hữu tài nguyên.
-5. Xử lý token sai định dạng, dữ liệu không đủ và lỗi I/O thông qua `Scanner.ioException()`.
-6. Chọn `Scanner` khi cần phân tích dữ liệu văn bản, tránh nhầm nó với trình đọc dữ liệu nhị phân hoặc bộ phân tích CSV đầy đủ.
+This lesson helps you:
+1. Use the `Scanner(ReadableByteChannel, Charset)` constructor properly and distinguish it from older overloads.
+2. Read accented Vietnamese text using UTF-8 without depending on the default charset.
+3. Understand how `next()`, `nextLine()`, delimiters, and locale operate after decoding.
+4. Manage the lifecycle of the channel and scanner via `try-with-resources` in line with resource ownership.
+5. Handle malformed tokens, insufficient data, and I/O errors through `Scanner.ioException()`.
+6. Choose `Scanner` when parsing text data, avoiding mistaking it for a binary reader or a full CSV parser.
 
-Ví dụ độc lập trong bài chạy với **JDK 17+**, không sử dụng tính năng preview. Các quy tắc `Scanner`, `Charset` và `ReadableByteChannel` nêu ở đây vẫn áp dụng trong Java hiện đại.
+The standalone example in this lesson runs on **JDK 17+** without preview features. The `Scanner`, `Charset`, and `ReadableByteChannel` rules covered here still apply in modern Java.
 
-## 2. API và mốc phiên bản
+## 2. API and Version Milestone
 
-Constructor được nhấn mạnh trong Java 10 có chữ ký:
+The constructor highlighted in Java 10 has the signature:
 
 ~~~java
 public Scanner(ReadableByteChannel source, Charset charset)
 ~~~
 
-Đây là overload được đánh dấu **Since: 10** trong tài liệu Java API. Các overload liên quan:
+This overload is marked **Since: 10** in the Java API documentation. Related overloads:
 
-| Constructor | Giải thích | Ghi chú |
+| Constructor | Description | Notes |
 | --- | --- | --- |
-| `new Scanner(channel)` | Đọc byte từ channel bằng charset mặc định | Tránh phụ thuộc vào môi trường khi định dạng dữ liệu đã biết |
-| `new Scanner(channel, "UTF-8")` | Đọc bằng charset chỉ định qua **tên chuỗi** | Đã có từ trước Java 10; sai tên charset có thể gây `IllegalArgumentException` |
-| `new Scanner(channel, StandardCharsets.UTF_8)` | Đọc bằng **đối tượng `Charset`** | Overload được bổ sung trong **Java 10** |
-| `new Scanner(inputStream, StandardCharsets.UTF_8)` | Đọc từ `InputStream` và charset cụ thể | Overload nhận `Charset` cũng có từ Java 10 |
-| `new Scanner(path, StandardCharsets.UTF_8)` | Đọc tệp tại `Path` và charset cụ thể | Phù hợp khi đã có đường dẫn và không cần quản lý channel trực tiếp |
-| `new Scanner(reader)` | Đọc ký tự đã được `Reader` cung cấp | Không chọn charset ở constructor này, vì nguồn đã ở tầng ký tự |
-| `new Scanner(text)` | Phân tích chính **nội dung chuỗi** `text` | Không coi `text` là tên tệp |
+| `new Scanner(channel)` | Reads bytes from a channel using the default charset | Avoid depending on the environment when the data format is known |
+| `new Scanner(channel, "UTF-8")` | Reads using a charset specified by **string name** | Existed before Java 10; an invalid charset name can cause `IllegalArgumentException` |
+| `new Scanner(channel, StandardCharsets.UTF_8)` | Reads using a **`Charset` object** | Overload added in **Java 10** |
+| `new Scanner(inputStream, StandardCharsets.UTF_8)` | Reads from an `InputStream` and a specific charset | The `Charset` overload also appeared in Java 10 |
+| `new Scanner(path, StandardCharsets.UTF_8)` | Reads a file at `Path` with a specific charset | Convenient when you already have a path and do not need direct channel management |
+| `new Scanner(reader)` | Reads characters already supplied by a `Reader` | No charset chosen at this constructor, as the source is already at the character layer |
+| `new Scanner(text)` | Scans **the contents of the string** `text` itself | Does not treat `text` as a file name |
 
-Các loại import phổ biến:
+Common imports:
 
 ~~~java
 import java.nio.channels.ReadableByteChannel;
@@ -54,47 +54,47 @@ import java.nio.charset.StandardCharsets;
 import java.util.Scanner;
 ~~~
 
-Trong code ứng dụng, `StandardCharsets.UTF_8` là cách viết rõ ràng hơn chuỗi tự gõ `"UTF-8"`, vì là hằng `Charset` được Java cung cấp. Dùng `Charset.forName(name)` khi bảng mã được cấu hình động, đồng thời xử lý cấu hình không hợp lệ theo hợp đồng ứng dụng.
+In application code, `StandardCharsets.UTF_8` is clearer than manually typing `"UTF-8"`, as it is a `Charset` constant provided by Java. Use `Charset.forName(name)` when the encoding is dynamically configured, while handling invalid configurations per the application contract.
 
-**Đừng nhầm `Scanner(String)`:**
+**Do not confuse `Scanner(String)`:**
 
 ~~~java
 Scanner scanner = new Scanner("data.txt");
 ~~~
 
-Câu lệnh này chỉ quét **chuỗi ký tự `"data.txt"`**, không đọc nội dung tệp trên đĩa. Nếu có `Path path`, dùng constructor nhận `Path` hoặc mở channel từ `Files.newByteChannel(path)`.
+This statement only scans **the character string `"data.txt"`**, not the contents of a file on disk. If you have a `Path path`, use the constructor taking `Path` or open a channel via `Files.newByteChannel(path)`.
 
-## 3. Luồng xử lý: byte → ký tự → token
+## 3. Processing Flow: bytes → characters → tokens
 
-Hình dung pipeline:
+Picture the pipeline:
 
 ~~~text
 ReadableByteChannel
-   │ đọc các byte
+   │ reads bytes
    ▼
-Charset / bộ giải mã ký tự (ví dụ UTF-8)
-   │ tạo chuỗi ký tự
+Charset / character decoder (e.g., UTF-8)
+   │ produces character sequence
    ▼
 Scanner
-   │ nhận diện delimiter, dòng, số, mẫu regex
+   │ recognizes delimiters, lines, numbers, regex patterns
    ▼
-String / int / double / các giá trị ứng dụng
+String / int / double / application values
 ~~~
 
-**`Charset`** không quyết định dấu phẩy là delimiter hay số `3,5` có nghĩa là ba phẩy năm. Bước charset chỉ giải mã byte, chẳng hạn từ tệp UTF-8 thành `"Tiếng Việt"`.
+**`Charset`** does not decide whether a comma is a delimiter or whether `3,5` means three point five. The charset step only decodes bytes—for example, from a UTF-8 file into `"Tiếng Việt"`.
 
-**`Scanner`** xử lý văn bản sau giải mã:
-- Mặc định, token được ngăn cách bằng **whitespace** theo quy tắc Java.
-- `useDelimiter(regex)` thay quy tắc tách token bằng biểu thức chính quy.
-- `useLocale(locale)` ảnh hưởng cách nhận diện **số và dữ liệu được địa phương hóa**.
-- `useRadix(radix)` thay cơ số mặc định của phương thức đọc số nguyên.
-- `nextLine()` đọc phần còn lại của dòng và không dùng delimiter token như `next()`.
+**`Scanner`** processes text after decoding:
+- By default, tokens are separated by **whitespace** per Java rules.
+- `useDelimiter(regex)` replaces the token-splitting rule with a regular expression.
+- `useLocale(locale)` affects how **numbers and localized data** are recognized.
+- `useRadix(radix)` changes the default radix for integer-reading methods.
+- `nextLine()` reads the remainder of the line and does not use the token delimiter like `next()`.
 
-Một tập byte giống nhau nhưng giải mã bằng **charset khác** có thể tạo ra chuỗi ký tự khác nhau. Dùng charset sai có thể dẫn đến chữ tiếng Việt bị lỗi (*mojibake*), regex không khớp hoặc parse thất bại.
+The same byte sequence decoded with a **different charset** can yield a different character string. Choosing the wrong charset can produce corrupted Vietnamese text (*mojibake*), failed regex matches, or failed parsing.
 
-## 4. Tạo `ReadableByteChannel` từ dữ liệu văn bản UTF-8
+## 4. Creating a `ReadableByteChannel` from UTF-8 Text Data
 
-Một cách dễ kiểm thử mà không cần tệp trên đĩa là bắt đầu từ một chuỗi và tạo channel từ `InputStream`:
+An easy way to test without needing a file on disk is starting from a string and creating a channel from an `InputStream`:
 
 ~~~java
 String content = "Hà Nội\nĐà Nẵng\n";
@@ -110,28 +110,28 @@ try (Scanner scanner = new Scanner(channel, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Đây là đoạn minh họa đặt trong một phương thức, cần thêm import `java.io.ByteArrayInputStream`, `java.nio.channels.Channels`, `ReadableByteChannel`, `StandardCharsets` và `Scanner`.
+This is an illustrative snippet placed in a method, requiring additional imports for `java.io.ByteArrayInputStream`, `java.nio.channels.Channels`, `ReadableByteChannel`, `StandardCharsets`, and `Scanner`.
 
-Đầu ra:
+Output:
 
 ~~~text
 Hà Nội
 Đà Nẵng
 ~~~
 
-Giải thích:
-1. `getBytes(UTF_8)` **mã hóa** các ký tự thành byte UTF-8.
-2. `ByteArrayInputStream` cung cấp các byte trong bộ nhớ.
-3. `Channels.newChannel(inputStream)` tạo một `ReadableByteChannel`.
-4. `new Scanner(channel, UTF_8)` **giải mã đúng bằng UTF-8**.
-5. `hasNextLine()` kiểm tra còn dòng; `nextLine()` trả về văn bản của dòng, không bao gồm ký tự kết thúc dòng.
-6. `try-with-resources` đóng scanner; scanner đóng nguồn có thể đóng theo hợp đồng của nó (xem mục 8).
+Explanation:
+1. `getBytes(UTF_8)` **encodes** characters into UTF-8 bytes.
+2. `ByteArrayInputStream` provides bytes in memory.
+3. `Channels.newChannel(inputStream)` creates a `ReadableByteChannel`.
+4. `new Scanner(channel, UTF_8)` **decodes properly using UTF-8**.
+5. `hasNextLine()` checks if another line remains; `nextLine()` returns the line's text excluding line terminators.
+6. `try-with-resources` closes the scanner; the scanner closes its closeable source per its contract (see Section 8).
 
-**Điểm cần phân biệt:** các byte mà chương trình tự mã hóa bằng UTF-8 **phải được giải mã bằng UTF-8** để khôi phục đúng nội dung. Truyền `StandardCharsets.ISO_8859_1` thay cho `UTF_8` không phải “chọn cách hiển thị” mà là **đọc byte thành những ký tự khác**.
+**Point to distinguish:** bytes that the program encoded as UTF-8 **must be decoded as UTF-8** to restore the exact content. Passing `StandardCharsets.ISO_8859_1` instead of `UTF_8` is not "picking a display style"—it **reads the bytes as different characters**.
 
-## 5. Tách token và đọc số với delimiter có chủ đích
+## 5. Splitting Tokens and Reading Numbers with Deliberate Delimiters
 
-Giả sử dữ liệu đơn giản:
+Suppose simple data looks like:
 
 ~~~text
 name,score
@@ -139,7 +139,7 @@ An,21
 Bình,35
 ~~~
 
-Đây là một định dạng **tách cột bằng dấu phẩy đơn giản**, không có giá trị rỗng, dấu phẩy nằm trong dữ liệu hay cặp dấu nháy. Chúng ta có thể đọc bằng `Scanner` với delimiter:
+This is a **simple comma-separated format** with no empty fields, no commas inside values, and no quote pairs. We can read it using `Scanner` with a delimiter:
 
 ~~~java
 scanner.useDelimiter("[,\\r\\n]+");
@@ -156,33 +156,33 @@ while (scanner.hasNext()) {
 }
 ~~~
 
-Đây là đoạn minh họa trong một phương thức đang có `Scanner scanner`, cần import `java.util.Locale`.
+This illustrates code inside a method with an existing `Scanner scanner`, requiring `java.util.Locale` imported.
 
-**Giải thích regex:** `"[,\\r\\n]+"` trong Java là biểu thức chính quy nhận một hoặc nhiều dấu phẩy hoặc ký tự xuống dòng `CR`/`LF` liên tiếp làm dấu phân tách.
+**Regex explanation:** `"[,\\r\\n]+"` in Java is a regular expression matching one or more consecutive commas or `CR`/`LF` newline characters as separators.
 
-**Tại sao gọi `useLocale(Locale.ROOT)`?** Để thiết lập môi trường phân tích số nhất quán cho ví dụ, thay vì dựa vào locale mặc định của máy. `Charset` không thay thế `Locale`; hai khái niệm độc lập.
+**Why call `useLocale(Locale.ROOT)`?** To establish a consistent number-parsing environment for the example rather than relying on the machine's default locale. `Charset` does not replace `Locale`; they are independent concepts.
 
-**Không coi regex này là CSV parser đầy đủ.** Nó không xử lý:
-- Trường có dấu phẩy trong cặp dấu nháy, như `"Nguyễn, An"`.
-- Trường rỗng giữa hai dấu phẩy; dấu `+` có thể gộp nhiều delimiter và làm mất cột rỗng.
-- Escape, xuống dòng bên trong quoted field hoặc cấu trúc CSV theo RFC 4180.
+**Do not treat this regex as a full CSV parser.** It does not handle:
+- Fields containing commas inside quotes, such as `"Nguyễn, An"`.
+- Empty fields between two commas; the `+` quantifier merges consecutive delimiters and drops empty columns.
+- Escapes, newlines inside quoted fields, or RFC 4180 CSV structure.
 
-Với CSV thực tế, hãy dùng một CSV parser chuyên dụng hoặc parser được thiết kế đúng đặc tả. `Scanner` thuận tiện khi dữ liệu token đơn giản và định dạng đã được kiểm soát.
+For real CSV, use a dedicated CSV parser or one built to specification. `Scanner` is convenient when token data is simple and the format is controlled.
 
-## 6. `next()`, `nextLine()` và lỗi “bị bỏ qua dòng”
+## 6. `next()`, `nextLine()`, and the "Skipped Line" Bug
 
-Hai nhóm thao tác được dùng nhiều:
+Two commonly used groups of operations:
 
-| Thao tác | Dựa trên | Kết quả |
+| Operation | Based On | Result |
 | --- | --- | --- |
-| `hasNext()` | Delimiter token hiện tại | Có token kế tiếp hay không |
-| `next()` | Delimiter token hiện tại | Token tiếp theo dưới dạng `String` |
-| `hasNextInt()` | Delimiter + locale + radix | Token kế tiếp có phân tích thành `int` được không |
-| `nextInt()` | Delimiter + locale + radix | Đọc token thành `int`, có thể ném `InputMismatchException` |
-| `hasNextLine()` | Ranh giới dòng | Có dòng kế tiếp hay không |
-| `nextLine()` | Ranh giới dòng | Đọc phần còn lại của dòng hiện tại, bỏ ký tự kết thúc dòng |
+| `hasNext()` | Current token delimiter | Whether a next token exists |
+| `next()` | Current token delimiter | Next token as a `String` |
+| `hasNextInt()` | Delimiter + locale + radix | Whether the next token parses as an `int` |
+| `nextInt()` | Delimiter + locale + radix | Reads token as `int`, may throw `InputMismatchException` |
+| `hasNextLine()` | Line boundaries | Whether another line exists |
+| `nextLine()` | Line boundaries | Reads the remainder of the current line, stripping the line terminator |
 
-Mã dễ gây bất ngờ:
+Code that easily surprises:
 
 ~~~java
 try (Scanner scanner = new Scanner("42\nHello")) {
@@ -195,9 +195,9 @@ try (Scanner scanner = new Scanner("42\nHello")) {
 }
 ~~~
 
-`nextInt()` đọc số nhưng **không tiêu thụ ký tự kết thúc dòng** theo cách mà `nextLine()` sẽ làm, nên `nextLine()` ngay sau đó đọc phần còn lại của dòng số (rỗng trong ví dụ).
+`nextInt()` reads the number but **does not consume the trailing line terminator** the way `nextLine()` does, so the immediately following `nextLine()` reads the remainder of the number's line (empty in this example).
 
-**Cách viết an toàn khi dữ liệu theo từng dòng:**
+**Safe way when data is strictly line-oriented:**
 
 ~~~java
 try (Scanner scanner = new Scanner("42\nHello")) {
@@ -207,13 +207,13 @@ try (Scanner scanner = new Scanner("42\nHello")) {
 }
 ~~~
 
-Đây là ví dụ dùng `Scanner(String)` với văn bản đã là `String`, không cần `Charset`. Khi đọc từ channel, cùng quy tắc `nextInt`/`nextLine` vẫn áp dụng **sau khi byte đã được giải mã**.
+This example uses `Scanner(String)` on text already in `String` form, needing no `Charset`. When reading from a channel, the same `nextInt`/`nextLine` rules apply **after bytes are decoded**.
 
-**Lời khuyên:** Nếu yêu cầu xử lý từng dòng, thường dùng `hasNextLine()`/`nextLine()` rồi parse từng dòng một; tránh trộn token và line mà không chủ động quản lý ranh giới.
+**Advice:** If line-by-line processing is required, generally use `hasNextLine()`/`nextLine()` and parse each line individually; avoid mixing token and line reads without actively managing boundaries.
 
-## 7. Chương trình Java 17+ hoàn chỉnh
+## 7. Complete Java 17+ Program
 
-Tạo tệp **ScannerChannelCharsetDemo.java**:
+Create file **ScannerChannelCharsetDemo.java**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -261,7 +261,7 @@ public class ScannerChannelCharsetDemo {
                     + (scanner.ioException() != null));
         }
 
-        // Scanner.close() đóng kênh đầu vào được thích ứng bên trong.
+        // Scanner.close() closes the adapted underlying input channel.
         System.out.println("channel open after close = " + channel.isOpen());
     }
 
@@ -278,7 +278,7 @@ public class ScannerChannelCharsetDemo {
     }
 
     static void compareCharset() {
-        // Byte gốc là UTF-8, nhưng đọc nhầm bằng ISO-8859-1.
+        // Original bytes are UTF-8, but mistakenly read as ISO-8859-1.
         try (Scanner scanner = new Scanner(
                 fromUtf8("Cà phê"),
                 StandardCharsets.ISO_8859_1)) {
@@ -326,14 +326,14 @@ public class ScannerChannelCharsetDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên trong thư mục chứa tệp:
+Compile and run with JDK 17 or later in the directory containing the file:
 
 ~~~bash
 javac ScannerChannelCharsetDemo.java
 java ScannerChannelCharsetDemo
 ~~~
 
-**Đầu ra chuẩn:**
+**Standard output:**
 
 ~~~text
 header = name:score
@@ -352,26 +352,26 @@ has next int = false
 remaining token = abc
 ~~~
 
-### Vì sao chương trình cho ra các kết quả trên?
+### Why Does the Program Produce These Results?
 
-1. **`fromUtf8`:** mã hóa chuỗi bằng `StandardCharsets.UTF_8`, tạo `ByteArrayInputStream` rồi bọc thành `ReadableByteChannel`. Từ đây Scanner thật sự đọc **byte**, không phải trực tiếp quét một `String`.
-2. **`readRows`:** scanner giải mã byte UTF-8, tách token bởi dấu phẩy và xuống dòng. Header là `name`, `score`; hai bản ghi cho số điểm `21` và `35`, tổng `56`.
-3. **`ioException()`:** không có lỗi I/O trong ví dụ trong bộ nhớ, nên trả `null` và dòng `io error = false`.
-4. **`channel.isOpen()`:** khi `Scanner` được đóng bởi `try-with-resources`, nguồn channel được đóng thông qua readable do Scanner tạo để giải mã byte; kết quả là `false`.
-5. **`readLines`:** `nextLine()` trả hai dòng tiếng Việt đầy đủ; sau dòng cuối, `hasNextLine()` trả `false`.
-6. **`compareCharset`:** byte được mã hóa bằng UTF-8 nhưng giải mã theo ISO-8859-1, nên văn bản không còn bằng chuỗi gốc; chương trình in `false` thay vì phụ thuộc vào các ký tự lỗi hiển thị trên console.
-7. **`parseLocalizedNumber`:** charset vẫn là UTF-8; **locale `Locale.GERMANY`** mới quyết định dấu phẩy trong `3,5` và `7,25` là dấu thập phân. Các `double` được nối chuỗi qua Java `Double.toString`, nên hiển thị `3.5:7.25`.
-8. **`invalidNumber`:** sau `12`, token `abc` không phải số nguyên; `hasNextInt()` trả `false` mà **không tiêu thụ token**, nên `next()` vẫn đọc được `abc`.
+1. **`fromUtf8`:** encodes the string using `StandardCharsets.UTF_8`, creates a `ByteArrayInputStream`, and wraps it as a `ReadableByteChannel`. From here Scanner genuinely reads **bytes**, rather than scanning a `String` directly.
+2. **`readRows`:** scanner decodes UTF-8 bytes and splits tokens by comma and newlines. Headers are `name`, `score`; the two records give scores `21` and `35`, summing to `56`.
+3. **`ioException()`:** no I/O error occurs in the in-memory example, so it returns `null` and prints `io error = false`.
+4. **`channel.isOpen()`:** when `Scanner` is closed by `try-with-resources`, the underlying channel is closed through the readable Scanner created to decode bytes; the result is `false`.
+5. **`readLines`:** `nextLine()` returns two complete Vietnamese lines; after the last line, `hasNextLine()` returns `false`.
+6. **`compareCharset`:** bytes were encoded in UTF-8 yet decoded as ISO-8859-1, so the text no longer equals the original string; the program prints `false` instead of relying on how corrupted characters display on the console.
+7. **`parseLocalizedNumber`:** the charset is still UTF-8; **locale `Locale.GERMANY`** is what dictates that the comma in `3,5` and `7,25` is the decimal separator. The `double` values are concatenated via Java `Double.toString`, displaying `3.5:7.25`.
+8. **`invalidNumber`:** after `12`, the token `abc` is not an integer; `hasNextInt()` returns `false` **without consuming the token**, so `next()` still reads `abc`.
 
-**Không dùng thứ tự ngẫu nhiên, ngày giờ hay cấu hình locale mặc định** trong các kiểm tra quan trọng; stdout được xây từ nguồn byte và locale cụ thể nên có thể kiểm chứng.
+**No random ordering, dates/times, or default locale settings** are used in the key checks; stdout is built from explicit byte sources and locales, making it verifiable.
 
-## 8. Quyền sở hữu channel và việc đóng Scanner
+## 8. Channel Ownership and Closing Scanner
 
-`Scanner` triển khai `Closeable`. Theo hợp đồng Java API, khi `Scanner.close()` được gọi, Scanner sẽ đóng nguồn đọc bên dưới **nếu nguồn readable ấy triển khai `Closeable`**.
+`Scanner` implements `Closeable`. Per the Java API contract, when `Scanner.close()` is called, Scanner closes its underlying read source **if that readable source implements `Closeable`**.
 
-Với constructor nhận `ReadableByteChannel` và `Charset`, Scanner tạo một tầng đọc/giải mã byte từ channel. Khi scanner quản lý nguồn đó được đóng, channel nền cũng sẽ được đóng.
+With the constructor taking `ReadableByteChannel` and `Charset`, Scanner creates a byte-reading/decoding layer from the channel. When the scanner managing that source is closed, the underlying channel is also closed.
 
-Vì vậy, trường hợp phổ biến:
+Thus, the common case:
 
 ~~~java
 ReadableByteChannel channel = Channels.newChannel(inputStream);
@@ -381,12 +381,12 @@ try (Scanner scanner = new Scanner(channel, StandardCharsets.UTF_8)) {
         System.out.println(scanner.next());
     }
 }
-// Scanner đã đóng channel được nó quản lý.
+// Scanner closed the channel it managed.
 ~~~
 
-Đây là đoạn minh họa cần có `inputStream` kiểu `InputStream` và các import thích hợp. Cần xác định **ai sở hữu inputStream**: `Channels.newChannel(inputStream)` là wrapper có thể truyền việc `close` xuống luồng nền. Nếu `inputStream` là tài nguyên mà caller cần giữ lại, đừng vô tình đóng nó bằng cách đóng scanner.
+This snippet needs an `inputStream` of type `InputStream` and appropriate imports. Determine **who owns `inputStream`**: `Channels.newChannel(inputStream)` is a wrapper that can propagate `close` down to the underlying stream. If `inputStream` is a resource the caller needs to keep open, avoid accidentally closing it by closing the scanner.
 
-### Mẫu khi hàm tự mở channel: scanner là resource owner
+### Pattern When a Method Opens the Channel Itself: Scanner Is the Resource Owner
 
 ~~~java
 static void readFile(Path path) throws IOException {
@@ -406,58 +406,58 @@ static void readFile(Path path) throws IOException {
 }
 ~~~
 
-Đây là đoạn **minh họa cần nằm trong lớp**; import `java.nio.file.Path`, `Files`, `java.io.IOException`, `Scanner`, `StandardCharsets`. `Files.newByteChannel(path)` mặc định mở để đọc; hàm tự mở nguồn, nên `try-with-resources` làm quyền sở hữu rõ ràng.
+This snippet **illustratively belongs inside a class**; import `java.nio.file.Path`, `Files`, `java.io.IOException`, `Scanner`, and `StandardCharsets`. `Files.newByteChannel(path)` opens for reading by default; the method opens the source itself, so `try-with-resources` makes ownership clear.
 
-**Tại sao không cần đưa channel vào `try` riêng ở ví dụ trên?** Channel được tạo rồi truyền ngay vào scanner, và scanner quản lý việc đóng nguồn đọc. Cách này tránh hai owner cùng cố đóng một channel. Nếu quá trình **xây dựng Scanner thất bại** sau khi channel đã mở, bạn phải cân nhắc cleanup theo thiết kế, nhưng với code thông thường và đối số cố định khác `null`, đây là pattern đơn giản.
+**Why not put the channel in a separate `try` resource in the example above?** The channel is created and immediately passed to the scanner, and the scanner manages closing the read source. This avoids two owners attempting to close the same channel. If **Scanner construction fails** after the channel is already open, consider cleanup per design, though with normal code and fixed non-null arguments this is a clean pattern.
 
-### Nếu caller truyền channel vào helper
+### When a Caller Passes a Channel into a Helper
 
-Ví dụ API:
+Example API:
 
 ~~~java
 static void parseBorrowedChannel(ReadableByteChannel channel) {
     try (Scanner scanner = new Scanner(
             channel, StandardCharsets.UTF_8)) {
 
-        // parse dữ liệu
+        // parse data
     }
 }
 ~~~
 
-Đoạn này **không phù hợp nếu helper chỉ mượn channel và caller muốn tiếp tục sử dụng channel**, vì `scanner.close()` sẽ đóng nguồn bên dưới. Điều này khác với nhiều helper xử lý ký tự mượn `Reader` mà không đóng.
+This snippet is **inappropriate if the helper only borrows the channel and the caller wants to keep using it**, because `scanner.close()` will close the underlying source. This differs from many character helpers that borrow a `Reader` without closing it.
 
-Khi cần chia sẻ channel:
-- Tốt nhất chọn **một owner rõ ràng** và tài liệu API giải thích hàm nào sẽ đóng channel.
-- Nếu helper phải giữ channel của caller còn mở, tránh tự ý tạo và đóng Scanner bao bọc trực tiếp channel đó. Hãy chọn cách thiết kế không đóng nguồn được mượn, ví dụ một wrapper được xác định rõ hợp đồng *non-closing*, hoặc để caller sở hữu vòng đời scanner sau khi xử lý.
-- Không xem việc “bỏ qua `scanner.close()` để khỏi đóng channel” là giải pháp mặc định, vì có thể làm vòng đời tài nguyên thiếu rõ ràng.
+When a channel must be shared:
+- Preferably establish **one clear owner** and document in the API which method closes the channel.
+- If the helper must leave the caller's channel open, avoid creating and closing a Scanner wrapping that channel directly. Choose a design that does not close borrowed sources, such as a wrapper with a well-defined *non-closing* contract, or let the caller own the scanner's lifecycle after processing.
+- Do not treat "skipping `scanner.close()` so the channel stays open" as a default solution, since that leaves resource lifecycles ambiguous.
 
-### Tránh đóng các stream chuẩn của ứng dụng
+### Avoid Closing Application Standard Streams
 
-Đặc biệt cẩn thận khi bọc `System.in` thành channel:
+Be especially careful when wrapping `System.in` into a channel:
 
 ~~~java
 var channel = Channels.newChannel(System.in);
 // try (Scanner scanner = new Scanner(channel, StandardCharsets.UTF_8)) {
 //     ...
 // }
-// Khi scanner đóng, System.in có thể bị đóng theo channel wrapper.
+// When scanner closes, System.in may be closed via the channel wrapper.
 ~~~
 
-Việc đóng `System.in` có thể khiến phần khác của ứng dụng không đọc tiếp được. Đối với standard streams hoặc nguồn được quản lý bởi framework, **hợp đồng ownership quan trọng hơn sự tiện lợi của `try-with-resources`**.
+Closing `System.in` can prevent other parts of the application from reading further input. For standard streams or framework-managed sources, **the ownership contract matters more than the convenience of `try-with-resources`**.
 
-## 9. Lỗi I/O và `Scanner.ioException()`
+## 9. I/O Errors and `Scanner.ioException()`
 
-`ReadableByteChannel.read(ByteBuffer)` có thể ném `IOException` khi I/O thất bại. Tuy nhiên, `Scanner` **không nhất thiết ném trực tiếp IOException cho caller ở các thao tác quét**.
+`ReadableByteChannel.read(ByteBuffer)` can throw `IOException` when I/O fails. However, `Scanner` **does not necessarily throw `IOException` directly to callers during scan operations**.
 
-Theo tài liệu `Scanner`, nếu nguồn `Readable` bên dưới ném `IOException`, Scanner **xem như đã tới cuối đầu vào**, và giữ ngoại lệ đọc gần nhất để caller truy vấn bằng:
+According to the `Scanner` documentation, if the underlying `Readable` source throws `IOException`, Scanner **treats it as having reached the end of input**, and retains the most recent read exception for callers to inspect via:
 
 ~~~java
 IOException error = scanner.ioException();
 ~~~
 
-Nếu không có IOException được ghi nhận, `ioException()` trả `null`.
+If no IOException was recorded, `ioException()` returns `null`.
 
-Điều này quan trọng vì một vòng lặp có thể kết thúc như thể đã đọc hết dữ liệu:
+This matters because a loop can terminate as if all data had been read:
 
 ~~~java
 try (Scanner scanner = new Scanner(
@@ -469,57 +469,57 @@ try (Scanner scanner = new Scanner(
 
     IOException error = scanner.ioException();
     if (error != null) {
-        throw error; // Không coi kết quả dở dang là thành công.
+        throw error; // Do not treat partial results as success.
     }
 }
 ~~~
 
-Đây là đoạn minh họa: `path` là `Path`, `process(String)` là hàm xử lý của ứng dụng; phương thức chứa đoạn code cần khai báo `throws IOException` hoặc bắt ngoại lệ.
+This is an illustrative snippet: `path` is a `Path`, `process(String)` is an application processing function; the enclosing method must declare `throws IOException` or catch the exception.
 
-**Lưu ý về báo lỗi khi đóng:** `try-with-resources` cũng có thể ném ngoại lệ trong giai đoạn đóng tài nguyên nếu resource tương ứng có lỗi. Đừng giả định một lần `hasNextLine() == false` tự chứng minh đã đọc thành công toàn bộ tệp.
+**Note on error reporting during close:** `try-with-resources` can also throw an exception during the resource-closing phase if the underlying resource fails. Do not assume a single `hasNextLine() == false` proves the entire file was read successfully.
 
-### Lỗi parse không phải lỗi I/O
+### Parse Errors Are Not I/O Errors
 
-Các ngoại lệ khác nhau và cần xử lý khác nhau:
+Different exceptions require different handling:
 
-| Tình huống | Hành vi thường gặp | Cách xử lý |
+| Scenario | Typical Behavior | How to Handle |
 | --- | --- | --- |
-| Token `"abc"` nhưng gọi `nextInt()` | `InputMismatchException` | Kiểm tra bằng `hasNextInt()`, báo lỗi dữ liệu, hoặc chuyển sang parse từng dòng |
-| Gọi `next()` khi không còn token | `NoSuchElementException` | Dùng `hasNext()` hoặc xác thực số lượng token |
-| Gọi phương thức quét sau `scanner.close()` | `IllegalStateException` | Quản lý vòng đời rõ, không tái dùng scanner đã đóng |
-| Channel đọc bị lỗi I/O | Scanner có thể coi như EOF, lưu lỗi cho `ioException()` | Kiểm tra `ioException()` sau khi quét |
-| Truyền `null` cho nguồn hoặc charset | `NullPointerException` | Bảo đảm đối số khác `null` |
-| Dùng charset sai nhưng vẫn giải mã được | Có thể nhận chuỗi ký tự sai mà không có ngoại lệ | Gắn charset với hợp đồng dữ liệu; kiểm tra dữ liệu hợp lệ |
+| Token `"abc"` when calling `nextInt()` | `InputMismatchException` | Check with `hasNextInt()`, report bad data, or switch to line-by-line parsing |
+| Calling `next()` when no tokens remain | `NoSuchElementException` | Use `hasNext()` or validate token count |
+| Calling scan methods after `scanner.close()` | `IllegalStateException` | Manage lifecycle clearly; do not reuse a closed scanner |
+| Channel read encounters an I/O error | Scanner may treat as EOF, saving error for `ioException()` | Check `ioException()` after scanning |
+| Passing `null` for source or charset | `NullPointerException` | Ensure arguments are non-null |
+| Wrong charset used, yet bytes still decode | May yield wrong character string with no exception | Tie charset to the data contract; validate data validity |
 
-**Phân biệt:** `InputMismatchException` nói rằng token không phù hợp kiểu được yêu cầu; `IOException` nói rằng thao tác I/O nguồn/đích gặp lỗi. Hai lỗi này cần được giải quyết ở những tầng khác nhau.
+**Distinguish:** `InputMismatchException` indicates the token does not fit the requested type; `IOException` indicates the source/sink I/O operation failed. These two errors must be resolved at different layers.
 
-## 10. Charset và locale là hai quyết định độc lập
+## 10. Charset and Locale Are Two Independent Decisions
 
-**Charset:** biến byte thành ký tự.
+**Charset:** turns bytes into characters.
 
 ~~~java
 new Scanner(channel, StandardCharsets.UTF_8);
 ~~~
 
-**Locale:** ảnh hưởng cách Scanner diễn giải các giá trị như số.
+**Locale:** affects how Scanner interprets values such as numbers.
 
 ~~~java
 scanner.useLocale(Locale.GERMANY);
 double price = scanner.nextDouble();
 ~~~
 
-Ví dụ chuỗi `"3,5"` với `Locale.GERMANY` có thể được đọc thành `3.5` kiểu `double`, ngay cả khi byte của chuỗi đó được giải mã bằng UTF-8. Nếu dùng locale khác, cách parse token có thể khác.
+For instance, the string `"3,5"` under `Locale.GERMANY` can be read as `3.5` of type `double`, even when that string's bytes were decoded with UTF-8. With a different locale, number parsing may behave differently.
 
-Vì vậy:
-- **Dữ liệu tệp dùng UTF-8** không có nghĩa số thập phân luôn dùng dấu chấm.
-- **Locale `Locale.GERMANY`** không có nghĩa tệp phải được mã hóa theo một charset riêng của Đức.
-- Để chương trình tái lập giữa các máy, nêu rõ **cả charset và locale** khi định dạng dữ liệu yêu cầu.
+Therefore:
+- **File data using UTF-8** does not mean decimal numbers always use a dot.
+- **Locale `Locale.GERMANY`** does not mean the file must be encoded in a Germany-specific charset.
+- To make programs reproducible across machines, state **both charset and locale** explicitly when the data format demands it.
 
-Với số tiền hoặc dữ liệu cần độ chính xác thập phân, cân nhắc `BigDecimal` và quy tắc định dạng đã xác định thay vì dùng `double` để lưu các phép tính tài chính. Đây là lựa chọn mô hình dữ liệu, độc lập với constructor `Scanner`.
+For monetary amounts or data needing decimal precision, consider `BigDecimal` and explicit formatting rules rather than using `double` for financial arithmetic. That is a data-modeling decision, independent of the `Scanner` constructor.
 
-## 11. Khi đọc tệp thật: `Files.newByteChannel` hay constructor `Scanner(Path, Charset)`?
+## 11. When Reading Real Files: `Files.newByteChannel` or `Scanner(Path, Charset)`?
 
-### Khi cần kênh byte
+### When a Byte Channel Is Needed
 
 ~~~java
 Path path = Path.of("data.txt");
@@ -534,11 +534,11 @@ try (Scanner scanner = new Scanner(
 }
 ~~~
 
-Đây là đoạn minh họa cần import `Path`, `Files`, `Scanner`, `StandardCharsets`, và xử lý `IOException` khi mở tệp.
+This snippet needs `Path`, `Files`, `Scanner`, and `StandardCharsets` imports, and `IOException` handling when opening the file.
 
-**Ưu điểm:** đầu vào là `ReadableByteChannel`; code có thể tích hợp với lớp I/O đang cung cấp channel và dùng constructor `Charset` rõ ràng.
+**Advantage:** the input is a `ReadableByteChannel`; the code can integrate with an I/O layer providing a channel and pass an explicit `Charset` constructor.
 
-### Khi chỉ có đường dẫn tệp và cần scan text
+### When You Only Have a File Path and Need to Scan Text
 
 ~~~java
 Path path = Path.of("data.txt");
@@ -550,9 +550,9 @@ try (Scanner scanner = new Scanner(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Cũng là đoạn minh họa với JDK 17+. Nếu ứng dụng chỉ cần đọc một tệp text từ `Path`, constructor **`Scanner(Path, Charset)`** có thể đơn giản hơn, không cần mở channel thủ công.
+Also an illustrative snippet for JDK 17+. If the app only needs to read a text file from a `Path`, the **`Scanner(Path, Charset)`** constructor can be simpler, avoiding manual channel opening.
 
-### Khi chỉ cần đọc dòng, không cần tách token hoặc parse số
+### When You Only Need to Read Lines Without Splitting Tokens or Parsing Numbers
 
 ~~~java
 try (var reader = Files.newBufferedReader(
@@ -565,136 +565,136 @@ try (var reader = Files.newBufferedReader(
 }
 ~~~
 
-Nếu chỉ cần xử lý tuần tự từng dòng, `BufferedReader` thường là một lựa chọn đơn giản. Không nhất thiết dùng `Scanner` cho mọi bài toán đọc text; Scanner hữu ích khi cần **tokenization và chuyển token thành kiểu dữ liệu** theo locale/pattern.
+If you only need sequential line processing, `BufferedReader` is usually a simpler choice. You do not have to use `Scanner` for every text-reading task; Scanner is useful when you need **tokenization and locale/pattern-driven type conversion**.
 
-### Khi dữ liệu là nhị phân
+### When Data Is Binary
 
-`Scanner` không phù hợp để đọc trực tiếp những byte không phải text (ảnh, tệp nén, giao thức nhị phân). Dùng `ByteBuffer`, `ReadableByteChannel.read()`, `DataInputStream` hoặc thư viện parser đúng định dạng. Charset chỉ có ý nghĩa khi byte thực sự biểu diễn **văn bản đã mã hóa**.
+`Scanner` is not suitable for directly reading non-text bytes (images, archives, binary protocols). Use `ByteBuffer`, `ReadableByteChannel.read()`, `DataInputStream`, or a format-appropriate parser library. Charset only has meaning when the bytes genuinely represent **encoded text**.
 
-## 12. Lưu ý về charset mặc định và dữ liệu sai mã hóa
+## 12. Notes on Default Charset and Improperly Encoded Data
 
-### 12.1. Tránh phụ thuộc vào mặc định khi định dạng đã biết
+### 12.1. Avoid Relying on Defaults When the Format Is Known
 
 ~~~java
-new Scanner(channel); // Charset mặc định của môi trường JDK/runtime
+new Scanner(channel); // Default charset of the JDK/runtime environment
 ~~~
 
-Dù các JDK mới chuẩn hóa nhiều trường hợp mặc định theo UTF-8, **hợp đồng dữ liệu có charset cụ thể vẫn nên ghi rõ charset**. Điều này quan trọng khi:
-- Hệ thống đọc dữ liệu qua nhiều môi trường.
-- Đầu vào xuất phát từ nhà cung cấp có quy định charset.
-- Dữ liệu chứa tiếng Việt hoặc ký tự ngoài ASCII.
-- Cần kiểm thử kết quả không phụ thuộc cấu hình hệ thống.
+Even though newer JDKs standardize many default cases to UTF-8, **a data contract with a specific charset should still state the charset explicitly**. This matters when:
+- Systems read data across heterogeneous environments.
+- Input comes from a vendor specifying a charset.
+- Data contains Vietnamese or non-ASCII characters.
+- Tests must produce results independent of host system settings.
 
-Cách khuyến nghị:
+Recommended approach:
 
 ~~~java
 new Scanner(channel, StandardCharsets.UTF_8);
 ~~~
 
-### 12.2. Chọn charset sai là lỗi logic, không chỉ lỗi hiển thị
+### 12.2. Choosing the Wrong Charset Is a Logic Bug, Not Just a Display Glitch
 
-Giả sử byte nguồn được mã hóa UTF-8 nhưng Scanner được tạo với `ISO_8859_1`. Các byte vẫn có thể được giải mã theo charset đó, nhưng kết quả ký tự không còn đúng. Tokenization hoặc matching có thể hành xử sai mà không ném ngoại lệ.
+Suppose source bytes were encoded in UTF-8, yet Scanner was created with `ISO_8859_1`. Bytes can still be decoded under that charset, but the resulting characters are no longer right. Tokenization or matching can misbehave without throwing an exception.
 
-Không nên kỳ vọng `Scanner.ioException()` sẽ phát hiện **mọi trường hợp chọn charset sai**. Nó lưu lỗi I/O từ nguồn đọc, không phải bộ kiểm chứng độc lập rằng nội dung đã giải mã đúng ý nghĩa nghiệp vụ.
+Do not expect `Scanner.ioException()` to catch **every wrong-charset bug**. It records I/O errors from the read source, not an independent verification that decoded text makes business sense.
 
-Nếu ứng dụng yêu cầu phát hiện byte sai mã hóa một cách nghiêm ngặt, hãy thiết kế một bước decode/validation rõ ràng bằng `CharsetDecoder` và `CodingErrorAction.REPORT` hoặc pipeline phù hợp với định dạng thực tế, sau đó mới parse text. Hành vi mặc định của `Scanner` không thay thế một chính sách kiểm định encoding.
+If the application requires strict detection of malformed byte encodings, design an explicit decode/validation step using `CharsetDecoder` and `CodingErrorAction.REPORT` or a pipeline suited to the actual format, and only then parse text. `Scanner`'s default behavior does not substitute for an encoding validation policy.
 
-### 12.3. Dữ liệu có BOM và định dạng đặc thù
+### 12.3. Data with BOM and Specialized Formats
 
-Một số tệp UTF-8 có dấu BOM ở đầu. Nếu chương trình cần hỗ trợ cả tệp có và không có BOM, hãy xác định quy tắc xử lý BOM tại ranh giới nhập dữ liệu, thay vì giả định mọi token đầu tiên đều hoàn toàn giống nhau trên mọi biến thể đầu vào.
+Some UTF-8 files start with a BOM. If a program must support both BOM and non-BOM files, define a BOM-handling rule at the data-ingestion boundary instead of assuming every first token looks identical across input variants.
 
-Tương tự, `Scanner` không tự hiểu cấu trúc JSON, XML hoặc CSV có quoted fields. Charset giúp giải mã ký tự; **parser định dạng** mới chịu trách nhiệm cú pháp nghiệp vụ.
+Likewise, `Scanner` does not natively understand JSON, XML, or CSV with quoted fields. Charset handles character decoding; a **format parser** is responsible for domain syntax.
 
-## 13. Hiệu năng, đồng thời và môi trường thực tế
+## 13. Performance, Concurrency, and Production Environments
 
-- **Scanner dùng regex và parse kiểu dữ liệu:** tiện cho lượng dữ liệu vừa phải hoặc input tương tác, nhưng không phải luôn là lựa chọn nhanh nhất cho file rất lớn. Khi throughput quan trọng, benchmark trên dữ liệu thực và cân nhắc `BufferedReader` hoặc parser chuyên biệt.
-- **`ReadableByteChannel` có thể block:** thao tác `hasNext()`, `next()`, `hasNextLine()` có thể chờ thêm byte. Không đặt giả định rằng kiểm tra `hasNext` luôn là thao tác tức thì.
-- **Scanner không an toàn khi truy cập đồng thời từ nhiều thread** nếu không có cơ chế đồng bộ bên ngoài. Một scanner gắn với một channel thường nên có một owner và một luồng xử lý rõ ràng.
-- **Channel có thể bị đóng từ nơi khác:** nếu nhiều thành phần giữ tham chiếu channel, việc một thành phần đóng scanner có thể làm thành phần kia gặp lỗi. Tránh dùng chung channel mà không có hợp đồng vòng đời.
-- **Dữ liệu thiếu hoặc hỏng:** xác thực từng token theo schema; không coi kết quả parse thành công vài dòng là bằng chứng toàn bộ input hợp lệ.
-- **Kích thước token không giới hạn hợp lý:** đầu vào không tin cậy có thể chứa token/dòng rất dài, khiến quét và xử lý tiêu tốn bộ nhớ hoặc CPU. Cân nhắc giới hạn kích thước input và phương án streaming parser phù hợp.
-- **Không tự động chuyển mọi thứ về String:** nếu dữ liệu là nhị phân hoặc đã được giải mã theo hợp đồng khác, dùng API đúng tầng để tránh lỗi.
+- **Scanner uses regex and type parsing:** convenient for moderate data volumes or interactive input, though not always the fastest choice for huge files. When throughput matters, benchmark on real data and consider `BufferedReader` or specialized parsers.
+- **`ReadableByteChannel` can block:** `hasNext()`, `next()`, and `hasNextLine()` may wait for more bytes. Do not assume checking `hasNext` is always instantaneous.
+- **Scanner is not safe for concurrent access from multiple threads** without external synchronization. A scanner bound to a channel should normally have one owner and one processing thread.
+- **A channel can be closed from elsewhere:** if multiple components hold references to a channel, one component closing its scanner can cause errors in another. Avoid sharing a channel without a lifecycle contract.
+- **Missing or corrupted data:** validate each token against a schema; do not treat successfully parsing a few lines as proof the entire input is valid.
+- **Unbounded token sizes:** untrusted input can contain very long tokens/lines, causing scanning and processing to consume excessive memory or CPU. Consider bounding input sizes and using an appropriate streaming parser.
+- **Do not turn everything into String automatically:** if data is binary or decoded under a separate contract, use the right layer's API to prevent corruption.
 
-## 14. Những sai lầm và cách sửa
+## 14. Mistakes and Fixes
 
-| Sai lầm | Vấn đề | Cách sửa |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| `new Scanner(channel)` khi tệp quy định UTF-8 | Phụ thuộc charset mặc định | `new Scanner(channel, StandardCharsets.UTF_8)` |
-| `new Scanner("file.txt")` để đọc tệp | Chuỗi bị coi là **nội dung text**, không phải path | `new Scanner(path, UTF_8)` hoặc `new Scanner(Files.newByteChannel(path), UTF_8)` |
-| Dùng `Charset` để giải quyết dấu phẩy thập phân | Charset chỉ giải mã ký tự | `scanner.useLocale(...)` cho cách parse số |
-| Dùng `next()` để giữ cả dòng có dấu cách | `next()` chỉ trả token | Dùng `nextLine()` khi muốn cả dòng |
-| Gọi `nextLine()` ngay sau `nextInt()` mà không xét phần còn lại | Có thể nhận chuỗi rỗng | Quản lý ranh giới dòng hoặc parse từng dòng |
-| Dùng delimiter `[,\\r\\n]+` như CSV parser hoàn chỉnh | Mất cột rỗng, không hiểu quoted fields | Dùng CSV parser đúng chuẩn |
-| Dùng `nextInt()` mà không xác thực input | Có thể ném `InputMismatchException` | `hasNextInt()`, parse từng dòng hoặc xử lý ngoại lệ |
-| Coi `hasNextLine()==false` luôn là EOF sạch | Scanner có thể lưu lỗi đọc rồi coi như hết input | Kiểm tra `scanner.ioException()` |
-| Đóng Scanner trên channel do caller cần giữ mở | Scanner đóng nguồn đọc mà nó sở hữu | Quy định ownership; tránh đóng nguồn mượn |
-| Đóng cả scanner và channel riêng rẽ mà không có lý do | Dễ gây hiểu nhầm owner, đóng lặp | Chọn một owner rõ ràng, thường là scanner trong `try-with-resources` |
-| Đọc UTF-8 bằng ISO-8859-1 rồi nghĩ dữ liệu chỉ “hiển thị khác” | Byte được giải mã thành nội dung khác | Chọn charset đúng hợp đồng nguồn |
-| Dùng Scanner cho binary file | Token parser không phù hợp dữ liệu byte tùy ý | Dùng ByteBuffer/channel hoặc parser nhị phân |
+| `new Scanner(channel)` when the file mandates UTF-8 | Depends on default charset | `new Scanner(channel, StandardCharsets.UTF_8)` |
+| `new Scanner("file.txt")` to read a file | String is treated as **text content**, not a path | `new Scanner(path, UTF_8)` or `new Scanner(Files.newByteChannel(path), UTF_8)` |
+| Using `Charset` to handle decimal commas | Charset only decodes characters | `scanner.useLocale(...)` for number parsing |
+| Using `next()` to keep a whole line containing spaces | `next()` only returns a single token | Use `nextLine()` when the full line is desired |
+| Calling `nextLine()` right after `nextInt()` without considering the remainder | Can yield an empty string | Manage line boundaries or parse line by line |
+| Using delimiter `[,\\r\\n]+` as a full CSV parser | Drops empty columns, breaks on quoted fields | Use a compliant CSV parser |
+| Calling `nextInt()` without validating input | May throw `InputMismatchException` | `hasNextInt()`, parse line by line, or handle exceptions |
+| Assuming `hasNextLine()==false` always means clean EOF | Scanner can record a read error and stop as if input ended | Check `scanner.ioException()` |
+| Closing Scanner on a channel the caller needs open | Scanner closes the read source it owns | Define ownership; avoid closing borrowed sources |
+| Closing both scanner and channel separately for no reason | Creates owner confusion and duplicate closes | Pick one clear owner, typically scanner in `try-with-resources` |
+| Reading UTF-8 as ISO-8859-1 and thinking data merely "displays differently" | Bytes were decoded into wrong content | Pick the charset matching the source contract |
+| Using Scanner on binary files | Token parser is unsuitable for arbitrary bytes | Use ByteBuffer/channel or a binary parser |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-**Câu 1.** Constructor nào kết hợp trực tiếp `ReadableByteChannel` và **đối tượng `Charset`** từ Java 10?
+**Question 1.** Which constructor directly combines `ReadableByteChannel` and a **`Charset` object** since Java 10?
 
-**Đáp án:** `new Scanner(channel, StandardCharsets.UTF_8)`, với `channel` kiểu `ReadableByteChannel`.
+**Answer:** `new Scanner(channel, StandardCharsets.UTF_8)`, where `channel` has type `ReadableByteChannel`.
 
-**Câu 2.** `new Scanner(channel, "UTF-8")` và `new Scanner(channel, StandardCharsets.UTF_8)` khác nhau ở đâu?
+**Question 2.** How do `new Scanner(channel, "UTF-8")` and `new Scanner(channel, StandardCharsets.UTF_8)` differ?
 
-**Đáp án:** Cách đầu truyền **tên charset** dưới dạng `String`, đã có trước Java 10. Cách sau truyền trực tiếp **`Charset` object**, overload được bổ sung từ Java 10. Cả hai có thể dùng UTF-8 khi được cấu hình hợp lệ.
+**Answer:** The first passes a **charset name** as a `String`, existing before Java 10. The second passes a **`Charset` object** directly, an overload added in Java 10. Both can use UTF-8 when properly configured.
 
-**Câu 3.** Nếu các byte đầu vào được mã hóa bằng UTF-8, vì sao Scanner cũng phải giải mã bằng UTF-8?
+**Question 3.** If input bytes were encoded in UTF-8, why must Scanner also decode with UTF-8?
 
-**Đáp án:** Charset xác định ánh xạ byte → ký tự. Dùng charset khác có thể tạo text sai, đặc biệt với chữ có dấu và ký tự ngoài ASCII.
+**Answer:** Charset defines the byte → character mapping. Using another charset can produce wrong text, especially with accented letters and non-ASCII characters.
 
-**Câu 4.** Charset có quyết định `"3,5"` được parse thành `double` không?
+**Question 4.** Does Charset determine whether `"3,5"` parses as a `double`?
 
-**Đáp án:** Không trực tiếp. Charset tạo ra chuỗi ký tự `3,5`; **`Locale`** và quy tắc parse số của Scanner mới quyết định token có được diễn giải thành số thực hay không.
+**Answer:** Not directly. Charset produces the characters `3,5`; **`Locale`** and Scanner's number-parsing rules determine whether that token is interpreted as a floating-point number.
 
-**Câu 5.** Vì sao `scanner.nextInt(); scanner.nextLine();` đôi khi trả về dòng rỗng?
+**Question 5.** Why does `scanner.nextInt(); scanner.nextLine();` sometimes return an empty line?
 
-**Đáp án:** `nextInt` tiêu thụ token số, nhưng có thể để lại dấu xuống dòng của dòng hiện tại; `nextLine` đọc phần còn lại trước dấu xuống dòng ấy.
+**Answer:** `nextInt` consumes the numeric token, but can leave the current line's newline character behind; `nextLine` reads the remainder before that newline.
 
-**Câu 6.** Khi Scanner được tạo từ một channel rồi đưa vào `try-with-resources`, ai đóng channel?
+**Question 6.** When Scanner is constructed from a channel and placed in `try-with-resources`, who closes the channel?
 
-**Đáp án:** `Scanner.close()` đóng nguồn đọc `Closeable` của nó; với constructor nhận channel/charset, việc đóng được truyền tới channel nền. Vì vậy cần bảo đảm Scanner được phép sở hữu channel theo hợp đồng.
+**Answer:** `Scanner.close()` closes its `Closeable` read source; for the channel/charset constructor, closing propagates to the underlying channel. Therefore, ensure Scanner is permitted to own the channel per contract.
 
-**Câu 7.** Nếu `hasNextLine()` trả `false`, làm sao kiểm tra xem có lỗi I/O trong quá trình đọc?
+**Question 7.** If `hasNextLine()` returns `false`, how do you check whether an I/O error occurred while reading?
 
-**Đáp án:** Gọi `scanner.ioException()`. Nếu khác `null`, đó là `IOException` gần nhất được Scanner lưu từ nguồn đọc.
+**Answer:** Call `scanner.ioException()`. If non-null, that is the latest `IOException` saved by Scanner from the read source.
 
-**Câu 8.** Có nên dùng regex `[,\\r\\n]+` để parse một CSV chứa `"Nguyễn, An"` trong dấu nháy không?
+**Question 8.** Should you use the regex `[,\\r\\n]+` to parse a CSV containing `"Nguyễn, An"` in quotes?
 
-**Đáp án:** Không. Regex đơn giản không hiểu dấu nháy và quy tắc escape của CSV. Dùng parser CSV phù hợp.
+**Answer:** No. Simple regexes do not understand quotes and CSV escaping rules. Use an appropriate CSV parser.
 
-**Câu 9.** `Scanner(String)` có tự mở file theo tên đường dẫn trong chuỗi không?
+**Question 9.** Does `Scanner(String)` automatically open a file using the path name in the string?
 
-**Đáp án:** Không. Nó quét **nội dung chuỗi**. Muốn đọc file, dùng `Path` hoặc channel mở từ file.
+**Answer:** No. It scans **the string's contents**. To read a file, use `Path` or a channel opened from the file.
 
-**Câu 10.** Khi nào nên dùng `BufferedReader` thay cho `Scanner`?
+**Question 10.** When should you use `BufferedReader` instead of `Scanner`?
 
-**Đáp án:** Khi chủ yếu cần đọc từng dòng hoặc yêu cầu hiệu năng/kiểm soát I/O khác, không cần chức năng tách token và parse số theo locale của Scanner.
+**Answer:** When you primarily need to read line by line or want different performance/I/O control, without needing Scanner's tokenization and locale-based number parsing.
 
-**Câu 11.** `Scanner.ioException()==null` có chứng minh dữ liệu được giải mã đúng charset hoặc đúng định dạng nghiệp vụ không?
+**Question 11.** Does `Scanner.ioException()==null` prove the data was decoded with the right charset or conforms to business formatting?
 
-**Đáp án:** Không. Nó chỉ cho biết Scanner không lưu IOException từ nguồn readable; việc giải mã sai charset vẫn có thể tạo text khác mà không có lỗi I/O.
+**Answer:** No. It only indicates Scanner did not capture an IOException from the readable source; decoding with the wrong charset can still yield wrong text without an I/O error.
 
-**Câu 12.** Vì sao không nên tự động đóng một Scanner tạo từ channel đang dùng chung?
+**Question 12.** Why shouldn't you automatically close a Scanner created from a shared channel?
 
-**Đáp án:** Việc đóng Scanner có thể đóng luôn channel nền, ảnh hưởng code khác. Tài nguyên phải có ownership rõ ràng; helper chỉ mượn không nên tự ý chấm dứt vòng đời channel của caller.
+**Answer:** Closing the Scanner can close the underlying channel as well, affecting other code. Resources must have clear ownership; a borrowing helper must not unilaterally terminate the caller's channel lifecycle.
 
-## 16. Ghi nhớ cuối bài
+## 16. Final Takeaways
 
-1. **`Scanner(ReadableByteChannel, Charset)` có từ Java 10**, giúp chỉ định charset khi quét văn bản từ channel byte.
-2. **Charset giải mã byte; Scanner tách token, đọc dòng và phân tích giá trị.** `Locale` dùng cho cách hiểu dữ liệu địa phương hóa như số, không thay vai trò Charset.
-3. **Chỉ định `StandardCharsets.UTF_8` rõ ràng** khi nguồn có hợp đồng UTF-8, nhất là với tiếng Việt.
-4. **`Scanner.close()` đóng nguồn Closeable bên dưới**; với channel được Scanner quản lý, việc đóng lan xuống channel. Xác định ownership trước khi dùng `try-with-resources`.
-5. **Đọc hết token không luôn đồng nghĩa đã xử lý I/O thành công.** Sau khi quét, kiểm tra `scanner.ioException()` nếu cần phân biệt EOF với lỗi đọc.
-6. **`nextLine()` khác `next()`**, và `nextInt()` có thể để lại ký tự kết thúc dòng; thiết kế vòng lặp theo cấu trúc dữ liệu thật.
-7. **Delimiter regex không phải full parser**, đặc biệt với CSV/JSON và dữ liệu không tin cậy.
-8. Scanner phù hợp khi cần **tokenization và parse text**; dùng `BufferedReader` hoặc kênh byte trực tiếp khi yêu cầu khác.
+1. **`Scanner(ReadableByteChannel, Charset)` has existed since Java 10**, allowing explicit charset specification when scanning text from a byte channel.
+2. **Charset decodes bytes; Scanner splits tokens, reads lines, and parses values.** `Locale` governs localized data interpretation such as numbers, not replacing Charset.
+3. **Specify `StandardCharsets.UTF_8` explicitly** when the source has a UTF-8 contract, especially for Vietnamese.
+4. **`Scanner.close()` closes the underlying Closeable source**; for a channel managed by Scanner, closing propagates to the channel. Confirm ownership before using `try-with-resources`.
+5. **Finishing all tokens does not always mean I/O succeeded.** After scanning, check `scanner.ioException()` when you need to distinguish EOF from read errors.
+6. **`nextLine()` differs from `next()`**, and `nextInt()` can leave trailing line terminators; design loops around real data structure.
+7. **Delimiter regexes are not full parsers**, especially for CSV/JSON and untrusted data.
+8. Scanner fits when **tokenization and text parsing** are needed; use `BufferedReader` or direct byte channels when requirements differ.
 
-**Tài liệu tham khảo chính thức còn áp dụng:**
-- [Java SE 17 — `Scanner`, constructors và `ioException()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Scanner.html).
+**Official Documentation Still Applicable:**
+- [Java SE 17 — `Scanner`, constructors and `ioException()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Scanner.html).
 - [Java SE 10 — `Scanner(ReadableByteChannel, Charset)`](https://docs.oracle.com/javase/10/docs/api/java/util/Scanner.html).
 - [Java SE 17 — `ReadableByteChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/ReadableByteChannel.html).
 - [Java SE 17 — `Channels.newChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/Channels.html).

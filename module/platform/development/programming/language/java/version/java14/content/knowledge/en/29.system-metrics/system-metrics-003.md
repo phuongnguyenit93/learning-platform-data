@@ -1,32 +1,32 @@
-# `getCpuLoad()` cho môi trường vận hành Java — đo, diễn giải và giám sát CPU hiện đại
+# `getCpuLoad()` for Java Operating Environments — Measuring, Interpreting, and Monitoring Modern CPU
 
-> **Mục tiêu:** dùng đúng `com.sun.management.OperatingSystemMXBean.getCpuLoad()` để quan sát mức sử dụng CPU **gần đây** của môi trường nơi JVM đang chạy; chuyển tỷ lệ `0.0–1.0` thành %, xử lý giá trị âm khi metric không khả dụng và tránh nhầm nó với `getProcessCpuLoad()` hoặc load average. Bài tập trung vào vận hành dịch vụ trên server, máy ảo và container, cùng chương trình Java 17+ hoàn chỉnh. `getCpuLoad()` là API được đưa vào **Java 14** và **vẫn được hỗ trợ trong Java SE 17/21/25/26**; không sử dụng phương thức `getSystemCpuLoad()` đã deprecated từ Java 14 làm lựa chọn chính.
+> **Objective:** properly use `com.sun.management.OperatingSystemMXBean.getCpuLoad()` to observe **recent** CPU usage of the environment in which the JVM runs; convert the `0.0–1.0` ratio into a percentage, handle negative values when the metric is unavailable, and avoid confusing it with `getProcessCpuLoad()` or load average. This lesson focuses on operating services on servers, virtual machines, and containers, along with a complete Java 17+ program. `getCpuLoad()` is an API introduced in **Java 14** and **still supported in Java SE 17/21/25/26**; do not use `getSystemCpuLoad()`, deprecated since Java 14, as the primary choice.
 
-## 1. Vì sao cần `getCpuLoad` trong vận hành?
+## 1. Why Is `getCpuLoad` Needed in Operations?
 
-Khi một ứng dụng Java đang chạy, thông tin CPU giúp người vận hành trả lời những câu hỏi như: môi trường thực thi có đang bận hay không, mức tải có cùng tăng với độ trễ dịch vụ, tình trạng CPU cao là do **JVM hiện tại** hay có cả tác nhân khác, và có cần thu thập thêm số liệu GC, CPU throttling, thread hoặc tài nguyên container không.
+When a Java application is running, CPU information helps operators answer questions such as: is the execution environment busy, does load rise alongside service latency, is high CPU caused by the **current JVM** or other actors, and should additional GC, CPU throttling, thread, or container resource metrics be collected.
 
-Ví dụ một dịch vụ HTTP báo latency tăng đồng thời có spike CPU. Nếu chỉ xem thông số từ ứng dụng Java, rất dễ nhầm lẫn:
+For example, an HTTP service reports increased latency alongside a CPU spike. Looking only at numbers from the Java application makes it very easy to get confused:
 
-- **Môi trường đang bận:** có thể từ JVM, các tiến trình khác hoặc tổng hoạt động CPU thuộc phạm vi hệ điều hành/container mà JVM nhìn thấy.
-- **Riêng JVM đang bận:** theo dõi bằng `getProcessCpuLoad()`, không phải `getCpuLoad()`.
-- **Hàng đợi/runnable entities tăng:** có thể thấy ở `getSystemLoadAverage()`, nhưng con số này **không phải CPU percentage**.
-- **CPU quota bị throttling:** phải kiểm tra metric từ OS/cgroup/orchestrator; chỉ một CPU load ratio không đủ chứng minh throttling.
+- **The environment is busy:** this could come from the JVM, other processes, or overall CPU activity within the OS/container scope visible to the JVM.
+- **Only the JVM is busy:** monitor this with `getProcessCpuLoad()`, not `getCpuLoad()`.
+- **Growing queue/runnable entities:** this may show up in `getSystemLoadAverage()`, though that number **is not a CPU percentage**.
+- **CPU quota throttling:** check metrics from the OS/cgroup/orchestrator; a CPU load ratio alone cannot prove throttling.
 
-`getCpuLoad()` phù hợp làm một **tín hiệu quan sát** trong hệ thống giám sát, không phải phép đo toàn diện về hiệu năng, dung lượng hoặc nguyên nhân sự cố.
+`getCpuLoad()` is suitable as an **observational signal** in a monitoring system, not a comprehensive measure of performance, capacity, or incident root cause.
 
-## 2. Đúng interface và đúng module: `com.sun.management.OperatingSystemMXBean`
+## 2. Right Interface and Right Module: `com.sun.management.OperatingSystemMXBean`
 
-Java có **hai interface trùng tên** mà bạn cần phân biệt:
+Java has **two interfaces sharing the same name** that you need to distinguish:
 
-| Interface | Module | Vai trò |
+| Interface | Module | Role |
 |---|---|---|
-| `java.lang.management.OperatingSystemMXBean` | `java.management` | Interface quản lý chuẩn có `getAvailableProcessors()`, `getSystemLoadAverage()`, tên OS, kiến trúc... |
-| `com.sun.management.OperatingSystemMXBean` | `jdk.management` | Interface mở rộng của JDK, kế thừa interface trên và cung cấp **`getCpuLoad()`**, `getProcessCpuLoad()`, `getProcessCpuTime()` và metric tài nguyên khác |
+| `java.lang.management.OperatingSystemMXBean` | `java.management` | Standard management interface with `getAvailableProcessors()`, `getSystemLoadAverage()`, OS name, architecture... |
+| `com.sun.management.OperatingSystemMXBean` | `jdk.management` | JDK extended interface, inheriting the interface above and providing **`getCpuLoad()`**, `getProcessCpuLoad()`, `getProcessCpuTime()`, and other resource metrics |
 
-**`getCpuLoad()` không được khai báo trong interface chuẩn `java.lang.management.OperatingSystemMXBean`.** Nếu biến của bạn có kiểu interface chuẩn, trình biên dịch không thấy phương thức ấy cho đến khi bạn truy cập một bean triển khai interface mở rộng.
+**`getCpuLoad()` is not declared on the standard interface `java.lang.management.OperatingSystemMXBean`.** If your variable has the standard interface type, the compiler will not see that method until you access a bean implementing the extended interface.
 
-Cách truy cập phù hợp với JDK/HotSpot hiện đại:
+Recommended access pattern for modern JDK/HotSpot:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -36,61 +36,61 @@ var standardBean = ManagementFactory.getOperatingSystemMXBean();
 
 if (standardBean instanceof OperatingSystemMXBean extended) {
     double ratio = extended.getCpuLoad();
-    // ratio >= 0.0 && ratio <= 1.0: dữ liệu hợp lệ theo hợp đồng API.
-    // ratio < 0.0: dữ liệu không có sẵn, không được coi là 0%.
+    // ratio >= 0.0 && ratio <= 1.0: valid data per the API contract.
+    // ratio < 0.0: data unavailable; must not be treated as 0%.
 }
 ```
 
-Đây là **snippet** trong một phương thức, không phải chương trình Java hoàn chỉnh. Syntax pattern matching cho `instanceof` đã ổn định từ Java 16 và hoàn toàn hợp lệ trong JDK 17+. Kiểm tra kiểu giúp chương trình có nhánh fallback khi JVM được sử dụng không cung cấp bean mở rộng tương ứng.
+This is a **snippet** inside a method, not a complete Java program. Pattern matching syntax for `instanceof` has been stable since Java 16 and is completely valid in JDK 17+. Type checking lets the program provide a fallback branch when the JVM in use does not supply the corresponding extended bean.
 
-Cách khác nếu JDK hỗ trợ nền tảng MXBean này:
+An alternative when the JDK supports this platform MXBean:
 
 ```java
 OperatingSystemMXBean extended =
     ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
 ```
 
-Kết quả có thể cần kiểm tra null khi môi trường không có interface hỗ trợ. Nếu lập trình thành module JPMS riêng, khai báo phụ thuộc thích hợp trong `module-info.java`, ví dụ `requires jdk.management;` và `requires java.management;` khi sử dụng cả hai. Đây là **API công khai được JDK cung cấp trong module `jdk.management`**, không cần hack reflection hoặc `--add-opens` để truy cập.
+You may need to check the result for null when the environment lacks a supported interface. If developing as a separate JPMS module, declare the appropriate dependencies in `module-info.java`, e.g., `requires jdk.management;` and `requires java.management;` when using both. This is a **public API provided by the JDK in the `jdk.management` module**, requiring no reflection hacks or `--add-opens` to access.
 
-## 3. Ý nghĩa chính xác của `getCpuLoad()`
+## 3. Exact Meaning of `getCpuLoad()`
 
-Chữ ký:
+Signature:
 
 ```java
 double getCpuLoad()
 ```
 
-Theo Oracle JavaDoc, phương thức trả về **“recent CPU usage”** của **operating environment** nơi JVM đang chạy, với hai dạng kết quả:
+Per Oracle JavaDoc, this method returns the **"recent CPU usage"** of the **operating environment** in which the JVM is running, with two kinds of outcomes:
 
-| Giá trị trả về | Diễn giải |
+| Return Value | Interpretation |
 |---|---|
-| `0.0` | Trong cửa sổ quan sát tương ứng, tất cả CPU được quan sát đều idle |
-| `0.25` | Tỷ lệ hoạt động CPU gần đây khoảng **25%** theo cách implementation định nghĩa |
-| `0.80` | Khoảng **80%** |
-| `1.0` | Các CPU được quan sát bận hoàn toàn trong khoảng thời gian đó |
-| **Giá trị âm** | **Không có số liệu CPU recent hợp lệ**, phải coi là unavailable |
+| `0.0` | During the corresponding observation window, all observed CPUs were idle |
+| `0.25` | Recent CPU activity ratio of roughly **25%** as defined by the implementation |
+| `0.80` | Roughly **80%** |
+| `1.0` | Observed CPUs were completely busy during that period |
+| **Negative value** | **No valid recent CPU metric available**; must be treated as unavailable |
 
-`getCpuLoad` trả một **tỷ lệ** chứ không trả “phần trăm nguyên” hay “số CPU core đã sử dụng”. Nếu muốn hiển thị %, lấy **`ratio * 100.0`** sau khi xác nhận đầu vào hợp lệ. Không nhân thêm `getAvailableProcessors()` chỉ để hiển thị **% CPU toàn môi trường**.
+`getCpuLoad` returns a **ratio**, not an "integer percentage" or "number of CPU cores used". If you want to display %, compute **`ratio * 100.0`** after confirming valid input. Do not multiply further by `getAvailableProcessors()` just to display **environment-wide CPU %**.
 
-Ví dụ:
+Example:
 
 ```text
 getCpuLoad() = 0.32
-=> sử dụng CPU gần đây xấp xỉ 32.0% của môi trường được JVM quan sát.
+=> recent CPU usage is approximately 32.0% of the environment observed by the JVM.
 ```
 
-**Cửa sổ lấy mẫu là implementation-specific:** nó thường liên quan đến khoảng từ lần gọi `getCpuLoad()` / `getSystemCpuLoad()` trước đó. Lần gọi đầu tiên có thể có khoảng quan sát chưa xác định. Quan trọng hơn, **những client khác cùng đọc metric này có thể ảnh hưởng kỳ quan sát** và kết quả. Vì vậy:
+**The sampling window is implementation-specific:** it typically relates to the interval since the previous `getCpuLoad()` / `getSystemCpuLoad()` call. The very first call may have an undefined observation interval. More importantly, **other clients reading this same metric can affect the observation period** and results. Therefore:
 
-- Đừng coi phương thức là snapshot tức thời tại một nanosecond.
-- Đừng khẳng định nó luôn đo đúng một giây hay đúng thời gian của `Thread.sleep` bạn chọn.
-- Đừng so sánh hai số đọc liên tiếp cực sát nhau rồi khẳng định đó là xu hướng CPU thực.
-- Đừng dựa vào một spike đơn lẻ để tự động tăng/giảm tài nguyên hoặc restart dịch vụ.
+- Do not treat the method as an instantaneous snapshot at a single nanosecond.
+- Do not claim it always measures exactly one second or the exact duration of the `Thread.sleep` you chose.
+- Do not compare two closely spaced consecutive reads and claim they represent a true CPU trend.
+- Do not rely on a single spike to automatically scale resources or restart services.
 
-Nên mô tả metric thành **CPU load ratio gần đây của operating environment**, gắn timestamp và thông tin môi trường khi đưa vào monitoring.
+Describe the metric as **recent CPU load ratio of the operating environment**, attaching timestamps and environment metadata when feeding it into monitoring.
 
-### Xử lý số âm thay vì đoán lỗi
+### Handling Negative Numbers Instead of Guessing Errors
 
-Oracle quy định nếu không có số liệu khả dụng thì kết quả **âm**. Không nên thay giá trị âm bằng `0.0`, vì như vậy sẽ sai lệch metric thành “idle 0%”.
+Oracle specifies that if no metric is available, the result is **negative**. Do not replace negative values with `0.0`, as that distorts the metric into "0% idle".
 
 ```java
 static boolean validCpuRatio(double r) {
@@ -98,19 +98,19 @@ static boolean validCpuRatio(double r) {
 }
 ```
 
-Đây là một **hàm minh họa độc lập** đặt trong class Java. Điều kiện `Double.isFinite` và cận trên `<= 1.0` là lớp phòng vệ thêm trước dữ liệu không hợp lệ ngoài hợp đồng thông thường (ví dụ implementation hoặc instrumentation bị lỗi). Nếu phép đo không hợp lệ, hãy **không xuất một gauge 0% giả**, thay vào đó đánh dấu unavailable/skip sample hoặc phát metric riêng về khả năng thu thập.
+This is a **standalone helper function** placed inside a Java class. The `Double.isFinite` and `<= 1.0` bounds act as an extra defensive layer against invalid data outside the normal contract (e.g., buggy implementations or instrumentation). If a measurement is invalid, **do not emit a fake 0% gauge**; instead mark it unavailable/skip the sample or emit a separate metric tracking collection health.
 
-## 4. Không nhầm `getCpuLoad` với các metric CPU khác
+## 4. Do Not Confuse `getCpuLoad` with Other CPU Metrics
 
-| Phương thức | Giá trị | Hỏi đáp về vấn đề gì? |
+| Method | Value | What Question Does It Answer? |
 |---|---|---|
-| **`getCpuLoad()`** | Tỷ lệ `[0,1]` hoặc âm nếu unavailable | **Operating environment** của JVM sử dụng CPU gần đây ra sao? |
-| **`getProcessCpuLoad()`** | Tỷ lệ `[0,1]` hoặc âm | **Tiến trình JVM** gần đây sử dụng CPU ra sao? |
-| **`getProcessCpuTime()`** | Tổng thời gian CPU bằng **nanosecond** hoặc `-1` | Tổng CPU time đã dùng của JVM; không phải CPU ratio trực tiếp |
-| **`getAvailableProcessors()`** | Số lượng processor mà JVM xem là có thể sử dụng, `>= 1` | Sức chứa processor được JVM nhìn thấy, có thể chịu ảnh hưởng môi trường |
-| **`getSystemLoadAverage()`** | System load trung bình 1 phút hoặc âm nếu không khả dụng | Mức độ runnable/running work và hàng đợi, **không phải % CPU** |
+| **`getCpuLoad()`** | Ratio `[0,1]` or negative if unavailable | How busy has the JVM's **operating environment** CPU been recently? |
+| **`getProcessCpuLoad()`** | Ratio `[0,1]` or negative | How busy has the **JVM process** CPU been recently? |
+| **`getProcessCpuTime()`** | Total CPU time in **nanoseconds** or `-1` | Cumulative CPU time consumed by the JVM; not a direct CPU ratio |
+| **`getAvailableProcessors()`** | Number of processors the JVM considers available, `>= 1` | Processor capacity visible to the JVM, potentially affected by the environment |
+| **`getSystemLoadAverage()`** | 1-minute system load average or negative if unavailable | Amount of runnable/running work and queue pressure, **not % CPU** |
 
-Ví dụ minh họa cách đọc chung:
+Illustrative example of reading them together:
 
 ```java
 double environment = extended.getCpuLoad();
@@ -120,34 +120,34 @@ int cpuCount       = standardBean.getAvailableProcessors();
 double loadAverage = standardBean.getSystemLoadAverage();
 ```
 
-Đây là **snippet** có sẵn `extended` và `standardBean` với đúng kiểu tương ứng. Không dùng các biểu thức ấy như một lời hứa mọi JVM đều hỗ trợ tất cả metric.
+This is a **snippet** assuming `extended` and `standardBean` exist with their respective types. Do not treat these expressions as a promise that every JVM supports all metrics.
 
-### 4.1. Environment load so với process load
+### 4.1. Environment Load vs. Process Load
 
-Giả sử `getCpuLoad() = 0.80`, nhưng `getProcessCpuLoad() = 0.05`. Dữ liệu này gợi ý **môi trường CPU bận hơn nhiều so với phần hoạt động của một JVM**, nên cần điều tra process khác, workload ngoài JVM hoặc cách tính CPU theo container. Tuy vậy vì hai phương thức có **cửa sổ quan sát và cách normalization cụ thể phụ thuộc implementation**, đừng coi hiệu `0.80 - 0.05` là chính xác “75% CPU do process khác” nếu chưa kiểm tra hệ thống.
+Suppose `getCpuLoad() = 0.80`, while `getProcessCpuLoad() = 0.05`. This suggests the **CPU environment is much busier than the activity of this single JVM**, so you should investigate other processes, non-JVM workloads, or container CPU accounting. However, because the two methods have **implementation-dependent observation windows and normalization**, do not treat `0.80 - 0.05` as an exact "75% CPU used by other processes" without inspecting the system.
 
-Ngược lại, nếu cả hai cùng cao kéo dài, JVM có thể đóng góp nhiều vào mức bận CPU; phân tích bổ sung bằng profiler, thread metrics, GC logs hoặc OS monitoring để biết code/thread nào gây tải. Không quy mọi CPU bận cho garbage collector chỉ từ `getProcessCpuLoad()`.
+Conversely, if both remain high over time, the JVM may be contributing heavily to CPU busyness; investigate further with a profiler, thread metrics, GC logs, or OS monitoring to see which code or threads are generating load. Do not blame all busy CPU on the garbage collector solely from `getProcessCpuLoad()`.
 
-### 4.2. Load average không phải tỷ lệ `0–1`
+### 4.2. Load Average Is Not a `0–1` Ratio
 
-`getSystemLoadAverage()` là trung bình số runnable entities chạy hoặc xếp hàng trong khoảng thời gian định nghĩa, phụ thuộc OS. Giá trị của nó có thể **lớn hơn 1.0**, và không thể đơn giản nhân 100 để gọi là “CPU 150%”. Trên một số OS (ví dụ một số phiên bản môi trường Windows), API có thể trả **giá trị âm** khi không hỗ trợ.
+`getSystemLoadAverage()` is the average number of runnable entities running or queued over a defined interval, depending on the OS. Its value can be **greater than 1.0**, and you cannot simply multiply by 100 to call it "150% CPU". On some OSes (e.g., certain Windows environments), the API may return a **negative value** when unsupported.
 
-Nếu đọc load average, cần diễn giải trong quan hệ với số processor khả dụng và đặc thù OS; **không** đưa nó vào cùng cột dashboard với `getCpuLoad()` mà không gắn đơn vị.
+When reading load average, interpret it relative to available processor count and OS specifics; **do not** place it in the same dashboard column as `getCpuLoad()` without explicit units.
 
-### 4.3. Process CPU time không phải phần trăm
+### 4.3. Process CPU Time Is Not a Percentage
 
-`getProcessCpuTime()` trả tổng thời gian CPU của JVM tính bằng **nanosecond**, có thể tăng nhanh hơn wall-clock trên process nhiều thread chạy song song. Muốn suy ra CPU utilization từ chênh lệch hai lần đọc, cần tính đến elapsed wall-clock time và mẫu số số CPU/CPU quota **phù hợp môi trường**. Việc tự chia `cpuTimeDelta / wallTimeDelta` mà không normalize sẽ không tự ra tỷ lệ tương đương `getProcessCpuLoad()`.
+`getProcessCpuTime()` returns the total CPU time of the JVM in **nanoseconds**, which can grow faster than wall-clock time in a multi-threaded process running in parallel. To derive CPU utilization from the difference between two reads, you must account for elapsed wall-clock time and a CPU count/CPU quota denominator **matching the environment**. Simply dividing `cpuTimeDelta / wallTimeDelta` without normalization will not automatically match `getProcessCpuLoad()`.
 
-**Khi chỉ cần giám sát CPU gần đây của JVM, ưu tiên `getProcessCpuLoad()`**. Dùng `getProcessCpuTime()` để quan sát thời gian CPU tích lũy hoặc khi có nhu cầu tính và kiểm tra mô hình rõ ràng.
+**When you only need recent JVM CPU monitoring, prefer `getProcessCpuLoad()`**. Use `getProcessCpuTime()` to track cumulative CPU time or when you need explicit model calculations and checks.
 
-## 5. Chương trình Java 17+ hoàn chỉnh, có kiểm thử đầu ra cố định
+## 5. Complete Java 17+ Program with Deterministic Output Testing
 
-Chương trình tạo hai chế độ:
+The program provides two modes:
 
-- **Mặc định:** chỉ kiểm thử bộ chuyển đổi ratio → percentage bằng input cố định để có **stdout xác định** trên mọi máy.
-- **`--live`:** lấy bean của JVM đang chạy, đọc số processor khả dụng rồi lấy **ba mẫu `getCpuLoad()` và `getProcessCpuLoad()`**, cách nhau 750 ms trong demo. Kết quả thực tế sẽ thay đổi theo tải máy, OS/JDK và các client cùng quan sát.
+- **Default:** tests only the ratio → percentage converter with fixed inputs to yield **deterministic stdout** on every machine.
+- **`--live`:** retrieves the running JVM's bean, reads available processors, and takes **three samples of `getCpuLoad()` and `getProcessCpuLoad()`**, spaced 750 ms apart in the demo. Live values vary with machine load, OS/JDK, and concurrent observers.
 
-Tạo tệp **`CpuLoadOperationsDemo.java`**:
+Create file **`CpuLoadOperationsDemo.java`**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -199,19 +199,19 @@ public class CpuLoadOperationsDemo {
 }
 ```
 
-Biên dịch/running với JDK 17+:
+Compiling/running with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 CpuLoadOperationsDemo.java
 
-# Kiểm thử định dạng có stdout cố định:
+# Format test with deterministic stdout:
 java CpuLoadOperationsDemo
 
-# Quan sát operating environment thật, số liệu KHÔNG cố định:
+# Observe live operating environment, metrics NOT fixed:
 java CpuLoadOperationsDemo --live
 ```
 
-**Stdout chính xác của `java CpuLoadOperationsDemo` đã kiểm chứng trên OpenJDK 24:**
+**Exact stdout of `java CpuLoadOperationsDemo` verified on OpenJDK 24:**
 
 ```text
 negative=unavailable
@@ -222,15 +222,15 @@ nan=unavailable
 aboveOne=unavailable
 ```
 
-Cách diễn giải:
+Interpretation:
 
-- `negative=unavailable`: giá trị `-1.0` không có dữ liệu; **không** được xuất là `-100%` hay `0%`.
-- `zero=0.0%`: hợp đồng `0.0` tương ứng idle trong khoảng quan sát.
-- `quarter=25.0%`: minh họa quy đổi `0.25 * 100`.
-- `full=100.0%`: giá trị tối đa hợp lệ `1.0`.
-- `nan=unavailable` và `aboveOne=unavailable`: lớp kiểm tra đầu vào từ chối các giá trị không hợp lệ, dù JavaDoc thông thường chỉ hứa `[0,1]` hoặc âm.
+- `negative=unavailable`: `-1.0` indicates missing data; **must not** be output as `-100%` or `0%`.
+- `zero=0.0%`: per contract, `0.0` corresponds to idle during the observation interval.
+- `quarter=25.0%`: illustrates `0.25 * 100`.
+- `full=100.0%`: maximum valid value `1.0`.
+- `nan=unavailable` and `aboveOne=unavailable`: input validation rejects out-of-contract values, even though JavaDoc normally promises `[0,1]` or negative.
 
-**Ví dụ một lần chạy thật `--live` trên Windows/OpenJDK 24:**
+**Example of a real `--live` run on Windows/OpenJDK 24:**
 
 ```text
 negative=unavailable
@@ -245,21 +245,21 @@ sample2 environment=32.8% process=0.3%
 sample3 environment=34.8% process=0.3%
 ```
 
-Đây là **kết quả quan sát của máy thử**, không phải stdout được bảo đảm cho người học. Máy khác có CPU count khác và các tỷ lệ thay đổi liên tục; có thể thấy `unavailable` nếu không có dữ liệu. Đặc biệt mẫu đầu tiên `100.0%` trong ví dụ chỉ phản ánh kết quả đầu tiên của JVM/OS trong lần đo đó; **không** suy ra “server luôn bận 100%” khi chạy demo.
+This is **observed output from the test machine**, not guaranteed stdout for learners. Different machines have different CPU counts and continuously changing ratios; you may also see `unavailable` if data is absent. In particular, the first sample `100.0%` in the example reflects only the initial result from the JVM/OS during that run; **do not** infer "the server is always 100% busy" when running the demo.
 
-Không dùng `Thread.sleep(750)` như quy tắc “chuẩn lấy mẫu 750 ms” của API. Sleep chỉ làm khoảng cách giữa các lần gọi đủ dễ quan sát; **cửa sổ nội bộ** vẫn do implementation quản lý.
+Do not treat `Thread.sleep(750)` as a "standard 750 ms sampling rule" of the API. Sleep simply spaces out calls enough to observe easily; the **internal window** is still managed by the implementation.
 
-### Vì sao phải kiểm thử số cố định và live tách nhau?
+### Why Separate Deterministic Tests from Live Tests?
 
-Kiểm thử bộ chuyển đổi là bài kiểm tra **logic ứng dụng**: xử lý cận, sentinel và format. Kiểm thử `getCpuLoad()` live là một bài kiểm tra **khả năng quan sát môi trường**: giá trị thay đổi theo scheduling, Windows/Linux, CPU của các process khác và tải hiện tại.
+Testing the converter checks **application logic**: boundary handling, sentinels, and formatting. Testing `getCpuLoad()` live checks **environment observability**: values vary with scheduling, Windows/Linux, other processes' CPU usage, and current load.
 
-Một unit test không nên assert chính xác `getCpuLoad() == 0.32` hay `getProcessCpuLoad() == 0.05`. Một integration test có thể chỉ xác nhận rằng đầu ra là một ratio hợp lệ hoặc một trạng thái unavailable, và hệ thống giám sát xử lý đúng cả hai nhánh.
+A unit test should not assert `getCpuLoad() == 0.32` or `getProcessCpuLoad() == 0.05`. An integration test can only verify that the output is a valid ratio or an unavailable status, and that the monitoring system handles both branches properly.
 
-## 6. Tần suất sampling và thiết kế collector cho production
+## 6. Sampling Frequency and Collector Design for Production
 
-### 6.1. Dùng scheduler để lấy mẫu định kỳ
+### 6.1. Using a Scheduler for Periodic Sampling
 
-Mẫu thiết kế (snippet) dùng `ScheduledExecutorService`:
+Design pattern (snippet) using `ScheduledExecutorService`:
 
 ```java
 import java.util.concurrent.Executors;
@@ -282,152 +282,152 @@ poller.scheduleAtFixedRate(() -> {
     }
 }, 0, 5, TimeUnit.SECONDS);
 
-// Quản lý poller.shutdown() lúc ứng dụng dừng.
+// Manage poller.shutdown() on application shutdown.
 ```
 
-Đây là **pseudocode Java có chú thích**, **không phải chương trình standalone**: `metrics` và `logger` là giao diện quan sát của ứng dụng chưa được định nghĩa. Nó chỉ minh họa chiến lược thu thập, xử lý lỗi và giải phóng scheduler. Tần suất **5 giây** là ví dụ, không phải yêu cầu hay giá trị cố định của Javadoc.
+This is **annotated Java pseudocode**, **not a standalone program**: `metrics` and `logger` are undefined application observability interfaces. It only illustrates collection strategy, error handling, and scheduler cleanup. The **5-second** interval is an example, not a Javadoc requirement or fixed constant.
 
-Thiết kế collector thực tế nên:
+A real collector design should:
 
-1. Dùng một thành phần lấy mẫu có kiểm soát, tránh quá nhiều thread gọi `getCpuLoad()` với các nhịp xung đột.
-2. Chọn interval phù hợp với mức độ biến động, chi phí quan sát và dashboard/alert; không poll cực dày chỉ vì API rẻ.
-3. Lưu **timestamp** hoặc xuất qua hệ thống telemetry để xác định độ mới của mẫu.
-4. Nếu metric unavailable, đánh dấu rõ hoặc bỏ mẫu và theo dõi tình trạng collector; không ghi mặc định `0.0`.
-5. Thiết kế filter/aggregation để chống alert nhiễu từ spike nhất thời, chẳng hạn xét nhiều mẫu liên tiếp và kết hợp latency/throughput.
-6. Khi cần bảo đảm thời gian lấy mẫu, lưu cả khoảng thời gian thực tế và đánh giá scheduler delay, GC pause và clock scheduling.
-7. Dọn scheduler khi shutdown để tránh thread/task bị rò tài nguyên.
+1. Use a controlled sampling component, avoiding multiple threads calling `getCpuLoad()` at conflicting cadences.
+2. Pick an interval suited to volatility, observation overhead, and dashboards/alerts; do not poll extremely tightly just because the API is cheap.
+3. Store a **timestamp** or emit through telemetry to track sample freshness.
+4. If the metric is unavailable, mark it clearly or skip the sample and track collector health; do not default to `0.0`.
+5. Design filtering/aggregation to prevent noisy alerts from transient spikes, such as checking consecutive samples and combining with latency/throughput.
+6. When sampling timing matters, record actual elapsed intervals and account for scheduler delay, GC pauses, and clock scheduling.
+7. Clean up the scheduler on shutdown to avoid thread/task leaks.
 
-**Nhắc lại:** một client khác gọi `getCpuLoad()` hoặc alias deprecated `getSystemCpuLoad()` có thể ảnh hưởng cửa sổ quan sát. Không xem các khoảng lấy mẫu của các monitoring agent là hoàn toàn độc lập trên mọi JDK.
+**Reminder:** another client calling `getCpuLoad()` or its deprecated alias `getSystemCpuLoad()` can affect the observation window. Do not treat sampling intervals of multiple monitoring agents as completely independent across all JDKs.
 
-### 6.2. Đặt tên, đơn vị và trạng thái metric rõ ràng
+### 6.2. Clear Metric Names, Units, and Statuses
 
-Một dashboard nên ghi rõ:
+A dashboard should state clearly:
 
-| Tên metric minh họa | Đơn vị lưu trữ | Quy tắc |
+| Illustrative Metric Name | Storage Unit | Rule |
 |---|---|---|
-| `app_operating_cpu_load_ratio` | Ratio `[0,1]` | Dữ liệu từ `getCpuLoad()` đã kiểm tra hợp lệ |
-| `app_jvm_process_cpu_load_ratio` | Ratio `[0,1]` | Dữ liệu từ `getProcessCpuLoad()` |
-| `app_available_processors` | Count | `getAvailableProcessors()`, có thể thay đổi |
-| `app_cpu_sample_unavailable` | Counter | Tăng khi giá trị CPU không hợp lệ/không có |
-| `app_jvm_process_cpu_time_seconds_total` | Seconds | Chuyển `getProcessCpuTime()` từ ns sang s **khi >= 0** |
+| `app_operating_cpu_load_ratio` | Ratio `[0,1]` | Validated data from `getCpuLoad()` |
+| `app_jvm_process_cpu_load_ratio` | Ratio `[0,1]` | Data from `getProcessCpuLoad()` |
+| `app_available_processors` | Count | `getAvailableProcessors()`, may change |
+| `app_cpu_sample_unavailable` | Counter | Incremented when CPU value is invalid/unavailable |
+| `app_jvm_process_cpu_time_seconds_total` | Seconds | Convert `getProcessCpuTime()` from ns to s **when >= 0** |
 
-Các tên trên là **gợi ý minh họa**, **không phải** tên metric chuẩn bắt buộc của JMX/Prometheus/Micrometer. Nếu đang dùng framework observability, cần xem metric có sẵn trước khi tự xuất bản bộ chỉ số riêng để tránh trùng dữ liệu hay khác cách normalize.
+The names above are **illustrative suggestions**, **not** mandatory standard names from JMX/Prometheus/Micrometer. If you already use an observability framework, inspect existing metrics before publishing custom ones to avoid duplicates or conflicting normalizations.
 
-**Đừng trộn dữ liệu ratio `0.42` với percentage `42` trong cùng metric.** Chọn lưu ratio và hiển thị % ở dashboard, hoặc lưu percent với đơn vị ghi rõ, nhưng phải nhất quán giữa dashboard, alert rules và tài liệu.
+**Do not mix `0.42` ratios with `42` percentages in the same metric.** Choose to store ratios and display % in dashboards, or store percentages with explicit units, keeping consistency across dashboards, alert rules, and documentation.
 
-## 7. Container, VM và sự khác nhau giữa environment và physical host
+## 7. Containers, VMs, and Differences Between Environment and Physical Host
 
-Oracle Java SE 26 mô tả `OperatingSystemMXBean` mở rộng là thông tin về **operating environment**: nó có thể là **native OS, hệ điều hành ảo hóa hoặc môi trường được container quản lý**. Đây là lý do tên mới `getCpuLoad()` phù hợp hơn tên lịch sử `getSystemCpuLoad()`.
+Oracle Java SE 26 describes the extended `OperatingSystemMXBean` as providing information about the **operating environment**: it can be a **native OS, a virtualized operating system, or a container-managed environment**. This is why the new name `getCpuLoad()` fits better than the historical `getSystemCpuLoad()`.
 
-Một số bối cảnh:
+Several contexts:
 
-- **Bare metal:** môi trường JVM quan sát thường gắn với tài nguyên hệ điều hành/CPU thực tế đang khả dụng.
-- **Virtual machine:** số processor và CPU load có thể phản ánh CPU ảo. Host hypervisor còn có scheduling/CPU contention ngoài tầm nhìn của JVM.
-- **Container/Kubernetes:** CPU limits, quota, cpuset/cgroup và phiên bản JDK/OS có thể ảnh hưởng cách JVM nhìn thấy và báo CPU. **Không mặc định số từ `getCpuLoad()` luôn là phần trăm tổng CPU của host vật lý hoặc luôn là phần trăm đúng của quota container**; xác minh trên JDK vendor/version và runtime thật.
+- **Bare metal:** the environment observed by the JVM typically aligns with available physical OS/CPU resources.
+- **Virtual machine:** processor count and CPU load may reflect virtual CPUs. The host hypervisor may still have scheduling/CPU contention outside the JVM's visibility.
+- **Container/Kubernetes:** CPU limits, quotas, cpusets/cgroups, and JDK/OS versions can affect how the JVM sees and reports CPU. **Do not assume `getCpuLoad()` is always a percentage of total physical host CPU or always an exact percentage of the container quota**; verify against the specific JDK vendor/version and live runtime.
 
-Ví dụ: service Java chạy trong container có quota 2 vCPU trên host 32 logical CPUs. Nếu số CPU load hiển thị khác số host dashboard, có thể là **khác phạm vi quan sát** chứ chưa chắc lỗi tính %. Hãy so sánh tài liệu và thực nghiệm của JDK cụ thể với cgroup CPU usage/quota/throttling metrics.
+Example: a Java service runs in a container with a 2-vCPU quota on a 32-logical-CPU host. If the displayed CPU load differs from the host dashboard, it may be a **difference in observation scope** rather than a % calculation bug. Compare the specific JDK's documentation and behavior with cgroup CPU usage/quota/throttling metrics.
 
-### Cần kiểm tra gì khi nghi ngờ container CPU metrics?
+### What to Check When Container CPU Metrics Look Suspect
 
-- `java -version` để xác định vendor/build, vì các bản có thể khác về hỗ trợ cgroups và normalization.
-- `getAvailableProcessors()` để biết JVM thấy bao nhiêu logical processors khả dụng, **không** dùng làm bằng chứng duy nhất về physical topology.
-- Trên các bản HotSpot phù hợp, `java -XshowSettings:system -version` có thể hiển thị chi tiết container/OS; tùy JDK/OS và cấu hình, thông tin có thể hạn chế.
-- Metrics ở lớp orchestrator như CPU usage, quota, throttled time, saturation, số pod/CPU request nếu dùng Kubernetes; đối chiếu đúng đơn vị và khoảng lấy mẫu.
-- `getProcessCpuLoad()` và GC pause metrics để phân biệt tải của JVM với môi trường.
+- `java -version` to identify vendor/build, since releases differ in cgroup support and normalization.
+- `getAvailableProcessors()` to see how many logical processors the JVM sees as available, **not** as sole proof of physical topology.
+- On applicable HotSpot builds, `java -XshowSettings:system -version` can display container/OS details; depending on JDK/OS and configuration, information may be limited.
+- Orchestrator-level metrics such as CPU usage, quota, throttled time, saturation, pod count/CPU requests if on Kubernetes; align units and sampling intervals.
+- `getProcessCpuLoad()` and GC pause metrics to separate JVM load from environment load.
 
-Không kết luận “CPU yếu nên tăng heap” từ một mình `getCpuLoad()`. Cấu hình heap, GC, thread pool, CPU quota và giới hạn container phải được phân tích cùng workload.
+Do not conclude "CPU is weak so increase heap" from `getCpuLoad()` alone. Heap sizing, GC, thread pools, CPU quota, and container limits must be analyzed alongside workload.
 
-## 8. Cách đọc trong JMX, monitoring agent và health checks
+## 8. Reading via JMX, Monitoring Agents, and Health Checks
 
-### 8.1. Local Java code vs JMX
+### 8.1. Local Java Code vs. JMX
 
-`ManagementFactory.getOperatingSystemMXBean()` truy cập MXBean trong JVM hiện tại. MXBean này cũng được đăng ký trong platform `MBeanServer` với **ObjectName**:
+`ManagementFactory.getOperatingSystemMXBean()` accesses the MXBean in the current JVM. This MXBean is also registered in the platform `MBeanServer` under the **ObjectName**:
 
 ```text
 java.lang:type=OperatingSystem
 ```
 
-JMX-compatible tools và monitoring agents có thể quan sát dữ liệu của bean từ platform MBeanServer. Tuy nhiên **không giả định tên method Java và tên attribute JMX giống hệt nhau**, vì JMX MXBean expose getter theo mô hình attributes (ví dụ getter `getCpuLoad()` tương ứng attribute tên `CpuLoad` khi implementation công bố). Xem metadata thực từ agent/JMX trước khi viết rule dashboard.
+JMX-compatible tools and monitoring agents can observe the bean's data from the platform MBeanServer. However, **do not assume Java method names and JMX attribute names are identical**, because JMX MXBeans expose getters following attribute conventions (for instance, getter `getCpuLoad()` corresponds to attribute `CpuLoad` when exposed by the implementation). Inspect actual metadata from the agent/JMX before writing dashboard rules.
 
-Khi dùng giám sát **từ xa**, bảo vệ JMX endpoint bằng authentication, TLS, network ACL/tunnel và chính sách tài khoản thích hợp; không mở unauthenticated JMX tới Internet để đọc CPU.
+When using **remote** monitoring, protect JMX endpoints with authentication, TLS, network ACLs/tunnels, and proper account policies; never open unauthenticated JMX to the Internet just to read CPU.
 
-### 8.2. Health check và autoscaling
+### 8.2. Health Checks and Autoscaling
 
-CPU load là một chỉ số quan sát hữu ích nhưng **không phải phép thử liveness duy nhất**. Một process CPU thấp vẫn có thể deadlock, backlog hoặc lỗi kết nối; CPU cao có thể là hoạt động batch dự kiến. Không dùng một số `getCpuLoad()` để tự động quyết định process healthy/unhealthy.
+CPU load is a useful observational signal, **not a standalone liveness test**. A low-CPU process can still be deadlocked, backlogged, or failing connections; high CPU can be expected batch processing. Never use a single `getCpuLoad()` value to automatically mark a process healthy or unhealthy.
 
-Với autoscaling, phối hợp load ratio, saturation, request rate, response latency và CPU limit/throttling ở đúng tầng hệ thống. Số liệu CPU nội bộ có thể không tương thích trực tiếp với metrics của autoscaler nếu **mẫu số và phạm vi** khác nhau. Chỉ dùng làm điều kiện mở rộng khi đã kiểm chứng normalization.
+For autoscaling, combine load ratio, saturation, request rate, response latency, and CPU limits/throttling at the proper system layer. Internal CPU metrics may not be directly compatible with autoscaler metrics if **denominators and scopes** differ. Only use them as scaling signals after verifying normalization.
 
-### 8.3. Ghi log an toàn và tránh nhầm dữ liệu thiếu
+### 8.3. Safe Logging and Avoiding Confusion Around Missing Data
 
-Khi metric không khả dụng, logger nên ghi ví dụ `cpuLoad=unavailable` và có thể ghi JDK/OS context ở mức được phép; **không** in nguyên process environment, access tokens, container secrets hoặc thông tin khách hàng. Tránh log mỗi 100 ms một message lỗi để không tạo log storm.
+When a metric is unavailable, loggers should record something like `cpuLoad=unavailable` and may include permitted JDK/OS context; **do not** print the full process environment, access tokens, container secrets, or customer data. Avoid logging an error every 100 ms so you do not cause a log storm.
 
-Nếu một agent quan sát load âm, đừng ghi `0` để “đẹp biểu đồ”. Một missing sample và một sample `0.0` có **ngữ nghĩa khác nhau**: một bên là thiếu dữ liệu, một bên là idle thực sự trong cửa sổ quan sát tương ứng.
+If an agent observes negative load, do not record `0` to "make the chart look nice". A missing sample and a `0.0` sample have **different meanings**: one means missing data, the other means truly idle during that observation window.
 
-## 9. Ví dụ diễn giải một sự cố trong vận hành
+## 9. Example of Interpreting an Incident in Operations
 
-Giả sử dashboard báo latency HTTP p99 cao và CPU load của environment tăng:
+Suppose a dashboard reports high HTTP p99 latency and rising environment CPU load:
 
 ```text
-Mốc T1: getCpuLoad()        = 0.84  -> 84% environment
+Time T1: getCpuLoad()        = 0.84  -> 84% environment
          getProcessCpuLoad() = 0.12  -> 12% JVM
-         Request p99        = tăng
+         Request p99         = rising
 
-Mốc T2: getCpuLoad()        = 0.92  -> 92% environment
+Time T2: getCpuLoad()        = 0.92  -> 92% environment
          getProcessCpuLoad() = 0.76  -> 76% JVM
-         Request p99        = tiếp tục tăng
+         Request p99         = continues rising
 ```
 
-Đây là **số liệu giả định để học cách phân tích**, không phải một phép đo đã thực hiện.
+These are **hypothetical numbers for learning analysis**, not an actual performed measurement.
 
-- Tại **T1**, environment CPU bận nhưng phần CPU do JVM báo tương đối thấp; kiểm tra process khác, thời gian throttling, noisy neighbor, contention của VM hoặc phạm vi dữ liệu khác nhau.
-- Tại **T2**, JVM process load tăng theo; điều tra JVM thread activity, profiler, JFR, GC pressure, hot methods và inbound traffic.
-- **Không khẳng định** riêng Java method `getCpuLoad` xác định được thủ phạm, vì nó là một tín hiệu tổng hợp với cửa sổ quan sát implementation-specific.
-- Nếu các số đọc ở khoảng cách quá gần hoặc từ nhiều agent khác nhau, cần chuẩn hóa kỳ lấy mẫu trước khi so xu hướng.
+- At **T1**, environment CPU is busy while the CPU reported by the JVM is relatively low; check other processes, throttling time, noisy neighbors, VM contention, or scope differences.
+- At **T2**, JVM process load rises as well; investigate JVM thread activity, profiler, JFR, GC pressure, hot methods, and inbound traffic.
+- **Do not claim** the Java method `getCpuLoad` alone identifies the culprit, because it is an aggregate signal with an implementation-specific observation window.
+- If readings are very close together or come from different agents, align sampling periods before comparing trends.
 
-Phân tích tốt kết hợp **nhiều nguồn độc lập** để kiểm tra giả thuyết, không suy ra nguyên nhân trực tiếp từ tỷ lệ.
+Good analysis combines **multiple independent sources** to test hypotheses, rather than inferring root cause directly from a single ratio.
 
-## 10. Lỗi phổ biến cần tránh
+## 10. Common Pitfalls to Avoid
 
-| Nhầm lẫn / triệu chứng | Vì sao sai | Cách sửa |
+| Misconception / Symptom | Why It Is Wrong | How to Fix |
 |---|---|---|
-| Gọi `getCpuLoad()` trên `java.lang.management.OperatingSystemMXBean` rồi lỗi compile | Phương thức nằm trong **`com.sun.management` extension** | Dùng đúng kiểu interface mở rộng hoặc kiểm tra `instanceof` |
-| Dùng `getSystemCpuLoad()` làm API hiện đại | Đã **deprecated từ Java 14** | Dùng `getCpuLoad()` |
-| Nhận `0.47` rồi hiển thị “0.47%” | Đây là ratio, chưa phải percent | Chuyển thành **47.0%** |
-| Nhận `-1.0` rồi hiển thị “-100%” | Giá trị âm là unavailable | Bỏ mẫu/đánh dấu thiếu dữ liệu |
-| Bất cứ CPU metric âm nào cũng coi là JVM crash | Có thể không hỗ trợ hoặc tạm thiếu số liệu | Xử lý degrade và quan sát tính khả dụng metric |
-| `getCpuLoad()` là CPU chỉ riêng Java | Đây là **operating environment** | Dùng `getProcessCpuLoad()` cho JVM |
-| `getSystemLoadAverage()` trả % CPU | Nó là load average 1 phút, có thể >1 | Gắn nhãn và diễn giải riêng |
-| `getProcessCpuTime()` là phần trăm tức thời | Đây là cumulative CPU nanoseconds | Dùng delta/normalization đúng hoặc `getProcessCpuLoad()` |
-| Lần đầu `getCpuLoad()` luôn chính xác cho “giây vừa qua” | Khoảng quan sát lần đầu không xác định | Dùng nhiều mẫu có timestamp, đừng suy luận cửa sổ cố định |
-| Nhiều agent đọc metric nhưng tin mọi mẫu hoàn toàn độc lập | Lời gọi khác có thể đổi observation period | Điều phối sampling, kiểm tra khi số liệu bất thường |
-| Container `getCpuLoad` luôn bằng phần trăm host CPU | JDK mô tả **operating environment** | Xác nhận cgroup/VM/host và phiên bản JDK |
-| CPU load=1.0 tức ứng dụng chắc chắn gặp lỗi | Tải cao có thể do workload dự kiến | So cùng latency, saturation, throttling và SLO |
-| Lấy một spike rồi autoscale/restart ngay | Một mẫu nhiễu không đủ chẩn đoán | Smoothing và điều kiện nhiều tín hiệu |
-| Hiển thị `NaN`/`Infinity` như metric bình thường | Chúng không phải tỷ lệ hợp lệ | Dùng `Double.isFinite` và kiểm tra range |
-| Dùng tên metric gợi ý như quy chuẩn JMX | Tên ví dụ do ứng dụng đặt | Xem exporter/JMX metadata chính thức |
-| Mở remote JMX không xác thực để dễ monitor | Tăng nguy cơ lộ control/metric | Dùng kết nối được bảo vệ và quyền tối thiểu |
+| Calling `getCpuLoad()` on `java.lang.management.OperatingSystemMXBean` and failing to compile | The method lives in the **`com.sun.management` extension** | Use the extended interface type or check `instanceof` |
+| Using `getSystemCpuLoad()` as the modern API | **Deprecated since Java 14** | Use `getCpuLoad()` |
+| Receiving `0.47` and displaying "0.47%" | It is a ratio, not yet a percent | Convert to **47.0%** |
+| Receiving `-1.0` and displaying "-100%" | Negative values mean unavailable | Skip sample/mark missing data |
+| Treating any negative CPU metric as a JVM crash | May be unsupported or temporarily unavailable | Degrade gracefully and monitor metric availability |
+| Thinking `getCpuLoad()` is Java-only CPU | It is the **operating environment** | Use `getProcessCpuLoad()` for the JVM |
+| Thinking `getSystemLoadAverage()` returns % CPU | It is a 1-minute load average, which can be >1 | Label and interpret separately |
+| Thinking `getProcessCpuTime()` is instantaneous percentage | It is cumulative CPU nanoseconds | Use proper delta/normalization or `getProcessCpuLoad()` |
+| Assuming the first `getCpuLoad()` is accurate for "the past second" | First observation interval is undefined | Use multiple timestamped samples; do not assume fixed windows |
+| Multiple agents reading the metric while assuming complete sample independence | Other calls can alter the observation period | Coordinate sampling; check for interference on anomalies |
+| Assuming container `getCpuLoad` always equals host CPU percentage | JDK describes **operating environment** | Verify cgroup/VM/host and JDK version |
+| Assuming CPU load = 1.0 guarantees an application error | High load may reflect expected workload | Compare with latency, saturation, throttling, and SLOs |
+| Autoscaling/restarting immediately on a single spike | One noisy sample is insufficient for diagnosis | Apply smoothing and multi-signal conditions |
+| Displaying `NaN`/`Infinity` as normal metrics | They are not valid ratios | Use `Double.isFinite` and range checks |
+| Treating suggested metric names as JMX standards | Example names are application-defined | Check official exporter/JMX metadata |
+| Opening unauthenticated remote JMX for easy monitoring | Increases risk of exposing control/metrics | Use secured connections and least privilege |
 
-## 11. Checklist trước khi đưa `getCpuLoad` vào production
+## 11. Checklist Before Taking `getCpuLoad` to Production
 
-1. Kiểm tra **JDK vendor/build, OS và môi trường container/VM** mà dịch vụ thực sự chạy.
-2. Dùng `com.sun.management.OperatingSystemMXBean`, không nhầm với interface chuẩn `java.lang.management`.
-3. Chọn `getCpuLoad()` — API hiện hành từ Java 14 — thay `getSystemCpuLoad()` deprecated.
-4. Xử lý kết quả: `[0,1]` là ratio hợp lệ; **âm → unavailable**; kiểm tra các giá trị ngoài range.
-5. Hiển thị % bằng `ratio * 100` nếu cần, giữ đơn vị nhất quán giữa metrics, charts và alerts.
-6. Lấy mẫu định kỳ, lưu timestamp; hiểu cửa sổ đo implementation-specific và sự ảnh hưởng giữa nhiều caller.
-7. Phân biệt environment load với process load, process CPU time và load average.
-8. Kiểm tra scope trong container/VM, CPU quota, cpuset, throttling và số processor mà JVM nhìn thấy.
-9. Không thay missing sample thành `0%`; theo dõi tính khả dụng metric riêng nếu quan trọng.
-10. Đừng điều chỉnh JVM/GC/CPU quota hoặc tự restart chỉ dựa trên một CPU sample.
-11. Thiết kế collector lifecycle, tránh poll quá dày và bảo vệ JMX/telemetry endpoints.
-12. Test format/sentinel bằng input cố định; kiểm thử integration chỉ assert tính hợp lệ/trạng thái, **không assert % thực tế của máy**.
-13. Khi có sự cố, kết hợp CPU với latency, throughput, GC/JFR, thread, tài nguyên container và OS metrics.
-14. Chỉ dùng các API và cú pháp Java đang áp dụng; không đưa `SecurityManager`, workaround reflection hay các getter CPU deprecated vào đường chính.
+1. Verify the **JDK vendor/build, OS, and container/VM environment** the service actually runs on.
+2. Use `com.sun.management.OperatingSystemMXBean`, without confusing it with the standard `java.lang.management` interface.
+3. Choose `getCpuLoad()` — the current API since Java 14 — over the deprecated `getSystemCpuLoad()`.
+4. Handle results: `[0,1]` is a valid ratio; **negative → unavailable**; check for out-of-range values.
+5. Display % via `ratio * 100` if needed, keeping units consistent across metrics, charts, and alerts.
+6. Sample periodically and store timestamps; understand implementation-specific observation windows and multi-caller effects.
+7. Distinguish environment load from process load, process CPU time, and load average.
+8. Verify scope in containers/VMs, CPU quota, cpuset, throttling, and the processor count visible to the JVM.
+9. Never turn a missing sample into `0%`; monitor metric availability separately if critical.
+10. Do not tune JVM/GC/CPU quotas or auto-restart based on a single CPU sample.
+11. Design collector lifecycle properly, avoid overly tight polling, and secure JMX/telemetry endpoints.
+12. Test formatting/sentinels with fixed inputs; integration tests should assert only validity/status, **never a machine's live %**.
+13. During incidents, correlate CPU with latency, throughput, GC/JFR, threads, container resources, and OS metrics.
+14. Use only current Java APIs and syntax; avoid `SecurityManager`, reflection workarounds, or deprecated CPU getters on the primary path.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- Oracle Java SE 26 API, **`com.sun.management.OperatingSystemMXBean`** — `getCpuLoad()`, `getProcessCpuLoad()`, giá trị âm, nghĩa của operating environment: https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html
-- Oracle Java SE 21 API, **`com.sun.management.OperatingSystemMXBean`** — xác nhận `getCpuLoad` vẫn được hỗ trợ trên JDK LTS: https://docs.oracle.com/en/java/javase/21/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html
-- Oracle Java SE 17 API, **`com.sun.management.OperatingSystemMXBean`** — các phương thức stable cho Java 17+: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html
-- Oracle Java SE 26 API, **`java.lang.management.OperatingSystemMXBean`** — `getAvailableProcessors` và `getSystemLoadAverage`: https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/OperatingSystemMXBean.html
-- Oracle Java SE 26 API, **`ManagementFactory`** — local/remote MXBeans và `ObjectName`: https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html
+- Oracle Java SE 26 API, **`com.sun.management.OperatingSystemMXBean`** — `getCpuLoad()`, `getProcessCpuLoad()`, negative values, meaning of operating environment: https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html
+- Oracle Java SE 21 API, **`com.sun.management.OperatingSystemMXBean`** — confirms `getCpuLoad` remains supported on LTS JDKs: https://docs.oracle.com/en/java/javase/21/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html
+- Oracle Java SE 17 API, **`com.sun.management.OperatingSystemMXBean`** — stable methods for Java 17+: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html
+- Oracle Java SE 26 API, **`java.lang.management.OperatingSystemMXBean`** — `getAvailableProcessors` and `getSystemLoadAverage`: https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/OperatingSystemMXBean.html
+- Oracle Java SE 26 API, **`ManagementFactory`** — local/remote MXBeans and `ObjectName`: https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html

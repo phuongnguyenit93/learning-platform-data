@@ -1,10 +1,10 @@
-# Timeout theo yêu cầu với `HttpRequest` (Java 11+)
+# Per-Request Timeouts with `HttpRequest` (Java 11+)
 
-## 1. Vì sao một HTTP request cần timeout riêng?
+## 1. Why Does an HTTP Request Need Its Own Timeout?
 
-Trong hệ thống có gọi API, không phải request nào cũng có thể chờ vô hạn. Một endpoint tra cứu thông tin hiển thị cho người dùng thường cần phản hồi nhanh; một tác vụ tạo báo cáo hoặc truyền dữ liệu lớn có thể được phép chờ lâu hơn. **Timeout theo yêu cầu (per-request timeout)** cho phép chỉ định thời hạn riêng cho từng `HttpRequest`, thay vì áp dụng cùng một khoảng thời gian cho tất cả HTTP calls.
+In systems that call APIs, not every request can wait indefinitely. An endpoint querying information to display to a user usually needs a fast response; a task generating a report or transferring large data may be allowed to wait longer. A **per-request timeout** allows specifying an individual time limit for each `HttpRequest`, rather than applying a single duration to all HTTP calls.
 
-Từ **Java 11**, package `java.net.http` cung cấp:
+Since **Java 11**, the `java.net.http` package provides:
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -13,25 +13,25 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ~~~
 
-Khi chương trình gửi request bằng `HttpClient.send(...)` hoặc `HttpClient.sendAsync(...)`, timeout đã cấu hình trở thành một phần hợp đồng thực thi request. Nếu hết hạn trước khi nhận được response theo hợp đồng, lời gọi đồng bộ có thể ném `HttpTimeoutException` hoặc future bất đồng bộ hoàn tất với lỗi timeout.
+When the program sends the request via `HttpClient.send(...)` or `HttpClient.sendAsync(...)`, the configured timeout becomes part of the request execution contract. If it expires before a response is received per the contract, the synchronous call may throw `HttpTimeoutException` or the asynchronous future completes exceptionally with a timeout error.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-1. **Request timeout:** mức thời gian cho *một request cụ thể*, cấu hình ở `HttpRequest.Builder.timeout(Duration)`.
-2. **Connection timeout:** mức thời gian dành cho bước thiết lập *kết nối mới*, cấu hình ở `HttpClient.Builder.connectTimeout(Duration)`.
-3. **Thời hạn nghiệp vụ đầu-cuối:** toàn bộ thời gian được phép cho một workflow gồm nhiều request, retry, xử lý body, ghi database...; chương trình phải thiết kế riêng nếu cần.
+1. **Request timeout:** the time limit for *one specific request*, configured via `HttpRequest.Builder.timeout(Duration)`.
+2. **Connection timeout:** the time limit for establishing a *new connection*, configured via `HttpClient.Builder.connectTimeout(Duration)`.
+3. **End-to-end business deadline:** the total time allowed for a workflow involving multiple requests, retries, body processing, database writes, etc.; the program must design this separately if needed.
 
-Bài này tập trung vào **timeout theo `HttpRequest`** và chỉ giải thích connection timeout ở mức cần thiết để không nhầm hai cơ chế. Cả API lẫn nguyên tắc này vẫn được sử dụng trên Java hiện hành.
+This lesson focuses on **`HttpRequest` timeouts** and explains connection timeouts only as needed to avoid confusing the two mechanisms. Both the API and these principles remain applicable in current Java.
 
-## 2. API `HttpRequest.Builder.timeout(Duration)`
+## 2. The `HttpRequest.Builder.timeout(Duration)` API
 
-Chữ ký Java 11+:
+Java 11+ signature:
 
 ~~~java
 HttpRequest.Builder timeout(Duration duration)
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 import java.net.URI;
@@ -46,18 +46,18 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ~~~
 
-Đây là **đoạn minh họa**, không tự liên hệ mạng; endpoint `example.com` chỉ để thể hiện cách xây request. Để gửi thật, cần `HttpClient` và một dịch vụ phù hợp.
+This is an **illustrative snippet** and makes no network contact itself; the endpoint `example.com` only demonstrates how to construct the request. Actually sending it requires an `HttpClient` and a suitable service.
 
-### Những quy tắc quan trọng
+### Important Rules
 
-- **Giá trị phải dương:** `Duration.ZERO` và duration âm đều không hợp lệ, `timeout(...)` ném `IllegalArgumentException`. Chọn `Duration.ofMillis(150)` hoặc `Duration.ofSeconds(5)` tùy thời hạn thiết kế.
-- **Không gọi `timeout(...)`:** tương đương không đặt giới hạn thời gian request ở cấp API này (tài liệu mô tả như thời hạn vô hạn). Điều đó **không có nghĩa request chắc chắn chạy mãi**; các lỗi mạng, interrupt, đóng tài nguyên và chính sách bên ngoài vẫn có thể kết thúc sớm.
-- **Là cấu hình của mỗi request:** hai `HttpRequest` sử dụng cùng một `HttpClient` vẫn có timeout khác nhau.
-- **`build()` tạo đối tượng request bất biến:** thay đổi builder sau đó không sửa request đã tạo; muốn timeout khác, tạo một request mới.
-- **Không tự gửi:** `HttpRequest.Builder.timeout(...)` và `build()` chưa mở kết nối. Timeout thực sự có ý nghĩa khi request bắt đầu được gửi.
-- **`request.timeout()` trả về `Optional<Duration>`**, không phải `Duration` trực tiếp; không có cấu hình thì `Optional.empty()`.
+- **Value must be positive:** `Duration.ZERO` and negative durations are invalid; `timeout(...)` throws `IllegalArgumentException`. Choose `Duration.ofMillis(150)` or `Duration.ofSeconds(5)` according to the design deadline.
+- **Omitting `timeout(...)`:** equivalent to setting no request time limit at this API level (documented as an infinite duration). That **does not mean the request is guaranteed to run forever**; network errors, interrupts, resource closures, and external policies can still terminate it early.
+- **Per-request setting:** two `HttpRequest`s using the same `HttpClient` can still have different timeouts.
+- **`build()` creates an immutable request object:** mutating the builder afterward does not modify the already-created request; to use a different timeout, build a new request.
+- **Does not send by itself:** `HttpRequest.Builder.timeout(...)` and `build()` do not open a connection. The timeout only takes effect when the request begins sending.
+- **`request.timeout()` returns `Optional<Duration>`**, not `Duration` directly; if unconfigured, it is `Optional.empty()`.
 
-Kiểm tra cấu hình:
+Inspecting the configuration:
 
 ~~~java
 Duration limit = Duration.ofMillis(750);
@@ -70,9 +70,9 @@ HttpRequest req = HttpRequest.newBuilder(
 System.out.println(req.timeout().orElseThrow().toMillis()); // 750
 ~~~
 
-Phần này là **mã minh họa** cần imports phù hợp, không phát sinh HTTP call. Không nhầm cách đọc `request.timeout()` với việc hỏi request còn bao nhiêu thời gian: API chỉ trả về *giá trị đã cấu hình*, không cung cấp một đồng hồ đếm ngược đang chạy.
+This is **illustrative code** requiring appropriate imports and performs no HTTP call. Do not confuse reading `request.timeout()` with querying how much time a request has left: the API only returns the *configured value*, not a running countdown timer.
 
-### `Duration` là đơn vị thời gian, không phải số nguyên mili giây
+### `Duration` Is a Time Unit, Not a Bare Millisecond Integer
 
 ~~~java
 .timeout(Duration.ofSeconds(2))
@@ -80,13 +80,13 @@ Phần này là **mã minh họa** cần imports phù hợp, không phát sinh H
 .timeout(Duration.ofMinutes(1))
 ~~~
 
-Các dòng trên là **những lựa chọn thay thế**, không phải mẫu gọi liên tiếp ba lần. Khi gọi lặp, builder nhận cấu hình cuối cùng. `Duration.ofMillis(200)` nghĩa là 200 mili giây; `Duration.ofSeconds(2)` nghĩa là 2.000 mili giây. Không truyền chuỗi `"2s"`, số `2000` trần hoặc `TimeUnit` vào phương thức vốn yêu cầu `Duration`.
+The lines above are **alternatives**, not a pattern of calling three times in a row. When called repeatedly, the builder keeps the last configuration. `Duration.ofMillis(200)` means 200 milliseconds; `Duration.ofSeconds(2)` means 2,000 milliseconds. Do not pass a string `"2s"`, a bare number `2000`, or a `TimeUnit` to a method expecting `Duration`.
 
-**Đừng chọn một con số ngẫu nhiên quá nhỏ:** timer bị ảnh hưởng bởi độ trễ mạng, tải máy, bước handshake và thời gian xử lý của server. Mốc thích hợp phải dựa trên mục tiêu độ trễ, đặc điểm endpoint và đo đạc thực tế.
+**Do not pick an arbitrarily tiny number:** timers are affected by network latency, machine load, handshakes, and server processing time. Appropriate thresholds must be based on latency targets, endpoint characteristics, and real measurements.
 
-## 3. `HttpRequest.timeout` khác `HttpClient.connectTimeout` như thế nào?
+## 3. How Does `HttpRequest.timeout` Differ from `HttpClient.connectTimeout`?
 
-Cấu hình một client:
+Configuring a client:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -94,7 +94,7 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ~~~
 
-Cấu hình request riêng:
+Configuring an individual request:
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -103,40 +103,40 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ~~~
 
-Hai đoạn mã là **mã minh họa** (cần imports, `uri` cụ thể). Bảng sau tách đúng trách nhiệm:
+These two snippets are **illustrative code** (requiring imports and a concrete `uri`). The table below separates their responsibilities:
 
-| Tiêu chí | `connectTimeout` của `HttpClient` | `timeout` của `HttpRequest` |
+| Criterion | `HttpClient`'s `connectTimeout` | `HttpRequest`'s `timeout` |
 | --- | --- | --- |
-| Cấp cấu hình | Theo client | Theo từng request |
-| Tập trung vào | **Thiết lập kết nối mới** tới đích/proxy/TLS theo hợp đồng và implementation | **Nhận response cho request** trong thời hạn cho phép |
-| Khi tái sử dụng kết nối | Thường **không có tác dụng** do không phải kết nối mới | Vẫn có tác dụng với request gửi qua kết nối đó |
-| Khi hết hạn | `HttpConnectTimeoutException` | `HttpTimeoutException` (hoặc kiểu con tùy giai đoạn lỗi) |
-| Khi không cấu hình | Không giới hạn riêng về bước connect bằng setting này | Không giới hạn riêng về request bằng setting này |
-| Có phải read timeout cho từng byte? | Không | Không nên suy diễn như vậy, nhất là body streaming |
+| Configuration level | Per client | Per request |
+| Focuses on | **Establishing a new connection** to destination/proxy/TLS per contract and implementation | **Receiving the response for the request** within the allotted time |
+| When reusing a connection | Typically **has no effect** since it is not a new connection | Still applies to the request sent over that connection |
+| Upon expiration | `HttpConnectTimeoutException` | `HttpTimeoutException` (or subclass depending on failure stage) |
+| When unconfigured | No dedicated limit on the connect step via this setting | No dedicated limit on the request via this setting |
+| Is it a per-byte read timeout? | No | Do not assume so, especially for streaming bodies |
 
-**Kết nối là một phần của quá trình thực thi request**, vì thế các giới hạn có thể cùng tác động. Không được cộng cơ học `2s connect + 5s request = 7s tổng thời gian`; trên implementation hiện hành, request timeout có thể bao gồm cả thời gian cần để có kết nối.
+**Connecting is part of executing a request**, so both limits can interact. Do not mechanically add `2s connect + 5s request = 7s total time`; in current implementations, the request timeout may include the time needed to obtain a connection.
 
-Theo tài liệu Java hiện hành, thời gian của `HttpRequest.timeout` được tính **từ lúc request bắt đầu thực thi**, ít nhất đến khi đối tượng `HttpResponse` được xây dựng; thời gian tìm kết nối để gửi và nhận response headers nằm trong khoảng đó. JDK built-in hiện hành áp dụng timeout cho đến khi body subscriber hoàn tất. Tuy vậy, khi dùng các `BodyHandler` dạng streaming, **đừng coi timeout này là lời bảo đảm rằng toàn bộ thao tác đọc stream sau đó luôn bị giới hạn bởi đúng Duration đã đặt**. Phần 8 trình bày giới hạn này.
+According to current Java documentation, the duration of `HttpRequest.timeout` is measured **from when the request starts executing**, at least until the `HttpResponse` object is constructed; time spent finding a connection to send and receiving response headers falls within this span. The current built-in JDK implementation applies the timeout until the body subscriber completes. However, when using streaming `BodyHandler`s, **do not treat this timeout as a guarantee that all subsequent stream reads are always bounded by that exact Duration**. Section 8 covers this limitation.
 
-### Ngoại lệ connection timeout là một dạng request timeout
+### Connection Timeout Exception Is a Kind of Request Timeout
 
-`java.net.http.HttpConnectTimeoutException` **kế thừa `HttpTimeoutException`**, nên nếu muốn phân biệt ở `catch`:
+`java.net.http.HttpConnectTimeoutException` **extends `HttpTimeoutException`**, so if you want to distinguish them in `catch`:
 
 ~~~java
 try {
     // client.send(request, handler)
 } catch (HttpConnectTimeoutException e) {
-    // Quá hạn khi thiết lập kết nối mới.
+    // Timed out while establishing a new connection.
 } catch (HttpTimeoutException e) {
-    // Quá hạn HTTP request ở giai đoạn khác.
+    // HTTP request timed out at another stage.
 }
 ~~~
 
-Đây là **mẫu ý tưởng**; hai exception phải được import, đoạn `try` cần chứa lời gọi thật có thể ném lỗi. Nếu chỉ `catch(HttpTimeoutException)` trước thì nhánh `HttpConnectTimeoutException` phía sau không thể đạt tới.
+This is a **conceptual pattern**; both exceptions must be imported, and the `try` block must contain an actual call that can throw them. Putting `catch(HttpTimeoutException)` first makes the subsequent `HttpConnectTimeoutException` branch unreachable.
 
-## 4. Cách dùng `send()` đồng bộ và xử lý timeout
+## 4. Using Synchronous `send()` and Handling Timeouts
 
-Chữ ký thường dùng:
+Common signature:
 
 ~~~java
 HttpResponse<String> response =
@@ -145,9 +145,9 @@ HttpResponse<String> response =
                         StandardCharsets.UTF_8));
 ~~~
 
-Lệnh `send` chặn thread đang gọi trong khi chờ response theo `BodyHandler` đã chọn. Với `BodyHandlers.ofString`, body được tích lũy thành chuỗi trước khi trả kết quả theo hợp đồng handler.
+`send` blocks the calling thread while waiting for the response according to the chosen `BodyHandler`. With `BodyHandlers.ofString`, the body is accumulated into a string before returning per the handler contract.
 
-Một mẫu xử lý lỗi:
+An error-handling pattern:
 
 ~~~java
 try {
@@ -156,31 +156,31 @@ try {
             HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 
     if (response.statusCode() >= 200 && response.statusCode() < 300) {
-        // Xử lý response.body().
+        // Handle response.body().
     } else {
-        // Xử lý HTTP status 4xx/5xx theo hợp đồng API.
+        // Handle 4xx/5xx HTTP status per API contract.
     }
 } catch (HttpConnectTimeoutException e) {
-    // Connection establishment đã vượt deadline.
+    // Connection establishment exceeded deadline.
 } catch (HttpTimeoutException e) {
-    // Request đã quá hạn.
+    // Request exceeded timeout.
 } catch (IOException e) {
-    // Lỗi mạng/I/O khác.
+    // Other network/I/O error.
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Trả về/truyền lỗi/hủy theo chính sách nghiệp vụ.
+    // Return/propagate error/cancel per business policy.
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, phải khai báo `client`, `request` và imports trong lớp thực tế. Nhánh `InterruptedException` khôi phục cờ interrupt bằng `Thread.currentThread().interrupt()` khi tầng xử lý này không ném tiếp ngoại lệ; không nuốt gián đoạn một cách vô điều kiện.
+This is an **illustrative snippet**; `client`, `request`, and imports must be declared in real code. The `InterruptedException` branch restores the interrupt flag via `Thread.currentThread().interrupt()` when this layer does not rethrow the exception; never unconditionally swallow interrupts.
 
-**HTTP 408 (Request Timeout) và 504 (Gateway Timeout) không phải `HttpTimeoutException`.** Nếu server/proxy thực sự trả về HTTP status 408/504, chương trình có thể nhận `HttpResponse` chứa `statusCode() == 408` hoặc `504`. `HttpTimeoutException` là tình huống **client** vượt thời hạn đã cấu hình khi chờ response; có thể chưa có response để đọc status.
+**HTTP 408 (Request Timeout) and 504 (Gateway Timeout) are not `HttpTimeoutException`.** If a server/proxy actually returns HTTP status 408/504, the program may receive an `HttpResponse` with `statusCode() == 408` or `504`. `HttpTimeoutException` is the situation where the **client** exceeds its configured deadline waiting for a response; there may be no response to read a status from.
 
-Cũng không được mặc định rằng sau `HttpTimeoutException` thì request “chưa đến server”: phía server **có thể đã nhận và xử lý** request, nhưng client chưa nhận được kết quả kịp thời.
+Nor should you assume that after `HttpTimeoutException`, the request "never reached the server": the server **may have received and processed** the request, yet the client failed to receive the result in time.
 
-## 5. Cách dùng `sendAsync()` và `CompletableFuture`
+## 5. Using `sendAsync()` and `CompletableFuture`
 
-`sendAsync(...)` trả về:
+`sendAsync(...)` returns:
 
 ~~~java
 CompletableFuture<HttpResponse<String>> pending =
@@ -190,9 +190,9 @@ CompletableFuture<HttpResponse<String>> pending =
                         StandardCharsets.UTF_8));
 ~~~
 
-Timeout ở `request` **không bị bỏ qua** khi gọi `sendAsync`. Nếu quá hạn, future có thể hoàn tất **exceptionally**, với nguyên nhân là `HttpTimeoutException`. Lời gọi tạo future không chặn cho đến khi có response; nhưng **`join()`, `get()` hoặc code phía sau có thể chặn**.
+The timeout on `request` is **not ignored** when calling `sendAsync`. If it expires, the future may complete **exceptionally** with `HttpTimeoutException` as its cause. The call creating the future does not block until a response arrives; however, **`join()`, `get()`, or downstream blocking code may block**.
 
-Ví dụ quan sát kết quả:
+Observing the result:
 
 ~~~java
 try {
@@ -208,9 +208,9 @@ try {
 }
 ~~~
 
-Đoạn này là **mã minh họa**; `pending` đã tạo từ `sendAsync`, cần import `CompletionException`/`HttpTimeoutException`. `join()` ném `CompletionException` bọc lỗi khi future hoàn tất thất bại (khi bị hủy có thể gặp `CancellationException`). Nếu dùng `get()`, lỗi được bọc bởi `ExecutionException` và còn có thể gặp `InterruptedException`.
+This is **illustrative code**; `pending` was created from `sendAsync` and requires importing `CompletionException`/`HttpTimeoutException`. `join()` throws `CompletionException` wrapping the error when the future fails (cancellation may throw `CancellationException`). If using `get()`, errors are wrapped in `ExecutionException`, and `InterruptedException` may also occur.
 
-Khi dùng chuỗi:
+When chaining:
 
 ~~~java
 CompletableFuture<String> result = client
@@ -225,35 +225,35 @@ CompletableFuture<String> result = client
         });
 ~~~
 
-**Lưu ý:** Exception của `thenApply` là lỗi tầng ứng dụng, khác lỗi transport và timeout. Đừng ép mọi `CompletionException` thành `HttpTimeoutException`. Trong code production nên quan sát future thất bại bằng `whenComplete`, `handle` hoặc luồng xử lý tương đương và phân loại đúng nguyên nhân.
+**Note:** Exceptions in `thenApply` are application-layer errors, distinct from transport and timeout errors. Do not turn every `CompletionException` into an `HttpTimeoutException`. In production code, observe failed futures using `whenComplete`, `handle`, or an equivalent flow and classify causes accurately.
 
-### `CompletableFuture.orTimeout` có thay cho request timeout được không?
+### Can `CompletableFuture.orTimeout` Replace Request Timeout?
 
-Không hoàn toàn. `orTimeout(Duration)` không phải chữ ký Java; `CompletableFuture.orTimeout(long, TimeUnit)` được dùng để **giới hạn thời gian future hoàn tất**:
+Not quite. `orTimeout(Duration)` is not a Java signature; `CompletableFuture.orTimeout(long, TimeUnit)` is used to **limit how long the future takes to complete**:
 
 ~~~java
 pending.orTimeout(3, TimeUnit.SECONDS);
 ~~~
 
-Đây là mẫu minh họa, cần import `TimeUnit`. Nó có thể làm future hoàn tất với `TimeoutException` nếu chưa xong, nhưng **không tương đương** với việc cấu hình deadline thực thi request ở `HttpRequest.Builder.timeout`. Không mặc định rằng timeout của phép chờ `get(timeout, unit)` hoặc của future sẽ hủy sạch mọi công việc HTTP và hoàn tác tác động trên server.
+This is an illustrative pattern requiring `TimeUnit`. It can complete the future with `TimeoutException` if unfinished, but it is **not equivalent** to configuring the request execution deadline on `HttpRequest.Builder.timeout`. Do not assume a timeout on `get(timeout, unit)` or on the future cleanly cancels all HTTP work and rolls back effects on the server.
 
-Phân biệt:
+Distinguish:
 
-- `request.timeout(Duration)` — thời hạn của **HTTP request** do Java HTTP Client xử lý.
-- `pending.orTimeout(...)` — thời hạn để **future hoàn tất** theo `CompletableFuture`.
-- `pending.get(timeout, unit)` — thời hạn **thread caller chờ** kết quả, không tự bảo đảm HTTP request bị hủy.
-- “Timeout nghiệp vụ” — có thể phải bao gồm cả retry, parsing, streaming và các bước sau HTTP.
+- `request.timeout(Duration)` — the **HTTP request** deadline managed by the Java HTTP Client.
+- `pending.orTimeout(...)` — the deadline for the **future to complete** per `CompletableFuture`.
+- `pending.get(timeout, unit)` — how long the **calling thread waits** for the result, without guaranteeing the HTTP request is canceled.
+- "Business timeout" — may also have to encompass retries, parsing, streaming, and post-HTTP steps.
 
-## 6. Ví dụ hoàn chỉnh Java 11+: mỗi request có một timeout riêng
+## 6. Complete Java 11+ Example: Distinct Timeouts per Request
 
-Chương trình dưới đây chạy một HTTP server **nội bộ** trên địa chỉ loopback, tự chọn cổng còn trống. Nó tạo hai endpoint:
+The program below runs an **internal** HTTP server on loopback, automatically picking an available port. It creates two endpoints:
 
-- `/fast` trả lời ngay với body `OK`.
-- `/slow` trì hoãn khoảng một giây trước khi tạo response.
+- `/fast` replies immediately with body `OK`.
+- `/slow` delays for about one second before sending a response.
 
-Cùng một `HttpClient` được dùng cho request nhanh timeout 5 giây và request chậm timeout 150 mili giây. Kết quả đồng bộ và bất đồng bộ được kiểm tra riêng. **Không cần internet, API key hay server công cộng.**
+The same `HttpClient` is used for a fast request with a 5-second timeout and a slow request with a 150-millisecond timeout. Synchronous and asynchronous results are tested separately. **No Internet, API key, or public server is needed.**
 
-Tạo tệp **RequestTimeoutDemo.java**:
+Create file **RequestTimeoutDemo.java**:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -378,14 +378,14 @@ public class RequestTimeoutDemo {
 }
 ~~~
 
-**Biên dịch và chạy** bằng JDK có module `jdk.httpserver` (một bản JDK đầy đủ thường có; runtime tùy biến có thể không có):
+**Compile and run** using a JDK that includes the `jdk.httpserver` module (a full JDK normally has it; custom runtimes may not):
 
 ~~~bash
 javac --release 11 --add-modules jdk.httpserver RequestTimeoutDemo.java
 java --add-modules jdk.httpserver RequestTimeoutDemo
 ~~~
 
-**Stdout đã kiểm chứng** trên JDK hiện đại với biên dịch tương thích Java 11:
+**Verified stdout** on a modern JDK with Java 11 compatibility compilation:
 
 ~~~text
 fastTimeoutMs=5000
@@ -399,50 +399,50 @@ unsetTimeout=true
 zeroRejected=true
 ~~~
 
-### Tại sao kết quả này đúng?
+### Why Is This Output Correct?
 
-1. `fastTimeoutMs=5000`: `HttpRequest fast` có deadline 5 giây; `request.timeout()` đọc lại cấu hình dưới dạng `Optional<Duration>`.
-2. `fastStatus=200` và `fastBody=OK`: server trả lời ngay và request hoàn tất trong khoảng thời gian cho phép.
-3. `slowTimeoutMs=150`: request thứ hai dùng cùng client nhưng timeout chỉ 150 mili giây. Nó **không kế thừa** 5 giây từ request thứ nhất.
-4. `syncTimeout=true`: server cố ý ngủ khoảng 1.000 mili giây trước khi trả response, nên lời gọi `client.send(slow, ...)` vượt mức 150 mili giây và ném `HttpTimeoutException`.
-5. `asyncTimeout=true`: `sendAsync` cũng chịu cùng timeout, nhưng lỗi xuất hiện qua future và `CompletionException` tại `join()`.
-6. `connectTimeoutMs=2000`: timeout 2 giây thuộc cấu hình của client, chỉ liên quan bước thiết lập kết nối mới. Nó không đổi giá trị 150 mili giây của request chậm.
-7. `unsetTimeout=true`: một `HttpRequest` không gọi `timeout` có `request.timeout().isEmpty() == true`.
-8. `zeroRejected=true`: Java từ chối `Duration.ZERO` khi đưa vào `HttpRequest.Builder.timeout`.
-9. `server.stop(0)` và `workers.shutdownNow()` kết thúc server thử nghiệm; thread pool được quản lý rõ ràng.
+1. `fastTimeoutMs=5000`: `HttpRequest fast` has a 5-second deadline; `request.timeout()` reads back the configured value as `Optional<Duration>`.
+2. `fastStatus=200` and `fastBody=OK`: the server replies immediately and the request completes within the allowed time.
+3. `slowTimeoutMs=150`: the second request uses the same client, but its timeout is only 150 milliseconds. It **does not inherit** the 5 seconds from the first request.
+4. `syncTimeout=true`: the server intentionally sleeps for roughly 1,000 milliseconds before replying, so `client.send(slow, ...)` exceeds 150 milliseconds and throws `HttpTimeoutException`.
+5. `asyncTimeout=true`: `sendAsync` enforces the same timeout, though the error surfaces through the future and `CompletionException` at `join()`.
+6. `connectTimeoutMs=2000`: the 2-second timeout belongs to the client configuration and only concerns establishing new connections. It does not change the slow request's 150-millisecond value.
+7. `unsetTimeout=true`: an `HttpRequest` without a `timeout` call has `request.timeout().isEmpty() == true`.
+8. `zeroRejected=true`: Java rejects `Duration.ZERO` when passed to `HttpRequest.Builder.timeout`.
+9. `server.stop(0)` and `workers.shutdownNow()` terminate the test server; the thread pool is explicitly managed.
 
-Server dùng HTTP bình thường trên **loopback** và một cổng tạm, không gửi dữ liệu ra Internet. Trên môi trường bị hạn chế quyền tạo socket hoặc không có module `jdk.httpserver`, ví dụ không chạy được nếu chưa điều chỉnh môi trường.
+The server uses plain HTTP on **loopback** and an ephemeral port, sending no data over the Internet. In environments restricting socket creation or lacking the `jdk.httpserver` module, the example cannot run without adjusting the environment.
 
-**Lưu ý độ ổn định:** Timeout là đo thời gian thực; một máy quá tải hoặc môi trường network bị can thiệp có thể làm ngay cả request nhanh thất bại. Ví dụ chọn 5 giây cho response nhanh và độ trễ 1 giây đối với request có timeout 150ms để tạo cách biệt rõ ràng. Trong bài kiểm thử tự động ở sản phẩm, ngoài kết quả mong muốn còn cần kiểm soát môi trường và chấp nhận rằng deadline trên scheduler không chính xác tuyệt đối đến từng mili giây.
+**Stability note:** Timeouts measure wall-clock time; a heavily overloaded machine or interfered network environment can cause even the fast request to fail. The example uses 5 seconds for the fast response and a 1-second delay against a 150ms timeout to create a clear margin. In automated production tests, beyond the expected behavior, control the environment and recognize that scheduler deadlines are not accurate to the exact millisecond.
 
-## 7. Chính xác thì timeout bao phủ những giai đoạn nào?
+## 7. What Stages Does the Timeout Cover Exactly?
 
-Luồng trao đổi HTTP điển hình:
+Typical HTTP exchange flow:
 
 ~~~text
-Gọi client.send/sendAsync
+Call client.send/sendAsync
          |
          v
-Lấy kết nối đang có hoặc tạo kết nối mới
+Obtain existing connection or create a new one
          |
          v
-Gửi request headers / body
+Send request headers / body
          |
          v
-Nhận HTTP response headers
+Receive HTTP response headers
          |
          v
-Tạo HttpResponse, xử lý response body theo BodyHandler
+Create HttpResponse, process response body via BodyHandler
          |
          v
-Hoàn tất thao tác send/future (tùy BodyHandler)
+Complete send/future operation (depending on BodyHandler)
 ~~~
 
-Tài liệu Java hiện hành giải thích yêu cầu tối thiểu của per-request timeout: **từ lúc request bắt đầu thực thi đến ít nhất lúc `HttpResponse` được tạo**, bao gồm việc có kết nối và nhận response headers. JDK built-in hiện hành đo đến khi **response body subscriber hoàn tất**, nếu có. Đây là mô tả của implementation, **không nên khái quát thành hợp đồng “mọi JDK và mọi kiểu BodyHandler đều tự động giới hạn mọi hoạt động sau đó”**.
+Current Java documentation specifies the minimum requirement for a per-request timeout: **from when the request starts executing until at least when `HttpResponse` is constructed**, including obtaining a connection and receiving response headers. The current built-in JDK implementation measures until the **response body subscriber completes**, if present. That is an implementation description and **should not be generalized into a contract that "every JDK and every BodyHandler type automatically bounds all subsequent activity."**
 
-### Body nhận toàn bộ vào bộ nhớ
+### Bodies Fully Buffered in Memory
 
-Với:
+With:
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -450,140 +450,140 @@ HttpResponse<String> response = client.send(
         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ~~~
 
-`BodyHandlers.ofString` xử lý body thành một `String`. Trong cách dùng thông thường, `send` hoàn tất khi dữ liệu đã được nhận/xử lý cho kiểu body đó, nên timeout giúp hạn chế việc chờ response trong phạm vi HTTP client.
+`BodyHandlers.ofString` processes the body into a `String`. In typical usage, `send` finishes once the data has been received/processed for that body type, so the timeout helps bound waiting for the response within the HTTP client.
 
-Điểm yếu của việc đọc toàn bộ vào `String` hoặc `byte[]` là **kích thước phản hồi**: một endpoint phản hồi quá lớn có thể tiêu tốn nhiều bộ nhớ. Deadline không thay thế giới hạn kích thước.
+The downside of reading everything into a `String` or `byte[]` is **response size**: an endpoint returning a huge payload can consume large amounts of memory. A deadline does not replace a size limit.
 
-### Body dạng streaming
+### Streaming Bodies
 
-Với:
+With:
 
 ~~~java
 HttpResponse<InputStream> response = client.send(
         request, HttpResponse.BodyHandlers.ofInputStream());
 
 try (InputStream body = response.body()) {
-    // Đọc dữ liệu từng phần theo nhu cầu.
+    // Read data incrementally as needed.
 }
 ~~~
 
-Đây là **mã minh họa**, cần import `InputStream` và xử lý `IOException`/`InterruptedException`. Với `ofInputStream`, `HttpResponse` có thể có sớm sau khi headers được nhận trong khi body còn đang được đọc qua `InputStream`. **Không nên coi per-request timeout tương đương “read idle timeout” hoặc deadline cho tất cả các lời gọi `body.read()` tùy ý về sau.**
+This is **illustrative code**, requiring importing `InputStream` and handling `IOException`/`InterruptedException`. With `ofInputStream`, `HttpResponse` may become available early right after headers are received while the body is still being read via `InputStream`. **Do not treat the per-request timeout as a "read idle timeout" or a deadline covering all arbitrary subsequent `body.read()` calls.**
 
-Nếu cần giới hạn thời gian **toàn bộ việc đọc stream**, phải có chính sách độc lập về tốc độ/độ trễ, cơ chế hủy/đóng stream, giới hạn byte, và kiểm soát deadline tại ứng dụng. Mọi stream body được nhận cần **đọc đến EOF hoặc đóng đúng cách** để trả tài nguyên/kết nối theo hợp đồng.
+If you need to bound the duration of **reading the entire stream**, implement an independent policy for throughput/latency, a mechanism to cancel/close the stream, byte caps, and application-level deadline control. Any received stream body must be **read to EOF or closed properly** to release resources/connections per the contract.
 
-### HTTP response status có liên quan timeout không?
+### Are HTTP Response Statuses Related to Timeouts?
 
-Mã `200` không chứng minh body đã đọc xong nếu bạn dùng streaming handler. Mã `408` hoặc `504` cũng **không chứng minh client tự hết timeout**, mà chỉ là HTTP response status do server/proxy gửi.
+Status `200` does not prove the body has finished being read if you use a streaming handler. Nor do status `408` or `504` **prove the client itself timed out**; they are merely HTTP response statuses sent by a server/proxy.
 
-Không dùng status code như công cụ thay thế xử lý `HttpTimeoutException`. Phải phân biệt **lỗi giao thức** (response đến và có status) với **lỗi transport/deadline** (có thể chưa có response).
+Do not use status codes as a substitute for handling `HttpTimeoutException`. Always separate **protocol errors** (a response arrived with a status) from **transport/deadline errors** (there may be no response).
 
-## 8. Chọn timeout theo yêu cầu nghiệp vụ
+## 8. Choosing Timeouts Based on Business Requirements
 
-Không có con số chung đúng cho mọi request. Một chính sách thực tế thường xem xét:
+There is no single number right for every request. A practical policy typically considers:
 
-| Loại thao tác | Tiêu chí chọn thời hạn | Ghi chú |
+| Operation Type | Criteria for Choosing Timeout | Notes |
 | --- | --- | --- |
-| API tra cứu phục vụ UI | SLO độ trễ người dùng; tail latency | Cân nhắc timeout ngắn và fallback rõ ràng |
-| Đọc cấu hình lúc khởi động | Độ quan trọng của cấu hình và hành vi khi mất dịch vụ | Không chờ vô hạn khiến ứng dụng treo |
-| POST thay đổi dữ liệu | Tính idempotent, chi phí xử lý, khả năng hoàn tất ở server | Timeout **không chứng minh thao tác thất bại** |
-| Gọi phụ trợ trong batch | Deadline của toàn bộ batch và mức ưu tiên | Ngân sách timeout của các bước phải cộng được ở tầng nghiệp vụ |
-| Download có body lớn | Thời gian nhận toàn bộ nội dung, giới hạn byte và throughput | Cần handler streaming/file và policy hủy nếu treo |
-| Gọi qua proxy/redirect | Số chặng kết nối, DNS/TLS và chính sách redirect | Theo dõi kết quả trên từng endpoint thực |
+| UI-facing lookup API | User latency SLO; tail latency | Consider short timeouts and clear fallbacks |
+| Reading config at startup | Criticality of config and fallback when service is down | Never wait indefinitely and hang startup |
+| State-changing POST | Idempotency, processing cost, server completion likelihood | Timeout **does not prove the operation failed** |
+| Auxiliary call inside a batch | Overall batch deadline and priority | Time budgets of steps must add up at the business layer |
+| Large-body download | Time to receive full payload, byte limit, and throughput | Requires streaming/file handler and hang-cancellation policy |
+| Calls via proxy/redirects | Connection hops, DNS/TLS, and redirect policy | Monitor results against actual endpoints |
 
-**Quy tắc chọn:**
+**Selection rules:**
 
-1. Xác định **deadline đầu-cuối** của tác vụ, ví dụ thao tác người dùng phải có kết quả trong vài giây.
-2. Phân bổ ngân sách cho từng lần HTTP call, bao gồm thời gian khởi tạo kết nối, nhận response và xử lý nội dung sau đó.
-3. Đặt `request.timeout(...)` bằng `Duration` dương đủ nhỏ để fail fast khi cần nhưng đủ lớn theo độ trễ bình thường/tail latency.
-4. Chọn `client.connectTimeout(...)` riêng cho kết nối mới; không giả định cộng hai timeout.
-5. Giới hạn **số retry**, áp dụng backoff/jitter khi phù hợp và đảm bảo tổng thời gian không vượt deadline nghiệp vụ.
-6. Ghi lại latency, loại timeout và endpoint ở dạng log/metric an toàn, không in credential hoặc dữ liệu nhạy cảm.
+1. Determine the **end-to-end deadline** of the operation—for example, a user action must yield a result within a few seconds.
+2. Allocate a time budget per HTTP call, covering connection setup, receiving the response, and subsequent content processing.
+3. Set `request.timeout(...)` with a positive `Duration` small enough to fail fast when needed, yet large enough for normal and tail latency.
+4. Set `client.connectTimeout(...)` separately for new connections; do not assume the two timeouts add together.
+5. Bound the **retry count**, apply backoff/jitter where suitable, and ensure total elapsed time stays within the business deadline.
+6. Record latency, timeout type, and endpoint safely in logs/metrics without printing credentials or sensitive data.
 
-Từ “theo yêu cầu” nghĩa là theo *mục đích của request*, không phải mỗi chỗ trong code tùy ý đặt một con số thiếu lý do.
+"Per-request" means tailored to *the purpose of the request*, not sprinkling arbitrary magic numbers throughout the code without justification.
 
-## 9. Retry sau timeout: chú ý side effect và tính idempotent
+## 9. Retrying After a Timeout: Mind Side Effects and Idempotency
 
-Một timeout chỉ nói rằng **client không hoàn tất việc nhận phản hồi theo thời hạn**. Nó không thể cho biết chắc server đã làm đến bước nào. Đây là rủi ro đáng kể khi gửi POST để tạo giao dịch hoặc thay đổi trạng thái.
+A timeout only says **the client did not finish receiving the response within the deadline**. It cannot tell you for sure how far the server progressed. This is a substantial risk when sending a POST to create a transaction or mutate state.
 
-Ví dụ:
+Example:
 
 ~~~text
-Client gửi POST /orders
+Client sends POST /orders
           |
           v
-Server tạo đơn hàng thành công
+Server creates the order successfully
           |
           v
-Response bị chậm, request timeout phía client
+Response is delayed; request times out on the client
           |
           v
-Client tự gửi lại POST /orders
+Client automatically resends POST /orders
           |
           v
-Có nguy cơ tạo đơn hàng trùng
+Risk of creating a duplicate order
 ~~~
 
-Với GET (thường được thiết kế không gây side effect), retry có thể dễ kiểm soát hơn, nhưng vẫn cần xét tải hệ thống và chính sách lỗi. Với POST/PUT/PATCH, phải xem hợp đồng endpoint và tính idempotent thực tế.
+With GET (usually designed to be side-effect-free), retries may be easier to control, though system load and error policies still apply. For POST/PUT/PATCH, examine the endpoint contract and actual idempotency.
 
-Nếu API hỗ trợ **idempotency key**, caller có thể gắn một khóa ổn định cho cùng thao tác, để server nhận biết request lặp mà không thực hiện side effect hai lần (việc bảo đảm này thuộc hợp đồng server). Không thể “giải quyết” tình trạng trùng chỉ bằng cách tăng timeout, và cũng không thể cho rằng `HttpTimeoutException` cho phép retry vô điều kiện.
+If the API supports an **idempotency key**, the caller can attach a stable key for the same operation so the server recognizes duplicate requests without applying side effects twice (this guarantee belongs to the server contract). You cannot "solve" duplication merely by raising the timeout, nor can you assume `HttpTimeoutException` permits unconditional retries.
 
-**Không chọn timeout vô hạn để tránh retry:** hệ thống có thể bị giữ thread/resource hoặc chờ quá lâu. Thay bằng deadline rõ ràng, trạng thái giao dịch, retry có giới hạn và cơ chế kiểm tra kết quả khi cần.
+**Do not choose an infinite timeout to avoid retries:** the system can hold threads/resources or stall excessively. Instead, use explicit deadlines, transaction states, bounded retries, and status-verification checks when needed.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common Errors and Fixes
 
-| Lỗi/nhầm lẫn | Vì sao sai | Cách đúng |
+| Error / Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Gọi `.timeout(0)` hoặc `Duration.ZERO` | API yêu cầu `Duration` dương | Dùng `Duration.ofMillis(n)` với `n > 0` |
-| Không đặt timeout vì nghĩ connect timeout đã đủ | `connectTimeout` không giới hạn việc chờ response trên kết nối đã có | Cấu hình thêm `request.timeout` nếu muốn giới hạn request |
-| Hiểu timeout là “thời gian server xử lý” | Còn có kết nối, gửi request, truyền headers/body và xử lý subscriber | Tính theo hợp đồng HTTP client |
-| Cộng `connectTimeout` + `request.timeout` thành tổng deadline | Hai cơ chế có thể chạy chồng lên nhau | Thiết kế deadline tổng riêng |
-| Catch `IOException` trước `HttpTimeoutException` | `HttpTimeoutException` kế thừa `IOException`, nhánh sau unreachable | Catch loại cụ thể trước |
-| Catch `HttpTimeoutException` trước `HttpConnectTimeoutException` | Loại connect kế thừa loại timeout | Catch connect timeout trước khi cần phân biệt |
-| Xem HTTP 408/504 là Java exception | Đây là HTTP response status | Xử lý `response.statusCode()` và lỗi client riêng |
-| `sendAsync` không catch lỗi | Timeout hoàn tất future thất bại | Quan sát `CompletionException`/`ExecutionException` hoặc pipeline lỗi |
-| Đặt `pending.orTimeout(...)` rồi nghĩ HTTP hủy hoàn toàn | Future deadline không tương đương HTTP request deadline | Dùng `HttpRequest.timeout` và chính sách cancellation riêng |
-| Quên stream body sau `ofInputStream` | Có thể giữ kết nối/resource | Đọc hết hoặc đóng stream |
-| Cho rằng timeout chứng minh POST chưa chạy | Server có thể đã xử lý trước khi client hết hạn | Xác minh trạng thái/idempotency key |
-| Mỗi request đều tạo client mới | Mất cơ hội tái sử dụng kết nối/config | Tái sử dụng `HttpClient` khi phù hợp |
-| Không có timeout cho request quan trọng | Nguy cơ chờ rất lâu | Đặt policy cho từng loại request |
-| Timeout rất thấp mà không đo đạc | Request khỏe có thể lỗi do scheduler/mạng | Dựa SLO và kiểm thử độ trễ thực |
-| Log toàn bộ URI có token/header bí mật | Rò rỉ thông tin | Chỉ log mã trạng thái, loại lỗi, endpoint đã lọc, duration |
-| Nhầm `request.timeout().isEmpty()` với request đã hết hạn | `Optional.empty()` chỉ nghĩa là chưa cấu hình | Đọc đúng `Optional<Duration>` |
+| Calling `.timeout(0)` or `Duration.ZERO` | API requires a positive `Duration` | Use `Duration.ofMillis(n)` with `n > 0` |
+| Skipping request timeout thinking connect timeout is enough | `connectTimeout` does not limit waiting for a response on an existing connection | Also set `request.timeout` to bound the request |
+| Interpreting timeout as "server processing time" | Also covers connecting, sending request, transmitting headers/body, and subscriber completion | Interpret per the HTTP client contract |
+| Adding `connectTimeout` + `request.timeout` as total deadline | The two mechanisms can overlap | Design an explicit overall deadline separately |
+| Catching `IOException` before `HttpTimeoutException` | `HttpTimeoutException` extends `IOException`, making the later branch unreachable | Catch more specific exception types first |
+| Catching `HttpTimeoutException` before `HttpConnectTimeoutException` | Connect timeout exception extends timeout exception | Catch connect timeout first when distinguishing them |
+| Treating HTTP 408/504 as Java exceptions | These are HTTP response statuses | Handle `response.statusCode()` and client exceptions separately |
+| Ignoring errors on `sendAsync` | Timeouts complete the future exceptionally | Observe `CompletionException`/`ExecutionException` or error pipeline |
+| Calling `pending.orTimeout(...)` assuming HTTP cancels cleanly | Future deadline is not equivalent to HTTP request deadline | Use `HttpRequest.timeout` and an explicit cancellation policy |
+| Forgetting to drain/close stream body after `ofInputStream` | Can leak connections/resources | Read to completion or close the stream |
+| Assuming a timeout proves POST did not execute | Server may have processed it before client expired | Check status or use an idempotency key |
+| Creating a new client for every request | Loses connection reuse and shared configuration | Reuse `HttpClient` where appropriate |
+| Leaving critical requests without a timeout | Risks hanging indefinitely | Define a policy for each request type |
+| Setting a very low timeout without measurement | Healthy requests can fail due to scheduler/network jitter | Base on SLOs and real latency tests |
+| Logging full URIs with tokens or secret headers | Leaks sensitive information | Log only status code, error type, sanitized endpoint, and duration |
+| Confusing `request.timeout().isEmpty()` with an expired request | `Optional.empty()` only means unconfigured | Read `Optional<Duration>` properly |
 
-### Nếu debug request timeout, bắt đầu từ đâu?
+### Where to Start When Debugging a Request Timeout?
 
-1. In/quan sát `request.method()`, `request.uri()` (đã ẩn tham số nhạy cảm), `request.timeout()` và `client.connectTimeout()`.
-2. Phân biệt exception `HttpConnectTimeoutException`, `HttpTimeoutException`, `IOException` khác với response 408/504.
-3. Đo **thời gian thật** từ lúc bắt đầu gọi, cùng log phía server/proxy nếu có quyền truy cập.
-4. Kiểm tra kết nối cũ có tái sử dụng không, proxy/redirect, TLS, tải server và dung lượng response.
-5. Kiểm tra handler loại `ofString`/`ofByteArray` hay streaming `ofInputStream`; body đang được xử lý đến bước nào?
-6. Nếu có retry, kiểm tra deadline tổng, số lần thử và nguy cơ tạo side effect lặp.
-7. Viết test có server cố ý trì hoãn phản hồi như `RequestTimeoutDemo` để tái hiện lỗi mà không phụ thuộc Internet.
+1. Print/observe `request.method()`, `request.uri()` (with sensitive query params redacted), `request.timeout()`, and `client.connectTimeout()`.
+2. Distinguish `HttpConnectTimeoutException`, `HttpTimeoutException`, and other `IOException`s from HTTP 408/504 responses.
+3. Measure **actual wall-clock elapsed time** from call start, alongside server/proxy logs if accessible.
+4. Check connection reuse, proxies/redirects, TLS, server load, and response payload size.
+5. Check whether the handler is `ofString`/`ofByteArray` or streaming `ofInputStream`; at which step is the body being processed?
+6. If retries exist, check overall deadline, attempt count, and duplicate side-effect risks.
+7. Write a test with a deliberately delayed server like `RequestTimeoutDemo` to reproduce the timeout without relying on the Internet.
 
-## 11. Checklist trước khi đưa vào production
+## 11. Pre-Production Checklist
 
-- [ ] `HttpRequest` đã được tạo bằng `HttpRequest.newBuilder(uri).timeout(Duration d).build()`, với `d` dương và có lý do nghiệp vụ.
-- [ ] `HttpClient.connectTimeout` được cấu hình riêng (nếu cần) và không bị nhầm với per-request timeout.
-- [ ] Code dùng `send()` có catch `HttpTimeoutException`/`HttpConnectTimeoutException`/`IOException`/`InterruptedException` đúng thứ tự và vai trò.
-- [ ] Code dùng `sendAsync()` có kiểm soát future thất bại, `CompletionException` và các lỗi khác.
-- [ ] HTTP 408/504 được xử lý bằng `statusCode()`, không đánh đồng với exception do client.
-- [ ] Với `BodyHandlers.ofInputStream()` hoặc handler streaming, có giới hạn và phương án đóng/hủy body riêng.
-- [ ] Deadline bao gồm những bước **ngoài HTTP** như parsing, mapping dữ liệu, retry hoặc giao dịch liên quan.
-- [ ] Retry không gây side effect trùng đối với thao tác ghi; đã có idempotency strategy nếu cần.
-- [ ] Có logging/metric theo loại lỗi và timeout, không rò rỉ dữ liệu nhạy cảm.
-- [ ] Kiểm thử có cả request nhanh, request chậm, timeout đồng bộ, bất đồng bộ, duration = 0 và trường hợp không cấu hình timeout.
+- [ ] `HttpRequest` is built via `HttpRequest.newBuilder(uri).timeout(Duration d).build()`, with `d` positive and justified by business needs.
+- [ ] `HttpClient.connectTimeout` is configured separately (if needed) and not confused with per-request timeout.
+- [ ] Code using `send()` catches `HttpTimeoutException`/`HttpConnectTimeoutException`/`IOException`/`InterruptedException` in the proper order and roles.
+- [ ] Code using `sendAsync()` handles failed futures, `CompletionException`, and other errors.
+- [ ] HTTP 408/504 are handled via `statusCode()`, never conflated with client-thrown exceptions.
+- [ ] With `BodyHandlers.ofInputStream()` or streaming handlers, independent limits and body close/cancel mechanisms exist.
+- [ ] Deadlines encompass steps **outside HTTP** such as parsing, data mapping, retries, or related transactions.
+- [ ] Retries do not cause duplicate side effects on write operations; an idempotency strategy is in place if needed.
+- [ ] Logging/metrics track error types and timeouts without leaking sensitive data.
+- [ ] Tests cover fast requests, slow requests, sync timeouts, async timeouts, duration = 0, and unset timeouts.
 
-**Ghi nhớ:** `HttpRequest.Builder.timeout(Duration)` giới hạn thời gian chờ response cho **một request**, `HttpClient.Builder.connectTimeout(Duration)` giới hạn **việc thiết lập kết nối mới**, còn deadline tổng của nghiệp vụ và việc đọc body streaming cần được thiết kế phù hợp. Hết hạn phía client **không có nghĩa server chưa xử lý request**.
+**Key takeaway:** `HttpRequest.Builder.timeout(Duration)` limits waiting for a response on **one request**, `HttpClient.Builder.connectTimeout(Duration)` limits **establishing a new connection**, while overall business deadlines and streaming body reads must be designed appropriately. Client-side expiration **does not mean the server did not process the request**.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Oracle Java SE 11 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `timeout(Duration)` và `IllegalArgumentException` khi duration không dương.
-- [Oracle Java SE 11 — `HttpRequest`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): `timeout()` trả `Optional<Duration>`, request bất biến.
-- [Oracle Java SE 11 — `HttpTimeoutException`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpTimeoutException.html): ngoại lệ request quá hạn.
-- [Oracle Java SE 11 — `HttpConnectTimeoutException`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpConnectTimeoutException.html): timeout thiết lập kết nối, là kiểu con của `HttpTimeoutException`.
-- [Oracle Java SE 26 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): phạm vi request timeout và ghi chú về response/body subscriber của implementation.
-- [Oracle Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `connectTimeout(Duration)` chỉ liên quan kết nối mới.
-- [Oracle Java SE 26 — `HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): `send`/`sendAsync`, body handler và quản lý tài nguyên streaming.
-- [Oracle Java SE 26 — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): stream response có thể sẵn sớm sau headers; cần đọc đến EOF hoặc đóng.
+- [Oracle Java SE 11 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `timeout(Duration)` and `IllegalArgumentException` on non-positive durations.
+- [Oracle Java SE 11 — `HttpRequest`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): `timeout()` returning `Optional<Duration>`, immutable request.
+- [Oracle Java SE 11 — `HttpTimeoutException`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpTimeoutException.html): request timeout exception.
+- [Oracle Java SE 11 — `HttpConnectTimeoutException`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpConnectTimeoutException.html): connection establishment timeout, a subtype of `HttpTimeoutException`.
+- [Oracle Java SE 26 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): scope of request timeout and implementation notes on response/body subscribers.
+- [Oracle Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `connectTimeout(Duration)` applies only to new connections.
+- [Oracle Java SE 26 — `HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): `send`/`sendAsync`, body handlers, and streaming resource management.
+- [Oracle Java SE 26 — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): response streams may become available early after headers; must read to EOF or close.
 
-Các ví dụ dựa trên API chuẩn từ Java 11 vẫn hiện hành, không dùng API incubator cũ. Những điểm về implementation và body streaming được phân biệt rõ với hợp đồng `HttpRequest.timeout`, tránh khẳng định sai rằng một deadline bao trùm mọi thao tác ứng dụng.
+The examples rely on standard APIs since Java 11 that remain current, without using old incubator APIs. Implementation details and body streaming are clearly distinguished from the `HttpRequest.timeout` contract, avoiding the false claim that one deadline covers all application operations.

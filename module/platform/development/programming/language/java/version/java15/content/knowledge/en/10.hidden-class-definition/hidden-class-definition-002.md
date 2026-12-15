@@ -1,14 +1,14 @@
-# Điều kiện **full privilege** của `MethodHandles.Lookup` khi định nghĩa hidden class (Java 15+)
+# **Full Privilege** Conditions of `MethodHandles.Lookup` When Defining Hidden Classes (Java 15+)
 
-## 1. Mục tiêu và khái niệm
+## 1. Goal and Concept
 
-Từ **Java 15**, Java cung cấp *hidden class* thông qua `MethodHandles.Lookup.defineHiddenClass(...)` (JEP 371). Đây là lớp được JVM định nghĩa để phục vụ các cơ chế sinh mã và triển khai nội bộ như runtime framework; nó **không được tìm lại bằng tên thông thường** qua `Class.forName(...)` hay `ClassLoader.loadClass(...)`.
+Since **Java 15**, Java provides *hidden classes* through `MethodHandles.Lookup.defineHiddenClass(...)` (JEP 371). This is a class defined by the JVM to serve code-generation mechanisms and internal implementations such as runtime frameworks; it **cannot be looked up again by an ordinary name** via `Class.forName(...)` or `ClassLoader.loadClass(...)`.
 
-Không phải mọi đối tượng `MethodHandles.Lookup` đều được phép định nghĩa hidden class. API yêu cầu `Lookup` **có full privilege access** — quyền truy cập đầy đủ **trong bối cảnh lớp và module mà `Lookup` đại diện**, không phải toàn quyền tùy ý đối với mọi module của JVM.
+Not every `MethodHandles.Lookup` object is permitted to define a hidden class. The API requires the `Lookup` to have **full privilege access** — full access rights **within the context of the class and module that the `Lookup` represents**, not arbitrary omnipotent access across every module in the JVM.
 
-Điều kiện cốt lõi:
+Core condition:
 
-> Một `Lookup` có **full privilege access** khi nó có **đồng thời cả hai mode `PRIVATE` và `MODULE`**.
+> A `Lookup` has **full privilege access** when it has **both `PRIVATE` and `MODULE` modes simultaneously**.
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -21,33 +21,33 @@ int required = MethodHandles.Lookup.PRIVATE | MethodHandles.Lookup.MODULE;
 boolean hasRequiredModes = (modes & required) == required;
 ~~~
 
-Hai biến `allowed` và `hasRequiredModes` đều là `true` đối với `lookup` được tạo trực tiếp trong lớp gọi như trên.
+Both `allowed` and `hasRequiredModes` are `true` for a `lookup` created directly in the calling class as shown above.
 
-`Lookup.hasFullPrivilegeAccess()` là cách kiểm tra **dễ đọc và đúng mục đích hơn** so với việc tự phân tích bitmask. Phương thức có từ Java 15 và vẫn được hỗ trợ trong Java hiện hành.
+`Lookup.hasFullPrivilegeAccess()` is a **more readable and purpose-built** way to check than manually parsing the bitmask. The method has existed since Java 15 and remains supported in current Java.
 
-## 2. Tại sao phải có cả `PRIVATE` lẫn `MODULE`?
+## 2. Why Are Both `PRIVATE` and `MODULE` Required?
 
-`MethodHandles.Lookup` là một **capability object**: nó mang theo danh tính lớp tra cứu (`lookupClass()`) và các mode cho phép thực hiện kiểm tra truy cập khi tìm method handle, truy cập thành viên hoặc định nghĩa lớp.
+`MethodHandles.Lookup` is a **capability object**: it carries the lookup class identity (`lookupClass()`) and the modes permitting access checks when finding method handles, accessing members, or defining classes.
 
-| Mode | Vai trò cần hiểu |
+| Mode | Role to understand |
 | --- | --- |
-| `PRIVATE` | Cho phép truy cập private trong phạm vi luật truy cập phù hợp (chẳng hạn nestmates); chứng tỏ quyền tra cứu không chỉ giới hạn ở thành viên public |
-| `MODULE` | Chứng tỏ năng lực truy cập cấp module gắn với module của lớp tra cứu, để các phép kiểm tra module đáng tin cậy |
-| Cả `PRIVATE` **và** `MODULE` | Đủ điều kiện **full privilege** |
-| Thiếu một trong hai | **Không** có full privilege; `defineHiddenClass(...)` bị từ chối bằng `IllegalAccessException` |
+| `PRIVATE` | Allows private access within the scope of applicable access rules (such as nestmates); proves lookup privileges are not limited to public members |
+| `MODULE` | Demonstrates module-level access capability bound to the lookup class's module, so module checks are trustworthy |
+| Both `PRIVATE` **and** `MODULE` | Satisfies the **full privilege** condition |
+| Missing either one | **Does not** have full privilege; `defineHiddenClass(...)` is rejected with `IllegalAccessException` |
 
-Lưu ý quan trọng:
+Important notes:
 
-- **Có `PRIVATE` nhưng không có `MODULE` vẫn chưa đủ**. Có thể xảy ra khi `Lookup` được chuyển qua ranh giới module.
-- **Có `MODULE` nhưng không có `PRIVATE` cũng chưa đủ**. Quyền truy cập ở cấp module không mặc nhiên cho phép định nghĩa hidden class.
-- Các mode như `PUBLIC`, `PACKAGE` hoặc `PROTECTED` **không thay thế** yêu cầu đồng thời `PRIVATE` và `MODULE`.
-- `lookupModes()` là bitmask. Không kiểm tra bằng `modes == PRIVATE | MODULE`: `Lookup` đầy đủ thường còn những mode khác. Dùng `hasFullPrivilegeAccess()` hoặc phép `(modes & required) == required`.
+- **Having `PRIVATE` without `MODULE` is still insufficient**. This can happen when a `Lookup` is transferred across a module boundary.
+- **Having `MODULE` without `PRIVATE` is also insufficient**. Module-level access rights do not implicitly permit defining a hidden class.
+- Modes such as `PUBLIC`, `PACKAGE`, or `PROTECTED` **do not substitute for** the simultaneous requirement of `PRIVATE` and `MODULE`.
+- `lookupModes()` is a bitmask. Do not test with `modes == PRIVATE | MODULE`: a full-privilege `Lookup` usually has other modes as well. Use `hasFullPrivilegeAccess()` or `(modes & required) == required`.
 
-Khái niệm `full privilege` **không đồng nghĩa** với mode `ORIGINAL` được cung cấp trong các phiên bản Java mới hơn: một `Lookup` tạo bởi `privateLookupIn` trong **cùng module** có thể có full privilege dù không phải `Lookup` nguyên bản từ lời gọi `MethodHandles.lookup()`. Để gọi `defineHiddenClass`, điều kiện cần xét ở đây là **full privilege**, không phải bắt buộc có `ORIGINAL`.
+The `full privilege` concept is **not synonymous** with the `ORIGINAL` mode provided in newer Java versions: a `Lookup` created by `privateLookupIn` in the **same module** can have full privilege even though it is not an original `Lookup` from a `MethodHandles.lookup()` call. To call `defineHiddenClass`, the condition examined here is **full privilege**, not necessarily having `ORIGINAL`.
 
-## 3. Những nguồn `Lookup` thường gặp
+## 3. Common Sources of `Lookup`
 
-### 3.1. `MethodHandles.lookup()` — có đầy đủ quyền của lớp gọi
+### 3.1. `MethodHandles.lookup()` — Has Full Privileges of the Calling Class
 
 ~~~java
 MethodHandles.Lookup full = MethodHandles.lookup();
@@ -55,11 +55,11 @@ MethodHandles.Lookup full = MethodHandles.lookup();
 System.out.println(full.hasFullPrivilegeAccess()); // true
 ~~~
 
-`MethodHandles.lookup()` là phương thức *caller-sensitive*: `Lookup` trả về gắn với **lớp trực tiếp gọi** phương thức đó. Nó có full privilege đối với bối cảnh lớp gọi và module của lớp gọi, không tự động mở các package của module khác.
+`MethodHandles.lookup()` is a *caller-sensitive* method: the returned `Lookup` is bound to the **class directly calling** that method. It has full privilege for the calling class's context and module, and does not automatically open packages of other modules.
 
-Đây là lựa chọn thông thường khi một lớp tin cậy định nghĩa hidden class từ bytecode trong **cùng runtime package**.
+This is the usual choice when a trusted class defines a hidden class from bytecode in the **same runtime package**.
 
-### 3.2. `MethodHandles.publicLookup()` — không đủ quyền
+### 3.2. `MethodHandles.publicLookup()` — Insufficient Privileges
 
 ~~~java
 MethodHandles.Lookup pub = MethodHandles.publicLookup();
@@ -67,9 +67,9 @@ MethodHandles.Lookup pub = MethodHandles.publicLookup();
 System.out.println(pub.hasFullPrivilegeAccess()); // false
 ~~~
 
-`publicLookup()` chỉ có quyền công khai giới hạn; vì không có cặp `PRIVATE` và `MODULE`, nó không đủ quyền cho `defineHiddenClass`.
+`publicLookup()` only has limited public access; because it lacks the `PRIVATE` and `MODULE` pair, it does not have enough privileges for `defineHiddenClass`.
 
-### 3.3. `dropLookupMode(...)` — đã mất quyền thì không lấy lại bằng phép gọi này
+### 3.3. `dropLookupMode(...)` — Lost Privileges Cannot Be Regained via This Call
 
 ~~~java
 MethodHandles.Lookup full = MethodHandles.lookup();
@@ -82,22 +82,22 @@ System.out.println(noPrivate.hasFullPrivilegeAccess()); // false
 System.out.println(noModule.hasFullPrivilegeAccess());  // false
 ~~~
 
-`dropLookupMode` **giảm** quyền của `Lookup`. Xóa `PRIVATE` hoặc `MODULE` làm mất điều kiện đầy đủ, bất kể những bit truy cập khác còn lại ra sao. Không nên dựa vào một `Lookup` đã bị giới hạn để tiếp tục định nghĩa hidden class.
+`dropLookupMode` **reduces** the privileges of a `Lookup`. Removing `PRIVATE` or `MODULE` breaks the full-privilege condition, regardless of what other access bits remain. Do not rely on a restricted `Lookup` to continue defining hidden classes.
 
-### 3.4. `privateLookupIn` — phải xét **cùng module hay khác module**
+### 3.4. `privateLookupIn` — Must Consider **Same Module vs. Different Module**
 
 ~~~java
 MethodHandles.Lookup local = MethodHandles.privateLookupIn(
         SomeClass.class, MethodHandles.lookup());
 ~~~
 
-Đây là **đoạn minh họa**, giả định `SomeClass` là lớp hợp lệ và phù hợp các điều kiện kiểm tra truy cập. Nếu `SomeClass` nằm **cùng module** và `Lookup` đầu vào có full privilege, `Lookup` kết quả có full privilege đối với `SomeClass`.
+This is an **illustrative snippet**, assuming `SomeClass` is a valid class meeting access-checking conditions. If `SomeClass` resides in the **same module** and the input `Lookup` has full privilege, the resulting `Lookup` has full privilege for `SomeClass`.
 
-Nếu tra cứu **qua module khác**, dù đủ điều kiện thực hiện deep reflection và `privateLookupIn` thành công, `Lookup` kết quả sẽ **mất mode `MODULE`**, nên **không còn full privilege**. Chi tiết được giải thích trong mục 5.
+If looking up **across another module**, even if conditions for deep reflection are met and `privateLookupIn` succeeds, the resulting `Lookup` **loses the `MODULE` mode**, so it **no longer has full privilege**. Details are explained in section 5.
 
-## 4. `defineHiddenClass` kiểm tra full privilege như thế nào?
+## 4. How Does `defineHiddenClass` Check Full Privilege?
 
-Chữ ký chủ đạo:
+Core signature:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup = lookup.defineHiddenClass(
@@ -106,57 +106,57 @@ MethodHandles.Lookup hiddenLookup = lookup.defineHiddenClass(
         MethodHandles.Lookup.ClassOption.NESTMATE);
 ~~~
 
-Đây là **đoạn minh họa**: `lookup` phải được tạo hợp lệ, `classBytes` phải chứa một class file hợp lệ và tùy chọn `NESTMATE` chỉ nên dùng khi thực sự cần quan hệ nestmate với lớp tra cứu. Không bắt buộc chọn `NESTMATE` để định nghĩa hidden class.
+This is an **illustrative snippet**: `lookup` must be validly created, `classBytes` must contain a valid class file, and the `NESTMATE` option should only be used when a nestmate relationship with the lookup class is truly needed. Choosing `NESTMATE` is not mandatory to define a hidden class.
 
-Tham số:
+Parameters:
 
-- `classBytes`: mảng byte của một **class file** đã biên dịch, không phải mã nguồn Java hay tên lớp.
-- `initialize`: tham số boolean; `true` yêu cầu khởi tạo lớp mới; `false` không yêu cầu khởi tạo ngay trong lời gọi.
-- `options`: các `ClassOption` tùy chọn, ví dụ `NESTMATE` nếu cần quan hệ nestmate và quyền private tương ứng.
-- Kết quả là một **`Lookup` mới đặt trên hidden class**, chứ không trực tiếp là `Class<?>`. Lấy `Class<?>` bằng `hiddenLookup.lookupClass()`.
+- `classBytes`: byte array of a compiled **class file**, not Java source code or a class name.
+- `initialize`: boolean parameter; `true` requests initializing the new class; `false` does not require immediate initialization during the call.
+- `options`: optional `ClassOption` values, such as `NESTMATE` if nestmate relationship and corresponding private access are needed.
+- The return value is a **new `Lookup` placed on the hidden class**, rather than a `Class<?>` directly. Obtain the `Class<?>` via `hiddenLookup.lookupClass()`.
 
-**Điều kiện cần:** `lookup.hasFullPrivilegeAccess() == true`. Nếu `Lookup` thiếu quyền, `defineHiddenClass(...)` ném **`IllegalAccessException`**, không tự động yêu cầu mở quyền hoặc tự tìm `Lookup` khác.
+**Necessary condition:** `lookup.hasFullPrivilegeAccess() == true`. If the `Lookup` lacks privileges, `defineHiddenClass(...)` throws **`IllegalAccessException`**, without automatically requesting access elevation or finding another `Lookup`.
 
-**Nhưng full privilege chưa đủ cho mọi bytecode**: bytecode vẫn phải là class file hợp lệ, có phiên bản class file JVM hỗ trợ, và **tên package khai báo trong bytecode phải tương ứng với package của lookup class**. Nếu class file thuộc package khác, có thể nhận `IllegalArgumentException`; class file không hợp lệ có thể nhận `ClassFormatError`, chưa kể các lỗi liên kết/xác minh khác. Không coi mọi lỗi `defineHiddenClass` là do thiếu quyền.
+**However, full privilege is not sufficient for every bytecode**: the bytecode must still be a valid class file, have a class file version supported by the JVM, and the **package name declared in the bytecode must match the package of the lookup class**. If the class file belongs to another package, `IllegalArgumentException` may be thrown; an invalid class file may throw `ClassFormatError`, not to mention other linking/verification errors. Do not assume every `defineHiddenClass` error is caused by insufficient privileges.
 
-Hidden class được định nghĩa trong **cùng runtime package** và trong bối cảnh module của lớp tra cứu. Đối với hidden class có tên được JVM tạo thêm phần hậu tố đặc biệt, **đừng dựa vào tên đầy đủ làm định danh ổn định**: giữ `Class<?>` hoặc `MethodHandle` trả về từ lần định nghĩa.
+The hidden class is defined in the **same runtime package** and in the module context of the lookup class. Because a hidden class has a name with a special JVM-generated suffix, **do not rely on the full name as a stable identifier**: keep the `Class<?>` or `MethodHandle` returned from the definition.
 
-## 5. Ranh giới module: `privateLookupIn` không tự cấp full privilege xuyên module
+## 5. Module Boundaries: `privateLookupIn` Does Not Automatically Grant Full Privilege Cross-Module
 
-Giả sử:
+Suppose:
 
 ~~~text
-Module M1: lớp Factory tạo MethodHandles.lookup()
-Module M2: lớp Target nằm trong package p
+Module M1: class Factory creates MethodHandles.lookup()
+Module M2: class Target resides in package p
 ~~~
 
-Để `MethodHandles.privateLookupIn(Target.class, lookupM1)` được phép tra cứu private xuyên module, thông thường cần:
+For `MethodHandles.privateLookupIn(Target.class, lookupM1)` to be permitted private lookup across modules, it typically requires:
 
-1. `lookupM1` đầu vào có **cả `MODULE` và `PRIVATE`** (full privilege).
-2. M1 **đọc** M2 (`requires` hoặc quan hệ readability thích hợp).
-3. M2 **mở** package `p` cho M1 (`opens p to M1;` hoặc hình thức mở tương đương).
+1. Input `lookupM1` has **both `MODULE` and `PRIVATE`** (full privilege).
+2. M1 **reads** M2 (`requires` or an appropriate readability relationship).
+3. M2 **opens** package `p` to M1 (`opens p to M1;` or equivalent opening mechanism).
 
-Nếu thiếu các điều kiện này, `privateLookupIn` có thể ném `IllegalAccessException`.
+If any of these conditions are missing, `privateLookupIn` may throw `IllegalAccessException`.
 
-**Kể cả khi cả ba điều kiện thỏa mãn**, `Lookup` trả về cho `Target` trong M2 có `PRIVATE` nhưng **không có `MODULE`**, nên `hasFullPrivilegeAccess()` trả `false`. Vì thế không thể dùng chính `Lookup` đó để gọi `defineHiddenClass(...)` — yêu cầu full privilege vẫn tồn tại.
+**Even when all three conditions are satisfied**, the `Lookup` returned for `Target` in M2 has `PRIVATE` but **lacks `MODULE`**, so `hasFullPrivilegeAccess()` returns `false`. Consequently, you cannot use that `Lookup` to call `defineHiddenClass(...)` — the full-privilege requirement still stands.
 
-| Tình huống | `Lookup` kết quả | Có thể gọi `defineHiddenClass` chỉ dựa trên full privilege? |
+| Scenario | Resulting `Lookup` | Can `defineHiddenClass` be called based on full privilege alone? |
 | --- | --- | --- |
-| `MethodHandles.lookup()` tại lớp tin cậy | Full privilege | **Có**, nếu bytecode và package hợp lệ |
-| `privateLookupIn` tới lớp khác **cùng module** | Full privilege (khi tiền điều kiện đạt) | **Có**, nếu bytecode/package hợp lệ |
-| `privateLookupIn` tới lớp ở **module khác**, có quyền mở package | Có thể có private, **mất MODULE** | **Không** |
-| `lookup.in(OtherModuleClass.class)` qua module khác | Các mode bị giảm, **mất MODULE** | **Không** |
-| `publicLookup()` | Quyền công khai giới hạn | **Không** |
+| `MethodHandles.lookup()` in a trusted class | Full privilege | **Yes**, if bytecode and package are valid |
+| `privateLookupIn` to another class in the **same module** | Full privilege (when preconditions pass) | **Yes**, if bytecode/package are valid |
+| `privateLookupIn` to a class in a **different module**, with package opened | May have private, **loses MODULE** | **No** |
+| `lookup.in(OtherModuleClass.class)` across another module | Modes reduced, **loses MODULE** | **No** |
+| `publicLookup()` | Limited public access | **No** |
 
-**`exports` khác `opens`**: export public API không đồng nghĩa cho phép deep reflection vào private; nhưng ngay cả một package đã mở vẫn không biến `Lookup` của module khác thành full-privileged `Lookup` cho hidden class.
+**`exports` differs from `opens`**: exporting a public API does not mean allowing deep reflection into private members; yet even an opened package does not turn a cross-module `Lookup` into a full-privileged `Lookup` for hidden classes.
 
-Muốn định nghĩa hidden class trong package/module đích, hãy thiết kế **factory tin cậy đặt trong chính module đích**, để mã trong module đó gọi `MethodHandles.lookup()` trong bối cảnh có full privilege và xác nhận bytecode hợp lệ. Không coi `setAccessible(true)`, thêm `--add-opens` hoặc chuyển `Lookup` xuyên module là cách thay thế điều kiện `PRIVATE + MODULE`.
+To define a hidden class in the target package/module, design a **trusted factory located inside the target module itself**, so code in that module calls `MethodHandles.lookup()` in a full-privilege context and validates the bytecode. Do not treat `setAccessible(true)`, adding `--add-opens`, or passing a `Lookup` across modules as a substitute for the `PRIVATE + MODULE` condition.
 
-## 6. Ví dụ hoàn chỉnh (Java 15+) kiểm chứng quyền và tạo hidden class
+## 6. Complete Example (Java 15+) Verifying Privileges and Creating a Hidden Class
 
-Chương trình dưới đây không cần framework hay thư viện ngoài. Nó sử dụng file class của một lớp `Template` được biên dịch cùng nguồn làm dữ liệu bytecode. Cả chương trình và `Template` nằm trong **unnamed package** để ví dụ tập trung vào điều kiện quyền; trong dự án có package, cần giữ nguyên tắc **cùng package** giữa `Lookup` và bytecode.
+The program below requires no external frameworks or libraries. It uses the class file of a `Template` class compiled from the same source as bytecode data. Both the program and `Template` reside in the **unnamed package** so the example focuses on privilege conditions; in projects with packages, maintain the **same package** rule between `Lookup` and bytecode.
 
-Lưu đúng tên file: **`HiddenClassPrivilegeDemo.java`**.
+Save with exact filename: **`HiddenClassPrivilegeDemo.java`**.
 
 ~~~java
 import java.io.InputStream;
@@ -247,14 +247,14 @@ public class HiddenClassPrivilegeDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ~~~bash
 javac --release 17 -encoding UTF-8 HiddenClassPrivilegeDemo.java
 java HiddenClassPrivilegeDemo
 ~~~
 
-Có thể thay `--release 17` bằng `--release 15`: toàn bộ API trong chương trình đã có ở Java 15. Bài đã được kiểm chứng bằng `javac --release 15`, `javac --release 17` và JVM JDK 24. Đầu ra chính xác:
+`--release 17` can be replaced with `--release 15`: every API in the program already existed in Java 15. This lesson was verified using `javac --release 15`, `javac --release 17`, and a JDK 24 JVM. Exact output:
 
 ~~~text
 full=true
@@ -275,65 +275,65 @@ message=Hello from hidden class
 classForName=notFound
 ~~~
 
-### Giải thích các kết quả cần quan sát
+### Explaining the Observed Results
 
-- `full=true`: `MethodHandles.lookup()` của chính lớp chạy có đầy đủ quyền.
-- `sameModule=true`: `privateLookupIn(Template.class, full)` lấy `Lookup` khác nhưng vẫn **full privilege**, vì hai lớp trong cùng module và quyền đầu vào phù hợp.
-- `acrossModules=false`: `String` thuộc module `java.base`, còn ví dụ chạy trong unnamed module. `full.in(String.class)` đi qua module khác và mất `MODULE`. Đây là ví dụ kiểm tra quyền, **không** gọi `privateLookupIn(String.class, ...)`.
-- Ba dòng `...Define=IllegalAccessException`: `publicLookup`, `noPrivate` và `noModule` không đáp ứng full privilege.
-- `hidden=true` và `message=Hello from hidden class`: cùng `Lookup` đầy đủ có thể định nghĩa hidden class hợp lệ rồi gọi method `message` qua `MethodHandle`.
-- `hiddenLookupFull=true`: `Lookup` trả về trên hidden class có full privilege. Tuy nhiên, điều đó không có nghĩa hidden class có quyền vô hạn ở mọi module.
-- `hiddenNameHasSlash=true`: tên runtime của hidden class mang hậu tố do JVM tạo; chương trình tránh in cả tên vì hậu tố không cố định.
-- `classForName=notFound`: không thể truy hồi hidden class bằng tên qua cơ chế tìm lớp thông thường.
+- `full=true`: `MethodHandles.lookup()` from the running class itself has full privileges.
+- `sameModule=true`: `privateLookupIn(Template.class, full)` obtains another `Lookup` that still has **full privilege**, because both classes are in the same module and input privileges qualify.
+- `acrossModules=false`: `String` belongs to module `java.base`, whereas the example runs in the unnamed module. `full.in(String.class)` crosses to another module and loses `MODULE`. This is a privilege-check example, **not** calling `privateLookupIn(String.class, ...)`.
+- The three `...Define=IllegalAccessException` lines: `publicLookup`, `noPrivate`, and `noModule` do not satisfy full privilege.
+- `hidden=true` and `message=Hello from hidden class`: with a full-privilege `Lookup`, a valid hidden class can be defined and its `message` method invoked via `MethodHandle`.
+- `hiddenLookupFull=true`: the returned `Lookup` on the hidden class has full privilege. However, that does not mean the hidden class has unlimited privileges across every module.
+- `hiddenNameHasSlash=true`: the hidden class's runtime name carries a JVM-generated suffix; the program avoids printing the whole name because the suffix is not fixed.
+- `classForName=notFound`: the hidden class cannot be retrieved by name through ordinary class lookup mechanisms.
 
-**Vì sao đọc file `$Template.class`?** Lệnh `javac` tạo cả `HiddenClassPrivilegeDemo.class` và `HiddenClassPrivilegeDemo$Template.class`. `getResourceAsStream(...)` đọc byte của lớp mẫu để minh họa `defineHiddenClass`. Đây không phải việc tạo bytecode bằng tay và không đòi tệp ngoài tệp `.java` đã biên dịch.
+**Why read `$Template.class`?** The `javac` command generates both `HiddenClassPrivilegeDemo.class` and `HiddenClassPrivilegeDemo$Template.class`. `getResourceAsStream(...)` reads the bytes of the template class to demonstrate `defineHiddenClass`. This is not hand-crafting bytecode and requires no files beyond the compiled `.java` file.
 
-## 7. Chẩn đoán lỗi và thực hành an toàn
+## 7. Diagnostics and Safe Practices
 
-### 7.1. Khi nhận `IllegalAccessException`
+### 7.1. When Receiving `IllegalAccessException`
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. `lookup.hasFullPrivilegeAccess()` có `true` không?
-2. Nếu `false`, `lookup.lookupModes()` có đủ `PRIVATE` và `MODULE` không?
-3. `Lookup` đến từ đâu: `MethodHandles.lookup()` trực tiếp, `publicLookup()`, `dropLookupMode`, `Lookup.in`, hay `privateLookupIn`?
-4. Nó có đi qua **ranh giới module** hay bị hạn chế quyền trước đó không?
-5. Nếu phải tạo hidden class ở module đích, kiến trúc có thể chuyển trách nhiệm tạo lớp sang một **factory đáng tin trong module đích** không?
+1. Is `lookup.hasFullPrivilegeAccess()` `true`?
+2. If `false`, does `lookup.lookupModes()` contain both `PRIVATE` and `MODULE`?
+3. Where did the `Lookup` originate: direct `MethodHandles.lookup()`, `publicLookup()`, `dropLookupMode`, `Lookup.in`, or `privateLookupIn`?
+4. Did it cross a **module boundary** or have its privileges restricted earlier?
+5. If a hidden class must be created in the target module, can the architecture move class creation responsibility to a **trusted factory inside the target module**?
 
-Nếu `hasFullPrivilegeAccess() == true` mà vẫn thất bại, hãy xem **loại exception và nguyên nhân thực tế**: bytecode không hợp lệ, sai package, class file quá mới hoặc vấn đề liên kết có thể là lỗi **khác `IllegalAccessException`**.
+If `hasFullPrivilegeAccess() == true` and it still fails, examine the **actual exception type and root cause**: invalid bytecode, wrong package, too new a class file version, or linking issues may be errors **other than `IllegalAccessException`**.
 
-### 7.2. Phân biệt quyền gọi API và quyền của hidden class
+### 7.2. Distinguishing API Invocation Privilege from Hidden Class Privilege
 
-- **Full privilege của `Lookup`** là yêu cầu cho *thao tác định nghĩa hidden class*.
-- **`ClassOption.NESTMATE`** là tùy chọn điều chỉnh quan hệ nestmate của hidden class; nó **không tự cấp full privilege cho `Lookup` gọi API**.
-- Truy cập private giữa hidden class và lớp host, phương thức gọi được, class data hay initialize behavior có điều kiện riêng. Đừng suy luận rằng chỉ vì tạo thành công hidden class thì mọi quyền truy cập đến module khác cũng được cho phép.
-- Khi định nghĩa class từ bytecode không tin cậy, cần xem xét cẩn thận: việc trao cho nó khả năng chạy trong module/runtime package của ứng dụng làm tăng bề mặt bảo mật. **Không đưa `Lookup` có full privilege cho mã bên thứ ba không tin cậy** và không chấp nhận bytecode tùy ý từ đầu vào thiếu xác thực.
+- **Full privilege of `Lookup`** is the requirement for the *hidden class definition operation*.
+- **`ClassOption.NESTMATE`** is an option adjusting the hidden class's nestmate relationship; it **does not automatically grant full privilege to the `Lookup` calling the API**.
+- Private access between the hidden class and host class, callable methods, class data, or initialization behavior each have their own conditions. Do not infer that simply because defining a hidden class succeeded, all access to other modules is permitted.
+- When defining classes from untrusted bytecode, review carefully: giving it the ability to run within the application's module/runtime package increases the security surface. **Do not give a full-privilege `Lookup` to untrusted third-party code**, and do not accept arbitrary bytecode from unvalidated inputs.
 
-### 7.3. Các ngộ nhận phổ biến
+### 7.3. Common Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | What is true |
 | --- | --- |
-| “`publicLookup()` cũng định nghĩa hidden class được vì lớp tạo ra public” | **Không**; hidden-class definition yêu cầu full privilege ngay tại API |
-| “Chỉ `PRIVATE` là đủ” | **Không**; còn phải có `MODULE` |
-| “Chỉ `MODULE` là đủ” | **Không**; còn phải có `PRIVATE` |
-| “`privateLookupIn` luôn tạo full privilege” | **Không** khi xuyên module: kết quả mất `MODULE` |
-| “`exports`/`opens` cho module khác là đủ để định nghĩa hidden class bên đó” | **Không**; mở package phục vụ truy cập nhưng không làm `Lookup` xuyên module có full privilege |
-| “`NESTMATE` sẽ vượt kiểm tra quyền” | **Không**; tùy chọn này không thay yêu cầu của `Lookup` |
-| “Có `full privilege` thì định nghĩa bytecode nào cũng được” | **Không**; còn phải đúng package, định dạng class file và các ràng buộc liên kết |
-| “`Class.forName(hidden.getName())` sẽ tìm lại lớp” | **Không**; hidden class không được truy tìm qua tên thông thường |
+| "`publicLookup()` can also define a hidden class because the generated class is public" | **No**; hidden-class definition requires full privilege right at the API |
+| "Only `PRIVATE` is enough" | **No**; `MODULE` is also required |
+| "Only `MODULE` is enough" | **No**; `PRIVATE` is also required |
+| "`privateLookupIn` always produces full privilege" | **No** when crossing modules: the result loses `MODULE` |
+| "`exports`/`opens` to another module is enough to define a hidden class there" | **No**; opening a package serves access, not making a cross-module `Lookup` full-privileged |
+| "`NESTMATE` bypasses privilege checks" | **No**; this option does not replace the `Lookup` requirement |
+| "Having `full privilege` allows defining any bytecode" | **No**; it must also match the package, class file format, and linking constraints |
+| "`Class.forName(hidden.getName())` will find the class again" | **No**; hidden classes cannot be looked up by ordinary names |
 
-## 8. Tóm tắt để ghi nhớ
+## 8. Key Takeaways to Remember
 
-- **`full privilege = PRIVATE + MODULE`** trên cùng `MethodHandles.Lookup`.
-- Kiểm tra bằng **`lookup.hasFullPrivilegeAccess()`**.
-- **`Lookup.defineHiddenClass(...)` cần full privilege**, thiếu sẽ ném **`IllegalAccessException`**.
-- `MethodHandles.lookup()` tại code tin cậy cung cấp full privilege trong bối cảnh lớp gọi.
-- `publicLookup()` và các `Lookup` đã bị rút quyền không dùng được.
-- `privateLookupIn` sang lớp **cùng module** có thể giữ full privilege; qua **module khác** sẽ mất `MODULE`, kể cả khi package được mở cho deep reflection.
-- Full privilege là **điều kiện cần, không phải điều kiện đủ**: bytecode/package và bảo mật cũng quan trọng.
+- **`full privilege = PRIVATE + MODULE`** on the same `MethodHandles.Lookup`.
+- Check using **`lookup.hasFullPrivilegeAccess()`**.
+- **`Lookup.defineHiddenClass(...)` requires full privilege**; lacking it throws **`IllegalAccessException`**.
+- `MethodHandles.lookup()` in trusted code provides full privilege in the calling class's context.
+- `publicLookup()` and privilege-reduced `Lookup` objects cannot be used.
+- `privateLookupIn` to a class in the **same module** can retain full privilege; across **different modules** it loses `MODULE`, even if the package is opened for deep reflection.
+- Full privilege is a **necessary condition, not a sufficient condition**: bytecode/package validity and security also matter.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Oracle Java SE 25, **`MethodHandles.Lookup`** — access modes, `hasFullPrivilegeAccess`, `defineHiddenClass`, `dropLookupMode`, `lookupModes`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- Oracle Java SE 25, **`MethodHandles`** — `lookup`, `publicLookup`, `privateLookupIn` và quy tắc cross-module: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html
-- OpenJDK, **JEP 371: Hidden Classes** — tính năng chính thức từ Java 15: https://openjdk.org/jeps/371
+- Oracle Java SE 25, **`MethodHandles`** — `lookup`, `publicLookup`, `privateLookupIn`, and cross-module rules: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html
+- OpenJDK, **JEP 371: Hidden Classes** — official feature since Java 15: https://openjdk.org/jeps/371

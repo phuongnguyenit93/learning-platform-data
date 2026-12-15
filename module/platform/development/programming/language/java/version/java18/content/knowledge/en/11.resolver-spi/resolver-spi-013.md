@@ -1,31 +1,31 @@
-# Đăng ký provider trong named module bằng `provides ... with` và kiểm tra module được resolve
+# Registering a Provider in a Named Module Using `provides ... with` and Verifying Module Resolution
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **khai báo dịch vụ**, **đưa module provider vào đồ thị module** (resolution) và **chọn/kích hoạt provider** lúc chạy.
-- Đăng ký `java.net.spi.InetAddressResolverProvider` trong một **named module** bằng chỉ thị `provides ... with` của JPMS.
-- Biên dịch và chạy hai module độc lập, xác minh provider module đã được resolve bằng `--show-module-resolution` và `ModuleLayer.boot()`.
-- Xác định các nguyên nhân phổ biến khiến khai báo provider đúng nhưng `InetAddress` vẫn không sử dụng provider mong đợi.
+- Distinguish **service declaration**, **bringing the provider module into the module graph** (resolution), and **selecting/activating the provider** at runtime.
+- Register `java.net.spi.InetAddressResolverProvider` inside a **named module** using the JPMS `provides ... with` directive.
+- Compile and run two independent modules, verifying that the provider module has been resolved using `--show-module-resolution` and `ModuleLayer.boot()`.
+- Identify common causes why a valid provider declaration still results in `InetAddress` not using the expected provider.
 
-**Bối cảnh:** Java 18 giới thiệu SPI phân giải địa chỉ Internet qua JEP 418. API `java.net.spi.InetAddressResolverProvider` tiếp tục hữu ích trên các JDK hiện đại. Bài học tập trung vào cách đăng ký và kiểm chứng provider trong JPMS; phần triển khai sẽ ủy quyền cho bộ phân giải tích hợp để có một ví dụ an toàn, dễ quan sát. Khi xây dựng resolver thực tế, bạn có thể trả về một `InetAddressResolver` tự triển khai để xử lý phân giải tên và phân giải ngược.
+**Context:** Java 18 introduced the Internet-Address Resolution SPI via JEP 418. The `java.net.spi.InetAddressResolverProvider` API continues to be useful on modern JDKs. This lesson focuses on how to register and verify a provider in JPMS; the implementation delegates to the built-in resolver to provide a safe, easy-to-observe example. When building a real resolver, you can return a custom `InetAddressResolver` implementation to handle forward and reverse lookups.
 
-## 1. Ba bước dễ bị nhầm lẫn
+## 1. Three Easily Confused Steps
 
-Khi ứng dụng gọi `InetAddress.getByName(...)`, JDK có thể sử dụng một `InetAddressResolverProvider` được đăng ký qua cơ chế dịch vụ. Với named module, có ba điều kiện khác nhau:
+When an application calls `InetAddress.getByName(...)`, the JDK can use an `InetAddressResolverProvider` registered through the service mechanism. With named modules, there are three distinct conditions:
 
-| Khái niệm | Ý nghĩa | Cách kiểm tra |
+| Concept | Meaning | How to Verify |
 | --- | --- | --- |
-| **Đăng ký (declaration)** | `module-info.java` của provider có `provides java.net.spi.InetAddressResolverProvider with ...;` | Xem khai báo module đã biên dịch bằng `jar --describe-module` nếu đóng gói JAR, hoặc xem `module-info.java` trong ví dụ. |
-| **Resolution** | Module provider thực sự thuộc đồ thị module được phân giải cho lần chạy đó; chỉ đặt module trên `--module-path` chưa bảo đảm điều này. | `java --show-module-resolution` và `ModuleLayer.boot().findModule(...)`. |
-| **Kích hoạt (selection/initialization)** | Khi `InetAddress` khởi tạo cơ chế phân giải, JDK tìm provider thích hợp và gọi `get(Configuration)` để lấy resolver. | Ghi thông báo trong `get(...)` và thực hiện tra cứu địa chỉ. |
+| **Declaration** | The provider's `module-info.java` contains `provides java.net.spi.InetAddressResolverProvider with ...;` | Inspect the compiled module declaration with `jar --describe-module` if packaged as a JAR, or check `module-info.java` in the example. |
+| **Resolution** | The provider module actually belongs to the resolved module graph for that run; simply placing the module on `--module-path` does not guarantee this. | `java --show-module-resolution` and `ModuleLayer.boot().findModule(...)`. |
+| **Activation (selection/initialization)** | When `InetAddress` initializes its resolution mechanism, the JDK finds an eligible provider and calls `get(Configuration)` to obtain the resolver. | Log a message inside `get(...)` and perform an address lookup. |
 
-Chỉ thị `provides ... with` mô tả **module nào cung cấp dịch vụ nào**, nhưng bản thân nó không tương đương với `requires` và cũng không tự chứng minh module đã được resolve. `requires` thiết lập quan hệ phụ thuộc đọc module; `provides` đăng ký một hoặc nhiều lớp triển khai dịch vụ. `uses` dành cho module trực tiếp sử dụng cơ chế tìm dịch vụ. Trong ví dụ này, ứng dụng chỉ gọi `InetAddress`, vì vậy không cần khai báo `uses InetAddressResolverProvider` trong module của ứng dụng; việc tra cứu provider do hạ tầng của JDK thực hiện.
+The `provides ... with` directive declares **which module provides which service**, yet by itself it is not equivalent to `requires` and does not prove the module was resolved. `requires` establishes a module readability dependency; `provides` registers one or more service implementation classes. `uses` is for modules that directly invoke the service lookup mechanism. In this example, the application only calls `InetAddress`, so declaring `uses InetAddressResolverProvider` in the application module is unnecessary; provider lookup is performed by JDK infrastructure.
 
-## 2. Tạo hai named module
+## 2. Creating Two Named Modules
 
-Giả sử có cây thư mục sau (đường dẫn tương đối so với thư mục dự án):
+Suppose we have the following directory tree (paths relative to the project directory):
 
 ```text
 src/
@@ -37,7 +37,7 @@ src/
     └── com/example/app/Main.java
 ```
 
-### 2.1. Khai báo provider module
+### 2.1. Declaring the Provider Module
 
 File `src/com.example.resolver/module-info.java`:
 
@@ -48,7 +48,7 @@ module com.example.resolver {
 }
 ```
 
-Tên sau `with` là tên đầy đủ của lớp triển khai. Đây là một **service provider declaration** trong module descriptor. `InetAddressResolverProvider` thuộc `java.base`, module được mọi named module đọc ngầm định, nên không cần viết `requires java.base;`.
+The name after `with` is the fully qualified name of the implementation class. This is a **service provider declaration** in the module descriptor. `InetAddressResolverProvider` belongs to `java.base`, which every named module reads implicitly, so writing `requires java.base;` is unnecessary.
 
 File `src/com.example.resolver/com/example/resolver/DelegatingResolverProvider.java`:
 
@@ -62,7 +62,7 @@ public final class DelegatingResolverProvider
         extends InetAddressResolverProvider {
 
     public DelegatingResolverProvider() {
-        // Constructor công khai để cơ chế nạp service tạo instance.
+        // Public constructor for the service loader to instantiate.
     }
 
     @Override
@@ -73,26 +73,26 @@ public final class DelegatingResolverProvider
     @Override
     public InetAddressResolver get(Configuration configuration) {
         System.err.println("[resolver-demo] provider da duoc kich hoat");
-        // Trao lại việc tra cứu cho resolver tích hợp của JDK.
+        // Delegate lookups back to the JDK's built-in resolver.
         return configuration.builtinResolver();
     }
 }
 ```
 
-Lớp provider kế thừa `InetAddressResolverProvider` và cung cấp hai phương thức quan trọng:
+The provider class extends `InetAddressResolverProvider` and implements two important methods:
 
-- `name()` trả về tên provider để nhận diện.
-- `get(Configuration)` cung cấp một `InetAddressResolver`. Trong ví dụ, `configuration.builtinResolver()` lấy resolver tích hợp sẵn, tránh tự viết quy tắc DNS không cần thiết. Khi cần tùy biến, có thể thay đối tượng trả về bằng implementation của `InetAddressResolver` với `lookupByName(...)` và `lookupByAddress(...)`.
+- `name()` returns the provider name for identification.
+- `get(Configuration)` supplies an `InetAddressResolver`. In the example, `configuration.builtinResolver()` obtains the built-in resolver, avoiding unnecessary custom DNS rules. When customization is needed, replace the returned object with an `InetAddressResolver` implementation providing `lookupByName(...)` and `lookupByAddress(...)`.
 
-Lớp provider có constructor `public` không tham số để dễ hiểu và đáp ứng cách khởi tạo thông thường. Package `com.example.resolver` **không cần `exports`** chỉ để JDK nạp provider đã khai báo bằng `provides`; `exports` là cơ chế công khai API của package cho module khác, không phải cách đăng ký dịch vụ.
+The provider class has a `public` no-argument constructor for clarity and to meet standard instantiation rules. Package `com.example.resolver` **does not need `exports`** merely for the JDK to load the provider declared with `provides`; `exports` exposes a package's API to other modules, not service registration.
 
-### 2.2. Tạo module ứng dụng
+### 2.2. Creating the Application Module
 
 File `src/com.example.app/module-info.java`:
 
 ```java
 module com.example.app {
-    // Ứng dụng chỉ dùng API trong java.base.
+    // Application only uses APIs in java.base.
 }
 ```
 
@@ -117,17 +117,17 @@ public final class Main {
 }
 ```
 
-`ModuleLayer.boot()` phản ánh các module đã được resolve trong lớp module khởi động. Dòng `InetAddress.getByName("localhost")` tạo một lần tra cứu để quan sát thời điểm SPI được sử dụng. Địa chỉ trả về có thể là IPv4 hoặc IPv6 tùy cấu hình hệ thống; không nên kiểm thử bằng cách cố định `127.0.0.1`.
+`ModuleLayer.boot()` reflects the modules resolved in the boot module layer. The line `InetAddress.getByName("localhost")` triggers a lookup so we can observe when the SPI is used. The returned address may be IPv4 or IPv6 depending on system configuration; do not test by hardcoding `127.0.0.1`.
 
-## 3. Biên dịch và chạy với module provider được resolve rõ ràng
+## 3. Compiling and Running with the Provider Module Explicitly Resolved
 
-Ví dụ dùng JDK 18 hoặc JDK hiện đại có API `java.net.spi.InetAddressResolverProvider`. Chạy các lệnh tại thư mục chứa `src`:
+This example uses JDK 18 or a modern JDK featuring `java.net.spi.InetAddressResolverProvider`. Run these commands in the directory containing `src`:
 
 ```shell
 javac --module-source-path src -d mods -m com.example.resolver,com.example.app
 ```
 
-Sau đó chạy:
+Then run:
 
 ```shell
 java --module-path mods \
@@ -136,13 +136,13 @@ java --module-path mods \
   --module com.example.app/com.example.app.Main
 ```
 
-Trên Windows PowerShell, có thể viết lệnh `java` trên **một dòng** (dấu `\` ở trên chỉ là ký hiệu nối dòng cho shell kiểu Unix):
+On Windows PowerShell, write the `java` command on **one line** (the `\` above is only a line-continuation marker for Unix-style shells):
 
 ```powershell
 java --module-path mods --add-modules com.example.resolver --show-module-resolution --module com.example.app/com.example.app.Main
 ```
 
-Hãy tìm các dấu hiệu sau trong đầu ra:
+Look for these signs in the output:
 
 ```text
 root com.example.app ...
@@ -152,64 +152,64 @@ Provider module resolved: true
 localhost -> 127.0.0.1
 ```
 
-Đây là **đầu ra minh họa**, không phải chuỗi bắt buộc phải giống hoàn toàn: `--show-module-resolution` in thêm nhiều module và quan hệ phụ thuộc; thứ tự giữa `System.out` và `System.err` có thể khác; địa chỉ `localhost` có thể là IPv6.
+This is **sample output**, not an exact string match requirement: `--show-module-resolution` prints many more modules and dependency edges; the order between `System.out` and `System.err` can differ; and the `localhost` address may be IPv6.
 
-Giải thích từng bằng chứng:
+Explanation of each piece of evidence:
 
-1. `--module-path mods` làm cho cả hai module có thể được tìm thấy (observable).
-2. `--add-modules com.example.resolver` đặt provider module vào tập root module để nó được resolve chắc chắn cho lần chạy này, dù ứng dụng không có `requires com.example.resolver`.
-3. `--show-module-resolution` cho biết quá trình phân giải đã nhận module provider. Dòng `Provider module resolved: true` xác nhận điều đó trực tiếp từ boot layer.
-4. Thông báo trong `get(Configuration)` cho thấy JDK đã khởi tạo provider và lấy resolver của nó khi xử lý việc phân giải địa chỉ.
+1. `--module-path mods` makes both modules observable.
+2. `--add-modules com.example.resolver` adds the provider module to the root modules so it is definitely resolved for this run, even though the application does not declare `requires com.example.resolver`.
+3. `--show-module-resolution` shows that resolution included the provider module. The line `Provider module resolved: true` confirms this directly from the boot layer.
+4. The message inside `get(Configuration)` shows the JDK instantiated the provider and retrieved its resolver when handling address resolution.
 
-**Điểm cần nhớ:** `--show-module-resolution` và `findModule(...)` chỉ kiểm chứng **resolution**. Để kiểm chứng **kích hoạt**, cần thêm bằng chứng từ `get(...)` hoặc hành vi riêng có thể quan sát của resolver. Việc có tên module trong đồ thị không đủ chứng minh provider đã được chọn, nhất là khi môi trường có nhiều provider.
+**Key takeaway:** `--show-module-resolution` and `findModule(...)` only verify **resolution**. To verify **activation**, you also need evidence from `get(...)` or observable custom resolver behavior. Having the module name in the graph is insufficient to prove the provider was selected, especially when multiple providers exist in the environment.
 
-## 4. Vì sao chỉ đặt JAR/module trên module path là chưa đủ?
+## 4. Why Placing the JAR/Module on the Module Path Alone Is Not Enough?
 
-JPMS phân biệt **module có thể tìm thấy** và **module nằm trong đồ thị đã phân giải**. Nếu chỉ chạy:
+JPMS distinguishes between an **observable module** and a **module in the resolved graph**. If you only run:
 
 ```shell
 java --module-path mods --module com.example.app/com.example.app.Main
 ```
 
-thì không được suy ra provider luôn được resolve chỉ vì thư mục `mods` chứa `com.example.resolver`. Tập module thực tế được resolve còn phụ thuộc vào root module, các quan hệ `requires`, cơ chế liên kết dịch vụ và cách tạo runtime image. Hãy dựa vào `--show-module-resolution` hoặc `ModuleLayer.boot()` để kết luận trên **lần chạy cụ thể**.
+you cannot assume the provider is always resolved simply because `mods` contains `com.example.resolver`. The actual set of resolved modules depends on root modules, `requires` edges, service binding mechanics, and how runtime images are built. Rely on `--show-module-resolution` or `ModuleLayer.boot()` to draw conclusions for a **specific run**.
 
-Để chủ động kiểm soát bản demo, dùng `--add-modules com.example.resolver`. Khi đóng gói runtime image bằng `jlink`, cần bảo đảm provider module được đưa vào image thông qua danh sách module phù hợp hoặc cơ chế service binding như `--bind-services`, rồi kiểm tra lại trong môi trường đích. Không coi một bản build thành công là bằng chứng provider sẽ xuất hiện trong mọi runtime.
+To explicitly control the demo, use `--add-modules com.example.resolver`. When building a runtime image with `jlink`, ensure the provider module is included in the image via an explicit module list or a service binding option such as `--bind-services`, then re-verify in the target environment. Never treat a successful build as proof that the provider will be present in every runtime.
 
-## 5. Kiểm tra và khắc phục lỗi thường gặp
+## 5. Checking and Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| `ModuleLayer.boot().findModule(...)` trả `false` | Module provider chưa được resolve. | Kiểm tra `--module-path`, thêm `--add-modules com.example.resolver` và xem `--show-module-resolution`. |
-| Báo `Module ... not found` | Sai tên module, sai vị trí output hoặc không có module hợp lệ trên module path. | Đối chiếu tên trong `module-info.java`, cấu trúc `mods` và lệnh `javac`. |
-| Provider module được resolve nhưng không có thông báo trong `get(...)` | Việc tra cứu chưa khởi tạo provider, provider khác được chọn hoặc resolver đã được khởi tạo trước đó. | Chạy trong JVM mới, gọi `InetAddress.getByName(...)` và kiểm tra các provider đang cùng tham gia runtime. |
-| Có thông báo từ provider nhưng kết quả phân giải không khác bình thường | Ví dụ đang ủy quyền qua `configuration.builtinResolver()`. | Đây là kết quả mong đợi; để thử hành vi tùy biến cần viết `InetAddressResolver` riêng và kiểm thử đầy đủ. |
-| Module biên dịch không thấy provider | Khai báo sai tên lớp hoặc lớp chưa kế thừa đúng `InetAddressResolverProvider`. | Đối chiếu `provides ... with` với package, class và chữ ký API chính xác. |
+| `ModuleLayer.boot().findModule(...)` returns `false` | Provider module was not resolved. | Check `--module-path`, add `--add-modules com.example.resolver`, and inspect `--show-module-resolution`. |
+| Reports `Module ... not found` | Wrong module name, wrong output location, or no valid module on module path. | Cross-check names in `module-info.java`, the `mods` layout, and the `javac` command. |
+| Provider module is resolved, yet no message from `get(...)` | Lookup has not initialized the provider yet, another provider was selected, or the resolver was initialized earlier. | Run in a fresh JVM, call `InetAddress.getByName(...)`, and inspect other providers active at runtime. |
+| Provider message appears, yet resolution results look unchanged | The example delegates via `configuration.builtinResolver()`. | This is expected; to test custom behavior, write a custom `InetAddressResolver` and test thoroughly. |
+| Module fails to compile provider declaration | Wrong class name declared or class does not properly extend `InetAddressResolverProvider`. | Verify `provides ... with` against the exact package, class, and API signature. |
 
-Trong ứng dụng thực tế, các lệnh chẩn đoán có thể được dùng kết hợp với test tích hợp khởi chạy một tiến trình JVM mới. Hãy tránh phụ thuộc vào thứ tự chọn provider khi có nhiều provider khả dụng, vì không nên giả định một thứ tự mà hợp đồng API không bảo đảm. Đồng thời, kết quả phân giải địa chỉ có thể chịu ảnh hưởng của cache; đừng dùng nhiều lần gọi `getByName(...)` trong cùng JVM để kết luận về việc thay đổi provider giữa chừng.
+In real applications, diagnostic commands can be combined with integration tests that launch a fresh JVM process. Avoid depending on provider selection order when multiple providers are available, as you must not assume an order not guaranteed by the API contract. Also, address resolution results can be affected by caching; do not use multiple `getByName(...)` calls in the same JVM to draw conclusions about swapping providers mid-run.
 
-## 6. Bài tập kiểm chứng
+## 6. Verification Exercises
 
-1. Chạy đúng ví dụ với `--add-modules` và chụp lại hai bằng chứng: module đã resolve (`true`) và thông báo trong `get(...)`.
-2. Chạy lại trong một JVM mới mà bỏ `--add-modules`, quan sát `--show-module-resolution` và giá trị `findModule(...)`. Ghi nhận kết quả thực tế thay vì dự đoán mặc định của mọi JDK/cách đóng gói.
-3. Đổi tên module provider trong `module-info.java`, cập nhật `--add-modules`, biên dịch lại và giải thích vì sao **tên module** khác với tên của **lớp provider** sau `with`.
-4. Giải thích bằng lời vì sao `module com.example.app {}` hợp lệ dù ứng dụng gọi `InetAddress`, và vì sao không cần `exports com.example.resolver` để đăng ký provider này.
+1. Run the example with `--add-modules` and capture both pieces of evidence: the resolved module (`true`) and the message inside `get(...)`.
+2. Re-run in a fresh JVM without `--add-modules`, observing `--show-module-resolution` and the value of `findModule(...)`. Record the actual output rather than assuming defaults across all JDKs/packaging modes.
+3. Rename the provider module in `module-info.java`, update `--add-modules`, recompile, and explain why the **module name** is distinct from the **provider class** name after `with`.
+4. Explain in words why `module com.example.app {}` is valid even though the application calls `InetAddress`, and why `exports com.example.resolver` is not needed to register this provider.
 
-### Tự kiểm tra
+### Self-Check
 
-**Hỏi:** `provides ... with` có khiến mọi module trên module path được nạp ngay lập tức không?
+**Q:** Does `provides ... with` cause every module on the module path to be loaded immediately?
 
-**Đáp:** Không. Khai báo đăng ký triển khai dịch vụ trong module descriptor; module còn phải tham gia đồ thị phân giải phù hợp, và việc chọn/khởi tạo provider xảy ra theo cơ chế SPI lúc chạy.
+**A:** No. The declaration registers the service implementation in the module descriptor; the module must still participate in a suitable resolution graph, and provider selection/instantiation happens via the SPI mechanism at runtime.
 
-**Hỏi:** Có thể dùng `findModule(...) == true` để khẳng định `get(Configuration)` đã được gọi không?
+**Q:** Can `findModule(...) == true` be used to confirm that `get(Configuration)` was called?
 
-**Đáp:** Không. `findModule(...)` xác nhận module có trong boot layer. Thông báo hoặc hành vi thực tế của provider mới cung cấp bằng chứng nó được kích hoạt.
+**A:** No. `findModule(...)` confirms the module is present in the boot layer. A log message or actual behavior from the provider gives evidence that it was activated.
 
-**Hỏi:** Tại sao ví dụ trả về `configuration.builtinResolver()`?
+**Q:** Why does the example return `configuration.builtinResolver()`?
 
-**Đáp:** Để tập trung vào đăng ký và resolution của named module trên JDK hiện đại, đồng thời giữ nguyên cơ chế phân giải địa chỉ của JDK trong ví dụ. Đây là điểm xuất phát trước khi tự triển khai `lookupByName(...)` và `lookupByAddress(...)`.
+**A:** To focus on named-module registration and resolution on modern JDKs while preserving the JDK's address resolution mechanism in the example. It serves as a starting point before implementing `lookupByName(...)` and `lookupByAddress(...)` yourself.
 
-## Tài liệu tham khảo
+## References
 
 - JEP 418 — *Internet-Address Resolution SPI* (Java 18): https://openjdk.org/jeps/418
 - Java SE API — `java.net.spi.InetAddressResolverProvider`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html
-- Java Platform Module System — chỉ thị `provides`, `uses` và module resolution: https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7
+- Java Platform Module System — `provides`, `uses`, and module resolution: https://docs.oracle.com/en/java/javase/specs/jls/se25/html/jls-7.html#jls-7.7

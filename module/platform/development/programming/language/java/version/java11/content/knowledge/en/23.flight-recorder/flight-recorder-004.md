@@ -1,34 +1,34 @@
-# Bắt đầu bản ghi JDK Flight Recorder bằng cấu hình launcher (Java 11+)
+# Starting JDK Flight Recorder via Launcher Options (Java 11+)
 
-## 1. Bài toán: ghi nhận JVM ngay từ lúc ứng dụng khởi động
+## 1. The Problem: Capturing JVM Activity Right From Startup
 
-Khi một dịch vụ Java gặp vấn đề chỉ xảy ra lúc khởi động — thời gian warm-up dài, tranh chấp khóa, class loading, cấp phát nhiều đối tượng, garbage collection hoặc một thao tác chậm trước khi monitoring kịp kết nối — việc đợi ứng dụng chạy ổn định rồi mới bật profiler có thể làm mất dấu sự kiện cần quan sát.
+When a Java service hits issues that only happen during startup—long warm-up times, lock contention, class loading, heavy object allocation, garbage collection, or a slow operation before monitoring can attach—waiting for the application to stabilize before enabling a profiler can miss the events you need to observe.
 
-**JDK Flight Recorder (JFR)** là cơ chế ghi lại **các sự kiện (events)** từ JVM, JDK và ứng dụng với chi phí tương đối thấp. JFR là một phần của OpenJDK/JDK hiện đại; nó được đưa vào OpenJDK ở **Java 11** (JEP 328). Cách khởi động bản ghi **ngay từ Java launcher** là truyền tùy chọn JVM:
+**JDK Flight Recorder (JFR)** is a mechanism for recording **events** from the JVM, JDK, and application at relatively low overhead. JFR is part of OpenJDK/modern JDKs; it was contributed to OpenJDK in **Java 11** (JEP 328). The way to start a recording **right from the Java launcher** is to pass the JVM option:
 
 ~~~text
--XX:StartFlightRecording=tham_số=giá_trị,tham_số=giá_trị,...
+-XX:StartFlightRecording=param=value,param=value,...
 ~~~
 
-Dấu hiệu cần nhớ: **tùy chọn phải được đưa cho JVM trước tên main class, trước `-jar` hoặc trước `-m`**. Đây là tùy chọn của **Java HotSpot JVM**, không phải tham số truyền vào `String[] args` của `main`.
+Rule of thumb: **the option must be passed to the JVM before the main class name, before `-jar`, or before `-m`**. It is a **Java HotSpot JVM** option, not an argument passed into `main`'s `String[] args`.
 
-Ví dụ tổng quát:
+General example:
 
 ~~~bash
 java -XX:StartFlightRecording=name=startup,settings=profile,duration=30s,filename=startup.jfr -jar app.jar
 ~~~
 
-Lệnh trên **khởi động JVM cùng một recording** tên `startup`; dùng cấu hình sự kiện `profile`, tự ngừng sau khoảng 30 giây và ghi kết quả vào `startup.jfr`. Nó giả định `app.jar` là executable JAR hợp lệ, JVM tồn tại đủ lâu để recording chạy, và thư mục đích cho phép ghi. Nếu ứng dụng chấm dứt trước thời hạn mà không có `dumponexit`, **đừng mặc nhiên kỳ vọng sẽ có tệp hoàn chỉnh**.
+That command **starts the JVM alongside a recording** named `startup` using the `profile` event configuration, automatically stopping after about 30 seconds and writing the result to `startup.jfr`. It assumes `app.jar` is a valid executable JAR, the JVM stays alive long enough for the recording to run, and the target directory is writable. If the app exits early without `dumponexit`, **do not expect a complete file**.
 
-### Tại sao nói “JDK Flight Recorder”, không phải profiler bên ngoài?
+### Why Say "JDK Flight Recorder" Rather Than an External Profiler?
 
-JFR tạo các bản ghi về hoạt động runtime (GC, thread, I/O, CPU samples, JVM events...) và các sự kiện tùy chỉnh được ứng dụng phát ra. Nó là **event recorder tích hợp trong JVM**, không cần tự thêm Java agent và không tự động là một **heap dump** hay “log toàn bộ method calls”.
+JFR produces recordings of runtime activity (GC, threads, I/O, CPU samples, JVM events...) plus custom events emitted by the application. It is a **JVM built-in event recorder**, requiring no separate Java agent and is neither a **heap dump** nor a "log of every single method call."
 
-Từ Java 11, JFR được cung cấp cho việc dùng production mà không cần dựa vào cơ chế bật commercial features cũ. **Không hướng dẫn dùng `-XX:+UnlockCommercialFeatures` hoặc `-XX:+FlightRecorder` như điều kiện bắt buộc để khởi động JFR.** Cách hiện hành là `-XX:StartFlightRecording`, `jcmd JFR.start` khi cần ghi sau lúc startup, hoặc API `jdk.jfr` cho ứng dụng chuyên biệt.
+Since Java 11, JFR is available for production use without relying on old commercial-feature unlock mechanisms. **Do not instruct using `-XX:+UnlockCommercialFeatures` or `-XX:+FlightRecorder` as prerequisites to start JFR.** The current approaches are `-XX:StartFlightRecording`, `jcmd JFR.start` after startup, or the `jdk.jfr` API for specialized applications.
 
-## 2. Quan hệ giữa launcher, JVM, recording và tệp `.jfr`
+## 2. Relationship Between Launcher, JVM, Recording, and `.jfr` File
 
-Một bản ghi JFR có **vòng đời riêng**: được cấu hình, có thể bị delay, đang chạy, dừng hoặc dump dữ liệu ra file. JVM có thể có nhiều recording độc lập. Khi truyền `-XX:StartFlightRecording`, launcher yêu cầu JVM **tạo/start recording khi quá trình khởi động diễn ra**, không cần code gọi `Recording.start()` trong ứng dụng.
+A JFR recording has **its own lifecycle**: configured, optionally delayed, running, stopped, or dumped to a file. A JVM can have multiple independent recordings. When `-XX:StartFlightRecording` is passed, the launcher asks the JVM to **create/start the recording during startup**, without application code calling `Recording.start()`.
 
 ~~~text
 Terminal / Service manager / Container
@@ -42,189 +42,189 @@ Terminal / Service manager / Container
                |
                +--> JDK Flight Recorder
                |       |
-               |       +--> cấu hình .jfc: những event nào được ghi?
-               |       +--> buffer và repository tạm (khi cấu hình disk)
-               |       +--> recording: tên, duration, delay, giới hạn dữ liệu
-               |       +--> dump/stop --> startup.jfr (file nhị phân)
+               |       +--> .jfc config: which events get recorded?
+               |       +--> buffers and temporary repository (when disk enabled)
+               |       +--> recording: name, duration, delay, data limits
+               |       +--> dump/stop --> startup.jfr (binary file)
                |
-               +--> main(...) của ứng dụng
+               +--> application main(...)
                        |
-                       +--> công việc JVM và application events
+                       +--> JVM work and application events
 ~~~
 
-**Phân biệt hai file/thư mục:**
+**Distinguish two file/directory concepts:**
 
-- **JFR repository:** nơi lưu các chunk dữ liệu **tạm** trong quá trình ghi, khi recording dùng disk.
-- **`filename=...`:** tên file đầu ra `.jfr` khi recording được dump/stop theo chính sách. Đây **không phải** tên một log text được ghi nối thêm từng dòng trong suốt quá trình chạy.
+- **JFR repository:** where **temporary** data chunks are stored during recording when disk mode is enabled.
+- **`filename=...`:** output `.jfr` file written when the recording is dumped/stopped per policy. It is **not** a text log appended line by line while the app runs.
 
-Vì vậy khi dùng `dumponexit=true`, bạn thường không thấy file đích có nội dung đầy đủ **cho đến khi JVM thoát có kiểm soát**. Khi dùng `duration=...`, file được ghi lúc recording tự kết thúc; khi muốn lấy dữ liệu trong lúc recording còn chạy, dùng `jcmd <pid> JFR.dump ...`.
+Therefore, with `dumponexit=true`, you normally will not see complete contents in the destination file **until the JVM exits cleanly**. With `duration=...`, the file is written when the recording finishes; to extract data while the recording is still running, use `jcmd <pid> JFR.dump ...`.
 
-JFR file là **binary format**. Dùng `jfr summary`, `jfr print`, `jdk.jfr.consumer` hoặc công cụ như **JDK Mission Control** để đọc, không mở và chỉnh sửa như text log.
+A JFR file is a **binary format**. Use `jfr summary`, `jfr print`, `jdk.jfr.consumer`, or tools like **JDK Mission Control** to read it; do not open or edit it as a text log.
 
-## 3. Cú pháp launcher chính xác
+## 3. Exact Launcher Syntax
 
-### 3.1. Đặt `-XX:StartFlightRecording` ở vị trí nào?
+### 3.1. Where to Place `-XX:StartFlightRecording`?
 
-Với class trên classpath:
+With classes on the classpath:
 
 ~~~bash
 java -XX:StartFlightRecording=name=boot,settings=default,dumponexit=true,filename=boot.jfr -cp out com.example.Main
 ~~~
 
-Với executable JAR:
+With an executable JAR:
 
 ~~~bash
 java -XX:StartFlightRecording=name=boot,settings=default,dumponexit=true,filename=boot.jfr -jar app.jar
 ~~~
 
-Với module có entry point:
+With a module entry point:
 
 ~~~bash
 java -XX:StartFlightRecording=name=boot,settings=default,dumponexit=true,filename=boot.jfr -m com.example.app/com.example.Main
 ~~~
 
-Đây là **ba lệnh minh họa cho ba cách launch khác nhau**, không phải ba lệnh phải chạy nối tiếp. Chúng giả định class/JAR/module thực sự tồn tại.
+These are **three illustrative commands for three launch modes**, not three commands to run sequentially. They assume the class/JAR/module actually exists.
 
-### 3.2. Vị trí sai dễ gây nhầm lẫn
+### 3.2. Common Placement Mistake
 
 ~~~bash
 java -jar app.jar -XX:StartFlightRecording=name=boot
 ~~~
 
-**Phản ví dụ:** tùy chọn nằm **sau `app.jar`**. Java launcher chuyển các token phía sau JAR thành **application arguments**, không coi chúng là JVM options. Kết quả: app có thể nhìn thấy chuỗi `-XX:StartFlightRecording=...` trong `args` nhưng JFR **không được kích hoạt theo ý định**.
+**Anti-example:** the option sits **after `app.jar`**. The Java launcher passes tokens after the JAR as **application arguments**, not JVM options. As a result, the app receives `-XX:StartFlightRecording=...` inside `args` and JFR **is not activated as intended**.
 
-Một điểm tương tự là khác biệt giữa `JAVA_OPTS`/`JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS` và đối số trực tiếp: các biến môi trường chỉ có hiệu lực nếu launcher hoặc wrapper nhận chúng đúng cách. Đặc biệt, **`JAVA_OPTS` không phải biến JVM tự động hiểu trong mọi môi trường**; nhiều shell scripts/wrappers tự đọc nó, nhiều ứng dụng thì không. Luôn kiểm lệnh Java cuối cùng thực chạy trong container/service manager.
+A related trap is the difference between `JAVA_OPTS`/`JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS` and direct arguments: environment variables only take effect if the launcher or wrapper reads them properly. Specifically, **`JAVA_OPTS` is not automatically recognized by the JVM itself everywhere**; many wrapper scripts read it, while many invocations do not. Always verify the actual final Java command line inside your container or service manager.
 
-### 3.3. Dấu `=` và dấu phẩy
+### 3.3. Equals Signs and Commas
 
-Dạng được dùng trong ví dụ:
+Format used in examples:
 
 ~~~text
 -XX:StartFlightRecording=name=myrecording,settings=profile,delay=10s,duration=60s,filename=recordings/startup.jfr
 ~~~
 
-- Một `-XX:StartFlightRecording=...` chứa nhiều cặp `key=value`.
-- Các cặp được **phân cách bằng dấu phẩy**, không phải dấu cách.
-- Đơn vị thời gian phổ biến: `s` (giây), `m` (phút), `h` (giờ), `d` (ngày) theo tham số.
-- Dùng tên file/đường dẫn cụ thể và bảo đảm có quyền ghi.
-- Tùy chọn `-XX:StartFlightRecording` có mặt từ Java 11 và tiếp tục được hỗ trợ; một số JDK mới cũng hiển thị dạng phân cách dấu hai chấm `-XX:StartFlightRecording:...`. Để viết mã/launcher phải chạy Java 11, dùng dạng `=` đã được tài liệu JDK 11 mô tả và kiểm thử.
+- A single `-XX:StartFlightRecording=...` contains multiple `key=value` pairs.
+- Pairs are **comma-separated**, not space-separated.
+- Common time units: `s` (seconds), `m` (minutes), `h` (hours), `d` (days) depending on the parameter.
+- Specify a concrete filename/path and verify write permissions.
+- `-XX:StartFlightRecording` has been available since Java 11 and remains supported; newer JDKs also show a colon-separated form `-XX:StartFlightRecording:...`. For code/launchers targeting Java 11, use the `=` form documented and tested for JDK 11.
 
-**Đường dẫn có khoảng trắng:** quote **toàn bộ argument JVM** trong shell, không tách `filename=...` thành đối số riêng. Ví dụ trong PowerShell:
+**Paths with spaces:** quote the **entire JVM argument** in the shell; do not split `filename=...` into a separate argument. Example in PowerShell:
 
 ~~~powershell
 java "-XX:StartFlightRecording=name=boot,filename=C:\Program Data\jfr\boot.jfr,dumponexit=true,settings=default" -jar app.jar
 ~~~
 
-Lệnh này chỉ minh họa **cách quote**; cần tạo trước thư mục và cấp quyền tương ứng. Nếu đường dẫn có dấu phẩy, cần kiểm tra quy tắc escape/quoting của parser option JFR đang dùng, tránh mặc định đường dẫn nào cũng được phân tích đúng như một `filename`.
+This command only illustrates **quoting**; the directory must already exist with matching permissions. If a path contains commas, check the escaping/quoting rules of your JFR option parser rather than assuming every path parses cleanly as `filename`.
 
-## 4. Các tham số quan trọng nhất của `StartFlightRecording`
+## 4. Most Important Parameters of `StartFlightRecording`
 
-| Tham số | Chức năng | Cách suy nghĩ khi chọn |
+| Parameter | Purpose | How to Choose |
 | --- | --- | --- |
-| `name=<id>` | Đặt tên recording | Dễ quản lý bởi `jcmd JFR.check/dump/stop`, ví dụ `name=startup` |
-| `settings=default` | Sử dụng cấu hình `default.jfc` | Ít overhead, phù hợp ghi liên tục hoặc baseline |
-| `settings=profile` | Sử dụng cấu hình `profile.jfc` | Nhiều sự kiện/chi tiết hơn; dùng ngắn hạn để profiling |
-| `settings=<file.jfc>` | Dùng event-settings file tùy biến | Khi cần kiểm soát event, threshold, stacktrace hoặc sample rate |
-| `delay=10s` | Trì hoãn bắt đầu recording sau khi JVM khởi động | Tránh thời gian warm-up nếu mục tiêu nằm ở steady-state |
-| `duration=60s` | Tự dừng recording sau khoảng thời gian | Phù hợp capturing một cửa sổ thời gian hữu hạn |
-| `filename=path` | Đường dẫn file đầu ra lúc stop/dump | Phải có thư mục và quyền ghi; không tự là file log live |
-| `dumponexit=true` | Dump khi JVM shutdown có kiểm soát | Phù hợp chương trình ngắn hoặc rolling recording dài hạn cần dữ liệu lúc thoát |
-| `disk=true` | Ghi dữ liệu tạm xuống disk repository | Phù hợp recording dài và giới hạn retention trên disk |
-| `maxage=1h` | Giữ tối đa dữ liệu có tuổi 1 giờ ở vùng disk | Hữu ích với continuous rolling capture, yêu cầu `disk=true` |
-| `maxsize=128m` | Giới hạn kích thước dữ liệu được giữ trên disk | Chặn tăng dung lượng không giới hạn; yêu cầu `disk=true` |
-| `path-to-gc-roots=true` | Thu thập đường dẫn tới GC roots tại cuối recording | Tốn kém; chỉ bật khi phân tích leak có chủ đích |
+| `name=<id>` | Names the recording | Easy to manage via `jcmd JFR.check/dump/stop`, e.g., `name=startup` |
+| `settings=default` | Uses `default.jfc` configuration | Low overhead, suitable for continuous recording or baseline |
+| `settings=profile` | Uses `profile.jfc` configuration | More events/detail; use short-term for profiling |
+| `settings=<file.jfc>` | Uses a custom event-settings file | When fine control over events, thresholds, stacktraces, or sampling rate is needed |
+| `delay=10s` | Delays starting the recording after JVM launch | Skip warm-up if targeting steady-state behavior |
+| `duration=60s` | Auto-stops recording after the time span | Suitable for capturing a bounded time window |
+| `filename=path` | Output path on stop/dump | Directory must exist and be writable; not a live log file |
+| `dumponexit=true` | Dumps on clean JVM shutdown | Suits short programs or long rolling recordings needing exit data |
+| `disk=true` | Writes temporary data to disk repository | Suits long recordings and disk-backed retention limits |
+| `maxage=1h` | Retains at most 1 hour of data on disk | Useful for continuous rolling capture; requires `disk=true` |
+| `maxsize=128m` | Caps retained data size on disk | Prevents unbounded disk growth; requires `disk=true` |
+| `path-to-gc-roots=true` | Collects paths to GC roots at recording end | Expensive; enable intentionally only for leak analysis |
 
-### `settings=default` và `settings=profile`
+### `settings=default` and `settings=profile`
 
-JDK chứa hai cấu hình được cung cấp sẵn dưới `<JAVA_HOME>/lib/jfr`:
+The JDK ships two built-in configurations under `<JAVA_HOME>/lib/jfr`:
 
-- **`default.jfc`**: cân bằng dữ liệu và overhead, phù hợp recording chạy dài. Đây là lựa chọn mặc định khi không chỉ định `settings`.
-- **`profile.jfc`**: bật nhiều sự kiện/thông tin phục vụ phân tích sâu hơn, chi phí thường cao hơn, nên giới hạn thời gian và kiểm tra trong môi trường tải thật.
+- **`default.jfc`**: balances data and overhead for long-running recordings. This is the default when `settings` is omitted.
+- **`profile.jfc`**: enables more events/data for deeper analysis, typically with higher overhead; keep it time-bounded and test under realistic load.
 
-**Không gán một tỷ lệ overhead duy nhất cho mọi ứng dụng.** JFR được thiết kế rất nhẹ, nhưng chi phí phụ thuộc workload, số events, stacktraces, allocation rate, cài đặt ngưỡng và số recording. Một custom JFC bật nhiều sự kiện có thể tốn tài nguyên đáng kể.
+**Do not assign one fixed overhead percentage to every application.** JFR is built to be very lightweight, but cost depends on workload, event count, stacktraces, allocation rate, thresholds, and active recordings. A custom JFC enabling many events can consume substantial resources.
 
-**Không sửa trực tiếp `default.jfc`/`profile.jfc` của JDK.** Nếu cần cấu hình riêng, tạo bản sao hoặc dùng công cụ hỗ trợ chỉnh cấu hình, lưu vào thư mục cấu hình ứng dụng rồi truyền `settings=/path/to/my.jfc`. Điều này giúp deployment tái lập khi nâng JDK.
+**Do not modify the JDK's `default.jfc`/`profile.jfc` directly.** If you need custom settings, make a copy or use configuration tools, store it in your application config directory, and pass `settings=/path/to/my.jfc`. This keeps deployments reproducible across JDK upgrades.
 
-### `duration`, `delay` và `dumponexit`
+### `duration`, `delay`, and `dumponexit`
 
-Ba tham số có ý nghĩa khác nhau:
+These three parameters have distinct meanings:
 
 ~~~text
 JVM start ─── delay=10s ─── Recording start ─── duration=30s ─── Stop + dump
      |
-     └── nếu ứng dụng kết thúc sớm, recording có thể không kịp start/stop
+     └── if the app exits early, the recording may not start or finish in time
 ~~~
 
-- `delay` tính từ lúc launch tới thời điểm dự kiến bắt đầu recording.
-- `duration` giới hạn **thời gian recording**, không phải tổng thời gian chạy ứng dụng.
-- `dumponexit` là hành động khi JVM **thoát có kiểm soát** trong khi recording còn tồn tại; không bảo đảm xử lý `kill -9`, container bị OOM-kill, power failure hoặc crash nghiêm trọng.
-- Với `duration=...` và `filename=...`, recording có thể hoàn tất/ghi file trước khi ứng dụng thoát. Với chương trình rất ngắn, nên dùng `dumponexit=true` nếu muốn chắc có một dump khi shutdown chuẩn.
-- Với `delay`, nếu app kết thúc trước lúc delay hết, có thể chẳng có dữ liệu phù hợp để phân tích.
+- `delay` is measured from launch to the scheduled recording start time.
+- `duration` bounds **recording runtime**, not total application runtime.
+- `dumponexit` acts when the JVM **exits cleanly** while the recording still exists; it is not guaranteed on `kill -9`, container OOM-kill, power failure, or hard crash.
+- With `duration=...` and `filename=...`, the recording can finish and write the file before the app exits. For very short programs, use `dumponexit=true` to ensure a dump on normal shutdown.
+- With `delay`, if the app finishes before the delay expires, you may end up with no useful data to analyze.
 
-**Không nhầm `duration=60s` là “JVM sẽ dừng sau 60s”.** JVM/application tiếp tục chạy sau khi recording đã tự dừng nếu code còn hoạt động.
+**Do not mistake `duration=60s` for "the JVM will stop after 60s."** The JVM and application continue running after the recording stops if work remains.
 
-### `disk`, `maxage` và `maxsize`
+### `disk`, `maxage`, and `maxsize`
 
-Bản ghi chạy liên tục có thể tích lũy nhiều dữ liệu. Khi `disk=true`, JFR dùng repository để lưu các chunks tạm. `maxage` và `maxsize` giới hạn **lượng dữ liệu được giữ**, thông thường loại bỏ dữ liệu cũ khi vượt giới hạn để duy trì cửa sổ ghi gần nhất.
+Long-running recordings can accumulate significant data. With `disk=true`, JFR uses a repository to store temporary chunks. `maxage` and `maxsize` limit **how much data is retained**, typically evicting older chunks when limits are exceeded to preserve the latest window.
 
 ~~~bash
 java -XX:StartFlightRecording=name=rolling,settings=default,disk=true,maxage=1h,maxsize=128m,dumponexit=true,filename=rolling.jfr -jar app.jar
 ~~~
 
-**Minh họa production-like:** mỗi instance cần một đường dẫn riêng, phân quyền file và có chính sách retention/cleanup. Đây **không** là cơ chế đảm bảo file `rolling.jfr` luôn có trên disk khi JVM đang chạy; để lấy snapshot trước exit, dùng `JFR.dump`.
+**Production-like illustration:** each instance needs its own path, file permissions, and retention/cleanup policy. This does **not** ensure `rolling.jfr` is continuously present on disk while the JVM is running; to grab a snapshot before exit, use `JFR.dump`.
 
-Lưu ý `maxsize` phải đáp ứng ràng buộc tối thiểu của chunk size/`maxchunksize` trong JVM thực tế. Nếu chọn quá nhỏ, launcher có thể từ chối. Không cần tùy chỉnh `-XX:FlightRecorderOptions` trong bài tập cơ bản; đây là nhóm tùy chọn bổ sung để quản lý buffer/repository, không thay thế `StartFlightRecording`.
+Note that `maxsize` must satisfy the minimum chunk size/`maxchunksize` constraint of the actual JVM. Setting it too small may cause the launcher to reject it. You do not need to tune `-XX:FlightRecorderOptions` for basic exercises; those are extra options for buffer/repository management, not a replacement for `StartFlightRecording`.
 
-## 5. Ba kịch bản khởi động recording phổ biến
+## 5. Three Common Recording Startup Scenarios
 
-### Kịch bản A — ghi một khoảng thời gian có giới hạn
+### Scenario A — Capture a Bounded Time Window
 
-Muốn ghi 60 giây, bắt đầu sau 20 giây warm-up:
+To record for 60 seconds, starting after 20 seconds of warm-up:
 
 ~~~bash
 java -XX:StartFlightRecording=name=profile-start,settings=profile,delay=20s,duration=60s,disk=true,filename=recordings/startup-60s.jfr -jar app.jar
 ~~~
 
-Đây là **lệnh minh họa**: cần thư mục `recordings` tồn tại và app chạy ít nhất đến thời điểm recording kết thúc. Nếu dùng command line trong Windows, đổi slash/path theo cấu hình thực tế và quote chuỗi JVM option nếu đường dẫn có space.
+This is an **illustrative command**: the `recordings` directory must exist and the app must run at least until the recording ends. On Windows command lines, adjust slashes/paths accordingly and quote the JVM option string if the path contains spaces.
 
-Khi app vẫn chạy sau 80 giây, recording đã stop và file cuối đã được ghi, JVM **không bị tự dừng**. Nếu muốn snapshot sớm hơn, dùng `jcmd` để dump.
+If the app keeps running past 80 seconds, the recording stops and writes the final file; the JVM **does not shut down**. To get a snapshot earlier, use `jcmd` to dump.
 
-### Kịch bản B — ghi từ startup cho đến shutdown
+### Scenario B — Record From Startup Until Shutdown
 
-Muốn quan sát cả vòng đời chương trình ngắn:
+To observe the full lifecycle of a short-lived program:
 
 ~~~bash
 java -XX:StartFlightRecording=name=boot,settings=profile,disk=true,dumponexit=true,filename=recordings/boot.jfr -jar app.jar
 ~~~
 
-Dùng `dumponexit=true` giúp lưu bản ghi khi JVM thoát bình thường/trong luồng shutdown có xử lý. Không nên dùng duy nhất tùy chọn này khi cần dữ liệu **dù tiến trình bị kill -9/crash**; hãy có giải pháp dump định kỳ, rolling repository và cơ chế thu thập file phù hợp.
+`dumponexit=true` saves the recording when the JVM exits normally or through a handled shutdown flow. Do not rely solely on this option when data is needed **even if the process is `kill -9`'d or crashes**; pair it with periodic dumps, a rolling repository, and an external collection mechanism.
 
-### Kịch bản C — rolling recording chạy lâu, chỉ lấy khi gặp sự cố
+### Scenario C — Long-Running Rolling Recording, Dumped Only on Incident
 
 ~~~bash
 java -XX:StartFlightRecording=name=rolling,settings=default,disk=true,maxage=2h,maxsize=256m -jar app.jar
 ~~~
 
-Sau khi JVM chạy, lấy snapshot bằng:
+Once the JVM is running, grab a snapshot using:
 
 ~~~bash
 jcmd <PID> JFR.check
 jcmd <PID> JFR.dump name=rolling filename=recordings/incident.jfr
 ~~~
 
-**`<PID>` trong hai lệnh trên là placeholder hướng dẫn**, thay bằng PID số của tiến trình Java thực tế; không copy nguyên `<PID>` vào shell vì nó có ý nghĩa đặc biệt trong nhiều shell. Lệnh `JFR.dump` lấy snapshot recording hiện tại **mà không nhất thiết dừng recording**. Kiểm tra output của `jcmd` để xác nhận đường dẫn file thực tế và quyền ghi.
+**`<PID>` in those two commands is a documentation placeholder**; replace it with the numeric PID of the live Java process—do not paste literal `<PID>` into a shell where `<` and `>` mean redirection. `JFR.dump` captures a snapshot of the active recording **without stopping it**. Check `jcmd` output to verify the real output path and write permissions.
 
-Phải chạy `jcmd` trên **cùng máy/namespace tiến trình phù hợp** với JVM, với quyền attach thích hợp (thường cùng user). Container, sandbox, process isolation và policy JVM có thể giới hạn việc attach; không nên thiết kế quy trình bắt buộc attach từ bên ngoài nếu production không cho phép.
+`jcmd` must run on **the same machine/appropriate process namespace** as the JVM with proper attach permissions (usually the same user). Containers, sandboxes, process isolation, and JVM policies may restrict attach; do not design workflows requiring external attach if production disallows it.
 
-## 6. Ví dụ Java 11 chạy được để chứng minh launcher thật sự bắt đầu recording
+## 6. Runnable Java 11 Example Proving the Launcher Actually Starts the Recording
 
-Dưới đây là chương trình chạy hơn 3 giây, **không dùng API để tự start JFR**. Nó chỉ:
+Below is a program that runs for over 3 seconds **without using any API to start JFR itself**. It only:
 
-1. Kiểm tra hiện có recording object nào đã được launcher cấu hình thông qua `FlightRecorder.getFlightRecorder().getRecordings()`.
-2. Tạo **8 application events** tên `demo.StartupPulse` bằng API `jdk.jfr.Event` của Java 11.
-3. In hai dòng đơn giản để bạn có thể kiểm định chính xác, độc lập với log của JVM.
+1. Checks whether a recording object was configured by the launcher via `FlightRecorder.getFlightRecorder().getRecordings()`.
+2. Emits **8 application events** named `demo.StartupPulse` using the Java 11 `jdk.jfr.Event` API.
+3. Prints two simple lines you can verify cleanly, independent of JVM logs.
 
-**Lưu ý:** `getRecordings()` có thể bao gồm recording **đang được lên lịch với delay**, chưa thực sự bắt đầu thu sự kiện. Dòng `recordingPresent=true` chứng minh có recording được đăng ký trong JVM, **không** chứng minh mọi sự kiện đã được ghi vào file; phải dùng `jfr summary/print` để xác minh.
+**Note:** `getRecordings()` may include a recording **scheduled with a delay** that has not started capturing events yet. The line `recordingPresent=true` proves a recording is registered in the JVM, **not** that every event was written to file; verify with `jfr summary/print`.
 
 ### File `LauncherRecordingDemo.java`
 
@@ -258,67 +258,67 @@ public class LauncherRecordingDemo {
 }
 ~~~
 
-**Code này biên dịch bằng Java 11.** `@Name` đặt tên event dùng trong `jfr print --events ...`; `@Label` và `@Category` cung cấp metadata phục vụ phân tích. `pulse.begin()`/`pulse.commit()` xác định khoảng thời gian của event. Mỗi vòng lặp đợi khoảng 450 ms, tổng 8 vòng lặp là khoảng 3,6 giây cộng overhead runtime.
+**This code compiles on Java 11.** `@Name` sets the event name for `jfr print --events ...`; `@Label` and `@Category` supply analysis metadata. `pulse.begin()`/`pulse.commit()` bracket the event's duration. Each loop iteration waits roughly 450 ms, totaling ~3.6 seconds across 8 iterations plus runtime overhead.
 
-Không in secret, token hoặc nội dung dữ liệu người dùng trong custom event. Các event trong bản ghi có thể chứa thông tin chẩn đoán nhạy cảm, ví dụ thread names, file paths, method names và stacktraces.
+Do not put secrets, tokens, or user data payloads in custom events. Recorded events can contain sensitive diagnostic info such as thread names, file paths, method names, and stacktraces.
 
-### Biên dịch
+### Compile
 
 ~~~bash
 javac --release 11 LauncherRecordingDemo.java
 ~~~
 
-Dùng JDK 11 trở lên có module `jdk.jfr`. Với các JDK thông thường, module này sẵn có và nằm trong tập module được cung cấp cho ứng dụng. Nếu chạy với custom `jlink` runtime image, cần bảo đảm module JFR và công cụ phân tích được đưa vào image thích hợp; không suy rằng mọi tối giản image có `jfr` binary.
+Use JDK 11+ containing the `jdk.jfr` module. On standard JDKs, this module is built in and included in the default module set. If running on a custom `jlink` runtime image, make sure JFR and analysis tools are included appropriately; do not assume every minimal image includes the `jfr` binary.
 
-### Chạy thử 1 — tự dump khi JVM thoát
+### Test Run 1 — Auto-Dump on JVM Exit
 
 ~~~bash
 java -XX:StartFlightRecording=name=boot,settings=profile,disk=true,dumponexit=true,filename=boot.jfr LauncherRecordingDemo
 ~~~
 
-Khi JVM thoát có kiểm soát, kiểm:
+After clean JVM exit, inspect:
 
 ~~~bash
 jfr summary boot.jfr
 jfr print --events demo.StartupPulse boot.jfr
 ~~~
 
-**Hai dòng stdout do chương trình Java in, đã kiểm chứng với JDK 24 sau khi dùng `javac --release 11`:**
+**Two stdout lines printed by the Java program, verified on JDK 24 after compiling with `javac --release 11`:**
 
 ~~~text
 recordingPresent=true
 pulsesEmitted=8
 ~~~
 
-**JFR launcher cũng có thể in log `[info][jfr,startup]`**, bao gồm PID, tên recording và hướng dẫn dùng `jcmd`. Các dòng đó **không nằm trong hai dòng stdout do ứng dụng chủ động in**; chúng có thể thay đổi theo phiên bản JDK, OS và cấu hình logging.
+**The JFR launcher may also log `[info][jfr,startup]` lines**, showing the PID, recording name, and `jcmd` instructions. Those lines **are not part of the two stdout lines printed by the application** and may vary by JDK version, OS, and logging configuration.
 
-Trong lần test, file `boot.jfr` được tạo thành công và `jfr summary` liệt kê **`demo.StartupPulse` với 8 sự kiện**. Đây là kết quả được quan sát trong môi trường test **không phải bảo đảm số lượng event luôn bằng 8 nếu đổi cấu hình/timeout**.
+In our test run, `boot.jfr` was created successfully and `jfr summary` listed **`demo.StartupPulse` with 8 events**. That is an observed result in the test environment, **not a guarantee that the count is always 8 if you change settings or timeouts**.
 
-### Chạy thử 2 — delay và duration
+### Test Run 2 — `delay` and `duration`
 
 ~~~bash
 java -XX:StartFlightRecording=name=timed,settings=profile,disk=true,delay=1s,duration=2s,filename=timed.jfr LauncherRecordingDemo
 ~~~
 
-Chương trình vẫn in:
+The program still prints:
 
 ~~~text
 recordingPresent=true
 pulsesEmitted=8
 ~~~
 
-Nhưng vì recording chỉ bắt đầu **sau khoảng 1 giây** và kéo dài **khoảng 2 giây**, file `timed.jfr` **không nhất thiết chứa cả tám** `StartupPulse`. Trong môi trường kiểm thử JDK 24, `jfr summary timed.jfr` tìm thấy **4 sự kiện** `demo.StartupPulse`. Đây là **kết quả quan sát, không phải con số bắt buộc**: compiler, JVM, scheduler, thời gian khởi tạo JFR và thời điểm commit event có thể làm kết quả khác nhau.
+However, because the recording starts **after about 1 second** and runs for **about 2 seconds**, `timed.jfr` **will not necessarily contain all eight** `StartupPulse` events. In the JDK 24 test environment, `jfr summary timed.jfr` found **4 `demo.StartupPulse` events**. That is an **observed value, not a fixed requirement**: compiler, JVM, scheduler, JFR initialization time, and commit timing can change the exact count.
 
 ~~~bash
 jfr summary timed.jfr
 jfr print --events demo.StartupPulse timed.jfr
 ~~~
 
-**Tiêu chí PASS:** file `timed.jfr` tồn tại sau thời hạn ghi, `jfr summary` đọc được, và trong môi trường test không quá tải có các sự kiện tương ứng thời gian recording đã bật. Không assert đúng 4 events cho mọi lần chạy trên mọi JDK.
+**PASS criteria:** `timed.jfr` exists after the recording window, `jfr summary` reads it cleanly, and on an unloaded test machine it contains events from the active recording window. Do not hardcode an assertion for exactly 4 events across every run or JDK.
 
-### Đọc phần nội dung của một event
+### Reading Part of an Event's Contents
 
-`jfr print --events demo.StartupPulse timed.jfr` có thể trả định dạng tương tự (đã rút gọn, không phải output đầy đủ):
+`jfr print --events demo.StartupPulse timed.jfr` can produce output similar to (abbreviated, not full output):
 
 ~~~text
 demo.StartupPulse {
@@ -329,235 +329,235 @@ demo.StartupPulse {
 }
 ~~~
 
-Các timestamp, Java thread IDs và stack trace line numbers có thể khác. Với câu hỏi “launcher có bật recording không?”, **tệp có thể đọc được và sự kiện xuất hiện** là bằng chứng tốt hơn chỉ nhìn vào flag được truyền.
+Timestamps, Java thread IDs, and stack trace line numbers will differ. To answer "did the launcher enable the recording?", **a readable file with the expected events present** is stronger proof than just seeing the flag passed.
 
-## 7. Đọc và đánh giá bản ghi sau khi tạo file
+## 7. Reading and Evaluating Recordings After File Creation
 
-JDK có công cụ **`jfr`** để xử lý offline recording file:
+The JDK provides the **`jfr`** tool for reading recording files offline:
 
-| Lệnh | Chức năng | Khi dùng |
+| Command | Purpose | When to Use |
 | --- | --- | --- |
-| `jfr summary recording.jfr` | Thống kê số lượng events và kích thước dữ liệu | Xác minh file hợp lệ, xem danh sách event types |
-| `jfr print recording.jfr` | In tất cả event data dạng text | Chỉ dùng khi file nhỏ; output có thể rất dài |
-| `jfr print --events demo.StartupPulse recording.jfr` | Lọc event theo tên | Xem custom events cụ thể |
-| `jfr print --events jdk.CPULoad recording.jfr` | Lọc một event type của JVM nếu file có | Phân tích CPU load với sự kiện đã được bật |
-| `jfr metadata recording.jfr` | Xem thông tin event types | Khi chưa biết fields/metadata của event |
-| JDK Mission Control (JMC) | Phân tích/visualize event timeline, GC, threads, hotspots | Khi cần phân tích chuyên sâu |
+| `jfr summary recording.jfr` | Summarizes event counts and data sizes | Verify valid file, list event types |
+| `jfr print recording.jfr` | Prints all event data as text | Only for small files; output can be huge |
+| `jfr print --events demo.StartupPulse recording.jfr` | Filters events by name | Inspect specific custom events |
+| `jfr print --events jdk.CPULoad recording.jfr` | Filters a JVM event type if present | Inspect CPU load when event was enabled |
+| `jfr metadata recording.jfr` | Displays event type schemas | When event fields/metadata are unknown |
+| JDK Mission Control (JMC) | Visualizes event timeline, GC, threads, hotspots | When deep interactive analysis is needed |
 
-**`jfr` là công cụ đọc file, không tự start một recording trong JVM đang chạy**. Để bắt đầu recording khi JVM chưa chạy, dùng **launcher** như đề bài. Với JVM đang chạy, dùng **`jcmd JFR.start`** nếu có quyền. Đừng nhầm tên hai công cụ.
+**`jfr` is a file reader; it does not start a recording in a running JVM.** To start a recording at launch, use the **launcher** as covered here. For an already running JVM, use **`jcmd JFR.start`** if permitted. Do not confuse the two tools.
 
-`jfr summary` không bảo đảm mọi loại event đều có dữ liệu: điều đó phụ thuộc `settings`, thời gian recording, sampling thresholds và tải ứng dụng. Ví dụ một sự kiện GC có thể hoàn toàn không xuất hiện nếu app không có GC trong khoảng đã ghi.
+`jfr summary` does not guarantee every event type has data: that depends on `settings`, recording duration, sampling thresholds, and workload. For example, GC events may be completely absent if no GC occurred during the captured window.
 
-### File không có trong thư mục hiện tại?
+### File Missing From Current Directory?
 
-Hãy kiểm:
+Check:
 
-1. Command thực sự gọi `java -XX:StartFlightRecording=...` **trước** `-jar`/main class.
-2. JVM đã chạy đủ lâu so với `delay` và `duration`.
-3. `dumponexit=true` đã có nếu dựa vào việc dump khi shutdown.
-4. Đường dẫn `filename` là tương đối so với **working directory của process**, không phải thư mục source file hoặc JAR.
-5. Directory tồn tại, JVM user có quyền ghi và còn dung lượng.
-6. JVM có thể ghi repository hoặc bị policy về disk quota/permissions giới hạn.
-7. Không có nhiều tiến trình cùng ghi đè một tên file, và file đã được dump vào nơi khác.
-8. File thật sự là `.jfr` hợp lệ: dùng `jfr summary` để kiểm.
+1. The command actually placed `java -XX:StartFlightRecording=...` **before** `-jar`/main class.
+2. The JVM ran long enough relative to `delay` and `duration`.
+3. `dumponexit=true` was set if relying on shutdown dumping.
+4. Relative `filename` paths resolve against the **process working directory**, not the source file or JAR directory.
+5. The directory exists, the JVM user has write permission, and disk space is available.
+6. The JVM can write the repository without hitting disk quota/permission restrictions.
+7. Multiple processes are not overwriting the same filename, and the file was not dumped elsewhere.
+8. The file is truly a valid `.jfr`: verify with `jfr summary`.
 
-Không có file ở đường dẫn dự kiến **không tự chứng minh JFR không ghi bất kỳ event nào**; có thể recording còn đang chạy trong repository tạm, hoặc `filename`/working directory khác. Cần phân biệt recording active với file đã được dump.
+Not seeing a file at the expected path **does not prove JFR recorded zero events**; the recording might still be running in the temporary repository, or `filename`/working directory might differ. Distinguish an active recording from a dumped file.
 
-## 8. Kiểm recording đang chạy bằng `jcmd`
+## 8. Inspecting Running Recordings with `jcmd`
 
-Sau khi một JVM được launch với recording `name=rolling`:
+After launching a JVM with `name=rolling`:
 
 ~~~bash
 jcmd 12345 JFR.check
 jcmd 12345 JFR.dump name=rolling filename=incident.jfr
 ~~~
 
-**`12345` là PID ví dụ**, phải thay bằng PID Java đúng. `JFR.check` giúp thấy recording đang chạy hoặc đang được lên lịch cùng thông tin cấu hình; `JFR.dump` ghi snapshot từ recording hiện có. `JFR.dump` **không phải `JFR.stop`**: dump thường không tự dừng recording đang chạy.
+**`12345` is an example PID**; replace it with the real Java PID. `JFR.check` lists running or scheduled recordings with configuration details; `JFR.dump` writes a snapshot from an existing recording. `JFR.dump` **is not `JFR.stop`**: dumping does not automatically stop a running recording.
 
-Khi muốn dừng recording có tên:
+To stop a named recording:
 
 ~~~bash
 jcmd 12345 JFR.stop name=rolling
 ~~~
 
-Và khi JVM đã chạy **không có launcher JFR** mà bạn muốn bắt đầu mới:
+And when a JVM is already running **without launcher JFR** and you want to start a new recording:
 
 ~~~bash
 jcmd 12345 JFR.start name=on-demand settings=profile duration=60s filename=on-demand.jfr
 ~~~
 
-Các lệnh là **mẫu vận hành**, cần PID có thật, quyền attach và thư mục ghi phù hợp. Cần quan sát text kết quả của `jcmd` để biết tên/id recording thật sự; không tự giả định `name=...` trong command khác với tên đang chạy mà không kiểm.
+These are **operational templates** requiring a real PID, attach permissions, and a writable directory. Read `jcmd`'s output text to confirm the actual recording name/ID; do not assume `name=...` matches without checking.
 
-### Launcher recording và jcmd recording khác gì?
+### Launcher Recording vs. `jcmd` Recording
 
-| Tình huống | Cách làm | Đặc điểm |
+| Situation | Approach | Characteristics |
 | --- | --- | --- |
-| Cần dữ liệu ngay từ quá trình startup | `-XX:StartFlightRecording=...` | Không đợi attach, hoạt động ngay theo launch config |
-| JVM đã chạy và cần chẩn đoán mới | `jcmd <pid> JFR.start ...` | Có thể bỏ lỡ sự kiện trước lúc attach |
-| Cần xác nhận recording còn tồn tại | `jcmd <pid> JFR.check` | Kiểm trạng thái |
-| Cần snapshot mà không dừng recording | `jcmd <pid> JFR.dump ...` | Tạo file để phân tích |
-| Muốn dừng một recording | `jcmd <pid> JFR.stop name=...` | Kết thúc recording theo command |
-| Đã có file và cần xem thống kê | `jfr summary file.jfr` | Không cần attach JVM |
+| Need data right from startup | `-XX:StartFlightRecording=...` | No attach delay, active per launch config |
+| JVM already running, need fresh diagnostics | `jcmd <pid> JFR.start ...` | May miss events that happened before attach |
+| Need to confirm a recording is still active | `jcmd <pid> JFR.check` | Checks status |
+| Need a snapshot without stopping | `jcmd <pid> JFR.dump ...` | Creates a file for analysis |
+| Want to stop a recording | `jcmd <pid> JFR.stop name=...` | Ends the recording via command |
+| Already have a file, need statistics | `jfr summary file.jfr` | No JVM attach required |
 
-Tùy JVM/cấu hình, attach có thể bị tắt hoặc giới hạn bởi OS/container. Không coi `jcmd` là cơ chế có thể chạy từ bất kỳ máy nào đến mọi tiến trình Java. Với JFR launcher, bạn có thể cấu hình trước việc ghi dữ liệu ngay cả khi attach từ bên ngoài không được phép.
+Depending on JVM/configuration, attach may be disabled or restricted by the OS/container. Do not treat `jcmd` as universally usable from any host against any Java process. With launcher JFR, you can pre-configure capture even when external attach is disallowed.
 
-## 9. Chọn cấu hình khi vận hành thật
+## 9. Choosing Configurations in Real Operations
 
-### Phân tích ngắn: ưu tiên `profile` với duration
+### Short Analysis: Prefer `profile` with `duration`
 
-Khi điều tra một đoạn ứng dụng cụ thể:
+When investigating a specific phase:
 
 ~~~bash
 java -XX:StartFlightRecording=name=profile,settings=profile,delay=10s,duration=2m,filename=recordings/profile.jfr -jar app.jar
 ~~~
 
-Dùng một cửa sổ thời gian vừa đủ để không tạo file quá lớn. Nếu chủ đề chỉ xuất hiện ở startup, đừng thêm `delay` làm bỏ lỡ sự kiện; thay bằng bắt đầu ngay hoặc kiểm kế hoạch start dựa trên tình huống.
+Keep the window tight enough to avoid huge files. If the issue happens at startup, do not add a `delay` that misses it; start immediately or adjust your startup plan to match.
 
-### Quan sát dài hạn: ưu tiên `default`, giới hạn dữ liệu
+### Long-Term Observation: Prefer `default`, Bound Data
 
 ~~~bash
 java -XX:StartFlightRecording=name=service,settings=default,disk=true,maxage=2h,maxsize=256m -jar app.jar
 ~~~
 
-Các giới hạn này thuộc **recording repository**, không phải chính sách retention của kho lưu trữ sự cố của công ty. Nếu có nhu cầu điều tra incident hồi cứu, cần định nghĩa cách lấy dump (theo trigger, lịch, operator) và xóa/luân chuyển file cuối theo thời hạn.
+These limits govern the **recording repository**, not your organization's incident archive retention policy. For retrospective incident investigations, define how dumps are taken (by trigger, schedule, or operator) and rotate/expire final files on a schedule.
 
-**Chi phí phụ thuộc workload.** `default` thường được thiết kế để có overhead thấp và có thể dùng liên tục, nhưng không bảo đảm luôn dưới một phần trăm cố định; phải thử dưới tải đại diện.
+**Overhead depends on workload.** `default` is designed for low overhead and continuous use, yet it never guarantees staying below a single fixed percentage everywhere; test under representative load.
 
 ### Custom `.jfc`
 
-Khi cần tùy chỉnh event/threshold:
+When custom events or thresholds are required:
 
 ~~~bash
 java -XX:StartFlightRecording=name=custom,settings=conf/app-jfr.jfc,duration=90s,filename=recordings/custom.jfr -jar app.jar
 ~~~
 
-Ví dụ giả định `conf/app-jfr.jfc` **đã tồn tại và có định dạng hợp lệ**. Nên tạo custom file từ `default.jfc` hoặc `profile.jfc` theo cấu hình được kiểm soát, không sửa file template của JDK. Một số tính năng `jfr configure` của bản JDK mới không có cùng CLI trên mọi Java 11 deployment; khi yêu cầu Java 11, dùng một `.jfc` tương thích và kiểm trước ở runtime mục tiêu.
+This assumes `conf/app-jfr.jfc` **already exists and is valid**. Derive custom files from `default.jfc` or `profile.jfc` under version-controlled config rather than editing JDK templates. Some `jfr configure` CLI capabilities from newer JDKs do not exist in the same form across all Java 11 deployments; when targeting Java 11, maintain a compatible `.jfc` and validate it on the target runtime.
 
-**Không bật tất cả event types và mọi stack trace mặc định trong production.** Sự kiện có chu kỳ cao, allocation sampling quá dày hoặc dữ liệu nhạy cảm có thể tăng overhead và file size.
+**Do not enable all event types and all stack traces by default in production.** High-frequency events, dense allocation sampling, or sensitive payloads can inflate overhead and file size.
 
-## 10. Bảo mật dữ liệu và quản lý file JFR
+## 10. Data Security and JFR File Management
 
-JFR không nên được coi là “chỉ có chỉ số vô hại”. Một recording có thể chứa class/package names, stack traces, đường dẫn file, thread names, system properties, thông tin môi trường và **payload của custom events**. Tùy loại sự kiện và policy thu thập, dữ liệu đủ nhạy cảm để lộ cấu trúc hệ thống hoặc chi tiết yêu cầu.
+JFR must not be treated as "harmless metrics only." A recording can include class/package names, stack traces, file paths, thread names, system properties, environment metadata, and **custom event payloads**. Depending on event types and collection policies, this can expose system internals or request details.
 
-Nguyên tắc vận hành:
+Operational rules:
 
-- Chỉ ghi vào thư mục có **quyền truy cập hạn chế**, không đặt file `.jfr` dưới web root/public static folder.
-- Chỉ cấp quyền `jcmd`/diagnostic attach cho nhân sự/process được phép, không dùng quyền rộng chỉ vì cần xem CPU.
-- Không đưa token, mật khẩu, cookie hoặc dữ liệu khách hàng vào fields của custom JFR events.
-- Phân biệt **repository tạm** và **final dump file**; dọn cả hai theo policy và yêu cầu pháp lý.
-- Kiểm **dung lượng disk**, quota, số recording đang hoạt động và số file tạo ra.
-- Mỗi instance/pod nên có output path/name riêng, tránh nhiều JVM viết cùng `recording.jfr` khi chia sẻ volume.
-- Nếu container có ephemeral filesystem, phải có kế hoạch copy/export file trước khi pod bị xóa.
-- Không phụ thuộc hoàn toàn `dumponexit=true` cho bất kỳ tình huống kill đột ngột; dữ liệu có thể không kịp dump.
-- Khi chia sẻ file để điều tra, sử dụng hệ thống trao đổi file được phê duyệt và đặt hạn sử dụng.
+- Write only to directories with **restricted access permissions**; never place `.jfr` files under a web root or public static folder.
+- Grant `jcmd`/diagnostic attach access only to authorized personnel/processes; do not grant broad privileges just to check CPU.
+- Never put tokens, passwords, cookies, or customer data into custom JFR event fields.
+- Distinguish the **temporary repository** from the **final dump file**; clean up both per policy and compliance requirements.
+- Monitor **disk space**, quotas, active recording counts, and created files.
+- Give each instance/pod a distinct output path/name to prevent multiple JVMs on a shared volume from overwriting the same `recording.jfr`.
+- When containers use ephemeral filesystems, plan how files are copied/exported before pod termination.
+- Do not rely solely on `dumponexit=true` for sudden kills; data may not be flushed in time.
+- When sharing files for investigation, use an approved file-transfer channel with expiration dates.
 
-### Đặt đường dẫn an toàn
+### Setting Safe Paths
 
-Trong shell:
+In shell:
 
 ~~~bash
 mkdir -p recordings
 java -XX:StartFlightRecording=name=boot,settings=default,dumponexit=true,filename=recordings/boot.jfr -jar app.jar
 ~~~
 
-Lệnh `mkdir` tạo thư mục. `java` chạy với quyền của process hiện tại; nếu user không thể ghi vào thư mục hoặc volume bị mount read-only, JVM có thể báo lỗi khi khởi tạo/dump. Với container hoặc service manager, working directory thường khác shell development; dùng path tuyệt đối đã cấp quyền nếu cần tính dự đoán.
+`mkdir` creates the folder. `java` runs with the current process's permissions; if the user lacks write permission or the volume is mounted read-only, the JVM may fail on startup or dump. In containers or service managers, the working directory often differs from your dev shell; use a pre-provisioned absolute path for predictability.
 
-Nếu chạy nhiều replicas, đặt đường dẫn có instance ID hoặc PID/timestamp theo một quy ước được triển khai/test trên phiên bản JDK thực tế; không dùng một file duy nhất trên shared volume mà mong các bản ghi tự ghép vào nhau.
+When running multiple replicas, include an instance ID or PID/timestamp in the path using a naming convention tested on your actual JDK version; do not point multiple replicas at one file on a shared volume expecting their recordings to merge cleanly.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Đặt `-XX:StartFlightRecording` sau `-jar app.jar` | JVM không nhận là launcher flag | Đặt trước `-jar` hoặc class |
-| Tưởng `-XX:StartFlightRecording` là code Java | Không biết debug từ đâu | Tách JVM launch args khỏi application args |
-| Đặt `duration=5s`, app thoát sau 1s, không dùng `dumponexit` | Có thể không có file cuối | Đảm bảo app sống đủ lâu hoặc dùng `dumponexit` |
-| Đặt `delay=10s` để phân tích lỗi xảy ra 3s đầu | Bỏ lỡ startup event | Ghi ngay hoặc chỉnh delay |
-| Nghĩ `duration=30s` sẽ dừng JVM | App vẫn chạy | Duration chỉ dừng recording |
-| Nghĩ `filename` là file log đang ghi realtime | Tìm file sai thời điểm | File dump/stop khác repository tạm |
-| Dùng `profile` mãi trên service không đo overhead | Có thể tốn CPU/IO hơn cần thiết | `default` cho continuous, profile ngắn hạn |
-| Không giới hạn `disk` retention | Repository có thể tăng lớn | `maxage`/`maxsize` và disk quota |
-| Cấu hình `maxage`/`maxsize` nhưng `disk=false` | Giới hạn không có hiệu lực mong đợi | Bật `disk=true` khi cần rolling disk |
-| Dùng `dumponexit` làm bảo đảm trong kill -9 | Crash/kill có thể không dump | Dùng snapshot/rolling/collector |
-| Tưởng `JFR.dump` luôn dừng recording | Dễ tưởng sau dump không còn ghi | Phân biệt dump và stop |
-| Tưởng `jfr summary` bắt đầu recording | Không bật JFR trong app | Dùng launcher hoặc `jcmd JFR.start` |
-| Tưởng `recordingPresent=true` nghĩa mọi custom events được ghi | Recording có thể delayed/filters | Kiểm file bằng `jfr summary/print` |
-| So sánh đúng 4 custom events sau `delay=1s` | Scheduler và timing khác | Assert sự kiện thuộc khoảng thu thập, không hardcode số |
-| Dựa vào `JAVA_OPTS` trên mọi môi trường | Wrapper có thể không đọc biến đó | Kiểm lệnh launch thực tế |
-| Không tạo thư mục output/không cấp quyền | Không có file JFR hoặc launcher/dump lỗi | Tạo và phân quyền trước |
-| Lưu file JFR vào thư mục public | Lộ đường dẫn/stacktrace/custom data | Giới hạn truy cập, retention |
-| Copy cờ `-XX:+UnlockCommercialFeatures` từ hướng dẫn cũ | Lỗi thời/không cần cho Java 11+ | Dùng `-XX:StartFlightRecording` hiện hành |
-| Chỉ test `java -version` | Không xác nhận recording chạy | Chạy app có flag và kiểm file `.jfr` |
-| Dùng một path cho nhiều container | File bị ghi đè/đụng nhau | Path/name riêng cho mỗi instance |
+| Placing `-XX:StartFlightRecording` after `-jar app.jar` | JVM does not treat it as a launcher flag | Place it before `-jar` or main class |
+| Thinking `-XX:StartFlightRecording` is Java code | Confusion about where to debug | Separate JVM launch args from application args |
+| Setting `duration=5s`, app exits after 1s without `dumponexit` | Final file may not be written | Ensure app lives long enough or add `dumponexit` |
+| Setting `delay=10s` to debug a failure in the first 3s | Startup events missed | Start immediately or adjust delay |
+| Thinking `duration=30s` stops the JVM | App keeps running | Duration only stops the recording |
+| Thinking `filename` is a live log written in real time | Looking for the file too early | Dump/stop file differs from temporary repository |
+| Leaving `profile` on forever without measuring overhead | Unnecessary CPU/IO cost | `default` for continuous, `profile` short-term |
+| Leaving `disk` retention unbounded | Repository can grow huge | Set `maxage`/`maxsize` and disk quotas |
+| Setting `maxage`/`maxsize` with `disk=false` | Limits do not work as expected | Enable `disk=true` for disk rolling |
+| Relying on `dumponexit` during `kill -9` | Crash/kill may skip dump | Use snapshots/rolling/collectors |
+| Thinking `JFR.dump` always stops the recording | Assuming recording stopped after dump | Distinguish dump from stop |
+| Thinking `jfr summary` starts a recording | Does not enable JFR in the app | Use launcher flag or `jcmd JFR.start` |
+| Thinking `recordingPresent=true` means all custom events were saved | Recording may be delayed/filtered | Inspect file with `jfr summary/print` |
+| Asserting exact 4 custom events after `delay=1s` | Scheduler and timing vary | Assert events within capture window, not hardcoded counts |
+| Relying on `JAVA_OPTS` everywhere | Wrapper may ignore that variable | Inspect actual launched command line |
+| Missing output directory or write permissions | No JFR file or launcher/dump error | Create directory and grant permissions beforehand |
+| Saving JFR files in a public folder | Exposes paths/stacktraces/custom data | Restrict access and enforce retention |
+| Copying `-XX:+UnlockCommercialFeatures` from old guides | Outdated/unnecessary for Java 11+ | Use current `-XX:StartFlightRecording` |
+| Testing only `java -version` | Does not verify recording runs | Launch app with flag and inspect `.jfr` file |
+| Sharing one output path across containers | Files overwrite/collide | Use unique path/name per instance |
 
-## 12. Quy trình chẩn đoán khi không tạo được recording
+## 12. Troubleshooting Workflow When Recordings Fail to Appear
 
-### Trường hợp A — không thấy bất kỳ ghi nhận JFR nào
+### Case A — No Sign of Any JFR Recording
 
-1. Xác minh trình chạy thật là JVM có JFR và flags được truyền đúng vị trí.
-2. Xem startup logs JVM nếu có; JFR thường ghi các message thông tin khi được bật.
-3. Với app còn sống, chạy `jcmd PID JFR.check` để kiểm recording object.
-4. Nếu không có recording, kiểm lại string `-XX:StartFlightRecording=...`, các dấu phẩy, `settings` và quyền user.
-5. Đừng thêm hàng loạt old flags không còn cần thiết rồi chạy thử không kiểm soát.
+1. Verify the executable is really a JFR-capable JVM and flags are in the right position.
+2. Check JVM startup logs if available; JFR often prints informational messages when enabled.
+3. While the app is alive, run `jcmd PID JFR.check` to inspect recording objects.
+4. If no recording exists, inspect the `-XX:StartFlightRecording=...` string, commas, `settings`, and user permissions.
+5. Do not pile on old obsolete flags and retry blindly.
 
-### Trường hợp B — có recording nhưng file chưa có
+### Case B — Recording Exists, File Does Not
 
-1. Recording có còn **RUNNING**/scheduled không? File có thể chỉ xuất hiện khi stop hoặc dump.
-2. Dùng `jcmd PID JFR.dump name=<ten> filename=<path>` nếu cần snapshot ngay.
-3. Kiểm relative path từ working directory và quyền ghi.
-4. Kiểm JVM đã tới hết duration, chưa bị kill đột ngột.
-5. Kiểm file name có bị process khác ghi đè/di chuyển không.
+1. Is the recording still **RUNNING**/scheduled? The file may appear only on stop or dump.
+2. Run `jcmd PID JFR.dump name=<name> filename=<path>` if you need a snapshot right away.
+3. Check relative paths against the working directory and write permissions.
+4. Check whether the JVM reached `duration` without being killed abruptly.
+5. Check whether another process overwrote or moved the filename.
 
-### Trường hợp C — file có nhưng thiếu dữ liệu cần thiết
+### Case C — File Exists, Missing Expected Data
 
-1. `settings=default` có bật đúng event type? Nếu không, dùng custom JFC hoặc `profile` có kiểm soát.
-2. Có `delay` khiến event xảy ra trước khi recording start không?
-3. Duration quá ngắn hoặc JFR sampling/threshold bỏ qua event?
-4. Có event được commit thật và thuộc khoảng thời gian thu thập không?
-5. `maxage`/`maxsize` có làm dữ liệu cũ bị loại khỏi rolling window không?
-6. Dữ liệu có ở file khác do dump nhầm recording name không?
+1. Does `settings=default` enable the needed event type? If not, use a controlled custom JFC or `profile`.
+2. Did `delay` skip past when the event happened?
+3. Was `duration` too short, or did JFR sampling/thresholds filter out the event?
+4. Were the events actually committed within the capture time window?
+5. Did `maxage`/`maxsize` evict older data from the rolling window?
+6. Is the data in another file because you dumped the wrong recording name?
 
-### Trường hợp D — file quá lớn hoặc overhead cao
+### Case D — File Too Large or Overhead Too High
 
-1. Rút ngắn `duration` cho chẩn đoán chuyên sâu.
-2. Dùng `settings=default` cho recording thường trực.
-3. Điều chỉnh JFC để chỉ bật sự kiện thực sự cần.
-4. Đặt `disk=true,maxage=...,maxsize=...` khi ghi dài.
-5. Đo overhead thực tế trên workload đại diện.
-6. Bảo đảm không lưu nhiều JFR dumps vô hạn trên volume.
+1. Shorten `duration` for deep diagnostics.
+2. Use `settings=default` for always-on recordings.
+3. Tune the JFC to enable only truly needed events.
+4. Set `disk=true,maxage=...,maxsize=...` for long runs.
+5. Measure actual overhead under a representative workload.
+6. Ensure `.jfr` dumps do not accumulate without limit on the volume.
 
-**Không coi một lỗi JFR là lý do giảm kiểm soát an ninh của JVM/OS hoặc mở quyền ghi toàn filesystem.**
+**Never treat a JFR issue as an excuse to weaken JVM/OS security controls or open write permissions across the whole filesystem.**
 
-## 13. Checklist kiểm thử launcher recording trước khi dùng production
+## 13. Pre-Production Launcher Recording Checklist
 
-- [ ] **JDK/runtime:** xác định Java 11+ và provider/JVM thực tế hỗ trợ JFR.
-- [ ] **Vị trí flag:** `-XX:StartFlightRecording=...` nằm trước main class/`-jar`/`-m`.
-- [ ] **Cấu hình:** `name` dễ nhận diện, `settings=default`/`profile` theo nhu cầu.
-- [ ] **Thời gian:** `delay` không làm lỡ lỗi cần chẩn đoán, `duration` phù hợp thời gian app chạy.
-- [ ] **Dump:** có `filename` và chính sách `dumponexit` hoặc `duration`/`jcmd JFR.dump` thích hợp.
-- [ ] **Dung lượng:** giới hạn repository với `disk=true,maxage,maxsize` khi recording chạy dài.
-- [ ] **Directory:** path tồn tại, process có quyền ghi, đúng working directory/container mount.
-- [ ] **File hợp lệ:** `jfr summary file.jfr` chạy thành công.
-- [ ] **Sự kiện:** `jfr print --events ...` thấy đúng dữ liệu cần, không chỉ thấy file rỗng.
-- [ ] **Trạng thái:** `jcmd PID JFR.check` xác nhận recording nếu app còn chạy và attach được.
-- [ ] **Runtime behavior:** app không bị dừng bởi `duration`, chỉ recording dừng.
-- [ ] **Đo overhead:** kiểm CPU/IO/storage dưới tải thật, đặc biệt với `profile` hoặc custom JFC.
-- [ ] **Bảo mật:** hạn chế người đọc `.jfr`, không ghi secrets vào custom events.
-- [ ] **Failure modes:** xác định kế hoạch nếu app crash, bị kill, pod restart hoặc file system đầy.
-- [ ] **Tương thích:** ví dụ Java được biên dịch bằng `--release 11` và flag được kiểm trên JDK deployment, không dùng tùy chọn chỉ có trong JDK mới.
-- [ ] **Thu thập sự cố:** có cách lấy bản dump từ từng instance mà không đè file của nhau.
+- [ ] **JDK/runtime:** verified Java 11+ and that the actual JVM/provider supports JFR.
+- [ ] **Flag placement:** `-XX:StartFlightRecording=...` appears before main class/`-jar`/`-m`.
+- [ ] **Configuration:** recognizable `name`, `settings=default`/`profile` matched to need.
+- [ ] **Timing:** `delay` does not miss the bug under investigation; `duration` fits app lifetime.
+- [ ] **Dump:** `filename` configured along with `dumponexit` or `duration`/`jcmd JFR.dump`.
+- [ ] **Capacity:** repository bounded with `disk=true,maxage,maxsize` for long recordings.
+- [ ] **Directory:** path exists, process can write, correct working directory/container mount.
+- [ ] **Valid file:** `jfr summary file.jfr` succeeds.
+- [ ] **Events:** `jfr print --events ...` shows expected data, not just an empty shell.
+- [ ] **Status:** `jcmd PID JFR.check` confirms the recording if the app is running and attachable.
+- [ ] **Runtime behavior:** app is not terminated by `duration`; only the recording stops.
+- [ ] **Overhead measured:** checked CPU/IO/storage under real load, especially with `profile` or custom JFCs.
+- [ ] **Security:** restricted `.jfr` file access, no secrets in custom events.
+- [ ] **Failure modes:** planned for app crash, kill, pod restart, or disk full.
+- [ ] **Compatibility:** Java samples compiled with `--release 11` and flags verified on the target deployment JDK without assuming newer-JDK-only options.
+- [ ] **Incident collection:** mechanism to collect dumps per instance without file collisions.
 
-**Tóm tắt:** Để bắt đầu JDK Flight Recorder ngay lúc khởi động Java 11+, đặt **`-XX:StartFlightRecording=...` trước `-jar`/main class**. Dùng `settings` chọn dữ liệu, `delay/duration` kiểm thời điểm và thời lượng, `filename/dumponexit` quyết định cách xuất file, `disk/maxage/maxsize` giới hạn lượng dữ liệu được giữ. **Kiểm chứng bằng file `.jfr` và event data thực tế**, không chỉ bằng tên flag hoặc một dòng log startup.
+**Summary:** To start JDK Flight Recorder at startup on Java 11+, place **`-XX:StartFlightRecording=...` before `-jar`/main class**. Use `settings` to pick events, `delay/duration` to control timing and length, `filename/dumponexit` to control file export, and `disk/maxage/maxsize` to cap retained history. **Verify with the actual `.jfr` file and event data**, not just the flag name or a startup log line.
 
-## Tài liệu chính thức và hiện hành
+## Official and Current Documentation
 
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): tích hợp JFR vào OpenJDK 11.
-- [Oracle Java SE 11 — The java Command](https://docs.oracle.com/en/java/javase/11/tools/java.html): cú pháp `-XX:StartFlightRecording`, `settings`, `delay`, `duration`, `filename`, `dumponexit` và các tùy chọn liên quan.
-- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): các cờ JFR còn được duy trì trên JDK hiện hành và bổ sung mới theo release.
-- [Oracle Java SE 25 — Troubleshooting Guide, Flight Recorder](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshooting-guide.pdf): startup recordings, continuous recordings và `jcmd`.
-- [Oracle Java SE 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): JFR, `jcmd` và các diagnostic commands.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): integrates JFR into OpenJDK 11.
+- [Oracle Java SE 11 — The java Command](https://docs.oracle.com/en/java/javase/11/tools/java.html): syntax for `-XX:StartFlightRecording`, `settings`, `delay`, `duration`, `filename`, `dumponexit`, and related options.
+- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): JFR flags maintained in current JDKs and release additions.
+- [Oracle Java SE 25 — Troubleshooting Guide, Flight Recorder](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshooting-guide.pdf): startup recordings, continuous recordings, and `jcmd`.
+- [Oracle Java SE 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): JFR, `jcmd`, and diagnostic commands.
 - [Oracle Java SE 25 — The jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop`.
 - [Oracle Java SE 25 — The jfr Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `jfr summary`, `jfr print`, `jfr metadata`.
-- [Oracle Java SE 11 — `jdk.jfr` API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): `Event` và recording APIs trong JDK 11.
-- [Oracle Java SE 24 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/24/jfapi/flight-recorder-configurations.html): `default.jfc`, `profile.jfc` và custom configurations.
+- [Oracle Java SE 11 — `jdk.jfr` API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): `Event` and recording APIs in JDK 11.
+- [Oracle Java SE 24 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/24/jfapi/flight-recorder-configurations.html): `default.jfc`, `profile.jfc`, and custom configurations.
 
-Kiến thức trong bài dựa trên **API và launcher options vẫn được sử dụng từ Java 11 đến các JDK hiện hành**. Không dùng các cờ thương mại/JFR legacy, không trình bày các lựa chọn chỉ có ở phiên bản mới như thể Java 11 đã hỗ trợ, và không coi JFR thay thế cơ chế logging/tracing/alerting phù hợp của hệ thống.
+The material in this lesson is based on **APIs and launcher options still used from Java 11 through current JDKs**. Do not use legacy commercial/JFR flags, do not present newer-version-only options as Java 11 features, and do not treat JFR as a replacement for proper application logging, tracing, and alerting.

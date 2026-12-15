@@ -1,29 +1,29 @@
-# Tạo app-image rồi kiểm thử gói cài đặt Java trên máy đích
+# Building a Java App-Image and Testing the Installer on a Target Machine
 
-## 1. Mục tiêu thực hành và phạm vi kết quả
+## 1. Practice Objectives and Scope of Results
 
-Bài thực hành này đi từ **mã nguồn Java** tới **JAR**, sau đó tạo **app-image có Java runtime đi kèm**, cuối cùng tạo **native installer theo hệ điều hành** và xây dựng kịch bản kiểm thử khi người dùng cài trên máy đích. Đây là một bài thực hành tổng hợp: phải kiểm tra cả việc build, khởi chạy và cài/gỡ, không chỉ dừng ở lệnh đóng gói không báo lỗi.
+This hands-on exercise walks from **Java source code** to a **JAR**, then creates an **app-image with a bundled Java runtime**, and finally produces an **OS-specific native installer** along with an end-user test plan on a target machine. This is a comprehensive exercise: you must test building, launching, installing, and uninstalling, rather than stopping once the packaging command succeeds without errors.
 
-Sau khi học, bạn cần biết cách:
+After completing this lesson, you will know how to:
 
-1. Biên dịch và đóng gói JAR có điểm vào `main` và resource thực sự nằm trong artifact.
-2. Dùng `jpackage --type app-image` để tạo launcher native và runtime Java đi kèm.
-3. Chạy launcher khi `java`, `javac` không xuất hiện trên `PATH`, nhưng không nhầm đây là máy sạch thật sự.
-4. Tạo installer `msi`/`exe` trên Windows, `deb`/`rpm` trên Linux hoặc `pkg`/`dmg` trên macOS, phù hợp với toolchain của từng nền tảng.
-5. Chuyển installer sang VM/máy đích, kiểm thử **cài mới → khởi chạy → chức năng → nâng cấp nếu áp dụng → gỡ cài đặt**.
-6. Lập biên bản PASS/FAIL/NOT RUN trung thực, tách bằng chứng đã kiểm chứng khỏi bước chưa chạy.
+1. Compile and package a JAR with a `main` entry point and resources genuinely embedded in the artifact.
+2. Use `jpackage --type app-image` to build a native launcher and bundled Java runtime.
+3. Run the launcher when `java` and `javac` are absent from `PATH`, without mistaking that for a truly clean machine.
+4. Build `msi`/`exe` installers on Windows, `deb`/`rpm` on Linux, or `pkg`/`dmg` on macOS using each platform's toolchain.
+5. Transfer the installer to a target VM/machine and test **fresh install → launch → functionality → upgrade (if applicable) → uninstall**.
+6. Produce an honest PASS/FAIL/NOT RUN test report, separating verified evidence from unexecuted steps.
 
-**Phiên bản hiện hành:** `jpackage` xuất hiện ở trạng thái incubating trong Java 14, nhưng **trở thành công cụ chuẩn từ JDK 16** (JEP 392). Bài sử dụng **JDK 17+**, không hướng dẫn module incubator hoặc flag preview Java 14 cũ. Ví dụ chính được kiểm chứng bằng OpenJDK 24 trên Windows với mã biên dịch `--release 17`. Các bước Linux, macOS và cài đặt trên VM sạch là hướng dẫn triển khai trên máy tương ứng, không phải kết quả đã thực thi trong môi trường Windows đó.
+**Current versions:** `jpackage` appeared in incubating status in Java 14, and **became a standard tool in JDK 16** (JEP 392). This lesson uses **JDK 17+**, without teaching the old Java 14 incubator module or preview flags. The primary example was verified using OpenJDK 24 on Windows compiling code with `--release 17`. Linux, macOS, and clean-VM installation steps are deployment guides for those respective platforms, not steps executed in that Windows environment.
 
-## 2. Phân biệt JAR, app-image và installer
+## 2. Distinguishing JAR, App-Image, and Installer
 
-| Đầu ra | Thành phần chính | Cách khởi động | Điều được xác minh |
+| Output | Main contents | How it launches | What it verifies |
 | --- | --- | --- | --- |
-| `app.jar` | Java class, manifest, resource và JAR dependency phù hợp | `java -jar app.jar` khi có Java runtime hệ thống | Mã Java và cấu trúc JAR |
-| `app-image` | Launcher native + tệp ứng dụng + Java runtime image | Chạy launcher của hệ điều hành | Ứng dụng tự mang runtime, không cần `java` hệ thống |
-| Native installer | Gói cài theo hệ điều hành, thường chứa app-image | Cài đặt qua OS, rồi mở ứng dụng đã cài | Hành vi phân phối, quyền, shortcut, upgrade, uninstall |
+| `app.jar` | Java classes, manifest, resources, and required JAR dependencies | `java -jar app.jar` with a system Java runtime | Java code and JAR structure |
+| `app-image` | Native launcher + application files + Java runtime image | Run the OS launcher | Self-contained runtime, no system `java` needed |
+| Native installer | OS-specific package usually wrapping an app-image | Install via OS, then launch installed app | Distribution behavior, permissions, shortcuts, upgrade, uninstall |
 
-Một bộ app-image có cấu trúc khái quát:
+General layout of an app-image:
 
 ```text
 Windows:
@@ -55,25 +55,25 @@ PackageSmoke.app/
     runtime/
 ```
 
-Các vị trí file nội bộ có thể khác giữa các phiên bản JDK; sơ đồ chỉ để định hướng. **Không copy mỗi `.exe` hoặc riêng `.jar`** khi muốn phân phối app-image. Launcher phụ thuộc vào runtime và tệp kèm theo trong cây thư mục.
+Internal file locations may vary across JDK versions; the diagram is illustrative. **Never copy only the `.exe` or `.jar` alone** when distributing an app-image. The launcher depends on the bundled runtime and sibling files in the directory tree.
 
-Nếu không cung cấp `--runtime-image`, `jpackage` dùng `jlink` để tạo runtime từ JDK đóng gói. Vì thế người dùng thường **không cần cài riêng JDK/JRE**, nhưng ứng dụng vẫn có JVM chạy ở **bên trong gói**. Java runtime nhúng không nhất thiết chứa `javac` hoặc toàn bộ công cụ lập trình.
+Unless `--runtime-image` is supplied, `jpackage` invokes `jlink` to create a runtime from the packaging JDK. Consequently, users normally **do not need a separate JDK/JRE installed**, though the app still runs on a JVM **inside the package**. The embedded Java runtime does not necessarily contain `javac` or full developer tools.
 
-**App-image chạy tốt chưa đủ chứng minh installer chạy tốt:** MSI/EXE/DEB/RPM/PKG/DMG có thêm chính sách cài đặt, quyền hệ thống, shortcut, signing, nâng cấp và gỡ. Mỗi giai đoạn có tiêu chí QA riêng.
+**A working app-image alone does not prove the installer works:** MSI/EXE/DEB/RPM/PKG/DMG add installation policies, system permissions, shortcuts, code signing, upgrades, and uninstalls. Each phase has its own QA criteria.
 
-## 3. Điều kiện hệ điều hành và toolchain
+## 3. OS and Toolchain Prerequisites
 
-### Máy build
+### Build machine
 
-Máy build cần JDK có `javac`, `jar` và `jpackage` cùng các file ứng dụng. Đối với **native installer**, cần thêm công cụ đóng gói tương thích:
+The build machine needs a JDK with `javac`, `jar`, and `jpackage` plus the application files. For **native installers**, compatible packaging tools are also required:
 
-| Hệ điều hành build | Dạng gói | Điều kiện chính |
+| Build OS | Package formats | Key prerequisites |
 | --- | --- | --- |
-| Windows | `app-image`, `msi`, `exe` | JDK, và **WiX tương thích** khi tạo MSI/EXE |
-| Linux | `app-image`, `deb`, `rpm` | JDK và toolchain package phù hợp distro, có thể gồm `fakeroot` hoặc `rpm-build` |
-| macOS | `app-image`, `pkg`, `dmg` | JDK, các công cụ macOS phù hợp; signing/notarization theo quy trình phát hành |
+| Windows | `app-image`, `msi`, `exe` | JDK, plus **compatible WiX** for MSI/EXE |
+| Linux | `app-image`, `deb`, `rpm` | JDK and distro packaging toolchain, potentially `fakeroot` or `rpm-build` |
+| macOS | `app-image`, `pkg`, `dmg` | JDK, macOS tools; signing/notarization per release workflow |
 
-Kiểm tra trên máy build:
+Verify on the build machine:
 
 ```powershell
 java -version
@@ -83,47 +83,47 @@ jpackage --version
 jpackage --help
 ```
 
-Lệnh ở trên có thể chạy trong PowerShell Windows. `jpackage --help` giúp xác nhận những option được bản JDK hiện tại hỗ trợ. Những option bắt đầu bằng `--win-` chỉ dành cho Windows, còn `--mac-`/`--linux-` chỉ phù hợp nền tảng tương ứng.
+These commands can run in Windows PowerShell. `jpackage --help` confirms options supported by the installed JDK. Options starting with `--win-` are Windows-only, while `--mac-`/`--linux-` apply only to their respective platforms.
 
-**Không dùng Windows host để tạo trực tiếp native package Linux/macOS.** Java bytecode có thể tái sử dụng nhưng launcher và runtime image là native; mỗi OS và kiến trúc CPU phải có gói phù hợp.
+**Do not use a Windows host to directly build native Linux/macOS packages.** Java bytecode is portable, while launchers and runtime images are native; each OS and CPU architecture needs its own matching package.
 
-### Máy đích
+### Target machine
 
-Máy đích cần OS/CPU tương thích, đủ thư viện native của hệ điều hành và quyền cài đặt/khởi động phù hợp. Nó không phải cài JDK riêng nếu image thực sự kèm runtime đủ chức năng. Nhưng vẫn có thể cần driver, GUI libraries, C runtime, font, network hoặc dịch vụ ngoài tùy ứng dụng.
+The target machine needs a compatible OS/CPU, required OS native libraries, and suitable install/launch permissions. It does not need a separate JDK if the image bundles a complete runtime. However, it may still require graphics drivers, GUI libraries, C runtimes, fonts, network access, or external services depending on the application.
 
-Tách rõ hai mức test:
+Separate two testing tiers clearly:
 
-- **Mức A – trên máy build:** tạm bỏ lệnh `java`/`javac` khỏi `PATH` và biến `JAVA_HOME`; gọi launcher theo đường dẫn tuyệt đối. Máy vẫn còn JDK trên đĩa.
-- **Mức B – máy sạch thật:** chuyển installer sang VM/host không cài sẵn JDK/JRE hệ thống, cài và chạy đúng cách người dùng cuối sử dụng.
+- **Tier A – on the build machine:** temporarily remove `java`/`javac` from `PATH` and unset `JAVA_HOME`; invoke the launcher via its absolute path. The JDK still exists on disk.
+- **Tier B – truly clean machine:** copy the installer to a VM/host with no pre-installed system JDK/JRE, install it, and run it exactly as an end user would.
 
-Chỉ có **mức B** mới đáp ứng đầy đủ yêu cầu “kiểm thử gói cài đặt trên máy đích”.
+Only **Tier B** fully satisfies "testing the installer on a target machine".
 
-## 4. Dự án mẫu `PackageSmoke`
+## 4. Sample Project `PackageSmoke`
 
-Ví dụ là một chương trình CLI Java SE, không yêu cầu Maven/Gradle. Nó thực hiện các kiểm tra có thể quan sát được:
+The example is a Java SE CLI program requiring no Maven or Gradle. It performs observable checks:
 
-- Đối số đầu vào phải chính xác là `smoke`.
-- Resource `message.txt` phải được đọc từ **classpath bên trong JAR**.
-- Java runtime đang chạy có feature version từ 17 trở lên.
-- Thư mục `java.home` có tên `runtime` và có module file theo cấu trúc image trong ví dụ.
-- Ứng dụng có quyền tạo, ghi, đọc và xóa **tệp tạm của user**, thay vì ghi vào thư mục cài đặt.
+- The argument must be exactly `smoke`.
+- Resource `message.txt` must be loaded from the **classpath inside the JAR**.
+- The active Java runtime has feature version 17 or higher.
+- `java.home` resolves to a directory named `runtime` containing the `modules` file matching the example image layout.
+- The app can create, write, read, and delete a **user temp file**, instead of writing into the install directory.
 
-Cấu trúc source:
+Source structure:
 
 ```text
 package-smoke/
   src/
     demo/
       Main.java
-  classes/           (sinh khi compile)
+  classes/           (generated on compile)
   input/
-    app.jar          (sinh khi tạo JAR)
+    app.jar          (generated on JAR packaging)
   out/
     image/
     installers/
 ```
 
-### Tệp `src/demo/Main.java` hoàn chỉnh
+### Complete `src/demo/Main.java`
 
 ```java
 package demo;
@@ -176,13 +176,13 @@ public final class Main {
 }
 ```
 
-Chương trình không tự gọi `java` hoặc `javac` từ hệ thống khi đang chạy. `Main.class.getResourceAsStream("/message.txt")` là cách đọc resource từ classpath, không phụ thuộc vào đường dẫn `src` của máy build.
+The program never invokes system `java` or `javac` at runtime. `Main.class.getResourceAsStream("/message.txt")` loads the resource from the classpath without depending on the build machine's `src` path.
 
-**Giới hạn:** `RUNTIME_DIR_NAME=runtime` và `RUNTIME_MODULES=true` là các dấu hiệu smoke test. Để xác minh chắc chắn runtime nằm trong ứng dụng đã cài, phải đối chiếu **đường dẫn tuyệt đối của `java.home`** với thư mục cài đặt trên máy đích. Hai dòng Boolean/tên thư mục không thay thế một cuộc kiểm tra đầy đủ về dependency.
+**Limitation:** `RUNTIME_DIR_NAME=runtime` and `RUNTIME_MODULES=true` are smoke-test signals. To prove conclusively that the runtime resides inside the installed application, compare the **absolute path of `java.home`** against the installation directory on the target machine. Two boolean/directory-name lines do not replace full dependency verification.
 
-## 5. Bước 1: biên dịch và tạo JAR trên Windows
+## 5. Step 1: Compile and Package the JAR on Windows
 
-Đặt `Main.java` ở đúng đường dẫn như trên. Mở **PowerShell** tại thư mục dự án rồi chạy:
+Place `Main.java` at the exact path above. Open **PowerShell** in the project directory and run:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path src\demo,classes,input,out\image,out\installers | Out-Null
@@ -191,7 +191,7 @@ javac --release 17 -encoding UTF-8 -d classes src\demo\Main.java
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 ```
 
-Tạo `message.txt` dưới thư mục class output, dùng UTF-8 không BOM:
+Create `message.txt` inside the compiled classes directory using UTF-8 without BOM:
 
 ```powershell
 [System.IO.File]::WriteAllText(
@@ -201,7 +201,7 @@ Tạo `message.txt` dưới thư mục class output, dùng UTF-8 không BOM:
 )
 ```
 
-Đóng JAR có manifest `Main-Class: demo.Main`:
+Package the JAR with manifest `Main-Class: demo.Main`:
 
 ```powershell
 jar --create --file input\app.jar --main-class demo.Main -C classes .
@@ -212,48 +212,48 @@ java -jar input\app.jar smoke
 if ($LASTEXITCODE -ne 0) { throw "JAR smoke test failed" }
 ```
 
-`-C classes .` bao gồm **class và resource** trong JAR. Nếu chỉ tạo JAR từ file `.class` rồi bỏ `message.txt`, chương trình có thể chạy trong IDE nhưng không chạy khi đã phân phối.
+`-C classes .` includes **both classes and resources** in the JAR. If you build the JAR solely from `.class` files and omit `message.txt`, the program may work in an IDE yet fail once distributed.
 
-Ở giai đoạn này `java -jar` **chưa chứng minh người dùng không cần Java riêng**, vì nó sử dụng runtime có sẵn trên build host. Mục tiêu của bước này là xác nhận JAR hợp lệ trước khi đóng gói native.
+At this stage, `java -jar` **does not yet prove users need no separate Java installation**, because it uses the build host's runtime. The goal here is confirming the JAR is valid before native packaging.
 
-## 6. Bước 2: tạo và kiểm thử `app-image`
+## 6. Step 2: Create and Test the `app-image`
 
-Trên Windows, tạo app-image bằng lệnh:
+On Windows, create the app-image:
 
 ```powershell
 jpackage --type app-image --name PackageSmoke --input input --main-jar app.jar --main-class demo.Main --app-version 1.0.0 --dest out\image --win-console
 if ($LASTEXITCODE -ne 0) { throw "app-image creation failed" }
 ```
 
-Giải thích:
+Explanation:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--type app-image` | Chỉ tạo image, không tạo bộ cài |
-| `--name PackageSmoke` | Tên ứng dụng và launcher |
-| `--input input` | Thư mục chứa các file cần đóng vào ứng dụng |
-| `--main-jar app.jar` | JAR chính tương đối với thư mục input |
+| `--type app-image` | Creates only an image, not an installer |
+| `--name PackageSmoke` | Application and launcher name |
+| `--input input` | Directory containing files to package |
+| `--main-jar app.jar` | Main JAR relative to the input directory |
 | `--main-class demo.Main` | Entry point |
-| `--app-version 1.0.0` | Metadata version |
-| `--dest out\image` | Thư mục nhận image |
-| `--win-console` | Tạo Windows console launcher, thích hợp demo CLI |
+| `--app-version 1.0.0` | Version metadata |
+| `--dest out\image` | Output directory for the image |
+| `--win-console` | Creates a Windows console launcher, suitable for CLI demos |
 
-**`--win-console` chỉ dùng trên Windows**. Ứng dụng GUI có thể không cần console và nên dùng UI/log để xác minh.
+**`--win-console` is Windows-only**. GUI applications generally omit the console and verify behavior through UI/logs.
 
-Đường dẫn launcher của ví dụ:
+Launcher path for the example:
 
 ```text
 out\image\PackageSmoke\PackageSmoke.exe
 ```
 
-Chạy launcher native:
+Run the native launcher:
 
 ```powershell
 .\out\image\PackageSmoke\PackageSmoke.exe smoke
 if ($LASTEXITCODE -ne 0) { throw "Image smoke failed" }
 ```
 
-**Stdout chính xác đã kiểm chứng** từ image Windows tạo bằng OpenJDK 24 với mã `--release 17`:
+**Verified exact stdout** from the Windows image built with OpenJDK 24 and `--release 17` bytecode:
 
 ```text
 APP_ID=PackageSmoke
@@ -266,15 +266,15 @@ TEMP_WRITE_READ=true
 SMOKE_RESULT=PASS
 ```
 
-Đây là tám dòng độc lập với đường dẫn máy build. Resource load thành công, tham số được truyền đúng, runtime có module file và test tệp temp hoạt động. **Không** kết luận từ tám dòng này rằng một installer MSI đã cài được hoặc mọi tính năng sản phẩm đều ổn.
+These eight lines are independent of build machine paths. The resource loaded, the argument passed, the runtime has its modules file, and temp file I/O succeeded. **Do not** conclude from these eight lines that an MSI installer works or that all product features are verified.
 
-### Khi image chạy được, còn cần thử gì?
+### Once the image runs, what else needs testing?
 
-Trong ứng dụng thực tế, hãy thử các chức năng phụ thuộc database/JDBC, HTTP, GUI/font, in ấn, file hệ thống, thư viện JNI và reflection. Một ứng dụng CLI nhỏ có thể chạy với runtime tối giản, nhưng ứng dụng GUI/enterprise có thể thiếu module hoặc native dependency mà smoke test đơn giản không phát hiện.
+In real applications, test features relying on databases/JDBC, HTTP, GUI/fonts, printing, filesystem access, JNI libraries, and reflection. A tiny CLI app can run with a minimal runtime, whereas GUI/enterprise apps may miss modules or native dependencies that a simple smoke test never touches.
 
-## 7. Bước 3: mô phỏng máy không có Java trên `PATH`
+## 7. Step 3: Simulating a Machine Without Java on `PATH`
 
-Để phát hiện việc launcher âm thầm gọi lệnh `java` của hệ thống, tạm bỏ Java khỏi `PATH` trong **một phiên PowerShell**, đồng thời bỏ `JAVA_HOME`. Lấy đường dẫn launcher tuyệt đối trước khi sửa môi trường:
+To catch cases where a launcher secretly delegates to system `java`, temporarily strip Java from `PATH` in **one PowerShell session** and unset `JAVA_HOME`. Resolve the absolute launcher path before modifying the environment:
 
 ```powershell
 $launcher = (Resolve-Path .\out\image\PackageSmoke\PackageSmoke.exe).Path
@@ -306,7 +306,7 @@ finally {
 }
 ```
 
-**Stdout thực tế đã kiểm chứng trong phép thử Windows:**
+**Actual verified stdout during the Windows check:**
 
 ```text
 JAVA_ON_PATH=False
@@ -322,22 +322,22 @@ TEMP_WRITE_READ=true
 SMOKE_RESULT=PASS
 ```
 
-Ba dòng đầu chứng minh `java`/`javac` không được tìm thấy từ `PATH` và `JAVA_HOME` không được thiết lập **trong shell thử nghiệm**. Tám dòng sau cho thấy launcher vẫn chạy đúng. Khối `finally` khôi phục môi trường, không gỡ JDK trên hệ thống.
+The first three lines prove `java`/`javac` were not found on `PATH` and `JAVA_HOME` was unset **in the test shell**. The remaining eight lines confirm the launcher still ran properly. The `finally` block restores the environment without uninstalling the system JDK.
 
-**Cách báo cáo đúng:** “Smoke test không phụ thuộc Java/Javac trên PATH: PASS”. **Không** báo “đã chạy trên VM không cài Java” vì máy build vẫn có JDK trên đĩa, các file OS khác và native dependencies có thể giúp ứng dụng chạy.
+**Accurate reporting:** "Smoke test without `java`/`javac` on `PATH`: PASS". **Do not** report "ran on a VM with no Java installed", because the build host still has a JDK on disk alongside OS files and native libraries that could assist execution.
 
-## 8. Bước 4: tạo native installer từ image đã thử
+## 8. Step 4: Building a Native Installer from the Tested Image
 
-### Windows: MSI hoặc EXE
+### Windows: MSI or EXE
 
-Sau khi image đã PASS, dùng `jpackage --app-image` để tái sử dụng cây ứng dụng đã kiểm thử khi tạo installer. Trên Windows phải có **WiX tương thích với bản `jpackage`**. Tên công cụ tùy phiên bản có thể là `wix` hoặc `candle`/`light`; kiểm tra bản WiX và tài liệu đúng phiên bản JDK.
+Once the image passes, use `jpackage --app-image` to reuse the verified application tree when creating the installer. On Windows, you need a **WiX version compatible with your `jpackage`**. Tool names vary by version (`wix` or `candle`/`light`); check your WiX version and matching JDK documentation.
 
 ```powershell
 jpackage --version
 Get-Command wix,candle,light -ErrorAction SilentlyContinue
 ```
 
-**Thông tin trung thực về phép thử của bài:** trên Windows/OpenJDK 24, cả ba lệnh `wix`, `candle`, `light` **không có trên `PATH`** khi kiểm tra. Vì vậy **chưa tạo MSI/EXE** và không tuyên bố “installer build PASS”. Bài cung cấp câu lệnh cần thực hiện trên máy build đã có WiX phù hợp:
+**Honest status from this lesson's test environment:** on Windows/OpenJDK 24, none of `wix`, `candle`, or `light` were **present on `PATH`** during verification. Therefore, **no MSI/EXE was built** and we do not claim "installer build PASS". Below is the command to run on a build host equipped with compatible WiX:
 
 ```powershell
 jpackage --type msi --name PackageSmoke --app-image out\image\PackageSmoke --app-version 1.0.0 --dest out\installers --win-menu --win-shortcut
@@ -346,79 +346,79 @@ if ($LASTEXITCODE -ne 0) { throw "MSI creation failed" }
 Get-ChildItem .\out\installers -Filter *.msi
 ```
 
-Đây là lệnh **hướng dẫn chưa được thực thi thành công ở môi trường thử hiện tại**, không phải một bản installer đã hoàn thành.
+This is a **guide command not successfully executed in the current test environment**, not a completed installer artifact.
 
-- `--type msi` chọn Windows MSI.
-- `--app-image` dùng image đã tạo và smoke test.
-- `--win-menu` và `--win-shortcut` yêu cầu Start Menu/Desktop shortcuts.
-- `--app-version` là metadata version của sản phẩm.
-- `--dest` chứa file MSI được tạo.
+- `--type msi` selects a Windows MSI.
+- `--app-image` reuses the created and smoke-tested image.
+- `--win-menu` and `--win-shortcut` request Start Menu and Desktop shortcuts.
+- `--app-version` sets the product version metadata.
+- `--dest` specifies the output directory for the MSI.
 
-Muốn tạo EXE, dùng một **lượt build riêng** với `--type exe`, rồi kiểm tra file EXE và quy trình cài đặt của chính nó. Không coi EXE là đã PASS chỉ vì MSI build thành công.
+To build an EXE, run a **separate build** with `--type exe`, then test the EXE file and its own installation flow. Never assume EXE passes merely because MSI succeeded.
 
-**Chú ý về “installer có file”:** file `.msi` tồn tại sau khi build mới chỉ xác minh bước tạo gói. Cài đặt trên OS thật có thể thất bại bởi quyền, chính sách trust, phụ thuộc native, không tương thích OS/CPU hoặc cấu hình installer.
+**Caution about "installer file exists":** producing a `.msi` file only verifies the packaging step. Installation on a real OS can still fail due to permissions, trust policies, native dependencies, OS/CPU mismatch, or installer settings.
 
-### Tại sao không tạo installer trực tiếp từ source/JAR rồi bỏ qua image?
+### Why not build the installer straight from source/JAR and skip the image?
 
-`jpackage` hỗ trợ tạo installer trực tiếp từ application input, nhưng **quy trình image → smoke → installer** giúp cô lập lỗi:
+`jpackage` supports creating an installer directly from application inputs, yet the **image → smoke → installer** pipeline isolates failures cleanly:
 
-1. Nếu JAR lỗi, sửa bước build Java.
-2. Nếu image lỗi, sửa runtime/resource/launcher.
-3. Nếu image chạy nhưng installer lỗi, tập trung vào toolchain/package/install.
-4. Nếu installer cài được nhưng app lỗi trên target, tập trung vào môi trường đích, quyền, native dependency hoặc dữ liệu người dùng.
+1. If the JAR fails, fix the Java build step.
+2. If the image fails, fix runtime/resource/launcher setup.
+3. If the image runs yet the installer fails, focus on packaging toolchain and install configuration.
+4. If the installer succeeds yet the app fails on target, focus on target environment, permissions, native dependencies, or user data paths.
 
-Dùng **`--app-image` của artifact đã smoke** giảm nguy cơ tạo installer từ file input khác với những gì vừa test, nhưng vẫn phải kiểm thử installer riêng.
+Passing **`--app-image` from a smoke-tested artifact** reduces the chance of packaging different inputs than what you just tested, though the installer itself must still be tested separately.
 
-## 9. Bước 5: kiểm thử trên máy đích không cài sẵn JDK
+## 9. Step 5: Testing on a Target Machine Without a Pre-Installed JDK
 
-Dùng một **VM sạch hoặc host chuyên biệt** cùng OS/architecture mục tiêu. Nên có snapshot để tái tạo các thử nghiệm cài mới, gỡ và nâng cấp.
+Use a **clean VM or dedicated host** matching the target OS and CPU architecture. Snapshots help reset cleanly between fresh install, upgrade, and uninstall tests.
 
-### Chuẩn bị máy đích
+### Preparing the target machine
 
-1. Ghi phiên bản OS, OS build, CPU architecture và tên user dùng test.
-2. Xác minh chưa cài JDK/JRE hệ thống **theo tiêu chí môi trường test**. `Get-Command java` và `java -version` có thể không tìm thấy trên `PATH` nhưng **chưa đủ chứng minh** không có Java ở nơi khác; kiểm tra cả package/applications đã cài.
-3. Không cài IDE, Maven/Gradle hay Java trước khi thử, tránh làm mờ dependency của installer.
-4. Chuyển **installer được tạo thật** sang máy đích, không cần chuyển source code hay JDK.
-5. Kiểm tra SHA-256 của file nhận được so với file build và xác minh chữ ký/publisher nếu release policy yêu cầu.
-6. Kiểm tra quyền cài đặt cần thiết: user thường hay admin, install per-user hay per-machine.
-7. Đảm bảo có cách thu thập installer log và application log để xử lý lỗi.
+1. Record the OS version, OS build, CPU architecture, and test user account.
+2. Verify no system JDK/JRE is installed **per test environment criteria**. Not finding `Get-Command java` or `java -version` on `PATH` is **not sufficient proof** that Java isn't installed elsewhere; inspect installed applications/packages too.
+3. Do not install an IDE, Maven/Gradle, or Java beforehand, which would mask installer dependencies.
+4. Transfer **only the built installer** to the target machine, not source code or a JDK.
+5. Verify the received file's SHA-256 against the build artifact and validate digital signature/publisher if release policy requires it.
+6. Check required installation privileges: standard user vs. administrator, per-user vs. per-machine install.
+7. Ensure a way to collect both installer logs and application logs if failures occur.
 
-### Kiểm tra checksum
+### Verifying checksums
 
-Trên máy build:
+On the build machine:
 
 ```powershell
 Get-ChildItem .\out\installers -File | Get-FileHash -Algorithm SHA256
 ```
 
-Trên máy đích, chạy `Get-FileHash -Algorithm SHA256` cho chính file nhận được và **đối chiếu** giá trị từ nguồn build đáng tin. Chỉ tính checksum riêng trên máy đích không tự chứng minh nguồn phát hành. SHA-256 phát hiện byte khác biệt; để xác thực publisher còn cần chữ ký số/kênh phân phối phù hợp.
+On the target machine, run `Get-FileHash -Algorithm SHA256` on the transferred file and **compare** against the trusted build value. Computing a hash on the target alone proves nothing about origin. SHA-256 detects byte differences; authenticating the publisher requires digital signatures and trusted distribution channels.
 
-### Cài gói
+### Installing the package
 
-Với MSI trên VM Windows, mở file MSI bằng giao diện hoặc sử dụng `msiexec` và bật log. Ví dụ nếu file phát hành có đúng tên được tạo:
+For an MSI on a Windows VM, launch the MSI via UI or run `msiexec` with logging enabled. Assuming the generated filename matches:
 
 ```powershell
 msiexec /i ".\PackageSmoke-1.0.0.msi" /L*v ".\install.log"
 ```
 
-Tên file đầu ra có thể phụ thuộc metadata và JDK; **đối chiếu tên thật bằng `Get-ChildItem` trước khi thực hiện**. Đây là câu lệnh minh họa dành cho VM sau khi bạn đã thực sự build MSI, **không phải lệnh đã chạy trong bài thử Windows trên build host**.
+Exact output filenames can depend on metadata and JDK version; **confirm the exact filename with `Get-ChildItem` before running**. This is an illustrative command for the VM once you have actually built the MSI, **not a command executed on the Windows build host**.
 
-Cần xác nhận:
+Verify:
 
-- Installer hiện đúng tên, phiên bản và publisher dự kiến.
-- Có thông tin rõ ràng khi cần quyền administrator; không yêu cầu admin chỉ vì mã ứng dụng lưu dữ liệu sai vị trí.
-- Installer thực sự cài launcher, JAR/resource và runtime.
-- Shortcut/menu hoạt động nếu đã yêu cầu khi build.
-- Hệ điều hành ghi nhận ứng dụng đã cài, file cài không bị thiếu.
-- Ghi exit code và log lỗi thay vì chỉ xem thông báo “Finish”.
+- The installer displays the expected product name, version, and publisher.
+- Administrator elevation prompts are clear; do not require admin rights solely because app code writes data to the wrong directory.
+- The installer actually installs the launcher, JAR/resources, and runtime.
+- Shortcuts/Start Menu entries work if requested at build time.
+- The OS registers the installed application with no missing installed files.
+- Record exit codes and error logs rather than judging solely by a "Finish" dialog.
 
-### Chạy ứng dụng **đã cài** trên máy đích
+### Running the **installed** app on the target machine
 
-Mở launcher ở **thư mục sau cài đặt**, không chạy từ `out\image` trên máy build và không dùng `java -jar`. Với chương trình ví dụ, truyền `smoke` rồi so sánh 8 dòng ứng dụng với stdout ở bước 6.
+Launch from the **installed directory**, not from `out\image` on the build host and not using `java -jar`. For the sample app, pass `smoke` and compare its 8 output lines against Step 6.
 
-Nếu app đã cài không mở console, dùng log/UI để xác minh, đặc biệt với GUI. Đường dẫn cài có thể khác nhau tùy MSI/EXE, quyền, kiểu cài và option `--install-dir`; **không giả định mọi máy đều dùng cùng `C:\Program Files\...`**.
+If the installed app has no console, verify via UI or logs, especially for GUI apps. Installation paths vary between MSI and EXE, privilege level, install type, and `--install-dir`; **never assume every machine uses `C:\Program Files\...`**.
 
-Để xác minh runtime nhúng, có thể bổ sung vào mã hoặc log:
+To inspect the bundled runtime path, you can add to code or logs:
 
 ```java
 System.out.println(Path.of(
@@ -426,64 +426,64 @@ System.out.println(Path.of(
         .toAbsolutePath().normalize());
 ```
 
-Đây là **đoạn minh họa trong một phương thức đã import `Path`**, không nằm trong 8 dòng stdout cố định. Trên target, kiểm tra đường dẫn này nằm trong **cây ứng dụng đã cài**, không trỏ tới JDK/JRE khác trên host.
+This is an **illustrative snippet inside a method importing `Path`**, not part of the fixed 8-line stdout. On the target, verify this path lies inside the **installed application tree**, not pointing to another JDK/JRE on the host.
 
-**Kết luận PASS mức B** chỉ khi VM/host đã được xác minh không có JDK/JRE hệ thống theo tiêu chí test, installer đã cài thành công và launcher/tính năng thực sự chạy từ nơi cài đặt.
+**Tier B PASS applies** only when the VM/host is confirmed free of system JDK/JRE per test criteria, the installer installs cleanly, and the launcher/features run from the installed location.
 
-## 10. Bước 6: kiểm thử quyền, dữ liệu, chức năng và trường hợp lỗi
+## 10. Step 6: Testing Permissions, Data Paths, Features, and Failure Cases
 
-Một ứng dụng Java thực tế không chỉ là chương trình `PackageSmoke` đơn giản. Sau khi xác minh launcher, chạy thêm các ca:
+A real Java application is more complex than `PackageSmoke`. After checking the launcher, test these scenarios:
 
-| Hạng mục | Kịch bản kiểm tra | Kết quả mong đợi |
+| Category | Test scenario | Expected outcome |
 | --- | --- | --- |
-| **Tài nguyên** | Đọc icon, template, file config, font, dữ liệu đi kèm | Không phụ thuộc thư mục project/IDE |
-| **Thư viện Java** | Dùng database driver, JSON parser, HTTP client | Không thiếu JAR/module ở runtime |
-| **Thư viện native** | JNI, media codec, rendering, driver | Đúng OS/architecture, không `UnsatisfiedLinkError` |
-| **Quyền** | Chạy bằng user không có quyền admin | Không ghi trái phép vào thư mục cài |
-| **Đường dẫn** | Chạy từ working directory khác, path có space/Unicode | Không phụ thuộc đường dẫn tương đối sai |
-| **Mạng** | Kết nối API/database theo cấu hình môi trường | Thông báo lỗi rõ khi thiếu mạng/credential |
-| **Giao diện** | Mở cửa sổ bằng shortcut, kiểm tra DPI/font/theme | Không chỉ PASS vì process tồn tại |
-| **Lỗi nhập liệu** | Đối số sai, file không tồn tại, quyền bị từ chối | Exit code/log có thể chẩn đoán |
-| **Runtime** | So `java.home` với installed app, kiểm module | Không mượn JDK hệ thống |
-| **Phiên bản** | Mở thông tin ứng dụng sau cài | App/JDK metadata đúng bản phát hành |
+| **Resources** | Load icons, templates, config files, fonts, bundled assets | Independent of project/IDE folders |
+| **Java libraries** | Use DB drivers, JSON parsers, HTTP clients | No missing JARs or modules at runtime |
+| **Native libraries** | JNI, media codecs, rendering, drivers | Matches OS/architecture, no `UnsatisfiedLinkError` |
+| **Permissions** | Run as a non-admin standard user | Never writes illegally to install directory |
+| **Paths** | Launch from different working directories, paths with spaces/Unicode | No broken relative-path assumptions |
+| **Network** | Connect to environment-configured APIs/DBs | Clear diagnostics when offline or missing credentials |
+| **UI** | Launch via shortcut, check DPI/fonts/themes | Do not mark PASS merely because a process exists |
+| **Bad inputs** | Invalid args, missing files, permission denied | Actionable exit codes/logs |
+| **Runtime** | Check `java.home` inside installed app, inspect modules | Never borrows system JDK |
+| **Version** | Check About/version view after install | App/JDK metadata matches release |
 
-Một lỗi điển hình là chương trình ghi tệp ngay cạnh `.exe`, hoạt động trên máy build vì thư mục dự án được phép ghi nhưng lỗi trong `Program Files` khi chạy bằng user thường. **Dữ liệu người dùng** nên nằm trong thư mục user data hoặc temp thích hợp theo OS; không chỉnh sửa app payload/runtime của gói đã cài.
+A classic bug is writing files next to the `.exe`, which works on the build machine where the project folder is writable, then fails inside `Program Files` under a standard user. **User data** belongs in OS-appropriate user-data or temp directories; never modify app payloads or the bundled runtime inside the installed package.
 
-Ngoài ra, cố thử app khi **không có Maven/IDE trên target** và khi không có nguồn dữ liệu trong thư mục `src`. Nếu chỉ chạy được khi đặt working directory trùng project root, app chưa đạt mục tiêu phân phối độc lập.
+Also test when **no Maven or IDE exists on the target** and no `src` folder exists. If the app works only when launched from the project root, it is not ready for standalone distribution.
 
-## 11. Bước 7: nâng cấp và gỡ cài đặt
+## 11. Step 7: Upgrades and Uninstallation
 
-### Kiểm thử nâng cấp
+### Testing upgrades
 
-Trên VM đã cài bản `1.0.0`, thử bản `1.0.1` được đóng gói theo cùng quy ước product identity/version, rồi kiểm tra:
+On a VM with `1.0.0` installed, test installing `1.0.1` packaged with the same product identity/versioning rules, and verify:
 
-- Installer nhận ra sản phẩm hiện có.
-- Không tạo hai bản không mong muốn nếu thiết kế đòi thay thế bản cũ.
-- Launcher sau nâng cấp đúng version và runtime.
-- Dữ liệu người dùng được giữ, di chuyển hoặc xóa theo **chính sách đã công bố**.
-- Shortcut, file association, service và quyền không bị hỏng.
-- Lỗi giữa chừng có log và hướng xử lý/rollback phù hợp.
+- The installer detects the existing product.
+- It does not leave two parallel installations if replacement is intended.
+- After upgrade, the launcher runs the updated version and runtime.
+- User data is preserved, migrated, or removed according to **documented policy**.
+- Shortcuts, file associations, services, and permissions remain intact.
+- Mid-upgrade failures produce logs and clean handling/rollback.
 
-Windows `jpackage` cung cấp option `--win-upgrade-uuid`. Nếu dự án dùng, phải **giữ ổn định identity của quan hệ nâng cấp** trong các bản cần liên kết; không tạo UUID ngẫu nhiên mới cho mỗi release rồi kỳ vọng installer tự coi đó là cùng một sản phẩm. Bài demo 1.0.0 chỉ minh họa cài mới nên không tự sinh một identity giả.
+Windows `jpackage` offers `--win-upgrade-uuid`. If used, **keep the upgrade identity stable** across related releases; never generate a fresh random UUID per release and expect the installer to recognize it as the same product. The `1.0.0` demo covers fresh install only and omits a fabricated identity.
 
-### Kiểm thử gỡ
+### Testing uninstallation
 
-Dùng chức năng uninstall của OS/package manager rồi kiểm tra:
+Use the OS/package manager's uninstaller and verify:
 
-1. Installer/app biến mất khỏi danh sách chương trình theo mong đợi.
-2. File payload, launcher, runtime và shortcut thuộc gói được dọn đúng.
-3. Không để lại registry entry/service/file association mồ côi.
-4. Không xóa dữ liệu người dùng ngoài chính sách.
-5. Cài lại sạch sau khi gỡ vẫn chạy.
-6. Log, exit code và snapshot VM xác nhận gỡ đã hoàn tất.
+1. The app disappears from the installed programs list as expected.
+2. Package-owned payload, launcher, runtime, and shortcuts are cleaned up properly.
+3. No orphaned registry entries, services, or file associations remain.
+4. User data is not deleted contrary to policy.
+5. Reinstalling cleanly after uninstall still works.
+6. Logs, exit codes, and VM snapshots confirm uninstall completion.
 
-**Không suy luận “gỡ xong” chỉ vì xóa một thư mục**. Trên Windows MSI, OS vẫn quản lý product registration; trên Linux dùng package manager; trên macOS quy trình có thể khác giữa PKG và DMG.
+**Do not assume "uninstall succeeded" just by deleting a folder.** On Windows MSI, the OS maintains product registration; on Linux, the package manager tracks ownership; on macOS, behavior differs between PKG and DMG.
 
-Nếu ứng dụng có state/DB local quan trọng, kiểm tra migration và retention trước khi chấp nhận upgrade/uninstall PASS. Demo `PackageSmoke` không giữ dữ liệu lâu dài, nên không thể đại diện đầy đủ cho mọi ứng dụng.
+If the application stores local state/databases, verify migrations and retention before marking upgrade/uninstall PASS. `PackageSmoke` stores no persistent state and cannot stand in for stateful apps.
 
-## 12. Linux: tạo image, gói DEB/RPM và kiểm thử đúng OS
+## 12. Linux: Creating Images, DEB/RPM Packages, and Testing on Linux
 
-Trên Linux build host có JDK và toolchain tương ứng, sau khi có `input/app.jar`, có thể tạo app-image:
+On a Linux build host with a JDK and packaging tools, given `input/app.jar`, build the app-image:
 
 ```bash
 mkdir -p out/image out/installers
@@ -496,13 +496,13 @@ jpackage --type app-image \
   --dest out/image
 ```
 
-Chạy launcher Linux:
+Run the Linux launcher:
 
 ```bash
 ./out/image/PackageSmoke/bin/PackageSmoke smoke
 ```
 
-Tạo DEB từ chính image:
+Build a DEB from that image:
 
 ```bash
 jpackage --type deb \
@@ -512,15 +512,15 @@ jpackage --type deb \
   --dest out/installers
 ```
 
-Nếu dùng distro RPM, chọn `--type rpm` trên build host phù hợp và kiểm tra toolchain `rpm-build`. Ubuntu/Debian có thể yêu cầu `fakeroot` cho package build. Tên package/dependency thực tế cần được xác nhận từ file tạo ra.
+For RPM distros, use `--type rpm` on an appropriate host and ensure `rpm-build` is installed. Ubuntu/Debian may require `fakeroot` to build packages. Verify actual package names and dependencies from the generated file.
 
-Trên VM Linux đích, kiểm tra package metadata trước khi cài bằng package manager thích hợp; sau khi cài, chạy launcher trong **installed directory**, kiểm tra runtime và chức năng, rồi thử upgrade/uninstall. `command -v java`/`command -v javac` kiểm tra Java trên PATH nhưng không phải phép chứng minh duy nhất OS không cài runtime.
+On the target Linux VM, inspect package metadata before installing via the distro's package manager; after installation, run the launcher from the **installed directory**, verify the runtime and features, and test upgrade/uninstall. `command -v java`/`command -v javac` checks `PATH`, not whether a runtime exists elsewhere on the OS.
 
-**Bản image Windows không chạy nguyên trên Linux.** JAR Java có thể dùng lại; native launcher và runtime image phải được tạo cho Linux. `glibc`, GUI toolkit, thư viện hệ thống, cấu hình sandbox/container và architecture có thể ảnh hưởng tính tương thích. Các lệnh Linux trong bài là **hướng dẫn**, chưa được thực thi trong lần thử Windows.
+**A Windows image will not run natively on Linux.** Java JARs can be reused; native launchers and runtime images must be built on Linux. `glibc`, GUI toolkits, system libraries, sandbox/container setups, and CPU architecture all affect compatibility. The Linux commands here are **guides**, not executed during the Windows test run.
 
-## 13. macOS: app bundle và PKG/DMG
+## 13. macOS: App Bundles and PKG/DMG
 
-Trên Mac build host có JDK thích hợp, tạo app-image bằng `jpackage`, **không dùng `--win-console`**:
+On a Mac build host with a suitable JDK, create the app-image with `jpackage`, **without `--win-console`**:
 
 ```bash
 mkdir -p out/image out/installers
@@ -533,13 +533,13 @@ jpackage --type app-image \
   --dest out/image
 ```
 
-Một app-image macOS thường là `out/image/PackageSmoke.app`. Với app CLI, thử launcher từ Terminal:
+A macOS app-image is typically `out/image/PackageSmoke.app`. For CLI apps, test the launcher from Terminal:
 
 ```bash
 ./out/image/PackageSmoke.app/Contents/MacOS/PackageSmoke smoke
 ```
 
-Tạo PKG từ app-image:
+Build a PKG from the app-image:
 
 ```bash
 jpackage --type pkg \
@@ -549,51 +549,51 @@ jpackage --type pkg \
   --dest out/installers
 ```
 
-Đối với cách phát hành dùng DMG, chọn `--type dmg` và kiểm tra hành vi mở/copy ứng dụng theo thiết kế. **PKG khác DMG về cách người dùng cài**, vì vậy không được ghi PASS cho một định dạng dựa trên test của định dạng còn lại.
+For DMG distribution, use `--type dmg` and verify opening/copying behavior as designed. **PKG and DMG differ in installation mechanics**, so never mark one format PASS based on tests of the other.
 
-Khi phát hành macOS hiện đại, cần kiểm tra **signing, notarization, Gatekeeper, quarantine**, quyền app, user data và kiến trúc Apple Silicon/Intel theo phạm vi hỗ trợ. App mở được bằng Terminal chưa đủ chứng minh Finder/UI/distribution đã đúng.
+For modern macOS distribution, check **code signing, notarization, Gatekeeper, quarantine attributes**, app permissions, user data paths, and Apple Silicon/Intel support. Launching from Terminal alone does not prove Finder, UI, and distribution checks succeed.
 
-Các lệnh macOS là **minh họa chưa thực thi** trong môi trường Windows của bài; phải chạy trên Mac phù hợp và có kết quả riêng.
+These macOS commands are **unexecuted illustrations** in this Windows-tested lesson; run them on an actual Mac and record separate results.
 
-## 14. Runtime image phải chứa đủ module và thư viện
+## 14. The Runtime Image Must Include All Required Modules and Libraries
 
-Nếu không cung cấp `--runtime-image`, `jpackage` sử dụng `jlink` và các chính sách module của bản JDK đang dùng. Với JAR non-modular, cách chọn module khác ứng dụng modular; không suy luận mọi app chỉ cần `java.base` vì ví dụ CLI chạy được.
+Without `--runtime-image`, `jpackage` invokes `jlink` using the packaging JDK's module policies. Non-modular JARs resolve modules differently than modular apps; never assume every app needs only `java.base` just because a tiny CLI demo worked.
 
-Kiểm tra các dependency tĩnh ban đầu:
+Inspect initial static dependencies:
 
 ```bash
 jdeps --print-module-deps input/app.jar
 ```
 
-**Giới hạn `jdeps`:** nó không phát hiện đủ mọi dependency phát sinh qua reflection, `ServiceLoader`, JNI hoặc các module chỉ được dùng trong một số cấu hình. Phải test chức năng thật.
+**`jdeps` limitation:** it cannot detect every dependency loaded via reflection, `ServiceLoader`, JNI, or configuration-specific code paths. Real functional tests are mandatory.
 
-Trên **JDK 25 trở lên**, Java packaging có thay đổi liên quan tới **service bindings**: image do `jpackage` tạo không còn mặc định tự gồm service bindings như một số bản trước. Ứng dụng dùng service provider phải kiểm tra đủ module và cân nhắc `--jlink-options --bind-services` theo tài liệu đúng version. Không dùng một runtime tối giản chưa test để phát hành production.
+On **JDK 25 and later**, Java packaging changed **service bindings**: images created by `jpackage` no longer automatically include all service bindings by default as in some earlier releases. Applications relying on service providers must verify module inclusion and consider `--jlink-options --bind-services` per version documentation. Never ship an untested minimal runtime image to production.
 
-**Biên dịch `--release 17` không đồng nghĩa image mang Java 17.** Nếu chạy `jpackage` từ JDK 24, runtime mặc định trong image được lấy từ JDK 24. Kiểm tra phiên bản qua `Runtime.version()` và `java.home` trong app đã cài; ghi cả **JDK build**, **bytecode target** và **JDK runtime nhúng** trong release manifest.
+**Compiling with `--release 17` does not mean the image bundles Java 17.** Running `jpackage` from JDK 24 bundles a Java 24 runtime by default. Verify versions via `Runtime.version()` and `java.home` inside the installed app; record **build JDK**, **bytecode target**, and **bundled runtime JDK** in the release manifest.
 
-Một số ứng dụng thật sự cần compiler (ví dụ IDE, build agent, `ToolProvider.getSystemJavaCompiler()`). Runtime do `jlink` tạo thường không có toàn bộ JDK tools, vì vậy với ứng dụng đó phải thiết kế đóng gói riêng phần compiler/tool hoặc thay đổi kiến trúc. “Không cần JDK hệ thống” chỉ đúng khi các chức năng ứng dụng đã được cung cấp đầy đủ trong gói.
+Some apps genuinely require a compiler (e.g., IDEs, build agents, `ToolProvider.getSystemJavaCompiler()`). `jlink`-built runtimes omit full JDK tools by default, so such apps must explicitly package needed tools or adapt architecture. "No system JDK needed" holds only when everything the app needs is bundled inside the package.
 
-## 15. QA theo từng giai đoạn: PASS khác NOT RUN
+## 15. Staged QA: PASS vs. NOT RUN
 
-Để tránh báo cáo sai, tách từng mục:
+To prevent inaccurate reporting, track every item separately:
 
-| Hạng mục QA | Điều kiện PASS | Bằng chứng cần có |
+| QA item | PASS condition | Required evidence |
 | --- | --- | --- |
-| Biên dịch | `javac --release 17` thành công | Exit code 0 và class output |
-| Đóng JAR | Main class, resource và manifest đúng | `jar --list`, `java -jar` |
-| App-image build | Launcher và runtime xuất hiện | `jpackage` exit code, cấu trúc thư mục |
-| App-image smoke | Launcher chạy và in đủ kết quả | Stdout, exit code 0 |
-| PATH simulation | Launcher chạy khi không thấy java/javac | Environment snapshot, stdout |
-| Installer build | MSI/EXE/DEB/RPM/PKG/DMG thực sự tạo được | Build log, tệp package, checksum |
-| Chuyển máy | Artifact trên VM giống bản build | SHA-256 hai đầu |
-| Cài mới | OS installer cài đặt thành công | Install log và package inventory |
-| Không JDK hệ thống | VM sạch vẫn chạy app đã cài | VM baseline và `java.home` |
-| Tính năng | Resource, data path, OS/native dependency chạy đúng | Functional test |
-| Nâng cấp | Upgrade đúng version/state | Test hai bản release |
-| Gỡ cài đặt | File/shortcut/registry/service xử lý đúng policy | Uninstall log/snapshot |
-| Trust/signing | Gói được chấp nhận theo policy phát hành | Chữ ký và OS security checks |
+| Compilation | `javac --release 17` succeeds | Exit code 0 and compiled classes |
+| JAR packaging | Main class, resources, and manifest valid | `jar --list`, `java -jar` |
+| App-image build | Launcher and runtime created | `jpackage` exit code, directory tree |
+| App-image smoke | Launcher runs and prints expected output | Stdout, exit code 0 |
+| PATH simulation | Launcher runs without `java`/`javac` found | Environment snapshot, stdout |
+| Installer build | MSI/EXE/DEB/RPM/PKG/DMG actually produced | Build log, package file, checksum |
+| File transfer | Target VM artifact matches build artifact | SHA-256 on both ends |
+| Fresh install | OS installer installs cleanly | Install log and package inventory |
+| No system JDK | Clean VM still runs installed app | VM baseline and `java.home` |
+| Features | Resources, data paths, OS/native deps work | Functional tests |
+| Upgrade | Clean version/state upgrade | Two-release test |
+| Uninstall | Package files/shortcuts/registry/services cleaned per policy | Uninstall log/snapshot |
+| Trust/signing | Package accepted under release policy | Signatures and OS security checks |
 
-### Báo cáo kết quả đã xác minh của bài minh họa
+### Verified test report for this lesson's demo
 
 ```text
 Application: PackageSmoke
@@ -612,30 +612,30 @@ Upgrade/uninstall on target VM: NOT RUN
 Linux/macOS package build and install: NOT RUN
 ```
 
-**Không báo “installer target PASS”** chỉ vì app-image build và native launcher smoke thành công. Đó là hai bằng chứng khác nhau. Khi thực hiện bước VM, cập nhật đúng version OS, architecture, checksum, user, package name, log và exit code thật, rồi mới kết luận.
+**Never report "installer target PASS"** solely because the app-image build and native launcher smoke passed. Those are distinct pieces of evidence. Once VM tests are executed, record actual OS versions, architectures, checksums, user accounts, package names, logs, and exit codes before signing off.
 
-## 16. Các lỗi thường gặp khi làm bài thực hành
+## 16. Common Pitfalls During Practice
 
-| Hiện tượng | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Likely cause | Resolution |
 | --- | --- | --- |
-| `java -jar` chạy được nhưng launcher image không chạy | Sai Main-Class, thiếu resource/JAR, runtime/module | Kiểm tra jar manifest, input, jpackage options và launcher logs |
-| Image chạy được nhưng MSI build lỗi | WiX thiếu hoặc không tương thích | Cài toolchain tương ứng, kiểm `jpackage --version` |
-| Chỉ copy launcher sang VM rồi lỗi | Thiếu `app`/`runtime` | Chuyển **nguyên image** hoặc installer |
-| Máy đích không có lệnh `java` | Đúng với môi trường không cài JDK | Chạy native launcher, không gọi `java -jar` |
-| `ClassNotFoundException`, `NoClassDefFoundError` | Thiếu JAR/module/dependency nạp động | Kiểm tra artifact đầy đủ và chức năng thực |
-| `UnsatisfiedLinkError` | JNI/OS library sai kiến trúc hoặc thiếu | Xác minh DLL/so/dylib và OS target |
-| Installer cài thành công nhưng app không ghi file | Ghi vào thư mục install chỉ đọc | Dùng user data/temp directory |
-| Shortcut không mở GUI | Working directory, quyền, missing config, signing | Mở từ đúng shortcut và xem application log |
-| App mở nhưng không thấy stdout | GUI launcher không có console | Dùng UI/log, không mặc định lỗi |
-| Nâng cấp tạo hai sản phẩm | Product identity/version khác policy | Kiểm tra upgrade identity, package metadata |
-| Gỡ vẫn còn shortcut/service | Uninstaller không quản lý đủ payload | Kiểm tra package ownership/log |
-| macOS chặn mở app | Gatekeeper/quarantine/signing/notarization | Xử lý signing/trust theo quy trình phát hành |
-| Thử trên một OS rồi phát hành cho OS khác | Native launcher/runtime không tương thích | Build/test riêng từng OS/architecture |
-| `--release 17` nhưng image mang runtime 24 | Bytecode target và runtime packaging khác nhau | Ghi runtime version thực, test trên image |
+| `java -jar` works, image launcher fails | Wrong `Main-Class`, missing resources/JARs, missing runtime/module | Inspect JAR manifest, inputs, `jpackage` options, launcher logs |
+| Image works, MSI build fails | Missing or incompatible WiX | Install matching toolchain, check `jpackage --version` |
+| Copied only launcher to VM and it fails | Missing `app`/`runtime` folders | Transfer **the entire image** or an installer |
+| Target lacks `java` command | Expected on a JDK-free environment | Run the native launcher, not `java -jar` |
+| `ClassNotFoundException`, `NoClassDefFoundError` | Missing JAR/module/dynamically loaded dependency | Verify full artifacts and real feature tests |
+| `UnsatisfiedLinkError` | Missing or wrong-arch JNI/OS library | Verify DLL/so/dylib and target OS |
+| Installer succeeds, app fails to write files | Writing into read-only install folder | Write to user data or temp directories |
+| Shortcut fails to launch GUI | Working dir, permissions, missing config, signing | Launch via the actual shortcut and inspect app logs |
+| App launches with no stdout visible | GUI launcher has no console | Check UI/log files instead of assuming failure |
+| Upgrade leaves two entries installed | Mismatched product identity/version policy | Check upgrade UUID/identity and package metadata |
+| Uninstall leaves shortcuts/services behind | Uninstaller does not own all created artifacts | Check package ownership and uninstall logs |
+| macOS blocks opening app | Gatekeeper/quarantine/signing/notarization | Implement proper signing/trust per release pipeline |
+| Tested on one OS, shipped to another | Native launchers/runtimes are non-portable | Build and test separately per OS/architecture |
+| `--release 17` yet image contains runtime 24 | Compile target vs. packaging runtime differ | Record actual runtime version, test the image |
 
-**Không sửa bằng cách yêu cầu người dùng cài JDK** để che lỗi đóng gói mà vẫn quảng bá ứng dụng không cần Java hệ thống. Tìm đúng dependency thiếu hoặc policy sai rồi cập nhật image.
+**Never work around packaging bugs by telling users to install a JDK** while still advertising zero system-Java dependencies. Fix missing dependencies or wrong policies and rebuild the image.
 
-## 17. Pipeline CI/CD nên tách thành các mốc rõ ràng
+## 17. CI/CD Pipelines Should Split into Clear Gates
 
 ```text
 Java source
@@ -663,65 +663,65 @@ MSI/EXE build       DEB/RPM build        PKG/DMG build
            Sign/distribute as required
 ```
 
-Thứ tự signing/notarization và package build có thể khác nhau giữa OS, nên pipeline phải tuân theo hướng dẫn của chính nền tảng. Không sửa file trong app bundle đã ký rồi kỳ vọng chữ ký còn hợp lệ.
+Ordering between signing/notarization and packaging varies across operating systems, so pipelines must follow each platform's guidelines. Never modify files inside an already-signed app bundle and expect the signature to stay valid.
 
-Trong mỗi job, ghi version JDK, bản OS, CPU architecture, artifact checksum, option jpackage, kết quả smoke và log. Với Windows CLI dùng `--win-console`; với GUI, dùng ứng dụng hoặc API log phù hợp. Một image chạy trên laptop developer không thay thế kiểm thử clean VM.
+In every job, log JDK version, OS version, CPU architecture, artifact checksums, `jpackage` options, smoke output, and logs. On Windows, use `--win-console` for CLIs and appropriate UI/file logging for GUIs. Running an image on a developer laptop never replaces clean-VM QA.
 
-Ngoài công việc cài đặt, cần có chiến lược **cập nhật JVM nhúng**. App-image chứa runtime riêng nên cập nhật Java ở hệ thống người dùng **không đảm bảo tự vá** runtime này. Nhà phát hành phải rebuild và phân phối ứng dụng khi có bản vá JDK cần thiết.
+Beyond installation, plan a strategy for **updating the embedded JVM**. Because an app-image carries its own runtime, OS-level Java updates on a user's machine **do not patch** this bundled runtime. Publishers must rebuild and redistribute updated packages when JDK security patches are needed.
 
-## 18. Bài tập củng cố
+## 18. Review Questions
 
-**Câu 1.** App-image tạo thành công và chạy được trên Windows build host. Có thể kết luận MSI cài tốt trên VM sạch chưa?
+**Question 1.** An app-image builds and runs on the Windows build host. Can we conclude the MSI installs cleanly on a clean VM?
 
-**Đáp án:** Chưa. Chỉ có bằng chứng image/launcher, chưa có bằng chứng installer build và install. Phải tạo MSI thực tế rồi cài/chạy/gỡ trên VM đích.
+**Answer:** No. We have image/launcher evidence only, not installer build or install evidence. You must build the actual MSI and install, run, and uninstall it on a target VM.
 
-**Câu 2.** Khi bỏ `java`/`javac` khỏi `PATH` và bỏ `JAVA_HOME`, launcher vẫn in `SMOKE_RESULT=PASS`. Điều đó chứng minh gì?
+**Question 2.** After removing `java`/`javac` from `PATH` and unsetting `JAVA_HOME`, the launcher still prints `SMOKE_RESULT=PASS`. What does that prove?
 
-**Đáp án:** Launcher không phụ thuộc các lệnh Java đó trong **phiên shell đang thử**. Máy build vẫn có JDK trên đĩa, nên chưa chứng minh máy sạch không cài Java.
+**Answer:** That the launcher does not rely on those Java commands in **that shell session**. The build host still has a JDK on disk, so it does not prove a clean machine without Java works.
 
-**Câu 3.** Vì sao cần đưa `message.txt` vào JAR thay vì đọc ở `src/demo`?
+**Question 3.** Why must `message.txt` be bundled into the JAR instead of reading from `src/demo`?
 
-**Đáp án:** Máy người dùng không có project source. Resource phải nằm trong artifact và được load qua classpath.
+**Answer:** Users do not have your project source directory. Resources must live inside packaged artifacts and load via the classpath.
 
-**Câu 4.** Compile với `--release 17` và đóng gói bằng JDK 24 thì runtime nhúng chắc chắn là 17 không?
+**Question 4.** If you compile with `--release 17` and package with JDK 24, is the bundled runtime guaranteed to be Java 17?
 
-**Đáp án:** Không. Khi `jpackage` tự tạo runtime, nó thường lấy từ JDK dùng để đóng gói. `--release` chỉ ràng buộc bytecode/API lúc compile.
+**Answer:** No. When `jpackage` builds a runtime automatically, it derives it from the packaging JDK. `--release` constrains only compile-time bytecode and APIs.
 
-**Câu 5.** Vì sao app có JVM nhúng vẫn có thể bị `UnsatisfiedLinkError` trên máy đích?
+**Question 5.** Why can an app with an embedded JVM still fail with `UnsatisfiedLinkError` on a target machine?
 
-**Đáp án:** Runtime Java không tự chứa mọi thư viện native, driver hoặc dependency OS của ứng dụng. Cần đóng gói/test theo OS và kiến trúc tương ứng.
+**Answer:** The Java runtime does not automatically bundle every native library, driver, or OS dependency needed by the app. Package and test specifically for each target OS and architecture.
 
-**Câu 6.** Nếu uninstall đã xóa `.exe` nhưng product vẫn hiển thị trong danh sách cài đặt, có thể coi PASS không?
+**Question 6.** If uninstalling deletes the `.exe` yet the product stays listed in Installed Apps, can that pass?
 
-**Đáp án:** Không. Phải kiểm tra hành vi uninstall của package manager, registry/service/shortcut và chính sách dữ liệu người dùng, không chỉ một file.
+**Answer:** No. Verify package manager uninstall behavior, registry/services/shortcuts, and user data policies—not just one file.
 
-**Câu 7.** Có thể dùng `jpackage --type msi` trên Linux để tạo MSI Windows trực tiếp không?
+**Question 7.** Can `jpackage --type msi` run on Linux to directly build a Windows MSI?
 
-**Đáp án:** Không theo hỗ trợ native của công cụ: mỗi định dạng phải được tạo trên nền tảng tương ứng. Có thể dùng lại mã Java/JAR và build trên Windows runner.
+**Answer:** Not via native tool support: each package format must be built on its matching OS platform. Reuse the Java code/JAR and run `jpackage` on a Windows runner.
 
-**Câu 8.** Vì sao checksum bằng nhau chưa thay chữ ký của nhà phát hành?
+**Question 8.** Why isn't a matching SHA-256 checksum a substitute for a publisher signature?
 
-**Đáp án:** SHA-256 giúp so sánh byte nếu giá trị tham chiếu đáng tin cậy, nhưng không tự xác thực ai đã tạo file. Quy trình phân phối công khai cần chính sách signing/trust riêng.
+**Answer:** SHA-256 compares bytes against a trusted reference value, but does not independently authenticate who created the file. Public distribution requires dedicated signing and trust policies.
 
-## 19. Checklist cuối cùng
+## 19. Final Checklist
 
-**Đầu vào:** JDK phù hợp, JAR có class/manifest/resource, dependency khai báo rõ, version và OS/arch mục tiêu xác định.
+**Inputs:** suitable JDK, JAR with classes/manifest/resources, explicit dependencies, defined version and target OS/architecture.
 
-**Image:** `jpackage --type app-image` thành công; launcher/runtime hiện diện; chạy native launcher; so sánh stdout và exit code; thử shell không có Java/Javac trên PATH.
+**Image:** `jpackage --type app-image` succeeds; launcher/runtime present; native launcher executed; stdout and exit code verified; tested in a shell lacking `java`/`javac` on `PATH`.
 
-**Installer:** công cụ native packaging có sẵn; tạo đúng `msi`/`exe`/`deb`/`rpm`/`pkg`/`dmg`; kiểm metadata, checksum, signing policy, filename và build logs.
+**Installer:** native packaging toolchain installed; right `msi`/`exe`/`deb`/`rpm`/`pkg`/`dmg` produced; metadata, checksums, signing policy, filename, and build logs checked.
 
-**Target VM:** đúng OS/CPU; không cài JDK/JRE riêng; cài installer, chạy launcher **đã cài**, xác minh runtime nhúng và mọi chức năng quan trọng; thử tài khoản user thường và đường dẫn dữ liệu.
+**Target VM:** right OS/CPU; no separate JDK/JRE installed; installer executed, **installed** launcher invoked, embedded runtime and critical features verified; tested as standard user and verified user data paths.
 
-**Vòng đời:** chạy quy trình upgrade/uninstall, kiểm sạch package-owned files và dữ liệu người dùng theo chính sách; lưu bằng chứng/test report riêng cho từng nền tảng.
+**Lifecycle:** upgrade/uninstall flows tested, package-owned files and user data verified per policy; separate test evidence/reports archived per platform.
 
-**Kết luận:** Quy trình có thể kiểm chứng là **Java source → JAR → app-image → native installer → cài, chạy, nâng cấp và gỡ trên máy đích sạch**. `jpackage` giải quyết việc mang runtime Java theo ứng dụng, nhưng không tự bảo đảm tất cả OS dependencies, quyền, việc cài đặt hay trải nghiệm người dùng. Chỉ ghi **PASS** cho những bước đã thực sự chạy và đã có bằng chứng.
+**Conclusion:** The verifiable pipeline is **Java source → JAR → app-image → native installer → install, run, upgrade, and uninstall on a clean target machine**. `jpackage` solves bundling a Java runtime with the app, but does not automatically guarantee OS dependencies, permissions, installation behavior, or user experience. Report **PASS** only for steps actually executed with verified evidence.
 
-### Tài liệu tham khảo còn áp dụng
+### References Still Applicable
 
-- [JEP 392 — Packaging Tool, chính thức từ JDK 16](https://openjdk.org/jeps/392).
+- [JEP 392 — Packaging Tool, standard since JDK 16](https://openjdk.org/jeps/392).
 - [Oracle JDK 25 — Packaging Overview: OS prerequisites, app-image, runtime](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html).
 - [Oracle JDK 25 — jpackage Command (MSI, EXE, DEB, RPM, DMG, PKG)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html).
 - [Oracle JDK 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html).
 - [Oracle JDK 21 — jpackage Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html).
-- [Java SE 21 — Files API cho việc kiểm thử resource và tệp](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html).
+- [Java SE 21 — Files API for testing resources and files](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html).

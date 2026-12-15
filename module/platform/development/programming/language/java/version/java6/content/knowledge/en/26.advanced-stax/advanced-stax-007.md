@@ -1,10 +1,10 @@
-# Xử lý tệp XML lớn theo từng bản ghi bằng StAX (Java 17+)
+# Processing Large XML Files Record by Record with StAX (Java 17+)
 
-## 1. Bài toán: một tệp XML chứa hàng chục nghìn hoặc hàng triệu bản ghi
+## 1. The Problem: An XML File Containing Tens of Thousands or Millions of Records
 
-Một hệ thống nhận XML chứa danh sách đơn hàng, giao dịch, log sự kiện, bản ghi xuất từ ERP hoặc dữ liệu trao đổi giữa các dịch vụ. Tệp có thể lớn hơn rất nhiều so với bộ nhớ dành cho một request. Mỗi bản ghi có thể được xử lý độc lập về mặt **phân tích cú pháp**; không nhất thiết phải tạo cả một `Document` DOM hoặc một `List<Order>` khổng lồ.
+A system receives XML containing lists of orders, transactions, event logs, ERP exports, or inter-service exchange data. The file can be far larger than the memory budgeted for a single request. Each record is independent from a **parsing** standpoint; there is no need to build a full DOM `Document` or a massive `List<Order>`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -20,58 +20,58 @@ Ví dụ cấu trúc:
 </o:orders>
 ~~~
 
-**Mục tiêu:** đọc lần lượt từng `<o:order>`, kiểm tra trường bắt buộc, chuyển thành một Java `record`, đưa ngay cho consumer, rồi **quên đối tượng vừa xử lý**. Với tệp lớn, tránh tích trữ toàn bộ đơn hàng; chỉ giữ một bản ghi hiện tại, vài bộ đếm/giới hạn và bộ đệm của XML parser.
+**Goal:** read each `<o:order>` one by one, validate required fields, construct a Java `record`, hand it immediately to a consumer, and then **discard the processed object**. For large files, avoid accumulating all orders; retain only the current record, a few counters/limits, and the XML parser's buffers.
 
-Trong Java 17+ có **StAX — Streaming API for XML**, thuộc module `java.xml`, package `javax.xml.stream`. Ứng dụng điều khiển reader qua `XMLStreamReader.next()` và xử lý các `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`. API này vẫn có mặt trong tài liệu Java SE 25; không cần thêm JAR “StAX standalone” cũ hoặc chuyển package sang `jakarta.xml.stream`.
+Java 17+ includes **StAX — Streaming API for XML** in the `java.xml` module, package `javax.xml.stream`. The application drives the reader via `XMLStreamReader.next()` and handles `START_ELEMENT`, `CHARACTERS`, and `END_ELEMENT`. This API remains present in Java SE 25 documentation; there is no need to add old "standalone StAX" JARs or switch packages to `jakarta.xml.stream`.
 
-Đây là bài về **StAX nâng cao: xử lý tệp lớn theo từng bản ghi**, không phải chỉ duyệt in các tên thẻ. Trọng tâm là **ranh giới bản ghi, bảo toàn cấu trúc, tài nguyên, bảo mật, hiệu suất, giới hạn đầu vào và tính nguyên tử của thao tác downstream**.
+This article covers **Advanced StAX: record-by-record processing of large files**, not merely printing tag names. The focus is on **record boundaries, structural integrity, resources, security, performance, input limits, and atomicity of downstream operations**.
 
-## 2. “Streaming” có ba tầng, không phải một lời cam kết O(1) thần kỳ
+## 2. "Streaming" Has Three Layers, Not a Magical O(1) Guarantee
 
 ~~~text
 File / InputStream (bytes)
-       │    giới hạn bytes + timeout
+       │    byte limit + timeout
        ▼
 XMLInputFactory + XMLStreamReader (events)
-       │    giới hạn depth + events + characters
+       │    depth + events + characters limits
        ▼
-Record parser (chỉ một <order> mỗi lúc)
-       │    validate trường + tạo Order
+Record parser (only one <order> at a time)
+       │    validate fields + build Order
        ▼
 OrderSink.accept(Order)
        │
-       ├── Stats / aggregation O(1)
-       ├── bounded batch (ví dụ tối đa 500 records)
+       ├── Stats / O(1) aggregation
+       ├── bounded batch (e.g., max 500 records)
        ├── JDBC batch / staging table
        └── bounded queue / downstream API
        │
        ▼
-END_DOCUMENT → xác nhận tệp đầy đủ, cleanup resources
+END_DOCUMENT → verify complete file, clean up resources
 ~~~
 
-Có ba loại bộ nhớ:
+There are three kinds of memory:
 
-1. **Input/parser buffers:** StAX có internal buffers và có thể read-ahead từ InputStream. Thực tế không bảo đảm đúng 1 byte được đọc cho mỗi event.
-2. **Record state:** ứng dụng chỉ giữ `id`, `customer`, `amount`, `currency` và một `StringBuilder` của trường hiện tại. Nếu có max field length, bộ nhớ ứng dụng dùng để parse một record được giới hạn.
-3. **Downstream state:** nếu `sink.accept()` nối mọi record vào `ArrayList`, bạn vẫn giữ toàn bộ dữ liệu. Muốn streaming thật sự, sink phải xử lý/flush theo batch có giới hạn, hoặc tích lũy thống kê/aggregation nhỏ.
+1. **Input/parser buffers:** StAX uses internal buffers and may read ahead from `InputStream`. In practice, it is not guaranteed to read strictly 1 byte per event.
+2. **Record state:** the application holds only `id`, `customer`, `amount`, `currency`, and a `StringBuilder` for the current field. With a max field length, application memory used to parse one record is bounded.
+3. **Downstream state:** if `sink.accept()` appends every record to an `ArrayList`, you still hold all the data. For true streaming, the sink must process/flush in bounded batches or maintain small aggregate statistics.
 
-Do đó **độ phức tạp bộ nhớ ở lớp application** có thể gần **O(độ sâu XML + kích thước trường tối đa + batch size)**, **không** phải O(kích thước toàn tệp). Đây là phân tích điều kiện; code thực tế còn có parser buffers, caches, JIT/GC và tài nguyên I/O.
+Consequently, **application-layer memory complexity** can approach **O(XML depth + max field size + batch size)**, **not** O(entire file size). This is a conditional analysis; real code also involves parser buffers, caches, JIT/GC, and I/O resources.
 
-### StAX khác DOM và SAX
+### StAX vs. DOM and SAX
 
-| Giải pháp | Mô hình | Phù hợp với tệp lớn? | Điểm cần lưu ý |
+| Approach | Model | Suitable for Large Files? | Key Caveats |
 | --- | --- | --- | --- |
-| DOM | Load toàn bộ cây `Document` | Chỉ nếu tệp vừa bộ nhớ, cần XPath/random access | Memory có thể cao hơn kích thước tệp |
-| SAX | Push các callbacks | Có, nếu handler không tích trữ | Logic nghiệp vụ phân tán theo callback state |
-| **StAX** | **Pull:** application gọi `next()` | **Có**, thuận tiện cho record-by-record | Cần giữ state/depth, không bỏ qua nested XML |
-| `getElementText()` không giới hạn | Pull nhưng tạo `String` lớn | **Không an toàn** nếu một field có thể cực lớn | Giới hạn text length hoặc đọc từng `CHARACTERS` |
-| Xử lý từng record nhưng lưu `List` mọi record | Parser stream, consumer tích lũy | Không đạt mục tiêu memory bounded | Đổi sang bounded batch hoặc sink có state nhỏ |
+| DOM | Loads full `Document` tree | Only if file fits in memory and XPath/random access is needed | Memory can exceed file size |
+| SAX | Pushes callbacks | Yes, if the handler does not accumulate | Business logic scattered across callback state |
+| **StAX** | **Pull:** application calls `next()` | **Yes**, convenient for record-by-record | Must maintain state/depth; do not skip nested XML |
+| Unbounded `getElementText()` | Pull, yet builds a large `String` | **Unsafe** if a field can be huge | Limit text length or read per `CHARACTERS` |
+| Per-record parsing yet storing a `List` of all records | Streamed parse, accumulating consumer | Fails bounded-memory goal | Switch to bounded batch or small-state sink |
 
-Không phải mọi file XML là danh sách các records đơn giản; nếu XML chứa mixed content, entities, nested records hoặc namespaces phức tạp, cần thiết kế parser theo schema thực tế, không chỉ tìm mọi thẻ có local name `order`.
+Not every XML file is a flat list of simple records; if XML contains mixed content, entities, nested records, or complex namespaces, design the parser to match the actual schema rather than matching every tag with local name `order`.
 
-## 3. Ranh giới bản ghi và state machine
+## 3. Record Boundaries and State Machine
 
-Ta chọn cấu trúc domain cụ thể:
+Choose a concrete domain structure:
 
 ~~~text
 Depth 1: <orders xmlns="urn:demo:orders">
@@ -82,15 +82,15 @@ Depth 2:   </order>
 Depth 1: </orders>
 ~~~
 
-Khi gặp `START_ELEMENT` ở **depth 2**, parser bắt đầu một record mới, chỉ cho phép `order`. Khi gặp `START_ELEMENT` ở **depth 3**, parser tạo một `StringBuilder` giới hạn cho `customer` hoặc `amount`. Khi gặp `END_ELEMENT` ở depth 3, parser gán giá trị vào record state. Đến `END_ELEMENT` ở **depth 2**, parser xác nhận mọi field bắt buộc có mặt, gọi `sink.accept(new Order(...))` và **không đưa record vào List vô hạn**.
+Upon encountering `START_ELEMENT` at **depth 2**, the parser begins a new record, allowing only `order`. At **depth 3** `START_ELEMENT`, the parser creates a bounded `StringBuilder` for `customer` or `amount`. At depth 3 `END_ELEMENT`, the parser assigns the value into record state. At **depth 2** `END_ELEMENT`, the parser verifies all required fields are present, invokes `sink.accept(new Order(...))`, and **does not append the record to an unbounded `List`**.
 
-**Đọc đúng expanded XML name:** `XMLStreamReader.getLocalName()` phải đi kèm `getNamespaceURI()`. Hai thẻ cùng local name nhưng namespace khác có thể mang nghĩa hoàn toàn khác; một prefix như `o`/`x` chỉ là bí danh cho URI. Trong ví dụ, mọi element phải thuộc `urn:demo:orders`, còn `id` và `currency` là unprefixed attributes nên không có namespace.
+**Read expanded XML names properly:** `XMLStreamReader.getLocalName()` must be paired with `getNamespaceURI()`. Two tags with the same local name in different namespaces can mean completely different things; prefixes like `o`/`x` are merely aliases for a URI. In this example, every element must belong to `urn:demo:orders`, while `id` and `currency` are unprefixed attributes and therefore have no namespace.
 
-### Vì sao không dùng `getElementText()` cho mọi field?
+### Why Not Use `getElementText()` for Every Field?
 
-Method `XMLStreamReader.getElementText()` rất tiện cho **text-only element**, nhưng nó **tạo toàn bộ nội dung thành `String`** và tự tiêu thụ đến `END_ELEMENT`. Với input không tin cậy, một trường có thể dài hàng chục MB gây áp lực heap trước khi bạn áp giới hạn.
+`XMLStreamReader.getElementText()` is very convenient for **text-only elements**, but it **materializes the entire content into a `String`** and advances to `END_ELEMENT`. With untrusted input, a single field tens of MB long creates heap pressure before you can enforce a limit.
 
-Code demo dùng `CHARACTERS`, `CDATA`, `SPACE` và:
+The demo code handles `CHARACTERS`, `CDATA`, `SPACE`, and:
 
 ~~~java
 if (content.length() + reader.getTextLength() > MAX_FIELD_CHARS) {
@@ -100,28 +100,28 @@ content.append(reader.getTextCharacters(),
         reader.getTextStart(), reader.getTextLength());
 ~~~
 
-Đây là **đoạn minh họa trong event loop**, `content`, `reader`, `MAX_FIELD_CHARS` có sẵn, cần import `javax.xml.stream.XMLStreamException`. Nhờ kiểm tra **trước khi append**, bộ đệm một field không lớn vượt ngưỡng application cho phép. Parser có thể đã đọc cả chunk vào bộ nhớ nội bộ của nó, nên đây không phải một bảo đảm tuyệt đối về toàn JVM memory; kết hợp với byte quota ở nguồn.
+This is an **illustrative snippet inside the event loop**; `content`, `reader`, and `MAX_FIELD_CHARS` are in scope, and `javax.xml.stream.XMLStreamException` is imported. By checking **before appending**, a field's buffer cannot grow past the application's threshold. The parser itself may already have read a chunk into its internal memory, so this is not an absolute guarantee of total JVM memory; combine it with a byte quota at the source.
 
-Text có thể được chia thành nhiều events. **Không** cho rằng một field luôn chỉ có một `CHARACTERS`, và không tự parse số tiền sau event đầu khi còn text events tiếp theo. Bản demo hoàn thiện field khi gặp **`END_ELEMENT` tương ứng**.
+Text can split across multiple events. **Never** assume a field always arrives as a single `CHARACTERS` event, and never parse an amount after the first event when further text events may follow. The demo finalizes a field only when encountering its matching **`END_ELEMENT`**.
 
-### Depth theo số START/END_ELEMENT
+### Depth Tracking by START/END_ELEMENT Count
 
 ~~~text
 START_ELEMENT root      → depth = 1
 START_ELEMENT order     → depth = 2
 START_ELEMENT customer  → depth = 3
-CHARACTERS              → depth không đổi
-END_ELEMENT customer    → xử lý value; depth = 2
+CHARACTERS              → depth unchanged
+END_ELEMENT customer    → process value; depth = 2
 END_ELEMENT order       → emit record; depth = 1
 END_ELEMENT root        → rootClosed = true; depth = 0
-END_DOCUMENT            → xác nhận hết tệp
+END_DOCUMENT            → confirm end of file
 ~~~
 
-Một cách viết dễ lỗi là gọi `nextTag()` hoặc `getElementText()` bên trong vòng lặp rồi vẫn tăng/giảm depth như thể event bị consume cũng được phát lại ở vòng ngoài. Khi chọn state machine tự quản, **mỗi START/END event chỉ xử lý đúng một lần**.
+An error-prone pattern is calling `nextTag()` or `getElementText()` inside the loop while still incrementing/decrementing `depth` as if consumed events were also delivered to the outer loop. When managing your own state machine, **process each `START`/`END` event exactly once**.
 
-## 4. Nguồn dữ liệu: byte streams, charset, quota và file lifecycle
+## 4. Data Sources: Byte Streams, Charsets, Quotas, and File Lifecycle
 
-### Đọc qua InputStream để tôn trọng XML encoding
+### Reading via InputStream to Honor XML Encoding
 
 ~~~java
 try (InputStream input = Files.newInputStream(file)) {
@@ -137,11 +137,11 @@ try (InputStream input = Files.newInputStream(file)) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong method** với `Path file` và `secureFactory()` đã có, cần imports/checked exceptions. `XMLStreamReader.close()` **không có hợp đồng đóng underlying InputStream**; application đóng input bằng try-with-resources. Từ file bytes, parser có thể xử lý XML declaration/BOM và encoding theo XML specification. Nếu ứng dụng tạo `Reader`, byte→character decoding đã xảy ra từ trước, nên phải chọn charset đúng.
+This is an **illustrative method snippet** assuming `Path file` and `secureFactory()`, requiring imports/checked exceptions. `XMLStreamReader.close()` **has no contract to close the underlying `InputStream`**; the application closes `input` via try-with-resources. From file bytes, the parser handles XML declarations/BOMs and encoding per the XML specification. If the application constructs a `Reader`, byte-to-character decoding has already happened beforehand, so the right charset must be chosen.
 
-### Quota không chỉ kiểm tra `Files.size()` trước khi mở
+### Quotas Must Not Rely Only on `Files.size()` Before Opening
 
-Giới hạn ngay trên luồng dữ liệu. Một file có thể thay đổi trong khi đọc; mạng/ZIP/GZIP có thể cung cấp nhiều dữ liệu hơn metadata ban đầu. Vì thế dùng **counting/bounded input stream**:
+Enforce limits directly on the data stream. A file can change while being read; network/ZIP/GZIP streams can supply more data than initial metadata indicates. Use a **counting/bounded input stream**:
 
 ~~~java
 static final class LimitedInputStream extends FilterInputStream {
@@ -175,13 +175,13 @@ static final class LimitedInputStream extends FilterInputStream {
 }
 ~~~
 
-Đây là **type Java bên trong class**, cần imports `FilterInputStream`, `InputStream` và `IOException`. Nếu parser đọc quá quota, wrapper ném lỗi và caller phải **hủy parsing**. Wrapper này **đếm sau khi delegate đã đọc**: nó chặn application xử lý dữ liệu vượt quota nhưng một lần `read(byte[])` có thể đã tiêu thụ bytes vượt ngưỡng từ nguồn. Nếu nghiệp vụ đòi **không tiêu thụ quá một giới hạn vật lý** (chẳng hạn stream nối nhiều thông điệp), nên hạn chế độ dài `read` truyền xuống delegate hoặc dùng một **framed/bounded stream** giới hạn trước khi đọc; đừng dùng wrapper này làm message framer.
+This is a **Java nested class** requiring imports `FilterInputStream`, `InputStream`, and `IOException`. If the parser reads past the quota, the wrapper throws an error and the caller must **abort parsing**. Note that this wrapper **counts after the delegate reads**: it prevents the application from processing over-quota data, though a single `read(byte[])` may have consumed bytes past the limit from the source. If business rules forbid **consuming past a physical boundary** (e.g., a stream framing multiple messages), cap the `read` length passed to the delegate or use a **framed/bounded stream** that limits before reading; do not use this wrapper as a message framer.
 
-Ngoài bytes, quota nên bao gồm số **XML events**, số **record**, độ sâu XML, số attributes và số ký tự mỗi field. Những giới hạn này bảo vệ các kiểu tệp nhỏ về bytes nhưng có cấu trúc phức tạp, hoặc tệp từ nguồn đã giải nén.
+Beyond bytes, quotas should cover **XML event count**, **record count**, XML depth, attribute count, and characters per field. These limits guard against files small in bytes yet structurally complex, or data from decompressed sources.
 
-### Khi nguồn là GZIP/ZIP
+### When the Source Is GZIP/ZIP
 
-Nếu parse XML từ `GZIPInputStream`, kiểm tra cả **compressed bytes** lẫn **decompressed bytes**. Limit trên file nén không ngăn zip bomb: một gói nhỏ có thể giải nén thành luồng XML khổng lồ. Với nhiều layers I/O, kiểm soát close ownership và failure khi tạo stream:
+When parsing XML from `GZIPInputStream`, enforce limits on **both compressed bytes and decompressed bytes**. A limit on the compressed file does not stop a zip bomb: a tiny archive can decompress into a massive XML stream. With layered I/O streams, manage close ownership and stream-creation failures:
 
 ~~~java
 try (InputStream raw = Files.newInputStream(file);
@@ -189,18 +189,18 @@ try (InputStream raw = Files.newInputStream(file);
      InputStream limited = new LimitedInputStream(gzip, MAX_BYTES)) {
     XMLStreamReader xml = secureFactory().createXMLStreamReader(limited);
     try {
-        // Parse một bản ghi mỗi lần.
+        // Parse one record at a time.
     } finally {
         xml.close();
     }
 }
 ~~~
 
-Đây là snippet trong method cần `file`, `MAX_BYTES`, `LimitedInputStream` và factory. Nếu source không có compression, **không** tạo GZIPInputStream. Cách khai báo `raw` trước giúp Java vẫn đóng raw nếu constructor GZIP lỗi; close lặp các delegate chuẩn Java thường an toàn nhưng custom resource có thể cần chính sách riêng.
+This is an in-method snippet requiring `file`, `MAX_BYTES`, `LimitedInputStream`, and the factory. If the source is uncompressed, **do not** wrap it in `GZIPInputStream`. Declaring `raw` first ensures Java still closes `raw` if the GZIP constructor fails; double-closing standard Java delegates is normally safe, though custom resources may require specific policies.
 
-## 5. Chặn XML không tin cậy trước khi parse
+## 5. Blocking Untrusted XML Before Parsing
 
-Tệp lớn có thể mang **DTD**, external entities (XXE/SSRF), entity expansion hoặc nội dung nested rất sâu. Việc chọn StAX không làm parser tự động an toàn. Cần cấu hình `XMLInputFactory` **trước khi tạo reader**:
+Large files can carry **DTDs**, external entities (XXE/SSRF), entity expansion, or deeply nested content. Choosing StAX does not make the parser automatically secure. Configure `XMLInputFactory` **before creating a reader**:
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
@@ -213,34 +213,34 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ~~~
 
-Đây là đoạn minh họa, các imports từ `javax.xml.stream` và `javax.xml.XMLConstants`. `newDefaultFactory()` chọn implementation mặc định tích hợp của JDK khi muốn tránh provider lookup. Nếu dự án dùng provider StAX ngoài JDK hoặc `newFactory()`, kiểm chứng từng security setting trên version production.
+This is an illustrative snippet with imports from `javax.xml.stream` and `javax.xml.XMLConstants`. `newDefaultFactory()` selects the JDK's built-in default implementation when avoiding provider lookup. If a project uses a non-JDK StAX provider or `newFactory()`, verify every security setting on the production version.
 
-**Các điểm cần hiểu chính xác:**
+**Points to understand accurately:**
 
-- `SUPPORT_DTD=false` yêu cầu provider không xử lý DTD; nếu ứng dụng không cho phép DTD, còn cần **từ chối sự kiện `DTD`** nếu provider vẫn phát ra.
-- `IS_SUPPORTING_EXTERNAL_ENTITIES=false` yêu cầu không hỗ trợ external entity resolution.
-- `ACCESS_EXTERNAL_DTD=""` cấm các protocol external DTD/entity theo JAXP external access policy.
-- `XMLResolver` có thể trả nội dung từ một nguồn khác. Trong demo, resolver ném lỗi để từ chối mọi yêu cầu external; **không** dùng resolver tự tải HTTP/file URLs từ input chưa kiểm soát.
-- `XMLConstants.FEATURE_SECURE_PROCESSING` được áp dụng ở những JAXP factories khác, nhưng **không có cơ chế FSP tương tự bắt buộc cho StAX**; theo JAXP Security Guide, cần StAX properties và external access restrictions.
-- Không catch `IllegalArgumentException` do `setProperty` không được provider hỗ trợ rồi bỏ qua; với XML không tin cậy phải **fail closed** hoặc đổi provider/configuration.
-- Resource limits còn cần áp ở tầng ứng dụng. Trong code chạy, max bytes, events, depth, records, text field giúp giảm rủi ro cả khi DTD đã bị chặn.
+- `SUPPORT_DTD=false` instructs the provider not to process DTDs; if the application forbids DTDs altogether, also **reject `DTD` events** if the provider still emits them.
+- `IS_SUPPORTING_EXTERNAL_ENTITIES=false` disables external entity resolution.
+- `ACCESS_EXTERNAL_DTD=""` disables external DTD/entity protocols per the JAXP external-access policy.
+- `XMLResolver` can return content from another source. In the demo, the resolver throws to deny any external request; **never** use a resolver that loads HTTP/file URLs from unvalidated input.
+- `XMLConstants.FEATURE_SECURE_PROCESSING` applies to other JAXP factories, yet **has no equivalent mandatory FSP mechanism for StAX**; per the JAXP Security Guide, use StAX properties and external-access restrictions.
+- Never catch `IllegalArgumentException` from an unsupported `setProperty` and ignore it; for untrusted XML, **fail closed** or change provider/configuration.
+- Resource limits must also be enforced at the application layer. In runnable code, limits on max bytes, events, depth, records, and text fields reduce risk even when DTDs are disabled.
 
-Nếu parsing bị giới hạn mà lỗi xảy ra ở record thứ 100.001, có thể đã có 100.000 records được consumer nhận; đây là vấn đề **atomicity** ở downstream, không phải bug của StAX.
+If parsing is bounded yet an error hits at record 100,001, 100,000 records may already have been delivered to the consumer; that is a downstream **atomicity** concern, not a StAX bug.
 
-## 6. Chương trình chạy được: tạo XML 10.000 orders và đọc từng order
+## 6. Runnable Program: Generating 10,000-Order XML and Reading Record by Record
 
-Mã Java 17+ dưới đây dùng **chỉ JDK chuẩn**, không cần thư viện/DB/network bên ngoài. Nó:
-1. Tạo tệp XML tạm 10.000 orders bằng `XMLStreamWriter`, có khai báo namespace và encoding UTF-8.
-2. Mở tệp bằng `Files.newInputStream()` rồi bọc `LimitedInputStream`.
-3. Duyệt bằng `XMLStreamReader`; dùng depth 1/2/3 và các giới hạn để dựng **một** `Order` tại một thời điểm.
-4. Gọi `OrderSink.accept` **ngay khi đóng `</order>`**. Demo chỉ tính count/sum, không giữ danh sách.
-5. Kiểm tra đủ root/end document; đóng StAX reader và input trong mọi đường thoát.
-6. Thử payload DTD có external entity và XML sai nesting; cả hai phải bị từ chối.
-7. Xóa ba tệp tạm trong `finally`.
+The Java 17+ code below uses **only the standard JDK**, requiring no external libraries, DB, or network. It:
+1. Generates a temporary XML file of 10,000 orders using `XMLStreamWriter`, with namespace declarations and UTF-8 encoding.
+2. Opens the file via `Files.newInputStream()` wrapped in `LimitedInputStream`.
+3. Iterates via `XMLStreamReader`; uses depths 1/2/3 and limits to build **one** `Order` at a time.
+4. Invokes `OrderSink.accept` **right when closing `</order>`**. The demo only computes count/sum without retaining a list.
+5. Verifies root/end document completeness and closes the StAX reader and input on every exit path.
+6. Tests a DTD payload with an external entity and malformed nesting XML; both must be rejected.
+7. Deletes the three temporary files in `finally`.
 
-**Không có số đo heap cố định** vì JVM và provider có memory behavior khác nhau; chương trình chỉ chứng minh code của application không đưa tất cả orders vào `List`. Nó cũng không mô phỏng database transaction hoặc consumer side effects.
+**No fixed heap numbers are claimed** because JVMs and providers differ in memory behavior; the program only proves application code does not place all orders into a `List`. It also does not simulate database transactions or consumer side effects.
 
-Tạo file **`LargeXmlOrdersDemo.java`** (tên khớp với `public class`):
+Create **`LargeXmlOrdersDemo.java`** (filename matching `public class`):
 
 ~~~java
 import java.io.FilterInputStream;
@@ -534,14 +534,14 @@ public final class LargeXmlOrdersDemo {
 }
 ~~~
 
-Chạy trong thư mục chứa `LargeXmlOrdersDemo.java`:
+Run inside the directory containing `LargeXmlOrdersDemo.java`:
 
 ~~~bash
 javac --release 17 LargeXmlOrdersDemo.java
 java LargeXmlOrdersDemo
 ~~~
 
-**Stdout chính xác**, đã biên dịch/chạy trên **OpenJDK 24.0.2** với `--release 17`:
+**Exact stdout**, compiled/executed on **OpenJDK 24.0.2** with `--release 17`:
 
 ~~~text
 processed orders: 10000
@@ -552,71 +552,71 @@ DTD rejected: true
 malformed rejected: true
 ~~~
 
-### Điều gì đã được kiểm chứng?
+### What Was Verified?
 
-- Chương trình tạo đúng **10.000** bản ghi trong tệp, rồi đọc tuần tự và gọi consumer một lần cho mỗi `</order>` hoàn chỉnh. `count` và `stats.processed` bằng nhau.
-- Mỗi order `i` có `amount = i.00`, tổng từ 0 đến 9.999 bằng **49.995.000,00** theo định dạng decimal không có phân cách hàng nghìn (`49995000.00`).
-- Đúng một customer chứa `Tiếng Việt 😀`. Việc dùng Unicode escapes trong Java source giữ example độc lập với charset console/source editor; trong runtime, chuỗi vẫn là Unicode.
-- `writeCharacters(...)` tự escape text XML, `XMLStreamWriter` tạo namespaced elements; parser đọc lại.
-- XML chứa `DOCTYPE`/external entity bị từ chối. `XMLStreamException` được bắt trong test, **không** phải dấu hiệu file độc hại đã được parser “xử lý an toàn” ở mọi StAX provider.
-- XML sai lồng thẻ bị từ chối, ngay cả khi có các record trước đó có thể đã được consumer nhận.
-- Parser và input/output streams được đóng bằng `CursorLease`/`WriterLease` và try-with-resources; đây là adapter vì `XMLStreamReader`/`XMLStreamWriter` không implement `AutoCloseable` trong Java 17.
-- Demo không gửi records đến DB hay network và không tạo một List chứa toàn bộ orders; Stats giữ **count, sum và một counter Unicode**. Nó không đo peak heap hoặc chứng minh O(1) bộ nhớ của provider.
-- Ba tệp tạm được xóa ở `finally` sau xử lý. Nếu việc tạo các tệp tạm thất bại trước khi vào `try`, hệ thống production nên có cơ chế cleanup/staging directory riêng; đây là demo của streaming parser.
+- The program generates **10,000** records into a file, reads sequentially, and invokes the consumer once per complete `</order>`. `count` and `stats.processed` match.
+- Each order `i` has `amount = i.00`, summing from 0 to 9,999 to **49,995,000.00** in decimal format without thousands separators (`49995000.00`).
+- Exactly one customer contains `Tiếng Việt 😀`. Using Unicode escapes in Java source keeps the example independent of console/editor charsets; at runtime, the string remains Unicode.
+- `writeCharacters(...)` automatically escapes XML text, `XMLStreamWriter` writes namespaced elements, and the parser reads them back.
+- XML containing `DOCTYPE`/external entity is rejected. Catching `XMLStreamException` in the test **does not** prove the malicious file was "handled safely" across every StAX provider.
+- Malformed tag nesting is rejected, even if earlier records may already have been passed to the consumer.
+- Parsers and input/output streams are closed using `CursorLease`/`WriterLease` and try-with-resources; these serve as adapters because `XMLStreamReader`/`XMLStreamWriter` do not implement `AutoCloseable` in Java 17.
+- The demo sends no records to a DB or network and builds no `List` holding all orders; `Stats` maintains **count, sum, and one Unicode counter**. It does not measure peak heap or prove O(1) provider memory.
+- Three temporary files are deleted in `finally` afterwards. If temp-file creation fails before entering `try`, production systems should have a dedicated cleanup/staging directory mechanism; this is a streaming parser demo.
 
-### Những giới hạn nghiệp vụ được code cố ý áp dụng
+### Business Limits Intentionally Enforced in Code
 
-| Giới hạn | Giá trị demo | Ý nghĩa |
+| Limit | Demo Value | Meaning |
 | --- | ---: | --- |
-| Input bytes | 5.000.000 | Ngăn đọc quá ngưỡng đã định của file demo |
-| XML events | 500.000 | Hạn chế số bước parser |
-| Tổng records | 100.000 | Tránh số lượng record vô hạn |
-| XML element depth | 3 | Chỉ cho phép `orders/order/{customer,amount}` |
-| Ký tự mỗi field | 120 UTF-16 code units | Không tích trữ text vô hạn trong StringBuilder |
-| ID pattern | `o[0-9]{5}` | Domain-specific, không phải quy tắc StAX chung |
-| Currency | `USD` | Demo chỉ chấp nhận một currency |
-| Money string | `[0-9]{1,8}\.[0-9]{2}` | Decimal dương, đúng hai chữ số sau dấu thập phân |
-| Element namespace | `urn:demo:orders` | Chặn tag cùng local name nhưng sai namespace |
+| Input bytes | 5,000,000 | Prevents reading past the demo file's threshold |
+| XML events | 500,000 | Bounds parser steps |
+| Total records | 100,000 | Prevents unbounded record counts |
+| XML element depth | 3 | Permits only `orders/order/{customer,amount}` |
+| Characters per field | 120 UTF-16 code units | Prevents unbounded text accumulation in `StringBuilder` |
+| ID pattern | `o[0-9]{5}` | Domain-specific, not a general StAX rule |
+| Currency | `USD` | Demo accepts only one currency |
+| Money string | `[0-9]{1,8}\.[0-9]{2}` | Positive decimal, exactly two fractional digits |
+| Element namespace | `urn:demo:orders` | Rejects tags with matching local name but wrong namespace |
 
-Những con số ở bảng **không phải giá trị chuẩn của StAX hoặc production mặc định**. Hãy thay bằng limits theo schema, tài nguyên service, kích thước file, giao kèo dữ liệu và throughput mục tiêu.
+The numbers in this table **are not StAX standards or production defaults**. Replace them with limits tailored to your schema, service resources, file sizes, data contracts, and target throughput.
 
-### Cần xem xét gì nếu đổi ví dụ thành 1 triệu records?
+### What to Consider When Scaling the Example to 1 Million Records?
 
-- `MAX_RECORDS` hiện chỉ 100.000; đổi theo policy nếu thật sự cần 1.000.000.
-- `MAX_BYTES` cần tăng tương ứng, nhưng dựa trên **giới hạn bộ nhớ, I/O budget, disk quota và maximum request size**.
-- ID pattern `o[0-9]{5}` không đủ cho 1.000.000 IDs; cập nhật schema/domain parser.
-- Stats vẫn giữ O(1) application state, nhưng xử lý lâu hơn và cần **deadline/cancellation**.
-- Tránh `System.out.println` cho từng record; logging per-record khiến I/O thành nút cổ chai.
-- Bắt buộc quan sát throughput, memory, GC và downstream latency; không suy diễn cùng tốc độ qua nhiều cấp độ quy mô.
-- Nếu file không cần được tạo trước, đọc từ InputStream thực mà không staging nguyên file cũng có thể hợp lý, nhưng cần trust policy, size limits và cách khôi phục khi lỗi.
+- `MAX_RECORDS` is currently only 100,000; adjust per policy if 1,000,000 is genuinely needed.
+- `MAX_BYTES` must scale accordingly, bounded by **memory limits, I/O budgets, disk quotas, and max request sizes**.
+- ID pattern `o[0-9]{5}` cannot hold 1,000,000 IDs; update the schema/domain parser.
+- `Stats` still holds O(1) application state, yet processing takes longer and requires **deadlines/cancellation**.
+- Avoid `System.out.println` per record; per-record logging turns I/O into a bottleneck.
+- Measure throughput, memory, GC, and downstream latency; never extrapolate identical speeds across orders of magnitude.
+- If the file does not need to be generated ahead of time, reading directly from an `InputStream` without staging the whole file can make sense, provided trust policies, size limits, and failure recovery are in place.
 
-## 7. Vì sao code chỉ emit sau `END_ELEMENT order`?
+## 7. Why Does Code Emit Only After `END_ELEMENT order`?
 
-Nếu `OrderSink.accept` được gọi ngay khi gặp `START_ELEMENT order`, bạn chưa biết dữ liệu `customer`/`amount` có đầy đủ hoặc hợp lệ. Nếu gọi sau `customer` nhưng trước `amount`, records có thể bị consumer nhận thiếu field. Vì vậy:
+If `OrderSink.accept` were called immediately at `START_ELEMENT order`, you would not yet know whether `customer`/`amount` data is complete or valid. Calling after `customer` but before `amount` would deliver incomplete records to the consumer. Therefore:
 
 ~~~text
-START <order>      → tạo state của record mới
-  START <customer> → bắt đầu text
-  END </customer>  → validate text, gán customer
-  START <amount>   → bắt đầu text, nhận currency
-  END </amount>    → validate number, gán amount
-END </order>       → validate đủ record, emit đúng một lần
+START <order>      → initialize new record state
+  START <customer> → start text
+  END </customer>  → validate text, assign customer
+  START <amount>   → start text, read currency
+  END </amount>    → validate number, assign amount
+END </order>       → validate complete record, emit once
 ~~~
 
-Ngay cả khi bản ghi thứ 10.000 đã được emit, **toàn XML document chưa nhất thiết valid** cho đến khi parser đọc hết đến `END_DOCUMENT`. Một file có các records đúng ở đầu nhưng thẻ root sai ở cuối có thể khiến StAX phát hiện lỗi sau nhiều calls tới sink.
+Even after record 10,000 is emitted, **the entire XML document is not necessarily valid** until the parser reaches `END_DOCUMENT`. A file with valid records at the beginning and a broken root tag at the end can cause StAX to surface an error after many calls to the sink.
 
-**Chia làm hai loại “đúng”:**
+**Distinguish two kinds of "valid":**
 
-1. **Một record đúng:** có đúng namespace/path, fields bắt buộc, kiểu dữ liệu, quota và domain validation.
-2. **Toàn file đúng:** toàn bộ XML well-formed, không có DTD ngoài policy, không vượt file-level quotas, kết thúc bằng root hợp lệ và `END_DOCUMENT`.
+1. **One valid record:** valid namespace/path, required fields, data types, quotas, and domain validation.
+2. **Entire valid file:** whole XML is well-formed, no disallowed DTDs, within file-level quotas, ending with a valid root and `END_DOCUMENT`.
 
-Nếu nghiệp vụ đòi “một file hoặc nhận hết, hoặc không nhận gì”, **StAX streaming không tự tạo transaction**. Cần staging, kiểm thử all-or-nothing hoặc transaction boundary phù hợp ở consumer.
+If business rules require "accept the whole file or nothing," **StAX streaming does not provide transactions on its own**. You need staging, all-or-nothing checks, or an appropriate transaction boundary in the consumer.
 
-## 8. Tích hợp sink với JDBC hoặc queue mà không làm heap phình lên
+## 8. Integrating Sinks with JDBC or Queues Without Bloating Heap
 
-### Thống kê liên tục: O(1) state
+### Running Statistics: O(1) State
 
-Trong demo, `Stats.accept` chỉ thực hiện:
+In the demo, `Stats.accept` performs only:
 
 ~~~java
 processed++;
@@ -624,11 +624,11 @@ total = total.add(order.amount());
 if (order.customer().contains("😀")) unicodeRecords++;
 ~~~
 
-Snippet này nằm trong class `Stats` của demo, sử dụng `BigDecimal`, không lưu mỗi record. Nếu mục tiêu của hệ thống chỉ là tổng lượng hoặc giá trị aggregate, đừng tạo `List<Order>` rồi gọi `stream().reduce()` ở cuối khi có thể cập nhật biến aggregate trong lúc parse.
+This snippet is inside the demo's `Stats` class, using `BigDecimal` without storing every record. If the system only needs counts or aggregates, do not collect `List<Order>` just to call `stream().reduce()` at the end when aggregate variables can be updated during parsing.
 
-### Ghi JDBC theo batch cố định
+### Writing JDBC in Fixed Batches
 
-Một sink có thể giữ **tối đa 500 records**, gọi `PreparedStatement.addBatch()/executeBatch()`, rồi `clearBatch()` và tiếp tục. Mô hình:
+A sink can retain **at most 500 records**, call `PreparedStatement.addBatch()/executeBatch()`, then `clearBatch()` and continue. Pattern:
 
 ~~~text
 Parser: Order 1 → OrderSink → batch size 1
@@ -637,53 +637,53 @@ Parser: Order 2 → OrderSink → batch size 2
 Parser: Order 500 → OrderSink → executeBatch; clearBatch
 Parser: Order 501 → OrderSink → batch size 1
 ...
-Đến END_DOCUMENT: flush batch cuối và commit theo policy
+At END_DOCUMENT: flush final batch and commit per policy
 ~~~
 
-**Đây là kiến trúc, không phải chương trình JDBC tự chạy**: cần DataSource/connection, bảng và transaction manager thật. Cẩn trọng:
-- **Batch size** phải hữu hạn; mỗi item phải được validate trước khi bind.
-- **Transactions:** commit mỗi batch làm dữ liệu có thể **được ghi một phần** nếu record muộn gặp lỗi. Chỉ phù hợp khi contract cho phép partial import và có checkpoint/recovery.
-- Nếu yêu cầu **all-or-nothing**, dùng transaction rộng phù hợp hoặc staging table + atomic publish. Một transaction kéo dài cho file cực lớn có thể gây long-running locks, log growth hoặc timeout; cần thiết kế DB-specific.
-- **Idempotency key:** nếu consumer đã commit vài batches rồi app retry từ đầu, phải tránh duplicate/overwrite không mong muốn bằng unique import ID + record key, upsert policy hoặc ledger.
-- **Backpressure:** nếu DB chậm hơn parser, đừng nối records vào queue không giới hạn. Dùng bounded queue, blocking/suspension có deadline hoặc xử lý synchronous sink để parser tự chậm lại.
-- **Error flow:** `OrderSink.accept` trong demo khai báo `throws Exception`; nếu sink báo lỗi, parser dừng và đóng resources. Đừng catch rồi tiếp tục im lặng khi đã mất dữ liệu.
-- **Security:** dùng `PreparedStatement` parameters, không tạo SQL từ XML text bằng phép nối chuỗi.
-- **Traceability:** ghi file/import ID, record sequence, lỗi validation đã sanitize, trạng thái import đang staging/committed/failed.
+**This is an architecture, not a runnable JDBC program**: it requires a real `DataSource`/connection, tables, and transaction manager. Watch out for:
+- **Batch size** must be finite; validate every item before binding.
+- **Transactions:** committing per batch means data may be **partially written** if a late record fails. Suitable only when contracts allow partial imports with checkpoint/recovery.
+- If **all-or-nothing** is required, use an appropriately scoped transaction or a staging table + atomic publish. One long-running transaction over a huge file can cause long locks, log growth, or timeouts; design for your specific DB.
+- **Idempotency keys:** if the consumer committed a few batches and the app retries from the start, prevent unintended duplicates/overwrites using unique import IDs + record keys, upsert policies, or a ledger.
+- **Backpressure:** if the DB is slower than the parser, do not queue records unboundedly. Use a bounded queue, bounded blocking/suspension with deadlines, or synchronous sink processing so the parser slows down naturally.
+- **Error flow:** `OrderSink.accept` in the demo declares `throws Exception`; if the sink fails, the parser stops and closes resources. Never catch and silently keep going after losing data.
+- **Security:** use `PreparedStatement` parameters; never construct SQL from XML text via string concatenation.
+- **Traceability:** record file/import IDs, record sequence, sanitized validation errors, and import status (`staging`/`committed`/`failed`).
 
-### Staging rồi publish: bảo toàn tính nguyên tử ở tầng ứng dụng
+### Stage Then Publish: Preserving Atomicity at the Application Layer
 
-Một pipeline an toàn cho các file quan trọng:
+A safe pipeline for critical files:
 
 ~~~text
-(1) Nhận file vào temp/object storage theo policy giới hạn.
-(2) Parse record-by-record bằng StAX.
-(3) Ghi vào staging với import_id và record_id,
-    các thao tác ghi có giới hạn batch.
-(4) Nếu bất kỳ lỗi XML/domain/size/DB → mark FAILED,
-    loại staging hoặc giữ theo retention policy để điều tra.
-(5) Nếu đã đọc đến END_DOCUMENT và mọi record hợp lệ →
-    transaction publish/import visible; mark COMMITTED.
-(6) Cleanup/quarantine source, emit metrics và thông báo.
+(1) Receive file into temp/object storage under size policies.
+(2) Parse record-by-record with StAX.
+(3) Write to staging with import_id and record_id,
+    using bounded batch writes.
+(4) On any XML/domain/size/DB error → mark FAILED,
+    discard staging or retain per retention policy for investigation.
+(5) Once END_DOCUMENT is reached and all records are valid →
+    transactionally publish/make import visible; mark COMMITTED.
+(6) Clean up/quarantine source, emit metrics and notifications.
 ~~~
 
-Cách này không có nghĩa staging tự động an toàn trước concurrent writes: vẫn cần unique keys, access controls, tenant isolation, transaction/lock isolation và cleanup. Nhưng nó tách **quá trình parse lâu, có thể thất bại** khỏi **thời điểm dữ liệu chính thức có hiệu lực**, giúp tránh “nửa file đầu đã commit” ngoài ý muốn.
+This does not make staging automatically safe against concurrent writes: you still need unique keys, access controls, tenant isolation, transaction/lock isolation, and cleanup. Yet it separates the **long, failure-prone parsing phase** from the **moment data officially takes effect**, preventing accidental "first half of the file committed."
 
-### Consumer qua queue hoặc HTTP
+### Consumers Over Queues or HTTP
 
-StAX không áp dụng backpressure cho network/queue một cách tự động. Nếu `sink.accept()` đồng bộ và có timeout rõ, parser sẽ chờ consumer trước khi gọi `next()` tiếp — đây là cơ chế tự giới hạn đơn giản. Nếu sink chuyển sang async, queue phải **bounded** và có chính sách lỗi/cancel/retry; nếu không, buffer sẽ tăng tới hàng triệu records dù parser luôn stream.
+StAX does not apply backpressure to networks/queues automatically. If `sink.accept()` is synchronous with clear timeouts, the parser waits for the consumer before the next `next()` call—a simple self-throttling mechanism. If the sink turns asynchronous, the queue must be **bounded** with an error/cancel/retry policy; otherwise, buffers grow to millions of records even though the parser streams.
 
-Không gửi emails/payments/external side effects cho từng record ngay khi parser chưa xác nhận whole-file validity nếu nghiệp vụ yêu cầu all-or-nothing. Nếu buộc phải xử lý incremental, thiết kế **idempotent consumer, deduplication và compensation**.
+Do not send emails, payments, or external side effects per record before whole-file validity is confirmed if business rules require all-or-nothing. If incremental processing is mandatory, design **idempotent consumers, deduplication, and compensation**.
 
-## 9. Xử lý XML schema phức tạp: record không luôn chỉ sâu 3 cấp
+## 9. Handling Complex XML Schemas: Records Are Not Always 3 Levels Deep
 
-Trong nhiều dữ liệu thật, một `order` có `items`/`lineItem` lồng sâu, addresses, metadata, optional fields hoặc mixed content. Khi đó không thể áp quy tắc "depth 3 là customer/amount" của demo.
+In many real datasets, an `order` has nested `items`/`lineItem` elements, addresses, metadata, optional fields, or mixed content. The demo's "depth 3 is customer/amount" rule cannot handle that.
 
-**Hai cách thiết kế:**
+**Two design approaches:**
 
-- **State machine/stack theo path:** stack lưu các qualified names, kiểm tra state hợp lệ và độ sâu; parse từng sub-record, emit khi đóng `</order>`.
-- **Tách parser cho một subtree:** khi gặp `START_ELEMENT order`, tiêu thụ chính xác các events cho tới matching `END_ELEMENT` bằng depth counter, rồi trả domain object (hoặc stream nested elements). Nếu muốn giới hạn bộ nhớ, không dựng DOM cho toàn subtree lớn.
+- **Path-based state machine/stack:** a stack holds qualified names, validating state transitions and depth; parses each sub-record and emits upon closing `</order>`.
+- **Subtree-delegated parser:** upon hitting `START_ELEMENT order`, consume exact events up to its matching `END_ELEMENT` using a depth counter, returning a domain object (or streaming nested elements). To bound memory, do not build a DOM for a huge subtree.
 
-Ví dụ helper depth counter thuần ở mức khái niệm:
+Conceptual depth-counter helper example:
 
 ~~~java
 static void skipElement(XMLStreamReader reader) throws XMLStreamException {
@@ -703,43 +703,43 @@ static void skipElement(XMLStreamReader reader) throws XMLStreamException {
 }
 ~~~
 
-Đây là **method minh họa** trong class với XMLStreamReader đã cấu hình an toàn, không phải phần parser đơn hàng chuẩn ở trên. Nó chỉ bỏ qua một subtree, **không tự validate nội dung các phần tử bị bỏ qua**. Nếu policy cấm unknown elements, không nên gọi skipElement cho nội dung lạ; hãy từ chối input. Nếu policy cho phép extensions, skip có thể hữu ích nhưng cần **giới hạn depth/events/bytes áp cho cả subtree bị bỏ qua**, không chỉ phần được xử lý. Sau method, reader đứng ở `END_ELEMENT` của subtree đã bỏ qua; caller phải hiểu vị trí cursor để không xử lý lại hoặc bỏ sót event.
+This is an **illustrative method** inside a class with a securely configured `XMLStreamReader`, not part of the order parser above. It only skips a subtree and **does not validate skipped element contents**. If policy forbids unknown elements, never call `skipElement` on unexpected tags; reject the input. If policy permits extensions, skipping can be useful provided **depth/event/byte limits also apply to skipped subtrees**, not only processed parts. After the method finishes, the reader stands on the skipped subtree's `END_ELEMENT`; the caller must understand cursor positioning so it neither re-processes nor skips an event.
 
-### Các bẫy state machine
+### State Machine Pitfalls
 
-1. Không validate namespace, chỉ so local name → chấp nhận sai schema.
-2. Increment depth khi `getElementText()` đã consume END_ELEMENT nhưng không điều chỉnh → state lệch.
-3. Nhận duplicate `<amount>` rồi cho giá trị sau ghi đè đầu → dữ liệu mơ hồ.
-4. Chỉ kiểm tra field có mặt mà không xét thứ tự/multiplicity nếu schema đòi hỏi.
-5. Coi `<customer><![CDATA[abc]]></customer>` khác ngữ nghĩa hẳn `<customer>abc</customer>`, trong khi thông tin text có thể tương đương.
-6. Giả định mỗi `CHARACTERS` hoàn chỉnh một field; text có thể chia nhiều events.
-7. Dùng `StringBuilder` không giới hạn để gom CDATA/text, phá mục tiêu memory bounded.
-8. Đọc tới hết records dự kiến rồi bỏ qua phần đuôi XML, không phát hiện malformed suffix.
-9. Không reset field state sau khi emit order, dẫn đến lẫn dữ liệu giữa records.
-10. Tạo `Order` ngay ở START_ELEMENT trước khi validate nested fields.
+1. Validating only local names without namespaces → accepts wrong schemas.
+2. Incrementing depth when `getElementText()` already consumed `END_ELEMENT` without adjusting → state drifts.
+3. Accepting duplicate `<amount>` elements and letting the latter overwrite the first → ambiguous data.
+4. Checking only field presence without verifying order/multiplicity if required by schema.
+5. Treating `<customer><![CDATA[abc]]></customer>` as completely different semantically from `<customer>abc</customer>`, when the text information is equivalent.
+6. Assuming each `CHARACTERS` event completes a field; text can arrive across multiple events.
+7. Using an unbounded `StringBuilder` to gather CDATA/text, breaking bounded memory.
+8. Reading through expected records and ignoring a trailing XML suffix, failing to catch a malformed tail.
+9. Failing to reset field state after emitting an order, leaking data across records.
+10. Constructing `Order` at `START_ELEMENT` before validating nested fields.
 
-**Một StAX parser streaming đủ nghiêm túc phải gắn với schema/domain contract rõ**, không phải một vòng lặp chỉ tìm tag theo tên.
+**A serious streaming StAX parser must be tied to an explicit schema/domain contract**, not just a loop matching tag names.
 
-## 10. Lỗi, chẩn đoán và kết thúc sạch
+## 10. Errors, Diagnostics, and Clean Termination
 
-Các lỗi có thể phát sinh tại nhiều ranh giới:
+Errors can arise across multiple boundaries:
 
-| Nguồn lỗi | Ví dụ | Phản ứng phù hợp |
+| Error Source | Examples | Appropriate Response |
 | --- | --- | --- |
-| File I/O | File missing, permission, disk/network I/O | `IOException`, cleanup source, báo lỗi hệ thống |
-| XML syntax | Unclosed tag, duplicate root, invalid character | `XMLStreamException`, không publish partial import |
-| XML security | DTD/external entities, quota bytes/events/depth | Từ chối input, không tiếp tục parse |
-| Domain validation | Thiếu `customer`, amount âm/không đúng format | Báo record/path, không accept như thành công |
-| Format conversion | `BigDecimal` không parse được text | Validate regex/length trước conversion, không dùng double cho money |
-| Backpressure | DB chậm, queue đầy, deadline hết | Dừng/đợi có giới hạn, release resources, retry có policy |
-| Transaction/database | Constraint violation, batch error, commit uncertainty | Rollback/reconcile theo DBMS, idempotency |
-| Cleanup | `XMLStreamReader.close()` hoặc source close lỗi | Giữ primary exception, suppressed cleanup errors |
+| File I/O | Missing file, permissions, disk/network I/O | `IOException`, clean up source, report system error |
+| XML syntax | Unclosed tag, duplicate root, illegal characters | `XMLStreamException`, do not publish partial import |
+| XML security | DTD/external entities, byte/event/depth quotas | Reject input, do not continue parsing |
+| Domain validation | Missing `customer`, negative/malformed amount | Report record/path, do not accept as success |
+| Format conversion | `BigDecimal` fails to parse text | Validate regex/length before conversion; never use `double` for money |
+| Backpressure | Slow DB, full queue, expired deadline | Wait/stop with bounds, release resources, retry per policy |
+| Transaction/database | Constraint violation, batch error, commit uncertainty | Rollback/reconcile per DBMS, idempotency |
+| Cleanup | `XMLStreamReader.close()` or source close failure | Preserve primary exception, attach suppressed cleanup errors |
 
-Trong ví dụ, `invalid(String, XMLStreamReader)` tạo `XMLStreamException` với `Location` (line/column) từ parser. Đây là vị trí có ích cho debugging, nhưng **không** tự bao gồm một record index, ID an toàn hoặc business error type. Application production có thể giữ `file/import ID`, thứ tự record và loại lỗi để báo cáo mà không log XML payload chứa PII hoặc access tokens.
+In the example, `invalid(String, XMLStreamReader)` constructs an `XMLStreamException` with `Location` (line/column) from the parser. This is helpful for debugging, though it does **not** automatically include a record index, safe ID, or business error category. Production applications can track `file/import ID`, record sequence, and error category for reporting without logging XML payloads containing PII or access tokens.
 
-### Vì sao cần `CursorLease`?
+### Why `CursorLease`?
 
-`XMLStreamReader` có `close()` nhưng **không implement `AutoCloseable`** theo interface Java 17/25. Vì thế:
+`XMLStreamReader` has `close()` yet **does not implement `AutoCloseable`** in Java 17/25 interfaces. Hence:
 
 ~~~java
 static final class CursorLease implements AutoCloseable {
@@ -749,249 +749,249 @@ static final class CursorLease implements AutoCloseable {
 }
 ~~~
 
-Từ đó:
+Then:
 
 ~~~java
 try (InputStream raw = Files.newInputStream(file);
      CursorLease lease = new CursorLease(
              factory.createXMLStreamReader(raw))) {
-    // Dùng lease.reader.
+    // Use lease.reader.
 }
 ~~~
 
-Đây là snippet nằm trong method. Java đóng `CursorLease` **trước** `InputStream` vì tài nguyên được đóng theo thứ tự ngược khai báo. Nếu parse lỗi và close cũng lỗi, try-with-resources giữ exception parse là primary, thêm exception cleanup vào `getSuppressed()`. Nếu factory tạo reader lỗi, input đã mở vẫn được đóng. Không đẩy trách nhiệm đóng file vào `XMLStreamReader.close()`.
+This is an in-method snippet. Java closes `CursorLease` **before** `InputStream` because resources close in reverse declaration order. If both parsing and closing throw, try-with-resources preserves the parse exception as primary and adds the cleanup exception to `getSuppressed()`. If the factory fails to create the reader, the already-opened input is still closed. Never shift file-closing responsibility onto `XMLStreamReader.close()`.
 
-### Reader có thể read-ahead
+### Readers Can Read Ahead
 
-Sau khi parser đã đọc `START_ELEMENT` của record đầu, nó có thể đã prefetch dữ liệu của những record sau. Nếu nguồn chứa nhiều XML documents ghép nối tiếp hoặc một protocol có framing, không dùng cách “parse xong một record rồi trả nguồn cho người khác đọc” mà không có **explicit length framing/bounded stream**. Một XML parser không phải message framer, và XML chỉ có một document root hợp lệ theo cấu trúc thông thường.
+After parsing the `START_ELEMENT` of the first record, the parser may already have prefetched bytes of subsequent records. If a source carries multiple concatenated XML documents or a framed protocol, do not "parse one record and hand the stream back for someone else to read" without **explicit length framing/bounded streams**. An XML parser is not a message framer, and standard XML allows only one document root.
 
-### Đừng nuốt exception rồi báo thành công
+### Never Swallow Exceptions and Report Success
 
 ~~~java
 try {
     streamOrders(file, sink);
 } catch (Exception error) {
-    // Sai: chỉ log rồi báo import SUCCESS.
+    // Wrong: only logs and still reports import SUCCESS.
 }
 ~~~
 
-Đây là anti-pattern minh họa. Đọc được 9999/10000 records mà record cuối malformed vẫn là import failure nếu contract đòi whole-file correctness. Retry cần phân biệt lỗi nguồn, XML malformed (retry y nguyên sẽ lỗi lại), lỗi DB tạm thời và tình huống partial side effects. Không dùng blanket retry vô hạn.
+This is an illustrative anti-pattern. Reading 9,999 out of 10,000 records when the final record is malformed is still an import failure if the contract requires whole-file correctness. Retry policies must distinguish source errors, malformed XML (retrying verbatim will fail again), transient DB errors, and partial side effects. Never use blanket infinite retries.
 
-## 11. Hiệu năng: đo đúng và tối ưu đúng chỗ
+## 11. Performance: Measure Properly and Optimize in the Right Place
 
-### Tại sao loop per-record thường nhanh và tiết kiệm?
+### Why Per-Record Loops Are Usually Fast and Economical
 
-- Không giữ toàn bộ XML DOM.
-- Hạn chế tạo object `Order` chỉ khi một record đủ field.
-- Chỉ giữ vài thuộc tính và text field được bound.
-- Parser có thể xử lý nhiều events từ InputStream theo bộ đệm nội bộ.
-- Consumer có thể aggregate tại chỗ hoặc flush batch có giới hạn.
+- No full XML DOM retained.
+- Restricts `Order` object allocation until a record has all fields.
+- Retains only a few attributes and bounded text fields.
+- The parser can process multiple events from `InputStream` via internal buffers.
+- The consumer can aggregate in place or flush bounded batches.
 
-Nhưng kết quả thực còn phụ thuộc workload, JVM/provider, I/O và consumer. Dữ liệu XML có hơn 50% thời gian nằm trong DB writes thì tối ưu `StringBuilder` có thể ít tác dụng; ngược lại, parsing XSD phức tạp có thể chiếm nhiều CPU.
+Yet actual results depend on workload, JVM/provider, I/O, and the consumer. If over 50% of time is spent in DB writes, micro-optimizing `StringBuilder` helps little; conversely, complex XSD parsing can consume substantial CPU.
 
-### Một số thực hành có giá trị
+### Valuable Practices
 
-| Kỹ thuật | Khi nào hữu ích? | Thận trọng |
+| Technique | When Useful? | Caution |
 | --- | --- | --- |
-| `BufferedInputStream` | I/O từ file/remote stream nhỏ chunk | Provider có thể đã buffer; đo trước khi thêm |
-| `XMLStreamReader` thay `XMLEventReader` | Khi cần ít object per event | Không cam kết nhanh hơn mọi provider |
-| Dùng `BigDecimal` cho money | Không làm tròn sai kiểu floating point | Validate scale/precision/currency |
-| Chỉ giữ một record | Tệp chứa rất nhiều records | Downstream phải bounded |
-| Fixed batch size | Ghi JDBC nhiều rows | Transaction, failure semantics, pool pressure |
-| Byte quota ở source | Input không tin cậy | Đo bytes ở đúng tầng (sau giải nén nếu cần) |
-| Max events/depth/text length | Chống XML cấu trúc độc hại | Phải áp cả unknown subtrees |
-| Hạn chế logging per record | Tệp lớn | Giữ aggregate metrics và error samples có giới hạn |
-| Staging file/table | Cần all-or-nothing hoặc reprocessing | Disk/storage quota, cleanup và access control |
-| Backpressure/deadline | Downstream chậm | Đừng để unbounded async queue |
-| Reusable parser factory theo provider contract | Throughput cao | Không mutate factory concurrent nếu chưa chắc thread-safe |
+| `BufferedInputStream` | Small-chunk file/remote stream I/O | Provider may already buffer; measure before adding |
+| `XMLStreamReader` over `XMLEventReader` | When fewer per-event objects are desired | Not guaranteed faster on every provider |
+| `BigDecimal` for money | Avoids floating-point rounding inaccuracies | Validate scale/precision/currency |
+| Retaining only one record | Files with very many records | Downstream must be bounded |
+| Fixed batch size | Multi-row JDBC writes | Transactions, failure semantics, pool pressure |
+| Source byte quota | Untrusted input | Measure bytes at the right layer (post-decompression if needed) |
+| Max events/depth/text length | Guards against structurally malicious XML | Must also apply to unknown subtrees |
+| Limiting per-record logging | Large files | Keep aggregate metrics and bounded error samples |
+| Staging file/table | All-or-nothing or reprocessing needed | Disk/storage quotas, cleanup, and access controls |
+| Backpressure/deadlines | Slow downstream | Avoid unbounded async queues |
+| Reusing parser factory per provider contract | High throughput | Do not mutate factory concurrently unless proven thread-safe |
 
-### Đừng dùng DOM để “tiện validate” toàn file lớn
+### Do Not Use DOM Just to "Conveniently Validate" Huge Files
 
-Nếu chỉ cần kiểm tra 3 trường trên mỗi record, DOM có thể lãng phí RAM. Nhưng nếu nghiệp vụ cần cross-record validation (unique IDs, tổng cross-file, tham chiếu nhiều record), streaming vẫn có thể cần **một tập trạng thái** (ví dụ set IDs) hoặc database index. Khi đó bộ nhớ không còn O(1) theo số records; có thể dùng **external sort/staging unique constraint** thay vì HashSet hàng triệu IDs trong heap.
+If you only need to check 3 fields per record, DOM wastes RAM. However, if business rules require cross-record validation (unique IDs, cross-file totals, multi-record references), streaming may still require **a state set** (e.g., an ID set) or a database index. Memory is then no longer O(1) in record count; consider **external sorting or staging unique constraints** instead of holding millions of IDs in a heap `HashSet`.
 
-Nếu cần XSD validation, `SchemaFactory`/`Validator` là thành phần JAXP khác, với security configuration riêng. StAX không có một switch chuẩn tự xác nhận mọi record theo XSD. Một streaming validation pipeline có thể dùng `StAXSource`/`Validator` nếu phù hợp, nhưng vẫn cần xử lý provider behavior và quotas. Không mặc định phần tử well-formed đồng nghĩa domain/schema hợp lệ.
+If XSD validation is needed, `SchemaFactory`/`Validator` are separate JAXP components with their own security settings. StAX has no standard switch to automatically validate every record against an XSD. A streaming validation pipeline can use `StAXSource`/`Validator` if suitable, while still managing provider behavior and quotas. Never assume well-formed elements equal domain/schema validity.
 
-### Benchmark phù hợp
+### Appropriate Benchmarking
 
-Thử các file tăng dần (ví dụ 10k, 100k, 1M records), đồng nhất schema và dữ liệu, chạy trên JDK và StAX provider deployment thật. Đo:
-- Wall-clock time và records/second.
-- Allocation rate, peak heap, GC pauses.
-- Bytes read và I/O throughput.
-- CPU parser vs business validation vs downstream sink.
-- Queue depth, batch flush latency, JDBC pool waits.
-- End-to-end latency/deadlines và retry rate.
+Test growing file sizes (e.g., 10k, 100k, 1M records) with consistent schemas and data on the real deployment JDK and StAX provider. Measure:
+- Wall-clock time and records/second.
+- Allocation rate, peak heap, and GC pauses.
+- Bytes read and I/O throughput.
+- Parser CPU vs. business validation vs. downstream sink.
+- Queue depth, batch flush latency, and JDBC pool waits.
+- End-to-end latency/deadlines and retry rates.
 
-Không lấy stdout của demo làm benchmark. In sáu dòng tóm tắt không phản ánh peak memory; để xác nhận bounded-memory cần thử input vượt dung lượng heap trong **test môi trường cô lập** và so với DOM/naive approaches.
+Do not treat the demo's stdout as a benchmark. Printing six summary lines does not reflect peak memory; verifying bounded memory requires inputs exceeding heap size in an **isolated test environment** compared against DOM/naive approaches.
 
-## 12. Bảo mật và tính đúng đắn ở cấp file
+## 12. Security and Correctness at the File Level
 
-### XXE không phải rủi ro duy nhất
+### XXE Is Not the Only Risk
 
-Ngoài external entities, còn có:
-- Nested elements sâu gây stack/state explosion.
-- Rất nhiều attributes/namespace declarations.
-- Text nodes khổng lồ và Unicode edge cases.
-- Data-decompression bombs nếu đọc ZIP/GZIP.
-- Quá nhiều bản ghi làm DB/queue/logging overload.
-- Không xác minh root/version/namespace nên chấp nhận schema khác.
-- Malformed phần cuối file làm partial writes đã xảy ra.
-- Duplicated record IDs hoặc order fields.
-- SQL injection nếu consumer nối XML text vào SQL thay vì bind parameters.
-- Việc output sang HTML/XML khác không escape theo context, có thể dẫn tới XSS hoặc XML injection.
+Beyond external entities, watch out for:
+- Deeply nested elements causing stack/state explosion.
+- Excessive attributes/namespace declarations.
+- Giant text nodes and Unicode edge cases.
+- Decompression bombs when reading ZIP/GZIP.
+- Too many records overloading DB/queues/logging.
+- Missing root/version/namespace validation accepting wrong schemas.
+- Trailing malformed XML after partial writes already occurred.
+- Duplicate record IDs or order fields.
+- SQL injection if consumers concatenate XML text into SQL instead of binding parameters.
+- Forwarding to HTML/other XML without context-appropriate escaping, causing XSS or XML injection.
 
-Giới hạn bytes/events/depth/fields giúp giảm một số rủi ro, **không thay thế** authentication, authorization, quota per tenant, file lifecycle và transaction/business validation.
+Byte/event/depth/field limits mitigate several risks, **but do not replace** authentication, authorization, per-tenant quotas, file lifecycle, and transaction/business validation.
 
-### UTF-8, Unicode và encoding declaration
+### UTF-8, Unicode, and Encoding Declarations
 
-StAX nhận `InputStream` có thể giải mã XML theo declaration/BOM. Tệp mẫu được ghi với `XMLOutputFactory.createXMLStreamWriter(out, "UTF-8")` và `writeStartDocument("UTF-8","1.0")`, bảo đảm declaration và output bytes nhất quán trong demo. Tiếng Việt và emoji đi qua Java `String`; ứng dụng không tự byte-encode/escape surrogate pairs trong nội dung XML.
+StAX reads `InputStream`s and can decode XML per its declaration/BOM. The sample file is written with `XMLOutputFactory.createXMLStreamWriter(out, "UTF-8")` and `writeStartDocument("UTF-8","1.0")`, keeping declaration and output bytes consistent in the demo. Vietnamese characters and emoji flow through Java `String`; the application does not manually byte-encode or escape surrogate pairs inside XML content.
 
-Nếu file input khai báo encoding không khớp bytes, parser có thể lỗi hoặc tạo ký tự sai tùy provider; không “sửa” bằng cách mặc định chuyển mọi byte stream sang `UTF-8` theo ý mình rồi phớt lờ XML declaration. Khi dùng `Reader`, caller đã quyết định charset nên parser không thể suy ra bytes gốc.
+If an input file declares an encoding mismatching its bytes, the parser may fail or produce garbled characters depending on the provider; do not "fix" it by blindly treating every byte stream as `UTF-8` and ignoring the XML declaration. When passing a `Reader`, the caller already chose the charset, so the parser cannot deduce the original bytes.
 
-### Kiểu tiền và validation
+### Monetary Types and Validation
 
-Trong ví dụ, `BigDecimal` được parse từ chuỗi có đúng 2 chữ số thập phân và currency `USD`. Đây là domain policy minh họa, không phải cú pháp money bắt buộc trong XML. Với hệ thống thật:
-- Xác định scale theo currency và hợp đồng nghiệp vụ.
-- Không dùng `double`/`float` cho giá trị tiền tệ chính xác.
-- Kiểm tra giá trị âm, rất lớn, định dạng exponent, locale và rounding.
-- Dùng typed validated value, không giữ raw user strings suốt downstream.
-- Cân nhắc tổng số record và duplicate IDs trong staging/DB constraints.
+In the example, `BigDecimal` is parsed from a string with exactly 2 decimal digits and currency `USD`. That is an illustrative domain policy, not mandatory XML money syntax. In real systems:
+- Define scale per currency and business contract.
+- Never use `double`/`float` for exact monetary amounts.
+- Check negative values, huge numbers, exponent notation, locale, and rounding.
+- Pass validated typed values downstream rather than raw user strings.
+- Enforce total record counts and duplicate-ID checks in staging/DB constraints.
 
-## 13. Kiểm thử với tệp lớn: danh sách các tình huống cần có
+## 13. Testing with Large Files: Required Scenarios
 
-| Test | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
-| Tệp rỗng | Báo lỗi do thiếu root/XML declaration hợp lệ |
-| Root `orders` đúng namespace | Đọc được records |
-| Root cùng local name, sai namespace | Parser từ chối |
-| Prefix `o` đổi thành `x` cùng URI | Parser vẫn đọc đúng |
-| 0 records hợp lệ | Chấp nhận hay từ chối theo business policy riêng |
-| 10.000 records | Count đúng, không tích trữ List |
-| Hơn max records | Từ chối, cleanup resources |
-| Field quá MAX_FIELD_CHARS | Từ chối trước khi append vượt quota |
-| XML depth lớn hơn 3 | Từ chối nested element |
-| Nhiều CHARACTERS events trong field | Ghép chính xác, không mất text |
-| CDATA trong customer | Đọc như text theo policy |
-| Duplicate customer/amount | Từ chối |
-| Missing amount/currency | Từ chối |
-| Wrong money format / huge exponent | Từ chối |
-| Ngoài namespace hoặc unexpected element | Từ chối |
-| Text không-whitespace giữa records | Từ chối |
-| DTD/external entity | Bị chặn, không truy cập filesystem/mạng |
-| Byte quota vượt | Ném lỗi và đóng file stream |
-| Event quota vượt | Ném lỗi, không treo parse |
-| XML thiếu end tag ở cuối | Fail whole-file dù records đầu đã emit |
-| Consumer exception ở record thứ N | Stop ngay, cleanup và rollback/stage according policy |
-| Source IOException khi đọc | Không báo import SUCCESS, close resources |
-| EOF sau END_DOCUMENT | Đúng semantics xác nhận tệp |
-| Unicode tiếng Việt/emoji | Giá trị `String` giữ đúng code points |
-| File lớn có nhiều whitespace/comments | Quota events và bytes vẫn áp dụng |
-| Non-closing borrowed stream | Caller còn quyền sở hữu, nhưng kiểm tra provider read-ahead |
-| JDBC batch flush lỗi | Không có partial publish ngoài policy |
-| Retry sau partial staging | Idempotency keys, cleanup/resume đúng |
-| Concurrency nhiều file | Quota per tenant và pool limits, không share XMLStreamReader |
-| Tệp nén rất nhỏ nhưng nở lớn | Decompressed byte limit hoạt động |
+| Empty file | Fails due to missing valid root/XML declaration |
+| `orders` root with right namespace | Parses records |
+| Root with right local name, wrong namespace | Parser rejects |
+| Prefix `o` changed to `x` with same URI | Parser still reads accurately |
+| 0 valid records | Accepted or rejected per business policy |
+| 10,000 records | Accurate count, no `List` accumulation |
+| Exceeds max records | Rejects, cleans up resources |
+| Field exceeds `MAX_FIELD_CHARS` | Rejects before appending past quota |
+| XML depth greater than 3 | Rejects nested element |
+| Multiple `CHARACTERS` events in one field | Concatenates accurately without losing text |
+| CDATA in `customer` | Read as text per policy |
+| Duplicate `customer`/`amount` | Rejects |
+| Missing `amount`/`currency` | Rejects |
+| Invalid money format / huge exponent | Rejects |
+| Wrong namespace or unexpected element | Rejects |
+| Non-whitespace text between records | Rejects |
+| DTD/external entity | Blocked, zero filesystem/network access |
+| Byte quota exceeded | Throws error and closes file stream |
+| Event quota exceeded | Throws error without hanging |
+| Missing end tag at end of XML | Fails whole file even if initial records were emitted |
+| Consumer exception at record N | Stops immediately, cleans up, rolls back/stages per policy |
+| Source `IOException` during read | Does not report import SUCCESS; closes resources |
+| EOF after `END_DOCUMENT` | Proper file-completeness semantics |
+| Vietnamese/emoji Unicode | `String` values preserve exact code points |
+| Large file with heavy whitespace/comments | Event and byte quotas still apply |
+| Non-closing borrowed stream | Caller retains ownership, yet check provider read-ahead |
+| JDBC batch flush failure | No unintended partial publish |
+| Retry after partial staging | Idempotency keys, proper cleanup/resume |
+| Concurrent multi-file processing | Per-tenant quotas and pool limits; never share `XMLStreamReader` |
+| Tiny compressed file expanding hugely | Decompressed byte limit triggers |
 
-### Kiểm thử lỗi “gần cuối file” là đặc biệt quan trọng
+### Testing Errors "Near the End of the File" Is Especially Important
 
-Đừng chỉ test một XML sai từ byte đầu: nhiều bug xuất hiện khi đã emit hàng nghìn records rồi parser mới phát hiện unclosed root. Nếu consumer có side effects, cần xác nhận rollback, staging isolation hoặc compensation. Trong đơn vị test, một `OrderSink` có thể đếm các calls; trong integration test DB, kiểm tra **không có dữ liệu published** sau khi toàn file thất bại.
+Do not test only XML malformed on byte 1: many bugs surface after thousands of records have already been emitted and the parser hits an unclosed root at the end. If the consumer has side effects, verify rollback, staging isolation, or compensation. In unit tests, an `OrderSink` can count invocations; in DB integration tests, verify **no data is published** after whole-file failure.
 
-### Concurrency và factory lifecycle
+### Concurrency and Factory Lifecycle
 
-`XMLStreamReader` giữ cursor state, không dùng chung một instance cho nhiều threads. `XMLInputFactory` có mutable properties; configure trước tạo readers và không mutate đồng thời nếu provider không bảo đảm thread-safety. Mỗi file nên có **reader/input scope độc lập** và quota rõ. Đừng tăng số parse workers đến mức hàng nghìn file descriptors/threads/DB connections bị giữ, ngay cả khi memory per parser nhỏ.
+`XMLStreamReader` holds cursor state and must never be shared across threads. `XMLInputFactory` has mutable properties; configure it before creating readers and never mutate it concurrently unless the provider guarantees thread safety. Each file should have an **independent reader/input scope** and explicit quotas. Do not scale parse workers to thousands of open file descriptors, threads, and DB connections even if per-parser memory is small.
 
-## 14. Những lỗi thường gặp và cách sửa
+## 14. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách làm |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Dùng DOM để đọc tệp khổng lồ không cần random access | Heap pressure/OOM | StAX/SAX streaming |
-| Dùng StAX nhưng `List.add(record)` mọi record | Memory vẫn tăng theo input | Consumer bounded / staging |
-| Coi StAX mặc định chống XXE | Có thể đọc file/SSRF | Disable DTD/external entities, EAP và resolver policy |
-| Không giới hạn input bytes/events/depth | DoS parser hoặc consumer | Quotas từ input đến sink |
-| Chỉ validate record, không đọc đến END_DOCUMENT | Malformed suffix không được phát hiện | Full-document validation |
-| Emit ngay ở START_ELEMENT order | Record chưa đầy đủ | Emit sau END_ELEMENT |
-| Dựa vào `getLocalName` mà bỏ namespace | Nhận sai XML schema | So namespace URI + local name |
-| Cho phép unknown nested elements mà không có depth cap | Parser thiếu bảo vệ | State machine + max depth |
-| Dùng `getElementText` cho field không giới hạn | Tạo String rất lớn | Bounded CHARACTERS buffer |
-| Giả định một field là một CHARACTERS event | Mất dữ liệu text/CDATA | Ghép nhiều events có quota |
-| Không reset state sau mỗi order | Lẫn dữ liệu records | Tạo/reset state per-record |
-| Bỏ qua duplicate elements | Ghi đè value đầu | Validate multiplicity |
-| Dùng `double` cho amount | Sai chính xác | BigDecimal + scale policy |
-| Xem mọi XML well-formed là đúng nghiệp vụ | Thiếu field/schema constraints | Domain/XSD validation riêng |
-| Dùng `XMLStreamReader` trực tiếp trong TWR | Interface không AutoCloseable | Adapter hoặc finally |
-| Chỉ đóng parser, không đóng InputStream | Resource leak | Scope cả parser và nguồn |
-| Đọc file xong commit batch đã flush dù tệp malformed | Partial import | Staging/transaction policy |
-| Async sink unbounded | Queue OOM | Bounded queue/backpressure |
-| Retry cả file sau partial commits không có idempotency | Trùng orders | import_id/record_id, dedup |
-| Không phân biệt malformed XML với I/O lỗi | Retry sai | Error taxonomy rõ |
-| Quá nhiều logs từng record | I/O bottleneck, PII exposure | Aggregate metrics + sampled sanitized diagnostics |
-| Để raw URL/systemId tự mở external resource | XXE/SSRF | Không cho external access, resolver policy |
-| Đổi XML prefix rồi coi khác schema | Sai XML namespaces | Expanded names dùng URI/localName |
-| Coi demo 10.000 rows là benchmark production | Không đo memory/DB | Test provider/DB/production workload |
-| Quên tăng ID/size quotas khi scale 1M | Input bị từ chối theo policy cũ | Thiết kế quotas theo thực tế, có test |
+| Using DOM for huge files without random-access need | Heap pressure/OOM | StAX/SAX streaming |
+| Using StAX yet calling `List.add(record)` for all records | Memory still scales with input | Bounded consumer / staging |
+| Assuming StAX blocks XXE by default | Arbitrary file read/SSRF risk | Disable DTD/external entities, EAP, and resolver policy |
+| No input byte/event/depth limits | Parser or consumer DoS | End-to-end quotas from input to sink |
+| Validating only records without reading to `END_DOCUMENT` | Malformed suffix goes undetected | Full-document validation |
+| Emitting at `START_ELEMENT order` | Incomplete record | Emit after `END_ELEMENT` |
+| Relying on `getLocalName` and ignoring namespace | Accepts wrong XML schema | Match namespace URI + local name |
+| Allowing unknown nested elements without a depth cap | Unprotected parser | State machine + max depth |
+| Using `getElementText` on unbounded fields | Builds massive `String` | Bounded `CHARACTERS` buffer |
+| Assuming one field equals one `CHARACTERS` event | Drops text/CDATA data | Accumulate multiple events with quota |
+| Not resetting state after each order | Cross-record data bleed | Allocate/reset state per record |
+| Ignoring duplicate elements | Overwrites first value | Validate multiplicity |
+| Using `double` for `amount` | Precision errors | `BigDecimal` + scale policy |
+| Treating well-formed XML as business-valid | Missing field/schema checks | Separate domain/XSD validation |
+| Putting `XMLStreamReader` directly in TWR | Interface is not `AutoCloseable` | Adapter or `finally` |
+| Closing parser without closing `InputStream` | Resource leak | Scope both parser and source |
+| Committing flushed batches despite malformed tail | Partial import | Staging/transaction policy |
+| Unbounded async sink | Queue OOM | Bounded queue/backpressure |
+| Retrying whole file after partial commits without idempotency | Duplicate orders | `import_id`/`record_id`, deduplication |
+| Not distinguishing malformed XML from I/O errors | Wrong retry behavior | Clear error taxonomy |
+| Excessive per-record logging | I/O bottleneck, PII exposure | Aggregate metrics + sampled sanitized diagnostics |
+| Letting raw URL/`systemId` open external resources | XXE/SSRF | Block external access, resolver policy |
+| Changing XML prefix and thinking schema changed | Misunderstood XML namespaces | Expanded names use URI/`localName` |
+| Treating a 10,000-row demo as a production benchmark | Fails to measure memory/DB | Test real provider/DB/production workloads |
+| Forgetting to raise ID/size quotas when scaling to 1M | Valid input rejected by old policy | Design realistic quotas and test them |
 
-## 15. Checklist triển khai thực tế
+## 15. Practical Implementation Checklist
 
-1. **Định nghĩa schema/root/namespace** và đâu là một record hoàn chỉnh.
-2. **Chọn XMLStreamReader** nếu muốn trực tiếp điều khiển vòng pull và state machine; chọn XMLEventReader khi cần event objects.
-3. **Bảo vệ nguồn ngay lúc mở:** giới hạn bytes, I/O timeout, compressed/uncompressed quotas.
-4. **Cấu hình XMLInputFactory** trước khi tạo reader, chặn DTD/external entities/URL resolution.
-5. **Theo dõi depth, events, record count** và length/attribute quotas.
-6. **Validate record fields trước khi emit**, tránh getElementText không giới hạn.
-7. **Phát mỗi record đúng một lần** vào OrderSink với bounded memory.
-8. **Thiết kế downstream contract:** đồng bộ có backpressure, bounded batch, idempotency, transaction hoặc staging.
-9. **Đọc tới END_DOCUMENT** trước khi công bố “file import successful”.
-10. **Đóng reader rồi input** trên cả success/error/cancellation; giữ suppressed errors.
-11. **Không dùng mutable reader chung giữa threads**, tách scope từng file.
-12. **Quan sát throughput/memory/GC**, file bytes, errors, record count, downstream waits.
-13. **Test malformed cuối file, XXE, nested XML, huge text, duplicate fields, Unicode, quota.**
-14. **Không log toàn XML**, sanitize error location và file/import IDs.
-15. **Rà soát khi nâng JDK/provider** vì StAX property support và parser buffering có thể thay đổi.
+1. **Define schema/root/namespace** and what constitutes a complete record.
+2. **Choose `XMLStreamReader`** for direct pull-loop and state-machine control; choose `XMLEventReader` when event objects are needed.
+3. **Protect the source as soon as it opens:** byte limits, I/O timeouts, compressed/uncompressed quotas.
+4. **Configure `XMLInputFactory`** before creating readers, blocking DTDs/external entities/URL resolution.
+5. **Track depth, events, record counts**, and length/attribute quotas.
+6. **Validate record fields before emitting**, avoiding unbounded `getElementText`.
+7. **Emit each record once** into `OrderSink` with bounded memory.
+8. **Design the downstream contract:** synchronous with backpressure, bounded batches, idempotency, transactions, or staging.
+9. **Read through `END_DOCUMENT`** before declaring "file import successful."
+10. **Close reader then input** on success/error/cancellation; preserve suppressed errors.
+11. **Never share mutable readers across threads**, isolating scope per file.
+12. **Observe throughput/memory/GC**, file bytes, errors, record counts, and downstream waits.
+13. **Test malformed tails, XXE, nested XML, huge text, duplicate fields, Unicode, and quotas.**
+14. **Never log raw XML**; sanitize error locations and file/import IDs.
+15. **Review across JDK/provider upgrades** because StAX property support and parser buffering can change.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **Tại sao StAX thích hợp tệp nhiều records?** Vì caller xử lý từng XML event/record, không cần dựng DOM toàn tệp.
-2. **StAX có tự bảo đảm O(1) memory không?** Không; parser buffers, text fields và downstream collections có thể làm memory tăng.
-3. **Khi nào emit một order?** Sau `END_ELEMENT order` khi mọi field đã được validate.
-4. **Vì sao đếm depth?** Để xác định đúng ranh giới record, trường và chặn nested structure sai.
-5. **`getElementText()` có rủi ro gì với tệp không tin cậy?** Nó materialize toàn bộ text field thành String trước khi app giới hạn.
-6. **Text trong field có thể xuất hiện thành nhiều events không?** Có, nên phải append theo chunks có quota.
-7. **Tại sao kiểm tra cả namespace URI và localName?** Prefix/local name riêng không đủ xác định element semantics.
-8. **Vì sao dùng InputStream thay Reader khi muốn parser xử lý XML encoding declaration?** InputStream giữ bytes để parser tự decode theo XML rules.
-9. **Quota byte stream nên đặt ở đâu?** Ở nguồn đang đọc; với nén cần giới hạn cả sau giải nén.
-10. **Một byte quota có ngăn mọi XML bomb không?** Không, vẫn cần events, depth, attributes, field length và deadlines.
-11. **Cấu hình StAX nào chống XXE?** Tắt DTD, external entities, hạn chế ACCESS_EXTERNAL_DTD, đặt XMLResolver có policy.
-12. **StAX có FEATURE_SECURE_PROCESSING như DOM không?** Không theo cùng cách; dùng StAX properties và EAP.
-13. **Vì sao `XMLStreamReader.close()` không đủ để đóng file?** Javadoc không hứa đóng underlying InputStream.
-14. **Có thể đưa XMLStreamReader vào try-with-resources trực tiếp không?** Không theo interface; dùng AutoCloseable adapter hoặc finally.
-15. **Vì sao streamOrders dùng `OrderSink` thay `List<Order>`?** Để downstream quyết định xử lý có giới hạn, không giữ toàn bộ records.
-16. **Trong demo, 10.000 orders có tổng amount bao nhiêu?** `49995000.00` vì amount i.00 với i từ 0 tới 9999.
-17. **Khi XML lỗi ở cuối, những records đầu đã emit có an toàn commit chưa?** Không tự động; cần staging/transaction policy.
-18. **Nếu consumer báo lỗi, parser cần làm gì?** Dừng và cleanup nguồn/parser, để caller xử lý transaction/error.
-19. **Tại sao cần MAX_RECORDS khi đã có MAX_BYTES?** Một file nhỏ có thể chứa rất nhiều records rất ngắn.
-20. **Nếu đầu vào có element cùng localName nhưng namespace khác, chấp nhận không?** Không nếu schema yêu cầu một namespace cố định.
-21. **XMLStreamWriter có tự escape `&` trong text?** Có qua `writeCharacters`.
-22. **Một record có amount là `1E999999` nên làm gì?** Validate format/precision trước khi gọi BigDecimal, không tạo giá trị không giới hạn.
-23. **Tại sao cần giới hạn queue size khi dùng async consumer?** Queue không giới hạn làm mất lợi thế streaming.
-24. **XML prefixes khác nhau nhưng URI/localName giống nhau có cùng schema semantics không?** Có thể tương đương theo XML namespace rules.
-25. **Khi nào chọn staging table?** Khi cần tránh partial publication dù parsing/batching diễn ra lâu.
-26. **Có nên log nguyên XML khi parse lỗi?** Không, có thể chứa PII/secrets; log metadata đã sanitize.
-27. **Làm sao biết whole XML document đã hợp lệ về cú pháp?** Tiếp tục parse đến `END_DOCUMENT` và kiểm tra error/limits.
-28. **Nếu muốn XSD validation thì StAX tự làm không?** Không, cần SchemaFactory/Validator hoặc validation pipeline riêng.
-29. **Nếu cần 1 triệu orders, thay đổi gì?** Quotas, ID format, throughput/deadline, staging/batch capacity, tests.
-30. **Một unit test tệp 10.000 rows chứng minh điều gì?** Luồng application parse/aggregate đúng; không chứng minh memory/performance/DB transaction trong production.
+1. **Why is StAX suited for multi-record files?** Because callers process each XML event/record without building a full-file DOM.
+2. **Does StAX guarantee O(1) memory on its own?** No; parser buffers, text fields, and downstream collections can grow memory.
+3. **When should an order be emitted?** After `END_ELEMENT order`, once every field has been validated.
+4. **Why count depth?** To identify exact record and field boundaries and block invalid nested structures.
+5. **What is the risk of `getElementText()` on untrusted files?** It materializes the entire text field into a `String` before the app can enforce limits.
+6. **Can field text arrive across multiple events?** Yes, so append in chunks under a quota.
+7. **Why check both namespace URI and `localName`?** Prefix or local name alone does not uniquely identify element semantics.
+8. **Why use `InputStream` instead of `Reader` when letting the parser handle XML encoding declarations?** `InputStream` preserves raw bytes so the parser decodes per XML rules.
+9. **Where should stream byte quotas be placed?** On the stream being read; for compressed sources, bound decompressed bytes too.
+10. **Does a byte quota alone stop all XML bombs?** No; event, depth, attribute, field-length limits, and deadlines are still required.
+11. **Which StAX settings defend against XXE?** Disable DTDs and external entities, restrict `ACCESS_EXTERNAL_DTD`, and set a policy-enforcing `XMLResolver`.
+12. **Does StAX have `FEATURE_SECURE_PROCESSING` like DOM?** Not in the same way; use StAX properties and EAP.
+13. **Why is `XMLStreamReader.close()` insufficient to close a file?** The Javadoc does not promise closing the underlying `InputStream`.
+14. **Can `XMLStreamReader` go directly into try-with-resources?** Not per its interface; use an `AutoCloseable` adapter or `finally`.
+15. **Why does `streamOrders` use `OrderSink` instead of `List<Order>`?** So downstream decides bounded handling without retaining all records.
+16. **In the demo, what is the total amount of the 10,000 orders?** `49995000.00`, because amount is `i.00` for `i` from 0 to 9,999.
+17. **When XML fails near the end, are already-emitted initial records safe to commit?** Not automatically; staging/transaction policies are required.
+18. **If the consumer throws an error, what must the parser do?** Stop and clean up source/parser, letting the caller handle transaction/error policy.
+19. **Why is `MAX_RECORDS` needed when `MAX_BYTES` already exists?** A small file can pack very many tiny records.
+20. **If input contains an element with matching `localName` but a different namespace, should it be accepted?** No, if the schema requires a fixed namespace.
+21. **Does `XMLStreamWriter` automatically escape `&` in text?** Yes, via `writeCharacters`.
+22. **What should happen if a record has amount `1E999999`?** Validate format/precision before calling `BigDecimal`, preventing unbounded values.
+23. **Why bound queue sizes with an async consumer?** An unbounded queue defeats streaming.
+24. **Do differing XML prefixes with the same URI/`localName` share schema semantics?** They can be equivalent per XML namespace rules.
+25. **When should a staging table be chosen?** When partial publication must be prevented even across long parsing/batching phases.
+26. **Should raw XML be logged on parse errors?** No, it may contain PII/secrets; log sanitized metadata.
+27. **How do you know the whole XML document was syntactically valid?** Continue parsing until `END_DOCUMENT` and verify error/limit checks.
+28. **Does StAX perform XSD validation itself?** No; `SchemaFactory`/`Validator` or a separate validation pipeline is required.
+29. **What changes for 1 million orders?** Quotas, ID format, throughput/deadlines, staging/batch capacity, and tests.
+30. **What does a single 10,000-row unit test prove?** That application parse/aggregation logic works; it does not prove production memory, performance, or DB transactions.
 
-## 17. Tài liệu chính thức còn áp dụng
+## 17. Current Official References
 
-- [Java SE 25 — javax.xml.stream package](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/package-summary.html): StAX cursor/event readers, writers và XMLStreamException thuộc module `java.xml`.
-- [Java SE 25 — XMLStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `next`, `hasNext`, `getTextCharacters`, `getTextLength`, `getElementText`, `getNamespaceURI`, `getAttributeValue` và `close`.
-- [Java SE 25 — XMLInputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): tạo StAX readers; `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, `IS_NAMESPACE_AWARE`.
+- [Java SE 25 — javax.xml.stream package](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/package-summary.html): StAX cursor/event readers, writers, and `XMLStreamException` in the `java.xml` module.
+- [Java SE 25 — XMLStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `next`, `hasNext`, `getTextCharacters`, `getTextLength`, `getElementText`, `getNamespaceURI`, `getAttributeValue`, and `close`.
+- [Java SE 25 — XMLInputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): creating StAX readers; `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, `IS_NAMESPACE_AWARE`.
 - [Java SE 25 — XMLStreamConstants](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html): `START_ELEMENT`, `END_ELEMENT`, `CHARACTERS`, `CDATA`, `DTD`, `END_DOCUMENT`.
-- [Java SE 25 — XMLStreamException](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): lỗi XML và `Location` khi có.
-- [Java SE 25 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html) và [XMLStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): ghi XML từ từng bản ghi với namespace và UTF-8.
-- [Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): StAX external-access restrictions, DTD policy, processing limits và resolver security.
-- [Java SE 25 — java.io.FilterInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/FilterInputStream.html): bọc stream với counting/limiting behavior.
-- [Java SE 25 — java.nio.file.Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `newInputStream`, `newOutputStream`, file lifecycle và temporary files.
-- [Java SE 25 — java.math.BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html): parse/tính toán decimal chính xác cho nghiệp vụ tiền tệ.
-- [W3C — Namespaces in XML 1.0](https://www.w3.org/TR/xml-names/): phân biệt localName, namespace URI và prefix.
+- [Java SE 25 — XMLStreamException](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): XML errors and `Location` when available.
+- [Java SE 25 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html) and [XMLStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): writing XML record-by-record with namespaces and UTF-8.
+- [Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): StAX external-access restrictions, DTD policies, processing limits, and resolver security.
+- [Java SE 25 — java.io.FilterInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/FilterInputStream.html): wrapping streams with counting/limiting behavior.
+- [Java SE 25 — java.nio.file.Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `newInputStream`, `newOutputStream`, file lifecycle, and temporary files.
+- [Java SE 25 — java.math.BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html): exact decimal parsing and arithmetic for monetary logic.
+- [W3C — Namespaces in XML 1.0](https://www.w3.org/TR/xml-names/): distinguishing `localName`, namespace URI, and prefix.
 
-**Kết luận:** Với XML rất lớn, thành công không nằm ở việc chuyển `DocumentBuilder.parse` sang `XMLStreamReader.next` một cách máy móc. Hãy **tổ chức parser thành state machine theo ranh giới record**, giữ từng field có giới hạn, validate trước khi phát ra consumer, giới hạn I/O/DTD/depth/events/records, đóng parser và source có ownership rõ ràng, và thiết kế **staging/backpressure/transaction policy** để một lỗi ở cuối file không biến dữ liệu đã xử lý trước đó thành partial import không mong muốn.
+**Conclusion:** For very large XML files, success does not come from mechanically replacing `DocumentBuilder.parse` with `XMLStreamReader.next`. **Structure the parser as a state machine around record boundaries**, keep each field bounded, validate before emitting to the consumer, enforce I/O/DTD/depth/event/record limits, close parsers and sources with explicit ownership, and design a **staging/backpressure/transaction policy** so a late-file error never leaves earlier records committed as an unintended partial import.

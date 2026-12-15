@@ -1,21 +1,21 @@
-# Socket option theo supportedOptions và giới hạn adapter socket truyền thống
+# Socket Options via supportedOptions and Limitations of Legacy Socket Adapters
 
-Unix-domain socket trong Java 16 được sử dụng thông qua NIO channel như `SocketChannel` và `ServerSocketChannel`, kết hợp với `StandardProtocolFamily.UNIX` và `UnixDomainSocketAddress`. Khi cần cấu hình socket option, hãy hỏi chính channel đang dùng thông qua `supportedOptions()` rồi mới gọi `setOption()` hoặc `getOption()`.
+Unix-domain sockets in Java 16 are used through NIO channels such as `SocketChannel` and `ServerSocketChannel`, combined with `StandardProtocolFamily.UNIX` and `UnixDomainSocketAddress`. When you need to configure socket options, query the specific channel in use via `supportedOptions()` before calling `setOption()` or `getOption()`.
 
-Đây là điểm quan trọng vì một socket option chuẩn không nhất thiết được hỗ trợ trên mọi loại socket, hệ điều hành hoặc channel provider. Unix-domain socket là giao tiếp cục bộ, không phải TCP connection; các option gắn với TCP không tự nhiên áp dụng cho nó. Ngoài ra, adapter truyền thống `java.net.Socket` và `java.net.ServerSocket` không đại diện được cho Unix-domain socket. Hãy làm việc trực tiếp với NIO channel.
+This is important because a standard socket option is not necessarily supported on every socket type, operating system, or channel provider. A Unix-domain socket is local communication, not a TCP connection; options tied to TCP do not naturally apply to it. Moreover, the legacy adapters `java.net.Socket` and `java.net.ServerSocket` cannot represent Unix-domain sockets. Work directly with NIO channels.
 
-Java 16 bổ sung Unix-domain socket cho NIO; `NetworkChannel.supportedOptions()`, `getOption()` và `setOption()` là các API NIO đã có từ trước. Bài học này tập trung cách áp dụng chúng một cách portable cho channel Unix-domain.
+Java 16 added Unix-domain sockets to NIO; `NetworkChannel.supportedOptions()`, `getOption()`, and `setOption()` are pre-existing NIO APIs. This lesson focuses on applying them portably to Unix-domain channels.
 
-## 1. Bối cảnh Unix-domain socket trong Java
+## 1. Context of Unix-Domain Sockets in Java
 
-Java 16 bổ sung hỗ trợ Unix-domain socket cho NIO:
+Java 16 added Unix-domain socket support to NIO:
 
-- `UnixDomainSocketAddress` biểu diễn địa chỉ socket cục bộ.
-- `StandardProtocolFamily.UNIX` chọn họ giao thức Unix-domain.
-- `SocketChannel` tạo kết nối phía client.
-- `ServerSocketChannel` bind địa chỉ và chấp nhận kết nối.
+- `UnixDomainSocketAddress` represents a local socket address.
+- `StandardProtocolFamily.UNIX` selects the Unix-domain protocol family.
+- `SocketChannel` creates client-side connections.
+- `ServerSocketChannel` binds an address and accepts connections.
 
-Ví dụ tạo địa chỉ và mở channel:
+Example creating an address and opening a channel:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -30,12 +30,12 @@ try (ServerSocketChannel server =
          ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
     server.bind(address);
     try (var accepted = server.accept()) {
-        // Đọc và ghi qua SocketChannel được accept.
+        // Read and write via the accepted SocketChannel.
     }
 }
 ```
 
-Client kết nối từ một luồng hoặc tiến trình riêng:
+A client connects from a separate thread or process:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -49,40 +49,40 @@ UnixDomainSocketAddress address =
 try (SocketChannel client =
          SocketChannel.open(StandardProtocolFamily.UNIX)) {
     client.connect(address);
-    // Đọc và ghi qua channel.
+    // Read and write via the channel.
 }
 ```
 
-Đường dẫn socket phải phù hợp với hệ điều hành, quyền truy cập filesystem và vòng đời của server.
+The socket path must suit the operating system, filesystem permissions, and server lifecycle.
 
-Dù tên interface là `NetworkChannel`, các API cấu hình option của NIO vẫn được dùng cho những channel này. Tên interface không có nghĩa Unix-domain socket trở thành TCP/IP socket.
+Despite the interface name `NetworkChannel`, NIO's option-configuration APIs are still used for these channels. The interface name does not turn a Unix-domain socket into a TCP/IP socket.
 
-## 2. Socket option là gì?
+## 2. What Is a Socket Option?
 
-Socket option là một tham số cấu hình hoặc truy vấn thuộc tính của socket. Ví dụ trong Java có các option chuẩn như:
+A socket option is a parameter for configuring or querying a socket property. For instance, Java has standard options such as:
 
-- `SO_RCVBUF`: kích thước bộ đệm nhận.
-- `SO_SNDBUF`: kích thước bộ đệm gửi.
-- `SO_KEEPALIVE`: cơ chế keep-alive của kết nối dạng TCP.
-- `TCP_NODELAY`: điều khiển thuật toán Nagle của TCP.
-- `SO_LINGER`: hành vi đóng socket khi còn dữ liệu chưa gửi, theo semantics của loại socket hỗ trợ option đó.
-- `SO_REUSEADDR`: quy tắc sử dụng lại địa chỉ trong những trường hợp được hệ điều hành hỗ trợ.
+- `SO_RCVBUF`: receive buffer size.
+- `SO_SNDBUF`: send buffer size.
+- `SO_KEEPALIVE`: TCP-style connection keep-alive mechanism.
+- `TCP_NODELAY`: controls TCP's Nagle algorithm.
+- `SO_LINGER`: close behavior when unsent data remains, per the semantics of socket types supporting that option.
+- `SO_REUSEADDR`: address reuse rules in cases supported by the operating system.
 
-Các hằng số chuẩn nằm trong `StandardSocketOptions`. Chúng là các định danh option dùng chung cho API Java; sự tồn tại của hằng số không đồng nghĩa mọi channel đều hỗ trợ option đó.
+Standard constants live in `StandardSocketOptions`. They are shared option identifiers for Java APIs; the existence of a constant does not mean every channel supports that option.
 
-Đối với Unix-domain socket, hãy đặc biệt cẩn thận với các option mang ý nghĩa TCP/IP. Chẳng hạn, `TCP_NODELAY` chỉ có ý nghĩa với TCP. Không nên cố đặt option này lên Unix-domain channel chỉ vì nó có trong `StandardSocketOptions`.
+For Unix-domain sockets, be especially careful with options carrying TCP/IP semantics. For instance, `TCP_NODELAY` only makes sense for TCP. Never attempt to set this option on a Unix-domain channel just because it exists in `StandardSocketOptions`.
 
-## 3. supportedOptions() cho biết channel hiện tại hỗ trợ gì
+## 3. supportedOptions() Reports What the Current Channel Supports
 
-`NetworkChannel` định nghĩa phương thức:
+`NetworkChannel` defines the method:
 
 ```java
 Set<SocketOption<?>> supportedOptions()
 ```
 
-Phương thức trả về tập các option được channel hỗ trợ. `SocketChannel` và `ServerSocketChannel` đều có thể sử dụng phương thức này.
+The method returns the set of options supported by the channel. Both `SocketChannel` and `ServerSocketChannel` support this method.
 
-Ví dụ liệt kê các option mà một Unix-domain server channel công bố:
+Example listing options advertised by a Unix-domain server channel:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -102,36 +102,36 @@ try (ServerSocketChannel server =
 }
 ```
 
-Kết quả phụ thuộc JDK, hệ điều hành và channel provider đang chạy. Không nên viết chương trình giả định tập option luôn giống hệt nhau trên mọi máy.
+The result depends on the JDK, operating system, and running channel provider. Never write code assuming the option set is identical on every machine.
 
-Một số nguyên tắc:
+Some rules:
 
-- Gọi `supportedOptions()` trên chính channel sẽ được cấu hình.
-- Client channel và server channel có thể công bố các tập option khác nhau.
-- Chỉ gọi `getOption` hoặc `setOption` sau khi xác nhận option có trong tập hỗ trợ.
-- Không dùng một danh sách option cố định suy ra từ một hệ điều hành để áp dụng cho tất cả môi trường.
+- Call `supportedOptions()` on the exact channel to be configured.
+- Client channels and server channels may advertise different option sets.
+- Call `getOption` or `setOption` only after verifying the option is in the supported set.
+- Do not hardcode an option list inferred from one OS and apply it to every environment.
 
-## 4. supportedOptions không phải danh sách option của peer
+## 4. supportedOptions Is Not the Peer's Option List
 
-Tập option được trả về mô tả khả năng của channel cục bộ do JDK/provider tạo ra. Nó không phải một giao thức thương lượng với tiến trình ở đầu kia.
+The returned set of options describes the capabilities of the local channel created by the JDK/provider. It is not a negotiation protocol with the process at the other end.
 
-Ví dụ, nếu client channel hỗ trợ `SO_RCVBUF`, điều đó cho biết client có thể truy vấn hoặc cấu hình bộ đệm nhận cục bộ. Nó không chứng minh server hỗ trợ cùng option hoặc đang dùng cùng kích thước buffer.
+For example, if the client channel supports `SO_RCVBUF`, that means the client can query or configure its local receive buffer. It does not prove the server supports the same option or uses the same buffer size.
 
-Với Unix-domain socket, hai đầu thường nằm trên cùng máy, nhưng mỗi channel vẫn có trạng thái và cấu hình riêng. Nếu ứng dụng cần một điều kiện ở cả hai phía, mỗi tiến trình phải tự cấu hình và xác thực phía của mình.
+With Unix-domain sockets, both ends usually live on the same machine, yet each channel maintains its own state and configuration. If the application requires a setting on both sides, each process must configure and verify its own side.
 
-Không suy luận các thuộc tính sau từ `supportedOptions()`:
+Do not infer any of the following from `supportedOptions()`:
 
-- Peer có hỗ trợ một option cụ thể hay không.
-- Quyền truy cập filesystem đối với đường dẫn socket.
-- Danh tính hoặc quyền của peer.
-- Kích thước buffer thực tế mà hệ điều hành cuối cùng áp dụng.
-- Thông lượng hoặc độ trễ của kết nối.
+- Whether the peer supports a particular option.
+- Filesystem permissions on the socket path.
+- Identity or privileges of the peer.
+- The actual buffer size ultimately applied by the OS.
+- Connection throughput or latency.
 
-Đây là các vấn đề khác nhau và cần API hoặc cơ chế hệ điều hành phù hợp.
+These are separate concerns requiring appropriate APIs or OS mechanisms.
 
-## 5. Kiểm tra trước khi setOption
+## 5. Checking Before Calling setOption
 
-`NetworkChannel.setOption(option, value)` đặt giá trị cho option trên channel. Cách an toàn là kiểm tra option trước:
+`NetworkChannel.setOption(option, value)` sets an option's value on the channel. The safe pattern is to check the option first:
 
 ```java
 import java.io.IOException;
@@ -152,9 +152,9 @@ static <T> boolean setIfSupported(
 }
 ```
 
-Hàm trả về `true` khi option được công bố là hỗ trợ và lệnh đặt giá trị đã được gọi thành công. Nó trả về `false` nếu channel không hỗ trợ option đó.
+The method returns `true` when the option is advertised as supported and setting it succeeded. It returns `false` if the channel does not support that option.
 
-Cách này phù hợp khi option là tùy chọn và ứng dụng có phương án mặc định. Nếu option là yêu cầu bắt buộc của ứng dụng, hãy báo lỗi rõ ràng thay vì âm thầm bỏ qua:
+This works when the option is optional and the application has a fallback default. If the option is mandatory for the application, fail clearly rather than silently ignoring it:
 
 ```java
 import java.io.IOException;
@@ -176,11 +176,11 @@ static <T> void requireAndSet(
 }
 ```
 
-Không nên bắt `UnsupportedOperationException` rồi bỏ qua mọi trường hợp. Hãy quyết định từ đầu option nào là tùy chọn, option nào là điều kiện bắt buộc để ứng dụng hoạt động đúng.
+Do not catch `UnsupportedOperationException` and ignore every case. Decide upfront which options are optional and which are mandatory for correct behavior.
 
-## 6. Ví dụ cấu hình SO_RCVBUF khi được hỗ trợ
+## 6. Example Configuring SO_RCVBUF When Supported
 
-`SO_RCVBUF` là option kích thước bộ đệm nhận. Có thể thử đặt kích thước mong muốn nếu channel công bố hỗ trợ:
+`SO_RCVBUF` is the receive buffer size option. You can try setting the desired size if the channel advertises support:
 
 ```java
 import java.io.IOException;
@@ -208,11 +208,11 @@ static void configureReceiveBuffer(NetworkChannel channel)
 }
 ```
 
-Giá trị yêu cầu là 64 KiB trong ví dụ. Giá trị truy vấn lại có thể khác vì hệ điều hành hoặc provider có quyền áp dụng giới hạn và quy tắc riêng.
+The requested value is 64 KiB in the example. The queried value may differ because the OS or provider may enforce its own limits and rules.
 
-Vì vậy, nếu kích thước buffer là một yêu cầu hiệu năng, hãy đọc lại giá trị sau khi cấu hình và đo workload thực tế. Không giả định `setOption` luôn khiến hệ điều hành áp dụng chính xác con số được truyền vào.
+Therefore, if buffer size is a performance requirement, read the value back after configuring and measure the actual workload. Never assume `setOption` guarantees the OS applies the exact number passed in.
 
-Có thể dùng cùng helper cho `SO_SNDBUF` nếu channel hỗ trợ:
+The same helper can be used for `SO_SNDBUF` if the channel supports it:
 
 ```java
 if (channel.supportedOptions()
@@ -221,11 +221,11 @@ if (channel.supportedOptions()
 }
 ```
 
-Không áp dụng ví dụ này như một cam kết rằng mọi Unix-domain socket provider đều phải hỗ trợ hai option buffer.
+Do not treat this example as a guarantee that every Unix-domain socket provider supports both buffer options.
 
-## 7. Cấu hình option cho SocketChannel và ServerSocketChannel
+## 7. Configuring Options for SocketChannel and ServerSocketChannel
 
-Nên kiểm tra option trên đúng loại channel cần cấu hình. Ví dụ:
+Check options on the specific channel type being configured. For example:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -248,12 +248,12 @@ try (ServerSocketChannel server =
 
     server.bind(address);
     try (SocketChannel accepted = server.accept()) {
-        // Xử lý kết nối đã được chấp nhận.
+        // Handle the accepted connection.
     }
 }
 ```
 
-Ở phía client, chạy riêng đoạn sau trong tiến trình hoặc luồng khác:
+On the client side, run the following separately in another process or thread:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -274,36 +274,36 @@ try (SocketChannel client =
     }
 
     client.connect(address);
-    // Giao tiếp qua client channel.
+    // Communicate via client channel.
 }
 ```
 
-Hai phía kiểm tra option độc lập. Không lấy tập option của server rồi dùng thay cho client.
+Both sides inspect options independently. Never take the server's option set and reuse it for the client.
 
-Trong ứng dụng thật, server cần bind và accept trong khi client connect tới địa chỉ đang được server lắng nghe. Phần cấu hình option độc lập với logic xử lý dữ liệu sau khi kết nối.
+In a real application, the server binds and accepts while the client connects to the address the server is listening on. Option configuration is independent of data handling logic after connection.
 
-## 8. Không giả định mọi StandardSocketOptions đều áp dụng cho Unix-domain socket
+## 8. Do Not Assume All StandardSocketOptions Apply to Unix-Domain Sockets
 
-`StandardSocketOptions` chứa các option phục vụ nhiều loại socket. Một số option gắn với TCP/IP, một số có thể có ý nghĩa rộng hơn tùy loại socket và provider.
+`StandardSocketOptions` contains options serving multiple socket types. Some are tied to TCP/IP, while others can have broader meaning depending on socket type and provider.
 
-Ví dụ:
+For example:
 
-| Option | Ý nghĩa chung | Lưu ý với Unix-domain socket |
+| Option | General meaning | Note for Unix-domain sockets |
 |---|---|---|
-| `SO_RCVBUF` | Bộ đệm nhận | Chỉ dùng nếu channel công bố hỗ trợ |
-| `SO_SNDBUF` | Bộ đệm gửi | Chỉ dùng nếu channel công bố hỗ trợ |
-| `SO_KEEPALIVE` | TCP keep-alive | Không mặc định áp dụng cho Unix-domain |
-| `TCP_NODELAY` | Tắt Nagle cho TCP | Không có ngữ nghĩa TCP trên Unix-domain |
-| `SO_REUSEADDR` | Quy tắc sử dụng lại địa chỉ | Không suy ra semantics của địa chỉ filesystem |
-| `SO_LINGER` | Hành vi close với dữ liệu đang gửi | Chỉ dùng theo hỗ trợ và semantics của provider |
+| `SO_RCVBUF` | Receive buffer | Use only if the channel advertises support |
+| `SO_SNDBUF` | Send buffer | Use only if the channel advertises support |
+| `SO_KEEPALIVE` | TCP keep-alive | Does not implicitly apply to Unix-domain |
+| `TCP_NODELAY` | Disable TCP Nagle | Has no TCP semantics on Unix-domain |
+| `SO_REUSEADDR` | Address reuse rules | Do not infer filesystem address semantics |
+| `SO_LINGER` | Close behavior with unsent data | Use only per provider support and semantics |
 
-Bảng này mô tả mục đích chung, không phải danh sách hỗ trợ bắt buộc. Tập trả về từ `supportedOptions()` mới là cơ sở để quyết định channel cụ thể có chấp nhận option hay không.
+This table describes general intent, not a guaranteed support list. The set returned by `supportedOptions()` is the authority for whether a specific channel accepts an option.
 
-Đặc biệt, `SO_REUSEADDR` không thay thế quy tắc quản lý pathname của Unix-domain socket. Đường dẫn socket là tài nguyên filesystem; việc tạo, xóa và quyền truy cập pathname cần được quản lý riêng.
+In particular, `SO_REUSEADDR` does not replace Unix-domain socket pathname management rules. A socket path is a filesystem resource; pathname creation, deletion, and access permissions must be managed separately.
 
-## 9. getOption cũng cần kiểm tra hỗ trợ
+## 9. getOption Also Requires Support Checks
 
-`getOption(option)` truy vấn giá trị hiện tại. Nếu option không được hỗ trợ, việc gọi có thể ném `UnsupportedOperationException`. Vì vậy, hãy kiểm tra trước:
+`getOption(option)` queries the current value. If the option is unsupported, calling it can throw `UnsupportedOperationException`. Therefore, check first:
 
 ```java
 import java.io.IOException;
@@ -326,38 +326,38 @@ static void printReceiveBuffer(NetworkChannel channel)
 }
 ```
 
-`getOption` trả về kiểu dữ liệu tương ứng với option. `SO_RCVBUF` và `SO_SNDBUF` dùng `Integer`; các option khác có thể dùng `Boolean` hoặc kiểu khác theo định nghĩa của `SocketOption<T>`.
+`getOption` returns the data type matching the option. `SO_RCVBUF` and `SO_SNDBUF` use `Integer`; other options may use `Boolean` or other types defined by `SocketOption<T>`.
 
-Không chuyển tất cả giá trị option thành chuỗi rồi parse lại để cấu hình. Hãy giữ kiểu generic của option để trình biên dịch kiểm tra kiểu giá trị.
+Do not convert all option values into strings and parse them back for configuration. Preserve the option's generic type so the compiler validates value types.
 
-## 10. Phân biệt option không được hỗ trợ với giá trị không hợp lệ
+## 10. Distinguishing Unsupported Options from Invalid Values
 
-Hai lỗi này biểu thị hai vấn đề khác nhau:
+These two errors indicate two distinct issues:
 
-- Option không được channel hỗ trợ: `UnsupportedOperationException`.
-- Option được hỗ trợ nhưng giá trị không hợp lệ: thường là `IllegalArgumentException`.
+- Option not supported by the channel: `UnsupportedOperationException`.
+- Option supported yet value invalid: typically `IllegalArgumentException`.
 
-Ngoài ra, thao tác có thể gặp `IOException` nếu hệ điều hành không thực hiện được yêu cầu. Nếu channel đã đóng, các thao tác có thể ném `ClosedChannelException`, một lớp con của `IOException`.
+Additionally, the operation can encounter `IOException` if the OS cannot fulfill the request. If the channel is already closed, operations can throw `ClosedChannelException`, a subclass of `IOException`.
 
-Ví dụ một helper chỉ xử lý trường hợp option không được hỗ trợ:
+Example of a helper handling only the unsupported option case:
 
 ```java
 if (channel.supportedOptions().contains(option)) {
     channel.setOption(option, value);
 } else {
-    // Áp dụng mặc định hoặc báo lỗi theo chính sách ứng dụng.
+    // Apply default or report error per application policy.
 }
 ```
 
-Không nên dùng một khối catch rộng để coi mọi lỗi cấu hình là "option không hỗ trợ". Giá trị ngoài phạm vi, channel đã đóng và lỗi I/O cần được xử lý theo nguyên nhân riêng.
+Do not use a broad catch block that treats every configuration failure as "option unsupported." Out-of-range values, closed channels, and I/O errors must be handled according to their specific causes.
 
-## 11. Giới hạn của adapter Socket truyền thống
+## 11. Limitations of Legacy Socket Adapters
 
-NIO channel có các phương thức adapter như `SocketChannel.socket()` và `ServerSocketChannel.socket()` để truy cập API `java.net.Socket` hoặc `java.net.ServerSocket` đối với Internet socket tương ứng.
+NIO channels provide adapter methods such as `SocketChannel.socket()` and `ServerSocketChannel.socket()` to access the `java.net.Socket` or `java.net.ServerSocket` API for corresponding Internet sockets.
 
-Unix-domain socket không phải Internet protocol socket. Vì vậy, với channel thuộc họ `StandardProtocolFamily.UNIX`, không thể dùng adapter truyền thống này để lấy một đối tượng `Socket` hoặc `ServerSocket` tương đương. Lời gọi `socket()` sẽ ném `UnsupportedOperationException`.
+A Unix-domain socket is not an Internet protocol socket. Thus, for channels of family `StandardProtocolFamily.UNIX`, you cannot use these legacy adapters to obtain an equivalent `Socket` or `ServerSocket` object. Calling `socket()` throws `UnsupportedOperationException`.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -368,57 +368,57 @@ try (SocketChannel channel =
 
     channel.socket().setKeepAlive(true);
     // UnsupportedOperationException:
-    // Unix-domain channel không có Internet Socket adapter.
+    // Unix-domain channels have no Internet Socket adapter.
 }
 ```
 
-Tương tự, không dùng `server.socket()` để lấy `ServerSocket` cho Unix-domain server channel.
+Similarly, do not call `server.socket()` to get a `ServerSocket` for a Unix-domain server channel.
 
-Đây là giới hạn về mô hình API: `java.net.Socket` và `java.net.ServerSocket` truyền thống được thiết kế cho Internet socket, trong khi Unix-domain socket sử dụng địa chỉ cục bộ kiểu `UnixDomainSocketAddress`.
+This is an API model boundary: legacy `java.net.Socket` and `java.net.ServerSocket` were designed for Internet sockets, whereas Unix-domain sockets use local `UnixDomainSocketAddress` addresses.
 
-## 12. Dùng NIO channel API thay cho adapter
+## 12. Use the NIO Channel API Instead of Adapters
 
-Với Unix-domain socket, thực hiện các thao tác trên channel:
+For Unix-domain sockets, perform operations directly on channels:
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 |---|---|
-| Mở client | `SocketChannel.open(StandardProtocolFamily.UNIX)` |
-| Mở server | `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` |
-| Kết nối | `SocketChannel.connect(UnixDomainSocketAddress)` |
+| Open client | `SocketChannel.open(StandardProtocolFamily.UNIX)` |
+| Open server | `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` |
+| Connect | `SocketChannel.connect(UnixDomainSocketAddress)` |
 | Bind server | `ServerSocketChannel.bind(UnixDomainSocketAddress)` |
-| Chấp nhận kết nối | `ServerSocketChannel.accept()` |
-| Liệt kê option | `NetworkChannel.supportedOptions()` |
-| Đọc option | `NetworkChannel.getOption(option)` |
-| Đặt option | `NetworkChannel.setOption(option, value)` |
-| Đọc dữ liệu | `SocketChannel.read(ByteBuffer)` |
-| Ghi dữ liệu | `SocketChannel.write(ByteBuffer)` |
+| Accept connection | `ServerSocketChannel.accept()` |
+| List options | `NetworkChannel.supportedOptions()` |
+| Read option | `NetworkChannel.getOption(option)` |
+| Set option | `NetworkChannel.setOption(option, value)` |
+| Read data | `SocketChannel.read(ByteBuffer)` |
+| Write data | `SocketChannel.write(ByteBuffer)` |
 
-Không gọi adapter `socket()` để sử dụng các phương thức như `setSoTimeout`, `setKeepAlive` hoặc `setTcpNoDelay`. Hãy xác định option nào thực sự có ý nghĩa với loại channel, kiểm tra hỗ trợ và dùng API NIO tương ứng.
+Do not call the `socket()` adapter to invoke methods like `setSoTimeout`, `setKeepAlive`, or `setTcpNoDelay`. Determine which options genuinely make sense for the channel type, verify support, and use the corresponding NIO APIs.
 
-Nếu một thư viện chỉ nhận `Socket` hoặc `ServerSocket` mà không hỗ trợ NIO channel hay Unix-domain socket, không thể tự động chuyển Unix-domain channel thành adapter tương thích. Cần chọn tích hợp có hỗ trợ Unix-domain socket hoặc thay đổi ranh giới API của ứng dụng.
+If a library accepts only `Socket` or `ServerSocket` without supporting NIO channels or Unix-domain sockets, you cannot automatically convert a Unix-domain channel into a compatible adapter. Choose an integration that supports Unix-domain sockets or adjust the application's API boundary.
 
-## 13. Socket option không thay thế quyền filesystem
+## 13. Socket Options Do Not Replace Filesystem Permissions
 
-Unix-domain socket thường được gắn với một pathname trong filesystem. Khả năng bind hoặc connect có thể phụ thuộc:
+A Unix-domain socket is typically bound to a pathname in the filesystem. The ability to bind or connect can depend on:
 
-- Thư mục chứa socket có tồn tại hay không.
-- Quyền tạo file trong thư mục.
-- Quyền truy cập pathname của tiến trình client.
-- Socket cũ còn sót lại từ lần chạy trước.
-- Quyền sở hữu và chính sách bảo mật của hệ điều hành.
+- Whether the directory containing the socket exists.
+- Permissions to create files in that directory.
+- The client process's access rights to the pathname.
+- Stale sockets left over from a previous run.
+- Ownership and OS security policies.
 
-`supportedOptions()` không kiểm tra các điều kiện này. Một channel có thể hỗ trợ đầy đủ option nhưng vẫn không bind hoặc connect được vì quyền filesystem hoặc pathname.
+`supportedOptions()` does not check any of these conditions. A channel may support every option yet still fail to bind or connect because of filesystem permissions or pathname issues.
 
-Tương tự, `SO_RCVBUF` và `SO_SNDBUF` không quyết định ai được phép kết nối tới socket. Hãy quản lý quyền filesystem và vòng đời socket path như một phần riêng của cấu hình triển khai.
+Similarly, `SO_RCVBUF` and `SO_SNDBUF` do not control who is allowed to connect to the socket. Manage filesystem permissions and socket path lifecycles as a separate part of deployment configuration.
 
-## 14. Viết code có tính portable
+## 14. Writing Portable Code
 
-Một chương trình portable không giả định tất cả hệ điều hành có cùng tập option. Nên chia option thành hai nhóm:
+Portable programs do not assume all operating systems share the exact same set of options. Divide options into two groups:
 
-- **Bắt buộc:** nếu không hỗ trợ thì ứng dụng không thể đáp ứng yêu cầu; fail-fast với thông báo rõ ràng.
-- **Tùy chọn:** nếu không hỗ trợ thì dùng mặc định hoặc bỏ qua có chủ đích.
+- **Required:** if unsupported, the application cannot meet its requirements; fail fast with a clear message.
+- **Optional:** if unsupported, use defaults or skip intentionally.
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.IOException;
@@ -430,7 +430,7 @@ static void configureChannel(NetworkChannel channel)
 
     if (!channel.supportedOptions()
             .contains(StandardSocketOptions.SO_RCVBUF)) {
-        // Đây là option tối ưu tùy chọn, dùng mặc định của hệ điều hành.
+        // Optional tuning option; use the OS default.
         return;
     }
 
@@ -441,54 +441,53 @@ static void configureChannel(NetworkChannel channel)
 }
 ```
 
-Không viết test yêu cầu tập option phải bằng chính xác một danh sách cứng trên mọi nền tảng. Thay vào đó, kiểm tra rằng ứng dụng xử lý đúng cả hai trường hợp: option có hỗ trợ và option không được hỗ trợ.
+Do not write tests requiring the option set to equal an exact hardcoded list on every platform. Instead, verify that the application handles both cases cleanly: when the option is supported and when it is unsupported.
 
-Nếu ứng dụng có yêu cầu triển khai cụ thể, hãy kiểm thử trên hệ điều hành và JDK thực tế sẽ chạy production.
+If the application has specific deployment requirements, test on the actual operating system and JDK that will run in production.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-**Gọi setOption mà không kiểm tra supportedOptions.** Option chuẩn có thể không được hỗ trợ trên Unix-domain channel. Hãy kiểm tra trên đúng channel trước khi đặt.
+**Calling setOption without checking supportedOptions.** A standard option may not be supported on Unix-domain channels. Check on the specific channel before setting.
 
-**Cho rằng StandardSocketOptions có nghĩa là mọi socket đều hỗ trợ.** Đây là tập định danh option chuẩn, không phải cam kết hỗ trợ trên mọi transport.
+**Assuming StandardSocketOptions means every socket supports them.** This is a set of standard option identifiers, not a guarantee of support across all transports.
 
-**Dùng TCP_NODELAY cho Unix-domain socket.** Đây là option có ý nghĩa với TCP. Không dùng nó như một cách tối ưu chung cho mọi loại socket.
+**Using TCP_NODELAY for Unix-domain sockets.** This option is meaningful for TCP. Do not apply it as a blanket optimization for every socket type.
 
-**Dùng socket().setSoTimeout() trên Unix-domain channel.** Adapter Socket truyền thống không đại diện được cho Unix-domain socket. Hãy dùng NIO channel và cơ chế timeout phù hợp với mô hình I/O đang dùng.
+**Calling socket().setSoTimeout() on Unix-domain channels.** Legacy Socket adapters cannot represent Unix-domain sockets. Use NIO channels and a timeout mechanism matching your I/O model.
 
-**Dùng tập option của server để cấu hình client.** Mỗi channel có thể công bố khả năng khác nhau. Kiểm tra riêng từng channel.
+**Using the server's option set to configure the client.** Each channel can advertise different capabilities. Check each channel separately.
 
-**Cho rằng option của local channel cho biết peer hỗ trợ gì.** supportedOptions chỉ mô tả channel cục bộ, không phải cơ chế thương lượng với peer.
+**Assuming local channel options reveal what the peer supports.** supportedOptions describes only the local channel, not a peer negotiation mechanism.
 
-**Coi setOption thành công là bảo đảm giá trị hiệu lực đúng bằng giá trị yêu cầu.** Hệ điều hành có thể điều chỉnh. Đọc lại bằng getOption khi cần biết giá trị hiện tại.
+**Treating a successful setOption as a guarantee that the effective value equals the requested value.** The OS may adjust it. Read back with getOption when you need the active value.
 
-**Dùng SO_REUSEADDR để xử lý socket pathname còn sót lại.** Option này không thay thế quản lý file socket và quyền filesystem.
+**Using SO_REUSEADDR to handle leftover socket pathnames.** This option does not replace socket file management and filesystem permissions.
 
-**Bắt mọi exception rồi bỏ qua.** Phân biệt option không hỗ trợ, giá trị không hợp lệ, channel đã đóng và lỗi I/O để ứng dụng phản ứng đúng.
+**Catching all exceptions and ignoring them.** Distinguish unsupported options, invalid values, closed channels, and I/O errors so the application reacts appropriately.
 
-**Cố chuyển Unix-domain channel thành java.net.Socket.** Adapter truyền thống chỉ dành cho Internet protocol socket; hãy giữ ở NIO channel API.
+**Attempting to convert a Unix-domain channel into java.net.Socket.** Legacy adapters are solely for Internet protocol sockets; stay on the NIO channel API.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Unix-domain socket trong Java 16 sử dụng `SocketChannel` và `ServerSocketChannel` với `StandardProtocolFamily.UNIX`.
-- Hai channel này cung cấp `supportedOptions()`, `getOption()` và `setOption()` qua API NIO.
-- `supportedOptions()` trả về các option mà channel hiện tại hỗ trợ; không giả định danh sách giống nhau trên mọi nền tảng.
-- Kiểm tra option trước khi gọi `getOption()` hoặc `setOption()`.
-- Phân biệt option tùy chọn và option bắt buộc để quyết định bỏ qua hay fail-fast.
-- `StandardSocketOptions` chứa option cho nhiều loại socket; không phải tất cả đều phù hợp với Unix-domain.
-- Tập option của channel cục bộ không cho biết cấu hình hoặc khả năng của peer.
-- Giá trị set có thể được hệ điều hành điều chỉnh; đọc lại bằng `getOption()` nếu cần.
-- `SocketChannel.socket()` và `ServerSocketChannel.socket()` không cung cấp adapter Internet socket cho Unix-domain channel; lời gọi có thể ném `UnsupportedOperationException`.
-- Dùng trực tiếp NIO channel cho connect, bind, accept, read, write và cấu hình option.
-- Socket option không thay thế quyền filesystem hoặc quản lý pathname của Unix-domain socket.
+- Unix-domain sockets in Java 16 use `SocketChannel` and `ServerSocketChannel` with `StandardProtocolFamily.UNIX`.
+- Both channels expose `supportedOptions()`, `getOption()`, and `setOption()` via the NIO API.
+- `supportedOptions()` returns the options supported by the current channel; do not assume identical lists across platforms.
+- Check an option before calling `getOption()` or `setOption()`.
+- Distinguish optional options from required options to decide whether to skip or fail fast.
+- `StandardSocketOptions` contains options for many socket types; not all are appropriate for Unix-domain sockets.
+- A local channel's option set does not reveal the peer's configuration or capabilities.
+- Set values may be adjusted by the OS; read them back via `getOption()` when needed.
+- `SocketChannel.socket()` and `ServerSocketChannel.socket()` do not provide Internet socket adapters for Unix-domain channels; calling them can throw `UnsupportedOperationException`.
+- Use NIO channels directly for connect, bind, accept, read, write, and option configuration.
+- Socket options do not replace filesystem permissions or Unix-domain socket pathname management.
 
-Khi cấu hình Unix-domain socket, hãy xem `supportedOptions()` là nguồn thông tin cho chính channel đang chạy. Kiểm tra trước khi đặt hoặc đọc option, tách biệt option TCP khỏi option có thể dùng cho Unix-domain, và giữ toàn bộ thao tác ở NIO channel API thay vì dựa vào adapter `Socket` truyền thống.
+When configuring Unix-domain sockets, treat `supportedOptions()` as the source of truth for the running channel. Check before setting or reading options, separate TCP options from those usable with Unix-domain sockets, and keep all operations on the NIO channel API rather than relying on legacy `Socket` adapters.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 380 – Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — hỗ trợ Unix-domain socket được bổ sung trong Java 16.
-- [Java SE 16 API – NetworkChannel](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/NetworkChannel.html) — `supportedOptions()`, `getOption()` và `setOption()`.
-- [Java SE 16 API – SocketChannel](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html) — client channel và giới hạn của `socket()` adapter.
-- [Java SE 16 API – ServerSocketChannel](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — server channel và giới hạn của `socket()` adapter.
-- [Java SE 16 API – StandardSocketOptions](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/StandardSocketOptions.html) — các socket option chuẩn và kiểu giá trị.
-- [Java SE 16 API – UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html) — địa chỉ Unix-domain socket.
-
+- [JEP 380 – Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — Unix-domain socket support added in Java 16.
+- [Java SE 16 API – NetworkChannel](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/NetworkChannel.html) — `supportedOptions()`, `getOption()`, and `setOption()`.
+- [Java SE 16 API – SocketChannel](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html) — client channel and `socket()` adapter limitations.
+- [Java SE 16 API – ServerSocketChannel](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — server channel and `socket()` adapter limitations.
+- [Java SE 16 API – StandardSocketOptions](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/StandardSocketOptions.html) — standard socket options and value types.
+- [Java SE 16 API – UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html) — Unix-domain socket address.

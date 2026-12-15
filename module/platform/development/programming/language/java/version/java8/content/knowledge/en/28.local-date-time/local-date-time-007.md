@@ -1,6 +1,6 @@
-# with, plus, minus và đối tượng mới trong Java Local Date/Time
+# with, plus, minus, and New Objects in Java Local Date/Time
 
-Trong `java.time` của Java 8, các lớp ngày giờ cục bộ như `LocalDate`, `LocalTime` và `LocalDateTime` là **đối tượng bất biến (immutable)**. Các phương thức `with(...)`, `plus(...)` và `minus(...)` **không chỉnh sửa đối tượng đang có**, mà trả về **một giá trị ngày giờ được điều chỉnh hoặc tính toán**. Để sử dụng giá trị mới, ta phải gán kết quả cho biến, trả nó từ hàm, truyền sang bước tiếp theo hoặc tiếp tục gọi phương thức trên kết quả.
+In Java 8's `java.time`, local date/time classes such as `LocalDate`, `LocalTime`, and `LocalDateTime` are **immutable objects**. The methods `with(...)`, `plus(...)`, and `minus(...)` **do not modify the existing object**; instead they return **an adjusted or computed date/time value**. To use the new value, you must assign the result to a variable, return it from a method, pass it to the next step, or chain further method calls on the result.
 
 ~~~java
 LocalDate original = LocalDate.of(2024, 2, 28);
@@ -10,39 +10,39 @@ System.out.println(original); // 2024-02-28
 System.out.println(next);     // 2024-02-29
 ~~~
 
-Đoạn mã minh họa này cần `import java.time.LocalDate;` trong một lớp Java. `original` vẫn là ngày 28/2; `next` biểu diễn ngày 29/2 của năm nhuận 2024.
+This illustrative code snippet requires `import java.time.LocalDate;` inside a Java class. `original` remains Feb 28; `next` represents Feb 29 of leap year 2024.
 
-**Ba nhóm thao tác có ý nghĩa khác nhau:**
+**Three groups of operations have distinct meanings:**
 
-- `with(...)`: điều chỉnh **một trường hoặc theo một quy tắc lịch** (ví dụ đặt tháng thành 2, đặt giờ thành 9, tìm ngày cuối tháng).
-- `plus(...)`: **cộng một lượng thời gian/lịch** (ví dụ cộng 7 ngày, 1 tháng, 90 phút).
-- `minus(...)`: **trừ một lượng thời gian/lịch** (ví dụ lùi 2 tuần, 3 giờ).
+- `with(...)`: adjusts **a field or applies a calendar rule** (e.g., set month to 2, set hour to 9, find last day of month).
+- `plus(...)`: **adds an amount of time or calendar units** (e.g., add 7 days, 1 month, 90 minutes).
+- `minus(...)`: **subtracts an amount of time or calendar units** (e.g., go back 2 weeks, 3 hours).
 
-Các API này **vẫn được hỗ trợ và áp dụng trong Java hiện đại**. Bài tập trung vào đúng chủ đề **Ngày giờ cục bộ**: `LocalDate`, `LocalTime`, `LocalDateTime`, `Period`, `Duration`, `ChronoUnit`, `ChronoField` và `TemporalAdjusters`. Ví dụ đầy đủ chỉ dùng API có từ Java 8, chạy được trên JDK 17+.
+These APIs **remain supported and applicable in modern Java**. This lesson focuses directly on **Local Date and Time**: `LocalDate`, `LocalTime`, `LocalDateTime`, `Period`, `Duration`, `ChronoUnit`, `ChronoField`, and `TemporalAdjusters`. The complete example uses only APIs available since Java 8 and runs on JDK 17+.
 
-## 1. Mô hình tư duy: giá trị bất biến, biến tham chiếu có thể gán lại
+## 1. Mental Model: Immutable Values, Reassignable Reference Variables
 
-Với một kiểu mutable như `StringBuilder`, phương thức có thể thay đổi nội dung trên chính đối tượng. Với `LocalDate`, `LocalTime` và `LocalDateTime`, các phép biến đổi không sửa trạng thái của đối tượng gốc:
+With a mutable type like `StringBuilder`, a method can modify content inside the same object. With `LocalDate`, `LocalTime`, and `LocalDateTime`, transformation methods never alter the original object's state:
 
 ~~~java
 LocalDate start = LocalDate.of(2024, 1, 31);
-start.plusDays(1); // Kết quả bị bỏ đi.
+start.plusDays(1); // The result is discarded.
 
-System.out.println(start); // VẪN 2024-01-31
+System.out.println(start); // STILL 2024-01-31
 ~~~
 
-Muốn chuyển biến `start` sang ngày tiếp theo:
+To advance the `start` variable to the next day:
 
 ~~~java
 start = start.plusDays(1);
 System.out.println(start); // 2024-02-01
 ~~~
 
-Trong dòng gán trên, **reference của biến `start` đổi sang kết quả**, không phải đối tượng cũ bị sửa. Nếu nơi khác vẫn giữ reference đến giá trị ngày cũ, nơi đó tiếp tục nhìn thấy ngày cũ.
+In the assignment above, **the reference held by `start` switches to the result**, rather than the old object being modified. If another part of the program still holds a reference to the old date value, it continues to see the old date.
 
-**Không nên diễn giải “trả đối tượng mới” thành “luôn có một instance khác về identity”.** Khi thay đổi không làm khác giá trị, API có thể trả lại chính instance cũ, ví dụ `date.plusDays(0)` hoặc `date.withYear(date.getYear())`. Hợp đồng quan trọng là **kết quả về mặt giá trị** và **đối tượng ban đầu không bị thay đổi**; không dựa vào `a == b` hoặc địa chỉ bộ nhớ.
+**Do not interpret "returns a new object" as "always returns a distinct instance by reference identity".** When a transformation causes no change in value, the API may return the existing instance itself, such as `date.plusDays(0)` or `date.withYear(date.getYear())`. The important contract is **the resulting value** and **that the original object is never mutated**; do not rely on `a == b` or memory identity.
 
-### So sánh giá trị đúng cách
+### Comparing Values Correctly
 
 ~~~java
 LocalDate a = LocalDate.of(2024, 2, 29);
@@ -51,21 +51,21 @@ LocalDate b = LocalDate.parse("2024-02-29");
 System.out.println(a.equals(b)); // true
 ~~~
 
-Các lớp ngày giờ chuẩn thuộc nhóm **value-based classes**. Dùng `equals` để so sánh giá trị; dùng `isBefore` / `isAfter` khi cần quan hệ thời gian. Không lấy reference identity (`==`) làm quy tắc nghiệp vụ, cũng không đồng bộ bằng `synchronized(date)` trên đối tượng value-based.
+Standard date/time classes are **value-based classes**. Use `equals` to compare values; use `isBefore` / `isAfter` when temporal ordering is needed. Never use reference identity (`==`) as a business rule, and never synchronize via `synchronized(date)` on a value-based object.
 
-## 2. Ba lớp cục bộ: cùng bất biến, nhưng phạm vi thời gian khác nhau
+## 2. Three Local Classes: Equally Immutable, Different Temporal Scopes
 
-| Lớp | Chứa gì? | Phương thức tiêu biểu | Điều không có |
+| Class | What does it hold? | Representative methods | What is absent |
 | --- | --- | --- | --- |
-| `LocalDate` | Năm, tháng, ngày ISO | `withYear`, `withMonth`, `plusDays`, `minusMonths` | Giờ, phút, giây, zone, offset |
-| `LocalTime` | Giờ, phút, giây, nano trong một ngày | `withHour`, `withMinute`, `plusMinutes`, `minusHours` | Ngày và múi giờ |
+| `LocalDate` | ISO year, month, day | `withYear`, `withMonth`, `plusDays`, `minusMonths` | Hour, minute, second, zone, offset |
+| `LocalTime` | Hour, minute, second, nano within a day | `withHour`, `withMinute`, `plusMinutes`, `minusHours` | Date and time zone |
 | `LocalDateTime` | `LocalDate` + `LocalTime` | `withDayOfMonth`, `withHour`, `plusDays`, `plusHours` | Zone, UTC offset |
-| `Period` | Số năm/tháng/ngày theo lịch | `Period.ofMonths(1)` | Không phải một số giây cố định |
-| `Duration` | Thời lượng theo giây/nanosecond | `Duration.ofMinutes(90)` | Không phải quy tắc thay tháng/ngày lịch |
+| `Period` | Calendar years/months/days | `Period.ofMonths(1)` | Not a fixed number of seconds |
+| `Duration` | Time length in seconds/nanoseconds | `Duration.ofMinutes(90)` | Not calendar month/day rules |
 
-**Local** ở đây có nghĩa **không gắn múi giờ**. `LocalDateTime.of(2024, 3, 1, 9, 0)` thể hiện 09:00 ngày 1/3, nhưng chưa nói 09:00 của Hà Nội, Paris hay UTC. Tính bất biến không tự giải quyết việc diễn giải múi giờ; khi cần một instant tuyệt đối, phải bổ sung `ZoneId`/`ZoneOffset` theo nghiệp vụ hoặc chọn kiểu `Instant`/`ZonedDateTime`.
+**Local** here means **not bound to a time zone**. `LocalDateTime.of(2024, 3, 1, 9, 0)` expresses 09:00 on March 1, without saying whether it is 09:00 in Hanoi, Paris, or UTC. Immutability alone does not solve time-zone interpretation; when an absolute instant is needed, add `ZoneId`/`ZoneOffset` per business rules or choose `Instant`/`ZonedDateTime`.
 
-### Khác nhau khi vượt qua nửa đêm
+### Differences When Crossing Midnight
 
 ~~~java
 LocalTime clockTime = LocalTime.of(23, 45);
@@ -76,13 +76,13 @@ LocalDateTime atNight =
 System.out.println(atNight.plusMinutes(30)); // 2024-02-29T00:15
 ~~~
 
-`LocalTime` quay vòng trong 24 giờ và **không có thông tin rằng ngày mới đã bắt đầu**. `LocalDateTime` gồm cả ngày nên mang việc vượt nửa đêm sang ngày kế tiếp. Cả hai vẫn giữ nguyên instance nguồn.
+`LocalTime` wraps around within 24 hours and **carries no information that a new day has started**. `LocalDateTime` includes a date, so crossing midnight advances to the next day. Both leave the source instance unchanged.
 
-## 3. `with(...)`: đặt một trường hoặc điều chỉnh theo quy tắc
+## 3. `with(...)`: Setting a Field or Adjusting by Rule
 
-`with` mô tả kiểu thao tác “cho tôi ngày giờ **với trường X bằng giá trị Y**”, không phải “cộng thêm Y đơn vị”.
+`with` expresses the operation "give me the date/time **with field X equal to value Y**", not "add Y units".
 
-### 3.1. Các phương thức thuận tiện theo loại
+### 3.1. Type-Specific Convenience Methods
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 5, 20);
@@ -97,9 +97,9 @@ LocalDate newYear = date.withYear(2025);
 // newYear  = 2025-05-20
 ~~~
 
-`withMonth(1)` dùng **tháng số 1 = January**, không phải “cộng một tháng”. `withDayOfMonth(1)` đặt ngày của tháng là 1; nó không tương đương `plusDays(1)`.
+`withMonth(1)` sets **month 1 = January**, not "add one month". `withDayOfMonth(1)` sets day of month to 1; it is not equivalent to `plusDays(1)`.
 
-Với giờ:
+For times:
 
 ~~~java
 LocalTime time = LocalTime.of(16, 45, 30);
@@ -111,9 +111,9 @@ LocalTime rounded = time.withMinute(0);
 // rounded = 16:00:30
 ~~~
 
-Chú ý `withMinute(0)` **không tự xóa giây/nano**. Nếu cần “đầu giờ” tại `09:00:00`, có thể dùng chuỗi `withHour(9).withMinute(0).withSecond(0).withNano(0)` hoặc `truncatedTo(ChronoUnit.HOURS)` theo mục đích.
+Note that `withMinute(0)` **does not automatically zero out seconds/nanos**. If you want the exact "top of the hour" at `09:00:00`, chain `withHour(9).withMinute(0).withSecond(0).withNano(0)` or use `truncatedTo(ChronoUnit.HOURS)` depending on intent.
 
-Với `LocalDateTime`, cùng một đối tượng có cả phần ngày và giờ:
+With `LocalDateTime`, a single object holds both date and time parts:
 
 ~~~java
 LocalDateTime meeting =
@@ -126,9 +126,9 @@ LocalDateTime moved =
 // moved   = 2024-05-01T09:45
 ~~~
 
-### 3.2. Dạng tổng quát `with(TemporalField, long)`
+### 3.2. Generic Form `with(TemporalField, long)`
 
-Các kiểu java.time triển khai giao diện `Temporal` theo những phạm vi field hỗ trợ:
+`java.time` types implement the `Temporal` interface across their supported field ranges:
 
 ~~~java
 LocalDate base = LocalDate.of(2024, 2, 15);
@@ -144,13 +144,13 @@ LocalDateTime morning =
 // 2024-02-15T09:20
 ~~~
 
-Đoạn này cần import `java.time.temporal.ChronoField` nếu đặt trong chương trình. `ChronoField.DAY_OF_MONTH` là **trường lịch**, không phải đơn vị cộng trừ. Viết `LocalDate.with(ChronoField.HOUR_OF_DAY, 9)` là không phù hợp vì `LocalDate` không có giờ, thường dẫn đến `UnsupportedTemporalTypeException`.
+This snippet requires importing `java.time.temporal.ChronoField` when placed in a program. `ChronoField.DAY_OF_MONTH` is a **calendar field**, not an addition/subtraction unit. Writing `LocalDate.with(ChronoField.HOUR_OF_DAY, 9)` is invalid because `LocalDate` has no hour field, normally throwing `UnsupportedTemporalTypeException`.
 
-**Nên ưu tiên** `withDayOfMonth(1)` hoặc `withHour(9)` khi có phương thức rõ nghĩa. Dùng `with(ChronoField, value)` khi field cần được chọn tổng quát hoặc khi đang viết logic chung cho Temporal.
+**Prefer** `withDayOfMonth(1)` or `withHour(9)` when an expressive method exists. Use `with(ChronoField, value)` when the field is chosen dynamically or when writing generic `Temporal` logic.
 
-### 3.3. `with(TemporalAdjuster)`: chiến lược điều chỉnh lịch
+### 3.3. `with(TemporalAdjuster)`: Calendar Adjustment Strategies
 
-`TemporalAdjusters` cung cấp nhiều quy tắc rất hữu ích:
+`TemporalAdjusters` provides many useful rules:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 15);
@@ -164,17 +164,17 @@ LocalDate nextMonday =
 // 2024-02-19
 ~~~
 
-`lastDayOfMonth()` tìm ngày cuối tháng, có xét năm nhuận. `next(MONDAY)` luôn tìm một thứ Hai **sau** ngày hiện tại; `nextOrSame(MONDAY)` cho phép dùng chính ngày hiện tại nếu đã là thứ Hai. Tương tự có `firstDayOfMonth`, `lastDayOfYear`, `previous`, `previousOrSame`, `firstInMonth`.
+`lastDayOfMonth()` finds the end of the month, accounting for leap years. `next(MONDAY)` always finds a Monday **after** the current date; `nextOrSame(MONDAY)` allows keeping the current date if it is already Monday. Similarly, there are `firstDayOfMonth`, `lastDayOfYear`, `previous`, `previousOrSame`, and `firstInMonth`.
 
-Khi làm lịch công việc, `with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY))` nói rõ “vào thứ Hai sắp tới hoặc hôm nay” hơn là tự tính số ngày bằng `DayOfWeek.getValue()` rồi sửa các trường thủ công.
+When building work schedules, `with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY))` expresses "on the upcoming Monday or today" much more clearly than manually computing offsets with `DayOfWeek.getValue()` and adjusting fields.
 
-**Giới hạn của adjuster tự viết:** `TemporalAdjuster` là interface cho phép triển khai tùy biến. Đừng suy rằng mọi lambda/implementation tùy biến đều thuần hoặc thread-safe; khi dùng trong nhiều thread, implementer phải tuân thủ hợp đồng, không sửa input và trả kết quả đúng loại.
+**Limitation of custom adjusters:** `TemporalAdjuster` is an interface allowing custom implementations. Do not assume every custom lambda/implementation is pure or thread-safe; when used across threads, implementers must honor the contract, avoid mutating inputs, and return a compatible result type.
 
-## 4. `plus(...)`: cộng một lượng, có thể vượt ranh giới ngày/tháng/năm
+## 4. `plus(...)`: Adding an Amount, Potentially Crossing Day/Month/Year Boundaries
 
 ### 4.1. `LocalDate`
 
-Các phương thức quen thuộc:
+Familiar methods:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 28);
@@ -185,7 +185,7 @@ LocalDate nextMonth = date.plusMonths(1); // 2024-03-28
 LocalDate nextYear = date.plusYears(1);   // 2025-02-28
 ~~~
 
-`plusDays` tính tiến qua các ngày thực của lịch ISO, có tự xử lý số ngày trong tháng và năm nhuận. `plusWeeks(1)` tương đương cộng bảy ngày cho `LocalDate`. `plusMonths` và `plusYears` cộng theo **tháng/năm lịch**, nên có quy tắc đặc biệt khi ngày của tháng không hợp lệ trong kết quả.
+`plusDays` steps across real ISO calendar days, automatically handling month lengths and leap years. `plusWeeks(1)` is equivalent to adding seven days for `LocalDate`. `plusMonths` and `plusYears` add by **calendar months/years**, so they apply special rules when the day of month is invalid in the result.
 
 ### 4.2. `LocalTime`
 
@@ -196,7 +196,7 @@ LocalTime later = time.plusMinutes(30); // 00:10
 LocalTime earlier = time.minusHours(2); // 21:40
 ~~~
 
-`LocalTime` thực hiện toán giờ, phút, giây, nano và quay vòng sau `23:59:59...`. Nó không đưa ra thông tin “hôm qua/hôm sau”, vì thiếu ngày. Nếu cần thời điểm gồm ngày và giờ, dùng `LocalDateTime` hoặc kiểu có zone phù hợp.
+`LocalTime` performs arithmetic on hours, minutes, seconds, and nanos, wrapping after `23:59:59...`. It gives no indication of "yesterday/tomorrow" because it lacks a date. If you need a point in time combining date and time, use `LocalDateTime` or an appropriate zoned type.
 
 ### 4.3. `LocalDateTime`
 
@@ -214,9 +214,9 @@ LocalDateTime monthLater = late.plusMonths(1);
 // 2024-03-28T23:30
 ~~~
 
-`LocalDateTime.plusHours(2)` chuyển cả phần ngày khi qua nửa đêm. Nhưng nó vẫn là **toán trên lịch/đồng hồ địa phương, không có múi giờ**: bản thân đối tượng không tự giải quyết DST hay quy tắc zone.
+`LocalDateTime.plusHours(2)` advances the date component when crossing midnight. Still, it remains **local calendar/clock arithmetic without a time zone**: the object itself does not handle DST or zone rules.
 
-### 4.4. Dạng tổng quát `plus(long, TemporalUnit)`
+### 4.4. Generic Form `plus(long, TemporalUnit)`
 
 ~~~java
 LocalDate start = LocalDate.of(2024, 2, 15);
@@ -226,17 +226,17 @@ LocalDate afterTwoWeeks =
 // 2024-02-29
 ~~~
 
-`ChronoUnit` xác định **đơn vị lượng thời gian**, ví dụ `DAYS`, `WEEKS`, `MONTHS`, `YEARS`, `HOURS`, `MINUTES`. Chọn đơn vị đúng với kiểu:
+`ChronoUnit` specifies the **unit of amount**, such as `DAYS`, `WEEKS`, `MONTHS`, `YEARS`, `HOURS`, `MINUTES`. Choose a unit compatible with the type:
 
-- `LocalDate` hỗ trợ đơn vị ngày/lớn hơn như `DAYS`/`MONTHS`/`YEARS`, không hỗ trợ `HOURS`.
-- `LocalTime` hỗ trợ đơn vị giờ/phút/giây/nano, không có số ngày lịch hay số tháng.
-- `LocalDateTime` hỗ trợ cả các đơn vị ngày lịch và giờ/phút/giây phù hợp.
+- `LocalDate` supports day/larger units such as `DAYS`/`MONTHS`/`YEARS`, not `HOURS`.
+- `LocalTime` supports hour/minute/second/nano units, not calendar days or months.
+- `LocalDateTime` supports both calendar day units and hour/minute/second units as applicable.
 
-Dùng `date.plusDays(2)` khi bài toán nói rõ “hai ngày”; dùng dạng tổng quát khi unit đến từ một cấu hình có kiểm soát. Không truyền unit tùy ý mà chưa kiểm tra `isSupported(...)` nếu dữ liệu cấu hình có thể sai.
+Use `date.plusDays(2)` when the logic clearly says "two days"; use the generic form when the unit comes from controlled configuration. Do not pass an arbitrary unit without checking `isSupported(...)` if configuration input may be invalid.
 
-## 5. `minus(...)`: trừ lượng thời gian, không phải sửa trực tiếp
+## 5. `minus(...)`: Subtracting an Amount, Not Mutating In Place
 
-`minus` đối xứng về ý tưởng với `plus`:
+`minus` is conceptually symmetric to `plus`:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 3, 2);
@@ -251,9 +251,9 @@ LocalDate previousMonth = date.minusMonths(1);
 // 2024-02-02
 ~~~
 
-Các overload khác gồm `minusWeeks`, `minusYears`, `minus(long, ChronoUnit)`, `minus(TemporalAmount)`; với `LocalTime` có `minusHours`, `minusMinutes`, `minusSeconds`. Tương tự `plus`, **giá trị nguồn vẫn không đổi**.
+Other overloads include `minusWeeks`, `minusYears`, `minus(long, ChronoUnit)`, and `minus(TemporalAmount)`; `LocalTime` offers `minusHours`, `minusMinutes`, and `minusSeconds`. Just like `plus`, **the source value remains unchanged**.
 
-Ví dụ:
+Example:
 
 ~~~java
 LocalDateTime due =
@@ -263,43 +263,43 @@ LocalDateTime reminder = due.minusHours(12);
 // 2024-02-29T20:00
 ~~~
 
-### Số âm và biểu thức tương đương
+### Negative Numbers and Equivalent Expressions
 
-Trong phạm vi giá trị hợp lệ, `date.plusDays(-3)` có cùng ý nghĩa về kết quả với `date.minusDays(3)`; `date.minusMonths(-1)` tương đương `date.plusMonths(1)`. Tuy nhiên, vì các phương thức có kiểm tra phạm vi và các giá trị long cực biên, **không tự viết** `minusDays(x)` thành `plusDays(-x)` bằng phép đổi dấu thủ công với `x == Long.MIN_VALUE` — `-Long.MIN_VALUE` tràn `long`. Hãy dùng API có sẵn để nó áp dụng quy tắc chính xác và ném lỗi khi ngoài phạm vi.
+Within valid value bounds, `date.plusDays(-3)` means the same result as `date.minusDays(3)`; `date.minusMonths(-1)` equals `date.plusMonths(1)`. However, because the methods perform range checking and handle extreme `long` values, **do not manually rewrite** `minusDays(x)` as `plusDays(-x)` by negating `x` when `x == Long.MIN_VALUE` — `-Long.MIN_VALUE` overflows `long`. Use the provided API so it applies exact range checks and throws when out of bounds.
 
-## 6. So sánh `with` với `plus`/`minus` bằng cùng một dữ liệu
+## 6. Comparing `with` Against `plus`/`minus` on the Same Data
 
-| Yêu cầu nghiệp vụ | Ví dụ | Ý nghĩa |
+| Business requirement | Example | Meaning |
 | --- | --- | --- |
-| Đặt tháng thành tháng Hai trong cùng năm | `date.withMonth(2)` | Đặt **MONTH_OF_YEAR = 2** |
-| Cộng hai tháng lịch | `date.plusMonths(2)` | Dịch chuyển qua tháng và có thể qua năm |
-| Đặt ngày trong tháng thành mùng 1 | `date.withDayOfMonth(1)` | Chọn đầu tháng hiện có |
-| Đến ngày hôm sau | `date.plusDays(1)` | Tiến một ngày |
-| Lùi một tuần | `date.minusWeeks(1)` | Lùi bảy ngày theo lịch |
-| Đặt giờ thành 9 giờ | `time.withHour(9)` | Thay trường giờ, giữ phần phút/giây phù hợp |
-| Đi tiếp 9 giờ | `time.plusHours(9)` | Cộng giờ vào giờ hiện tại, có thể qua nửa đêm |
-| Lấy ngày cuối tháng | `date.with(lastDayOfMonth())` | Dùng quy tắc lịch |
-| Trừ 90 phút khỏi ngày-giờ | `dateTime.minusMinutes(90)` | Dịch chuyển 90 phút trong LocalDateTime |
+| Set month to February in the same year | `date.withMonth(2)` | Set **MONTH_OF_YEAR = 2** |
+| Add two calendar months | `date.plusMonths(2)` | Advance by months, potentially across years |
+| Set day of month to the 1st | `date.withDayOfMonth(1)` | Pick start of the existing month |
+| Move to the next day | `date.plusDays(1)` | Advance one day |
+| Go back one week | `date.minusWeeks(1)` | Go back seven calendar days |
+| Set hour to 9 o'clock | `time.withHour(9)` | Replace hour field, keeping minutes/seconds |
+| Advance 9 hours | `time.plusHours(9)` | Add hours to current time, possibly crossing midnight |
+| Get last day of the month | `date.with(lastDayOfMonth())` | Apply calendar rule |
+| Subtract 90 minutes from date-time | `dateTime.minusMinutes(90)` | Shift 90 minutes within LocalDateTime |
 
-**Ví dụ dễ nhầm:**
+**Easy-to-confuse example:**
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 12, 15);
 
 System.out.println(date.withMonth(1));
-// 2024-01-15 (vẫn năm 2024)
+// 2024-01-15 (still year 2024)
 
 System.out.println(date.plusMonths(1));
-// 2025-01-15 (đã sang năm 2025)
+// 2025-01-15 (advanced to year 2025)
 ~~~
 
-`withMonth(1)` không phải “tháng sau”, và `plusMonths(1)` không phải “đặt tháng thành 1”. Để code tự mô tả ý định, ưu tiên các tên phương thức rõ ràng thay vì dùng chung `with(ChronoField.MONTH_OF_YEAR,...)` cho mọi việc.
+`withMonth(1)` does not mean "next month", and `plusMonths(1)` does not mean "set month to 1". To make code self-documenting, prefer explicit method names rather than using `with(ChronoField.MONTH_OF_YEAR,...)` for everything.
 
-## 7. Ranh giới tháng, năm nhuận và quy tắc *clamp*
+## 7. Month Boundaries, Leap Years, and the *Clamp* Rule
 
-Các tháng có 28, 29, 30 hoặc 31 ngày. Khi cộng tháng/năm hoặc **thay tháng/năm**, ngày trong tháng của kết quả có thể không hợp lệ.
+Months have 28, 29, 30, or 31 days. When adding months/years or **replacing month/year**, the resulting day of month might be invalid.
 
-### 7.1. `plusMonths` và `withMonth` có thể chọn ngày cuối tháng hợp lệ
+### 7.1. `plusMonths` and `withMonth` Can Pick the Last Valid Day of the Month
 
 ~~~java
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
@@ -311,9 +311,9 @@ LocalDate setFebruary = jan31.withMonth(2);
 // 2024-02-29
 ~~~
 
-Các thao tác trên không tạo ngày `2024-02-31`; chúng giữ ngày trong tháng nếu hợp lệ, nếu không thì đưa về **ngày cuối hợp lệ** của tháng đích. Năm 2024 nhuận nên là 29/2; năm 2025 không nhuận thì 28/2.
+These operations do not produce `2024-02-31`; they preserve the day of month if valid, or adjust to the **last valid day** of the target month. 2024 is a leap year so it becomes Feb 29; in non-leap 2025 it becomes Feb 28.
 
-`plusYears` và `withYear` cũng có thể điều chỉnh ngày nhuận:
+`plusYears` and `withYear` can also adjust leap days:
 
 ~~~java
 LocalDate leapDay = LocalDate.of(2024, 2, 29);
@@ -325,9 +325,9 @@ System.out.println(leapDay.withYear(2025));
 // 2025-02-28
 ~~~
 
-Đây là **quy tắc đặc biệt của những thao tác có khả năng tạo ngày không hợp lệ khi đổi tháng/năm**, không phải mọi phương thức `with` đều âm thầm sửa một yêu cầu không hợp lệ.
+This is a **special rule for operations that can produce an invalid date when changing month/year**, not a blanket promise that every `with` method silently fixes invalid requests.
 
-### 7.2. `withDayOfMonth` khi được yêu cầu một ngày không tồn tại sẽ ném lỗi
+### 7.2. `withDayOfMonth` Throws When Asked for a Nonexistent Day
 
 ~~~java
 LocalDate feb = LocalDate.of(2024, 2, 29);
@@ -335,17 +335,17 @@ LocalDate feb = LocalDate.of(2024, 2, 29);
 // feb.withDayOfMonth(31); // DateTimeException
 ~~~
 
-`withDayOfMonth(31)` yêu cầu **ngày 31 trong tháng Hai**. Nó sẽ ném `DateTimeException`, không tự biến thành 29/2. Tương tự `LocalDate.of(2023, 2, 29)` không hợp lệ và ném `DateTimeException` ngay khi tạo.
+`withDayOfMonth(31)` explicitly requests **the 31st day of February**. It throws `DateTimeException` rather than silently becoming Feb 29. Likewise `LocalDate.of(2023, 2, 29)` is invalid and throws `DateTimeException` upon creation.
 
-**Quy tắc cần nhớ:**
+**Rules to remember:**
 
-- `plusMonths`, `minusMonths`, `plusYears`, `minusYears`, `withMonth`, `withYear` có thể điều chỉnh ngày cuối tháng khi cần.
-- `withDayOfMonth`, `withDayOfYear` yêu cầu trường ngày hợp lệ đối với ngày/tháng/năm kết quả; nếu không thì ném lỗi.
-- Không suy rộng từ trường hợp cụ thể của một method sang tất cả overload `with/plus/minus` hoặc mọi triển khai `TemporalField` tùy chỉnh.
+- `plusMonths`, `minusMonths`, `plusYears`, `minusYears`, `withMonth`, and `withYear` can adjust to the last day of the month when needed.
+- `withDayOfMonth` and `withDayOfYear` require the day field to be valid for the resulting date/month/year; otherwise they throw.
+- Do not generalize a specific method's behavior to every `with/plus/minus` overload or custom `TemporalField` implementation.
 
-### 7.3. Cộng một tháng hai lần có thể khác cộng hai tháng một lần
+### 7.3. Adding One Month Twice Can Differ from Adding Two Months Once
 
-Một trường hợp có ảnh hưởng trực tiếp đến lịch thanh toán:
+A case that directly affects billing schedules:
 
 ~~~java
 LocalDate anchor = LocalDate.of(2024, 1, 31);
@@ -356,11 +356,11 @@ LocalDate step2 = step1.plusMonths(1);  // 2024-03-29
 LocalDate direct = anchor.plusMonths(2); // 2024-03-31
 ~~~
 
-**`anchor.plusMonths(1).plusMonths(1) != anchor.plusMonths(2)` về mặt giá trị** trong ví dụ này. Lý do là sau bước đầu, ngày gốc 31 đã được **clamp** thành 29, rồi bước sau tiếp tục từ ngày 29. Nếu mỗi kỳ tính từ **mốc gốc**, tháng Ba vẫn có ngày 31.
+**`anchor.plusMonths(1).plusMonths(1) != anchor.plusMonths(2)` by value** in this example. The reason is that after the first step, the original 31st was **clamped** to 29, so the second step starts from day 29. When each period is computed from the **original anchor**, March still has a 31st day.
 
-### 7.4. Thiết kế lịch cuối tháng không bị “trôi ngày”
+### 7.4. Designing an End-of-Month Schedule Without "Day Drift"
 
-Nếu nghiệp vụ là “ngày cuối của mỗi tháng tính từ một mốc tháng”, nên dùng mốc và quy tắc rõ ràng:
+If the business rule is "the last day of each month starting from a reference month", use an explicit anchor and rule:
 
 ~~~java
 LocalDate anchor = LocalDate.of(2024, 1, 31);
@@ -376,11 +376,11 @@ for (int monthOffset = 1; monthOffset <= 3; monthOffset++) {
 // 2024-04-30
 ~~~
 
-Một quy tắc khác — ví dụ “ngày 30, hoặc ngày cuối tháng nếu tháng không có ngày 30” — phải được mô tả và kiểm thử riêng. Đừng tự mặc định mọi hợp đồng thanh toán đều theo “cuối tháng”.
+A different rule — such as "day 30, or the last day of the month if the month has no day 30" — must be modeled and tested explicitly. Do not assume every billing contract means "end of month".
 
-## 8. `Period` và `Duration`: lượng theo lịch khác lượng theo thời gian
+## 8. `Period` and `Duration`: Calendar Amounts vs. Time Amounts
 
-### 8.1. `Period` cho năm, tháng, ngày
+### 8.1. `Period` for Years, Months, Days
 
 ~~~java
 LocalDate start = LocalDate.of(2024, 1, 31);
@@ -392,9 +392,9 @@ LocalDate previous = start.minus(Period.ofDays(7));
 // 2024-01-24
 ~~~
 
-`Period` là giá trị bất biến chứa **năm, tháng, ngày**. Nó phù hợp với các công việc tính hạn theo lịch: gia hạn 1 tháng, lùi 2 tuần theo ngày, tính ngày sau một số tháng. Một tháng không mặc định bằng 30 ngày; một năm không mặc định bằng 365 ngày.
+`Period` is an immutable value holding **years, months, and days**. It suits calendar-based deadlines: extending by 1 month, stepping back 2 weeks by days, or computing dates after a number of months. One month does not default to 30 days; one year does not default to 365 days.
 
-### 8.2. `Duration` cho lượng giây, nano
+### 8.2. `Duration` for Seconds and Nanoseconds
 
 ~~~java
 LocalDateTime start =
@@ -405,24 +405,24 @@ LocalDateTime later =
 // 2024-02-29T01:00
 ~~~
 
-`Duration` hữu ích cho lượng thời gian theo giờ/phút/giây/nano. `LocalDateTime` hỗ trợ cộng lượng thời gian kiểu `Duration` vì có trường giờ và phút. `LocalDate` **không hỗ trợ** đơn vị giờ/giây; gọi `LocalDate.plus(Duration.ofHours(24))` là không hợp lệ theo hợp đồng và có thể ném `UnsupportedTemporalTypeException`. Đừng dựa vào giả định “24 giờ luôn tự đổi sang một ngày” cho mọi loại đối tượng.
+`Duration` is useful for time amounts in hours/minutes/seconds/nanos. `LocalDateTime` supports adding a `Duration` because it has hour and minute fields. `LocalDate` **does not support** hour/second units; calling `LocalDate.plus(Duration.ofHours(24))` violates the contract and throws `UnsupportedTemporalTypeException`. Do not assume "24 hours automatically converts to one day" for every temporal type.
 
-**Điểm phân biệt khi có múi giờ:** `LocalDateTime` không biết DST. Phép `plusHours(24)` ở cấp LocalDateTime là toán theo giá trị ngày-giờ cục bộ. Nếu cần thời lượng 24 giờ **trên dòng thời gian thực**, hãy chuyển vấn đề sang `Instant` hoặc `ZonedDateTime` với `ZoneId` phù hợp. Với ngày bắt đầu/kết thúc qua DST, cộng **một ngày lịch** và cộng **24 giờ thực** có thể cho kết quả khác nhau.
+**Timezone distinction:** `LocalDateTime` knows nothing about DST. `plusHours(24)` at the `LocalDateTime` level is arithmetic on local date-time fields. If you need 24 hours **on the real timeline**, move the problem to `Instant` or `ZonedDateTime` with the proper `ZoneId`. Across a DST boundary, adding **one calendar day** and adding **24 real hours** can yield different results.
 
-### 8.3. Chọn đơn vị theo ý định
+### 8.3. Choosing Units by Intent
 
-| Nhu cầu | Cách thường phù hợp |
+| Need | Usually appropriate approach |
 | --- | --- |
-| Gia hạn thêm một tháng lịch | `LocalDate.plusMonths(1)` hoặc `plus(Period.ofMonths(1))` |
-| Nhắc trước ba ngày | `LocalDate.minusDays(3)` |
-| Cộng 45 phút vào giờ cục bộ | `LocalTime.plusMinutes(45)` |
-| Chuyển lịch hẹn cục bộ sau 90 phút | `LocalDateTime.plus(Duration.ofMinutes(90))` |
-| Đo 90 phút thực của một phiên làm việc | `Instant`/`Duration` |
-| Chọn ngày cuối của tháng hiện tại | `with(TemporalAdjusters.lastDayOfMonth())` |
+| Extend by one calendar month | `LocalDate.plusMonths(1)` or `plus(Period.ofMonths(1))` |
+| Remind three days before due date | `LocalDate.minusDays(3)` |
+| Add 45 minutes to local time | `LocalTime.plusMinutes(45)` |
+| Shift local appointment by 90 minutes | `LocalDateTime.plus(Duration.ofMinutes(90))` |
+| Measure 90 actual elapsed minutes of a session | `Instant`/`Duration` |
+| Pick last day of current month | `with(TemporalAdjusters.lastDayOfMonth())` |
 
-## 9. Chaining: tạo pipeline ngày giờ mà không sửa biến ban đầu
+## 9. Chaining: Building Date/Time Pipelines Without Mutating the Original Variable
 
-Một lợi ích của các phép toán immutable là có thể **ghép nhiều bước rõ ràng**:
+One benefit of immutable operations is being able to **compose multiple steps cleanly**:
 
 ~~~java
 LocalDate today = LocalDate.of(2024, 2, 28);
@@ -436,15 +436,15 @@ LocalDate result = today
 // result = 2024-02-29
 ~~~
 
-Giải thích từng bước:
+Step-by-step explanation:
 
 1. `plusMonths(1)` → `2024-03-28`.
 2. `withDayOfMonth(1)` → `2024-03-01`.
 3. `minusDays(1)` → `2024-02-29`.
 
-Với bài toán “cuối tháng hiện tại”, `today.with(TemporalAdjusters.lastDayOfMonth())` thường **ngắn và thể hiện đúng ý định hơn**. Chaining chỉ có ích khi người đọc dễ hiểu quy tắc; không nên nối nhiều phương thức khó đọc chỉ để khoe cú pháp.
+For "end of current month", `today.with(TemporalAdjusters.lastDayOfMonth())` is usually **shorter and expresses the intent better**. Chaining is helpful only when the reader easily understands the rule; do not chain obscure calls just for clever syntax.
 
-**Đừng quên kết quả từng bước:**
+**Do not drop intermediate results:**
 
 ~~~java
 LocalDate day = LocalDate.of(2024, 2, 28);
@@ -453,10 +453,10 @@ day.plusMonths(1);
 day.withDayOfMonth(1);
 day.minusDays(1);
 
-// day vẫn là 2024-02-28; các kết quả trước bị bỏ đi.
+// day is still 2024-02-28; previous results were discarded.
 ~~~
 
-Nếu không chain, phải gán lại:
+If not chaining, reassign at each step:
 
 ~~~java
 day = day.plusMonths(1);
@@ -464,11 +464,11 @@ day = day.withDayOfMonth(1);
 day = day.minusDays(1);
 ~~~
 
-Đây là gán lại biến `day`, không đột biến đối tượng ngày cũ.
+This reassigns the `day` variable without mutating the old date object.
 
-## 10. Chương trình Java hoàn chỉnh, đầu ra xác định
+## 10. Complete Java Program with Deterministic Output
 
-Lưu chương trình sau vào **`LocalDateTimeTransformDemo.java`**. Tất cả API được sử dụng có từ Java 8, nên chương trình biên dịch trên JDK 17+ và có thể kiểm tra bằng `javac --release 8` khi dùng JDK mới.
+Save the following program as **`LocalDateTimeTransformDemo.java`**. All APIs used have existed since Java 8, so the program compiles on JDK 17+ and can be verified with `javac --release 8` on modern JDKs.
 
 ~~~java
 import java.time.DateTimeException;
@@ -571,14 +571,14 @@ public class LocalDateTimeTransformDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac -encoding UTF-8 LocalDateTimeTransformDemo.java
 java LocalDateTimeTransformDemo
 ~~~
 
-**Đầu ra kỳ vọng:**
+**Expected output:**
 
 ~~~text
 jan=2024-01-31
@@ -611,86 +611,86 @@ parallelDays=[2024-02-29, 2024-03-01, 2024-03-02]
 originalAfterParallel=2024-02-29
 ~~~
 
-### Giải thích những dòng dễ gây nhầm
+### Explaining Easily Misunderstood Lines
 
-1. **`plusMonth` và `withMonth` đều cho 29/2** ở trường hợp mốc 31/1 năm nhuận, nhưng thao tác đầu là **cộng tháng**, thao tác sau là **đặt tháng = 2**; kết quả trùng chỉ ở đầu vào này.
-2. **`twiceOneMonth=2024-03-29`** khác **`directTwoMonths=2024-03-31`** vì lần cộng thứ nhất đã clamp ngày 31 xuống 29.
-3. **`plusYear` và `withYear`** chọn ngày 28/2/2025 khi chuyển từ ngày 29/2/2024.
-4. **`nextMonday`** là ngày 4/3/2024 vì 28/2/2024 là thứ Tư.
-5. **`timePlus=00:15`** không nói ngày nào; **`dateTimePlus=2024-02-29T01:30`** có ngày nên thể hiện việc vượt nửa đêm.
-6. **`invalidDay`** kiểm tra phương thức `withDayOfMonth(31)` trên tháng Hai không có ngày 31. **`unsupportedUnit`** minh họa `LocalDate` không chấp nhận `Duration` tính bằng giờ/giây.
-7. **`parallelDays`** được tạo từ `IntStream.range` có encounter order; `Collectors.toList()` giữ thứ tự nguồn dù tính toán có thể thực hiện song song. Đây là ví dụ dùng giá trị `LocalDate` immutable trong mapper; không chứng minh mọi state mutable bên ngoài cũng an toàn luồng.
-8. `janStill`, `dateTimeStill` và `originalAfterParallel` xác nhận đối tượng ngày giờ gốc không đổi.
+1. **`plusMonth` and `withMonth` both yield Feb 29** starting from Jan 31 in a leap year, yet the first **adds a month** while the second **sets month = 2**; they only happen to match for this input.
+2. **`twiceOneMonth=2024-03-29`** differs from **`directTwoMonths=2024-03-31`** because the first addition clamped day 31 down to 29.
+3. **`plusYear` and `withYear`** pick 2025-02-28 when moving from 2024-02-29.
+4. **`nextMonday`** is 2024-03-04 because 2024-02-28 is a Wednesday.
+5. **`timePlus=00:15`** says nothing about the date; **`dateTimePlus=2024-02-29T01:30`** includes the date and therefore reflects crossing midnight.
+6. **`invalidDay`** exercises `withDayOfMonth(31)` on February, which has no day 31. **`unsupportedUnit`** shows `LocalDate` does not accept a `Duration` measured in hours/seconds.
+7. **`parallelDays`** is built from `IntStream.range`, which has an encounter order; `Collectors.toList()` preserves source order even when computation executes in parallel. This demonstrates using immutable `LocalDate` values in a mapper; it does not make any external mutable state thread-safe.
+8. `janStill`, `dateTimeStill`, and `originalAfterParallel` confirm the original date/time objects are unchanged.
 
-## 11. Lỗi và ngoại lệ cần xử lý đúng
+## 11. Errors and Exceptions to Handle Properly
 
-### 11.1. `DateTimeException` do trường ngày giờ không hợp lệ
+### 11.1. `DateTimeException` from Invalid Date/Time Fields
 
 ~~~java
-LocalDate.of(2023, 2, 29);      // Không phải năm nhuận.
+LocalDate.of(2023, 2, 29);      // Not a leap year.
 LocalDate.of(2024, 2, 29)
-    .withDayOfMonth(31);         // Tháng Hai không có 31.
-LocalTime.of(24, 0);             // Giờ hợp lệ là 0..23.
+    .withDayOfMonth(31);         // February has no day 31.
+LocalTime.of(24, 0);             // Valid hours are 0..23.
 ~~~
 
-Các dòng ở trên là **phản ví dụ**, sẽ ném `DateTimeException` nếu chạy; không phải chương trình chạy đầy đủ. Một số thao tác đổi tháng/năm sẽ clamp ngày khi cần; nhưng yêu cầu trực tiếp một ngày/giờ không tồn tại thì không được tự coi là sẽ clamp.
+The lines above are **anti-examples** and will throw `DateTimeException` if executed; this is not a runnable program. Certain month/year adjustments clamp days when needed, yet explicitly requesting a nonexistent date/time must not be assumed to clamp.
 
-### 11.2. `UnsupportedTemporalTypeException` do sai unit/field
+### 11.2. `UnsupportedTemporalTypeException` from Wrong Unit/Field
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 29);
 
-// Không phù hợp vì LocalDate không có giờ:
+// Invalid because LocalDate has no time of day:
 date.plus(2, ChronoUnit.HOURS);
 date.with(ChronoField.HOUR_OF_DAY, 9);
 ~~~
 
-Đây là mã minh họa về lỗi nếu thực thi. Chọn `LocalDateTime` khi logic thực sự cần ngày và giờ, hoặc chọn `LocalTime` khi chỉ cần giờ. Không đánh đồng `Temporal` với “bất cứ field/unit nào cũng hợp lệ”.
+This illustrates errors if executed. Choose `LocalDateTime` when logic truly needs date and time, or `LocalTime` when only time is needed. Do not equate `Temporal` with "every field/unit is valid".
 
-### 11.3. Tràn phạm vi và số âm cực biên
+### 11.3. Range Overflow and Extreme Negative Numbers
 
-`LocalDate` có phạm vi năm giới hạn, và các giá trị `long` dùng làm lượng cộng/trừ cũng có giới hạn. `LocalDate.MAX.plusDays(1)` không thể tạo một ngày hợp lệ; phép tính có thể ném `DateTimeException` hoặc `ArithmeticException` theo tình huống. Dùng phép toán có kiểm tra, validate đầu vào và bắt ngoại lệ tại ranh giới phù hợp; đừng dùng `try/catch` để che mọi lỗi thời gian thành một giá trị tùy ý.
+`LocalDate` has a bounded year range, and `long` values used as amounts also have bounds. `LocalDate.MAX.plusDays(1)` cannot form a valid date; the operation can throw `DateTimeException` or `ArithmeticException` depending on the situation. Use checked arithmetic, validate inputs, and catch exceptions at appropriate boundaries; never use `try/catch` to mask every temporal error into an arbitrary fallback date.
 
-Nếu lượng đến từ input không đáng tin, cần kiểm tra biên, ngăn cộng quá hạn, và quy định điều gì xảy ra khi hạn không thể tính được.
+If amounts come from untrusted input, validate bounds, prevent excessive additions, and define what happens when a deadline cannot be computed.
 
-### 11.4. Quên dùng kết quả trả về
+### 11.4. Forgetting to Use the Returned Value
 
 ~~~java
 LocalDate d = LocalDate.of(2024, 2, 28);
 d.plusDays(1);
-System.out.println(d); // Vẫn 2024-02-28.
+System.out.println(d); // Still 2024-02-28.
 ~~~
 
-Đây là lỗi thường gặp nhất khi mới chuyển từ API ngày giờ mutable sang `java.time`. Cách đúng: `d = d.plusDays(1)` hoặc trả trực tiếp `return d.plusDays(1)`.
+This is the most frequent mistake when switching from mutable date APIs to `java.time`. Correct: `d = d.plusDays(1)` or directly `return d.plusDays(1)`.
 
-### 11.5. So sánh bằng reference thay vì giá trị
+### 11.5. Comparing by Reference Instead of Value
 
-`a == b` có thể không phản ánh “cùng ngày”. `LocalDate`, `LocalTime` và `LocalDateTime` là value-based, so sánh bằng `equals` hoặc quan hệ theo ngày giờ. Không dùng đối tượng ngày giờ làm khóa monitor dựa vào identity.
+`a == b` may fail to reflect "same date". `LocalDate`, `LocalTime`, and `LocalDateTime` are value-based; compare with `equals` or temporal order methods. Never use date/time objects as synchronization monitors relying on identity.
 
-### 11.6. Cộng tháng cho lịch thu phí nhưng không xác định chính sách clamp
+### 11.6. Adding Months in Billing Schedules Without Defining a Clamp Policy
 
-`2024-01-31.plusMonths(1)` cho 29/2. Nếu tiếp tục cộng từ kết quả, ngày 29 có thể được giữ ở các tháng sau. Nếu yêu cầu phải “cuối mỗi tháng” hoặc “ngày N nếu có, không thì ngày cuối tháng”, cần thiết kế quy tắc rõ và kiểm thử nhiều năm nhuận.
+`2024-01-31.plusMonths(1)` gives Feb 29. If you keep adding to that result, day 29 propagates into subsequent months. If requirements demand "end of every month" or "day N if present, otherwise end of month", design the rule explicitly and test across multiple leap years.
 
-### 11.7. Sai loại ngày giờ khi tính giờ thực
+### 11.7. Wrong Date/Time Type When Computing Elapsed Hours
 
-`LocalDateTime.plusHours(24)` tính trên lịch/đồng hồ địa phương mà không có quy tắc DST. Nếu nghiệp vụ đo 24 giờ trôi qua xuyên vùng có DST, nên làm phép cộng/so sánh trên `Instant` hoặc `ZonedDateTime` với zone phù hợp, và kiểm tra sự khác nhau giữa ngày lịch với giờ thực.
+`LocalDateTime.plusHours(24)` computes on a local calendar/clock without DST rules. If business logic measures 24 real elapsed hours across a DST region, perform the addition/comparison on `Instant` or `ZonedDateTime` with the proper zone, and test how calendar days differ from elapsed hours.
 
-## 12. Dùng đối tượng bất biến trong nhiều luồng: đúng phạm vi
+## 12. Using Immutable Objects Across Threads: Know the Scope
 
-Các lớp ngày giờ cục bộ chính của `java.time` là **immutable và thread-safe**. Một `LocalDate` có thể được truyền cho nhiều task, mỗi task gọi `plusDays` hay `withDayOfMonth` để nhận giá trị riêng, mà không cần đồng bộ bảo vệ chính đối tượng đó.
+The core local classes in `java.time` are **immutable and thread-safe**. One `LocalDate` can be passed to many tasks, each calling `plusDays` or `withDayOfMonth` to get its own value, without synchronization protecting the `LocalDate` instance itself.
 
-Tuy nhiên, **biến tham chiếu** chứa một `LocalDate` vẫn có thể được các luồng sửa không an toàn:
+However, a **reference variable** holding a `LocalDate` can still be updated unsafely across threads:
 
 ~~~java
-// Phản ví dụ về thiết kế trong một class:
+// Anti-example of class design:
 private LocalDate current = LocalDate.of(2024, 1, 1);
 
 void nextDay() {
-    current = current.plusDays(1); // Không atomic nếu nhiều thread gọi.
+    current = current.plusDays(1); // Not atomic if multiple threads call it.
 }
 ~~~
 
-Nhiều luồng có thể cùng đọc giá trị cũ rồi cùng ghi kết quả, khiến mất một lượt cập nhật. Nếu cần cập nhật chung thực sự, dùng `AtomicReference<LocalDate>`, lock hoặc thiết kế không cần shared mutable reference, ví dụ:
+Multiple threads can read the old value concurrently and overwrite each other's updates, losing an increment. If shared updates are genuinely needed, use `AtomicReference<LocalDate>`, locking, or a design without shared mutable references, e.g.:
 
 ~~~java
 AtomicReference<LocalDate> current =
@@ -699,13 +699,13 @@ AtomicReference<LocalDate> current =
 current.updateAndGet(day -> day.plusDays(1));
 ~~~
 
-Đây là minh họa, cần import `java.util.concurrent.atomic.AtomicReference`. Callback của `updateAndGet` có thể được gọi **nhiều lần do tranh chấp**, vì thế phải thuần, không có side effect như gửi email hoặc ghi tiền vào hệ thống khác. `plusDays(1)` trên `LocalDate` là phép biến đổi giá trị thích hợp.
+This is an illustration requiring `import java.util.concurrent.atomic.AtomicReference`. The callback to `updateAndGet` may execute **multiple times under contention**, so it must be pure without side effects like sending emails or debiting accounts. `plusDays(1)` on `LocalDate` is an appropriate pure value transformation.
 
-Tương tự, `List<LocalDate>` mutable không tự thread-safe để nhiều luồng thêm/xóa, dù phần tử `LocalDate` immutable. Tách an toàn của **đối tượng giá trị** khỏi an toàn của **container/reference**.
+Similarly, a mutable `List<LocalDate>` is not thread-safe for concurrent adds/removals even though its `LocalDate` elements are immutable. Separate the safety of the **value object** from the safety of the **container/reference**.
 
-## 13. Thực hành nghiệp vụ: ngày đến hạn, giờ hẹn và lịch lặp
+## 13. Business Practices: Due Dates, Appointments, and Recurring Schedules
 
-### 13.1. Ngày đến hạn sau 14 ngày
+### 13.1. Due Date 14 Days Later
 
 ~~~java
 LocalDate issued = LocalDate.of(2024, 5, 10);
@@ -715,18 +715,18 @@ LocalDate due = issued.plusDays(14);
 // due    = 2024-05-24
 ~~~
 
-Rõ ràng, dễ test, không cần tự quy đổi ngày sang milliseconds hoặc tự cộng vào các trường số.
+Clear, easy to test, with no manual conversion from days to milliseconds or manual numeric field addition.
 
-### 13.2. Nhắc trước hạn ba ngày
+### 13.2. Reminder Three Days Before Due Date
 
 ~~~java
 LocalDate reminder = due.minusDays(3);
-// Nếu due = 2024-05-24, reminder = 2024-05-21.
+// If due = 2024-05-24, reminder = 2024-05-21.
 ~~~
 
-Đoạn này giả sử `due` đã được tính trong cùng phạm vi. Không nhầm `minusDays(3)` với “ba ngày làm việc”: để bỏ qua cuối tuần/ngày nghỉ, cần một **business calendar** cụ thể; `LocalDate.minusDays` xử lý ngày theo lịch ISO chứ không tự biết ngày nghỉ.
+This assumes `due` was computed in the same scope. Do not confuse `minusDays(3)` with "three business days": skipping weekends/holidays requires an explicit **business calendar**; `LocalDate.minusDays` steps by ISO calendar days and knows nothing about holidays.
 
-### 13.3. Giờ hẹn cố định trong một ngày
+### 13.3. Fixed Appointment Time Within a Day
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 5, 10);
@@ -739,9 +739,9 @@ LocalDateTime moved = appointment.withHour(10);
 // 2024-05-10T10:30
 ~~~
 
-`withHour(10)` chỉ thay giờ, giữ phút là 30. Nếu cần chuyển thành 10:00, dùng `withHour(10).withMinute(0)`.
+`withHour(10)` changes only the hour, keeping minute 30. To move to 10:00, use `withHour(10).withMinute(0)`.
 
-### 13.4. Hạn cuối một tháng và chu kỳ định kỳ
+### 13.4. End-of-Month Deadlines and Recurring Cycles
 
 ~~~java
 LocalDate reference = LocalDate.of(2024, 4, 12);
@@ -751,35 +751,35 @@ LocalDate monthEnd =
 // 2024-04-30
 ~~~
 
-`with(lastDayOfMonth())` thể hiện chính sách cuối tháng rõ ràng. Với lịch lặp theo mốc và quy tắc riêng, hãy lưu **anchor** và tính từng kỳ từ anchor hoặc áp dụng adjuster cuối tháng phù hợp, không vô tình để hiện tượng clamp tích lũy làm trôi mốc.
+`with(lastDayOfMonth())` expresses an end-of-month policy clearly. For recurring schedules using anchors and custom rules, store the **anchor** and compute each period from the anchor or apply the appropriate end-of-month adjuster, avoiding accidental drift from cumulative clamping.
 
-### 13.5. Khi cần ngày và giờ của “bây giờ”
+### 13.5. When You Need "Now" Date and Time
 
-`LocalDate.now()` / `LocalDateTime.now()` phụ thuộc đồng hồ hệ thống và zone mặc định trong một số overload. Để kiểm thử ổn định, có thể dùng `Clock.fixed` và truyền `Clock` vào logic. Đây là nguyên tắc API vẫn hiện hành: bài toán “thời điểm hiện tại” khác với phép biến đổi `plus/with/minus` trên một giá trị đã biết.
+`LocalDate.now()` / `LocalDateTime.now()` depend on the system clock and default zone in some overloads. For stable tests, use `Clock.fixed` and inject `Clock` into business logic. That API principle remains current: "current instant" is separate from `plus/with/minus` transformations on a known value.
 
-## 14. Checklist trước khi áp dụng
+## 14. Pre-Use Checklist
 
-1. Đối tượng là `LocalDate`, `LocalTime` hay `LocalDateTime`? Kiểu có chứa đủ trường cho phép tính không?
-2. Muốn **đặt một trường** (`with`), **cộng một lượng** (`plus`) hay **trừ một lượng** (`minus`)?
-3. Đã **giữ kết quả trả về** chưa, hay vô tình gọi rồi bỏ đi?
-4. Đã phân biệt **giá trị bất biến** với **biến tham chiếu có thể gán lại** chưa?
-5. Nếu dùng `with(ChronoField, ...)` hoặc `plus(ChronoUnit, ...)`, field/unit có được kiểu đó hỗ trợ không?
-6. Đã kiểm tra ngày cuối tháng, năm nhuận, và khác nhau giữa `withMonth`/`plusMonths` chưa?
-7. Nếu cộng tháng lặp, có chủ đích cộng **từng bước** hay tính từ **mốc ban đầu**? Chính sách clamp có làm trôi lịch không?
-8. Có trường hợp yêu cầu ngày không tồn tại, ví dụ `withDayOfMonth(31)` trong tháng Hai, cần xử lý `DateTimeException` không?
-9. Có dùng `Period` đúng cho năm/tháng/ngày và `Duration` đúng cho thời lượng giờ/phút/giây không?
-10. Có tính giờ xuyên DST hoặc chuyển vùng không? Nếu có, đừng coi `LocalDateTime` là một instant với zone.
-11. Có dùng `equals` để so giá trị và tránh phụ thuộc `==`/identity không?
-12. Nếu nhiều thread cập nhật chung một biến `LocalDate`, đã bảo vệ **reference/update** chứ không chỉ tin vào immutable element chưa?
-13. Unit test có bao gồm đầu và cuối tháng, 28/29/30/31 ngày, năm nhuận, vượt nửa đêm, số âm và các trường không hỗ trợ không?
+1. Is the object `LocalDate`, `LocalTime`, or `LocalDateTime`? Does the type contain all fields needed for the operation?
+2. Do you want to **set a field** (`with`), **add an amount** (`plus`), or **subtract an amount** (`minus`)?
+3. Did you **keep the return value**, or accidentally call it and discard the result?
+4. Did you distinguish **immutable values** from **reassignable reference variables**?
+5. When using `with(ChronoField, ...)` or `plus(ChronoUnit, ...)`, is the field/unit supported by that type?
+6. Did you check end-of-month rules, leap years, and the difference between `withMonth` and `plusMonths`?
+7. When adding months repeatedly, did you intentionally add **step by step** or compute from the **original anchor**? Could clamping cause schedule drift?
+8. Could a nonexistent day be requested, e.g. `withDayOfMonth(31)` in February, requiring `DateTimeException` handling?
+9. Are you using `Period` properly for years/months/days and `Duration` properly for hours/minutes/seconds?
+10. Are you computing times across DST or converting zones? If so, do not treat `LocalDateTime` as a zoned instant.
+11. Are you using `equals` for value equality and avoiding `==`/identity?
+12. If multiple threads share and update a `LocalDate` variable, are you protecting the **reference/update** rather than relying solely on element immutability?
+13. Do unit tests cover start/end of month, 28/29/30/31-day months, leap years, crossing midnight, negative numbers, and unsupported fields?
 
-**Kết luận:** `with` chọn **giá trị trường/điều chỉnh lịch**, `plus` cộng lượng, `minus` trừ lượng. Với `LocalDate`, `LocalTime` và `LocalDateTime`, các thao tác này **trả một giá trị bất biến về mặt ngữ nghĩa** và không sửa đối tượng gốc. Sử dụng giá trị trả về, kiểm tra ngày hợp lệ, hiểu quy tắc clamp cuối tháng và chọn đúng kiểu/ngữ nghĩa thời gian là các kỹ năng cốt lõi vẫn đúng trong Java hiện đại.
+**Conclusion:** `with` sets **field values / calendar adjustments**, `plus` adds an amount, and `minus` subtracts an amount. On `LocalDate`, `LocalTime`, and `LocalDateTime`, these operations **return a semantically immutable value** without modifying the original object. Using return values properly, validating dates, understanding end-of-month clamping, and choosing the right temporal type/semantics remain essential skills in modern Java.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 25 — LocalDate: with/plus/minus, xử lý ngày cuối tháng và năm nhuận](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html)
-- [Oracle Java SE 25 — LocalTime: withHour, plusMinutes, quay vòng khi qua nửa đêm](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalTime.html)
-- [Oracle Java SE 25 — LocalDateTime: plusHours/with và phần ngày-giờ cục bộ](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDateTime.html)
+- [Oracle Java SE 25 — LocalDate: with/plus/minus, end-of-month handling, and leap years](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html)
+- [Oracle Java SE 25 — LocalTime: withHour, plusMinutes, wrapping across midnight](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalTime.html)
+- [Oracle Java SE 25 — LocalDateTime: plusHours/with and local date-time components](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDateTime.html)
 - [Oracle Java SE 25 — TemporalAdjusters: lastDayOfMonth, next/nextOrSame](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalAdjusters.html)
-- [Oracle Java SE 25 — ChronoUnit và ChronoField](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/package-summary.html)
-- [Oracle Java SE 25 — Period và Duration](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/package-summary.html)
+- [Oracle Java SE 25 — ChronoUnit and ChronoField](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/package-summary.html)
+- [Oracle Java SE 25 — Period and Duration](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/package-summary.html)

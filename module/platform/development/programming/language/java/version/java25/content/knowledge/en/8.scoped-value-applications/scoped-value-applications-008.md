@@ -1,35 +1,35 @@
-# Đánh giá chi phí truyền ngữ cảnh và tránh biến ScopedValue thành trạng thái toàn cục
+# Evaluating Context-Passing Overhead and Avoiding Turning ScopedValue into Global State
 
-## 1. Bối cảnh và mục tiêu
+## 1. Background and Objectives
 
-Bài thuộc chương **Ứng dụng ScopedValue** của module **JAVA_VERSION_JAVA25**. Java 25 có nhiều khả năng cho phát triển Java hiện đại như compact source files, module import declarations, flexible constructor bodies, ScopedValue, API dẫn xuất khóa, AOT cache và quan sát runtime bằng JFR. Ở đây ta tập trung vào JEP 506 — Scoped Values, đã trở thành tính năng chính thức trong Java 25.
+This lesson belongs to the **ScopedValue Applications** chapter of module **JAVA_VERSION_JAVA25**. Java 25 introduces several capabilities for modern Java development such as compact source files, module import declarations, flexible constructor bodies, `ScopedValue`, Key Derivation Function APIs, AOT caches, and runtime observation with JFR. Here we focus on **JEP 506 — Scoped Values**, which became a permanent feature in Java 25.
 
-ScopedValue giải quyết một vấn đề cụ thể: truyền dữ liệu theo ngữ cảnh qua nhiều lời gọi phương thức mà không phải thêm cùng một tham số vào toàn bộ chuỗi method. Ví dụ, request đi qua HTTP filter, controller, service, pricing, audit và logger; nhiều tầng cần requestId, tenantId hoặc locale để ghi log và định dạng thông báo.
+`ScopedValue` solves a specific problem: passing contextual data across multiple method calls without adding the same parameter to the entire method chain. For instance, a request passes through an HTTP filter, controller, service, pricing, audit, and logger; many layers need `requestId`, `tenantId`, or `locale` to emit logs and format messages.
 
-Nếu truyền từng giá trị qua tất cả method, chữ ký sẽ dài. Nếu dùng ThreadLocal hoặc biến static mutable, dữ liệu có thể tồn tại quá phạm vi yêu cầu, khó kiểm soát khi chạy bất đồng bộ và dễ tạo phụ thuộc ẩn.
+Passing every value through all methods bloats signatures. Using `ThreadLocal` or mutable static variables can let data outlive the request scope, complicate asynchronous control, and create hidden dependencies.
 
-ScopedValue cung cấp một lựa chọn có **phạm vi động**: bind một giá trị trong thời gian thực thi của một thao tác; những method được gọi trong phạm vi ấy và có quyền truy cập key có thể đọc giá trị. Khi thao tác kết thúc — bình thường hoặc bằng exception — binding được khôi phục về trạng thái trước đó.
+`ScopedValue` provides a **dynamically scoped** alternative: bind a value for the execution duration of an operation; methods invoked within that scope that have access to the key can read the value. When the operation ends—normally or via an exception—the binding is restored to its previous state.
 
-**Trạng thái Java 25:** ScopedValue là API chính thức từ JEP 506, không còn preview. Bản thân ScopedValue không cần --enable-preview. Tuy nhiên, StructuredTaskScope dùng để truyền binding sang tác vụ con là preview lần thứ năm trong Java 25 (JEP 505); chỉ phần ví dụ structured concurrency mới cần cờ preview.
+**Java 25 status:** `ScopedValue` is an official API as of JEP 506, no longer preview. `ScopedValue` itself does not require `--enable-preview`. However, `StructuredTaskScope`, used to inherit bindings into child tasks, is in its fifth preview in Java 25 (JEP 505); only the structured-concurrency examples require the preview flag.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt truyền tham số tường minh, ThreadLocal và ScopedValue theo khả năng đọc hiểu, vòng đời và chi phí.
-2. Giải thích vì sao một key static final không đồng nghĩa với trạng thái request toàn cục.
-3. Tạo context immutable và giới hạn quyền truy cập vào key như một capability.
-4. Bind, đọc, kiểm tra trạng thái và rebind ScopedValue trong các phạm vi lồng nhau.
-5. Nhận diện giới hạn truyền context qua thread, executor, virtual thread và structured task scope.
-6. Thiết kế benchmark JMH công bằng để đánh giá chi phí bind/get/unbind thay vì tuyên bố ScopedValue luôn nhanh hơn.
-7. Đọc kết quả benchmark, cache behavior và chi phí cấp request mà không tối ưu dựa trên suy đoán.
-8. Tránh đưa mọi dữ liệu nghiệp vụ vào một context ẩn, tránh giữ tham chiếu request trong object sống lâu và tránh làm key thành API công khai toàn hệ thống.
+1. Distinguish explicit parameter passing, `ThreadLocal`, and `ScopedValue` in terms of readability, lifecycle, and overhead.
+2. Explain why a `static final` key does not equate to global request state.
+3. Build immutable contexts and restrict key access as a capability.
+4. Bind, read, check status, and rebind `ScopedValue` in nested scopes.
+5. Recognize context-propagation limits across threads, executors, virtual threads, and structured task scopes.
+6. Design fair JMH benchmarks to measure bind/get/unbind overhead rather than claiming `ScopedValue` is always faster.
+7. Interpret benchmark results, cache behavior, and per-request allocation costs without guessing.
+8. Avoid stuffing all business data into a hidden context, retaining request references in long-lived objects, or turning keys into system-wide public APIs.
 
-## 2. Hiểu đúng ScopedValue: key tĩnh, binding có thời hạn
+## 2. Understanding ScopedValue Properly: Static Key, Bounded Binding
 
-### 2.1. Một binding sống trong dynamic scope
+### 2.1. A Binding Lives Within a Dynamic Scope
 
-Ví dụ cơ bản theo API Java 25:
+Basic example using the Java 25 API:
 
 ~~~java
 import java.lang.ScopedValue;
@@ -49,11 +49,11 @@ class ScopedGreeting {
 }
 ~~~
 
-Khi chạy, NAME được bind với giá trị "Duke" trong thời gian run thực thi. greet() không nhận tham số name nhưng vẫn đọc được binding thông qua key NAME.
+When executed, `NAME` is bound to `"Duke"` for the duration of `run`. `greet()` takes no `name` parameter yet reads the binding through key `NAME`.
 
-Sau khi run kết thúc, binding quay về trạng thái trước đó. Nếu trước đó NAME chưa được bind, nó trở lại trạng thái unbound. Việc khôi phục xảy ra cả khi run kết thúc bình thường hoặc ném exception.
+After `run` finishes, the binding reverts to its previous state. If `NAME` was previously unbound, it becomes unbound again. Restoration occurs whether `run` completes normally or throws an exception.
 
-Một phương thức cần trả kết quả có thể dùng call:
+A method that needs to return a result can use `call`:
 
 ~~~java
 private static final ScopedValue<String> REQUEST_ID =
@@ -69,44 +69,44 @@ static String audit(String requestId) {
 }
 ~~~
 
-run nhận Runnable; call nhận ScopedValue.CallableOp và trả kết quả. Không cần tự viết try/finally để gỡ binding.
+`run` accepts a `Runnable`; `call` accepts a `ScopedValue.CallableOp` and returns a result. There is no need to write `try/finally` manually to unbind.
 
-### 2.2. Key và value là hai thứ khác nhau
+### 2.2. Key and Value Are Two Distinct Things
 
 ~~~text
 private static final ScopedValue<RequestContext> CURRENT
        |
-       +-- key/capability dùng để truy cập binding
+       +-- key/capability used to access the binding
 
-Trong thread đang thực thi:
+On the executing thread:
   CURRENT -> RequestContext(requestId="r-42", tenant="tenant-a")
 
-Trong thread khác:
-  CURRENT có thể chưa được bind hoặc có binding riêng
+On another thread:
+  CURRENT may be unbound or hold its own separate binding
 ~~~
 
-- ScopedValue object là **key** định danh một binding.
-- Giá trị request cụ thể được gắn với key trong **thread hiện tại** và trong phạm vi thực thi tương ứng.
-- Key có thể là static final để các method trong cùng class/nest truy cập thống nhất.
-- Key không tự lưu một request context mutable dùng chung cho mọi request.
-- Cùng một key có thể có giá trị khác nhau ở hai thread; mỗi thread nhìn binding của chính nó.
+- The `ScopedValue` object is the **key** identifying a binding.
+- A specific request value is associated with the key on the **current thread** within the corresponding execution scope.
+- The key can be `static final` so methods within the same class/nest access it uniformly.
+- The key itself does not store a single mutable request context shared across all requests.
+- The same key can hold different values on two threads; each thread observes its own binding.
 
-Javadoc khuyến nghị xem ScopedValue như **capability**: code giữ key có quyền đọc giá trị khi key được bind. Vì vậy nên giới hạn visibility, thường dùng private static final trong class hoặc nest và cung cấp các method facade có kiểm soát.
+The Javadoc recommends treating a `ScopedValue` as a **capability**: code holding the key can read the value when bound. Therefore, restrict visibility—typically `private static final` inside a class or nest—and expose controlled facade methods.
 
-### 2.3. Vì sao không phải trạng thái toàn cục?
+### 2.3. Why Is It Not Global State?
 
-| Thiết kế | Nơi giữ dữ liệu | Vòng đời | Rủi ro chính |
+| Design | Where Data Is Held | Lifecycle | Primary Risk |
 | --- | --- | --- | --- |
-| static volatile RequestContext CURRENT | Một field dùng chung toàn JVM | Không tự kết thúc | Request ghi đè nhau, race condition, dữ liệu rò giữa người dùng |
-| ConcurrentHashMap<Thread, Context> | Registry global theo thread | Phải tự dọn | Rò bộ nhớ, stale thread, dọn sai thời điểm |
-| ThreadLocal<Context> | Binding theo thread | Có thể kéo dài sau method | Phải remove đúng lúc, thread pool tái sử dụng |
-| ScopedValue<Context> | Binding theo thread trong dynamic scope | Tự khôi phục khi run/call kết thúc | Phải giới hạn key, value và phạm vi; không tự truyền qua mọi async boundary |
+| `static volatile RequestContext CURRENT` | One JVM-wide shared field | Never auto-terminates | Requests overwrite each other, race conditions, cross-user data leaks |
+| `ConcurrentHashMap<Thread, Context>` | Global per-thread registry | Manual cleanup required | Memory leaks, stale threads, mistimed cleanup |
+| `ThreadLocal<Context>` | Per-thread binding | Can outlive the method | Must call `remove()` properly; thread-pool reuse |
+| `ScopedValue<Context>` | Per-thread binding in dynamic scope | Auto-restored when `run`/`call` exits | Must restrict key, value, and scope; does not auto-propagate across arbitrary async boundaries |
 
-**Một key static không phải là một value static.** Nếu key là private, immutable và dữ liệu được bind qua where(...).run/call(...), thì mỗi request có binding riêng trong thời gian đã định. Trái lại, một biến static mutable lưu trực tiếp request hiện tại là trạng thái toàn cục và không an toàn khi nhiều request chạy đồng thời.
+**A `static` key is not a `static` value.** If the key is private, immutable, and data is bound via `where(...).run/call(...)`, each request gets an isolated binding for its defined duration. Conversely, a mutable `static` field storing the current request directly is global state and unsafe under concurrent requests.
 
-## 3. Ba cách truyền context và trade-off
+## 3. Three Context-Passing Approaches and Their Trade-offs
 
-### 3.1. Truyền tham số tường minh
+### 3.1. Explicit Parameter Passing
 
 ~~~java
 record RequestContext(String requestId, String tenantId) {}
@@ -124,20 +124,20 @@ String describe(RequestContext context) {
 }
 ~~~
 
-**Ưu điểm:**
+**Advantages:**
 
-- Phụ thuộc hiện rõ trong chữ ký method.
-- Dễ test unit, dễ gọi từ nhiều nguồn và dễ đọc khi context là dữ liệu nghiệp vụ thực sự cần thiết.
-- Không có lookup ngầm hoặc key ẩn.
-- Compiler hỗ trợ kiểm tra type và caller phải cung cấp dữ liệu.
+- Dependencies are explicit in method signatures.
+- Easy to unit test, call from multiple contexts, and read when context is genuinely required business data.
+- No implicit lookups or hidden keys.
+- Compiler enforces type checking and requires callers to supply the data.
 
-**Chi phí:**
+**Costs:**
 
-- Mỗi tầng trung gian phải nhận và truyền tiếp tham số dù bản thân tầng đó không sử dụng dữ liệu.
-- Nhiều loại context có thể làm method signature dài.
-- Khi thêm trường vào context hoặc thêm một context mới, có thể phải sửa nhiều method/caller.
+- Every intermediate layer must accept and forward the parameter even if that layer does not use it.
+- Multiple contexts can make method signatures long.
+- Adding fields to a context or introducing a new context may require updating many methods/callers.
 
-Truyền tham số không phải cách lỗi thời. Với dữ liệu là **đầu vào nghiệp vụ trực tiếp** (ví dụ OrderId để tính đơn hàng), truyền tường minh thường vẫn là lựa chọn tốt nhất.
+Parameter passing is not outdated. For **direct business inputs** (such as `OrderId` to compute an order), explicit passing usually remains the best choice.
 
 ### 3.2. ThreadLocal
 
@@ -159,9 +159,9 @@ static RequestContext current() {
 }
 ~~~
 
-ThreadLocal cũng cho phép method sâu đọc dữ liệu mà không thêm tham số. Tuy nhiên, dữ liệu có vòng đời gắn với thread và **không tự biến mất khi method nghiệp vụ kết thúc**. Nếu quên remove(), thread pool có thể tái sử dụng worker và request tiếp theo nhìn thấy dữ liệu cũ.
+`ThreadLocal` also lets deep methods read data without adding parameters. However, the data's lifetime is tied to the thread and **does not vanish automatically when the business method finishes**. Forgetting `remove()` allows a thread pool to reuse the worker and expose stale data to the next request.
 
-ThreadLocal không phải lúc nào cũng sai. Nó vẫn có thể phù hợp với dữ liệu thực sự gắn với thread hoặc tích hợp thư viện cũ cần API này. Nhưng với mục tiêu truyền dữ liệu một chiều từ caller tới callee trong một phạm vi rõ, Javadoc Java 25 khuyến nghị cân nhắc ScopedValue.
+`ThreadLocal` is not always wrong. It still fits genuinely thread-bound data or legacy library integrations that require it. Yet for passing data one-way from caller to callee within a clear scope, the Java 25 Javadoc recommends considering `ScopedValue`.
 
 ### 3.3. ScopedValue
 
@@ -178,24 +178,24 @@ static RequestContext current() {
 }
 ~~~
 
-CURRENT.get() chỉ thành công khi key đã được bind trong thread hiện tại. Nếu chưa bind, get() ném NoSuchElementException. Có thể dùng isBound(), orElse(...) hoặc orElseThrow(...) khi binding là tùy chọn.
+`CURRENT.get()` succeeds only when the key is bound on the current thread. If unbound, `get()` throws `NoSuchElementException`. Use `isBound()`, `orElse(...)`, or `orElseThrow(...)` when bindings may be optional.
 
-ScopedValue không cung cấp thao tác set tùy ý ở bất kỳ tầng nào. Việc tạo binding được gom tại boundary và tự khôi phục theo dynamic scope. Điều này giảm khả năng một method sâu âm thầm thay đổi context mà caller đã thiết lập.
+`ScopedValue` offers no arbitrary `set` operation across layers. Binding creation is centralized at the boundary and restored automatically by the dynamic scope. This reduces the chance of a deep method silently altering a caller-established context.
 
-### 3.4. Bảng chọn theo nhu cầu
+### 3.4. Selection Table by Need
 
-| Nhu cầu | Lựa chọn nên cân nhắc trước | Lý do |
+| Need | Option to Consider First | Rationale |
 | --- | --- | --- |
-| Dữ liệu là đầu vào nghiệp vụ bắt buộc của method | Tham số tường minh | Dependency rõ, test dễ |
-| Dữ liệu cross-cutting cần đọc ở nhiều tầng, chỉ truyền một chiều | ScopedValue | Scope tự khôi phục, không cần plumbing qua từng chữ ký |
-| Tích hợp thư viện cũ phụ thuộc thread-bound state | ThreadLocal có quản lý vòng đời | Tương thích API hiện hữu |
-| Dữ liệu cần truyền qua task con trong cấu trúc đồng bộ | ScopedValue + StructuredTaskScope (JDK 25: preview) | Binding được kế thừa theo task scope |
-| Dữ liệu cần truyền sang executor/thread pool tùy ý | Context propagation của framework hoặc truyền tường minh | ScopedValue không tự kế thừa qua mọi thread hop |
-| Dependency là một phần contract public của service | Tham số hoặc object dependency rõ ràng | Không che giấu yêu cầu nghiệp vụ |
+| Mandatory business input to a method | Explicit parameter | Clear dependencies, easy testing |
+| Cross-cutting data read across layers, one-way flow | `ScopedValue` | Auto-restoring scope, no signature plumbing |
+| Legacy library integration requiring thread-bound state | Lifecycle-managed `ThreadLocal` | Compatibility with existing APIs |
+| Propagating data to child tasks in structured concurrency | `ScopedValue` + `StructuredTaskScope` (JDK 25: preview) | Bindings inherited per task scope |
+| Propagating data to arbitrary executors/thread pools | Framework context propagation or explicit passing | `ScopedValue` does not auto-inherit across arbitrary thread hops |
+| Dependency is part of a service's public contract | Explicit parameter or object dependency | Avoids hiding business requirements |
 
-## 4. Tạo RequestContext immutable và giới hạn capability
+## 4. Building an Immutable RequestContext and Limiting Capabilities
 
-### 4.1. Định nghĩa record bất biến
+### 4.1. Defining an Immutable Record
 
 ~~~java
 import java.util.Locale;
@@ -221,9 +221,9 @@ public record RequestContext(
 }
 ~~~
 
-Các component trong ví dụ là String và Locale, đều phù hợp làm dữ liệu immutable. Nếu record có Map hoặc List, hãy dùng defensive copy (ví dụ Map.copyOf, List.copyOf) và bảo đảm phần tử cũng immutable. Record tự nó không tạo deep immutability.
+Components in this example are `String` and `Locale`, both well-suited as immutable data. If a record includes a `Map` or `List`, apply defensive copies (e.g., `Map.copyOf`, `List.copyOf`) and ensure elements are immutable too. A record alone does not provide deep immutability.
 
-### 4.2. Đóng key trong một facade
+### 4.2. Wrapping the Key in a Facade
 
 ~~~java
 import java.lang.ScopedValue;
@@ -261,11 +261,11 @@ public final class RequestContextScope {
 }
 ~~~
 
-Facade giữ key ở chế độ private. Caller có thể thiết lập scope thông qua run hoặc call và đọc context qua current(); caller không thể giữ key để tự ý bind lại ở mọi nơi.
+The facade keeps the key `private`. Callers establish scopes via `run` or `call` and read the context via `current()`; callers cannot obtain the key to rebind arbitrarily everywhere.
 
-Nếu muốn thu hẹp quyền đọc hơn nữa, có thể đặt facade và các service tiêu thụ trong một package/module có visibility rõ ràng. Không nên public key chỉ để code ở mọi nơi gọi ScopedValue.where(...).
+To narrow read rights even further, place the facade and consuming services in a package/module with explicit visibility. Avoid making the key `public` merely so code everywhere can invoke `ScopedValue.where(...)`.
 
-### 4.3. Bind tại boundary, đọc ở tầng sâu
+### 4.3. Bind at the Boundary, Read in Deep Layers
 
 ~~~java
 import java.util.Locale;
@@ -309,15 +309,15 @@ class PricingService {
 }
 ~~~
 
-Ví dụ đơn giản hóa dependency construction để tập trung vào scope. Trong ứng dụng Spring thực tế, dùng constructor injection cho OrderService và PricingService; ScopedValue không thay thế DI container.
+This snippet simplifies dependency construction to focus on scoping. In real Spring applications, use constructor injection for `OrderService` and `PricingService`; `ScopedValue` does not replace a DI container.
 
-**Nguyên tắc:** boundary tạo context một lần, các tầng cần thông tin cross-cutting đọc qua facade. Method nghiệp vụ vẫn nhận dữ liệu nghiệp vụ trực tiếp như orderId, amount hoặc pricingPolicy bằng tham số rõ ràng.
+**Principle:** the boundary constructs the context once, and layers needing cross-cutting info read it through the facade. Business methods still accept direct business data—such as `orderId`, `amount`, or `pricingPolicy`—via explicit parameters.
 
-## 5. Dynamic scope, nested binding và khôi phục
+## 5. Dynamic Scope, Nested Binding, and Restoration
 
-### 5.1. Binding lồng nhau
+### 5.1. Nested Binding
 
-Một scope bên trong có thể rebind cùng key với giá trị mới:
+An inner scope can rebind the same key to a new value:
 
 ~~~java
 private static final ScopedValue<String> TENANT =
@@ -336,9 +336,9 @@ static void demo() {
 }
 ~~~
 
-Khi scope trong kết thúc, binding trước đó được khôi phục. Đây là lý do nên coi ScopedValue là dữ liệu có phạm vi, không phải một slot global để cập nhật.
+When the inner scope ends, the prior binding is restored. That is why `ScopedValue` should be thought of as scoped data rather than a global slot to update.
 
-### 5.2. Khôi phục khi exception
+### 5.2. Restoration on Exception
 
 ~~~java
 private static final ScopedValue<String> REQUEST =
@@ -354,7 +354,7 @@ static void mainDemo() {
     try {
         failingOperation();
     } catch (IllegalStateException expected) {
-        // Binding đã được khôi phục khi run kết thúc.
+        // Binding was already restored when run exited.
     }
 
     if (!REQUEST.isBound()) {
@@ -363,39 +363,39 @@ static void mainDemo() {
 }
 ~~~
 
-Không cần viết finally { REQUEST.remove(); } như với ThreadLocal. API quản lý vòng đời binding tự động.
+No `finally { REQUEST.remove(); }` is needed as with `ThreadLocal`. The API manages the binding lifecycle automatically.
 
-### 5.3. Khi nào dùng get, isBound và orElse?
+### 5.3. When to Use get, isBound, and orElse?
 
-| API | Khi nào dùng |
+| API | When to Use |
 | --- | --- |
-| get() | Context bắt buộc; thiếu binding là lỗi lập trình hoặc lỗi boundary |
-| isBound() | Cần phân biệt code đang chạy trong/ngoài request scope |
-| orElse(defaultValue) | Có fallback hợp lệ, ví dụ locale mặc định |
-| orElseThrow(...) | Muốn exception có ý nghĩa rõ khi context bắt buộc nhưng thiếu |
+| `get()` | Context is mandatory; missing binding indicates a programming or boundary bug |
+| `isBound()` | Need to distinguish whether code is executing inside or outside a request scope |
+| `orElse(defaultValue)` | Valid fallback exists, such as a default locale |
+| `orElseThrow(...)` | Want a clear, domain-specific exception when mandatory context is absent |
 
-Không lạm dụng orElse(null) cho context bắt buộc. Nó biến lỗi thiết lập scope thành null phát hiện muộn, khó tìm nguyên nhân.
+Do not abuse `orElse(null)` for mandatory context. It turns a scope-setup bug into a `null` detected later, making root causes harder to trace.
 
-## 6. Truyền context qua concurrency: giới hạn rất quan trọng
+## 6. Passing Context Across Concurrency: A Crucial Limitation
 
-### 6.1. Binding theo thread, không phải theo JVM
+### 6.1. Bindings Are Per-Thread, Not Per-JVM
 
-Javadoc Java 25 xác định binding là per-thread. Hai thread có thể cùng sử dụng một key nhưng đọc các giá trị khác nhau. Việc bind trong thread A không tự động làm thread B nhìn thấy giá trị đó.
+The Java 25 Javadoc specifies that bindings are per-thread. Two threads can use the same key while reading different values. Binding on thread A does not automatically make that value visible on thread B.
 
-| Cách chuyển thực thi | Có tự kế thừa binding không? | Cách xử lý |
+| Execution Transfer | Auto-Inherits Binding? | How to Handle |
 | --- | --- | --- |
-| Gọi method đồng bộ trong cùng thread | Có | Dynamic scope tiếp tục có hiệu lực |
-| Rebind trong scope lồng nhau cùng thread | Có, giá trị trong và ngoài được khôi phục đúng | Dùng where(...).run/call(...) |
-| Thread.startVirtualThread(...) hoặc tạo thread độc lập | Không nên giả định tự kế thừa | Truyền context tường minh hoặc dùng cơ chế structured được hỗ trợ |
-| ExecutorService.submit(...) / thread pool | Không tự động truyền binding theo task | Truyền context/wrapper hoặc cơ chế propagation của framework |
-| CompletableFuture.supplyAsync(...) | Không tự động bảo đảm kế thừa | Dùng executor/context wrapper phù hợp |
-| StructuredTaskScope.fork(...) trong Java 25 | Có kế thừa binding được capture khi mở scope | API StructuredTaskScope của JDK 25 vẫn preview |
+| Synchronous method call on same thread | Yes | Dynamic scope remains active |
+| Rebind in nested scope on same thread | Yes; inner and outer values restored properly | Use `where(...).run/call(...)` |
+| `Thread.startVirtualThread(...)` or standalone thread | Do not assume auto-inheritance | Pass context explicitly or use a supported structured construct |
+| `ExecutorService.submit(...)` / thread pool | Does not auto-propagate per task | Pass context/wrapper or use framework propagation |
+| `CompletableFuture.supplyAsync(...)` | No automatic inheritance guarantee | Use an appropriate executor/context wrapper |
+| `StructuredTaskScope.fork(...)` in Java 25 | Inherits bindings captured when opening the scope | JDK 25 `StructuredTaskScope` API remains preview |
 
-Đặc biệt, không nhầm virtual thread với structured task. Việc thread là virtual không có nghĩa mọi binding ScopedValue tự động truyền sang thread đó. Cơ chế kế thừa được Javadoc nêu rõ khi dùng StructuredTaskScope.
+In particular, do not confuse virtual threads with structured tasks. Being a virtual thread does not cause `ScopedValue` bindings to propagate automatically to that thread. Inheritance is explicitly documented for `StructuredTaskScope`.
 
-### 6.2. StructuredTaskScope trong Java 25 là preview
+### 6.2. StructuredTaskScope Is Preview in Java 25
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 import java.lang.ScopedValue;
@@ -420,34 +420,34 @@ static Report loadDashboard(RequestContext context)
 }
 ~~~
 
-Khi scope được mở trong lúc CURRENT đang bind, các task được tạo bằng fork kế thừa binding đó. Task con có thể đọc CURRENT.get() mà không phải truyền context qua từng lambda/method.
+When the scope opens while `CURRENT` is bound, tasks created via `fork` inherit that binding. Child tasks can read `CURRENT.get()` without passing context through every lambda/method.
 
-**Trạng thái JDK 25:** ScopedValue đã final (JEP 506), còn StructuredTaskScope là preview lần thứ năm (JEP 505). Nếu biên dịch và chạy đoạn kết hợp này trên JDK 25:
+**JDK 25 status:** `ScopedValue` is finalized (JEP 506), whereas `StructuredTaskScope` is in its fifth preview (JEP 505). Compiling and running this combined snippet on JDK 25:
 
 ~~~bash
 javac --release 25 --enable-preview -d out DashboardTasks.java
 java --enable-preview -cp out DashboardTasks
 ~~~
 
-Cờ preview chỉ cần vì StructuredTaskScope. Một chương trình chỉ dùng ScopedValue không cần --enable-preview. Kiểm tra JEP/Javadoc của JDK đích trước khi nâng version; không sao chép nguyên API của lần preview trước.
+The preview flag is required solely because of `StructuredTaskScope`. A program using only `ScopedValue` does not need `--enable-preview`. Check the target JDK's JEP/Javadoc before upgrading; never copy previous preview APIs blindly.
 
-### 6.3. Binding được capture khi mở scope
+### 6.3. Bindings Are Captured When Opening the Scope
 
-StructuredTaskScope capture binding hiện tại khi scope được tạo. JDK kiểm tra binding khi fork để bảo đảm task không kế thừa một cấu hình khác với cấu hình đã capture. Điều này giúp vòng đời của binding phù hợp với vòng đời các task con.
+`StructuredTaskScope` captures active bindings when the scope is created. The JDK checks bindings on `fork` to ensure tasks do not inherit a configuration different from the captured one. This aligns binding lifetimes with child-task lifetimes.
 
-Các task trong scope phải kết thúc trước khi scope đóng. Nếu mở scope rồi để task chạy vượt khỏi scope hoặc không chờ đúng lifecycle, ứng dụng sẽ vi phạm cấu trúc concurrency. ScopedValue không phải cơ chế để gửi context vào background job tồn tại lâu hơn request.
+Tasks within the scope must complete before the scope closes. Opening a scope and letting tasks outlive it or failing to await properly violates structured concurrency. `ScopedValue` is not meant to ship context into background jobs that outlive the request.
 
-### 6.4. Giá trị dùng chung phải immutable hoặc được đồng bộ
+### 6.4. Shared Values Must Be Immutable or Synchronized
 
-Javadoc yêu cầu value được chia sẻ qua thread phải là immutable object hoặc mọi truy cập phải được đồng bộ thích hợp.
+The Javadoc requires values shared across threads to be immutable objects, or all accesses to be appropriately synchronized.
 
-Tốt:
+Good:
 
 ~~~java
 record RequestContext(String requestId, String tenantId) {}
 ~~~
 
-Cần thận trọng:
+Requires caution:
 
 ~~~java
 record UnsafeContext(
@@ -456,46 +456,46 @@ record UnsafeContext(
 ) {}
 ~~~
 
-Nếu map được giữ mutable và nhiều task con sửa cùng lúc, việc binding tự động kế thừa không biến map thành thread-safe. Dùng Map.copyOf và immutable values, hoặc một thiết kế đồng bộ rõ ràng nếu mutation thực sự cần thiết.
+If the map remains mutable and multiple child tasks modify it concurrently, automatic binding inheritance does not make the map thread-safe. Use `Map.copyOf` and immutable values, or an explicit synchronized design if mutation is truly necessary.
 
-## 7. Đánh giá chi phí: đừng mặc định ScopedValue nhanh hơn
+## 7. Evaluating Overhead: Never Assume ScopedValue Is Automatically Faster
 
-### 7.1. Những khoản chi phí khác nhau
+### 7.1. Different Cost Profiles
 
-| Cách truyền | Chi phí ở call site / boundary | Chi phí khi đọc | Chi phí vòng đời |
+| Passing Mechanism | Call-Site / Boundary Cost | Read Cost | Lifecycle Cost |
 | --- | --- | --- | --- |
-| Tham số tường minh | Truyền reference qua từng method | Đọc local/parameter | Không có bind/unbind |
-| ThreadLocal | set ở đầu và remove cuối | get theo thread | Phải dọn đúng lúc; có thể giữ dữ liệu quá lâu |
-| ScopedValue | Tạo binding/Carrier và vào dynamic scope | get; lần đầu có thể tìm trong enclosing scopes | Tự khôi phục khi scope kết thúc |
-| ScopedValue + StructuredTaskScope | Bind context và mở task scope | Child đọc binding đã kế thừa | Có chi phí mở/join/đóng task scope và tạo thread/task |
+| Explicit parameter | Pass reference through each method | Read local/parameter | No bind/unbind |
+| `ThreadLocal` | `set` at entry and `remove` at exit | Per-thread `get` | Must clean up promptly; can retain data too long |
+| `ScopedValue` | Create binding/`Carrier` and enter dynamic scope | `get`; initial lookup may search enclosing scopes | Auto-restored when scope ends |
+| `ScopedValue` + `StructuredTaskScope` | Bind context and open task scope | Children read inherited binding | Overhead of opening/joining/closing task scope and spawning threads/tasks |
 
-Chi phí thực tế phụ thuộc:
+Actual cost depends on:
 
-- Độ sâu call chain và số lần method đọc context.
-- Số key đang được bind và cách chúng được dùng luân phiên.
-- Tần suất tạo/đóng scope so với số lần get.
-- Có tạo value record mới mỗi request hay tái sử dụng value immutable.
-- Có fork child task hay chỉ chạy đồng bộ.
-- Loại thread, scheduler, executor, JDK build, CPU và tải ứng dụng.
-- JIT warmup, allocation rate, GC và phần công việc nghiệp vụ thực tế.
+- Call-chain depth and how often methods read the context.
+- Number of active bound keys and how they are accessed in rotation.
+- Scope creation/closing frequency relative to `get` count.
+- Whether a new value record is allocated per request or an immutable value is reused.
+- Whether child tasks are forked or execution stays synchronous.
+- Thread type, scheduler, executor, JDK build, CPU, and application load.
+- JIT warmup, allocation rate, GC, and actual business work.
 
-**Không có kết luận tổng quát rằng ScopedValue luôn nhanh hơn truyền tham số.** Truyền tham số thường rất rẻ và có thể được JIT inline/optimize tốt. ScopedValue mang lại lợi ích về cách tổ chức và an toàn vòng đời; lợi ích hiệu năng phải được đo trong workload phù hợp.
+**There is no universal rule that `ScopedValue` is always faster than parameter passing.** Passing parameters is typically very cheap and readily inlined/optimized by the JIT. `ScopedValue` offers structural clarity and lifecycle safety; any performance claims must be measured on matching workloads.
 
-### 7.2. Chi tiết cache trong JDK 25
+### 7.2. Cache Details in JDK 25
 
-Implementation Note của Javadoc Java 25 cho biết:
+The Java 25 Javadoc Implementation Note states:
 
-1. Lần đầu get() có thể tìm binding trong các scope bao quanh để xác định binding trong cùng.
-2. Kết quả được cache trong một **cache nhỏ theo thread**.
-3. Các lần get() tiếp theo cho cùng key thường rất nhanh nếu cache hit.
-4. Nếu chương trình sử dụng luân phiên quá nhiều ScopedValue keys, cache hit rate có thể thấp và hiệu năng giảm.
-5. Thiết kế này giúp việc kế thừa binding qua StructuredTaskScope rất nhanh; về cơ bản chi phí kế thừa gần với sao chép pointer.
+1. The first `get()` may search enclosing scopes to locate the innermost binding.
+2. The result is cached in a **small per-thread cache**.
+3. Subsequent `get()` calls for the same key are typically very fast on a cache hit.
+4. If a program cycles through too many `ScopedValue` keys, cache hit rates can drop and performance degrade.
+5. This design makes binding inheritance via `StructuredTaskScope` very fast; inheritance cost is essentially copying a pointer.
 
-Javadoc cũng nêu cache mặc định 16 entries trong reference implementation JDK 25 và một số system property để điều chỉnh. Đây là **implementation detail**, không phải hợp đồng API mà ứng dụng nên dựa vào. Không chỉnh java.lang.ScopedValue.cacheSize hay jdk.preserveScopedValueCache chỉ vì thấy một benchmark nhỏ chậm; trước hết đo số key, cache behavior và mức dùng bộ nhớ trên đúng JDK/vendor.
+The Javadoc also notes a default cache of 16 entries in the JDK 25 reference implementation and several tuning system properties. These are **implementation details**, not an API contract applications should depend on. Never tune `java.lang.ScopedValue.cacheSize` or `jdk.preserveScopedValueCache` simply because a tiny benchmark looks slow; measure key counts, cache behavior, and memory footprint on your target JDK/vendor first.
 
-### 7.3. Gom nhiều giá trị thành một record
+### 7.3. Grouping Multiple Values into One Record
 
-Nếu cần truyền nhiều thông tin cross-cutting, Javadoc khuyên cân nhắc một record gom chúng và bind một ScopedValue thay vì bind nhiều key riêng lẻ.
+When passing multiple cross-cutting fields, the Javadoc recommends grouping them into a single record and binding one `ScopedValue` rather than binding many individual keys.
 
 ~~~java
 record ExecutionContext(
@@ -509,7 +509,7 @@ private static final ScopedValue<ExecutionContext> CONTEXT =
     ScopedValue.newInstance();
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 ScopedValue.where(CONTEXT, context).run(() -> {
@@ -518,30 +518,30 @@ ScopedValue.where(CONTEXT, context).run(() -> {
 });
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Ít key được bind và dùng luân phiên.
-- Một value object có thể validate invariant tập trung.
-- Dễ review context contract và test.
-- Có thể dùng record immutable với component immutable.
+- Fewer keys bound and accessed in rotation.
+- One value object can enforce invariants centrally.
+- Easier to review the context contract and test.
+- Can be an immutable record with immutable components.
 
-Không biến record thành một túi toàn cục chứa mọi thứ. Chỉ thêm trường khi nó có ý nghĩa cross-cutting, cần thiết cho nhiều tầng và được quản lý rõ về quyền truy cập.
+Do not turn the record into a global catch-all bag. Add fields only when they are genuinely cross-cutting, needed across layers, and governed by clear access controls.
 
-## 8. Benchmark công bằng bằng JMH
+## 8. Fair Benchmarking with JMH
 
-### 8.1. Cần đo điều gì?
+### 8.1. What Should Be Measured?
 
-Thiết kế ba trường hợp tương đương:
+Design three equivalent variants:
 
-1. **Explicit parameter:** truyền cùng một reference qua một chuỗi method trung gian.
-2. **ScopedValue:** bind một lần ở boundary, đọc ở tầng cuối bằng get().
-3. **ThreadLocal:** set ở boundary, đọc ở tầng cuối, remove trong finally.
+1. **Explicit parameter:** pass the same reference through a chain of intermediate methods.
+2. **`ScopedValue`:** bind once at the boundary, read at the bottom layer via `get()`.
+3. **`ThreadLocal`:** `set` at boundary, read at bottom layer, `remove` in `finally`.
 
-Đặt cùng một RequestContext và cùng công việc ở tầng cuối. Không đưa logging, I/O, database, network hoặc object allocation không liên quan vào một phương án mà không đưa vào các phương án còn lại.
+Use the same `RequestContext` and identical work at the leaf layer. Do not introduce logging, I/O, database, network, or unrelated allocations into one variant without matching them in the others.
 
-### 8.2. Ví dụ benchmark skeleton
+### 8.2. Example Benchmark Skeleton
 
-Đây là một benchmark JMH minh họa để phát triển thành project benchmark riêng:
+This is an illustrative JMH benchmark to expand into a dedicated benchmark project:
 
 ~~~java
 import java.lang.ScopedValue;
@@ -641,59 +641,59 @@ public class ContextAccessBenchmark {
 }
 ~~~
 
-Benchmark này đo **một boundary và một lần đọc sâu** trong ba mô hình. Nó chưa đo một ứng dụng web hoàn chỉnh, chưa đo structured child task, và chưa đại diện cho mọi số lượng key/depth. JIT có thể inline method chain; đó là hành vi tối ưu thực tế cần giữ lại, không nên ngăn inline chỉ để ép kết quả theo giả định.
+This benchmark measures **one boundary and one deep read** across the three models. It does not measure a complete web application, structured child tasks, or arbitrary key counts and depths. The JIT may inline the method chain; that is real-world optimization behavior worth preserving—do not disable inlining just to force predetermined numbers.
 
-### 8.3. Cách chạy và lưu bằng chứng
+### 8.3. How to Run and Record Evidence
 
-Dùng project JMH độc lập theo hướng dẫn chính thức OpenJDK JMH; không chỉ thêm jmh-core vào project thường rồi bấm Run trong IDE.
+Use a standalone JMH project per the official OpenJDK JMH guide; do not merely drop `jmh-core` into an application project and click Run in an IDE.
 
-Sau khi tạo benchmark project bằng archetype và build executable benchmark JAR:
+After generating a benchmark project from the archetype and building the executable benchmark JAR:
 
 ~~~bash
 java -jar target/benchmarks.jar ContextAccessBenchmark -rf json -rff scoped-value-results.json
 ~~~
 
-Các annotation ví dụ có warmup, measurement và fork. Khi chạy thật, hãy lưu:
+The example annotations specify warmup, measurement, and forks. For real runs, record:
 
-- JDK vendor, version/build và JVM flags.
-- OS/kernel, CPU model, số core, memory và power mode.
+- JDK vendor, version/build, and JVM flags.
+- OS/kernel, CPU model, core count, memory, and power mode.
 - JMH version, warmup/measurement iterations, fork count, thread count.
-- Workload, số lần đọc context, độ sâu call chain và số key.
-- Throughput/average time hoặc sample-time distribution tùy câu hỏi.
-- Allocation rate, GC behavior nếu benchmark cần so sánh.
-- Kết quả raw JSON/CSV, không chỉ chụp màn hình một con số.
+- Workload, number of context reads, call-chain depth, and key count.
+- Throughput/average time or sample-time distributions depending on the question.
+- Allocation rate and GC behavior if comparing memory overhead.
+- Raw JSON/CSV results, not just screenshots of a single number.
 
-**Không đo bằng System.nanoTime() quanh một lần gọi hoặc bằng JUnit test.** Một lần chạy quá ngắn chịu ảnh hưởng JIT compilation, class loading, GC, CPU scheduling và nhiễu nền. JMH được thiết kế cho microbenchmark JVM, có warmup/fork và sinh harness để giảm các sai lệch phổ biến.
+**Never benchmark using `System.nanoTime()` around one call or inside a JUnit test.** A brief run is skewed by JIT compilation, class loading, GC, CPU scheduling, and background noise. JMH is purpose-built for JVM microbenchmarking with proper warmup, forks, and harness generation to avoid common pitfalls.
 
-### 8.4. Benchmark các kịch bản khác nhau riêng biệt
+### 8.4. Benchmarking Distinct Scenarios Separately
 
-| Kịch bản | Câu hỏi | Không nên trộn với |
+| Scenario | Question | Do Not Mix With |
 | --- | --- | --- |
-| Bind + get + unbind trong một request | Chi phí context scope đồng bộ | Tạo thread mới |
-| Nhiều lần get trong cùng scope | Cache behavior và tần suất đọc | I/O/network |
-| Nhiều ScopedValue keys dùng luân phiên | Cache hit/miss khi nhiều key | Chỉ một key cố định |
-| Truyền context sang child task có cấu trúc | Chi phí scope/fork/join và inheritance | Benchmark một lần get đơn giản |
-| ThreadLocal trong thread pool | Chi phí set/get/remove và lỗi cleanup | InheritableThreadLocal tạo thread mới |
-| End-to-end HTTP request | Tác động ở mức ứng dụng | Microbenchmark method đơn lẻ |
+| Bind + get + unbind in one request | Synchronous scope overhead | Thread creation |
+| Many `get` calls in the same scope | Cache behavior and read frequency | I/O or network |
+| Rotating through many `ScopedValue` keys | Cache hit/miss with multiple keys | Single fixed key |
+| Propagating context to structured child tasks | Scope/fork/join and inheritance overhead | Simple single-get benchmark |
+| `ThreadLocal` in a thread pool | Set/get/remove cost and cleanup bugs | `InheritableThreadLocal` spawning new threads |
+| End-to-end HTTP request | Application-level impact | Single-method microbenchmarks |
 
-Nếu benchmark inheritance, so sánh cùng số task và cùng payload. StructuredTaskScope trong JDK 25 là preview nên phải ghi rõ --enable-preview, JDK build và API version trong kết quả. Không kết luận rằng việc kế thừa ScopedValue có chi phí giống việc tạo thread; đó là hai khoản riêng.
+When benchmarking inheritance, compare identical task counts and payloads. Because `StructuredTaskScope` is preview in JDK 25, explicitly document `--enable-preview`, JDK build, and API version in results. Never conclude that `ScopedValue` inheritance costs the same as thread creation; those are two separate costs.
 
-## 9. Tránh biến ScopedValue thành trạng thái toàn cục
+## 9. Avoiding Turning ScopedValue into Global State
 
-### 9.1. Những anti-pattern nên tránh
+### 9.1. Anti-Patterns to Avoid
 
-| Anti-pattern | Vấn đề | Cách thiết kế lại |
+| Anti-Pattern | Problem | Redesign Approach |
 | --- | --- | --- |
-| Public key static ScopedValue dùng khắp ứng dụng | Bất kỳ code nào giữ key đều có thể đọc/rebind; capability bị lan rộng | private static final và facade có giới hạn |
-| Một context chứa mọi thứ: request, session, entity, service, token | Context phình to, lẫn dữ liệu mutable và dependency | Chỉ chứa metadata immutable thực sự cross-cutting |
-| Lưu request context trong static volatile | Giá trị dùng chung giữa mọi request | Binding ScopedValue trong scope request |
-| Dùng ScopedValue để thay mọi tham số method | Dependency nghiệp vụ trở nên ẩn | Chỉ dùng cho implicit cross-cutting data |
-| Bind context ở lúc ứng dụng start rồi để suốt đời | Scope quá rộng, không còn ranh giới request rõ | Bind tại từng operation/request boundary |
-| Đưa HttpServletRequest hoặc entity JPA mutable vào context | Giữ tài nguyên/request object và state mutable quá lâu | Trích xuất giá trị nhỏ, immutable |
-| Capture context vào singleton/background job | Scope kết thúc nhưng object khác vẫn giữ reference | Truyền snapshot có chủ đích hoặc tạo context riêng cho job |
-| Dùng một key cho mọi loại dữ liệu không liên quan | Khó review quyền truy cập và invariant | Chia context theo domain/capability có mục đích |
+| App-wide public static `ScopedValue` key | Any code holding the key can read/rebind; capability spreads unchecked | `private static final` and a restricted facade |
+| One context holding everything: request, session, entities, services, tokens | Context bloats, mixes mutable data and dependencies | Include only truly cross-cutting immutable metadata |
+| Storing request context in `static volatile` | Value shared across all requests | Bind `ScopedValue` per request scope |
+| Using `ScopedValue` to replace all method parameters | Business dependencies become hidden | Use only for implicit cross-cutting data |
+| Binding context at app startup and keeping it forever | Scope too broad; loses clear request boundaries | Bind at each operation/request boundary |
+| Putting `HttpServletRequest` or mutable JPA entities in context | Retains request resources and mutable state too long | Extract small, immutable values |
+| Capturing context into a singleton or background job | Scope ends while another object retains the reference | Pass explicit snapshots or create dedicated job contexts |
+| Using one key for unrelated data categories | Hard to review access rights and invariants | Split contexts by domain/capability with clear purpose |
 
-### 9.2. Key private là một capability
+### 9.2. A Private Key Is a Capability
 
 ~~~java
 public final class TenantContext {
@@ -717,86 +717,86 @@ public final class TenantContext {
 }
 ~~~
 
-Đây là facade minh họa. Trong ứng dụng đa module, đặt nó trong module hạ tầng/context phù hợp và chỉ export API cần thiết. Không export chính key TENANT_ID.
+This is an illustrative facade. In multi-module applications, place it in an appropriate infrastructure/context module and export only required APIs. Never export the `TENANT_ID` key itself.
 
-**Giới hạn bảo mật:** key private giúp hạn chế code có thể truy cập qua API Java thông thường, nhưng không biến giá trị thành bí mật mật mã. Context vẫn có thể bị log, trả về từ method hoặc được capture vào closure/object khác. Không dùng ScopedValue làm secret vault, không đưa password/access token vào context nếu không cần và không ghi context nhạy cảm vào log.
+**Security limitation:** a private key limits which code can access it via ordinary Java APIs, yet does not turn the value into a cryptographic secret. Context can still be logged, returned from methods, or captured into closures/objects. Never use `ScopedValue` as a secret vault, omit passwords/access tokens unless strictly needed, and avoid logging sensitive contexts.
 
-### 9.3. Không giữ dữ liệu lâu hơn scope
+### 9.3. Never Retain Data Longer Than Its Scope
 
-Ví dụ cần tránh:
+Pattern to avoid:
 
 ~~~java
 class GlobalAuditQueue {
-    private RequestContext lastSeen; // Trạng thái sống lâu, giữ request gần nhất.
+    private RequestContext lastSeen; // Long-lived state retaining the latest request.
 
     void submit() {
         lastSeen = RequestContextScope.current();
-        // enqueue object này vào worker chạy sau request
+        // enqueue this object into a worker running after the request
     }
 }
 ~~~
 
-Scope của ScopedValue kết thúc không có nghĩa reference đã được copy vào GlobalAuditQueue sẽ tự biến mất. Nếu cần background work, hãy tạo một message/job immutable chỉ chứa những field cần thiết và truyền tường minh sang job. Đừng dựa vào binding request để cấp context cho một công việc có vòng đời dài hơn request.
+The end of a `ScopedValue` scope does not magically clear references already copied into `GlobalAuditQueue`. For background work, construct an immutable message/job containing only required fields and pass it explicitly to the job. Never rely on a request binding to supply context to work outliving the request.
 
-### 9.4. Không che giấu dependency nghiệp vụ
+### 9.4. Never Hide Business Dependencies
 
-Ví dụ service sau khó đọc:
+Example of a hard-to-read service:
 
 ~~~java
-// Không rõ method cần tenant để làm gì; phụ thuộc bị ẩn.
+// Unclear what the method needs the tenant for; dependency is hidden.
 void charge(Order order) {
     String tenant = TenantContext.requireTenantId();
     // ...
 }
 ~~~
 
-Nếu tenant là điều kiện trực tiếp để xác định quyền sở hữu và tính đúng đắn của nghiệp vụ, cân nhắc:
+If the tenant directly determines ownership and business correctness, consider:
 
 ~~~java
 void charge(TenantId tenantId, Order order) {
-    // Dependency nghiệp vụ được thể hiện rõ.
+    // Business dependency is explicit.
 }
 ~~~
 
-ScopedValue có thể hữu ích cho logging, correlation, locale hoặc metadata xuyên nhiều tầng; nhưng không nên dùng để che giấu mọi đầu vào của business logic. Khi tenant ảnh hưởng security boundary, kiểm tra quyền phải có contract rõ ràng và test độc lập.
+`ScopedValue` works well for logging, correlation, locale, or cross-cutting metadata; never use it to conceal core inputs of business logic. When a tenant affects security boundaries, permission checks need explicit contracts and independent tests.
 
-## 10. Các tình huống thực tế và cách xử lý
+## 10. Real-World Scenarios and How to Handle Them
 
-### 10.1. Request đồng bộ trong một thread
+### 10.1. Synchronous Request on One Thread
 
-Tạo context ở HTTP filter/interceptor; bind trong phạm vi gọi chain tiếp theo; service/logging có thể đọc qua facade. Khi chain trả về hoặc ném exception, binding được khôi phục.
+Construct the context in an HTTP filter/interceptor; bind around the downstream chain; services/loggers read through the facade. When the chain returns or throws, the binding is restored.
 
-Nếu framework gọi callback sau khi scope đã kết thúc, callback đó không thể giả định binding còn tồn tại. Phải kiểm tra đúng vị trí tạo callback và thời điểm thực thi.
+If a framework invokes a callback after the scope has exited, that callback cannot assume the binding still exists. Inspect both where the callback is created and when it executes.
 
-### 10.2. Servlet async hoặc executor
+### 10.2. Async Servlets or Executors
 
-Một request có thể rời thread ban đầu khi sử dụng async dispatch, executor hoặc callback. ScopedValue là per-thread và không tự lan qua mọi ranh giới. Hãy sử dụng cơ chế context propagation được framework hỗ trợ hoặc đóng gói snapshot cần thiết vào task. Không lấy kết quả thử nghiệm với StructuredTaskScope để kết luận ExecutorService cũng kế thừa binding.
+A request may leave its initial thread via async dispatch, executors, or callbacks. `ScopedValue` is per-thread and does not automatically cross every boundary. Use framework-supported context propagation or package the needed snapshot into the task. Never extrapolate `StructuredTaskScope` behavior to conclude that `ExecutorService` inherits bindings automatically.
 
-### 10.3. Reactive pipeline
+### 10.3. Reactive Pipelines
 
-Reactive pipeline có thể chuyển giữa nhiều thread trong lúc xử lý. ScopedValue không tự trở thành context của Reactor. Với ứng dụng Reactor/WebFlux, sử dụng Reactor Context hoặc cơ chế context propagation tích hợp, rồi chỉ bridge sang ScopedValue tại boundary đồng bộ phù hợp. Đừng gọi CURRENT.get() ở một scheduler thread bất kỳ và mong nó tự thấy request context của thread phát sinh ban đầu.
+A reactive pipeline can hop across multiple threads while executing. `ScopedValue` does not automatically become Reactor's context. For Reactor/WebFlux apps, use Reactor Context or integrated context propagation, bridging into `ScopedValue` only at appropriate synchronous boundaries. Never call `CURRENT.get()` on an arbitrary scheduler thread expecting it to see the originating thread's request context.
 
-### 10.4. Virtual threads
+### 10.4. Virtual Threads
 
-Virtual thread vẫn là thread theo ngữ nghĩa binding per-thread. ScopedValue phù hợp với mô hình request/task có phạm vi rõ và có thể giảm nhu cầu dùng ThreadLocal. Nhưng virtual thread không tự đồng nghĩa với structured concurrency; chỉ những tác vụ được tạo trong cấu trúc hỗ trợ kế thừa mới nhận binding theo JDK 25 API.
+A virtual thread is still a thread under per-thread binding semantics. `ScopedValue` fits well with scoped request/task models and can reduce reliance on `ThreadLocal`. Yet virtual threads do not automatically imply structured concurrency; only tasks spawned inside an inheritance-supporting construct receive bindings per the JDK 25 API.
 
-### 10.5. Background job / message consumer
+### 10.5. Background Jobs / Message Consumers
 
-Một job được xử lý sau khi request đã kết thúc phải có context riêng, ví dụ:
+A job processed after a request finishes must have its own context, for example:
 
 ~~~java
 record JobContext(String jobId, String tenantId) {}
 ~~~
 
-Khi worker bắt đầu, tạo một scope mới từ message/job metadata. Không cố dùng binding của request gốc đã đóng. Với message broker, context propagation qua header/message metadata phải được định nghĩa rõ ở contract của producer/consumer.
+When the worker starts, open a fresh scope from message/job metadata. Never attempt to reuse a closed request's binding. With message brokers, header/metadata propagation must be explicitly defined in the producer/consumer contract.
 
-## 11. Kiểm thử scope, isolation và lỗi thiết kế
+## 11. Testing Scope, Isolation, and Design Mistakes
 
-Kiểm thử phải xác nhận cả giá trị được đọc đúng và giá trị không bị rò sang scope/thread khác.
+Tests must verify both that the right values are read and that values never leak across scopes or threads.
 
-### 11.1. Test binding và khôi phục
+### 11.1. Testing Binding and Restoration
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -856,11 +856,11 @@ class ScopedValueTest {
 }
 ~~~
 
-Test này chỉ dùng ScopedValue final trong Java 25, không cần preview flag.
+This test uses only finalized `ScopedValue` in Java 25, requiring no preview flags.
 
-### 11.2. Test cách ly giữa hai thread
+### 11.2. Testing Isolation Between Two Threads
 
-Vì binding per-thread, test có thể chạy hai thread với hai giá trị khác nhau. Cần đồng bộ để tránh test dựa vào timing:
+Because bindings are per-thread, tests can run two threads with distinct values. Use synchronization to avoid timing-dependent tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -918,140 +918,138 @@ class ScopedValueThreadIsolationTest {
 }
 ~~~
 
-Thread.ofPlatform() là API Java hiện hành; ví dụ chỉ chứng minh binding không dùng chung giữa hai thread độc lập. Nó **không** chứng minh thread độc lập tự kế thừa context của thread cha.
+`Thread.ofPlatform()` is a current Java API; this test solely proves bindings are not shared between two independent threads. It **does not** show that independent threads automatically inherit a parent thread's context.
 
-### 11.3. Kiểm thử StructuredTaskScope (preview)
+### 11.3. Testing StructuredTaskScope (Preview)
 
-Trong một test riêng dùng JDK 25 preview, bind context rồi mở StructuredTaskScope và fork một task. Task con đọc cùng binding; sau scope, binding của thread cha vẫn đúng. Test này phải được compile và chạy với --enable-preview vì StructuredTaskScope, không phải vì ScopedValue.
+In a separate test using JDK 25 preview, bind a context, open `StructuredTaskScope`, and fork a task. The child reads the same binding; after the scope exits, the parent thread's binding remains intact. Compile and run this test with `--enable-preview` because of `StructuredTaskScope`, not because of `ScopedValue`.
 
-Khi test, không chỉ assert kết quả task con. Hãy kiểm tra:
-- Binding được capture khi mở scope.
-- Task con thấy đúng context tại thời điểm fork.
-- Rebinding lồng nhau trong task con không thay binding của task cha.
-- Task scope được join/close theo cấu trúc.
-- Giá trị context là immutable hoặc mọi truy cập mutable đã đồng bộ.
+When testing, do not merely assert the child's output. Verify:
+- Bindings are captured when opening the scope.
+- Child tasks see the right context at fork time.
+- Nested rebinding inside a child task does not alter the parent task's binding.
+- The task scope is structurally joined and closed.
+- The context value is immutable or all mutable access is synchronized.
 
-### 11.4. Test không rò context sang request tiếp theo
+### 11.4. Testing No Context Leakage to the Next Request
 
-Trong test tích hợp với thread pool, chạy request A và request B trên cùng worker nếu có thể; sau mỗi request xác nhận boundary đã kết thúc và request tiếp theo chỉ thấy binding của chính nó. Nếu code dùng ThreadLocal, test phải xác nhận remove() ở mọi đường thành công và exception. Với ScopedValue, xác nhận run/call kết thúc thì binding được khôi phục.
+In integration tests using a thread pool, run request A and request B on the same worker where possible; after each request, verify the boundary closed and the subsequent request sees only its own binding. If code uses `ThreadLocal`, verify `remove()` across both success and exception paths. With `ScopedValue`, verify bindings are restored when `run`/`call` exits.
 
-## 12. Checklist thiết kế và vận hành
+## 12. Design and Operations Checklist
 
-### Trước khi thêm ScopedValue
+### Before Adding ScopedValue
 
-- [ ] Xác định dữ liệu nào thực sự cross-cutting và cần đọc ở nhiều tầng.
-- [ ] Giữ tham số tường minh cho dữ liệu nghiệp vụ trực tiếp.
-- [ ] Định nghĩa record/context immutable, chỉ có field cần thiết.
-- [ ] Đặt key private static final trong facade/module phù hợp.
-- [ ] Chọn một boundary bind rõ ràng (request, command hoặc job).
-- [ ] Xác định các đường chạy đồng bộ, executor, reactive và structured concurrency.
+- [ ] Identify which data is genuinely cross-cutting and needed across layers.
+- [ ] Keep explicit parameters for direct business data.
+- [ ] Define an immutable record/context containing only required fields.
+- [ ] Place the key `private static final` in an appropriate facade/module.
+- [ ] Choose a clear binding boundary (request, command, or job).
+- [ ] Map out synchronous, executor, reactive, and structured-concurrency paths.
 
-### Khi triển khai
+### During Implementation
 
-- [ ] Dùng run hoặc call để tạo dynamic scope.
-- [ ] Dùng get cho context bắt buộc; orElse chỉ khi fallback có ý nghĩa.
-- [ ] Không công khai key nếu không cần.
-- [ ] Không giữ context trong singleton, static mutable field hoặc object sống lâu.
-- [ ] Không đưa mutable payload vào binding chia sẻ giữa các task mà thiếu đồng bộ.
-- [ ] Không giả định executor, CompletableFuture hay reactive scheduler tự truyền binding.
-- [ ] Nếu dùng StructuredTaskScope trên Java 25, ghi nhận API đang preview và cờ build/run tương ứng.
+- [ ] Use `run` or `call` to establish dynamic scopes.
+- [ ] Use `get` for mandatory context; `orElse` only when a fallback makes sense.
+- [ ] Do not make the key public unnecessarily.
+- [ ] Never store context in singletons, mutable static fields, or long-lived objects.
+- [ ] Never pass mutable payloads into bindings shared across tasks without synchronization.
+- [ ] Never assume executors, `CompletableFuture`, or reactive schedulers auto-propagate bindings.
+- [ ] If using `StructuredTaskScope` on Java 25, document preview status and build/run flags.
 
-### Khi đánh giá hiệu năng
+### When Evaluating Performance
 
-- [ ] Benchmark explicit parameter, ScopedValue và ThreadLocal với cùng payload/call chain.
-- [ ] Đo cả bind/unbind và get; không chỉ đo một lần get.
-- [ ] Có warmup, nhiều measurement iterations và forks.
-- [ ] Chạy JMH trong môi trường kiểm soát, không dựa vào thời gian JUnit hoặc IDE.
-- [ ] Tách benchmark đồng bộ khỏi benchmark fork/join.
-- [ ] Ghi JDK build, JVM flags, OS, CPU, JMH config và raw result.
-- [ ] Đo workload thật trước khi thay đổi cache/system properties.
+- [ ] Benchmark explicit parameter, `ScopedValue`, and `ThreadLocal` with matching payloads and call chains.
+- [ ] Measure bind/unbind plus `get`; never measure a single `get` in isolation.
+- [ ] Include warmup, multiple measurement iterations, and multiple forks.
+- [ ] Run JMH in a controlled environment rather than relying on JUnit or IDE timings.
+- [ ] Keep synchronous benchmarks separate from fork/join benchmarks.
+- [ ] Record JDK build, JVM flags, OS, CPU, JMH config, and raw results.
+- [ ] Measure real workloads before modifying cache/system properties.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-**Tình huống:** một ứng dụng order service có các tầng Controller → OrderService → PricingService → AuditService. Mỗi tầng cần biết requestId và tenantId để ghi log, nhưng chỉ OrderService cần orderId để thực hiện nghiệp vụ.
+**Scenario:** an order-service application has layers Controller → OrderService → PricingService → AuditService. Every layer needs `requestId` and `tenantId` for logging, while only `OrderService` needs `orderId` for business logic.
 
-### Phần A — Thiết kế context
+### Part A — Context Design
 
-1. Tạo RequestContext dạng record với requestId, tenantId và Locale.
-2. Validate giá trị bắt buộc; chỉ dùng kiểu immutable.
-3. Tạo RequestContextScope với key private static final.
-4. Viết method run và call để bind context tại boundary.
-5. Tạo một method current() để code trong module đọc context.
+1. Create `RequestContext` as a record with `requestId`, `tenantId`, and `Locale`.
+2. Validate required values; use only immutable types.
+3. Create `RequestContextScope` with a `private static final` key.
+4. Implement `run` and `call` methods to bind context at the boundary.
+5. Expose a `current()` method for code within the module to read context.
 
-**Đạt** khi key không bị public, context không chứa object request/session mutable và không có static field giữ request hiện tại.
+**Pass** when the key is not public, the context holds no mutable request/session objects, and no static field holds the active request.
 
-### Phần B — So sánh ba cách truyền
+### Part B — Comparing the Three Passing Approaches
 
-1. Viết cùng call chain với tham số RequestContext.
-2. Viết lại dùng ThreadLocal với set/get/remove.
-3. Viết lại dùng ScopedValue.
-4. Giữ logic ở tầng cuối giống nhau và cùng context input.
-5. Viết bảng trade-off về chữ ký, cleanup, binding và visibility.
+1. Implement the same call chain passing `RequestContext` as a parameter.
+2. Reimplement using `ThreadLocal` with `set/get/remove`.
+3. Reimplement using `ScopedValue`.
+4. Keep leaf-layer logic and context inputs identical.
+5. Build a trade-off table covering signatures, cleanup, binding, and visibility.
 
-**Đạt** khi giải thích được vì sao explicit parameter vẫn là lựa chọn tốt cho dữ liệu nghiệp vụ, còn ScopedValue hữu ích cho context cross-cutting.
+**Pass** when you can explain why explicit parameters remain ideal for business data while `ScopedValue` excels for cross-cutting context.
 
-### Phần C — Nested scope và lỗi
+### Part C — Nested Scopes and Errors
 
-1. Bind tenant-A, sau đó rebind tenant-B trong scope lồng nhau.
-2. Xác nhận sau khi scope trong kết thúc, giá trị ngoài được khôi phục.
-3. Ném exception trong lambda và xác nhận binding được gỡ.
-4. Gọi get() ngoài scope và quan sát NoSuchElementException.
-5. Chạy hai thread độc lập với hai binding khác nhau.
+1. Bind `tenant-A`, then rebind `tenant-B` in a nested scope.
+2. Confirm that after the inner scope ends, the outer value is restored.
+3. Throw an exception inside the lambda and confirm the binding is cleared.
+4. Call `get()` outside the scope and observe `NoSuchElementException`.
+5. Run two independent threads with distinct bindings.
 
-**Đạt** khi không có test phụ thuộc vào thứ tự scheduler và mọi assertion đều kiểm tra đúng scope.
+**Pass** when no test depends on scheduler ordering and every assertion validates the proper scope.
 
-### Phần D — Đánh giá hiệu năng
+### Part D — Performance Evaluation
 
-1. Tạo JMH benchmark với ba phương án như mục 8.
-2. Đo bind/get/unbind và truyền tham số qua cùng số tầng.
-3. Chạy warmup/measurement/forks trên JDK 25.
-4. Lưu raw result và thông tin máy.
-5. Thử tăng số key ScopedValue được dùng luân phiên; quan sát xu hướng cache.
-6. Viết kết luận giới hạn: benchmark đo được điều gì và không đại diện cho điều gì.
+1. Create a JMH benchmark comparing all three approaches as in Section 8.
+2. Measure bind/get/unbind and parameter passing across the same number of layers.
+3. Run warmup/measurement/forks on JDK 25.
+4. Save raw results and machine specifications.
+5. Experiment with increasing the number of `ScopedValue` keys accessed in rotation; observe cache trends.
+6. Write a scoped conclusion: what the benchmark measures and what it does not represent.
 
-**Đạt** khi không tuyên bố ScopedValue nhanh hơn nếu số liệu chưa chứng minh, và không so một lần đọc get với toàn bộ chi phí của một request ở phương án khác.
+**Pass** when you refrain from claiming `ScopedValue` is faster unless backed by measurements, and avoid comparing a single `get` against the entire per-request cost of another approach.
 
-### Phần E — Concurrency và boundary
+### Part E — Concurrency and Boundaries
 
-1. Viết ví dụ StructuredTaskScope trên JDK 25 để hai tác vụ con đọc chung context immutable.
-2. Bật preview chỉ cho source/task dùng StructuredTaskScope.
-3. Viết ví dụ executor/CompletableFuture riêng và chứng minh binding không tự kế thừa.
-4. Thiết kế cách truyền context qua async boundary bằng snapshot hoặc framework propagation.
-5. Đóng scope trước khi request boundary kết thúc.
+1. Write a `StructuredTaskScope` example on JDK 25 where two child tasks read a shared immutable context.
+2. Enable preview only for sources/tasks using `StructuredTaskScope`.
+3. Write a separate executor/`CompletableFuture` example proving bindings do not auto-inherit.
+4. Design context propagation across async boundaries using snapshots or framework propagation.
+5. Close scopes before the request boundary exits.
 
-**Đạt** khi phân biệt được ScopedValue final và StructuredTaskScope preview trong Java 25.
+**Pass** when you clearly distinguish finalized `ScopedValue` from preview `StructuredTaskScope` in Java 25.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. ScopedValue là final hay preview trong JDK 25? JEP nào xác nhận trạng thái đó?
-2. Vì sao key private static final không đồng nghĩa với việc request value là trạng thái global?
-3. Binding ScopedValue có phạm vi theo JVM, theo thread hay theo method call?
-4. Điều gì xảy ra khi run hoặc call kết thúc bình thường hoặc bằng exception?
-5. get() ngoài binding làm gì? Khi nào dùng isBound hoặc orElse?
-6. Vì sao nên xem key như capability và giới hạn visibility?
-7. Những dữ liệu nào nên truyền bằng tham số tường minh thay vì ScopedValue?
-8. ThreadLocal có thể giữ dữ liệu sau khi method hoàn tất như thế nào? Vì sao thread pool làm lỗi cleanup khó phát hiện?
-9. ScopedValue có tự truyền sang mọi thread, executor, CompletableFuture hoặc reactive scheduler không?
-10. Trong Java 25, API nào kế thừa ScopedValue binding cho child tasks và trạng thái preview của nó là gì?
-11. Vì sao value được chia sẻ sang task con nên immutable hoặc được đồng bộ?
-12. Javadoc Java 25 mô tả cache của ScopedValue như thế nào? Vì sao không nên dựa vào số entry mặc định như hợp đồng API?
-13. Vì sao gộp nhiều metadata vào một immutable record có thể tốt hơn tạo rất nhiều key?
-14. Ba phương án explicit parameter, ThreadLocal và ScopedValue cần được benchmark theo cùng workload ra sao?
-15. Vì sao không nên đo hiệu năng bằng một lần gọi System.nanoTime hoặc bằng JUnit?
-16. JMH cần warmup, measurement và fork để giảm những sai lệch nào?
-17. Một benchmark chỉ đo ScopedValue.get() có đủ để đánh giá chi phí truyền context toàn request không?
-18. Vì sao một request context được capture vào singleton vẫn có thể tồn tại sau khi binding kết thúc?
-19. Làm thế nào để truyền metadata an toàn cho background job chạy sau request?
-20. Những dấu hiệu nào cho thấy ScopedValue đang bị dùng như một global service locator?
+1. Is `ScopedValue` final or preview in JDK 25? Which JEP confirms that status?
+2. Why does a `private static final` key not mean the request value is global state?
+3. Is a `ScopedValue` binding scoped by JVM, by thread, or by method call?
+4. What happens when `run` or `call` exits normally or via an exception?
+5. What does `get()` do outside a binding? When should you use `isBound` or `orElse`?
+6. Why should a key be treated as a capability with restricted visibility?
+7. Which data should be passed via explicit parameters instead of `ScopedValue`?
+8. How can `ThreadLocal` retain data after a method finishes? Why do thread pools make cleanup bugs harder to notice?
+9. Does `ScopedValue` automatically propagate to every thread, executor, `CompletableFuture`, or reactive scheduler?
+10. In Java 25, which API inherits `ScopedValue` bindings for child tasks, and what is its preview status?
+11. Why must values shared with child tasks be immutable or synchronized?
+12. How does the Java 25 Javadoc describe `ScopedValue`'s cache? Why should you not rely on default entry counts as an API contract?
+13. Why is grouping multiple metadata fields into one immutable record often better than creating many keys?
+14. How should explicit parameters, `ThreadLocal`, and `ScopedValue` be benchmarked under equivalent workloads?
+15. Why should you never measure performance with a single `System.nanoTime` call or inside JUnit?
+16. Which sources of skew do JMH warmups, measurements, and forks mitigate?
+17. Is a benchmark measuring only `ScopedValue.get()` sufficient to evaluate full-request context-passing overhead?
+18. Why can a request context captured into a singleton survive after the binding ends?
+19. How do you safely pass metadata to a background job running after a request?
+20. What signs indicate `ScopedValue` is being misused as a global service locator?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Java SE 25 API — ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): binding theo thread, dynamic scope, capability, rebinding, cache và so sánh với ThreadLocal.
-- [OpenJDK JEP 506 — Scoped Values](https://openjdk.org/jeps/506): lý do thiết kế và trạng thái final trong Java 25.
-- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): kế thừa binding trong task scope; API preview của JDK 25.
-- [OpenJDK JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): trạng thái preview và mục tiêu structured concurrency trong Java 25.
-- [Java SE 25 API — ScopedValue.Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html): run, call, mapping và khôi phục binding.
-- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): cách tạo project benchmark, warmup, forks, measurement và lưu kết quả.
-- [OpenJDK JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples): ví dụ và các lưu ý khi viết benchmark JVM.
-
-
+- [Java SE 25 API — ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): per-thread bindings, dynamic scope, capabilities, rebinding, caching, and comparison with `ThreadLocal`.
+- [OpenJDK JEP 506 — Scoped Values](https://openjdk.org/jeps/506): design rationale and finalized status in Java 25.
+- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): binding inheritance in task scopes; JDK 25 preview API.
+- [OpenJDK JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): preview status and goals of structured concurrency in Java 25.
+- [Java SE 25 API — ScopedValue.Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html): `run`, `call`, mappings, and binding restoration.
+- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): creating benchmark projects, warmups, forks, measurements, and saving results.
+- [OpenJDK JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples): examples and caveats when writing JVM benchmarks.

@@ -1,69 +1,69 @@
-# Thực hành xây dựng bộ đọc ghi văn bản UTF-8 có kiểm tra lỗi và thông báo chẩn đoán
+# Hands-On: Building a UTF-8 Text Reader and Writer with Error Validation and Diagnostic Messages
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-Một ứng dụng thường đọc và ghi văn bản ở nhiều nơi: tệp cấu hình, log, dữ liệu trao đổi, nội dung HTTP hoặc dữ liệu xuất từ hệ thống. Nếu văn bản được quy ước là UTF-8, chương trình cần kiểm tra byte đầu vào và ký tự đầu ra theo đúng quy tắc UTF-8. Khi dữ liệu lỗi, thông báo cần chỉ ra tệp và vị trí có vấn đề để người vận hành có thể sửa nguồn dữ liệu.
+Applications routinely read and write text across many boundaries: configuration files, logs, exchange payloads, HTTP bodies, or exported data. When text is governed by a UTF-8 contract, the program must validate input bytes and output characters strictly under UTF-8 rules. When data fails validation, diagnostics must pinpoint the file and location so operators can fix the data source.
 
-Từ **JDK 18**, UTF-8 là charset mặc định của các Java SE API dùng default charset theo JEP 400. Tuy nhiên, một tiện ích đọc/ghi dữ liệu trao đổi vẫn nên chỉ định rõ `StandardCharsets.UTF_8`. Việc này làm hợp đồng định dạng hiển thị ngay trong mã và tránh phụ thuộc vào cấu hình tương thích hoặc API có quy tắc charset riêng. Các luồng console như `System.out` và `System.err` có quy tắc charset riêng của console; không nên suy ra rằng mọi đầu ra đều dùng default charset.
+Starting in **JDK 18**, UTF-8 is the default charset for Java SE APIs that use the default charset under JEP 400. Even so, an exchange-data reader/writer utility should still specify `StandardCharsets.UTF_8` explicitly. Doing so makes the format contract visible directly in code and avoids relying on compatibility settings or APIs with separate charset rules. Console streams like `System.out` and `System.err` follow console-specific charset rules; do not assume all outputs share the default charset.
 
-Bài thực hành xây dựng một tiện ích có hai thao tác:
+This hands-on lesson builds a utility with two operations:
 
-- Đọc tệp UTF-8 ở chế độ nghiêm ngặt, phát hiện byte sai định dạng hoặc chuỗi nhiều byte bị cắt cụt.
-- Ghi chuỗi Java thành UTF-8 ở chế độ nghiêm ngặt, phát hiện surrogate không hợp lệ trước khi thay nội dung tệp đích.
+- Strictly reading a UTF-8 file, detecting malformed byte sequences or truncated multibyte sequences.
+- Strictly writing a Java string as UTF-8, detecting invalid surrogates before replacing the target file's contents.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giải mã thay thế với giải mã có kiểm tra lỗi.
-- Cấu hình `CharsetDecoder` và `CharsetEncoder` bằng `CodingErrorAction.REPORT`.
-- Tạo chẩn đoán có đường dẫn, byte offset hoặc vị trí ký tự UTF-16.
-- Ghi qua tệp tạm để lỗi mã hóa không làm mất nội dung cũ.
-- Kiểm thử round-trip, malformed input, dữ liệu bị cắt cụt và surrogate không hợp lệ.
-- Chọn cách đọc toàn bộ tệp hoặc đọc streaming theo kích thước dữ liệu.
+- Distinguish replacement decoding from error-validating decoding.
+- Configure `CharsetDecoder` and `CharsetEncoder` with `CodingErrorAction.REPORT`.
+- Generate diagnostics containing file path, byte offset, or UTF-16 character position.
+- Write through a temporary file so encoding errors never overwrite prior content.
+- Test round-trips, malformed input, truncated data, and invalid surrogates.
+- Choose between reading whole files or streaming based on data size.
 
-## 2. Hợp đồng UTF-8 và các loại lỗi cần phát hiện
+## 2. UTF-8 Contract and Error Types to Detect
 
-UTF-8 mã hóa Unicode code point bằng một đến bốn byte. Một chuỗi byte hợp lệ phải tuân theo cấu trúc UTF-8, gồm byte mở đầu, byte tiếp nối và các giới hạn của từng dạng mã hóa. Không phải mọi dãy byte đều là UTF-8 hợp lệ.
+UTF-8 encodes Unicode code points using one to four bytes. A valid byte sequence must conform to UTF-8 structure, including leading bytes, continuation bytes, and range limits for each encoding length. Not every byte sequence is valid UTF-8.
 
-Ví dụ:
+Examples:
 
-| Ký tự | Byte UTF-8 |
+| Character | UTF-8 bytes |
 | --- | --- |
 | `A` | `41` |
 | `é` | `C3 A9` |
 | `€` | `E2 82 AC` |
 | `😀` | `F0 9F 98 80` |
 
-Các lỗi đọc thường gặp:
+Common read errors:
 
-- Byte mở đầu không hợp lệ, ví dụ byte continuation đứng riêng.
-- Byte tiếp nối không đúng vị trí.
-- Chuỗi nhiều byte bị cắt cụt ở cuối tệp, ví dụ `E2 82` nhưng không có byte thứ ba.
-- Các dạng mã hóa UTF-8 không hợp lệ như overlong encoding hoặc mã hóa surrogate.
+- Invalid leading byte, such as a standalone continuation byte.
+- Out-of-place continuation byte.
+- Multibyte sequence truncated at EOF, such as `E2 82` without a third byte.
+- Invalid UTF-8 forms such as overlong encodings or encoded surrogates.
 
-Ở chiều ghi, Java `String` lưu văn bản bằng UTF-16 code unit. Một code point ngoài BMP được biểu diễn bằng một cặp surrogate hợp lệ. Một high surrogate không có low surrogate theo sau, hoặc một low surrogate đứng riêng, là dữ liệu UTF-16 không hợp lệ để mã hóa thành UTF-8.
+On write, Java `String` stores text as UTF-16 code units. A non-BMP code point is represented by a valid surrogate pair. A high surrogate without a trailing low surrogate, or a standalone low surrogate, is invalid UTF-16 data for UTF-8 encoding.
 
-Ví dụ:
+Example:
 
 ~~~java
 String valid = "Tiếng Việt – € – 😀";
 String invalid = "broken " + (char) 0xD800;
 ~~~
 
-Chuỗi đầu tiên có thể mã hóa UTF-8. Chuỗi thứ hai chứa high surrogate đơn lẻ; encoder cần phát hiện thay vì âm thầm thay bằng ký tự mặc định.
+The first string encodes cleanly to UTF-8. The second contains a lone high surrogate; the encoder must catch it instead of silently substituting a default character.
 
-## 3. Vì sao cần REPORT thay cho REPLACE?
+## 3. Why Use REPORT Instead of REPLACE?
 
-Các API tiện ích thường có hành vi thay thế khi gặp dữ liệu không hợp lệ. Điều này hữu ích cho ứng dụng hiển thị nội dung không quan trọng tính toàn vẹn tuyệt đối, nhưng nguy hiểm khi đọc cấu hình, dữ liệu nghiệp vụ hoặc tệp trao đổi cần được bảo toàn.
+Convenience APIs often substitute invalid data upon encountering errors. That helps display applications where strict integrity is non-critical, yet is dangerous when reading configuration, business data, or exchange files requiring preservation.
 
-`CodingErrorAction` cung cấp ba chính sách:
+`CodingErrorAction` provides three policies:
 
-| Chính sách | Hành vi | Khi phù hợp |
+| Policy | Behavior | When appropriate |
 | --- | --- | --- |
-| `REPORT` | Trả về lỗi để ứng dụng xử lý. | Cấu hình, dữ liệu nghiệp vụ, giao thức và tác vụ kiểm chứng. |
-| `REPLACE` | Thay dữ liệu lỗi bằng chuỗi thay thế. | Nội dung hiển thị có thể chấp nhận mất thông tin. |
-| `IGNORE` | Bỏ qua phần dữ liệu lỗi. | Chỉ khi việc mất dữ liệu đã được chấp nhận rõ ràng. |
+| `REPORT` | Surfaces errors for the application to handle. | Configuration, business data, protocols, and verification tasks. |
+| `REPLACE` | Substitutes invalid data with a replacement string. | Display content where information loss is acceptable. |
+| `IGNORE` | Drops the invalid portion of data. | Only when data loss is explicitly accepted. |
 
-Với bộ đọc/ghi kiểm chứng, chọn `REPORT` cho cả lỗi malformed và unmappable:
+For a validating reader/writer, select `REPORT` for both malformed and unmappable errors:
 
 ~~~java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -75,40 +75,40 @@ CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder()
         .onUnmappableCharacter(CodingErrorAction.REPORT);
 ~~~
 
-Mặc dù UTF-8 có thể biểu diễn mọi Unicode scalar value hợp lệ, việc đặt rõ cả hai chính sách giúp mã thể hiện ý định và nhất quán nếu sau này thay charset. Với UTF-8 decoder, lỗi thường gặp là malformed byte sequence; với UTF-8 encoder, lỗi quan trọng là chuỗi Java chứa surrogate không hợp lệ.
+Although UTF-8 can represent every valid Unicode scalar value, explicitly setting both policies communicates intent and stays consistent if the charset changes later. For a UTF-8 decoder, the common failure is a malformed byte sequence; for a UTF-8 encoder, the critical failure is a Java string holding invalid surrogates.
 
-## 4. Thiết kế thông báo chẩn đoán
+## 4. Designing Diagnostic Messages
 
-Thông báo nên trả lời được bốn câu hỏi:
+Diagnostic messages should answer four questions:
 
-1. Thao tác nào thất bại: đọc hay ghi?
-2. Tệp nào có dữ liệu lỗi?
-3. Vị trí lỗi được tính theo đơn vị nào?
-4. Lỗi thuộc loại nào và có thể xem nguyên nhân gốc ở đâu?
+1. Which operation failed: read or write?
+2. Which file contains the invalid data?
+3. In what unit is the error position measured?
+4. What kind of error occurred and where can the root cause be inspected?
 
-Đơn vị offset phải được ghi rõ:
+Offset units must be stated explicitly:
 
-| Thao tác | Offset | Ý nghĩa |
+| Operation | Offset | Meaning |
 | --- | --- | --- |
-| Đọc UTF-8 | Byte offset, bắt đầu từ 0 | Vị trí byte đầu tiên của chuỗi byte lỗi trong tệp. |
-| Ghi UTF-8 | UTF-16 char offset, bắt đầu từ 0 | Vị trí code unit đầu tiên của chuỗi Java không hợp lệ. |
+| Read UTF-8 | 0-based byte offset | Index of the first byte in the malformed byte sequence in the file. |
+| Write UTF-8 | 0-based UTF-16 char offset | Index of the first code unit in the invalid Java character sequence. |
 
-`CoderResult.length()` cho biết số đơn vị đầu vào thuộc chuỗi lỗi: byte đối với decoder và ký tự đầu vào đối với encoder. Không được gọi offset ghi là “byte offset”, vì tại thời điểm mã hóa, lỗi nằm trong chuỗi UTF-16 trước khi tạo byte UTF-8.
+`CoderResult.length()` reports the number of input units belonging to the erroneous sequence: bytes for a decoder and input chars for an encoder. Never call a write offset a "byte offset," because at encoding time the error sits in the UTF-16 string prior to generating UTF-8 bytes.
 
-Ví dụ thông báo:
+Example messages:
 
 ~~~text
 Cannot decode UTF-8 file 'config/app.txt' at byte offset 128 (malformed length 1)
 Cannot encode UTF-8 for 'output.txt' at UTF-16 char offset 42 (malformed length 1)
 ~~~
 
-Với offset byte, người vận hành có thể mở tệp bằng công cụ hex editor hoặc script để kiểm tra chính xác. Offset này không tự động là số dòng/cột; nếu cần line/column, phải phân tích phần byte hợp lệ trước lỗi hoặc bổ sung một bước dò vị trí riêng.
+With a byte offset, an operator can inspect the exact spot using a hex editor or script. This offset is not automatically a line/column number; if line/column is needed, scan the valid prefix before the failure or add a separate position tracker.
 
-## 5. Xây dựng bộ đọc UTF-8 nghiêm ngặt
+## 5. Building the Strict UTF-8 Reader
 
-Với tệp nhỏ hoặc vừa, cách đơn giản để có byte offset chính xác là đọc byte bằng `Files.readAllBytes`, sau đó tự gọi decoder với `endOfInput=true`. Khi decoder báo lỗi, `ByteBuffer.position()` chỉ đến vị trí byte lỗi.
+For small or medium files, the simplest way to obtain an exact byte offset is to read bytes via `Files.readAllBytes` and call the decoder directly with `endOfInput=true`. When the decoder fails, `ByteBuffer.position()` points to the offending byte offset.
 
-Ví dụ lớp `StrictUtf8Files`:
+Example class `StrictUtf8Files`:
 
 ~~~java
 import java.io.IOException;
@@ -140,8 +140,8 @@ public final class StrictUtf8Files {
 
         ByteBuffer input = ByteBuffer.wrap(bytes);
 
-        // UTF-8 tạo không quá một UTF-16 code unit trên mỗi byte đầu vào.
-        // Dùng tối thiểu một ô để trường hợp tệp rỗng vẫn hợp lệ.
+        // UTF-8 yields at most one UTF-16 code unit per input byte.
+        // Allocate at least one slot so empty files stay valid.
         CharBuffer output = CharBuffer.allocate(Math.max(1, bytes.length));
 
         CoderResult result = decoder.decode(input, output, true);
@@ -186,36 +186,36 @@ public final class StrictUtf8Files {
 }
 ~~~
 
-### Vì sao output buffer có kích thước bằng số byte?
+### Why Size the Output Buffer to the Byte Count?
 
-Trong UTF-8 hợp lệ:
+In valid UTF-8:
 
-- Một byte ASCII tạo một UTF-16 code unit.
-- Hai hoặc ba byte tạo một UTF-16 code unit.
-- Bốn byte tạo một cặp surrogate gồm hai UTF-16 code unit.
+- One ASCII byte produces one UTF-16 code unit.
+- Two or three bytes produce one UTF-16 code unit.
+- Four bytes produce a surrogate pair of two UTF-16 code units.
 
-Vì thế, số UTF-16 code unit đầu ra không vượt quá số byte đầu vào. Buffer có kích thước `max(1, bytes.length)` đủ cho kết quả hợp lệ. Nếu decoder gặp chuỗi byte sai định dạng với chính sách `REPORT`, nó trả lỗi trước khi thay dữ liệu bằng ký tự thay thế.
+Thus, the output UTF-16 code unit count never exceeds the input byte count. A buffer of size `max(1, bytes.length)` suffices for any valid result. If the decoder encounters a malformed byte sequence under `REPORT`, it signals an error before substituting replacement characters.
 
-Cách làm này phù hợp với tệp nhỏ/vừa. `Files.readAllBytes` và output buffer đều cần bộ nhớ tỷ lệ với kích thước tệp; không dùng nguyên mẫu này cho tệp không giới hạn kích thước.
+This approach fits small/medium files. Both `Files.readAllBytes` and the output buffer allocate memory proportional to file size; do not use this pattern for unbounded files.
 
-### Vì sao gọi decode với endOfInput=true?
+### Why Call `decode` with `endOfInput=true`?
 
-Đây là thao tác đọc toàn bộ byte đã có. Không còn chunk nào sẽ đến sau, nên decoder phải được báo rằng input đã kết thúc. Nếu tệp kết thúc giữa một sequence UTF-8, decoder trả lỗi malformed thay vì chờ thêm byte.
+This operation processes all bytes already in hand. No further chunks will follow, so the decoder must be told input has ended. If the file terminates mid-sequence, the decoder reports a malformed error instead of waiting for more bytes.
 
-Sau khi decode trả `UNDERFLOW`, gọi `flush()` để hoàn tất vòng đời decoder. Với UTF-8, flush thường không tạo thêm ký tự, nhưng vẫn là bước đúng theo hợp đồng `CharsetDecoder`.
+After `decode` returns `UNDERFLOW`, call `flush()` to complete the decoder lifecycle. For UTF-8, flush typically produces no additional characters, yet remains proper per the `CharsetDecoder` contract.
 
-## 6. Xây dựng bộ ghi UTF-8 nghiêm ngặt
+## 6. Building the Strict UTF-8 Writer
 
-Bộ ghi cần kiểm tra toàn bộ chuỗi Java trước khi thay tệp đích. Nếu ghi trực tiếp bằng `Files.newBufferedWriter` hoặc `OutputStreamWriter` với charset, ứng dụng không kiểm soát được chính sách thay thế theo cách tường minh như khi tự cấu hình encoder.
+The writer must validate the entire Java string before replacing the target file. Writing directly via `Files.newBufferedWriter` or `OutputStreamWriter` with a charset gives the application less explicit control over replacement policies than configuring the encoder directly.
 
-Cách triển khai an toàn hơn:
+Safer implementation pattern:
 
-1. Tạo tệp tạm trong cùng thư mục với tệp đích.
-2. Dùng `CharsetEncoder` có `REPORT` để mã hóa vào tệp tạm.
-3. Chỉ khi mã hóa và đóng tệp tạm thành công mới chuyển tệp tạm thành tệp đích.
-4. Nếu mã hóa thất bại, xóa tệp tạm; nội dung cũ của tệp đích chưa bị ghi đè.
+1. Create a temporary file in the same directory as the target file.
+2. Encode into the temporary file using a `CharsetEncoder` configured with `REPORT`.
+3. Only after encoding and closing the temporary file succeed, move the temporary file over the target file.
+4. If encoding fails, delete the temporary file; the existing contents of the target file remain untouched.
 
-Thêm các phương thức sau vào lớp `StrictUtf8Files`:
+Add the following methods to `StrictUtf8Files`:
 
 ~~~java
     public static void write(Path target, String text) throws IOException {
@@ -273,7 +273,7 @@ Thêm các phương thức sau vào lớp `StrictUtf8Files`:
             if (result.isOverflow()) {
                 continue;
             }
-            break; // UNDERFLOW: toàn bộ input đã được mã hóa.
+            break; // UNDERFLOW: all input has been encoded.
         }
 
         while (true) {
@@ -307,17 +307,17 @@ Thêm các phương thức sau vào lớp `StrictUtf8Files`:
     }
 ~~~
 
-Phương thức `codingFailure` trong phần bộ đọc dùng chung cho cả decoder và encoder. Đối với encoder, offset được ghi là UTF-16 char offset vì `CharBuffer.position()` đếm code unit Java.
+The `codingFailure` helper from the reader section is shared by both decoder and encoder. For the encoder, the offset is reported as a UTF-16 char offset because `CharBuffer.position()` counts Java code units.
 
-### Vì sao phải mã hóa vào tệp tạm?
+### Why Encode into a Temporary File?
 
-Giả sử chuỗi có một high surrogate đơn lẻ ở gần cuối. Nếu mở tệp đích ở chế độ truncate rồi mới mã hóa, chương trình có thể xóa nội dung cũ trước khi phát hiện lỗi. Tệp tạm giúp quá trình kiểm tra và mã hóa hoàn tất trước khi thay thế tệp đích.
+Suppose the string contains a lone high surrogate near the end. If you open the target file in truncate mode before encoding, the program can wipe out prior contents before discovering the error. Using a temporary file ensures validation and encoding complete before replacing the target file.
 
-Tệp tạm được tạo trong cùng thư mục để thao tác move nằm trên cùng filesystem. `REPLACE_EXISTING` yêu cầu thay tệp đích nếu nó đã tồn tại. Bước move không được bảo đảm là nguyên tử trên mọi filesystem/provider; nếu ứng dụng cần atomic replacement để chống gián đoạn giữa chừng, hãy dùng `ATOMIC_MOVE` sau khi xác minh provider hỗ trợ và kiểm tra hành vi khi đích đã tồn tại. Dù vậy, lỗi encoding hoặc lỗi ghi tệp tạm xảy ra trước bước move nên không làm truncate tệp đích.
+The temporary file is created in the same directory so the move stays within the same filesystem. `REPLACE_EXISTING` replaces the target file if it already exists. The move step is not guaranteed atomic on every filesystem/provider; if your application needs atomic replacement to guard against mid-flight interruption, request `ATOMIC_MOVE` after verifying provider support and checking overwrite behavior on the target filesystem. Either way, encoding or temp-write failures occur before the move, so the target file is never truncated.
 
-## 7. Sử dụng bộ đọc ghi
+## 7. Using the Reader and Writer
 
-Sau khi ghép các phương thức vào lớp `StrictUtf8Files`, có thể dùng như sau:
+Once the methods are assembled into `StrictUtf8Files`, you can use them as follows:
 
 ~~~java
 import java.io.IOException;
@@ -340,27 +340,27 @@ public class TextFileJob {
 }
 ~~~
 
-Nếu thao tác thất bại, thông báo có đường dẫn và offset giúp xác định dữ liệu cần kiểm tra. Ví dụ:
+If an operation fails, the message includes the path and offset to help locate the data needing inspection. For example:
 
 ~~~text
 [UTF-8] Cannot decode UTF-8 file 'input.txt' at byte offset 15 (malformed length 1)
 ~~~
 
-Không nên bắt lỗi rồi tiếp tục xử lý chuỗi rỗng hoặc chuỗi thay thế như thể dữ liệu đã hợp lệ. Hãy quyết định rõ tác vụ có thể bỏ qua tệp, yêu cầu người gửi gửi lại dữ liệu, hay dừng cả giao dịch.
+Do not catch the error and continue processing an empty string or replacement string as if the data were valid. Decide explicitly whether the job should skip the file, request retransmission from the sender, or abort the transaction.
 
-## 8. Kiểm thử các trường hợp quan trọng
+## 8. Testing Critical Cases
 
-Một bộ đọc/ghi có kiểm tra lỗi cần kiểm thử cả dữ liệu hợp lệ và dữ liệu hỏng. Có thể viết test JUnit hoặc một chương trình kiểm tra nhỏ không cần thư viện ngoài.
+A validating reader/writer must be tested with both valid and corrupted data. You can write JUnit tests or a small standalone verification program without external libraries.
 
-Các đoạn test bên dưới giả sử phần setup đã tạo thư mục tạm dùng chung:
+The test snippets below assume setup has created a shared temporary directory:
 
 ~~~java
 Path temporaryDirectory = Files.createTempDirectory("strict-utf8-test-");
 ~~~
 
-Trong JUnit, có thể thay biến này bằng thư mục được cung cấp qua `@TempDir`.
+In JUnit, replace this variable with a directory injected via `@TempDir`.
 
-### 8.1. Round-trip với văn bản đa ngôn ngữ
+### 8.1. Round-Trip with Multilingual Text
 
 ~~~java
 String expected = "Tiếng Việt – café – € – 😀";
@@ -374,11 +374,11 @@ if (!expected.equals(actual)) {
 }
 ~~~
 
-Test này kiểm tra dấu tiếng Việt, ký tự Latin mở rộng, ký hiệu tiền tệ và code point ngoài BMP được biểu diễn bằng surrogate pair.
+This test verifies Vietnamese diacritics, extended Latin characters, currency symbols, and non-BMP code points represented by surrogate pairs.
 
-### 8.2. Byte UTF-8 bị cắt cụt ở EOF
+### 8.2. UTF-8 Bytes Truncated at EOF
 
-Ký tự `€` cần ba byte `E2 82 AC`. Tạo tệp chỉ có hai byte đầu:
+The character `€` requires three bytes `E2 82 AC`. Create a file with only the first two bytes:
 
 ~~~java
 Path broken = temporaryDirectory.resolve("truncated.txt");
@@ -397,11 +397,11 @@ try {
 }
 ~~~
 
-Decoder nhận `endOfInput=true` nên không chờ byte thứ ba. Với `REPORT`, nó trả lỗi malformed tại byte offset 0.
+The decoder receives `endOfInput=true`, so it does not wait for the third byte. Under `REPORT`, it reports a malformed error at byte offset 0.
 
-### 8.3. Byte tiếp nối không hợp lệ
+### 8.3. Invalid Continuation Byte
 
-Một byte continuation không thể đứng sau byte mở đầu tùy ý. Ví dụ `E2 28 A1` không phải sequence UTF-8 hợp lệ:
+A continuation byte cannot follow an arbitrary leading byte. For instance, `E2 28 A1` is not a valid UTF-8 sequence:
 
 ~~~java
 Path invalid = temporaryDirectory.resolve("invalid-sequence.txt");
@@ -419,11 +419,11 @@ try {
 }
 ~~~
 
-Thông báo cần giữ byte offset và độ dài chuỗi lỗi từ `CoderResult.length()`. Không hard-code rằng mọi lỗi luôn có độ dài một byte; độ dài phụ thuộc sequence mà decoder nhận diện là malformed.
+Diagnostics should preserve the byte offset and malformed sequence length from `CoderResult.length()`. Never hard-code that every failure has length 1; the length depends on the sequence the decoder identifies as malformed.
 
-### 8.4. Chuỗi Java có surrogate không hợp lệ
+### 8.4. Java String with Invalid Surrogates
 
-Tạo high surrogate đơn lẻ:
+Create a lone high surrogate:
 
 ~~~java
 Path target = temporaryDirectory.resolve("existing.txt");
@@ -442,43 +442,43 @@ try {
 }
 ~~~
 
-Encoder có `REPORT` nên từ chối chuỗi malformed. Vì việc mã hóa diễn ra trên tệp tạm, tệp đích vẫn chứa `old content`.
+The `REPORT` encoder rejects the malformed string. Because encoding happens in a temporary file, the target file retains `old content`.
 
-### 8.5. Ma trận kiểm thử tối thiểu
+### 8.5. Minimum Test Matrix
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected result |
 | --- | --- | --- |
-| ASCII | `Hello` | Đọc/ghi thành công. |
-| Tiếng Việt | `Xin chào` | Round-trip không đổi. |
-| Ký tự 3 byte | `€` | Round-trip không đổi. |
-| Code point 4 byte | `😀` | Round-trip không đổi. |
-| Byte mở đầu sai | Byte UTF-8 không hợp lệ | Báo lỗi và byte offset. |
-| Sequence bị cắt cụt | `E2 82` tại EOF | Báo malformed input. |
-| Sequence sai continuation | `E2 28 A1` | Báo malformed input. |
-| High surrogate đơn lẻ | `(char) 0xD800` | Encoder từ chối và báo char offset. |
-| Low surrogate đơn lẻ | `(char) 0xDC00` | Encoder từ chối và báo char offset. |
-| Tệp đích đã có nội dung | Ghi chuỗi malformed | Tệp đích cũ vẫn còn nguyên sau lỗi encode. |
+| ASCII | `Hello` | Read/write succeeds. |
+| Vietnamese | `Xin chào` | Lossless round-trip. |
+| 3-byte character | `€` | Lossless round-trip. |
+| 4-byte code point | `😀` | Lossless round-trip. |
+| Invalid leading byte | Invalid UTF-8 byte | Reports error and byte offset. |
+| Truncated sequence | `E2 82` at EOF | Reports malformed input. |
+| Invalid continuation sequence | `E2 28 A1` | Reports malformed input. |
+| Lone high surrogate | `(char) 0xD800` | Encoder rejects and reports char offset. |
+| Lone low surrogate | `(char) 0xDC00` | Encoder rejects and reports char offset. |
+| Existing target file | Write malformed string | Existing target file remains intact after encode failure. |
 
-## 9. Chẩn đoán theo dòng và cột
+## 9. Line and Column Diagnostics
 
-Byte offset là chẩn đoán chính xác ở cấp tệp, nhưng người dùng thường muốn biết dòng và cột. Có thể mở rộng theo hai cách:
+Byte offset is an exact file-level diagnostic, yet users often ask for line and column numbers. You can extend this in two ways:
 
-- Khi đọc tệp nhỏ/vừa, sau khi decoder xác định byte offset lỗi, quét phần byte hợp lệ đứng trước offset để đếm newline và vị trí trong dòng. Cần thống nhất cách đếm newline là LF hay CRLF và cách tính cột theo byte, code point hay UTF-16 code unit.
-- Với tệp lớn, đọc streaming và duy trì bộ đếm byte đã tiêu thụ cùng trạng thái dòng/cột. Cần tính đến việc một ký tự UTF-8 có thể chia giữa các lần đọc; không tăng cột khi mới nhận một phần sequence.
+- For small/medium files, once the decoder identifies the failing byte offset, scan the valid byte prefix before the offset to count newlines and position within the line. Agree on whether newlines are LF or CRLF and whether columns count bytes, code points, or UTF-16 code units.
+- For large files, stream while maintaining a consumed-byte counter alongside line/column state. Account for UTF-8 characters split across reads; do not increment column counts while receiving only a partial sequence.
 
-Không nên lấy byte offset làm cột ký tự. Với văn bản có ký tự nhiều byte, byte offset và cột code point khác nhau. Ngoài ra, tab, CRLF và ký tự ngoài BMP làm định nghĩa cột hiển thị khác với số UTF-16 code unit.
+Never report byte offset as a character column. In text containing multibyte characters, byte offsets and code-point columns diverge. Furthermore, tabs, CRLF, and non-BMP characters make display columns differ from UTF-16 code unit counts.
 
-Thông báo thực tế có thể bao gồm cả hai nếu đã tính đúng:
+Practical diagnostics can include both once computed properly:
 
 ~~~text
 Invalid UTF-8 in config.txt at byte offset 128 (line 7, code-point column 12)
 ~~~
 
-Nếu chưa có bước tính line/column đáng tin cậy, chỉ báo byte offset chính xác còn tốt hơn một dòng/cột phỏng đoán.
+Without a reliable line/column calculation step, reporting an accurate byte offset alone is far better than guessing a line/column.
 
-## 10. Khi tệp lớn: chuyển sang streaming
+## 10. For Large Files: Switching to Streaming
 
-`Files.readAllBytes` dễ xây dựng và cho phép lấy offset lỗi trực tiếp từ `ByteBuffer.position()`, nhưng bộ nhớ tăng theo kích thước tệp. Với log lớn hoặc tệp nhiều GB, dùng `InputStreamReader` với decoder strict để xử lý từng phần:
+`Files.readAllBytes` is simple to implement and exposes the failing offset directly via `ByteBuffer.position()`, yet memory grows with file size. For large logs or multi-GB files, use `InputStreamReader` with a strict decoder to process chunks:
 
 ~~~java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -497,93 +497,93 @@ try (Reader reader = new BufferedReader(
 }
 ~~~
 
-`InputStreamReader` quản lý việc gọi decoder khi dữ liệu đến theo từng khối và báo EOF. Khi decoder dùng `REPORT`, sequence sai định dạng sẽ được ném thành lỗi mã hóa thay vì tự thay thế. Cách này giới hạn bộ nhớ theo buffer và phần dữ liệu ứng dụng giữ lại.
+`InputStreamReader` manages calling the decoder as chunks arrive and signaling EOF. When the decoder uses `REPORT`, malformed sequences throw a coding exception instead of silently substituting replacements. This bounds memory to the buffer and whatever data the application retains.
 
-Đoạn code trên cần các import `java.io.Reader`, `java.io.BufferedReader`, `java.io.InputStreamReader`, cùng `java.nio.file.Files` và `java.nio.file.Path`; `process(char[], int, int)` là hàm xử lý từng chunk do ứng dụng cung cấp.
+The snippet above requires imports `java.io.Reader`, `java.io.BufferedReader`, `java.io.InputStreamReader`, along with `java.nio.file.Files` and `java.nio.file.Path`; `process(char[], int, int)` is an application-provided chunk handler.
 
-Đổi lại, `Reader` không cung cấp byte offset lỗi trực tiếp cho bên gọi. Nếu yêu cầu chẩn đoán bắt buộc có byte offset chính xác trên tệp rất lớn, cần tự quản lý `ByteBuffer` và `CharsetDecoder` theo vòng lặp tăng dần, đồng thời cộng dồn số byte đã tiêu thụ. Bài giải mã từng phần đã trình bày cơ chế `UNDERFLOW`, `OVERFLOW`, `compact()`, EOF và `flush()`; có thể dùng cùng cơ chế đó để xây bộ đọc streaming có offset.
+In exchange, `Reader` does not expose exact failing byte offsets to callers directly. If diagnostics strictly require an exact byte offset on very large files, manage `ByteBuffer` and `CharsetDecoder` manually in an incremental loop while accumulating consumed byte counts. The partial-decoding lesson covered `UNDERFLOW`, `OVERFLOW`, `compact()`, EOF, and `flush()`; the exact same mechanics can build an offset-tracking streaming reader.
 
-Với ghi streaming, giữ cùng nguyên tắc: encoder dùng `REPORT`, ghi ra tệp tạm, xử lý `OVERFLOW` bằng cách xả byte đã mã hóa, gọi `flush()` sau `encode(..., true)` và chỉ thay tệp đích khi hoàn tất.
+For streaming writes, follow the same principles: encoder with `REPORT`, write to a temporary file, handle `OVERFLOW` by draining encoded bytes, call `flush()` after `encode(..., true)`, and replace the target file only upon completion.
 
-## 11. BOM và quy ước tệp
+## 11. BOM and File Conventions
 
-UTF-8 có thể bắt đầu bằng byte order mark (BOM) `EF BB BF`. UTF-8 không cần BOM để xác định byte order. Decoder `StandardCharsets.UTF_8` sẽ giải mã BOM thành ký tự `U+FEFF` ở đầu chuỗi; nó không tự động xóa ký tự này.
+UTF-8 files may start with a byte order mark (BOM) `EF BB BF`. UTF-8 does not need a BOM to determine byte order. The `StandardCharsets.UTF_8` decoder decodes a BOM into a leading `U+FEFF` character; it does not strip this character automatically.
 
-Hãy xác định quy ước của định dạng tệp:
+Define the file format's convention explicitly:
 
-- Nếu định dạng cho phép BOM và ứng dụng muốn giữ nguyên nội dung, giữ `U+FEFF`.
-- Nếu định dạng yêu cầu bỏ BOM ở đầu tệp, kiểm tra và bỏ đúng một `U+FEFF` đầu chuỗi sau khi giải mã.
-- Không xóa mọi ký tự `U+FEFF` ở giữa văn bản vì chúng có thể là nội dung có ý nghĩa.
+- If the format permits a BOM and the application wants verbatim content, preserve `U+FEFF`.
+- If the format calls for stripping a leading BOM, check and remove only a single leading `U+FEFF` after decoding.
+- Never delete all `U+FEFF` characters in the middle of text, as they can be meaningful content.
 
-Khi ghi bằng `StandardCharsets.UTF_8.newEncoder()`, encoder UTF-8 tiêu chuẩn không tự thêm BOM. Nếu định dạng yêu cầu BOM, ứng dụng phải ghi byte BOM theo quy ước rõ ràng và kiểm thử tương ứng.
+When writing with `StandardCharsets.UTF_8.newEncoder()`, the standard UTF-8 encoder does not emit a BOM automatically. If the format requires a BOM, write the BOM bytes explicitly per convention and test accordingly.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Cách làm sai | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Proper approach |
 | --- | --- | --- |
-| Dùng charset mặc định mà không nêu hợp đồng. | Hành vi phụ thuộc API hoặc chế độ tương thích. | Chỉ định `StandardCharsets.UTF_8`. |
-| Dùng decoder/encoder với `REPLACE` cho dữ liệu cần toàn vẹn. | Byte hoặc ký tự lỗi bị thay âm thầm. | Dùng `REPORT`, phát sinh chẩn đoán. |
-| Ghi trực tiếp vào tệp đích trước khi kiểm tra chuỗi. | Tệp cũ có thể bị truncate trước khi phát hiện surrogate lỗi. | Mã hóa vào tệp tạm rồi mới move. |
-| Ghi lỗi encoder offset theo byte. | Đơn vị vị trí sai. | Ghi rõ UTF-16 char offset. |
-| Giả định `CoderResult.length()` luôn bằng 1. | Chẩn đoán sai độ dài sequence lỗi. | Dùng đúng giá trị từ kết quả. |
-| Gọi `flush()` trước khi `encode/decode(..., true)` hoàn tất. | Vi phạm vòng đời coder. | Kết thúc input, xử lý UNDERFLOW rồi mới flush. |
-| Đọc tệp rất lớn bằng `readAllBytes()`. | Tăng bộ nhớ theo toàn bộ tệp. | Dùng streaming reader/decoder. |
-| Xóa BOM ở mọi vị trí trong văn bản. | Làm mất nội dung hợp lệ. | Chỉ xử lý BOM đầu tệp theo hợp đồng định dạng. |
-| Coi UTF-8 hợp lệ đồng nghĩa dữ liệu nghiệp vụ hợp lệ. | Có thể bỏ qua lỗi cấu trúc, schema hoặc checksum. | Kiểm tra charset trước, rồi xác thực định dạng và quy tắc nghiệp vụ. |
+| Using the default charset without stating a contract. | Behavior depends on API or compatibility mode. | Specify `StandardCharsets.UTF_8`. |
+| Using decoder/encoder with `REPLACE` for integrity-critical data. | Invalid bytes or characters are silently replaced. | Use `REPORT` and emit diagnostics. |
+| Writing directly to target file before validating the string. | Old file can be truncated before detecting invalid surrogates. | Encode into a temporary file, then move. |
+| Reporting encoder offset in bytes. | Wrong position unit. | Specify UTF-16 char offset clearly. |
+| Assuming `CoderResult.length()` is always 1. | Wrong malformed sequence length in diagnostics. | Use the exact value returned by `CoderResult`. |
+| Calling `flush()` before `encode/decode(..., true)` finishes. | Violates coder lifecycle. | Finish input, handle UNDERFLOW, then flush. |
+| Reading huge files with `readAllBytes()`. | Memory usage scales with full file size. | Use streaming reader/decoder. |
+| Stripping BOMs anywhere in the text. | Drops valid content. | Handle only a leading BOM per format contract. |
+| Treating valid UTF-8 as valid business data. | Can miss structural, schema, or checksum errors. | Validate charset first, then validate format and business rules. |
 
-## 13. Quy trình triển khai trong dự án
+## 13. Project Implementation Workflow
 
-1. **Xác định hợp đồng tệp:** encoding UTF-8, có/không có BOM, newline và định dạng nội dung.
-2. **Chọn API tường minh:** dùng `StandardCharsets.UTF_8` thay vì charset mặc định.
-3. **Chọn chính sách lỗi:** dùng `REPORT` cho dữ liệu cần toàn vẹn.
-4. **Xây bộ đọc:** lấy byte, giải mã strict và báo byte offset khi malformed.
-5. **Xây bộ ghi:** mã hóa strict, báo UTF-16 char offset và ghi qua tệp tạm.
-6. **Xác định giới hạn kích thước:** dùng read-all cho tệp nhỏ/vừa, streaming cho dữ liệu lớn.
-7. **Kiểm thử biên:** byte continuation sai, sequence bị cắt cụt, ký tự 4 byte, surrogate đơn lẻ và BOM.
-8. **Kiểm tra chẩn đoán:** xác nhận path, offset, đơn vị offset và cause.
-9. **Tích hợp CI:** chạy test reader/writer khi thay đổi API xử lý văn bản hoặc hợp đồng tệp.
-10. **Kiểm tra môi trường:** chạy trên JDK mục tiêu và filesystem triển khai, đặc biệt nếu phụ thuộc hành vi thay thế hoặc atomic move.
+1. **Define the file contract:** UTF-8 encoding, BOM presence/absence, newlines, and content format.
+2. **Choose explicit APIs:** use `StandardCharsets.UTF_8` instead of the default charset.
+3. **Choose the error policy:** use `REPORT` for data requiring integrity.
+4. **Build the reader:** obtain bytes, decode strictly, and report byte offsets on malformed input.
+5. **Build the writer:** encode strictly, report UTF-16 char offsets, and write through a temporary file.
+6. **Set size limits:** use read-all for small/medium files, streaming for large datasets.
+7. **Test edge cases:** bad continuation bytes, truncated sequences, 4-byte characters, lone surrogates, and BOMs.
+8. **Verify diagnostics:** confirm path, offset, offset unit, and cause.
+9. **Integrate into CI:** run reader/writer tests whenever text-handling APIs or file contracts change.
+10. **Verify runtime environment:** test on target JDKs and deployment filesystems, especially if relying on replacement or atomic move semantics.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài tập 1: Tìm byte lỗi
+### Exercise 1: Locate Invalid Bytes
 
-Tạo tệp chứa byte `41 E2 82` rồi EOF. Dùng bộ đọc strict, xác định byte offset và độ dài malformed sequence. Giải thích vì sao hai byte cuối không phải lỗi khi còn chunk tiếp theo, nhưng trở thành lỗi khi đã EOF.
+Create a file containing bytes `41 E2 82` followed by EOF. Use the strict reader to find the byte offset and malformed sequence length. Explain why the last two bytes are not an error while more chunks remain, yet become an error at EOF.
 
-### Bài tập 2: So sánh REPORT và REPLACE
+### Exercise 2: Compare REPORT and REPLACE
 
-Tạo cùng một tệp byte lỗi. Đọc bằng decoder `REPORT` và `REPLACE`. So sánh exception, chuỗi kết quả và khả năng phát hiện dữ liệu bị hỏng. Chọn chính sách cho tệp cấu hình và giải thích.
+Create one file with invalid bytes. Read it with a `REPORT` decoder and a `REPLACE` decoder. Compare exceptions, output strings, and ability to detect corrupted data. Choose a policy for configuration files and explain why.
 
-### Bài tập 3: Kiểm tra surrogate
+### Exercise 3: Validate Surrogates
 
-Tạo chuỗi chứa high surrogate đơn lẻ và low surrogate đơn lẻ. Dùng encoder strict để ghi. Xác định UTF-16 char offset của lỗi và giải thích vì sao không thể tạo UTF-8 hợp lệ từ các code unit đó.
+Create strings containing a lone high surrogate and a lone low surrogate. Write them using the strict encoder. Find the UTF-16 char offset of the failure and explain why valid UTF-8 cannot be produced from those code units.
 
-### Bài tập 4: Bảo vệ tệp đích
+### Exercise 4: Protect the Target File
 
-Tạo tệp đích có nội dung `original`. Gọi writer với chuỗi malformed. Xác nhận thao tác thất bại và tệp đích vẫn giữ nguyên. Sau đó ghi chuỗi hợp lệ và xác nhận tệp được thay thế.
+Create a target file containing `original`. Call the writer with a malformed string. Confirm the operation fails and the target file stays intact. Then write a valid string and confirm the file is replaced.
 
-### Bài tập 5: Mở rộng line/column
+### Exercise 5: Add Line/Column Tracking
 
-Sau khi có byte offset, viết hàm quét phần byte hợp lệ đứng trước lỗi để tính line và code-point column. Kiểm thử với LF, CRLF, tab, tiếng Việt và emoji. Ghi rõ quy ước cột mà chương trình sử dụng.
+Given the byte offset, write a function scanning the valid byte prefix before the error to compute line and code-point column. Test with LF, CRLF, tabs, Vietnamese, and emoji. State the column convention used by your program.
 
-### Bài tập 6: Streaming cho tệp lớn
+### Exercise 6: Streaming for Large Files
 
-Thay bộ đọc `readAllBytes()` bằng `InputStreamReader` dùng decoder `REPORT`. Xử lý từng mảng char và so sánh mức sử dụng bộ nhớ với cách đọc toàn bộ. Nêu thông tin chẩn đoán nào còn có sẵn và thông tin nào cần tự quản lý.
+Replace the `readAllBytes()` reader with `InputStreamReader` backed by a `REPORT` decoder. Process char arrays incrementally and compare memory usage against reading the whole file. Note which diagnostics remain available and which must be tracked manually.
 
-**Tự kiểm:** reader từ chối malformed UTF-8; writer từ chối surrogate sai; chẩn đoán có đúng đơn vị offset; tệp đích không bị thay khi encode lỗi; round-trip giữ nguyên văn bản hợp lệ; streaming có giới hạn bộ nhớ phù hợp.
+**Self-check:** reader rejects malformed UTF-8; writer rejects invalid surrogates; diagnostics state exact offset units; target file is untouched on encode errors; round-trip preserves valid text; streaming bounds memory appropriately.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **JDK 18 đặt UTF-8 làm default charset cho Java SE APIs**, nhưng hợp đồng tệp và giao thức nên chỉ định rõ `StandardCharsets.UTF_8`.
-- **Dùng `CharsetDecoder` và `CharsetEncoder` với `CodingErrorAction.REPORT`** khi cần phát hiện dữ liệu hỏng.
-- **Byte offset và UTF-16 char offset là hai đơn vị khác nhau.** Thông báo phải ghi rõ đơn vị.
-- **`CoderResult.length()` cho biết độ dài sequence lỗi.** Không giả định lỗi luôn dài một byte hoặc một char.
-- **Chỉ thay tệp đích sau khi encoder hoàn tất.** Tệp tạm giúp lỗi encoding không làm truncate nội dung cũ.
-- **`Files.readAllBytes()` phù hợp với tệp nhỏ/vừa.** Tệp lớn cần streaming để giới hạn bộ nhớ.
-- **BOM là quy ước của định dạng tệp.** UTF-8 decoder giữ BOM thành `U+FEFF`; encoder chuẩn không tự thêm BOM.
-- **Kiểm thử cả dữ liệu hợp lệ và lỗi biên.** Round-trip, truncated sequence, continuation sai và surrogate đơn lẻ đều cần được kiểm tra.
+- **JDK 18 sets UTF-8 as the default charset for Java SE APIs**, yet file and protocol contracts should still specify `StandardCharsets.UTF_8` explicitly.
+- **Use `CharsetDecoder` and `CharsetEncoder` with `CodingErrorAction.REPORT`** when corrupted data must be detected.
+- **Byte offset and UTF-16 char offset are different units.** Diagnostics must state the unit clearly.
+- **`CoderResult.length()` gives the malformed sequence length.** Never assume errors are always one byte or one char long.
+- **Replace the target file only after the encoder finishes.** Temporary files prevent encoding errors from truncating prior contents.
+- **`Files.readAllBytes()` fits small/medium files.** Large files require streaming to bound memory.
+- **BOMs are file-format conventions.** The UTF-8 decoder keeps a BOM as `U+FEFF`; the standard encoder does not add one automatically.
+- **Test both valid data and edge-case errors.** Round-trips, truncated sequences, invalid continuations, and lone surrogates all require coverage.
 
-## Tài liệu chính thống
+## Official References
 
 - [Oracle – Java SE 26 API: CharsetDecoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
 - [Oracle – Java SE 26 API: CharsetEncoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetEncoder.html).
@@ -592,4 +592,3 @@ Thay bộ đọc `readAllBytes()` bằng `InputStreamReader` dùng decoder `REPO
 - [Oracle – Java SE 26 API: Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html).
 - [Oracle – JDK 18 Release Notes, JEP 400: UTF-8 by Default](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html).
 - [OpenJDK – JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
-

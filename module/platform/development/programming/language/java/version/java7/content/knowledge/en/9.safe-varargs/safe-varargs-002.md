@@ -1,64 +1,64 @@
-# Kiểu reifiable và thông tin kiểu còn lại lúc chạy — nền tảng cho varargs an toàn
+# Reifiable Types and Runtime Type Information — Foundation for Safe Varargs
 
-**Chủ đề:** Java 7 — Varargs an toàn  
-**Bài học:** Kiểu reifiable và thông tin kiểu còn lại lúc chạy  
-**Môi trường:** Java 17+; các nguyên tắc về *reifiable types*, *type erasure*, arrays, generic varargs và `@SafeVarargs` vẫn được dùng trong Java hiện đại.
+**Topic:** Java 7 — Safe Varargs  
+**Lesson:** Reifiable types and type information remaining at runtime  
+**Environment:** Java 17+; the principles of *reifiable types*, *type erasure*, arrays, generic varargs, and `@SafeVarargs` are still used in modern Java.
 
-Một chương trình Java có thể khai báo `List<String>`, `List<Integer>` và `List<?>`. Compiler hiểu được các khai báo này và có thể từ chối những thao tác sai kiểu. Nhưng **JVM không giữ toàn bộ thông tin generic type argument trên từng đối tượng collection**. Khác biệt đó ảnh hưởng trực tiếp đến cách dùng `instanceof`, phép cast, generic arrays và varargs.
+A Java program can declare `List<String>`, `List<Integer>`, and `List<?>`. The compiler understands these declarations and can reject mistyped operations. However, **the JVM does not keep full generic type argument information on each collection object**. That difference directly affects how `instanceof`, casts, generic arrays, and varargs behave.
 
-**Câu hỏi trung tâm:** Sau khi biên dịch, **những phần nào của kiểu có thể kiểm tra ở runtime**, và vì sao một số lời gọi varargs với kiểu generic có thể tạo **heap pollution**?
+**Central question:** After compilation, **which parts of a type can be checked at runtime**, and why can some varargs calls with generic types cause **heap pollution**?
 
-## 1. Reifiable type là gì?
+## 1. What is a reifiable type?
 
-Theo Java Language Specification (JLS `4.7), **reifiable type** là kiểu mà biểu diễn runtime có đủ thông tin để JVM thực hiện những kiểm tra kiểu tương ứng mà không cần biết các đối số generic đã bị xóa. Đây là thuật ngữ quy định trong ngôn ngữ Java, không phải một annotation hay interface để implements.
+According to the Java Language Specification (JLS §4.7), a **reifiable type** is a type whose runtime representation contains enough information for the JVM to perform the corresponding type checks without needing erased generic arguments. This is a term defined in the Java language specification, not an annotation or interface to implement.
 
-Những nhóm cần biết:
+Groups to know:
 
-1. **Primitive type:** `int`, `boolean`, `double`, ... có kiểu runtime xác định.
-2. **Kiểu class/interface không parameterized**, chẳng hạn `String`, `Object`, `Runnable` (và non-generic type).
-3. **Raw type**, chẳng hạn `List`, có biểu diễn runtime như `List` nhưng **không bảo đảm kiểu của phần tử**. Raw type vẫn reifiable về mặt JLS; điều này **không biến raw type thành cách viết nên dùng**.
-4. **Parameterized type có mọi type argument là unbounded wildcard**, như `List<?>`, `Map<?, ?>`. Nó có thể được kiểm tra ở mức raw container; `?` tuyên bố kiểu phần tử chưa biết.
-5. **Array có component type reifiable**, chẳng hạn `String[]`, `int[]`, `List<?>[]`.
+1. **Primitive types:** `int`, `boolean`, `double`, ... have definite runtime types.
+2. **Non-parameterized class/interface types**, such as `String`, `Object`, `Runnable` (and non-generic types).
+3. **Raw types**, such as `List`, have a runtime representation like `List` but **do not guarantee element types**. Raw types are still reifiable in JLS terms; this **does not make raw types a recommended style**.
+4. **Parameterized types whose type arguments are all unbounded wildcards**, such as `List<?>`, `Map<?, ?>`. They can be checked at the raw container level; `?` states that the element type is unknown.
+5. **Arrays with a reifiable component type**, such as `String[]`, `int[]`, `List<?>[]`.
 
-Các chi tiết hình thức về nested types được nêu đầy đủ trong JLS `4.7; khi gặp một kiểu lồng phức tạp, hãy đối chiếu đúng quy tắc đó. Trong code ứng dụng, hai phân biệt có giá trị nhất là **`List<?>` đối lập với `List<String>`**, và **`String[]` đối lập với những mảng của parameterized types không reifiable**.
+Formal details about nested types are fully specified in JLS §4.7; when encountering a complex nested type, check against those exact rules. In application code, the two most valuable distinctions are **`List<?>` versus `List<String>`**, and **`String[]` versus arrays of non-reifiable parameterized types**.
 
-### 1.1. Bảng phân loại nhanh
+### 1.1. Quick classification table
 
-| Biểu thức kiểu | Reifiable? | Điều có thể biết lúc chạy |
+| Type expression | Reifiable? | What can be known at runtime |
 | --- | --- | --- |
-| `int`, `String`, `IOException` | Có | Loại primitive/class cụ thể |
-| `String[]`, `int[]` | Có | Array component type |
-| `List` (raw) | Có | Đối tượng có phải một `List`, **không** biết `E` |
-| `List<?>` | Có | Có phải `List`, kiểu phần tử vẫn chưa biết |
-| `Map<?, ?>` | Có | Có phải `Map`, không kiểm chứng key/value arguments |
-| `List<String>` | **Không** | Không kiểm tra được mọi phần tử là `String` chỉ qua runtime class |
-| `List<Integer>` | **Không** | Không kiểm tra được mọi phần tử là `Integer` chỉ qua runtime class |
-| `List<? extends Number>` | **Không** | Bounded wildcard vẫn mang tham số kiểu không reifiable |
-| `Map<String, Integer>` | **Không** | Không kiểm chứng được cặp type arguments |
-| `List<String>[]` | **Không** | Component là parameterized type không reifiable |
-| `List<?>[]` | Có | Component có runtime type chung là `List` |
-| Type variable `T` | Thông thường **không** | Kiểu cụ thể của `T` không có như một runtime class riêng |
+| `int`, `String`, `IOException` | Yes | Specific primitive/class type |
+| `String[]`, `int[]` | Yes | Array component type |
+| `List` (raw) | Yes | Whether the object is a `List`; **cannot** know `E` |
+| `List<?>` | Yes | Whether it is a `List`; element type remains unknown |
+| `Map<?, ?>` | Yes | Whether it is a `Map`; key/value arguments are not verified |
+| `List<String>` | **No** | Cannot check that all elements are `String` via runtime class alone |
+| `List<Integer>` | **No** | Cannot check that all elements are `Integer` via runtime class alone |
+| `List<? extends Number>` | **No** | Bounded wildcards still carry non-reifiable type parameters |
+| `Map<String, Integer>` | **No** | Cannot verify the pair of type arguments |
+| `List<String>[]` | **No** | Component is a non-reifiable parameterized type |
+| `List<?>[]` | Yes | Component has common runtime type `List` |
+| Type variable `T` | Typically **No** | Concrete type of `T` does not exist as a separate runtime class |
 
-**Lưu ý:** Reifiable **không đồng nghĩa** “an toàn về kiểu dữ liệu phần tử”. Raw `List` được coi là reifiable nhưng có thể chứa các phần tử trộn kiểu. `List<?>` được coi là reifiable nhưng compiler **không cho phép** gán kết quả `get(0)` thẳng vào `String` nếu chưa có kiểm tra phù hợp.
+**Note:** Reifiable **does not mean** "safe with respect to element data types." Raw `List` is considered reifiable but can hold mixed-type elements. `List<?>` is considered reifiable, yet the compiler **forbids** assigning the result of `get(0)` directly to `String` without an appropriate check.
 
-## 2. Type erasure: cái gì còn và cái gì bị xóa?
+## 2. Type erasure: what remains and what is erased?
 
-Java generics chủ yếu sử dụng **type erasure**. Khi biên dịch, compiler kiểm tra type arguments, thay type variables theo quy tắc erasure, chèn cast thích hợp khi cần và có thể phát sinh bridge methods để duy trì overriding.
+Java generics primarily use **type erasure**. At compile time, the compiler checks type arguments, replaces type variables according to erasure rules, inserts appropriate casts where needed, and may generate bridge methods to preserve overriding.
 
-Điều này cho phép `ArrayList<String>` và `ArrayList<Integer>` sử dụng **cùng một class runtime**. Type argument `String` hay `Integer` không được gắn lên từng instance để JVM kiểm tra mọi phép sử dụng collection.
+This allows `ArrayList<String>` and `ArrayList<Integer>` to use **the same runtime class**. The type argument `String` or `Integer` is not attached to each instance for the JVM to check every collection operation.
 
-Tuy nhiên, erasure **không có nghĩa toàn bộ metadata generic bị xóa khỏi tệp class**:
+However, erasure **does not mean all generic metadata is stripped from the class file**:
 
-- **Runtime object:** mỗi instance vẫn có class thực tế, ví dụ `java.util.ArrayList`; không có `ArrayList<String>.class` riêng cho instance.
-- **Generic declaration / signature metadata:** tệp class có thể chứa thông tin signature của field, method, superclass hoặc interface được khai báo. Reflection có thể đọc metadata này qua `getGenericType()`, `getGenericReturnType()` hoặc `getGenericInterfaces()` khi thông tin có trong class file.
-- **Actual element content:** mỗi phần tử vẫn là một đối tượng runtime có class riêng; chỉ cần duyệt và kiểm tra từng phần tử là có thể xác nhận hợp đồng cụ thể.
-- **Type parameter của lời gọi / object:** reflection đọc generic signature **không cho phép tự động suy ra** nội dung type argument của một đối tượng collection bất kỳ, nhất là sau khi dữ liệu qua API raw hoặc reflection.
+- **Runtime object:** each instance still has its actual class, such as `java.util.ArrayList`; there is no separate `ArrayList<String>.class` per instance.
+- **Generic declaration / signature metadata:** the class file can store signature information for declared fields, methods, superclasses, or interfaces. Reflection can read this metadata via `getGenericType()`, `getGenericReturnType()`, or `getGenericInterfaces()` when present in the class file.
+- **Actual element content:** each element is still a runtime object with its own class; iterating and inspecting each element can verify a specific contract.
+- **Type parameter of a call / object:** reading generic signatures via reflection **does not let you automatically deduce** the type argument contents of an arbitrary collection object, especially after data has passed through raw APIs or reflection.
 
-Vì vậy “Java generic chỉ tồn tại ở compile time” là một cách nói **quá giản lược**. Hợp đồng generic được kiểm tra chủ yếu lúc biên dịch, nhưng vẫn có metadata khai báo; điều **không có** là một runtime representation đầy đủ của từng instantiation `List<String>` để `instanceof` kiểm tra loại phần tử.
+Therefore, saying "Java generics only exist at compile time" is **oversimplified**. Generic contracts are checked primarily at compile time, yet declaration metadata still exists; what **does not exist** is a complete runtime representation of each `List<String>` instantiation for `instanceof` to verify element types.
 
-### 2.1. Chương trình kiểm tra runtime class
+### 2.1. Program to inspect runtime classes
 
-Tạo tệp `RuntimeTypeDemo.java`:
+Create the file `RuntimeTypeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -91,14 +91,14 @@ public class RuntimeTypeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all RuntimeTypeDemo.java
 java RuntimeTypeDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 sameClass=true
@@ -107,44 +107,44 @@ elementClass=String
 component=String
 ```
 
-Cặp `words`/`numbers` có type arguments khác nhau nhưng cùng class runtime `ArrayList`. `supplied instanceof List<?>` hợp lệ vì `List<?>` reifiable; kết quả chỉ xác minh **container là List**. Khi lấy phần tử đầu, `getClass()` cho biết chính **đối tượng phần tử** là `String`; phép kiểm tra này không tự suy rộng sang toàn bộ danh sách.
+The `words`/`numbers` pair has different type arguments but the same runtime class `ArrayList`. `supplied instanceof List<?>` is valid because `List<?>` is reifiable; the result only verifies **the container is a List**. When retrieving the first element, `getClass()` tells you that the **element object itself** is `String`; this check does not automatically extrapolate to the entire list.
 
-**Array là trường hợp khác:** `String[].class.getComponentType()` cung cấp `String` vì mảng Java lưu component type để hỗ trợ runtime store checks.
+**Arrays are a different case:** `String[].class.getComponentType()` yields `String` because Java arrays store their component type to support runtime store checks.
 
-## 3. instanceof và Class literal: kiểm tra được đến đâu?
+## 3. instanceof and Class literals: how far can checks go?
 
-Vì `List<String>` không reifiable, compiler không cho dùng nó để kiểm tra một biểu thức `Object` tùy ý bằng `instanceof`:
+Because `List<String>` is non-reifiable, the compiler does not allow using it to test an arbitrary `Object` expression with `instanceof`:
 
 ```java
 Object unknown = List.of("a");
 
-// Hợp lệ:
+// Valid:
 boolean listLike = unknown instanceof List<?>;
 
-// Không hợp lệ nếu bỏ comment:
+// Invalid if uncommented:
 // boolean onlyStrings = unknown instanceof List<String>;
 ```
 
-Đây là **đoạn minh họa trong một method** đã có import `List`. Dạng `instanceof List<String>` trong ví dụ này không hợp lệ vì type argument không thể được kiểm tra trên một `Object` tùy ý. Trong một số trường hợp Java mới có các điều kiện chuyển đổi kiểu tĩnh đặc thù đối với `instanceof`; **không hiểu nhầm** chúng thành khả năng runtime kiểm chứng nội dung của collection.
+This is an **illustrative snippet inside a method** that already imports `List`. The `instanceof List<String>` form in this example is invalid because the type argument cannot be checked on an arbitrary `Object`. Newer Java versions have specific static type-conversion conditions for `instanceof` in certain cases; **do not mistake** those for a runtime ability to verify collection contents.
 
-Tương tự:
+Similarly:
 
 ```java
 Class<?> rawClass = List.class;
 
-// Không tồn tại class literal:
+// No such class literal exists:
 // Class<List<String>> typed = List<String>.class;
 ```
 
-`List.class` biểu diễn raw runtime class của interface `List`. Không có runtime class token riêng `List<String>.class`. Với `Map<String, Integer>`, cũng không có `Map<String, Integer>.class`.
+`List.class` represents the raw runtime class of the `List` interface. There is no separate runtime class token `List<String>.class`. For `Map<String, Integer>`, there is likewise no `Map<String, Integer>.class`.
 
-**Giới hạn quan trọng:** `List.class.isInstance(value)` hay `value instanceof List<?>` chỉ xác định được loại container. Chúng **không** bảo đảm tất cả phần tử đều là `String`, cũng không bảo đảm không có `null`, schema đúng, hoặc list immutable.
+**Important limitation:** `List.class.isInstance(value)` or `value instanceof List<?>` only identifies the container type. They **do not** guarantee all elements are `String`, nor do they guarantee there are no `null` values, a valid schema, or an immutable list.
 
-### 3.1. Dùng Class<T> khi T là kiểu reifiable cụ thể
+### 3.1. Using Class<T> when T is a specific reifiable type
 
-`Class<T>` hữu ích khi bạn biết một class runtime có thể kiểm tra, như `String.class` hay `Integer.class`. Có thể dùng `isInstance` hoặc `cast` để kiểm tra một đối tượng:
+`Class<T>` is useful when you know a checkable runtime class, such as `String.class` or `Integer.class`. You can use `isInstance` or `cast` to check an object:
 
-Tạo `ClassTokenDemo.java`:
+Create `ClassTokenDemo.java`:
 
 ```java
 import java.util.List;
@@ -181,13 +181,13 @@ list=true
 rejected-wrong-class
 ```
 
-`Class.cast` thực hiện kiểm tra class runtime phù hợp; nó giúp tránh unchecked cast khi type parameter là một class token kiểm tra được. Tuy nhiên `List.class` chỉ xác minh đối tượng là `List`: nó **không phải** token cho toàn bộ `List<String>` hoặc `List<Integer>`.
+`Class.cast` performs an appropriate runtime class check; it helps avoid unchecked casts when the type parameter is a verifiable class token. However, `List.class` only verifies that the object is a `List`: it is **not** a token for the entire `List<String>` or `List<Integer>` type.
 
-## 4. Array Java giữ component type ở runtime
+## 4. Java arrays retain their component type at runtime
 
-Mảng Java biết component type và có runtime store check. Một phần tử sai kiểu sẽ bị JVM từ chối ngay khi gán, kể cả khi ta giữ tham chiếu qua một supertype như `Object[]`.
+Java arrays know their component type and perform runtime store checks. A wrongly typed element is rejected by the JVM immediately on assignment, even when holding a reference through a supertype such as `Object[]`.
 
-Tạo `ArrayRuntimeDemo.java`:
+Create `ArrayRuntimeDemo.java`:
 
 ```java
 import java.util.List;
@@ -229,25 +229,25 @@ red|10
 arrayComponent=List
 ```
 
-Điểm khác biệt:
+Differences:
 
-- `Object[] alias = names` hợp lệ vì Java arrays **covariant**. JVM vẫn biết object thực tế là `String[]`, nên việc gán `42` bị chặn bằng `ArrayStoreException`.
-- `List<?>[]` là một array hợp lệ vì `List<?>` reifiable. Nhưng mỗi phần tử của mảng **có thể là List chứa những kiểu giá trị khác nhau**.
-- `groups.getClass().getComponentType()` cho ra `List`. Mảng biết container component type; nó **không giữ type argument cụ thể** của từng `List` nằm bên trong.
-- Mảng `String[]` và generic collection `List<String>` có cơ chế bảo vệ kiểu khác nhau: array kiểm tra *component class* khi gán; generics kiểm tra *type arguments* chủ yếu tại compile time.
+- `Object[] alias = names` is valid because Java arrays are **covariant**. The JVM still knows the actual object is `String[]`, so assigning `42` is blocked with `ArrayStoreException`.
+- `List<?>[]` is a valid array because `List<?>` is reifiable. However, each element of the array **can be a List holding different value types**.
+- `groups.getClass().getComponentType()` yields `List`. The array knows the container component type; it **does not retain the specific type argument** of each `List` inside.
+- A `String[]` array and a generic collection `List<String>` have different type-protection mechanisms: arrays check *component class* on assignment; generics check *type arguments* primarily at compile time.
 
-### 4.1. Tại sao không được tạo mảng List<String>?
+### 4.1. Why can you not create a List<String> array?
 
-Câu lệnh sau **không biên dịch**:
+The following statement **does not compile**:
 
 ```java
-// Generic array creation — không hợp lệ:
+// Generic array creation — invalid:
 // List<String>[] groups = new List<String>[2];
 ```
 
-Nếu Java cho phép tạo `new List<String>[2]` mà runtime chỉ nhìn thấy `List[]`, kiểm tra kiểu của mảng **không thể phân biệt** `List<Integer>` với `List<String>`. Điều đó tạo lỗ hổng type safety.
+If Java allowed creating `new List<String>[2]` while the runtime only saw `List[]`, the array's type check **could not distinguish** `List<Integer>` from `List<String>`. That would create a hole in type safety.
 
-Một mảng `List<?>[]` hợp lệ không vì Java đã xác nhận từng phần tử cùng kiểu `String`, mà vì `?` thừa nhận **không biết** type argument. Khi muốn tập hợp nhiều `List<String>`, ưu tiên:
+A `List<?>[]` array is valid not because Java verifies every element has type `String`, but because `?` acknowledges the type argument is **unknown**. When you want a collection of multiple `List<String>` values, prefer:
 
 ```java
 List<List<String>> batches = new java.util.ArrayList<>();
@@ -255,22 +255,22 @@ batches.add(List.of("a"));
 batches.add(List.of("b"));
 ```
 
-Đây là **mã minh họa trong method**. Collection lồng generic cho compiler bảo vệ kiểu ở các phép `add`, tránh nhu cầu tạo generic array không reifiable.
+This is **illustrative code inside a method**. Nested generic collections let the compiler protect types on `add` calls, avoiding the need to create a non-reifiable generic array.
 
-**Lỗi tương tự với type variable:**
+**Similar error with type variables:**
 
 ```java
-// Trong generic method <T>:
-// T[] array = new T[10]; // Không hợp lệ.
+// Inside a generic method <T>:
+// T[] array = new T[10]; // Invalid.
 ```
 
-Không có runtime component class của `T` nếu chỉ biết một type variable. Nếu thật sự cần mảng có component type cụ thể, API có thể nhận `IntFunction<T[]>` như `String[]::new` hoặc array prototype; đừng tạo rồi ép bừa từ `Object[]` sang `T[]`.
+There is no runtime component class for `T` if only a type variable is known. If you genuinely need an array with a concrete component type, the API can accept an `IntFunction<T[]>` such as `String[]::new` or a prototype array; do not create an `Object[]` and blindly cast it to `T[]`.
 
-## 5. Vì sao varargs đặc biệt nhạy cảm với non-reifiable types?
+## 5. Why is varargs particularly sensitive to non-reifiable types?
 
-`varargs` (cú pháp `Type... args`) cho phép lời gọi truyền số lượng phần tử linh hoạt. Về cơ bản, khi gọi theo dạng varargs, Java dùng **một mảng** để chứa các đối số. Ví dụ `String...` tương ứng với `String[]`, là kiểu reifiable.
+`varargs` (`Type... args` syntax) lets callers pass a flexible number of elements. Fundamentally, when called in varargs form, Java uses **an array** to hold the arguments. For example, `String...` corresponds to `String[]`, which is a reifiable type.
 
-Nhưng xét:
+Now consider:
 
 ```java
 static void process(List<String>... groups) {
@@ -278,24 +278,24 @@ static void process(List<String>... groups) {
 }
 ```
 
-Đây là **phương thức minh họa**. Kiểu phần tử varargs là `List<String>`, **không reifiable**. Mảng ở runtime không thể bảo đảm rằng mọi phần tử là `List<String>`. Trình biên dịch có thể cảnh báo:
+This is an **illustrative method**. The varargs element type is `List<String>`, which is **non-reifiable**. The runtime array cannot guarantee that every element is a `List<String>`. The compiler may warn:
 
-- `[unchecked] Possible heap pollution from parameterized vararg type ...` tại khai báo phương thức.
-- `[unchecked] unchecked generic array creation for varargs parameter ...` tại một số lời gọi tạo varargs array.
+- `[unchecked] Possible heap pollution from parameterized vararg type ...` at the method declaration.
+- `[unchecked] unchecked generic array creation for varargs parameter ...` at some call sites that create the varargs array.
 
-**Từ khóa:** *non-reifiable varargs*, *unchecked warning*, *heap pollution*. Đừng coi cảnh báo chỉ là vấn đề hiển thị của IDE; chúng báo rằng ngôn ngữ không thể chứng minh tuyệt đối type safety nếu implementation thao tác sai với mảng varargs.
+**Keywords:** *non-reifiable varargs*, *unchecked warning*, *heap pollution*. Do not treat warnings merely as IDE display noise; they signal that the language cannot strictly prove type safety if the implementation mishandles the varargs array.
 
-### 5.1. Heap pollution là gì?
+### 5.1. What is heap pollution?
 
-**Heap pollution** xảy ra khi một biến có kiểu tham số hóa tham chiếu tới dữ liệu **không phù hợp với kiểu ấy**, thường qua raw types, unchecked casts hoặc một generic varargs array bị dùng không an toàn.
+**Heap pollution** occurs when a variable of a parameterized type refers to data **that does not match that type**, commonly via raw types, unchecked casts, or an unsafely used generic varargs array.
 
-Trong ví dụ generic varargs, mảng runtime có kiểu như `List[]`. Vì array covariance, nó có thể bị xem là `Object[]`. Nếu code gán một `List<Integer>` vào vị trí mà biến `List<String>...` đang tin là chứa `List<String>`, compiler không còn chứng cứ an toàn. Chỉ khi đọc giá trị như `String` mới có thể ném `ClassCastException`.
+In the generic varargs example, the runtime array has a type like `List[]`. Because of array covariance, it can be viewed as `Object[]`. If code assigns a `List<Integer>` into a slot that the `List<String>...` variable expects to hold `List<String>`, the compiler no longer has a safety guarantee. Only when reading the value as a `String` may a `ClassCastException` be thrown.
 
-**Heap pollution không nhất thiết gây exception ngay tại dòng gây hỏng.** Đây chính là lý do cảnh báo generic varargs cần được phân tích theo cả chuỗi sử dụng mảng.
+**Heap pollution does not necessarily throw an exception on the corrupting line itself.** That is why generic varargs warnings must be analyzed across the entire chain of array usage.
 
-## 6. Ví dụ chạy được: cố tình gây heap pollution
+## 6. Runnable example: intentionally causing heap pollution
 
-Tạo `UnsafeVarargsDemo.java`:
+Create `UnsafeVarargsDemo.java`:
 
 ```java
 import java.util.List;
@@ -319,64 +319,64 @@ public class UnsafeVarargsDemo {
 }
 ```
 
-Biên dịch **có chủ đích để xem warnings**:
+Compile **deliberately to observe warnings**:
 
 ```bash
 javac -encoding UTF-8 -Xlint:unchecked UnsafeVarargsDemo.java
 java UnsafeVarargsDemo
 ```
 
-**stdout chính xác** (compiler warnings in ra khi chạy `javac` là phần chẩn đoán riêng, không phải stdout của lệnh `java`):
+**Exact stdout** (compiler warnings printed when running `javac` are separate diagnostics, not the stdout of the `java` command):
 
 ```text
 pollution-detected
 ```
 
-Đây là ví dụ **cố ý không an toàn**, chỉ dùng để hiểu nguyên nhân; **không dùng nó làm template production**.
+This is an **intentionally unsafe** example, used only to understand the root cause; **do not use it as a production template**.
 
-Các bước thực tế:
+Actual steps:
 
-1. Compiler nhìn tham số `groups` là mảng varargs của `List<String>`.
-2. Sau erasure, runtime array chỉ có khả năng kiểm tra component là `List`, không thể kiểm tra type argument `String`.
-3. `Object[] alias = groups` hợp lệ vì mảng là đối tượng tham chiếu và có khả năng gán cho `Object[]`.
-4. `alias[0] = List.of(123)` đưa `List<Integer>` vào mảng, nhưng runtime array store check chỉ thấy `List` nên **không chặn**.
-5. `groups[0].get(0)` được code tin rằng trả `String`. Dữ liệu thật là `Integer` nên lỗi xuất hiện khi compiler-generated cast sang `String` được thực hiện.
-6. `ClassCastException` được bắt trong `main` chỉ để ghi nhận lỗi; **bắt exception không sửa được heap pollution**.
+1. The compiler sees the `groups` parameter as a varargs array of `List<String>`.
+2. After erasure, the runtime array can only check that the component is `List`; it cannot check the `String` type argument.
+3. `Object[] alias = groups` is valid because arrays are reference objects assignable to `Object[]`.
+4. `alias[0] = List.of(123)` puts a `List<Integer>` into the array, but the runtime array store check only sees `List` and **does not block it**.
+5. `groups[0].get(0)` is assumed by the code to return `String`. The actual data is an `Integer`, so the error happens when the compiler-generated cast to `String` executes.
+6. `ClassCastException` is caught in `main` only to record the failure; **catching the exception does not fix heap pollution**.
 
-**Đối chiếu với `String[]`:** Khi gán `Integer` vào `String[]` qua `Object[]`, JVM chặn ngay bằng `ArrayStoreException`. Với `List<String>[]`/varargs, runtime không biết generic argument nên không có kiểm tra tương tự cho `String`.
+**Comparison with `String[]`:** When assigning an `Integer` into `String[]` via `Object[]`, the JVM blocks it immediately with `ArrayStoreException`. With `List<String>[]`/varargs, the runtime does not know the generic argument, so there is no analogous check for `String`.
 
-### 6.1. Những thao tác có nguy cơ cao với varargs array
+### 6.1. High-risk operations on varargs arrays
 
-Cần đặc biệt kiểm tra nếu body của phương thức varargs làm những việc này:
+Inspect carefully if a varargs method body does any of the following:
 
-- Ép `List<String>...` hoặc `T...` thành `Object[]` rồi gán phần tử không đáp ứng hợp đồng.
-- Lưu tham chiếu varargs array vào một field/shared cache, hoặc **trả lại** array để code ngoài có thể sửa nó.
-- Đưa array đó vào một API cho phép thao tác không kiểm soát trên các phần tử.
-- Truyền array cho helper không rõ hợp đồng mutation/escape.
-- Dùng unchecked cast/suppression mà không chứng minh array chỉ chứa đúng loại phần tử.
+- Casts/aliases `List<String>...` or `T...` to `Object[]` and assigns elements that do not satisfy the contract.
+- Stores the varargs array reference in a field/shared cache, or **returns** the array so external code can mutate it.
+- Passes the array into an API that permits uncontrolled operations on its elements.
+- Passes the array to a helper whose mutation/escape contract is unclear.
+- Uses unchecked casts/suppression without proving the array only holds the right kind of elements.
 
-Không phải mọi lời gọi generic varargs đều gây hỏng. Warning báo sự **thiếu bảo đảm tự động**; implementation và cách dùng quyết định có thực sự an toàn không.
+Not every generic varargs call causes corruption. A warning reports the **lack of an automatic guarantee**; the implementation and usage determine whether it is truly safe.
 
-## 7. @SafeVarargs: cam kết có điều kiện, không phải phép màu
+## 7. @SafeVarargs: a conditional commitment, not magic
 
-`@SafeVarargs` là annotation tiêu chuẩn từ **Java 7**, cho phép tác giả API khẳng định một method/constructor varargs không gây heap pollution hoặc thao tác không an toàn trên tham số varargs có kiểu non-reifiable. Nó giúp giảm một số warnings tại khai báo và lời gọi.
+`@SafeVarargs` is a standard annotation since **Java 7**, allowing an API author to assert that a varargs method/constructor causes no heap pollution or unsafe operations on a varargs parameter with a non-reifiable type. It helps suppress certain warnings at the declaration and call sites.
 
-**Annotation này không thêm runtime type checking**. Compiler tin vào cam kết của người viết API; nếu code gắn annotation sai nhưng vẫn làm hỏng mảng, chương trình **vẫn có thể gây heap pollution**.
+**This annotation does not add runtime type checking.** The compiler trusts the API author's promise; if code misapplies the annotation while still corrupting the array, the program **can still suffer heap pollution**.
 
-Quy tắc áp dụng trên Java hiện đại:
+Application rules in modern Java:
 
-- `static` method đủ điều kiện.
-- `final` instance method đủ điều kiện.
-- `private` instance method đủ điều kiện từ **Java 9**.
-- Constructor đủ điều kiện.
-- Không dùng annotation trên instance method có thể bị override tùy ý: một subclass có thể phá cam kết.
-- Annotation phù hợp khi varargs parameter có **non-reifiable element type**; không dùng bừa cho `String...` chỉ để “tắt warning”.
+- `static` methods are eligible.
+- `final` instance methods are eligible.
+- `private` instance methods are eligible since **Java 9**.
+- Constructors are eligible.
+- Do not use the annotation on an arbitrarily overridable instance method: a subclass could break the promise.
+- The annotation is appropriate when the varargs parameter has a **non-reifiable element type**; do not slap it onto `String...` just to "turn off warnings."
 
-**Trước khi annotate**, phải review body, helper mà nó gọi, việc có rò rỉ mảng hay alias hay không, cùng những hành động trên các phần tử varargs.
+**Before annotating**, review the body, helpers it calls, whether the array leaks or gets aliased, and what happens to the varargs elements.
 
-### 7.1. Ví dụ an toàn: chỉ đọc input và tạo List mới
+### 7.1. Safe example: only reading inputs and creating a new List
 
-Tạo `SafeVarargsDemo.java`:
+Create `SafeVarargsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -413,29 +413,29 @@ java SafeVarargsDemo
 [1, 2, 3]
 ```
 
-Lý do annotation **có cơ sở**:
+Why the annotation is **justified**:
 
-1. `merge` chỉ **đọc** các tham chiếu `List<? extends T>` trong varargs array; không thay thế bất kỳ vị trí nào của array.
-2. Không trả array, không lưu alias array vào field và không để callback bên ngoài sửa array.
-3. Mỗi list nguồn chỉ được đọc qua `addAll` để đưa phần tử vào một `ArrayList<T>` mới.
-4. `List.copyOf` cung cấp danh sách không thể sửa qua các phương thức mutator thông thường; ví dụ dùng `List.of` nên dữ liệu không chứa null. Nếu input có null, `List.copyOf` sẽ từ chối — đây là hợp đồng riêng của `List.copyOf`, không phải thuộc tính của annotation.
-5. Phương thức `static` là nơi hợp lệ để dùng `@SafeVarargs`; không bị một subclass override rồi làm mất cam kết.
+1. `merge` only **reads** the `List<? extends T>` references in the varargs array; it replaces no slot in the array.
+2. It does not return the array, store an array alias in a field, or let external callbacks modify the array.
+3. Each source list is only read via `addAll` to place elements into a new `ArrayList<T>`.
+4. `List.copyOf` provides a list that cannot be modified via ordinary mutator methods; the example uses `List.of` so the data contains no nulls. If the input contained `null`, `List.copyOf` would reject it — that is `List.copyOf`'s own contract, not a property of the annotation.
+5. A `static` method is a valid target for `@SafeVarargs`; it cannot be overridden by a subclass to break the commitment.
 
-**Không lạm dụng:** Nếu thực sự chỉ muốn nhận **một danh sách các danh sách**, kiểu `List<List<T>>` hay `Collection<? extends Collection<? extends T>>` có thể đơn giản và tránh generic varargs warning. `@SafeVarargs` hữu ích khi API cần tính tiện dụng của đối số biến thiên; nó không phải nghĩa vụ để làm cho mọi method có `...` trông “sạch”.
+**Do not overuse:** If you really only want to accept **a list of lists**, a type like `List<List<T>>` or `Collection<? extends Collection<? extends T>>` can be simpler and avoids generic varargs warnings. `@SafeVarargs` is useful when the API needs the convenience of variable arguments; it is not an obligation to make every method with `...` look "clean."
 
-### 7.2. Không dùng @SuppressWarnings thay cho kiểm chứng
+### 7.2. Do not use @SuppressWarnings in place of verification
 
-`@SuppressWarnings("unchecked")` chỉ yêu cầu compiler ẩn một phần diagnostics trong scope có annotation. Nó **không** chứng minh method generic varargs an toàn; đặt suppression ở class level có thể che cảnh báo quan trọng khác.
+`@SuppressWarnings("unchecked")` merely tells the compiler to hide certain diagnostics within the annotated scope. It **does not** prove a generic varargs method is safe; putting suppression at the class level can hide other important warnings.
 
-Nếu một thiết kế bắt buộc dùng unchecked operation, hãy giảm scope tối thiểu, diễn giải bất biến kiểu và viết tests bắt những đường dữ liệu sai. Trong generic varargs, ưu tiên **loại bỏ hành vi ghi đè/escape mảng** hoặc thiết kế lại API trước khi cân nhắc suppression.
+If a design requires an unchecked operation, minimize its scope, document the type invariant, and write tests catching malformed data paths. In generic varargs, prefer **eliminating array overwriting/escaping behavior** or redesigning the API before considering suppression.
 
-**Cũng đừng tự động gắn `@SafeVarargs` vào method chỉ vì có lint warning.** Nội dung `UnsafeVarargsDemo` vẫn không an toàn dù có annotation; việc ẩn warning chỉ làm rủi ro khó nhìn thấy hơn.
+**Also do not automatically add `@SafeVarargs` to a method just because there is a lint warning.** The body of `UnsafeVarargsDemo` remains unsafe even with the annotation; hiding the warning only makes the risk harder to spot.
 
-## 8. Runtime metadata qua reflection: còn gì, mất gì?
+## 8. Runtime metadata via reflection: what stays, what is lost?
 
-Một số người nghĩ Java không còn giữ **bất kỳ** thông tin generic nào khi chạy. Điều đó sai. Reflection có thể đọc **khai báo generic signature** của field, method và supertype khi metadata tương ứng có trong class file.
+Some people think Java retains **no** generic information at runtime. That is false. Reflection can read the **declared generic signature** of fields, methods, and supertypes when the corresponding metadata is in the class file.
 
-Tạo `ReflectionSignatureDemo.java`:
+Create `ReflectionSignatureDemo.java`:
 
 ```java
 import java.lang.reflect.Field;
@@ -472,15 +472,15 @@ generic=java.util.List<java.lang.String>
 listLike=true
 ```
 
-`field.getGenericType()` cho biết field **được khai báo** là `List<String>`, nên có thể đọc chuỗi generic signature. Nhưng `field.getType().isInstance(List.of(123))` vẫn trả `true` vì `getType()` là `List.class` và chỉ kiểm tra raw runtime interface.
+`field.getGenericType()` indicates that the field **is declared** as `List<String>`, so the generic signature string can be read. Yet `field.getType().isInstance(List.of(123))` still returns `true` because `getType()` is `List.class` and only checks the raw runtime interface.
 
-**Sự khác biệt cốt lõi:** Reflection giúp khám phá *metadata của khai báo*; nó không làm runtime array component có `List<String>` riêng và không tự kiểm tra dữ liệu phần tử trong một đối tượng `List`. Các thư viện serialization/deserialization có thể dùng `ParameterizedType`/type reference để biết schema được mong đợi, nhưng vẫn cần **thực hiện validation/conversion phù hợp**; chỉ giữ một type descriptor không thể bảo đảm dữ liệu thật luôn đáp ứng.
+**Core difference:** Reflection lets you inspect *declaration metadata*; it does not give a runtime array component its own `List<String>`, nor does it automatically check element data inside a `List` object. Serialization/deserialization libraries can use `ParameterizedType`/type references to learn the expected schema, yet they still need to **perform appropriate validation/conversion**; merely holding a type descriptor cannot guarantee real data always conforms.
 
-## 9. Bảo vệ ở ranh giới dữ liệu: kiểm tra từng phần tử
+## 9. Protecting at data boundaries: checking each element
 
-Nếu API bên ngoài trả `Object`/`List<?>`, không chuyển thẳng sang `List<String>` bằng unchecked cast. `instanceof List<?>` chỉ kiểm tra cấp container. Muốn bảo đảm **toàn bộ** phần tử là String, duyệt và copy qua danh sách typed.
+If an external API returns `Object`/`List<?>`, do not convert it straight to `List<String>` with an unchecked cast. `instanceof List<?>` only checks at the container level. To guarantee **all** elements are `String`, iterate and copy into a typed list.
 
-Tạo `ValidatedBoundaryDemo.java`:
+Create `ValidatedBoundaryDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -528,79 +528,79 @@ java ValidatedBoundaryDemo
 not-string-at-1
 ```
 
-Đoạn code này **không có unchecked cast**. Nó thực sự xác nhận từng phần tử trước khi tạo và trả một `List<String>` mới, đồng thời tránh alias tới collection nguồn có thể tiếp tục bị sửa.
+This code contains **no unchecked casts**. It genuinely validates each element before creating and returning a new `List<String>`, while avoiding aliasing the source collection that could still be mutated later.
 
-Một số giới hạn cần biết:
+Some limitations to know:
 
-- `null` không đáp ứng `instanceof String` và sẽ bị từ chối. Nếu ứng dụng cho phép null, cần chính sách khác; `List.copyOf` cũng không nhận null.
-- Kiểm tra và copy có thể cần bảo đảm snapshot nhất quán nếu nguồn collection có thể bị sửa **đồng thời** bởi thread khác. `List.copyOf` không giải quyết mọi vấn đề concurrency.
-- Với `List<List<String>>`/`Map<String, List<Integer>>`, phải xác thực **từng cấp**. Kiểm tra `instanceof List<?>` hay `Map<?,?>` chỉ xác minh cấu trúc ở mức ngoài cùng.
-- Việc tạo bản sao không tự làm các đối tượng mutable bên trong bất biến. Trong ví dụ này, phần tử là `String`, nên việc chia sẻ chính phần tử đã kiểm tra là phù hợp.
+- `null` does not satisfy `instanceof String` and will be rejected. If the application permits `null`, a different policy is needed; `List.copyOf` also does not accept `null`.
+- Checking and copying may require ensuring a consistent snapshot if the source collection can be modified **concurrently** by another thread. `List.copyOf` does not solve all concurrency issues.
+- For `List<List<String>>`/`Map<String, List<Integer>>`, you must validate **every level**. Checking `instanceof List<?>` or `Map<?,?>` only verifies the outermost structure.
+- Making a copy does not automatically make mutable objects inside immutable. In this example, the elements are `String`, so sharing the verified elements themselves is appropriate.
 
-## 10. Các ngộ nhận cần tránh
+## 10. Misconceptions to avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`List<String>` và `List<Integer>` là hai class runtime.” | Cả hai có thể là instance cùng `ArrayList.class`, khác hợp đồng compile-time. |
-| “Raw type reifiable nghĩa là raw type nên dùng.” | Reifiable nói về khả năng kiểm tra runtime representation; raw type đánh mất bảo đảm generic và thường nên tránh. |
-| “`List<?>` reifiable nên chắc chắn chứa String.” | Wildcard `?` có nghĩa **không biết** type argument; chỉ kiểm tra được container. |
-| “`List<? extends Number>` reifiable vì Number có class.” | Bounded wildcard vẫn không làm type argument reifiable. |
-| “`List<String>.class` tồn tại.” | Chỉ có `List.class`; không có class literal riêng cho parameterized instantiation. |
-| “`instanceof List<String>` kiểm tra mọi String bên trong.” | Không có runtime kiểm tra đầy đủ generic argument bằng phép đó. |
-| “Array và generics cùng kiểm tra kiểu tại cùng thời điểm.” | Array có component-type checks ở runtime; generic type arguments chủ yếu được compiler kiểm tra. |
-| “Tạo `new List<String>[10]` là bình thường.” | Generic array creation với non-reifiable component bị từ chối. |
-| “Varargs chỉ là cú pháp đẹp; không ảnh hưởng kiểu.” | Varargs được thực hiện qua array; non-reifiable components có thể dẫn tới unchecked warnings và heap pollution. |
-| “`@SafeVarargs` khiến JVM kiểm tra generic element.” | Annotation là cam kết của tác giả API, không thêm runtime checks. |
-| “`@SuppressWarnings` xử lý heap pollution.” | Suppression chỉ giấu diagnostics; dữ liệu sai kiểu vẫn có thể lọt qua. |
-| “Reflection đọc được `List<String>` nghĩa là object đã có String.” | Reflection có thể đọc signature khai báo, không tự xác minh tất cả phần tử runtime. |
+| "`List<String>` and `List<Integer>` are two runtime classes." | Both can be instances of the same `ArrayList.class`, differing in compile-time contract. |
+| "Raw types being reifiable means raw types should be used." | Reifiability describes runtime representation checkability; raw types lose generic guarantees and should generally be avoided. |
+| "`List<?>` is reifiable, so it definitely contains Strings." | The `?` wildcard means the type argument is **unknown**; only the container can be checked. |
+| "`List<? extends Number>` is reifiable because Number has a class." | A bounded wildcard still does not make the type argument reifiable. |
+| "`List<String>.class` exists." | Only `List.class` exists; there is no separate class literal for a parameterized instantiation. |
+| "`instanceof List<String>` checks every String inside." | There is no runtime check of the full generic argument with that operator. |
+| "Arrays and generics check types at the same time." | Arrays have component-type checks at runtime; generic type arguments are checked primarily by the compiler. |
+| "Creating `new List<String>[10]` is normal." | Generic array creation with a non-reifiable component is rejected. |
+| "Varargs is just pretty syntax; it doesn't affect types." | Varargs is implemented via an array; non-reifiable components can lead to unchecked warnings and heap pollution. |
+| "`@SafeVarargs` makes the JVM check generic elements." | The annotation is a commitment by the API author; it adds no runtime checks. |
+| "`@SuppressWarnings` fixes heap pollution." | Suppression only hides diagnostics; wrongly typed data can still slip through. |
+| "Reflection reading `List<String>` means the object already has Strings." | Reflection can read the declared signature; it does not automatically verify all runtime elements. |
 
-## 11. Cách review generic varargs an toàn
+## 11. How to safely review generic varargs
 
-Khi gặp method có chữ ký `static <T> ... method(List<T>... values)` hoặc `T... values`, hãy làm theo quy trình:
+When encountering a method with signature `static <T> ... method(List<T>... values)` or `T... values`, follow this workflow:
 
-1. **Xác định component type có reifiable không.** `String...` khác `List<String>...` và `T...`.
-2. **Đọc đầy đủ warnings** bằng `javac -Xlint:unchecked -Xlint:varargs`. Đừng coi tất cả warning là giả.
-3. **Tìm các alias của array:** `Object[] alias = values`, field assignment, method calls có thể giữ hoặc sửa array, và lời gọi trả array ra ngoài.
-4. **Kiểm tra có ghi vào varargs array không.** Nếu có, xác minh không thể đưa vào một phần tử không đúng type argument.
-5. **Kiểm tra từng phần tử được dùng thế nào.** Đọc như `String` có thể gặp `ClassCastException` sau khi heap pollution xảy ra.
-6. **Xem liệu API có thể nhận `List`/`Collection` thay cho varargs** để tránh phải tạo array của kiểu non-reifiable hay không.
-7. **Chỉ gắn `@SafeVarargs` khi có chứng cứ** rằng body và các helper được gọi không phá an toàn kiểu và không để array thoát ra.
-8. **Dùng tests cho các đường biên:** danh sách rỗng, một phần tử, nhiều danh sách, list có null (nếu được cho phép), dữ liệu không tin cậy và runtime type mismatch.
-9. **Không dựa vào số lượng test như chứng minh duy nhất:** cần lập luận về bất biến của code; test chỉ kiểm chứng các trường hợp tiêu biểu.
-10. **Mô tả contract cho người gọi:** quyền sở hữu/mutation của input collections, khả năng null, danh sách được copy hay alias, và ngoại lệ có thể phát sinh.
+1. **Determine whether the component type is reifiable.** `String...` differs from `List<String>...` and `T...`.
+2. **Read all warnings** using `javac -Xlint:unchecked -Xlint:varargs`. Do not treat every warning as a false positive.
+3. **Find aliases of the array:** `Object[] alias = values`, field assignments, method calls that may retain or mutate the array, and calls that return the array externally.
+4. **Check if anything writes to the varargs array.** If so, verify it is impossible to insert an element with the wrong type argument.
+5. **Check how each element is used.** Reading as `String` can throw `ClassCastException` after heap pollution occurs.
+6. **Consider whether the API can accept `List`/`Collection` instead of varargs** to avoid creating an array of a non-reifiable type.
+7. **Only apply `@SafeVarargs` with evidence** that the body and called helpers do not break type safety and do not let the array escape.
+8. **Write tests for boundary cases:** empty lists, single elements, multiple lists, lists with `null` (if permitted), untrusted data, and runtime type mismatches.
+9. **Do not rely on test count as the sole proof:** you need reasoning about code invariants; tests only verify representative cases.
+10. **Document the contract for callers:** ownership/mutation of input collections, nullability, whether the list is copied or aliased, and exceptions that may be thrown.
 
-Một method như `merge` ở phần 7 có thể sử dụng varargs an toàn vì nó **chỉ đọc** và tạo result mới. Một method như `corrupt` ở phần 6 làm hỏng mảng từ phía bên trong; **không annotate để che lỗi**.
+A method like `merge` in Section 7 can use varargs safely because it **only reads** and creates a new result. A method like `corrupt` in Section 6 corrupts the array from within; **do not annotate it to hide the bug**.
 
-## 12. Bài tập
+## 12. Exercises
 
-**Bài 1 — Phân loại kiểu.** Chỉ ra kiểu nào reifiable: `String`, `List`, `List<?>`, `List<String>`, `Map<?,?>`, `Map<String, Integer>`, `String[]`, `List<?>[]`, `List<String>[]`. Giải thích vì sao raw `List` reifiable mà vẫn nguy hiểm.
+**Exercise 1 — Type classification.** Identify which types are reifiable: `String`, `List`, `List<?>`, `List<String>`, `Map<?,?>`, `Map<String, Integer>`, `String[]`, `List<?>[]`, `List<String>[]`. Explain why raw `List` is reifiable yet still dangerous.
 
-**Bài 2 — Runtime class.** Chạy `RuntimeTypeDemo`, thay `ArrayList<String>` bằng `LinkedList<String>` và quan sát `getClass()`. Giải thích sự khác biệt giữa class implementation thực tế và type argument.
+**Exercise 2 — Runtime class.** Run `RuntimeTypeDemo`, replace `ArrayList<String>` with `LinkedList<String>`, and observe `getClass()`. Explain the difference between the actual implementation class and the type argument.
 
-**Bài 3 — Array store.** Chạy `ArrayRuntimeDemo`. Thử thay phần tử `List<?>` bằng `String` (thông qua `Object[]`) để xem runtime store check của mảng xác nhận được container class nào.
+**Exercise 3 — Array store.** Run `ArrayRuntimeDemo`. Try replacing a `List<?>` element with a `String` (via `Object[]`) to see which container class the array's runtime store check validates.
 
-**Bài 4 — Generic varargs warning.** Biên dịch `UnsafeVarargsDemo` với `-Xlint:unchecked`. Xác định warning ở khai báo và lời gọi, rồi chỉ ra dòng làm heap pollution. Không dùng `@SafeVarargs` để che warning của code này.
+**Exercise 4 — Generic varargs warnings.** Compile `UnsafeVarargsDemo` with `-Xlint:unchecked`. Identify the warning at the declaration and at the call site, then point out the line that causes heap pollution. Do not use `@SafeVarargs` to hide the warnings in this code.
 
-**Bài 5 — @SafeVarargs.** Chạy `SafeVarargsDemo`. Thử bỏ annotation và quan sát warnings; sau đó giải thích vì sao method gốc an toàn theo bất biến “không mutate, không expose varargs array”.
+**Exercise 5 — @SafeVarargs.** Run `SafeVarargsDemo`. Try removing the annotation and observe the warnings; then explain why the original method is safe under the "no mutation, no exposing the varargs array" invariant.
 
-**Bài 6 — Reflection.** Chạy `ReflectionSignatureDemo`. So sánh `getType()` với `getGenericType()` và trả lời tại sao `List.of(123)` vẫn thỏa `List.class.isInstance(...)`.
+**Exercise 6 — Reflection.** Run `ReflectionSignatureDemo`. Compare `getType()` with `getGenericType()` and answer why `List.of(123)` still satisfies `List.class.isInstance(...)`.
 
-**Bài 7 — Validate boundary.** Chạy `ValidatedBoundaryDemo`. Thử thêm list có dữ liệu lẫn `Integer`, dữ liệu `null` và cấu trúc nested, rồi thiết kế hàm kiểm tra đầy đủ trước khi trả `List<String>`.
+**Exercise 7 — Validate boundaries.** Run `ValidatedBoundaryDemo`. Try passing a list mixed with `Integer`, `null` values, and nested structures, then design a thorough validation function before returning `List<String>`.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **Reifiable** là khả năng biểu diễn/kiểm tra kiểu ở runtime; `List<?>`/`Map<?,?>` reifiable nhưng **không chứng minh kiểu phần tử**.
-- **Type erasure** loại bỏ type arguments khỏi runtime class của một generic instantiation, nhưng metadata khai báo generic có thể vẫn xuất hiện trong class file và reflection.
-- **Arrays giữ component type ở runtime**, nên có `ArrayStoreException`; `List<String>` không có runtime class riêng để kiểm tra generic arguments.
-- **Generic varargs dùng array**, nên non-reifiable components có thể tạo `unchecked` warnings và heap pollution nếu implementation làm sai.
-- **`@SafeVarargs` là cam kết có điều kiện của tác giả**, không phải hệ thống sửa lỗi tự động. Chỉ dùng trên method/constructor đủ điều kiện và đã kiểm chứng không gây thao tác không an toàn.
-- **Không biết kiểu dữ liệu thì dùng `<?>` và xác thực ở ranh giới**; không thay bằng unchecked cast sang `List<String>`.
-- **Thực hành Java 17+** vẫn cần những nguyên tắc này khi thiết kế APIs generic, varargs, reflection, collections và xử lý dữ liệu động.
+- **Reifiable** refers to the ability to represent/check a type at runtime; `List<?>`/`Map<?,?>` are reifiable but **do not prove element types**.
+- **Type erasure** removes type arguments from the runtime class of a generic instantiation, though generic declaration metadata may still appear in the class file and via reflection.
+- **Arrays retain their component type at runtime**, enabling `ArrayStoreException`; `List<String>` has no separate runtime class to check generic arguments.
+- **Generic varargs use arrays**, so non-reifiable components can produce `unchecked` warnings and heap pollution if the implementation misbehaves.
+- **`@SafeVarargs` is a conditional commitment by the author**, not an automatic error-fixing system. Use it only on eligible methods/constructors verified to perform no unsafe operations.
+- **When element types are unknown, use `<?>` and validate at the boundary**; do not substitute an unchecked cast to `List<String>`.
+- **Java 17+ practice** still requires these principles when designing generic APIs, varargs, reflection, collections, and dynamic data processing.
 
-## Tài liệu chính thức để đối chiếu
+## Official references
 
-- [JLS `4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7): định nghĩa và phân loại reifiable type.
-- [JLS `4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.6): quy tắc xóa kiểu.
-- [JLS `8.4.1 — Formal Parameters](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.1): varargs parameters và non-reifiable element types.
-- [SafeVarargs JavaDoc — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/SafeVarargs.html): hợp đồng annotation và lưu ý về heap pollution.
-- [Class JavaDoc — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html): `isInstance()`, `cast()` và runtime classes.
+- [JLS §4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7): definition and classification of reifiable types.
+- [JLS §4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.6): type erasure rules.
+- [JLS §8.4.1 — Formal Parameters](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.1): varargs parameters and non-reifiable element types.
+- [SafeVarargs JavaDoc — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/SafeVarargs.html): annotation contract and notes on heap pollution.
+- [Class JavaDoc — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html): `isInstance()`, `cast()`, and runtime classes.

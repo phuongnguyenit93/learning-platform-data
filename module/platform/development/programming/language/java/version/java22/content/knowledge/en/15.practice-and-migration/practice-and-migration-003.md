@@ -1,90 +1,90 @@
-# Quy tắc biên dịch và chạy preview trong cùng phiên bản JDK; phân biệt với incubator
+# Rules for Compiling and Running Preview Features Within the Same JDK Version; Distinguishing from Incubator
 
-## 1. Phạm vi và mục tiêu
+## 1. Scope and Objectives
 
-Khi nâng cấp một dự án từng thử nghiệm tính năng trong Java 22, cần xác định lại trạng thái của từng tính năng ở JDK đích. Một tính năng từng là preview có thể đã trở thành chính thức; một API incubator vẫn có thể cần được đưa vào đồ thị module.
+When upgrading a project that previously experimented with features in Java 22, you must re-check the status of each feature in the target JDK. A feature that was once in preview may have become permanent; an incubator API may still need to be added to the module graph.
 
-Bài học trình bày các quy tắc còn áp dụng trong Java hiện đại: chọn đúng compiler và runtime, bật preview ở đúng giai đoạn, nhận diện class file phụ thuộc preview và sử dụng module incubator. Các ví dụ thực thi hiện hành dùng JDK 27; những lệnh có số phiên bản 22 chỉ minh họa quy tắc phiên bản khi xử lý một bản dựng Java 22.
+This lesson presents the rules that remain applicable in modern Java: choosing the right compiler and runtime, enabling preview at the right stages, identifying preview-dependent class files, and using incubator modules. Current executable examples use JDK 27; commands containing version number 22 merely illustrate version rules when handling a Java 22 build.
 
-Trong bài, **N là phiên bản tính năng của Java**, chẳng hạn 22 hoặc 27. Đây là số trong `--release N`, không phải số bản vá hay số thứ tự lần preview của một JEP.
+In this lesson, **N is a Java feature version**, such as 22 or 27. It is the number passed to `--release N`, not a patch number or a JEP's preview count.
 
-## 2. Preview và incubator giải quyết hai việc khác nhau
+## 2. Preview and Incubator Solve Different Problems
 
-Preview cho phép dùng thử một tính năng đã có thiết kế và triển khai đầy đủ nhưng chưa được chốt lâu dài. Preview có thể là tính năng ngôn ngữ, tính năng JVM hoặc API. Incubator đưa API đang được phát triển đến người dùng qua các module riêng của JDK, chẳng hạn `jdk.incubator.vector`.
+Preview allows trying out a feature whose design and implementation are complete enough for evaluation, though not yet finalized for the long term. A preview feature can be a language feature, a JVM feature, or an API. Incubator delivers APIs still under development to users through separate JDK modules, such as `jdk.incubator.vector`.
 
-Vì vậy, không thể nhận biết trạng thái một tính năng chỉ bằng việc nó là cú pháp hay API. `StructuredTaskScope` là một API preview trong `java.util.concurrent`, còn Vector API nằm trong module incubator.
+Therefore, you cannot determine a feature's status solely by whether it is syntax or an API. `StructuredTaskScope` is a preview API in `java.util.concurrent`, whereas the Vector API resides in an incubator module.
 
-| Tiêu chí | Preview | Incubator, minh họa bằng Vector API |
+| Criterion | Preview | Incubator, Illustrated by the Vector API |
 | --- | --- | --- |
-| Cách nhận biết | Tài liệu/JEP và nhãn preview của phiên bản đang dùng | Module và package `jdk.incubator.vector`, nhãn incubating |
-| Cho phép compiler dùng tính năng | `--enable-preview` cùng mức nguồn phù hợp | Làm module khả dụng, thường bằng `--add-modules` |
-| Cho phép runtime sử dụng | `--enable-preview` cho class phụ thuộc preview | Đưa module vào đồ thị module khi khởi chạy |
-| Ràng buộc đặc thù | Class phụ thuộc preview bị ràng buộc với đúng phiên bản Java | API/module có thể thay đổi; không có bảo đảm tương thích dài hạn |
-| Có tự cần cơ chế còn lại không? | Không tự cần `--add-modules` | Không tự cần `--enable-preview` chỉ vì là incubator |
+| How to identify | Documentation/JEP and preview label of the version in use | Module and package `jdk.incubator.vector`, incubating label |
+| Allow compiler to use feature | `--enable-preview` with the matching source level | Make the module available, typically via `--add-modules` |
+| Allow runtime to use feature | `--enable-preview` for preview-dependent classes | Add the module to the resolved module graph at launch |
+| Specific constraint | Preview-dependent classes are bound to the exact Java version | API/module may change; no long-term compatibility guarantee |
+| Automatically require the other mechanism? | Does not automatically require `--add-modules` | Does not automatically require `--enable-preview` merely for being an incubator |
 
-Đặc tả phân biệt các loại preview trong [JLS §1.5](https://docs.oracle.com/javase/specs/jls/se27/html/jls-1.html#jls-1.5). Trạng thái incubator hiện hành của Vector API được ghi tại [module jdk.incubator.vector của JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
+The specification distinguishes preview categories in [JLS §1.5](https://docs.oracle.com/javase/specs/jls/se27/html/jls-1.html#jls-1.5). The current incubator status of the Vector API is documented in [JDK 27 module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
 
-## 3. Kiểm tra trạng thái hiện tại trước khi giữ lại cờ cũ
+## 3. Check Current Status Before Keeping Old Flags
 
-Không nên bật preview cho toàn bộ dự án chỉ vì dự án từng dùng nó ở Java 22.
+Do not enable preview for an entire project simply because it used preview in Java 22.
 
-| Tính năng liên quan đến Java 22 | Trạng thái dùng trong Java 27 | Hệ quả khi cấu hình |
+| Java 22-Related Feature | Status in Java 27 | Configuration Consequence |
 | --- | --- | --- |
-| Unnamed Variables and Patterns | Chính thức từ Java 22 | Không cần preview chỉ để dùng tính năng này |
-| Foreign Function & Memory API | API chính thức từ Java 22 | Không cần preview chỉ vì dùng FFM; quyền native access là vấn đề riêng |
-| Stream Gatherers | API chính thức từ Java 24 | Không cần preview cho Gatherers ở JDK 27 |
-| Scoped Values | API chính thức từ Java 25 | Không cần preview cho Scoped Values ở JDK 27 |
-| Structured Concurrency | Vẫn là preview ở JDK 27 | Cần cấu hình preview nếu dùng API này |
-| Vector API | Vẫn là incubator ở JDK 27 | Cần làm module `jdk.incubator.vector` khả dụng |
+| Unnamed Variables and Patterns | Permanent since Java 22 | No preview needed just for this feature |
+| Foreign Function & Memory API | Permanent API since Java 22 | No preview needed for FFM; native access permission is a separate concern |
+| Stream Gatherers | Permanent API since Java 24 | No preview needed for Gatherers on JDK 27 |
+| Scoped Values | Permanent API since Java 25 | No preview needed for Scoped Values on JDK 27 |
+| Structured Concurrency | Still preview in JDK 27 | Preview configuration required if using this API |
+| Vector API | Still incubator in JDK 27 | Must make module `jdk.incubator.vector` available |
 
-Nguồn kiểm tra: [lịch sử thay đổi ngôn ngữ](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html), [java.lang.foreign](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html), [Gatherer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html), [ScopedValue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html) và [StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+Verification sources: [Java language changes history](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html), [java.lang.foreign](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html), [Gatherer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html), [ScopedValue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html), and [StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-Bảng này cho biết tính năng có cần preview ở JDK đích hay không. Nó không khẳng định mã nguồn dùng API preview cũ sẽ biên dịch nguyên vẹn bằng API hiện tại. Khi nâng cấp, vẫn cần đối chiếu chữ ký API và hành vi.
+This table indicates whether a feature requires preview in the target JDK. It does not claim that source code written against an old preview API will compile unchanged with the current API. When upgrading, still check API signatures and behavior.
 
-## 4. Quy tắc cốt lõi: preview của N phải dùng compiler và runtime N
+## 4. Core Rule: Preview of N Must Use Compiler and Runtime N
 
-Đối với mã dùng preview của Java N:
+For code using preview features of Java N:
 
-1. Dùng `javac` thuộc JDK N.
-2. Biên dịch với `--enable-preview --release N`, hoặc `--enable-preview --source N`.
-3. Dùng `java` thuộc phiên bản N và bật `--enable-preview` để chạy các class phụ thuộc preview.
+1. Use `javac` from JDK N.
+2. Compile with `--enable-preview --release N`, or `--enable-preview --source N`.
+3. Use `java` of version N with `--enable-preview` to run preview-dependent classes.
 
-Dạng lệnh khái quát, trong đó phải thay N bằng một số phiên bản cụ thể:
+General command form, where N must be replaced with a specific version number:
 
 ```text
 javac --enable-preview --release N -d out App.java
 java --enable-preview -cp out App
 ```
 
-Quy tắc này được mô tả trong [hướng dẫn Preview Features của Oracle](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html).
+This rule is described in [Oracle's Preview Features guide](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html).
 
-### 4.1. “Cùng phiên bản” có nghĩa gì?
+### 4.1. What Does “Same Version” Mean?
 
-Compiler và runtime phải cùng phiên bản tính năng Java mà preview thuộc về. Ví dụ, preview Java 22 gắn với Java 22; preview Java 27 gắn với Java 27.
+The compiler and runtime must belong to the same Java feature release that the preview belongs to. For example, Java 22 preview belongs to Java 22; Java 27 preview belongs to Java 27.
 
-Quy tắc này không yêu cầu hai công cụ có cùng một số bản vá cụ thể. Tuy vậy, để tái lập bản dựng và điều tra lỗi thuận tiện, dự án có thể chủ động cố định cả nhà cung cấp và bản cập nhật JDK trong toolchain.
+This rule does not require both tools to share the exact same patch update number. However, for build reproducibility and easier debugging, a project may intentionally pin both the JDK vendor and update version in its toolchain.
 
-Số lần preview của JEP cũng không thay thế số phiên bản Java. Ví dụ, một tính năng được giới thiệu là “Seventh Preview” trong JDK 27 vẫn dùng `--release 27`, không dùng `--release 7`.
+A JEP's preview round number also does not replace the Java version number. For instance, a feature introduced as “Seventh Preview” in JDK 27 still uses `--release 27`, not `--release 7`.
 
-### 4.2. JDK mới hơn không cung cấp chế độ chạy preview của mọi JDK cũ
+### 4.2. Newer JDKs Do Not Provide Preview Execution Modes for Older JDKs
 
-| Artifact hoặc thao tác | Môi trường | Kết quả theo quy tắc phiên bản |
+| Artifact or Operation | Environment | Result Under Version Rules |
 | --- | --- | --- |
-| Class phụ thuộc preview Java 22 | Java 22, bật preview | Đáp ứng điều kiện phiên bản và preview |
-| Class phụ thuộc preview Java 22 | Java 22, không bật preview | Bị từ chối khi nạp class đó |
-| Class phụ thuộc preview Java 22 | Java 27, bật preview | Vẫn bị từ chối vì khác phiên bản |
-| Biên dịch preview Java 22 | `javac` 27 với `--release 22 --enable-preview` | Không được hỗ trợ |
-| Class phụ thuộc preview Java 27 | Java 27, bật preview | Đáp ứng điều kiện phiên bản và preview |
+| Java 22 preview-dependent class | Java 22, preview enabled | Satisfies version and preview conditions |
+| Java 22 preview-dependent class | Java 22, preview disabled | Rejected when loading that class |
+| Java 22 preview-dependent class | Java 27, preview enabled | Still rejected due to version mismatch |
+| Compiling Java 22 preview | `javac` 27 with `--release 22 --enable-preview` | Not supported |
+| Java 27 preview-dependent class | Java 27, preview enabled | Satisfies version and preview conditions |
 
-“Đáp ứng điều kiện” ở đây không loại trừ lỗi độc lập như thiếu thư viện, sai module path hoặc lỗi nghiệp vụ.
+“Satisfies conditions” here does not rule out independent failures such as missing libraries, incorrect module paths, or business logic bugs.
 
-Khi chuyển từ một bản preview cũ sang JDK mới, cần biên dịch lại mã nguồn cho JDK đích. Đổi runtime và thêm cờ không chuyển đổi artifact preview cũ thành artifact mới.
+When moving from an older preview to a newer JDK, you must recompile the source code for the target JDK. Switching runtimes and adding flags does not convert old preview artifacts into new ones.
 
-## 5. Ví dụ preview hiện hành: Structured Concurrency trên JDK 27
+## 5. Current Preview Example: Structured Concurrency on JDK 27
 
-Đoạn mã dùng API preview hiện hành của JDK 27. Nó minh họa cách cấu hình compiler/runtime, không phải chữ ký API của bản preview Java 22.
+The snippet uses the current JDK 27 preview API. It illustrates compiler/runtime configuration, not the API signature of the Java 22 preview.
 
-Tệp `PreviewDemo.java`:
+File `PreviewDemo.java`:
 
 ```java
 import java.util.concurrent.StructuredTaskScope;
@@ -104,100 +104,100 @@ public class PreviewDemo {
 }
 ```
 
-Với `javac` và `java` đều thuộc JDK 27:
+With both `javac` and `java` from JDK 27:
 
 ```shell
 javac --enable-preview --release 27 -Xlint:preview -encoding UTF-8 -d out-preview PreviewDemo.java
 java --enable-preview -cp out-preview PreviewDemo
 ```
 
-Kết quả nghiệp vụ dự kiến:
+Expected business output:
 
 ```text
 135
 ```
 
-`-Xlint:preview` yêu cầu compiler hiển thị thông tin sử dụng preview. Đây là tùy chọn chẩn đoán; cờ cho phép sử dụng tính năng là `--enable-preview`.
+`-Xlint:preview` tells the compiler to report preview usage warnings/notes. It is a diagnostic option; the flag that permits using the feature is `--enable-preview`.
 
-Ví dụ cố ý dùng chữ ký `public static void main(String[] args)` quen thuộc để phần cần bật preview được tập trung vào API `StructuredTaskScope`.
+The example intentionally uses the familiar `public static void main(String[] args)` signature so that the part requiring preview is focused on the `StructuredTaskScope` API.
 
-Những thay đổi để quan sát cơ chế:
+Variations to observe the mechanism:
 
-- Bỏ `--enable-preview` khỏi lệnh biên dịch: compiler từ chối các tham chiếu API preview thông thường.
-- Biên dịch thành công nhưng bỏ cờ khỏi lệnh chạy: runtime từ chối nạp class phụ thuộc preview.
-- Giữ cờ nhưng chạy artifact bằng Java khác phiên bản: cờ không khắc phục được sai phiên bản.
+- Omit `--enable-preview` from the compile command: the compiler rejects normal preview API references.
+- Compile successfully but omit the flag from the run command: the runtime refuses to load the preview-dependent class.
+- Keep the flag but run the artifact with a different Java version: the flag cannot overcome a version mismatch.
 
-Quy tắc cho API preview thông thường và ngoại lệ dành cho một số API preview phản chiếu được quy định trong [JLS §1.5.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-1.html#jls-1.5.1). Không nên suy rộng rằng mọi API có nhãn preview đều có cách xử lý cảnh báo hoàn toàn giống nhau; hãy kiểm tra tài liệu của API đang dùng.
+Rules for ordinary preview APIs and exceptions for certain reflective preview APIs are specified in [JLS §1.5.1](https://docs.oracle.com/javase/specs/jls/se27/html/jls-1.html#jls-1.5.1). Do not generalize that every preview-labeled API handles warnings identically; check the documentation of the API you use.
 
-## 6. Vì sao class preview không chạy trên JDK mới hơn?
+## 6. Why Do Preview Classes Fail to Run on Newer JDKs?
 
-Class file lưu phiên bản định dạng qua hai trường `major_version` và `minor_version`. Với các phiên bản Java đang xét, minor `65535` biểu thị class phụ thuộc preview.
+A class file stores its format version in two fields: `major_version` and `minor_version`. For the Java versions considered here, minor `65535` marks a preview-dependent class.
 
-Ví dụ Java 22:
+Java 22 example:
 
-| Loại class file | Major | Minor |
+| Class File Type | Major | Minor |
 | --- | --- | --- |
-| Class thông thường nhắm Java 22 | 66 | 0 |
-| Class phụ thuộc preview Java 22 | 66 | 65535 |
+| Normal class targeting Java 22 | 66 | 0 |
+| Java 22 preview-dependent class | 66 | 65535 |
 
-JVM Java 22 chỉ cho phép nạp dạng `66.65535` khi preview được bật. Chi tiết định dạng được quy định tại [JVMS Java 22 §4.1](https://docs.oracle.com/javase/specs/jvms/se22/html/jvms-4.html#jvms-4.1).
+A Java 22 JVM allows loading `66.65535` only when preview is enabled. Format details are specified in [JVMS Java 22 §4.1](https://docs.oracle.com/javase/specs/jvms/se22/html/jvms-4.html#jvms-4.1).
 
-Với Java 27, major là 71. JVM Java 27 có thể chấp nhận `71.65535` khi bật preview, nhưng không được nạp class có dấu preview thuộc phiên bản trước, chẳng hạn `66.65535`. Xem [JVMS Java 27 §4.1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1).
+In Java 27, the major version is 71. A Java 27 JVM can accept `71.65535` when preview is enabled, but must not load classes marked as preview from an earlier version, such as `66.65535`. See [JVMS Java 27 §4.1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1).
 
-Có thể quan sát class của ví dụ bằng công cụ cùng JDK:
+You can inspect the example class with the tool from the same JDK:
 
 ```shell
 javap -verbose -classpath out-preview PreviewDemo
 ```
 
-Trong kết quả, tìm các trường phiên bản. Với class ví dụ được biên dịch bằng JDK 27 và có phụ thuộc preview, các giá trị cần quan sát là:
+In the output, locate the version fields. For the example class compiled with JDK 27 and depending on preview, the values to observe are:
 
 ```text
 minor version: 65535
 major version: 71
 ```
 
-Không phải mọi class được biên dịch trong một lần chạy `javac --enable-preview` đều nhất thiết mang dấu preview. Cờ cho phép compiler xử lý preview; dấu trong artifact phụ thuộc vào class được sinh ra và các quy tắc đánh dấu.
+Not every class compiled during a `javac --enable-preview` run necessarily carries the preview marker. The flag permits the compiler to process preview features; whether a generated artifact carries the marker depends on the generated class and the marking rules.
 
-Việc tính năng về sau trở thành chính thức cũng không sửa lại bytecode cũ. Artifact cũ vẫn giữ dấu preview của lần biên dịch trước và phải được biên dịch lại nếu chuyển sang runtime mới.
+A feature later becoming permanent also does not rewrite old bytecode. Old artifacts still carry the preview marker from the previous compilation and must be recompiled when moving to a new runtime.
 
-## 7. Phân biệt --release, --source và --target
+## 7. Distinguishing --release, --source, and --target
 
-Ba tùy chọn này không có cùng mục đích:
+These three options do not serve the same purpose:
 
-| Tùy chọn | Vai trò chính |
+| Option | Primary Role |
 | --- | --- |
-| `--source N` | Chọn quy tắc ngôn ngữ ở mức nguồn N |
-| `--target N` | Chọn phiên bản định dạng class file đầu ra |
-| `--release N` | Chọn mức ngôn ngữ, mục tiêu class file và tập API nền tảng tương ứng N |
+| `--source N` | Selects language rules at source level N |
+| `--target N` | Selects the output class file format version |
+| `--release N` | Selects language level, class file target, and corresponding platform API set for N |
 
-Với mã Java thông thường cần nhắm một phiên bản trước mà compiler hỗ trợ, `--release` giúp tránh việc vô tình gọi API nền tảng mới hơn runtime đích.
+For regular Java code that must target an earlier version supported by the compiler, `--release` prevents accidentally calling platform APIs newer than the target runtime.
 
-Ví dụ sau chỉ dành cho mã **không dùng preview**:
+The following example applies **only to non-preview code**:
 
 ```shell
 javac --release 22 -d out-java22 App.java
 ```
 
-Một compiler hiện đại có hỗ trợ release 22 có thể biên dịch mã thông thường theo mức đó. Điều này không có nghĩa nó có thể biên dịch preview của Java 22.
+A modern compiler that supports release 22 can compile normal code at that level. That does not mean it can compile Java 22 preview code.
 
-Lệnh sau không hợp lệ khi `javac` đang thuộc JDK 27:
+The following command is invalid when `javac` belongs to JDK 27:
 
 ```shell
 javac --enable-preview --release 22 App.java
 ```
 
-Không thể dùng `--source 22` hay `--target 22` để vượt qua giới hạn preview theo phiên bản. Cũng không được kết hợp `--release` với `--source` hoặc `--target` trong cùng lệnh.
+Neither `--source 22` nor `--target 22` can bypass the per-version preview restriction. You also cannot combine `--release` with `--source` or `--target` in the same invocation.
 
-Các vai trò và giới hạn kết hợp tùy chọn được ghi trong [tài liệu javac JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html#standard-options). Với bản dựng Java 22 cần tái lập, hãy dùng [javac của chính JDK 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/javac.html).
+Option roles and combination restrictions are documented in [JDK 27 javac documentation](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html#standard-options). For Java 22 builds that must be reproduced, use [JDK 22's own javac](https://docs.oracle.com/en/java/javase/22/docs/specs/man/javac.html).
 
-Lưu ý rằng `--release` kiểm soát API nền tảng; nó không tự bảo đảm mọi dependency bên thứ ba đều phù hợp với runtime đích.
+Note that `--release` governs platform APIs; it does not by itself guarantee that all third-party dependencies are compatible with the target runtime.
 
-## 8. Incubator qua ví dụ Vector API
+## 8. Incubator via the Vector API Example
 
-### 8.1. Ứng dụng chạy trên class path
+### 8.1. Application Running on the Class Path
 
-Tệp `VectorDemo.java`:
+File `VectorDemo.java`:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -215,39 +215,39 @@ public class VectorDemo {
 }
 ```
 
-Với JDK 27 có module `jdk.incubator.vector`:
+With JDK 27 providing module `jdk.incubator.vector`:
 
 ```shell
 javac --add-modules jdk.incubator.vector -d out-vector VectorDemo.java
 java --add-modules jdk.incubator.vector -cp out-vector VectorDemo
 ```
 
-Giá trị nghiệp vụ dự kiến là `7`. JDK có thể đồng thời in thông báo về việc dùng module incubator.
+The expected business value is `7`. The JDK may simultaneously print a notice about using an incubator module.
 
-Ở đây, `--add-modules` làm module trở thành một phần của đồ thị module được giải quyết. Ví dụ không dùng preview ngôn ngữ hay API preview riêng nào, nên không cần thêm `--enable-preview`.
+Here, `--add-modules` makes the module part of the resolved module graph. The example uses no preview language features or separate preview APIs, so `--enable-preview` is not needed.
 
-Các thao tác vector được dùng ở trên có trong [API IntVector JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html). Mục tiêu của ví dụ là cấu hình module; nó không phải phép đo hiệu năng SIMD.
+The vector operations above are in the [JDK 27 IntVector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html). The example focuses on module configuration; it is not a SIMD performance benchmark.
 
-### 8.2. Có trong JDK chưa đồng nghĩa đã được đưa vào đồ thị module
+### 8.2. Present in the JDK Does Not Mean Added to the Module Graph
 
-Có thể kiểm tra runtime có chứa module bằng:
+You can check whether the runtime contains the module with:
 
 ```shell
 java --list-modules
 ```
 
-Sau đó tìm `jdk.incubator.vector` trong danh sách.
+Then look for `jdk.incubator.vector` in the list.
 
-Hai tình huống cần phân biệt:
+Distinguish two situations:
 
-- Module có mặt trong runtime nhưng chưa được giải quyết cho ứng dụng: cần cấu hình đồ thị module.
-- Module không có trong runtime, chẳng hạn runtime tùy biến đã lược bỏ nó: chỉ thêm `--add-modules` không thể tạo ra module đang thiếu.
+- The module is present in the runtime but not yet resolved for the application: configure the module graph.
+- The module is absent from the runtime, such as a custom runtime that omitted it: adding `--add-modules` alone cannot create a missing module.
 
-Một câu lệnh `import` chỉ giúp mã nguồn tham chiếu tên kiểu. Nó không thay thế cấu hình module.
+An `import` statement only lets source code reference type names. It does not replace module configuration.
 
-### 8.3. Ứng dụng JPMS có module-info.java
+### 8.3. JPMS Application with module-info.java
 
-Nếu ứng dụng là named module, có thể khai báo phụ thuộc trực tiếp:
+If the application is a named module, it can declare the dependency directly:
 
 ```java
 module demo.vector {
@@ -255,7 +255,7 @@ module demo.vector {
 }
 ```
 
-Cấu trúc nguồn minh họa:
+Illustrative source layout:
 
 ```text
 src/
@@ -266,28 +266,28 @@ src/
         VectorDemo.java
 ```
 
-Trong trường hợp này, thêm khai báo sau vào đầu `VectorDemo.java` của ví dụ:
+In this case, add the following declaration to the top of the example's `VectorDemo.java`:
 
 ```java
 package demo.vector;
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --module-source-path src -d out-module -m demo.vector
 java --module-path out-module -m demo.vector/demo.vector.VectorDemo
 ```
 
-Vì module gốc `demo.vector` khai báo `requires jdk.incubator.vector`, phụ thuộc được giải quyết thông qua khai báo đó; không cần lặp lại `--add-modules jdk.incubator.vector` trong đúng cấu hình minh họa này.
+Because root module `demo.vector` declares `requires jdk.incubator.vector`, the dependency is resolved through that declaration; you do not need to repeat `--add-modules jdk.incubator.vector` in this exact configuration.
 
-Cơ chế module path, root module và `--add-modules` được mô tả trong [tài liệu lệnh java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) và [phần cấu hình module của javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html#configuring-the-module-system).
+Module paths, root modules, and `--add-modules` are described in [the java command documentation](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) and [javac's module system configuration](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html#configuring-the-module-system).
 
-## 9. Khi ứng dụng đồng thời dùng preview và incubator
+## 9. When an Application Uses Both Preview and Incubator
 
-Một ứng dụng có thể dùng Structured Concurrency để điều phối tác vụ, còn từng tác vụ sử dụng Vector API. Khi đó phải thỏa cả điều kiện preview và điều kiện module.
+An application may use Structured Concurrency to coordinate tasks while individual tasks use the Vector API. Then both the preview requirement and the module requirement must be satisfied.
 
-Tệp `MixedDemo.java`, dùng API của JDK 27:
+File `MixedDemo.java`, using JDK 27 APIs:
 
 ```java
 import java.util.concurrent.StructuredTaskScope;
@@ -312,59 +312,59 @@ public class MixedDemo {
 }
 ```
 
-Với compiler và runtime đều thuộc JDK 27:
+With both compiler and runtime from JDK 27:
 
 ```shell
 javac --enable-preview --source 27 --add-modules jdk.incubator.vector -d out-mixed MixedDemo.java
 java --enable-preview --add-modules jdk.incubator.vector -cp out-mixed MixedDemo
 ```
 
-Lệnh biên dịch này dùng `--source 27` để chọn mức nguồn preview hiện tại, cùng API từ JDK 27 đang dùng. Kết quả nghiệp vụ dự kiến là `7`.
+This compile command uses `--source 27` to select the current preview source level matching the JDK 27 APIs in use. The expected business output is `7`.
 
-| Nếu thiếu | Vấn đề còn lại |
+| If Missing | Remaining Issue |
 | --- | --- |
-| Cờ preview khi biên dịch | Tham chiếu API preview bị từ chối |
-| Cờ preview khi chạy | Class có phụ thuộc preview không được nạp |
-| Module Vector khi biên dịch | Kiểu `IntVector` không khả dụng cho việc biên dịch |
-| Module Vector khi chạy | Module/API cần thiết không khả dụng cho ứng dụng |
-| Đúng phiên bản runtime | Preview vẫn bị từ chối dù các cờ còn lại có mặt |
+| Preview flag at compile time | Preview API references are rejected |
+| Preview flag at runtime | Preview-dependent classes fail to load |
+| Vector module at compile time | Type `IntVector` is unavailable for compilation |
+| Vector module at runtime | Required module/API is unavailable to the application |
+| Matching runtime version | Preview is still rejected even if other flags are present |
 
-Không nên bật cả hai cơ chế cho mọi ứng dụng. Hãy lấy danh sách tính năng và module thực sự dùng làm cơ sở cấu hình.
+Do not enable both mechanisms across every application. Base configuration on the list of features and modules actually used.
 
-## 10. Kiểm soát compiler, test JVM và runtime triển khai
+## 10. Controlling Compiler, Test JVM, and Deployment Runtime
 
-Trong dự án thực tế, “đã bật preview” cần được kiểm tra theo từng tiến trình.
+In real projects, “preview enabled” must be checked per process.
 
-| Giai đoạn | Điều cần đồng bộ |
+| Stage | What Must Align |
 | --- | --- |
-| Biên dịch mã chính | Compiler N, mức nguồn N và cờ preview nếu cần |
-| Biên dịch mã kiểm thử | Compiler/mức nguồn phù hợp; bật preview nếu mã kiểm thử tham chiếu tính năng hoặc class phụ thuộc preview |
-| Chạy kiểm thử | JVM N; bật preview nếu kiểm thử nạp class phụ thuộc preview |
-| Chạy từ IDE | JDK dự án, cấu hình ngôn ngữ và VM options của cấu hình chạy |
-| Chạy ứng dụng đóng gói | Runtime N và các tùy chọn JVM/module cần thiết |
-| Chạy trong container | JDK ở bước build, Java ở bước chạy và module có mặt trong image |
+| Compiling main code | Compiler N, source level N, and preview flag if needed |
+| Compiling test code | Matching compiler/source level; enable preview if test code references preview features or preview-dependent classes |
+| Running tests | JVM N; enable preview if tests load preview-dependent classes |
+| Running from IDE | Project JDK, language setting, and VM options of the run configuration |
+| Running packaged app | Runtime N and required JVM/module options |
+| Running in a container | JDK in build stage, Java in runtime stage, and modules present in the image |
 
-Một công cụ build có thể chạy trên một JVM nhưng dùng toolchain khác để biên dịch, rồi khởi tạo thêm JVM riêng để chạy kiểm thử. Cờ đặt cho một tiến trình không tự chuyển sang mọi tiến trình còn lại.
+A build tool may run on one JVM, use a different toolchain to compile, and spawn a separate JVM to run tests. A flag set for one process does not automatically propagate to all remaining processes.
 
-Khi điều tra lỗi, bắt đầu bằng:
+When investigating failures, begin with:
 
 ```shell
 javac --version
 java --version
 ```
 
-Hai dòng này chỉ kiểm tra công cụ được shell hiện tại tìm thấy. Với IDE, CI hoặc toolchain của công cụ build, cần xem đúng executable và phiên bản mà từng bước thực sự sử dụng.
+These two lines check only the tools found by the current shell. For IDEs, CI, or build toolchains, inspect the exact executable and version actually used by each step.
 
-### 10.1. Kiểm tra đường dẫn trên PowerShell
+### 10.1. Checking Paths in PowerShell
 
-Trên Windows, có thể xem các lệnh được tìm thấy bằng:
+On Windows, inspect discovered commands with:
 
 ```powershell
 Get-Command javac -All | Select-Object Source
 Get-Command java -All | Select-Object Source
 ```
 
-Nếu cần thử với một JDK cụ thể, gọi trực tiếp executable của bản cài đó. Ví dụ sau giả định JDK 27 đã được cài tại đường dẫn minh họa:
+To test with a specific JDK, invoke that installation's executables directly. The example below assumes JDK 27 is installed at the illustrative path:
 
 ```powershell
 $previewJdkPath = 'C:\Java\jdk-27'
@@ -376,66 +376,66 @@ $previewJdkPath = 'C:\Java\jdk-27'
 & "$previewJdkPath\bin\java.exe" --enable-preview -cp out-preview PreviewDemo
 ```
 
-Biến trên chỉ chọn đường dẫn cho các lệnh minh họa. Phải thay nó bằng vị trí cài JDK thực tế.
+The variable above only selects a path for the example commands. Replace it with the actual JDK installation location.
 
-### 10.2. Vị trí cờ khi khởi chạy
+### 10.2. Flag Placement at Launch
 
-Các tùy chọn JVM phải đứng trước tên lớp hoặc `-jar`:
+JVM options must appear before the class name or `-jar`:
 
 ```shell
 java --enable-preview -cp out-preview PreviewDemo
 java --enable-preview -jar app.jar
 ```
 
-Lệnh thứ hai giả định JAR đã có main class phù hợp và chứa các class cần chạy.
+The second command assumes the JAR already has an appropriate main class and contains the classes to run.
 
-Với lệnh sau, chuỗi `--enable-preview` nằm ở vị trí đối số ứng dụng:
+In the following command, `--enable-preview` sits in the application argument position:
 
 ```shell
 java -cp out-preview PreviewDemo --enable-preview
 ```
 
-Nó không bật preview cho JVM. Việc đưa class vào JAR cũng không thay đổi dấu preview hoặc các yêu cầu phiên bản của class đó.
+It does not enable preview for the JVM. Packaging classes into a JAR also does not alter their preview markers or version requirements.
 
-## 11. Chẩn đoán lỗi theo đúng nguyên nhân
+## 11. Diagnosing Errors by Root Cause
 
-Thông báo cụ thể có thể khác giữa các phiên bản công cụ, nhưng nên phân loại như sau:
+Exact error messages vary across tool versions, but they should be classified as follows:
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| Compiler báo preview bị tắt | Thiếu `--enable-preview` | Bật ở lệnh compiler thực sự dùng |
-| Compiler báo preview chỉ được hỗ trợ cho release hiện tại | Đang bật preview với mức nguồn khác phiên bản compiler | Dùng compiler đúng N hoặc chuyển mã sang preview/API của JDK đích |
-| Runtime báo preview chưa được bật | JVM nạp class có dấu preview nhưng thiếu cờ | Thêm cờ cho đúng tiến trình Java |
-| Runtime báo class preview thuộc phiên bản khác | Artifact preview được tạo bằng Java khác phiên bản | Biên dịch lại cho JDK đích |
-| `UnsupportedClassVersionError` với major mới hơn runtime | Compiler/target cao hơn Java đang chạy | Đồng bộ runtime và mục tiêu biên dịch |
-| Package Vector không ở trong đồ thị module | Module có mặt nhưng chưa được giải quyết | Dùng `--add-modules` hoặc `requires` phù hợp |
-| `Module ... not found` | Runtime hoặc module path thiếu module cần thiết | Kiểm tra bản JDK/runtime image và module path |
-| Build vẫn dùng class preview cũ sau nâng cấp | Output hoặc dependency cũ còn được tái sử dụng | Tạo lại artifact từ nguồn và cập nhật dependency tương ứng |
-| Build dừng khi có cảnh báo | Chính sách như `-Werror` đang áp dụng | Xác định loại cảnh báo và cấu hình chính sách có chủ đích |
+| Compiler reports preview is disabled | Missing `--enable-preview` | Enable it on the compiler command actually invoked |
+| Compiler reports preview is only supported for current release | Enabling preview with a source level different from the compiler version | Use compiler N or update code to target JDK's preview/API |
+| Runtime reports preview is not enabled | JVM loads a class with a preview marker without the flag | Add the flag to the right Java process |
+| Runtime reports preview class belongs to another version | Preview artifact was built with a different Java version | Recompile for the target JDK |
+| `UnsupportedClassVersionError` with major newer than runtime | Compiler/target is higher than the running Java | Align runtime and compilation target |
+| Vector package is not in the module graph | Module exists in runtime but is not resolved | Use `--add-modules` or appropriate `requires` |
+| `Module ... not found` | Runtime or module path lacks the required module | Check JDK/runtime image and module path |
+| Build still uses old preview classes after upgrade | Stale output or old dependency is being reused | Rebuild artifacts from source and update matching dependencies |
+| Build fails on warnings | A policy such as `-Werror` is active | Identify the warning category and configure warning policy intentionally |
 
-`-Xlint:preview` giúp nhìn rõ vị trí dùng preview. Tắt cảnh báo không thay thế việc bật tính năng, không thay đổi phiên bản class file và không tạo cam kết tương thích cho API.
+`-Xlint:preview` reveals where preview features are used. Suppressing warnings does not replace enabling the feature, change the class file version, or create compatibility guarantees for the API.
 
-Không dùng các cờ mở truy cập như `--add-exports` hoặc `--add-opens` để chữa lỗi chưa bật preview. Chúng điều chỉnh khả năng truy cập module, không thay đổi quy tắc preview theo phiên bản.
+Do not use access-opening flags such as `--add-exports` or `--add-opens` to fix missing-preview errors. They adjust module accessibility, not per-version preview rules.
 
-Khi tái lập lỗi, nên dùng thư mục đầu ra mới như các thư mục `out-preview`, `out-vector` và `out-mixed` trong bài. Cách này giúp tránh nhầm class của lần thử trước với artifact vừa biên dịch.
+When reproducing errors, use fresh output directories such as `out-preview`, `out-vector`, and `out-mixed` in this lesson. This avoids mistaking classes from a previous attempt for newly compiled artifacts.
 
-## 12. Nâng cấp một dự án đã dùng preview trong Java 22
+## 12. Upgrading a Project That Used Preview Features in Java 22
 
-Quy trình thực hành đề xuất:
+Recommended practical workflow:
 
-1. **Liệt kê nơi dùng tính năng:** tách cú pháp ngôn ngữ, API preview, module incubator và thư viện bên thứ ba.
-2. **Chọn JDK đích:** kiểm tra trạng thái và API của từng tính năng trong đúng tài liệu phiên bản đó.
-3. **Chuyển mã nguồn:** sửa chữ ký API hoặc cách gọi theo JDK đích, nếu có thay đổi.
-4. **Biên dịch lại:** tạo artifact mới bằng toolchain đã chọn; không tái sử dụng class preview của Java 22.
-5. **Đồng bộ nơi chạy:** kiểm thử, IDE, CI và môi trường triển khai cần có runtime cùng phiên bản với preview còn được dùng.
-6. **Thu gọn cờ:** giữ preview và module incubator đúng theo phụ thuộc thực tế.
-7. **Kiểm tra artifact cuối:** xác nhận class version, dependency và cách khởi chạy ứng dụng đã đóng gói.
+1. **Inventory feature usage:** separate language syntax, preview APIs, incubator modules, and third-party libraries.
+2. **Choose the target JDK:** check the status and API of each feature in that exact version's documentation.
+3. **Update source code:** adjust API signatures or call sites for the target JDK if they changed.
+4. **Recompile:** build new artifacts with the chosen toolchain; do not reuse Java 22 preview classes.
+5. **Align execution environments:** tests, IDEs, CI, and deployment environments need runtimes matching any preview features still in use.
+6. **Minimize flags:** keep preview and incubator module flags strictly aligned with actual dependencies.
+7. **Inspect final artifacts:** confirm class versions, dependencies, and launch configuration of the packaged application.
 
-Ví dụ một dự án Java 22 trước đây dùng Scoped Values và Vector API, nay chuyển sang JDK 27:
+For example, a Java 22 project that previously used Scoped Values and the Vector API, now moving to JDK 27:
 
-- Chuyển phần Scoped Values sang API hiện hành rồi biên dịch lại. Bản thân Scoped Values đã chính thức, nên không cần preview chỉ cho phần này.
-- Phần dùng Vector API vẫn phải có module `jdk.incubator.vector`.
-- Nếu dự án bổ sung hoặc vẫn sử dụng Structured Concurrency hiện hành, cần giữ cờ preview cho phần biên dịch và các JVM nạp class phụ thuộc preview.
-- Nếu không còn bất kỳ phụ thuộc preview nào khác, có thể bỏ cờ preview sau khi xác minh lại toàn bộ bản dựng.
+- Update the Scoped Values code to the current API and recompile. Scoped Values itself is permanent, so no preview flag is needed for this part alone.
+- Code using the Vector API still requires the `jdk.incubator.vector` module.
+- If the project adds or still uses current Structured Concurrency, keep the preview flag for compilation and any JVMs loading preview-dependent classes.
+- If no other preview dependencies remain, drop the preview flag after re-verifying the entire build.
 
-Điều cần lưu cùng cấu hình dự án là: phiên bản JDK đích, các tính năng còn preview, các module incubator cần thiết và tùy chọn cho từng tiến trình. Những thông tin đó giúp lần nâng cấp tiếp theo bắt đầu từ trạng thái thực tế của dự án.
+Record alongside the project configuration: the target JDK version, features still in preview, required incubator modules, and per-process options. This information lets the next upgrade start from the project's actual state.

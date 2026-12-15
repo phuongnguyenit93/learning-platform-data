@@ -1,60 +1,60 @@
-# List.replaceAll và biến đổi tại chỗ trong Java
+# List.replaceAll and In-Place Transformation in Java
 
-**Chủ đề:** Java 8 → Collection → List.replaceAll và biến đổi tại chỗ.
+**Topic:** Java 8 → Collection → List.replaceAll and in-place transformation.
 
-Khi có một danh sách tên, điểm số, mã hàng hoặc đối tượng nghiệp vụ, đôi khi ta muốn **thay giá trị của từng phần tử ngay trong danh sách hiện có**, không tạo một danh sách kết quả mới. Từ Java 8, giao diện **java.util.List<E>** có phương thức **replaceAll(UnaryOperator<E>)** để thực hiện công việc này.
+When you have a list of names, scores, item codes, or business objects, sometimes you want to **replace each element's value directly in the existing list**, without creating a new result list. Since Java 8, the **java.util.List<E>** interface has provided the **replaceAll(UnaryOperator<E>)** method to accomplish this.
 
-Điểm quan trọng nhất: **List.replaceAll biến đổi chính List đang được gọi**, bằng cách thay phần tử ở từng vị trí bằng kết quả của một hàm. Nó **không tạo hay trả về List mới**, không phải **Stream.map(...)**, và không có nghĩa là một đối tượng đang nằm trong List tự thay đổi nội dung bên trong.
+The most important point: **List.replaceAll mutates the very List it is called on**, by replacing the element at each position with the result of a function. It **does not create or return a new List**, is not **Stream.map(...)**, and does not mean an object sitting inside the List mutates its own internal contents.
 
-Các API được trình bày vẫn áp dụng trong Java hiện đại. Mã chạy độc lập ưu tiên **Java 17+**. Trong ví dụ có sử dụng **List.of(...)** (Java 9+), **Stream.toList()** (Java 16+) và **record** (Java 16+); đây là cú pháp phụ trợ hiện đại, không phải phần của Java 8 ban đầu.
+The APIs presented remain applicable in modern Java. Standalone runnable code favors **Java 17+**. The examples use **List.of(...)** (Java 9+), **Stream.toList()** (Java 16+), and **record** (Java 16+); these are modern auxiliary syntax, not part of original Java 8.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác chữ ký **List.replaceAll(UnaryOperator<E>)** và ý nghĩa của "biến đổi tại chỗ" (in-place).
-2. Dùng lambda hoặc method reference để chuẩn hóa chuỗi, cập nhật giá trị số và thay đối tượng bằng phiên bản mới.
-3. Phân biệt thay phần tử trong **List** với thay đổi trạng thái **bên trong đối tượng** được List giữ tham chiếu.
-4. Hiểu khác biệt giữa **List.replaceAll(...)**, **Stream.map(...).toList()**, **Collections.replaceAll(...)**, **List.set(...)**, **sort(...)** và **removeIf(...)**.
-5. Biết những triển khai List nào hỗ trợ thay phần tử, đặc biệt **ArrayList**, **LinkedList**, **Arrays.asList**, **List.of** và **subList**.
-6. Tránh các lỗi với **null**, exception giữa chừng, list unmodifiable, tác dụng phụ trong operator và xử lý đồng thời.
+1. Explain accurately the signature **List.replaceAll(UnaryOperator<E>)** and the meaning of "in-place transformation".
+2. Use lambdas or method references to normalize strings, update numeric values, and replace objects with new versions.
+3. Distinguish replacing an element in a **List** from mutating the state **inside an object** whose reference the List holds.
+4. Understand the differences among **List.replaceAll(...)**, **Stream.map(...).toList()**, **Collections.replaceAll(...)**, **List.set(...)**, **sort(...)**, and **removeIf(...)**.
+5. Know which List implementations support element replacement, especially **ArrayList**, **LinkedList**, **Arrays.asList**, **List.of**, and **subList**.
+6. Avoid errors with **null**, mid-execution exceptions, unmodifiable lists, side effects in the operator, and concurrent processing.
 
-## 2. Chữ ký API và cơ chế cơ bản
+## 2. API Signature and Core Mechanism
 
-Phương thức được khai báo trên giao diện List:
+The method is declared on the List interface:
 
 ~~~java
 default void replaceAll(UnaryOperator<E> operator)
 ~~~
 
-Đây là **chữ ký API minh họa**, không phải một chương trình Java độc lập. **UnaryOperator<E>** thuộc **java.util.function** và là trường hợp chuyên biệt của **Function<E, E>**: nhận một giá trị kiểu E và trả một giá trị **cũng có kiểu E**.
+This is an **illustrative API signature**, not a standalone Java program. **UnaryOperator<E>** belongs to **java.util.function** and is a specialized case of **Function<E, E>**: it accepts a value of type E and returns a value **also of type E**.
 
-Hình thức logic:
+Logical view:
 
 ~~~text
-List<E> ban đầu:
-vị trí:   0      1      2
-giá trị:  A      B      C
+Initial List<E>:
+index:    0      1      2
+value:    A      B      C
 
 operator: E -> E
 
-List<E> sau replaceAll:
-vị trí:   0        1        2
-giá trị:  f(A)     f(B)     f(C)
+List<E> after replaceAll:
+index:    0        1        2
+value:    f(A)     f(B)     f(C)
 
-Vẫn là chính đối tượng List ban đầu.
+Still the exact same original List object.
 ~~~
 
-Các đặc điểm:
+Characteristics:
 
-- **Trả về void**: không thể viết **List<E> result = list.replaceAll(...)**.
-- **Không thêm/bớt phần tử** theo hợp đồng thay thế thông thường: số phần tử và vị trí chỉ số không đổi, còn **giá trị tại mỗi vị trí** được thay bằng kết quả operator.
-- **Áp dụng lên từng phần tử**, không chỉ những giá trị bằng một giá trị cũ cụ thể.
-- **Kiểu phần tử không thay đổi ở cấp generic E**: ví dụ List<String> không thể trực tiếp thay thành List<Integer> bằng replaceAll.
-- **Tác động thấy được qua các tham chiếu cùng trỏ tới List** vì List được sửa tại chỗ.
-- **Không đảm bảo hoạt động trên mọi List**: thay thế phần tử là optional operation của List; một số triển khai unmodifiable/fixed-rule có thể ném ngoại lệ.
+- **Returns void**: you cannot write **List<E> result = list.replaceAll(...)**.
+- **Does not add/remove elements** under the normal replacement contract: the element count and index positions do not change, while the **value at each position** is replaced by the operator result.
+- **Applies to every element**, not only values equal to a specific old value.
+- **Element type does not change at the generic E level**: for example, a List<String> cannot be directly turned into a List<Integer> using replaceAll.
+- **Effects are visible through all references pointing to the same List** because the List is modified in place.
+- **Not guaranteed to work on every List**: replacing elements is an optional operation of List; some unmodifiable/fixed-rule implementations may throw an exception.
 
-Một ví dụ ngắn (minh họa, cần import List và ArrayList):
+A short example (illustrative; requires importing List and ArrayList):
 
 ~~~java
 List<Integer> scores = new ArrayList<>(List.of(5, 10, 15));
@@ -63,11 +63,11 @@ scores.replaceAll(score -> score * 2);
 // scores == [10, 20, 30]
 ~~~
 
-**Hàm score -> score * 2** nhận từng giá trị kiểu Integer và trả Integer mới (thông qua unboxing/boxing của phép toán số). List đang giữ ba phần tử; sau replaceAll vẫn giữ ba vị trí đó.
+**The function score -> score * 2** accepts each Integer value and returns a new Integer (via unboxing/boxing of arithmetic). The List holds three elements; after replaceAll, it still holds those three positions.
 
-### 2.1. Default implementation của List
+### 2.1. Default Implementation of List
 
-Theo hợp đồng API hiện hành, cách cài đặt mặc định tương đương với việc lấy **ListIterator** và thực hiện **set** ở từng vị trí:
+According to the current API contract, the default implementation is equivalent to obtaining a **ListIterator** and calling **set** at each position:
 
 ~~~java
 ListIterator<E> iterator = list.listIterator();
@@ -77,22 +77,22 @@ while (iterator.hasNext()) {
 }
 ~~~
 
-Đây là **mã minh họa bằng các kiểu generic**, cần có biến **list** và kiểu **E** để biên dịch; không phải đoạn mã được phép chép nguyên vào một class thông thường.
+This is **illustrative code using generic types**, requiring a **list** variable and type **E** to compile; it is not code meant to be copied verbatim into a regular class.
 
-Cơ chế ý niệm là:
+The conceptual flow is:
 
-1. **next()** đọc phần tử hiện tại.
-2. **operator.apply(value)** tính giá trị thay thế.
-3. **iterator.set(replacement)** ghi giá trị đó tại vị trí vừa đọc.
-4. Tiếp tục cho tới hết phần tử.
+1. **next()** reads the current element.
+2. **operator.apply(value)** computes the replacement value.
+3. **iterator.set(replacement)** writes that value at the position just read.
+4. Continues until all elements are processed.
 
-Nếu ListIterator của một List **không hỗ trợ set(...)**, default implementation có thể ném **UnsupportedOperationException** khi cần thay phần tử đầu tiên. Một số lớp, như **ArrayList**, có thể override replaceAll để tối ưu; không nên suy luận chi tiết quản lý iterator hoặc các hiệu ứng ngoài hợp đồng từ mã mặc định cho mọi implementation.
+If a List's ListIterator **does not support set(...)**, the default implementation may throw **UnsupportedOperationException** when it needs to replace the first element. Some classes, such as **ArrayList**, may override replaceAll for optimization; do not infer iterator management details or non-contractual effects from the default code for all implementations.
 
-**Không nhầm replaceAll với một transaction:** API không cung cấp commit/rollback tự động nếu operator hoặc thao tác set gặp lỗi giữa chừng.
+**Do not confuse replaceAll with a transaction:** the API does not provide automatic commit/rollback if the operator or set operation fails partway through.
 
-## 3. Ví dụ hoàn chỉnh: đổi số, chuẩn hóa chuỗi và so với Stream.map
+## 3. Complete Example: Transforming Numbers, Normalizing Strings, and Comparing with Stream.map
 
-Lưu vào **ListReplaceAllDemo.java**:
+Save as **ListReplaceAllDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -137,14 +137,14 @@ public class ListReplaceAllDemo {
 }
 ~~~
 
-Biên dịch và chạy với Java 17+:
+Compile and run with Java 17+:
 
 ~~~bash
 javac -encoding UTF-8 ListReplaceAllDemo.java
 java ListReplaceAllDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 numbers=[2, 4, 6]
@@ -155,21 +155,21 @@ source=[a, b]
 mapped=[a!, b!]
 ~~~
 
-Giải thích:
+Explanation:
 
-- **numbers.replaceAll(...)** thay ba phần tử tại các vị trí hiện có. **alias == numbers** là true vì hai biến trỏ đến cùng đối tượng List.
-- **Math.multiplyExact** phát hiện tràn phép nhân kiểu nguyên thay vì im lặng tạo giá trị sai. Trong dữ liệu ví dụ không xảy ra tràn.
-- **names.replaceAll(...)** bỏ khoảng trắng hai đầu và chuyển chữ hoa. **Locale.ROOT** làm rõ quy tắc chuyển chữ hoa độc lập với locale mặc định của môi trường; lựa chọn locale thực tế còn tùy ngôn ngữ/nghiệp vụ.
-- **source.stream().map(...).toList()** xây dựng một danh sách kết quả riêng. **source** không bị replaceAll và vẫn là **[a, b]**.
-- **Stream.toList()** trả List không cho phép sửa. Nếu muốn một List kết quả có thể cập nhật tiếp, dùng **new ArrayList<>(source.stream().map(...).toList())** hoặc collector phù hợp.
+- **numbers.replaceAll(...)** replaces the three elements at their existing positions. **alias == numbers** is true because both variables point to the same List object.
+- **Math.multiplyExact** detects integer multiplication overflow instead of silently producing an incorrect value. No overflow occurs in the sample data.
+- **names.replaceAll(...)** trims leading/trailing whitespace and converts to uppercase. **Locale.ROOT** makes uppercase conversion independent of the environment's default locale; the actual locale choice depends on language/business requirements.
+- **source.stream().map(...).toList()** builds a separate result list. **source** is not modified by replaceAll and remains **[a, b]**.
+- **Stream.toList()** returns an unmodifiable List. If you want a result List that can be updated further, use **new ArrayList<>(source.stream().map(...).toList())** or a suitable collector.
 
-**Nhắc lại:** cách Stream ở đây không sửa source vì lambda **s -> s + "!"** không có tác dụng phụ. Nếu viết lambda có chủ ý sửa đối tượng bên trong, Stream API không tự ngăn các tác dụng phụ đó; hãy giữ mapper thuần khi mục đích là tạo dữ liệu kết quả mới.
+**Reminder:** the Stream approach here does not mutate source because the lambda **s -> s + "!"** has no side effects. If you write a lambda that intentionally mutates internal object state, the Stream API does not prevent those side effects; keep mappers pure when the goal is producing new result data.
 
-## 4. In-place thay phần tử, không nhất thiết sửa chính đối tượng phần tử
+## 4. In-Place Replaces Elements, Not Necessarily Mutating the Element Object Itself
 
-Danh sách của Java lưu **tham chiếu đến đối tượng** đối với kiểu tham chiếu. **replaceAll** thay giá trị/tham chiếu ở từng vị trí của List; nếu operator **trả về một đối tượng mới**, phần tử List trỏ sang đối tượng mới. **Đối tượng cũ không tự bị sửa**.
+Java lists store **object references** for reference types. **replaceAll** replaces the value/reference at each position in the List; if the operator **returns a new object**, the List element points to the new object. **The old object is not automatically mutated.**
 
-Ví dụ:
+Example:
 
 ~~~java
 record Item(String sku, long cents) {}
@@ -188,30 +188,30 @@ items.replaceAll(item ->
 // old.cents() == 1000
 ~~~
 
-Đây là **đoạn minh họa**: cần import **List**, **ArrayList** và khai báo record **Item** trong một vị trí hợp lệ (Java 17+). **record Item** bất biến về các trường, vì vậy tạo bản ghi mới là cách biểu đạt rõ ràng của phép biến đổi. Biến **old** vẫn trỏ đến bản ghi ban đầu.
+This is an **illustrative snippet**: it requires importing **List**, **ArrayList**, and declaring the **Item** record in a valid location (Java 17+). **record Item** has immutable fields, so creating a new record is a clear way to express the transformation. The **old** variable still points to the original record.
 
-Nếu một phần tử là **đối tượng mutable** và operator thay đổi trực tiếp trạng thái của nó rồi trả lại chính nó, thì tác dụng phụ sẽ hiện diện cả ở những nơi khác đang giữ tham chiếu tới đối tượng ấy. Đó là **mutation bên trong phần tử**, khác với **thay tham chiếu của phần tử trong List**.
+If an element is a **mutable object** and the operator mutates its state directly and then returns the same object, the side effect will also be visible elsewhere holding a reference to that object. That is **internal element mutation**, which differs from **replacing the element reference in the List**.
 
-Ví dụ ý niệm:
+Conceptual example:
 
 ~~~java
-// Không khuyến khích trộn các tác dụng phụ khó kiểm soát.
-// Giả sử Person là một lớp mutable có setName và getName.
+// Discouraged: mixing hard-to-control side effects.
+// Suppose Person is a mutable class with setName and getName.
 people.replaceAll(person -> {
     person.setName(person.getName().trim());
     return person;
 });
 ~~~
 
-Đoạn này **không độc lập** vì kiểu Person và biến people chưa được khai báo. Nó hoạt động bằng cách **sửa đối tượng Person**, chứ không phải tạo Person mới. Nếu đối tượng Person được chia sẻ với module khác, nơi đó cũng có thể thấy tên đã bị đổi.
+This snippet is **not standalone** because the Person type and people variable are not declared. It works by **mutating the Person object**, rather than creating a new Person. If the Person object is shared with another module, that module can also see the renamed value.
 
-**Ưu tiên operator thuần** (nhận giá trị, trả giá trị mới theo quy tắc rõ ràng), đặc biệt khi dữ liệu được chia sẻ. Trên đối tượng record/immutable, replaceAll với constructor hoặc phương thức tạo bản sao rõ nghĩa hơn tác dụng phụ lên object cũ.
+**Prefer pure operators** (taking a value and returning a new value by clear rules), especially when data is shared. For record/immutable objects, replaceAll with a constructor or copy method is clearer than side effects on the old object.
 
-## 5. Ví dụ nghiệp vụ: thay record tại từng vị trí
+## 5. Business Example: Replacing Records at Each Position
 
-Giả sử danh sách bảng giá cần điều chỉnh giá cent bằng hệ số 2. Chọn một List có thể thay phần tử, dùng **record** để tránh sửa trạng thái nội bộ và dùng **Math.multiplyExact** để phát hiện tràn kiểu long.
+Suppose a price list needs its cent prices scaled by a factor of 2. Choose a List that supports element replacement, use a **record** to avoid mutating internal state, and use **Math.multiplyExact** to detect long overflow.
 
-Lưu vào **PriceUpdateDemo.java**:
+Save as **PriceUpdateDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -253,34 +253,34 @@ lines=[Line[sku=A, cents=2000], Line[sku=B, cents=5000]]
 oldFirst=Line[sku=A, cents=1000]
 ~~~
 
-**Điểm cần lưu ý khi ứng dụng thực tế:**
+**Notes for real-world application:**
 
-1. **replaceAll** cập nhật đúng **hai phần tử List**; không làm thay đổi các bản ghi Line cũ đang được nơi khác giữ tham chiếu.
-2. Đơn vị tiền đã chọn là **cent**, tránh sai số nhị phân của double khi thao tác tiền có đơn vị nhỏ nhất cố định.
-3. **Math.multiplyExact** kiểm tra overflow của từng phép tính. Nếu giữa chừng xảy ra lỗi, **replaceAll không có cơ chế rollback toàn bộ List**; cần thiết kế bước validate hoặc tính trước khi yêu cầu cập nhật phải toàn phần.
-4. **record** chỉ đảm bảo các component reference không bị gán lại sau khi xây dựng, không tự biến các đối tượng mutable bên trong record thành immutable. Ở ví dụ này các component là String và long nên phù hợp.
-5. Nếu giá thực tế cần thuế, tỷ giá hoặc quy tắc làm tròn phức tạp, cần mô hình dữ liệu phù hợp như BigDecimal và quy tắc nghiệp vụ riêng. **replaceAll** chỉ là cơ chế thay phần tử, không phải một hệ thống tính giá hoàn chỉnh.
+1. **replaceAll** updates exactly **two List elements**; it does not alter the old Line records still referenced elsewhere.
+2. The currency unit chosen is **cents**, avoiding binary floating-point rounding errors of double when dealing with fixed-smallest-unit money.
+3. **Math.multiplyExact** checks overflow for each calculation. If an error occurs midway, **replaceAll has no mechanism to roll back the entire List**; design a validation or precomputation step when updates must be all-or-nothing.
+4. **record** only ensures component references are not reassigned after construction; it does not automatically make mutable objects inside a record immutable. In this example, components are String and long, so it is appropriate.
+5. If real pricing requires taxes, exchange rates, or complex rounding rules, use a suitable data model such as BigDecimal and dedicated business rules. **replaceAll** is only an element replacement mechanism, not a complete pricing engine.
 
-## 6. List nào hỗ trợ replaceAll?
+## 6. Which Lists Support replaceAll?
 
-**replaceAll là optional operation của List**. Khả năng thay phần tử phụ thuộc implementation, không chỉ phụ thuộc kiểu khai báo **List<E>**.
+**replaceAll is an optional operation of List.** Whether elements can be replaced depends on the implementation, not merely the declared type **List<E>**.
 
-| Nguồn tạo List | Có thể thay phần tử với replaceAll? | Lưu ý |
+| List Creation Source | Can Replace Elements with replaceAll? | Notes |
 |---|---|---|
-| **new ArrayList<>(...)** | Có | Có thể thêm/xóa và thay phần tử; không đồng nghĩa an toàn đồng thời |
-| **new LinkedList<>(...)** | Có | ListIterator hỗ trợ thay phần tử |
-| **Arrays.asList(array)** | Có | **Kích thước cố định**, backed by array; thay phần tử phản ánh ở mảng |
-| **List.of(...)** | Không | List unmodifiable; thao tác thay phần tử ném UnsupportedOperationException |
-| **List.copyOf(...)** | Không | Kết quả unmodifiable; không thể thay từng phần tử |
-| **Collections.unmodifiableList(backing)** | Không qua view | View không cho thay qua nó; backing nếu mutable có thể được sửa riêng |
-| **new ArrayList<>(List.of(...))** | Có | Tạo một List mới có thể sửa, sao chép các tham chiếu phần tử |
-| **parent.subList(from, to)** | Tùy backing | Là view trên đoạn của parent, thay qua view có thể đổi parent |
+| **new ArrayList<>(...)** | Yes | Supports add/remove and element replacement; does not imply concurrency safety |
+| **new LinkedList<>(...)** | Yes | ListIterator supports element replacement |
+| **Arrays.asList(array)** | Yes | **Fixed-size**, backed by the array; element replacement reflects in the array |
+| **List.of(...)** | No | Unmodifiable list; element replacement throws UnsupportedOperationException |
+| **List.copyOf(...)** | No | Unmodifiable result; cannot replace individual elements |
+| **Collections.unmodifiableList(backing)** | Not through the view | View disallows replacement through it; backing list if mutable can still be modified separately |
+| **new ArrayList<>(List.of(...))** | Yes | Creates a new mutable List, copying element references |
+| **parent.subList(from, to)** | Depends on backing | A view over a slice of parent; replacing via view can modify parent |
 
-**Từ "cố định kích thước" khác với "không thể sửa":** **Arrays.asList** không cho **add/remove** làm thay đổi độ dài, nhưng vẫn cho **set/replaceAll**. Ngược lại **List.of** không cho thay phần tử, ngay cả khi không thay kích thước.
+**"Fixed-size" differs from "unmodifiable":** **Arrays.asList** disallows **add/remove** that change length, yet still allows **set/replaceAll**. Conversely, **List.of** disallows replacing elements even without changing size.
 
-### 6.1. Arrays.asList: List có kích thước cố định nhưng thay được phần tử
+### 6.1. Arrays.asList: Fixed-Size List That Allows Replacing Elements
 
-Lưu thành **ListImplementationDemo.java**:
+Save as **ListImplementationDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -341,18 +341,18 @@ listOf=UnsupportedOperationException
 parent=[a, B, C, d]
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Arrays.asList(array)** trả List được hỗ trợ bởi **chính mảng đó**. Vì vậy replaceAll cập nhật giá trị trong array.
-- **fixed.add(40)** thay đổi kích thước nên không được hỗ trợ.
-- **List.of("a", "b")** là unmodifiable, nên **replaceAll** ném **UnsupportedOperationException**. Không nên bọc lời gọi này trong logic dựa vào trạng thái "có thay đổi hay không"; thao tác không được phép.
-- **parent.subList(1, 3)** là view chỉ gồm phần tử tại vị trí **1 và 2**. ReplaceAll trên view làm **parent** thành **[a, B, C, d]**. **fromIndex** bao gồm, **toIndex** không bao gồm.
+- **Arrays.asList(array)** returns a List backed by **that exact array**. Thus replaceAll updates values in the array.
+- **fixed.add(40)** changes the size, so it is unsupported.
+- **List.of("a", "b")** is unmodifiable, so **replaceAll** throws **UnsupportedOperationException**. Do not wrap this call in logic depending on "whether anything changed"; the operation is not permitted.
+- **parent.subList(1, 3)** is a view containing only the elements at indices **1 and 2**. Calling replaceAll on the view turns **parent** into **[a, B, C, d]**. **fromIndex** is inclusive, **toIndex** is exclusive.
 
-**Cẩn thận với subList:** Vì nó được backed by list gốc, không thay đổi cấu trúc list gốc (như add/remove ngoài view) trong lúc dùng view. Theo API, nếu backing list bị sửa cấu trúc không thông qua view, ngữ nghĩa của view có thể trở nên không xác định.
+**Be careful with subList:** Because it is backed by the original list, do not structurally modify the original list (such as add/remove outside the view) while using the view. Per the API, if the backing list is structurally modified outside the view, the semantics of the view become undefined.
 
-### 6.2. Muốn cập nhật một List lấy từ List.of?
+### 6.2. Want to Update a List Obtained from List.of?
 
-Tạo bản sao mutable trước:
+Create a mutable copy first:
 
 ~~~java
 List<String> source = List.of("an", "binh", "chi");
@@ -364,38 +364,38 @@ editable.replaceAll(String::toUpperCase);
 // source == [an, binh, chi]
 ~~~
 
-Đoạn minh họa cần import **List**, **ArrayList**. Đây là thao tác **sao chép List**, không phải deep copy toàn bộ đối tượng phần tử. Với String bất biến trong ví dụ, kết quả dễ hiểu; với đối tượng mutable, các bản sao List ban đầu vẫn giữ tham chiếu tới cùng các object cho tới khi phần tử được thay bởi object khác.
+This illustrative snippet requires importing **List** and **ArrayList**. This is a **List copy** operation, not a deep copy of all element objects. With immutable Strings in the example, the outcome is straightforward; with mutable objects, the copied List initially holds references to the same objects until an element is replaced by another object.
 
-## 7. replaceAll so với Stream.map, List.set và các API liên quan
+## 7. replaceAll Compared with Stream.map, List.set, and Related APIs
 
-| API | Công việc chính | Sửa List nguồn? | Trả về |
+| API | Main Job | Modifies Source List? | Return Value |
 |---|---|---|---|
-| **list.replaceAll(UnaryOperator<E>)** | Tính giá trị mới cho **mọi vị trí**, thay ngay trong List | **Có**, nếu hỗ trợ | **void** |
-| **list.set(index, value)** | Thay **một vị trí** cụ thể | **Có**, nếu hỗ trợ | Phần tử cũ E |
-| **stream.map(Function<T,R>)** | Khai báo biến đổi dữ liệu trong pipeline | **Không theo ngữ nghĩa chuẩn**, nếu mapper thuần | **Stream<R>** |
-| **source.stream().map(...).toList()** | Tạo **List kết quả mới** từ phép biến đổi | Không, nếu mapper thuần | List<R> không cho phép sửa |
-| **Collections.replaceAll(list, old, new)** | Thay **những phần tử bằng old** bằng new | Có, nếu List hỗ trợ | **boolean** |
-| **list.sort(comparator)** | Sắp xếp lại **thứ tự** các phần tử | Có, nếu hỗ trợ | **void** |
-| **list.removeIf(predicate)** | **Xóa** các phần tử thỏa điều kiện | Có, nếu hỗ trợ | **boolean** |
+| **list.replaceAll(UnaryOperator<E>)** | Computes a new value for **every position**, replaces directly in List | **Yes**, if supported | **void** |
+| **list.set(index, value)** | Replaces **one specific position** | **Yes**, if supported | Previous element E |
+| **stream.map(Function<T,R>)** | Declares data transformation in a pipeline | **Not under standard semantics**, if mapper is pure | **Stream<R>** |
+| **source.stream().map(...).toList()** | Creates a **new result List** from transformations | No, if mapper is pure | Unmodifiable List<R> |
+| **Collections.replaceAll(list, old, new)** | Replaces **elements equal to old** with new | Yes, if List supports it | **boolean** |
+| **list.sort(comparator)** | Reorders **the order** of elements | Yes, if supported | **void** |
+| **list.removeIf(predicate)** | **Removes** elements matching a condition | Yes, if supported | **boolean** |
 
-### 7.1. Khi nào chọn replaceAll?
+### 7.1. When to Choose replaceAll?
 
-Chọn **replaceAll** khi:
+Choose **replaceAll** when:
 
-- Bạn **chủ ý** cập nhật List đang có.
-- Mỗi vị trí vẫn giữ một phần tử **cùng kiểu E**.
-- List hỗ trợ thay phần tử; không cần thay số lượng phần tử.
-- Người gọi hiểu hệ quả của việc mọi tham chiếu đến List đều nhìn thấy nội dung mới.
-- Không có yêu cầu rollback tự động hoặc xử lý song song của chính thao tác này.
+- You **intentionally** want to update the existing List.
+- Every position still holds an element of **the same type E**.
+- The List supports element replacement; no change in element count is needed.
+- Callers understand the consequence that every reference to the List sees the new contents.
+- There is no requirement for automatic rollback or parallel execution of the operation itself.
 
-Chọn **Stream.map(...).toList()** hoặc collector khi:
+Choose **Stream.map(...).toList()** or a collector when:
 
-- Muốn **giữ List nguồn không đổi**.
-- Muốn đổi kiểu, ví dụ **String → Integer**, hoặc xây dựng List bất biến.
-- Muốn sử dụng pipeline nhiều bước **filter/map/sorted** mà không sửa nguồn.
-- Muốn tránh hiệu ứng phụ bất ngờ khi nhiều nơi tham chiếu tới List gốc.
+- You want to **keep the source List unchanged**.
+- You want to change types, e.g., **String → Integer**, or build an immutable List.
+- You want a multi-step **filter/map/sorted** pipeline without mutating the source.
+- You want to avoid unexpected side effects when multiple places reference the original List.
 
-### 7.2. replaceAll không đồng nghĩa với Collections.replaceAll
+### 7.2. replaceAll Is Not the Same as Collections.replaceAll
 
 ~~~java
 List<String> values = new ArrayList<>(
@@ -407,7 +407,7 @@ values.replaceAll(s -> s + "!");
 // values == [A!, B!, A!]
 ~~~
 
-Ngược lại:
+By contrast:
 
 ~~~java
 List<String> values = new ArrayList<>(
@@ -421,38 +421,38 @@ boolean changed = java.util.Collections.replaceAll(
 // changed == true; values == [X, B, X]
 ~~~
 
-Hai đoạn trên là **minh họa độc lập**, không đặt cùng scope vì trùng tên biến. **Collections.replaceAll** thay khi phần tử bằng **oldVal** (theo quy tắc so sánh thích hợp); **List.replaceAll** áp dụng một operator lên **mỗi phần tử**, có thể tạo giá trị khác nhau dựa trên từng đầu vào.
+The two snippets above are **independent illustrations**; do not place them in the same scope because of duplicate variable names. **Collections.replaceAll** replaces elements equal to **oldVal** (according to appropriate equality rules); **List.replaceAll** applies an operator to **each element**, capable of producing different values based on each input.
 
-### 7.3. replaceAll của List khác Map.replaceAll
+### 7.3. List's replaceAll Differs from Map.replaceAll
 
-**Map.replaceAll((key, value) -> newValue)** nhận **key + value**, cập nhật các **value** trong Map; **List.replaceAll(value -> newValue)** chỉ nhận **giá trị phần tử** và hoạt động theo **vị trí danh sách**. Không tráo chữ ký **UnaryOperator<E>** của List với **BiFunction<K,V,V>** của Map.
+**Map.replaceAll((key, value) -> newValue)** receives **key + value** and updates **values** in the Map; **List.replaceAll(value -> newValue)** receives only the **element value** and operates by **list position**. Do not swap List's **UnaryOperator<E>** signature with Map's **BiFunction<K,V,V>**.
 
-Cả hai là các API còn dùng trong Java hiện đại, nhưng khác cấu trúc dữ liệu và ngữ nghĩa.
+Both remain current APIs in modern Java, but they differ in data structure and semantics.
 
-### 7.4. String.replaceAll không phải List.replaceAll
+### 7.4. String.replaceAll Is Not List.replaceAll
 
-**"abc".replaceAll(regex, replacement)** là một phương thức trên **String** dùng biểu thức chính quy để tạo chuỗi thay thế, không phải thao tác đổi từng phần tử trong List. Sự trùng tên **replaceAll** không làm các chữ ký hoặc hệ quả của chúng giống nhau.
+**"abc".replaceAll(regex, replacement)** is a method on **String** using regular expressions to create a replacement string, not an operation to replace each element in a List. Sharing the name **replaceAll** does not make their signatures or effects the same.
 
-## 8. Tính đúng đắn khi operator có null
+## 8. Correctness When the Operator Involves null
 
-### 8.1. Giá trị đầu vào null
+### 8.1. Null Input Values
 
-Một List mutable như ArrayList có thể chứa **null**. Nếu dùng method reference hoặc lambda gọi phương thức của phần tử mà không xử lý null, **NullPointerException** có thể xảy ra:
+A mutable List like ArrayList can contain **null**. If you use a method reference or lambda that invokes a method on the element without handling null, a **NullPointerException** can occur:
 
 ~~~java
-// Rủi ro nếu values chứa null:
+// Risky if values contains null:
 values.replaceAll(String::trim);
 ~~~
 
-Đây là đoạn minh họa với **List<String> values** đã được tạo nơi khác. **String::trim** cần một chuỗi thật để gọi phương thức.
+This is an illustrative snippet assuming **List<String> values** was created elsewhere. **String::trim** needs an actual string to invoke the method.
 
-Hãy xác lập chính sách nghiệp vụ:
+Establish a business policy:
 
-- **Không chấp nhận null:** kiểm tra nguồn trước khi biến đổi và báo lỗi rõ ràng.
-- **Cho phép dữ liệu thiếu:** thay bằng một giá trị mặc định có ý nghĩa.
-- **Bỏ giá trị null:** đây là thay đổi số phần tử, nên dùng cách phù hợp như **removeIf(Objects::isNull)** nếu List hỗ trợ xóa, hoặc tạo List mới qua filter; **replaceAll** không phải thao tác xóa.
+- **Reject null:** validate the source before transforming and fail explicitly.
+- **Allow missing data:** replace with a meaningful default value.
+- **Drop null values:** this changes the element count, so use an appropriate approach such as **removeIf(Objects::isNull)** if the List supports removal, or build a new List via filter; **replaceAll** is not a removal operation.
 
-Ví dụ xử lý null bằng giá trị đại diện:
+Example handling null with a placeholder value:
 
 ~~~java
 List<String> nullable = new ArrayList<>(
@@ -466,11 +466,11 @@ nullable.replaceAll(s ->
 // nullable == [a, (missing), c]
 ~~~
 
-Đoạn minh họa yêu cầu import **java.util.List**, **ArrayList**, **Arrays**, **Locale**.
+This illustrative snippet requires importing **java.util.List**, **ArrayList**, **Arrays**, and **Locale**.
 
-### 8.2. Operator trả null
+### 8.2. Operator Returning null
 
-Operator có thể trả **null** nếu List **cho phép phần tử null**:
+An operator may return **null** if the List **allows null elements**:
 
 ~~~java
 List<Integer> values = new ArrayList<>(
@@ -482,27 +482,27 @@ values.replaceAll(x -> x == 2 ? null : x);
 // values == [1, null, 3]
 ~~~
 
-Nhưng một List có quy tắc cấm null có thể ném **NullPointerException** nếu operator trả null. Đừng giả định rằng **List.replaceAll** luôn cấm null hoặc luôn chấp nhận null; nó phụ thuộc List implementation.
+However, a List whose rules forbid null can throw **NullPointerException** if the operator returns null. Do not assume **List.replaceAll** always forbids null or always accepts null; it depends on the List implementation.
 
-**Operator bản thân là null** cũng không hợp lệ: lời gọi **replaceAll(null)** ném **NullPointerException** theo hợp đồng API.
+**Passing a null operator itself** is also invalid: calling **replaceAll(null)** throws **NullPointerException** per the API contract.
 
-### 8.3. Giới hạn số trong operator
+### 8.3. Numeric Limits Inside the Operator
 
-Ví dụ:
+Example:
 
 ~~~java
 scores.replaceAll(n -> n * 1_000_000);
 ~~~
 
-Dù thao tác list đúng, phép nhân kiểu **int** bên trong có thể tràn nếu giá trị quá lớn. Khi overflow cần được phát hiện, dùng **Math.multiplyExact(...)**; nếu miền dữ liệu có thể vượt kiểu hiện tại, thiết kế phần tử là **Long/BigInteger/BigDecimal** theo yêu cầu thay vì ép kiểu sau khi phép toán đã sai.
+Even if the list operation is valid, **int** multiplication inside can overflow if values are too large. When overflow must be detected, use **Math.multiplyExact(...)**; if the data domain can exceed the current type, design elements as **Long/BigInteger/BigDecimal** as required rather than casting after arithmetic has already gone wrong.
 
-**replaceAll không kiểm tra ngữ nghĩa của phép tính hộ bạn.** Nó chỉ gọi operator và lưu kết quả được trả về.
+**replaceAll does not verify arithmetic semantics for you.** It simply calls the operator and stores the returned result.
 
-## 9. Nếu operator ném exception: không có rollback mặc định
+## 9. If the Operator Throws an Exception: No Default Rollback
 
-Một giả định sai là: nếu một lần biến đổi thất bại ở phần tử thứ ba, List sẽ tự quay về trạng thái ban đầu. **List.replaceAll không phải giao dịch nguyên tử (atomic transaction)**.
+A false assumption is that if transformation fails on the third element, the List automatically reverts to its initial state. **List.replaceAll is not an atomic transaction.**
 
-Lưu thành **ReplaceAllEdgeCasesDemo.java**:
+Save as **ReplaceAllEdgeCasesDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -556,7 +556,7 @@ javac -encoding UTF-8 ReplaceAllEdgeCasesDemo.java
 java ReplaceAllEdgeCasesDemo
 ~~~
 
-**Stdout trên JDK hiện đại cho ArrayList của ví dụ:**
+**Stdout on modern JDK for the ArrayList in the example:**
 
 ~~~text
 error=bad3
@@ -565,11 +565,11 @@ nullable=[a, (missing), c]
 allowNull=[1, null, 3]
 ~~~
 
-**Phân tích:** Trong ví dụ ArrayList này, hai phần tử đầu đã được nhân 10 trước khi operator ném ngoại lệ ở giá trị 3. List còn lại ở trạng thái **biến đổi một phần**. Hợp đồng API nói ngoại lệ do operator ném được chuyển cho người gọi, nhưng **không hứa hoàn nguyên** mọi thay đổi trước đó. Không suy ra mọi List implementation có đúng cùng trạng thái trung gian trong mọi loại lỗi.
+**Analysis:** In this ArrayList example, the first two elements were already multiplied by 10 before the operator threw an exception at value 3. The List remains in a **partially transformed** state. The API contract states that exceptions thrown by the operator are propagated to the caller, but **does not promise to undo** prior changes. Do not deduce that every List implementation exhibits the exact same intermediate state for every kind of failure.
 
-### 9.1. Khi nghiệp vụ cần "thành công toàn bộ hoặc không đổi"
+### 9.1. When Business Logic Requires "All or Nothing"
 
-Cách đơn giản là **tính kết quả trước trong một List riêng**, chỉ thay dữ liệu gốc sau khi mọi phép biến đổi đã thành công, và kiểm soát thời điểm công bố kết quả. Ví dụ nếu hệ thống cho phép đổi **tham chiếu**:
+A simple approach is to **compute results first in a separate List**, replace the original data only after all transformations succeed, and control when the result is published. For example, if the system allows swapping a **reference**:
 
 ~~~java
 List<Integer> source = new ArrayList<>(
@@ -580,58 +580,58 @@ List<Integer> calculated = source.stream()
         .map(Math::incrementExact)
         .toList();
 
-// Các phép tính đều thành công rồi mới chọn công bố calculated.
-// Không phải replaceAll và không thay nội dung source.
+// Only after all computations succeed do we choose to publish calculated.
+// Not replaceAll, and does not mutate source's contents.
 ~~~
 
-Đây là đoạn minh họa. Cách này **không tự biến việc sửa một shared List thành transaction**: nếu sau đó vẫn gọi **clear/addAll** để chép kết quả vào một List chung, bước cập nhật ấy có thể quan sát được từng phần hoặc tự thất bại. Đối với yêu cầu atomic nghiêm ngặt cần cơ chế synchronization/transaction ở cấp cấu trúc dữ liệu và quyền sở hữu phù hợp.
+This is an illustrative snippet. This approach **does not automatically turn mutating a shared List into a transaction**: if you subsequently call **clear/addAll** to copy results into a shared List, that update step itself can be partially observed or fail. Strict atomicity requirements need synchronization/transactional mechanisms at the appropriate data-structure and ownership level.
 
-Nếu người gọi có thể dùng một **tham chiếu List mới** thay vì yêu cầu sửa đúng instance gốc, tính trước rồi **công bố tham chiếu mới** ở ranh giới an toàn thường dễ kiểm soát hơn.
+If callers can use a **new List reference** rather than requiring mutation of the exact original instance, precomputing and **publishing the new reference** at a safe boundary is usually easier to control.
 
-### 9.2. Tránh operator có tác dụng phụ bên ngoài
+### 9.2. Avoid Operators with External Side Effects
 
-Không gửi email, ghi database, cập nhật dịch vụ ngoài hoặc tăng bộ đếm global bên trong operator chỉ vì cần đồng thời chuyển đổi phần tử List. Nếu lỗi ở giữa, tác dụng phụ có thể đã xảy ra dù danh sách biến đổi chưa hoàn tất. Tách **tính toán**, **kiểm tra**, **ghi dữ liệu** thành các bước có quy tắc rõ ràng.
+Do not send emails, write to a database, update external services, or increment global counters inside an operator just because you are transforming List elements. If an error occurs midway, side effects may have already happened even though the list transformation did not complete. Separate **computation**, **validation**, and **persistence** into steps with clear rules.
 
-## 10. Tác dụng phụ và thay đổi cấu trúc List khi đang replaceAll
+## 10. Side Effects and Structural List Modification During replaceAll
 
-**Không sửa cấu trúc cùng một List từ bên trong operator**, ví dụ thêm/xóa phần tử đang được duyệt:
+**Do not structurally modify the same List from inside the operator**, such as adding/removing elements while it is being traversed:
 
 ~~~java
-// Đoạn minh họa SAI: operator can thiệp vào cùng List.
+// WRONG illustrative snippet: operator interferes with the same List.
 values.replaceAll(x -> {
     values.add(x + 100);
     return x;
 });
 ~~~
 
-Ví dụ giả sử **values** là List mutable. Hành vi có thể gây **ConcurrentModificationException**, kết quả khó dự đoán hoặc lỗi phụ thuộc triển khai. Fail-fast không phải cơ chế an toàn để dựa vào; cách làm đúng là **không can thiệp vào cấu trúc List đang duyệt**.
+The example assumes **values** is a mutable List. Behavior can trigger **ConcurrentModificationException**, unpredictable results, or implementation-dependent failures. Fail-fast is not a safety mechanism to rely upon; the right approach is **not interfering with the structure of the List being traversed**.
 
-Nếu cần thêm/xóa phần tử theo tiêu chí, sử dụng operation khác:
+If you need to add/remove elements by criteria, use a different operation:
 
-- **removeIf(predicate)** nếu mục tiêu là xóa các phần tử.
-- **filter/flatMap** trong Stream rồi tạo List mới nếu muốn số phần tử có thể thay đổi.
-- Thu thập phần tử mới vào một List riêng rồi quản lý bước thay thế nguồn theo yêu cầu ứng dụng.
+- **removeIf(predicate)** if the goal is removing elements.
+- **filter/flatMap** in a Stream and then build a new List if the element count may change.
+- Collect new elements into a separate List and manage replacing the source per application requirements.
 
-Đừng dùng **replaceAll** như một cách lách để tạo/xóa vị trí: operator chỉ có hợp đồng trả **một E thay thế cho một E hiện tại**.
+Do not use **replaceAll** as a workaround to create/delete positions: the operator contract only returns **one replacement E for one current E**.
 
-## 11. Thread-safety và parallel processing
+## 11. Thread Safety and Parallel Processing
 
-**List.replaceAll không phải một cơ chế song song.** Chữ ký của nó không có tùy chọn **parallel**, không mặc định tách việc trên các thread, và không tự bảo đảm thread-safety cho List. Nếu nhiều thread cùng cập nhật **ArrayList** hoặc đọc List trong lúc một thread replaceAll, cần tổ chức đồng bộ theo hợp đồng của dữ liệu.
+**List.replaceAll is not a parallel mechanism.** Its signature has no **parallel** option, does not split work across threads by default, and does not itself guarantee thread safety for the List. If multiple threads update an **ArrayList** concurrently or read the List while a thread calls replaceAll, synchronization must be organized according to the data's contract.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
-// Không dùng List shared mutable trong parallelStream.forEach:
+// Do not use a shared mutable List inside parallelStream.forEach:
 items.parallelStream().forEach(item -> {
     sharedList.add(transform(item));
 });
 ~~~
 
-Đây là ví dụ minh họa phụ thuộc **items**, **sharedList** và **transform(...)** từ ứng dụng. Nếu **sharedList** là ArrayList, nhiều thread gọi add đồng thời không an toàn.
+This is an illustrative example depending on **items**, **sharedList**, and **transform(...)** from the application. If **sharedList** is an ArrayList, concurrent add calls from multiple threads are unsafe.
 
-Tương tự, không dùng **parallelStream().forEach(...)** để tự thay từng chỉ số của List dùng chung chỉ vì hy vọng nhanh hơn. Việc ghép side effect với nguồn đang duyệt làm code khó duy trì và có thể vi phạm điều kiện không can thiệp vào nguồn.
+Similarly, do not use **parallelStream().forEach(...)** to manually replace indices of a shared List hoping to go faster. Mixing side effects with the traversed source makes code hard to maintain and can violate non-interference constraints.
 
-Với tác vụ biến đổi không cần in-place, một Stream sử dụng mapper stateless rồi thu thập kết quả mới diễn đạt ý định tốt hơn:
+For transformations that do not need to be in-place, a Stream using a stateless mapper and collecting a new result expresses intent better:
 
 ~~~java
 List<String> upper = source.parallelStream()
@@ -639,185 +639,185 @@ List<String> upper = source.parallelStream()
         .toList();
 ~~~
 
-Đoạn minh họa giả sử **source** là List<String> không chứa null và đã import **List**, **Locale**. Cách này không tự bảo đảm nhanh hơn; cần benchmark nếu lý do sử dụng parallel là hiệu năng.
+This illustrative snippet assumes **source** is a List<String> with no nulls and imports **List** and **Locale**. This approach does not guarantee faster execution; benchmark if performance is the reason for using parallel.
 
-### 11.1. Có nên dùng Collections.synchronizedList?
+### 11.1. Should You Use Collections.synchronizedList?
 
-**Collections.synchronizedList** cung cấp một wrapper cho truy cập đồng bộ theo hợp đồng của nó, nhưng không phải một phép biến đổi atomic across-all-observers khi kết hợp với những thao tác khác mà không giữ khóa đúng cách. Đặc biệt, nếu ứng dụng có nhiều bước đọc/ghi liên quan hoặc thao tác duyệt, cần tuân thủ quy tắc đồng bộ được tài liệu của wrapper quy định.
+**Collections.synchronizedList** provides a wrapper for synchronized access per its contract, but it does not provide an atomic across-all-observers transformation when combined with other operations without holding the lock properly. In particular, if the application has multi-step related read/write operations or iteration, you must follow the synchronization rules specified by the wrapper's documentation.
 
-Không suy ra chỉ cần gọi synchronizedList là mọi nghiệp vụ cập nhật List đều trở thành transaction. Thiết kế xử lý song song nên xem xét mức độ chia sẻ dữ liệu, độ dài critical section và yêu cầu nhất quán.
+Do not deduce that merely calling synchronizedList turns every List update workflow into a transaction. Concurrency design should consider data sharing scope, critical section length, and consistency requirements.
 
-### 11.2. CopyOnWriteArrayList thì sao?
+### 11.2. What About CopyOnWriteArrayList?
 
-**CopyOnWriteArrayList** có đặc tính concurrency riêng và hiện thực **replaceAll(...)** theo hợp đồng lớp. Tuy nhiên, đó **không** có nghĩa thao tác trên bất kỳ List nào cũng có cùng mức bảo đảm, chi phí hoặc snapshot semantics. Việc lựa chọn cấu trúc dữ liệu nên dựa vào đặc điểm số lần đọc/ghi và tài liệu của lớp; không đổi mọi ArrayList thành CopyOnWriteArrayList chỉ để dùng replaceAll.
+**CopyOnWriteArrayList** has its own concurrency characteristics and implements **replaceAll(...)** according to the class contract. However, that does **not** mean calling it on any List offers the same guarantees, cost, or snapshot semantics. Choosing a data structure should depend on read/write frequency characteristics and class documentation; do not convert every ArrayList to CopyOnWriteArrayList just to use replaceAll.
 
-## 12. Hiệu năng, ý nghĩa thiết kế và kiểm thử
+## 12. Performance, Design Implications, and Testing
 
-Với các List thông thường, **replaceAll** thực hiện một phép biến đổi cho từng phần tử. Thông thường số phần tử là **n**, lượng xử lý tổng thể gần **O(n)** cộng với chi phí operator cho mỗi phần tử. Nhưng không cam kết thời gian tuyệt đối cho mọi List tùy biến hoặc mọi operator (operator có thể rất đắt hoặc ném lỗi).
+For typical Lists, **replaceAll** performs one transformation per element. Typically, for **n** elements, total work is around **O(n)** plus the operator's cost per element. However, there is no absolute time guarantee for every custom List or every operator (an operator may be very expensive or throw errors).
 
-**Lợi điểm thường thấy:**
+**Common benefits:**
 
-- Câu lệnh ngắn gọn, mục đích rõ: cập nhật từng phần tử của **List hiện có**.
-- Không phải tự viết vòng lặp chỉ số.
-- Không cần tạo một danh sách kết quả mới chỉ để thay phần tử.
-- Giữ nguyên thứ tự và số lượng phần tử trong cách dùng bình thường (operator không phá nguồn).
-- Có thể dùng lambda, method reference và logic kiểm tra miền dữ liệu.
+- Concise statement, clear intent: update each element of the **existing List**.
+- No need to write manual index loops.
+- No need to allocate a new result list solely to replace elements.
+- Preserves element order and count under normal usage (when the operator does not disrupt the source).
+- Supports lambdas, method references, and domain validation logic.
 
-**Chi phí/rủi ro:**
+**Costs/risks:**
 
-- Có thể tạo đối tượng mới cho từng phần tử; in-place ở cấp List **không có nghĩa zero allocations**.
-- Biến đổi có thể quan sát được qua alias; không phù hợp khi cần List cũ bất biến.
-- Có thể thất bại giữa chừng, để lại trạng thái một phần.
-- Một số List unmodifiable không hỗ trợ.
-- Không tự xử lý race condition, rollback hoặc tính toán song song.
-- Nếu operator chứa xử lý I/O/side effect, thời gian và tính đúng đắn phụ thuộc những yếu tố ngoài phép thay List.
+- May allocate a new object for each element; in-place at the List level **does not mean zero allocations**.
+- Mutations are observable through aliases; unsuitable when the old List must remain immutable.
+- Can fail partway through, leaving partial state.
+- Unmodifiable Lists do not support it.
+- Does not automatically handle race conditions, rollback, or parallel computation.
+- If the operator contains I/O or side effects, timing and correctness depend on factors outside List replacement.
 
-### 12.1. Những test nên có
+### 12.1. Tests You Should Have
 
-Khi dùng replaceAll trong production, kiểm thử:
+When using replaceAll in production, test:
 
-1. **List rỗng** và List có một phần tử.
-2. Giá trị bình thường, giá trị trùng, chuỗi rỗng, khoảng trắng và ký tự Unicode.
-3. Nguồn có **null** hoặc operator trả null, theo chính sách nghiệp vụ.
-4. **ArrayList**, **Arrays.asList**, **List.of** và view **subList** nếu ứng dụng chấp nhận nhiều loại List.
-5. **ArithmeticException** do phép tính, hoặc ngoại lệ kiểm tra dữ liệu.
-6. Đối tượng **mutable** bị chia sẻ qua nhiều tham chiếu.
-7. Kết quả khi một bước biến đổi thất bại, đặc biệt nếu nghiệp vụ đòi atomicity.
-8. Đồng thời đọc/ghi nếu List thực sự dùng qua nhiều thread.
+1. **Empty list** and single-element List.
+2. Normal values, duplicate values, empty strings, whitespace, and Unicode characters.
+3. Sources containing **null** or operators returning null, according to business policy.
+4. **ArrayList**, **Arrays.asList**, **List.of**, and **subList** views if the application accepts multiple List types.
+5. **ArithmeticException** from calculations, or data validation exceptions.
+6. **Mutable** objects shared across multiple references.
+7. Outcomes when one transformation step fails, especially if business logic requires atomicity.
+8. Concurrent reads/writes if the List is genuinely shared across threads.
 
-**Không chỉ kiểm tra list.size()**: replaceAll thường giữ nguyên số phần tử ngay cả khi mọi giá trị đã thay đổi. Kiểm thử phải xem giá trị ở từng vị trí và điều kiện bất biến của danh sách.
+**Do not check only list.size()**: replaceAll typically preserves element count even when every value has changed. Tests must inspect the value at each position and list invariants.
 
-### 12.2. Mẫu quyết định nhanh
+### 12.2. Quick Decision Matrix
 
-| Câu hỏi | Nên ưu tiên |
+| Question | Prefer |
 |---|---|
-| Cần thay **tất cả phần tử** ngay trong một List mutable? | **list.replaceAll(operator)** |
-| Chỉ thay **một vị trí** biết chỉ số? | **list.set(index, value)** |
-| Chỉ thay phần tử **bằng một giá trị cũ**? | **Collections.replaceAll(list, old, new)** |
-| Cần List kết quả mới, nguồn không đổi? | **stream().map(...).toList()** |
-| Cần đổi kiểu **E → R**? | **Stream.map(Function<E,R>)** và thu thập |
-| Cần **xóa** phần tử? | **removeIf** hoặc Stream.filter + collect |
-| Cần **sắp xếp** vị trí? | **List.sort(comparator)** hoặc Stream.sorted + collect |
-| Cần thay một **đoạn** của List có thể sửa? | **subList(from, to).replaceAll(...)** (hiểu backing view) |
-| List nguồn không cho thay? | **new ArrayList<>(source)** rồi replaceAll, hoặc tạo List mới qua Stream |
-| Cần cập nhật toàn bộ hoặc không cập nhật gì? | Tính/validate riêng và thiết kế bước commit, không phụ thuộc replaceAll |
+| Need to replace **all elements** directly inside a mutable List? | **list.replaceAll(operator)** |
+| Only replacing **one position** given an index? | **list.set(index, value)** |
+| Only replacing elements **equal to an old value**? | **Collections.replaceAll(list, old, new)** |
+| Need a new result List, source unchanged? | **stream().map(...).toList()** |
+| Need to change type **E → R**? | **Stream.map(Function<E,R>)** and collect |
+| Need to **remove** elements? | **removeIf** or Stream.filter + collect |
+| Need to **sort** positions? | **List.sort(comparator)** or Stream.sorted + collect |
+| Need to replace a **slice** of a mutable List? | **subList(from, to).replaceAll(...)** (understanding backing views) |
+| Source List does not permit replacement? | **new ArrayList<>(source)** then replaceAll, or create a new List via Stream |
+| Need all-or-nothing updates? | Compute/validate separately and design a commit step, without relying on replaceAll |
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-**Lỗi 1 — Cho rằng replaceAll trả danh sách mới.**
+**Mistake 1 — Assuming replaceAll returns a new list.**
 
 ~~~java
-// SAI: replaceAll trả void.
+// WRONG: replaceAll returns void.
 List<String> result = names.replaceAll(String::toUpperCase);
 ~~~
 
-Cần gọi **names.replaceAll(...)** rồi đọc **names**. Nếu muốn List mới, sử dụng Stream hoặc tạo bản sao mutable trước.
+Call **names.replaceAll(...)** and then read **names**. If you want a new List, use Stream or create a mutable copy first.
 
-**Lỗi 2 — Gọi trên List.of.**
+**Mistake 2 — Calling it on List.of.**
 
 ~~~java
 List<String> names = List.of("a", "b");
 names.replaceAll(String::toUpperCase); // UnsupportedOperationException
 ~~~
 
-Dùng **new ArrayList<>(names)** khi có chủ ý sửa bản sao.
+Use **new ArrayList<>(names)** when intentionally modifying a copy.
 
-**Lỗi 3 — Nghĩ Arrays.asList không cho sửa gì cả.**
+**Mistake 3 — Thinking Arrays.asList disallows all modification.**
 
 ~~~java
 Integer[] source = {1, 2};
 List<Integer> values = Arrays.asList(source);
-values.replaceAll(x -> x + 1); // Hợp lệ với danh sách backed by array
+values.replaceAll(x -> x + 1); // Valid on an array-backed list
 ~~~
 
-Chỉ các thao tác thay đổi **kích thước** như add/remove mới không được hỗ trợ với list đó. Cần nhớ việc sửa List phản ánh lại vào mảng.
+Only operations that change **size**, such as add/remove, are unsupported on that list. Remember that modifying the List reflects back into the array.
 
-**Lỗi 4 — Dùng operator trả sai kiểu.**
+**Mistake 4 — Using an operator that returns the wrong type.**
 
 ~~~java
-// SAI với List<String>:
+// WRONG for List<String>:
 names.replaceAll(String::length);
 ~~~
 
-**String::length** trả Integer, không phải String. Muốn đổi kiểu sang Integer, dùng **names.stream().map(String::length).toList()**.
+**String::length** returns Integer, not String. To transform to Integer, use **names.stream().map(String::length).toList()**.
 
-**Lỗi 5 — Không xử lý null.**
+**Mistake 5 — Not handling null.**
 
 ~~~java
-names.replaceAll(String::trim); // NPE nếu có phần tử null
+names.replaceAll(String::trim); // NPE if null elements exist
 ~~~
 
-Chỉ dùng khi đã xác nhận đầu vào không chứa null hoặc đã có chính sách xử lý dữ liệu thiếu.
+Only use when input is confirmed not to contain null or a missing-data handling policy is in place.
 
-**Lỗi 6 — Tạo rủi ro overflow trong lambda.**
+**Mistake 6 — Creating overflow risk in the lambda.**
 
 ~~~java
 prices.replaceAll(x -> x * 1_000_000);
 ~~~
 
-Phép toán với int/long có thể tràn. Dùng hàm Math.*Exact hoặc kiểu số đủ rộng khi yêu cầu tính đúng.
+Operations on int/long can overflow. Use Math.*Exact methods or sufficiently wide numeric types when exactness is required.
 
-**Lỗi 7 — Nghĩ replaceAll có thể rollback.** Nếu operator ném exception ở phần tử sau, một số phần tử trước có thể đã được thay.
+**Mistake 7 — Thinking replaceAll rolls back.** If an operator throws an exception on a later element, earlier elements may already have been replaced.
 
-**Lỗi 8 — Dùng mutable object như thể là immutable.** Việc operator cập nhật trực tiếp thuộc tính object có thể gây thay đổi qua alias ngoài List, dù sau đó trả lại cùng object.
+**Mistake 8 — Treating mutable objects as immutable.** When an operator directly updates properties of an object, changes can be observed through aliases outside the List even if the same object is returned.
 
-**Lỗi 9 — Sửa cấu trúc List bên trong operator.** Có thể phá tính đúng đắn của traversal; không dựa vào cơ chế fail-fast làm lớp bảo vệ.
+**Mistake 9 — Structurally modifying the List inside the operator.** Can break traversal correctness; do not rely on fail-fast as a protective layer.
 
-**Lỗi 10 — Dùng List view mà quên backing list.** **subList.replaceAll** sửa phần tử ở danh sách gốc; cần xác định rõ tác động trước khi gọi.
+**Mistake 10 — Using a List view and forgetting the backing list.** **subList.replaceAll** modifies elements in the original list; clarify the impact before calling.
 
-**Lỗi 11 — Nhầm List.replaceAll với Map.replaceAll hoặc String.replaceAll.** Chữ ký và ngữ nghĩa khác nhau hoàn toàn.
+**Mistake 11 — Confusing List.replaceAll with Map.replaceAll or String.replaceAll.** Their signatures and semantics are completely different.
 
-**Lỗi 12 — Đánh đồng "in-place" với "không cấp phát bộ nhớ".** Một operator tạo object hoặc String mới mỗi lần vẫn có thể cấp phát dù **không tạo List kết quả mới**.
+**Mistake 12 — Equating "in-place" with "zero memory allocation".** An operator creating a new object or String each time still allocates even though **no new result List is created**.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** **List.replaceAll(...)** trả gì và có tạo List mới không?
+**Question 1.** What does **List.replaceAll(...)** return, and does it create a new List?
 
-**Câu 2.** Cho **List<Integer> a = new ArrayList<>(List.of(1, 2, 3))**; sau **a.replaceAll(x -> x * 3)**, giá trị a là gì?
+**Question 2.** Given **List<Integer> a = new ArrayList<>(List.of(1, 2, 3))**; after **a.replaceAll(x -> x * 3)**, what is the value of a?
 
-**Câu 3.** Nếu **List<String> a = List.of("an", "binh")**, gọi **a.replaceAll(String::toUpperCase)** có hợp lệ khi chạy không? Làm thế nào nếu muốn có bản mới có thể sửa?
+**Question 3.** If **List<String> a = List.of("an", "binh")**, is calling **a.replaceAll(String::toUpperCase)** valid at runtime? What should you do if you want a new mutable copy?
 
-**Câu 4.** **Arrays.asList(array)** không hỗ trợ **add**, vậy có hỗ trợ **replaceAll** không? Điều gì xảy ra với mảng nguồn?
+**Question 4.** **Arrays.asList(array)** does not support **add**, so does it support **replaceAll**? What happens to the source array?
 
-**Câu 5.** **list.subList(1, 3).replaceAll(...)** tác động tới List nào?
+**Question 5.** Which List does **list.subList(1, 3).replaceAll(...)** affect?
 
-**Câu 6.** **List<String>** có thể dùng **replaceAll(String::length)** để trở thành **List<Integer>** không?
+**Question 6.** Can **List<String>** use **replaceAll(String::length)** to become **List<Integer>**?
 
-**Câu 7.** Nếu operator ném exception ở phần tử thứ ba, List có tự rollback về trạng thái ban đầu không?
+**Question 7.** If the operator throws an exception on the third element, does the List automatically roll back to its original state?
 
-**Câu 8.** Nếu muốn **giữ nguyên List nguồn**, nên dùng replaceAll hay **stream().map(...).toList()**?
+**Question 8.** If you want to **preserve the source List**, should you use replaceAll or **stream().map(...).toList()**?
 
-**Câu 9.** Vì sao lambda thay đổi thuộc tính của một đối tượng mutable có thể ảnh hưởng cả bên ngoài List?
+**Question 9.** Why can a lambda that mutates a property of a mutable object affect references outside the List?
 
-**Câu 10.** **Collections.replaceAll(list, old, new)** và **List.replaceAll(operator)** khác gì về mục đích?
+**Question 10.** How do **Collections.replaceAll(list, old, new)** and **List.replaceAll(operator)** differ in purpose?
 
-**Đáp án:**
+**Answers:**
 
-1. **Trả void** và **thay các phần tử ngay trong chính List đang gọi**, không tạo List kết quả mới.
-2. **[3, 6, 9]**, kích thước vẫn là 3.
-3. **Không**; List.of là unmodifiable và ném UnsupportedOperationException. Tạo **new ArrayList<>(a)** trước khi replaceAll, hoặc dùng Stream để lấy List kết quả mới.
-4. **Có** với Arrays.asList backed by array; thay phần tử List sẽ cập nhật các vị trí tương ứng trong mảng nguồn.
-5. Tác động lên **view subList và backing List gốc** tại các chỉ số trong đoạn [1, 3).
-6. **Không**, vì UnaryOperator<String> phải trả String. Dùng Stream.map để biến đổi kiểu.
-7. **Không**; một phần trước đó có thể đã được thay. Cần cơ chế tính trước/commit nếu nghiệp vụ đòi atomicity.
-8. Dùng **stream().map(...).toList()** với mapper không có side effect.
-9. Vì List và phần còn lại của ứng dụng có thể giữ **tham chiếu cùng một object**; sửa state của object sẽ được quan sát qua tất cả tham chiếu đó.
-10. **Collections.replaceAll** thay các phần tử khớp **old** bằng **new**; **List.replaceAll** tính lại **mọi phần tử** theo hàm.
+1. **Returns void** and **replaces elements directly inside the List it is called on**, without creating a new result List.
+2. **[3, 6, 9]**, size remains 3.
+3. **No**; List.of is unmodifiable and throws UnsupportedOperationException. Create **new ArrayList<>(a)** before calling replaceAll, or use Stream to obtain a new result List.
+4. **Yes** for array-backed Arrays.asList; replacing List elements updates the corresponding positions in the source array.
+5. It affects **both the subList view and the original backing List** at indices in the range [1, 3).
+6. **No**, because UnaryOperator<String> must return String. Use Stream.map to change types.
+7. **No**; earlier elements may already have been replaced. A precompute/commit mechanism is needed if business logic requires atomicity.
+8. Use **stream().map(...).toList()** with a side-effect-free mapper.
+9. Because the List and other parts of the application can hold **references to the same object**; mutating the object's state is observable through all those references.
+10. **Collections.replaceAll** replaces elements matching **old** with **new**; **List.replaceAll** recomputes **every element** using a function.
 
-## 15. Ghi nhớ và tài liệu tham khảo
+## 15. Takeaways and References
 
-- **List.replaceAll(UnaryOperator<E>)** là phép **thay thế phần tử tại chỗ**; cùng một List instance, cùng số vị trí trong cách dùng hợp lệ, **không trả về List**.
-- **UnaryOperator<E> nhận E và trả E**; không dùng thay đổi generic element type.
-- **ArrayList** và **LinkedList** có thể thay phần tử; **Arrays.asList** có kích thước cố định nhưng thay được; **List.of/List.copyOf** không cho phép replaceAll.
-- **subList** là view, nên có thể sửa backing List.
-- **Không có rollback tự động** khi operator ném exception. Tránh tác dụng phụ và thao tác thay đổi cấu trúc nguồn trong operator.
-- **Stream.map(...).toList()** phù hợp khi muốn List kết quả mới và giữ nguồn không đổi, trong khi **replaceAll** được dùng khi **chủ ý** sửa chính danh sách hiện có.
+- **List.replaceAll(UnaryOperator<E>)** is an **in-place element replacement** operation; same List instance, same number of positions in valid usage, **does not return a List**.
+- **UnaryOperator<E> takes E and returns E**; cannot be used to change the generic element type.
+- **ArrayList** and **LinkedList** allow element replacement; **Arrays.asList** is fixed-size but allows replacement; **List.of/List.copyOf** disallow replaceAll.
+- **subList** is a view, so it can modify the backing List.
+- **No automatic rollback** when the operator throws an exception. Avoid side effects and structural source modifications inside the operator.
+- **Stream.map(...).toList()** is appropriate when you want a new result List and keep the source unchanged, whereas **replaceAll** is used when you **intentionally** want to mutate the existing list.
 
-Tài liệu Oracle Java API hiện hành:
+Current Oracle Java API documentation:
 
-- [List — replaceAll, set, subList và các unmodifiable list (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html)
+- [List — replaceAll, set, subList, and unmodifiable lists (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html)
 - [UnaryOperator — Function<E,E> (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/UnaryOperator.html)
 - [Arrays.asList — fixed-size list backed by array (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Arrays.html)
 - [ArrayList (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayList.html)
-- [Stream — map và toList (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html)
-- [Collections — replaceAll và các wrapper List (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html)
+- [Stream — map and toList (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html)
+- [Collections — replaceAll and List wrappers (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html)

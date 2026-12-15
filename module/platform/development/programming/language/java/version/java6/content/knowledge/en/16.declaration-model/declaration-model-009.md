@@ -1,62 +1,62 @@
-# Giới hạn truy cập thân phương thức qua mô hình khai báo Java
+# Limitations on Accessing Method Bodies Through the Java Declaration Model
 
-## 1. Bản chất vấn đề
+## 1. Nature of the Problem
 
-Trong annotation processing (JSR 269), một processor thường có `Element`, `TypeElement` hoặc `ExecutableElement` đại diện cho class, method và constructor. Những đối tượng này mô tả **khai báo** và **kiểu**, không phải toàn bộ cây câu lệnh của mã nguồn.
+In annotation processing (JSR 269), a processor typically holds an `Element`, `TypeElement`, or `ExecutableElement` representing classes, methods, and constructors. These objects describe **declarations** and **types**, not the full statement tree of the source code.
 
-Câu hỏi trung tâm: **Có thể lấy thân phương thức (`{ ... }`), các lệnh `if`/`return`, biểu thức hoặc lời gọi method chỉ bằng `ExecutableElement` hay `Elements` không?**
+Central question: **Can you retrieve a method body (`{ ... }`), `if`/`return` statements, expressions, or method calls using only `ExecutableElement` or `Elements`?**
 
-**Không.** API mô hình khai báo `javax.lang.model` cho phép đọc **tên, modifiers, signature, parameters, return type, throws, annotations, các quan hệ với khai báo khác**, nhưng **không có phương thức chuẩn nào như `ExecutableElement.getBody()`**. `Elements` cũng không phải parser và không cung cấp cây statement/expression.
+**No.** The `javax.lang.model` declaration model API lets you read **names, modifiers, signatures, parameters, return types, throws clauses, annotations, and relationships with other declarations**, yet there is **no standard method such as `ExecutableElement.getBody()`**. Likewise, `Elements` is not a parser and does not expose statement/expression trees.
 
-Muốn phân tích thân phương thức **khi compiler có sẵn cây mã nguồn**, một ứng dụng dùng `javac` có thể sử dụng **Compiler Tree API công khai** trong module `jdk.compiler`:
+To analyze a method body **when the compiler has a source tree available**, an application running on `javac` can use the **public Compiler Tree API** in module `jdk.compiler`:
 
-- `com.sun.source.util.Trees`: ánh xạ `Element` sang cây mã nguồn hoặc `TreePath`.
-- `com.sun.source.tree.MethodTree`: khai báo phương thức ở dạng syntax tree, có `getBody()`.
-- `com.sun.source.tree.BlockTree` và các loại `Tree`: câu lệnh, biểu thức trong thân.
-- `com.sun.source.util.TreePathScanner`: duyệt syntax tree, ví dụ tìm `MethodInvocationTree`.
-- `Trees.getElement(TreePath)` và `Trees.getTypeMirror(TreePath)`: lấy thông tin symbol/type của node khi môi trường compiler đã phân giải được.
+- `com.sun.source.util.Trees`: maps an `Element` to its source syntax tree or `TreePath`.
+- `com.sun.source.tree.MethodTree`: method declaration in syntax tree form, providing `getBody()`.
+- `com.sun.source.tree.BlockTree` and other `Tree` kinds: statements and expressions inside the body.
+- `com.sun.source.util.TreePathScanner`: traverses the syntax tree, e.g., to find `MethodInvocationTree`.
+- `Trees.getElement(TreePath)` and `Trees.getTypeMirror(TreePath)`: retrieves symbol/type information for a node when resolved by the compiler environment.
 
-Đây là **API được tài liệu JDK công bố**, **không phải** việc dùng class triển khai nội bộ `com.sun.tools.javac.*`. Tuy vậy nó là **mở rộng dành cho môi trường compiler hỗ trợ `com.sun.source`** (thường là `javac`), không phải hợp đồng bắt buộc của mọi implementation JSR 269. Nếu không có source tree, không thể coi method body là thứ được mô hình khai báo bảo đảm cung cấp.
+This is a **publicly documented JDK API**, **not** internal implementation classes under `com.sun.tools.javac.*`. Even so, it is an **extension for compiler environments supporting `com.sun.source`** (typically `javac`), not a mandatory contract across every JSR 269 implementation. When no source tree exists, method bodies cannot be treated as guaranteed by the declaration model.
 
-Bài này tập trung vào ranh giới đó, cách dùng hai tầng API đúng lúc, trường hợp trả `null`, các rủi ro và chương trình **Java 17+ chạy được**.
+This lesson focuses on that boundary, when to use each API layer, null-return cases, risks, and a **runnable Java 17+ program**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn sẽ biết:
+After this lesson, you will know:
 
-1. Những dữ liệu method mà `ExecutableElement` có và không có.
-2. Vì sao `Element.getEnclosedElements()` và `Elements.getAllMembers()` không giúp tìm statements trong thân.
-3. Khác biệt giữa **không có cây nguồn** và **có khai báo nguồn nhưng method không có body**.
-4. Cách lấy `TreePath`, `MethodTree.getBody()` và duyệt bằng `TreePathScanner` khi chạy với javac.
-5. Cách xử lý class từ JAR/classpath, phương thức abstract/default/native, generated source, nhiều vòng processing và khả năng tương thích module.
-6. Cách kiểm thử một processor phân tích thân mà không phụ thuộc chi tiết nội bộ của JDK.
+1. Which method data `ExecutableElement` does and does not expose.
+2. Why `Element.getEnclosedElements()` and `Elements.getAllMembers()` do not find statements inside a body.
+3. The difference between **having no source tree** and **having a source declaration whose method has no body**.
+4. How to retrieve `TreePath`, `MethodTree.getBody()`, and traverse with `TreePathScanner` when running with `javac`.
+5. How to handle classes from JARs/classpath, abstract/default/native methods, generated sources, multiple processing rounds, and module compatibility.
+6. How to test a body-analyzing processor without depending on JDK internals.
 
-## 2. Mô hình khai báo: đọc được gì?
+## 2. The Declaration Model: What Can It Read?
 
-### 2.1. `ExecutableElement` là khai báo executable
+### 2.1. `ExecutableElement` Is an Executable Declaration
 
-`javax.lang.model.element.ExecutableElement` biểu diễn khai báo **method**, **constructor**, và một số dạng initializer theo hợp đồng mô hình, bao gồm method của annotation interface. Các member chính:
+`javax.lang.model.element.ExecutableElement` models **method**, **constructor**, and certain initializer declarations per the model contract, including methods of annotation interfaces. Key members:
 
-| API | Lấy được gì? | Có phải thân method không? |
+| API | What can be read? | Is it the method body? |
 | --- | --- | --- |
-| `getSimpleName()` | Tên method; constructor có quy tắc tên riêng | Không |
-| `getModifiers()` | `public`, `static`, `abstract`, `final`... | Không |
-| `getParameters()` | Danh sách `VariableElement` đại diện tham số | Không |
-| `getReturnType()` | `TypeMirror` của kiểu trả về, `void` nếu thích hợp | Không |
-| `getThrownTypes()` | Những kiểu trong `throws` | Không |
-| `getTypeParameters()` | Type parameters của method generic | Không |
-| `getReceiverType()` | Receiver type theo hợp đồng API, khi có | Không |
-| `isVarArgs()` | Có dùng varargs không | Không |
-| `isDefault()` | Method `default` của interface hay không | Không |
-| `getDefaultValue()` | Giá trị mặc định của **annotation element** | **Không** |
-| `asType()` | `ExecutableType` của khai báo | Không |
-| `getAnnotationMirrors()` | Annotation metadata gắn trên khai báo | Không |
-| `getEnclosingElement()` | Class/interface chứa method | Không |
+| `getSimpleName()` | Method name; constructors follow a specific naming rule | No |
+| `getModifiers()` | `public`, `static`, `abstract`, `final`... | No |
+| `getParameters()` | List of `VariableElement` representing parameters | No |
+| `getReturnType()` | `TypeMirror` of return type, or `void` when applicable | No |
+| `getThrownTypes()` | Types listed in `throws` | No |
+| `getTypeParameters()` | Type parameters of a generic method | No |
+| `getReceiverType()` | Receiver type per the API contract, when present | No |
+| `isVarArgs()` | Whether varargs is used | No |
+| `isDefault()` | Whether it is an interface `default` method | No |
+| `getDefaultValue()` | Default value of an **annotation element** | **No** |
+| `asType()` | `ExecutableType` of the declaration | No |
+| `getAnnotationMirrors()` | Annotation metadata attached to the declaration | No |
+| `getEnclosingElement()` | Class/interface enclosing the method | No |
 
-Ví dụ:
+Example:
 
 ```java
-ExecutableElement m = /* method có từ RoundEnvironment */;
+ExecutableElement m = /* method obtained from RoundEnvironment */;
 
 String name = m.getSimpleName().toString();
 int paramCount = m.getParameters().size();
@@ -64,11 +64,11 @@ String returns = m.getReturnType().toString();
 boolean isAbstract = m.getModifiers().contains(Modifier.ABSTRACT);
 ```
 
-*Đây là đoạn minh họa không độc lập: `m`, `Modifier` và các imports cần nằm trong processor thật.* Những thông tin trên đủ để xây kiểm tra signature, sinh adapter hoặc báo compiler error mà **không cần nhìn vào phần implementation**.
+*This is a non-standalone illustrative snippet: `m`, `Modifier`, and imports belong inside a real processor.* This information is sufficient for validating signatures, generating adapters, or emitting compiler errors **without inspecting the implementation body**.
 
-### 2.2. `getDefaultValue()` không liên quan đến `return` trong thân
+### 2.2. `getDefaultValue()` Is Unrelated to `return` in a Method Body
 
-Đây là lỗi hiểu API phổ biến. Với annotation interface:
+This is a frequent API misunderstanding. For an annotation interface:
 
 ```java
 public @interface Rule {
@@ -76,7 +76,7 @@ public @interface Rule {
 }
 ```
 
-`ExecutableElement.getDefaultValue()` trên annotation member `limit` trả giá trị mặc định `10`. Nó **không thể** dùng để lấy biểu thức `return 10;` của method trong một class:
+`ExecutableElement.getDefaultValue()` on annotation member `limit` returns the default value `10`. It **cannot** be used to extract `return 10;` from a method inside a class:
 
 ```java
 public int limit() {
@@ -84,64 +84,64 @@ public int limit() {
 }
 ```
 
-Hai khai báo có ý nghĩa khác nhau trong ngôn ngữ Java.
+The two declarations have entirely different meanings in the Java language.
 
-### 2.3. `getEnclosedElements()` không duyệt câu lệnh
+### 2.3. `getEnclosedElements()` Does Not Traverse Statements
 
-`ExecutableElement` có các phần tử khai báo liên quan như parameters/type parameters. Nhưng `return`, `if`, `while`, phép gán hoặc lời gọi method trong block **không phải** `Element` tương ứng với các khai báo được bao chứa thông thường.
+`ExecutableElement` has related declared elements such as parameters and type parameters. However, `return`, `if`, `while`, assignments, or method calls inside a block **are not** `Element`s enclosed in the usual declaration sense.
 
-`TypeElement.getEnclosedElements()` trả những **members được khai báo trực tiếp** trong class như fields, methods, constructors và nested types; không có nghĩa nó đã parse sâu từng method body.
+`TypeElement.getEnclosedElements()` returns **members declared directly** in the class such as fields, methods, constructors, and nested types; it does not imply deep parsing of method bodies.
 
-`Elements.getAllMembers(type)` còn xét **members kế thừa**, nhưng cũng chỉ trả khai báo, không trả toàn bộ statements bên trong các phương thức kế thừa.
+`Elements.getAllMembers(type)` also includes **inherited members**, yet still returns only declarations, not statements inside inherited methods.
 
-### 2.4. `TypeMirror` mô tả kiểu, không mô tả code
+### 2.4. `TypeMirror` Describes Types, Not Code
 
-`m.getReturnType()` và `m.getParameters().get(0).asType()` trả mô hình kiểu. `Types.isSameType` hay `Types.isAssignable` có thể kiểm tra quan hệ kiểu, nhưng không có nhiệm vụ khôi phục các lệnh `return`, lệnh gọi hoặc thứ tự thực thi.
+`m.getReturnType()` and `m.getParameters().get(0).asType()` return type models. `Types.isSameType` or `Types.isAssignable` can check type relationships, but they are not designed to recover `return` statements, call sites, or execution order.
 
-**Ghi nhớ:** `Element/Elements` trả lời “khai báo gì?”. `TypeMirror/Types` trả lời “kiểu và quan hệ kiểu gì?”. Compiler Tree API mới có thể trả lời “trong source có những nút cú pháp gì?”, nếu source sẵn có.
+**Key takeaway:** `Element/Elements` answers "what is declared?". `TypeMirror/Types` answers "what types and type relationships exist?". Only the Compiler Tree API can answer "what syntax nodes appear in the source?", provided source is available.
 
-## 3. Tại sao không thể đọc thân method qua JSR 269 portable?
+## 3. Why Cannot Method Bodies Be Read Portably via JSR 269?
 
-Một processor có thể được gọi với những symbol bắt nguồn từ:
+A processor may be invoked on symbols originating from:
 
-- File `.java` đang được javac phân tích.
-- Generated source file xuất hiện từ vòng annotation processing trước.
-- Class đã biên dịch nằm trong directory/JAR trên classpath.
-- Module trong JDK hoặc một named module khác.
-- Các khai báo được compiler tạo/mô hình hóa mà không có source node tương ứng theo cách đơn giản.
+- `.java` files currently being parsed by `javac`.
+- Generated source files produced in an earlier annotation processing round.
+- Precompiled classes located in a directory/JAR on the classpath.
+- Modules in the JDK or another named module.
+- Compiler-synthesized/modeled declarations that have no straightforward source node.
 
-`javax.lang.model` cố ý mô tả ngữ nghĩa khai báo chung, để compiler không cần cung cấp AST của từng method cho mọi nguồn. Khi source chỉ được nhìn thấy dưới dạng `.class`, **bytecode không chứa nguyên văn Java source body**; nhiều chi tiết source như comment, cách viết expression hoặc sugar syntax đã mất hoặc được biến đổi.
+`javax.lang.model` deliberately models shared declaration semantics so compilers are not forced to supply a method AST for every source. When a class is seen only as a `.class` file, **bytecode does not contain the verbatim Java source body**; many source details such as comments, expression phrasing, or syntactic sugar are gone or lowered.
 
-Vì thế:
+Consequently:
 
-- Không thể giả định `ExecutableElement` chứa syntax tree.
-- Không thể suy `getBody()` từ `getParameters()` hay `getEnclosingElement()`.
-- Không thể gọi runtime reflection và mong lấy được source statements. `java.lang.reflect.Method` cũng chỉ nêu signature, modifiers, annotations, không đưa method body source.
-- Không thể nhìn vào `getDocComment(...)` để coi Javadoc là code. Javadoc comment là tài liệu và có thể hoàn toàn vắng mặt.
-- Không thể chỉ nhìn method signature để kết luận nó **gọi** method nào bên trong.
+- You cannot assume `ExecutableElement` carries a syntax tree.
+- You cannot derive `getBody()` from `getParameters()` or `getEnclosingElement()`.
+- You cannot use runtime reflection expecting source statements. `java.lang.reflect.Method` likewise exposes only signatures, modifiers, and annotations, not method body source.
+- You cannot rely on `getDocComment(...)` and treat Javadoc as code. Javadoc comments are documentation and may be completely absent.
+- You cannot look solely at a method signature to conclude which methods it **calls** internally.
 
-Nếu yêu cầu chỉ là **kiểm tra hợp đồng khai báo**, ví dụ “method phải `public`, không `static`, trả `CompletableFuture<T>`”, hãy giữ logic trong mô hình khai báo. Không đưa thêm phụ thuộc vào syntax tree nếu không cần.
+When the requirement is solely **declaration contract validation**, such as "the method must be `public`, non-`static`, returning `CompletableFuture<T>`", keep the logic in the declaration model. Do not introduce a dependency on syntax trees unnecessarily.
 
-## 4. Compiler Tree API công khai: lối đi khi có mã nguồn
+## 4. The Public Compiler Tree API: The Path When Source Exists
 
-### 4.1. Module và packages
+### 4.1. Module and Packages
 
-Bộ API phục vụ AST của Java compiler nằm trong module `jdk.compiler`:
+The API serving Java compiler ASTs resides in module `jdk.compiler`:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `com.sun.source.util.Trees` | Bridge giữa compiler model `Element` và source tree. |
-| `com.sun.source.util.TreePath` | Một node cùng đường đi từ compilation unit đến node đó. |
-| `com.sun.source.tree.MethodTree` | AST khai báo method/constructor, có `getBody()`. |
-| `com.sun.source.tree.BlockTree` | Block statements trong một thân method cụ thể. |
-| `com.sun.source.tree.MethodInvocationTree` | Node lời gọi method trong source. |
-| `com.sun.source.util.TreePathScanner` | Walker biết ngữ cảnh TreePath để duyệt sâu. |
-| `com.sun.source.util.TreeScanner` | Walker cho tree không cần path. |
-| `com.sun.source.util.SourcePositions` | Offset của source nodes khi có thông tin. |
+| `com.sun.source.util.Trees` | Bridge between the compiler `Element` model and source trees. |
+| `com.sun.source.util.TreePath` | A node together with the path from the compilation unit to that node. |
+| `com.sun.source.tree.MethodTree` | Method/constructor declaration AST, providing `getBody()`. |
+| `com.sun.source.tree.BlockTree` | Block of statements inside a concrete method body. |
+| `com.sun.source.tree.MethodInvocationTree` | Method call node in source. |
+| `com.sun.source.util.TreePathScanner` | Path-aware walker for deep traversal. |
+| `com.sun.source.util.TreeScanner` | Tree walker when paths are unnecessary. |
+| `com.sun.source.util.SourcePositions` | Character offsets of source nodes when available. |
 
-**Tên package `com.sun.source.*` không đồng nghĩa với “internal API không được hỗ trợ”.** Những type trên là **public documented interfaces/classes của module `jdk.compiler`**. Tuy vậy việc một annotation processor được chạy bởi compiler khác `javac` **không bảo đảm** `Trees.instance(processingEnv)` có sẵn.
+**The package name `com.sun.source.*` does not mean "unsupported internal API".** Those types are **publicly documented interfaces and classes in module `jdk.compiler`**. Nevertheless, running an annotation processor on a compiler other than `javac` **does not guarantee** `Trees.instance(processingEnv)` is available.
 
-Nếu chương trình là **named module** và tự sử dụng cả JSR 269 lẫn Compiler Tree API, cần thiết kế `module-info.java` với những module phù hợp, ví dụ:
+If a program is a **named module** and uses both JSR 269 and the Compiler Tree API, declare the appropriate modules in `module-info.java`, for example:
 
 ```java
 module demo.processor {
@@ -152,11 +152,11 @@ module demo.processor {
 }
 ```
 
-*Đây là minh họa khai báo module cho processor được đóng gói đúng dạng module.* Ví dụ thực hành dùng classpath, không yêu cầu `module-info.java` hoặc service registration vì `javac` được truyền `-processor` rõ ràng.
+*This illustrates a module declaration for a properly modularized processor.* The hands-on example uses the classpath and does not require `module-info.java` or service registration because `javac` is given `-processor` explicitly.
 
-### 4.2. Lấy Trees từ ProcessingEnvironment
+### 4.2. Obtaining `Trees` from `ProcessingEnvironment`
 
-Trong processor chạy với `javac`:
+In a processor running under `javac`:
 
 ```java
 private Trees trees;
@@ -172,15 +172,15 @@ public synchronized void init(ProcessingEnvironment env) {
 }
 ```
 
-`Trees.instance(env)` có thể báo không có implementation phù hợp với processing environment. Vì vậy code muốn hỗ trợ nhiều compiler nên có đường fallback:
+`Trees.instance(env)` can throw if there is no implementation matching the processing environment. Therefore, code targeting multiple compilers should have a fallback path:
 
-- Nếu tính năng của processor **chỉ** kiểm tra signature: tiếp tục xử lý bằng `Element` khi `trees == null`.
-- Nếu bắt buộc phân tích body: báo diagnostic rõ ràng “compiler này không cung cấp source trees” hoặc cho build thất bại có chủ đích; không im lặng coi mọi method không có body.
-- Nếu cần plugin/compiler-specific AST khác, phải xác định hợp đồng và mức phụ thuộc riêng, không gọi đó là API JSR 269 portable.
+- If the processor feature **only** needs signature checks: proceed using `Element` when `trees == null`.
+- If body analysis is mandatory: emit a clear diagnostic such as "this compiler does not provide source trees" or intentionally fail the build; do not silently pretend every method lacks a body.
+- If another plugin/compiler-specific AST is needed, define its contract and coupling explicitly; do not call it a portable JSR 269 API.
 
-### 4.3. Từ method element đến MethodTree
+### 4.3. From Method Element to `MethodTree`
 
-Một cách phổ biến:
+A common pattern:
 
 ```java
 TreePath path = trees == null ? null : trees.getPath(method);
@@ -190,46 +190,46 @@ MethodTree tree = path != null && path.getLeaf() instanceof MethodTree
 BlockTree body = tree == null ? null : tree.getBody();
 ```
 
-Đây là đoạn minh họa có `ExecutableElement method` trong processor, với imports `TreePath`, `MethodTree`, `BlockTree`.
+This is an illustrative snippet with `ExecutableElement method` inside a processor, importing `TreePath`, `MethodTree`, `BlockTree`.
 
-**Có ba trạng thái cần phân biệt:**
+**Three states must be distinguished:**
 
-1. **Không có `TreePath`**: `trees == null` hoặc `trees.getPath(method) == null`. Compiler không cung cấp source tree cho element này; có thể vì method đến từ JAR/class file.
-2. **Có `MethodTree` nhưng `getBody() == null`**: khai báo source có mặt, nhưng method không có block body; điển hình là abstract method của interface/class, hoặc native method.
-3. **Có `MethodTree` và `BlockTree`**: có thể duyệt AST statements trong body.
+1. **No `TreePath`**: `trees == null` or `trees.getPath(method) == null`. The compiler provides no source tree for this element; for instance, because the method comes from a JAR or `.class` file.
+2. **`MethodTree` exists, `getBody() == null`**: the source declaration is present, yet the method has no block body; typical for `abstract` methods on interfaces/classes, or `native` methods.
+3. **`MethodTree` and `BlockTree` exist**: AST statements inside the body can be traversed.
 
-**Đừng gom trạng thái 1 và 2 thành cùng một lỗi**. Thực tế chúng mang thông tin khác nhau: “không thể quan sát source implementation” và “khai báo không có source block implementation”.
+**Do not collapse states 1 and 2 into the same error.** In practice they carry distinct meanings: "cannot observe source implementation" versus "declaration has no source block implementation".
 
-`Trees.getTree(ExecutableElement)` cũng trả trực tiếp `MethodTree` nếu tìm được; trả `null` nếu không tìm thấy. `getPath(...)` thường hữu ích hơn cho phân tích tiếp vì chứa compilation unit và ngữ cảnh của node.
+`Trees.getTree(ExecutableElement)` also returns `MethodTree` directly if found, or `null` otherwise. `getPath(...)` is often more useful for further analysis because it retains the compilation unit and enclosing node context.
 
-## 5. Duyệt statements và expressions trong MethodTree
+## 5. Traversing Statements and Expressions in `MethodTree`
 
-Khi `body != null`, có thể đọc:
+When `body != null`, you can inspect:
 
 ```java
 List<? extends StatementTree> statements = body.getStatements();
 ```
 
-`StatementTree` có nhiều subtype:
+`StatementTree` has many subtypes:
 
-| Node | Phần cú pháp |
+| Node | Syntactic construct |
 | --- | --- |
-| `ReturnTree` | Lệnh `return expression;` |
-| `IfTree` | Điều kiện `if/else` |
-| `ForLoopTree`, `EnhancedForLoopTree` | Vòng `for` thông thường và enhanced for |
-| `WhileLoopTree`, `DoWhileLoopTree` | Các vòng lặp |
-| `TryTree` | `try`, catches và finally/resources |
-| `ThrowTree` | `throw` |
-| `VariableTree` | Khai báo biến cục bộ |
-| `ExpressionStatementTree` | Một expression được dùng như statement |
-| `SwitchTree` hoặc `SwitchExpressionTree` | Switch statement hoặc switch expression |
-| `SynchronizedTree` | Block `synchronized` |
+| `ReturnTree` | `return expression;` statement |
+| `IfTree` | `if/else` conditional |
+| `ForLoopTree`, `EnhancedForLoopTree` | Standard `for` and enhanced `for` loops |
+| `WhileLoopTree`, `DoWhileLoopTree` | Loop statements |
+| `TryTree` | `try`, catches, and finally/resources |
+| `ThrowTree` | `throw` statement |
+| `VariableTree` | Local variable declaration |
+| `ExpressionStatementTree` | Expression used as a statement |
+| `SwitchTree` or `SwitchExpressionTree` | Switch statement or switch expression |
+| `SynchronizedTree` | `synchronized` block |
 
-Một lời gọi method như `Math.abs(n)` là `MethodInvocationTree`, thường xuất hiện **nằm sâu trong một biểu thức** như `return Math.abs(n);`; chỉ duyệt `body.getStatements()` cấp đầu tiên là chưa đủ nếu muốn tìm mọi invocation nodes.
+A method call such as `Math.abs(n)` is a `MethodInvocationTree`, often nested **deep inside an expression** like `return Math.abs(n);`; iterating only top-level `body.getStatements()` is insufficient if you want to find every invocation node.
 
-### Scanner có ngữ cảnh
+### Context-Aware Scanner
 
-`TreePathScanner<R, P>` có thể bắt từng invocation:
+`TreePathScanner<R, P>` can capture each invocation:
 
 ```java
 private static final class CallCounter
@@ -244,19 +244,19 @@ private static final class CallCounter
     }
 }
 
-// Chỉ scan khi methodPath và MethodTree.getBody() có mặt.
+// Only scan when methodPath and MethodTree.getBody() are present.
 CallCounter counter = new CallCounter();
 counter.scan(methodPath, null);
 System.out.println(counter.count);
 ```
 
-Đây là đoạn **minh họa, không phải file Java độc lập**. `methodPath` là `TreePath` của method. `scan(methodPath, null)` duyệt subtree của khai báo method, bao gồm cả phần syntax mà scanner nhìn thấy bên dưới. Vì vậy `count` là **số node method invocation trong cú pháp được quét**, **không** phải “bao nhiêu lần method đã chạy”. Một invocation bên trong loop chỉ tạo một syntax node dù runtime gọi nhiều lần; một nhánh không bao giờ thực thi vẫn được đếm.
+This is an **illustrative snippet, not a standalone Java file**. `methodPath` is the method's `TreePath`. `scan(methodPath, null)` walks the method declaration's subtree, including syntax underneath. Hence `count` is the **count of `MethodInvocationTree` syntax nodes scanned**, **not** "how many times the method ran at runtime". An invocation inside a loop yields one syntax node regardless of runtime iterations; an unreached branch is still counted.
 
-Cũng cần cẩn thận với nested lambda, anonymous class, local classes và annotation syntax: scanner có thể duyệt code lồng nhau, không đồng nghĩa tất cả invocation đều thuộc luồng thực thi trực tiếp của method bên ngoài. Nếu cần một loại phân tích giới hạn, hãy tùy biến visitor để bỏ những subtree không thuộc phạm vi mong muốn.
+Also watch out for nested lambdas, anonymous classes, local classes, and annotation syntax: a scanner may visit nested code, which does not mean all invocations execute directly in the outer method's control flow. If bounded analysis is required, customize the visitor to skip out-of-scope subtrees.
 
-### Liên kết syntax node với declaration
+### Linking a Syntax Node Back to a Declaration
 
-Khi cần biết invocation `helper(value)` gọi **method nào**, đừng chỉ dùng text `tree.getMethodSelect().toString()`. Có thể lấy symbol bằng:
+To know which **method** an invocation `helper(value)` calls, do not rely solely on `tree.getMethodSelect().toString()`. Resolve the symbol via:
 
 ```java
 @Override
@@ -264,43 +264,43 @@ public Void visitMethodInvocation(
         MethodInvocationTree node, Void unused) {
     Element target = trees.getElement(getCurrentPath());
     if (target instanceof ExecutableElement called) {
-        // Phân tích called.getEnclosingElement(), tên và signature.
+        // Inspect called.getEnclosingElement(), name, and signature.
     }
     return super.visitMethodInvocation(node, unused);
 }
 ```
 
-Đây là **mẫu minh họa cho scanner có biến `Trees trees`** đã được cung cấp, không phải phần của demo chính. `getElement(TreePath)` có thể trả `null` nếu symbol không được phân giải hoặc path không phù hợp. Với generic methods/overloads, phải dùng symbol và type model; không đoán dựa vào chuỗi tên method.
+This is an **illustrative pattern for a scanner holding `Trees trees`**, not part of the main demo. `getElement(TreePath)` may return `null` if the symbol is unresolved or the path is inapplicable. For generic methods/overloads, use the symbol and type model; do not guess from method name strings.
 
-## 6. So sánh các loại phương thức
+## 6. Comparing Different Kinds of Methods
 
-| Tình huống | `ExecutableElement` có thông tin khai báo? | Có `TreePath`? | `MethodTree.getBody()` |
+| Scenario | Does `ExecutableElement` have declaration info? | `TreePath` available? | `MethodTree.getBody()` |
 | --- | --- | --- | --- |
-| Method instance đang được biên dịch từ source | Có | Thường có khi javac cung cấp tree | `BlockTree` nếu source khai báo body |
-| Interface `default` method có body | Có | Thường có khi source sẵn | `BlockTree` |
-| Method `abstract` khai báo trong source | Có | Có thể có | `null` vì không có body |
-| Method `native` trong source | Có | Có thể có | `null` vì body là dấu `;` |
-| Method của dependency chỉ đọc từ `.class` hoặc JAR | Có nếu symbol được load | Thường **`null`** | Không truy cập được qua source tree |
-| Generated source từ vòng processor trước | Có khi compiler đưa vào mô hình | Có thể có ở vòng phù hợp và compiler có tree | Tùy source được sinh |
-| Method từ JDK module/classpath binary | Có nếu resolve được | Không nên trông đợi | Không có source AST theo hợp đồng |
-| Compiler implementation không hỗ trợ `Trees` | Có theo JSR 269 | Không bảo đảm | Không dùng được Compiler Tree API |
+| Instance method compiled from source | Yes | Usually yes when `javac` provides trees | `BlockTree` if source declares a body |
+| Interface `default` method with body | Yes | Usually yes when source is available | `BlockTree` |
+| `abstract` method declared in source | Yes | May exist | `null` because there is no body |
+| `native` method in source | Yes | May exist | `null` because body is `;` |
+| Dependency method read only from `.class` or JAR | Yes if symbol loads | Typically **`null`** | Not accessible via source tree |
+| Generated source from an earlier processor round | Yes once added to model | May exist in the proper round when trees are supported | Depends on generated source |
+| Method from JDK module/classpath binary | Yes if resolved | Should not be expected | No source AST by contract |
+| Compiler implementation not supporting `Trees` | Yes per JSR 269 | Not guaranteed | Compiler Tree API unavailable |
 
-Bảng nói về **khả năng API**, không phải quy tắc rằng mọi compiler bắt buộc trả giống nhau. Đặc biệt, hãy **kiểm tra `null` ở cả bước lấy source path lẫn body**.
+The table describes **API capabilities**, not a rule forcing all compilers to behave identically. In particular, **check for `null` on both the source path lookup and `getBody()`**.
 
-Một method **không có body trong Java source** vẫn có thể có semantics thông qua lớp thực thi khác hoặc native implementation. Mặt khác, method `default` trong interface **có source body** dù bản thân nó nằm trong một interface. Không suy luận đơn giản rằng “interface method luôn không có body”.
+A method **without a Java source body** can still have runtime behavior via concrete subclasses or a native implementation. Conversely, an interface `default` method **does have a source body** even though it lives inside an interface. Do not assume "interface methods never have bodies".
 
-## 7. Ví dụ đầy đủ: phân tích body khi có source, không đoán body từ .class
+## 7. Complete Example: Inspecting Bodies When Source Exists, Not Guessing from `.class`
 
-Demo tạo một annotation processor chạy trên JDK 17+, kết hợp cả hai API:
+The demo creates an annotation processor running on JDK 17+ that combines both APIs:
 
-- `ExecutableElement`: kiểm tra **return type** và **số parameter** dù method có body hay không.
-- `Trees.getPath(method)`: kiểm tra cây source có sẵn hay không.
-- `MethodTree.getBody()`: phân biệt một method có body với abstract method.
-- `TreePathScanner`: đếm **cú pháp invocation** trong source method có body.
-- `Elements.getTypeElement("demo.lib.Binary")`: tra cứu **dependency đã biên dịch** và xác minh nó có signature nhưng **không có source path** trong fixture.
-- `Filer.createSourceFile`: sinh `BodyReport.java` để ứng dụng có thể in kết quả kiểm tra.
+- `ExecutableElement`: reads **return type** and **parameter count** regardless of whether a method has a body.
+- `Trees.getPath(method)`: checks whether a source tree is available.
+- `MethodTree.getBody()`: distinguishes a method with a body from an abstract method.
+- `TreePathScanner`: counts **syntactic invocations** in source methods that have bodies.
+- `Elements.getTypeElement("demo.lib.Binary")`: looks up a **precompiled dependency** and verifies it exposes a signature while having **no source path** in the fixture.
+- `Filer.createSourceFile`: generates `BodyReport.java` so the application can print the inspection results.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 method-body-demo/
@@ -319,13 +319,13 @@ method-body-demo/
 │       ├── Calculator.java
 │       └── Main.java
 └── build/
-    ├── library/        # Binary.class được biên dịch trước
-    ├── processor/      # annotation và processor classes
+    ├── library/        # Precompiled Binary.class
+    ├── processor/      # Annotation and processor classes
     ├── generated/      # BodyReport.java
-    └── classes/        # app classes và BodyReport.class
+    └── classes/        # App classes and BodyReport.class
 ```
 
-Ở lần compile ứng dụng cuối, **`Binary.java` không là source input**; javac chỉ thấy `Binary.class` trên classpath. Đây là điều kiện quan trọng để kiểm thử việc source AST không có sẵn.
+In the final application compile step, **`Binary.java` is not a source input**; `javac` sees only `Binary.class` on the classpath. This condition is essential to test the absence of a source AST.
 
 ### 7.2. `src/demo/api/CheckBody.java`
 
@@ -339,7 +339,7 @@ import java.lang.annotation.*;
 public @interface CheckBody {}
 ```
 
-Processor chỉ cần annotation trong source, không cần giữ nó trong bytecode runtime. `@Target(METHOD)` giúp người dùng không vô tình gắn annotation lên field/class.
+The processor only needs the annotation in source, without retaining it in runtime bytecode. `@Target(METHOD)` prevents users from accidentally placing the annotation on fields or classes.
 
 ### 7.3. `src/demo/processor/BodyProcessor.java`
 
@@ -502,17 +502,17 @@ public final class BodyProcessor extends AbstractProcessor {
 }
 ```
 
-Đây là processor được thử nghiệm với Java 17 target. Những điểm cần quan sát:
+This processor was tested with a Java 17 target. Key observations:
 
-1. `Trees.instance(env)` là bridge compiler-specific có kiểm tra khả năng sử dụng; `ExecutableElement` vẫn được xử lý ngay cả khi `trees == null`.
-2. `TreePath path` khác với `MethodTree.getBody()`; có path nhưng không có body là trường hợp thực sự được kiểm thử với abstract method.
-3. `CallCounter` chỉ được scan nếu có body; không dereference `null`.
-4. `getTypeElement("demo.lib.Binary")` vẫn trả khai báo của dependency `Binary.class`; `trees.getPath(external)` không nhất thiết trả source path.
-5. `Collections.sort(rows)` giúp thứ tự report ổn định bất kể thứ tự processor duyệt annotation trong vòng xử lý.
-6. `Filer` tạo file báo cáo trong cùng compilation invocation; không yêu cầu ghi lên source code hiện có.
-7. `@SupportedAnnotationTypes` và `@SupportedSourceVersion` khai báo phạm vi processor; `-processor` trong CLI sẽ chọn implementation rõ ràng.
+1. `Trees.instance(env)` is a compiler-specific bridge with availability checking; `ExecutableElement` is still handled even when `trees == null`.
+2. `TreePath path` differs from `MethodTree.getBody()`; having a path with no body is tested directly on the abstract method.
+3. `CallCounter` runs `scan` only when a body exists; no `null` dereference occurs.
+4. `getTypeElement("demo.lib.Binary")` still returns the declaration of the `Binary.class` dependency; `trees.getPath(external)` does not necessarily return a source path.
+5. `Collections.sort(rows)` keeps the report order deterministic regardless of how the processor iterates annotated elements.
+6. `Filer` generates the report file within the same compilation invocation without writing to existing user source files.
+7. `@SupportedAnnotationTypes` and `@SupportedSourceVersion` declare processor scope; `-processor` on the CLI selects the implementation explicitly.
 
-**Giới hạn demo:** Có một tập source được annotate trong package `demo.app`, và code sinh **một** `BodyReport`. Trong thư viện production có nhiều rounds và modules, phải quản lý output ownership, đừng tạo trùng class trong cùng compilation; cần xử lý generated source, thư viện bị thiếu, cùng tên class ở module khác, và chính sách error/fallback.
+**Demo limitations:** A single batch of annotated sources in package `demo.app` generates **one** `BodyReport`. In production libraries with multiple rounds and modules, manage output ownership to avoid duplicate class creation in the same compilation; handle generated sources, missing libraries, duplicate class names across modules, and error/fallback policies.
 
 ### 7.4. `lib/demo/lib/Binary.java`
 
@@ -526,7 +526,7 @@ public final class Binary {
 }
 ```
 
-Class này được compile **trước** vào `build/library`, sau đó phần compile ứng dụng chỉ đưa **directory class** vào classpath, không truyền `Binary.java` như source input. Processor vì thế vẫn thấy method signature nhưng không có source path cho method `external` trong test này.
+This class is compiled **first** into `build/library`, and then the application build places only the **class directory** on the classpath without passing `Binary.java` as a source input. Thus the processor sees the method signature while having no source path for `external` in this test.
 
 ### 7.5. `app/demo/app/Rules.java`
 
@@ -547,7 +547,7 @@ public interface Rules {
 }
 ```
 
-`required` là abstract interface method, **không có body**. `fallback` là default interface method, **có body** chứa một invocation node `Math.abs(number)`.
+`required` is an abstract interface method, **with no body**. `fallback` is a default interface method, **with a body** containing one `Math.abs(number)` invocation node.
 
 ### 7.6. `app/demo/app/Calculator.java`
 
@@ -569,7 +569,7 @@ public final class Calculator {
 }
 ```
 
-Method `twice` có body, chứa invocation `helper(value)`. `helper` không được annotate, nên processor chỉ đọc nó nếu chủ động duyệt source tree hoặc model; fixture này đếm invocation cú pháp trong `twice`, không cố thực thi `helper` trong processor.
+Method `twice` has a body containing the invocation `helper(value)`. `helper` is not annotated, so the processor only reads it if it actively traverses the source tree or model; this fixture counts syntactic invocations in `twice` without attempting to execute `helper` in the processor.
 
 ### 7.7. `app/demo/app/Main.java`
 
@@ -584,25 +584,25 @@ public final class Main {
 }
 ```
 
-`BodyReport` chưa có trước lúc compile ứng dụng; nó được processor sinh bằng `Filer` và compiler tiếp tục biên dịch.
+`BodyReport` does not exist before compiling the application; it is generated by the processor via `Filer` and then compiled by the compiler.
 
-### 7.8. Lệnh chạy trên Linux/macOS
+### 7.8. Commands on Linux/macOS
 
-Ở thư mục `method-body-demo`:
+From the `method-body-demo` directory:
 
 ```bash
 mkdir -p build/library build/processor build/classes build/generated
 
-# Bước 1: tạo dependency dạng compiled class, không có source đầu vào
-# trong lần compile ứng dụng.
+# Step 1: create compiled-class dependency with no source input
+# during the application build.
 javac --release 17 -d build/library lib/demo/lib/Binary.java
 
-# Bước 2: build annotation và processor.
+# Step 2: build the annotation and processor.
 javac --release 17 -d build/processor \
   src/demo/api/CheckBody.java \
   src/demo/processor/BodyProcessor.java
 
-# Bước 3: compile app, chọn processor rõ ràng; dependency Binary là .class.
+# Step 3: compile app, selecting processor explicitly; Binary dependency is .class.
 javac --release 17 \
   -cp "build/processor:build/library" \
   -processorpath build/processor \
@@ -613,11 +613,11 @@ javac --release 17 \
   app/demo/app/Calculator.java \
   app/demo/app/Main.java
 
-# Bước 4: chạy báo cáo đã được sinh.
+# Step 4: run the generated report.
 java -cp build/classes demo.app.Main
 ```
 
-### 7.9. Lệnh trên Windows PowerShell
+### 7.9. Commands on Windows PowerShell
 
 ```powershell
 New-Item -ItemType Directory -Force build/library,build/processor,build/classes,build/generated | Out-Null
@@ -631,49 +631,49 @@ javac --release 17 -cp "build/processor;build/library" -processorpath build/proc
 java -cp build/classes demo.app.Main
 ```
 
-Phân cách các classpath entries là **`:` trên Linux/macOS** và **`;` trên Windows**. Trong PowerShell nên quote toàn bộ chuỗi classpath khi có dấu `;`. `-processorpath` dành cho **implementation processor**; `-cp` dành cho các dependencies mà source và processor model phải resolve, gồm annotation API và `Binary.class`.
+Classpath entry separators are **`:` on Linux/macOS** and **`;` on Windows**. In PowerShell, quote the entire classpath string when it contains `;`. `-processorpath` is for the **processor implementation**; `-cp` is for dependencies that source and processor models must resolve, including the annotation API and `Binary.class`.
 
-**Lưu ý trên JDK 23+:** Ví dụ có `-processor demo.processor.BodyProcessor` nên chủ động bật annotation processing; không dựa vào implicit discovery từ classpath của JDK cũ. Processor cần chạy trong JDK có `jdk.compiler` và Compiler Tree API; runtime JRE thu gọn không nhất thiết cung cấp compiler.
+**Note on JDK 23+:** The example includes `-processor demo.processor.BodyProcessor` to actively enable annotation processing; do not rely on old implicit classpath discovery. The processor must run in a JDK containing `jdk.compiler` and the Compiler Tree API; stripped-down JRE runtimes do not necessarily include the compiler.
 
-### 7.10. Stdout chính xác
+### 7.10. Exact Stdout
 
 ```text
 fallback:source=true,body=true,calls=1,return=int,params=1|required:source=true,body=false,calls=0,return=int,params=1|twice:source=true,body=true,calls=1,return=int,params=1|binaryPath=false
 value=14
 ```
 
-Ngoài ra các file này tồn tại:
+Additionally, these files exist:
 
 ```text
 build/generated/demo/app/BodyReport.java
 build/classes/demo/app/BodyReport.class
 ```
 
-**Giải thích từng phần output:**
+**Explanation of each output segment:**
 
-- `fallback:source=true,body=true`: interface default method có source path và block body.
-- `fallback:calls=1`: cây source có một `MethodInvocationTree` cho `Math.abs(number)`.
-- `required:source=true,body=false`: method abstract được khai báo trong source (có path), nhưng `MethodTree.getBody() == null`.
-- `required:calls=0`: không scan vì không có body; **không suy luận** rằng mọi interface abstract method đều trả runtime call count 0.
-- `twice:source=true,body=true,calls=1`: block có một lời gọi `helper(value)`.
-- Cả ba phương thức có `return=int` và `params=1` từ `ExecutableElement`, **kể cả method không có body**.
-- `binaryPath=false`: `Binary.external` có model declaration lấy từ `.class`, nhưng **không có source path** trong compilation fixture này.
-- `value=14`: khi runtime thực thi `new Calculator().twice(7)`, kết quả là `14`. Kết quả này **độc lập** với count cú pháp invocation của processor.
+- `fallback:source=true,body=true`: the interface default method has both a source path and a block body.
+- `fallback:calls=1`: the source tree has one `MethodInvocationTree` for `Math.abs(number)`.
+- `required:source=true,body=false`: the abstract method declared in source has a path, yet `MethodTree.getBody() == null`.
+- `required:calls=0`: not scanned because there is no body; **do not infer** that every abstract interface method has a runtime call count of 0.
+- `twice:source=true,body=true,calls=1`: the block contains one call to `helper(value)`.
+- All three methods expose `return=int` and `params=1` from `ExecutableElement`, **including the bodyless method**.
+- `binaryPath=false`: `Binary.external` has a model declaration read from `.class`, yet **no source path** in this compilation fixture.
+- `value=14`: at runtime, executing `new Calculator().twice(7)` yields `14`. This runtime value is **independent** of the processor's syntactic invocation count.
 
-Compiler không báo lỗi trong fixture hợp lệ; `BodyReport.java` và `BodyReport.class` tồn tại sau compilation.
+The compiler emits no errors on the valid fixture; `BodyReport.java` and `BodyReport.class` exist after compilation.
 
-## 8. Source tree không phải bytecode hay control-flow graph
+## 8. A Source Tree Is Neither Bytecode Nor a Control-Flow Graph
 
-`MethodTree.getBody()` cho syntax tree của **mã nguồn**:
+`MethodTree.getBody()` provides the **source-code** syntax tree:
 
-- Giữ cấu trúc các statement, expression, lambda, local class... theo những AST nodes mà `com.sun.source.tree` biểu diễn.
-- Không tự thực thi chương trình.
-- Không báo số lần một nhánh/vòng lặp chạy lúc runtime.
-- Không tự cung cấp bytecode đã biên dịch.
-- Không đảm bảo source mà bạn thấy là mã “sau mọi biến đổi compiler”; AST có thể được compiler bổ sung/biến đổi tùy giai đoạn và implementation.
-- Không tự đưa ra control-flow graph (CFG), reachability, data-flow facts hay kết quả symbolic execution.
+- Preserves the structure of statements, expressions, lambdas, local classes... according to AST nodes represented in `com.sun.source.tree`.
+- Does not execute the program.
+- Does not tell how many times a branch or loop executes at runtime.
+- Does not provide compiled bytecode.
+- Does not guarantee the observed source represents code "after all compiler transformations"; the AST may be augmented or transformed depending on phase and implementation.
+- Does not supply a control-flow graph (CFG), reachability, data-flow facts, or symbolic execution results.
 
-Ví dụ:
+Example:
 
 ```java
 public void printIf(boolean enabled) {
@@ -683,13 +683,13 @@ public void printIf(boolean enabled) {
 }
 ```
 
-Một scanner đếm `MethodInvocationTree` nhìn thấy **một** invocation `println`. Runtime có thể gọi nó **0** lần nếu `enabled == false` hoặc **1** lần trong lần thực thi method này nếu true. Đếm AST node không xác định nhánh được thực thi.
+A scanner counting `MethodInvocationTree` sees **one** `println` invocation. At runtime it may execute **0** times if `enabled == false` or **1** time in a single invocation if true. Counting AST nodes does not determine which branches execute.
 
-Muốn phân tích các ràng buộc phức tạp như “mọi đường đi đều đóng resource”, “biến được gán trước khi đọc”, “taint flow từ input đến sink”, hay “lời gọi này luôn chạy”, cần một static analysis engine phù hợp, xây trên parser/AST + semantic model và (khi cần) CFG/data-flow, không chỉ lấy `MethodTree.getBody()`.
+To analyze complex invariants such as "every path closes the resource", "variables are assigned before reading", "taint flow from input to sink", or "this call always executes", you need a proper static analysis engine built over a parser/AST + semantic model and (where needed) CFG/data-flow analysis, not just `MethodTree.getBody()`.
 
-## 9. Phân biệt đọc cú pháp và đọc ngữ nghĩa
+## 9. Distinguishing Syntactic Reading from Semantic Reading
 
-Một node `MethodInvocationTree` có thể biểu diễn:
+A `MethodInvocationTree` node can represent:
 
 ```java
 helper(value)
@@ -697,9 +697,9 @@ obj.helper(value)
 Math.abs(value)
 ```
 
-Đọc `getMethodSelect().toString()` chỉ phản ánh text/cấu trúc cú pháp; overload resolution và dynamic dispatch không thể được xác định đáng tin chỉ từ tên string.
+Reading `getMethodSelect().toString()` only reflects syntax/text structure; overload resolution and dynamic dispatch cannot be reliably determined from name strings alone.
 
-Khi compiler có symbol mapping, dùng:
+When the compiler has symbol mapping available, use:
 
 ```java
 @Override
@@ -710,57 +710,57 @@ public Void visitMethodInvocation(
     if (resolved instanceof ExecutableElement target) {
         String owner = target.getEnclosingElement().toString();
         String methodName = target.getSimpleName().toString();
-        // Dùng Elements/Types để kiểm tra owner, params và return type.
+        // Use Elements/Types to check owner, params, and return type.
     }
     return super.visitMethodInvocation(call, ignored);
 }
 ```
 
-Đoạn này là **ví dụ tích hợp không standalone**, chạy trong `TreePathScanner` có tham chiếu `Trees trees`. `getCurrentPath()` là path đang visit. `Trees.getElement(path)` có thể trả `null` khi compiler chưa phân giải đủ hoặc với node không gắn symbol; code phải kiểm tra.
+This is a **non-standalone integration example**, running inside a `TreePathScanner` with access to `Trees trees`. `getCurrentPath()` is the path currently being visited. `Trees.getElement(path)` can return `null` when the compiler has not resolved enough information or on nodes lacking symbols; code must check for `null`.
 
-Để kiểm tra type của biểu thức, `Trees.getTypeMirror(path)` có thể trả mô hình kiểu khi sẵn có. Để so sánh kiểu với generic substitutions, dùng `Types` thay vì chuỗi biểu diễn. Cũng cần nhớ rằng resolved compile-time target của một virtual method call không phải lúc nào cũng là implementation thực thi ở runtime do dynamic dispatch.
+To check an expression's type, `Trees.getTypeMirror(path)` can return a type model when available. To compare types with generic substitutions, use `Types` instead of string representations. Also remember that the resolved compile-time target of a virtual method call is not always the implementation executed at runtime due to dynamic dispatch.
 
-## 10. Vòng đời processing và nguồn được sinh
+## 10. Processing Lifecycle and Generated Sources
 
-Một annotation processor có thể chạy **nhiều vòng** (rounds). Source được `Filer.createSourceFile(...)` sinh trong một vòng có thể tham gia các vòng tiếp theo. Vì vậy:
+An annotation processor can run for **multiple rounds**. Sources generated via `Filer.createSourceFile(...)` in one round can participate in subsequent rounds. Therefore:
 
-- `round.processingOver()` đánh dấu final round; không tạo thêm source như một cách kích hoạt round khác.
-- Không tạo cùng output file nhiều lần (có thể gây `FilerException`).
-- Không giữ `TreePath`, `Element` hoặc source tree của vòng/task cũ làm cache toàn cục để dùng trong compilation task mới; mô hình và source positions gắn với môi trường compile cụ thể.
-- Nếu phân tích source vừa sinh, kiểm tra nó thực sự đã có mặt trong round tiếp theo và compiler có path tương ứng. Không giả định `Filer.createSourceFile` ngay lập tức cho một `ExecutableElement` và AST hoàn chỉnh của file mới trong cùng vị trí xử lý.
-- Một processor chạy trên classpath hoặc module input có thể gặp symbol không có AST, dù các symbol đó có method signature.
+- `round.processingOver()` marks the final round; do not create more source as a way to trigger another round.
+- Do not create the same output file multiple times (which can throw `FilerException`).
+- Do not keep `TreePath`, `Element`, or source trees from an old round/task in a global cache for reuse across new compilation tasks; models and source positions are tied to a specific compilation environment.
+- If analyzing newly generated sources, verify they are actually present in the subsequent round and that the compiler provides a corresponding path. Do not assume `Filer.createSourceFile` immediately yields a complete `ExecutableElement` and AST for the new file at the same point of processing.
+- A processor running on classpath or module inputs may encounter symbols without ASTs, even though those symbols expose method signatures.
 
-Nếu tool được thiết kế để làm việc trên **nhiều compiler khác nhau**, phát hiện `Trees` và chính sách fallback là một phần của API contract của chính tool. Nếu **bắt buộc** truy cập statement-level source, nên nói rõ yêu cầu “chạy với javac/JDK compiler” trong tài liệu.
+If a tool is designed to work across **different compilers**, detecting `Trees` and defining a fallback policy are part of the tool's own API contract. If statement-level source access is **mandatory**, document the "must run with `javac`/JDK compiler" requirement explicitly.
 
-## 11. Chức năng nào nên dùng phương pháp nào?
+## 11. Which Approach Should Be Used for Which Task?
 
-| Nhu cầu | Công cụ phù hợp | Ghi chú |
+| Need | Appropriate tool | Notes |
 | --- | --- | --- |
-| Kiểm tra method có `public` không | `ExecutableElement.getModifiers()` | Hoàn toàn declaration-level. |
-| Kiểm tra parameters/return type | `ExecutableElement` + `Types` | Có thể phân tích cả method từ dependency compiled. |
-| Xem `throws`, type parameters, annotation | `ExecutableElement` | Không cần AST. |
-| Xem annotation member default | `ExecutableElement.getDefaultValue()` | Không phải method body. |
-| Kiểm tra method override/hide | `Elements.overrides(...)` / `hides(...)` | Ngữ nghĩa khai báo; không cần source body. |
-| Đọc câu lệnh `return`, `if`, loops | `Trees` + `MethodTree`/`BlockTree` | Chỉ khi compiler có source tree. |
-| Liệt kê invocation **trong mã nguồn** | `TreePathScanner` | Kết quả là syntax nodes, không phải số lần runtime gọi. |
-| Biết biểu thức gọi method khai báo nào | `Trees.getElement(TreePath)` | Phải có symbol được phân giải; kiểm tra `null`. |
-| Phân tích method từ JAR không có source | Library phân tích bytecode/class file độc lập | Không thể suy ra nguyên văn Java source từ declaration model. |
-| Muốn source thật từ dependency | Cung cấp source tương ứng, qua sourcepath/build tooling hoặc source archive do tool quản lý | Source được cung cấp bên ngoài không tự gắn vào `Trees` khi compiler chỉ đọc `.class`. |
-| Muốn runtime call count | Profiling/instrumentation/tracing có kiểm soát | Không lấy từ `MethodTree`. |
+| Check whether a method is `public` | `ExecutableElement.getModifiers()` | Purely declaration-level. |
+| Check parameters/return type | `ExecutableElement` + `Types` | Works even for methods from compiled dependencies. |
+| Inspect `throws`, type parameters, annotations | `ExecutableElement` | No AST needed. |
+| Inspect annotation member default | `ExecutableElement.getDefaultValue()` | Not a method body. |
+| Check method overriding/hiding | `Elements.overrides(...)` / `hides(...)` | Declaration semantics; no source body needed. |
+| Read `return`, `if`, loops | `Trees` + `MethodTree`/`BlockTree` | Only when the compiler has source trees. |
+| List invocations **in source code** | `TreePathScanner` | Result is syntax nodes, not runtime call counts. |
+| Know which declared method an expression calls | `Trees.getElement(TreePath)` | Requires resolved symbols; check for `null`. |
+| Analyze methods from a JAR without source | Standalone bytecode/classfile analysis library | Verbatim Java source cannot be recovered from the declaration model. |
+| Obtain real source from dependencies | Provide matching sources via sourcepath/build tooling or tool-managed source archives | Externally supplied sources do not attach automatically to `Trees` when the compiler reads only `.class`. |
+| Obtain runtime call counts | Controlled profiling/instrumentation/tracing | Not obtained from `MethodTree`. |
 
-Đối với code generation dựa trên signatures (DTO, API adapter, serializer metadata...), hạn chế dùng tree API để giữ processor portable. Chỉ phụ thuộc AST nếu yêu cầu thật sự là kiểm tra/biến đổi logic trong body.
+For code generation driven by signatures (DTOs, API adapters, serializer metadata...), avoid the Tree API to keep the processor portable. Depend on ASTs only when the task genuinely requires inspecting or transforming body logic.
 
-## 12. Trường hợp khó và các bẫy thiết kế
+## 12. Tricky Cases and Design Pitfalls
 
-### 12.1. Method từ JAR: có model nhưng không có source
+### 12.1. Methods from JARs: Model Present, No Source
 
-Khi processor thấy `demo.lib.Binary` trên classpath, `Elements.getTypeElement` tìm ra class, `ElementFilter.methodsIn(binary.getEnclosedElements())` có thể tìm `external`, và `ExecutableElement` cho phép đọc return type/parameters/modifiers. Tuy nhiên `Trees.getPath(external)` thường trả `null`.
+When a processor sees `demo.lib.Binary` on the classpath, `Elements.getTypeElement` finds the class, `ElementFilter.methodsIn(binary.getEnclosedElements())` finds `external`, and `ExecutableElement` lets you read return type/parameters/modifiers. However, `Trees.getPath(external)` typically returns `null`.
 
-**Đừng** coi `null` là bằng chứng source gốc chưa từng có method body. Nó chỉ nghĩa compiler **không thể cung cấp source path** trong môi trường biên dịch đang xét. `Binary.external` thực tế có bytecode đã được compile.
+**Do not** treat `null` as proof that the original source never had a method body. It merely means the compiler **cannot supply a source path** in the current compilation environment. `Binary.external` actually has compiled bytecode.
 
-### 12.2. Abstract/native methods: có source path, không có body
+### 12.2. Abstract/Native Methods: Source Path Present, No Body
 
-Với:
+Given:
 
 ```java
 public abstract class Parent {
@@ -768,56 +768,56 @@ public abstract class Parent {
 }
 ```
 
-`compute` có `ExecutableElement` và có thể có `MethodTree` nếu source sẵn, nhưng `getBody() == null`. Tương tự native method có thể không có source body. Trường hợp này khác dependency binary path null.
+`compute` has an `ExecutableElement` and may have a `MethodTree` if source is available, yet `getBody() == null`. Similarly, `native` methods have no source body. This differs from a binary dependency having a null path.
 
-### 12.3. Interface default method có thể có body
+### 12.3. Interface Default Methods Can Have Bodies
 
-`default int fallback(int n) { return Math.abs(n); }` có body. Đừng dùng `element.getEnclosingElement().getKind() == INTERFACE` như điều kiện “body luôn trống”.
+`default int fallback(int n) { return Math.abs(n); }` has a body. Do not use `element.getEnclosingElement().getKind() == INTERFACE` as a condition meaning "body is always empty".
 
-### 12.4. Code của lambda, local/anonymous class
+### 12.4. Code Inside Lambdas, Local/Anonymous Classes
 
-Một visitor đếm toàn bộ subtree của method có thể đi vào lambda/local class hoặc anonymous class được khai báo bên trong. Nếu thuật toán chỉ quan tâm invocation trực tiếp của body ngoài, phải định nghĩa nghĩa của “trực tiếp”, rồi chặn/điều chỉnh traversal một cách rõ ràng.
+A visitor counting across an entire method subtree may descend into lambdas, local classes, or anonymous classes declared inside it. If an algorithm only cares about direct invocations in the outer body, define what "direct" means and explicitly restrict or adjust traversal.
 
-### 12.5. Truy cập nội bộ javac không cần thiết
+### 12.5. Unnecessary Access to `javac` Internals
 
-Các class `com.sun.tools.javac.tree.JCTree`, `TreeMaker`, `JavacProcessingEnvironment` và tương tự **không phải** JSR 269 portable public contract. Chúng có thể biến động qua release và yêu cầu export đặc biệt theo module. Nếu chỉ muốn đọc source, hãy ưu tiên documented `com.sun.source.*`.
+Classes such as `com.sun.tools.javac.tree.JCTree`, `TreeMaker`, `JavacProcessingEnvironment`, and similar **are not** part of the portable JSR 269 public contract. They can change across releases and require special module exports. If you only need to read source, prefer the documented `com.sun.source.*` APIs.
 
-### 12.6. Source positions và byte offsets
+### 12.6. Source Positions and Byte Offsets
 
-`Trees.getSourcePositions()` có thể cho start/end positions của tree node trong compilation unit. Nhưng đừng nhầm đây là byte offsets UTF-8 của file hoặc range chắc chắn có mặt với mọi AST node. Source compiler dùng chỉ số ký tự/positions theo hợp đồng API; có thể trả giá trị không xác định.
+`Trees.getSourcePositions()` can return start/end positions of a tree node within a compilation unit. Do not confuse these with UTF-8 file byte offsets or assume a range is always present for every AST node. The source compiler uses character/position indices per the API contract and may return an undefined position.
 
-Để trích text chính xác phục vụ hiển thị, cần biết `CompilationUnitTree.getSourceFile()`, encoding và khả năng truy cập source nội dung; **không** tự dùng positions để sửa file gốc trong annotation processor. Compiler Tree API phục vụ phân tích, `Filer` phục vụ sinh **file mới**.
+To extract exact text for display, you need `CompilationUnitTree.getSourceFile()`, encoding, and access to the source content; **do not** use positions to edit original files inside an annotation processor. The Compiler Tree API is for analysis, while `Filer` is for generating **new files**.
 
-### 12.7. Class loader không cho bạn Java source body
+### 12.7. A Class Loader Does Not Give You Java Source Bodies
 
-Runtime reflection (`Method`) có thể lấy types, modifiers/annotations và invocation, nhưng không lấy lại source statements. Có bytecode cũng không đồng nghĩa có source tương ứng. Decompiler là công cụ riêng, tạo mã gần tương đương ở mức nào đó nhưng không tái lập đúng nguyên văn; nó không thay thế cho `Trees` trong compiler đang phân tích source.
+Runtime reflection (`Method`) can retrieve types, modifiers/annotations, and invoke methods, yet it cannot recover source statements. Having bytecode does not equate to having matching source. Decompilers are separate tools that reconstruct approximate code rather than verbatim source; they do not replace `Trees` when the compiler is analyzing source.
 
-### 12.8. Phân tích không đáng tin cậy hoặc code được sinh
+### 12.8. Analyzing Untrusted or Generated Code
 
-Processor là Java code được thực thi trong quá trình build, với các quyền của build process. Hãy tin tưởng, pin version và kiểm soát dependencies của processor. Bản thân việc *đọc AST* không tương đương với chạy code đang được compile; nhưng **nạp/chạy** class vừa compile là bước riêng có rủi ro, không nên thực hiện chỉ để “xem method làm gì”.
+A processor is Java code executed during the build with the build process's permissions. Trust, pin versions of, and control processor dependencies. Merely *reading an AST* is not equivalent to running the code being compiled; however, **loading/running** freshly compiled classes is a separate risky step and should not be done just to "see what a method does".
 
-## 13. Kiểm thử theo trạng thái và khả năng compiler
+## 13. Testing by Compiler State and Capabilities
 
-Một bộ test có giá trị nên xác minh **hai tầng**: declaration model luôn có những dữ liệu nào và AST chỉ xuất hiện khi điều kiện phù hợp.
+A valuable test suite verifies **both layers**: what data the declaration model always provides, and when ASTs appear under the right conditions.
 
-| Test | Fixture | Điều cần khẳng định |
+| Test | Fixture | What to assert |
 | --- | --- | --- |
-| Concrete source method | `Calculator.twice(int)` | `ExecutableElement` có params/return; `Trees.getPath` và body có mặt. |
-| Default interface method | `Rules.fallback(int)` | Path có mặt; body có một invocation syntax node. |
-| Abstract interface method | `Rules.required(int)` | Path có mặt; body `null`, nhưng return/parameter vẫn được đọc. |
-| Compiled binary method | `Binary.external(int)` chỉ có `.class` trên classpath | `ExecutableElement` có metadata; trong fixture `Trees.getPath(...) == null`. |
-| Generated source | `BodyReport.java` | Generated source/class được compiler tạo trong build hợp lệ. |
-| No Trees support | Compiler implementation không hỗ trợ Trees | Tool báo không hỗ trợ hoặc chuyển sang signature-only; không ném `NullPointerException`. |
-| Missing type | Không có `demo.lib.Binary` trên classpath | Processor báo diagnostic rõ, không `NullPointerException` ở `getTypeElement`. |
-| Invalid annotation target | Annotation được cấu hình trên kind khác METHOD nếu target cho phép | Processor kiểm tra `ElementKind` và báo ERROR. |
-| Method source không có body | Native/abstract method | `MethodTree` có thể có, `getBody() == null`. |
-| Multi-round processor | Source được sinh ở round đầu | Không ghi đè same Filer output hoặc giữ stale tree giữa rounds. |
-| Nested code | Lambda/local class trong body | Đếm traversal theo phạm vi đã định nghĩa, không coi node count là runtime call count. |
-| Java target version | `--release 17` trên JDK khác nhau | Không phụ thuộc API mới hơn Java 17 trong demo; dùng processor activation rõ trên JDK 23+. |
+| Concrete source method | `Calculator.twice(int)` | `ExecutableElement` has params/return; `Trees.getPath` and body exist. |
+| Default interface method | `Rules.fallback(int)` | Path exists; body has one invocation syntax node. |
+| Abstract interface method | `Rules.required(int)` | Path exists; body is `null`, yet return/parameter are still readable. |
+| Compiled binary method | `Binary.external(int)` only as `.class` on classpath | `ExecutableElement` has metadata; in the fixture `Trees.getPath(...) == null`. |
+| Generated source | `BodyReport.java` | Generated source/class created during a valid build. |
+| No `Trees` support | Compiler implementation not supporting `Trees` | Tool reports lack of support or falls back to signature-only; does not throw `NullPointerException`. |
+| Missing type | `demo.lib.Binary` absent from classpath | Processor emits a clear diagnostic, no `NullPointerException` on `getTypeElement`. |
+| Invalid annotation target | Annotation placed on a non-`METHOD` kind if target allows | Processor checks `ElementKind` and emits `ERROR`. |
+| Source method without body | Native/abstract method | `MethodTree` may exist, `getBody() == null`. |
+| Multi-round processor | Source generated in first round | Does not overwrite the same `Filer` output or hold stale trees across rounds. |
+| Nested code | Lambda/local class inside body | Traversal counts per defined scope, without treating node count as runtime call count. |
+| Java target version | `--release 17` on different JDKs | Demo does not depend on APIs newer than Java 17; explicit processor activation on JDK 23+. |
 
-Không viết test `assertEquals(1, getAllMembers(...).size())` hoặc assert byte-for-byte output của compiler AST: chi tiết model/AST có thể phụ thuộc code và compiler version. Nên assert **từng hành vi có ý nghĩa**, bao gồm `null` vs non-`null`.
+Do not write tests like `assertEquals(1, getAllMembers(...).size())` or assert byte-for-byte compiler AST output: model/AST details can depend on code and compiler versions. Assert **meaningful individual behaviors**, including `null` vs. non-`null`.
 
-Với compilation test trong Java, có thể lấy lỗi qua `DiagnosticCollector<JavaFileObject>` và kiểm tra `task.call()`:
+In Java compilation tests, errors can be captured via `DiagnosticCollector<JavaFileObject>` alongside checking `task.call()`:
 
 ```java
 boolean success = Boolean.TRUE.equals(task.call());
@@ -825,99 +825,99 @@ boolean hasError = diagnostics.getDiagnostics().stream()
         .anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR);
 ```
 
-*Đây là mẫu minh họa không độc lập*, yêu cầu `task` và `diagnostics` được cấu hình trước. Khi source hợp lệ, mong `success` và không có ERROR; khi đầu vào vi phạm hợp đồng của processor, mong compilation thất bại và có ERROR.
+*This is a non-standalone illustrative pattern*, requiring preconfigured `task` and `diagnostics`. For valid source, expect `success` and no `ERROR`; for input violating the processor's contract, expect compilation failure and an `ERROR`.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**1. Gọi một method không tồn tại: `ExecutableElement.getBody()`.**  
-API `ExecutableElement` không có method này. Với source tree, dùng `Trees.getTree(method)` hoặc `getPath(method)` rồi `MethodTree.getBody()`.
+**1. Calling a nonexistent method: `ExecutableElement.getBody()`.**  
+The `ExecutableElement` API has no such method. For source trees, use `Trees.getTree(method)` or `getPath(method)` followed by `MethodTree.getBody()`.
 
-**2. Coi `Elements.getAllMembers(type)` là lệnh liệt kê statement.**  
-Nó trả **members của type**, bao gồm inheritance; không trả các lệnh bên trong body.
+**2. Treating `Elements.getAllMembers(type)` as a statement listing.**  
+It returns **members of a type**, including inheritance; it does not return statements inside bodies.
 
-**3. Dùng `getDefaultValue()` để lấy expression trong `return`.**  
-Method này chỉ đọc default value của annotation element.
+**3. Using `getDefaultValue()` to get a `return` expression.**  
+This method only reads the default value of an annotation element.
 
-**4. Lấy `Trees.instance(processingEnv)` mà không nghĩ đến compiler khác.**  
-JSR 269 processor chạy với implementation không hỗ trợ `Trees` có thể bị lỗi khi khởi tạo. Cần bắt lỗi hỗ trợ và có policy fallback.
+**4. Calling `Trees.instance(processingEnv)` without considering other compilers.**  
+A JSR 269 processor running on an implementation without `Trees` support can fail during initialization. Catch unsupported errors and define a fallback policy.
 
-**5. Không kiểm tra `Trees.getPath(method) == null`.**  
-Symbol lấy từ `.class`/JAR có thể không có source tree. Không kết luận rằng method không có implementation.
+**5. Not checking `Trees.getPath(method) == null`.**  
+Symbols read from `.class`/JARs may lack a source tree. Do not conclude the method has no implementation.
 
-**6. Không phân biệt `MethodTree` có mặt nhưng `getBody() == null`.**  
-Abstract/native methods là ví dụ điển hình của khai báo không có block body.
+**6. Not distinguishing a present `MethodTree` with `getBody() == null`.**  
+Abstract/native methods are classic examples of declarations without a block body.
 
-**7. Cho rằng interface method luôn không có body.**  
-Default và static methods của interface có source body; không phán đoán bằng container kind.
+**7. Assuming interface methods never have bodies.**  
+Interface `default` and `static` methods have source bodies; do not guess based on container kind.
 
-**8. Duyệt `BlockTree.getStatements()` một tầng rồi nghĩ đã thấy mọi lời gọi.**  
-Invocation có thể nằm trong return expression, if condition, loop hoặc lambda. Dùng scanner đủ độ sâu và xác định ranh giới traversal.
+**8. Iterating only one level of `BlockTree.getStatements()` and thinking all calls were seen.**  
+Invocations can appear in return expressions, `if` conditions, loops, or lambdas. Use a scanner with sufficient depth and defined traversal boundaries.
 
-**9. Đếm `MethodInvocationTree` rồi gọi đó là runtime call count.**  
-Số syntax nodes không bằng số lần câu lệnh được chạy, càng không phải profiling.
+**9. Counting `MethodInvocationTree` nodes and calling that a runtime call count.**  
+Syntax node count does not equal execution count, let alone profiling.
 
-**10. Xác định method target bằng `toString()` của invocation.**  
-Overloading, generics, instance receivers và dynamic dispatch làm suy luận text-only thiếu tin cậy. Sử dụng symbol mapping `Trees.getElement(path)` và `Types` nếu cần.
+**10. Identifying a call target via `toString()` of the invocation.**  
+Overloading, generics, instance receivers, and dynamic dispatch make text-only inference unreliable. Use symbol mapping `Trees.getElement(path)` and `Types` when needed.
 
-**11. Dùng source positions như byte offsets để sửa file gốc.**  
-Cần xét encoding, vị trí không xác định và compiler ownership. JSR 269 chủ yếu sinh file mới qua `Filer`, không sửa source người dùng.
+**11. Treating source positions as byte offsets to edit original files.**  
+Account for encoding, undefined positions, and compiler ownership. JSR 269 primarily generates new files via `Filer`, not rewriting user sources.
 
-**12. Khẳng định bytecode class file chứa nguyên văn thân Java.**  
-Bytecode không giữ toàn bộ cách viết source và comments; decompilation là ước lượng/cách dựng lại, không phải truy cập AST nguồn.
+**12. Claiming classfile bytecode preserves verbatim Java method bodies.**  
+Bytecode omits original formatting and comments; decompilation is an approximation/reconstruction, not access to the original source AST.
 
-**13. Chuyển sang `com.sun.tools.javac.*` khi chỉ cần đọc tree.**  
-Các API nội bộ có nguy cơ không tương thích JDK; dùng documented `com.sun.source.*` nếu có.
+**13. Switching to `com.sun.tools.javac.*` when only reading trees.**  
+Internal APIs risk JDK incompatibility; use documented `com.sun.source.*` when available.
 
-**14. Không bật annotation processing ở JDK 23+.**  
-Ví dụ chỉ định `-processor` và processor path rõ để tool chạy. Đừng chỉ dựa vào classpath implicit discovery cũ.
+**14. Failing to enable annotation processing on JDK 23+.**  
+Examples specify `-processor` and processor path explicitly so tools run. Do not rely on old implicit classpath discovery.
 
-**15. Đưa source ở dependency JAR vào classpath và đợi `Trees` tự đọc kèm sources JAR.**  
-Compiler model có thể chỉ dựa vào `.class`. Sources attachment là dữ liệu ngoài quy trình biên dịch; không tự xuất hiện thành `TreePath` cho methods binary.
+**15. Putting source JARs of dependencies on the classpath expecting `Trees` to read them automatically.**  
+The compiler model may rely solely on `.class`. Source attachments are external to compilation and do not automatically materialize as `TreePath`s for binary methods.
 
-**16. Tự sửa source trong processor.**  
-Filer sinh output mới, không phải API để rewrite method body đang compile. Nếu mục tiêu là code transformation, cần kiến trúc/compiler tooling phù hợp, không “lách” qua Element model.
+**16. Modifying source files directly inside a processor.**  
+`Filer` generates new outputs; it is not an API to rewrite method bodies being compiled. If code transformation is the goal, use appropriate architecture/compiler tooling rather than "hacking" through the `Element` model.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `ExecutableElement` có cho phép lấy return type và parameters của method trong JAR không?  
-**Có**, khi compiler resolve được declaration. Nhưng **không** có phương thức chuẩn để lấy body.
+**Question 1.** Does `ExecutableElement` let you read the return type and parameters of a method in a JAR?  
+**Yes**, when the compiler resolves the declaration. However, there is **no** standard method to retrieve its body.
 
-**Câu 2.** Có sự khác biệt nào giữa `trees.getPath(method) == null` và `methodTree.getBody() == null`?  
-**Có**: trường hợp đầu là không tìm được đường tới source node, trường hợp sau có khai báo source tree nhưng method không có block body.
+**Question 2.** Is there a difference between `trees.getPath(method) == null` and `methodTree.getBody() == null`?  
+**Yes**: the first means no path to a source node could be found, whereas the second means a source tree declaration exists, but the method has no block body.
 
-**Câu 3.** Interface `default` method có body không?  
-**Có**, nếu source định nghĩa block, ví dụ `default int twice(int x) { return x * 2; }`.
+**Question 3.** Can an interface `default` method have a body?  
+**Yes**, when source defines a block, e.g., `default int twice(int x) { return x * 2; }`.
 
-**Câu 4.** Có thể dùng `Elements.getAllMembers` để tìm câu lệnh `return` không?  
-**Không**. Đó là phép tìm members, không phải AST traversal.
+**Question 4.** Can `Elements.getAllMembers` be used to find `return` statements?  
+**No**. That retrieves members, not an AST traversal.
 
-**Câu 5.** `TreePathScanner` đếm hai invocation nodes có nghĩa method chạy hai lần không?  
-**Không**. Nó đếm cấu trúc source mà scanner đi qua, không phải runtime executions.
+**Question 5.** If `TreePathScanner` counts two invocation nodes, does that mean the method runs twice?  
+**No**. It counts source structure traversed by the scanner, not runtime executions.
 
-**Câu 6.** `Trees` có thuộc `java.compiler` giống `ExecutableElement` không?  
-**Không**. `ExecutableElement` ở module `java.compiler`; `Trees`/`MethodTree` thuộc **`jdk.compiler`**, phù hợp khi chạy trên JDK compiler hỗ trợ.
+**Question 6.** Does `Trees` belong to `java.compiler` like `ExecutableElement`?  
+**No**. `ExecutableElement` is in module `java.compiler`; `Trees`/`MethodTree` belong to **`jdk.compiler`**, applicable when running on a supporting JDK compiler.
 
-**Câu 7.** Nếu `Trees.getPath(binaryMethod) == null`, phải báo method là `abstract`?  
-**Không**. Method binary có thể có bytecode, chỉ là source tree không sẵn trong môi trường hiện tại.
+**Question 7.** If `Trees.getPath(binaryMethod) == null`, should you report the method as `abstract`?  
+**No**. A binary method may have bytecode; the source tree is simply unavailable in the current environment.
 
-**Câu 8.** Nếu cần biết `helper(value)` tham chiếu đến declaration nào, chỉ xem `MethodInvocationTree.toString()` đủ không?  
-**Không**. Dùng `Trees.getElement(TreePath)` khi có symbol mapping rồi kiểm tra `ExecutableElement`.
+**Question 8.** To know which declaration `helper(value)` refers to, is checking `MethodInvocationTree.toString()` enough?  
+**No**. Use `Trees.getElement(TreePath)` when symbol mapping is available and inspect the `ExecutableElement`.
 
-**Câu 9.** Muốn kiểm tra method `public` và kiểu trả về trong processor dùng phương pháp nào?  
-**Dùng declaration/type model**: `getModifiers()`, `getReturnType()`, `Types`. Không cần AST.
+**Question 9.** Which approach should a processor use to verify a method is `public` and check its return type?  
+**Use the declaration/type model**: `getModifiers()`, `getReturnType()`, `Types`. No AST is required.
 
-**Câu 10.** Muốn sửa body của source có sẵn bằng JSR 269 portable thì gọi API nào?  
-**Không có API chuẩn như vậy**. JSR 269 hỗ trợ phân tích khai báo, diagnostic và tạo files mới; sửa body đòi hỏi tooling khác.
+**Question 10.** Which portable JSR 269 API edits the body of an existing source file?  
+**No such standard API exists**. JSR 269 supports declaration analysis, diagnostics, and creating new files; body rewriting requires different tooling.
 
-## Tài liệu chính thức, còn hiệu lực
+## Official, Currently Applicable Documentation
 
-- [Java SE 26 — `ExecutableElement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ExecutableElement.html): giao diện khai báo method/constructor, không có method truy cập body.
-- [Java SE 26 — `Element`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Element.html) và [`Elements`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Elements.html): members, enclosing và tra cứu declaration.
-- [Java SE 26 — `TypeMirror`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html) và [`Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Types.html): type model và các quan hệ kiểu.
-- [Java SE 26 — `Trees`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/util/Trees.html): lấy `Tree`/`TreePath` từ `Element`, bridge với source compiler.
-- [Java SE 26 — `MethodTree`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/tree/MethodTree.html) và [`BlockTree`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/tree/BlockTree.html): cây khai báo phương thức, `getBody()` và danh sách statements.
-- [Java SE 26 — `TreePathScanner`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/util/TreePathScanner.html) và [`MethodInvocationTree`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/tree/MethodInvocationTree.html): duyệt source tree và lời gọi phương thức.
-- [Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getElementUtils()`, `getTypeUtils()` và môi trường processor.
-- [Java SE 26 — `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): cấu hình `-processor`, `-processorpath`, `-s` và `--release`.
+- [Java SE 26 — `ExecutableElement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ExecutableElement.html): method/constructor declaration interface, with no method to access bodies.
+- [Java SE 26 — `Element`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Element.html) and [`Elements`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Elements.html): members, enclosing elements, and declaration lookups.
+- [Java SE 26 — `TypeMirror`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html) and [`Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Types.html): type model and type relationships.
+- [Java SE 26 — `Trees`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/util/Trees.html): obtaining `Tree`/`TreePath` from `Element`, bridging with the source compiler.
+- [Java SE 26 — `MethodTree`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/tree/MethodTree.html) and [`BlockTree`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/tree/BlockTree.html): method declaration tree, `getBody()`, and statement lists.
+- [Java SE 26 — `TreePathScanner`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/util/TreePathScanner.html) and [`MethodInvocationTree`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/com/sun/source/tree/MethodInvocationTree.html): traversing source trees and method invocations.
+- [Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getElementUtils()`, `getTypeUtils()`, and processor environment.
+- [Java SE 26 — `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): configuring `-processor`, `-processorpath`, `-s`, and `--release`.
 
-**Kết luận:** Mô hình khai báo Java cho biết **một method là gì** nhưng không bảo đảm cho biết **các câu lệnh trong method**. Khi source AST sẵn có từ javac, dùng `Trees` và `MethodTree.getBody()` với đầy đủ xử lý `null`; khi chỉ có `.class` hoặc compiler không hỗ trợ tree, hãy giữ các phân tích declaration-level hoặc dùng một công cụ bytecode/source-analysis khác có hợp đồng rõ ràng.
+**Conclusion:** The Java declaration model tells **what a method is**, yet does not guarantee telling **the statements inside the method**. When a source AST is available from `javac`, use `Trees` and `MethodTree.getBody()` with thorough `null` handling; when only `.class` files exist or the compiler does not support trees, keep analyses at the declaration level or use another bytecode/source-analysis tool with a clear contract.

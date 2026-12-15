@@ -1,31 +1,31 @@
-# `RecursiveTask` cho kết quả và `RecursiveAction` cho hành động trong Java Fork/Join
+# `RecursiveTask` for Results and `RecursiveAction` for Actions in Java Fork/Join
 
-## 1. Tình huống: cùng chia để trị, nhưng hai kiểu đầu ra khác nhau
+## 1. Scenario: Same Divide-and-Conquer Approach, Two Different Output Models
 
-Khi xử lý một mảng rất lớn, chúng ta có thể chia nó thành nhiều khoảng nhỏ, xử lý độc lập rồi ghép kết quả. Đây là hướng *divide and conquer* (chia để trị) phù hợp với Java Fork/Join framework. Tuy nhiên, có hai dạng nhu cầu khác nhau:
+When processing a very large array, we can split it into small ranges, process them independently, and then combine the results. This is the *divide and conquer* approach suited to the Java Fork/Join framework. However, there are two distinct kinds of needs:
 
-- **Tính toán và trả về một kết quả:** tính tổng, giá trị lớn nhất, thống kê, số lượng phần tử thỏa điều kiện, cây kết quả... Khi đó, ta thường tạo lớp kế thừa `RecursiveTask<V>`, hiện thực `protected V compute()` và **trả về một giá trị V**.
-- **Thực hiện một hành động mà không có giá trị trả về:** biến đổi các phần tử trong mảng tại vị trí độc lập, điền dữ liệu vào những vùng không chồng lấp, thực hiện một công việc có side effect được kiểm soát... Khi đó, ta thường tạo lớp kế thừa `RecursiveAction`, hiện thực `protected void compute()` và hoàn tất mà **không trả về giá trị ứng dụng**.
+- **Compute and return a result:** sum, maximum value, statistics, count of elements matching a condition, result tree, etc. In this case, we typically extend `RecursiveTask<V>`, implement `protected V compute()`, and **return a value of type V**.
+- **Perform an action without a return value:** transform array elements at independent positions, populate data into non-overlapping regions, perform work with controlled side effects, etc. In this case, we typically extend `RecursiveAction`, implement `protected void compute()`, and complete **without returning an application value**.
 
-Cả hai đều là con của `ForkJoinTask` và được lập lịch qua `ForkJoinPool`, có thể sử dụng `fork()`, `join()` và `invokeAll(...)` để phối hợp các nhiệm vụ con. Khác biệt quyết định là **kiểu và ý nghĩa của kết quả**: `RecursiveTask<Long>` cho một `Long`, còn `RecursiveAction` là `ForkJoinTask<Void>`, nên kết quả của `join()`/`invoke()` là `null` nếu hoàn tất bình thường. Điều này không có nghĩa hành động không có tác dụng; tác dụng thường nằm ở **trạng thái đầu ra mà nhiệm vụ đã sửa đổi**.
+Both are subclasses of `ForkJoinTask` scheduled via `ForkJoinPool` and can use `fork()`, `join()`, and `invokeAll(...)` to coordinate subtasks. The decisive difference is the **type and meaning of the result**: `RecursiveTask<Long>` yields a `Long`, whereas `RecursiveAction` is a `ForkJoinTask<Void>`, so the result of `join()`/`invoke()` is `null` upon normal completion. This does not mean the action has no effect; the effect typically lies in the **output state that the task modified**.
 
-**Đề bài trực tiếp:** “RecursiveTask cho kết quả và RecursiveAction cho hành động”, thuộc nhóm “Fork/Join”.
+**Direct topic:** "`RecursiveTask` for Results and `RecursiveAction` for Actions", under the "Fork/Join" group.
 
-**Phạm vi và Special Note:** hai lớp là API có từ Java 7 và **vẫn được hỗ trợ trên Java 17, Java 21 và JDK hiện đại**. Bài dùng Java NIO? **Không**: chúng thuộc `java.util.concurrent`, dành chủ yếu cho bài toán tính toán có thể chia nhỏ. Mọi ví dụ lập trình chính được kiểm thử bằng **JDK 21**. Không khuyến nghị API lỗi thời, legacy implementation hay sử dụng internal classes.
+**Scope and Special Note:** Both classes are APIs dating back to Java 7 and **are still supported on Java 17, Java 21, and modern JDKs**. Does this lesson use Java NIO? **No**: they belong to `java.util.concurrent` and are intended primarily for splittable computational problems. All main programming examples are tested with **JDK 21**. Deprecated APIs, legacy implementations, or internal classes are not recommended.
 
-Bạn sẽ nắm được:
+You will learn:
 
-1. Chọn `RecursiveTask<V>` khi cần kết quả, `RecursiveAction` khi cần một hành động.
-2. Viết đúng chữ ký `compute()`, base case, ngưỡng `THRESHOLD` và phép chia khoảng `[from, to)`.
-3. Dùng `fork()`, `join()`, `invokeAll(...)`, `ForkJoinPool.invoke(...)` và `ForkJoinPool.submit(...)` đúng ngữ nghĩa.
-4. Hiểu work-stealing và vì sao không phải “tạo một thread mới cho từng task”.
-5. Cách tránh chia quá nhỏ, chờ task sai thứ tự, blocking I/O và race khi viết vào dữ liệu chia sẻ.
-6. Xử lý kết quả `Void`, ngoại lệ, hủy bỏ, pool lifecycle và các lỗi đo hiệu năng.
-7. Chạy chương trình Java 21 minh họa cả hai kiểu task với stdout có thể đối chiếu.
+1. Choosing `RecursiveTask<V>` when a result is needed, and `RecursiveAction` when an action is needed.
+2. Writing the proper `compute()` signature, base case, `THRESHOLD`, and `[from, to)` range splitting.
+3. Using `fork()`, `join()`, `invokeAll(...)`, `ForkJoinPool.invoke(...)`, and `ForkJoinPool.submit(...)` with accurate semantics.
+4. Understanding work-stealing and why it does not mean "spawning a new thread for each task."
+5. Avoiding over-splitting, joining in the wrong order, blocking I/O, and races when writing to shared data.
+6. Handling `Void` results, exceptions, cancellation, pool lifecycle, and performance measurement mistakes.
+7. Running a Java 21 program demonstrating both task types with verifiable stdout.
 
-## 2. Bức tranh Fork/Join
+## 2. The Fork/Join Picture
 
-Giả sử có tám số:
+Suppose we have eight numbers:
 
 ~~~text
 [1, 2, 3, 4, 5, 6, 7, 8]
@@ -46,29 +46,29 @@ Giả sử có tám số:
              36
 ~~~
 
-Đây là sơ đồ **`RecursiveTask<Long>` tính tổng**: mỗi lá tính tổng của một đoạn; mỗi nút cha ghép hai `Long` thành một `Long` mới. Kết quả cuối là `36`.
+This is a diagram of **`RecursiveTask<Long>` computing a sum**: each leaf computes the sum of a segment; each parent node combines two `Long`s into a new `Long`. The final result is `36`.
 
-Cũng có thể chia mảng tương tự nhưng chọn **`RecursiveAction`** để nhân đôi *tại chỗ*:
+We can split the array the same way, yet choose **`RecursiveAction`** to double elements *in place*:
 
 ~~~text
-Mảng đầu vào (bản sao): [1, 2, 3, 4, 5, 6, 7, 8]
+Input array (copy): [1, 2, 3, 4, 5, 6, 7, 8]
                      /                      \\
              [0,4)                            [4,8)
              /   \\                            /    \\
           [0,2) [2,4)                      [4,6) [6,8)
            |      |                          |      |
-     sửa ô 0..1  2..3                      4..5   6..7
+     edit 0..1  2..3                      4..5   6..7
            \\      /                          \\      /
-          không trả kết quả                   không trả kết quả
+         no return value                  no return value
                      \\                       /
-                  mảng sau: [2,4,6,8,10,12,14,16]
+                  array after: [2,4,6,8,10,12,14,16]
 ~~~
 
-Ở dạng thứ hai, mỗi task **chỉ sửa các index trong khoảng mình sở hữu**; parent chờ chúng hoàn tất rồi trả về `void`. Vì các khoảng **không chồng lấp**, không cần các child tranh nhau ghi cùng một phần tử. Nếu không chia quyền sở hữu vùng dữ liệu, chỉ đổi `RecursiveTask` thành `RecursiveAction` sẽ **không tự giải quyết race condition**.
+In the second form, each task **modifies only the indices within the range it owns**; the parent waits for them to finish and returns `void`. Because the ranges **do not overlap**, children never contend to write the same element. Without partitioning ownership of data regions, merely switching `RecursiveTask` to `RecursiveAction` **will not fix race conditions**.
 
-## 3. Định nghĩa và chữ ký Java
+## 3. Java Definitions and Signatures
 
-Hai lớp nằm trong `java.util.concurrent`:
+Both classes live in `java.util.concurrent`:
 
 ~~~java
 public abstract class RecursiveTask<V> extends ForkJoinTask<V> {
@@ -80,97 +80,97 @@ public abstract class RecursiveAction extends ForkJoinTask<Void> {
 }
 ~~~
 
-Đây là **chữ ký khái niệm rút gọn**; không phải nguyên mã source của JDK, vì JDK còn triển khai `getRawResult`, `setRawResult`, `exec` và các thành phần khác.
+These are **abbreviated conceptual signatures**; they are not full JDK source code, since the JDK also implements `getRawResult`, `setRawResult`, `exec`, and other members.
 
 ### 3.1. `RecursiveTask<V>`
 
-Ví dụ nhiệm vụ trả về kiểu `Long`:
+Example task returning `Long`:
 
 ~~~java
 final class SumTask extends RecursiveTask<Long> {
     private static final long serialVersionUID = 1L;
     private final long[] numbers;
-    // ... phạm vi from/to và constructor ...
+    // ... from/to range and constructor ...
 
     @Override
     protected Long compute() {
-        // Base case: tính tổng và return Long.
-        // Recursive case: fork subtask và join lấy kết quả.
+        // Base case: compute sum and return Long.
+        // Recursive case: fork subtask and join to get result.
         return 0L;
     }
 }
 ~~~
 
-Đây là **minh họa chưa độc lập**: các fields và logic tính tổng còn được giải thích sau. `Long` là **wrapper type** vì generics `V` không nhận kiểu nguyên thủy `long`. Tại Java source, `protected Long compute()` trả đối tượng Long (auto-boxing nếu return biểu thức long), còn `join()` nhận `Long` rồi có thể unbox khi cần.
+This is a **non-standalone illustration**: fields and summation logic are explained later. `Long` is a **wrapper type** because generic `V` cannot accept the primitive type `long`. In Java source, `protected Long compute()` returns a `Long` object (auto-boxing if returning a `long` expression), and `join()` receives `Long` which can be unboxed when needed.
 
-Nhiệm vụ có thể trả kiểu khác như `Integer`, `BigInteger`, `Map`, record kết quả thống kê hoặc cấu trúc cây. Nhưng bài toán phải định nghĩa phép **ghép kết quả các nhánh** (ví dụ cộng tổng, chọn max, hợp nhất bảng đếm), không chỉ “chạy song song”.
+A task can return other types such as `Integer`, `BigInteger`, `Map`, a statistics record, or a tree structure. However, the problem must define an operation to **combine branch results** (e.g., summing, taking max, merging count maps), not merely "running in parallel."
 
 ### 3.2. `RecursiveAction`
 
-Ví dụ nhiệm vụ sửa dữ liệu:
+Example task modifying data:
 
 ~~~java
 final class DoubleAction extends RecursiveAction {
     private static final long serialVersionUID = 1L;
     private final long[] numbers;
-    // ... from/to và constructor ...
+    // ... from/to and constructor ...
 
     @Override
     protected void compute() {
-        // Base case: sửa các phần tử numbers[i] trong khoảng sở hữu.
-        // Recursive case: invokeAll hai hành động con.
+        // Base case: modify numbers[i] elements in the owned range.
+        // Recursive case: invokeAll on two child actions.
     }
 }
 ~~~
 
-Đây là **minh họa chưa độc lập**; chương trình đầy đủ ở phần sau có code thực.
+This is a **non-standalone illustration**; the complete program in a later section has runnable code.
 
-**Lưu ý không phải `RecursiveAction<Boolean>`:** `RecursiveAction` **không có generic parameter V** và luôn là `ForkJoinTask<Void>`. Nếu muốn báo một boolean kết quả, nên dùng `RecursiveTask<Boolean>` hoặc một đối tượng kết quả phù hợp, không đặt field mutable rồi coi đó là return value từ action.
+**Note—there is no `RecursiveAction<Boolean>`:** `RecursiveAction` **has no generic parameter V** and is always `ForkJoinTask<Void>`. If you want to report a boolean result, use `RecursiveTask<Boolean>` or an appropriate result object rather than setting a mutable field and treating it as a return value from an action.
 
-### 3.3. Bảng so sánh nhanh
+### 3.3. Quick Comparison Table
 
-| Khía cạnh | `RecursiveTask<V>` | `RecursiveAction` |
+| Aspect | `RecursiveTask<V>` | `RecursiveAction` |
 | --- | --- | --- |
-| Lớp cha | `ForkJoinTask<V>` | `ForkJoinTask<Void>` |
-| Hàm cần override | `protected V compute()` | `protected void compute()` |
-| Kết quả của `join()` | `V` | `null` (kiểu `Void`) |
-| Kết quả của `pool.invoke(...)` | `V` | `null` |
-| Hành vi mong muốn | Tính/gộp và trả giá trị | Thực thi công việc, thường sửa vùng dữ liệu độc lập |
-| Khi chia nhỏ | Kết hợp `left.join()` + `right.compute()` | `invokeAll(left, right)` rồi không return value |
-| Tính an toàn | Cần dữ liệu đầu vào/đầu ra an toàn, kết hợp đúng | Cần side effects không chồng lấp hoặc synchronization phù hợp |
-| Cách biết hoàn tất | `join()`/`invoke()`/`get()` | Cũng có các phương thức đó; chỉ **không có result có ý nghĩa** |
-| Ngoại lệ | Task failure chuyển lên join/invoke hoặc Future.get | Tương tự; `void` không có nghĩa “không thể fail” |
-| Ví dụ | Sum, count, min/max, histogram | In-place transform, tách vùng ảnh, dựng dữ liệu vào mảng |
+| Superclass | `ForkJoinTask<V>` | `ForkJoinTask<Void>` |
+| Method to override | `protected V compute()` | `protected void compute()` |
+| Return value of `join()` | `V` | `null` (type `Void`) |
+| Return value of `pool.invoke(...)` | `V` | `null` |
+| Intended behavior | Compute/combine and return a value | Execute work, typically modifying disjoint data regions |
+| When splitting | Combine `left.join()` + `right.compute()` | `invokeAll(left, right)` with no return value |
+| Safety requirements | Safe input/output data and valid combination | Non-overlapping side effects or proper synchronization |
+| How completion is known | `join()`/`invoke()`/`get()` | Same methods; just **no meaningful result value** |
+| Exceptions | Task failure propagates to join/invoke or Future.get | Same; `void` does not mean "cannot fail" |
+| Examples | Sum, count, min/max, histogram | In-place transform, image tiling, populating array segments |
 
-Một `RecursiveTask` vẫn **có thể gây side effect**, và một `RecursiveAction` vẫn **có thể ghi kết quả vào một object**. Sự phân loại ở đây dựa trên *giao diện kết quả mà task hứa với caller*, không phải một luật cứng về purity của mọi chương trình.
+A `RecursiveTask` **can still produce side effects**, and a `RecursiveAction` **can still write results into an object**. The distinction here is based on *the result contract the task promises its caller*, not a strict purity rule for every program.
 
-## 4. Fork/Join hoạt động thế nào?
+## 4. How Does Fork/Join Work?
 
-### 4.1. Work-stealing không tạo một thread cho mỗi task
+### 4.1. Work-Stealing Does Not Create One Thread Per Task
 
-`ForkJoinPool` có các worker threads. Khi một task chia thành nhiều subtasks, các subtasks thường được đặt vào deque/queue của pool. Worker rảnh có thể **đánh cắp task** từ worker khác để cân bằng tải. Ý tưởng chính là tận dụng nhiều lõi CPU cho công việc **CPU-bound, độc lập và có thể chia nhỏ**.
+`ForkJoinPool` maintains worker threads. When a task splits into subtasks, the subtasks are typically placed in the pool's deque/queue. Idle workers can **steal tasks** from another worker's queue to balance load. The core idea is utilizing multiple CPU cores for **CPU-bound, independent, splittable** work.
 
 ~~~text
 Worker 1: Sum[0,8) -> fork Sum[0,4), compute Sum[4,8)
                   |
-Worker 2: steal Sum[0,4) -> tiếp tục chia và xử lý
+Worker 2: steal Sum[0,4) -> continue splitting and processing
                   |
-Worker 3/4: có thể giúp thực thi những task có thể đánh cắp
+Worker 3/4: may help execute stealable tasks
                   |
-Các task join kết quả của children và ghép thành tổng
+Tasks join children's results and combine into total
 ~~~
 
-Sơ đồ không dự đoán chính xác worker nào sẽ chạy một task. **Số worker thực tế, thứ tự scheduling và việc có work-steal hay không phụ thuộc runtime và workload**. Chạy pool parallelism 4 không đồng nghĩa mọi lúc đều có bốn task chạy song song, càng không bảo đảm nhanh hơn sequential.
+The diagram does not predict exactly which worker runs a task. **Actual worker count, scheduling order, and whether work-stealing occurs depend on runtime and workload**. Running a pool with parallelism 4 does not mean four tasks are running concurrently at every instant, nor does it guarantee faster execution than sequential.
 
 ### 4.2. `fork()`
 
-Trong `compute()`:
+Inside `compute()`:
 
 ~~~java
 left.fork();
 ~~~
 
-Lệnh này **sắp lịch một task** để có thể được thực thi bất đồng bộ bởi pool; nó **không đợi** task đó hoàn tất và không trả về kết quả tính toán của task. Giá trị trả về là chính đối tượng `ForkJoinTask` để có thể chain nếu muốn.
+This **schedules a task** so it can execute asynchronously on the pool; it **does not wait** for the task to finish and does not return the task's computed value. Its return value is the `ForkJoinTask` object itself for optional chaining.
 
 ### 4.3. `join()`
 
@@ -178,7 +178,7 @@ Lệnh này **sắp lịch một task** để có thể được thực thi bấ
 long leftSum = left.join();
 ~~~
 
-`join()` chờ task hoàn tất và lấy kết quả `V`. Nó có semantics của fork/join, có thể hỗ trợ worker xử lý task khác trong khi đợi. Nếu computation ném unchecked exception, `join()` có thể ném tiếp exception đó. Không coi `join()` luôn thành công.
+`join()` waits for the task to finish and retrieves the `V` result. It has fork/join semantics and may help the worker execute other tasks while waiting. If the computation throws an unchecked exception, `join()` can rethrow it. Do not assume `join()` always succeeds.
 
 ### 4.4. `invokeAll(...)`
 
@@ -188,11 +188,11 @@ invokeAll(
         new DoubleAction(values, mid, to));
 ~~~
 
-Đây là đoạn minh họa trong `RecursiveAction.compute()`. `invokeAll` **fork và chờ** các subtasks theo contract; khi trở về bình thường, chúng đều hoàn tất. Với action, không có danh sách return values phải ghép, nên cách này rõ ý. Nếu có lỗi trong một child, propagation/cancellation của các subtasks khác theo contract cần được hiểu; đừng coi đây là transaction rollback.
+This is an illustrative snippet inside `RecursiveAction.compute()`. `invokeAll` **forks and awaits** the subtasks per contract; upon normal return, they have all completed. For actions, there is no list of return values to combine, making this very clear. If an error occurs in a child, propagation/cancellation of other subtasks per contract must be understood; do not treat this as transaction rollback.
 
-### 4.5. Quy tắc fork một nhánh, tính một nhánh
+### 4.5. The Fork-One-Branch, Compute-One-Branch Rule
 
-Với `RecursiveTask`, pattern thường hiệu quả hơn fork cả hai rồi chờ sớm:
+With `RecursiveTask`, this pattern is usually more efficient than forking both and waiting early:
 
 ~~~java
 left.fork();
@@ -201,46 +201,46 @@ long leftSum = left.join();
 return Math.addExact(leftSum, rightSum);
 ~~~
 
-Ở đây:
+Here:
 
-1. `left.fork()` đưa nhánh trái vào pool, cho worker khác cơ hội xử lý.
-2. Thread hiện tại **tính trực tiếp nhánh phải**, không đứng đợi ngay.
-3. `left.join()` lấy kết quả nhánh trái khi cần.
-4. `Math.addExact(...)` ghép kết quả và phát hiện overflow của `long` trong ví dụ.
+1. `left.fork()` pushes the left branch to the pool, giving another worker a chance to process it.
+2. The current thread **directly computes the right branch** instead of waiting immediately.
+3. `left.join()` obtains the left branch result when needed.
+4. `Math.addExact(...)` combines the results and detects `long` overflow in the example.
 
-Không gọi `left.fork(); left.join(); right.compute()` một cách máy móc vì chờ nhánh trái ngay có thể hạn chế concurrency. Pattern tốt thường **fork một nhánh → compute nhánh còn lại → join nhánh đã fork**. Với nhiều subtasks, join innermost-first hoặc theo hướng tương ứng lịch thực thi.
+Do not mechanically write `left.fork(); left.join(); right.compute()`, because waiting immediately on the left branch limits concurrency. A good pattern is usually **fork one branch → compute the remaining branch → join the forked branch**. With multiple subtasks, join innermost-first or in a manner aligned with execution order.
 
-### 4.6. `invoke(...)` và `submit(...)` khác nhau
+### 4.6. `invoke(...)` and `submit(...)` Differ
 
-Từ thread bên ngoài một computation Fork/Join:
+From a thread outside a Fork/Join computation:
 
 ~~~java
 long total = pool.invoke(new SumTask(values, 0, values.length));
 ~~~
 
-`pool.invoke(task)` thực hiện task và **chờ trả kết quả** cho caller. Nếu task lỗi unchecked, lỗi được ném lên caller. Đây là cách đơn giản để chạy bài toán có một root task.
+`pool.invoke(task)` executes the task and **waits to return the result** to the caller. If the task fails with an unchecked exception, it is thrown to the caller. This is the simplest way to run a problem with one root task.
 
 ~~~java
 ForkJoinTask<Void> submitted = pool.submit(
         new DoubleAction(values, 0, values.length));
-// Có thể làm việc khác độc lập khi task đang xử lý.
+// Can do other independent work while the task is running.
 Void result = submitted.join();
 ~~~
 
-`pool.submit(...)` trả task/future để caller chờ sau; `result == null` với `RecursiveAction` hoàn tất bình thường. Vì `ForkJoinTask` implements `Future<V>`, cũng có thể dùng `get()`/`get(timeout,unit)` với kiểu checked-exception conventions của `Future`.
+`pool.submit(...)` returns a task/future for the caller to await later; `result == null` for a `RecursiveAction` completing normally. Because `ForkJoinTask` implements `Future<V>`, you can also use `get()`/`get(timeout,unit)` with `Future`'s checked-exception conventions.
 
-### 4.7. Đừng gọi `compute()` của root task từ bên ngoài nếu mục đích là điều phối bằng pool
+### 4.7. Do Not Call `compute()` on the Root Task Externally If Pool Orchestration Is Intended
 
 ~~~java
-// Không phải cách khởi động root task bằng custom pool:
+// Not the way to launch a root task on a custom pool:
 new SumTask(values, 0, values.length).compute();
 ~~~
 
-Đây là **phản ví dụ về ý định sử dụng**. Nó chỉ gọi method như một lời gọi Java thông thường. Nếu code bên trong `compute()` fork children, việc chọn pool có thể khác kỳ vọng khi gọi ngoài worker context (có thể dùng common pool). Muốn rõ ownership và parallelism, gọi `pool.invoke(rootTask)` hoặc `pool.submit(rootTask)`.
+This is an **anti-pattern of usage intent**. It simply calls the method like an ordinary Java call. If code inside `compute()` forks children, pool selection can behave differently from expectations outside a worker context (potentially using the common pool). For clear ownership and parallelism, call `pool.invoke(rootTask)` or `pool.submit(rootTask)`.
 
-## 5. Base case và ngưỡng chia task `THRESHOLD`
+## 5. Base Case and Splitting Threshold `THRESHOLD`
 
-Nếu mỗi task cứ chia mãi mà không có điểm dừng, recursion có thể vô hạn, tạo vô số objects hoặc tràn stack. **Base case** là điều kiện chọn xử lý tuần tự thay vì chia tiếp, thường dựa trên kích thước đoạn.
+If every task keeps splitting without a stopping point, recursion can become infinite, allocate endless objects, or overflow the stack. The **base case** is the condition choosing sequential processing instead of further splitting, usually based on segment size.
 
 ~~~java
 if (to - from <= THRESHOLD) {
@@ -252,54 +252,54 @@ if (to - from <= THRESHOLD) {
 }
 ~~~
 
-Đây là **đoạn từ mẫu tính tổng**; nó giả định `values` và các boundaries đã được validation. Khoảng `[from, to)` là **start inclusive, end exclusive**:
+This is a **snippet from the summation sample**; it assumes `values` and the boundaries have been validated. The interval `[from, to)` is **start inclusive, end exclusive**:
 
-- `from=0, to=3` gồm các index 0, 1, 2.
-- `from=3, to=8` gồm 3, 4, 5, 6, 7.
-- Hai khoảng con `[from, mid)` và `[mid, to)` không chồng lấp, không bỏ sót phần tử.
-- Khi `from==to`, đoạn trống; tổng bằng 0, action không thực hiện gì.
-- Khi đoạn chỉ dài 1, base case phải đảm bảo không chia thành các khoảng cùng kích thước gây lặp vô hạn.
+- `from=0, to=3` includes indices 0, 1, 2.
+- `from=3, to=8` includes 3, 4, 5, 6, 7.
+- Two subranges `[from, mid)` and `[mid, to)` do not overlap and omit no element.
+- When `from==to`, the segment is empty; the sum is 0, and an action does nothing.
+- When the segment has length 1, the base case must ensure it does not split into equal-sized ranges causing an infinite loop.
 
-Tính midpoint an toàn:
+Computing the midpoint safely:
 
 ~~~java
 int middle = from + (to - from) / 2;
 ~~~
 
-Với boundaries hợp lệ và `from <= to`, biểu thức này tránh overflow kiểu cộng trực tiếp `(from + to) / 2`. Trên mảng Java thực, các index phải nằm trong `[0, values.length]`.
+With valid boundaries and `from <= to`, this expression avoids overflow from direct addition `(from + to) / 2`. On real Java arrays, indices must lie within `[0, values.length]`.
 
-### 5.1. Ngưỡng lớn hay nhỏ?
+### 5.1. Large or Small Threshold?
 
-**Không có một `THRESHOLD` tối ưu chung cho mọi workload.** Khi quá nhỏ, số subtasks và chi phí scheduling/join có thể lớn hơn lợi ích song song. Khi quá lớn, số leaves ít hơn số worker, CPU khó được tận dụng và load có thể lệch.
+**There is no single optimal `THRESHOLD` across all workloads.** When too small, subtask count and scheduling/join cost can exceed parallel speedup. When too large, fewer leaves exist than workers, underutilizing CPUs and risking load imbalance.
 
-Ví dụ trong chương trình chạy, `THRESHOLD=2` chỉ giúp **quan sát recursion trên mảng có 8 phần tử**, không phải cấu hình production. Với dữ liệu lớn, cần benchmark threshold trên workload và hardware thực:
+In the runnable example, `THRESHOLD=2` only helps **observe recursion on an 8-element array**; it is not a production setting. With large datasets, benchmark the threshold on real workloads and hardware:
 
-- Tính toán đơn giản mỗi phần tử (cộng số) thường cần chunk lớn.
-- Phép tính CPU đắt tiền mỗi phần tử có thể chia nhỏ hơn.
-- Dữ liệu không cân bằng cần cân nhắc chia theo chi phí thay vì chỉ theo số phần tử.
-- Kích thước cache, allocation, contention và parallelism ảnh hưởng throughput.
-- Từ tài liệu `ForkJoinTask`, task quá nhỏ hoặc quá lớn đều có thể kém hiệu quả; các con số chỉ là hướng dẫn thô, không phải invariant API.
+- Simple per-element work (adding numbers) usually needs large chunks.
+- CPU-expensive per-element work can split smaller.
+- Unbalanced data should consider cost-based splitting rather than element count alone.
+- Cache size, allocation, contention, and parallelism all affect throughput.
+- From `ForkJoinTask` documentation, tasks that are too small or too large can both be inefficient; numbers are only rough guidelines, not an API invariant.
 
-### 5.2. Vì sao dùng `Math.addExact` / `Math.multiplyExact`?
+### 5.2. Why Use `Math.addExact` / `Math.multiplyExact`?
 
-Dù `long` rộng hơn `int`, nó vẫn có thể overflow nếu tổng quá lớn. `Math.addExact` và `Math.multiplyExact` làm rõ policy: **ném `ArithmeticException` khi tràn** thay vì âm thầm wrap-around. Điều này giúp bài học không dạy kết quả số học sai khi vượt phạm vi.
+Even though `long` is wider than `int`, it can still overflow if sums grow too large. `Math.addExact` and `Math.multiplyExact` make the policy explicit: **throw `ArithmeticException` on overflow** rather than silently wrapping around. This keeps the lesson from teaching wrong arithmetic results on overflow.
 
-Tuy nhiên, trong `RecursiveAction`, nếu có overflow ở một leaf sau khi nhiều leaves khác đã sửa mảng, action **không tự rollback phần đã sửa**. Nếu nghiệp vụ cần all-or-nothing, phải thiết kế kết quả immutable hoặc buffer staging/transaction riêng. Mảng ví dụ 1..8 nhân 2 không overflow nên đầu ra quyết định.
+However, in `RecursiveAction`, if overflow occurs in one leaf after several other leaves have already modified the array, the action **does not automatically roll back prior modifications**. If business rules require all-or-nothing, design immutable results or separate staging buffers/transactions. The sample array 1..8 multiplied by 2 never overflows, so its output is deterministic.
 
-## 6. Chương trình Java 21 hoàn chỉnh: một RecursiveTask, một RecursiveAction
+## 6. Complete Java 21 Program: One RecursiveTask, One RecursiveAction
 
-Chương trình dưới đây cho thấy hai mô hình trên **cùng một dữ liệu**:
+The program below demonstrates both models on the **same dataset**:
 
-1. Tạo `numbers` gồm 1 đến 8; giữ nguyên để sum task chỉ đọc.
-2. `SumTask extends RecursiveTask<Long>` tính tổng của `numbers` và trả 36.
-3. Tạo bản sao `changed = numbers.clone()` để action không sửa đầu vào ban đầu.
-4. `DoubleAction extends RecursiveAction` chia theo đoạn không chồng lấp và **nhân đôi tại chỗ** các phần tử trong `changed`.
-5. `ForkJoinTask<Void> action = pool.submit(...)` và `action.join()` trả `null`; sau join, mảng có giá trị đã biến đổi.
-6. `SumTask` tính lại tổng của mảng mới thành 72.
-7. Thử cả hai kiểu với mảng rỗng; base case hoạt động, không chia vô hạn.
-8. Đóng `ForkJoinPool` riêng bằng `shutdown`/`awaitTermination` và xác nhận đã terminated.
+1. Create `numbers` containing 1 through 8; keep it untouched so the sum task only reads.
+2. `SumTask extends RecursiveTask<Long>` sums `numbers` and returns 36.
+3. Create a copy `changed = numbers.clone()` so the action does not mutate the original input.
+4. `DoubleAction extends RecursiveAction` splits into non-overlapping segments and **doubles elements in place** in `changed`.
+5. `ForkJoinTask<Void> action = pool.submit(...)` and `action.join()` returns `null`; after joining, the array holds the transformed values.
+6. `SumTask` recomputes the sum of the new array as 72.
+7. Test both types with an empty array; the base case works without infinite splitting.
+8. Close the private `ForkJoinPool` via `shutdown`/`awaitTermination` and verify termination.
 
-Tạo tệp `src/main/java/demo/TaskVsActionExample.java`:
+Create `src/main/java/demo/TaskVsActionExample.java`:
 
 ~~~java
 package demo;
@@ -415,14 +415,14 @@ public final class TaskVsActionExample {
 }
 ~~~
 
-Chạy từ thư mục chứa `src/` với **JDK 21**:
+Run from the directory containing `src/` with **JDK 21**:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/TaskVsActionExample.java
 java -cp out demo.TaskVsActionExample
 ~~~
 
-**Stdout chính xác đã được kiểm thử:**
+**Exact verified stdout:**
 
 ~~~text
 original-sum=36
@@ -435,138 +435,138 @@ empty-action=[]
 pool-terminated=true
 ~~~
 
-### 6.1. Giải thích từng dòng
+### 6.1. Line-by-Line Explanation
 
-| Dòng | Diễn giải |
+| Line | Explanation |
 | --- | --- |
-| `original-sum=36` | `SumTask.compute()` trả kết quả tổng các số 1..8 |
-| `original=[1,...,8]` | `RecursiveTask` chỉ đọc; mảng đầu vào không bị sửa |
-| `action-result=null` | `DoubleAction` là `ForkJoinTask<Void>`, `join()` trả `null` khi thành công |
-| `changed=[2,4,...,16]` | Side effect có chủ đích của `RecursiveAction` xuất hiện trên bản sao |
-| `changed-sum=72` | `SumTask` mới tính tổng bản sao đã nhân đôi |
-| `empty-sum=0` | Đoạn trống đi qua base case; tổng theo phép cộng có giá trị đơn vị 0 |
-| `empty-action=[]` | Action với đoạn trống không thao tác, không gây lỗi |
-| `pool-terminated=true` | Pool riêng đã shutdown và kết thúc sau khi tất cả root tasks hoàn thành |
+| `original-sum=36` | `SumTask.compute()` returns the sum of numbers 1..8 |
+| `original=[1,...,8]` | `RecursiveTask` only reads; the input array is unmodified |
+| `action-result=null` | `DoubleAction` is a `ForkJoinTask<Void>`, so `join()` returns `null` on success |
+| `changed=[2,4,...,16]` | Intentional side effect of `RecursiveAction` appears on the copy |
+| `changed-sum=72` | New `SumTask` sums the doubled copy |
+| `empty-sum=0` | Empty range hits the base case; additive sum has identity 0 |
+| `empty-action=[]` | Action on an empty range does nothing and causes no error |
+| `pool-terminated=true` | Private pool shut down and terminated after all root tasks completed |
 
-Output không in thread name, thời gian hoặc thứ tự các leaves, vì đó là chi tiết scheduling **không được bảo đảm**. Đầu ra ổn định do bài toán thuần về số học và quyền sở hữu vùng mảng tách biệt.
+The output does not print thread names, timestamps, or leaf order because those are **unguaranteed** scheduling details. The output is deterministic because the problem is pure arithmetic with disjoint array region ownership.
 
-### 6.2. Vì sao `SumTask` dùng `Long`?
+### 6.2. Why Does `SumTask` Use `Long`?
 
-`RecursiveTask<V>` là generic class; Java generic type arguments không dùng primitive `long`, nên phải chọn `RecursiveTask<Long>`. Trong `compute()`, có thể dùng biến `long` cho tính toán và để Java boxing khi trả về. `join()` trả `Long`, có thể unbox vào `long` trong phép cộng.
+`RecursiveTask<V>` is a generic class; Java generic type arguments cannot use primitive `long`, so `RecursiveTask<Long>` must be used. Inside `compute()`, `long` variables can be used for computation and Java boxes the value upon return. `join()` returns `Long`, which can be unboxed into `long` for addition.
 
-Nếu số liệu vượt xa phạm vi 64-bit, chọn `BigInteger` và phép cộng tương ứng, nhưng nhớ object allocation/chi phí combine. Không dùng `int` chỉ vì ví dụ nhỏ; hãy chọn kiểu số theo nghiệp vụ.
+If values far exceed the 64-bit range, choose `BigInteger` and its addition method, keeping object allocation/combine cost in mind. Do not use `int` just because the example is small; pick the numeric type according to domain requirements.
 
-### 6.3. Vì sao `DoubleAction` dùng `invokeAll`?
+### 6.3. Why Does `DoubleAction` Use `invokeAll`?
 
-Hành động chỉ cần **cả hai child hoàn tất**; không cần lấy kết quả để cộng. `invokeAll(leftAction, rightAction)` nói rõ dependency: parent chỉ hoàn tất sau children (khi không lỗi). Các children có khoảng `[from, middle)` và `[middle, to)` không chồng lấp, nên không cần synchronize writes trên từng element.
+The action only needs **both children to complete**; it does not need to retrieve return values to add. `invokeAll(leftAction, rightAction)` expresses the dependency clearly: the parent completes only after the children (when there are no errors). Children have non-overlapping ranges `[from, middle)` and `[middle, to)`, so per-element write synchronization is unnecessary.
 
-### 6.4. Vì sao đọc mảng sau `join()` là hợp lý?
+### 6.4. Why Is Reading the Array After `join()` Safe?
 
-`action.join()` chờ action hoàn tất bình thường, trong đó `invokeAll` đã đợi các actions con. Với tác vụ hợp lệ, những writes vào mảng do children thực hiện **được phối hợp qua completion/join**, nên caller đọc `changed` sau join. Không đọc `changed` từ thread khác **khi action còn đang sửa** mà không có synchronization thích hợp.
+`action.join()` waits for the action to complete normally, during which `invokeAll` has awaited the child actions. For valid tasks, writes to the array performed by children **are coordinated through completion/join**, so the caller reads `changed` after joining. Do not read `changed` from another thread **while the action is still mutating it** without proper synchronization.
 
-### 6.5. Vì sao dùng `serialVersionUID`?
+### 6.5. Why Use `serialVersionUID`?
 
-`ForkJoinTask` triển khai `Serializable`, nên khi bật `javac -Xlint:all`, các lớp con có thể cảnh báo vì thiếu `serialVersionUID`. Ví dụ khai báo `private static final long serialVersionUID = 1L;` để **biên dịch không cảnh báo**. Đây không phải lời khuyên serialize một task đang chạy để truyền giữa máy hoặc lưu trạng thái execution — Fork/Join không tự là cơ chế distributed computation.
+`ForkJoinTask` implements `Serializable`, so with `javac -Xlint:all` enabled, subclasses can emit warnings for missing `serialVersionUID`. The example declares `private static final long serialVersionUID = 1L;` so **compilation has zero warnings**. This is not advice to serialize a running task across machines or persist execution state — Fork/Join is not itself a distributed computation mechanism.
 
-### 6.6. Vì sao shutdown pool trong finally?
+### 6.6. Why Shut Down the Pool in finally?
 
-`ForkJoinPool pool = new ForkJoinPool(4)` tạo pool **riêng** cho chương trình. Sau khi hoàn tất các tasks, `pool.shutdown()` từ chối submissions mới và cho các tasks đã nhận hoàn tất. `awaitTermination(5, TimeUnit.SECONDS)` kiểm tra đã dừng trước deadline test hay chưa.
+`ForkJoinPool pool = new ForkJoinPool(4)` creates a **private** pool for the program. After tasks complete, `pool.shutdown()` rejects new submissions while letting accepted tasks finish. `awaitTermination(5, TimeUnit.SECONDS)` checks whether it stopped before the test deadline.
 
-Nếu chương trình ném lỗi trước đoạn cuối, `finally` vẫn thực hiện cleanup. `awaitTermination` có thể ném `InterruptedException`, nên `main` khai báo `throws InterruptedException`. Trong production, nếu timeout cần cảnh báo/hủy/điều phối phù hợp, không coi timeout là termination. **Không tự shutdown `ForkJoinPool.commonPool()`**; nó là pool dùng chung của JVM và `shutdown()` không thay đổi run state của common pool.
+If the program throws an error earlier, `finally` still performs cleanup. `awaitTermination` can throw `InterruptedException`, so `main` declares `throws InterruptedException`. In production, timeouts require appropriate alerting/cancellation/coordination rather than treating timeout as termination. **Never shut down `ForkJoinPool.commonPool()`**; it is a JVM-shared pool and `shutdown()` does not alter the common pool's run state.
 
-## 7. Khi nào dùng `RecursiveTask` và khi nào dùng `RecursiveAction`?
+## 7. When to Use `RecursiveTask` vs. `RecursiveAction`?
 
-### 7.1. Chọn `RecursiveTask<V>` khi kết quả là phần quan trọng của hợp đồng
+### 7.1. Choose `RecursiveTask<V>` When the Result Is Central to the Contract
 
-Ví dụ:
+Examples:
 
-- Tổng `long` trên mảng, kết quả `Long`.
-- Tìm min/max: `RecursiveTask<OptionalLong>` hoặc kết quả có trạng thái rỗng rõ.
-- Đếm số mục hợp lệ: `RecursiveTask<Long>`.
-- Tính nhiều thống kê: `RecursiveTask<Stats>`, trong đó `Stats` là record giữ count/sum/min/max và có hàm merge.
-- Duyệt cây và trả tập kết quả (nếu memory/merge cost được thiết kế).
-- Đếm số lần xuất hiện của token trong các phân đoạn, sau đó ghép các map kết quả.
+- Summing `long`s in an array, returning `Long`.
+- Finding min/max: `RecursiveTask<OptionalLong>` or a result with an explicit empty state.
+- Counting matching items: `RecursiveTask<Long>`.
+- Computing multiple statistics: `RecursiveTask<Stats>`, where `Stats` is a record holding count/sum/min/max with a merge function.
+- Traversing a tree and returning a result set (if memory/merge cost is planned).
+- Counting token occurrences across segments, then merging result maps.
 
-Với các kết quả này, nên tránh mutable global accumulator mà mọi task cùng cập nhật nếu có thể. Cho mỗi subtask trả **kết quả riêng**, rồi merge ở parent. Mô hình giảm mutable shared state thường dễ kiểm tra hơn.
+For such results, avoid a mutable global accumulator updated by every task whenever possible. Let each subtask return its **own result**, then merge in the parent. Reducing mutable shared state makes code much easier to verify.
 
-### 7.2. Chọn `RecursiveAction` khi hành động là kết quả thực sự
+### 7.2. Choose `RecursiveAction` When the Action Is the Actual Outcome
 
-Ví dụ:
+Examples:
 
-- Áp dụng biến đổi pixel trên các dải ảnh không chồng lấp.
-- Chuẩn hóa/ghi dữ liệu vào mảng đã phân đoạn theo index.
-- Điền một bảng/ma trận đã phân hoạch rõ quyền sở hữu.
-- Chuyển đổi in-place một tập dữ liệu mà không cần trả giá trị aggregate.
-- Viết nhiều phần độc lập vào buffer có phân vùng an toàn.
+- Transforming pixels across non-overlapping image bands.
+- Normalizing/writing data into an array segmented by index.
+- Filling a table/matrix with clearly partitioned ownership.
+- Transforming a dataset in place without needing an aggregate return value.
+- Writing independent parts into a safely partitioned buffer.
 
-Chọn action phải có **quy tắc side effects**. “Không có return value” không chứng minh race-free. Nếu các tasks cùng `list.add(...)` vào một `ArrayList`, chúng vẫn có thể gây race và corrupt state. Nên dùng vùng kết quả độc lập rồi ghép sau, hoặc cấu trúc concurrent/synchronization phù hợp.
+Choosing an action requires **strict side-effect rules**. "No return value" does not prove race-freedom. If tasks concurrently call `list.add(...)` on a single `ArrayList`, they can still race and corrupt state. Use disjoint result regions and combine afterward, or use appropriate concurrent structures/synchronization.
 
-### 7.3. Không chọn chỉ dựa trên return type của một helper nội bộ
+### 7.3. Do Not Choose Based Solely on an Internal Helper's Return Type
 
-Có thể một thuật toán tạo ra side effects *và* cần một kết quả. Khi đó cân nhắc:
+An algorithm may produce side effects *and* need a result. In that case, consider:
 
-- Trả về một đối tượng kết quả `RecursiveTask<Result>` bao gồm dữ liệu và metadata.
-- Chia nhiệm vụ rõ ràng thành giai đoạn compute/result và giai đoạn apply/action.
-- Nếu action in-place, có commit/rollback policy rõ khi một child thất bại.
-- Tránh thiết kế `RecursiveAction` rồi ép side effect vào biến `static` để “lấy lại kết quả”.
+- Returning a result object `RecursiveTask<Result>` containing both data and metadata.
+- Explicitly separating a compute/result phase from an apply/action phase.
+- If an in-place action is used, establishing a clear commit/rollback policy when a child fails.
+- Avoiding designing a `RecursiveAction` that forces side effects into `static` variables to "retrieve results."
 
-**Nguyên tắc:** Type choice nên làm rõ hợp đồng: caller cần gì sau khi `join()` thành công?
+**Rule of thumb:** Your type choice should clarify the contract: what does the caller need after `join()` succeeds?
 
-## 8. `join()`, `get()` và xử lý lỗi
+## 8. `join()`, `get()`, and Error Handling
 
-### 8.1. `join()` của `ForkJoinTask`
+### 8.1. `ForkJoinTask.join()`
 
-`RecursiveTask` và `RecursiveAction` đều kế thừa `ForkJoinTask`, nên có `join()`:
+Both `RecursiveTask` and `RecursiveAction` extend `ForkJoinTask`, so both have `join()`:
 
 ~~~java
-long result = sumTask.join(); // Long nếu SumTask extends RecursiveTask<Long>.
-Void nothing = action.join(); // null nếu action hoàn tất bình thường.
+long result = sumTask.join(); // Long if SumTask extends RecursiveTask<Long>.
+Void nothing = action.join(); // null if the action completed normally.
 ~~~
 
-Đây là đoạn minh họa khi `sumTask` và `action` đã được lập lịch/đang chạy một cách hợp lệ. `join` chờ task hoàn tất và có thể **ném unchecked exception** nếu task lỗi, không buộc caller catch `ExecutionException` như `Future.get()`.
+This is an illustrative snippet assuming `sumTask` and `action` have been validly scheduled/executed. `join` waits for task completion and can **throw an unchecked exception** if the task fails, without forcing the caller to catch `ExecutionException` like `Future.get()`.
 
-### 8.2. `get()` theo conventions của `Future`
+### 8.2. `get()` Following `Future` Conventions
 
-`ForkJoinTask<V>` implements `Future<V>`. Khi muốn timeout hoặc interruptible wait:
+`ForkJoinTask<V>` implements `Future<V>`. When you want a timeout or an interruptible wait:
 
 ~~~java
 try {
     Long total = sumTask.get(5, TimeUnit.SECONDS);
     System.out.println(total);
 } catch (TimeoutException ex) {
-    // Chưa có kết quả trước deadline; task có thể vẫn chạy.
+    // No result before deadline; the task may still be running.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
 } catch (ExecutionException ex) {
-    // getCause() chứa lỗi do task gây ra.
+    // getCause() holds the error thrown by the task.
 }
 ~~~
 
-Đây là **đoạn minh họa** (cần imports/cấu trúc xử lý ngoại lệ đầy đủ). `get()`/`get(timeout,unit)` dùng checked exceptions; `join()` sử dụng unchecked/propagated exception style của ForkJoinTask. Không đồng nhất `ForkJoinTask.join()` với `Thread.join()`: cả hai tên giống nhau nhưng có contract khác.
+This is an **illustrative snippet** (requiring full imports and exception handling). `get()`/`get(timeout,unit)` use checked exceptions; `join()` uses ForkJoinTask's unchecked/propagated exception style. Do not confuse `ForkJoinTask.join()` with `Thread.join()`: they share a name but have different contracts.
 
-### 8.3. Nếu một nhánh lỗi thì sao?
+### 8.3. What Happens If One Branch Fails?
 
-Giả sử `SumTask` gọi `Math.addExact` với tổng vượt giới hạn long: leaf hoặc combine có thể ném `ArithmeticException`. Nếu bạn dùng `pool.invoke(root)`, lỗi unchecked sẽ được truyền lên caller. Với `DoubleAction`, một `Math.multiplyExact` có thể lỗi giữa lúc một số vùng đã sửa.
+Suppose `SumTask` calls `Math.addExact` and the sum exceeds `long` limits: a leaf or combine step can throw `ArithmeticException`. If you use `pool.invoke(root)`, the unchecked error propagates to the caller. With `DoubleAction`, a `Math.multiplyExact` call can fail while several regions have already been modified.
 
-**Không có transaction tự động** giữa các subtasks:
+**There is no automatic transaction** across subtasks:
 
-- Kết quả sum task thất bại thì không có tổng hợp lệ để dùng.
-- In-place action có thể đã sửa một phần mảng trước khi lỗi.
-- `invokeAll`/`join` không rollback writes và không khôi phục object về trạng thái cũ.
-- Cancellation là request về trạng thái task, không phải đảm bảo mọi task đang tính sẽ ngừng ngay và hoàn nguyên side effects.
-- Nếu cần all-or-nothing, hãy biến đổi trên bản sao/staging buffers, xác minh sau join thành công rồi mới publish result.
+- A failed sum task yields no valid sum to use.
+- An in-place action may have already modified part of the array before failing.
+- `invokeAll`/`join` do not roll back writes or restore objects to prior states.
+- Cancellation is a task-state request, not a guarantee that all computing tasks stop immediately and undo side effects.
+- If all-or-nothing semantics are required, transform onto a copy/staging buffer, verify after successful join, and only then publish the result.
 
-### 8.4. `isDone()` không chứng minh task thành công
+### 8.4. `isDone()` Does Not Prove Task Success
 
-Có các phương thức `isDone()`, `isCompletedNormally()`, `isCompletedAbnormally()`, `isCancelled()` và `getException()`. `isDone()` có thể true khi task thành công, lỗi hoặc bị hủy. `getException()` hữu ích khi đã biết task hoàn tất bất thường, nhưng không thay thế xử lý chính qua `join()`/`invoke()`/`get()`.
+Methods include `isDone()`, `isCompletedNormally()`, `isCompletedAbnormally()`, `isCancelled()`, and `getException()`. `isDone()` can be true when a task succeeded, failed, or was cancelled. `getException()` is useful once you know a task completed abnormally, though it does not replace primary handling via `join()`/`invoke()`/`get()`.
 
-### 8.5. Checked exceptions trong `compute()`
+### 8.5. Checked Exceptions Inside `compute()`
 
-`compute()` không khai báo `throws IOException` hay checked exceptions tùy ý. Task chủ yếu dành cho tính toán; nếu bạn cần làm I/O có checked exceptions, phải định nghĩa cách chuyển/báo lỗi. Nhưng đừng coi việc bọc mọi `IOException` vào `RuntimeException` là đủ lý do để biến blocking I/O thành một tác vụ Fork/Join phù hợp về mặt hiệu năng. Với workload I/O-heavy, chọn executor phù hợp hơn; Java hiện đại còn có virtual threads cho nhiều tình huống blocking I/O (Java 21+), tùy kiến trúc.
+`compute()` does not declare `throws IOException` or arbitrary checked exceptions. Tasks are mainly for computation; if you must perform I/O with checked exceptions, define how errors are wrapped/reported. Even then, do not treat wrapping every `IOException` in a `RuntimeException` as justification to turn blocking I/O into a performance-appropriate Fork/Join task. For I/O-heavy workloads, choose a more suitable executor; modern Java also offers virtual threads for many blocking I/O scenarios (Java 21+), depending on architecture.
 
-## 9. Những sai lầm lập lịch phổ biến
+## 9. Common Scheduling Mistakes
 
-### 9.1. Fork cả hai rồi join ngay một nhánh
+### 9.1. Forking Both and Immediately Joining One
 
 ~~~java
 left.fork();
@@ -575,7 +575,7 @@ long leftSum = left.join();
 long rightSum = right.join();
 ~~~
 
-Đây là **minh họa hợp lệ về correctness**, nhưng thường có thêm overhead trong khi thread hiện tại có thể tính trực tiếp một nhánh. Cân nhắc:
+This is **valid for correctness**, yet often incurs extra overhead when the current thread could compute one branch directly. Consider:
 
 ~~~java
 left.fork();
@@ -583,9 +583,9 @@ long rightSum = right.compute();
 long leftSum = left.join();
 ~~~
 
-Pattern thứ hai thường khai thác tốt work-stealing cho thuật toán chia đôi; không phải theorem rằng nhanh nhất ở mọi workload, vẫn cần đo.
+The second pattern usually leverages work-stealing well for binary-split algorithms; it is not a theorem that it is fastest for every workload, so still measure.
 
-### 9.2. Join trước khi tạo cơ hội song song
+### 9.2. Joining Before Creating Parallelism Opportunity
 
 ~~~java
 left.fork();
@@ -593,9 +593,9 @@ long a = left.join();
 long b = right.compute();
 ~~~
 
-Đây là **phản ví dụ về hiệu năng**: có thể chờ nhánh trái trước khi làm nhánh phải, giảm độ song song hữu ích. Thường hãy compute nhánh phải trong khi nhánh trái chạy/đang ở queue.
+This is a **performance anti-pattern**: it may wait for the left branch before starting the right branch, reducing useful concurrency. Typically compute the right branch while the left branch runs or sits in the queue.
 
-### 9.3. Không có base case
+### 9.3. Missing Base Case
 
 ~~~java
 @Override
@@ -606,9 +606,9 @@ protected Long compute() {
 }
 ~~~
 
-Đây là **phản ví dụ**; với đoạn 0/1 phần tử, một nhánh có thể lặp kích thước cũ dẫn tới recursion không kết thúc. Ngoài ra, gọi `invoke()` tuần tự theo cách này làm giảm lợi ích chia task. Phải có `if (to-from <= threshold)` và ghép đúng child ranges.
+This is an **anti-pattern**; for 0/1-element segments, one branch can repeat the same size, causing non-terminating recursion. Additionally, calling `invoke()` sequentially like this reduces task-splitting benefits. You must have `if (to-from <= threshold)` and combine child ranges properly.
 
-### 9.4. Hai actions ghi cùng index
+### 9.4. Two Actions Writing the Same Index
 
 ~~~java
 invokeAll(
@@ -616,240 +616,240 @@ invokeAll(
         new DoubleAction(values, 4, 8));
 ~~~
 
-Đây là **phản ví dụ**: index 4 và 5 thuộc cả hai children, có thể bị nhân đôi **hai lần** hoặc xảy ra race. Phải dùng hai đoạn không chồng lấp như `[0,4)` và `[4,8)`.
+This is an **anti-pattern**: indices 4 and 5 belong to both children and may be doubled **twice** or experience a race. You must use two non-overlapping segments such as `[0,4)` and `[4,8)`.
 
-### 9.5. Biến tổng cộng dồn global trong nhiều tasks
+### 9.5. Global Accumulator Variable Across Multiple Tasks
 
 ~~~java
 static long total;
-// Nhiều tasks đồng thời:
+// Multiple concurrent tasks:
 total += value;
 ~~~
 
-Đây là **phản ví dụ**. `+=` gồm đọc, tính, ghi; nhiều workers có thể mất cập nhật. Thay vì dùng lock/atomic cho từng phần tử, thường tốt hơn để `RecursiveTask<Long>` trả tổng cục bộ và ghép khi join. Nếu thực sự cần shared aggregation, dùng thiết kế concurrent phù hợp và đo contention.
+This is an **anti-pattern**. `+=` involves read, compute, and write; multiple workers can lose updates. Rather than using locks or atomics per element, it is usually better for `RecursiveTask<Long>` to return local sums and combine on join. If shared aggregation is truly needed, use a suitable concurrent design and measure contention.
 
-### 9.6. Blocking I/O trong compute
+### 9.6. Blocking I/O Inside compute
 
-Một `ForkJoinPool` tối ưu cho nhiều tasks tính toán chia nhỏ. Nếu mỗi `compute()` lại đọc HTTP/database đồng bộ lâu, các worker bị giữ, pool có thể thiếu threads cho những tasks đang chờ. `ForkJoinPool.ManagedBlocker` hỗ trợ một số kiểu chặn được thông báo trước, nhưng không biến mọi blocking I/O thành giải pháp tối ưu; với I/O phổ biến, cân nhắc executor chuyên dụng hoặc virtual threads Java 21+.
+A `ForkJoinPool` is optimized for many splittable computational tasks. If every `compute()` performs long synchronous HTTP/database reads, workers get tied up and the pool can run short of threads for waiting tasks. `ForkJoinPool.ManagedBlocker` supports certain declared blocking patterns, though it does not turn all blocking I/O into an optimal solution; for typical I/O, consider a dedicated executor or Java 21+ virtual threads.
 
-### 9.7. Dùng commonPool như pool riêng có thể đóng
+### 9.7. Treating commonPool as a Closeable Private Pool
 
 ~~~java
 ForkJoinPool pool = ForkJoinPool.commonPool();
-pool.shutdown(); // Với common pool, shutdown không ảnh hưởng run state.
+pool.shutdown(); // For the common pool, shutdown does not affect run state.
 ~~~
 
-Đây là **đoạn cảnh báo**, không nên dùng như cách dừng công việc chung. Common pool được chia sẻ bởi JVM/các thành phần, nên không tự điều chỉnh/dừng nó như một pool thuộc service riêng. Muốn kiểm soát lifecycle và parallelism, tạo `new ForkJoinPool(parallelism)` và cleanup đúng.
+This is a **cautionary snippet**, not a way to stop shared work. The common pool is shared by the JVM and components, so do not adjust or shut it down as if it belonged to a single service. To control lifecycle and parallelism, create `new ForkJoinPool(parallelism)` and clean it up properly.
 
-### 9.8. Chia quá nhỏ chỉ để “chạy nhiều task”
+### 9.8. Splitting Too Small Just to "Run Many Tasks"
 
-Với vài phần tử và phép cộng rất rẻ, overhead Fork/Join có thể lớn hơn vòng lặp `for`. Không đo `parallelism=4` rồi tự khẳng định “nhanh gấp bốn”. Benchmark với input lớn hơn, warm-up JIT, workload thật, đo memory/GC/CPU; nếu cần benchmark nghiêm túc, dùng công cụ như JMH và đọc kết quả theo điều kiện thiết bị.
+With a few elements and a very cheap addition, Fork/Join overhead can exceed a `for` loop. Do not configure `parallelism=4` and automatically claim "four times faster." Benchmark with larger inputs, JIT warm-up, real workloads, and measure memory/GC/CPU; for serious benchmarking, use a tool like JMH and interpret results under hardware conditions.
 
-## 10. Tính độc lập, thread safety và visibility
+## 10. Independence, Thread Safety, and Visibility
 
-### 10.1. Mảng chỉ đọc trong RecursiveTask
+### 10.1. Read-Only Array in RecursiveTask
 
-Trong ví dụ, `numbers` không bị sửa trong thời gian `SumTask` đang chạy. Mỗi leaf chỉ đọc vùng `[from,to)` và tính tổng local. Parent lấy kết quả riêng của children qua join. Điều này tránh race vì không có shared mutable accumulator.
+In the example, `numbers` is not modified while `SumTask` runs. Each leaf only reads `[from,to)` and computes a local sum. The parent collects each child's private result via join. This avoids races because there is no shared mutable accumulator.
 
-Nếu thread ngoài sửa `numbers` **trong lúc** SumTask đọc, kết quả có thể không nhất quán. `final long[] values` chỉ làm reference final, **không khiến nội dung mảng bất biến**. Để bảo đảm snapshot, có thể clone input, dùng immutable representation hoặc synchronize theo yêu cầu.
+If an external thread modifies `numbers` **while** `SumTask` reads it, results can be inconsistent. `final long[] values` only makes the reference final, **not the array contents immutable**. To guarantee a snapshot, clone the input, use an immutable representation, or synchronize as required.
 
-### 10.2. Mảng ghi trong RecursiveAction
+### 10.2. Written Array in RecursiveAction
 
-`DoubleAction` dùng cùng reference `changed` nhưng **không cùng index**. Nếu đảm bảo toàn bộ intervals phân hoạch đúng, các leaves không tranh nhau ghi một phần tử. Parent chờ `invokeAll`, root được caller `join`; sau đó caller đọc mảng đã hoàn tất.
+`DoubleAction` shares the reference `changed`, yet **not the same indices**. Assuming all intervals partition properly, leaves do not contend to write the same element. The parent awaits `invokeAll`, the root is `join`ed by the caller, and only then does the caller read the completed array.
 
-Nếu một thread khác đọc `changed` trong lúc action đang chạy, nó có thể thấy mảng được nhân đôi **một phần**, vì task không tạo transaction/snapshot atomic. Không publish một mảng đang mutate cho các consumers khác mà thiếu coordination.
+If another thread reads `changed` while the action is running, it may observe a **partially** doubled array, because the task does not provide an atomic transaction/snapshot. Do not publish a mutating array to other consumers without coordination.
 
-### 10.3. Mutable attachments và task fields
+### 10.3. Mutable Attachments and Task Fields
 
-Trường `final from,to,values` giúp một task không bị đổi phạm vi khi đang chạy. Nhưng object chứa `values` vẫn mutable. Nếu tasks cùng tham chiếu một `List` hoặc `Map` mutable, cần xem xét writes, keys, thread safety và cách publish kết quả.
+`final` fields `from,to,values` prevent a task's range from being reassigned during execution. Yet the object holding `values` remains mutable. If tasks share references to a mutable `List` or `Map`, examine writes, keys, thread safety, and result publication.
 
-Một mô hình thường hữu ích là **mỗi task chỉ sở hữu một dải chỉ số**, còn kết quả aggregate được trả về `RecursiveTask<Result>`. Hạn chế synchronized global locks trong phần hot loop.
+A helpful model is having **each task own only an index range**, while aggregate results are returned via `RecursiveTask<Result>`. Minimize synchronized global locks inside hot loops.
 
-### 10.4. Đừng tạo quan hệ join vòng tròn
+### 10.4. Do Not Create Circular Join Dependencies
 
-`ForkJoinTask` phù hợp các dependencies không có chu kỳ. Nếu task A chờ B và B lại chờ A, có thể không tiến triển. Thiết kế cây fork/join thông thường là DAG: parent sinh children, children tính xong, parent join; không để child join parent.
+`ForkJoinTask` fits acyclic dependencies. If task A waits for B and B waits for A, forward progress can stall. A standard fork/join tree is a DAG: parent spawns children, children finish, parent joins; never let a child join its parent.
 
-## 11. `ForkJoinPool` lifecycle và lựa chọn pool
+## 11. `ForkJoinPool` Lifecycle and Pool Selection
 
-Một chương trình có thể dùng:
+A program can use:
 
 ~~~java
 ForkJoinPool pool = new ForkJoinPool(4);
 try {
     long total = pool.invoke(new SumTask(values, 0, values.length));
-    // Dùng total sau khi invoke xong.
+    // Use total after invoke finishes.
 } finally {
     pool.shutdown();
     pool.awaitTermination(5, TimeUnit.SECONDS);
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần biến `values`, imports và xử lý `InterruptedException`/timeout. Khi tạo pool riêng, bạn chịu trách nhiệm dừng. Nếu ứng dụng dùng pool chung do một framework sở hữu, không tự shutdown từ helper.
+This is an **illustrative snippet**, requiring `values`, imports, and `InterruptedException`/timeout handling. When creating a private pool, you are responsible for stopping it. If the application uses a shared pool owned by a framework, do not shut it down from a helper.
 
-### 11.1. Parallelism không phải số task chạy đồng thời tuyệt đối
+### 11.1. Parallelism Is Not a Fixed Number of Simultaneously Running Tasks
 
-`new ForkJoinPool(4)` đặt **mức song song mục tiêu** cho pool, không phải cam kết có đúng bốn threads luôn running. Có thể có scheduling overhead, CPU throttling, tranh chấp tài nguyên hoặc blocking khiến số worker runnable khác mức đó. `Runtime.getRuntime().availableProcessors()` thường là một điểm bắt đầu để xét CPU-bound workload; vẫn cần benchmark.
+`new ForkJoinPool(4)` sets the **target parallelism level** for the pool, not a guarantee that exactly four threads are always running. Scheduling overhead, CPU throttling, resource contention, or blocking can cause the runnable worker count to differ. `Runtime.getRuntime().availableProcessors()` is often a starting point for CPU-bound workloads; still benchmark.
 
 ### 11.2. `ForkJoinPool.commonPool()`
 
-`commonPool()` hữu ích trong nhiều ứng dụng nếu không cần sở hữu lifecycle, nhưng nó được chia sẻ. Một job lớn, chặn lâu hoặc tạo quá nhiều tasks có thể ảnh hưởng code khác trong JVM cũng dùng common pool. Không thay đổi global parallelism property trong thư viện chỉ để tối ưu một thuật toán riêng.
+`commonPool()` is convenient in many applications when lifecycle ownership isn't needed, though it is shared. A massive, long-blocking, or task-flooding job can impact other JVM code using the common pool. Do not alter global parallelism properties inside a library merely to tune one algorithm.
 
 ### 11.3. `shutdown()`, `shutdownNow()`, `awaitTermination()`
 
-- `shutdown()`: orderly shutdown, nhận đã submit thì tiếp tục hoàn tất; không nhận submissions mới.
-- `shutdownNow()`: cố gắng hủy/dừng các tasks để kết thúc, không phải rollback side effects; ForkJoinPool theo contract có thể trả list rỗng dù task vẫn bị hủy.
-- `awaitTermination(timeout,unit)`: chờ trong một thời hạn, **trả false nếu chưa terminated**, không thể thay bằng `isShutdown()`.
-- `close()` trên `ForkJoinPool` được hỗ trợ từ các JDK hiện đại (Java 19+), nhưng code trong bài dùng explicit shutdown để vẫn áp dụng thuận tiện trên Java 17.
-- Với `commonPool`, `shutdown()` và `shutdownNow()` không thay đổi run state theo Javadoc; không có ownership để dừng kiểu pool riêng.
+- `shutdown()`: orderly shutdown; already-submitted tasks continue to completion, while new submissions are rejected.
+- `shutdownNow()`: attempts to cancel/stop tasks for faster termination, without rolling back side effects; per contract `ForkJoinPool` returns an empty list even when tasks are cancelled.
+- `awaitTermination(timeout,unit)`: waits up to a deadline, **returning false if not yet terminated**; cannot be replaced by `isShutdown()`.
+- `close()` on `ForkJoinPool` is supported in modern JDKs (Java 19+), though code here uses explicit shutdown so it applies smoothly on Java 17 as well.
+- For `commonPool`, `shutdown()` and `shutdownNow()` do not alter run state per Javadoc; there is no ownership to stop it like a private pool.
 
-### 11.4. Xử lý interruption trong cleanup
+### 11.4. Handling Interruption During Cleanup
 
-Nếu thread đợi `awaitTermination` bị interrupt, phải propagate hoặc restore interrupt tùy tầng. Ví dụ `main throws InterruptedException` để tập trung kiến thức chính; service production thường thực hiện bounded cleanup rồi báo trạng thái thực. Không im lặng bắt interruption rồi tiếp tục chờ vô hạn.
+If the thread awaiting `awaitTermination` is interrupted, propagate or restore the interrupt depending on layer. The example uses `main throws InterruptedException` to focus on core concepts; production services typically perform bounded cleanup and report actual status. Never silently catch interruption and wait indefinitely.
 
-## 12. Khi dùng parallel streams, structured concurrency hoặc virtual threads?
+## 12. When to Use Parallel Streams, Structured Concurrency, or Virtual Threads?
 
-Fork/Join vẫn hữu ích nhưng **không phải lựa chọn duy nhất** cho song song hóa trên JDK hiện nay.
+Fork/Join remains useful, yet **it is not the only choice** for concurrency on modern JDKs.
 
-| Công cụ | Trọng tâm | Khi phù hợp |
+| Tool | Focus | When Suitable |
 | --- | --- | --- |
-| `RecursiveTask<V>` | Divide-and-conquer, trả result | Tính toán song song có reducer/merge |
-| `RecursiveAction` | Divide-and-conquer, action | In-place độc lập theo vùng dữ liệu |
-| `ForkJoinPool` | Work-stealing executor | Nhiều tác vụ CPU-bound có chia con |
-| `Arrays.parallelSort` | Sắp xếp mảng song song đã có API | Không cần tự viết recursive sort khi API phù hợp |
-| `Stream.parallel()` | Data parallelism biểu đạt bằng pipeline | Dữ liệu/operations phù hợp, kiểm tra side effects và thứ tự |
-| `ExecutorService` thông thường | Nhiệm vụ độc lập, lifecycle | Workloads không cần fork/join recursion |
-| Virtual threads (Java 21+) | Nhiều blocking tasks, đặc biệt I/O | Không phải thay thế trực tiếp work-stealing CPU-bound |
-| `CompletableFuture` | Phối hợp các kết quả bất đồng bộ | Dependency chains hoặc services, cần chọn executor rõ |
-| Structured concurrency | Quản lý lifetime của subtasks theo scope | Tính khả dụng/API phụ thuộc phiên bản JDK; không coi preview API là lựa chọn mặc định |
+| `RecursiveTask<V>` | Divide-and-conquer, returns result | Parallel computation with custom reducer/merge |
+| `RecursiveAction` | Divide-and-conquer, action | Independent in-place operations by data region |
+| `ForkJoinPool` | Work-stealing executor | Many splittable CPU-bound tasks |
+| `Arrays.parallelSort` | Built-in parallel array sorting API | No need to hand-roll recursive sort when the API fits |
+| `Stream.parallel()` | Pipeline-expressed data parallelism | Suitable data/operations; watch side effects and ordering |
+| Standard `ExecutorService` | Independent tasks, lifecycle | Workloads not needing fork/join recursion |
+| Virtual threads (Java 21+) | Many blocking tasks, especially I/O | Not a direct replacement for CPU-bound work-stealing |
+| `CompletableFuture` | Coordinating asynchronous results | Dependency chains or services; pick executor explicitly |
+| Structured concurrency | Scoped subtask lifetime management | Availability/API depends on JDK version; do not treat preview APIs as default |
 
-Đối với việc nhân đôi một mảng nhỏ, vòng lặp đơn giản thường dễ hiểu và đủ nhanh. Đối với một mảng lớn và CPU-heavy computation, RecursiveTask/Action có thể đáng dùng nếu bạn kiểm soát được overhead, memory và hiệu năng. Khi có API chuẩn trực tiếp giải quyết bài toán, ưu tiên thư viện chuẩn thay vì tự xây một scheduler phức tạp.
+For doubling a small array, a simple loop is usually clearer and fast enough. For a large array with heavy CPU computation, RecursiveTask/Action can be worthwhile if you control overhead, memory, and performance. When a standard API solves the problem directly, prefer the standard library instead of building a complex scheduler.
 
-## 13. Test cases cần có trước khi dùng thật
+## 13. Essential Test Cases Before Production Use
 
-Để chứng minh tính đúng của thuật toán thay vì chỉ “có kết quả nhanh”:
+To prove algorithm correctness rather than just "getting a fast result":
 
-1. **Mảng rỗng:** SumTask trả 0, DoubleAction không làm gì.
-2. **Một phần tử:** không chia recursion vô hạn.
-3. **Hai phần tử:** base case theo threshold.
-4. **Kích thước lẻ:** `middle` và khoảng `[from,to)` không bỏ sót/nhân đôi index.
-5. **Số âm:** SumTask trả tổng đúng, DoubleAction nhân 2 đúng nếu không overflow.
-6. **Giá trị 0:** không gây trường hợp chia sai.
-7. **Nhiều giá trị lớn:** xác định policy overflow; `Math.addExact`/`multiplyExact` ném `ArithmeticException` khi cần.
-8. **Cùng input, nhiều lần chạy:** kết quả tổng phải như nhau; output array phải giống nhau sau khi chờ completion.
-9. **Không mutation ngoài ý muốn:** SumTask không sửa input; DoubleAction chỉ sửa bản sao/đầu ra cho phép.
-10. **Không overlap:** hai action children có intervals disjoint.
-11. **Threshold khác nhau:** 1, 2, vài nghìn; kết quả đúng không phụ thuộc threshold hợp lệ.
-12. **Parallelism khác nhau:** pool 1, 2, 4, CPU cores; correctness không đổi.
-13. **Exception path:** nếu action lỗi sau khi sửa một phần, biết rằng không có rollback tự động.
-14. **Cancellation/timeout:** tránh để caller hiểu nhầm một task đang chạy đã dừng hoàn toàn.
-15. **Pool cleanup:** shutdown và awaitTermination/close theo API phiên bản, không leak threads.
-16. **Benchmark:** so với sequential baseline, input đủ lớn, warm-up JIT, đo allocation và GC; không in log trong hot loop.
-17. **Concurrent mutation bên ngoài:** cố ý test và thiết kế snapshot/ownership để không gây race.
-18. **Single task vs many tasks:** đo overhead khi task quá nhỏ và khi chia quá ít.
+1. **Empty array:** SumTask returns 0, DoubleAction does nothing.
+2. **Single element:** no infinite recursive splitting.
+3. **Two elements:** base case matching threshold.
+4. **Odd size:** `middle` and `[from,to)` neither skip nor double-process indices.
+5. **Negative numbers:** SumTask computes the right sum, DoubleAction doubles accurately unless overflowing.
+6. **Zero values:** do not trigger faulty splitting.
+7. **Large values:** define overflow policy; `Math.addExact`/`multiplyExact` throw `ArithmeticException` when needed.
+8. **Same input, multiple runs:** sum must stay identical; output array must match after awaiting completion.
+9. **No unintended mutation:** SumTask does not modify input; DoubleAction only modifies the allowed copy/output.
+10. **Non-overlapping:** two child actions have disjoint intervals.
+11. **Varying thresholds:** 1, 2, several thousand; correctness is independent of valid thresholds.
+12. **Varying parallelism:** pool of 1, 2, 4, CPU cores; correctness does not change.
+13. **Exception path:** if an action fails after partial modifications, recognize there is no automatic rollback.
+14. **Cancellation/timeout:** prevent callers from mistakenly assuming a running task has completely stopped.
+15. **Pool cleanup:** shutdown and awaitTermination/close per JDK version without leaking threads.
+16. **Benchmark:** compare against sequential baseline, large enough input, JIT warm-up, measure allocation and GC; never log inside the hot loop.
+17. **External concurrent mutation:** deliberately test and design snapshot/ownership to prevent races.
+18. **Single task vs. many tasks:** measure overhead when tasks are too tiny vs. too coarsely split.
 
-### 13.1. Unit-test tổng không cần dựa vào lịch threads
+### 13.1. Unit-Testing Sum Without Relying on Thread Scheduling
 
-Trong test, so sánh kết quả `pool.invoke(new SumTask(...))` với một vòng lặp tuần tự trên cùng input. Không assert worker-name, task-order hay số lần steal; chúng không thuộc hợp đồng kết quả của thuật toán. Với DoubleAction, chờ join rồi so sánh mảng với bản nhân đôi tuần tự.
+In tests, compare `pool.invoke(new SumTask(...))` against a sequential loop on the same input. Do not assert worker names, task order, or steal counts; they are outside the result contract. For `DoubleAction`, await join and compare the array against a sequentially doubled version.
 
-### 13.2. Test lỗi một child có nghĩa gì?
+### 13.2. What Does Testing Failure in One Child Mean?
 
-Nếu `DoubleAction` ném exception ở một leaf do `Math.multiplyExact`, các leaves khác có thể đã thực hiện thay đổi. Vì thế test không nên assert “mảng nguyên vẹn sau lỗi” trừ khi ứng dụng đã có lớp staging/atomic publish riêng. Đây là lý do cần phân biệt **task completion** với **transaction semantics**.
+If `DoubleAction` throws an exception in a leaf via `Math.multiplyExact`, other leaves may have already written changes. Therefore, tests should not assert "array untouched after failure" unless the application has a separate staging/atomic publish layer. This is why **task completion** must be distinguished from **transaction semantics**.
 
-## 14. Câu hỏi tự kiểm tra có đáp án
+## 14. Self-Check Questions with Answers
 
-**Câu 1.** Lớp nào dùng khi muốn một nhiệm vụ chia nhỏ trả kết quả tổng?  
-**Đáp án:** `RecursiveTask<Long>`, override `protected Long compute()`, ghép kết quả các children.
+**Q1.** Which class should be used when a splittable task must return a total sum?  
+**Answer:** `RecursiveTask<Long>`, overriding `protected Long compute()` and combining child results.
 
-**Câu 2.** Vì sao `RecursiveAction` không cần kiểu generic kết quả?  
-**Đáp án:** Vì nó kế thừa `ForkJoinTask<Void>` và `compute()` có kiểu `void`; các tác động được thực hiện trực tiếp qua trạng thái cho phép.
+**Q2.** Why does `RecursiveAction` not take a generic result type?  
+**Answer:** Because it extends `ForkJoinTask<Void>` and `compute()` returns `void`; effects are applied directly to permitted state.
 
-**Câu 3.** `new DoubleAction(...).join()` có tự khởi chạy task chưa submit không?  
-**Đáp án:** Không nên dùng như cách khởi động task. Hãy `pool.invoke(action)`, `pool.submit(action)` hoặc fork theo đúng ngữ cảnh. `join` là để chờ task đã được sắp lịch/thực thi.
+**Q3.** Does `new DoubleAction(...).join()` automatically launch an unsubmitted task?  
+**Answer:** Do not use it to start tasks. Call `pool.invoke(action)`, `pool.submit(action)`, or fork in the proper context. `join` waits on an already scheduled/executing task.
 
-**Câu 4.** `RecursiveAction.join()` trả gì khi hoàn tất thành công?  
-**Đáp án:** `null` (kiểu `Void`), không phải boolean thành công hay số lượng phần tử được sửa.
+**Q4.** What does `RecursiveAction.join()` return upon normal completion?  
+**Answer:** `null` (of type `Void`), not a success boolean or count of modified elements.
 
-**Câu 5.** `fork()` có luôn tạo OS thread mới không?  
-**Đáp án:** Không. Nó đưa task vào cơ chế lập lịch work-stealing của pool, dùng các worker threads có sẵn.
+**Q5.** Does `fork()` always create a new OS thread?  
+**Answer:** No. It places the task into the pool's work-stealing scheduler using available worker threads.
 
-**Câu 6.** Tại sao pattern `left.fork(); right.compute(); left.join()` thường tốt?  
-**Đáp án:** Nó cho worker khác cơ hội chạy trái trong khi worker hiện tại tính phải, rồi chỉ chờ khi cần kết quả trái.
+**Q6.** Why is the pattern `left.fork(); right.compute(); left.join()` often good?  
+**Answer:** It gives another worker a chance to run the left branch while the current worker computes the right branch, waiting only when the left result is needed.
 
-**Câu 7.** Có nên fork cả hai child rồi join child đầu trước khi tính gì khác?  
-**Đáp án:** Đúng về kết quả trong nhiều trường hợp, nhưng có thể gây overhead/đợi không cần thiết; benchmark và chọn pattern phù hợp.
+**Q7.** Should both children be forked and the first joined before doing anything else?  
+**Answer:** Correct in result for many cases, yet may incur unnecessary overhead/waiting; benchmark and choose the right pattern.
 
-**Câu 8.** `invokeAll(left,right)` có tự ghép các giá trị return của RecursiveTask không?  
-**Đáp án:** Không. Nó lập lịch và chờ; caller vẫn phải lấy các kết quả từ tasks nếu cần combine.
+**Q8.** Does `invokeAll(left,right)` automatically combine return values of `RecursiveTask`s?  
+**Answer:** No. It schedules and waits; the caller must still retrieve task results if combining is needed.
 
-**Câu 9.** `THRESHOLD` có giá trị tiêu chuẩn cố định do JDK đề xuất cho mọi bài toán không?  
-**Đáp án:** Không. Phụ thuộc chi phí tính, kích thước input, workload và CPU; phải đo.
+**Q9.** Does the JDK recommend a fixed standard `THRESHOLD` value for all problems?  
+**Answer:** No. It depends on compute cost, input size, workload, and CPU; it must be measured.
 
-**Câu 10.** Vì sao `[from,mid)` và `[mid,to)` giúp DoubleAction an toàn hơn?  
-**Đáp án:** Hai intervals disjoint, mỗi index được ghi bởi đúng một leaf; tránh tranh chấp cùng ô.
+**Q10.** Why do `[from,mid)` and `[mid,to)` make `DoubleAction` safer?  
+**Answer:** The two intervals are disjoint, so each index is written by exactly one leaf, avoiding cell contention.
 
-**Câu 11.** `final long[] values` có khiến nội dung mảng immutable không?  
-**Đáp án:** Không. `final` bảo vệ tham chiếu field, không làm phần tử mảng bất biến.
+**Q11.** Does `final long[] values` make array elements immutable?  
+**Answer:** No. `final` protects the field reference, not the mutability of array elements.
 
-**Câu 12.** Vì sao SumTask dùng `Math.addExact`?  
-**Đáp án:** Để phát hiện long overflow thay vì silently wrap; tùy nghiệp vụ có thể dùng BigInteger.
+**Q12.** Why does `SumTask` use `Math.addExact`?  
+**Answer:** To detect `long` overflow instead of silently wrapping; depending on business needs, `BigInteger` can be used.
 
-**Câu 13.** Nếu DoubleAction bị lỗi sau khi một số leaves sửa mảng, Fork/Join có tự rollback không?  
-**Đáp án:** Không. Hành động có side effects không tạo transaction; cần staging hoặc chính sách phục hồi.
+**Q13.** If `DoubleAction` fails after some leaves modify the array, does Fork/Join roll back automatically?  
+**Answer:** No. Actions with side effects do not form transactions; staging or a recovery policy is needed.
 
-**Câu 14.** Vì sao không nên dùng blocking network I/O lâu trong `compute()`?  
-**Đáp án:** ForkJoinPool chủ yếu phù hợp CPU-bound subtasks; blocking có thể giữ workers và giảm tiến triển, trừ khi được thiết kế/managed blocking phù hợp.
+**Q14.** Why avoid long blocking network I/O inside `compute()`?  
+**Answer:** `ForkJoinPool` is mainly suited for CPU-bound subtasks; blocking ties up workers and slows progress unless managed blocking is properly designed.
 
-**Câu 15.** `ForkJoinTask.get(timeout)` khác `join()` thế nào?  
-**Đáp án:** `get(timeout)` cung cấp chờ có thời hạn và checked Future exceptions; `join()` không có tham số timeout và truyền unchecked failure theo ForkJoinTask semantics.
+**Q15.** How does `ForkJoinTask.get(timeout)` differ from `join()`?  
+**Answer:** `get(timeout)` offers a timed wait and checked Future exceptions; `join()` has no timeout parameter and propagates unchecked failures per ForkJoinTask semantics.
 
-**Câu 16.** Gọi `ForkJoinPool.commonPool().shutdown()` có dừng common pool không?  
-**Đáp án:** Không theo contract Java SE 21; common pool là shared và các lời gọi shutdown không ảnh hưởng execution state.
+**Q16.** Does calling `ForkJoinPool.commonPool().shutdown()` stop the common pool?  
+**Answer:** No, per Java SE 21 contract; the common pool is shared and shutdown calls do not affect its execution state.
 
-**Câu 17.** Vì sao trong demo `changed-sum=72` và `action-result=null` cùng đúng?  
-**Đáp án:** Action thay đổi từng phần tử của mảng thành gấp đôi, nhưng không có return value; task tính tổng mới trả 72 sau đó.
+**Q17.** Why are both `changed-sum=72` and `action-result=null` right in the demo?  
+**Answer:** The action doubles each element in the array without returning a value; a subsequent sum task computes 72.
 
-**Câu 18.** Mảng có hàng triệu phần tử có luôn chạy nhanh hơn khi chia thành hàng triệu tasks?  
-**Đáp án:** Không. Overhead task creation/scheduling/join và GC có thể rất lớn. Nên dùng chunk đủ lớn, benchmark và giảm số tasks.
+**Q18.** Does an array with millions of elements always run faster when split into millions of tasks?  
+**Answer:** No. Task creation/scheduling/join and GC overhead can be massive. Use sufficiently large chunks, benchmark, and reduce task count.
 
-**Câu 19.** `RecursiveTask` có bắt buộc phải không gây side effect?  
-**Đáp án:** Không bắt buộc theo type system, nhưng thiết kế thuần tính toán/trả kết quả thường dễ kiểm chứng và tránh race hơn.
+**Q19.** Is `RecursiveTask` required to be completely free of side effects?  
+**Answer:** Not enforced by the type system, though pure computation returning results is easier to verify and avoids races.
 
-**Câu 20.** Một RecursiveAction không có return value có thể hoàn tất thất bại không?  
-**Đáp án:** Có. Ngoại lệ/cancellation vẫn được truyền qua `join()`/`invoke()`/`get()`; không được bỏ qua chỉ vì result là `Void`.
+**Q20.** Can a `RecursiveAction` with no return value still fail?  
+**Answer:** Yes. Exceptions and cancellation still propagate via `join()`/`invoke()`/`get()`; do not ignore errors just because the result type is `Void`.
 
-## 15. Checklist áp dụng trong code review
+## 15. Code Review Checklist
 
-- [ ] Đề bài cần value → chọn `RecursiveTask<V>`; cần action được kiểm soát → chọn `RecursiveAction`.
-- [ ] Override đúng `protected V compute()` hoặc `protected void compute()`.
-- [ ] Tất cả nhánh recursion có base case và threshold.
-- [ ] Chia đúng intervals `[from,to)`, không rơi/đếm trùng index.
-- [ ] Tính middle bằng `from + (to-from)/2` để tránh overflow số học.
-- [ ] Không chia quá nhỏ dẫn đến overhead; benchmark threshold thật.
-- [ ] Dùng `fork()`/`compute()`/`join()` theo thứ tự hợp lý.
-- [ ] Không dùng `join` của task chưa chạy như cơ chế khởi tạo.
-- [ ] Nếu dùng `invokeAll` với actions, bảo đảm mọi children hoàn tất trước parent.
-- [ ] Với RecursiveTask, kết quả merge đúng và xử lý empty case.
-- [ ] Với RecursiveAction, mỗi child chỉ ghi vùng được sở hữu; tránh data races.
-- [ ] Không dùng global mutable accumulator khi có thể return kết quả.
-- [ ] Không coi `Void` là “không có lỗi” hoặc “đã rollback side effects”.
-- [ ] Hiểu `get` khác `join` về timeout/interruption/exception.
-- [ ] Xử lý long overflow theo yêu cầu nghiệp vụ, không bỏ qua.
-- [ ] Dữ liệu đầu vào không bị sửa đồng thời khi task chỉ đọc, trừ khi đồng bộ/snapshot.
-- [ ] Tránh blocking I/O bên trong `compute()`; cân nhắc executor khác khi thích hợp.
-- [ ] Dùng custom ForkJoinPool khi cần quản lý parallelism/lifecycle riêng.
-- [ ] Không shutdown common pool; shutdown/awaitTermination pool mình sở hữu.
-- [ ] Test mảng rỗng, lẻ, một phần tử, overflow và exception.
-- [ ] Kiểm tra tốc độ với JMH hoặc phép đo đúng, so với sequential baseline.
-- [ ] Chỉ dùng Fork/Join API vẫn được hỗ trợ trên Java hiện đại, không dựa vào hướng dẫn legacy.
+- [ ] Task needs a value → choose `RecursiveTask<V>`; needs a controlled action → choose `RecursiveAction`.
+- [ ] Properly override `protected V compute()` or `protected void compute()`.
+- [ ] Every recursive branch has a base case and threshold.
+- [ ] Split intervals accurately as `[from,to)`, without dropping or double-counting indices.
+- [ ] Compute midpoint with `from + (to-from)/2` to avoid arithmetic overflow.
+- [ ] Do not over-split into tiny tasks causing overhead; benchmark real thresholds.
+- [ ] Use `fork()`/`compute()`/`join()` in a sensible order.
+- [ ] Do not call `join` on an unstarted task as a launch mechanism.
+- [ ] If using `invokeAll` with actions, ensure all children finish before parent returns.
+- [ ] With `RecursiveTask`, merge results properly and handle the empty case.
+- [ ] With `RecursiveAction`, each child writes only its owned region; avoid data races.
+- [ ] Avoid global mutable accumulators when results can be returned.
+- [ ] Do not interpret `Void` as "error-free" or "rolled back side effects."
+- [ ] Understand how `get` differs from `join` regarding timeouts/interruption/exceptions.
+- [ ] Handle `long` overflow per business requirements rather than ignoring it.
+- [ ] Input data is not mutated concurrently during read-only tasks unless synchronized/snapshotted.
+- [ ] Avoid blocking I/O inside `compute()`; consider another executor when appropriate.
+- [ ] Use a custom `ForkJoinPool` when independent parallelism/lifecycle management is needed.
+- [ ] Never shut down the common pool; shut down and awaitTermination on pools you own.
+- [ ] Test empty, odd-length, single-element, overflow, and exception cases.
+- [ ] Verify speed with JMH or proper measurement against a sequential baseline.
+- [ ] Use only Fork/Join APIs still supported on modern Java, avoiding legacy guidance.
 
-## 16. Tài liệu chính thức Java SE 21
+## 16. Official Java SE 21 Documentation
 
-- [RecursiveTask<V>](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveTask.html): generic task trả kết quả, chữ ký `compute()`, ví dụ fork một nhánh và join.
-- [RecursiveAction](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveAction.html): action không trả value, `Void` result, in-place parallel operations.
-- [ForkJoinTask<V>](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): `fork`, `join`, `invoke`, `invokeAll`, scheduling và exception/cancellation.
-- [ForkJoinPool](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, `invoke`, `submit`, pool lifecycle, common pool và `ManagedBlocker`.
-- [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, `get(timeout)` và cancellation.
-- [Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact` và overflow semantics.
-- [Arrays](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `toString`, `parallelSort` và các thao tác mảng có sẵn.
+- [RecursiveTask<V>](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveTask.html): generic result-bearing task, `compute()` signature, fork-one-branch and join example.
+- [RecursiveAction](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveAction.html): action without a return value, `Void` result, in-place parallel operations.
+- [ForkJoinTask<V>](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): `fork`, `join`, `invoke`, `invokeAll`, scheduling, and exception/cancellation.
+- [ForkJoinPool](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, `invoke`, `submit`, pool lifecycle, common pool, and `ManagedBlocker`.
+- [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, `get(timeout)`, and cancellation.
+- [Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact`, and overflow semantics.
+- [Arrays](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `toString`, `parallelSort`, and built-in array operations.
 
-**Kết luận:** `RecursiveTask<V>` trả **giá trị kết quả** được tính và ghép từ các subtasks, còn `RecursiveAction` hoàn tất một **hành động** và có `Void` result (`join() == null` khi thành công). Cả hai dùng cùng cơ chế Fork/Join work-stealing, nhưng phải phân chia dữ liệu đúng, giữ base case, chọn threshold hợp lý, chờ children hoàn tất và xử lý lỗi/side effects riêng. Đúng về concurrency không đồng nghĩa tự động nhanh hơn; hãy chọn API theo output contract và đo hiệu năng trên bài toán thật.
+**Conclusion:** `RecursiveTask<V>` returns a **computed result value** aggregated from subtasks, while `RecursiveAction` completes an **action** and has a `Void` result (`join() == null` on success). Both share the same Fork/Join work-stealing machinery, yet require proper data partitioning, base cases, sensible thresholds, awaiting child completion, and explicit handling of errors and side effects. Concurrency correctness does not automatically equal higher speed; choose the API according to the output contract and measure performance on the real problem.

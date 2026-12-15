@@ -1,266 +1,266 @@
-# Mô hình hóa arrival rate, concurrency và thời gian chờ dependency
+# Modeling Arrival Rate, Concurrency, and Dependency Wait Time
 
-Khi đo hiệu năng một dịch vụ Java, ba đại lượng cần được xem cùng nhau là **arrival rate** (tốc độ request đến), **concurrency** (số request hoặc thao tác đang tồn tại đồng thời) và **thời gian chờ dependency** (thời gian request phải chờ tài nguyên hoặc dịch vụ khác). Chỉ nhìn throughput hoặc thời gian xử lý trung bình thường không đủ để giải thích vì sao latency tăng khi tải tăng.
+When measuring the performance of a Java service, three quantities need to be examined together: **arrival rate** (the rate at which requests arrive), **concurrency** (the number of requests or operations existing simultaneously), and **dependency wait time** (the time a request waits on other resources or services). Looking only at throughput or average processing time is usually insufficient to explain why latency rises as load increases.
 
-Một dịch vụ có thể xử lý nhanh khi tải thấp nhưng chậm đột ngột khi queue, connection pool hoặc dependency đạt giới hạn. Mô hình hóa đúng các đại lượng giúp ước lượng số request in-flight, tìm điểm bão hòa và chọn giới hạn concurrency phù hợp. Các nguyên tắc dưới đây áp dụng cho Java 21, cả ứng dụng dùng platform thread lẫn virtual thread.
+A service may process fast under low load yet slow down abruptly when queues, connection pools, or dependencies hit their limits. Modeling these quantities properly helps estimate in-flight requests, locate saturation points, and choose appropriate concurrency limits. The principles below apply to Java 21 for both platform-thread and virtual-thread applications.
 
-## 1. Phân biệt arrival rate, throughput và concurrency
+## 1. Distinguishing Arrival Rate, Throughput, and Concurrency
 
-Ba đại lượng này liên quan nhưng không thể dùng thay thế cho nhau:
+These quantities are related but cannot be used interchangeably:
 
-| Đại lượng | Ý nghĩa | Đơn vị thường dùng |
+| Quantity | Meaning | Common unit |
 |---|---|---|
-| Offered arrival rate | Tốc độ request được gửi tới hệ thống trước khi admission control quyết định nhận hay từ chối | request/second (RPS) |
-| Admitted arrival rate | Tốc độ request được hệ thống chấp nhận để xử lý | request/second |
-| Throughput | Tốc độ request hoặc thao tác hoàn tất | request/second hoặc operation/second |
-| Concurrency / in-flight | Số request hoặc thao tác đã bắt đầu nhưng chưa kết thúc tại một thời điểm | request hoặc operation |
-| Latency / response time | Thời gian từ mốc bắt đầu đến mốc kết thúc đã định nghĩa | millisecond hoặc second |
+| Offered arrival rate | Rate at which requests are sent to the system before admission control decides to accept or reject | requests/second (RPS) |
+| Admitted arrival rate | Rate at which requests are accepted by the system for processing | requests/second |
+| Throughput | Rate at which requests or operations complete | requests/second or operations/second |
+| Concurrency / in-flight | Number of requests or operations that have started but not yet finished at a point in time | requests or operations |
+| Latency / response time | Duration from a defined start point to a defined end point | milliseconds or seconds |
 
-Trong một hệ thống ổn định, nếu throughput đếm mọi request đã kết thúc (thành công, thất bại hoặc bị hủy), throughput thường tiến gần admitted arrival rate. Nếu metric chỉ đếm thành công, cần theo dõi riêng tỷ lệ lỗi và hủy. Khi hệ thống quá tải, offered arrival rate có thể cao hơn throughput; phần chênh lệch sẽ bị từ chối, bị drop hoặc tích tụ trong queue.
+In a stable system, if throughput counts all finished requests (succeeded, failed, or canceled), throughput usually approaches the admitted arrival rate. If the metric counts only successes, error and cancellation rates must be tracked separately. When overloaded, offered arrival rate may exceed throughput; the excess is rejected, dropped, or accumulates in queues.
 
-Ví dụ, gateway nhận 500 request/giây nhưng chỉ chấp nhận 350 request/giây. Nếu chỉ có 340 request/giây kết thúc trong cùng khoảng quan sát, chênh lệch 10 request/giây sẽ làm số request in-flight hoặc queue tăng nếu tình trạng kéo dài. Không thể dùng con số 500 RPS để tính concurrency của phần xử lý đã admission; cần dùng tốc độ request thực sự đi vào phạm vi đang đo.
+For example, a gateway receives 500 requests/second but admits only 350 requests/second. If only 340 requests/second finish during the same observation window, the 10 requests/second difference causes in-flight requests or queues to grow if the condition persists. You cannot use the 500 RPS figure to compute concurrency for the post-admission processing section; you must use the rate of requests actually entering the measured scope.
 
-## 2. Dùng Little's Law để tính concurrency trung bình
+## 2. Using Little's Law to Calculate Average Concurrency
 
-Little's Law mô tả mối quan hệ giữa số công việc trung bình trong một hệ thống ổn định, tốc độ công việc đi qua hệ thống và thời gian trung bình một công việc ở trong hệ thống:
+Little's Law describes the relationship between the average amount of work inside a stable system, the rate at which work flows through the system, and the average time a unit of work spends in the system:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số request hoặc operation trung bình đang ở trong phạm vi đo (concurrency trung bình).
-- `λ` (lambda): arrival rate đi vào phạm vi đó, tính bằng request/operation mỗi giây.
-- `W`: thời gian trung bình một request/operation ở trong phạm vi đó, tính bằng giây.
+- `L`: average number of requests or operations inside the measured scope (average concurrency).
+- `λ` (lambda): arrival rate entering that scope, in requests/operations per second.
+- `W`: average time a request/operation spends in that scope, in seconds.
 
-Ví dụ, dịch vụ chấp nhận trung bình 240 request/giây và thời gian từ lúc được nhận đến khi hoàn tất trung bình là 0,25 giây:
+For example, a service admits an average of 240 requests/second and the average duration from admission to completion is 0.25 seconds:
 
 \[
 L = 240 \times 0.25 = 60
 \]
 
-Trung bình có khoảng 60 request đang in-flight trong phạm vi này. Đây là số trung bình, không phải giới hạn concurrency cần cấu hình và cũng không có nghĩa mọi thời điểm đều có đúng 60 request.
+On average, around 60 requests are in-flight in this scope. This is an average, not a concurrency limit to configure, nor does it mean there are always exactly 60 requests at every instant.
 
-### Phải dùng cùng một ranh giới đo
+### Must Use the Same Measurement Boundary
 
-`λ` và `W` phải mô tả cùng một phạm vi. Nếu `λ` là số request được admission vào service thì `W` phải là thời gian từ lúc admission đến khi request rời service. Không lấy arrival rate toàn gateway nhân với thời gian xử lý riêng của database query.
+`λ` and `W` must describe the same scope. If `λ` is the rate of requests admitted into the service, `W` must be the time from admission until the request leaves the service. Do not multiply the entire gateway's arrival rate by the processing time of a single database query.
 
-Little's Law thường được áp dụng cho hệ thống ổn định trong một khoảng đo đủ dài với các giá trị trung bình hữu hạn. Nếu queue tăng liên tục vì tải đến lớn hơn khả năng xử lý, hệ thống chưa ở trạng thái ổn định; con số concurrency sẽ tiếp tục tăng và một phép tính từ trung bình ngắn hạn có thể gây hiểu nhầm.
+Little's Law generally applies to a stable system over a sufficiently long measurement window with finite averages. If queues grow continuously because incoming load exceeds processing capacity, the system is not in steady state; concurrency will keep climbing and a calculation from short-term averages can be misleading.
 
-## 3. Tính riêng từng giai đoạn của request
+## 3. Measuring Each Request Stage Separately
 
-Một request thường đi qua nhiều giai đoạn: admission, chờ worker, xử lý CPU, chờ connection, gọi dependency, xử lý kết quả và trả response. Nên đo riêng mỗi giai đoạn để biết thời gian bị tiêu thụ ở đâu.
+A request typically passes through multiple stages: admission, waiting for a worker, CPU processing, waiting for a connection, calling dependencies, processing results, and returning a response. Measure each stage separately to see where time is consumed.
 
 ```text
-Request đến
+Request arrives
     |
     v
 Admission / rate limit
     |
     v
-Queue chờ worker
+Queue waiting for worker
     |
     v
-Xử lý trong ứng dụng
+Application processing
     |
-    +------> Chờ connection / permit
+    +------> Wait for connection / permit
     |                  |
     |                  v
-    |             Gọi dependency
+    |             Call dependency
     |                  |
     |                  v
-    |             Nhận kết quả
+    |             Receive result
     |                  |
     +<-----------------+
     |
     v
-Tạo response và hoàn tất
+Build response and complete
 ```
 
-Ở mức khái quát:
+At a high level:
 
 \[
 W_{request} = W_{admission} + W_{queue} + W_{application} + W_{dependency} + W_{response}
 \]
 
-Đây là cách phân rã theo các khoảng thời gian không chồng lấn. Nếu các dependency được gọi song song, thời gian request chờ nhóm dependency không bằng tổng thời gian từng lời gọi; thường nó gần với thời gian hoàn tất của nhánh chậm nhất cộng phần điều phối còn lại. Vì vậy, hãy đo bằng span hoặc timer theo đúng ranh giới, không cộng các số liệu có khoảng thời gian chồng lấn.
+This is a decomposition into non-overlapping time intervals. If dependencies are called in parallel, the time a request spends waiting for the dependency group does not equal the sum of individual call durations; it is usually close to the completion time of the slowest branch plus remaining coordination overhead. Therefore, measure using spans or timers along accurate boundaries, rather than summing metrics with overlapping intervals.
 
-### Phân biệt thời gian chờ và thời gian phục vụ dependency
+### Distinguishing Dependency Wait Time and Service Time
 
-Một lời gọi dependency có thể gồm nhiều phần:
+A dependency call may consist of several parts:
 
-- Chờ lấy connection từ pool.
-- Chờ semaphore hoặc giới hạn concurrency của client.
-- Thiết lập kết nối nếu chưa tái sử dụng connection.
+- Waiting to acquire a connection from a pool.
+- Waiting on a semaphore or client concurrency limit.
+- Establishing a connection if connections are not reused.
 - Network round trip.
-- Thời gian dependency xử lý request.
-- Đọc và giải mã response.
+- Dependency server processing time.
+- Reading and decoding the response.
 
-Nếu timer bắt đầu trước khi lấy connection và kết thúc sau khi đọc response, nó đo tổng thời gian client quan sát được. Nếu muốn biết pool có đang là nút thắt hay không, cần đo riêng `connection acquisition wait` và `remote call duration`.
+If a timer starts before acquiring the connection and ends after reading the response, it measures total client-observed duration. To tell whether the pool is the bottleneck, measure `connection acquisition wait` and `remote call duration` separately.
 
-Không gọi toàn bộ thời gian đó là “thời gian server xử lý”. Client thường không thể tách chính xác thời gian network và thời gian xử lý nội bộ của server nếu dependency không cung cấp telemetry tương ứng.
+Do not call the entire duration "server processing time." The client usually cannot accurately separate network time from the server's internal processing time unless the dependency provides corresponding telemetry.
 
-## 4. Arrival rate tới dependency khác arrival rate tới service
+## 4. Dependency Arrival Rate Differs from Service Arrival Rate
 
-Một request đầu vào có thể gọi một dependency nhiều lần, không gọi dependency nào hoặc gọi nhiều dependency song song. Vì vậy, arrival rate ở từng dependency cần được tính riêng.
+An incoming request might call a dependency multiple times, zero times, or call multiple dependencies in parallel. Therefore, arrival rate at each dependency must be calculated individually.
 
-Nếu mỗi request gọi dependency trung bình `k` lần và request được admission với tốc độ `λ_request`, arrival rate operation tới dependency xấp xỉ:
+If each request calls a dependency an average of `k` times and requests are admitted at rate `λ_request`, the operation arrival rate to that dependency is approximately:
 
 \[
 \lambda_{dep} = \lambda_{request} \times E[k]
 \]
 
-Ví dụ, service nhận 200 request/giây. Mỗi request gọi inventory trung bình 1,2 lần (một số request cần kiểm tra thêm một lần). Khi đó:
+For example, a service receives 200 requests/second. Each request calls inventory an average of 1.2 times (some requests require an extra check). Then:
 
 \[
 \lambda_{inventory} = 200 \times 1.2 = 240\ operations/second
 \]
 
-Nếu thời gian một operation inventory ở trong phạm vi đo trung bình 0,12 giây:
+If one inventory operation in the measured scope averages 0.12 seconds:
 
 \[
 L_{inventory} = 240 \times 0.12 = 28.8
 \]
 
-Tức trung bình có khoảng 29 operation inventory đang tồn tại đồng thời. Nếu đo thời gian từ lúc lấy connection tới khi trả connection, con số này có thể được dùng để ước lượng nhu cầu connection; nếu đo cả thời gian chờ pool, nó biểu diễn số operation đang chờ hoặc đang dùng pool trong phạm vi đó.
+This means an average of about 29 inventory operations exist concurrently. If measured from acquiring a connection to returning it, this number can be used to estimate connection demand; if pool wait time is also included, it represents operations waiting for or using the pool within that scope.
 
-### Fan-out song song
+### Parallel Fan-Out
 
-Giả sử mỗi request gọi đồng thời ba dịch vụ: profile, pricing và inventory. Mỗi dependency nhận xấp xỉ một operation cho mỗi request, nhưng mỗi dependency có thời gian phản hồi và giới hạn riêng. Với 100 request/giây:
+Suppose each request concurrently calls three services: profile, pricing, and inventory. Each dependency receives approximately one operation per request, yet each dependency has its own response time and limits. At 100 requests/second:
 
-| Dependency | Arrival rate | Latency trung bình | Concurrency trung bình ước lượng |
+| Dependency | Arrival rate | Average latency | Estimated average concurrency |
 |---|---:|---:|---:|
 | Profile | 100 op/s | 40 ms | 4 |
 | Pricing | 100 op/s | 180 ms | 18 |
 | Inventory | 100 op/s | 90 ms | 9 |
 
-Pricing có concurrency trung bình lớn nhất vì thời gian operation lâu nhất. Với một request đang gọi ba dependency song song, thời gian hoàn tất request bị chi phối nhiều bởi nhánh chậm, dù các nhánh khác đã trả kết quả.
+Pricing has the highest average concurrency because its operation duration is longest. For a request calling three dependencies in parallel, request completion time is largely governed by the slowest branch, even if the other branches have already returned.
 
-Nếu một request gọi cùng dependency nhiều lần, dùng số lần gọi trung bình thực tế thay vì giả định luôn bằng một. Nếu chỉ một tỷ lệ request gọi dependency, có thể dùng xác suất đó trong `E[k]`.
+If a request calls the same dependency multiple times, use the actual average call count rather than assuming it is always one. If only a fraction of requests call the dependency, use that probability in `E[k]`.
 
-## 5. Retry và hedging làm tăng arrival rate nội bộ
+## 5. Retries and Hedging Increase Internal Arrival Rate
 
-Retry không tạo thêm request từ người dùng, nhưng tạo thêm operation tới dependency. Nếu mỗi request có một lần gọi ban đầu và trung bình thêm `r` lần retry, số operation có thể tăng xấp xỉ theo hệ số `1 + r`.
+Retries do not create more user requests, yet they generate more operations toward dependencies. If each request makes one initial call and an average of `r` retries, operation count can increase roughly by a factor of `1 + r`.
 
-Ví dụ, 200 request/giây gọi dependency một lần; trung bình 0,3 retry cho mỗi request:
+For example, 200 requests/second call a dependency once; on average there are 0.3 retries per request:
 
 \[
 \lambda_{dep} \approx 200 \times (1 + 0.3) = 260\ operations/second
 \]
 
-Trong thực tế, retry thường tăng đúng vào lúc dependency chậm hoặc lỗi. Đây là thời điểm dependency ít khả năng tiếp nhận thêm tải nhất. Retry đồng loạt có thể tạo retry storm và làm hệ thống hồi phục chậm hơn.
+In practice, retries typically surge right when a dependency is slow or failing. That is the moment the dependency is least capable of accepting extra load. Synchronized retries can trigger a retry storm and slow down system recovery.
 
-Khi thiết kế retry:
+When designing retries:
 
-- Đặt số lần retry tối đa và tổng deadline cho request.
-- Dùng exponential backoff kèm jitter để phân tán lần thử lại.
-- Chỉ retry lỗi tạm thời và thao tác có semantics retry an toàn; dùng idempotency key khi cần.
-- Đặt retry budget hoặc giới hạn tỷ lệ retry so với request gốc.
-- Ghi riêng số request gốc, số attempt và số operation thành công/thất bại.
+- Set a maximum retry count and an overall request deadline.
+- Use exponential backoff with jitter to spread out retry attempts.
+- Retry only transient errors and operations with safe retry semantics; use idempotency keys when needed.
+- Set a retry budget or cap the retry ratio relative to original requests.
+- Record original requests, attempts, and succeeded/failed operations separately.
 
-Hedged request (gửi bản sao tới một replica khác khi request đầu chậm) cũng làm tăng operation arrival rate. Chỉ dùng khi lợi ích giảm tail latency lớn hơn chi phí tải bổ sung và có cơ chế hủy request thừa khi một nhánh đã thắng.
+Hedged requests (sending a duplicate to another replica when the first request is slow) also raise operation arrival rates. Use them only when the tail-latency reduction outweighs the extra load cost, and cancel redundant requests once one branch succeeds.
 
-## 6. Mô hình hóa pool và mức sử dụng tài nguyên
+## 6. Modeling Pools and Resource Utilization
 
-Giả sử một dependency client có `m` connection hoặc slot hoạt động đồng thời. Nếu thời gian sử dụng slot trung bình là `S` giây, năng lực phục vụ lý thuyết của pool xấp xỉ:
+Suppose a dependency client has `m` connections or concurrently active slots. If the average slot hold time is `S` seconds, the pool's theoretical serving capacity is approximately:
 
 \[
 Capacity \approx \frac{m}{S}\ operations/second
 \]
 
-Ví dụ, pool có 24 connection và mỗi operation giữ connection trung bình 0,12 giây:
+For example, a pool has 24 connections and each operation holds a connection for an average of 0.12 seconds:
 
 \[
 Capacity \approx \frac{24}{0.12} = 200\ operations/second
 \]
 
-Nếu dependency nhận 240 operation/giây trong thời gian dài, arrival rate cao hơn năng lực lý thuyết của pool. Các operation phải chờ connection, bị timeout hoặc bị từ chối. Tăng số connection có thể giúp nếu database còn khả năng xử lý, nhưng cũng có thể làm database quá tải hơn.
+If the dependency receives 240 operations/second over an extended period, the arrival rate exceeds the pool's theoretical capacity. Operations must wait for connections, time out, or get rejected. Increasing the connection count may help if the database still has capacity, but it can also overload the database further.
 
-Với một pool có `m` worker tương tự, service time trung bình `S` và arrival rate `λ`, mức sử dụng gần đúng là:
+For a pool of `m` similar workers, average service time `S`, and arrival rate `λ`, approximate utilization is:
 
 \[
 \rho = \frac{\lambda \times S}{m}
 \]
 
-`ρ` là utilization ước lượng. Khi `ρ` tiến gần 1, hệ thống ít còn khoảng trống để hấp thụ burst hoặc biến động thời gian xử lý; queueing delay thường tăng nhanh. Nếu `ρ` lớn hơn hoặc bằng 1 trong thời gian dài, queue không thể ổn định nếu không có admission control, từ chối tải hoặc tăng năng lực phục vụ.
+`ρ` is the estimated utilization. As `ρ` approaches 1, the system has little headroom left to absorb bursts or service-time variance; queueing delay usually grows rapidly. If `ρ` stays greater than or equal to 1 over time, queues cannot stabilize without admission control, load shedding, or increased serving capacity.
 
-Đây là mô hình xấp xỉ cho pool đồng nhất, không phải dự báo chính xác cho mọi hệ thống. Service time có phân phối, worker có thể khác nhau, request có thể fan-out và dependency có giới hạn riêng. Dùng công thức để nhận diện nguy cơ, sau đó xác nhận bằng load test và số liệu thực tế.
+This is an approximate model for homogeneous pools, not an exact predictor for every system. Service times follow distributions, workers may differ, requests can fan out, and dependencies have their own limits. Use the formula to spot risks, then verify with load tests and real metrics.
 
-## 7. Vì sao latency tăng mạnh gần điểm bão hòa?
+## 7. Why Does Latency Spike Near Saturation?
 
-Khi tải còn thấp, worker hoặc connection thường có thể nhận việc ngay. Khi utilization tăng cao, một request mới có xác suất phải chờ lớn hơn. Một biến động nhỏ của service time hoặc arrival rate có thể làm queue dài thêm.
+Under low load, a worker or connection can usually take work immediately. At high utilization, a newly arriving request has a much higher probability of waiting. Small fluctuations in service time or arrival rate can lengthen queues considerably.
 
-Các dấu hiệu thường xuất hiện cùng nhau:
+Symptoms that often appear together:
 
-- Throughput tăng chậm hoặc chững lại dù offered arrival rate tiếp tục tăng.
-- p95/p99 latency tăng nhanh hơn nhiều so với median.
-- Queue depth và queue wait time tăng.
-- Connection pool có nhiều waiter hoặc semaphore thường xuyên hết permit.
-- Timeout, cancellation và retry tăng theo.
-- CPU có thể cao, nhưng cũng có thể thấp nếu worker chủ yếu chờ dependency.
+- Throughput grows slowly or plateaus even as offered arrival rate keeps rising.
+- p95/p99 latency climbs much faster than the median.
+- Queue depth and queue wait time increase.
+- Connection pools accumulate waiters or semaphores frequently exhaust permits.
+- Timeouts, cancellations, and retries rise alongside.
+- CPU may be high, or it may stay low if workers are mostly waiting on dependencies.
 
-Không kết luận hệ thống còn capacity chỉ vì CPU chưa đạt 100%. Một ứng dụng có thể bị giới hạn bởi database connection, rate limit của API ngoài, lock contention, network hoặc queue admission trước khi CPU bão hòa.
+Do not conclude a system still has capacity just because CPU has not reached 100%. An application can be constrained by database connections, external API rate limits, lock contention, network, or queue admission before CPU saturates.
 
-## 8. Open workload và closed workload khi load test
+## 8. Open Workload vs. Closed Workload in Load Testing
 
-Mô hình phát tải ảnh hưởng lớn đến kết luận về arrival rate và concurrency.
+The load generation model strongly affects conclusions about arrival rate and concurrency.
 
-### Closed workload
+### Closed Workload
 
-Closed workload thường mô phỏng một số lượng client cố định. Mỗi client gửi request tiếp theo sau khi request trước hoàn tất, có thể cộng thêm think time.
+A closed workload typically simulates a fixed number of clients. Each client sends the next request only after the previous one completes, possibly plus think time.
 
-Ví dụ: 100 virtual users, mỗi user chỉ có một request đang chờ. Khi server chậm, các user hoàn tất chậm hơn nên arrival rate tự giảm. Mô hình này hữu ích khi hệ thống thật có số client đồng thời bị giới hạn, nhưng có thể che giấu việc service không theo kịp một arrival rate bên ngoài cố định.
+For example: 100 virtual users, each having only one pending request. When the server slows down, users finish more slowly, so arrival rate drops automatically. This model is useful when the real system has a bounded number of concurrent clients, yet it can hide a service's inability to keep up with a fixed external arrival rate.
 
-Nếu có `N` user hoạt động, response time trung bình `R` và think time trung bình `Z`, arrival rate xấp xỉ:
+With `N` active users, average response time `R`, and average think time `Z`, arrival rate is approximately:
 
 \[
 \lambda \approx \frac{N}{R + Z}
 \]
 
-Khi `R` tăng, arrival rate do closed workload tạo ra tự giảm dù số user vẫn giữ nguyên. Đây là lý do mô hình closed không phù hợp để đại diện cho nguồn traffic bên ngoài tiếp tục gửi request theo một lịch cố định.
+When `R` rises, the arrival rate produced by a closed workload falls even though the user count stays unchanged. This is why a closed model is unsuitable for representing external traffic sources that continue sending requests on a fixed schedule.
 
-### Open workload
+### Open Workload
 
-Open workload phát request theo lịch arrival độc lập với thời gian phản hồi trước đó, chẳng hạn 200 request/giây. Khi server chậm, request mới vẫn đến theo lịch; queue và concurrency tăng, cho thấy khả năng chịu tải và hành vi quá tải.
+An open workload emits requests according to an arrival schedule independent of previous response times, such as 200 requests/second. When the server slows down, new requests continue arriving on schedule; queues and concurrency grow, exposing load-handling capacity and overload behavior.
 
-| Mô hình | Điều được giữ cố định | Hữu ích để đo |
+| Model | What is held constant | Useful for measuring |
 |---|---|---|
-| Closed | Số client/virtual user | Trải nghiệm nhóm client có số lượng hữu hạn |
-| Open | Arrival rate hoặc lịch phát request | Khả năng xử lý lưu lượng đến độc lập với response time |
+| Closed | Number of clients/virtual users | Experience of a bounded client group |
+| Open | Arrival rate or request schedule | Ability to handle incoming traffic independent of response time |
 
-Nếu mục tiêu là xác định capacity theo RPS hoặc mô phỏng traffic API, open workload thường phù hợp hơn. Cần bảo đảm load generator đủ mạnh để tự nó không trở thành bottleneck.
+If the goal is to determine RPS capacity or simulate API traffic, an open workload is usually more appropriate. Ensure the load generator is powerful enough not to become the bottleneck itself.
 
-### Tránh coordinated omission
+### Avoiding Coordinated Omission
 
-Trong một số load test, generator chỉ gửi request mới sau khi request trước hoàn tất. Khi server bị chậm, generator cũng ngừng gửi, nên histogram latency có thể bỏ sót những request lẽ ra phải đến trong lúc hệ thống đang bận. Hiện tượng này thường được gọi là *coordinated omission*.
+In some load tests, the generator only sends a new request after the previous request finishes. When the server slows down, the generator pauses sending as well, so the latency histogram may omit requests that should have arrived while the system was busy. This phenomenon is commonly called *coordinated omission*.
 
-Để giảm sai lệch:
+To reduce bias:
 
-- Chọn open arrival model khi cần giữ tốc độ request độc lập với response.
-- Ghi nhận cả request dự kiến gửi nhưng bị trễ do generator hoặc client không theo kịp.
-- Dùng công cụ đo có hỗ trợ hiệu chỉnh coordinated omission nếu phù hợp.
-- Theo dõi offered rate, admitted rate, completed throughput và rejected rate riêng biệt.
+- Choose an open arrival model when request rate must remain independent of response times.
+- Record scheduled requests that were delayed because the generator or client could not keep up.
+- Use measurement tools that support coordinated omission correction when appropriate.
+- Track offered rate, admitted rate, completed throughput, and rejected rate separately.
 
-## 9. Đo latency đúng cách
+## 9. Measuring Latency Properly
 
-Không chỉ ghi một con số average. Thời gian phản hồi thường có phân phối lệch: đa số request nhanh, một số request rất chậm. Hãy theo dõi histogram và các percentile:
+Do not record only a single average number. Response times usually have a skewed distribution: most requests are fast, while some are very slow. Track histograms and percentiles:
 
-| Chỉ số | Cách đọc |
+| Metric | How to read it |
 |---|---|
-| p50 | Một nửa request nhanh hơn hoặc bằng giá trị này |
-| p90 | 90% request nhanh hơn hoặc bằng giá trị này |
-| p95 | 95% request nhanh hơn hoặc bằng giá trị này |
-| p99 | 99% request nhanh hơn hoặc bằng giá trị này; nhạy với tail latency |
-| max | Giá trị lớn nhất quan sát được; dễ bị ảnh hưởng bởi outlier và kích thước mẫu |
+| p50 | Half of requests are faster than or equal to this value |
+| p90 | 90% of requests are faster than or equal to this value |
+| p95 | 95% of requests are faster than or equal to this value |
+| p99 | 99% of requests are faster than or equal to this value; sensitive to tail latency |
+| max | Highest observed value; easily affected by outliers and sample size |
 
-Nếu p50 là 40 ms nhưng p99 là 2 giây, average có thể che mất vấn đề của nhóm request chậm. Với dependency, nên ghi histogram riêng theo operation và trạng thái thành công/thất bại khi cần.
+If p50 is 40 ms while p99 is 2 seconds, the average can obscure issues affecting the slow request group. For dependencies, record separate histograms by operation and success/failure status when needed.
 
-Không cộng p99 của từng dependency để suy ra p99 của request tổng. Percentile của tổng thời gian phụ thuộc vào phân phối và tương quan giữa các nhánh. Dùng distributed trace để thấy một request cụ thể chờ ở đâu và đo histogram tổng ở ranh giới request.
+Do not add individual dependency p99 values to infer overall request p99. The percentile of the total duration depends on the distributions and correlation across branches. Use distributed traces to see where a specific request waited and measure an overall histogram at the request boundary.
 
-### Đo elapsed time bằng System.nanoTime
+### Measuring Elapsed Time with `System.nanoTime`
 
-Trong Java, dùng `System.nanoTime()` để đo thời gian đã trôi qua. Không dùng `System.currentTimeMillis()` cho duration vì đồng hồ lịch có thể được điều chỉnh:
+In Java, use `System.nanoTime()` to measure elapsed time. Do not use `System.currentTimeMillis()` for duration because the wall clock can be adjusted:
 
 ```java
 long started = System.nanoTime();
@@ -272,11 +272,11 @@ try {
 }
 ```
 
-Đặt mốc bắt đầu và kết thúc đúng ranh giới cần đo. Nếu muốn đo thời gian chờ connection, bắt đầu trước thao tác lấy connection và kết thúc ngay khi lấy được; nếu muốn đo remote call, bắt đầu sau khi đã có connection và kết thúc khi response hoàn tất.
+Place start and end markers at the exact boundary to measure. To measure connection wait time, start before acquiring the connection and stop right after acquiring it; to measure the remote call, start after obtaining the connection and stop when the response completes.
 
-## 10. Ví dụ metric concurrency và thời gian dependency trong Java
+## 10. Example of Concurrency and Dependency Timing Metrics in Java
 
-`AtomicInteger` có thể đếm số operation đang in-flight; `LongAdder` phù hợp với counter và tổng thời gian có nhiều thread cập nhật. Đoạn mã sau minh họa cách bọc một lời gọi dependency:
+`AtomicInteger` can count in-flight operations; `LongAdder` suits counters and total durations updated by multiple threads. The following code illustrates wrapping a dependency call:
 
 ```java
 import java.util.concurrent.Callable;
@@ -331,101 +331,101 @@ final class DependencyMetrics {
 }
 ```
 
-Đoạn mã này hữu ích để minh họa counter và average latency, nhưng chưa thay thế metrics library trong production:
+This snippet illustrates counters and average latency, though it does not replace a production metrics library:
 
-- `inFlight` là snapshot tức thời, có thể thay đổi ngay sau khi đọc.
-- `LongAdder.sum()` trong lúc cập nhật đồng thời không bảo đảm snapshot nguyên tử với mọi update đang diễn ra; phù hợp cho metric tổng hợp chứ không phải đồng bộ nghiệp vụ.
-- Average không cho biết p95/p99; cần histogram/timer có bucket hoặc percentile phù hợp.
-- Nếu `Error` thoát khỏi `Callable`, `finally` vẫn chạy nhưng counter `failures` ở ví dụ chỉ đếm `Exception`; điều chỉnh phân loại theo chính sách metric của ứng dụng.
-- Không gắn nhãn metric bằng request ID, user ID hoặc URL có cardinality không giới hạn. Dùng nhãn có tập giá trị hữu hạn như tên dependency, operation và outcome.
+- `inFlight` is an instantaneous snapshot and may change immediately after being read.
+- `LongAdder.sum()` under concurrent updates does not guarantee an atomic snapshot across all ongoing updates; it fits aggregate metrics rather than business synchronization.
+- Averages do not reveal p95/p99; a histogram/timer with appropriate buckets or percentiles is needed.
+- If an `Error` escapes `Callable`, `finally` still runs, yet the `failures` counter in this example counts only `Exception`; adjust classification according to application metrics policy.
+- Do not tag metrics with request IDs, user IDs, or unbounded-cardinality URLs. Use tags with finite value sets such as dependency name, operation, and outcome.
 
-Trong ứng dụng thực tế, có thể dùng Micrometer hoặc OpenTelemetry Metrics/Tracing theo stack quan sát đã chọn. Metrics cho biết xu hướng tổng thể; trace cho biết một request cụ thể đã tiêu tốn thời gian ở span nào.
+In production applications, use Micrometer or OpenTelemetry Metrics/Tracing per your chosen observability stack. Metrics show overall trends; traces show which span a specific request spent time in.
 
-## 11. Áp dụng với virtual thread trong Java 21
+## 11. Applying to Virtual Threads in Java 21
 
-Virtual thread giúp xử lý nhiều tác vụ blocking với chi phí thread thấp hơn platform thread, nhưng không làm giảm thời gian dependency phản hồi và không tăng capacity của database hoặc API bên ngoài.
+Virtual threads allow handling many blocking tasks with lower thread overhead than platform threads, yet they do not reduce dependency response times and do not increase database or external API capacity.
 
-Ví dụ, 5.000 virtual thread có thể cùng chờ database. Điều đó không có nghĩa database có thể xử lý 5.000 query đồng thời. Nếu connection pool chỉ có 30 connection, các task còn lại có thể chờ pool, giữ request context và tăng latency.
+For instance, 5,000 virtual threads can wait on a database simultaneously. That does not mean the database can process 5,000 queries concurrently. If the connection pool has only 30 connections, the remaining tasks wait on the pool, hold request context, and increase latency.
 
-Vì vậy, hãy đo và giới hạn riêng:
+Therefore, measure and bound separately:
 
-- Request in-flight tại ingress/service.
-- Số operation đang giữ connection.
-- Số operation đang chờ connection pool.
-- Số call đồng thời tới từng dependency.
-- Số virtual thread đang chờ và thời gian chờ của chúng.
+- In-flight requests at ingress/service.
+- Operations holding a connection.
+- Operations waiting on the connection pool.
+- Concurrent calls to each dependency.
+- Waiting virtual threads and their wait durations.
 
-Không dùng số carrier thread làm đại diện cho số request đang chờ. Carrier là platform thread thực thi virtual thread; virtual thread đang park vẫn là một công việc in-flight ở tầng ứng dụng dù không giữ carrier.
+Do not use carrier thread count as a proxy for waiting requests. Carriers are the platform threads executing virtual threads; a parked virtual thread is still an in-flight unit of work at the application layer even though it holds no carrier.
 
-Nếu dùng `Executors.newVirtualThreadPerTaskExecutor()`, thêm admission control hoặc semaphore cho dependency có giới hạn. Hãy đặt timeout và deadline để task không chờ vô thời hạn, đồng thời truyền cancellation xuống thao tác I/O khi API hỗ trợ.
+If using `Executors.newVirtualThreadPerTaskExecutor()`, add admission control or semaphores for bounded dependencies. Set timeouts and deadlines so tasks do not wait indefinitely, and propagate cancellation down to I/O operations when APIs support it.
 
-## 12. Quy trình tìm điểm nghẽn từ số liệu
+## 12. Workflow for Pinpointing Bottlenecks from Metrics
 
-Khi latency tăng, kiểm tra theo thứ tự để xác định request bị chậm ở đâu:
+When latency rises, check in order to locate where requests are slowing down:
 
-1. **Offered/admitted/rejected rate:** traffic có vượt khả năng admission không? Từ chối có tăng không?
-2. **Throughput:** tốc độ hoàn tất có tăng theo offered load hay đã plateau?
-3. **In-flight và queue depth:** request tích tụ ở ingress, worker queue hay dependency pool?
-4. **Queue wait:** thời gian chờ trước khi xử lý có tăng không?
-5. **Dependency latency:** dependency nào có p95/p99 tăng? Pool wait và remote call duration phần nào tăng?
-6. **Utilization và tài nguyên:** CPU, heap, GC, connection, file descriptor, network và giới hạn dịch vụ ngoài đang ở mức nào?
-7. **Retry/timeout:** số attempt có tăng làm arrival rate nội bộ cao hơn request gốc không?
-8. **Trace:** chọn một số request chậm để xác nhận span nào chiếm thời gian lớn nhất.
+1. **Offered/admitted/rejected rate:** does traffic exceed admission capacity? Are rejections increasing?
+2. **Throughput:** does completion rate scale with offered load or has it plateaued?
+3. **In-flight and queue depth:** are requests piling up at ingress, worker queues, or dependency pools?
+4. **Queue wait:** is wait time before processing rising?
+5. **Dependency latency:** which dependency shows rising p95/p99? Is pool wait or remote call duration increasing?
+6. **Utilization and resources:** what are CPU, heap, GC, connections, file descriptors, network, and external service limits at?
+7. **Retries/timeouts:** are increased attempts making the internal arrival rate higher than original requests?
+8. **Traces:** inspect several slow requests to confirm which span consumes the largest share of time.
 
-Thay đổi từng giới hạn một và đo lại bằng cùng workload. Tăng queue capacity có thể giảm rejection ngắn hạn nhưng làm queue wait và memory tăng; tăng connection pool có thể tăng throughput nếu database còn capacity, nhưng làm database quá tải nếu không còn.
+Adjust one limit at a time and re-measure with the same workload. Increasing queue capacity may lower short-term rejections but increase queue wait and memory usage; enlarging a connection pool may boost throughput if the database has spare capacity, yet overload it if it does not.
 
-## 13. Thiết kế load test để xác nhận mô hình
+## 13. Designing Load Tests to Validate the Model
 
-Một quy trình đo hữu ích gồm:
+A useful measurement workflow includes:
 
-- **Warm-up:** cho JVM và ứng dụng ổn định trước khi lấy số liệu; tránh so sánh một lượt cold start với một lượt đã warm-up.
-- **Baseline:** đo ở mức tải thấp để biết latency và resource cost cơ bản.
-- **Load steps:** tăng offered arrival rate theo từng mức, giữ mỗi mức đủ lâu để quan sát queue và throughput.
-- **Saturation test:** xác định thời điểm throughput không tăng tương ứng, latency tail và rejection tăng mạnh.
-- **Burst test:** mô phỏng traffic tăng nhanh trong thời gian ngắn để đánh giá khả năng hấp thụ burst.
-- **Soak test:** giữ tải ổn định lâu hơn để tìm queue tăng dần, leak, connection không được trả hoặc memory retention.
-- **Recovery test:** giảm tải và quan sát queue drain, latency phục hồi và retry có tiếp tục gây áp lực hay không.
+- **Warm-up:** let the JVM and application stabilize before taking numbers; avoid comparing a cold-start run with a warmed-up run.
+- **Baseline:** measure at low load to understand baseline latency and resource costs.
+- **Load steps:** raise offered arrival rate in steps, holding each step long enough to observe queues and throughput.
+- **Saturation test:** find the point where throughput stops rising proportionally while tail latency and rejections climb steeply.
+- **Burst test:** simulate short-lived traffic spikes to evaluate burst absorption.
+- **Soak test:** sustain steady load longer to uncover creeping queue growth, leaks, unreturned connections, or memory retention.
+- **Recovery test:** lower load and observe whether queues drain, latency recovers, and retries stop exerting pressure.
 
-Ghi lại cùng lúc offered rate, admitted rate, throughput, in-flight, queue wait, dependency latency, timeout, rejection, CPU, heap và connection pool. Load generator phải có đủ CPU/network để không làm sai kết quả.
+Record offered rate, admitted rate, throughput, in-flight count, queue wait, dependency latency, timeouts, rejections, CPU, heap, and connection pools together. The load generator must have sufficient CPU/network so it does not skew results.
 
-JMH phù hợp để đo microbenchmark cho một đoạn code hoặc thao tác nhỏ trong JVM. Nó không thay thế load test open/closed workload để đo service arrival rate, queueing và dependency latency.
+JMH suits microbenchmarking a small code snippet or JVM operation. It does not replace open/closed workload load tests for measuring service arrival rates, queueing, and dependency latency.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Dùng offered RPS thay cho admitted rate trong Little's Law | Ước lượng concurrency sai khi có rejection | Đo arrival rate tại đúng ranh giới xử lý |
-| Dùng latency toàn request để tính concurrency của một dependency | Ước lượng quá cao hoặc sai phạm vi | Đo arrival rate và residence time riêng của dependency |
-| Chỉ đo average latency | Che khuất tail latency | Theo dõi histogram và p50/p95/p99 |
-| Cộng p99 của từng dependency | Không phản ánh đúng percentile tổng | Đo request tổng và dùng trace để phân tích nhánh |
-| Tăng queue khi throughput đã bão hòa | Chỉ tăng thời gian chờ và bộ nhớ bị giữ | Giới hạn admission, xử lý bottleneck hoặc giảm tải |
-| Chỉ nhìn CPU để kết luận capacity | Bỏ sót pool, network và dependency bottleneck | Theo dõi queue, connection, semaphore và remote latency |
-| Retry không giới hạn | Khuếch đại arrival rate lúc dependency đang lỗi | Retry budget, backoff, jitter và deadline |
-| Cho rằng virtual thread tự giải quyết quá tải | Nhiều task vẫn giữ memory và chờ tài nguyên hữu hạn | Giới hạn in-flight và từng dependency |
-| Dùng closed load test để kết luận capacity theo RPS | Arrival rate tự giảm khi server chậm | Dùng open workload và theo dõi coordinated omission |
+| Using offered RPS instead of admitted rate in Little's Law | Incorrect concurrency estimate when rejections occur | Measure arrival rate at the exact processing boundary |
+| Using total request latency to calculate concurrency of one dependency | Overestimates or mismatches scope | Measure arrival rate and residence time separately for the dependency |
+| Measuring only average latency | Hides tail latency | Track histograms and p50/p95/p99 |
+| Summing p99 of individual dependencies | Does not accurately reflect total percentile | Measure overall request latency and use traces to break down branches |
+| Enlarging queues when throughput is saturated | Only increases wait time and retained memory | Limit admission, fix bottleneck, or shed load |
+| Looking only at CPU to assess capacity | Misses pool, network, and dependency bottlenecks | Monitor queues, connections, semaphores, and remote latency |
+| Unbounded retries | Amplifies arrival rate while dependency is failing | Retry budgets, backoff, jitter, and deadlines |
+| Assuming virtual threads solve overload automatically | Many tasks still hold memory and wait on finite resources | Bound in-flight work and each dependency |
+| Using closed load tests to determine RPS capacity | Arrival rate drops when server slows down | Use open workloads and watch for coordinated omission |
 
-## 15. Checklist mô hình hóa arrival rate và dependency wait
+## 15. Checklist for Modeling Arrival Rate and Dependency Wait
 
-- [ ] Định nghĩa rõ ranh giới request và từng dependency operation.
-- [ ] Đo offered rate, admitted rate, completed throughput và rejected rate riêng.
-- [ ] Dùng Little's Law với arrival rate và thời gian trung bình cùng một ranh giới.
-- [ ] Xác nhận hệ thống đủ ổn định trước khi diễn giải concurrency trung bình.
-- [ ] Tính arrival rate từng dependency theo số lần gọi trung bình, fan-out và retry.
-- [ ] Đo riêng queue wait, connection acquisition wait và remote call duration.
-- [ ] Theo dõi in-flight và queue depth cùng p50/p95/p99 latency.
-- [ ] Ước lượng pool capacity từ số slot và thời gian giữ slot, rồi xác nhận bằng load test.
-- [ ] Dùng open workload nếu cần xác định capacity theo arrival rate độc lập.
-- [ ] Giới hạn retry, timeout, request deadline và concurrency tới dependency.
-- [ ] Với virtual thread, không nhầm số virtual thread với số carrier hoặc capacity dependency.
-- [ ] Thử tải tăng dần, burst, soak và recovery bằng workload có thể lặp lại.
+- [ ] Clearly define boundaries for requests and each dependency operation.
+- [ ] Measure offered rate, admitted rate, completed throughput, and rejected rate separately.
+- [ ] Apply Little's Law using arrival rate and average duration of the same boundary.
+- [ ] Confirm the system is sufficiently stable before interpreting average concurrency.
+- [ ] Calculate each dependency's arrival rate from average call count, fan-out, and retries.
+- [ ] Measure queue wait, connection acquisition wait, and remote call duration separately.
+- [ ] Track in-flight counts and queue depth alongside p50/p95/p99 latency.
+- [ ] Estimate pool capacity from slot count and hold time, then validate with load tests.
+- [ ] Use open workloads when determining capacity for independent arrival rates.
+- [ ] Limit retries, timeouts, request deadlines, and dependency concurrency.
+- [ ] With virtual threads, do not confuse virtual thread count with carrier count or dependency capacity.
+- [ ] Test step-load, bursts, soak, and recovery using repeatable workloads.
 
-## Tài liệu tham khảo
+## References
 
-- [ThreadPoolExecutor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): pool size, queue và rejection behavior khi tải vượt capacity.
-- [Semaphore — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): giới hạn số operation đồng thời bằng permit.
-- [LongAdder — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): counter có contention thấp cho thống kê nhiều thread cập nhật.
-- [System.nanoTime — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): đo thời gian trôi qua trong JVM.
-- [Virtual Threads — Java SE 21 Guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): mô hình virtual thread, scheduler và giới hạn tài nguyên cần quản lý.
-- [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/): đo counter, histogram và các tín hiệu tổng hợp.
-- [OpenTelemetry Traces](https://opentelemetry.io/docs/concepts/signals/traces/): phân tích thời gian từng span và quan hệ giữa các lời gọi dependency.
-- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): đo microbenchmark cho đoạn code JVM; không thay thế load test hệ thống.
+- [ThreadPoolExecutor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): pool size, queues, and rejection behavior when load exceeds capacity.
+- [Semaphore — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): bounding concurrent operations using permits.
+- [LongAdder — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): low-contention counter for statistics updated by many threads.
+- [System.nanoTime — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): measuring elapsed time in the JVM.
+- [Virtual Threads — Java SE 21 Guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): virtual thread model, scheduler, and resource limits to manage.
+- [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/): measuring counters, histograms, and aggregated signals.
+- [OpenTelemetry Traces](https://opentelemetry.io/docs/concepts/signals/traces/): analyzing per-span duration and relationships among dependency calls.
+- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): microbenchmarking JVM code snippets; does not replace system load testing.

@@ -1,114 +1,114 @@
-# Mở rộng `switch` cho `long`, `float`, `double` và `boolean` trong Java 24
+# Extending `switch` for `long`, `float`, `double`, and `boolean` in Java 24
 
-## 1. Phạm vi bài học và trạng thái cần biết hiện nay
+## 1. Lesson scope and current status you need to know
 
-Trong Java 24, **JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)** thử nghiệm việc cho phép `switch` chọn nhánh trực tiếp trên `long`, `float`, `double`, `boolean` và các kiểu bao tương ứng `Long`, `Float`, `Double`, `Boolean`. Đây là một phần của chủ đề **Pattern với kiểu nguyên thủy**. Bài học giải thích cách hoạt động và các giới hạn của `switch` này trên **đúng JDK 24**, đồng thời chỉ ra cách triển khai bền vững khi nâng cấp ứng dụng.
+In Java 24, **JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)** experiments with allowing `switch` to branch directly on `long`, `float`, `double`, `boolean`, and their corresponding wrapper types `Long`, `Float`, `Double`, `Boolean`. This is part of the **Primitive Patterns** topic. The lesson explains how this `switch` works and its limits on **JDK 24 itself**, while showing durable alternatives when upgrading applications.
 
-> **Cập nhật quan trọng đến 29/11/2026:** Java 27 vẫn cung cấp primitive patterns dưới dạng **preview lần 5 (JEP 532)**, nhưng ngày **09/11/2026** nhóm thiết kế Java thông báo **dừng phát triển và sẽ loại bỏ toàn bộ preview này khỏi JDK 28**, ngay cả khi bật `--enable-preview`. [Inside Java đăng thông báo ngày 11/11/2026](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/); xem [thư gửi danh sách Amber ngày 09/11/2026](https://mail.openjdk.org/archives/list/amber-spec-experts@openjdk.org/thread/UYEK3PGOHN6R56AHJTSLPGAY363K666S/). **Không đưa cú pháp trong bài vào mã mới cần chạy lâu dài hoặc nhắm JDK 28.** Các ví dụ `switch (long/float/double/boolean)` dưới đây chỉ để tìm hiểu/kiểm chứng trên JDK 24–27 và chuẩn bị thay thế mã cũ. Cách thay thế ổn định nằm ở mục 7.
+> **Important update as of 2026-11-29:** Java 27 still provides primitive patterns as a **fifth preview (JEP 532)**, yet on **2026-11-09** the Java design team announced **halting development and removing this entire preview from JDK 28**, even with `--enable-preview`. [Inside Java published the announcement on 2026-11-11](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/); see [the Amber list email on 2026-11-09](https://mail.openjdk.org/archives/list/amber-spec-experts@openjdk.org/thread/UYEK3PGOHN6R56AHJTSLPGAY363K666S/). **Do not put the syntax in this lesson into new code intended to run long-term or target JDK 28.** The `switch (long/float/double/boolean)` examples below are only for studying/verifying on JDK 24–27 and preparing to replace old code. Stable alternatives are in section 7.
 
-Khi hoàn thành bài, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Nhận diện **selector**, `case` constant, **primitive type pattern**, `when` guard và tính **bao phủ toàn bộ** của `switch`.
-2. Viết và chạy thử `switch` cho đủ bốn kiểu nguyên thủy bằng **JDK 24** với cờ preview đúng cách.
-3. Phân tích lỗi sai kiểu hậu tố literal (`L`, `f`, `d`), nhãn trùng, nhánh không thể đạt tới và sự khác biệt của `-0.0`/`+0.0`/`NaN`.
-4. Chọn cách thay thế không phụ thuộc preview khi bảo trì hoặc nâng cấp lên JDK mới hơn.
+1. Identify **selectors**, `case` constants, **primitive type patterns**, `when` guards, and **exhaustiveness** of `switch`.
+2. Write and run test `switch` statements/expressions for all four primitive types using **JDK 24** with proper preview flags.
+3. Diagnose errors from literal suffixes (`L`, `f`, `d`), duplicate labels, unreachable branches, and differences among `-0.0`/`+0.0`/`NaN`.
+4. Choose preview-independent alternatives when maintaining or upgrading to newer JDKs.
 
-## 2. `switch` trước và trong Java 24 khác nhau thế nào?
+## 2. How is `switch` before and in Java 24 different?
 
-`switch` dạng expression và cú pháp nhánh `case ... ->` đã là **tính năng Java chuẩn từ Java 14** (JEP 361). Pattern matching cho `switch` với kiểu tham chiếu đã là **tính năng chuẩn từ Java 21** (JEP 441). JEP 488 chỉ thử nghiệm **mở rộng các kiểu dữ liệu được phép làm selector và việc kết hợp kiểu nguyên thủy với pattern**, chứ không phải lần đầu giới thiệu toàn bộ `switch`.
+`switch` expressions and `case ... ->` arrow labels have been **standard Java features since Java 14** (JEP 361). Pattern matching for `switch` with reference types has been a **standard feature since Java 21** (JEP 441). JEP 488 only experiments with **extending the types allowed as selectors and combining primitive types with patterns**, rather than introducing `switch` for the first time.
 
-| Loại selector | Với Java 21/22 theo đặc tả chính thức | JDK 24 + `--enable-preview` |
+| Selector kind | Java 21/22 per official specification | JDK 24 + `--enable-preview` |
 | --- | --- | --- |
-| `byte`, `short`, `char`, `int` và wrapper tương ứng | Đã dùng được | Tiếp tục dùng được |
-| `String`, enum, kiểu tham chiếu khác | Đã dùng được theo các quy tắc tương ứng | Tiếp tục dùng được |
-| `long` / `Long` | Chưa được hỗ trợ trực tiếp trong `switch` chính thức | **Có**, thuộc JEP 488 preview |
-| `float` / `Float` | Chưa được hỗ trợ trực tiếp trong `switch` chính thức | **Có**, thuộc JEP 488 preview |
-| `double` / `Double` | Chưa được hỗ trợ trực tiếp trong `switch` chính thức | **Có**, thuộc JEP 488 preview |
-| `boolean` / `Boolean` | Chưa được hỗ trợ trực tiếp trong `switch` chính thức | **Có**, thuộc JEP 488 preview |
+| `byte`, `short`, `char`, `int` and corresponding wrappers | Already usable | Continues to be usable |
+| `String`, enum, other reference types | Already usable per respective rules | Continues to be usable |
+| `long` / `Long` | Not directly supported in official `switch` | **Yes**, part of JEP 488 preview |
+| `float` / `Float` | Not directly supported in official `switch` | **Yes**, part of JEP 488 preview |
+| `double` / `Double` | Not directly supported in official `switch` | **Yes**, part of JEP 488 preview |
+| `boolean` / `Boolean` | Not directly supported in official `switch` | **Yes**, part of JEP 488 preview |
 
-Ví dụ ngắn nhất trên JDK 24 với preview:
+Shortest example on JDK 24 with preview:
 
 ```java
 static String describe(long amount) {
     return switch (amount) {
-        case 0L -> "khong";
-        case 1L -> "mot";
-        default -> "nhieu";
+        case 0L -> "zero";
+        case 1L -> "one";
+        default -> "many";
     };
 }
 ```
 
-Trong ví dụ trên, `amount` là **selector** thuộc kiểu `long`; `0L` và `1L` là **case constants** cũng thuộc kiểu `long`; `default` xử lý mọi giá trị còn lại. Cú pháp `->` không tự làm cho tính năng trở thành preview, nhưng **selector `long`** trên Java 24 là một phần của JEP 488.
+In the example above, `amount` is a **selector** of type `long`; `0L` and `1L` are **case constants** also of type `long`; `default` handles all remaining values. The `->` syntax does not by itself make a feature preview, but the **`long` selector** in Java 24 is part of JEP 488.
 
-## 3. Quy tắc tương thích kiểu của `case` trong Java 24
+## 3. `case` type compatibility rules in Java 24
 
-Với các selector mới, quy tắc của **`case` constant** chặt hơn nhiều so với gán biến bình thường: nó phải có **chính xác kiểu nguyên thủy** của selector; nếu selector là wrapper, nhãn phải có kiểu primitive tương ứng. Đừng kỳ vọng trình biên dịch tự chuyển một literal `int` thành `long`, `float` hay `double` trong `case`.
+With the new selectors, **`case` constant** rules are much stricter than ordinary variable assignment: a constant must have the **exact primitive type** of the selector; if the selector is a wrapper, the label must have the corresponding primitive type. Do not expect the compiler to automatically convert an `int` literal to `long`, `float`, or `double` in a `case`.
 
-| Selector | Nhãn constant đúng | Ví dụ không hợp lệ | Lý do |
+| Selector | Valid constant label | Invalid example | Reason |
 | --- | --- | --- | --- |
-| `long` / `Long` | `case 0L`, `case 42L` | `case 0` | `0` có kiểu `int`, không phải `long` |
-| `float` / `Float` | `case 0f`, `case 1.25f` | `case 0`, `case 1.25` | Lần lượt là `int`, `double` |
-| `double` / `Double` | `case 0d`, `case 1.25d` | `case 0`, `case 1f` | Lần lượt là `int`, `float` |
-| `boolean` / `Boolean` | `case true`, `case false` | `case 0`, `case 1` | Java không quy đổi số thành `boolean` |
+| `long` / `Long` | `case 0L`, `case 42L` | `case 0` | `0` has type `int`, not `long` |
+| `float` / `Float` | `case 0f`, `case 1.25f` | `case 0`, `case 1.25` | Respectively `int` and `double` |
+| `double` / `Double` | `case 0d`, `case 1.25d` | `case 0`, `case 1f` | Respectively `int` and `float` |
+| `boolean` / `Boolean` | `case true`, `case false` | `case 0`, `case 1` | Java does not treat integers as `boolean` |
 
-Các nhãn có thể dùng **constant expression** cùng kiểu, không nhất thiết phải là literal trực tiếp. Ví dụ `static final long LIMIT = 10L;` có thể dùng trong `case LIMIT`, nếu thực sự là hằng số tại thời điểm biên dịch.
+Labels can use **constant expressions** of the same type, not necessarily direct literals. For example, `static final long LIMIT = 10L;` can be used in `case LIMIT`, provided it is truly a compile-time constant.
 
-**Phân biệt nhãn constant với nhãn pattern:**
+**Distinguishing constant labels from pattern labels:**
 
 ```java
 static String classify(float value) {
     return switch (value) {
         case 0f -> "zero";                              // float constant
         case float x when x > 0f && x <= 10f -> "small"; // float type pattern + guard
-        case float x -> "other";                         // pattern bao phủ phần còn lại
+        case float x -> "other";                         // pattern covering the rest
     };
 }
 ```
 
-`when` là điều kiện lọc bổ sung **sau nhãn pattern**, có thể dùng biến được pattern khai báo (`x`). Một nhãn `case float x` không có `when` có thể bao phủ toàn bộ tập giá trị `float`; do đó phải xếp các nhánh cụ thể và các nhánh có guard **trước** nhánh bao phủ tất cả. `case float x` đặt ở đầu sẽ làm các nhánh sau bị che khuất (*dominated*) và có thể gây lỗi biên dịch.
+`when` is an additional filter condition **after a pattern label**, and can use the pattern-declared variable (`x`). An unguarded `case float x` covers the entire set of `float` values; therefore specific branches and guarded branches must be placed **before** the catch-all pattern. Placing `case float x` first shadows later branches (*dominated*) and causes a compile error.
 
-Nguồn: [JLS bổ sung cho JEP 488 trong Java 24 — §14.11.1](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) và [Java 24 Language Updates — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/24/language/switch-expressions-and-statements.html).
+Source: [JLS Supplement for JEP 488 in Java 24 — §14.11.1](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) and [Java 24 Language Updates — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/24/language/switch-expressions-and-statements.html).
 
-## 4. Chương trình mẫu dùng cả bốn kiểu trên JDK 24
+## 4. Sample program using all four types on JDK 24
 
-Lưu đoạn sau vào file `PrimitiveSwitch24.java`. Đây là **mã preview của JDK 24** để thử nghiệm và phân tích; đừng chép nguyên vào ứng dụng nhắm Java 28.
+Save the following to `PrimitiveSwitch24.java`. This is **JDK 24 preview code** for testing and analysis; do not copy it as-is into applications targeting Java 28.
 
 ```java
 public class PrimitiveSwitch24 {
 
     static String sizeOf(long count) {
         return switch (count) {
-            case 0L -> "rong";
-            case 1L -> "mot";
-            case long n when n < 0L -> "khong hop le";
-            case long n when n >= 1_000_000_000L -> "rat lon";
-            case long n -> "binh thuong";
+            case 0L -> "empty";
+            case 1L -> "one";
+            case long n when n < 0L -> "invalid";
+            case long n when n >= 1_000_000_000L -> "very large";
+            case long n -> "normal";
         };
     }
 
     static String floatValue(float value) {
         return switch (value) {
-            case -0.0f -> "am khong";
-            case 0.0f -> "duong khong";
+            case -0.0f -> "negative zero";
+            case 0.0f -> "positive zero";
             case float x when Float.isNaN(x) -> "NaN";
-            case float x when x < 0f -> "am";
-            case float x -> "con lai";
+            case float x when x < 0f -> "negative";
+            case float x -> "remaining";
         };
     }
 
     static String doubleValue(double value) {
         return switch (value) {
-            case 0d -> "duong khong";
+            case 0d -> "positive zero";
             case double x when Double.isNaN(x) -> "NaN";
-            case double x when x < 0d -> "am";
-            case double x -> "con lai";
+            case double x when x < 0d -> "negative";
+            case double x -> "remaining";
         };
     }
 
     static String permission(boolean allowed) {
         return switch (allowed) {
-            case true -> "cho phep";
-            case false -> "tu choi";
+            case true -> "allowed";
+            case false -> "denied";
         };
     }
 
@@ -122,7 +122,7 @@ public class PrimitiveSwitch24 {
 }
 ```
 
-Trên đúng **JDK 24**, biên dịch và chạy:
+On **JDK 24 itself**, compile and run:
 
 ```bash
 java --version
@@ -131,79 +131,79 @@ javac --enable-preview --release 24 PrimitiveSwitch24.java
 java --enable-preview PrimitiveSwitch24
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
-rat lon
-am khong
+very large
+negative zero
 NaN
-am
-cho phep
+negative
+allowed
 ```
 
-Hoặc thử không sinh `.class` bằng **source-file mode**:
+Or try without generating `.class` files using **source-file mode**:
 
 ```bash
 java --enable-preview --source 24 PrimitiveSwitch24.java
 ```
 
-Lệnh `javac` có thể in thông báo về preview; dùng `-Xlint:preview` nếu cần tìm vị trí sử dụng. Cờ preview phải được bật **cả khi compile và khi chạy** class dùng preview; riêng source-file mode xử lý cả hai trong một lệnh. `--release 24` trên JDK mới hơn không cho phép tái kích hoạt **preview của Java 24**: phải dùng JDK 24 để tái hiện hành vi đúng phiên bản.
+The `javac` command may print a preview notice; use `-Xlint:preview` if you need to locate usages. Preview flags must be enabled **both when compiling and when running** classes that use preview features; source-file mode handles both in one command. `--release 24` on a newer JDK does not allow re-enabling **Java 24 preview**: you must use JDK 24 to reproduce exact version behavior.
 
-### 4.1. `long`: không bị giới hạn bởi phạm vi `int`
+### 4.1. `long`: not constrained to `int` range
 
-`long` giữ giá trị nguyên 64 bit. Trong ứng dụng thật, dữ liệu như timestamp dạng epoch milliseconds, số byte, bộ đếm lớn và ID số có thể vượt `Integer.MAX_VALUE`. JEP 488 cho phép `switch (longValue)` ngay trong preview, giúp tránh ép `(int)` gây mất dữ liệu.
+`long` holds 64-bit integer values. In real applications, data like epoch-millisecond timestamps, byte counts, large counters, and numeric IDs can exceed `Integer.MAX_VALUE`. JEP 488 allows `switch (longValue)` directly in preview, avoiding lossy `(int)` casts.
 
-Trong hàm `sizeOf`, `case 0L`/`1L` khớp giá trị chính xác; `case long n when ...` dùng guard để kiểm tra **khoảng**; `case long n` cuối cùng bảo đảm còn một nhánh cho mọi giá trị. Khi viết code cần tương thích JDK 28, thay phần này bằng `if/else if`, vẫn giữ toàn bộ 64 bit.
+In `sizeOf`, `case 0L`/`1L` match exact values; `case long n when ...` uses guards to check **ranges**; the final `case long n` ensures a branch for every remaining value. When writing code compatible with JDK 28, replace this with `if/else if`, still preserving all 64 bits.
 
-### 4.2. `float`: không thể xem `case` như phép so sánh `==` thông thường
+### 4.2. `float`: cannot treat `case` like ordinary `==` comparison
 
-`float` biểu diễn số theo IEEE 754. Trong preview Java 24, các `case` constant kiểu floating point so khớp bằng **representation equivalence**, nên `+0.0f` và `-0.0f` được xem là **hai giá trị phân biệt trong `case`**, dù biểu thức Java `0.0f == -0.0f` trả về `true`.
+`float` represents numbers according to IEEE 754. In Java 24 preview, floating-point `case` constants match by **representation equivalence**, so `+0.0f` and `-0.0f` are treated as **two distinct values in `case`**, even though the Java expression `0.0f == -0.0f` evaluates to `true`.
 
-Ví dụ `floatValue(-0.0f)` trả về `"am khong"`. Với **NaN**, các phép so sánh thông thường không cho kết quả như số hữu hạn; `Float.NaN == Float.NaN` là `false`. Khi cần kiểm tra rõ ràng và chuyển đổi sang mã ổn định, nên sử dụng `Float.isNaN(value)`. Một nhánh `case float x` không có guard ở cuối vẫn bảo đảm các giá trị chưa xử lý có đường đi.
+For example, `floatValue(-0.0f)` returns `"negative zero"`. With **NaN**, ordinary comparisons do not behave like finite numbers; `Float.NaN == Float.NaN` is `false`. When explicit checking and migration to stable code are needed, use `Float.isNaN(value)`. An unguarded `case float x` at the end still guarantees a path for unhandled values.
 
-Hai literal khác nhau trong source code có thể biểu diễn **cùng một giá trị `float`** sau làm tròn. Ví dụ dưới đây **không hợp lệ** trên JDK 24 vì hai nhãn `case` trùng theo representation equivalence:
+Two different literals in source code can represent **the exact same `float` value** after rounding. The example below is **invalid** on JDK 24 because the two `case` labels collide under representation equivalence:
 
 ```java
-// Ví dụ cố tình sai, không đưa vào PrimitiveSwitch24.java
+// Intentionally wrong example, do not put into PrimitiveSwitch24.java
 static String duplicate(float value) {
     return switch (value) {
         case 1.0f -> "one";
-        case 0.999999999f -> "almost one"; // lỗi: trùng giá trị float sau làm tròn
+        case 0.999999999f -> "almost one"; // error: duplicate float value after rounding
         default -> "other";
     };
 }
 ```
 
-Trong xử lý tiền tệ, phép so sánh nhánh `float`/`double` chính xác thường không phù hợp; dùng `BigDecimal` với quy tắc làm tròn và kiểm tra rõ ràng, hoặc biểu diễn đơn vị nhỏ nhất dưới dạng số nguyên khi bài toán cho phép. Dù vậy, loại dữ liệu `BigDecimal` cũng không phải selector primitive của preview này.
+In monetary processing, exact `float`/`double` case comparisons are usually inappropriate; use `BigDecimal` with explicit rounding and validation rules, or represent the smallest unit as an integer when the problem permits. Regardless, `BigDecimal` is also not a primitive selector in this preview.
 
-### 4.3. `double`: tương tự `float`, nhưng độ chính xác khác
+### 4.3. `double`: similar to `float`, with different precision
 
-`double` sử dụng 64 bit và cũng có `NaN`, vô cực, `+0.0d` và `-0.0d`. Trong ví dụ `doubleValue`, `case 0d` có kiểu `double`; viết `case 0` sẽ gây lỗi kiểu nhãn. Nhánh `case double x when Double.isNaN(x)` xử lý NaN; nhánh `case double x when x < 0d` xử lý giá trị âm; nhánh cuối bao phủ những giá trị còn lại.
+`double` uses 64 bits and also has `NaN`, infinities, `+0.0d`, and `-0.0d`. In `doubleValue`, `case 0d` has type `double`; writing `case 0` will cause a label type error. `case double x when Double.isNaN(x)` handles NaN; `case double x when x < 0d` handles negative values; the final branch covers remaining values.
 
-Với dữ liệu gần các ngưỡng số học, nên quyết định rõ quy tắc **epsilon, tolerance, precision, rounding** ở tầng nghiệp vụ. Pattern matching không làm biến mất sai số dấu phẩy động. Khi chuyển sang `if/else`, dùng `Double.isNaN`, `Double.isFinite`, `Double.compare` hoặc so sánh phù hợp với hợp đồng dữ liệu cụ thể.
+For data near arithmetic thresholds, define **epsilon, tolerance, precision, and rounding** rules explicitly at the business layer. Pattern matching does not eliminate floating-point inaccuracy. When converting to `if/else`, use `Double.isNaN`, `Double.isFinite`, `Double.compare`, or comparisons matching the concrete data contract.
 
-### 4.4. `boolean`: hai nhãn là đủ
+### 4.4. `boolean`: two labels suffice
 
-Trong `permission(boolean allowed)`, `case true` và `case false` đã bao phủ toàn bộ miền của `boolean`. Theo **JLS preview Java 24**, nếu một `switch` của `boolean`/`Boolean` đã có cả `case true`, `case false` thì **thêm `default` cũng là lỗi biên dịch**. Việc không có `default` ở đây là có chủ ý.
+In `permission(boolean allowed)`, `case true` and `case false` already cover the entire `boolean` domain. According to the **Java 24 preview JLS**, if a `switch` on `boolean`/`Boolean` already has both `case true` and `case false`, **adding `default` is also a compile error**. Omitting `default` here is intentional.
 
-Với **`Boolean` (wrapper)**, còn một khả năng là **`null`**. Trên JDK 24 có thể xử lý tường minh:
+With **`Boolean` (wrapper)**, there is an additional possibility of **`null`**. On JDK 24 this can be handled explicitly:
 
 ```java
-// Ví dụ bổ sung: Java 24 preview
+// Additional example: Java 24 preview
 static String permissionBoxed(Boolean value) {
     return switch (value) {
-        case null -> "chua xac dinh";
-        case true -> "cho phep";
-        case false -> "tu choi";
+        case null -> "unspecified";
+        case true -> "allowed";
+        case false -> "denied";
     };
 }
 ```
 
-Không sao chép ví dụ wrapper vào mã mới nhắm JDK 28. Với ứng dụng bình thường, một nhánh kiểm tra `null` và `if (Boolean.TRUE.equals(value))` là cách tiếp cận ổn định hơn.
+Do not copy the wrapper example into new code targeting JDK 28. In normal applications, an explicit `null` check and `if (Boolean.TRUE.equals(value))` is a more stable approach.
 
-## 5. Bao phủ toàn bộ, thứ tự nhánh và nhãn `when`
+## 5. Exhaustiveness, branch order, and `when` labels
 
-**Switch expression** phải trả về kết quả trong mọi trường hợp hợp lệ. Với selector `long`/`float`/`double`, không thể chỉ viết một vài `case` constant rồi bỏ qua những giá trị còn lại. Sử dụng `default` hoặc một **type pattern bao phủ toàn bộ** thích hợp.
+A **switch expression** must yield a result for every valid case. With `long`/`float`/`double` selectors, you cannot merely list a few `case` constants and ignore remaining values. Use `default` or an appropriate **catch-all type pattern**.
 
 ```java
 static String classifyLong(long value) {
@@ -215,74 +215,74 @@ static String classifyLong(long value) {
 }
 ```
 
-Nhãn có guard chỉ nhận những giá trị thỏa điều kiện. `case long n` không có guard ở cuối còn lại tất cả giá trị âm, vì số 0 và số dương đã được xử lý. Đổi thứ tự đặt `case long n` lên đầu sẽ che khuất các nhãn sau; trình biên dịch có thể báo nhánh *dominated*.
+Guarded labels match only values satisfying their condition. The unguarded `case long n` at the end receives all negative values, since zero and positive values have already been handled. Moving `case long n` to the top shadows subsequent labels; the compiler will report *dominated* branches.
 
-**Không** gắn `when` tùy ý vào một constant:
+Do **not** attach `when` arbitrarily to a constant:
 
 ```java
-// Sai cấu trúc: when dành cho pattern, không dùng trên nhãn constant
+// Invalid syntax: when is for patterns, not for constant labels
 // case 0L when value >= 0L -> "zero";
 ```
 
-Đối với một `switch statement` có **pattern label**, quy tắc bắt buộc bao phủ toàn bộ cũng được áp dụng, khác với một số `switch statement` kiểu cũ chỉ có `case` constant. Để mã dễ kiểm thử và đọc, ưu tiên cú pháp `case ... ->` thay vì `case ...:` với fall-through và `break` khi không cần thiết.
+For a `switch statement` containing **pattern labels**, the exhaustiveness requirement also applies, unlike older `switch statements` that only have `case` constants. For readability and testability, prefer `case ... ->` syntax over `case ...:` with fall-through and `break` when unneeded.
 
-## 6. Các lỗi dễ gặp và cách chẩn đoán
+## 6. Common errors and how to diagnose them
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `switch (longValue)` báo selector không hợp lệ | Đang dùng JDK không có tính năng hoặc chưa bật preview | Với mục đích tái hiện Java 24: dùng `javac --enable-preview --release 24`; với code mới: đổi sang `if/else` |
-| `case 0` bị từ chối khi selector là `float` | `0` có kiểu `int` | Trong ví dụ preview Java 24 dùng `0f`; nếu chuyển sang `if`, dùng giá trị `float` phù hợp |
-| `case 1f` bị từ chối khi selector là `double` | Literal `float` khác kiểu selector `double` | Dùng `1d` hoặc constant `double` |
-| Các `case` số thực bị coi trùng nhau | Hai literal biểu diễn cùng giá trị sau làm tròn | Bỏ nhãn trùng; tránh điều hướng nghiệp vụ theo nhiều điểm nổi quá sát nhau |
-| `case float x` đứng trước nhánh khác khiến nhánh sau lỗi | Nhánh không guard đã bao phủ toàn bộ kiểu | Đưa constant/guard lên trước, nhánh tổng quát xuống cuối |
-| `switch (boolean)` có `case true`, `case false`, `default` báo lỗi | Trong preview, hai nhãn boolean đã toàn diện; `default` bị cấm trong trường hợp này | Bỏ `default`, hoặc thay bằng `if/else` ổn định |
-| `Boolean` null gây lỗi hoặc hành vi không mong muốn | Kiểu wrapper cho phép `null`, còn primitive `boolean` thì không | Xử lý null minh bạch, ưu tiên validate đầu vào |
-| Code chạy trên JDK 24 nhưng không build ở JDK 28 | Primitive patterns được thông báo sẽ bị loại bỏ trong JDK 28 | Chuyển hết switch primitive preview thành `if/else`, test trên bản JDK đích |
+| `switch (longValue)` reports invalid selector | Using a JDK without the feature or preview not enabled | To reproduce Java 24: use `javac --enable-preview --release 24`; for new code: switch to `if/else` |
+| `case 0` rejected when selector is `float` | `0` has type `int` | In Java 24 preview examples use `0f`; if converting to `if`, use an appropriate `float` value |
+| `case 1f` rejected when selector is `double` | `float` literal differs from `double` selector type | Use `1d` or a `double` constant |
+| Floating-point `case` labels reported as duplicates | Two literals represent the same value after rounding | Remove duplicate label; avoid business dispatch on tightly spaced floating-point literals |
+| `case float x` before other branches causes errors on later ones | Unguarded pattern covers the entire type | Put constants/guards first and the catch-all branch last |
+| `switch (boolean)` with `case true`, `case false`, `default` fails | In preview, two boolean labels are already exhaustive; `default` is forbidden here | Remove `default`, or replace with stable `if/else` |
+| Null `Boolean` causes error or unexpected behavior | Wrapper type allows `null`, whereas primitive `boolean` does not | Handle null transparently, prefer input validation |
+| Code runs on JDK 24 but fails to build on JDK 28 | Primitive patterns were announced for removal in JDK 28 | Convert all primitive preview switches to `if/else`, test on target JDK |
 
-## 7. Cách thay thế ổn định nên dùng trong mã mới
+## 7. Stable alternative to use in new code
 
-Vì đã có thông báo rút tính năng, phương án an toàn là dùng **`if/else` với các kiểu nguyên thủy**, phép kiểm tra IEEE 754 chuyên dụng và toán tử ba ngôi cho trường hợp boolean đơn giản. Mã sau hoạt động bằng các cấu trúc Java chuẩn và **không phụ thuộc JEP 488**, phù hợp khi duy trì hệ thống dùng Java 24/25/26/27 hoặc khi chuẩn bị JDK 28.
+Given the feature withdrawal announcement, the safe approach is **`if/else` with primitive types**, dedicated IEEE 754 checks, and the ternary operator for simple boolean cases. The following code uses standard Java constructs and **does not depend on JEP 488**, making it suitable when maintaining systems on Java 24/25/26/27 or preparing for JDK 28.
 
-Lưu vào `StablePrimitiveDispatch.java`:
+Save to `StablePrimitiveDispatch.java`:
 
 ```java
 public class StablePrimitiveDispatch {
 
     static String sizeOf(long count) {
-        if (count == 0L) return "rong";
-        if (count == 1L) return "mot";
-        if (count < 0L) return "khong hop le";
-        if (count >= 1_000_000_000L) return "rat lon";
-        return "binh thuong";
+        if (count == 0L) return "empty";
+        if (count == 1L) return "one";
+        if (count < 0L) return "invalid";
+        if (count >= 1_000_000_000L) return "very large";
+        return "normal";
     }
 
     static String floatValue(float value) {
         if (Float.isNaN(value)) return "NaN";
         if (Float.floatToRawIntBits(value) == Float.floatToRawIntBits(-0.0f)) {
-            return "am khong";
+            return "negative zero";
         }
-        if (value == 0.0f) return "duong khong";
-        if (value < 0.0f) return "am";
-        return "con lai";
+        if (value == 0.0f) return "positive zero";
+        if (value < 0.0f) return "negative";
+        return "remaining";
     }
 
     static String doubleValue(double value) {
         if (Double.isNaN(value)) return "NaN";
         if (Double.doubleToRawLongBits(value) == Double.doubleToRawLongBits(-0.0d)) {
-            return "am khong";
+            return "negative zero";
         }
-        if (value == 0.0d) return "duong khong";
-        if (value < 0.0d) return "am";
-        return "con lai";
+        if (value == 0.0d) return "positive zero";
+        if (value < 0.0d) return "negative";
+        return "remaining";
     }
 
     static String permission(boolean allowed) {
-        return allowed ? "cho phep" : "tu choi";
+        return allowed ? "allowed" : "denied";
     }
 
     static String permissionBoxed(Boolean allowed) {
-        if (allowed == null) return "chua xac dinh";
-        return allowed ? "cho phep" : "tu choi";
+        if (allowed == null) return "unspecified";
+        return allowed ? "allowed" : "denied";
     }
 
     public static void main(String[] args) {
@@ -296,63 +296,63 @@ public class StablePrimitiveDispatch {
 }
 ```
 
-Biên dịch/chạy **không bật preview** trên một JDK hỗ trợ các cú pháp Java ổn định được dùng ở đây:
+Compile/run **without enabling preview** on a JDK supporting the stable Java syntax used here:
 
 ```bash
 javac StablePrimitiveDispatch.java
 java StablePrimitiveDispatch
 ```
 
-Kết quả:
+Output:
 
 ```text
-rat lon
-am khong
+very large
+negative zero
 NaN
-am
-cho phep
-chua xac dinh
+negative
+allowed
+unspecified
 ```
 
-Phương án này giữ được trường hợp `-0.0` khác `+0.0` như ví dụ preview. `Float.floatToRawIntBits` và `Double.doubleToRawLongBits` cần thiết trong minh họa vì phép `== 0.0` **không phân biệt dấu zero**. Trong code sản phẩm, chỉ phân biệt dấu zero nếu dữ liệu nghiệp vụ thật sự yêu cầu; nếu không, cách kiểm tra `value == 0.0` thường dễ hiểu hơn. Không dùng `int` cast để giả lập `switch (long)` nếu giá trị có thể vượt 32 bit.
+This alternative preserves the distinction between `-0.0` and `+0.0` as in the preview example. `Float.floatToRawIntBits` and `Double.doubleToRawLongBits` are necessary in this demonstration because `== 0.0` **does not distinguish the sign of zero**. In production code, distinguish zero's sign only if domain data genuinely requires it; otherwise `value == 0.0` is usually clearer. Do not use an `int` cast to simulate `switch (long)` if values can exceed 32 bits.
 
-Nếu một chương trình cần **giữ `switch` chính thức** cho các trường hợp tổ hợp nhiều nhánh, có thể cân nhắc phân loại đầu vào thành enum hoặc `int` trạng thái trước rồi `switch` trên enum/int. Cách này tạo ra một tầng ý nghĩa rõ ràng hơn, nhưng phải giữ logic phân loại ở một chỗ và kiểm thử các biên để tránh vô tình đổi hành vi.
+If a program needs to **keep a standard `switch`** for multi-branch combinations, consider classifying the input into an enum or `int` status first and then `switch`ing on the enum/int. This introduces a clearer semantic layer, though classification logic must be kept in one place and boundaries tested to avoid accidental behavior changes.
 
-## 8. Tương thích phiên bản và quyết định nâng cấp
+## 8. Version compatibility and upgrade decisions
 
-| Bản JDK | Trạng thái Primitive Types in Patterns, `instanceof`, and `switch` | Hành động hợp lý |
+| JDK version | Status of Primitive Types in Patterns, `instanceof`, and `switch` | Reasonable action |
 | --- | --- | --- |
-| **23** | Preview lần 1 — JEP 455 | Chỉ đọc để hiểu lịch sử phát triển |
-| **24** | **Preview lần 2 — JEP 488**, không có thay đổi đáng kể so với 23 | Dùng đúng JDK 24 và `--enable-preview` nếu cần tái hiện, kiểm thử, hoặc di trú mã cũ |
-| **25** | Preview lần 3 — JEP 507 | Vẫn là thử nghiệm; không coi là API/cú pháp chuẩn |
-| **26** | Preview lần 4 — JEP 530 | Có sửa định nghĩa *unconditionally exact* và kiểm tra dominance; phải biên dịch lại/test khi lên 26 |
-| **27** | Preview lần 5 — JEP 532; không thay đổi đáng kể so với 26 | Có thể dùng để thử nghiệm, nhưng đã có quyết định ngừng phát triển tính năng |
-| **28 (dự kiến)** | **Sẽ bị loại bỏ**, theo thông báo chính thức ngày 09–11/11/2026; chưa phải trạng thái một GA đã phát hành vào ngày viết bài | Thay toàn bộ primitive switch/pattern preview trước khi nâng cấp; `--enable-preview` sẽ không bật lại cú pháp đã bị gỡ |
+| **23** | First Preview — JEP 455 | Read only to understand development history |
+| **24** | **Second Preview — JEP 488**, no significant changes from 23 | Use JDK 24 itself and `--enable-preview` if reproducing, testing, or migrating legacy code |
+| **25** | Third Preview — JEP 507 | Still experimental; do not treat as a standard API/syntax |
+| **26** | Fourth Preview — JEP 530 | Revised *unconditionally exact* definition and dominance checks; must recompile/test when moving to 26 |
+| **27** | Fifth Preview — JEP 532; no significant changes from 26 | Usable for experimentation, yet development has been announced as halted |
+| **28 (planned)** | **Will be removed**, per official 2026-11-09–11 announcements; not yet a GA release at time of writing | Replace all primitive switch/pattern previews before upgrading; `--enable-preview` will not re-enable removed syntax |
 
-Việc rút primitive patterns không đồng nghĩa toàn bộ thành quả của Project Amber bị hủy. Thông báo của nhóm thiết kế có đề cập hướng mới **Constant Patterns**, dự kiến giữ lại một phần khả năng match hằng số, bao gồm các ý tưởng mở rộng `switch` cho primitive. Tuy nhiên, tại thời điểm bài viết, đây là **định hướng đang được thảo luận**, không phải một tính năng Java chuẩn để dùng ngay, nên **không viết code sản phẩm dựa trên cú pháp giả định** của nó.
+Withdrawing primitive patterns does not mean all Project Amber work is discarded. The design team's announcement mentions a new direction, **Constant Patterns**, expected to retain some constant-matching capabilities, including ideas for extending `switch` to primitives. However, at the time of writing, this is a **direction under discussion**, not a standard Java feature available today, so **do not write production code against hypothetical syntax** for it.
 
-Khi nâng cấp từ Java 24:
+When upgrading from Java 24:
 
-1. **Tìm mã phụ thuộc JEP 488:** `switch` có selector `long`/`float`/`double`/`boolean`; `case long x`, `case float x`, `case double x`, `case boolean b`; và kiểm tra primitive dùng trong `instanceof` hoặc record patterns.
-2. **Ghi lại hành vi phải giữ:** trùng literal floating point, NaN, vô cực, `-0.0`, các giá trị biên `Long.MIN_VALUE`/`MAX_VALUE`, `Boolean null`, thứ tự ưu tiên của guard.
-3. **Chuyển sang cú pháp ổn định:** dùng `if/else` và các API chuẩn `Float`/`Double`, hoặc enum/trạng thái trung gian nếu thích hợp.
-4. **Biên dịch lại bằng JDK đích**, chạy các kiểm thử hành vi cho mọi nhánh. Không dựa vào tính tương thích nhị phân của class file được tạo bằng preview JDK cũ.
-5. **Loại `--enable-preview` khi không còn tính năng preview nào khác.** Không xóa cờ chỉ dựa vào một file; rà soát toàn bộ dự án và plugin build/CI.
+1. **Locate code depending on JEP 488:** `switch` with `long`/`float`/`double`/`boolean` selectors; `case long x`, `case float x`, `case double x`, `case boolean b`; and primitive checks used in `instanceof` or record patterns.
+2. **Document behaviors to preserve:** floating-point literal collisions, NaN, infinities, `-0.0`, `Long.MIN_VALUE`/`MAX_VALUE` boundaries, `Boolean null`, and guard precedence order.
+3. **Migrate to stable syntax:** use `if/else` and standard `Float`/`Double` APIs, or enums/intermediate states where appropriate.
+4. **Recompile with the target JDK**, running behavioral tests for every branch. Do not rely on binary compatibility of class files created by older preview JDKs.
+5. **Remove `--enable-preview` when no other preview features remain.** Do not remove flags based on a single file; audit the whole project and build/CI plugins.
 
-### Các trường hợp thử tối thiểu để phát hiện thay đổi hành vi
+### Minimum test cases to catch behavioral changes
 
-| Kiểu | Đầu vào cần kiểm tra | Lý do |
+| Type | Inputs to test | Reason |
 | --- | --- | --- |
-| `long` | `0L`, `1L`, `-1L`, `Integer.MAX_VALUE + 1L`, `Long.MIN_VALUE`, `Long.MAX_VALUE` | Không làm mất dữ liệu 64 bit, đúng ranh giới nhánh |
-| `float` | `-0.0f`, `0.0f`, `Float.NaN`, vô cực ±, giá trị dương/âm hữu hạn | IEEE 754 có giá trị đặc biệt và representation equivalence |
-| `double` | `-0.0d`, `0.0d`, `Double.NaN`, ± vô cực, các giá trị gần ngưỡng | Phân biệt xử lý NaN, dấu zero và sai số số thực |
-| `boolean` | `true`, `false`; thêm `null` nếu dùng `Boolean` | Bảo đảm mọi nhánh, giữ xử lý dữ liệu chưa xác định |
+| `long` | `0L`, `1L`, `-1L`, `Integer.MAX_VALUE + 1L`, `Long.MIN_VALUE`, `Long.MAX_VALUE` | No loss of 64-bit data, exact branch boundaries |
+| `float` | `-0.0f`, `0.0f`, `Float.NaN`, ± infinities, finite positive/negative values | IEEE 754 has special values and representation equivalence |
+| `double` | `-0.0d`, `0.0d`, `Double.NaN`, ± infinities, values near thresholds | Distinguish NaN handling, sign of zero, and floating-point inaccuracy |
+| `boolean` | `true`, `false`; add `null` if using `Boolean` | Ensure every branch and preserve handling of unspecified data |
 
-## 9. Nguồn đặc tả và thông báo cần lưu cùng bài học
+## 9. Specifications and announcements to keep with this lesson
 
-1. [JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)](https://openjdk.org/jeps/488), đúng mục tiêu Java 24 của bài.
-2. [Oracle JDK 24 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/24/language/switch-expressions-and-statements.html), phần *Primitive Values in switch Expressions and Statements*: selector, nhãn kiểu chính xác, ví dụ duplicate labels.
-3. [JLS Preview Java 24 — Primitive Types in Patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): §14.11 về switch compatibility, dominance, exhaustiveness và representation equivalence.
-4. [Oracle JDK 24 — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): cách bật preview với `javac`/`java`.
-5. [Oracle Java 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) và [bảng tổng hợp Java 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): trạng thái JEP 507/530/532, các thay đổi của JDK 26.
-6. **[Inside Java, 11/11/2026 — Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/)** và [thư Amber Spec Experts, 09/11/2026](https://mail.openjdk.org/archives/list/amber-spec-experts@openjdk.org/thread/UYEK3PGOHN6R56AHJTSLPGAY363K666S/): xác nhận quyết định dừng phát triển và loại bỏ khỏi JDK 28; đây là nguồn quan trọng nhất khi đánh giá việc sử dụng tính năng trong hệ thống mới.
+1. [JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)](https://openjdk.org/jeps/488), exact Java 24 target of this lesson.
+2. [Oracle JDK 24 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/24/language/switch-expressions-and-statements.html), *Primitive Values in switch Expressions and Statements* section: selectors, exact-type labels, duplicate label examples.
+3. [JLS Preview Java 24 — Primitive Types in Patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): §14.11 on switch compatibility, dominance, exhaustiveness, and representation equivalence.
+4. [Oracle JDK 24 — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-vm-features.html): how to enable preview with `javac`/`java`.
+5. [Oracle Java 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) and [Java 27 summary table](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): status of JEP 507/530/532 and JDK 26 changes.
+6. **[Inside Java, 2026-11-11 — Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/)** and [Amber Spec Experts email, 2026-11-09](https://mail.openjdk.org/archives/list/amber-spec-experts@openjdk.org/thread/UYEK3PGOHN6R56AHJTSLPGAY363K666S/): confirms the decision to halt development and remove it from JDK 28; this is the most critical source when evaluating feature usage in new systems.

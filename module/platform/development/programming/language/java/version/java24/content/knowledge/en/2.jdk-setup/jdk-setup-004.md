@@ -1,31 +1,31 @@
-# Thiết lập SDK, language level và runtime Java 24 trong IDE
+# Configuring the Java 24 SDK, Language Level, and Runtime in an IDE
 
-Java 24 là phiên bản Java SE phát hành tháng 3/2025. Muốn học hoặc kiểm thử các khả năng của **JDK 24** như Stream Gatherers, Class-File API, tối ưu virtual threads, AOT hay các thuật toán mật mã hậu lượng tử, trước tiên cần biết chính xác **JDK nào biên dịch mã** và **JVM nào thực thi chương trình**. Việc chỉ chọn “Java 24” trong một ô cài đặt của IDE chưa bảo đảm hai điều đó.
+Java 24 is the Java SE release published in March 2025. Before learning or testing **JDK 24** capabilities such as Stream Gatherers, the Class-File API, virtual thread improvements, AOT, or post-quantum cryptographic algorithms, you first need to know exactly **which JDK compiles the code** and **which JVM executes the program**. Simply selecting "Java 24" in one IDE dropdown does not guarantee both.
 
-> **Lưu ý về thời điểm sử dụng (11/2026):** Java 24 là bản *non-LTS*, đã hết chu kỳ cập nhật thông thường của Oracle từ 9/2025. Dùng JDK 24 để học tính năng theo phiên bản, tái hiện lỗi hoặc kiểm thử khả năng tương thích; với hệ thống mới cần duy trì dài hạn, ưu tiên một bản LTS đang được hỗ trợ (chẳng hạn Java 25) và chính sách hỗ trợ của nhà cung cấp JDK. Bản JDK 24 lưu trữ có thể thiếu các bản vá bảo mật mới; không mặc định dùng nó cho production.
+> **Usage timing note (November 2026):** Java 24 is a *non-LTS* release whose regular Oracle update cycle ended in September 2025. Use JDK 24 to study release-specific features, reproduce issues, or test compatibility; for new systems requiring long-term maintenance, prefer a supported LTS release (such as Java 25) aligned with your JDK vendor's support policy. Archived JDK 24 builds may lack recent security patches; do not use them by default for production.
 
-## 1. Phân biệt các tầng cấu hình
+## 1. Distinguishing Configuration Layers
 
-| Tầng | Vai trò | Câu hỏi cần trả lời |
+| Layer | Role | Question to answer |
 | --- | --- | --- |
-| **Project SDK / Module SDK** | JDK mà IDE gắn với dự án hoặc module để nhận diện thư viện chuẩn, biên dịch khi dùng trình build nội bộ | IDE đang tham chiếu tới thư mục JDK nào? |
-| **Language level** | Mức cú pháp Java được editor và compiler của IDE chấp nhận; có thể chọn riêng cho module | Có đang cho phép cú pháp Java 24 hay chế độ preview? |
-| **Compiler JDK và `--release`** | JDK thực hiện biên dịch; `--release 24` giới hạn cú pháp, API chuẩn và đầu ra tương thích Java 24 | File `.class` được biên dịch cho phiên bản nào? |
-| **Build tool JVM** | JVM khởi chạy Maven hoặc Gradle; có thể khác JDK dùng để biên dịch nếu có toolchain | Maven/Gradle đang chạy bằng JVM nào? |
-| **Application runtime / Run Configuration** | JVM thực sự chạy ứng dụng, debug hoặc test | Khi Run, `java.version` và `java.home` là gì? |
-| **IDE runtime và terminal** | JVM chạy chính IDE và lệnh `java` trong terminal; không nhất thiết trùng các tầng trên | Cài đặt nào đang được kiểm tra? |
+| **Project SDK / Module SDK** | The JDK the IDE associates with a project or module to resolve standard libraries and compile when using the IDE's built-in builder | Which JDK directory is the IDE referencing? |
+| **Language level** | The Java syntax level accepted by the IDE editor and compiler; can be chosen per module | Are Java 24 syntax or preview modes enabled? |
+| **Compiler JDK and `--release`** | The JDK performing compilation; `--release 24` constrains syntax, standard APIs, and output to Java 24 compatibility | Which version are the `.class` files compiled for? |
+| **Build tool JVM** | The JVM launching Maven or Gradle; can differ from the compilation JDK when toolchains are used | Which JVM is running Maven/Gradle? |
+| **Application runtime / Run Configuration** | The JVM actually running the application, debugger, or tests | When running, what are `java.version` and `java.home`? |
+| **IDE runtime and terminal** | The JVM running the IDE itself and the `java` command in the terminal; not necessarily identical to the layers above | Which setting is actually being checked? |
 
-Ví dụ: Project SDK = JDK 24, nhưng Run Configuration dùng JDK 21 thì mã biên dịch Java 24 có thể báo `UnsupportedClassVersionError`. Ngược lại, máy có JDK 25 và biên dịch bằng `--release 24` có thể tạo mã đích Java 24, nhưng điều đó **không chứng minh** ứng dụng đang chạy trên JDK 24.
+For example: if Project SDK = JDK 24, yet the Run Configuration uses JDK 21, Java 24 compiled code can fail with `UnsupportedClassVersionError`. Conversely, having JDK 25 and compiling with `--release 24` produces Java 24 target bytecode, but that **does not prove** the application is running on JDK 24.
 
-Quy tắc thực hành cho bài này: **compiler có hỗ trợ release 24 → language level 24 → output Java 24 → Run bằng JDK 24**. Khi làm dự án thực tế, lưu yêu cầu compiler/release trong cấu hình build để đồng bộ IDE, terminal và CI. Bytecode Java 24 có **major version 68**.
+Practical rule for this lesson: **compiler supporting release 24 → language level 24 → Java 24 output → Run with JDK 24**. On real projects, store compiler/release requirements in the build configuration to keep IDE, terminal, and CI aligned. Java 24 bytecode has **major version 68**.
 
-## 2. Chuẩn bị JDK 24 và kiểm tra đường dẫn
+## 2. Preparing JDK 24 and Verifying Paths
 
-1. Cài **JDK 24** từ bản phân phối đáng tin cậy, đúng hệ điều hành và kiến trúc CPU (x64/ARM64). Với bản cũ, xem [Oracle Java SE 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html); kiểm tra điều khoản cấp phép, mã băm/tính toàn vẹn tệp và cảnh báo về bản vá. Một bản JRE đơn thuần không cung cấp đầy đủ `javac`.
-2. Ghi lại **thư mục gốc của JDK** có `bin/java` và `bin/javac`. Ví dụ Windows: `C:\jdks\jdk-24`; Linux: `/opt/jdk-24`. Đây là đường dẫn đưa vào IDE và `JAVA_HOME`, không phải đường dẫn tới thư mục `bin`.
-3. Nếu có nhiều JDK, ưu tiên chọn phiên bản **theo từng dự án**. Có thể thiết lập tạm biến môi trường cho terminal đang dùng:
+1. Install **JDK 24** from a trusted distribution matching your OS and CPU architecture (x64/ARM64). For archived builds, see the [Oracle Java SE 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html); check license terms, file hashes/integrity, and patch warnings. A JRE alone does not include `javac`.
+2. Note the **JDK root directory** containing `bin/java` and `bin/javac`. For example, Windows: `C:\jdks\jdk-24`; Linux: `/opt/jdk-24`. This is the path you supply to the IDE and `JAVA_HOME`, not the path to `bin`.
+3. If multiple JDKs are installed, prefer selecting the version **per project**. You can set environment variables temporarily for the active terminal:
 
-**Windows PowerShell** (thay đường dẫn bằng JDK 24 đã cài):
+**Windows PowerShell** (replace path with your installed JDK 24):
 
 ```powershell
 $env:JAVA_HOME = 'C:\jdks\jdk-24'
@@ -35,7 +35,7 @@ javac -version
 Get-Command java
 ```
 
-**Linux/macOS** (đường dẫn tùy cách cài; trên macOS có thể dùng `/usr/libexec/java_home -v 24` để xác định JDK đã đăng ký):
+**Linux/macOS** (path depends on installation method; on macOS you can use `/usr/libexec/java_home -v 24` to locate a registered JDK):
 
 ```bash
 export JAVA_HOME=/opt/jdk-24
@@ -45,37 +45,37 @@ javac -version
 command -v java
 ```
 
-Kết quả mong đợi: `java -version` và `javac -version` đều thuộc nhánh **24**. Trên máy có nhiều bản JDK, kiểm tra cả vị trí lệnh (`Get-Command java` hoặc `command -v java`). Thay đổi `JAVA_HOME` trong terminal **không tự cập nhật** các Run Configuration hay toolchain đã thiết lập riêng trong IDE.
+Expected result: both `java -version` and `javac -version` belong to branch **24**. On machines with multiple JDKs, also check executable resolution (`Get-Command java` or `command -v java`). Changing `JAVA_HOME` in a terminal **does not automatically update** Run Configurations or toolchains explicitly configured inside the IDE.
 
-## 3. Cấu hình từng IDE
+## 3. Configuring Each IDE
 
 ### 3.1. IntelliJ IDEA
 
-Với phiên bản IntelliJ IDEA hiện hành có hỗ trợ Java 24:
+In a current IntelliJ IDEA version that supports Java 24:
 
-1. Vào **File → Project Structure → SDKs** (hoặc phần quản lý SDK), chọn **Add JDK** rồi trỏ đến thư mục gốc JDK 24.
-2. Trong **Project Structure → Project**, chọn **Project SDK = JDK 24**, **Language level = 24**. Với bài thử các tính năng Java 24 đã chuẩn hóa, chọn mức ngôn ngữ thông thường, **không bật preview**.
-3. Với dự án nhiều module, xem **Project Structure → Modules → Dependencies → Module SDK** và **Modules → Sources → Language level**; module có thể ghi đè cấu hình của project.
-4. Nếu dùng trình biên dịch của IntelliJ, kiểm tra **Settings → Build, Execution, Deployment → Compiler → Java Compiler**, đặt target bytecode tương ứng **24**; nếu dự án dùng Maven/Gradle, chỉnh `pom.xml` hoặc `build.gradle(.kts)` như phần 4 thay vì chỉ chỉnh trong IDE.
-5. Vào **Run → Edit Configurations → cấu hình Java Application → JRE**, chọn **JDK 24** và đúng module/classpath. Chạy chương trình kiểm chứng ở phần 5 để xác thực JVM thực tế.
+1. Go to **File → Project Structure → SDKs** (or the SDK management section), choose **Add JDK**, and point to the JDK 24 root directory.
+2. Under **Project Structure → Project**, set **Project SDK = JDK 24** and **Language level = 24**. For testing standardized Java 24 features, pick the standard language level and **do not enable preview**.
+3. For multi-module projects, inspect **Project Structure → Modules → Dependencies → Module SDK** and **Modules → Sources → Language level**; modules can override project-level settings.
+4. If using IntelliJ's built-in compiler, check **Settings → Build, Execution, Deployment → Compiler → Java Compiler** and set the target bytecode version to **24**; if the project uses Maven/Gradle, edit `pom.xml` or `build.gradle(.kts)` as in Section 4 rather than changing only IDE settings.
+5. Open **Run → Edit Configurations → Java Application configuration → JRE**, choose **JDK 24**, and verify the module/classpath. Run the verification program in Section 5 to confirm the actual JVM.
 
-**Với Maven/Gradle trong IntelliJ:** kiểm tra thêm **Settings → Build Tools → Maven → Runner → JRE** hoặc **Settings → Build Tools → Gradle → Gradle JVM**. Những giá trị này là JVM chạy *công cụ build*, không mặc nhiên là toolchain biên dịch hay JVM của ứng dụng. Nếu IDE giao việc build/run cho Maven hoặc Gradle, cấu hình build và toolchain có tính quyết định; đồng bộ lại dự án sau khi sửa.
+**With Maven/Gradle in IntelliJ:** also inspect **Settings → Build Tools → Maven → Runner → JRE** or **Settings → Build Tools → Gradle → Gradle JVM**. These control the JVM running the *build tool*, not necessarily the compilation toolchain or application JVM. When the IDE delegates build/run to Maven or Gradle, the build configuration and toolchain are decisive; re-sync the project after editing them.
 
 ### 3.2. Eclipse IDE
 
-1. Chọn phiên bản **Eclipse IDE/JDT đang được duy trì và hỗ trợ Java 24**, cập nhật Java tooling cần thiết.
-2. Vào **Preferences → Java → Installed JREs** (trên Windows/Linux thường ở menu **Window → Preferences**), **Add → Standard VM**, trỏ tới **thư mục JDK 24** rồi chọn làm JRE của dự án nếu cần. Nhãn “JRE” trong UI có thể đại diện cho cả JDK.
-3. Tại **Project → Properties → Java Build Path → Libraries**, xác nhận **JRE System Library** đang tham chiếu JDK 24. Nếu cần, chọn **Execution Environment: JavaSE-24** khi IDE cung cấp môi trường này.
-4. Vào **Project → Properties → Java Compiler**, bật cấu hình riêng cho dự án và đặt **Compiler compliance level = 24**; tính năng preview là tùy chọn riêng.
-5. Mở **Run → Run Configurations → Java Application → JRE** để chọn JVM chạy **JDK 24**, sau đó xác thực bằng đầu ra của chương trình.
+1. Use an **actively maintained Eclipse IDE/JDT version that supports Java 24**, with the necessary Java tooling updates installed.
+2. Open **Preferences → Java → Installed JREs** (on Windows/Linux usually under **Window → Preferences**), click **Add → Standard VM**, point to the **JDK 24 directory**, and select it for the project as needed. The "JRE" label in the UI can represent a full JDK.
+3. Under **Project → Properties → Java Build Path → Libraries**, confirm **JRE System Library** references JDK 24. If appropriate, choose **Execution Environment: JavaSE-24** when provided by the IDE.
+4. Open **Project → Properties → Java Compiler**, enable project-specific settings, and set **Compiler compliance level = 24**; preview features have a separate toggle.
+5. Open **Run → Run Configurations → Java Application → JRE** to select **JDK 24** as the runtime JVM, then verify via the program's output.
 
-Với dự án Maven/Gradle được nhập vào Eclipse, các thay đổi tại build file có thể được đồng bộ lại vào IDE. Không dựa vào tùy chọn compiler cục bộ nếu cấu hình dự án quy định phiên bản khác.
+For Maven/Gradle projects imported into Eclipse, changes in the build file can be synchronized back into the IDE. Do not rely on local compiler settings when the project's build configuration specifies another version.
 
 ### 3.3. Visual Studio Code (Extension Pack for Java)
 
-1. Cài **Extension Pack for Java** và giữ các extension Java ở phiên bản hỗ trợ JDK 24.
-2. Mở **Command Palette → Java: Configure Java Runtime** để xem JDK phát hiện được và cấu hình runtime của project.
-3. Khi cần chỉ rõ JDK cục bộ, cấu hình trong `settings.json` (ví dụ Linux; trên Windows thay bằng đường dẫn có dấu `\\` escape hợp lệ trong JSON):
+1. Install **Extension Pack for Java** and keep the Java extensions on versions that support JDK 24.
+2. Open **Command Palette → Java: Configure Java Runtime** to view detected JDKs and configure the project runtime.
+3. When you need to specify a local JDK explicitly, configure `settings.json` (Linux example; on Windows use properly escaped `\\` paths in JSON):
 
 ```json
 {
@@ -89,13 +89,13 @@ Với dự án Maven/Gradle được nhập vào Eclipse, các thay đổi tại
 }
 ```
 
-`default: true` có ý nghĩa đặc biệt với dự án **không do build tool quản lý**; với Maven/Gradle, runtime của project và compile target phải theo cấu hình build tương ứng. Chạy qua **Run/Debug** rồi kiểm tra `java.version` và `java.home`, vì JDK chạy Java Language Server, terminal tích hợp và ứng dụng có thể là các bản khác nhau.
+`default: true` matters primarily for projects **not managed by a build tool**; with Maven/Gradle, the project runtime and compile target follow the build configuration. Launch via **Run/Debug** and verify `java.version` and `java.home`, because the JDK running the Java Language Server, the integrated terminal, and your application can all be different installations.
 
-## 4. Khóa cấu hình biên dịch ở cấp dự án
+## 4. Locking Compilation Settings at the Project Level
 
-### Maven: dùng `--release` thay cho cặp `source/target`
+### Maven: Use `--release` Instead of `source/target`
 
-Trong `pom.xml` của dự án thử Java 24:
+In `pom.xml` for a Java 24 test project:
 
 ```xml
 <properties>
@@ -113,18 +113,18 @@ Trong `pom.xml` của dự án thử Java 24:
 </build>
 ```
 
-Maven Compiler Plugin chuyển `release=24` thành tùy chọn tương ứng của `javac`. `--release` kiểm tra cả **API chuẩn có trong Java 24**; chỉ đặt `-source 24 -target 24` bằng JDK mới hơn có thể vô tình dùng API thuộc Java mới hơn. Để biên dịch Java 24, compiler phải có hỗ trợ release này (ví dụ JDK 24 hoặc JDK mới hơn còn hỗ trợ target 24).
+Maven Compiler Plugin maps `release=24` to the corresponding `javac` option. `--release` also checks **standard APIs present in Java 24**; setting only `-source 24 -target 24` on a newer JDK could accidentally allow APIs introduced later. To compile for Java 24, the compiler must support that release target (e.g., JDK 24 or a newer JDK that still supports target 24).
 
 ```bash
 ./mvnw -version
 ./mvnw clean test
 ```
 
-Trên Windows chạy `.\mvnw.cmd`; nếu repo chưa có Maven Wrapper thì dùng `mvn`. `mvn -version` hiển thị JDK **khởi chạy Maven**. Nếu cần Maven chạy trên một JDK và compiler/test dùng JDK 24 riêng, cấu hình **Maven Toolchains**; khi có toolchain, `mvn -version` không đủ xác nhận JDK được compiler sử dụng.
+On Windows run `.\mvnw.cmd`; if the repo has no Maven Wrapper, use `mvn`. `mvn -version` shows the JDK **launching Maven**. If Maven needs to run on one JDK while compilation/tests use a separate JDK 24, configure **Maven Toolchains**; when toolchains are active, `mvn -version` alone does not confirm which JDK the compiler used.
 
-### Gradle: dùng Java Toolchains và `options.release`
+### Gradle: Use Java Toolchains and `options.release`
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -142,7 +142,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Toolchain chọn JDK phù hợp cho các tác vụ Java được hỗ trợ; `options.release` xác định API/bytecode đích của công việc biên dịch. **Gradle 8.14 trở lên** có hỗ trợ chính thức Java 24 cho *toolchains* và chạy Gradle (theo [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html)); kiểm tra phiên bản **Gradle Wrapper** của dự án, vì IDE có thể sử dụng wrapper khác Gradle toàn cục.
+The toolchain selects the right JDK for supported Java tasks; `options.release` sets the target API/bytecode level for compilation. **Gradle 8.14 and later** officially support Java 24 for *toolchains* and running Gradle (per the [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html)); check the project's **Gradle Wrapper** version, since the IDE may use a wrapper different from a globally installed Gradle.
 
 ```bash
 ./gradlew --version
@@ -150,11 +150,11 @@ Toolchain chọn JDK phù hợp cho các tác vụ Java được hỗ trợ; `op
 ./gradlew test
 ```
 
-Trên Windows dùng `.\gradlew.bat`. Nếu không có JDK 24 tại máy và dự án chưa cấu hình nguồn tải toolchain, Gradle có thể báo không tìm được toolchain. Cài JDK 24 và cho Gradle phát hiện hoặc cấu hình cơ chế cấp phát JDK mà dự án đang sử dụng. JVM chạy **Gradle Daemon** không nhất thiết cùng phiên bản với JDK toolchain dùng để biên dịch.
+On Windows use `.\gradlew.bat`. If JDK 24 is not installed locally and no toolchain download repository is configured, Gradle may report it cannot find a matching toolchain. Install JDK 24 so Gradle can detect it, or configure whichever JDK provisioning mechanism the project uses. The JVM running the **Gradle Daemon** does not have to match the JDK toolchain used for compilation.
 
-## 5. Bài kiểm tra xuyên suốt từ IDE đến runtime
+## 5. End-to-End Verification from IDE to Runtime
 
-Tạo file `Java24Check.java` dưới source root của ứng dụng Java (hoặc tại thư mục trống để chạy bằng terminal):
+Create `Java24Check.java` under your Java application's source root (or in an empty directory to run from the terminal):
 
 ```java
 import java.util.stream.Gatherers;
@@ -174,9 +174,9 @@ public class Java24Check {
 }
 ```
 
-**Vì sao dùng ví dụ này?** `Stream.gather(...)` và `Gatherers.windowFixed(...)` trở thành **API chuẩn ở Java 24** (JEP 485). Đây là bài kiểm tra thực tế để phát hiện compiler hoặc thư viện chuẩn bị trỏ nhầm sang Java 23 trở xuống; không cần `--enable-preview`.
+**Why use this example?** `Stream.gather(...)` and `Gatherers.windowFixed(...)` became **standard APIs in Java 24** (JEP 485). This is a practical test to catch cases where the compiler or standard library inadvertently points to Java 23 or older; `--enable-preview` is not needed.
 
-Nếu chạy trực tiếp bằng JDK 24 tại terminal:
+If running directly with JDK 24 in a terminal:
 
 ```bash
 javac --release 24 Java24Check.java
@@ -184,7 +184,7 @@ java Java24Check
 javap -verbose Java24Check
 ```
 
-Khi chạy bằng Run/Debug trong IDE, kết quả chính cần đối chiếu:
+When running via Run/Debug in the IDE, the key output to verify is:
 
 ```text
 java.version = 24...
@@ -193,47 +193,47 @@ runtime.feature = 24
 windows = [[1, 2], [3, 4], [5]]
 ```
 
-Trong đầu ra `javap -verbose`, file class được biên dịch bằng `--release 24` có dòng `major version: 68`. Đường dẫn `java.home` và số `runtime.feature` xác nhận JVM **đang chạy**; major version xác nhận **định dạng bytecode đích**, không chứng minh chương trình nhất thiết đang được chạy bằng JDK 24.
+In `javap -verbose` output, a class file compiled with `--release 24` shows `major version: 68`. The `java.home` path and `runtime.feature` value confirm the **running JVM**; the major version confirms the **target bytecode format**, not that the program is necessarily executing on JDK 24.
 
-### Khi bài học chủ động dùng preview của Java 24
+### When a Lesson Intentionally Uses a Java 24 Preview Feature
 
-Một số tính năng tại thời điểm **JDK 24** vẫn ở chế độ preview, trong khi Stream Gatherers và Class-File API đã chính thức. Với mã sử dụng **preview của chính JDK 24**, chọn language level hỗ trợ preview trong IDE và bật đồng thời compiler/runtime:
+Some features in **JDK 24** remained in preview, whereas Stream Gatherers and the Class-File API became final. For code using a **JDK 24 preview feature**, select the preview-enabled language level in the IDE and pass the flags to both compiler and runtime:
 
 ```bash
 javac --enable-preview --release 24 PreviewExample.java
 java --enable-preview PreviewExample
 ```
 
-Với dự án Maven/Gradle, cấu hình tham số tương ứng cho **compiler lẫn tác vụ chạy/test** trong build file; chỉ bật VM option ở Run Configuration không làm compiler chấp nhận preview. Tính năng preview có thể đổi API/ngữ nghĩa giữa các bản JDK; không áp dụng cú pháp hay tham số từ bài hướng dẫn dành riêng cho JDK 25/26/27 vào bài biên dịch bằng JDK 24.
+In Maven/Gradle projects, add the corresponding arguments to **both the compiler and run/test tasks** in the build file; adding a VM option only to a Run Configuration will not make the compiler accept preview syntax. Preview features can change API or semantics between JDK releases; do not apply syntax or flags from guides written specifically for JDK 25/26/27 to code compiled with JDK 24.
 
-## 6. Chẩn đoán lỗi thường gặp
+## 6. Diagnosing Common Errors
 
-| Biểu hiện | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `error: release version 24 not supported` | `javac` dùng để build quá cũ, hoặc IDE/build tool chọn nhầm compiler | Kiểm tra `javac -version`, Maven/Gradle toolchain và JDK compiler mà IDE gọi; chọn JDK có hỗ trợ `--release 24`. |
-| `UnsupportedClassVersionError` có **class file version 68.0** | JVM chạy ứng dụng cũ hơn Java 24 | Kiểm tra **Run Configuration → JRE**, JVM của task test hoặc runtime container; chuyển sang runtime phù hợp. |
-| `cannot find symbol` ở `Gatherers` hoặc `Stream.gather` | Classpath/JDK API đang ở Java 23 trở xuống, hoặc compile release thấp hơn 24 | Xác thực Project/Module SDK, toolchain, `--release 24` rồi đồng bộ dự án. |
-| Terminal hiển thị Java 24 nhưng Run trong IDE vẫn chạy Java khác | Terminal `PATH`/`JAVA_HOME` độc lập với Run Configuration | In `java.version` và `java.home` trong chương trình, chỉnh JRE của chính cấu hình Run. |
-| Gradle báo không tìm được Java 24 toolchain | Chưa cài JDK 24, chưa được Gradle phát hiện hoặc chưa cấu hình cấp phát toolchain | Kiểm tra `./gradlew -q javaToolchains`, đường dẫn JDK và cài đặt toolchain; sau đó sync lại. |
-| Gradle không hoạt động với Java 24 | Gradle Wrapper quá cũ hoặc JVM chạy Gradle không tương thích với phiên bản wrapper | Kiểm tra `./gradlew --version` và ma trận tương thích chính thức; cập nhật wrapper theo chính sách dự án. |
-| Mã preview báo preview disabled / không chạy | Thiếu `--enable-preview` ở compiler hoặc JVM | Cấp flag ở đúng tác vụ compile và run/test, đồng bộ preview language level. |
-| IDE hiển thị Java 24 nhưng CI cho kết quả khác | File build/CI không khóa toolchain hoặc release | Khai báo trong `pom.xml`/`build.gradle(.kts)` và thiết lập JDK tương ứng trong môi trường CI. |
+| `error: release version 24 not supported` | `javac` used by the build is too old, or the IDE/build tool chose the wrong compiler | Check `javac -version`, Maven/Gradle toolchain, and the compiler JDK invoked by the IDE; choose a JDK supporting `--release 24`. |
+| `UnsupportedClassVersionError` with **class file version 68.0** | The JVM running the app is older than Java 24 | Check **Run Configuration → JRE**, test task JVM, or container runtime; switch to an appropriate runtime. |
+| `cannot find symbol` on `Gatherers` or `Stream.gather` | Classpath/JDK API is Java 23 or lower, or compile release is below 24 | Verify Project/Module SDK, toolchain, and `--release 24`, then re-sync the project. |
+| Terminal shows Java 24, but Run in IDE still uses another Java | Terminal `PATH`/`JAVA_HOME` is independent of the Run Configuration | Print `java.version` and `java.home` in the program, and update the JRE on that specific Run Configuration. |
+| Gradle reports Java 24 toolchain not found | JDK 24 not installed, not discovered by Gradle, or provisioning not configured | Run `./gradlew -q javaToolchains`, check JDK path and toolchain settings, then re-sync. |
+| Gradle does not work with Java 24 | Gradle Wrapper is too old or the JVM running Gradle is incompatible with the wrapper version | Check `./gradlew --version` and the official compatibility matrix; update the wrapper per project policy. |
+| Preview code reports preview disabled / fails to run | Missing `--enable-preview` on the compiler or JVM | Add the flag to both compile and run/test tasks, and align the preview language level. |
+| IDE shows Java 24, but CI produces a different result | Build file or CI does not lock toolchain or release | Declare settings in `pom.xml`/`build.gradle(.kts)` and configure the matching JDK in the CI environment. |
 
-## 7. Checklist hoàn thành
+## 7. Completion Checklist
 
-- [ ] Đã cài và xác thực được **JDK 24** (`java` và `javac`); hiểu giới hạn hỗ trợ bảo mật của bản non-LTS.
-- [ ] **Project SDK / Module SDK** chọn đúng JDK cho bài học.
-- [ ] **Language level** phù hợp Java 24; chỉ bật preview khi thực sự cần.
-- [ ] Maven/Gradle có **release/toolchain** được khai báo trong cấu hình dự án; IDE đã đồng bộ lại.
-- [ ] **Run/Debug JRE** trỏ đúng runtime, xác thực bằng `java.version` và `java.home`.
-- [ ] Chương trình `Java24Check` in ra `runtime.feature = 24` và tập cửa sổ từ Stream Gatherers; bytecode đích có major version **68**.
-- [ ] Khi chuyển sang JDK được hỗ trợ lâu dài, đánh giá lại tính năng theo **trạng thái chuẩn hóa của phiên bản đích** và chạy lại build/test.
+- [ ] **JDK 24** (`java` and `javac`) is installed and verified; non-LTS security support limits are understood.
+- [ ] **Project SDK / Module SDK** selects the right JDK for the lesson.
+- [ ] **Language level** matches Java 24; preview is enabled only when actually needed.
+- [ ] Maven/Gradle declares **release/toolchain** in the project configuration; IDE has been re-synced.
+- [ ] **Run/Debug JRE** points to the right runtime, verified via `java.version` and `java.home`.
+- [ ] `Java24Check` prints `runtime.feature = 24` and the Stream Gatherers windows; target bytecode has major version **68**.
+- [ ] When moving to a long-term supported JDK, re-evaluate features according to the **target version's standardization status** and re-run builds/tests.
 
-## Tài liệu tham chiếu
+## References
 
-- [Oracle — Java SE 24 Archive Downloads](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html) và [Java SE Support Roadmap](https://www.oracle.com/technetwork/java/javase/documentation/eol-135779.html): thời điểm hỗ trợ, tải bản Java 24 lưu trữ.
-- [JetBrains — Which JDK is IntelliJ IDEA using for your project?](https://support.jetbrains.com/hc/en-us/articles/40252201177618-Which-JDK-is-IntelliJ-IDEA-using-for-your-project): project/module SDK, language level, compiler và Run/Debug JRE (cập nhật 10/2026).
-- [Microsoft — Managing Java Projects in VS Code](https://code.visualstudio.com/docs/java/java-project): `Java: Configure Java Runtime` và `java.configuration.runtimes`.
-- [Apache Maven — Setting the `--release` of the Java Compiler](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html) và [Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains).
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) và [Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html).
-- [Oracle — Stream Gatherers (Java 24)](https://docs.oracle.com/en/java/javase/24/core/stream-gatherers.html), [`javac` command (Java 24)](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) và [ClassFile API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): API chuẩn, tùy chọn compiler và class-file version.
+- [Oracle — Java SE 24 Archive Downloads](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html) and [Java SE Support Roadmap](https://www.oracle.com/technetwork/java/javase/documentation/eol-135779.html): support timelines and downloading archived Java 24 builds.
+- [JetBrains — Which JDK is IntelliJ IDEA using for your project?](https://support.jetbrains.com/hc/en-us/articles/40252201177618-Which-JDK-is-IntelliJ-IDEA-using-for-your-project): project/module SDK, language level, compiler, and Run/Debug JRE (updated October 2026).
+- [Microsoft — Managing Java Projects in VS Code](https://code.visualstudio.com/docs/java/java-project): `Java: Configure Java Runtime` and `java.configuration.runtimes`.
+- [Apache Maven — Setting the `--release` of the Java Compiler](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-release.html) and [Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains).
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) and [Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html).
+- [Oracle — Stream Gatherers (Java 24)](https://docs.oracle.com/en/java/javase/24/core/stream-gatherers.html), [`javac` command (Java 24)](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html), and [ClassFile API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): standard APIs, compiler options, and class-file version.

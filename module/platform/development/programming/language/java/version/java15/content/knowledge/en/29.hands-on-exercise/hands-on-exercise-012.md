@@ -1,73 +1,73 @@
-# Bài tổng hợp trên JDK được hỗ trợ với các năng lực Java 15 còn áp dụng
+# Capstone Exercise on a Supported JDK Using Still-Applicable Java 15 Capabilities
 
-## 1. Đề bài thực hành và phạm vi phiên bản
+## 1. Exercise Prompt and Version Scope
 
-Bạn được giao xây dựng một tiện ích Java nhận nội dung sự kiện triển khai, chuẩn hóa văn bản, tạo báo cáo nhiều dòng, chuyển báo cáo qua một bộ định dạng được nạp động, sau đó **ký số bằng Ed25519**. Bộ kiểm thử phải chứng minh báo cáo có nội dung chính xác, hidden class được định nghĩa đúng cơ chế, chữ ký hợp lệ và mọi thay đổi sau khi ký đều bị phát hiện.
+You are tasked with building a Java utility that receives deployment-event text, normalizes it, generates a multi-line report, passes the report through a dynamically loaded formatter, and then **signs it digitally with Ed25519**. The test suite must prove that the report has exact content, the hidden class is defined properly, the signature validates, and any post-signing tampering is detected.
 
-Bài tập sử dụng các tính năng **trở thành chính thức trong Java 15 và vẫn được hỗ trợ**:
+The exercise uses features **finalized in Java 15 that remain supported**:
 
-| Năng lực | Nền tảng | Vai trò trong bài |
+| Capability | Foundation | Role in Exercise |
 | --- | --- | --- |
-| **Text blocks** — JEP 378 | Ngôn ngữ Java, chính thức từ JDK 15 | Viết mẫu báo cáo nhiều dòng, dễ đọc, không cần ghép nhiều literal |
-| `String.formatted()` | `java.lang.String`, từ Java 15 | Thay các tham số `%s` trong text block bằng dữ liệu |
-| `String.stripIndent()` | `java.lang.String`, từ Java 15 | Chuẩn hóa lề một đoạn văn bản runtime |
-| `String.translateEscapes()` | `java.lang.String`, từ Java 15 | Diễn giải escape sequence hợp lệ trong chuỗi runtime |
-| **Hidden classes** — JEP 371 | `MethodHandles.Lookup.defineHiddenClass`, từ Java 15 | Định nghĩa lớp trợ giúp bằng bytecode cùng package của lookup, gọi qua `MethodHandle` |
-| **EdDSA / Ed25519** — JEP 339 | Java Cryptography Architecture, từ Java 15 | Ký và xác minh **đúng bytes** của báo cáo |
-| `record` | Chính thức từ Java 16 | Dùng kiểu trả về gọn, bất biến cho kết quả hidden class; là cú pháp hiện hành trên JDK 17+ |
+| **Text blocks** — JEP 378 | Java language, standard since JDK 15 | Write readable multi-line report templates without concatenating literals |
+| `String.formatted()` | `java.lang.String`, since Java 15 | Substitute `%s` arguments into a text block |
+| `String.stripIndent()` | `java.lang.String`, since Java 15 | Normalize margins of runtime text |
+| `String.translateEscapes()` | `java.lang.String`, since Java 15 | Interpret valid escape sequences in runtime strings |
+| **Hidden classes** — JEP 371 | `MethodHandles.Lookup.defineHiddenClass`, since Java 15 | Define a helper class from bytecode in the lookup's package and invoke via `MethodHandle` |
+| **EdDSA / Ed25519** — JEP 339 | Java Cryptography Architecture, since Java 15 | Sign and verify **exact bytes** of the report |
+| `record` | Standard since Java 16 | Compact immutable return type for hidden-class output; standard syntax on JDK 17+ |
 
-**Yêu cầu JDK:** Dùng **JDK 17 trở lên** để biên dịch/chạy mã trong bài; chương trình biên dịch bằng `javac --release 17` và không cần bật `--enable-preview`. Java 15 là mốc lịch sử ra mắt các API chính được luyện tập, không phải phiên bản runtime cần cố định ở sản phẩm hiện nay. `record` được dùng vì đã là tính năng ổn định trên JDK mục tiêu của bài.
+**JDK requirement:** Use **JDK 17 or later** to compile and run the code; the program compiles with `javac --release 17` and needs no `--enable-preview`. Java 15 is the historical release milestone of the core APIs practiced here, not a runtime version to pin in modern production. `record` is used because it is stable on the exercise's target JDK.
 
-Một số hướng đi từng xuất hiện dưới dạng *preview* ở Java 15 sau đó đã trở thành tính năng chính thức trong những bản JDK mới hơn, ví dụ records (Java 16), pattern matching cho `instanceof` (Java 16) và sealed classes (Java 17). Khi viết ứng dụng mới trên JDK 17+, hãy sử dụng cú pháp chính thức theo target JDK; bài này không phụ thuộc bản preview, API incubator hay hành vi đã bị loại bỏ.
+Several directions previewed in Java 15 later became permanent features in newer JDKs, such as records (Java 16), pattern matching for `instanceof` (Java 16), and sealed classes (Java 17). When writing new applications on JDK 17+, use standard syntax for your target JDK; this exercise depends on no preview features, incubator APIs, or removed behavior.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Dùng text block cùng `formatted()` để tạo một báo cáo có nội dung và thứ tự dòng được kiểm thử chính xác.
-- Nhận dữ liệu chứa escape `\n` ở dạng **hai ký tự** trong `String`, dịch thành LF thực khi cần; xử lý lỗi escape sai.
-- Dùng `stripIndent()` để bỏ lề chung nhưng vẫn giữ thụt lề tương đối.
-- Nạp bytecode trợ giúp từ tài nguyên `.class`, tạo **hidden class** bằng một lookup có đầy đủ đặc quyền ở đúng package, gọi phương thức bằng `MethodHandle`.
-- Ký báo cáo bằng cặp khóa Ed25519 vừa sinh; xác minh bằng public key; thay đổi payload hoặc đổi public key phải cho kết quả `false`.
-- Chạy từ thư mục chứa các class được biên dịch **và** từ JAR thật. Cả hai cách đều phải in ra `PASS 11 checks`.
+- Use a text block with `formatted()` to build a report whose content and line order are verified exactly.
+- Accept input containing `\n` as **two literal characters** in a `String`, decode it into an actual LF when needed, and handle invalid-escape errors.
+- Use `stripIndent()` to remove common margins while preserving relative indentation.
+- Load helper bytecode from a `.class` resource, create a **hidden class** via a full-privilege lookup in the matching package, and invoke its method via `MethodHandle`.
+- Sign the report with a freshly generated Ed25519 key pair; verify with the public key; mutating the payload or switching public keys must yield `false`.
+- Run both from the compiled classes directory **and** from a real JAR. Both must print `PASS 11 checks`.
 
-## 2. Thiết kế luồng xử lý
+## 2. Processing Flow Design
 
 ```text
-Input text được kiểm soát trong ví dụ
+Controlled input text in the example
        |
        +-- "    alpha\n      beta"  -- stripIndent() --> "alpha\n  beta"
        |
        +-- "ready\\nnext"          -- translateEscapes() --> "ready\nnext"
        |
        v
-Text block cố định + formatted(...)  --> báo cáo dạng String
+Fixed text block + formatted(...)  --> String report
        |
        v
-CapstoneDemo đọc HiddenRenderer.class
+CapstoneDemo reads HiddenRenderer.class
        |
        v
-Lookup.defineHiddenClass(...) --> MethodHandle gọi render(String)
+Lookup.defineHiddenClass(...) --> MethodHandle invokes render(String)
        |
        v
-Báo cáo đã bọc BEGIN/END, encode UTF-8
+Report wrapped in BEGIN/END, UTF-8 encoded
        |
-       +--> Ed25519 ký bằng PrivateKey
+       +--> Ed25519 sign with PrivateKey
        |
-       +--> Ed25519 verify bằng PublicKey: true
+       +--> Ed25519 verify with PublicKey: true
        |
-       +--> Thêm "!" sau khi ký rồi verify: false
+       +--> Append "!" after signing then verify: false
        |
-       +--> Verify với public key khác: false
+       +--> Verify with another public key: false
 ```
 
-Trong ví dụ, chuỗi đầu vào được viết ngay trong mã để test có thể tái lập. Khi áp dụng cho HTTP/file/database, **validate dữ liệu tại ranh giới đầu vào**: kiểu, độ dài, giá trị cho phép, encoding, giới hạn số dòng và quyền truy cập. `stripIndent()` không tự xác minh schema; `translateEscapes()` không phải trình parser JSON.
+In the example, input strings are embedded in code so tests stay reproducible. When applying to HTTP/files/databases, **validate data at input boundaries**: type, length, allowed values, encoding, line-count limits, and access permissions. `stripIndent()` does not validate schemas; `translateEscapes()` is not a JSON parser.
 
-**Đối tượng cần ký:** ký bytes của **bản báo cáo cuối cùng sau tất cả bước format**, không ký dữ liệu ban đầu rồi tiếp tục biến đổi. Nếu hai bên ký/xác minh dùng các bytes khác nhau dù chỉ khác LF/CRLF hoặc một space, việc verify sẽ thất bại. Ở đây dùng `StandardCharsets.UTF_8` và cố định trình tự tạo báo cáo.
+**What gets signed:** sign the bytes of **the final report after all formatting steps**, not raw initial inputs before further transformation. If signer and verifier hash/sign bytes differing by even an LF/CRLF or a single space, verification fails. Here we fix `StandardCharsets.UTF_8` and a deterministic report-construction pipeline.
 
-## 3. Chuẩn bị dự án Java chỉ dùng JDK
+## 3. Setting Up a JDK-Only Java Project
 
-Không cần Maven, Gradle, JSON library hay database. Chỉ cần `java`, `javac` và `jar` từ JDK 17+.
+No Maven, Gradle, JSON library, or database is required—only `java`, `javac`, and `jar` from JDK 17+.
 
-Cấu trúc thư mục:
+Directory layout:
 
 ```text
 java15-capstone/
@@ -75,12 +75,12 @@ java15-capstone/
 │   └── lab/
 │       ├── CapstoneDemo.java
 │       └── HiddenRenderer.java
-└── out/                   # được tạo bởi javac sau khi biên dịch
+└── out/                   # created by javac upon compilation
 ```
 
-Hai file Java **cùng package `lab`**. Điều này rất quan trọng: bytecode đưa vào `Lookup.defineHiddenClass` phải có tên lớp nằm trong cùng package với lookup class; phương thức trợ giúp có thể được gọi thông qua lookup do API trả về. Khi đóng JAR, phải giữ cả `CapstoneDemo.class` và `HiddenRenderer.class`.
+Both Java files share **package `lab`**. This is critical: bytecode passed to `Lookup.defineHiddenClass` must define a class in the same package as the lookup class, and the helper method can then be accessed through the returned lookup. When packaging a JAR, include both `CapstoneDemo.class` and `HiddenRenderer.class`.
 
-### 3.1. Bộ định dạng đầu vào: `src/lab/HiddenRenderer.java`
+### 3.1. Input Formatter: `src/lab/HiddenRenderer.java`
 
 ```java
 package lab;
@@ -92,11 +92,11 @@ final class HiddenRenderer {
 }
 ```
 
-Đây là class thường được `javac` biên dịch để tạo bytecode mẫu `HiddenRenderer.class`. Khi đọc lại bytecode đó và gọi `defineHiddenClass`, JVM định nghĩa **một lớp khác** mang định danh hidden riêng. Việc có file `HiddenRenderer.class` thông thường trong JAR **không làm cho chính file class đã nạp thông thường trở thành hidden class**. Trong framework sản xuất, bytecode có thể được sinh động thay vì lấy từ class đã biên dịch sẵn; ví dụ này tập trung vào API và ranh giới quyền truy cập.
+This is a normal class compiled by `javac` to produce template bytecode `HiddenRenderer.class`. Reading those bytes and calling `defineHiddenClass` causes the JVM to define **a separate class** with hidden identity. Having the regular `HiddenRenderer.class` file in the JAR **does not turn the normally loaded class itself into a hidden class**. In production frameworks, bytecode can be generated dynamically instead of loaded from a pre-compiled class; this example focuses on the API and access boundaries.
 
-Lớp trợ giúp cố ý không có `public`, và phương thức `render` là package-private. Chương trình chính sẽ không gọi trực tiếp `new HiddenRenderer()`; nó gọi phương thức của hidden class qua `MethodHandle`.
+The helper class is intentionally non-`public`, and `render` is package-private. The main program never calls `new HiddenRenderer()` directly; it invokes the hidden class's method via a `MethodHandle`.
 
-### 3.2. Chương trình chính và bộ kiểm thử: `src/lab/CapstoneDemo.java`
+### 3.2. Main Program and Test Suite: `src/lab/CapstoneDemo.java`
 
 ```java
 package lab;
@@ -219,71 +219,71 @@ public final class CapstoneDemo {
 }
 ```
 
-**Vì sao `main` khai báo `throws Throwable`?** `MethodHandle.invokeExact` được thiết kế có thể ném `Throwable`. Cách viết này thuận tiện cho bài thực hành độc lập; trong ứng dụng sản xuất, hãy xử lý/ánh xạ lỗi tại biên giới của component phù hợp.
+**Why does `main` declare `throws Throwable`?** `MethodHandle.invokeExact` is specified to throw `Throwable`. That is convenient for a standalone exercise; in production, handle or map exceptions at an appropriate component boundary.
 
-**Vì sao dùng `record HiddenResult`?** Để đóng gói hai giá trị `Class<?>` và chuỗi kết quả thành một đối tượng bất biến, giảm việc dùng mutable holder. Đây là cú pháp chính thức từ Java 16, nên toàn bộ mẫu biên dịch với `--release 17`; không cần tính năng preview của Java 15.
+**Why use `record HiddenResult`?** To bundle the `Class<?>` and rendered string into a single immutable value without mutable holders. Since `record` is standard syntax as of Java 16, the entire sample compiles under `--release 17` with no Java 15 preview flags.
 
-## 4. Biên dịch, chạy từ class directory và từ JAR
+## 4. Compiling and Running from a Class Directory and a JAR
 
-Từ thư mục gốc `java15-capstone`, chạy:
+From the `java15-capstone` root directory, run:
 
 ```bash
 javac --release 17 -d out src/lab/CapstoneDemo.java src/lab/HiddenRenderer.java
 java -cp out lab.CapstoneDemo
 ```
 
-Stdout **chính xác**:
+**Exact stdout:**
 
 ```text
 PASS 11 checks
 ```
 
-Tiếp tục đóng JAR cùng hai class và chạy từ JAR:
+Next, package both classes into a JAR and run from the JAR:
 
 ```bash
 jar --create --file capstone.jar -C out .
 java -cp capstone.jar lab.CapstoneDemo
 ```
 
-Stdout cũng là:
+Stdout is likewise:
 
 ```text
 PASS 11 checks
 ```
 
-Lệnh `jar` dùng classpath JAR bình thường, không yêu cầu `module-info.java`. Đây là lựa chọn có chủ đích để học API độc lập với cấu hình module. Nếu đưa vào **named module** thực tế, `Lookup.defineHiddenClass` vẫn yêu cầu full-privilege lookup trong đúng runtime package/module; ngoài ra cần thiết kế `requires`/`exports`/`opens` khi qua ranh giới module.
+The `jar` command creates a standard classpath JAR without requiring `module-info.java`. That is intentional so you can focus on the APIs independently of module configuration. In a **named module**, `Lookup.defineHiddenClass` still requires a full-privilege lookup in the matching runtime package/module, plus appropriate `requires`/`exports`/`opens` across module boundaries.
 
-Mẫu trên đã được kiểm chứng trên **JDK 24**, biên dịch bằng `--release 17`, sau đó chạy cả từ thư mục class lẫn JAR. `--release 17` giới hạn cú pháp và API theo Java 17 khi biên dịch; tuy vậy, chạy thật trên phiên bản JDK thấp nhất được dự án hỗ trợ vẫn là bước bắt buộc trong CI nếu bạn cam kết tương thích đa runtime.
+The sample above was verified on **JDK 24**, compiled with `--release 17`, and executed from both the class directory and the JAR. `--release 17` restricts compile-time APIs and bytecode to Java 17; nevertheless, testing directly on the lowest JDK version supported by your project remains mandatory in CI when committing to multi-runtime compatibility.
 
-### Tự quan sát nội dung JAR
+### Inspecting JAR Contents Yourself
 
 ```bash
 jar --list --file capstone.jar
 ```
 
-Danh sách phải có ít nhất `lab/CapstoneDemo.class`, `lab/CapstoneDemo$HiddenResult.class` và `lab/HiddenRenderer.class`, cùng metadata JAR. Nếu quá trình đóng gói, shading hoặc minimization loại `HiddenRenderer.class`, chương trình sẽ báo `IOException` với thông điệp `HiddenRenderer.class was not packaged`. Không nên xử lý bằng cách lấy bytecode từ thư mục source ở runtime.
+The listing must include at least `lab/CapstoneDemo.class`, `lab/CapstoneDemo$HiddenResult.class`, and `lab/HiddenRenderer.class`, alongside JAR metadata. If packaging, shading, or minimization strips `HiddenRenderer.class`, the program throws `IOException` with `HiddenRenderer.class was not packaged`. Never work around this by reading bytecode from a source directory at runtime.
 
-## 5. Phân tích 11 kiểm tra
+## 5. Analyzing the 11 Checks
 
-| Kiểm tra | Kỳ vọng | Kiến thức được xác nhận |
+| Check | Expectation | Concept Verified |
 | --- | --- | --- |
-| 1. `stripIndent()` | `"alpha\n  beta"` | Bỏ chung bốn dấu cách đầu dòng, giữ lại hai dấu cách tương đối |
-| 2. `translateEscapes()` | `"ready\nnext"` | Dữ liệu `\\n` gồm dấu backslash + chữ n được chuyển thành LF thực |
-| 3. Text block và `formatted()` | Chuỗi 3 dòng kết thúc bằng LF | Text block tự xử lý lề compiler; `%s` nhận đúng tham số |
-| 4. Hidden class | `hidden.type().isHidden() == true` | Bytecode đã được định nghĩa như hidden class mới |
-| 5. Nội dung do hidden class render | `"BEGIN\n" + payload + "END\n"` | `MethodHandle` gọi đúng phương thức và tham số |
-| 6. Không nạp hidden class theo binary name | `ClassNotFoundException` khi `Class.forName(hiddenName)` | Hidden class không là class thông thường có thể tìm lại theo tên |
-| 7. Kích thước chữ ký | 64 bytes | Ed25519 tạo chữ ký có kích thước xác định |
-| 8. Kiểm tra chữ ký nguyên bản | `true` | Public key của cặp đã ký xác minh đúng bytes |
-| 9. Sửa payload sau ký | `false` | Kiểm tra toàn vẹn thông điệp |
-| 10. Đổi sang public key khác | `false` | Chữ ký không được xác minh bởi khóa không tương ứng |
-| 11. Escape sai `\\q` | `IllegalArgumentException` | `translateEscapes()` phát hiện grammar không hợp lệ |
+| 1. `stripIndent()` | `"alpha\n  beta"` | Strips common four leading spaces while keeping two relative spaces |
+| 2. `translateEscapes()` | `"ready\nnext"` | Literal `\\n` (backslash + `n`) becomes an actual LF |
+| 3. Text block and `formatted()` | 3-line string ending in LF | Compiler strips incidental margin; `%s` substitutes arguments |
+| 4. Hidden class | `hidden.type().isHidden() == true` | Bytecode was defined as a new hidden class |
+| 5. Content rendered by hidden class | `"BEGIN\n" + payload + "END\n"` | `MethodHandle` invokes target method and passes argument |
+| 6. Cannot load hidden class by binary name | `ClassNotFoundException` on `Class.forName(hiddenName)` | Hidden class is not an ordinary class discoverable by name |
+| 7. Signature length | 64 bytes | Ed25519 emits a deterministic-length signature |
+| 8. Original signature check | `true` | Matching key pair's public key verifies exact bytes |
+| 9. Post-signing payload modification | `false` | Message integrity protection |
+| 10. Different public key | `false` | Signature fails against unrelated key |
+| 11. Invalid escape `\\q` | `IllegalArgumentException` | `translateEscapes()` catches invalid escape grammar |
 
-Chương trình dùng phương thức `check` tự tạo, nên các kiểm tra thực hiện dù không bật Java assertions. Khi một kiểm tra sai, nó ném `AssertionError` và tiến trình kết thúc khác thành công; chỉ khi toàn bộ mười một kiểm tra qua mới in dòng `PASS 11 checks`. Các khóa sinh ngẫu nhiên mỗi lần chạy nhưng stdout vẫn xác định vì chỉ in **kết quả boolean**, không in bytes của khóa hoặc chữ ký.
+The program uses a custom `check` helper so checks always execute even when Java assertions (`-ea`) are disabled. On failure, it throws `AssertionError` and exits non-zero; only when all eleven checks pass does it print `PASS 11 checks`. Although keys are generated randomly per run, stdout remains deterministic because only **boolean results** are printed, not raw key or signature bytes.
 
-### 5.1. Text blocks, whitespace và input khác nhau
+### 5.1. Text Blocks, Whitespace, and Different Inputs
 
-Text block là **literal được compiler xử lý**. Khi dùng:
+A text block is a **compiler-processed literal**:
 
 ```java
 String fixed = """
@@ -293,30 +293,30 @@ String fixed = """
         """;
 ```
 
-String `fixed` chứa ba dòng và một LF cuối. Lề phục vụ bố cục source đã được compiler loại bỏ. `formatted` là một cách gọi `String.format(this, args)`, nên nếu input chứa `%` được truyền như **argument** cho `%s`, nội dung đó không được đọc lại như format string mới.
+`fixed` contains three lines and a trailing LF. Formatting indentation from source layout is stripped by the compiler. `formatted` delegates to `String.format(this, args)`, so any `%` inside an **argument** passed to `%s` is not re-interpreted as a new format specifier.
 
-`stripIndent` lại xử lý một **String runtime**. Trong ví dụ `"    alpha\n      beta"` không có LF ở cuối, nên lề chung được bỏ và hai dấu cách dư trước `beta` được giữ. Nếu thay input bằng `"    alpha\n      beta\n"` thì **dòng cuối rỗng** ảnh hưởng đến min-indent; không được suy luận rằng kết quả sẽ giống trường hợp không có LF cuối.
+`stripIndent` operates on a **runtime String**. In `"    alpha\n      beta"` there is no trailing LF, so common indentation is stripped and the two extra spaces before `beta` remain. Changing the input to `"    alpha\n      beta\n"` introduces an **empty trailing line** that affects minimum indentation; do not assume the output matches the non-trailing-LF case.
 
-`translateEscapes` chỉ diễn giải những escape mà Java String API hỗ trợ; `"ready\\nnext"` trong source đại diện cho một `String` thực có dấu `\` rồi chữ `n`, không phải LF từ đầu. `"\\q"` là một escape *trong dữ liệu runtime* không hợp lệ và bị từ chối. API này không phải JSON decoder và không diễn giải `\uXXXX` ở runtime như JSON parser; nếu nguồn là JSON phải dùng thư viện JSON phù hợp.
+`translateEscapes` interprets only escapes supported by Java's String API; `"ready\\nnext"` in source denotes an actual `String` with `\` followed by `n`, not an initial LF. `"\\q"` is an invalid escape *in runtime data* and gets rejected. This API is not a JSON decoder and does not translate `\uXXXX` at runtime like a JSON parser; for JSON sources, use a JSON library.
 
-### 5.2. Hidden classes và ranh giới `Lookup`
+### 5.2. Hidden Classes and `Lookup` Boundaries
 
-Đây là phần dễ dùng sai khi chuyển từ ví dụ sang thư viện hoặc framework:
+This area is easy to misuse when moving from exercises into libraries or frameworks:
 
-- `MethodHandles.lookup()` có ngữ cảnh của class đang **gọi** phương thức đó. Trong `CapstoneDemo`, lookup thuộc `lab.CapstoneDemo`, cùng package với class mẫu `lab.HiddenRenderer`.
-- `defineHiddenClass(classBytes, true)` đòi hỏi lookup có **full privilege access**, bytecode hợp lệ và tên package phù hợp. `true` yêu cầu khởi tạo hidden class khi định nghĩa.
-- API trả một `Lookup` mới; `lookupClass()` chỉ tới hidden class. Có thể dùng lookup này để tìm `render(String)`, sau đó gọi qua `MethodHandle.invokeExact`.
-- Hidden class có danh tính `Class<?>` riêng và có thể kiểm tra bằng `isHidden()`, nhưng **không thể tìm lại qua `Class.forName` bằng tên do `getName()` trả về**.
-- Hidden classes phục vụ các trường hợp code generation/framework. Chúng **không tự động trở thành sandbox bảo mật** và không thay thế xác minh bytecode đầu vào. Mẫu dùng bytecode **được build cùng ứng dụng**; tránh truyền bytes từ nguồn không tin cậy vào một lookup đặc quyền.
-- Với named modules, `opens` một package cho module khác có thể cho phép private lookup qua điều kiện phù hợp, nhưng lookup được trả sau thao tác **cross-module `privateLookupIn`** không giữ mode `MODULE` và không đủ để `defineHiddenClass`. Đặt factory tạo hidden class vào module/package sở hữu bytecode.
+- `MethodHandles.lookup()` carries the context of the **calling** class. In `CapstoneDemo`, the lookup belongs to `lab.CapstoneDemo`, in the same package as `lab.HiddenRenderer`.
+- `defineHiddenClass(classBytes, true)` requires a **full-privilege lookup**, valid bytecode, and a matching package name. `true` initializes the hidden class upon definition.
+- The API returns a new `Lookup` whose `lookupClass()` refers to the hidden class. Use that lookup to find `render(String)` and invoke via `MethodHandle.invokeExact`.
+- A hidden class has its own `Class<?>` identity and reports `isHidden() == true`, yet **cannot be retrieved via `Class.forName` using `getName()`**.
+- Hidden classes serve code-generation and framework scenarios. They are **not a security sandbox** and do not replace input bytecode verification. The sample uses bytecode **built with the application**; avoid feeding untrusted bytes into a privileged lookup.
+- With named modules, `opens` on a package can permit private lookups under matching conditions, yet a lookup returned by **cross-module `privateLookupIn`** drops `MODULE` access and cannot call `defineHiddenClass`. Place the hidden-class factory inside the module/package that owns the bytecode.
 
-Nếu chỉ cần định dạng chuỗi cố định trong ứng dụng nghiệp vụ, gọi một method hoặc lambda bình thường sẽ đơn giản hơn. Hidden class là bài thực hành về năng lực của runtime và boundary; chỉ dùng trong sản phẩm khi có lý do rõ như tạo implementation động, runtime framework, hoặc hệ thống sinh mã.
+If you only need fixed string formatting in business code, a regular method or lambda is simpler. Hidden classes exist to demonstrate runtime capabilities and boundaries; use them in production only when justified by dynamic implementation generation, runtime frameworks, or code-generation systems.
 
-### 5.3. Ed25519 ký dữ liệu sau xử lý
+### 5.3. Signing Processed Data with Ed25519
 
-`KeyPairGenerator.getInstance("Ed25519")` tạo cặp khóa. `Signature.getInstance("Ed25519")` thực thi hai vai trò khác nhau tùy được khởi tạo với private/public key.
+`KeyPairGenerator.getInstance("Ed25519")` generates key pairs. `Signature.getInstance("Ed25519")` performs two distinct roles depending on initialization with a private or public key.
 
-**Ký:**
+**Signing:**
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
@@ -325,7 +325,7 @@ signer.update(payloadUtf8);
 byte[] signature = signer.sign();
 ```
 
-**Xác minh:**
+**Verification:**
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -334,42 +334,42 @@ verifier.update(payloadUtf8);
 boolean valid = verifier.verify(signature);
 ```
 
-Đây là **hai đoạn code minh họa**, dùng các biến đã được khai báo trong ngữ cảnh; chương trình đầy đủ nằm ở mục 3. Chữ ký giúp xác minh rằng thông điệp không bị thay đổi và được tạo bằng private key tương ứng với public key tin cậy. Nó **không mã hóa nội dung** và không che giấu báo cáo.
+These are **two illustrative snippets** referencing variables already declared in context; the complete program is in Section 3. Digital signatures verify that a message was not altered and was created using the private key paired with a trusted public key. They **do not encrypt content** or conceal the report.
 
-Trong ứng dụng thật:
+In real applications:
 
-- Không sinh cặp khóa tạm **cho mỗi lần cần xác minh lâu dài** như demo. Quản lý vòng đời khóa, phát hành public key qua kênh tin cậy, lưu private key an toàn (keystore/KMS/HSM theo môi trường) và xác định kế hoạch quay vòng/thu hồi.
-- Thiết kế **canonical representation** của thông điệp trước khi ký: UTF-8, line endings, thứ tự field, timezone, JSON canonicalization nếu có. Cùng dữ liệu logic nhưng bytes khác sẽ không xác minh được.
-- Không ghi private key vào log, fixture, CI artifact hoặc repository; không gửi nó cùng báo cáo đã ký.
-- Với giao thức có nhiều loại thông điệp, đưa domain/version/loại payload vào cấu trúc đã ký để tránh tái sử dụng chữ ký ngoài ngữ cảnh dự kiến.
-- Chỉ dùng provider/thuật toán được môi trường triển khai hỗ trợ và chính sách bảo mật chấp thuận; không tự triển khai thuật toán mật mã.
+- Never generate ephemeral key pairs **for long-lived verification** as in the demo. Manage key lifecycles, distribute public keys over trusted channels, safeguard private keys (keystore/KMS/HSM per environment), and plan rotation and revocation.
+- Define a **canonical representation** before signing: UTF-8, line endings, field ordering, time zones, and JSON canonicalization if applicable. Logically identical data with different bytes will fail verification.
+- Never write private keys into logs, fixtures, CI artifacts, or repositories, and never transmit them alongside signed reports.
+- In multi-message protocols, bind domain/version/payload type into the signed structure to prevent cross-context signature reuse.
+- Use only providers and algorithms supported by your deployment environment and approved by security policy; never implement custom cryptography.
 
-## 6. Kiểm thử dữ liệu biên và đường thất bại
+## 6. Boundary and Failure-Path Testing
 
-Bộ 11 kiểm tra là tiêu chí tối thiểu cho luồng chính. Khi dùng bài này làm nền tảng cho mã production, bổ sung các nhóm sau.
+The 11 checks cover the baseline happy and negative paths. When using this exercise as a foundation for production code, add tests for these groups:
 
-| Nhóm | Đầu vào hoặc thao tác | Kỳ vọng/test cần bổ sung |
+| Group | Input or Operation | Expected / Tests to Add |
 | --- | --- | --- |
-| Văn bản rỗng | `""`, toàn space, LF đầu/cuối | Quy tắc lề và dòng cuối phải rõ; validator từ chối nếu nghiệp vụ yêu cầu nội dung |
-| CR/LF | `\r`, `\n`, `\r\n` trộn nhau | Kiểm tra LF sau `stripIndent` và bytes UTF-8 cuối cùng trước khi ký |
-| Tab | Dòng bắt đầu bằng `\t` | Mỗi tab là một ký tự whitespace, không tự mở thành 4/8 space |
-| Unicode | Ký tự tiếng Việt, emoji, NBSP | So sánh chính xác giá trị; xác định cách đếm độ dài và chuẩn Unicode |
-| Escape hợp lệ | `\\t`, `\\s`, `\\\\`, octal | Xác nhận output theo grammar của `translateEscapes` |
-| Escape sai | `\\q`, dấu `\` ở cuối, `\\8` | `IllegalArgumentException`; lỗi được biến thành phản hồi có kiểm soát |
-| Thiếu resource | Loại `HiddenRenderer.class` khỏi JAR | `IOException` có thông điệp rõ; kiểm tra quy trình đóng gói |
-| Bytecode khác package | Cung cấp class bytes của package khác lookup | Định nghĩa bị từ chối; không dùng lookup để vượt ranh giới package |
-| Lookup thiếu quyền | Dùng `MethodHandles.publicLookup()` để định nghĩa hidden class | `IllegalAccessException` hoặc lỗi quyền thích hợp |
-| Dữ liệu sau ký bị thay đổi | Đổi ký tự, thêm LF hoặc space | Verify trả `false` |
-| Sai public key | Key của người không tương ứng | Verify trả `false` |
-| Bytecode/algorithm không được hỗ trợ | Runtime hoặc provider thiếu năng lực | Báo lỗi cấu hình rõ, không tự fallback sang thuật toán không chấp thuận |
+| Empty text | `""`, all spaces, leading/trailing LF | Margin and trailing-line rules must be clear; validator rejects if business requires content |
+| CR/LF | Mixed `\r`, `\n`, `\r\n` | Verify LF after `stripIndent` and final UTF-8 bytes before signing |
+| Tabs | Lines starting with `\t` | Each tab counts as one whitespace character, not expanded to 4/8 spaces |
+| Unicode | Vietnamese diacritics, emoji, NBSP | Exact value comparison; define length counting and Unicode normalization |
+| Valid escapes | `\\t`, `\\s`, `\\\\`, octal | Verify output matches `translateEscapes` grammar |
+| Invalid escapes | `\\q`, trailing `\`, `\\8` | `IllegalArgumentException`; mapped to controlled error responses |
+| Missing resource | Strip `HiddenRenderer.class` from JAR | Clear `IOException`; verify packaging pipeline |
+| Cross-package bytecode | Class bytes from a different package than lookup | Definition rejected; never use lookup to cross package boundaries |
+| Unprivileged lookup | Use `MethodHandles.publicLookup()` to define hidden class | `IllegalAccessException` or appropriate access failure |
+| Post-signing mutation | Alter character, append LF or space | Verify returns `false` |
+| Wrong public key | Key from unrelated party | Verify returns `false` |
+| Unsupported bytecode/algorithm | Runtime or provider lacks support | Clear configuration error; never fall back to unapproved algorithms |
 
-**Lưu ý về chữ ký:** thay đổi một ký tự Unicode có thể làm thay đổi nhiều byte UTF-8; verify so sánh chữ ký với bytes thực, không với “văn bản nhìn gần giống nhau”. Khi cần ký dữ liệu trao đổi giữa hệ thống, thống nhất canonicalization và xác minh byte-for-byte.
+**Signature note:** changing one Unicode character can alter multiple UTF-8 bytes; verification checks exact bytes, not "visually similar text". When signing cross-system payloads, enforce canonicalization and verify byte-for-byte.
 
-**Lưu ý về negative test:** hãy so sánh đúng **loại lỗi** và hợp đồng, tránh gắn chặt với toàn bộ thông điệp ngoại lệ nội bộ của JVM vì câu chữ có thể khác giữa các bản JDK. Một thao tác sai được xử lý là “test PASS” chỉ khi lỗi là điều **được mong đợi và đã kiểm chứng**.
+**Negative-test note:** assert the **exception type** and contract rather than coupling to exact JVM internal message strings, which vary across JDK releases. An expected error counts as "test PASS" only when the failure was **intentional and verified**.
 
-### 6.1. Áp dụng JUnit Jupiter khi đưa vào dự án thật
+### 6.1. Applying JUnit Jupiter in Real Projects
 
-Chương trình `CapstoneDemo` dùng `check` để tự chạy không phụ thuộc framework. Trong dự án có JUnit Jupiter, chia các case thành các test độc lập dùng `@Test` và `assertEquals`/`assertTrue`/`assertFalse`/`assertThrows`. Ví dụ sau là **test fragment yêu cầu JUnit Jupiter và code ứng dụng phù hợp**, không phải một chương trình `javac` độc lập:
+`CapstoneDemo` uses `check` to run framework-free. In a JUnit Jupiter project, split scenarios into independent `@Test` methods using `assertEquals`/`assertTrue`/`assertFalse`/`assertThrows`. The following is a **test fragment requiring JUnit Jupiter and corresponding application code**, not a standalone `javac` file:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -396,77 +396,77 @@ class StringContractsTest {
 }
 ```
 
-Với phần chữ ký, có thể thêm test verify với public key khác, payload bị thêm ký tự, và byte array bị đổi một vị trí. Với phần hidden class, kiểm tra `isHidden()` và output của `MethodHandle` trong test tích hợp có chứa resource bytecode thực. Tách unit test string khỏi integration test package, vì lỗi resource bị loại khi đóng JAR có thể không xuất hiện khi test trực tiếp từ thư mục class.
+For signatures, add tests verifying against another public key, an appended character, and a single-byte flip. For hidden classes, verify `isHidden()` and `MethodHandle` output in an integration test against the actual bytecode resource. Separate unit tests for strings from packaging integration tests, because JAR resource stripping may not surface when running directly from a class directory.
 
-## 7. Kiểm tra khi nâng cấp JDK và phát hành sản phẩm
+## 7. Checks for JDK Upgrades and Production Releases
 
-Mục tiêu của bài không dừng ở “chạy được trên JDK cài trong IDE”. Hãy kiểm tra môi trường build, runtime và artifact.
+The goal goes beyond "works on the JDK in my IDE". Verify build, runtime, and packaged artifacts.
 
-### 7.1. Phân biệt JDK biên dịch và JDK chạy
+### 7.1. Distinguishing Compile JDK vs. Runtime JDK
 
-- `java -version` cho biết JVM đang chạy; `javac -version` cho biết compiler. Kiểm tra cả hai trước khi kết luận lỗi do source.
-- `javac --release 17` kiểm soát mức API và bytecode tương thích Java 17; **không chứng minh** chương trình đã được chạy kiểm thử trên mọi JDK 17+.
-- Nếu dự án yêu cầu JDK 21 hoặc 25 để chạy, chọn `--release` phù hợp với cam kết tương thích và biên dịch/test trên các bản JDK mục tiêu. Không dùng API chỉ có trên bản JDK mới hơn mức `--release` đã chọn.
-- Chạy ít nhất bộ kiểm thử trên **JDK tối thiểu được hỗ trợ** và JDK triển khai. Đặc biệt với code động, Reflection, crypto provider, module path và packaging, lỗi có thể chỉ lộ ra ở môi trường runtime.
+- `java -version` shows the runtime JVM; `javac -version` shows the compiler. Check both before blaming source code.
+- `javac --release 17` enforces Java 17 API and bytecode compatibility, but **does not prove** the program has been tested on every JDK 17+.
+- If your project targets JDK 21 or 25 at runtime, pick `--release` matching your compatibility target and compile/test on target JDKs. Never use APIs newer than your chosen `--release`.
+- Run the test suite on at least the **minimum supported JDK** and the deployment JDK. Especially with dynamic code, reflection, crypto providers, module paths, and packaging, bugs often appear only at runtime.
 
-### 7.2. Đóng gói class và resource
+### 7.2. Packaging Classes and Resources
 
-`CapstoneDemo.class.getResourceAsStream("HiddenRenderer.class")` tìm resource cùng package `lab`. Khi build ra JAR, class trợ giúp phải tồn tại trong `lab/`. Với plugin minimization/shading, có thể bị loại khi công cụ không thấy call trực tiếp tới `HiddenRenderer`. Hãy cấu hình packaging để giữ resource này và test **JAR cuối cùng** như ở mục 4.
+`CapstoneDemo.class.getResourceAsStream("HiddenRenderer.class")` looks up the resource in package `lab`. Inside the built JAR, the helper class must exist under `lab/`. Minimization or shading plugins may strip it when they detect no direct calls to `HiddenRenderer`. Configure packaging to retain this resource and test the **final JAR** as in Section 4.
 
-Các thao tác kiểm tra thực tế:
+Practical verification commands:
 
 ```bash
 jar --list --file capstone.jar
 java -cp capstone.jar lab.CapstoneDemo
 ```
 
-Trong ứng dụng named-module, còn phải kiểm tra `module-info.class`, đường dẫn module, quyền đọc module và package. Không mở mọi package bằng `--add-opens` để che lỗi thiết kế lâu dài; cân nhắc đặt factory vào module chủ sở hữu package.
+In named-module applications, also check `module-info.class`, module path, readability, and package access. Avoid opening all packages with `--add-opens` as a permanent workaround for design issues; place the factory inside the module that owns the package.
 
-### 7.3. Vị trí của Garbage Collectors Java 15 trong hệ thống hiện hành
+### 7.3. Role of Java 15 Garbage Collectors in Modern Systems
 
-Ngoài những API trong ví dụ, Java 15 còn đánh dấu **ZGC** (JEP 377) và **Shenandoah** (JEP 379) ở trạng thái sẵn sàng sử dụng trong production. Chúng là những lựa chọn GC vẫn liên quan khi tối ưu latency, nhưng **không cần đổi GC** để chạy chương trình capstone này. Trên JDK hiện đại, việc có hỗ trợ một collector cụ thể có thể phụ thuộc bản phát hành/vendor, hệ điều hành, cấu hình và thay đổi của bản JDK; cần đối chiếu tài liệu runtime và đo thực tế bằng workload, metrics, GC logs trước khi chọn. Không suy luận rằng GC hiệu quả hơn với mọi ứng dụng chỉ vì nó nhắm đến low latency.
+Beyond the APIs in this exercise, Java 15 also promoted **ZGC** (JEP 377) and **Shenandoah** (JEP 379) to production status. Both remain relevant when optimizing latency, though **no GC change is needed** to run this capstone program. On modern JDKs, support for a given collector depends on distribution/vendor, OS, configuration, and JDK release changes; consult runtime documentation and measure workloads, metrics, and GC logs before selecting one. Never assume a collector is universally faster simply because it targets low latency.
 
-Trong bài này, bộ kiểm thử không dựa vào collector, thread scheduling, locale, clock hay random key bytes cụ thể. Nhờ đó `PASS 11 checks` là kết quả xác định dù một cặp khóa Ed25519 mới được sinh ra ở mỗi lần chạy.
+In this exercise, the test suite does not depend on collector choice, thread scheduling, locale, wall clock, or specific random key bytes. Hence `PASS 11 checks` is deterministic even though a fresh Ed25519 key pair is generated on every run.
 
-## 8. Lỗi thường gặp khi làm bài tổng hợp
+## 8. Common Mistakes in the Capstone Exercise
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chép text block rồi gọi thêm `stripIndent` mà không kiểm tra LF cuối | Dời lề khác kỳ vọng hoặc vô tình thay đổi thông điệp trước khi ký | So sánh exact string và bytes trước bước ký |
-| Nhầm `"ready\\nnext"` với `"ready\nnext"` | Test thực tế đang dùng đầu vào khác dự định | Viết test so sánh LF thực và escape raw riêng |
-| Xem `translateEscapes` như bộ parser JSON | `\\uXXXX` hoặc grammar JSON không xử lý như mong muốn | Dùng JSON parser cho JSON; chỉ gọi API theo hợp đồng dữ liệu |
-| Tạo lookup bằng `publicLookup()` hoặc di chuyển factory qua module khác | Không đủ quyền định nghĩa hidden class | Tạo full-privilege lookup trong module/package sở hữu bytecode |
-| Chỉ giữ `CapstoneDemo.class` trong JAR | Không tìm được `HiddenRenderer.class` tại runtime | Test artifact JAR thật và giữ resource trợ giúp |
-| Coi hidden class là lớp có thể gọi theo tên `Class.forName` | Không tìm thấy tên hidden class | Giữ tham chiếu `Class<?>`/`MethodHandle` do API trả về |
-| Đưa bytecode từ đầu vào không tin cậy vào lookup đặc quyền | Mở đường cho logic không được kiểm soát chạy trong package/module | Chỉ dùng bytecode đã xác minh và giữ factory trong vùng tin cậy |
-| Ký văn bản trước rồi thay đổi newline/space hoặc encoding | Chữ ký không khớp với bản cuối | Chuẩn hóa trước, ký bytes cuối, giữ representation nhất quán |
-| Coi Ed25519 là mã hóa nội dung | Báo cáo vẫn đọc được bởi người nhận bytes | Dùng encryption riêng nếu cần bí mật; chữ ký phục vụ xác thực/toàn vẹn |
-| Chỉ test chữ ký hợp lệ | Không chứng minh việc phát hiện sửa đổi | Thêm negative test đổi payload và public key |
-| Lưu private key trong source hoặc log | Tăng nguy cơ lộ khóa | Dùng keystore/KMS và quản lý quyền/chính sách vòng đời |
-| Dùng `--enable-preview` không cần thiết trên JDK 17+ | Phát sinh phụ thuộc không có ích và sai định hướng ổn định | Biên dịch với `--release` và API đã chính thức |
-| Chỉ chạy file `.class` khi phát triển | Bỏ sót lỗi đóng gói resource của hidden class | Chạy từ JAR thực tế trên runtime mục tiêu |
+| Copying a text block and calling `stripIndent` without checking trailing LF | Shifts margins unexpectedly or alters message before signing | Assert exact string and bytes prior to signing |
+| Confusing `"ready\\nnext"` with `"ready\nnext"` | Test silently exercises a different input than intended | Write separate tests for real LF vs. raw escape input |
+| Treating `translateEscapes` as a JSON parser | `\\uXXXX` or JSON grammar fails expectations | Use a JSON parser for JSON; match API to data contract |
+| Using `publicLookup()` or moving factory to another module | Insufficient privileges to define hidden class | Create a full-privilege lookup in the module/package owning the bytecode |
+| Packaging only `CapstoneDemo.class` into the JAR | `HiddenRenderer.class` missing at runtime | Test the actual JAR artifact and preserve helper resources |
+| Treating a hidden class as loadable via `Class.forName` | Cannot locate hidden class name | Retain the `Class<?>`/`MethodHandle` returned by the API |
+| Passing untrusted input bytecode to a privileged lookup | Allows unverified logic to run inside package/module | Accept only verified bytecode and keep factory within trusted boundary |
+| Signing text first then changing newlines, spaces, or encoding | Signature fails against final bytes | Normalize first, sign final bytes, keep canonical representation |
+| Assuming Ed25519 encrypts content | Anyone receiving bytes can still read the report | Add separate encryption if confidentiality is needed; signatures prove integrity/origin |
+| Testing only valid signatures | Fails to prove tampering detection | Add negative tests mutating payload and public key |
+| Storing private keys in source or logs | Exposes signing capability | Use keystore/KMS and enforce key lifecycle policies |
+| Passing unnecessary `--enable-preview` on JDK 17+ | Adds pointless dependency and undermines stability | Compile with `--release` and finalized APIs |
+| Testing only `.class` directories during development | Misses missing-resource errors in JAR packaging | Run tests against the actual JAR on the target runtime |
 
-## 9. Bài tập mở rộng để tự đánh giá
+## 9. Extension Exercises for Self-Assessment
 
-Các bài tập này phát triển trực tiếp từ chương trình đã chạy:
+These extensions build directly on the working program:
 
-1. **Thêm dữ liệu thực tế:** Cho phương thức tạo báo cáo nhận `event` và `detail` từ tham số, kiểm tra `null`, chuỗi rỗng và độ dài tối đa trước khi format. Giữ template text block cố định và không cho input trở thành format string.
-2. **Thêm ma trận whitespace:** Kiểm thử CRLF, tab, dòng trắng cuối, dấu cách cuối dòng, ký tự tiếng Việt và NBSP. Ghi `expected` bằng mã Java cố định để nhìn được chính xác LF và space.
-3. **Thay một byte:** Sau khi ký, clone `byte[]` và đổi một vị trí, xác minh chữ ký thất bại; xác minh lại bytes nguyên bản phải đúng. Không cần log signature hoặc private key.
-4. **Kiểm tra jar thiếu helper:** Tạo một artifact test không chứa `lab/HiddenRenderer.class`, chạy và kiểm tra ngoại lệ thiếu resource. Sau đó trở lại artifact chuẩn và xác minh đủ 11 checks.
-5. **Áp dụng named module:** Chuyển mã sang một module sở hữu cả hai class, chạy trên `--module-path`, dùng lookup được tạo trong module đó. Phân biệt rõ việc export API `public` cho client và đặc quyền nội bộ cần để tạo hidden class.
-6. **Bổ sung test theo JDK mục tiêu:** Chạy cùng mã nguồn trên bản JDK thấp nhất dự án cam kết và bản dùng khi triển khai. Ghi nhận version, lệnh build, stdout, lỗi môi trường và kết quả chạy JAR.
-7. **Thiết kế key management:** Thay khóa tạo tạm bằng cặp khóa lưu/quản lý an toàn theo chính sách tổ chức; public key phải được phân phối đáng tin cậy. Kiểm tra cơ chế xác định key ID/version và chống nhầm ngữ cảnh chữ ký.
+1. **Accept real parameters:** parameterize report generation with `event` and `detail`, validating against `null`, empty strings, and max lengths before formatting. Keep the text-block template fixed and never let user input act as a format string.
+2. **Add a whitespace matrix:** test CRLF, tabs, trailing blank lines, trailing spaces, Vietnamese diacritics, and NBSP. Write `expected` using explicit Java string literals so LF and spaces are clearly visible.
+3. **Flip one byte:** after signing, clone `byte[]` and flip one byte, confirming verification fails; re-verify the original bytes to confirm it passes. Do not log signatures or private keys.
+4. **Test missing helper in JAR:** build a test JAR omitting `lab/HiddenRenderer.class`, run it, and verify the missing-resource exception. Then restore the proper JAR and verify all 11 checks pass.
+5. **Apply named modules:** move the code into a module owning both classes, run on `--module-path`, and obtain the lookup inside that module. Distinguish `public` API exports for clients from internal privileges needed to define hidden classes.
+6. **Test across target JDKs:** run the same source on both the project's minimum supported JDK and deployment JDK. Record versions, build commands, stdout, environmental issues, and JAR execution results.
+7. **Design key management:** replace ephemeral keys with keys stored/managed under organizational policy, distributing public keys reliably. Add key ID/version resolution and cross-context signature protection.
 
-Gợi ý tiêu chí tự chấm: chương trình cần bảo toàn đúng văn bản và UTF-8 bytes; định nghĩa hidden class thành công với lookup hợp lệ; chữ ký nguyên vẹn được xác minh; chữ ký cho dữ liệu đã sửa và public key sai bị từ chối; artifact JAR chạy độc lập; không cần preview feature hoặc thư viện ngoài; báo lỗi rõ ở các nhánh thất bại.
+Suggested self-grading criteria: preserves exact text and UTF-8 bytes; defines hidden class cleanly with a valid lookup; verifies intact signatures; rejects tampered data and wrong public keys; packaged JAR runs standalone; uses zero preview features or external libraries; reports clear errors on failure branches.
 
-## 10. Tham khảo chính thức
+## 10. Official References
 
-- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks chính thức từ Java 15 và quy tắc whitespace.
-- [Javadoc `String`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `formatted()`, `stripIndent()`, `translateEscapes()` và exception contracts.
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): mục đích và đặc tính của hidden classes.
-- [Javadoc `MethodHandles.Lookup`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, quyền lookup và giới hạn theo module.
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519 được đưa vào JDK 15.
-- [Javadoc `Signature`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): quy trình `initSign`/`update`/`sign` và `initVerify`/`verify`.
-- [JEP 377 — ZGC (Production)](https://openjdk.org/jeps/377), [JEP 379 — Shenandoah (Production)](https://openjdk.org/jeps/379): các thay đổi GC của Java 15 vẫn có ý nghĩa khi chọn runtime trên JDK hiện đại.
-- [Java Compiler — `javac`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): tùy chọn `--release` và khả năng tương thích biên dịch.
+- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks finalized in Java 15 and whitespace rules.
+- [Javadoc `String`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `formatted()`, `stripIndent()`, `translateEscapes()`, and exception contracts.
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): purpose and properties of hidden classes.
+- [Javadoc `MethodHandles.Lookup`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, lookup privileges, and module boundaries.
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519 introduced in JDK 15.
+- [Javadoc `Signature`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): `initSign`/`update`/`sign` and `initVerify`/`verify` workflows.
+- [JEP 377 — ZGC (Production)](https://openjdk.org/jeps/377), [JEP 379 — Shenandoah (Production)](https://openjdk.org/jeps/379): Java 15 GC milestones still relevant when choosing modern runtimes.
+- [Java Compiler — `javac`, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` option and compilation compatibility.

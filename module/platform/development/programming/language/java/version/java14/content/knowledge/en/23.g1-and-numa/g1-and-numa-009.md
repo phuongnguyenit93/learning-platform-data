@@ -1,30 +1,30 @@
-# Giới hạn tối ưu G1 và NUMA khi phần cứng hoặc kiểu tải không phù hợp
+# Limits of G1 and NUMA Optimization When Hardware or Workload Patterns Are Unsuitable
 
-> **Module Java 14 — G1 và NUMA.** JEP 345 (*NUMA-Aware Memory Allocation for G1*) bổ sung khả năng cân nhắc vị trí NUMA khi G1 cấp phát bộ nhớ ở Java 14. Cơ chế này tiếp tục liên quan trong HotSpot/JDK hiện đại, nhưng **không phải công tắc “bật là nhanh hơn”**. Nếu máy chỉ có một NUMA node hữu dụng, heap nhỏ, thread di chuyển liên tục, bộ nhớ chia sẻ chéo node hoặc nghẽn nằm ở CPU/I/O, lợi ích có thể bằng không, thậm chí hiệu năng có thể kém hơn. Bài chỉ dùng kiến thức hiện còn áp dụng, với lệnh JVM được mô tả trong JDK 25 và mã Java 17+; không dùng cờ GC logging đã lỗi thời.
+> **Module Java 14 — G1 and NUMA.** JEP 345 (*NUMA-Aware Memory Allocation for G1*) added NUMA-location awareness when G1 allocates memory in Java 14. This mechanism remains relevant in modern HotSpot/JDK releases, yet **it is not a "turn on to make faster" switch**. If the machine has only one usable NUMA node, a small heap, constantly migrating threads, cross-node shared memory, or bottlenecks in CPU/I/O, the benefit may be zero, or performance may even degrade. This lesson uses only currently applicable knowledge, with JVM commands documented in JDK 25 and Java 17+ code; it does not use obsolete GC logging flags.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích NUMA, local/remote memory, node distance, heap region và mối liên hệ với **G1 Garbage Collector**.
-2. Hiểu JEP 345 nhằm cải thiện cấp phát **Eden** và **Survivor** theo NUMA locality, không đảm bảo toàn bộ object graph luôn local.
-3. Phân biệt **điều kiện phần cứng không thuận lợi** và **kiểu tải ứng dụng không nhạy NUMA**.
-4. Nêu vì sao CPU-bound, I/O-bound, heap nhỏ, off-heap memory, sharing mạnh hoặc thread migration dễ làm NUMA tuning kém hiệu quả.
-5. Kiểm tra CPU/memory nodes mà **tiến trình Java thật sự được phép sử dụng**, không chỉ topology vật lý host.
-6. Dùng những option JVM hiện hành: `-XX:+UseG1GC`, `-XX:+UseNUMA`, `-XX:-UseNUMA`, `-XX:+PrintFlagsFinal` và unified logging `-Xlog`.
-7. Đo A/B bằng cùng JDK, same workload, same heap, cùng CPU affinity và cùng logging; đọc throughput, p95/p99 latency, GC pause, memory placement và độ phân tán.
-8. Viết ví dụ Java 17 chạy độc lập, biết đâu là stdout xác định và đâu là số đo không cố định.
-9. Quyết định khi nào nên **giữ mặc định**, lúc nào mới ưu tiên tối ưu NUMA và cách rollback khi không có lợi.
+1. Explain NUMA, local/remote memory, node distance, heap regions, and their relationship to the **G1 Garbage Collector**.
+2. Understand that JEP 345 aims to improve **Eden** and **Survivor** allocation with NUMA locality, without guaranteeing the entire object graph is always local.
+3. Distinguish **unfavorable hardware conditions** from **workload patterns insensitive to NUMA**.
+4. Explain why CPU-bound, I/O-bound, small heaps, off-heap memory, heavy sharing, or thread migration make NUMA tuning ineffective.
+5. Check the CPUs/memory nodes that the **Java process is actually permitted to use**, not just host physical topology.
+6. Use current JVM options: `-XX:+UseG1GC`, `-XX:+UseNUMA`, `-XX:-UseNUMA`, `-XX:+PrintFlagsFinal`, and unified logging `-Xlog`.
+7. Run A/B measurements using the same JDK, same workload, same heap, same CPU affinity, and same logging; interpret throughput, p95/p99 latency, GC pauses, memory placement, and variance.
+8. Write standalone Java 17 examples, knowing which stdout is deterministic and which measurements are non-fixed.
+9. Decide when to **keep defaults**, when to prioritize NUMA optimization, and how to roll back when there is no benefit.
 
-## 2. NUMA giải quyết vấn đề gì?
+## 2. What Problem Does NUMA Solve?
 
-**NUMA (Non-Uniform Memory Access)** có nghĩa chi phí truy cập RAM thay đổi theo quan hệ giữa CPU và node chứa trang nhớ. Trên một số server nhiều socket/NUMA nodes:
+**NUMA (Non-Uniform Memory Access)** means RAM access cost varies according to the relationship between the CPU and the node holding the memory page. On some multi-socket/multi-NUMA-node servers:
 
-- Thread chạy trên CPU của node 0 thường truy cập RAM local của node 0 với latency thấp hơn.
-- Nếu thread đọc/ghi trang nhớ thuộc node 1, truy cập có thể qua interconnect, sử dụng băng thông liên node và tốn thêm thời gian.
-- Thực tế phụ thuộc CPU, DRAM, cache, topology, scheduler và chính sách OS. Không có một tỉ lệ chậm cố định cho mọi máy.
+- A thread running on a CPU of node 0 typically accesses local RAM on node 0 with lower latency.
+- If a thread reads/writes a memory page belonging to node 1, access may cross the interconnect, consuming inter-node bandwidth and taking extra time.
+- Real behavior depends on CPU, DRAM, caches, topology, scheduler, and OS policies. There is no fixed slowdown ratio for all machines.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
 NUMA node 0                    NUMA node 1
@@ -38,185 +38,185 @@ NUMA node 0                    NUMA node 1
               Remote access cost
 ~~~
 
-**Đây chỉ là sơ đồ**, không phải cấu trúc bắt buộc của mọi máy có nhiều CPU. Trên một máy chỉ có một NUMA node hữu dụng, không có mục tiêu “giảm remote access sang node khác” trong phạm vi process.
+**This is only a diagram**, not a mandatory layout for every multi-CPU machine. On a machine with only one usable NUMA node, there is no goal of "reducing remote accesses to another node" within the process.
 
-### Các thuật ngữ cần phân biệt
+### Terms to Distinguish
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| NUMA node | Nhóm tài nguyên CPU và memory có quan hệ truy cập gần nhau. |
-| Local memory | Trang nhớ ở node gần CPU đang thực thi thread. |
-| Remote memory | Trang nhớ ở node khác, có thể tốn latency/bandwidth hơn. |
-| CPU affinity | Danh sách CPU mà thread/process được phép chạy. |
-| Memory policy | Những memory nodes được phép hoặc ưu tiên cấp phát page. |
-| Node distance | Chỉ báo chi phí tương đối giữa các node do OS cung cấp. |
-| UMA | Mô hình truy cập bộ nhớ tương đối đồng đều; giảm khả năng hưởng lợi từ NUMA placement. |
-| Java heap | Vùng object memory do GC quản lý; **không phải toàn bộ RSS** của process. |
-| G1 region | Đơn vị heap G1 quản lý, có thể được dùng làm Eden, Survivor hay Old. |
-| Working set | Phần dữ liệu thực sự được truy cập thường xuyên khi ứng dụng chạy. |
+| NUMA node | A group of CPU and memory resources with close access affinity. |
+| Local memory | Memory pages on the node near the CPU executing the thread. |
+| Remote memory | Memory pages on another node, potentially costing more latency/bandwidth. |
+| CPU affinity | The list of CPUs on which a thread/process is permitted to run. |
+| Memory policy | Which memory nodes are allowed or preferred for page allocation. |
+| Node distance | A relative cost indicator between nodes provided by the OS. |
+| UMA | Uniform Memory Access model; reduces potential gains from NUMA placement. |
+| Java heap | Object memory area managed by GC; **not the entire RSS** of the process. |
+| G1 region | A heap unit managed by G1, which may be used as Eden, Survivor, or Old. |
+| Working set | The portion of data actually accessed frequently while the application runs. |
 
-**Nhiều CPU cores không đồng nghĩa nhiều NUMA nodes**. Một VM hoặc container có thể nhìn thấy số CPU lớn nhưng memory policy chỉ cho phép một node. Quyết định cần dựa trên topology tiến trình nhìn thấy, không suy đoán từ nhãn CPU.
+**Many CPU cores do not mean many NUMA nodes.** A VM or container may see a large CPU count while its memory policy allows only one node. Decisions must be based on the topology visible to the process, not guessed from CPU labels.
 
-## 3. G1 NUMA-aware thực sự thay đổi gì?
+## 3. What Does G1 NUMA-Aware Actually Change?
 
-G1 chia heap thành các **regions**; object mới thường được cấp phát ở **Eden**, object sống qua young collection được copy sang Survivor hoặc promote vào Old generation. G1 kết hợp hoạt động parallel/concurrent với các pause có mục tiêu, nhưng không phải real-time collector và không bảo đảm mọi pause đều dưới một ngưỡng.
+G1 divides the heap into **regions**; new objects are typically allocated in **Eden**, and objects surviving a young collection are copied to Survivor or promoted into the Old generation. G1 combines parallel/concurrent operations with targeted pauses, but it is not a real-time collector and does not guarantee every pause stays below a threshold.
 
-**JEP 345**, xuất hiện ở Java 14, tập trung vào **locality của cấp phát G1**:
+**JEP 345**, introduced in Java 14, focuses on **locality of G1 allocations**:
 
-- Mutator thread cấp phát object mới có thể được ưu tiên sử dụng Eden region gắn với NUMA node gần thread đó.
-- Trong young evacuation, GC workers có thể cấp phát Survivor regions cân nhắc NUMA node để giảm chi phí memory remote.
-- G1/OS vẫn phải đáp ứng memory availability, heap balancing, garbage collection, region selection và các mục tiêu khác.
-- Khi cần, allocator có thể lấy region không ở node ưu tiên; tính gần CPU là **ưu tiên**, không phải một ràng buộc tuyệt đối.
+- A mutator thread allocating new objects can prefer an Eden region attached to the NUMA node near that thread.
+- During young evacuation, GC workers can allocate Survivor regions considering the NUMA node to reduce remote memory costs.
+- G1/OS must still satisfy memory availability, heap balancing, garbage collection, region selection, and other goals.
+- When necessary, the allocator can take a region not on the preferred node; proximity to the CPU is a **preference**, not an absolute constraint.
 
-Ví dụ luồng dữ liệu:
+Data flow example:
 
 ~~~text
-Worker trên CPU node 0
+Worker on CPU node 0
        |
        v
-Tạo object -> Eden ưu tiên locality node 0
+Create object -> Eden prefers node 0 locality
        |
        v
 Young GC -> Survivor/Old regions
        |
        v
-Thread khác trên node 1 dùng cùng object
+Another thread on node 1 uses the same object
        |
        v
-Vẫn có thể phát sinh remote memory access
+Remote memory accesses can still occur
 ~~~
 
-**Đừng suy diễn quá mức:** cải tiến gốc chủ yếu hướng tới đường cấp phát **young generation**. Nó không tuyên bố toàn bộ Old generation, every cache line, native allocations hoặc đồ thị object được tự động đặt đúng nơi tất cả thread truy cập. Theo mô tả của người triển khai JEP 345, G1 Old region allocation trong phiên bản đầu không được điều khiển bởi NUMA node như Eden/Survivor. Các JDK có thể cải tiến implementation về sau, nhưng **không có bảo đảm mọi object trở nên local**.
+**Do not over-extrapolate:** the original enhancement primarily targets the **young generation** allocation path. It does not claim the entire Old generation, every cache line, native allocations, or object graphs are automatically placed near every accessing thread. As described by JEP 345's implementer, G1 Old region allocation in the initial release is not governed by NUMA node the way Eden/Survivor are. Later JDKs may evolve the implementation, yet **there is no guarantee every object becomes local**.
 
-## 4. Phần cứng không phù hợp: dấu hiệu cần kiểm tra trước
+## 4. Unsuitable Hardware: Signs to Check First
 
-### 4.1. Chỉ một NUMA node usable
+### 4.1. Only One Usable NUMA Node
 
-Một máy nhỏ, laptop, cloud VM hoặc container bị ràng buộc một node không có cross-node memory path đáng kể để cải thiện. Trên hệ thống này:
+A small machine, laptop, cloud VM, or single-node-bound container has no significant cross-node memory path to improve. On such systems:
 
-- `-XX:+UseNUMA` có thể không tạo hiệu quả hoặc bị giới hạn bởi nền tảng.
-- Chênh lệch một vài phần trăm khi chạy một lượt rất có thể là benchmark noise.
-- Cần ưu tiên GC, thuật toán, allocation reduction hoặc I/O nếu chúng là bottleneck.
+- `-XX:+UseNUMA` may produce no effect or be limited by the platform.
+- A few percent difference in a single run is very likely benchmark noise.
+- Prioritize GC, algorithms, allocation reduction, or I/O if they are the bottleneck.
 
-Không cần cố cấu hình NUMA để đạt một “tối ưu” không có cơ sở phần cứng.
+Do not force NUMA configuration to chase an "optimization" lacking hardware basis.
 
-### 4.2. Server nhiều node nhưng JVM bị giới hạn vào một node
+### 4.2. Multi-Node Server Where the JVM Is Restricted to One Node
 
-Ví dụ server 4 nodes, song container chỉ được cấp CPUs thuộc node 2 và memory policy `cpuset.mems.effective=2`. Host có bốn nodes **không đồng nghĩa Java process có thể phân phối bộ nhớ sang cả bốn**.
+For example, a 4-node server where a container is only granted CPUs on node 2 and memory policy `cpuset.mems.effective=2`. A host having four nodes **does not mean the Java process can distribute memory across all four**.
 
-**Quy tắc:** kiểm tra cả *host topology* lẫn CPU/memory nodes **được phép** của process. Container/cgroup, hypervisor, `numactl` và scheduler có thể giới hạn mạnh phạm vi thực tế.
+**Rule:** check both *host topology* and the CPU/memory nodes **permitted** for the process. Containers/cgroups, hypervisors, `numactl`, and schedulers can sharply narrow the effective scope.
 
-### 4.3. Heap và working set nhỏ hơn nhiều so với memory của một node
+### 4.3. Heap and Working Set Much Smaller Than One Node's Memory
 
-Giả sử mỗi node có 64 GiB RAM trong khi heap Java chỉ 1 GiB, dữ liệu nóng ít, allocations thấp. Nhiều dữ liệu có thể nằm gọn ở một node/cache; số remote memory accesses không lớn để việc bố trí page khác đi tạo cải thiện đáng kể.
+Suppose each node has 64 GiB of RAM while the Java heap is only 1 GiB, hot data is small, and allocations are low. Much of the data can fit comfortably on one node/cache; remote memory accesses are too few for changing page placement to yield a noticeable gain.
 
-**Không biến ví dụ này thành ngưỡng cứng.** Heap 1 GiB đôi khi vẫn có workload rất memory-sensitive; heap 64 GiB vẫn có thể không hưởng lợi nếu bố trí dữ liệu/CPU không phù hợp. Phải đo.
+**Do not turn this example into a hard threshold.** A 1 GiB heap can occasionally host a very memory-sensitive workload; a 64 GiB heap can still see no benefit if data/CPU layout is unfavorable. You must measure.
 
-### 4.4. Remote/local memory gap nhỏ
+### 4.4. Small Remote/Local Memory Gap
 
-Một nền tảng có interconnect nhanh, ứng dụng cache-hit cao hoặc dữ liệu gần như được truy cập tuần tự có thể thấy remote penalty không đáng kể so với các thành phần khác.
+A platform with a fast interconnect, an application with high cache-hit rates, or nearly sequential data access may see negligible remote penalties relative to other components.
 
-`numactl --hardware` cho thấy **node distances tương đối**, không phải phép đo trực tiếp latency ứng dụng bằng nanosecond. Nếu khoảng cách hiệu năng nhỏ hơn độ nhiễu chạy thử, không có căn cứ để tuyên bố NUMA tuning hiệu quả.
+`numactl --hardware` shows **relative node distances**, not direct application latency in nanoseconds. If the performance difference is smaller than test run noise, there is no basis to declare NUMA tuning effective.
 
-### 4.5. Memory node có áp lực lớn hoặc không cân bằng
+### 4.5. Memory Node Under Heavy Pressure or Imbalance
 
-Nếu node gần thread đã gần cạn RAM, việc ưu tiên local có thể dẫn đến fallback, reclaim, swap hoặc bố trí không đều:
+If the node near a thread is nearly out of RAM, preferring local allocation can cause fallback, reclaim, swap, or uneven distribution:
 
-- Một node thiếu headroom nhưng các node khác còn nhiều RAM.
-- Dữ liệu chuyển qua interconnect vẫn xảy ra.
-- Page migration hoặc reclaim gây thêm chi phí.
-- Một tiến trình khác tranh memory bandwidth cùng node.
-- p99 latency xấu đi dù GC pause không tăng.
+- One node lacks headroom while other nodes have plenty of RAM.
+- Cross-interconnect data traffic still occurs.
+- Page migration or reclaim adds extra overhead.
+- Another process competes for memory bandwidth on the same node.
+- p99 latency worsens even though GC pauses do not increase.
 
-**NUMA flag không thay thế capacity planning**. Hãy xem free memory từng node, RSS, heap, native memory và tải trên host.
+**The NUMA flag does not replace capacity planning.** Check free memory per node, RSS, heap, native memory, and host load.
 
-### 4.6. JVM/OS không hỗ trợ cùng một đường mã
+### 4.6. JVM/OS Does Not Support the Same Code Path
 
-Cải tiến G1 NUMA-aware ban đầu được triển khai cho Linux; đừng giả định mọi OS/JDK vendor/collector có hành vi giống nhau. Oracle JDK 25 vẫn mô tả `-XX:+UseNUMA` nhưng nêu **giá trị mặc định phụ thuộc garbage collector**. Cần kiểm tra flags/log trên đúng runtime đang triển khai.
+G1 NUMA-aware improvements were initially implemented for Linux; do not assume every OS/JDK vendor/collector behaves identically. Oracle JDK 25 still describes `-XX:+UseNUMA` while noting **the default value depends on the garbage collector**. Check flags/logs on the exact runtime being deployed.
 
-**Đừng sao chép tài liệu JVM rất cũ** để khẳng định cờ chỉ dùng cho Parallel GC hoặc mặc định luôn off. Ngược lại, cũng đừng khẳng định “G1 mặc định thì NUMA luôn on”. Kiểm chứng bằng runtime thật.
+**Do not copy very old JVM documentation** claiming the flag applies only to Parallel GC or is always off by default. Conversely, do not claim "with G1 by default, NUMA is always on." Verify against the actual runtime.
 
-## 5. Kiểu tải không phù hợp: NUMA không phải bottleneck
+## 5. Unsuitable Workload Patterns: NUMA Is Not the Bottleneck
 
-### 5.1. Tính toán CPU-bound
+### 5.1. CPU-Bound Computation
 
-Vòng lặp số học, nén hoặc xử lý dữ liệu nhỏ nằm chủ yếu trong CPU cache có thể bị giới hạn bởi số instruction/CPU, không phải DRAM locality. Bật `UseNUMA` sẽ không tự giảm số phép tính.
+Arithmetic loops, compression, or processing small data residing mostly in CPU caches can be limited by instruction/CPU throughput rather than DRAM locality. Enabling `UseNUMA` will not reduce the number of computations.
 
-**Nên đo:** CPU profiler, cycles/instructions, lock contention và cache-miss rate. Nếu bottleneck là compute, tối ưu thuật toán, concurrency và dữ liệu trước.
+**Measure instead:** CPU profiler, cycles/instructions, lock contention, and cache-miss rates. If compute is the bottleneck, optimize algorithms, concurrency, and data structures first.
 
-### 5.2. I/O-bound hoặc độ trễ phía ngoài JVM
+### 5.2. I/O-Bound or Latency External to the JVM
 
-Một API gọi database, HTTP service hoặc disk nhiều và chờ I/O thường có request latency bị quyết định bởi downstream. Nếu GC chiếm rất ít CPU/tổng thời gian, giảm remote heap memory access cũng có thể không làm p99 request giảm thấy rõ.
+An API heavily calling databases, HTTP services, or disk and waiting on I/O typically has request latency governed by downstream systems. If GC consumes very little CPU/total time, reducing remote heap memory accesses may not visibly reduce request p99.
 
-**Nên đo:** tracing thời gian DB/network, connection pools, queueing, timeouts, retry và backpressure.
+**Measure instead:** tracing DB/network time, connection pools, queueing, timeouts, retries, and backpressure.
 
-### 5.3. Ít allocation hoặc phần lớn dữ liệu đã sống lâu
+### 5.3. Low Allocation or Mostly Long-Lived Data
 
-G1 NUMA-aware young allocation có thể ít tác dụng với ứng dụng có ít object mới, chủ yếu đọc các object lâu đời hoặc dữ liệu immutable lớn. Những object này có thể nằm trong Old generation, native memory hoặc memory-mapped files.
+G1 NUMA-aware young allocation may have little impact on applications creating few new objects and mostly reading long-lived objects or large immutable datasets. Such objects may sit in the Old generation, native memory, or memory-mapped files.
 
-**Nên đo:** allocation rate, GC pauses, heap occupancy theo generation, local/remote access. Đừng mặc định mọi old object đều được định vị tối ưu chỉ nhờ cờ JVM.
+**Measure instead:** allocation rate, GC pauses, per-generation heap occupancy, and local/remote accesses. Do not assume all old objects are placed optimally merely due to a JVM flag.
 
-### 5.4. Cùng một object được chia sẻ bởi threads ở nhiều nodes
+### 5.4. The Same Object Shared by Threads Across Multiple Nodes
 
-Nếu threads node 0 và node 1 thường xuyên sửa **cùng counter/hash map/queue**, cấp phát object gần một node không thể khiến nó trở thành local cho tất cả CPU. Cache-line ownership và cache coherence cũng gây overhead.
+If threads on node 0 and node 1 frequently mutate the **same counter/hash map/queue**, allocating the object near one node cannot make it local to every CPU. Cache-line ownership and cache coherence also incur overhead.
 
-**Nên cân nhắc:** sharding theo node, per-thread/per-shard aggregators, giảm shared mutable writes, kiểm tra data ownership. Mặc dù vậy pin hoặc shard có thể làm mất cân bằng workload; không phải giải pháp áp dụng mù quáng.
+**Consider instead:** per-node sharding, per-thread/per-shard aggregators, reducing shared mutable writes, and checking data ownership. Even so, pinning or sharding can create workload imbalance; it is not a blind one-size-fits-all solution.
 
-### 5.5. Thread migration liên tục
+### 5.5. Frequent Thread Migration
 
-Thread lúc cấp phát chạy node 0, nhưng sau đó OS scheduler chuyển sang node 1. Page đã cấp phát theo locality cũ có thể thành remote ở lần đọc sau. Một thread pool có worker di chuyển liên tục giữa nodes có thể làm locality kém ổn định.
+A thread allocates while running on node 0, then the OS scheduler moves it to node 1. Pages allocated under the old locality can become remote on subsequent reads. A thread pool whose workers migrate continuously across nodes can make locality unstable.
 
-**Không tự động khóa toàn bộ thread vào một node**: pinning cứng có thể giảm khả năng scheduler cân bằng tải. Chỉ dùng CPU affinity khi có số đo và kiến trúc worker/data phù hợp.
+**Do not automatically lock all threads to a single node**: hard pinning can impair the scheduler's ability to balance load. Use CPU affinity only with measurements and an architecture suited to worker/data partitioning.
 
-### 5.6. Bottleneck nằm ở off-heap/native memory
+### 5.6. Bottleneck Lies in Off-Heap/Native Memory
 
-`-XX:+UseNUMA` của G1 **không quản lý tất cả memory traffic** của process:
+G1's `-XX:+UseNUMA` **does not govern all memory traffic** of a process:
 
-- `ByteBuffer.allocateDirect` và buffers của native libraries.
-- JNI, malloc, memory-mapped files hoặc cache của hệ điều hành.
-- Thread stacks, code cache, metadata và driver/GPU memory.
-- OS page cache phục vụ I/O.
+- `ByteBuffer.allocateDirect` and buffers from native libraries.
+- JNI, malloc, memory-mapped files, or OS caches.
+- Thread stacks, code cache, metadata, and driver/GPU memory.
+- OS page cache serving I/O.
 
-Nếu phần lớn memory bandwidth nằm ngoài Java heap, thay G1 region allocation có thể không tác động đủ nhiều. Đừng chỉ nhìn `-Xmx` rồi cho rằng đó là toàn bộ memory footprint; đo RSS và nguồn cấp phát phù hợp.
+If most memory bandwidth sits outside the Java heap, changing G1 region allocation may not have enough impact. Do not look only at `-Xmx` and assume it represents the entire memory footprint; measure RSS and relevant allocation sources.
 
-### 5.7. Tải quá ngắn hoặc thay đổi liên tục
+### 5.7. Very Short or Constantly Changing Loads
 
-Một benchmark chỉ chạy dưới một giây có thể bị ảnh hưởng startup, class loading, JIT compilation, CPU frequency, background jobs và page fault nhiều hơn chênh lệch NUMA. Workload sản xuất có burst ngắn cũng có thể không đạt trạng thái ổn định để hưởng lợi.
+A benchmark running under a second can be affected far more by startup, class loading, JIT compilation, CPU frequency, background jobs, and page faults than by NUMA differences. Production workloads with brief bursts may likewise fail to reach steady state to benefit.
 
-**Nên đo:** thời gian warm-up và steady-state riêng, nhiều lần lặp, phân phối kết quả và mức chênh lệch lớn hơn noise.
+**Measure instead:** separate warm-up and steady-state windows, multiple repetitions, result distributions, and differences larger than noise.
 
-## 6. Khi nào **có thể** đáng thử NUMA?
+## 6. When **Might** NUMA Be Worth Testing?
 
-Một môi trường có nhiều NUMA nodes thực sự usable, heap/working set lớn, nhiều allocation, các threads xử lý dữ liệu có locality tự nhiên và remote memory traffic chiếm tỷ trọng đáng kể **có khả năng** hưởng lợi.
+An environment with multiple genuinely usable NUMA nodes, large heap/working set, heavy allocation, threads processing data with natural locality, and significant remote memory traffic **is likely** to benefit.
 
-Dấu hiệu thuận lợi:
+Favorable signs:
 
-- Các node có khác biệt local/remote latency hoặc bandwidth đáng kể.
-- Dịch vụ có tải đủ lớn để bộ nhớ và GC là yếu tố hiệu năng.
-- Thread-to-data affinity tương đối ổn định.
-- Không có memory pressure nghiêm trọng gây fallback giữa nodes.
-- Có công cụ đo CPU/memory/GC và có thể chạy A/B an toàn.
+- Nodes show meaningful differences in local/remote latency or bandwidth.
+- The service carries enough load for memory and GC to be performance factors.
+- Thread-to-data affinity is relatively stable.
+- No severe memory pressure causes cross-node fallback.
+- CPU/memory/GC measurement tools are available and safe A/B testing is possible.
 
-**Có khả năng không phải chắc chắn.** Các thuật toán phân bổ G1, OS memory policy, huge pages và GC pause/throughput trade-off vẫn tác động kết quả.
+**Likely does not mean certain.** G1 allocation algorithms, OS memory policies, huge pages, and GC pause/throughput trade-offs still affect outcomes.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Tình huống | Ưu tiên NUMA | Hành động |
+| Situation | NUMA Priority | Action |
 | --- | --- | --- |
-| 1 node usable | Rất thấp | Không tuning theo NUMA; kiểm tra bottleneck khác. |
-| Host nhiều node nhưng container chỉ dùng 1 | Thấp | Xác minh cpuset trước. |
-| 2–4 nodes, heap lớn, nhiều allocation | Đáng thử | So A/B cùng JDK/heap/workload. |
-| Data sharing chéo nodes mạnh | Không chỉ bằng GC | Giảm contention/partition data trước. |
-| CPU-bound, cache-hit cao | Thấp | Dùng CPU profiler. |
-| DB/network chiếm latency | Thấp | Tối ưu I/O và tracing. |
-| Off-heap dominate | Tùy memory allocator khác | Đo native memory/counters. |
-| Một node gần hết RAM | Có rủi ro | Capacity planning, memory policy. |
-| Chênh 1% trong noise 5% | Chưa chứng minh | Chạy nhiều lượt, thống kê. |
-| Throughput tốt nhưng p99/SLO xấu | Có thể không phù hợp | Quyết định theo SLO. |
+| 1 usable node | Very low | Do not tune for NUMA; inspect other bottlenecks. |
+| Multi-node host, container uses only 1 | Low | Verify cpuset first. |
+| 2–4 nodes, large heap, heavy allocation | Worth testing | Run A/B with same JDK/heap/workload. |
+| Heavy cross-node data sharing | Not via GC alone | Reduce contention / partition data first. |
+| CPU-bound, high cache-hit rate | Low | Use CPU profiler. |
+| DB/network dominates latency | Low | Optimize I/O and tracing. |
+| Off-heap dominates | Depends on other memory allocator | Measure native memory/counters. |
+| One node nearly out of RAM | Risky | Capacity planning, memory policy. |
+| 1% difference within 5% noise | Unproven | Run more trials, statistical analysis. |
+| Good throughput but poor p99/SLO | May be unsuitable | Decide based on SLO. |
 
-## 7. Xem topology trên Linux, không đoán từ CPU core
+## 7. Inspecting Topology on Linux Rather Than Guessing from CPU Cores
 
-Những lệnh sau dành cho Linux có `lscpu` và `numactl`, không phải cú pháp Java:
+The following commands are for Linux with `lscpu` and `numactl`, not Java syntax:
 
 ~~~bash
 lscpu
@@ -224,11 +224,11 @@ lscpu -e=CPU,NODE
 numactl --hardware
 ~~~
 
-`numactl --hardware` thường hiển thị nodes, CPUs, dung lượng RAM từng node và **node distances**. Stdout là thông tin tùy máy, không có giá trị cố định để so.
+`numactl --hardware` typically displays nodes, CPUs, RAM capacity per node, and **node distances**. Stdout is machine-dependent, with no fixed reference numbers to compare against.
 
-### Cgroup v2 và container
+### Cgroup v2 and Containers
 
-Xem các node đang online và tài nguyên effective nếu hệ thống có cpuset controller trong cgroup v2:
+Check online nodes and effective resources if the system uses the cpuset controller in cgroup v2:
 
 ~~~bash
 cat /sys/devices/system/node/online
@@ -236,102 +236,102 @@ cat /sys/fs/cgroup/cpuset.cpus.effective
 cat /sys/fs/cgroup/cpuset.mems.effective
 ~~~
 
-- `cpuset.cpus.effective`: logical CPUs thực sự được phép dùng.
-- `cpuset.mems.effective`: memory nodes được phép cấp phát.
-- Những đường dẫn này **có thể không tồn tại** ở cgroup v1 hoặc cấu hình khác. Khi đó phải xác định mount/cgroup process thực tế, không kết luận không có NUMA.
-- Một giá trị như `cpuset.mems.effective=1` có thể nghĩa là container chỉ được dùng node 1 dù host có nhiều nodes.
+- `cpuset.cpus.effective`: logical CPUs actually permitted for use.
+- `cpuset.mems.effective`: memory nodes permitted for allocation.
+- These paths **may not exist** on cgroup v1 or other configurations. In that case, locate the process's actual mount/cgroup rather than concluding NUMA does not exist.
+- A value such as `cpuset.mems.effective=1` can mean the container is allowed to use only node 1 despite a multi-node host.
 
-Để xem memory distribution của process đã chạy trên Linux:
+To inspect memory distribution of a running process on Linux:
 
 ~~~bash
 numastat -p 12345
 ~~~
 
-`12345` là **PID minh họa**, thay bằng PID Java thật. Công cụ cần quyền phù hợp. Kết quả chỉ mô tả phân bố page theo node, **không trực tiếp đo local/remote access của ứng dụng**; để đánh giá memory bandwidth/latency cần profiler hoặc hardware counters phù hợp CPU/kernel.
+`12345` is an **illustrative PID**; replace with your actual Java PID. The tool requires appropriate permissions. Results only describe per-node page distribution, **not directly the application's local/remote accesses**; evaluating memory bandwidth/latency requires a profiler or CPU/kernel hardware counters.
 
-### CPU/memory binding là một biến của benchmark
+### CPU/Memory Binding Is a Benchmark Variable
 
-Ví dụ dùng node 0 khi tồn tại và policy cho phép:
+Example using node 0 when it exists and policy permits:
 
 ~~~bash
 numactl --cpunodebind=0 --membind=0 java -version
 ~~~
 
-Đây chỉ là cách minh họa affinity/policy. Nếu A/B có một run bind vào node 0 còn run kia được toàn bộ nodes, so sánh không cô lập tác động của `UseNUMA`. Giữ **cùng affinity và memory policy** giữa hai cấu hình.
+This only illustrates affinity/policy. If in A/B testing one run binds to node 0 while the other gets all nodes, the comparison does not isolate the effect of `UseNUMA`. Keep **identical affinity and memory policy** across both configurations.
 
-## 8. Xem JVM thực sự cấu hình GC và NUMA ra sao
+## 8. Checking How the JVM Actually Configures GC and NUMA
 
-### 8.1. Xác định phiên bản và logging tags
+### 8.1. Identifying Version and Logging Tags
 
 ~~~bash
 java -version
 java -Xlog:help
 ~~~
 
-Dùng JDK có hỗ trợ Java 17+ và G1; thống nhất vendor/build giữa các phép thử. `java -Xlog:help` cho biết tags của **Unified JVM Logging** trên runtime cụ thể, tránh sao chép flag lỗi thời từ tài liệu Java cũ.
+Use a JDK supporting Java 17+ and G1; keep vendor/build consistent across tests. `java -Xlog:help` lists **Unified JVM Logging** tags on that specific runtime, avoiding copying obsolete flags from old Java docs.
 
-### 8.2. Xem flag hiện hành thay vì suy đoán
+### 8.2. Checking Active Flags Instead of Guessing
 
-Trên Linux/Unix có `grep`:
+On Linux/Unix with `grep`:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'UseG1GC|UseNUMA'
 ~~~
 
-Thử bật rõ:
+Explicitly test enabling:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+UseNUMA -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'UseG1GC|UseNUMA'
 ~~~
 
-Thử tắt rõ:
+Explicitly test disabling:
 
 ~~~bash
 java -XX:+UseG1GC -XX:-UseNUMA -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'UseG1GC|UseNUMA'
 ~~~
 
-Trên PowerShell thay `grep` bằng `Select-String`. Đọc cả warning và exit code; một option được ghi true **chưa chứng minh** JVM có nhiều memory nodes usable hoặc heap pages được đặt local như mong muốn.
+On PowerShell, replace `grep` with `Select-String`. Read both warnings and exit codes; an option printed as true **does not yet prove** the JVM has multiple usable memory nodes or that heap pages are placed locally as desired.
 
-**Lưu ý phiên bản:** Oracle JDK 25 vẫn nêu `-XX:+UseNUMA` nhưng mặc định **tùy collector**. Không tuyên bố mặc định cụ thể nếu chưa kiểm tra runtime.
+**Version note:** Oracle JDK 25 still lists `-XX:+UseNUMA` with a **collector-dependent** default. Do not state a specific default without checking the runtime.
 
-### 8.3. Unified Logging cho G1/NUMA
+### 8.3. Unified Logging for G1/NUMA
 
-Ví dụ trên HotSpot có tag tương ứng, sau khi đã biên dịch class `NumaAllocationDemo` ở phần 10:
+Example on HotSpot with corresponding tags, after compiling `NumaAllocationDemo` from section 10:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xms512m -Xmx512m -Xlog:gc*,numa*=debug:file=gc-numa.log:uptime,level,tags NumaAllocationDemo
 ~~~
 
-Một lựa chọn log chuyên sâu về heap NUMA trên các runtime có tổ hợp tag này:
+An option focused on heap NUMA logs on runtimes supporting this tag combination:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xms512m -Xmx512m -Xlog:gc+heap+numa=debug:file=gc-numa-regions.log:uptime,level,tags NumaAllocationDemo
 ~~~
 
-Đây là **cú pháp phục vụ chẩn đoán**, cần kiểm tra `java -Xlog:help` trên chính runtime. Nếu tag không được JVM hỗ trợ, cần sửa cấu hình log phù hợp vendor/version. **Không suy ra rằng log im lặng là tối ưu đã thành công.**
+This is **diagnostic syntax**; verify via `java -Xlog:help` on the exact runtime. If a tag is unsupported by your JVM, adjust the logging configuration for your vendor/version. **Do not infer that silent logs mean optimization succeeded.**
 
-Để benchmark hiệu năng, tránh bật debug log dày ở một run nhưng không bật ở run còn lại; logging có overhead riêng.
+For performance benchmarking, avoid enabling heavy debug logging in one run and not the other; logging carries its own overhead.
 
-## 9. Các biến gây nhiễu nên quản lý
+## 9. Confounding Variables to Control
 
-| Biến | Tác động có thể gây hiểu sai |
+| Variable | Potentially Misleading Effect |
 | --- | --- |
-| JDK build khác nhau | GC/JIT/runtime cải tiến qua phiên bản, không thể quy hết cho NUMA. |
-| `-Xms`/`-Xmx` khác nhau | Thay memory pressure và GC frequency. |
-| CPU quota/cpuset khác nhau | Thay số workers và quyền dùng CPU. |
-| Memory policy khác nhau | Một run được phép dùng nhiều nodes, run khác bị buộc một node. |
-| `-XX:+AlwaysPreTouch` | Có thể thay thời điểm commit/touch pages và startup. |
-| Large pages/THP policy khác nhau | Tác động TLB, page placement, fragmentation. |
-| GC logging mức debug chỉ ở một run | Log overhead làm sai chênh lệch throughput. |
-| Workload input/concurrency khác nhau | Không còn là A/B cùng điều kiện. |
-| Node memory pressure từ process khác | Gây fallback/remote allocation, noise. |
-| CPU frequency/thermal/JIT warm-up | Đặc biệt lớn với benchmark ngắn. |
+| Different JDK builds | GC/JIT/runtime improvements across versions cannot be attributed to NUMA. |
+| Different `-Xms`/`-Xmx` | Changes memory pressure and GC frequency. |
+| Different CPU quota/cpuset | Changes worker count and CPU availability. |
+| Different memory policies | One run can use multiple nodes while the other is bound to one node. |
+| `-XX:+AlwaysPreTouch` | Can change page commit/touch timing and startup. |
+| Different large pages/THP policies | Affects TLB, page placement, and fragmentation. |
+| Debug GC logging in only one run | Logging overhead skews throughput difference. |
+| Different workload input/concurrency | No longer an A/B test under identical conditions. |
+| Node memory pressure from other processes | Causes fallback/remote allocation and noise. |
+| CPU frequency/thermal/JIT warm-up | Especially large in short benchmarks. |
 
-**Đừng thay nhiều knobs một lúc.** Mục đích so `UseNUMA` yêu cầu nhóm A và B chỉ khác **NUMA flag**, những điều kiện còn lại giữ tương đương.
+**Do not change multiple knobs at once.** Comparing `UseNUMA` requires groups A and B to differ only in the **NUMA flag**, holding all other conditions equivalent.
 
-## 10. Ví dụ Java 17 độc lập: tải allocation có checksum kiểm soát
+## 10. Standalone Java 17 Example: Allocation Load with Controlled Checksum
 
-Tạo tệp **`NumaAllocationDemo.java`**:
+Create file **`NumaAllocationDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -400,14 +400,14 @@ public class NumaAllocationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 NumaAllocationDemo.java
 java -XX:+UseG1GC -Xms512m -Xmx512m NumaAllocationDemo
 ~~~
 
-**Ba dòng stdout xác định với tham số mặc định:**
+**Three deterministic stdout lines with default arguments:**
 
 ~~~text
 workers=4
@@ -415,15 +415,15 @@ iterations=20000
 checksum=202560
 ~~~
 
-Sau đó có `elapsedMs=<số đo>`; số này **khác nhau theo máy và lần chạy**, không dùng một giá trị cố định.
+Followed by `elapsedMs=<measured value>`; this number **varies by machine and run**, so do not expect a fixed value.
 
-Giải thích checksum: bốn workers mang id 1,2,3,4; mỗi worker cộng `20_000` lần giá trị id và cộng thêm 256 phần tử cuối trong window. Tổng id là 10 nên checksum = `(20_000 + 256) * 10 = 202560`.
+Checksum explanation: four workers have ids 1, 2, 3, 4; each worker adds its id `20_000` times and adds the final 256 elements in the window. Sum of ids is 10, so checksum = `(20_000 + 256) * 10 = 202560`.
 
-**Lưu ý:** đây là ví dụ tạo nhiều byte arrays để quan sát GC/flags, **không phải benchmark NUMA đại diện cho sản phẩm**. Thay `iterations`, thread count và cấu hình heap có thể thay tải rõ rệt. JIT, escape analysis, scheduler, cache và memory node usable đều ảnh hưởng kết quả.
+**Note:** this is an example creating many byte arrays to observe GC/flags, **not a production-representative NUMA benchmark**. Changing `iterations`, thread count, and heap settings can noticeably alter load. JIT, escape analysis, scheduler, caches, and usable memory nodes all affect results.
 
-## 11. Ví dụ Java 17 độc lập: CPU-bound không phải bài test NUMA tốt
+## 11. Standalone Java 17 Example: CPU-Bound Is Not a Good NUMA Test
 
-Tạo tệp **`CpuBoundNoAllocationDemo.java`**:
+Create file **`CpuBoundNoAllocationDemo.java`**:
 
 ~~~java
 public class CpuBoundNoAllocationDemo {
@@ -440,24 +440,24 @@ public class CpuBoundNoAllocationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 CpuBoundNoAllocationDemo.java
 java -XX:+UseG1GC CpuBoundNoAllocationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 sumMod=496500
 ~~~
 
-Ví dụ này không tạo allocation pressure đáng kể trong vòng lặp, và diễn ra rất nhanh. Do đó nó **không đủ để kiểm chứng locality memory**. Không kết luận rằng NUMA luôn không giúp tác vụ CPU-bound nào; chỉ kết luận phép thử này không đo đúng cơ chế ta đang quan tâm.
+This example generates no significant allocation pressure inside the loop and finishes very quickly. Thus it **is insufficient to test memory locality**. Do not conclude NUMA never helps any CPU-bound task; conclude only that this test does not measure the mechanism we are examining.
 
-## 12. Ví dụ Java 17: tài nguyên JVM không phải số NUMA nodes
+## 12. Java 17 Example: JVM Resources Are Not NUMA Node Count
 
-Tạo tệp **`RuntimeResourcesDemo.java`**:
+Create file **`RuntimeResourcesDemo.java`**:
 
 ~~~java
 public class RuntimeResourcesDemo {
@@ -472,138 +472,138 @@ public class RuntimeResourcesDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 RuntimeResourcesDemo.java
 java RuntimeResourcesDemo
 ~~~
 
-Đầu ra **phụ thuộc môi trường**:
+Output **depends on the environment**:
 
 ~~~text
-os=<tên hệ điều hành thực tế>
-cpus=<logical processors JVM thấy>
-maxHeapMiB=<giới hạn heap JVM nhìn thấy>
+os=<actual OS name>
+cpus=<logical processors visible to JVM>
+maxHeapMiB=<heap limit visible to JVM>
 ~~~
 
-Đây là **mô tả định dạng đầu ra**, không phải stdout nguyên văn. `availableProcessors()` và `maxMemory()` không cho bạn số NUMA nodes hoặc remote DRAM latency. Muốn biết topology cần công cụ OS và memory policy đã nêu.
+This is a **description of the output format**, not literal stdout. `availableProcessors()` and `maxMemory()` do not tell you the number of NUMA nodes or remote DRAM latency. To learn topology, use the OS tools and memory policies covered earlier.
 
-## 13. Benchmark A/B đúng cách
+## 13. Proper A/B Benchmarking
 
-Sau khi compile `NumaAllocationDemo`, trên Linux/HotSpot có G1 và đủ memory, ví dụ hai lệnh chỉ khác NUMA flag:
+After compiling `NumaAllocationDemo`, on Linux/HotSpot with G1 and enough memory, here is an example of two commands differing only in the NUMA flag:
 
-**A — không bật NUMA-aware:**
+**A — NUMA-aware disabled:**
 
 ~~~bash
 java -XX:+UseG1GC -XX:-UseNUMA -Xms512m -Xmx512m -Xlog:gc*:file=gc-off.log:uptime,level,tags NumaAllocationDemo 4 20000
 ~~~
 
-**B — bật NUMA-aware:**
+**B — NUMA-aware enabled:**
 
 ~~~bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xms512m -Xmx512m -Xlog:gc*:file=gc-on.log:uptime,level,tags NumaAllocationDemo 4 20000
 ~~~
 
-Hai lệnh có cùng `-Xms`/`-Xmx`, collector, logger level, class và input. Chạy **nhiều lần** theo thứ tự đảo A/B; không kết luận từ một lần chạy. Trên server nhiều NUMA nodes, demo nhỏ có thể chưa đủ mạnh/đại diện; nên dùng **workload production-like** với request rate và allocation profile thật.
+Both commands have identical `-Xms`/`-Xmx`, collector, log level, class, and inputs. Run **multiple times** in alternating A/B order; do not conclude from a single run. On a multi-NUMA-node server, a small demo may not be strong/representative enough; use a **production-like workload** with realistic request rates and allocation profiles.
 
-### Những điều phải giữ nguyên
+### Things That Must Stay Constant
 
-1. Cùng JDK vendor/build và JVM version.
-2. Cùng GC collector và mọi GC option khác.
-3. Cùng heap size, memory node policy và CPU affinity.
-4. Cùng cgroup CPU/memory quota.
-5. Cùng inputs, số workers, thời lượng, warm-up và background load.
-6. Cùng kernel/THP/huge pages, nếu có thể.
-7. Cùng mức logging và công cụ đo.
-8. Cùng cách tính throughput/latency.
+1. Same JDK vendor/build and JVM version.
+2. Same GC collector and all other GC options.
+3. Same heap size, memory node policy, and CPU affinity.
+4. Same cgroup CPU/memory quotas.
+5. Same inputs, worker count, duration, warm-up, and background load.
+6. Same kernel/THP/huge pages, if possible.
+7. Same logging level and measurement tools.
+8. Same throughput/latency calculation methodology.
 
-Nếu cần logging NUMA debug để kiểm tra feature, chạy **lượt chẩn đoán riêng**. Bật debug logs ở B nhưng không bật ở A khiến so sánh throughput có thêm biến nhiễu.
+If you need NUMA debug logging to verify the feature, run a **separate diagnostic pass**. Enabling debug logs in B but not in A introduces another confounding variable into throughput comparisons.
 
-### Metric nên thu thập
+### Metrics to Collect
 
-| Metric | Tại sao quan trọng |
+| Metric | Why It Matters |
 | --- | --- |
-| Throughput (req/s, ops/s) | Đo hiệu năng nghiệp vụ, không chỉ GC. |
-| p50/p95/p99 latency | Phát hiện tail latency xấu đi dù trung bình tốt hơn. |
-| GC pause count/duration | Biết NUMA có ảnh hưởng hành vi GC không. |
-| CPU utilization / GC CPU | Xem thêm overhead của GC/concurrency. |
-| Java heap & RSS | Phát hiện memory footprint và áp lực native. |
-| Per-node memory usage | Phát hiện mất cân bằng node. |
-| Local/remote memory access | Kiểm chứng có thay đổi locality thật không khi phần cứng hỗ trợ counters. |
-| Page faults / reclaim / swap | Phát hiện memory pressure gây slowdown. |
-| Độ phân tán qua nhiều runs | Phân biệt cải thiện thật với benchmark noise. |
+| Throughput (req/s, ops/s) | Measures business performance, not just GC. |
+| p50/p95/p99 latency | Detects worsening tail latency even when averages look better. |
+| GC pause count/duration | Shows whether NUMA affects GC behavior. |
+| CPU utilization / GC CPU | Reveals extra GC/concurrency overhead. |
+| Java heap & RSS | Detects memory footprint and native pressure. |
+| Per-node memory usage | Detects node imbalance. |
+| Local/remote memory accesses | Verifies whether locality actually changed when hardware supports counters. |
+| Page faults / reclaim / swap | Detects memory pressure causing slowdowns. |
+| Variance across runs | Distinguishes real improvements from benchmark noise. |
 
-**Bài demo không đủ để khẳng định cải thiện phần trăm.** Muốn quyết định production, dùng workload đại diện, có warm-up, chạy nhiều lượt, đối chiếu SLO và báo cả variance.
+**The demo is not enough to claim percentage improvements.** For production decisions, use a representative workload with warm-up, run multiple trials, evaluate against SLOs, and report variance.
 
-## 14. Diễn giải kết quả: quan sát nào đủ và chưa đủ?
+## 14. Interpreting Results: Which Observations Are Sufficient vs. Insufficient?
 
-| Quan sát | Điều có thể nói | Điều không thể tự kết luận |
+| Observation | What Can Be Stated | What Cannot Be Concluded Alone |
 | --- | --- | --- |
-| `UseNUMA=true` | Flag trong VM có giá trị true | Mọi page đều local hoặc throughput sẽ tăng. |
-| Một memory node usable | Không có nhiều node được cấp quyền | Host không có nhiều socket vật lý. |
-| `numastat -p` thấy heap trải nhiều nodes | Process dùng RAM nhiều nodes | Remote access thấp hoặc cao. |
-| G1 NUMA logs có thông tin | VM có hoạt động liên quan NUMA | Lợi ích ứng dụng đã có. |
-| GC pause giảm | GC metric có thể cải thiện | Request p99 chắc chắn cải thiện. |
-| Throughput hơn 1%, noise 5% | Cần thêm dữ liệu | NUMA mang lại cải thiện đáng tin. |
-| Throughput tăng, p99 tăng | Có trade-off | Thay đổi luôn tốt cho SLO. |
-| CPU-bound demo không đổi | Demo đó không nhạy memory locality | Không ứng dụng Java nào hưởng lợi. |
-| NUMA on mà remote accesses vẫn cao | Locality chưa hoàn hảo | VM chắc chắn có bug. |
+| `UseNUMA=true` | The flag in the VM is true | Every page is local or throughput will increase. |
+| One usable memory node | Not granted multiple nodes | The host lacks multiple physical sockets. |
+| `numastat -p` shows heap across nodes | The process uses RAM on multiple nodes | Remote accesses are low or high. |
+| G1 NUMA logs show info | The VM performs NUMA-related activity | Application benefits have been realized. |
+| GC pauses decrease | A GC metric may have improved | Request p99 definitely improved. |
+| Throughput +1%, noise 5% | More data needed | NUMA delivered a reliable improvement. |
+| Throughput up, p99 up | There is a trade-off | The change is automatically good for the SLO. |
+| CPU-bound demo unchanged | That demo is insensitive to memory locality | No Java application benefits. |
+| NUMA on yet remote accesses remain high | Locality is imperfect | The VM definitely has a bug. |
 
-Hãy báo số đo cùng **version JDK, topology, allowed nodes, affinity, heap, load và số lượt chạy**. Benchmark lịch sử từ một máy có heap rất lớn chỉ minh họa khả năng có lợi, **không phải dự báo chắc chắn cho ứng dụng khác**.
+Report measurements alongside **JDK version, topology, allowed nodes, affinity, heap, load, and trial count**. Historical benchmarks from a machine with a huge heap only illustrate potential benefit, **not a guaranteed prediction for another application**.
 
-## 15. Huge pages và tuning GC không nên trộn với NUMA
+## 15. Huge Pages and GC Tuning Should Not Be Mixed with NUMA
 
-`-XX:+UseLargePages` và `-XX:+UseTransparentHugePages` là lựa chọn khác, có thể tác động TLB, fragmentation và placement. Oracle lưu ý large pages đôi khi làm thiếu regular pages hoặc làm OS khó cấp phát khi fragment. Không thay đồng thời `UseNUMA` và THP/large-page settings khi đang cô lập tác động NUMA.
+`-XX:+UseLargePages` and `-XX:+UseTransparentHugePages` are separate options that can affect TLB, fragmentation, and placement. Oracle notes that large pages can sometimes starve regular pages or make OS allocation harder when fragmented. Do not change `UseNUMA` and THP/large-page settings simultaneously while isolating NUMA effects.
 
-Với G1, tài liệu Oracle khuyến nghị **bắt đầu từ defaults**, đặt `-Xmx` và pause-time goal khi có lý do. Không cố định young generation với `-Xmn` một cách tùy tiện: G1 dùng sự linh hoạt về young size để đáp ứng mục tiêu pause. `-XX:MaxGCPauseMillis` là mục tiêu **mềm**, không phải hard SLA cho mọi pause.
+For G1, Oracle documentation recommends **starting with defaults**, setting `-Xmx` and a pause-time goal when justified. Do not arbitrarily fix young generation size with `-Xmn`: G1 uses young-size flexibility to meet pause targets. `-XX:MaxGCPauseMillis` is a **soft goal**, not a hard SLA for every pause.
 
-Các yếu tố thường có tác động lớn hơn NUMA trong nhiều ứng dụng: heap quá nhỏ, Full GC, humongous allocations, allocation rate cao, shared locks, DB queries, network tail latency và contention.
+Factors that often have a larger impact than NUMA in many applications: undersized heap, Full GCs, humongous allocations, high allocation rate, shared locks, DB queries, network tail latency, and contention.
 
-## 16. Quy trình troubleshooting
+## 16. Troubleshooting Procedure
 
-Khi “bật NUMA nhưng app không nhanh hơn”:
+When "NUMA is enabled, yet the app is not faster":
 
-1. **Kiểm tra JDK và flags:** cùng HotSpot build? `UseG1GC` và `UseNUMA` có giá trị thực thế nào?
-2. **Kiểm tra topology usable:** có ít nhất hai nodes? cpuset/cgroup có giới hạn process không?
-3. **Kiểm tra memory policy và node headroom:** có memory pressure/fallback/reclaim không?
-4. **Xác định bottleneck:** DRAM remote hay CPU/I/O/lock?
-5. **Kiểm tra allocation profile:** young allocations có đủ lớn để locality G1 hữu ích?
-6. **Kiểm tra worker/data mapping:** threads có bị migrate mạnh hoặc chia sẻ object graph rộng không?
-7. **Kiểm tra các knobs khác:** heap, huge pages, THP, affinity, logging có đổi giữa A/B không?
-8. **Warm-up và lặp lại:** có lặp đủ số lần, loại bỏ runs không đại diện?
-9. **Kiểm tra cả p99 và throughput:** có đổi lợi ích trung bình lấy tail latency xấu hơn không?
-10. **Quyết định/rollback:** nếu không có cải thiện ổn định và phù hợp SLO, giữ cấu hình đơn giản hoặc tắt có kiểm soát.
+1. **Check JDK and flags:** same HotSpot build? What are the effective values of `UseG1GC` and `UseNUMA`?
+2. **Check usable topology:** are there at least two nodes? Is cpuset/cgroup restricting the process?
+3. **Check memory policy and node headroom:** is there memory pressure/fallback/reclaim?
+4. **Identify the bottleneck:** remote DRAM or CPU/I/O/locks?
+5. **Check allocation profile:** are young allocations large enough for G1 locality to help?
+6. **Check worker/data mapping:** are threads migrating heavily or sharing a broad object graph?
+7. **Check other knobs:** did heap, huge pages, THP, affinity, or logging change between A/B?
+8. **Warm-up and repetition:** were enough trials run, discarding unrepresentative runs?
+9. **Check both p99 and throughput:** was average gain traded for worse tail latency?
+10. **Decide/roll back:** if there is no stable improvement aligned with SLOs, keep the configuration simple or disable cleanly.
 
-Tối ưu có trách nhiệm là **tìm bottleneck và chứng minh thay đổi giải quyết nó**, không phải ép JVM bật một option vì nghe có vẻ “hiệu năng cao”.
+Responsible optimization is **finding the bottleneck and proving the change resolves it**, not forcing a JVM option because it sounds "high-performance."
 
-## 17. Bài tập và đáp án
+## 17. Exercises and Answers
 
-### Bài 1 — Single-node
+### Exercise 1 — Single-node
 
-Một container chỉ được `cpuset.mems.effective=0`. Bật `UseNUMA` có chắc nhanh hơn không?
+A container only receives `cpuset.mems.effective=0`. Is enabling `UseNUMA` guaranteed to make it faster?
 
-**Đáp án:** không. Không có nhiều memory nodes usable để tối ưu cross-node; cần kiểm tra giới hạn container và bottleneck thực.
+**Answer:** no. There are not multiple usable memory nodes to optimize cross-node; check container limits and the real bottleneck.
 
-### Bài 2 — Workload I/O-bound
+### Exercise 2 — I/O-bound Workload
 
-Một API mất 200 ms vì DB, GC chiếm rất ít thời gian. Tăng NUMA locality có thể chắc chắn giảm p99 còn 100 ms?
+An API takes 200 ms due to DB calls, while GC takes very little time. Can increasing NUMA locality guarantee p99 drops to 100 ms?
 
-**Đáp án:** không. Tối ưu truy vấn, network, queueing hoặc caching trước.
+**Answer:** no. Optimize queries, networking, queueing, or caching first.
 
-### Bài 3 — Dữ liệu chia sẻ chéo nodes
+### Exercise 3 — Cross-node Shared Data
 
-Threads node 0 và 1 cập nhật một shared map liên tục. G1 có tự chuyển object đến gần cả hai không?
+Threads on nodes 0 and 1 continuously update a shared map. Does G1 automatically move the object close to both?
 
-**Đáp án:** không. Tìm phương án sharding/partition hoặc giảm shared mutable contention nếu khả thi.
+**Answer:** no. Look for sharding/partitioning or reducing shared mutable contention where feasible.
 
-### Bài 4 — A/B sai
+### Exercise 4 — Flawed A/B
 
-A: `-XX:-UseNUMA -Xmx512m`, 4 workers. B: `-XX:+UseNUMA -Xmx8g`, 32 workers. Có kết luận về NUMA không?
+A: `-XX:-UseNUMA -Xmx512m`, 4 workers. B: `-XX:+UseNUMA -Xmx8g`, 32 workers. Can you draw conclusions about NUMA?
 
-**Đáp án:** không; thay quá nhiều biến. So cùng heap, JDK, thread count, affinity, input và measurement.
+**Answer:** no; too many variables changed. Compare with identical heap, JDK, thread count, affinity, input, and measurement.
 
-### Bài 5 — Kiểm thử mã Java 17
+### Exercise 5 — Testing Java 17 Code
 
 ~~~bash
 javac --release 17 NumaAllocationDemo.java
@@ -616,45 +616,45 @@ javac --release 17 RuntimeResourcesDemo.java
 java RuntimeResourcesDemo
 ~~~
 
-- `NumaAllocationDemo`: kiểm tra checksum `202560`, nhưng **không hardcode `elapsedMs`**.
+- `NumaAllocationDemo`: verify checksum `202560`, but **do not hardcode `elapsedMs`**.
 - `CpuBoundNoAllocationDemo`: `sumMod=496500`.
-- `RuntimeResourcesDemo`: ba giá trị phụ thuộc OS/JVM, không suy ra NUMA từ chúng.
+- `RuntimeResourcesDemo`: three environment-dependent values; do not infer NUMA from them.
 
-### Bài 6 — Giới hạn mục tiêu
+### Exercise 6 — Target Constraints
 
-NUMA on tăng throughput trung bình 2% nhưng p99 vi phạm SLO. Nên chọn thế nào?
+NUMA on raises average throughput by 2% while p99 violates the SLO. How should you choose?
 
-**Đáp án:** nếu p99 SLO bắt buộc, không chọn cấu hình chỉ vì throughput. Quyết định theo kết quả toàn bộ và độ ổn định.
+**Answer:** if the p99 SLO is mandatory, do not pick a configuration based on throughput alone. Decide from overall results and stability.
 
-### Bài 7 — Heap nhỏ
+### Exercise 7 — Small Heap
 
-Trên máy hai nodes mỗi node 64 GiB, ứng dụng có heap 1 GiB, ít allocations. Vì sao NUMA on/off gần giống nhau?
+On a two-node machine with 64 GiB per node, an application has a 1 GiB heap and low allocations. Why do NUMA on and off look nearly identical?
 
-**Đáp án:** có thể working set vừa một node/cache, remote traffic thấp, overhead/measurement noise lấn át. Đừng coi 1 GiB là ngưỡng phổ quát.
+**Answer:** the working set likely fits within one node/cache, remote traffic is low, and overhead/measurement noise dominates. Do not treat 1 GiB as a universal threshold.
 
-## 18. Checklist triển khai
+## 18. Deployment Checklist
 
-- [ ] Đã xác định JDK version/vendor và G1/NUMA flag thực tế?
-- [ ] Có hơn một NUMA node **usable cho process**?
-- [ ] Đã xem CPU affinity, memory nodes effective và giới hạn container?
-- [ ] Có chứng cứ workload bị remote DRAM/memory locality ảnh hưởng?
-- [ ] Đã xem heap allocation profile, Old/young ratio, native/off-heap memory?
-- [ ] Đã kiểm tra memory headroom và contention từng node?
-- [ ] Đã giữ nguyên JDK/GC/heap/threads/affinity/logging trong A/B?
-- [ ] Đã chạy warm-up và nhiều runs thay vì một lần đo?
-- [ ] Đã thu p95/p99, throughput, GC pauses, CPU và memory metrics?
-- [ ] Có lợi ích lặp lại **vượt noise** và không vi phạm SLO?
-- [ ] Có rollback plan nếu NUMA on không phù hợp?
-- [ ] Có ghi lại môi trường và kết quả để đội vận hành kiểm chứng?
+- [ ] Identified JDK version/vendor and effective G1/NUMA flags?
+- [ ] More than one NUMA node **usable by the process**?
+- [ ] Checked CPU affinity, effective memory nodes, and container limits?
+- [ ] Evidence that the workload is affected by remote DRAM/memory locality?
+- [ ] Reviewed heap allocation profile, Old/young ratio, and native/off-heap memory?
+- [ ] Checked memory headroom and contention per node?
+- [ ] Held JDK/GC/heap/threads/affinity/logging identical in A/B?
+- [ ] Executed warm-up and multiple runs rather than a single measurement?
+- [ ] Collected p95/p99, throughput, GC pauses, CPU, and memory metrics?
+- [ ] Repeatable gain **above noise** without violating SLOs?
+- [ ] Rollback plan ready if NUMA on is unsuitable?
+- [ ] Documented environment and results for operations verification?
 
-## 19. Nguồn kỹ thuật hiện hành
+## 19. Current Technical Sources
 
-1. [OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1](https://openjdk.org/jeps/345): mục tiêu đưa NUMA-aware G1 allocation vào Java 14; đây là bối cảnh thiết kế, không phải bảo đảm hiệu năng.
-2. [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `UseG1GC`, `UseNUMA`, `PrintFlagsFinal`, logging và quản lý heap/large pages.
-3. [Oracle Java SE 25 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): region, young/old, GC pauses, throughput và G1 ergonomics.
-4. [Oracle Java SE 25 — G1 Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): khuyến nghị dùng defaults, tránh cố định young size và đánh giá pause/throughput.
-5. [Linux kernel — Control Group v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html): ý nghĩa của `cpuset.cpus.effective` và `cpuset.mems.effective`.
-6. [Sangheon Kim — NUMA-Aware Memory Allocation for G1 GC](https://sangheon.github.io/2020/11/03/g1-numa.html): giải thích implementation Eden/Survivor, giới hạn ban đầu với Old region và ví dụ workload; dùng làm bối cảnh kỹ thuật lịch sử, kiểm tra JDK mục tiêu khi đi sâu nội bộ.
-7. [Oracle Java SE 25 — GC Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/index.html): căn cứ lựa chọn GC và tối ưu dựa vào workload.
+1. [OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1](https://openjdk.org/jeps/345): goal of introducing NUMA-aware G1 allocation in Java 14; design context, not a performance guarantee.
+2. [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `UseG1GC`, `UseNUMA`, `PrintFlagsFinal`, logging, and heap/large-page management.
+3. [Oracle Java SE 25 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): regions, young/old, GC pauses, throughput, and G1 ergonomics.
+4. [Oracle Java SE 25 — G1 Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): recommending defaults, avoiding fixed young sizing, and evaluating pause/throughput.
+5. [Linux kernel — Control Group v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html): meaning of `cpuset.cpus.effective` and `cpuset.mems.effective`.
+6. [Sangheon Kim — NUMA-Aware Memory Allocation for G1 GC](https://sangheon.github.io/2020/11/03/g1-numa.html): explains Eden/Survivor implementation, initial limits with Old regions, and workload examples; use as historical technical context and verify the target JDK when examining internals.
+7. [Oracle Java SE 25 — GC Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/index.html): basis for choosing GC and tuning based on workload.
 
-**Ghi nhớ:** G1 NUMA-aware hỗ trợ cải thiện locality trong những điều kiện nhất định, **không phải luôn có lợi**. Với một node, heap nhỏ, workload CPU/I/O-bound, dữ liệu chung chéo node, native memory hay container bị giới hạn, tác dụng có thể không đáng kể hoặc âm. Đừng kết luận từ số CPU, một flag true hoặc một benchmark ngắn: kiểm tra topology, chạy A/B công bằng và quyết định bằng SLO cùng bằng chứng đo lường.
+**Key takeaway:** G1 NUMA awareness helps improve locality under specific conditions, **not always**. With one node, small heaps, CPU/I/O-bound workloads, cross-node shared data, native memory, or restricted containers, the effect can be negligible or negative. Do not conclude from CPU count, a true flag, or a short benchmark: verify topology, run fair A/B tests, and decide using SLOs and measurement evidence.

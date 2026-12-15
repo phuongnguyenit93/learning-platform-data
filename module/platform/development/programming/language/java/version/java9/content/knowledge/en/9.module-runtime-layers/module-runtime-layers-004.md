@@ -1,75 +1,75 @@
-# ModuleReference, ModuleDescriptor và ModuleReader
+# ModuleReference, ModuleDescriptor, and ModuleReader
 
-Trong Java Platform Module System (JPMS), ba kiểu `ModuleReference`, `ModuleDescriptor` và `ModuleReader` phối hợp để tìm một module, mô tả cấu trúc của module và đọc tài nguyên bên trong module đó. Chúng thường được dùng khi xây dựng công cụ phân tích module, kiểm tra module path, đọc metadata hoặc làm việc với nội dung module theo cách độc lập với vị trí lưu trữ.
+In the Java Platform Module System (JPMS), the three types `ModuleReference`, `ModuleDescriptor`, and `ModuleReader` work together to locate a module, describe its structure, and read resources inside that module. They are commonly used when building module analysis tools, inspecting the module path, reading metadata, or working with module contents independently of storage location.
 
-Các API này thuộc package `java.lang.module` và vẫn được sử dụng trong các phiên bản Java hiện hành.
+These APIs belong to the `java.lang.module` package and remain in use in current Java versions.
 
-## 1. Vai trò và mối quan hệ
+## 1. Roles and Relationships
 
-| Kiểu | Vai trò | Câu hỏi mà API trả lời |
+| Type | Role | Questions Answered by the API |
 |---|---|---|
-| `ModuleDescriptor` | Mô tả metadata và các directive của module | Module tên gì, phụ thuộc module nào, export/open package nào, cung cấp hoặc sử dụng service nào? |
-| `ModuleReference` | Đại diện cho một module đã được tìm thấy và giữ descriptor cùng vị trí tùy chọn | Module này được tìm thấy ở đâu và có thể mở reader bằng cách nào? |
-| `ModuleReader` | Đọc tài nguyên nằm trong nội dung module | Module chứa resource nào và có thể lấy nội dung resource ra sao? |
+| `ModuleDescriptor` | Describes module metadata and directives | What is the module's name, which modules does it depend on, which packages does it export/open, and which services does it provide or use? |
+| `ModuleReference` | Represents a discovered module and holds its descriptor along with an optional location | Where was this module found and how can a reader be opened for it? |
+| `ModuleReader` | Reads resources contained within the module's content | Which resources does the module contain and how can resource contents be retrieved? |
 
-Luồng làm việc thường gặp:
+Typical workflow:
 
-1. Dùng `ModuleFinder` để tìm module trong runtime image hoặc các vị trí trên module path.
-2. Nhận một `ModuleReference` từ kết quả tìm kiếm.
-3. Gọi `reference.descriptor()` để đọc metadata dưới dạng `ModuleDescriptor`.
-4. Gọi `reference.open()` để tạo `ModuleReader`.
-5. Dùng reader để tìm, liệt kê hoặc đọc resource; đóng các tài nguyên sau khi sử dụng.
+1. Use `ModuleFinder` to find modules in the runtime image or locations on the module path.
+2. Obtain a `ModuleReference` from the search result.
+3. Call `reference.descriptor()` to read metadata as a `ModuleDescriptor`.
+4. Call `reference.open()` to create a `ModuleReader`.
+5. Use the reader to find, list, or read resources; close resources after use.
 
-`ModuleReference` không phải một đối tượng `Module` đang chạy trong một `ModuleLayer`. Nó là tham chiếu đến nội dung module và descriptor của nội dung đó. Tương tự, `ModuleReader` đọc resource; nó không tự giải quyết dependency hay nạp class vào JVM.
+`ModuleReference` is not a running `Module` object inside a `ModuleLayer`. It is a reference to the module's content and the descriptor of that content. Likewise, `ModuleReader` reads resources; it does not resolve dependencies or load classes into the JVM.
 
-## 2. ModuleDescriptor: mô tả module
+## 2. ModuleDescriptor: Describing a Module
 
-`ModuleDescriptor` là đối tượng metadata bất biến mô tả một module có tên. Descriptor có thể được lấy từ một `ModuleReference`, được phân tích từ file `module-info.class`, hoặc được tạo trong bộ nhớ bằng builder.
+`ModuleDescriptor` is an immutable metadata object describing a named module. A descriptor can be obtained from a `ModuleReference`, parsed from a `module-info.class` file, or created in memory using a builder.
 
-### 2.1. Những thông tin chính
+### 2.1. Key Information
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `name()` | Tên module, ví dụ `java.base`. |
-| `modifiers()` | Các modifier của module. |
-| `isOpen()` | Cho biết đây có phải open module hay không. |
-| `isAutomatic()` | Cho biết descriptor đại diện cho automatic module hay không. |
-| `requires()` | Tập các module mà module này khai báo phụ thuộc. |
-| `exports()` | Các package được export cho module khác. |
-| `opens()` | Các package được mở cho truy cập reflection sâu ở runtime. |
-| `uses()` | Các service mà module cần sử dụng. |
-| `provides()` | Các service mà module cung cấp implementation. |
-| `packages()` | Tập tên package thuộc module. |
-| `version()`, `rawVersion()` | Phiên bản module nếu có. |
-| `mainClass()` | Main class nếu descriptor khai báo. |
+| `name()` | Module name, e.g. `java.base`. |
+| `modifiers()` | Module modifiers. |
+| `isOpen()` | Indicates whether this is an open module. |
+| `isAutomatic()` | Indicates whether the descriptor represents an automatic module. |
+| `requires()` | Set of modules on which this module declares dependencies. |
+| `exports()` | Packages exported to other modules. |
+| `opens()` | Packages opened for deep reflection access at runtime. |
+| `uses()` | Services that the module consumes. |
+| `provides()` | Services for which the module provides implementations. |
+| `packages()` | Set of package names belonging to the module. |
+| `version()`, `rawVersion()` | Module version if present. |
+| `mainClass()` | Main class if declared by the descriptor. |
 
-Các tập hợp trả về là tập hợp chỉ đọc. Hãy duyệt hoặc truy vấn chúng thay vì cố gắng sửa trực tiếp. `Optional` được dùng cho thông tin có thể không tồn tại, chẳng hạn version, main class hoặc location.
+The returned collections are unmodifiable sets. Iterate or query them rather than attempting to modify them directly. `Optional` is used for information that may not exist, such as version, main class, or location.
 
-### 2.2. Hiểu các directive
+### 2.2. Understanding Directives
 
-- **`requires`** khai báo dependency giữa các module. `requires transitive` cho phép module phụ thuộc vào module hiện tại cũng đọc được dependency được truyền tiếp. `requires static` biểu thị dependency cần ở thời điểm biên dịch nhưng có thể không hiện diện ở runtime.
-- **`exports`** công khai các kiểu public trong package cho module khác. Export không đồng nghĩa với việc mở quyền reflection sâu.
-- **`opens`** cho phép truy cập reflection sâu vào package ở runtime. Đây là cơ chế thường cần cho framework cần inspect field hoặc constructor. `open module` mở toàn bộ package của module cho reflection sâu.
-- **`uses`** khai báo service mà module tiêu thụ.
-- **`provides`** khai báo service và các lớp provider tương ứng; cơ chế này được sử dụng cùng Java Service Loader.
+- **`requires`** declares dependencies between modules. `requires transitive` allows modules that depend on the current module to also read the transitive dependency. `requires static` denotes a dependency needed at compile time that may be absent at runtime.
+- **`exports`** exposes public types in a package to other modules. Export does not equate to opening deep reflection access.
+- **`opens`** allows deep reflection access into a package at runtime. This is the mechanism typically required by frameworks that need to inspect fields or constructors. `open module` opens all packages of the module for deep reflection.
+- **`uses`** declares services consumed by the module.
+- **`provides`** declares services and their corresponding provider classes; this mechanism is used with Java `ServiceLoader`.
 
-Với `exports` hoặc `opens` có danh sách target, directive chỉ áp dụng cho những module được chỉ định. Tập target rỗng biểu thị directive không giới hạn ở một danh sách module cụ thể.
+For `exports` or `opens` with a target list, the directive applies only to the specified modules. An empty target set indicates that the directive is not restricted to a specific list of modules.
 
-### 2.3. Tạo descriptor bằng Builder
+### 2.3. Creating a Descriptor with a Builder
 
-Các factory method chính:
+Primary factory methods:
 
-- `ModuleDescriptor.newModule(name)`: tạo builder cho named module thông thường.
-- `ModuleDescriptor.newOpenModule(name)`: tạo builder cho open module.
-- `ModuleDescriptor.newAutomaticModule(name)`: tạo builder cho automatic module descriptor.
+- `ModuleDescriptor.newModule(name)`: creates a builder for a regular named module.
+- `ModuleDescriptor.newOpenModule(name)`: creates a builder for an open module.
+- `ModuleDescriptor.newAutomaticModule(name)`: creates a builder for an automatic module descriptor.
 
-Builder cung cấp các thao tác như `requires(...)`, `exports(...)`, `opens(...)`, `uses(...)`, `provides(...)`, `packages(...)`, `version(...)` và `mainClass(...)`. Gọi `build()` để tạo descriptor bất biến. Builder kiểm tra tính hợp lệ của metadata; các directive trùng hoặc tên không hợp lệ có thể khiến thao tác tạo descriptor thất bại.
+The builder provides operations such as `requires(...)`, `exports(...)`, `opens(...)`, `uses(...)`, `provides(...)`, `packages(...)`, `version(...)`, and `mainClass(...)`. Call `build()` to produce an immutable descriptor. The builder validates metadata; duplicate directives or invalid names can cause descriptor creation to fail.
 
-Automatic module vẫn là một phần của JPMS: nó cho phép đưa JAR chưa có `module-info.class` vào module path trong quá trình chuyển đổi. `isAutomatic()` giúp nhận biết trường hợp này. Khi thiết kế module mới, descriptor tường minh thường thể hiện dependency và ranh giới package rõ ràng hơn.
+Automatic modules remain part of JPMS: they allow JARs without `module-info.class` to be placed on the module path during migration. `isAutomatic()` helps identify this case. When designing new modules, an explicit descriptor expresses dependencies and package boundaries more clearly.
 
-Ví dụ tạo descriptor trong bộ nhớ:
+Example of creating a descriptor in memory:
 
 ```java
 ModuleDescriptor descriptor = ModuleDescriptor.newModule("com.example.orders")
@@ -85,25 +85,25 @@ ModuleDescriptor descriptor = ModuleDescriptor.newModule("com.example.orders")
         .build();
 ```
 
-Đoạn code tạo metadata trong bộ nhớ. Nó không tự tạo file `module-info.class`, JAR, class implementation hay cấu trúc thư mục cho module. Các package và lớp được khai báo phải tương ứng với nội dung module thực tế khi descriptor được dùng để mô tả một module có thật.
+This snippet creates metadata in memory. It does not create a `module-info.class` file, JAR, implementation classes, or directory layout for the module. Declared packages and classes must match the actual module content when the descriptor is used to describe a real module.
 
-### 2.4. Đọc descriptor từ module-info.class
+### 2.4. Reading a Descriptor from `module-info.class`
 
-`ModuleDescriptor.read(...)` phân tích descriptor từ byte của file `module-info.class`. Các overload nhận `InputStream` hoặc `ByteBuffer`; overload có thêm `Supplier<Set<String>>` cho phép cung cấp tập package thực tế của module.
+`ModuleDescriptor.read(...)` parses a descriptor from the bytes of a `module-info.class` file. Overloads accept an `InputStream` or `ByteBuffer`; overloads with an additional `Supplier<Set<String>>` allow supplying the module's actual package set.
 
-Package finder hữu ích khi cần danh sách package đầy đủ, kể cả package không được export hoặc open. Bản thân `module-info.class` mô tả các directive, nhưng không phải danh sách đầy đủ mọi package có trong nội dung module. Nếu dùng `InputStream`, caller chịu trách nhiệm đóng stream. Nếu buffer đến từ `ModuleReader.read`, phải gọi `release(buffer)` sau khi xử lý.
+A package finder is useful when you need the complete list of packages, including packages that are neither exported nor opened. `module-info.class` itself describes directives, but does not necessarily list every package present in the module's contents. When using an `InputStream`, the caller is responsible for closing the stream. If the buffer comes from `ModuleReader.read`, you must call `release(buffer)` after processing.
 
-## 3. ModuleReference: tham chiếu đến module đã tìm thấy
+## 3. ModuleReference: Reference to a Discovered Module
 
-`ModuleReference` là abstract class đại diện cho một module cùng descriptor của nó. Constructor được bảo vệ; trong ứng dụng thông thường, bạn nhận instance từ `ModuleFinder` thay vì tự khởi tạo trực tiếp.
+`ModuleReference` is an abstract class representing a module along with its descriptor. Its constructor is protected; in normal applications, you obtain instances from `ModuleFinder` rather than instantiating them directly.
 
-Ba phương thức quan trọng:
+Three key methods:
 
-- `descriptor()`: trả về `ModuleDescriptor` của module.
-- `location()`: trả về `Optional<URI>` mô tả vị trí module nếu biết. Không giả định giá trị luôn có mặt hoặc URI luôn dùng giao thức `file:`; module trong runtime image có thể dùng URI dạng `jrt:`.
-- `open()`: mở nội dung module và trả về `ModuleReader`; thao tác có thể phát sinh `IOException`.
+- `descriptor()`: returns the module's `ModuleDescriptor`.
+- `location()`: returns an `Optional<URI>` describing the module's location if known. Do not assume a value is always present or that the URI always uses the `file:` scheme; modules in the runtime image may use `jrt:` URIs.
+- `open()`: opens the module's content and returns a `ModuleReader`; this operation may throw `IOException`.
 
-Ví dụ tìm module trong runtime image:
+Example of finding a module in the runtime image:
 
 ```java
 ModuleReference reference = ModuleFinder.ofSystem()
@@ -114,39 +114,39 @@ ModuleDescriptor descriptor = reference.descriptor();
 System.out.println(descriptor.name());
 ```
 
-`ModuleFinder.ofSystem()` tìm các module thuộc runtime image. `ModuleFinder.of(Path...)` tìm module trong những vị trí được cung cấp, chẳng hạn modular JAR hoặc thư mục exploded module trên module path. `find(name)` trả về `Optional<ModuleReference>`; `findAll()` trả về các module được tìm thấy.
+`ModuleFinder.ofSystem()` finds modules belonging to the runtime image. `ModuleFinder.of(Path...)` finds modules in the provided locations, such as modular JARs or exploded module directories on the module path. `find(name)` returns an `Optional<ModuleReference>`; `findAll()` returns the discovered modules.
 
-Ứng dụng nâng cao có thể tạo implementation riêng bằng cách kế thừa `ModuleReference` và cung cấp `ModuleReader` phù hợp cho nơi lưu trữ module tùy chỉnh. Phần lớn ứng dụng chỉ cần dùng các reference do `ModuleFinder` trả về.
+Advanced applications can create custom implementations by subclassing `ModuleReference` and providing an appropriate `ModuleReader` for custom module storage. Most applications only need to use the references returned by `ModuleFinder`.
 
-## 4. ModuleReader: đọc resource trong module
+## 4. ModuleReader: Reading Resources in a Module
 
-`ModuleReader` là interface mở rộng `Closeable`. Nó cung cấp cách truy cập resource mà không buộc caller phải biết module nằm trong JAR, thư mục hay runtime image.
+`ModuleReader` is an interface extending `Closeable`. It provides a way to access resources without forcing the caller to know whether the module resides in a JAR, a directory, or the runtime image.
 
-Tên resource thường dùng dạng đường dẫn tương đối với dấu gạch chéo xuôi, ví dụ `module-info.class` hoặc `java/lang/Object.class`. Không ghép tên resource với đường dẫn filesystem của máy hiện tại.
+Resource names typically use relative paths with forward slashes, such as `module-info.class` or `java/lang/Object.class`. Do not concatenate resource names with local filesystem paths.
 
-| Phương thức | Kết quả và cách dùng |
+| Method | Result and Usage |
 |---|---|
-| `find(name)` | Trả về `Optional<URI>` nếu resource tồn tại. URI có thể không phải file URI. |
-| `open(name)` | Trả về `Optional<InputStream>` để đọc tuần tự. Đóng stream sau khi dùng. |
-| `read(name)` | Trả về `Optional<ByteBuffer>` để đọc nội dung dạng buffer. |
-| `release(buffer)` | Giải phóng buffer nhận từ `read` sau khi xử lý xong. |
-| `list()` | Trả về `Stream<String>` chứa tên các resource. Phải đóng stream. |
-| `close()` | Đóng reader và giải phóng tài nguyên liên quan. |
+| `find(name)` | Returns `Optional<URI>` if the resource exists. The URI might not be a file URI. |
+| `open(name)` | Returns `Optional<InputStream>` for sequential reading. Close the stream after use. |
+| `read(name)` | Returns `Optional<ByteBuffer>` to read contents as a buffer. |
+| `release(buffer)` | Releases the buffer obtained from `read` after processing finishes. |
+| `list()` | Returns a `Stream<String>` containing resource names. The stream must be closed. |
+| `close()` | Closes the reader and releases associated resources. |
 
-Chọn phương thức theo nhu cầu:
+Choose the method based on your needs:
 
-- Chỉ cần biết resource có tồn tại và URI của nó: dùng `find`.
-- Cần đọc dữ liệu theo luồng: dùng `open` và try-with-resources cho `InputStream`.
-- Cần truy cập dữ liệu qua `ByteBuffer`: dùng `read`, sau đó gọi `release` trong khối `finally`.
-- Cần kiểm kê nội dung: dùng `list` và đóng stream bằng try-with-resources.
+- Only need to know if a resource exists and its URI: use `find`.
+- Need to read data as a stream: use `open` and try-with-resources for the `InputStream`.
+- Need to access data via a `ByteBuffer`: use `read`, then call `release` in a `finally` block.
+- Need to inventory contents: use `list` and close the stream with try-with-resources.
 
-Kết quả `Optional.empty()` có nghĩa resource không được tìm thấy. Không nên giả định resource nào cũng tồn tại. `find` trả URI để định vị resource; nếu mục tiêu là lấy byte, `open` hoặc `read` thường phù hợp hơn. URI do reader trả về không được đảm bảo là đường dẫn filesystem có thể truyền trực tiếp cho `Files`.
+An `Optional.empty()` result means the resource was not found. You should not assume every resource exists. `find` returns a URI to locate a resource; if the goal is to obtain bytes, `open` or `read` is usually more appropriate. A URI returned by a reader is not guaranteed to be a filesystem path that can be passed directly to `Files`.
 
-Reader, stream và buffer có vòng đời riêng. Đóng reader sau khi hoàn tất; đóng stream do `open` trả về; đóng stream do `list` trả về; và release mọi buffer nhận từ `read`. Không tiếp tục sử dụng buffer sau khi đã release. Không nên chia sẻ một reader giữa nhiều luồng nếu implementation cụ thể không cam kết thread-safe.
+Readers, streams, and buffers have their own lifecycles. Close the reader when finished; close streams returned by `open`; close streams returned by `list`; and release every buffer obtained from `read`. Do not continue using a buffer after it has been released. Do not share a single reader across multiple threads unless the specific implementation guarantees thread safety.
 
-## 5. Ví dụ hoàn chỉnh: tìm module, đọc descriptor và tạo descriptor mới
+## 5. Complete Example: Finding a Module, Reading Its Descriptor, and Creating a New Descriptor
 
-Chương trình dưới đây chạy độc lập trên Java 17 trở lên. Nó tìm module hệ thống `java.base`, đọc resource `module-info.class` qua `ModuleReader`, phân tích resource đó bằng `ModuleDescriptor.read`, sau đó tạo một descriptor khác bằng builder.
+The standalone program below runs on Java 17 or later. It finds the system module `java.base`, reads the `module-info.class` resource via `ModuleReader`, parses that resource using `ModuleDescriptor.read`, and then creates another descriptor using the builder.
 
 **ModuleMetadataDemo.java**
 
@@ -210,14 +210,14 @@ public class ModuleMetadataDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 ModuleMetadataDemo.java
 java ModuleMetadataDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 module=java.base
@@ -230,36 +230,36 @@ requires java.logging=true
 exports API=true
 ```
 
-Trong ví dụ:
+In the example:
 
-- `ModuleFinder.ofSystem()` tìm reference đến `java.base`.
-- `reference.descriptor()` đọc metadata mà không cần mở resource.
-- `reference.open()` tạo reader; reader được đóng tự động khi thoát khỏi try-with-resources.
-- `find` kiểm tra sự hiện diện của `module-info.class`; `list` kiểm tra tên resource trong module.
-- `read` lấy byte của descriptor. `ModuleDescriptor.read` phân tích buffer, sau đó `release` trả buffer cho reader ngay cả khi quá trình phân tích phát sinh lỗi.
-- Builder tạo một descriptor mới và các truy vấn trên `requires()` cùng `exports()` xác nhận metadata đã được ghi nhận.
+- `ModuleFinder.ofSystem()` finds a reference to `java.base`.
+- `reference.descriptor()` reads metadata without opening resources.
+- `reference.open()` creates a reader; the reader is closed automatically when exiting the try-with-resources block.
+- `find` checks the presence of `module-info.class`; `list` checks resource names inside the module.
+- `read` obtains the descriptor's bytes. `ModuleDescriptor.read` parses the buffer, and then `release` returns the buffer to the reader even if parsing raises an error.
+- The builder creates a new descriptor, and queries on `requires()` and `exports()` confirm that the metadata was recorded.
 
-Kết quả phụ thuộc vào nội dung runtime image đang chạy; ví dụ này dùng resource chuẩn của module `java.base`, có trong JDK đầy đủ.
+Results depend on the contents of the running runtime image; this example uses standard resources from the `java.base` module, present in a full JDK.
 
-## 6. Khi nào nên dùng từng API?
+## 6. When Should You Use Each API?
 
-- Dùng **`ModuleDescriptor`** khi cần kiểm tra dependency, modifier, package boundary, service declaration, version hoặc main class mà không cần đọc từng resource.
-- Dùng **`ModuleReference`** khi cần giữ một module đã được `ModuleFinder` tìm thấy, lấy descriptor hoặc mở reader cho nội dung module.
-- Dùng **`ModuleReader`** khi cần liệt kê, tìm hoặc đọc resource của module theo cách không phụ thuộc định dạng lưu trữ.
+- Use **`ModuleDescriptor`** when you need to inspect dependencies, modifiers, package boundaries, service declarations, version, or main class without reading individual resources.
+- Use **`ModuleReference`** when you need to hold onto a module discovered by `ModuleFinder`, retrieve its descriptor, or open a reader for the module's contents.
+- Use **`ModuleReader`** when you need to list, find, or read module resources independently of the storage format.
 
-Ba API có trách nhiệm riêng. Nếu chỉ cần metadata, đọc descriptor thường đủ. Chỉ mở reader khi cần truy cập nội dung module; việc mở reader tạo thêm tài nguyên cần quản lý.
+The three APIs have distinct responsibilities. If you only need metadata, reading the descriptor is usually sufficient. Only open a reader when you need to access module contents; opening a reader creates additional resources that must be managed.
 
-## 7. Lỗi thường gặp và cách tránh
+## 7. Common Mistakes and How to Avoid Them
 
-1. **Giả định `location()` luôn có URI:** giá trị trả về là `Optional`; kiểm tra trước khi sử dụng. URI cũng không nhất thiết là `file:`.
-2. **Nhầm descriptor với module đang chạy:** `ModuleDescriptor` chỉ mô tả metadata. Nó không đại diện cho một instance `Module` trong `ModuleLayer`.
-3. **Nhầm `exports` với `opens`:** export kiểm soát khả năng truy cập các kiểu public; open cho phép reflection sâu ở runtime.
-4. **Quên đóng reader hoặc stream:** dùng try-with-resources cho `ModuleReader`, `InputStream` và `Stream<String>`.
-5. **Quên release buffer:** mọi `ByteBuffer` lấy từ `ModuleReader.read` phải được trả lại bằng `release` sau khi xử lý.
-6. **Coi URI từ `find` là đường dẫn file:** URI có thể dùng scheme khác. Dùng `open` hoặc `read` nếu cần lấy nội dung.
-7. **Cho rằng builder tạo module vật lý:** `ModuleDescriptor.Builder` chỉ tạo metadata. Muốn có module thực thi được, nội dung và descriptor của module phải được đóng gói hoặc bố trí đúng theo JPMS.
-8. **Không kiểm tra `Optional`:** module hoặc resource có thể không tồn tại; xử lý trường hợp rỗng thay vì giả định luôn có kết quả.
+1. **Assuming `location()` always has a URI:** the return value is an `Optional`; check before using it. The URI is also not guaranteed to be `file:`.
+2. **Confusing a descriptor with a running module:** `ModuleDescriptor` only describes metadata. It does not represent a `Module` instance inside a `ModuleLayer`.
+3. **Confusing `exports` with `opens`:** export controls access to public types; open permits deep reflection at runtime.
+4. **Forgetting to close readers or streams:** use try-with-resources for `ModuleReader`, `InputStream`, and `Stream<String>`.
+5. **Forgetting to release buffers:** every `ByteBuffer` obtained from `ModuleReader.read` must be returned using `release` after processing.
+6. **Treating a URI from `find` as a file path:** the URI may use a different scheme. Use `open` or `read` if you need to retrieve contents.
+7. **Assuming a builder creates a physical module:** `ModuleDescriptor.Builder` only creates metadata. To have an executable module, the module's contents and descriptor must be packaged or laid out properly according to JPMS.
+8. **Not checking `Optional`:** a module or resource might not exist; handle the empty case instead of assuming a result is always present.
 
-## 8. Ghi nhớ
+## 8. Summary
 
-`ModuleDescriptor` mô tả module; `ModuleReference` đại diện cho module đã được tìm thấy; `ModuleReader` truy cập resource bên trong module. Trong luồng JPMS thông dụng, `ModuleFinder` tạo điểm bắt đầu, reference cung cấp descriptor và reader, còn caller chịu trách nhiệm quản lý reader, stream và buffer theo đúng vòng đời.
+`ModuleDescriptor` describes a module; `ModuleReference` represents a discovered module; `ModuleReader` accesses resources inside a module. In the standard JPMS workflow, `ModuleFinder` provides the starting point, the reference supplies the descriptor and reader, and the caller is responsible for managing the reader, streams, and buffers according to their lifecycles.

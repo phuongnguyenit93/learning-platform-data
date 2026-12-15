@@ -1,54 +1,54 @@
-# Thiết lập Executor trước khi start() và quản lý việc dừng các luồng do ứng dụng sở hữu
+# Configuring an Executor Before `start()` and Managing Shutdown of Application-Owned Threads
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** JAVA_VERSION_JAVA18 — SimpleFileServer được bổ sung từ Java 18; HttpServer cho phép ứng dụng chọn Executor để thực thi các HTTP exchange và quản lý tài nguyên đồng thời trên JDK hiện đại.  
-> **Mục tiêu:** Cấu hình Executor đúng thời điểm, hiểu khác biệt giữa Executor và ExecutorService, dừng HttpServer theo thứ tự an toàn rồi giải phóng thread pool do ứng dụng tạo.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** JAVA_VERSION_JAVA18 — SimpleFileServer was added in Java 18; HttpServer allows applications to choose an Executor to run HTTP exchanges and manage concurrency resources on modern JDKs.  
+> **Goal:** Configure an Executor at the right time, understand the difference between Executor and ExecutorService, stop HttpServer in a safe order, and then release the application-created thread pool.
 
-## 1. Vì sao HttpServer có Executor?
+## 1. Why does HttpServer have an Executor?
 
-HttpServer nhận kết nối HTTP, định tuyến request đến HttpContext, rồi gọi HttpHandler để xử lý exchange. Việc thực thi handler có thể được giao cho một Executor. Nhờ đó ứng dụng kiểm soát cách các request được chạy, chẳng hạn dùng thread pool thay vì để server dùng cơ chế mặc định.
+HttpServer accepts HTTP connections, routes requests to an HttpContext, and invokes an HttpHandler to process the exchange. Handler execution can be delegated to an Executor. This gives the application control over how requests run, such as using a thread pool instead of relying on the server's default mechanism.
 
-Một server phát triển có thể cần:
+A development server might need to:
 
-- Xử lý nhiều request cùng lúc.
-- Giới hạn số worker thread cho các handler.
-- Đặt tên thread để dễ quan sát log và thread dump.
-- Quản lý thời điểm ngừng nhận request và giải phóng worker.
-- Chọn executor phù hợp với đặc điểm I/O của handler.
+- Process multiple requests concurrently.
+- Bound the number of worker threads for handlers.
+- Name threads for easier observation in logs and thread dumps.
+- Control when to stop accepting requests and release workers.
+- Choose an executor suited to the I/O characteristics of the handlers.
 
-HttpServer.setExecutor(Executor) là API nền tảng của module jdk.httpserver. Nếu ứng dụng không cấu hình executor, server dùng implementation mặc định. Nếu tự truyền executor, ứng dụng cần quản lý vòng đời của executor đó.
+`HttpServer.setExecutor(Executor)` is a foundational API in the `jdk.httpserver` module. If the application does not configure an executor, the server uses its default implementation. If you pass your own executor, the application must manage that executor's lifecycle.
 
-## 2. Hợp đồng của setExecutor()
+## 2. Contract of `setExecutor()`
 
-Chữ ký API:
+API signature:
 
 ~~~java
 public abstract void setExecutor(Executor executor)
 ~~~
 
-Phải gọi setExecutor(...) **trước server.start()**. Nếu gọi sau khi server đã start, API ném IllegalStateException.
+You must call `setExecutor(...)` **before `server.start()`**. Calling it after the server has started throws `IllegalStateException`.
 
-Trình tự cấu hình thông thường:
+Typical configuration sequence:
 
 ~~~java
 HttpServer server = HttpServer.create(address, 0);
 ExecutorService executor = Executors.newFixedThreadPool(4);
 
-server.setExecutor(executor); // Cấu hình trước start().
+server.setExecutor(executor); // Configure before start().
 server.createContext("/", handler);
 server.start();
 ~~~
 
-Đừng nhầm việc tạo server với việc bắt đầu phục vụ:
+Do not confuse creating the server with starting to serve:
 
-1. HttpServer.create(address, backlog) tạo và bind server vào địa chỉ.
-2. setExecutor(executor) chọn cách thực thi exchange.
-3. createContext(...) đăng ký route và handler.
-4. start() bắt đầu nhận và xử lý request.
+1. `HttpServer.create(address, backlog)` creates and binds the server to an address.
+2. `setExecutor(executor)` chooses how exchanges are executed.
+3. `createContext(...)` registers routes and handlers.
+4. `start()` begins accepting and handling requests.
 
-Executor phải được cấu hình trước khi server bắt đầu. Nên hoàn tất cả context và filter trước start() để cấu hình dễ kiểm soát.
+The executor must be configured before the server starts. Finish setting up all contexts and filters before `start()` so configuration stays predictable.
 
-Trong ứng dụng dùng named module, khai báo phụ thuộc:
+In an application using a named module, declare the dependency:
 
 ~~~java
 module demo.fileserver {
@@ -56,32 +56,32 @@ module demo.fileserver {
 }
 ~~~
 
-Các API Executor và ExecutorService thuộc module java.base nên không cần khai báo module riêng.
+The `Executor` and `ExecutorService` APIs belong to `java.base`, so no separate module declaration is needed for them.
 
-## 3. Executor và ExecutorService khác nhau thế nào?
+## 3. How do Executor and ExecutorService differ?
 
-Executor chỉ cần phương thức execute(Runnable). Interface này không định nghĩa cách shutdown, chờ hoàn tất hay hủy task.
+`Executor` only requires the `execute(Runnable)` method. This interface defines no way to shut down, wait for completion, or cancel tasks.
 
-ExecutorService mở rộng Executor và bổ sung lifecycle:
+`ExecutorService` extends `Executor` and adds lifecycle management:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| execute(Runnable) | Gửi một task để executor thực thi. |
-| shutdown() | Ngừng nhận task mới, tiếp tục chạy task đã được submit. |
-| shutdownNow() | Cố gắng dừng task đang chạy và trả về task đang chờ chưa được bắt đầu. |
-| awaitTermination(timeout, unit) | Chờ executor kết thúc trong thời gian giới hạn. |
-| isShutdown() | Kiểm tra đã yêu cầu shutdown hay chưa. |
-| isTerminated() | Kiểm tra mọi task đã kết thúc sau shutdown hay chưa. |
+| `execute(Runnable)` | Submits a task for the executor to run. |
+| `shutdown()` | Stops accepting new tasks while letting already-submitted tasks run. |
+| `shutdownNow()` | Attempts to stop running tasks and returns queued tasks that have not started. |
+| `awaitTermination(timeout, unit)` | Waits for the executor to terminate within a bounded timeout. |
+| `isShutdown()` | Checks whether shutdown has been requested. |
+| `isTerminated()` | Checks whether all tasks have finished after shutdown. |
 
-Nếu truyền một ExecutorService do ứng dụng tạo vào HttpServer, server không thay thế quyền quản lý lifecycle của ứng dụng. Ứng dụng phải shutdown executor khi không còn server/task nào cần dùng nó.
+If you pass an application-created `ExecutorService` to HttpServer, the server does not take over lifecycle management from the application. The application must shut down the executor when no server or task needs it anymore.
 
-Nếu truyền một implementation chỉ có Executor, hãy dùng cơ chế lifecycle riêng mà implementation đó cung cấp. Không thể gọi shutdown() trên biến có kiểu Executor nếu đối tượng không triển khai ExecutorService.
+If you pass an implementation that only implements `Executor`, use the lifecycle mechanism provided by that specific implementation. You cannot call `shutdown()` on a variable typed as `Executor` unless the object implements `ExecutorService`.
 
-## 4. Khi không cấu hình Executor
+## 4. When no Executor is configured
 
-Nếu không gọi setExecutor(...), HttpServer dùng executor mặc định của implementation. Cách thực thi cụ thể không nên được xem là một cam kết về số lượng thread, tên thread hoặc chiến lược scheduling mà ứng dụng có thể dựa vào.
+If `setExecutor(...)` is not called, HttpServer uses the implementation's default executor. Its exact execution details should not be treated as a guarantee about thread count, thread names, or scheduling strategy that an application can depend on.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpServer server = HttpServer.create(address, 0);
@@ -89,34 +89,34 @@ server.createContext("/", SimpleFileServer.createFileHandler(root));
 server.start();
 ~~~
 
-Đây là cách ngắn gọn phù hợp với file server thử nghiệm đơn giản. Nếu cần kiểm soát thread pool, giới hạn đồng thời hoặc quan sát worker, cấu hình executor tường minh trước start().
+This concise form suits simple test file servers. When you need thread pool control, concurrency bounds, or worker observability, configure an executor explicitly before `start()`.
 
-Không cần tự shutdown một executor mà ứng dụng chưa tạo và chưa sở hữu. Chỉ quản lý lifecycle của tài nguyên mà ứng dụng thực sự đã tạo hoặc nhận trách nhiệm quản lý.
+There is no need to shut down an executor the application neither created nor owns. Manage only the lifecycle of resources that the application actually created or took ownership of.
 
-## 5. Chọn thread pool phù hợp
+## 5. Choosing an appropriate thread pool
 
-### 5.1. Fixed thread pool cho ví dụ phát triển
+### 5.1. Fixed thread pool for development examples
 
-Executors.newFixedThreadPool(n) tạo pool có số worker thread cố định:
+`Executors.newFixedThreadPool(n)` creates a pool with a fixed number of worker threads:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(4);
 server.setExecutor(executor);
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Giới hạn số handler chạy đồng thời theo số worker.
-- Dễ giải thích và quan sát trong ví dụ.
-- Có thể shutdown và chờ kết thúc bằng ExecutorService.
+- Bounds the number of concurrently running handlers to the worker count.
+- Easy to explain and observe in examples.
+- Can be shut down and awaited using `ExecutorService`.
 
-Lưu ý: newFixedThreadPool dùng hàng đợi task không giới hạn. Nếu request đến nhanh hơn khả năng xử lý trong thời gian dài, số task chờ có thể tăng và tiêu thụ bộ nhớ. Vì vậy đây là lựa chọn đơn giản cho demo/tải có kiểm soát; dịch vụ chịu tải thực tế cần cân nhắc hàng đợi có giới hạn, chính sách quá tải, timeout và giới hạn request.
+Note: `newFixedThreadPool` uses an unbounded task queue. If requests arrive faster than they can be processed over a long period, queued tasks can grow and consume memory. Thus, it is a simple option for demos/controlled loads; real services under heavy load should consider bounded queues, overload policies, timeouts, and request limits.
 
-Thread được tạo bởi thread factory mặc định của Executors là non-daemon. Vì vậy, sau khi server dừng, JVM vẫn có thể tiếp tục chạy nếu executor còn worker sống. Đây là một lý do thực tế để gọi shutdown() và chờ executor kết thúc.
+Threads created by `Executors`'s default thread factory are non-daemon. Therefore, after the server stops, the JVM can remain alive if executor workers are still running. That is a practical reason to call `shutdown()` and await executor termination.
 
-### 5.2. ThreadPoolExecutor với hàng đợi có giới hạn
+### 5.2. ThreadPoolExecutor with a bounded queue
 
-Khi cần giới hạn cả worker lẫn số task chờ, có thể tạo ThreadPoolExecutor trực tiếp:
+When you need to bound both workers and queued tasks, construct `ThreadPoolExecutor` directly:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -129,17 +129,17 @@ ExecutorService executor = new ThreadPoolExecutor(
         4,                              // maximumPoolSize
         0L,
         TimeUnit.MILLISECONDS,
-        new ArrayBlockingQueue<>(100),  // tối đa 100 task chờ
+        new ArrayBlockingQueue<>(100),  // max 100 queued tasks
         new ThreadPoolExecutor.AbortPolicy());
 ~~~
 
-Ví dụ trên giới hạn bốn worker và một trăm task chờ. Khi cả worker lẫn queue đều đầy, AbortPolicy từ chối task mới bằng RejectedExecutionException. Ứng dụng phải thiết kế cách quan sát và xử lý tình trạng quá tải phù hợp; không nên giả định HttpServer tự chuyển mọi lần từ chối thành response HTTP có status code mà ứng dụng mong muốn.
+This example caps workers at four and queued tasks at one hundred. When both workers and queue are full, `AbortPolicy` rejects new tasks with `RejectedExecutionException`. The application must design how to observe and handle overload appropriately; do not assume HttpServer automatically translates every rejection into an HTTP response with your desired status code.
 
-Hàng đợi có giới hạn không thay thế rate limit, request timeout hoặc kiểm soát kích thước body. Cần thiết kế các giới hạn này theo workload thực tế.
+A bounded queue does not replace rate limits, request timeouts, or body size controls. Design those limits according to the actual workload.
 
-### 5.3. Virtual thread trên JDK 21 trở lên
+### 5.3. Virtual threads on JDK 21 and later
 
-Nếu ứng dụng chạy JDK 21 trở lên, có thể cân nhắc:
+If the application runs on JDK 21 or later, you can consider:
 
 ~~~java
 ExecutorService executor =
@@ -147,15 +147,15 @@ ExecutorService executor =
 server.setExecutor(executor);
 ~~~
 
-Virtual thread được finalized trong JDK 21. Đây là lựa chọn hiện đại cho workload có nhiều tác vụ blocking I/O, nhưng không phải API có sẵn khi biên dịch source target Java 18. Mã cần tương thích Java 18 nên dùng executor truyền thống hoặc cung cấp lựa chọn theo phiên bản runtime.
+Virtual threads were finalized in JDK 21. They are a modern choice for workloads with heavy blocking I/O, though this API is not available when compiling against a Java 18 source target. Code that must remain Java 18-compatible should use traditional executors or select based on runtime version.
 
-Virtual thread không làm cho CPU-bound handler chạy nhanh hơn một cách tự động và cũng không loại bỏ nhu cầu giới hạn tài nguyên như số kết nối, request body, database connection hoặc thời gian chờ.
+Virtual threads do not automatically make CPU-bound handlers faster, nor do they eliminate the need to bound resources such as connection counts, request bodies, database connections, or timeouts.
 
-## 6. Handler phải an toàn khi có nhiều request đồng thời
+## 6. Handlers must be safe under concurrent requests
 
-Khi executor có nhiều worker, nhiều handler có thể chạy cùng lúc. Một instance HttpHandler thường được đăng ký vào context và có thể được gọi cho nhiều exchange. Vì vậy không nên giả định mỗi request có một handler instance riêng.
+When an executor has multiple workers, multiple handlers can run simultaneously. A single `HttpHandler` instance is typically registered on a context and invoked across many exchanges. Never assume each request gets its own handler instance.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 public class CountingHandler implements HttpHandler {
@@ -163,13 +163,13 @@ public class CountingHandler implements HttpHandler {
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-        count++; // Race condition nếu nhiều request cùng cập nhật.
-        // Gửi response...
+        count++; // Race condition if multiple requests update concurrently.
+        // Send response...
     }
 }
 ~~~
 
-Nếu cần bộ đếm dùng chung, dùng cơ chế đồng bộ phù hợp:
+If a shared counter is needed, use proper synchronization:
 
 ~~~java
 private final AtomicInteger count = new AtomicInteger();
@@ -177,45 +177,45 @@ private final AtomicInteger count = new AtomicInteger();
 @Override
 public void handle(HttpExchange exchange) throws IOException {
     int current = count.incrementAndGet();
-    // Dùng current để tạo response.
+    // Use current to build response.
 }
 ~~~
 
-Các lưu ý khác:
+Other precautions:
 
-- Không giữ HttpExchange, request stream hoặc response stream trong field dùng chung.
-- Không dùng một mutable buffer chung cho nhiều request nếu không đồng bộ.
-- Đặt timeout cho thao tác I/O ra ngoài như database hoặc HTTP client.
-- Không giữ lock trong lúc chờ network I/O nếu không cần thiết.
-- Luôn đóng request/response stream để exchange hoàn tất.
-- Nếu handler có state, dùng immutable object, atomic variable, lock hoặc cấu trúc thread-safe thích hợp.
+- Never store `HttpExchange`, request streams, or response streams in shared fields.
+- Never share a mutable buffer across requests without synchronization.
+- Set timeouts on outbound I/O such as databases or HTTP clients.
+- Do not hold locks while waiting on network I/O unless necessary.
+- Always close request/response streams so the exchange finishes.
+- If a handler has state, use immutable objects, atomic variables, locks, or appropriate thread-safe structures.
 
-## 7. Vì sao phải dừng server trước khi shutdown ExecutorService?
+## 7. Why must the server stop before shutting down ExecutorService?
 
-Thứ tự shutdown quan trọng:
+Shutdown order matters:
 
 ~~~text
-Client request mới
+New client request
        |
        v
-HttpServer còn đang nhận request
+HttpServer still accepting requests
        |
        v
-HttpServer giao exchange cho Executor
+HttpServer submits exchange to Executor
        |
        v
-Worker thread chạy handler
+Worker thread runs handler
 ~~~
 
-Nếu shutdown executor trước, server vẫn có thể nhận request và cố submit task vào executor đã ngừng nhận task. Kết quả có thể là task bị từ chối hoặc exchange không được xử lý như mong muốn.
+If you shut down the executor first, the server may still be accepting requests and attempting to submit tasks to an executor that has stopped accepting them. Tasks may be rejected or exchanges may fail to process as intended.
 
-Thứ tự nên dùng:
+Recommended order:
 
 ~~~text
 1. server.stop(delay)
           |
           v
-2. Ngừng nhận exchange mới và chờ exchange hiện tại trong giới hạn delay
+2. Stop accepting new exchanges and wait for active ones within delay
           |
           v
 3. executor.shutdown()
@@ -223,23 +223,23 @@ Thứ tự nên dùng:
           v
 4. executor.awaitTermination(timeout)
           |
-          +---- hoàn tất ----> kết thúc
+          +---- finished ----> done
           |
-          +---- hết timeout --> executor.shutdownNow()
+          +---- timed out ---> executor.shutdownNow()
                                   |
                                   v
-                             chờ thêm có giới hạn
+                             wait briefly with limit
 ~~~
 
-HttpServer.stop(delay) đóng listening socket và không nhận exchange mới. Phương thức chờ các exchange hiện tại đóng hoặc đến khi khoảng thời gian delay giây hết, tùy điều kiện nào đến trước; sau đó đóng các TCP connection còn mở và trả về. delay tính bằng giây.
+`HttpServer.stop(delay)` closes the listening socket and stops accepting new exchanges. It waits for current exchanges to close or until `delay` seconds elapse, whichever comes first; then it closes remaining open TCP connections and returns. `delay` is in seconds.
 
-Nếu delay quá ngắn, exchange đang chạy có thể chưa hoàn tất response trước khi connection bị đóng. Chọn delay theo thời gian xử lý tối đa mà ứng dụng chấp nhận; đừng dùng một giá trị lớn tùy tiện để che giấu handler bị treo.
+If `delay` is too short, an in-flight exchange might not finish sending its response before the connection closes. Choose a delay matching the maximum processing time the application allows; do not pick an arbitrarily huge delay to hide hung handlers.
 
-Sau khi server dừng, ứng dụng gọi shutdown() trên executor do mình tạo. shutdown() không hủy task đang chạy; nó cho task đã submit cơ hội kết thúc. Nếu hết thời gian chờ, shutdownNow() yêu cầu interrupt các task đang chạy và trả về các task chưa bắt đầu. Interrupt là yêu cầu hợp tác, không đảm bảo một handler đang mắc kẹt trong mã không phản hồi interrupt sẽ dừng ngay.
+After the server stops, the application calls `shutdown()` on its own executor. `shutdown()` does not cancel running tasks; it gives submitted tasks a chance to finish. If the wait times out, `shutdownNow()` requests interruption of running tasks and returns unstarted tasks. Interruption is cooperative—it does not guarantee a handler stuck in non-interruptible code stops immediately.
 
-## 8. Mẫu shutdown có timeout
+## 8. Shutdown pattern with timeout
 
-Helper sau phù hợp với ExecutorService do ứng dụng sở hữu:
+The following helper suits an application-owned `ExecutorService`:
 
 ~~~java
 static void shutdownExecutor(
@@ -251,7 +251,7 @@ static void shutdownExecutor(
         if (!executor.awaitTermination(timeout, unit)) {
             executor.shutdownNow();
             if (!executor.awaitTermination(timeout, unit)) {
-                System.err.println("Executor chưa kết thúc sau shutdownNow()");
+                System.err.println("Executor did not terminate after shutdownNow()");
             }
         }
     } catch (InterruptedException e) {
@@ -261,19 +261,19 @@ static void shutdownExecutor(
 }
 ~~~
 
-Điểm cần nhớ:
+Points to remember:
 
-- shutdown() được gọi trước để ngừng nhận task mới.
-- awaitTermination() chờ trong thời gian hữu hạn, tránh chờ vô hạn.
-- shutdownNow() chỉ cố gắng interrupt; handler phải phản hồi interrupt và có timeout cho I/O blocking.
-- Khi bắt InterruptedException, khôi phục interrupt status bằng Thread.currentThread().interrupt().
-- Không bỏ qua danh sách task trả về từ shutdownNow() nếu ứng dụng cần ghi nhận công việc bị bỏ dở.
+- `shutdown()` is called first to stop accepting new tasks.
+- `awaitTermination()` waits for a finite duration, avoiding hanging forever.
+- `shutdownNow()` only attempts to interrupt; handlers must honor interrupts and set timeouts on blocking I/O.
+- When catching `InterruptedException`, restore the interrupt status via `Thread.currentThread().interrupt()`.
+- Do not ignore the list of tasks returned by `shutdownNow()` if the application needs to record abandoned work.
 
-## 9. Ví dụ hoàn chỉnh: file server dùng fixed thread pool và shutdown đúng thứ tự
+## 9. Complete example: file server with fixed thread pool and ordered shutdown
 
-Ví dụ tự tạo thư mục tạm, phục vụ hello.txt, gửi request bằng HttpClient, rồi dừng server trước khi shutdown executor.
+The example creates a temporary directory, serves `hello.txt`, sends a request via `HttpClient`, and then stops the server before shutting down the executor.
 
-Lưu thành ExecutorManagedFileServer.java:
+Save as `ExecutorManagedFileServer.java`:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -311,7 +311,7 @@ public class ExecutorManagedFileServer {
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
                 executor.shutdownNow();
                 if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    System.err.println("Executor chưa kết thúc");
+                    System.err.println("Executor did not terminate");
                 }
             }
         } catch (InterruptedException e) {
@@ -338,7 +338,7 @@ public class ExecutorManagedFileServer {
                     new InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
                     0);
 
-            // Phải thiết lập executor trước server.start().
+            // Must configure executor before server.start().
             server.setExecutor(executor);
             server.createContext(
                     "/", SimpleFileServer.createFileHandler(root));
@@ -354,14 +354,14 @@ public class ExecutorManagedFileServer {
 
             if (response.statusCode() != 200
                     || !response.body().equals("Hello from HttpServer executor")) {
-                throw new AssertionError("Response không hợp lệ");
+                throw new AssertionError("Invalid response");
             }
 
             System.out.println("URL: " + fileUri);
             System.out.println("HTTP " + response.statusCode());
             System.out.println(response.body());
         } finally {
-            // Ngừng nhận exchange trước khi executor ngừng nhận task.
+            // Stop accepting exchanges before executor stops accepting tasks.
             if (started) {
                 server.stop(2);
             }
@@ -380,14 +380,14 @@ public class ExecutorManagedFileServer {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~bash
 javac ExecutorManagedFileServer.java
 java ExecutorManagedFileServer
 ~~~
 
-Kết quả có dạng:
+Output looks like:
 
 ~~~text
 URL: http://127.0.0.1:54321/hello.txt
@@ -395,60 +395,60 @@ HTTP 200
 Hello from HttpServer executor
 ~~~
 
-Cổng thay đổi theo hệ điều hành. Nếu địa chỉ loopback được chọn là IPv6, URL sẽ dùng dấu ngoặc vuông quanh host.
+The port varies by OS. If the chosen loopback address is IPv6, the URL places square brackets around the host.
 
-Ví dụ này dùng fixed thread pool bốn worker để minh họa cấu hình và lifecycle. Trong ứng dụng thực tế, hãy chọn số worker, queue và timeout theo đặc điểm handler; không sao chép con số bốn như một cấu hình tối ưu chung.
+This example uses a four-worker fixed thread pool to demonstrate configuration and lifecycle. In real applications, choose worker counts, queues, and timeouts based on handler characteristics; do not copy the number four as a universal optimum.
 
-## 10. Các lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| IllegalStateException khi gọi setExecutor | Server đã được start. | Cấu hình executor trước start(). |
-| Request không được xử lý sau khi executor shutdown | Server vẫn nhận request nhưng executor không còn nhận task. | Gọi server.stop(delay) trước executor.shutdown(). |
-| JVM không thoát sau khi server dừng | Worker thread của executor vẫn sống. | Shutdown executor và chờ awaitTermination. |
-| Một handler giữ thread quá lâu | Blocking I/O không có timeout hoặc handler không phản hồi interrupt. | Đặt timeout, kiểm tra interrupt và giới hạn thời gian xử lý. |
-| Bộ nhớ tăng khi tải cao | Fixed thread pool có queue không giới hạn và request đến nhanh hơn xử lý. | Dùng queue có giới hạn, overload policy và giới hạn request. |
-| Bộ đếm request sai khi chạy song song | Mutable state được cập nhật không đồng bộ. | Dùng atomic/concurrent structure hoặc lock. |
-| Một số exchange bị ngắt khi shutdown | stop(delay) hết thời gian trước khi exchange hoàn tất. | Chọn delay phù hợp và làm handler có thời gian xử lý hữu hạn. |
-| shutdownNow() nhưng thread vẫn chạy | Task không phản hồi interrupt hoặc bị block trong thao tác không có timeout. | Thiết kế cooperative cancellation và timeout cho I/O. |
-| Dùng newVirtualThreadPerTaskExecutor khi target Java 18 | API này chỉ có từ JDK 21. | Chỉ dùng khi build/runtime target JDK 21 trở lên. |
+| `IllegalStateException` calling `setExecutor` | Server already started. | Configure executor before `start()`. |
+| Requests fail after executor shutdown | Server still accepts requests while executor refuses new tasks. | Call `server.stop(delay)` before `executor.shutdown()`. |
+| JVM does not exit after server stops | Executor worker threads are still alive. | Shut down executor and await `awaitTermination`. |
+| A handler holds a thread too long | Blocking I/O has no timeout or handler ignores interrupts. | Set timeouts, check interrupts, and bound processing time. |
+| Memory grows under heavy load | Fixed thread pool has unbounded queue and requests arrive faster than processed. | Use bounded queue, overload policy, and request limits. |
+| Request counter is wrong under concurrency | Mutable state updated without synchronization. | Use atomic/concurrent structures or locks. |
+| Some exchanges aborted on shutdown | `stop(delay)` times out before exchanges finish. | Choose an appropriate delay and ensure handlers finish in bounded time. |
+| `shutdownNow()` called yet threads still run | Task ignores interrupts or blocks in non-timeout operations. | Design cooperative cancellation and I/O timeouts. |
+| Using `newVirtualThreadPerTaskExecutor` when targeting Java 18 | API exists only from JDK 21. | Use only when build/runtime targets JDK 21 or later. |
 
-## 11. Nguyên tắc vận hành
+## 11. Operational principles
 
-1. **Chỉ cấu hình một lần trước start:** gọi setExecutor trước server.start().
-2. **Biết ai sở hữu executor:** nếu ứng dụng tạo ExecutorService, ứng dụng phải shutdown nó.
-3. **Dừng server trước executor:** ngừng nhận exchange mới trước khi ngừng nhận task.
-4. **Chờ có giới hạn:** dùng awaitTermination và có kế hoạch khi hết timeout.
-5. **Làm handler có thể dừng:** timeout cho I/O, xử lý interrupt và đóng exchange trong mọi nhánh.
-6. **Thiết kế đồng thời:** handler và state dùng chung phải thread-safe.
-7. **Kiểm soát quá tải:** cân nhắc queue giới hạn, số worker, request size và timeout.
-8. **Không mặc định executor nào cũng cần shutdown:** chỉ shutdown tài nguyên có ownership thuộc ứng dụng.
-9. **Không restart server đã stop:** tạo HttpServer mới cho một lifecycle mới.
-10. **Phân biệt Java 18 với JDK mới hơn:** setExecutor và ExecutorService dùng được trên Java 18; virtual-thread-per-task executor chỉ dùng từ JDK 21.
+1. **Configure once before start:** call `setExecutor` before `server.start()`.
+2. **Know who owns the executor:** if the application creates an `ExecutorService`, the application must shut it down.
+3. **Stop the server before the executor:** stop accepting new exchanges before refusing new tasks.
+4. **Wait with bounds:** use `awaitTermination` and have a fallback plan when it times out.
+5. **Make handlers stoppable:** use I/O timeouts, handle interrupts, and close exchanges in all branches.
+6. **Design for concurrency:** handlers and shared state must be thread-safe.
+7. **Control overload:** consider bounded queues, worker counts, request sizes, and timeouts.
+8. **Do not assume every executor needs shutdown:** shut down only resources owned by the application.
+9. **Do not restart a stopped server:** create a new `HttpServer` for a new lifecycle.
+10. **Distinguish Java 18 from newer JDKs:** `setExecutor` and `ExecutorService` work on Java 18; virtual-thread-per-task executors are only from JDK 21 onward.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao phải gọi setExecutor() trước server.start()?
-2. Nếu không gọi setExecutor(), HttpServer dùng cơ chế nào?
-3. Khác biệt giữa Executor và ExecutorService là gì?
-4. Vì sao newFixedThreadPool() có thể tích lũy task chờ khi tải tăng kéo dài?
-5. Vì sao handler phải an toàn khi nhiều request chạy đồng thời?
-6. server.stop(delay) chờ điều gì và thời gian delay được tính theo đơn vị nào?
-7. Vì sao nên gọi server.stop() trước executor.shutdown()?
-8. shutdown() khác shutdownNow() như thế nào?
-9. Vì sao shutdownNow() không đảm bảo mọi handler dừng tức thì?
-10. newVirtualThreadPerTaskExecutor() có sẵn từ JDK nào?
-11. Nếu dùng executor do thư viện khác quản lý, có nên tự ý shutdown nó không?
-12. Vì sao cần timeout cho handler và thao tác I/O trong quá trình shutdown?
+1. Why must `setExecutor()` be called before `server.start()`?
+2. If `setExecutor()` is not called, what mechanism does `HttpServer` use?
+3. What is the difference between `Executor` and `ExecutorService`?
+4. Why can `newFixedThreadPool()` accumulate queued tasks under sustained high load?
+5. Why must a handler be thread-safe when multiple requests run concurrently?
+6. What does `server.stop(delay)` wait for, and what unit is `delay` in?
+7. Why should `server.stop()` be called before `executor.shutdown()`?
+8. How does `shutdown()` differ from `shutdownNow()`?
+9. Why does `shutdownNow()` not guarantee every handler stops immediately?
+10. Starting from which JDK is `newVirtualThreadPerTaskExecutor()` available?
+11. If using an executor managed by another library, should you shut it down yourself?
+12. Why are timeouts needed for handlers and I/O operations during shutdown?
 
-**Bài thực hành:** chạy ExecutorManagedFileServer, quan sát request được xử lý và chương trình thoát sau khi server dừng rồi executor kết thúc. Thử gọi setExecutor sau start() để quan sát IllegalStateException; khôi phục thứ tự đúng. Sau đó tạo nhiều request đồng thời và thay fixed pool bằng một pool nhỏ hơn, quan sát thời gian chờ. Cuối cùng thử một handler có thời gian xử lý dài để so sánh stop(0) với stop(2), rồi khôi phục handler nhanh và timeout hợp lý.
+**Hands-on exercise:** run `ExecutorManagedFileServer`, observe requests being handled and the program exiting once the server stops and the executor terminates. Try calling `setExecutor` after `start()` to observe `IllegalStateException`; restore the proper order. Next, issue multiple concurrent requests and switch to a smaller fixed pool to observe wait times. Finally, test a slow handler to compare `stop(0)` with `stop(2)`, then restore a fast handler and sensible timeouts.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): cấu hình executor và yêu cầu gọi trước start(); đóng listening socket, thời gian chờ exchange hiện tại và đóng TCP connection.
-- [Oracle JDK 27 — Executor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executor.html): hợp đồng thực thi Runnable.
-- [Oracle JDK 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown, shutdownNow và awaitTermination.
-- [Oracle JDK 27 — Executors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): factory tạo thread pool và virtual-thread-per-task executor.
-- [Oracle JDK 27 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): worker pool, queue và rejection policy.
-- [Oracle JDK 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): virtual thread được finalized từ JDK 21.
-- [Oracle JDK 18 — HttpServer](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): đối chiếu API executor và server lifecycle từ phiên bản Java 18.
+- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): executor configuration and requirement to call before `start()`; closing listening socket, waiting for active exchanges, and closing TCP connections.
+- [Oracle JDK 27 — Executor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executor.html): contract for executing `Runnable`.
+- [Oracle JDK 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, and `awaitTermination`.
+- [Oracle JDK 27 — Executors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): factories creating thread pools and virtual-thread-per-task executor.
+- [Oracle JDK 27 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): worker pool, queue, and rejection policy.
+- [Oracle JDK 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): virtual threads finalized in JDK 21.
+- [Oracle JDK 18 — HttpServer](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): cross-reference for executor API and server lifecycle from Java 18.

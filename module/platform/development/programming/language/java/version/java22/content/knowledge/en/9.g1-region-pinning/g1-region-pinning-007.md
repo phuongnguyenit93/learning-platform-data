@@ -1,24 +1,24 @@
-# Quan sát hành vi GC bằng unified logging, JFR và tải có lời gọi native
+# Observing GC behavior with unified logging, JFR, and workloads containing native calls
 
-G1 Region Pinning là thay đổi trong cách HotSpot G1 xử lý các vùng nhớ đang được mã native truy cập qua JNI critical region. Trước đây, một số collector có thể phải trì hoãn hoặc hạn chế garbage collection khi native code giữ con trỏ tới dữ liệu trên Java heap. Từ JDK 22, G1 có thể tiếp tục thu gom các vùng khác trong khi giữ nguyên vị trí những object đang được native code sử dụng.
+G1 Region Pinning is a change in how HotSpot G1 handles memory regions currently accessed by native code through JNI critical regions. Previously, some collectors could have to delay or restrict garbage collection while native code held pointers to data on the Java heap. Since JDK 22, G1 can continue collecting other areas while keeping objects currently used by native code in place.
 
-Đây là thay đổi implementation của G1 theo JEP 423, không phải API Java, không phải preview và cũng không cần bật một cờ riêng. Trên JDK 27, G1 là garbage collector mặc định trong mọi môi trường theo JEP 523. JDK 27 là feature release mới nhất tại ngày 25-11-2026; JDK 25 là LTS mới nhất. Bài này dùng các công cụ quan sát chuẩn hiện hành: JVM Unified Logging, Java Flight Recorder (JFR), `jfr`, JDK Mission Control và `-Xcheck:jni`.
+This is a G1 implementation change under JEP 423, not a Java API, not preview, and does not need a separate flag to enable. On JDK 27, G1 is the default garbage collector in all environments under JEP 523. JDK 27 is the latest feature release as of 2026-11-25; JDK 25 is the latest LTS. This article uses current standard observability tools: JVM Unified Logging, Java Flight Recorder (JFR), `jfr`, JDK Mission Control, and `-Xcheck:jni`.
 
-## 1. Region Pinning giải quyết vấn đề gì?
+## 1. What problem does Region Pinning solve?
 
-G1 chia Java heap thành nhiều region. Khi thu gom một collection set, G1 thường di chuyển các object còn sống từ region nguồn sang region đích, cập nhật tham chiếu rồi tái sử dụng vùng nhớ cũ. Cơ chế evacuation này giúp G1 thu hồi bộ nhớ theo từng phần và hạn chế phân mảnh.
+G1 divides the Java heap into many regions. When collecting a collection set, G1 typically moves live objects from source regions to destination regions, updates references, and then reuses the old memory. This evacuation mechanism allows G1 to reclaim memory incrementally and limit fragmentation.
 
-JNI có một số hàm cho phép native code truy cập trực tiếp dữ liệu của Java array hoặc String. Ví dụ:
+JNI has several functions allowing native code to directly access Java array or String data. For example:
 
-- `GetPrimitiveArrayCritical` và `ReleasePrimitiveArrayCritical` truy cập các phần tử của primitive array.
-- `GetStringCritical` và `ReleaseStringCritical` truy cập nội dung của Java String dưới dạng UTF-16.
+- `GetPrimitiveArrayCritical` and `ReleasePrimitiveArrayCritical` access elements of a primitive array.
+- `GetStringCritical` and `ReleaseStringCritical` access the contents of a Java String as UTF-16.
 
-Khi VM trả về con trỏ trực tiếp tới dữ liệu trên Java heap, object tương ứng phải giữ nguyên địa chỉ trong suốt thời gian native code đang dùng con trỏ. G1 không thể di chuyển object đó trong một lần evacuation đang diễn ra. G1 Region Pinning cho phép G1 ghim object/region liên quan và tiếp tục thu gom các vùng khác của heap.
+When the VM returns a direct pointer to data on the Java heap, the corresponding object must keep its address for the entire duration native code uses the pointer. G1 cannot move that object during an ongoing evacuation. G1 Region Pinning allows G1 to pin the relevant object/region and continue collecting other areas of the heap.
 
-<text color="secondary" weight="medium" size="sm">Mô hình khái niệm</text>
+<text color="secondary" weight="medium" size="sm">Conceptual model</text>
 
 ```text
-Java heap được chia thành các region
+Java heap divided into regions
 
 +-----------+  +-----------+  +-----------+  +-----------+
 | Region A  |  | Region B  |  | Region C  |  | Region D  |
@@ -28,43 +28,43 @@ Java heap được chia thành các region
                     |
           JNI critical pointer
                     |
-              Native code
+               Native code
 
-Trong GC pause:
-- Region chứa object bị pin: không di chuyển object đang được native dùng.
-- Region khác: G1 vẫn có thể evacuate và thu hồi bình thường.
+During a GC pause:
+- Region with pinned object: does not move the object currently used by native code.
+- Other regions: G1 can still evacuate and reclaim normally.
 ```
 
-Region pinning không có nghĩa là GC không còn pause hoặc mọi object đều có thể di chuyển. G1 vẫn thực hiện các pause cần thiết; chỉ có object được native giữ con trỏ là không thể di chuyển trong khoảng thời gian đó.
+Region pinning does not mean GC has no pauses or that every object can be moved. G1 still performs necessary pauses; only objects whose pointers are held by native code cannot be moved during that time.
 
-## 2. Trạng thái hiện hành của JNI critical functions và G1
+## 2. Current status of JNI critical functions and G1
 
-`GetPrimitiveArrayCritical` và `GetStringCritical` không phải API mới của Java 22. Chúng đã có trong JNI từ JDK/JRE 1.2 và vẫn được liệt kê trong JNI Specification của Java SE 27. JEP 423 bổ sung khả năng xử lý pinning cho G1 trong JDK 22.
+`GetPrimitiveArrayCritical` and `GetStringCritical` are not new Java 22 APIs. They have existed in JNI since JDK/JRE 1.2 and are still listed in the Java SE 27 JNI Specification. JEP 423 added pinning support to G1 in JDK 22.
 
-| Thành phần | Trạng thái tại JDK 27 |
+| Component | Status in JDK 27 |
 | --- | --- |
-| `GetPrimitiveArrayCritical` / `ReleasePrimitiveArrayCritical` | JNI API hiện hành; có từ JDK/JRE 1.2. |
-| `GetStringCritical` / `ReleaseStringCritical` | JNI API hiện hành; có từ JDK/JRE 1.2. |
-| G1 Region Pinning | Implementation của HotSpot G1, được đưa vào JDK 22 qua JEP 423. |
-| Unified Logging với `-Xlog` | Cơ chế logging hiện hành của JVM. |
-| Java Flight Recorder | Công cụ profiling/diagnostic hiện hành trong JDK. |
+| `GetPrimitiveArrayCritical` / `ReleasePrimitiveArrayCritical` | Current JNI API; exists since JDK/JRE 1.2. |
+| `GetStringCritical` / `ReleaseStringCritical` | Current JNI API; exists since JDK/JRE 1.2. |
+| G1 Region Pinning | HotSpot G1 implementation, introduced in JDK 22 via JEP 423. |
+| Unified Logging with `-Xlog` | Current JVM logging mechanism. |
+| Java Flight Recorder | Current profiling/diagnostic tool in the JDK. |
 
-G1 là collector mặc định trong mọi môi trường ở JDK 27. Không cần bật một tùy chọn pinning riêng. Có thể dùng `-XX:+UseG1GC` để chỉ rõ collector khi muốn cùng một cấu hình thử nghiệm chạy trên nhiều môi trường hoặc phiên bản JDK.
+G1 is the default collector in all environments in JDK 27. No separate pinning option needs to be enabled. You can use `-XX:+UseG1GC` to explicitly specify the collector when you want the same test configuration to run across multiple environments or JDK versions.
 
-Giới hạn phạm vi: JEP 423 mô tả thay đổi cho HotSpot G1. Không suy rộng cùng hành vi nội bộ này cho mọi collector hoặc mọi JVM implementation. JNI critical functions vẫn có thể trả về bản sao dữ liệu thay vì con trỏ trực tiếp; tham số `isCopy` giúp native code biết trường hợp đó.
+Scope limitation: JEP 423 describes a change for HotSpot G1. Do not generalize this same internal behavior to every collector or every JVM implementation. JNI critical functions can still return a copy of the data instead of a direct pointer; the `isCopy` parameter lets native code know when that happens.
 
-## 3. Các giới hạn phải tuân thủ trong critical region
+## 3. Constraints that must be obeyed inside critical regions
 
-Sau khi gọi `GetPrimitiveArrayCritical`, native code phải gọi `ReleasePrimitiveArrayCritical` sớm nhất có thể. Trong khoảng giữa hai lời gọi, JNI Specification yêu cầu native code:
+After calling `GetPrimitiveArrayCritical`, native code must call `ReleasePrimitiveArrayCritical` as soon as possible. Between the two calls, the JNI Specification requires native code to:
 
-- Không gọi các JNI function khác.
-- Không thực hiện system call có thể block và chờ một Java thread khác.
-- Không giữ critical region trong thời gian dài.
-- Kiểm tra con trỏ trả về có phải `NULL` hay không trước khi truy cập.
+- Not call other JNI functions.
+- Not make system calls that may block and wait for another Java thread.
+- Not hold the critical region for a long time.
+- Check whether the returned pointer is `NULL` before accessing it.
 
-Các hạn chế tương tự áp dụng cho cặp `GetStringCritical` / `ReleaseStringCritical`. Region Pinning giúp G1 tiếp tục thu gom các region không bị pin; nó không xóa bỏ các quy tắc JNI này và không bảo đảm hiệu năng nếu native code giữ con trỏ quá lâu.
+Similar restrictions apply to the `GetStringCritical` / `ReleaseStringCritical` pair. Region Pinning allows G1 to continue collecting unpinned regions; it does not remove these JNI rules and does not guarantee performance if native code holds pointers too long.
 
-Ví dụ native function chỉ đọc một primitive array. Mọi JNI call cần thiết được thực hiện trước critical region; trong critical region chỉ duyệt dữ liệu; sau đó giải phóng con trỏ:
+Example native function that only reads a primitive array. All necessary JNI calls are performed before the critical region; inside the critical region it only iterates over the data; afterward it releases the pointer:
 
 ```c
 #include <jni.h>
@@ -80,13 +80,13 @@ Java_G1PinningLoad_checksum(JNIEnv *env, jclass type, jintArray input) {
         return 0;
     }
 
-    // Lấy kích thước trước khi vào critical region.
+    // Get size before entering the critical region.
     const jsize length = (*env)->GetArrayLength(env, input);
 
     jboolean isCopy = JNI_FALSE;
     jint *elements = (*env)->GetPrimitiveArrayCritical(env, input, &isCopy);
     if (elements == NULL) {
-        // VM có thể đã đặt một exception đang chờ, ví dụ OutOfMemoryError.
+        // VM may have set a pending exception, such as OutOfMemoryError.
         return 0;
     }
 
@@ -95,39 +95,39 @@ Java_G1PinningLoad_checksum(JNIEnv *env, jclass type, jintArray input) {
         sum += elements[i];
     }
 
-    // Chỉ đọc dữ liệu nên JNI_ABORT là phù hợp nếu VM đã tạo bản sao.
+    // Read-only access, so JNI_ABORT is appropriate if the VM created a copy.
     (*env)->ReleasePrimitiveArrayCritical(env, input, elements, JNI_ABORT);
     return sum;
 }
 ```
 
-`JNI_ABORT` không ghi dữ liệu từ bản sao trở lại Java array. Nếu native code có sửa phần tử và muốn ghi thay đổi về Java array, cần chọn release mode theo đúng mục đích. Không được bỏ qua bước release hoặc dùng một con trỏ sau khi đã release.
+`JNI_ABORT` does not write data from a copy back to the Java array. If native code modifies elements and wants to write changes back to the Java array, choose the release mode matching that intent. Never skip the release step or use a pointer after it has been released.
 
-Trong ví dụ này, `isCopy` chỉ cho biết VM đã tạo bản sao hay trả dữ liệu trực tiếp; nó không thay đổi quy tắc phải release. Không gọi `GetArrayLength`, `FindClass`, logging qua JNI hay bất kỳ JNI function nào khác sau khi vào critical region và trước khi release.
+In this example, `isCopy` only reports whether the VM made a copy or returned the data directly; it does not change the requirement to release. Do not call `GetArrayLength`, `FindClass`, perform logging via JNI, or call any other JNI function after entering the critical region and before releasing.
 
-Nếu native code cần xử lý lâu, chờ I/O hoặc gọi JNI function khác, hãy cân nhắc sao chép dữ liệu sang native buffer trước rồi xử lý sau khi thoát critical region. Các hàm `GetIntArrayRegion` / `SetIntArrayRegion` và các hàm region tương ứng cho kiểu primitive có thể phù hợp khi chấp nhận sao chép một phần dữ liệu.
+If native code needs long processing, I/O waits, or other JNI calls, consider copying the data to a native buffer first and processing after exiting the critical region. `GetIntArrayRegion` / `SetIntArrayRegion` and the corresponding region functions for primitive types can be appropriate when partial data copying is acceptable.
 
-## 4. Đọc tín hiệu pinning bằng JVM Unified Logging
+## 4. Reading pinning signals with JVM Unified Logging
 
-Tín hiệu trực tiếp và dễ kiểm tra nhất của G1 là lý do evacuation failure trong GC log. Tài liệu G1 của Java SE 27 mô tả dòng log có dạng:
+The most direct and easiest-to-check G1 signal is the evacuation failure reason in the GC log. The Java SE 27 G1 documentation describes log lines of the form:
 
 ```text
 [9,740s][info ][gc] GC(26) Pause Young (Normal) (G1 Evacuation Pause)
     (Evacuation Failure: Allocation/Pinned) 2159M->402M(3000M) 6,108ms
 ```
 
-Hai lý do trong ngoặc có ý nghĩa khác nhau:
+The two reasons in parentheses have different meanings:
 
-| Lý do | Ý nghĩa |
+| Reason | Meaning |
 | --- | --- |
-| `Allocation` | G1 không tìm đủ vùng đích để di chuyển object. |
-| `Pinned` | G1 gặp object không thể di chuyển vì đang được giữ cố định để native code truy cập an toàn, ví dụ qua `GetPrimitiveArrayCritical`. |
+| `Allocation` | G1 could not find enough destination space to move objects. |
+| `Pinned` | G1 encountered an object that cannot be moved because it is held fixed for safe native code access, e.g., via `GetPrimitiveArrayCritical`. |
 
-Hai lý do có thể xuất hiện cùng nhau. Nếu G1 không thể evacuate toàn bộ object ra khỏi một region, region đó tạm thời không được dùng để cấp phát. G1 đưa các region evacuation failure vào nhóm ứng viên để thử evacuate ở các GC tiếp theo. Trong tình huống xấu nhất, nếu GC không thu hồi được bộ nhớ, G1 có thể phải chạy Full GC.
+Both reasons can appear together. If G1 cannot evacuate all objects out of a region, that region is temporarily not used for allocation. G1 places evacuation-failure regions into the candidate group to retry evacuation in later GCs. In the worst case, if GC cannot reclaim memory, G1 may have to run a Full GC.
 
-### Bật unified logging
+### Enabling unified logging
 
-Để quan sát nguyên nhân và thời gian các phase, chạy ứng dụng với:
+To observe reasons and phase durations, run the application with:
 
 ```bash
 java \
@@ -138,35 +138,35 @@ java \
   -cp out G1PinningLoad
 ```
 
-`-Xlog:gc=info` ghi thông tin collection và dòng `Evacuation Failure: ...`. `-Xlog:gc+phases=debug` bổ sung thời gian của các phase trong pause. Khi cần điều tra sâu hơn, có thể dùng `-Xlog:gc*=debug`; tùy chọn này tạo nhiều log hơn và nên giới hạn thời gian thu thập.
+`-Xlog:gc=info` logs collection details and `Evacuation Failure: ...` lines. `-Xlog:gc+phases=debug` adds the durations of phases within pauses. When deeper investigation is needed, `-Xlog:gc*=debug` can be used; this option produces more logs and should be collected for a limited time.
 
-Các tùy chọn GC logging cũ như `-XX:+PrintGCDetails`, `-XX:+PrintGC` và `-Xloggc` không nên dùng cho cấu hình mới. Unified Logging là cách quan sát GC hiện hành.
+Legacy GC logging options such as `-XX:+PrintGCDetails`, `-XX:+PrintGC`, and `-Xloggc` should not be used in new configurations. Unified Logging is the current way to observe GC.
 
-### Cách đọc kết quả
+### How to read the output
 
-1. Tìm `Evacuation Failure: Pinned` trong `gc.log`.
-2. Đối chiếu GC ID, loại collection và thời gian pause.
-3. Nếu xuất hiện `Allocation/Pinned`, tách riêng hai nguyên nhân; không quy toàn bộ failure cho pinning.
-4. Xem các collection tiếp theo để biết region thất bại có được evacuate và thu hồi hay không.
-5. Đối chiếu với thời điểm workload gọi native critical function và lượng allocation của ứng dụng.
+1. Search for `Evacuation Failure: Pinned` in `gc.log`.
+2. Correlate GC ID, collection type, and pause duration.
+3. If `Allocation/Pinned` appears, separate the two reasons; do not blame the entire failure on pinning.
+4. Check subsequent collections to see whether failed regions were evacuated and reclaimed.
+5. Correlate with when the workload called native critical functions and the application's allocation volume.
 
-Không phải mỗi lần gọi `GetPrimitiveArrayCritical` đều tạo ra một dòng `Pinned`. Dòng này chỉ xuất hiện khi quá trình evacuation thực sự gặp object bị pin trong vùng cần di chuyển. Vì vậy, không thấy `Pinned` trong một lần chạy không chứng minh rằng ứng dụng không có JNI critical region.
+Not every `GetPrimitiveArrayCritical` call produces a `Pinned` line. This line appears only when evacuation actually encounters a pinned object in a region being moved. Therefore, not seeing `Pinned` in a run does not prove the application has no JNI critical regions.
 
-## 5. Dùng JFR để phân tích pause và tương quan workload
+## 5. Using JFR to analyze pauses and correlate workloads
 
-JFR bổ sung góc nhìn theo dòng thời gian. Có thể dùng recording để xem GC pause, các phase, heap trước/sau collection, allocation và hoạt động của thread. JFR phù hợp để trả lời các câu hỏi như:
+JFR provides a timeline perspective. Recordings can be used to inspect GC pauses, phases, pre-/post-collection heap sizes, allocations, and thread activity. JFR is well suited to answer questions such as:
 
-- Pause nào dài nhất và chúng xảy ra lúc nào?
-- Heap trước và sau GC thay đổi ra sao?
-- Allocation rate có tăng mạnh trong lúc workload native chạy không?
-- Thread thực thi native workload có hoạt động liên tục hay bị chờ?
-- Native method sample hoặc stack sample nào xuất hiện trong khoảng thời gian cần điều tra, nếu event đó được bật và nền tảng hỗ trợ?
+- Which pauses are longest and when do they occur?
+- How do pre- and post-GC heap sizes change?
+- Does allocation rate spike while the native workload is running?
+- Is the thread executing the native workload continuously active or waiting?
+- Which native method samples or stack samples appear in the timeframe under investigation, if those events are enabled and supported by the platform?
 
-JFR là công cụ tương quan và phân tích thời gian. Khi cần xác nhận nguyên nhân cụ thể `Pinned` của G1, hãy dùng Unified Logging làm tín hiệu trực tiếp; không giả định mọi JFR recording đều có một event riêng tương ứng với từng pinned region.
+JFR is a correlation and timing analysis tool. When you need to confirm G1's specific `Pinned` reason, use Unified Logging as the direct signal; do not assume every JFR recording has a dedicated event corresponding to each pinned region.
 
-### Ghi JFR khi khởi chạy
+### Recording JFR at startup
 
-Có thể bật recording với cấu hình `profile`:
+You can enable recording with the `profile` configuration:
 
 ```bash
 java \
@@ -177,30 +177,30 @@ java \
   -cp out G1PinningLoad
 ```
 
-JFR đã được tích hợp trong JDK hiện đại; không cần thêm cờ `-XX:+FlightRecorder`. Cờ này đã deprecated và không cần thiết từ JDK 8u40.
+JFR is built into modern JDKs; there is no need to add `-XX:+FlightRecorder`. That flag has been deprecated and unnecessary since JDK 8u40.
 
-Sau khi ứng dụng kết thúc, xem tổng quan và in các event GC:
+After the application finishes, view the summary and print GC events:
 
 ```bash
 jfr summary g1-pinning.jfr
 jfr print --events jdk.GCPhasePause,jdk.GCHeapSummary g1-pinning.jfr
 ```
 
-Nếu recording đã bật native method sampling và JDK/CPU hỗ trợ, có thể xem thêm:
+If the recording enabled native method sampling and the JDK/CPU supports it, you can also inspect:
 
 ```bash
 jfr print --events jdk.NativeMethodSample g1-pinning.jfr
 ```
 
-Tên event và cấu hình có thể được kiểm tra trên đúng JDK đang chạy bằng `jfr metadata`. Nếu event không có trong recording, hãy kiểm tra cấu hình recording trước khi kết luận rằng không có native activity.
+Event names and configurations can be checked on the exact running JDK with `jfr metadata`. If an event is absent from the recording, check the recording configuration before concluding there is no native activity.
 
-Mở file `.jfr` bằng JDK Mission Control để xem biểu đồ GC pause, heap usage, allocation và thread. So sánh các khoảng thời gian trước, trong và sau workload native để xác định tương quan. Dữ liệu JFR không thay thế GC log khi cần đọc nguyên nhân `Pinned`.
+Open the `.jfr` file in JDK Mission Control to view charts of GC pauses, heap usage, allocations, and threads. Compare periods before, during, and after the native workload to identify correlations. JFR data does not replace GC logs when you need to read the `Pinned` reason.
 
-## 6. Tạo tải thử nghiệm có lời gọi native
+## 6. Generating a test load with native calls
 
-Để quan sát, có thể tạo một chương trình Java gọi JNI native method trên một primitive array trong khi thread khác liên tục cấp phát object. Tải cấp phát làm GC diễn ra thường xuyên hơn; native worker tạo các critical region ngắn lặp lại.
+To observe this, you can build a Java program that calls a JNI native method on a primitive array while another thread continuously allocates objects. The allocation load makes GC happen more frequently; the native worker creates repeated short critical regions.
 
-Ví dụ Java `G1PinningLoad.java`:
+Java example `G1PinningLoad.java`:
 
 ```java
 import java.util.Arrays;
@@ -249,14 +249,14 @@ public class G1PinningLoad {
 }
 ```
 
-Native implementation `g1pin.c` dùng hàm checksum ở phần trước. Tạo JNI header và biên dịch Java:
+The native implementation `g1pin.c` uses the checksum function from the previous section. Generate the JNI header and compile the Java code:
 
 ```bash
 mkdir -p out native
 javac -h native -d out G1PinningLoad.java
 ```
 
-Ví dụ biên dịch thư viện trên Linux với GCC/Clang và `JAVA_HOME` trỏ tới JDK 27:
+Example of compiling the library on Linux with GCC/Clang and `JAVA_HOME` pointing to JDK 27:
 
 ```bash
 cc -O2 -fPIC -shared \
@@ -265,9 +265,9 @@ cc -O2 -fPIC -shared \
   -o native/libg1pin.so native/g1pin.c
 ```
 
-Trên macOS và Windows, thay thư mục header JNI (`darwin` hoặc `win32`), linker option và phần mở rộng thư viện theo toolchain của hệ điều hành. Tên thư viện vẫn là `g1pin` khi gọi `System.loadLibrary("g1pin")`.
+On macOS and Windows, adjust the JNI header subdirectory (`darwin` or `win32`), linker options, and library extension according to the OS toolchain. The library name remains `g1pin` when calling `System.loadLibrary("g1pin")`.
 
-Chạy chương trình với unified logging và JFR như hai ví dụ ở trên. Nếu muốn thử `-Xcheck:jni`, hãy thực hiện một lần chạy chẩn đoán riêng:
+Run the program with unified logging and JFR as in the two examples above. If you want to test `-Xcheck:jni`, perform a separate diagnostic run:
 
 ```bash
 java -Xcheck:jni \
@@ -276,58 +276,58 @@ java -Xcheck:jni \
   -cp out G1PinningLoad
 ```
 
-`-Xcheck:jni` bổ sung kiểm tra cách sử dụng JNI và có thể cảnh báo nếu native code gọi JNI function khác trong critical region. Tùy chọn này làm tăng overhead; không dùng kết quả hiệu năng của lần chạy chẩn đoán làm số đo benchmark.
+`-Xcheck:jni` adds checks on JNI usage and can warn if native code calls other JNI functions inside a critical region. This option adds overhead; do not use performance numbers from a diagnostic run as benchmark measurements.
 
-### Thiết kế phép so sánh
+### Designing a comparison
 
-Thực hiện nhiều lần chạy với cùng heap size, cùng số thread, cùng thời gian và cùng mức cấp phát:
+Perform multiple runs with the same heap size, thread count, duration, and allocation rate:
 
-| Lần chạy | Workload | Mục tiêu |
+| Run | Workload | Goal |
 | --- | --- | --- |
-| A | Chỉ cấp phát Java, không gọi JNI | Đường cơ sở GC. |
-| B | Cấp phát Java và gọi checksum native với critical region ngắn | Quan sát G1 khi có JNI critical calls bình thường. |
-| C | Tăng kích thước dữ liệu native xử lý trong mỗi lần gọi, chỉ trong môi trường lab | Tăng xác suất GC gặp object đang pin để hiểu tín hiệu `Pinned`. |
+| A | Java allocation only, no JNI calls | GC baseline. |
+| B | Java allocation and native checksum calls with short critical regions | Observe G1 under normal JNI critical calls. |
+| C | Increase the size of data processed natively per call, in a lab environment only | Increase the chance GC hits a pinned object to understand the `Pinned` signal. |
 
-Không cố ý block, sleep, thực hiện I/O hoặc gọi JNI function khác trong critical region để tạo tải. Nếu muốn kiểm tra thời gian giữ pin dài hơn, chỉ tăng lượng phép tính CPU trong ví dụ lab, chạy trong thời gian ngắn và luôn release con trỏ. Đây không phải mẫu code để triển khai production; JNI Specification khuyến nghị không giữ critical region lâu.
+Do not intentionally block, sleep, perform I/O, or call other JNI functions inside a critical region to generate load. If you want to test longer pin durations, only increase CPU computation in the lab example, run briefly, and always release the pointer. This is not a code pattern for production deployment; the JNI Specification advises against holding critical regions for long.
 
-Không bảo đảm lần chạy C sẽ luôn in ra `Pinned`: điều đó phụ thuộc thời điểm GC, collection set và vị trí object được pin. Mục tiêu là đối chiếu cùng lúc workload, GC log và JFR, không phải tạo ra một dòng log cố định.
+There is no guarantee Run C will always print `Pinned`: that depends on GC timing, the collection set, and the location of the pinned object. The goal is to correlate workload, GC logs, and JFR together, not to force a fixed log line.
 
-## 7. Đọc kết quả và chẩn đoán
+## 7. Interpreting results and diagnosing
 
-Khi phân tích, nên xem cả thời gian pause lẫn áp lực bộ nhớ:
+When analyzing, examine both pause times and memory pressure:
 
-| Quan sát | Cách diễn giải |
+| Observation | Interpretation |
 | --- | --- |
-| Có `Evacuation Failure: Pinned` | G1 gặp object bị pin trong vùng cần evacuation. Kiểm tra native workload và thời gian giữ critical pointer. |
-| Có `Evacuation Failure: Allocation` | G1 thiếu vùng đích để di chuyển object; đây là vấn đề không gian đích, không đồng nghĩa với pinning. |
-| Có `Allocation/Pinned` | Cả hai nguyên nhân cùng xảy ra trong collection đó. |
-| Region tạm thời unavailable cho allocation | G1 chưa thể evacuate toàn bộ object khỏi region; xem các collection kế tiếp để biết region được thu hồi ra sao. |
-| Pause tăng nhưng không có `Pinned` | Điều tra phase GC, allocation rate, heap occupancy, humongous allocation và các nguyên nhân khác. Không kết luận pinning chỉ từ pause dài. |
-| JFR cho thấy pause tăng cùng lúc native worker hoạt động | Đây là tương quan thời gian; cần GC log và workload control để xác định nguyên nhân. |
+| `Evacuation Failure: Pinned` appears | G1 encountered a pinned object in a region requiring evacuation. Check the native workload and critical pointer hold time. |
+| `Evacuation Failure: Allocation` appears | G1 lacked destination space to move objects; this is a destination-space issue, not synonymous with pinning. |
+| `Allocation/Pinned` appears | Both causes occurred together during that collection. |
+| Region temporarily unavailable for allocation | G1 could not yet evacuate all objects out of the region; inspect subsequent collections to see how the region is reclaimed. |
+| Pauses increase without `Pinned` | Investigate GC phases, allocation rate, heap occupancy, humongous allocations, and other causes. Do not conclude pinning solely from long pauses. |
+| JFR shows pauses rising while native worker is active | This is a temporal correlation; GC logs and workload control are needed to determine the cause. |
 
-G1 không phải real-time collector. Việc có region pinning không bảo đảm mọi pause nằm dưới mục tiêu hoặc không có Full GC. Nếu region thất bại không được thu hồi đủ nhanh, heap pressure vẫn có thể tăng. Đọc log qua nhiều chu kỳ GC thay vì chỉ một dòng riêng lẻ.
+G1 is not a real-time collector. Having region pinning does not guarantee every pause stays under target or that no Full GC occurs. If failed regions are not reclaimed quickly enough, heap pressure can still rise. Read logs across multiple GC cycles rather than a single isolated line.
 
-## 8. Checklist cho ứng dụng dùng JNI
+## 8. Checklist for applications using JNI
 
-- Giữ `GetPrimitiveArrayCritical` / `GetStringCritical` trong khoảng ngắn nhất có thể.
-- Không gọi JNI function khác, không block và không làm I/O trong critical region.
-- Kiểm tra con trỏ trả về; luôn gọi release tương ứng khi đã nhận được con trỏ hợp lệ.
-- Chọn release mode đúng với việc native code chỉ đọc hay có sửa dữ liệu.
-- Dùng `-Xlog:gc=info` để xác định `Pinned` và `Allocation`; bổ sung `gc+phases=debug` khi cần phân tích phase.
-- Dùng JFR để đo pause, heap và tương quan thread/native workload; xác nhận pinning cụ thể bằng GC log.
-- Chạy `-Xcheck:jni` trong kiểm thử native code, không dùng lần chạy này làm benchmark hiệu năng.
-- So sánh baseline và tải native với cùng cấu hình heap và thời gian chạy.
-- Không coi Region Pinning là API hoặc bảo đảm chung cho mọi JVM/collector.
+- Keep `GetPrimitiveArrayCritical` / `GetStringCritical` as short as possible.
+- Do not call other JNI functions, do not block, and do not perform I/O inside critical regions.
+- Check returned pointers; always call the corresponding release function when a valid pointer has been received.
+- Choose the release mode matching whether native code only reads or modifies data.
+- Use `-Xlog:gc=info` to identify `Pinned` and `Allocation`; add `gc+phases=debug` when phase breakdown is needed.
+- Use JFR to measure pauses, heap, and thread/native workload correlation; confirm specific pinning via GC logs.
+- Run `-Xcheck:jni` when testing native code; do not use that run as a performance benchmark.
+- Compare baseline and native load with identical heap configuration and runtime duration.
+- Do not treat Region Pinning as an API or universal guarantee across all JVMs/collectors.
 
-G1 Region Pinning giúp HotSpot G1 tiếp tục thu gom heap khi native code đang giữ con trỏ tới một số object Java. Trên JDK 27, hành vi này là một phần của G1 mặc định và không cần bật preview hay incubator API. Khi điều tra hiệu năng, unified logging cho biết evacuation failure có nguyên nhân `Pinned`; JFR giúp đặt sự kiện đó vào bối cảnh pause, heap và hoạt động của ứng dụng. Quy tắc JNI critical region vẫn cần được tuân thủ nghiêm ngặt.
+G1 Region Pinning helps HotSpot G1 continue collecting the heap while native code holds pointers to certain Java objects. On JDK 27, this behavior is part of the default G1 collector and requires enabling no preview or incubator API. When investigating performance, unified logging reports whether an evacuation failure had the `Pinned` reason; JFR helps place that event in the context of pauses, heap usage, and application activity. JNI critical region rules must still be strictly obeyed.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423) — thay đổi implementation của HotSpot G1 trong JDK 22.
-- [JEP 523: Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523) — thay đổi mặc định của G1 trong JDK 27.
-- [JDK 27 Release Notes: Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — trạng thái các thay đổi trong JDK 27.
-- [Garbage-First (G1) Garbage Collector, Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — evacuation failure, `Pinned`, region và chu kỳ GC.
-- [Garbage-First Garbage Collector Tuning, Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html) — chẩn đoán và tuning G1 bằng logging.
-- [JNI Functions, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/functions.html) — `GetPrimitiveArrayCritical`, `GetStringCritical` và các giới hạn critical region.
-- [The java Command, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — Unified Logging, JFR startup options và `-Xcheck:jni`.
-- [Diagnostic Tools, Java SE 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — JFR, JDK Mission Control và công cụ chẩn đoán.
+- [JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423) — HotSpot G1 implementation change in JDK 22.
+- [JEP 523: Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523) — default G1 change in JDK 27.
+- [JDK 27 Release Notes: Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — status of changes in JDK 27.
+- [Garbage-First (G1) Garbage Collector, Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — evacuation failure, `Pinned`, regions, and GC cycles.
+- [Garbage-First Garbage Collector Tuning, Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html) — diagnosing and tuning G1 with logging.
+- [JNI Functions, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/functions.html) — `GetPrimitiveArrayCritical`, `GetStringCritical`, and critical region constraints.
+- [The java Command, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — Unified Logging, JFR startup options, and `-Xcheck:jni`.
+- [Diagnostic Tools, Java SE 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — JFR, JDK Mission Control, and diagnostic tools.

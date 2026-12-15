@@ -1,25 +1,25 @@
-# Đánh giá ứng dụng Java trong container với các mức CPU và bộ nhớ khác nhau
+# Evaluating Java Applications in Containers Under Different CPU and Memory Limits
 
-## 1. Bài thực hành tổng hợp: cùng ứng dụng, khác tài nguyên, kết luận dựa trên số liệu
+## 1. Comprehensive Hands-on Lab: Same Application, Different Resources, Data-Driven Conclusions
 
-Một ứng dụng Java chạy ổn khi Docker container có **2 CPU và 1 GiB RAM** có thể phản hồi chậm, thường xuyên bị throttling hoặc thậm chí bị kết thúc khi chỉ được cấp **0,5 CPU và 256 MiB RAM**. Ngược lại, tăng giới hạn tài nguyên không mặc nhiên giúp ứng dụng nhanh hơn nếu nó đang chờ I/O, khóa, database hoặc không sử dụng hết tài nguyên được cấp.
+A Java application that runs smoothly when a Docker container has **2 CPUs and 1 GiB of RAM** may respond slowly, get frequently throttled, or even be terminated when granted only **0.5 CPU and 256 MiB of RAM**. Conversely, raising resource limits does not automatically speed up an application if it is waiting on I/O, locks, or a database, or is not utilizing its allocated resources.
 
-Câu hỏi của bài thực hành:
+Questions for this hands-on lab:
 
-1. Khi giữ nguyên Java code và workload, thay đổi **CPU quota** ảnh hưởng throughput, latency và thời gian throttling thế nào?
-2. Khi giữ nguyên CPU, heap và workload, thay đổi **container memory limit** có thực sự cải thiện hiệu năng không, hay chỉ tạo thêm headroom?
-3. Khi thay **`-Xmx`/heap policy**, số lần GC, latency và rủi ro OOM thay đổi thế nào?
-4. Có thể giải thích sự khác nhau giữa **host CPU count**, **`Runtime.availableProcessors()`**, **CPU usage**, **heap usage** và **memory cgroup usage** hay không?
-5. Cách nào phân biệt một **Java `OutOfMemoryError`** với tình huống **kernel/container OOM kill**?
-6. Dựa vào số liệu nào để chọn cấu hình nhỏ nhất đáp ứng mục tiêu throughput, độ trễ, ổn định và chi phí?
+1. Holding the Java code and workload fixed, how does changing the **CPU quota** affect throughput, latency, and throttling time?
+2. Holding CPU, heap, and workload fixed, does changing the **container memory limit** actually improve performance, or does it simply provide more headroom?
+3. When changing **`-Xmx`/heap policy**, how do GC count, latency, and OOM risk change?
+4. Can you explain the differences between **host CPU count**, **`Runtime.availableProcessors()`**, **CPU usage**, **heap usage**, and **cgroup memory usage**?
+5. How do you distinguish a **Java `OutOfMemoryError`** from a **kernel/container OOM kill**?
+6. Based on which metrics should you choose the smallest configuration that meets throughput, latency, stability, and cost goals?
 
-Chủ đề nằm trong phần **Thực hành tổng hợp** của module **Java 10**. Java 10 có cải tiến HotSpot **container awareness** (nhận diện CPU và memory constraints trên Docker/cgroups). Những nguyên tắc đo hiệu năng, cấu hình Docker, `UseContainerSupport`, `ActiveProcessorCount`, `MaxRAMPercentage` và các APIs quan sát được dùng trong bài **vẫn áp dụng với các JDK hiện đại**. Phần thực hành chọn **JDK 17+** để có một runtime ổn định, không đề xuất sử dụng bản Java 10 cũ cho hệ thống mới.
+This topic belongs to the **Comprehensive Hands-on Project** section of the **Java 10** module. Java 10 introduced HotSpot **container awareness** enhancements (recognizing CPU and memory constraints under Docker/cgroups). The benchmarking principles, Docker settings, `UseContainerSupport`, `ActiveProcessorCount`, `MaxRAMPercentage`, and observability APIs used in this lesson **still apply on modern JDKs**. This lab uses **JDK 17+** for a stable runtime and does not recommend using the legacy Java 10 release for new systems.
 
-**Nguyên tắc đánh giá:** chỉ kết luận sau khi đã xác minh **giới hạn thực sự được kernel áp dụng**, đo **nhiều lần**, dùng **cùng workload**, và hiểu **định nghĩa từng metric**. Đừng chọn cấu hình qua một lần chạy hoặc một con số `docker stats` đơn lẻ.
+**Evaluation principle:** draw conclusions only after verifying the **actual limits enforced by the kernel**, measuring **multiple times** under the **same workload**, and understanding the **definition of each metric**. Never choose a configuration from a single run or a solitary `docker stats` reading.
 
-## 2. Phân biệt CPU và bộ nhớ ở bốn tầng
+## 2. Distinguishing CPU and Memory Across Four Layers
 
-### 2.1. Host, container, JVM, ứng dụng
+### 2.1. Host, Container, JVM, Application
 
 ~~~text
 Host / VM / Kubernetes node
@@ -31,42 +31,42 @@ Host / VM / Kubernetes node
        |-- CPU shares / weight
        |-- memory hard limit, memory usage, memory events
        |
-       +-- HotSpot JVM (JDK version/build cụ thể)
-            |-- container support và active processor count
-            |-- -Xms, -Xmx hoặc MaxRAMPercentage
+       +-- HotSpot JVM (specific JDK version/build)
+            |-- container support and active processor count
+            |-- -Xms, -Xmx, or MaxRAMPercentage
             |-- GC threads, JIT/compiler threads, platform threads
             |-- Java heap, metaspace, code cache, direct/native memory
             |
-            +-- Ứng dụng
+            +-- Application
                  |-- concurrency, CPU work, I/O waits
                  |-- queues, caches, retained objects
-                 |-- throughput, latency p50/p95/p99, error rate
+                 |-- throughput, p50/p95/p99 latency, error rate
 ~~~
 
-Bốn tầng tương tác với nhau nhưng không có metric duy nhất mô tả tất cả.
+These four layers interact, yet no single metric describes all of them.
 
-| Đại lượng | Trả lời câu hỏi | Không tự chứng minh |
+| Quantity | Question It Answers | What It Does Not Prove by Itself |
 | --- | --- | --- |
-| Host logical CPU count | OS/VM nhìn thấy bao nhiêu logical CPUs? | Container có quyền dùng hết |
-| CPU quota/period | Mỗi chu kỳ container được tiêu thụ bao nhiêu CPU time? | Bao nhiêu core vật lý độc quyền |
-| Cpuset/affinity | Threads được schedule trên những logical CPUs nào? | Có bao nhiêu CPU time không bị tranh chấp |
-| CPU shares/weight | Cgroup được ưu tiên tương đối thế nào khi cạnh tranh? | Một hard limit tính bằng CPU |
-| `availableProcessors()` | JVM chọn số nguyên processors nào cho ergonomics? | CPU usage, quota dạng phân số |
-| Java heap max/used | Vùng heap Java tối đa/đang dùng bao nhiêu? | Tổng memory của container |
-| Container memory.current | Bao nhiêu memory đang được charge trong cgroup? | Chỉ riêng Java heap |
-| GC count/time | Collector đã có bao nhiêu hoạt động đo được? | Tự nó giải thích mọi độ trễ |
-| Throughput | Một đơn vị thời gian hoàn tất bao nhiêu task/request? | Chất lượng của những tail latencies |
-| p95/p99 latency | Phần lớn yêu cầu hoàn tất nhanh tới đâu? | Mọi yêu cầu đều dưới ngưỡng đó |
+| Host logical CPU count | How many logical CPUs does the OS/VM see? | That the container may use all of them |
+| CPU quota/period | How much CPU time may the container consume per period? | How many dedicated physical cores it owns |
+| Cpuset/affinity | Which logical CPUs may threads be scheduled on? | How much uncontended CPU time is available |
+| CPU shares/weight | What is the cgroup's relative priority under contention? | A hard limit measured in CPUs |
+| `availableProcessors()` | What integer processor count does the JVM choose for ergonomics? | Actual CPU usage or fractional quota |
+| Java heap max/used | What is the maximum/used Java heap space? | Total container memory |
+| Container `memory.current` | How much memory is currently charged to the cgroup? | Java heap alone |
+| GC count/time | How much measured collector activity took place? | By itself, every application latency spike |
+| Throughput | How many tasks/requests complete per unit time? | Quality of tail latencies |
+| p95/p99 latency | How fast do most requests finish? | That every single request stays under that threshold |
 
-### 2.2. Quota CPU có thể là phân số
+### 2.2. A CPU Quota Can Be Fractional
 
-Trên Linux cgroup v2, file `cpu.max` có thể chứa:
+On Linux cgroup v2, the `cpu.max` file can contain:
 
 ~~~text
 150000 100000
 ~~~
 
-Công thức:
+Formula:
 
 ~~~text
 CPU-equivalent quota = quota_us / period_us
@@ -76,147 +76,147 @@ CPU-equivalent quota = quota_us / period_us
 200000 / 100000 = 2.00 CPU
 ~~~
 
-Một container có quota **1,5 CPU** không sở hữu “một core rưỡi” vật lý. Quota giới hạn **ngân sách CPU time**, có thể được tiêu thụ nhanh hơn wall time khi nhiều threads chạy đồng thời. Khi hết quota trong chu kỳ, scheduler có thể **throttle** cgroup.
+A container with a **1.5 CPU** quota does not own "one and a half physical cores". The quota caps a **CPU time budget**, which can be burned faster than wall-clock time when multiple threads run concurrently. Once the period's quota is exhausted, the scheduler can **throttle** the cgroup.
 
-`Runtime.getRuntime().availableProcessors()` trả một **số nguyên** và có thể phản ánh quota/cpuset/affinity hoặc override, tùy bản HotSpot và cgroup. Nếu nó là 2 khi quota bằng 1,5, **không** có nghĩa container đã được cấp đúng 2,0 CPU time liên tục.
+`Runtime.getRuntime().availableProcessors()` returns an **integer** and may reflect quota/cpuset/affinity or an override, depending on the HotSpot and cgroup version. If it returns 2 under a 1.5 quota, that does **not** mean the container was granted a full 2.0 CPUs of continuous CPU time.
 
-### 2.3. CPU shares không phải hard cap
+### 2.3. CPU Shares Are Not a Hard Cap
 
-Docker `--cpu-shares` hoặc cgroup v2 `cpu.weight` biểu diễn trọng số tương đối trong tình trạng CPU bị tranh chấp; chúng **không** tương đương `--cpus`. Các bản JDK mới cũng đã thay đổi cách dùng CPU shares khi tính active processor count.
+Docker `--cpu-shares` or cgroup v2 `cpu.weight` represent relative weight during CPU contention; they are **not** equivalent to `--cpus`. Modern JDK versions have also changed how CPU shares factor into active processor count calculations.
 
-Khi thí nghiệm, dùng `--cpus` để tạo quota rõ ràng. Không đổi `--cpu-shares=256` thành một tuyên bố “đã giới hạn xuống 0,25 CPU”.
+During experiments, use `--cpus` to establish an explicit quota. Do not turn `--cpu-shares=256` into a claim that "it was capped to 0.25 CPU".
 
-### 2.4. Memory limit không phải Java heap max
+### 2.4. Container Memory Limit Is Not Java Max Heap
 
-Ví dụ:
+Example:
 
 ~~~text
 Docker --memory=512m
 Java -Xmx256m
 ~~~
 
-`512m` là giới hạn memory của container theo Docker/kernel; `256m` là giới hạn **Java heap**. Những vùng memory còn có thể bao gồm metaspace, code cache, thread stacks, direct NIO buffers, JNI/native libraries, memory-mapped pages và các charges khác của cgroup.
+`512m` is the container's memory limit enforced by Docker/kernel; `256m` is the limit for the **Java heap**. Other memory regions can include metaspace, code cache, thread stacks, direct NIO buffers, JNI/native libraries, memory-mapped pages, and other cgroup charges.
 
-Nếu heap còn chỗ nhưng total memory bị charge vượt điều kiện limit, kernel có thể kết thúc process. Ngược lại, `-Xmx` quá nhỏ có thể dẫn tới `OutOfMemoryError: Java heap space` **trước** khi container chạm hard limit.
+If the heap still has room while total charged memory exceeds limit conditions, the kernel can terminate the process. Conversely, too small an `-Xmx` can trigger `OutOfMemoryError: Java heap space` **before** the container hits its hard limit.
 
-## 3. Đặt mục tiêu đánh giá trước khi chạy
+## 3. Setting Evaluation Goals Before Running
 
-Đừng bắt đầu bằng việc đổi CPU/RAM ngẫu nhiên rồi nhìn kết quả.
+Do not start by randomly changing CPU/RAM and staring at the output.
 
-### 3.1. Tách tiêu chí chức năng và phi chức năng
+### 3.1. Separate Functional and Non-Functional Criteria
 
-**Chức năng:**
+**Functional:**
 
-- Mọi task hoàn thành thành công.
-- Kết quả tính toán/chuyển đổi đúng, không mất hay lặp.
-- Không có exceptions bất thường, không bị OOM kill.
-- Không phụ thuộc kết quả vào thứ tự scheduler ngoài hợp đồng chương trình.
+- Every task finishes successfully.
+- Calculation/conversion results are accurate, with no loss or duplication.
+- No unexpected exceptions and no OOM kills.
+- Correctness does not depend on scheduler ordering beyond the program's contract.
 
-**Phi chức năng:**
+**Non-functional:**
 
-- Throughput tối thiểu bao nhiêu requests/tasks mỗi giây?
-- p95 hoặc p99 latency phải nhỏ hơn ngưỡng nào?
-- Có chấp nhận CPU throttling hay không, và ở mức độ nào?
-- Memory peak phải còn bao nhiêu headroom dưới cgroup hard limit?
-- Có cho phép swap không? Có deadline GC pause hoặc startup không?
-- Cost per useful unit of work và nguồn lực tối đa là gì?
+- What minimum throughput (requests/tasks per second) is required?
+- What threshold must p95 or p99 latency stay below?
+- Is CPU throttling acceptable, and up to what level?
+- How much headroom must peak memory maintain below the cgroup hard limit?
+- Is swap permitted? Are there GC pause or startup deadlines?
+- What is the cost per useful unit of work and the maximum budget?
 
-Một cấu hình **nhanh nhất** chưa chắc là cấu hình **tốt nhất**. Nếu tăng CPU từ 2 lên 4 mà throughput chỉ tăng rất ít, việc thêm CPU có thể không đáng chi phí.
+The **fastest** configuration is not automatically the **best** configuration. If doubling CPUs from 2 to 4 yields minimal throughput gain, the extra CPU may not justify its cost.
 
-### 3.2. Chỉ so sánh khi workload tương đương
+### 3.2. Compare Only Under Equivalent Workloads
 
-Giữ cố định trong một phép thử:
+Hold constant within an experiment round:
 
-- Cùng mã nguồn, cùng JDK vendor/build và image digest.
-- Cùng dữ liệu đầu vào, số task, số vòng tính, độ lớn retained working set.
-- Cùng số worker threads **ở vòng thí nghiệm kiểm ảnh hưởng CPU quota**.
-- Cùng heap flags/GC policy và mức CPU khi **chỉ kiểm ảnh hưởng container memory**.
-- Cùng warm-up, thời gian đo, host/nút nếu có thể.
-- Cùng chính sách swap, filesystem, background load và số lần lặp.
-- Cùng cách đo latency, throughput và memory usage.
+- Same source code, same JDK vendor/build, and same image digest.
+- Same input data, task count, calculation rounds, and retained working set size.
+- Same worker thread count **in the round isolating CPU quota impact**.
+- Same heap flags/GC policy and CPU level when **isolating container memory impact**.
+- Same warm-up, measurement window, and host/node where possible.
+- Same swap policy, filesystem, background load, and iteration count.
+- Same way of measuring latency, throughput, and memory usage.
 
-**Chỉ thay một biến mỗi vòng thử** để không lẫn nguyên nhân. Sau đó mới chạy ma trận phối hợp và thử workload thật.
+**Change only one variable per round** so causes are not conflated. Only afterward run combined matrices and real-traffic workloads.
 
-### 3.3. Không dùng kết quả một lần chạy làm kết luận
+### 3.3. Never Draw Conclusions from a Single Run
 
-JIT warm-up, class loading, GC, CPU contention của host, hypervisor scheduling, cache, temperature và background traffic đều có thể thay đổi kết quả.
+JIT warm-up, class loading, GC, host CPU contention, hypervisor scheduling, caches, thermals, and background traffic all affect results.
 
-Quy trình tối thiểu: warm-up hợp lý, chạy nhiều lượt độc lập (ví dụ năm lượt), trình bày median, dải biến động và p95/p99 latency của từng lượt. Không chọn duy nhất lần chạy nhanh nhất hoặc một sample may mắn.
+Minimum procedure: warm up properly, run multiple independent trials (e.g., five trials), and report the median, spread, and p95/p99 latency across trials. Do not cherry-pick the single fastest run or one lucky sample.
 
-Nếu workload thật có tính chu kỳ, hãy đo các giai đoạn steady state và spikes một cách riêng biệt.
+If real workloads are periodic, measure steady-state and spike periods separately.
 
-## 4. Ma trận thử nghiệm có kiểm soát
+## 4. Controlled Experiment Matrix
 
-### 4.1. Vòng A — thay CPU, giữ memory và workload
+### 4.1. Round A — Vary CPU, Hold Memory and Workload Constant
 
-| Kịch bản | CPU quota | Container memory | Java heap | Mục đích |
+| Scenario | CPU Quota | Container Memory | Java Heap | Purpose |
 | --- | ---: | ---: | ---: | --- |
-| A1 | 0,5 CPU | 512 MiB | `-Xmx256m` | Quan sát thiếu CPU/throttling |
-| A2 | 1 CPU | 512 MiB | `-Xmx256m` | Mốc đối chiếu |
-| A3 | 2 CPU | 512 MiB | `-Xmx256m` | Kiểm mức scaling |
-| A4 | 4 CPU | 512 MiB | `-Xmx256m` | Kiểm lợi ích tăng thêm |
+| A1 | 0.5 CPU | 512 MiB | `-Xmx256m` | Observe CPU starvation / throttling |
+| A2 | 1 CPU | 512 MiB | `-Xmx256m` | Baseline reference |
+| A3 | 2 CPU | 512 MiB | `-Xmx256m` | Check scaling behavior |
+| A4 | 4 CPU | 512 MiB | `-Xmx256m` | Check diminishing returns |
 
-Cần xác minh host/VM thực có đủ logical CPUs để thử 4 CPU. Nếu host không đủ, kết quả A4 không phản ánh riêng quota được chọn.
+Verify that the physical host/VM actually has enough logical CPUs to test 4 CPUs. If the host lacks capacity, A4 results will not reflect the chosen quota alone.
 
-**Giữ nguyên:** JDK, `-Xms`, `-Xmx`, số worker threads, task count, rounds, retained memory, churn allocation, swap và workload.
+**Hold constant:** JDK, `-Xms`, `-Xmx`, worker thread count, task count, rounds, retained memory, allocation churn, swap, and workload.
 
-**Đo:** elapsed time, throughput, p50/p95/p99, CPU usage, `cpu.stat` throttling, `availableProcessors`, GC.
+**Measure:** elapsed time, throughput, p50/p95/p99, CPU usage, `cpu.stat` throttling, `availableProcessors`, and GC.
 
-### 4.2. Vòng B — thay container memory, giữ heap và CPU
+### 4.2. Round B — Vary Container Memory, Hold Heap and CPU Constant
 
-| Kịch bản | CPU quota | Container memory | Java heap | Mục đích |
+| Scenario | CPU Quota | Container Memory | Java Heap | Purpose |
 | --- | ---: | ---: | ---: | --- |
-| B1 | 1 CPU | 256 MiB | `-Xmx128m` | Kiểm headroom/OOM |
-| B2 | 1 CPU | 512 MiB | `-Xmx128m` | Cùng heap, nới memory cgroup |
-| B3 | 1 CPU | 1 GiB | `-Xmx128m` | Kiểm giới hạn memory có là bottleneck không |
+| B1 | 1 CPU | 256 MiB | `-Xmx128m` | Check headroom / OOM |
+| B2 | 1 CPU | 512 MiB | `-Xmx128m` | Same heap, more cgroup memory |
+| B3 | 1 CPU | 1 GiB | `-Xmx128m` | Check whether memory limit is a bottleneck |
 
-**Quan trọng:** nếu ứng dụng trước đó không gần limit và `-Xmx`/workload giống nhau, việc tăng `--memory` **có thể gần như không tăng throughput**. Điều đó là một kết quả bình thường, không phải bài thử thất bại.
+**Important:** if the app was nowhere near its limit and `-Xmx`/workload remain identical, increasing `--memory` **may yield almost zero throughput improvement**. That is a valid finding, not a failed experiment.
 
-Nếu B1 thường xuyên OOM hoặc phải reclaim/swap và B2 ổn định, kết luận nằm ở **memory headroom và sự ổn định**, không phải “512 MiB làm CPU chạy nhanh gấp đôi”.
+If B1 repeatedly OOMs or thrashes reclaim/swap while B2 is stable, the finding is about **memory headroom and stability**, not "512 MiB makes the CPU run twice as fast".
 
-### 4.3. Vòng C — thay heap policy trong cùng container
+### 4.3. Round C — Vary Heap Policy Inside the Same Container
 
-| Kịch bản | CPU | Memory | Heap | Mục đích |
+| Scenario | CPU | Memory | Heap | Purpose |
 | --- | ---: | ---: | ---: | --- |
-| C1 | 1 CPU | 512 MiB | `-Xmx128m` | Kiểm GC dưới heap hẹp |
-| C2 | 1 CPU | 512 MiB | `-Xmx256m` | Kiểm GC và headroom native |
-| C3 | 1 CPU | 512 MiB | `-XX:MaxRAMPercentage=50` | Kiểm heap sizing tự động |
+| C1 | 1 CPU | 512 MiB | `-Xmx128m` | Check GC under a tight heap |
+| C2 | 1 CPU | 512 MiB | `-Xmx256m` | Check GC vs. native headroom |
+| C3 | 1 CPU | 512 MiB | `-XX:MaxRAMPercentage=50` | Check automatic heap sizing |
 
-Không nên đặt cùng lúc `-Xmx` và `MaxRAMPercentage` khi muốn so ảnh hưởng của chính sách sizing mà không hiểu flag priority. Với C3, trước tiên xem heap max thực bằng `-XshowSettings:vm` hoặc `MemoryMXBean`.
+Do not set both `-Xmx` and `MaxRAMPercentage` simultaneously when isolating sizing policies without understanding flag precedence. For C3, first inspect actual max heap using `-XshowSettings:vm` or `MemoryMXBean`.
 
-**Cảnh báo:** nếu heap tăng làm GC ít hơn nhưng tổng RSS/cgroup tăng sát limit, rủi ro OOM kill có thể cao hơn. Cần kiểm cả **GC và container memory**, không chỉ số lần collection.
+**Warning:** if a larger heap reduces GC count yet pushes total RSS/cgroup usage close to the container limit, OOM kill risk rises. Track both **GC and container memory**, not collection counts alone.
 
-### 4.4. Vòng D — giữ resources, thay concurrency
+### 4.4. Round D — Hold Resources Constant, Vary Concurrency
 
-Dùng cùng CPU/memory, thay số worker threads từ 1 → 2 → 4 → 8, giữ tổng công việc.
+Under fixed CPU and memory, vary worker threads from 1 → 2 → 4 → 8 while keeping total work constant.
 
-**Mục tiêu:** biết tăng concurrency tới đâu cải thiện throughput và từ đâu làm queueing, context switching, GC hoặc throttling tệ hơn.
+**Goal:** learn up to what point concurrency raises throughput, and where queueing, context switching, GC, or throttling start degrading it.
 
-Số threads **không phải số CPUs**. Java có thể tạo 8 workers trong quota 1 CPU, nhưng 8 workers không tạo thêm CPU time. Với I/O-bound workload, nhiều threads có thể hữu ích; với CPU-bound workload, quá nhiều runnable threads thường không tăng capacity tương ứng.
+Thread count is **not CPU count**. Java can spawn 8 workers inside a 1-CPU quota, yet 8 workers do not create extra CPU time. For I/O-bound workloads, more threads can help; for CPU-bound workloads, excessive runnable threads rarely scale capacity proportionally.
 
-## 5. Chương trình Java 17+ chạy độc lập để đo CPU, heap và workload
+## 5. Standalone Java 17+ Program to Measure CPU, Heap, and Workload
 
-Bài thực hành dùng một chương trình **không cần Maven/Gradle hay server bên ngoài**. Chương trình có hai chế độ:
+This lab uses a single program **requiring no Maven/Gradle or external server**. It supports two modes:
 
-- `selftest`: kiểm công thức và logic cơ bản với **stdout chính xác**, không phụ thuộc máy.
-- `bench`: tạo một đợt task có CPU work, bộ nhớ giữ lại và một lượng cấp phát tạm; in số liệu đo **phụ thuộc môi trường**.
+- `selftest`: verifies formulas and core logic with **exact stdout**, independent of the machine.
+- `bench`: runs a batch of tasks combining CPU work, retained memory, and temporary allocations; prints **environment-dependent** measurements.
 
-Với phép đo bench, chương trình sử dụng:
+In `bench` mode, the program uses:
 
-- `Executors.newFixedThreadPool` cho số workers cố định.
-- Một phép tính CPU bằng các phép toán `long` và rotate, giữ kết quả để tránh coi CPU work là vô dụng.
-- Các mảng `byte[]` 1 MiB giữ sống và chạm một byte trên mỗi trang 4 KiB nhằm tạo working set.
-- Một mảng tạm mỗi task khi `churnKiB` lớn hơn 0 để tạo allocation pressure lên Java heap.
-- `System.nanoTime()` cho elapsed time và latency.
-- `Runtime.availableProcessors()` và `MemoryMXBean` cho góc nhìn JVM.
-- `GarbageCollectorMXBean` cho delta số collections khi API cung cấp.
-- p50/p95/p99 dùng **nearest-rank percentile** trên độ trễ đã sắp xếp.
+- `Executors.newFixedThreadPool` for a fixed worker pool.
+- A CPU loop using `long` arithmetic and bit rotations, keeping the result so CPU work is not eliminated.
+- 1 MiB `byte[]` arrays kept live and touched at every 4 KiB page to establish a working set.
+- A temporary array per task when `churnKiB` > 0 to apply allocation pressure on the Java heap.
+- `System.nanoTime()` for elapsed time and task latency.
+- `Runtime.availableProcessors()` and `MemoryMXBean` for the JVM view.
+- `GarbageCollectorMXBean` for the delta in collection counts when reported by the API.
+- p50/p95/p99 using **nearest-rank percentiles** over sorted latencies.
 
-**Giới hạn của phép đo:** đây là **batch/burst workload**, tất cả tasks được submit trong một đợt. Latency tính từ **lúc submit** tới **lúc hoàn tất**, nên bao gồm queue waiting và CPU/memory work. Nó không phải latency của một HTTP service thực hoặc kiểm thử steady-state arrival rate. Muốn đánh giá một dịch vụ thật, cần load generator, traffic profile và cả upstream/downstream metrics.
+**Measurement limitation:** this is a **batch/burst workload** where all tasks are submitted in a single burst. Latency spans from **submission** to **completion**, so it includes queue waiting plus CPU/memory execution. It is not the latency of a live HTTP service or a steady-state arrival-rate test. Evaluating a real service requires a load generator, a realistic traffic profile, and upstream/downstream metrics.
 
-### 5.1. Mã hoàn chỉnh: ContainerResourceLab.java
+### 5.1. Complete Code: `ContainerResourceLab.java`
 
-Lưu file **`ContainerResourceLab.java`** theo UTF-8:
+Save **`ContainerResourceLab.java`** with UTF-8 encoding:
 
 ~~~java
 import java.lang.management.GarbageCollectorMXBean;
@@ -322,14 +322,14 @@ public final class ContainerResourceLab {
                     13) + 0xC2B2AE3D27D4EB4FL;
         }
 
-        // Đọc các trang của working set đang được giữ sống.
+        // Touch pages across the retained working set.
         for (byte[] block : retained) {
             for (int p = 0; p < block.length; p += PAGE) {
                 x += block[p] & 0xffL;
             }
         }
 
-        // Tạo allocation tạm nhằm gây áp lực GC có kiểm soát.
+        // Create temporary allocation to apply controlled GC pressure.
         if (churnKiB > 0) {
             byte[] temporary = new byte[churnKiB * 1024];
             for (int p = 0; p < temporary.length; p += PAGE) {
@@ -492,16 +492,16 @@ public final class ContainerResourceLab {
 }
 ~~~
 
-### 5.2. Biên dịch và chạy selftest
+### 5.2. Compile and Run `selftest`
 
-Yêu cầu: JDK 17 hoặc mới hơn, với `javac`, `java` sẵn có trên `PATH`.
+Requirements: JDK 17 or newer, with `javac` and `java` on `PATH`.
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ContainerResourceLab.java
 java ContainerResourceLab selftest
 ~~~
 
-**Stdout chính xác, không phụ thuộc host:**
+**Exact stdout, independent of the host:**
 
 ~~~text
 quotaEquivalent=1.50
@@ -510,33 +510,33 @@ oneMiBBytes=1048576
 sampleP95Ms=30
 ~~~
 
-Giải thích:
+Explanation:
 
-- `quotaEquivalent=1.50` đến từ `150000 / 100000`, không phải phép đọc quota host thật.
-- `sumSquares10=385` là tổng bình phương các số 1 tới 10.
-- `oneMiBBytes=1048576` sử dụng 1 MiB = 1.048.576 bytes.
-- `sampleP95Ms=30` dùng nearest-rank: trong ba mẫu 10, 20 và 30 ms, rank p95 = ceil(0,95 × 3) = 3.
+- `quotaEquivalent=1.50` comes from `150000 / 100000`, not from reading the real host quota.
+- `sumSquares10=385` is the sum of squares from 1 to 10.
+- `oneMiBBytes=1048576` uses 1 MiB = 1,048,576 bytes.
+- `sampleP95Ms=30` uses nearest-rank: among the three samples 10, 20, and 30 ms, rank p95 = ceil(0.95 × 3) = 3.
 
-Lệnh `selftest` kiểm **tính toán minh họa**, không phải kiểm máy đang có 1,5 CPU, 1 MiB RAM hay p95 thật là 30 ms.
+The `selftest` command checks **illustrative calculations**, not whether the machine actually has 1.5 CPUs, 1 MiB RAM, or a real p95 of 30 ms.
 
-### 5.3. Chạy benchmark không có container
+### 5.3. Running the Benchmark Without a Container
 
 ~~~bash
 java -Xms64m -Xmx256m \
   ContainerResourceLab bench 4 400 250000 32 128
 ~~~
 
-Năm tham số sau `bench`:
+Five arguments after `bench`:
 
-| Tham số | Trong ví dụ | Vai trò |
+| Argument | In the Example | Role |
 | --- | ---: | --- |
-| `workers` | 4 | Số platform threads trong pool |
-| `tasks` | 400 | Số task được submit trong một đợt |
-| `rounds` | 250000 | Lượng CPU computation mỗi task |
-| `retainedMiB` | 32 | Số MiB byte arrays được giữ sống |
-| `churnKiB` | 128 | Số KiB cấp phát tạm mỗi task |
+| `workers` | 4 | Number of platform threads in the pool |
+| `tasks` | 400 | Number of tasks submitted in one batch |
+| `rounds` | 250000 | Amount of CPU computation per task |
+| `retainedMiB` | 32 | MiB of byte arrays kept live |
+| `churnKiB` | 128 | KiB of temporary allocation per task |
 
-Một output có **dạng** sau, các giá trị số đo phải lấy từ lần chạy thật:
+Output follows this **schema**; numeric measurements must come from an actual run:
 
 ~~~text
 configuration=workers:4,tasks:400,rounds:250000,retainedMiB:32,churnKiB:128
@@ -552,41 +552,41 @@ gcCollectionsDuringBench=...
 checksum=...
 ~~~
 
-**Đây là sơ đồ định dạng**, không phải stdout cố định. Số CPU JVM nhìn thấy, memory usage, elapsed time, throughput và latency thay đổi theo runtime, host, quota và môi trường. `checksum` là kết quả tích lũy `long` theo quy tắc overflow Java và có thể dùng để quan sát workload có thực sự thực thi, nhưng không phải kết quả năng lực phần cứng.
+**This is a format template**, not fixed stdout. The CPU count visible to the JVM, memory usage, elapsed time, throughput, and latencies vary by runtime, host, quota, and environment. `checksum` is a `long` accumulated under Java overflow rules and confirms that the workload actually executed, not hardware capability.
 
-### 5.4. Điều gì được đo và chưa được đo?
+### 5.4. What Is Measured and What Is Not?
 
-**Được đo:**
+**Measured:**
 
-- Thời gian wall-clock từ trước khi submit tới sau khi đọc toàn bộ results.
-- Throughput `tasks / elapsed seconds` của **batch**.
-- Độ trễ từ **submit → hoàn tất** từng task, bao gồm cả queue waiting.
-- Heap used/max do `MemoryMXBean` báo ở cuối batch.
-- Delta số collections theo `GarbageCollectorMXBean` nếu collector cung cấp số liệu.
-- JVM active processor count theo `Runtime.availableProcessors()`.
+- Wall-clock duration from right before task submission until after all results are read.
+- **Batch** throughput as `tasks / elapsed seconds`.
+- Per-task latency from **submit → completion**, including queue wait.
+- Heap used/max reported by `MemoryMXBean` at the end of the batch.
+- Collection count delta via `GarbageCollectorMXBean` when provided by the collector.
+- JVM active processor count via `Runtime.availableProcessors()`.
 
-**Chưa được đo trong code:**
+**Not measured in code:**
 
-- CPU usage thật của container và CPU throttling.
-- Container memory.current/peak, OOM events, swap.
-- RSS/PSS, native allocations của thư viện bên ngoài HotSpot.
-- Thời lượng GC pauses chi tiết.
-- CPU utilization theo từng thread.
-- Latency của HTTP/network/database ở traffic thực.
+- Actual container CPU usage and CPU throttling.
+- Container `memory.current`/peak, OOM events, and swap.
+- RSS/PSS and native allocations from libraries outside HotSpot.
+- Detailed GC pause durations.
+- Per-thread CPU utilization.
+- Real-traffic HTTP/network/database latency.
 
-Những số liệu đó phải thu ở **Docker/cgroup/Kubernetes/JFR/metrics platform**, không suy ra từ `MemoryMXBean.getHeapMemoryUsage()`.
+Those metrics must be gathered from **Docker/cgroup/Kubernetes/JFR/observability platforms**, not inferred from `MemoryMXBean.getHeapMemoryUsage()`.
 
-### 5.5. Caveat về GC và cấp phát mảng
+### 5.5. Caveat on GC and Array Allocation
 
-`retainedMiB` tạo **một mảng 1 MiB cho mỗi MiB** thay vì một mảng khổng lồ. Code chạm mỗi 4 KiB để khiến các pages được dùng. Tuy nhiên bộ nhớ thực của JVM còn có object headers, alignment và GC metadata, nên heap used không nhất thiết **bằng đúng 32 MiB** khi `retainedMiB=32`.
+`retainedMiB` allocates **one 1 MiB array per MiB** rather than a single huge array. The code touches every 4 KiB to force pages to be backed. However, actual JVM memory also includes object headers, alignment, and GC metadata, so heap used will not necessarily equal **exactly 32 MiB** when `retainedMiB=32`.
 
-`churnKiB` tạo một mảng tạm cho mỗi task khi lớn hơn 0. Số allocations/GC events phụ thuộc collector, JIT, heap state và các tối ưu hóa runtime; không bảo đảm giá trị `gcCollectionsDuringBench` cố định hoặc số byte trong metric tăng tuyến tính chính xác.
+`churnKiB` creates one temporary array per task when greater than 0. Actual allocations/GC events depend on collector, JIT, heap state, and runtime optimizations; there is no guarantee `gcCollectionsDuringBench` stays fixed or scales linearly by exact byte count.
 
-Vì chương trình dùng nhiều workers, kết quả wall-clock khác giữa lần chạy là bình thường. **Đừng lấy output động này làm regression test yêu cầu từng con số bằng nhau**.
+Because the program uses multiple workers, run-to-run wall-clock variation is expected. **Do not use this dynamic output as a regression test expecting identical numbers.**
 
-## 6. Chuẩn bị container lab và chẩn đoán môi trường
+## 6. Preparing the Container Lab and Environment Diagnostics
 
-### 6.1. Xác nhận Java version và Docker Engine
+### 6.1. Verify Java Version and Docker Engine
 
 ~~~bash
 java --version
@@ -595,54 +595,54 @@ docker version
 docker info
 ~~~
 
-`docker info` có thể cảnh báo kernel không hỗ trợ memory/swap limits. Nếu đang dùng Docker Desktop, tài nguyên của **Linux VM** và background load của host cũng ảnh hưởng phép thử. Không khẳng định mọi container có cùng tốc độ chỉ vì `--cpus=1`.
+`docker info` may warn if the kernel lacks memory or swap limit support. When using Docker Desktop, the **Linux VM's** resources and host background load also affect runs. Do not assume every container has the same speed merely because `--cpus=1` is set.
 
-Thực hành dùng một image Java 17 phổ biến:
+This lab uses a common Java 17 image:
 
 ~~~text
 eclipse-temurin:17-jdk
 ~~~
 
-Để có benchmark tái lập, nên **pin image digest hoặc JDK vendor/build chính xác**, thay vì tin rằng một tag có thể cập nhật sẽ luôn cho cùng HotSpot patch. Nếu `javac` ngoài host mới hơn 17, dùng `--release 17` để class-file chạy được trong Java 17 image.
+For reproducible benchmarks, **pin the image digest or exact JDK vendor/build**, rather than trusting a mutable tag to keep the same HotSpot patch. If the host `javac` is newer than 17, pass `--release 17` so class files run inside the Java 17 image.
 
-### 6.2. Tìm Java container awareness thực
+### 6.2. Inspect Actual Java Container Awareness
 
-Trên Linux HotSpot hiện đại:
+On modern Linux HotSpot:
 
 ~~~bash
 java -XshowSettings:system -version
 java -XshowSettings:vm -version
 ~~~
 
-`-XshowSettings:system` có thể hiển thị provider cgroup, effective CPU count, quota, memory limit tùy môi trường/JDK. Đây là một **diagnostic view**, không phải danh sách dòng output cố định.
+`-XshowSettings:system` may display the cgroup provider, effective CPU count, quota, and memory limit depending on the environment/JDK. This is a **diagnostic view**, not a fixed output schema.
 
-Nếu muốn xem HotSpot nhận diện cgroup chi tiết hơn:
+To inspect HotSpot cgroup detection in more detail:
 
 ~~~bash
 java -Xlog:os+container=debug -version
 ~~~
 
-Các dòng log khác giữa patch versions. Java 10 bổ sung nhận diện giới hạn Docker, nhưng trên nền tảng hiện đại cần JDK có hỗ trợ **cgroup v2** và các bản vá tương ứng; một build cũ có thể nhìn tài nguyên host thay vì giới hạn cgroup.
+Log lines differ across patch versions. Java 10 added Docker limit detection, yet modern platforms require a JDK supporting **cgroup v2** and relevant patches; older builds may see host resources rather than cgroup limits.
 
-`-XX:+UseContainerSupport` mặc định bật trên HotSpot Linux được hỗ trợ. **Không tắt** bằng `-XX:-UseContainerSupport` như một mẹo tối ưu: kernel vẫn áp hạn mức, còn JVM có thể sizing heap hoặc thread pools sai.
+`-XX:+UseContainerSupport` is enabled by default on supported Linux HotSpot builds. **Do not disable it** with `-XX:-UseContainerSupport` as an optimization trick: the kernel still enforces limits while the JVM may size heaps or thread pools incorrectly.
 
-### 6.3. Docker flags sẽ dùng
+### 6.3. Docker Flags Used
 
-| Docker flag | Ý nghĩa | Nhầm lẫn cần tránh |
+| Docker Flag | Meaning | Misconception to Avoid |
 | --- | --- | --- |
-| `--cpus=0.5` | CPU bandwidth hard quota tương đương 0,5 CPU | Không phải CPU vật lý độc quyền |
-| `--cpuset-cpus=0-1` | Chỉ định logical CPUs được phép chạy | Không tự đặt quota 2 CPUs |
-| `--cpu-shares=512` | Trọng số CPU khi cạnh tranh | Không phải hard limit 0,5 CPU |
-| `--memory=512m` | Hard memory limit của container | Không bằng Java `-Xmx` |
-| `--memory-swap=512m` cùng `--memory=512m` | Tổng memory + swap bằng memory (không cho swap khi được hỗ trợ) | Kernel/daemon có thể không hỗ trợ swap accounting |
-| `--memory-reservation` | Soft limit/reservation theo Docker | Không thay hard limit |
-| `--name sizing-lab` | Tên dễ dùng khi đo với Docker | Không tự theo dõi metrics |
+| `--cpus=0.5` | CPU bandwidth hard quota equal to 0.5 CPU | Not an exclusive physical core |
+| `--cpuset-cpus=0-1` | Restricts scheduling to specific logical CPUs | Does not itself grant a 2-CPU quota |
+| `--cpu-shares=512` | Relative CPU weight under contention | Not a 0.5 CPU hard limit |
+| `--memory=512m` | Container hard memory limit | Not equal to Java `-Xmx` |
+| `--memory-swap=512m` with `--memory=512m` | Memory + swap equals memory (disables swap when supported) | Kernel/daemon may lack swap accounting support |
+| `--memory-reservation` | Docker soft limit / reservation | Does not replace the hard limit |
+| `--name sizing-lab` | Convenient name for Docker measurements | Does not collect metrics automatically |
 
-Trên Docker Engine Linux, nếu `--memory-swap` và `--memory` có cùng giá trị dương, Docker docs mô tả container không được dùng swap. **Xác minh trên host thật**; option có thể không hiệu lực nếu kernel/VM/daemon thiếu hỗ trợ.
+On Linux Docker Engine, when `--memory-swap` equals positive `--memory`, Docker docs state the container gets zero swap. **Verify on the real host**; the option may have no effect if the kernel/VM/daemon lacks support.
 
-### 6.4. Đảm bảo Docker nhìn thấy class đã biên dịch
+### 6.4. Make Compiled Classes Visible Inside Docker
 
-Trong thư mục chứa:
+Inside the directory containing:
 
 ~~~text
 ContainerResourceLab.java
@@ -650,9 +650,9 @@ ContainerResourceLab.class
 ContainerResourceLab$Sample.class
 ~~~
 
-Dòng `ContainerResourceLab$Sample.class` là file nội bộ do Java compiler sinh cho `record Sample`; tên có ký tự `$`, thường xuất hiện khi liệt kê file. Không cần nhập tên đó vào lệnh chạy.
+`ContainerResourceLab$Sample.class` is an internal class file generated by the Java compiler for `record Sample`; the `$` character normally appears in directory listings. You do not pass that filename to `java`.
 
-Ví dụ bên dưới dành cho **shell POSIX (Linux/macOS)**, mount thư mục hiện tại vào container ở chế độ chỉ đọc:
+The example below is for a **POSIX shell (Linux/macOS)**, bind-mounting the current directory read-only into the container:
 
 ~~~bash
 docker run --rm \
@@ -662,15 +662,15 @@ docker run --rm \
   java -cp /lab ContainerResourceLab selftest
 ~~~
 
-Nếu dùng Windows/PowerShell, cần điều chỉnh cách truyền host path cho bind mount. **Không** tự đồng nhất cú pháp `$(pwd)` của shell POSIX với Command Prompt. Nếu chạy Docker Desktop, quyền chia sẻ ổ/thư mục host với VM cũng cần được bật phù hợp.
+On Windows/PowerShell, adjust how you pass the host path to the bind mount. **Do not** assume POSIX `$(pwd)` syntax works identically in Command Prompt. On Docker Desktop, ensure host drive/folder sharing permissions with the VM are enabled.
 
-Sau khi mount đúng, kết quả `selftest` trong container phải là bốn dòng cố định ở mục 5.2, không phụ thuộc CPU hoặc memory limit.
+Once mounted properly, `selftest` inside the container should print the exact four lines from Section 5.2, regardless of CPU or memory limits.
 
-## 7. Thực hành vòng A — thay quota CPU
+## 7. Round A Hands-On — Varying the CPU Quota
 
-### 7.1. Các lệnh kiểm CPU 0,5 / 1 / 2
+### 7.1. Commands to Test 0.5 / 1 / 2 CPUs
 
-Giữ container memory 512m, heap max 256m, retained 32 MiB và workload:
+Hold container memory at 512m, max heap at 256m, retained at 32 MiB, and workload constant:
 
 ~~~bash
 docker run --rm --cpus=0.5 \
@@ -699,11 +699,11 @@ docker run --rm --cpus=2 \
   -cp /lab ContainerResourceLab bench 4 400 250000 32 128
 ~~~
 
-Khi có ít hơn 2 logical CPUs khả dụng hoặc host rất bận, A3 có thể không đạt throughput cao hơn tương xứng. **Không hứa số lần tăng tốc cố định**.
+If fewer than 2 logical CPUs are available or the host is heavily loaded, A3 may not scale throughput proportionally. **Never promise a fixed speedup multiplier.**
 
-### 7.2. Dùng loop để chạy lặp
+### 7.2. Using a Loop for Repeated Runs
 
-Ví dụ shell POSIX:
+POSIX shell example:
 
 ~~~bash
 for quota in 0.5 1 2; do
@@ -717,24 +717,24 @@ for quota in 0.5 1 2; do
 done
 ~~~
 
-Chạy thêm nhiều vòng độc lập; giữ kết quả đầy đủ và xuất bảng từ dữ liệu thực. Nếu cần đo thời gian startup, phải ghi rõ có/không tính startup/JIT warm-up vào elapsed time. Chương trình bench ở mục 5 **không tính thời gian JVM startup** vào `elapsedSeconds`, vì timestamp bắt đầu sau khi class loading và cấp phát retained working set đã diễn ra.
+Run multiple independent iterations, retain full output, and build tables from real measurements. If measuring startup time, state explicitly whether startup and JIT warm-up are included in elapsed time. The `bench` method in Section 5 **excludes JVM startup** from `elapsedSeconds`, since timing starts after class loading and allocation of the retained working set.
 
-### 7.3. Cách giải thích kết quả
+### 7.3. Interpreting the Results
 
-Kỳ vọng **định tính**, không phải số đo được bịa:
+**Qualitative expectations**, not fabricated numbers:
 
-- Ở **0,5 CPU**, bốn workers tranh cùng quota. Nếu workload CPU-bound và luôn runnable, khả năng bị throttling cao hơn, elapsed time có thể dài.
-- Ở **1 CPU**, CPU capacity cao hơn; throughput có thể cải thiện khi workload thực sự bị giới hạn CPU.
-- Ở **2 CPU**, các workers có thể chạy song song nhiều hơn khi host đủ CPU, nhưng không bảo đảm throughput gấp đôi do scheduler, heap/GC, memory access và overhead.
-- Khi CPU quota tăng mà throughput **không** tăng, cần kiểm workload có CPU-bound không, số workers có đủ không, memory bandwidth/locks/I/O/GC có phải bottleneck không.
+- At **0.5 CPU**, four workers contend for the same quota. For a runnable CPU-bound workload, throttling is likely and elapsed time can be long.
+- At **1 CPU**, CPU capacity is higher; throughput can improve if the workload was genuinely CPU-limited.
+- At **2 CPUs**, workers can run with more parallelism if the host has free CPUs, though doubled throughput is not guaranteed due to scheduling, heap/GC, memory access, and overhead.
+- If increasing CPU quota does **not** raise throughput, verify whether the workload is CPU-bound, whether worker count is high enough, and whether memory bandwidth, locks, I/O, or GC are the real bottleneck.
 
-**Không giải thích** Java báo `availableProcessors=1` trong quota 0,5 là container đã có một CPU đầy đủ. API là **integer hint**, còn quota là **CPU time fraction**.
+**Do not interpret** Java reporting `availableProcessors=1` under a 0.5 quota as the container owning one full CPU. That API is an **integer hint**, whereas the quota is a **CPU time fraction**.
 
-## 8. Thực hành vòng B — thay memory limit, không đổi heap
+## 8. Round B Hands-On — Varying Memory Limit Without Changing Heap
 
-### 8.1. Các lệnh memory 256m / 512m / 1g
+### 8.1. Commands for 256m / 512m / 1g Memory
 
-Ở vòng này, giữ CPU = 1, `-Xms64m`, `-Xmx128m`, cùng workers=4, tasks=400, rounds=250000, retainedMiB=32, churnKiB=128.
+In this round, hold CPU = 1, `-Xms64m`, `-Xmx128m`, `workers=4`, `tasks=400`, `rounds=250000`, `retainedMiB=32`, and `churnKiB=128`.
 
 ~~~bash
 docker run --rm --cpus=1 \
@@ -763,21 +763,21 @@ docker run --rm --cpus=1 \
   -cp /lab ContainerResourceLab bench 4 400 250000 32 128
 ~~~
 
-Các giá trị đây là **thiết kế thí nghiệm**, không phải guarantee container 256m sẽ luôn chạy ổn trên mọi JDK/build. Native memory, thread stacks và overhead có thể khác nhau. Hãy thực hiện trên máy thử, không chạy workload thiếu memory trên production.
+These values are an **experimental design**, not a guarantee that a 256m container will always run cleanly across every JDK/build. Native memory, thread stacks, and overhead vary. Run on a test host; do not starve memory on production systems.
 
-### 8.2. Kết quả đáng chú ý nhất có thể là “không khác”
+### 8.2. The Most Revealing Outcome Might Be "No Difference"
 
-Nếu tất cả ba kịch bản đều không bị memory pressure, giữ cùng heap và CPU có thể cho **throughput và latency tương tự nhau** trong sai số thử nghiệm.
+If none of the three scenarios face memory pressure, holding heap and CPU fixed can yield **nearly identical throughput and latency** within measurement noise.
 
-Từ đó kết luận hợp lệ là: với workload này và heap cố định, **container memory limit chưa phải bottleneck đã quan sát được**. Không được kết luận mọi ứng dụng đều không cần thêm memory.
+The valid conclusion is: for this workload and fixed heap, **container memory limit is not yet an observed bottleneck**. Do not conclude that no application ever needs additional memory.
 
-Nếu memory.current gần limit và `memory.events` phát hiện OOM, đó là bằng chứng riêng về headroom. Nếu container bị OOMKilled, thử nghiệm kịch bản đó là **không đạt về tính ổn định**, không nên ghi throughput bằng 0 rồi so như một phép benchmark hoàn thành bình thường.
+If `memory.current` approaches the limit and `memory.events` logs OOM events, that is direct headroom evidence. If a container is `OOMKilled`, that scenario **failed on stability** — do not record throughput as 0 and compare it like a normal completed benchmark.
 
-### 8.3. Memory thấp hơn heap max cũng chưa chắc chết ngay
+### 8.3. Lower Container Memory Than Max Heap Does Not Always Crash Immediately
 
-`-Xmx128m` là giới hạn heap tối đa chứ không nhất thiết toàn bộ 128 MiB được committed/resident mọi lúc. Ngược lại, một `-Xmx128m` nhỏ vẫn có thể hết heap trước khi memory cgroup chạm 256 MiB nếu workload cần giữ object vượt sức chứa heap.
+`-Xmx128m` caps maximum heap, so not all 128 MiB are necessarily committed or resident at all times. Conversely, a small `-Xmx128m` can still exhaust the Java heap before the cgroup reaches 256 MiB if the live object set exceeds heap capacity.
 
-Cần tách:
+Keep these separate:
 
 ~~~text
 Java heap used
@@ -789,20 +789,20 @@ Cgroup memory.max
 OOM events
 ~~~
 
-Không cộng `RSS + heap used` để suy total memory; heap pages đã nằm trong RSS, việc cộng như vậy dễ **đếm trùng**.
+Never add `RSS + heap used` to estimate total memory; heap pages are already included in RSS, so summing them **double-counts**.
 
-## 9. Thực hành vòng C — so kích thước heap và áp lực GC
+## 9. Round C Hands-On — Comparing Heap Size and GC Pressure
 
-### 9.1. Giữ memory container 512m
+### 9.1. Hold Container Memory at 512m
 
-Chọn CPU 1, memory 512m và workload cố định, thay riêng:
+Fix CPU at 1, memory at 512m, and workload constant, varying only:
 
 ~~~text
 C1: -Xms64m -Xmx128m
 C2: -Xms64m -Xmx256m
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm --cpus=1 \
@@ -822,47 +822,47 @@ docker run --rm --cpus=1 \
   -cp /lab ContainerResourceLab bench 4 400 250000 64 512
 ~~~
 
-Đây là thí nghiệm **tạo thêm allocation pressure** với retained 64 MiB và churn 512 KiB mỗi task. Nếu heap nhỏ, GC có thể phải thu gom thường xuyên hơn; nhưng không có bảo đảm delta `gcCollectionsDuringBench` sẽ luôn lớn hơn ở C1 trên mọi collector và JDK.
+This test applies **heavier allocation pressure** with 64 MiB retained and 512 KiB churn per task. Under a tighter heap, GC may collect more often; however, there is no guarantee `gcCollectionsDuringBench` will always be higher in C1 across every collector and JDK.
 
-Nếu C1 không hoàn thành do Java heap OOME, ghi nhận đó là **failure** của cấu hình. Không tiếp tục tăng retained/churn tới khi kernel giết cả môi trường dùng chung.
+If C1 aborts with a Java heap OOME, record that as a **failure** of that configuration. Do not keep pushing retained/churn until the kernel kills a shared environment.
 
-### 9.2. MaxRAMPercentage và -Xmx
+### 9.2. `MaxRAMPercentage` and `-Xmx`
 
-Khi không đặt `-Xmx`, HotSpot có thể dùng container-aware available memory để chọn max heap theo `-XX:MaxRAMPercentage` và các heuristics của bản JDK.
+When `-Xmx` is omitted, HotSpot can use container-aware available memory to choose max heap according to `-XX:MaxRAMPercentage` and JDK-specific heuristics.
 
 ~~~bash
 java -XX:MaxRAMPercentage=50 \
   -XshowSettings:vm -version
 ~~~
 
-Điều này **không đặt toàn bộ process memory bằng 50%**. Nó liên quan **Java heap sizing**, còn metaspace, JIT code cache, thread stacks, direct NIO, JNI/native allocations và memory cgroup accounting cần ngân sách riêng.
+This does **not cap total process memory at 50%**. It governs **Java heap sizing**, while metaspace, JIT code cache, thread stacks, direct NIO, JNI/native allocations, and cgroup accounting still require their own budget.
 
-Trong thử nghiệm C3, **không đặt `-Xmx`** nếu mục tiêu là quan sát tác động của `MaxRAMPercentage`; nếu đặt cả hai, cần hiểu thứ tự/độ ưu tiên flags của HotSpot và kiểm heap max thực.
+In test C3, **omit `-Xmx`** if you want to observe `MaxRAMPercentage`'s effect; if you pass both, understand HotSpot flag precedence and inspect the resulting max heap.
 
-### 9.3. Giới hạn direct memory và native headroom
+### 9.3. Direct Memory Limits and Native Headroom
 
-`-XX:MaxDirectMemorySize` được dùng để kiểm soát các cấp phát **direct NIO buffers thuộc phạm vi HotSpot**, **không** giới hạn mọi native allocation bên thứ ba. `-Xmx` chỉ áp cho Java heap.
+`-XX:MaxDirectMemorySize` bounds allocations of **HotSpot-managed direct NIO buffers**, **not** every third-party native allocation. `-Xmx` applies solely to the Java heap.
 
-Một budgeting table **giả định** khi container limit là 512 MiB:
+An **illustrative** budgeting table for a 512 MiB container limit:
 
-| Thành phần | MiB ước lượng |
+| Component | Estimated MiB |
 | --- | ---: |
 | Java heap peak | 256 |
 | Direct buffers | 48 |
-| Metaspace/class | 48 |
-| Thread stacks và runtime threads | 40 |
+| Metaspace/classes | 48 |
+| Thread stacks and runtime threads | 40 |
 | Code cache/JIT/GC/native | 48 |
 | File/shared/cache/other charges | 24 |
-| **Tổng** | **464** |
+| **Total** | **464** |
 | **Headroom** | **48** |
 
-Đây **không phải số đo thực** của ví dụ. Dùng để minh họa vì sao **512 - 256** không tự đồng nghĩa mọi off-heap/native memory có đủ 256 MiB. Trong production, phải đo peak qua OS/cgroup, JVM metrics và tải thật, không áp con số giả định này.
+These are **not real measurements** from our example. They illustrate why **512 - 256** does not automatically leave 256 MiB available for off-heap/native memory. In production, measure actual peaks via OS/cgroup, JVM metrics, and real load rather than plugging in assumed numbers.
 
-## 10. Thu thập CPU throttling và memory events từ Linux cgroup
+## 10. Collecting CPU Throttling and Memory Events from Linux Cgroups
 
-### 10.1. Cgroup v2: files cần biết
+### 10.1. Cgroup v2: Key Files
 
-Trên Linux cgroup v2, các file thường gặp:
+On Linux cgroup v2, common paths include:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
@@ -874,11 +874,11 @@ cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ~~~
 
-**Không giả định** mọi container có đúng đường dẫn đó. Một số hệ dùng cgroup v1, nested hierarchies, namespace hoặc mount layout khác. Nếu file không tồn tại, xác định loại cgroup và mount từ `/proc/self/cgroup`, `/proc/self/mountinfo` hoặc công cụ vận hành, thay vì kết luận không có quota.
+**Do not assume** every container exposes those exact paths. Some systems use cgroup v1, nested hierarchies, namespaces, or different mount layouts. If a file is absent, determine the cgroup version and mount from `/proc/self/cgroup`, `/proc/self/mountinfo`, or platform tools rather than concluding no quota exists.
 
-### 10.2. Hiểu cpu.stat theo chênh lệch thời gian
+### 10.2. Reading `cpu.stat` Across Time Deltas
 
-Ví dụ **dữ liệu minh họa**:
+**Illustrative data:**
 
 ~~~text
 t1:
@@ -890,21 +890,21 @@ t2:
   nr_throttled 260
 ~~~
 
-Phép tính:
+Calculation:
 
 ~~~text
 delta periods   = 100
 delta throttled = 60
-60/100 = 60% chu kỳ có xảy ra throttling
+60/100 = 60% of periods experienced throttling
 ~~~
 
-**Không diễn giải** là “60% latency bị mất” hoặc “throughput giảm chính xác 60%”. Các counters cần được phân tích cùng `throttled_usec`, CPU usage, traffic, GC và request latency.
+**Do not interpret this** as "60% of latency was lost" or "throughput dropped by exactly 60%". Analyze these counters alongside `throttled_usec`, CPU usage, traffic, GC, and request latency.
 
-Đối với các kịch bản CPU .5, 1, 2, tỷ lệ chu kỳ bị throttled và delta throttled duration giúp trả lời: **CPU quota có thực sự đang ngăn workload chạy không?**
+For the 0.5, 1, and 2 CPU scenarios, the throttled-period ratio and delta `throttled_usec` help answer: **is the CPU quota actually constraining the workload?**
 
-### 10.3. Cgroup v2 memory events
+### 10.3. Cgroup v2 Memory Events
 
-Ví dụ:
+Example:
 
 ~~~text
 memory.max = 536870912
@@ -916,13 +916,13 @@ memory.events:
   oom_kill 1
 ~~~
 
-Các số này là **minh họa**, không phải kết quả chạy từ máy của người đọc. `oom_kill=1` có thể liên quan một lần kernel kết thúc tiến trình trong cgroup, trong phạm vi thống kê kernel.
+These numbers are **illustrative**, not output from the reader's machine. `oom_kill=1` reflects one kernel termination event within that cgroup under kernel accounting.
 
-Không nên diễn giải sự kiện độc lập: xem **delta cùng khoảng đo**, Pod/container restart status và kernel logs. Một bộ đếm tích lũy cao từ lịch sử cũ không tự chứng minh lần benchmark đang chạy vừa bị OOM.
+Never interpret a cumulative counter in isolation: inspect the **delta over the measurement window**, Pod/container restart status, and kernel logs. A high historical counter does not prove the current benchmark just hit an OOM.
 
-### 10.4. Cgroup v1 tương đương
+### 10.4. Cgroup v1 Equivalents
 
-Trên hệ còn dùng cgroup v1, các tên file có thể là:
+On systems still using cgroup v1, filenames may be:
 
 ~~~text
 cpu.cfs_quota_us
@@ -934,33 +934,33 @@ memory.failcnt
 memory.oom_control
 ~~~
 
-Không cố lấy một script hard-code v2 rồi chạy trên v1. Những bản JDK/OS có hỗ trợ container awareness khác nhau; cần kiểm **provider được JVM phát hiện**.
+Do not take a script hard-coded for v2 paths and run it blindly on v1. Container-awareness support also varies across JDK/OS releases; verify **which provider the JVM detected**.
 
-## 11. Thu thập số liệu bằng Docker và JVM
+## 11. Collecting Metrics via Docker and JVM Tools
 
-### 11.1. Docker stats
+### 11.1. Docker Stats
 
-Khi benchmark đang chạy trong một container có tên `sizing-lab` (không phải sau khi nó kết thúc), ở một terminal khác:
+While the benchmark is running inside a container named `sizing-lab` (not after it exits), in another terminal run:
 
 ~~~bash
 docker stats --no-stream sizing-lab
 ~~~
 
-`docker stats` hiển thị CPU %, memory usage/limit, network và I/O metrics với định nghĩa theo Docker/platform. CPU % có thể **vượt 100% khi sử dụng hơn một CPU-equivalent**, tùy phương pháp trình bày.
+`docker stats` displays CPU %, memory usage/limit, network, and block I/O using Docker/platform definitions. CPU % can **exceed 100% when using more than one CPU-equivalent**, depending on reporting mode.
 
-Không lấy CPU % 100 làm bằng chứng “đúng một core vật lý”. Không cộng CPU % với p95 hoặc đổi trực tiếp sang số active processors của JVM.
+Do not cite 100% CPU as proof of "exactly one physical core". Do not add CPU % to p95 or translate it directly into JVM `availableProcessors`.
 
-Docker có thể điều chỉnh cách tính memory usage hiển thị (ví dụ trừ một phần cache trên Linux), vì vậy số liệu Docker stats **có thể không bằng** `memory.current` hoặc RSS của process. Ghi rõ nguồn metric.
+Docker may adjust how memory usage is displayed (for instance, subtracting reclaimable cache on Linux), so Docker stats values **may differ** from `memory.current` or process RSS. Always cite the metric source.
 
-### 11.2. Xem thông tin cgroup ngay trong container
+### 11.2. Inspecting Cgroups Inside the Container
 
-Nếu container còn chạy:
+While the container is running:
 
 ~~~bash
 docker exec sizing-lab sh -c 'cat /proc/self/cgroup'
 ~~~
 
-Với cgroup v2 và path hợp lệ:
+With cgroup v2 and standard mount paths:
 
 ~~~bash
 docker exec sizing-lab sh -c \
@@ -972,11 +972,11 @@ docker exec sizing-lab sh -c \
   'cat /sys/fs/cgroup/memory.max; cat /sys/fs/cgroup/memory.events'
 ~~~
 
-Nếu container kết thúc quá nhanh, lệnh `docker exec` sẽ thất bại; có thể tăng số tasks cho phép đo kéo dài, dùng hệ thu thập metrics, hoặc chạy container/service có thời gian sống đủ dài. Đừng tự giải thích lỗi “No such container” thành vấn đề Java.
+If the container exits too quickly, `docker exec` will fail; increase `tasks` so the run lasts longer, use an external telemetry collector, or test against a longer-lived service container. Do not mistake a "No such container" error for a Java failure.
 
-### 11.3. GC logs và Java Flight Recorder
+### 11.3. GC Logs and Java Flight Recorder
 
-Trên HotSpot Java 17+:
+On HotSpot Java 17+:
 
 ~~~bash
 java -Xlog:gc* \
@@ -984,19 +984,19 @@ java -Xlog:gc* \
   ContainerResourceLab bench 4 400 250000 32 128
 ~~~
 
-GC logging bổ sung thông tin collection, pause và heap state. Output phụ thuộc collector và JDK, nên không có stdout/stderr cố định để so nguyên văn.
+GC logging adds collection, pause, and heap details. Exact output depends on collector and JDK, so there is no fixed verbatim text to assert against.
 
-**Java Flight Recorder (JFR)** được hỗ trợ trên các JDK hiện đại và có thể cung cấp dữ liệu GC, CPU sampling, allocation và thread activities. Nhưng recording có overhead, file phải được thu lại trước khi container bị xóa; đừng bật quá nhiều sự kiện rồi so trực tiếp với một lượt không có instrumentation.
+**Java Flight Recorder (JFR)** is supported on modern JDKs and captures GC, CPU sampling, allocations, and thread activity. Recording incurs overhead and files must be extracted before the container disappears; avoid turning on heavy event sets in only one test arm and comparing directly against an uninstrumented arm.
 
-### 11.4. jcmd và Native Memory Tracking
+### 11.4. `jcmd` and Native Memory Tracking
 
-Nếu nghi native memory tăng, có thể khởi động HotSpot với:
+If native memory growth is suspected, start HotSpot with:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ~~~
 
-Khi JVM đang chạy, dùng `jcmd` với PID thực:
+While the JVM is running, invoke `jcmd` with the real PID:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary scale=MB
@@ -1004,11 +1004,11 @@ jcmd 12345 VM.native_memory baseline
 jcmd 12345 VM.native_memory summary.diff scale=MB
 ~~~
 
-`12345` chỉ là PID minh họa. **NMT phải được bật từ startup**, có overhead và **không bao phủ toàn bộ allocations của native libraries/JNI bên thứ ba**. NMT `reserved` khác RSS/resident memory; không cộng NMT committed vào RSS như hai tổng độc lập.
+`12345` is only a placeholder PID. **NMT must be enabled at startup**, incurs overhead, and **does not cover all allocations from third-party native libraries/JNI**. NMT `reserved` differs from resident RSS; never add NMT committed to RSS as independent totals.
 
-### 11.5. Quan sát thông qua JMX/MXBeans
+### 11.5. Observing Through JMX/MXBeans
 
-Java 17+ có APIs được hỗ trợ:
+Java 17+ provides supported APIs:
 
 ~~~java
 Runtime.getRuntime().availableProcessors();
@@ -1019,15 +1019,15 @@ ManagementFactory.getMemoryMXBean()
 ManagementFactory.getGarbageCollectorMXBeans();
 ~~~
 
-Đây là những dữ liệu JVM hữu ích, nhưng `getHeapMemoryUsage` không nói tổng memory cgroup; `getNonHeapMemoryUsage` cũng không bao phủ mọi native library allocation.
+These are helpful JVM perspectives, yet `getHeapMemoryUsage` does not report total cgroup memory, nor does `getNonHeapMemoryUsage` cover every native library allocation.
 
-Trong môi trường production, có thể xuất các metrics qua Micrometer/Prometheus hoặc observability stack sẵn có, với thỏa thuận rõ labels, units và polling interval. Chưa cần thư viện ngoài để chạy demo của bài.
+In production, export metrics via Micrometer/Prometheus or your existing observability stack with consistent labels, units, and scrape intervals. No external libraries are needed for this lab's demo.
 
-## 12. Kubernetes: requests, limits và policy tạo khác biệt
+## 12. Kubernetes: Requests, Limits, and Enforcement Policies
 
-### 12.1. CPU request không phải CPU hard limit
+### 12.1. CPU Request Is Not a Hard CPU Limit
 
-Một đoạn `resources` bên trong **container specification**:
+A `resources` snippet inside a **container specification**:
 
 ~~~yaml
 resources:
@@ -1039,348 +1039,348 @@ resources:
     memory: "512Mi"
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `requests.cpu=500m`: yêu cầu tài nguyên dùng khi scheduler đặt Pod và hỗ trợ phân bổ tương đối.
-- `limits.cpu=1500m`: hard CPU bandwidth limit tương đương **1,5 CPU** theo cơ chế quota trên Linux khi được áp dụng.
-- `requests.memory=256Mi`: memory request khi scheduling; không phải Java heap max.
-- `limits.memory=512Mi`: memory hard limit của container; kernel enforcement có thể dẫn tới OOM kill khi vượt hạn mức.
+- `requests.cpu=500m`: resource request used by the scheduler to place the Pod and assign relative shares.
+- `limits.cpu=1500m`: hard CPU bandwidth limit equal to **1.5 CPUs** enforced via Linux quota when enabled.
+- `requests.memory=256Mi`: scheduling memory request; not Java max heap.
+- `limits.memory=512Mi`: container memory hard limit; exceeding it can trigger a kernel OOM kill.
 
-Đoạn YAML này là **một fragment** phải đặt đúng vào manifest có `containers[].resources`; không phải Deployment hoàn chỉnh có thể triển khai độc lập.
+This YAML snippet is a **fragment** that belongs under `containers[].resources` in a Pod manifest; it is not a standalone deployable Deployment.
 
-Một container **chỉ có CPU request** không mặc nhiên bị giới hạn hard CPU quota bằng request. Trong một số cấu hình Kubernetes, nếu chỉ đặt limit mà không đặt request, admission/kubelet có thể dùng limit làm request theo quy tắc mặc định; phải đọc manifest **sau khi được admission** để biết cấu hình thực.
+A container **with only a CPU request** is not automatically capped to that request as a hard CPU quota. In some cluster setups, setting a limit without a request causes admission/kubelet defaults to backfill the request; inspect the **post-admission** manifest for actual settings.
 
-### 12.2. CPU limit và memory limit có cơ chế enforcement khác nhau
+### 12.2. CPU Limits and Memory Limits Have Different Enforcement
 
-Theo Kubernetes docs:
+Per Kubernetes documentation:
 
-- CPU hard limit dùng CPU throttling; khi cgroup tiêu hết quota trong chu kỳ, scheduler hạn chế chạy tiếp.
-- Memory hard limit thường được enforcement **reactively** bằng OOM kills; container có thể tiến sát/vượt giới hạn trong một khoảng thời gian trước khi kernel chọn kill.
+- CPU hard limits use CPU throttling; once a cgroup uses its quota for a period, the scheduler pauses further execution until the next period.
+- Memory hard limits are usually enforced **reactively** via OOM kills; usage may briefly approach or exceed thresholds before the kernel kills a process.
 
-Do đó, khi đo:
+Therefore, when diagnosing:
 
 ~~~text
 CPU pressure:
-  throughput giảm, request latency tăng,
-  cpu.stat throttling tăng.
+  throughput drops, request latency rises,
+  cpu.stat throttling climbs.
 
 Memory pressure:
-  reclaim/GC/swap tăng,
-  memory.current sát memory.max,
-  OOM events hoặc OOMKilled có thể xuất hiện.
+  reclaim/GC/swap increases,
+  memory.current nears memory.max,
+  OOM events or OOMKilled may occur.
 ~~~
 
-Đây là **dấu hiệu định hướng**, không phải chẩn đoán độc quyền. Một request chậm cũng có thể do database, network, lock contention hoặc GC mà không hề chạm CPU quota.
+These are **directional indicators**, not exclusive proof. Slow requests can equally stem from database queries, network delays, lock contention, or GC without ever hitting CPU quota.
 
-### 12.3. Theo dõi Pod và container
+### 12.3. Monitoring Pods and Containers
 
 ~~~bash
 kubectl top pod
 kubectl describe pod sizing-lab
 ~~~
 
-`sizing-lab` là **tên giả định của một Pod cần tồn tại trong cluster đang kiểm**. Thay bằng tên thực của deployment test; không có manifest nào ở trên tự tạo một Pod tên đó.
+`sizing-lab` is an **assumed Pod name that must exist in your target cluster**. Substitute the actual name of your test deployment; none of the snippets above create a Pod by that name.
 
-`kubectl top` phụ thuộc Metrics Server/metrics APIs trong cluster. Không thấy dữ liệu có thể do hệ giám sát chưa được cấu hình, không chứng minh Pod không dùng CPU/memory.
+`kubectl top` relies on Metrics Server / metrics APIs in the cluster. Missing output may simply mean metrics components are absent, not that the Pod uses zero CPU/memory.
 
-Kubernetes `status.containerStatuses[].lastState.terminated.reason` có thể hiển thị `OOMKilled`. Exit code **137** thường liên quan SIGKILL nhưng **không đủ một mình** để khẳng định kernel OOM: cần status/events và metrics cgroup.
+Kubernetes `status.containerStatuses[].lastState.terminated.reason` can report `OOMKilled`. Exit code **137** commonly corresponds to SIGKILL, yet **by itself does not prove** kernel OOM: inspect Pod status/events and cgroup counters.
 
-### 12.4. Kubernetes CPU Manager và cpuset
+### 12.4. Kubernetes CPU Manager and `cpuset`
 
-Một số clusters có CPU Manager policies cho phép pin CPUs cho các workloads đủ điều kiện; điều này phụ thuộc QoS, request/limit CPU nguyên, node policy và cấu hình kubelet. Không giả định mọi Pod có CPU limit 2 sẽ sở hữu độc quyền hai physical cores.
+Some clusters enable CPU Manager policies to pin CPUs for eligible workloads depending on QoS class, integer CPU requests/limits, node policy, and kubelet configuration. Never assume every Pod with a CPU limit of 2 gets two exclusive physical cores.
 
-Nếu workload có affinity/cpuset, hãy kiểm `cpuset.cpus.effective` và quota. Vị trí CPU được schedule và tổng CPU time quota là **hai trục khác nhau**.
+If a workload uses affinity/`cpuset`, check both `cpuset.cpus.effective` and quota. Where threads can be scheduled and total CPU time quota are **two separate axes**.
 
-## 13. Phân tích kết quả qua nhiều chỉ số
+## 13. Multi-Metric Result Analysis
 
-### 13.1. Throughput và p95/p99 phải đọc cùng nhau
+### 13.1. Read Throughput Alongside p95/p99
 
-Giả sử một thay đổi làm throughput tăng nhưng p99 latency tệ hơn. Có thể ứng dụng đang nhận nhiều request concurrent hơn, tăng queue length hoặc chịu GC/throttling spikes.
+Suppose a change boosts throughput while degrading p99 latency. The app may be accepting higher concurrency, building longer queues, or suffering GC/throttling spikes.
 
-**Không chọn cấu hình chỉ có throughput cao nhất** nếu SLO p95/p99 và error rate không đạt. Một phương án có throughput thấp hơn một chút nhưng tail latency, memory headroom và stability tốt hơn có thể phù hợp hơn.
+**Do not select the highest-throughput configuration** if p95/p99 SLOs or error rates fail. An option with slightly lower throughput but healthier tail latency, memory headroom, and stability is often better.
 
-### 13.2. Bảng ghi kết quả thực nghiệm
+### 13.2. Experiment Record Table
 
-Hãy lập bảng sau **sau khi chạy thật**, không chép các con số minh họa làm dữ liệu đo:
+Build this table **after running real tests** rather than copying illustrative placeholders:
 
-| Trường cần ghi | Ý nghĩa |
+| Field to Record | Significance |
 | --- | --- |
-| Run ID, UTC timestamp | Ghép metrics của cùng lượt |
-| Image digest, JDK build, OS/cgroup version | Tái lập môi trường |
-| CPU quota/period, cpuset | Khả năng CPU được cấp |
-| Memory limit, swap policy | Khả năng memory được cấp |
+| Run ID, UTC timestamp | Correlate metrics from the same trial |
+| Image digest, JDK build, OS/cgroup version | Environment reproducibility |
+| CPU quota/period, cpuset | Granted CPU capability |
+| Memory limit, swap policy | Granted memory capability |
 | `-Xms`, `-Xmx`, GC flags | Heap/collector policy |
-| Workers, tasks, rounds, retainedMiB, churnKiB | Workload không bị thay lẫn |
-| elapsed seconds, tasks/s | Throughput |
-| p50, p95, p99 ms | Phân bố tail latency |
-| CPU usage, delta throttling | CPU saturation/quota pressure |
-| Heap used/committed/max, GC count/pause | GC/memory pressure |
-| Cgroup memory usage/peak/events | Container memory/oom |
-| Exit status, exceptions, checksum | Tính đúng và ổn định |
-| Host load / noisy-neighbor notes | Yếu tố ngoại cảnh |
-| Tổng số lần lặp và độ biến thiên | Mức tin cậy của kết luận |
+| Workers, tasks, rounds, `retainedMiB`, `churnKiB` | Confirm workload parity |
+| Elapsed seconds, tasks/s | Throughput |
+| p50, p95, p99 ms | Latency distribution / tail |
+| CPU usage, throttling delta | CPU saturation / quota pressure |
+| Heap used/committed/max, GC count/pauses | GC / memory pressure |
+| Cgroup memory usage/peak/events | Container memory / OOM |
+| Exit status, exceptions, checksum | Correctness and stability |
+| Host load / noisy-neighbor notes | External interference |
+| Total trials and variance | Confidence level of findings |
 
-Các dòng benchmark in từ `ContainerResourceLab` chỉ bao phủ **một phần bảng**. Các trường Docker/cgroup cần được thu riêng.
+Lines printed by `ContainerResourceLab` cover only **part of this table**. Docker/cgroup metrics must be collected externally.
 
-### 13.3. Phân biệt throughput scaling với speedup lý tưởng
+### 13.3. Throughput Scaling vs. Ideal Speedup
 
-Khi quota tăng 1 lên 2 CPU:
+When quota doubles from 1 to 2 CPUs:
 
 ~~~text
-Speedup quan sát = throughput(2 CPU) / throughput(1 CPU)
+Observed speedup = throughput(2 CPU) / throughput(1 CPU)
 ~~~
 
-Nếu throughput tăng từ 100 lên 160 tasks/s trong một **ví dụ toán học**, speedup = 1,6 lần, không phải 2 lần. Đây là **số minh họa**, không phải benchmark đã chạy.
+If throughput rises from 100 to 160 tasks/s in a **mathematical example**, speedup = 1.6x, not 2.0x. This is an **illustrative number**, not a measured benchmark.
 
-Hiệu năng thường bị giới hạn bởi phần không song song, contention, queue scheduling, cache, memory bandwidth, GC và overhead. Vì vậy scaling không tuyến tính mãi.
+Performance is bounded by serial sections, lock contention, queue scheduling, cache locality, memory bandwidth, GC, and synchronization overhead. Thus scaling rarely stays linear indefinitely.
 
-### 13.4. Khi CPU tăng mà latency không cải thiện
+### 13.4. When More CPU Does Not Improve Latency
 
-Kiểm theo thứ tự:
+Check in order:
 
-1. CPU quota có được áp dụng đúng và đã thực sự bão hòa chưa?
-2. `cpu.stat` có throttling đáng kể trong lượt thử thấp CPU không?
-3. Số runnable worker threads đủ khai thác quota mới không?
-4. Workload CPU-bound hay phần lớn thời gian chờ I/O/lock?
-5. Java heap/GC có tạo stop-the-world pauses không?
-6. Host có đủ CPUs và không bị noisy neighbor không?
-7. Các input và traffic profiles giữa hai lượt có tương đương không?
+1. Was the CPU quota actually applied and saturated previously?
+2. Did `cpu.stat` show substantial throttling in the lower-CPU run?
+3. Are enough runnable worker threads available to utilize the new quota?
+4. Is the workload CPU-bound or mostly blocked on I/O or locks?
+5. Are Java heap/GC pauses creating stop-the-world stalls?
+6. Does the host have free CPUs without noisy neighbors?
+7. Were inputs and traffic profiles identical between runs?
 
-Nếu bottleneck là database hoặc disk I/O, tăng CPU limit có thể gần như không có tác dụng.
+If the bottleneck is a database or disk I/O, raising CPU limits may have virtually zero impact.
 
-### 13.5. Khi memory tăng mà throughput không cải thiện
+### 13.5. When More Memory Does Not Improve Throughput
 
-Đây có thể là kết quả đúng. Nếu heap và workload giữ nguyên, CPU vẫn là bottleneck, memory usage không gần limit, tăng memory cgroup không thay đổi lượng CPU được cấp.
+That can be a completely valid result. When heap and workload stay fixed, CPU remains the bottleneck, and memory usage is well below limit, increasing cgroup memory does not grant more CPU time.
 
-Memory limit quan trọng khi **thiếu headroom**, có kernel reclaim/swap, OOM hoặc khi JVM heap sizing tự điều chỉnh theo container limit. Nếu muốn đo tác dụng của memory limit **riêng nó**, giữ `-Xmx` cố định như vòng B. Nếu muốn đo tác dụng heap sizing tự động, tách sang vòng C.
+Memory limits matter when **headroom runs low**, kernel reclaim/swap or OOM occurs, or automatic heap sizing adjusts to the container limit. To measure memory limit effects **alone**, fix `-Xmx` as in Round B. To evaluate automatic heap sizing, isolate it in Round C.
 
-## 14. Các lỗi benchmark gây kết luận sai
+## 14. Benchmarking Mistakes That Yield Wrong Conclusions
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| So hai phiên bản image/JDK khác nhau | JIT/GC/default flags thay đổi | Pin image digest/JDK build |
-| Đổi cả CPU và memory cùng lúc | Không biết biến nào tạo tác dụng | Thay một biến mỗi vòng |
-| Đổi cả `-Xmx` khi chỉ muốn đo memory limit | Heap/GC trở thành biến nhiễu | Giữ Xmx cố định ở vòng B |
-| Dùng workers tự tăng theo CPU quota | Đã đổi concurrency cùng resource | Giữ workers cố định ở vòng A |
-| Một lượt chạy là đủ | JIT, host contention, GC biến động | Warm-up và chạy nhiều lần |
-| Đo sai thời điểm | Startup/JIT/GC khác nhau | Ghi rõ measurement window |
-| Chỉ in Set/GC/CPU metric cuối | Mất time-series và tail spikes | Thu metrics theo thời gian |
-| Coi availableProcessors là quota thật | Số nguyên heuristic | Đọc cgroup quota/period |
-| Coi CPU shares là hard cap | Chỉ trọng số tương đối | Dùng `--cpus` |
-| Coi heap used là container memory | Native/thread/cache cũng dùng memory | Đọc memory.current/OS |
-| Coi `Xmx=512m` an toàn trong container 512m | Không có headroom | Budget non-heap/native |
-| Coi exit code 137 luôn là Java OOME | SIGKILL có nhiều nguyên nhân | Xem `OOMKilled`/events |
-| Coi OOM kill là “throughput bằng 0” của run hợp lệ | Run đã thất bại | Ghi status FAILED |
-| Coi 100% CPU luôn là 1 physical core | Metrics có mẫu số khác nhau | Đọc Docker CPU % semantics |
-| So `docker stats` memory bằng RSS trực tiếp | Cache/accounting khác nhau | Ghi nguồn/định nghĩa |
-| Chỉ xét average latency | Bỏ tail p95/p99 | Báo cả percentiles/errors |
-| Chỉ xét p95 mà bỏ throughput | Có thể chịu load ít hơn | Đọc đầy đủ throughput/SLO |
-| Dùng batch benchmark thay HTTP load test | Không mô phỏng request arrival | Thử traffic thực |
-| Tăng threads coi như thêm CPU | CPU quota không đổi | Tách concurrency experiment |
-| Cố tình ép OOM trên production | Rủi ro dịch vụ/host | Chạy isolated test |
-| Bật NMT/JFR ở một lượt và tắt lượt khác | Instrumentation overhead khác | Cùng policy đo |
-| Dùng NMT như tổng native RSS | NMT không bao phủ mọi JNI | Kết hợp OS/native tools |
-| Coi `-XX:-UseContainerSupport` là tối ưu | JVM có thể sizing theo host sai | Giữ detection mặc định |
-| Gán trước con số speedup kỳ vọng | Scaling không tuyến tính | Đo thực, báo variance |
-
-## 15. Phân tích GC, JIT và warm-up một cách công bằng
-
-### 15.1. Startup versus steady state
-
-Ứng dụng Java thường có giai đoạn **class loading, interpreter và JIT compilation**. Lượt chạy ngắn có thể dành phần lớn thời gian trong warm-up thay vì steady state.
-
-Chương trình demo có `selftest` và `bench`, nhưng `bench` **không tự chạy warm-up phase riêng**. Để đánh giá sản phẩm, có thể:
-
-- Khởi động ứng dụng và warm up bằng một khối lượng request trước phép đo.
-- Giữ cùng giai đoạn warm-up ở mọi kịch bản.
-- Đo startup latency riêng nếu đó là SLO.
-- Dùng workload real traffic distribution thay vì chỉ một đoạn tính CPU tổng hợp.
-- Với microbenchmark thuần CPU, cân nhắc **JMH** để tránh những lỗi đo JIT, dead-code elimination hoặc constant folding.
-
-### 15.2. JIT/GC dùng cùng CPU budget
-
-Cgroup CPU quota không chỉ dành cho application threads. JIT compiler threads, garbage collector workers và Java runtime cũng tiêu thụ CPU time. Ở quota thấp, chúng có thể bị throttled cùng application threads.
-
-Một GC pause đo theo wall-clock có thể tăng khi CPU budget thấp, nhưng không được suy tất cả GC pause dài đều do throttling. Cần đối chiếu GC logs, CPU utilization, heap pressure và cgroup stats.
-
-### 15.3. Không so GC count như một chỉ số chất lượng duy nhất
-
-Một cấu hình có GC count thấp nhưng pause dài có thể không tốt hơn cấu hình có nhiều collections ngắn. Các collectors khác nhau còn có các loại concurrent/safepoint phases khác nhau.
-
-Khi đánh giá ứng dụng thật, xem:
-
-- Tổng GC time trong window và tỷ lệ so với wall time.
-- Pause time distribution và p95/p99 liên quan requests.
-- Heap after-GC/live set và allocation rate.
-- Throughput thay đổi thế nào theo Xmx.
-- Cgroup memory headroom còn bao nhiêu.
-- Native/mapped/direct memory có tăng không.
+| Comparing two different image/JDK builds | JIT, GC, and default flags change | Pin image digest and JDK build |
+| Changing both CPU and memory together | Cannot tell which variable caused the effect | Change one variable per round |
+| Changing `-Xmx` while testing memory limits | Heap/GC becomes a confounding variable | Hold `-Xmx` fixed in Round B |
+| Scaling worker threads automatically with CPU quota | Changes concurrency alongside resources | Hold workers fixed in Round A |
+| Treating one trial as sufficient | JIT, host contention, and GC fluctuate | Warm up and run multiple trials |
+| Measuring inconsistent windows | Startup, JIT, and GC differ | Define the measurement window clearly |
+| Logging only final Set/GC/CPU stats | Misses time-series behavior and tail spikes | Sample metrics over time |
+| Treating `availableProcessors` as real quota | Integer heuristic | Read cgroup quota/period |
+| Treating CPU shares as a hard cap | Only relative weight under contention | Use `--cpus` |
+| Treating heap used as container memory | Native/thread/cache also consume RAM | Read `memory.current`/OS metrics |
+| Assuming `-Xmx=512m` is safe in a 512m container | Zero non-heap headroom | Budget non-heap/native memory |
+| Assuming exit code 137 always means Java OOME | SIGKILL has multiple causes | Check `OOMKilled`/events |
+| Recording an OOM kill as "0 throughput" in a valid run | The run crashed | Mark status FAILED |
+| Treating 100% CPU as 1 physical core | Metrics use different denominators | Understand Docker CPU % semantics |
+| Equating `docker stats` memory directly with RSS | Cache exclusion/accounting differs | Document metric source and definition |
+| Checking average latency only | Hides p95/p99 tail spikes | Report percentiles and errors |
+| Checking p95 without throughput | Lower load makes p95 look artificially good | Read full throughput and SLOs together |
+| Using a batch benchmark as an HTTP load test | Does not model request arrival rates | Test realistic traffic |
+| Adding threads as if it adds CPU | CPU quota stays unchanged | Separate concurrency experiments |
+| Forcing OOM deliberately in production | Risks service and host outage | Run isolated tests |
+| Enabling NMT/JFR in one arm only | Adds uneven instrumentation overhead | Use identical telemetry policy |
+| Using NMT total as native RSS | NMT misses many JNI allocations | Combine with OS/native tools |
+| Turning off `-XX:-UseContainerSupport` as a tweak | JVM may size from host instead of container | Keep default container detection |
+| Pre-assigning expected speedup numbers | Scaling is non-linear | Measure empirically and report variance |
+
+## 15. Fair Analysis of GC, JIT, and Warm-Up
+
+### 15.1. Startup Versus Steady State
+
+Java applications pass through **class loading, interpretation, and JIT compilation**. Short runs may spend most of their time warming up rather than in steady state.
+
+The demo program includes `selftest` and `bench`, yet `bench` **does not execute a separate warm-up phase on its own**. For production evaluations:
+
+- Start the app and warm it up with representative requests before recording metrics.
+- Apply identical warm-up across all test configurations.
+- Measure startup latency separately if startup is an SLO.
+- Use realistic traffic distributions rather than synthetic CPU loops alone.
+- For pure CPU microbenchmarks, consider **JMH** to avoid JIT timing, dead-code elimination, and constant-folding pitfalls.
+
+### 15.2. JIT and GC Share the Same CPU Budget
+
+Cgroup CPU quota is not reserved exclusively for application threads. JIT compiler threads, GC workers, and the Java runtime consume CPU time too. Under low quotas, they can be throttled alongside application threads.
+
+A GC pause measured in wall-clock time may lengthen under tight CPU quotas, though not every long pause is caused by throttling. Correlate GC logs, CPU utilization, heap pressure, and cgroup stats.
+
+### 15.3. Do Not Use GC Count as a Single Quality Score
+
+A setup with fewer GCs yet long pauses can be worse than one with more frequent short collections. Different collectors also perform different concurrent and safepoint phases.
+
+When evaluating real apps, examine:
+
+- Total GC time in the window and ratio to wall time.
+- Pause duration distribution and request-level p95/p99.
+- Post-GC live set and allocation rate.
+- Throughput sensitivity to `-Xmx`.
+- Remaining cgroup memory headroom.
+- Whether native/mapped/direct memory trends upward.
 
-Không dùng `System.gc()` trong benchmark để “chuẩn hóa” trạng thái rồi kết luận điều đó phản ánh production.
+Never call `System.gc()` inside benchmarks to "normalize" state and claim it mirrors production.
 
-## 16. Phương pháp chọn cấu hình cuối cùng
+## 16. Choosing the Final Configuration
 
-### 16.1. Chọn theo SLO, không theo quota lớn nhất
+### 16.1. Choose by SLO, Not Maximum Quota
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Đặt SLO rõ, ví dụ throughput tối thiểu, p95 latency, error rate, không OOM.
-2. Xác định workload peak và workload trung bình.
-3. Đo ứng dụng ở vài cấu hình CPU và memory có kiểm soát.
-4. Loại kịch bản không hoàn thành hoặc OOM.
-5. Loại kịch bản có p95/p99 vượt SLO.
-6. Kiểm headroom memory, CPU throttling và GC biến động qua nhiều lượt.
-7. Trong những cấu hình đạt yêu cầu, chọn phương án có chi phí hợp lý và mức an toàn đủ.
-8. Kiểm lại bằng integration/load test trên môi trường gần production.
-9. Lưu cấu hình JVM/container cùng số đo và ngày kiểm thử.
-10. Khi thay JDK/GC/heap/traffic, chạy lại benchmark thay vì dùng kết luận cũ.
+1. Define clear SLOs: minimum throughput, p95 latency, error rate, and zero OOMs.
+2. Characterize both peak and average workloads.
+3. Measure across several controlled CPU and memory configurations.
+4. Disqualify configurations that fail or OOM.
+5. Disqualify configurations whose p95/p99 violate SLOs.
+6. Verify memory headroom, CPU throttling, and GC variance across multiple trials.
+7. Among qualifying options, select one balancing reasonable cost with an adequate safety margin.
+8. Validate with integration/load tests in a production-like environment.
+9. Archive the JVM/container config alongside benchmark measurements and date.
+10. Re-benchmark whenever JDK, GC, heap, or traffic changes instead of reusing stale assumptions.
 
-### 16.2. Kịch bản lựa chọn theo nguyên nhân
+### 16.2. Choosing by Bottleneck Type
 
-**Ứng dụng CPU-bound:**
-- CPU throttling tăng cùng lúc throughput giảm.
-- Có thể tăng CPU quota, tối ưu CPU work hoặc giảm contention.
-- Tăng memory limit riêng thường không giải quyết nếu bộ nhớ đã đủ.
+**CPU-bound application:**
+- CPU throttling climbs alongside dropping throughput.
+- Raise CPU quota, optimize CPU work, or reduce lock contention.
+- Raising container memory alone rarely helps if memory is already ample.
 
-**Ứng dụng memory/GC-bound:**
-- Heap sát max, allocation rate cao, GC time/pause tăng.
-- Cân nhắc giảm allocations, điều chỉnh heap và headroom; kiểm cgroup OOM.
-- Tăng Xmx mà không tăng container memory có thể làm OOM kill dễ hơn.
+**Memory/GC-bound application:**
+- Heap hugs max, allocation rate is high, and GC time/pauses climb.
+- Reduce allocations, tune heap and non-heap headroom, and watch cgroup OOMs.
+- Raising `-Xmx` without raising container memory increases OOM kill risk.
 
-**Ứng dụng I/O-bound:**
-- CPU không cao, threads thường chờ network/database.
-- Tăng CPU có thể ít tác dụng; cần tối ưu I/O, connection pooling, downstream latency và concurrency limits.
+**I/O-bound application:**
+- CPU remains modest while threads wait on network or databases.
+- Adding CPU helps little; optimize I/O, connection pooling, downstream latency, and concurrency limits.
 
-**Ứng dụng có memory leak:**
-- Heap after-GC hoặc RSS/cgroup memory tăng liên tục theo thời gian.
-- Chỉ tăng memory limit thường trì hoãn sự cố; phải tìm retention/native leak và sửa nguyên nhân.
+**Application with a memory leak:**
+- Post-GC live heap or RSS/cgroup memory climbs steadily over time.
+- Raising memory limits merely delays failure; locate retention/native leaks and fix the root cause.
 
-### 16.3. Cost-efficiency và safety margin
+### 16.3. Cost Efficiency and Safety Margin
 
-Thử nghiệm trên một máy nhẹ tải có thể không phản ánh workload co-located trên Kubernetes. Nếu chọn cấu hình chỉ vừa chạm SLO trong lab, một đợt noisy-neighbor load hoặc traffic spike có thể khiến production vi phạm SLO.
+Testing on an idle machine may not mirror co-located Kubernetes nodes. Choosing a configuration that barely scrapes past SLOs in a lab leaves zero margin against noisy neighbors or traffic spikes in production.
 
-Đặt safety headroom dựa trên biến động đo được, không dùng một tỉ lệ tuyệt đối cho mọi ứng dụng. Capacity planning phải cân nhắc vertical scaling, horizontal scaling, load shedding và autoscaling policy theo yêu cầu dịch vụ.
+Size safety headroom from observed variance rather than a universal fixed percentage. Capacity planning should consider vertical scaling, horizontal scaling, load shedding, and autoscaling policies tailored to service requirements.
 
-## 17. Checklist thực hiện và câu hỏi tự kiểm tra
+## 17. Execution Checklists and Self-Check Questions
 
-### Checklist về công cụ và tính hợp lệ
+### Tooling and Validity Checklist
 
-- [ ] Đã biết đúng JDK build, Docker/OS/cgroup version?
-- [ ] `javac --release 17` và chương trình selftest đã chạy thành công?
-- [ ] Image runtime là JDK 17+ và class-file target phù hợp?
-- [ ] Đã xác minh Docker CPU/memory limits thật, không chỉ đọc flag?
-- [ ] Có nhớ CPU quota khác cpuset và CPU shares?
-- [ ] Có nhớ Java heap max khác container memory limit?
-- [ ] Không dựa vào một số `availableProcessors` để suy CPU-equivalent quota?
-- [ ] Đã kiểm swap policy và host đủ tài nguyên?
-- [ ] Ghi rõ benchmark batch latency bao gồm queue waiting?
-- [ ] Không đánh tráo batch benchmark thành HTTP/service SLO thực?
+- [ ] Verified exact JDK build, Docker/OS/cgroup version?
+- [ ] `javac --release 17` and `selftest` ran cleanly?
+- [ ] Runtime image is JDK 17+ matching the class-file target?
+- [ ] Verified real Docker CPU/memory limits rather than reading flags blindly?
+- [ ] Remembered CPU quota differs from `cpuset` and CPU shares?
+- [ ] Remembered Java max heap differs from container memory limit?
+- [ ] Did not infer fractional CPU quota directly from `availableProcessors`?
+- [ ] Checked swap policy and confirmed host resource headroom?
+- [ ] Noted that batch benchmark latency includes queue wait time?
+- [ ] Did not substitute a batch benchmark for real HTTP/service SLO testing?
 
-### Checklist về thiết kế phép thử
+### Experiment Design Checklist
 
-- [ ] Có mục tiêu throughput, latency, error rate, memory headroom?
-- [ ] Đổi riêng CPU hoặc memory ở từng vòng đầu?
-- [ ] Giữ workload, workers, JDK, heap flags ổn định khi so CPU?
-- [ ] Giữ CPU, workload và Xmx ổn định khi so memory limit?
-- [ ] Có vòng riêng khi thử heap policy/GC?
-- [ ] Có warm-up và nhiều lượt đo?
-- [ ] Có ghi image digest, timestamps và host conditions?
-- [ ] Có phân biệt run thành công với OOM/failure?
-- [ ] Có throughput, p50/p95/p99 và variance?
-- [ ] Có time-series CPU throttling và memory events trong đúng window?
+- [ ] Defined target throughput, latency, error rate, and memory headroom?
+- [ ] Varied CPU or memory individually in early rounds?
+- [ ] Held workload, workers, JDK, and heap flags fixed when testing CPU?
+- [ ] Held CPU, workload, and `-Xmx` fixed when testing container memory?
+- [ ] Used a separate round when testing heap policy/GC?
+- [ ] Included warm-up and multiple measured trials?
+- [ ] Recorded image digest, timestamps, and host conditions?
+- [ ] Separated successful runs from OOM/crashed runs?
+- [ ] Reported throughput, p50/p95/p99, and variance?
+- [ ] Collected time-series CPU throttling and memory events over the matching window?
 
-### Checklist về kết luận
+### Conclusion Checklist
 
-- [ ] Không coi throughput tăng là đủ khi p99/error rate tệ hơn?
-- [ ] Không bảo đảm scaling tuyến tính theo số CPU?
-- [ ] Không kết luận memory limit thấp là bottleneck nếu chưa chạm memory pressure?
-- [ ] Đã phân biệt Java OOME và kernel OOM kill?
-- [ ] Có xét GC/JIT/native memory/swap và downstream dependencies?
-- [ ] Có chọn cấu hình đáp ứng SLO với headroom hợp lý?
-- [ ] Có kế hoạch benchmark lại khi đổi JDK, dependencies hoặc traffic?
+- [ ] Did not treat higher throughput as sufficient when p99/errors worsened?
+- [ ] Did not promise linear scaling with CPU count?
+- [ ] Did not blame a low memory limit if memory pressure was never reached?
+- [ ] Distinguished Java OOME from kernel OOM kill?
+- [ ] Accounted for GC, JIT, native memory, swap, and downstream dependencies?
+- [ ] Chose a config meeting SLOs with sensible headroom?
+- [ ] Planned re-benchmarking when JDK, dependencies, or traffic change?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1.** Docker `--cpus=1.5` có nghĩa container sở hữu 1,5 core vật lý không?
+**1.** Does Docker `--cpus=1.5` mean the container owns 1.5 physical cores?
 
-**Đáp án:** Không. Nó cấu hình CPU bandwidth quota tương đương 1,5 CPU time.
+**Answer:** No. It configures a CPU bandwidth quota equivalent to 1.5 CPUs of CPU time.
 
-**2.** Vì sao `availableProcessors()` có thể là 2 khi quota 1,5?
+**2.** Why can `availableProcessors()` return 2 when the quota is 1.5?
 
-**Đáp án:** API trả số nguyên mà JVM dùng cho ergonomics; nó không phải giá trị quota dạng phân số và còn phụ thuộc phiên bản JVM/config.
+**Answer:** The API returns an integer used by the JVM for ergonomics; it cannot represent a fractional quota and depends on JVM/config specifics.
 
-**3.** CPU shares có phải CPU hard cap không?
+**3.** Are CPU shares a hard CPU cap?
 
-**Đáp án:** Không. Đây là trọng số tương đối khi có contention.
+**Answer:** No. They represent relative scheduling weight under contention.
 
-**4.** Container memory 512m, `-Xmx256m` có bảo đảm không OOM không?
+**4.** Does a 512m container with `-Xmx256m` guarantee zero OOMs?
 
-**Đáp án:** Không. Native/GC/metaspace/stacks/direct/file cache và memory cgroup charges khác vẫn tiêu thụ tài nguyên.
+**Answer:** No. Native memory, GC metadata, metaspace, thread stacks, direct buffers, file cache, and other cgroup charges still consume RAM.
 
-**5.** Khi chỉ muốn đo tác dụng memory limit, có nên đổi `-Xmx` cùng lúc không?
+**5.** When isolating container memory-limit impact, should you also change `-Xmx`?
 
-**Đáp án:** Không. Hãy giữ Xmx cố định trong vòng thử đó để tách biến.
+**Answer:** No. Hold `-Xmx` constant in that round to isolate the memory-limit variable.
 
-**6.** Khi chỉ muốn đo tác dụng CPU quota, có nên đổi workers từ 1 lên 8 theo từng quota không?
+**6.** When isolating CPU quota impact, should you scale workers from 1 to 8 along with quota?
 
-**Đáp án:** Không trong vòng thử CPU riêng. Có thể làm vòng khác để đánh giá interaction với concurrency.
+**Answer:** No in the CPU-only round. Use a separate round to study interactions with concurrency.
 
-**7.** Tăng container memory limit từ 256 lên 1 GiB có chắc tăng throughput không?
+**7.** Will raising container memory from 256 MiB to 1 GiB always raise throughput?
 
-**Đáp án:** Không nếu ứng dụng không chạm memory pressure và CPU/heap/workload không đổi.
+**Answer:** No, not if the app faces no memory pressure and CPU/heap/workload stay unchanged.
 
-**8.** Throttling ratio 60% theo `nr_throttled/nr_periods` có nghĩa mất 60% request time không?
+**8.** Does a 60% throttling ratio from `nr_throttled/nr_periods` mean 60% of request time was lost?
 
-**Đáp án:** Không. Nó là tỷ lệ chu kỳ có throttling; cần đối chiếu throttled duration, CPU usage và latency.
+**Answer:** No. It is the fraction of periods that experienced throttling; examine `throttled_usec`, CPU usage, and latency together.
 
-**9.** `MemoryMXBean.getHeapMemoryUsage()` có cho total container memory không?
+**9.** Does `MemoryMXBean.getHeapMemoryUsage()` report total container memory?
 
-**Đáp án:** Không. Nó nói về heap JVM, không bao phủ toàn bộ cgroup charges.
+**Answer:** No. It reports JVM heap only, excluding non-heap and broader cgroup charges.
 
-**10.** `OOMKilled` khác `OutOfMemoryError: Java heap space` ra sao?
+**10.** How does `OOMKilled` differ from `OutOfMemoryError: Java heap space`?
 
-**Đáp án:** Một bên là kernel/container termination, bên kia là lỗi cấp phát heap do JVM phát hiện; có thể xảy ra độc lập.
+**Answer:** One is kernel/container termination; the other is a JVM-detected heap allocation failure; either can occur without the other.
 
-**11.** Vì sao cần pin image digest/JDK build?
+**11.** Why pin image digests and JDK builds?
 
-**Đáp án:** JDK updates có thể thay GC/JIT/ergonomics và image tags có thể trỏ build khác qua thời gian.
+**Answer:** JDK updates alter GC/JIT/ergonomics, and mutable image tags can point to different builds over time.
 
-**12.** Vì sao chương trình bench không cho stdout số liệu cố định?
+**12.** Why doesn't `bench` print fixed deterministic metrics?
 
-**Đáp án:** Elapsed time, latency, GC và CPU available tùy host, kernel, JDK và scheduler; chỉ `selftest` có stdout xác định.
+**Answer:** Elapsed time, latency, GC, and visible CPUs depend on host, kernel, JDK, and scheduler; only `selftest` is deterministic.
 
-**13.** Nếu p95 cải thiện nhưng p99 xấu đi, có thể tuyên bố cấu hình mới tốt hơn không?
+**13.** If p95 improves while p99 gets worse, can you declare the new config better?
 
-**Đáp án:** Chưa. Phải so với SLO, error rate, throughput và biến động theo nhiều lượt.
+**Answer:** Not yet. Compare against SLOs, error rate, throughput, and multi-trial variance.
 
-**14.** Nếu container hết swap nhưng heap chưa đầy, có thể OOM kill không?
+**14.** If a container runs out of swap while the Java heap still has space, can an OOM kill happen?
 
-**Đáp án:** Có. Tổng memory cgroup còn gồm nonheap/native và nhiều loại memory khác.
+**Answer:** Yes. Cgroup total memory also tracks non-heap/native allocations and other charges.
 
-**15.** Khi CPU tăng mà throughput giữ nguyên, nên xem gì?
+**15.** When raising CPU leaves throughput flat, what should you inspect?
 
-**Đáp án:** CPU usage/throttling, workers, lock/I/O, GC, host contention và workload thực.
+**Answer:** CPU usage/throttling, worker count, locks/I/O, GC, host contention, and real workload characteristics.
 
-**16.** Cách chọn cấu hình cuối cùng?
+**16.** How should you pick the final configuration?
 
-**Đáp án:** Chọn cấu hình nhỏ/hợp lý về chi phí trong số những cấu hình hoàn thành đầy đủ workload, đạt throughput/latency/error SLO và có headroom an toàn.
+**Answer:** Pick the smallest cost-effective option among candidates that complete the full workload, meet throughput/latency/error SLOs, and maintain safe headroom.
 
-## 18. Nguồn chính thức và tài liệu hiện còn áp dụng
+## 18. Current Official Sources and Documentation
 
-- [Oracle JDK 10 Release Notes — Docker container improvements](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): bối cảnh container awareness của HotSpot từ Java 10.
-- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `UseContainerSupport`, `ActiveProcessorCount`, `MaxRAMPercentage`, `-XshowSettings` và JVM options hiện đại.
-- [Oracle Java SE 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): cú pháp các flags dùng với ví dụ runnable Java 17.
-- [Oracle Java SE 17 — MemoryMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/nonheap memory usage và management API.
-- [Oracle Java SE 17 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): số collections và thời gian GC khi số liệu được hỗ trợ.
-- [Oracle Java SE 17 — Runtime.availableProcessors()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#availableProcessors()): JVM processor count và khả năng giá trị thay đổi.
-- [Oracle Java SE 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): NMT ở HotSpot, giới hạn với third-party native allocations và `jcmd`.
-- [Docker Engine — Resource Constraints](https://docs.docker.com/engine/containers/resource_constraints/): `--cpus`, quota, shares, cpuset, memory, swap và cách enforcement.
-- [Docker CLI — docker stats](https://docs.docker.com/reference/cli/docker/container/stats/): quan sát CPU/memory và ý nghĩa metric do Docker hiển thị.
-- [Linux Kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `cpu.max`, `cpu.stat`, `memory.max`, `memory.current` và `memory.events`.
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests và limits, CPU throttling, reactive memory OOM.
-- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): trạng thái terminated/restart và cách quan sát Pod.
-- [OpenJDK JDK-8146115 — Improve docker container detection and resource configuration usage](https://bugs.openjdk.org/browse/JDK-8146115): tư liệu thiết kế về nhận diện tài nguyên container của JVM.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR và phân tích runtime.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): công cụ benchmark chuẩn khi nghiên cứu phép tính vi mô/JIT.
+- [Oracle JDK 10 Release Notes — Docker container improvements](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): background on HotSpot container awareness since Java 10.
+- [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `UseContainerSupport`, `ActiveProcessorCount`, `MaxRAMPercentage`, `-XshowSettings`, and modern JVM options.
+- [Oracle Java SE 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): flag syntax matching the runnable Java 17 examples.
+- [Oracle Java SE 17 — MemoryMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/non-heap memory usage and management API.
+- [Oracle Java SE 17 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): collection counts and GC time when supported.
+- [Oracle Java SE 17 — Runtime.availableProcessors()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#availableProcessors()): JVM processor count and its ability to change.
+- [Oracle Java SE 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): HotSpot NMT, limitations with third-party native allocations, and `jcmd`.
+- [Docker Engine — Resource Constraints](https://docs.docker.com/engine/containers/resource_constraints/): `--cpus`, quota, shares, cpuset, memory, swap, and enforcement.
+- [Docker CLI — docker stats](https://docs.docker.com/reference/cli/docker/container/stats/): observing CPU/memory and the semantics of Docker-displayed metrics.
+- [Linux Kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `cpu.max`, `cpu.stat`, `memory.max`, `memory.current`, and `memory.events`.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests and limits, CPU throttling, and reactive memory OOM.
+- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): terminated/restart states and Pod inspection.
+- [OpenJDK JDK-8146115 — Improve docker container detection and resource configuration usage](https://bugs.openjdk.org/browse/JDK-8146115): design background for JVM container resource detection.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR and runtime profiling.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): standard benchmarking harness for microbenchmarks/JIT analysis.
 
-**Kết luận:** Muốn **đánh giá ứng dụng Java trong container có nhiều mức CPU và memory**, hãy thiết kế một **ma trận thực nghiệm giữ nguyên từng nhóm biến**, dùng `--cpus` và `--memory` để tạo giới hạn có thể kiểm, giữ `-Xmx`/concurrency/workload cố định trong từng vòng thử, đo throughput, latency, GC, CPU throttling và memory cgroup events. `Runtime.availableProcessors()` không phải CPU quota, `Java heap used` không phải container memory, và memory limit cao hơn không tự đảm bảo hiệu năng tốt hơn. Một cấu hình đáng chọn phải **chạy đúng, không OOM, đạt SLO, có headroom và có chi phí hợp lý qua nhiều lần đo**.
+**Conclusion:** To **evaluate a Java application in containers across varying CPU and memory levels**, design an **experimental matrix holding one variable group steady at a time**, use `--cpus` and `--memory` to enforce inspectable limits, keep `-Xmx`/concurrency/workload fixed within each round, and measure throughput, latency, GC, CPU throttling, and cgroup memory events. `Runtime.availableProcessors()` is not a CPU quota, `Java heap used` is not container memory, and a higher memory limit does not automatically speed up execution. A sound configuration must **run correctly, never OOM, meet SLOs, retain headroom, and stay cost-effective across repeated runs**.

@@ -1,52 +1,52 @@
-# Vòng đời ClassLoader và tránh giữ lớp không còn dùng khi biên dịch trong bộ nhớ
+# ClassLoader Lifecycle and Avoiding Retaining Unused Classes During In-Memory Compilation
 
-## 1. Bối cảnh: vì sao code biên dịch động có thể giữ bộ nhớ lâu?
+## 1. Background: Why Dynamically Compiled Code Can Retain Memory Long-Term
 
-Java Compiler API (`javax.tools.JavaCompiler`) cho phép ứng dụng nhận mã Java dưới dạng chuỗi, biên dịch thành bytecode và lưu đầu ra trong bộ nhớ. Để **sử dụng** bytecode, ứng dụng tạo `ClassLoader` rồi nạp/định nghĩa các class từ mảng byte. Cơ chế này thường có trong rule engine, plugin engine, IDE, template compiler hoặc hệ thống kiểm tra code.
+The Java Compiler API (`javax.tools.JavaCompiler`) allows an application to accept Java code as a string, compile it to bytecode, and store the output in memory. To **use** the bytecode, the application creates a `ClassLoader` and loads/defines the classes from byte arrays. This mechanism is common in rule engines, plugin engines, IDEs, template compilers, and code-checking systems.
 
-Vấn đề nảy sinh khi mã nguồn được cập nhật liên tục: mỗi bản mới tạo các class mới, nhưng phiên bản cũ có thể vẫn sống vì listener, cache, thread, instance, reflection hoặc service registry còn giữ tham chiếu. Sau nhiều lượt biên dịch/nạp phiên bản, **heap và class metadata (metaspace trong HotSpot)** có thể tiếp tục tăng nếu các loader cũ không thể được thu hồi.
+A problem arises when source code is updated repeatedly: each new build creates new classes, yet old versions may stay alive because listeners, caches, threads, instances, reflection metadata, or service registries still hold references. After many compile/load cycles, **heap usage and class metadata (metaspace in HotSpot)** can keep growing if old loaders cannot be reclaimed.
 
-Hai kết luận nền tảng:
+Two foundational conclusions:
 
-- **Ứng dụng điều khiển vòng đời của phiên bản:** chọn lúc tạo, ngừng nhận tác vụ, đóng tài nguyên, bỏ tham chiếu tới loader và instance cũ.
-- **JVM điều khiển class unloading:** khi defining class loader có thể được thu hồi, JVM *có thể* unload các class do nó định nghĩa; **không có thời điểm unload được bảo đảm**.
+- **The application controls the version's lifecycle:** deciding when to create it, stop accepting tasks, close resources, and drop references to old loaders and instances.
+- **The JVM controls class unloading:** once a defining class loader becomes eligible for collection, the JVM *may* unload the classes it defined; **there is no guaranteed unloading time**.
 
-Đừng nhầm “compile xong”, “đã gọi close”, “đã gán biến bằng null” với “class chắc chắn đã unload”. Tất cả giải thích dưới đây tập trung vào Java **17+** và các API còn sử dụng hiện nay.
+Do not confuse "compilation finished," "called close," or "set variable to null" with "the class has definitely been unloaded." All explanations below focus on Java **17+** and APIs in current use.
 
-## 2. Hiểu đúng ba vòng đời khác nhau
+## 2. Understanding Three Distinct Lifecycles
 
-| Đối tượng | Được tạo khi nào? | Khi hết dùng cần làm gì? |
+| Object | When is it created? | What to do when no longer needed? |
 | --- | --- | --- |
-| Source/bytecode `JavaFileObject`, `byte[]`, `JavaFileManager` | Trong mỗi lần `CompilationTask.call()` | Đóng file manager, bỏ buffer/cache không cần thiết |
-| `ClassLoader`, `Class<?>` và object được tạo từ class động | Khi nạp/định nghĩa và gọi class | Ngừng hoạt động phiên bản, đóng resource nghiệp vụ, loại bỏ các **strong references** |
-| Runtime class metadata | JVM tạo khi load/link | JVM tự chọn lúc reclaim/unload khi defining loader đủ điều kiện; không có API phổ thông ép unload từng class |
+| Source/bytecode `JavaFileObject`, `byte[]`, `JavaFileManager` | During each `CompilationTask.call()` | Close the file manager; drop unneeded buffers/caches |
+| `ClassLoader`, `Class<?>`, and objects created from dynamic classes | When loading/defining and invoking classes | Retire the version, close business resources, and clear **strong references** |
+| Runtime class metadata | Created by the JVM during load/link | The JVM decides when to reclaim/unload once the defining loader is eligible; there is no standard API to force unloading individual classes |
 
 ~~~text
 String source
     │ JavaCompiler.getTask(...).call()
     ▼
-byte[] class file (trong MemoryFileManager)
+byte[] class file (in MemoryFileManager)
     │ new MemoryLoader(...).loadClass(...)
     ▼
-Class<?> (gắn với defining ClassLoader)
+Class<?> (bound to defining ClassLoader)
     │ reflection / new instance
     ▼
-object đang phục vụ request
+object serving requests
     │ stop traffic → drain → close/deregister
     ▼
-không còn strong reference giữ version/loader cũ
-    │ điều kiện reachability của JVM
+no remaining strong references holding old version/loader
+    │ JVM reachability conditions
     ▼
-GC có thể reclaim loader; JVM có thể unload class sau đó
+GC can reclaim loader; JVM can unload classes afterward
 ~~~
 
-### Biên dịch ≠ nạp ≠ thực thi
+### Compilation ≠ Loading ≠ Execution
 
-`CompilationTask.call()` chỉ biên dịch và báo thành công/thất bại. Nó không tự tạo ClassLoader ứng dụng, không thay thế class đã nạp và không thực thi các phương thức của class vừa biên dịch. `ClassLoader#defineClass` dùng bytecode để định nghĩa class ở một loader; `ClassLoader#loadClass` thường tìm class đã nạp, **ủy quyền cho parent**, rồi mới gọi `findClass` nếu cần. Tạo một object hoặc invoke method sau đó là một bước riêng.
+`CompilationTask.call()` only compiles and reports success/failure. It does not create an application `ClassLoader`, does not replace already-loaded classes, and does not execute methods of the newly compiled class. `ClassLoader#defineClass` uses bytecode to define a class in a loader; `ClassLoader#loadClass` typically checks whether the class is already loaded, **delegates to the parent**, and only then calls `findClass` if needed. Creating an instance or invoking a method afterward is a separate step.
 
-### Class identity: cùng tên vẫn có thể khác kiểu
+### Class Identity: Same Name Can Still Be Different Types
 
-Trong JVM, runtime class được nhận diện bằng **binary name và defining class loader**. Hai class cùng tên nhưng do hai loader khác nhau tự định nghĩa là **hai kiểu khác nhau**. Chẳng hạn:
+In the JVM, a runtime class is identified by **binary name and defining class loader**. Two classes with the same name defined by two different loaders are **two distinct types**. For example:
 
 ~~~java
 Class<?> oldType = oldLoader.loadClass("demo.Message");
@@ -56,52 +56,52 @@ boolean namesEqual = oldType.getName().equals(newType.getName()); // true
 boolean sameType = oldType == newType;                            // false
 ~~~
 
-Đoạn trên là **mã minh họa**, cần có hai loader thực sự định nghĩa `demo.Message`. Chỉ tạo hai instance `ClassLoader` chưa đủ để kết luận kiểu khác nhau: nếu **parent** đã định nghĩa class đó, parent-first delegation có thể trả **cùng một `Class<?>`** ở cả hai lời gọi.
+The snippet above is **illustrative code**, assuming two loaders actually define `demo.Message`. Simply instantiating two `ClassLoader` objects is not enough to conclude the types differ: if the **parent** already defined that class, parent-first delegation returns **the same `Class<?>`** from both calls.
 
-Để nạp bản v2 với cùng binary name mà không thay đổi lớp đã định nghĩa bởi loader v1, mô hình thường dùng là **loader riêng cho mỗi version**. Một loader thông thường không thể gọi lại `defineClass` với cùng binary name để ghi đè phiên bản đang có; hành vi đó có thể ném `LinkageError`.
+To load version v2 with the same binary name without mutating the class already defined by loader v1, the standard model is **a dedicated loader per version**. A regular loader cannot call `defineClass` again with the same binary name to overwrite an existing version; doing so can throw `LinkageError`.
 
-**Ranh giới API:** Nếu plugin implements một interface chung (ví dụ `Plugin`), hãy đặt interface ở class loader dùng chung do host sở hữu, còn implementation ở child loader riêng. Không để host/plugin vô tình biên dịch và nạp hai bản riêng của chính interface giao tiếp, vì điều đó có thể gây `ClassCastException` và lỗi assignability.
+**API boundary:** If a plugin implements a shared interface (such as `Plugin`), place that interface in a shared host-owned class loader, and place implementations in separate child loaders. Never let host and plugin accidentally compile and load two separate copies of the communication interface itself, as that leads to `ClassCastException` and assignability failures.
 
-## 3. Điều kiện để classloader cũ có thể được thu hồi
+## 3. Conditions for an Old ClassLoader to Be Reclaimed
 
-Java Language Specification `12.7 nêu: một class/interface chỉ có thể được unload khi **defining class loader** của nó có thể được garbage collector thu hồi. Không thể unload riêng tùy ý một class từ một loader vẫn còn reachable.
+Java Language Specification §12.7 states: a class or interface may be unloaded only when its **defining class loader** may be reclaimed by the garbage collector. You cannot arbitrarily unload a single class from a loader that is still reachable.
 
-**Reachability** mới là vấn đề trọng tâm. Dù bạn đã thực hiện `oldLoader = null`, vẫn có thể có đường giữ strong reference:
+**Reachability** is the central issue. Even after executing `oldLoader = null`, strong reference chains may still exist:
 
 ~~~text
-GC root: singleton registry của ứng dụng
+GC root: application singleton registry
     └── Map<String, Object>
-           └── instance plugin v1
+           └── plugin v1 instance
                   └── Class<?> plugin v1
                          └── defining ClassLoader v1
-                                └── các class của v1
+                                └── v1 classes
 ~~~
 
-Ngoài instance, việc giữ `Class<?>`, `Method`, `Constructor`, `MethodHandle` hoặc những đối tượng/metadata liên quan có thể giữ loader. Một giá trị `byte[]` chỉ chứa bytecode **không đồng nghĩa** với một đối tượng `Class<?>` đã nạp; tuy nhiên cache bytecode cũng tiêu thụ heap và cần giới hạn vòng đời.
+Beyond instances, retaining `Class<?>`, `Method`, `Constructor`, `MethodHandle`, or related metadata/objects can keep the loader alive. A `byte[]` holding raw bytecode **is not the same** as a loaded `Class<?>` object; however, bytecode caches also consume heap and need bounded lifetimes.
 
-**Phân biệt ba tình huống:**
+**Distinguish three situations:**
 
-1. Loader cũ vẫn còn phục vụ task hoặc còn trong registry hợp lệ: nó **nên** còn sống.
-2. Loader cũ đã retire nhưng registry/thread/callback vô tình giữ: đây là một **ứng viên memory leak** cần điều tra.
-3. Loader cũ đã unreachable nhưng chưa được GC/unload ngay: không có bằng chứng leak chỉ từ việc collector chưa thu hồi.
+1. The old loader is still serving active tasks or sits in a valid registry: it **should** stay alive.
+2. The old loader has been retired, yet a registry/thread/callback accidentally retains it: this is a **memory leak candidate** to investigate.
+3. The old loader is unreachable, yet GC/unloading has not run yet: merely observing that the collector has not reclaimed it yet is not proof of a leak.
 
-`System.gc()` **không** là cam kết class unloading. Không viết logic sản phẩm phải chờ nó hoàn tất mới được đưa phiên bản mới vào sử dụng. Việc lượng RSS/metaspace không giảm ngay cũng không đủ kết luận leak: JVM có thể giữ vùng bộ nhớ đã cấp phát để tái sử dụng.
+`System.gc()` is **not** a guarantee of class unloading. Do not write production logic that waits for it to finish before activating a new version. Nor is an unreduced RSS or metaspace reading proof of a leak: the JVM can keep allocated memory regions for reuse.
 
-## 4. Các vị trí thường giữ class và loader không còn cần
+## 4. Common Places That Retain Unneeded Classes and Loaders
 
-| Nơi giữ | Vì sao nguy hiểm? | Cách giải phóng |
+| Retention point | Why is it dangerous? | How to release |
 | --- | --- | --- |
-| Static map/singleton trong host | Lưu `Class<?>`, instance, `Method`, factory, lambda, callback của bản cũ | Cache theo version, xóa entry khi retire; không cache vô hạn |
-| In-flight request / callback | Task đang chạy còn giữ object/code v1 trên stack | Dừng nhận việc mới, **drain** việc đang chạy trước khi teardown |
-| Thread và executor do plugin tạo | Thread active chạy code plugin hoặc giữ TCCL trỏ tới loader cũ | Shutdown/cancel/join có giới hạn, kiểm tra task còn hoạt động |
-| Thread context class loader (TCCL) | Thread pool lâu sống giữ loader qua `setContextClassLoader` | Lưu loader trước, **khôi phục trong `finally`** |
-| `ThreadLocal` | Value hoặc đối tượng liên quan còn trên các thread được tái sử dụng | `remove()` trên chính thread đã đặt value |
-| Event bus, scheduler, listener | Registry giữ subscription, lambda hoặc task từ v1 | Hủy đăng ký/cancel đúng ownership |
-| `ServiceLoader` được host cache | Giữ provider instance/loader scope cũ | Giải phóng ServiceLoader/provider cũ, tạo loader mới cho version mới |
-| Logging/MBean/driver/shutdown hook | Registry toàn JVM giữ implementation/callback cũ | Dùng API unregister/deregister thích hợp |
-| File manager, output buffer, diagnostic cache | Giữ `JavaFileObject`, source text, bytecode hoặc tham chiếu class | Đóng `JavaFileManager`, bỏ buffer và collector sau job |
+| Static map/singleton in host | Stores `Class<?>`, instances, `Method`, factories, lambdas, callbacks from old version | Cache by version and remove entries on retirement; never cache unboundedly |
+| In-flight requests / callbacks | Running tasks hold v1 objects/code on the call stack | Stop sending new work, **drain** running work before teardown |
+| Threads and executors spawned by plugin | Active threads run plugin code or hold TCCL pointing to old loader | Bounded shutdown/cancel/join; verify tasks have terminated |
+| Thread context class loader (TCCL) | Long-lived pool threads retain loader via `setContextClassLoader` | Save previous loader and **restore in `finally`** |
+| `ThreadLocal` | Values or related objects linger on reused threads | Call `remove()` on the exact thread that set the value |
+| Event bus, scheduler, listener | Registry keeps subscriptions, lambdas, or tasks from v1 | Unregister/cancel with clear ownership |
+| Host-cached `ServiceLoader` | Retains old provider instances/loader scope | Release old `ServiceLoader`/providers; create a new one per version |
+| Logging/MBean/driver/shutdown hooks | JVM-wide registries hold old implementations/callbacks | Use proper unregister/deregister APIs |
+| File manager, output buffer, diagnostic cache | Retains `JavaFileObject`, source text, bytecode, or class references | Close `JavaFileManager`; discard buffers and collectors after the job |
 
-### Ví dụ TCCL phải có `finally`
+### Example: TCCL Must Have `finally`
 
 ~~~java
 ClassLoader previous = Thread.currentThread().getContextClassLoader();
@@ -113,25 +113,25 @@ try {
 }
 ~~~
 
-Đây là **mã minh họa trong ngữ cảnh đã định nghĩa `pluginLoader` và `runPluginOperation()`**. TCCL là thuộc tính của thread hiện tại; không mặc định executor thread mang TCCL giống thread submit task. Khi dùng thread pool, một TCCL không khôi phục có thể giữ v1 qua rất nhiều request.
+This is **illustrative code in a context where `pluginLoader` and `runPluginOperation()` are already defined**. TCCL is a property of the current thread; do not assume an executor thread has the same TCCL as the submitting thread. In a thread pool, an unrestored TCCL can keep v1 alive across many requests.
 
-Với `ThreadLocal`, dùng `try/finally` để `remove()` ngay trên thread đã ghi. Không dựa vào việc key yếu hoặc garbage collection sẽ lập tức xóa value. Trường hợp callback, listener, task chạy nền và plugin mở socket, chúng phải được đóng/hủy **trước** khi bỏ reference, không chờ GC.
+For `ThreadLocal`, use `try/finally` to call `remove()` on the thread that wrote it. Do not rely on weak keys or garbage collection to clear values immediately. For callbacks, listeners, background tasks, and sockets opened by a plugin, close/cancel them **before** dropping references rather than waiting for GC.
 
-### `ServiceLoader.reload()` không phải class unload
+### `ServiceLoader.reload()` Is Not Class Unloading
 
-`ServiceLoader.reload()` chỉ xóa cache provider của **ServiceLoader hiện tại**; nó không thay đổi class loader/module layer đã chọn, không tự đóng provider cũ và không unload class. Trong hot reload plugin, cần quản lý **ServiceLoader theo phiên bản**, chọn scope mới, ngừng dùng provider cũ và dọn các reference sau khi drain.
+`ServiceLoader.reload()` only clears the provider cache of **that `ServiceLoader` instance**; it does not change the chosen class loader or module layer, does not close old providers, and does not unload classes. During plugin hot reload, manage **`ServiceLoader` per version**, pick a fresh scope, stop using old providers, and drop references after draining.
 
-## 5. Chương trình Java 17+ chạy được: compile và nạp hai phiên bản từ bộ nhớ
+## 5. Runnable Java 17+ Program: Compiling and Loading Two Versions from Memory
 
-Chương trình dưới đây dùng source `String` và lưu `.class` trong một `ByteArrayOutputStream` thông qua `ForwardingJavaFileManager`. Mỗi phiên bản được tải bằng một `MemoryLoader` riêng. Một `WeakReference<ClassLoader>` được dùng để minh họa **quan sát mà không cố giữ loader sống**.
+The program below uses `String` sources and captures `.class` bytes in a `ByteArrayOutputStream` via `ForwardingJavaFileManager`. Each version is loaded with its own `MemoryLoader`. A `WeakReference<ClassLoader>` illustrates **observing without keeping the loader alive**.
 
-Cấu trúc chỉ có một tệp:
+Single-file layout:
 
 ~~~text
 InMemoryLoaderLifecycleDemo.java
 ~~~
 
-**Nội dung đầy đủ của `InMemoryLoaderLifecycleDemo.java`:**
+**Complete contents of `InMemoryLoaderLifecycleDemo.java`:**
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -284,14 +284,14 @@ public final class InMemoryLoaderLifecycleDemo {
 }
 ~~~
 
-Chạy từ thư mục có tệp bằng **JDK 17+ có compiler**:
+Run from the directory containing the file using **JDK 17+ with a compiler**:
 
 ~~~bash
 javac --release 17 InMemoryLoaderLifecycleDemo.java
 java InMemoryLoaderLifecycleDemo
 ~~~
 
-Stdout **chính xác**:
+**Exact** stdout:
 
 ~~~text
 old: v1
@@ -304,108 +304,108 @@ weak monitor installed: true
 unloading guaranteed: false
 ~~~
 
-Mẫu đã được biên dịch và chạy thành công trên OpenJDK 21 với `--release 17`.
+The sample was compiled and run successfully on OpenJDK 21 with `--release 17`.
 
-### Vì sao kết quả như vậy?
+### Why Does This Output Occur?
 
-1. `compile("v1")` và `compile("v2")` dùng hai task và hai file manager riêng. `Source` giả lập `demo/Message.java` trong bộ nhớ; `MemoryFileManager` trả `Bytecode` để javac ghi output vào stream.
-2. `first` và `second` đều có parent là application loader, nhưng parent **không** có `demo.Message` trong ví dụ này. Vì vậy mỗi child định nghĩa một bản riêng qua `findClass`/`defineClass`.
-3. `oldType.getName()` và `newType.getName()` bằng nhau, nhưng `oldType == newType` là `false`. Object v1 cũng không là instance của class v2.
-4. Việc load v2 **không vô hiệu hóa** object v1; v1 vẫn có thể được gọi. Do đó cần quy trình drain và cleanup trước khi retire version cũ.
-5. `demonstrate()` chỉ trả `WeakReference` đến loader v1, không trả instance hoặc `Class<?>` ra caller. Sau khi method kết thúc, nếu không có strong reference nào khác giữ v1, loader **có thể** trở thành eligible for GC. Dòng `weak monitor installed: true` không hề khẳng định GC đã xảy ra.
-6. Demo cố tình **không** gọi `System.gc()`, không đo thời gian unloading và không in kết quả phụ thuộc collector; stdout vì vậy có thể kiểm tra ổn định.
+1. `compile("v1")` and `compile("v2")` use two separate tasks and two separate file managers. `Source` simulates `demo/Message.java` in memory; `MemoryFileManager` returns `Bytecode` so `javac` writes output to the stream.
+2. `first` and `second` both have the application loader as their parent, yet the parent **does not** contain `demo.Message` in this example. Thus each child defines its own copy via `findClass`/`defineClass`.
+3. `oldType.getName()` and `newType.getName()` are equal, yet `oldType == newType` is `false`. A v1 object is not an instance of the v2 class either.
+4. Loading v2 **does not invalidate** v1 objects; v1 can still be called. Hence a drain and cleanup procedure is required before retiring an old version.
+5. `demonstrate()` returns only a `WeakReference` to the v1 loader, returning no instances or `Class<?>` objects to the caller. Once the method exits, if no other strong references hold v1, the loader **can** become eligible for GC. The line `weak monitor installed: true` does not claim GC has occurred.
+6. The demo intentionally **does not** call `System.gc()`, does not measure unloading latency, and prints no collector-dependent outcomes; stdout is therefore deterministically testable.
 
-**Giới hạn demo:** `MemoryFileManager` chỉ hỗ trợ duy nhất output class `demo.Message`. Trong engine thực tế, javac có thể sinh nhiều class (kể cả nested class), khi đó cần lưu output vào `Map<String, Bytecode>` và để loader tìm đúng bytecode theo binary name. Mẫu cũng không cấp sandbox: đừng chạy bytecode từ nguồn không tin cậy trong JVM sản phẩm chỉ vì nó đã biên dịch thành công.
+**Demo limitation:** `MemoryFileManager` supports only the single output class `demo.Message`. In a real engine, `javac` can emit multiple classes (including nested classes), in which case outputs must be stored in `Map<String, Bytecode>` and the loader must look up the right bytecode by binary name. The sample also provides no sandbox: never run bytecode from untrusted sources in a production JVM merely because it compiled cleanly.
 
-## 6. Thay phiên bản an toàn: swap rồi drain, không ép GC
+## 6. Safe Version Swapping: Swap Then Drain, Do Not Force GC
 
-Một quy trình hot reload đúng phải tách **đổi bản đang phục vụ** khỏi **đóng phiên bản cũ**:
+A proper hot-reload workflow must separate **switching the active version** from **shutting down the old version**:
 
 ~~~text
 (1) compile source v2 → bytecode
     ↓
-(2) tạo loader v2 → nạp class → khởi tạo plugin v2 → health-check
+(2) create loader v2 → load classes → initialize plugin v2 → health-check
     ↓
-(3) atomic swap handle hiện hành v1 → v2
-    ├─ request mới dùng v2
-    └─ request đang chạy với v1 được phép hoàn tất
+(3) atomic swap active handle v1 → v2
+    ├─ new requests use v2
+    └─ in-flight requests on v1 are allowed to finish
     ↓
-(4) drain request v1, ngừng scheduler/task/listener phiên bản cũ
+(4) drain v1 requests, stop old version schedulers/tasks/listeners
     ↓
-(5) close resource/plugin, restore TCCL, remove ThreadLocal
+(5) close resources/plugin, restore TCCL, remove ThreadLocals
     ↓
-(6) deregister event bus/MBean/driver, xóa cache & registry v1
+(6) deregister event bus/MBeans/drivers, clear v1 caches & registries
     ↓
-(7) bỏ strong references tới instance, Class, loader v1
+(7) drop strong references to v1 instances, Classes, and loader
     ↓
-(8) JVM có thể GC loader và unload class về sau
+(8) JVM can GC loader and unload classes later
 ~~~
 
-Để chuyển traffic, host có thể giữ một `AtomicReference<PluginHandle>`; mỗi `PluginHandle` quản lý version, loader, instance và tài nguyên của phiên bản. Nhưng **chỉ gán `current = newHandle` là chưa đủ**: task cũ có thể vẫn đang chạy. Cần cơ chế theo dõi in-flight work/refcount, đồng bộ quá trình drain, và tránh đóng loader/resource khi thread khác còn dùng.
+To switch traffic, the host can hold an `AtomicReference<PluginHandle>`; each `PluginHandle` manages a version's loader, instance, and resources. However, **merely setting `current = newHandle` is not enough**: older tasks may still be running. You need in-flight work/refcount tracking, synchronized draining, and safeguards against closing loaders/resources while another thread still uses them.
 
-Một phiên bản cũ có thể tạm thời sống song song với bản mới. Đó là **đúng thiết kế** nếu đang drain. Rò rỉ thực sự là khi version đã ngừng hoạt động nhưng registry/callback vẫn giữ reference vô thời hạn.
+An old version can temporarily coexist alongside a new version. That is **by design** while draining. A real leak happens when a retired version remains pinned indefinitely by a registry or callback reference.
 
-### `URLClassLoader.close()` có phải unload không?
+### Does `URLClassLoader.close()` Unload Classes?
 
-**Không.** `URLClassLoader` là loader dùng cho JAR/directory và có `close()`. Theo API hiện hành, `close()` ngăn loader tiếp tục tìm class/resource mới từ URL của nó và đóng những file/JAR được mở bởi loader (best effort). Những class đã nạp **vẫn dùng được** khi còn tham chiếu; việc đóng URL loader không phải class unloading và không dừng code plugin.
+**No.** `URLClassLoader` is a loader for JARs/directories and has `close()`. Per the current API, `close()` prevents the loader from finding new classes/resources from its URLs and closes files/JARs opened by the loader (best effort). Already-loaded classes **remain usable** while referenced; closing a URL loader is not class unloading and does not stop plugin code.
 
-Nếu dùng `URLClassLoader`, shutdown plugin và drain tác vụ trước khi đóng loader. Javadoc lưu ý kết quả của một thao tác load class diễn ra đồng thời với `close()` là không xác định. Với `MemoryLoader extends ClassLoader` trong demo, **không tồn tại `close()` mặc định**; phải dọn các tài nguyên do ứng dụng và plugin sở hữu, rồi bỏ reference.
+If using `URLClassLoader`, shut down the plugin and drain tasks before closing the loader. The Javadoc notes that the result of a class-loading operation concurrent with `close()` is undefined. For `MemoryLoader extends ClassLoader` in our demo, **there is no built-in `close()`**; you must clean up application- and plugin-owned resources, then drop references.
 
-## 7. Quan sát việc loader cũ còn sống
+## 7. Observing Whether an Old Loader Remains Alive
 
-Có thể tạo một `WeakReference<ClassLoader>` sau khi khởi tạo loader, đặt nó trong hệ thống theo dõi, rồi quan sát sau khi đã xóa strong references:
+You can create a `WeakReference<ClassLoader>` when instantiating the loader, store it in a monitoring structure, and inspect it after clearing strong references:
 
 ~~~java
 WeakReference<ClassLoader> watch = new WeakReference<>(pluginLoader);
 
-// Chỉ khảo sát sau khi đã retire và bỏ các strong references khác.
+// Inspect only after retiring and dropping all other strong references.
 ClassLoader current = watch.get();
 boolean alreadyCleared = current == null;
 current = null;
 ~~~
 
-Đây là **mã ghép trong ngữ cảnh**, không phải test bảo đảm class unload. `WeakReference` **không** giữ loader sống. `get()` có thể trả referent hoặc `null` tùy collector. Nếu trả referent, biến `current` tạm thời là strong reference và không nên giữ lâu.
+This is **contextual integration code**, not a test guaranteeing class unloading. `WeakReference` **does not** keep the loader alive. `get()` may return the referent or `null` depending on the collector. If it returns the referent, the `current` variable temporarily holds a strong reference and must not be retained long.
 
-Phân biệt:
+Distinguish:
 
-- `watch.get() != null` **không nhất thiết là leak**; JVM có thể chưa GC, hoặc một request cũ vẫn hợp lệ.
-- `watch.get() == null` cho thấy weak referent đã bị clear; nó **không** thay thế phép đo class unloading hay đảm bảo toàn bộ tài nguyên nghiệp vụ đã được đóng.
-- `System.gc()` và lời hẹn “loader phải biến mất trong 1 giây” không phải điều kiện kiểm thử portable.
+- `watch.get() != null` **is not necessarily a leak**; the JVM may simply not have run GC yet, or an old request may legitimately still be running.
+- `watch.get() == null` shows the weak referent was cleared; it **does not** replace class unloading measurements or guarantee all business resources were closed.
+- `System.gc()` and assertions like "the loader must disappear within 1 second" are not portable test conditions.
 
-Để theo dõi có hệ thống, có thể dùng `ReferenceQueue<ClassLoader>`, giữ các **WeakReference objects** còn reachable và đếm sự kiện clear/enqueue theo vòng đời. Quan sát thêm số loader/version, heap dump và đường đi từ GC roots, Java Flight Recorder, class unloading logs và metaspace theo **nhiều chu kỳ tải**. Trên HotSpot, `-Xlog:class+unload=info` có thể giúp quan sát sự kiện unload, nhưng là **logging**, không phải ép unload. Chỉ số RSS hoặc metaspace tại một thời điểm không đủ kết luận bị rò rỉ.
+For systematic monitoring, you can use a `ReferenceQueue<ClassLoader>`, keep the **WeakReference objects** reachable, and count clear/enqueue events across lifecycles. Also observe loader/version counts, heap dumps and GC-root paths, Java Flight Recorder, class unloading logs, and metaspace trends over **multiple reload cycles**. On HotSpot, `-Xlog:class+unload=info` helps observe unloading events, though it is **logging**, not forced unloading. A single-point RSS or metaspace reading is insufficient to diagnose a leak.
 
-## 8. Lỗi phổ biến
+## 8. Common Mistakes
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`oldLoader = null` là đủ.” | Object, Class, reflection cache, thread hoặc listener khác vẫn có thể giữ loader |
-| “Compile lại cùng class name là ghi đè v1.” | Runtime class identity gắn với defining loader; cần loader/version mới |
-| “Hai bản `demo.Message` cùng tên chắc chắn cast được.” | Không nếu được định nghĩa bởi loader khác nhau |
-| “`close()` của URLClassLoader unload lớp cũ.” | Nó giải phóng tài nguyên URL/JAR, không unload class đã nạp |
-| “`ServiceLoader.reload()` thay bytecode provider.” | Không; nó chỉ reset cache provider trong scope cũ |
-| “Chạy `System.gc()` là có thể đợi unload ngay.” | Thời điểm GC/unloading không được đảm bảo |
-| “Task v1 vẫn chạy thì chứng tỏ leak.” | Nếu còn in-flight work, việc giữ v1 sống có thể là cần thiết |
-| “TCCL/ThreadLocal không ảnh hưởng unload.” | Thread sống lâu có thể giữ loader, class, object cũ |
-| “Loader mới là sandbox cho code tùy ý.” | ClassLoader không tự giới hạn quyền file/network/process; cần cách ly riêng cho code không tin cậy |
+| "`oldLoader = null` is enough." | Objects, `Class` objects, reflection caches, threads, or other listeners can still retain the loader |
+| "Recompiling the same class name overwrites v1." | Runtime class identity is bound to the defining loader; a new loader/version is required |
+| "Two `demo.Message` types with the same name can definitely be cast." | Not if they were defined by different loaders |
+| "`URLClassLoader.close()` unloads old classes." | It releases URL/JAR resources; it does not unload already-loaded classes |
+| "`ServiceLoader.reload()` replaces provider bytecode." | No; it only resets the provider cache in the old scope |
+| "Running `System.gc()` lets you wait for immediate unloading." | GC and unloading timing are never guaranteed |
+| "A v1 task still running proves a leak." | If in-flight work remains, keeping v1 alive until completion may be required |
+| "TCCL/`ThreadLocal` do not affect unloading." | Long-lived threads can retain old loaders, classes, and objects |
+| "A new loader sandboxes arbitrary code." | `ClassLoader` does not restrict file/network/process permissions; untrusted code needs separate isolation |
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. **Vì sao class cùng tên v1 và v2 có thể là hai kiểu khác nhau?** Vì chúng có thể được hai defining loader khác nhau định nghĩa.
-2. **Việc đặt biến loader về `null` có giúp unload ngay không?** Không. Cần xét toàn bộ đồ thị strong reference và thời điểm GC.
-3. **Có nên đóng phiên bản cũ ngay sau khi atomic swap?** Không nếu còn in-flight tasks; drain trước, rồi mới shutdown và deregister.
-4. **Vì sao phải khôi phục TCCL ở thread pool?** Nếu không, thread dùng lại có thể giữ loader cũ và tìm class/resource theo sai scope.
-5. **Dùng `WeakReference.get() != null` để kết luận memory leak được không?** Không; phải xem phiên bản còn hoạt động không và có reference không cần thiết hay chỉ chưa được GC.
-6. **`URLClassLoader.close()` có đóng thread, socket của plugin không?** Không. Plugin cần contract shutdown/`AutoCloseable` và owner gọi đúng lúc.
-7. **Biên dịch trong memory có tự làm bytecode biến mất khi close file manager không?** Không; nếu host/loader còn giữ bytecode hoặc `Class<?>`, chúng vẫn sống theo reachability của riêng chúng.
+1. **Why can v1 and v2 classes with the same name be two different types?** Because they can be defined by two different defining class loaders.
+2. **Does setting the loader variable to `null` cause immediate unloading?** No. You must consider the entire strong-reference graph and GC timing.
+3. **Should the old version be closed immediately after an atomic swap?** Not if in-flight tasks remain; drain first, then shut down and deregister.
+4. **Why must TCCL be restored in thread pools?** Otherwise, reused threads retain the old loader and look up classes/resources in the wrong scope.
+5. **Can `WeakReference.get() != null` alone prove a memory leak?** No; check whether the version is still active or held by unnecessary references versus simply not yet collected by GC.
+6. **Does `URLClassLoader.close()` close threads or sockets created by a plugin?** No. Plugins need a shutdown/`AutoCloseable` contract called by the owner at the right time.
+7. **Does compiling in memory automatically make bytecode vanish when closing the file manager?** No; if the host or loader retains bytecode or `Class<?>` objects, they stay alive according to their own reachability.
 
-## 10. Nguồn chính thức còn áp dụng
+## 10. Current Official Sources
 
-- [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): định nghĩa class, parent delegation và defining loader.
-- [Java Language Specification SE 25 — `12.7 Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.7): điều kiện để class có thể unload.
-- [Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): biên dịch bằng `CompilationTask`.
-- [Java SE 25 — JavaFileManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaFileManager.html) và [ForwardingJavaFileManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): quản lý và đóng output compiler.
-- [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): giới hạn thực tế của `close()`.
-- [Java SE 25 — WeakReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): theo dõi mà không giữ referent sống.
-- [Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): cache provider và `reload()`.
+- [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): class definition, parent delegation, and defining loaders.
+- [Java Language Specification SE 25 — 12.7 Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.7): conditions under which classes can unload.
+- [Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): compiling via `CompilationTask`.
+- [Java SE 25 — JavaFileManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaFileManager.html) and [ForwardingJavaFileManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): managing and closing compiler outputs.
+- [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): practical limits of `close()`.
+- [Java SE 25 — WeakReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html): observing without keeping the referent alive.
+- [Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): provider caching and `reload()`.
 
-**Kết luận:** Biên dịch tạo bytecode, loader tạo danh tính class, ứng dụng quản lý lifecycle của version, và JVM quyết định lúc GC/unload. Muốn tránh giữ lớp không còn dùng, hãy giải phóng **mọi reference/callback/resource** theo ownership và đo xu hướng qua nhiều vòng thay phiên bản, thay vì dựa vào `System.gc()`.
+**Conclusion:** Compilation produces bytecode, loaders establish class identity, the application manages version lifecycles, and the JVM decides when to GC and unload. To avoid retaining unused classes, release **all references, callbacks, and resources** according to ownership and measure trends across multiple version cycles instead of relying on `System.gc()`.

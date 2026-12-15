@@ -1,32 +1,32 @@
-# Đọc bằng `get` và xử lý khi chưa có ràng buộc
+# Reading with `get` and Handling Unbound States
 
-`ScopedValue<T>` cho phép truyền một giá trị qua các lời gọi phương thức trong cùng dynamic scope mà không phải thêm tham số vào mọi phương thức trung gian. Khi mã cần đọc giá trị, nó gọi `get()`. Nếu key chưa được bind trong thread hiện tại, `get()` ném `NoSuchElementException`; phương thức không tự trả về `null` hay một giá trị mặc định.
+`ScopedValue<T>` enables passing a value across method calls within the same dynamic scope without adding parameters to every intermediate method. When code needs to read the value, it calls `get()`. If the key is not bound in the current thread, `get()` throws `NoSuchElementException`; the method does not automatically return `null` or a default value.
 
-Scoped Values được preview lần thứ ba trong Java 23 theo JEP 481 và được hoàn tất trong Java 25 theo JEP 506. Vì vậy, hướng dẫn hiện hành nên dùng API ổn định từ JDK 25 trở lên, không dùng cú pháp preview cũ hoặc bật `--enable-preview` cho tính năng này.
+Scoped Values had their third preview in Java 23 under JEP 481 and were finalized in Java 25 under JEP 506. Therefore, current guidance should use the stable API from JDK 25 onward, without old preview syntax or enabling `--enable-preview` for this feature.
 
-## 1. Một ScopedValue có thể đang được bind hoặc chưa được bind
+## 1. A ScopedValue can be bound or unbound
 
-Tạo một key bằng `ScopedValue.newInstance()` sẽ tạo ra một `ScopedValue` ban đầu chưa được bind. Việc bind được thiết lập trong một phạm vi thực thi bằng `ScopedValue.where(key, value).run(...)` hoặc `.call(...)`:
+Creating a key with `ScopedValue.newInstance()` produces a `ScopedValue` that is initially unbound. Binding is established within an execution scope via `ScopedValue.where(key, value).run(...)` or `.call(...)`:
 
 ```java
 private static final ScopedValue<String> REQUEST_ID =
         ScopedValue.newInstance();
 
 ScopedValue.where(REQUEST_ID, "req-42").run(() -> {
-    // REQUEST_ID được bind trong phần thực thi này.
+    // REQUEST_ID is bound during this execution.
     System.out.println(REQUEST_ID.get());
 });
 
-// Phạm vi run đã kết thúc, REQUEST_ID lại chưa được bind.
+// The run scope has ended, so REQUEST_ID is unbound again.
 ```
 
-Binding có hiệu lực trên thread đang thực thi phần thân `run` hoặc `call`. Các phương thức được gọi trực tiếp hoặc gián tiếp trong phạm vi đó có thể đọc cùng giá trị nếu chúng truy cập được key. Khi phần thân hoàn tất bình thường hoặc ném exception, binding kết thúc và giá trị trước đó được khôi phục; nếu không có binding bên ngoài thì key trở về trạng thái chưa bind.
+The binding is effective on the thread executing the body of `run` or `call`. Methods called directly or indirectly within that scope can read the same value if they can access the key. When the body completes normally or throws an exception, the binding ends and the previous value is restored; if there was no outer binding, the key returns to the unbound state.
 
-Trạng thái này là theo từng thread. `isBound()` trả lời câu hỏi key có đang được bind trên thread hiện tại hay không, không phải key đã từng được bind ở đâu đó trong ứng dụng.
+This state is per thread. `isBound()` answers whether the key is currently bound on the current thread, not whether the key has ever been bound somewhere in the application.
 
-## 2. `get()` khi chưa được bind sẽ ném `NoSuchElementException`
+## 2. `get()` when unbound throws `NoSuchElementException`
 
-`get()` là lựa chọn phù hợp khi hợp đồng của phương thức đảm bảo rằng caller luôn gọi nó trong một scope đã bind key. Nếu điều kiện đó không được đáp ứng, API ném `java.util.NoSuchElementException`:
+`get()` is the right choice when a method's contract guarantees that callers always invoke it inside a scope where the key is bound. If that condition is not met, the API throws `java.util.NoSuchElementException`:
 
 ```java
 import java.util.NoSuchElementException;
@@ -42,48 +42,48 @@ public static void main(String[] args) {
     try {
         printUser();
     } catch (NoSuchElementException exception) {
-        System.out.println("USER chưa được bind");
+        System.out.println("USER is not bound");
     }
 
     ScopedValue.where(USER, "linh").run(() -> System.out.println(USER.get()));
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-USER chưa được bind
+USER is not bound
 linh
 ```
 
-Không nên gọi `get()` rồi bắt `NoSuchElementException` ở mọi nơi chỉ để chọn giá trị mặc định. Nếu việc không có binding là một tình huống bình thường, dùng `orElse()` hoặc kiểm tra `isBound()` để diễn đạt ý định rõ hơn. Chỉ bắt exception tại ranh giới cần chuyển lỗi thành phản hồi hoặc thông báo phù hợp.
+Avoid calling `get()` and catching `NoSuchElementException` everywhere merely to select a default value. If the absence of a binding is a normal situation, use `orElse()` or check `isBound()` to express the intent more clearly. Only catch exceptions at boundaries where errors need to be translated into appropriate responses or messages.
 
-## 3. Chọn cách đọc theo hợp đồng của phương thức
+## 3. Choosing a read strategy based on the method contract
 
-`ScopedValue` cung cấp ba cách xử lý phổ biến khi key có thể chưa được bind:
+`ScopedValue` provides three common ways to handle cases where a key might not be bound:
 
-| API | Khi key đã bind | Khi key chưa bind | Dùng khi |
+| API | When key is bound | When key is unbound | Use when |
 | --- | --- | --- | --- |
-| `get()` | Trả về giá trị đã bind | Ném `NoSuchElementException` | Binding là điều kiện bắt buộc và caller bảo đảm điều kiện đó |
-| `isBound()` | Trả về `true` | Trả về `false` | Cần rẽ nhánh theo sự hiện diện của binding |
-| `orElse(other)` | Trả về giá trị đã bind | Trả về `other` | Có giá trị thay thế hợp lệ |
-| `orElseThrow(supplier)` | Trả về giá trị đã bind | Ném exception do supplier tạo ra | Binding là bắt buộc và cần exception theo hợp đồng ứng dụng |
+| `get()` | Returns the bound value | Throws `NoSuchElementException` | A binding is mandatory and callers guarantee that condition |
+| `isBound()` | Returns `true` | Returns `false` | Branching based on the presence of a binding is needed |
+| `orElse(other)` | Returns the bound value | Returns `other` | A valid replacement value exists |
+| `orElseThrow(supplier)` | Returns the bound value | Throws the exception created by the supplier | A binding is required and an application-contract exception is needed |
 
-### Dùng `isBound()` khi cần hai nhánh xử lý
+### Using `isBound()` when two branches are needed
 
 ```java
 static void logRequestContext() {
     if (REQUEST_ID.isBound()) {
         System.out.println("Request: " + REQUEST_ID.get());
     } else {
-        System.out.println("Không có request context");
+        System.out.println("No request context");
     }
 }
 ```
 
-Đọc `get()` bên trong nhánh `isBound()` giúp thể hiện rằng giá trị chỉ được truy cập khi đã có binding. Tránh viết điều kiện `REQUEST_ID.get() != null` để kiểm tra trạng thái: một binding có thể chứa `null`, nên kiểm tra `null` không tương đương với kiểm tra có binding.
+Reading `get()` inside the `isBound()` branch shows that the value is only accessed when a binding is present. Avoid writing `REQUEST_ID.get() != null` to check state: a binding can hold `null`, so checking for `null` is not equivalent to checking whether a binding exists.
 
-### Dùng `orElse()` khi có fallback
+### Using `orElse()` when a fallback exists
 
 ```java
 static String currentRequestId() {
@@ -91,11 +91,11 @@ static String currentRequestId() {
 }
 ```
 
-Nếu `REQUEST_ID` chưa được bind trên thread hiện tại, phương thức trả về `"background-task"`. Nếu key đã bind, phương thức trả về giá trị đã bind. `orElse()` không tạo binding mới và không làm cho key trở thành bound sau khi gọi.
+If `REQUEST_ID` is not bound on the current thread, the method returns `"background-task"`. If the key is bound, the method returns the bound value. `orElse()` does not create a new binding and does not make the key bound after the call.
 
-Chọn fallback có ý nghĩa với nghiệp vụ. Ví dụ, có thể dùng nhãn `"anonymous"` cho tác vụ không gắn người dùng, nhưng không nên tự đặt một user ID giả nếu các bước sau dùng ID đó cho phân quyền hoặc ghi nhận kiểm toán.
+Choose a fallback that makes business sense. For example, a label like `"anonymous"` can be used for tasks without a user, but you should not fabricate a fake user ID if later steps use that ID for authorization or audit logging.
 
-### Dùng `orElseThrow()` khi thiếu binding là lỗi nghiệp vụ
+### Using `orElseThrow()` when a missing binding is a business error
 
 ```java
 static String requiredRequestId() {
@@ -104,13 +104,13 @@ static String requiredRequestId() {
 }
 ```
 
-`orElseThrow()` trả về giá trị khi key đã bind. Khi chưa bind, supplier được gọi để tạo exception cần ném. Cách này cho phép phương thức phát ra loại exception phù hợp với hợp đồng của nó, thay vì để `NoSuchElementException` từ `get()` trở thành lỗi mặc định ở sâu bên trong.
+`orElseThrow()` returns the value when the key is bound. When unbound, the supplier is invoked to create the exception to throw. This lets the method emit an exception type matching its contract rather than letting `NoSuchElementException` from `get()` surface as a default low-level error.
 
-Supplier chỉ được gọi khi key chưa bind, vì vậy việc tạo exception không diễn ra ở nhánh thành công. Không truyền `null` làm supplier.
+The supplier is invoked only when the key is unbound, so exception creation does not happen on the success path. Do not pass `null` as the supplier.
 
-## 4. Ví dụ hoàn chỉnh: đọc request context theo ba chính sách
+## 4. Complete example: reading request context under three policies
 
-Ví dụ dưới đây dùng API ổn định trên Java 25 trở lên. Một hàm đọc ID tùy chọn dùng fallback, một hàm khác yêu cầu ID và ném exception nghiệp vụ khi không có binding:
+The example below uses the stable API on Java 25 and later. One method reads an optional ID using a fallback, while another requires the ID and throws a business exception when no binding exists:
 
 ```java
 import java.util.NoSuchElementException;
@@ -159,7 +159,7 @@ public class ScopedValueReadExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Initially bound: false
@@ -173,11 +173,11 @@ required: req-2026-0042
 Bound after scope: false
 ```
 
-Ví dụ thể hiện rõ ba hợp đồng: `get()` báo lỗi nếu caller vi phạm giả định binding; `orElse()` cho phép tiếp tục với fallback; `orElseThrow()` chuyển trường hợp thiếu binding thành exception có ý nghĩa với ứng dụng. Sau khi `run` kết thúc, binding tự động hết hiệu lực.
+The example illustrates all three contracts: `get()` reports an error if the caller violates the binding assumption; `orElse()` allows continuing with a fallback; `orElseThrow()` turns a missing binding into a meaningful application exception. After `run` finishes, the binding automatically expires.
 
-## 5. Binding lồng nhau và giá trị được khôi phục
+## 5. Nested bindings and restored values
 
-Một scope bên trong có thể bind lại cùng key với giá trị khác. Trong scope trong, `get()` đọc binding gần nhất; khi scope trong kết thúc, binding bên ngoài được khôi phục:
+An inner scope can rebind the same key to a different value. Inside the inner scope, `get()` reads the nearest binding; when the inner scope ends, the outer binding is restored:
 
 ```java
 private static final ScopedValue<String> TENANT =
@@ -196,11 +196,11 @@ ScopedValue.where(TENANT, "tenant-a").run(() -> {
 System.out.println(TENANT.isBound()); // false
 ```
 
-Vì vậy, không cần lưu giá trị cũ rồi tự gán lại như cách thường làm với biến trạng thái mutable. Ranh giới scope đảm nhiệm việc khôi phục binding ngay cả khi phần thân scope kết thúc bằng exception.
+As a result, there is no need to save the old value and manually reassign it as commonly done with mutable state variables. Scope boundaries handle binding restoration even when the scope body exits via an exception.
 
-## 6. Phân biệt chưa bind với bind giá trị `null`
+## 6. Distinguishing unbound from binding `null`
 
-API cho phép `ScopedValue.where(key, null)`. Trường hợp này khác với key chưa được bind:
+The API allows `ScopedValue.where(key, null)`. This case differs from an unbound key:
 
 ```java
 private static final ScopedValue<String> LABEL =
@@ -213,37 +213,37 @@ ScopedValue.where(LABEL, null).run(() -> {
 });
 ```
 
-Khi key đã bind `null`, `isBound()` vẫn trả về `true`; `get()` và `orElse("other")` trả về `null` vì binding đang tồn tại. Vì thế, không dùng phép kiểm tra null để suy ra trạng thái bound/unbound.
+When a key is bound to `null`, `isBound()` still returns `true`; `get()` and `orElse("other")` return `null` because the binding exists. Therefore, do not use a null check to infer bound/unbound status.
 
-Trong thiết kế ứng dụng, thường nên tránh bind `null` nếu `null` không có ý nghĩa nghiệp vụ rõ ràng. Có thể biểu diễn sự vắng mặt bằng cách không tạo binding, hoặc bind một kiểu rõ ràng như `Optional<T>` nếu cần phân biệt nhiều trạng thái. Trên API Java 25+, tham số fallback `other` của `orElse()` không được là `null`; `orElse(null)` ném `NullPointerException`.
+In application design, it is usually best to avoid binding `null` unless `null` carries clear domain meaning. Absence can be represented by not creating a binding, or by binding an explicit type such as `Optional<T>` when multiple states must be distinguished. On the Java 25+ API, the fallback parameter `other` of `orElse()` cannot be `null`; `orElse(null)` throws `NullPointerException`.
 
-## 7. Những lỗi thường gặp
+## 7. Common pitfalls
 
-- **Cho rằng `get()` trả `null` khi chưa bind:** thực tế nó ném `NoSuchElementException`.
-- **Gọi `get()` ngoài dynamic scope:** chỉ gọi trực tiếp khi hợp đồng phương thức bảo đảm binding tồn tại; nếu không, chọn `isBound`, `orElse` hoặc `orElseThrow`.
-- **Dùng `get() != null` để kiểm tra binding:** binding có thể chứa `null`; dùng `isBound()`.
-- **Dùng `orElse(null)`:** fallback `null` không hợp lệ trên API ổn định từ Java 25; chọn giá trị fallback có ý nghĩa hoặc dùng `orElseThrow`.
-- **Cho rằng binding tồn tại toàn ứng dụng:** binding được tra theo thread hiện tại và dynamic scope đang hoạt động.
-- **Cho rằng binding còn hiệu lực sau `run` hoặc `call`:** khi phần thực thi kết thúc, binding được khôi phục về trạng thái trước đó.
-- **Dùng fallback che mất lỗi cấu hình:** nếu request context hoặc security principal bắt buộc phải có, dùng `orElseThrow` để lỗi xuất hiện rõ ràng thay vì âm thầm chạy với giá trị mặc định.
-- **Dùng cú pháp từ bản preview Java 23:** API đã được hoàn tất ở Java 25; code mới nên dùng chữ ký và cách bind ổn định hiện hành.
+- **Assuming `get()` returns `null` when unbound:** it actually throws `NoSuchElementException`.
+- **Calling `get()` outside dynamic scope:** call it directly only when the method contract guarantees a binding exists; otherwise choose `isBound`, `orElse`, or `orElseThrow`.
+- **Using `get() != null` to check for a binding:** a binding can hold `null`; use `isBound()`.
+- **Using `orElse(null)`:** a `null` fallback is invalid on the stable API from Java 25 onward; choose a meaningful fallback value or use `orElseThrow`.
+- **Assuming bindings exist application-wide:** bindings are looked up per current thread and active dynamic scope.
+- **Assuming bindings remain active after `run` or `call`:** when execution finishes, bindings are restored to their prior state.
+- **Letting fallbacks mask configuration bugs:** if a request context or security principal is mandatory, use `orElseThrow` so errors surface clearly instead of silently running with default values.
+- **Using syntax from the Java 23 preview:** the API was finalized in Java 25; new code should use the current stable signatures and binding style.
 
-## 8. Chọn phương thức phù hợp
+## 8. Choosing the right method
 
-| Câu hỏi | Cách đọc |
+| Question | Read method |
 | --- | --- |
-| Phương thức chỉ hợp lệ bên trong scope đã bind? | `get()` |
-| Binding có thể có hoặc không và cần hai nhánh xử lý? | `isBound()` rồi đọc bằng `get()` trong nhánh bound |
-| Thiếu binding có thể dùng giá trị thay thế? | `orElse(fallback)` |
-| Thiếu binding là vi phạm hợp đồng và cần exception riêng? | `orElseThrow(() -> exception)` |
-| Cần phân biệt bound-null với unbound? | `isBound()`; tránh dùng null làm tín hiệu trạng thái |
+| Is the method only valid inside a bound scope? | `get()` |
+| Can the binding be present or absent and require two branches? | `isBound()`, then read with `get()` in the bound branch |
+| Can a missing binding use a substitute value? | `orElse(fallback)` |
+| Is a missing binding a contract violation needing a custom exception? | `orElseThrow(() -> exception)` |
+| Need to distinguish bound-null from unbound? | `isBound()`; avoid using null as a state signal |
 
-Hãy chọn chính sách đọc ngay tại nơi tiêu thụ dữ liệu. Điều đó làm rõ liệu binding là bắt buộc, tùy chọn hay có thể mang giá trị `null`, đồng thời giúp lỗi thiếu context xuất hiện đúng tại ranh giới phù hợp.
+Choose the reading policy right where the data is consumed. Doing so clarifies whether the binding is mandatory, optional, or allowed to hold `null`, while ensuring missing-context errors surface at the right boundary.
 
-## Tài liệu tham khảo
+## References
 
-- [ScopedValue — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): hợp đồng chính thức của `get`, `isBound`, `orElse`, `orElseThrow` và phạm vi binding.
-- [ScopedValue — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): API hiện hành, exception khi chưa bind và semantics của binding theo thread.
-- [JEP 506: Scoped Values](https://openjdk.org/jeps/506): tính năng được hoàn tất trong Java 25.
-- [JEP 481: Scoped Values (Third Preview)](https://openjdk.org/jeps/481): trạng thái preview của Scoped Values trong Java 23.
-- [Scoped Values — Java SE 25 Core Libraries Developer's Guide](https://docs.oracle.com/en/java/javase/25/core/scoped-values.html): khái niệm và cách sử dụng Scoped Values trong thư viện Java.
+- [ScopedValue — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): official contract for `get`, `isBound`, `orElse`, `orElseThrow`, and binding scope.
+- [ScopedValue — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): current API, exceptions when unbound, and per-thread binding semantics.
+- [JEP 506: Scoped Values](https://openjdk.org/jeps/506): feature finalized in Java 25.
+- [JEP 481: Scoped Values (Third Preview)](https://openjdk.org/jeps/481): preview status of Scoped Values in Java 23.
+- [Scoped Values — Java SE 25 Core Libraries Developer's Guide](https://docs.oracle.com/en/java/javase/25/core/scoped-values.html): concepts and usage of Scoped Values in Java libraries.

@@ -1,92 +1,92 @@
-# Sao chép mảng primitive và mảng tham chiếu
+# Copying Primitive Arrays and Reference Arrays
 
-## 1. Bắt đầu từ câu hỏi: phần tử của mảng đang chứa gì?
+## 1. Start with the Question: What Do the Array's Elements Hold?
 
-Khi cần giữ một bản dữ liệu trước khi chỉnh sửa, ta thường nghĩ “tạo mảng mới là đã độc lập”. Điều này đúng ở cấp các ô phần tử, nhưng chưa đủ nếu những ô đó chứa tham chiếu đến đối tượng có thể thay đổi.
+When you need to preserve a copy of data before editing it, you often assume "creating a new array makes it independent." This is true at the level of the element slots, but not enough if those slots hold references to mutable objects.
 
-Cần phân biệt hai tầng:
+Two layers must be distinguished:
 
-- **Đối tượng mảng:** chứa các ô phần tử, có độ dài cố định.
-- **Giá trị trong từng ô:** giá trị nguyên thủy đối với `int[]`, `boolean[]`…; giá trị tham chiếu đối với `String[]`, `Customer[]`, `int[][]`…
+- **The array object:** holds the element slots and has a fixed length.
+- **The value in each slot:** a primitive value for `int[]`, `boolean[]`, etc.; a reference value for `String[]`, `Customer[]`, `int[][]`, etc.
 
-Mọi mảng Java đều là đối tượng. Biến có kiểu mảng giữ một tham chiếu đến đối tượng mảng đó. Vì thế ngay cả `int[]` cũng không phải một “giá trị nguyên thủy”; chỉ các phần tử trực tiếp của nó là `int`. [Quy tắc mảng trong JLS](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html)
+Every Java array is an object. A variable of an array type holds a reference to that array object. Therefore, even `int[]` is not a "primitive value"; only its direct elements are `int`. [Array rules in the JLS](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html)
 
-Trong bài, **mảng primitive** là mảng có kiểu thành phần trực tiếp nguyên thủy, ví dụ `int[]`; **mảng tham chiếu** là mảng có kiểu thành phần trực tiếp là kiểu tham chiếu, ví dụ `Person[]` hoặc `int[][]`.
+In this lesson, a **primitive array** is an array whose direct component type is primitive, such as `int[]`; a **reference array** is an array whose direct component type is a reference type, such as `Person[]` or `int[][]`.
 
-## 2. Gán biến không phải sao chép nội dung mảng
+## 2. Variable Assignment Is Not Copying Array Contents
 
 ```java
 int[] original = {10, 20};
 int[] alias = original;
 alias[0] = 99;
-// original[0] cũng là 99 vì hai biến chỉ đến cùng một mảng.
+// original[0] is also 99 because both variables point to the same array.
 ```
 
-Đây là đoạn minh họa có thể đặt trong một phương thức Java. Phép gán chỉ sao chép giá trị tham chiếu từ `original` sang `alias`; không tạo đối tượng mảng mới.
+This is an illustrative snippet that can be placed inside a Java method. Assignment only copies the reference value from `original` to `alias`; no new array object is created.
 
 ```text
 original ----+
-             +----> mảng [99, 20]
+             +----> array [99, 20]
 alias -------+
 ```
 
-Để có các ô phần tử độc lập, phải tạo mảng đích khác rồi sao chép. `Arrays.copyOf`, `clone()` của mảng hoặc `System.arraycopy` vào một mảng mới có thể thực hiện điều đó; ý nghĩa của phần tử được chép vẫn phụ thuộc vào kiểu thành phần.
+To get independent element slots, you must create another target array and copy into it. `Arrays.copyOf`, array `clone()`, or `System.arraycopy` into a new array can do that; the meaning of the copied elements still depends on the component type.
 
-## 3. Mảng primitive: các giá trị được chép sang ô mới
+## 3. Primitive Arrays: Values Are Copied to New Slots
 
-Với `int[]`, mỗi ô giữ một giá trị `int`. Khi tạo bản sao, hai mảng có những ô khác nhau nhưng ban đầu chứa các giá trị tương ứng bằng nhau.
+With `int[]`, each slot holds an `int` value. When a copy is created, the two arrays have different slots that initially hold equal corresponding values.
 
 ```java
 int[] original = {10, 20};
 int[] copy = java.util.Arrays.copyOf(original, original.length);
 copy[0] = 99;
-// original vẫn là [10, 20]; copy là [99, 20].
+// original is still [10, 20]; copy is [99, 20].
 ```
 
 ```text
-original ---> mảng thứ nhất [10, 20]
-copy -------> mảng thứ hai  [99, 20]
+original ---> first array  [10, 20]
+copy -------> second array [99, 20]
 ```
 
-Chỉnh `copy[0]` không chỉnh `original[0]`. Không có đối tượng phần tử nào được hai ô tham chiếu chung, vì giá trị trong ô là số nguyên. Cách suy luận tương tự áp dụng cho `byte[]`, `short[]`, `long[]`, `float[]`, `double[]`, `char[]` và `boolean[]`.
+Changing `copy[0]` does not change `original[0]`. No element object is shared between the two slots, because the value in the slot is an integer. The same reasoning applies to `byte[]`, `short[]`, `long[]`, `float[]`, `double[]`, `char[]`, and `boolean[]`.
 
-Điều đó không có nghĩa bản sao tự đồng bộ với nguồn. Nếu sau đó đổi `original[1]`, `copy[1]` giữ nguyên giá trị đã được chép trước đó. Đây là hai vùng chứa phần tử độc lập, không phải một chế độ xem đang theo dõi nhau.
+That does not mean the copy stays synchronized with the source. If `original[1]` is changed later, `copy[1]` keeps the value that was copied earlier. These are two independent element containers, not views tracking each other.
 
-## 4. Mảng tham chiếu: mảng mới nhưng đối tượng phần tử có thể dùng chung
+## 4. Reference Arrays: New Array, but Element Objects May Be Shared
 
-Xét một lớp có thể thay đổi `Box` với trường `int value`. Khi sao chép `Box[]`, mỗi ô đích nhận giá trị tham chiếu từ ô nguồn. Không có thao tác tự động gọi constructor để tạo một `Box` mới.
+Consider a mutable `Box` class with an `int value` field. When copying `Box[]`, each target slot receives the reference value from the source slot. No constructor is automatically invoked to create a new `Box`.
 
 ```text
-boxes --------> mảng A: [ref-X, ref-Y]
-                            |      |
-                            v      v
-                         Box X   Box Y
-                            ^      ^
-                            |      |
-referenceCopy -> mảng B: [ref-X, ref-Y]
+boxes ---------> array A: [ref-X, ref-Y]
+                             |      |
+                             v      v
+                          Box X   Box Y
+                             ^      ^
+                             |      |
+referenceCopy -> array B: [ref-X, ref-Y]
 ```
 
-Đây là **sao chép nông (shallow copy)**: mảng ngoài mới, còn các đối tượng được phần tử trỏ đến ban đầu vẫn có thể dùng chung. Sao chép giá trị tham chiếu không đồng nghĩa sao chép đối tượng đích.
+This is a **shallow copy**: the outer array is new, while the objects pointed to by its elements can initially still be shared. Copying a reference value is not the same as copying the target object.
 
-Có hai loại thay đổi cần tách rõ:
+There are two kinds of changes to separate clearly:
 
-| Thao tác trên bản sao | Thực sự thay đổi gì? | Nguồn có bị ảnh hưởng không? |
+| Operation on the copy | What actually changes? | Is the source affected? |
 | --- | --- | --- |
-| `copy[0] = anotherBox` | Thay giá trị tham chiếu ở một ô của mảng sao | Không thay ô tương ứng của mảng nguồn |
-| `copy[0].value = 99` | Sửa đối tượng đang được ô trỏ đến | Có, nếu nguồn vẫn trỏ đến đúng đối tượng đó |
-| `copy[0] = null` | Xóa tham chiếu ở ô của bản sao | Không tự xóa tham chiếu trong nguồn |
+| `copy[0] = anotherBox` | Replaces the reference value in one slot of the copied array | Does not change the corresponding slot of the source array |
+| `copy[0].value = 99` | Modifies the object pointed to by the slot | Yes, if the source still points to that same object |
+| `copy[0] = null` | Clears the reference in the copy's slot | Does not automatically clear the reference in the source |
 
-Nếu phần tử là `null`, bản sao của phần tử đó cũng là `null`. Không có đối tượng nào được tạo để thay cho giá trị rỗng.
+If an element is `null`, the copy of that element is also `null`. No object is created in place of a null reference.
 
-`String[]` có thể khiến người học khó nhìn thấy sự dùng chung vì `String` là bất biến: không thể sửa nội dung một đối tượng `String` đang tồn tại. Gán `copy[0] = "new"` chỉ thay ô của bản sao. Điều này không chứng minh các đối tượng `String` đã được nhân bản; việc dùng chung giá trị bất biến thường là hoàn toàn phù hợp.
+`String[]` can make sharing harder for learners to notice because `String` is immutable: you cannot modify the contents of an existing `String` object. Assigning `copy[0] = "new"` only changes the copy's slot. This does not prove that `String` objects were cloned; sharing immutable values is normally completely appropriate.
 
-`Integer[]` cũng là mảng tham chiếu. Việc `Integer` biểu diễn số không biến các ô của `Integer[]` thành những ô primitive như trong `int[]`.
+`Integer[]` is also a reference array. The fact that `Integer` represents a number does not turn the slots of `Integer[]` into primitive slots like those in `int[]`.
 
-## 5. Minh chứng hoàn chỉnh, chạy được trên Java 17+
+## 5. Complete Demonstration, Runnable on Java 17+
 
-Chương trình sau quan sát ba cấp độ: sao chép số nguyên, sao chép các tham chiếu `Box`, và tạo `Box` độc lập theo hợp đồng của lớp. Sau đó chương trình kiểm tra mảng hai chiều và kiểu mảng thực tế.
+The following program observes three levels: copying integers, copying `Box` references, and creating independent `Box` instances according to the class contract. Afterward, it inspects two-dimensional arrays and runtime array types.
 
-Lưu toàn bộ mã thành `PrimitiveReferenceCopyDemo.java`:
+Save the complete code as `PrimitiveReferenceCopyDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -175,14 +175,14 @@ public class PrimitiveReferenceCopyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -encoding UTF-8 PrimitiveReferenceCopyDemo.java
 java PrimitiveReferenceCopyDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 primitive-source=[1, 2]
@@ -202,116 +202,116 @@ narrow-store=ArrayStoreException
 widened=[1, 2, 3.5]
 ```
 
-### Đọc phần primitive và phần tham chiếu
+### Reading the Primitive and Reference Parts
 
-`numberCopy[0] = 9` chỉ sửa bản sao nên nguồn vẫn `[1, 2]`.
+`numberCopy[0] = 9` only modifies the copy, so the source remains `[1, 2]`.
 
-`referenceCopy[0].value = 99` đi qua tham chiếu dùng chung đến `Box` thứ nhất, nên cả hai mảng nhìn thấy 99. Ngược lại, `referenceCopy[1] = new Box(77)` chỉ thay ô thứ hai của bản sao; nguồn vẫn giữ `Box(20)`.
+`referenceCopy[0].value = 99` goes through the shared reference to the first `Box`, so both arrays see 99. Conversely, `referenceCopy[1] = new Box(77)` only replaces the second slot of the copy; the source still holds `Box(20)`.
 
-`shared-first=true` xác nhận hai ô đầu còn trỏ đến cùng một đối tượng. `shared-second=false` xác nhận việc gán đối tượng mới đã làm hai ô thứ hai trỏ khác nhau.
+`shared-first=true` confirms that the first two slots still point to the same object. `shared-second=false` confirms that assigning a new object made the second slots point to different objects.
 
-`copyBoxes` tạo mảng mới và tạo `Box` mới cho từng phần tử khác `null`. Vì lớp `Box` trong ví dụ chỉ có một trường `int`, việc chép trường đó đủ tạo dữ liệu độc lập cho mô hình này. Sửa `independent[0].value` thành 5 không quay lại sửa nguồn đang giữ 99.
+`copyBoxes` creates a new array and creates a new `Box` for each non-`null` element. Because the `Box` class in the example has only one `int` field, copying that field is enough to produce independent data for this model. Changing `independent[0].value` to 5 does not go back and modify the source holding 99.
 
-## 6. Mảng nhiều chiều là bẫy thường gặp
+## 6. Multidimensional Arrays Are a Common Trap
 
-`int[][]` không phải một mảng có các ô trực tiếp đều là `int`. Các ô của mảng ngoài chứa tham chiếu đến các `int[]` con; các mảng con có thể khác độ dài hoặc là `null`.
+`int[][]` is not an array whose direct slots are all `int`. The slots of the outer array hold references to inner `int[]` arrays; those subarrays can have different lengths or be `null`.
 
-Khi gọi `matrix.clone()`, chỉ mảng ngoài mới được tạo. Các hàng vẫn được dùng chung. Vì vậy `outerCopy[0][0] = 8` trong ví dụ làm hàng đầu của `matrix` cũng đổi thành `[8, 2]`. Hợp đồng clone của mảng nhiều chiều không tự clone các mảng con. [Thành viên và clone của mảng](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.7)
+When calling `matrix.clone()`, only the outer array is newly created. The rows are still shared. Therefore, `outerCopy[0][0] = 8` in the example also changes the first row of `matrix` to `[8, 2]`. The clone contract of multidimensional arrays does not automatically clone subarrays. [Array members and clone](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.7)
 
-`copyRows` trong ví dụ tạo mảng ngoài mới rồi clone từng hàng primitive khác `null`. Sau bước đó, sửa một ô số ở hàng của `rowCopy` không ảnh hưởng đến hàng nguồn.
+`copyRows` in the example creates a new outer array and then clones each non-`null` primitive row. After that step, modifying a numeric slot in a row of `rowCopy` does not affect the source row.
 
-Nhưng đừng áp dụng kết luận đó thiếu điều kiện cho `Person[][]`. Clone từng hàng chỉ tạo những mảng hàng mới; các ô trong hàng vẫn chứa tham chiếu đến `Person`. Nếu `Person` có thể thay đổi, cần xác định có phải tạo bản sao cho từng `Person` hay không.
+However, do not apply that conclusion unconditionally to `Person[][]`. Cloning each row only creates new row arrays; the slots inside each row still hold references to `Person`. If `Person` is mutable, you need to determine whether each `Person` must also be copied.
 
-Trường hợp nhiều ô nguồn cùng trỏ đến **cùng một hàng** cũng cần hợp đồng rõ ràng. Hàm `copyRows` hiện tại tạo bản sao cho mỗi vị trí hàng, nên không giữ quan hệ dùng chung hàng trong nguồn. Độc lập khỏi nguồn và giữ nguyên mọi quan hệ chia sẻ bên trong là hai yêu cầu khác nhau.
+The case where multiple source slots point to **the same row** also needs an explicit contract. The current `copyRows` method creates a copy for each row position, so it does not preserve row-sharing relationships in the source. Being independent from the source and preserving all internal sharing relationships are two different requirements.
 
-## 7. Chọn công cụ sao chép phù hợp
+## 7. Choosing the Right Copying Tool
 
-| Công cụ | Ai tạo mảng đích? | Giữ hay đổi độ dài? | Có tự sao chép đối tượng phần tử không? |
+| Tool | Who creates the target array? | Keeps or changes length? | Automatically copies element objects? |
 | --- | --- | --- | --- |
-| `array.clone()` | Lời gọi tạo mảng mới | Giữ độ dài và kiểu mảng thực tế | Không |
-| `Arrays.copyOf(array, newLength)` | Phương thức tạo mảng mới | Độ dài theo `newLength` | Không |
-| `Arrays.copyOfRange(array, from, to)` | Phương thức tạo mảng mới | Độ dài theo khoảng yêu cầu | Không |
-| `System.arraycopy(...)` | Bên gọi cung cấp mảng đích | Không đổi độ dài đích | Không |
-| Vòng lặp và constructor/phương thức sao chép phần tử | Ứng dụng quyết định | Theo nhu cầu | Có thể, nếu mã ứng dụng thực sự làm điều đó |
+| `array.clone()` | The call creates a new array | Keeps length and actual array type | No |
+| `Arrays.copyOf(array, newLength)` | The method creates a new array | Length per `newLength` | No |
+| `Arrays.copyOfRange(array, from, to)` | The method creates a new array | Length per requested range | No |
+| `System.arraycopy(...)` | Caller provides target array | Does not change target length | No |
+| Loop and element copy constructor/method | Application decides | As needed | Possibly, if application code actually does so |
 
-Với mảng một chiều, `clone()` là cách ngắn gọn nếu chỉ cần mảng mới cùng độ dài; kiểu trả về của biểu thức clone mảng cho phép gán về đúng kiểu mảng. Điều đó không có nghĩa phải làm cho lớp phần tử triển khai `Cloneable`: clone mảng không gọi `clone()` trên từng đối tượng phần tử. [Hợp đồng clone](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html#clone())
+For one-dimensional arrays, `clone()` is a concise option if you only need a new array of the same length; the return type of an array clone expression allows assignment back to the exact array type. That does not mean you must make the element class implement `Cloneable`: cloning an array does not call `clone()` on individual element objects. [The clone contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html#clone())
 
-`System.arraycopy` hữu ích khi muốn chép vào vị trí đã có của một mảng đích, kể cả trường hợp vùng nguồn/đích cùng mảng chồng lấn. Với mảng tham chiếu, nó vẫn chỉ chép các giá trị tham chiếu. [Tài liệu System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int))
+`System.arraycopy` is useful when you want to copy into an existing position of a target array, including overlapping source/target regions in the same array. For reference arrays, it still only copies reference values. [System.arraycopy documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int))
 
-### Phần mở rộng được điền giá trị mặc định
+### Extended Slots Are Filled with Default Values
 
-Nếu `Arrays.copyOf` yêu cầu mảng dài hơn nguồn, phần mới nhận giá trị mặc định: `0` cho `int`, `false` cho `boolean`, `null` cho kiểu tham chiếu. Độ dài ngắn hơn thì chỉ giữ phần đầu tương ứng. `newLength` âm gây `NegativeArraySizeException`; nguồn `null` không được coi là mảng rỗng. [Các overload copyOf trong Arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html)
+If `Arrays.copyOf` requests an array longer than the source, the new portion receives default values: `0` for `int`, `false` for `boolean`, `null` for reference types. A shorter length keeps only the corresponding leading portion. A negative `newLength` causes `NegativeArraySizeException`; a `null` source is not treated as an empty array. [copyOf overloads in Arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html)
 
-Trong chương trình, mở rộng `{1, 2}` thành độ dài 4 tạo `[1, 2, 0, 0]`; mở rộng `Box[]` độ dài 3 thành 4 thêm một ô `null`. Không tự tạo `Box(0)` cho ô mới.
+In the program, expanding `{1, 2}` to length 4 produces `[1, 2, 0, 0]`; expanding a length-3 `Box[]` to 4 adds a `null` slot. It does not automatically create `Box(0)` for the new slot.
 
-`copyOfRange` cũng không phải cơ chế sao chép sâu; lựa chọn một khoảng khác chỉ thay những ô nguồn được đưa sang đích. Khi dùng công cụ đó, còn phải kiểm tra quy tắc chỉ số `from`/`to` của chính phương thức, không suy ra từ phép cắt chuỗi hoặc API khác.
+`copyOfRange` is not a deep-copy mechanism either; selecting a different range only changes which source slots are transferred to the target. When using that tool, you also have to check the method's own `from`/`to` index rules rather than inferring them from string slicing or other APIs.
 
-## 8. Kiểu khai báo không thay được kiểu mảng thực tế
+## 8. Declared Type Cannot Change the Actual Array Type
 
-Trong phần cuối của chương trình:
+In the last part of the program:
 
 ```java
 Number[] source = new Integer[] {1, 2};
 Number[] sameRuntimeType = Arrays.copyOf(source, 3);
 ```
 
-Biến có kiểu khai báo `Number[]`, nhưng đối tượng nguồn thực tế là `Integer[]`. Overload `copyOf` này tạo bản sao có cùng kiểu mảng thực tế với nguồn; mảng mới vẫn chỉ nhận phần tử tương thích với `Integer`.
+The variable has the declared type `Number[]`, but the actual source object is `Integer[]`. This `copyOf` overload creates a copy with the same actual array type as the source; the new array still only accepts elements compatible with `Integer`.
 
-Vì thế `sameRuntimeType[2] = 3.5` biên dịch được thông qua kiểu `Number[]`, nhưng thất bại lúc chạy bằng `ArrayStoreException`. Khi muốn một mảng thực tế `Number[]`, dùng overload có kiểu đích:
+That is why `sameRuntimeType[2] = 3.5` compiles via the `Number[]` type, but fails at runtime with `ArrayStoreException`. When you want an actual `Number[]` array, use the overload with a target type:
 
 ```java
 Number[] widened = Arrays.copyOf(source, 3, Number[].class);
 widened[2] = 3.5;
 ```
 
-Thay kiểu mảng đích không nhân bản đối tượng phần tử. Hai số nguyên đầu vẫn được sao chép dưới dạng tham chiếu đến các `Integer`. Trong ví dụ chúng là giá trị bất biến nên việc dùng chung không tạo vấn đề sửa đổi nội dung.
+Changing the target array type does not clone element objects. The first two integers are still copied as references to the `Integer` objects. In the example they are immutable values, so sharing them creates no content-mutation issue.
 
-Các mảng primitive không có phép mở rộng kiểu mảng tương tự từ `int[]` thành `long[]`. `System.arraycopy` cũng không tự chuyển từng `int` sang `long`. Nếu cần chuyển kiểu giá trị, hãy viết vòng lặp hoặc chọn công cụ chuyển đổi phù hợp; đó là một bước chuyển đổi dữ liệu, không chỉ chép mảng.
+Primitive arrays have no analogous array-type widening from `int[]` to `long[]`. `System.arraycopy` does not automatically convert each `int` to `long` either. If you need value type conversion, write a loop or choose an appropriate conversion tool; that is a data-conversion step, not just copying an array.
 
-## 9. Sao chép sâu phải theo hợp đồng dữ liệu
+## 9. Deep Copying Must Follow the Data Contract
 
-Không có một dòng `Arrays.copyOf` nào tự biết ứng dụng muốn nhân bản đến đâu. Với `Customer` chứa một `Address` có thể thay đổi, một constructor chỉ gán `this.address = other.address` vẫn làm hai khách hàng dùng chung địa chỉ.
+No single line of `Arrays.copyOf` automatically knows how deep the application wants to clone. With a `Customer` containing a mutable `Address`, a constructor that only assigns `this.address = other.address` still leaves both customers sharing the address.
 
-Khi thiết kế bản sao độc lập, xác định:
+When designing an independent copy, determine:
 
-1. Đối tượng nào có thể thay đổi và phải được tách ra?
-2. Giá trị bất biến nào có thể dùng chung an toàn?
-3. `null` là hợp lệ hay cần bị từ chối?
-4. Nếu hai ô nguồn cùng trỏ đến một đối tượng, bản sao có phải tiếp tục giữ quan hệ đó không?
-5. Nếu đồ thị đối tượng có chu trình, chiến lược sao chép xử lý thế nào để không lặp vô hạn?
+1. Which objects are mutable and must be separated?
+2. Which immutable values can be safely shared?
+3. Is `null` valid or must it be rejected?
+4. If two source slots point to the same object, must the copy preserve that relationship?
+5. If the object graph has cycles, how does the copying strategy handle them so it does not loop infinitely?
 
-`copyBoxes` trong chương trình chỉ giải quyết mô hình `Box` rất nhỏ. Nếu hai ô nguồn cùng trỏ đến một `Box`, hàm sẽ tạo hai `Box` riêng biệt ở đích. Đây có thể đúng hoặc sai tùy ý nghĩa nghiệp vụ; không gọi nó là lời giải sao chép mọi đồ thị đối tượng.
+`copyBoxes` in the program only solves a very small `Box` model. If two source slots point to the same `Box`, the method creates two separate `Box` instances in the target. This may be right or wrong depending on business semantics; do not call it a general solution for copying arbitrary object graphs.
 
-Không sao chép sâu chỉ vì tên gọi nghe an toàn hơn. Dữ liệu bất biến dùng chung thường tiết kiệm bộ nhớ và giữ mô hình đơn giản. Chọn mức tách biệt cần thiết cho bên sử dụng thay vì tự động nhân bản mọi đối tượng có thể đi tới.
+Do not deep-copy just because the name sounds safer. Sharing immutable data usually saves memory and keeps the model simple. Choose the level of isolation required by callers rather than automatically cloning every reachable object.
 
-## 10. Lưu ý khi dùng ở biên API và khi kiểm thử
+## 10. Notes for API Boundaries and Testing
 
-### Bảo vệ mảng không đồng nghĩa bảo vệ phần tử
+### Protecting the Array Does Not Mean Protecting the Elements
 
-Một getter trả `Arrays.copyOf(internal, internal.length)` ngăn bên gọi thay ô của mảng nội bộ thông qua mảng trả về. Nhưng nếu phần tử là đối tượng có thể thay đổi, bên gọi vẫn có thể sửa đối tượng dùng chung qua `result[0].set...`.
+A getter returning `Arrays.copyOf(internal, internal.length)` prevents callers from replacing slots in the internal array through the returned array. However, if the elements are mutable objects, callers can still modify shared objects through `result[0].set...`.
 
-Tương tự, constructor sao chép mảng đầu vào tránh việc bên gọi thay ô nguồn sau đó làm đổi mảng đã giữ. Nó chưa cách ly được các đối tượng phần tử có thể thay đổi. Cần chọn cả hợp đồng sở hữu mảng và hợp đồng sở hữu phần tử.
+Similarly, a constructor that copies the input array prevents callers from modifying source slots afterward and changing the retained array. It does not yet isolate mutable element objects. You must establish both the array ownership contract and the element ownership contract.
 
-### Không dùng equals của mảng để chứng minh nội dung
+### Do Not Use Array equals to Prove Contents
 
-`a == b` kiểm tra hai tham chiếu có cùng chỉ đến một mảng hay không. `a.equals(b)` với mảng cũng không tự so sánh từng phần tử. Khi kiểm tra nội dung, dùng `Arrays.equals` cho mảng một chiều hoặc `Arrays.deepEquals` phù hợp với mảng lồng nhau.
+`a == b` checks whether two references point to the same array. `a.equals(b)` on arrays does not compare individual elements either. When checking contents, use `Arrays.equals` for one-dimensional arrays or `Arrays.deepEquals` appropriately for nested arrays.
 
-Tuy nhiên, nội dung bằng nhau không chứng minh đã tách biệt. Sau khi kiểm tra giá trị ban đầu, cần sửa một phía và kiểm tra phía kia có giữ nguyên theo hợp đồng hay không. Với mảng tham chiếu, kiểm tra cả thao tác thay ô và thao tác sửa đối tượng phần tử.
+However, equal contents do not prove isolation. After checking initial values, mutate one side and check whether the other side remains unchanged per the contract. For reference arrays, test both slot replacement and element-object mutation.
 
-### Không coi sao chép là ảnh chụp nguyên tử giữa các luồng
+### Do Not Treat Copying as an Atomic Snapshot Across Threads
 
-Nếu luồng khác đang chỉnh mảng nguồn hoặc đối tượng phần tử trong lúc sao chép, việc có mảng đích mới không tự bảo đảm một ảnh chụp nhất quán tại một thời điểm. Cần quy tắc đồng bộ hoặc dữ liệu bất biến phù hợp với yêu cầu nhất quán của ứng dụng.
+If another thread is modifying the source array or element objects during copying, having a new target array does not guarantee a consistent point-in-time snapshot. You need synchronization rules or immutable data matching the application's consistency requirements.
 
-### Không giả định lỗi chép vào mảng có sẵn sẽ tự hoàn tác
+### Do Not Assume a Failed Copy Into an Existing Array Automatically Rolls Back
 
-Với `System.arraycopy` giữa các mảng tham chiếu, nếu gặp một phần tử không lưu được vào kiểu mảng đích, có thể đã có các phần tử trước đó được chép trước khi `ArrayStoreException` xuất hiện. Không coi lời gọi thất bại là một giao dịch tự quay lại trạng thái ban đầu; nếu cần chỉ công bố kết quả khi hoàn tất, hãy cân nhắc chép/kiểm tra vào mảng tạm thích hợp trước.
+With `System.arraycopy` between reference arrays, if an element cannot be stored in the target array type, earlier elements may already have been copied before `ArrayStoreException` occurs. Do not treat a failed call as a transaction that automatically reverts to the initial state; if you need to publish results only upon completion, consider copying/validating into an appropriate temporary array first.
 
-## 11. Bài tập phân biệt mức sao chép
+## 11. Exercises for Distinguishing Copy Levels
 
-- Với `int[]`, so sánh phép gán `b = a` và `b = a.clone()`. Sau `b[0] = 7`, nguồn đổi trong trường hợp nào?
-- Thêm một `Box` rồi đặt cùng tham chiếu đó vào hai ô nguồn. Gọi `copyBoxes`; bản sao hiện tại còn giữ quan hệ hai ô cùng đối tượng không?
-- Thay `Box` bằng một kiểu chỉ có trạng thái bất biến. Khi nào sao chép mảng ngoài đã đủ cho nhu cầu của bên gọi?
-- Tạo `int[][]` có một hàng `null` và một hàng rỗng. Kiểm tra `copyRows` giữ đúng hai trạng thái đó và các hàng khác độc lập.
-- Trong ví dụ kiểu mảng thực tế, thay `Integer[]` nguồn bằng `Number[]` thực tế rồi dự đoán `sameRuntimeType[2] = 3.5` còn ném lỗi hay không.
+- With `int[]`, compare the assignment `b = a` and `b = a.clone()`. After `b[0] = 7`, in which case does the source change?
+- Add a `Box` and place that same reference in two source slots. Call `copyBoxes`; does the current copy still preserve the relationship of two slots sharing the same object?
+- Replace `Box` with a type that only has immutable state. When is copying the outer array sufficient for callers' needs?
+- Create an `int[][]` with one `null` row and one empty row. Verify that `copyRows` preserves both states and keeps the other rows independent.
+- In the runtime array-type example, replace the source `Integer[]` with an actual `Number[]` and predict whether `sameRuntimeType[2] = 3.5` still throws an error.
 
-Trước mỗi lần sao chép, hãy trả lời rõ: cần tách **biến tham chiếu**, **các ô của mảng**, hay cả **trạng thái các đối tượng mà phần tử trỏ đến**. Ba yêu cầu đó dẫn đến những đoạn mã khác nhau.
+Before every copy, answer clearly: do you need to separate the **reference variable**, the **array slots**, or also the **state of the objects that the elements point to**? Those three requirements lead to different code.

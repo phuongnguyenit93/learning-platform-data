@@ -1,74 +1,74 @@
-# So sánh plain, opaque, acquire, release và volatile trong Java
+# Comparing plain, opaque, acquire, release, and volatile in Java
 
-## 1. Trật tự bộ nhớ trong Java là gì?
+## 1. What Is Memory Ordering in Java?
 
-Trật tự bộ nhớ (memory ordering) mô tả những bảo đảm mà Java đưa ra về thứ tự quan sát các lần đọc và ghi biến giữa nhiều thread. Trình biên dịch và CPU có thể tối ưu hoặc sắp xếp lại một số thao tác nếu kết quả vẫn hợp lệ theo Java Memory Model (JMM).
+Memory ordering describes the guarantees Java provides regarding the observable order of variable reads and writes across multiple threads. The compiler and CPU can optimize or reorder certain operations as long as the outcome remains valid under the Java Memory Model (JMM).
 
-Trong một thread, chương trình có thứ tự thực thi theo quy tắc của ngôn ngữ. Nhưng khi nhiều thread cùng truy cập dữ liệu, thứ tự trong mã nguồn không tự động tạo ra quan hệ nhìn thấy dữ liệu giữa các thread.
+Within a single thread, a program follows execution order according to language rules. However, when multiple threads access the same data, source code order does not automatically establish a data visibility relationship between threads.
 
-Ví dụ, thread A ghi dữ liệu rồi đặt cờ báo sẵn sàng; thread B đọc cờ rồi đọc dữ liệu. Nếu hai biến được truy cập bằng plain mode, chỉ nhìn vào thứ tự câu lệnh không đủ để bảo đảm thread B thấy dữ liệu mà A đã ghi.
+For example, thread A writes data and then sets a readiness flag; thread B reads the flag and then reads the data. If both variables are accessed in plain mode, relying solely on statement order is not enough to guarantee that thread B sees the data written by A.
 
-VarHandle từ Java 9 cho phép chọn memory access mode cho từng lần truy cập:
+Since Java 9, `VarHandle` allows choosing a memory access mode for each individual access:
 
-- **plain**: truy cập thông thường, không tạo ordering liên luồng.
-- **opaque**: bảo đảm tính nguyên tử và nhất quán theo từng biến, không sắp thứ tự với biến khác.
-- **acquire/release**: tạo ordering một chiều giữa lần đọc acquire và lần ghi release tương ứng.
-- **volatile**: cung cấp ngữ nghĩa volatile và total order giữa các volatile access.
+- **plain**: ordinary access, creating no inter-thread ordering.
+- **opaque**: guarantees atomicity and coherence on a single variable, without ordering with respect to other variables.
+- **acquire/release**: establishes one-way ordering between an acquire read and a matching release write.
+- **volatile**: provides volatile semantics and a total order across volatile accesses.
 
-Các mode này tạo thành những mức bảo đảm khác nhau. Chọn mode theo giao thức đồng bộ của dữ liệu; dùng mode mạnh hơn không tự sửa được một thuật toán sai.
+These modes form different levels of guarantees. Choose the mode based on the synchronization protocol of the data; using a stronger mode does not automatically fix an incorrect algorithm.
 
-## 2. Plain: truy cập thông thường
+## 2. Plain: Ordinary Access
 
-Plain là memory mode cơ bản của VarHandle:
+Plain is the baseline memory mode of `VarHandle`:
 
 ~~~java
 int value = (int) handle.get(target);
 handle.set(target, 10);
 ~~~
 
-get() và set() có ngữ nghĩa như đọc/ghi biến không volatile. Chúng phù hợp khi dữ liệu chỉ được truy cập trong một thread, hoặc khi việc đồng bộ đã được bảo đảm bởi một cơ chế khác như khóa, thread confinement hay immutable publication.
+`get()` and `set()` have the semantics of reading and writing non-volatile variables. They are suitable when data is accessed only by a single thread, or when synchronization is already guaranteed by another mechanism such as a lock, thread confinement, or immutable publication.
 
-Plain access không tạo quan hệ happens-before giữa các thread. Nếu một thread ghi biến plain và thread khác đọc biến plain mà không có đồng bộ thích hợp, reader có thể thấy giá trị cũ hoặc hành vi quan sát không như mong đợi.
+Plain access does not establish a happens-before relationship between threads. If one thread writes a plain variable and another thread reads it without proper synchronization, the reader may see stale values or unexpected behavior.
 
-Về atomicity, hợp đồng VarHandle bảo đảm plain read/write bitwise atomic đối với reference và primitive có kích thước tối đa 32 bit. Không dựa vào tính nguyên tử của plain access với long hoặc double trên mọi nền tảng; đặc biệt không giả định chúng luôn được đọc/ghi nguyên tử trên nền tảng 32-bit.
+Regarding atomicity, the `VarHandle` contract guarantees bitwise atomic plain reads/writes for references and primitives up to 32 bits in size. Do not rely on plain access atomicity for `long` or `double` across all platforms; in particular, do not assume they are always read/written atomically on 32-bit platforms.
 
-Plain không có nghĩa là "chạy ngay lập tức" hoặc "luôn đọc giá trị mới nhất". Nó chỉ có các bảo đảm tối thiểu của truy cập thông thường trong JMM.
+Plain does not mean "runs immediately" or "always reads the latest value". It provides only the minimal guarantees of ordinary access under the JMM.
 
-## 3. Opaque: nhất quán trên cùng một biến
+## 3. Opaque: Coherence on the Same Variable
 
-Opaque mode được cung cấp qua getOpaque() và setOpaque():
+Opaque mode is provided via `getOpaque()` and `setOpaque()`:
 
 ~~~java
 handle.setOpaque(target, 10);
 int value = (int) handle.getOpaque(target);
 ~~~
 
-Opaque access có tính nguyên tử và được sắp thứ tự nhất quán đối với các truy cập vào cùng biến. Tuy nhiên, nó không áp đặt ordering đối với những biến khác.
+Opaque accesses are atomic and coherently ordered with respect to accesses to the same variable. However, they impose no ordering with respect to other variables.
 
-Điều đó có nghĩa là các thread có thể quan sát các thao tác opaque trên cùng một biến theo một thứ tự nhất quán, nhưng opaque flag không đủ để công bố những lần ghi trước đó vào các biến payload khác.
+This means threads can observe opaque operations on the same variable in a consistent order, but an opaque flag is insufficient to publish prior writes to other payload variables.
 
-Opaque thường hữu ích khi cần tính nhất quán cho một giá trị độc lập, chẳng hạn một trạng thái đơn giản hoặc một tham chiếu mà không cần quan hệ publish/consume với những trường khác.
+Opaque is often useful when consistency is needed for an independent value, such as a simple status or a reference that does not require a publish/consume relationship with other fields.
 
-Không dùng opaque thay cho acquire/release khi một cờ được dùng để báo rằng một nhóm dữ liệu khác đã sẵn sàng. Opaque không tạo ordering giữa cờ và payload.
+Do not use opaque in place of acquire/release when a flag is used to signal that another set of data is ready. Opaque does not establish ordering between the flag and the payload.
 
-## 4. Release: công bố các thao tác trước lần ghi
+## 4. Release: Publishing Operations Preceding a Write
 
-Release mode thường dùng ở phía producer. setRelease() ghi giá trị và bảo đảm các load/store trước lần ghi đó không bị sắp xếp lại ra sau nó:
+Release mode is typically used on the producer side. `setRelease()` writes a value and ensures that loads and stores preceding that write are not reordered after it:
 
 ~~~java
 PAYLOAD.set(data);
 READY.setRelease(1);
 ~~~
 
-Trong ví dụ, producer ghi payload trước rồi mới ghi cờ READY bằng release. Các thao tác trước release được giữ trước lần ghi release theo memory ordering contract.
+In this example, the producer writes the payload first and then sets the `READY` flag with release. Operations before the release are kept before the release write under the memory ordering contract.
 
-Release không tự buộc thread khác nhìn thấy dữ liệu. Cần một lần đọc acquire tương ứng ở phía consumer để thiết lập ordering giữa hai thread.
+Release does not by itself force another thread to see the data. A corresponding acquire read is required on the consumer side to establish ordering between the two threads.
 
-Release phù hợp cho thao tác publish: chuẩn bị dữ liệu trước, sau đó phát tín hiệu rằng dữ liệu đã sẵn sàng.
+Release is suitable for publishing: prepare the data first, then signal that the data is ready.
 
-## 5. Acquire: nhận dữ liệu sau khi quan sát tín hiệu
+## 5. Acquire: Receiving Data After Observing a Signal
 
-Acquire mode thường dùng ở phía consumer. getAcquire() đọc giá trị và bảo đảm các load/store sau lần đọc đó không bị sắp xếp lại lên trước nó:
+Acquire mode is typically used on the consumer side. `getAcquire()` reads a value and ensures that loads and stores following that read are not reordered before it:
 
 ~~~java
 while ((int) READY.getAcquire() == 0) {
@@ -78,78 +78,78 @@ while ((int) READY.getAcquire() == 0) {
 int data = (int) PAYLOAD.get();
 ~~~
 
-Khi lần đọc acquire quan sát được giá trị được ghi bởi release tương ứng trên cùng biến READY, các thao tác trước release được sắp thứ tự trước những thao tác sau acquire. Vì vậy consumer có thể đọc payload đã được producer chuẩn bị.
+When the acquire read observes the value written by a matching release on the same `READY` variable, operations before the release are ordered before operations after the acquire. Thus, the consumer can read the payload prepared by the producer.
 
-Cặp release/acquire là một giao thức publish/consume:
+The release/acquire pair forms a publish/consume protocol:
 
-1. Producer ghi payload.
-2. Producer ghi cờ bằng setRelease().
-3. Consumer đọc cờ bằng getAcquire().
-4. Sau khi thấy tín hiệu, consumer đọc payload.
+1. Producer writes the payload.
+2. Producer writes the flag using `setRelease()`.
+3. Consumer reads the flag using `getAcquire()`.
+4. After observing the signal, consumer reads the payload.
 
-Acquire và release yếu hơn volatile ở một số khía cạnh. Chúng không tạo total order toàn cục giữa mọi volatile-style access. Chúng chỉ thiết lập ordering cần thiết quanh cặp truy cập tương ứng.
+Acquire and release are weaker than volatile in certain respects. They do not establish a global total order across all volatile-style accesses. They only establish the necessary ordering around the corresponding pair of accesses.
 
-Đừng đảo chiều cặp: dùng setRelease ở phía ghi và getAcquire ở phía đọc. getOpaque hoặc get plain không thay thế được acquire trong giao thức công bố dữ liệu này.
+Do not invert the pair: use `setRelease` on the write side and `getAcquire` on the read side. `getOpaque` or plain `get` cannot substitute for acquire in this data publication protocol.
 
-## 6. Volatile: ordering mạnh và total order
+## 6. Volatile: Strong Ordering and Total Order
 
-Volatile mode được dùng qua getVolatile() và setVolatile():
+Volatile mode is used via `getVolatile()` and `setVolatile()`:
 
 ~~~java
 handle.setVolatile(target, 1);
 int value = (int) handle.getVolatile(target);
 ~~~
 
-Volatile access có ngữ nghĩa như đọc/ghi biến volatile. Volatile write và volatile read tạo quan hệ đồng bộ theo JMM; volatile operations cũng được đặt trong một total order nhất quán với thứ tự chương trình của từng thread.
+Volatile access has the semantics of reading/writing a `volatile` variable. A volatile write and volatile read establish a synchronization relationship under the JMM; volatile operations are also placed in a total order consistent with each thread's program order.
 
-Một mẫu publish/consume:
+A publish/consume pattern:
 
 ~~~java
 PAYLOAD.set(data);
 READY.setVolatile(1);
 
-// Thread khác:
+// Another thread:
 while ((int) READY.getVolatile() == 0) {
     Thread.onSpinWait();
 }
 int data = (int) PAYLOAD.get();
 ~~~
 
-Volatile phù hợp cho cờ trạng thái, publication đơn giản và dữ liệu cần visibility cùng ordering rõ ràng. Nó không làm cho một chuỗi thao tác như count++ trở thành nguyên tử. Với cập nhật read-modify-write, dùng compareAndSet, getAndAdd hoặc khóa phù hợp.
+Volatile is suitable for status flags, simple publication, and data requiring clear visibility and ordering. It does not make a sequence of operations such as `count++` atomic. For read-modify-write updates, use `compareAndSet`, `getAndAdd`, or an appropriate lock.
 
-Volatile access thường mạnh hơn acquire/release cần thiết cho một số giao thức publish/consume. Chọn volatile khi cần ngữ nghĩa volatile dễ hiểu hoặc total order; cân nhắc acquire/release khi đã có giao thức rõ ràng và muốn ordering hẹp hơn.
+Volatile access is often stronger than the acquire/release needed for certain publish/consume protocols. Choose volatile when straightforward volatile semantics or a total order are needed; consider acquire/release when you have an explicit protocol and want narrower ordering.
 
-## 7. So sánh năm memory mode
+## 7. Comparing the Five Memory Modes
 
-| Mode | Read | Write | Bảo đảm chính |
+| Mode | Read | Write | Primary Guarantee |
 |---|---|---|---|
-| Plain | get() | set() | Ngữ nghĩa non-volatile; không ordering liên luồng |
-| Opaque | getOpaque() | setOpaque() | Atomic và coherent trên cùng biến; không ordering biến khác |
-| Acquire | getAcquire() | — | Các thao tác sau read không được chuyển lên trước; phối hợp với release tương ứng |
-| Release | — | setRelease() | Các thao tác trước write không được chuyển xuống sau; phối hợp với acquire tương ứng |
-| Volatile | getVolatile() | setVolatile() | Ngữ nghĩa volatile; volatile operations có total order |
+| Plain | `get()` | `set()` | Non-volatile semantics; no inter-thread ordering |
+| Opaque | `getOpaque()` | `setOpaque()` | Atomic and coherent on the same variable; no ordering for other variables |
+| Acquire | `getAcquire()` | — | Operations after the read cannot move before it; pairs with a matching release |
+| Release | — | `setRelease()` | Operations before the write cannot move after it; pairs with a matching acquire |
+| Volatile | `getVolatile()` | `setVolatile()` | Volatile semantics; volatile operations have a total order |
 
-Có thể hình dung mức ordering tăng dần như sau:
+You can visualize the increasing ordering strength as follows:
 
 ~~~text
 Plain
   |
-Opaque       (coherence trên cùng biến)
+Opaque       (coherence on the same variable)
   |
-Acquire / Release   (ordering một chiều giữa cặp phù hợp)
+Acquire / Release   (one-way ordering between matching pairs)
   |
-Volatile     (ngữ nghĩa volatile và total order)
+Volatile     (volatile semantics and total order)
 ~~~
 
-Sơ đồ chỉ mô tả mức bảo đảm khái quát, không phải thang đo hiệu năng. Chi phí thực tế phụ thuộc CPU, JVM, kiến trúc bộ nhớ, loại biến và cách JIT tối ưu.
+This diagram illustrates conceptual guarantee levels, not a performance scale. Actual cost depends on the CPU, JVM, memory architecture, variable type, and JIT optimizations.
 
-Acquire là mode đọc, release là mode ghi. Không có getRelease() hoặc setAcquire() trong nhóm truy cập cơ bản; dùng đúng chiều của API.
+Acquire is a read mode; release is a write mode. There is no `getRelease()` or `setAcquire()` in the basic access group; use the proper direction of the API.
 
-## 8. Ví dụ publish/consume bằng release/acquire
+## 8. Publish/Consume Example Using Release/Acquire
 
-Ví dụ đầy đủ dưới đây dùng hai thread. Producer ghi payload bằng plain access rồi phát cờ bằng release. Consumer đợi cờ bằng acquire rồi đọc payload bằng plain access.
+The complete example below uses two threads. The producer writes the payload with plain access and then signals the flag with release. The consumer waits on the flag with acquire and then reads the payload with plain access.
 
-**Tệp VarHandleMemoryOrderDemo.java:**
+**File `VarHandleMemoryOrderDemo.java`:**
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -218,7 +218,7 @@ public class VarHandleMemoryOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all VarHandleMemoryOrderDemo.java
@@ -234,108 +234,108 @@ volatile value: 30
 release/acquire payload: 42
 ~~~
 
-Ba dòng đầu minh họa cách gọi các access mode trong cùng thread. Dòng cuối minh họa publication giữa hai thread: reader chỉ đọc payload sau khi getAcquire quan sát được cờ READY đã được setRelease.
+The first three lines demonstrate invoking the access modes within the same thread. The final line demonstrates publication between two threads: `reader` only reads `payload` after `getAcquire` observes the `READY` flag updated by `setRelease`.
 
-Ví dụ không cố chứng minh rằng plain hoặc opaque chắc chắn sẽ đọc giá trị cũ. Các race test kiểu đó phụ thuộc timing và phần cứng; việc không quan sát thấy lỗi trong một lần chạy không chứng minh code có ordering đúng.
+The example does not attempt to prove that plain or opaque will definitely read stale values. Such race tests depend on timing and hardware; not observing an error in a single run does not prove the code has correct ordering.
 
-## 9. Access mode ghi đè modifier volatile tại khai báo
+## 9. Access Modes Override the volatile Modifier at Declaration
 
-Một điểm rất quan trọng: VarHandle access mode quyết định memory semantics của lần truy cập. Nó ghi đè ordering được quy định tại khai báo biến.
+A crucial point: the `VarHandle` access mode determines the memory semantics of the access. It overrides the ordering specified at the variable's declaration.
 
-Ví dụ một trường được khai báo volatile:
+For example, a field declared `volatile`:
 
 ~~~java
 private volatile int state;
 ~~~
 
-Nếu VarHandle truy cập trường đó bằng get(), lần đọc có ngữ nghĩa plain. Nếu dùng getOpaque(), lần đọc có ngữ nghĩa opaque. Chỉ getVolatile() mới yêu cầu ngữ nghĩa volatile cho lần đọc đó.
+If a `VarHandle` accesses that field via `get()`, the read has plain semantics. If `getOpaque()` is used, the read has opaque semantics. Only `getVolatile()` requests volatile semantics for that read.
 
-Tương tự, set() trên một trường volatile vẫn là plain write theo access mode của lời gọi.
+Similarly, `set()` on a volatile field is still a plain write according to the call's access mode.
 
-Vì vậy, không trộn tùy tiện get/set plain với getVolatile/setVolatile trên cùng biến. Nếu một giao thức đồng bộ cần volatile, tất cả đường truy cập liên quan phải tuân thủ cùng giao thức. Việc khai báo trường volatile không tự nâng mọi access mode của VarHandle lên volatile.
+Therefore, do not arbitrarily mix plain `get`/`set` with `getVolatile`/`setVolatile` on the same variable. If a synchronization protocol requires volatile, all relevant access paths must follow the same protocol. Declaring the field `volatile` does not automatically upgrade every `VarHandle` access mode to volatile.
 
-## 10. Atomic update mode và memory ordering
+## 10. Atomic Update Modes and Memory Ordering
 
-VarHandle còn có các thao tác read-modify-write nguyên tử. Một số phương thức phổ biến:
+`VarHandle` also provides atomic read-modify-write operations. Common methods include:
 
-| Nhóm | Phương thức |
+| Group | Methods |
 |---|---|
-| Compare-and-set volatile | compareAndSet |
-| Compare-and-exchange | compareAndExchange, compareAndExchangeAcquire, compareAndExchangeRelease |
-| Weak CAS | weakCompareAndSetPlain, weakCompareAndSet, weakCompareAndSetAcquire, weakCompareAndSetRelease |
-| Get-and-set | getAndSet, getAndSetAcquire, getAndSetRelease |
-| Get-and-add | getAndAdd, getAndAddAcquire, getAndAddRelease |
-| Bitwise atomic update | getAndBitwiseOr/And/Xor và các biến thể Acquire/Release |
+| Compare-and-set volatile | `compareAndSet` |
+| Compare-and-exchange | `compareAndExchange`, `compareAndExchangeAcquire`, `compareAndExchangeRelease` |
+| Weak CAS | `weakCompareAndSetPlain`, `weakCompareAndSet`, `weakCompareAndSetAcquire`, `weakCompareAndSetRelease` |
+| Get-and-set | `getAndSet`, `getAndSetAcquire`, `getAndSetRelease` |
+| Get-and-add | `getAndAdd`, `getAndAddAcquire`, `getAndAddRelease` |
+| Bitwise atomic update | `getAndBitwiseOr/And/Xor` and their `Acquire`/`Release` variants |
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean changed = HANDLE.compareAndSet(target, expected, update);
 int oldValue = (int) HANDLE.getAndAdd(target, 1);
 ~~~
 
-compareAndSet có ngữ nghĩa volatile cho thao tác nguyên tử. Các biến thể Acquire/Release cho phép chọn ordering phù hợp khi thuật toán đã được thiết kế theo memory mode yếu hơn.
+`compareAndSet` has volatile semantics for the atomic operation. The `Acquire`/`Release` variants let you choose appropriate ordering when an algorithm has been designed around weaker memory modes.
 
-Atomicity và ordering là hai thuộc tính liên quan nhưng khác nhau. Một thao tác có thể nguyên tử mà không cung cấp ordering mạnh cho các biến khác. Đọc kỹ memory semantics của từng phương thức thay vì suy luận từ chữ "atomic".
+Atomicity and ordering are related but distinct properties. An operation can be atomic without providing strong ordering for other variables. Read the memory semantics of each method carefully rather than inferring them from the word "atomic".
 
-Không phải mọi VarHandle đều hỗ trợ mọi access mode. Có thể kiểm tra bằng isAccessModeSupported(). Nếu mode không được hỗ trợ, lời gọi sẽ ném UnsupportedOperationException.
+Not every `VarHandle` supports every access mode. You can check with `isAccessModeSupported()`. If a mode is not supported, the call throws `UnsupportedOperationException`.
 
-## 11. Memory fence
+## 11. Memory Fences
 
-VarHandle cung cấp các fence tĩnh để kiểm soát thứ tự bộ nhớ ở mức thấp:
+`VarHandle` provides static fences for low-level control over memory ordering:
 
-- fullFence(): ngăn load/store trước fence bị quan sát như thể chuyển xuống sau fence và ngược lại.
-- acquireFence(): bảo đảm các load trước fence không bị chuyển xuống sau fence và các load/store sau fence không bị chuyển lên trước theo quy tắc acquire.
-- releaseFence(): bảo đảm các load/store trước fence không bị chuyển xuống sau fence.
-- loadLoadFence(): giữ thứ tự giữa các load.
-- storeStoreFence(): giữ thứ tự giữa các store.
+- `fullFence()`: prevents loads/stores before the fence from being observed as reordered after the fence, and vice versa.
+- `acquireFence()`: ensures loads before the fence are not reordered after the fence, and loads/stores after the fence are not reordered before it under acquire rules.
+- `releaseFence()`: ensures loads/stores before the fence are not reordered after the fence.
+- `loadLoadFence()`: preserves order between loads.
+- `storeStoreFence()`: preserves order between stores.
 
-Ví dụ gọi fence:
+Example fence calls:
 
 ~~~java
 VarHandle.releaseFence();
-// Publish hoặc thực hiện thao tác theo giao thức đã thiết kế.
+// Publish or perform operations according to the designed protocol.
 VarHandle.acquireFence();
 ~~~
 
-Fence không tự tạo một giao thức đồng bộ hoàn chỉnh và không thay thế việc phối hợp giữa thread. Cần có biến/cơ chế truyền tín hiệu tương ứng để các thread thiết lập quan hệ ordering.
+Fences do not by themselves constitute a complete synchronization protocol and do not replace inter-thread coordination. A corresponding signaling variable or mechanism is required for threads to establish an ordering relationship.
 
-Trong phần lớn code ứng dụng, ưu tiên access mode có ý nghĩa rõ ràng như setRelease/getAcquire hoặc setVolatile/getVolatile. Dùng fence riêng khi đã hiểu chính xác thứ tự cần bảo vệ và có lý do cụ thể để tách fence khỏi access.
+In most application code, prefer access modes with clear intent such as `setRelease`/`getAcquire` or `setVolatile`/`getVolatile`. Use standalone fences when you understand the exact ordering to protect and have a specific reason to separate the fence from the access.
 
-## 12. Chọn memory mode theo tình huống
+## 12. Choosing a Memory Mode by Scenario
 
-| Tình huống | Mode thường phù hợp |
+| Scenario | Typically Appropriate Mode |
 |---|---|
-| Dữ liệu chỉ dùng trong một thread | Plain |
-| Cần atomic/coherent access cho cùng một biến, không publish dữ liệu khác | Opaque |
-| Producer công bố dữ liệu rồi cập nhật cờ | setRelease |
-| Consumer đọc cờ rồi đọc dữ liệu đã công bố | getAcquire |
-| Cờ trạng thái cần ngữ nghĩa volatile dễ hiểu | setVolatile/getVolatile |
-| Cần cập nhật biến nguyên tử có điều kiện | compareAndSet hoặc compareAndExchange |
-| Cần cộng biến dùng chung nguyên tử | getAndAdd hoặc AtomicInteger/AtomicLong |
-| Cần bảo vệ một invariant qua nhiều biến | synchronized hoặc Lock thường dễ kiểm chứng hơn |
+| Data used only within a single thread | Plain |
+| Atomic/coherent access to a single variable, without publishing other data | Opaque |
+| Producer publishing data and then updating a flag | `setRelease` |
+| Consumer reading a flag and then reading published data | `getAcquire` |
+| Status flag needing straightforward volatile semantics | `setVolatile`/`getVolatile` |
+| Conditional atomic variable update | `compareAndSet` or `compareAndExchange` |
+| Atomic addition on a shared variable | `getAndAdd` or `AtomicInteger`/`AtomicLong` |
+| Protecting an invariant spanning multiple variables | `synchronized` or `Lock` is usually easier to verify |
 
-Không chọn mode chỉ dựa trên giả định rằng mode yếu hơn luôn nhanh hơn. Hãy đo bằng benchmark phù hợp nếu hiệu năng là mục tiêu, và kiểm tra tính đúng đắn của giao thức trước.
+Do not choose a mode solely on the assumption that a weaker mode is always faster. Measure with an appropriate benchmark if performance is a goal, and verify protocol correctness first.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-- **Dùng plain cho dữ liệu chia sẻ mà không đồng bộ:** không có happens-before giữa writer và reader; reader có thể thấy giá trị cũ.
-- **Dùng opaque để publish payload:** opaque chỉ bảo đảm coherence trên cùng biến, không ordering payload với cờ.
-- **Đảo chiều acquire/release:** writer cần setRelease; reader cần getAcquire trên cùng biến tín hiệu.
-- **Cho rằng acquire/release tạo total order toàn cục:** cặp này cung cấp ordering phù hợp, không có total order như volatile operations.
-- **Cho rằng volatile làm count++ nguyên tử:** volatile chỉ bảo đảm ngữ nghĩa truy cập; phép đọc rồi ghi vẫn có thể bị tranh chấp.
-- **Trộn các access mode tùy ý trên cùng biến:** mode của từng lời gọi có thể khác nhau; modifier volatile tại khai báo không nâng mode plain thành volatile.
-- **Dùng plain cho long/double và giả định luôn atomic:** hợp đồng plain không bảo đảm bitwise atomic cho mọi nền tảng.
-- **Đọc payload trước khi acquire:** các thao tác đọc trước acquire không được hưởng ordering mà acquire tạo cho các thao tác sau nó.
-- **Dùng fence mà không có giao thức truyền tín hiệu:** fence một mình không bảo đảm thread khác đã quan sát trạng thái cần thiết.
-- **Dựa vào một stress test không thấy lỗi:** race có thể khó tái hiện; cần lập luận theo JMM và dùng công cụ kiểm thử concurrency phù hợp.
-- **Chọn mode yếu chỉ vì hiệu năng:** mode yếu hơn đòi hỏi giao thức chính xác; sai ordering có thể tạo lỗi khó tái hiện.
+- **Using plain for shared data without synchronization:** there is no happens-before between writer and reader; the reader may see stale values.
+- **Using opaque to publish payload:** opaque only guarantees coherence on the same variable, not ordering between payload and flag.
+- **Inverting acquire/release:** the writer needs `setRelease`; the reader needs `getAcquire` on the same signaling variable.
+- **Assuming acquire/release creates a global total order:** this pair provides matching ordering, not a total order like volatile operations.
+- **Assuming volatile makes `count++` atomic:** volatile only guarantees access semantics; the read followed by write can still race.
+- **Arbitrarily mixing access modes on the same variable:** each call's mode can differ; a `volatile` modifier at declaration does not upgrade plain mode to volatile.
+- **Using plain for `long`/`double` and assuming it is always atomic:** the plain contract does not guarantee bitwise atomicity on all platforms.
+- **Reading payload before acquire:** reads preceding acquire do not receive the ordering that acquire establishes for operations following it.
+- **Using fences without a signaling protocol:** a fence alone does not guarantee another thread has observed the required state.
+- **Relying on a single stress test showing no errors:** races can be hard to reproduce; reason under the JMM and use appropriate concurrency testing tools.
+- **Choosing a weak mode solely for performance:** weaker modes demand a precise protocol; incorrect ordering can cause hard-to-reproduce bugs.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Plain là truy cập thông thường, không tạo ordering liên luồng. Opaque bổ sung atomicity và coherence trên cùng biến nhưng không sắp thứ tự biến khác. Release giữ các thao tác trước lần ghi ở phía trước; acquire giữ các thao tác sau lần đọc ở phía sau và phối hợp với release tương ứng để công bố dữ liệu. Volatile cung cấp ngữ nghĩa volatile cùng total order giữa các volatile operations. VarHandle access mode ghi đè ordering ở khai báo biến, vì vậy phải dùng nhất quán theo giao thức. Với publication, dùng setRelease/getAcquire hoặc setVolatile/getVolatile; với cập nhật nguyên tử, dùng CAS/getAndAdd; với invariant phức tạp, cân nhắc khóa để dễ kiểm chứng.
+Plain is ordinary access, establishing no inter-thread ordering. Opaque adds atomicity and coherence on the same variable but does not order other variables. Release keeps operations before the write ahead of it; acquire keeps operations after the read behind it and pairs with a matching release to publish data. Volatile provides volatile semantics along with a total order across volatile operations. `VarHandle` access modes override the ordering at variable declaration, so they must be used consistently with the protocol. For publication, use `setRelease`/`getAcquire` or `setVolatile`/`getVolatile`; for atomic updates, use CAS/`getAndAdd`; for complex invariants, consider locks for easier verification.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [VarHandle – Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/VarHandle.html)
 - [Java Language Specification – Threads and Locks, Chapter 17](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html)

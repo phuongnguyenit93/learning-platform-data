@@ -1,48 +1,48 @@
-# Shebang trên hệ điều hành hỗ trợ (Java 11+)
+# Shebang on Supported Operating Systems (Java 11+)
 
-## 1. Shebang là gì và liên quan thế nào đến Java 11?
+## 1. What Is a Shebang and How Does It Relate to Java 11?
 
-**Shebang** là dòng đầu tiên bắt đầu bằng `#!` trong một tệp thực thi dạng văn bản trên hệ điều hành hỗ trợ cơ chế này, phổ biến ở Linux, macOS và các hệ Unix-like. Hệ điều hành đọc dòng đó để xác định **chương trình thông dịch/chạy tệp** khi người dùng gọi trực tiếp `./ten-script`.
+A **shebang** is the first line starting with `#!` in a text-based executable file on operating systems that support this mechanism, common on Linux, macOS, and Unix-like systems. The OS reads that line to determine **which interpreter/program to run the file with** when a user directly invokes `./script-name`.
 
-Từ **Java 11**, JEP 330 (*Launch Single-File Source-Code Programs*) bổ sung khả năng đưa Java launcher vào cơ chế này: một tệp chứa mã nguồn Java có thể được chạy như script bằng đường dẫn tệp, ví dụ `./greet`, **không cần gọi `javac` trước**. Đây vẫn là khả năng được hỗ trợ trong Java hiện đại.
+Starting in **Java 11**, JEP 330 (*Launch Single-File Source-Code Programs*) added support for integrating the Java launcher into this mechanism: a file containing Java source code can be executed like a script via its file path, such as `./greet`, **without calling `javac` beforehand**. This capability remains supported in modern Java.
 
-Ví dụ về dòng đầu tệp:
+Example of the first line of the file:
 
 ~~~text
 #!/usr/bin/java --source 11
 ~~~
 
-Trong đó:
+Where:
 
-- `#!`: dấu hiệu shebang phải nằm ở **đầu dòng đầu tiên**.
-- `/usr/bin/java`: đường dẫn tuyệt đối đến Java launcher **thực sự có trên máy**; chỉ là một ví dụ, không phải đường dẫn chung cho mọi máy.
-- `--source 11`: yêu cầu Java chạy ở chế độ **source-file** với mức ngôn ngữ/API Java 11. Phiên bản đang cài phải hỗ trợ mức nguồn này.
+- `#!`: the shebang marker must sit at the **start of the very first line**.
+- `/usr/bin/java`: an absolute path to a Java launcher **actually present on the machine**; this is just an example, not a universal path across all machines.
+- `--source 11`: instructs Java to run in **source-file** mode at the Java 11 language/API level. The installed version must support this source level.
 
-**Phân biệt hai vai trò:** hệ điều hành sử dụng shebang để quyết định gọi `java`; Java launcher sau đó đọc mã nguồn, bỏ qua dòng shebang theo quy tắc của source-file mode, biên dịch trong bộ nhớ và chạy chương trình. Shebang **không phải cú pháp Java** và Java cũng **không trở thành trình thông dịch Bash**.
+**Distinguishing the two roles:** the operating system uses the shebang to decide to invoke `java`; the Java launcher then reads the source code, skips the shebang line according to source-file mode rules, compiles in memory, and runs the program. A shebang **is not Java syntax**, nor does Java **become a Bash interpreter**.
 
-## 2. Điều kiện để chạy được
+## 2. Prerequisites to Run
 
-Để chạy trực tiếp `./greet` theo ví dụ dưới đây, cần thỏa mãn đủ các điều kiện:
+To directly run `./greet` as in the example below, all of the following conditions must be met:
 
-1. **Hệ điều hành hỗ trợ shebang**, như Linux/macOS/Unix-like; Windows thông thường không có cơ chế `#!` tương đương khi chạy `.\greet` từ Command Prompt hoặc PowerShell.
-2. Có **JDK/Java launcher phiên bản 11 trở lên** với tùy chọn `--source` và mức nguồn được chọn vẫn được phiên bản JDK đó hỗ trợ.
-3. Dòng đầu tệp thật sự bắt đầu bằng hai ký tự `#!`, trỏ đến một Java launcher có thể thực thi. Không được đặt dòng trống, BOM (dấu đánh dấu mã hóa) hay ký tự khác trước `#!`.
-4. **Tên tệp chứa shebang không kết thúc bằng `.java`**. Có thể dùng tên không phần mở rộng như `greet`. Đây là quy tắc quan trọng vì Java chỉ bỏ qua dòng shebang khi tệp được chạy dưới dạng script **không có đuôi `.java`**.
-5. Tệp được cấp quyền chạy trên Unix-like bằng `chmod +x`, nằm trên hệ thống tệp cho phép thực thi và được gọi bằng đúng đường dẫn, ví dụ `./greet`.
-6. Tệp được lưu với mã hóa văn bản tương thích; với script dùng trên Unix, nên dùng **UTF-8 không BOM và kết thúc dòng LF** để tránh lỗi xác định trình thông dịch.
+1. **An OS that supports shebang**, such as Linux/macOS/Unix-like; Windows normally lacks an equivalent `#!` mechanism when invoking `.\greet` from Command Prompt or PowerShell.
+2. **JDK/Java launcher version 11 or later** with `--source` and the chosen source level still supported by that JDK version.
+3. The first line genuinely starts with the two characters `#!`, pointing to an executable Java launcher. There must be no blank lines, BOM (byte order mark), or other characters before `#!`.
+4. **The file name containing the shebang does not end in `.java`**. You can use a name without an extension like `greet`. This rule is critical because Java only ignores the shebang line when the file is launched as a script **without the `.java` extension**.
+5. The file has execute permission on Unix-like systems via `chmod +x`, resides on a filesystem permitting execution, and is invoked by an explicit path, e.g., `./greet`.
+6. The file is saved with a compatible text encoding; for scripts on Unix, use **UTF-8 without BOM and LF line endings** to avoid interpreter lookup errors.
 
-Có thể kiểm tra Java launcher hiện có bằng:
+You can check the available Java launcher with:
 
 ~~~bash
 command -v java
 java --version
 ~~~
 
-Nếu `command -v java` trả về `/usr/bin/java` thì ví dụ dưới dùng được nguyên dạng. Nếu trả về đường dẫn khác, thay `/usr/bin/java` trên dòng shebang bằng **đường dẫn tuyệt đối đúng** tới launcher có thể chạy trên máy, đồng thời kiểm tra phiên bản Java. Trên một số máy, `java` là symlink tới thư mục JDK, nhưng shebang chỉ cần trỏ tới đường dẫn thực thi hợp lệ.
+If `command -v java` returns `/usr/bin/java`, the example below works as written. If it returns another path, replace `/usr/bin/java` on the shebang line with the **exact absolute path** to an executable launcher on your machine, and verify the Java version. On some machines, `java` is a symlink to a JDK directory, and the shebang only needs to point to a valid executable path.
 
-## 3. Ví dụ hoàn chỉnh: tệp `greet` chạy như lệnh Unix
+## 3. Complete Example: Running the `greet` File as a Unix Command
 
-Tạo **một tệp tên chính xác là `greet` (không có đuôi `.java`)** với nội dung sau:
+Create **one file named literally `greet` (without a `.java` extension)** with the following content:
 
 ~~~java
 #!/usr/bin/java --source 11
@@ -54,9 +54,9 @@ public class Greet {
 }
 ~~~
 
-Lưu ý khi chép ví dụ: phần `#!/usr/bin/java --source 11` phải là **dòng đầu tiên của tệp**. Khối Markdown ghi ngôn ngữ `java` để dễ đọc mã, nhưng dòng `#!` chỉ hợp lệ **trong ngữ cảnh shebang của source-file mode**, không phải khai báo Java bình thường.
+Note when copying the example: `#!/usr/bin/java --source 11` must be the **very first line of the file**. The Markdown block uses `java` syntax highlighting for readability, but the `#!` line is valid **only in the shebang context of source-file mode**, not as normal Java code.
 
-Trong terminal Linux/macOS, từ thư mục có tệp:
+In a Linux/macOS terminal, from the directory containing the file:
 
 ~~~bash
 chmod +x greet
@@ -65,7 +65,7 @@ chmod +x greet
 ./greet "Ngoc Anh"
 ~~~
 
-Kết quả chuẩn tương ứng:
+Corresponding expected output:
 
 ~~~text
 Hello, Minh!
@@ -73,116 +73,116 @@ Hello, guest!
 Hello, Ngoc Anh!
 ~~~
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. `chmod +x greet` bổ sung quyền thực thi cho tệp.
-2. Khi chạy `./greet Minh`, hệ điều hành nhận diện `#!` và gọi Java launcher được chỉ định trên dòng đầu; `greet` là tệp mã nguồn đầu vào và `Minh` là đối số chương trình.
-3. `--source 11` hướng Java launcher sang chế độ chạy tệp nguồn, mặc dù tên tệp không có `.java`.
-4. Java launcher bỏ qua dòng shebang, xử lý/biên dịch mã nguồn Java trong bộ nhớ rồi gọi `public static void main(String[] args)` của lớp `Greet`.
-5. `args[0]` nhận `Minh`, `"Ngoc Anh"` hoặc không có phần tử nào tùy lệnh gọi. Toán tử điều kiện `args.length == 0 ? "guest" : args[0]` tránh lỗi truy cập phần tử khi không truyền đối số.
+1. `chmod +x greet` grants execute permission to the file.
+2. When running `./greet Minh`, the operating system detects `#!` and invokes the Java launcher specified on the first line; `greet` is the input source file and `Minh` is the program argument.
+3. `--source 11` directs the Java launcher into source-file mode even though the file name has no `.java` extension.
+4. The Java launcher skips the shebang line, processes/compiles the Java source code in memory, and calls `public static void main(String[] args)` on the `Greet` class.
+5. `args[0]` receives `Minh`, `"Ngoc Anh"`, or no element depending on the invocation. The ternary operator `args.length == 0 ? "guest" : args[0]` prevents out-of-bounds access when no argument is passed.
 
-Tên **lớp `Greet` không bắt buộc giống tên tệp script `greet`** trong source-file mode. Tệp có thể không mang phần mở rộng; điều thiết yếu là lớp được chọn để chạy có phương thức `main` phù hợp. Với mã Java 11 như ví dụ, cách viết `public static void main(String[] args)` vẫn là lựa chọn rõ ràng và tương thích.
+The **class name `Greet` does not have to match the script file name `greet`** in source-file mode. The file may omit an extension; what matters is that the selected launch class has a valid `main` method. For Java 11 code as shown, `public static void main(String[] args)` remains the clear, compatible choice.
 
-Ví dụ này **đã được kiểm tra bằng lệnh `java --source 11` với một tệp không có đuôi `.java`**: hai trường hợp `Minh` và không truyền đối số lần lượt in đúng `Hello, Minh!` và `Hello, guest!`. Thao tác `chmod` và gọi `./greet` chỉ áp dụng trên hệ điều hành Unix-like có hỗ trợ shebang.
+This example **has been verified with `java --source 11` on a file without a `.java` extension**: the two cases with `Minh` and with no arguments print `Hello, Minh!` and `Hello, guest!` respectively. The `chmod` step and `./greet` invocation apply only on Unix-like OSes that support shebang.
 
-## 4. Vì sao phải đặt `--source` và bỏ đuôi `.java`?
+## 4. Why Must You Specify `--source` and Omit `.java`?
 
-Khi chạy một tệp `Hello.java` bình thường, Java launcher có thể tự nhận biết chế độ chạy nguồn qua phần mở rộng:
+When running a normal `Hello.java` file, the Java launcher automatically detects source-file mode from the extension:
 
 ~~~bash
 java Hello.java
 ~~~
 
-Với script tên `greet`, không có `.java` để kích hoạt chế độ đó. Vì vậy phải có `--source <N>` trước tên tệp:
+With a script named `greet`, there is no `.java` to trigger that mode. Hence `--source <N>` is required before the file name:
 
 ~~~bash
 java --source 11 greet Minh
 ~~~
 
-Câu lệnh trên là cách **gọi trực tiếp Java launcher** để thử nghiệm hoặc chẩn đoán, không yêu cầu Unix thực thi shebang. Java nhận biết tên tệp không kết thúc bằng `.java` và nếu dòng đầu bắt đầu bằng `#!` thì **bỏ qua dòng đầu đó** khi biên dịch.
+That command **invokes the Java launcher directly** for testing or diagnostics without requiring Unix to interpret the shebang. Java recognizes a file name not ending in `.java`, and if its first line starts with `#!`, it **skips that first line** during compilation.
 
-Ngược lại, cách sau **không hợp lệ**:
+Conversely, the following is **invalid**:
 
 ~~~text
-Tên tệp: greet.java
-Dòng 1:  #!/usr/bin/java --source 11
+File name: greet.java
+Line 1:    #!/usr/bin/java --source 11
 ~~~
 
-Vì tệp kết thúc bằng `.java`, Java xử lý nội dung như mã nguồn Java thông thường. Dòng `#!` lúc này tạo lỗi cú pháp (chẳng hạn `illegal character: '#'`). **Chỉ đổi quyền bằng `chmod +x` không sửa được lỗi này.** Để dùng shebang, đổi tên tệp sang `greet`; để dùng `greet.java`, bỏ dòng shebang và chạy `java greet.java` nếu mã nguồn có lớp phù hợp.
+Because the file ends with `.java`, Java treats its content as ordinary Java source code. The `#!` line then causes a syntax error (such as `illegal character: '#'`). **Changing permissions with `chmod +x` alone will not fix this error.** To use a shebang, rename the file to `greet`; to use `greet.java`, remove the shebang line and run `java greet.java` with an appropriate class.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Tệp | Dòng đầu | Cách chạy | Kết luận |
+| File | First Line | How to Run | Verdict |
 | --- | --- | --- | --- |
-| `greet` | `#!/usr/bin/java --source 11` | `chmod +x greet` rồi `./greet` | Đúng trên Unix-like có Java đúng đường dẫn |
-| `greet` | `#!/usr/bin/java --source 11` | `java --source 11 greet` | Đúng khi gọi launcher trực tiếp |
-| `Greet.java` | `public class Greet { ... }` | `java Greet.java` | Đúng: source-file mode, không dùng shebang |
-| `greet.java` | `#!/usr/bin/java --source 11` | `./greet.java` hoặc `java greet.java` | Sai: Java không bỏ qua shebang của tệp `.java` |
-| `greet` | Mã Java bình thường, không shebang | `./greet` | Sai: hệ điều hành không biết phải dùng Java; hãy dùng `java --source 11 greet` |
+| `greet` | `#!/usr/bin/java --source 11` | `chmod +x greet` then `./greet` | Valid on Unix-like OSes with Java at that path |
+| `greet` | `#!/usr/bin/java --source 11` | `java --source 11 greet` | Valid when invoking launcher directly |
+| `Greet.java` | `public class Greet { ... }` | `java Greet.java` | Valid: source-file mode, no shebang |
+| `greet.java` | `#!/usr/bin/java --source 11` | `./greet.java` or `java greet.java` | Invalid: Java does not skip shebang in `.java` files |
+| `greet` | Normal Java code, no shebang | `./greet` | Invalid: OS does not know to use Java; use `java --source 11 greet` |
 
-Các bảng trên giả định mã Java bên trong hợp lệ và JDK hỗ trợ mức `--source 11`.
+The table above assumes valid Java code inside and a JDK supporting `--source 11`.
 
-## 5. Hiểu luồng khởi chạy: không có bước `javac` riêng
+## 5. Understanding the Launch Flow: No Separate `javac` Step
 
 ~~~text
-Người dùng: ./greet Minh
+User: ./greet Minh
             |
             v
-Hệ điều hành Unix-like đọc dòng #! của tệp greet
+Unix-like OS reads #! line of file greet
             |
             v
-Gọi Java launcher: /usr/bin/java --source 11 greet Minh
+Invokes Java launcher: /usr/bin/java --source 11 greet Minh
             |
             v
-Java launcher đọc tệp greet, bỏ qua shebang
+Java launcher reads file greet, skips shebang
             |
             v
-Biên dịch mã nguồn vào bộ nhớ và nạp lớp
+Compiles source code into memory and loads class
             |
             v
-Chạy Greet.main(new String[] { "Minh" })
+Runs Greet.main(new String[] { "Minh" })
             |
             v
 stdout: Hello, Minh!
 ~~~
 
-Sơ đồ thể hiện **ý nghĩa logic** của việc khởi chạy; cách hệ điều hành đóng gói đối số shebang phụ thuộc nền tảng và Java launcher xử lý cú pháp hỗ trợ. Không dùng sơ đồ để suy ra rằng Bash hay kernel tự biên dịch Java.
+The diagram illustrates the **logical flow** of launching; how the OS packages shebang arguments is platform-dependent, and the Java launcher processes the supported syntax. Do not conclude from the diagram that Bash or the kernel compiles Java itself.
 
-Cơ chế này đặc biệt hữu ích cho script nhỏ và tiện ích nội bộ vì không phải tạo thủ công `.class` hay `.jar`. **Không có tệp `Greet.class` được tạo trên ổ đĩa chỉ bởi lệnh chạy source-file mode**; launcher biên dịch và nạp mã nguồn trong quá trình chạy. Khi chạy lại, mã nguồn vẫn phải được xử lý; đây không phải cơ chế đóng gói tối ưu cho ứng dụng lớn.
+This mechanism is especially handy for small scripts and internal utilities because you do not need to manually produce `.class` or `.jar` files. **No `Greet.class` file is created on disk solely by running in source-file mode**; the launcher compiles and loads the source at runtime. On subsequent runs, the source still has to be processed; this is not an optimal packaging mechanism for large applications.
 
-Nếu có lỗi biên dịch, chương trình không bắt đầu thực thi `main`, thông báo được ghi ra stderr và launcher trả mã thoát khác 0. Nếu lỗi xảy ra trong `main`, đó là lỗi chạy chương trình Java bình thường, không phải lỗi của bản thân shebang.
+If compilation fails, execution of `main` never starts, messages are printed to stderr, and the launcher returns a non-zero exit code. If an error occurs inside `main`, that is a normal Java runtime error, not a shebang failure itself.
 
-## 6. Chọn đúng Java khi đường dẫn cài đặt khác nhau
+## 6. Choosing the Right Java When Installation Paths Differ
 
-**Cách đơn giản và dễ dự đoán:** dùng đường dẫn tuyệt đối của Java launcher trong shebang. Ví dụ đường dẫn sau chỉ mang tính minh họa và cần thay bằng đường dẫn cài đặt thực:
+**Simple, predictable approach:** use the absolute path to the Java launcher in the shebang. The path below is purely illustrative and must be replaced with your actual installation path:
 
 ~~~text
 #!/opt/jdk-21/bin/java --source 11
 ~~~
 
-Ở đây JDK 21 có thể chạy mã nguồn tương thích Java 11, miễn mức nguồn được hỗ trợ. Trước khi triển khai hãy kiểm tra `/opt/jdk-21/bin/java` tồn tại và có quyền thực thi.
+Here JDK 21 can run Java 11-compatible source code as long as that source level is supported. Before deploying, verify `/opt/jdk-21/bin/java` exists and is executable.
 
-Trên một số hệ Unix có lệnh `env` hỗ trợ tùy chọn tách đối số `-S`, bạn cũng có thể dùng:
+On some Unix systems whose `env` command supports the `-S` argument-splitting option, you can also use:
 
 ~~~text
 #!/usr/bin/env -S java --source 11
 ~~~
 
-Cách này tra cứu `java` theo biến môi trường `PATH` thay vì ghim đường dẫn JDK. **Chỉ sử dụng khi `/usr/bin/env` của hệ điều hành thực sự hỗ trợ `-S`**, và khi `PATH` trong môi trường khởi chạy chọn đúng phiên bản Java. Một số hệ thống hoặc công cụ `env` không có tùy chọn này.
+This looks up `java` via the `PATH` environment variable instead of hardcoding a JDK path. **Use this only when the OS's `/usr/bin/env` genuinely supports `-S`**, and when `PATH` in the launch environment selects the intended Java version. Some systems or `env` implementations lack this option.
 
-Không nên tùy tiện thay bằng:
+Do not casually replace it with:
 
 ~~~text
 #!/usr/bin/env java --source 11
 ~~~
 
-Cách đó có thể bị hệ điều hành chuyển nguyên chuỗi `java --source 11` thành **một đối số** cho `env`, dẫn tới `env` không tìm thấy lệnh cần chạy. Cú pháp shebang không có quy tắc tách đối số hoàn toàn giống shell; dùng đường dẫn Java tuyệt đối hoặc `env -S` khi đã xác minh hỗ trợ.
+The OS may pass the entire string `java --source 11` as **one single argument** to `env`, causing `env` to fail to find the command. Shebang syntax does not split arguments identically to a shell; use an absolute Java path or `env -S` once support is confirmed.
 
-**Quy tắc thực hành:** Khi tài liệu, script và máy chạy thuộc cùng một môi trường được kiểm soát, shebang với đường dẫn Java tuyệt đối thường dễ kiểm tra và gỡ lỗi nhất. Khi script cần chạy nhiều máy, hãy mô tả rõ yêu cầu về `env -S`, `PATH` và phiên bản JDK thay vì giả định mọi hệ Unix giống nhau.
+**Practical rule:** When documentation, scripts, and target machines share a controlled environment, a shebang with an absolute Java path is usually easiest to test and debug. When a script must run across diverse machines, clearly document requirements for `env -S`, `PATH`, and JDK version instead of assuming all Unix systems behave alike.
 
-## 7. Truyền đối số và dùng khi chạy tác vụ
+## 7. Passing Arguments and Using in Tasks
 
-Các đối số đặt **sau tên tệp script** đi vào mảng `String[] args` của phương thức `main`.
+Arguments placed **after the script file name** enter the `String[] args` array of `main`.
 
 ~~~bash
 ./greet Minh
@@ -190,71 +190,71 @@ Các đối số đặt **sau tên tệp script** đi vào mảng `String[] args
 ./greet
 ~~~
 
-Dấu nháy đôi trong lệnh thứ hai khiến shell truyền `Ngoc Anh` thành **một đối số** (với dấu cách bên trong); chúng không trở thành phần dữ liệu trong `args[0]`. Không có đối số thì `args.length == 0`.
+Double quotes in the second command tell the shell to pass `Ngoc Anh` as **a single argument** (including the space); the quotes do not become part of the data inside `args[0]`. With no arguments, `args.length == 0`.
 
-Khi gọi Java launcher trực tiếp, nguyên tắc vẫn vậy:
+When invoking the Java launcher directly, the same rule holds:
 
 ~~~bash
 java --source 11 greet Minh
 ~~~
 
-`--source 11` là **tùy chọn của Java launcher**. `greet` là **tên tệp nguồn**. `Minh` là **đối số gửi đến chương trình**. Nếu đặt `Minh` trước `greet` hoặc `--source` sau tên script, Java launcher không hiểu vị trí đó như trường hợp mong muốn.
+`--source 11` is a **Java launcher option**. `greet` is the **source file name**. `Minh` is the **argument sent to the program**. Placing `Minh` before `greet`, or `--source` after the script name, will not match the intended positions.
 
-Dùng dạng này cho script nhỏ như đọc tham số, kiểm tra dữ liệu, hiển thị thông tin hoặc tự động hóa tác vụ đơn giản. Nếu cần chương trình nhiều thành phần, build lặp lại, test/đóng gói và phân phối, sử dụng cách tổ chức project/build tool phù hợp. Trong phạm vi bài này, chỉ cần **một tệp mã nguồn làm điểm vào**; các JDK mới đã mở rộng một số khả năng chạy nguồn nhưng không thay đổi nguyên lý shebang cốt lõi của Java 11.
+Use this pattern for small scripts like reading parameters, checking data, printing summaries, or automating simple tasks. If you need multi-component programs, repeatable builds, automated testing/packaging, and distribution, use a proper project/build-tool structure. Within the scope of this lesson, only **one source file as the entry point** is needed; newer JDKs extended some source-launch capabilities without altering the core Java 11 shebang mechanism.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Fixes
 
-| Hiện tượng/lỗi điển hình | Nguyên nhân có thể | Cách xử lý |
+| Typical Symptom/Error | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Permission denied` khi `./greet` | Chưa cấp quyền thực thi hoặc hệ thống tệp cấm chạy | `chmod +x greet`; kiểm tra quyền và tùy chọn mount |
-| `No such file or directory` / `bad interpreter` | Đường dẫn Java trong shebang không tồn tại hoặc không thực thi được | Kiểm tra `command -v java`; cập nhật dòng `#!` theo đường dẫn thật |
-| `bad interpreter ... ^M` | Tệp dùng kết thúc dòng CRLF trên môi trường cần LF | Chuyển dòng sang LF và lưu lại |
-| `illegal character: '#'` | Dòng shebang được đưa vào trình biên dịch như mã Java, thường do dùng tên `.java` | Bỏ đuôi `.java` của tệp shebang; hoặc bỏ shebang nếu dùng `.java` |
-| `env: ... No such file or directory` | `env` không tách đúng phần `java --source ...` hoặc `PATH` sai | Dùng đường dẫn tuyệt đối hoặc `env -S` khi có hỗ trợ |
-| `Unrecognized option` / `invalid source release` | JDK đang chạy không hỗ trợ tùy chọn/mức nguồn đã ghi | Kiểm tra `java --version` và `java --help`; chọn JDK/mức nguồn được hỗ trợ |
-| Java báo lỗi phương thức `main` | Lớp đầu vào không có entry point hợp lệ với mức Java chọn | Với Java 11, định nghĩa `public static void main(String[] args)` trong lớp cần chạy |
-| `No such file` khi gõ `greet` | Thư mục hiện tại không nằm trong `PATH` | Gọi `./greet` hoặc đường dẫn tới script |
-| Script chạy được qua `java --source 11 greet` nhưng không chạy được qua `./greet` | Phần Java hợp lệ, vấn đề nằm ở shebang, quyền hoặc hệ điều hành | Kiểm tra đúng dòng đầu, đường dẫn interpreter, LF và quyền chạy |
+| `Permission denied` on `./greet` | Execute permission not set or filesystem forbids execution | `chmod +x greet`; check permissions and mount options |
+| `No such file or directory` / `bad interpreter` | Java path in shebang does not exist or is not executable | Run `command -v java`; update `#!` line with the real path |
+| `bad interpreter ... ^M` | File uses CRLF line endings where LF is required | Convert line endings to LF and save |
+| `illegal character: '#'` | Shebang line fed to compiler as Java code, usually due to `.java` suffix | Drop `.java` from the shebang file; or remove the shebang if keeping `.java` |
+| `env: ... No such file or directory` | `env` did not split `java --source ...` or `PATH` is wrong | Use an absolute path or `env -S` where supported |
+| `Unrecognized option` / `invalid source release` | Running JDK does not support the specified option/source level | Check `java --version` and `java --help`; pick a supported JDK/source level |
+| Java reports missing/invalid `main` method | Entry class lacks a valid entry point for the chosen Java level | For Java 11, define `public static void main(String[] args)` in the launch class |
+| `No such file` when typing `greet` | Current directory is not on `PATH` | Invoke `./greet` or a path to the script |
+| Script works via `java --source 11 greet` but fails via `./greet` | Java part is valid; issue is shebang, permissions, or OS | Check exact first line, interpreter path, LF line endings, and execute bit |
 
-Một số hệ điều hành hiển thị thông báo lỗi khác nhau cho cùng nguyên nhân. Dùng cặp lệnh dưới đây để tách lỗi ở **tầng hệ điều hành** khỏi lỗi ở **tầng Java launcher**:
+Different operating systems may show different messages for the same root cause. Use this pair of commands to separate **OS-layer** failures from **Java-launcher-layer** failures:
 
 ~~~bash
 java --source 11 greet Minh
 ./greet Minh
 ~~~
 
-Nếu lệnh đầu chạy đúng còn lệnh thứ hai lỗi, ưu tiên kiểm tra `#!`, đường dẫn tuyệt đối, quyền thực thi, xuống dòng LF và hỗ trợ shebang của hệ điều hành.
+If the first succeeds and the second fails, prioritize checking `#!`, absolute path, execute permissions, LF line endings, and OS shebang support.
 
-### Những điều cần tránh
+### Things to Avoid
 
-- **Không đặt shebang ở dòng thứ hai** hoặc trước nó có BOM/khoảng trắng. Hệ điều hành có thể không nhận diện script.
-- **Không đặt lệnh Bash vào phần thân mã nguồn Java**. Trừ dòng `#!` được xử lý đặc biệt, nội dung còn lại vẫn phải là mã Java hợp lệ.
-- **Không gắn `.java` cho tệp có shebang** rồi kỳ vọng Java tự bỏ qua dòng `#!`.
-- **Không nhầm `--source 11` với “dùng đúng JDK 11”**. Nó chọn mức ngôn ngữ/API được JDK đang chạy hỗ trợ; chính đường dẫn tới `java` quyết định Java launcher/runtime được sử dụng.
-- **Không cho rằng mọi JDK tương lai sẽ vĩnh viễn hỗ trợ `--source 11`**. Danh sách mức nguồn cũ có thể thay đổi theo phiên bản JDK; kiểm tra công cụ trên máy thực tế.
-- **Không cho rằng Windows có thể trực tiếp chạy `./greet` nhờ shebang**. Trên Windows, cách sử dụng chính là gọi Java launcher tường minh khi cần thử source-file mode.
+- **Do not put the shebang on line 2** or precede it with a BOM or whitespace. The OS may fail to recognize the script.
+- **Do not put Bash commands in the Java source body**. Aside from the specially handled `#!` line, the rest must be valid Java code.
+- **Do not name a shebang file `.java`** expecting Java to skip the `#!` line automatically.
+- **Do not confuse `--source 11` with "using JDK 11 itself"**. It chooses the language/API level supported by the active JDK; the path to `java` determines which launcher/runtime runs.
+- **Do not assume every future JDK will support `--source 11` forever**. Supported legacy source levels may change across JDK releases; verify the tools on your machine.
+- **Do not assume Windows natively runs `./greet` via shebang**. On Windows, the primary workflow is calling the Java launcher explicitly when using source-file mode.
 
-## 9. Khi nào nên dùng và checklist cuối
+## 9. When to Use It and Final Checklist
 
-Shebang với Java phù hợp khi muốn biến một đoạn Java ngắn thành lệnh dòng lệnh quen thuộc trên Unix-like, đặc biệt khi cả nhóm đã dùng Java và máy chạy có JDK. Để nội dung dễ bảo trì, hãy luôn lưu tài liệu về phiên bản Java, đường dẫn launcher hoặc chính sách dùng `env -S`.
+Java shebang scripts fit well when turning a short Java program into a familiar command-line tool on Unix-like systems, especially when the team already uses Java and machines have a JDK installed. To keep things maintainable, always document the Java version, launcher path, or `env -S` policy.
 
-**Checklist trước khi chạy:**
+**Pre-run checklist:**
 
-1. Tệp script tên `greet`, **không** phải `greet.java`.
-2. Hai byte đầu là `#!`, không có BOM; dòng đầu chỉ rõ Java launcher và `--source N`.
-3. JDK thực tế chạy được phiên bản nguồn `N` đã chọn.
-4. Tệp là mã nguồn Java hợp lệ với entry point phù hợp (Java 11: `public static void main(String[] args)`).
-5. Trên Unix-like: quyền thực thi đã bật, dòng kết thúc kiểu LF, launcher tồn tại.
-6. Gọi bằng `./greet`, truyền đối số phía sau, kiểm tra stdout và mã thoát.
-7. Nếu có lỗi, thử `java --source 11 greet` để phân biệt lỗi Java với lỗi shebang.
+1. Script file is named `greet`, **not** `greet.java`.
+2. First two bytes are `#!`, with no BOM; first line specifies the Java launcher and `--source N`.
+3. The actual JDK supports the chosen source version `N`.
+4. File contains valid Java source with an appropriate entry point (Java 11: `public static void main(String[] args)`).
+5. On Unix-like OSes: execute bit enabled, LF line endings, valid launcher path.
+6. Run via `./greet`, pass arguments after it, verify stdout and exit code.
+7. On failure, test `java --source 11 greet` to isolate Java errors from shebang errors.
 
-**Ghi nhớ:** Java 11 không biến Java thành ngôn ngữ shell. Shebang giúp **hệ điều hành chọn Java launcher**; `--source` cho phép **Java chạy một tệp nguồn như script**. Hai cơ chế phối hợp tạo trải nghiệm gọi chương trình bằng `./ten-script` trên hệ điều hành hỗ trợ, và vẫn là kiến thức hữu ích trên các JDK hiện đại.
+**Key takeaway:** Java 11 does not turn Java into a shell language. The shebang lets **the OS pick the Java launcher**; `--source` lets **Java run a source file as a script**. Together, they give the experience of running `./script-name` on supported OSes and remain practical on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330): đặc tả tính năng được đưa vào Java 11, bao gồm shebang và source-file mode.
-- [OpenJDK/Dev.java — Launching Simple Source-Code Programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/): hướng dẫn hiện hành và ví dụ chạy tệp nguồn như shebang.
-- [Oracle Java Command Reference, Java SE 25 — Source-File Mode](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs): chế độ chạy nguồn, `--source`, chọn lớp chạy và truyền đối số.
-- [JetBrains IntelliJ IDEA — Run shebang scripts](https://www.jetbrains.com/help/idea/shebang-scripts.html): cách bố trí shebang, điều kiện tệp và quyền thực thi trên Linux/macOS.
+- [JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330): specification of the feature introduced in Java 11, including shebang and source-file mode.
+- [OpenJDK/Dev.java — Launching Simple Source-Code Programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/): current guide and example of running a source file as a shebang script.
+- [Oracle Java Command Reference, Java SE 25 — Source-File Mode](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs): source-file mode, `--source`, launch class selection, and argument passing.
+- [JetBrains IntelliJ IDEA — Run shebang scripts](https://www.jetbrains.com/help/idea/shebang-scripts.html): shebang layout, file requirements, and execute permissions on Linux/macOS.
 
-Bài học chỉ dùng các nguyên tắc đang được hỗ trợ: Java 11+ source-file mode, shebang trên hệ điều hành tương ứng, cách truyền đối số và kiểm tra lỗi thực tế.
+This lesson uses only currently supported principles: Java 11+ source-file mode, OS shebang support where applicable, argument passing, and practical troubleshooting.

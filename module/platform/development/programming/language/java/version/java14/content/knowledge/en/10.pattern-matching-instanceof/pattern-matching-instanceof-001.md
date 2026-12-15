@@ -1,22 +1,22 @@
-# Gộp kiểm tra kiểu, chuyển kiểu và khai báo biến bằng mẫu instanceof
+# Combining Type Check, Cast, and Variable Declaration with the instanceof Pattern
 
-## Mục tiêu
+## Objectives
 
-Trong Java hiện đại, **type pattern cho toán tử `instanceof`** cho phép gom ba thao tác thường phải viết riêng — kiểm tra kiểu, ép kiểu và khai báo biến có kiểu cụ thể — thành một biểu thức dễ đọc và được trình biên dịch kiểm tra.
+In modern Java, a **type pattern for the `instanceof` operator** lets you combine three operations that traditionally had to be written separately — checking the type, casting, and declaring a variable of that concrete type — into a single readable, compiler-checked expression.
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-- Viết đúng cú pháp `expression instanceof Type variable` và sử dụng pattern variable khi phép thử khớp.
-- Hiểu vì sao pattern variable chỉ hợp lệ tại nơi compiler **biết chắc kiểm tra kiểu thành công**, tức *flow scoping / definite matching*.
-- Kết hợp đúng với `if/else`, `&&`, `||`, phủ định `!` và guard clause.
-- Xác định cách `null`, generics, kiểu tham chiếu và type erasure tác động đến `instanceof`.
-- Biên dịch/chạy chương trình Java 17+ và kiểm chứng các ca đúng kiểu, sai kiểu, chuỗi rỗng, `null`, điều kiện ngắn mạch.
+- Write the `expression instanceof Type variable` syntax correctly and use the pattern variable when the test matches.
+- Understand why a pattern variable is only valid where the compiler **knows for sure that the type check succeeded**, known as *flow scoping / definite matching*.
+- Combine it properly with `if/else`, `&&`, `||`, negation `!`, and guard clauses.
+- Determine how `null`, generics, reference types, and type erasure affect `instanceof`.
+- Compile and run Java 17+ programs and verify matching-type, wrong-type, empty-string, `null`, and short-circuit condition cases.
 
-**Tương thích phiên bản:** Pattern matching for `instanceof` là tính năng **chính thức từ Java 16** và tiếp tục được hỗ trợ trong Java hiện đại. Các ví dụ chạy trên **JDK 17 trở lên**, không dùng `--enable-preview` hay cú pháp thử nghiệm của Java 14. Đây là kiến thức vẫn đang được áp dụng.
+**Version compatibility:** Pattern matching for `instanceof` has been a **standard feature since Java 16** and continues to be supported in modern Java. The examples run on **JDK 17 or later**, without using `--enable-preview` or experimental Java 14 syntax. This knowledge remains actively applicable today.
 
-## 1. Bài toán: kiểm tra kiểu, cast, khai báo biến
+## 1. The problem: type check, cast, variable declaration
 
-Khi một giá trị được khai báo là `Object`, lúc chạy nó có thể là `String`:
+When a value is declared as `Object`, at runtime it may be a `String`:
 
 ```java
 Object value = "Hello";
@@ -26,13 +26,13 @@ if (value instanceof String) {
 }
 ```
 
-Cách viết trên **vẫn hợp lệ** trong Java, nhưng phải lặp lại `String` và biểu thức `value`:
+The code above is **still valid** in Java, but it repeats `String` and the expression `value`:
 
-1. `value instanceof String` kiểm tra đối tượng có tương thích với `String` hay không.
-2. `(String) value` là phép ép kiểu tham chiếu sau khi đã biết kiểm tra đúng.
-3. `String text` tạo biến cục bộ để sử dụng các phương thức của chuỗi.
+1. `value instanceof String` checks whether the object is compatible with `String`.
+2. `(String) value` is a reference cast performed after the check is known to be true.
+3. `String text` creates a local variable to call string methods.
 
-Với **type pattern**, ba việc này được gộp:
+With a **type pattern**, these three steps are combined:
 
 ```java
 Object value = "Hello";
@@ -41,19 +41,19 @@ if (value instanceof String text) {
 }
 ```
 
-Cú pháp `value instanceof String text` gồm:
+The syntax `value instanceof String text` consists of:
 
-- `value`: biểu thức được kiểm tra.
-- `String`: kiểu tham chiếu mục tiêu.
-- `text`: **pattern variable** nhận chính tham chiếu đã khớp và có kiểu `String` trong những phạm vi hợp lệ.
+- `value`: the expression being tested.
+- `String`: the target reference type.
+- `text`: the **pattern variable** that receives the matched reference and has type `String` within valid scopes.
 
-Nếu biểu thức kiểm tra đúng, trình biên dịch cho phép dùng `text.length()` mà không phải viết cast `(String)`. Java **không tạo một chuỗi mới** vì pattern khớp; nó ràng buộc cùng tham chiếu dưới kiểu đã kiểm tra. Kiểu khai báo gốc của `value` vẫn là `Object`.
+If the expression matches, the compiler allows calling `text.length()` without writing a `(String)` cast. Java **does not create a new string** because the pattern matched; it binds the same reference under the checked type. The original declared type of `value` remains `Object`.
 
-Type pattern không phải một phép chuyển đổi dữ liệu tùy ý. Ví dụ, `String` không tự biến thành `Integer` và một chuỗi số không tự được parse thành số. Nó cũng không loại bỏ nhu cầu xác thực dữ liệu nghiệp vụ sau khi kiểm tra kiểu thành công.
+A type pattern is not an arbitrary data conversion. For example, a `String` does not automatically turn into an `Integer`, and a numeric string is not automatically parsed into a number. Nor does it eliminate the need for business data validation after the type check succeeds.
 
-## 2. Ý nghĩa runtime, tính an toàn và null
+## 2. Runtime semantics, safety, and null
 
-Xét phương thức minh họa (phải đặt trong một class để biên dịch):
+Consider this illustrative method (which must be placed inside a class to compile):
 
 ```java
 static String describeKind(Object input) {
@@ -67,40 +67,40 @@ static String describeKind(Object input) {
 }
 ```
 
-Mỗi nhánh đúng có một pattern variable với **kiểu cụ thể** tương ứng. `Integer` ở đây là wrapper class của `int`; `instanceof Integer number` kiểm tra một kiểu tham chiếu, không phải mẫu primitive `int`. Nếu đầu vào là `Long`, nó không khớp với `Integer` chỉ vì cả hai là số.
+Each matching branch has a pattern variable with the corresponding **concrete type**. `Integer` here is the wrapper class for `int`; `instanceof Integer number` checks a reference type, not a primitive `int` pattern. If the input is a `Long`, it does not match `Integer` simply because both are numbers.
 
-**Null không khớp type pattern**:
+**Null does not match a type pattern**:
 
 ```java
 Object value = null;
 if (value instanceof String text) {
-    System.out.println(text.length()); // Không chạy.
+    System.out.println(text.length()); // Does not execute.
 }
 ```
 
-Phép thử trên trả `false`, không tự ném `NullPointerException`. Nhưng nếu bạn gọi `value.toString()` **trước** phép thử thì vẫn có thể bị NPE. Khi cần phân biệt null và đối tượng sai kiểu, thêm nhánh `value == null` phù hợp.
+The test above returns `false` and does not throw a `NullPointerException` by itself. However, if you call `value.toString()` **before** the test, an NPE can still occur. When you need to distinguish `null` from an object of the wrong type, add an appropriate `value == null` branch.
 
-Phép cast tường minh `(String) value` có thể ném `ClassCastException` nếu kiểu runtime không phù hợp. Type pattern cung cấp chứng cứ từ phép thử, nên code trong nhánh khớp không cần một phép cast lặp lại. Điều đó giảm nguy cơ cast nhầm, nhất là khi xử lý dữ liệu đầu vào không đồng nhất.
+An explicit cast `(String) value` can throw `ClassCastException` if the runtime type does not match. A type pattern carries the proof from the test, so code in the matching branch does not need a repeated cast. This reduces the risk of casting to the wrong type, especially when handling heterogeneous input data.
 
-## 3. Flow scoping: biến pattern có phạm vi theo đường chạy
+## 3. Flow scoping: pattern variables are scoped along execution paths
 
-Pattern variable **không mặc nhiên tồn tại từ nơi khai báo cho đến cuối method**. Compiler xác định vị trí nào đã *definitely matched*: mọi đường thực thi đến vị trí đó đều phải chứng minh pattern đã khớp.
+A pattern variable **does not automatically stay in scope from its declaration to the end of the method**. The compiler determines where the pattern is *definitely matched*: every execution path reaching that point must prove that the pattern matched.
 
-### 3.1. Nhánh đúng của if
+### 3.1. The true branch of an if statement
 
 ```java
 Object item = "Java";
 if (item instanceof String text) {
-    System.out.println(text.length()); // Hợp lệ: 4.
+    System.out.println(text.length()); // Valid: 4.
 } else {
     System.out.println("not a String");
 }
-// Không dùng text ở đây; nhánh không khớp cũng có thể đi tới đây.
+// Cannot use text here; the non-matching branch can also reach this point.
 ```
 
-Trong nhánh `if` đúng, `text` đã được ràng buộc. Trong `else` hoặc sau `if` không có loại trừ đường sai, compiler không thể giả định rằng biến này tồn tại.
+In the matching `if` branch, `text` is bound. In `else`, or after an `if` that does not rule out the failing path, the compiler cannot assume the variable exists.
 
-### 3.2. Kết hợp an toàn bằng &&
+### 3.2. Safe combination with &&
 
 ```java
 if (item instanceof String text && text.length() >= 4) {
@@ -108,22 +108,22 @@ if (item instanceof String text && text.length() >= 4) {
 }
 ```
 
-`&&` sử dụng **short-circuit evaluation**: vế phải chỉ được đánh giá khi vế trái đúng. Vì vậy khi vế phải gọi `text.length()`, pattern đã khớp và `text` chắc chắn có kiểu `String`.
+`&&` uses **short-circuit evaluation**: the right-hand side is only evaluated when the left-hand side is true. Therefore, when the right-hand side calls `text.length()`, the pattern has already matched and `text` is guaranteed to have type `String`.
 
-Nếu muốn kiểm tra **độ dài sau khi bỏ khoảng trắng**, cần chủ động dùng `text.strip().length()`, không mặc định rằng điều kiện `text.length()` đã làm sạch đầu vào.
+If you want to check the **length after trimming whitespace**, you must explicitly call `text.strip().length()`, rather than assuming `text.length()` checks cleaned input.
 
-### 3.3. Cú pháp sai với ||
+### 3.3. Invalid usage with ||
 
 ```java
-// MÃ CỐ Ý SAI (KHÔNG BIÊN DỊCH):
+// INTENTIONALLY INVALID CODE (DOES NOT COMPILE):
 if (item instanceof String text || text.isBlank()) {
     System.out.println("checked");
 }
 ```
 
-`||` chỉ cần đánh giá vế phải khi vế trái **sai**; đó chính là lúc type pattern **không khớp**, nên `text` không có phạm vi hợp lệ bên vế phải.
+`||` only evaluates its right-hand side when the left-hand side is **false**; that is precisely when the type pattern **did not match**, so `text` is not in scope on the right-hand side.
 
-Tuy nhiên, **không phải mọi lần dùng `||` với pattern đều sai**. Với điều kiện phủ định:
+However, **not every use of `||` with a pattern is invalid**. With a negated condition:
 
 ```java
 if (!(item instanceof String text) || text.isBlank()) {
@@ -131,9 +131,9 @@ if (!(item instanceof String text) || text.isBlank()) {
 }
 ```
 
-Đây là **đoạn mã hợp lệ**: để tới `text.isBlank()`, vế trái phủ định phải là `false`, tức `item instanceof String text` đã đúng. Quy tắc thực tế là **biến chỉ được dùng ở đường đã khớp**, không phải cấm một toán tử theo tên.
+This is **valid code**: to reach `text.isBlank()`, the negated left-hand side must be `false`, meaning `item instanceof String text` was true. The actual rule is that **a variable can only be used on paths where the pattern matched**, not a blanket ban on any operator by name.
 
-### 3.4. Guard clause với phủ định
+### 3.4. Guard clause with negation
 
 ```java
 static String normalize(Object item) {
@@ -144,23 +144,23 @@ static String normalize(Object item) {
 }
 ```
 
-Với `normalize("  Java ")`, kết quả là `"Java"`; với `normalize(7)`, kết quả là `"-"`. Dù `text` xuất hiện **sau** câu `if`, code vẫn hợp lệ: đường mà pattern không khớp đã kết thúc method bằng `return`. Mọi đường còn chạy đến `text.strip()` đều có bằng chứng pattern đã khớp. Đây là một **guard clause** giúp tránh lồng nhiều tầng.
+With `normalize("  Java ")`, the result is `"Java"`; with `normalize(7)`, the result is `"-"`. Even though `text` appears **after** the `if` statement, the code is valid: the path where the pattern did not match exits the method with `return`. Any path that still reaches `text.strip()` carries proof that the pattern matched. This is a **guard clause** that helps avoid deep nesting.
 
-Ngược lại:
+Conversely:
 
 ```java
-// MÃ CỐ Ý SAI:
+// INTENTIONALLY INVALID CODE:
 if (item instanceof String text) {
     System.out.println(text.length());
 }
-System.out.println(text); // Có thể đi tới mà pattern chưa khớp.
+System.out.println(text); // Reachable without the pattern having matched.
 ```
 
-Dòng cuối bị từ chối bởi compiler vì không đủ điều kiện flow scoping. Không thể giải quyết chỉ bằng việc đổi độ thụt dòng hoặc đặt thêm ngoặc nhọn quanh một vùng không có bảo đảm khớp.
+The last line is rejected by the compiler because it fails flow scoping rules. You cannot fix it merely by changing indentation or adding braces around a region that lacks a match guarantee.
 
-## 4. Chương trình Java 17+ hoàn chỉnh, chạy được
+## 4. Complete, runnable Java 17+ program
 
-Lưu nguyên văn mã sau thành **`InstanceofPatternDemo.java`**:
+Save the following code verbatim as **`InstanceofPatternDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -251,14 +251,14 @@ public final class InstanceofPatternDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên trong thư mục chứa tệp:
+Run with JDK 17 or later in the directory containing the file:
 
 ```bash
 javac --release 17 InstanceofPatternDemo.java
 java InstanceofPatternDemo
 ```
 
-**Stdout mong đợi chính xác:**
+**Expected exact stdout:**
 
 ```text
 TEXT:JAVA
@@ -273,39 +273,39 @@ guard = Clean
 guard number = -
 ```
 
-**Giải thích kết quả:**
+**Output explanation:**
 
-1. `"  Java  "` khớp `String text`, được `strip()` thành `"Java"` rồi `toUpperCase(Locale.ROOT)` thành `"JAVA"`. `value` vẫn có kiểu khai báo `Object`; `text` có kiểu cụ thể `String` tại nhánh khớp.
-2. `Integer.valueOf(42)` không khớp `String` nhưng khớp `Integer number`, kết quả `42 * 2 = 84`. Ví dụ này không ngụ ý phép nhân `int` luôn an toàn khi đầu vào lớn; đây chỉ là ca kiểm chứng có kiểm soát.
-3. `""` và `"  "` đều **khớp kiểu String**, nhưng sau chuẩn hóa là chuỗi rỗng, nên `BLANK`. Kiểm tra kiểu khác với kiểm tra tính hợp lệ nghiệp vụ.
-4. `null` không khớp pattern nào, được xử lý riêng trước `getClass()` để không gây NPE.
-5. `StringBuilder("builder")` không khớp `String` hay `Integer`, trả `OTHER:StringBuilder`. `getSimpleName()` chỉ phục vụ hiển thị tình huống mẫu.
-6. `longEnough` minh họa vế phải của `&&` sử dụng pattern variable hợp lệ, kiểm tra cả trường hợp đạt độ dài và không đạt.
-7. `normalizedOrDash` minh họa guard clause phủ định: đường không khớp đã `return`, còn đường tiếp tục dùng được `text` an toàn.
-8. `check` ném `AssertionError` nếu kết quả khác kỳ vọng. Bởi vậy chương trình có những kiểm chứng nội bộ, không chỉ in các dòng không được xác nhận.
+1. `"  Java  "` matches `String text`, is stripped with `strip()` to `"Java"`, and uppercased with `toUpperCase(Locale.ROOT)` to `"JAVA"`. `value` still has declared type `Object`; `text` has concrete type `String` in the matching branch.
+2. `Integer.valueOf(42)` does not match `String` but matches `Integer number`, yielding `42 * 2 = 84`. This example does not imply `int` multiplication is always safe for large inputs; it is simply a controlled test case.
+3. Both `""` and `"  "` **match the `String` type**, but after normalization they are empty strings, so they return `BLANK`. Type checking is distinct from business validity checking.
+4. `null` matches no pattern and is handled explicitly before `getClass()` to avoid an NPE.
+5. `StringBuilder("builder")` matches neither `String` nor `Integer`, returning `OTHER:StringBuilder`. `getSimpleName()` is used solely for sample scenario display.
+6. `longEnough` demonstrates using a pattern variable validly on the right-hand side of `&&`, testing both meeting and failing the length check.
+7. `normalizedOrDash` demonstrates a negated guard clause: the non-matching path returns early, while the continuing path uses `text` safely.
+8. `check` throws `AssertionError` if the result differs from expectations. Thus the program includes internal assertions rather than merely printing unverified lines.
 
-`--release 17` yêu cầu ngôn ngữ và API tương thích với Java 17 khi dùng compiler hỗ trợ cờ này. Nếu cần bảo đảm môi trường triển khai, phải chạy chương trình bằng chính runtime phù hợp.
+`--release 17` requests language and API compatibility with Java 17 when using a compiler that supports this flag. To guarantee deployment behavior, you must run the program on the corresponding target runtime itself.
 
-## 5. Bảng xác định phạm vi biến từ điều kiện
+## 5. Table for determining variable scope from conditions
 
-| Vị trí dùng biến | Hợp lệ? | Vì sao |
+| Usage location | Valid? | Why |
 | --- | --- | --- |
-| Nhánh đúng của `if (obj instanceof String s)` | **Có** | Pattern đã khớp khi vào nhánh |
-| Vế phải của `obj instanceof String s && s.length() > 0` | **Có** | `&&` chỉ đánh giá khi vế trái đúng |
-| Vế phải của `obj instanceof String s || s.isEmpty()` | **Không** | `||` có thể đánh giá khi pattern sai |
-| Vế phải của `!(obj instanceof String s) || s.isEmpty()` | **Có** | Đi đến vế phải chứng minh pattern gốc đúng |
-| Sau `if (!(obj instanceof String s)) return;` | **Có** | Đường không khớp không đi tiếp |
-| Sau `if (obj instanceof String s) { ... }` thông thường | **Không được giả định** | Nhánh không khớp vẫn có thể đi tiếp |
-| Trong `else` của `if (obj instanceof String s)` | **Không** | Đó là đường pattern không khớp |
-| Trong nhánh có điều kiện ngắn mạch phức tạp | **Tùy luồng** | Cần chứng minh pattern chắc chắn đã khớp |
+| True branch of `if (obj instanceof String s)` | **Yes** | The pattern has matched upon entering the branch |
+| Right-hand side of `obj instanceof String s && s.length() > 0` | **Yes** | `&&` evaluates only when the left-hand side is true |
+| Right-hand side of `obj instanceof String s \|\| s.isEmpty()` | **No** | `\|\|` can evaluate when the pattern is false |
+| Right-hand side of `!(obj instanceof String s) \|\| s.isEmpty()` | **Yes** | Reaching the right-hand side proves the original pattern is true |
+| After `if (!(obj instanceof String s)) return;` | **Yes** | The non-matching path does not continue |
+| After a regular `if (obj instanceof String s) { ... }` | **Cannot be assumed** | The non-matching branch can still fall through |
+| Inside `else` of `if (obj instanceof String s)` | **No** | That is the path where the pattern did not match |
+| Inside a branch with complex short-circuit conditions | **Depends on flow** | Must prove the pattern definitely matched |
 
-**Mẹo đọc code:** Đừng hỏi “biến này có nằm trong cùng một cặp ngoặc nhọn không?”; hãy hỏi “liệu có đường chạy nào đến dòng này mà pattern chưa khớp không?”. Nếu có, không được sử dụng pattern variable tại đó.
+**Code-reading tip:** Don't ask “is this variable inside the same pair of curly braces?”; ask “is there any execution path reaching this line where the pattern has not matched?”. If so, you cannot use the pattern variable there.
 
-## 6. Generic type, kiểu tham chiếu và ràng buộc compiler
+## 6. Generic types, reference types, and compiler constraints
 
-### 6.1. Kiểu generic có tham số chưa được chứng minh bởi instanceof
+### 6.1. Parameterized generic types are not proven by instanceof
 
-Ví dụ **hợp lệ trong một method**:
+A **valid example inside a method**:
 
 ```java
 Object candidate = java.util.List.of("a", "b");
@@ -314,7 +314,7 @@ if (candidate instanceof java.util.List<?> items) {
 }
 ```
 
-Type pattern với `List<?>` chỉ cho biết đối tượng là một `List` với **kiểu phần tử không xác định**. Nó không chứng minh mỗi phần tử đều là `String`. Nếu muốn xử lý phần tử an toàn:
+A type pattern with `List<?>` only tells you the object is a `List` with an **unknown element type**. It does not prove every element is a `String`. If you want to process elements safely:
 
 ```java
 if (candidate instanceof java.util.List<?> items) {
@@ -327,59 +327,59 @@ if (candidate instanceof java.util.List<?> items) {
 }
 ```
 
-Ngược lại, mã sau **cố ý sai khi biên dịch** với một `Object` bất kỳ:
+Conversely, the following code **intentionally fails to compile** for an arbitrary `Object`:
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (candidate instanceof java.util.List<String> words) {
     System.out.println(words.size());
 }
 ```
 
-Tham số kiểu `String` bị xóa ở runtime theo cơ chế *type erasure*; `instanceof` không thể tự xác minh `List<String>` theo cách này. Dùng `List<?>` rồi kiểm tra phần tử nếu contract cần kiểu cụ thể.
+The type argument `String` is erased at runtime due to *type erasure*; `instanceof` cannot verify `List<String>` on its own this way. Use `List<?>` and then check elements if the contract requires a concrete type.
 
-### 6.2. Không phải bất kỳ cặp kiểu nào cũng hợp lệ
+### 6.2. Not every pair of types is valid
 
 ```java
 Integer number = 42;
-// if (number instanceof String text) { ... } // CỐ Ý SAI.
+// if (number instanceof String text) { ... } // INTENTIONALLY INVALID.
 ```
 
-Hai kiểu không có quan hệ phù hợp cho phép kiểm tra theo kiểu pattern này. Compiler có thể xác định kiểm tra bất khả thi từ **kiểu tĩnh** của biểu thức và từ chối, ngay trước runtime. Khi một giá trị khai báo là `Object` hoặc interface chung, nhiều phép kiểm tra runtime subtype phù hợp có thể được viết.
+The two types do not have a compatible relationship allowing a pattern check of this kind. The compiler can detect an impossible test from the **static type** of the expression and reject it before runtime. When a value is declared as `Object` or a common interface, many compatible runtime subtype checks can be written.
 
-### 6.3. Không phải công cụ chuyển primitive hoặc parse dữ liệu
+### 6.3. Not a tool for primitive conversion or data parsing
 
-`Object value = 42;` chứa một `Integer` do boxing; kiểm tra `value instanceof Integer number` phù hợp. Trong chương trình biên dịch với `--release 17`, `value instanceof int n` **không** là type pattern tham chiếu hợp lệ. Muốn chuyển `"42"` thành số, cần `Integer.parseInt` với contract và xử lý `NumberFormatException` riêng, không thể dùng `instanceof` để thực hiện chuyển văn bản thành số.
+`Object value = 42;` holds a boxed `Integer`; testing `value instanceof Integer number` is appropriate. In programs compiled with `--release 17`, `value instanceof int n` is **not** a valid reference type pattern. To convert `"42"` into a number, you need `Integer.parseInt` with its own contract and `NumberFormatException` handling; you cannot use `instanceof` to convert text into numbers.
 
-## 7. Các lỗi thường gặp
+## 7. Common mistakes
 
-### Lỗi 1 — Dùng pattern variable ngoài phạm vi ràng buộc
+### Mistake 1 — Using a pattern variable outside its bound scope
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (value instanceof String s) {
     System.out.println(s.length());
 }
 System.out.println(s);
 ```
 
-Sau `if`, vẫn có đường không khớp đi đến dòng cuối. Hãy chuyển logic cần biến vào nhánh đúng hoặc dùng guard clause phù hợp.
+After `if`, a non-matching path still reaches the last line. Move the logic needing the variable into the matching branch or use an appropriate guard clause.
 
-### Lỗi 2 — Dùng || theo chiều sai
+### Mistake 2 — Using || in the wrong direction
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (value instanceof String s || s.length() == 0) {
     // ...
 }
 ```
 
-Khi vế phải chạy, vế trái `instanceof` đã sai; `s` chưa được ràng buộc. Dùng `&&` nếu vế phải chỉ có nghĩa với `String`, hoặc điều kiện phủ định thích hợp nếu muốn xét dữ liệu không đúng kiểu.
+When the right-hand side executes, the left-hand `instanceof` is false; `s` has not been bound. Use `&&` if the right-hand side only makes sense for a `String`, or an appropriate negated condition if you want to handle non-matching data.
 
-### Lỗi 3 — Đặt tên trùng biến đang có
+### Mistake 3 — Naming a variable the same as an existing one
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 String text = "old";
 Object input = "new";
 if (input instanceof String text) {
@@ -387,9 +387,9 @@ if (input instanceof String text) {
 }
 ```
 
-Tên biến pattern xung đột với biến cục bộ `text` có phạm vi đang bao quanh. Đổi thành `matchedText` hoặc tổ chức lại phạm vi; flow scoping không vô hiệu các quy tắc trùng tên của Java.
+The pattern variable name collides with the local variable `text` already in the enclosing scope. Rename it to `matchedText` or restructure the scope; flow scoping does not override Java's duplicate-name rules.
 
-### Lỗi 4 — Tưởng null sẽ khớp mẫu String
+### Mistake 4 — Assuming null will match a String pattern
 
 ```java
 Object value = null;
@@ -398,9 +398,9 @@ if (value instanceof String s) {
 }
 ```
 
-Mã này **hợp lệ nhưng không in gì**. `null` không khớp. Xử lý trường hợp null bằng nhánh rõ ràng nếu cần.
+This code is **valid but prints nothing**. `null` does not match. Handle the `null` case with an explicit branch if needed.
 
-### Lỗi 5 — Viết lại cast sau khi đã có biến pattern
+### Mistake 5 — Repeating the cast after already declaring a pattern variable
 
 ```java
 if (value instanceof String s) {
@@ -408,54 +408,54 @@ if (value instanceof String s) {
 }
 ```
 
-Mã này có thể chạy nhưng lặp phép cast không cần thiết. `s.length()` rõ ý định hơn, và không cần lặp biểu thức nguồn nếu biểu thức nguồn phức tạp.
+This code can run, but it performs a redundant cast. `s.length()` expresses intent more clearly and avoids repeating the source expression if it is complex.
 
-### Lỗi 6 — Nhầm kiểm tra kiểu với xác thực dữ liệu
+### Mistake 6 — Confusing type checking with data validation
 
-`input instanceof String s` không chứng minh chuỗi đã chuẩn hóa, không rỗng, đúng mẫu mã sản phẩm hay có độ dài hợp lệ. Sau khi khớp, vẫn phải làm validation thích hợp, ví dụ `!s.isBlank()` hoặc kiểm tra miền giá trị.
+`input instanceof String s` does not prove the string is normalized, non-empty, matches a product code format, or has a valid length. After matching, you must still perform proper validation, such as `!s.isBlank()` or range checks.
 
-### Lỗi 7 — Lạm dụng instanceof thay cho đa hình
+### Mistake 7 — Overusing instanceof instead of polymorphism
 
-Nếu kiểu chung có interface mô tả hành vi cần dùng, gọi polymorphic method thường dễ mở rộng hơn một chuỗi nhiều `if (x instanceof A a)`. Pattern hữu ích khi ranh giới dữ liệu thực sự chứa những loại tham chiếu khác nhau hoặc khi xử lý theo từng kiểu có chủ ý.
+If a common type has an interface describing the needed behavior, calling a polymorphic method is usually easier to extend than a chain of multiple `if (x instanceof A a)` checks. Patterns are useful when data boundaries genuinely contain different reference types or when type-specific handling is intentional.
 
-## 8. Cách áp dụng và kiểm thử thực tế
+## 8. Practical application and testing
 
-**Khi dùng `Object` hoặc API không đồng nhất:** Type pattern phân loại an toàn và truy cập phương thức của kiểu đã biết mà không lạm dụng cast.
+**When working with `Object` or heterogeneous APIs:** Type patterns safely classify values and access methods of the known type without overusing casts.
 
-**Khi có điều kiện dựa trên kiểu:** `if (input instanceof String s && !s.isBlank())` gắn việc kiểm tra kiểu và ràng buộc nghiệp vụ trong một điều kiện ngắn mạch rõ ràng. Với logic dài, nên tách thành guard clause hoặc method riêng để hạn chế nhầm phạm vi.
+**When conditions depend on type:** `if (input instanceof String s && !s.isBlank())` combines the type check and business constraint in one clear short-circuit condition. For long logic, extract a guard clause or separate method to avoid scope confusion.
 
-**Khi cần từ chối đầu vào sớm:** `if (!(input instanceof String s)) return "INVALID";` cho phép phần tiếp theo xử lý dữ liệu đã đúng kiểu, giảm độ sâu lồng `if`.
+**When rejecting invalid input early:** `if (!(input instanceof String s)) return "INVALID";` lets subsequent code process correctly typed data, reducing `if` nesting depth.
 
-**Khi đặt tên:** Dùng tên phản ánh vai trò (`text`, `number`, `items`) và tránh xung đột biến cục bộ. Java hiện đại cho phép các thao tác gán lại pattern variable trong một số trường hợp, nhưng code thường dễ theo dõi hơn nếu bạn dùng một tên rõ nghĩa và tạo biến mới khi cần giá trị được chuẩn hóa.
+**When naming:** Use role-descriptive names (`text`, `number`, `items`) and avoid colliding with local variables. Modern Java allows reassigning a pattern variable in certain cases, but code is usually easier to follow if you pick a clear name and introduce a new variable when you need a normalized value.
 
-**Khi kiểm thử:** Có cả ca đúng kiểu, sai kiểu, `null`, chuỗi rỗng/trắng, độ dài sát ngưỡng của vế phải `&&`. Cần kiểm tra cả đường mà vế phải **không được đánh giá**, không chỉ đường khớp hoàn toàn.
+**When testing:** Include matching-type, wrong-type, `null`, empty/blank string, and boundary-length cases for the right-hand side of `&&`. Make sure to test paths where the right-hand side is **not evaluated**, not just fully matching paths.
 
-## 9. Bài tự thực hành
+## 9. Hands-on practice
 
-Viết `static String normalizeIdentifier(Object input)` với contract:
+Write `static String normalizeIdentifier(Object input)` with the following contract:
 
-1. Nếu đầu vào **không phải `String`**, trả `"INVALID_TYPE"`; `null` cũng trả `"INVALID_TYPE"`.
-2. Nếu là `String`, dùng `strip()` bỏ khoảng trắng hai đầu. Nếu kết quả rỗng, trả `"EMPTY"`.
-3. Nếu chuỗi sau chuẩn hóa dài **ít hơn 3** ký tự, trả `"TOO_SHORT"`.
-4. Còn lại trả chuỗi chữ hoa bằng `toUpperCase(Locale.ROOT)`.
-5. Không viết cast `(String)`; chỉ dùng một type pattern và guard clause.
+1. If the input is **not a `String`**, return `"INVALID_TYPE"`; `null` should also return `"INVALID_TYPE"`.
+2. If it is a `String`, use `strip()` to remove leading and trailing whitespace. If the result is empty, return `"EMPTY"`.
+3. If the normalized string has **fewer than 3** characters, return `"TOO_SHORT"`.
+4. Otherwise, return the uppercase string using `toUpperCase(Locale.ROOT)`.
+5. Do not write a `(String)` cast; use only one type pattern and guard clauses.
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 | --- | --- |
 | `"  java  "` | `"JAVA"` |
 | `"ab"` | `"TOO_SHORT"` |
-| `""` và `"  "` | `"EMPTY"` |
+| `""` and `"  "` | `"EMPTY"` |
 | `42`, `new Object()` | `"INVALID_TYPE"` |
 | `null` | `"INVALID_TYPE"` |
 
-Sau đó thử thay `if (input instanceof String text && text.length() >= 3)` bằng `if (input instanceof String text || text.length() >= 3)`. Dự đoán lỗi biên dịch và lý giải đường chạy khiến `text` chưa có giá trị hợp lệ. Viết tiếp phiên bản `if (!(input instanceof String text)) return "INVALID_TYPE";` rồi dùng `text` ở phần còn lại của method. Tự giải thích vì sao ví dụ thứ hai hợp lệ.
+Next, try replacing `if (input instanceof String text && text.length() >= 3)` with `if (input instanceof String text || text.length() >= 3)`. Predict the compilation error and explain the execution path where `text` does not yet have a valid value. Then write a version with `if (!(input instanceof String text)) return "INVALID_TYPE";` and use `text` in the rest of the method. Explain to yourself why the second version is valid.
 
-**Tiêu chí hoàn thành:** Bạn có thể chỉ ra rõ ba vai trò **kiểm tra kiểu – cast an toàn – khai báo biến ràng buộc**, và có thể xác định chính xác **phạm vi biến theo luồng** trong cả code hợp lệ lẫn code cố ý sai.
+**Completion criteria:** You can clearly point out the three roles — **type check – safe cast – bound variable declaration** — and accurately determine **flow scoping** in both valid code and intentionally invalid code.
 
-## Tài liệu đối chiếu
+## Reference documentation
 
-- [Oracle Java SE 17 — Pattern Matching for the instanceof Operator](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof-operator.html): cú pháp, flow scoping, `&&`, `||`.
-- [Java Language Specification, Java SE 25 — `15.20.2 Type Comparison Operator instanceof](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): kiểm tra kiểu của `instanceof`.
-- [Java Language Specification, Java SE 25 — Scope of a Pattern Variable](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): quy tắc phạm vi biến pattern.
+- [Oracle Java SE 17 — Pattern Matching for the instanceof Operator](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof-operator.html): syntax, flow scoping, `&&`, `||`.
+- [Java Language Specification, Java SE 25 — §15.20.2 Type Comparison Operator instanceof](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): type checking of `instanceof`.
+- [Java Language Specification, Java SE 25 — Scope of a Pattern Variable](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): scope rules for pattern variables.
 
-**Kết luận:** `obj instanceof Type variable` gộp việc thử kiểu và ràng buộc tham chiếu đã kiểm tra thành biến có kiểu cụ thể. Bước cast thủ công trở nên không cần thiết ở đường khớp; còn **flow scoping** quyết định những nơi được phép dùng biến. Hãy luôn phân tích đường chạy, không chỉ nhìn độ thụt dòng hay toán tử.
+**Conclusion:** `obj instanceof Type variable` combines a type test and binding the checked reference to a concretely typed variable. Manual casting becomes unnecessary on the matching path, while **flow scoping** decides where the variable may be used. Always analyze execution paths, not just indentation or operator symbols.

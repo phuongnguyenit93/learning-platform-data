@@ -1,32 +1,32 @@
-# Descriptor, DescriptorKey và metadata mở rộng của MXBean — Java 17+
+# Descriptor, DescriptorKey, and Extended MXBean Metadata — Java 17+
 
-## 1. Vì sao metadata cần thiết trong MXBean?
+## 1. Why is metadata needed in MXBeans?
 
-Một `MXBean` xuất bản attributes/operations qua Java Management Extensions (**JMX**) dưới dạng các kiểu dữ liệu có thể ánh xạ sang **Open Data**. Một dashboard hay công cụ quản trị có thể truy vấn `MBeanInfo`, phát hiện thuộc tính `Requests` kiểu `long` rồi hiển thị số hiện tại. Nhưng nó vẫn cần nhiều thông tin ngữ nghĩa khác:
+An `MXBean` publishes attributes and operations through Java Management Extensions (**JMX**) as data types mappable to **Open Data**. A dashboard or administrative tool can query `MBeanInfo`, discover a `long` attribute named `Requests`, and display its current value. Yet it still needs additional semantic details:
 
-- Đơn vị là requests, bytes, milliseconds hay phần trăm?
-- Thuộc tính là **counter** tích lũy hay **gauge** tăng/giảm?
-- Có khoảng `minValue`/`maxValue` nào được công bố cho người vận hành?
-- Operation nhận tham số có ý nghĩa gì?
-- Model này được cung cấp từ phiên bản nào?
-- Dữ liệu Java gốc được chuyển thành Open Type ra sao?
-- UI đọc field mở rộng của ứng dụng mà không phá tương thích với một JMX client thông thường như thế nào?
+- Are the units requests, bytes, milliseconds, or percentages?
+- Is the attribute a cumulative **counter** or an up/down **gauge**?
+- Are there `minValue`/`maxValue` bounds published for operators?
+- What do an operation's parameters mean?
+- Since which version has this model been provided?
+- How was the original Java type converted into an Open Type?
+- How can a UI read application-extended fields without breaking compatibility with a generic JMX client?
 
-Các API hiện hành trong `java.management` giải quyết việc **mô tả**, không tự động **thực thi nghiệp vụ**:
+The current APIs in `java.management` handle **description**, without automatically **enforcing business rules**:
 
-1. **`Descriptor`:** tập các field dạng **name → value**, kèm một đối tượng thông tin JMX.
-2. **`@DescriptorKey`:** meta-annotation chỉ rõ phần tử của một **custom annotation** đóng góp value vào field nào của Descriptor.
-3. **`MBeanInfo` và các `MBean*Info`:** metadata của toàn MBean, attribute, operation, parameter, constructor hoặc notification; các class này có `getDescriptor()`.
-4. **`ImmutableDescriptor` và `DescriptorSupport`:** hai cách lưu tập field bất biến và khả biến.
-5. **MXBean Open Type descriptors:** các trường do JMX sinh (`mxbean`, `interfaceClassName`, `openType`, `originalType`) và những trường do ứng dụng tự thêm (`units`, `metricType`, `com.example.note`, v.v.).
+1. **`Descriptor`:** a set of **name → value** fields attached to a JMX info object.
+2. **`@DescriptorKey`:** a meta-annotation specifying which element of a **custom annotation** contributes its value to which `Descriptor` field.
+3. **`MBeanInfo` and `MBean*Info` classes:** metadata for the whole MBean, attribute, operation, parameter, constructor, or notification; these classes expose `getDescriptor()`.
+4. **`ImmutableDescriptor` and `DescriptorSupport`:** two implementations holding immutable and mutable field sets respectively.
+5. **MXBean Open Type descriptors:** JMX-generated fields (`mxbean`, `interfaceClassName`, `openType`, `originalType`) and application-defined fields (`units`, `metricType`, `com.example.note`, etc.).
 
-**Mục tiêu:** hiểu đúng nơi đặt metadata; viết Java annotation có `@DescriptorKey`; đọc metadata ở mọi cấp; kiểm tra xung đột field; hiểu sự khác nhau giữa mô tả và kiểm tra hợp lệ; biên dịch/chạy được hai ví dụ trên **Java 17+**, phù hợp cả Java 21/25.
+**Objective:** understand where metadata lives; write Java annotations using `@DescriptorKey`; read metadata at every level; check field conflicts; distinguish description from validation enforcement; compile and run two examples on **Java 17+**, compatible with Java 21/25.
 
-**Special Note áp dụng:** chỉ dùng kiến thức vẫn có hiệu lực trên JDK hiện đại. `Descriptor`/`DescriptorKey` từng được bổ sung vào JMX từ Java 6 nhưng không phải API lỗi thời; không cần xây lại với deprecated JDK internals, không khuyến khích mở remote JMX không có TLS/xác thực.
+**Applicable Special Note:** covers only knowledge still valid on modern JDKs. `Descriptor`/`DescriptorKey` were added to JMX in Java 6 yet are not legacy APIs; no deprecated JDK internals are needed, and opening remote JMX without TLS/authentication is discouraged.
 
-## 2. Descriptor là gì, gắn ở đâu?
+## 2. What is a `Descriptor`, and where is it attached?
 
-`javax.management.Descriptor` là interface chứa tập field không phân biệt hoa/thường ở tên. Với một MXBean, sơ đồ:
+`javax.management.Descriptor` is an interface containing fields with case-insensitive names. For an MXBean, the structure looks like:
 
 ```text
 @MXBean interface CounterMXBean
@@ -56,22 +56,22 @@ MBeanServer.getMBeanInfo(ObjectName)
                 com.example.note = "Positive batch size"
 ```
 
-Sơ đồ này là cấu trúc **được chương trình ở mục 7 kiểm chứng**. Không nhầm các descriptor ở cấp khác nhau: field `com.example.note` của **MBeanInfo** khác field cùng tên trên **operation** hoặc **parameter**. Không có quy tắc tự động nhập mọi field từ MBean-level vào mọi attribute.
+This diagram reflects the structure **verified by the program in section 7**. Do not confuse descriptors across different levels: `com.example.note` on **`MBeanInfo`** is distinct from the same field name on an **operation** or **parameter**. Fields from the MBean level are not automatically copied into every attribute.
 
-### 2.1. Các class cung cấp descriptor
+### 2.1. Classes providing descriptors
 
-| Đối tượng | Mục đích | Truy cập Descriptor |
+| Object | Purpose | Accessing Descriptor |
 | --- | --- | --- |
-| `MBeanInfo` | Management model của toàn MBean. | `info.getDescriptor()` |
-| `MBeanAttributeInfo` | Thuộc tính, Java/Open Data type, readable/writable. | `attribute.getDescriptor()` |
-| `MBeanOperationInfo` | Operation, return type, impact và signature. | `operation.getDescriptor()` |
-| `MBeanParameterInfo` | Metadata một tham số operation. | `operation.getSignature()[i].getDescriptor()` |
-| `MBeanConstructorInfo` | Constructor metadata trong loại MBean phù hợp. | `constructor.getDescriptor()` |
-| `MBeanNotificationInfo` | Loại notification mà MBean công bố. | `notification.getDescriptor()` |
+| `MBeanInfo` | Management model of the entire MBean. | `info.getDescriptor()` |
+| `MBeanAttributeInfo` | Attribute, Java/Open Data type, readable/writable flags. | `attribute.getDescriptor()` |
+| `MBeanOperationInfo` | Operation, return type, impact, and signature. | `operation.getDescriptor()` |
+| `MBeanParameterInfo` | Metadata of one operation parameter. | `operation.getSignature()[i].getDescriptor()` |
+| `MBeanConstructorInfo` | Constructor metadata for applicable MBean types. | `constructor.getDescriptor()` |
+| `MBeanNotificationInfo` | Notification types emitted by the MBean. | `notification.getDescriptor()` |
 
-Dù `MBeanServerConnection.getMBeanInfo(name)` có thể trả thông tin cho cả Standard MBean và MXBean, **không phải field nào cũng tồn tại trên mọi element**. Khi viết JMX collector, phải xử lý field null và type đúng, không lấy field ở cấp sai rồi coi kết quả là bug JVM.
+Although `MBeanServerConnection.getMBeanInfo(name)` returns info for both Standard MBeans and MXBeans, **not every field exists on every element**. When writing a JMX collector, handle null fields and verify types properly rather than reading at the wrong level and blaming a JVM bug.
 
-### 2.2. Những phương thức quan trọng
+### 2.2. Important methods
 
 ```java
 Descriptor descriptor = attribute.getDescriptor();
@@ -82,44 +82,44 @@ Object[] selected = descriptor.getFieldValues(
         "units", "metricType", "openType");
 ```
 
-**Đây là snippet**, cần `MBeanAttributeInfo attribute` đã được đọc từ `MBeanInfo` và imports `javax.management.*`. Các methods hiện hành gồm:
-- `getFieldValue(String)`, `getFieldNames()`, `getFields()` và `getFieldValues(String...)`;
-- `setField`, `setFields`, `removeField` với descriptor **mutable**;
-- `isValid()`, `clone()`, `equals()` và `hashCode()` theo contract.
+**This is a snippet**, requiring an `MBeanAttributeInfo attribute` read from `MBeanInfo` and `javax.management.*` imports. Current methods include:
+- `getFieldValue(String)`, `getFieldNames()`, `getFields()`, and `getFieldValues(String...)`;
+- `setField`, `setFields`, `removeField` for **mutable** descriptors;
+- `isValid()`, `clone()`, `equals()`, and `hashCode()` per contract.
 
-Tên field **không phân biệt chữ hoa/thường**: `"units"` và `"UNITS"` tham chiếu cùng trường. Không đặt hai keys chỉ khác cách viết hoa. Giá trị mỗi trường là `Object`, **không phải mặc định String**: `openType` là `OpenType`; `minValue` từ annotation `int` là `Integer`; `mxbean` theo descriptor convention lại thường là String `"true"`.
+Field names are **case-insensitive**: `"units"` and `"UNITS"` refer to the same field. Never define two keys differing only in letter case. Each field value is an `Object`, **not a String by default**: `openType` is an `OpenType`; `minValue` from an `int` annotation element is an `Integer`; `mxbean` by descriptor convention is usually the String `"true"`.
 
-### 2.3. Field chuẩn và custom field
+### 2.3. Standard fields and custom fields
 
-| Field | Nơi thường gặp | Ý nghĩa và lưu ý |
+| Field | Common location | Meaning and notes |
 | --- | --- | --- |
-| `mxbean` | `MBeanInfo` | String `"true"`/`"false"`; không cast Boolean. |
-| `interfaceClassName` | `MBeanInfo` | Java management interface name theo `Class.getName()`. |
-| `immutableInfo` | `MBeanInfo` | String `"true"` bảo đảm MBeanInfo không đổi trong lifetime của MBean khi được khai báo. |
-| `infoTimeout` | `MBeanInfo` | Gợi ý thời gian metadata ít có khả năng thay đổi; không cưỡng chế cache. |
-| `openType` | Attribute/operation/parameter | Đối tượng `OpenType` (ví dụ `SimpleType.LONG`). |
-| `originalType` | Attribute/operation/parameter | Tên kiểu Java nguyên gốc của MXBean trước khi ánh xạ Open Data. |
-| `units` | Attribute/operation/parameter | Đơn vị, ví dụ `"bytes"`, `"seconds"`, `"requests"`. |
-| `metricType` | Attribute/operation | Theo convention `"counter"` hoặc `"gauge"`. |
-| `minValue` / `maxValue` | Attribute/parameter | Giá trị biên nên cùng mapped type với dữ liệu, **không tự thực thi validation**. |
-| `defaultValue` / `legalValues` | Attribute/parameter | Giá trị mặc định/tập values được mô tả cho client. |
-| `since` / `deprecated` | Nhiều cấp | Version xuất hiện hoặc được khuyến nghị thay thế trong **management model**, không phải tuyên bố Java API đã bị xóa. |
-| `descriptionResourceKey` | Nhiều cấp | Key để client có thể nội địa hóa mô tả khi hỗ trợ. |
-| `descriptionResourceBundleBaseName` | Nhiều cấp | ResourceBundle name đi cùng key; JMX không tự translate cho mọi UI. |
-| `severity` | Notification | Mức độ ưu tiên theo JMX convention. |
-| `com.example.note` | Custom | Metadata ứng dụng tự đặt; client phải chủ động hiểu schema. |
+| `mxbean` | `MBeanInfo` | String `"true"`/`"false"`; do not cast to `Boolean`. |
+| `interfaceClassName` | `MBeanInfo` | Java management interface name per `Class.getName()`. |
+| `immutableInfo` | `MBeanInfo` | String `"true"` declaring `MBeanInfo` will not change during the MBean's lifetime. |
+| `infoTimeout` | `MBeanInfo` | Hint for how long metadata is unlikely to change; does not force caching. |
+| `openType` | Attribute/operation/parameter | `OpenType` instance (e.g., `SimpleType.LONG`). |
+| `originalType` | Attribute/operation/parameter | Original Java type name on the MXBean before Open Data mapping. |
+| `units` | Attribute/operation/parameter | Units, e.g., `"bytes"`, `"seconds"`, `"requests"`. |
+| `metricType` | Attribute/operation | By convention `"counter"` or `"gauge"`. |
+| `minValue` / `maxValue` | Attribute/parameter | Bounds that should match the mapped data type; **not automatically enforced**. |
+| `defaultValue` / `legalValues` | Attribute/parameter | Default value / set of legal values documented for clients. |
+| `since` / `deprecated` | Multiple levels | Version introduced or recommended for replacement in the **management model**, not claiming a Java API was removed. |
+| `descriptionResourceKey` | Multiple levels | Key enabling clients to localize descriptions if supported. |
+| `descriptionResourceBundleBaseName` | Multiple levels | ResourceBundle name accompanying the key; JMX does not auto-translate for every UI. |
+| `severity` | Notification | Severity level per JMX convention. |
+| `com.example.note` | Custom | Application-defined metadata; clients must explicitly understand the schema. |
 
-Trong `javax.management.JMX` có constants cho các tên key chuẩn như `JMX.MXBEAN_FIELD`, `JMX.OPEN_TYPE_FIELD`, `JMX.ORIGINAL_TYPE_FIELD`. Khi định nghĩa tên custom, **nên chứa dấu chấm và namespace** (`com.example.note`, `org.acme.owner`). Javadoc cam kết các field names JMX định nghĩa trong những phiên bản tương lai sẽ không chứa dấu chấm, giảm nguy cơ va chạm.
+`javax.management.JMX` defines constants for standard keys such as `JMX.MXBEAN_FIELD`, `JMX.OPEN_TYPE_FIELD`, and `JMX.ORIGINAL_TYPE_FIELD`. When defining custom field names, **include a dot and namespace** (`com.example.note`, `org.acme.owner`). The Javadoc commits that future JMX-defined standard field names will not contain dots, reducing collision risks.
 
-### 2.4. Descriptor khác JavaBeans BeanDescriptor và JSON Schema
+### 2.4. `Descriptor` differs from JavaBeans `BeanDescriptor` and JSON Schema
 
-`javax.management.Descriptor` là metadata của **JMX MBeans**, không phải `java.beans.BeanDescriptor`, OpenAPI schema hay annotation processor. Cách đọc JMX là `getMBeanInfo()` và `getDescriptor()`; không cần reflection vào class nội bộ JVM hoặc parse `toString()` của MBeanInfo.
+`javax.management.Descriptor` is metadata for **JMX MBeans**, not `java.beans.BeanDescriptor`, OpenAPI schemas, or annotation processors. The JMX way to read it is `getMBeanInfo()` and `getDescriptor()`, without reflecting into internal JVM classes or parsing `MBeanInfo.toString()`.
 
-MXBean vẫn xuất bản **giá trị thực qua `getAttribute`/`invoke`**, còn Descriptor giúp công cụ hiểu ý nghĩa. Không dùng Descriptor để thay dữ liệu metric hiện tại hoặc lưu event history lớn.
+MXBeans still expose **live values via `getAttribute`/`invoke`**, while `Descriptor` helps tools interpret their meaning. Never use `Descriptor` as a substitute for live metric values or to store large event histories.
 
-## 3. @DescriptorKey là meta-annotation
+## 3. `@DescriptorKey` is a meta-annotation
 
-Một điều dễ sai: **`@DescriptorKey` không phải annotation đặt trực tiếp lên getter của MXBean**. Nó đặt trên **method khai báo một phần tử của annotation khác**. Ví dụ:
+A common pitfall: **`@DescriptorKey` is not an annotation placed directly on an MXBean getter**. It is placed on **a method declaring an element of another annotation**. For example:
 
 ```java
 @Documented
@@ -131,7 +131,7 @@ public @interface Units {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 @MXBean
@@ -141,69 +141,69 @@ public interface MetricsMXBean {
 }
 ```
 
-Hai đoạn là **snippets**, cần imports. Khi interface trở thành MXBean, JMX xử lý `@Units("requests")` trên getter, lấy element `value()` do `@DescriptorKey("units")` đánh dấu, tạo field `units=requests` trong descriptor của attribute `Requests`.
+These two blocks are **snippets** requiring imports. When the interface becomes an MXBean, JMX processes `@Units("requests")` on the getter, extracts the `value()` element marked by `@DescriptorKey("units")`, and adds `units=requests` to the descriptor of attribute `Requests`.
 
-**Bốn điều kiện cần nhớ:**
-1. `@DescriptorKey` thuộc `javax.management` và chỉ dùng trên annotation element method theo `@Target(METHOD)` của chính nó.
-2. Annotation ngoài như `@Units` cần `@Retention(RetentionPolicy.RUNTIME)` để introspector đọc được khi register.
-3. `@Target` của annotation ngoài phải khớp nơi sử dụng (TYPE, METHOD, PARAMETER…).
-4. Giá trị field phải nhất quán với annotations khác cùng cấp và fields được JMX implementation sinh.
+**Four conditions to remember:**
+1. `@DescriptorKey` resides in `javax.management` and applies only to annotation element methods per its `@Target(METHOD)`.
+2. The outer annotation such as `@Units` requires `@Retention(RetentionPolicy.RUNTIME)` so the introspector can read it at registration.
+3. `@Target` on the outer annotation must match where it is placed (`TYPE`, `METHOD`, `PARAMETER`…).
+4. Field values must remain consistent with other annotations at the same level and fields generated by the JMX implementation.
 
-### 3.1. Những nơi JMX đọc custom annotation
+### 3.1. Where JMX reads custom annotations
 
-Theo hợp đồng Java 17 `DescriptorKey`:
-- **Đúng Standard MBean hoặc MXBean interface** → trường tại `MBeanInfo`.
-- **Method trong management interface** → attribute descriptor nếu getter/setter, operation descriptor nếu method là operation.
-- **Parameter của operation method** → `MBeanParameterInfo` descriptor (không gộp vào attribute setter parameter).
-- **Public constructor của implementation class**, và **parameter constructor** → constructor/parameter descriptors trong mô hình MBean hỗ trợ.
-- **Các trường hợp khác bị bỏ qua** theo JMX introspection rules.
+Per the Java 17 `DescriptorKey` contract:
+- **Directly on a Standard MBean or MXBean interface** → fields in `MBeanInfo`.
+- **Method on the management interface** → attribute descriptor for getters/setters, operation descriptor for operations.
+- **Parameter of an operation method** → `MBeanParameterInfo` descriptor (not merged into an attribute setter parameter).
+- **Public constructor of the implementation class**, and **constructor parameters** → constructor/parameter descriptors where supported by the MBean model.
+- **All other placements are ignored** under JMX introspection rules.
 
-Đặt annotation lên **implementation class method** nhưng không đặt trên **management interface** không phải cách đáng tin để export field. Bài mẫu chủ ý gắn annotation vào `CounterMXBean` và những methods/parameters trong interface.
+Putting annotations on **implementation class methods** instead of the **management interface** is not a reliable way to export descriptor fields. The sample intentionally annotates `CounterMXBean` and the methods/parameters on that interface.
 
-### 3.2. Kế thừa và override không giống kế thừa Java method thông thường
+### 3.2. Inheritance and overriding differ from normal Java method inheritance
 
-- Interface-level annotation được xem trên **chính management interface** được công bố, không tự nhập từ mọi parent interface.
-- Với method override, chú thích được xét ở **most-specific interface method**; annotation từ parent có thể không đóng góp nếu child khai báo lại method.
-- Khi refactor interface hierarchy, phải có integration test `getMBeanInfo` sau thay đổi. Không dựa vào việc một annotation có `@Inherited` để suy JMX sẽ tự kế thừa metadata trên interface.
+- Interface-level annotations are read from **the published management interface itself**, not automatically gathered from all parent interfaces.
+- For overridden methods, annotations are read from the **most-specific interface method**; parent annotations may not contribute if the child redeclares the method.
+- When refactoring an interface hierarchy, add a `getMBeanInfo` integration test after changes. Never assume `@Inherited` causes JMX to inherit interface metadata automatically.
 
-### 3.3. Getter/setter phải nhất quán
+### 3.3. Getters and setters must be consistent
 
-Nếu getter và setter cùng mô tả thuộc tính `Threshold`:
-- Getter gắn `@Bounds(min=0,max=100)`.
-- Setter cũng gắn `@Bounds(min=0,max=100)`.
-- `@Note("Alert threshold")` trên cả hai phải tương thích.
+If both a getter and setter describe attribute `Threshold`:
+- Getter has `@Bounds(min=0,max=100)`.
+- Setter also has `@Bounds(min=0,max=100)`.
+- `@Note("Alert threshold")` on both must be compatible.
 
-Nếu getter ghi `@Units("bytes")` và setter ghi `@Units("items")`, chúng mâu thuẫn về field `units` của **cùng attribute**. JMX không nên chọn một field ngẫu nhiên: đăng ký MXBean có thể bị `NotCompliantMBeanException`. Điều này đã được thực thi thành một negative test ở mục 8.
+If the getter declares `@Units("bytes")` and the setter declares `@Units("items")`, they conflict on the `units` field of **the same attribute**. JMX will not pick one arbitrarily: MXBean registration fails with `NotCompliantMBeanException`. This is implemented as a negative test in section 8.
 
-### 3.4. Chuyển kiểu annotation element thành descriptor value
+### 3.4. Converting annotation element types to descriptor values
 
 | Annotation element | Descriptor field value |
 | --- | --- |
-| `String` | Giữ nguyên String. |
-| Primitive `int`, `long`, `boolean`… | Wrapper `Integer`, `Long`, `Boolean`… |
-| `String[]`, `int[]`… | Giá trị mảng cùng kiểu theo quy tắc. |
-| `Class<?>` literal | Tên lớp từ `Class.getName()`, là String. |
-| Enum constant | Tên enum từ `Enum.name()`, là String. |
-| Mảng Class/enum | Mảng Strings được chuyển đổi từng phần tử. |
-| Annotation hoặc array of annotations | **Không** hỗ trợ làm element chuyển thành Descriptor field. |
+| `String` | Kept as `String`. |
+| Primitive `int`, `long`, `boolean`… | Boxed `Integer`, `Long`, `Boolean`… |
+| `String[]`, `int[]`… | Array of the same type per rules. |
+| `Class<?>` literal | Class name from `Class.getName()`, as `String`. |
+| Enum constant | Enum name from `Enum.name()`, as `String`. |
+| Array of `Class`/enum | Array of Strings converted element by element. |
+| Annotation or array of annotations | **Not** supported as elements converted into `Descriptor` fields. |
 
-**Một custom annotation có thể có nhiều elements mang `@DescriptorKey`**, ví dụ `@Bounds` có cả `min()` và `max()`. Bạn không cần tạo một annotation riêng cho từng field nếu chúng thuộc một khái niệm thống nhất.
+**A single custom annotation can declare multiple `@DescriptorKey` elements**, such as `@Bounds` having both `min()` and `max()`. You do not need a separate annotation per field when they represent a unified concept.
 
-## 4. Descriptor của MXBean và Open Data mapping
+## 4. MXBean descriptors and Open Data mapping
 
-MXBean ánh xạ kiểu Java của management interface sang **Open Data** để JMX clients có thể trao đổi mà không phải chia sẻ mọi implementation class. Điều này giải thích vì sao:
-- `MBeanAttributeInfo` của MXBean có field `openType`;
-- có thể có `originalType` giúp phân biệt Java type gốc với Open Type;
-- `OpenType` của một `long` được biểu diễn bằng `SimpleType.LONG`;
-- các loại phức tạp có thể được biểu diễn bằng `CompositeType`/`TabularType` và giá trị qua `CompositeData`/`TabularData` theo quy tắc mapping.
+MXBeans map Java types on the management interface to **Open Data** so JMX clients can interoperate without sharing implementation classes. This explains why:
+- `MBeanAttributeInfo` on an MXBean includes `openType`;
+- `originalType` may appear to distinguish the original Java type from its Open Type;
+- the `OpenType` of a `long` is represented by `SimpleType.LONG`;
+- complex types are represented by `CompositeType`/`TabularType` with values as `CompositeData`/`TabularData` per the mapping rules.
 
-**Không suy tất cả Java object đều là Open Types hợp lệ.** Các constraints của MXBean type mapping phải được tuân thủ; nếu interface dùng kiểu không thể ánh xạ, MXBean có thể bị từ chối khi đăng ký hoặc truy vấn. Không dùng Java serialization tùy ý để vượt qua contract này.
+**Never assume every Java object is a valid Open Type.** MXBean type mapping constraints apply; if the interface uses an unmappable type, the MXBean can be rejected at registration or query time. Never use arbitrary Java serialization to bypass this contract.
 
-### 4.1. Đừng nhầm metadata và enforcement
+### 4.1. Do not confuse metadata with enforcement
 
-`@Metric("counter")` giúp dashboard biết giá trị đang biểu diễn counter, nhưng không làm counter tự tăng. `@Bounds(min=0,max=100)` giúp UI hiển thị phạm vi, nhưng **không phải một ACL hay validation engine áp dụng tự động cho mọi Attribute write**.
+`@Metric("counter")` tells dashboards that the value represents a counter, yet does not increment it. `@Bounds(min=0,max=100)` helps UIs render ranges, yet is **not an ACL or automatic validation engine for every Attribute write**.
 
-Trong code thật, setter phải kiểm tra:
+In real code, the setter must validate:
 
 ```java
 @Override
@@ -215,34 +215,34 @@ public synchronized void setThreshold(int value) {
 }
 ```
 
-**Snippet** nằm trong `Counter` ở mục 7. Cả validator và Descriptor đều có vai trò: **metadata thông báo**, **implementation thực thi quy tắc**. Đối với operations thay đổi trạng thái, áp dụng cả quyền/authorization bên ngoài logic đơn thuần.
+**Snippet** from `Counter` in section 7. Both the validator and the Descriptor have their roles: **metadata informs**, **the implementation enforces**. For state-mutating operations, enforce authorization outside pure validation logic as well.
 
-### 4.2. Metric counter vs gauge
+### 4.2. Counter vs. gauge metrics
 
-Theo JMX Descriptor convention:
-- `metricType=counter`: số liệu đo thường tăng theo thời gian, trừ reset hoặc tràn/khởi tạo lại.
-- `metricType=gauge`: một phép đo tăng giảm như queue depth, in-flight requests, memory usage.
+Per JMX Descriptor conventions:
+- `metricType=counter`: measurement that generally increases over time, aside from resets or rollovers/restarts.
+- `metricType=gauge`: measurement that rises and falls, such as queue depth, in-flight requests, or memory usage.
 
-Đây là **gợi ý cho tooling**, không tự đẩy metric vào Prometheus/OpenTelemetry hay bảo đảm backend sẽ hiểu custom field. Collector cần chủ động map metric semantics, units, resource identity, sampling intervals và cardinality.
+These are **hints for tooling**, and do not automatically push metrics to Prometheus/OpenTelemetry or guarantee backends understand custom fields. Collectors must still explicitly map metric semantics, units, resource identities, sampling intervals, and cardinality.
 
 ### 4.3. Type-safe metadata consumer
 
 ```java
 Object units = attribute.getDescriptor().getFieldValue("units");
 if (units instanceof String unitText) {
-    // Có thể dùng unitText sau khi validate/escape cho UI.
+    // Use unitText after validating/escaping for UI display.
 }
 Object openType = attribute.getDescriptor().getFieldValue("openType");
 if (openType instanceof javax.management.openmbean.OpenType<?> t) {
-    // Chuyển dữ liệu theo t, không cast nhầm từ String.
+    // Decode data according to t; do not mis-cast from String.
 }
 ```
 
-**Snippet**: `attribute` có type `MBeanAttributeInfo`. Khi giá trị null hoặc type khác dự kiến, không crash toàn bộ dashboard; áp dụng fallback an toàn. Đừng render string tùy ý từ remote JMX thành HTML/raw JavaScript.
+**Snippet**: `attribute` has type `MBeanAttributeInfo`. When a field is null or has an unexpected type, do not crash the entire dashboard; apply a safe fallback. Never render arbitrary strings from remote JMX as raw HTML or JavaScript.
 
-## 5. Thiết kế annotation metadata thực tế
+## 5. Designing practical metadata annotations
 
-Các annotation trong ví dụ chính:
+Annotations in the main example:
 
 ```java
 @Documented
@@ -273,36 +273,36 @@ public @interface Bounds {
 }
 ```
 
-Những đoạn này là **định nghĩa annotation**, code hoàn chỉnh ở mục 7. `@Documented` chỉ điều khiển JavaDoc inclusion, không thay `@Retention(RUNTIME)`. `@Target` giới hạn những nơi Java compiler cho phép gắn custom annotation; JMX sau đó còn áp dụng quy tắc riêng về management interface/operations.
+These are **annotation definitions**; the complete runnable code is in section 7. `@Documented` only controls Javadoc inclusion and does not replace `@Retention(RUNTIME)`. `@Target` restricts where the Java compiler permits the custom annotation; JMX then applies its own rules for management interfaces/operations.
 
-Một annotation `@Note` có thể đặt:
-- Trên **MXBean interface** để tạo note trong `MBeanInfo`.
-- Trên **getter/setter** để tạo note ở `MBeanAttributeInfo`.
-- Trên **operation** để tạo note ở `MBeanOperationInfo`.
-- Trên **operation parameter** để tạo note ở `MBeanParameterInfo`.
+`@Note` can be placed:
+- On the **MXBean interface** to contribute to `MBeanInfo`.
+- On a **getter/setter** to contribute to `MBeanAttributeInfo`.
+- On an **operation** to contribute to `MBeanOperationInfo`.
+- On an **operation parameter** to contribute to `MBeanParameterInfo`.
 
-Hai phần tử `@DescriptorKey` của `@Bounds` sinh `Integer` 0 và 100. `@Units("requests")` và `@Metric("counter")` thuộc attribute `Requests`, chứ không tự đi vào toàn bộ MBeanInfo.
+The two `@DescriptorKey` elements of `@Bounds` produce `Integer` 0 and 100. `@Units("requests")` and `@Metric("counter")` belong to attribute `Requests`, without leaking into the entire `MBeanInfo`.
 
-**Khuyến nghị đặt tên custom field:** dùng `com.example.note` hoặc namespace thực được tổ chức sở hữu. JMX không định nghĩa sẵn ý nghĩa cho field custom; định nghĩa schema rõ, version và fallback khi client cũ không biết key. Không đặt password, access token, secret key hoặc thông tin người dùng riêng tư trong annotation hay descriptor.
+**Custom field naming recommendation:** use `com.example.note` or a real namespace owned by your organization. JMX assigns no built-in meaning to custom fields; document the schema, version it, and provide fallbacks for older clients unaware of the key. Never place passwords, access tokens, secret keys, or private user data in annotations or descriptors.
 
-## 6. Kiến trúc chương trình kiểm chứng
+## 6. Architecture of the verification program
 
-Chương trình chạy trên một `MBeanServer` **in-process**:
-1. Đăng ký `Counter` là `@MXBean CounterMXBean` với `ObjectName("example:type=Counter")`.
-2. Lấy `MBeanInfo` từ `server.getMBeanInfo(name)`.
-3. Tìm `Requests`, `Threshold`, `record` bằng tên, không dựa vào vị trí mảng.
-4. Đọc và assert descriptor fields ở cấp MBean/attribute/operation/parameter.
-5. Đọc `openType` và kiểm tra `SimpleType.LONG`.
-6. `MBeanServer.invoke` gọi `record(3)`, đọc `Requests` để kiểm tra giá trị tăng từ 7 thành 10.
-7. Cố đặt threshold 101 để kiểm tra **setter validation**, đặt 20 để xác minh cập nhật hợp lệ.
-8. Tạo `DescriptorSupport` và `ImmutableDescriptor` để thử case-insensitive names và tính bất biến.
-9. `unregisterMBean` trong `finally`.
+The program runs on an **in-process** `MBeanServer`:
+1. Registers `Counter` as `@MXBean CounterMXBean` under `ObjectName("example:type=Counter")`.
+2. Retrieves `MBeanInfo` via `server.getMBeanInfo(name)`.
+3. Looks up `Requests`, `Threshold`, and `record` by name rather than array index.
+4. Reads and asserts descriptor fields at the MBean, attribute, operation, and parameter levels.
+5. Reads `openType` and checks `SimpleType.LONG`.
+6. Calls `MBeanServer.invoke` for `record(3)`, reading `Requests` to verify it increased from 7 to 10.
+7. Attempts setting threshold to 101 to verify **setter validation**, then sets 20 to verify valid updates.
+8. Creates `DescriptorSupport` and `ImmutableDescriptor` to verify case-insensitive field lookup and immutability.
+9. Calls `unregisterMBean` in `finally`.
 
-**Điều không thực hiện:** mở JMX/RMI remote listener, scan network, đọc thông tin hệ thống nhạy cảm hoặc gọi management operations của JVM khác.
+**What it does NOT do:** open a JMX/RMI remote listener, scan networks, read sensitive system info, or invoke management operations on other JVMs.
 
-## 7. Mã Java 17+ chạy được: DescriptorMxBeanDemo.java
+## 7. Runnable Java 17+ code: `DescriptorMxBeanDemo.java`
 
-Tạo file **`DescriptorMxBeanDemo.java`** bằng UTF-8:
+Create **`DescriptorMxBeanDemo.java`** with UTF-8 encoding:
 
 ```java
 import java.lang.annotation.Documented;
@@ -539,20 +539,20 @@ public final class DescriptorMxBeanDemo {
 }
 ```
 
-### 7.1. Biên dịch/chạy
+### 7.1. Compiling and running
 
 ```bash
 javac --release 17 -encoding UTF-8 DescriptorMxBeanDemo.java
 java DescriptorMxBeanDemo
 ```
 
-Code không cần Maven/Gradle. `javax.management` và `javax.management.openmbean` có sẵn trong JDK (`java.management`). Dự án JPMS có `module-info.java` cần khai báo `requires java.management;`. `@MXBean` xác định management interface; class `Counter` chỉ implement, không cần annotation trên mỗi implementation method.
+The code needs no Maven/Gradle. `javax.management` and `javax.management.openmbean` are built into the JDK (`java.management`). A JPMS project with `module-info.java` needs `requires java.management;`. `@MXBean` marks the management interface; `Counter` simply implements it without needing annotations on each implementation method.
 
-Trong `MBeanServer.invoke`, signature của tham số được lấy từ `MBeanParameterInfo.getType()` vì MXBean có thể ánh xạ Java type sang Open Type representation. Đừng suy raw operation signature bằng tay khi viết generic collector.
+In `MBeanServer.invoke`, the parameter signature is obtained from `MBeanParameterInfo.getType()` because MXBean may map Java types to Open Type representations. Do not guess raw operation signatures by hand in a generic collector.
 
-### 7.2. Stdout xác minh thực tế
+### 7.2. Actually verified stdout
 
-Hai file ví dụ trong bài đã được biên dịch bằng `javac --release 17 -encoding UTF-8` và thực thi thành công trên JDK hiện đại. Với chương trình chính, **17 dòng stdout chính xác**:
+Both example files in this lesson compiled with `javac --release 17 -encoding UTF-8` and ran successfully on a modern JDK. For the main program, the **exact 17 lines of stdout**:
 
 ```text
 registered=true
@@ -574,20 +574,20 @@ immutableDescriptorRejectedChange=true
 unregistered=true
 ```
 
-Chúng chứng minh:
-- Descriptor **MBean-level** chứa `mxbean=true` và note từ annotation trên interface.
-- Attribute `Requests` có `units=requests`, `metricType=counter` và `openType=SimpleType.LONG`.
-- Attribute `Threshold` có `minValue`/`maxValue` đúng kiểu Integer.
-- Operation `record` và parameter riêng lẻ mang `com.example.note` đúng cấp.
-- Cùng một attribute được đọc/gọi qua `MBeanServer`, và setter validation thực sự từ chối 101.
-- `DescriptorSupport` field lookup không phân biệt hoa/thường, `ImmutableDescriptor` không cho sửa.
-- MXBean được unregister sau khi test.
+They prove:
+- **MBean-level** descriptor contains `mxbean=true` and the note from the interface annotation.
+- Attribute `Requests` has `units=requests`, `metricType=counter`, and `openType=SimpleType.LONG`.
+- Attribute `Threshold` has `minValue`/`maxValue` with proper `Integer` types.
+- Operation `record` and its individual parameter carry `com.example.note` at their respective levels.
+- The same attributes/operations work via `MBeanServer`, and setter validation rejects `101`.
+- `DescriptorSupport` field lookup is case-insensitive, while `ImmutableDescriptor` rejects mutation.
+- The MXBean is unregistered after the test.
 
-**Không suy ra JMX remote được bảo vệ** từ output: đây là JMX local trong cùng JVM, chưa mở connector.
+**Do not infer that remote JMX is secured** from this output: this is in-process local JMX with no open connector.
 
-## 8. Negative test có thể chạy: metadata getter/setter không nhất quán
+## 8. Runnable negative test: inconsistent getter/setter metadata
 
-Ví dụ tiếp theo kiểm tra quy tắc consistency của `@DescriptorKey`. Getter và setter của cùng một attribute `Size` không được khai báo hai `units` khác nhau.
+The next example verifies `@DescriptorKey`'s consistency rule. The getter and setter of the same `Size` attribute cannot declare two conflicting `units` values.
 
 File **`DescriptorConflictDemo.java`**:
 
@@ -644,26 +644,26 @@ public final class DescriptorConflictDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 17 -encoding UTF-8 DescriptorConflictDemo.java
 java DescriptorConflictDemo
 ```
 
-Kết quả **đã biên dịch và chạy**, đúng một dòng:
+**Compiled and executed** output, one exact line:
 
 ```text
 conflictingGetterSetterUnitsRejected=true
 ```
 
-Đây là ví dụ **cố tình sai** để minh họa registration failure, không phải thiết kế MXBean nên dùng. Nếu registration fail sau khi sửa annotations, phải đọc error/cause trước khi tìm đến remote JMX config — lỗi có thể xuất phát ngay ở introspection consistency.
+This is an **intentionally broken** example demonstrating registration failure, not a pattern to imitate. When registration fails after editing annotations, inspect the error/cause before suspecting remote JMX config—the issue may come directly from introspection consistency.
 
-## 9. ImmutableDescriptor, DescriptorSupport và metadata lifecycle
+## 9. `ImmutableDescriptor`, `DescriptorSupport`, and metadata lifecycle
 
-### 9.1. ImmutableDescriptor
+### 9.1. `ImmutableDescriptor`
 
-`javax.management.ImmutableDescriptor` cung cấp descriptor bất biến:
+`javax.management.ImmutableDescriptor` provides an immutable descriptor:
 
 ```java
 Descriptor immutable = new ImmutableDescriptor(
@@ -671,37 +671,37 @@ Descriptor immutable = new ImmutableDescriptor(
         new Object[] {"fixed"});
 
 Object text = immutable.getFieldValue("com.example.note");
-// immutable.setField("com.example.note", "changed") sẽ bị từ chối.
+// immutable.setField("com.example.note", "changed") will be rejected.
 ```
 
-**Snippet:** cần import `javax.management.Descriptor` và `ImmutableDescriptor`. `MBeanInfo.getDescriptor()` và các `MBeanFeatureInfo.getDescriptor()` thường cung cấp immutable descriptor hoặc bản copy. **Thao tác sửa object trả về không có nghĩa metadata đã publish trong MBeanServer được thay đổi**.
+**Snippet:** requires importing `javax.management.Descriptor` and `ImmutableDescriptor`. `MBeanInfo.getDescriptor()` and `MBeanFeatureInfo.getDescriptor()` commonly return immutable descriptors or defensive copies. **Mutating the returned object does not mean metadata published in `MBeanServer` changed.**
 
-### 9.2. DescriptorSupport
+### 9.2. `DescriptorSupport`
 
-`javax.management.modelmbean.DescriptorSupport` là một triển khai mutable Descriptor vẫn được Java hỗ trợ. Nó hay được nhắc cùng Model MBean nhưng ở đây chỉ làm ví dụ so sánh:
+`javax.management.modelmbean.DescriptorSupport` is a mutable `Descriptor` implementation still supported in Java. It is often mentioned alongside Model MBeans, though used here purely for comparison:
 
 ```java
 Descriptor mutable = new DescriptorSupport();
 mutable.setField("com.example.flag", "sample");
 
 Object value = mutable.getFieldValue("COM.EXAMPLE.FLAG");
-// value.equals("sample") là true.
+// value.equals("sample") is true.
 ```
 
-**Snippet:** không có nghĩa phải chuyển từ MXBean sang Model MBean mới dùng metadata mở rộng. Đối với MXBean dựa trên annotations, dùng `@DescriptorKey` thường trực tiếp và rõ ràng hơn để tạo những fields tĩnh.
+**Snippet:** you do not need to switch from MXBean to Model MBean just to use extended metadata. For annotation-driven MXBeans, `@DescriptorKey` is usually cleaner and more direct for static fields.
 
-### 9.3. Metadata không phải mutable state
+### 9.3. Metadata is not mutable state
 
-- `MBeanInfo` mô tả **management contract**.
-- `getAttribute` đọc **giá trị runtime** của attribute.
-- `setAttribute` và `invoke` có thể thay đổi state nếu caller được phép.
-- `getDescriptor()` chỉ trả metadata, không thay thế những operation này.
+- `MBeanInfo` describes the **management contract**.
+- `getAttribute` reads an attribute's **runtime value**.
+- `setAttribute` and `invoke` can mutate state if the caller is permitted.
+- `getDescriptor()` only returns metadata and does not replace those operations.
 
-Nếu metadata thực sự động, `DynamicMBean.getMBeanInfo()` có thể công bố cấu trúc phù hợp lifecycle của MBean. JMX có quy ước `immutableInfo`, `infoTimeout` và notification `jmx.mbean.info.changed` hỗ trợ client cân nhắc cache/refresh, nhưng **không tự động có notification khi bạn sửa file hoặc thay một Descriptor copy**. Thiết kế API rõ hơn thay vì “đẩy cập nhật” bằng side effect trên object đọc ra.
+When metadata is genuinely dynamic, `DynamicMBean.getMBeanInfo()` can advertise structure according to the MBean's lifecycle. JMX provides conventions like `immutableInfo`, `infoTimeout`, and the `jmx.mbean.info.changed` notification to guide client caching/refreshing, yet **no notification fires automatically when you edit a file or mutate a Descriptor copy**. Design explicit APIs rather than trying to push updates via side effects on returned info objects.
 
-## 10. JMX client đọc metadata thế nào?
+## 10. How does a JMX client read metadata?
 
-Với `MBeanServerConnection connection` và `ObjectName objectName` đã có từ connector được xác thực:
+Given an `MBeanServerConnection connection` and `ObjectName objectName` from an authenticated connector:
 
 ```java
 MBeanInfo info = connection.getMBeanInfo(objectName);
@@ -711,189 +711,189 @@ for (MBeanAttributeInfo attribute : info.getAttributes()) {
     Object units = d.getFieldValue("units");
     Object openType = d.getFieldValue("openType");
 
-    // Kiểm tra null/type trước khi hiển thị hoặc map sang metrics.
+    // Check null/type before rendering or mapping to metrics.
 }
 ```
 
-**Snippet:** không tạo connector remote ở đây. `MBeanServerConnection` là API phù hợp để lấy metadata cả local/remote; `getMBeanInfo` khác `getAttribute` và `invoke`.
+**Snippet:** does not open a remote connector here. `MBeanServerConnection` is the common API for retrieving metadata locally or remotely; `getMBeanInfo` is distinct from `getAttribute` and `invoke`.
 
-Một client generic nên:
-1. Đọc `MBeanInfo` và xác định fields ở từng cấp đúng.
-2. Không tin thứ tự `getAttributes()`/`getOperations()` có ý nghĩa; tìm theo tên, signature.
-3. Kiểm tra `instanceof String` cho `units`/`metricType`, `instanceof OpenType<?>` cho `openType`.
-4. Kiểm tra null/missing values thay vì cast mù quáng.
-5. Không tự gọi operations có side effects chỉ vì đọc được metadata.
-6. Escape các custom text fields trước khi render ở dashboard; validate URL scheme/hosts nếu field dùng như runbook link.
-7. Khi metadata không thay đổi, cache theo `immutableInfo`/`infoTimeout` và chính sách của ứng dụng; khi thay đổi, refresh đúng cách.
-8. Với custom field, document schema/version và fallback cho clients cũ.
+A generic client should:
+1. Read `MBeanInfo` and check fields at the appropriate level.
+2. Never assume `getAttributes()`/`getOperations()` ordering is meaningful; locate by name and signature.
+3. Check `instanceof String` for `units`/`metricType` and `instanceof OpenType<?>` for `openType`.
+4. Handle null/missing values instead of casting blindly.
+5. Never invoke operations with side effects merely because metadata advertised them.
+6. Escape custom text fields before rendering in dashboards; validate URL schemes/hosts if a field acts as a runbook link.
+7. When metadata is static, cache per `immutableInfo`/`infoTimeout` and application policy; when dynamic, refresh properly.
+8. For custom fields, document schema/versioning and fallbacks for older clients.
 
-### 10.1. Khi nào dùng MXBean proxy?
+### 10.1. When to use an MXBean proxy?
 
-`JMX.newMXBeanProxy(connection, objectName, Interface.class)` phù hợp khi ứng dụng client **có quản lý interface Java** và muốn gọi các methods theo typed proxy. Nhưng một exporter generic hoặc dashboard chỉ muốn khám phá attributes có thể dùng `getMBeanInfo`/Open Type mapping mà không biết application classes. Proxy không tự đọc và chuyển custom Descriptor fields thành property trên object local.
+`JMX.newMXBeanProxy(connection, objectName, Interface.class)` fits when the client **possesses the Java management interface** and wants typed method calls. However, a generic exporter or dashboard discovering attributes dynamically can use `getMBeanInfo`/Open Type mapping without knowing application classes. A proxy does not automatically surface custom `Descriptor` fields as properties on a local object.
 
-### 10.2. Mô tả unit để phục vụ observability
+### 10.2. Describing units for observability
 
-Một exporter có thể đọc:
-- `metricType` để phân biệt counter/gauge.
-- `units` để thiết kế measurement unit.
-- `openType` để biết scalar/composite/table.
-- `com.example.note` để tạo tooltip mô tả.
+An exporter can read:
+- `metricType` to distinguish counters vs. gauges.
+- `units` to determine measurement units.
+- `openType` to identify scalar/composite/tabular shapes.
+- `com.example.note` to populate descriptive tooltips.
 
-Nhưng exporter phải **thật sự implement** các quy tắc trên, không trông đợi JMX tự gửi dữ liệu sang Prometheus/OpenTelemetry. Tránh dùng attribute tên runtime/user ID làm unbounded label; chọn cardinality và sampling interval hợp lý.
+However, the exporter must **actually implement** those rules—do not expect JMX to push data to Prometheus/OpenTelemetry by itself. Avoid using runtime/user ID attribute names as unbounded metric labels; select sensible cardinality and sampling intervals.
 
-## 11. Bảo mật: metadata không phải quyền truy cập
+## 11. Security: metadata is not access control
 
-### 11.1. JMX local không đồng nghĩa remote
+### 11.1. Local JMX does not mean remote
 
-`MBeanServerFactory.newMBeanServer(...)` tạo một server trong process. Nó **không** tự mở remote RMI/JMX port. Nếu production bật JMX remote agent/connector, cần:
-- Network isolation/firewall và không expose Internet tùy tiện.
-- Authentication, authorization phân quyền đọc vs thao tác.
-- TLS/mTLS nếu transport đòi hỏi; quản lý certificates/secrets đúng.
-- Audit các management operations.
-- Hạn chế operations nguy hiểm (restart, reload, purge) và quyền invoke.
+`MBeanServerFactory.newMBeanServer(...)` creates an in-process server. It does **not** open a remote RMI/JMX port. When production enables a JMX remote agent/connector, enforce:
+- Network isolation/firewalls, never exposing to the public Internet arbitrarily.
+- Authentication and authorization separating read access from mutating operations.
+- TLS/mTLS where transport requires it, with proper certificate/secret management.
+- Auditing of management operations.
+- Restrictions on dangerous operations (restart, reload, purge) and invoke permissions.
 
-**Không dùng** cấu hình remote JMX thiếu xác thực hoặc TLS chỉ để kết nối thử nhanh trên production. Một custom field `com.example.note=admin only` chỉ là string, **không** chặn được caller không được phép nếu connector/JMX policy bị cấu hình sai.
+**Never use** unauthenticated or non-TLS remote JMX configs just for quick testing in production. A custom field `com.example.note=admin only` is just a string—it **will not block** an unauthorized caller if the connector/JMX policy is misconfigured.
 
-### 11.2. Không đưa secret vào Descriptor
+### 11.2. Never put secrets into `Descriptor`
 
-Metadata có thể được đọc bởi tools/client có quyền introspection. Không đặt password, token, connection strings có credentials, PII, internal-only network topology hoặc raw stack traces vào `@Note`/`Descriptor`. Nếu client render custom note thành HTML, cần escape để tránh XSS. Nếu custom metadata chứa runbook URL, giới hạn URI scheme và danh sách domain tin cậy.
+Metadata can be read by tools/clients with introspection access. Never put passwords, tokens, connection strings with credentials, PII, internal-only network topology, or raw stack traces into `@Note`/`Descriptor`. If a client renders custom notes into HTML, escape them to prevent XSS. If custom metadata contains runbook URLs, restrict URI schemes and trusted domains.
 
-### 11.3. Access control thuộc implementation hoặc JMX connector
+### 11.3. Access control belongs in the implementation or JMX connector
 
-`minValue` không là validation; `metricType` không là permission; `getImpact()` của operation chỉ mô tả loại tác động. Implementation và lớp quản trị phải thực sự kiểm tra inputs, quyền và resource scope. Khi method có side effect, không chỉ dựa trên nó có JMX annotation nào.
+`minValue` is not validation; `metricType` is not a permission; `getImpact()` on an operation is only descriptive. The implementation and management boundary must actively validate inputs, permissions, and resource scopes. Never trust JMX annotations alone on methods with side effects.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common pitfalls and fixes
 
-| Hiện tượng | Nguyên nhân | Cách đúng |
+| Symptom | Cause | Proper fix |
 | --- | --- | --- |
-| Custom field không xuất hiện | Annotation thiếu `RUNTIME` hoặc đặt trên implementation thay vì MXBean interface. | Đặt annotation tại management interface/method/parameter, test `getMBeanInfo`. |
-| Không thể đặt `@DescriptorKey` lên getter | Nó có target annotation METHOD, dành cho annotation element. | Tạo custom annotation `@Units`, đánh dấu `value()`, rồi dùng `@Units` trên getter. |
-| Annotation ở parent interface bị mất khi override | JMX xét most-specific interface method. | Annotate override và test. |
-| Getter và setter có `units` khác nhau | Descriptor consistency conflict. | Giữ cùng value, không tạo mâu thuẫn; test registration. |
-| `getFieldValue("units")==null` | Đọc descriptor sai cấp, hoặc field chưa được sinh. | Tìm `MBeanAttributeInfo` của getter, đọc descriptor đúng. |
-| `ClassCastException` khi đọc `minValue` | Value từ `int` annotation là `Integer`; kiểu khác bị ép sai. | Check runtime type, dùng wrapper đúng. |
-| `mxbean` được so với Boolean.TRUE | Trường chuẩn là String `"true"`. | So String hoặc dùng chuẩn JMX. |
-| Cast `openType` thành String | `openType` là `OpenType`. | Dùng `SimpleType`/`CompositeType`/`TabularType`. |
-| Metadata `maxValue=100` nhưng setter nhận 101 | Metadata không tự enforcement mọi đường. | Viết validation trong setter/operation. |
-| `ImmutableDescriptor.setField` ném lỗi | Object bất biến. | Tạo descriptor mới/lifecycle thích hợp, không mutate. |
-| Sửa descriptor nhận qua `getMBeanInfo` nhưng MBean không đổi | Object là immutable hoặc copy. | Quản lý metadata bằng đúng API/lifecycle. |
-| `invoke` operation báo sai signature | MXBean type mapping sang Open Data. | Xem `MBeanOperationInfo.getSignature()`. |
-| JMX UI không hiểu `com.example.note` | Custom field không thuộc UI standard. | UI có hỗ trợ schema riêng hoặc bỏ qua an toàn. |
-| Remote JMX không an toàn | Connector/agent thiếu auth/TLS, không liên quan Descriptor. | Áp dụng authn/authz/TLS/ACL và audit. |
-| Logs nhiều dữ liệu nhạy cảm | Metadata chứa secrets/PII. | Sanitize và giới hạn fields. |
+| Custom field is missing | Annotation lacks `RUNTIME` retention or was placed on implementation instead of MXBean interface. | Annotate the management interface/method/parameter; test `getMBeanInfo`. |
+| Cannot put `@DescriptorKey` directly on getter | Its target is annotation `METHOD`, for annotation elements. | Create custom annotation `@Units`, annotate `value()`, then place `@Units` on the getter. |
+| Parent interface annotation lost on override | JMX checks the most-specific interface method. | Annotate the override and test. |
+| Getter and setter declare different `units` | Descriptor consistency conflict. | Keep values identical without conflict; test registration. |
+| `getFieldValue("units")==null` | Reading descriptor at the wrong level, or field was not generated. | Locate `MBeanAttributeInfo` for the getter and read its descriptor. |
+| `ClassCastException` reading `minValue` | Value from an `int` annotation is `Integer`; cast to wrong type. | Check runtime type and use the proper wrapper. |
+| `mxbean` compared to `Boolean.TRUE` | Standard field is String `"true"`. | Compare String or use JMX convention. |
+| Casting `openType` to `String` | `openType` is an `OpenType`. | Use `SimpleType`/`CompositeType`/`TabularType`. |
+| Metadata says `maxValue=100`, yet setter accepts `101` | Metadata does not auto-enforce validation on all paths. | Enforce validation inside the setter/operation. |
+| `ImmutableDescriptor.setField` throws | Object is immutable. | Build a new descriptor via proper lifecycle; do not mutate. |
+| Mutating descriptor from `getMBeanInfo`, yet MBean is unchanged | Object is immutable or a copy. | Manage metadata via proper APIs/lifecycle. |
+| `invoke` operation reports wrong signature | MXBean maps types to Open Data. | Inspect `MBeanOperationInfo.getSignature()`. |
+| JMX UI does not understand `com.example.note` | Custom field is outside standard UI fields. | Teach the UI the custom schema or ignore safely. |
+| Remote JMX insecure | Connector/agent lacks auth/TLS, unrelated to `Descriptor`. | Enforce authn/authz/TLS/ACLs and auditing. |
+| Logs full of sensitive data | Metadata contains secrets/PII. | Sanitize and restrict fields. |
 
-**Quy trình debug:** kiểm tra MXBean registered name → interface/type mapping → đọc `MBeanInfo` → chọn đúng attribute/operation/signature → đọc descriptor theo cấp → so retention/target → test getter/setter conflicts → test thực tế setter/operation → kiểm tra quyền JMX remote nếu vấn đề chỉ xuất hiện ngoài process.
+**Debugging workflow:** verify MXBean registered name → interface/type mapping → read `MBeanInfo` → select the exact attribute/operation/signature → read descriptor at the right level → check retention/target → test getter/setter conflicts → test actual setter/operation calls → verify remote JMX permissions if failures occur only out-of-process.
 
-## 13. Test matrix: xác minh metadata bằng JMX
+## 13. Test matrix: verifying metadata via JMX
 
-| Test | Đầu vào | Kết quả |
+| Test | Input | Result |
 | --- | --- | --- |
-| MXBean registration | `CounterMXBean` + `Counter` | `registerMBean` thành công. |
-| MBean-level descriptor | `@Note` trên interface | `com.example.note` được đọc từ `MBeanInfo`. |
-| MXBean flag | `@MXBean` interface | `mxbean` có String value `"true"`. |
-| Attribute units | `@Units("requests")` trên getter | `Requests` descriptor có `units=requests`. |
+| MXBean registration | `CounterMXBean` + `Counter` | `registerMBean` succeeds. |
+| MBean-level descriptor | `@Note` on interface | `com.example.note` readable from `MBeanInfo`. |
+| MXBean flag | `@MXBean` interface | `mxbean` has String value `"true"`. |
+| Attribute units | `@Units("requests")` on getter | `Requests` descriptor has `units=requests`. |
 | Metric type | `@Metric("counter")` | `metricType=counter`. |
 | Open Type | `long getRequests()` | `openType=SimpleType.LONG`. |
-| Bounds | `@Bounds(min=0,max=100)` | Integer 0 và 100. |
-| Operation note | `@Note` trên `record` | Operation descriptor đúng. |
-| Parameter note | `@Note` trên `amount` | Parameter descriptor đúng. |
-| Case insensitivity | Field `units` truy vấn bằng `UNITS` | Cùng giá trị. |
-| Actual operation | `record(3)` từ 7 | Trả 10, attribute Requests thành 10. |
-| Setter invalid | `set Threshold=101` | Bị implementation từ chối. |
-| Setter valid | `set Threshold=20` | Đọc lại thành 20. |
-| Descriptor immutable | `setField` trên `ImmutableDescriptor` | Bị từ chối. |
+| Bounds | `@Bounds(min=0,max=100)` | `Integer` `0` and `100`. |
+| Operation note | `@Note` on `record` | Correct operation descriptor. |
+| Parameter note | `@Note` on `amount` | Correct parameter descriptor. |
+| Case insensitivity | Query `units` field using `UNITS` | Same value returned. |
+| Actual operation | `record(3)` starting from `7` | Returns `10`, attribute `Requests` becomes `10`. |
+| Invalid setter | Set `Threshold=101` | Rejected by implementation. |
+| Valid setter | Set `Threshold=20` | Reads back as `20`. |
+| Immutable descriptor | `setField` on `ImmutableDescriptor` | Rejected. |
 | Getter/setter conflict | `@Units("bytes")` vs `@Units("items")` | `NotCompliantMBeanException`. |
-| Missing custom fields | Field không khai báo | null hoặc fallback an toàn. |
-| Remote authorization | Client thiếu quyền | Không thể invoke operation có side effect. |
-| Metadata cache | `immutableInfo`/`infoTimeout` | Tuân đúng semantics khi client cache. |
+| Missing custom fields | Undeclared field | `null` or safe fallback. |
+| Remote authorization | Client lacks permissions | Cannot invoke state-mutating operations. |
+| Metadata cache | `immutableInfo`/`infoTimeout` | Honors caching semantics when clients cache. |
 
-**Không thử negative tests bằng production MXBean có operations nguy hiểm**. Chạy trong MBeanServer độc lập như chương trình mẫu.
+**Never run negative tests against production MXBeans with dangerous operations.** Run inside an isolated `MBeanServer` as shown in the sample program.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-1. Tạo `@Owner` với `@DescriptorKey("com.example.owner")` trên interface; assert field xuất hiện trong `MBeanInfo`.
-2. Thêm `getQueueDepth()` và `@Metric("gauge")`, `@Units("items")`; phân biệt counter/gauge ở tooling.
-3. Định nghĩa annotation có `Class<?>` và enum elements, kiểm tra field value chuyển thành tên class/tên enum.
-4. Viết helper `readDescriptorValue(Descriptor d, String key, Class<T> expected)` để xử lý null/type an toàn.
-5. Test child MXBean interface override getter và giữ/loại `@Units`; quan sát most-specific interface rule.
-6. Thêm `@Bounds` cho operation parameter; implement validation trong operation và test input không hợp lệ.
-7. Dùng `CompositeType`/`CompositeData` cho một MXBean attribute phức tạp; quan sát `openType` và `originalType`.
-8. Viết một metadata exporter read-only, không invoke operations; escape custom descriptions trước render.
-9. Thêm `since` hoặc `com.example.modelVersion` và test client cũ với fields mới.
-10. Tạo DynamicMBean có metadata thay đổi và test cache/notification policy thay vì sửa trực tiếp descriptor copy.
-11. Dùng permission model ở connector/agent riêng trong môi trường được phép, không mở remote JMX không bảo vệ.
+1. Create `@Owner` with `@DescriptorKey("com.example.owner")` on the interface; assert the field appears in `MBeanInfo`.
+2. Add `getQueueDepth()` with `@Metric("gauge")` and `@Units("items")`; distinguish counters from gauges in tooling.
+3. Define an annotation with `Class<?>` and enum elements; verify field values convert to class name and enum name.
+4. Write a helper `readDescriptorValue(Descriptor d, String key, Class<T> expected)` handling null and types safely.
+5. Test a child MXBean interface overriding a getter while keeping or dropping `@Units`; observe the most-specific interface rule.
+6. Add `@Bounds` to an operation parameter; implement validation inside the operation and test invalid input.
+7. Use `CompositeType`/`CompositeData` for a complex MXBean attribute; inspect `openType` and `originalType`.
+8. Write a read-only metadata exporter that never invokes operations and escapes custom descriptions before rendering.
+9. Add `since` or `com.example.modelVersion` and test older clients encountering new fields.
+10. Create a `DynamicMBean` with changing metadata and test caching/notification policies instead of mutating a descriptor copy directly.
+11. Configure a permission model on a separate connector/agent in an authorized environment without opening unprotected remote JMX.
 
 ## 15. FAQ
 
-**1. Descriptor có phải annotation không?** Không, `Descriptor` là interface chứa name/value fields. `@DescriptorKey` là meta-annotation dùng để biến phần tử của custom annotation thành field.
+**1. Is `Descriptor` an annotation?** No, `Descriptor` is an interface holding name/value fields. `@DescriptorKey` is a meta-annotation turning custom annotation elements into descriptor fields.
 
-**2. Vì sao cần `@Retention(RUNTIME)`?** JMX introspects annotation tại runtime lúc xây metadata; annotation bị mất sau compile sẽ không thể đóng góp field.
+**2. Why is `@Retention(RUNTIME)` required?** JMX introspects annotations at runtime when building metadata; annotations stripped after compilation cannot contribute fields.
 
-**3. DescriptorKey có bị deprecated trong Java 17/25?** Không, là API được hỗ trợ thuộc `java.management`.
+**3. Is `DescriptorKey` deprecated in Java 17/25?** No, it is a supported API in `java.management`.
 
-**4. Dùng `@DescriptorKey` trực tiếp trên getter được không?** Không. Đặt trên method của annotation như `Units.value()`, rồi gắn `@Units` lên getter.
+**4. Can `@DescriptorKey` be placed directly on a getter?** No. Place it on an annotation method like `Units.value()`, then apply `@Units` to the getter.
 
-**5. Custom field được đặt tên gì?** Dùng namespace có dấu chấm như `com.example.note`, không trùng fields chuẩn và rõ type/semantics.
+**5. How should custom fields be named?** Use a dotted namespace such as `com.example.note`, avoiding clashes with standard fields, with documented types and semantics.
 
-**6. Tôi phải gắn annotation ở class implementation hay interface?** Trên management interface và methods/operation parameters theo rules của `DescriptorKey`.
+**6. Should annotations be placed on the implementation class or the interface?** On the management interface, its methods, and its operation parameters per `DescriptorKey` rules.
 
-**7. Getter và setter cùng field có thể khác nhau không?** Không, metadata của attribute phải nhất quán; code negative test cho thấy registration bị từ chối.
+**7. Can a getter and setter specify different values for the same field?** No, attribute metadata must be consistent; the negative test demonstrates registration is rejected.
 
-**8. `units` có tự đổi số requests thành bytes không?** Không. Nó chỉ mô tả đơn vị; code/exporter phải áp dụng semantics.
+**8. Does `units` automatically convert request counts into bytes?** No. It only describes the unit; code/exporters must apply semantics.
 
-**9. `minValue` có tự chặn setter không?** Không nên giả định. Setter phải validate; bài minh họa tự chặn value 101.
+**9. Does `minValue` automatically block invalid setter calls?** Never assume so. The setter itself must validate; the demo explicitly rejects `101`.
 
-**10. `metricType=counter` có xuất Prometheus metric tự động không?** Không. Exporter cần map field và giá trị thực.
+**10. Does `metricType=counter` automatically export a Prometheus metric?** No. An exporter must map the field and read actual values.
 
-**11. Vì sao `mxbean` là String `"true"`?** Đó là kiểu field được JMX chuẩn hóa; đừng cast Boolean.
+**11. Why is `mxbean` the String `"true"`?** That is the standardized JMX field type; do not cast to `Boolean`.
 
-**12. `openType` khác `originalType` thế nào?** `openType` là kiểu Open Data đã mapped; `originalType` mô tả kiểu Java gốc của MXBean interface.
+**12. How does `openType` differ from `originalType`?** `openType` is the mapped Open Data type; `originalType` describes the original Java type on the MXBean interface.
 
-**13. `getFieldValue("UNITS")` có đọc field `units` không?** Có, field names case-insensitive.
+**13. Does `getFieldValue("UNITS")` read the `units` field?** Yes, field names are case-insensitive.
 
-**14. `ImmutableDescriptor` có thể cập nhật bằng setField không?** Không; muốn metadata mới phải tạo cấu trúc mới và publish qua đúng lifecycle.
+**14. Can `ImmutableDescriptor` be updated via `setField`?** No; to publish updated metadata, build a new structure and publish through the proper lifecycle.
 
-**15. Có thể thấy field custom trong mọi UI JMX không?** Không mặc định. UI/collector phải hiểu custom key.
+**15. Will custom fields appear automatically in every JMX UI?** Not by default. UIs/collectors must understand custom keys.
 
-**16. Tạo `MBeanServerFactory.newMBeanServer` có mở JMX TCP/RMI port không?** Không; remote connector là cấu hình riêng.
+**16. Does `MBeanServerFactory.newMBeanServer` open a JMX TCP/RMI port?** No; remote connectors require separate configuration.
 
-**17. Có thể coi annotation là kiểm soát quyền invoke không?** Không; authorization phải có ở connector/MBeanServer/application.
+**17. Can annotations be treated as invoke access control?** No; authorization must be enforced at the connector/`MBeanServer`/application boundary.
 
-**18. Chạy ví dụ bằng Java 17/21/25 cần dependency ngoài không?** Không, toàn bộ code dùng `java.management` và Java language/API đã có trong JDK 17.
+**18. Do the Java 17/21/25 examples need external dependencies?** No, all code uses `java.management` and standard APIs built into JDK 17.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Xác minh management interface thật sự là MXBean, Open Type mapping đúng.
-- [ ] Dùng `Descriptor`/`DescriptorKey` và `MBeanInfo` trong `java.management`, tránh JDK internal APIs.
-- [ ] Đặt custom annotation `@Retention(RUNTIME)`, `@Target` đúng cấp.
-- [ ] Đặt `@DescriptorKey` trên annotation element, không phải trực tiếp lên MXBean method.
-- [ ] Gắn metadata trên interface/getter/setter/operation/operation parameter theo quy tắc.
-- [ ] Getter/setter và mọi annotations không xung đột field values.
-- [ ] Custom field có dấu chấm/namespace và documented schema.
-- [ ] Đọc `MBeanInfo` đúng cấp bằng `MBeanServerConnection.getMBeanInfo`.
-- [ ] Kiểm tra field null/type, phân biệt String vs Integer vs OpenType.
-- [ ] Không dùng `minValue`/`metricType` như enforcement/permission.
-- [ ] Validate setters/operations bằng implementation và authorizations tương ứng.
-- [ ] Không đổi `ImmutableDescriptor` hay copy rồi coi đã sửa metadata published.
-- [ ] Với metadata động, chọn `DynamicMBean`/notification/cache policy rõ.
-- [ ] Dùng Java 17+ tương thích JDK 21/25, không dùng API đã bỏ.
-- [ ] Không đưa secrets/PII vào JMX metadata; escape custom text ở UI.
-- [ ] Remote JMX cần authentication, authorization, TLS/network controls, auditing.
-- [ ] Có positive/negative registration tests và metadata readback tests.
+- [ ] Verify the management interface is truly an MXBean with valid Open Type mappings.
+- [ ] Use `Descriptor`/`DescriptorKey` and `MBeanInfo` from `java.management`, avoiding internal JDK APIs.
+- [ ] Mark custom annotations with `@Retention(RUNTIME)` and the proper `@Target` level.
+- [ ] Place `@DescriptorKey` on the annotation element, not directly on MXBean methods.
+- [ ] Attach metadata to interface/getter/setter/operation/operation parameters per the rules.
+- [ ] Ensure getters/setters and all annotations have no conflicting field values.
+- [ ] Give custom fields dotted namespaces and documented schemas.
+- [ ] Read `MBeanInfo` at the right level using `MBeanServerConnection.getMBeanInfo`.
+- [ ] Check fields for null/type, distinguishing `String` vs. `Integer` vs. `OpenType`.
+- [ ] Never treat `minValue`/`metricType` as runtime enforcement or permissions.
+- [ ] Validate setters/operations in the implementation and enforce proper authorizations.
+- [ ] Never mutate `ImmutableDescriptor` or copies assuming published metadata changed.
+- [ ] For dynamic metadata, define explicit `DynamicMBean`/notification/caching policies.
+- [ ] Target Java 17+ compatible with JDK 21/25, using no removed APIs.
+- [ ] Never put secrets/PII into JMX metadata; escape custom text in UIs.
+- [ ] Secure remote JMX with authentication, authorization, TLS/network controls, and auditing.
+- [ ] Write positive/negative registration tests and metadata readback tests.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
-- [Java 17 — Descriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/Descriptor.html): field names/values và standard/conventional fields.
-- [Java 25 — Descriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/Descriptor.html): API còn hỗ trợ, nguyên tắc namespace cho custom fields.
-- [Java 17 — DescriptorKey](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/DescriptorKey.html): meta-annotation, retention/target, contexts, consistency/inheritance và kiểu chuyển đổi.
-- [Java 25 — DescriptorKey](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/DescriptorKey.html): xác nhận API cập nhật.
+- [Java 17 — Descriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/Descriptor.html): field names/values and standard/conventional fields.
+- [Java 25 — Descriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/Descriptor.html): supported API and namespace conventions for custom fields.
+- [Java 17 — DescriptorKey](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/DescriptorKey.html): meta-annotation, retention/target, contexts, consistency/inheritance, and value conversion.
+- [Java 25 — DescriptorKey](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/DescriptorKey.html): confirming up-to-date API.
 - [Java 17 — MXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MXBean.html): JMX MXBean model.
-- [Java 17 — MBeanInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanInfo.html): descriptor của MBean.
-- [Java 17 — MBeanAttributeInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanAttributeInfo.html): descriptor attributes.
-- [Java 17 — MBeanOperationInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanOperationInfo.html): operation descriptor.
-- [Java 17 — MBeanParameterInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanParameterInfo.html): parameter descriptor.
-- [Java 17 — MBeanServerConnection](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanServerConnection.html): metadata introspection qua connection.
-- [Java 17 — ImmutableDescriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/ImmutableDescriptor.html): descriptor bất biến.
+- [Java 17 — MBeanInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanInfo.html): MBean descriptor.
+- [Java 17 — MBeanAttributeInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanAttributeInfo.html): attribute descriptors.
+- [Java 17 — MBeanOperationInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanOperationInfo.html): operation descriptors.
+- [Java 17 — MBeanParameterInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanParameterInfo.html): parameter descriptors.
+- [Java 17 — MBeanServerConnection](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MBeanServerConnection.html): metadata introspection over connection.
+- [Java 17 — ImmutableDescriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/ImmutableDescriptor.html): immutable descriptor.
 - [Java 17 — DescriptorSupport](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/modelmbean/DescriptorSupport.html): mutable descriptor.
 - [Java 17 — SimpleType](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/openmbean/SimpleType.html): Open Type mapping.
 - [Java 17 — JMX](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/JMX.html): standard field constants.

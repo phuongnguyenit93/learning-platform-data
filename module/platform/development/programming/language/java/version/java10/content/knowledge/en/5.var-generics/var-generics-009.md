@@ -1,53 +1,53 @@
-# Phân biệt khai báo theo giao diện với kiểu cụ thể do `var` suy luận
+# Distinguishing Interface Declarations from Concrete Types Inferred by `var`
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Trong Java, cùng một đối tượng `ArrayList<String>` có thể được giữ trong biến khai báo theo giao diện `List<String>` hoặc trong biến có kiểu cụ thể `ArrayList<String>`. Java 10 bổ sung `var` để **suy luận kiểu biến cục bộ từ biểu thức khởi tạo**, nhưng `var` không tự chọn giao diện mà người lập trình muốn lập trình hướng đến.
+In Java, the same `ArrayList<String>` object can be held in a variable declared with the `List<String>` interface or in a variable with the concrete type `ArrayList<String>`. Java 10 added `var` to **infer a local variable's type from its initializer expression**, yet `var` does not automatically select the interface the developer intends to program against.
 
-Hai khai báo sau đều hợp lệ trên Java 17 trở lên, và đều tạo đối tượng `ArrayList`:
+Both declarations below are valid on Java 17 and later, and both create an `ArrayList` object:
 
 ~~~java
-// Hai dòng minh họa độc lập bên trong một phương thức:
+// Two independent illustrative lines inside a method:
 List<String> byInterface = new ArrayList<>();
 var byConcrete = new ArrayList<String>();
 ~~~
 
-Tuy nhiên, **kiểu tĩnh của biến khác nhau**:
+However, **the static types of the variables differ**:
 
-- `byInterface` có kiểu biên dịch `List<String>`. Nó có thể tham chiếu một đối tượng triển khai `List<String>` khác khi cần.
-- `byConcrete` được trình biên dịch suy luận là `ArrayList<String>` từ `new ArrayList<String>()`; những thành viên public dành riêng cho `ArrayList` cũng có thể được gọi từ biến này.
-- Kiểu thực tế ở thời điểm khởi tạo của cả hai đối tượng đều là `ArrayList`. `var` không thay đổi kiểu runtime của object, không làm Java trở thành ngôn ngữ kiểu động và không phát sinh cơ chế đặc biệt khi chạy.
+- `byInterface` has compile-time type `List<String>`. It can reference a different `List<String>` implementation object when needed.
+- `byConcrete` is inferred by the compiler as `ArrayList<String>` from `new ArrayList<String>()`; public members specific to `ArrayList` can also be called through this variable.
+- The actual runtime class at creation time for both objects is `ArrayList`. `var` does not change an object's runtime type, does not turn Java into a dynamically typed language, and introduces no special runtime mechanism.
 
-Điểm quan trọng hơn khi dùng **generics** là phần suy luận của biểu thức `new ...<>` (*diamond*). Với kiểu khai báo tường minh, compiler có thông tin từ vế trái để suy luận tham số kiểu; nếu cả hai bên cùng yêu cầu suy luận, kết quả có thể rộng hơn dự kiến, ví dụ `ArrayList<Object>`.
+An even more important point when using **generics** is inference for `new ...<>` (*diamond*). With an explicit declaration type, the compiler has information from the left-hand side to infer type arguments; if both sides ask for inference, the result may be broader than expected, such as `ArrayList<Object>`.
 
-Bài này giải thích cách lựa chọn khai báo trong code hiện đại. Các ví dụ áp dụng trên JDK 17+ và dựa vào những quy tắc Java vẫn đang được hỗ trợ.
+This lesson explains how to choose declarations in modern code. The examples apply to JDK 17+ and rely on Java rules that continue to be supported.
 
-## 2. Kiểu tĩnh, kiểu đối tượng và ý nghĩa “lập trình theo giao diện”
+## 2. Static Type, Object Type, and What "Programming to an Interface" Means
 
-Xét hai cách khởi tạo:
+Consider two initializations:
 
 ~~~java
-// Đoạn minh họa trong phương thức; cần import java.util.List và ArrayList.
+// Illustrative snippet inside a method; requires importing java.util.List and ArrayList.
 List<String> a = new ArrayList<>();
 var b = new ArrayList<String>();
 ~~~
 
-| Câu hỏi | `List<String> a = new ArrayList<>();` | `var b = new ArrayList<String>();` |
+| Question | `List<String> a = new ArrayList<>();` | `var b = new ArrayList<String>();` |
 | --- | --- | --- |
-| Kiểu **tĩnh** của biến | `List<String>` | `ArrayList<String>` |
-| Kiểu **runtime** của đối tượng vừa tạo | `ArrayList` | `ArrayList` |
-| Có các thao tác `List` như `add`, `get`, `size`? | Có | Có |
-| Có thể gọi `ArrayList.ensureCapacity(int)` trực tiếp? | Không; kiểu `List` không công bố phương thức đó | Có |
-| Có thể gán tiếp một đối tượng `LinkedList<String>` cho cùng biến? | Có | Không, do `LinkedList` không phải subtype của `ArrayList` |
-| Kiểu generic của phần tử | `String` | `String` |
-| `var` có đổi kiểu biến ở lần gán sau? | Không áp dụng | Không: suy luận một lần tại chỗ khai báo |
+| **Static** type of the variable | `List<String>` | `ArrayList<String>` |
+| **Runtime** type of the created object | `ArrayList` | `ArrayList` |
+| Has `List` operations like `add`, `get`, `size`? | Yes | Yes |
+| Can call `ArrayList.ensureCapacity(int)` directly? | No; the `List` type does not expose that method | Yes |
+| Can later assign a `LinkedList<String>` object to the same variable? | Yes | No, because `LinkedList` is not a subtype of `ArrayList` |
+| Generic type of elements | `String` | `String` |
+| Does `var` change the variable's type on later assignments? | Not applicable | No: inferred once at declaration |
 
-**Kiểu tĩnh** quyết định những phương thức trình biên dịch cho phép gọi và những phép gán hợp lệ. **Kiểu runtime** quyết định implementation nào thực sự thực thi khi gọi phương thức đa hình. Sự khác biệt giữa hai khái niệm này tồn tại từ lâu trong Java, không phải do `var` tạo ra.
+The **static type** determines which methods the compiler allows calling and which assignments are valid. The **runtime type** determines which implementation actually executes when calling polymorphic methods. The distinction between these two concepts has long existed in Java and was not created by `var`.
 
-Ví dụ:
+Example:
 
 ~~~java
-// HỢP LỆ, minh họa trong thân phương thức.
+// VALID, illustrated in a method body.
 List<String> names = new ArrayList<>();
 names.add("Java");
 names = new LinkedList<>();
@@ -55,153 +55,153 @@ names.add("Kotlin");
 System.out.println(names); // [Kotlin]
 ~~~
 
-Biến `names` có kiểu tĩnh `List<String>`, nên cả `ArrayList<String>` và `LinkedList<String>` đều có thể được gán cho nó. Đối tượng `ArrayList` ban đầu không tự biến thành `LinkedList`: câu gán chỉ làm biến tham chiếu sang một đối tượng khác.
+The variable `names` has static type `List<String>`, so both `ArrayList<String>` and `LinkedList<String>` can be assigned to it. The original `ArrayList` object does not turn itself into a `LinkedList`: the assignment simply makes the variable reference a different object.
 
 ~~~java
-// HỢP LỆ lúc khai báo và gọi phương thức riêng.
+// VALID at declaration and when calling class-specific method.
 var names = new ArrayList<String>();
 names.ensureCapacity(10);
 
-// KHÔNG HỢP LỆ nếu bỏ comment: LinkedList không phải ArrayList.
+// INVALID if uncommented: LinkedList is not an ArrayList.
 // names = new LinkedList<String>();
 ~~~
 
-Ở đây `names` có kiểu tĩnh `ArrayList<String>`, nên Java sẽ từ chối phép gán đối tượng `LinkedList<String>` cho biến đó. `ensureCapacity` là một thao tác công khai của `ArrayList` và **không** thuộc hợp đồng `List`.
+Here `names` has static type `ArrayList<String>`, so Java rejects assigning a `LinkedList<String>` object to that variable. `ensureCapacity` is a public operation of `ArrayList` and is **not** part of the `List` contract.
 
-**Đừng kết luận rằng khai báo theo giao diện luôn tốt hơn hoặc `var` luôn tốt hơn.** Kiểu tĩnh phù hợp là kiểu giúp đoạn code vừa rõ ý định, vừa dùng đúng thao tác cần thiết. Khai báo theo giao diện có lợi khi muốn thao tác với hợp đồng `List`; kiểu cụ thể có thể hợp lý khi một đoạn code thực sự cần chức năng đặc thù của `ArrayList`.
+**Do not conclude that interface declarations are always better or that `var` is always better.** The right static type is the one that makes the code both clear in intent and capable of calling the exact operations needed. Interface declarations are advantageous when you want to work against the `List` contract; a concrete type can be reasonable when a piece of code genuinely needs `ArrayList`-specific functionality.
 
-## 3. Vì sao `var` không tự suy luận về `List`?
+## 3. Why Does `var` Not Automatically Infer `List`?
 
-`var` không phải một toán tử tạo giao diện trừu tượng. Trình biên dịch suy ra kiểu từ **biểu thức khởi tạo ở vế phải** theo quy tắc ngôn ngữ.
+`var` is not an abstract-interface creation operator. The compiler infers the type from **the right-hand initializer expression** according to language rules.
 
 ~~~java
-// Trong thân phương thức:
+// Inside a method body:
 var first = new ArrayList<String>();  // ArrayList<String>
 var second = new LinkedList<String>(); // LinkedList<String>
 var third = List.of("Java");          // List<String>
 ~~~
 
-Kiểu của `third` là `List<String>` bởi chữ ký của phương thức tĩnh `List.of(...)` **trả về `List<E>`**. Nó không trở thành lớp implementation nội bộ mà `List.of` có thể tạo ra trong runtime. Không nên phụ thuộc vào tên của các lớp implementation nội bộ này; chúng không phải hợp đồng sử dụng API.
+The type of `third` is `List<String>` because the signature of the static method `List.of(...)` **returns `List<E>`**. It does not become the internal implementation class that `List.of` happens to instantiate at runtime. Applications should not depend on the names of those internal implementation classes; they are not part of the API contract.
 
-Quy tắc tương tự áp dụng cho phương thức do bạn tự viết:
+The same rule applies to methods you write yourself:
 
 ~~~java
-// Đây là một phương thức minh họa thuộc một class.
+// This is an illustrative method belonging to a class.
 static List<String> loadNames() {
     return new ArrayList<>(List.of("Java"));
 }
 
-// Trong phương thức gọi:
-var names = loadNames(); // Kiểu tĩnh của names là List<String>.
+// In the calling method:
+var names = loadNames(); // Static type of names is List<String>.
 ~~~
 
-Mặc dù `loadNames()` hiện trả về đối tượng `ArrayList` trong runtime, **kiểu khai báo trả về của phương thức là `List<String>`**. Biến `names` nhận kiểu tĩnh `List<String>`. Thay phần cài đặt `loadNames()` để trả về `LinkedList` không đổi kiểu tĩnh ở nơi gọi.
+Even though `loadNames()` currently returns an `ArrayList` object at runtime, **the declared return type of the method is `List<String>`**. The `names` variable receives static type `List<String>`. Changing `loadNames()`'s implementation to return a `LinkedList` does not change the static type at call sites.
 
-Vì vậy muốn giữ kiểu tĩnh `List<String>` trong biến cục bộ, hai cách rõ ràng là:
+Thus, to keep the static type `List<String>` in a local variable, two clear options are:
 
 ~~~java
-// Hai khai báo riêng biệt, mỗi cách một biến.
+// Two separate declarations, one variable each.
 List<String> namesA = new ArrayList<>();
-var namesB = loadNames(); // loadNames() khai báo trả List<String>.
+var namesB = loadNames(); // loadNames() is declared to return List<String>.
 ~~~
 
-Có thể ép kiểu biểu thức sang `List<String>` rồi dùng `var`, nhưng việc ép kiểu không cần thiết chỉ để giấu tên giao diện thường khiến mã khó đọc hơn. Nếu **chủ đích thiết kế** là kiểu `List<String>`, khai báo tường minh theo giao diện thường diễn đạt điều đó tốt nhất.
+You could cast an expression to `List<String>` and use `var`, yet unnecessary casting just to hide the interface name usually makes code harder to read. If the **design intent** is type `List<String>`, an explicit interface declaration usually expresses that best.
 
-## 4. `var` và generic diamond `<>`: điểm dễ gây lỗi nhất
+## 4. `var` and Generic Diamond `<>`: The Most Error-Prone Spot
 
-Diamond `<>` cho phép suy luận tham số generic khi khởi tạo một lớp generic. Nhưng thông tin compiler có được sẽ khác nhau tùy ngữ cảnh.
+Diamond `<>` allows inferring generic parameters when instantiating a generic class. However, the information available to the compiler differs depending on context.
 
-### 4.1. Có kiểu đích ở vế trái
+### 4.1. With a target type on the left
 
 ~~~java
-// HỢP LỆ trong phương thức:
+// VALID inside a method:
 List<String> words = new ArrayList<>();
 Map<String, Integer> scores = new HashMap<>();
 ~~~
 
-Trình biên dịch dùng kiểu đích `List<String>` để suy luận diamond của `new ArrayList<>()` thành `ArrayList<String>`; và dùng kiểu đích `Map<String, Integer>` để suy luận `HashMap<String, Integer>`.
+The compiler uses the target type `List<String>` to infer the diamond of `new ArrayList<>()` as `ArrayList<String>`; and uses the target type `Map<String, Integer>` to infer `HashMap<String, Integer>`.
 
-Biến `words` có kiểu tĩnh `List<String>`; biến `scores` có kiểu tĩnh `Map<String, Integer>`. Trường hợp này **không phải raw type**: generic vẫn được kiểm tra và các tham số kiểu đã được suy luận.
+The variable `words` has static type `List<String>`; `scores` has static type `Map<String, Integer>`. This case **is not a raw type**: generics are still checked and type parameters have been inferred.
 
-### 4.2. Cùng lúc bỏ kiểu vế trái và tham số kiểu của constructor
+### 4.2. Omitting both the left-hand type and constructor type arguments
 
 ~~~java
-// HỢP LỆ nhưng dễ ngoài dự tính:
+// VALID, yet easy to get unexpected results:
 var words = new ArrayList<>();
 var scores = new HashMap<>();
 ~~~
 
-Với hai biểu thức không có thêm thông tin kiểu trong ví dụ này, kết quả là:
+With these two expressions having no additional type information in this example, the results are:
 
 - `words`: `ArrayList<Object>`;
 - `scores`: `HashMap<Object, Object>`.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đoạn này hợp lệ vì phần tử có kiểu Object.
+// This snippet is valid because elements have type Object.
 var mixed = new ArrayList<>();
 mixed.add("Java");
 mixed.add(10);
 System.out.println(mixed); // [Java, 10]
 ~~~
 
-Nếu mong muốn danh sách chỉ nhận chuỗi, đoạn trên **không** thể tự hiểu mục đích đó. `var` suy luận kiểu dựa vào biểu thức khởi tạo, không phân tích các lần `add` xuất hiện về sau để “nâng cấp” kiểu biến.
+If the list was meant to accept only strings, the snippet above **cannot** deduce that intent on its own. `var` infers types from the initializer expression, rather than analyzing later `add` calls to "upgrade" the variable's type.
 
-### 4.3. Cách giữ thông tin generic khi vẫn dùng `var`
+### 4.3. How to preserve generic information while keeping `var`
 
-**Cách A — Ghi rõ tham số kiểu tại constructor:**
+**Approach A — Write type arguments explicitly on the constructor:**
 
 ~~~java
 var words = new ArrayList<String>();               // ArrayList<String>
 var scores = new HashMap<String, Integer>();       // HashMap<String,Integer>
 ~~~
 
-**Cách B — Khởi tạo bằng biểu thức đã đủ thông tin generic:**
+**Approach B — Initialize with an expression that already has sufficient generic info:**
 
 ~~~java
 var words = new ArrayList<>(List.of("Java", "Kotlin"));
-// Có đủ thông tin từ List.of(...): ArrayList<String>.
+// Sufficient info from List.of(...): ArrayList<String>.
 
 var scores = Map.of("Java", 10, "Kotlin", 20);
-// Map<String,Integer> theo chữ ký phương thức và kiểu đối số.
+// Map<String,Integer> per method signature and argument types.
 ~~~
 
-**Cách C — Dùng kiểu giao diện rõ ràng:**
+**Approach C — Use an explicit interface type:**
 
 ~~~java
 List<String> words = new ArrayList<>();
 Map<String, Integer> scores = new HashMap<>();
 ~~~
 
-Cách B không có nghĩa mọi `new GenericClass<>(...)` đều suy luận như mong muốn. Kiểu của đối số, overload constructor và ngữ cảnh cụ thể vẫn quyết định kết quả; khi cần chắc chắn, cung cấp tham số generic ở chỗ khai báo.
+Approach B does not mean every `new GenericClass<>(...)` infers as desired. Argument types, constructor overloads, and specific context still govern the result; when certainty is needed, provide generic parameters at the declaration.
 
-### 4.4. Phân biệt `Object` với raw type
+### 4.4. Distinguishing `Object` from raw types
 
-`ArrayList<Object>` là một **kiểu generic có tham số `Object`**, còn `ArrayList` đứng trần không có đối số kiểu là **raw type**. Raw type làm mất phần kiểm tra generic và có thể phát sinh cảnh báo unchecked. `var words = new ArrayList<>();` suy luận `ArrayList<Object>` trong ví dụ trên, **không** làm biến thành raw type.
+`ArrayList<Object>` is a **generic type parameterized with `Object`**, whereas bare `ArrayList` with no type arguments is a **raw type**. Raw types lose generic checking and can produce unchecked warnings. `var words = new ArrayList<>();` infers `ArrayList<Object>` in the example above; it **does not** make the variable a raw type.
 
 ~~~java
-// Minh họa: cả hai được khai báo đúng generic.
+// Illustration: both are properly declared with generics.
 var objects = new ArrayList<>();           // ArrayList<Object>
 var strings = new ArrayList<String>();     // ArrayList<String>
 
-// HỢP LỆ:
+// VALID:
 objects.add("Java");
 objects.add(10);
 strings.add("Java");
 
-// KHÔNG HỢP LỆ nếu bỏ comment: phần tử không có kiểu String.
+// INVALID if uncommented: element does not have type String.
 // strings.add(10);
 ~~~
 
-Java generics còn **bất biến (invariant)**: `List<String>` không phải subtype của `List<Object>` dù `String` là subtype của `Object`. `var` không thay đổi quy tắc generic này.
+Java generics are also **invariant**: `List<String>` is not a subtype of `List<Object>` even though `String` is a subtype of `Object`. `var` does not change this generic rule.
 
-## 5. Tác động tới cách viết API và khả năng thay implementation
+## 5. Impact on API Authoring and Swapping Implementations
 
-Khi một tham số hoặc kiểu trả về không phụ thuộc vào tính năng riêng của `ArrayList`, sử dụng interface thường diễn đạt ý định tốt hơn:
+When a parameter or return type does not depend on `ArrayList`-specific features, using an interface usually expresses intent better:
 
 ~~~java
-// Các phương thức minh họa nằm bên trong class.
+// Illustrative methods inside a class.
 public static void printNames(List<String> names) {
     names.forEach(System.out::println);
 }
@@ -211,83 +211,83 @@ public static List<String> createNames() {
 }
 ~~~
 
-Vì chữ ký `printNames(List<String>)` nhận interface, caller có thể truyền nhiều implementation `List<String>` phù hợp. Vì `createNames()` công bố kiểu `List<String>`, có thể đổi phần thân để tạo `LinkedList` mà vẫn giữ hợp đồng nguồn ở những nơi gọi không dựa vào chi tiết triển khai.
+Because `printNames(List<String>)` accepts the interface, callers can pass any compatible `List<String>` implementation. Because `createNames()` publishes type `List<String>`, its body can be changed to construct a `LinkedList` while preserving the source contract at call sites that do not rely on implementation details.
 
-**`var` không được phép làm kiểu của field, tham số phương thức hoặc kiểu trả về phương thức.** Những nơi công bố API vẫn phải khai báo kiểu cụ thể, interface hoặc generic rõ ràng.
+**`var` is not permitted as the type of a field, method parameter, or method return type.** API boundaries must still declare explicit concrete, interface, or generic types.
 
-Đối với biến cục bộ bên trong phương thức, chọn cách diễn đạt ý định:
+For local variables inside a method, choose the form that expresses intent:
 
 ~~~java
-// Khi chỉ cần thao tác chung của List và muốn biến thay được implementation:
+// When only general List operations are needed and implementation can change:
 List<String> items = new ArrayList<>();
 
-// Khi thực sự dùng một chức năng công khai riêng của ArrayList:
+// When actually using a public feature specific to ArrayList:
 var buffer = new ArrayList<String>();
 buffer.ensureCapacity(100);
 
-// Khi phương thức đã trả về kiểu interface đủ rõ:
-var result = createNames(); // List<String>, theo chữ ký createNames().
+// When a method already returns a sufficiently clear interface type:
+var result = createNames(); // List<String>, per createNames()'s signature.
 ~~~
 
-Không nhất thiết đổi mọi biến cục bộ `var` thành `List`: ví dụ một đối tượng `ArrayList` được tạo, dùng vài lần rồi kết thúc trong một đoạn nhỏ thường không gây phụ thuộc kiến trúc đáng kể. Tuy nhiên, nếu phần code sau đó gọi `ensureCapacity` chỉ vì kiểu cụ thể được suy luận, hãy cân nhắc đó có phải hành vi thật sự cần thiết hay không.
+You do not need to convert every local `var` variable to `List`: for instance, an `ArrayList` object created, used a few times, and discarded within a small block rarely causes significant architectural coupling. However, if subsequent code calls `ensureCapacity` merely because the concrete type happened to be inferred, consider whether that behavior is truly required.
 
-### Phụ thuộc có thể hình thành ngoài ý định
+### Coupling can form unintentionally
 
 ~~~java
-// Lúc đầu:
+// Initially:
 var names = new ArrayList<String>();
 names.ensureCapacity(50);
 
-// Sau khi refactor initializer:
+// After refactoring the initializer:
 var names = new LinkedList<String>();
-// names.ensureCapacity(50); // Không biên dịch: LinkedList không có method này.
+// names.ensureCapacity(50); // Does not compile: LinkedList lacks this method.
 ~~~
 
-Nếu mã chỉ cần hành vi của `List`, khai báo `List<String> names` từ đầu sẽ làm ranh giới abstraction hiển thị rõ hơn với người đọc và giúp compiler ngăn gọi những API riêng của implementation.
+If the code only needs `List` behavior, declaring `List<String> names` from the outset makes the abstraction boundary visible to readers and lets the compiler prevent calls to implementation-specific APIs.
 
-Mặt khác, nếu yêu cầu hiệu năng thực sự cần `ArrayList.ensureCapacity`, dùng kiểu `ArrayList<String>` là chính đáng. Quyết định nên dựa trên hành vi cần sử dụng, không dựa đơn thuần vào độ ngắn của cú pháp.
+On the other hand, if performance requirements genuinely need `ArrayList.ensureCapacity`, using type `ArrayList<String>` is justified. The decision should rest on the required behavior, not merely on syntactic brevity.
 
-## 6. `var` không làm thay đổi đối tượng runtime, tính bất biến hay hiệu năng tự thân
+## 6. `var` Does Not Change Runtime Objects, Immutability, or Performance on Its Own
 
-Đây là ba khái niệm khác nhau:
+These are three separate concepts:
 
-1. **Kiểu tĩnh của biến** (`List<String>`, `ArrayList<String>`) được xác định khi biên dịch.
-2. **Lớp thực tế của đối tượng** vẫn là lớp mà biểu thức tạo ra hoặc phương thức trả về cung cấp.
-3. **Khả năng sửa đổi dữ liệu** là hợp đồng/hành vi của đối tượng, không được suy ra chỉ từ `var` hay từ interface `List`.
+1. **Static type of the variable** (`List<String>`, `ArrayList<String>`) is determined at compile time.
+2. **Actual class of the object** remains whatever the expression constructs or the called method returns.
+3. **Data mutability** is an object's contract/behavior, not inferred solely from `var` or the `List` interface.
 
-Ví dụ `List.of(...)` và `List.copyOf(...)` tạo các danh sách **unmodifiable** theo hợp đồng API. Điều này độc lập với khai báo biến:
+For example, `List.of(...)` and `List.copyOf(...)` create **unmodifiable** lists per the API contract. This is independent of the variable declaration:
 
 ~~~java
-// Các đoạn minh họa trong phương thức:
+// Illustrative snippets inside a method:
 List<String> direct = List.of("Java");
-var inferred = List.of("Java"); // Kiểu tĩnh cũng là List<String>.
+var inferred = List.of("Java"); // Static type is also List<String>.
 ~~~
 
-Cả hai có thể gọi `get(0)` và đều có phương thức `add` trong interface `List` ở mức compile time, nhưng gọi `add` sẽ ném `UnsupportedOperationException` trong runtime vì danh sách không cho phép sửa.
+Both can call `get(0)` and both expose the `add` method on the `List` interface at compile time, yet calling `add` throws `UnsupportedOperationException` at runtime because the list forbids modification.
 
 ~~~java
-// Java 17+, đoạn minh họa:
+// Java 17+, illustrative snippet:
 var source = new ArrayList<>(List.of("Java"));
-var copy = List.copyOf(source); // List<String> được suy luận.
+var copy = List.copyOf(source); // List<String> is inferred.
 source.add("Kotlin");
 System.out.println(copy);      // [Java]
 ~~~
 
-`copy` không thay đổi theo việc bổ sung phần tử vào `source`, đúng hợp đồng `List.copyOf`. Đây là API có từ Java 10 và vẫn được hỗ trợ.
+`copy` does not change when elements are added to `source`, matching the `List.copyOf` contract. This API has existed since Java 10 and remains supported.
 
-**`final var`** chỉ ngăn gán lại biến; không làm collection trở nên unmodifiable:
+**`final var`** only prevents reassigning the variable; it does not make the collection unmodifiable:
 
 ~~~java
 final var data = new ArrayList<String>();
-data.add("Java"); // HỢP LỆ: thay đổi nội dung object.
- // data = new ArrayList<String>(); // KHÔNG HỢP LỆ nếu bỏ comment: gán lại final.
+data.add("Java"); // VALID: mutating the object's contents.
+ // data = new ArrayList<String>(); // INVALID if uncommented: reassigning final.
 ~~~
 
-Tương tự, `List<String> data = new ArrayList<>();` và `var data = new ArrayList<String>();` không tự thêm chi phí runtime chỉ vì khác cách khai báo kiểu cục bộ. Thay đổi implementation, cấu trúc dữ liệu và thuật toán mới là nơi có thể ảnh hưởng hành vi/hiệu năng; tránh khẳng định hiệu năng tốt hơn chỉ vì sử dụng `var`.
+Likewise, `List<String> data = new ArrayList<>();` and `var data = new ArrayList<String>();` do not introduce extra runtime cost merely from differing local-variable declarations. Changing implementations, data structures, and algorithms is what can affect behavior and performance; avoid claiming better performance simply from using `var`.
 
-## 7. Ví dụ Java 17+ đầy đủ: giao diện, kiểu cụ thể, factory và generics
+## 7. Complete Java 17+ Example: Interfaces, Concrete Types, Factories, and Generics
 
-Lưu tệp **`InterfaceVsVarDemo.java`**. Mã dùng các API công khai vẫn được hỗ trợ trên JDK hiện đại.
+Save the file **`InterfaceVsVarDemo.java`**. The code uses public APIs still supported on modern JDKs.
 
 ~~~java
 import java.util.ArrayList;
@@ -333,14 +333,14 @@ public class InterfaceVsVarDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 InterfaceVsVarDemo.java
 java InterfaceVsVarDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 ArrayList
@@ -353,125 +353,125 @@ ArrayList
 [B, D]
 ~~~
 
-### Đọc kết quả theo thứ tự
+### Reading the output in order
 
-1. Hai dòng `ArrayList` đầu tiên chứng minh cả hai biến ban đầu cùng trỏ tới đối tượng `ArrayList`. Tuy nhiên kiểu tĩnh của `byInterface` là `List<String>`, còn `byConcrete` là `ArrayList<String>`.
-2. `byInterface = new LinkedList<>(...)` biên dịch vì `LinkedList<String>` triển khai `List<String>`. `println` in `[C]`.
-3. `byConcrete.ensureCapacity(8)` biên dịch vì `ArrayList` công bố phương thức này; sau đó thêm `"D"` nên in `[B, D]`. `ensureCapacity` chỉ điều chỉnh khả năng chứa bên trong khi cần, **không** thêm phần tử.
-4. `byFactory` nhận kiểu tĩnh `List<String>` từ chữ ký `createNames()`, dù trong phương thức factory đối tượng được tạo bằng `ArrayList`. Vì thế gán lại `LinkedList<>` hợp lệ và in `[E]`.
-5. `new ArrayList<>(List.of("F", "G"))` có thông tin generic đủ để suy luận `ArrayList<String>`; thêm `"H"` hợp lệ, in `[F, G, H]`.
-6. `new ArrayList<>()` không có thông tin phần tử, nên `broad` suy luận thành `ArrayList<Object>`; nó nhận cả chuỗi `"I"` và số `10`, in `[I, 10]`.
-7. `List.copyOf(byConcrete)` trả về danh sách không thể sửa có các phần tử hiện tại của `byConcrete`; tại thời điểm sao chép là `[B, D]`.
+1. The first two `ArrayList` lines demonstrate that both variables initially point to `ArrayList` objects. However, `byInterface`'s static type is `List<String>`, whereas `byConcrete`'s is `ArrayList<String>`.
+2. `byInterface = new LinkedList<>(...)` compiles because `LinkedList<String>` implements `List<String>`. `println` outputs `[C]`.
+3. `byConcrete.ensureCapacity(8)` compiles because `ArrayList` exposes this method; adding `"D"` afterward prints `[B, D]`. `ensureCapacity` only adjusts internal capacity when needed; it **does not** add elements.
+4. `byFactory` receives static type `List<String>` from `createNames()`'s signature, even though inside the factory method the object was created with `ArrayList`. Reassigning `LinkedList<>` is therefore valid and prints `[E]`.
+5. `new ArrayList<>(List.of("F", "G"))` has sufficient generic info to infer `ArrayList<String>`; adding `"H"` is valid, printing `[F, G, H]`.
+6. `new ArrayList<>()` lacks element info, so `broad` infers `ArrayList<Object>`; it accepts both the string `"I"` and the number `10`, printing `[I, 10]`.
+7. `List.copyOf(byConcrete)` returns an unmodifiable list containing the current elements of `byConcrete`; at copy time, that is `[B, D]`.
 
-Các đoạn lỗi được comment trong những mục trước **không** nằm trong chương trình hoàn chỉnh; file này có thể biên dịch bằng JDK 17+ hỗ trợ `--release 17`, không cần thư viện bên ngoài.
+The commented-out error snippets in earlier sections are **not** included in the complete program; this file compiles with JDK 17+ supporting `--release 17`, with no external libraries needed.
 
-## 8. Cùng một biểu thức, khác điều người gọi được phép làm
+## 8. Same Expression, Different Things the Caller Is Allowed to Do
 
-Xét các câu lệnh sau, giả sử chúng được đặt trong một phương thức và có import tương ứng:
+Consider these statements, assuming they sit inside a method with appropriate imports:
 
 ~~~java
 List<String> interfaceList = new ArrayList<>();
 var concreteList = new ArrayList<String>();
 
-interfaceList.add("A"); // HỢP LỆ
-concreteList.add("B");  // HỢP LỆ
+interfaceList.add("A"); // VALID
+concreteList.add("B");  // VALID
 
-// interfaceList.ensureCapacity(20); // Không biên dịch: List không khai báo.
-// concreteList.ensureCapacity(20);  // HỢP LỆ: ArrayList khai báo.
+// interfaceList.ensureCapacity(20); // Does not compile: List does not declare it.
+// concreteList.ensureCapacity(20);  // VALID: ArrayList declares it.
 ~~~
 
-Compiler kiểm tra lời gọi `ensureCapacity` dựa vào **kiểu tĩnh của biến nhận** chứ không “nhìn thấy” object runtime là `ArrayList` rồi cho gọi mọi phương thức của object.
+The compiler checks the `ensureCapacity` call against the **receiver variable's static type**, rather than "seeing" the runtime object is an `ArrayList` and letting every method on the object be called.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-// Minh họa các phép gán:
+// Illustrating assignments:
 List<String> interfaceList = new ArrayList<>();
-interfaceList = new LinkedList<>(); // HỢP LỆ
+interfaceList = new LinkedList<>(); // VALID
 
 var concreteList = new ArrayList<String>();
-// concreteList = new LinkedList<String>(); // Không biên dịch.
+// concreteList = new LinkedList<String>(); // Does not compile.
 ~~~
 
-Sau khi khai báo, `var` không liên tục suy luận lại kiểu theo phép gán. Từ đó compiler thực hiện những kiểm tra giống hệt như khi bạn ghi tường minh `ArrayList<String> concreteList`.
+After declaration, `var` does not continually re-infer the type from assignments. From then on, the compiler performs the exact same checks as if you had explicitly written `ArrayList<String> concreteList`.
 
-**Chọn kiểu trừu tượng là một chủ đích về thiết kế.** Java không thể suy ra chỉ từ `new ArrayList<String>()` rằng người viết thật sự chỉ muốn giao diện `List<String>`, bởi một số chương trình cần dùng chính những thành viên riêng của `ArrayList`.
+**Choosing an abstract type is a design decision.** Java cannot infer merely from `new ArrayList<String>()` that the author only truly wanted the `List<String>` interface, because some programs need to use `ArrayList`-specific members.
 
-## 9. Những tình huống hay nhầm trong mã generic
+## 9. Frequently Confused Scenarios in Generic Code
 
-| Tình huống | Kết quả/thực chất | Cách làm phù hợp |
+| Scenario | Result / Reality | Appropriate Practice |
 | --- | --- | --- |
-| `List<String> x = new ArrayList<>();` | `x` là `List<String>`, diamond suy luận `String` từ kiểu đích. | Phù hợp khi muốn làm việc qua giao diện. |
-| `var x = new ArrayList<String>();` | `x` là `ArrayList<String>`. | Dùng khi kiểu cụ thể rõ ràng/cần thiết. |
-| `var x = new ArrayList<>();` | Trong trường hợp này `x` là `ArrayList<Object>`. | Thêm `String` ở constructor hoặc dùng `List<String>` bên trái. |
-| `var x = new ArrayList<>(List.of("A"));` | `x` là `ArrayList<String>`. | Hợp lệ vì đối số cung cấp thông tin suy luận. |
-| `var x = List.of("A");` | Kiểu tĩnh `List<String>`, runtime là một implementation của API `List.of`. | Không phụ thuộc tên implementation nội bộ. |
-| `var x = createNames();` với `createNames()` trả `List<String>` | Kiểu tĩnh `List<String>`. | Kiểm tra chữ ký của factory khi đọc code. |
-| `var x = new HashMap<>();` | Kiểu `HashMap<Object,Object>` trong trường hợp này. | Dùng `new HashMap<String,Integer>()` hoặc `Map<String,Integer>` ở vế trái. |
-| `List<Object> x = new ArrayList<String>();` | Không biên dịch: generic bất biến. | Thiết kế tham số generic/wildcard theo nhu cầu, không cố ép kiểu. |
-| `var x = null;` | Không biên dịch: thiếu kiểu để suy luận. | Khai báo tường minh kiểu phù hợp nếu giá trị ban đầu là `null`. |
-| `var x = new ArrayList<String>(); x = new LinkedList<String>();` | Không biên dịch vì `x` đã là `ArrayList<String>`. | Khai báo `List<String> x` từ đầu nếu cần thay implementation. |
+| `List<String> x = new ArrayList<>();` | `x` is `List<String>`, diamond infers `String` from target type. | Suitable when wanting to work through the interface. |
+| `var x = new ArrayList<String>();` | `x` is `ArrayList<String>`. | Use when the concrete type is clear/needed. |
+| `var x = new ArrayList<>();` | In this case `x` is `ArrayList<Object>`. | Add `String` in constructor or use `List<String>` on the left. |
+| `var x = new ArrayList<>(List.of("A"));` | `x` is `ArrayList<String>`. | Valid because the argument provides inference info. |
+| `var x = List.of("A");` | Static type `List<String>`, runtime is an internal `List.of` API implementation. | Do not rely on internal implementation names. |
+| `var x = createNames();` where `createNames()` returns `List<String>` | Static type `List<String>`. | Check the factory signature when reading code. |
+| `var x = new HashMap<>();` | Type `HashMap<Object,Object>` in this case. | Use `new HashMap<String,Integer>()` or `Map<String,Integer>` on the left. |
+| `List<Object> x = new ArrayList<String>();` | Does not compile: generics are invariant. | Design generic/wildcard parameters as needed; do not try to force a cast. |
+| `var x = null;` | Does not compile: lacks type to infer. | Explicitly declare the appropriate type if initial value is `null`. |
+| `var x = new ArrayList<String>(); x = new LinkedList<String>();` | Does not compile because `x` is already `ArrayList<String>`. | Declare `List<String> x` from the start if switching implementations is needed. |
 
-### Phân biệt generics với kiểu phần tử thực tế khi chạy
+### Distinguishing generics from actual element types at runtime
 
-Do type erasure, ở runtime Java không lưu `ArrayList<String>` như một class riêng khác `ArrayList<Integer>`. `getClass()` của cả hai đối tượng đều cho class `ArrayList`. Khả năng chặn `strings.add(10)` đến từ **generic type checking tại thời điểm biên dịch**, không phải từ phép kiểm tra một class `ArrayList<String>` riêng ở runtime.
+Due to type erasure, at runtime Java does not store `ArrayList<String>` as a separate class distinct from `ArrayList<Integer>`. Calling `getClass()` on both objects yields the `ArrayList` class. The ability to block `strings.add(10)` comes from **compile-time generic type checking**, not from checking a separate `ArrayList<String>` class at runtime.
 
-Vì vậy `getClass().getSimpleName()` chỉ dùng để minh họa class hiện thực, **không chứng minh** kiểu generic `String` hay `Object`. Hãy quan sát khai báo và kết quả kiểm tra biên dịch để xác định generic type.
+Therefore, `getClass().getSimpleName()` only illustrates the concrete implementation class; it **does not prove** the generic type `String` or `Object`. Inspect the declaration and compile-time checks to determine the generic type.
 
-## 10. Nguyên tắc chọn `List<T>`, `ArrayList<T>` hoặc `var`
+## 10. Guidelines for Choosing `List<T>`, `ArrayList<T>`, or `var`
 
-### Khi nên ưu tiên khai báo theo giao diện
+### When to prefer interface declarations
 
-- Mã chỉ cần các thao tác được `List`, `Map`, `Set` hoặc interface thích hợp công bố.
-- Bạn muốn thể hiện rõ khả năng chuyển giữa những implementation tương thích ở đoạn mã đó.
-- Biến sống đủ lâu hoặc trải qua nhiều bước xử lý, nên kiểu trừu tượng rõ ràng giúp người đọc hiểu ranh giới phụ thuộc.
-- Bạn đang khai báo tham số, kiểu trả về hoặc field; những vị trí này không dùng được `var`. Tùy hợp đồng, khai báo theo interface thường giảm việc lộ chi tiết implementation.
+- The code only needs operations exposed by `List`, `Map`, `Set`, or an appropriate interface.
+- You want to clearly communicate the ability to switch among compatible implementations in that code.
+- The variable lives long enough or goes through many processing steps, so an explicit abstract type helps readers see dependency boundaries.
+- You are declaring parameters, return types, or fields; `var` cannot be used in those positions. Depending on the contract, interface declarations usually avoid exposing implementation details.
 
-### Khi `var` giúp code rõ hơn
+### When `var` makes code clearer
 
-- Biểu thức khởi tạo đã cho thấy kiểu mà người đọc cần biết; ví dụ `var names = List.of("Java");` hoặc `var index = 0;`.
-- Kiểu cụ thể là chủ đích và có thể xác định trực tiếp, chẳng hạn `var buffer = new ArrayList<String>();` kèm thao tác `buffer.ensureCapacity(...)`.
-- Bạn đang dùng kết quả của một factory/method có kiểu trả về được công bố rõ, và không cần lặp lại một kiểu generic dài ở biến cục bộ.
-- Vòng đời của biến ngắn và việc suy luận không làm mờ ý nghĩa dữ liệu; tên biến mô tả vai trò tốt.
+- The initializer expression already shows the type readers need to know; e.g., `var names = List.of("Java");` or `var index = 0;`.
+- The concrete type is intentional and directly identifiable, such as `var buffer = new ArrayList<String>();` accompanied by `buffer.ensureCapacity(...)`.
+- You are using the result of a factory/method with a clearly published return type, and do not need to repeat a long generic type on a local variable.
+- The variable's lifetime is short and inference does not obscure data meaning; the variable name describes its role well.
 
-### Khi nên tránh `var` hoặc bổ sung thông tin
+### When to avoid `var` or supply additional information
 
-- `var items = new ArrayList<>();` khi thực sự muốn phần tử `String`. Đây là trường hợp dễ suy luận thành `Object`.
-- Initializer là một method call với kiểu trả về khó nhìn thấy, trong khi việc biết generic type quan trọng để hiểu code.
-- Biểu thức tạo đối tượng concrete nhưng phần tiếp theo chỉ nên dựa vào interface; khai báo interface giúp nhắc người đọc và compiler rằng không cần các phương thức riêng của implementation.
-- Việc refactor có khả năng đổi class được khởi tạo và các dòng dùng biến phụ thuộc vào phương thức concrete; cân nhắc kiểu interface để tránh sự phụ thuộc tình cờ.
+- `var items = new ArrayList<>();` when `String` elements are actually desired. This easily infers `Object`.
+- The initializer is a method call whose return type is hard to see, while knowing the generic type matters for understanding the code.
+- The expression instantiates a concrete object, yet subsequent code should only rely on the interface; an interface declaration reminds readers and the compiler that implementation-specific methods are not needed.
+- Refactoring is likely to change the instantiated class and lines using the variable depend on concrete methods; consider an interface type to prevent accidental coupling.
 
-Một quy tắc thực hành hữu ích là **không viết `var` chỉ vì có thể**. Hãy quyết định kiểu trừu tượng nào cần thể hiện và độ rõ ràng của initializer trước; sau đó chọn cách viết dễ đọc hơn.
+A useful practical rule is **do not write `var` merely because you can**. Decide which abstraction needs to be expressed and how clear the initializer is first; then pick the more readable form.
 
-## 11. Tự kiểm tra với năm bài tập ngắn
+## 11. Self-Check with Five Short Exercises
 
-**Câu 1.** Với `var values = new ArrayList<String>();`, kiểu tĩnh của `values` là gì? Có thể gán `new LinkedList<String>()` sau đó không?
+**Question 1.** With `var values = new ArrayList<String>();`, what is the static type of `values`? Can `new LinkedList<String>()` be assigned afterward?
 
-**Đáp án:** `ArrayList<String>`; không thể gán `LinkedList<String>` vì nó không kế thừa `ArrayList<String>`.
+**Answer:** `ArrayList<String>`; `LinkedList<String>` cannot be assigned because it does not inherit from `ArrayList<String>`.
 
-**Câu 2.** Với `List<String> values = new ArrayList<>();`, `values.ensureCapacity(5)` có biên dịch không?
+**Question 2.** With `List<String> values = new ArrayList<>();`, does `values.ensureCapacity(5)` compile?
 
-**Đáp án:** Không; interface `List` không khai báo `ensureCapacity`. Dù object hiện tại là `ArrayList`, lời gọi được kiểm tra theo kiểu tĩnh `List<String>`.
+**Answer:** No; the `List` interface does not declare `ensureCapacity`. Even though the actual object is an `ArrayList`, the call is checked against the static type `List<String>`.
 
-**Câu 3.** Với `var values = List.of("A", "B");`, biến có kiểu tĩnh `ArrayList<String>` hay `List<String>`?
+**Question 3.** With `var values = List.of("A", "B");`, does the variable have static type `ArrayList<String>` or `List<String>`?
 
-**Đáp án:** `List<String>`; chữ ký `List.of` trả về `List<E>`. Kiểu implementation runtime không phải loại cần xác định để sử dụng API này.
+**Answer:** `List<String>`; the signature of `List.of` returns `List<E>`. The runtime implementation type is not something you need to determine to use this API.
 
-**Câu 4.** Với `var values = new ArrayList<>();`, vì sao `values.add(5)` và `values.add("A")` cùng biên dịch?
+**Question 4.** With `var values = new ArrayList<>();`, why do both `values.add(5)` and `values.add("A")` compile?
 
-**Đáp án:** Vì không có thông tin generic khác, compiler suy luận `ArrayList<Object>`; số `5` được boxing thành `Integer`, và cả `Integer` lẫn `String` là subtype của `Object`. Muốn `String`, cung cấp tham số generic hoặc kiểu đích rõ ràng.
+**Answer:** Because there is no other generic info, the compiler infers `ArrayList<Object>`; the number `5` is boxed into `Integer`, and both `Integer` and `String` are subtypes of `Object`. If `String` is wanted, supply explicit generic arguments or target type.
 
-**Câu 5.** Nếu `static List<String> fetch() { return new ArrayList<>(); }`, biến trong `var result = fetch();` có kiểu tĩnh nào?
+**Question 5.** If `static List<String> fetch() { return new ArrayList<>(); }`, what static type does the variable in `var result = fetch();` have?
 
-**Đáp án:** `List<String>`. Biến nhận kiểu trả về được công bố của `fetch()`. Nó không suy luận ngược vào phần cài đặt để chọn `ArrayList<String>`.
+**Answer:** `List<String>`. The variable receives the published return type of `fetch()`. It does not infer backward into the implementation to choose `ArrayList<String>`.
 
-## 12. Tài liệu chính thức còn áp dụng
+## 12. Official References Still Applicable
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): định nghĩa `var` với biến cục bộ, suy luận từ initializer và phạm vi áp dụng từ Java 10.
-- [OpenJDK — Local Variable Type Inference Style Guidelines](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-style-guide.md): đặc biệt hướng dẫn G5 về “programming to the interface” cho biến cục bộ; cân nhắc tính dễ đọc và phụ thuộc vào implementation.
-- [OpenJDK — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): giải thích `var` là suy luận kiểu tĩnh, không phải kiểu động; cảnh báo về diamond khi cả hai bên đều thiếu thông tin generic.
-- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): cú pháp và ví dụ Java 10+ còn áp dụng.
-- [Oracle Java SE 17 API — List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html), [ArrayList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayList.html), [LinkedList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedList.html): đối chiếu phương thức được công bố trên interface và implementation.
-- [Oracle Java SE 17 API — List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): phương thức từ Java 10 trả danh sách không thể sửa; không phụ thuộc cách khai báo `var` hay `List`.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): defines `var` for local variables, inference from initializer, and scope since Java 10.
+- [OpenJDK — Local Variable Type Inference Style Guidelines](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-style-guide.md): especially guideline G5 on "programming to the interface" for local variables; weighing readability and implementation coupling.
+- [OpenJDK — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): explains `var` is static type inference, not dynamic typing; warns about diamond when both sides lack generic info.
+- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): Java 10+ syntax and examples still applicable.
+- [Oracle Java SE 17 API — List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html), [ArrayList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayList.html), [LinkedList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedList.html): comparing methods published on the interface and implementations.
+- [Oracle Java SE 17 API — List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): Java 10 method returning an unmodifiable list; independent of `var` or `List` declaration style.
 
-**Điều cần nhớ:** `List<String> x = new ArrayList<>()` có kiểu tĩnh do **người viết lựa chọn ở vế trái**; `var x = new ArrayList<String>()` có kiểu tĩnh **suy luận từ biểu thức vế phải** là `ArrayList<String>`. Suy luận tự động không thay cho quyết định thiết kế API hoặc chọn abstraction. Khi dùng generic diamond, hãy kiểm tra thông tin kiểu đã đủ để compiler không suy luận thành `Object` ngoài ý định.
+**Key takeaway:** `List<String> x = new ArrayList<>()` has a static type **chosen by the author on the left**; `var x = new ArrayList<String>()` has a static type **inferred from the right-hand expression** as `ArrayList<String>`. Automatic inference does not replace API design decisions or abstraction choices. When using generic diamond, verify that enough type information is present so the compiler does not infer `Object` unintentionally.

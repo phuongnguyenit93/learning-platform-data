@@ -1,24 +1,24 @@
-# Trải và gom đối số tại vị trí chỉ định với MethodHandle
+# Spreading and Collecting Arguments at a Specified Position with MethodHandle
 
-Java 9 mở rộng API `MethodHandle` với các overload cho phép trải (spread) hoặc gom (collect) đối số bắt đầu tại một vị trí cụ thể trong danh sách tham số. Các thao tác này giúp chuyển đổi hình dạng lời gọi mà không phải viết adapter method cho từng tổ hợp tham số.
+Java 9 expanded the `MethodHandle` API with overloads allowing arguments to be spread or collected starting at a specific position in the parameter list. These operations reshape call signatures without writing adapter methods for every parameter combination.
 
-Ba cơ chế cần phân biệt:
+Three mechanisms to distinguish:
 
-- `asSpreader(pos, arrayType, arrayLength)`: nhận một array tại vị trí chỉ định rồi trải các phần tử của array thành nhiều đối số cho method handle gốc.
-- `asCollector(pos, arrayType, arrayLength)`: nhận nhiều đối số riêng tại vị trí chỉ định, gom chúng thành một array rồi gọi method handle gốc.
-- `MethodHandles.collectArguments(target, pos, filter)`: gọi một method handle filter với một nhóm đối số, rồi đưa kết quả của filter vào tham số của target tại vị trí chỉ định.
+- `asSpreader(pos, arrayType, arrayLength)`: accepts an array at the specified position and spreads the array elements into multiple arguments for the original method handle.
+- `asCollector(pos, arrayType, arrayLength)`: accepts multiple individual arguments at the specified position, collects them into an array, and invokes the original method handle.
+- `MethodHandles.collectArguments(target, pos, filter)`: invokes a filter method handle on a group of arguments, then feeds the filter's result into target's parameter at the specified position.
 
-Các API này thao tác trên kiểu lời gọi của MethodHandle. Chúng hữu ích khi xây dựng adapter, pipeline gọi động, bộ định tuyến lời gọi hoặc lớp tích hợp giữa API dùng array và API dùng tham số riêng lẻ.
+These APIs operate on the invocation type of a MethodHandle. They are useful when building adapters, dynamic invocation pipelines, call routers, or integration layers between array-based APIs and individual-parameter APIs.
 
-## 1. MethodHandle và MethodType
+## 1. MethodHandle and MethodType
 
-`MethodHandle` là tham chiếu có kiểu tới một phương thức, constructor hoặc thao tác có thể gọi. Mỗi handle có một `MethodType` mô tả kiểu trả về và danh sách kiểu tham số:
+`MethodHandle` is a typed reference to a method, constructor, or callable operation. Each handle has a `MethodType` describing its return type and parameter type list:
 
 ~~~java
 MethodType type = handle.type();
 ~~~
 
-Ví dụ, một handle tới phương thức static:
+For example, a handle to a static method:
 
 ~~~java
 static String render(String prefix, int left, int right, String suffix) {
@@ -26,15 +26,15 @@ static String render(String prefix, int left, int right, String suffix) {
 }
 ~~~
 
-có kiểu:
+has type:
 
 ~~~text
 (String, int, int, String)String
 ~~~
 
-Ký hiệu này nghĩa là handle nhận bốn đối số theo thứ tự String, int, int, String và trả về String.
+This notation means the handle accepts four arguments in order String, int, int, String and returns String.
 
-Có thể tạo handle bằng `MethodHandles.Lookup.findStatic`:
+A handle can be created with `MethodHandles.Lookup.findStatic`:
 
 ~~~java
 MethodHandle render = MethodHandles.lookup().findStatic(
@@ -47,13 +47,13 @@ MethodHandle render = MethodHandles.lookup().findStatic(
 );
 ~~~
 
-Kiểu truyền vào `findStatic` phải khớp với chữ ký phương thức. Nếu không tìm thấy phương thức hoặc không có quyền truy cập, quá trình tra cứu thất bại với ngoại lệ tương ứng.
+The type passed to `findStatic` must match the method signature. If the method cannot be found or access is denied, lookup fails with the corresponding exception.
 
-Với handle tới phương thức instance, receiver là tham số đầu tiên trong MethodType. Vì vậy, chỉ số vị trí của các thao tác spread/collect tính cả receiver đó.
+For a handle to an instance method, the receiver is the first parameter in the MethodType. Therefore, position indices for spread/collect operations include that receiver.
 
-## 2. Trải đối số bằng asSpreader
+## 2. Spreading arguments with asSpreader
 
-Chữ ký positional:
+Positional signature:
 
 ~~~java
 MethodHandle asSpreader(
@@ -63,31 +63,31 @@ MethodHandle asSpreader(
 )
 ~~~
 
-`asSpreader` tạo một handle mới có kiểu lời gọi thay đổi như sau:
+`asSpreader` creates a new handle whose invocation type changes as follows:
 
-1. Handle gốc nhận một dãy `arrayLength` tham số riêng biệt bắt đầu từ vị trí `pos`.
-2. Handle mới thay cả dãy tham số đó bằng một tham số kiểu array `arrayType`.
-3. Khi gọi handle mới, các phần tử của array được trải ra và truyền vào các vị trí tương ứng của handle gốc.
+1. The original handle accepts a sequence of `arrayLength` individual parameters starting at position `pos`.
+2. The new handle replaces that entire sequence of parameters with a single array parameter of type `arrayType`.
+3. When the new handle is invoked, the array elements are spread out and passed to the corresponding positions of the original handle.
 
-Ví dụ handle gốc có kiểu:
+For example, if the original handle has type:
 
 ~~~text
 (String, int, int, String)String
 ~~~
 
-Dùng:
+Using:
 
 ~~~java
 MethodHandle spread = render.asSpreader(1, int[].class, 2);
 ~~~
 
-Handle mới có kiểu:
+The new handle has type:
 
 ~~~text
 (String, int[], String)String
 ~~~
 
-Hai tham số int ở vị trí 1 và 2 đã được thay bằng một tham số int[] tại vị trí 1. Khi gọi:
+The two int parameters at positions 1 and 2 have been replaced by a single int[] parameter at position 1. When invoking:
 
 ~~~java
 String result = (String) spread.invokeWithArguments(
@@ -95,27 +95,27 @@ String result = (String) spread.invokeWithArguments(
 );
 ~~~
 
-array được trải thành hai đối số int cho phương thức render ban đầu. Kết quả là `sum=9!`.
+the array is spread into two int arguments for the original render method. The result is `sum=9!`.
 
-### Ý nghĩa của pos và arrayLength
+### Meaning of pos and arrayLength
 
-- `pos` là chỉ số bắt đầu của nhóm tham số trong MethodType của handle gốc, đánh số từ 0.
-- `arrayLength` là số tham số liên tiếp sẽ được thay bằng một array argument.
-- `arrayType` phải là kiểu array có component type tương thích với nhóm tham số cần trải.
+- `pos` is the zero-based starting index of the parameter group in the original handle's MethodType.
+- `arrayLength` is the number of consecutive parameters to be replaced by one array argument.
+- `arrayType` must be an array type whose component type is compatible with the parameter group being spread.
 
-Ví dụ trên có pos = 1 vì tham số đầu tiên là prefix. Hai tham số int liên tiếp được trải nên arrayLength = 2.
+In the example above, pos = 1 because the first parameter is prefix. Two consecutive int parameters are spread, so arrayLength = 2.
 
-Overload cũ:
+The older overload:
 
 ~~~java
 handle.asSpreader(arrayType, arrayLength)
 ~~~
 
-áp dụng cho nhóm tham số ở cuối chữ ký. Overload có pos cho phép chọn một vị trí ở giữa danh sách tham số, giữ nguyên các tham số nằm trước và sau nhóm được trải.
+applies to the parameter group at the end of the signature. The overload with pos allows choosing a position in the middle of the parameter list, keeping parameters before and after the spread group intact.
 
-## 3. Gom đối số bằng asCollector
+## 3. Collecting arguments with asCollector
 
-Chữ ký positional:
+Positional signature:
 
 ~~~java
 MethodHandle asCollector(
@@ -125,13 +125,13 @@ MethodHandle asCollector(
 )
 ~~~
 
-`asCollector` thực hiện hướng chuyển đổi ngược với `asSpreader`:
+`asCollector` performs the reverse conversion of `asSpreader`:
 
-1. Handle gốc có một tham số kiểu array tại vị trí `pos`.
-2. Handle mới thay tham số array đó bằng `arrayLength` tham số riêng lẻ có kiểu component của array.
-3. Khi gọi handle mới, các đối số riêng lẻ được gom thành một array rồi truyền vào handle gốc.
+1. The original handle has an array-typed parameter at position `pos`.
+2. The new handle replaces that array parameter with `arrayLength` individual parameters of the array's component type.
+3. When the new handle is invoked, the individual arguments are collected into an array and passed to the original handle.
 
-Giả sử phương thức nhận array:
+Suppose a method accepts an array:
 
 ~~~java
 static String renderArray(String prefix, int[] values, String suffix) {
@@ -139,26 +139,26 @@ static String renderArray(String prefix, int[] values, String suffix) {
 }
 ~~~
 
-Handle gốc có kiểu:
+The original handle has type:
 
 ~~~text
 (String, int[], String)String
 ~~~
 
-Dùng:
+Using:
 
 ~~~java
 MethodHandle collector =
     renderArray.asCollector(1, int[].class, 2);
 ~~~
 
-Handle mới có kiểu:
+The new handle has type:
 
 ~~~text
 (String, int, int, String)String
 ~~~
 
-Khi gọi:
+When invoking:
 
 ~~~java
 String result = (String) collector.invokeWithArguments(
@@ -166,58 +166,58 @@ String result = (String) collector.invokeWithArguments(
 );
 ~~~
 
-hai đối số int được gom thành một int[] rồi truyền vào renderArray. Kết quả vẫn là `sum=9!`.
+the two int arguments are collected into an int[] and passed to renderArray. The result is still `sum=9!`.
 
-### Chọn arrayType và số phần tử
+### Choosing arrayType and element count
 
-- `arrayType` phải là kiểu array mà tham số của handle gốc có thể nhận.
-- Component type của array phải tương thích với kiểu các đối số được gom.
-- `arrayLength` xác định số phần tử của array được tạo cho mỗi lần gọi.
-- `pos` phải trỏ tới tham số array trong chữ ký của handle gốc.
+- `arrayType` must be an array type accepted by the original handle's parameter.
+- The component type of the array must be compatible with the types of the arguments being collected.
+- `arrayLength` specifies the number of elements in the array created on each invocation.
+- `pos` must point to the array parameter in the original handle's signature.
 
-Overload cũ:
+The older overload:
 
 ~~~java
 handle.asCollector(arrayType, arrayLength)
 ~~~
 
-áp dụng cho tham số array ở cuối chữ ký. Overload có pos cho phép gom đối số tại vị trí bất kỳ phù hợp, kể cả khi handle còn các tham số khác ở phía sau.
+applies to an array parameter at the end of the signature. The overload with pos allows collecting arguments at any valid position, even when the handle has additional parameters following it.
 
-## 4. So sánh asSpreader và asCollector
+## 4. Comparing asSpreader and asCollector
 
-| Đặc điểm | asSpreader | asCollector |
+| Characteristic | asSpreader | asCollector |
 |---|---|---|
-| Chữ ký handle gốc | Nhiều tham số riêng | Một tham số array |
-| Chữ ký handle mới | Một tham số array | Nhiều tham số riêng |
-| Hướng chuyển đổi | Array thành các đối số | Các đối số thành array |
-| Vị trí | `pos` là đầu nhóm tham số gốc | `pos` là vị trí tham số array gốc |
-| Số lượng | `arrayLength` phần tử được trải | `arrayLength` phần tử được gom |
+| Original handle signature | Multiple individual parameters | One array parameter |
+| New handle signature | One array parameter | Multiple individual parameters |
+| Conversion direction | Array into arguments | Arguments into array |
+| Position | `pos` is start of original parameter group | `pos` is position of original array parameter |
+| Count | `arrayLength` elements spread | `arrayLength` elements collected |
 
-Có thể xem chúng là hai adapter đối xứng về hình dạng đối số:
+They can be viewed as symmetric adapters in argument shape:
 
 ~~~text
 asSpreader:
 (String, int, int, String)
           |
-          | trải hai int từ array
+          | spread two ints from array
           v
 (String, int[], String)
 
 asCollector:
 (String, int[], String)
           |
-          | gom hai int thành array
+          | collect two ints into array
           v
 (String, int, int, String)
 ~~~
 
-Cả hai tạo một MethodHandle mới; handle ban đầu vẫn tồn tại và không bị sửa đổi.
+Both create a new MethodHandle; the original handle continues to exist unmodified.
 
-## 5. collectArguments: chạy filter và chèn kết quả
+## 5. collectArguments: running a filter and inserting the result
 
-`MethodHandles.collectArguments` là một combinator khác với `MethodHandle.asCollector`.
+`MethodHandles.collectArguments` is a different combinator from `MethodHandle.asCollector`.
 
-Chữ ký:
+Signature:
 
 ~~~java
 MethodHandle collectArguments(
@@ -227,14 +227,14 @@ MethodHandle collectArguments(
 )
 ~~~
 
-Với filter trả về giá trị khác void:
+For a filter returning a non-void value:
 
-1. Các đối số ở vùng tương ứng được truyền cho filter.
-2. Filter chạy và trả về một giá trị.
-3. Giá trị trả về được đưa vào tham số của target tại vị trí `pos`.
-4. Các tham số còn lại của target được lấy từ lời gọi của handle mới.
+1. Arguments in the corresponding slice are passed to filter.
+2. Filter runs and returns a value.
+3. The returned value is supplied to target's parameter at position `pos`.
+4. Remaining parameters of target come from the invocation of the new handle.
 
-Ví dụ có hai phương thức:
+For example, given two methods:
 
 ~~~java
 static int add(int left, int right) {
@@ -246,32 +246,32 @@ static String format(String prefix, int total, String suffix) {
 }
 ~~~
 
-Handle `format` có kiểu:
+Handle `format` has type:
 
 ~~~text
 (String, int, String)String
 ~~~
 
-Handle `add` có kiểu:
+Handle `add` has type:
 
 ~~~text
 (int, int)int
 ~~~
 
-Tạo handle kết hợp:
+Create the combined handle:
 
 ~~~java
 MethodHandle combined =
     MethodHandles.collectArguments(format, 1, add);
 ~~~
 
-Filter `add` trả về int và kết quả được chèn vào tham số thứ hai của format (vị trí 1). Handle mới có kiểu:
+Filter `add` returns int and its result is inserted into the second parameter of format (position 1). The new handle has type:
 
 ~~~text
 (String, int, int, String)String
 ~~~
 
-Khi gọi:
+When invoking:
 
 ~~~java
 String result = (String) combined.invokeWithArguments(
@@ -279,48 +279,48 @@ String result = (String) combined.invokeWithArguments(
 );
 ~~~
 
-thứ tự xử lý là:
+the processing order is:
 
-1. Giữ prefix `sum=` cho tham số đầu của format.
-2. Gọi add(4, 5), nhận kết quả 9.
-3. Đưa 9 vào tham số total của format.
-4. Truyền suffix `!` vào tham số cuối của format.
+1. Keep prefix `sum=` for the first parameter of format.
+2. Call add(4, 5), receiving result 9.
+3. Supply 9 to the total parameter of format.
+4. Pass suffix `!` to the final parameter of format.
 
-Kết quả là `sum=9!`.
+The result is `sum=9!`.
 
-### Khác biệt với filterArguments
+### Difference from filterArguments
 
-`MethodHandles.filterArguments` áp dụng filter vào một hoặc nhiều tham số tương ứng của target, thường theo quan hệ một filter cho một vị trí tham số.
+`MethodHandles.filterArguments` applies filters to one or more corresponding parameters of target, typically on a one-filter-per-parameter-position basis.
 
-`collectArguments` cho phép một filter nhận nhiều đối số đầu vào và tạo ra một giá trị để thay cho một tham số của target. Vì vậy, nó phù hợp khi cần kết hợp hoặc tính toán dữ liệu trước khi gọi target.
+`collectArguments` allows a single filter to accept multiple input arguments and produce one value to substitute for one parameter of target. Thus, it fits cases where data must be combined or computed before calling target.
 
-### Khác biệt với asCollector
+### Difference from asCollector
 
-- `asCollector` chỉ gom nhiều đối số thành một array rồi truyền array vào handle gốc.
-- `collectArguments` gọi một filter tùy ý; filter có thể tính tổng, chuyển đổi, tra cứu hoặc tạo đối tượng rồi trả kết quả cho target.
+- `asCollector` only packs multiple arguments into an array and passes that array into the original handle.
+- `collectArguments` invokes an arbitrary filter; the filter can sum, convert, look up, or construct an object and pass its result to target.
 
-Nếu chỉ cần đóng gói các giá trị vào array, dùng asCollector. Nếu cần chạy logic để tạo giá trị tham số, dùng collectArguments.
+If you only need to pack values into an array, use asCollector. If you need to execute logic to produce a parameter value, use collectArguments.
 
-## 6. Vị trí tham số và receiver của instance method
+## 6. Parameter positions and instance method receivers
 
-Chỉ số `pos` luôn tính trên danh sách tham số của MethodHandle, không tính theo vị trí tên tham số trong mã nguồn.
+The index `pos` is always counted on the MethodHandle's parameter list, not by parameter positions in source code.
 
-Với static method:
+For a static method:
 
 ~~~java
 static String render(String prefix, int left, int right, String suffix)
 ~~~
 
-các vị trí là:
+the positions are:
 
-| pos | Tham số |
+| pos | Parameter |
 |---:|---|
 | 0 | prefix |
 | 1 | left |
 | 2 | right |
 | 3 | suffix |
 
-Với handle tới instance method:
+For a handle to an instance method:
 
 ~~~java
 class Calculator {
@@ -330,51 +330,51 @@ class Calculator {
 }
 ~~~
 
-MethodHandle được tạo bởi `findVirtual` có receiver làm tham số đầu tiên:
+A MethodHandle created by `findVirtual` has the receiver as the first parameter:
 
 ~~~text
 (Calculator, int, int)int
 ~~~
 
-Do đó:
+Consequently:
 
-- pos 0 là receiver Calculator.
-- pos 1 là left.
-- pos 2 là right.
+- pos 0 is the receiver Calculator.
+- pos 1 is left.
+- pos 2 is right.
 
-Nếu muốn trải hai đối số int, dùng pos = 1. Nếu dùng pos = 0, bạn đang tác động tới vị trí receiver và array component type phải tương thích với vị trí đó; thường đây không phải điều mong muốn.
+If you want to spread two int arguments, use pos = 1. If you use pos = 0, you are targeting the receiver position and the array component type would have to match that position; this is usually not what is intended.
 
-Hãy kiểm tra `handle.type()` trước khi chọn pos, đặc biệt khi làm việc với handle được tạo động hoặc handle đã qua nhiều bước adaptation.
+Inspect `handle.type()` before choosing pos, especially when working with dynamically created handles or handles that have gone through multiple adaptation steps.
 
-## 7. Kiểm tra kiểu, arity và lỗi thường gặp
+## 7. Type checking, arity, and common errors
 
-Các combinator kiểm tra MethodType khi tạo handle mới. Một số điều kiện cần thỏa:
+Combinators validate MethodType when creating a new handle. Conditions that must hold:
 
-- `pos` nằm trong phạm vi tham số phù hợp.
-- `arrayType` là một array class.
-- `arrayLength` không âm và không vượt quá số tham số có thể thay đổi.
-- Với asSpreader, component type của array tương thích với nhóm tham số đích.
-- Với asCollector, tham số target tại pos phải nhận arrayType.
-- Với collectArguments, kiểu trả về của filter phải tương thích với tham số target tại pos; các tham số filter phải khớp vùng đối số của handle mới.
+- `pos` is within the appropriate parameter range.
+- `arrayType` is an array class.
+- `arrayLength` is non-negative and does not exceed the number of modifiable parameters.
+- For asSpreader, the array's component type is compatible with the target parameter slice.
+- For asCollector, target's parameter at pos accepts arrayType.
+- For collectArguments, filter's return type is compatible with target's parameter at pos; filter's parameters match the argument slice of the new handle.
 
-Nếu cấu trúc kiểu không thể tạo được, việc adaptation có thể thất bại với `IllegalArgumentException` hoặc `WrongMethodTypeException`, tùy lỗi cụ thể. Lỗi tra cứu method handle có thể phát sinh `NoSuchMethodException` hoặc `IllegalAccessException`.
+If the type structure cannot be formed, adaptation may fail with `IllegalArgumentException` or `WrongMethodTypeException`, depending on the specific error. Method handle lookup errors can raise `NoSuchMethodException` or `IllegalAccessException`.
 
-Khi gọi handle, các lỗi thực thi của phương thức đích có thể được ném ra như bình thường. Các API gọi động như `invokeWithArguments` khai báo ném Throwable, vì vậy caller cần xử lý hoặc khai báo ngoại lệ phù hợp.
+When invoking the handle, runtime errors from the target method can be thrown as normal. Dynamic invocation APIs such as `invokeWithArguments` declare throwing Throwable, so callers must handle or declare appropriate exceptions.
 
-### Kiểm tra MethodType sau mỗi bước
+### Checking MethodType after each step
 
 ~~~java
 MethodHandle adapted = target.asSpreader(1, int[].class, 2);
 System.out.println(adapted.type());
 ~~~
 
-Không đoán kiểu sau adaptation. Hãy kiểm tra `type()` và đối chiếu với cách gọi thực tế.
+Do not guess the type after adaptation. Inspect `type()` and compare it against how it will actually be called.
 
-Nếu cần chuyển đổi kiểu ngoài việc trải/gom đối số, có thể dùng `asType(newType)` khi các chuyển đổi được MethodHandle hỗ trợ. `asType` không thể biến hai chữ ký hoàn toàn không tương thích thành một lời gọi hợp lệ.
+If type conversions are needed beyond spreading/collecting arguments, `asType(newType)` can be used when conversions are supported by MethodHandle. `asType` cannot turn two completely incompatible signatures into a valid invocation.
 
-## 8. Varargs và fixed arity
+## 8. Varargs and fixed arity
 
-MethodHandle trỏ tới một phương thức varargs có thể mang đặc tính variable-arity collector. Khi đó, cơ chế gọi có thể tự gom các đối số cuối thành array theo kiểu varargs.
+A MethodHandle pointing to a varargs method may carry variable-arity collector behavior. In that case, the invocation mechanism can automatically collect trailing arguments into the varargs array type.
 
 ~~~java
 static String join(String separator, String... values) {
@@ -382,19 +382,19 @@ static String join(String separator, String... values) {
 }
 ~~~
 
-Nếu muốn gọi đúng theo chữ ký cố định có tham số array, dùng:
+If you want to invoke strictly with a fixed signature taking the array parameter, use:
 
 ~~~java
 MethodHandle fixed = handle.asFixedArity();
 ~~~
 
-`asFixedArity()` tạo handle có cách gọi fixed-arity, không tự động thu gom các đối số cuối theo quy tắc variable arity.
+`asFixedArity()` produces a handle with fixed-arity invocation behavior that does not automatically collect trailing arguments under variable-arity rules.
 
-Khi đang học hoặc xây dựng adapter, nên dùng `asSpreader(pos, arrayType, length)` và `asCollector(pos, arrayType, length)` để biểu diễn rõ số lượng và vị trí đối số cần chuyển đổi. Điều đó giúp tránh nhầm lẫn giữa adaptation tường minh và hành vi varargs tự động.
+While learning or building adapters, prefer `asSpreader(pos, arrayType, length)` and `asCollector(pos, arrayType, length)` to express explicitly the count and position of arguments to transform. That avoids confusion between explicit adaptation and automatic varargs behavior.
 
-## 9. Kết hợp nhiều bước adaptation
+## 9. Chaining multiple adaptation steps
 
-Các adaptation có thể nối tiếp nhau. Ví dụ, trước tiên trải một array thành đối số riêng, sau đó đổi kiểu nếu cần:
+Adaptations can be chained. For example, first spread an array into individual arguments, then change types if needed:
 
 ~~~java
 MethodHandle spread = target.asSpreader(1, int[].class, 2);
@@ -405,23 +405,23 @@ MethodHandle adapted = spread.asType(
 );
 ~~~
 
-Khi nối nhiều combinator:
+When chaining multiple combinators:
 
-1. Kiểm tra kiểu handle ban đầu.
-2. Áp dụng một adaptation.
-3. Kiểm tra lại `type()`.
-4. Xác định thứ tự đối số của handle mới.
-5. Chỉ tiếp tục bước kế tiếp khi kiểu mới khớp với mục tiêu.
+1. Check the initial handle type.
+2. Apply one adaptation.
+3. Re-check `type()`.
+4. Determine the argument order of the new handle.
+5. Proceed to the next step only when the new type matches the goal.
 
-Mỗi combinator tạo handle mới. Việc nối nhiều bước không sửa handle ban đầu nhưng có thể làm chữ ký cuối cùng khó đọc. Nên giữ các biến trung gian có tên thể hiện vai trò như `spread`, `collector` hoặc `combined`.
+Each combinator creates a new handle. Chaining multiple steps does not modify the original handle, though it can make the final signature harder to read. Keep intermediate variables with role-indicating names such as `spread`, `collector`, or `combined`.
 
-## 10. Ví dụ Java chạy được
+## 10. Runnable Java example
 
-Ví dụ dưới đây minh họa cả ba cơ chế:
+The example below demonstrates all three mechanisms:
 
-- `asSpreader`: chuyển hai tham số int thành một int[].
-- `asCollector`: chuyển một int[] thành hai tham số int.
-- `collectArguments`: gọi filter add để tính tổng rồi chèn tổng vào format.
+- `asSpreader`: converts two int parameters into one int[].
+- `asCollector`: converts one int[] parameter into two int parameters.
+- `collectArguments`: calls filter add to compute a sum and inserts the sum into format.
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -497,14 +497,14 @@ public class MethodHandleCollectExample {
 }
 ~~~
 
-Lưu trong tệp `MethodHandleCollectExample.java`, biên dịch và chạy với Java 9 trở lên:
+Save in `MethodHandleCollectExample.java`, compile, and run with Java 9 or later:
 
 ~~~shell
 javac --release 9 -Xlint:all MethodHandleCollectExample.java
 java MethodHandleCollectExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 spread type=(String,int[],String)String
@@ -515,31 +515,31 @@ collectArguments type=(String,int,int,String)String
 collectArguments result=sum=9!
 ~~~
 
-Phân tích kết quả:
+Output analysis:
 
-1. Handle spread thay hai tham số int bằng một int[] tại vị trí 1.
-2. Handle collector thay tham số int[] bằng hai tham số int tại vị trí 1.
-3. collectArguments gọi add(4, 5), rồi chèn giá trị 9 vào tham số total của format.
-4. Cả ba handle mới đều có kiểu và kết quả được in ra đúng với hợp đồng adaptation.
+1. Handle spread replaces two int parameters with one int[] at position 1.
+2. Handle collector replaces the int[] parameter with two int parameters at position 1.
+3. collectArguments invokes add(4, 5), then inserts value 9 into format's total parameter.
+4. All three new handles have types and outputs printed in exact accordance with the adaptation contract.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-- **Nhầm chiều chuyển đổi:** asSpreader nhận array để gọi target có nhiều tham số; asCollector nhận nhiều tham số để gọi target có array.
-- **Nhầm asCollector với collectArguments:** một bên tạo array; bên còn lại gọi filter và chèn kết quả vào target.
-- **Dùng pos theo vị trí tham số nguồn trong mã mà quên receiver:** với instance method, receiver là tham số đầu của MethodHandle.
-- **Chọn arrayType không tương thích:** component type phải phù hợp với các tham số được trải hoặc gom.
-- **Chọn arrayLength sai:** số lượng phần tử phải khớp với vùng tham số cần chuyển đổi.
-- **Giả định overload không có pos có thể xử lý mọi vị trí:** overload cũ thao tác ở cuối chữ ký; dùng overload positional để chọn vị trí giữa.
-- **Không kiểm tra type() sau adaptation:** mỗi bước có thể thay đổi arity và thứ tự tham số.
-- **Dùng collectArguments khi chỉ cần đóng gói array:** asCollector diễn đạt đúng ý định hơn.
-- **Dùng asCollector khi cần tính toán giá trị:** dùng collectArguments với filter phù hợp.
-- **Nhầm varargs với collector tường minh:** dùng asFixedArity khi cần chữ ký array cố định.
-- **Bỏ qua Throwable khi gọi động:** invokeWithArguments có thể ném lỗi từ phương thức đích và lỗi liên kết lời gọi.
-- **Dùng MethodHandle adaptation như một cách bỏ qua quyền truy cập:** Lookup vẫn kiểm tra quyền khi tạo handle.
+- **Confusing conversion direction:** asSpreader accepts an array to invoke a target with multiple parameters; asCollector accepts multiple parameters to invoke a target with an array.
+- **Confusing asCollector with collectArguments:** one creates an array; the other invokes a filter and inserts its result into target.
+- **Using pos based on source parameter position while forgetting the receiver:** for instance methods, the receiver is the first parameter of the MethodHandle.
+- **Choosing an incompatible arrayType:** the component type must match the parameters being spread or collected.
+- **Choosing the wrong arrayLength:** the element count must match the parameter slice to convert.
+- **Assuming the overload without pos handles any position:** the older overload operates at the end of the signature; use the positional overload to choose a middle position.
+- **Not checking type() after adaptation:** each step can change arity and parameter order.
+- **Using collectArguments when only array packing is needed:** asCollector expresses the intent more directly.
+- **Using asCollector when a value computation is needed:** use collectArguments with an appropriate filter.
+- **Confusing varargs with an explicit collector:** use asFixedArity when a fixed array signature is needed.
+- **Ignoring Throwable on dynamic invocation:** invokeWithArguments can throw target errors and call-linkage errors.
+- **Using MethodHandle adaptation as a way to bypass access checks:** Lookup still checks access privileges when creating handles.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official references
 
-- [MethodHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): kiểu handle, asSpreader, asCollector, asFixedArity và invokeWithArguments.
-- [MethodHandles — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): collectArguments, filterArguments, Lookup và các combinator.
-- [MethodType — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html): biểu diễn kiểu trả về và danh sách tham số.
-- [JEP 274: Enhanced Method Handles](https://openjdk.org/jeps/274): các cải tiến cho MethodHandle combinators được đưa vào Java 9.
+- [MethodHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): handle types, asSpreader, asCollector, asFixedArity, and invokeWithArguments.
+- [MethodHandles — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): collectArguments, filterArguments, Lookup, and combinators.
+- [MethodType — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html): representation of return type and parameter list.
+- [JEP 274: Enhanced Method Handles](https://openjdk.org/jeps/274): enhancements to MethodHandle combinators introduced in Java 9.

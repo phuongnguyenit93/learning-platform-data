@@ -1,28 +1,28 @@
-# Chuẩn hóa CR, LF, CRLF trong Java text block
+# Normalizing CR, LF, and CRLF in Java Text Blocks
 
-## 1. Quy tắc cốt lõi
+## 1. Core Rule
 
-Text block là literal `String` nhiều dòng dùng ba dấu nháy kép `"""`. Đây là cú pháp chính thức từ Java 15 và tiếp tục được hỗ trợ trên các phiên bản Java hiện đại. **Bên trong nội dung mã nguồn của text block, mọi dấu kết thúc dòng CR, LF và CRLF đều được chuẩn hóa thành một LF (`\n`, U+000A)** khi biên dịch.
+A text block is a multi-line `String` literal using triple double quotes `"""`. This is official syntax since Java 15 and continues to be supported in modern Java versions. **Inside the source content of a text block, all CR, LF, and CRLF line terminators are normalized to a single LF (`\n`, U+000A)** at compile time.
 
-Nhờ vậy, cùng một text block cho ra giá trị `String` ổn định khi file `.java` dùng line ending khác nhau giữa Windows, Linux, macOS hay trình soạn thảo. Quy tắc chỉ áp dụng khi xử lý *literal text block trong mã nguồn*; Java không tự động chuẩn hóa mọi `String` đọc từ file, mạng hoặc cơ sở dữ liệu.
+Thanks to this, the same text block produces a consistent `String` value even when `.java` files use different line endings across Windows, Linux, macOS, or different editors. The rule applies only when processing *text block literals in source code*; Java does not automatically normalize every `String` read from files, networks, or databases.
 
-## 2. CR, LF và CRLF khác nhau thế nào?
+## 2. How Do CR, LF, and CRLF Differ?
 
-| Ký hiệu | Tên | Java escape biểu diễn ký tự | Unicode | Số ký tự |
+| Symbol | Name | Java escape representing the character | Unicode | Character count |
 | --- | --- | --- | --- | --- |
 | CR | Carriage Return | `\r` | U+000D | 1 |
 | LF | Line Feed | `\n` | U+000A | 1 |
-| CRLF | Carriage Return + Line Feed | `\r\n` | U+000D rồi U+000A | 2 |
+| CRLF | Carriage Return + Line Feed | `\r\n` | U+000D then U+000A | 2 |
 
-CRLF gồm hai ký tự nhưng được Java nhận diện là **một dấu kết thúc dòng** trong mã nguồn. Quy tắc xử lý text block:
+CRLF consists of two characters, yet Java recognizes it as **one line terminator** in source code. Text block processing rule:
 
-| Dấu kết thúc dòng thực trong file nguồn | Kết quả trong `String` |
+| Actual line terminator in source file | Result in `String` |
 | --- | --- |
-| CR | Một LF (`\n`) |
-| LF | Một LF (`\n`) |
-| CRLF | Một LF (`\n`), không phải hai LF |
+| CR | One LF (`\n`) |
+| LF | One LF (`\n`) |
+| CRLF | One LF (`\n`), not two LFs |
 
-Ví dụ:
+Example:
 
 ```java
 String colors = """
@@ -32,29 +32,29 @@ String colors = """
         """;
 ```
 
-Bất kể file Java lưu bằng CR, LF hay CRLF, giá trị tương đương là:
+Regardless of whether the Java file is saved with CR, LF, or CRLF, the value is equivalent to:
 
 ```java
 String colors = "red\n" + "green\n" + "blue\n";
 ```
 
-Không có newline ở đầu chuỗi dù bắt buộc phải xuống dòng sau `"""` mở. Newline sau `blue` được giữ vì dấu đóng nằm ở dòng riêng ngay sau dòng nội dung cuối.
+There is no leading newline at the start of the string even though a line break is mandatory after the opening `"""`. The newline after `blue` is kept because the closing delimiter sits on its own line immediately after the last content line.
 
-## 3. Ba bước xử lý text block theo Java Language Specification
+## 3. Three Text Block Processing Steps per the Java Language Specification
 
-Thứ tự biên dịch nội dung text block là:
+The compile-time order for processing text block content is:
 
-1. **Chuẩn hóa các dấu kết thúc dòng:** CRLF → LF, CR → LF, LF giữ nguyên.
-2. **Loại khoảng trắng không chủ ý:** xử lý incidental white space như `String.stripIndent()`, gồm quy tắc thụt lề chung và khoảng trắng cuối dòng.
-3. **Giải mã escape sequence:** xử lý như `String.translateEscapes()`, bao gồm các escape `\r`, `\n`, `\t`, `\s` và những escape hợp lệ khác.
+1. **Normalize line terminators:** CRLF → LF, CR → LF, LF unchanged.
+2. **Strip incidental whitespace:** handle incidental white space as with `String.stripIndent()`, including common indentation and trailing line whitespace rules.
+3. **Translate escape sequences:** process as with `String.translateEscapes()`, including `\r`, `\n`, `\t`, `\s`, and other valid escapes.
 
-Điều quan trọng là **escape được giải mã sau bước chuẩn hóa**. Dấu xuống dòng do bạn nhấn Enter trong text block chịu bước 1; escape `\r` hoặc `\n` trong mã nguồn chỉ trở thành ký tự thực ở bước 3.
+Crucially, **escapes are translated after the normalization step**. Line breaks created by pressing Enter in the text block undergo step 1; escapes like `\r` or `\n` in the source code become actual characters only in step 3.
 
-Do đó, Java vẫn cho phép tạo CR và CRLF *có chủ ý* trong text block. Điều này khác với việc để nguyên ký tự CR, LF hay CRLF thực từ file mã nguồn.
+Consequently, Java still allows creating CR and CRLF *intentionally* in a text block. This differs from preserving raw CR, LF, or CRLF characters from the source code file.
 
-## 4. Ví dụ chạy được trên Java 17+
+## 4. Runnable Example on Java 17+
 
-Tạo file `TextBlockLineEndingDemo.java`:
+Create the file `TextBlockLineEndingDemo.java`:
 
 ```java
 public class TextBlockLineEndingDemo {
@@ -82,14 +82,14 @@ public class TextBlockLineEndingDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac TextBlockLineEndingDemo.java
 java TextBlockLineEndingDemo
 ```
 
-Output chính xác (đã kiểm chứng bằng JDK):
+Exact output (verified with the JDK):
 
 ```text
 true
@@ -101,44 +101,44 @@ true
 15
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `onlyLf` bằng `"first\nsecond\n"`: chứa hai LF, không có CR.
-- `escaped` bằng `"first\r\nsecond\r\n"`. Trên mỗi dòng, escape `\r` đứng ngay trước newline thực từ mã nguồn. Sau các bước xử lý, hai ký tự đó tạo một cặp CRLF.
-- `built` cũng có đúng hai cặp CRLF vì mỗi `\n` trong `onlyLf` được thay bằng `\r\n`.
-- `"first\nsecond\n"` dài 13 đơn vị UTF-16 (5 + 1 + 6 + 1); dạng CRLF dài 15 (5 + 2 + 6 + 2).
+- `onlyLf` equals `"first\nsecond\n"`: contains two LFs, no CRs.
+- `escaped` equals `"first\r\nsecond\r\n"`. On each line, the `\r` escape sits right before a real source newline. After processing, those two characters form one CRLF pair.
+- `built` also has exactly two CRLF pairs because each `\n` in `onlyLf` was replaced with `\r\n`.
+- `"first\nsecond\n"` is 13 UTF-16 units long (5 + 1 + 6 + 1); the CRLF form is 15 units long (5 + 2 + 6 + 2).
 
-Bài kiểm thử vẫn đúng khi trình soạn thảo đổi line ending của file `.java` từ LF sang CRLF. Với nguồn CR đơn, editor có hỗ trợ chế độ CR có thể dùng để kiểm nghiệm quy tắc tương tự.
+The test still passes when an editor changes the `.java` file's line endings from LF to CRLF. For bare CR sources, an editor supporting CR mode can be used to verify the same rule.
 
-## 5. Vị trí dấu đóng và ký tự xuống dòng cuối
+## 5. Closing Delimiter Position and the Final Newline Character
 
-Chuẩn hóa line ending chỉ quy định **loại ký tự** được dùng; nó không tự tạo hoặc xóa tùy ý newline cuối. Vị trí dấu đóng mới quyết định liệu có xuống dòng thực trước nó:
+Line-ending normalization determines only **which character type** is used; it does not arbitrarily add or delete a trailing newline. The closing delimiter's position determines whether there is a real line break before it:
 
 ```java
 String withFinalLf = """
         hello
         """;
-// Giá trị: "hello\n"
+// Value: "hello\n"
 
 String withoutFinalLf = """
         hello""";
-// Giá trị: "hello"
+// Value: "hello"
 ```
 
-Với text block hai dòng:
+With a two-line text block:
 
 ```java
 String twoLines = """
         A
         B""";
-// Giá trị: "A\nB"
+// Value: "A\nB"
 ```
 
-Newline giữa `A` và `B` được chuẩn hóa thành LF; sau `B` không có newline vì dấu đóng ngay sát nội dung. Khi di chuyển dấu đóng sang dòng riêng, cũng cần kiểm tra quy tắc incidental indentation vì vị trí thụt lề của nó có thể thay đổi khoảng trắng đầu dòng của kết quả.
+The newline between `A` and `B` is normalized to LF; after `B` there is no newline because the closing delimiter is flush against the content. When moving the closing delimiter onto its own line, also check the incidental indentation rule because its indentation can alter leading whitespace in the result.
 
-## 6. Cố ý tạo CR, LF hoặc CRLF
+## 6. Intentionally Producing CR, LF, or CRLF
 
-### 6.1. Dùng LF mặc định khi không có yêu cầu khác
+### 6.1. Use default LF when there is no other requirement
 
 ```java
 String text = """
@@ -148,47 +148,47 @@ String text = """
 // "apple\nbanana\n"
 ```
 
-Đây là lựa chọn đơn giản để có nội dung nhất quán xuyên nền tảng. Không nên tự động đổi sang newline của hệ điều hành nếu định dạng hoặc hệ thống đích vốn chấp nhận LF.
+This is the simplest way to obtain cross-platform consistency. Do not automatically convert to the operating system's newline if the target format or system already accepts LF.
 
-### 6.2. Khi đầu ra bắt buộc CRLF
+### 6.2. When output strictly requires CRLF
 
-Nếu dữ liệu hiện tại **chỉ chứa LF**, có thể chuyển toàn bộ dấu kết thúc dòng sang CRLF:
+If the current data **contains only LF**, you can convert all line terminators to CRLF:
 
 ```java
 String crlfText = text.replace("\n", "\r\n");
 ```
 
-`String.replace(CharSequence, CharSequence)` là thay thế literal; không cần biểu thức chính quy.
+`String.replace(CharSequence, CharSequence)` performs literal replacement; no regular expression is needed.
 
-Nếu yêu cầu theo dấu xuống dòng của nền tảng hiện tại, dùng:
+If the current platform's line separator is required, use:
 
 ```java
 String nativeText = text.replace("\n", System.lineSeparator());
 ```
 
-`System.lineSeparator()` phụ thuộc môi trường thực thi, nên không thay cho `"\r\n"` khi giao thức yêu cầu CRLF cố định trên mọi hệ điều hành.
+`System.lineSeparator()` depends on the runtime environment, so do not substitute it for `"\r\n"` when a protocol requires fixed CRLF across all operating systems.
 
-### 6.3. Chèn CR hoặc CRLF bằng escape trong text block
+### 6.3. Inserting CR or CRLF with escapes inside a text block
 
 ```java
 String withCrLf = """
         alpha\r
         beta\r
         """;
-// Giá trị: "alpha\r\nbeta\r\n"
+// Value: "alpha\r\nbeta\r\n"
 
 String withBareCr = """
         left\rright""";
-// Giá trị: "left\rright"
+// Value: "left\rright"
 ```
 
-Trong `withCrLf`, CR xuất phát từ escape `\r`; LF là newline thực sau dòng nội dung. Hai ký tự kết hợp thành CRLF và **không bị chuẩn hóa lần nữa**. Trong `withBareCr`, chỉ có CR riêng lẻ ở giữa hai từ.
+In `withCrLf`, the CR comes from the `\r` escape; LF is the actual newline after the content line. Both characters combine into CRLF and **are not normalized a second time**. In `withBareCr`, there is only a standalone CR between the two words.
 
-Nếu đã có newline thực cuối dòng, thêm escape `\n` ngay trước nó sẽ tạo **hai LF liên tiếp**, không phải một LF.
+If there is already an actual newline at the end of a line, adding a `\n` escape right before it produces **two consecutive LFs**, not one LF.
 
-### 6.4. Chuỗi đọc từ bên ngoài có thể trộn nhiều loại newline
+### 6.4. Strings read externally may mix multiple newline types
 
-Chỉ chuẩn hóa nội dung text block khi biên dịch không đủ để xử lý dữ liệu nhận từ I/O. Với `String` đã tồn tại ở runtime, chuẩn hóa mọi kết thúc dòng CRLF/CR thành LF bằng hàm:
+Normalizing text block content at compile time is not enough for data received from I/O. For an existing `String` at runtime, normalize all CRLF/CR line terminators to LF with a helper:
 
 ```java
 static String normalizeToLf(String input) {
@@ -197,23 +197,23 @@ static String normalizeToLf(String input) {
 }
 ```
 
-Nếu đầu ra phải toàn bộ là CRLF:
+If the output must be entirely CRLF:
 
 ```java
 String crlf = normalizeToLf(input).replace("\n", "\r\n");
 ```
 
-Phải xử lý CRLF **trước** CR riêng. Nếu đầu vào đã có CRLF, việc gọi thẳng `input.replace("\n", "\r\n")` có thể tạo chuỗi sai `\r\r\n`.
+CRLF must be handled **before** bare CR. If the input already contains CRLF, calling `input.replace("\n", "\r\n")` directly can produce malformed `\r\r\n` sequences.
 
-## 7. Ảnh hưởng tới ghi file và hiển thị
+## 7. Impact on File Writing and Display
 
-- **Ghi file:** `Files.writeString(path, text, StandardCharsets.UTF_8)` mã hóa nội dung `text` để ghi file; nó không tự chuyển toàn bộ LF sang CRLF trên Windows. Nếu file đích yêu cầu CRLF, phải tạo giá trị CRLF trước khi ghi.
-- **In console:** `System.out.println(text)` tự thêm dấu kết thúc dòng riêng, dễ khiến người đọc tưởng có thêm newline trong `text`. Không dùng hình ảnh console làm bằng chứng duy nhất.
-- **So sánh dữ liệu:** `"A\nB"`, `"A\rB"`, `"A\r\nB"` là ba giá trị `String` khác nhau dù nhiều công cụ hiển thị chúng gần giống nhau.
-- **Đếm ký tự:** `String.length()` đếm đơn vị UTF-16; CRLF gồm hai ký tự nên dài hơn LF một đơn vị ở mỗi vị trí.
-- **Kiểm thử:** so sánh trực tiếp với chuỗi kỳ vọng, hoặc đếm `'\r'` và `'\n'`.
+- **Writing files:** `Files.writeString(path, text, StandardCharsets.UTF_8)` encodes `text` to write to the file; it does not automatically convert all LFs to CRLFs on Windows. If the target file requires CRLF, build the CRLF value before writing.
+- **Printing to console:** `System.out.println(text)` appends its own line terminator, which can make readers think there is an extra newline in `text`. Do not treat console visuals as sole proof.
+- **Data comparison:** `"A\nB"`, `"A\rB"`, and `"A\r\nB"` are three distinct `String` values even though many tools display them similarly.
+- **Character counting:** `String.length()` counts UTF-16 code units; CRLF consists of two characters and is therefore one unit longer than LF at every line break.
+- **Testing:** compare directly against an expected string, or count `'\r'` and `'\n'`.
 
-Ví dụ kiểm tra không cần nhìn console:
+Verification example without relying on console appearance:
 
 ```java
 String value = """
@@ -229,7 +229,7 @@ if (value.indexOf('\r') >= 0) {
 }
 ```
 
-Nếu muốn *nhìn thấy* newline dưới dạng escape, dùng:
+If you want to *see* newlines as escapes, use:
 
 ```java
 String visible = value.replace("\r", "\\r")
@@ -237,27 +237,27 @@ String visible = value.replace("\r", "\\r")
 System.out.println(visible);
 ```
 
-Output là một dòng chứa các ký tự hiển thị `A\nB\n` thay vì xuống dòng thực.
+The output is a single line showing the visible characters `A\nB\n` instead of actual line breaks.
 
-## 8. Sai lầm phổ biến cần tránh
+## 8. Common Mistakes to Avoid
 
-1. **“Nguồn CRLF tạo `String` CRLF.”** Sai: newline thực bên trong text block được chuẩn hóa thành LF.
-2. **“CRLF nguồn tạo hai LF.”** Sai: một cặp CRLF tạo đúng một LF.
-3. **“Escape `\r` cũng bị chuẩn hóa thành LF.”** Sai: escape được giải mã sau bước chuẩn hóa.
-4. **“Mọi `String` trong Java đều được chuẩn hóa.”** Sai: hành vi này thuộc biên dịch literal text block; chuỗi từ file/network cần xử lý riêng.
-5. **“Text block lúc nào cũng có newline cuối.”** Sai: phụ thuộc dấu đóng và escape.
-6. **“Cứ dùng `replace("\n", "\r\n")` cho mọi đầu vào.”** Sai với chuỗi vốn đã có CRLF; cần đưa mọi CRLF/CR về LF trước.
-7. **“`println` chứng minh được số newline có sẵn.”** Sai vì `println` có hành vi xuống dòng bổ sung.
+1. **"CRLF source produces a CRLF `String`."** False: real line breaks inside a text block are normalized to LF.
+2. **"CRLF source produces two LFs."** False: one CRLF pair produces exactly one LF.
+3. **"The `\r` escape is also normalized to LF."** False: escapes are decoded after the normalization step.
+4. **"Every `String` in Java is normalized."** False: this behavior belongs to text block literal compilation; strings from files/networks must be handled separately.
+5. **"A text block always has a trailing newline."** False: it depends on the closing delimiter and escapes.
+6. **"Just use `replace("\n", "\r\n")` on any input."** False for strings that already contain CRLF; normalize all CRLF/CR to LF first.
+7. **"`println` proves how many newlines exist in a string."** False because `println` adds its own trailing line break.
 
-## 9. Ghi nhớ và áp dụng
+## 9. Summary and Application
 
-Khi dùng text block, cần tách ba câu hỏi: (1) ký tự xuống dòng **thực trong file Java** là gì; (2) sau chuẩn hóa, escape và vị trí dấu đóng, giá trị **`String` runtime** chứa những ký tự nào; (3) file, API hoặc giao thức đầu ra yêu cầu LF, CRLF hay newline theo nền tảng. Kiểm thử trên giá trị chuỗi thực tế nếu dữ liệu cần đúng từng ký tự.
+When using text blocks, separate three questions: (1) what are the **actual line breaks in the Java file**; (2) after normalization, escapes, and closing delimiter placement, what characters does the **runtime `String`** contain; (3) does the output file, API, or protocol require LF, CRLF, or platform newlines? Test against actual string values whenever data must be character-exact.
 
-**Quy tắc tổng quát:** CR / LF / CRLF *trong mã nguồn text block* → LF; escape `\r` và `\n` được áp dụng sau đó; chuyển sang CRLF có chủ đích khi đầu ra yêu cầu.
+**General rule:** CR / LF / CRLF *in text block source* → LF; `\r` and `\n` escapes apply afterward; convert to CRLF intentionally when output requires it.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Java Language Specification, §3.10.6 — Text Blocks, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): ba bước biến đổi nội dung text block.
-- [Oracle — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): chuẩn hóa line terminator, escape và ví dụ thực tế.
+- [Java Language Specification, §3.10.6 — Text Blocks, Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): three transformation steps for text block content.
+- [Oracle — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): line terminator normalization, escapes, and practical examples.
 
-Đây là kiến thức hiện hành, dựa trên cú pháp text block chính thức từ Java 15, áp dụng cho Java 17+ và các phiên bản Java mới.
+This is current knowledge based on official text block syntax from Java 15, applicable to Java 17+ and newer Java releases.

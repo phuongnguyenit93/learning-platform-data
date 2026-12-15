@@ -1,19 +1,19 @@
-# Đóng luồng duyệt và xử lý DirectoryIteratorException trong Java
+# Closing Directory Streams and Handling DirectoryIteratorException in Java
 
-**Chủ đề:** Java 7 — Duyệt cây tệp  
-**Bài học:** Đóng luồng duyệt và xử lý `DirectoryIteratorException`  
-**Yêu cầu thực hành:** Java 17+; các API NIO.2 giới thiệu từ Java 7 vẫn đang được sử dụng và không phải kỹ thuật legacy. Các ví dụ dùng thư mục tạm và dọn dữ liệu ở `finally`, đồng thời ưu tiên thông báo stdout độc lập với đường dẫn hệ điều hành.
+**Topic:** Java 7 — Walking File Trees  
+**Lesson:** Closing Directory Streams and Handling `DirectoryIteratorException`  
+**Practice Requirements:** Java 17+; the NIO.2 APIs introduced in Java 7 are still in active use and are not legacy techniques. Examples use temporary directories and clean up data in `finally`, while preferring stdout messages independent of operating system paths.
 
-## 1. Hai rủi ro khác nhau khi duyệt thư mục
+## 1. Two Distinct Risks When Iterating a Directory
 
-Liệt kê các entry trong một thư mục là một tác vụ I/O, không chỉ là vòng lặp trên một `List<Path>` có sẵn. Có hai trách nhiệm phải được xử lý song song:
+Listing entries in a directory is an I/O task, not just a loop over an existing `List<Path>`. Two responsibilities must be handled side by side:
 
-1. **Đóng tài nguyên đang mở:** `Files.newDirectoryStream(dir)` có thể mở và giữ một directory handle. Nếu không đóng sau khi duyệt, process có thể giữ tài nguyên không cần thiết, gây áp lực giới hạn handle và khiến các thao tác đổi tên/xóa thư mục gặp khó trên một số hệ điều hành.
-2. **Phân biệt lỗi mở và lỗi lặp:** khi factory mở directory, lỗi có thể là checked `IOException`. Khi directory đã mở nhưng iterator gặp lỗi I/O **trong lúc duyệt**, nó ném unchecked `DirectoryIteratorException` với `IOException` gốc nằm trong `getCause()`.
+1. **Closing the open resource:** `Files.newDirectoryStream(dir)` may open and hold a directory handle. If not closed after iteration, the process may hold unnecessary resources, put pressure on handle limits, and cause directory rename/delete operations to fail on some operating systems.
+2. **Distinguishing open errors from iteration errors:** when the factory opens a directory, an error can be a checked `IOException`. Once the directory is open, if the iterator encounters an I/O error **during traversal**, it throws an unchecked `DirectoryIteratorException` with the underlying `IOException` in `getCause()`.
 
-Chỉ viết `catch (IOException)` không đủ cho lỗi của iterator. Chỉ viết `catch (DirectoryIteratorException)` không đủ cho lỗi khi mở directory. Và bắt lỗi chính xác nhưng không `close` vẫn là thiết kế có rủi ro resource leak.
+Writing only `catch (IOException)` is not enough for iterator errors. Writing only `catch (DirectoryIteratorException)` is not enough for directory-open errors. And catching errors properly without calling `close` is still a design with a resource leak risk.
 
-Mẫu quan trọng nhất:
+The most important pattern:
 
 ```java
 Path dir = Path.of("documents");
@@ -28,63 +28,63 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Đây là **snippet trong một method** khai báo `throws IOException`, có các import `Path`, `Files`, `DirectoryStream`, `DirectoryIteratorException`, `IOException`. Nó không tự tạo thư mục `documents`. Với `try-with-resources` (TWR), directory stream được đóng ngay cả khi xử lý gặp lỗi. Khi một iterator I/O error được bọc trong `DirectoryIteratorException`, catch chuyển lại thành checked `IOException` theo contract của method.
+This is a **snippet inside a method** declaring `throws IOException`, with imports for `Path`, `Files`, `DirectoryStream`, `DirectoryIteratorException`, and `IOException`. It does not create the `documents` directory itself. With `try-with-resources` (TWR), the directory stream is closed even if processing encounters an error. When an iterator I/O error is wrapped in `DirectoryIteratorException`, the `catch` translates it back into a checked `IOException` matching the method's contract.
 
-**Giá trị cốt lõi:** xử lý đúng *lifecycle* và giữ đúng *bản chất nguyên nhân lỗi*.
+**Core value:** handle the *lifecycle* properly and preserve the true *nature of the error cause*.
 
-## 2. DirectoryStream là gì?
+## 2. What Is DirectoryStream?
 
-`java.nio.file.DirectoryStream<T>` là một interface extends `Closeable` và `Iterable<T>`. Trường hợp dùng nhiều nhất là `DirectoryStream<Path>` để đọc **các entry trực tiếp** bên trong một directory.
+`java.nio.file.DirectoryStream<T>` is an interface that extends `Closeable` and `Iterable<T>`. The most common use case is `DirectoryStream<Path>` to read **the direct entries** inside a directory.
 
-Các factory của `Files`:
+`Files` factory methods:
 
 ```java
-// Duyệt tất cả entry trực tiếp:
+// Iterate over all direct entries:
 DirectoryStream<Path> entries =
         Files.newDirectoryStream(dir);
 
-// Lọc theo glob ở tên file:
+// Filter by glob on filename:
 DirectoryStream<Path> textFiles =
         Files.newDirectoryStream(dir, "*.txt");
 
-// Lọc theo logic tùy chỉnh:
+// Filter with custom logic:
 DirectoryStream<Path> regular =
         Files.newDirectoryStream(
             dir, path -> Files.isRegularFile(path));
 ```
 
-Đây là các **đoạn minh họa**, không phải chương trình độc lập. Mỗi `DirectoryStream` được mở phải được đóng đúng ownership; không tạo nhiều stream như trên rồi bỏ mặc.
+These are **illustrative snippets**, not standalone programs. Every opened `DirectoryStream` must be closed with clear ownership; do not create multiple streams like above and leave them unclosed.
 
-Những tính chất đáng nhớ:
+Key properties to remember:
 
-| Tính chất | Hành vi |
+| Property | Behavior |
 | --- | --- |
-| Thời điểm mở | `Files.newDirectoryStream` trả về một stream đã mở, có thể giữ tài nguyên |
-| Đóng | `close()` hoặc TWR; xử lý resource ở cuối scope |
-| Lặp qua entries | `for (Path entry : stream)` nhờ `Iterable` |
-| Số iterator | **Một iterator duy nhất** trên mỗi `DirectoryStream` |
-| Thứ tự | Không có thứ tự entry được bảo đảm |
-| Tính nhất quán | **Weakly consistent**; directory có thể thay đổi trong lúc duyệt |
-| Độ sâu | Liệt kê **một cấp**, không tự đệ quy |
-| Lỗi I/O trong lúc lặp | `DirectoryIteratorException` có `IOException` làm cause |
-| Sự tồn tại của mỗi entry | Một `Path` được liệt kê có thể bị xóa/sửa ngay sau đó |
+| Open time | `Files.newDirectoryStream` returns an open stream that may hold resources |
+| Closing | `close()` or TWR; release the resource at scope exit |
+| Iterating entries | `for (Path entry : stream)` via `Iterable` |
+| Number of iterators | **A single iterator** per `DirectoryStream` |
+| Ordering | No guaranteed entry order |
+| Consistency | **Weakly consistent**; directory may change during iteration |
+| Depth | Lists **one level**, not automatically recursive |
+| I/O error during iteration | `DirectoryIteratorException` with `IOException` as cause |
+| Entry existence | A listed `Path` may be deleted/modified immediately afterward |
 
-Không nhầm `DirectoryStream<Path>` với `java.util.stream.Stream<Path>`. Chúng có tên giống nhau nhưng **khác interface, cách sử dụng và exception behavior**.
+Do not confuse `DirectoryStream<Path>` with `java.util.stream.Stream<Path>`. They share a similar name, but they have **different interfaces, usage patterns, and exception behavior**.
 
-### 2.1. Khác với List<Path>
+### 2.1. Differences from List<Path>
 
-Một `List<Path>` đã được thu thập vào memory thường không giữ directory handle và có thể dùng nhiều iterator. Trong khi đó, `DirectoryStream` đang gắn với filesystem:
+A `List<Path>` already collected into memory typically does not hold a directory handle and can provide multiple iterators. By contrast, `DirectoryStream` is tied to the filesystem:
 
-- Nó chỉ cho phép gọi `iterator()` thành công **một lần**.
-- Một lần `hasNext()` tiếp theo có thể làm I/O và ném `DirectoryIteratorException`.
-- Không nên trả iterator của stream ra khỏi scope đã đóng.
-- Không phải snapshot toàn diện của directory, kể cả khi bạn đọc toàn bộ entries không lỗi.
+- It allows `iterator()` to succeed **only once**.
+- A subsequent `hasNext()` call may perform I/O and throw `DirectoryIteratorException`.
+- A stream's iterator should not be returned outside the closed scope.
+- It is not a full snapshot of the directory, even if you read all entries without error.
 
-Nếu application chỉ cần một danh sách tên file nhỏ/vừa, có thể thu thập `List<String>` trong TWR rồi **trả bản sao bất biến** ra ngoài. Nếu cần streaming thực sự qua nhiều tầng, API phải nói rõ **caller chịu trách nhiệm close** và giới hạn vòng đời.
+If the application only needs a small or medium list of filenames, you can collect a `List<String>` inside TWR and **return an immutable copy**. If true streaming across multiple layers is required, the API must state clearly that **the caller is responsible for closing** and bound the lifetime.
 
-## 3. Đóng đúng với try-with-resources
+## 3. Closing Properly with try-with-resources
 
-`DirectoryStream` extends `Closeable`, nên có thể dùng trực tiếp:
+`DirectoryStream` extends `Closeable`, so it can be used directly:
 
 ```java
 try (DirectoryStream<Path> stream =
@@ -95,22 +95,22 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Đây là snippet trong method đã xử lý `IOException` và có hàm `process` do ứng dụng cung cấp.
+This is a snippet inside a method that handles `IOException` and has an application-provided `process` method.
 
-**TWR đóng stream khi:**
+**TWR closes the stream when:**
 
-- Lặp xong toàn bộ entries.
-- Có `break` vì đã tìm thấy file.
-- Có `return` từ method.
-- Iterator ném `DirectoryIteratorException`.
-- `process` ném exception riêng.
-- Bất kỳ exception nào làm thoát thân `try`.
+- All entries have been iterated.
+- A `break` occurs because a file was found.
+- A `return` exits the method.
+- The iterator throws `DirectoryIteratorException`.
+- `process` throws its own exception.
+- Any exception exits the `try` body.
 
-`DirectoryStream.close()` có thể ném `IOException`. TWR có quy tắc bảo toàn lỗi chính và **suppressed exceptions** để lỗi cleanup không tự che lỗi body. Phần 8 sẽ minh họa bằng test có kiểm soát.
+`DirectoryStream.close()` can throw `IOException`. TWR has rules that preserve the primary error and attach **suppressed exceptions** so cleanup failures do not silently mask body errors. Section 8 demonstrates this with a controlled test.
 
-### 3.1. Không trả iterator ra khỏi scope đã đóng
+### 3.1. Do Not Return an Iterator Outside the Closed Scope
 
-Đoạn sau có vấn đề:
+The following code has a bug:
 
 ```java
 Iterator<Path> broken(Path dir) throws IOException {
@@ -121,11 +121,11 @@ Iterator<Path> broken(Path dir) throws IOException {
 }
 ```
 
-Đây là method minh họa lỗi, không phải chương trình chạy độc lập. Khi caller nhận iterator, `stream` **đã đóng**. Iterator từng read-ahead có thể trả thêm một vài entry, nhưng không có bảo đảm cho phép dùng như một traversal còn mở.
+This is an error-demonstration method, not a standalone runnable program. By the time the caller receives the iterator, `stream` is **already closed**. An iterator with read-ahead buffering might still yield a few entries, but there is no guarantee allowing it to be used as an open traversal.
 
-Nếu cần trả lazy resource, thiết kế kiểu `AutoCloseable` có ownership rõ và caller dùng trong TWR. Nếu chỉ cần kết quả hữu hạn, thu thập rồi trả `List` sau khi đóng.
+If you need to return a lazy resource, design an `AutoCloseable` type with clear ownership so the caller uses it inside TWR. If you only need a finite result, collect it and return a `List` after closing.
 
-### 3.2. Break không làm mất cleanup
+### 3.2. Break Does Not Lose Cleanup
 
 ```java
 Path first = null;
@@ -139,11 +139,11 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Đây là snippet. Dù ngừng ở entry đầu tiên, TWR vẫn gọi `close()`. Không cần đọc đến hết directory để tài nguyên được đóng.
+This is a snippet. Even when stopping at the first entry, TWR still calls `close()`. You do not need to read to the end of the directory for the resource to be closed.
 
-### 3.3. Ví dụ runnable: chỉ một iterator, đóng đúng scope
+### 3.3. Runnable Example: Single Iterator, Proper Scope Closure
 
-Tạo `DirectoryStreamLifecycleDemo.java`:
+Create `DirectoryStreamLifecycleDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -211,7 +211,7 @@ javac -encoding UTF-8 -Xlint:all DirectoryStreamLifecycleDemo.java
 java DirectoryStreamLifecycleDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 txt=[a.txt, b.txt]
@@ -219,29 +219,29 @@ second-iterator-rejected=true
 closed-iterator-rejected=true
 ```
 
-Vì directory không cam kết thứ tự entry, ví dụ **sort** tên trước khi in. `try (opened)` dùng một biến effectively final đã được khai báo, cú pháp hợp lệ từ Java 9. Nếu dùng Java 7, cần khai báo resource trong dấu ngoặc TWR.
+Because directories do not guarantee entry order, the example **sorts** the names before printing. `try (opened)` uses an already-declared effectively final variable, valid syntax since Java 9. If using Java 7, declare the resource inside the TWR parentheses.
 
-**Chú ý:** việc gọi `iterator()` lần thứ hai ném `IllegalStateException` là lỗi về **hợp đồng iterator**, không phải lỗi I/O. `DirectoryIteratorException` lại cho thấy một lỗi I/O phát sinh trong quá trình lặp. Hai exception này không thay thế nhau.
+**Note:** calling `iterator()` a second time throws `IllegalStateException`, which is an **iterator contract** violation, not an I/O error. `DirectoryIteratorException`, on the other hand, indicates an I/O error encountered during iteration. These two exceptions are not interchangeable.
 
-## 4. Phân biệt IOException và DirectoryIteratorException
+## 4. Distinguishing IOException and DirectoryIteratorException
 
-Bảng điều hướng khi ứng dụng gặp lỗi:
+Navigation table when an application encounters errors:
 
-| Bước thực thi | Ví dụ | Kiểu lỗi cần chuẩn bị |
+| Execution Step | Example | Error Type to Prepare For |
 | --- | --- | --- |
-| Mở directory | `Files.newDirectoryStream(dir)` | `IOException` checked; có thể là `NotDirectoryException`, `NoSuchFileException`... |
-| Lấy iterator thứ hai | `stream.iterator()` | `IllegalStateException` |
-| Lấy iterator của stream đã đóng | `stream.iterator()` | `IllegalStateException` |
-| Đang tìm entry tiếp theo | `iterator.hasNext()`/`next()` | `DirectoryIteratorException` bao `IOException` |
-| Filter gọi thao tác I/O thất bại | `filter.accept(path)` ném `IOException` | Iterator bọc vào `DirectoryIteratorException` |
-| Đọc nội dung của một entry | `Files.readString(path, UTF_8)` | `IOException` **của operation đọc file**, không tự thành DIEx |
-| Đóng directory stream | `stream.close()` | `IOException` hoặc suppressed khi body có lỗi chính |
+| Opening directory | `Files.newDirectoryStream(dir)` | Checked `IOException`; may be `NotDirectoryException`, `NoSuchFileException`, etc. |
+| Requesting second iterator | `stream.iterator()` | `IllegalStateException` |
+| Requesting iterator of closed stream | `stream.iterator()` | `IllegalStateException` |
+| Fetching next entry | `iterator.hasNext()`/`next()` | `DirectoryIteratorException` wrapping `IOException` |
+| Filter invokes a failing I/O operation | `filter.accept(path)` throws `IOException` | Iterator wraps it in `DirectoryIteratorException` |
+| Reading an entry's contents | `Files.readString(path, UTF_8)` | `IOException` **from the file-reading operation**, does not automatically become DIEx |
+| Closing directory stream | `stream.close()` | `IOException` or suppressed when body has a primary error |
 
-**Tại sao DIEx là unchecked?** `java.util.Iterator` khai báo `hasNext()` và `next()` mà không khai báo checked `throws IOException`. Khi việc lấy entry cần I/O và thất bại, NIO.2 phải truyền lỗi theo một loại exception phù hợp giao diện iterator: `DirectoryIteratorException` extends `ConcurrentModificationException`, là unchecked exception.
+**Why is DIEx unchecked?** `java.util.Iterator` declares `hasNext()` and `next()` without declaring checked `throws IOException`. When fetching an entry requires I/O and fails, NIO.2 must propagate the error via an exception type compatible with the iterator interface: `DirectoryIteratorException` extends `ConcurrentModificationException`, which is an unchecked exception.
 
-**Không vì vậy mà cho rằng directory đã bị concurrent modification.** Dù DIEx có superclass `ConcurrentModificationException`, mục đích của nó ở đây là biểu diễn lỗi I/O trong lúc duyệt; hãy xem `getCause()`.
+**Do not assume from this that the directory suffered concurrent modification.** Even though DIEx has `ConcurrentModificationException` as its superclass, its purpose here is to represent an I/O error during iteration; inspect `getCause()`.
 
-### 4.1. Mẫu chuyển lỗi iterator về checked IOException
+### 4.1. Pattern for Translating Iterator Errors Back to Checked IOException
 
 ```java
 static List<Path> collect(Path dir)
@@ -261,15 +261,15 @@ static List<Path> collect(Path dir)
 }
 ```
 
-Đây là method minh họa, cần import `ArrayList`, `List`, `Path`, `Files`, `DirectoryStream`, `DirectoryIteratorException` và `IOException`. `DirectoryIteratorException.getCause()` được khai báo trả về **`IOException`**, nên có thể ném lại trong method `throws IOException`.
+This is an illustrative method requiring imports for `ArrayList`, `List`, `Path`, `Files`, `DirectoryStream`, `DirectoryIteratorException`, and `IOException`. `DirectoryIteratorException.getCause()` is declared to return **`IOException`**, so it can be rethrown directly in a `throws IOException` method.
 
-Nếu mở directory lỗi ngay, checked `IOException` đã propagate tự nhiên. Nếu iterator lỗi, TWR đóng resource rồi catch chuyển lỗi về đúng kiểu checked.
+If opening the directory fails immediately, the checked `IOException` propagates naturally. If the iterator fails, TWR closes the resource and the `catch` translates the error back into the right checked type.
 
-**Không dùng `catch(Exception ex) { return List.of(); }`**. Một directory bị lỗi khi duyệt **không đồng nghĩa directory rỗng**. Với backup, indexing và audit, trả một danh sách rỗng có thể làm hỏng kết quả nghiệp vụ.
+**Do not use `catch(Exception ex) { return List.of(); }`.** A directory failing during iteration **does not mean the directory is empty**. For backup, indexing, and auditing, returning an empty list can corrupt business results.
 
-### 4.2. Ví dụ runnable: lỗi ngay lúc mở
+### 4.2. Runnable Example: Failure Immediately at Open Time
 
-Tạo `DirectoryOpenFailureDemo.java`:
+Create `DirectoryOpenFailureDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -313,11 +313,11 @@ java DirectoryOpenFailureDemo
 open-failed-as-io=true
 ```
 
-Chương trình dùng một **tệp thường** làm đối số yêu cầu mở **directory**. Operation thất bại ngay khi gọi factory, nên bắt được `IOException`. Ví dụ không hard-code subtype ngoại lệ vì provider có thể báo chi tiết khác nhau. Phần thân `try` có tham chiếu resource để `-Xlint:all` không cảnh báo một biến bị bỏ qua.
+The program passes a **regular file** as the argument when requesting to open a **directory**. The operation fails immediately when calling the factory, so `IOException` is caught. The example avoids hardcoding an exception subtype because providers may report different details. The `try` body references the resource so `-Xlint:all` does not warn about an unused variable.
 
-## 5. DirectoryIteratorException trong lúc lặp
+## 5. DirectoryIteratorException During Iteration
 
-`DirectoryIteratorException` là exception có `IOException` gốc:
+`DirectoryIteratorException` is an exception wrapping an underlying `IOException`:
 
 ```java
 try (DirectoryStream<Path> stream =
@@ -331,9 +331,9 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Đây là snippet trong một method `throws IOException`. Lỗi gốc có thể là disk I/O, sự thay đổi của directory, quyền truy cập, filter đọc metadata thất bại hoặc vấn đề provider khác.
+This is a snippet inside a `throws IOException` method. The underlying error could be disk I/O, directory changes, access permissions, a filter failing to read metadata, or another provider issue.
 
-Đừng phân loại mọi exception phát sinh trong thân `for` là DIEx:
+Do not classify every exception thrown inside the `for` body as DIEx:
 
 ```java
 for (Path entry : stream) {
@@ -343,29 +343,29 @@ for (Path entry : stream) {
 }
 ```
 
-Ở đây có thể có:
+Here you may encounter:
 
-- `DirectoryIteratorException` khi iterator không lấy được entry.
-- Checked `IOException` trực tiếp khi `Files.readString` đọc nội dung file thất bại.
-- Lỗi domain như `IllegalArgumentException` từ `validate`.
+- `DirectoryIteratorException` when the iterator fails to fetch an entry.
+- A direct checked `IOException` when `Files.readString` fails to read the file's contents.
+- A domain error such as `IllegalArgumentException` from `validate`.
 
-Cách xử lý có thể khác: một file hỏng có thể được ghi nhận và tiếp tục nếu chính sách cho phép, còn **iterator directory bị lỗi** có thể khiến việc quét chưa đầy đủ và phải dừng/báo thất bại.
+Handling may differ: a corrupted file might be recorded and skipped to continue if policy allows, whereas **a failing directory iterator** may leave the scan incomplete and require stopping or reporting failure.
 
-### 5.1. Lỗi filter cũng được bọc
+### 5.1. Filter Errors Are Also Wrapped
 
-`Files.newDirectoryStream(dir, filter)` nhận một `DirectoryStream.Filter<Path>`, có method:
+`Files.newDirectoryStream(dir, filter)` accepts a `DirectoryStream.Filter<Path>`, which has the method:
 
 ```java
 boolean accept(Path entry) throws IOException;
 ```
 
-Vì filter có thể gọi I/O như `Files.size(entry)` hoặc `Files.readAttributes(entry, ...)`, lỗi `IOException` từ `accept` sẽ được iterator chuyển thành `DirectoryIteratorException`. Nếu filter ném một `RuntimeException` khác, nó có thể được propagate nguyên dạng.
+Because a filter can perform I/O such as `Files.size(entry)` or `Files.readAttributes(entry, ...)`, an `IOException` thrown by `accept` is turned into a `DirectoryIteratorException` by the iterator. If the filter throws another `RuntimeException`, it may propagate as-is.
 
-**Kiểm thử lỗi I/O đáng tin:** thay vì thay permission thư mục hoặc xóa entry đúng một thời điểm (dễ khác nhau giữa Windows/Linux), có thể dùng filter **cố ý ném IOException**. Đó là một failure injection hợp lệ theo JavaDoc.
+**Reliable I/O error testing:** instead of changing directory permissions or deleting an entry at an exact moment (which varies between Windows and Linux), you can use a filter that **intentionally throws `IOException`**. That is a valid failure injection according to the Javadoc.
 
-### 5.2. Ví dụ runnable: filter ném IOException và chuyển lại kiểu checked
+### 5.2. Runnable Example: Filter Throwing IOException and Translating Back to Checked
 
-Tạo `DirectoryFilterFailureDemo.java`:
+Create `DirectoryFilterFailureDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -439,28 +439,28 @@ cause=filter-io
 translated=filter-io
 ```
 
-Đây là **mô phỏng lỗi có chủ đích**, không phải pattern filter production. Directory có đúng một entry; filter chắc chắn được gọi khi duyệt. Lần đầu in lớp bao và cause; lần thứ hai `translate` ném lại `IOException` để một method public có thể dùng cùng contract checked. Cả hai lần TWR đóng stream.
+This is an **intentional fault simulation**, not a production filter pattern. The directory has exactly one entry, so the filter is guaranteed to be called during iteration. The first pass prints the wrapper and cause; the second calls `translate` to rethrow `IOException` so a public method can keep a checked contract. In both cases, TWR closes the stream.
 
-**Quan trọng:** DIEx xuất phát từ **quá trình lấy entry**, không phải từ việc tạo `Path` hay gọi `toString()` trên tên. Khi xảy ra lỗi, không giả định có thể tiếp tục đọc iterator còn lại đúng và đủ.
+**Important:** DIEx originates from **the process of fetching entries**, not from constructing a `Path` or calling `toString()` on a name. When an error occurs, do not assume you can keep reading the rest of the iterator accurately and completely.
 
-## 6. Read-ahead, một iterator và trạng thái sau close
+## 6. Read-Ahead, Single Iterator, and State After Close
 
-JavaDoc `DirectoryStream` có những bảo đảm không hiển nhiên:
+The `DirectoryStream` Javadoc makes non-obvious guarantees:
 
-- Iterator có **read-ahead** ít nhất một entry ở `hasNext()`.
-- Nếu `hasNext()` trả `true` và ngay sau đó gọi `next()`, `next()` không bị lỗi I/O hoặc lỗi do stream đóng cho entry đã đọc trước.
-- Lỗi ở lần `hasNext()` tiếp theo vẫn có thể xảy ra. Vì vậy phải đặt catch quanh **toàn bộ traversal**.
-- Sau `close()`, iterator **đã lấy trước đó** có thể tiếp tục trả một số entry đã đệm. Khi hết buffer, `hasNext()` trả false và `next()` ném `NoSuchElementException`.
-- Gọi `stream.iterator()` lần thứ hai (hoặc sau close) ném `IllegalStateException`.
-- Iterator là weakly consistent, nên kết quả có thể phản ánh một số thay đổi trong directory khi traversal đang chạy.
+- The iterator performs **read-ahead** of at least one entry in `hasNext()`.
+- If `hasNext()` returns `true` and `next()` is called immediately afterward, `next()` will not fail due to an I/O error or stream closure for that already-prefetched entry.
+- An error on the next `hasNext()` call can still occur. Therefore, place the `catch` around **the entire traversal**.
+- After `close()`, an iterator **obtained beforehand** may continue returning a few buffered entries. Once the buffer is exhausted, `hasNext()` returns `false` and `next()` throws `NoSuchElementException`.
+- Calling `stream.iterator()` a second time (or after close) throws `IllegalStateException`.
+- The iterator is weakly consistent, so results may reflect some changes made to the directory while the traversal is running.
 
-**Không dựa vào read-ahead như cách tiếp tục sử dụng stream đã đóng.** Số entry đệm không được API cam kết, có thể khác nhau giữa providers. Một service dùng `return stream.iterator()` ở bên trong TWR có lỗi lifecycle cho dù thỉnh thoảng vẫn đọc được vài entry.
+**Do not rely on read-ahead as a way to keep using a closed stream.** The number of buffered entries is not guaranteed by the API and may vary across providers. A service using `return stream.iterator()` inside TWR has a lifecycle bug even if it occasionally manages to read a few entries.
 
-**Không lấy thứ tự traversal làm thứ tự tạo file** hoặc thứ tự alphabet. Khi cần order cố định, materialize rồi sort.
+**Do not treat traversal order as file creation order** or alphabetical order. When a fixed order is needed, materialize and sort.
 
-### 6.1. Một API không thể bị lặp hai lần
+### 6.1. An API That Cannot Be Iterated Twice
 
-`DirectoryStream` extends `Iterable` nhưng không giống collection:
+`DirectoryStream` extends `Iterable`, yet is not like a collection:
 
 ```java
 try (DirectoryStream<Path> stream =
@@ -468,36 +468,36 @@ try (DirectoryStream<Path> stream =
     for (Path file : stream) {
         process(file);
     }
-    // Lượt thứ hai không hợp lệ trên cùng stream:
+    // Second pass is invalid on the same stream:
     for (Path file : stream) {
         processAgain(file);
     }
 }
 ```
 
-Đây là snippet minh họa lỗi (cần `process`/`processAgain`). Nếu cần hai lượt, hãy mở lại stream cho lượt hai hoặc thu thập snapshot sau lượt một. Mở lại stream có thể thấy trạng thái khác vì directory không bị khóa như snapshot.
+This is an error-demonstration snippet (requiring `process`/`processAgain`). If two passes are needed, reopen a stream for the second pass or collect a snapshot after the first pass. Reopening the stream may see a different state because the directory is not locked like a snapshot.
 
-## 7. Error policy: dừng, chuyển lỗi hay cho phép partial?
+## 7. Error Policy: Stop, Propagate, or Allow Partial?
 
-Một hệ thống duyệt file cần xác định chính sách từ đầu:
+A file-traversal system should define its policy upfront:
 
-| Tình huống | Hành vi thường hợp lý |
+| Scenario | Typically Reasonable Behavior |
 | --- | --- |
-| Directory không mở được | Fail operation, có context về directory và cause |
-| Iterator không đọc được entry kế tiếp | Fail hoặc trả kết quả partial được đánh dấu rõ; **không** báo full success |
-| Một entry không đọc được nội dung | Theo nghiệp vụ: fail-fast hoặc record per-file error, nhưng đừng che giấu |
-| Filter trả false | Bỏ qua một entry theo chủ đích |
-| Filter ném IOException | Bắt DIEx/cause và báo lỗi, không đồng nhất với “không match” |
-| Close IOException | Không nuốt im lặng; cần log/propagate tùy primary/suppressed |
-| Entry bị xóa giữa lúc list và read | Xử lý file I/O fail riêng; không coi việc list Path là bảo đảm file tồn tại |
+| Directory cannot be opened | Fail the operation with context about the directory and cause |
+| Iterator cannot read the next entry | Fail or return a clearly marked partial result; **never** report full success |
+| An entry's contents cannot be read | Per business rules: fail-fast or record per-file error, never hide it |
+| Filter returns false | Intentionally skip that entry |
+| Filter throws IOException | Catch DIEx/cause and report error; do not equate with "no match" |
+| Close IOException | Do not swallow silently; log/propagate depending on primary/suppressed |
+| Entry deleted between list and read | Handle file I/O failure separately; do not treat listing a `Path` as guaranteeing existence |
 
-Ví dụ application quét thư mục làm backup: sau khi đã xử lý 100 tệp, iterator lỗi ở tệp tiếp theo. Không thể khẳng định backup hoàn chỉnh. Có thể cần trả `PARTIAL` với danh sách đã xử lý và lỗi, hoặc xóa staging để fail toàn bộ.
+For example, an application scans a directory for backup: after processing 100 files, the iterator fails on the next file. You cannot claim the backup is complete. You may need to return `PARTIAL` with the processed list and error, or delete staging to fail the whole run.
 
-Một web UI đơn giản liệt kê tên file có thể chấp nhận “partial + cảnh báo”, nhưng phải **hiển thị rằng danh sách chưa đầy đủ**, không vờ directory chỉ có từng ấy file.
+A simple web UI listing filenames might accept "partial + warning", but it must **display that the list is incomplete**, rather than pretending the directory only contains those files.
 
-### 7.1. Bắt ở đâu?
+### 7.1. Where to Catch?
 
-`try-with-resources` bảo đảm cleanup trước khi exception đến `catch` bên ngoài:
+`try-with-resources` guarantees cleanup before the exception reaches an outer `catch`:
 
 ```java
 try (DirectoryStream<Path> stream =
@@ -506,12 +506,12 @@ try (DirectoryStream<Path> stream =
         process(entry);
     }
 } catch (DirectoryIteratorException ex) {
-    // Thời điểm này stream đã được đóng hoặc đã thử đóng.
+    // At this point the stream has been closed or close was attempted.
     throw ex.getCause();
 }
 ```
 
-Nếu cần giữ **toàn bộ exception chain**, có thể wrap DIEx thay vì chỉ ném cause:
+If you need to preserve **the entire exception chain**, you can wrap DIEx instead of throwing only its cause:
 
 ```java
 try (DirectoryStream<Path> stream =
@@ -525,28 +525,28 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Đây đều là snippets. Hướng thứ nhất giữ API checked `throws IOException`. Hướng thứ hai giữ DIEx trong cause chain nhưng đổi API thành unchecked error. Chọn theo contract; không tùy tiện sửa loại lỗi chỉ để ẩn vấn đề.
+Both are snippets. The first keeps a checked `throws IOException` API. The second preserves DIEx in the cause chain while changing the API to an unchecked error. Choose according to your contract; do not arbitrarily change the error type just to hide a problem.
 
-## 8. Suppressed exceptions khi close cũng thất bại
+## 8. Suppressed Exceptions When close Also Fails
 
-`DirectoryStream.close()` có thể ném `IOException`. Với TWR, nếu:
+`DirectoryStream.close()` can throw `IOException`. With TWR, if:
 
-- Thân `try` ném `DirectoryIteratorException` (lỗi iterator chính).
-- `close()` sau đó ném `IOException` (lỗi cleanup bổ sung).
+- The `try` body throws `DirectoryIteratorException` (the primary iterator error).
+- `close()` subsequently throws `IOException` (an additional cleanup error).
 
-thì **lỗi iterator vẫn là primary**; lỗi close nằm trong `getSuppressed()` của primary.
+then **the iterator error remains primary**; the close error is placed in `getSuppressed()` on the primary exception.
 
-**Phân biệt cause và suppressed:**
+**Distinguishing cause and suppressed:**
 
-- `DirectoryIteratorException.getCause()` trả lỗi `IOException` đã làm iterator thất bại.
-- `DirectoryIteratorException.getSuppressed()` có thể chứa các lỗi thêm khi đóng resource.
-- Nếu thân `try` chạy thành công nhưng close thất bại, close exception có thể trở thành primary.
+- `DirectoryIteratorException.getCause()` returns the `IOException` that caused the iterator to fail.
+- `DirectoryIteratorException.getSuppressed()` may contain additional errors from closing the resource.
+- If the `try` body completes normally but `close` fails, the close exception can become the primary exception.
 
-Không dễ tạo một lỗi close thực tế lặp lại ổn định trên tất cả OS. Ví dụ dưới đây tạo một `DirectoryStream` giả lập có chủ đích để xác minh hợp đồng TWR và exception.
+It is not easy to reliably trigger a real close failure across all operating systems. The example below creates a simulated `DirectoryStream` on purpose to verify the TWR and exception contract.
 
-### 8.1. Ví dụ runnable: primary từ iterator, suppressed từ close
+### 8.1. Runnable Example: Primary from Iterator, Suppressed from Close
 
-Tạo `SuppressedDirectoryFailureDemo.java`:
+Create `SuppressedDirectoryFailureDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -614,35 +614,35 @@ suppressed-count=1
 suppressed-close=close-io
 ```
 
-Đây là test **injected failures**, không phải cách cài đặt DirectoryStream thật trong production. Nó cho thấy vì sao TWR đáng dùng hơn một `finally` gọi close tùy tiện (có thể che lỗi body nếu không giữ suppression đúng).
+This is a test with **injected failures**, not how a real `DirectoryStream` is implemented in production. It demonstrates why TWR is preferable to an ad-hoc `finally` calling `close` (which could mask the body error if suppression is not handled properly).
 
-**Lưu ý khi `throw ex.getCause()`:** suppressed exceptions gắn trên DIEx **không tự chuyển** lên đối tượng `IOException` gốc được ném lại. Với hệ thống cần forensic details, hãy log toàn bộ DIEx hoặc duy trì chain phù hợp. Đừng chỉ in `cause.getMessage()` rồi loại bỏ stacktrace và suppressed cleanup error.
+**Note when doing `throw ex.getCause()`:** suppressed exceptions attached to DIEx **do not automatically transfer** onto the rethrown underlying `IOException` object. For systems needing forensic details, log the full DIEx or preserve an appropriate chain. Do not just print `cause.getMessage()` and discard the stack trace and suppressed cleanup error.
 
-## 9. Files.list và Files.walk: Stream cũng phải đóng
+## 9. Files.list and Files.walk: Streams Must Also Be Closed
 
-Với Java 8+ và đặc biệt Java 17+, còn các API trả `java.util.stream.Stream<Path>`:
+In Java 8+ and especially Java 17+, there are also APIs returning `java.util.stream.Stream<Path>`:
 
-- `Files.list(dir)`: chỉ các entry trực tiếp của thư mục, **không recursive**.
-- `Files.walk(root)`: traversal **depth-first** qua cây file, có overload giới hạn `maxDepth`.
-- `Files.find(root, maxDepth, matcher, options...)`: duyệt có matcher dùng thuộc tính file.
+- `Files.list(dir)`: only direct entries of the directory, **not recursive**.
+- `Files.walk(root)`: **depth-first** traversal across a file tree, with an overload limiting `maxDepth`.
+- `Files.find(root, maxDepth, matcher, options...)`: traversal with a matcher using file attributes.
 
-Những stream này có thể giữ tài nguyên của directory. Khác stream từ `List.of(...).stream()`, chúng **cần close**, thường bằng TWR, dù terminal operation đã chạy xong hoặc dừng sớm.
+These streams can hold directory resources. Unlike streams from `List.of(...).stream()`, they **must be closed**, typically with TWR, even after a terminal operation finishes or exits early.
 
-**Lỗi I/O phải xử lý khác:**
+**I/O errors must be handled differently:**
 
-| API | Kiểu trả về | Lỗi mở | Lỗi I/O lúc đang tiêu thụ | Đóng |
+| API | Return Type | Open Error | I/O Error While Consuming | Closing |
 | --- | --- | --- | --- | --- |
-| `Files.newDirectoryStream` | `DirectoryStream<Path>` | `IOException` | `DirectoryIteratorException` | TWR trên DirectoryStream |
-| `Files.list` | `Stream<Path>` | `IOException` | `UncheckedIOException` | TWR trên Stream |
-| `Files.walk` | `Stream<Path>` | `IOException` | `UncheckedIOException` | TWR trên Stream |
-| `Files.find` | `Stream<Path>` | `IOException` | `UncheckedIOException` | TWR trên Stream |
-| `Files.walkFileTree` | `Path` | `IOException` | Checked IOException/visitor policy | Method tự quản lý traversal |
+| `Files.newDirectoryStream` | `DirectoryStream<Path>` | `IOException` | `DirectoryIteratorException` | TWR on `DirectoryStream` |
+| `Files.list` | `Stream<Path>` | `IOException` | `UncheckedIOException` | TWR on `Stream` |
+| `Files.walk` | `Stream<Path>` | `IOException` | `UncheckedIOException` | TWR on `Stream` |
+| `Files.find` | `Stream<Path>` | `IOException` | `UncheckedIOException` | TWR on `Stream` |
+| `Files.walkFileTree` | `Path` | `IOException` | Checked `IOException`/visitor policy | Method manages traversal itself |
 
-**Không bắt `DirectoryIteratorException` để xử lý mặc định một pipeline `Files.walk`**. Theo API, lỗi I/O phát sinh sau khi stream được trả thường được bọc thành `UncheckedIOException`. Và không coi mọi `RuntimeException` từ stream là I/O: filter/mapper do ứng dụng viết cũng có thể ném lỗi logic.
+**Do not catch `DirectoryIteratorException` as the default handler for a `Files.walk` pipeline.** Per the API, I/O errors arising after the stream is returned are typically wrapped in `UncheckedIOException`. And do not treat every `RuntimeException` from the stream as I/O: application-written filters or mappers can also throw logic errors.
 
-### 9.1. Ví dụ runnable: Files.list khác Files.walk
+### 9.1. Runnable Example: Files.list vs. Files.walk
 
-Tạo `FilesStreamTraversalDemo.java`:
+Create `FilesStreamTraversalDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -712,11 +712,11 @@ list=[alpha.txt, nested]
 walk-files=[alpha.txt, nested/child.txt]
 ```
 
-Cả hai stream được đóng đúng scope. `Files.list` trả entries trực tiếp gồm directory `nested`, còn `Files.walk` đi xuống lấy thêm `nested/child.txt`; filter chỉ giữ file thường. Các tên được sort, và dấu phân tách được thay đổi **chỉ cho phần in stdout**.
+Both streams are closed in proper scope. `Files.list` returns direct entries including the directory `nested`, whereas `Files.walk` descends and also picks up `nested/child.txt`; the filter keeps only regular files. Names are sorted, and the separator is replaced **only for stdout printing**.
 
-### 9.2. Chuyển UncheckedIOException về checked IOException
+### 9.2. Translating UncheckedIOException Back to Checked IOException
 
-Ví dụ method phục vụ API `throws IOException`:
+Example method serving a `throws IOException` API:
 
 ```java
 static List<Path> sortedEntries(Path dir)
@@ -729,37 +729,37 @@ static List<Path> sortedEntries(Path dir)
 }
 ```
 
-Đây là **method minh họa** với import `List`, `Path`, `Files`, `Stream`, `IOException`, `UncheckedIOException`. Lỗi lúc mở `Files.list` vốn là checked `IOException` và tự propagate; lỗi trong terminal pipeline có thể là `UncheckedIOException`.
+This is an **illustrative method** with imports for `List`, `Path`, `Files`, `Stream`, `IOException`, and `UncheckedIOException`. An error opening `Files.list` is already a checked `IOException` and propagates naturally; errors inside the terminal pipeline can arrive as `UncheckedIOException`.
 
-**Cần hiểu lazy evaluation:** chỉ tạo `Stream<Path>` hoặc chỉ gọi `filter`/`map` không làm thao tác duyệt hoàn thành. Khi terminal operation thực thi trong phạm vi TWR, directory resource vẫn mở và được đóng ngay sau đó.
+**Understand lazy evaluation:** merely creating a `Stream<Path>` or calling `filter`/`map` does not complete the traversal. When the terminal operation executes inside the TWR scope, the directory resource stays open and is closed right afterward.
 
-**Không làm:**
+**Do not do this:**
 
 ```java
 // Anti-pattern:
 Stream<Path> paths = Files.walk(root);
 List<Path> data = paths.toList();
-// Terminal operation không thay thế trách nhiệm close.
+// The terminal operation does not replace the responsibility to close.
 ```
 
-Ngay cả khi đã lấy `toList()`, code đúng cần `try(Stream<Path> paths = Files.walk(root))` để đóng nguồn I/O.
+Even after calling `toList()`, proper code needs `try (Stream<Path> paths = Files.walk(root))` to close the I/O resource.
 
-## 10. Files.walkFileTree: visitor quản lý cây và checked errors
+## 10. Files.walkFileTree: Tree-Managing Visitor and Checked Errors
 
-`Files.walkFileTree` có hợp đồng khác `Files.walk`. Nó thực hiện traversal đồng bộ và gọi `FileVisitor<Path>`. Thường dùng `SimpleFileVisitor<Path>` với callbacks:
+`Files.walkFileTree` has a different contract from `Files.walk`. It performs a synchronous traversal and invokes `FileVisitor<Path>`. Typically `SimpleFileVisitor<Path>` is used with its callbacks:
 
-- `preVisitDirectory(dir, attrs)`: bắt đầu duyệt directory.
-- `visitFile(file, attrs)`: thăm một file.
-- `visitFileFailed(file, exc)`: không thể thăm/đọc thuộc tính.
-- `postVisitDirectory(dir, exc)`: hoàn tất directory, `exc` có thể mang lỗi I/O khi traversal thư mục.
+- `preVisitDirectory(dir, attrs)`: starting to traverse a directory.
+- `visitFile(file, attrs)`: visiting a file.
+- `visitFileFailed(file, exc)`: unable to visit or read attributes.
+- `postVisitDirectory(dir, exc)`: finished a directory; `exc` may carry an I/O error from iterating the directory.
 
-Mỗi callback trả `FileVisitResult` (`CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS` hoặc `TERMINATE` theo quy tắc tương ứng) hoặc ném exception phù hợp. `walkFileTree` tự quản lý các directory streams nội bộ; **không phải caller tự đóng một Stream trả về**, vì nó trả `Path` sau khi hoàn thành.
+Each callback returns a `FileVisitResult` (`CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, or `TERMINATE` per the corresponding rules) or throws an appropriate exception. `walkFileTree` manages its internal directory streams itself; **the caller does not close a returned `Stream`**, because it returns the `Path` upon completion.
 
-**Không bỏ qua `exc` ở `postVisitDirectory`** nếu ứng dụng yêu cầu kết quả hoàn chỉnh. Lỗi iterator khi đi qua một directory có thể được đưa tới visitor qua callback theo contract.
+**Do not ignore `exc` in `postVisitDirectory`** if the application requires complete results. An iterator error while walking a directory can be delivered to the visitor through that callback per contract.
 
-### 10.1. Ví dụ runnable: checked error và completion policy
+### 10.1. Runnable Example: Checked Error and Completion Policy
 
-Tạo `FileTreeVisitorDemo.java`:
+Create `FileTreeVisitorDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -863,34 +863,34 @@ returned-root=true
 visitor-error=visitor-failure
 ```
 
-Đây là ví dụ duyệt cây có xử lý `visitFileFailed` và `postVisitDirectory` minh bạch. Danh sách sau traversal được sort để không phụ thuộc thứ tự entry.
+This example traverses a tree with transparent handling of `visitFileFailed` and `postVisitDirectory`. The list after traversal is sorted so it does not depend on entry order.
 
-Nếu visitor chủ động ném `IOException`, `walkFileTree` truyền lỗi đó ra caller. Nếu chính directory traversal bị lỗi, visitor nhận thông tin qua cơ chế thích hợp và phải quyết định dừng hay ghi trạng thái partial.
+If a visitor explicitly throws `IOException`, `walkFileTree` propagates that error to the caller. If directory traversal itself fails, the visitor receives notice through the appropriate callback and must decide whether to stop or record partial status.
 
-**Không đồng nhất `Files.walkFileTree` với `Files.walk`:**
+**Do not equate `Files.walkFileTree` with `Files.walk`:**
 
-- `walkFileTree`: callbacks, checked errors, method quản lý traversal/lifecycle.
-- `walk`: lazy `Stream<Path>`, cần TWR và có thể ném `UncheckedIOException` trong pipeline.
+- `walkFileTree`: callbacks, checked errors, method manages traversal/lifecycle.
+- `walk`: lazy `Stream<Path>`, requires TWR and can throw `UncheckedIOException` in the pipeline.
 
-Khi cần logic phức tạp như bỏ qua subtree, giới hạn độ sâu, visitor error policy hay xử lý backup/indexing, `walkFileTree` thường là lựa chọn rõ ràng.
+When complex logic is needed—such as skipping subtrees, limiting depth, visitor error policies, or backup/indexing—`walkFileTree` is usually the clearest choice.
 
-## 11. API service: không để một iterator sống sau close
+## 11. Service API: Never Leave an Iterator Alive After Close
 
-Một API phục vụ UI hoặc service có thể trả kết quả bất biến:
+An API serving a UI or service can return an immutable result:
 
 ```text
 listTxtNames(Path dir) -> List<String> immutable
 
-- Chỉ lấy file .txt trực tiếp trong directory.
-- Đọc và đóng DirectoryStream hoàn toàn trong method.
-- Có thể propagate IOException khi mở/duyệt/đóng.
-- Sắp xếp kết quả để thống nhất thứ tự.
-- Không trả iterator/stream còn phụ thuộc filesystem handle.
+- Only fetch direct .txt files in the directory.
+- Read and close DirectoryStream completely inside the method.
+- May propagate IOException on open/iterate/close.
+- Sort results for consistent ordering.
+- Do not return an iterator/stream still tied to a filesystem handle.
 ```
 
-### 11.1. Ví dụ runnable: một service liệt kê tệp
+### 11.1. Runnable Example: A File-Listing Service
 
-Tạo `SafeDirectoryListingDemo.java`:
+Create `SafeDirectoryListingDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -968,113 +968,113 @@ count=2
 immutable-result=true
 ```
 
-TWR đóng directory stream trước khi trả `List.copyOf(result)`. Caller có một collection bất biến theo interface, không giữ resource của traversal. Nếu iterator xảy ra I/O error, method ném `IOException` thay vì trả danh sách còn thiếu.
+TWR closes the directory stream before returning `List.copyOf(result)`. The caller receives an immutable collection by interface and holds no traversal resources. If the iterator encounters an I/O error, the method throws `IOException` instead of returning an incomplete list.
 
-**Giới hạn quan trọng:** `Files.isRegularFile` có thể trả false nếu không đọc được attributes. Nếu yêu cầu backup/audit tuyệt đối không bỏ sót file, hãy dùng `Files.readAttributes` và xử lý lỗi cụ thể. Nếu có symbolic link, `isRegularFile` mặc định có thể follow link; policy bảo mật cần được xác định riêng.
+**Important limitation:** `Files.isRegularFile` may return `false` if attributes cannot be read. If backup or audit requires strictly not missing any file, use `Files.readAttributes` and handle specific errors. If symbolic links are present, `isRegularFile` may follow links by default; security policy must be defined separately.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Way |
 | --- | --- | --- |
-| Mở DirectoryStream không close | Rò rỉ directory handle | Dùng TWR |
-| Chỉ close khi vòng lặp kết thúc tự nhiên | `break`/exception để lại resource | TWR tự close mọi exit path |
-| Chỉ catch `IOException` quanh for-each | Bỏ sót DIEx unchecked | Catch `DirectoryIteratorException` riêng |
-| Bắt DIEx rồi trả `List.of()` | Đánh đồng lỗi quét với directory rỗng | Propagate/đánh dấu partial failure |
-| Bắt `ConcurrentModificationException` chung | Dễ hiểu nhầm lỗi chỉ do concurrency | Bắt chính xác DIEx, xem cause |
-| Gọi `iterator()` nhiều lần | `IllegalStateException` | Một iterator hoặc mở stream khác |
-| Trả iterator trong TWR | Caller nhận iterator đã đóng | Trả snapshot hoặc chuyển ownership |
-| Kỳ vọng iterator đã đóng luôn hết buffer | Read-ahead có thể còn entry | Không tiếp tục dùng sau close |
-| Dựa vào thứ tự directory | Kết quả không ổn định | Sort khi cần |
-| Dùng `DirectoryStream` để recursive traversal | Chỉ một cấp | `Files.walk`/`walkFileTree` |
-| Dùng `Files.list` không TWR | Java Stream vẫn giữ directory handle | TWR trên Stream<Path> |
-| Bắt DIEx cho `Files.walk` | Pipeline thường bọc trong UncheckedIOException | Catch `UncheckedIOException` |
-| Nghĩ terminal `toList` auto-close IO stream | Không bảo đảm release đúng scope | TWR |
-| Bỏ qua `postVisitDirectory(exc)` | Không báo traversal chưa hoàn chỉnh | Rethrow/ghi partial |
-| Dùng `Files.isRegularFile` làm phép audit không lỗi | Có thể trả false khi inaccessible | `readAttributes` và xử lý IOException |
-| Log mỗi `getCause().getMessage()` | Mất stacktrace/suppressed | Giữ exception chain khi cần |
-| Unit test bằng chmod hoặc race timing | Không ổn định giữa OS | Injection bằng filter/fake stream |
-| Không kiểm tra symlink/TOCTOU | Đọc/xóa ngoài root | Chính sách filesystem/permission rõ |
-| Duyệt triệu file rồi `sorted().toList()` | Bộ nhớ tăng theo số entry | Streaming bounded hoặc thiết kế khác |
+| Opening `DirectoryStream` without closing | Directory handle leak | Use TWR |
+| Closing only when loop finishes normally | `break`/exceptions leave resources open | TWR auto-closes on every exit path |
+| Catching only `IOException` around `for-each` | Misses unchecked DIEx | Catch `DirectoryIteratorException` separately |
+| Catching DIEx and returning `List.of()` | Equates scan failure with empty directory | Propagate/mark partial failure |
+| Catching generic `ConcurrentModificationException` | Easy to misdiagnose error as concurrency-only | Catch exact DIEx and inspect `getCause()` |
+| Calling `iterator()` multiple times | `IllegalStateException` | Single iterator or open another stream |
+| Returning iterator inside TWR | Caller gets an already-closed iterator | Return snapshot or transfer ownership |
+| Expecting closed iterator's buffer to be empty immediately | Read-ahead may still hold entries | Stop using after close |
+| Relying on directory order | Unstable results | Sort when needed |
+| Using `DirectoryStream` for recursive traversal | Single level only | `Files.walk`/`walkFileTree` |
+| Using `Files.list` without TWR | Java `Stream` still holds directory handle | TWR on `Stream<Path>` |
+| Catching DIEx for `Files.walk` | Pipeline usually wraps in `UncheckedIOException` | Catch `UncheckedIOException` |
+| Thinking terminal `toList` auto-closes I/O stream | Does not guarantee release at scope exit | TWR |
+| Ignoring `postVisitDirectory(exc)` | Fails to report incomplete traversal | Rethrow/record partial |
+| Using `Files.isRegularFile` as a zero-error audit | May return `false` when inaccessible | `readAttributes` and handle `IOException` |
+| Logging only `getCause().getMessage()` | Loses stack trace/suppressed errors | Preserve exception chain when needed |
+| Unit testing via `chmod` or race timing | Unstable across OSes | Inject faults via filter/fake stream |
+| Not checking symlinks/TOCTOU | Reading/deleting outside root | Explicit filesystem/permission policy |
+| Walking millions of files then calling `sorted().toList()` | Memory grows with entry count | Bounded streaming or different design |
 
-## 13. Bảo mật, resource limits và tính nhất quán
+## 13. Security, Resource Limits, and Consistency
 
-Đóng DirectoryStream đúng là điều kiện cần, **không phải sandbox hoặc authorization**. Khi duyệt thư mục do người dùng chọn:
+Closing `DirectoryStream` properly is a necessary condition, **not a sandbox or authorization**. When traversing a user-selected directory:
 
-- **Root tin cậy:** kiểm soát thư mục nào process được phép truy cập; không cho tên có `..`/absolute path tùy ý thoát khỏi scope.
-- **Symlink và junction:** entry có thể trỏ ra ngoài root; `Files.isRegularFile` mặc định có thể follow symbolic links. Nếu policy yêu cầu không follow, dùng API với `LinkOption.NOFOLLOW_LINKS` và kiểm soát thao tác thực tế.
-- **TOCTOU:** file có thể bị sửa/xóa/thay thành link giữa lúc list và lúc mở. Nếu cần hạn chế race, xem `SecureDirectoryStream` khi provider hỗ trợ, cùng policy dùng directory handle và quyền OS.
-- **Weak consistency:** DirectoryStream không đóng băng directory. Retry có thể lặp lại entry cũ hoặc thấy entry mới. Định nghĩa idempotency nếu mỗi entry gây side effects.
-- **Quota:** giới hạn độ sâu, số file, tổng byte và thời gian khi scan dữ liệu không đáng tin. `DirectoryStream` giúp duyệt lazy nhưng không giới hạn tổng công việc.
-- **Partial result:** không trả `SUCCESS` nếu I/O error đã ngăn quét hết directory. Nếu chấp nhận partial, ghi rõ danh sách đã xử lý và lỗi.
-- **Không giả định close sẽ ngắt ngay thread khác:** JavaDoc không yêu cầu DirectoryStream hỗ trợ asynchronous close; một thread đang block ở iterator có thể khiến close từ thread khác chờ.
-- **Logging:** path/tên file có thể là dữ liệu nhạy cảm. Ghi nhận exception có kiểm soát, không lộ đường dẫn riêng tư trong response công khai.
-- **Recursive resource usage:** không mở hàng trăm directory stream lồng nhau mà không có giới hạn và cleanup. Với cây lớn, `Files.walkFileTree` thường rõ hơn.
+- **Trusted root:** control which directories the process is allowed to access; do not let names with `..` or arbitrary absolute paths escape scope.
+- **Symlinks and junctions:** an entry may point outside the root; `Files.isRegularFile` may follow symbolic links by default. If policy requires not following them, use APIs with `LinkOption.NOFOLLOW_LINKS` and govern actual operations.
+- **TOCTOU:** a file can be modified, deleted, or replaced with a link between listing and opening. To mitigate races where supported by the provider, consider `SecureDirectoryStream` along with directory-handle policies and OS permissions.
+- **Weak consistency:** `DirectoryStream` does not freeze the directory. Retries may repeat old entries or see new ones. Define idempotency if each entry triggers side effects.
+- **Quotas:** bound depth, file count, total bytes, and duration when scanning untrusted data. `DirectoryStream` enables lazy iteration but does not bound total work.
+- **Partial results:** never return `SUCCESS` if an I/O error prevented scanning the whole directory. If partial results are acceptable, explicitly record the processed list and errors.
+- **Do not assume `close` immediately interrupts another thread:** the Javadoc does not require `DirectoryStream` to support asynchronous close; one thread blocking in the iterator may cause `close` from another thread to wait.
+- **Logging:** paths and filenames can be sensitive data. Log exceptions with control and avoid exposing private server paths in public responses.
+- **Recursive resource usage:** do not open hundreds of nested directory streams simultaneously without limits and cleanup. For large trees, `Files.walkFileTree` is usually clearer.
 
-### 13.1. Khi dùng Stream, sorted có chi phí
+### 13.1. When Using Stream, `sorted` Has a Cost
 
-`Files.list` và `Files.walk` lazy, nhưng pipeline `sorted().toList()` có thể cần giữ nhiều entry trong bộ nhớ. Nếu mục tiêu chỉ là xử lý lần lượt một tập file lớn, cân nhắc `forEach` trong TWR hoặc visitor, với cách thu thập errors phù hợp. **Streaming và đóng đúng** không tự giúp throughput vô hạn: I/O bandwidth, giới hạn handle, filesystem latency và CPU còn tác động.
+`Files.list` and `Files.walk` are lazy, but a `sorted().toList()` pipeline may need to hold many entries in memory. If the goal is simply processing a large set of files sequentially, consider `forEach` inside TWR or a visitor, with appropriate error collection. **Proper streaming and closing** do not automatically grant unlimited throughput: I/O bandwidth, handle limits, filesystem latency, and CPU still apply.
 
-## 14. Checklist code review
+## 14. Code Review Checklist
 
-1. `Files.newDirectoryStream` có được đặt trong TWR không?
-2. Có thể `break`, `return` hoặc ném exception giữa loop không? TWR vẫn bảo vệ chứ?
-3. Lỗi **khi mở** và lỗi **trong iterator** được phân biệt chưa?
-4. Có bắt `DirectoryIteratorException`, đọc `getCause()` và không che I/O error không?
-5. Có hiểu `DirectoryIteratorException` extends `ConcurrentModificationException` nhưng là lỗi I/O không?
-6. Filter có dùng `Files.size`/`readAttributes` và có thể ném IOException không?
-7. Có nhầm IOException của operation trên entry với lỗi iterator không?
-8. Có log/giữ suppressed close exception khi cần không?
-9. Có gọi `iterator()` lần hai hoặc sử dụng iterator sau khi close không?
-10. Có trả một lazy iterator từ method đã đóng stream không?
-11. Đã xử lý thứ tự không bảo đảm, weak consistency và directory thay đổi chưa?
-12. `Files.list`/`Files.walk` có TWR và xử lý `UncheckedIOException` không?
-13. `Files.walkFileTree` có policy cho `visitFileFailed` và `postVisitDirectory(exc)` không?
-14. Khi có lỗi giữa chừng, kết quả được đánh dấu `FAILED/PARTIAL` thay vì success chưa?
-15. Có giới hạn số entry, memory, depth và operations không?
-16. Có xem symlink, root boundary, permissions và TOCTOU chưa?
-17. Unit tests có inject lỗi xác định thay vì phụ thuộc chmod/OS timing chưa?
-18. Có giữ ranh giới đúng Java 17+ và dùng API hiện hành chứ không dựa vào chi tiết provider không?
-19. Nếu service trả result sau TWR, result có hoàn chỉnh và không giữ resource không?
-20. Có đảm bảo stream đóng trước khi dọn thư mục tạm trên Windows không?
+1. Is `Files.newDirectoryStream` placed inside TWR?
+2. Can `break`, `return`, or an exception exit the loop mid-way? Does TWR still protect it?
+3. Are **open-time errors** and **iterator errors** clearly distinguished?
+4. Is `DirectoryIteratorException` caught, `getCause()` read, and the I/O error not hidden?
+5. Is it understood that `DirectoryIteratorException` extends `ConcurrentModificationException` yet represents an I/O error?
+6. Does the filter call `Files.size`/`readAttributes`, and can it throw `IOException`?
+7. Are `IOException`s from per-entry operations kept distinct from iterator errors?
+8. Are suppressed close exceptions logged or preserved when needed?
+9. Is `iterator()` ever called a second time or used after close?
+10. Is a lazy iterator ever returned from a method that already closed the stream?
+11. Are unguaranteed order, weak consistency, and directory mutations accounted for?
+12. Do `Files.list`/`Files.walk` use TWR and handle `UncheckedIOException`?
+13. Does `Files.walkFileTree` have policies for `visitFileFailed` and `postVisitDirectory(exc)`?
+14. When a mid-traversal error occurs, is the result marked `FAILED`/`PARTIAL` instead of success?
+15. Are entry counts, memory, depth, and operations bounded?
+16. Have symlinks, root boundaries, permissions, and TOCTOU been reviewed?
+17. Do unit tests use deterministic fault injection instead of relying on `chmod`/OS timing?
+18. Does the code stay properly within Java 17+ current APIs without relying on provider-specific quirks?
+19. If a service returns a result after TWR, is the result complete and free of held resources?
+20. Is the stream guaranteed to close before cleaning up temporary directories on Windows?
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Lifecycle.** Chạy `DirectoryStreamLifecycleDemo`. Bỏ TWR có thể dẫn đến rủi ro gì? Vì sao gọi iterator lần hai không giống lặp lại một `List`?
+**Exercise 1 — Lifecycle.** Run `DirectoryStreamLifecycleDemo`. What risks arise if TWR is removed? Why is calling `iterator()` a second time not like iterating over a `List` again?
 
-**Bài 2 — Lỗi mở.** Chạy `DirectoryOpenFailureDemo`. Thử trỏ tới đường dẫn chưa tồn tại; so sánh subtype IOException trả về trên filesystem của bạn.
+**Exercise 2 — Open failure.** Run `DirectoryOpenFailureDemo`. Try pointing to a nonexistent path; compare the `IOException` subtype returned on your filesystem.
 
-**Bài 3 — Filter IOException.** Chạy `DirectoryFilterFailureDemo`. Chỉnh filter chỉ ném IOException khi gặp file tên `trigger.txt`. Giải thích vì sao không nên dự đoán thứ tự hay số file đã được xử lý trước lỗi.
+**Exercise 3 — Filter IOException.** Run `DirectoryFilterFailureDemo`. Modify the filter to throw `IOException` only when encountering a file named `trigger.txt`. Explain why you should not predict the order or how many files were processed before the error.
 
-**Bài 4 — Suppression.** Chạy `SuppressedDirectoryFailureDemo`. Thay fake stream để body không lỗi mà close ném IOException; quan sát lỗi primary. Thử dùng TWR với hai resources và giải thích thứ tự đóng ngược khai báo.
+**Exercise 4 — Suppression.** Run `SuppressedDirectoryFailureDemo`. Change the fake stream so the body succeeds while `close` throws `IOException`; observe the primary error. Try TWR with two resources and explain why they close in reverse declaration order.
 
-**Bài 5 — Stream traversal.** Chạy `FilesStreamTraversalDemo`; thêm thư mục con thứ hai. Viết code tìm file đầu tiên bằng `findFirst()` và vẫn đóng resource đúng TWR.
+**Exercise 5 — Stream traversal.** Run `FilesStreamTraversalDemo`; add a second subdirectory. Write code to find the first file using `findFirst()` while still closing the resource properly with TWR.
 
-**Bài 6 — Visitor.** Chạy `FileTreeVisitorDemo`, thêm nhánh `visitFileFailed` ghi nhận lỗi rồi `CONTINUE`; so sánh khi nào partial result hợp lệ với khi nào cần abort.
+**Exercise 6 — Visitor.** Run `FileTreeVisitorDemo`, adding a `visitFileFailed` branch that records errors and returns `CONTINUE`; compare when a partial result is valid versus when aborting is necessary.
 
-**Bài 7 — Immutable result.** Chạy `SafeDirectoryListingDemo`, đổi danh sách result thành dữ liệu lớn và phân tích bộ nhớ. Vì sao không thể trả một iterator sau khi đóng DirectoryStream?
+**Exercise 7 — Immutable result.** Run `SafeDirectoryListingDemo`, scale the result list to large data, and analyze memory usage. Why can't you return an iterator after closing a `DirectoryStream`?
 
-**Bài 8 — Failure policy.** Thiết kế backup cho 10.000 file. Nếu iteration thất bại ở file thứ 7.000, định nghĩa status, idempotent retry và cách xử lý side effects đã xảy ra.
+**Exercise 8 — Failure policy.** Design a backup for 10,000 files. If iteration fails at file 7,000, define the status, idempotent retry, and how to handle side effects that already occurred.
 
-**Bài 9 — Security.** Cho một entry là symlink ra ngoài root. Vì sao đúng `try-with-resources` không ngăn đọc file sai vùng? Đề xuất chính sách kiểm soát symlink/TOCTOU.
+**Exercise 9 — Security.** Given an entry that is a symlink pointing outside the root, why doesn't proper `try-with-resources` prevent reading an out-of-bounds file? Propose a policy for controlling symlinks and TOCTOU.
 
-## 16. Ghi nhớ cuối bài
+## 16. End-of-Lesson Takeaways
 
-- **`DirectoryStream` cần close** bằng TWR, kể cả khi dừng lặp sớm hoặc có exception.
-- **`Files.newDirectoryStream` lỗi khi mở** thường ném checked `IOException`.
-- **Lỗi I/O khi iterator đọc entry** ném unchecked `DirectoryIteratorException`; đọc `getCause()` để lấy checked `IOException` gốc.
-- **Filter.accept` có thể ném IOException**, và iterator sẽ bọc lỗi đó thành `DirectoryIteratorException` theo contract.
-- **Một DirectoryStream chỉ có một iterator**, không có thứ tự entry bảo đảm và không phải snapshot directory.
-- **TWR xử lý suppressed exceptions** khi iteration và close cùng lỗi. Đừng bỏ cause chain khi cần chẩn đoán.
-- **`Files.list/walk/find` trả Stream<Path> cần close**, nhưng lỗi I/O trong pipeline thường là `UncheckedIOException`.
-- **`Files.walkFileTree` quản lý traversal và callback checked errors**, phù hợp khi cần visitor policy trên cây.
-- **Đóng tài nguyên không thay thế bảo mật/path validation**, nhất là symlink, TOCTOU, weak consistency và dữ liệu chưa duyệt hết.
-- Các kiến thức trên **vẫn áp dụng với Java 17+**, không phải workaround lỗi thời.
+- **`DirectoryStream` must be closed** with TWR, even on early loop exit or exceptions.
+- **`Files.newDirectoryStream` failures on open** typically throw checked `IOException`.
+- **I/O errors while the iterator reads entries** throw unchecked `DirectoryIteratorException`; read `getCause()` to obtain the underlying checked `IOException`.
+- **`Filter.accept` may throw `IOException`**, and the iterator wraps that error into `DirectoryIteratorException` per contract.
+- **A `DirectoryStream` has only one iterator**, no guaranteed entry order, and is not a directory snapshot.
+- **TWR handles suppressed exceptions** when both iteration and `close` fail. Do not discard the cause chain when diagnostics are needed.
+- **`Files.list/walk/find` return a `Stream<Path>` that must be closed**, though I/O errors in the pipeline typically arrive as `UncheckedIOException`.
+- **`Files.walkFileTree` manages traversal and checked error callbacks**, fitting cases needing tree-level visitor policies.
+- **Closing resources does not replace security/path validation**, especially regarding symlinks, TOCTOU, weak consistency, and incomplete scans.
+- All of the above knowledge **still applies in Java 17+** and is not an outdated workaround.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [DirectoryStream — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/DirectoryStream.html): vòng đời, single iterator, read-ahead và DirectoryIteratorException.
-- [DirectoryIteratorException — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/DirectoryIteratorException.html): unchecked wrapper và IOException cause.
-- [DirectoryStream.Filter — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/DirectoryStream.Filter.html): filter được phép ném IOException.
-- [Files — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): newDirectoryStream, list, walk, find, walkFileTree.
-- [Stream — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html): resource closure và stream lifecycle.
-- [JLS `14.20.3 — Try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): primary và suppressed exceptions.
+- [DirectoryStream — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/DirectoryStream.html): lifecycle, single iterator, read-ahead, and `DirectoryIteratorException`.
+- [DirectoryIteratorException — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/DirectoryIteratorException.html): unchecked wrapper and `IOException` cause.
+- [DirectoryStream.Filter — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/DirectoryStream.Filter.html): filter allowed to throw `IOException`.
+- [Files — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): `newDirectoryStream`, `list`, `walk`, `find`, `walkFileTree`.
+- [Stream — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html): resource closure and stream lifecycle.
+- [JLS `14.20.3 — Try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): primary and suppressed exceptions.

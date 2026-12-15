@@ -1,77 +1,77 @@
-# Initializer tạo trạng thái riêng cho mỗi phép tính
+# Initializer Creates Private State for Each Computation
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `initializer()` trong một custom `Gatherer`.
-- Phân biệt thời điểm tạo gatherer với thời điểm tạo state khi pipeline được thực thi.
-- Viết `Supplier` trả về state mới cho từng lần đánh giá pipeline.
-- Hiểu vì sao parallel gatherer có thể cần nhiều state và một combiner.
-- Tránh chia sẻ state mutable giữa các lần chạy hoặc giữa các luồng.
+- Explain the role of `initializer()` in a custom `Gatherer`.
+- Distinguish between when a gatherer is created and when state is created during pipeline execution.
+- Write a `Supplier` that returns fresh state for each pipeline evaluation.
+- Understand why a parallel gatherer may need multiple states and a combiner.
+- Avoid sharing mutable state across runs or across threads.
 
-## Trạng thái của Gatherer API
+## Status of the Gatherer API
 
-Stream Gatherers được giới thiệu dưới dạng preview trong JDK 22 qua JEP 461 và tiếp tục preview trong JDK 23 qua JEP 473. JEP 485 hoàn tất API trong JDK 24. Từ JDK 24, `Gatherer`, `Gatherer.of(...)`, `Gatherer.ofSequential(...)` và `Stream.gather(...)` là API ổn định; mã dùng các API này không cần `--enable-preview`.
+Stream Gatherers were introduced as a preview feature in JDK 22 via JEP 461 and continued in preview in JDK 23 via JEP 473. JEP 485 finalized the API in JDK 24. Since JDK 24, `Gatherer`, `Gatherer.of(...)`, `Gatherer.ofSequential(...)`, and `Stream.gather(...)` are stable APIs; code using these APIs does not require `--enable-preview`.
 
-Bài học tập trung vào `initializer()` trong custom gatherer. Đây là phần quan trọng khi phép biến đổi cần nhớ dữ liệu đã xử lý, chẳng hạn tổng tích lũy, số lượng phần tử, phần tử lớn nhất hoặc một buffer tạm. Nội dung áp dụng cho các JDK hiện hành có Stream Gatherers stable; ví dụ dùng hợp đồng API Java SE 27.
+This lesson focuses on `initializer()` in a custom gatherer. It is essential when a transformation needs to remember processed data, such as a running total, element count, maximum element, or temporary buffer. The content applies to current JDKs with stable Stream Gatherers; examples follow the Java SE 27 API contract.
 
-## `Gatherer<T, A, R>` và state `A`
+## `Gatherer<T, A, R>` and State `A`
 
-Một gatherer biến đổi stream đầu vào thành stream đầu ra. Ba tham số kiểu mô tả:
+A gatherer transforms an input stream into an output stream. The three type parameters describe:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `T` | Kiểu phần tử đầu vào. |
-| `A` | Kiểu state trung gian mà gatherer dùng để ghi nhớ tiến trình xử lý. State này có thể mutable và thường được ẩn khỏi mã gọi. |
-| `R` | Kiểu phần tử đầu ra. |
+| `T` | Input element type. |
+| `A` | Intermediate state type used by the gatherer to track processing progress. This state can be mutable and is usually hidden from calling code. |
+| `R` | Output element type. |
 
-Ví dụ `Gatherer<Integer, AverageState, Double>` nhận các số nguyên, giữ tổng và số lượng trong `AverageState`, rồi phát ra giá trị trung bình kiểu `Double`.
+For example, `Gatherer<Integer, AverageState, Double>` accepts integers, stores the sum and count in `AverageState`, and emits the average as a `Double`.
 
-Một gatherer có thể được mô tả bằng bốn hàm phối hợp với nhau:
+A gatherer can be described by four cooperating functions:
 
-| Thành phần | Kiểu hàm | Vai trò |
+| Component | Function type | Role |
 |---|---|---|
-| `initializer()` | `Supplier<A>` | Tạo state mới cho một lần xử lý hoặc một partition. |
-| `integrator()` | `Integrator<A, T, R>` | Nhận state và một phần tử, cập nhật state, có thể phát kết quả xuống downstream. |
-| `combiner()` | `BinaryOperator<A>` | Gộp hai state khi gatherer hỗ trợ xử lý song song. |
-| `finisher()` | `BiConsumer<A, Downstream<? super R>>` | Thực hiện bước cuối và có thể phát kết quả còn lại sau khi hết đầu vào. |
+| `initializer()` | `Supplier<A>` | Creates a new state for a single evaluation or a single partition. |
+| `integrator()` | `Integrator<A, T, R>` | Receives the state and an element, updates the state, and may push results downstream. |
+| `combiner()` | `BinaryOperator<A>` | Merges two states when the gatherer supports parallel processing. |
+| `finisher()` | `BiConsumer<A, Downstream<? super R>>` | Performs the final step and may emit remaining results after inputs are exhausted. |
 
-Trong bài này, `initializer()` là trọng tâm: nó trả về một `Supplier<A>`, nghĩa là một hàm có thể được gọi để lấy state. Khi state mutable, supplier phải tạo một đối tượng mới cho mỗi lần được gọi, ví dụ `AverageState::new` hoặc `() -> new ArrayList<>()`.
+In this lesson, `initializer()` is the focus: it returns a `Supplier<A>`, meaning a function that can be invoked to obtain state. When state is mutable, the supplier must create a new object on each invocation, such as `AverageState::new` or `() -> new ArrayList<>()`.
 
-Integrator nhận ba đối số: state hiện tại, phần tử đầu vào và `Downstream`. Nó có thể cập nhật state rồi gọi `downstream.push(...)` để phát kết quả. Giá trị trả về `true` nghĩa là có thể tiếp tục nhận phần tử; `false` yêu cầu gatherer dừng nhận thêm đầu vào.
+The integrator receives three arguments: the current state, the input element, and `Downstream`. It can update the state and call `downstream.push(...)` to emit results. Returning `true` means it can continue receiving elements; `false` requests that the gatherer stop receiving further input.
 
-## Khi nào initializer được gọi?
+## When Is the Initializer Called?
 
-Tạo một gatherer và gắn nó vào stream chưa đồng nghĩa state đã được tạo. `gather(...)` là intermediate operation, nên pipeline được đánh giá khi có terminal operation như `toList()`, `forEach(...)` hoặc `count()`.
+Creating a gatherer and attaching it to a stream does not mean the state has already been created. `gather(...)` is an intermediate operation, so the pipeline is evaluated when a terminal operation such as `toList()`, `forEach(...)`, or `count()` runs.
 
-Với xử lý tuần tự, vòng đời khái niệm của một lần đánh giá là:
+For sequential processing, the conceptual lifecycle of one evaluation is:
 
-1. Terminal operation bắt đầu đánh giá pipeline.
-2. Stream implementation gọi `initializer().get()` để lấy state ban đầu.
-3. Với từng phần tử đầu vào, `integrator()` nhận state hiện tại và cập nhật nó.
-4. Khi hết đầu vào, `finisher()` được gọi nếu gatherer có bước kết thúc.
-5. Với initializer tạo state mới đúng cách, state của lần đánh giá đó không bị tái sử dụng cho lần đánh giá độc lập tiếp theo.
+1. The terminal operation begins evaluating the pipeline.
+2. The Stream implementation calls `initializer().get()` to obtain the initial state.
+3. For each input element, `integrator()` receives the current state and updates it.
+4. When inputs are exhausted, `finisher()` is called if the gatherer has a finishing step.
+5. With an initializer that creates fresh state properly, the state from that evaluation is never reused for the next independent evaluation.
 
-Với gatherer song song, các state của partition được gộp sau khi integrator đã xử lý xong phần tương ứng. Một state đã được chuyển cho combiner hoặc finisher sẽ không được chuyển lại cho integrator.
+For parallel gatherers, partition states are merged after the integrator has finished processing each corresponding part. A state that has been passed to the combiner or finisher will not be passed back to the integrator.
 
 ```mermaid
 flowchart TD
-    A[Tạo Gatherer] --> B[Gắn Gatherer vào pipeline]
-    B --> C[Terminal operation bắt đầu]
-    C --> D[initializer.get tạo state mới]
-    D --> E[Integrator cập nhật state theo từng phần tử]
-    E --> F{Còn phần tử?}
-    F -->|Có| E
-    F -->|Không| G[Finisher xử lý phần cuối]
-    G --> H[Kết thúc lần đánh giá]
+    A[Create Gatherer] --> B[Attach Gatherer to pipeline]
+    B --> C[Terminal operation starts]
+    C --> D[initializer.get creates fresh state]
+    D --> E[Integrator updates state per element]
+    E --> F{More elements?}
+    F -->|Yes| E
+    F -->|No| G[Finisher handles final part]
+    G --> H[Evaluation ends]
 ```
 
-Điểm cần nhớ: state được tạo khi pipeline chạy, không phải khi phương thức tạo gatherer được gọi. Vì vậy, có thể tái sử dụng cùng một đối tượng `Gatherer` cho nhiều stream độc lập mà mỗi lần đánh giá vẫn có state riêng.
+Key takeaway: state is created when the pipeline executes, not when the gatherer factory method is called. Therefore, you can reuse the same `Gatherer` instance across multiple independent streams, and each evaluation will still have its own state.
 
-## Ví dụ: tính trung bình bằng state riêng cho từng lần chạy
+## Example: Computing an Average with Per-Run State
 
-Ta xây dựng gatherer nhận `Integer`, cộng dồn tổng và số lượng, rồi phát ra trung bình khi kết thúc. State được tạo trong initializer:
+Let's build a gatherer that accepts `Integer`, accumulates the sum and count, and emits the average at the end. State is created in the initializer:
 
 ```java
 import java.util.stream.Gatherer;
@@ -116,60 +116,60 @@ public class AverageGathererDemo {
 }
 ```
 
-`AverageState::new` là initializer. Mỗi lần framework cần state, supplier gọi constructor để tạo một `AverageState` mới. Lần đánh giá thứ nhất có tổng `60` và số lượng `3`; lần thứ hai bắt đầu với state mới, có tổng `6` và số lượng `2`. Nếu state bị dùng chung, kết quả lần thứ hai sẽ bị ảnh hưởng bởi các phần tử của lần thứ nhất.
+`AverageState::new` is the initializer. Each time the framework needs state, the supplier invokes the constructor to create a new `AverageState`. The first evaluation has sum `60` and count `3`; the second starts with fresh state, having sum `6` and count `2`. If state were shared, the second result would be affected by the elements from the first run.
 
-Ở ví dụ này:
+In this example:
 
-- `AverageState` là kiểu state `A`.
-- `AverageState::new` là initializer `Supplier<A>`.
-- Lambda thứ hai là integrator: cập nhật `sum`, `count` và trả về `true` để tiếp tục nhận đầu vào.
-- Lambda thứ ba là finisher: phát một kết quả khi stream kết thúc và có ít nhất một phần tử.
-- `ofSequential(...)` tạo gatherer tuần tự, phù hợp vì ta chưa cung cấp combiner để gộp state.
+- `AverageState` is the state type `A`.
+- `AverageState::new` is the initializer `Supplier<A>`.
+- The second lambda is the integrator: updates `sum`, `count`, and returns `true` to continue receiving inputs.
+- The third lambda is the finisher: emits one result when the stream ends and there is at least one element.
+- `ofSequential(...)` creates a sequential gatherer, which is appropriate because we have not provided a combiner to merge states.
 
-Với stream rỗng, `count` vẫn bằng 0 nên finisher không phát kết quả; danh sách kết quả là `[]`. Trong ứng dụng thực tế, hãy chọn kiểu tổng và kiểm soát overflow theo miền dữ liệu. Ví dụ dùng `long` để minh họa, nhưng tổng của một tập dữ liệu rất lớn vẫn có thể vượt miền `long`.
+For an empty stream, `count` remains 0 so the finisher emits no result; the resulting list is `[]`. In real applications, choose the sum type and guard against overflow based on the data domain. The example uses `long` for illustration, though the sum of a very large dataset could still exceed `long` range.
 
-## Vì sao không tạo state bên ngoài initializer?
+## Why Not Create State Outside the Initializer?
 
-Một lỗi phổ biến là tạo một state mutable khi xây dựng gatherer rồi để mọi lần chạy cùng sử dụng state đó:
+A common mistake is creating a mutable state when constructing the gatherer and letting every run share that same state:
 
 ```java
 import java.util.function.Supplier;
 
-// Không nên: mọi lần đánh giá đều nhận cùng một đối tượng.
+// Avoid: every evaluation receives the same object.
 AverageState shared = new AverageState();
 Supplier<AverageState> unsafeInitializer = () -> shared;
 
-// Nên: mỗi lần gọi tạo một state mới.
+// Prefer: each invocation creates a new state.
 Supplier<AverageState> safeInitializer = AverageState::new;
 ```
 
-Supplier `unsafeInitializer` không thực sự khởi tạo state mới; nó chỉ trả về cùng tham chiếu `shared`. Nếu gatherer được dùng lại, dữ liệu của lần chạy trước còn nằm trong state. Nếu gatherer được chạy song song, nhiều partition có thể cùng truy cập một đối tượng mutable, dẫn đến race condition và kết quả sai. `safeInitializer` gọi constructor mỗi lần và trả về state độc lập.
+The `unsafeInitializer` supplier does not actually initialize fresh state; it merely returns the same `shared` reference. If the gatherer is reused, data from the previous run remains in the state. If the gatherer runs in parallel, multiple partitions could access the same mutable object simultaneously, leading to race conditions and wrong results. `safeInitializer` invokes the constructor every time and returns independent state.
 
-Không cần `synchronized` hoặc `ThreadLocal` để thay thế cho initializer đúng cách. State được truyền rõ ràng vào integrator và do Stream implementation quản lý theo vòng đời gatherer.
+You do not need `synchronized` or `ThreadLocal` as a substitute for a proper initializer. State is explicitly passed to the integrator and managed by the Stream implementation according to the gatherer lifecycle.
 
-## Initializer khi chạy song song
+## Initializer in Parallel Execution
 
-Initializer không nhất thiết chỉ được gọi một lần cho toàn bộ một phép tính. Khi gatherer có combiner và stream được xử lý song song, thư viện có thể chia dữ liệu thành các partition. Mỗi partition được xử lý với state riêng, sau đó các state trung gian được gộp lại bằng combiner.
+The initializer is not necessarily called only once for an entire computation. When a gatherer has a combiner and the stream is processed in parallel, the library may split data into partitions. Each partition is processed with its own state, and intermediate states are later merged using the combiner.
 
 ```mermaid
 flowchart TD
-    A[Stream song song] --> B[Partition A]
+    A[Parallel Stream] --> B[Partition A]
     A --> C[Partition B]
-    B --> D[Initializer tạo state A]
-    C --> E[Initializer tạo state B]
-    D --> F[Integrator xử lý partition A]
-    E --> G[Integrator xử lý partition B]
-    F --> H[Combiner gộp hai state]
+    B --> D[Initializer creates state A]
+    C --> E[Initializer creates state B]
+    D --> F[Integrator processes partition A]
+    E --> G[Integrator processes partition B]
+    F --> H[Combiner merges two states]
     G --> H
     H --> I[Finisher]
     I --> J[Downstream]
 ```
 
-Số partition và số lần initializer được gọi do cách thư viện chia nguồn dữ liệu quyết định. Không viết logic phụ thuộc vào số lần gọi cụ thể, thứ tự tạo state hoặc thread nào thực hiện initializer. Điều quan trọng là mỗi state mutable phải thuộc riêng một phần xử lý; framework không dùng chung state đó giữa các partition trong lúc integrator của chúng đang chạy.
+The number of partitions and how many times the initializer is called are determined by how the library splits the data source. Do not write logic that depends on a specific invocation count, state creation order, or which thread executes the initializer. What matters is that each mutable state belongs strictly to one processing unit; the framework does not share that state across partitions while their integrators are running.
 
-### Ví dụ parallel gatherer cộng dồn
+### Example: Parallel Accumulating Gatherer
 
-Phép tính tổng có thể gộp kết quả của các partition bằng phép cộng. Ví dụ dưới đây dùng `BigInteger` để tránh giới hạn miền của `long`:
+Summation can merge partition results using addition. The example below uses `BigInteger` to avoid `long` range limits:
 
 ```java
 import java.math.BigInteger;
@@ -209,53 +209,53 @@ public class ParallelTotalGathererDemo {
 }
 ```
 
-`Gatherer.of(...)` nhận đủ bốn thành phần. Mỗi partition có một `SumState` do `SumState::new` tạo. Integrator cộng phần tử vào state của partition đó. Combiner cộng tổng của state bên phải vào state bên trái và trả state kết hợp. Finisher phát tổng cuối xuống downstream.
+`Gatherer.of(...)` accepts all four components. Each partition gets a `SumState` created by `SumState::new`. The integrator adds the element to that partition's state. The combiner adds the right state's total to the left state and returns the combined state. The finisher emits the final total downstream.
 
-Phép gộp phải cho kết quả đúng bất kể cách phân hoạch và thứ tự kết hợp mà framework sử dụng. Với tổng số nguyên lớn, `BigInteger.add` có tính kết hợp nên phù hợp cho ví dụ này. Với phép tính khác, hãy kiểm tra tính kết hợp và khả năng gộp state trước khi cung cấp combiner.
+Merging must produce the correct result regardless of the partitioning scheme and combination order used by the framework. For big integer addition, `BigInteger.add` is associative, making it suitable for this example. For other computations, verify associativity and state mergeability before providing a combiner.
 
-Số state thực tế không cố định; đừng dựa vào việc stream có đúng hai partition như sơ đồ. Ví dụ minh họa luồng dữ liệu, không cam kết số luồng hay số lần initializer được gọi.
+The actual number of states is not fixed; do not assume the stream has exactly two partitions as shown in the diagram. The diagram illustrates data flow, not a guarantee on thread count or initializer invocation count.
 
-## Chọn `ofSequential` hay `of`?
+## Choosing `ofSequential` or `of`?
 
-| Factory | Thành phần cần cung cấp | Khả năng xử lý gatherer |
+| Factory | Components to provide | Gatherer processing capability |
 |---|---|---|
-| `Gatherer.ofSequential(initializer, integrator)` | Initializer và integrator | Gatherer chạy tuần tự; dùng khi state không có cách gộp phù hợp. |
-| `Gatherer.ofSequential(initializer, integrator, finisher)` | Thêm bước kết thúc | Gatherer chạy tuần tự và có thể phát kết quả cuối. |
-| `Gatherer.of(initializer, integrator, combiner, finisher)` | Cả bốn hàm | Có thể xử lý song song; combiner phải gộp state đúng. |
+| `Gatherer.ofSequential(initializer, integrator)` | Initializer and integrator | Gatherer runs sequentially; use when state has no suitable way to merge. |
+| `Gatherer.ofSequential(initializer, integrator, finisher)` | Adds finishing step | Gatherer runs sequentially and can emit a final result. |
+| `Gatherer.of(initializer, integrator, combiner, finisher)` | All four functions | Can process in parallel; combiner must merge states correctly. |
 
-Gatherer có `defaultCombiner()` chỉ được đánh giá tuần tự. Gọi `.parallel()` trên stream không tự biến gatherer tuần tự thành gatherer song song. Các stage khác trong pipeline vẫn có thể được framework tối ưu theo quy tắc của Stream API, nhưng phần gatherer dùng default combiner không được chia state để chạy song song.
+A gatherer with `defaultCombiner()` is evaluated only sequentially. Calling `.parallel()` on the stream does not automatically turn a sequential gatherer into a parallel one. Other stages in the pipeline may still be optimized by the framework according to Stream API rules, but the gatherer stage using the default combiner will not split state for parallel execution.
 
-Nếu gatherer thực sự không cần state, có thể dùng overload `Gatherer.of(integrator)` hoặc `Gatherer.ofSequential(integrator)`. `Gatherer.defaultInitializer()` biểu thị gatherer stateless; thư viện có thể bỏ qua việc gọi initializer mặc định. Không dùng initializer mặc định cho gatherer cần giữ dữ liệu giữa các phần tử.
+If the gatherer genuinely needs no state, you can use the `Gatherer.of(integrator)` or `Gatherer.ofSequential(integrator)` overload. `Gatherer.defaultInitializer()` denotes a stateless gatherer; the library may skip invoking the default initializer. Do not use the default initializer for a gatherer that needs to retain data between elements.
 
-## Nguyên tắc thiết kế state an toàn
+## Guidelines for Designing Safe State
 
-- **Tạo state mới:** initializer phải trả về đối tượng mới cho mỗi lần gọi khi state mutable. Không trả về singleton, biến `static` hoặc cùng một collection dùng chung.
-- **Đưa dữ liệu tích lũy vào state:** tổng, bộ đếm, buffer, cache cục bộ hoặc cờ trạng thái của một phép tính thuộc về `A`, không thuộc về biến mutable nằm ngoài gatherer.
-- **Chỉ capture cấu hình bất biến:** có thể capture kích thước batch, ngưỡng hoặc hàm chuyển đổi nếu chúng không bị thay đổi trong lúc pipeline chạy.
-- **Không giữ tham chiếu state/downstream lâu hơn lời gọi:** không lưu chúng vào field toàn cục, gửi sang thread khác hoặc dùng sau khi integrator/finisher kết thúc.
-- **Gộp đúng khi song song:** combiner phải kết hợp hai kết quả trung gian sao cho tương đương với phép xử lý tuần tự theo yêu cầu của gatherer. Nếu không thể làm điều đó, dùng `ofSequential`.
-- **Không phụ thuộc số lần initializer:** trong parallel pipeline, số lần gọi phụ thuộc partitioning; trong sequential pipeline, có một state cho lần đánh giá đó.
-- **Không tái sử dụng Stream đã tiêu thụ:** có thể tái sử dụng gatherer, nhưng mỗi stream chỉ được vận hành một lần. Tạo stream mới từ nguồn để thực hiện một lần đánh giá khác.
+- **Create fresh state:** the initializer must return a new object on every call when state is mutable. Do not return a singleton, `static` variable, or the same shared collection.
+- **Put accumulated data in state:** totals, counters, buffers, local caches, or status flags of a computation belong in `A`, not in a mutable variable outside the gatherer.
+- **Capture only immutable configuration:** you may capture batch size, thresholds, or transformation functions as long as they are not mutated while the pipeline runs.
+- **Do not retain state/downstream references beyond the call:** do not store them in global fields, pass them to other threads, or use them after the integrator/finisher returns.
+- **Merge properly when parallel:** the combiner must merge two intermediate results so that the result is equivalent to sequential processing as required by the gatherer. If that is not possible, use `ofSequential`.
+- **Do not depend on initializer invocation count:** in a parallel pipeline, invocation count depends on partitioning; in a sequential pipeline, there is one state for that evaluation.
+- **Do not reuse a consumed Stream:** you can reuse a gatherer, but each stream can only be operated on once. Create a new stream from the source for another evaluation.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Gọi constructor trước khi tạo gatherer rồi trả lại cùng state:** state không được làm mới giữa các lần đánh giá. Đưa constructor vào supplier.
-- **Nghĩ initializer chạy khi gọi `gather(...)`:** state được yêu cầu khi pipeline được thực thi, thường bắt đầu từ terminal operation.
-- **Giả định parallel chỉ có một state:** nhiều partition có thể có nhiều state riêng; cung cấp combiner nếu muốn gatherer chạy song song.
-- **Dùng `ofSequential` nhưng kỳ vọng integrator song song:** factory này chủ ý chọn gatherer tuần tự.
-- **Viết combiner không tương đương phép tính gốc:** kết quả có thể thay đổi theo cách partition được gộp. Chỉ bật parallel khi có phép kết hợp hợp lệ.
-- **Dùng state mutable để chứa cấu hình dùng chung:** tách cấu hình bất biến khỏi state của từng lần tính toán.
+- **Calling the constructor before creating the gatherer and returning the same state:** state is not reset between evaluations. Put the constructor inside the supplier.
+- **Thinking the initializer runs when `gather(...)` is called:** state is requested when the pipeline is executed, typically triggered by a terminal operation.
+- **Assuming parallel has only one state:** multiple partitions may have multiple separate states; provide a combiner if you want the gatherer to run in parallel.
+- **Using `ofSequential` while expecting the integrator to run in parallel:** this factory intentionally selects a sequential gatherer.
+- **Writing a combiner that is not equivalent to the original computation:** results may vary depending on how partitions are combined. Only enable parallel when a valid combination exists.
+- **Using mutable state to hold shared configuration:** separate immutable configuration from per-computation state.
 
-## Kết luận
+## Conclusion
 
-`initializer()` là nơi tạo state trung gian cho custom Gatherer. Trong một lần đánh giá tuần tự, supplier tạo state mà integrator cập nhật và finisher xử lý ở cuối. Khi gatherer hỗ trợ parallel, thư viện có thể tạo nhiều state độc lập cho các partition rồi gộp chúng bằng combiner. Vì vậy, hãy tạo đối tượng mutable mới bên trong supplier, không chia sẻ state giữa các lần chạy, và chỉ cung cấp combiner khi có thể kết hợp kết quả trung gian một cách đúng đắn. Đây là cách dùng ổn định của Gatherer API từ JDK 24 trở lên.
+`initializer()` is where intermediate state is created for a custom Gatherer. In a sequential evaluation, the supplier creates the state that the integrator updates and the finisher handles at the end. When a gatherer supports parallel execution, the library can create multiple independent states for partitions and merge them with the combiner. Therefore, always create new mutable objects inside the supplier, never share state across runs, and only provide a combiner when intermediate results can be merged correctly. This is the stable usage of the Gatherer API from JDK 24 onward.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — `Gatherer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html) — hợp đồng bốn thành phần, vòng đời state, partitioning, combiner và các factory `of`/`ofSequential`.
-- [Java SE 27 API — `Gatherer.Integrator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) — vai trò state, phần tử đầu vào, downstream và giá trị boolean điều khiển short-circuit.
-- [Java SE 27 API — `Stream.gather`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — vị trí của gather trong Stream pipeline.
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — hoàn tất Stream Gatherers trong JDK 24.
-- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — lần preview đầu tiên trong JDK 22.
-- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — lần preview thứ hai trong JDK 23.
-- [The Gatherer API — Dev.java](https://dev.java/learn/api/streams/gatherers/) — giải thích state riêng cho partition và vai trò của combiner trong parallel stream.
+- [Java SE 27 API — `Gatherer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html) — four-component contract, state lifecycle, partitioning, combiner, and `of`/`ofSequential` factories.
+- [Java SE 27 API — `Gatherer.Integrator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) — role of state, input element, downstream, and short-circuit boolean return value.
+- [Java SE 27 API — `Stream.gather`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — position of gather in a Stream pipeline.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — finalizes Stream Gatherers in JDK 24.
+- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — first preview in JDK 22.
+- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — second preview in JDK 23.
+- [The Gatherer API — Dev.java](https://dev.java/learn/api/streams/gatherers/) — explanation of per-partition state and the role of combiner in parallel streams.

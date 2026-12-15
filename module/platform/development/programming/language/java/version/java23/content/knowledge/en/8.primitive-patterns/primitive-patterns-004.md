@@ -1,27 +1,27 @@
-# Type pattern với các kiểu nguyên thủy
+# Type patterns with primitive types
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích type pattern với kiểu nguyên thủy được đề xuất trong Java 23 nhằm giải quyết vấn đề gì.
-- Nhận biết cú pháp preview đã xuất hiện từ JDK 23 đến JDK 27 và hiểu nguyên tắc chuyển đổi số chính xác của nó.
-- Phân biệt phần pattern matching đã ổn định với tính năng primitive patterns đã bị rút khỏi lộ trình JDK 28.
-- Chọn cách viết Java ổn định để kiểm tra kiểu đối tượng, phân loại giá trị và kiểm soát chuyển đổi số.
+- Explain what problem type patterns with primitive types, proposed in Java 23, aimed to solve.
+- Recognize the preview syntax that appeared from JDK 23 to JDK 27 and understand its exact numeric conversion principle.
+- Distinguish the finalized parts of pattern matching from the primitive patterns feature withdrawn from the JDK 28 roadmap.
+- Choose stable Java idioms for checking object types, classifying values, and controlling numeric conversions.
 
-## Trạng thái hiện tại cần biết trước
+## Current status to know first
 
-**Primitive type patterns chưa từng trở thành tính năng Java ổn định.** Tính năng này xuất hiện lần đầu dưới dạng preview trong JDK 23, tiếp tục được preview qua JDK 24, 25, 26 và 27. Tại thời điểm 29-11-2026, JDK 27 vẫn ghi nhận đây là preview thứ năm (JEP 532).
+**Primitive type patterns never became a stable Java feature.** This feature first appeared as a preview in JDK 23 and continued in preview through JDK 24, 25, 26, and 27. As of 29-11-2026, JDK 27 still records it as the fifth preview (JEP 532).
 
-Ngày 09-11-2026, đại diện phụ trách thiết kế của Project Amber thông báo ngừng phát triển *Primitive Types in Patterns, instanceof, and switch*. Bản JEP dự kiến cho preview thứ sáu sẽ bị rút lại và tính năng sẽ bị loại khỏi JDK 28. Thông báo nói rõ mã dùng tính năng này sẽ không còn được hỗ trợ trong JDK 28, kể cả khi bật `--enable-preview`.
+On 09-11-2026, Project Amber design representatives announced that development of *Primitive Types in Patterns, instanceof, and switch* is stopping. The planned JEP for a sixth preview will be withdrawn and the feature will be removed from JDK 28. The announcement clearly states that code using this feature will no longer be supported in JDK 28, even when `--enable-preview` is enabled.
 
-Vì vậy, phần cú pháp preview bên dưới chỉ giúp bạn hiểu đề xuất của Java 23–27 và đọc mã thử nghiệm cũ. Không đưa primitive type patterns vào mã ứng dụng mới, không xem chúng là một phần ổn định của ngôn ngữ và cần loại bỏ chúng trước khi nâng cấp lên JDK 28.
+Therefore, the preview syntax below only helps you understand the Java 23–27 proposal and read legacy experimental code. Do not put primitive type patterns into new application code, do not treat them as a stable part of the language, and remove them before upgrading to JDK 28.
 
-## Type pattern là gì?
+## What is a type pattern?
 
-Type pattern kết hợp một kiểu dữ liệu với một biến mẫu (pattern variable). Khi giá trị khớp với kiểu được chỉ định, Java tạo biến mẫu chứa giá trị đã được kiểm tra và chuyển đổi phù hợp. Cách viết này gộp thao tác kiểm tra kiểu và lấy giá trị vào cùng một biểu thức.
+A type pattern combines a data type with a pattern variable. When a value matches the specified type, Java creates the pattern variable holding the checked and appropriately converted value. This syntax merges type checking and value extraction into a single expression.
 
-Với kiểu tham chiếu, tính năng pattern matching cho `instanceof` đã ổn định từ JDK 16. Ví dụ sau có thể dùng trong các bản JDK hiện hành mà không cần bật preview:
+For reference types, pattern matching for `instanceof` has been stable since JDK 16. The following example can be used in current JDK releases without enabling preview:
 
 ```java
 static void printText(Object value) {
@@ -31,13 +31,13 @@ static void printText(Object value) {
 }
 ```
 
-Nếu `value` tham chiếu đến một đối tượng `String`, biến `text` được tạo với kiểu `String` và có thể sử dụng trong nhánh `if`. Nếu không khớp, thân nhánh không được thực hiện.
+If `value` refers to a `String` object, the variable `text` is created with type `String` and can be used inside the `if` branch. If it does not match, the branch body is not executed.
 
-Primitive type pattern mở rộng ý tưởng đó sang các kiểu nguyên thủy như `byte`, `short`, `int`, `long`, `float`, `double`, `char` và `boolean`. Tuy nhiên, đây là phần mở rộng từng ở trạng thái preview và hiện đã có thông báo rút khỏi lộ trình.
+Primitive type patterns extended that idea to primitive types such as `byte`, `short`, `int`, `long`, `float`, `double`, `char`, and `boolean`. However, this was a preview extension and has now been announced for withdrawal from the roadmap.
 
-## Primitive type pattern từng hoạt động như thế nào?
+## How did primitive type patterns work?
 
-Trong các bản preview JDK 23–27, có thể viết một kiểu nguyên thủy cùng biến mẫu trong ngữ cảnh pattern. Ví dụ dưới đây minh họa cú pháp từng được tài liệu JDK 23 giới thiệu:
+In the JDK 23–27 previews, a primitive type could be written together with a pattern variable in a pattern context. The example below illustrates the syntax introduced in the JDK 23 documentation:
 
 ```java
 float amount = 1000.01f;
@@ -55,32 +55,32 @@ if (amount instanceof int whole) {
 }
 ```
 
-Đây là mã preview để nhận diện khi đọc ví dụ cũ, không phải mã khuyến nghị cho dự án mới. Theo quy tắc của đề xuất:
+This is preview code for recognition when reading older examples, not recommended code for new projects. Under the proposal's rules:
 
-- `amount instanceof float original` khớp vì giá trị đã có kiểu `float`.
-- `amount instanceof double widened` khớp vì chuyển đổi từ `float` sang `double` giữ nguyên giá trị.
-- `amount instanceof int whole` không khớp với `1000.01f`, vì chuyển đổi sang `int` sẽ bỏ phần thập phân và làm thay đổi giá trị.
+- `amount instanceof float original` matches because the value already has type `float`.
+- `amount instanceof double widened` matches because converting from `float` to `double` preserves the value.
+- `amount instanceof int whole` does not match `1000.01f`, because converting to `int` discards the fractional part and alters the value.
 
-Khác với ép kiểu số thông thường, primitive type pattern kiểm tra khả năng chuyển đổi chính xác trước khi tạo biến mẫu. Nếu chuyển đổi làm mất thông tin, pattern không khớp. Vì vậy, pattern này từng được đề xuất như một cách kiểm tra chuyển đổi số an toàn.
+Unlike regular numeric casting, a primitive type pattern checks whether an exact conversion is possible before creating the pattern variable. If the conversion loses information, the pattern does not match. For this reason, this pattern was proposed as a way to perform safe numeric conversion checks.
 
-### Chuyển đổi số chính xác
+### Exact numeric conversions
 
-Để hiểu ví dụ, cần phân biệt hai nhóm chuyển đổi:
+To understand the example, distinguish two groups of conversions:
 
-- **Chuyển đổi không mất thông tin:** giá trị đích biểu diễn chính xác giá trị nguồn. Ví dụ, mọi giá trị `float` đều có thể biểu diễn chính xác bằng `double`.
-- **Chuyển đổi có thể mất thông tin:** giá trị đích không biểu diễn được chính xác giá trị nguồn. Ví dụ, chuyển `1000.01f` sang `int` sẽ bỏ phần lẻ; chuyển một `int` lớn sang `byte` có thể vượt miền biểu diễn của `byte`.
+- **Lossless conversions:** the target value represents the source value exactly. For example, every `float` value can be represented exactly as a `double`.
+- **Potentially lossy conversions:** the target value cannot represent the source value exactly. For example, converting `1000.01f` to `int` drops the fractional part; converting a large `int` to `byte` can exceed the representable range of `byte`.
 
-Đề xuất primitive patterns dùng tính chính xác của chuyển đổi để quyết định pattern có khớp hay không. Nó không đơn giản thực hiện một phép cast rồi chấp nhận kết quả đã bị cắt cụt hoặc tràn số. Khái niệm *exact numeric conversion* là một điểm thiết kế quan trọng của tính năng, đồng thời cũng là vấn đề khiến nhóm ngôn ngữ quyết định dừng phát triển để chờ hướng thiết kế số của Java rõ ràng hơn.
+The primitive patterns proposal used conversion exactness to decide whether a pattern matches. It did not simply perform a cast and accept a truncated or overflowed result. The concept of *exact numeric conversion* was a key design point of the feature, and also the issue that led the language team to halt development until Java's numeric design direction becomes clearer.
 
-## Những ngữ cảnh từng được mở rộng
+## Contexts that were extended
 
-Phạm vi của đề xuất rộng hơn một biểu thức `instanceof` đơn lẻ. Qua các lần preview, tính năng hướng tới việc cho phép primitive patterns trong các ngữ cảnh pattern matching và mở rộng `instanceof`, `switch` sang các kiểu nguyên thủy.
+The scope of the proposal went beyond a single `instanceof` expression. Across previews, the feature aimed to allow primitive patterns in pattern matching contexts and extend `instanceof` and `switch` to primitive types.
 
-### `instanceof` với kiểu nguyên thủy
+### `instanceof` with primitive types
 
-Đề xuất cho phép kiểm tra một giá trị nguyên thủy có thể chuyển chính xác sang kiểu nguyên thủy đích hay không, sau đó gán giá trị đã chuyển đổi cho biến mẫu. Ví dụ `float` ở phần trước minh họa trường hợp này.
+The proposal allowed checking whether a primitive value could convert exactly to a target primitive type, then assigning the converted value to the pattern variable. The `float` example in the previous section illustrates this case.
 
-Trong Java ổn định, `instanceof` kiểm tra quan hệ giữa các kiểu tham chiếu. Không thể viết `someInt instanceof int i` trong mã Java ổn định. Khi cần kiểm tra một đối tượng wrapper như `Integer`, vẫn có thể dùng pattern matching tham chiếu đã ổn định:
+In stable Java, `instanceof` checks relationships between reference types. You cannot write `someInt instanceof int i` in stable Java code. When checking a wrapper object such as `Integer`, you can still use stable reference pattern matching:
 
 ```java
 Object value = Integer.valueOf(42);
@@ -90,64 +90,64 @@ if (value instanceof Integer number) {
 }
 ```
 
-Lưu ý: ví dụ này kiểm tra lớp của đối tượng `Integer`. Nó không kiểm tra một giá trị `int` có thể chuyển chính xác sang `byte`, `short` hoặc kiểu nguyên thủy khác hay không.
+Note: this example checks the class of the `Integer` object. It does not check whether an `int` value can convert exactly to `byte`, `short`, or another primitive type.
 
-### `switch` với giá trị nguyên thủy
+### `switch` with primitive values
 
-Đề xuất cũng mở rộng `switch` để xử lý các kiểu nguyên thủy, bao gồm `long`, `float` và `double`, đồng thời cho phép dùng primitive type pattern và guard `when`. Một ví dụ preview từng được tài liệu Java minh họa:
+The proposal also extended `switch` to handle primitive types, including `long`, `float`, and `double`, while allowing primitive type patterns and `when` guards. A preview example previously illustrated in Java documentation:
 
 ```java
 static String rating(double score) {
     return switch (score) {
-        case 0d -> "0 điểm";
-        case double value when value > 0d && value < 2.5d -> "Thấp";
-        case double value when value >= 2.5d && value < 5d -> "Khá";
-        case 5d -> "Tối đa";
-        default -> "Không hợp lệ";
+        case 0d -> "0 points";
+        case double value when value > 0d && value < 2.5d -> "Low";
+        case double value when value >= 2.5d && value < 5d -> "Fair";
+        case 5d -> "Maximum";
+        default -> "Invalid";
     };
 }
 ```
 
-Đoạn mã này thuộc primitive patterns preview. Không dùng nó làm ví dụ cho `switch` ổn định. Trong Java ổn định, `switch` vẫn hỗ trợ các kiểu selector truyền thống như `byte`, `short`, `char`, `int`, các wrapper `Byte`, `Short`, `Character`, `Integer`, `String` và `enum`; pattern matching trong `switch` đã ổn định cho kiểu tham chiếu từ JDK 21.
+This snippet belongs to the primitive patterns preview. Do not use it as an example of stable `switch`. In stable Java, `switch` still supports traditional selector types such as `byte`, `short`, `char`, `int`, wrappers `Byte`, `Short`, `Character`, `Integer`, `String`, and `enum`; pattern matching in `switch` has been stable for reference types since JDK 21.
 
-### Primitive patterns bên trong record patterns
+### Primitive patterns inside record patterns
 
-Một hướng mở rộng khác là kiểm tra kiểu nguyên thủy ngay khi phân rã component của record. Ví dụ ý tưởng dưới đây minh họa một record có component `double` được kiểm tra bằng pattern `int`:
+Another extension direction was checking primitive types directly when deconstructing record components. The conceptual example below illustrates a record with a `double` component checked using an `int` pattern:
 
 ```java
 record Measurement(double value) {}
 
-// Cú pháp minh họa thuộc primitive patterns preview:
+// Illustrative syntax from the primitive patterns preview:
 Object measurement = new Measurement(12.0);
 if (measurement instanceof Measurement(int whole)) {
     System.out.println(whole);
 }
 ```
 
-Theo thiết kế preview, pattern chỉ khớp nếu giá trị component có thể chuyển chính xác sang `int`. Record patterns nói chung đã ổn định từ JDK 21, nhưng việc đặt primitive type pattern như `int whole` vào component pattern thuộc phần preview đã bị rút. Có thể dùng `var` pattern ổn định để lấy component theo đúng kiểu khai báo, sau đó tự kiểm tra chuyển đổi nếu cần.
+Under the preview design, the pattern matches only if the component value can convert exactly to `int`. Record patterns in general have been stable since JDK 21, but placing a primitive type pattern such as `int whole` in a component pattern belonged to the withdrawn preview. You can use a stable `var` pattern to extract the component in its declared type, then check the conversion yourself if needed.
 
-## Lịch sử phiên bản và quyết định rút tính năng
+## Version history and withdrawal decision
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
-| 23 | JEP 455 | Preview lần đầu. |
-| 24 | JEP 488 | Preview lần thứ hai. |
-| 25 | JEP 507 | Preview lần thứ ba. |
-| 26 | JEP 530 | Preview lần thứ tư; làm rõ thêm quy tắc chuyển đổi chính xác và dominance. |
-| 27 | JEP 532 | Preview lần thứ năm; tài liệu JDK 27 vẫn đánh dấu là preview. |
-| 28 | — | Nhóm thiết kế thông báo rút bản preview thứ sáu và loại bỏ tính năng khỏi JDK 28, kể cả khi bật preview. |
+| 23 | JEP 455 | First preview. |
+| 24 | JEP 488 | Second preview. |
+| 25 | JEP 507 | Third preview. |
+| 26 | JEP 530 | Fourth preview; further clarified exact conversion and dominance rules. |
+| 27 | JEP 532 | Fifth preview; JDK 27 documentation still marks it as preview. |
+| 28 | — | The design team announced withdrawal of the sixth preview and removal of the feature from JDK 28, even when preview is enabled. |
 
-Quyết định rút tính năng được công bố trong thông báo ngày 09-11-2026 của các thành viên phụ trách thiết kế ngôn ngữ. Lý do được nêu là Project Valhalla đang nghiên cứu mô hình số mới cho Java, có thể bao gồm kiểu số do người dùng định nghĩa. Những kiểu số mới cũng cần có quy tắc chuyển đổi chính xác. Nếu chốt cách hiểu `exact numeric conversion` hiện tại quá sớm, thiết kế có thể không phù hợp với hướng phát triển đó.
+The withdrawal decision was published in the 09-11-2026 announcement by language design leads. The stated reason is that Project Valhalla is researching a new numerics model for Java, potentially including user-defined numeric types. Those new numeric types will also need exact conversion rules. Locking down the current understanding of `exact numeric conversion` too early might make the design incompatible with that direction.
 
-Thông báo cũng đề cập kế hoạch phát triển một tính năng khác có tên *Constant Patterns*. Hướng này có thể tiếp tục một phần công việc về hỗ trợ giá trị nguyên thủy trong `switch`, nhưng là một thiết kế riêng. Tại thời điểm viết bài, không xem kế hoạch này là tính năng đã ổn định hoặc là sự thay thế hoàn chỉnh cho primitive type patterns.
+The announcement also mentioned plans to develop another feature named *Constant Patterns*. That direction may continue part of the work on supporting primitive values in `switch`, but it is a separate design. At the time of writing, do not treat this plan as a finalized feature or a complete replacement for primitive type patterns.
 
-## Cách viết Java ổn định hiện nay
+## Stable Java idioms today
 
-Vì primitive patterns đã bị rút khỏi lộ trình JDK 28, nên hãy dùng các cấu trúc đã ổn định để thể hiện rõ ý định của chương trình.
+Because primitive patterns have been withdrawn from the JDK 28 roadmap, use finalized constructs to express program intent clearly.
 
-### Kiểm tra kiểu wrapper bằng pattern matching
+### Checking wrapper types with pattern matching
 
-Khi đầu vào thực sự là một đối tượng có thể thuộc nhiều lớp wrapper, dùng type pattern tham chiếu trong `switch`:
+When input is actually an object that may belong to several wrapper classes, use reference type patterns in `switch`:
 
 ```java
 static String describe(Object value) {
@@ -156,34 +156,34 @@ static String describe(Object value) {
         case Long number -> "Long: " + number;
         case Double number -> "Double: " + number;
         case null -> "null";
-        default -> "Kiểu khác";
+        default -> "Other type";
     };
 }
 ```
 
-Đây là pattern matching cho kiểu tham chiếu, dùng được trong Java ổn định từ JDK 21. Khi một giá trị nguyên thủy được truyền vào vị trí `Object`, Java thực hiện boxing thành wrapper tương ứng. Việc khớp `Integer` chỉ nhận đối tượng `Integer`; nó không tự chuyển một `Long` có giá trị nhỏ thành `Integer`.
+This is pattern matching for reference types, usable in stable Java since JDK 21. When a primitive value is passed into an `Object` parameter, Java boxes it into its corresponding wrapper. Matching `Integer` only matches an `Integer` object; it does not automatically convert a small `Long` into an `Integer`.
 
-### Phân rã record có component nguyên thủy
+### Deconstructing records with primitive components
 
-Record patterns ổn định từ JDK 21. Nếu chỉ cần đọc component theo kiểu khai báo của record, dùng `var` pattern:
+Record patterns have been stable since JDK 21. If you only need to read a component in the record's declared type, use a `var` pattern:
 
 ```java
 record Measurement(double value) {}
 
 static String describe(Object input) {
     return switch (input) {
-        case Measurement(var value) -> "Giá trị: " + value;
+        case Measurement(var value) -> "Value: " + value;
         case null -> "null";
-        default -> "Không phải Measurement";
+        default -> "Not a Measurement";
     };
 }
 ```
 
-Biến `value` có kiểu được suy ra từ component `double` của record. Nếu nghiệp vụ yêu cầu chuyển giá trị đó sang `int`, hãy kiểm tra miền và phần thập phân một cách tường minh.
+The variable `value` has its type inferred from the record's `double` component. If business rules require converting that value to `int`, check the range and fractional part explicitly.
 
-### Kiểm tra chuyển đổi số bằng điều kiện rõ ràng
+### Checking numeric conversions with explicit conditions
 
-Ví dụ sau chuyển `double` sang `int` khi giá trị hữu hạn, nằm trong miền `int` và không có phần thập phân:
+The following example converts `double` to `int` when the value is finite, within the `int` range, and has no fractional part:
 
 ```java
 import java.util.OptionalInt;
@@ -200,52 +200,52 @@ static OptionalInt toIntIfWhole(double value) {
 }
 ```
 
-`Math.rint` trả về giá trị nguyên gần nhất dưới dạng `double`; so sánh với giá trị ban đầu giúp phát hiện phần lẻ. Kiểm tra `Double.isFinite` loại bỏ `NaN` và vô cực, còn hai phép so sánh bảo đảm giá trị nằm trong miền `int` trước khi cast. Đây là logic kiểm tra cụ thể cho một giá trị `double` nguyên nằm trong miền `int`; với cặp kiểu khác, hãy xây dựng điều kiện phù hợp với miền và độ chính xác của chúng.
+`Math.rint` returns the nearest integer value as a `double`; comparing against the original value detects fractional parts. Checking `Double.isFinite` excludes `NaN` and infinities, while the two comparisons ensure the value lies in the `int` range before casting. This is specific checking logic for a whole `double` value within the `int` range; for other type pairs, construct conditions suited to their ranges and precisions.
 
-Nếu chỉ cần chuyển `long` sang `int` và muốn phát hiện tràn số, Java cung cấp `Math.toIntExact(long)`. Phương thức này ném `ArithmeticException` khi giá trị nằm ngoài miền `int`:
+If you only need to convert `long` to `int` and want overflow detection, Java provides `Math.toIntExact(long)`. This method throws `ArithmeticException` when the value lies outside the `int` range:
 
 ```java
 long count = 2_000_000_000L;
 int narrowed = Math.toIntExact(count);
 ```
 
-### Dùng `switch` ổn định cho các kiểu được hỗ trợ
+### Using stable `switch` for supported types
 
-Nếu giá trị là `int` và cần phân loại theo các hằng số, dùng `switch` truyền thống hoặc switch expression:
+If the value is an `int` and needs to be classified by constants, use a traditional `switch` or switch expression:
 
 ```java
 static String status(int code) {
     return switch (code) {
-        case 0 -> "Thành công";
-        case 1, 2 -> "Cảnh báo";
-        default -> "Không xác định";
+        case 0 -> "Success";
+        case 1, 2 -> "Warning";
+        default -> "Unknown";
     };
 }
 ```
 
-Với `double` cần phân loại theo khoảng, dùng `if`/`else` và kiểm tra `Double.isFinite` khi miền nghiệp vụ không chấp nhận `NaN` hoặc vô cực. Nếu có nhiều nhánh nghiệp vụ, có thể chuyển giá trị sang một `enum` phân loại trước rồi dùng `switch` trên enum. Cách này giữ cho logic miền giá trị và logic xử lý nhánh rõ ràng.
+For `double` values requiring range classification, use `if`/`else` and check `Double.isFinite` when the business domain rejects `NaN` or infinities. If there are many business branches, you can first map the value to a classification `enum` and then `switch` on the enum. This keeps value-range logic and branch-handling logic clear.
 
-## Khi bảo trì mã preview cũ
+## When maintaining legacy preview code
 
-Nếu một module từng thử primitive patterns trên JDK 23–27, hãy rà soát các biểu thức như `value instanceof int i`, các nhãn `case double d` hoặc primitive patterns lồng trong record patterns.
+If a module previously tried primitive patterns on JDK 23–27, audit expressions such as `value instanceof int i`, `case double d` labels, or primitive patterns nested inside record patterns.
 
-1. Xác định kiểu nguồn, kiểu đích và quy tắc chuyển đổi mà nhánh cũ mong muốn.
-2. Nếu chỉ kiểm tra lớp của đối tượng, thay bằng pattern matching với wrapper hoặc kiểu tham chiếu phù hợp.
-3. Nếu cần chuyển đổi số chính xác, viết kiểm tra miền, tính hữu hạn và phần lẻ trước khi cast; cân nhắc `Math.toIntExact` cho trường hợp `long` sang `int`.
-4. Nếu dùng `switch` với `float` hoặc `double`, chuyển điều kiện thành các nhánh `if`/`else` hoặc phân loại sang enum rồi `switch`.
-5. Kiểm thử các giá trị biên, giá trị ngoài miền, `NaN`, vô cực và giá trị có phần thập phân nếu các trường hợp đó thuộc miền đầu vào.
+1. Identify the source type, target type, and conversion rule intended by the legacy branch.
+2. If only checking an object's class, replace it with pattern matching using the appropriate wrapper or reference type.
+3. If an exact numeric conversion is needed, write range, finiteness, and fractional-part checks before casting; consider `Math.toIntExact` for `long` to `int`.
+4. If using `switch` with `float` or `double`, convert the conditions into `if`/`else` branches or map to an enum and then `switch`.
+5. Test boundary values, out-of-range values, `NaN`, infinities, and fractional values if those cases belong to the input domain.
 
-Đừng giả định mã preview sẽ tiếp tục biên dịch chỉ vì nó đã chạy trên JDK 27 với `--enable-preview`. Thông báo rút tính năng nói rõ JDK 28 sẽ không còn tính năng này ngay cả khi bật cờ preview.
+Do not assume preview code will continue compiling merely because it ran on JDK 27 with `--enable-preview`. The withdrawal announcement clearly states that JDK 28 will no longer include this feature even with the preview flag enabled.
 
-## Kết luận
+## Conclusion
 
-Primitive type patterns từng hướng tới việc đưa các kiểu nguyên thủy vào cùng mô hình pattern matching với kiểu tham chiếu, đồng thời dùng chuyển đổi số chính xác để tránh mất dữ liệu khi khớp pattern. Tuy nhiên, sau năm lần preview từ JDK 23 đến JDK 27, nhóm thiết kế đã quyết định ngừng phát triển và loại bỏ tính năng khỏi JDK 28 để chờ hướng thiết kế số của Java tiến thêm. Kiến thức cần áp dụng hiện nay là pattern matching ổn định cho kiểu tham chiếu và record patterns, kết hợp kiểm tra miền và chuyển đổi số tường minh cho dữ liệu nguyên thủy.
+Primitive type patterns once aimed to bring primitive types into the same pattern matching model as reference types while using exact numeric conversions to prevent data loss during pattern matching. However, after five previews from JDK 23 to JDK 27, the design team decided to stop development and remove the feature from JDK 28 pending further progress on Java's numeric design. The knowledge to apply today is stable pattern matching for reference types and record patterns, combined with explicit range checks and numeric conversions for primitive data.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — xác nhận JEP 532 là preview thứ năm trong JDK 27.
-- [Oracle Java 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html) — mô tả phạm vi và trạng thái preview của cú pháp primitive patterns ở JDK 27.
-- [Oracle Java 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — giải thích vòng đời, cách bật và rủi ro tương thích của preview features.
-- [Inside Java — Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — thông báo ngừng phát triển và loại bỏ tính năng khỏi JDK 28.
-- [OpenJDK Amber mailing list — Withdrawing the Primitive Patterns preview feature](https://mail.openjdk.org/archives/list/amber-spec-experts@openjdk.org/thread/UYEK3PGOHN6R56AHJTSLPGAY363K666S/) — giải thích lý do liên quan đến hướng phát triển kiểu số của Project Valhalla và kế hoạch Constant Patterns.
-- [Oracle Java 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html) — phân biệt pattern matching cho `instanceof`, `switch` và record patterns đã ổn định với primitive patterns đang preview.
+- [Oracle Java 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — confirms JEP 532 as the fifth preview in JDK 27.
+- [Oracle Java 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html) — describes the scope and preview status of primitive patterns syntax in JDK 27.
+- [Oracle Java 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — explains lifecycle, enabling flags, and compatibility risks of preview features.
+- [Inside Java — Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — announcement halting development and removing the feature from JDK 28.
+- [OpenJDK Amber mailing list — Withdrawing the Primitive Patterns preview feature](https://mail.openjdk.org/archives/list/amber-spec-experts@openjdk.org/thread/UYEK3PGOHN6R56AHJTSLPGAY363K666S/) — explains reasons related to Project Valhalla's numeric type direction and Constant Patterns plans.
+- [Oracle Java 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html) — distinguishes finalized pattern matching for `instanceof`, `switch`, and record patterns from preview primitive patterns.

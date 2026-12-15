@@ -1,56 +1,56 @@
-# Set.copyOf: thứ tự duyệt không được bảo đảm
+# Set.copyOf: Iteration Order Is Not Guaranteed
 
-## 1. Kiến thức trọng tâm
+## 1. Key Concepts
 
-`Set.copyOf(Collection<? extends E> coll)` là phương thức static trên `java.util.Set`, được bổ sung từ **Java 10** và vẫn hỗ trợ trong Java hiện đại. Phương thức nhận một collection, tạo kết quả **không sửa được (unmodifiable)** chứa các phần tử phân biệt của collection đó.
+`Set.copyOf(Collection<? extends E> coll)` is a static method on `java.util.Set`, added in **Java 10** and still supported in modern Java. The method takes a collection and creates an **unmodifiable** result containing the distinct elements of that collection.
 
-**Giới hạn phải nhớ:** `Set.copyOf` **không cam kết thứ tự duyệt phần tử**, kể cả khi collection đầu vào có thứ tự xác định.
+**Important limitation to remember:** `Set.copyOf` **does not guarantee element iteration order**, even when the input collection has a deterministic order.
 
 ~~~java
-// Đoạn minh họa bên trong method, cần import java.util.*
+// Illustrative snippet inside a method, requires import java.util.*
 var source = new LinkedHashSet<>(List.of("pear", "apple", "banana"));
 var copy = Set.copyOf(source);
 
 System.out.println(copy.size());            // 3
 System.out.println(copy.contains("apple")); // true
 
-// KHÔNG được giả định dòng sau luôn in "[pear, apple, banana]":
+// DO NOT assume the following line always prints "[pear, apple, banana]":
 // System.out.println(copy);
 ~~~
 
-`LinkedHashSet` nguồn duyệt theo thứ tự chèn, nhưng **không có quy tắc Java bảo đảm `Set.copyOf` duyệt theo thứ tự đó**. Trên một bản JDK, kết quả có thể trông đúng với thứ tự nguồn; ở một bản JDK khác hoặc một lần chạy khác, thứ tự có thể thay đổi. Điều này không làm sai chức năng của `Set.copyOf` vì hợp đồng của nó bảo vệ **membership**, không bảo vệ **iteration order**.
+The source `LinkedHashSet` iterates in insertion order, yet **there is no Java rule guaranteeing `Set.copyOf` iterates in that order**. On one JDK build, the output might happen to match the source order; on another JDK build or another run, the order may change. This does not mean `Set.copyOf` is broken, because its contract protects **membership**, not **iteration order**.
 
-Hãy phân biệt ba yêu cầu:
+Distinguish three requirements:
 
-- **Tập phần tử:** `copy.contains("apple")` và `copy.size()` phản ánh các phần tử phân biệt; không cần biết thứ tự.
-- **Thứ tự duyệt:** `iterator()`, vòng `for-each`, một số thao tác stream và `toString()` có thể quan sát thứ tự phần tử; Set copy không cam kết thứ tự.
-- **Khả năng sửa:** `copy.add(...)` hoặc `copy.remove(...)` bị từ chối bằng `UnsupportedOperationException`. “Không sửa được” không đồng nghĩa “có thứ tự”.
+- **Set membership:** `copy.contains("apple")` and `copy.size()` reflect the distinct elements; order is irrelevant.
+- **Iteration order:** `iterator()`, `for-each` loops, certain stream operations, and `toString()` observe element order; the copied Set makes no order commitment.
+- **Modifiability:** `copy.add(...)` or `copy.remove(...)` is rejected with `UnsupportedOperationException`. "Unmodifiable" does not mean "ordered".
 
-Đây không phải API cũ đã bị thay thế. Đặc tả Javadoc Java 17 và Java 27 đều nêu rằng iteration order của unmodifiable Set là **unspecified and is subject to change**.
+This is not a deprecated legacy API. Both the Java 17 and Java 27 Javadoc specifications state that the iteration order of unmodifiable Sets is **unspecified and is subject to change**.
 
-## 2. Hợp đồng của `Set.copyOf`: có gì và không có gì?
+## 2. Contract of `Set.copyOf`: What Is and Isn't Included?
 
-Chữ ký API:
+API signature:
 
 ~~~java
 static <E> Set<E> copyOf(Collection<? extends E> coll)
 ~~~
 
-Đây chỉ là **chữ ký minh họa**; một chương trình bình thường sẽ gọi `Set.copyOf(...)` chứ không tự định nghĩa dòng trên.
+This is only an **illustrative signature**; a normal program calls `Set.copyOf(...)` rather than defining the line above.
 
-| Thuộc tính | Cam kết / giới hạn |
+| Property | Guarantee / Limitation |
 | --- | --- |
-| Kiểu kết quả | `Set<E>` không sửa được |
-| Thứ tự duyệt | **Không được bảo đảm** và có thể thay đổi |
-| Phần tử trùng theo `equals` | Một đại diện cho mỗi nhóm bằng nhau; không có duplicate trong set |
-| Nguồn có thể là `List`? | Có, vì tham số là `Collection` |
-| Nguồn/element chứa `null`? | Không; ném `NullPointerException` |
-| Nguồn mutable thêm hoặc xóa sau khi copy | Không thay đổi membership của kết quả đã tạo |
-| Các object element mutable | Có thể chia sẻ tham chiếu; không phải deep copy |
-| Mỗi lần `copyOf` chắc chắn tạo object mới? | Không; có thể tái sử dụng unmodifiable Set phù hợp |
-| `Set.copyOf` có tự sắp xếp không? | Không có cam kết sắp xếp hoặc comparator |
+| Return type | Unmodifiable `Set<E>` |
+| Iteration order | **Not guaranteed** and subject to change |
+| Duplicate elements under `equals` | One representative per equivalence group; no duplicates in the set |
+| Can the source be a `List`? | Yes, because the parameter is `Collection` |
+| `null` source or element? | No; throws `NullPointerException` |
+| Mutable source adds or removes after copying | Does not alter membership of the already created result |
+| Mutable element objects | References may be shared; not a deep copy |
+| Does every `copyOf` definitely allocate a new object? | No; a suitable unmodifiable Set may be reused |
+| Does `Set.copyOf` sort automatically? | No guarantee of sorting or comparator |
 
-Ví dụ không phụ thuộc thứ tự:
+Order-independent example:
 
 ~~~java
 var copy = Set.copyOf(List.of("C", "A", "B"));
@@ -59,12 +59,12 @@ System.out.println(copy.contains("A"));          // true
 System.out.println(copy.equals(Set.of("B", "C", "A"))); // true
 ~~~
 
-`Set.equals` so sánh tập thành viên, **không so sánh thứ tự iterator**. Hai set có thứ tự duyệt khác nhau vẫn bằng nhau nếu cùng các phần tử.
+`Set.equals` compares membership, **not iterator order**. Two sets with different iteration orders are still equal if they contain the same elements.
 
-### Tính bất biến và tính độc lập của snapshot
+### Immutability and Snapshot Independence
 
 ~~~java
-// Minh họa trong method.
+// Illustrated inside a method.
 var source = new LinkedHashSet<>(List.of("A", "B"));
 var copy = Set.copyOf(source);
 source.add("C");
@@ -73,34 +73,34 @@ System.out.println(source.contains("C")); // true
 System.out.println(copy.contains("C"));   // false
 ~~~
 
-`Set.copyOf` không phải live view lên `source`. Kết quả đã ghi nhận membership tại thời điểm copy, nên việc thêm phần tử về sau vào source không phản ánh vào copy. Nhưng nếu element là một object mutable và bị sửa trạng thái qua tham chiếu khác, các giá trị quan sát trong set vẫn có thể thay đổi; nếu đổi trường chi phối `equals/hashCode` thì thậm chí có thể làm tra cứu không nhất quán.
+`Set.copyOf` is not a live view over `source`. The result records membership at the time of copying, so adding elements to `source` later is not reflected in `copy`. However, if an element is a mutable object and its state is modified through another reference, values observed in the set can still change; changing fields governing `equals`/`hashCode` can even cause inconsistent lookups.
 
-## 3. So sánh với các lớp Set có thứ tự
+## 3. Comparison with Ordered Set Classes
 
-Không phải **mọi** `Set` đều “ngẫu nhiên”. Hợp đồng cụ thể phụ thuộc API và implementation:
+Not **every** `Set` is "unordered". The exact contract depends on the API and implementation:
 
-| Kiểu/cách tạo | Hợp đồng iteration order |
+| Type / Creation Method | Iteration Order Contract |
 | --- | --- |
-| `LinkedHashSet` | Thông thường theo thứ tự chèn |
-| `TreeSet` | Theo natural ordering hoặc comparator |
-| `HashSet` | Không bảo đảm thứ tự |
-| `Set.of(...)` | Không bảo đảm thứ tự |
-| `Set.copyOf(...)` | **Không bảo đảm thứ tự**, không thừa hưởng hợp đồng của nguồn |
-| `Collections.unmodifiableSet(linkedHashSet)` | Là view: duyệt theo thứ tự backing LinkedHashSet |
-| `Collections.unmodifiableSortedSet(treeSet)` | Là view: duyệt theo thứ tự backing SortedSet |
+| `LinkedHashSet` | Typically insertion order |
+| `TreeSet` | Natural ordering or comparator |
+| `HashSet` | No order guaranteed |
+| `Set.of(...)` | No order guaranteed |
+| `Set.copyOf(...)` | **No order guaranteed**, does not inherit source's contract |
+| `Collections.unmodifiableSet(linkedHashSet)` | A view: iterates in the backing `LinkedHashSet`'s order |
+| `Collections.unmodifiableSortedSet(treeSet)` | A view: iterates in the backing `SortedSet`'s order |
 
-### Sao chép từ `LinkedHashSet`
+### Copying from `LinkedHashSet`
 
 ~~~java
-// Có import java.util.*.
+// With import java.util.*.
 var source = new LinkedHashSet<>(List.of("C", "A", "B"));
 var copy = Set.copyOf(source);
 
 System.out.println(new ArrayList<>(source)); // [C, A, B]
-// Không khẳng định copy.toString() cũng là [C, A, B].
+// Do not assert copy.toString() is also [C, A, B].
 ~~~
 
-### Sao chép từ `TreeSet`
+### Copying from `TreeSet`
 
 ~~~java
 var sortedSource = new TreeSet<>(List.of("C", "A", "B"));
@@ -110,13 +110,13 @@ System.out.println(new ArrayList<>(sortedSource)); // [A, B, C]
 System.out.println(copy.size());                    // 3
 ~~~
 
-`TreeSet` nguồn được sắp xếp. Kết quả `Set.copyOf` vẫn là một Set không được cam kết duyệt theo comparator đó; nó cũng không công bố mình là `SortedSet` hay giữ comparator nguồn.
+The source `TreeSet` is sorted. The `Set.copyOf` result is still a Set without any promise to iterate according to that comparator; nor does it declare itself a `SortedSet` or retain the source's comparator.
 
-**Sai lầm phổ biến:** nghĩ rằng “copy” có nghĩa giữ lại toàn bộ tính chất của implementation nguồn. `Set.copyOf` cung cấp **bản sao unmodifiable về membership**, không phải sao chép lớp `LinkedHashSet` hoặc `TreeSet`.
+**Common mistake:** thinking "copy" means preserving every property of the source implementation. `Set.copyOf` provides an **unmodifiable copy of membership**, not a copy of the `LinkedHashSet` or `TreeSet` class.
 
-## 4. Vì sao `Set.copyOf` khác `List.copyOf`?
+## 4. Why Does `Set.copyOf` Differ from `List.copyOf`?
 
-`List.copyOf` (cũng từ Java 10) tạo danh sách không sửa được, **giữ thứ tự duyệt của collection nguồn tại thời điểm copy** và giữ tất cả lần xuất hiện trùng. `Set.copyOf` thì giữ các giá trị phân biệt và không cam kết thứ tự.
+`List.copyOf` (also from Java 10) creates an unmodifiable list that **preserves the source collection's iteration order at copy time** and keeps all duplicate occurrences. `Set.copyOf` keeps distinct values and makes no order guarantee.
 
 ~~~java
 var data = List.of("C", "A", "B", "A");
@@ -128,11 +128,11 @@ System.out.println(listCopy);      // [C, A, B, A]
 System.out.println(setCopy.size()); // 3
 ~~~
 
-Dùng `listCopy.get(0)` có ý nghĩa: phần tử đầu tiên của list là `"C"`. Dùng `setCopy.iterator().next()` rồi gọi đó là phần tử đầu tiên của **dữ liệu gốc** là sai: set copy không có thứ tự được cam kết.
+Calling `listCopy.get(0)` is meaningful: the list's first element is `"C"`. Calling `setCopy.iterator().next()` and calling that the first element of the **original data** is wrong: the set copy has no guaranteed order.
 
-Nếu đầu vào là collection vốn không có thứ tự duyệt bảo đảm (như `HashSet`), `List.copyOf` vẫn ghi lại thứ tự iterator **ở lần copy**, nhưng thứ tự của chính nguồn có thể khác giữa các lần chạy. Muốn kết quả có thứ tự thực sự ổn định, phải lấy dữ liệu từ nguồn có trật tự đáng tin hoặc sắp xếp chủ động.
+If the input is a collection that itself has no guaranteed iteration order (such as `HashSet`), `List.copyOf` still captures the iterator order **at copy time**, though the source's order can differ across runs. To obtain a truly stable order, read data from a reliably ordered source or sort explicitly.
 
-### Duplicate cũng khác nhau
+### Duplicate Handling Also Differs
 
 ~~~java
 var source = List.of("A", "B", "A");
@@ -143,52 +143,52 @@ System.out.println(setCopy.size());  // 2
 System.out.println(listCopy.size()); // 3
 ~~~
 
-`Set.copyOf` không ném lỗi do duplicate từ list: nó giữ một đại diện cho mỗi nhóm bằng nhau. Đừng nhầm với `Set.of("A", "A")`, vốn ném `IllegalArgumentException` vì đối số trực tiếp trùng nhau.
+`Set.copyOf` does not fail on duplicates from a list: it keeps one representative per equivalence group. Do not confuse it with `Set.of("A", "A")`, which throws `IllegalArgumentException` for duplicate direct arguments.
 
-## 5. Những lệnh dễ vô tình phụ thuộc thứ tự
+## 5. Calls That Easily Introduce Accidental Order Dependence
 
 ### 5.1. `for-each`, `iterator`
 
 ~~~java
 var copied = Set.copyOf(List.of("pending", "active", "closed"));
 
-// Lệnh dưới hợp lệ nhưng không được hứa thứ tự in:
+// The lines below are valid, but print order is not promised:
 // for (var item : copied) {
 //     System.out.println(item);
 // }
 ~~~
 
-`for-each` lấy iterator của `copied`. Không dùng nó để xác định thứ tự ưu tiên từ tập nguồn. Tương tự, `copied.iterator().next()` chỉ lấy phần tử đầu theo iterator hiện tại, **không có nghĩa** là bản ghi được chèn đầu tiên hay giá trị nhỏ nhất.
+`for-each` obtains `copied`'s iterator. Do not use it to determine priority order from the source set. Likewise, `copied.iterator().next()` only retrieves the first element of the current iterator, **not** necessarily the first inserted record or the smallest value.
 
-### 5.2. `findFirst()` và kết quả từ stream
+### 5.2. `findFirst()` and Stream Results
 
 ~~~java
 var copied = Set.copyOf(List.of("C", "A", "B"));
 
-// Không coi copied.stream().findFirst() là giá trị đầu tiên của list gốc.
+// Do not treat copied.stream().findFirst() as the first value of the original list.
 ~~~
 
-Một stream không có encounter order được bảo đảm không thể cung cấp “phần tử đầu” có nghĩa cố định của nguồn. Nếu cần phần tử nhỏ nhất:
+A stream without a guaranteed encounter order cannot supply a fixed, meaningful "first element" of the source. If the smallest element is needed:
 
 ~~~java
 var smallest = copied.stream().min(String::compareTo).orElseThrow();
 System.out.println(smallest); // A
 ~~~
 
-Ở đây `min` dùng comparator để chọn kết quả, độc lập thứ tự duyệt. Với set có thể rỗng, cần xử lý trường hợp `Optional` không có giá trị.
+Here `min` uses a comparator to pick the result, independent of iteration order. For a potentially empty set, handle the empty `Optional` case.
 
-### 5.3. `toString()`, CSV, JSON, cache key
+### 5.3. `toString()`, CSV, JSON, Cache Keys
 
 ~~~java
 var copied = Set.copyOf(List.of("B", "A", "C"));
-String csv = String.join(",", copied); // Không được cam kết "B,A,C".
+String csv = String.join(",", copied); // "B,A,C" is not guaranteed.
 ~~~
 
-`String.join` duyệt các phần tử của `copied`. Nếu dùng chuỗi này làm cache key, báo cáo, output API hoặc snapshot test, sự khác biệt thứ tự có thể làm hệ thống khó tái hiện dù membership không thay đổi.
+`String.join` iterates over `copied`'s elements. If this string is used as a cache key, report, API output, or snapshot test, order differences can make the system hard to reproduce even when membership has not changed.
 
-**Đừng viết** assert so sánh `copied.toString()` với một chuỗi theo thứ tự giả định. Hãy test membership bằng `equals`, `contains` và `size`, hoặc chuyển sang cấu trúc đã có quy tắc sắp xếp phù hợp.
+**Do not write** assertions comparing `copied.toString()` against a string with an assumed order. Test membership using `equals`, `contains`, and `size`, or convert to a structure with an appropriate sorting rule.
 
-### 5.4. Chuyển sang `ArrayList` sau khi đã copy không khôi phục thứ tự
+### 5.4. Converting to `ArrayList` After Copying Does Not Restore Order
 
 ~~~java
 var input = List.of("C", "A", "B");
@@ -196,11 +196,11 @@ var copy = Set.copyOf(input);
 var asList = new ArrayList<>(copy);
 ~~~
 
-`asList` ghi lại iterator của `copy`, không khôi phục thứ tự `C, A, B` ban đầu. Muốn giữ encounter order thì phải bảo toàn nó từ trước khi tạo `Set.copyOf`, hoặc sắp xếp tường minh nếu có comparator.
+`asList` merely records `copy`'s iterator; it does not restore the original `C, A, B` order. To keep encounter order, preserve it before calling `Set.copyOf`, or sort explicitly if a comparator exists.
 
-## 6. Những cách tạo kết quả theo thứ tự một cách đúng đắn
+## 6. Right Ways to Produce Ordered Results
 
-### Cách A — Chỉ cần tập thành viên nhưng muốn hiển thị sắp xếp
+### Approach A — Need Only Membership, but Want Sorted Display
 
 ~~~java
 var copy = Set.copyOf(List.of("pear", "apple", "banana"));
@@ -208,16 +208,16 @@ var sorted = new TreeSet<>(copy);
 System.out.println(sorted); // [apple, banana, pear]
 ~~~
 
-`TreeSet<String>` dùng thứ tự tự nhiên của `String`. Với object tự định nghĩa, cần `Comparable` hoặc `Comparator` phù hợp. Cũng có thể:
+`TreeSet<String>` uses `String`'s natural ordering. For custom objects, an appropriate `Comparable` or `Comparator` is needed. Alternatively:
 
 ~~~java
 var sortedList = copy.stream().sorted().toList();
 System.out.println(sortedList); // [apple, banana, pear]
 ~~~
 
-`Stream.toList()` có từ Java 16 và trả danh sách không sửa được; `sorted()` tạo trật tự theo natural ordering ở ví dụ này. Dù đầu vào là Set không có thứ tự, kết quả đã được sort chủ động.
+`Stream.toList()` (since Java 16) returns an unmodifiable list; `sorted()` establishes natural ordering in this example. Even though the input is an unordered Set, the output is explicitly sorted.
 
-### Cách B — Cần unique và giữ thứ tự xuất hiện đầu tiên của List
+### Approach B — Need Uniqueness While Preserving First-Seen Order of a List
 
 ~~~java
 var source = List.of("C", "A", "C", "B", "A");
@@ -226,9 +226,9 @@ var uniqueInOrder = List.copyOf(new LinkedHashSet<>(source));
 System.out.println(uniqueInOrder); // [C, A, B]
 ~~~
 
-`LinkedHashSet` loại duplicate mà vẫn giữ thứ tự lần xuất hiện đầu của các giá trị phân biệt. `List.copyOf` bảo toàn iterator order của `LinkedHashSet` và trả một **List unmodifiable có thứ tự**, chứ không phải Set. Nếu API nhận list, cách này thể hiện rõ cả uniqueness lẫn order. **Không** thay bằng `Set.copyOf(new LinkedHashSet<>(source))` rồi mong thứ tự được giữ.
+`LinkedHashSet` removes duplicates while preserving the order of first appearance of distinct values. `List.copyOf` preserves `LinkedHashSet`'s iterator order and returns an **ordered unmodifiable List**, rather than a Set. If the API accepts a list, this expresses both uniqueness and order clearly. **Do not** replace this with `Set.copyOf(new LinkedHashSet<>(source))` expecting order to remain.
 
-### Cách C — Cần kiểu Set không sửa được, vẫn theo insertion order
+### Approach C — Need an Unmodifiable Set Type That Still Keeps Insertion Order
 
 ~~~java
 Set<String> ordered = Collections.unmodifiableSet(
@@ -238,9 +238,9 @@ Set<String> ordered = Collections.unmodifiableSet(
 System.out.println(new ArrayList<>(ordered)); // [C, A, B]
 ~~~
 
-Đây là **view unmodifiable trên một LinkedHashSet mới**. Nếu không có tham chiếu khác tới backing set này để sửa, kết quả có snapshot cấu trúc độc lập với collection nguồn trước đó, cùng hợp đồng iterator order của LinkedHashSet. Lưu ý wrapper vẫn là *view* của backing set; nếu backing bị sửa thông qua tham chiếu ở nơi khác, view sẽ phản ánh thay đổi.
+This is an **unmodifiable view over a brand-new `LinkedHashSet`**. Provided no other reference to this backing set escapes for mutation, the result is a structural snapshot independent of the earlier source collection, along with `LinkedHashSet`'s iterator order contract. Note that the wrapper is still a *view* of the backing set; if the backing set is mutated via an alias elsewhere, the view reflects the change.
 
-Không nhầm với:
+Do not confuse with:
 
 ~~~java
 var source = new LinkedHashSet<>(List.of("C", "A", "B"));
@@ -250,9 +250,9 @@ source.add("D");
 System.out.println(new ArrayList<>(liveView)); // [C, A, B, D]
 ~~~
 
-Ở ví dụ thứ hai, wrapper nhìn trực tiếp vào mutable source, vì thế không phải snapshot độc lập.
+In the second example, the wrapper looks directly at the mutable source, so it is not an independent snapshot.
 
-### Cách D — Cần SortedSet với comparator
+### Approach D — Need a `SortedSet` with a Comparator
 
 ~~~java
 var source = new TreeSet<>(List.of("C", "A", "B"));
@@ -263,22 +263,22 @@ var sortedSnapshot = Collections.unmodifiableSortedSet(
 System.out.println(new ArrayList<>(sortedSnapshot)); // [A, B, C]
 ~~~
 
-`TreeSet` có trật tự so sánh, còn wrapper ngăn sửa qua kết quả. Nếu ứng dụng cần comparator đặc biệt, chọn và duy trì comparator đó; khi sao chép, bảo đảm constructor/cách tạo thực sự dùng comparator theo yêu cầu.
+`TreeSet` maintains comparison order, while the wrapper blocks modifications through the result. If the application needs a custom comparator, select and retain that comparator; when copying, ensure the constructor/creation path actually uses the required comparator.
 
-| Yêu cầu | Lựa chọn |
+| Requirement | Choice |
 | --- | --- |
-| Unmodifiable, chỉ quan tâm membership | `Set.copyOf(source)` |
-| Unmodifiable, giữ thứ tự và duplicate | `List.copyOf(source)` nếu source có iterator order đáng tin |
-| Unique, giữ thứ tự xuất hiện đầu tiên | `List.copyOf(new LinkedHashSet<>(source))` |
-| Unmodifiable Set, giữ insertion order | `Collections.unmodifiableSet(new LinkedHashSet<>(source))` |
-| Set có thứ tự so sánh | `Collections.unmodifiableSortedSet(new TreeSet<>(source))` |
-| Danh sách giá trị sort từ Set | `set.stream().sorted().toList()` |
+| Unmodifiable, only care about membership | `Set.copyOf(source)` |
+| Unmodifiable, preserve order and duplicates | `List.copyOf(source)` if source has a reliable iterator order |
+| Unique, preserve first-seen order | `List.copyOf(new LinkedHashSet<>(source))` |
+| Unmodifiable Set, preserve insertion order | `Collections.unmodifiableSet(new LinkedHashSet<>(source))` |
+| Set with comparison order | `Collections.unmodifiableSortedSet(new TreeSet<>(source))` |
+| Sorted list of values from a Set | `set.stream().sorted().toList()` |
 
-## 7. Chương trình hoàn chỉnh Java 17+ và stdout đáng tin
+## 7. Complete Java 17+ Program and Reliable Stdout
 
-Ví dụ sau không in trực tiếp thứ tự của `Set.copyOf`. Nó kiểm tra membership, snapshot cấu trúc, live view, duplicate, null và các kết quả được sắp xếp hoặc bảo toàn insertion order **có chủ đích**.
+The following example avoids directly printing the order of `Set.copyOf`. It tests membership, structural snapshots, live views, duplicates, `null`, and results that are **intentionally** sorted or insertion-order-preserving.
 
-Lưu đúng tên file **`SetCopyOfIterationDemo.java`**:
+Save with the exact filename **`SetCopyOfIterationDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -338,14 +338,14 @@ public class SetCopyOfIterationDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn hỗ trợ `--release 17`:
+Compile and run with JDK 17 or newer supporting `--release 17`:
 
 ~~~bash
 javac --release 17 SetCopyOfIterationDemo.java
 java SetCopyOfIterationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 sourceOrder=[pear, apple, banana]
@@ -364,21 +364,21 @@ copyImmutable=true
 nullRejected=true
 ~~~
 
-### Vì sao các dòng đều xác định?
+### Why Are All Lines Deterministic?
 
-1. `source` là `LinkedHashSet`, nên `new ArrayList<>(source)` ban đầu có thứ tự `pear, apple, banana`.
-2. Kết quả `copy` có ba phần tử; `copy.contains("apple")` là true, và `Set.equals` so sánh membership nên không phụ thuộc iteration order.
-3. `new TreeSet<>(copy)` chủ động sort theo `String`, tạo `[apple, banana, pear]`.
-4. `orderedList` và `orderedSetSnapshot` được tạo **trước** khi thêm `"date"` vào source; chúng giữ cấu trúc ban đầu.
-5. `liveView` đọc trực tiếp source, vì thế thấy `"date"`; `copy` và những snapshot không thấy phần tử thêm sau khi copy.
-6. `Set.copyOf(List.of("x", "y", "x"))` gộp duplicate; membership của `x` vẫn là true và kích thước là 2.
-7. Gọi `copy.add("new")` ném `UnsupportedOperationException`. Nguồn chứa null làm `Set.copyOf` ném `NullPointerException`; hai ngoại lệ được bắt để chương trình chạy hết.
+1. `source` is a `LinkedHashSet`, so `new ArrayList<>(source)` initially has the order `pear, apple, banana`.
+2. `copy` has three elements; `copy.contains("apple")` is `true`, and `Set.equals` compares membership so it does not depend on iteration order.
+3. `new TreeSet<>(copy)` explicitly sorts by `String`, yielding `[apple, banana, pear]`.
+4. `orderedList` and `orderedSetSnapshot` were created **before** `"date"` was added to `source`; they keep their original structure.
+5. `liveView` reads `source` directly, so it sees `"date"`; `copy` and the snapshots do not see elements added after copying.
+6. `Set.copyOf(List.of("x", "y", "x"))` merges duplicates; membership of `x` remains `true` and the size is 2.
+7. Calling `copy.add("new")` throws `UnsupportedOperationException`. A source containing `null` causes `Set.copyOf` to throw `NullPointerException`; both exceptions are caught so the program finishes.
 
-Không có một dòng stdout nào phụ thuộc vào thứ tự ngẫu nhiên của unmodifiable Set.
+Not a single line of stdout depends on the randomized iteration order of an unmodifiable Set.
 
-## 8. Cẩn trọng với duplicate, null và object mutable
+## 8. Watch Out for Duplicates, Null, and Mutable Objects
 
-### Duplicate theo `equals`
+### Duplicates Under `equals`
 
 ~~~java
 var source = List.of("A", "B", "A");
@@ -388,45 +388,45 @@ System.out.println(copy.size());        // 2
 System.out.println(copy.contains("B")); // true
 ~~~
 
-Nếu nguồn có **nhiều object khác nhau nhưng bằng nhau theo `equals`**, `Set.copyOf` chỉ giữ một đại diện cho mỗi nhóm trùng, và **không cam kết chọn object đầu tiên hay cuối cùng**. Nếu nghiệp vụ muốn “giữ bản ghi sớm nhất” hoặc “giữ bản ghi mới nhất”, phải thực hiện lựa chọn đó chủ động trong thuật toán trước khi trả kết quả.
+If the source contains **multiple distinct objects that are equal under `equals`**, `Set.copyOf` retains only one representative per duplicate group, and **does not guarantee choosing the first or last object**. If business logic needs "keep the earliest record" or "keep the latest record", perform that selection explicitly in your algorithm before returning the result.
 
-`Set.of("A", "A")` là API khác: nó ném `IllegalArgumentException` khi có duplicate argument, chứ không loại trùng như `Set.copyOf`.
+`Set.of("A", "A")` is a different API: it throws `IllegalArgumentException` on duplicate arguments rather than deduplicating like `Set.copyOf`.
 
 ### Null
 
 ~~~java
-// Các lời gọi minh họa lỗi runtime:
+// Calls illustrating runtime errors:
 Set.copyOf(null); // NullPointerException
 Set.copyOf(java.util.Arrays.asList("A", null)); // NullPointerException
 ~~~
 
-`Set.copyOf` từ chối cả nguồn null và phần tử null. Không kết luận rằng phần tử null sẽ bị lọc giống duplicate. Nếu input có khả năng chứa null, cần chính sách xử lý đầu vào rõ ràng.
+`Set.copyOf` rejects both a `null` source and `null` elements. Do not conclude that `null` elements will be filtered out like duplicates. If input can contain `null`, an explicit input-handling policy is required.
 
-### Element mutable
+### Mutable Elements
 
-Giữ một object mutable trong `Set.copyOf` không biến object thành immutable. Nếu thay trạng thái của object sau khi copy, đối tượng vẫn là object đó. Đặc biệt, nếu sửa trường ảnh hưởng `equals/hashCode` của phần tử được dùng trong set, những thao tác tra cứu theo hash có thể không còn ổn định.
+Holding a mutable object in `Set.copyOf` does not make the object immutable. If the object's state changes after copying, it is still the same object. In particular, mutating fields that affect `equals`/`hashCode` of an element in a set can make hash-based lookups unstable.
 
-Đối với key, ID hoặc value object dùng trong set, nên ưu tiên kiểu có equality bất biến hoặc sao chép/chuẩn hóa phần tử nếu yêu cầu snapshot bất biến sâu. Đây là giới hạn của **shallow copy**, không phải giới hạn riêng về iteration order.
+For keys, IDs, or value objects used in sets, prefer types with immutable equality or copy/normalize elements if a deeply immutable snapshot is required. This is a limitation of **shallow copy**, not a limitation specific to iteration order.
 
-### Identity và concurrency
+### Identity and Concurrency
 
-- Không dùng `copy == source` hoặc `copy != source` làm hợp đồng: `Set.copyOf` có thể tái sử dụng unmodifiable input phù hợp.
-- Unmodifiable set không tự tạo một snapshot giao dịch an toàn khi collection nguồn đang bị **sửa đồng thời** từ thread khác; cần đồng bộ phù hợp khi chốt dữ liệu.
-- Không dùng identity của collection factory trả về cho đồng bộ hóa hay quy tắc nghiệp vụ. Các unmodifiable collection factory được đặc tả theo hướng value-based.
+- Do not treat `copy == source` or `copy != source` as a contract: `Set.copyOf` may reuse a suitable unmodifiable input.
+- An unmodifiable set does not automatically take a safe transactional snapshot if the source collection is being **modified concurrently** by another thread; coordinate appropriately when snapshotting data.
+- Do not use the object identity of returned factory collections for synchronization or business rules. Unmodifiable collection factories are specified with value-based semantics.
 
-## 9. Vì sao có thể thấy thứ tự khác giữa các lần chạy?
+## 9. Why Might Different Orders Appear Across Runs?
 
-Tài liệu **Creating Unmodifiable Lists, Sets, and Maps** của Oracle có mục “Randomized Iteration Order” giải thích: việc unmodifiable Set/Map có thứ tự duyệt thay đổi có chủ đích nhằm giúp người lập trình phát hiện phụ thuộc sai vào order.
+Oracle's **Creating Unmodifiable Lists, Sets, and Maps** guide has a "Randomized Iteration Order" section explaining that giving unmodifiable Sets/Maps a changing iteration order is intentional to help developers detect improper reliance on order.
 
-Cần diễn đạt đúng:
+Put accurately:
 
-- Có thể thấy các thứ tự khác nhau khi khởi động JVM nhiều lần hoặc thay đổi bản JDK.
-- **Không có quy tắc** rằng thứ tự bắt buộc đổi ở *mọi* lần chạy. Hai lần giống nhau không tạo thành cam kết.
-- Không suy từ hash code, implementation private hoặc hệ điều hành rằng `Set.copyOf` “vốn luôn duyệt theo thứ tự X”.
-- Không đánh đồng mọi Set: `LinkedHashSet` có iteration order theo chèn, `TreeSet` theo comparator, còn `Set.copyOf` thì không bảo đảm.
-- Đặc tả về order mới là căn cứ viết API và test, không phải hình thức `toString()` quan sát được trên một máy.
+- You may see different orders across multiple JVM launches or across JDK versions.
+- **There is no rule** that the order must change on *every* run. Two identical runs do not constitute a guarantee.
+- Do not infer from hash codes, private implementations, or OS details that `Set.copyOf` "always iterates in order X".
+- Do not lump all Sets together: `LinkedHashSet` has insertion iteration order, `TreeSet` has comparator order, while `Set.copyOf` has no guaranteed order.
+- The order specification—not the `toString()` output observed on one machine—is the basis for writing APIs and tests.
 
-Ví dụ nếu muốn CSV có thứ tự:
+Example when ordered CSV is needed:
 
 ~~~java
 var data = List.of("pending", "active", "closed");
@@ -442,66 +442,66 @@ System.out.println(byEncounter);  // pending,active,closed
 System.out.println(alphabetical); // active,closed,pending
 ~~~
 
-Ở đây, **LinkedHashSet** hoặc **TreeSet** quyết định thứ tự. Không phụ thuộc `String.join(",", Set.copyOf(data))`, vì điều đó không có hợp đồng thứ tự phù hợp cho kết quả cần ổn định.
+Here, **`LinkedHashSet`** or **`TreeSet`** governs the order. Do not rely on `String.join(",", Set.copyOf(data))`, because it lacks an order contract suitable for deterministic output.
 
-## 10. Lỗi phổ biến và cách sửa
+## 10. Common Mistakes and Fixes
 
-| Lỗi | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| Giả định `Set.copyOf(linkedHashSet)` luôn giữ insertion order | Hợp đồng Set copy không hứa điều đó | Dùng `List.copyOf(new LinkedHashSet<>(source))` hoặc unmodifiable LinkedHashSet snapshot |
-| Giả định `Set.copyOf(treeSet)` giữ sort order | Kết quả không được công bố là SortedSet | Dùng TreeSet/sorted wrapper hoặc sort tường minh |
-| So sánh `set.toString()` với một thứ tự cụ thể | `toString()` duyệt theo iterator | So sánh membership bằng `Set.equals` |
-| Dùng `set.iterator().next()` làm phần tử được chèn đầu tiên | Không có first theo hợp đồng Set copy | Duy trì list/ordered set từ đầu |
-| Dùng `new ArrayList<>(Set.copyOf(source))` để giữ thứ tự nguồn | Chỉ sao chép iterator của set copy | Giữ order trước, hoặc sắp xếp sau theo comparator |
-| Dùng `Set.copyOf` và mong giữ duplicate | Set chỉ có các giá trị phân biệt | Dùng List khi số lần xuất hiện có ý nghĩa |
-| Cho rằng `Set.copyOf` ném `IllegalArgumentException` do duplicate | Quy tắc này thuộc `Set.of` | `Set.copyOf` gộp duplicate |
-| Cho rằng Set copy chấp nhận null | `Set.copyOf` từ chối null | Xử lý null trước khi copy |
-| Cho rằng `Collections.unmodifiableSet(source)` là snapshot | Nó là view lên source; sửa nguồn vẫn thấy trong view | Sao chép backing set trước khi bọc |
-| Cho rằng unmodifiable nghĩa object element immutable | Không tự sao chép sâu phần tử | Dùng immutable element/defensive copy khi cần |
+| Assuming `Set.copyOf(linkedHashSet)` always keeps insertion order | The Set copy contract makes no such promise | Use `List.copyOf(new LinkedHashSet<>(source))` or an unmodifiable `LinkedHashSet` snapshot |
+| Assuming `Set.copyOf(treeSet)` keeps sort order | The result is not declared as a `SortedSet` | Use a `TreeSet`/sorted wrapper or sort explicitly |
+| Comparing `set.toString()` against a specific order | `toString()` iterates via the iterator | Compare membership with `Set.equals` |
+| Using `set.iterator().next()` as the first inserted element | There is no "first" in the Set copy contract | Maintain a list/ordered set from the start |
+| Using `new ArrayList<>(Set.copyOf(source))` to preserve source order | Only copies the set copy's iterator | Preserve order beforehand, or sort afterward via comparator |
+| Using `Set.copyOf` expecting duplicates to remain | A Set only holds distinct values | Use a `List` when occurrence counts matter |
+| Thinking `Set.copyOf` throws `IllegalArgumentException` for duplicates | That rule belongs to `Set.of` | `Set.copyOf` collapses duplicates |
+| Thinking a Set copy accepts `null` | `Set.copyOf` rejects `null` | Handle `null` before copying |
+| Thinking `Collections.unmodifiableSet(source)` is a snapshot | It is a view over `source`; source edits appear in the view | Copy the backing set before wrapping |
+| Thinking unmodifiable means element objects are immutable | Does not deep-copy elements | Use immutable elements or defensive copies when needed |
 
-## 11. Tự đánh giá
+## 11. Self-Assessment
 
-**Câu 1.** `Set.copyOf(new LinkedHashSet<>(List.of("B", "A")))` có bảo đảm iterator trả B trước A?
+**Question 1.** Does `Set.copyOf(new LinkedHashSet<>(List.of("B", "A")))` guarantee that the iterator yields B before A?
 
-**Đáp án:** Không. `LinkedHashSet` có thứ tự chèn, nhưng `Set.copyOf` không giữ cam kết đó.
+**Answer:** No. `LinkedHashSet` has insertion order, but `Set.copyOf` does not preserve that guarantee.
 
-**Câu 2.** Có thể test `Set.copyOf(List.of("B", "A"))` bằng `equals(Set.of("A", "B"))` không?
+**Question 2.** Can `Set.copyOf(List.of("B", "A"))` be tested using `equals(Set.of("A", "B"))`?
 
-**Đáp án:** Có. `Set.equals` không phụ thuộc thứ tự, và hai set có cùng membership.
+**Answer:** Yes. `Set.equals` is order-independent, and both sets have the same membership.
 
-**Câu 3.** `new ArrayList<>(Set.copyOf(list))` có khôi phục thứ tự ban đầu của list không?
+**Question 3.** Does `new ArrayList<>(Set.copyOf(list))` restore the original order of `list`?
 
-**Đáp án:** Không. Nó chỉ ghi thứ tự iterator của set copy, vốn không được cam kết.
+**Answer:** No. It only captures the set copy's iterator order, which is not guaranteed.
 
-**Câu 4.** Cách nào vừa loại trùng vừa giữ lần xuất hiện đầu tiên của một List nguồn?
+**Question 4.** Which approach both deduplicates and preserves the first occurrence order of a source List?
 
-**Đáp án:** `List.copyOf(new LinkedHashSet<>(sourceList))`, khi input không có null và đã có thứ tự đáng tin.
+**Answer:** `List.copyOf(new LinkedHashSet<>(sourceList))`, provided the input contains no `null` and already has a reliable order.
 
-**Câu 5.** Muốn Set unmodifiable với insertion order, có thể dùng gì?
+**Question 5.** If an unmodifiable Set with insertion order is needed, what can be used?
 
-**Đáp án:** `Collections.unmodifiableSet(new LinkedHashSet<>(source))` khi backing copy không bị rò rỉ; khác với `Collections.unmodifiableSet(source)` nếu source vẫn mutable ở nơi khác.
+**Answer:** `Collections.unmodifiableSet(new LinkedHashSet<>(source))` when the backing copy is not leaked; unlike `Collections.unmodifiableSet(source)` if `source` remains mutable elsewhere.
 
-**Câu 6.** `Set.copyOf(List.of("A", "A", "B"))` có lỗi duplicate không?
+**Question 6.** Does `Set.copyOf(List.of("A", "A", "B"))` throw a duplicate error?
 
-**Đáp án:** Không. Kết quả có hai giá trị phân biệt. `Set.of("A", "A", "B")` mới ném `IllegalArgumentException`.
+**Answer:** No. The result has two distinct values. `Set.of("A", "A", "B")` is the one that throws `IllegalArgumentException`.
 
-**Câu 7.** `Set.copyOf` có bảo đảm thứ tự thay đổi ở mọi lần JVM khởi động?
+**Question 7.** Does `Set.copyOf` guarantee that the order changes on every JVM startup?
 
-**Đáp án:** Không. API chỉ nói iteration order unspecified và subject to change. Không có cam kết order phải đổi theo lịch nào.
+**Answer:** No. The API only states iteration order is unspecified and subject to change. There is no promise that order changes on any schedule.
 
-**Câu 8.** `Set.copyOf` có cho phép phần tử null không?
+**Question 8.** Does `Set.copyOf` allow `null` elements?
 
-**Đáp án:** Không. Nguồn chứa null hoặc chính nguồn là null dẫn đến `NullPointerException`.
+**Answer:** No. A source containing `null` or a `null` source itself causes `NullPointerException`.
 
-## 12. Nguồn chính thức đang áp dụng
+## 12. Current Official Sources
 
-- [Oracle Java SE 27 — Set](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): đặc điểm unmodifiable Set, iteration order “unspecified and is subject to change” và API `Set.copyOf`.
-- [Oracle Java SE 17 — Set.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): hợp đồng và mốc Since: 10.
-- [Oracle JDK 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): tạo unmodifiable copies và giải thích randomized iteration order.
+- [Oracle Java SE 27 — Set](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): unmodifiable Set characteristics, iteration order "unspecified and is subject to change", and `Set.copyOf` API.
+- [Oracle Java SE 17 — Set.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): contract and `Since: 10` milestone.
+- [Oracle JDK 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): creating unmodifiable copies and explaining randomized iteration order.
 - [Oracle Java SE 17 — LinkedHashSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedHashSet.html): insertion order.
-- [Oracle Java SE 17 — TreeSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/TreeSet.html): sorted set và comparator.
-- [Oracle Java SE 17 — List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): bảo toàn iteration order đầu vào thành list không sửa được.
-- [Oracle Java SE 17 — Collections.unmodifiableSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): unmodifiable view trên backing set.
-- [Dev.java — Collection Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): cách dùng factory hiện hành.
+- [Oracle Java SE 17 — TreeSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/TreeSet.html): sorted set and comparator.
+- [Oracle Java SE 17 — List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): preserving input iteration order into an unmodifiable list.
+- [Oracle Java SE 17 — Collections.unmodifiableSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): unmodifiable view over a backing set.
+- [Dev.java — Collection Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): current usage of factory methods.
 
-**Ghi nhớ:** `Set.copyOf` chỉ cam kết một **tập phần tử phân biệt, không sửa được**; nó **không hứa thứ tự duyệt**. Khi bài toán cần thứ tự cố định, hãy chọn đúng `LinkedHashSet`, `TreeSet`, một `List` ghi nhận order hoặc thao tác sort tường minh.
+**Takeaway:** `Set.copyOf` only guarantees an **unmodifiable set of distinct elements**; it **does not promise iteration order**. When a problem requires a fixed order, pick the right `LinkedHashSet`, `TreeSet`, an order-preserving `List`, or an explicit sort operation.

@@ -1,33 +1,33 @@
-# Kiểm thử chữ ký XML: sửa đổi nội dung, sai khóa và tham chiếu không mong muốn (Java 17+)
+# Testing XML Signatures: Content Tampering, Wrong Keys, and Unexpected References (Java 17+)
 
-## 1. Vì sao “XMLSignature.validate() trả true” vẫn có thể chưa đủ?
+## 1. Why Might "XMLSignature.validate() Returns True" Still Be Insufficient?
 
-Trong hệ thống trao đổi hóa đơn điện tử, hợp đồng, thông điệp nghiệp vụ hoặc chứng từ XML, chữ ký số giúp kiểm tra **tính toàn vẹn của những dữ liệu được tham chiếu** và tính hợp lệ của chữ ký trên phần `SignedInfo`. Tuy nhiên, một thông điệp có thể **được ký hợp lệ về mặt toán học nhưng lại không bảo vệ đúng phần tử nghiệp vụ mà ứng dụng định dùng**. Đây là lý do kiểm thử XML Signature không thể chỉ có một “happy path” và một lời gọi `signature.validate(context)`.
+In systems exchanging e-invoices, contracts, business messages, or XML vouchers, digital signatures verify the **integrity of referenced data** and the validity of the signature over `SignedInfo`. However, a message can be **mathematically validly signed while failing to protect the exact business element the application intends to use**. That is why XML Signature testing cannot consist solely of a "happy path" and a single `signature.validate(context)` call.
 
-Ba nhóm kiểm thử trọng tâm:
+Three core test groups:
 
-1. **Sửa đổi nội dung đã ký:** thay số tiền hoặc mã đơn hàng nhưng giữ nguyên chữ ký. Kỳ vọng phần digest của `Reference` không khớp, nên core validation thất bại. Riêng `SignatureValue` vẫn có thể **true** vì `SignedInfo` chưa bị sửa.
-2. **Sai khóa xác minh:** dùng public key khác với public key tương ứng private key đã ký. Kỳ vọng `SignatureValue` thất bại; phần `Reference` có thể vẫn true vì nội dung XML chưa đổi. Đừng nhầm đây với “tệp không nguyên vẹn” — đó là hai điều kiện khác.
-3. **Tham chiếu không mong muốn:** XML có chữ ký RSA-SHA256 **hoàn toàn hợp lệ** nhưng `Reference URI` chỉ tới `<Memo>` thay vì `<Invoice>`, hoặc có thêm một `Reference` không được giao thức chấp nhận. Kỳ vọng **core có thể true**, nhưng **business verification phải reject** trước khi sử dụng dữ liệu.
+1. **Tampering with signed content:** changing the amount or order ID while keeping the signature unchanged. Expected: the `Reference` digest mismatches, so core validation fails. `SignatureValue` itself may remain **true** because `SignedInfo` was not edited.
+2. **Wrong verification key:** using a public key that does not correspond to the signing private key. Expected: `SignatureValue` fails; `Reference` may remain true because XML content did not change. Do not confuse this with "corrupted file" — those are two distinct conditions.
+3. **Unexpected reference:** XML has a **completely valid** RSA-SHA256 signature, yet `Reference URI` points to `<Memo>` instead of `<Invoice>`, or includes an extra `Reference` disallowed by the protocol. Expected: **core may be true**, yet **business verification must reject** before consuming data.
 
-Các kịch bản đi kèm:
-- **External Reference URI** như `https://example.invalid/untrusted`: từ chối **trước dereference**, không mở network/file chỉ để thử xem signature có hợp lệ.
-- **Duplicate ID / signature wrapping:** từ chối khi có nhiều nodes có thể khớp với ID nghiệp vụ, hoặc dữ liệu ứng dụng sử dụng không phải dữ liệu đã được ký.
-- **DTD/XXE:** chặn từ **giai đoạn DOM parser**, vì `DOMValidateContext` không phải lớp bảo vệ XML parser đã chạy trước đó.
-- **XMLSignature/Reference cache:** nếu cần thử dữ liệu sửa đổi, dùng **DOM mới và DOMValidateContext mới**, không thay DOM rồi gọi lại trên `XMLSignature` đã cache kết quả.
+Accompanying scenarios:
+- **External Reference URI** such as `https://example.invalid/untrusted`: reject **before dereferencing**; never open network/files just to test whether a signature validates.
+- **Duplicate ID / signature wrapping:** reject when multiple nodes can match the business ID, or when the data consumed by the app is not the data that was signed.
+- **DTD/XXE:** block at the **DOM parser stage**, because `DOMValidateContext` is not a defense for an XML parser that ran earlier.
+- **XMLSignature/Reference cache:** when testing modified data, use a **fresh DOM and fresh `DOMValidateContext`**; never mutate the DOM and re-call on an `XMLSignature` that already cached its result.
 
-Trong Java SE hiện hành, các API còn được hỗ trợ thuộc **`java.xml.crypto`** và **`java.xml`**. Ví dụ sử dụng Java **17+**, `javax.xml.crypto.dsig.XMLSignature`, `XMLSignatureFactory`, `DOMSignContext` và `DOMValidateContext`. `javax.xml.crypto.*` là package đúng trong Java SE 25, không cần một thư viện XMLDSig legacy.
+In current Java SE, supported APIs belong to **`java.xml.crypto`** and **`java.xml`**. The examples use Java **17+**, `javax.xml.crypto.dsig.XMLSignature`, `XMLSignatureFactory`, `DOMSignContext`, and `DOMValidateContext`. `javax.xml.crypto.*` is the right package in Java SE 25; no legacy XMLDSig library is needed.
 
-## 2. Mô hình kiểm thử: ba lớp điều kiện phải cùng đúng
+## 2. Testing Model: Three Conditions That Must All Pass
 
 ~~~text
-          XML nhận được (bytes)
+          Received XML (bytes)
                    |
-             DOM parser an toàn
+             Secure DOM parser
                    |
-               Cấu trúc XML?
+               XML structure?
                    |
-              Định danh ID?
+              ID identification?
                    |
               1 Signature?
                    |
@@ -35,85 +35,85 @@ Trong Java SE hiện hành, các API còn được hỗ trợ thuộc **`java.xm
                    |
           XMLSignatureFactory.unmarshal
                    |
-          kiểm tra signed policy
-          Reference URI / số Reference /
-          thuật toán / transforms
+          Check signed policy:
+          Reference URI / Reference count /
+          algorithms / transforms
                    |
-            Chỉ URI được phép
+            Allowed URIs only
                    |
             Core XMLDSig validate
               /             \
     SignatureValue        Reference digest(s)
-       đúng?                  đúng?
+       valid?                  valid?
               \             /
-                cả hai đúng?
+                both valid?
                    |
           Key trust / authorization
                    |
-       đúng signed business element?
+       exact signed business element?
                    |
              ACCEPT / REJECT
 ~~~
 
-Một đơn vị kết quả nên phân biệt rõ:
+A result unit should clearly distinguish:
 
-| Trạng thái | Ý nghĩa | Chấp nhận nghiệp vụ? |
+| Status | Meaning | Business Acceptance? |
 | --- | --- | --- |
-| `SignatureValue=true` | Chữ ký trên canonicalized `SignedInfo` xác minh được với public key đang dùng | **Chưa đủ** |
-| `Reference=true` | Digest của dữ liệu `Reference` sau transforms khớp | **Chưa đủ** |
-| `core=true` | XML Signature core validation đúng, gồm SignatureValue và các References | **Chưa đủ** |
-| `core=true, policy=false` | Chữ ký toán học đúng nhưng ký sai phần tử, sai tập References hoặc key identity không hợp quy định | **Không** |
-| `evaluated=false` | Validator cố ý **không chạy crypto/dereference** vì URI, thuật toán hoặc cấu trúc không được phép | **Không** |
-| `accepted=true` | Core hợp lệ **và** chính sách ứng dụng xác nhận khóa tin cậy, đúng signed target, cấu trúc, IDs, số References, thuật toán | **Có**, nếu các điều kiện nghiệp vụ khác cũng đúng |
+| `SignatureValue=true` | Signature over canonicalized `SignedInfo` verifies with current public key | **Insufficient** |
+| `Reference=true` | Digest of `Reference` data after transforms matches | **Insufficient** |
+| `core=true` | XML Signature core validation passes, including SignatureValue and References | **Insufficient** |
+| `core=true, policy=false` | Signature is mathematically valid yet signed the wrong element, wrong Reference set, or failed key identity policy | **No** |
+| `evaluated=false` | Validator intentionally **skipped crypto/dereferencing** because URI, algorithm, or structure was disallowed | **No** |
+| `accepted=true` | Core is valid **and** application policy confirms trusted key, exact signed target, structure, IDs, Reference count, algorithms | **Yes**, if other business rules also pass |
 
-**Không đánh đồng “chưa kiểm tra” với “đã kiểm tra và sai”.** Trong ví dụ chạy ở phần 6, `Verdict.evaluated` tách riêng hai trạng thái. Trường hợp URI external bị từ chối trước cryptographic validation trả `evaluated=false`; nó không gửi một request mạng và cũng không kết luận giá trị digest external.
+**Never equate "not evaluated" with "evaluated and failed."** In the runnable example in Section 6, `Verdict.evaluated` separates the two states. The external URI case rejected before cryptographic validation returns `evaluated=false`; it sends zero network requests and draws no conclusion about the external digest value.
 
-### Vì sao `SignatureValue` và `Reference` độc lập?
+### Why Are `SignatureValue` and `Reference` Independent?
 
-`SignedInfo` chứa danh sách `Reference URI` và các digest đã được tính. `SignatureValue` là chữ ký khóa riêng trên canonicalized `SignedInfo`. Do đó:
+`SignedInfo` contains the list of `Reference URI`s and computed digests. `SignatureValue` is the private-key signature over canonicalized `SignedInfo`. Therefore:
 
 ~~~text
-Invoice gốc: amount = 125.50
-Reference digest trên #invoice-42 -> D1
-SignedInfo chứa D1
-PrivateKey ký SignedInfo -> SignatureValue S
+Original Invoice: amount = 125.50
+Reference digest on #invoice-42 -> D1
+SignedInfo holds D1
+PrivateKey signs SignedInfo -> SignatureValue S
 
-Attacker sửa amount = 999.99, không sửa SignedInfo/S:
-    SignatureValue S vẫn khớp SignedInfo -> true
-    Reference digest thực tế D2 != D1 -> false
+Attacker edits amount = 999.99, leaves SignedInfo/S intact:
+    SignatureValue S still matches SignedInfo -> true
+    Actual Reference digest D2 != D1 -> false
     XMLSignature.validate(...) -> false
 ~~~
 
-Ngược lại, dùng public key khác vẫn có thể đọc và hash XML thành D1, nên `Reference=true`, nhưng public key đó không xác minh được chữ ký S, nên `SignatureValue=false`.
+Conversely, using a different public key still reads and hashes the XML to D1, so `Reference=true`, yet that public key cannot verify signature S, so `SignatureValue=false`.
 
-**Một lỗi nghiêm trọng** là chỉ gọi:
+**A critical bug** is calling only:
 
 ~~~java
 boolean ok = signature.getSignatureValue().validate(context);
 ~~~
 
-rồi xem đây là “nội dung XML còn nguyên vẹn”. Method này **chỉ** kiểm tra `SignatureValue`. Để xác nhận XMLDSig core, gọi **`signature.validate(context)`** với context đã cấu hình; nếu cần diagnostics, kiểm tra thêm từng `Reference.validate(context)` nhưng **không** dùng chúng riêng lẻ thay core+policy.
+and treating it as "XML content is intact." That method **only** checks `SignatureValue`. To confirm XMLDSig core, call **`signature.validate(context)`** on the configured context; for diagnostics, inspect each `Reference.validate(context)` as well, yet **never** rely on them individually instead of core+policy.
 
-## 3. Test matrix tối thiểu cho XML Signature
+## 3. Minimum Test Matrix for XML Signatures
 
-| Mã test | Đầu vào/thay đổi | SignatureValue | Reference(s) | Core | Kỳ vọng policy |
+| Test ID | Input/Modification | SignatureValue | Reference(s) | Core | Expected Policy |
 | --- | --- | --- | --- | --- | --- |
-| T0 | XML nguyên bản, trusted key, đúng URI | true | true | true | **ACCEPT** |
-| T1 | Sửa giá trị `Amount` của invoice đã ký | true | false | false | REJECT |
-| T2 | Dùng public key khác | false | true | false | REJECT |
-| T3 | Ký hợp lệ `#memo-7` thay cho `#invoice-42` | true | true | true | **REJECT** |
-| T4 | Ký cả `#invoice-42` và `#memo-7` nhưng contract chỉ cho 1 Reference | true | true | true | **REJECT** |
-| T5 | Thay URI thành `https://example.invalid/untrusted` | Không chạy | Không chạy | Không chạy | **REJECT trước dereference** |
-| T6 | Thêm node có `Id="invoice-42"` trùng | Không chạy | Không chạy | Không chạy | **REJECT cấu trúc** |
-| T7 | XML có DTD/external entity | Không parse thành DOM | Không chạy | Không chạy | **REJECT parser** |
+| T0 | Intact XML, trusted key, right URI | true | true | true | **ACCEPT** |
+| T1 | Edit `Amount` of signed invoice | true | false | false | REJECT |
+| T2 | Use different public key | false | true | false | REJECT |
+| T3 | Validly sign `#memo-7` instead of `#invoice-42` | true | true | true | **REJECT** |
+| T4 | Sign both `#invoice-42` and `#memo-7` when contract allows only 1 Reference | true | true | true | **REJECT** |
+| T5 | Change URI to `https://example.invalid/untrusted` | Not run | Not run | Not run | **REJECT before dereferencing** |
+| T6 | Add node with duplicate `Id="invoice-42"` | Not run | Not run | Not run | **REJECT structurally** |
+| T7 | XML with DTD/external entity | Not parsed into DOM | Not run | Not run | **REJECT at parser** |
 
-**Giới hạn của bảng:** kết quả true/false phía SignatureValue/Reference là **kỳ vọng của chương trình kiểm thử cụ thể** bên dưới, trong đó chỉ thay đúng một điều kiện mỗi lần và dùng một signature đã được sinh hợp lệ. Không có quy tắc rằng *mọi* tài liệu bị sửa đều cho SignatureValue true: nếu sửa luôn `SignedInfo` hoặc `SignatureValue`, SignatureValue sẽ thất bại; nếu sửa phần **không thuộc Reference**, core có thể vẫn true mà business policy phải xem xét.
+**Table scope:** the true/false outcomes for `SignatureValue`/`Reference` are **expectations of the specific test program** below, which mutates one condition at a time and starts from a validly generated signature. There is no universal rule that *every* modified document keeps `SignatureValue` true: if `SignedInfo` or `SignatureValue` itself is altered, `SignatureValue` fails; if parts **outside Reference** are altered, core can stay true and business policy must address it.
 
-T3 và T4 đặc biệt quan trọng: việc ký nhầm phần tử có thể xảy ra do cấu hình sai, mapping nhầm ID, một XML từ nguồn không tin cậy, hoặc signature-wrapping/payload-confusion. Ứng dụng không được cho phép bản ghi invoice chỉ vì **có một chữ ký hợp lệ ở nơi nào đó trong XML**.
+T3 and T4 are especially crucial: signing the wrong element can stem from misconfiguration, wrong ID mapping, untrusted external XML, or signature-wrapping/payload-confusion. An application must never approve an invoice record merely because **a valid signature exists somewhere in the XML**.
 
-## 4. Thiết kế tài liệu test có ranh giới rõ ràng
+## 4. Designing Test Documents with Clear Boundaries
 
-Ví dụ có một root `Envelope` chứa hai phần tử:
+The example has a root `Envelope` containing two elements:
 
 ~~~xml
 <d:Envelope xmlns:d="urn:demo:documents">
@@ -121,29 +121,29 @@ Ví dụ có một root `Envelope` chứa hai phần tử:
     <d:Amount>125.50</d:Amount>
   </d:Invoice>
   <d:Memo Id="memo-7">Unrelated note</d:Memo>
-  <!-- XML Signature được chèn làm child thứ ba của Envelope -->
+  <!-- XML Signature is inserted as the third child of Envelope -->
 </d:Envelope>
 ~~~
 
-Đây là **sơ đồ cấu trúc trước khi ký**, không phải output XML đầy đủ. Chương trình chạy:
-- Đăng ký hai attributes `Id` trong context bằng `setIdAttributeNS(element, null, "Id")`.
-- Tạo `Reference URI="#invoice-42"` cho trường hợp đúng; tạo `#memo-7` hoặc hai References cho negative tests.
-- Tạo chữ ký dưới `Envelope`, **bên ngoài `Invoice`** và `Memo`. Vì `Signature` không nằm trong nội dung của phần tử `Invoice` được tham chiếu, trường hợp này **không cần `Transform.ENVELOPED`**.
-- Dùng **SHA-256** cho digest và **RSA-SHA256** cho chữ ký, canonicalization inclusive.
-- Khai báo namespace prefix `d` **trước khi ký**, tránh việc serializer bổ sung namespace context sau khi tạo digest.
-- Sau ký, serialize sang bytes và **parse DOM mới** trước khi validate. Đây là điểm quan trọng để phát hiện lỗi canonicalization/namespace thường bị bỏ qua trong unit test chỉ làm việc với cùng một DOM.
+This is a **pre-signing structural diagram**, not full XML output. The runnable program:
+- Registers both `Id` attributes on the context via `setIdAttributeNS(element, null, "Id")`.
+- Builds `Reference URI="#invoice-42"` for the valid case; builds `#memo-7` or two References for negative tests.
+- Places the signature under `Envelope`, **outside `Invoice`** and `Memo`. Because `Signature` does not sit inside the referenced `Invoice` element, this case **does not need `Transform.ENVELOPED`**.
+- Uses **SHA-256** for digest and **RSA-SHA256** for signature, with inclusive canonicalization.
+- Declares namespace prefix `d` **before signing**, preventing the serializer from adding namespace context after digest generation.
+- After signing, serializes to bytes and **parses a fresh DOM** prior to validation. This is vital for catching canonicalization/namespace bugs often missed by unit tests operating on a single DOM.
 
-**Đây là một chữ ký same-document đặt ngoài signed element**, không phải ví dụ enveloped signature trên chính Invoice. Nếu chữ ký được chèn **bên trong** phần tử tham chiếu (enveloped signature), cần cân nhắc `Transform.ENVELOPED` để loại chữ ký ra khỏi dữ liệu trước khi tính digest. Không tự sao chép transform của ví dụ này sang mọi sơ đồ XMLDSig.
+**This is a same-document signature placed outside the signed element**, not an enveloped signature example inside `Invoice`. If the signature were inserted **inside** the referenced element (enveloped signature), you would need to consider `Transform.ENVELOPED` to strip the signature from the data prior to digesting. Do not blindly copy this example's transforms across all XMLDSig layouts.
 
-### Ai là chủ sở hữu trust?
+### Who Owns Trust?
 
-Trong test, `KeyPairGenerator` sinh một cặp RSA key; private key chỉ dùng ở `DOMSignContext`. Khi verify, caller truyền `signer.getPublic()` hoặc một public key cố ý sai; **không có `KeyInfo` trong XML**. Cách này làm rõ nguyên tắc: ứng dụng **không tin public key tùy ý do XML tự cung cấp**.
+In the test, `KeyPairGenerator` generates an RSA key pair; the private key is used only in `DOMSignContext`. When verifying, the caller supplies `signer.getPublic()` or an intentionally wrong public key; **there is no `KeyInfo` in the XML**. This clarifies the rule: applications **never trust arbitrary public keys supplied by the XML itself**.
 
-Trong production, trusted key thường đến từ keystore/truststore, PKIX certificate path hoặc hệ thống KMS/PKI đã xác minh identity/role. Điều kiện `SignatureValue=true` với bất kỳ public key nào người gửi tự đưa vào không đủ để xác thực người ký.
+In production, trusted keys typically come from a keystore/truststore, PKIX certificate path, or KMS/PKI system with verified identity/role. `SignatureValue=true` under an arbitrary sender-supplied public key is insufficient to authenticate the signer.
 
-## 5. Các API và invariants hiện hành cần kiểm tra
+## 5. Current APIs and Invariants to Verify
 
-### `DOMSignContext` và `DOMValidateContext`
+### `DOMSignContext` and `DOMValidateContext`
 
 ~~~java
 DOMSignContext signing =
@@ -151,7 +151,7 @@ DOMSignContext signing =
 signing.setIdAttributeNS(invoiceElement, null, "Id");
 xmlSignature.sign(signing);
 
-// Bên nhận phải tạo context MỚI sau khi parse:
+// Receiver must create a NEW context after parsing:
 DOMValidateContext verification =
         new DOMValidateContext(trustedPublicKey, signatureElement);
 verification.setIdAttributeNS(invoiceElement, null, "Id");
@@ -161,30 +161,30 @@ XMLSignature parsed = factory.unmarshalXMLSignature(verification);
 boolean core = parsed.validate(verification);
 ~~~
 
-Đây là **đoạn minh họa trong method** với `privateKey`, `envelopeElement`, `invoiceElement`, `signatureElement`, `xmlSignature` và `factory` đã khởi tạo, import các class tương ứng. Không thể chạy độc lập. Khi ký, context trỏ parent để thêm chữ ký; khi verify, context trỏ **chính nút Signature**.
+This is an **in-method illustration** with `privateKey`, `envelopeElement`, `invoiceElement`, `signatureElement`, `xmlSignature`, and `factory` initialized and their classes imported. It cannot run standalone. When signing, the context targets the parent where the signature is inserted; when verifying, the context targets the **Signature node itself**.
 
-`setIdAttributeNS` giúp same-document `Reference URI="#..."` tìm đúng element. Trong DOM, một attribute tên `Id` không tự động trở thành ID chỉ vì tên của nó; context cần ánh xạ rõ. Điều đó **không thay thế** kiểm tra ID **duy nhất**, element location hoặc XML schema: một attacker có thể đưa thêm attribute/nút cùng tên khiến code chọn sai phần tử.
+`setIdAttributeNS` helps same-document `Reference URI="#..."` locate the exact element. In DOM, an attribute named `Id` does not automatically become an ID merely from its name; the context needs explicit mapping. That **does not replace** checking ID **uniqueness**, element placement, or XML schema: an attacker could inject extra attributes/nodes with the same name causing code to select the wrong element.
 
-### `XMLSignature.validate` có cache
+### `XMLSignature.validate` Caches Results
 
-Javadoc Java SE 25 ghi:
-- `XMLSignature.validate(context)` chỉ tính core validation **ở lần gọi đầu** trên đối tượng đó; các lần sau trả về **kết quả cache**.
-- `XMLSignature.SignatureValue.validate(context)` cũng cache.
-- `Reference.validate(context)` chỉ tính digest validation lần đầu, sau đó trả kết quả cache.
+The Java SE 25 Javadoc states:
+- `XMLSignature.validate(context)` computes core validation **on the first call** on that object; subsequent calls return the **cached result**.
+- `XMLSignature.SignatureValue.validate(context)` also caches.
+- `Reference.validate(context)` computes digest validation only on the first call, returning the cached result afterward.
 
-**Vì vậy các negative tests phải parse lại bytes** hoặc tạo DOM/`DOMValidateContext`/unmarshalled `XMLSignature` mới cho mỗi case. Không viết:
+**Therefore negative tests must reparse bytes** or create a fresh DOM/`DOMValidateContext`/unmarshalled `XMLSignature` for each case. Never write:
 
 ~~~java
 boolean first = signature.validate(context);
 amountElement.setTextContent("999.99");
-boolean second = signature.validate(context); // Có thể trả kết quả cached!
+boolean second = signature.validate(context); // May return cached result!
 ~~~
 
-Đây là **anti-pattern được chú thích**, không phải kiểm thử đáng tin. Ở ví dụ runnable, mỗi trường hợp lấy `parse(goodBytes)` để có một cây DOM mới, hoặc sinh một signed fixture mới từ đầu. Mỗi test case độc lập.
+This is an **annotated anti-pattern**, not a reliable test. In the runnable example, each case calls `parse(goodBytes)` to obtain a fresh DOM tree, or builds a fresh signed fixture from scratch. Every test case is isolated.
 
-### `Reference URI`, số lượng và algorithm policy
+### `Reference URI`, Count, and Algorithm Policy
 
-Một profile invoice có thể yêu cầu **chính xác một Reference**:
+An invoice profile may mandate **exactly one Reference**:
 
 ~~~java
 List<? extends Reference> refs = signature.getSignedInfo().getReferences();
@@ -194,24 +194,24 @@ if (refs.size() != 1
 }
 ~~~
 
-Đoạn minh họa trong method, các objects đã có. **Không** coi “ít nhất một Reference trỏ đúng invoice” là đủ nếu profile không cho phép extra references; một chữ ký có thêm Reference tới dữ liệu không cần thiết vẫn core-valid nhưng cấu trúc không đúng giao thức. Với profile yêu cầu nhiều References, định nghĩa **allowlist chính xác theo URI/algorithm/transforms/target** thay vì áp rule một Reference cho mọi hệ thống.
+In-method illustration, assuming objects already exist. **Never** treat "at least one Reference points to the right invoice" as sufficient if the profile forbids extra references; a signature with an additional Reference to unrelated data stays core-valid yet violates the protocol structure. For profiles requiring multiple References, define an **exact allowlist over URI/algorithm/transforms/targets** rather than applying a single-Reference rule universally.
 
-Lựa chọn kiểm thử **không mở URI external**. Trước khi gọi `signature.validate(context)` hay `ref.validate(context)`, phải giới hạn references theo trust policy. Dữ liệu ngoài document cần allowlist/bounded resolver riêng nếu thật sự bắt buộc; không dùng `URIDereferencer` tải `file:`/`http:`/`https:` tùy ý.
+The test design **refuses external URIs**. Before calling `signature.validate(context)` or `ref.validate(context)`, constrain references per trust policy. External data requires a dedicated allowlist/bounded resolver if truly mandatory; never let `URIDereferencer` fetch arbitrary `file:`/`http:`/`https:`.
 
-## 6. Chương trình Java 17+ chạy được: bộ negative tests đầy đủ
+## 6. Runnable Java 17+ Program: Full Negative Test Suite
 
-Tạo file **`XmlSignatureAdversarialTests.java`**. Chỉ cần JDK 17+, không cần Maven, Bouncy Castle, internet, file chứng thư hay database. Mã sử dụng Java `record`, `DOM`, `javax.xml.crypto.dsig`, `JAXP` và RSA từ JDK.
+Create **`XmlSignatureAdversarialTests.java`**. Requires only JDK 17+, with no Maven, Bouncy Castle, internet, certificate files, or database. The code uses Java `record`, `DOM`, `javax.xml.crypto.dsig`, `JAXP`, and JDK RSA.
 
-**Các nguyên tắc trong mã:**
-- `secureBuilder()` cấm DTD/external entities và bật namespace awareness.
-- `sign(...)` ký các URI do **bộ test** chỉ định.
-- `serialize(...)` và `parse(...)` mô phỏng bytes được chuyển giữa signer và verifier.
-- `checkStructure(...)` yêu cầu đúng root, đúng số node, đúng thứ tự, ID duy nhất theo profile nhỏ.
-- `verify(...)` unmarshal dưới secureValidation và **chỉ cryptographically evaluate** URI nội bộ **`#invoice-42`** hoặc **`#memo-7`** đã được fixture biết trước; bất kỳ URI khác đều trả `evaluated=false`, **không dereference**.
-- **Business policy nghiêm ngặt hơn:** chỉ chấp nhận **chính xác một `Reference URI="#invoice-42"`**.
-- `main` chạy 8 kịch bản với các fixtures độc lập: đúng, tamper, wrong key, wrong target, extra ref, external URI, duplicate ID, DOCTYPE.
+**Principles in the code:**
+- `secureBuilder()` forbids DTD/external entities and enables namespace awareness.
+- `sign(...)` signs URIs specified by the **test suite**.
+- `serialize(...)` and `parse(...)` simulate bytes transferred between signer and verifier.
+- `checkStructure(...)` enforces exact root, exact node count, exact ordering, and unique IDs per the small profile.
+- `verify(...)` unmarshals under `secureValidation` and **cryptographically evaluates only** internal URIs **`#invoice-42`** or **`#memo-7`** known to the fixture; any other URI returns `evaluated=false`, **without dereferencing**.
+- **Stricter business policy:** accepts only **exact one `Reference URI="#invoice-42"`**.
+- `main` runs 8 scenarios on isolated fixtures: valid, tamper, wrong key, wrong target, extra ref, external URI, duplicate ID, DOCTYPE.
 
-**Chỉ dùng `#memo-7` trong test-only cryptographic evaluation** để *chứng minh core=true nhưng nghiệp vụ sai*. Production không nên giữ một “allowlist rộng để test” rồi vô tình chấp nhận `Memo`; acceptance ở cuối chỉ cho `Invoice`.
+**Use `#memo-7` strictly in test-only cryptographic evaluation** to *prove core=true yet business-invalid*. Production must never keep a "broad test allowlist" that might accidentally accept `Memo`; final acceptance permits only `Invoice`.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -516,14 +516,14 @@ public final class XmlSignatureAdversarialTests {
 }
 ~~~
 
-Trong thư mục có file `XmlSignatureAdversarialTests.java`, chạy:
+In the directory containing `XmlSignatureAdversarialTests.java`, run:
 
 ~~~bash
 javac --release 17 XmlSignatureAdversarialTests.java
 java XmlSignatureAdversarialTests
 ~~~
 
-**Stdout chính xác**, đã biên dịch và thực thi trên **OpenJDK 24.0.2** với target Java 17:
+**Exact stdout**, compiled and executed on **OpenJDK 24.0.2** targeting Java 17:
 
 ~~~text
 baseline core: true
@@ -544,40 +544,40 @@ duplicate Id rejected: true
 DOCTYPE rejected: true
 ~~~
 
-### Tại sao chương trình không cần `Transform.ENVELOPED`?
+### Why Does the Program Not Need `Transform.ENVELOPED`?
 
-Trong `createDocument()`, `Invoice` và `Memo` là các child của `Envelope`, còn `<Signature>` được `DOMSignContext(signer.getPrivate(), root)` thêm như **child khác** của Envelope. `Reference="#invoice-42"` chỉ digest **Invoice**, không chứa chính Signature, nên không có self-reference cycle. Nếu đổi kiến trúc để Signature nằm **trong Invoice được ký**, cần thiết kế lại Reference/transforms và test canonicalization, không dùng nguyên mã.
+In `createDocument()`, `Invoice` and `Memo` are children of `Envelope`, while `<Signature>` is inserted by `DOMSignContext(signer.getPrivate(), root)` as **another child** of `Envelope`. `Reference="#invoice-42"` only digests **`Invoice`**, which does not contain Signature itself, so there is no self-reference cycle. If changing the architecture so Signature sits **inside the signed `Invoice`**, you must redesign Reference/transforms and test canonicalization rather than reusing the code verbatim.
 
-### Tại sao khai báo namespace trước khi ký?
+### Why Declare the Namespace Before Signing?
 
-`root.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns:d", NS)` đặt binding cho prefix `d` trước `signature.sign`. Khi serialize→parse, namespace context ổn định; digest trên signed node không bị thay bởi việc output writer tự bổ sung prefix declaration sau khi ký. Với các giao thức XML Signature khác (inclusive/exclusive C14N), phải theo canonicalization profile chính thức và kiểm thử interoperability.
+`root.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns:d", NS)` establishes the prefix `d` binding before `signature.sign`. Across serialize→parse, the namespace context stays stable; the digest over the signed node is not altered by an output writer adding prefix declarations after signing. For other XML Signature protocols (inclusive/exclusive C14N), follow the official canonicalization profile and test interoperability.
 
-### Tại sao có `Verdict.evaluated`?
+### Why Have `Verdict.evaluated`?
 
-Với URI ngoài allowlist, code **không gọi** `signature.validate(context)` hoặc `Reference.validate(context)`. Nó trả về `rejectedBeforeCrypto` có `evaluated=false`. Điều này tránh một validator tự dereference `file:`/`http:` chỉ để chẩn đoán. Các cờ core/reference false trong trường hợp ấy là **giá trị phản hồi fail closed**, **không phải một phép digest thực sự đã thất bại**.
+For URIs outside the allowlist, the code **does not call** `signature.validate(context)` or `Reference.validate(context)`. It returns `rejectedBeforeCrypto` with `evaluated=false`. This keeps the validator from dereferencing `file:`/`http:` merely for diagnostics. The false core/reference flags in that case are **fail-closed return values**, **not an actual digest check that failed**.
 
-### Tại sao test-only allowlist bao gồm `#memo-7`?
+### Why Does the Test-Only Allowlist Include `#memo-7`?
 
-Chính sách ứng dụng cuối chỉ cho phép invoice. Nhưng để tạo một **test phản ví dụ** “chữ ký hợp lệ trên Memo”, test-only verifier kiểm tra cryptography với hai **same-document IDs được kiểm soát**. Kết quả `wrong target core: true` chứng minh rằng các điều kiện mật mã không đủ. Cờ `accepted` vẫn false vì URI không phải invoice.
+Final application policy allows only `invoice`. However, to build a **counterexample test** demonstrating "a valid signature over Memo," the test-only verifier checks cryptography for two **controlled same-document IDs**. The `wrong target core: true` outcome proves cryptographic conditions are insufficient. The `accepted` flag stays false because the URI is not `invoice`.
 
-**Không chạy phép test này với các URI ngoài whitelist.** Nếu một môi trường yêu cầu ký nhiều loại XML payloads hợp lệ, định nghĩa profile cho mỗi loại riêng và xác định chính xác dữ liệu nào được phép xử lý.
+**Never run this test with un-whitelisted URIs.** If an environment needs to sign multiple valid XML payload types, define a distinct profile per type and specify precisely which data may be processed.
 
-## 7. Phân tích từng negative test
+## 7. Analyzing Each Negative Test
 
-### T0: baseline — khi nào thật sự được ACCEPT?
+### T0: Baseline — When Is It Truly ACCEPTED?
 
-Fixture good tạo bằng private key tương ứng trusted public key. Cả `SignatureValue` và digest của `Reference="#invoice-42"` hợp lệ, root/namespace/IDs đúng schema nhỏ. Kết quả:
+The `good` fixture is generated with the private key matching the trusted public key. Both `SignatureValue` and the `Reference="#invoice-42"` digest validate, and root/namespace/IDs satisfy the small schema. Result:
 
 ~~~text
 baseline core: true
 baseline accepted: true
 ~~~
 
-Điều này chỉ chứng minh điều kiện **XML cryptographic + application policy trong demo**. Ứng dụng thật còn có certificate chain/role, authorization, anti-replay, thời điểm hiệu lực, amount business rules, tenant boundary, và có thể nhiều profile XMLDSig khác nhau. Trong demo, người ký/khóa được sinh trong cùng process để test deterministic outcome, không phải triển khai PKI.
+This only proves **XML cryptographic + demo application policy** conditions. Real applications also enforce certificate chain/role, authorization, anti-replay, validity time, amount business rules, tenant boundaries, and potentially multiple XMLDSig profiles. In the demo, signer/keys are generated in the same process to test deterministic outcomes, not as a PKI deployment.
 
-### T1: sửa nội dung đã ký
+### T1: Editing Signed Content
 
-Test tạo một **DOM mới** từ bytes good:
+The test creates a **fresh DOM** from `good` bytes:
 
 ~~~java
 Document changed = parse(good);
@@ -585,7 +585,7 @@ only(changed, NS, "Amount").setTextContent("999.99");
 Verdict result = verify(changed, signer.getPublic());
 ~~~
 
-Đây là đoạn nằm **bên trong main** của ví dụ đầy đủ. `Amount` nằm trong `Invoice` đã được digest; không sửa `SignedInfo` hoặc `SignatureValue`. Kết quả:
+This snippet sits **inside `main`** of the full example. `Amount` sits inside the digested `Invoice`; neither `SignedInfo` nor `SignatureValue` was modified. Result:
 
 ~~~text
 tampered SignatureValue: true
@@ -593,18 +593,18 @@ tampered Reference: false
 tampered accepted: false
 ~~~
 
-Nếu chỉ xem SignatureValue, bạn sẽ bỏ sót nội dung invoice đã thay đổi. Nếu sửa metadata **ngoài** Reference, digest có thể vẫn true: điều đó không phải parser bug mà phản ánh chính xác phạm vi chữ ký. Vì thế ứng dụng phải biết dữ liệu nào là authoritative và ký đủ các trường cần thiết.
+If you check only `SignatureValue`, you miss the modified invoice content. If you edit metadata **outside** `Reference`, the digest can remain true: that is not a parser bug, but accurately reflects the signature's scope. Therefore the application must know which data is authoritative and sign all necessary fields.
 
-### T2: khóa khác
+### T2: Different Key
 
-Test tạo một RSA keypair khác:
+The test generates another RSA keypair:
 
 ~~~java
 PublicKey wrongKey = generator.generateKeyPair().getPublic();
 Verdict result = verify(parse(good), wrongKey);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 wrong key SignatureValue: false
@@ -612,51 +612,51 @@ wrong key Reference: true
 wrong key accepted: false
 ~~~
 
-Nội dung XML vẫn nguyên nên Reference digest khớp; nhưng RSA verification trên SignedInfo với public key sai thất bại. **Đừng diễn giải “Reference=true” là người gửi được xác thực**. Nếu app chấp nhận một `KeyValue` tự khai báo trong untrusted `KeyInfo`, attacker có thể dùng keypair của họ và tạo chữ ký toán học hợp lệ; trust phải đến từ nguồn độc lập và đúng business role.
+The XML content is intact so the Reference digest matches; however, RSA verification on `SignedInfo` with the wrong public key fails. **Never interpret "Reference=true" as sender authentication**. If an app accepts a self-asserted `KeyValue` inside untrusted `KeyInfo`, an attacker can use their own keypair to generate a mathematically valid signature; trust must come from an independent source with the right business role.
 
-### T3: chữ ký hợp lệ nhưng tham chiếu nhầm Memo
+### T3: Valid Signature Yet Wrongly Referencing Memo
 
-Test sinh **một chữ ký thật** với cùng private key tin cậy, nhưng Reference trỏ `#memo-7`:
+The test generates **a real signature** using the same trusted private key, yet Reference points to `#memo-7`:
 
 ~~~java
 byte[] wrongTarget = signed(signer, "#memo-7");
 Verdict result = verify(parse(wrongTarget), signer.getPublic());
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 wrong target core: true
 wrong target accepted: false
 ~~~
 
-Đây là bằng chứng rõ ràng: **XMLDSig core validation đúng không đồng nghĩa phần tử Invoice cần xử lý đã được ký**. `Memo` không phải `Invoice`; business profile đã yêu cầu chính xác `#invoice-42`. Một ứng dụng chỉ kiểm tra core=true rồi đọc `Invoice` có thể xử lý dữ liệu chưa được bảo vệ bởi chữ ký.
+This is clear proof: **XMLDSig core validation passing does not mean the Invoice element to be processed was signed**. `Memo` is not `Invoice`; the business profile required exact `#invoice-42`. An application that checks only `core=true` and then reads `Invoice` can process unsigned data.
 
-**Câu hỏi QA:** sau khi verify, code của bạn có sử dụng *chính node được kiểm tra* hay lại dùng một XPath/DOM query rộng tới một node khác? Đây là nguồn lỗi signature wrapping/signed-element substitution.
+**QA question:** after verifying, does your code consume *the exact node that was checked* or run another broad XPath/DOM query grabbing a different node? That is a source of signature wrapping/signed-element substitution bugs.
 
-### T4: nhiều References hơn hợp đồng cho phép
+### T4: More References Than Permitted by Contract
 
-Fixture signed với **hai References** tới cả Invoice và Memo:
+The fixture is signed with **two References** pointing to both Invoice and Memo:
 
 ~~~java
 byte[] tooMany = signed(signer, "#invoice-42", "#memo-7");
 Verdict result = verify(parse(tooMany), signer.getPublic());
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 extra reference core: true
 extra reference accepted: false
 ~~~
 
-Không có gì sai về mật mã: cả hai References có digest đúng và SignedInfo được ký bằng private key hợp lệ. Nhưng **profile của demo chỉ cho một Reference**, nên extra reference khiến tài liệu sai policy.
+Nothing is cryptographically wrong: both References have valid digests and `SignedInfo` was signed by a valid private key. However, **the demo's profile permits only one Reference**, so the extra reference violates policy.
 
-**Không** khẳng định “nhiều References là độc hại trong mọi chuẩn”: XMLDSig cho phép nhiều References. Bài học là **policy phải biết số lượng/tập tham chiếu chính xác**. Ở một giao thức khác, 2 References có thể được yêu cầu; test nên chấp nhận đúng tập mà giao thức quy định và từ chối tập thiếu/thừa/khác target.
+**Do not** claim "multiple References are malicious in every standard": XMLDSig permits multiple References. The lesson is that **policy must know the exact expected count/set of references**. In another protocol, 2 References may be required; tests should accept the exact protocol-defined set and reject missing/extra/mismatched targets.
 
-### T5: URI bên ngoài — từ chối trước khi mạng/file được chạm
+### T5: External URI — Reject Before Network/Files Are Touched
 
-Trong test, chúng ta **thay attribute của Reference trên một DOM mới**, không yêu cầu ký hợp lệ một tài nguyên remote:
+In the test, we **edit the Reference attribute on a fresh DOM**, without needing to validly sign a remote resource:
 
 ~~~java
 Document external = parse(good);
@@ -665,18 +665,18 @@ ref.setAttribute("URI", "https://example.invalid/untrusted");
 Verdict result = verify(external, signer.getPublic());
 ~~~
 
-`verify` unmarshal cấu trúc để xem URI, rồi thấy URI ngoài allowlist nội bộ. Nó trả về `evaluated=false` **trước khi gọi bất kỳ validate/dereference nào**:
+`verify` unmarshals the structure to inspect the URI and sees a URI outside the local allowlist. It returns `evaluated=false` **before invoking any validate/dereference**:
 
 ~~~text
 external URI skipped crypto: true
 external URI accepted: false
 ~~~
 
-**Không phát sinh HTTP request và không đọc file ngoài.** Lưu ý XML Signature secure validation của JDK có thêm các restrictions với file/HTTP URI; nhưng không nên chỉ trông chờ implementation mặc định nếu ứng dụng có profile chỉ cho same-document IDs. Ứng dụng phải từ chối ở tầng policy; nếu có detached Reference hợp lệ, dùng `URIDereferencer` đã kiểm soát, allowlist trusted resources, quota bytes/time và audit.
+**Zero HTTP requests occur and no external files are read.** Note that JDK XML Signature secure validation adds restrictions on file/HTTP URIs; however, do not rely solely on default implementation behavior if your application profile allows only same-document IDs. The app must reject at the policy layer; if valid detached References exist, use a controlled `URIDereferencer`, trusted resource allowlist, byte/time quotas, and auditing.
 
-### T6: ID trùng hoặc phần tử được thêm vào
+### T6: Duplicate ID or Added Element
 
-Test thêm một phần tử khác mang `Id="invoice-42"`:
+The test inserts another element carrying `Id="invoice-42"`:
 
 ~~~java
 Document duplicate = parse(good);
@@ -685,17 +685,17 @@ extra.setAttribute("Id", "invoice-42");
 duplicate.getDocumentElement().appendChild(extra);
 ~~~
 
-`checkStructure` phát hiện duplicate/extra node, ném `SecurityException` **trước khi chạy core validation**:
+`checkStructure` detects the duplicate/extra node and throws `SecurityException` **before running core validation**:
 
 ~~~text
 duplicate Id rejected: true
 ~~~
 
-Hành vi này giúp giảm rủi ro **ID ambiguity**, nhưng **không phải bộ chống XML Signature Wrapping hoàn chỉnh**. Một giao thức phức tạp có thể có IDs thuộc namespace khác (`xml:id`, `wsu:Id`), schema ID types, nested wrapper elements hoặc nhiều chữ ký. Tất cả phải được xử lý theo profile, và ứng dụng phải bind **đúng signed element** tới dữ liệu nghiệp vụ.
+This behavior mitigates **ID ambiguity** risk, yet **is not a complete XML Signature Wrapping defense suite**. A complex protocol may have IDs in other namespaces (`xml:id`, `wsu:Id`), schema ID types, nested wrapper elements, or multiple signatures. All must be handled per profile, and the application must bind **the exact signed element** to business data.
 
 ### T7: DTD/XXE
 
-Parser của demo cấm DTD bằng `DocumentBuilderFactory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)` và hạn chế external access. Khi nhận một payload chứa external entity:
+The demo's parser forbids DTDs using `DocumentBuilderFactory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)` and restricts external access. When fed a payload containing an external entity:
 
 ~~~xml
 <!DOCTYPE Envelope [
@@ -704,74 +704,74 @@ Parser của demo cấm DTD bằng `DocumentBuilderFactory.setFeature("http://ap
 <Envelope>&xxe;</Envelope>
 ~~~
 
-JAXP parser từ chối trước khi XMLDSig verification được chạy:
+The JAXP parser rejects it before XMLDSig verification ever runs:
 
 ~~~text
 DOCTYPE rejected: true
 ~~~
 
-**Không nhầm** `DOMValidateContext` với bảo vệ `DocumentBuilderFactory`. Parser unsafe có thể đã gây I/O tới file/network trước khi bạn tạo validation context. Điều kiện fail closed ở parser là một lớp riêng, không thay core XMLDSig validation.
+**Do not confuse** `DOMValidateContext` with `DocumentBuilderFactory` protections. An unsafe parser can perform file/network I/O before you even build a validation context. Failing closed in the parser is a separate layer, not a substitute for core XMLDSig validation.
 
-## 8. Signature wrapping: nơi crypto đúng nhưng dữ liệu nghiệp vụ sai
+## 8. Signature Wrapping: Where Crypto Passes Yet Business Data Is Wrong
 
-XML Signature Wrapping (XSW) có nhiều biến thể, thường dựa vào **sự khác biệt giữa phần tử chữ ký bảo vệ và phần tử application xử lý**.
+XML Signature Wrapping (XSW) has many variants, usually relying on **a discrepancy between the element protected by the signature and the element processed by the application**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~xml
 <Envelope>
   <Invoice Id="old-invoice"><Amount>125.50</Amount></Invoice>
   <Signature>
-    <!-- Reference URI="#old-invoice", chữ ký hợp lệ trên old-invoice -->
+    <!-- Reference URI="#old-invoice", valid signature over old-invoice -->
   </Signature>
   <Invoice Id="new-invoice"><Amount>999.99</Amount></Invoice>
 </Envelope>
 ~~~
 
-Đây là **minh họa**, không phải chữ ký XML thực đã ký. Một validator thấy Reference `#old-invoice` và chữ ký hợp lệ. Nhưng nếu business handler lấy **Invoice cuối** hoặc dùng XPath quá rộng, nó có thể xử lý `999.99` dù số tiền ấy chưa nằm trong dữ liệu được ký.
+This is an **illustration**, not an actual signed XML signature. A validator sees Reference `#old-invoice` and a valid signature. Yet if the business handler reads the **last Invoice** or uses an overly broad XPath, it can process `999.99` even though that amount was never in the signed data.
 
-Cách phòng vệ theo tầng:
+Layered defenses:
 
-1. **Chọn root/namespaces/schema chính xác**, giới hạn số lượng các elements cùng vai trò.
-2. **Không chọn Signature “đầu tiên” tùy ý** nếu tài liệu có thể có nhiều chữ ký; kiểm tra đúng số lượng và vị trí theo profile.
-3. **Duy nhất ID** trong toàn document theo các loại ID được cho phép; khi đăng ký `setIdAttributeNS`, dùng element đã được kiểm tra.
-4. **Exact Reference whitelist** về URI, số lượng, algorithm, transforms; từ chối missing/extra/unexpected references.
-5. **Bind signed data tới domain data:** lấy dữ liệu từ **đúng DOM Element** đã được Reference bảo vệ, không tự động chọn node khác.
-6. **Pin trusted key/PKI policy** từ bên ngoài XML; kiểm tra signer identity/role/tenant.
-7. **Không mutate DOM sau unmarshal/validate**; tách parse, check policy, verify và extract business fields trong một scope rõ.
-8. **Hạn chế URI dereferencing**: chỉ same-document nếu profile không yêu cầu resource ngoài.
-9. **Chặn DTD/XXE, giới hạn file size/depth, transform count, Reference count và thời gian xử lý**.
-10. **Kiểm tra ứng dụng ở integration layer**: một chữ ký ký đúng Memo nhưng không ký Invoice phải bị từ chối trước khi tạo payment/order, dù `core=true`.
+1. **Select exact root/namespaces/schema**, capping the count of elements serving the same role.
+2. **Never blindly pick the "first" Signature** if a document can have multiple signatures; verify exact count and placement per profile.
+3. **Unique IDs** across the entire document for all permitted ID types; when calling `setIdAttributeNS`, pass the already-checked element.
+4. **Exact Reference whitelist** covering URI, count, algorithms, and transforms; reject missing/extra/unexpected references.
+5. **Bind signed data to domain data:** extract values from **the exact DOM Element** protected by the Reference, never automatically picking another node.
+6. **Pin trusted key/PKI policy** outside XML; check signer identity/role/tenant.
+7. **Never mutate DOM after unmarshal/validate**; keep parsing, policy checks, verification, and business field extraction within a clear scope.
+8. **Restrict URI dereferencing**: same-document only if the profile requires no external resources.
+9. **Block DTD/XXE, cap file size/depth, transform count, Reference count, and processing time**.
+10. **Test the application at the integration layer**: a signature validly signing `Memo` yet not `Invoice` must be rejected prior to creating payments/orders, even when `core=true`.
 
-Một test suite **không có case “core=true nhưng application reject” là chưa đủ** để chứng minh XML Signature được ràng buộc vào dữ liệu nghiệp vụ đúng.
+A test suite **lacking a "core=true yet application rejects" case is insufficient** to prove XML Signatures are properly bound to business data.
 
-## 9. Các loại lỗi và ý nghĩa chẩn đoán
+## 9. Failure Types and Diagnostic Meaning
 
-| Hiện tượng | Phần sai hoặc hành vi | Phản ứng đúng |
+| Symptom | Faulty component or behavior | Right response |
 | --- | --- | --- |
-| `SignatureValue=false`, `Reference=true` | Khóa xác minh sai, SignedInfo/SignatureValue bị thay, algorithm mismatch | REJECT, kiểm tra trust/algorithm |
-| `SignatureValue=true`, `Reference=false` | Dữ liệu signed payload, namespace hoặc canonicalized digest thay đổi | REJECT, kiểm tra chính xác signed node |
-| `core=true`, Reference trỏ Memo | Chữ ký tốt nhưng sai business target | REJECT bằng exact URI policy |
-| `core=true`, quá nhiều References | SignedInfo hợp lệ nhưng sai XML profile | REJECT theo số References cho phép |
-| External URI | Có nguy cơ file/network I/O, SSRF/data substitution | Reject trước dereference, không fetch |
-| Duplicate ID | Ambiguity/XSW risk | Reject cấu trúc, không tự chọn first match |
-| Nhiều `Signature` | Có thể chọn chữ ký hợp lệ không liên quan payload | Reject hoặc áp multi-signature protocol |
-| XML DTD/XXE | Tấn công trước bước XMLDSig | Harden DOM parser trước parse |
-| `XMLSignatureException` khi validate | Resolver/algorithm/transform/provider error | Fail closed, không coi là thành công |
-| `MarshalException` khi unmarshal | XMLDSig cấu trúc không hợp lệ hoặc policy restrictions | Fail closed |
-| `SecurityException` từ structure policy | Document không đúng layout/ID | Reject trước nghiệp vụ |
-| Core true với attacker KeyInfo | Key tự khai báo chưa được tin | PKIX/truststore/pinned-key policy |
-| Core true nhưng replay | Thông điệp cũ vẫn có chữ ký đúng | Nonce/timestamp/sequence/idempotency business policy |
+| `SignatureValue=false`, `Reference=true` | Wrong verification key, SignedInfo/SignatureValue altered, algorithm mismatch | REJECT, check trust/algorithm |
+| `SignatureValue=true`, `Reference=false` | Signed payload data, namespace, or canonicalized digest altered | REJECT, check exact signed node |
+| `core=true`, Reference points to Memo | Good signature yet wrong business target | REJECT via exact URI policy |
+| `core=true`, too many References | SignedInfo valid yet violates XML profile | REJECT per allowed Reference count |
+| External URI | Risks file/network I/O, SSRF/data substitution | Reject before dereferencing, do not fetch |
+| Duplicate ID | Ambiguity/XSW risk | Reject structurally, do not pick first match |
+| Multiple `Signature`s | Can select valid signature unrelated to payload | Reject or enforce multi-signature protocol |
+| XML DTD/XXE | Attack prior to XMLDSig step | Harden DOM parser before parsing |
+| `XMLSignatureException` on validate | Resolver/algorithm/transform/provider error | Fail closed, never treat as success |
+| `MarshalException` on unmarshal | Invalid XMLDSig structure or policy restrictions | Fail closed |
+| `SecurityException` from structure policy | Document violates layout/ID | Reject before business logic |
+| Core true with attacker KeyInfo | Self-asserted key untrusted | PKIX/truststore/pinned-key policy |
+| Core true yet replay | Old message still carries a valid signature | Nonce/timestamp/sequence/idempotency business policy |
 
-**Có ba loại trạng thái khác nhau** cần thể hiện trong log/metrics: *crypto PASS*, *crypto FAIL*, và *crypto NOT_EVALUATED due to policy*. Không ghi “digest invalid” cho một URI mà validator đã chủ động từ chối trước dereferencing, vì điều đó đánh mất nguyên nhân thực tế.
+**Three distinct states** must be reflected in logs/metrics: *crypto PASS*, *crypto FAIL*, and *crypto NOT_EVALUATED due to policy*. Never log "digest invalid" for a URI the validator proactively blocked before dereferencing, as that obscures the real cause.
 
-### Khi một Reference có cached result
+### When a Reference Has a Cached Result
 
-`Reference.validate(context)` theo Javadoc cache kết quả lần đầu. Không dùng một đối tượng `Reference` hoặc `XMLSignature` đã validate rồi sửa DOM và validate lại để “test tampering”, vì bạn có thể nhìn lại cached true/false cũ. Mỗi test cần **fixture bytes riêng, parse riêng, context riêng, unmarshal riêng**. Đây cũng là lý do phải kiểm thử serialize→parse, không chỉ DOM tại chỗ.
+`Reference.validate(context)` per Javadoc caches the first call's result. Never take a validated `Reference` or `XMLSignature`, mutate the DOM, and re-validate to "test tampering," because you may simply observe the stale cached true/false value. Each test needs **separate fixture bytes, separate parse, separate context, and separate unmarshal**. This is also why you must test serialize→parse, not just in-place DOM.
 
-## 10. Bảo mật parser và secure XMLDSig validation là hai lớp độc lập
+## 10. Parser Security and Secure XMLDSig Validation Are Two Independent Layers
 
-### DOM parser
+### DOM Parser
 
 ~~~java
 DocumentBuilderFactory factory =
@@ -786,9 +786,9 @@ factory.setExpandEntityReferences(false);
 DocumentBuilder builder = factory.newDocumentBuilder();
 ~~~
 
-Đây là snippet minh họa trong method, cần imports và checked exceptions. Với XML không tin cậy, còn phải đặt maximum payload size, parser/JAXP processing limits, deadline và resource ownership cho InputStream. Không catch lỗi cấu hình security property rồi silently parse với defaults yếu hơn; provider không hỗ trợ essential setting thì **fail closed**.
+This is an in-method illustrative snippet requiring imports and checked exceptions. For untrusted XML, also enforce maximum payload size, parser/JAXP processing limits, deadlines, and `InputStream` resource ownership. Never catch a security property configuration failure and silently parse with weaker defaults; if the provider lacks an essential setting, **fail closed**.
 
-### XMLDSig secure validation
+### XMLDSig Secure Validation
 
 ~~~java
 DOMValidateContext context =
@@ -796,211 +796,211 @@ DOMValidateContext context =
 context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
 ~~~
 
-JDK bật secure validation theo mặc định trong provider hiện đại. Policy này hạn chế một số thuật toán yếu, external URIs, transformations và document constructs nguy hiểm. **Không tắt secureValidation** chỉ để chữ ký SHA-1/unknown transform cũ “chạy được”, đặc biệt với dữ liệu đối tác không tin cậy.
+The JDK enables secure validation by default in modern providers. This policy restricts certain weak algorithms, external URIs, transformations, and dangerous document constructs. **Never turn off `secureValidation`** just to make legacy SHA-1/unknown transform signatures "work," especially on untrusted partner data.
 
-**Quan trọng về precedence:** theo Java SE 25 API documentation, **system property** `org.jcp.xml.dsig.secureValidation` có thể được ưu tiên so với giá trị context property. Hãy kiểm soát JVM startup options/`java.security` policy và test runtime configuration; `setProperty(..., true)` không phải giải pháp chống mọi cấu hình JVM bất cẩn.
+**Important on precedence:** per Java SE 25 API documentation, the **`org.jcp.xml.dsig.secureValidation` system property** can take precedence over the context property value. Control JVM startup options/`java.security` policy and test runtime config; `setProperty(..., true)` is not a silver bullet against careless JVM settings.
 
-### Thuật toán và KeyInfo
+### Algorithms and KeyInfo
 
-Test dùng `SignatureMethod.RSA_SHA256`, `DigestMethod.SHA256` và RSA 3072-bit, là những lựa chọn hiện hành để demo. Trong production chọn thuật toán và key lengths theo profile, tiêu chuẩn ngành và lifetime policy, có key rotation/certificate revocation. Một XMLDSig `KeyInfo` có thể mang `KeyValue` hoặc `X509Data` nhưng **không tự xác thực trust chain**.
+The tests use `SignatureMethod.RSA_SHA256`, `DigestMethod.SHA256`, and 3072-bit RSA, which are current demonstration choices. In production, select algorithms and key lengths per profile, industry standards, and lifetime policy, with key rotation/certificate revocation. An XMLDSig `KeyInfo` can carry `KeyValue` or `X509Data`, yet **does not establish a trust chain on its own**.
 
-Đối với phần ký test, private key do test tạo trong RAM, không nhúng vào XML. Đối với nhận dữ liệu thật, `DOMValidateContext` cần key/`KeySelector` chọn từ trust anchors/PKI bên ngoài, kiểm tra authorization. XML signature bảo vệ integrity/authenticity theo public key, **không mã hóa XML** và **không tự chống replay**.
+For test signing, private keys are generated in RAM and never embedded in XML. For receiving real data, `DOMValidateContext` needs a key/`KeySelector` chosen from external trust anchors/PKI with authorization checks. XML signatures protect integrity/authenticity relative to a public key; they **do not encrypt XML** and **do not prevent replay on their own**.
 
-## 11. Mở rộng test suite cho production
+## 11. Expanding the Test Suite for Production
 
-### Test sửa nội dung (mutation testing)
+### Content Mutation Testing
 
-Đừng chỉ thay một con số. Cần test cả:
-- Sửa text của phần tử đã ký, thay ký tự Unicode, dấu, số thập phân và newline.
-- Đổi attribute có ý nghĩa trong signed subtree.
-- Đổi prefix/namespace binding, sau đó kiểm tra canonicalization và chính sách XML namespace chính xác.
-- Chèn/xóa/move child element bên trong signed target.
-- Đổi thứ tự các trường có ý nghĩa theo schema.
-- Sửa `SignedInfo`/`SignatureMethod`/`DigestValue`/`SignatureValue` trực tiếp.
-- Thêm unsigned elements ở ngoài signed Reference và xác nhận application **không sử dụng** chúng như signed data.
-- Sửa một trường ngoài Reference; core có thể vẫn true, và **chính sách ứng dụng phải quyết định** trường ấy có được phép ảnh hưởng tới kết quả nghiệp vụ không.
+Do not change just one number. Also test:
+- Modifying signed element text, changing Unicode characters, signs, decimals, and newlines.
+- Changing meaningful attributes inside the signed subtree.
+- Changing prefix/namespace bindings, then checking canonicalization and exact XML namespace policy.
+- Inserting/deleting/moving child elements inside the signed target.
+- Reordering meaningful schema fields.
+- Directly editing `SignedInfo`/`SignatureMethod`/`DigestValue`/`SignatureValue`.
+- Adding unsigned elements outside the signed Reference and confirming the app **never consumes** them as signed data.
+- Modifying a field outside the Reference; core may remain true, and **application policy must decide** whether that field is allowed to influence business results.
 
-Không phải mọi thay đổi bytes XML đều phải invalidate chữ ký: canonicalization có thể bỏ qua khác biệt mang tính trình bày theo profile, nhưng **cấu trúc/nội dung signed Reference sau C14N** phải khớp. Định nghĩa invariant theo signed semantic data, không chỉ so raw byte strings.
+Not every XML byte change must invalidate a signature: canonicalization can absorb presentational differences per profile, yet **the post-C14N structure/content of the signed Reference** must match. Define invariants in terms of signed semantic data, not raw byte strings alone.
 
-### Test sai khóa
+### Wrong Key Testing
 
-Ngoài public key từ KeyPair khác, kiểm thử:
-- Certificate chain không tới trust anchor cho phép.
-- Certificate hết hạn/bị thu hồi theo policy hoặc key usage sai.
-- Issuer/subject không có role được ký loại document đó.
-- Key cùng loại RSA nhưng ID/signer mapping sai.
-- Algorithm mismatch/weak digest hoặc key size không đạt policy.
-- Rotation: old key có được chấp nhận trong cửa sổ migration được phê duyệt không.
-- Trusted key được lấy từ config/keystore thay vì KeyInfo attacker cung cấp.
+Beyond a public key from another `KeyPair`, test:
+- Certificate chain not leading to an approved trust anchor.
+- Expired/revoked certificate per policy or wrong key usage.
+- Issuer/subject lacking the role to sign that document type.
+- Key of the same RSA type yet wrong ID/signer mapping.
+- Algorithm mismatch/weak digest or key size below policy.
+- Rotation: whether an old key is accepted during an approved migration window.
+- Trusted key loaded from config/keystore rather than attacker-supplied `KeyInfo`.
 
-**Không tái sử dụng private key production trong unit tests**. Dùng keypair tạm hoặc fixture test keys với mô tả rõ; PKI/OCSP/CRL network integration tests phải có môi trường được kiểm soát, không phụ thuộc vào mạng ngoài vô hạn.
+**Never reuse production private keys in unit tests**. Use ephemeral keypairs or clearly labeled fixture test keys; PKI/OCSP/CRL network integration tests must run in a controlled environment rather than relying on unbounded external networks.
 
-### Test URI/số lượng/transform không mong muốn
+### Unexpected URI / Count / Transform Testing
 
-- `Reference URI="#invoice-42"` một lần: đúng theo profile demo.
-- `Reference URI="#memo-7"`: core true vẫn reject.
-- Hai References, một trỏ Invoice một trỏ Memo: core true vẫn reject.
-- `Reference URI=""`: cùng document/root, **không tương đương** Invoice; reject nếu policy đòi exact ID.
-- `Reference URI="file:///..."`: reject trước dereference.
-- `Reference URI="https://..."`: reject trước dereference, không gây SSRF.
-- `Reference URI="#missing"`: không có ID mapping/target, fail closed.
-- `Reference URI="#invoice-42"` nhưng ID trùng ở hai phần tử: reject.
-- `Reference URI` dùng dạng xpointer/XML fragment khác profile: reject nếu không được định nghĩa.
-- Thêm `Transform` XPath/XSLT hoặc algorithm chưa allowlist: reject.
-- Digest method SHA-1 hoặc signature method yếu bị policy hiện hành chặn: không bật lại legacy để test “thành công”.
-- `SignedInfo` có quá nhiều References/transforms: fail theo resource policy và limits.
-- Nhiều `Signature` hợp lệ trên những targets khác nhau: chọn theo giao thức hoặc reject, không dùng first match.
-- Payload signer identity/tenant khác yêu cầu: reject dù core valid.
+- Single `Reference URI="#invoice-42"`: valid per demo profile.
+- `Reference URI="#memo-7"`: core true yet still rejected.
+- Two References, one to Invoice and one to Memo: core true yet still rejected.
+- `Reference URI=""`: same document/root, **not equivalent** to Invoice; reject if policy mandates exact ID.
+- `Reference URI="file:///..."`: reject before dereferencing.
+- `Reference URI="https://..."`: reject before dereferencing, zero SSRF.
+- `Reference URI="#missing"`: no ID mapping/target, fail closed.
+- `Reference URI="#invoice-42"` yet duplicate ID on two elements: reject.
+- `Reference URI` using xpointer/XML fragment outside profile: reject unless defined.
+- Adding XPath/XSLT `Transform` or non-allowlisted algorithm: reject.
+- SHA-1 digest method or weak signature method blocked by current policy: never re-enable legacy just to make a test "pass."
+- `SignedInfo` with too many References/transforms: fail per resource policy and limits.
+- Multiple valid `Signature`s on different targets: select per protocol or reject, never take first match.
+- Payload signer identity/tenant differs from requirement: reject even if core is valid.
 
-Khi test external URI, **không cần thực sự gọi một endpoint**. Mục tiêu là chứng minh verifier **không bước vào đường dereference**. Có thể cài một test `URIDereferencer` ném exception/counter nếu được gọi với unexpected URI, hoặc đơn giản chặn trước `validate` như ví dụ. Đừng tạo test khiến worker CI vô tình đọc private file hoặc gửi HTTP tới môi trường thật.
+When testing external URIs, **you do not need to actually hit an endpoint**. The goal is to prove the verifier **never enters the dereferencing path**. You can install a test `URIDereferencer` that throws an exception/increments a counter if called with an unexpected URI, or simply block prior to `validate` as in the example. Never write tests that cause CI workers to accidentally read private files or send HTTP requests to real environments.
 
-### Test structural wrapping
+### Structural Wrapping Testing
 
-Kiểm thử thêm:
-- Chèn một `Invoice` khác, có hoặc không có ID.
-- Đưa Invoice đã ký sang một wrapper mới và chèn Invoice chưa ký ở vị trí business parser thường đọc.
-- Duplicate `Id` với cùng namespace hoặc dạng ID khác (`xml:id`, profile-specific IDs).
-- Đổi prefix nhưng giữ URI; parser phải namespace-aware.
-- Chèn chữ ký thứ hai trong một subtree.
-- Đổi thứ tự Signature so với elements khi profile cấm.
-- Làm cho app dùng unsigned amount bằng XPath quá rộng.
-- Dùng schema version khác nhưng local names giống.
-- Thử DTD/XXE/oversized XML, element depth và số attributes quá mức.
+Also test:
+- Inserting another `Invoice`, with or without an ID.
+- Moving the signed Invoice into a new wrapper and inserting an unsigned Invoice where the business parser typically reads.
+- Duplicate `Id` with the same namespace or another ID form (`xml:id`, profile-specific IDs).
+- Changing prefixes while preserving URI; parser must be namespace-aware.
+- Inserting a second signature inside a subtree.
+- Changing the order of Signature relative to elements when forbidden by profile.
+- Making the app read an unsigned amount via an overly broad XPath.
+- Using a different schema version with identical local names.
+- Testing DTD/XXE/oversized XML, excessive element depth, and excessive attribute count.
 
-**Nội dung của signed Reference phải là nguồn dữ liệu nghiệp vụ cuối cùng.** Đừng validate một node rồi đọc nội dung từ một node tìm thấy bằng query khác mà không kiểm tra identity.
+**The content of the signed Reference must be the authoritative business data source.** Never validate one node and then read content from another node found via a separate query without verifying identity.
 
-## 12. Kết nối unit tests với integration tests
+## 12. Connecting Unit Tests to Integration Tests
 
-Unit test trong chương trình đã kiểm tra behavior thực của JDK XMLDSig, không phải một fake `XMLSignature` trả boolean giả. Nhưng nó vẫn chỉ là một fixture synthetic với keypair trong RAM. Hệ thống thực cần kiểm thử thêm:
+The program's unit tests verify actual JDK XMLDSig behavior rather than a mock `XMLSignature` returning fake booleans. However, it remains a synthetic fixture with in-memory keypairs. Real systems also need:
 
-| Layer | Test nên có | Mục đích |
+| Layer | Recommended Tests | Purpose |
 | --- | --- | --- |
-| DOM parsing | XXE/DTD, entity limits, bytes/depth quotas | Không để parser truy cập ngoại vi |
-| Signature structure | Count/position/namespaces/IDs | Chống mơ hồ và XSW |
-| XMLDSig | SHA-256/RSA, C14N, Reference digest | Phát hiện tampering và wrong key |
-| Reference policy | Exact URIs, number, transforms, algorithms | Không validate nhầm tài liệu |
-| PKI/trust | Cert path, issuer, role, validity/revocation | Người ký được chấp nhận |
-| Business binding | Amount/order/customer lấy từ signed node | Không đọc unsigned payload |
-| Replay protection | Message ID, nonce, timestamp | Không xử lý lại chữ ký cũ |
-| Interoperability | Files ký bởi partner/JDK khác | C14N/namespace consistency |
-| Resilience | Oversized XML, expensive transforms, timeouts | Không bị DoS/timeout vô hạn |
-| Logging | Error type, ref policy decision, sanitized IDs | Điều tra được mà không rò rỉ dữ liệu |
+| DOM parsing | XXE/DTD, entity limits, byte/depth quotas | Prevent parser from accessing external resources |
+| Signature structure | Count/position/namespaces/IDs | Prevent ambiguity and XSW |
+| XMLDSig | SHA-256/RSA, C14N, Reference digest | Detect tampering and wrong keys |
+| Reference policy | Exact URIs, count, transforms, algorithms | Never validate the wrong document |
+| PKI/trust | Cert path, issuer, role, validity/revocation | Signer is accepted |
+| Business binding | Amount/order/customer read from signed node | Never read unsigned payload |
+| Replay protection | Message ID, nonce, timestamp | Never reprocess old signatures |
+| Interoperability | Files signed by partners/different JDKs | C14N/namespace consistency |
+| Resilience | Oversized XML, expensive transforms, timeouts | Prevent DoS/infinite timeouts |
+| Logging | Error type, ref policy decision, sanitized IDs | Debuggable without data leaks |
 
-**Một test xanh sau serialize→parse trong cùng JVM không đủ chứng minh interoperability** với hệ thống ký khác: C14N algorithms, comments, namespace attributes, certificate containers, transform types, canonicalization versions và profile XMLDSig có thể khác. Cần known-answer fixtures liên nhà cung cấp, test key/cert riêng, expected accept/reject matrix và security regression tests khi nâng JDK.
+**A green test after serialize→parse in the same JVM does not prove interoperability** with other signing systems: C14N algorithms, comments, namespace attributes, certificate containers, transform types, canonicalization versions, and XMLDSig profiles can differ. You need cross-vendor known-answer fixtures, dedicated test keys/certs, expected accept/reject matrices, and security regression tests on JDK upgrades.
 
-### Test isolation
+### Test Isolation
 
-- Mỗi test dùng một `Document`/`DOMValidateContext` mới.
-- Không mutate document đang được kiểm tra đồng thời ở thread khác.
-- Không share `XMLSignature` instance giữa tests để tránh validation cache.
-- Không mở external URI cho test negative.
-- Không in private key, raw invoice PII, cert secret hoặc file nội bộ ra stdout/log.
-- Không phụ thuộc default provider nếu production dùng provider khác; kiểm tra JDK, XMLSignatureFactory, namespace/algorithm support.
-- Assert **cả phần cryptographic và policy result**, không chỉ `true/false` chung.
+- Each test uses a fresh `Document`/`DOMValidateContext`.
+- Never mutate a document concurrently from another thread during verification.
+- Never share `XMLSignature` instances across tests to avoid validation caching.
+- Never open external URIs for negative tests.
+- Never print private keys, raw invoice PII, cert secrets, or internal files to stdout/logs.
+- Do not rely on the default provider if production uses another provider; verify JDK, `XMLSignatureFactory`, and namespace/algorithm support.
+- Assert **both cryptographic and policy outcomes**, not just a generic `true/false`.
 
-## 13. Quy trình kiểm chứng trước khi chấp nhận chứng từ XML
+## 13. Verification Workflow Before Accepting XML Vouchers
 
 ~~~text
-1. Nhận bytes, authenticated transport và quota.
-2. Parse XML bằng DOM factory đã hạn chế DTD/XXE.
-3. Kiểm tra root namespace/schema và ID uniqueness.
-4. Xác định đúng 1 Signature theo vị trí/profile.
-5. Lấy trusted public key từ policy ngoài XML.
-6. Tạo DOMValidateContext(trustedKey, signatureNode).
-7. Bật XMLDSig secure validation (và kiểm soát JVM policy).
-8. Đăng ký đúng ID trên đúng signed element.
+1. Receive bytes, authenticated transport, and enforce quotas.
+2. Parse XML using DOM factory with DTD/XXE restricted.
+3. Verify root namespace/schema and ID uniqueness.
+4. Identify exact 1 Signature per placement/profile.
+5. Fetch trusted public key from external policy outside XML.
+6. Create DOMValidateContext(trustedKey, signatureNode).
+7. Enable XMLDSig secure validation (and verify JVM policy).
+8. Register exact ID on exact signed element.
 9. Unmarshal XMLSignature.
-10. Kiểm tra chính xác:
+10. Verify precisely:
     - SignatureMethod + DigestMethod + CanonicalizationMethod
     - Number of References
     - Exact expected Reference URI(s)
-    - Allowed transforms, tuyệt đối không tùy ý HTTP/file.
-11. Chỉ sau khi reference policy qua: core signature.validate(ctx).
-12. Nếu core false: reject; dùng SignatureValue/Reference diagnostics
-    trên context mới và policy-allowed URIs nếu cần.
-13. Nếu core true: bind đúng signed element tới domain object.
-14. Kiểm tra signer authorization, tenant, amount/schema, anti-replay.
-15. Chỉ khi tất cả điều kiện đúng mới thực hiện nghiệp vụ.
+    - Allowed transforms; strictly no arbitrary HTTP/file.
+11. Only after reference policy passes: core signature.validate(ctx).
+12. If core false: reject; run SignatureValue/Reference diagnostics
+    on a fresh context and policy-allowed URIs if needed.
+13. If core true: bind exact signed element to domain object.
+14. Check signer authorization, tenant, amount/schema, anti-replay.
+15. Execute business logic only when all conditions pass.
 ~~~
 
-Với những giao thức dùng **nhiều chữ ký**, **nhiều References**, **detached signatures** hoặc **multiple-signature thresholds**, cần tạo profile riêng cho phép đúng mô hình ấy. Không dùng rule “một Reference duy nhất” của demo làm chuẩn chung cho mọi loại XML.
+For protocols using **multiple signatures**, **multiple References**, **detached signatures**, or **multiple-signature thresholds**, craft a dedicated profile permitting that exact model. Never treat the demo's "single Reference" rule as universal across all XML types.
 
-### Đừng tách validation và business read thành hai lần chọn node không liên quan
+### Never Split Validation and Business Reads into Two Unrelated Node Selections
 
-Sau khi validate invoice `#invoice-42`, hãy đảm bảo application dùng **cùng element Invoice đã đăng ký ID và bị digest bảo vệ**, không gọi một API khác để tìm “Invoice gần nhất” hoặc “Invoice cuối” mà không kiểm tra object identity. Nếu cần chuyển sang DTO, extract value **từ node đã xác nhận signed**, làm validate business constraints rồi persist. Không để một untrusted part của XML điều khiển destination tenant, account ID hoặc amount khi part ấy không được ký.
+After validating invoice `#invoice-42`, ensure the application consumes **the same Invoice element whose ID was registered and protected by the digest**, rather than calling another API to find the "nearest Invoice" or "last Invoice" without verifying object identity. If mapping to a DTO, extract values **from the verified signed node**, validate business constraints, and then persist. Never let an untrusted part of the XML dictate destination tenant, account ID, or amount when that part is unsigned.
 
-## 14. Những anti-patterns thường gặp
+## 14. Common Anti-Patterns
 
-| Cách làm sai | Vì sao nguy hiểm | Phương án đúng |
+| Wrong approach | Why dangerous | Right approach |
 | --- | --- | --- |
-| Chỉ kiểm tra `SignatureValue.validate` | Không kiểm tra digest payload | `signature.validate` + Reference diagnostics + policy |
-| Core=true ⇒ document được chấp nhận | Có thể ký nhầm Memo/unsigned data | Exact target URI và business binding |
-| Tin public key từ KeyInfo tự khai báo | Attacker tự tạo keypair/chữ ký | Truststore/pinned key/PKIX ngoài XML |
-| Chỉ chọn `Signature[0]` không kiểm count | Chữ ký khác có thể được chèn thêm | Enforce count/placement/profile |
-| Chỉ so localName, bỏ namespace | Tag khác schema trông giống nhau | URI + localName |
-| Bỏ qua ID duplicate | Signature wrapping ambiguity | Schema/ID uniqueness validation |
-| `setIdAttributeNS` trên first element có Id trùng | Có thể map sai signed target | Chỉ đăng ký element đã kiểm tra đúng |
-| Accept nếu *một* Reference hợp lệ | Extra/missing Reference có thể bị bỏ qua | Exact expected set và core của toàn SignedInfo |
-| Accept URI `""` thay `#invoice-42` | Ký root khác ký đúng invoice | Exact URI policy |
-| Validate remote URI để “kiểm thử” | SSRF/file disclosure/DoS | Block trước dereference |
-| Reuse XMLSignature sau DOM mutation | Cached validate results | Parse/unmarshal/context mới |
-| Bật insecure XML parser | XXE xảy ra trước XMLDSig | Harden DocumentBuilderFactory |
-| Tắt secureValidation để chấp nhận SHA-1 | Nới bề mặt tấn công và weak cryptography | SHA-256, profile hiện hành |
-| Nới transforms tùy ý | XPath/XSLT DoS/canonicalization confusion | Allowlist transforms/algorithms |
-| Bỏ qua certificate role/chain | Crypto true với khóa không được cấp quyền | Authorization/PKI policy |
-| Xem XML Signature là mã hóa | Payload vẫn đọc được | Encryption/transport security riêng |
-| Xem chữ ký tự chống replay | Thông điệp cũ vẫn valid | ID/nonce/timestamp state |
-| Chỉ test valid path | Không chứng minh thất bại đúng | Mutation, wrong key, wrong reference tests |
-| So XML bytes sau C14N mù quáng | XML presentation khác không luôn thay digest | Profile-based C14N tests |
-| Log raw XML/URI/KeyInfo | Lộ PII hoặc secrets | Sanitized diagnostics/metrics |
+| Check only `SignatureValue.validate` | Does not check payload digest | `signature.validate` + Reference diagnostics + policy |
+| Core=true ⇒ document accepted | Might have signed Memo/unsigned data | Exact target URI and business binding |
+| Trust public key from self-declared KeyInfo | Attacker creates their own keypair/signature | External truststore/pinned key/PKIX |
+| Pick `Signature[0]` without checking count | Extra signatures can be injected | Enforce count/placement/profile |
+| Match only localName, ignoring namespace | Different schema tag looks identical | URI + localName |
+| Ignore duplicate IDs | Signature wrapping ambiguity | Schema/ID uniqueness validation |
+| `setIdAttributeNS` on first element with duplicate Id | May map wrong signed target | Register only the verified exact element |
+| Accept if *one* Reference is valid | Extra/missing References can slip by | Exact expected set and core over all SignedInfo |
+| Accept URI `""` instead of `#invoice-42` | Signing root differs from signing exact invoice | Exact URI policy |
+| Validate remote URI to "test" | SSRF/file disclosure/DoS | Block before dereferencing |
+| Reuse XMLSignature after DOM mutation | Cached validate results | Fresh parse/unmarshal/context |
+| Enable insecure XML parser | XXE occurs before XMLDSig | Harden DocumentBuilderFactory |
+| Disable secureValidation to accept SHA-1 | Widens attack surface and weak cryptography | SHA-256, current profile |
+| Relax transforms arbitrarily | XPath/XSLT DoS/canonicalization confusion | Allowlist transforms/algorithms |
+| Skip certificate role/chain | Crypto true with unauthorized key | Authorization/PKI policy |
+| Treat XML Signature as encryption | Payload remains readable | Separate encryption/transport security |
+| Assume signature prevents replay | Old messages stay valid | ID/nonce/timestamp state |
+| Test only the valid path | Does not verify expected failures | Mutation, wrong key, wrong reference tests |
+| Compare XML bytes after C14N blindly | Different presentation does not always change digest | Profile-based C14N tests |
+| Log raw XML/URI/KeyInfo | Leaks PII or secrets | Sanitized diagnostics/metrics |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **Vì sao `SignatureValue=true` không đủ?** Vì nó chỉ chứng minh SignedInfo được ký, chưa kiểm digest của payload.
-2. **Sửa `Amount` đã ký thường làm phần nào fail?** Reference digest, kéo core về false.
-3. **Dùng sai public key làm phần nào fail?** SignatureValue, còn Reference digest có thể vẫn true.
-4. **Ký `Memo` bằng trusted private key có thể cho core=true không?** Có.
-5. **Vì sao ký Memo vẫn bị reject?** Policy cần chữ ký trên chính Invoice.
-6. **Có thể có nhiều References mà core=true không?** Có; profile ứng dụng quyết định cho phép hay không.
-7. **Tại sao cần `Verdict.evaluated`?** Tách “không chạy crypto vì policy” khỏi “đã chạy và sai”.
-8. **Tham chiếu external có nên được dereference chỉ để kiểm thử không?** Không, phải chặn trước.
-9. **`DOMSignContext` nhận parent nào?** Nút DOM nơi chữ ký được thêm vào.
-10. **`DOMValidateContext` nhận node nào?** Chính nút `<Signature>`.
-11. **`setIdAttributeNS` có tự bảo đảm ID duy nhất không?** Không; app phải kiểm tra.
-12. **Sau mutate DOM có nên gọi lại `signature.validate` trên cùng object không?** Không, API cache kết quả.
-13. **Tại sao test phải serialize→parse?** Để bắt lỗi namespace/canonicalization/interoperability và có DOM độc lập.
-14. **Khi Signature nằm ngoài Invoice, có cần enveloped transform không?** Không cho Reference chỉ ký Invoice không chứa Signature.
-15. **Khi chữ ký nằm trong signed element thì sao?** Thường cần enveloped transform theo profile.
-16. **Tại sao không tin KeyValue trong `KeyInfo`?** Sender có thể tự cung cấp public key của họ.
-17. **XMLDSig có tự chặn XML parser XXE không?** Không, parser phải cấu hình trước.
-18. **Property `org.jcp.xml.dsig.secureValidation` có cần kiểm soát ở JVM level không?** Có.
-19. **URI `""` và `#invoice-42` có giống nhau không?** Không.
-20. **Thay prefix XML nhưng giữ namespace URI có luôn an toàn cho C14N không?** Không được mặc định; kiểm tra canonicalization profile/serialization.
-21. **Nếu XML có hai Invoice, code chọn Invoice đầu có đủ không?** Không; phải theo schema và signed identity.
-22. **XML Signature có mã hóa invoice không?** Không.
-23. **XML Signature có ngăn replay không?** Không tự động.
-24. **Khi gặp unsupported transform, validator nên làm gì?** Fail closed, không disable policy mù quáng.
-25. **Nếu app chỉ cần ký một Invoice, điều kiện cuối cùng là gì?** Trusted key, core valid, exact one Reference tới đúng Invoice, đúng schema/business binding.
-26. **Tại sao test wrong-target core=true là quan trọng?** Nó bắt lớp lỗi business signer-target confusion mà kiểm tra crypto riêng không phát hiện.
-27. **Khi external reference được thiết kế hợp lệ, cần gì?** Controlled dereferencer, allowlist nguồn/bytes, size/time quotas và trust policy.
-28. **Một unit test ký bằng cùng JDK đã chứng minh interoperability chưa?** Chưa; cần partner fixtures và profile tests.
-29. **Khi digest fail nhưng SignatureValue true, có được sửa digest để chấp nhận không?** Không; phải reject và điều tra tampering/canonicalization.
-30. **Khi signing key đã hợp lệ nhưng signer không thuộc tenant hiện tại?** Reject theo authorization policy.
+1. **Why is `SignatureValue=true` insufficient?** Because it only proves `SignedInfo` was signed, without checking the payload digest.
+2. **Editing signed `Amount` usually makes which part fail?** Reference digest, pulling core to false.
+3. **Using the wrong public key makes which part fail?** SignatureValue, while Reference digest can stay true.
+4. **Can signing `Memo` with a trusted private key yield core=true?** Yes.
+5. **Why is signing `Memo` still rejected?** Policy requires a signature over `Invoice` itself.
+6. **Can there be multiple References with core=true?** Yes; application policy decides whether that is allowed.
+7. **Why have `Verdict.evaluated`?** To distinguish "crypto skipped due to policy" from "evaluated and failed."
+8. **Should external references be dereferenced just for testing?** No, they must be blocked beforehand.
+9. **What parent does `DOMSignContext` take?** The DOM node where the signature will be inserted.
+10. **What node does `DOMValidateContext` take?** The `<Signature>` node itself.
+11. **Does `setIdAttributeNS` automatically guarantee ID uniqueness?** No; the app must verify it.
+12. **After mutating the DOM, should `signature.validate` be called again on the same object?** No, the API caches results.
+13. **Why must tests serialize→parse?** To catch namespace/canonicalization/interoperability bugs and use an independent DOM.
+14. **When `Signature` sits outside `Invoice`, is enveloped transform needed?** Not for a Reference signing only `Invoice` without containing Signature.
+15. **What if the signature sits inside the signed element?** Typically needs enveloped transform per profile.
+16. **Why not trust KeyValue inside `KeyInfo`?** The sender can supply their own public key.
+17. **Does XMLDSig automatically prevent XML parser XXE?** No, the parser must be configured beforehand.
+18. **Should property `org.jcp.xml.dsig.secureValidation` be controlled at the JVM level?** Yes.
+19. **Are URI `""` and `#invoice-42` the same?** No.
+20. **Is changing XML prefixes while keeping the namespace URI always C14N-safe?** Never assume so; check canonicalization profile/serialization.
+21. **If XML has two Invoices, is picking the first Invoice enough?** No; enforce schema and signed identity.
+22. **Does XML Signature encrypt the invoice?** No.
+23. **Does XML Signature prevent replay?** Not automatically.
+24. **When encountering an unsupported transform, what should the validator do?** Fail closed; never blindly disable policy.
+25. **If the app only needs one signed Invoice, what is the final condition?** Trusted key, core valid, exact single Reference to that Invoice, and valid schema/business binding.
+26. **Why is the wrong-target `core=true` test important?** It catches the business signer-target confusion bug class that crypto checks alone miss.
+27. **When external references are legitimately designed, what is required?** Controlled dereferencer, source/byte allowlists, size/time quotas, and trust policies.
+28. **Does a unit test signing with the same JDK prove interoperability?** No; partner fixtures and profile tests are needed.
+29. **When digest fails yet SignatureValue is true, can the digest be patched to accept?** No; reject and investigate tampering/canonicalization.
+30. **When the signing key is valid yet the signer does not belong to the current tenant?** Reject per authorization policy.
 
-## 16. Tham khảo chính thức còn áp dụng
+## 16. Current Official References
 
-- [Java SE 25 — XMLSignature](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignature.html): `validate`, core rules và **cached validation result**.
-- [Java SE 25 — XMLSignature.SignatureValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignature.SignatureValue.html): signature-value verification riêng và cache.
-- [Java SE 25 — Reference](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/Reference.html): URI, DigestMethod, transforms, `validate` và cached digest result.
-- [Java SE 25 — SignedInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/SignedInfo.html): danh sách References và signature/canonicalization algorithms.
-- [Java SE 25 — DOMSignContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMSignContext.html): signing key, parent và placement của Signature.
-- [Java SE 25 — DOMValidateContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMValidateContext.html): trusted key, signature node và secureValidation property.
-- [Java SE 25 — DOMCryptoContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dom/DOMCryptoContext.html): `setIdAttributeNS`, ID mapping và `URIDereferencer`.
-- [Java SE 25 — XMLSignatureFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignatureFactory.html): sinh/unmarshal XML signatures và provider selection.
-- [Oracle Java SE 25 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/25/security/java-xml-digital-signature-api-overview-and-tutorial.html): XMLDSig components, secure validation và thực hành signature.
+- [Java SE 25 — XMLSignature](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignature.html): `validate`, core rules, and **cached validation result**.
+- [Java SE 25 — XMLSignature.SignatureValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignature.SignatureValue.html): separate signature-value verification and caching.
+- [Java SE 25 — Reference](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/Reference.html): URI, DigestMethod, transforms, `validate`, and cached digest result.
+- [Java SE 25 — SignedInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/SignedInfo.html): Reference list and signature/canonicalization algorithms.
+- [Java SE 25 — DOMSignContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMSignContext.html): signing key, parent, and placement of Signature.
+- [Java SE 25 — DOMValidateContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMValidateContext.html): trusted key, signature node, and secureValidation property.
+- [Java SE 25 — DOMCryptoContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dom/DOMCryptoContext.html): `setIdAttributeNS`, ID mapping, and `URIDereferencer`.
+- [Java SE 25 — XMLSignatureFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignatureFactory.html): generating/unmarshalling XML signatures and provider selection.
+- [Oracle Java SE 25 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/25/security/java-xml-digital-signature-api-overview-and-tutorial.html): XMLDSig components, secure validation, and signing practices.
 - [Oracle Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): parser FSP, DTD/external access, resource limits.
-- [W3C — XML Signature Syntax and Processing 1.1](https://www.w3.org/TR/xmldsig-core1/): core validation, SignedInfo, Reference, URI và transforms.
-- [W3C — Canonical XML 1.1](https://www.w3.org/TR/xml-c14n11/): canonicalization của XML.
-- [OWASP — XML Signature Wrapping](https://owasp.org/www-community/attacks/XML_Signature_Wrapping): mô hình signed-node substitution và kiểm tra target binding.
+- [W3C — XML Signature Syntax and Processing 1.1](https://www.w3.org/TR/xmldsig-core1/): core validation, SignedInfo, Reference, URI, and transforms.
+- [W3C — Canonical XML 1.1](https://www.w3.org/TR/xml-c14n11/): XML canonicalization.
+- [OWASP — XML Signature Wrapping](https://owasp.org/www-community/attacks/XML_Signature_Wrapping): signed-node substitution model and target binding checks.
 
-**Ghi nhớ:** Muốn kiểm thử XML Signature đúng, phải xác minh **ba chuyện tách biệt**: dữ liệu được ký có bị sửa không (`Reference`), chữ ký được tạo bởi khóa tương ứng không (`SignatureValue`), và chữ ký có bảo vệ **đúng dữ liệu được ứng dụng sử dụng** hay không (URI/ID/schema/trust/business policy). **Core validation true có thể cùng tồn tại với việc ký nhầm Memo hoặc một Reference thừa**; đó chính là lý do bộ kiểm thử cần negative cases trên **tampering, wrong key và unexpected references**, cùng các chốt fail-closed trước network dereference và chống signature wrapping.
+**Remember:** Proper XML Signature testing must verify **three separate facts**: whether signed data was modified (`Reference`), whether the signature was created by the matching key (`SignatureValue`), and whether the signature protects **the exact data consumed by the application** (URI/ID/schema/trust/business policy). **Core validation true can coexist with wrongly signing Memo or an extra Reference**; that is precisely why a test suite needs negative cases for **tampering, wrong keys, and unexpected references**, alongside fail-closed gates before network dereferencing and against signature wrapping.

@@ -1,27 +1,27 @@
-# Ảnh hưởng của thứ tự duyệt và chế độ song song trong Stream
+# Impact of Traversal Order and Parallel Mode in Streams
 
-## Mục tiêu
+## Objective
 
-Java Stream mô tả một chuỗi thao tác trên dữ liệu. Khi xử lý một Stream, cần phân biệt hai khái niệm:
+A Java Stream describes a sequence of operations over data. When processing a Stream, two concepts must be distinguished:
 
-- **Encounter order (thứ tự gặp):** thứ tự logic của các phần tử do nguồn dữ liệu hoặc các thao tác trước đó xác định.
-- **Execution order (thứ tự thực thi):** thời điểm và thứ tự các thao tác thực sự chạy trên các luồng thực thi.
+- **Encounter order:** the logical order of elements determined by the data source or preceding operations.
+- **Execution order:** the timing and order in which operations actually run on execution threads.
 
-Hai thứ tự này không nhất thiết giống nhau. Một parallel Stream có thể xử lý các phần tử theo nhiều thứ tự và trên nhiều thread, nhưng vẫn tạo ra kết quả theo encounter order nếu nguồn có thứ tự và thao tác kết thúc yêu cầu bảo toàn thứ tự.
+These two orders are not necessarily the same. A parallel Stream may process elements in various orders across multiple threads, yet still produce a result in encounter order if the source is ordered and the terminal operation requires preserving order.
 
-Hiểu rõ sự khác biệt này giúp tránh lỗi khi dùng forEach, findFirst, findAny, limit, takeWhile, dropWhile và các thao tác song song.
+Understanding this distinction helps avoid bugs when using forEach, findFirst, findAny, limit, takeWhile, dropWhile, and parallel operations.
 
-## 1. Encounter order là gì?
+## 1. What Is Encounter Order?
 
-Encounter order là thứ tự mà Stream trình bày các phần tử cho pipeline. Thứ tự này thường xuất phát từ nguồn dữ liệu:
+Encounter order is the order in which a Stream presents elements to the pipeline. This order usually originates from the data source:
 
-- List có encounter order theo thứ tự phần tử trong danh sách.
-- Mảng có thứ tự theo chỉ số.
-- Stream tạo từ một dãy số có thứ tự theo dãy đó.
-- HashSet không bảo đảm một encounter order ổn định.
-- TreeSet duyệt theo thứ tự của comparator hoặc thứ tự tự nhiên.
+- A List has an encounter order following the sequence of elements in the list.
+- An array has an order according to its indices.
+- A Stream created from a sequence of numbers is ordered according to that sequence.
+- A HashSet does not guarantee a stable encounter order.
+- A TreeSet iterates according to its comparator or natural order.
 
-Ví dụ với List:
+Example with a List:
 
 ~~~java
 List<Integer> numbers = List.of(4, 1, 3, 2);
@@ -33,27 +33,27 @@ List<Integer> result = numbers.stream()
 System.out.println(result);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [40, 10, 30, 20]
 ~~~
 
-Thao tác map thay đổi giá trị nhưng không làm mất encounter order của Stream. Vì vậy, kết quả vẫn theo thứ tự 4, 1, 3, 2 của List ban đầu.
+The map operation transforms values without losing the Stream's encounter order. Therefore, the result retains the 4, 1, 3, 2 order of the original List.
 
-Một số thao tác có thể thiết lập hoặc thay đổi thứ tự:
+Some operations can establish or alter order:
 
-- sorted() tạo thứ tự theo comparator hoặc thứ tự tự nhiên.
-- unordered() loại bỏ ràng buộc encounter order của Stream.
-- Các thao tác trung gian như map và filter thông thường bảo toàn encounter order nếu nguồn có thứ tự.
+- sorted() establishes an order according to a comparator or natural order.
+- unordered() removes the encounter-order constraint of the Stream.
+- Intermediate operations such as map and filter normally preserve encounter order if the source is ordered.
 
-Không nên suy luận rằng mọi nguồn Stream đều có thứ tự. Nếu nguồn không định nghĩa encounter order, chương trình không được dựa vào một thứ tự duyệt cụ thể.
+Do not assume that every Stream source is ordered. If a source does not define an encounter order, the program must not rely on a specific traversal order.
 
-## 2. Sequential Stream và Parallel Stream
+## 2. Sequential Stream and Parallel Stream
 
 ### Sequential Stream
 
-Sequential Stream thực hiện pipeline theo chế độ tuần tự:
+A Sequential Stream executes the pipeline sequentially:
 
 ~~~java
 List<Integer> result = numbers.stream()
@@ -61,11 +61,11 @@ List<Integer> result = numbers.stream()
         .toList();
 ~~~
 
-Các phần tử được xử lý trong một luồng thực thi của pipeline tại một thời điểm. Với nguồn có encounter order, kết quả của các thao tác bảo toàn thứ tự sẽ giữ thứ tự đó.
+Elements are processed within one pipeline execution stream at a time. With a source that has an encounter order, the result of order-preserving operations retains that order.
 
 ### Parallel Stream
 
-Parallel Stream cho phép pipeline chia công việc thành các phần để xử lý song song:
+A Parallel Stream allows the pipeline to split work into chunks for parallel processing:
 
 ~~~java
 List<Integer> result = numbers.parallelStream()
@@ -73,89 +73,89 @@ List<Integer> result = numbers.parallelStream()
         .toList();
 ~~~
 
-Các phần tử có thể được xử lý trên nhiều thread. Một phần tử xuất hiện sau trong nguồn có thể được xử lý xong trước một phần tử đứng trước.
+Elements may be processed across multiple threads. An element appearing later in the source may finish processing before an earlier element.
 
-Tuy nhiên, với nguồn có encounter order và thao tác kết thúc yêu cầu thứ tự, kết quả vẫn được ghép theo encounter order. Ví dụ, toList() trên một Stream có thứ tự giữ thứ tự gặp của các phần tử, kể cả khi pipeline chạy song song.
+However, with a source having an encounter order and a terminal operation requiring order, the result is still assembled in encounter order. For example, toList() on an ordered Stream preserves the encounter order of elements even when the pipeline runs in parallel.
 
-**Điểm cần nhớ:** parallel() thay đổi chế độ thực thi, không tự động xóa encounter order. Việc xử lý song song cũng không bảo đảm chương trình chạy nhanh hơn; chi phí chia việc, đồng bộ và ghép kết quả có thể lớn hơn lợi ích đối với dữ liệu nhỏ hoặc thao tác quá nhẹ.
+**Key takeaway:** parallel() changes the execution mode; it does not automatically erase encounter order. Parallel processing also does not guarantee faster execution; the overhead of splitting work, synchronization, and combining results can outweigh the benefit for small datasets or lightweight operations.
 
-## 3. forEach và forEachOrdered
+## 3. forEach and forEachOrdered
 
-Hai thao tác đều thực hiện hành động với từng phần tử, nhưng có cam kết khác nhau về thứ tự.
+Both operations perform an action on each element, but they have different guarantees regarding order.
 
 ### forEach
 
-forEach không bảo đảm thứ tự encounter order khi chạy trên parallel Stream có thứ tự:
+forEach does not guarantee encounter order when running on an ordered parallel Stream:
 
 ~~~java
 numbers.parallelStream()
         .forEach(System.out::println);
 ~~~
 
-Các hành động có thể được thực hiện trên nhiều thread và theo thứ tự bất kỳ. Vì vậy, không dựa vào thứ tự dòng được in để biểu diễn thứ tự ban đầu.
+Actions may execute on multiple threads in arbitrary order. Therefore, do not rely on the printed line order to represent the original order.
 
-Với sequential Stream, forEach thường xử lý theo thứ tự duyệt của pipeline, nhưng API không đưa ra cam kết thứ tự rõ ràng như forEachOrdered. Nếu chương trình cần một cam kết rõ ràng về encounter order thì hãy dùng forEachOrdered.
+On a sequential Stream, forEach typically processes in pipeline traversal order, but the API does not provide an explicit ordering guarantee like forEachOrdered. If the program needs an explicit guarantee of encounter order, use forEachOrdered.
 
 ### forEachOrdered
 
-forEachOrdered thực hiện hành động theo encounter order nếu Stream có thứ tự:
+forEachOrdered performs actions in encounter order if the Stream is ordered:
 
 ~~~java
 numbers.parallelStream()
         .forEachOrdered(System.out::println);
 ~~~
 
-Dù pipeline là parallel, hành động cuối cùng vẫn được thực hiện theo thứ tự gặp. Hành động với một phần tử xảy ra trước hành động với phần tử tiếp theo theo quan hệ happens-before được quy định cho thao tác này.
+Even though the pipeline is parallel, the final action is still performed in encounter order. The action on one element happens before the action on the next element according to the happens-before relationship specified for this operation.
 
-forEachOrdered có thể giảm khả năng thực thi song song ở giai đoạn tiêu thụ kết quả, vì các hành động phải tuân theo thứ tự. Hãy chỉ dùng khi thứ tự hành động thực sự quan trọng.
+forEachOrdered can reduce parallelism at the result-consumption stage because actions must follow order. Use it only when action order actually matters.
 
-| Thao tác | Sequential Stream | Parallel Stream có encounter order |
+| Operation | Sequential Stream | Parallel Stream with encounter order |
 |---|---|---|
-| forEach | Thường theo thứ tự duyệt, nhưng không có cam kết thứ tự như forEachOrdered | Không bảo đảm encounter order |
-| forEachOrdered | Theo encounter order | Bảo đảm encounter order |
+| forEach | Typically follows traversal order, but lacks an ordering guarantee like forEachOrdered | Does not guarantee encounter order |
+| forEachOrdered | Follows encounter order | Guarantees encounter order |
 
-Nếu Stream không có encounter order, forEachOrdered cũng không thể khôi phục một thứ tự ban đầu vốn không tồn tại.
+If the Stream has no encounter order, forEachOrdered cannot restore an original order that does not exist.
 
-## 4. findFirst và findAny
+## 4. findFirst and findAny
 
-Hai thao tác đều tìm một phần tử phù hợp với pipeline, nhưng khác nhau về cam kết thứ tự.
+Both operations find an element matching the pipeline, but they differ in ordering guarantees.
 
 ### findFirst
 
-findFirst trả về phần tử đầu tiên theo encounter order nếu Stream có thứ tự:
+findFirst returns the first element in encounter order if the Stream is ordered:
 
 ~~~java
 Optional<Integer> first = numbers.parallelStream().findFirst();
 ~~~
 
-Với List chứa 4, 1, 3, 2, kết quả là 4. Trong parallel Stream, việc bảo đảm tìm phần tử đầu tiên có thể cần phối hợp giữa các phần xử lý.
+For a List containing 4, 1, 3, 2, the result is 4. In a parallel Stream, ensuring the first element is found may require coordination among processing chunks.
 
 ### findAny
 
-findAny trả về một phần tử bất kỳ:
+findAny returns an arbitrary element:
 
 ~~~java
 Optional<Integer> any = numbers.parallelStream().findAny();
 ~~~
 
-Không có cam kết rằng kết quả phải là phần tử đầu tiên. Kết quả có thể thay đổi giữa các lần chạy hoặc cách thực thi, đặc biệt trong chế độ song song.
+There is no guarantee that the result is the first element. The result may vary between runs or execution strategies, especially in parallel mode.
 
-findAny phù hợp khi chương trình chỉ cần một phần tử thỏa điều kiện và không quan tâm phần tử đó đứng ở vị trí nào.
+findAny is appropriate when the program only needs some matching element and does not care about its position.
 
-| Tiêu chí | findFirst | findAny |
+| Criterion | findFirst | findAny |
 |---|---|---|
-| Bảo đảm phần tử đầu tiên | Có, nếu Stream có encounter order | Không |
-| Có thể dùng parallel Stream | Có | Có |
-| Ràng buộc thứ tự | Cao hơn khi phải xác định phần tử đầu tiên | Linh hoạt hơn |
-| Khi phù hợp | Cần đúng phần tử đầu tiên | Chỉ cần một phần tử phù hợp bất kỳ |
+| Guarantees first element | Yes, if the Stream has an encounter order | No |
+| Usable with parallel Stream | Yes | Yes |
+| Ordering constraint | Higher when the first element must be determined | More flexible |
+| When appropriate | Exact first element is needed | Any matching element suffices |
 
-Cả hai trả về Optional. Nếu Stream rỗng, kết quả là Optional.empty().
+Both return an Optional. If the Stream is empty, the result is Optional.empty().
 
-## 5. unordered() và ảnh hưởng đến các thao tác có trạng thái
+## 5. unordered() and Its Impact on Stateful Operations
 
-unordered() trả về một Stream tương đương về các phần tử nhưng không còn cam kết encounter order. Nó không xáo trộn dữ liệu theo một thuật toán cụ thể và cũng không tự biến Stream thành parallel.
+unordered() returns a Stream equivalent in elements but without the encounter-order guarantee. It does not shuffle data according to a specific algorithm and does not turn a Stream into parallel by itself.
 
-Ví dụ:
+Example:
 
 ~~~java
 long count = numbers.parallelStream()
@@ -164,31 +164,31 @@ long count = numbers.parallelStream()
         .count();
 ~~~
 
-Kết quả count là 2 nếu nguồn có đủ phần tử. Hai phần tử được chọn không được bảo đảm là hai phần tử đầu tiên của List.
+The count result is 2 if the source has enough elements. The two chosen elements are not guaranteed to be the first two elements of the List.
 
-Khi thứ tự không quan trọng, loại bỏ ràng buộc thứ tự có thể giúp một số thao tác song song giảm chi phí phối hợp. Tuy nhiên, unordered() chỉ nên được dùng khi mọi kết quả được chấp nhận đều đúng với yêu cầu nghiệp vụ.
+When order does not matter, removing the ordering constraint can help some parallel operations reduce coordination overhead. However, unordered() should only be used when any accepted result satisfies the business requirement.
 
-### limit và skip
+### limit and skip
 
-Với Stream có thứ tự:
+For an ordered Stream:
 
-- limit(n) giữ tối đa n phần tử đầu tiên theo encounter order.
-- skip(n) bỏ qua n phần tử đầu tiên theo encounter order.
+- limit(n) keeps at most the first n elements in encounter order.
+- skip(n) skips the first n elements in encounter order.
 
-Trên ordered parallel Stream, hai thao tác này có thể cần phối hợp để xác định chính xác phần đầu của chuỗi, làm giảm hiệu năng.
+On an ordered parallel Stream, these two operations may require coordination to pinpoint the exact start of the sequence, reducing performance.
 
-Sau unordered(), chương trình không còn yêu cầu chọn hoặc bỏ đúng các phần tử đầu theo thứ tự nguồn. Điều này có thể cho phép thực thi song song hiệu quả hơn, nhưng tập phần tử cụ thể có thể khác.
+After unordered(), the program no longer requires selecting or skipping the exact leading elements in source order. This can allow more efficient parallel execution, though the specific subset of elements may differ.
 
-## 6. takeWhile và dropWhile trong Java 9+
+## 6. takeWhile and dropWhile in Java 9+
 
-Java 9 bổ sung takeWhile và dropWhile cho Stream. Đây là các thao tác hữu ích khi xử lý phần đầu của một chuỗi theo điều kiện.
+Java 9 added takeWhile and dropWhile to Stream. These operations are useful when processing the beginning of a sequence based on a condition.
 
-Với Stream có encounter order:
+For a Stream with an encounter order:
 
-- takeWhile(predicate) giữ lại phần tiền tố dài nhất mà mọi phần tử đều thỏa predicate; dừng tại phần tử đầu tiên không thỏa.
-- dropWhile(predicate) bỏ phần tiền tố dài nhất mà mọi phần tử đều thỏa predicate; giữ lại phần còn lại.
+- takeWhile(predicate) keeps the longest prefix whose elements all satisfy the predicate; stops at the first non-matching element.
+- dropWhile(predicate) discards the longest prefix whose elements all satisfy the predicate; keeps the remainder.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> values = List.of(1, 2, 3, 4, 2, 5);
@@ -205,37 +205,37 @@ System.out.println(prefix);
 System.out.println(remainder);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [1, 2, 3]
 [4, 2, 5]
 ~~~
 
-Phần tử 4 là phần tử đầu tiên không thỏa điều kiện, nên takeWhile dừng tại đó và dropWhile bắt đầu giữ lại từ đó. Giá trị 2 xuất hiện sau 4 vẫn được giữ vì dropWhile chỉ bỏ tiền tố liên tiếp.
+The element 4 is the first element that fails the condition, so takeWhile stops there and dropWhile starts keeping from there. The value 2 appearing after 4 is still kept because dropWhile only discards the contiguous prefix.
 
-### Khi Stream không có encounter order
+### When the Stream Lacks an Encounter Order
 
-Trên unordered Stream, takeWhile và dropWhile không còn ý nghĩa tiền tố theo một thứ tự cố định. Các thao tác có thể chọn hoặc bỏ một tập con các phần tử thỏa điều kiện theo quy tắc của Stream không có thứ tự.
+On an unordered Stream, takeWhile and dropWhile no longer have prefix semantics in a fixed order. The operations may select or discard a subset of matching elements according to the rules for unordered Streams.
 
-Do đó, nếu yêu cầu là lấy chính xác một đoạn đầu của List, hãy giữ encounter order. Chỉ gọi unordered() khi logic chấp nhận việc chọn hoặc bỏ các phần tử phù hợp mà không cần dựa vào vị trí ban đầu.
+Therefore, if the requirement is to take an exact leading segment of a List, keep encounter order. Only call unordered() when the logic accepts selecting or discarding matching elements without relying on their original positions.
 
-Trong parallel Stream có thứ tự, takeWhile và dropWhile có thể tốn chi phí phối hợp để bảo toàn tiền tố. Hãy đo hiệu năng với dữ liệu thực tế trước khi tối ưu.
+In an ordered parallel Stream, takeWhile and dropWhile can incur coordination overhead to preserve the prefix. Measure performance with real data before optimizing.
 
-## 7. Side effects, trạng thái chia sẻ và an toàn luồng
+## 7. Side Effects, Shared State, and Thread Safety
 
-Một lỗi phổ biến là thay đổi một đối tượng dùng chung bên trong thao tác Stream song song:
+A common mistake is mutating a shared object inside a parallel Stream operation:
 
 ~~~java
 List<Integer> result = new ArrayList<>();
 
 numbers.parallelStream()
-        .forEach(result::add); // Không an toàn
+        .forEach(result::add); // Not safe
 ~~~
 
-ArrayList không hỗ trợ nhiều thread cùng sửa đổi theo cách này. Kết quả có thể sai, mất phần tử hoặc phát sinh lỗi do truy cập đồng thời.
+ArrayList does not support concurrent modification by multiple threads in this way. Results may be wrong, lose elements, or throw errors due to concurrent access.
 
-Hãy ưu tiên các thao tác không có side effect và dùng collector để thu thập kết quả:
+Prefer operations without side effects and use a collector to gather results:
 
 ~~~java
 List<Integer> result = numbers.parallelStream()
@@ -243,25 +243,25 @@ List<Integer> result = numbers.parallelStream()
         .toList();
 ~~~
 
-Với Stream có encounter order, toList() giữ thứ tự gặp. Phương thức Stream.toList() có từ Java 16 và trả về một List không thể sửa đổi.
+For a Stream with an encounter order, toList() preserves encounter order. Stream.toList() has been available since Java 16 and returns an unmodifiable List.
 
-Nếu cần thu thập theo một cấu trúc khác, dùng collector phù hợp:
+If you need to collect into a different structure, use an appropriate collector:
 
 ~~~java
 Set<Integer> unique = numbers.parallelStream()
         .collect(Collectors.toSet());
 ~~~
 
-Set không cam kết encounter order. Nếu cần kết quả theo thứ tự, hãy chọn cấu trúc hoặc collector phù hợp với yêu cầu, chẳng hạn TreeSet khi cần thứ tự sắp xếp.
+Set does not guarantee encounter order. If an ordered result is needed, choose a structure or collector matching the requirement, such as TreeSet when sorted order is desired.
 
-### Stateless và non-interfering
+### Stateless and Non-Interfering
 
-Các hàm truyền vào Stream nên:
+Functions passed to a Stream should be:
 
-- **Stateless:** kết quả không phụ thuộc vào trạng thái thay đổi bên ngoài giữa các lần gọi.
-- **Non-interfering:** không sửa đổi nguồn dữ liệu của Stream trong lúc pipeline đang xử lý nguồn đó.
+- **Stateless:** results do not depend on mutable external state across invocations.
+- **Non-interfering:** does not modify the Stream's data source while the pipeline is processing that source.
 
-Ví dụ không nên dùng bộ đếm bên ngoài trong map:
+For example, do not use an external counter inside map:
 
 ~~~java
 int[] counter = {0};
@@ -274,13 +274,13 @@ numbers.parallelStream()
         .toList();
 ~~~
 
-counter[0] được nhiều thread truy cập mà không có đồng bộ. Kết quả có thể không chính xác. Hãy dùng count(), reduce() hoặc collector thích hợp để biểu đạt phép tính.
+counter[0] is accessed by multiple threads without synchronization. The result may be inaccurate. Use count(), reduce(), or an appropriate collector to express the computation.
 
-Cũng không nên dựa vào peek() để bảo đảm một side effect bắt buộc luôn xảy ra. Stream có thể tối ưu pipeline và bỏ qua việc thực hiện một số thao tác trung gian nếu không ảnh hưởng đến kết quả cuối cùng.
+Also do not rely on peek() to guarantee that a mandatory side effect always executes. The Stream may optimize the pipeline and skip executing certain intermediate operations if they do not affect the final result.
 
-## 8. Ví dụ hoàn chỉnh: thứ tự và parallel Stream
+## 8. Complete Example: Ordering and Parallel Streams
 
-Tệp StreamOrderDemo.java:
+File StreamOrderDemo.java:
 
 ~~~java
 import java.util.ArrayList;
@@ -330,14 +330,14 @@ public class StreamOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 StreamOrderDemo.java
 java StreamOrderDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 parallel toList: [10, 20, 30, 40, 50, 60]
@@ -349,36 +349,36 @@ dropWhile: [4, 5, 6]
 unordered limit count: 3
 ~~~
 
-Dòng kiểm tra findAny chỉ xác nhận giá trị trả về thuộc nguồn. Giá trị cụ thể có thể là bất kỳ phần tử nào trong nguồn. Ví dụ không in trực tiếp giá trị đó để tránh tạo ấn tượng sai rằng findAny luôn trả về phần tử đầu tiên.
+The check line for findAny only verifies that the returned value belongs to the source. The specific value could be any element in the source. The example avoids printing that value directly to prevent giving the false impression that findAny always returns the first element.
 
-Ví dụ dùng parallel Stream nhưng vẫn có kết quả ổn định ở những thao tác có cam kết encounter order. unordered().limit(3) chỉ bảo đảm số lượng phần tử được đếm là 3, không bảo đảm ba phần tử cụ thể nào được chọn.
+The example uses a parallel Stream yet achieves deterministic results for operations with encounter-order guarantees. unordered().limit(3) only guarantees that the counted number of elements is 3, not which specific three elements are chosen.
 
-## 9. Chọn thao tác theo yêu cầu
+## 9. Choosing Operations by Requirement
 
-| Yêu cầu | Thao tác phù hợp |
+| Requirement | Appropriate operation |
 |---|---|
-| Duyệt và xử lý mọi phần tử, không cần thứ tự | forEach |
-| Thực hiện hành động theo encounter order | forEachOrdered |
-| Lấy đúng phần tử đầu tiên | findFirst |
-| Lấy một phần tử phù hợp bất kỳ | findAny |
-| Giữ n phần tử đầu theo thứ tự nguồn | limit |
-| Bỏ n phần tử đầu theo thứ tự nguồn | skip |
-| Giữ tiền tố thỏa điều kiện | takeWhile |
-| Bỏ tiền tố thỏa điều kiện | dropWhile |
-| Bỏ ràng buộc encounter order khi nghiệp vụ cho phép | unordered |
-| Tạo List giữ thứ tự của ordered Stream | toList |
+| Traverse and process every element without needing order | forEach |
+| Perform actions in encounter order | forEachOrdered |
+| Get the exact first element | findFirst |
+| Get any matching element | findAny |
+| Keep the first n elements in source order | limit |
+| Discard the first n elements in source order | skip |
+| Keep the prefix satisfying a condition | takeWhile |
+| Discard the prefix satisfying a condition | dropWhile |
+| Drop the encounter-order constraint when business logic permits | unordered |
+| Create a List preserving the order of an ordered Stream | toList |
 
-## 10. Checklist khi review parallel Stream
+## 10. Checklist When Reviewing Parallel Streams
 
-- Xác định nguồn có encounter order hay không.
-- Phân biệt thứ tự xử lý trên thread với thứ tự kết quả.
-- Dùng forEachOrdered khi hành động cuối cần đúng thứ tự.
-- Dùng findFirst khi cần phần tử đầu tiên; dùng findAny khi bất kỳ phần tử phù hợp nào cũng được.
-- Chỉ dùng unordered() nếu nghiệp vụ không phụ thuộc vào thứ tự.
-- Kiểm tra limit, skip, takeWhile và dropWhile vì chúng có thể cần phối hợp để giữ thứ tự.
-- Tránh sửa trạng thái dùng chung trong map, filter hoặc forEach song song.
-- Ưu tiên reduce và collector để tổng hợp dữ liệu.
-- Không giả định parallel Stream luôn nhanh hơn sequential Stream.
-- Đo hiệu năng bằng dữ liệu đại diện và kiểm thử cả tính đúng đắn lẫn độ an toàn luồng.
+- Determine whether the source has an encounter order.
+- Distinguish thread execution order from result order.
+- Use forEachOrdered when the final action must follow exact order.
+- Use findFirst when the first element is needed; use findAny when any matching element suffices.
+- Only use unordered() if business logic does not depend on order.
+- Inspect limit, skip, takeWhile, and dropWhile because they may require coordination to preserve order.
+- Avoid mutating shared state inside parallel map, filter, or forEach.
+- Prefer reduce and collectors to aggregate data.
+- Do not assume a parallel Stream is always faster than a sequential Stream.
+- Benchmark with representative data and test both correctness and thread safety.
 
-Thứ tự duyệt là một phần của ngữ nghĩa Stream khi nguồn có encounter order. Chế độ song song chỉ thay đổi cách công việc được thực hiện; nó không tự xóa các cam kết về kết quả. Khi xác định rõ yêu cầu về thứ tự, trạng thái và side effects, có thể chọn thao tác Stream phù hợp mà vẫn tận dụng được parallel processing khi có lợi.
+Traversal order is part of Stream semantics when the source has an encounter order. Parallel mode only changes how work is executed; it does not automatically erase guarantees on the output. By clearly identifying requirements for ordering, state, and side effects, you can choose the right Stream operations while still taking advantage of parallel processing when beneficial.

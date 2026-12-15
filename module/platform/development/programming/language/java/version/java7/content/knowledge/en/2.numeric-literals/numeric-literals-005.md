@@ -1,55 +1,55 @@
-# Dấu gạch dưới trong literal số của Java
+# Underscores in Java Numeric Literals
 
-## 1. Khái niệm và mục đích
+## 1. Concept and Purpose
 
-**Numeric literal** (literal số) là cách viết trực tiếp một giá trị số trong mã nguồn Java, ví dụ `1000000`, `0b10100101` hay `3.14159`. Từ **Java 7**, ta có thể đặt ký tự gạch dưới `_` **giữa các chữ số của literal số** để chia nhóm, giúp đọc và kiểm tra những dãy số dài dễ hơn. Cú pháp này tiếp tục được hỗ trợ trong Java hiện đại, kể cả Java 17+.
+A **numeric literal** is a way of writing a numeric value directly in Java source code, such as `1000000`, `0b10100101`, or `3.14159`. Since **Java 7**, you can place underscore characters `_` **between digits of a numeric literal** to group them, making long sequences of digits easier to read and verify. This syntax continues to be supported in modern Java, including Java 17+.
 
 ```java
-int population = 1_250_000;       // cùng giá trị với 1250000
-long amount = 9_876_543_210L;     // cùng giá trị với 9876543210L
-int flags = 0b1010_0101;         // chia theo nhóm bit: 165
-int color = 0xFF_A0_12;          // chia theo nhóm chữ số hex
-double measurement = 12_345.6_25; // cùng giá trị với 12345.625
+int population = 1_250_000;       // same value as 1250000
+long amount = 9_876_543_210L;     // same value as 9876543210L
+int flags = 0b1010_0101;         // grouped by bits: 165
+int color = 0xFF_A0_12;          // grouped by hex digits
+double measurement = 12_345.6_25; // same value as 12345.625
 ```
 
-Dấu `_` ở đây là **dấu phân nhóm trong cú pháp mã nguồn**. Trình biên dịch không coi nó là phép toán hay một phần của giá trị số. Vì thế:
+Here, `_` is a **grouping separator in source code syntax**. The compiler does not treat it as an operator or part of the numeric value. Therefore:
 
-- `1_000_000 == 1000000` là `true`;
-- `0b1010_0101` và `0b10100101` có cùng giá trị;
-- `System.out.println(1_250_000)` in `1250000`, không tự in lại dấu `_`;
-- kiểu dữ liệu, độ chính xác, giới hạn tràn số và các quy tắc tính toán **không thay đổi** chỉ vì thêm `_`.
+- `1_000_000 == 1000000` is `true`;
+- `0b1010_0101` and `0b10100101` have the same value;
+- `System.out.println(1_250_000)` prints `1250000`, without re-printing `_`;
+- data types, precision, overflow limits, and arithmetic rules **do not change** simply because `_` was added.
 
-Đây là tính năng của **Java source code**; không được hiểu rằng mọi hàm đọc chuỗi, file hoặc định dạng dữ liệu bên ngoài đều tự chấp nhận gạch dưới.
+This is a feature of **Java source code**; do not assume that string-parsing functions, files, or external data formats automatically accept underscores.
 
-## 2. Những loại literal số có thể dùng `_`
+## 2. Which Kinds of Numeric Literals Can Use `_`
 
-Dấu `_` được phép xuất hiện giữa các chữ số thuộc cùng một phần chữ số của literal. Điều này áp dụng cho nhiều hệ cơ số và cho cả phần định trị, phần thập phân, phần số mũ của literal số thực.
+`_` is allowed between digits within the same digit sequence of a literal. This applies across bases as well as the integer part, fractional part, and exponent part of floating-point literals.
 
-| Dạng literal | Ví dụ hợp lệ | Giá trị / cách đọc |
+| Literal Kind | Valid Example | Value / How to Read |
 | --- | --- | --- |
-| Số nguyên thập phân (cơ số 10) | `1_234_567` | `1234567` |
-| Số nguyên nhị phân (cơ số 2) | `0b1010_0101` | `165` |
-| Số nguyên thập lục phân (cơ số 16) | `0xCA_FE` | `51966` |
-| Số nguyên bát phân (cơ số 8) | `0_52` | `42` |
-| `long` với hậu tố kiểu | `9_876_543_210L` | `9876543210L` |
-| `float` với hậu tố kiểu | `12_345.6_25F` | giá trị `float` gần `12345.625` |
-| `double` thập phân | `12_345.6_25` | `12345.625` |
-| Số thực có số mũ cơ số 10 | `1.25e1_0` | `1.25 × 10^10` |
-| Số thực hex có số mũ cơ số 2 | `0x1.8p1_0` | `1.5 × 2^10 = 1536.0` |
+| Decimal integer (base 10) | `1_234_567` | `1234567` |
+| Binary integer (base 2) | `0b1010_0101` | `165` |
+| Hexadecimal integer (base 16) | `0xCA_FE` | `51966` |
+| Octal integer (base 8) | `0_52` | `42` |
+| `long` with type suffix | `9_876_543_210L` | `9876543210L` |
+| `float` with type suffix | `12_345.6_25F` | `float` value near `12345.625` |
+| Decimal `double` | `12_345.6_25` | `12345.625` |
+| Floating-point with base-10 exponent | `1.25e1_0` | `1.25 × 10^10` |
+| Hex floating-point with base-2 exponent | `0x1.8p1_0` | `1.5 × 2^10 = 1536.0` |
 
-**Lưu ý về bát phân:** `0_52` hợp lệ theo cú pháp Java hiện hành vì `0` là chữ số đầu của literal bát phân. Tuy nhiên, literal nguyên bắt đầu bằng `0` (ngoài `0x`/`0b`) có thể gây nhầm với thập phân; chỉ dùng khi thật sự cần biểu diễn hệ 8, và ghi rõ ý nghĩa của nó. Ví dụ `052` bằng 42, không phải 52.
+**Note on octal:** `0_52` is valid in current Java syntax because `0` is the first digit of an octal literal. However, an integer literal starting with `0` (other than `0x`/`0b`) can be confused with decimal; use it only when you genuinely need base 8, and clearly document its meaning. For example, `052` equals 42, not 52.
 
-**Lưu ý về số thực hex:** Chữ `p` hoặc `P` đánh dấu số mũ cơ số 2, khác với `e`/`E` ở literal thập phân. Dấu `_` có thể nằm **giữa các chữ số** của số mũ (ví dụ `p1_0`), không đặt sát chữ `p`.
+**Note on hex floating-point:** The letter `p` or `P` marks the base-2 exponent, unlike `e`/`E` in decimal literals. `_` may appear **between digits** of the exponent (for example `p1_0`), not adjacent to `p`.
 
-## 3. Quy tắc đặt gạch dưới
+## 3. Rules for Placing Underscores
 
-### 3.1. Đặt giữa các chữ số
+### 3.1. Place Between Digits
 
-Hợp lệ:
+Valid:
 
 ```java
 int total = 1_000_000;
-int grouped = 5_______2;     // 52: nhiều dấu _ liên tiếp vẫn hợp lệ
+int grouped = 5_______2;     // 52: multiple consecutive underscores are still valid
 int bits = 0b1101_0010;
 int rgb = 0x12_34_AB;
 double pi = 3.14_15_92;
@@ -58,88 +58,88 @@ double scaled = 1.25e+1_0;
 double hexFraction = 0x1.8p1_0;
 ```
 
-Số lượng dấu `_` giữa hai chữ số có thể lớn hơn một; `5_______2` vẫn biên dịch thành 52. Nhưng trong mã thực tế hãy phân nhóm **nhất quán và có ý nghĩa**, không lạm dụng nhiều gạch dưới liên tiếp.
+There can be more than one `_` between two digits; `5_______2` still compiles to 52. In real code, however, group digits **consistently and meaningfully**, and avoid overusing consecutive underscores.
 
-### 3.2. Không đặt ở đầu hoặc cuối phần chữ số
+### 3.2. Do Not Place at the Start or End of a Digit Sequence
 
-Những ví dụ dưới đây **không phải literal số hợp lệ**; để ở dạng comment nhằm minh họa lỗi, không đưa vào chương trình chạy:
-
-```java
-// int a = _123;      // _123 không được nhận là literal số 123
-// int b = 123_;      // sai: _ sau chữ số cuối
-// int c = 0x_FF;     // sai: _ ngay sau tiền tố 0x
-// int d = 0b_1010;   // sai: _ ngay sau tiền tố 0b
-// int e = 0xFF_;     // sai: _ ở cuối phần chữ số hex
-// int f = 0b1010_;   // sai: _ ở cuối phần chữ số nhị phân
-// int g = 0_xFF;     // sai: _ chen vào tiền tố 0x
-// int h = 0_b1010;   // sai: _ chen vào tiền tố 0b
-```
-
-Trường hợp `_123` còn có thể được trình phân tích cú pháp đọc thành **tên định danh**, nên thông báo lỗi cụ thể không nhất thiết ghi “invalid literal”. Điều cần nhớ là nó **không phải cách viết số `123`**.
-
-### 3.3. Không đặt cạnh dấu chấm thập phân
+The examples below are **not valid numeric literals**; they are commented out to illustrate errors and should not be put into runnable programs:
 
 ```java
-double valid = 12_34.5_6; // hợp lệ
-
-// double a = 12_.34;     // sai: _ ngay trước dấu .
-// double b = 12._34;     // sai: _ ngay sau dấu .
-// double c = 12.34_;     // sai: _ ở cuối phần thập phân
+// int a = _123;      // _123 is not recognized as numeric literal 123
+// int b = 123_;      // invalid: _ after the last digit
+// int c = 0x_FF;     // invalid: _ immediately after 0x prefix
+// int d = 0b_1010;   // invalid: _ immediately after 0b prefix
+// int e = 0xFF_;     // invalid: _ at the end of hex digits
+// int f = 0b1010_;   // invalid: _ at the end of binary digits
+// int g = 0_xFF;     // invalid: _ inserted inside 0x prefix
+// int h = 0_b1010;   // invalid: _ inserted inside 0b prefix
 ```
 
-Gạch dưới có thể nằm giữa hai chữ số phía trước `.` hoặc giữa hai chữ số phía sau `.`. **Không được dùng nó thay dấu chấm**: `1_5` là 15, còn `1.5` là 1,5 trong cách viết thập phân.
+A case like `_123` can even be parsed by the compiler as an **identifier**, so the exact error message will not necessarily say "invalid literal". The key point is that it is **not a way to write the number `123`**.
 
-### 3.4. Không đặt cạnh ký hiệu số mũ hoặc dấu của số mũ
+### 3.3. Do Not Place Adjacent to the Decimal Point
+
+```java
+double valid = 12_34.5_6; // valid
+
+// double a = 12_.34;     // invalid: _ immediately before .
+// double b = 12._34;     // invalid: _ immediately after .
+// double c = 12.34_;     // invalid: _ at the end of the fractional part
+```
+
+Underscores can appear between two digits before `.` or between two digits after `.`. **Do not use it in place of a decimal point**: `1_5` is 15, whereas `1.5` is 1.5 in decimal notation.
+
+### 3.4. Do Not Place Adjacent to the Exponent Indicator or Exponent Sign
 
 ```java
 double dec = 1.25e1_0;       // 1.25 × 10^10
-double signedExp = 1.25e+1_0; // vẫn hợp lệ
+double signedExp = 1.25e+1_0; // still valid
 double hex = 0x1.8p1_0;      // 1.5 × 2^10
 
-// double a = 1.25_e10;      // sai: _ ngay trước e
-// double b = 1.25e_10;      // sai: _ ngay sau e
-// double c = 1.25e+_10;     // sai: _ ngay sau dấu +
-// double d = 0x1.8_p10;     // sai: _ ngay trước p
-// double e = 0x1.8p_10;     // sai: _ ngay sau p
+// double a = 1.25_e10;      // invalid: _ immediately before e
+// double b = 1.25e_10;      // invalid: _ immediately after e
+// double c = 1.25e+_10;     // invalid: _ immediately after + sign
+// double d = 0x1.8_p10;     // invalid: _ immediately before p
+// double e = 0x1.8p_10;     // invalid: _ immediately after p
 ```
 
-Một phần số mũ có thể có dấu `+` hoặc `-`; dấu `_` chỉ dùng **giữa các chữ số số mũ**, ví dụ `1e+1_0` hoặc `1e-1_0`.
+An exponent can have a `+` or `-` sign; `_` is only allowed **between the exponent's digits**, such as `1e+1_0` or `1e-1_0`.
 
-### 3.5. Không đặt sát hậu tố kiểu
+### 3.5. Do Not Place Adjacent to Type Suffixes
 
-Các hậu tố `L`/`l` biểu thị `long`; `F`/`f` biểu thị `float`; `D`/`d` biểu thị `double`. Nên dùng `L` viết hoa để không nhầm chữ `l` với số `1`.
+Suffixes `L`/`l` denote `long`; `F`/`f` denote `float`; `D`/`d` denote `double`. Prefer uppercase `L` so lowercase `l` is not confused with the digit `1`.
 
 ```java
-long id = 123_456L;        // đúng
-float ratio = 1.2_5F;      // đúng
-double fraction = 3.1_4D; // đúng
+long id = 123_456L;        // valid
+float ratio = 1.2_5F;      // valid
+double fraction = 3.1_4D; // valid
 
-// long wrongId = 123_456_L;       // sai: _ trước L
-// float wrongRatio = 1.25_F;      // sai: _ trước F
-// double wrongFraction = 3.14_D;  // sai: _ trước D
+// long wrongId = 123_456_L;       // invalid: _ before L
+// float wrongRatio = 1.25_F;      // invalid: _ before F
+// double wrongFraction = 3.14_D;  // invalid: _ before D
 ```
 
-Nói gọn: **tiền tố cơ số, dấu thập phân, ký hiệu `e`/`p`, dấu của số mũ và hậu tố kiểu không phải chữ số để chèn `_` vào giữa**.
+In short: **radix prefixes, the decimal point, `e`/`p` indicators, exponent signs, and type suffixes are not digits between which `_` can be inserted**.
 
-## 4. Không làm thay đổi kiểu và phạm vi giá trị
+## 4. Does Not Change Type or Value Range
 
-Đối với literal số nguyên, mặc định Java dùng `int` nếu không có hậu tố `L`. Dấu `_` **không mở rộng giới hạn** của kiểu và **không thay thế hậu tố**.
+For integer literals, Java defaults to `int` if there is no `L` suffix. `_` **does not expand a type's limits** and **does not replace the suffix**.
 
 ```java
 int oneMillion = 1_000_000;
 long large = 9_876_543_210L;
 
-// int tooLarge = 9_876_543_210; // sai: vượt phạm vi literal int
-// long stillWrong = 9_876_543_210; // sai: thêm kiểu đích long không biến literal int quá lớn thành hợp lệ
+// int tooLarge = 9_876_543_210; // invalid: exceeds int literal range
+// long stillWrong = 9_876_543_210; // invalid: a long target type does not make an oversized int literal valid
 ```
 
-Ở hai dòng bị comment, cách viết đúng là thêm `L` trực tiếp vào literal: `9_876_543_210L`. Với `double` hoặc `float`, thêm gạch dưới không đổi quy tắc làm tròn số thực dấu phẩy động; độ chính xác vẫn do kiểu dữ liệu quyết định.
+In the two commented lines, the right fix is to add `L` directly to the literal: `9_876_543_210L`. For `double` or `float`, adding underscores does not alter floating-point rounding rules; precision is still determined by the data type.
 
-Ví dụ `0xFF_A0_12` được nhóm đẹp hơn nhưng vẫn là một giá trị `int`; cách nhóm chữ số **không quyết định độ rộng 8/16/32/64 bit**. Nếu cần bảo đảm đủ độ rộng hay giá trị không dấu khi xử lý bit, phải thiết kế kiểu và mask tương ứng, độc lập với dấu `_`.
+For instance, `0xFF_A0_12` is grouped neatly but is still an `int` value; digit grouping **does not determine 8/16/32/64-bit width**. If you need to ensure sufficient width or unsigned handling in bit manipulation, design the corresponding types and masks independently of `_`.
 
-## 5. Ví dụ chương trình Java 17+ chạy được
+## 5. Runnable Java 17+ Sample Program
 
-Lưu đúng tên tệp **`NumericUnderscoreDemo.java`** với nội dung sau:
+Save the exact filename **`NumericUnderscoreDemo.java`** with the following content:
 
 ```java
 public final class NumericUnderscoreDemo {
@@ -163,14 +163,14 @@ public final class NumericUnderscoreDemo {
 }
 ```
 
-Từ terminal có Java 17 trở lên:
+From a terminal with Java 17 or later:
 
 ```bash
 javac NumericUnderscoreDemo.java
 java NumericUnderscoreDemo
 ```
 
-Kết quả stdout chính xác:
+Exact stdout:
 
 ```text
 true
@@ -182,86 +182,86 @@ ffa012
 1536.0
 ```
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-1. `users == 1250000` là `true` vì các dấu `_` không làm thay đổi giá trị.
-2. `long` in thành dãy chữ số thập phân `9876543210`, không giữ dấu phân nhóm trong mã nguồn.
-3. `0b1010_0101` có giá trị 165.
-4. `Integer.toHexString` xuất chuỗi hex chữ thường `ffa012`, không giữ dấu `_`.
-5. `12_345.6_25` mang giá trị `12345.625`.
-6. `1.25e1_0` bằng `1.25 × 10^10`, được Java hiển thị `1.25E10`.
-7. `0x1.8p1_0` có phần định trị hex là `1 + 8/16 = 1.5`; nhân `2^10` được `1536.0`.
+1. `users == 1250000` is `true` because underscores do not change the value.
+2. `long` prints as the decimal digit sequence `9876543210`, without keeping the source grouping separators.
+3. `0b1010_0101` has value 165.
+4. `Integer.toHexString` outputs the lowercase hex string `ffa012`, without keeping `_`.
+5. `12_345.6_25` holds the value `12345.625`.
+6. `1.25e1_0` equals `1.25 × 10^10`, which Java displays as `1.25E10`.
+7. `0x1.8p1_0` has hex significand `1 + 8/16 = 1.5`; multiplying by `2^10` yields `1536.0`.
 
-Chương trình hoạt động trên Java hiện đại; không cần thư viện ngoài hoặc cờ biên dịch đặc biệt.
+The program runs on modern Java; no external libraries or special compiler flags are required.
 
-## 6. Phân biệt literal trong source với dữ liệu chuỗi
+## 6. Distinguishing Source Literals from String Data
 
-Đây là chỗ dễ nhầm nhất khi nhận dữ liệu từ API, JSON, file CSV, cơ sở dữ liệu hay người dùng.
+This is the easiest place to get tripped up when receiving data from APIs, JSON, CSV files, databases, or users.
 
 ```java
-int fromSource = 1_000; // hợp lệ: Java compiler xử lý literal
+int fromSource = 1_000; // valid: Java compiler processes the literal
 
-// Dòng sau ném NumberFormatException nếu thực thi:
+// The following line throws NumberFormatException if executed:
 // int fromText = Integer.parseInt("1_000");
 
 int fromPlainText = Integer.parseInt("1000"); // 1000
 String printed = Integer.toString(fromSource); // "1000"
 ```
 
-Các hàm như `Integer.parseInt`, `Long.parseLong`, `Double.parseDouble` và `new java.math.BigDecimal(String)` **không chấp nhận dấu `_` làm dấu phân nhóm mặc định**. Chúng nhận **chuỗi dữ liệu** theo hợp đồng riêng của từng API, không áp dụng toàn bộ quy tắc lexical của trình biên dịch Java.
+Methods such as `Integer.parseInt`, `Long.parseLong`, `Double.parseDouble`, and `new java.math.BigDecimal(String)` **do not accept `_` as a grouping separator by default**. They accept **data strings** according to each API's own contract and do not apply the Java compiler's full lexical rules.
 
-Nếu một định dạng đầu vào do ứng dụng quy định **cho phép phân nhóm bằng gạch dưới**, hãy xác thực cú pháp đó một cách tường minh trước khi bỏ gạch dưới và parse. **Không nên mù quáng** `replace("_", "")` trên chuỗi do người dùng nhập: chẳng hạn `"_123"` hoặc `"12__"` không phải literal số Java hợp lệ, nhưng việc xóa dấu `_` có thể khiến một chuỗi sai được chấp nhận thành số.
+If an application-defined input format **allows grouping with underscores**, explicitly validate that syntax before removing underscores and parsing. **Do not blindly** call `replace("_", "")` on user-supplied strings: for instance, `"_123"` or `"12__"` are not valid Java numeric literals, yet removing `_` could cause an invalid string to be accepted as a number.
 
-Một giá trị JSON dạng number cũng không được viết `1_000`; nếu xuất dữ liệu từ Java ra JSON, giá trị số chuẩn phải là `1000`. Dấu gạch dưới chỉ phục vụ **người đọc source code**, không tự định nghĩa hợp đồng trao đổi dữ liệu.
+A JSON number value cannot be written `1_000` either; when outputting data from Java to JSON, a valid numeric value must be `1000`. Underscores serve **readers of source code** and do not define data interchange contracts.
 
-## 7. Khi nào nên sử dụng?
+## 7. When Should You Use Them?
 
-- **Số lớn có ý nghĩa thập phân:** `1_000_000`, `12_500_000L`; nhóm 3 chữ số giúp kiểm tra nhanh bậc lớn.
-- **Bit flags, bitmask:** `0b1111_0000`; nhóm 4 bit một cụm giúp nhìn ra cấu trúc bit và so sánh từng nibble.
-- **Màu, giá trị hex, định dạng nhị phân:** `0xFF_12_34_56`; nhóm theo byte khi hệ thống quy ước dữ liệu theo byte.
-- **Mã định danh dài có ý nghĩa nhóm:** `1234_5678_9012_3456L`; chỉ dùng `long` khi đó **thực sự là giá trị số**. Đối với mã định danh có số 0 đầu, hoặc không dùng để tính toán, `String` thường phù hợp hơn.
-- **Giá trị khoa học có nhiều chữ số:** `6.022_140_76e23` giúp đọc hằng số trong source; nhưng cách nhóm không giúp kiểu `double` biểu diễn chính xác hơn.
+- **Large decimal numbers:** `1_000_000`, `12_500_000L`; 3-digit grouping makes magnitude easy to verify at a glance.
+- **Bit flags and bitmasks:** `0b1111_0000`; 4-bit grouping makes bit structure and nibble comparisons clear.
+- **Colors, hex values, binary formats:** `0xFF_12_34_56`; group by byte when the system structures data by bytes.
+- **Long identifiers with meaningful groups:** `1234_5678_9012_3456L`; use `long` only when it **truly is a numeric value**. For identifiers with leading zeros, or ones not used in arithmetic, `String` is usually better.
+- **Scientific constants with many digits:** `6.022_140_76e23` helps read constants in source; however, grouping does not make `double` representation more precise.
 
-Nên nhóm theo **ý nghĩa dữ liệu**, không chèn tùy tiện: `0b1101_0010` dễ đọc hơn `0b11_01_0010` nếu ý tưởng là các nibble 4 bit; `100_000` thường tự nhiên hơn `10_0000` trong số thập phân. Với số ngắn, `42` dễ đọc hơn `4_2`.
+Group according to **data semantics**, not arbitrarily: `0b1101_0010` is easier to read than `0b11_01_0010` if the intent is 4-bit nibbles; `100_000` is usually more natural than `10_0000` in decimal. For short numbers, `42` is easier to read than `4_2`.
 
-Tránh dùng dấu gạch dưới trong những con số mà nhóm làm mơ hồ ý nghĩa. Đây là quy ước code style, **không phải ràng buộc bắt buộc của Java**.
+Avoid underscores in numbers where grouping obscures meaning. This is a code style convention, **not a mandatory Java constraint**.
 
-## 8. Các lỗi và hiểu lầm thường gặp
+## 8. Common Errors and Misconceptions
 
-| Nhầm lẫn | Giải thích chính xác |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| `1_000` có khác `1000` về giá trị | Không; trình biên dịch nhận cùng một giá trị. |
-| Chỉ `long` mới cho dấu gạch dưới | Không; `int`, `long`, `float`, `double` và các dạng số theo nhiều cơ số đều có thể dùng khi hợp lệ. |
-| `0x_FF` hợp lệ vì `_` chỉ để phân nhóm | Sai; không được đặt `_` ngay sau tiền tố `0x`. |
-| `3_.14` hợp lệ | Sai; không được đặt `_` cạnh dấu thập phân. |
-| `1e_10` hợp lệ | Sai; không được đặt `_` ngay sau `e`/`E` hoặc `p`/`P`. |
-| `1_000_L` hợp lệ | Sai; `_` không được đặt ngay trước hậu tố `L`. |
-| `1____2` luôn sai vì có nhiều `_` | Vẫn hợp lệ; nhưng thường không nên viết như vậy. |
-| Thêm `_` sẽ ngăn tràn số hoặc tăng độ chính xác | Sai; kiểu số và giới hạn biểu diễn giữ nguyên. |
-| `parseInt("1_000")` đọc giống literal trong source | Sai; có thể ném `NumberFormatException`. |
-| In số sẽ tự giữ dấu `_` | Sai; ký hiệu phân nhóm không tồn tại ở giá trị runtime. |
+| `1_000` has a different value from `1000` | No; the compiler receives the exact same value. |
+| Only `long` allows underscores | No; `int`, `long`, `float`, `double`, and literals in various bases can all use them when valid. |
+| `0x_FF` is valid because `_` is just for grouping | False; `_` may not be placed immediately after the `0x` prefix. |
+| `3_.14` is valid | False; `_` may not be placed adjacent to the decimal point. |
+| `1e_10` is valid | False; `_` may not be placed immediately after `e`/`E` or `p`/`P`. |
+| `1_000_L` is valid | False; `_` may not be placed immediately before the `L` suffix. |
+| `1____2` is always invalid because it has multiple `_` | It is valid; however, writing it like that is usually discouraged. |
+| Adding `_` prevents overflow or increases precision | False; numeric types and representation limits remain unchanged. |
+| `parseInt("1_000")` parses like a source literal | False; it will throw `NumberFormatException`. |
+| Printing a number preserves the `_` | False; grouping characters do not exist in the runtime value. |
 
-## 9. Tự luyện tập
+## 9. Self-Practice
 
-**Bài 1.** Cho `int a = 12_345;` và `int b = 12345;`. Biểu thức `a == b` có giá trị gì?  
-**Đáp án:** `true`; dấu `_` không tham gia giá trị.
+**Exercise 1.** Given `int a = 12_345;` and `int b = 12345;`, what is the value of `a == b`?  
+**Answer:** `true`; `_` does not participate in the value.
 
-**Bài 2.** Chỉ ra literal hợp lệ trong các biểu thức `0b10_10`, `0b_1010`, `3.1_4`, `3._14` và `123_L`.  
-**Đáp án:** `0b10_10` và `3.1_4` hợp lệ; ba literal còn lại đặt `_` sát tiền tố, dấu chấm hoặc hậu tố.
+**Exercise 2.** Identify the valid literals among `0b10_10`, `0b_1010`, `3.1_4`, `3._14`, and `123_L`.  
+**Answer:** `0b10_10` and `3.1_4` are valid; the other three place `_` next to a prefix, decimal point, or suffix.
 
-**Bài 3.** `double x = 1.25e1_0;` có giá trị bao nhiêu?  
-**Đáp án:** `12_500_000_000.0`; phần số mũ `1_0` là 10.
+**Exercise 3.** What is the value of `double x = 1.25e1_0;`?  
+**Answer:** `12_500_000_000.0`; the exponent `1_0` is 10.
 
-**Bài 4.** Tại sao `long n = 10_000_000_000;` không biên dịch được dù `long` đủ lớn?  
-**Đáp án:** literal thập phân không có `L` được xem là `int`; phải viết `10_000_000_000L`.
+**Exercise 4.** Why does `long n = 10_000_000_000;` fail to compile even though `long` is large enough?  
+**Answer:** a decimal literal without `L` is treated as `int`; you must write `10_000_000_000L`.
 
-**Bài 5.** Mã JSON `{"count":1_000}` có hợp lệ không?  
-**Đáp án:** Không. JSON number không cho dấu phân nhóm gạch dưới; dùng `{"count":1000}`.
+**Exercise 5.** Is the JSON `{"count":1_000}` valid?  
+**Answer:** No. JSON numbers do not allow underscore grouping; use `{"count":1000}`.
 
-## 10. Kết luận và tài liệu chuẩn
+## 10. Conclusion and Official Reference
 
-- Dùng `_` để **phân nhóm chữ số trong numeric literal Java**, được hỗ trợ từ Java 7 và vẫn là cú pháp hiện hành.
-- Chỉ đặt nó ở những vị trí được ngữ pháp cho phép **giữa các chữ số của cùng phần số**; không đặt cạnh tiền tố cơ số, dấu thập phân, ký hiệu/số dấu của số mũ hoặc hậu tố kiểu.
-- Dấu `_` chỉ giúp **đọc mã nguồn**; nó không đổi giá trị, kiểu, phạm vi, độ chính xác, cách in số hoặc cách parse chuỗi.
+- Use `_` to **group digits in Java numeric literals**, supported since Java 7 and still current syntax.
+- Place it only in positions permitted by the grammar **between digits of the same numeric component**; never place it next to radix prefixes, decimal points, exponent indicators/signs, or type suffixes.
+- `_` only aids **source code readability**; it does not change value, type, range, precision, printed output, or string parsing.
 
-Tham khảo quy tắc cú pháp chính thức: [Java Language Specification — `3.10.1 Integer Literals và `3.10.2 Floating-Point Literals](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html#jls-3.10.1).
+Refer to the official syntax rules: [Java Language Specification — `3.10.1 Integer Literals` and `3.10.2 Floating-Point Literals`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html#jls-3.10).

@@ -1,85 +1,85 @@
-# Kiểm tra công cụ phân tích, định dạng và kiểm thử có hiểu cú pháp Java mới
+# Verifying That Analysis, Formatting, and Testing Tools Understand New Java Syntax
 
-## 1. Vì sao mã Java chạy được nhưng công cụ đi kèm vẫn có thể thất bại?
+## 1. Why Can Valid Java Code Still Cause Tooling Failures?
 
-Khi nâng cấp ngôn ngữ Java hoặc đưa một cấu trúc mới vào dự án, có thể xảy ra tình huống:
+When upgrading the Java language version or introducing a new construct into a project, situations like these can occur:
 
-- `javac` của JDK mới **biên dịch được**, nhưng một công cụ phân tích tĩnh báo `unexpected token`.
-- IDE tô đỏ cú pháp `record`, `switch` expression hoặc pattern matching, dù command-line build chạy tốt.
-- Trình định dạng (formatter) từ chối parse file hoặc **thay đổi nội dung text block** sau khi căn lề.
-- Tool phân tích cú pháp quét được file nhưng **bỏ sót** một loại node AST mới, khiến kiểm tra quy tắc không còn đáng tin.
-- Unit test vẫn pass vì code cũ được chạy, nhưng những file sử dụng cú pháp mới không được compile bởi cấu hình build thực sự.
-- CI dùng JDK khác máy phát triển: code được formatter trên một máy rồi không compile trên runner khác.
-- Parser hiểu cú pháp, nhưng bước **phân giải tên, type checking, module access** hoặc runtime mới phát hiện lỗi.
+- `javac` from a newer JDK **compiles cleanly**, yet a static analysis tool reports `unexpected token`.
+- The IDE underlines `record`, `switch` expressions, or pattern matching in red, even though the command-line build succeeds.
+- The formatter refuses to parse a file or **alters the content of a text block** when re-indenting.
+- A syntax analysis tool scans the file yet **misses** a new AST node kind, rendering rule checks unreliable.
+- Unit tests still pass because old code runs, while files using new syntax are not actually compiled by the active build configuration.
+- CI uses a different JDK than a developer's machine: code formatted on one machine fails to compile on another runner.
+- The parser understands the syntax, yet **name resolution, type checking, module access**, or runtime execution later uncovers an error.
 
-Vấn đề không chỉ nằm ở “Java version bao nhiêu?”. Mỗi thành phần có **một mức hỗ trợ ngôn ngữ riêng**: compiler, parser/AST, static analyzer, formatter, IDE, build plugin và runtime.
+The issue is not simply "which Java version?" Each component has **its own language support level**: compiler, parser/AST, static analyzer, formatter, IDE, build plugin, and runtime.
 
-**Mục tiêu bài học:** xây dựng quy trình xác minh một tool có thực sự **nhận biết cú pháp mới, giữ đúng ý nghĩa chương trình và kiểm tra nó đúng cách**, thay vì chỉ thấy một file được lưu mà kết luận mọi công cụ đã hỗ trợ.
+**Lesson goal:** establish a workflow to verify that a tool genuinely **recognizes new syntax, preserves program semantics, and tests it properly**, rather than seeing a file saved cleanly and assuming all tools support it.
 
-**Phạm vi phiên bản:** nội dung dùng các API được tài liệu Java SE 17/25/26 duy trì hiện nay. Ví dụ chạy được với **Java 17+**, không dựa vào API preview đã lỗi thời. Với cú pháp mới hơn Java 17, phải chọn JDK và phiên bản tool hỗ trợ tương ứng; không gán nhầm phiên bản ngôn ngữ với phiên bản chạy tool.
+**Version scope:** the content uses APIs currently maintained in Java SE 17/25/26 documentation. Examples run on **Java 17+**, without relying on obsolete preview APIs. For syntax newer than Java 17, select a compatible JDK and tool version; do not confuse the source language version with the JDK version running the tool.
 
-## 2. Ba cấp độ phải kiểm chứng riêng
+## 2. Three Levels That Must Be Verified Independently
 
-Một công cụ làm việc với mã Java có thể “hỗ trợ cú pháp” ở nhiều cấp, không thể đánh đồng.
+A tool operating on Java code can "support syntax" at multiple levels that must not be conflated.
 
-| Cấp độ | Câu hỏi phải trả lời | Phép thử điển hình |
+| Level | Question to Answer | Typical Check |
 | --- | --- | --- |
-| **Từ vựng và cú pháp** | Tool tokenize/parse được file, có tạo AST đúng node không? | Parse fixture, đếm `Tree.Kind`, không có diagnostics lỗi/`ERRONEOUS` |
-| **Ngữ nghĩa / type checking** | Tên, kiểu, scope, control flow và access rules có hợp lệ không? | `javac --release ...`, `JavacTask.analyze()`, test lỗi có chủ đích |
-| **Hành vi khi chạy** | Chương trình sau phân tích/định dạng có giữ kết quả không? | Chạy tests, so sánh output, trường hợp biên và dữ liệu nhạy whitespace |
+| **Lexical and Syntactic** | Can the tool tokenize/parse the file and build the right AST nodes? | Parse fixture, count `Tree.Kind`, zero error diagnostics/`ERRONEOUS` |
+| **Semantic / Type Checking** | Are names, types, scopes, control flow, and access rules valid? | `javac --release ...`, `JavacTask.analyze()`, intentional error tests |
+| **Runtime Behavior** | Does the program preserve its behavior after analysis/formatting? | Run tests, compare outputs, edge cases, and whitespace-sensitive data |
 
-Một static analyzer còn có cấp thứ tư: **quy tắc phân tích** phải thật sự nhận biết node mới. Một parser có thể tạo `SWITCH_EXPRESSION` đúng nhưng rule vốn chỉ tìm `SWITCH` statement lại **bỏ sót** switch expression. Như vậy “parse được” chưa đủ để nói tool kiểm tra đúng logic hay đảm bảo quality.
+A static analyzer also has a fourth level: **analysis rules** must actively recognize the new nodes. A parser may produce `SWITCH_EXPRESSION` properly, yet a rule looking only for `SWITCH` statements will **skip** switch expressions. Thus "parses without error" is not enough to prove the tool checks logic or enforces quality.
 
-Ví dụ khác: formatter có thể bảo toàn cây AST ở các node thông thường nhưng nếu **dịch indentation bên trong một Java text block** sai cách, giá trị String ở runtime có thể thay đổi. Vì thế kiểm tra “không báo lỗi” cần đi kèm **kiểm thử hành vi**.
+Another example: a formatter might preserve the AST for ordinary nodes, yet if it **shifts indentation inside a Java text block** improperly, the runtime `String` value can change. Therefore "no formatting error" must be paired with **behavioral testing**.
 
-### Cây cú pháp (AST) có gì và không có gì?
+### What Is and Is Not in the Syntax Tree (AST)?
 
-Trong module `jdk.compiler`, package `com.sun.source.tree` chứa các interface mô tả **abstract syntax tree (AST)** của Java source. Một số node:
+In the `jdk.compiler` module, `com.sun.source.tree` provides interfaces describing the **abstract syntax tree (AST)** of Java source. Examples include:
 
-- `CompilationUnitTree`: một compilation unit/file.
-- `ClassTree`: class, interface, enum, record tùy `Tree.Kind`.
-- `MethodTree`, `VariableTree`: khai báo.
+- `CompilationUnitTree`: a compilation unit / file.
+- `ClassTree`: class, interface, enum, or record depending on `Tree.Kind`.
+- `MethodTree`, `VariableTree`: declarations.
 - `SwitchTree`: switch statement.
-- `SwitchExpressionTree`: switch **expression** trả về giá trị.
-- `YieldTree`: `yield` đưa giá trị từ một nhánh switch expression.
-- `BindingPatternTree`: binding pattern như `obj instanceof String s`.
-- `LiteralTree`: literals, gồm cả string literals.
+- `SwitchExpressionTree`: value-returning switch **expression**.
+- `YieldTree`: `yield` supplying a value from a switch expression branch.
+- `BindingPatternTree`: binding pattern such as `obj instanceof String s`.
+- `LiteralTree`: literals, including string literals.
 
-**AST không phải bản sao từng ký tự của mã nguồn.** Comment, cách xuống dòng, vị trí dấu cách và cấu trúc token đầy đủ không nhất thiết được biểu diễn thành các node riêng biệt. Vì vậy một công cụ cần chỉnh sửa/format đúng comment và whitespace có thể cần thêm **token stream, source positions, raw source hoặc concrete syntax tree**, chứ không thể chỉ ghép lại mã bằng `Tree.toString()` và mong mọi thứ nguyên vẹn.
+**An AST is not a character-for-character copy of source code.** Comments, line breaks, spacing positions, and full token layout are not necessarily modeled as separate nodes. Consequently, a tool that edits or formats code while preserving comments and whitespace may also need a **token stream, source positions, raw source text, or a concrete syntax tree**, rather than calling `Tree.toString()` and expecting everything intact.
 
-## 3. Các cú pháp Java ổn định nên có trong bộ fixture
+## 3. Stable Java Constructs to Include in a Fixture Suite
 
-Đối với module đang học Java 14, một số cấu trúc có liên hệ lịch sử rất quan trọng:
+For a module covering Java 14, several constructs have important historical links:
 
-| Tính năng | Phiên bản ổn định chính thức | Dấu hiệu trong source | Một điểm nhận biết của Compiler Tree API |
+| Feature | Official Stabilized Version | Source Cue | Compiler Tree API Indicator |
 | --- | --- | --- | --- |
 | Switch expressions | **JDK 14**, JEP 361 | `var x = switch (n) { ... };` | `Tree.Kind.SWITCH_EXPRESSION` |
-| `yield` trong switch expression | Cùng switch expression JDK 14 | `yield value;` | `Tree.Kind.YIELD` |
-| Text blocks | **JDK 15**, JEP 378 | Dùng dấu mở/đóng `"""` với nội dung nhiều dòng | `LiteralTree` có `Tree.Kind.STRING_LITERAL`; **không có kind riêng bảo đảm nhận biết nguồn text block** |
-| Records | **JDK 16**, JEP 395 | `record Point(int x, int y) {}` | `ClassTree` với `Tree.Kind.RECORD` |
+| `yield` in switch expressions | Same as switch expression, JDK 14 | `yield value;` | `Tree.Kind.YIELD` |
+| Text blocks | **JDK 15**, JEP 378 | Opening/closing `"""` with multiline content | `LiteralTree` with `Tree.Kind.STRING_LITERAL`; **no separate kind guaranteeing text-block origin** |
+| Records | **JDK 16**, JEP 395 | `record Point(int x, int y) {}` | `ClassTree` with `Tree.Kind.RECORD` |
 | Pattern matching for `instanceof` | **JDK 16**, JEP 394 | `obj instanceof String s` | `Tree.Kind.BINDING_PATTERN` |
-| Sealed classes | **JDK 17**, JEP 409 | `sealed interface ... permits ...` | `ClassTree`/`ModifiersTree`; cần kiểm tra modifiers/permits, không đếm bằng một kind `SEALED` riêng |
-| Record patterns và pattern matching for switch | **JDK 21**, JEP 440/441 | Record deconstruction hoặc `case String s ->` | Các node pattern/case thuộc API version tương ứng |
+| Sealed classes | **JDK 17**, JEP 409 | `sealed interface ... permits ...` | `ClassTree`/`ModifiersTree`; inspect modifiers/permits rather than a separate `SEALED` kind |
+| Record patterns and pattern matching for switch | **JDK 21**, JEP 440/441 | Record deconstruction or `case String s ->` | Pattern/case nodes in the corresponding API version |
 
-**Không dùng cú pháp preview của Java 14 như thể nó là cú pháp chính thức của Java 14.** Text blocks, records và một số pattern features đã trải qua preview rồi mới được chuẩn hóa ở các bản Java sau. Với dự án hiện đại, nên chọn **bản stable tối thiểu thực sự chứa từng tính năng** và dùng `--release` tương ứng.
+**Do not treat Java 14 preview syntax as if it were official Java 14 syntax.** Text blocks, records, and several pattern features went through preview stages before being finalized in later Java releases. For modern projects, select the **minimum stable release actually containing each feature** and pass the corresponding `--release`.
 
-Ví dụ code dùng đồng thời switch expression + text block + record + pattern `instanceof` nên compile với **`--release 17`** (hoặc mức cao hơn phù hợp), **không** với `--release 14` nếu không thay đổi source.
+For instance, code combining switch expressions + text blocks + records + pattern `instanceof` should be compiled with **`--release 17`** (or an appropriate higher level), **not** `--release 14` without changing the source.
 
-**Cảnh báo về `Tree.Kind`:** các hằng số AST cũng có lịch sử “since” riêng. Ví dụ `SWITCH_EXPRESSION` và `YIELD` có từ JDK 14; `RECORD` và `BINDING_PATTERN` từ JDK 16. Nếu plugin được compile với phiên bản API cũ, nó không thể tự viện dẫn enum constants chưa tồn tại ở bản đó. Muốn hỗ trợ Java mới phải cập nhật **bản JDK/compiler API mà plugin chạy trên**, không chỉ đổi một tùy chọn hiển thị.
+**Warning about `Tree.Kind`:** AST enum constants also have their own `@since` history. For example, `SWITCH_EXPRESSION` and `YIELD` date from JDK 14; `RECORD` and `BINDING_PATTERN` from JDK 16. If a plugin is compiled against an older API version, it cannot directly reference enum constants absent in that version. Supporting newer Java requires updating the **JDK/compiler API the plugin targets and runs on**, not merely toggling a UI option.
 
-## 4. Thiết lập nguồn chuẩn cho phép thử
+## 4. Setting Up a Reference Source Fixture
 
-Bộ fixture nên nhỏ nhưng đủ kích hoạt **chính xác** các cú pháp cần kiểm tra:
+A fixture should be small yet exercise the **exact** constructs under test:
 
-- Dùng một file Java có tên trùng với public class.
-- Sử dụng một phiên bản Java cụ thể, ví dụ **`--release 17`**.
-- Có ít nhất một biểu thức switch và một nhánh `yield`.
-- Có record và một binding pattern cho `instanceof`.
-- Có text block với nội dung được kiểm chứng ở runtime.
-- Có một trường hợp **biên dịch hợp lệ** và một trường hợp **biên dịch thất bại có chủ đích** ở language level thấp hơn.
-- Không đưa dependency không liên quan vào fixture để tránh nhiễu classpath.
+- Use a single Java file whose name matches its public class.
+- Target a specific Java version, e.g., **`--release 17`**.
+- Include at least one switch expression and one `yield` branch.
+- Include a `record` and a binding pattern for `instanceof`.
+- Include a text block whose exact value is verified at runtime.
+- Include a **valid compilation case** and an **intentional compilation failure** at a lower language level.
+- Keep unrelated dependencies out of the fixture to avoid classpath noise.
 
-Tạo file **`SyntaxFixture.java`**:
+Create **`SyntaxFixture.java`**:
 
 ~~~java
 public class SyntaxFixture {
@@ -108,14 +108,14 @@ public class SyntaxFixture {
 }
 ~~~
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SyntaxFixture.java
 java SyntaxFixture
 ~~~
 
-**Stdout đã kiểm chứng với Java 17 target:**
+**Verified stdout targeting Java 17:**
 
 ~~~text
 zero=zero
@@ -123,32 +123,32 @@ otherCase=positive\n
 fallback=other
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `record Point` buộc parser phải hiểu record declaration.
-2. `obj instanceof Point p` kiểm tra binding pattern, trong đó biến `p` được phép sử dụng khi biểu thức điều kiện đúng.
-3. `switch (p.y())` đang ở bên phải `return`, nên là **switch expression** khác với switch statement.
-4. Nhánh `default -> { yield ...; }` chứa một **`YieldTree`**, không phải `ReturnTree`.
-5. Text block tạo String `"positive\n"` có dấu newline cuối. `replace("\n","\\n")` chỉ để stdout hiện hai ký tự backslash + n thay cho xuống dòng thực.
-6. Một lần chạy với value 0, một lần với value 3 và một lần với object không khớp pattern cho phép kiểm tra cả các đường đi chính.
+1. `record Point` forces the parser to recognize record declarations.
+2. `obj instanceof Point p` exercises binding patterns, where `p` is in scope when the condition holds.
+3. `switch (p.y())` sits on the right-hand side of `return`, making it a **switch expression** rather than a switch statement.
+4. `default -> { yield ...; }` contains a **`YieldTree`**, not a `ReturnTree`.
+5. The text block yields the String `"positive\n"` with a trailing newline. `replace("\n", "\\n")` simply prints two characters (`\` and `n`) to stdout instead of a literal line break.
+6. Testing value 0, value 3, and a non-matching object exercises the main paths.
 
-**Phạm vi khẳng định:** chương trình này đã biên dịch và chạy trong môi trường có JDK 24 dùng `javac --release 17`. Nó không tuyên bố toàn bộ formatter/linter trên Internet đã hiểu file này; từng công cụ cần bài kiểm tra riêng.
+**Scope of claim:** this program compiled and ran in a JDK 24 environment using `javac --release 17`. It does not claim every formatter/linter on the Internet handles this file; each tool needs its own verification.
 
-## 5. Kiểm tra AST bằng `ToolProvider`, `JavacTask` và `TreePathScanner`
+## 5. Inspecting the AST with `ToolProvider`, `JavacTask`, and `TreePathScanner`
 
-Java SE/JDK cung cấp những API hữu ích, không cần parser thư viện ngoài cho ví dụ cơ bản:
+Java SE / JDK provides useful built-in APIs without needing external parser libraries for basic checks:
 
-- `javax.tools.ToolProvider.getSystemJavaCompiler()` tìm system Java compiler. Trả **`null`** nếu runtime không cung cấp compiler (ví dụ custom runtime image bỏ module `jdk.compiler`).
-- `javax.tools.JavaCompiler` và `StandardJavaFileManager` cung cấp compiler task và danh sách source files.
-- `javax.tools.DiagnosticCollector` thu error/warning diagnostics, giúp phân biệt “parse có AST” với “source hợp lệ”.
-- `com.sun.source.util.JavacTask` cho phép chạy `parse()` và `analyze()`.
-- `com.sun.source.util.TreePathScanner` đi qua các node và duy trì đường dẫn cây.
-- `Tree.Kind` xác định node switch expression, yield, record, binding pattern...
-- `Trees.instance(task).getSourcePositions()` kết hợp `CompilationUnitTree.getLineMap()` để xác định vị trí node trong file nguồn.
+- `javax.tools.ToolProvider.getSystemJavaCompiler()` locates the system Java compiler. Returns **`null`** if the runtime omits the compiler (e.g., a custom runtime image without the `jdk.compiler` module).
+- `javax.tools.JavaCompiler` and `StandardJavaFileManager` configure compiler tasks and source file lists.
+- `javax.tools.DiagnosticCollector` captures error/warning diagnostics, distinguishing "parsed an AST" from "valid source."
+- `com.sun.source.util.JavacTask` runs `parse()` and `analyze()`.
+- `com.sun.source.util.TreePathScanner` traverses nodes while maintaining the tree path.
+- `Tree.Kind` identifies switch expression, yield, record, binding pattern nodes, etc.
+- `Trees.instance(task).getSourcePositions()` paired with `CompilationUnitTree.getLineMap()` finds node positions in the source file.
 
-Đây là **Compiler Tree API được JDK tài liệu hóa**, khác với việc import `com.sun.tools.javac.*` internal không được bảo đảm là Java SE API công khai.
+This is the **JDK-documented Compiler Tree API**, distinct from importing internal `com.sun.tools.javac.*` packages that are not public Java SE APIs.
 
-Tạo file **`AstSyntaxCheck.java`** bên cạnh `SyntaxFixture.java`:
+Create **`AstSyntaxCheck.java`** alongside `SyntaxFixture.java`:
 
 ~~~java
 import com.sun.source.tree.CompilationUnitTree;
@@ -257,14 +257,14 @@ public class AstSyntaxCheck {
 }
 ~~~
 
-Biên dịch chương trình phân tích và fixture ở cùng thư mục:
+Compile the analyzer and fixture in the same directory:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SyntaxFixture.java AstSyntaxCheck.java
 java AstSyntaxCheck SyntaxFixture.java
 ~~~
 
-**Stdout được kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 compilerErrors=0
@@ -277,67 +277,67 @@ recordLinePositive=true
 erroneousNodes=0
 ~~~
 
-### Giải thích các kiểm tra
+### Explaining the Checks
 
-- **`compilerErrors=0`:** `task.analyze()` đã được gọi sau `parse()`, không chỉ quét một cây cú pháp được tạo ra nửa chừng. Những lỗi ở bước phân giải tên/type checking cũng được thu trong diagnostics.
-- **`switchExpressions=1`:** parser phải tạo đúng **`Tree.Kind.SWITCH_EXPRESSION`** cho vị trí trả về giá trị, không lẫn với `SWITCH` statement.
-- **`yieldNodes=1`:** scanner nhận biết `yield` riêng, không đánh đồng với `return` hoặc `break`.
-- **`recordNodes=1`:** declaration `record Point` được biểu diễn bằng `ClassTree` có kind `RECORD`, không phải class thường.
-- **`bindingPatterns=1`:** cú pháp `instanceof Point p` tạo binding pattern node, không chỉ một điều kiện `instanceof` kiểu cũ.
-- **`textBlockLiteralValueFound=true`:** `LiteralTree.getValue()` mang giá trị String đã được compiler xử lý (bao gồm newline). Một text block **vẫn được AST coi là string literal**, do đó không thể chỉ dùng `Tree.Kind.STRING_LITERAL` để khẳng định source có ba dấu nháy.
-- **`recordLinePositive=true`:** API source positions tìm được vị trí bắt đầu declaration record và line number dương. Nó cho phép linter hoặc tool đưa ra diagnostic gắn với vị trí thực.
-- **`erroneousNodes=0`:** không có node `Tree.Kind.ERRONEOUS` được scanner nhận thấy. Kết hợp với `compilerErrors=0`, đây là kiểm tra hữu ích, nhưng **không đủ để chứng minh không có bug runtime hoặc logic**.
+- **`compilerErrors=0`:** `task.analyze()` was invoked after `parse()`, rather than only walking a half-checked syntax tree. Name-resolution and type-checking errors are also captured in diagnostics.
+- **`switchExpressions=1`:** the parser must emit **`Tree.Kind.SWITCH_EXPRESSION`** in value-returning positions, not confuse it with a `SWITCH` statement.
+- **`yieldNodes=1`:** the scanner recognizes `yield` distinctly without conflating it with `return` or `break`.
+- **`recordNodes=1`:** `record Point` is represented as a `ClassTree` with kind `RECORD`, not an ordinary class.
+- **`bindingPatterns=1`:** `instanceof Point p` creates a binding pattern node, not merely an old-style `instanceof` expression.
+- **`textBlockLiteralValueFound=true`:** `LiteralTree.getValue()` holds the processed `String` value (including newline). A text block is **still treated by the AST as a string literal**, so you cannot rely on `Tree.Kind.STRING_LITERAL` alone to assert triple-quote syntax in source.
+- **`recordLinePositive=true`:** the source positions API finds the start offset of the record declaration and a positive line number. This lets linters or tools attach diagnostics to real positions.
+- **`erroneousNodes=0`:** no `Tree.Kind.ERRONEOUS` nodes were encountered. Combined with `compilerErrors=0`, this is a useful sanity check, though **insufficient to prove the absence of runtime or logic bugs**.
 
-**Lưu ý về `-proc:none`:** trong ví dụ này, task tắt annotation processing để kiểm tra AST của fixture không phụ thuộc processor ngoài. Khi chạy build thực, annotation processors có thể là một phần cần kiểm thử riêng; đừng tự tắt chúng trong production build chỉ vì ví dụ đang dùng `-proc:none`.
+**Note on `-proc:none`:** in this example, the task disables annotation processing to check the fixture's AST without external processors. In real builds, annotation processors may themselves need testing; do not disable them in production builds just because this example passes `-proc:none`.
 
-### Giới hạn của bài kiểm tra AST
+### Limitations of AST Checks
 
-- Đếm được node không tự xác minh rule bảo mật/quality **có kiểm tra nhánh đó**.
-- `Tree.Kind` mô tả **cấu trúc**, không phải tất cả comment/whitespace/ý nghĩa text của source.
-- `getSourcePositions()` có thể trả **-1** nếu vị trí một node không khả dụng. Tool tốt cần xử lý thay vì giả định mọi node có offset dương.
-- Một AST visitor chỉ override `visitSwitch(...)` **không chắc** tự xử lý `visitSwitchExpression(...)` đúng ý; xem API của scanner và test cả hai.
-- Các Tree APIs có thể bổ sung node mới qua JDK versions; plugin nên có coverage cho các kind mới và fallback an toàn, không tự ý bỏ qua mà vẫn báo “đã kiểm tra toàn bộ”.
+- Counting nodes does not prove a security or quality rule **actually inspected that branch**.
+- `Tree.Kind` describes **structure**, not all comments, whitespace, or textual layout.
+- `getSourcePositions()` can return **`-1`** if a node's position is unavailable. Robust tools handle that rather than assuming positive offsets.
+- An AST visitor overriding only `visitSwitch(...)` **will not** automatically handle `visitSwitchExpression(...)`; check the scanner API and test both.
+- Tree APIs can add new node types across JDK releases; plugins should cover new kinds and fall back safely rather than silently skipping them while reporting "all checks passed."
 
-## 6. Kiểm tra công cụ chọn đúng language level bằng phép thử âm
+## 6. Verifying Language-Level Enforcement with Negative Tests
 
-Một source có thể được JDK mới parse mặc định, nhưng **sản phẩm lại chỉ hỗ trợ target Java cũ hơn**. Cần kiểm tra compiler thực sự bị ràng buộc đúng version.
+A newer JDK may parse modern source by default, yet **your product might only support an older Java target**. You must verify that the compiler actually enforces the configured version.
 
-Với `TextBlockIndentDemo.java` ở phần 8 (chứa text blocks, stable từ Java 15), hãy chạy:
+Using `TextBlockIndentDemo.java` from Section 8 (which uses text blocks, standard since Java 15), run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 TextBlockIndentDemo.java
 ~~~
 
-Lệnh hợp lệ, vì text blocks có từ Java 15 và target Java 17 hỗ trợ.
+This succeeds because text blocks arrived in Java 15 and target Java 17 supports them.
 
-Nếu chạy cùng source với:
+Running the same source with:
 
 ~~~bash
 javac --release 14 -encoding UTF-8 TextBlockIndentDemo.java
 ~~~
 
-thì **phải thất bại**. Trên JDK 24 được kiểm thử, compiler trả lỗi về text blocks chưa được hỗ trợ ở `-source 14`. Điều này không có nghĩa chương trình lỗi ở Java 17; nó chứng minh **test âm** đã phát hiện giới hạn version theo thiết kế.
+**must fail**. On the tested JDK 24, the compiler emits an error that text blocks are not supported in `-source 14`. That does not mean the program is broken on Java 17; it proves the **negative test** catches version mismatches as designed.
 
-Kiểm tra âm có thể thực hiện bằng script CI:
+Negative checks can be automated in CI scripts:
 
 ~~~text
 Compile with supported release 17   => expected PASS
 Compile same new-syntax source with release 14 => expected FAIL
 ~~~
 
-Đừng dựa vào việc tìm đúng một câu chữ diagnostic trên mọi JDK: thông điệp compiler có thể khác nhau giữa version, locale và vendor. Trong CI hãy ưu tiên **exit code không bằng 0**, rồi xác nhận nhóm lỗi tương ứng với version mismatch, thay vì so toàn bộ stderr byte-for-byte.
+Do not rely on matching an exact diagnostic sentence across all JDKs: compiler messages vary by version, locale, and vendor. In CI, check for a **non-zero exit code** and verify the error category relates to a version mismatch rather than doing byte-for-byte stderr matching.
 
-### Vì sao dùng `--release`, không chỉ `--source`/`--target`?
+### Why Use `--release` Instead of Only `--source`/`--target`?
 
-`--release 17` kiểm soát:
+`--release 17` controls:
 
-- Cú pháp nguồn thuộc phiên bản ngôn ngữ Java 17.
-- Version class file khi compile.
-- Các API Java SE công khai khả dụng cho target release.
+- Source syntax belonging to Java 17.
+- Target class file version during compilation.
+- Public Java SE APIs available in that target release.
 
-Chỉ đặt `--source 17 -target 17` mà để classpath JDK cao hơn lọt vào có thể khiến code gọi API mới **không có ở Java 17** nhưng vẫn compile; tới runtime Java 17 thì thất bại. Vì vậy lựa chọn mặc định cho dự án xây trên JDK mới mà cần chạy trên runtime cũ là dùng **`--release` phù hợp**.
+Passing only `--source 17 -target 17` while letting a newer JDK's APIs leak onto the compilation classpath can allow code to call new APIs **absent in Java 17** and still compile; at runtime on Java 17 it will fail. Thus, the default for projects built on a newer JDK while targeting an older runtime is the appropriate **`--release`**.
 
-Với Maven, có thể cấu hình:
+With Maven, configure:
 
 ~~~xml
 <properties>
@@ -345,48 +345,48 @@ Với Maven, có thể cấu hình:
 </properties>
 ~~~
 
-Đoạn XML là **trích đoạn `pom.xml`**, không phải file Maven hoàn chỉnh. Với Gradle, cần cấu hình Java toolchains / compile release tương ứng theo version Gradle thực tế, rồi kiểm tra CI. Không đặt JDK/IDE language level riêng lẻ và cho rằng toàn bộ toolchain đã theo đúng version.
+This XML is a **`pom.xml` excerpt**, not a complete Maven file. With Gradle, configure Java toolchains / compile release according to your Gradle version and verify in CI. Do not set an IDE language level in isolation and assume the whole toolchain honors it.
 
-**Preview features:** nếu dự án cố ý thử feature đang preview ở **chính bản JDK đang sử dụng**, xem tài liệu `javac --enable-preview` cùng source/release hợp lệ và chạy/test preview tương ứng. Không lấy cú pháp preview từ Java 14 rồi áp dụng các option preview cũ vào Java 17 hoặc JDK 25 như một cách làm chung. Bài này tập trung vào những tính năng đã ổn định để tránh yêu cầu preview không cần thiết.
+**Preview features:** if a project intentionally experiments with a preview feature on **the specific JDK in use**, consult `javac --enable-preview` documentation with matching source/release flags and test accordingly. Do not take Java 14 preview syntax and apply legacy preview flags to Java 17 or JDK 25 as general practice. This lesson focuses on stabilized features to avoid unnecessary preview requirements.
 
-## 7. Kiểm tra formatter: không chỉ việc nó sửa được khoảng trắng
+## 7. Testing Formatters: More Than Checking Whitespace Tweaks
 
-**Formatter** là công cụ đọc source và xuất source được căn chỉnh theo quy tắc. Ví dụ: **google-java-format**, một formatter do dự án Google phát hành. Theo tài liệu dự án, công cụ dùng **`jdk.compiler` để parse Java**, vì vậy JVM thực thi formatter cần phù hợp với cú pháp Java mới của file nguồn. Hướng dẫn hiện hành của dự án yêu cầu **JDK 21+ để chạy bản formatter hiện đại**, và trong thực tế phải dùng JDK **ít nhất bằng language version source cần format**, cùng với version formatter có hỗ trợ cú pháp đó.
+A **formatter** reads source code and emits formatted code following style rules. Example: **google-java-format**, published by Google. According to its documentation, the tool uses **`jdk.compiler` to parse Java**, so the JVM running the formatter must support the source file's newer Java syntax. Current project guidance requires **JDK 21+ to run modern releases of the formatter**, and in practice you must run a JDK **at least as high as the source language version being formatted**, paired with a formatter version supporting that syntax.
 
-Một lệnh tham khảo khi đã có JAR `google-java-format-all-deps.jar`:
+Reference command once you have `google-java-format-all-deps.jar`:
 
 ~~~bash
 java -jar google-java-format-all-deps.jar --dry-run --set-exit-if-changed SyntaxFixture.java
 ~~~
 
-Đây là **lệnh tích hợp tham khảo theo README của formatter**, **không phải lệnh đã thực thi trong bài**: máy kiểm thử chỉ sử dụng JDK và không có một bản formatter JAR được cấp trong phạm vi thử. Phải cài/định danh đúng phiên bản, kiểm tra Java runtime dành cho formatter và xem `--help` của bản thực tế.
+This is a **reference integration command from the formatter's README**, **not a command executed during this lesson**: the test environment used only the JDK without an external formatter JAR supplied. Install and pin the exact version, check the formatter's required Java runtime, and consult `--help` for your version.
 
-Ý nghĩa:
+Flags:
 
-- `--dry-run`: kiểm tra format mà không sửa file.
-- `--set-exit-if-changed`: đưa việc khác biệt format vào exit code, hữu ích cho CI.
-- Dùng `--replace` khi **đã muốn thực sự sửa source**, không dùng nó như lệnh kiểm tra read-only.
-- Pin version của formatter ở build để IDE và CI không tranh cãi vì các thay đổi thuật toán formatting.
+- `--dry-run`: checks formatting without modifying files.
+- `--set-exit-if-changed`: reflects formatting differences in the exit code, useful for CI.
+- Use `--replace` only when **you actually want to rewrite source files**, not for read-only checks.
+- Pin the formatter version in your build so IDEs and CI do not fight over formatting algorithm changes.
 
-### Một formatter đạt chất lượng cần qua ít nhất năm phép thử
+### A Solid Formatter Check Must Pass at Least Five Tests
 
-1. **Parse được cú pháp:** đưa `SyntaxFixture.java` qua formatter; không `unsupported syntax` hoặc crash.
-2. **Kết quả compile được:** source sau format vẫn compile với `javac --release 17`.
-3. **Kết quả runtime không đổi:** `zero=zero`, `otherCase=positive\n` và `fallback=other` giữ nguyên.
-4. **Idempotence:** format thêm lần thứ hai không tiếp tục sửa code, tức `F(F(source)) == F(source)` về nội dung file. Nếu mỗi lần formatter sửa lại các dòng mới, build không ổn định.
-5. **Không làm mất dữ liệu nguồn quan trọng:** comment, Javadoc, literal values, escapes, line continuation, text blocks, annotations, license headers và vị trí code cần giữ lại.
+1. **Parses the syntax:** pass `SyntaxFixture.java` to the formatter; no `unsupported syntax` errors or crashes.
+2. **Formatted output compiles:** formatted source still compiles with `javac --release 17`.
+3. **Runtime output stays identical:** `zero=zero`, `otherCase=positive\n`, and `fallback=other` remain unchanged.
+4. **Idempotence:** running the formatter a second time makes no further changes, i.e., `F(F(source)) == F(source)` byte-for-byte. If every run keeps editing lines, builds become unstable.
+5. **No loss of important source data:** comments, Javadoc, literal values, escapes, line continuations, text blocks, annotations, license headers, and code positions stay intact.
 
-Một diff đẹp hơn **không đủ chứng minh** chương trình tương đương. Formatter cũng có thể thay thứ tự imports (trong một số mode) hoặc tác động tới code dùng comment/annotation. Vì thế hãy đọc diff sau khi format những file chứa syntax mới, không auto-accept một thay đổi lớn vì tool “format passed”.
+A cleaner diff **is not enough proof** of program equivalence. Formatters may reorder imports (in some modes) or affect commented/annotated code. Review diffs after formatting files with new syntax rather than blindly accepting large changes because the tool reported "format passed."
 
-### Bài toán text block đặc biệt
+### The Special Text Block Problem
 
-Trong text blocks, **indentation** có thể ảnh hưởng **giá trị chuỗi** vì Java loại bỏ *incidental whitespace* theo quy tắc đóng/mở `"""` và các dòng nội dung. Nếu formatter di chuyển một dòng nội dung nhưng không giữ quan hệ indentation phù hợp, String runtime có thể khác.
+In text blocks, **indentation** can change **string values** because Java strips *incidental whitespace* based on the positions of the closing `"""` delimiter and content lines. If a formatter shifts a content line without preserving the relative indentation relationship, the runtime `String` can change.
 
-Một phép thử ngắn được chạy thật ở phần tiếp theo sẽ chứng minh sự khác biệt. Nó không có nghĩa formatter nào cũng mắc lỗi, mà là **lý do phải kiểm tra semantic preservation** thay vì chỉ tin vào formatting diff.
+A short runnable test in the next section demonstrates this difference. This does not imply every formatter has a bug, but rather **why semantic preservation must be tested** instead of trusting formatting diffs alone.
 
-## 8. Java 17+ số 3: một dấu cách có thể thay đổi giá trị text block
+## 8. Java 17+ Example 3: One Space Can Change a Text Block's Value
 
-Tạo file **`TextBlockIndentDemo.java`**:
+Create **`TextBlockIndentDemo.java`**:
 
 ~~~java
 public class TextBlockIndentDemo {
@@ -408,14 +408,14 @@ public class TextBlockIndentDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 TextBlockIndentDemo.java
 java TextBlockIndentDemo
 ~~~
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ~~~text
 original=x\n
@@ -423,51 +423,51 @@ shifted=_x\n
 sameValue=false
 ~~~
 
-Chỉ có **một dấu cách bổ sung trước ký tự `x`** trong dòng nội dung thứ hai. Dòng đóng text block vẫn giữ vị trí cũ, nên khi Java loại bỏ phần thụt đầu dòng chung:
+There is only **one extra space before `x`** on the second content line. The closing delimiter line stayed in place, so when Java strips common leading indentation:
 
-- `original` nhận giá trị `"x\n"`.
-- `shiftedContent` nhận giá trị `" x\n"` (có một dấu cách).
-- Hai String khác nhau; bài đổi dấu cách thành `_` khi in để người đọc nhìn rõ.
+- `original` receives `"x\n"`.
+- `shiftedContent` receives `" x\n"` (with a leading space).
+- The two strings differ; the demo replaces spaces with `_` when printing so the difference is clearly visible.
 
-Đây là **hai file/literal hợp lệ về cú pháp**. Một formatter làm thay đổi layout kiểu này mà không bảo toàn ý nghĩa sẽ không thể được chứng minh đúng chỉ bằng việc chạy parser.
+These are **two syntactically valid literals**. A formatter altering layout this way without preserving meaning cannot be proven safe merely by running a parser.
 
-Đối với source chứa JSON/SQL/template trong text block, thay đổi whitespace có thể gây sai kết quả, checksum, snapshot, query semantics hoặc giao thức. Khi nâng cấp formatter, nên có **tests nội dung exact string** và test những nơi text block được sử dụng.
+For sources containing JSON, SQL, or templates in text blocks, whitespace changes can break outputs, checksums, snapshots, query semantics, or protocols. When upgrading a formatter, add **exact string content tests** and test sites where text blocks are used.
 
-**Điểm AST cần nhớ:** cả hai String trong ví dụ đều có node kind `STRING_LITERAL`. Nếu tool kiểm tra chỉ **đếm số lượng `STRING_LITERAL`**, hai phiên bản sẽ trông tương tự, nhưng `LiteralTree.getValue()` và runtime cho thấy nội dung khác nhau. Vì vậy so sánh AST thô hoặc node counts không thay thế kiểm thử semantic values.
+**AST point to remember:** both strings in the example have node kind `STRING_LITERAL`. If a verification tool only **counts `STRING_LITERAL` nodes**, both versions look identical, whereas `LiteralTree.getValue()` and runtime execution reveal different values. Thus comparing raw AST shapes or node counts cannot replace semantic value tests.
 
-## 9. Static analyzers và linters: hỗ trợ grammar khác với hỗ trợ rule
+## 9. Static Analyzers and Linters: Grammar Support Differs from Rule Support
 
-**Parser:** đọc được cấu trúc Java.  
-**Linter:** áp các quy tắc như style, cấu trúc, naming, độ phức tạp hoặc code smells.  
-**Semantic analyzer:** cần type resolution/symbols để phát hiện vấn đề sâu hơn.
+**Parser:** reads Java syntax structure.  
+**Linter:** applies rules for style, structure, naming, complexity, or code smells.  
+**Semantic analyzer:** needs type resolution/symbols to catch deeper issues.
 
-Một tool như **Checkstyle** dùng parser riêng, có bộ quy tắc kiểm tra style. Tài liệu dự án hiện tại nêu các bản **Checkstyle 14.x chạy trên Java 21+** và hỗ trợ parse các tính năng ngôn ngữ **đến Java 25**; hỗ trợ preview features có thể thay đổi. Điều này là một ví dụ rõ ràng rằng:
+A tool like **Checkstyle** uses its own parser with a suite of style rules. Current project documentation states that **Checkstyle 14.x runs on Java 21+** and supports parsing language features **up to Java 25**; preview feature support may vary. This clearly illustrates that:
 
-- **Java để chạy linter** và **Java syntax linter hiểu được** không nhất thiết cùng phiên bản.
-- Cùng một phiên bản linter có thể hiểu cú pháp đến một mức nhất định dù JVM chạy nó có version cao hơn.
-- Không thể suy luận Checkstyle 14.x chắc chắn hiểu **mọi** cú pháp được bổ sung sau Java 25; phải xem release notes của tool.
-- Ngoài support grammar, còn phải kiểm tra **rule** có đúng với AST mới hay không.
+- **The Java version running the linter** and **the Java syntax the linter understands** are not necessarily the same version.
+- A given linter version can understand syntax up to a specific level even if the JVM running it is newer.
+- You cannot assume Checkstyle 14.x automatically understands **every** feature added after Java 25; consult the tool's release notes.
+- Beyond grammar support, you must verify that **rules** handle new AST nodes properly.
 
-**Cách kiểm chứng linter trong dự án:**
+**How to verify a linter in a project:**
 
-1. Xác định version linter và Java runtime tool đó đang dùng.
-2. Kiểm tra bảng hoặc release notes “Supported Java Language Version” của **chính version** đã pin.
-3. Chạy linter trên fixture chứa cú pháp đang sử dụng; fail khi parse error.
-4. Tạo **test rule dương** có lỗi cố ý để rule chắc chắn báo đúng trên cấu trúc mới.
-5. Tạo **test rule âm** với mã hợp lệ, để tránh false positive khi dùng record, switch expression hoặc pattern variables.
-6. Ghi kết quả ra CI và giữ version linter ổn định; nâng cấp theo nhánh riêng khi muốn dùng syntax mới.
+1. Identify the pinned linter version and the Java runtime executing it.
+2. Check the "Supported Java Language Version" table or release notes for that **exact pinned version**.
+3. Run the linter on fixtures containing your active syntax; fail on parse errors.
+4. Create **positive rule tests** with intentional violations to confirm the rule triggers on the new construct.
+5. Create **negative rule tests** with valid code to avoid false positives on records, switch expressions, or pattern variables.
+6. Log results in CI and keep linter versions pinned; upgrade on a dedicated branch when adopting newer syntax.
 
-### Ví dụ rule bị bỏ sót mà không có parse error
+### Example of a Rule Silently Skipping Without a Parse Error
 
-Một rule viết từ trước chỉ kiểm tra:
+A legacy rule checks only:
 
 ~~~java
 if (tree.getKind() == Tree.Kind.SWITCH) {
-    // Kiểm tra số lượng nhánh trong switch statement.
+    // Check number of branches in switch statement.
 }
 ~~~
 
-Đây là **mã minh họa**, không phải chương trình hoàn chỉnh. Khi gặp:
+This is **illustrative code**, not a complete program. When encountering:
 
 ~~~java
 int label = switch (code) {
@@ -476,72 +476,72 @@ int label = switch (code) {
 };
 ~~~
 
-node có kind **`SWITCH_EXPRESSION`**, không phải `SWITCH`. Nếu rule phải kiểm tra cả statement và expression mà không cập nhật visitor, nó sẽ **bỏ sót** mà không nhất thiết báo parse error.
+the node has kind **`SWITCH_EXPRESSION`**, not `SWITCH`. If the rule is supposed to inspect both statements and expressions without an updated visitor, it **silently skips** the node without emitting any parse error.
 
-Một điều kiện khái quát hơn:
+A more general check:
 
 ~~~java
 Tree.Kind kind = tree.getKind();
 if (kind == Tree.Kind.SWITCH ||
         kind == Tree.Kind.SWITCH_EXPRESSION) {
-    // Rule xử lý cả hai dạng switch;
-    // còn phải phân biệt nhánh expression, yield và rules control flow.
+    // Rule handles both forms of switch;
+    // still must distinguish expression branches, yield, and control-flow rules.
 }
 ~~~
 
-Đoạn này chỉ mô tả **định hướng viết rule**, chưa chứng minh visitor đã phân tích đúng mọi `case` và `yield`. Cần tests với từng cách viết switch: statement cũ, expression arrow, nhánh block có yield, default/exhaustiveness và pattern cases khi language version hỗ trợ.
+That snippet only outlines **rule-authoring direction**; it does not prove the visitor handles every `case` and `yield` properly. You need tests for each switch style: classic statements, arrow expressions, block branches with `yield`, default/exhaustiveness, and pattern cases when supported by the language version.
 
-### IDE cũng cần được xem là một công cụ riêng
+### The IDE Must Also Be Treated as a Distinct Tool
 
-Khi terminal chạy `javac --release 17` thành công nhưng IDE vẫn gạch lỗi:
+When the terminal runs `javac --release 17` cleanly yet the IDE still underlines errors:
 
-- Kiểm tra **Project SDK**, **module SDK**, **language level** và **build tool JVM**.
-- Xác định IDE parser/indexer version có hỗ trợ Java syntax đang dùng.
-- Kiểm tra compiler target trong Maven/Gradle có khớp IDE settings.
-- Làm mới project model hoặc invalidates caches **chỉ sau khi** đã kiểm chứng cấu hình, không dùng “xóa cache” như cách thay cho upgrade IDE.
-- Dùng CLI compiler làm **baseline đáng tin**, rồi kiểm tra IDE lint/format/plugin riêng.
+- Check **Project SDK**, **module SDK**, **language level**, and **build tool JVM**.
+- Verify whether the IDE's parser/indexer version supports the Java syntax in use.
+- Verify Maven/Gradle compiler targets align with IDE settings.
+- Refresh the project model or invalidate caches **only after** verifying settings, rather than treating "clear caches" as a substitute for upgrading the IDE.
+- Treat the CLI compiler as the **reliable baseline**, then inspect IDE linting, formatting, and plugins separately.
 
-## 10. Ma trận kiểm thử bắt buộc cho syntax mới
+## 10. Required Testing Matrix for New Syntax
 
-Một checklist hữu ích khi thay đổi Java language level:
+A helpful checklist when changing Java language levels:
 
-| Loại test | Input | Kết quả mong đợi |
+| Test Type | Input | Expected Outcome |
 | --- | --- | --- |
-| **Positive compile** | Source với syntax mới, `--release` hỗ trợ | Biên dịch thành công |
-| **Negative compile** | Cùng source với `--release` chưa hỗ trợ syntax | Biên dịch thất bại có chẩn đoán đúng nhóm |
-| **AST recognition** | Fixture có switch/record/pattern | Node kind phù hợp, không lỗi diagnostics |
-| **Semantic analyze** | Source hợp lệ đầy đủ symbols/types | Không error sau `analyze()` |
-| **Rule detects violation** | Source mới có một lỗi linter cố ý | Linter báo lỗi, không bỏ sót |
-| **Rule accepts valid** | Source mới nhưng không có lỗi rule | Linter không báo false positive |
-| **Formatter parse** | Fixture đầy đủ syntax | Không crash/unsupported grammar |
-| **Formatter compile** | Source sau format | `javac --release` tương ứng pass |
-| **Formatter idempotent** | Format output lần thứ hai | Không thay đổi thêm |
-| **Semantic preservation** | Code trước/sau format | Cùng kết quả tests, strings và data |
-| **Runtime tests** | Các nhánh trong switch, pattern, text block | Stdout và behavior đúng |
-| **Build reproducibility** | CI runner với version pin | Cùng source/artifacts/test results theo hợp đồng |
-| **Multi-JDK matrix** | JDK versions nằm trong danh sách hỗ trợ của dự án | Pass trên runtime thật cho target versions |
+| **Positive compile** | Source with new syntax, supported `--release` | Compiles cleanly |
+| **Negative compile** | Same source with `--release` lacking support | Compilation fails with appropriate version error |
+| **AST recognition** | Fixture with switch/record/pattern | Expected node kinds, zero error diagnostics |
+| **Semantic analyze** | Valid source with complete symbols/types | Zero errors after `analyze()` |
+| **Rule detects violation** | New source with an intentional linter violation | Linter reports violation without skipping |
+| **Rule accepts valid** | New source with no rule violations | Linter emits no false positives |
+| **Formatter parse** | Fixture covering target syntax | No crashes / unsupported grammar |
+| **Formatter compile** | Formatted source | Matching `javac --release` passes |
+| **Formatter idempotent** | Formatting output a second time | Zero additional changes |
+| **Semantic preservation** | Code before/after formatting | Identical tests, string values, and data |
+| **Runtime tests** | Switch branches, patterns, text blocks | Correct stdout and behavior |
+| **Build reproducibility** | CI runner with pinned versions | Identical source/artifacts/test results per contract |
+| **Multi-JDK matrix** | JDK versions on the project's support list | Passes on real runtimes for target versions |
 
-Điều quan trọng là kiểm tra **hai chiều**:
+Testing **both directions** is essential:
 
-- Một cú pháp mới phải được chấp nhận **khi nó hợp lệ**.
-- Cú pháp bất hợp lệ, code vi phạm rule hoặc code dùng sai language level phải bị từ chối **khi đáng lẽ phải từ chối**.
+- Valid new syntax must be accepted **when it is valid**.
+- Invalid syntax, rule violations, or wrong language-level usage must be rejected **when they ought to be rejected**.
 
-Nếu linter luôn in “0 warnings” vì không chạy trên file chứa cú pháp mới, thì không có bằng chứng nào cho thấy nó hiểu code. Phải xác minh số file được scan hoặc đưa fixture cố ý vi phạm vào test suite.
+If a linter always prints "0 warnings" because it skipped files using new syntax, there is no proof it understands the code. Verify scanned file counts or include intentionally violating fixtures in the test suite.
 
-## 11. Lựa chọn compiler, formatter và analyzer: đừng đo version bằng một con số chung
+## 11. Choosing Compilers, Formatters, and Analyzers: Do Not Measure Versions with One Number
 
-Một dự án Java 17 có thể đồng thời có:
+A Java 17 project can simultaneously involve:
 
-- JDK 24 hoặc JDK 25 **để chạy build**;
+- JDK 24 or JDK 25 **to run the build**;
 - compiler target **`--release 17`**;
-- một formatter phiên bản mới yêu cầu **JDK 21+ để chạy**;
-- một linter phiên bản khác có grammar support đến **Java 25**;
-- runtime production chạy **Java 17**;
-- IDE cài **JDK 26** nhưng project language level giữ **Java 17**.
+- a modern formatter requiring **JDK 21+ to execute**;
+- a linter supporting Java grammar up to **Java 25**;
+- production runtime running **Java 17**;
+- an IDE configured with **JDK 26** while keeping the project language level at **Java 17**.
 
-Từng lựa chọn hợp lệ nếu **đều được cấu hình đúng và kiểm thử**, nhưng không thể nói “dự án dùng Java 17 nên mọi tool chạy Java 17” hoặc “JDK 26 trên máy sẽ tự biến source thành cú pháp Java 26”.
+Each combination is valid if **properly configured and tested**, yet you cannot say "the project uses Java 17 so every tool runs Java 17" or "JDK 26 on the machine turns source into Java 26 syntax."
 
-Để duy trì đồng bộ, ghi vào tài liệu build ít nhất:
+To stay aligned, document at least the following in build docs:
 
 ~~~text
 Project language release: 17
@@ -553,21 +553,21 @@ IDE language level: 17
 Preview language features: disabled unless explicitly approved
 ~~~
 
-Danh sách trên là **mẫu mô tả**, không phải file cấu hình của một hệ thống build cụ thể.
+This list is a **descriptive template**, not a configuration file for any specific build system.
 
-**Tách nghĩa của version:**
+**Separating meanings of "version":**
 
-- **Language feature support**: parser có hiểu grammar cần dùng?
-- **Runtime compatibility**: class file và API có chạy ở Java production?
-- **Tool runtime requirement**: formatter/linter cần JRE/JDK nào để tự khởi động?
-- **Compiler API compatibility**: tool dựa `jdk.compiler` đang dùng các node và phương thức phù hợp với bản JDK nào?
-- **Rule coverage**: parser hiểu rồi, rule có phân tích node đúng không?
+- **Language feature support**: does the parser understand the required grammar?
+- **Runtime compatibility**: do class files and APIs run on production Java?
+- **Tool runtime requirement**: which JRE/JDK does the formatter/linter need just to launch?
+- **Compiler API compatibility**: which JDK version's nodes and methods does a `jdk.compiler`-based tool rely on?
+- **Rule coverage**: once the parser understands it, do the rules analyze the nodes properly?
 
-Nếu chỉ kiểm tra một dòng `java -version`, bốn câu hỏi còn lại vẫn chưa được trả lời.
+Checking only one `java -version` line leaves the other four questions unanswered.
 
-## 12. Một quy trình CI mẫu cho cú pháp Java ổn định
+## 12. Sample CI Workflow for Stable Java Syntax
 
-Đây là workflow mang tính khái niệm; tên task tương ứng sẽ khác tùy Maven/Gradle/CI system:
+This is a conceptual workflow; exact task names differ across Maven/Gradle/CI systems:
 
 ~~~text
 Resolve toolchain:
@@ -595,7 +595,7 @@ Optionally test runtime on supported JDK matrix
 Package / publish if all gates pass
 ~~~
 
-Có thể thực thi một tập lệnh cơ bản tại chỗ:
+A basic set of commands can be run locally:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SyntaxFixture.java AstSyntaxCheck.java TextBlockIndentDemo.java
@@ -604,227 +604,227 @@ java AstSyntaxCheck SyntaxFixture.java
 java TextBlockIndentDemo
 ~~~
 
-Các lệnh trên đã được kiểm tra về mặt compile/run trong môi trường JDK 24 với target Java 17. Bản thân format-check/linter của bên thứ ba chưa được chạy ở môi trường này, vì cần binary và version cụ thể của dự án.
+These commands were verified to compile and run in a JDK 24 environment targeting Java 17. Third-party format-checks and linters were not executed in this environment, as they require a project's specific binary and pinned version.
 
-Nếu dùng Maven/Gradle:
+If using Maven/Gradle:
 
-- Cấu hình `--release 17` qua compiler plugin/toolchain.
-- Đưa các syntax fixtures và AST checks vào test sources hoặc custom verification task.
-- Bắt đầu từ command **kiểm tra định dạng không sửa source** trong CI.
-- Chạy static analysis sau khi tool đã được kiểm chứng hỗ trợ syntax.
-- Chạy test trên artifact đã build, không chỉ file được IDE compile theo cache.
-- Đặt fail-fast đúng tầng: parse error của formatter không biến thành “format check skipped”, linter crash không biến thành “0 violations”.
-- Theo dõi báo cáo chẩn đoán: có bao nhiêu files được scan, rules nào được bật và có loại source nào bị loại trừ.
+- Configure `--release 17` through compiler plugins/toolchains.
+- Place syntax fixtures and AST checks into test sources or custom verification tasks.
+- Start CI with a **non-mutating format check** command.
+- Run static analysis after verifying the tool supports the syntax.
+- Run tests against built artifacts, not only IDE-cached compiled files.
+- Enforce fail-fast per stage: a formatter parse error must not turn into "format check skipped," and a linter crash must not turn into "0 violations."
+- Monitor diagnostic summaries: how many files were scanned, which rules ran, and whether any source directories were excluded.
 
-### Vấn đề cần cân nhắc khi dùng annotation processors
+### Considerations When Using Annotation Processors
 
-Một số công cụ phát sinh source code trong build. Nếu fixture chỉ có file gốc, có thể bỏ qua lỗi parser/linter trên generated code. Cần làm rõ source sets:
+Some tools generate source code during builds. If fixtures include only hand-written files, parser/linter failures on generated code can go unnoticed. Clarify source sets:
 
-- `src/main/java` và `src/test/java`.
-- `module-info.java` nếu dự án modular.
-- Generated Java sources do annotation processors tạo, nếu chúng là một phần release.
-- Multi-release JAR source theo language level khác nhau, nếu dự án thực sự dùng.
-- Các script, snippet hoặc source fragments được IDE/tool biên dịch theo quy tắc riêng.
+- `src/main/java` and `src/test/java`.
+- `module-info.java` if the project is modular.
+- Generated Java sources produced by annotation processors, if shipped/checked.
+- Multi-release JAR sources per language level, if the project uses them.
+- Scripts, snippets, or source fragments compiled by IDEs/tools under separate rules.
 
-Không nên ép một formatter chạy trên generated code mà không có chính sách, nhưng phải **chủ động xác định** tool cần kiểm tra phần nào và vì sao.
+Do not blindly force a formatter over generated code without a policy, yet **explicitly define** which parts tools must check and why.
 
-## 13. Chẩn đoán lỗi: parser, analyzer, formatter và test khác nhau ra sao?
+## 13. Diagnosing Failures: How Parser, Analyzer, Formatter, and Tests Differ
 
-| Triệu chứng | Nơi kiểm tra trước | Khả năng nguyên nhân |
+| Symptom | Where to Check First | Likely Cause |
 | --- | --- | --- |
-| `javac` báo `records are not supported in -source 14` | Compiler target `--release` | Java 14 chưa có record stable |
-| Formatter báo unexpected token ở `record` | Version formatter, JDK chạy tool | Tool parser chưa hỗ trợ record |
-| Checkstyle parse fail tại `yield` | Language support và config Checkstyle version | Grammar/rule version chưa phù hợp |
-| AST scanner đếm `switchExpressions=0` dù fixture có switch expression | Visitor/AST API và fixture được scan | Rule chỉ xử lý `SWITCH` hoặc scan nhầm file |
-| Parser được, `analyze()` lỗi symbol | Classpath/module path và type rules | Dependency/visibility hoặc type error |
-| Formatter chạy xong nhưng text block khác | Diff/giá trị `LiteralTree.getValue()` | Whitespace/escape bị thay đổi |
-| Compile pass nhưng CI trên Java 17 không chạy | `--release` và runtime JDK thực tế | Dùng API/class file vượt target hoặc không test đúng runtime |
-| IDE tô đỏ nhưng CLI pass | IDE language level/plugin cache | Tooling lệch configuration hoặc parser lỗi thời |
-| Linter báo 0 nhưng rule cố ý sai vẫn pass | Source inclusion/rule configuration | File hoặc rule không được chạy |
-| AST có `ERRONEOUS` nhưng tool vẫn báo success | Diagnostic checking logic | Tool chỉ scan node counts, không xem errors |
+| `javac` reports `records are not supported in -source 14` | Compiler `--release` target | Java 14 did not have stable records |
+| Formatter reports unexpected token on `record` | Formatter version, JDK running tool | Tool's parser lacks record support |
+| Checkstyle fails parsing `yield` | Language support and Checkstyle config/version | Grammar/rule version mismatch |
+| AST scanner counts `switchExpressions=0` despite fixture having one | Visitor/AST API and scanned fixture | Rule checks only `SWITCH` or scanned wrong file |
+| Parses cleanly, `analyze()` reports symbol error | Classpath/module path and type rules | Missing dependency, visibility, or type error |
+| Formatter finishes, yet text block differs | Diff / `LiteralTree.getValue()` | Whitespace/escapes altered |
+| Compiles cleanly, yet fails on Java 17 CI | `--release` and actual runtime JDK | Used APIs/bytecode beyond target or untested runtime |
+| IDE shows red squiggles while CLI passes | IDE language level / plugin cache | Tooling config mismatch or outdated parser |
+| Linter reports 0 yet intentional violation passes | Source inclusion / rule config | File or rule was not executed |
+| AST has `ERRONEOUS` yet tool reports success | Diagnostic checking logic | Tool checked node counts without inspecting errors |
 
-Quy trình giải quyết nên bắt đầu bằng **bằng chứng tối thiểu**:
+Troubleshooting should start with **minimal evidence**:
 
-1. Xác định version của **JDK chạy compiler** và **JDK chạy formatter/linter**.
-2. Tách một fixture ngắn chứa đúng syntax gây lỗi.
-3. Chạy `javac --release R` làm baseline.
-4. Chạy parser/analyzer/linter trên **cùng file** và ghi error message.
-5. Nếu tool không parse được, xác nhận ngữ pháp được hỗ trợ ở phiên bản đó, rồi **nâng tool** hoặc chọn source language level phù hợp.
-6. Nếu parse được nhưng rule không chạy, bổ sung positive/negative rule tests hoặc sửa visitor.
-7. Nếu formatter làm thay đổi semantics, khóa version formatter, báo bug và **không chấp nhận output làm nguồn đáng tin** cho tới khi được kiểm chứng.
-8. Chạy lại compile và tests trước khi đưa vào CI mặc định.
+1. Identify the **JDK running the compiler** and the **JDK running the formatter/linter**.
+2. Isolate a short fixture containing the exact failing syntax.
+3. Run `javac --release R` as the baseline.
+4. Run the parser/analyzer/linter on **the exact same file** and capture the error message.
+5. If the tool fails to parse, confirm whether the grammar is supported in that version, then **upgrade the tool** or adjust the source language level.
+6. If it parses yet the rule does not fire, add positive/negative rule tests or fix the visitor.
+7. If the formatter alters semantics, pin/revert the formatter version, file a bug, and **do not trust its output** until verified.
+8. Re-run compilation and tests before making it a default CI gate.
 
-**Không giải quyết bằng cách bật tùy tiện `--enable-preview`**, vì preview là cơ chế riêng cho language features đang preview tại một JDK cụ thể. Nó không sửa lỗi parser/linter cũ hoặc formatter viết sai.
+**Do not work around issues by blindly enabling `--enable-preview`**, since preview flags belong specifically to preview features in a particular JDK. They do not fix outdated parsers/linters or buggy formatters.
 
-## 14. Những lỗi hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-**Lỗi 1 — “`javac` compile được nên mọi tool đều hiểu Java mới.”**  
-Sai. Formatter, linter, IDE parser và analyzer có thể dùng grammar khác hoặc JDK khác.
+**Mistake 1 — "`javac` compiles it, so every tool understands modern Java."**  
+False. Formatters, linters, IDE parsers, and analyzers may use different grammars or JDKs.
 
-**Lỗi 2 — “Formatter xuất ra file tức là đã bảo toàn ý nghĩa.”**  
-Chưa đủ. Cần compile, tests và kiểm tra nội dung text blocks/escapes.
+**Mistake 2 — "If the formatter outputs a file, semantics were preserved."**  
+Not enough. Compilation, tests, and text block/escape value checks are required.
 
-**Lỗi 3 — “Một AST có `SWITCH` nghĩa là mọi dạng switch đã được kiểm tra.”**  
-Sai. Switch statement và expression có node kind riêng.
+**Mistake 3 — "Checking `SWITCH` in the AST covers all forms of switch."**  
+False. Switch statements and switch expressions have distinct node kinds.
 
-**Lỗi 4 — “Text block có `Tree.Kind.TEXT_BLOCK`.”**  
-Không nên giả định. Java Compiler Tree API xử lý nó như `STRING_LITERAL`; cần xem giá trị literal và source span khi muốn phân biệt cú pháp gốc.
+**Mistake 4 — "Text blocks have `Tree.Kind.TEXT_BLOCK`."**  
+Do not assume this. The Java Compiler Tree API represents them as `STRING_LITERAL`; inspect literal values and source spans to distinguish original syntax.
 
-**Lỗi 5 — “AST node counts giống nhau chứng minh source cùng nghĩa.”**  
-Sai. Hai literals khác nội dung có thể có cùng số node `STRING_LITERAL`.
+**Mistake 5 — "Identical AST node counts prove two sources have the same meaning."**  
+False. Two literals with different content can have the exact same number of `STRING_LITERAL` nodes.
 
-**Lỗi 6 — “Record là class thường nên chỉ tìm `Tree.Kind.CLASS` là đủ.”**  
-Sai. `ClassTree` có kind `RECORD` cho record declaration.
+**Mistake 6 — "A record is just a regular class, so checking `Tree.Kind.CLASS` suffices."**  
+False. `ClassTree` has kind `RECORD` for record declarations.
 
-**Lỗi 7 — “Một parser pass nghĩa là type checking pass.”**  
-Sai. Cần `analyze()` hoặc compile thật để kiểm tra symbols/types.
+**Mistake 7 — "Passing the parser means type checking passed."**  
+False. You need `analyze()` or full compilation to check symbols and types.
 
-**Lỗi 8 — “Một linter không báo gì tức là nó đã kiểm tra tất cả files.”**  
-Sai. Cần xác nhận file inclusion và rule coverage, tốt nhất dùng test cố ý vi phạm.
+**Mistake 8 — "A linter reporting zero issues means it checked every file."**  
+False. Confirm file inclusion and rule coverage, ideally with an intentionally violating test.
 
-**Lỗi 9 — “`--release 17` và JDK chạy formatter là một version.”**  
-Không nhất thiết. Compiler target, tool runtime và parser grammar là ba lớp cấu hình.
+**Mistake 9 — "`--release 17` and the JDK running the formatter are the same version."**  
+Not necessarily. Compiler target, tool runtime, and parser grammar are three separate configuration layers.
 
-**Lỗi 10 — “Trình định dạng chỉ có thể sửa khoảng trắng vô hại.”**  
-Sai trong bối cảnh text blocks, escape, lexical grammar và comment positioning; phải kiểm chứng semantic preservation.
+**Mistake 10 — "A formatter can only make harmless whitespace changes."**  
+False for text blocks, escapes, lexical grammar, and comment placement; semantic preservation must be verified.
 
-**Lỗi 11 — “Mọi syntax preview thời Java 14 đều được dùng y nguyên trong Java 17.”**  
-Sai. Chỉ dùng cú pháp đã ổn định tại release mục tiêu, tham khảo tài liệu JDK tương ứng.
+**Mistake 11 — "All Java 14 preview syntax works identically in Java 17."**  
+False. Use only syntax stabilized in the target release, referencing the corresponding JDK docs.
 
-**Lỗi 12 — “Nếu test Java 17 pass, code dùng Java 21 features cũng sẽ pass khi chạy Java 17.”**  
-Sai. Source grammar và class file/API version phải tương thích runtime mục tiêu.
+**Mistake 12 — "If Java 17 tests pass, code using Java 21 features will also run on Java 17."**  
+False. Source grammar, class file versions, and APIs must match the target runtime.
 
-**Lỗi 13 — “Muốn xử lý `record` phải import compiler internal `com.sun.tools.javac.*`.”**  
-Không cần cho các ví dụ AST cơ bản; các public Tree APIs nằm trong `com.sun.source.tree` và `com.sun.source.util` của module `jdk.compiler`.
+**Mistake 13 — "Handling `record` requires importing internal `com.sun.tools.javac.*`."**  
+Unnecessary for basic AST tasks; public Tree APIs reside in `com.sun.source.tree` and `com.sun.source.util` in `jdk.compiler`.
 
-**Lỗi 14 — “Một `--dry-run` đã format code vào file.”**  
-Không. Dry-run chủ yếu kiểm tra, không thay đổi source. Muốn áp dụng phải dùng tùy chọn riêng và vẫn chạy tests.
+**Mistake 14 — "`--dry-run` formats the code into the file."**  
+No. Dry-run checks without modifying source files. Applying changes requires the write option and re-running tests.
 
-**Lỗi 15 — “IDE chạy ổn là CI chắc chắn ổn.”**  
-Sai. CI có toolchain và plugin versions độc lập.
+**Mistake 15 — "If the IDE is green, CI will definitely pass."**  
+False. CI has independent toolchains and plugin versions.
 
-**Lỗi 16 — “Chỉ cần nâng JDK, không cần nâng linter.”**  
-Sai. Tool có parser/AST và hỗ trợ grammar riêng; một linter quá cũ vẫn có thể không hiểu syntax mới.
+**Mistake 16 — "Just upgrade the JDK, no need to upgrade the linter."**  
+False. Tools maintain their own parsers/ASTs and grammar support; an outdated linter can still fail on new syntax.
 
-**Lỗi 17 — “Mọi warning là lỗi ngôn ngữ.”**  
-Không. Có warnings về style, deprecation, annotation processing hoặc runtime policy; cần phân loại, không gọi tất cả là syntax errors.
+**Mistake 17 — "Every warning is a language syntax error."**  
+No. Warnings cover style, deprecation, annotation processing, or runtime policies; classify them rather than labeling everything a syntax error.
 
-**Lỗi 18 — “Chỉ cần test đường hợp lệ.”**  
-Không. Test âm rất cần để chứng minh linter/validator thực sự **phát hiện** syntax hoặc rule violations thay vì bỏ qua.
+**Mistake 18 — "Testing only valid code paths is enough."**  
+No. Negative tests are essential to prove linters/validators actually **detect** syntax or rule violations instead of skipping them.
 
-## 15. Checklist trước khi merge code dùng cú pháp Java mới
+## 15. Pre-Merge Checklist for Code Using New Java Syntax
 
-1. **Xác định syntax cụ thể**: switch expression, yield, text block, record, pattern, sealed class hay tính năng mới hơn?
-2. **Ghi stable JDK release** chứa syntax đó; không suy từ năm tạo module hoặc trạng thái preview cũ.
-3. **Pin `--release`** của compiler, và kiểm tra compiler version hỗ trợ release đó.
-4. **Xác minh ToolProvider/JDK compiler** có sẵn nếu analyzer dựa trên `jdk.compiler`.
-5. **Compile positive fixture** chứa feature và chạy các trường hợp nhánh thực tế.
-6. **Compile negative fixture** ở release chưa hỗ trợ để xác minh gate.
-7. **Kiểm tra AST kinds**: có `SWITCH_EXPRESSION`, `YIELD`, `RECORD`, `BINDING_PATTERN` nếu fixture dùng chúng?
-8. **Kiểm tra diagnostics**: sau parse/analyze không còn error hay `ERRONEOUS`.
-9. **Kiểm tra linter rule**: source mới có lỗi cố ý phải bị báo; source tốt phải pass.
-10. **Kiểm tra formatter**: version/runtime tương thích, dry-run pass sau khi định dạng.
-11. **Kiểm tra idempotence**: chạy format hai lần không thay đổi thêm.
-12. **Chạy lại compile và runtime tests sau format**, đặc biệt text blocks, escaped strings và comments quan trọng.
-13. **So sánh source value** với `LiteralTree.getValue()` nếu tool có nguy cơ thay đổi literal.
-14. **Xác nhận files được scan** trong CI: main, test, module-info và generated code theo chính sách.
-15. **Kiểm tra IDE language level** không lệch build tool; không xem IDE một mình là nguồn chân lý.
-16. **Chốt version matrix**, lưu bằng chứng vào CI logs trước khi đưa syntax mới vào dự án lớn.
+1. **Identify the specific syntax**: switch expressions, `yield`, text blocks, records, patterns, sealed classes, or newer features?
+2. **Record the stable JDK release** containing that syntax; do not guess from module age or old preview status.
+3. **Pin `--release`** for the compiler and confirm the compiler version supports that release.
+4. **Verify `ToolProvider`/JDK compiler availability** if an analyzer relies on `jdk.compiler`.
+5. **Compile positive fixtures** containing the feature and exercise real runtime branches.
+6. **Compile negative fixtures** at an unsupported release to verify the version gate.
+7. **Inspect AST kinds**: are `SWITCH_EXPRESSION`, `YIELD`, `RECORD`, `BINDING_PATTERN` present when used by the fixture?
+8. **Check diagnostics**: zero errors and zero `ERRONEOUS` nodes after parse/analyze.
+9. **Test linter rules**: new source with an intentional violation must trigger; clean source must pass.
+10. **Verify the formatter**: compatible version/runtime, dry-run passes after formatting.
+11. **Verify idempotence**: formatting twice yields zero additional diffs.
+12. **Re-run compile and runtime tests after formatting**, especially for text blocks, escaped strings, and critical comments.
+13. **Compare source values** against `LiteralTree.getValue()` if a tool risks altering literals.
+14. **Verify scanned files** in CI: main, test, `module-info`, and generated code per policy.
+15. **Check IDE language level** matches the build tool; do not treat the IDE alone as the source of truth.
+16. **Lock the version matrix** and retain evidence in CI logs before rolling out new syntax across a large codebase.
 
-## 16. Bài tập tự luyện
+## 16. Practice Exercises
 
-**Bài 1 — AST switch.**  
-Từ `SyntaxFixture.java`, đổi `return switch` thành một `switch` statement gán vào biến, giữ hành vi tương đương. Chạy lại AST checker. Bạn cần cập nhật expectation của `SWITCH_EXPRESSION` như thế nào? Tại sao `YIELD` có thể biến mất?
+**Exercise 1 — Switch AST.**  
+In `SyntaxFixture.java`, change `return switch` into a `switch` statement assigning to a variable with equivalent behavior. Re-run the AST checker. How must you update the `SWITCH_EXPRESSION` expectation? Why might `YIELD` disappear?
 
-*Gợi ý:* switch statement có `Tree.Kind.SWITCH`, khác switch expression, và thường dùng assignment/`break` theo cấu trúc tương ứng.
+*Hint:* a switch statement has `Tree.Kind.SWITCH`, distinct from a switch expression, and typically uses assignment/`break`.
 
-**Bài 2 — Record và class.**  
-Đổi `record Point(int x,int y)` thành một class thông thường với constructor/accessors tương ứng. Chạy lại scanner. Bạn phải sửa expectation của `RECORD` ra sao? Có cần thêm test behavior của `equals()/hashCode()/toString()` nếu muốn thay thế hoàn toàn semantics record không?
+**Exercise 2 — Record vs. Class.**  
+Replace `record Point(int x, int y)` with an ordinary class having a constructor and matching accessors. Re-run the scanner. How must you update the `RECORD` expectation? Would you need additional behavioral tests for `equals()/hashCode()/toString()` to fully replicate record semantics?
 
-*Gợi ý:* thay record bằng class không tự động sinh toàn bộ semantics của record nếu không viết code tương ứng.
+*Hint:* replacing a record with a class does not automatically generate full record semantics unless written explicitly.
 
-**Bài 3 — Text block.**  
-Thêm một dấu cách ở đầu dòng nội dung trước `positive` nhưng giữ closing delimiter tại vị trí cũ. Chạy lại program và kiểm tra exact String. Vì sao AST kind counts vẫn có thể không đổi?
+**Exercise 3 — Text Block.**  
+Add one leading space to the content line before `positive` while leaving the closing delimiter in place. Re-run the program and check the exact `String`. Why might AST kind counts stay unchanged?
 
-*Gợi ý:* kiểm tra `LiteralTree.getValue()` chứ không chỉ `Tree.Kind.STRING_LITERAL`.
+*Hint:* inspect `LiteralTree.getValue()`, not only `Tree.Kind.STRING_LITERAL`.
 
-**Bài 4 — Negative release.**  
-Chạy fixture với `--release 14` và giải thích vì sao một số syntax chưa là ngôn ngữ stable ở thời điểm đó. Sau đó thử phiên bản source chỉ dùng switch expression mà không có record/pattern/text block. Nó có thể biên dịch với `--release 14` không?
+**Exercise 4 — Negative Release.**  
+Compile the fixture with `--release 14` and explain why certain constructs were not stable language features then. Then try a source variant using only switch expressions without records, patterns, or text blocks. Does it compile with `--release 14`?
 
-*Gợi ý:* switch expressions đã stable từ Java 14.
+*Hint:* switch expressions have been stable since Java 14.
 
-**Bài 5 — Linter coverage.**  
-Một rule chỉ tìm `Tree.Kind.SWITCH`. Đưa switch statement và switch expression vào hai fixtures khác nhau, yêu cầu rule báo trên cả hai. Kết quả nào chứng minh rule đang bỏ sót?
+**Exercise 5 — Linter Coverage.**  
+A rule searches only for `Tree.Kind.SWITCH`. Place a switch statement and a switch expression into two separate fixtures and require the rule to flag both. What result proves the rule is missing one?
 
-*Gợi ý:* parser pass nhưng một nhánh AST chưa được visitor xử lý.
+*Hint:* the parser succeeds, yet one AST branch is never visited by the rule.
 
-**Bài 6 — Formatter safety.**  
-Chạy formatter đã chọn trên file text block, lưu diff, compile/test lại và format lần hai. Chứng minh `F(F(source)) == F(source)` và String value giữ nguyên; nếu không, pipeline phải làm gì?
+**Exercise 6 — Formatter Safety.**  
+Run your chosen formatter on the text block file, save the diff, recompile/retest, and format a second time. Prove `F(F(source)) == F(source)` and that the `String` value stays unchanged; if not, what must the pipeline do?
 
-*Gợi ý:* dừng merge hoặc cập nhật/đổi version formatter, không tự động áp dụng output phá semantics.
+*Hint:* block the merge or upgrade/change the formatter version rather than automatically applying semantics-breaking output.
 
-**Bài 7 — Toolchain matrix.**  
-Với ứng dụng target Java 17 nhưng linter yêu cầu JRE 21 để chạy, xác định cấu hình compiler target, JDK chạy linter và production runtime. Những version nào bắt buộc phải trùng, và những version nào chỉ cần tương thích?
+**Exercise 7 — Toolchain Matrix.**  
+For an application targeting Java 17 whose linter requires JRE 21 to run, specify the compiler target, linter JDK, and production runtime. Which versions must match strictly, and which only need compatibility?
 
-*Gợi ý:* tool runtime >= yêu cầu của tool; source/bytecode/API phải tương thích production runtime; không nhất thiết mọi Java process dùng một JDK.
+*Hint:* tool runtime >= tool requirement; source/bytecode/APIs must match production runtime; not every Java process has to run the same JDK.
 
-## 17. Câu hỏi kiểm tra kiến thức
+## 17. Knowledge Check Questions
 
-**Câu 1.** Compiler Tree API trong JDK nằm ở module nào?  
-**Đáp án:** `jdk.compiler`, gồm `com.sun.source.tree` và `com.sun.source.util`.
+**Question 1.** Which module houses the Compiler Tree API in the JDK?  
+**Answer:** `jdk.compiler`, containing `com.sun.source.tree` and `com.sun.source.util`.
 
-**Câu 2.** Cần API nào để nhận system Java compiler trong chương trình Java?  
-**Đáp án:** `ToolProvider.getSystemJavaCompiler()`; trả `null` nếu compiler không có trong runtime.
+**Question 2.** Which API retrieves the system Java compiler inside a Java program?  
+**Answer:** `ToolProvider.getSystemJavaCompiler()`; returns `null` if no compiler is present in the runtime.
 
-**Câu 3.** `Tree.Kind.SWITCH_EXPRESSION` và `Tree.Kind.SWITCH` có cùng nghĩa không?  
-**Đáp án:** Không. Một bên biểu thức có giá trị, một bên statement.
+**Question 3.** Do `Tree.Kind.SWITCH_EXPRESSION` and `Tree.Kind.SWITCH` mean the same thing?  
+**Answer:** No. One is a value-producing expression, and the other is a statement.
 
-**Câu 4.** Record declaration có `Tree.Kind.CLASS` hay `Tree.Kind.RECORD` trong Tree API hiện đại?  
-**Đáp án:** `RECORD`.
+**Question 4.** Does a record declaration have `Tree.Kind.CLASS` or `Tree.Kind.RECORD` in the modern Tree API?  
+**Answer:** `RECORD`.
 
-**Câu 5.** Một text block có nhất thiết là AST kind riêng khác string literal không?  
-**Đáp án:** Không. `LiteralTree` cho text block vẫn là `STRING_LITERAL`; muốn xác minh nội dung thì đọc `getValue()`.
+**Question 5.** Does a text block necessarily have a distinct AST kind different from a string literal?  
+**Answer:** No. `LiteralTree` for a text block is still `STRING_LITERAL`; to verify its content, read `getValue()`.
 
-**Câu 6.** Vì sao phải gọi `JavacTask.analyze()` sau `parse()` trong một bài test compiler?  
-**Đáp án:** Để kiểm tra thêm name/type resolution và thu diagnostics ngữ nghĩa, không chỉ kiểm tra syntax parsing.
+**Question 6.** Why call `JavacTask.analyze()` after `parse()` in a compiler test?  
+**Answer:** To also verify name/type resolution and collect semantic diagnostics, not merely syntax parsing.
 
-**Câu 7.** `--release 17` có tự chuyển formatter sang phiên bản Java 17 không?  
-**Đáp án:** Không. `--release` là option của compiler; formatter có runtime/tool version riêng.
+**Question 7.** Does `--release 17` automatically switch a formatter to Java 17?  
+**Answer:** No. `--release` is a compiler option; formatters have their own runtime and tool versions.
 
-**Câu 8.** Một formatter chạy không lỗi có chứng minh text block giữ nguyên giá trị chưa?  
-**Đáp án:** Chưa. Cần test exact string behavior và kiểm tra diff.
+**Question 8.** Does a formatter completing without errors prove a text block retained its value?  
+**Answer:** Not yet. Exact string behavior tests and diff inspection are needed.
 
-**Câu 9.** Static analyzer quét `SWITCH` nhưng không quét `SWITCH_EXPRESSION` có thể gây gì?  
-**Đáp án:** False negative: một cấu trúc hợp lệ bị bỏ sót khỏi phạm vi rule.
+**Question 9.** What can happen if a static analyzer scans `SWITCH` but not `SWITCH_EXPRESSION`?  
+**Answer:** False negatives: a valid construct is silently missed by the rule.
 
-**Câu 10.** `javac --release 14 TextBlockIndentDemo.java` nên thành công không?  
-**Đáp án:** Không. Text blocks stable từ Java 15; source dùng text blocks không hợp lệ ở language level 14.
+**Question 10.** Should `javac --release 14 TextBlockIndentDemo.java` succeed?  
+**Answer:** No. Text blocks became stable in Java 15; source using text blocks is invalid at language level 14.
 
-**Câu 11.** Vì sao cần hai bộ test: source tốt và source cố ý vi phạm rule?  
-**Đáp án:** Source tốt kiểm tra false positives, source sai kiểm tra rule có thật sự phát hiện vấn đề và đã scan file hay chưa.
+**Question 11.** Why are two test suites needed: valid source and source with intentional rule violations?  
+**Answer:** Valid source checks for false positives, while violating source confirms the rule actually detects issues and that the file was scanned.
 
-**Câu 12.** Trong CI nên dùng formatter với `--dry-run` để làm gì?  
-**Đáp án:** Kiểm tra trạng thái format mà không ghi sửa source; kết hợp exit status để fail build khi lệch style.
+**Question 12.** In CI, why run the formatter with `--dry-run`?  
+**Answer:** To verify formatting compliance without rewriting source files, combining with exit status to fail builds on style drift.
 
-**Câu 13.** Có thể suy từ tên `com.sun.source.tree` rằng đây là private compiler internals không?  
-**Đáp án:** Không. Đây là Tree API được tài liệu hóa thuộc module `jdk.compiler`, khác các implementation internals `com.sun.tools.javac.*`.
+**Question 13.** Can you assume from the name `com.sun.source.tree` that it is private compiler internals?  
+**Answer:** No. This is the documented Tree API in `jdk.compiler`, distinct from implementation internals `com.sun.tools.javac.*`.
 
-**Câu 14.** “Nâng JDK máy build lên bản mới” đã đủ để plugin AST cũ hiểu syntax mới?  
-**Đáp án:** Không. Plugin cần được build/test với node kinds và rules tương ứng, đồng thời công cụ parser phải hỗ trợ grammar.
+**Question 14.** Is "upgrading the JDK on the build machine" enough for an old AST plugin to understand new syntax?  
+**Answer:** No. The plugin must be built and tested against the corresponding node kinds and rules, and the parser tool must support the grammar.
 
-## Nguồn tham khảo chính thức và công cụ
+## Official References and Tools
 
-- **Oracle Java SE 17 — `com.sun.source.tree`:** các interface biểu diễn AST của Java source, từ `CompilationUnitTree` đến `SwitchExpressionTree` và `YieldTree`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/tree/package-summary.html
-- **Oracle Java SE 25 — `Tree.Kind`:** các kinds được hỗ trợ, gồm `SWITCH_EXPRESSION`, `YIELD`, `RECORD`, `BINDING_PATTERN` và `STRING_LITERAL`: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/Tree.Kind.html
-- **Oracle Java SE 17 — `JavacTask`:** các bước `parse()`, `analyze()` của compiler task: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html
-- **Oracle Java SE 17 — `TreePathScanner`:** duyệt cây và quản lý đường dẫn node: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/TreePathScanner.html
-- **Oracle Java SE 17 — `ToolProvider`:** hệ thống cung cấp Java compiler; `getSystemJavaCompiler()` có thể trả null: https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html
-- **Oracle Java SE 17 — `JavaCompiler` và `DiagnosticCollector`:** compiler API và chẩn đoán lỗi: https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html
+- **Oracle Java SE 17 — `com.sun.source.tree`:** interfaces representing the AST of Java source, from `CompilationUnitTree` to `SwitchExpressionTree` and `YieldTree`: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/tree/package-summary.html
+- **Oracle Java SE 25 — `Tree.Kind`:** supported kinds, including `SWITCH_EXPRESSION`, `YIELD`, `RECORD`, `BINDING_PATTERN`, and `STRING_LITERAL`: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/Tree.Kind.html
+- **Oracle Java SE 17 — `JavacTask`:** `parse()` and `analyze()` stages of a compiler task: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html
+- **Oracle Java SE 17 — `TreePathScanner`:** tree traversal and managing node paths: https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/TreePathScanner.html
+- **Oracle Java SE 17 — `ToolProvider`:** system provider for the Java compiler; `getSystemJavaCompiler()` can return `null`: https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html
+- **Oracle Java SE 17 — `JavaCompiler` and `DiagnosticCollector`:** compiler API and error diagnostics: https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html
 - **OpenJDK JEP 361 — Switch Expressions** (final JDK 14): https://openjdk.org/jeps/361
 - **OpenJDK JEP 378 — Text Blocks** (final JDK 15): https://openjdk.org/jeps/378
 - **OpenJDK JEP 394 — Pattern Matching for instanceof** (final JDK 16): https://openjdk.org/jeps/394
 - **OpenJDK JEP 395 — Records** (final JDK 16): https://openjdk.org/jeps/395
 - **OpenJDK JEP 409 — Sealed Classes** (final JDK 17): https://openjdk.org/jeps/409
-- **google-java-format — README:** công cụ định dạng, yêu cầu runtime/compiler parser, `--dry-run` và `--set-exit-if-changed`: https://github.com/google/google-java-format/blob/master/README.md
-- **Checkstyle — tài liệu chính thức:** bảng yêu cầu JRE/JDK và mức hỗ trợ Java language syntax, giới hạn parser/rules: https://checkstyle.org/
-- **Apache Maven — Guide to Targeting a Java Version:** dùng `maven.compiler.release` / `--release` để kiểm tra syntax, class file và API target: https://maven.apache.org/guides/mini/guide-java-target.html
+- **google-java-format — README:** formatting tool, runtime/compiler parser requirements, `--dry-run`, and `--set-exit-if-changed`: https://github.com/google/google-java-format/blob/master/README.md
+- **Checkstyle — official documentation:** JRE/JDK requirement table, Java language syntax support levels, and parser/rule limits: https://checkstyle.org/
+- **Apache Maven — Guide to Targeting a Java Version:** using `maven.compiler.release` / `--release` to control syntax, class files, and target APIs: https://maven.apache.org/guides/mini/guide-java-target.html

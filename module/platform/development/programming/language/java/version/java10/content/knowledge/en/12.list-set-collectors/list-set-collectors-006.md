@@ -1,22 +1,22 @@
-# Phần tử trùng và lựa chọn đại diện trong `Collectors.toUnmodifiableSet()` (Java 10+)
+# Duplicate Elements and Representative Selection in `Collectors.toUnmodifiableSet()` (Java 10+)
 
-## 1. Mục tiêu và kết luận quan trọng nhất
+## 1. Goal and Key Conclusion
 
-Khi gom một `Stream<T>` thành `Set<T>` không sửa được, Java cung cấp `Collectors.toUnmodifiableSet()` từ **Java 10**. Collector này **loại các phần tử trùng theo quan hệ bằng nhau của `Set`**. Nếu có nhiều đối tượng **bằng nhau nhưng là các instance khác nhau**, API nói rõ: **một đại diện bất kỳ trong số các đối tượng trùng sẽ được giữ lại** (*an arbitrary element of the duplicates is preserved*).
+When collecting a `Stream<T>` into an unmodifiable `Set<T>`, Java provides `Collectors.toUnmodifiableSet()` starting in **Java 10**. This collector **removes duplicate elements according to `Set` equality**. If multiple objects are **equal yet distinct instances**, the API states clearly: **an arbitrary element of the duplicates is preserved**.
 
-Vì vậy:
+Therefore:
 
-- **Số lượng phần tử** trong kết quả chỉ tính các nhóm phần tử phân biệt theo `equals`, không phải tổng số phần tử của stream.
-- **Không được giả định “giữ phần tử đầu tiên” hay “giữ phần tử cuối cùng”** trong nhóm trùng, ngay cả khi stream đầu vào có encounter order.
-- **Không được giả định thứ tự duyệt** của `Set` kết quả. `toUnmodifiableSet()` là một **unordered collector**.
-- **Phần tử `null` không được phép**; collector ném `NullPointerException` nếu gặp null.
-- **Kết quả không sửa được**; thêm/xóa phần tử qua `Set` kết quả bị từ chối bằng `UnsupportedOperationException`.
+- **The element count** in the result reflects only distinct equivalence groups under `equals`, not the total number of elements in the stream.
+- **You must not assume “first element wins” or “last element wins”** within a duplicate group, even if the input stream has an encounter order.
+- **You must not assume any iteration order** for the resulting `Set`. `toUnmodifiableSet()` is an **unordered collector**.
+- **`null` elements are not allowed**; the collector throws `NullPointerException` if it encounters null.
+- **The result is unmodifiable**; adding or removing elements via the resulting `Set` is rejected with `UnsupportedOperationException`.
 
-Đó là hợp đồng được quy định trong Java API hiện hành, không phải đặc điểm ngẫu nhiên của một bản JDK cụ thể. Bài này tập trung vào **duplicate và đại diện được giữ lại**, đồng thời giải thích các hệ quả cho thiết kế dữ liệu và kiểm thử.
+This is the contract specified in the current Java API, not an accidental quirk of a particular JDK release. This lesson focuses on **duplicates and the preserved representative**, and explains the consequences for data design and testing.
 
-## 2. Cú pháp, kiểu kết quả và ý nghĩa của Set
+## 2. Syntax, Result Type, and Meaning of Set
 
-Đoạn sau minh họa cách dùng trong một phương thức:
+The following snippet illustrates usage inside a method:
 
 ~~~java
 import java.util.List;
@@ -32,25 +32,25 @@ System.out.println(result.contains("A")); // true
 System.out.println(result.contains("B")); // true
 ~~~
 
-`Collectors.toUnmodifiableSet()` có chữ ký tổng quát dạng:
+`Collectors.toUnmodifiableSet()` has a generic signature of the form:
 
 ~~~java
 static <T> Collector<T, ?, Set<T>> toUnmodifiableSet()
 ~~~
 
-*Chữ ký trên là minh họa API thư viện, không phải phương thức bạn cần tự khai báo.*
+*The signature above illustrates the library API, not a method you declare yourself.*
 
-`Stream.collect` sử dụng collector này để gom các phần tử và trả về một `Set<T>` không sửa được. Nếu viết `var result = input.stream().collect(Collectors.toUnmodifiableSet());`, kiểu tĩnh được suy luận của `result` vẫn là `Set<String>` trong ví dụ.
+`Stream.collect` uses this collector to gather elements and return an unmodifiable `Set<T>`. If you write `var result = input.stream().collect(Collectors.toUnmodifiableSet());`, the inferred static type of `result` is still `Set<String>` in the example.
 
-**Set không phải List.** `List` có thể chứa nhiều phần tử bằng nhau ở các vị trí khác nhau, còn `Set` chỉ giữ một phần tử đại diện cho mỗi nhóm bằng nhau. Sự khác biệt này là lý do `result.size()` bằng 2 dù `input.size()` bằng 3.
+**A Set is not a List.** A `List` can hold multiple equal elements at different positions, whereas a `Set` keeps only one representative element for each equivalence group. This difference explains why `result.size()` equals 2 even though `input.size()` equals 3.
 
-Không in `result` để suy luận thứ tự `[A, B]` hay `[B, A]`: thứ tự duyệt của set trả về **không được cam kết**.
+Do not print `result` to infer `[A, B]` vs. `[B, A]` order: the iteration order of the returned set **is not guaranteed**.
 
-## 3. Thế nào là “trùng”? Vai trò của `equals` và `hashCode`
+## 3. What Counts as a “Duplicate”? The Role of `equals` and `hashCode`
 
-Hai phần tử được coi là trùng trong `Set` theo **ngữ nghĩa bằng nhau**, thông thường dựa trên `equals(Object)`, chứ không đơn thuần dựa vào địa chỉ đối tượng.
+Two elements are treated as duplicates in a `Set` based on **equality semantics**, normally via `equals(Object)`, not merely by object reference identity.
 
-Với `String`:
+With `String`:
 
 ~~~java
 var input = java.util.List.of(
@@ -65,18 +65,18 @@ System.out.println(values.size());         // 2
 System.out.println(values.contains("Java")); // true
 ~~~
 
-Hai đối tượng tạo từ `new String("Java")` là hai instance khác nhau nhưng bằng nhau về nội dung theo `String.equals`. Kết quả chỉ giữ một đại diện `"Java"`.
+The two objects created via `new String("Java")` are separate instances, yet equal in content by `String.equals`. The result keeps only one `"Java"` representative.
 
-Với lớp tự định nghĩa, cần tuân thủ hợp đồng `equals` và `hashCode`. Nếu override `equals` để hai đối tượng được coi là bằng nhau, bạn cũng phải override `hashCode` sao cho **đối tượng bằng nhau có hash code bằng nhau**. Nếu không, tập hợp sử dụng hashing có thể hoạt động không như mong đợi.
+For custom classes, maintain the `equals` and `hashCode` contract. If you override `equals` so two objects are considered equal, you must also override `hashCode` so that **equal objects have equal hash codes**. Otherwise, hash-based collections may behave unexpectedly.
 
-**Phân biệt trùng và hash collision:** hai đối tượng khác nhau có cùng `hashCode()` **không tự trở thành phần tử trùng**. `hashCode` được dùng để tổ chức tìm kiếm, nhưng ý nghĩa bằng nhau vẫn phụ thuộc hợp đồng `equals`.
+**Distinguish duplicates from hash collisions:** two unequal objects having the same `hashCode()` **do not automatically become duplicates**. `hashCode` organizes lookup buckets, while equality still depends on the `equals` contract.
 
-## 4. Ví dụ then chốt: hai đối tượng bằng nhau nhưng khác dữ liệu phụ
+## 4. Key Example: Two Equal Objects with Different Auxiliary Data
 
-Để thấy việc lựa chọn đại diện thực sự quan trọng, ta tạo một lớp `Tag` với hai trường:
+To see why representative selection truly matters, let us create a `Tag` class with two fields:
 
-- `code` là **khóa định danh dùng trong `equals` và `hashCode`**.
-- `origin` chỉ cho biết bản ghi đến từ nguồn nào và **không tham gia xác định bằng nhau**.
+- `code` is the **identifying key used in `equals` and `hashCode`**.
+- `origin` only records where the entry came from and **does not participate in equality**.
 
 ~~~java
 static final class Tag {
@@ -106,9 +106,9 @@ static final class Tag {
 }
 ~~~
 
-Đây là **lớp lồng tĩnh minh họa** đặt trong một lớp Java; không chạy độc lập. `instanceof Tag` và phép ép kiểu trong phương thức `equals` sử dụng cú pháp hoạt động từ Java 10.
+This is an **illustrative static nested class** placed inside a Java class; it does not run standalone. `instanceof Tag` and the cast inside `equals` use syntax supported since Java 10.
 
-Xét ba phần tử:
+Consider three elements:
 
 ~~~java
 var input = java.util.List.of(
@@ -120,9 +120,9 @@ var result = input.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ~~~
 
-Hai đối tượng `Tag("A", "first")` và `Tag("A", "later")` **khác tham chiếu**, nhưng `equals` trả về true vì cùng `code = "A"`; chúng thuộc một nhóm trùng. `Tag("B", "only")` thuộc nhóm còn lại.
+The two objects `Tag("A", "first")` and `Tag("A", "later")` have **different references**, yet `equals` returns true because both have `code = "A"`; they belong to one duplicate group. `Tag("B", "only")` belongs to the other group.
 
-Kết quả phải thỏa mãn:
+The result must satisfy:
 
 ~~~java
 System.out.println(result.size()); // 2
@@ -131,15 +131,15 @@ System.out.println(
         result.contains(new Tag("A", "other"))); // true
 ~~~
 
-Điều gì **không được** suy luận?
+What **must not** be inferred?
 
 ~~~java
-// KHÔNG có bảo đảm:
-// result phải chứa đúng đối tượng input.get(0) (first)
-// result phải chứa đúng đối tượng input.get(1) (later)
+// NO guarantee:
+// result must contain the exact object input.get(0) (first)
+// result must contain the exact object input.get(1) (later)
 ~~~
 
-Nếu cần kiểm tra nhóm `"A"` có đúng một đại diện:
+If you need to check that group `"A"` has exactly one representative:
 
 ~~~java
 long countA = result.stream()
@@ -149,24 +149,24 @@ long countA = result.stream()
 System.out.println(countA); // 1
 ~~~
 
-Nếu muốn xem `origin` của đại diện được chọn trong lúc tìm hiểu, bạn có thể đọc nó, nhưng **đừng ghi một giá trị cụ thể như "first" vào output mong đợi của bài test**. Một lần chạy có thể chọn một đại diện nhất định; điều đó không tạo ra cam kết API để sử dụng trong sản phẩm.
+You may inspect the selected representative's `origin` while learning, yet **do not hardcode a specific value like "first" into expected test output**. One run may happen to pick a certain representative; that creates no API guarantee to rely on in production.
 
-## 5. “Một đại diện bất kỳ” không đồng nghĩa “chọn ngẫu nhiên”
+## 5. “An Arbitrary Element” Does Not Mean “Chosen Randomly”
 
-Tài liệu API dùng từ **arbitrary**, nghĩa là **không xác định bởi hợp đồng** đại diện nào sẽ thắng. Nó **không** nói collector sử dụng bộ sinh số ngẫu nhiên, và **không** hứa rằng các lần chạy liên tiếp phải chọn khác nhau.
+The API documentation uses the word **arbitrary**, meaning **unspecified by the contract** which representative wins. It does **not** say the collector uses a random number generator, nor does it promise consecutive runs will pick different elements.
 
-Vì vậy, cả hai kiểu diễn giải sau đều sai:
+Therefore, both of the following interpretations are wrong:
 
-- “Tôi chạy 100 lần thấy `first` được giữ, vậy Java luôn lấy phần tử đầu.”
-- “Vì arbitrary nên mỗi lần chạy sẽ chọn một phần tử ngẫu nhiên khác nhau.”
+- “I ran it 100 times and saw `first` kept, so Java always picks the first element.”
+- “Because it is arbitrary, every run will pick a different random element.”
 
-Việc quan sát cùng một lựa chọn trong một phiên bản JDK, với một kích thước tập nhỏ và một cách xử lý stream cụ thể, **không phải bằng chứng về hành vi ổn định theo hợp đồng**. Một thay đổi về dữ liệu, số phần tử, runtime hoặc cách thu gom có thể làm kết quả khác.
+Observing the same selection in one JDK version, with a small set size and a specific stream setup, **is not evidence of contractually guaranteed stability**. Changing data, element count, runtime, or collection strategy can yield a different outcome.
 
-**Cách sử dụng đúng:** thiết kế nghiệp vụ không phụ thuộc vào `origin` hay identity của phần tử đại diện nếu những thuộc tính đó không tham gia quan hệ bằng nhau. Nếu thông tin `origin` cần được ưu tiên theo quy tắc (chẳng hạn “lấy bản đầu tiên”, “lấy bản mới nhất”), hãy áp dụng quy tắc ấy trước khi xây dựng `Set` kết quả.
+**Proper usage:** design business logic not to depend on `origin` or identity of the representative element if those properties do not participate in equality. If `origin` information must be prioritized by rule (such as “take the first record” or “take the latest record”), apply that rule before building the resulting `Set`.
 
-## 6. Tại sao encounter order không đảm bảo “first wins”?
+## 6. Why Does Encounter Order Not Guarantee “First Wins”?
 
-Một `List` có thứ tự duyệt xác định:
+A `List` has a well-defined iteration order:
 
 ~~~java
 var tags = java.util.List.of(
@@ -174,16 +174,16 @@ var tags = java.util.List.of(
         new Tag("A", "later"));
 ~~~
 
-`tags.stream()` là stream có thứ tự encounter order theo danh sách, nhưng `Collectors.toUnmodifiableSet()` được đặc tả là **unordered collector**. Nó không phải một collector lựa chọn đại diện theo vị trí.
+`tags.stream()` is a stream with encounter order matching the list, yet `Collectors.toUnmodifiableSet()` is specified as an **unordered collector**. It is not a position-based representative selection collector.
 
 ~~~java
 var result = tags.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ~~~
 
-Ngay cả khi dùng stream **tuần tự**, việc quan sát kết quả “first” ở lần chạy nào đó không đủ để xây dựng quy tắc nghiệp vụ. Khi dùng `parallelStream()` hoặc `stream().parallel()`, các phần tử có thể được tích lũy vào nhiều container trung gian rồi kết hợp. Càng không nên dựa vào lựa chọn đại diện cụ thể.
+Even when using a **sequential** stream, observing “first” in one run is not sufficient to build a business rule upon. When using `parallelStream()` or `stream().parallel()`, elements may be accumulated into multiple intermediate containers and combined. Relying on a specific representative choice is even less warranted.
 
-Có thể kiểm tra đặc tính `UNORDERED` của collector:
+You can check the `UNORDERED` characteristic of the collector:
 
 ~~~java
 var collector = java.util.stream.Collectors.<Tag>toUnmodifiableSet();
@@ -194,16 +194,16 @@ boolean unordered = collector.characteristics().contains(
 System.out.println(unordered); // true
 ~~~
 
-**Phân biệt hai khái niệm:**
+**Distinguish two concepts:**
 
-1. **Encounter order của stream đầu vào:** nguồn `List` có thứ tự rõ ràng.
-2. **Hợp đồng của collector đầu ra:** `toUnmodifiableSet` không cam kết giữ thứ tự hoặc chọn phần tử trùng theo thứ tự đầu vào.
+1. **Input stream encounter order:** the `List` source has a clear order.
+2. **Output collector contract:** `toUnmodifiableSet` does not promise to preserve order or select duplicate elements by input order.
 
-Muốn “first wins” có nghĩa nghiệp vụ, phải dùng giải pháp nêu rõ chính sách gộp; việc chỉ thêm `sequential()` **không thay thế hợp đồng lựa chọn đại diện**.
+To get “first wins” with business semantics, you must use a solution stating the merge policy explicitly; merely adding `sequential()` **does not replace a representative-selection contract**.
 
-## 7. Chương trình Java hoàn chỉnh: kiểm tra không phụ thuộc đại diện cụ thể
+## 7. Complete Java Program: Testing Without Relying on a Specific Representative
 
-Lưu tệp **`UnmodifiableSetDuplicatesDemo.java`**:
+Save the file **`UnmodifiableSetDuplicatesDemo.java`**:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -251,7 +251,7 @@ public class UnmodifiableSetDuplicatesDemo {
         Set<Tag> result = input.stream()
                 .collect(Collectors.toUnmodifiableSet());
 
-        // Không kiểm tra thứ tự hoặc đại diện "first/later".
+        // Do not check order or "first/later" representative.
         System.out.println("size=" + result.size());
         System.out.println("Acount=" + result.stream()
                 .filter(tag -> tag.code.equals("A")).count());
@@ -284,7 +284,7 @@ public class UnmodifiableSetDuplicatesDemo {
             System.out.println("null=blocked");
         }
 
-        // Khi chính sách bắt buộc "first wins", chọn trước khi tạo Set.
+        // When policy requires "first wins", select before creating the Set.
         Map<String, Tag> firstByCode = new LinkedHashMap<>();
         for (var tag : input) {
             firstByCode.putIfAbsent(tag.code, tag);
@@ -299,14 +299,14 @@ public class UnmodifiableSetDuplicatesDemo {
 }
 ~~~
 
-Mã dùng các API từ Java 10 trở về trước và cú pháp `var` từ Java 10; có thể biên dịch, chạy bằng **JDK 17+**:
+The code uses APIs from Java 10 and earlier plus `var` syntax from Java 10; it can be compiled and run with **JDK 17+**:
 
 ~~~bash
 javac UnmodifiableSetDuplicatesDemo.java
 java UnmodifiableSetDuplicatesDemo
 ~~~
 
-**`stdout` đã được kiểm tra trên JDK 24:**
+**`stdout` verified on JDK 24:**
 
 ~~~text
 size=2
@@ -321,20 +321,20 @@ chosenSize=2
 chosenContainsFirstA=true
 ~~~
 
-Vì sao output này đáng tin?
+Why is this output reliable?
 
-- `size=2` và `Acount=1` kiểm tra số nhóm phần tử bằng nhau, **không kiểm tra đại diện nào thắng**.
-- `containsA=true` kiểm tra bằng nhau theo `Tag.equals`; một đối tượng `Tag("A", "other")` vẫn được coi là phần tử có mặt.
-- `candidateFromInput=true` cho biết đại diện nhóm A là một trong hai đối tượng gốc, nhưng **không khẳng định là đối tượng thứ nhất hay thứ hai**.
-- `unordered=true` xác nhận đặc tính của collector.
-- `add=blocked` và `null=blocked` kiểm tra hai quy tắc khác của collector.
-- `firstByCodeA=first` là kết quả của **mã lựa chọn chủ động bằng `putIfAbsent`**, không phải cam kết của `toUnmodifiableSet()`.
+- `size=2` and `Acount=1` verify the number of equal-element groups, **not which representative won**.
+- `containsA=true` checks equality via `Tag.equals`; an object `Tag("A", "other")` still counts as present.
+- `candidateFromInput=true` confirms group A's representative is one of the two original objects, without **asserting whether it is the first or second**.
+- `unordered=true` confirms the collector's characteristic.
+- `add=blocked` and `null=blocked` verify the other two collector rules.
+- `firstByCodeA=first` comes from **explicit selection code via `putIfAbsent`**, not from any guarantee of `toUnmodifiableSet()`.
 
-Lưu ý: `chosen.contains(input.get(0))` xác nhận phần tử có **giá trị bằng nhau** theo `equals`; phương thức `contains` **không** tự kiểm tra có phải cùng đối tượng theo `==`. Trong ví dụ này `firstByCode` còn giúp ta biết chính xác đối tượng được chủ động giữ lại.
+Note: `chosen.contains(input.get(0))` confirms an element with an **equal value** under `equals`; `contains` **does not** itself test reference identity `==`. Here `firstByCode` also lets us know exactly which object was intentionally kept.
 
-## 8. Nếu cần đại diện xác định, chủ động đặt quy tắc gộp
+## 8. When a Deterministic Representative Is Needed, Set an Explicit Merge Rule
 
-Giả sử một stream có nhiều bản ghi cùng `code` nhưng khác `origin`. Nếu mục tiêu nghiệp vụ là “giữ bản xuất hiện đầu tiên theo thứ tự đầu vào” trong một **List được duyệt tuần tự**, ta nên viết quy tắc đó rõ ràng:
+Suppose a stream has multiple records sharing `code` with different `origin`s. If the business goal is “keep the first occurrence in input order” from a **sequentially traversed List**, write that rule explicitly:
 
 ~~~java
 var input = java.util.List.of(
@@ -351,24 +351,24 @@ for (var tag : input) {
 System.out.println(chosenByCode.get("A").origin); // first
 ~~~
 
-Với `putIfAbsent` trên map mutable và nguồn `input` được duyệt theo thứ tự, bản đầu tiên của mỗi `code` đã có giá trị sẽ được giữ, bản sau cùng khóa không ghi đè. Đây là **chính sách do ứng dụng tự định nghĩa**, không phụ thuộc collector bỏ trùng theo đại diện tùy ý.
+With `putIfAbsent` on a mutable map and `input` traversed sequentially, the first record for each `code` already stored is kept, and later records with the same key do not overwrite it. This is an **application-defined policy**, independent of a collector dropping duplicates by arbitrary representative.
 
-Sau khi chọn xong, có thể công bố dưới dạng set không sửa được:
+Once selected, you can publish as an unmodifiable set:
 
 ~~~java
 var chosenSet = java.util.Set.copyOf(chosenByCode.values());
 ~~~
 
-Ví dụ `Tag.equals` dùng đúng `code`, nên `chosenByCode.values()` chỉ còn **một đối tượng cho mỗi nhóm bằng nhau**. `Set.copyOf` không còn phải giải quyết nhiều ứng viên trùng cho cùng một code; các đại diện đã được mã ứng dụng chọn.
+Because `Tag.equals` uses only `code`, `chosenByCode.values()` now contains only **one object per equivalence group**. `Set.copyOf` no longer has to resolve multiple duplicate candidates for the same code; the representatives were already selected by application code.
 
-**Đừng lấy `chosenSet.iterator().next()` để suy luận thứ tự**: `Set.copyOf` không bảo đảm thứ tự duyệt. Nếu còn cần thứ tự theo lần xuất hiện đầu tiên, hãy lưu một **`List` không sửa được**:
+**Do not call `chosenSet.iterator().next()` to infer order**: `Set.copyOf` does not guarantee iteration order. If first-appearance order is still needed, store an **unmodifiable `List`**:
 
 ~~~java
 var orderedChosen = java.util.List.copyOf(chosenByCode.values());
-// Danh sách giữ thứ tự duyệt của LinkedHashMap.values().
+// List preserves iteration order of LinkedHashMap.values().
 ~~~
 
-Nếu muốn quy tắc “last wins”:
+If you want a “last wins” rule:
 
 ~~~java
 var lastByCode = new java.util.LinkedHashMap<String, Tag>();
@@ -380,11 +380,11 @@ for (var tag : input) {
 System.out.println(lastByCode.get("A").origin); // later
 ~~~
 
-`put` ghi đè giá trị của khóa đã tồn tại. Chính sách “last wins” lúc này là do thuật toán lựa chọn, không phải do `toUnmodifiableSet`.
+`put` overwrites the value for an existing key. The “last wins” policy here comes from the selection algorithm, not from `toUnmodifiableSet`.
 
-### Dùng collector khác khi muốn chính sách gộp
+### Using Another Collector When a Merge Policy Is Desired
 
-Có thể dùng `Collectors.toMap(keyMapper, valueMapper, mergeFunction, mapSupplier)` để mô tả cách giải quyết các khóa trùng. Ví dụ minh họa bên trong phương thức:
+You can use `Collectors.toMap(keyMapper, valueMapper, mergeFunction, mapSupplier)` to describe how duplicate keys are resolved. Illustrative example inside a method:
 
 ~~~java
 var firstByCode = input.stream().collect(
@@ -395,71 +395,71 @@ var firstByCode = input.stream().collect(
                 java.util.LinkedHashMap::new));
 ~~~
 
-Đoạn trên dùng **stream tuần tự có encounter order từ List**; merge function chủ động ưu tiên giá trị đã tích lũy khi khóa trùng. Để dễ đọc và tránh các giả định khi chuyển sang xử lý song song, vòng `for` + `putIfAbsent` thường rõ ràng nhất đối với chính sách “first wins”.
+This snippet uses a **sequential stream with encounter order from List**; the merge function explicitly prefers the already-accumulated value on key collision. For readability and to avoid assumptions if switched to parallel processing, a `for` loop + `putIfAbsent` is often clearest for a “first wins” policy.
 
-**Phân biệt** `toUnmodifiableMap`: overload không có merge function từ chối khóa trùng bằng ngoại lệ; nó không phải phiên bản dùng để tự động áp đặt một chính sách “first wins”. Muốn gộp khóa trùng, phải chọn overload có hàm merge hoặc thuật toán khác diễn đạt rõ ý định.
+**Distinguish** `toUnmodifiableMap`: the overload without a merge function rejects duplicate keys by throwing an exception; it is not meant to silently enforce a “first wins” policy. To merge duplicate keys, choose an overload with a merge function or another algorithm that states intent clearly.
 
-## 9. So sánh `toUnmodifiableSet`, `toSet`, `Set.copyOf` và `Set.of`
+## 9. Comparing `toUnmodifiableSet`, `toSet`, `Set.copyOf`, and `Set.of`
 
-| API | Đầu vào | Duplicate | Có thể sửa kết quả? | Ghi chú |
+| API | Input | Duplicates | Modifiable result? | Notes |
 | --- | --- | --- | --- | --- |
-| `stream.collect(Collectors.toUnmodifiableSet())` | `Stream<T>` | Giữ **một đại diện tùy ý** của nhóm bằng nhau | Không | Unordered collector; Java 10+; không nhận null |
-| `stream.collect(Collectors.toSet())` | `Stream<T>` | Set loại trùng theo bằng nhau | **Không có cam kết** về mutability | Cũng là unordered collector; không dựa vào việc hiện trả về HashSet |
-| `Set.copyOf(collection)` | `Collection<? extends T>` | Giữ một đại diện tùy ý của nhóm bằng nhau | Không | Java 10+; không nhận null |
-| `Set.of(a, b, ...)` | Các phần tử trực tiếp | **Ném `IllegalArgumentException` nếu trùng** | Không | Java 9+; không nhận null |
+| `stream.collect(Collectors.toUnmodifiableSet())` | `Stream<T>` | Keeps **an arbitrary representative** of the equal group | No | Unordered collector; Java 10+; forbids null |
+| `stream.collect(Collectors.toSet())` | `Stream<T>` | Set deduplicating by equality | **No guarantee** on mutability | Also an unordered collector; do not rely on currently returning HashSet |
+| `Set.copyOf(collection)` | `Collection<? extends T>` | Keeps an arbitrary representative of the equal group | No | Java 10+; forbids null |
+| `Set.of(a, b, ...)` | Direct elements | **Throws `IllegalArgumentException` on duplicates** | No | Java 9+; forbids null |
 
-Hai điểm đặc biệt quan trọng:
+Two especially important points:
 
-1. `Set.of(...)` **không** tự loại trùng bằng cách chọn đại diện; nó từ chối lời gọi tạo tập nếu đối số có duplicate.
-2. `Set.copyOf(...)` và `Collectors.toUnmodifiableSet()` có hành vi **giữ một phần tử đại diện không xác định** cho nhóm trùng theo hợp đồng, thay vì ném lỗi duplicate.
+1. `Set.of(...)` **does not** deduplicate by picking a representative; it rejects the set creation call if arguments contain duplicates.
+2. `Set.copyOf(...)` and `Collectors.toUnmodifiableSet()` **keep an unspecified representative element** per duplicate group by contract, rather than throwing a duplicate error.
 
-`Collectors.toSet()` có thể trả về một `HashSet` có thể sửa ở một cài đặt hiện tại, nhưng tài liệu không bảo đảm kiểu cụ thể hoặc khả năng sửa của kết quả. Nếu ứng dụng cần set mutable do chính mình kiểm soát, hãy dùng `Collectors.toCollection(HashSet::new)` (và chấp nhận chính sách gộp phần tử của `HashSet`), hoặc tạo một `HashSet` tường minh.
+`Collectors.toSet()` may return a mutable `HashSet` in a current implementation, yet documentation guarantees neither the concrete type nor mutability of the result. If the application needs a mutable set under its own control, use `Collectors.toCollection(HashSet::new)` (and accept `HashSet`'s element merging behavior), or construct a `HashSet` explicitly.
 
-Với dữ liệu **không có duplicate** và chỉ cần tập không sửa được, `toUnmodifiableSet()` là lựa chọn rất phù hợp: gọn và biểu lộ đúng ý định.
+For data **without duplicates** where only an unmodifiable set is needed, `toUnmodifiableSet()` is a great fit: concise and expressive of intent.
 
-## 10. Những giả định không an toàn trong kiểm thử
+## 10. Unsafe Assumptions in Tests
 
-### Sai: kiểm tra phần tử đứng đầu iterator
+### Wrong: Checking the First Iterator Element
 
 ~~~java
 var result = java.util.stream.Stream.of("A", "B")
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
-// Không nên viết:
+// Do not write:
 // assert result.iterator().next().equals("A");
 ~~~
 
-Thứ tự duyệt `Set` kết quả không được cam kết. Một kiểm thử kiểu đó có thể “đúng tình cờ” trên JDK đang chạy nhưng sai với môi trường khác.
+Iteration order of the resulting `Set` is not guaranteed. Such a test might “pass by accident” on the current JDK yet fail in another environment.
 
-### Sai: kiểm tra đại diện có `origin = "first"`
+### Wrong: Checking That Representative Has `origin = "first"`
 
 ~~~java
 var result = input.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
-// Không nên đòi hỏi:
+// Do not require:
 // assert result.stream().filter(t -> t.code.equals("A"))
 //        .findAny().orElseThrow().origin.equals("first");
 ~~~
 
-`origin` không được dùng để xác định trùng, nên API không có lý do phải ưu tiên một giá trị `origin` cụ thể.
+`origin` is not used to determine duplicates, so the API has no reason to favor any particular `origin` value.
 
-### Đúng: kiểm tra thuộc tính hợp đồng
+### Right: Checking Contract Properties
 
 ~~~java
-// Giả sử result chứa các Tag có code A, A, B.
+// Suppose result holds Tags with codes A, A, B.
 assert result.size() == 2;
 assert result.contains(new Tag("A", "anything"));
 assert result.contains(new Tag("B", "anything"));
 ~~~
 
-Kiểm thử có thể bổ sung xác nhận `UnsupportedOperationException` khi cố thêm phần tử và `NullPointerException` khi stream chứa `null`.
+Tests can additionally verify `UnsupportedOperationException` on attempted insertion and `NullPointerException` when the stream contains `null`.
 
-Nếu nghiệp vụ đòi “first wins”, hãy **kiểm thử thuật toán chọn đại diện do bạn tự viết**, không bắt `toUnmodifiableSet` thực hiện một hợp đồng mà nó không hứa.
+If business rules require “first wins”, **test the representative-selection algorithm you wrote yourself**, rather than expecting `toUnmodifiableSet` to fulfill a contract it never promised.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-### Lỗi 1: nhầm `==` với `equals`
+### Mistake 1: Confusing `==` with `equals`
 
 ~~~java
 var a = new String("A");
@@ -469,27 +469,27 @@ System.out.println(a == b);      // false
 System.out.println(a.equals(b)); // true
 ~~~
 
-`Set` coi chúng là cùng một giá trị theo `equals`, nên sẽ chỉ chứa một đại diện. Nếu thực sự cần phân biệt các instance dù nội dung bằng nhau, một `Set` dựa trên `equals` không phải mô hình dữ liệu đáp ứng yêu cầu; hãy dùng cấu trúc giữ nhiều mục như `List` hoặc thiết kế một khóa có danh tính rõ ràng.
+`Set` treats them as the same value under `equals`, so it retains only one representative. If you genuinely need to distinguish instances despite equal content, an `equals`-based `Set` is not the right data model; use a multi-item structure like `List` or design a key with explicit identity.
 
-### Lỗi 2: chỉ override `equals` mà không override `hashCode`
+### Mistake 2: Overriding `equals` Without Overriding `hashCode`
 
-Một lớp tùy chỉnh phải duy trì hợp đồng: **hai đối tượng bằng nhau theo `equals` phải có cùng `hashCode`**. Nếu phá hợp đồng, đừng mong collector gom trùng chính xác. Với mô hình `Tag` đã nêu, cả hai đều sử dụng `code` nên phù hợp.
+A custom class must maintain the contract: **two objects equal by `equals` must have the same `hashCode`**. If you break the contract, do not expect the collector to deduplicate accurately. In the `Tag` model shown, both use `code`, so they are consistent.
 
-### Lỗi 3: sửa khóa thuộc tính dùng trong `equals`/`hashCode` sau khi thu thập
+### Mistake 3: Mutating Key Fields Used in `equals`/`hashCode` After Collecting
 
-Nếu một phần tử trong `Set` là đối tượng mutable và bị sửa thuộc tính ảnh hưởng `equals` hoặc `hashCode`, hành vi của set có thể trở nên không được xác định hoặc tra cứu thất bại. Việc `Set` không sửa được chỉ ngăn thay đổi **cấu trúc tập hợp**, không khóa trạng thái đối tượng được giữ bên trong.
+If an element in a `Set` is a mutable object and a field affecting `equals` or `hashCode` is modified, set behavior can become undefined or lookups can fail. Unmodifiability of the `Set` only prevents altering **set structure**, not locking the state of objects held inside.
 
-Nên dùng phần tử bất biến đối với thuộc tính định danh. Trong ví dụ `Tag`, `code` là `final String`, giúp tránh thay đổi bất hợp lệ theo đường thông thường.
+Prefer immutable fields for identifying attributes. In the `Tag` example, `code` is a `final String`, preventing improper modification through normal paths.
 
-### Lỗi 4: cho rằng `null` được bỏ qua
+### Mistake 4: Assuming `null` Is Skipped
 
 ~~~java
-// Lời gọi này ném NullPointerException:
+// This call throws NullPointerException:
 java.util.stream.Stream.of("A", null)
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ~~~
 
-`toUnmodifiableSet` từ chối null, không tự lọc. Nếu đặc tả ứng dụng cho phép bỏ phần tử null, hãy lọc **trước khi collect**:
+`toUnmodifiableSet` rejects null rather than filtering it automatically. If application specs allow dropping null elements, filter **before collecting**:
 
 ~~~java
 var result = java.util.stream.Stream.of("A", null, "B")
@@ -497,49 +497,49 @@ var result = java.util.stream.Stream.of("A", null, "B")
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ~~~
 
-Nếu `null` là dấu hiệu lỗi dữ liệu, tốt hơn nên báo lỗi rõ thay vì im lặng lọc.
+If `null` signals bad data, it is better to report an error explicitly rather than silently filtering.
 
-### Lỗi 5: nhầm unmodifiable với deep immutable
+### Mistake 5: Confusing Unmodifiable with Deeply Immutable
 
-Sau khi thu thập, `set.add(x)` bị từ chối. Nhưng một đối tượng trong set vẫn có thể thay đổi trường `origin` hoặc các trường khác nếu lớp thiết kế cho phép. `toUnmodifiableSet` **không sao chép sâu** đối tượng đầu vào. Hãy kiểm soát tính bất biến của phần tử khi cần một snapshot dữ liệu thật sự ổn định.
+After collecting, `set.add(x)` is rejected. Yet an object inside the set can still have its `origin` or other fields changed if the class design allows it. `toUnmodifiableSet` **does not deep-copy** input objects. Control element immutability when a genuinely stable data snapshot is needed.
 
-## 12. Các câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Dùng `Stream.of("A","B","A").collect(Collectors.toUnmodifiableSet())`, kích thước kết quả là bao nhiêu? Có chắc iteration ra `A` trước `B` không?
+**Question 1.** With `Stream.of("A","B","A").collect(Collectors.toUnmodifiableSet())`, what is the result size? Is iteration guaranteed to yield `A` before `B`?
 
-**Đáp án:** Kích thước bằng **2**. **Không** có bảo đảm thứ tự duyệt.
+**Answer:** Size is **2**. **There is no** iteration order guarantee.
 
-**Câu 2.** Hai `Tag` có cùng `code` nhưng `origin` khác nhau sẽ ra sao?
+**Question 2:** What happens to two `Tag` objects with the same `code` but different `origin`s?
 
-**Đáp án:** Chỉ có một phần tử đại diện cho `code` đó. Đại diện có thể là một trong những đối tượng trùng, **không được cam kết là `first` hay `later`**.
+**Answer:** Only one element represents that `code`. The representative can be any one of the duplicate objects, **not guaranteed to be `first` or `later`**.
 
-**Câu 3.** Vì sao chạy stream tuần tự nhiều lần đều thấy đại diện `first` cũng không được viết business rule “first wins”?
+**Question 3.** Why can you not write a “first wins” business rule even if running a sequential stream repeatedly shows `first` as the representative?
 
-**Đáp án:** `toUnmodifiableSet` là unordered collector và tài liệu chỉ bảo đảm **một đại diện tùy ý**. Kết quả quan sát trên một JDK là chi tiết triển khai, không phải hợp đồng.
+**Answer:** `toUnmodifiableSet` is an unordered collector and the documentation guarantees only **an arbitrary representative**. Behavior observed on one JDK is an implementation detail, not a contract.
 
-**Câu 4.** Nếu muốn giữ bản đầu tiên của mỗi `code` từ một `List` đã có thứ tự, làm gì?
+**Question 4.** If you want to keep the first record for each `code` from an ordered `List`, what should you do?
 
-**Đáp án:** Duyệt danh sách tuần tự và dùng `LinkedHashMap.putIfAbsent(code, tag)`, sau đó công bố các phần tử được chọn thành collection không sửa được. Chính sách được xác định ở bước gộp, không dựa vào `toUnmodifiableSet`.
+**Answer:** Traverse the list sequentially and use `LinkedHashMap.putIfAbsent(code, tag)`, then publish the chosen elements as an unmodifiable collection. The policy is defined at the merge step, without relying on `toUnmodifiableSet`.
 
-**Câu 5.** Phân biệt `Set.of("A","A")` và `Stream.of("A","A").collect(Collectors.toUnmodifiableSet())`.
+**Question 5.** Distinguish `Set.of("A","A")` from `Stream.of("A","A").collect(Collectors.toUnmodifiableSet())`.
 
-**Đáp án:** `Set.of` ném `IllegalArgumentException` do duplicate; collector hợp lệ và cho set có **1** phần tử.
+**Answer:** `Set.of` throws `IllegalArgumentException` due to duplicates; the collector succeeds and produces a set with **1** element.
 
-**Câu 6.** Có thể làm `result.add(new Tag("C","new"))` trên kết quả collector không?
+**Question 6.** Can you call `result.add(new Tag("C","new"))` on the collector result?
 
-**Đáp án:** Không. `Set` trả về không sửa được, thao tác bị từ chối bằng `UnsupportedOperationException`.
+**Answer:** No. The returned `Set` is unmodifiable; the operation is rejected with `UnsupportedOperationException`.
 
-## 13. Tóm tắt
+## 13. Summary
 
-- `Collectors.toUnmodifiableSet()` được bổ sung **Java 10**, vẫn áp dụng hiện nay.
-- **Phần tử trùng theo `equals`** chỉ giữ **một đại diện bất kỳ**; các instance bằng nhau nhưng có trường phụ khác nhau không có chính sách ưu tiên “first” hoặc “last”.
-- **Không dựa vào encounter order** để đoán đại diện hoặc thứ tự duyệt, vì đây là **unordered collector**.
-- **Luôn đảm bảo `equals/hashCode` nhất quán**, tránh sửa thuộc tính tham gia hai phương thức này sau khi đối tượng đã ở trong set.
-- **Kết quả unmodifiable**, **không chấp nhận `null`**, nhưng **không tự làm các phần tử mutable trở thành bất biến sâu**.
-- Nếu cần **đại diện xác định**, dùng chính sách gộp chủ động (`putIfAbsent`, `put`, hoặc collector có merge function) rồi mới công bố collection kết quả.
+- `Collectors.toUnmodifiableSet()` was added in **Java 10** and remains applicable today.
+- **Duplicates under `equals`** retain only **an arbitrary representative**; equal instances with different auxiliary fields have no “first” or “last” precedence policy.
+- **Do not rely on encounter order** to guess the representative or iteration order, because it is an **unordered collector**.
+- **Always keep `equals/hashCode` consistent**, and avoid mutating fields participating in those two methods once an object is in the set.
+- **The result is unmodifiable** and **does not accept `null`**, yet **does not automatically make mutable elements deeply immutable**.
+- If a **deterministic representative** is required, use an explicit merge policy (`putIfAbsent`, `put`, or a collector with a merge function) before publishing the result collection.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java SE 26 — `Collectors.toUnmodifiableSet()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): quy tắc duplicate, đại diện arbitrary, null và `UNORDERED`; `Since: 10`.
-- [Java SE 26 — `Set`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html): ngữ nghĩa phần tử trùng và lưu ý phần tử mutable.
-- [Oracle Java — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html): so sánh các collection không sửa được.
+- [Java SE 26 — `Collectors.toUnmodifiableSet()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): duplicate rules, arbitrary representative, null, and `UNORDERED`; `Since: 10`.
+- [Java SE 26 — `Set`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html): duplicate element semantics and mutable element warnings.
+- [Oracle Java — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html): comparison of unmodifiable collections.

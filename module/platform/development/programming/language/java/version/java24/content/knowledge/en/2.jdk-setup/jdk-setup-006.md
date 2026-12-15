@@ -1,19 +1,19 @@
-# Chạy mã nguồn trực tiếp và thử biểu thức bằng JShell trên JDK 24
+# Running Source Files Directly and Evaluating Expressions with JShell on JDK 24
 
-## 1. Mục tiêu và vị trí của bài học
+## 1. Objectives and Role of This Lesson
 
-Khi học hoặc đánh giá một API Java, không phải lúc nào cũng cần tạo dự án Maven/Gradle rồi biên dịch cả ứng dụng. JDK 24 cung cấp hai cách thử nhanh:
+When learning or evaluating a Java API, you do not always need to create a Maven/Gradle project and compile an entire application. JDK 24 provides two fast ways to experiment:
 
-- **Source-file mode:** chạy một chương trình từ tệp nguồn `.java` bằng lệnh `java TenTep.java`. Java biên dịch mã nguồn cần thiết và khởi chạy chương trình trong cùng một lệnh.
-- **JShell:** mở môi trường tương tác để nhập biểu thức, biến, phương thức, kiểu dữ liệu và xem kết quả ngay, không cần viết lớp chứa `main`.
+- **Source-file mode:** run a program directly from a `.java` source file using `java TenTep.java`. Java compiles the required source code and launches the program in a single command.
+- **JShell:** open an interactive shell to enter expressions, variables, methods, and types and see results immediately, without writing a class containing `main`.
 
-Bài học thuộc chương **Môi trường JDK 24** của học phần `JAVA_VERSION_JAVA24`. Sau khi học, bạn có thể kiểm tra đúng JDK đang chạy, thực thi tệp nguồn có tham số, phân biệt cách chạy ổn định với cú pháp preview của Java 24, dùng JShell để thăm dò API và lựa chọn công cụ phù hợp khi thử các khả năng như Stream Gatherers, Class-File API, virtual threads, AOT hoặc các API mật mã hậu lượng tử.
+This lesson belongs to the **JDK 24 Environment** chapter of module `JAVA_VERSION_JAVA24`. After completing it, you will be able to verify the active JDK, execute a source file with arguments, distinguish stable execution from Java 24 preview syntax, use JShell to explore APIs, and choose the right tool when testing capabilities such as Stream Gatherers, the Class-File API, virtual threads, AOT, or post-quantum cryptographic APIs.
 
-> **Phạm vi phiên bản:** Java 24 là bản phát hành không LTS, giai đoạn hỗ trợ thông thường của Oracle đã kết thúc vào tháng 9/2025. Tại thời điểm học, hãy dùng JDK 24 khi cần tái hiện đúng hành vi của phiên bản này; dự án mới dùng trong môi trường vận hành nên chọn một phiên bản JDK còn được bảo trì phù hợp, chẳng hạn JDK 25 LTS. Các ví dụ cốt lõi bên dưới vẫn có giá trị với Java hiện đại, nhưng cú pháp preview phải được đối chiếu riêng theo phiên bản.
+> **Version scope:** Java 24 is a non-LTS release whose regular Oracle support period ended in September 2025. At study time, use JDK 24 when you need to reproduce exact behavior of this release; new projects for production environments should choose an actively maintained JDK version such as JDK 25 LTS. The core examples below remain valid for modern Java, though preview syntax must be checked separately per version.
 
-## 2. Chuẩn bị và xác minh JDK thực tế
+## 2. Preparing and Verifying the Active JDK
 
-Cần cài **JDK**, tức bộ công cụ có `java`, `javac` và `jshell`. Mở Terminal, PowerShell hoặc Command Prompt rồi chạy:
+You need a **JDK**—the toolkit containing `java`, `javac`, and `jshell`. Open Terminal, PowerShell, or Command Prompt and run:
 
 ```text
 java --version
@@ -21,23 +21,23 @@ javac --version
 jshell --version
 ```
 
-Với bài thực hành tái hiện Java 24, cả ba lệnh phải trỏ đến **JDK 24** (ví dụ, dòng phiên bản hiển thị `24` hoặc `24.0.x`). Không suy ra phiên bản từ tên thư mục hay cấu hình IDE: máy có thể cài nhiều JDK, trong khi `PATH` đang trỏ đến một bản khác.
+For hands-on exercises reproducing Java 24, all three commands must point to **JDK 24** (for example, showing `24` or `24.0.x`). Do not infer the version from directory names or IDE settings: a machine can have multiple JDKs installed while `PATH` points to a different one.
 
-Nếu phiên bản không trùng, kiểm tra chương trình thực tế được gọi:
+If the versions do not match, check which executables are actually resolved:
 
-| Hệ điều hành / shell | Kiểm tra đường dẫn |
+| OS / shell | Check executable path |
 | --- | --- |
 | Windows PowerShell | `Get-Command java`; `Get-Command jshell` |
 | Windows Command Prompt | `where java`; `where jshell` |
 | Linux/macOS | `command -v java`; `command -v jshell` |
 
-Chỉnh `JAVA_HOME` và `PATH` của phiên terminal hoặc IDE để chúng trỏ nhất quán tới bộ JDK dự định dùng, sau đó mở terminal mới và kiểm tra lại. Không cần cài Maven, Gradle hay IDE để thực hành bài này.
+Update `JAVA_HOME` and `PATH` for your terminal session or IDE so they consistently point to your intended JDK, then open a new terminal and verify again. Maven, Gradle, or an IDE are not required for this lesson.
 
-## 3. Chạy một tệp `.java` trực tiếp
+## 3. Running a `.java` File Directly
 
-### 3.1. Ví dụ đầu tiên
+### 3.1. First Example
 
-Tạo tệp **`XinChao.java`** ở thư mục làm việc với nội dung:
+Create **`XinChao.java`** in your working directory with the following contents:
 
 ```java
 public class XinChao {
@@ -48,82 +48,82 @@ public class XinChao {
 }
 ```
 
-Từ chính thư mục chứa tệp, chạy:
+From the directory containing the file, run:
 
 ```console
 java XinChao.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Java 24!
 ```
 
-Truyền tham số cho chương trình bằng cách đặt chúng **sau tên tệp nguồn**:
+Pass arguments to the program by placing them **after the source filename**:
 
 ```console
 java XinChao.java Minh
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Minh!
 ```
 
-Đây là **source-file mode** của trình khởi chạy `java`. Chương trình được biên dịch và chạy trực tiếp từ mã nguồn; bạn không phải chủ động tạo tệp `.class` trước khi chạy. Cách này có từ Java 11, không phải tính năng preview chỉ có ở JDK 24.
+This is **source-file mode** in the `java` launcher. The program is compiled and executed directly from source; you do not have to create a `.class` file beforehand. This capability has existed since Java 11 and is not a preview feature exclusive to JDK 24.
 
-### 3.2. Điều gì diễn ra khi chạy?
+### 3.2. What Happens Under the Hood?
 
 ```mermaid
 flowchart LR
-    A["XinChao.java"] --> B["java: biên dịch mã nguồn"]
-    B --> C["Lớp nạp để chạy trong JVM"]
+    A["XinChao.java"] --> B["java: compile source code"]
+    B --> C["Class loaded to run in JVM"]
     C --> D["main(args)"]
-    D --> E["Kết quả trên terminal"]
+    D --> E["Output in terminal"]
 ```
 
-Trong source-file mode, `java` nhận diện tệp `.java`, gọi trình biên dịch trong quá trình khởi chạy, rồi thực thi lớp bắt đầu của tệp. Lớp được biên dịch phục vụ lần chạy này, vì vậy quy trình không yêu cầu lưu tệp `.class` xuống thư mục làm việc.
+In source-file mode, `java` recognizes the `.java` file, invokes the compiler during startup, and executes the entry class of the file. The compiled class serves that run, so the workflow does not require writing a `.class` file to the working directory.
 
-So sánh với quy trình biên dịch tường minh:
+Compare this with the explicit compilation workflow:
 
 ```console
 javac XinChao.java
 java XinChao Minh
 ```
 
-Hai lệnh này tạo `XinChao.class` rồi chạy theo **tên lớp** `XinChao`. Lưu ý sự khác biệt giữa `java XinChao.java` (tham số là **tệp nguồn**) và `java XinChao` (tham số là **tên lớp đã biên dịch**, cần tìm thấy lớp trên classpath).
+These two commands produce `XinChao.class` and then run by **class name** `XinChao`. Note the difference between `java XinChao.java` (the argument is a **source file**) and `java XinChao` (the argument is a **compiled class name**, which must be found on the classpath).
 
-| Tiêu chí | `java XinChao.java` | `javac XinChao.java` rồi `java XinChao` |
+| Criterion | `java XinChao.java` | `javac XinChao.java` then `java XinChao` |
 | --- | --- | --- |
-| Chuẩn bị | Một tệp nguồn; một lệnh | Hai bước tường minh |
-| Tệp `.class` trong thư mục | Không yêu cầu tạo | Được tạo bởi `javac` |
-| Truyền tham số chương trình | Sau tên `.java` | Sau tên lớp |
-| Phù hợp | Thử nhanh, ví dụ, tiện ích nhỏ | Build, kiểm thử, đóng gói và vận hành dự án |
-| Kiểm soát biên dịch | Hạn chế hơn | Kiểm soát đầy đủ hơn qua `javac` và hệ thống build |
+| Preparation | One source file; one command | Two explicit steps |
+| `.class` file in directory | Not required to be created | Created by `javac` |
+| Passing program arguments | After the `.java` filename | After the class name |
+| Best suited for | Quick tests, examples, small utilities | Project builds, testing, packaging, and deployment |
+| Compilation control | More limited | Full control via `javac` and build systems |
 
-### 3.3. Tùy chọn của Java và tham số ứng dụng
+### 3.3. Java Options vs. Application Arguments
 
-Những tùy chọn dành cho JVM hoặc trình khởi chạy cần xuất hiện **trước tên tệp**:
+Options intended for the JVM or launcher must appear **before the filename**:
 
 ```console
 java -Xmx256m XinChao.java Mai
 ```
 
-Ở đây `-Xmx256m` giới hạn heap JVM, còn `Mai` là phần tử `args[0]` bên trong chương trình. Nếu đặt `-Xmx256m` sau tên tệp, chương trình sẽ nhận nó như một đối số thay vì cấu hình JVM.
+Here `-Xmx256m` caps the JVM heap, while `Mai` becomes `args[0]` inside the program. If `-Xmx256m` were placed after the filename, the program would receive it as an application argument instead of JVM configuration.
 
-Để nêu rõ mức ngôn ngữ/API đang thử với đúng JDK 24:
+To specify the language/API level explicitly on JDK 24:
 
 ```console
 java --source 24 XinChao.java Mai
 ```
 
-`--source 24` không có nghĩa là mọi JDK mới đều hỗ trợ biên dịch cho 24 mãi mãi: trình biên dịch chỉ chấp nhận một tập phiên bản nguồn có giới hạn. Khi cần kiểm tra chính xác hành vi của Java 24, hãy chạy bằng bộ JDK 24 đã xác minh ở bước chuẩn bị.
+`--source 24` does not mean every future JDK will support compiling for 24 indefinitely: a compiler only accepts a finite range of source versions. When you need to verify exact Java 24 behavior, run with the JDK 24 installation verified during setup.
 
-### 3.4. Mã nguồn gồm nhiều tệp
+### 3.4. Multi-File Source Programs
 
-Từ Java 22 trở đi, source-file mode có thể tìm và biên dịch thêm các tệp nguồn phụ thuộc trong cây nguồn phù hợp. Ví dụ tạo **hai tệp trong cùng một thư mục**:
+From Java 22 onward, source-file mode can locate and compile dependent source files within an appropriate source tree. For example, create **two files in the same directory**:
 
 **`ChayThu.java`**
 
@@ -146,25 +146,25 @@ class DinhDang {
 }
 ```
 
-Chạy:
+Run:
 
 ```console
 java ChayThu.java An
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, An!
 ```
 
-JDK 24 có thể tìm `DinhDang.java` trong cây nguồn và biên dịch lớp cần thiết. Tính năng này hữu ích cho vài tệp đơn giản, nhưng không thay thế cơ chế phân giải phụ thuộc, xử lý annotation, quản lý tài nguyên và kiểm thử của một dự án có cấu trúc. Đặc biệt, **annotation processing bị tắt trong source-file mode**; ứng dụng lệ thuộc mã được sinh bởi annotation processor cần quy trình build phù hợp.
+JDK 24 can locate `DinhDang.java` in the source tree and compile the needed class. This is convenient for a handful of simple files, but it does not replace dependency resolution, annotation processing, resource management, and testing in a structured project. In particular, **annotation processing is disabled in source-file mode**; applications relying on code generated by annotation processors require a proper build pipeline.
 
-## 4. Phân biệt source-file mode ổn định và cú pháp preview trong JDK 24
+## 4. Distinguishing Stable Source-File Mode from Preview Syntax in JDK 24
 
-Hai ví dụ sau có vẻ giống nhau vì đều chạy bằng `java TenTep.java`, nhưng **mức độ ổn định của ngôn ngữ khác nhau**.
+The following two examples look similar because both run via `java TenTep.java`, yet their **language stability levels differ**.
 
-**Cách ổn định, dùng được khi không bật preview:**
+**Stable form, usable without enabling preview:**
 
 ```java
 public class CoDien {
@@ -178,9 +178,9 @@ public class CoDien {
 java CoDien.java
 ```
 
-**Cách rút gọn thuộc preview của đúng JDK 24 (JEP 495):**
+**Compact form belonging to preview in JDK 24 (JEP 495):**
 
-Tạo tệp `DonGian.java`:
+Create `DonGian.java`:
 
 ```java
 void main() {
@@ -188,34 +188,34 @@ void main() {
 }
 ```
 
-Chạy bằng **JDK 24**:
+Run with **JDK 24**:
 
 ```console
 java --enable-preview --source 24 DonGian.java
 ```
 
-Trong Java 24, *Simple Source Files and Instance Main Methods (Fourth Preview)* cho phép khai báo `main` ở dạng phương thức instance, không khai báo lớp bao ngoài; các phương thức in/nhập đơn giản từ `java.io.IO` cũng được nhập tự động trong tệp nguồn đơn giản. Vì đây là preview, cần `--enable-preview`; `--source 24` nêu rõ phiên bản được thử. Có thể thấy thông báo cảnh báo preview khi chạy hoặc biên dịch.
+In Java 24, *Simple Source Files and Instance Main Methods (Fourth Preview)* allows declaring `main` as an instance method without an enclosing class declaration; simple console print/read methods from `java.io.IO` are also automatically imported in simple source files. Because this is a preview feature, `--enable-preview` is required; `--source 24` specifies the version being tested. Preview warnings may appear at compile or run time.
 
-Nếu muốn biên dịch tường minh một chương trình dùng preview bằng JDK 24:
+If you want to compile a preview program explicitly with JDK 24:
 
 ```console
 javac --enable-preview --release 24 DonGian.java
 java --enable-preview DonGian
 ```
 
-**Lưu ý khi nâng cấp:** cú pháp chương trình rút gọn đã tiếp tục phát triển sau Java 24 và được chuẩn hóa trong Java 25 (JEP 512, với tên gọi *Compact Source Files and Instance Main Methods*). Khi chuyển sang JDK mới, hãy dùng tài liệu đúng phiên bản và các tính năng đã chuẩn hóa; đừng mặc định mọi ví dụ preview của JDK 24 đều cần cùng một tập cờ ở phiên bản khác.
+**Upgrade note:** compact program syntax continued evolving after Java 24 and was finalized in Java 25 (JEP 512, under the name *Compact Source Files and Instance Main Methods*). When moving to a newer JDK, follow the documentation for that exact version and its finalized features; do not assume every JDK 24 preview example requires the exact same flags on another version.
 
-## 5. JShell: nhập lệnh Java và xem kết quả ngay
+## 5. JShell: Entering Java Statements and Seeing Results Immediately
 
-JShell là một **REPL** (*Read–Eval–Print Loop*): nhập một đoạn mã (snippet), JShell thực thi và trả về phản hồi, đồng thời giữ lại các biến và khai báo còn hiệu lực để dùng trong lệnh kế tiếp.
+JShell is a **REPL** (*Read–Eval–Print Loop*): you enter a code snippet, JShell evaluates it and prints feedback, while keeping active variables and declarations available for subsequent commands.
 
-Khởi động:
+Start it:
 
 ```console
 jshell
 ```
 
-Thử lần lượt các snippet sau ở dấu nhắc `jshell>`; **không gõ phần `jshell>`** nếu sao chép nội dung vào chương trình:
+Try the following snippets one by one at the `jshell>` prompt; **do not include `jshell>`** if copying code into a program:
 
 ```java
 2 + 3 * 4
@@ -227,13 +227,13 @@ donGia * soLuong
 "  Java 24  ".strip().toUpperCase()
 ```
 
-JShell hiển thị các kết quả tương ứng: `14`, khai báo hai biến, `375000` và chuỗi `"JAVA 24"`. Với biểu thức chưa gán tên, JShell có thể tự tạo tên như `$1`, `$2`; số thứ tự phụ thuộc lịch sử phiên làm việc, không phải một phần của kết quả nghiệp vụ.
+JShell displays the respective results: `14`, two variable declarations, `375000`, and the string `"JAVA 24"`. For unnamed expressions, JShell creates synthetic names such as `$1` and `$2`; the numbers depend on session history and are not part of your domain result.
 
-Điểm khác biệt quan trọng: trong JShell bạn có thể nhập **biểu thức hoặc khai báo đơn lẻ**, ví dụ `2 + 3`, mà không cần tự viết `class` hoặc `main`. Nhưng tệp `.java` thông thường vẫn phải tuân thủ cấu trúc chương trình Java tương ứng với phiên bản ngôn ngữ.
+Key difference: in JShell you can enter **standalone expressions or declarations**, such as `2 + 3`, without writing a `class` or `main`. Regular `.java` files, however, must still follow Java program structure rules for their language version.
 
-### 5.1. Thử collections, Stream và API chuẩn
+### 5.1. Exploring Collections, Streams, and Standard APIs
 
-Nhập lần lượt:
+Enter sequentially:
 
 ```java
 import java.util.List;
@@ -242,9 +242,9 @@ var diem = List.of(12, 15, 8, 19);
 diem.stream().filter(x -> x >= 12).mapToInt(Integer::intValue).sum()
 ```
 
-Biểu thức cuối trả `46`, vì các phần tử đạt điều kiện là `12`, `15` và `19`.
+The final expression returns `46`, since the matching elements are `12`, `15`, and `19`.
 
-JShell cũng rất hữu ích khi khám phá API riêng của JDK 24. Chẳng hạn **Stream Gatherers (JEP 485)** đã là tính năng chính thức trong JDK 24:
+JShell is also great for exploring APIs introduced in JDK 24. For instance, **Stream Gatherers (JEP 485)** is a standard feature in JDK 24:
 
 ```java
 import java.util.stream.Gatherers;
@@ -255,17 +255,17 @@ Stream.of("A", "B", "C", "D", "E")
       .toList()
 ```
 
-Kết quả tương đương:
+Result:
 
 ```text
 [[A, B], [C, D], [E]]
 ```
 
-Ví dụ cho thấy JShell phù hợp để kiểm nghiệm nhanh hành vi API trước khi chuyển ý tưởng vào mã nguồn chính thức. Cùng cách làm này có thể giúp khảo sát các API Java 24 khác, nhưng những API đang ở giai đoạn preview/incubator hoặc yêu cầu mô-đun, tham số đặc biệt cần được kiểm tra theo tài liệu riêng.
+This shows how JShell works well for quickly verifying API behavior before moving code into production sources. You can inspect other Java 24 APIs the same way, though APIs still in preview/incubator or requiring extra modules or flags must be checked against their own documentation.
 
-### 5.2. Khai báo phương thức và kiểu dữ liệu
+### 5.2. Declaring Methods and Data Types
 
-Bạn có thể khai báo rồi dùng lại phương thức hoặc `record` ngay trong một phiên JShell:
+You can declare and reuse methods or `record` types right inside a JShell session:
 
 ```java
 record SanPham(String ten, int gia) {}
@@ -278,29 +278,29 @@ var sach = new SanPham("Sách Java", 80_000);
 thanhTien(sach, 2)
 ```
 
-Kết quả cuối là `160000`. `record` là tính năng Java đã được chuẩn hóa từ trước Java 24, nên ví dụ này **không cần** bật preview. Khi định nghĩa lại snippet cùng tên, JShell có thể thay thế khai báo cũ; dùng các lệnh `/list` và `/methods` để biết khai báo nào đang hoạt động.
+The final result is `160000`. `record` was standardized prior to Java 24, so this example **does not require** enabling preview. When redefining a snippet with the same name, JShell can replace the previous declaration; use `/list` and `/methods` to inspect which declarations are active.
 
-### 5.3. Lệnh quản lý phiên JShell
+### 5.3. JShell Session Management Commands
 
-Các lệnh bắt đầu bằng dấu `/` là **lệnh của JShell**, không phải câu lệnh Java:
+Commands starting with `/` are **JShell commands**, not Java statements:
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 | --- | --- |
-| `/help` hoặc `/help ten-lenh` | Hiển thị hướng dẫn sử dụng |
-| `/list` | Liệt kê các snippet đã nhập |
-| `/vars` | Hiển thị các biến còn hoạt động |
-| `/methods` | Hiển thị các phương thức đã khai báo |
-| `/types` | Hiển thị các lớp, interface, record... đã khai báo |
-| `/imports` | Xem các import |
-| `/edit` | Mở trình chỉnh sửa snippet |
-| `/drop ten-hoac-id` | Loại bỏ một snippet khỏi trạng thái hiện tại |
-| `/save thu-nghiem.jsh` | Lưu các snippet còn hoạt động ra tệp |
-| `/open thu-nghiem.jsh` | Đọc và thực thi các snippet từ tệp |
-| `/reload` | Khởi tạo lại phiên và phát lại lịch sử snippet hợp lệ |
-| `/reset` | Xóa trạng thái snippet hiện tại và khởi tạo lại |
-| `/exit` | Thoát JShell |
+| `/help` or `/help command-name` | Display usage help |
+| `/list` | List entered snippets |
+| `/vars` | Display active variables |
+| `/methods` | Display declared methods |
+| `/types` | Display declared classes, interfaces, records, etc. |
+| `/imports` | View active imports |
+| `/edit` | Open the snippet editor |
+| `/drop name-or-id` | Remove a snippet from the current state |
+| `/save thu-nghiem.jsh` | Save active snippets to a file |
+| `/open thu-nghiem.jsh` | Read and execute snippets from a file |
+| `/reload` | Reinitialize the session and replay valid snippet history |
+| `/reset` | Clear current snippet state and reinitialize |
+| `/exit` | Exit JShell |
 
-Ví dụ, sau khi thử nhiều cách tính:
+For example, after trying several calculations:
 
 ```text
 jshell> /vars
@@ -310,11 +310,11 @@ jshell> /reset
 jshell> /open thuc-hanh.jsh
 ```
 
-`/reset` loại bỏ biến, phương thức và kiểu đã nhập trong phiên hiện tại; `/open` có thể nạp lại các snippet đã lưu. Nếu cần **phát lại lịch sử** sau khi đổi cách thử, dùng `/reload`. `/save` lưu snippet, không đóng gói một ứng dụng Java hoàn chỉnh.
+`/reset` discards variables, methods, and types entered in the current session; `/open` reloads saved snippets. When you want to **replay history** after adjusting an approach, use `/reload`. `/save` saves snippets, not a packaged Java application.
 
-### 5.4. Chạy một kịch bản JShell có thể tái sử dụng
+### 5.4. Running a Reusable JShell Script
 
-Tạo tệp `tinh-gia.jsh` bằng trình soạn thảo văn bản:
+Create `tinh-gia.jsh` in a text editor:
 
 ```java
 var donGia = 12_500;
@@ -322,92 +322,92 @@ var soLuong = 4;
 System.out.println("Tổng tiền: " + donGia * soLuong);
 ```
 
-Từ terminal ở cùng thư mục, mở JShell rồi nạp:
+From a terminal in the same directory, open JShell and load it:
 
 ```text
 jshell
 jshell> /open tinh-gia.jsh
 ```
 
-Kết quả in ra:
+Printed output:
 
 ```text
 Tổng tiền: 50000
 ```
 
-Bạn cũng có thể nhập `jshell tinh-gia.jsh` ngay từ terminal để nạp tệp khi bắt đầu phiên. Nếu mục tiêu là một tiện ích có thể chạy độc lập từ terminal, có tham số đầu vào và dễ tích hợp vào quy trình CI, nên viết thành chương trình `.java` có điểm vào `main` rồi chạy theo source-file mode hoặc quy trình build thông thường.
+You can also run `jshell tinh-gia.jsh` directly from the terminal to load the file at startup. If your goal is a standalone CLI utility that accepts arguments and integrates cleanly into CI workflows, write a `.java` program with a `main` entry point and run it via source-file mode or a standard build pipeline.
 
-### 5.5. Cấu hình JShell khi cần
+### 5.5. Configuring JShell When Needed
 
-Một số lựa chọn hữu ích:
+Useful options include:
 
 ```console
 jshell --feedback verbose
-jshell --class-path duong-dan/toi/thu-vien.jar
+jshell --class-path path/to/library.jar
 jshell --enable-preview
 ```
 
-- `--feedback verbose` giúp người mới thấy thông báo chi tiết hơn; `/set feedback concise` có thể đổi mức phản hồi ngay trong phiên.
-- `--class-path` cho phép truy cập lớp đã biên dịch hoặc thư viện JAR ngoài JDK. Đường dẫn phải có thật; nếu có nhiều phần tử classpath, Windows phân tách bằng `;`, còn Linux/macOS dùng `:`.
-- `--enable-preview` chỉ dùng khi snippet thực sự phụ thuộc tính năng preview của **đúng bản JDK** đang chạy. Không cần bật khi chỉ thử API ổn định.
-- `/env --class-path duong-dan/toi/thu-vien.jar` cập nhật môi trường của phiên, đồng thời đặt lại trạng thái thực thi và phát lại các snippet hợp lệ theo quy tắc của JShell.
+- `--feedback verbose` gives beginners more detailed feedback; `/set feedback concise` switches verbosity mid-session.
+- `--class-path` grants access to compiled classes or external JAR libraries beyond the JDK. Paths must exist; multiple classpath entries are separated by `;` on Windows and `:` on Linux/macOS.
+- `--enable-preview` should be used only when a snippet actually depends on a preview feature of the **exact running JDK**. Do not enable it when testing stable APIs.
+- `/env --class-path path/to/library.jar` updates the session environment, resetting execution state and replaying valid snippets per JShell rules.
 
-JShell hỗ trợ hoàn thành tên bằng phím **Tab** và duyệt lịch sử bằng mũi tên lên/xuống, giúp việc tra cứu API nhanh hơn. Xem `/help` để biết các tùy chọn đang được hỗ trợ bởi phiên bản thực tế.
+JShell supports **Tab** completion and up/down arrow history navigation, speeding up API exploration. Run `/help` to see options supported by your installed version.
 
-## 6. Chọn cách thử phù hợp
+## 6. Choosing the Right Exploration Tool
 
-| Nhu cầu | Công cụ nên dùng | Lý do |
+| Need | Tool to use | Reason |
 | --- | --- | --- |
-| Tính nhanh một biểu thức hoặc thử `List`, `Stream`, `String` | JShell | Không cần tệp hay `main`, giữ trạng thái giữa các lần thử |
-| So sánh hành vi của API JDK 24 như `Gatherers.windowFixed` | JShell | Dễ thay đổi đầu vào và quan sát ngay |
-| Viết một tiện ích nhận tham số dòng lệnh | `java TenTep.java ...` | Có `main`, nhận `args`, chạy thuận tiện |
-| Ví dụ nhỏ có thêm vài tệp nguồn hỗ trợ | Source-file mode JDK 24 | Có thể biên dịch các lớp phụ thuộc tìm thấy trong cây nguồn |
-| Thử tính năng cú pháp đang preview ở JDK 24 | Source-file mode/`jshell` với `--enable-preview` | Cho phép đánh giá cú pháp của đúng bản phát hành |
-| Dự án có xử lý annotation, nhiều dependency, test, phân phối JAR | `javac` và Maven/Gradle hoặc hệ thống build tương ứng | Kiểm soát đầy đủ quá trình build và tái lập kết quả |
+| Quickly evaluate an expression or test `List`, `Stream`, `String` | JShell | No file or `main` required; preserves state across experiments |
+| Compare behavior of JDK 24 APIs like `Gatherers.windowFixed` | JShell | Easy to vary inputs and observe results immediately |
+| Write a utility accepting command-line arguments | `java TenTep.java ...` | Has `main`, accepts `args`, convenient to invoke |
+| Small example with a few supporting source files | JDK 24 source-file mode | Can compile dependent classes found in the source tree |
+| Test a JDK 24 preview syntax feature | Source-file mode / `jshell` with `--enable-preview` | Lets you evaluate syntax for that exact release |
+| Project with annotation processing, multiple dependencies, tests, JAR distribution | `javac` and Maven/Gradle or equivalent build system | Full control over builds and reproducibility |
 
-**Quy trình thực hành gợi ý:** bắt đầu bằng JShell để tìm hiểu hành vi của API; khi đoạn mã đã rõ ý tưởng, chuyển thành phương thức được kiểm thử trong tệp nguồn hoặc dự án; nếu là công cụ nhỏ, chạy thử qua `java TenTep.java`; với sản phẩm vận hành, đưa mã vào quy trình build và kiểm thử chuẩn.
+**Recommended practice workflow:** start in JShell to learn how an API behaves; once the code idea is clear, move it into a tested method inside a source file or project; for small tools, run via `java TenTep.java`; for production software, place code in a standard build and test pipeline.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and How to Fix Them
 
-### `java` chạy được nhưng `jshell` không được nhận diện
+### `java` works, but `jshell` is not recognized
 
-Thường là do terminal đang dùng một Java runtime hoặc JDK khác, hay cấu hình `PATH` chưa đầy đủ. Chạy lại `java --version`, `javac --version`, `jshell --version` và kiểm tra đường dẫn chương trình thực tế; đảm bảo cả ba cùng thuộc một JDK phù hợp.
+Usually the terminal is picking up another Java runtime or JDK, or `PATH` is incomplete. Re-run `java --version`, `javac --version`, and `jshell --version` and check the resolved executable paths; ensure all three come from a matching JDK.
 
-### Chạy `java XinChao` khi chỉ mới có `XinChao.java`
+### Running `java XinChao` when only `XinChao.java` exists
 
-`java XinChao` yêu cầu tìm lớp đã biên dịch; còn `java XinChao.java` khởi chạy từ mã nguồn. Dùng đúng lệnh, hoặc biên dịch trước bằng `javac XinChao.java` nếu chọn cách chạy theo tên lớp.
+`java XinChao` looks for a compiled class; `java XinChao.java` launches from source. Use the matching command, or compile first with `javac XinChao.java` if running by class name.
 
-### Báo lỗi không tìm thấy tệp nguồn
+### Source file not found error
 
-Kiểm tra thư mục đang đứng, tên tệp và đuôi `.java`. Lệnh `java XinChao.java` sử dụng đường dẫn tương đối so với thư mục hiện tại. Bạn có thể chuyển vào thư mục chứa tệp hoặc chỉ rõ đường dẫn hợp lệ tới tệp.
+Check your current working directory, filename, and `.java` extension. `java XinChao.java` resolves paths relative to the current directory. Change into the directory containing the file or supply a valid path to it.
 
-### Cú pháp `void main()` không chạy trên JDK 24
+### `void main()` syntax fails on JDK 24
 
-Đây là cú pháp preview trong Java 24; dùng `java --enable-preview --source 24 DonGian.java`, và xác nhận `java --version` là JDK 24. Nếu đang dùng JDK khác, đọc tài liệu phiên bản đó vì cú pháp và trạng thái preview có thể thay đổi.
+This syntax is a preview feature in Java 24; run `java --enable-preview --source 24 DonGian.java` and confirm `java --version` is JDK 24. If using another JDK, check that version's documentation because syntax and preview status may differ.
 
-### JShell báo không tìm thấy lớp hoặc package
+### JShell reports class or package not found
 
-Đảm bảo đã viết import nếu cần, ví dụ `import java.util.List;`; với thư viện ngoài, đưa đúng JAR hoặc thư mục lớp vào `--class-path`. Cũng cần xem lại xem API đó đã tồn tại ở phiên bản JDK đang dùng hay chưa.
+Ensure needed imports are entered, such as `import java.util.List;`; for external libraries, pass the JAR or classes directory via `--class-path`. Also verify the API actually exists in the JDK version you are running.
 
-### JShell cho kết quả khác vì còn giá trị cũ
+### JShell gives unexpected results due to stale values
 
-Dùng `/vars` và `/list` kiểm tra các snippet đang hoạt động. Dùng `/reset` để thử lại từ trạng thái sạch, hoặc `/reload` để phát lại lịch sử hợp lệ.
+Use `/vars` and `/list` to inspect active snippets. Use `/reset` for a clean slate, or `/reload` to replay valid history.
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Exercises
 
-1. Tạo `DoiDonVi.java` với phương thức `public static void main(String[] args)`. Nhận một số nguyên từ `args[0]` bằng `Integer.parseInt`, đổi từ phút sang giây và in kết quả. Thử `java DoiDonVi.java 15`; kết quả mong đợi là `900` giây.
-2. Trong JShell, tạo `var phut = 15;` rồi tính `phut * 60`. Sau đó đổi `phut` thành `30` và chạy lại để quan sát cách trạng thái phiên được giữ.
-3. Trong JShell của JDK 24, dùng `Gatherers.windowFixed(3)` để chia `Stream.of(1, 2, 3, 4, 5, 6, 7)` thành các nhóm. Dự đoán kết quả trước khi thực thi.
-4. Lưu các snippet của bài 2 bằng `/save`, gọi `/reset` rồi nạp lại bằng `/open`. Kiểm tra các biến bằng `/vars`.
-5. Viết `void main() { println("Xin chào"); }` trong một tệp riêng, chạy với cờ preview của JDK 24 rồi chuyển sang dạng lớp tường minh với `public static void main(String[] args)` để so sánh yêu cầu khởi chạy.
+1. Create `DoiDonVi.java` with `public static void main(String[] args)`. Parse an integer from `args[0]` using `Integer.parseInt`, convert minutes to seconds, and print the result. Test `java DoiDonVi.java 15`; expected output is `900` seconds.
+2. In JShell, create `var phut = 15;` and compute `phut * 60`. Then reassign `phut` to `30` and re-evaluate to observe how session state is retained.
+3. In JDK 24 JShell, use `Gatherers.windowFixed(3)` to split `Stream.of(1, 2, 3, 4, 5, 6, 7)` into groups. Predict the output before executing.
+4. Save your snippets from Exercise 2 with `/save`, run `/reset`, and reload with `/open`. Inspect variables with `/vars`.
+5. Write `void main() { println("Xin chào"); }` in a separate file, run it with JDK 24's preview flag, then convert it to an explicit class with `public static void main(String[] args)` to compare launch requirements.
 
-**Đáp án gợi ý:** bài 1 dùng `int giay = Integer.parseInt(args[0]) * 60;`; bài 2 cho `900` rồi `1800`; bài 3 cho `[[1, 2, 3], [4, 5, 6], [7]]`. Ở bài 5, chỉ biến thể rút gọn mới yêu cầu bật preview trên JDK 24.
+**Suggested answers:** Exercise 1 uses `int giay = Integer.parseInt(args[0]) * 60;`; Exercise 2 outputs `900` then `1800`; Exercise 3 outputs `[[1, 2, 3], [4, 5, 6], [7]]`. In Exercise 5, only the compact variant requires enabling preview on JDK 24.
 
-## 9. Tài liệu đối chiếu
+## 9. Reference Documentation
 
-- [Oracle — The `java` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): source-file mode, tham số dòng lệnh, biên dịch tệp phụ thuộc và giới hạn annotation processing.
-- [Oracle — The `jshell` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jshell.html): cú pháp REPL, tùy chọn dòng lệnh, lệnh quản lý snippet và môi trường.
-- [Oracle — Simple Source Files and Instance Main Methods, JDK 24](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): ví dụ về `main` rút gọn và trạng thái preview.
-- [Oracle — Preview Features, JDK 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): cách bật preview khi biên dịch, chạy và sử dụng JShell.
-- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): trạng thái LTS và thời hạn hỗ trợ các nhánh JDK.
-- [OpenJDK — JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) và [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): phân biệt khả năng đã chuẩn hóa trong Java 24/25 với các bản preview cũ.
+- [Oracle — The `java` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): source-file mode, command-line arguments, dependent file compilation, and annotation processing limits.
+- [Oracle — The `jshell` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jshell.html): REPL syntax, CLI options, snippet management, and environment commands.
+- [Oracle — Simple Source Files and Instance Main Methods, JDK 24](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): compact `main` examples and preview status.
+- [Oracle — Preview Features, JDK 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): enabling preview when compiling, running, and using JShell.
+- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): LTS status and support timelines across JDK branches.
+- [OpenJDK — JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) and [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): distinguishing capabilities finalized in Java 24/25 from earlier preview iterations.

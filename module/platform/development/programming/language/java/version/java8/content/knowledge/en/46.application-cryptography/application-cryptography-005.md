@@ -1,54 +1,54 @@
-# SecureRandom.getInstanceStrong và cấu hình nguồn entropy trong Java
+# SecureRandom.getInstanceStrong and Entropy Source Configuration in Java
 
-**Chủ đề:** Java 8 → Mật mã ứng dụng → SecureRandom.getInstanceStrong và cấu hình nguồn entropy.
+**Topic:** Java 8 → Application Cryptography → SecureRandom.getInstanceStrong and Entropy Source Configuration.
 
-**`SecureRandom`** là API Java dùng để tạo dữ liệu ngẫu nhiên có tính chất mật mã. Từ **Java 8**, ứng dụng có thể gọi **`SecureRandom.getInstanceStrong()`** để lấy implementation được lựa chọn theo cấu hình bảo mật của nền tảng. API này phù hợp khi ứng dụng cần tạo những giá trị quan trọng như khóa, nonce hoặc token bí mật và muốn tuân theo danh sách SecureRandom mạnh do JDK/provider công bố.
+**`SecureRandom`** is the Java API for generating cryptographically suitable random data. Starting in **Java 8**, applications can call **`SecureRandom.getInstanceStrong()`** to obtain an implementation chosen according to the platform's security configuration. This API is appropriate when an application needs to generate high-value values such as keys, nonces, or secret tokens and wants to follow the strong `SecureRandom` list published by the JDK/provider.
 
-Điều cần hiểu đúng là:
+What must be understood accurately is:
 
-> `getInstanceStrong()` **chọn một implementation theo security property `securerandom.strongAlgorithms`**. Nó không phải tên của một thuật toán cụ thể, không tự đặt mức 256 bit cho mọi provider, và không có nghĩa mỗi byte trả về là một byte entropy vật lý mới.
+> `getInstanceStrong()` **selects an implementation according to the `securerandom.strongAlgorithms` security property**. It is not the name of a specific algorithm, does not automatically enforce 256-bit strength across all providers, and does not mean every returned byte is a fresh byte of physical entropy.
 
-Một SecureRandom implementation có thể dùng **DRBG** (Deterministic Random Bit Generator): lấy seed từ nguồn entropy của hệ điều hành/provider, sau đó dùng thuật toán mật mã để tạo chuỗi byte giả ngẫu nhiên an toàn. Vì vậy cần phân biệt ba lớp:
+A `SecureRandom` implementation may use a **DRBG** (Deterministic Random Bit Generator): obtaining a seed from the operating system/provider's entropy source, then using a cryptographic algorithm to produce a secure pseudorandom byte stream. Thus, three layers must be distinguished:
 
-1. **Entropy source:** nơi cung cấp seed khó đoán, thường là hệ điều hành hoặc thiết bị/provider.
-2. **RNG/DRBG implementation:** cơ chế tạo và có thể reseed dữ liệu ngẫu nhiên.
-3. **`getInstanceStrong()`:** cơ chế chọn implementation từ danh sách được cấu hình cho nền tảng.
+1. **Entropy source:** provides an unpredictable seed, usually the operating system or a hardware/provider source.
+2. **RNG/DRBG implementation:** mechanism that generates and optionally reseeds random data.
+3. **`getInstanceStrong()`:** mechanism for selecting an implementation from the platform's configured list.
 
-`SecureRandom.getInstanceStrong()` có từ **Java 8** và vẫn là API hiện hành. **DRBG**, `DrbgParameters`, `SecureRandom.getParameters()` và các overload reseed/nextBytes có tham số được bổ sung từ **Java 9**. Bài phân biệt rõ hai mốc phiên bản và tập trung vào cách dùng hiện đại, không khuyến khích các mẹo cấu hình cũ hoặc tự tạo entropy bằng thời gian hệ thống.
+`SecureRandom.getInstanceStrong()` was introduced in **Java 8** and remains a current API. **DRBG**, `DrbgParameters`, `SecureRandom.getParameters()`, and parameterized `reseed`/`nextBytes` overloads were added in **Java 9**. This lesson clearly separates both version milestones and focuses on modern practices, discouraging legacy configuration tricks or manually fabricating entropy from system time.
 
-Các ví dụ nền tảng chạy trên Java 17+; ví dụ `getInstanceStrong()` cơ bản cũng tương thích Java 8. Ví dụ DRBG yêu cầu Java 9+ và cần provider hỗ trợ yêu cầu tham số.
+Foundational examples run on Java 17+; basic `getInstanceStrong()` examples are also Java 8 compatible. DRBG examples require Java 9+ and a provider supporting the requested parameters.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `SecureRandom` khác `Random`, `ThreadLocalRandom` và `SplittableRandom` như thế nào.
-2. Dùng `SecureRandom.getInstanceStrong()` để chọn implementation theo security policy.
-3. Phân biệt **thuật toán**, **provider**, **nguồn entropy** và **DRBG mechanism**.
-4. Đọc `securerandom.strongAlgorithms`, `securerandom.drbg.config` và `securerandom.source`.
-5. Kiểm tra implementation thực tế qua `getAlgorithm()`, `getProvider()` và `getParameters()`.
-6. Hiểu vì sao `getInstanceStrong()` có thể chọn thuật toán khác nhau trên Windows, Linux, macOS hoặc JDK vendor khác.
-7. Nhận biết khi nào `nextBytes()`, `generateSeed()` hoặc `reseed()` có thể chờ nguồn entropy.
-8. Không tự seed SecureRandom bằng timestamp, `System.nanoTime()`, process ID hoặc giá trị dễ đoán.
-9. Phân biệt `nextBytes()` với `generateSeed()` và `setSeed()`.
-10. Dùng DRBG có security strength, reseed capability và prediction resistance theo yêu cầu.
-11. Cấu hình nguồn entropy đúng phạm vi JDK/provider, tránh áp dụng máy móc đường dẫn riêng của một hệ điều hành.
-12. Tạo token an toàn, chọn số ngẫu nhiên trong một miền không bị modulo bias.
-13. Tái sử dụng SecureRandom thread-safe và tránh khởi tạo generator trong mọi request.
-14. Kiểm thử mà không yêu cầu kết quả ngẫu nhiên phải giống nhau hoặc tự kết luận RNG an toàn chỉ từ một bài thống kê.
+1. Explain how `SecureRandom` differs from `Random`, `ThreadLocalRandom`, and `SplittableRandom`.
+2. Use `SecureRandom.getInstanceStrong()` to pick an implementation according to security policy.
+3. Distinguish **algorithm**, **provider**, **entropy source**, and **DRBG mechanism**.
+4. Read `securerandom.strongAlgorithms`, `securerandom.drbg.config`, and `securerandom.source`.
+5. Inspect the actual implementation via `getAlgorithm()`, `getProvider()`, and `getParameters()`.
+6. Understand why `getInstanceStrong()` may select different algorithms on Windows, Linux, macOS, or different JDK vendors.
+7. Recognize when `nextBytes()`, `generateSeed()`, or `reseed()` may block waiting for entropy.
+8. Avoid manually seeding `SecureRandom` with timestamps, `System.nanoTime()`, process IDs, or predictable values.
+9. Distinguish `nextBytes()` from `generateSeed()` and `setSeed()`.
+10. Use a DRBG with required security strength, reseed capability, and prediction resistance.
+11. Configure entropy sources within proper JDK/provider scope, avoiding mechanically copying OS-specific paths.
+12. Generate secure tokens and select random integers in a range without modulo bias.
+13. Reuse thread-safe `SecureRandom` instances and avoid instantiating generators on every request.
+14. Write tests without demanding deterministic outputs from random calls or claiming an RNG is secure based solely on one statistical test.
 
-## 2. SecureRandom là gì?
+## 2. What Is `SecureRandom`?
 
-`java.security.SecureRandom` là lớp sinh số ngẫu nhiên dùng cho mục đích mật mã. Nó cung cấp các API quen thuộc:
+`java.security.SecureRandom` is the class for generating random numbers for cryptographic purposes. It provides familiar APIs:
 
-- `nextBytes(byte[])`: điền các byte ngẫu nhiên vào mảng.
-- `nextInt()`, `nextLong()`, `nextBoolean()` và các method kế thừa từ `Random`.
-- `nextInt(bound)`: tạo số nguyên trong miền giới hạn.
-- `generateSeed(int)`: lấy byte seed, thường dùng để seed một RNG khác.
-- `reseed()` (Java 9+): yêu cầu lấy entropy để reseed nếu implementation hỗ trợ.
-- `getAlgorithm()` và `getProvider()`: xem implementation thực tế.
+- `nextBytes(byte[])`: fills an array with random bytes.
+- `nextInt()`, `nextLong()`, `nextBoolean()`, and methods inherited from `Random`.
+- `nextInt(bound)`: produces an integer within a bounded range.
+- `generateSeed(int)`: extracts seed bytes, typically used to seed another RNG.
+- `reseed()` (Java 9+): requests fresh entropy to reseed if supported by the implementation.
+- `getAlgorithm()` and `getProvider()`: inspects the actual implementation.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.security.SecureRandom;
@@ -67,58 +67,58 @@ public class SecureRandomBasicsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 SecureRandomBasicsDemo.java
 java SecureRandomBasicsDemo
 ~~~
 
-`byteCount=16` là cố định. `algorithm` và `provider` phụ thuộc JDK, hệ điều hành, security providers và cấu hình của môi trường. Không nên ghi cứng một tên provider vào expected của test chạy trên nhiều nền tảng.
+`byteCount=16` is fixed. `algorithm` and `provider` depend on the JDK, operating system, security providers, and environment configuration. Do not hard-code a provider name as an expected assertion in cross-platform tests.
 
-**Không in nội dung token/secret trong production log.** Chỉ in độ dài hoặc metadata không nhạy cảm khi cần chẩn đoán.
+**Never print token/secret contents in production logs.** Log only lengths or non-sensitive metadata when diagnostics are needed.
 
-### 2.1. SecureRandom khác Random như thế nào?
+### 2.1. How Does `SecureRandom` Differ from `Random`?
 
-| API | Mục đích chính | Dùng cho secret mật mã? |
+| API | Primary Purpose | Use for Cryptographic Secrets? |
 |---|---|---|
-| `java.util.Random` | Số giả ngẫu nhiên cho logic thông thường | Không |
-| `ThreadLocalRandom` | Random hiệu năng cao cho tác vụ nhiều thread | Không |
-| `SplittableRandom` | Random cho mô phỏng/tính toán, hỗ trợ split | Không |
-| `java.security.SecureRandom` | Random dùng cho khóa, nonce, token và dữ liệu bảo mật | Có |
+| `java.util.Random` | Pseudorandom numbers for general logic | No |
+| `ThreadLocalRandom` | High-performance random for multi-threaded tasks | No |
+| `SplittableRandom` | Random for simulation/computation, supports splitting | No |
+| `java.security.SecureRandom` | Random for keys, nonces, tokens, and security-sensitive data | Yes |
 
-Các generator thông thường ưu tiên tính tiện lợi hoặc throughput. Không dùng chúng cho session ID, reset token, API key, nonce mật mã hoặc giá trị bí mật.
+General generators prioritize convenience or throughput. Never use them for session IDs, reset tokens, API keys, cryptographic nonces, or secret values.
 
-**Lưu ý:** `SecureRandom` kế thừa `Random`, nên có thể gọi `nextInt()` hoặc `nextLong()`. Việc có cùng superclass **không làm SecureRandom mất tính chất bảo mật**; implementation của SecureRandom cung cấp nguồn dữ liệu phù hợp.
+**Note:** `SecureRandom` extends `Random`, so `nextInt()` or `nextLong()` can be called on it. Sharing the superclass **does not strip `SecureRandom` of its security properties**; `SecureRandom`'s implementation supplies an appropriate source of randomness.
 
-### 2.2. Random mật mã vẫn có thể là pseudorandom
+### 2.2. Cryptographic Randomness Can Still Be Pseudorandom
 
-Tên “pseudo-random” không đồng nghĩa yếu. Một DRBG dùng thuật toán mật mã tạo đầu ra xác định từ seed bí mật, khó đoán đối với người không biết trạng thái/seed. Nguồn entropy tạo seed ban đầu và có thể cung cấp dữ liệu mới khi reseed.
+The word "pseudo-random" does not mean weak. A DRBG uses a cryptographic algorithm to produce deterministic output from a secret seed that is unpredictable to anyone lacking the internal state/seed. The entropy source supplies the initial seed and can provide fresh input during reseeding.
 
-Không cần một phần cứng tạo “true random” riêng cho từng byte token. Một DRBG được seed và vận hành đúng là mô hình chuẩn trong nhiều hệ thống mật mã.
+Dedicated hardware producing "true random" bits for every single token byte is unnecessary. A properly seeded and operated DRBG is the standard model across cryptographic systems.
 
-## 3. `SecureRandom.getInstanceStrong()` làm gì?
+## 3. What Does `SecureRandom.getInstanceStrong()` Do?
 
-Chữ ký:
+Signature:
 
 ~~~java
 public static SecureRandom getInstanceStrong()
         throws NoSuchAlgorithmException
 ~~~
 
-Method này được giới thiệu từ **Java 8**. Nó trả về một `SecureRandom` được lựa chọn dựa trên security property:
+Introduced in **Java 8**, this method returns a `SecureRandom` selected based on the security property:
 
 ~~~text
 securerandom.strongAlgorithms
 ~~~
 
-Property này thuộc lớp `java.security.Security`, không phải một biến hệ thống thông thường. JDK distribution khai báo các implementation được coi là strong cho nền tảng đó. Java SE yêu cầu mỗi implementation cung cấp ít nhất một implementation strong.
+This property belongs to `java.security.Security`, not ordinary system properties. JDK distributions declare the implementations considered strong for that platform. Java SE requires every implementation to provide at least one strong implementation.
 
-**“Strong” ở đây là lựa chọn theo cấu hình nền tảng.** Method không có tham số để yêu cầu 256 bit, không yêu cầu prediction resistance cụ thể, và không ép mọi hệ điều hành dùng cùng một thuật toán.
+**"Strong" here means selected per platform configuration.** The method accepts no parameter requesting 256 bits, does not enforce specific prediction resistance, and does not force every OS to use the same algorithm.
 
-### 3.1. Ví dụ Java 8: lấy strong implementation và sinh byte
+### 3.1. Java 8 Example: Obtaining a Strong Implementation and Generating Bytes
 
-Lưu thành **`StrongRandomDemo.java`**:
+Save as **`StrongRandomDemo.java`**:
 
 ~~~java
 import java.security.NoSuchAlgorithmException;
@@ -145,14 +145,14 @@ public class StrongRandomDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 StrongRandomDemo.java
 java StrongRandomDemo
 ~~~
 
-**Stdout đã xác minh trên môi trường JDK 24.0.2 / Windows:**
+**Verified stdout on JDK 24.0.2 / Windows:**
 
 ~~~text
 algorithm=Windows-PRNG
@@ -160,54 +160,54 @@ provider=SunMSCAPI
 bytes=32
 ~~~
 
-Tên thuật toán và provider trên máy khác có thể khác. Ví dụ này chứng minh cách gọi và cách kiểm tra implementation, **không khẳng định Windows-PRNG là lựa chọn mặc định cho Linux/macOS hoặc mọi JDK**.
+The algorithm and provider names may differ on other machines. This example demonstrates how to invoke and inspect the implementation; **it does not claim `Windows-PRNG` is the default on Linux/macOS or every JDK**.
 
-### 3.2. Khi nào chọn getInstanceStrong?
+### 3.2. When to Choose `getInstanceStrong`?
 
-Phù hợp khi:
+Suitable when:
 
-- Ứng dụng có policy rõ ràng yêu cầu implementation trong danh sách `securerandom.strongAlgorithms`.
-- Tạo giá trị có mức độ quan trọng cao như material cho khóa dài hạn, token nhạy cảm hoặc nonce cần chất lượng mật mã.
-- Muốn tuân theo lựa chọn strong do JDK/provider của môi trường triển khai cung cấp.
+- The application has an explicit policy requiring an implementation from `securerandom.strongAlgorithms`.
+- Generating high-value items such as long-lived key material, sensitive tokens, or nonces requiring cryptographic quality.
+- You want to follow the strong choice provisioned by the deployment environment's JDK/provider.
 
-Với nhiều ứng dụng, `new SecureRandom()` cũng là một CSPRNG hợp lệ và đã được API định nghĩa để tạo dữ liệu ngẫu nhiên mạnh. Không nên suy luận rằng mọi lần gọi `new SecureRandom()` đều không an toàn.
+For many applications, `new SecureRandom()` is also a valid CSPRNG defined by the API to generate strong random data. Do not infer that every call to `new SecureRandom()` is insecure.
 
-**Chọn getInstanceStrong khi policy yêu cầu lựa chọn strong đã cấu hình**, không phải chỉ vì tên method nghe mạnh hơn.
+**Choose `getInstanceStrong` when policy requires the configured strong choice**, not merely because the method name sounds stronger.
 
-### 3.3. Lỗi NoSuchAlgorithmException
+### 3.3. `NoSuchAlgorithmException` Error
 
-`getInstanceStrong()` có thể ném `NoSuchAlgorithmException` nếu không tìm được implementation khả dụng trong danh sách cấu hình. Điều này có thể xảy ra khi:
+`getInstanceStrong()` can throw `NoSuchAlgorithmException` if no available implementation is found in the configured list. This can occur when:
 
-- Security property bị sửa sai.
-- Provider được chỉ định không được cài đặt.
-- Provider không cung cấp algorithm được liệt kê.
-- Môi trường JDK đã bị thay đổi hoặc cấu hình provider không nhất quán.
+- The security property is misconfigured.
+- The specified provider is not installed.
+- The provider does not offer the listed algorithm.
+- The JDK environment was altered or provider configurations are inconsistent.
 
-Không được âm thầm fallback sang `Random`, `ThreadLocalRandom` hoặc một thuật toán yếu hơn. Nếu ứng dụng bắt buộc phải có strong generator, hãy **fail startup hoặc từ chối thao tác bảo mật**, ghi lỗi cấu hình không chứa secret và sửa môi trường triển khai.
+Never silently fall back to `Random`, `ThreadLocalRandom`, or a weaker algorithm. If the application requires a strong generator, **fail startup or reject the security operation**, log a secret-free configuration error, and fix the deployment environment.
 
-## 4. `securerandom.strongAlgorithms`: danh sách chọn implementation
+## 4. `securerandom.strongAlgorithms`: The Implementation Selection List
 
-`getInstanceStrong()` đọc danh sách algorithm/provider trong security property `securerandom.strongAlgorithms`.
+`getInstanceStrong()` reads the list of algorithms/providers from the `securerandom.strongAlgorithms` security property.
 
-Ví dụ một môi trường có thể hiển thị:
+For example, an environment may show:
 
 ~~~text
 securerandom.strongAlgorithms=Windows-PRNG:SunMSCAPI,DRBG:SUN
 ~~~
 
-Đây là ví dụ cấu hình theo môi trường Windows/JDK cụ thể, **không phải giá trị dùng chung cho mọi hệ điều hành**.
+This is an example configuration specific to a Windows/JDK environment, **not a universal value across operating systems**.
 
-Ý nghĩa các phần:
+Meaning of each part:
 
-- `Windows-PRNG`: tên SecureRandom algorithm.
-- `SunMSCAPI`: tên provider.
-- `DRBG`: một algorithm SecureRandom khác.
-- `SUN`: provider tương ứng.
-- Dấu phẩy phân tách các lựa chọn được liệt kê.
+- `Windows-PRNG`: `SecureRandom` algorithm name.
+- `SunMSCAPI`: provider name.
+- `DRBG`: another `SecureRandom` algorithm.
+- `SUN`: corresponding provider.
+- Commas separate the listed options.
 
-`getInstanceStrong()` tìm implementation theo danh sách của nền tảng. Việc algorithm/provider nào thực sự được chọn phải được kiểm tra ở runtime bằng `getAlgorithm()` và `getProvider()`.
+`getInstanceStrong()` resolves an implementation from the platform's list. Which algorithm/provider is actually chosen must be checked at runtime via `getAlgorithm()` and `getProvider()`.
 
-### 4.1. Không nhầm tên algorithm và provider
+### 4.1. Do Not Confuse Algorithm Names with Provider Names
 
 ~~~java
 SecureRandom random = SecureRandom.getInstanceStrong();
@@ -216,33 +216,33 @@ System.out.println(random.getAlgorithm());
 System.out.println(random.getProvider().getName());
 ~~~
 
-`getAlgorithm()` trả tên algorithm. `getProvider().getName()` trả provider cung cấp implementation. Hai tên này không phải cùng một khái niệm.
+`getAlgorithm()` returns the algorithm name. `getProvider().getName()` returns the provider supplying the implementation. These two names are not the same concept.
 
-### 4.2. Không hard-code provider nếu không có yêu cầu
+### 4.2. Do Not Hard-Code Providers Without a Requirement
 
-Provider có thể khác nhau theo:
+Providers can vary by:
 
-- JDK vendor và phiên bản.
-- Hệ điều hành.
-- Provider tích hợp.
-- Provider phần cứng/PKCS#11 đã cấu hình.
-- Security policy của tổ chức.
+- JDK vendor and version.
+- Operating system.
+- Bundled providers.
+- Configured hardware/PKCS#11 providers.
+- Organizational security policy.
 
-Hard-code `SunMSCAPI`, `SUN` hoặc một provider cụ thể làm ứng dụng khó di chuyển và có thể bỏ qua provider phần cứng đã được quản trị viên cài đặt.
+Hard-coding `SunMSCAPI`, `SUN`, or a specific provider reduces portability and may bypass hardware providers installed by administrators.
 
-Chỉ chỉ định provider cụ thể khi có yêu cầu triển khai/compliance đã xác nhận và môi trường bảo đảm provider đó tồn tại.
+Specify an explicit provider only when there is a verified deployment/compliance requirement and the environment guarantees that provider exists.
 
-## 5. Kiểm tra cấu hình entropy bằng Security.getProperty
+## 5. Inspecting Entropy Configuration with `Security.getProperty`
 
-Các property quan trọng:
+Key properties:
 
-| Security property | Vai trò |
+| Security Property | Role |
 |---|---|
-| `securerandom.strongAlgorithms` | Danh sách algorithm/provider mà `getInstanceStrong()` sử dụng |
-| `securerandom.drbg.config` | Cấu hình DRBG của SUN provider; có thể chọn mechanism, algorithm và default instantiation parameters |
-| `securerandom.source` | Nguồn entropy mặc định mà một số implementation, trong đó có DRBG của SUN provider, sử dụng |
+| `securerandom.strongAlgorithms` | List of algorithm/provider pairs used by `getInstanceStrong()` |
+| `securerandom.drbg.config` | Configuration for the `SUN` provider's DRBG; can select mechanism, algorithm, and default instantiation parameters |
+| `securerandom.source` | Default entropy source used by certain implementations, including the `SUN` provider's DRBG |
 
-Đọc security property bằng **`Security.getProperty(...)`**:
+Read security properties using **`Security.getProperty(...)`**:
 
 ~~~java
 import java.security.Security;
@@ -263,14 +263,14 @@ public class SecureRandomPropertyProbe {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 SecureRandomPropertyProbe.java
 java SecureRandomPropertyProbe
 ~~~
 
-**Stdout quan sát được trên JDK 24.0.2 / Windows:**
+**Observed stdout on JDK 24.0.2 / Windows:**
 
 ~~~text
 securerandom.strongAlgorithms=Windows-PRNG:SunMSCAPI,DRBG:SUN
@@ -278,76 +278,76 @@ securerandom.drbg.config=
 securerandom.source=file:/dev/random
 ~~~
 
-Đây là cấu hình được quan sát ở một runtime cụ thể. Giá trị `securerandom.source` có thể phụ thuộc implementation/provider và không nên diễn giải độc lập như bằng chứng rằng mọi provider trên Windows đều mở đúng một file Unix. Hãy đọc tài liệu JDK/provider đang triển khai và kiểm tra implementation thực tế.
+This reflects the configuration observed in one specific runtime. The value of `securerandom.source` can be implementation/provider-dependent and must not be interpreted in isolation as proof that every provider on Windows opens a Unix file. Read the deployed JDK/provider documentation and inspect the active implementation.
 
-**Không dùng `System.getProperty("securerandom.strongAlgorithms")` để đọc Security property.** `System` properties và `Security` properties là hai vùng cấu hình khác nhau.
+**Do not use `System.getProperty("securerandom.strongAlgorithms")` to read Security properties.** `System` properties and `Security` properties are two separate configuration namespaces.
 
-### 5.1. Xem security settings từ command line
+### 5.1. Viewing Security Settings from the Command Line
 
-Trên JDK hỗ trợ tùy chọn này, có thể xem security settings bằng:
+On JDKs supporting this option, security settings can be viewed via:
 
 ~~~bash
 java -XshowSettings:security -version
 ~~~
 
-Output phụ thuộc JDK, provider và cấu hình runtime. Đây là cách kiểm tra môi trường, không phải kết quả có thể dùng làm expected giống nhau trên mọi máy.
+Output depends on the JDK, providers, and runtime configuration. This is an environment inspection tool, not an output to assert as identical across all machines.
 
-## 6. Cấu hình nguồn entropy: ba property không làm cùng một việc
+## 6. Configuring Entropy Sources: Three Properties That Do Different Things
 
-Một hiểu lầm phổ biến là thay đổi `securerandom.source` sẽ tự động thay algorithm mà `getInstanceStrong()` lựa chọn. Hai việc này độc lập.
+A common misconception is that changing `securerandom.source` automatically changes the algorithm chosen by `getInstanceStrong()`. The two are independent.
 
 ### 6.1. `securerandom.strongAlgorithms`
 
-Quyết định **implementation nào được coi là strong để chọn**.
+Determines **which implementations are considered strong for selection**.
 
-Ví dụ, danh sách có thể chứa `DRBG:SUN` hoặc một implementation native/hardware khác. Việc thêm tên một algorithm không tự làm algorithm đó tốt hơn; provider phải thực sự cung cấp implementation và nó phải đáp ứng policy.
+For instance, the list may contain `DRBG:SUN` or another native/hardware implementation. Adding an algorithm name does not make that algorithm stronger; the provider must actually supply the implementation and satisfy policy.
 
 ### 6.2. `securerandom.drbg.config`
 
-Cấu hình DRBG của SUN provider. Trong implementation tham chiếu của JDK, property này có thể xác định:
+Configures the `SUN` provider's DRBG. In the JDK reference implementation, this property can specify:
 
-- DRBG mechanism, ví dụ `Hash_DRBG` hoặc `CTR_DRBG`.
-- DRBG algorithm, ví dụ `SHA-256` hoặc `AES-256`.
+- DRBG mechanism, such as `Hash_DRBG` or `CTR_DRBG`.
+- DRBG algorithm, such as `SHA-256` or `AES-256`.
 - Default security strength.
-- Capability mặc định liên quan đến reseeding và prediction resistance.
+- Default capabilities regarding reseeding and prediction resistance.
 
-Theo tài liệu Oracle Java SE 26, DRBG SUN mặc định sử dụng **Hash_DRBG với SHA-256** khi không có cấu hình khác; default instantiation request là **128 bit**, không yêu cầu prediction resistance và không có personalization string. Đây là mô tả cho implementation SUN của JDK tham chiếu, không phải cam kết cho mọi provider.
+According to Oracle Java SE 26 documentation, `SUN` DRBG defaults to **Hash_DRBG with SHA-256** when unconfigured; default instantiation requests **128 bits**, does not require prediction resistance, and has no personalization string. This describes the reference JDK `SUN` implementation, not a commitment across all providers.
 
 ### 6.3. `securerandom.source`
 
-Xác định nguồn entropy mặc định được một số implementation sử dụng. Trong DRBG SUN, tài liệu JDK nêu rõ nguồn entropy hệ thống được xác định bởi property này. `generateSeed(int)` của implementation đó cũng đọc trực tiếp từ nguồn entropy hệ thống này.
+Specifies the default entropy source used by certain implementations. In `SUN` DRBG, JDK documentation explicitly states the system entropy source is determined by this property. That implementation's `generateSeed(int)` also reads directly from this system entropy source.
 
-**Đây không phải API portable để ứng dụng tự cung cấp một mảng byte entropy.** Cách diễn giải giá trị và cách truy cập OS source phụ thuộc JDK/provider và hệ điều hành.
+**This is not a portable API for an application to inject an arbitrary byte array of entropy.** Value interpretation and OS source access depend on the JDK/provider and operating system.
 
-### 6.4. Nơi đặt cấu hình trong JDK hiện đại
+### 6.4. Where Configuration Lives in Modern JDKs
 
-Security properties thường được nạp từ file:
+Security properties are typically loaded from:
 
 ~~~text
 <JAVA_HOME>/conf/security/java.security
 ~~~
 
-Đây là vị trí thường dùng trong JDK hiện đại; vị trí thực tế có thể khác theo vendor/package.
+This is the standard location in modern JDKs; exact paths may vary by vendor/package.
 
-Oracle cho phép security properties được đặt tĩnh trong security properties file hoặc thay đổi động qua API `Security.setProperty(...)`. Tuy nhiên, các cấu hình này có phạm vi toàn JVM và có thể ảnh hưởng nhiều thành phần.
+Oracle allows security properties to be configured statically in the security properties file or modified dynamically via `Security.setProperty(...)`. However, these settings are JVM-wide and affect many components.
 
-**Không thay property toàn cục theo từng request.** Nếu tổ chức cần thay đổi, hãy:
+**Do not mutate global properties per request.** If an organization needs to change them:
 
-1. Xác định requirement bảo mật và provider được phép.
-2. Đọc tài liệu JDK/provider tương ứng.
-3. Thay đổi cấu hình ở môi trường triển khai có quản lý.
-4. Khởi động lại process nếu cấu hình/implementation đã được khởi tạo và cần nạp lại.
-5. Kiểm tra property thực tế và algorithm/provider sau khi triển khai.
-6. Chạy test latency, entropy readiness và security acceptance trên đúng OS/JDK.
+1. Identify security requirements and permitted providers.
+2. Read the corresponding JDK/provider documentation.
+3. Update configuration in a managed deployment environment.
+4. Restart processes if configurations/implementations were already initialized and need reloading.
+5. Verify actual properties and algorithm/provider after deployment.
+6. Run latency, entropy readiness, and security acceptance tests on the exact target OS/JDK.
 
-Không sao chép nguyên một dòng `securerandom.source` từ một máy Linux sang Windows hoặc ngược lại.
+Never blindly copy a `securerandom.source` line from a Linux machine to Windows or vice versa.
 
-## 7. Entropy source và DRBG: mô hình hoạt động
+## 7. Entropy Source and DRBG: Operational Model
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
-OS / phần cứng / nhiễu môi trường
+OS / hardware / environmental noise
               |
               v
        Entropy source
@@ -361,31 +361,31 @@ OS / phần cứng / nhiễu môi trường
         nextBytes(...)
               |
               v
-       byte ngẫu nhiên
-       cho ứng dụng
+        random bytes
+      for application
 ~~~
 
-**Entropy source** cung cấp seed khó đoán. **DRBG** dùng seed để sinh một lượng lớn output giả ngẫu nhiên theo thuật toán mật mã. Khi reseed, DRBG tiếp nhận entropy mới theo cơ chế của provider.
+**The entropy source** provides an unpredictable seed. **The DRBG** uses the seed to produce large volumes of pseudorandom output via a cryptographic algorithm. Upon reseeding, the DRBG absorbs fresh entropy according to provider mechanisms.
 
-Không được coi 32 byte output từ một DRBG là 32 byte entropy vật lý độc lập được lấy trực tiếp từ cảm biến. Độ an toàn phụ thuộc nguồn seed, DRBG, cách reseed, provider và cấu hình.
+Do not treat 32 bytes of DRBG output as 32 bytes of independent physical entropy sampled straight from a sensor. Security depends on the seed source, DRBG, reseeding behavior, provider, and configuration.
 
-### 7.1. Nguồn entropy của hệ điều hành
+### 7.1. Operating System Entropy Sources
 
-Các hệ điều hành hiện đại thường cung cấp kernel CSPRNG dựa trên entropy thu thập từ thiết bị và các nguồn nhiễu môi trường. JDK/provider có thể sử dụng native OS API, thiết bị entropy hoặc provider phần cứng.
+Modern operating systems typically provide a kernel CSPRNG fed by entropy gathered from devices and environmental noise sources. JDK/providers may use native OS APIs, entropy devices, or hardware providers.
 
-Ví dụ trên Linux:
+For example, on Linux:
 
-- `/dev/urandom` cung cấp output của kernel CSPRNG.
-- `/dev/random` có semantics blocking riêng.
-- `getrandom()` mặc định dùng urandom source và chờ entropy pool được khởi tạo trước khi trả dữ liệu ở chế độ blocking mặc định.
+- `/dev/urandom` provides output from the kernel CSPRNG.
+- `/dev/random` has its own blocking semantics.
+- `getrandom()` defaults to the urandom source and waits for the entropy pool to initialize before returning data in default blocking mode.
 
-Theo Linux man-pages hiện hành, với hầu hết ứng dụng, nên dùng `/dev/urandom` hoặc `getrandom()` không đặt `GRND_RANDOM`; việc đọc `/dev/random` hoặc dùng `GRND_RANDOM` có thể block lâu và làm tăng độ phức tạp. Chi tiết còn phụ thuộc kernel/version.
+Per current Linux man-pages, for most applications use `/dev/urandom` or `getrandom()` without `GRND_RANDOM`; reading `/dev/random` or using `GRND_RANDOM` can block for long periods and add complexity. Exact details still depend on kernel/version.
 
-**Không áp dụng quy tắc Linux cho Windows/macOS** và không giả định mọi JDK provider đều gọi cùng một OS interface.
+**Do not apply Linux rules to Windows/macOS**, and do not assume every JDK provider invokes the same OS interface.
 
-### 7.2. Không tự tạo entropy bằng timestamp
+### 7.2. Never Fabricate Entropy from Timestamps
 
-Các giá trị sau không phải nguồn entropy đủ tin cậy để seed generator mật mã:
+The following values are not trustworthy entropy sources for seeding a cryptographic generator:
 
 ~~~java
 System.currentTimeMillis();
@@ -395,66 +395,66 @@ Thread.currentThread().getId();
 ProcessHandle.current().pid();
 ~~~
 
-Chúng có thể đoán được, có miền giá trị hạn chế hoặc tương quan với trạng thái hệ thống. Ghép nhiều giá trị dễ đoán lại với nhau không tự tạo ra entropy mạnh.
+They can be guessed, have small ranges, or correlate with system state. Combining multiple predictable values does not create strong entropy.
 
-Hãy để SecureRandom/provider lấy seed từ nguồn entropy được cấu hình và quản trị bởi nền tảng.
+Let `SecureRandom`/the provider obtain seeds from the platform-configured and managed entropy source.
 
-### 7.3. Entropy không đồng nghĩa với throughput
+### 7.3. Entropy Does Not Equal Throughput
 
-Nguồn entropy thật có thể thu thập chậm hơn tốc độ DRBG tạo output. DRBG cho phép sinh nhiều byte từ seed ban đầu và reseed theo cơ chế phù hợp. Không cần yêu cầu kernel cung cấp từng byte mới cho mọi lần gọi `nextBytes`.
+True entropy may be harvested more slowly than a DRBG produces output. A DRBG allows generating many bytes from an initial seed and reseeding per appropriate mechanisms. It is unnecessary to ask the kernel for fresh bytes on every `nextBytes` call.
 
-## 8. Vì sao SecureRandom có thể block?
+## 8. Why Can `SecureRandom` Block?
 
-Tài liệu `SecureRandom` nêu rằng tùy implementation, các method sau có thể block trong khi thu thập entropy:
+`SecureRandom` documentation notes that depending on implementation, the following methods may block while gathering entropy:
 
 - `generateSeed(int)`.
 - `reseed()`.
 - `nextBytes(byte[])`.
 
-Một PRNG SecureRandom mới có thể được seed lười. Lần gọi `nextBytes` đầu tiên có thể kích hoạt việc tự seed từ nguồn entropy do implementation lựa chọn.
+A new `SecureRandom` PRNG can be lazily seeded. The first `nextBytes` call may trigger self-seeding from the implementation's chosen entropy source.
 
-**Không phải mọi lần gọi `getInstanceStrong()` đều block**, và không phải mọi implementation strong đều dùng nguồn blocking. Tình huống cụ thể phụ thuộc provider, OS, cấu hình và trạng thái entropy source.
+**Not every `getInstanceStrong()` call blocks**, and not every strong implementation uses a blocking source. Actual behavior depends on provider, OS, configuration, and entropy source readiness.
 
-### 8.1. Tách thời gian tạo instance và thời gian sinh byte
+### 8.1. Separate Instantiation Time from Byte Generation Time
 
-Khi điều tra chậm:
+When investigating slowness:
 
-1. Đo thời gian `SecureRandom.getInstanceStrong()`.
-2. Đo riêng lần `nextBytes()` đầu tiên.
-3. Đo những lần `nextBytes()` tiếp theo.
-4. Nếu dùng `generateSeed` hoặc `reseed`, đo riêng chúng.
-5. Ghi JDK version, provider, algorithm, OS/kernel và cấu hình entropy.
+1. Time `SecureRandom.getInstanceStrong()`.
+2. Time the first `nextBytes()` call separately.
+3. Time subsequent `nextBytes()` calls.
+4. If using `generateSeed` or `reseed`, time them separately.
+5. Record JDK version, provider, algorithm, OS/kernel, and entropy configuration.
 
-Nếu chỉ đo thời gian khởi tạo object, bạn có thể bỏ sót chi phí lazy seeding ở lần dùng đầu tiên.
+If you only measure object instantiation time, you may miss lazy seeding overhead on first use.
 
-### 8.2. Cách xử lý khi ứng dụng cần latency ổn định
+### 8.2. Handling Applications Requiring Stable Latency
 
-- Khởi tạo và warm-up SecureRandom ở giai đoạn startup có kiểm soát nếu phù hợp với hệ thống.
-- Đo latency thật trong container/VM và trên máy production tương đương.
-- Đảm bảo OS entropy pool đã sẵn sàng khi service bắt đầu phục vụ request.
-- Kiểm tra cấu hình provider và entropy source thay vì tự thay bằng một RNG yếu.
-- Theo dõi thời gian khởi tạo và lỗi provider.
-- Không âm thầm fallback sang `Random` khi SecureRandom bị chậm hoặc lỗi.
+- Initialize and warm up `SecureRandom` during controlled startup if appropriate for the system.
+- Measure real latency inside containers/VMs and production-equivalent hosts.
+- Ensure the OS entropy pool is ready when the service begins serving requests.
+- Inspect provider and entropy source configurations rather than switching to a weak RNG.
+- Monitor initialization latency and provider errors.
+- Never silently fall back to `Random` when `SecureRandom` is slow or fails.
 
-Warm-up có thể chuyển thời gian chờ từ request đầu sang startup; nó không loại bỏ yêu cầu entropy.
+Warm-up shifts waiting time from the first request to startup; it does not eliminate the entropy requirement.
 
-### 8.3. Không mặc định “blocking” đồng nghĩa “an toàn hơn”
+### 8.3. Do Not Assume "Blocking" Means "More Secure"
 
-Một implementation có tên `NativePRNGBlocking` có thể dùng nguồn blocking trên nền tảng tương ứng, nhưng tên này không thay thế việc đánh giá provider, OS và security policy. Chỉ chọn algorithm cụ thể khi có yêu cầu được xác nhận và tài liệu implementation phù hợp.
+An implementation named `NativePRNGBlocking` may use a blocking source on its platform, yet the name does not replace evaluating the provider, OS, and security policy. Select a specific algorithm only when there is a confirmed requirement and matching implementation documentation.
 
-## 9. Không tự seed SecureRandom bằng dữ liệu dễ đoán
+## 9. Never Manually Seed `SecureRandom` with Predictable Data
 
-Đây là một lỗi bảo mật rất quan trọng:
+This is a very serious security flaw:
 
 ~~~java
-// KHÔNG dùng:
+// DO NOT use:
 SecureRandom random = new SecureRandom();
 random.setSeed(System.currentTimeMillis());
 ~~~
 
-`setSeed(...)` **bổ sung seed do caller cung cấp**, không phải một lệnh “bật chế độ bảo mật”. Nếu gọi `setSeed` trước lần `nextBytes`/`reseed` đầu tiên, một PRNG SecureRandom sẽ không tự seed theo cơ chế mặc định. Caller phải đảm bảo dữ liệu seed có đủ entropy.
+`setSeed(...)` **supplements caller-provided seed material**; it is not an "enable security mode" command. If `setSeed` is called before the first `nextBytes`/`reseed`, a `SecureRandom` PRNG will skip its default self-seeding. The caller becomes responsible for ensuring the seed has sufficient entropy.
 
-### 9.1. Các anti-pattern
+### 9.1. Anti-Patterns
 
 ~~~java
 random.setSeed(System.nanoTime());
@@ -464,92 +464,92 @@ random.setSeed(processId);
 random.setSeed(123456789L);
 ~~~
 
-Các nguồn này có thể dự đoán hoặc có miền quá nhỏ. Không dùng chúng để thay thế entropy source của nền tảng.
+These sources are predictable or too narrow in range. Never use them to replace the platform's entropy source.
 
-### 9.2. Có cần gọi setSeed thủ công không?
+### 9.2. Is Calling `setSeed` Manually Needed?
 
-Trong ứng dụng thông thường, **không**. Tạo SecureRandom theo constructor hoặc factory phù hợp, rồi dùng `nextBytes`/`nextInt`.
+In ordinary applications, **no**. Create `SecureRandom` via the appropriate constructor or factory, then call `nextBytes`/`nextInt`.
 
-Nếu hệ thống có thiết kế seed management đặc biệt, hãy dùng entropy source đã được đánh giá và làm theo tài liệu provider. Không trộn seed tự tạo từ dữ liệu dễ đoán vào một generator rồi tuyên bố nó an toàn.
+If a system has a specialized seed management design, use an evaluated entropy source and follow provider documentation. Never mix self-constructed predictable data into a generator and claim it is secure.
 
-### 9.3. `setSeed(byte[])` và `setSeed(long)` khác nhau
+### 9.3. `setSeed(byte[])` vs `setSeed(long)`
 
-- `setSeed(byte[])`: thêm mảng byte seed vào trạng thái.
-- `setSeed(long)`: dùng tám byte từ long; method tồn tại để tương thích với `Random`.
-- Cả hai không tự chứng minh seed đầu vào có entropy.
-- Nếu gọi trước lần sinh đầu tiên, caller có trách nhiệm đảm bảo seed đủ khó đoán.
+- `setSeed(byte[])`: mixes a seed byte array into the state.
+- `setSeed(long)`: uses eight bytes from a `long`; exists for `Random` compatibility.
+- Neither proves the input seed contains entropy.
+- If called before the first generation, the caller is responsible for ensuring the seed is sufficiently unpredictable.
 
-Không dùng `setSeed(long)` với clock, counter hoặc một số ID.
+Never call `setSeed(long)` with a clock, counter, or ID.
 
-### 9.4. SecureRandom(byte[] seed)
+### 9.4. `SecureRandom(byte[] seed)`
 
-Constructor nhận seed cũng yêu cầu caller có seed phù hợp. Đừng dùng seed cố định trong code production:
+The seed-accepting constructor also requires a proper seed from the caller. Never use fixed seeds in production code:
 
 ~~~java
-// Không dùng cho secret production:
+// Do not use for production secrets:
 new SecureRandom(new byte[] {1, 2, 3, 4});
 ~~~
 
-Seed cố định làm mất tính không dự đoán được cần thiết. Để tạo dữ liệu ngẫu nhiên mật mã, dùng constructor/factory tự seed hoặc provider đã cấu hình.
+Fixed seeds destroy required unpredictability. For cryptographic randomness, use self-seeding constructors/factories or configured providers.
 
-## 10. `nextBytes`, `generateSeed` và `reseed` khác nhau
+## 10. `nextBytes`, `generateSeed`, and `reseed` Differ
 
-| Method | Mục đích | Ghi chú |
+| Method | Purpose | Notes |
 |---|---|---|
-| `nextBytes(byte[])` | Sinh byte ngẫu nhiên cho ứng dụng | Dùng cho token/nonce/secret bytes |
-| `generateSeed(int)` | Sinh byte seed để seed RNG khác | Có thể đọc trực tiếp entropy source và block |
-| `setSeed(...)` | Bổ sung seed do caller cung cấp | Caller phải có seed đủ entropy |
-| `reseed()` | Lấy entropy từ entropy source để reseed | Java 9+, provider có thể không hỗ trợ |
-| `getSeed(int)` | Static API lấy seed | Chỉ giữ cho tương thích ngược; ưu tiên instance + `generateSeed` |
+| `nextBytes(byte[])` | Generate random bytes for application use | Used for tokens/nonces/secret bytes |
+| `generateSeed(int)` | Generate seed bytes to seed another RNG | May read entropy source directly and block |
+| `setSeed(...)` | Supplement with caller-provided seed | Caller must supply sufficient entropy |
+| `reseed()` | Pull fresh entropy from entropy source to reseed | Java 9+, provider may not support it |
+| `getSeed(int)` | Static API to obtain seed bytes | Kept only for backward compatibility; prefer instance + `generateSeed` |
 
-### 10.1. Sinh token bằng nextBytes
+### 10.1. Generating Tokens with `nextBytes`
 
 ~~~java
 byte[] tokenBytes = new byte[32];
 random.nextBytes(tokenBytes);
 ~~~
 
-Đây là cách thông thường để tạo 32 byte ngẫu nhiên cho token. `32` byte tương đương 256 bit dữ liệu đầu ra; độ an toàn cuối cùng còn phụ thuộc security strength của generator và cách token được quản lý.
+This is the standard way to generate 32 random bytes for a token. `32` bytes correspond to 256 bits of output data; ultimate security still depends on generator security strength and how the token is managed.
 
-### 10.2. Khi nào dùng generateSeed?
+### 10.2. When to Use `generateSeed`?
 
-Ví dụ bạn đang triển khai một RNG khác và cần seed bytes từ nguồn seed của SecureRandom:
+For example, when implementing another RNG and needing seed bytes from `SecureRandom`'s seed source:
 
 ~~~java
 byte[] seed = random.generateSeed(32);
 ~~~
 
-Không gọi `generateSeed` thay cho `nextBytes` trong mọi trường hợp. Hai method có mục đích khác nhau và có thể đi qua đường lấy entropy khác nhau tùy provider.
+Do not call `generateSeed` in place of `nextBytes` everywhere. The two methods have different purposes and may take different entropy paths depending on the provider.
 
-### 10.3. Reseed không phải thao tác bắt buộc sau mỗi request
+### 10.3. Reseeding Is Not Required After Every Request
 
-DRBG có thể tự reseed theo giới hạn tuổi seed/cơ chế provider. Ứng dụng có thể gọi `reseed()` khi có yêu cầu, nếu implementation hỗ trợ. Không nên gọi reseed vô tội vạ trong mỗi request vì có thể làm tăng latency hoặc tiêu thụ entropy không cần thiết.
+DRBGs can reseed automatically based on seed-age limits/provider mechanisms. Applications can call `reseed()` when required, if supported by the implementation. Do not call `reseed` indiscriminately on every request, as it can increase latency or consume entropy unnecessarily.
 
-`reseed()` được thêm từ Java 9 và có thể ném `UnsupportedOperationException` nếu provider không triển khai.
+`reseed()` was added in Java 9 and can throw `UnsupportedOperationException` if unsupported by the provider.
 
-## 11. DRBG trong Java 9+: yêu cầu strength và capability
+## 11. DRBG in Java 9+: Requesting Strength and Capabilities
 
-Java 9 giới thiệu `DrbgParameters` để mô tả yêu cầu khởi tạo và sinh byte cho DRBG.
+Java 9 introduced `DrbgParameters` to describe instantiation and byte-generation requirements for a DRBG.
 
-Ba khái niệm quan trọng:
+Three key concepts:
 
-- **Security strength:** mức an toàn yêu cầu theo bit.
-- **Capability:** yêu cầu hỗ trợ reseeding và/hoặc prediction resistance.
-- **Personalization string:** dữ liệu phân biệt mục đích/instance; nó không thay thế entropy source.
+- **Security strength:** required strength in bits.
+- **Capability:** requirement for reseeding and/or prediction resistance support.
+- **Personalization string:** data distinguishing purpose/instance; it does not replace an entropy source.
 
-Các capability thường gặp:
+Common capabilities:
 
-| Capability | Ý nghĩa |
+| Capability | Meaning |
 |---|---|
-| `NONE` | Không yêu cầu khả năng reseed/prediction resistance bổ sung |
-| `RESEED_ONLY` | Yêu cầu hỗ trợ reseeding |
-| `PR_AND_RESEED` | Yêu cầu prediction resistance và reseeding |
+| `NONE` | No extra reseed/prediction resistance capabilities required |
+| `RESEED_ONLY` | Requires reseeding support |
+| `PR_AND_RESEED` | Requires prediction resistance and reseeding |
 
-`PR_AND_RESEED` biểu thị capability được yêu cầu/hỗ trợ. Nếu muốn yêu cầu prediction resistance cho một lần sinh byte, truyền `DrbgParameters.NextBytes` với `predictionResistance=true`.
+`PR_AND_RESEED` expresses required/supported capability. To request prediction resistance for a specific generation call, pass `DrbgParameters.NextBytes` with `predictionResistance=true`.
 
-### 11.1. Tạo DRBG với 256-bit strength
+### 11.1. Creating a DRBG with 256-Bit Strength
 
-Lưu thành **`ConfiguredDrbgDemo.java`**:
+Save as **`ConfiguredDrbgDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -603,14 +603,14 @@ public class ConfiguredDrbgDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 9+:
+Compile and run on Java 9+:
 
 ~~~bash
 javac -encoding UTF-8 ConfiguredDrbgDemo.java
 java ConfiguredDrbgDemo
 ~~~
 
-**Stdout đã xác minh trên JDK 24.0.2 / SUN provider:**
+**Verified stdout on JDK 24.0.2 / `SUN` provider:**
 
 ~~~text
 algorithm=DRBG
@@ -621,22 +621,22 @@ predictionResistance=true
 bytes=32
 ~~~
 
-### 11.2. Yêu cầu không có nghĩa mọi provider đều đáp ứng
+### 11.2. A Request Does Not Mean Every Provider Can Satisfy It
 
-`getInstance("DRBG", params)` yêu cầu provider hỗ trợ ít nhất các tham số được chỉ định. Nếu provider không thể đáp ứng, việc tạo instance có thể thất bại với exception bảo mật phù hợp.
+`getInstance("DRBG", params)` requires a provider supporting at least the specified parameters. If no provider can satisfy them, instantiation can fail with an appropriate security exception.
 
-Không bắt exception rồi âm thầm tạo một DRBG yếu hơn. Hãy quyết định rõ:
+Do not catch the exception and silently create a weaker DRBG. Decide explicitly:
 
-- Ứng dụng có bắt buộc 256 bit không?
-- Có cần prediction resistance không?
-- Provider/thiết bị triển khai có hỗ trợ không?
-- Nếu không hỗ trợ, hệ thống phải từ chối thao tác hay dùng một cấu hình đã được phê duyệt khác?
+- Does the application strictly require 256 bits?
+- Is prediction resistance required?
+- Does the deployed provider/device support it?
+- If unsupported, must the system reject the operation or use another approved configuration?
 
-### 11.3. Kiểm tra effective parameters
+### 11.3. Inspecting Effective Parameters
 
-Sau khi tạo, gọi `getParameters()` để đọc **tham số thực tế**. Yêu cầu truyền vào và effective parameters không nhất thiết có cùng object/biểu diễn, nhưng implementation phải đáp ứng tối thiểu yêu cầu được chấp nhận.
+After instantiation, call `getParameters()` to read the **effective parameters**. Passed requests and effective parameters need not have identical objects/representations, but the implementation must meet at least the accepted request.
 
-Với implementation không phải DRBG hoặc provider không sử dụng parameters, `getParameters()` có thể là `null`. Không cast mù:
+For non-DRBG implementations or providers that do not use parameters, `getParameters()` may be `null`. Never cast blindly:
 
 ~~~java
 if (random.getParameters()
@@ -650,48 +650,48 @@ if (random.getParameters()
 }
 ~~~
 
-### 11.4. Personalization string không phải password hay seed bí mật
+### 11.4. Personalization Strings Are Not Passwords or Secret Seeds
 
-Personalization string giúp phân biệt mục đích/instance trong quá trình instantiate DRBG. Ví dụ `"application-token-v1"` chỉ là nhãn ngữ cảnh.
+A personalization string distinguishes purpose/instance during DRBG instantiation. For example, `"application-token-v1"` is merely a context label.
 
-Không đưa password, private key, token bí mật hoặc dữ liệu nhạy cảm vào personalization string. Nó không phải nguồn entropy và không biến seed yếu thành seed mạnh.
+Never put passwords, private keys, secret tokens, or sensitive data into the personalization string. It is not an entropy source and does not turn a weak seed into a strong one.
 
-## 12. `getInstanceStrong()` và DRBG explicit: chọn cái nào?
+## 12. `getInstanceStrong()` vs Explicit DRBG: Which to Choose?
 
-| Nhu cầu | API phù hợp |
+| Need | Appropriate API |
 |---|---|
-| Dùng strong implementation theo policy nền tảng | `SecureRandom.getInstanceStrong()` |
-| Dùng default CSPRNG của JDK | `new SecureRandom()` |
-| Yêu cầu rõ DRBG algorithm family và tham số | `SecureRandom.getInstance("DRBG", params)` (Java 9+) |
-| Cần đọc implementation đã chọn | `getAlgorithm()`, `getProvider()` |
-| Cần kiểm tra DRBG effective strength/capability | `getParameters()` (Java 9+) |
-| Cần byte cho token | `nextBytes(byte[])` |
-| Cần seed cho RNG khác | `generateSeed(int)` |
+| Use strong implementation per platform policy | `SecureRandom.getInstanceStrong()` |
+| Use JDK default CSPRNG | `new SecureRandom()` |
+| Explicitly request DRBG family and parameters | `SecureRandom.getInstance("DRBG", params)` (Java 9+) |
+| Inspect selected implementation | `getAlgorithm()`, `getProvider()` |
+| Inspect DRBG effective strength/capability | `getParameters()` (Java 9+) |
+| Obtain bytes for tokens | `nextBytes(byte[])` |
+| Obtain seed for another RNG | `generateSeed(int)` |
 
-**Đừng đánh đồng hai API sau:**
+**Do not equate these two calls:**
 
 ~~~java
 SecureRandom a = SecureRandom.getInstanceStrong();
 SecureRandom b = SecureRandom.getInstance("DRBG");
 ~~~
 
-`a` được chọn theo `securerandom.strongAlgorithms`. `b` yêu cầu algorithm tên `DRBG` theo provider order. Một instance DRBG không tự động là implementation mà property strong đã chọn; ngược lại `getInstanceStrong()` có thể trả một algorithm không phải tên `"DRBG"`.
+`a` is chosen according to `securerandom.strongAlgorithms`. `b` requests the algorithm named `DRBG` by provider order. A DRBG instance is not automatically the implementation selected by the strong property; conversely, `getInstanceStrong()` may return an algorithm not named `"DRBG"`.
 
-Nếu muốn cả DRBG lẫn strength/capability cụ thể, yêu cầu bằng `getInstance("DRBG", DrbgParameters...)` và kiểm tra effective parameters. Nếu policy tổ chức bắt buộc implementation strong theo property, không tự bỏ qua policy bằng cách gọi một algorithm khác.
+If you want both DRBG and specific strength/capability, request `getInstance("DRBG", DrbgParameters...)` and inspect effective parameters. If organizational policy mandates the property-selected strong implementation, do not bypass policy by asking for a different algorithm.
 
-## 13. Tạo token URL-safe bằng SecureRandom
+## 13. Generating URL-Safe Tokens with `SecureRandom`
 
-Token thường cần:
+Tokens typically need:
 
-- Có đủ byte ngẫu nhiên.
-- Không dùng seed dự đoán được.
-- Encode an toàn để truyền qua URL/header.
-- Không ghi token vào log.
-- Có thời hạn, phạm vi và cơ chế thu hồi phù hợp.
+- Sufficient random bytes.
+- No predictable seed.
+- Safe encoding for URL/header transport.
+- No token logging.
+- Appropriate expiration, scope, and revocation mechanisms.
 
-### 13.1. Demo token 32 byte
+### 13.1. 32-Byte Token Demo
 
-Lưu thành **`SecureTokenDemo.java`**:
+Save as **`SecureTokenDemo.java`**:
 
 ~~~java
 import java.security.NoSuchAlgorithmException;
@@ -730,381 +730,381 @@ rawBytes=32
 tokenChars=43
 ~~~
 
-Độ dài cố định vì 32 byte khi Base64 URL-safe và bỏ padding sẽ thành 43 ký tự. Giá trị token thay đổi mỗi lần chạy và **không được in ra stdout**.
+The length is fixed because 32 bytes encoded in unpadded URL-safe Base64 always yields 43 characters. The token value changes on every run and **must not be printed to stdout**.
 
-### 13.2. Độ dài token cần dựa vào threat model
+### 13.2. Token Length Must Be Based on the Threat Model
 
-32 byte thường là lựa chọn thực tế cho bearer token có 256 bit dữ liệu ngẫu nhiên. Với hệ thống khác, cần đánh giá:
+32 bytes is a practical choice for a bearer token with 256 bits of random data. Depending on the system, evaluate:
 
-- Khả năng đoán trực tuyến.
-- Rate limit.
-- Thời hạn token.
-- Phạm vi quyền.
-- Lưu trữ/hash token ở server.
-- Cơ chế revoke và rotation.
-- Tác động nếu token bị lộ.
+- Online guessing feasibility.
+- Rate limiting.
+- Token lifetime.
+- Permission scope.
+- Server-side token storage/hashing.
+- Revocation and rotation mechanisms.
+- Impact if the token leaks.
 
-Không coi một chuỗi dài là an toàn nếu nó được tạo từ timestamp, counter hoặc dữ liệu dễ đoán.
+Do not treat a long string as secure if generated from timestamps, counters, or predictable data.
 
-### 13.3. Không dùng UUID như một thay thế tự động
+### 13.3. Do Not Use UUIDs as an Automatic Substitute
 
-UUID có nhiều phiên bản và semantics khác nhau. Không tự suy mọi UUID đều có entropy hoặc unpredictability giống token 256 bit từ SecureRandom. Nếu protocol yêu cầu token bí mật, hãy dùng byte từ SecureRandom với encoding phù hợp.
+UUIDs have multiple versions and semantics. Never assume every UUID has entropy or unpredictability comparable to a 256-bit `SecureRandom` token. If a protocol requires a secret token, use `SecureRandom` bytes with proper encoding.
 
-## 14. Số nguyên trong một miền: tránh modulo bias
+## 14. Integers in a Range: Avoiding Modulo Bias
 
-Nếu cần số ngẫu nhiên từ 0 đến `bound-1`, dùng:
+If you need a random number from `0` to `bound - 1`, use:
 
 ~~~java
 int value = random.nextInt(bound);
 ~~~
 
-`nextInt(bound)` cung cấp giá trị trong miền hợp lệ theo API của Random/SecureRandom.
+`nextInt(bound)` provides values in the valid range per the `Random`/`SecureRandom` API.
 
-Không viết:
+Never write:
 
 ~~~java
 int value = Math.abs(random.nextInt()) % bound;
 ~~~
 
-Cách viết này có hai vấn đề:
+This has two problems:
 
-1. `Math.abs(Integer.MIN_VALUE)` vẫn âm do overflow.
-2. Dùng `% bound` trực tiếp có thể tạo **modulo bias** nếu số lượng giá trị đầu vào không chia hết cho bound.
+1. `Math.abs(Integer.MIN_VALUE)` remains negative due to overflow.
+2. Using `% bound` directly introduces **modulo bias** if the input value count is not divisible by `bound`.
 
-Nếu chọn một ký tự trong alphabet:
+When selecting a character from an alphabet:
 
 ~~~java
 char selected = alphabet.charAt(
         random.nextInt(alphabet.length()));
 ~~~
 
-Hãy kiểm tra alphabet không rỗng. Với chuỗi Unicode nhiều code point, dùng code point array nếu muốn chọn một ký tự theo code point thay vì một UTF-16 code unit.
+Ensure the alphabet is non-empty. For Unicode strings with supplementary code points, use a code-point array if selecting by code point rather than UTF-16 code unit.
 
-## 15. SecureRandom có thread-safe không?
+## 15. Is `SecureRandom` Thread-Safe?
 
-Tài liệu API xác nhận `SecureRandom` an toàn khi nhiều thread cùng sử dụng. Provider có thể khai báo service thread-safe; nếu không, lớp SecureRandom đồng bộ những lời gọi SPI liên quan theo hợp đồng.
+API documentation confirms `SecureRandom` is safe for concurrent use by multiple threads. A provider may declare its service thread-safe; otherwise `SecureRandom` synchronizes relevant SPI calls per contract.
 
-Vì vậy một cách triển khai phổ biến là:
+Thus a common pattern is:
 
 ~~~java
 private static final SecureRandom RANDOM =
         new SecureRandom();
 ~~~
 
-Hoặc inject một instance SecureRandom vào service để dễ quản lý và kiểm thử.
+Or inject a `SecureRandom` instance into services for manageability and testability.
 
-Không cần tạo một SecureRandom mới cho từng token nếu không có lý do rõ ràng. Tạo liên tục có thể lặp lại chi phí khởi tạo/lazy seeding và tăng latency.
+There is no need to instantiate a new `SecureRandom` for every token without clear reason. Repeated creation can repeat initialization/lazy-seeding costs and raise latency.
 
-**Thread-safe không đồng nghĩa không có chi phí đồng bộ.** Nếu throughput cao, đo workload thật, kiểm tra provider và cân nhắc thiết kế sở hữu instance theo service. Không tự chuyển sang `Random` chỉ để tránh lock.
+**Thread-safe does not mean zero synchronization overhead.** At high throughput, measure real workloads, inspect the provider, and consider per-service instance ownership designs. Never switch to `Random` just to avoid locks.
 
-## 16. Kiểm thử SecureRandom đúng cách
+## 16. Testing `SecureRandom` Properly
 
-Không có cách unit test đơn giản nào chứng minh một RNG là cryptographically secure chỉ bằng cách nhìn một vài output. Chất lượng phụ thuộc thuật toán, seed, provider, cấu hình và môi trường.
+No simple unit test proves an RNG is cryptographically secure merely by inspecting a few outputs. Quality depends on algorithm, seed, provider, configuration, and environment.
 
-### 16.1. Những gì nên test
+### 16.1. What to Test
 
-- Tạo instance thành công theo policy.
-- `getAlgorithm()` và provider thuộc nhóm được phép nếu tổ chức có allowlist.
-- `nextBytes` điền đúng số byte.
-- Token encoding có độ dài/format đúng.
-- `nextInt(bound)` luôn nằm trong miền hợp lệ.
-- Lỗi cấu hình không bị nuốt.
-- Nếu dùng DRBG, effective strength/capability đáp ứng yêu cầu.
-- Nếu môi trường có startup latency budget, đo riêng thời gian khởi tạo và lần sinh đầu.
+- Instantiation succeeds per policy.
+- `getAlgorithm()` and provider belong to the permitted set if the organization maintains an allowlist.
+- `nextBytes` populates the exact number of bytes.
+- Token encoding has the right length/format.
+- `nextInt(bound)` always stays within the valid range.
+- Configuration failures are not swallowed.
+- If using DRBG, effective strength/capability meet requirements.
+- If startup latency budgets exist, measure instantiation and first generation separately.
 
-### 16.2. Những gì không nên test
+### 16.2. What Not to Test
 
-- Không assert byte output bằng một chuỗi cố định.
-- Không assert hai lần sinh chắc chắn khác nhau như một bằng chứng mật mã.
-- Không chỉ đếm số byte 0/1 rồi kết luận an toàn.
-- Không dùng test thống kê tự viết để thay thế đánh giá thuật toán/provider.
-- Không dùng `setSeed(fixedValue)` để ép SecureRandom sinh kết quả ổn định trong test production-like.
+- Never assert byte output equals a fixed string.
+- Never assert two generations must differ as cryptographic proof.
+- Never count 0/1 bits and declare the RNG secure.
+- Never substitute homegrown statistical tests for algorithm/provider evaluation.
+- Never use `setSeed(fixedValue)` to force `SecureRandom` to produce stable results in production-like tests.
 
-### 16.3. Unit test format bằng dependency injection
+### 16.3. Unit Testing Format via Dependency Injection
 
-Nếu logic của bạn chỉ cần kiểm tra token encoding, có thể tách interface sinh byte và cung cấp implementation giả cho unit test. Khi test generator thực tế, dùng SecureRandom thật trong một integration test riêng.
+If your logic only needs to test token encoding, extract a byte-generation interface and supply a fake implementation for unit tests. When testing the actual generator, use a real `SecureRandom` in a separate integration test.
 
-Cách này giữ test business logic deterministic mà không đưa một seed yếu vào đường code production.
+This keeps business-logic tests deterministic without injecting weak seeds into production code paths.
 
-### 16.4. Kiểm thử không log secret
+### 16.4. Testing Without Logging Secrets
 
-Khi kiểm thử, chỉ ghi:
+When testing, log only:
 
-- Độ dài byte.
-- Tên algorithm/provider không nhạy cảm.
-- Security strength/capability nếu provider công bố.
-- Thời gian thực thi.
-- Kết quả PASS/FAIL.
+- Byte length.
+- Non-sensitive algorithm/provider names.
+- Security strength/capability if exposed by the provider.
+- Execution time.
+- PASS/FAIL result.
 
-Không ghi token, seed, private key hoặc byte output vào log chỉ để debug.
+Never log tokens, seeds, private keys, or raw output bytes just for debugging.
 
-## 17. Chẩn đoán entropy starvation và startup chậm
+## 17. Diagnosing Entropy Starvation and Slow Startup
 
-Khi SecureRandom bị chậm, điều tra theo thứ tự:
+When `SecureRandom` is slow, investigate in order:
 
-1. JDK vendor/version và provider.
-2. Giá trị `securerandom.strongAlgorithms`.
-3. Giá trị `securerandom.drbg.config`.
-4. Giá trị `securerandom.source`.
-5. OS/kernel và trạng thái entropy source.
-6. Máy vật lý, VM hoặc container.
-7. Thời gian `getInstanceStrong`, `nextBytes` lần đầu, `generateSeed` và `reseed`.
-8. Có provider phần cứng/PKCS#11 nào đang được dùng không.
+1. JDK vendor/version and provider.
+2. Value of `securerandom.strongAlgorithms`.
+3. Value of `securerandom.drbg.config`.
+4. Value of `securerandom.source`.
+5. OS/kernel and entropy source status.
+6. Physical host, VM, or container environment.
+7. Timing of `getInstanceStrong`, first `nextBytes`, `generateSeed`, and `reseed`.
+8. Whether a hardware/PKCS#11 provider is in use.
 
-Trên VM/container mới khởi động, chất lượng và trạng thái nguồn ngẫu nhiên của host có thể ảnh hưởng thời gian khởi tạo. Đảm bảo môi trường runtime có kernel CSPRNG hoạt động và cấu hình provider được hỗ trợ.
+On newly booted VMs/containers, host randomness quality and state can impact initialization latency. Ensure the runtime environment has a working kernel CSPRNG and supported provider configuration.
 
-**Không xử lý bằng cách tự seed từ clock, bỏ qua entropy initialization hoặc fallback sang Random.** Cần khắc phục nguồn entropy hoặc chọn implementation đã được phê duyệt theo security policy.
+**Never work around slowness by seeding from the clock, skipping entropy initialization, or falling back to `Random`.** Fix the entropy source or pick an approved implementation per security policy.
 
-### 17.1. Tách chậm do entropy và chậm do provider
+### 17.1. Separating Entropy Latency from Provider Latency
 
-Một provider phần cứng, HSM hoặc PKCS#11 có thể có độ trễ do thiết bị, kết nối hoặc session. Chậm không nhất thiết đồng nghĩa entropy pool cạn.
+A hardware provider, HSM, or PKCS#11 module can exhibit latency from device, network, or session overhead. Slowness does not necessarily mean entropy pool exhaustion.
 
-Ghi provider và algorithm thực tế trước khi kết luận. Nếu provider không sẵn sàng, xử lý lỗi theo chính sách triển khai thay vì tự động chọn một provider không được phê duyệt.
+Record the active provider and algorithm before concluding. If a provider is unavailable, handle the error per deployment policy rather than automatically picking an unapproved provider.
 
-## 18. Cấu hình và portability giữa các hệ điều hành
+## 18. Configuration and Portability Across Operating Systems
 
-Không nên dùng một giá trị property cho mọi hệ thống mà chưa kiểm chứng.
+Do not apply a single property value across every system without verification.
 
-| Môi trường | Điều cần kiểm tra |
+| Environment | What to Verify |
 |---|---|
-| Windows | Provider native/MSCAPI, DRBG, entropy source và security properties |
-| Linux | Kernel CSPRNG, `getrandom`, provider SUN/native, trạng thái boot |
-| macOS | Provider JDK và nguồn entropy hệ thống |
-| Container | Kernel/host, startup, entropy readiness và provider runtime |
-| VM | Hypervisor/guest OS, trạng thái khởi động và nguồn entropy được cung cấp |
-| HSM/PKCS#11 | Provider, thiết bị, policy, key generation và latency |
+| Windows | Native/MSCAPI provider, DRBG, entropy source, and security properties |
+| Linux | Kernel CSPRNG, `getrandom`, SUN/native provider, boot state |
+| macOS | JDK provider and system entropy source |
+| Container | Kernel/host, startup, entropy readiness, and runtime provider |
+| VM | Hypervisor/guest OS, boot state, and supplied entropy source |
+| HSM/PKCS#11 | Provider, device, policy, key generation, and latency |
 
-Các tên như `NativePRNG`, `NativePRNGBlocking`, `NativePRNGNonBlocking`, `Windows-PRNG` hoặc `DRBG` phụ thuộc provider. Không hard-code tên chỉ vì thấy nó trong output của một máy.
+Names like `NativePRNG`, `NativePRNGBlocking`, `NativePRNGNonBlocking`, `Windows-PRNG`, or `DRBG` are provider-dependent. Never hard-code a name simply because you saw it in one machine's output.
 
-### 18.1. Không áp dụng máy móc mẹo `/dev/random` và `/dev/urandom` cũ
+### 18.1. Do Not Mechanically Apply Legacy `/dev/random` and `/dev/urandom` Tricks
 
-Các bài hướng dẫn cũ đôi khi khuyên đổi `securerandom.source` hoặc truyền một JVM flag để tránh block. Những hướng dẫn đó có thể phụ thuộc phiên bản JDK, kernel và provider.
+Older guides sometimes advise changing `securerandom.source` or passing a JVM flag to avoid blocking. Such advice can depend heavily on JDK version, kernel, and provider.
 
-Trên Linux hiện đại, kernel CSPRNG và `getrandom()` có semantics cụ thể; `/dev/urandom` không nên bị mô tả đơn giản là “không an toàn”, và `/dev/random` không phải lựa chọn luôn cần thiết cho mọi ứng dụng.
+On modern Linux, the kernel CSPRNG and `getrandom()` have specific semantics; `/dev/urandom` should not be simplistically labeled "insecure," and `/dev/random` is not always necessary for every application.
 
-Hãy dựa trên tài liệu JDK/provider và Linux man-pages hiện hành, không copy cấu hình từ một bài blog cũ sang production.
+Rely on current JDK/provider documentation and current Linux man-pages rather than copying configurations from old blog posts into production.
 
-### 18.2. `securerandom.source` không phải đường dẫn portable
+### 18.2. `securerandom.source` Is Not a Portable Path
 
-Một giá trị kiểu `file:/dev/random` là đường dẫn đặc thù Unix-like. Windows không có cùng filesystem path. Provider có thể bỏ qua hoặc diễn giải nguồn entropy theo cách riêng.
+A value like `file:/dev/random` is a Unix-like path. Windows lacks that filesystem path. Providers may ignore or interpret entropy sources in their own ways.
 
-Không đổi property này nếu không biết implementation nào đang đọc nó và thay đổi ảnh hưởng đến algorithm nào.
+Do not change this property without knowing which implementation reads it and which algorithms the change affects.
 
-## 19. Các API và mốc phiên bản
+## 19. APIs and Version Milestones
 
-| API | Có từ | Ghi chú |
+| API | Since | Notes |
 |---|---:|---|
-| `SecureRandom()` | Java 1.1 | Default SecureRandom implementation |
-| `SecureRandom.getInstance(...)` | Java 1.2 | Chọn algorithm/provider cụ thể |
-| `SecureRandom.getInstanceStrong()` | **Java 8** | Chọn theo `securerandom.strongAlgorithms` |
-| `SecureRandom.nextBytes(byte[])` | Java 1.1 | Sinh byte ngẫu nhiên |
-| `SecureRandom.generateSeed(int)` | Java 1.2 | Sinh seed bytes |
-| `Security.getProperty(...)` | Java 1.2 | Đọc security properties |
-| `DrbgParameters` | **Java 9** | Tham số instantiate/generate/reseed DRBG |
-| `SecureRandom.getParameters()` | **Java 9** | Đọc effective parameters |
-| `SecureRandom.reseed()` | **Java 9** | Yêu cầu reseed |
-| `nextBytes(byte[], SecureRandomParameters)` | **Java 9** | Sinh byte với tham số bổ sung |
-
-**Nếu project chỉ chạy Java 8:** dùng `getInstanceStrong`, `nextBytes`, `getAlgorithm`, `getProvider`, `Security.getProperty`. Không dùng `DrbgParameters`, `getParameters()` hoặc `reseed()` trong source Java 8.
-
-**Nếu project chạy Java 9+:** có thể yêu cầu DRBG và tham số rõ ràng, nhưng vẫn phải kiểm tra provider hỗ trợ.
-
-## 20. Những lỗi bảo mật thường gặp
+| `SecureRandom()` | Java 1.1 | Default `SecureRandom` implementation |
+| `SecureRandom.getInstance(...)` | Java 1.2 | Select specific algorithm/provider |
+| `SecureRandom.getInstanceStrong()` | **Java 8** | Select per `securerandom.strongAlgorithms` |
+| `SecureRandom.nextBytes(byte[])` | Java 1.1 | Generate random bytes |
+| `SecureRandom.generateSeed(int)` | Java 1.2 | Generate seed bytes |
+| `Security.getProperty(...)` | Java 1.2 | Read security properties |
+| `DrbgParameters` | **Java 9** | DRBG instantiation/generate/reseed parameters |
+| `SecureRandom.getParameters()` | **Java 9** | Read effective parameters |
+| `SecureRandom.reseed()` | **Java 9** | Request reseed |
+| `nextBytes(byte[], SecureRandomParameters)` | **Java 9** | Generate bytes with additional parameters |
+
+**If a project targets Java 8 only:** use `getInstanceStrong`, `nextBytes`, `getAlgorithm`, `getProvider`, `Security.getProperty`. Do not use `DrbgParameters`, `getParameters()`, or `reseed()` in Java 8 source code.
+
+**If a project runs on Java 9+:** you can explicitly request DRBG and parameters, while still verifying provider support.
+
+## 20. Common Security Pitfalls
 
-1. **Dùng `Random` cho token bí mật.** Random thông thường không phải CSPRNG.
-2. **Dùng `ThreadLocalRandom` cho session ID hoặc reset token.** Nó phục vụ concurrency/performance, không phải cryptographic randomness.
-3. **Nghĩ `getInstanceStrong()` là tên algorithm.** Nó là factory method chọn theo security property.
-4. **Nghĩ mọi OS đều chọn cùng provider.** Algorithm/provider phụ thuộc runtime.
-5. **Nghĩ `getInstanceStrong()` tự yêu cầu 256 bit.** Nó không có tham số strength.
-6. **Nghĩ strong luôn đồng nghĩa non-blocking.** Một implementation có thể chờ entropy.
-7. **Chỉ đo thời gian tạo object.** Lazy seeding có thể xảy ra ở lần `nextBytes` đầu.
-8. **Gọi `setSeed(System.nanoTime())`.** Đây là seed dễ đoán.
-9. **Gọi `setSeed(long)` trước `nextBytes` mà không có seed entropy đủ mạnh.** Việc này có thể ngăn self-seeding tự động.
-10. **Dùng `new SecureRandom(constantSeed)`.** Seed cố định không phù hợp cho secret production.
-11. **Dùng `generateSeed` để tạo mọi token.** `nextBytes` là API phù hợp để sinh byte dùng trực tiếp.
-12. **Gọi `reseed()` trên mọi request.** Không có lợi ích chung và có thể tăng latency.
-13. **Sửa `securerandom.source` để chữa chậm mà không xác định provider.** Có thể không tác động implementation đang dùng.
-14. **Dùng `System.getProperty` để đọc security property.** Phải dùng `Security.getProperty`.
-15. **Hard-code provider từ một máy dev.** Có thể làm hỏng portability hoặc bỏ qua provider được quản trị.
-16. **Tự fallback sang Random khi `getInstanceStrong()` lỗi.** Có thể biến lỗi cấu hình bảo mật thành lỗ hổng.
-17. **Tưởng `DRBG` mặc định luôn có prediction resistance.** Cần kiểm tra effective capability và yêu cầu đúng khi sinh.
-18. **Tưởng `getInstanceStrong()` và `getInstance("DRBG")` tương đương.** Chúng chọn implementation theo hai cách khác nhau.
-19. **Tự tạo entropy bằng cách ghép timestamp, PID, UUID và counter.** Nhiều giá trị dễ đoán không tạo seed mạnh.
-20. **In token/seed ra log.** Có thể làm lộ credential.
-21. **Kiểm thử output cố định.** SecureRandom không phải generator deterministic cho expected value.
-22. **Dùng `% bound` để chọn ký tự.** Có thể tạo modulo bias và index sai với số âm.
-23. **Tạo SecureRandom mới trong mọi vòng lặp.** Có thể lặp chi phí khởi tạo và seeding.
-24. **Cho rằng thread-safe đồng nghĩa zero-cost.** Vẫn cần đo hiệu năng và latency.
-25. **Tự coi một test thống kê ngắn là bằng chứng RNG an toàn.** Cần tin cậy thuật toán/provider/entropy configuration.
-26. **Tưởng 32 byte output là 256 bit entropy vật lý.** Output của DRBG không đồng nghĩa từng byte mới lấy trực tiếp từ entropy source.
-27. **Đổi property toàn JVM theo request.** Security properties có phạm vi toàn cục và ảnh hưởng các thành phần khác.
-28. **Chọn thuật toán theo tên nghe mạnh mà không đọc tài liệu provider.** Cần hiểu semantics và môi trường.
-29. **Tự thêm provider không rõ nguồn gốc.** Provider là một phần của trusted computing base.
-30. **Tuyên bố FIPS compliance chỉ vì gọi getInstanceStrong.** Cần module/provider đã được xác nhận và cấu hình phù hợp tiêu chuẩn.
+1. **Using `Random` for secret tokens.** Standard `Random` is not a CSPRNG.
+2. **Using `ThreadLocalRandom` for session IDs or reset tokens.** It serves concurrency/performance, not cryptographic randomness.
+3. **Thinking `getInstanceStrong()` is an algorithm name.** It is a factory method selecting per security property.
+4. **Assuming every OS selects the same provider.** Algorithm/provider depend on runtime.
+5. **Thinking `getInstanceStrong()` automatically requests 256 bits.** It takes no strength parameter.
+6. **Thinking strong always means non-blocking.** An implementation may wait for entropy.
+7. **Timing only object creation.** Lazy seeding can happen on the first `nextBytes`.
+8. **Calling `setSeed(System.nanoTime())`.** That is a predictable seed.
+9. **Calling `setSeed(long)` before the first `nextBytes` without a strong-entropy seed.** Doing so can suppress automatic self-seeding.
+10. **Using `new SecureRandom(constantSeed)`.** Fixed seeds are unsuitable for production secrets.
+11. **Using `generateSeed` to generate every token.** `nextBytes` is the proper API for directly usable bytes.
+12. **Calling `reseed()` on every request.** Offers no general benefit and can increase latency.
+13. **Changing `securerandom.source` to fix slowness without identifying the provider.** May not affect the active implementation.
+14. **Using `System.getProperty` to read security properties.** Must use `Security.getProperty`.
+15. **Hard-coding a provider from a dev machine.** Breaks portability or bypasses managed providers.
+16. **Falling back to `Random` when `getInstanceStrong()` fails.** Turns a security misconfiguration into a vulnerability.
+17. **Assuming `DRBG` enables prediction resistance by default.** Must inspect effective capabilities and request it during generation.
+18. **Equating `getInstanceStrong()` with `getInstance("DRBG")`.** They choose implementations in two different ways.
+19. **Trying to craft entropy by combining timestamp, PID, UUID, and counter.** Multiple predictable values do not make a strong seed.
+20. **Printing tokens/seeds to logs.** Leaks credentials.
+21. **Testing for fixed outputs.** `SecureRandom` is not a deterministic generator for expected values.
+22. **Using `% bound` to pick characters.** Introduces modulo bias and negative-index bugs.
+23. **Creating a new `SecureRandom` inside every loop.** Repeats initialization and seeding costs.
+24. **Assuming thread-safe means zero-cost.** Still measure performance and latency.
+25. **Treating a short statistical test as proof of RNG security.** Must rely on algorithm/provider/entropy configuration.
+26. **Thinking 32 bytes of output equals 256 bits of physical entropy.** DRBG output does not mean every byte came fresh from an entropy source.
+27. **Mutating JVM-wide properties per request.** Security properties are global and impact other components.
+28. **Picking an algorithm because its name sounds strong without reading provider docs.** Must understand semantics and environment.
+29. **Adding providers of unknown origin.** Providers are part of the trusted computing base.
+30. **Claiming FIPS compliance just because `getInstanceStrong` is called.** Requires validated modules/providers and compliant configuration.
 
-## 21. Checklist production
+## 21. Production Checklist
 
-- [ ] Đã xác định loại dữ liệu ngẫu nhiên có dùng cho mục đích mật mã hay không.
-- [ ] Không dùng `Random`, `ThreadLocalRandom`, `SplittableRandom` hoặc `Math.random()` cho secret.
-- [ ] Chọn `getInstanceStrong()` khi policy yêu cầu implementation strong theo platform.
-- [ ] Ghi nhận algorithm và provider thực tế.
-- [ ] Kiểm tra `securerandom.strongAlgorithms`.
-- [ ] Kiểm tra `securerandom.drbg.config` nếu dùng DRBG SUN.
-- [ ] Kiểm tra `securerandom.source` theo provider/OS đang chạy.
-- [ ] Không copy property từ máy khác mà không đánh giá.
-- [ ] Không tự seed bằng timestamp, counter, PID hoặc seed cố định.
-- [ ] Dùng `nextBytes()` cho byte token/secret.
-- [ ] Dùng `nextInt(bound)` thay vì modulo thủ công.
-- [ ] Nếu dùng DRBG parameters, kiểm tra effective strength/capability.
-- [ ] Không giả định prediction resistance được bật nếu chưa yêu cầu và xác minh.
-- [ ] Có kiểm thử provider không hỗ trợ yêu cầu.
-- [ ] Đo riêng khởi tạo và lần sinh đầu tiên nếu startup latency quan trọng.
-- [ ] Không fallback sang RNG yếu khi cấu hình bảo mật thất bại.
-- [ ] Tái sử dụng SecureRandom phù hợp; class thread-safe.
-- [ ] Không log seed, token hoặc private bytes.
-- [ ] Test format/length thay vì test output ngẫu nhiên cố định.
-- [ ] Môi trường CI/VM/container có OS CSPRNG sẵn sàng.
-- [ ] Nếu có compliance requirement, dùng provider/module được phê duyệt riêng.
+- [ ] Determined whether the random data is for cryptographic purposes.
+- [ ] Avoided `Random`, `ThreadLocalRandom`, `SplittableRandom`, and `Math.random()` for secrets.
+- [ ] Chose `getInstanceStrong()` when policy demands the platform's strong implementation.
+- [ ] Recorded actual algorithm and provider.
+- [ ] Checked `securerandom.strongAlgorithms`.
+- [ ] Checked `securerandom.drbg.config` if using `SUN` DRBG.
+- [ ] Checked `securerandom.source` for the running provider/OS.
+- [ ] Did not copy properties from another machine without evaluation.
+- [ ] Did not manually seed with timestamps, counters, PIDs, or constants.
+- [ ] Used `nextBytes()` for token/secret bytes.
+- [ ] Used `nextInt(bound)` instead of manual modulo.
+- [ ] If using DRBG parameters, verified effective strength/capabilities.
+- [ ] Did not assume prediction resistance is enabled unless requested and verified.
+- [ ] Tested behavior when a provider does not support the requested parameters.
+- [ ] Measured instantiation and first generation separately when startup latency matters.
+- [ ] No fallback to weak RNGs when security configuration fails.
+- [ ] Reused `SecureRandom` appropriately; the class is thread-safe.
+- [ ] Never logged seeds, tokens, or private bytes.
+- [ ] Tested format/length rather than fixed random outputs.
+- [ ] Ensured CI/VM/container environments have an available OS CSPRNG.
+- [ ] Used an approved provider/module separately if compliance requirements apply.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1 — Quan sát implementation strong
+### Exercise 1 — Observing the Strong Implementation
 
-Chạy `SecureRandom.getInstanceStrong()`, in `getAlgorithm()` và `getProvider().getName()`. Chạy trên Windows và Linux. Vì sao output khác nhau?
+Run `SecureRandom.getInstanceStrong()`, print `getAlgorithm()` and `getProvider().getName()`. Run on both Windows and Linux. Why does the output differ?
 
-### Bài 2 — Đọc security properties
+### Exercise 2 — Reading Security Properties
 
-Viết chương trình in ba property `securerandom.strongAlgorithms`, `securerandom.drbg.config` và `securerandom.source`. Vì sao cần dùng `Security.getProperty`?
+Write a program printing the three properties `securerandom.strongAlgorithms`, `securerandom.drbg.config`, and `securerandom.source`. Why must `Security.getProperty` be used?
 
-### Bài 3 — Sinh token
+### Exercise 3 — Generating Tokens
 
-Tạo 32 byte bằng `nextBytes`, encode bằng Base64 URL-safe không padding. Vì sao token dài 43 ký tự?
+Generate 32 bytes with `nextBytes`, encode using unpadded URL-safe Base64. Why is the token 43 characters long?
 
-### Bài 4 — So sánh default và strong
+### Exercise 4 — Comparing Default and Strong
 
-Khởi tạo `new SecureRandom()` và `SecureRandom.getInstanceStrong()`. In algorithm/provider. Vì sao không thể kết luận default SecureRandom không an toàn chỉ từ tên method?
+Instantiate `new SecureRandom()` and `SecureRandom.getInstanceStrong()`. Print algorithm/provider. Why can you not conclude the default `SecureRandom` is insecure solely from the method name?
 
-### Bài 5 — Seed dễ đoán
+### Exercise 5 — Predictable Seeds
 
-Giải thích điều gì có thể xảy ra nếu gọi `setSeed(System.currentTimeMillis())` trước lần `nextBytes()` đầu tiên. Vì sao method này không phải “bổ sung thêm bảo mật”?
+Explain what can happen if `setSeed(System.currentTimeMillis())` is called before the first `nextBytes()`. Why does this method not "add extra security"?
 
-### Bài 6 — DRBG 256 bit
+### Exercise 6 — 256-Bit DRBG
 
-Dùng `DrbgParameters.instantiation(256, PR_AND_RESEED, personalization)`. Kiểm tra effective strength và capability. Nếu provider không hỗ trợ, hệ thống nên làm gì?
+Use `DrbgParameters.instantiation(256, PR_AND_RESEED, personalization)`. Check effective strength and capability. If the provider does not support them, what should the system do?
 
-### Bài 7 — Prediction resistance
+### Exercise 7 — Prediction Resistance
 
-Tạo DRBG hỗ trợ PR. Gọi `nextBytes(..., DrbgParameters.nextBytes(-1, true, null))`. Khác gì so với `nextBytes(byte[])` thông thường?
+Create a DRBG supporting PR. Call `nextBytes(..., DrbgParameters.nextBytes(-1, true, null))`. How does this differ from ordinary `nextBytes(byte[])`?
 
-### Bài 8 — Blocking
+### Exercise 8 — Blocking
 
-Đo thời gian khởi tạo instance và lần `nextBytes()` đầu. Tại sao cần tách hai phép đo?
+Measure instantiation time and the first `nextBytes()` time. Why separate the two measurements?
 
-### Bài 9 — Modulo bias
+### Exercise 9 — Modulo Bias
 
-Viết hai cách chọn ký tự từ alphabet: `nextInt(length)` và `nextInt() % length`. Giải thích vì sao cách đầu đúng hơn.
+Write two ways to select a character from an alphabet: `nextInt(length)` and `nextInt() % length`. Explain why the first is more correct.
 
-### Bài 10 — Unit test
+### Exercise 10 — Unit Testing
 
-Thiết kế unit test cho service tạo token mà không assert giá trị token cụ thể. Tách phần format test khỏi kiểm tra generator/provider.
+Design a unit test for a token-generation service without asserting a specific token value. Separate format tests from generator/provider checks.
 
-### Bài 11 — Cấu hình source
+### Exercise 11 — Configuring Source
 
-Đọc tài liệu JDK hiện tại và giải thích vai trò của `securerandom.source`. Vì sao không được áp dụng đường dẫn `/dev/random` cho mọi OS?
+Read current JDK documentation and explain the role of `securerandom.source`. Why should `/dev/random` not be applied across every OS?
 
-### Bài 12 — Compliance
+### Exercise 12 — Compliance
 
-Nếu ứng dụng phải tuân thủ FIPS, hãy liệt kê thông tin cần xác minh về provider/module, chế độ hoạt động, algorithm và cấu hình triển khai. Vì sao `getInstanceStrong()` riêng lẻ chưa đủ chứng minh compliance?
+If an application must comply with FIPS, list what must be verified about the provider/module, operating mode, algorithms, and deployment configuration. Why is calling `getInstanceStrong()` alone insufficient to prove compliance?
 
-## 23. Câu hỏi ôn tập và đáp án
+## 23. Review Questions and Answers
 
-**1. `SecureRandom` dùng để làm gì?** — Tạo dữ liệu ngẫu nhiên có tính chất mật mã.
+**1. What is `SecureRandom` used for?** — Generating cryptographically suitable random data.
 
-**2. `getInstanceStrong()` có từ Java nào?** — Java 8.
+**2. Which Java version introduced `getInstanceStrong()`?** — Java 8.
 
-**3. `getInstanceStrong()` chọn theo property nào?** — `securerandom.strongAlgorithms`.
+**3. Which property does `getInstanceStrong()` select from?** — `securerandom.strongAlgorithms`.
 
-**4. `getInstanceStrong()` có phải tên algorithm không?** — Không, là factory method.
+**4. Is `getInstanceStrong()` an algorithm name?** — No, it is a factory method.
 
-**5. Mỗi Java SE implementation phải hỗ trợ gì?** — Ít nhất một strong SecureRandom implementation.
+**5. What must every Java SE implementation support?** — At least one strong `SecureRandom` implementation.
 
-**6. Vì sao algorithm/provider có thể khác giữa OS?** — Provider và security configuration khác nhau.
+**6. Why can algorithm/provider differ across OSes?** — Providers and security configurations differ.
 
-**7. `Security.getProperty` dùng để làm gì?** — Đọc security properties.
+**7. What is `Security.getProperty` used for?** — Reading security properties.
 
-**8. `securerandom.drbg.config` điều khiển gì?** — Cấu hình DRBG của provider hỗ trợ property này, ví dụ SUN.
+**8. What does `securerandom.drbg.config` control?** — DRBG configuration for providers supporting this property, such as `SUN`.
 
-**9. `securerandom.source` điều khiển gì?** — Nguồn entropy hệ thống mặc định cho một số implementation, như SUN DRBG.
+**9. What does `securerandom.source` control?** — The default system entropy source for certain implementations, such as `SUN` DRBG.
 
-**10. DRBG là gì?** — Deterministic Random Bit Generator, sinh output giả ngẫu nhiên từ seed.
+**10. What is a DRBG?** — Deterministic Random Bit Generator, generating pseudorandom output from a seed.
 
-**11. Mọi byte DRBG có phải entropy vật lý mới không?** — Không.
+**11. Is every DRBG byte fresh physical entropy?** — No.
 
-**12. `nextBytes` dùng để làm gì?** — Sinh byte ngẫu nhiên cho ứng dụng.
+**12. What is `nextBytes` used for?** — Generating random bytes for application use.
 
-**13. `generateSeed` thường dùng cho gì?** — Lấy seed bytes để seed RNG khác.
+**13. What is `generateSeed` typically used for?** — Obtaining seed bytes to seed another RNG.
 
-**14. Có cần gọi `setSeed(System.nanoTime())` không?** — Không.
+**14. Should `setSeed(System.nanoTime())` be called?** — No.
 
-**15. `setSeed` trước lần `nextBytes` đầu có ảnh hưởng gì?** — Có thể ngăn self-seeding tự động; caller phải cung cấp seed đủ entropy.
+**15. What effect does `setSeed` before the first `nextBytes` have?** — It can suppress automatic self-seeding; the caller must supply a seed with sufficient entropy.
 
-**16. DRBG và DrbgParameters có từ Java nào?** — Java 9.
+**16. Which Java version introduced DRBG and `DrbgParameters`?** — Java 9.
 
-**17. `getParameters()` trả gì?** — Effective parameters nếu implementation hỗ trợ; có thể null với implementation không cung cấp parameters.
+**17. What does `getParameters()` return?** — Effective parameters if supported by the implementation; may be `null` for implementations not providing parameters.
 
-**18. `PR_AND_RESEED` có nghĩa gì?** — Yêu cầu hỗ trợ prediction resistance và reseeding.
+**18. What does `PR_AND_RESEED` mean?** — Requests support for prediction resistance and reseeding.
 
-**19. Làm sao yêu cầu prediction resistance cho lần sinh?** — Dùng `nextBytes(bytes, DrbgParameters.nextBytes(-1, true, additionalInput))`.
+**19. How do you request prediction resistance for a generation call?** — Use `nextBytes(bytes, DrbgParameters.nextBytes(-1, true, additionalInput))`.
 
-**20. `SecureRandom` có thread-safe không?** — Có, theo hợp đồng API.
+**20. Is `SecureRandom` thread-safe?** — Yes, per the API contract.
 
-**21. Có nên tạo một instance mới cho mỗi token không?** — Thường không; tái sử dụng instance phù hợp.
+**21. Should you create a new instance for every token?** — Usually no; reuse instances appropriately.
 
-**22. Có thể block ở đâu?** — Tùy implementation, `generateSeed`, `reseed` hoặc `nextBytes` có thể block khi thu thập entropy.
+**22. Where can blocking occur?** — Depending on the implementation, `generateSeed`, `reseed`, or `nextBytes` may block when gathering entropy.
 
-**23. Có nên fallback sang Random nếu getInstanceStrong lỗi?** — Không, nếu nghiệp vụ yêu cầu strong randomness.
+**23. Should you fall back to `Random` if `getInstanceStrong` fails?** — No, if the business logic requires strong randomness.
 
-**24. 32 byte ngẫu nhiên encode Base64 URL-safe không padding dài bao nhiêu?** — 43 ký tự.
+**24. How many characters is 32 random bytes encoded in unpadded URL-safe Base64?** — 43 characters.
 
-**25. Có nên in token vào log không?** — Không.
+**25. Should tokens be printed to logs?** — No.
 
-**26. Có nên dùng `nextInt() % bound` không?** — Không; dùng `nextInt(bound)` để tránh modulo bias.
+**26. Should `nextInt() % bound` be used?** — No; use `nextInt(bound)` to avoid modulo bias.
 
-**27. `getInstanceStrong()` có tự bảo đảm FIPS compliance không?** — Không; cần provider/module và cấu hình được xác nhận.
+**27. Does `getInstanceStrong()` automatically guarantee FIPS compliance?** — No; a validated provider/module and compliant configuration are required.
 
-**28. Có nên đổi `securerandom.source` chỉ để tăng tốc mà không hiểu provider không?** — Không.
+**28. Should `securerandom.source` be changed just to speed things up without understanding the provider?** — No.
 
-**29. Nên kiểm thử SecureRandom bằng output cố định không?** — Không; test contract, length, format, provider policy và lỗi.
+**29. Should `SecureRandom` be tested against fixed outputs?** — No; test contracts, lengths, formats, provider policies, and errors.
 
-**30. Nguồn entropy và DRBG khác nhau thế nào?** — Nguồn entropy cung cấp seed khó đoán; DRBG dùng seed đó để sinh output mật mã.
+**30. How do an entropy source and a DRBG differ?** — The entropy source supplies an unpredictable seed; the DRBG uses that seed to generate cryptographic output.
 
-## 24. Tổng kết
+## 24. Summary
 
-**`SecureRandom.getInstanceStrong()` là cách lấy implementation SecureRandom theo danh sách strong do JDK/provider cấu hình.** Nó hữu ích cho dữ liệu mật mã quan trọng, nhưng không thay thế việc hiểu provider, entropy source, DRBG và yêu cầu triển khai.
+**`SecureRandom.getInstanceStrong()` obtains a `SecureRandom` implementation from the strong list configured by the JDK/provider.** It is useful for critical cryptographic data, but does not replace understanding providers, entropy sources, DRBGs, and deployment requirements.
 
-Những điều cần nhớ:
+Key points to remember:
 
-- `SecureRandom` là API dành cho random mật mã; không thay bằng `Random`, `ThreadLocalRandom` hoặc `SplittableRandom`.
-- `getInstanceStrong()` có từ Java 8 và chọn theo `securerandom.strongAlgorithms`.
-- Algorithm/provider được chọn có thể khác theo OS, JDK vendor và security properties.
-- `securerandom.strongAlgorithms`, `securerandom.drbg.config` và `securerandom.source` có vai trò khác nhau.
-- Entropy source cung cấp seed; DRBG dùng seed để sinh output. Output byte không đồng nghĩa từng byte entropy vật lý mới.
-- `nextBytes()` dùng để sinh byte cho ứng dụng; `generateSeed()` dùng cho seed material.
-- Không tự seed bằng clock, PID, counter hoặc constant.
-- DRBG parameters từ Java 9 cho phép yêu cầu strength/capability; phải kiểm tra effective parameters.
-- Một số implementation có thể block trong lần seed/generate/reseed đầu; đo riêng latency và kiểm tra OS entropy readiness.
-- SecureRandom thread-safe; tái sử dụng instance hợp lý.
-- Không fallback âm thầm sang RNG yếu, không log token và không tự nhận compliance từ tên API.
-- Kiểm thử contract và format, không yêu cầu output random phải giống nhau.
+- `SecureRandom` is the API for cryptographic randomness; never replace it with `Random`, `ThreadLocalRandom`, or `SplittableRandom`.
+- `getInstanceStrong()` arrived in Java 8 and selects per `securerandom.strongAlgorithms`.
+- The chosen algorithm/provider can vary by OS, JDK vendor, and security properties.
+- `securerandom.strongAlgorithms`, `securerandom.drbg.config`, and `securerandom.source` serve different roles.
+- An entropy source supplies seeds; a DRBG uses seeds to generate output. Output bytes do not equal per-byte fresh physical entropy.
+- `nextBytes()` generates bytes for application use; `generateSeed()` produces seed material.
+- Never manually seed using clocks, PIDs, counters, or constants.
+- DRBG parameters from Java 9 allow requesting strength/capabilities; inspect effective parameters.
+- Some implementations may block during initial seed/generate/reseed; measure latency separately and ensure OS entropy readiness.
+- `SecureRandom` is thread-safe; reuse instances sensibly.
+- Never silently fall back to weak RNGs, log tokens, or assume compliance from an API name.
+- Test contracts and formats rather than requiring random outputs to repeat.
 
-### Tài liệu chính thức hiện hành
+### Current Official Documentation
 
-- [Oracle Java SE 26 — SecureRandom: getInstanceStrong, nextBytes, generateSeed, reseed và thread safety](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/SecureRandom.html)
-- [Oracle Java SE 26 — Security: getProperty, setProperty và security properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html)
-- [Oracle Java SE 26 — DrbgParameters: strength, capability, personalization và DRBG behavior](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/DrbgParameters.html)
+- [Oracle Java SE 26 — SecureRandom: `getInstanceStrong`, `nextBytes`, `generateSeed`, `reseed`, and thread safety](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/SecureRandom.html)
+- [Oracle Java SE 26 — Security: `getProperty`, `setProperty`, and security properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html)
+- [Oracle Java SE 26 — DrbgParameters: strength, capability, personalization, and DRBG behavior](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/DrbgParameters.html)
 - [Oracle Java SE 26 — DrbgParameters.Instantiation: effective strength/capability](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/DrbgParameters.Instantiation.html)
-- [Oracle Java SE 26 — Security Developer’s Guide: SecureRandom, provider, strongAlgorithms và DRBG configuration](https://docs.oracle.com/en/java/javase/26/security/security-developer-guide.pdf)
+- [Oracle Java SE 26 — Security Developer’s Guide: SecureRandom, providers, `strongAlgorithms`, and DRBG configuration](https://docs.oracle.com/en/java/javase/26/security/security-developer-guide.pdf)
 - [NIST SP 800-90A Rev. 1 — Recommendation for Random Number Generation Using DRBGs](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final)
 - [NIST SP 800-90B — Recommendation for the Entropy Sources Used for Random Bit Generation](https://csrc.nist.gov/pubs/sp/800/90/b/final)
 - [NIST SP 800-90C — Recommendation for Random Bit Generator Constructions, Final 2025](https://csrc.nist.gov/pubs/sp/800/90/c/final)
-- [Linux man-pages — random(7): kernel CSPRNG, /dev/urandom, /dev/random và getrandom](https://man7.org/linux/man-pages/man7/random.7.html)
+- [Linux man-pages — random(7): kernel CSPRNG, `/dev/urandom`, `/dev/random`, and `getrandom`](https://man7.org/linux/man-pages/man7/random.7.html)

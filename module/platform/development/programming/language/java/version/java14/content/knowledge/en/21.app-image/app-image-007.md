@@ -1,22 +1,22 @@
-# Runtime được tạo qua jlink hoặc được cung cấp sẵn khi đóng gói app image bằng jpackage
+# Runtime Generated via jlink or Pre-Built When Packaging an App Image with jpackage
 
-## 1. Mục tiêu của bài học
+## 1. Lesson goal
 
-Một ứng dụng Java thường được chạy bằng lệnh `java -cp ...` hoặc `java --module-path ... -m ...`, đòi hỏi máy đích đã cài một Java runtime tương thích. Với **`jpackage`**, ta có thể tạo một **application image (app image)** gồm cả ứng dụng, launcher dành cho hệ điều hành và **Java runtime riêng được đóng cùng ứng dụng**. Người dùng chạy launcher của ứng dụng mà không cần tự cài JDK/JRE toàn cục.
+A Java application is typically launched via `java -cp ...` or `java --module-path ... -m ...`, requiring the target machine to have a compatible Java runtime installed. With **`jpackage`**, we can create an **application image (app image)** containing the application, an OS-specific launcher, and a **dedicated Java runtime bundled alongside the application**. Users run the application's launcher without having to install a global JDK/JRE.
 
-Câu hỏi quan trọng: **Java runtime nằm trong app image được lấy từ đâu?** Có hai cách chính, cùng còn được hỗ trợ trên JDK hiện hành:
+Key question: **Where does the Java runtime inside the app image come from?** There are two main approaches, both still supported on current JDKs:
 
-1. **Để `jpackage` tạo runtime:** không truyền `--runtime-image`. Công cụ tự gọi **`jlink`** để tạo runtime image phù hợp với các module/cấu hình được chỉ định.
-2. **Dùng runtime image có sẵn:** tự chạy `jlink` từ trước, hoặc nhận một **runtime image hợp lệ đã được xây dựng**, rồi truyền thư mục đó bằng `--runtime-image`. `jpackage` sao chép runtime đó vào app image, không tự thực hiện lại bước link để bổ sung các module còn thiếu.
+1. **Let `jpackage` create the runtime:** omit `--runtime-image`. The tool automatically invokes **`jlink`** to generate a runtime image matching the specified modules/configuration.
+2. **Use a pre-built runtime image:** run `jlink` beforehand yourself, or obtain a **valid pre-built runtime image**, and pass that directory with `--runtime-image`. `jpackage` copies that runtime into the app image and does not re-link to add missing modules.
 
-Ví dụ rút gọn:
+Abbreviated examples:
 
 ~~~bash
-# Cách A: jpackage tự chạy jlink.
+# Approach A: jpackage runs jlink automatically.
 jpackage --type app-image --name MyApp \
     --input input --main-jar app.jar --main-class AppMain
 
-# Cách B: runtime đã được tạo bằng jlink từ trước.
+# Approach B: runtime created beforehand with jlink.
 jlink --add-modules java.base,java.logging \
     --output custom-runtime
 jpackage --type app-image --name MyApp \
@@ -24,21 +24,21 @@ jpackage --type app-image --name MyApp \
     --runtime-image custom-runtime
 ~~~
 
-Đây là **mảnh lệnh minh họa trên shell hỗ trợ dấu `\` nối dòng**; các thư mục/JAR/class phải có thật, và câu lệnh Windows PowerShell đầy đủ nằm ở mục 6.
+These are **illustrative snippets on a shell supporting `\` line continuation**; the directories/JARs/classes must exist, and complete Windows PowerShell commands are in section 6.
 
-**Chú ý phiên bản:** `jpackage` xuất hiện ở dạng *incubating tool* trong **Java 14**, nhưng đã trở thành công cụ chính thức của JDK từ **Java 16** (JEP 392). Khi phát triển mới, sử dụng cú pháp và tài liệu hiện hành của **Java 17+**, không dùng module incubator `jdk.incubator.jpackage` hoặc quy trình thời Java 14.
+**Version note:** `jpackage` appeared as an *incubating tool* in **Java 14**, yet became an official JDK tool in **Java 16** (JEP 392). For new development, use the current syntax and documentation of **Java 17+**, not the `jdk.incubator.jpackage` incubator module or Java 14-era workflows.
 
-## 2. Phân biệt JDK, runtime image và app image
+## 2. Distinguishing JDK, runtime image, and app image
 
-Ba khái niệm thường bị gọi nhầm là “bộ Java”:
+Three concepts often loosely conflated as "the Java installation":
 
-| Thành phần | Bản chất | Có gì? | Vai trò |
+| Component | Nature | Contents | Role |
 | --- | --- | --- | --- |
-| **JDK dùng để build** | Bộ công cụ phát triển Java | `javac`, `jar`, `jdeps`, `jlink`, `jpackage`, các JDK modules... | Biên dịch, phân tích dependency và tạo bản phân phối |
-| **Runtime image** | Một Java runtime theo tập modules đã link | `java.base` và những modules/dependencies được chọn, thư viện runtime, metadata | Chạy ứng dụng, có thể gọn hơn JDK đầy đủ |
-| **Application image** | Bộ ứng dụng được đóng gói | Launcher riêng + app JAR/resources + runtime image | Bản phân phối ứng dụng chạy trực tiếp trên nền tảng đã build |
+| **Build JDK** | Java development toolkit | `javac`, `jar`, `jdeps`, `jlink`, `jpackage`, JDK modules, etc. | Compile, analyze dependencies, and build distributions |
+| **Runtime image** | A Java runtime linked from selected modules | `java.base` and chosen modules/dependencies, runtime libraries, metadata | Run applications; can be smaller than a full JDK |
+| **Application image** | Packaged application bundle | Dedicated launcher + app JARs/resources + runtime image | Application distribution runnable directly on the built platform |
 
-Quy trình khái quát:
+Overview workflow:
 
 ~~~text
 AppMain.java
@@ -51,27 +51,27 @@ AppMain.java
      |             |
      |       +-----+------------------------+
      |       |                              |
-     |  Không --runtime-image         Có --runtime-image
+     |  No --runtime-image             With --runtime-image
      |       |                              |
-     |  jpackage gọi jlink           runtime image có sẵn
+     |  jpackage calls jlink           Pre-built runtime image
      |       |                              |
      +-------+------------------------------+
              |
         Application image
         +---------------------+
-        | launcher của app    |
+        | app launcher        |
         | app JAR/resources   |
         | Java runtime        |
         +---------------------+
 ~~~
 
-**`jlink` không tự tạo launcher native của ứng dụng theo cùng cách `jpackage`.** `jlink` tạo Java runtime image dựa trên modules; `jpackage` kết hợp runtime đó với ứng dụng và launcher. Đây là hai nhiệm vụ liên quan nhưng khác nhau.
+**`jlink` does not automatically create an application's native launcher the way `jpackage` does.** `jlink` creates a module-based Java runtime image; `jpackage` combines that runtime with the application and launcher. These are two related but distinct tasks.
 
-**`--type app-image` không có nghĩa là installer.** Nó tạo thư mục/bundle có thể chạy. Các dạng installer như `exe/msi` (Windows), `deb/rpm` (Linux) hoặc `dmg/pkg` (macOS) là những `--type` khác, tùy nền tảng và công cụ hệ thống bổ sung.
+**`--type app-image` does not mean an installer.** It creates a runnable directory/bundle. Installer formats like `exe/msi` (Windows), `deb/rpm` (Linux), or `dmg/pkg` (macOS) are different `--type` values, depending on the platform and additional system tools.
 
-## 3. Cách A — Để jpackage tự tạo runtime với jlink
+## 3. Approach A — Letting jpackage generate the runtime with jlink
 
-Khi **không có `--runtime-image`**, `jpackage` tự gọi `jlink`. Ví dụ ứng dụng **non-modular**, chạy bằng classpath:
+When **`--runtime-image` is omitted**, `jpackage` invokes `jlink` automatically. Example for a **non-modular** application running on the classpath:
 
 ~~~bash
 jpackage --type app-image \
@@ -82,22 +82,22 @@ jpackage --type app-image \
     --dest dist
 ~~~
 
-Kết quả là một app image mang tên `AutoDemo` trong `dist`; bên trong chứa runtime được tạo tự động. Các lựa chọn:
+The result is an app image named `AutoDemo` inside `dist`, containing an automatically generated runtime. Options:
 
-- `--type app-image`: chỉ tạo app image, không tạo installer.
-- `--name AutoDemo`: tên ứng dụng/launcher.
-- `--input input`: thư mục chứa JAR và các tài nguyên cần đóng gói.
-- `--main-jar app.jar`: tên JAR **tương đối so với `--input`**, không phải đường dẫn tùy ý ở mọi nơi.
-- `--main-class AppMain`: main class để launcher gọi; cần khi JAR không khai báo main class trong manifest hoặc muốn chỉ định rõ.
-- `--dest dist`: thư mục đích của app image.
+- `--type app-image`: create only an app image, not an installer.
+- `--name AutoDemo`: application/launcher name.
+- `--input input`: directory containing the JAR and resources to package.
+- `--main-jar app.jar`: JAR filename **relative to `--input`**, not an arbitrary path anywhere.
+- `--main-class AppMain`: main class for the launcher to invoke; needed when the JAR manifest does not declare a main class or when specifying explicitly.
+- `--dest dist`: destination directory for the app image.
 
-Với non-modular app có `--main-jar`, JDK hiện đại chọn **tập JDK modules mặc định dành cho classpath/unnamed-module applications**, chứ **không chỉ riêng `java.base`**. Điều này thường làm app chạy dễ dàng nhưng runtime có thể chưa tối giản.
+For non-modular apps using `--main-jar`, modern JDKs select the **default JDK module set for classpath/unnamed-module applications**, **not just `java.base` alone**. This usually lets apps run easily, though the runtime may not be minimal.
 
-Với **modular app** (có `module-info.java` và được đóng thành modular JAR), `jpackage --module-path ... --module name/main-class` có thể dựa vào **main module và transitive module dependencies** để tạo runtime. Những phụ thuộc được khai báo bằng `requires` được xử lý trong đồ thị module.
+For **modular apps** (with `module-info.java` packaged as modular JARs), `jpackage --module-path ... --module name/main-class` can rely on the **main module and transitive module dependencies** to build the runtime. Dependencies declared via `requires` are resolved through the module graph.
 
-### Tùy chỉnh runtime tự tạo
+### Customizing the auto-generated runtime
 
-Các lựa chọn liên quan trực tiếp tới `jlink`:
+Options directly related to `jlink`:
 
 ~~~bash
 jpackage --type app-image \
@@ -108,20 +108,20 @@ jpackage --type app-image \
     --dest dist
 ~~~
 
-Đây là ví dụ **có chỉ định jlink options**, không phải lệnh cần thiết để chạy ví dụ ở mục 6. Với runtime do jpackage tạo:
+This is an example **specifying jlink options**, not a required command for the example in section 6. With a jpackage-generated runtime:
 
-- `--add-modules` bổ sung root modules được chuyển cho `jlink`. Module tương ứng và dependencies phải có trong module path quan sát được.
-- `--module-path` cung cấp nơi tìm ứng dụng/module bổ sung khi đóng gói modular app.
-- `--jlink-options` chuyển các lựa chọn link runtime cho `jlink`.
-- **Mặc định nếu không chỉ định `--jlink-options`**, jpackage dùng `--strip-native-commands --strip-debug --no-man-pages --no-header-files`. Khi **tự cung cấp `--jlink-options`**, không tự giả định tất cả lựa chọn mặc định vẫn được cộng thêm; hãy truyền đầy đủ những lựa chọn muốn giữ.
+- `--add-modules` adds root modules passed to `jlink`. The modules and their dependencies must be present on the visible module path.
+- `--module-path` specifies where to find application/extra modules when packaging a modular app.
+- `--jlink-options` passes runtime-linking options to `jlink`.
+- **By default if `--jlink-options` is not specified**, jpackage uses `--strip-native-commands --strip-debug --no-man-pages --no-header-files`. When **providing `--jlink-options` yourself**, do not assume all default options are automatically appended; pass every option you want to retain.
 
-**Không đặt `--runtime-image` nếu mục tiêu là để `jpackage` tự chọn/link modules.** Tùy chọn này chuyển sang cách B.
+**Do not set `--runtime-image` if your goal is to let `jpackage` select/link modules automatically.** That option switches to Approach B.
 
-## 4. Cách B — Tạo runtime bằng jlink trước rồi cung cấp cho jpackage
+## 4. Approach B — Building the runtime with jlink first and supplying it to jpackage
 
-Cách này cho phép kiểm soát rõ ràng **những module nào có trong Java runtime**, cũng như các lựa chọn tối ưu.
+This approach lets you explicitly control **which modules exist in the Java runtime**, as well as optimization options.
 
-Ví dụ ứng dụng cần `java.base` và `java.logging`:
+Example for an application needing `java.base` and `java.logging`:
 
 ~~~bash
 jlink --add-modules java.base,java.logging \
@@ -131,9 +131,9 @@ jlink --add-modules java.base,java.logging \
     --no-man-pages
 ~~~
 
-`jlink` tìm các JDK modules trên module path (mặc định thường là `$JAVA_HOME/jmods` của JDK chạy công cụ), liên kết các root modules với **toàn bộ transitive dependencies** và tạo thư mục runtime `custom-runtime`.
+`jlink` finds JDK modules on the module path (typically `$JAVA_HOME/jmods` of the JDK running the tool), links the root modules with **all transitive dependencies**, and creates the `custom-runtime` directory.
 
-Sau đó:
+Then:
 
 ~~~bash
 jpackage --type app-image \
@@ -145,49 +145,49 @@ jpackage --type app-image \
     --dest dist
 ~~~
 
-**`--runtime-image` nhận một **đường dẫn thư mục Java runtime image hợp lệ**, không phải đường dẫn `java.exe`, không phải `.jar` và cũng không phải `.jfr`.** Đường dẫn có thể tuyệt đối hoặc tương đối so với thư mục hiện tại.
+**`--runtime-image` accepts a **valid Java runtime image directory path**, not a `java.exe` path, not a `.jar`, and not a `.jfr`.** The path can be absolute or relative to the current directory.
 
-Khi đã chọn cách B:
+When choosing Approach B:
 
-1. Runtime phải được tạo trước khi gọi `jpackage`.
-2. `jpackage` sao chép nội dung runtime image vào app image mới.
-3. Công cụ đóng gói **không tự link thêm modules** vào runtime đã đưa qua `--runtime-image`; trách nhiệm đầy đủ dependency thuộc về người tạo runtime.
-4. Hãy kiểm thử launcher trên hệ thống đích: việc có thư mục runtime hợp lệ **không** đảm bảo ứng dụng có đủ mọi module hoặc dependency động.
+1. The runtime must be created before invoking `jpackage`.
+2. `jpackage` copies the runtime image contents into the new app image.
+3. The packaging tool **does not automatically link extra modules** into the runtime passed via `--runtime-image`; full dependency responsibility belongs to whoever built the runtime.
+4. Test the launcher on the target system: having a valid runtime directory does **not** guarantee the application has every needed module or dynamic dependency.
 
-Lý do nên chọn cách B:
+Reasons to choose Approach B:
 
-- Muốn **runtime tối giản** sau khi phân tích module dependencies và thử nghiệm.
-- Muốn **reproducible build**: cố định JDK version, các module và lựa chọn `jlink`.
-- Cần một **nhóm modules riêng** (chẳng hạn các modules từ thư viện tùy biến, JavaFX, locales, crypto providers).
-- Muốn xây một runtime đáp ứng **chính sách nền tảng/cấu hình** riêng, rồi đóng gói cùng nhiều app.
-- Có yêu cầu runtime version khác JDK được dùng để chạy `jpackage`, trong giới hạn compatibility có thể kiểm chứng.
+- Wanting a **minimal runtime** after analyzing module dependencies and testing.
+- Wanting **reproducible builds**: pinning the JDK version, modules, and `jlink` options.
+- Needing a **custom module set** (such as modules from custom libraries, JavaFX, locales, or crypto providers).
+- Building one runtime meeting specific **platform/configuration policies**, then bundling it with multiple apps.
+- Requiring a runtime version different from the JDK running `jpackage`, within verifiable compatibility limits.
 
-**Dùng lại runtime** không có nghĩa người dùng cuối sử dụng **một thư mục Java duy nhất được chia sẻ**. Khi `jpackage` sao chép runtime vào từng app image, mỗi app vẫn có thể mang một **bản sao riêng**.
+**Reusing a runtime** does not mean end users share **a single common Java directory**. When `jpackage` copies the runtime into each app image, each app can still carry its own **dedicated copy**.
 
-## 5. Bảng lựa chọn hai cách
+## 5. Comparison table for the two approaches
 
-| Tiêu chí | jpackage tự chạy jlink | Runtime có sẵn qua --runtime-image |
+| Criterion | jpackage runs jlink automatically | Pre-built runtime via --runtime-image |
 | --- | --- | --- |
-| Công tạo runtime | jpackage thực hiện tự động | Người build tự chạy jlink hoặc cung cấp image hợp lệ |
-| Dễ thiết lập | Ít bước, phù hợp khởi đầu | Nhiều bước hơn, chủ động kiểm soát |
-| Chọn modules | Main module/default module set + `--add-modules` và jlink settings | Modules được chốt lúc tạo runtime trước đó |
-| Tối ưu kích thước | Có thể tùy chỉnh bằng jlink options, nhưng defaults không phải lúc nào nhỏ nhất | Dễ tối ưu chính xác theo nhu cầu đã đo |
-| Dùng JDK khác để tạo runtime | Phụ thuộc jpackage/JDK của build process | Có thể cung cấp runtime từ một JDK tương thích khác |
-| Kiểm soát service providers | Các quy tắc jpackage/jlink của JDK hiện tại | `jlink --bind-services` hoặc modules đã xác định |
-| Nguy cơ thiếu module | Có thể xảy ra, nhất là phụ thuộc động | Có thể xảy ra khi tự chọn quá ít modules |
-| Phù hợp | Ứng dụng thông thường, build pipeline ngắn | Yêu cầu module chính xác, môi trường đặc thù, quản lý runtime riêng |
+| Runtime creation effort | Performed automatically by jpackage | Builder runs jlink or supplies a valid image |
+| Ease of setup | Fewer steps, good starting point | More steps, deliberate control |
+| Module selection | Main module/default module set + `--add-modules` and jlink settings | Modules locked when the runtime was built beforehand |
+| Size optimization | Customizable with jlink options, though defaults are not always smallest | Easy to optimize precisely for measured needs |
+| Using another JDK to build runtime | Depends on the build process's jpackage/JDK | Can supply a runtime from another compatible JDK |
+| Service provider control | Current JDK's jpackage/jlink rules | `jlink --bind-services` or explicitly chosen modules |
+| Risk of missing modules | Possible, especially for dynamic dependencies | Possible if too few modules are chosen manually |
+| Best suited for | Typical apps, short build pipelines | Exact module requirements, specialized environments, separate runtime management |
 
-**Không có lựa chọn đúng trong mọi dự án.** Nếu jpackage tự tạo runtime và launcher đã chạy đầy đủ trên máy đích, không cần mặc định chuyển sang custom runtime chỉ vì có thể. Nếu phụ thuộc không được phát hiện, cần thêm các modules hoặc cung cấp runtime rõ ràng thay vì xuất bản image chưa được kiểm thử.
+**Neither option is right for every project.** If a jpackage-generated runtime and launcher work completely on the target machine, there is no need to switch to a custom runtime just because you can. If dependencies go undetected, add the modules or supply an explicit runtime rather than shipping an untested image.
 
-## 6. Ví dụ hoàn chỉnh, Java 17+ — xây hai app image và so sánh
+## 6. Complete example, Java 17+ — building two app images and comparing them
 
-Ví dụ sau dùng ứng dụng **non-modular** có một main class, chủ động sử dụng `java.util.logging.Logger` để chứng minh cả hai cách đều có module `java.logging`.
+The following example uses a **non-modular** application with one main class, intentionally using `java.util.logging.Logger` to demonstrate that both approaches include the `java.logging` module.
 
-Tất cả thao tác xây dựng được **kiểm thử trên OpenJDK 24/Windows**. Để xem stdout khi chạy launcher Windows, ví dụ dùng tùy chọn **`--win-console`** dành riêng cho Windows.
+All build steps were **tested on OpenJDK 24/Windows**. To view stdout when running the Windows launcher, the example uses the Windows-only **`--win-console`** option.
 
-### 6.1. File nguồn AppMain.java
+### 6.1. Source file AppMain.java
 
-Lưu nội dung sau thành **`AppMain.java`** (UTF-8):
+Save the following as **`AppMain.java`** (UTF-8):
 
 ~~~java
 import java.util.logging.Logger;
@@ -207,16 +207,16 @@ public class AppMain {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `Logger` nằm trong `java.logging`.
-- `ModuleLayer.boot().findModule("java.logging").isPresent()` kiểm tra module đã được resolve trong boot layer tại runtime. Không chỉ dựa vào tên thư mục hay cấu hình mong muốn.
-- `fine(...)` theo cấu hình logging mặc định có thể không in ra console; hai dòng `System.out.println` là kết quả cần kiểm thử.
-- Không phụ thuộc library ngoài hoặc biến môi trường ứng dụng.
+- `Logger` resides in `java.logging`.
+- `ModuleLayer.boot().findModule("java.logging").isPresent()` verifies that the module is resolved in the boot layer at runtime, rather than relying only on directory names or intended config.
+- `fine(...)` may not print to the console under default logging configuration; the two `System.out.println` lines are the output to verify.
+- No external libraries or application environment variables are required.
 
-### 6.2. Biên dịch và đóng JAR
+### 6.2. Compile and package the JAR
 
-Từ thư mục chứa `AppMain.java`, mở **Windows PowerShell**:
+From the directory containing `AppMain.java`, open **Windows PowerShell**:
 
 ~~~powershell
 mkdir input
@@ -228,31 +228,31 @@ javac -encoding UTF-8 -d classes AppMain.java
 jar --create --file input/app.jar -C classes .
 ~~~
 
-Đây là các lệnh dành cho một thư mục làm việc mới, nơi `input`, `classes` và `dist` chưa tồn tại. Nếu các thư mục đã có, chỉ cần tái sử dụng đúng đường dẫn, tránh build cũ lẫn vào thư mục mới.
+These commands assume a clean working directory where `input`, `classes`, and `dist` do not yet exist. If the directories already exist, reuse the right paths while keeping old build artifacts out of fresh directories.
 
-Lệnh `jar --create` tạo non-modular `app.jar`, chứa `AppMain.class`. Vì JAR này không cần manifest `Main-Class`, ta truyền `--main-class AppMain` khi đóng gói.
+`jar --create` builds a non-modular `app.jar` containing `AppMain.class`. Because this JAR does not need a `Main-Class` manifest entry, we pass `--main-class AppMain` when packaging.
 
-Có thể phân tích dependency module tĩnh:
+You can analyze static module dependencies:
 
 ~~~powershell
 jdeps --print-module-deps input/app.jar
 ~~~
 
-Với ví dụ này, kết quả kỳ vọng là:
+For this example, the expected output is:
 
 ~~~text
 java.base,java.logging
 ~~~
 
-`jdeps` là công cụ **gợi ý dependency từ bytecode**; nó không phát hiện chắc chắn tất cả việc dùng reflection, dynamic class loading, JNI hoặc provider được nạp qua `ServiceLoader`. Không dựa hoàn toàn vào `jdeps` để quyết định image cuối cùng khi ứng dụng có những cơ chế đó.
+`jdeps` is a tool that **suggests dependencies from bytecode**; it does not reliably detect all uses of reflection, dynamic class loading, JNI, or providers loaded via `ServiceLoader`. Do not rely solely on `jdeps` to decide the final image when an application uses those mechanisms.
 
-### 6.3. Cách A: jpackage tự tạo runtime
+### 6.3. Approach A: jpackage creates the runtime automatically
 
 ~~~powershell
 jpackage --type app-image --name AutoDemo --input input --main-jar app.jar --main-class AppMain --dest dist --win-console
 ~~~
 
-Vì **không** có `--runtime-image`, công cụ sẽ dùng `jlink` theo quy tắc của jpackage. Kết quả trên Windows:
+Because `--runtime-image` is **omitted**, the tool invokes `jlink` per jpackage rules. Result on Windows:
 
 ~~~text
 dist/
@@ -265,97 +265,97 @@ dist/
       ...
 ~~~
 
-Đây là **sơ đồ khái quát**, không phải danh sách tất cả file hoặc đường dẫn chi tiết của mọi nền tảng. Trên Windows, launcher thường nằm ở thư mục gốc của app image. Trên Linux và macOS, layout khác theo quy ước nền tảng.
+This is a **general diagram**, not a complete list of every file or subpath on every platform. On Windows, the launcher typically sits at the root of the app image. On Linux and macOS, the layout follows platform conventions.
 
-Chạy trong PowerShell:
+Run in PowerShell:
 
 ~~~powershell
 .\dist\AutoDemo\AutoDemo.exe
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 app-image OK
 java.logging present=true
 ~~~
 
-### 6.4. Cách B: jlink trước rồi đưa image cho jpackage
+### 6.4. Approach B: run jlink first, then pass the image to jpackage
 
-Tạo runtime tối thiểu cho bài mẫu:
+Create a minimal runtime for the sample:
 
 ~~~powershell
 jlink --add-modules java.base,java.logging --output custom-runtime --strip-debug --no-header-files --no-man-pages
 ~~~
 
-Ở đây **không** dùng `--strip-native-commands`, nên runtime tự tạo vẫn có thể chứa tiện ích `bin/java` để kiểm tra danh sách modules, khác với runtime do jpackage tự động tạo theo defaults.
+Here `--strip-native-commands` is **not** used, so the custom runtime can still retain the `bin/java` utility to inspect the module list, unlike the runtime automatically generated by jpackage under its defaults.
 
-Có thể kiểm tra:
+You can verify:
 
 ~~~powershell
 .\custom-runtime\bin\java.exe --list-modules
 ~~~
 
-Kết quả danh sách module bao gồm `java.base` và `java.logging`, với phiên bản module tương ứng JDK đã dùng. **Không** hard-code số phiên bản module trong test, vì nó khác giữa JDK 17, 21, 24, 25, 26...
+The module list includes `java.base` and `java.logging`, with module versions matching the JDK used. **Do not** hard-code module version numbers in tests, because they differ across JDK 17, 21, 24, 25, 26...
 
-Đóng gói bằng runtime đã tạo:
+Package using the created runtime:
 
 ~~~powershell
 jpackage --type app-image --name CustomDemo --input input --main-jar app.jar --main-class AppMain --runtime-image custom-runtime --dest dist --win-console
 ~~~
 
-Chạy:
+Run:
 
 ~~~powershell
 .\dist\CustomDemo\CustomDemo.exe
 ~~~
 
-Đầu ra đã kiểm thử:
+Tested output:
 
 ~~~text
 app-image OK
 java.logging present=true
 ~~~
 
-**Hai app images đều chạy đúng một chương trình**, khác nhau ở nguồn runtime được dùng để đóng gói. Trong thử nghiệm trên **OpenJDK 24/Windows**, cả hai launcher đều tạo ra đúng hai dòng kết quả này.
+**Both app images run the exact same program**, differing in the runtime source used for packaging. In the test on **OpenJDK 24/Windows**, both launchers produced these exact two lines.
 
-### 6.5. Kiểm tra sự hiện diện của runtime trong app image
+### 6.5. Verifying the presence of the runtime inside the app image
 
-Không nên chỉ nhìn tên thư mục rồi kết luận đã đóng gói đúng. Trên Windows của ví dụ:
+Do not just look at directory names and assume packaging succeeded. On Windows for the example:
 
 ~~~powershell
 Test-Path .\dist\AutoDemo\runtime\release
 Test-Path .\dist\CustomDemo\runtime\release
 ~~~
 
-Đầu ra thử nghiệm:
+Test output:
 
 ~~~text
 True
 True
 ~~~
 
-Tệp `runtime/release` là metadata runtime của Java image, có thể có các trường như `JAVA_VERSION`, `MODULES`, `OS_NAME` và `OS_ARCH`. Trên Windows, có thể xem bằng `Get-Content .\dist\CustomDemo\runtime\release`. Đừng suy đoán **runtime/bin/java.exe** luôn có trong app image tự tạo: mặc định `--strip-native-commands` của jpackage có thể loại công cụ đó.
+The `runtime/release` file holds runtime metadata of the Java image, which may contain fields like `JAVA_VERSION`, `MODULES`, `OS_NAME`, and `OS_ARCH`. On Windows, you can inspect it with `Get-Content .\dist\CustomDemo\runtime\release`. Do not assume **`runtime/bin/java.exe`** is always present in an auto-generated app image: jpackage's default `--strip-native-commands` may remove that utility.
 
-Quan trọng hơn cả file metadata là **chạy launcher** trên một máy/VM sạch cùng OS và kiến trúc, không có Java runtime cài toàn cục, rồi thử các luồng chức năng thực tế.
+More important than metadata files is **running the launcher** on a clean machine/VM of the same OS and architecture, with no globally installed Java runtime, and exercising actual application workflows.
 
-### 6.6. Chuyển ý tưởng sang Linux/macOS
+### 6.6. Adapting the idea to Linux/macOS
 
-Trên Linux/macOS, bỏ **`--win-console`** vì đó là tùy chọn Windows. `javac`, `jar`, `jlink`, `jpackage --type app-image` vẫn là các công cụ JDK, nhưng launcher được đặt ở đường dẫn khác:
+On Linux/macOS, omit **`--win-console`** because it is a Windows-specific option. `javac`, `jar`, `jlink`, and `jpackage --type app-image` remain JDK tools, while the launcher sits at a different path:
 
-| Nền tảng | Ví dụ launcher trong app image |
+| Platform | Example launcher inside app image |
 | --- | --- |
 | Windows | `dist/AutoDemo/AutoDemo.exe` |
 | Linux | `dist/AutoDemo/bin/AutoDemo` |
 | macOS | `dist/AutoDemo.app/Contents/MacOS/AutoDemo` |
 
-Các đường dẫn là **mẫu bố cục điển hình** cho app image trên từng hệ điều hành; kiểm tra kết quả thực tế của JDK/vendor bạn dùng. Với macOS, còn có quy tắc code signing/notarization khi phân phối ra ngoài.
+These paths are **typical layout patterns** for an app image on each OS; check the actual output of your JDK/vendor. On macOS, code signing/notarization rules also apply for external distribution.
 
-**Không có cross-platform packaging bằng jpackage:** phải xây bản phân phối tương ứng trên nền tảng được hỗ trợ (Windows build cho Windows, Linux build cho Linux, macOS build cho macOS). Runtime image được cung cấp cũng phải tương thích **OS, CPU architecture và native libraries** của app image. Một runtime tạo trên Windows không thể đơn giản sao chép vào app image dành cho Linux rồi kỳ vọng chạy.
+**No cross-platform packaging with jpackage:** you must build the distribution on a supported target platform (Windows builds for Windows, Linux builds for Linux, macOS builds for macOS). Any supplied runtime image must also match the app image's **OS, CPU architecture, and native libraries**. A runtime built on Windows cannot simply be copied into a Linux app image and expected to run.
 
-## 7. Với ứng dụng modular, jlink giải quyết dependencies như thế nào?
+## 7. For modular applications, how does jlink resolve dependencies?
 
-Ứng dụng modular có file `module-info.java` khai báo các module cần thiết. Ví dụ:
+A modular application has a `module-info.java` file declaring required modules. Example:
 
 ~~~java
 module com.example.demo {
@@ -363,9 +363,9 @@ module com.example.demo {
 }
 ~~~
 
-Đây là **mảnh file module-info.java**, không phải chương trình độc lập. Giả sử ứng dụng đã được build thành modular JAR trong thư mục `mods`, với main class `com.example.demo.Main`.
+This is a **`module-info.java` fragment**, not a standalone program. Suppose the application has been built into a modular JAR inside `mods`, with main class `com.example.demo.Main`.
 
-Để **jpackage tự link runtime**, có thể chạy:
+To let **jpackage link the runtime automatically**, run:
 
 ~~~bash
 jpackage --type app-image \
@@ -375,7 +375,7 @@ jpackage --type app-image \
     --dest dist
 ~~~
 
-Hoặc chủ động tạo runtime:
+Or build the runtime proactively:
 
 ~~~bash
 jlink --module-path mods \
@@ -383,7 +383,7 @@ jlink --module-path mods \
     --output modular-runtime
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 jpackage --type app-image \
@@ -394,15 +394,15 @@ jpackage --type app-image \
     --dest dist
 ~~~
 
-Đây là **các lệnh minh họa kiến trúc**: thư mục `mods` phải có modular JAR được tạo trước, và ứng dụng phải khai báo main class hợp lệ. Không thể dùng trực tiếp `AppMain.java` non-modular ở mục 6 để giả làm app modular mà không có module descriptor.
+These are **illustrative architecture commands**: `mods` must already contain the compiled modular JAR, and the application must declare a valid main class. You cannot take the non-modular `AppMain.java` from section 6 and pass it off as a modular app without a module descriptor.
 
-Một modular runtime được link từ `com.example.demo` sẽ giải quyết `requires java.logging` và dependencies bắc cầu. Tuy nhiên, **phụ thuộc động** như reflection, service providers, thư viện sử dụng class names dạng chuỗi hoặc thành phần native có thể cần modules hoặc resources bổ sung. Không coi “`jlink` chạy thành công” là bảo đảm mọi tính năng của app đều hoạt động.
+A modular runtime linked from `com.example.demo` resolves `requires java.logging` and transitive dependencies. However, **dynamic dependencies** such as reflection, service providers, libraries referencing class names as strings, or native components may still need extra modules or resources. Do not treat "`jlink` succeeded" as a guarantee that every app feature works.
 
-## 8. Trường hợp quan trọng trên JDK hiện đại: service bindings
+## 8. Important case on modern JDKs: service bindings
 
-Một điểm **mới đáng lưu ý trong JDK 25 và tiếp tục áp dụng trên JDK 26**: **runtime do jpackage tự tạo không còn bổ sung service bindings theo mặc định**. Trước JDK 25, các runtime do jpackage tạo có thể kèm các module cung cấp dịch vụ do bước bind service. Việc thay đổi này có thể khiến tập modules của app image **khác nhau giữa các bản JDK**, ngay cả khi lệnh đóng gói tương tự.
+A **notable change introduced in JDK 25 and continuing in JDK 26**: **runtimes automatically generated by jpackage no longer include service bindings by default**. Prior to JDK 25, jpackage-generated runtimes could include service-providing modules via service binding. This change can make the app image's module set **differ across JDK versions**, even with the exact same packaging command.
 
-Cơ chế **service binding** của `jlink` có thể thêm những **provider modules** cho các service được module khác sử dụng, ngoài phần `requires` tĩnh:
+`jlink`'s **service binding** mechanism can include **provider modules** for services used by other modules, beyond static `requires`:
 
 ~~~bash
 jlink --add-modules java.base,java.logging \
@@ -410,9 +410,9 @@ jlink --add-modules java.base,java.logging \
     --output runtime-with-services
 ~~~
 
-Đây là **mảnh lệnh có chủ đích mở rộng modules**; hãy đo lại kích thước vì bind services có thể kéo thêm nhiều module cùng dependencies.
+This is a **command snippet intentionally expanding modules**; re-measure size because service binding can pull in many modules and their dependencies.
 
-Khi để jpackage tự chạy jlink và ứng dụng cần service providers, có thể sử dụng:
+When letting jpackage run jlink automatically and the application needs service providers, you can use:
 
 ~~~bash
 jpackage --type app-image \
@@ -422,232 +422,232 @@ jpackage --type app-image \
     --dest dist
 ~~~
 
-**Vì sao phải đưa cả bốn lựa chọn strip và `--bind-services`?** Khi chỉ định `--jlink-options`, nên khai báo đầy đủ những options muốn áp dụng. Bốn tùy chọn strip ở trên là defaults thường dùng của jpackage; thêm `--bind-services` để yêu cầu liên kết provider modules.
+**Why include all four strip options along with `--bind-services`?** When specifying `--jlink-options`, declare the full set of options you want applied. The four strip options above are jpackage's typical defaults; adding `--bind-services` at the end requests linking provider modules.
 
-Nếu dùng **runtime tự tạo**, hãy thêm `--bind-services` **ngay trong lệnh jlink tạo runtime**, hoặc chỉ định cụ thể những provider modules cần thiết. Khi `jpackage` nhận `--runtime-image`, đừng chờ nó chạy lại `jlink` và bù provider còn thiếu.
+If using a **pre-built runtime**, pass `--bind-services` **directly in the jlink command that builds the runtime**, or explicitly list the required provider modules. When `jpackage` receives `--runtime-image`, do not expect it to re-run `jlink` and fill in missing providers.
 
-**Không bật `--bind-services` mù quáng cho mọi ứng dụng.** Nó có thể làm image lớn hơn; trong nhiều trường hợp, chọn module provider cần thiết bằng `--add-modules` là cách kiểm soát chính xác hơn. Hãy kiểm tra đúng chức năng sử dụng `ServiceLoader`, charset providers, crypto providers, XML, logging hoặc các thư viện liên quan, tùy ứng dụng.
+**Do not blindly enable `--bind-services` for every application.** It can bloat image size; in many cases, selecting the specific provider module with `--add-modules` gives tighter control. Test the features using `ServiceLoader`, charset providers, crypto providers, XML, logging, or related libraries according to your application.
 
-## 9. Module dependencies: dùng jdeps nhưng vẫn cần test
+## 9. Module dependencies: use jdeps, yet still test
 
-Bước chuẩn bị hữu ích trước khi tạo custom runtime:
+A useful preparation step before building a custom runtime:
 
 ~~~bash
 jdeps --print-module-deps input/app.jar
 ~~~
 
-Với ví dụ `AppMain.java`, công cụ cho biết các module tĩnh của code:
+With the `AppMain.java` example, the tool reports the code's static modules:
 
 ~~~text
 java.base,java.logging
 ~~~
 
-Sau đó có thể tạo:
+Then you can build:
 
 ~~~bash
 jlink --add-modules java.base,java.logging \
     --output custom-runtime
 ~~~
 
-Nhưng `jdeps` phân tích bytecode và metadata tĩnh, nên **không đảm bảo nhìn thấy mọi dependency được nạp động**:
+However, `jdeps` analyzes bytecode and static metadata, so it is **not guaranteed to see every dynamically loaded dependency**:
 
 - `Class.forName("...")`, reflection, plugin discovery.
-- `ServiceLoader` và providers được giải quyết khi chạy.
-- JNI/native libraries và phụ thuộc hệ điều hành.
-- JavaFX/modules ngoài JDK, runtime locales hoặc các module chỉ cần ở một nhánh nghiệp vụ ít chạy.
-- Driver/database/HTTP/TLS functionality sử dụng modules/providers đặc thù.
-- Resource files, config, icons, native components của thư viện.
+- `ServiceLoader` and providers resolved at runtime.
+- JNI/native libraries and OS dependencies.
+- JavaFX/non-JDK modules, runtime locales, or modules only needed on rarely executed business paths.
+- Database drivers/HTTP/TLS features relying on specialized modules/providers.
+- Resource files, configs, icons, and library native components.
 
-**Cách làm đúng:** dùng `jdeps` làm điểm khởi đầu, ghi lại danh sách modules được chọn, rồi chạy test khởi động, test chức năng và test tích hợp trên **launcher đã được jpackage tạo**.
+**Right workflow:** use `jdeps` as a starting point, record the chosen module list, and then run startup tests, functional tests, and integration tests on the **jpackage-generated launcher**.
 
-### Lỗi do thiếu module nhìn như thế nào?
+### What do missing-module errors look like?
 
-Nếu custom runtime không có `java.logging` nhưng ứng dụng cố dùng `Logger`, chương trình có thể thất bại khi cần nạp lớp với lỗi liên quan `NoClassDefFoundError` hoặc `ClassNotFoundException`. Với ứng dụng modular, thiếu module bắt buộc có thể gây lỗi **module resolution**, ví dụ `FindException`.
+If a custom runtime lacks `java.logging` yet the application tries to use `Logger`, the program may fail when loading classes with errors related to `NoClassDefFoundError` or `ClassNotFoundException`. For modular apps, missing a required module can cause **module resolution** errors such as `FindException`.
 
-Không nên suy ra thiếu module chỉ từ một dòng message duy nhất. Hãy kiểm tra cả runtime module list, dependency declarations, classpath/module path, stack trace và JDK version tương ứng.
+Do not deduce a missing module from a single message line alone. Inspect the runtime module list, dependency declarations, classpath/module path, stack trace, and JDK version.
 
-### Nhận biết build bằng JDK không tương thích
+### Recognizing builds with an incompatible JDK
 
-Một ứng dụng được compile bằng JDK mới hơn runtime đóng gói có thể lỗi `UnsupportedClassVersionError`. Ví dụ, nếu ứng dụng cần class-file version của JDK 25 nhưng runtime là Java 17 thì launcher không thể chạy các class đó.
+An application compiled with a newer JDK than the bundled runtime can fail with `UnsupportedClassVersionError`. For example, if the application requires JDK 25 class-file versions while the runtime is Java 17, the launcher cannot execute those classes.
 
-Muốn bảo đảm target Java 17, dùng công cụ biên dịch phù hợp, chẳng hạn:
+To enforce a Java 17 target, use appropriate compiler flags, such as:
 
 ~~~bash
 javac --release 17 -d classes AppMain.java
 ~~~
 
-`--release 17` là chính sách compatibility của **mã Java được biên dịch**, không có nghĩa jlink/jpackage tự lấy Java 17 runtime. Hãy **chọn runtime image đúng version** và kiểm thử thực tế.
+`--release 17` is a compatibility setting for **compiled Java code**, and does not mean jlink/jpackage automatically grabs a Java 17 runtime. **Choose the right runtime image version** and test it in practice.
 
-## 10. Kiểm tra runtime và ứng dụng sau khi đóng gói
+## 10. Verifying the runtime and application after packaging
 
-Một checklist kỹ thuật đơn giản:
+A straightforward technical checklist:
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 | --- | --- |
-| Launcher mở được | `AutoDemo.exe`/launcher Linux/macOS có chạy trên máy sạch không? |
-| Java version | Runtime thực tế trong app image là bản nào, có đáp ứng class-file version và API không? |
-| Modules | Có đủ root modules, transitive deps, providers cho các tính năng đang dùng không? |
-| Ứng dụng/resources | File JAR, config, tài nguyên, icon và native libs có được copy theo đúng layout không? |
-| Mạng/TLS/locales | Có đủ certificate store, crypto providers, charset/locales và thư viện tương thích không? |
-| Dung lượng | App image tự tạo và custom khác nhau bao nhiêu? Có xóa nhầm module thiết yếu không? |
-| Bảo mật/patch | Đang dùng runtime có bản vá bảo mật và nguồn JDK đáng tin chưa? |
-| Vòng đời phát hành | Khi JDK có bản vá, ai rebuild và phân phối lại app image? |
+| Launcher starts | Does `AutoDemo.exe`/Linux/macOS launcher run on a clean machine? |
+| Java version | Which runtime version is actually inside the app image, and does it satisfy class-file versions and APIs? |
+| Modules | Are all root modules, transitive deps, and providers present for the features used? |
+| App/resources | Were JARs, configs, resources, icons, and native libs copied in the right layout? |
+| Network/TLS/locales | Are certificate stores, crypto providers, charsets/locales, and compatible libraries present? |
+| Size | How do the auto-generated and custom app images compare? Was any essential module accidentally stripped? |
+| Security/patches | Is the runtime patched and sourced from a trusted JDK? |
+| Release lifecycle | When a JDK security patch arrives, who rebuilds and redistributes the app image? |
 
-### Kiểm tra release metadata
+### Inspecting release metadata
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Get-Content .\dist\AutoDemo\runtime\release
 Get-Content .\dist\CustomDemo\runtime\release
 ~~~
 
-Tệp `release` cho phép nhìn version/modules của runtime. Kiểm tra metadata **không thay thế** việc thực thi app.
+The `release` file lets you inspect the runtime's version/modules. Inspecting metadata **does not replace** running the app.
 
-### Kiểm tra module của runtime tự tạo
+### Inspecting modules of a pre-built runtime
 
-Nếu không loại `bin/java`:
+If `bin/java` was not stripped:
 
 ~~~powershell
 .\custom-runtime\bin\java.exe --list-modules
 ~~~
 
-Với app image tự tạo theo default `--strip-native-commands`, lệnh `runtime/bin/java` có thể **không có**, nên kiểm tra `release` hoặc dùng các công cụ JDK build để phân tích nội dung image. Không coi việc `java.exe` vắng mặt là bằng chứng app image không chạy được: launcher của jpackage vẫn có thể chạy ứng dụng bằng runtime đóng gói.
+In an auto-generated app image with default `--strip-native-commands`, `runtime/bin/java` may be **absent**, so inspect `release` or use JDK build tools to analyze image contents. Do not take the absence of `java.exe` as proof that the app image cannot run: the jpackage launcher can still run the application using the bundled runtime.
 
-### Test máy đích
+### Target-machine testing
 
-Đối với production, nên thử trên một máy/VM sạch **cùng OS và kiến trúc**, với tài khoản quyền hạn thấp phù hợp, không cài JDK toàn cục và không phụ thuộc PATH của máy developer.
+For production, test on a clean machine/VM with the **same OS and architecture**, under an appropriately low-privileged account, with no global JDK installed and no reliance on the developer machine's `PATH`.
 
-Test cả:
+Test:
 
-- Khởi động launcher và các tham số `--java-options` nếu có.
-- Các chức năng dùng modules ngoài `java.base`, chẳng hạn logging, HTTP, XML, desktop, database hoặc security providers.
-- Trường hợp lỗi và log chẩn đoán hữu ích; kiểm tra native dependencies.
-- Đọc/ghi cấu hình trong đường dẫn mà người dùng có quyền, không giả định được sửa file bên trong thư mục cài ứng dụng.
-- Chương trình update/uninstall nếu sau này tạo native installer.
+- Launching the app and any `--java-options` parameters.
+- Features using modules beyond `java.base`, such as logging, HTTP, XML, desktop, database, or security providers.
+- Error paths and useful diagnostic logging; check native dependencies.
+- Reading/writing configuration in paths where the user has permissions, without assuming files inside the app install directory are writable.
+- Update/uninstall flows if building a native installer later.
 
-## 11. Chọn runtime có sẵn từ máy, CI hoặc artifact đã build
+## 11. Selecting a pre-built runtime from a machine, CI, or build artifact
 
-Runtime được cung cấp qua `--runtime-image` **không bắt buộc** phải được tạo trong cùng một lệnh build; bạn có thể dùng một image đã lưu từ pipeline đáng tin. Nhưng tính “có sẵn” không làm nó **tự tương thích**.
+A runtime supplied via `--runtime-image` **does not have to** be created in the exact same build command; you can reuse an image archived from a trusted pipeline. However, being "pre-built" does not make it **automatically compatible**.
 
-Trước khi đóng gói, xác minh:
+Before packaging, verify:
 
-1. **Nguồn JDK/runtime:** do vendor đáng tin hoặc pipeline được kiểm soát tạo, có checksum/signature/metadata phù hợp?
-2. **OS/architecture:** runtime được tạo cho Windows x64, Linux x64, macOS ARM64… tương thích với máy build và gói đích chưa?
-3. **Java version:** hỗ trợ bytecode, language/API của ứng dụng chưa?
-4. **Các modules bắt buộc:** đủ modules tĩnh, service providers và modules động?
-5. **Native libraries và resources:** có phụ thuộc filesystem, C library hoặc native packages của OS?
-6. **Bản vá bảo mật:** runtime đã được cập nhật chưa? Việc mang runtime trong app image có thể khiến bản cũ còn tồn tại ở từng máy đích.
-7. **Quyền và điều kiện phân phối:** đã xem giấy phép và quy định phân phối runtime của vendor/thư viện đi kèm chưa?
-8. **Build có thể tái lập:** ghi rõ JDK version, module list, jlink options và nguồn artifact để phát hành lặp lại.
+1. **JDK/runtime source:** built by a trusted vendor or controlled pipeline, with valid checksums/signatures/metadata?
+2. **OS/architecture:** was the runtime built for Windows x64, Linux x64, macOS ARM64, etc., matching the build host and target package?
+3. **Java version:** does it support the application's bytecode and language/APIs?
+4. **Required modules:** does it include all static modules, service providers, and dynamic modules?
+5. **Native libraries and resources:** are there dependencies on the filesystem, C libraries, or OS native packages?
+6. **Security patches:** is the runtime up to date? Bundling a runtime inside an app image can leave older runtimes sitting on end-user machines.
+7. **Licensing and redistribution terms:** have the vendor/library runtime redistribution licenses been reviewed?
+8. **Reproducible builds:** record the JDK version, module list, jlink options, and artifact provenance for repeatable releases.
 
-**Quan trọng:** runtime image đóng gói vào app không tự nhận các bản vá của JDK cài toàn cục trên máy người dùng. Khi JDK có bản vá bảo mật, bạn thường phải **build, kiểm thử và phân phối app image mới** dùng runtime đã cập nhật.
+**Important:** a runtime image bundled inside an app does not automatically receive patches from a global JDK installed on the user's machine. When a JDK security patch is released, you normally must **build, test, and distribute a new app image** with the updated runtime.
 
-### Có thể dùng Java runtime version khác bản jpackage đang chạy?
+### Can you use a Java runtime version different from the running jpackage?
 
-Tài liệu Oracle cho phép cung cấp một runtime được tạo riêng, kể cả do một JDK khác tạo, miễn là cấu hình và target phù hợp. Đây không phải “mã chạy trên mọi phiên bản Java”:
+Oracle documentation permits supplying a separately built runtime, even one created by a different JDK, provided the configuration and target are compatible. This is not "any code runs on any Java version":
 
-- Bytecode của app phải được runtime đó hỗ trợ.
-- Java APIs/modules của ứng dụng phải có mặt trong runtime.
-- Launcher/native artifacts phải tương thích nền tảng, kiến trúc và yêu cầu JDK packaging tương ứng.
-- Phải test lại nếu thay đổi JDK vendor, major version hoặc tùy chọn jlink.
+- The app's bytecode must be supported by that runtime.
+- The app's Java APIs/modules must exist in that runtime.
+- Launchers/native artifacts must match the platform, architecture, and corresponding JDK packaging requirements.
+- Re-test whenever changing JDK vendor, major version, or jlink options.
 
-Không nên lấy ví dụ JDK 11/JDK 14 lịch sử làm lệnh production mặc định. Đối với code mới, chọn **JDK còn được hỗ trợ và đang nhận bản vá** theo chính sách tổ chức.
+Do not take historical JDK 11/JDK 14 examples as production defaults. For new code, select a **supported, actively patched JDK** per your organization's policy.
 
-## 12. Phân biệt --runtime-image với --app-image
+## 12. Distinguishing --runtime-image from --app-image
 
-Hai tùy chọn tên gần giống nhưng **đầu vào khác hẳn**:
+Two similarly named options take **completely different inputs**:
 
-| Option | Nhận gì? | Ý định |
+| Option | Accepts | Intent |
 | --- | --- | --- |
-| `--runtime-image my-runtime` | Thư mục **runtime image** tạo trước đó | Đưa runtime riêng vào app image mới |
-| `--app-image existing-app` | **Application image** đã có launcher, app và runtime | Dùng app image đã tạo để đóng installer hoặc thao tác hỗ trợ |
-| `--type app-image` | Chỉ định **loại đầu ra** là app image | Build thư mục/bundle ứng dụng, không phải installer |
+| `--runtime-image my-runtime` | A previously created **runtime image** directory | Embed a custom runtime into the new app image |
+| `--app-image existing-app` | An existing **application image** containing launcher, app, and runtime | Use a pre-built app image to build an installer or perform supporting operations |
+| `--type app-image` | Specifies the **output type** as an app image | Build an application directory/bundle, not an installer |
 
-**Không kết hợp `--runtime-image` với `--app-image`**: tài liệu jpackage xác định hai lựa chọn này mutually exclusive. Nếu cần đổi runtime của một ứng dụng, hãy dùng `--runtime-image` khi **tạo app image ở bước đầu**, không trông đợi sửa runtime bằng cách truyền cả hai options ở bước tạo installer.
+**Do not combine `--runtime-image` with `--app-image`**: jpackage documentation defines these two options as mutually exclusive. If you need to change an application's runtime, pass `--runtime-image` when **creating the app image initially**, rather than expecting to swap the runtime by passing both options during installer creation.
 
-Quy trình điển hình có hai giai đoạn:
+Typical two-stage workflow:
 
 ~~~bash
-# Giai đoạn 1: tạo app image với runtime đã chọn.
+# Stage 1: build the app image with the chosen runtime.
 jpackage --type app-image --name MyApp \
     --input input --main-jar app.jar --main-class AppMain \
     --runtime-image custom-runtime
 
-# Giai đoạn 2: có thể tạo installer từ app image đã sẵn sàng,
-# dùng định dạng và công cụ của đúng hệ điều hành.
+# Stage 2: optionally build an installer from the ready app image,
+# using the format and tools for the matching operating system.
 jpackage --name MyApp --app-image MyApp --type msi
 ~~~
 
-Lệnh `--type msi` là **ví dụ chỉ dành cho Windows**, có thể cần công cụ cài đặt/phần mềm bổ sung tương ứng. Không chạy trên Linux/macOS. Đây là các **mảnh lệnh minh họa workflow**; người build phải biết đường dẫn app image thực và tùy chọn ký gói/cài đặt.
+The `--type msi` command is a **Windows-only example** and may require corresponding installer tools/software. Do not run it on Linux/macOS. These are **workflow-illustrative command snippets**; the builder must know the actual app image path and signing/installation options.
 
-## 13. Các lỗi phổ biến và cách khắc phục
+## 13. Common errors and resolutions
 
-| Hiểu nhầm hoặc lỗi | Vì sao sai | Cách xử lý |
+| Misconception or error | Why it is wrong | Resolution |
 | --- | --- | --- |
-| “jpackage chỉ hỗ trợ runtime tự tạo.” | Khi không truyền `--runtime-image`, jpackage tự chạy jlink | Bắt đầu từ cách A nếu không có yêu cầu riêng |
-| “Luôn phải chạy jlink thủ công trước.” | Không bắt buộc | Chỉ tự build runtime nếu muốn kiểm soát module/phiên bản |
-| “--runtime-image nhận đường dẫn JAR.” | Đây là đường dẫn **thư mục runtime** | Dùng output của `jlink` hoặc runtime image hợp lệ |
-| “Có --runtime-image thì --add-modules tự bổ sung missing modules.” | Runtime đã link; jpackage không rebuild nó | Sửa lệnh jlink tạo runtime, rồi build app image mới |
-| “App image giống installer.” | `--type app-image` chỉ tạo folder/bundle | Dùng `--type` native phù hợp nếu cần installer |
-| “jlink tự đóng gói toàn bộ app.” | jlink tạo Java runtime, không thay hết công việc jpackage | Kết hợp jlink + jpackage |
-| “jdeps luôn phát hiện mọi dependency.” | Reflection/ServiceLoader/JNI có thể không hiện trong phân tích tĩnh | Thêm modules phù hợp, chạy test tích hợp |
-| “Chỉ cần java.base cho mọi app.” | HTTP, logging, desktop, XML, DB, crypto… có modules riêng | Kiểm tra imports, runtime features và dependencies |
-| “JDK 24 và JDK 26 tự chọn cùng providers.” | Từ JDK 25 jpackage không tự bind service providers | Kiểm tra `--bind-services` hoặc provider modules cụ thể |
-| “Chỉ cần thêm --jlink-options mới, các defaults cũ chắc vẫn áp dụng.” | Tự cung cấp jlink-options thay cách lựa chọn mặc định | Chỉ định đầy đủ options muốn có |
-| “Runtime Windows dùng được trên Linux.” | Native runtime và launcher phụ thuộc OS/architecture | Build/test trên từng nền tảng đích |
-| “Runtime cũ cũng chạy bytecode Java mới.” | Có thể gặp `UnsupportedClassVersionError` | Compile target và runtime version tương thích |
-| “App image tự cập nhật Java theo JDK hệ thống.” | Nó mang runtime riêng | Cập nhật, build lại và phát hành bản mới |
-| “Mọi runtime đều có runtime/bin/java.” | jpackage mặc định có thể strip native commands | Chạy launcher; xem runtime/release |
-| “Dùng --app-image và --runtime-image cùng lúc để đổi Java.” | Hai tùy chọn loại trừ nhau | Chọn runtime từ lúc tạo app image |
-| “Đóng gói xong là không cần test.” | Thiếu modules/deps động có thể chỉ xuất hiện khi chạy nhánh hiếm | Test trên máy sạch và workflow quan trọng |
+| "jpackage only supports auto-generated runtimes." | When `--runtime-image` is omitted, jpackage runs jlink automatically | Start with Approach A unless you have specific requirements |
+| "You must always run jlink manually first." | Not mandatory | Build a custom runtime only when controlling modules/versions |
+| "`--runtime-image` takes a JAR path." | It takes a **runtime directory** path | Pass `jlink` output or a valid runtime image |
+| "With `--runtime-image`, `--add-modules` adds missing modules automatically." | The runtime is already linked; jpackage does not rebuild it | Update the jlink command to build the runtime, then build a new app image |
+| "An app image is the same as an installer." | `--type app-image` creates only a folder/bundle | Use a suitable native `--type` if an installer is needed |
+| "jlink packages the entire app itself." | jlink builds a Java runtime, not everything jpackage does | Combine jlink + jpackage |
+| "jdeps always finds every dependency." | Reflection/ServiceLoader/JNI may not appear in static analysis | Add the required modules and run integration tests |
+| "Every app only needs `java.base`." | HTTP, logging, desktop, XML, DB, crypto, etc. have their own modules | Check imports, runtime features, and dependencies |
+| "JDK 24 and JDK 26 pick the same providers automatically." | Starting in JDK 25, jpackage does not bind service providers by default | Check `--bind-services` or explicit provider modules |
+| "Just pass new `--jlink-options`; old defaults still apply." | Specifying `--jlink-options` replaces default option selection | Specify all options you want included |
+| "A Windows runtime works on Linux." | Native runtimes and launchers depend on OS/architecture | Build/test on each target platform |
+| "Old runtimes can still run new Java bytecode." | Triggers `UnsupportedClassVersionError` | Align compile target and runtime version |
+| "App images auto-update Java with the system JDK." | They carry their own bundled runtime | Update, rebuild, and release a new version |
+| "Every runtime includes `runtime/bin/java`." | jpackage strips native commands by default | Run the launcher; inspect `runtime/release` |
+| "Pass `--app-image` and `--runtime-image` together to swap Java." | The two options are mutually exclusive | Select the runtime when creating the app image |
+| "Packaging succeeded, so no testing is needed." | Missing dynamic modules/deps may appear only on rare paths | Test on clean machines and key workflows |
 
-## 14. Chiến lược kiểm thử CI/CD
+## 14. CI/CD testing strategy
 
-Một pipeline đáng tin có thể chia:
+A reliable pipeline can be split into:
 
-1. **Compile:** `javac --release 17` hoặc build tool với target phù hợp, chạy unit tests.
-2. **Package JAR/modular artifacts:** đầu vào sạch, có manifest/main class hoặc module descriptor đúng.
-3. **Analyze:** chạy `jdeps` và kiểm tra phụ thuộc reflection/providers ngoài tĩnh.
-4. **Build runtime:** chọn jpackage implicit jlink hoặc custom jlink runtime; cố định JDK vendor/version.
-5. **Build app image:** `jpackage --type app-image` trước, để có thể kiểm tra launcher và nội dung.
-6. **Inspect:** kiểm tra app payload, runtime/release, JDK version/modules và kích thước.
-7. **Smoke tests:** chạy launcher trên runner/VM đúng OS và architecture, không dựa vào JDK cài sẵn.
-8. **Integration tests:** database, TLS/HTTP, file I/O, GUI (nếu có), providers và đường dẫn động.
-9. **Native installer (nếu cần):** tạo `exe/msi`, `deb/rpm` hoặc `dmg/pkg` trên nền tảng phù hợp.
-10. **Security/distribution:** ký gói, kiểm tra license, checksum, provenance và cập nhật runtime khi có bản vá.
+1. **Compile:** `javac --release 17` or build tool with the right target, run unit tests.
+2. **Package JAR/modular artifacts:** clean inputs, valid manifest/main class or module descriptor.
+3. **Analyze:** run `jdeps` and audit reflection/provider dependencies beyond static analysis.
+4. **Build runtime:** choose jpackage implicit jlink or a custom jlink runtime; pin JDK vendor/version.
+5. **Build app image:** `jpackage --type app-image` first, so the launcher and contents can be verified.
+6. **Inspect:** check app payload, `runtime/release`, JDK version/modules, and size.
+7. **Smoke tests:** run the launcher on a runner/VM matching the target OS and architecture, without relying on a pre-installed JDK.
+8. **Integration tests:** database, TLS/HTTP, file I/O, GUI (if any), providers, and dynamic paths.
+9. **Native installer (if needed):** build `exe/msi`, `deb/rpm`, or `dmg/pkg` on the matching platform.
+10. **Security/distribution:** sign packages, verify licenses, checksums, provenance, and update the runtime when patches arrive.
 
-Để so sánh kích thước hai app images, dùng công cụ filesystem của môi trường build. **Không nên xem runtime nhỏ nhất là tốt nhất** nếu phải loại các modules cần cho tính năng. Thước đo thành công là **tính đúng đắn, khả năng chạy trên máy đích, bảo mật, khả năng cập nhật và kích thước phù hợp**.
+To compare sizes of two app images, use your build environment's filesystem tools. **Do not treat the smallest runtime as best** if it drops modules needed for features. The true metrics of success are **correctness, ability to run on target machines, security, updatability, and reasonable size**.
 
-### Nếu phải giảm size
+### If you need to reduce size
 
-Thử theo thứ tự:
+Try in order:
 
-- Xác nhận modules app thực sự dùng qua `jdeps` và test runtime.
-- Với ứng dụng modular, khai báo `requires` rõ ràng, tránh module root quá rộng.
-- Với non-modular, cân nhắc custom runtime được quản lý thay vì toàn bộ default modules, nếu test đầy đủ.
-- Dùng `jlink` options như `--strip-debug`, `--no-man-pages` và `--no-header-files` theo mục đích.
-- Khi dùng JDK mới, tham khảo `jlink --help` cho các tùy chọn nén **còn hỗ trợ** (ví dụ cú pháp `--compress=zip-6` trên JDK 26). Tránh sao chép các giá trị `--compress=0/1/2` cũ vốn đang bị đánh dấu deprecated trong tài liệu JDK 26.
-- Đo size và chạy smoke/integration tests sau mỗi thay đổi, đặc biệt khi xử lý native libraries, resources và service providers.
+- Confirm modules actually used by the app via `jdeps` and runtime testing.
+- For modular apps, declare `requires` explicitly and avoid overly broad root modules.
+- For non-modular apps, consider a managed custom runtime instead of the full default module set, with thorough testing.
+- Use `jlink` options like `--strip-debug`, `--no-man-pages`, and `--no-header-files` as appropriate.
+- When using newer JDKs, check `jlink --help` for **currently supported** compression options (for example `--compress=zip-6` on JDK 26). Avoid copying old `--compress=0/1/2` values marked deprecated in JDK 26 docs.
+- Measure size and run smoke/integration tests after each change, especially when dealing with native libraries, resources, and service providers.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài 1 — Nhận diện lựa chọn runtime
+### Exercise 1 — Identifying the runtime source
 
-Lệnh:
+Command:
 
 ~~~bash
 jpackage --type app-image --name Hello \
     --input input --main-jar hello.jar --main-class HelloMain
 ~~~
 
-**Câu hỏi:** runtime đến từ đâu?
+**Question:** where does the runtime come from?
 
-**Đáp án:** không có `--runtime-image`, nên **jpackage tự gọi jlink** với tập module và các options hiện hành.
+**Answer:** `--runtime-image` is omitted, so **jpackage invokes jlink automatically** with the current module set and options.
 
-### Bài 2 — Runtime có sẵn
+### Exercise 2 — Pre-built runtime
 
-Lệnh:
+Command:
 
 ~~~bash
 jlink --add-modules java.base,java.logging --output my-runtime
@@ -656,75 +656,75 @@ jpackage --type app-image --name Hello \
     --runtime-image my-runtime
 ~~~
 
-**Câu hỏi:** nếu app sau đó cần `java.desktop` nhưng image không có, sửa ở đâu?
+**Question:** if the app later needs `java.desktop` and the image lacks it, where do you fix it?
 
-**Đáp án:** sửa lệnh **jlink** để thêm `java.desktop` và dependencies, tạo lại runtime rồi **đóng gói lại app image**. Không tin jpackage sẽ tự bổ sung module vào runtime đã được cung cấp.
+**Answer:** fix the **jlink** command to add `java.desktop` and its dependencies, rebuild the runtime, and then **repackage the app image**. Do not expect jpackage to add modules to a supplied runtime automatically.
 
-### Bài 3 — Theo dõi output
+### Exercise 3 — Observing output
 
-Chạy ví dụ `AppMain.java` ở mục 6, tạo hai app images và khởi chạy từng launcher. Giải thích vì sao chúng cùng in:
+Run the `AppMain.java` example in section 6, build both app images, and launch each launcher. Explain why both print:
 
 ~~~text
 app-image OK
 java.logging present=true
 ~~~
 
-**Đáp án:** cả hai runtime đều chứa module `java.logging`; cách A chọn default module set đủ để chạy app non-modular, còn cách B đã chỉ định module này trong `jlink --add-modules`.
+**Answer:** both runtimes contain the `java.logging` module; Approach A picks a default module set sufficient to run a non-modular app, while Approach B explicitly specified this module in `jlink --add-modules`.
 
-### Bài 4 — Dependency động
+### Exercise 4 — Dynamic dependencies
 
-Một thư viện dùng `ServiceLoader.load(MyService.class)` nhưng runtime tối giản chỉ chứa consumer module, không có provider module.
+A library uses `ServiceLoader.load(MyService.class)`, yet a minimal runtime contains only the consumer module without the provider module.
 
-**Câu hỏi:** tại sao build pass nhưng runtime không tìm được provider?
+**Question:** why does the build pass while the runtime fails to find any provider?
 
-**Đáp án:** static `requires` chưa chắc kéo đủ các providers được chọn động. Cần thêm provider module hoặc dùng service binding thích hợp, rồi test đầy đủ trên app image đã tạo.
+**Answer:** static `requires` does not necessarily pull in dynamically discovered providers. You must add the provider module or use appropriate service binding, then thoroughly test the generated app image.
 
-### Bài 5 — Kiểm tra phiên bản
+### Exercise 5 — Version check
 
-Ứng dụng được biên dịch bằng `--release 21` nhưng runtime có sẵn trong `--runtime-image` là Java 17.
+An application is compiled with `--release 21`, yet the pre-built runtime passed in `--runtime-image` is Java 17.
 
-**Đáp án:** runtime 17 không thể chạy class-file/API yêu cầu Java 21; phải dùng runtime mới đủ khả năng hoặc build ứng dụng thật sự tương thích Java 17 rồi test.
+**Answer:** a Java 17 runtime cannot execute class files/APIs requiring Java 21; you must supply a sufficiently new runtime or compile the application cleanly for Java 17 and test it.
 
-### Bài 6 — Build cho Linux từ Windows?
+### Exercise 6 — Building for Linux from Windows?
 
-Một nhóm chỉ có Windows runner, tạo runtime Windows và app image Windows rồi đổi tên thư mục thành bản Linux.
+A team has only a Windows runner, builds a Windows runtime and Windows app image, and renames the directory for Linux.
 
-**Đáp án:** không hợp lệ. `jpackage` không hỗ trợ cross-platform packaging kiểu này; cần runner và runtime phù hợp nền tảng đích.
+**Answer:** invalid. `jpackage` does not support this kind of cross-platform packaging; you need a runner and runtime matching the target platform.
 
-### Bài 7 — JDK 25 trở đi
+### Exercise 7 — JDK 25 and beyond
 
-Một app dựa trên dynamic service providers chạy đúng với app image được build bằng JDK 21 nhưng thất bại với runtime do jpackage JDK 26 tự tạo.
+An app relying on dynamic service providers runs cleanly in an app image built with JDK 21, yet fails with an auto-generated runtime from JDK 26 jpackage.
 
-**Gợi ý:** kiểm tra **service bindings**; từ JDK 25, jpackage không thêm chúng theo mặc định. Xác minh providers cần thiết và cân nhắc `--jlink-options --bind-services` với các lựa chọn mặc định khác, hoặc cung cấp custom runtime đã được jlink/bind đúng.
+**Hint:** check **service bindings**; starting in JDK 25, jpackage does not add them by default. Verify the required providers and consider `--jlink-options --bind-services` along with the other default options, or supply a custom runtime properly linked/bound with jlink.
 
-### Bài 8 — Không cần installer
+### Exercise 8 — No installer needed
 
-Bạn muốn đóng gói app để test trên CI mà không cần cấu hình trình cài đặt native.
+You want to package an app for CI testing without configuring a native installer builder.
 
-**Đáp án:** ưu tiên `jpackage --type app-image`; sau khi test launcher mới tạo installer nếu dự án thực sự cần cài đặt.
+**Answer:** prefer `jpackage --type app-image`; only build an installer after testing the launcher if the project actually needs installation.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-1. App là **modular** hay **non-modular**? Đã chọn `--module` hoặc `--main-jar` đúng trường hợp chưa?
-2. `--input` có đủ JAR/config/resources và `--main-jar` có path tương đối đúng không?
-3. Muốn **jpackage tự chạy jlink** hay có **runtime image tự quản lý**?
-4. Nếu tự tạo runtime, danh sách `--add-modules` đã bao phủ các tính năng và dependencies động chưa?
-5. Nếu dùng `--jlink-options`, đã giữ các strip options mong muốn thay vì giả định mặc định chưa?
-6. Với JDK 25+, service providers của app có cần `--bind-services` hoặc modules explicit không?
-7. Runtime image đã đúng JDK version/vendor, kiến trúc, OS và mức vá bảo mật chưa?
-8. Có phân biệt runtime image với app image và tránh kết hợp `--runtime-image` với `--app-image` chưa?
-9. Đã chạy **launcher** trên máy sạch cùng nền tảng, thay vì chỉ chạy `java -cp` trên máy build chưa?
-10. Đã kiểm tra module `java.logging`/desktop/HTTP/XML/TLS providers theo use case, không chỉ `java.base`?
-11. App image có thể phân phối bằng folder/bundle hay cần installer native, ký số, notarization?
-12. Đã có kế hoạch rebuild ứng dụng khi **runtime cần bản vá bảo mật** và ghi rõ provenance chưa?
+1. Is the app **modular** or **non-modular**? Were `--module` or `--main-jar` chosen appropriately?
+2. Does `--input` contain all JARs/configs/resources and does `--main-jar` use the right relative path?
+3. Do you want **jpackage to run jlink automatically** or use a **self-managed runtime image**?
+4. If building a custom runtime, does `--add-modules` cover all features and dynamic dependencies?
+5. If passing `--jlink-options`, were the desired strip options retained instead of assuming defaults still apply?
+6. On JDK 25+, do the app's service providers require `--bind-services` or explicit modules?
+7. Does the runtime image match the intended JDK version/vendor, architecture, OS, and security patch level?
+8. Have you distinguished runtime images from app images and avoided combining `--runtime-image` with `--app-image`?
+9. Have you run the **launcher** on a clean machine of the target platform instead of only running `java -cp` on the build machine?
+10. Have you verified `java.logging`/desktop/HTTP/XML/TLS provider modules per your use cases, not just `java.base`?
+11. Can the app image be distributed as a folder/bundle, or are a native installer, code signing, and notarization required?
+12. Is there a plan to rebuild the app when the **runtime needs security patches**, with clear provenance recorded?
 
-## 17. Tài liệu chính thức, còn áp dụng
+## 17. Current official documentation
 
-- [Oracle Java 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html): `--type app-image`, `--runtime-image`, `--jlink-options`, `--add-modules`, cách đóng gói modular và non-modular.
-- [Oracle Java 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): nguồn runtime mặc định, tập module, sự thay đổi service bindings từ JDK 25.
-- [Oracle Java 26 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/26/jpackage/image-and-runtime-modifications.html): cung cấp custom runtime qua `--runtime-image` và phân biệt với `--app-image`.
-- [Oracle Java 26 — The jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): `--add-modules`, `--module-path`, `--bind-services`, module dependencies và options nén còn hỗ trợ.
-- [Oracle Java 26 — The jdeps Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): phân tích dependency tĩnh và `--print-module-deps`.
-- [Oracle JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): jpackage được chuẩn hóa từ JDK 16 sau thời kỳ incubating JDK 14–15.
-- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): cơ sở công cụ jpackage chính thức.
-- [Oracle Java 17 — jpackage Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): xác nhận cú pháp `--runtime-image` còn áp dụng trên Java 17+.
+- [Oracle Java 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html): `--type app-image`, `--runtime-image`, `--jlink-options`, `--add-modules`, modular and non-modular packaging.
+- [Oracle Java 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): default runtime source, module sets, and the service binding change in JDK 25.
+- [Oracle Java 26 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/26/jpackage/image-and-runtime-modifications.html): supplying a custom runtime via `--runtime-image` and distinguishing it from `--app-image`.
+- [Oracle Java 26 — The jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): `--add-modules`, `--module-path`, `--bind-services`, module dependencies, and supported compression options.
+- [Oracle Java 26 — The jdeps Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): static dependency analysis and `--print-module-deps`.
+- [Oracle JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): jpackage standardized in JDK 16 following its JDK 14–15 incubation period.
+- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): foundation for the official jpackage tool.
+- [Oracle Java 17 — jpackage Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): confirming `--runtime-image` syntax valid on Java 17+.

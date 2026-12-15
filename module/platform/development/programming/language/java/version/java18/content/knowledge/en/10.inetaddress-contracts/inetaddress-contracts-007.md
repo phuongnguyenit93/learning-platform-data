@@ -1,41 +1,41 @@
-# getHostAddress(), getHostName() và getCanonicalHostName(): biểu diễn địa chỉ và tra cứu ngược
+# getHostAddress(), getHostName(), and getCanonicalHostName(): Address Representation and Reverse Lookup
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học phân biệt ba cách đọc thông tin từ một đối tượng địa chỉ IP: chuỗi IP, tên host đã gắn và tên canonical được tìm qua reverse lookup. Các API này vẫn dùng được trên JDK hiện đại; phần resolver tùy biến dựa trên SPI có từ Java 18.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson distinguishes three ways of reading information from an IP address object: the IP string, the attached hostname, and the canonical name found via reverse lookup. These APIs remain usable on modern JDKs; the custom resolver section is based on the SPI introduced in Java 18.
 
-Ba phương thức có tên gần giống nhau nhưng mục đích khác nhau. `getHostAddress()` định dạng địa chỉ IP thành chuỗi và không cần tìm tên. `getHostName()` trả hostname đã biết hoặc có thể thực hiện reverse lookup nếu đối tượng chưa có hostname. `getCanonicalHostName()` cố gắng tìm tên canonical của địa chỉ thông qua cơ chế phân giải ngược. Nếu dùng sai, một dòng log tưởng như chỉ in IP có thể vô tình kích hoạt tra cứu mạng chậm; hoặc ứng dụng có thể nhầm tên reverse với bằng chứng xác thực máy chủ.
+Three methods have similar-sounding names but serve different purposes. `getHostAddress()` formats the IP address into a string without needing to find a name. `getHostName()` returns the known hostname or may perform a reverse lookup if the object has no hostname yet. `getCanonicalHostName()` attempts to find the canonical name of the address via the reverse resolution mechanism. Used incorrectly, a log line meant only to print an IP can accidentally trigger a slow network lookup; or an application can mistake a reverse name for proof of server authenticity.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt chính xác `getHostAddress`, `getHostName` và `getCanonicalHostName`.
-2. Giải thích hostname gắn sẵn trong đối tượng khác với tên được tìm bằng reverse lookup.
-3. Mô tả vai trò của PTR record và giới hạn của reverse DNS.
-4. Hiểu `InetAddressResolver.lookupByAddress(byte[])` trong SPI resolver Java 18+.
-5. Tránh reverse lookup không cần thiết trong logging, metrics và đường xử lý request.
-6. Không dùng tên reverse hoặc canonical để xác minh danh tính máy chủ; biết khi nào cần TLS hostname verification.
+1. Accurately distinguish `getHostAddress`, `getHostName`, and `getCanonicalHostName`.
+2. Explain how a hostname pre-attached to an object differs from a name found via reverse lookup.
+3. Describe the role of PTR records and the limitations of reverse DNS.
+4. Understand `InetAddressResolver.lookupByAddress(byte[])` in the Java 18+ resolver SPI.
+5. Avoid unnecessary reverse lookups in logging, metrics, and request handling paths.
+6. Avoid using reverse or canonical names to verify server identity; know when TLS hostname verification is required.
 
-## 2. Ba phương thức, ba hợp đồng
+## 2. Three Methods, Three Contracts
 
-| Phương thức | Kết quả | Có thể gọi resolver? | Khi nào dùng |
+| Method | Result | Can invoke resolver? | When to use |
 |---|---|---|---|
-| `getHostAddress()` | Chuỗi biểu diễn địa chỉ IP của đối tượng | Không cần reverse lookup | Logging địa chỉ, hiển thị IP, chẩn đoán |
-| `getHostName()` | Hostname đã được gắn/ghi nhớ; nếu chưa biết thì có thể reverse lookup | Có, nếu cần tìm tên | Khi ứng dụng cần hostname và chấp nhận chi phí lookup |
-| `getCanonicalHostName()` | Tên canonical nếu tìm được; nếu không thì trả chuỗi địa chỉ IP | Có thể thực hiện reverse lookup | Khi cần thử lấy tên canonical, không dùng làm định danh bảo mật |
+| `getHostAddress()` | String representation of the object's IP address | Does not need reverse lookup | Logging addresses, displaying IPs, diagnostics |
+| `getHostName()` | Attached/remembered hostname; if unknown, may perform reverse lookup | Yes, if a name lookup is needed | When the application needs a hostname and accepts lookup cost |
+| `getCanonicalHostName()` | Canonical name if found; otherwise returns the IP address string | May perform reverse lookup | When trying to obtain a canonical name; not for security identity |
 
-Ví dụ về một đối tượng địa chỉ:
+Example for an address object:
 
 ```text
-Địa chỉ IP:              192.0.2.10
-Hostname được gắn:       api.example.test
-Tên canonical tìm được:  node-10.example.test
+IP address:            192.0.2.10
+Attached hostname:     api.example.test
+Canonical name found:  node-10.example.test
 ```
 
-Ba dòng trên có thể khác nhau. Hostname gắn với đối tượng là tên ứng dụng đã dùng khi tạo địa chỉ; tên canonical có thể là kết quả tra cứu ngược. Chúng không nhất thiết bằng nhau và không có bảo đảm rằng reverse lookup luôn trả tên.
+The three lines above can differ. The hostname attached to the object is the name the application used when creating the address; the canonical name may be the result of a reverse lookup. They are not necessarily equal, and there is no guarantee that a reverse lookup always returns a name.
 
-### 2.1. `getHostAddress()`: biểu diễn IP, không tìm tên
+### 2.1. `getHostAddress()`: IP Representation, No Name Lookup
 
-`getHostAddress()` trả địa chỉ dưới dạng văn bản:
+`getHostAddress()` returns the address in text form:
 
 ```java
 import java.net.InetAddress;
@@ -48,43 +48,43 @@ public class HostAddressExample {
 }
 ```
 
-Kết quả có thể là `127.0.0.1` hoặc `::1` tùy resolver và cấu hình máy. Phương thức không cần reverse DNS để tạo chuỗi IP.
+The output can be `127.0.0.1` or `::1` depending on the resolver and machine configuration. The method does not need reverse DNS to produce the IP string.
 
-Với IPv6 có scope, chuỗi trả về có thể kèm scope identifier, ví dụ dạng `fe80::1%12`. Scope là một phần thông tin định tuyến cần thiết trong một số trường hợp link-local; đừng xóa nó nếu ứng dụng cần tái tạo đúng địa chỉ scoped. Chuỗi IPv6 có thể được rút gọn khác nhau nhưng vẫn biểu diễn cùng địa chỉ.
+For scoped IPv6 addresses, the returned string may include a scope identifier, such as `fe80::1%12`. The scope is routing information needed in some link-local scenarios; do not strip it if the application needs to reconstruct the exact scoped address. IPv6 strings may be shortened differently while still representing the same address.
 
-**Quy tắc thực tế:** nếu chỉ muốn ghi IP vào log hoặc metric, dùng `getHostAddress()`. Không gọi `getHostName()` chỉ để có chuỗi "dễ đọc" hơn.
+**Practical rule:** if you only want to write an IP into logs or metrics, use `getHostAddress()`. Do not call `getHostName()` just to get a "more readable" string.
 
-### 2.2. `getHostName()`: hostname đã biết hoặc reverse lookup
+### 2.2. `getHostName()`: Known Hostname or Reverse Lookup
 
-Theo hợp đồng API:
+According to the API contract:
 
-- Nếu `InetAddress` được tạo từ hostname, hostname đó được ghi nhớ và `getHostName()` trả lại tên đã biết.
-- Nếu đối tượng không có hostname gắn sẵn, phương thức có thể thực hiện reverse name lookup và trả tên tìm được.
+- If the `InetAddress` was created from a hostname, that hostname is remembered and `getHostName()` returns the known name.
+- If the object has no attached hostname, the method may perform a reverse name lookup and return the found name.
 
-Ví dụ hostname đã được gắn trong lúc phân giải:
+Example where a hostname was attached during resolution:
 
 ```java
 InetAddress address = InetAddress.getByName("localhost");
 
 System.out.println(address.getHostAddress()); // IP
-System.out.println(address.getHostName());    // Tên đã gắn nếu được giữ lại
+System.out.println(address.getHostName());    // Attached name if retained
 ```
 
-Ngược lại, nếu đối tượng được tạo từ byte mà không có hostname:
+Conversely, if the object is created from bytes without a hostname:
 
 ```java
 byte[] raw = {(byte) 192, 0, 2, 10};
 InetAddress address = InetAddress.getByAddress(raw);
 
 System.out.println(address.getHostAddress()); // 192.0.2.10
-System.out.println(address.getHostName());    // Có thể cần reverse lookup
+System.out.println(address.getHostName());    // May require reverse lookup
 ```
 
-Không giả định lời gọi thứ hai luôn trả hostname. Nếu resolver không tìm được tên, kết quả có thể là chuỗi địa chỉ. Với hostname đã gắn, phương thức có thể trả tên đó mà không cần reverse lookup.
+Do not assume the second call always returns a hostname. If the resolver finds no name, the result may be the IP address string. With an attached hostname, the method can return that name without needing a reverse lookup.
 
-### 2.3. `getCanonicalHostName()`: thử tìm tên canonical
+### 2.3. `getCanonicalHostName()`: Attempting to Find the Canonical Name
 
-`getCanonicalHostName()` cố gắng lấy tên canonical cho địa chỉ IP. Việc này có thể cần tra cứu ngược thông qua naming service đang được JVM sử dụng. Nếu không xác định được tên, phương thức trả về biểu diễn IP.
+`getCanonicalHostName()` attempts to obtain the canonical name for the IP address. This may require a reverse lookup through the naming service currently used by the JVM. If no name can be determined, the method returns the IP representation.
 
 ```java
 InetAddress address = InetAddress.getByName("localhost");
@@ -94,35 +94,35 @@ System.out.println("Host:      " + address.getHostName());
 System.out.println("Canonical: " + address.getCanonicalHostName());
 ```
 
-Không viết kiểm thử yêu cầu kết quả canonical luôn là một chuỗi cố định. Tên có thể phụ thuộc tệp hosts, cấu hình DNS/PTR, resolver hệ điều hành, provider tùy biến, VPN và cache. Trên một máy, canonical có thể là `localhost`; trên máy khác có thể là hostname đầy đủ hoặc chính chuỗi IP.
+Do not write tests requiring the canonical result to always be a fixed string. The name can depend on the hosts file, DNS/PTR configuration, OS resolver, custom provider, VPN, and cache. On one machine, canonical may be `localhost`; on another, it may be a fully qualified hostname or the IP string itself.
 
-## 3. Reverse lookup và PTR record
+## 3. Reverse Lookup and PTR Records
 
-Phân giải xuôi và phân giải ngược có hướng khác nhau:
+Forward lookup and reverse lookup operate in opposite directions:
 
 ```mermaid
 flowchart LR
-    A["Hostname: api.example.test"] -->|"Forward lookup (A / AAAA)"| B["Địa chỉ IPv4 / IPv6"]
-    B -->|"Reverse lookup (PTR hoặc naming service)"| C["Tên host được tìm thấy"]
+    A["Hostname: api.example.test"] -->|"Forward lookup (A / AAAA)"| B["IPv4 / IPv6 address"]
+    B -->|"Reverse lookup (PTR or naming service)"| C["Found hostname"]
 ```
 
-Với DNS, reverse lookup thường dựa trên bản ghi **PTR**:
+In DNS, reverse lookups are typically based on **PTR** records:
 
-- IPv4 dùng miền đặc biệt `in-addr.arpa`, đảo thứ tự các octet. Ví dụ địa chỉ `192.0.2.10` được tra theo tên `10.2.0.192.in-addr.arpa`.
-- IPv6 dùng `ip6.arpa`, biểu diễn địa chỉ theo từng nibble hexadecimal đảo ngược. Tên truy vấn có 32 nibble, mỗi nibble được phân tách bằng dấu chấm.
+- IPv4 uses the special domain `in-addr.arpa`, reversing the order of the octets. For example, `192.0.2.10` is queried under `10.2.0.192.in-addr.arpa`.
+- IPv6 uses `ip6.arpa`, representing the address as reversed hexadecimal nibbles. The query name has 32 nibbles separated by dots.
 
-PTR record là dữ liệu do vùng reverse DNS quản lý. Người quản lý địa chỉ IP (hoặc đơn vị được ủy quyền) có thể cấu hình PTR; chủ sở hữu một bản ghi A/AAAA không nhất thiết kiểm soát vùng reverse tương ứng. Vì vậy:
+PTR records are managed by the reverse DNS zone. The administrator of the IP address block (or a delegated entity) configures PTR; the owner of an A/AAAA record does not necessarily control the corresponding reverse zone. Therefore:
 
-1. Hostname có A/AAAA không có nghĩa IP bắt buộc có PTR.
-2. PTR có thể trả về một tên khác với hostname ban đầu.
-3. Một địa chỉ có thể có nhiều PTR hoặc dữ liệu reverse thay đổi theo cấu hình.
-4. Không có PTR không có nghĩa IP không hoạt động hoặc dịch vụ bị lỗi.
+1. A hostname having A/AAAA records does not mean the IP must have a PTR record.
+2. PTR may return a different name from the original hostname.
+3. An address may have multiple PTR records, or reverse data may change per configuration.
+4. Having no PTR does not mean the IP is inactive or the service is broken.
 
-**Quan trọng:** `InetAddress` gọi cơ chế phân giải tên của JVM/nền tảng. Cơ chế đó có thể dựa trên DNS, tệp hosts hoặc naming service khác. Không thể khẳng định mọi lần `getHostName` hay `getCanonicalHostName` đều phát một truy vấn DNS PTR ra mạng.
+**Important:** `InetAddress` calls the JVM/platform name resolution mechanism. That mechanism may rely on DNS, the hosts file, or another naming service. You cannot assert that every call to `getHostName` or `getCanonicalHostName` sends a DNS PTR query over the network.
 
-## 4. Hostname được gắn không phải tên reverse
+## 4. An Attached Hostname Is Not a Reverse Name
 
-Một điểm dễ nhầm là overload `InetAddress.getByAddress(String host, byte[] addr)`:
+A common source of confusion is the `InetAddress.getByAddress(String host, byte[] addr)` overload:
 
 ```java
 byte[] ip = {(byte) 192, 0, 2, 10};
@@ -134,28 +134,28 @@ System.out.println(labelled.getHostAddress()); // 192.0.2.10
 System.out.println(labelled.getHostName());    // api.example.test
 ```
 
-`getByAddress(host, bytes)` chỉ gắn tên được cung cấp vào đối tượng. Nó không gọi resolver để xác minh hostname, không kiểm tra A/AAAA và không chứng minh tên ánh xạ tới byte đã truyền. `getHostName()` có thể trả tên đã gắn đó thay vì thực hiện reverse lookup.
+`getByAddress(host, bytes)` only attaches the supplied name to the object. It does not call the resolver to verify the hostname, does not check A/AAAA, and does not prove the name maps to the passed bytes. `getHostName()` can return that attached name instead of performing a reverse lookup.
 
-Đối chiếu ba cách tạo đối tượng:
+Comparing three ways of creating the object:
 
-| Cách tạo | Hostname có thể được lưu sẵn? | Ý nghĩa khi gọi `getHostName()` |
+| Creation method | Can hostname be pre-stored? | Meaning when calling `getHostName()` |
 |---|---|---|
-| `InetAddress.getByName("api.example.test")` | Có, nếu hostname được dùng để phân giải và gắn vào kết quả | Thường trả hostname đã biết |
-| `InetAddress.getByAddress(bytes)` | Không | Có thể reverse lookup |
-| `InetAddress.getByAddress("api.example.test", bytes)` | Có, theo đúng chuỗi được truyền | Trả tên đã gắn; không xác minh DNS |
+| `InetAddress.getByName("api.example.test")` | Yes, if the hostname was used for resolution and attached to the result | Usually returns the known hostname |
+| `InetAddress.getByAddress(bytes)` | No | May perform reverse lookup |
+| `InetAddress.getByAddress("api.example.test", bytes)` | Yes, matching the exact string passed | Returns the attached name; no DNS verification |
 
-`getCanonicalHostName()` có mục đích lấy tên canonical thông qua tra cứu ngược; không được dùng kết quả `getHostName()` của đối tượng có nhãn tùy ý để suy luận danh tính thật.
+`getCanonicalHostName()` aims to obtain the canonical name via reverse lookup; do not use `getHostName()` on an object with an arbitrary label to infer real identity.
 
-## 5. Resolver tùy biến Java 18: lookupByAddress
+## 5. Java 18 Custom Resolver: `lookupByAddress`
 
-JEP 418 bổ sung SPI `java.net.spi.InetAddressResolverProvider` từ Java 18. `InetAddressResolver` có hai điểm tra cứu:
+JEP 418 added the `java.net.spi.InetAddressResolverProvider` SPI in Java 18. `InetAddressResolver` has two lookup entry points:
 
-- `lookupByName(String, LookupPolicy)` cho phân giải xuôi hostname thành địa chỉ.
-- `lookupByAddress(byte[])` cho phân giải ngược địa chỉ thành hostname.
+- `lookupByName(String, LookupPolicy)` for forward resolution from hostname to addresses.
+- `lookupByAddress(byte[])` for reverse resolution from address to hostname.
 
-Khi `getHostName()` cần tìm tên cho đối tượng không có hostname ghi nhớ, hoặc `getCanonicalHostName()` cần tìm tên canonical, resolver tùy biến có thể nhận lời gọi `lookupByAddress`. Provider có thể ủy quyền về resolver tích hợp bằng đối tượng `builtinResolver` lấy từ `Configuration`.
+When `getHostName()` needs a name for an object with no remembered hostname, or `getCanonicalHostName()` needs the canonical name, the custom resolver can receive a `lookupByAddress` call. The provider can delegate to the built-in resolver using the `builtinResolver` obtained from `Configuration`.
 
-Ví dụ phần thân minh họa:
+Illustrative body example:
 
 ```java
 public String lookupByAddress(byte[] address)
@@ -165,35 +165,35 @@ public String lookupByAddress(byte[] address)
 }
 ```
 
-Đây là phần thân bên trong implementation `InetAddressResolver`, không phải một lớp provider hoàn chỉnh. `builtin` phải được lấy từ `configuration.builtinResolver()` khi provider được tạo. Không gọi `InetAddress.getByName` trong `lookupByAddress` để tìm tên thay thế; đó là tra cứu xuôi và không thực hiện đúng hợp đồng reverse. Cũng không gọi lại `getHostName` hoặc `getCanonicalHostName` trên đối tượng bên trong provider vì có thể tạo vòng lặp resolver.
+This is a method body inside an `InetAddressResolver` implementation, not a complete provider class. `builtin` must be obtained from `configuration.builtinResolver()` when the provider is created. Do not call `InetAddress.getByName` inside `lookupByAddress` as an alternative lookup; that is a forward lookup and does not fulfill the reverse contract. Also do not call `getHostName` or `getCanonicalHostName` on an object inside the provider, as that can create a resolver loop.
 
-### 5.1. Không phải mọi lời gọi đều làm provider chạy
+### 5.1. Not Every Call Causes the Provider to Run
 
-| Thao tác | Có thể gọi lookupByAddress? | Lý do |
+| Operation | Can call `lookupByAddress`? | Reason |
 |---|---|---|
-| `getHostAddress()` | Không | Chỉ định dạng byte IP |
-| `getHostName()` với hostname đã gắn | Thường không cần | Tên đã có sẵn trong đối tượng |
-| `getHostName()` với đối tượng chỉ có byte | Có | Có thể cần tìm reverse name |
-| `getCanonicalHostName()` | Có | Thử tìm tên canonical qua reverse lookup |
-| `getByAddress(byte[])` | Không tại thời điểm tạo | Chỉ tạo đối tượng từ byte |
-| `getByAddress(host, bytes)` | Không tại thời điểm tạo | Chỉ gắn hostname được truyền vào |
+| `getHostAddress()` | No | Only formats IP bytes |
+| `getHostName()` with attached hostname | Usually not needed | Name is already present on the object |
+| `getHostName()` on bytes-only object | Yes | May need to look up reverse name |
+| `getCanonicalHostName()` | Yes | Attempts to find canonical name via reverse lookup |
+| `getByAddress(byte[])` | No at creation time | Only creates object from bytes |
+| `getByAddress(host, bytes)` | No at creation time | Only attaches passed hostname |
 
-Không suy ra số lần provider được gọi từ số lần ứng dụng gọi phương thức. Tên đã gắn, trạng thái đối tượng, cache và resolver được chọn đều ảnh hưởng đường đi thực tế. Để quan sát, dùng địa chỉ thử nghiệm và provider có log, sau đó kiểm tra riêng từng trường hợp.
+Do not deduce how many times the provider was invoked from how many times the application called methods. Attached names, object state, caching, and the selected resolver all affect the actual path. To observe, use test addresses and a logging provider, then test each case separately.
 
-## 6. Reverse lookup có thể chậm và chặn luồng
+## 6. Reverse Lookups Can Be Slow and Blocking
 
-Reverse lookup phụ thuộc naming service của môi trường. Nếu không có PTR, DNS chậm, VPN không khả dụng hoặc resolver không phản hồi, thao tác tìm tên có thể kéo dài. Các phương thức `getHostName()` và `getCanonicalHostName()` không cung cấp tham số timeout riêng.
+Reverse lookup depends on the environment's naming service. If there is no PTR record, DNS is slow, a VPN is unavailable, or the resolver does not respond, the name lookup can take a long time. Neither `getHostName()` nor `getCanonicalHostName()` provides a separate timeout parameter.
 
-Ví dụ không nên đặt reverse lookup ngầm trong một vòng lặp xử lý request:
+Example of why an implicit reverse lookup should not be placed in a request-handling loop:
 
 ```java
 for (InetAddress clientAddress : clientAddresses) {
-    // Có thể thực hiện reverse lookup và chặn luồng.
+    // May perform reverse lookup and block the thread.
     log.info("Client: {}", clientAddress.getHostName());
 }
 ```
 
-Nếu mục tiêu chỉ là log IP, dùng:
+If the goal is only to log the IP, use:
 
 ```java
 for (InetAddress clientAddress : clientAddresses) {
@@ -201,24 +201,24 @@ for (InetAddress clientAddress : clientAddresses) {
 }
 ```
 
-Nếu nghiệp vụ thật sự cần hostname, hãy thiết kế việc tra cứu ở vị trí phù hợp: không chặn event loop, có giới hạn thời gian ở tầng gọi nếu kiến trúc hỗ trợ, ghi nhận lỗi/độ trễ và tránh gọi lặp không cần thiết. Không coi reverse lookup là một thao tác định dạng chuỗi miễn phí.
+If business logic truly needs the hostname, place the lookup appropriately: do not block event loops, apply timeouts at the calling layer if the architecture supports it, record failures/latency, and avoid redundant calls. Do not treat reverse lookup as a free string-formatting operation.
 
-## 7. An toàn: reverse DNS không xác thực danh tính
+## 7. Security: Reverse DNS Does Not Authenticate Identity
 
-Không dùng `getHostName()` hoặc `getCanonicalHostName()` để quyết định một kết nối có đáng tin cậy hay không:
+Do not use `getHostName()` or `getCanonicalHostName()` to decide whether a connection is trustworthy:
 
-- PTR có thể được cấu hình bởi bên quản lý dải IP, không nhất thiết bởi chủ sở hữu hostname ban đầu.
-- Reverse name có thể khác hostname trong URL hoặc tên dịch vụ mà ứng dụng mong đợi.
-- Bản ghi DNS có thể thay đổi, bị cấu hình sai hoặc bị kiểm soát bởi một bên không đáng tin.
-- Tên canonical trả về không phải chứng chỉ mật mã và không chứng minh peer đang kết nối sở hữu tên đó.
+- PTR records can be configured by whoever manages the IP range, not necessarily by the owner of the original hostname.
+- The reverse name may differ from the URL hostname or service name the application expects.
+- DNS records can change, be misconfigured, or be controlled by an untrusted party.
+- A returned canonical name is not a cryptographic certificate and does not prove the connected peer owns that name.
 
-Với HTTPS, xác thực danh tính máy chủ phải dựa trên **hostname đích** và kiểm tra chứng chỉ TLS (chuỗi tin cậy, SAN/hostname, thời hạn và chính sách bảo mật). Reverse lookup không thay thế TLS hostname verification.
+For HTTPS, server identity verification must rely on the **target hostname** and TLS certificate validation (trust chain, SAN/hostname, validity period, and security policy). Reverse lookup does not replace TLS hostname verification.
 
-Nếu ứng dụng nhận địa chỉ từ một nguồn không tin cậy, hãy coi hostname reverse là metadata để hiển thị/chẩn đoán. Không dùng nó để bỏ qua allowlist, cấp quyền, chọn tenant hoặc thay đổi chính sách bảo mật.
+If an application receives an address from an untrusted source, treat the reverse hostname as metadata for display/diagnostics. Do not use it to bypass allowlists, grant permissions, select tenants, or alter security policies.
 
-## 8. Ví dụ tổng hợp: so sánh ba phương thức
+## 8. Comprehensive Example: Comparing the Three Methods
 
-Tạo tệp `HostNameMethods.java`:
+Create the file `HostNameMethods.java`:
 
 ```java
 import java.net.InetAddress;
@@ -246,50 +246,50 @@ public class HostNameMethods {
 }
 ```
 
-Chạy:
+Run:
 
 ```text
 java HostNameMethods.java localhost
 java HostNameMethods.java example.com
 ```
 
-Đây là chương trình quan sát, không phải test có output cố định. Các kết quả hostname/canonical có thể phụ thuộc môi trường. Chú ý:
+This is an observational program, not a test with fixed output. Hostname/canonical outputs can depend on the environment. Note:
 
-1. `fromHost` có hostname gắn từ lần phân giải đầu.
-2. `fromBytes` được tạo từ byte nên không mang hostname đầu vào; gọi `getHostName` có thể phát sinh reverse lookup.
-3. `withLabel` mang tên được truyền vào; `getHostName` có thể trả tên đó mà không xác minh DNS.
-4. `getCanonicalHostName` có thể thực hiện reverse lookup trong cả các trường hợp; kết quả có thể khác hostname đã gắn.
+1. `fromHost` has the hostname attached from the initial resolution.
+2. `fromBytes` was created from bytes and carries no input hostname; calling `getHostName` may trigger a reverse lookup.
+3. `withLabel` carries the passed name; `getHostName` can return that name without verifying DNS.
+4. `getCanonicalHostName` can perform a reverse lookup in all cases; the result may differ from the attached hostname.
 
-Không dùng `example.com` hoặc tên miền công cộng làm fixture có kết quả PTR cố định. Để kiểm thử tự động, dùng resolver/provider giả lập hoặc môi trường DNS nội bộ có dữ liệu được kiểm soát.
+Do not use `example.com` or public domains as fixtures expecting fixed PTR results. For automated tests, use a mock resolver/provider or an internal DNS environment with controlled data.
 
-## 9. Lựa chọn API theo mục đích
+## 9. Choosing an API by Purpose
 
-| Mục đích | API nên dùng | Lý do |
+| Purpose | API to use | Reason |
 |---|---|---|
-| Ghi địa chỉ IP vào log | `getHostAddress()` | Không cần reverse lookup |
-| Hiển thị hostname đã dùng để tạo đối tượng | `getHostName()` | Trả hostname đã ghi nhớ nếu có |
-| Thử lấy tên canonical của địa chỉ | `getCanonicalHostName()` | Thực hiện mục tiêu reverse/canonical lookup |
-| Xác thực máy chủ HTTPS | HTTP/TLS client với hostname URL và xác minh chứng chỉ | Reverse DNS không xác thực danh tính |
-| Tránh lookup trong đường xử lý request | `getHostAddress()` | Chỉ định dạng IP |
-| Kiểm thử reverse resolver Java 18+ | `InetAddressResolver.lookupByAddress` | Đúng điểm vào của SPI cho lookup ngược |
+| Log an IP address | `getHostAddress()` | Needs no reverse lookup |
+| Display the hostname used to create the object | `getHostName()` | Returns remembered hostname if present |
+| Attempt to get the canonical name of the address | `getCanonicalHostName()` | Performs reverse/canonical lookup objective |
+| Authenticate an HTTPS server | HTTP/TLS client with URL hostname and certificate verification | Reverse DNS does not verify identity |
+| Avoid lookups on the request path | `getHostAddress()` | Only formats the IP |
+| Test Java 18+ reverse resolver | `InetAddressResolver.lookupByAddress` | Proper SPI entry point for reverse lookup |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. `getHostAddress()` khác `getHostName()` ở điểm nào về dữ liệu trả về và khả năng lookup?
-2. Một `InetAddress` được tạo bằng `getByName("api.example.test")`. Vì sao `getHostName()` có thể trả lại tên ban đầu mà không reverse lookup?
-3. Một `InetAddress` được tạo bằng `getByAddress(byte[])`. Điều gì có thể xảy ra khi gọi `getHostName()`?
-4. `getCanonicalHostName()` trả về gì nếu resolver không tìm được tên?
-5. PTR record có bắt buộc tồn tại khi một hostname có A/AAAA record không?
-6. Vì sao reverse DNS không thể dùng để xác minh danh tính peer HTTPS?
-7. Trong resolver provider Java 18+, phương thức nào phục vụ reverse lookup?
-8. Vì sao dùng `getHostName()` để log hàng nghìn kết nối có thể gây chậm?
+1. How does `getHostAddress()` differ from `getHostName()` in returned data and lookup capability?
+2. An `InetAddress` was created via `getByName("api.example.test")`. Why can `getHostName()` return the original name without a reverse lookup?
+3. An `InetAddress` was created via `getByAddress(byte[])`. What can happen when calling `getHostName()`?
+4. What does `getCanonicalHostName()` return if the resolver cannot find a name?
+5. Must a PTR record exist whenever a hostname has an A/AAAA record?
+6. Why cannot reverse DNS be used to verify the identity of an HTTPS peer?
+7. In a Java 18+ resolver provider, which method serves reverse lookups?
+8. Why can calling `getHostName()` to log thousands of connections cause slowdowns?
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được chuỗi IP, hostname đã gắn và tên canonical; biết phương thức nào có thể kích hoạt reverse lookup, hiểu vai trò của `lookupByAddress`, và chọn API phù hợp để tránh độ trễ hoặc lỗi xác thực danh tính.
+**Completion criteria:** You distinguish IP strings, attached hostnames, and canonical names; know which methods can trigger reverse lookups; understand the role of `lookupByAddress`; and select the right API to avoid latency or identity-verification bugs.
 
-## 11. Tài liệu chuẩn
+## 11. Authoritative References
 
-- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): hợp đồng `getHostAddress`, `getHostName` và `getCanonicalHostName`.
-- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): xác nhận các API đã có trong baseline Java 18.
-- [InetAddressResolver — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng `lookupByAddress` cho resolver tùy biến.
-- [InetAddressResolverProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): cấu hình và vòng đời provider.
-- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): SPI phân giải tên và reverse lookup được bổ sung từ Java 18.
+- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): contracts for `getHostAddress`, `getHostName`, and `getCanonicalHostName`.
+- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): confirms the APIs exist in the Java 18 baseline.
+- [InetAddressResolver — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): `lookupByAddress` contract for custom resolvers.
+- [InetAddressResolverProvider — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider configuration and lifecycle.
+- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): name resolution and reverse lookup SPI added in Java 18.

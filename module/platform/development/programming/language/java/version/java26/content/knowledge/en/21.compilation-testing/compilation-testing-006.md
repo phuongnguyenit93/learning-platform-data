@@ -1,25 +1,25 @@
-# Kiểm tra Javadoc, mã ví dụ và tính đúng của liên kết
+# Verifying Javadoc, Code Examples, and Link Integrity
 
-Javadoc có thể sinh ra một bộ tài liệu HTML hoàn chỉnh dù một số ví dụ không biên dịch được, liên kết trỏ sai API hoặc URL bên ngoài đã ngừng hoạt động. Vì vậy, một lần chạy `javadoc` thành công chưa đủ để khẳng định tài liệu chính xác. Cần kiểm tra riêng cú pháp và tham chiếu Javadoc, biên dịch/chạy các ví dụ, xác minh liên kết trong API và kiểm tra URL trong HTML được tạo ra.
+Javadoc can generate a complete HTML documentation site even when code examples fail to compile, links point to wrong APIs, or external URLs are broken. Consequently, a successful `javadoc` run alone is not enough to declare documentation accurate. You must separately validate Javadoc syntax and references, compile and run code examples, verify API cross-links, and check URLs in the generated HTML.
 
-Với JDK 26, quy trình nên dựa trên `javadoc`, DocLint, `javac --release 26`, external snippets và một link checker độc lập. Các công cụ này đều là công cụ phát triển ổn định; `{@snippet}` đã có từ JDK 18, không phải tính năng preview riêng của Java 26.
+With JDK 26, the workflow should build on `javadoc`, DocLint, `javac --release 26`, external snippets, and an independent link checker. All of these are stable development tools; `{@snippet}` has existed since JDK 18 and is not a preview feature unique to Java 26.
 
-## 1. Bốn lớp kiểm tra tài liệu
+## 1. Four Layers of Documentation Verification
 
-| Lớp kiểm tra | Câu hỏi | Công cụ chính |
+| Verification Layer | Question | Primary Tools |
 |---|---|---|
-| Documentation comments | Comment đặt đúng vị trí, tag đúng cú pháp, HTML hợp lệ và có đủ mô tả không? | `javadoc`, DocLint, `javac -Xlint:dangling-doc-comments` |
-| API references | `{@link}`, `@see`, `@param`, `@throws` trỏ đúng khai báo không? | DocLint `reference`, Javadoc `-link`/`-linkoffline` |
-| Code examples | Ví dụ có biên dịch và cho kết quả đúng trên JDK mục tiêu không? | `javac --release 26`, test framework, chạy ví dụ |
-| Generated links | File đích, URL, redirect và anchor có hoạt động không? | Link checker, HTTP client/crawler, HTML validator |
+| Documentation comments | Are comments placed properly, tags syntactically valid, HTML valid, and descriptions complete? | `javadoc`, DocLint, `javac -Xlint:dangling-doc-comments` |
+| API references | Do `{@link}`, `@see`, `@param`, and `@throws` resolve to the right declarations? | DocLint `reference`, Javadoc `-link`/`-linkoffline` |
+| Code examples | Do examples compile and produce expected results on the target JDK? | `javac --release 26`, test framework, running examples |
+| Generated links | Do target files, URLs, redirects, and anchors actually work? | Link checker, HTTP client/crawler, HTML validator |
 
-Mỗi lớp phát hiện một nhóm lỗi khác nhau. DocLint không chạy code trong ví dụ; compiler không kiểm tra URL HTTP; `-link` không xác nhận máy chủ bên ngoài còn phục vụ trang HTML; link checker cũng không thể chứng minh một ví dụ Java có hành vi đúng. CI nên chạy các bước này độc lập rồi tổng hợp kết quả.
+Each layer catches a different class of defects. DocLint does not execute code inside examples; the compiler does not verify HTTP URLs; `-link` does not verify whether an external server still serves the HTML page; and a link checker cannot prove a Java example behaves correctly. CI should run these steps independently and aggregate the results.
 
-## 2. Viết documentation comment để công cụ kiểm tra được
+## 2. Writing Documentation Comments That Tools Can Verify
 
-Javadoc nhận comment tài liệu đặt ngay trước khai báo mà comment mô tả. Nếu comment nằm sau annotation/modifier hoặc cách khai báo bởi một khai báo khác, nó có thể không được gắn với phần tử dự kiến. Khi có nhiều comment liên tiếp, comment gần khai báo nhất được dùng.
+Javadoc recognizes documentation comments placed immediately before the declaration they describe. If a comment appears after annotations/modifiers or is separated from the declaration by another declaration, it may fail to attach to the intended element. When multiple comments appear consecutively, the one closest to the declaration is used.
 
-Ví dụ comment cho một phương thức:
+Example comment for a method:
 
 ```java
 import java.util.Collection;
@@ -40,50 +40,50 @@ public final class Names {
 }
 ```
 
-Một comment tốt có các đặc điểm:
+A solid documentation comment has these traits:
 
-- Câu đầu mô tả ngắn gọn hành vi và được dùng làm summary trong trang API, index và bảng phương thức.
-- Mỗi tham số có `@param` đúng tên; tham số kiểu generic dùng dạng `@param <T>`.
-- Phương thức có giá trị trả về dùng `@return` mô tả điều kiện và ý nghĩa của kết quả.
-- Các exception quan trọng được mô tả bằng `@throws` hoặc `@exception` với đúng kiểu và điều kiện phát sinh.
-- Dùng `{@link ...}` khi muốn người đọc mở khai báo liên quan, `{@code ...}` khi chỉ muốn hiển thị code literal.
-- `@since` ghi phiên bản API thực sự được thêm vào thư viện; không ghi phiên bản JDK hiện tại chỉ vì tài liệu được tạo bằng JDK đó.
+- The first sentence concisely describes behavior and serves as the summary in API pages, indexes, and method tables.
+- Every parameter has a matching `@param` name; generic type parameters use `@param <T>`.
+- Methods with a return value use `@return` to state the conditions and meaning of the result.
+- Significant exceptions are documented with `@throws` or `@exception`, specifying the exact type and condition.
+- Use `{@link ...}` when readers should navigate to a related declaration, and `{@code ...}` when displaying a code literal only.
+- `@since` records the actual library version in which the API was added; do not enter the current JDK version merely because the docs were generated with that JDK.
 
-Đối với package, dùng `package-info.java`; đối với module, dùng comment ngay trước khai báo trong `module-info.java`. Không bắt đầu cấu trúc tài liệu mới bằng `package.html`, vì đây là cơ chế tương thích cũ; `package-info.java` là cách hiện hành.
+For packages, use `package-info.java`; for modules, place the comment directly before the declaration in `module-info.java`. Do not start new documentation structures with `package.html`, which is a legacy compatibility mechanism; `package-info.java` is the standard approach.
 
-## 3. DocLint trong JDK 26
+## 3. DocLint in JDK 26
 
-DocLint phát hiện các lỗi thường gặp trong documentation comment trước khi tài liệu được phát hành. Với `javadoc`, DocLint được bật mặc định. Có thể yêu cầu rõ tất cả nhóm kiểm tra và biến warning thành lỗi:
+DocLint detects common errors in documentation comments before docs are published. In `javadoc`, DocLint is enabled by default. You can explicitly enable all check groups and turn warnings into errors:
 
 ```bash
 javadoc --release 26 -encoding UTF-8 -docencoding UTF-8 -charset UTF-8 -Xdoclint:all -Werror -d build/javadoc -sourcepath src/main/java -subpackages com.example
 ```
 
-Lệnh trên dùng JDK 26 trở lên để chạy `javadoc`; `--release 26` đặt API/source baseline cho tài liệu. `-Werror` làm cho mọi warning khiến tiến trình trả lỗi, phù hợp với CI khi nhóm đã xử lý các warning hiện có. Nếu dự án có dependencies ngoài, thêm `--class-path` hoặc `--module-path` phù hợp.
+This command uses JDK 26 or newer to run `javadoc`; `--release 26` sets the API/source baseline for documentation. `-Werror` causes any warning to fail the process, fitting CI once existing warnings have been resolved. If the project has external dependencies, add `--class-path` or `--module-path` accordingly.
 
-DocLint chia kiểm tra thành năm nhóm:
+DocLint groups checks into five categories:
 
-| Nhóm | Kiểm tra | Ví dụ lỗi |
+| Group | Checks | Example Error |
 |---|---|---|
-| `accessibility` | Các vấn đề accessibility phổ biến | Ảnh thiếu `alt`, bảng thiếu caption |
-| `html` | Cấu trúc HTML thông dụng | Đặt block element bên trong inline element, thiếu thẻ đóng bắt buộc |
-| `missing` | Thiếu comment hoặc block tag | Thiếu mô tả lớp, thiếu `@param` hoặc `@return` |
-| `reference` | Tham chiếu tới phần tử Java | `{@link}`/`@see` không tìm thấy lớp hoặc method, tên `@param` sai |
-| `syntax` | Cú pháp documentation comment | `<`, `>` hoặc `&` chưa escape, tag Javadoc không hợp lệ |
+| `accessibility` | Common accessibility issues | Image missing `alt`, table missing caption |
+| `html` | Common HTML structure issues | Block element inside an inline element, missing required closing tag |
+| `missing` | Missing comments or block tags | Missing class description, missing `@param` or `@return` |
+| `reference` | References to Java elements | `{@link}`/`@see` cannot find class or method, wrong `@param` name |
+| `syntax` | Documentation comment syntax | Unescaped `<`, `>`, or `&`, invalid Javadoc tag |
 
-Có thể bật riêng nhóm cần điều tra, ví dụ:
+You can enable specific groups when investigating:
 
 ```bash
 javadoc -Xdoclint:html,syntax,accessibility -d build/javadoc -sourcepath src/main/java com.example
 ```
 
-`-Xdoclint:all` là lựa chọn phù hợp cho kiểm tra đầy đủ. `-Xdoclint:none` tắt toàn bộ kiểm tra và không nên dùng làm cấu hình CI lâu dài. Nếu đang chuyển đổi một codebase cũ có nhiều warning, có thể xử lý theo từng nhóm trong một giai đoạn ngắn, nhưng cần theo dõi số warning còn lại và kế hoạch loại bỏ.
+`-Xdoclint:all` is the right setting for comprehensive checks. `-Xdoclint:none` disables all checks and should not be a permanent CI configuration. When migrating a legacy codebase with many warnings, you can address groups incrementally during a short transition while tracking remaining warnings and a removal plan.
 
-### 3.1. DocLint không phải bộ kiểm tra HTML toàn diện
+### 3.1. DocLint Is Not a Full HTML Conformance Checker
 
-DocLint phát hiện các lỗi HTML thường gặp, không sửa comment và không bảo đảm toàn bộ HTML sinh ra tuân thủ mọi yêu cầu HTML5. Standard Doclet cũng không tự xác thực hoặc sửa HTML đầu vào. Sau khi sinh tài liệu, nên chạy HTML conformance checker và kiểm tra accessibility khi tài liệu là sản phẩm công khai.
+DocLint catches common HTML mistakes, does not rewrite comments, and does not guarantee that all generated HTML satisfies every HTML5 rule. The Standard Doclet likewise does not validate or repair input HTML. After generating docs, run an HTML conformance checker and accessibility checks when the documentation is public-facing.
 
-Ví dụ viết HTML trong comment:
+Example writing HTML inside a comment:
 
 ```java
 /**
@@ -103,32 +103,32 @@ Ví dụ viết HTML trong comment:
  */
 ```
 
-Khi muốn hiển thị dấu `<` hoặc `&` theo nghĩa văn bản, dùng `{@code ...}`, `{@literal ...}` hoặc HTML entity như `&lt;`, `&amp;`. Dùng HTML5 hợp lệ; cung cấp `alt` có ý nghĩa cho ảnh và caption cho bảng. Tránh chèn JavaScript hoặc HTML không tin cậy vào comment tài liệu.
+When displaying literal `<` or `&` characters, use `{@code ...}`, `{@literal ...}`, or HTML entities such as `&lt;` and `&amp;`. Write valid HTML5; provide meaningful `alt` text for images and captions for tables. Avoid embedding JavaScript or untrusted HTML in doc comments.
 
-### 3.2. Phát hiện comment đặt sai vị trí
+### 3.2. Detecting Misplaced Comments
 
-`javadoc` chỉ đọc comment gắn với khai báo theo quy tắc của nó. Để phát hiện documentation comment bị treo hoặc đặt sai vị trí, biên dịch source với:
+`javadoc` reads only comments attached to declarations per its placement rules. To catch dangling or misplaced documentation comments, compile source code with:
 
 ```bash
 javac --release 26 -Xlint:all,dangling-doc-comments -Werror -d build/classes @sources.txt
 ```
 
-`javac` không bật DocLint mặc định. Nếu muốn kiểm tra comment ngay ở bước compile, có thể thêm `-Xdoclint:all`; bước chạy `javadoc` vẫn cần thiết để xác nhận tài liệu được tạo đúng và các tham chiếu được phân giải trong ngữ cảnh doclet.
+`javac` does not enable DocLint by default. To check comments right during compilation, you can add `-Xdoclint:all`; running `javadoc` is still required to verify actual doc generation and doclet-context reference resolution.
 
-## 4. Kiểm tra các tag liên kết trong Javadoc
+## 4. Verifying Link Tags in Javadoc
 
-Javadoc có tag tham chiếu phần tử Java và tag liên kết tới tài liệu bên ngoài. Dùng đúng loại tag giúp DocLint phân giải được tên và tạo HTML link chính xác.
+Javadoc provides tags for referencing Java elements and linking to external docs. Using the right tag enables DocLint to resolve names and produce valid HTML links.
 
-| Tag | Công dụng | Ví dụ |
+| Tag | Purpose | Example |
 |---|---|---|
-| `{@link ...}` | Liên kết inline tới type/member | `{@link java.util.List#copyOf(java.util.Collection)}` |
-| `{@linkplain ...}` | Như `{@link}` nhưng hiển thị văn bản thường | `{@linkplain java.time.Instant Instant}` |
-| `@see` | Thêm mục tham khảo ở cuối comment | `@see java.util.List` |
-| `{@docRoot}` | Đường dẫn tương đối tới root của tài liệu sinh ra | `{@docRoot}/resources/example.json` |
-| `{@code ...}` | Hiển thị code literal, không tạo link | `{@code List.copyOf(input)}` |
-| `{@value ...}` | Hiển thị giá trị hằng compile-time | `{@value #DEFAULT_LIMIT}` |
+| `{@link ...}` | Inline link to a type or member | `{@link java.util.List#copyOf(java.util.Collection)}` |
+| `{@linkplain ...}` | Same as `{@link}` but rendered in plain text | `{@linkplain java.time.Instant Instant}` |
+| `@see` | Adds a reference entry at the bottom of the comment | `@see java.util.List` |
+| `{@docRoot}` | Relative path to the root of generated documentation | `{@docRoot}/resources/example.json` |
+| `{@code ...}` | Displays code literal without creating a link | `{@code List.copyOf(input)}` |
+| `{@value ...}` | Displays the value of a compile-time constant | `{@value #DEFAULT_LIMIT}` |
 
-Ví dụ tham chiếu method trong cùng lớp:
+Example referencing a method within the same class:
 
 ```java
 /**
@@ -153,39 +153,39 @@ public String normalize(String value) {
 }
 ```
 
-Khi method overload, phải ghi đúng signature cần link, gồm kiểu tham số và generic nếu cần. Ưu tiên dùng type đã import hoặc tên fully qualified rõ ràng; tránh viết một tên method trần khiến Javadoc không biết overload nào được nhắc tới. DocLint nhóm `reference` sẽ báo khi type/member không được tìm thấy.
+For overloaded methods, specify the exact target signature including parameter types and generics as needed. Prefer imported types or unambiguous fully qualified names; avoid writing a bare method name that leaves Javadoc uncertain which overload is meant. DocLint's `reference` group flags unresolvable types or members.
 
-### 4.1. Link tới Javadoc của dependency
+### 4.1. Linking to Dependency Javadoc
 
-Nếu type nằm ngoài tập package đang tạo tài liệu, dùng `-link` để Javadoc tạo hyperlink tới tài liệu API bên ngoài. URL phải trỏ tới thư mục gốc của Javadoc có file `element-list` hoặc `package-list`:
+When referenced types live outside the packages being documented, use `-link` so Javadoc generates hyperlinks to external API docs. The URL must point to the Javadoc root directory containing `element-list` or `package-list`:
 
 ```bash
 javadoc --release 26 -Xdoclint:all -Werror -d build/javadoc -sourcepath src/main/java -link https://docs.example.org/library/apidocs/ com.example
 ```
 
-Javadoc đọc `element-list` cho tài liệu dạng module hoặc `package-list` cho tài liệu dạng package để biết package/type nào có thể liên kết. URL phải là thư mục gốc, không phải đường dẫn tới file `element-list`.
+Javadoc reads `element-list` for modular docs or `package-list` for package-based docs to determine which packages/types can be linked. The URL must be the root directory, not the path to the `element-list` file itself.
 
-Nếu máy build không truy cập được file danh sách từ server nhưng đã tải file về trước, dùng `-linkoffline`:
+If the build machine cannot fetch list files from the server but you have downloaded them beforehand, use `-linkoffline`:
 
 ```bash
 javadoc --release 26 -Xdoclint:all -Werror -d build/javadoc -sourcepath src/main/java -linkoffline https://docs.example.org/library/apidocs/ tools/javadoc-index/library/ com.example
 ```
 
-Thư mục `tools/javadoc-index/library/` cần chứa `element-list` hoặc `package-list` tương ứng với bộ tài liệu bên ngoài. Không tự sửa nội dung các file danh sách do Javadoc tạo ra.
+The `tools/javadoc-index/library/` directory must contain the matching `element-list` or `package-list` for the external documentation. Do not hand-edit list files generated by Javadoc.
 
-Tài liệu Java SE có platform links được Standard Doclet hỗ trợ sẵn. Với dependency bên thứ ba, dùng `-link` hoặc `-linkoffline` theo cấu hình phiên bản API mà thư viện thực sự phát hành. Nếu tài liệu dependency không có element list phù hợp, kiểm tra cách phát hành Javadoc của vendor và cân nhắc link URL tường minh trong comment.
+Java SE docs have platform links supported out of the box by the Standard Doclet. For third-party dependencies, configure `-link` or `-linkoffline` matching the API version the library actually ships. If a dependency's docs lack an appropriate element list, check how the vendor publishes Javadoc and consider explicit URL links in comments.
 
-### 4.2. Những gì -link không kiểm tra
+### 4.2. What `-link` Does Not Check
 
-`-link` xác định tên package/module dựa trên `element-list` hoặc `package-list` và tạo URL trong HTML. Nó không phải crawler để xác nhận từng trang đích, fragment/anchor hoặc server HTTP vẫn hoạt động. Vì vậy có thể tạo thành công Javadoc nhưng hyperlink vẫn trả về 404, redirect sai hoặc trỏ tới anchor không tồn tại.
+`-link` resolves package/module names using `element-list` or `package-list` and constructs HTML URLs. It is not a crawler that verifies individual target pages, fragments/anchors, or live HTTP servers. Thus Javadoc can succeed even when hyperlinks return 404, redirect incorrectly, or target missing anchors.
 
-`-linksource` tạo trang HTML hiển thị source code và link từ API tới source. Cần cân nhắc trước khi dùng cho tài liệu công khai: tùy chọn này có thể làm lộ implementation details, gồm private classes, fields và method bodies trong source được đưa vào tài liệu.
+`-linksource` generates HTML pages displaying source code and links API docs to that source. Think carefully before enabling it for public docs: it can expose implementation details, including private classes, fields, and method bodies present in the documented sources.
 
-## 5. Dùng @snippet để quản lý ví dụ code
+## 5. Using `@snippet` to Manage Code Examples
 
-`{@snippet ...}` được giới thiệu từ JDK 18 qua JEP 413. Nó cho phép nhúng code inline hoặc lấy nội dung từ file bên ngoài; Standard Doclet hỗ trợ syntax highlighting và markup để highlight, thay thế hoặc chọn region. Snippet cải thiện cách trình bày ví dụ nhưng **không tự biên dịch hoặc chạy code**.
+`{@snippet ...}` was introduced in JDK 18 via JEP 413. It lets you embed inline code or pull content from external files; the Standard Doclet supports syntax highlighting and markup to highlight, replace, or select regions. Snippets improve example presentation, **but do not automatically compile or execute code**.
 
-Ví dụ inline:
+Inline example:
 
 ```java
 /**
@@ -198,11 +198,11 @@ Ví dụ inline:
  */
 ```
 
-Inline snippet phù hợp với đoạn ngắn. Vì nội dung nằm bên trong documentation comment, không được chứa chuỗi `*/` làm kết thúc comment; dấu ngoặc nhọn phải cân bằng; Unicode escape được xử lý khi source parse. Nếu ví dụ cần block comment, regex có chuỗi `*/` hoặc code dài, dùng external snippet.
+Inline snippets fit short fragments. Because their text sits inside a documentation comment, they cannot contain `*/` (which closes the comment), braces must balance, and Unicode escapes are processed during source parsing. If an example needs block comments, regexes containing `*/`, or longer code, use an external snippet.
 
-### 5.1. External snippet để có thể biên dịch và chạy
+### 5.1. External Snippets for Compiling and Running
 
-Đặt file ví dụ trong thư mục `snippet-files` bên cạnh package source. Ví dụ cấu trúc:
+Place example files inside a `snippet-files` directory beside the package sources. Example layout:
 
 ```text
 src/main/java/
@@ -212,7 +212,7 @@ src/main/java/
       NameFormatterExample.java
 ```
 
-Trong Javadoc của `NameFormatter.java`:
+In `NameFormatter.java`'s Javadoc:
 
 ```java
 /**
@@ -241,26 +241,26 @@ public class NameFormatterExample {
 }
 ```
 
-Javadoc lấy region `basic` để hiển thị. File external là source code thật, có thể đưa vào bước biên dịch và chạy kiểm thử độc lập. Nếu lưu snippets ở một cây thư mục riêng, truyền đường dẫn bằng `--snippet-path`; trên Windows, nhiều đường dẫn phân tách bằng dấu `;`, trên Linux/macOS bằng dấu `:`.
+Javadoc extracts the `basic` region for display. The external file is real source code that can be compiled and tested independently. If snippets live in a separate directory tree, pass `--snippet-path`; on Windows, separate multiple paths with `;`, and on Linux/macOS with `:`.
 
 ```bash
 javadoc --release 26 -Xdoclint:all -Werror -d build/javadoc -sourcepath src/main/java -subpackages com.example
 ```
 
-Lệnh trên dùng thư mục `snippet-files` nằm cạnh package. Nếu snippets được lưu ở cây riêng `docs/snippets`, thêm `--snippet-path docs/snippets` vào lệnh.
+The command above uses the `snippet-files` directory alongside the package. If snippets live in a separate `docs/snippets` tree, add `--snippet-path docs/snippets`.
 
-Với snippet Java, có thể biên dịch file external như source bình thường:
+For Java snippets, compile the external file as regular source code:
 
 ```bash
 javac --release 26 -Xlint:all -Werror -d build/snippets src/main/java/com/example/api/snippet-files/NameFormatterExample.java
 java -cp build/snippets NameFormatterExample
 ```
 
-Nếu snippet phụ thuộc class của ứng dụng hoặc thư viện ngoài, thêm classpath/module path tương ứng. Khi ví dụ là một đoạn code fragment không tự tạo thành compilation unit, hãy đặt nó trong external example class có import, method và context cần thiết rồi chọn region để Javadoc hiển thị đúng phần muốn dạy.
+If the snippet depends on application classes or external libraries, add the corresponding classpath/module path. When an example is a code fragment that is not a standalone compilation unit, place it inside an external example class with required imports, methods, and context, then select a region so Javadoc displays only the instructional slice.
 
-### 5.2. Kiểm thử ví dụ, không chỉ biên dịch
+### 5.2. Testing Examples, Not Just Compiling Them
 
-Một ví dụ biên dịch được vẫn có thể minh họa sai hành vi hoặc cho kết quả không như mô tả. Với ví dụ có output hoặc điều kiện biên, nên có test tự động:
+An example that compiles can still demonstrate wrong behavior or produce unexpected output. For examples with outputs or boundary conditions, write automated tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -280,17 +280,17 @@ class NameFormatterExampleTest {
 }
 ```
 
-Đặt test cạnh module/test source phù hợp và chạy bằng build tool của dự án. Nếu ví dụ có thao tác file, mạng hoặc thời gian, dùng temporary directory, fake server hoặc `Clock` cố định để test lặp lại được. Không dựa vào một lần copy code từ trang HTML rồi chạy thủ công.
+Place tests under the appropriate module/test source directory and run them with your project's build tool. If an example touches files, networking, or time, use a temporary directory, fake server, or fixed `Clock` so tests are repeatable. Never rely on copying code from rendered HTML pages to test manually once.
 
-### 5.3. Khi nào dùng hybrid snippet?
+### 5.3. When to Use Hybrid Snippets
 
-Hybrid snippet chứa cả phần inline để trình bày và tham chiếu tới external file/region để kiểm chứng nội dung. Standard Doclet so sánh kết quả xử lý hai phần và báo nếu chúng không khớp. Cách này phù hợp khi ví dụ đã ổn định và nhóm muốn đảm bảo đoạn hiển thị không bị lệch khỏi code được biên dịch.
+A hybrid snippet contains both inline text for presentation and a reference to an external file/region for verification. The Standard Doclet compares the processed output of both and reports an error if they diverge. This works well once examples stabilize and the team wants to ensure displayed code never drifts from compiled code.
 
-Trong giai đoạn viết ban đầu, nên dùng inline hoặc external riêng để giảm công việc đồng bộ. Khi ví dụ đã ổn định, chuyển thành hybrid nếu cần giữ một bản minh họa được kiểm tra theo source.
+During initial authoring, prefer standalone inline or external snippets to minimize synchronization overhead. Once stable, convert to hybrid if you need source-verified inline presentation.
 
-## 6. Biên dịch code ví dụ theo đúng Java release
+## 6. Compiling Code Examples Against the Right Java Release
 
-Khi module học Java 26, mọi ví dụ dùng API hoặc syntax của Java 26 phải được kiểm tra bằng JDK 26 trở lên. Kiểm tra phiên bản của cả `java`, `javac` và `javadoc`; `--release 26` trên một JDK cũ không làm cho tool đó có thêm API hoặc doclet mới của JDK 26.
+For a Java 26 learning module, all examples using Java 26 APIs or syntax must be verified on JDK 26 or newer. Check the versions of `java`, `javac`, and `javadoc`; passing `--release 26` to an older JDK does not give that tool JDK 26 APIs or doclets.
 
 ```bash
 java --version
@@ -298,72 +298,72 @@ javac --version
 javadoc --version
 ```
 
-Biên dịch source của ứng dụng với API baseline Java 26:
+Compile application sources against the Java 26 API baseline:
 
 ```bash
 javac --release 26 -Xlint:all -Werror -d build/classes @sources.txt
 ```
 
-`--release 26` giới hạn language rules, class-file target và Java SE/JDK API có sẵn theo release 26. Nếu source sử dụng API mới hơn Java 26, compiler sẽ báo lỗi thay vì vô tình biên dịch theo JDK đang cài. Khi tài liệu dành cho một baseline thấp hơn, dùng đúng `--release` mà sản phẩm hỗ trợ và không đưa API mới hơn vào ví dụ.
+`--release 26` constrains language rules, class-file target, and available Java SE/JDK APIs to release 26. If source code calls an API newer than Java 26, the compiler emits an error instead of silently compiling against the installed JDK. When documentation targets an older baseline, use the exact `--release` the product supports and omit newer APIs from examples.
 
-Nếu ví dụ sử dụng preview feature, phải ghi rõ feature đang ở trạng thái preview của release nào và biên dịch/chạy bằng cùng JDK release với `--enable-preview --release 26`. Không trình bày preview API như API final; bài học này ưu tiên ví dụ dùng API ổn định đang áp dụng.
+If an example uses a preview feature, state clearly which release's preview it belongs to and compile/run with that same JDK release using `--enable-preview --release 26`. Never present preview APIs as final APIs; this lesson prioritizes examples built on stable APIs.
 
-Với project modular, cung cấp `--module-path` và module source path tương ứng. Với project có annotation processor hoặc generated source, chạy bước generate/compile trước khi tạo Javadoc để các khai báo và type cần liên kết đều có trong classpath/module path.
+For modular projects, pass `--module-path` and the corresponding module source path. For projects with annotation processors or generated sources, run generation/compilation before generating Javadoc so all declarations and types referenced by links exist on the classpath/module path.
 
-## 7. Kiểm tra link trong HTML được tạo ra
+## 7. Verifying Links in Generated HTML
 
-Sau khi `javadoc` sinh xong, cần kiểm tra HTML output như một website tĩnh. Có ba nhóm link:
+Once `javadoc` finishes, treat the HTML output like a static website and check its links across three categories:
 
-| Nhóm | Ví dụ | Cách kiểm tra |
+| Category | Examples | How to Verify |
 |---|---|---|
-| Link nội bộ | Trang lớp, method, package, index, fragment | Kiểm tra file đích tồn tại và anchor `id` có trong file |
-| Link tới Javadoc dependency | `{@link ExternalType}` được tạo qua `-link` | Kiểm tra `element-list`/`package-list`, URL cuối cùng và trang API đích |
-| URL bên ngoài trong nội dung | Link RFC, hướng dẫn vendor, website | Dùng link checker/crawler HTTP riêng, theo redirect và kiểm tra status |
+| Internal links | Class, method, package, index, and fragment pages | Verify target files exist and `id` anchors exist in those files |
+| Dependency Javadoc links | `{@link ExternalType}` generated via `-link` | Verify `element-list`/`package-list`, final URL, and target API page |
+| External URLs in text | RFC links, vendor guides, websites | Run a separate HTTP link checker/crawler, follow redirects, check status |
 
-Một công cụ kiểm tra link có thể quét toàn bộ thư mục `build/javadoc` và các file Markdown chứa nguồn liên kết. Ví dụ có thể dùng Lychee hoặc Linkinator; cấu hình để kiểm tra cả link tương đối và URL HTTP/HTTPS. Khi CI chạy trong môi trường không có Internet, tách kiểm tra link ngoài thành job riêng hoặc dùng allowlist/cache phù hợp.
+A link checker can scan the entire `build/javadoc` output directory as well as source Markdown files. Tools such as Lychee or Linkinator can check both relative links and HTTP/HTTPS URLs. When CI runs in an air-gapped environment, separate external link checks into a dedicated job or use appropriate allowlists/caches.
 
-Khi xác minh URL HTTP, cần lưu ý:
+When verifying HTTP URLs, keep in mind:
 
-- Theo redirect tới URL cuối cùng và xác minh response cuối có nội dung mong đợi.
-- Không mặc định `HEAD` luôn được server hỗ trợ; một số server chỉ xử lý `GET` hoặc trả 405 cho `HEAD`.
-- Dùng timeout, retry có giới hạn và concurrency hợp lý để tránh bị rate limit.
-- Phân biệt 401/403 do chính sách truy cập với 404 thực sự không tồn tại; đánh dấu các link cần xác thực thay vì bỏ qua tất cả lỗi.
-- Kiểm tra fragment/anchor sau khi tải HTML nếu checker hỗ trợ; HTTP 200 không bảo đảm `#method-name` có tồn tại.
-- Kiểm tra link tương đối và ảnh trong `doc-files` có file tương ứng sau khi Javadoc copy chúng vào output.
-- Pin link tài liệu theo release khi nội dung cần đúng Java 26, ví dụ API Java SE 26, thay vì luôn trỏ tới trang `latest` có thể thay đổi.
+- Follow redirects to the final URL and verify the final response serves the expected content.
+- Do not assume servers always support `HEAD`; some handle only `GET` or return 405 to `HEAD`.
+- Configure timeouts, bounded retries, and reasonable concurrency to avoid rate limiting.
+- Distinguish 401/403 access-policy responses from true 404 missing pages; flag auth-gated links explicitly rather than ignoring all failures.
+- Check fragments/anchors after fetching HTML if the checker supports it; HTTP 200 does not guarantee `#method-name` exists.
+- Verify relative links and images in `doc-files` resolve after Javadoc copies them to the output.
+- Pin documentation links to a specific release when content must match Java 26 (such as Java SE 26 APIs), rather than always pointing to mutable `latest` pages.
 
-Không dùng `javadoc -link` thay cho link checker. `-link` chỉ xây dựng liên kết từ danh sách API bên ngoài; nó không xác nhận trang đích hoặc anchor còn sống.
+Never treat `javadoc -link` as a substitute for a link checker. `-link` only builds hyperlinks from an external API index; it does not confirm target pages or anchors are alive.
 
-## 8. Kiểm tra nội dung HTML và accessibility
+## 8. Checking HTML Content and Accessibility
 
-Sau khi kiểm tra link, mở một số trang đại diện trong browser để kiểm tra phần render thực tế:
+After link verification, open representative pages in a browser to inspect actual rendering:
 
-- Trang package/module overview và trang lớp có summary dễ hiểu.
-- Link method overload dẫn tới đúng phần tử.
-- Code snippet giữ indentation, syntax highlighting và region như mong muốn.
-- Bảng, ảnh, heading và danh sách hiển thị đúng trên màn hình nhỏ.
-- Nội dung có dấu tiếng Việt hiển thị đúng UTF-8.
-- Không có link trỏ tới file source hoặc tài nguyên nội bộ ngoài ý muốn.
+- Package/module overviews and class pages have clear summaries.
+- Overloaded method links navigate to the exact intended member.
+- Code snippets preserve indentation, syntax highlighting, and regions as intended.
+- Tables, images, headings, and lists render cleanly on narrow viewports.
+- Accented Unicode text (e.g., Vietnamese) renders properly as UTF-8.
+- No unintended links point to raw source files or internal resources.
 
-DocLint kiểm tra một số vấn đề accessibility phổ biến như ảnh thiếu `alt` và bảng thiếu caption, nhưng không thay thế kiểm tra accessibility chuyên sâu. Nếu Javadoc là tài liệu công khai, có thể chạy HTML validator và accessibility checker trên output để phát hiện lỗi cấu trúc, contrast, thứ tự heading và khả năng điều hướng bằng bàn phím.
+DocLint checks common accessibility issues such as missing `alt` attributes on images and missing captions on tables, but does not replace dedicated accessibility testing. For public-facing Javadoc, run an HTML validator and accessibility checker on the generated output to catch structural errors, contrast issues, heading order, and keyboard navigation problems.
 
-## 9. Tích hợp vào CI
+## 9. CI Integration
 
-Một pipeline kiểm tra tài liệu cho Java 26 có thể tổ chức như sau:
+A documentation verification pipeline for Java 26 can be structured as follows:
 
 ```mermaid
 flowchart TD
-    A[Checkout source và dependency] --> B[Xác nhận JDK 26+]
-    B --> C[Compile source với --release 26]
-    C --> D[Chạy unit/integration tests]
-    D --> E[Chạy javadoc với DocLint và -Werror]
-    E --> F[Compile và chạy external snippets]
-    F --> G[Validate HTML và kiểm tra local links]
-    G --> H[Kiểm tra external URLs và anchors]
-    H --> I[Review output rồi publish docs]
+    A[Checkout source and dependencies] --> B[Verify JDK 26+]
+    B --> C[Compile source with --release 26]
+    C --> D[Run unit/integration tests]
+    D --> E[Run javadoc with DocLint and -Werror]
+    E --> F[Compile and run external snippets]
+    F --> G[Validate HTML and check local links]
+    G --> H[Check external URLs and anchors]
+    H --> I[Review output and publish docs]
 ```
 
-Ví dụ lệnh trong một job CI:
+Sample commands in a CI job:
 
 ```bash
 javac --release 26 -Xlint:all -Werror -d build/classes @sources.txt
@@ -373,51 +373,51 @@ javac --release 26 -Xlint:all -Werror -d build/snippets src/main/java/com/exampl
 java -cp build/snippets NameFormatterExample
 ```
 
-Các lệnh trên minh họa thứ tự và mức kiểm tra; thay `sources.txt`, test runner, package name và snippet paths bằng cấu trúc thực tế của dự án. Nếu dùng Maven hoặc Gradle, cấu hình task Javadoc để truyền `--release`, `-Xdoclint:all` và `-Werror`, đồng thời giữ cùng JDK toolchain cho compile, Javadoc và test. Không để build tool âm thầm dùng một JDK khác với JDK đang compile source.
+These commands illustrate order and verification depth; substitute your project's actual `sources.txt`, test runner, package names, and snippet paths. With Maven or Gradle, configure the Javadoc task to pass `--release`, `-Xdoclint:all`, and `-Werror`, while keeping the same JDK toolchain across compilation, Javadoc, and tests. Do not allow the build tool to silently use a different JDK than the one compiling sources.
 
-Nên lưu artifact HTML của mỗi lần build để reviewer có thể xem output đúng với commit. Chỉ publish sau khi Javadoc, compile examples, tests và link checks đều đạt.
+Archive the generated HTML artifact per build so reviewers can inspect the exact output for each commit. Publish only after Javadoc generation, example compilation, tests, and link checks all pass.
 
-## 10. Những lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Fix |
 |---|---|---|
-| `reference not found` | Sai tên type/member, sai overload hoặc thiếu dependency trên classpath/module path | Sửa `{@link}`/`@see`, thêm dependency phù hợp và kiểm tra signature |
-| `@param` không khớp | Tên parameter trong comment khác source hoặc thiếu type parameter tag | Đồng bộ tên, dùng `@param <T>` cho generic |
-| HTML warning/error | Tag đóng sai, block/inline nesting không hợp lệ, ký tự đặc biệt chưa escape | Sửa HTML5 và dùng `{@code}`/entity cho ký tự literal |
-| Thiếu comment/tag | Public API thiếu summary, `@param`, `@return` | Viết mô tả có ý nghĩa; không tắt `missing` để che lỗi |
-| Snippet hiển thị nhưng không compile | Standard Doclet chỉ render snippet | Dùng external snippet và compile bằng `javac` |
-| Snippet khác code chạy thật | Ví dụ được copy riêng, không đồng bộ source | Dùng external/hybrid snippet và test output |
-| External API link không được tạo | Thiếu `element-list`/`package-list`, sai root URL hoặc sai modularity | Sửa `-link`/`-linkoffline` và kiểm tra file danh sách |
-| Javadoc chạy thành công nhưng URL trả 404 | `-link` không kiểm tra trang/anchor HTTP | Chạy link checker trên output |
-| Link trả 403/429 | Server yêu cầu quyền hoặc rate limit crawler | Xác minh thủ công, giới hạn concurrency, cấu hình allowlist có lý do |
-| Tài liệu compile trên máy dev nhưng lỗi CI | JDK/toolchain hoặc dependency khác nhau | Pin JDK toolchain và version dependency trong CI |
-| Output không giống source mong đợi | Comment đặt sai vị trí hoặc Javadoc chọn comment gần khai báo hơn | Dùng `-Xlint:dangling-doc-comments` và kiểm tra vị trí comment |
+| `reference not found` | Misspelled type/member, wrong overload, or missing dependency on classpath/module path | Fix `{@link}`/`@see`, add missing dependency, and check signature |
+| `@param` mismatch | Parameter name in comment differs from source or missing type parameter tag | Align names; use `@param <T>` for generics |
+| HTML warning/error | Mismatched closing tags, invalid block/inline nesting, unescaped special characters | Fix HTML5 structure and use `{@code}` or entities for literals |
+| Missing comments/tags | Public API lacks summary, `@param`, or `@return` | Write meaningful descriptions; do not disable `missing` to hide gaps |
+| Snippet renders but fails to compile | Standard Doclet only renders snippets | Use external snippets and compile with `javac` |
+| Snippet diverges from real code | Example was copied separately and fell out of sync | Use external/hybrid snippets and test outputs |
+| External API links missing | Missing `element-list`/`package-list`, wrong root URL, or modularity mismatch | Fix `-link`/`-linkoffline` and inspect the list file |
+| Javadoc succeeds but URLs return 404 | `-link` does not check live HTTP pages or anchors | Run a link checker against generated output |
+| Links return 403/429 | Server requires auth or rate-limits crawlers | Verify manually, throttle concurrency, configure justified allowlists |
+| Docs pass locally but fail in CI | Mismatched JDK/toolchain or dependency versions | Pin JDK toolchain and dependency versions in CI |
+| Output differs from expected source | Misplaced comment or Javadoc picked a closer comment | Enable `-Xlint:dangling-doc-comments` and check comment placement |
 
-Không tắt DocLint toàn cục chỉ để build xanh. Nếu cần suppress một warning cụ thể, dùng `@SuppressWarnings("doclint:...")` trên khai báo liên quan, ghi rõ lý do và chỉ suppress đúng nhóm cần thiết. Suppress có thể bỏ qua cả warning lẫn error trong nhóm đó, vì vậy nên giới hạn phạm vi.
+Never disable DocLint globally just to turn a build green. When suppressing a specific warning is justified, place `@SuppressWarnings("doclint:...")` on the specific declaration, document the reason, and suppress only the exact group needed. Suppression can hide both warnings and errors in that group, so keep its scope narrow.
 
-## 11. Checklist trước khi phát hành Javadoc
+## 11. Pre-Publish Javadoc Checklist
 
-- [ ] `java`, `javac` và `javadoc` chạy bằng JDK 26 trở lên.
-- [ ] Source được biên dịch với `--release 26` và warning quan trọng được xử lý.
-- [ ] Documentation comment đặt ngay trước khai báo đúng; package/module dùng `package-info.java`/`module-info.java`.
-- [ ] Summary, `@param`, `@return`, `@throws` và `@since` phản ánh đúng hợp đồng API.
-- [ ] `javadoc -Xdoclint:all -Werror` chạy thành công.
-- [ ] `{@link}`, `{@linkplain}`, `@see` và `{@docRoot}` trỏ đúng phần tử/tài nguyên.
-- [ ] External Javadoc links dùng đúng `element-list`/`package-list` hoặc `-linkoffline`.
-- [ ] External snippets được biên dịch và kiểm thử; inline snippets được review theo source.
-- [ ] Ví dụ có output hoặc logic quan trọng có unit/integration test.
-- [ ] HTML output được kiểm tra link nội bộ, URL ngoài, redirect và anchor.
-- [ ] HTML/accessibility được kiểm tra bổ sung khi tài liệu công khai.
-- [ ] Output được mở kiểm tra trực quan trước khi publish.
-- [ ] Link tài liệu API được pin đúng release Java mà bài học nhắm tới.
+- [ ] `java`, `javac`, and `javadoc` run on JDK 26 or newer.
+- [ ] Sources compile with `--release 26` and important warnings are resolved.
+- [ ] Documentation comments sit directly before the right declarations; packages/modules use `package-info.java`/`module-info.java`.
+- [ ] Summaries, `@param`, `@return`, `@throws`, and `@since` accurately reflect the API contract.
+- [ ] `javadoc -Xdoclint:all -Werror` passes cleanly.
+- [ ] `{@link}`, `{@linkplain}`, `@see`, and `{@docRoot}` point to valid elements/resources.
+- [ ] External Javadoc links use matching `element-list`/`package-list` or `-linkoffline`.
+- [ ] External snippets are compiled and tested; inline snippets are reviewed against source.
+- [ ] Examples with non-trivial output or logic have unit/integration tests.
+- [ ] HTML output is checked for internal links, external URLs, redirects, and anchors.
+- [ ] Additional HTML/accessibility validation is run for public documentation.
+- [ ] Rendered output is visually inspected before publishing.
+- [ ] API documentation links are pinned to the exact Java release targeted by the lesson.
 
-## 12. Phân biệt API ổn định và công cụ theo JDK
+## 12. Distinguishing Stable Tools and JDK Releases
 
-Javadoc, DocLint, `javac --release`, `-link`, `-linkoffline` và `{@snippet}` là công cụ/tính năng hiện hành trên JDK 26; không cần `--enable-preview` hoặc incubator module. `{@snippet}` có từ JDK 18, vì vậy nên xem đây là công cụ chuẩn để trình bày code examples trên Java 26 chứ không phải một cải tiến mới chỉ xuất hiện trong release này.
+Javadoc, DocLint, `javac --release`, `-link`, `-linkoffline`, and `{@snippet}` are standard, current tools on JDK 26; none require `--enable-preview` or an incubator module. `{@snippet}` has been available since JDK 18, so treat it as the standard mechanism for presenting code examples on Java 26 rather than a brand-new feature of this release.
 
-Điều cần pin theo release là JDK toolchain và API baseline của ví dụ. `--release 26` kiểm tra source/API theo Java 26; `javadoc` chạy bằng JDK 26+ tạo tài liệu phù hợp với doclet hiện hành. Khi nâng lên JDK khác, hãy chạy lại compile, DocLint, snippet tests và link checks để phát hiện API hoặc URL đã thay đổi.
+What must be pinned per release are the JDK toolchain and the example API baseline. `--release 26` checks sources and APIs against Java 26; running `javadoc` on JDK 26+ produces docs with the current doclet. Whenever upgrading to another JDK, rerun compilation, DocLint, snippet tests, and link checks to catch changed APIs or URLs.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 Javadoc Guide](https://docs.oracle.com/en/java/javase/26/javadoc/index.html)
 - [Java SE 26 `javadoc` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html)

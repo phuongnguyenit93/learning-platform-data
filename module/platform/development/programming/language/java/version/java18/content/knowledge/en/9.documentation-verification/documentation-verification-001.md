@@ -1,34 +1,34 @@
-# Tổ chức lớp ví dụ có thể biên dịch và trích đúng region vào tài liệu API
+# Organizing Compilable Example Classes and Extracting Exact Regions into API Documentation
 
-## 1. Bài toán: tài liệu minh họa phải khớp với mã chạy thật
+## 1. The Problem: Documentation Examples Must Match Runnable Code
 
-Trong tài liệu API, một đoạn mã ngắn giúp người đọc hiểu nhanh cách gọi phương thức, giá trị trả về và cách xử lý lỗi. Tuy nhiên, nếu chép mã trực tiếp vào chú thích Javadoc rồi sửa API ở nơi khác, ví dụ có thể không còn biên dịch hoặc đưa ra kết quả sai.
+In API documentation, a short code snippet helps readers quickly understand how to call a method, what it returns, and how errors are handled. However, if you copy code directly into a Javadoc comment and later modify the API elsewhere, the example may no longer compile or may produce incorrect results.
 
-Từ **Java 18**, JEP 413 đưa thẻ **`{@snippet ...}`** vào Standard Doclet của Javadoc. Tính năng này vẫn được hỗ trợ trên các JDK hiện đại. Thay vì lặp lại ví dụ ở hai nơi, ta có thể:
+Starting in **Java 18**, JEP 413 introduced the **`{@snippet ...}`** tag to the Javadoc Standard Doclet. This feature remains supported in modern JDKs. Instead of duplicating an example in two places, you can:
 
-1. Viết **một lớp Java hoàn chỉnh**, có thể biên dịch và chạy để kiểm tra hành vi.
-2. Đặt các dấu **`@start region=...`** và **`@end region=...`** quanh những phần cần đưa vào tài liệu.
-3. Dùng **`{@snippet class=... region=...}`** trong Javadoc để lấy chính xác phần mã đó.
-4. Chạy cả **`javac`**, chương trình kiểm tra và **`javadoc`** trong quá trình phát triển hoặc CI.
+1. Write **a complete Java class** that can be compiled and executed to verify its behavior.
+2. Place **`@start region=...`** and **`@end region=...`** markers around the sections you want to include in the documentation.
+3. Use **`{@snippet class=... region=...}`** in Javadoc to pull in that exact piece of code.
+4. Run **`javac`**, the verification program, and **`javadoc`** during development or in CI.
 
-Bài này thuộc phần **Kiểm chứng tài liệu** của mô-đun **JAVA_VERSION_JAVA18**. Trọng tâm là khả năng tổ chức và kiểm chứng các ví dụ cho tài liệu API, đặc biệt là cú pháp snippet xuất hiện ở Java 18 và còn hữu ích khi làm việc với JDK hiện đại. Không cần dùng tính năng preview hay API đã lỗi thời.
+This lesson belongs to the **Documentation Verification** section of the **JAVA_VERSION_JAVA18** module. The focus is on organizing and verifying examples for API documentation, specifically the snippet syntax introduced in Java 18 that remains useful when working with modern JDKs. No preview features or deprecated APIs are required.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Đặt file ví dụ ở vị trí Javadoc tìm được và vẫn biên dịch nó như mã Java thông thường.
-- Tạo nhiều **named region** trong một file, biết region nào được xuất hiện ở tài liệu của API nào.
-- Phân biệt **biên dịch được**, **chạy đúng** và **trích đúng nội dung** — ba phép kiểm tra độc lập.
-- Phát hiện và sửa những lỗi thường gặp khi tổ chức external snippet.
+- Place an example file where Javadoc can locate it while still compiling it as regular Java code.
+- Create multiple **named regions** in a single file and know which region appears in which API's documentation.
+- Distinguish between **compilable**, **behaves correctly at runtime**, and **extracts the exact content** — three independent checks.
+- Detect and fix common mistakes when organizing external snippets.
 
-## 2. Chọn external snippet và bố trí thư mục
+## 2. Choosing External Snippets and Directory Layout
 
-`{@snippet : ...}` là dạng **inline snippet**, phù hợp với ví dụ rất nhỏ. Nhưng đoạn inline nằm trong chú thích nên không tự trở thành một lớp Java độc lập để biên dịch; nó còn chịu các giới hạn cú pháp của chú thích, như chuỗi `*/` và dấu ngoặc nhọn phải cân bằng.
+`{@snippet : ...}` is an **inline snippet**, suitable for very small examples. However, an inline snippet lives inside a comment, so it is not a standalone Java class that can be compiled on its own; it is also subject to comment syntax constraints, such as avoiding `*/` sequences and keeping braces balanced.
 
-Để kiểm chứng được bằng trình biên dịch, hãy dùng **external snippet**: nội dung được đặt trong một file riêng, còn chú thích Javadoc chỉ tham chiếu file và region. Với Java source, thuộc tính `class` thường dễ đọc hơn `file`.
+To verify examples with the compiler, use an **external snippet**: the code is placed in a separate file, while the Javadoc comment only references the file and region. For Java sources, the `class` attribute is usually more readable than `file`.
 
-Ví dụ cấu trúc tối thiểu:
+Example minimal layout:
 
 ```text
 demo/
@@ -43,18 +43,18 @@ demo/
                             └── TokenNormalizerExample.java
 ```
 
-- `TokenNormalizer.java` là API cần tạo tài liệu, có khai báo `package com.example.text;`.
-- `snippet-files/TokenNormalizerExample.java` là lớp ví dụ thực, cũng khai báo **`package com.example.text;`** để dùng API cùng package.
-- `snippet-files` là thư mục đặc biệt mà Standard Doclet tìm khi giải quyết external snippet của lớp cùng package. Tên này cần viết chính xác, có dấu gạch nối.
-- File dưới `snippet-files` vẫn là mã nguồn Java bình thường khi được đưa vào lệnh `javac`; đừng mặc định hệ thống build của dự án sẽ tự biên dịch thư mục này. Hãy cấu hình hoặc liệt kê nó trong bước kiểm chứng.
+- `TokenNormalizer.java` is the API to be documented, declaring `package com.example.text;`.
+- `snippet-files/TokenNormalizerExample.java` is the real example class, also declaring **`package com.example.text;`** to use the API in the same package.
+- `snippet-files` is the special directory that the Standard Doclet searches when resolving external snippets for classes in that package. This name must be spelled accurately with the hyphen.
+- Files under `snippet-files` are still ordinary Java source files when passed to `javac`; do not assume your project's build system will automatically compile this directory. Configure or explicitly list it in your verification step.
 
-**Quy ước thực dụng:** đặt tên lớp theo chức năng minh họa, chẳng hạn `TokenNormalizerExample`, và tên region theo tình huống, chẳng hạn `normalize` hoặc `rejectNull`. Tránh tên `region1`, `demo2` vì rất khó biết chúng thuộc hành vi nào khi tài liệu lớn dần.
+**Practical convention:** name the class after the functionality being demonstrated, such as `TokenNormalizerExample`, and name regions after the scenario, such as `normalize` or `rejectNull`. Avoid names like `region1` or `demo2`, as it becomes hard to tell which behavior they belong to as the documentation grows.
 
-## 3. Ví dụ hoàn chỉnh: một lớp chạy được, hai region riêng biệt
+## 3. Complete Example: One Runnable Class, Two Distinct Regions
 
-### 3.1. API có thẻ tham chiếu snippet
+### 3.1. The API with Snippet Reference Tags
 
-Tạo `src/main/java/com/example/text/TokenNormalizer.java`:
+Create `src/main/java/com/example/text/TokenNormalizer.java`:
 
 ```java
 package com.example.text;
@@ -63,27 +63,27 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Cung cấp thao tác chuẩn hóa token.
+ * Provides token normalization operations.
  */
 public final class TokenNormalizer {
     private TokenNormalizer() {
     }
 
     /**
-     * Bỏ khoảng trắng ở hai đầu và chuyển chuỗi sang chữ thường
-     * theo locale độc lập với máy chạy.
+     * Strips leading and trailing whitespace and converts the string to lowercase
+     * using a machine-independent locale.
      *
-     * Ví dụ chuẩn hóa đầu vào:
+     * Example of normalizing input:
      *
      * {@snippet class=TokenNormalizerExample region=normalize}
      *
-     * Ví dụ kiểm tra đầu vào null:
+     * Example of checking null input:
      *
      * {@snippet class=TokenNormalizerExample region=rejectNull}
      *
-     * @param input chuỗi cần chuẩn hóa, không được null
-     * @return chuỗi sau khi bỏ khoảng trắng đầu/cuối và chuyển chữ thường
-     * @throws NullPointerException nếu input là null
+     * @param input the string to normalize, must not be null
+     * @return the string after stripping leading/trailing whitespace and converting to lowercase
+     * @throws NullPointerException if input is null
      */
     public static String normalize(String input) {
         return Objects.requireNonNull(input, "input")
@@ -93,24 +93,24 @@ public final class TokenNormalizer {
 }
 ```
 
-Điểm quan trọng nằm ở hai tham chiếu:
+The key lies in the two references:
 
-| Thẻ trong Javadoc | Vùng mã được chọn | Ý nghĩa |
+| Tag in Javadoc | Selected code region | Meaning |
 | --- | --- | --- |
-| `{@snippet class=TokenNormalizerExample region=normalize}` | `normalize` | Cách gọi API và kiểm tra giá trị trả về. |
-| `{@snippet class=TokenNormalizerExample region=rejectNull}` | `rejectNull` | Cách nhận biết lỗi khi truyền `null`. |
+| `{@snippet class=TokenNormalizerExample region=normalize}` | `normalize` | How to call the API and verify the return value. |
+| `{@snippet class=TokenNormalizerExample region=rejectNull}` | `rejectNull` | How to observe the error when passing `null`. |
 
-Hai thẻ đọc **cùng một file ví dụ** nhưng trích **hai đoạn khác nhau**. Người đọc không phải xem cả phần khai báo lớp, phương thức `main` hoặc các dòng kiểm tra không liên quan.
+Both tags read from the **same example file** but extract **two different sections**. Readers do not have to look through the class declaration, the `main` method, or unrelated verification lines.
 
-### 3.2. Lớp ví dụ có thể biên dịch và chạy
+### 3.2. The Compilable and Runnable Example Class
 
-Tạo `src/main/java/com/example/text/snippet-files/TokenNormalizerExample.java`:
+Create `src/main/java/com/example/text/snippet-files/TokenNormalizerExample.java`:
 
 ```java
 package com.example.text;
 
 /**
- * Ví dụ thực thi cho tài liệu TokenNormalizer.
+ * Executable examples for TokenNormalizer documentation.
  */
 public final class TokenNormalizerExample {
     private TokenNormalizerExample() {
@@ -137,14 +137,14 @@ public final class TokenNormalizerExample {
 }
 ```
 
-Lớp này là mã Java hợp lệ: có `package`, khai báo lớp, `main` và các lệnh kiểm tra hành vi. Các dòng bắt đầu bằng `// @...` vẫn là comment hợp lệ đối với `javac`, nhưng mang ý nghĩa đặc biệt khi Javadoc trích snippet.
+This class is valid Java code: it has a `package` declaration, class declaration, `main` method, and behavior-checking statements. Lines starting with `// @...` are still valid comments to `javac`, while carrying special meaning when Javadoc extracts snippets.
 
-- `// @start region=normalize` đánh dấu bắt đầu vùng cần hiển thị; `// @end region=normalize` kết thúc đúng vùng đó.
-- `// @start region=rejectNull` và `// @end region=rejectNull` tạo vùng khác trong cùng file.
-- `// @highlight substring="TokenNormalizer.normalize"` chỉ yêu cầu Javadoc tô nổi bật chuỗi tương ứng ở dòng mã; nó không thay đổi lệnh mà Java thực thi.
-- Vì hai cặp marker được đặt **trên các dòng riêng**, phần nội dung được hiển thị bắt đầu ngay sau `@start` và kết thúc ngay trước `@end`. Dòng marker và markup comment không xuất hiện như mã ví dụ trong kết quả HTML.
+- `// @start region=normalize` marks the beginning of the region to display; `// @end region=normalize` closes that exact region.
+- `// @start region=rejectNull` and `// @end region=rejectNull` create another region in the same file.
+- `// @highlight substring="TokenNormalizer.normalize"` only instructs Javadoc to highlight the matching substring on that line of code; it does not alter the statement executed by Java.
+- Because both marker pairs are placed **on their own lines**, the displayed content begins right after `@start` and ends right before `@end`. The marker lines and markup comments do not appear as example code in the HTML output.
 
-Với region `normalize`, người đọc sẽ thấy về bản chất:
+For the `normalize` region, the reader essentially sees:
 
 ```java
 String actual = TokenNormalizer.normalize("  JAVA 18  ");
@@ -154,11 +154,11 @@ if (!"java 18".equals(actual)) {
 System.out.println(actual);
 ```
 
-Region này **không phải lớp Java tự đứng độc lập**: biến và câu lệnh được đặt trong `main` của file gốc. Khả năng biên dịch được chứng minh trên **lớp ví dụ hoàn chỉnh**, còn snippet chỉ là phần trình bày được trích từ đó.
+This region **is not a standalone Java class**: the variable and statements live inside `main` in the original file. Compilability is proven on the **complete example class**, whereas the snippet is just the presentation view extracted from it.
 
-### 3.3. Kiểm chứng bằng lệnh thực tế
+### 3.3. Verifying with Real Commands
 
-Chạy các lệnh sau từ thư mục `demo/` trên JDK **18 trở lên**. Ví dụ minh họa cú pháp shell POSIX; trên PowerShell có thể tạo thư mục bằng `New-Item -ItemType Directory -Force build/classes` thay cho `mkdir -p`.
+Run the following commands from the `demo/` directory on JDK **18 or later**. The example demonstrates POSIX shell syntax; on PowerShell, you can create directories with `New-Item -ItemType Directory -Force build/classes` instead of `mkdir -p`.
 
 ```bash
 mkdir -p build/classes
@@ -175,59 +175,59 @@ javadoc -d build/api-docs \
   src/main/java/com/example/text/TokenNormalizer.java
 ```
 
-Kết quả dự kiến của lệnh `java`:
+Expected output of the `java` command:
 
 ```text
 java 18
 input
 ```
 
-Diễn giải:
+Explanation:
 
-1. **`javac` thành công** chứng tỏ cả API và file ví dụ đều đúng cú pháp, đúng kiểu, đúng lời gọi theo Java 18. Tùy mục tiêu dự án, có thể nâng `--release` lên mức JDK đang hỗ trợ; dùng `--release 18` ở đây để giữ ví dụ tương thích từ Java 18.
-2. **Chạy `main` thành công** chứng tỏ kết quả chuỗi là `java 18` và nhánh `null` phát sinh đúng `NullPointerException`. `AssertionError` sẽ khiến chương trình thất bại khi kỳ vọng không còn đúng.
-3. **`javadoc` thành công** chứng tỏ Standard Doclet phân giải được file và region, xử lý marker cùng cú pháp tài liệu. `-Xdoclint:all` và `-Werror` giúp bắt cảnh báo trong quá trình tạo tài liệu.
-4. Mở file **`build/api-docs/com/example/text/TokenNormalizer.html`** để kiểm tra hai đoạn hiển thị đúng thứ tự, không lộ marker, không trích nhầm phần `main`, và phần `TokenNormalizer.normalize` được làm nổi bật.
+1. **`javac` succeeding** proves that both the API and the example file have valid syntax, types, and calls under Java 18. Depending on the project target, `--release` can be raised to a supported JDK level; `--release 18` is used here to keep the example compatible from Java 18 onward.
+2. **Running `main` successfully** proves that the string result is `java 18` and the `null` branch throws the expected `NullPointerException`. `AssertionError` causes the program to fail if expectations are no longer met.
+3. **`javadoc` succeeding** proves that the Standard Doclet resolved the file and regions, and processed the markers and documentation syntax. `-Xdoclint:all` and `-Werror` catch warnings during documentation generation.
+4. Open **`build/api-docs/com/example/text/TokenNormalizer.html`** to verify that both snippets appear in the right order, no markers are exposed, `main` is not accidentally extracted, and `TokenNormalizer.normalize` is highlighted.
 
-Ba bước đầu nên chạy tự động trong CI. Bước xem HTML giúp kiểm chứng trình bày khi thay đổi tên region, nội dung ví dụ hoặc theme của tài liệu.
+The first three steps should run automatically in CI. Inspecting the HTML verifies presentation whenever region names, example content, or documentation themes change.
 
-> **Lưu ý về đường dẫn:** lệnh biên dịch liệt kê tường minh cả hai file. Lệnh Javadoc chỉ nhận file API cần xuất bản; nó tự tìm external snippet trong thư mục `snippet-files` cùng package. Chạy `javac` thành công **không đồng nghĩa** Javadoc sẽ trích đúng region, và Javadoc thành công **không đồng nghĩa** ví dụ sẽ chạy đúng.
+> **Note on paths:** the compilation command explicitly lists both files. The Javadoc command only takes the API file to publish; it automatically locates external snippets in the `snippet-files` directory of the same package. `javac` succeeding **does not mean** Javadoc will extract the right region, and `javadoc` succeeding **does not mean** the example will run correctly.
 
-## 4. Quy tắc để trích chính xác một region
+## 4. Rules for Accurately Extracting a Region
 
-### 4.1. Tên region phải khớp tuyệt đối
+### 4.1. Region Names Must Match Exactly
 
-Thẻ `{@snippet class=TokenNormalizerExample region=normalize}` cần tìm được trong file nguồn một vùng có đúng tên `normalize`. Nếu đổi marker thành `region=normalise` nhưng không đổi tham chiếu, Javadoc sẽ báo lỗi khi phân giải snippet.
+The tag `{@snippet class=TokenNormalizerExample region=normalize}` must find a region in the source file named `normalize`. If you change the marker to `region=normalise` without updating the reference, Javadoc will report an error when resolving the snippet.
 
-Mẫu nên dùng:
+Recommended pattern:
 
 ```java
 // @start region=caseName
-// Các câu lệnh Java muốn đưa vào tài liệu.
+// Java statements to include in documentation.
 // @end region=caseName
 ```
 
-Giữ marker bắt đầu/kết thúc theo cặp, tên rõ nghĩa, không bỏ quên `@end`. Có thể tạo nhiều region trong một file; nếu cần lồng region, phải xác định biên rõ ràng để tránh trích một phần khó dự đoán. Với tài liệu API thường ngày, **các region không chồng lấn** là lựa chọn dễ bảo trì nhất.
+Keep start/end markers in pairs, use meaningful names, and never omit `@end`. You can define multiple regions in a single file; if you ever need to nest regions, define clear boundaries to avoid unpredictable partial extraction. For everyday API documentation, **non-overlapping regions** are the easiest to maintain.
 
-### 4.2. Phân biệt đánh dấu vùng và hiệu ứng trình bày
+### 4.2. Distinguishing Region Markers from Presentation Directives
 
-| Thành phần | Công dụng | Ảnh hưởng đến mã chạy? |
+| Element | Purpose | Affects running code? |
 | --- | --- | --- |
-| `@start region=name` / `@end region=name` | Chọn ranh giới vùng để trích. | Không, vì nằm trong comment. |
-| `@highlight substring="..."` | Làm nổi bật đoạn khớp trong dòng hoặc region. | Không. |
-| `@replace substring="..." replacement="..."` | Thay chữ **khi hiển thị** snippet. | Không thay mã được biên dịch. |
-| `{@snippet class=Example region=name}` | Tham chiếu một vùng trong file Java ngoài chú thích. | Không. |
-| `{@snippet file=sample.properties region=name}` | Trích từ file không phải Java, ví dụ cấu hình. | Tùy loại file; `javac` không biên dịch file cấu hình. |
+| `@start region=name` / `@end region=name` | Defines the region boundaries to extract. | No, because it is inside a comment. |
+| `@highlight substring="..."` | Highlights matching text within a line or region. | No. |
+| `@replace substring="..." replacement="..."` | Replaces text **when displaying** the snippet. | Does not alter the compiled code. |
+| `{@snippet class=Example region=name}` | References a region in an external Java file. | No. |
+| `{@snippet file=sample.properties region=name}` | Extracts from a non-Java file, such as configuration. | Depends on file type; `javac` does not compile config files. |
 
-`@replace` hữu ích nếu muốn rút gọn đường dẫn hoặc che bớt chi tiết khi trình bày, nhưng có nguy cơ khiến phần người đọc sao chép khác với mã đã kiểm chứng. Với ví dụ giảng dạy có yêu cầu **copy/paste để chạy**, nên hạn chế biến đổi mã hiển thị; nếu có, ghi rõ phần nào chỉ mang tính minh họa.
+`@replace` is useful when you want to shorten paths or hide details during presentation, but it risks making the text readers copy differ from the verified code. For instructional examples intended to be **copied and pasted to run**, minimize transformations to displayed code; if used, clearly note which parts are illustrative only.
 
-### 4.3. Khi dùng `class`, khi dùng `file` và `--snippet-path`
+### 4.3. When to Use `class`, `file`, and `--snippet-path`
 
-- **`class=TokenNormalizerExample`**: biểu đạt ý định rằng snippet nằm trong một file Java mang tên lớp đó. Phù hợp với các lớp ví dụ có thể biên dịch.
-- **`file=example.properties`**: biểu đạt ý định trích nội dung từ file bất kỳ, như cấu hình hoặc dữ liệu mẫu. Tên file và đường dẫn phải tồn tại trong các vùng tìm kiếm của Javadoc.
-- **`--snippet-path`**: bổ sung thư mục gốc để tìm snippet nếu dự án muốn đặt ví dụ tách khỏi cây nguồn API. Khi dùng, hãy cấu hình thống nhất đường dẫn cho môi trường phát triển và CI.
+- **`class=TokenNormalizerExample`**: expresses that the snippet resides in a Java file bearing that class name. Suitable for compilable example classes.
+- **`file=example.properties`**: expresses extracting content from an arbitrary file, such as configuration or sample data. The filename and path must exist within Javadoc's search locations.
+- **`--snippet-path`**: adds root directories to search for snippets if a project prefers keeping examples separate from the API source tree. When used, configure the path consistently across local development and CI.
 
-Ví dụ với một thư mục snippet riêng:
+Example with a separate snippet directory:
 
 ```bash
 javadoc --snippet-path docs/snippets \
@@ -235,71 +235,71 @@ javadoc --snippet-path docs/snippets \
   src/main/java/com/example/text/TokenNormalizer.java
 ```
 
-Lệnh trên chỉ là **cấu hình tìm file**: muốn hoạt động, thư mục `docs/snippets` phải chứa file snippet ở đường dẫn phù hợp với tham chiếu trong API. Không cần tùy chọn này trong cấu trúc `snippet-files` của ví dụ chính.
+The command above only **configures file lookup**: to work, the `docs/snippets` directory must contain the snippet file at a path matching the reference in the API. This option is not needed with the `snippet-files` layout of the main example.
 
-## 5. Xây quy trình kiểm chứng tránh tài liệu bị lỗi theo thời gian
+## 5. Building a Verification Workflow to Prevent Documentation Drift
 
-Trong một dự án thực tế, nên duy trì chuỗi kiểm tra sau mỗi khi sửa API hoặc thay đổi ví dụ:
+In a real project, maintain the following verification chain whenever the API or an example is updated:
 
 ```mermaid
 flowchart TD
-    A["Sửa API / lớp ví dụ / marker"] --> B["Biên dịch API và toàn bộ file ví dụ"]
-    B --> C{"Biên dịch thành công?"}
-    C -- Không --> D["Sửa lỗi cú pháp, kiểu hoặc import"]
-    C -- Có --> E["Chạy ví dụ / assertion"]
-    E --> F{"Kết quả đúng?"}
-    F -- Không --> G["Sửa kỳ vọng hoặc mã thực thi"]
-    F -- Có --> H["Chạy javadoc + doclint"]
-    H --> I{"Snippet được phân giải?"}
-    I -- Không --> J["Kiểm tra file, class, region và marker"]
-    I -- Có --> K["Xem HTML, xác nhận đúng đoạn được hiển thị"]
-    K --> L["Đưa các lệnh tự động vào CI"]
+    A["Edit API / example class / markers"] --> B["Compile API and all example files"]
+    B --> C{"Compilation succeeded?"}
+    C -- No --> D["Fix syntax, types, or imports"]
+    C -- Yes --> E["Run example / assertions"]
+    E --> F{"Results correct?"}
+    F -- No --> G["Fix expectations or runtime code"]
+    F -- Yes --> H["Run javadoc + doclint"]
+    H --> I{"Snippets resolved?"}
+    I -- No --> J["Check file, class, region, and markers"]
+    I -- Yes --> K["Inspect HTML, confirm right region displayed"]
+    K --> L["Add automated commands to CI"]
     D --> B
     G --> E
     J --> H
 ```
 
-Để hạn chế lệch nội dung theo thời gian, áp dụng các quy tắc sau:
+To prevent content drift over time, apply these rules:
 
-1. **Một nguồn mã ví dụ chính**: tài liệu trích từ file mà bước biên dịch và chạy kiểm tra đang sử dụng. Không duy trì thêm bản sao của snippet trong chú thích.
-2. **Một tình huống, một region rõ nghĩa**: tên gắn với hành vi API, không gắn với số thứ tự tùy ý.
-3. **Kiểm chứng kỳ vọng ngay trong ví dụ hoặc bằng bài test phù hợp**: ví dụ không chỉ in kết quả mà phải phát hiện kết quả sai; ở đây dùng `AssertionError` để minh họa ngắn gọn.
-4. **Chạy lại Javadoc khi đổi marker hoặc đường dẫn**: trình biên dịch Java không kiểm tra được các tham chiếu `region=...` trong chú thích API.
-5. **Giữ thông báo lỗi và HTML dễ tra cứu**: CI nên lưu log Javadoc, và có thể lưu tài liệu HTML sinh ra dưới dạng artifact để xem khi có thay đổi.
+1. **Single primary source of example code**: documentation extracts from the same file that the compile and test steps execute. Do not maintain a second copy of the snippet inside comments.
+2. **One scenario, one clear region**: bind names to API behavior rather than arbitrary sequence numbers.
+3. **Verify expectations inside the example or an appropriate test**: the example should not merely print output—it must detect wrong results; `AssertionError` is used here for a concise illustration.
+4. **Re-run Javadoc when changing markers or paths**: the Java compiler does not validate `region=...` references inside API comments.
+5. **Keep error logs and HTML easy to inspect**: CI should retain Javadoc logs and optionally archive the generated HTML documentation as an artifact for review on changes.
 
-## 6. Lỗi thường gặp và cách xử lý
+## 6. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / khắc phục |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| `javac` báo `cannot find symbol` ở lời gọi API | Thiếu file API trong lệnh biên dịch; sai `package`, import hoặc tên phương thức. | Biên dịch cả API và lớp ví dụ, bảo đảm package đồng nhất. |
-| `java` báo không tìm được lớp `main` | Thiếu `-cp build/classes` hoặc gọi sai tên đầy đủ của lớp. | Chạy `com.example.text.TokenNormalizerExample` với classpath đã biên dịch. |
-| Javadoc không tìm được external snippet | File đặt sai thư mục `snippet-files`; sai chữ hoa/chữ thường; đường dẫn `--snippet-path` không đúng. | Kiểm tra vị trí thực tế, tên lớp/file và cấu hình tìm kiếm. |
-| Javadoc không tìm được `region` | Sai chính tả `region=...` hoặc thiếu/mất cặp marker. | Đối chiếu thẻ Javadoc với `@start` và `@end` trong cùng file. |
-| HTML trích nhiều hoặc ít dòng hơn dự định | Đặt marker sai chỗ, vô tình lồng vùng hoặc đưa comment kiểm thử vào vùng. | Đặt marker trên dòng độc lập sát đoạn cần trình bày; xem HTML sau khi sinh. |
-| Mã chạy đúng nhưng ví dụ trong HTML gây hiểu nhầm | Dùng `@replace` thay nội dung hoặc giấu ngữ cảnh cần thiết (import, khai báo biến). | Giảm biến đổi hiển thị; ghi chú rõ các điều kiện cần để chạy đoạn trích. |
-| Tài liệu sinh được nhưng ví dụ trả kết quả sai | Javadoc kiểm chứng cú pháp trích, không kiểm chứng hành vi runtime. | Chạy lớp ví dụ và assertion hoặc test trong CI. |
+| `javac` reports `cannot find symbol` at the API call | Missing API file in compile command; wrong `package`, import, or method name. | Compile both the API and example class, ensuring matching packages. |
+| `java` reports `main` class not found | Missing `-cp build/classes` or invoking the wrong fully qualified class name. | Run `com.example.text.TokenNormalizerExample` with the compiled classpath. |
+| Javadoc cannot find external snippet | File placed outside `snippet-files`; case mismatch; wrong `--snippet-path`. | Check actual location, class/file name, and search path configuration. |
+| Javadoc cannot find `region` | Typo in `region=...` or missing/unpaired markers. | Cross-check the Javadoc tag with `@start` and `@end` in the same file. |
+| HTML extracts more or fewer lines than intended | Misplaced markers, accidental nested regions, or test comments inside the region. | Place markers on standalone lines tight around the code to present; inspect generated HTML. |
+| Code runs fine, but HTML example is misleading | Used `@replace` to alter content or hid necessary context (imports, variable declarations). | Minimize display transformations; clearly note prerequisites to run the excerpt. |
+| Docs build cleanly, but example returns wrong result | Javadoc checks extraction syntax, not runtime behavior. | Run the example class and assertions or tests in CI. |
 
-### Tình huống áp dụng
+### Practical Scenario
 
-Giả sử sau này phương thức `normalize` đổi quy ước xử lý chữ hoa. Nếu đoạn mã minh họa được chép trong Javadoc, người sửa API có thể quên cập nhật ví dụ. Trong cách tổ chức trên, thay đổi đó sẽ khiến `TokenNormalizerExample.main` gặp `AssertionError` nếu chưa cập nhật kỳ vọng, trong khi các thẻ `@snippet` vẫn lấy đúng vùng của file ví dụ. Điều này tạo ra hai lớp bảo vệ: **test hành vi** và **kiểm tra phần trình bày**.
+Suppose the `normalize` method later changes its case-handling convention. If the sample code had been copied into Javadoc, the person editing the API might forget to update the example. With the organization above, that change causes `TokenNormalizerExample.main` to throw `AssertionError` if expectations are not updated, while the `@snippet` tags still extract the right regions of the example file. This creates two layers of protection: **behavior testing** and **presentation verification**.
 
-### Bài tự kiểm tra
+### Self-Check Exercises
 
-1. Thêm một region `emptyInput` vào `TokenNormalizerExample` để xác nhận `normalize("   ")` trả về chuỗi rỗng; thêm tham chiếu region đó vào Javadoc.
-2. Cố tình sửa `region=normalize` ở Javadoc thành một tên không tồn tại và chạy lại `javadoc`. Ghi nhận lỗi rồi khôi phục tên đúng.
-3. Thử đổi kết quả kỳ vọng từ `"java 18"` thành `"java18"` và chạy `main`. Quan sát việc kiểm tra hành vi thất bại dù các marker snippet vẫn hợp lệ.
-4. Đọc file HTML sinh ra và xác định vùng nào được trích; giải thích vì sao chỉ kiểm tra mã nguồn hoặc chỉ chạy `javadoc` là chưa đủ.
+1. Add an `emptyInput` region to `TokenNormalizerExample` verifying that `normalize("   ")` returns an empty string; add that region reference to Javadoc.
+2. Intentionally change `region=normalize` in Javadoc to a non-existent name and re-run `javadoc`. Record the error and restore the correct name.
+3. Try changing the expected result from `"java 18"` to `"java18"` and run `main`. Observe how behavior verification fails even though the snippet markers remain valid.
+4. Inspect the generated HTML file and identify which lines were extracted; explain why checking only source code or only running `javadoc` is insufficient.
 
-## 7. Ghi nhớ về tính tương thích hiện nay
+## 7. Notes on Modern Compatibility
 
-- `{@snippet}` là tính năng chính thức của **Javadoc từ Java 18**, vẫn hữu ích trên JDK hiện đại; không cần sử dụng các cơ chế preview cũ.
-- `@start`, `@end`, `@highlight` và `@replace` là **markup trong comment của snippet**, không phải annotation Java hoặc lệnh của trình biên dịch.
-- External snippet hỗ trợ ví dụ Java biên dịch được và cả đoạn văn bản khác. Chỉ lớp Java hoàn chỉnh được đưa qua `javac` mới chứng minh được khả năng biên dịch.
-- Để tài liệu đáng tin cậy, cần nối **file ví dụ có thể chạy → kiểm tra hành vi → trích region → kiểm tra HTML Javadoc** vào cùng quy trình bảo trì.
+- `{@snippet}` is an official feature of **Javadoc since Java 18** and remains useful in modern JDKs; no legacy preview mechanisms are needed.
+- `@start`, `@end`, `@highlight`, and `@replace` are **snippet comment markup**, not Java annotations or compiler directives.
+- External snippets support both compilable Java examples and other text fragments. Only a complete Java class passed through `javac` proves compilability.
+- For trustworthy documentation, connect **runnable example file → behavior verification → region extraction → Javadoc HTML inspection** into a single maintenance workflow.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): cơ sở giới thiệu `{@snippet}` từ Java 18.
-- [Oracle Javadoc Guide — Snippets (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): ví dụ external snippet, marker, named region và cách trình bày.
-- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): quy tắc cú pháp chính thức của snippet và region.
-- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): các tùy chọn như `--snippet-path`, `-encoding`, `-Xdoclint` và `-Werror`.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): foundation introducing `{@snippet}` in Java 18.
+- [Oracle Javadoc Guide — Snippets (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): examples of external snippets, markers, named regions, and presentation options.
+- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): formal syntax rules for snippets and regions.
+- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): options such as `--snippet-path`, `-encoding`, `-Xdoclint`, and `-Werror`.

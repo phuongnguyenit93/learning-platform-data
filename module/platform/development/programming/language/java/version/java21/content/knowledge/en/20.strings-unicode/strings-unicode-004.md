@@ -1,18 +1,18 @@
-# Ảnh hưởng của limit và kết quả rỗng khi tách chuỗi
+# Effects of limit and Empty Results When Splitting Strings
 
-Trong Java, `String.split(regex, limit)` tách chuỗi theo các vị trí khớp với biểu thức chính quy `regex`. Tham số `limit` quyết định số lần áp dụng regex và cách giữ hoặc loại bỏ các phần tử rỗng ở cuối kết quả. Đây là khác biệt quan trọng khi đọc CSV đơn giản, tách đường dẫn, xử lý dòng văn bản hoặc phân tích dữ liệu Unicode.
+In Java, `String.split(regex, limit)` splits a string at positions matching the regular expression `regex`. The `limit` parameter determines how many times the regex is applied and how trailing empty elements at the end of the result are preserved or discarded. This is an important distinction when reading simple CSVs, splitting paths, processing text lines, or parsing Unicode data.
 
-Ba giá trị `limit` có ý nghĩa khác nhau:
+The three `limit` values have different meanings:
 
-- `limit > 0`: tách tối đa `limit - 1` lần; phần còn lại được giữ trong phần tử cuối.
-- `limit == 0`: tách nhiều nhất có thể rồi loại bỏ các phần tử rỗng ở cuối mảng.
-- `limit < 0`: tách nhiều nhất có thể và giữ lại cả các phần tử rỗng ở cuối.
+- `limit > 0`: splits at most `limit - 1` times; the remainder is kept in the last element.
+- `limit == 0`: splits as many times as possible and then discards trailing empty elements from the array.
+- `limit < 0`: splits as many times as possible and preserves trailing empty elements.
 
-Không có giá trị `limit` nào có nghĩa là “giữ tối đa N phần tử không rỗng”. `limit` kiểm soát số lần tách, và với giá trị 0 còn quy định việc loại bỏ các kết quả rỗng ở cuối.
+No `limit` value means "keep at most N non-empty elements." `limit` controls the number of splits, and when set to 0 it also specifies discarding trailing empty results.
 
-## 1. split() nhận regex, không nhận delimiter dạng ký tự thông thường
+## 1. split() takes a regex, not a plain character delimiter
 
-`String.split(String regex)` tương đương với `split(regex, 0)`. Tham số đầu tiên là regular expression, vì vậy một số ký tự có ý nghĩa đặc biệt trong regex.
+`String.split(String regex)` is equivalent to `split(regex, 0)`. The first parameter is a regular expression, so certain characters have special meaning in regex.
 
 ```java
 String csv = "An,Bình,Chi";
@@ -22,7 +22,7 @@ System.out.println(Arrays.toString(names));
 // [An, Bình, Chi]
 ```
 
-Với dấu phẩy, regex `,` cũng chính là dấu phân cách mong muốn. Nhưng dấu chấm `.` là ký hiệu regex khớp với một ký tự bất kỳ (ngoại trừ một số line terminator theo chế độ mặc định), không phải dấu chấm literal:
+For a comma, the regex `,` is also the desired separator itself. However, the dot `.` is a regex symbol matching any character (except certain line terminators in default mode), not a literal dot:
 
 ```java
 String version = "21.0.2";
@@ -34,7 +34,7 @@ System.out.println(Arrays.toString(correct));
 // [21, 0, 2]
 ```
 
-Với delimiter literal bất kỳ, dùng `Pattern.quote()` để chuyển toàn bộ chuỗi delimiter thành một regex literal an toàn:
+For any literal delimiter, use `Pattern.quote()` to convert the entire delimiter string into a safe literal regex:
 
 ```java
 String text = "red|green|blue";
@@ -45,11 +45,11 @@ System.out.println(Arrays.toString(colors));
 // [red, green, blue]
 ```
 
-Nếu delimiter là một regex có chủ đích, hãy viết regex tương ứng. Nếu delimiter là dữ liệu do người dùng cung cấp, không ghép trực tiếp vào regex mà chưa quote hoặc kiểm tra; chuỗi đặc biệt có thể làm thay đổi cách tách hoặc gây lỗi cú pháp regex.
+If the delimiter is intentionally a regex, write the corresponding regex. If the delimiter is user-supplied data, do not concatenate it directly into a regex without quoting or validating it; special character sequences can alter how the split behaves or cause a regex syntax error.
 
-## 2. limit dương: giới hạn số lần tách
+## 2. Positive limit: capping the number of splits
 
-Khi `limit` là số dương, regex được áp dụng tối đa `limit - 1` lần. Mảng kết quả có tối đa `limit` phần tử; phần tử cuối chứa toàn bộ phần còn lại sau lần tách cuối cùng, kể cả khi phần đó vẫn chứa delimiter.
+When `limit` is positive, the regex is applied at most `limit - 1` times. The resulting array has at most `limit` elements; the last element contains the entire remainder after the last split, even if that remainder still contains delimiters.
 
 ```java
 String value = "A,B,C,D";
@@ -67,9 +67,9 @@ System.out.println(Arrays.toString(value.split(",", 4)));
 // [A, B, C, D]
 ```
 
-`limit = 1` không thực hiện lần tách nào. `limit = 2` chỉ tách ở dấu phẩy đầu tiên; phần còn lại `B,C,D` được giữ nguyên trong phần tử thứ hai.
+`limit = 1` performs no splits. `limit = 2` splits only at the first comma; the remainder `B,C,D` is kept intact in the second element.
 
-Limit dương cũng giữ phần tử rỗng ở cuối nếu lần tách tạo ra chúng:
+A positive `limit` also preserves trailing empty elements if the splits produce them:
 
 ```java
 String value = "A,B,,";
@@ -81,7 +81,7 @@ System.out.println(Arrays.toString(value.split(",", 4)));
 // [A, B, , ]
 ```
 
-Để tránh cách hiển thị khó đọc của `Arrays.toString()` với chuỗi rỗng, có thể in độ dài và đặt dấu ngoặc cho từng token:
+To avoid the hard-to-read output of `Arrays.toString()` for empty strings, you can print the length and wrap each token in angle brackets:
 
 ```java
 static void printTokens(String[] tokens) {
@@ -92,11 +92,11 @@ static void printTokens(String[] tokens) {
 }
 ```
 
-Khi phân tích một dòng có số cột cố định, limit dương có thể giữ phần cuối như một trường duy nhất. Ví dụ `line.split(",", 3)` tách tối đa hai dấu phẩy và để toàn bộ phần còn lại trong cột thứ ba. Nếu cần kiểm tra chính xác số cột, phải kiểm tra `tokens.length` và quy tắc định dạng của dữ liệu.
+When parsing a line with a fixed number of columns, a positive `limit` can keep the tail as a single field. For example, `line.split(",", 3)` splits at most two commas and leaves the entire remainder in the third column. If you need to verify the exact column count, you must check `tokens.length` and the data formatting rules.
 
-## 3. limit bằng 0: loại bỏ phần tử rỗng ở cuối
+## 3. limit equal to 0: discarding trailing empty elements
 
-Khi `limit == 0`, Java áp dụng regex nhiều nhất có thể rồi loại bỏ các chuỗi rỗng ở cuối mảng. Các chuỗi rỗng nằm giữa những token không rỗng vẫn được giữ.
+When `limit == 0`, Java applies the regex as many times as possible and then discards empty strings at the end of the array. Empty strings located between non-empty tokens are still kept.
 
 ```java
 String value = "A,B,,C,,";
@@ -106,9 +106,9 @@ System.out.println(Arrays.toString(tokens));
 // [A, B, , C]
 ```
 
-Hai dấu phẩy liên tiếp giữa `B` và `C` tạo ra một trường rỗng ở giữa, nên trường đó vẫn có trong kết quả. Các dấu phẩy cuối tạo ra token rỗng ở cuối và những token này bị loại bỏ.
+Two consecutive commas between `B` and `C` produce an empty field in the middle, so that field remains in the result. The trailing commas produce trailing empty tokens, and those tokens are discarded.
 
-Overload không truyền `limit` có cùng hành vi:
+The overload without `limit` has the exact same behavior:
 
 ```java
 String[] a = "A,B,,".split(",");
@@ -117,9 +117,9 @@ String[] b = "A,B,,".split(",", 0);
 System.out.println(Arrays.equals(a, b)); // true
 ```
 
-### Khi mọi token đều rỗng, mảng có thể không còn phần tử
+### When every token is empty, the array can have zero elements
 
-Một trường hợp dễ gây lỗi là chuỗi chỉ gồm delimiter:
+An error-prone case is a string consisting solely of delimiters:
 
 ```java
 String value = ",,";
@@ -129,23 +129,23 @@ System.out.println(tokens.length); // 0
 System.out.println(Arrays.toString(tokens)); // []
 ```
 
-Mỗi lần tách tạo ra một chuỗi rỗng; tất cả đều nằm ở cuối kết quả nên bị loại bỏ. Kết quả là mảng có độ dài 0, không phải mảng có một phần tử là chuỗi rỗng.
+Each split produces an empty string; all of them are at the end of the result, so they are discarded. The result is a zero-length array, not an array containing one empty string element.
 
-Vì vậy, không nên truy cập `tokens[0]` ngay sau `split(regex)` nếu đầu vào có thể rỗng hoặc chỉ chứa delimiter. Hãy kiểm tra độ dài trước:
+Therefore, do not access `tokens[0]` immediately after `split(regex)` if the input can be empty or contain only delimiters. Check the length first:
 
 ```java
 String[] tokens = input.split(",");
 
 if (tokens.length == 0) {
-    System.out.println("Không có token sau khi tách");
+    System.out.println("No tokens after splitting");
 } else {
-    System.out.println("Token đầu tiên: " + tokens[0]);
+    System.out.println("First token: " + tokens[0]);
 }
 ```
 
-## 4. limit âm: giữ tất cả phần tử rỗng ở cuối
+## 4. Negative limit: preserving all trailing empty elements
 
-Khi `limit < 0`, Java áp dụng regex nhiều nhất có thể và giữ các token rỗng ở cuối. Đây là lựa chọn phù hợp khi vị trí delimiter cuối cùng mang ý nghĩa dữ liệu, chẳng hạn một dòng CSV có trường cuối bị bỏ trống.
+When `limit < 0`, Java applies the regex as many times as possible and keeps trailing empty tokens. This is the right choice when trailing delimiter positions carry data meaning, such as a CSV line whose last field is left blank.
 
 ```java
 String value = "A,B,,";
@@ -162,7 +162,7 @@ for (String token : tokens) {
 // <>
 ```
 
-Hai dấu phẩy cuối biểu diễn hai trường rỗng ở cuối và cả hai đều được giữ. So sánh ba chế độ trên cùng một chuỗi:
+The two trailing commas represent two trailing empty fields, and both are preserved. Comparing all three modes on the same string:
 
 ```java
 String value = "A,B,,";
@@ -180,22 +180,22 @@ printTokens(value.split(",", 3));
 // length = 3; <A>, <B>, <,>
 ```
 
-| Biểu thức | Số lần tách tối đa | Token rỗng ở cuối |
+| Expression | Maximum splits | Trailing empty tokens |
 |---|---:|---|
-| `split(",", 0)` | Không giới hạn bởi limit | Bị loại bỏ |
-| `split(",", -1)` | Không giới hạn bởi limit | Được giữ |
-| `split(",", 3)` | 2 | Được giữ trong phần còn lại |
+| `split(",", 0)` | Not bounded by limit | Discarded |
+| `split(",", -1)` | Not bounded by limit | Preserved |
+| `split(",", 3)` | 2 | Preserved in the remainder |
 
-Nếu định dạng đầu vào có số trường cố định, dùng `-1` thường an toàn hơn khi muốn phát hiện trường cuối bị thiếu. Nếu dùng limit 0, thông tin về các trường rỗng ở cuối sẽ bị mất.
+If the input format has a fixed number of fields, using `-1` is usually safer when you want to detect missing trailing fields. Using limit `0` causes information about trailing empty fields to be lost.
 
-## 5. Phân biệt chuỗi rỗng với mảng kết quả rỗng
+## 5. Distinguishing an empty string from an empty result array
 
-Hai trạng thái sau khác nhau:
+These two states are different:
 
-- `new String[] { "" }`: mảng có một token; token đó là chuỗi rỗng.
-- `new String[0]`: mảng không có token nào.
+- `new String[] { "" }`: an array with one token; that token is the empty string.
+- `new String[0]`: an array with no tokens at all.
 
-Ví dụ:
+Example:
 
 ```java
 String[] oneEmptyToken = "".split(",", -1);
@@ -205,13 +205,13 @@ System.out.println(oneEmptyToken.length); // 1
 System.out.println(noTokens.length);      // 0
 ```
 
-Với chuỗi rỗng và regex delimiter không khớp, `split` trả về một phần tử chứa chính chuỗi đầu vào. Ngược lại, nếu đầu vào chỉ có các delimiter và `limit` bằng 0, mọi token rỗng cuối cùng có thể bị loại bỏ, tạo ra mảng rỗng.
+With an empty string and a regex delimiter that does not match, `split` returns a single-element array containing the input string itself. Conversely, if the input consists solely of delimiters and `limit` is `0`, all trailing empty tokens can be discarded, resulting in an empty array.
 
-Khi xử lý dữ liệu, hãy phân biệt ít nhất ba trường hợp: đầu vào không có ký tự; đầu vào có delimiter nhưng không có nội dung giữa các delimiter; và đầu vào có token không rỗng. Nếu nghiệp vụ cần phân biệt “không có trường” với “có trường nhưng giá trị rỗng”, phải chọn limit và quy tắc xác thực phù hợp.
+When processing data, distinguish at least three cases: input with zero characters; input with delimiters and no content between them; and input with non-empty tokens. If business rules require distinguishing "no field" from "field present with empty value," choose the appropriate `limit` and validation rules.
 
-## 6. Chuỗi rỗng ở đầu và quy tắc zero-width match
+## 6. Leading empty strings and the zero-width match rule
 
-Nếu regex khớp ở đầu chuỗi bằng một match có độ dài dương, `split` có thể tạo token rỗng ở đầu. Nhưng nếu match ở đầu là zero-width (khớp mà không tiêu thụ ký tự nào), Java không tạo token rỗng ở đầu chỉ vì match đó.
+If the regex matches at the start of the string with a positive-length match, `split` can produce a leading empty token. However, if the match at the start is zero-width (matching without consuming any characters), Java does not produce a leading empty token solely due to that match.
 
 ```java
 String value = ",A,B";
@@ -219,9 +219,9 @@ System.out.println(Arrays.toString(value.split(",", -1)));
 // [, A, B]
 ```
 
-Dấu phẩy ở vị trí đầu là match có độ dài một ký tự, nên token đầu tiên là chuỗi rỗng.
+The comma at the starting position is a match of length one character, so the first token is an empty string.
 
-Ngược lại, regex zero-width như lookahead có thể xác định ranh giới mà không tiêu thụ ký tự:
+Conversely, a zero-width regex such as a lookahead can identify a boundary without consuming characters:
 
 ```java
 String value = "AB";
@@ -231,41 +231,41 @@ System.out.println(Arrays.toString(tokens));
 // [A, B]
 ```
 
-Lookahead `(?=B)` khớp ngay trước `B` nhưng không tiêu thụ `B`; nó không tạo token rỗng ở đầu chuỗi. Khi dùng regex phức tạp hoặc lookaround, hãy kiểm tra vị trí và độ dài match thay vì suy luận chỉ từ hình thức delimiter.
+The lookahead `(?=B)` matches right before `B` without consuming `B`; it does not create a leading empty token at the beginning of the string. When using complex regexes or lookarounds, verify the match positions and lengths rather than inferring purely from how the delimiter looks.
 
-## 7. Chọn limit theo định dạng dữ liệu
+## 7. Choosing limit based on data format
 
-| Dữ liệu | Cách tách thường phù hợp | Lý do |
+| Data | Usually suitable split | Reason |
 |---|---|---|
-| Danh sách đơn giản, không quan tâm trường rỗng ở cuối | `split(regex)` hoặc `split(regex, 0)` | Cú pháp ngắn và bỏ token rỗng cuối |
-| CSV đơn giản cần giữ trường rỗng cuối | `split(",", -1)` | Không làm mất cột cuối trống |
-| Chỉ muốn tách một số phần đầu, phần còn lại giữ nguyên | `split(regex, positiveLimit)` | Tối đa `limit - 1` lần tách |
-| Chuỗi chỉ chứa delimiter và cần phát hiện trường rỗng | `split(regex, -1)` | Kết quả giữ các token rỗng |
-| Giao thức yêu cầu đúng số trường | Limit dương hoặc `-1`, sau đó kiểm tra số lượng | Có thể phát hiện thiếu hoặc thừa trường theo hợp đồng |
+| Simple list, trailing empty fields irrelevant | `split(regex)` or `split(regex, 0)` | Concise syntax and drops trailing empty tokens |
+| Simple CSV needing trailing empty fields kept | `split(",", -1)` | Does not lose trailing blank columns |
+| Only splitting the first few parts, keeping the rest | `split(regex, positiveLimit)` | At most `limit - 1` splits |
+| Delimiter-only string needing empty field detection | `split(regex, -1)` | Result preserves empty tokens |
+| Protocol requiring exact field count | Positive limit or `-1`, then check count | Can detect missing or extra fields per contract |
 
-`String.split` chỉ là công cụ tách theo regex; nó không phải parser CSV hoàn chỉnh. CSV thực tế có thể có dấu phẩy bên trong dấu nháy, escape quote, xuống dòng bên trong trường và quy tắc encoding. Với định dạng CSV cần tuân thủ đầy đủ, hãy dùng parser CSV chuyên dụng thay vì `split(",", -1)`.
+`String.split` is only a regex-based splitting tool; it is not a complete CSV parser. Real-world CSV may contain commas inside quotes, escaped quotes, newlines inside fields, and encoding rules. For full CSV compliance, use a dedicated CSV parser instead of `split(",", -1)`.
 
-## 8. Tách theo dấu phân cách Unicode
+## 8. Splitting by Unicode delimiters
 
-`String.split` nhận regex của Java, vì vậy có thể dùng các lớp ký tự và mẫu line break hỗ trợ Unicode. Điều này hữu ích khi xử lý văn bản có ký tự xuống dòng hoặc khoảng trắng ngoài ASCII.
+`String.split` accepts Java regexes, so you can use character classes and line-break patterns that support Unicode. This is useful when processing text containing non-ASCII line breaks or whitespace characters.
 
-### Tách dòng bằng `\R`
+### Splitting lines with `\R`
 
-Trong regex Java, `\R` khớp một Unicode line-break sequence. Nó xử lý các dạng xuống dòng phổ biến như LF (`\n`), CRLF (`\r\n`), CR (`\r`) và các line separator Unicode:
+In Java regex, `\R` matches any Unicode line-break sequence. It handles common line endings such as LF (`\n`), CRLF (`\r\n`), CR (`\r`), and Unicode line separators:
 
 ```java
-String text = "Dòng 1\r\nDòng 2\u2028Dòng 3\u2029Dòng 4";
+String text = "Line 1\r\nLine 2\u2028Line 3\u2029Line 4";
 String[] lines = text.split("\\R", -1);
 
 System.out.println(Arrays.toString(lines));
-// [Dòng 1, Dòng 2, Dòng 3, Dòng 4]
+// [Line 1, Line 2, Line 3, Line 4]
 ```
 
-CRLF được xem là một line-break sequence, không tạo hai dòng rỗng liên tiếp. Dùng limit `-1` nếu muốn giữ dòng cuối rỗng khi văn bản kết thúc bằng line break.
+CRLF is treated as a single line-break sequence and does not create two consecutive empty lines. Use `limit = -1` if you want to keep a trailing empty line when the text ends with a line break.
 
-### Tách theo khoảng trắng Unicode
+### Splitting on Unicode whitespace
 
-Trong Java regex, `\s` mặc định tương ứng với nhóm whitespace ASCII. Nếu cần lớp whitespace theo Unicode, bật `UNICODE_CHARACTER_CLASS` bằng embedded flag `(?U)` hoặc cờ `Pattern.UNICODE_CHARACTER_CLASS`:
+In Java regex, `\s` defaults to the ASCII whitespace group. If you need the Unicode whitespace class, enable `UNICODE_CHARACTER_CLASS` with the embedded flag `(?U)` or `Pattern.UNICODE_CHARACTER_CLASS`:
 
 ```java
 String text = "Java\u00A021\u2003Unicode";
@@ -275,15 +275,15 @@ System.out.println(Arrays.toString(words));
 // [Java, 21, Unicode]
 ```
 
-Trong ví dụ, `\u00A0` là NO-BREAK SPACE và `\u2003` là EM SPACE. Nếu chỉ muốn tách khoảng trắng ngang, regex `\h+` là một lựa chọn phù hợp; nếu muốn tách line break, dùng `\R` thay vì tự liệt kê từng ký tự xuống dòng.
+In this example, `\u00A0` is NO-BREAK SPACE and `\u2003` is EM SPACE. If you only want to split horizontal whitespace, `\h+` is a suitable choice; if you want to split line breaks, use `\R` instead of manually listing every newline character.
 
-### Unicode không làm thay đổi quy tắc limit
+### Unicode does not change limit rules
 
-Việc delimiter là dấu phẩy ASCII, khoảng trắng Unicode hay line-break Unicode không thay đổi quy tắc của `limit`. Các token rỗng ở cuối vẫn bị loại khi limit bằng 0 và được giữ khi limit âm hoặc dương. Hãy chọn regex để nhận diện ranh giới, sau đó chọn limit theo yêu cầu giữ trường rỗng.
+Whether the delimiter is an ASCII comma, Unicode whitespace, or a Unicode line break does not change how `limit` behaves. Trailing empty tokens are still dropped when `limit` is `0` and kept when `limit` is negative or positive. Choose the regex to identify boundaries, then choose `limit` according to whether empty fields must be kept.
 
-## 9. Ví dụ xử lý record có trường cuối rỗng
+## 9. Example processing a record with an empty trailing field
 
-Giả sử một dòng dữ liệu nội bộ có ba trường: mã đơn hàng, trạng thái và ghi chú. Ghi chú có thể rỗng:
+Suppose an internal data line has three fields: order ID, status, and note. The note can be empty:
 
 ```java
 record OrderRow(String id, String status, String note) { }
@@ -293,7 +293,7 @@ static OrderRow parseOrderRow(String line) {
 
     if (fields.length != 3) {
         throw new IllegalArgumentException(
-                "Cần đúng 3 trường, nhận được " + fields.length);
+                "Expected exactly 3 fields, got " + fields.length);
     }
 
     return new OrderRow(fields[0], fields[1], fields[2]);
@@ -303,34 +303,34 @@ OrderRow row = parseOrderRow("ORD-42|PAID|");
 System.out.println(row.note().isEmpty()); // true
 ```
 
-Nếu dùng `line.split("\\|")` với limit mặc định bằng 0, trường `note` rỗng ở cuối bị loại bỏ. Mảng chỉ còn hai phần tử và kiểm tra số trường sẽ thất bại. Dùng `-1` giữ đủ ba trường, cho phép phân biệt một ghi chú rỗng với một dòng thiếu delimiter cuối.
+If you used `line.split("\\|")` with the default limit of `0`, the trailing empty `note` field would be discarded. The array would only have two elements, and the field-count validation would fail. Using `-1` preserves all three fields, distinguishing an empty note from a line missing its final delimiter.
 
-Ví dụ này dùng delimiter `|` như format đơn giản do ứng dụng kiểm soát. Nếu dữ liệu có escaping, quote hoặc delimiter xuất hiện bên trong trường, cần một parser theo grammar của định dạng thay vì split trực tiếp.
+This example uses `|` as a simple application-controlled format. If the data contains escaping, quoting, or delimiters inside fields, use a parser matching the format's grammar instead of splitting directly.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Dùng `split(",")` khi cần giữ trường cuối rỗng | Token rỗng cuối bị loại | Dùng `split(",", -1)` |
-| Nghĩ `limit = 2` trả tối đa hai token không rỗng | Phần tử thứ hai có thể chứa delimiter còn lại và token rỗng | Hiểu limit là số lần tách tối đa cộng một phần còn lại |
-| Gọi `tokens[0]` mà không kiểm tra độ dài | `ArrayIndexOutOfBoundsException` khi kết quả là mảng rỗng | Kiểm tra `tokens.length` |
-| Dùng `split(".")` để tách dấu chấm | Regex `.` khớp ký tự bất kỳ | Dùng `split("\\.")` hoặc `Pattern.quote(".")` |
-| Dùng `split("\\s+")` nhưng mong mọi whitespace Unicode | Một số whitespace ngoài ASCII không được khớp theo chế độ mặc định | Dùng `(?U)\\s+` hoặc regex Unicode phù hợp |
-| Dùng split để phân tích CSV đầy đủ | Không xử lý đúng quote, escaped delimiter và multiline field | Dùng parser CSV chuyên dụng |
-| Cho rằng chuỗi rỗng và mảng rỗng là một | Mất phân biệt giữa một trường rỗng và không có token | Kiểm tra cả `length` và nội dung token |
+| Using `split(",")` when trailing empty fields must be kept | Trailing empty tokens are dropped | Use `split(",", -1)` |
+| Thinking `limit = 2` returns at most two non-empty tokens | The second element can contain remaining delimiters and empty tokens | Understand `limit` as max splits plus one remainder element |
+| Accessing `tokens[0]` without checking length | `ArrayIndexOutOfBoundsException` when the result is an empty array | Check `tokens.length` |
+| Using `split(".")` to split on a dot | Regex `.` matches any character | Use `split("\\.")` or `Pattern.quote(".")` |
+| Using `split("\\s+")` expecting all Unicode whitespace | Some non-ASCII whitespace is not matched in default mode | Use `(?U)\\s+` or an appropriate Unicode regex |
+| Using `split` to parse full CSV | Fails to handle quotes, escaped delimiters, and multiline fields | Use a dedicated CSV parser |
+| Assuming an empty string and an empty array are the same | Loses distinction between one empty field and no tokens | Check both `length` and token content |
 
-## 11. Quy trình chọn limit
+## 11. Workflow for choosing limit
 
-1. Xác định regex có phải delimiter literal hay một mẫu regex thực sự.
-2. Xác định dữ liệu có cho phép trường rỗng ở đầu, giữa hoặc cuối hay không.
-3. Nếu cần giữ tất cả trường rỗng, dùng limit âm, thường là `-1`.
-4. Nếu cần bỏ các trường rỗng cuối theo quy tắc định dạng, dùng limit `0`.
-5. Nếu muốn giới hạn số lần tách và giữ phần còn lại, dùng limit dương.
-6. Kiểm tra `tokens.length` trước khi truy cập index và xác thực số trường theo hợp đồng dữ liệu.
-7. Với Unicode whitespace hoặc line break, chọn regex như `(?U)\\s+`, `\\h+` hoặc `\\R` phù hợp.
-8. Nếu dữ liệu có grammar phức tạp như CSV, dùng parser chuyên dụng thay vì regex split đơn giản.
+1. Determine whether the regex is a literal delimiter or an actual regex pattern.
+2. Determine whether the data allows empty fields at the start, middle, or end.
+3. If all empty fields must be preserved, use a negative limit, typically `-1`.
+4. If trailing empty fields should be discarded according to format rules, use limit `0`.
+5. If you want to cap the number of splits and keep the remainder, use a positive limit.
+6. Check `tokens.length` before indexing and validate the field count against the data contract.
+7. For Unicode whitespace or line breaks, choose an appropriate regex such as `(?U)\\s+`, `\\h+`, or `\\R`.
+8. If the data has a complex grammar like CSV, use a dedicated parser instead of simple regex splitting.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Java SE 21 API — String.split(String, int)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#split(java.lang.String,int))
 - [Java SE 21 API — Pattern](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html)

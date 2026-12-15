@@ -1,155 +1,155 @@
-# Các bộ tham số ML-KEM-512, ML-KEM-768 và ML-KEM-1024
+# ML-KEM-512, ML-KEM-768, and ML-KEM-1024 Parameter Sets
 
-## 1. Mục tiêu và tình trạng hỗ trợ trên Java 24
+## 1. Objectives and support status on Java 24
 
-**ML-KEM** (*Module-Lattice-Based Key-Encapsulation Mechanism*) là cơ chế **đóng gói và khôi phục bí mật chung** (*key encapsulation mechanism*, KEM) dựa trên bài toán lattice, được NIST chuẩn hóa trong **FIPS 203** năm 2024. Nó thuộc nhóm mật mã được thiết kế để kháng các cuộc tấn công sử dụng máy tính lượng tử quy mô đủ lớn. Trong **Java 24**, **JEP 496** đưa ML-KEM vào các thành phần bảo mật chuẩn của JDK, với ba bộ tham số:
+**ML-KEM** (*Module-Lattice-Based Key-Encapsulation Mechanism*) is a lattice-based **shared-secret encapsulation and recovery** mechanism (*key encapsulation mechanism*, KEM) standardized by NIST in **FIPS 203** in 2024. It belongs to a class of cryptography designed to resist attacks using sufficiently large-scale quantum computers. In **Java 24**, **JEP 496** adds ML-KEM to the standard security components of the JDK, with three parameter sets:
 
 - **`ML-KEM-512`** — NIST **security category 1**.
 - **`ML-KEM-768`** — NIST **security category 3**.
 - **`ML-KEM-1024`** — NIST **security category 5**.
 
-Đề bài của chương **Trao đổi khóa ML-KEM** trong module **`JAVA_VERSION_JAVA24`** là nhận diện chính xác **ba bộ tham số**, hiểu khác biệt về mức bảo mật, kích thước khóa và bản mã, chọn đúng tham số bằng **`NamedParameterSpec`**, rồi kiểm chứng giao thức **KeyGen → Encaps → Decaps** với các API JCA/JCE.
+The goal of the **ML-KEM Key Encapsulation** chapter in module **`JAVA_VERSION_JAVA24`** is to accurately identify the **three parameter sets**, understand differences in security levels and key/ciphertext sizes, select the right parameters via **`NamedParameterSpec`**, and verify the **KeyGen → Encaps → Decaps** flow using JCA/JCE APIs.
 
-> **Tình trạng hiện hành (tháng 11/2026):** ML-KEM theo JEP 496 **đã là tính năng chính thức từ JDK 24**, tiếp tục có trong các JDK mới như Java 25/26/27. **Không cần `--enable-preview` hoặc `--add-modules`** chỉ để dùng ML-KEM. `javax.crypto.KEM` đã tồn tại từ Java 21, nhưng **SunJCE chỉ thêm thuật toán ML-KEM từ Java 24**. JDK 24 là bản non-LTS đã qua vòng cập nhật thông thường của Oracle; trong dự án mới, nên sử dụng JDK đang được hỗ trợ (ví dụ Java 25 LTS), đồng thời kiểm tra provider của chính bản phân phối JVM. Đừng nhầm trạng thái này với `javax.crypto.KDF`, vốn **preview trong Java 24** và được chuẩn hóa từ Java 25.
+> **Current status (November 2026):** ML-KEM under JEP 496 **has been an official feature since JDK 24**, and remains available in newer releases such as Java 25/26/27. **Neither `--enable-preview` nor `--add-modules` is needed** just to use ML-KEM. `javax.crypto.KEM` has existed since Java 21, but **SunJCE added the ML-KEM algorithm starting in Java 24**. JDK 24 is a non-LTS release past Oracle's regular update window; for new projects, use a supported JDK (such as Java 25 LTS) and verify the provider of your specific JVM distribution. Do not confuse this status with `javax.crypto.KDF`, which was **preview in Java 24** and standardized in Java 25.
 
-**Những gì ML-KEM không làm:** Nó **không tự xác thực danh tính** người gửi/người nhận, **không phải chữ ký số** (đó là lớp bài toán của ML-DSA), **không trực tiếp mã hóa dữ liệu lớn**, và **không bảo đảm an toàn cho một ứng dụng chỉ nhờ gọi một API**. Một giao thức hoàn chỉnh còn cần phân phối khóa công khai có xác thực, dẫn xuất khóa, mã hóa xác thực, quản lý vòng đời khóa và phòng chống tấn công downgrade.
+**What ML-KEM does not do:** It **does not authenticate the identity** of sender or receiver, **is not a digital signature** (that problem class belongs to ML-DSA), **does not directly encrypt bulk data**, and **does not make an application secure merely by calling an API**. A complete protocol also needs authenticated public-key distribution, key derivation, authenticated encryption, key lifecycle management, and protection against downgrade attacks.
 
-## 2. Mô hình hoạt động của KEM
+## 2. How the KEM model works
 
-ML-KEM có **ba thao tác** chuẩn:
+ML-KEM has **three** standard operations:
 
-1. **KeyGen**: bên nhận tạo cặp **encapsulation key** (khóa công khai) và **decapsulation key** (khóa bí mật).
-2. **Encaps**: bên gửi dùng **khóa công khai đã xác thực** của bên nhận để tạo **ciphertext KEM** (*encapsulation message*) cùng **shared secret**.
-3. **Decaps**: bên nhận dùng **khóa bí mật** và ciphertext KEM để khôi phục **shared secret tương ứng**.
+1. **KeyGen**: the receiver generates an **encapsulation key** (public key) and a **decapsulation key** (private key).
+2. **Encaps**: the sender uses the receiver's **authenticated public key** to produce a **KEM ciphertext** (*encapsulation message*) and a **shared secret**.
+3. **Decaps**: the receiver uses the **private key** and the KEM ciphertext to recover the **corresponding shared secret**.
 
 ```text
-       BÊN NHẬN                                      BÊN GỬI
+       RECEIVER                                      SENDER
  ┌─────────────────────┐                     ┌────────────────────────┐
- │ ML-KEM.KeyGen       │                     │ Nhận public key        │
- │ public ek / private dk│                   │ (xác minh danh tính!)  │
+ │ ML-KEM.KeyGen       │                     │ Receive public key     │
+ │ public ek / private dk│                   │ (verify identity!)     │
  └───────┬─────────┬───┘                     └──────────┬─────────────┘
-         │         │                                  │
-      public ek ─────────────────────────────────────►│
-         │         │                                  ▼
+         │         │                                    │
+      public ek ───────────────────────────────────────►│
+         │         │                                    ▼
          │         │                         ML-KEM.Encaps(ek)
-         │         │                           ┌──────┴──────┐
-         │         │                           │             │
+         │         │                           ┌────────┴──────┐
+         │         │                           │               │
          │         │                        shared K      ciphertext c
-         │         │                           │             │
-         │         │                           │  ◄──────────┘
-         │         ▼                           │  truyền c công khai
+         │         │                           │               │
+         │         │                           │  ◄────────────┘
+         │         ▼                           │  send c publicly
          │    ML-KEM.Decaps(dk, c)             │
          │         │                           │
          │      shared K' ◄──── K' = K ────────┘
          │
-         └─ khóa bí mật dk KHÔNG truyền qua mạng
+         └─ secret key dk NEVER leaves over the network
 ```
 
-Ở đường đi thành công và không có can thiệp, **`K' = K` với xác suất áp đảo**. Ciphertext `c` và encapsulation public key có thể truyền công khai; còn `dk` và `K` phải giữ bí mật.
+On the happy path without tampering, **`K' = K` with overwhelming probability**. Ciphertext `c` and encapsulation public key `ek` may be transmitted publicly, while `dk` and `K` must be kept secret.
 
-**Đặt đúng thuật ngữ:** KEM tạo ra một **shared secret**, không cung cấp một phiên trao đổi khóa *mutual authentication* đầy đủ. Nếu attacker thay thế khóa công khai của bên nhận, bên gửi có thể encapsulate cho attacker. Vì vậy **xác thực khóa công khai** qua certificate, chữ ký hoặc một cơ chế đã được kiểm chứng là bắt buộc trong thiết kế thực tế.
+**Use accurate terminology:** A KEM produces a **shared secret**; it does not provide a full *mutually authenticated* key exchange session. If an attacker replaces the receiver's public key, the sender can encapsulate to the attacker. Therefore, **public key authentication** via certificates, signatures, or a verified mechanism is mandatory in real designs.
 
-## 3. Bảng so sánh ba bộ tham số theo NIST FIPS 203
+## 3. Comparison of the three parameter sets per NIST FIPS 203
 
-Đây là bảng trung tâm của bài. Các kích thước dưới đây là **định dạng dữ liệu ML-KEM thô theo FIPS 203**, không phải kích thước object Java hoặc file certificate:
+This is the core reference table of the lesson. The sizes below are **raw ML-KEM data formats per FIPS 203**, not Java object sizes or certificate file sizes:
 
-| Thuộc tính | `ML-KEM-512` | `ML-KEM-768` | `ML-KEM-1024` |
+| Property | `ML-KEM-512` | `ML-KEM-768` | `ML-KEM-1024` |
 | --- | ---: | ---: | ---: |
 | **NIST security category** | **1** | **3** | **5** |
-| Public encapsulation key `ek` | **800 byte** | **1.184 byte** | **1.568 byte** |
-| Private decapsulation key `dk` | **1.632 byte** | **2.400 byte** | **3.168 byte** |
-| Ciphertext / encapsulation message `c` | **768 byte** | **1.088 byte** | **1.568 byte** |
-| **Shared secret `K`** | **32 byte** | **32 byte** | **32 byte** |
-| Mức bảo mật tham chiếu của NIST | AES-128 key search | AES-192 key search | AES-256 key search |
+| Public encapsulation key `ek` | **800 bytes** | **1,184 bytes** | **1,568 bytes** |
+| Private decapsulation key `dk` | **1,632 bytes** | **2,400 bytes** | **3,168 bytes** |
+| Ciphertext / encapsulation message `c` | **768 bytes** | **1,088 bytes** | **1,568 bytes** |
+| **Shared secret `K`** | **32 bytes** | **32 bytes** | **32 bytes** |
+| NIST reference security target | AES-128 key search | AES-192 key search | AES-256 key search |
 
-Nguồn: **NIST FIPS 203, Bảng 2 và 3**; các số liệu này cũng được xác nhận trong **RFC 9936 (2026), Phụ lục B**.
+Source: **NIST FIPS 203, Tables 2 and 3**; these figures are also confirmed in **RFC 9936 (2026), Appendix B**.
 
-### Hiểu đúng các con số 512, 768 và 1024
+### Understanding 512, 768, and 1024 accurately
 
-- **`512/768/1024` không phải số bit của shared secret**. Cả ba tạo bí mật dài **256 bit (32 byte)**.
-- Chúng cũng **không có nghĩa** khóa công khai chỉ dài 512/768/1024 bit; riêng `ek` đã dài 800/1.184/1.568 **byte**.
-- **Security category 1/3/5** là các **mức tham chiếu** theo định nghĩa đánh giá mật mã hậu lượng tử của NIST. Không diễn giải đơn giản thành “ML-KEM-1024 bảo đảm đúng 256 bit quantum security” trên mọi mô hình tấn công.
-- Tên bộ tham số, mức an ninh và độ dài shared secret là **ba thuộc tính khác nhau**. Đừng dùng `secret.length == 32` để đoán tham số nào đã được sử dụng.
+- **`512/768/1024` is not the shared secret bit length**. All three produce a **256-bit (32-byte)** secret.
+- Neither does it mean the public key is only 512/768/1024 bits long; `ek` alone is 800/1,184/1,568 **bytes**.
+- **Security category 1/3/5** are **reference levels** as defined by NIST's post-quantum evaluation framework. Do not oversimplify this to "ML-KEM-1024 guarantees exact 256-bit quantum security" across every attack model.
+- Parameter set name, security level, and shared secret length are **three distinct properties**. Never use `secret.length == 32` to guess which parameter set was used.
 
-### Chi phí truyền dữ liệu trên mạng
+### Network transmission overhead
 
-Nếu bài toán cần chuyển **public encapsulation key** và **KEM ciphertext** ở dạng FIPS thô trong một phiên, tổng payload lý thuyết (chưa tính metadata giao thức, certificate, ASN.1, chữ ký, framing hay TLS) là:
+If a scenario needs to transmit both the **public encapsulation key** and **KEM ciphertext** in raw FIPS form within a single session, the theoretical payload total (excluding protocol metadata, certificates, ASN.1, signatures, framing, or TLS overhead) is:
 
-| Bộ tham số | `ek + c` (byte) | Chênh so với 512 |
+| Parameter Set | `ek + c` (bytes) | Delta vs. 512 |
 | --- | ---: | ---: |
-| `ML-KEM-512` | 800 + 768 = **1.568** | — |
-| `ML-KEM-768` | 1.184 + 1.088 = **2.272** | **+704 byte** |
-| `ML-KEM-1024` | 1.568 + 1.568 = **3.136** | **+1.568 byte** |
+| `ML-KEM-512` | 800 + 768 = **1,568** | — |
+| `ML-KEM-768` | 1,184 + 1,088 = **2,272** | **+704 bytes** |
+| `ML-KEM-1024` | 1,568 + 1,568 = **3,136** | **+1,568 bytes** |
 
-Khi public key được giữ lâu, phân phối trước hoặc cache an toàn, chi phí cần truyền **mỗi lần encapsulate** chủ yếu là ciphertext tương ứng. Khi public key nằm trong một certificate hoặc cấu trúc ASN.1 khác, kích thước **wire format thực tế lớn hơn** các số thô này.
+When the public key is long-lived, pre-distributed, or safely cached, the per-encapsulation transmission cost is primarily the corresponding ciphertext. When the public key sits inside a certificate or other ASN.1 structure, the **actual wire size is larger** than these raw figures.
 
-**Đánh đổi:** tăng security category làm khóa và ciphertext lớn hơn, đồng thời thông thường tăng chi phí tính toán và bộ nhớ. Không mặc định `ML-KEM-1024` tốt nhất cho mọi ứng dụng; lựa chọn phải theo yêu cầu chính sách, giao thức, tài nguyên máy khách và ngân sách độ trễ/băng thông.
+**Trade-off:** raising the security category enlarges keys and ciphertexts and typically increases CPU and memory cost. Do not default to `ML-KEM-1024` as best for every application; base the choice on policy, protocol requirements, client resources, and latency/bandwidth budgets.
 
-## 4. Những tham số toán học phía sau tên gọi
+## 4. Mathematical parameters behind the names
 
-FIPS 203 mô tả ML-KEM qua hai hằng số chung và năm tham số thay đổi:
+FIPS 203 specifies ML-KEM using two fixed constants and five variable parameters:
 
-| Tham số FIPS 203 | `ML-KEM-512` | `ML-KEM-768` | `ML-KEM-1024` |
+| FIPS 203 Parameter | `ML-KEM-512` | `ML-KEM-768` | `ML-KEM-1024` |
 | --- | ---: | ---: | ---: |
-| `n` — bậc đa thức | 256 | 256 | 256 |
+| `n` — polynomial degree | 256 | 256 | 256 |
 | `q` — modulus | 3329 | 3329 | 3329 |
-| `k` — chiều ma trận/module rank | **2** | **3** | **4** |
-| `η₁` — phân bố nhiễu cho một số vector | 3 | 2 | 2 |
-| `η₂` — phân bố nhiễu cho thành phần khác | 2 | 2 | 2 |
-| `dᵤ` — bit nén của thành phần `u` | 10 | 10 | 11 |
-| `dᵥ` — bit nén của thành phần `v` | 4 | 4 | 5 |
-| Yêu cầu cường độ RBG tối thiểu | 128 bit | 192 bit | 256 bit |
+| `k` — matrix dimension / module rank | **2** | **3** | **4** |
+| `η₁` — noise distribution for certain vectors | 3 | 2 | 2 |
+| `η₂` — noise distribution for other components | 2 | 2 | 2 |
+| `dᵤ` — compression bits for `u` component | 10 | 10 | 11 |
+| `dᵥ` — compression bits for `v` component | 4 | 4 | 5 |
+| Minimum RBG strength requirement | 128 bits | 192 bits | 256 bits |
 
-Trong đó:
+Where:
 
-- **`n = 256`** và **`q = 3329`** giống nhau ở cả ba biến thể; không phải cứ tăng 512 → 1024 thì bậc đa thức sẽ tăng gấp đôi.
-- **`k`** ảnh hưởng số thành phần của các vector/ma trận của bài toán *module learning with errors* (MLWE); tăng `k` là yếu tố lớn ảnh hưởng kích thước khóa và công việc tính toán.
-- **`η₁`, `η₂`** quy định phân bố nhiễu được dùng trong các bước nội tại.
-- **`dᵤ`, `dᵥ`** tác động tới số bit dùng để nén các thành phần của ciphertext.
-- **RBG strength** là yêu cầu về **nguồn sinh bit ngẫu nhiên**, **không phải** độ dài shared secret hoặc chứng nhận rằng một đối tượng `SecureRandom` bất kỳ có đúng mức đó.
+- **`n = 256`** and **`q = 3329`** are identical across all three variants; going from 512 → 1024 does not double the polynomial degree.
+- **`k`** determines the dimension of vectors/matrices in the *module learning with errors* (MLWE) problem; increasing `k` is the primary driver of larger key sizes and computation.
+- **`η₁`, `η₂`** define the noise distributions used in internal steps.
+- **`dᵤ`, `dᵥ`** govern the number of bits used to compress ciphertext components.
+- **RBG strength** is a requirement on the **random bit generator source**, **not** the shared secret length or a guarantee that any arbitrary `SecureRandom` instance meets that level.
 
-**Trong ứng dụng Java, không tự truyền các biến `k/η/d` để ghép ra một ML-KEM “tùy chỉnh”**. FIPS 203 phê duyệt **ba tập hợp tham số nguyên vẹn**; hãy sử dụng `NamedParameterSpec.ML_KEM_512`, `ML_KEM_768` hoặc `ML_KEM_1024`. Việc viết lại thuật toán ML-KEM trong ứng dụng để chỉnh vài tham số có thể làm mất tính tương thích và bảo đảm bảo mật.
+**In Java applications, never pass custom `k/η/d` values to assemble a "custom" ML-KEM.** FIPS 203 approves **three whole parameter sets**; use `NamedParameterSpec.ML_KEM_512`, `ML_KEM_768`, or `ML_KEM_1024`. Re-implementing ML-KEM in application code to tweak parameters can break interoperability and security guarantees.
 
-## 5. Chọn bộ tham số nào cho sản phẩm?
+## 5. Which parameter set should you choose for production?
 
-Không có lựa chọn “nhanh nhất mà vẫn an toàn với mọi tình huống”. Hãy bắt đầu từ **threat model, chính sách bảo mật và giao thức liên thông**:
+There is no single "fastest yet universally secure" option. Start from your **threat model, security policy, and interoperability protocol**:
 
-| Trường hợp sử dụng | Hướng chọn | Lưu ý |
+| Use Case | Recommended Choice | Notes |
 | --- | --- | --- |
-| Thiết bị/băng thông bị giới hạn nhưng yêu cầu **category 1** đáp ứng chính sách | **`ML-KEM-512`** | Tiết kiệm public key/ciphertext; không dùng khi chuẩn tích hợp bắt buộc category cao hơn. |
-| Ứng dụng phổ biến, muốn cân bằng bảo mật/kích thước/hiệu năng | **`ML-KEM-768`** | Là điểm khởi đầu thực dụng khi giao thức cho phép; đây cũng là cấu hình mặc định của SunJCE khi không `initialize` rõ, nhưng vẫn nên chọn tường minh. |
-| Dữ liệu/khóa dài hạn, chính sách yêu cầu **category 5** | **`ML-KEM-1024`** | Độ lớn public key/ciphertext/CPU cao hơn; cần test với client yếu, handshake và bộ nhớ. |
-| Giao thức/đối tác đã ấn định một biến thể | **Đúng biến thể quy định** | Không tự đàm phán mức thấp hơn hoặc thay bằng “mạnh hơn” nếu khiến thông điệp không còn tương thích. |
-| Hệ thống cần bảo đảm cả bảo mật cổ điển và hậu lượng tử | **Cấu trúc hybrid đã tiêu chuẩn hóa** | Không tự ghép hai shared secret bằng phép cộng/XOR không theo đặc tả. |
+| Constrained devices/bandwidth where **category 1** meets policy | **`ML-KEM-512`** | Saves public key/ciphertext size; do not use when integration standards mandate a higher category. |
+| General applications needing balanced security/size/performance | **`ML-KEM-768`** | A pragmatic starting point when allowed by the protocol; this is also SunJCE's default when uninitialized, though explicit selection is still recommended. |
+| Long-lived data/keys where policy requires **category 5** | **`ML-KEM-1024`** | Larger public keys, ciphertexts, and CPU cost; test on constrained clients, handshakes, and memory budgets. |
+| Protocol or partner mandates a specific variant | **Exact mandated variant** | Never downgrade unilaterally or swap for a "stronger" one if it breaks message compatibility. |
+| Systems requiring both classical and post-quantum security | **Standardized hybrid construction** | Never combine two shared secrets with ad-hoc addition or XOR outside a specification. |
 
-**Lựa chọn mặc định phải có chủ đích.** SunJCE của JDK 24 có thể dùng `ML-KEM-768` khi generator `ML-KEM` chưa khởi tạo tham số, nhưng đó là **mặc định của provider**, không phải một yêu cầu bắt buộc của giao thức. Khi tương tác với hệ thống khác, cố định tham số bằng `NamedParameterSpec` và lưu/publish thông tin algorithm identifier phù hợp.
+**Defaults must be intentional.** JDK 24 SunJCE uses `ML-KEM-768` when an `ML-KEM` generator is not initialized with parameters, but that is a **provider default**, not a protocol guarantee. When interoperating with other systems, pin parameters with `NamedParameterSpec` and record/publish the appropriate algorithm identifier.
 
-### Security category không thay thế đánh giá toàn giao thức
+### Security category does not replace full-protocol evaluation
 
-Lựa chọn ML-KEM-1024 không tự làm TLS, phiên KEM tự thiết kế hoặc khóa AES đầu ra “bảo mật category 5” nếu:
+Choosing ML-KEM-1024 does not automatically make TLS, a custom KEM session, or the derived AES key "category-5 secure" if:
 
-- Public key không được xác thực, dẫn tới **man-in-the-middle**.
-- KDF, key schedule hoặc thuật toán mã hóa/độ dài khóa đối xứng không đáp ứng mục tiêu.
-- Cơ chế đàm phán cho phép **downgrade** xuống bộ tham số yếu hơn.
-- Khóa bí mật lộ qua log, backup kém an toàn, thời điểm lưu, lỗi truy cập hoặc side channel.
-- Hệ thống sử dụng khóa dài hạn không thay thế/cập nhật định kỳ, hoặc quản lý chứng chỉ chưa đúng.
+- Public keys are unauthenticated, enabling **man-in-the-middle** attacks.
+- The KDF, key schedule, or symmetric encryption algorithm/key length fails to meet the target.
+- Negotiation allows **downgrades** to weaker parameter sets.
+- Private keys leak via logs, insecure backups, storage timing, access flaws, or side channels.
+- The system uses long-lived keys without periodic rotation or proper certificate management.
 
-**Thông điệp chính:** Bộ tham số quyết định đặc tính của **ML-KEM**, không phải mọi bảo đảm của cả ứng dụng.
+**Key takeaway:** The parameter set governs the properties of **ML-KEM**, not every guarantee of the overall application.
 
-## 6. Java 24 ánh xạ ba bộ tham số vào API nào?
+## 6. Which APIs map the three parameter sets in Java 24?
 
-JEP 496 bổ sung hỗ trợ ML-KEM cho các engine JCA/JCE quen thuộc:
+JEP 496 adds ML-KEM support to familiar JCA/JCE engines:
 
-| Java API | Vai trò |
+| Java API | Role |
 | --- | --- |
-| `java.security.KeyPairGenerator` | Sinh public/private key của một bộ ML-KEM đã chọn. |
-| `java.security.spec.NamedParameterSpec` | Biểu diễn **bộ tham số**: `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024`. |
-| `javax.crypto.KEM` | Tạo encapsulator từ public key và decapsulator từ private key. |
-| `javax.crypto.KEM.Encapsulated` | Mang `SecretKey`, ciphertext/encapsulation message, thông tin cần thiết khác. |
-| `java.security.KeyFactory` | Khôi phục/biến đổi key qua key specifications hoặc key encoding phù hợp. |
-| **`SunJCE`** (trong Oracle/OpenJDK 24) | Provider có các triển khai ML-KEM; môi trường khác cần kiểm tra khả năng hỗ trợ. |
+| `java.security.KeyPairGenerator` | Generates public/private keys for a selected ML-KEM set. |
+| `java.security.spec.NamedParameterSpec` | Represents the **parameter set**: `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024`. |
+| `javax.crypto.KEM` | Creates an encapsulator from a public key and a decapsulator from a private key. |
+| `javax.crypto.KEM.Encapsulated` | Carries the `SecretKey`, ciphertext/encapsulation message, and any other required info. |
+| `java.security.KeyFactory` | Reconstructs/translates keys via key specifications or appropriate key encodings. |
+| **`SunJCE`** (in Oracle/OpenJDK 24) | Provider shipping ML-KEM implementations; verify support on other environments. |
 
-Đây là **API chính thức từ Java 24**; không phải mã preview. `KEM` và `KeyPairGenerator` cùng dùng thuật toán **`"ML-KEM"`** với key thuộc một bộ tham số cụ thể:
+These are **official APIs since Java 24**, not preview code. Both `KEM` and `KeyPairGenerator` use the algorithm name **`"ML-KEM"`** with keys belonging to a specific parameter set:
 
 ```java
 import java.security.KeyPairGenerator;
@@ -163,11 +163,11 @@ generator.initialize(NamedParameterSpec.ML_KEM_768);
 KEM kem = KEM.getInstance("ML-KEM");
 ```
 
-Đây là **đoạn trong một method** có xử lý checked exceptions, chưa phải file chạy độc lập. Tạo cặp khóa với `NamedParameterSpec.ML_KEM_512` hoặc `ML_KEM_1024` tương tự.
+This is a **snippet inside a method** handling checked exceptions, not a standalone runnable file. Generating key pairs with `NamedParameterSpec.ML_KEM_512` or `ML_KEM_1024` works identically.
 
-### Có thể chọn theo tên thuật toán riêng của bộ tham số
+### Selecting via parameter-set-specific algorithm names
 
-Ngoài `"ML-KEM"`, Java Security Standard Algorithm Names công bố các tên:
+In addition to `"ML-KEM"`, Java Security Standard Algorithm Names publishes:
 
 ```java
 KeyPairGenerator.getInstance("ML-KEM-512");
@@ -175,23 +175,23 @@ KeyPairGenerator.getInstance("ML-KEM-768");
 KeyPairGenerator.getInstance("ML-KEM-1024");
 ```
 
-Những tên trên được hỗ trợ bởi **SunJCE**, nhưng khi cần mã tổng quát, mẫu **`getInstance("ML-KEM")` + `initialize(NamedParameterSpec...)`** dễ kiểm tra và lặp lại hơn. **`keyPair.getPublic().getAlgorithm()` có thể chỉ trả `"ML-KEM"`**, chứ không đưa ra `"ML-KEM-768"`. Đừng dùng `getAlgorithm()` làm phương pháp duy nhất để biết bộ tham số.
+These names are supported by **SunJCE**, but for general-purpose code, the **`getInstance("ML-KEM")` + `initialize(NamedParameterSpec...)`** pattern is easier to parameterize and test. **`keyPair.getPublic().getAlgorithm()` may return just `"ML-KEM"`**, rather than `"ML-KEM-768"`. Do not rely on `getAlgorithm()` alone to determine the parameter set.
 
-### Không truyền `512/768/1024` như độ dài khóa kiểu RSA
+### Do not pass `512/768/1024` as an RSA-style key size
 
 ```java
-// Không dùng cách suy luận kiểu RSA:
+// Do NOT infer RSA-style key sizes:
 // generator.initialize(768);
 
-// Đúng: chọn bộ tham số FIPS 203:
+// Correct: select the FIPS 203 parameter set:
 generator.initialize(NamedParameterSpec.ML_KEM_768);
 ```
 
-Các tên `512/768/1024` ở đây định danh **cả một bộ tham số lattice**, không phải `keysize` tùy chỉnh bằng số bit theo mô hình RSA/AES.
+Here, `512/768/1024` identify **an entire lattice parameter set**, not a customizable `keysize` in bits as in RSA or AES.
 
-## 7. Ví dụ Java hoàn chỉnh: kiểm tra cả ba bộ tham số
+## 7. Complete Java example: testing all three parameter sets
 
-Tạo tệp **`MlKemParameterSetsDemo.java`**:
+Create **`MlKemParameterSetsDemo.java`**:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -211,29 +211,29 @@ public class MlKemParameterSetsDemo {
             NamedParameterSpec parameters,
             int expectedCiphertextBytes) throws GeneralSecurityException {
 
-        // Bên nhận: sinh cặp khóa cho đúng bộ tham số.
+        // Receiver: generate a key pair for the exact parameter set.
         KeyPairGenerator generator =
                 KeyPairGenerator.getInstance("ML-KEM");
         generator.initialize(parameters, RANDOM);
         KeyPair pair = generator.generateKeyPair();
 
-        // Bên gửi: dùng public key của bên nhận.
+        // Sender: use the receiver's public key.
         KEM kem = KEM.getInstance("ML-KEM");
         KEM.Encapsulator encapsulator =
                 kem.newEncapsulator(pair.getPublic());
         KEM.Encapsulated output = encapsulator.encapsulate();
 
         SecretKey senderSecret = output.key();
-        byte[] ciphertext = output.encapsulation(); // CHỈ bản mã công khai
+        byte[] ciphertext = output.encapsulation(); // Public ciphertext ONLY
 
-        // Bên nhận: dùng private key và ciphertext.
+        // Receiver: use the private key and ciphertext.
         KEM.Decapsulator decapsulator =
                 kem.newDecapsulator(pair.getPrivate());
         SecretKey receiverSecret =
                 decapsulator.decapsulate(ciphertext);
 
-        // Những con số này kiểm tra wire-format KEM,
-        // KHÔNG dùng publicKey.getEncoded().length ở đây.
+        // These checks validate KEM wire format;
+        // DO NOT use publicKey.getEncoded().length here.
         if (ciphertext.length != expectedCiphertextBytes
                 || encapsulator.encapsulationSize()
                         != expectedCiphertextBytes
@@ -242,24 +242,24 @@ public class MlKemParameterSetsDemo {
                 || encapsulator.secretSize() != 32
                 || decapsulator.secretSize() != 32) {
             throw new AssertionError(
-                    "Kích thước KEM không khớp FIPS 203: "
+                    "KEM sizes do not match FIPS 203: "
                             + parameters.getName());
         }
 
-        // Chỉ demo với provider phần mềm SunJCE cho phép export.
-        // Không ép hardware-backed keys phải export trong production.
+        // Demo only: SunJCE software provider allows export.
+        // Do not force hardware-backed keys to export in production.
         byte[] senderBytes = senderSecret.getEncoded();
         byte[] receiverBytes = receiverSecret.getEncoded();
         try {
             if (senderBytes == null || receiverBytes == null) {
                 throw new IllegalStateException(
-                        "Provider không cho phép xuất secret để test");
+                        "Provider does not allow exporting secret for test");
             }
             if (senderBytes.length != 32
                     || receiverBytes.length != 32
                     || !MessageDigest.isEqual(
                             senderBytes, receiverBytes)) {
-                throw new AssertionError("Shared secret không khớp");
+                throw new AssertionError("Shared secrets do not match");
             }
 
             System.out.printf(
@@ -287,7 +287,7 @@ public class MlKemParameterSetsDemo {
 }
 ```
 
-### Biên dịch và chạy bằng JDK 24
+### Compiling and running with JDK 24
 
 ```bash
 java -version
@@ -296,9 +296,9 @@ javac --release 24 MlKemParameterSetsDemo.java
 java MlKemParameterSetsDemo
 ```
 
-Hai lệnh kiểm tra phiên bản cần hiển thị **Java 24** nếu đang muốn tái hiện đúng JEP 496. **Không thêm `--enable-preview`** cho ví dụ này. Trên JDK 25/26/27 có SunJCE hỗ trợ ML-KEM, có thể biên dịch và chạy lại với toolchain tương ứng, ví dụ `javac --release 25 ...` và `java ...` trên JDK 25.
+The two version checks should show **Java 24** if you want to reproduce JEP 496 specifically. **Do not add `--enable-preview`** for this example. On JDK 25/26/27 where SunJCE supports ML-KEM, you can compile and run with the corresponding toolchain, e.g., `javac --release 25 ...` and `java ...` on JDK 25.
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 JDK: 24...
@@ -307,25 +307,25 @@ ML-KEM-768   | ciphertext=1088 B | secret=32 B | OK
 ML-KEM-1024  | ciphertext=1568 B | secret=32 B | OK
 ```
 
-Đoạn `JDK: 24...` biểu diễn phiên bản build thay đổi theo runtime, không phải kết quả chính xác từng ký tự. **Không có bytes khóa bí mật hay ciphertext nào bị in ra log**; chỉ có metadata về chiều dài và trạng thái `OK`.
+`JDK: 24...` represents the build version, which varies by runtime rather than matching character-for-character. **No secret key bytes or ciphertext bytes are logged**; only length metadata and `OK` status are printed.
 
-**Tại sao dùng `MessageDigest.isEqual`?** Đây là cách so sánh mảng bytes có cân nhắc về thời gian thực thi cho test bí mật trong provider phần mềm. Dù vậy, điều đó **không biến đoạn demo thành một giao thức xác thực an toàn**, và trong production không cần export shared secret chỉ để so sánh. Hai bên thuộc hai máy khác nhau phải **dẫn xuất và sử dụng shared secret** theo key schedule đã được xác thực của giao thức.
+**Why use `MessageDigest.isEqual`?** It compares byte arrays while taking execution-time considerations into account for testing secrets in a software provider. Even so, this **does not turn the demo into a secure authentication protocol**, and in production you do not export shared secrets merely to compare them. Two parties on separate machines must **derive and use the shared secret** through the protocol's authenticated key schedule.
 
-### Phân biệt kết quả do `getEncoded()` trả về
+### Distinguishing outputs returned by `getEncoded()`
 
-- `KEM.Encapsulated.encapsulation()` là **KEM ciphertext `c`**, có đúng độ dài FIPS 203 cho từng biến thể.
-- `SecretKey.getEncoded()` trong demo SunJCE trả **raw shared secret 32 byte**. Provider khác có thể **không cho phép xuất** keying material.
-- `PublicKey.getEncoded()` của khóa ML-KEM trong JCA thường là **X.509 SubjectPublicKeyInfo**, có các byte ASN.1/algorithm identifier **ngoài 800/1.184/1.568 byte của encapsulation key thô**.
-- `PrivateKey.getEncoded()` thường là **PKCS#8 PrivateKeyInfo**, có cấu trúc bao ngoài, không phải mặc định đúng kích thước `dk` FIPS 203. Với private key trong HSM, `getEncoded()` có thể trả `null`.
+- `KEM.Encapsulated.encapsulation()` is the **KEM ciphertext `c`**, matching the exact FIPS 203 length for each variant.
+- `SecretKey.getEncoded()` in this SunJCE demo returns the **raw 32-byte shared secret**. Other providers may **disallow exporting** keying material.
+- `PublicKey.getEncoded()` for an ML-KEM key in JCA is typically **X.509 SubjectPublicKeyInfo**, containing ASN.1/algorithm-identifier bytes **in addition to the 800/1,184/1,568 bytes of the raw encapsulation key**.
+- `PrivateKey.getEncoded()` is typically **PKCS#8 PrivateKeyInfo**, which adds an outer wrapper and does not necessarily match the raw FIPS 203 `dk` length by default. For private keys in an HSM, `getEncoded()` may return `null`.
 
-**Không viết unit test kiểu `pair.getPublic().getEncoded().length == 1184`**: điều đó nhầm *ASN.1 key encoding* với *raw encapsulation key*. Muốn xác minh kích thước FIPS thô phải dùng parser/encoding thích hợp theo đặc tả, hoặc chỉ kiểm tra `encapsulationSize()`/`ciphertext.length` khi mục đích là thử KEM.
+**Never write a unit test like `pair.getPublic().getEncoded().length == 1184`**: that confuses *ASN.1 key encoding* with the *raw encapsulation key*. To verify raw FIPS sizes, use an appropriate parser/encoding per the specification, or check `encapsulationSize()`/`ciphertext.length` when testing KEM operations.
 
-## 8. Tại sao shared secret 32 byte dù mức bảo mật khác nhau?
+## 8. Why is the shared secret 32 bytes despite different security levels?
 
-ML-KEM theo **FIPS 203** quy định shared secret có **256 bit** ở cả ba bộ tham số. Bộ `ML-KEM-1024` tăng mức khó của bài toán khôi phục bí mật khi có thông tin khóa công khai/ciphertext so với `ML-KEM-512`; điều đó **không cần** tăng kích thước đầu ra KEM lên 1024 bit.
+ML-KEM per **FIPS 203** fixes the shared secret at **256 bits** across all three parameter sets. `ML-KEM-1024` raises the hardness of recovering the secret from public key and ciphertext information compared to `ML-KEM-512`; doing so **does not require** expanding the KEM output to 1024 bits.
 
 ```text
-               Các bộ tham số khác nhau
+               Different Parameter Sets
   ML-KEM-512          ML-KEM-768          ML-KEM-1024
   category 1          category 3          category 5
        │                   │                   │
@@ -336,24 +336,24 @@ ML-KEM theo **FIPS 203** quy định shared secret có **256 bit** ở cả ba b
   shared secret       shared secret       shared secret
 ```
 
-Ví dụ, một giao thức có thể đưa 32 byte đó làm **input keying material** cho **HKDF** để dẫn xuất các khóa AES và HMAC khác nhau cho từng chiều giao tiếp. Không nên sử dụng cùng một shared secret cho nhiều mục đích bằng cách cắt chuỗi tùy ý mà không có key schedule phù hợp; dùng **`salt`/`info` và domain separation** theo giao thức.
+For example, a protocol can feed those 32 bytes as **input keying material** to **HKDF** to derive separate AES and HMAC keys for each direction of communication. Do not reuse the same shared secret across multiple purposes by arbitrarily slicing bytes without a proper key schedule; use **`salt`/`info` and domain separation** as specified by the protocol.
 
-**Chú ý phiên bản:** Java 24 có `javax.crypto.KDF` và HKDF dưới dạng **preview** (JEP 478), phải bật preview khi dùng API KDF trong cùng chương trình. Từ Java 25 (JEP 510), KDF chính thức và không cần preview. Để minh họa **ML-KEM chuẩn, không phụ thuộc preview**, ví dụ mục 7 chỉ sử dụng `KEM`, không thêm `KDF`.
+**Version note:** Java 24 includes `javax.crypto.KDF` and HKDF as **preview** (JEP 478), requiring preview flags if used in the same program. From Java 25 (JEP 510), KDF is official and needs no preview flag. To demonstrate **standard ML-KEM without preview dependencies**, the Section 7 example uses only `KEM` and omits `KDF`.
 
-## 9. Xử lý ciphertext sai và cơ chế implicit rejection
+## 9. Handling invalid ciphertexts and implicit rejection
 
-**ML-KEM có cơ chế implicit rejection** theo FIPS 203. Cần phân biệt **hai loại vấn đề**:
+**ML-KEM implements implicit rejection** per FIPS 203. Distinguish **two classes of issues**:
 
-| Đầu vào | Hành vi cần hiểu | Kết luận bảo mật |
+| Input | Behavior to Understand | Security Conclusion |
 | --- | --- | --- |
-| Ciphertext đúng, private key khớp | `Decaps` phục hồi shared secret tương ứng với bên gửi, ngoại trừ xác suất lỗi cực nhỏ | Đây là đường đi bình thường của KEM. |
-| Ciphertext **sai chiều dài**, định dạng không chấp nhận | `KEM.Decapsulator.decapsulate(...)` có thể ném `DecapsulateException`; Javadoc yêu cầu độ dài khớp `encapsulationSize()` | Có thể từ chối đầu vào sai cấu trúc **trước khi** dùng làm keying material. |
-| Ciphertext **đúng chiều dài nhưng đã bị thay đổi** | ML-KEM áp dụng implicit rejection: thường **trả một shared secret không khớp** bên gửi thay vì báo rõ một lỗi xác thực | **Không được dựa vào việc “không ném lỗi” để khẳng định thông điệp là thật.** |
-| Public key sai hoặc bị attacker thay thế | Bên gửi encapsulate cho khóa không thuộc bên nhận | Phải có **xác thực khóa** và key confirmation / authenticated encryption ở tầng giao thức. |
+| Valid ciphertext, matching private key | `Decaps` recovers the sender's shared secret except with negligible failure probability | This is the normal KEM path. |
+| **Wrong-length** ciphertext or unacceptable format | `KEM.Decapsulator.decapsulate(...)` may throw `DecapsulateException`; Javadoc requires length to match `encapsulationSize()` | Structurally invalid input can be rejected **before** use as keying material. |
+| **Correct-length but altered** ciphertext | ML-KEM applies implicit rejection: it typically **returns a shared secret that does not match** the sender's rather than signaling an explicit authentication error | **Never rely on "no exception thrown" to conclude the message is genuine.** |
+| Wrong or attacker-substituted public key | Sender encapsulates to a key not owned by the receiver | Requires **key authentication** and protocol-layer key confirmation / authenticated encryption. |
 
-**Cơ chế implicit rejection quan trọng cho khả năng chống tấn công phân biệt thông qua lỗi giải mã.** Không thay nó bằng logic ứng dụng cố đưa lỗi cụ thể “ciphertext đã bị sửa” trước khi giao thức xác thực đầu kia. Khâu nhận nên kiểm tra size, loại tham số, giới hạn tài nguyên, sau đó để protocol authentication (ví dụ AEAD tag, xác thực bắt tay) phát hiện khóa không trùng.
+**Implicit rejection is important for defending against decryption-error oracle attacks.** Do not replace it with application logic that attempts to emit a specific "ciphertext was tampered" error before the protocol authenticates the peer. The receiver should validate size, parameter type, and resource limits, then let protocol authentication (e.g., AEAD tag, handshake verification) detect mismatched keys.
 
-### Ví dụ kiểm tra sai kích thước (đoạn minh họa)
+### Example checking wrong length (illustrative snippet)
 
 ```java
 import javax.crypto.DecapsulateException;
@@ -363,17 +363,17 @@ byte[] truncated =
 
 try {
     decapsulator.decapsulate(truncated);
-    throw new AssertionError("Phải từ chối ciphertext sai chiều dài");
+    throw new AssertionError("Must reject wrong-length ciphertext");
 } catch (DecapsulateException expected) {
-    System.out.println("Đã từ chối ciphertext sai kích thước");
+    System.out.println("Wrong-size ciphertext rejected");
 }
 ```
 
-Đây là **đoạn code nằm trong method**, dùng `ciphertext` và `decapsulator` từ ví dụ mục 7, không phải file Java độc lập. **Không dùng mã này để “test xác thực” ciphertext đúng độ dài**; cấu trúc KEM và cơ chế xác thực giao thức là hai việc khác nhau.
+This is a **method-body snippet** using `ciphertext` and `decapsulator` from the Section 7 example, not a standalone Java file. **Do not use this pattern to "test authentication" of a valid-length ciphertext**; KEM framing and protocol authentication are separate responsibilities.
 
-## 10. Chọn provider và vấn đề tương thích
+## 10. Provider selection and compatibility issues
 
-ML-KEM ở JDK 24 được triển khai trong provider **`SunJCE`** của bản phân phối Oracle/OpenJDK thông thường; các provider khác có thể bổ sung triển khai riêng.
+In JDK 24, ML-KEM is implemented in the **`SunJCE`** provider of standard Oracle/OpenJDK distributions; other providers may supply their own implementations.
 
 ```java
 import java.security.Provider;
@@ -393,142 +393,142 @@ for (Provider provider : Security.getProviders()) {
 }
 ```
 
-Đây là code minh họa **trong một method**. Việc provider đăng ký thuật toán chưa bảo đảm nó hỗ trợ mọi loại khóa, hardware slot hay parameter set cho một thao tác cụ thể; phải chạy smoke test với key material thực tế và đúng cấu hình provider.
+This is illustrative code **inside a method**. Registering an algorithm in a provider does not guarantee it supports every key type, hardware slot, or parameter set for a given operation; run smoke tests with real key material and the actual provider configuration.
 
-### Chọn tự động hay ghim provider?
+### Automatic selection vs. pinning a provider
 
-- `KeyPairGenerator.getInstance("ML-KEM")` và `KEM.getInstance("ML-KEM")` dùng **provider selection của JCA**: phù hợp với mã có nhu cầu đa nền tảng.
-- `KeyPairGenerator.getInstance("ML-KEM", "SunJCE")` hoặc `KEM.getInstance("ML-KEM", "SunJCE")` **ghim provider**: chỉ làm khi có yêu cầu kiểm thử, chứng nhận hay kiểm soát triển khai cụ thể.
-- `KEM` có thể chọn provider ở bước `newEncapsulator(publicKey)` hoặc `newDecapsulator(privateKey)` khi chưa ghim provider; một `KEM` có thể dẫn tới provider khác nhau cho hai loại key. Kiểm tra `encapsulator.providerName()` và `decapsulator.providerName()` **khi thực sự cần chẩn đoán**, không giả định thứ tự provider giống nhau trên mọi JDK.
-- Việc một thuật toán là tiêu chuẩn **FIPS 203** không có nghĩa một triển khai SunJCE/HSM bất kỳ **đã được chứng nhận FIPS 140**. Yêu cầu tuân thủ phải xem đúng module, phiên bản, cấu hình và chính sách của tổ chức.
+- `KeyPairGenerator.getInstance("ML-KEM")` and `KEM.getInstance("ML-KEM")` use **JCA provider selection**, suitable for portable code.
+- `KeyPairGenerator.getInstance("ML-KEM", "SunJCE")` or `KEM.getInstance("ML-KEM", "SunJCE")` **pins the provider**: do this only when required for testing, certification, or controlling a specific implementation.
+- `KEM` may choose the provider at `newEncapsulator(publicKey)` or `newDecapsulator(privateKey)` when unpinned; a single `KEM` instance can resolve to different providers for the two key types. Inspect `encapsulator.providerName()` and `decapsulator.providerName()` **when diagnostics are genuinely needed**, rather than assuming identical provider ordering across every JDK.
+- An algorithm being standardized in **FIPS 203** does not mean any given SunJCE/HSM implementation is **FIPS 140 certified**. Compliance requirements depend on the exact module, version, configuration, and organizational policy.
 
-### ML-KEM chuẩn hóa **không đồng nhất** với “Kyber” tiền tiêu chuẩn
+### Standardized ML-KEM is **not identical** to pre-standard "Kyber"
 
-ML-KEM có nguồn gốc từ **CRYSTALS-Kyber**, nhưng **FIPS 203 đã có các điều chỉnh** đối với thuật toán/định dạng/kiểm tra đầu vào so với những biến thể Kyber tiền tiêu chuẩn. Do đó:
+ML-KEM evolved from **CRYSTALS-Kyber**, but **FIPS 203 made adjustments** to the algorithm, format, and input checks compared to pre-standard Kyber variants. Therefore:
 
-- **Không** coi tên `Kyber768` của một thư viện 2022–2023 là tương đương nhị phân với `ML-KEM-768` của JDK 24.
-- **Không** nạp ciphertext/khóa “Kyber round 3” vào `KEM.getInstance("ML-KEM")` rồi mong giải mã được; cần xác minh định dạng và phiên bản chuẩn.
-- Khi chuyển hệ thống có khóa cũ, phải có **kế hoạch migration protocol/key management** phù hợp; không tự sửa byte array để ép tương thích.
+- **Do not** treat a 2022–2023 library's `Kyber768` as binary-equivalent to JDK 24's `ML-KEM-768`.
+- **Do not** feed "Kyber round 3" ciphertexts or keys into `KEM.getInstance("ML-KEM")` expecting them to decapsulate; verify the standard format and version.
+- When migrating systems with legacy keys, implement an appropriate **protocol/key management migration plan**; do not manually patch byte arrays to force compatibility.
 
-Các khuyến nghị này được nhắc lại trong **RFC 9936 (2026)** và tài liệu chuyển đổi PQC mới hơn; vì vậy chúng vẫn có giá trị khi nâng JDK.
+These recommendations are echoed in **RFC 9936 (2026)** and newer PQC migration guidance, so they remain relevant across JDK upgrades.
 
-## 11. Cách chọn tập tham số để triển khai an toàn
+## 11. Selecting parameter sets for secure deployment
 
-### 11.1. Xác thực và truyền khóa công khai
+### 11.1. Authenticating and transmitting public keys
 
-Giao thức cần công bố/nhận một **encapsulation public key** cùng cách xác thực owner của key. Nếu vận chuyển dưới dạng `PublicKey.getEncoded()`, đó thường là **X.509 SubjectPublicKeyInfo**: bên nhận phải parse thông qua `KeyFactory` thích hợp, kiểm tra algorithm identifier, xác thực chứng chỉ/chữ ký và bảo vệ khỏi downgrade.
+A protocol must publish/receive an **encapsulation public key** along with a way to authenticate the key's owner. If transported via `PublicKey.getEncoded()`, it is typically **X.509 SubjectPublicKeyInfo**: the receiver must parse it with an appropriate `KeyFactory`, check the algorithm identifier, verify the certificate/signature, and guard against downgrades.
 
-`ML-KEM` **không ký dữ liệu**. Khi dùng certificate, cần **thuật toán chữ ký khác** (như ML-DSA theo FIPS 204, hoặc chữ ký đã được chính sách triển khai chấp thuận). Không tạo self-signed “chữ ký ML-KEM” vì thuật toán không hỗ trợ ký.
+`ML-KEM` **does not sign data**. Certificates require a **separate signature algorithm** (such as ML-DSA per FIPS 204, or another policy-approved signature scheme). Never attempt to create a self-signed "ML-KEM signature" because the algorithm does not support signing.
 
-### 11.2. Sử dụng khóa đúng mục đích sau KEM
+### 11.2. Proper key usage after KEM
 
-Tài liệu **NIST SP 800-227 bản chính thức năm 2025** khuyến nghị thiết kế KEM trong hệ thống với các thành phần an toàn phù hợp. Đối với giao thức thực:
+The **final 2025 edition of NIST SP 800-227** recommends designing KEMs into systems with appropriate security components. For a real protocol:
 
-1. Xác nhận identity/public key và bộ tham số đã thương lượng.
-2. Encapsulate/decapsulate đúng biến thể.
-3. Dẫn xuất khóa theo **key schedule đã được chuẩn hóa**, sử dụng domain separation và context.
-4. Mã hóa dữ liệu bằng **AEAD** hoặc primitive được giao thức chỉ định (ví dụ AES-GCM) với nonce/IV đúng cách.
-5. Xác thực bản tin, bảo vệ replay và downgrade, xử lý lỗi an toàn.
-6. Quản lý vòng đời khóa: tạo từ entropy thích hợp, lưu bí mật, thu hồi và xoay vòng.
+1. Verify the identity/public key and negotiated parameter set.
+2. Encapsulate/decapsulate using the exact matching variant.
+3. Derive keys following a **standardized key schedule** with domain separation and context.
+4. Encrypt data with **AEAD** or a protocol-specified primitive (e.g., AES-GCM) using proper nonce/IV handling.
+5. Authenticate messages, protect against replay and downgrade, and handle errors safely.
+6. Manage key lifecycles: generate from sufficient entropy, store securely, revoke, and rotate.
 
-**Không tự phát minh hybrid KEM.** Nếu cần kết hợp secret từ X25519 và ML-KEM, hãy dùng một **cấu trúc hybrid đã được tiêu chuẩn hóa** cho giao thức cụ thể (ví dụ profile TLS được tổ chức hỗ trợ), không ghép bằng `XOR`, `+` hoặc `Arrays.copyOf(...)` tùy ý.
+**Do not invent a hybrid KEM.** If you need to combine secrets from X25519 and ML-KEM, use a **standardized hybrid construction** for the target protocol (such as an organization-supported TLS profile), rather than combining with arbitrary `XOR`, `+`, or `Arrays.copyOf(...)`.
 
-### 11.3. Lựa chọn cho hệ thống lớn
+### 11.3. Sizing for high-scale systems
 
-Với 1.000 phiên bắt tay đồng thời, riêng **ciphertext KEM** cần tối thiểu:
+For 1,000 concurrent handshakes, **KEM ciphertexts alone** require at least:
 
-| Bộ tham số | Ciphertext cho 1.000 phiên (thô) |
+| Parameter Set | Ciphertext for 1,000 Sessions (raw) |
 | --- | ---: |
-| `ML-KEM-512` | **768.000 byte** |
-| `ML-KEM-768` | **1.088.000 byte** |
-| `ML-KEM-1024` | **1.568.000 byte** |
+| `ML-KEM-512` | **768,000 bytes** |
+| `ML-KEM-768` | **1,088,000 bytes** |
+| `ML-KEM-1024` | **1,568,000 bytes** |
 
-Các phép nhân chỉ **minh họa chi phí truyền KEM ciphertext**, chưa tính certificate, handshake, transport, fragmentation, buffer allocation, retransmission hoặc khung giao thức. Cần benchmark CPU, allocation, memory và p95/p99 latency trên thiết bị đích, nhất là mobile/IoT và môi trường băng thông hạn chế.
+These multiplications only **illustrate KEM ciphertext transmission cost**, excluding certificates, handshakes, transport headers, fragmentation, buffer allocations, retransmissions, and protocol framing. Benchmark CPU, allocations, memory, and p95/p99 latency on target devices—especially mobile/IoT and bandwidth-constrained environments.
 
-## 12. Kiểm thử và xử lý lỗi
+## 12. Testing and error handling
 
-### 12.1. Ma trận kiểm thử tối thiểu
+### 12.1. Minimum test matrix
 
-| Bài thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| `ML-KEM-512` — KeyGen, Encaps, Decaps | Ciphertext **768 byte**, hai shared secrets bằng nhau, **32 byte**. |
-| `ML-KEM-768` — KeyGen, Encaps, Decaps | Ciphertext **1.088 byte**, secret **32 byte**. |
-| `ML-KEM-1024` — KeyGen, Encaps, Decaps | Ciphertext **1.568 byte**, secret **32 byte**. |
-| Ciphertext sai độ dài | `DecapsulateException` hoặc lỗi cấu trúc tương ứng của provider. |
-| Ciphertext đúng độ dài nhưng bị sửa | **Không dựa vào exception để xác thực**; ứng dụng phải phát hiện ở tầng giao thức. |
-| Chạy từ JDK 23 trở xuống với ML-KEM SunJCE | **Không có** ML-KEM chuẩn theo JEP 496; cần JDK/provider thích hợp. |
-| Kết quả của `getPublic().getEncoded()` | Không so trực tiếp với **800/1.184/1.568** vì có thể là X.509 SPKI. |
-| Provider khác SunJCE | Kiểm tra thuật toán, parameter set, encoding, khả năng xử lý key thật. |
-| Thực hiện lại Encaps với cùng public key | Được phép tạo **ciphertext/shared secret mới**; không nên dùng lại kết quả cũ để thiết lập phiên độc lập. |
-| Hai đầu không cùng bộ tham số | Giao thức phải từ chối/không tương thích; không ép giải mã chéo. |
+| `ML-KEM-512` — KeyGen, Encaps, Decaps | **768-byte** ciphertext, equal shared secrets, **32 bytes**. |
+| `ML-KEM-768` — KeyGen, Encaps, Decaps | **1,088-byte** ciphertext, **32-byte** secret. |
+| `ML-KEM-1024` — KeyGen, Encaps, Decaps | **1,568-byte** ciphertext, **32-byte** secret. |
+| Wrong-length ciphertext | `DecapsulateException` or equivalent provider structural error. |
+| Valid-length but modified ciphertext | **Do not rely on an exception for authentication**; the application must detect it at the protocol layer. |
+| Running on JDK 23 or earlier with SunJCE ML-KEM | **No** standard JEP 496 ML-KEM available; requires an appropriate JDK/provider. |
+| Output of `getPublic().getEncoded()` | Do not compare directly against **800/1,184/1,568** because it may be X.509 SPKI. |
+| Non-SunJCE provider | Verify algorithm, parameter set, encoding, and real key handling. |
+| Repeating Encaps with the same public key | Must produce **fresh ciphertext/shared secret**; never reuse prior results for independent sessions. |
+| Mismatched parameter sets across endpoints | Protocol must reject/fail incompatibility; do not force cross-decapsulation. |
 
-### 12.2. Lỗi thường gặp
+### 12.2. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `NoSuchAlgorithmException: ML-KEM` | JDK quá cũ hoặc provider không cung cấp ML-KEM | Kiểm tra `java -version` và danh sách service `KeyPairGenerator/KEM`. |
-| `InvalidAlgorithmParameterException` khi `initialize` | Truyền tham số không được hỗ trợ hoặc chọn sai spec | Dùng đúng `NamedParameterSpec.ML_KEM_512/768/1024`. |
-| `InvalidKeyException` ở `newEncapsulator` hoặc `newDecapsulator` | Loại khóa, provider, encoding hoặc parameter set không phù hợp | Kiểm tra key type, parameters, provider, đường load key và version FIPS 203. |
-| `DecapsulateException` | Ciphertext sai độ dài hoặc lỗi decapsulation | Kiểm tra `encapsulationSize()` và protocol framing; không log secret/private key. |
-| Hai bên có secrets khác nhau nhưng không lỗi | Ciphertext bị sửa/không khớp hoặc sai protocol | Kiểm tra xác thực/key schedule ở tầng giao thức; nhớ **implicit rejection**. |
-| `getEncoded()` của private key là `null` | Khóa không cho export (HSM/token) | Dùng `PrivateKey` trực tiếp trong provider tương thích, không cố xuất secret. |
-| `getPublic().getEncoded().length != 1184` với ML-KEM-768 | Đang đọc key **SPKI ASN.1** chứ không phải raw ek | Phân biệt raw FIPS bytes với cấu trúc public key JCA. |
-| Truyền khóa Kyber tiền tiêu chuẩn vào ML-KEM | Khác thuật toán/định dạng chuẩn FIPS 203 | Thực hiện migration và mã hóa/định danh key đúng chuẩn; không trộn. |
-| `--enable-preview` bị thêm không cần thiết | Nhầm ML-KEM với `KDF` preview Java 24 | Bỏ preview nếu chỉ dùng ML-KEM/KEM JDK 24. |
-| Nói “ML-KEM-1024 tạo secret 1024 bit” | Nhầm tên parameter set với độ dài kết quả | Cả ba tạo **32-byte shared secret**. |
+| `NoSuchAlgorithmException: ML-KEM` | JDK too old or provider does not offer ML-KEM | Check `java -version` and registered `KeyPairGenerator/KEM` services. |
+| `InvalidAlgorithmParameterException` on `initialize` | Unsupported parameter or wrong spec passed | Use `NamedParameterSpec.ML_KEM_512/768/1024` appropriately. |
+| `InvalidKeyException` on `newEncapsulator` or `newDecapsulator` | Key type, provider, encoding, or parameter set mismatch | Inspect key type, parameters, provider, key-loading path, and FIPS 203 alignment. |
+| `DecapsulateException` | Wrong ciphertext length or decapsulation error | Verify `encapsulationSize()` and protocol framing; never log secrets or private keys. |
+| Both sides obtain different secrets without error | Ciphertext modified/mismatched or protocol error | Check protocol-layer authentication/key schedule; remember **implicit rejection**. |
+| Private key `getEncoded()` returns `null` | Non-exportable key (HSM/token) | Use `PrivateKey` directly within a compatible provider; do not attempt to export secrets. |
+| `getPublic().getEncoded().length != 1184` for ML-KEM-768 | Inspecting **SPKI ASN.1** encoding rather than raw `ek` | Distinguish raw FIPS bytes from JCA public key structures. |
+| Passing pre-standard Kyber keys into ML-KEM | Differs from FIPS 203 algorithm/format | Perform proper migration and standardized key encoding/identification; do not mix. |
+| `--enable-preview` added unnecessarily | Confused ML-KEM with Java 24 `KDF` preview | Remove preview flag if using only JDK 24 ML-KEM/KEM. |
+| Saying "ML-KEM-1024 generates a 1024-bit secret" | Confused parameter set name with output length | All three generate a **32-byte shared secret**. |
 
-### 12.3. Benchmark so sánh đúng
+### 12.3. Proper comparative benchmarking
 
-Phân chia phép đo thành **KeyGen**, **Encaps** và **Decaps**, không chỉ cộng tất cả vào một lần chạy. Đối với mỗi bộ:
+Break measurements down into **KeyGen**, **Encaps**, and **Decaps** instead of lumping everything into a single run. For each set:
 
-- Cố định **JDK vendor/build, provider, CPU, OS, RNG, heap/GC và cấu hình JIT** giữa các phép thử.
-- Tách **thời gian khởi tạo provider/VM** khỏi thời gian hoạt động sau warm-up.
-- Dùng **JMH** hoặc benchmark harness phù hợp để tránh JIT loại bỏ công việc, chạy nhiều vòng và báo median/p95 khi có ý nghĩa.
-- Đo **số byte truyền thực tế** của protocol, không chỉ raw FIPS ciphertext.
-- Test **interoperability** với implementation theo FIPS 203 bằng test vectors chuẩn; không dùng deterministic seed tự chế cho khóa production.
-- Quan sát **bảo mật**: không log keying material, giữ entropy ngẫu nhiên, chống side-channel và kiểm tra giải mã/xác thực end-to-end.
+- Hold **JDK vendor/build, provider, CPU, OS, RNG, heap/GC, and JIT settings** constant across tests.
+- Separate **provider/VM startup time** from steady-state execution after warm-up.
+- Use **JMH** or a proper benchmark harness to prevent JIT dead-code elimination, run multiple iterations, and report median/p95 where meaningful.
+- Measure **actual protocol wire bytes**, not just raw FIPS ciphertexts.
+- Test **interoperability** with FIPS 203 implementations using standard test vectors; never use custom deterministic seeds for production keys.
+- Maintain **security hygiene**: never log keying material, preserve RNG entropy, mitigate side channels, and test end-to-end decryption/authentication.
 
-**Không đưa kết luận “ML-KEM-512 nhanh hơn X lần” nếu chưa có số đo thực tế**. Mức cải thiện và trade-off phụ thuộc JVM, phần cứng, backend, provider, đồng thời tính bảo mật đặt giới hạn mà hiệu năng không được phép vượt qua.
+**Never claim "ML-KEM-512 is X times faster" without actual measurements.** Speedups and trade-offs depend on JVM, hardware, backend, and provider, and security requirements set boundaries that performance optimizations must not violate.
 
-## 13. Bài tập và checklist
+## 13. Exercises and checklist
 
-**Bài 1 – Đọc bảng FIPS:** Điền kích thước public key/ciphertext của `ML-KEM-768`. Đáp án: **1.184/1.088 byte**, secret vẫn **32 byte**.
+**Exercise 1 – Reading the FIPS table:** Fill in the public key and ciphertext sizes for `ML-KEM-768`. Answer: **1,184 / 1,088 bytes**, while the secret remains **32 bytes**.
 
-**Bài 2 – Chọn bộ tham số:** Một giao thức yêu cầu category 5 nhưng nhóm phát triển muốn dùng `ML-KEM-512` vì tiết kiệm băng thông. Có hợp lệ không? **Không**, trừ khi giao thức/chính sách thay đổi sau một đánh giá bảo mật được chấp thuận.
+**Exercise 2 – Choosing a parameter set:** A protocol mandates category 5, but the development team wants to use `ML-KEM-512` to save bandwidth. Is that valid? **No**, unless the protocol/policy is revised after an approved security review.
 
-**Bài 3 – Sửa code:** Đổi `NamedParameterSpec.ML_KEM_768` thành `ML_KEM_1024` và xác nhận `encapsulation().length` đổi từ **1088** sang **1568**, còn `secretSize()` vẫn **32**.
+**Exercise 3 – Modifying code:** Change `NamedParameterSpec.ML_KEM_768` to `ML_KEM_1024` and confirm `encapsulation().length` changes from **1088** to **1568**, while `secretSize()` remains **32**.
 
-**Bài 4 – Encoding:** Vì sao `getPublic().getEncoded()` không bằng chiều dài public encapsulation key thô? Vì đây thường là **SPKI có ASN.1 metadata/algorithm identifier**.
+**Exercise 4 – Encoding:** Why does `getPublic().getEncoded()` not equal the raw public encapsulation key length? Because it is typically **SPKI containing ASN.1 metadata and an algorithm identifier**.
 
-**Bài 5 – Implicit rejection:** Ciphertext có đúng chiều dài và `decapsulate` không ném lỗi. Có được kết luận bên gửi đã được xác thực? **Không**; phải có xác thực protocol/key confirmation.
+**Exercise 5 – Implicit rejection:** A ciphertext has the right length and `decapsulate` does not throw an exception. Can you conclude the sender is authenticated? **No**; protocol authentication / key confirmation is required.
 
-**Bài 6 – Phiên bản:** Java 24 có cần `--enable-preview` cho ML-KEM không? **Không**; nhưng có nếu cùng chương trình dùng `javax.crypto.KDF` preview Java 24.
+**Exercise 6 – Versions:** Does Java 24 require `--enable-preview` for ML-KEM? **No**; however, it does if the same program uses Java 24's preview `javax.crypto.KDF`.
 
-**Bài 7 – Khác thuật toán:** ML-DSA có thể dùng thay ML-KEM để tạo shared secret không? **Không**. ML-DSA là cơ chế chữ ký số; ML-KEM là cơ chế encapsulation.
+**Exercise 7 – Different algorithms:** Can ML-DSA be used instead of ML-KEM to establish a shared secret? **No**. ML-DSA is a digital signature mechanism; ML-KEM is an encapsulation mechanism.
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
-- [ ] Chọn đúng **ML-KEM-512/768/1024** theo yêu cầu bảo mật và profile tương thích.
-- [ ] Hiểu **NIST category 1/3/5**, không suy ra từ độ dài shared secret.
-- [ ] Nhớ kích thước thô theo FIPS 203; **không nhầm với `getEncoded()` ASN.1**.
-- [ ] Chỉ định rõ `NamedParameterSpec.ML_KEM_*` trên `KeyPairGenerator`.
-- [ ] Chạy smoke test `KEM.newEncapsulator`/`newDecapsulator` với provider đích.
-- [ ] Sử dụng RNG an toàn và key generation do implementation đã được đánh giá thực hiện.
-- [ ] **Xác thực public key** và chống man-in-the-middle/downgrade.
-- [ ] Dẫn xuất session keys và dùng AEAD theo **giao thức chuẩn**, không tự ghép crypto.
-- [ ] Không log public key private components, shared secret, KDF input keying material.
-- [ ] Kiểm tra lỗi chiều dài và hiểu **implicit rejection** của ML-KEM.
-- [ ] Tách thử nghiệm FIPS 203 ML-KEM khỏi các biến thể Kyber tiền tiêu chuẩn.
-- [ ] Đo latency, CPU, kích thước handshake và tương thích thực trên JDK đang được hỗ trợ.
+- [ ] Select the right **ML-KEM-512/768/1024** parameter set per security requirements and compatibility profile.
+- [ ] Understand **NIST categories 1/3/5** without deriving them from shared secret length.
+- [ ] Know raw FIPS 203 sizes; **do not confuse them with ASN.1 `getEncoded()`**.
+- [ ] Explicitly specify `NamedParameterSpec.ML_KEM_*` on `KeyPairGenerator`.
+- [ ] Run `KEM.newEncapsulator`/`newDecapsulator` smoke tests against the target provider.
+- [ ] Use a secure RNG and key generation performed by an evaluated implementation.
+- [ ] **Authenticate public keys** and defend against man-in-the-middle and downgrade attacks.
+- [ ] Derive session keys and apply AEAD per a **standard protocol**, without ad-hoc crypto composition.
+- [ ] Never log private key components, shared secrets, or KDF input keying material.
+- [ ] Test length errors and understand ML-KEM **implicit rejection**.
+- [ ] Keep FIPS 203 ML-KEM tests separate from pre-standard Kyber variants.
+- [ ] Measure latency, CPU, handshake sizes, and real compatibility on a supported JDK.
 
-## Tài liệu chính thức và đang áp dụng
+## Official and active references
 
-1. [NIST — FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard](https://csrc.nist.gov/pubs/fips/203/final): chuẩn ML-KEM chính thức, Bảng 2/3 định nghĩa tham số, key/ciphertext sizes.
-2. [OpenJDK — JEP 496: Quantum-Resistant Module-Lattice-Based Key Encapsulation Mechanism](https://openjdk.org/jeps/496): bổ sung ML-KEM `KeyPairGenerator`, `KeyFactory`, `KEM` từ Java 24.
-3. [Oracle/Java team — JDK 24 Security Enhancements](https://seanjmullan.org/blog/2025/04/07/jdk24): ví dụ ML-KEM-768 và các API được bổ sung trong SunJCE.
-4. [Oracle Java SE 24 — `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html): hằng `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024`.
-5. [Oracle Java SE 24 — `javax.crypto.KEM`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.html), [`KEM.Encapsulator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Encapsulator.html) và [`KEM.Decapsulator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Decapsulator.html): API key encapsulation, provider selection, kích thước secret/ciphertext và exceptions.
-6. [Oracle Java SE 24 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): tên `ML-KEM`/`ML-KEM-512/768/1024` cho KPG/KEM.
-7. [Oracle Java SE 24 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): triển khai SunJCE, tham số mặc định và các dịch vụ ML-KEM.
-8. [NIST — SP 800-227, Recommendations for Key-Encapsulation Mechanisms (bản chính thức 2025)](https://csrc.nist.gov/pubs/sp/800/227/final): hướng dẫn thiết kế/triển khai KEM, xác thực và quản lý khóa.
-9. [IETF — RFC 9936 (2026): Use of ML-KEM in CMS](https://www.rfc-editor.org/rfc/rfc9936.html): an ninh category, kích thước raw keys/ciphertext, cảnh báo tương thích với Kyber tiền tiêu chuẩn.
+1. [NIST — FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard](https://csrc.nist.gov/pubs/fips/203/final): official ML-KEM standard; Tables 2/3 define parameters and key/ciphertext sizes.
+2. [OpenJDK — JEP 496: Quantum-Resistant Module-Lattice-Based Key Encapsulation Mechanism](https://openjdk.org/jeps/496): adds ML-KEM `KeyPairGenerator`, `KeyFactory`, and `KEM` in Java 24.
+3. [Oracle/Java team — JDK 24 Security Enhancements](https://seanjmullan.org/blog/2025/04/07/jdk24): ML-KEM-768 example and APIs added in SunJCE.
+4. [Oracle Java SE 24 — `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html): constants `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024`.
+5. [Oracle Java SE 24 — `javax.crypto.KEM`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.html), [`KEM.Encapsulator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Encapsulator.html), and [`KEM.Decapsulator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Decapsulator.html): key encapsulation API, provider selection, secret/ciphertext sizes, and exceptions.
+6. [Oracle Java SE 24 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): `ML-KEM`/`ML-KEM-512/768/1024` names for KPG/KEM.
+7. [Oracle Java SE 24 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): SunJCE implementation, default parameter set, and ML-KEM services.
+8. [NIST — SP 800-227, Recommendations for Key-Encapsulation Mechanisms (Final 2025)](https://csrc.nist.gov/pubs/sp/800/227/final): guidance on KEM design/deployment, authentication, and key management.
+9. [IETF — RFC 9936 (2026): Use of ML-KEM in CMS](https://www.rfc-editor.org/rfc/rfc9936.html): security categories, raw key/ciphertext sizes, and compatibility warnings regarding pre-standard Kyber.

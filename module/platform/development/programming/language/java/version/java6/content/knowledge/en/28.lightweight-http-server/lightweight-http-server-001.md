@@ -1,29 +1,29 @@
-# HttpServer và module jdk.httpserver hiện hành trong Java
+# HttpServer and the Current jdk.httpserver Module in Java
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi cần một HTTP endpoint nhỏ cho công cụ nội bộ, health check, bài thực hành, môi trường tích hợp hay ứng dụng embedded, JDK cung cấp một HTTP server nhẹ mà không cần cài thêm servlet container. API này nằm trong **module `jdk.httpserver`**, package **`com.sun.net.httpserver`**. Dù tên package có `com.sun`, đây là **API public được tài liệu hóa trong module JDK**, khác với việc truy cập các internal classes như `sun.net.httpserver.*`.
+When you need a small HTTP endpoint for internal tools, health checks, lab exercises, integration environments, or embedded applications, the JDK provides a lightweight HTTP server without requiring an external servlet container. This API resides in the **`jdk.httpserver` module**, package **`com.sun.net.httpserver`**. Even though the package name starts with `com.sun`, this is a **documented public API in a JDK module**, distinct from accessing internal classes such as `sun.net.httpserver.*`.
 
-Bài **“HttpServer và module jdk.httpserver hiện hành”** thuộc chủ đề **HTTP server gọn**. Nội dung trình bày:
+The lesson **"HttpServer and the Current jdk.httpserver Module"** belongs to the **Lightweight HTTP Server** topic. It covers:
 
-1. Khi nào chọn `HttpServer` và giới hạn của implementation mặc định.
-2. Vai trò module `jdk.httpserver` trong Java Platform Module System.
-3. `HttpServer`, `HttpContext`, `HttpHandler`, `HttpExchange`, `Filter` và `Headers`.
-4. Cách bind vào loopback, port động, đăng ký route và thiết lập executor.
-5. Đọc request, trả response có UTF-8, status code, `Content-Type` và length chính xác.
-6. Phân biệt response **fixed-length**, **chunked** và **không có body**.
-7. Context matching theo **longest literal prefix** và các cạm bẫy path.
-8. Cách đặt attributes đúng với **thay đổi JDK 26**.
-9. Authentication cơ bản, HTTPS, giới hạn request và lưu ý đưa dịch vụ ra mạng.
-10. `SimpleFileServer` / `jwebserver` để chia sẻ file **cho development/test**, không phải giải pháp host web production.
-11. Một chương trình **Java 17+ thực sự mở server trên loopback**, dùng `java.net.http.HttpClient` gọi endpoint, tự kiểm tra **38/38 tình huống** rồi dừng server.
-12. Checklist khi chuyển từ demo sang dịch vụ có yêu cầu bảo mật và vận hành.
+1. When to choose `HttpServer` and the limitations of the default implementation.
+2. The role of the `jdk.httpserver` module in the Java Platform Module System.
+3. `HttpServer`, `HttpContext`, `HttpHandler`, `HttpExchange`, `Filter`, and `Headers`.
+4. How to bind to loopback, use an ephemeral port, register routes, and configure an executor.
+5. Reading requests and returning responses with UTF-8, status codes, `Content-Type`, and accurate byte length.
+6. Distinguishing **fixed-length**, **chunked**, and **no-body** responses.
+7. Context matching by **longest literal prefix** and path pitfalls.
+8. Setting attributes properly with **JDK 26 changes**.
+9. Basic authentication, HTTPS, request limits, and considerations when exposing services to a network.
+10. `SimpleFileServer` / `jwebserver` for sharing files **for development/testing**, not as a production web hosting solution.
+11. A **Java 17+ program that actually starts a server on loopback**, calls endpoints using `java.net.http.HttpClient`, self-verifies **38/38 cases**, and then stops the server.
+12. A checklist when moving from a demo to a service with security and operational requirements.
 
-**Special Note hiện hành:** Bài dùng API còn có trong Java SE 26. Không khuyên sử dụng internal `sun.net.httpserver.*`, applet hay các giải pháp legacy. Ví dụ tương thích Java 17, nhưng các thay đổi riêng JDK 26 được ghi rõ, không giả định JDK 17 đã có những API/constants mới hơn.
+**Current Special Note:** This lesson uses APIs that remain available in Java SE 26. Using internal `sun.net.httpserver.*`, applets, or legacy solutions is not recommended. Examples are Java 17-compatible, while JDK 26-specific changes are explicitly noted without assuming Java 17 already includes newer APIs or constants.
 
-## 2. `jdk.httpserver` là module gì?
+## 2. What Is the `jdk.httpserver` Module?
 
-Trang module Java SE 26 mô tả `jdk.httpserver` là module **JDK-specific** cung cấp high-level HTTP server API và công cụ `jwebserver`.
+The Java SE 26 module page describes `jdk.httpserver` as a **JDK-specific** module providing a high-level HTTP server API and the `jwebserver` tool.
 
 ```text
 Java runtime (JDK)
@@ -48,41 +48,41 @@ Java runtime (JDK)
       +-- jwebserver CLI
 ```
 
-Hai module cần phân biệt:
+Two modules to distinguish:
 
-| Module | Vai trò | Các type tiêu biểu |
+| Module | Role | Representative Types |
 | --- | --- | --- |
-| `jdk.httpserver` | **Nhận** TCP/HTTP requests và tạo server-side responses | `HttpServer`, `HttpExchange` |
-| `java.net.http` | **Gửi** HTTP requests dưới dạng client | `HttpClient`, `HttpRequest`, `HttpResponse` |
+| `jdk.httpserver` | **Receives** TCP/HTTP requests and produces server-side responses | `HttpServer`, `HttpExchange` |
+| `java.net.http` | **Sends** HTTP requests as a client | `HttpClient`, `HttpRequest`, `HttpResponse` |
 
-Trong chương trình kiểm thử, một tiến trình dùng **cả hai**: `HttpServer` nhận requests tại localhost, còn `HttpClient` gửi requests tự động. Đó là lý do code có imports từ hai package khác nhau.
+In the test program, a single process uses **both**: `HttpServer` receives requests on localhost, while `HttpClient` sends automated requests. That is why the code imports from two different packages.
 
-### 2.1. Module được cung cấp từ JDK nào?
+### 2.1. Which JDK Introduced the Module?
 
-Module `jdk.httpserver` được khai báo từ **Java 9**, bao bọc HTTP Server API từng có từ Java 6. Nó vẫn được tài liệu hóa trên Java SE 26.
+The `jdk.httpserver` module was declared in **Java 9**, wrapping the HTTP Server API that had existed since Java 6. It remains documented in Java SE 26.
 
-Các tiện ích khác có version riêng:
-- `HttpServer` / `HttpsServer`: API HTTP/HTTPS server được hỗ trợ lâu nay.
-- `SimpleFileServer`, `HttpHandlers` và `jwebserver`: được giới thiệu trong **JDK 18**.
-- `HttpExchange.RSPBODY_EMPTY` và `HttpExchange.RSPBODY_CHUNKED`: **symbolic constants giới thiệu trong JDK 26**. Với source target Java 17, dùng giá trị `-1` và `0` như contract đã quy định.
-- Từ **JDK 26**, attribute maps của `HttpExchange` mặc định **theo từng exchange**, không còn chia sẻ trực tiếp với `HttpContext` như implementation trước đó. Đây là thay đổi cần chủ động nắm nếu nâng cấp JDK.
+Other utilities have their own introduction versions:
+- `HttpServer` / `HttpsServer`: long-supported HTTP/HTTPS server APIs.
+- `SimpleFileServer`, `HttpHandlers`, and `jwebserver`: introduced in **JDK 18**.
+- `HttpExchange.RSPBODY_EMPTY` and `HttpExchange.RSPBODY_CHUNKED`: **symbolic constants introduced in JDK 26**. For Java 17 source target, use `-1` and `0` as specified by the contract.
+- Starting in **JDK 26**, `HttpExchange` attribute maps are **per-exchange** by default, no longer shared directly with `HttpContext` as in earlier implementations. This is a change you should proactively understand when upgrading the JDK.
 
-**Không nên trộn API mới với target 17** rồi kỳ vọng biên dịch. Ví dụ trong bài dùng các method có thể biên dịch `--release 17`; phần mô tả JDK 26 phản ánh API/docs hiện hành.
+**Do not mix newer APIs with target 17** and expect them to compile. Examples in this lesson use methods that compile with `--release 17`; JDK 26 descriptions reflect current API/docs.
 
-### 2.2. Dùng trên classpath
+### 2.2. Using on the Classpath
 
-Với file `HttpServerModuleDemo.java` trong bài:
+With the `HttpServerModuleDemo.java` file in this lesson:
 
 ```bash
 javac --release 17 --add-modules jdk.httpserver -encoding UTF-8 HttpServerModuleDemo.java
 java --add-modules jdk.httpserver HttpServerModuleDemo
 ```
 
-`--add-modules jdk.httpserver` là cách khai báo module có mặt trong graph khi biên dịch/chạy ở classpath. Trong nhiều cách chạy classpath với JDK đầy đủ module có thể đã tự resolve, nhưng dùng flag tường minh giúp môi trường test, build script và `jlink` dễ hiểu hơn.
+`--add-modules jdk.httpserver` declares the module present in the module graph when compiling/running on the classpath. In many classpath runs on a full JDK, modules may resolve automatically, but using the explicit flag makes test environments, build scripts, and `jlink` easier to understand.
 
-### 2.3. Dùng trong named module (JPMS)
+### 2.3. Using in a Named Module (JPMS)
 
-Nếu ứng dụng của bạn có `module-info.java`:
+If your application has a `module-info.java`:
 
 ```java
 module example.web {
@@ -90,7 +90,7 @@ module example.web {
 }
 ```
 
-Đây là **snippet khai báo module**, không phải file chạy độc lập. Nếu chính named module cũng dùng `HttpClient`, thêm:
+This is a **module declaration snippet**, not a standalone runnable file. If the same named module also uses `HttpClient`, add:
 
 ```java
 module example.web {
@@ -99,39 +99,39 @@ module example.web {
 }
 ```
 
-Trong một project modular, source classes phải nằm trong package có tên, không phải unnamed/default package như fixture học tập. Ví dụ có thể dùng package `example.web`, compile theo cấu trúc module và run bằng `java --module-path ... -m example.web/example.web.Main` sau khi build đúng source layout.
+In a modular project, source classes must live in a named package, not the unnamed/default package used in learning fixtures. For example, you can use package `example.web`, compile using a modular layout, and run with `java --module-path ... -m example.web/example.web.Main` after building the proper source structure.
 
-**Đừng viết `requires java.httpserver`** (module đó không tồn tại) hay `requires java.net.http` rồi kỳ vọng import `com.sun.net.httpserver.HttpServer` chạy được. Đúng module server là `jdk.httpserver`.
+**Do not write `requires java.httpserver`** (that module does not exist) or `requires java.net.http` expecting `import com.sun.net.httpserver.HttpServer` to work. The correct server module is `jdk.httpserver`.
 
-## 3. Khi nào nên và không nên dùng HttpServer?
+## 3. When Should and Shouldn't You Use HttpServer?
 
-### 3.1. Phù hợp
+### 3.1. Suitable Use Cases
 
-`HttpServer` phù hợp với:
-- Local health/diagnostics endpoint được bảo vệ.
-- Local integration test cho HTTP clients.
-- Small embedded controls trong môi trường khép kín.
-- Demo HTTP request/response và concurrency.
-- Prototyping một API nhỏ không cần frameworks.
-- Test harness tạo fake HTTP service nội bộ.
+`HttpServer` is suitable for:
+- Protected local health/diagnostics endpoints.
+- Local integration tests for HTTP clients.
+- Small embedded controls in closed environments.
+- Demonstrating HTTP request/response handling and concurrency.
+- Prototyping a small API without frameworks.
+- Test harnesses creating internal fake HTTP services.
 
-### 3.2. Không phải production reverse proxy / high-performance web server
+### 3.2. Not a Production Reverse Proxy / High-Performance Web Server
 
-Javadoc module Java SE 26 nói rõ implementation mặc định **dành cho những nhu cầu đơn giản như local test, development và debugging**, không phải full-featured high-performance HTTP server. Nó không tự cung cấp toàn bộ:
-- Load balancing, sophisticated routing, rate limiting, request tracing.
+The Java SE 26 module Javadoc states clearly that the default implementation is **intended for simple needs such as local testing, development, and debugging**, not as a full-featured high-performance HTTP server. It does not natively provide all of:
+- Load balancing, sophisticated routing, rate limiting, or request tracing.
 - Service mesh/security policies.
-- HTTP/2, HTTP/3 hay WebSocket server chuyên dụng.
+- Dedicated HTTP/2, HTTP/3, or WebSocket server support.
 - Servlet/Jakarta EE runtime.
 - Full authentication/authorization/CSRF protections.
-- TLS certificate lifecycle, automatic renewal, mTLS policy orchestration.
-- Request body size/deadline limits theo business semantics.
-- Production metrics, graceful rolling deployments, dynamic configuration.
+- TLS certificate lifecycle, automatic renewal, or mTLS policy orchestration.
+- Request body size/deadline limits according to business semantics.
+- Production metrics, graceful rolling deployments, or dynamic configuration.
 
-**HttpServer có class `HttpsServer` riêng**, nhưng điều đó **không biến** `jwebserver` thành công cụ HTTPS. Công cụ `jwebserver` chỉ phục vụ file bằng **HTTP/1.1**, không hỗ trợ HTTPS hoặc HTTP/2 theo tài liệu chính thức.
+**HttpServer has a separate `HttpsServer` class**, but that does **not turn** `jwebserver` into an HTTPS tool. The `jwebserver` tool serves files over **HTTP/1.1 only** and does not support HTTPS or HTTP/2 according to official documentation.
 
-Nếu server phải expose cho internet hoặc cần scale, chọn HTTP server/container/framework phù hợp; hoặc đặt sau gateway/reverse proxy có TLS, authentication, rate limiting và security controls, sau khi đánh giá cả ứng dụng.
+If a server must be exposed to the Internet or needs to scale, choose an appropriate HTTP server/container/framework, or place it behind a gateway/reverse proxy with TLS, authentication, rate limiting, and security controls after evaluating the whole application.
 
-## 4. Mô hình thành phần của `HttpServer`
+## 4. Component Model of `HttpServer`
 
 ```text
 HTTP client
@@ -167,24 +167,24 @@ HttpServer
          HttpHandler
 ```
 
-| Type | Công việc |
+| Type | Responsibility |
 | --- | --- |
 | `HttpServer` | Bind, listen, register contexts, set executor, start/stop |
-| `HttpContext` | Mapping path prefix → handler, giữ filters/authenticator/context attributes |
-| `HttpHandler` | Functional interface xử lý một `HttpExchange` |
-| `HttpExchange` | Một chu kỳ request/response và request/response streams |
+| `HttpContext` | Maps path prefix → handler; holds filters/authenticator/context attributes |
+| `HttpHandler` | Functional interface handling a single `HttpExchange` |
+| `HttpExchange` | One request/response cycle and request/response streams |
 | `Headers` | Request/response headers (multi-valued map) |
-| `Filter` | Xử lý trước/sau handler, gọi `chain.doFilter(exchange)` |
-| `Authenticator` | Xác thực request trước khi vào handler |
-| `BasicAuthenticator` | HTTP Basic auth tiện lợi (chỉ phù hợp trên TLS hoặc loopback demo) |
-| `HttpsServer` | HTTP server có HTTPS/TLS, cần `HttpsConfigurator` |
-| `HttpServerProvider` | SPI dùng để thay thế implementation mặc định |
+| `Filter` | Pre/post-handler processing; calls `chain.doFilter(exchange)` |
+| `Authenticator` | Authenticates requests before entering the handler |
+| `BasicAuthenticator` | Convenient HTTP Basic auth (suitable only over TLS or loopback demos) |
+| `HttpsServer` | HTTP server with HTTPS/TLS, requiring `HttpsConfigurator` |
+| `HttpServerProvider` | SPI used to replace the default implementation |
 
-Cần phân biệt **context path** với **HTTP method**. `createContext("/health", handler)` không tự giới hạn GET/POST; code handler phải kiểm tra method hoặc dùng conditional handler/filter/auth.
+Distinguish **context path** from **HTTP method**. `createContext("/health", handler)` does not automatically restrict GET/POST; handler code must inspect the method or use a conditional handler/filter/auth.
 
-## 5. Tạo server, bind loopback và port động
+## 5. Creating a Server, Binding Loopback, and Ephemeral Ports
 
-### 5.1. Tạo server
+### 5.1. Creating the Server
 
 ```java
 HttpServer server = HttpServer.create(
@@ -193,13 +193,13 @@ HttpServer server = HttpServer.create(
         16);
 ```
 
-- `InetAddress.getLoopbackAddress()`: chỉ bind interface loopback, tránh vô tình expose test server trên LAN.
-- `port = 0`: hệ điều hành chọn port còn trống; lấy port thật bằng `server.getAddress().getPort()`.
-- `backlog = 16`: số kết nối đang chờ trong TCP accept backlog, **không** phải số request đồng thời mà ứng dụng được phép xử lý.
-- `HttpServer.create()` không tham số tạo server chưa bind; sau đó có thể gọi `bind(...)`.
-- `HttpServer.create(address, backlog)` bind lúc tạo, **chưa start**.
+- `InetAddress.getLoopbackAddress()`: binds only to the loopback interface, preventing accidental exposure of a test server on the LAN.
+- `port = 0`: the operating system picks an available port; retrieve the actual port with `server.getAddress().getPort()`.
+- `backlog = 16`: number of pending connections in the TCP accept backlog, **not** the number of concurrent requests the application is allowed to process.
+- No-arg `HttpServer.create()` creates an unbound server; you can call `bind(...)` later.
+- `HttpServer.create(address, backlog)` binds upon creation, **not started yet**.
 
-Dùng `new InetSocketAddress(8080)` thường bind mọi interface, không thích hợp cho demo chứa dữ liệu nhạy cảm. Nếu muốn an toàn mặc định, **bind cụ thể địa chỉ loopback** như trong fixture.
+Using `new InetSocketAddress(8080)` typically binds all interfaces, which is unsuitable for demos containing sensitive data. If you want safe defaults, **explicitly bind to the loopback address** as in the fixture.
 
 ### 5.2. Lifecycle
 
@@ -224,11 +224,11 @@ stop(delay)
 STOPPED (cannot restart same HttpServer object)
 ```
 
-`server.start()` tạo thread để nhận kết nối. `server.stop(delay)` ngừng nhận exchanges mới, chờ exchanges hiện tại hoàn tất hoặc khoảng delay seconds, rồi đóng các TCP connections. **Sau `stop` không thể khởi động lại cùng server instance**. Nếu muốn restart, tạo một `HttpServer` mới.
+`server.start()` creates a thread to accept connections. `server.stop(delay)` stops accepting new exchanges, waits for current exchanges to finish or up to roughly `delay` seconds, and then closes TCP connections. **After `stop`, the same server instance cannot be restarted**. If you want to restart, create a new `HttpServer`.
 
-Nếu bạn tạo `ExecutorService` để cấp cho server thì phải chủ động `shutdown()`/`shutdownNow()` cho executor sau khi stop. `HttpServer.stop()` không phải API quản lý mọi resource do ứng dụng tự tạo.
+If you create an `ExecutorService` to pass to the server, you must explicitly call `shutdown()`/`shutdownNow()` on the executor after stopping. `HttpServer.stop()` is not an API that manages every application-created resource.
 
-## 6. Cấu hình executor và xử lý đồng thời
+## 6. Configuring the Executor and Concurrency
 
 ```java
 ExecutorService workers = Executors.newFixedThreadPool(4);
@@ -236,55 +236,55 @@ server.setExecutor(workers);
 server.start();
 ```
 
-`HttpServer.setExecutor(Executor)` phải gọi **trước `start()`**. Nếu không chỉ định, implementation mặc định dùng thread do `start()` tạo để xử lý requests. Không nên mặc định giả định nó có một thread pool lớn.
+`HttpServer.setExecutor(Executor)` must be called **before `start()`**. If unspecified, the default implementation uses the thread created by `start()` to process requests. Do not assume by default that it has a large thread pool.
 
-### 6.1. Tại sao không dùng unlimited threads?
+### 6.1. Why Not Use Unlimited Threads?
 
-Mỗi request có thể chờ I/O (đọc body, database, service ngoài). Nếu hệ thống cho phép số requests/threads tăng vô hạn, sẽ dễ bị resource exhaustion.
+Each request may wait on I/O (reading a body, database, external service). If the system allows requests/threads to grow without bound, resource exhaustion easily occurs.
 
-Đối với một HTTP server nhỏ:
-- Dùng executor có capacity phù hợp.
-- Đặt số kết nối đồng thời ở ingress/gateway.
-- Giới hạn request body.
-- Hạn chế thời gian xử lý và các downstream calls.
-- Dùng queue/rejection policy có kiểm soát.
-- Xử lý shutdown/drain requests.
+For a small HTTP server:
+- Use an executor with an appropriate capacity.
+- Cap concurrent connections at the ingress/gateway.
+- Limit request body size.
+- Restrict processing time and downstream calls.
+- Use a controlled queue/rejection policy.
+- Handle shutdown and request draining.
 
-`Executors.newFixedThreadPool(4)` trong fixture chỉ đơn giản để bảo đảm test dùng executor riêng, không phải cấu hình production tối ưu. Factory này có task queue không giới hạn số phần tử một cách logic; khi có tải lớn cần hiểu backpressure và có thể dùng bounded executor/gateway.
+`Executors.newFixedThreadPool(4)` in the fixture is simply to ensure the test uses a dedicated executor, not an optimal production configuration. This factory has an unbounded task queue logically; under heavy load you must understand backpressure and may need a bounded executor/gateway.
 
-### 6.2. Về virtual threads
+### 6.2. About Virtual Threads
 
-Virtual threads là một lựa chọn hiện hành trên Java 21+ cho workloads blocking I/O, nhưng không nên bảo đảm `HttpServer` tự dùng virtual threads. Có thể truyền một `Executor` phù hợp trên runtime hỗ trợ, cần tự đánh giá giới hạn requests, shared-state concurrency và lifecycle. Ví dụ target Java 17 chọn fixed thread pool để biên dịch và chạy được.
+Virtual threads are a modern option on Java 21+ for blocking I/O workloads, though you should not assume `HttpServer` uses virtual threads automatically. You can supply an appropriate `Executor` on supported runtimes, while still evaluating request limits, shared-state concurrency, and lifecycle. The Java 17-targeted example chooses a fixed thread pool so it compiles and runs there.
 
-## 7. Context matching: longest literal prefix
+## 7. Context Matching: Longest Literal Prefix
 
-Theo Javadoc, `HttpServer` chọn context có **prefix dài nhất** so với request URI path. So khớp **literal**, phân biệt chữ hoa/thường, không tự decode/encode path khi chọn context.
+According to the Javadoc, `HttpServer` selects the context with the **longest matching prefix** against the request URI path. Matching is **literal**, case-sensitive, and does not automatically decode/encode paths when selecting a context.
 
-Ví dụ đăng ký:
+Registration example:
 
 ```java
 server.createContext("/api/", apiHandler);
 server.createContext("/api/health", specialHandler);
 ```
 
-Kết quả:
+Results:
 
-| Request path | Handler được chọn | Vì sao |
+| Request path | Selected handler | Why |
 | --- | --- | --- |
-| `/api/items` | `/api/` | Prefix tồn tại |
-| `/api/health` | `/api/health` | Prefix dài hơn |
-| `/api/HEALTH` | `/api/` | Case-sensitive, không khớp `health` |
-| `/unknown` | Không có context | Server tự trả 404 |
-| `/api2` | Không có `/api/` prefix | Không khớp |
-| `/api/health/extra` | `/api/health` | Prefix literal vẫn khớp |
+| `/api/items` | `/api/` | Prefix matches |
+| `/api/health` | `/api/health` | Longer prefix |
+| `/api/HEALTH` | `/api/` | Case-sensitive; does not match `health` |
+| `/unknown` | No context | Server automatically returns 404 |
+| `/api2` | No `/api/` prefix | Does not match |
+| `/api/health/extra` | `/api/health` | Literal prefix still matches |
 
-**Cạm bẫy:** Context `"/admin"` cũng có thể khớp `"/administrator"` vì cùng prefix. Nếu muốn route dạng thư mục, thường nên đăng ký `"/admin/"` và xử lý chính xác `"/admin"` (redirect/reject) tùy protocol. Đừng coi context matching như route syntax của các web frameworks.
+**Pitfall:** Context `"/admin"` can also match `"/administrator"` because they share the same prefix. If you want a directory-style route, usually register `"/admin/"` and handle exact `"/admin"` explicitly (redirect/reject) depending on your protocol. Do not treat context matching like full web framework route syntax.
 
-Do path matching literal, nếu xử lý file paths hoặc authorization theo URI, còn phải cẩn thận encoded slash, dot segments, normalized paths, case và decoded values. Không tạo file path từ request URL bằng string concatenation không kiểm tra.
+Because path matching is literal, if you process file paths or authorization by URI, you must also watch out for encoded slashes, dot segments, normalized paths, case, and decoded values. Never construct a file path from a request URL using unchecked string concatenation.
 
-## 8. `HttpExchange`: đúng thứ tự request/response
+## 8. `HttpExchange`: Proper Request/Response Ordering
 
-`HttpExchange` đại diện cho một lượt xử lý HTTP.
+`HttpExchange` represents one HTTP processing turn.
 
 ```text
 HttpHandler.handle(exchange)
@@ -292,7 +292,7 @@ HttpHandler.handle(exchange)
     +-- exchange.getRequestMethod()
     +-- exchange.getRequestURI()
     +-- exchange.getRequestHeaders()
-    +-- exchange.getRequestBody()   (nếu cần)
+    +-- exchange.getRequestBody()   (if needed)
     |
     +-- validate method/headers/body/authorization
     |
@@ -303,29 +303,29 @@ HttpHandler.handle(exchange)
     +-- close request/response streams or exchange
 ```
 
-### 8.1. Các getter quan trọng
+### 8.1. Important Getters
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
 | `getRequestMethod()` | `GET`, `HEAD`, `POST`... |
-| `getRequestURI()` | Path/query của request |
-| `getRequestHeaders()` | Các request headers |
-| `getRequestBody()` | `InputStream` chứa body |
-| `getResponseHeaders()` | Mutable headers cho response |
-| `sendResponseHeaders(status, length)` | Gửi status/headers và quy định body mode |
-| `getResponseBody()` | `OutputStream` để ghi body |
-| `getLocalAddress()` | Địa chỉ endpoint local |
-| `getRemoteAddress()` | Địa chỉ client được thấy ở kết nối |
-| `getProtocol()` | Ví dụ `HTTP/1.1` |
-| `getHttpContext()` | Context đã chọn |
-| `getAttribute()/setAttribute()` | Giao tiếp thuộc tính qua filters/handler |
-| `close()` | Kết thúc exchange, giải phóng streams |
+| `getRequestURI()` | Request path/query |
+| `getRequestHeaders()` | Request headers |
+| `getRequestBody()` | `InputStream` containing the body |
+| `getResponseHeaders()` | Mutable headers for the response |
+| `sendResponseHeaders(status, length)` | Sends status/headers and defines the body mode |
+| `getResponseBody()` | `OutputStream` to write the body |
+| `getLocalAddress()` | Local endpoint address |
+| `getRemoteAddress()` | Client address seen on the connection |
+| `getProtocol()` | For example `HTTP/1.1` |
+| `getHttpContext()` | Selected context |
+| `getAttribute()/setAttribute()` | Passes attributes across filters/handler |
+| `close()` | Ends the exchange and releases streams |
 
-**Không gọi `getResponseBody()` và ghi dữ liệu trước khi `sendResponseHeaders()`**. Không để exchanges mở vô hạn; body stream cần được đóng để server kết thúc response và tái sử dụng tài nguyên.
+**Do not call `getResponseBody()` and write data before `sendResponseHeaders()`**. Do not leave exchanges open indefinitely; the body stream must be closed so the server finishes the response and reuses resources.
 
-### 8.2. Request headers và response headers
+### 8.2. Request Headers and Response Headers
 
-`getRequestHeaders()` trả headers nhận được từ client và không dành cho việc chỉnh sửa request tùy tiện. `getResponseHeaders()` trả đối tượng có thể thay đổi trước khi gửi:
+`getRequestHeaders()` returns headers received from the client and is not meant for arbitrary request modification. `getResponseHeaders()` returns a mutable object before sending:
 
 ```java
 exchange.getResponseHeaders().set(
@@ -334,13 +334,13 @@ exchange.getResponseHeaders().set(
         "X-Content-Type-Options", "nosniff");
 ```
 
-Sử dụng `Headers.set` cho giá trị đơn, `add` khi header cho phép nhiều values. Header names case-insensitive theo HTTP semantics. Không ghi sensitive tokens vào response/logs.
+Use `Headers.set` for single values and `add` when a header permits multiple values. Header names are case-insensitive per HTTP semantics. Never write sensitive tokens into responses or logs.
 
-Nếu ứng dụng trả JSON, sử dụng `application/json; charset=utf-8`, **escape/serialize JSON đúng cách** bằng thư viện phù hợp; không nối string trực tiếp với dữ liệu không đáng tin rồi coi là JSON an toàn.
+If the application returns JSON, use `application/json; charset=utf-8` and **escape/serialize JSON properly** with an appropriate library; never concatenate untrusted data directly into a string and assume it is safe JSON.
 
-### 8.3. UTF-8 và byte length
+### 8.3. UTF-8 and Byte Length
 
-Khi trả string Unicode, phải đo **số bytes UTF-8**, không phải `String.length()`:
+When returning a Unicode string, measure the **number of UTF-8 bytes**, not `String.length()`:
 
 ```java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
@@ -350,23 +350,23 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ```
 
-`String.length()` đếm UTF-16 code units. Với tiếng Việt/emoji, khác số bytes UTF-8. Ghi không đủ hoặc vượt fixed response length có thể làm connection bị abort và ném `IOException`.
+`String.length()` counts UTF-16 code units. For Vietnamese or emoji, that differs from UTF-8 byte length. Writing fewer or more bytes than the declared fixed response length can abort the connection and throw `IOException`.
 
-## 9. Quy tắc dễ nhầm: responseLength >0, =0, =-1
+## 9. Easily Confused Rule: `responseLength` > 0, = 0, = -1
 
-Đây là một trong những phần quan trọng nhất của `HttpExchange`.
+This is one of the most important parts of `HttpExchange`.
 
-| Giá trị `responseLength` | Ý nghĩa | Cách dùng |
+| `responseLength` Value | Meaning | Usage |
 | --- | --- | --- |
-| `> 0` | Fixed length: phải ghi **đúng số bytes** | Text/JSON/bytes đã có sẵn |
-| `0` | **Chunked transfer encoding**, độ dài không xác định | Streaming response |
-| `-1` (hoặc âm khác) | **Không có response body** | `204`, `HEAD` hoặc response empty |
-| `HttpExchange.RSPBODY_CHUNKED` | Symbolic name cho `0`, từ **JDK 26** | Mã target 26+ |
-| `HttpExchange.RSPBODY_EMPTY` | Symbolic name cho `-1`, từ **JDK 26** | Mã target 26+ |
+| `> 0` | Fixed length: must write **that exact number of bytes** | Pre-computed text/JSON/bytes |
+| `0` | **Chunked transfer encoding**, indeterminate length | Streaming responses |
+| `-1` (or other negative) | **No response body** | `204`, `HEAD`, or empty responses |
+| `HttpExchange.RSPBODY_CHUNKED` | Symbolic name for `0`, from **JDK 26** | Code targeting 26+ |
+| `HttpExchange.RSPBODY_EMPTY` | Symbolic name for `-1`, from **JDK 26** | Code targeting 26+ |
 
-**Không truyền `bytes.length` nếu `bytes.length==0` mà tưởng “body rỗng”**: số 0 có nghĩa *chunked response*. Với response không có body, dùng `-1` trong code Java17.
+**Do not pass `bytes.length` when `bytes.length == 0` thinking it means "empty body"**: `0` means a *chunked response*. For responses with no body, use `-1` in Java 17 code.
 
-Ví dụ fixed body:
+Fixed body example:
 
 ```java
 byte[] body = "ready".getBytes(StandardCharsets.UTF_8);
@@ -376,7 +376,7 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ```
 
-Ví dụ chunked:
+Chunked example:
 
 ```java
 exchange.sendResponseHeaders(200, 0);
@@ -386,17 +386,17 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ```
 
-Ví dụ no content:
+No-content example:
 
 ```java
 exchange.sendResponseHeaders(204, -1);
 ```
 
-Ba đoạn là snippets đặt bên trong một handler có `exchange`. `HttpExchange.close()` hoặc đóng output stream kết thúc request/response. Với chunked response, output stream **phải đóng** để gửi kết thúc chunks.
+These three snippets belong inside a handler that has `exchange`. `HttpExchange.close()` or closing the output stream completes the request/response. For a chunked response, the output stream **must be closed** to send the terminating chunk.
 
-## 10. Xử lý phương thức HTTP: GET, HEAD, POST, 405, 413
+## 10. Handling HTTP Methods: GET, HEAD, POST, 405, 413
 
-`HttpServer` không tự giới hạn method chỉ vì handler tên là `/health`. Ứng dụng tự định nghĩa:
+`HttpServer` does not restrict methods just because a handler is named `/health`. The application defines it itself:
 
 ```java
 if (!"GET".equals(exchange.getRequestMethod())) {
@@ -405,15 +405,15 @@ if (!"GET".equals(exchange.getRequestMethod())) {
 }
 ```
 
-Các lưu ý:
-- `GET`: nên không làm thay đổi dữ liệu server theo cách bất ngờ.
-- `HEAD`: giống GET ở mục đích lấy metadata, **không trả response body**. Cần xử lý đúng header/body contract.
-- `POST`: có thể có body; **giới hạn kích thước từ lúc đọc**.
-- `405 Method Not Allowed`: nên có header `Allow` chỉ rõ methods hỗ trợ.
-- `404 Not Found`: server tự trả nếu không context nào match; handler cũng cần trả 404 nếu resource trong context không tồn tại.
-- `413 Content Too Large`: từ chối body vượt giới hạn; không materialize toàn bộ body rồi mới check.
+Notes:
+- `GET`: should not mutate server data in unexpected ways.
+- `HEAD`: like GET for retrieving metadata, **must not return a response body**. Handle the header/body contract properly.
+- `POST`: may carry a body; **bound its size while reading**.
+- `405 Method Not Allowed`: should include an `Allow` header listing supported methods.
+- `404 Not Found`: automatically returned by the server if no context matches; handlers must also return 404 if a resource within the context does not exist.
+- `413 Content Too Large`: reject bodies exceeding the limit; do not materialize the entire body before checking.
 
-Ví dụ đọc giới hạn 64 bytes:
+Example reading up to 64 bytes:
 
 ```java
 try (InputStream input = exchange.getRequestBody()) {
@@ -426,17 +426,17 @@ try (InputStream input = exchange.getRequestBody()) {
 }
 ```
 
-Đây là snippet **chỉ minh họa cách kiểm tra vượt ngưỡng**; caller phải gửi status 413 trước khi return (fixture đầy đủ có làm). Với production, không chỉ dựa vào `Content-Length` header có thể thiếu/sai; cần giới hạn bytes được đọc thực tế, và đặt ingress/timeouts.
+This snippet **only illustrates how to check for exceeding the limit**; the caller must send status 413 before returning (the full fixture does so). In production, do not rely solely on a `Content-Length` header that may be missing or wrong; bound the actual bytes read, and set ingress/timeouts.
 
-Nếu server từ chối request trước khi đọc hết body, connection có thể không được tái sử dụng. JDK implementation có thể drain một số bytes và đóng connection tùy configuration; đừng giả định keep-alive luôn còn.
+If the server rejects a request before reading the entire body, the connection might not be reused. The JDK implementation may drain some bytes and close the connection depending on configuration; do not assume keep-alive always remains open.
 
-## 11. `Filter`: xử lý trước và sau handler
+## 11. `Filter`: Pre- and Post-Handler Processing
 
-`HttpContext.getFilters()` cho phép thêm filters. Một filter có hai điểm cơ bản:
-- `description()` mô tả chức năng.
-- `doFilter(HttpExchange exchange, Filter.Chain chain)` thực thi trước/sau handler.
+`HttpContext.getFilters()` lets you add filters. A filter has two basic parts:
+- `description()` describes its purpose.
+- `doFilter(HttpExchange exchange, Filter.Chain chain)` executes before/after the handler.
 
-Ví dụ:
+Example:
 
 ```java
 HttpContext ctx = server.createContext("/api/", handler);
@@ -455,26 +455,26 @@ ctx.getFilters().add(new Filter() {
 });
 ```
 
-Đây là snippet cần `server`/`handler` và imports `HttpContext, Filter, HttpExchange, IOException`. `chain.doFilter(ex)` chuyển tiếp exchange qua các filters còn lại và handler. Không gọi nhiều lần hoặc bỏ qua tùy tiện.
+This snippet requires `server`/`handler` and imports `HttpContext, Filter, HttpExchange, IOException`. `chain.doFilter(ex)` forwards the exchange through remaining filters and the handler. Do not call it multiple times or skip it arbitrarily.
 
-### 11.1. Filter dùng để làm gì?
+### 11.1. What Are Filters Used For?
 
-- Gắn correlation ID/trace marker.
-- Ghi latency/metrics.
-- Kiểm tra đơn giản về request method hoặc headers.
-- Bọc streams qua `setStreams` nếu thật sự cần.
-- Chặn request ở một điều kiện với response phù hợp.
-- Chuẩn hóa logging không ghi secrets.
+- Attaching a correlation ID / trace marker.
+- Recording latency/metrics.
+- Performing simple checks on request method or headers.
+- Wrapping streams via `setStreams` when truly necessary.
+- Blocking a request under a condition with an appropriate response.
+- Standardizing logging without writing secrets.
 
-Không coi một filter đơn giản là thay thế đầy đủ cho security middleware/framework. Authorization và quota cần được thiết kế theo trust boundary.
+Do not treat a simple filter as a full replacement for security middleware/frameworks. Authorization and quotas must be designed around trust boundaries.
 
-### 11.2. `HttpHandlers` từ JDK 18
+### 11.2. `HttpHandlers` Since JDK 18
 
-Java SE 26 có tiện ích:
-- `HttpHandlers.of(int statusCode, Headers headers, String body)`: tạo static response handler.
-- `HttpHandlers.handleOrElse(Predicate<Request>, handler, fallbackHandler)`: chọn handler theo điều kiện.
+Java SE 26 provides utilities:
+- `HttpHandlers.of(int statusCode, Headers headers, String body)`: creates a static response handler.
+- `HttpHandlers.handleOrElse(Predicate<Request>, handler, fallbackHandler)`: selects a handler conditionally.
 
-Ví dụ **cho source target JDK 18+**:
+Example **for source target JDK 18+**:
 
 ```java
 HttpHandler allowGet = HttpHandlers.handleOrElse(
@@ -489,61 +489,61 @@ HttpHandler allowGet = HttpHandlers.handleOrElse(
                 "method not allowed"));
 ```
 
-Đây là snippet cần imports `HttpHandler, HttpHandlers, Headers`. **Không** đưa nó vào fixture `--release 17` vì `HttpHandlers` được giới thiệu trong JDK 18. Nó là một cách tổ hợp handlers gọn, không thay thế những validation/security khác.
+This snippet requires imports `HttpHandler, HttpHandlers, Headers`. **Do not** include it in a `--release 17` fixture because `HttpHandlers` was introduced in JDK 18. It is a concise way to compose handlers and does not replace other validation or security checks.
 
-## 12. Thay đổi quan trọng trong JDK 26: attributes theo exchange
+## 12. Important Change in JDK 26: Per-Exchange Attributes
 
-**Đây là kiến thức hiện hành dễ bị bỏ qua nhất khi đọc các ví dụ HttpServer cũ.**
+**This is the current detail most easily overlooked when reading older HttpServer examples.**
 
-Trước JDK 26, trong implementation `jdk.httpserver` mặc định của JDK, `HttpExchange` attributes **dùng chung một attribute map** với enclosing `HttpContext`. Điều này tạo khả năng dữ liệu exchange vô tình dùng chung giữa requests.
+Before JDK 26, in the JDK's default `jdk.httpserver` implementation, `HttpExchange` attributes **shared a single attribute map** with the enclosing `HttpContext`. This created a risk of exchange data accidentally being shared across requests.
 
-**Từ JDK 26**, mặc định:
-- `exchange.setAttribute("trace", value)` lưu attribute **theo từng HttpExchange**.
-- `exchange.getAttribute("trace")` đọc attribute của exchange đó.
-- Context attributes phải được truy cập qua **`exchange.getHttpContext().getAttributes()`**.
-- System property `jdk.httpserver.attributes=context` có thể khôi phục behavior trước JDK 26 cho mục đích tương thích, **không nên dùng làm mô hình thiết kế mới**.
+**Starting in JDK 26**, by default:
+- `exchange.setAttribute("trace", value)` stores the attribute **per HttpExchange**.
+- `exchange.getAttribute("trace")` reads that exchange's attribute.
+- Context attributes must be accessed via **`exchange.getHttpContext().getAttributes()`**.
+- System property `jdk.httpserver.attributes=context` can restore pre-JDK 26 behavior for compatibility, **not recommended as a new design pattern**.
 
-Nguồn: Oracle JDK 26 Release Notes và `jdk.httpserver` module summary.
+Source: Oracle JDK 26 Release Notes and `jdk.httpserver` module summary.
 
-### 12.1. Code nên viết để đúng cả JDK 17 và 26
+### 12.1. Writing Code That Works on Both JDK 17 and 26
 
-Muốn lưu cấu hình **context-scoped**:
+To store **context-scoped** configuration:
 
 ```java
 HttpContext api = server.createContext("/api/", handler);
 api.getAttributes().put("service", "demo-service");
 ```
 
-Trong handler đọc trực tiếp:
+Read it directly in the handler:
 
 ```java
 Object service = exchange.getHttpContext()
         .getAttributes().get("service");
 ```
 
-Để lưu metadata **request/exchange-scoped** trong filter:
+To store **request/exchange-scoped** metadata in a filter:
 
 ```java
 exchange.setAttribute("trace", "filter-ok");
 ```
 
-Trong handler tương ứng:
+In the corresponding handler:
 
 ```java
 Object trace = exchange.getAttribute("trace");
 ```
 
-**Tránh** dùng `exchange.getAttribute("service")` để đọc context configuration. Trên JDK trước 26 có thể vô tình hoạt động do shared map, nhưng trên JDK 26 default sẽ không còn làm vậy.
+**Avoid** using `exchange.getAttribute("service")` to read context configuration. On pre-26 JDKs it might happen to work due to the shared map, but on JDK 26 by default it will no longer do so.
 
-### 12.2. Đừng chia sẻ state request qua context
+### 12.2. Do Not Share Request State via Context
 
-Đặt `requestId` hoặc user identity vào `HttpContext.getAttributes()` là một thiết kế nguy hiểm vì context được chia sẻ giữa nhiều requests và threads. Dữ liệu dùng chung phải immutable/thread-safe; metadata request nên nằm trong exchange-specific scope.
+Putting `requestId` or user identity into `HttpContext.getAttributes()` is a dangerous design because the context is shared across multiple requests and threads. Shared data must be immutable/thread-safe; request metadata should stay in exchange-specific scope.
 
-Code fixture chỉ set marker tĩnh `"filter-ok"`; vì test chạy trên JDK 24, nó **không** tuyên bố đã thử new JDK 26 behavior. Phần chênh lệch version được kiểm chứng từ tài liệu JDK 26, còn code cố ý đọc context attribute qua explicit context API để tương thích.
+The fixture code only sets a static marker `"filter-ok"`; since the test ran on JDK 24, it does **not** claim to have tested the new JDK 26 behavior at runtime. Version differences are verified from JDK 26 documentation, while the code deliberately reads context attributes via the explicit context API for compatibility.
 
-## 13. Xác thực: `BasicAuthenticator` chỉ là bước đầu
+## 13. Authentication: `BasicAuthenticator` Is Only a Starting Point
 
-`BasicAuthenticator` hỗ trợ HTTP Basic authentication:
+`BasicAuthenticator` supports HTTP Basic authentication:
 
 ```java
 HttpContext restricted =
@@ -560,50 +560,50 @@ restricted.setAuthenticator(
         });
 ```
 
-Đây là snippet **chỉ phù hợp môi trường học/test trên loopback**. Mật khẩu hardcoded **không được đưa vào ứng dụng thật**. Với production:
-- Không gửi Basic credentials qua **HTTP plaintext**; ít nhất phải có TLS end-to-end.
-- Lưu secrets bằng secret store và hash credential với cơ chế phù hợp.
-- Chống brute-force, rate limit, audit và session management.
-- Kiểm tra authorization **sau authentication**.
-- Không dùng demo credentials hay `Base64` như cơ chế mã hóa bảo mật: Base64 chỉ là encoding.
-- Cân nhắc mTLS/token validation/gateway policy nếu thích hợp.
+This snippet is **only suitable for learning/testing on loopback**. Hardcoded passwords **must never enter real applications**. For production:
+- Do not send Basic credentials over **plaintext HTTP**; at minimum use end-to-end TLS.
+- Store secrets in a secret store and hash credentials with an appropriate mechanism.
+- Protect against brute-force, apply rate limiting, auditing, and session management.
+- Check authorization **after authentication**.
+- Do not treat demo credentials or `Base64` as encryption security: Base64 is merely encoding.
+- Consider mTLS/token validation/gateway policies where appropriate.
 
-Không có header `Authorization`, `BasicAuthenticator` có thể trả HTTP 401 và `WWW-Authenticate` challenge. Trong fixture, authenticated GET trên localhost trả 200.
+Without an `Authorization` header, `BasicAuthenticator` may return HTTP 401 and a `WWW-Authenticate` challenge. In the fixture, an authenticated GET on localhost returns 200.
 
-### 13.1. `HttpsServer` là API khác
+### 13.1. `HttpsServer` Is a Separate API
 
-`HttpsServer` mở HTTPS listener. Để dùng nó, cần:
+`HttpsServer` opens an HTTPS listener. Using it requires:
 - `HttpsServer.create(...)`.
-- `HttpsConfigurator` với `SSLContext` đã cấu hình certificate/private key.
-- TLS versions, ciphers, certificate lifecycle, client-auth policy nếu cần.
-- Validation và vận hành security boundary.
+- `HttpsConfigurator` with an `SSLContext` configured with a certificate/private key.
+- TLS versions, ciphers, certificate lifecycle, and client-auth policy if needed.
+- Validation and operation of the security boundary.
 
-Không chỉ thay `HttpServer` bằng `HttpsServer` rồi kỳ vọng mã tự có certificate đáng tin. Đừng đưa ví dụ self-signed certificate vào production mà không triển khai trust policy.
+Do not simply swap `HttpServer` for `HttpsServer` and expect code to automatically have trusted certificates. Never put self-signed certificate examples into production without implementing a trust policy.
 
-### 13.2. Network exposure
+### 13.2. Network Exposure
 
-Đoạn học tập bind loopback. Để expose ra LAN/Internet, bạn phải **chủ động** đánh giá threat model, firewall/gateway, TLS, authentication/authorization, rate limiting và observability. Không bind `0.0.0.0` chỉ để “curl từ máy khác thử” khi service có endpoints nhạy cảm.
+The learning snippet binds loopback. To expose to a LAN or the Internet, you must **proactively** evaluate your threat model, firewall/gateway, TLS, authentication/authorization, rate limiting, and observability. Never bind `0.0.0.0` just to "curl from another machine" when a service has sensitive endpoints.
 
-## 14. Ví dụ chạy thật: server và client cùng một JVM
+## 14. Real Runnable Example: Server and Client in the Same JVM
 
-Một chương trình hoàn chỉnh sẽ:
-- Mở server tại loopback với port do OS chọn.
-- Tạo fixed executor có 4 threads trước khi start.
-- Đăng ký `/health` xử lý GET, HEAD và 405.
-- Đăng ký `/api/` với một `Filter` và context-scoped `service` setting.
-- Đăng ký `/api/health` để xác minh longest-prefix match.
-- Đăng ký `/echo` nhận POST UTF-8, giới hạn body 64 bytes, trả 413 nếu vượt.
-- Đăng ký `/empty` trả HTTP 204, không body.
-- Đăng ký `/chunk` trả body với chunked encoding.
-- Đăng ký `/private/` với `BasicAuthenticator` chỉ để kiểm chứng loopback.
-- Dùng `java.net.http.HttpClient` thực hiện GET/HEAD/POST và đọc status/body/headers.
-- Đối chiếu **38 assertions**, dừng server, shutdown executor trong finally.
+A complete program will:
+- Open a server on loopback with an OS-chosen port.
+- Create a fixed executor with 4 threads before starting.
+- Register `/health` handling GET, HEAD, and 405.
+- Register `/api/` with a `Filter` and context-scoped `service` setting.
+- Register `/api/health` to verify longest-prefix matching.
+- Register `/echo` accepting UTF-8 POST, capped at 64 bytes, returning 413 if exceeded.
+- Register `/empty` returning HTTP 204 with no body.
+- Register `/chunk` returning a body with chunked encoding.
+- Register `/private/` with `BasicAuthenticator` solely for loopback verification.
+- Use `java.net.http.HttpClient` to execute GET/HEAD/POST and read status/body/headers.
+- Verify **38 assertions**, stop the server, and shut down the executor in `finally`.
 
-**Mức độ kiểm thử:** Có HTTP connection thật qua TCP loopback, không mock `HttpExchange` hoặc gửi những kết quả giả lập. Trình biên dịch `javac --release 17` và OpenJDK 24 đã chạy thành công **38/38 PASS**.
+**Verification level:** Uses real HTTP connections over TCP loopback, without mocking `HttpExchange` or fabricating results. Compiled with `javac --release 17` and run on OpenJDK 24 with **38/38 PASS**.
 
 ### 14.1. File `HttpServerModuleDemo.java`
 
-Lưu nguyên nội dung sau thành **`HttpServerModuleDemo.java`**:
+Save the exact content below as **`HttpServerModuleDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.BasicAuthenticator;
@@ -1034,16 +1034,16 @@ public final class HttpServerModuleDemo {
 }
 ```
 
-### 14.2. Biên dịch và chạy
+### 14.2. Compiling and Running
 
 ```bash
 javac --release 17 --add-modules jdk.httpserver -encoding UTF-8 HttpServerModuleDemo.java
 java --add-modules jdk.httpserver HttpServerModuleDemo
 ```
 
-Các lệnh dùng được trong PowerShell, Linux hay macOS với JDK 17+. Port do OS chọn nên không cần sửa source. Server chỉ bind loopback, không nhận kết nối trực tiếp từ mạng bên ngoài. Client dùng HTTP/1.1; không có yêu cầu certificate/TLS vì **chỉ demo trong cùng máy**.
+These commands work in PowerShell, Linux, or macOS with JDK 17+. The port is chosen by the OS, so no source edit is needed. The server binds loopback only and accepts no direct connections from external networks. The client uses HTTP/1.1; no certificates/TLS are required because this is **a local-machine demo only**.
 
-### 14.3. Stdout chính xác đã xác minh
+### 14.3. Exact Verified Stdout
 
 ```text
 PASS module-is-present
@@ -1087,86 +1087,86 @@ PASS module-name
 passed=38
 ```
 
-**Content QA:** Chương trình đã được biên dịch bằng `javac --release 17` và chạy trên OpenJDK 24, **38/38 assertions PASS**, bao gồm HTTP thật, dữ liệu Unicode và các endpoints được mô tả. Không in port/timing cụ thể để tránh các giá trị nondeterministic.
+**Content QA:** The program was compiled with `javac --release 17` and run on OpenJDK 24, with **38/38 assertions PASS**, covering real HTTP, Unicode data, and the described endpoints. Specific ports/timings are omitted to avoid nondeterministic values.
 
-### 14.4. Giải thích kết quả chính
+### 14.4. Explanation of Key Results
 
-| Nhóm | Test | Điều được xác minh |
+| Group | Test | What Was Verified |
 | --- | --- | --- |
-| Module | `module-is-present`, `module-name` | Class nằm trong `jdk.httpserver` |
-| Port | `loopback-ephemeral-address` | Không expose LAN, OS chọn port |
-| Executor | `executor-configured` | Server dùng executor được cấp |
-| GET | `get-health-200` | HTTP response 200 |
-| UTF-8 | `health-utf8-contenttype`, `post-utf8-body` | Body/headers chứa encoding đúng |
-| HEAD | `head-200`, `head-without-body` | Không trả response body |
-| Method | `method-405`, `method-allow-header` | Từ chối method, có `Allow` |
-| Context routing | `longest-prefix-context` | Context cụ thể thắng prefix chung |
-| Case | `context-case-sensitive` | `/api/HEALTH` khác `/api/health` |
-| 404 | `missing-context-404` | Không có context phù hợp |
-| Filter | `filter-populates-exchange-attribute` | Metadata filter có thể tới handler |
-| Context attrs | `context-attributes-read-directly` | Đọc cấu hình qua `getHttpContext().getAttributes()` |
-| POST | `post-echo-200` | Body UTF-8 được đọc/trả |
-| Size limit | `post-overlimit-413` | Không nhận body vượt 64 bytes |
-| 204 | `no-content-204` | Empty body với `-1` |
-| Chunked | `chunked-transfer-encoding` | `responseLength=0` sinh chunked |
-| Basic auth | `basic-auth-401`, `basic-auth-200-on-loopback` | Authorization challenge và demo credentials |
-| Cleanup | `passed=38` trong flow finally | Server stop, executor shutdown sau test |
+| Module | `module-is-present`, `module-name` | Class resides in `jdk.httpserver` |
+| Port | `loopback-ephemeral-address` | Not exposed on LAN; OS selects port |
+| Executor | `executor-configured` | Server uses the provided executor |
+| GET | `get-health-200` | HTTP 200 response |
+| UTF-8 | `health-utf8-contenttype`, `post-utf8-body` | Body/headers use the proper encoding |
+| HEAD | `head-200`, `head-without-body` | Returns no response body |
+| Method | `method-405`, `method-allow-header` | Rejects method, includes `Allow` |
+| Context routing | `longest-prefix-context` | Specific context wins over general prefix |
+| Case | `context-case-sensitive` | `/api/HEALTH` differs from `/api/health` |
+| 404 | `missing-context-404` | No matching context |
+| Filter | `filter-populates-exchange-attribute` | Filter metadata reaches the handler |
+| Context attrs | `context-attributes-read-directly` | Reads config via `getHttpContext().getAttributes()` |
+| POST | `post-echo-200` | UTF-8 body read and echoed |
+| Size limit | `post-overlimit-413` | Rejects bodies exceeding 64 bytes |
+| 204 | `no-content-204` | Empty body with `-1` |
+| Chunked | `chunked-transfer-encoding` | `responseLength=0` produces chunked encoding |
+| Basic auth | `basic-auth-401`, `basic-auth-200-on-loopback` | Authorization challenge and demo credentials |
+| Cleanup | `passed=38` in `finally` flow | Server stopped and executor shut down after tests |
 
-### 14.5. Những gì fixture không chứng minh
+### 14.5. What the Fixture Does NOT Prove
 
-- Không benchmark throughput hoặc latency trên tải lớn.
-- Không chứng minh `HttpServer` là production-grade API gateway.
-- Không test HTTPS certificate/mTLS hay HTTP/2; chỉ HTTP/1.1 loopback.
-- Không test security của Basic authentication qua public network; **không dùng demo credentials ngoài localhost**.
-- Không đo timeout/slowloris, queue overload và rate limiting; cần config và integration test riêng.
-- Không chạy trên JDK 26; thay đổi attribute map JDK 26 được kiểm tra bằng **tài liệu chính thức**, không gắn sai nhãn là kết quả runtime fixture JDK 24.
+- Does not benchmark throughput or latency under heavy load.
+- Does not prove `HttpServer` is a production-grade API gateway.
+- Does not test HTTPS certificates/mTLS or HTTP/2; HTTP/1.1 loopback only.
+- Does not test Basic authentication security over a public network; **never use demo credentials outside localhost**.
+- Does not measure timeouts/Slowloris, queue overload, or rate limiting; separate configuration and integration tests are required.
+- Does not run on JDK 26; the JDK 26 attribute map change is verified from **official documentation**, not mislabeled as a JDK 24 fixture runtime result.
 
-## 15. `jwebserver`: phục vụ file cục bộ nhanh từ JDK 18+
+## 15. `jwebserver`: Quick Local File Serving Since JDK 18+
 
-`jwebserver` là tool CLI cho **Java Simple Web Server**. Theo JDK 26 tool guide:
-- Chỉ serve **static files/directory listings**.
-- Chỉ xử lý **GET** và **HEAD**.
-- Chỉ hỗ trợ **HTTP/1.1**; **không HTTPS và không HTTP/2**.
-- Mặc định bind **loopback**, port **8000**, directory hiện tại.
-- Phục vụ một directory hierarchy do bạn chọn; các hành vi ẩn/symlink theo implementation docs.
-- Chỉ dành cho prototyping/testing/debugging; không expose files chứa dữ liệu nhạy cảm.
+`jwebserver` is the CLI tool for the **Java Simple Web Server**. Per the JDK 26 tool guide:
+- Serves **static files/directory listings** only.
+- Handles **GET** and **HEAD** only.
+- Supports **HTTP/1.1** only; **no HTTPS and no HTTP/2**.
+- Binds **loopback** by default, port **8000**, current working directory.
+- Serves a chosen directory hierarchy; hidden/symlink behavior follows implementation docs.
+- Intended only for prototyping/testing/debugging; do not expose files containing sensitive data.
 
-Ví dụ trong một folder do bạn kiểm soát:
+Example in a directory you control:
 
 ```bash
 jwebserver -b 127.0.0.1 -p 8000 -d ./public -o info
 ```
 
-Nếu folder `./public` không tồn tại, cần tạo trước. Dừng tool bằng `Ctrl+C`. Để xem help:
+If `./public` does not exist, create it first. Stop the tool with `Ctrl+C`. To view help:
 
 ```bash
 jwebserver --help
 ```
 
-Hoặc chạy module main:
+Or run the module main class:
 
 ```bash
 java -m jdk.httpserver
 ```
 
-**Không** bind `0.0.0.0` chỉ để chia sẻ nhanh cả thư mục project chứa secrets. Tool có thể trả directory listing; mặc định là directory hiện tại nếu không truyền `-d`.
+**Do not** bind `0.0.0.0` just to quickly share an entire project directory containing secrets. The tool may return a directory listing; it defaults to the current directory if `-d` is omitted.
 
-### 15.1. Phân biệt `jwebserver` và `HttpServer`
+### 15.1. Distinguishing `jwebserver` and `HttpServer`
 
-| Nội dung | `jwebserver` | `HttpServer` tự lập trình |
+| Aspect | `jwebserver` | Programmatic `HttpServer` |
 | --- | --- | --- |
-| Chạy bằng | CLI | Java source |
-| Tạo custom endpoints | Không | Có, qua HttpHandler |
-| GET/HEAD | Có | Tùy code handler |
-| POST/PUT | Không dành cho handling động | Có thể lập trình |
-| Serve static files | Có | Tự viết hoặc dùng SimpleFileServer |
-| HTTPS | Không | Qua `HttpsServer` |
+| Launched via | CLI | Java source |
+| Create custom endpoints | No | Yes, via `HttpHandler` |
+| GET/HEAD | Yes | Depends on handler code |
+| POST/PUT | Not intended for dynamic handling | Programmable |
+| Serve static files | Yes | Write yourself or use `SimpleFileServer` |
+| HTTPS | No | Via `HttpsServer` |
 | Module | `jdk.httpserver` | `jdk.httpserver` |
-| Mục tiêu | Development/test | Embedded/test/small HTTP service |
+| Purpose | Development/test | Embedded/test/small HTTP service |
 
-### 15.2. `SimpleFileServer` từ JDK 18+
+### 15.2. `SimpleFileServer` Since JDK 18+
 
-Với Java 18+:
+With Java 18+:
 
 ```java
 HttpServer files = SimpleFileServer.createFileServer(
@@ -1177,51 +1177,51 @@ HttpServer files = SimpleFileServer.createFileServer(
 files.start();
 ```
 
-Đây là snippet phải được đặt trong method có imports `HttpServer`, `SimpleFileServer`, `InetAddress`, `InetSocketAddress` và `Path`. Nó phục vụ file trong folder đã chỉ định và **chỉ dùng cho development/testing**, không phải một production file CDN.
+This snippet must be placed in a method with imports `HttpServer`, `SimpleFileServer`, `InetAddress`, `InetSocketAddress`, and `Path`. It serves files in the specified directory and is **for development/testing only**, not a production file CDN.
 
-`SimpleFileServer.createFileHandler(root)` trả `HttpHandler`; `createOutputFilter(output, level)` tạo logging filter. Với JDK 18+, có thể kết hợp cùng `HttpHandlers.handleOrElse` để thêm handling method riêng, nhưng phải kiểm tra authorization/path security nếu cho client ghi file.
+`SimpleFileServer.createFileHandler(root)` returns an `HttpHandler`; `createOutputFilter(output, level)` creates a logging filter. With JDK 18+, it can be combined with `HttpHandlers.handleOrElse` to add custom method handling, but authorization and path security must be checked if clients are allowed to write files.
 
-## 16. Những giới hạn tài nguyên liên quan đến HTTP server mặc định
+## 16. Resource Limits Related to the Default HTTP Server
 
-Module documentation Java SE 26 liệt kê một số **JDK-specific system properties** của implementation mặc định. Ví dụ:
+Java SE 26 module documentation lists several **JDK-specific system properties** of the default implementation. Examples:
 
-| Property | Ý nghĩa | Mặc định được công bố trong JDK 26 docs |
+| Property | Meaning | Documented Default in JDK 26 Docs |
 | --- | --- | --- |
-| `jdk.httpserver.maxConnections` | Số TCP connections đang mở (active+idle) | `-1` (không giới hạn ở property này) |
-| `sun.net.httpserver.maxIdleConnections` | Số keep-alive idle connections | `200` |
-| `sun.net.httpserver.idleInterval` | Khoảng idle connection được giữ | `30s` |
-| `sun.net.httpserver.drainAmount` | Số bytes request body còn lại tối đa được auto-discard để xem xét reuse connection | `65536` |
-| `sun.net.httpserver.maxReqHeaders` | Số header fields tối đa | `200` |
-| `sun.net.httpserver.maxReqHeaderSize` | Tổng kích thước header section | `393216` bytes |
-| `sun.net.httpserver.maxReqTime` | Thời gian tối đa đọc request headers/body, milliseconds | `-1` (không giới hạn ở property này) |
-| `sun.net.httpserver.maxRspTime` | Thời gian tối đa truyền response headers/body, milliseconds | `-1` (không giới hạn ở property này) |
-| `sun.net.httpserver.nodelay` | Cấu hình TCP_NODELAY | `false` |
+| `jdk.httpserver.maxConnections` | Number of open TCP connections (active+idle) | `-1` (unlimited by this property) |
+| `sun.net.httpserver.maxIdleConnections` | Number of keep-alive idle connections | `200` |
+| `sun.net.httpserver.idleInterval` | Duration an idle connection is kept | `30s` |
+| `sun.net.httpserver.drainAmount` | Maximum remaining request body bytes auto-discarded to consider connection reuse | `65536` |
+| `sun.net.httpserver.maxReqHeaders` | Maximum number of header fields | `200` |
+| `sun.net.httpserver.maxReqHeaderSize` | Total size of the header section | `393216` bytes |
+| `sun.net.httpserver.maxReqTime` | Maximum time to read request headers/body, in milliseconds | `-1` (unlimited by this property) |
+| `sun.net.httpserver.maxRspTime` | Maximum time to send response headers/body, in milliseconds | `-1` (unlimited by this property) |
+| `sun.net.httpserver.nodelay` | `TCP_NODELAY` configuration | `false` |
 
-**Đây là implementation-specific settings của JDK default provider**, không phải constants/contract portable cho mọi `HttpServerProvider`. Values/defaults có thể thay đổi giữa JDK versions. Chúng có thể được đặt bằng `-Dname=value` khi khởi chạy JVM; đọc module docs tương ứng runtime của bạn trước khi deploy.
+**These are implementation-specific settings of the JDK default provider**, not portable constants or contracts for every `HttpServerProvider`. Values/defaults may change between JDK versions. They can be set with `-Dname=value` at JVM startup; read the module docs for your runtime before deploying.
 
-Các limits này **không thay thế**:
-- POST max body byte count theo endpoint.
-- Authentication và authorization.
-- Request processing deadline của business logic.
-- Downstream/database timeout.
-- Rate limiting và total memory/threads/backpressure.
+These limits **do not replace**:
+- Per-endpoint POST maximum body byte counts.
+- Authentication and authorization.
+- Business-logic request processing deadlines.
+- Downstream/database timeouts.
+- Rate limiting and total memory/threads/backpressure.
 - Payload format/schema validation.
 - Reverse proxy limits.
 
-Đặc biệt `sun.net.httpserver.maxReqTime` và `maxRspTime` mặc định âm (không áp limit tương ứng) trong JDK26 docs. Nếu expose dịch vụ có client không tin cậy, phải chủ động có network/security policy. Không trông chờ mọi limits đã bật sẵn.
+In particular, `sun.net.httpserver.maxReqTime` and `maxRspTime` default to negative values (no corresponding limit enforced) in JDK 26 docs. If exposing a service with untrusted clients, you must proactively establish network/security policies. Do not assume all limits are enabled by default.
 
-## 17. Exception handling trong HttpHandler
+## 17. Exception Handling in `HttpHandler`
 
-Một handler có thể gặp:
-- `IOException` khi client ngắt kết nối, đọc/ghi socket thất bại.
-- `IllegalArgumentException` khi tham số/route/headers không hợp lệ.
-- Lỗi parse JSON/data do business code.
-- Timeout từ downstream services.
-- RuntimeException do bug.
+A handler may encounter:
+- `IOException` when the client disconnects or socket read/write fails.
+- `IllegalArgumentException` when parameters/routes/headers are invalid.
+- JSON/data parsing errors in business code.
+- Timeouts from downstream services.
+- `RuntimeException` from bugs.
 
-### 17.1. Trả status có chủ đích
+### 17.1. Returning Intentional Status Codes
 
-Trước khi gọi `sendResponseHeaders()`, server có thể quyết định trả HTTP 400/401/403/404/405/413/500 phù hợp. Sau khi headers đã gửi, **không** cố gửi một response thứ hai trên cùng exchange.
+Before calling `sendResponseHeaders()`, the server can decide to return an appropriate HTTP 400/401/403/404/405/413/500. Once headers are sent, **do not** attempt to send a second response on the same exchange.
 
 Pattern:
 
@@ -1233,241 +1233,241 @@ try (exchange) {
 }
 ```
 
-Đây là snippet. Không catch `Exception` rồi đưa `exception.toString()`/stack trace ra HTTP response, vì có thể lộ secrets và chi tiết hệ thống. Dùng correlation ID, error code và logging đã redact.
+This is a snippet. Do not catch `Exception` and return `exception.toString()` or a stack trace in the HTTP response, as it can leak secrets and internal system details. Use a correlation ID, error code, and redacted logging.
 
-### 17.2. Đóng exchange để tránh rò resources
+### 17.2. Closing the Exchange to Prevent Resource Leaks
 
-`HttpExchange` implements `AutoCloseable`. Sử dụng `try (exchange) { ... }` giúp close cả request/response streams khi handler kết thúc. Nếu đã viết body và đóng `OutputStream`, việc close exchange thêm là an toàn theo lifecycle của API.
+`HttpExchange` implements `AutoCloseable`. Using `try (exchange) { ... }` closes both request and response streams when the handler exits. If the body was already written and `OutputStream` closed, closing the exchange afterward is safe per the API lifecycle.
 
-Nếu chưa đọc hết request body mà close exchange, TCP connection có thể không tái sử dụng được, nhưng đó là lựa chọn chấp nhận được khi ứng dụng cố ý từ chối một body quá lớn.
+If the exchange is closed before the full request body is read, the TCP connection might not be reusable, but that is an acceptable trade-off when the application intentionally rejects an oversized body.
 
-### 17.3. Đừng block vô hạn trong handler
+### 17.3. Do Not Block Indefinitely in a Handler
 
-Server nhỏ cũng có thể chết vì cạn threads:
-- Gọi service ngoài không timeout.
-- Đọc body chưa giới hạn và client gửi vô hạn.
-- Thao tác synchronized/global lock quá lâu.
-- Chờ task trong cùng executor gây deadlock.
-- Không xử lý client abort.
+Even a small server can stall due to thread exhaustion:
+- Calling external services without timeouts.
+- Reading an unbounded body while the client sends indefinitely.
+- Holding synchronized/global locks for too long.
+- Waiting on tasks in the same executor, causing deadlock.
+- Failing to handle client aborts.
 
-Gắn timeout trong `HttpClient` (outbound), database query timeout, ingress request time/size budgets và bounded executor cho môi trường vận hành thật.
+Set timeouts on outbound `HttpClient`, database query timeouts, ingress request time/size budgets, and a bounded executor for real operating environments.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-**1. Nghĩ module server là `java.net.http`.**  
-`java.net.http` là HTTP **client**; server là `jdk.httpserver`.
+**1. Thinking the server module is `java.net.http`.**  
+`java.net.http` is the HTTP **client**; the server is `jdk.httpserver`.
 
-**2. Dùng `sun.net.httpserver.*` internal classes.**  
-Không. Dùng public API `com.sun.net.httpserver.*` của module.
+**2. Using internal `sun.net.httpserver.*` classes.**  
+No. Use the module's public `com.sun.net.httpserver.*` API.
 
-**3. Bỏ `requires jdk.httpserver` trong named module.**  
-Ứng dụng modular cần khai báo dependency đúng.
+**3. Omitting `requires jdk.httpserver` in a named module.**  
+Modular applications must declare the dependency properly.
 
-**4. Coi `HttpServer.create(...)` đã bắt đầu nghe.**  
-Cần gọi `server.start()`.
+**4. Assuming `HttpServer.create(...)` is already listening.**  
+You must call `server.start()`.
 
-**5. Gọi `setExecutor` sau khi đã `start()`.**  
-API ném `IllegalStateException`. Cấu hình executor trước start.
+**5. Calling `setExecutor` after `start()`.**  
+The API throws `IllegalStateException`. Configure the executor before starting.
 
-**6. Không shutdown executor do mình tạo sau `server.stop()`.**  
-Có thể để các worker threads còn sống khiến JVM không thoát.
+**6. Failing to shut down a self-created executor after `server.stop()`.**  
+This can leave non-daemon worker threads alive, preventing JVM exit.
 
-**7. Cố start lại HttpServer đã stop.**  
-Sau stop không thể reuse instance; tạo mới.
+**7. Trying to start a stopped `HttpServer` again.**  
+Once stopped, the instance cannot be reused; create a new one.
 
-**8. Cho rằng `backlog=16` nghĩa là chỉ có tối đa 16 requests đồng thời.**  
-Backlog liên quan TCP accept queue, không phải HTTP request concurrency cap.
+**8. Thinking `backlog=16` means at most 16 concurrent requests.**  
+Backlog pertains to the TCP accept queue, not an HTTP request concurrency cap.
 
-**9. Bind all interfaces vô tình.**  
-Dùng explicit loopback cho local tests, trừ khi có yêu cầu/biện pháp bảo vệ network rõ.
+**9. Accidentally binding all interfaces.**  
+Use explicit loopback for local tests unless network requirements and protections are clearly established.
 
-**10. Chỉ đăng ký path rồi nghĩ HTTP method tự được bảo vệ.**  
-Phải check GET/HEAD/POST hoặc dùng conditional handler.
+**10. Registering a path and assuming HTTP methods are automatically protected.**  
+You must check GET/HEAD/POST or use a conditional handler.
 
-**11. Dùng `"/admin"` mà nghĩ không match `"/administrator"`.**  
-Context matching là literal prefix; dùng `"/admin/"` nếu muốn directory-style path.
+**11. Using `"/admin"` thinking it will not match `"/administrator"`.**  
+Context matching is literal prefix; use `"/admin/"` if you want directory-style paths.
 
-**12. Không hiểu longest-prefix matching.**  
-`/api/health` thắng `/api/` khi request đúng lowercase path.
+**12. Misunderstanding longest-prefix matching.**  
+`/api/health` wins over `/api/` when requesting that exact lowercase path.
 
-**13. Giả định request URI path luôn normalized/decoded.**  
-Không. Validate raw/decoded paths theo security policy trước file access.
+**13. Assuming request URI paths are always normalized/decoded.**  
+No. Validate raw/decoded paths against a security policy before file access.
 
-**14. Dùng `String.length()` làm HTTP fixed response length.**  
-Sai với UTF-8 Unicode; dùng `bytes.length`.
+**14. Using `String.length()` as the HTTP fixed response length.**  
+Wrong for UTF-8 Unicode; use `bytes.length`.
 
-**15. Truyền `0` vào `sendResponseHeaders` để trả body rỗng.**  
-`0` nghĩa chunked, dùng `-1` cho no-body trong Java 17.
+**15. Passing `0` to `sendResponseHeaders` to return an empty body.**  
+`0` means chunked; use `-1` for no body in Java 17.
 
-**16. Gọi `getResponseBody().write(...)` trước `sendResponseHeaders(...)`.**  
-Không đúng lifecycle của API.
+**16. Calling `getResponseBody().write(...)` before `sendResponseHeaders(...)`.**  
+Violates the API lifecycle.
 
-**17. Không đóng output stream khi dùng chunked.**  
-Client có thể chờ không có điểm kết thúc response.
+**17. Failing to close the output stream when using chunked encoding.**  
+The client may hang waiting for the end of the response.
 
-**18. Không đọc/đóng request body.**  
-Dễ giảm khả năng reuse connection hoặc rò tài nguyên.
+**18. Failing to read/close the request body.**  
+Reduces connection reuse or leaks resources.
 
-**19. Đọc toàn bộ POST body rồi mới kiểm tra độ lớn.**  
-Dễ memory exhaustion; dùng bounded reads/ingress limits.
+**19. Reading the entire POST body before checking its size.**  
+Causes memory exhaustion; use bounded reads and ingress limits.
 
-**20. Coi Basic Auth qua HTTP plaintext là bảo mật.**  
-Basic credentials chỉ Base64-encoded; cần TLS hoặc chỉ local demo.
+**20. Treating Basic Auth over plaintext HTTP as secure.**  
+Basic credentials are only Base64-encoded; require TLS or restrict to local demos.
 
-**21. Coi xác thực người dùng là đủ cho mọi endpoint.**  
-Cần authorization theo user/role/resource.
+**21. Treating user authentication as sufficient for every endpoint.**  
+Authorization per user/role/resource is required.
 
-**22. Không đặt `Allow` khi trả 405.**  
-HTTP client khó biết methods được hỗ trợ.
+**22. Omitting `Allow` when returning 405.**  
+HTTP clients cannot easily tell which methods are supported.
 
-**23. Đưa stacktrace/exception nội bộ vào response.**  
-Có thể lộ secrets, đường dẫn, cấu hình, service tokens.
+**23. Returning internal stack traces/exceptions in responses.**  
+May leak secrets, paths, configuration, or service tokens.
 
-**24. Dùng `exchange.getAttribute("service")` để đọc context attribute trên JDK26.**  
-JDK 26 per-exchange map default; đọc qua `exchange.getHttpContext().getAttributes()`.
+**24. Using `exchange.getAttribute("service")` to read a context attribute on JDK 26.**  
+JDK 26 defaults to a per-exchange map; read via `exchange.getHttpContext().getAttributes()`.
 
-**25. Đặt request ID/user identity vào `context.getAttributes()`.**  
-Context shared giữa requests; dễ lộ/cross-request data race.
+**25. Putting request IDs or user identities into `context.getAttributes()`.**  
+Context is shared across requests; risks data leaks and cross-request data races.
 
-**26. Bật `jdk.httpserver.attributes=context` rồi coi đó là cách viết mới nên dùng.**  
-Đó là compatibility switch để khôi phục behavior cũ, không nên thiết kế phụ thuộc nó.
+**26. Enabling `jdk.httpserver.attributes=context` and treating it as the recommended pattern for new code.**  
+That is a compatibility switch to restore old behavior; do not design new code to depend on it.
 
-**27. Dùng `HttpExchange.RSPBODY_EMPTY` trong source target Java17.**  
-Constant được thêm ở JDK 26; code Java17 dùng `-1`.
+**27. Using `HttpExchange.RSPBODY_EMPTY` in code targeting Java 17.**  
+That constant was added in JDK 26; Java 17 code uses `-1`.
 
-**28. Dùng `HttpHandlers` / `SimpleFileServer` rồi biên dịch target Java17.**  
-Hai tiện ích này từ JDK 18; phải nâng target/runtime hoặc dùng API cơ bản.
+**28. Using `HttpHandlers` / `SimpleFileServer` while compiling for target Java 17.**  
+Those two utilities are from JDK 18; raise the target/runtime or use the basic API.
 
-**29. Coi `jwebserver` là public HTTPS/HTTP2 production server.**  
-Theo JDK26 tool docs, nó là HTTP/1.1 static file server cho test/dev, chỉ GET/HEAD.
+**29. Treating `jwebserver` as a public HTTPS/HTTP2 production server.**  
+Per JDK 26 tool docs, it is an HTTP/1.1 static file server for testing/dev, supporting GET/HEAD only.
 
-**30. Tưởng `HttpServer` mặc định có bounded request rates và timeouts đầy đủ.**  
-Phải cấu hình ingress/threads/body/timeouts.
+**30. Assuming `HttpServer` has built-in bounded request rates and comprehensive timeouts.**  
+You must configure ingress/threads/body/timeouts yourself.
 
-**31. Giữ các mutable maps/lists dùng chung giữa handlers mà không đồng bộ.**  
-Executor có nhiều threads; cần thread-safe state.
+**31. Sharing mutable maps/lists across handlers without synchronization.**  
+The executor uses multiple threads; use thread-safe state.
 
-**32. Test chỉ handler trực tiếp, không gửi HTTP request thật.**  
-Có thể bỏ sót status/header/protocol/transfer encoding; dùng HttpClient loopback integration tests.
+**32. Testing only the handler directly without sending real HTTP requests.**  
+Can miss status/header/protocol/transfer-encoding bugs; use `HttpClient` loopback integration tests.
 
-**33. Không test 404, 405, 413, HEAD và empty/chunked.**  
-Dễ có endpoint xử lý sai HTTP semantics dù GET thành công.
+**33. Not testing 404, 405, 413, HEAD, and empty/chunked responses.**  
+Endpoints can easily break HTTP semantics even when GET succeeds.
 
-**34. Không giới hạn file serving root và quyền filesystem nếu dùng SimpleFileServer.**  
-Không bao giờ serve toàn bộ thư mục chứa secrets.
+**34. Failing to restrict the file-serving root and filesystem permissions when using `SimpleFileServer`.**  
+Never serve a whole directory containing secrets.
 
-**35. Dùng HttpsServer nhưng chưa cấu hình chứng thư/TLS chính xác.**  
-HTTPS cần `SSLContext` và certificate lifecycle; không tự phát sinh bảo mật.
+**35. Using `HttpsServer` without properly configuring certificates/TLS.**  
+HTTPS requires an `SSLContext` and certificate lifecycle; security does not appear automatically.
 
-## 19. Checklist khi triển khai và nâng cấp JDK
+## 19. Checklist for Deployment and JDK Upgrades
 
-- [ ] Chọn `jdk.httpserver` vì nhu cầu thực sự nhỏ/embedded/test.
-- [ ] Dùng public `com.sun.net.httpserver` API, không đụng internals.
-- [ ] `module-info.java` có `requires jdk.httpserver` nếu là named module.
-- [ ] Bind loopback trong tests; quyết định interface network có chủ đích.
-- [ ] Khởi tạo contexts/filters/authenticator/executor **trước start**.
-- [ ] Hiểu longest literal prefix và case-sensitive path matching.
-- [ ] Kiểm tra methods và status codes đúng; gửi `Allow` cho 405.
-- [ ] Dùng UTF-8 và **byte length** khi gửi fixed body.
-- [ ] Phân biệt `responseLength: >0` fixed, `0` chunked, `-1` no body.
-- [ ] Đóng request/response streams và exchange.
-- [ ] Giới hạn request bytes/headers/time/depth và concurrency.
-- [ ] Không hardcode secrets hoặc để Basic auth trên HTTP public.
-- [ ] Dùng context attrs cho dữ liệu shared config, exchange attrs cho request metadata.
-- [ ] Khi lên JDK26, kiểm tra thay đổi per-exchange attribute map.
-- [ ] Không dựa vào compatibility property `jdk.httpserver.attributes=context` lâu dài.
-- [ ] Ghi log an toàn và đủ correlation ID; không log credentials/raw body.
-- [ ] Chọn HTTPS/reverse proxy nếu có network external.
-- [ ] Dừng server và shutdown executor, tạo instance mới khi restart.
-- [ ] Đánh giá integration test với JDK/provider đúng môi trường triển khai.
-- [ ] Không coi `jwebserver`/`SimpleFileServer` là hardened production web server.
+- [ ] Choose `jdk.httpserver` only when needs are genuinely small/embedded/testing.
+- [ ] Use the public `com.sun.net.httpserver` API; avoid internals.
+- [ ] Include `requires jdk.httpserver` in `module-info.java` if using a named module.
+- [ ] Bind loopback in tests; choose network interfaces intentionally.
+- [ ] Initialize contexts/filters/authenticator/executor **before starting**.
+- [ ] Understand longest literal prefix and case-sensitive path matching.
+- [ ] Validate methods and status codes properly; send `Allow` for 405.
+- [ ] Use UTF-8 and **byte length** when sending fixed-length bodies.
+- [ ] Distinguish `responseLength: >0` fixed, `0` chunked, `-1` no body.
+- [ ] Close request/response streams and exchanges.
+- [ ] Bound request bytes/headers/time/depth and concurrency.
+- [ ] Never hardcode secrets or allow Basic auth over public HTTP.
+- [ ] Use context attributes for shared config and exchange attributes for request metadata.
+- [ ] When upgrading to JDK 26, check the per-exchange attribute map change.
+- [ ] Do not rely long-term on the compatibility property `jdk.httpserver.attributes=context`.
+- [ ] Log safely with correlation IDs; never log credentials or raw bodies.
+- [ ] Choose HTTPS/reverse proxy for external network exposure.
+- [ ] Stop the server and shut down the executor; create a new instance to restart.
+- [ ] Run integration tests on the target JDK/provider matching your deployment environment.
+- [ ] Do not treat `jwebserver`/`SimpleFileServer` as a hardened production web server.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-**1. `HttpServer` thuộc module nào?**  
+**1. Which module does `HttpServer` belong to?**  
 `jdk.httpserver`.
 
-**2. `java.net.http.HttpClient` là server API không?**  
-Không. Nó là client; server-side API ở `com.sun.net.httpserver`.
+**2. Is `java.net.http.HttpClient` a server API?**  
+No. It is a client; the server-side API is in `com.sun.net.httpserver`.
 
-**3. Named module cần directive gì?**  
+**3. What directive does a named module need?**  
 `requires jdk.httpserver;`.
 
-**4. Có thể khởi động server mà không gọi `start()` không?**  
-Không. `create`/`bind` chưa đồng nghĩa start.
+**4. Can a server start listening without calling `start()`?**  
+No. `create`/`bind` does not start it.
 
-**5. Làm thế nào dùng port không xung đột khi test?**  
-Bind `port=0`, lấy port thật từ `server.getAddress().getPort()`.
+**5. How do you avoid port conflicts during tests?**  
+Bind `port=0`, and retrieve the actual port via `server.getAddress().getPort()`.
 
-**6. Vì sao bind loopback trong demo?**  
-Không vô tình mở service qua mạng.
+**6. Why bind loopback in demos?**  
+To avoid accidentally exposing the service over the network.
 
-**7. `HttpContext` chọn handler thế nào?**  
-Theo **longest literal matching path prefix**, case-sensitive.
+**7. How does `HttpContext` choose a handler?**  
+By **longest literal matching path prefix**, case-sensitively.
 
-**8. Context `"/api"` có thể khớp `"/apiX"` không?**  
-Có, vì prefix literal; nên cân nhắc `"/api/"`.
+**8. Can context `"/api"` match `"/apiX"`?**  
+Yes, because it is a literal prefix; consider using `"/api/"`.
 
-**9. Method POST tới GET-only handler sẽ tự bị server chặn không?**  
-Không. Handler/conditional policy phải tự trả 405.
+**9. Will a POST request to a GET-only handler be blocked automatically by the server?**  
+No. The handler or a conditional policy must return 405.
 
-**10. `sendResponseHeaders(200, 0)` có nghĩa body rỗng?**  
-Không. Nó chọn chunked transfer encoding.
+**10. Does `sendResponseHeaders(200, 0)` mean an empty body?**  
+No. It selects chunked transfer encoding.
 
-**11. Dùng gì để trả 204 no body với Java17?**  
+**11. What should be used to return 204 no body in Java 17?**  
 `sendResponseHeaders(204, -1)`.
 
-**12. Tại sao dùng `bytes.length` thay `text.length()`?**  
-Vì HTTP fixed body length tính **bytes**, UTF-8 có thể nhiều bytes cho một ký tự.
+**12. Why use `bytes.length` instead of `text.length()`?**  
+Because HTTP fixed body length counts **bytes**, and UTF-8 can use multiple bytes per character.
 
-**13. Khi nào thiết lập executor?**  
-Trước `start()`.
+**13. When must the executor be set?**  
+Before `start()`.
 
-**14. `stop(delay)` có thể restart cùng HttpServer không?**  
-Không. Tạo server instance mới.
+**14. After `stop(delay)`, can the same `HttpServer` be restarted?**  
+No. Create a new server instance.
 
-**15. Request data qua `HttpExchange.getAttribute` có thể lấy từ context mặc định trên JDK 26 không?**  
-Không nên dựa vào đó. JDK26 mặc định per-exchange; shared context attributes đọc qua `exchange.getHttpContext().getAttributes()`.
+**15. Can request code via `HttpExchange.getAttribute` fetch context attributes by default on JDK 26?**  
+Do not rely on that. JDK 26 defaults to per-exchange; read shared context attributes via `exchange.getHttpContext().getAttributes()`.
 
-**16. Dùng `jdk.httpserver.attributes=context` để làm gì?**  
-Khôi phục behavior shared attributes của JDK trước 26; đây là compatibility switch.
+**16. What is `jdk.httpserver.attributes=context` used for?**  
+Restoring pre-JDK 26 shared attributes behavior; it is a compatibility switch.
 
-**17. `HttpHandlers` và `SimpleFileServer` có từ phiên bản nào?**  
+**17. Which version introduced `HttpHandlers` and `SimpleFileServer`?**  
 JDK 18.
 
-**18. Các symbolic constants `RSPBODY_EMPTY/CHUNKED` có từ khi nào?**  
+**18. When were the symbolic constants `RSPBODY_EMPTY/CHUNKED` added?**  
 JDK 26.
 
-**19. `jwebserver` hỗ trợ HTTPS và HTTP/2 không?**  
-Không. Nó phục vụ static files bằng HTTP/1.1, chủ yếu cho development/testing.
+**19. Does `jwebserver` support HTTPS and HTTP/2?**  
+No. It serves static files over HTTP/1.1, primarily for development/testing.
 
-**20. Tại sao BasicAuthenticator demo chỉ chạy loopback?**  
-Basic auth qua HTTP plaintext không bảo vệ credentials trên mạng; demo không phải policy production.
+**20. Why does the `BasicAuthenticator` demo run on loopback only?**  
+Basic auth over plaintext HTTP does not protect credentials on the network; the demo is not a production policy.
 
-**21. Khi POST body quá lớn nên làm gì?**  
-Đọc có giới hạn, trả 413, đóng exchange phù hợp và áp ingress limits.
+**21. What should be done when a POST body is too large?**  
+Perform bounded reads, return 413, close the exchange properly, and apply ingress limits.
 
-**22. `HttpServer` có sẵn rate limiter/tổng giới hạn business requests đầy đủ không?**  
-Không. Cần gateway/limits/executor/backpressure và monitoring riêng.
+**22. Does `HttpServer` include a built-in rate limiter and full business request limits?**  
+No. Separate gateway/limits/executor/backpressure and monitoring are needed.
 
-**23. 38/38 PASS chứng minh gì?**  
-Java17 HTTP server fixture đã hoạt động trên OpenJDK24 với các request/responses đã test. Không chứng minh throughput/security production.
+**23. What does 38/38 PASS prove?**  
+The Java 17 HTTP server fixture worked on OpenJDK 24 for the tested requests and responses. It does not prove production throughput or security.
 
-## 21. Tài liệu hiện hành Java SE 26
+## 21. Current Java SE 26 Documentation
 
-- [Java SE 26 — `jdk.httpserver` module summary](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): mục đích module, system properties và thay đổi JDK26 attribute maps.
-- [Java SE 26 — `HttpServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): create/bind, contexts, longest-prefix matching, executor, start/stop và backlog.
-- [Java SE 26 — `HttpExchange`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): lifecycle, status, streams và `RSPBODY_EMPTY/CHUNKED`.
-- [Java SE 26 — `HttpContext`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): filters, authenticator và context attributes.
+- [Java SE 26 — `jdk.httpserver` module summary](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): module purpose, system properties, and JDK 26 attribute map changes.
+- [Java SE 26 — `HttpServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): create/bind, contexts, longest-prefix matching, executor, start/stop, and backlog.
+- [Java SE 26 — `HttpExchange`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): lifecycle, status, streams, and `RSPBODY_EMPTY/CHUNKED`.
+- [Java SE 26 — `HttpContext`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): filters, authenticator, and context attributes.
 - [Java SE 26 — `HttpHandler`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): request handlers.
 - [Java SE 26 — `Filter`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html): request pre/post processing.
 - [Java SE 26 — `Headers`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): multi-value HTTP headers.
 - [Java SE 26 — `BasicAuthenticator`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/BasicAuthenticator.html): basic auth mechanism.
 - [Java SE 26 — `HttpsServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): TLS-enabled HTTP server.
-- [Java SE 26 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): file server cho test/development.
+- [Java SE 26 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): file server for testing/development.
 - [Java SE 26 — `HttpHandlers`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): static/conditional handler factories.
-- [Java SE 26 — `jwebserver` tool guide](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jwebserver.html): flags, mặc định loopback, chỉ static GET/HEAD và HTTP/1.1.
-- [Oracle JDK 26 Release Notes — HttpContext Attributes No Longer Shared with HttpExchange by Default](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): thay đổi JDK 26 `jdk.httpserver.attributes`.
-- [Java SE 26 — `java.net.http.HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): client để kiểm thử HTTP server.
+- [Java SE 26 — `jwebserver` tool guide](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jwebserver.html): flags, loopback defaults, static GET/HEAD only, and HTTP/1.1.
+- [Oracle JDK 26 Release Notes — HttpContext Attributes No Longer Shared with HttpExchange by Default](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): JDK 26 `jdk.httpserver.attributes` change.
+- [Java SE 26 — `java.net.http.HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): client used to test the HTTP server.
 
-**Tổng kết:** `HttpServer` của `jdk.httpserver` vẫn là một API JDK public, hữu ích cho **HTTP server gọn và local integration tests**. Cần khai báo đúng module, thiết lập contexts/executor trước start, giới hạn và đóng streams, phân biệt response length modes, hiểu longest-prefix routing và chú ý **JDK 26 mặc định tách exchange attributes khỏi context attributes**. `SimpleFileServer`/`jwebserver` hỗ trợ nhanh việc chia sẻ static files khi phát triển, nhưng không phải lựa chọn production web gateway bảo mật/hiệu năng cao.
+**Summary:** `HttpServer` in `jdk.httpserver` remains a public JDK API useful for **lightweight HTTP servers and local integration tests**. Declare the module properly, configure contexts/executor before starting, bound and close streams, distinguish response length modes, understand longest-prefix routing, and note that **JDK 26 separates exchange attributes from context attributes by default**. `SimpleFileServer`/`jwebserver` make sharing static files quick during development, but they are not a secure, high-performance production web gateway choice.

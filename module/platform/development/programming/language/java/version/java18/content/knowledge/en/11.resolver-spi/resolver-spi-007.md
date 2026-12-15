@@ -1,10 +1,10 @@
-# Kiểm tra null, độ dài địa chỉ không hợp lệ và trường hợp không có kết quả phân giải
+# Checking Nulls, Invalid Address Lengths, and Unresolved Lookups
 
-> **Phạm vi:** Chương **Resolver SPI** của Java 18 (JEP 418). Bài tập trung vào hợp đồng lỗi của `java.net.spi.InetAddressResolver` trên JDK hiện đại: phân biệt đối số `null`, mảng địa chỉ IP sai độ dài và hostname/IP hợp lệ về cấu trúc nhưng không có kết quả phân giải. Ba tình huống này có loại exception khác nhau; implementation phải báo đúng lỗi để caller xử lý chính xác. Chỉ dùng API công khai còn được hỗ trợ.
+> **Scope:** **Resolver SPI** chapter of Java 18 (JEP 418). This lesson focuses on the error contract of `java.net.spi.InetAddressResolver` on modern JDKs: distinguishing `null` arguments, invalid-length IP address byte arrays, and structurally valid hostnames/IPs with no resolution results. These three situations have distinct exception types; implementations must report the right error so callers can handle them properly. Only supported public APIs are used.
 
-## 1. Vì sao phải phân biệt ba nhóm lỗi?
+## 1. Why Must We Distinguish the Three Error Categories?
 
-Resolver SPI cho phép JDK dùng một bộ phân giải tên tùy biến. Interface `InetAddressResolver` có hai hướng tra cứu:
+The Resolver SPI allows the JDK to use a custom name resolver. The `InetAddressResolver` interface has two lookup directions:
 
 ~~~java
 Stream<InetAddress> lookupByName(
@@ -16,48 +16,48 @@ String lookupByAddress(byte[] addr)
         throws UnknownHostException;
 ~~~
 
-- **Forward lookup:** hostname → một hoặc nhiều địa chỉ IP.
-- **Reverse lookup:** địa chỉ IP dạng byte → hostname.
+- **Forward lookup:** hostname → one or more IP addresses.
+- **Reverse lookup:** IP address as bytes → hostname.
 
-Khi tra cứu thất bại, không phải mọi nguyên nhân đều giống nhau. Ví dụ:
+When a lookup fails, not all causes are alike. For example:
 
-| Tình huống | Ý nghĩa | Exception theo hợp đồng |
+| Situation | Meaning | Contract Exception |
 |---|---|---|
-| Caller truyền `null` | Đối số bắt buộc không tồn tại. | `NullPointerException` |
-| Mảng IP không có 4 hoặc 16 byte | Dữ liệu không phải biểu diễn IPv4/IPv6 hợp lệ theo API. | `IllegalArgumentException` |
-| Host/IP hợp lệ về cấu trúc nhưng không tìm thấy tên hoặc địa chỉ phù hợp | Lookup không có kết quả. | `UnknownHostException` |
+| Caller passes `null` | Required argument is missing. | `NullPointerException` |
+| IP array does not have 4 or 16 bytes | Data is not a valid IPv4/IPv6 representation per the API. | `IllegalArgumentException` |
+| Structurally valid host/IP, yet no matching name or address found | Lookup yielded no result. | `UnknownHostException` |
 
-Sơ đồ phân loại:
+Classification diagram:
 
 ~~~text
-Lời gọi resolver
+Resolver call
       │
       ▼
-Đối số có null?
-  ├── Có ──▶ NullPointerException
-  └── Không
+Is an argument null?
+  ├── Yes ──▶ NullPointerException
+  └── No
        │
        ▼
-Độ dài raw IP có hợp lệ? (chỉ lookupByAddress)
-  ├── Không ──▶ IllegalArgumentException
-  └── Có
+Is raw IP length valid? (lookupByAddress only)
+  ├── No  ──▶ IllegalArgumentException
+  └── Yes
        │
        ▼
-Có kết quả phân giải phù hợp?
-  ├── Không ──▶ UnknownHostException
-  └── Có ──▶ Kết quả theo hợp đồng
+Matching resolution result exists?
+  ├── No  ──▶ UnknownHostException
+  └── Yes ──▶ Result per contract
 ~~~
 
-Điểm quan trọng là `NullPointerException` và `IllegalArgumentException` báo lỗi **đầu vào**, còn `UnknownHostException` báo rằng resolver không tìm thấy kết quả. Không đổi tất cả thành một exception chung, không trả `null` và cũng không trả stream rỗng để che giấu lookup thất bại.
+The key point is that `NullPointerException` and `IllegalArgumentException` report **input** errors, whereas `UnknownHostException` reports that the resolver found no result. Do not collapse all of them into one generic exception, do not return `null`, and do not return an empty stream to mask a failed lookup.
 
-## 2. Đối số null: NullPointerException
+## 2. Null Arguments: NullPointerException
 
-Javadoc của Resolver SPI quy định các đối số bắt buộc không được `null`:
+The Resolver SPI Javadoc specifies that required arguments must not be `null`:
 
-- `lookupByName(host, lookupPolicy)`: cả `host` và `lookupPolicy` đều không được `null`.
-- `lookupByAddress(addr)`: `addr` không được `null`.
+- `lookupByName(host, lookupPolicy)`: neither `host` nor `lookupPolicy` may be `null`.
+- `lookupByAddress(addr)`: `addr` must not be `null`.
 
-Ví dụ:
+Examples:
 
 ~~~java
 resolver.lookupByName(null, policy); // NullPointerException
@@ -65,7 +65,7 @@ resolver.lookupByName("api.example.test", null); // NullPointerException
 resolver.lookupByAddress(null); // NullPointerException
 ~~~
 
-Implementation nên kiểm tra null ở đầu phương thức:
+Implementations should check for `null` at the start of each method:
 
 ~~~java
 Objects.requireNonNull(host, "host");
@@ -73,15 +73,15 @@ Objects.requireNonNull(lookupPolicy, "lookupPolicy");
 Objects.requireNonNull(addr, "addr");
 ~~~
 
-Mỗi phương thức chỉ kiểm tra những tham số của nó. Không cần kiểm tra `addr` trong forward lookup hoặc kiểm tra `host` trong reverse lookup.
+Each method validates only its own parameters. There is no need to check `addr` in forward lookup or check `host` in reverse lookup.
 
-### Vì sao nên kiểm tra sớm?
+### Why Validate Early?
 
-1. **Lỗi có vị trí rõ ràng:** stack trace trỏ tới hợp đồng đầu vào của resolver, không phải một phép so sánh hoặc thao tác mảng sâu bên trong.
-2. **Không gọi nguồn dữ liệu khi đối số đã sai:** tránh truy vấn DNS, database hoặc service discovery không cần thiết.
-3. **Thông báo dễ hiểu:** có thể cung cấp tên tham số như `"host"` hoặc `"addr"` trong thông báo của exception.
+1. **Clear error location:** the stack trace points to the resolver's input contract, not a comparison or array operation deep inside.
+2. **Avoid querying data sources when arguments are already invalid:** prevents unnecessary DNS, database, or service discovery calls.
+3. **Clear messages:** you can supply parameter names such as `"host"` or `"addr"` in the exception message.
 
-`Objects.requireNonNull` thuộc `java.util.Objects`, là API Java lâu đời vẫn được hỗ trợ trên JDK hiện đại:
+`Objects.requireNonNull` belongs to `java.util.Objects`, a longstanding Java API still supported on modern JDKs:
 
 ~~~java
 import java.util.Objects;
@@ -89,36 +89,36 @@ import java.util.Objects;
 byte[] addr = Objects.requireNonNull(input, "addr");
 ~~~
 
-Không dùng cách sau:
+Do not do this:
 
 ~~~java
 if (addr == null) {
-    return null; // Sai hợp đồng
+    return null; // Contract violation
 }
 ~~~
 
-`null` không có nghĩa là “không tìm thấy hostname”. Nó là đối số không hợp lệ và phải được báo bằng `NullPointerException`.
+`null` does not mean "hostname not found". It is an invalid argument and must be reported with `NullPointerException`.
 
-## 3. Độ dài địa chỉ không hợp lệ: IllegalArgumentException
+## 3. Invalid Address Length: IllegalArgumentException
 
-`lookupByAddress(byte[])` nhận địa chỉ IP dưới dạng mảng byte theo **network byte order**:
+`lookupByAddress(byte[])` accepts an IP address as a byte array in **network byte order**:
 
-- IPv4: đúng **4 byte**.
-- IPv6: đúng **16 byte**.
+- IPv4: exactly **4 bytes**.
+- IPv6: exactly **16 bytes**.
 
-Các ví dụ:
+Examples:
 
-| Mảng byte | Ý nghĩa | Kết quả kiểm tra độ dài |
+| Byte Array | Meaning | Length Check Result |
 |---|---|---|
-| `{(byte) 192, 0, 2, 10}` | IPv4 | Hợp lệ |
-| 16 byte của `2001:db8::10` | IPv6 | Hợp lệ |
-| `{1, 2, 3}` | Chỉ 3 byte | `IllegalArgumentException` |
-| `{1, 2, 3, 4, 5}` | 5 byte | `IllegalArgumentException` |
-| Mảng rỗng | 0 byte | `IllegalArgumentException` |
+| `{(byte) 192, 0, 2, 10}` | IPv4 | Valid |
+| 16 bytes of `2001:db8::10` | IPv6 | Valid |
+| `{1, 2, 3}` | Only 3 bytes | `IllegalArgumentException` |
+| `{1, 2, 3, 4, 5}` | 5 bytes | `IllegalArgumentException` |
+| Empty array | 0 bytes | `IllegalArgumentException` |
 
-Mảng `null` được xử lý trước bằng `NullPointerException`; mảng không null nhưng sai độ dài được xử lý bằng `IllegalArgumentException`.
+A `null` array is handled first with `NullPointerException`; a non-null array of the wrong length is handled with `IllegalArgumentException`.
 
-Mẫu kiểm tra:
+Validation pattern:
 
 ~~~java
 static void validateAddress(byte[] addr) {
@@ -131,44 +131,44 @@ static void validateAddress(byte[] addr) {
 }
 ~~~
 
-Không dùng `UnknownHostException` cho mảng sai độ dài. `UnknownHostException` có nghĩa là lookup không tìm được hostname, còn mảng 3 byte chưa phải một địa chỉ IPv4/IPv6 hợp lệ để bắt đầu lookup.
+Do not use `UnknownHostException` for wrong-length arrays. `UnknownHostException` means the lookup could not find a hostname, whereas a 3-byte array is not yet a valid IPv4/IPv6 address with which to begin a lookup.
 
-### Phân biệt với InetAddress.getByAddress
+### Distinguishing from InetAddress.getByAddress
 
-Một API dễ nhầm là `InetAddress.getByAddress(byte[])`. Hai phương thức có hợp đồng khác nhau:
+An easily confused API is `InetAddress.getByAddress(byte[])`. The two methods have different contracts:
 
-| API | Mục đích | Độ dài sai |
+| API | Purpose | Invalid Length |
 |---|---|---|
-| `InetAddressResolver.lookupByAddress(byte[])` | Tra cứu ngược địa chỉ thành hostname. | `IllegalArgumentException` |
-| `InetAddress.getByAddress(byte[])` | Tạo đối tượng `InetAddress` từ raw bytes, không tra cứu DNS. | `UnknownHostException` |
+| `InetAddressResolver.lookupByAddress(byte[])` | Reverse-looks up an address to a hostname. | `IllegalArgumentException` |
+| `InetAddress.getByAddress(byte[])` | Constructs an `InetAddress` object from raw bytes, no DNS lookup. | `UnknownHostException` |
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] invalid = {1, 2, 3};
 
-// Factory của InetAddress có hợp đồng exception riêng:
+// InetAddress factory has its own exception contract:
 InetAddress.getByAddress(invalid); // UnknownHostException
 
-// Resolver SPI báo độ dài đối số không hợp lệ:
+// Resolver SPI reports invalid argument length:
 resolver.lookupByAddress(invalid); // IllegalArgumentException
 ~~~
 
-Không lấy exception của factory `InetAddress` để suy luận exception của Resolver SPI. Hãy đọc đúng Javadoc của phương thức đang triển khai.
+Do not infer the Resolver SPI's exception from the `InetAddress` factory's exception. Read the exact Javadoc of the method you are implementing.
 
-## 4. Không có kết quả phân giải: UnknownHostException
+## 4. No Resolution Result: UnknownHostException
 
-`UnknownHostException` là checked exception trong `java.net`, được dùng khi không thể tìm thấy địa chỉ hoặc hostname tương ứng.
+`UnknownHostException` is a checked exception in `java.net`, used when no corresponding address or hostname can be found.
 
-### Với forward lookup
+### For Forward Lookup
 
-`lookupByName(host, policy)` ném `UnknownHostException` khi:
+`lookupByName(host, policy)` throws `UnknownHostException` when:
 
-- Hostname không được nguồn dữ liệu của resolver biết đến.
-- Hostname tồn tại nhưng không có địa chỉ thuộc họ IP mà policy yêu cầu.
-- Nguồn phân giải không thể cung cấp địa chỉ phù hợp.
+- The hostname is unknown to the resolver's data source.
+- The hostname exists, but has no addresses belonging to the IP family requested by the policy.
+- The resolution source cannot supply a matching address.
 
-Ví dụ: hostname chỉ có IPv4 nhưng caller yêu cầu riêng IPv6. Địa chỉ IPv4 tồn tại không làm cho kết quả hợp lệ với policy IPv6-only.
+Example: the hostname has only IPv4, yet the caller requests IPv6 only. The existence of an IPv4 address does not make the result valid for an IPv6-only policy.
 
 ~~~java
 if (matchingAddresses.isEmpty()) {
@@ -178,15 +178,15 @@ if (matchingAddresses.isEmpty()) {
 return matchingAddresses.stream();
 ~~~
 
-Không trả `Stream.empty()` để báo không tìm thấy. Hợp đồng lookup yêu cầu exception khi không tìm thấy địa chỉ. Stream rỗng khiến caller khó phân biệt “không tồn tại hostname” với một implementation đã trả kết quả rỗng sai hợp đồng.
+Do not return `Stream.empty()` to indicate not found. The lookup contract requires an exception when no address is found. An empty stream makes it difficult for callers to distinguish "hostname does not exist" from an implementation that erroneously returns an empty result.
 
-### Với reverse lookup
+### For Reverse Lookup
 
-`lookupByAddress(addr)` ném `UnknownHostException` khi:
+`lookupByAddress(addr)` throws `UnknownHostException` when:
 
-- Địa chỉ có đúng 4 hoặc 16 byte nhưng không có ánh xạ hostname.
-- Resolver đã tra nguồn dữ liệu nhưng không tìm được tên máy.
-- Resolver không thể cung cấp tên tương ứng với địa chỉ đó.
+- The address is exactly 4 or 16 bytes, yet has no hostname mapping.
+- The resolver queried its data source and found no hostname.
+- The resolver cannot supply a name corresponding to that address.
 
 ~~~java
 String host = reverseMap.get(addressKey);
@@ -197,11 +197,11 @@ if (host == null) {
 return host;
 ~~~
 
-Không trả `null`, chuỗi rỗng hoặc chuỗi IP để giả vờ reverse lookup thành công. Nếu ứng dụng muốn hiển thị IP khi không có hostname, caller có thể bắt `UnknownHostException` và tự quyết định cách hiển thị.
+Do not return `null`, an empty string, or an IP string to pretend reverse lookup succeeded. If an application wants to display the IP when no hostname exists, the caller can catch `UnknownHostException` and decide how to display it.
 
-### Lỗi nguồn dữ liệu và nguyên nhân gốc
+### Data Source Errors and Root Causes
 
-Nếu resolver dùng database hoặc service discovery, lỗi kết nối nguồn có thể khiến lookup thất bại. Implementation nên giữ thông tin nguyên nhân bằng cách gắn cause khi thích hợp:
+If a resolver uses a database or service discovery, connection failures can cause a lookup to fail. The implementation should preserve cause information by attaching a cause when appropriate:
 
 ~~~java
 try {
@@ -214,18 +214,18 @@ try {
 }
 ~~~
 
-Đây là ví dụ minh họa cách giữ cause khi ánh xạ lỗi của nguồn dữ liệu sang lỗi lookup. Chỉ chuyển lỗi khi nó thực sự có nghĩa là resolver không thể cung cấp kết quả theo hợp đồng; không biến lỗi lập trình như `NullPointerException` hoặc `IllegalStateException` thành `UnknownHostException` một cách tùy tiện.
+This illustrates how to preserve a cause when mapping a data source error to a lookup error. Only translate errors when they genuinely mean the resolver cannot supply a result per contract; do not arbitrarily turn programming bugs like `NullPointerException` or `IllegalStateException` into `UnknownHostException`.
 
-## 5. Ví dụ Java 18+: một resolver thể hiện đủ ba trường hợp
+## 5. Java 18+ Example: A Resolver Demonstrating All Three Cases
 
-Ví dụ dùng một bảng ánh xạ tĩnh để không phụ thuộc DNS bên ngoài:
+The example uses a static mapping table to avoid depending on external DNS:
 
 - `api.lab.invalid` ↔ IPv4 `192.0.2.10`.
 - `api6.lab.invalid` ↔ IPv6 `2001:db8::10`.
-- `missing.lab.invalid` không có ánh xạ.
-- Một địa chỉ đúng độ dài khác hai địa chỉ trên cũng không có hostname.
+- `missing.lab.invalid` has no mapping.
+- Another valid-length address distinct from the two above also has no hostname.
 
-Lưu thành `ResolverErrorDemo.java`:
+Save as `ResolverErrorDemo.java`:
 
 ~~~java
 import java.net.Inet4Address;
@@ -251,7 +251,7 @@ public final class ResolverErrorDemo {
 
     private static InetAddress address(String host, byte[] raw) {
         try {
-            // Tạo đối tượng từ byte, không thực hiện DNS lookup.
+            // Construct object from bytes without performing DNS lookup.
             return InetAddress.getByAddress(host, raw);
         } catch (UnknownHostException impossible) {
             throw new AssertionError(impossible);
@@ -352,44 +352,44 @@ public final class ResolverErrorDemo {
         LookupPolicy ipv4 = LookupPolicy.of(LookupPolicy.IPV4);
         LookupPolicy ipv6 = LookupPolicy.of(LookupPolicy.IPV6);
 
-        // Forward: thành công.
+        // Forward: success.
         testForward(resolver, HOST4, ipv4);
 
-        // Forward: đối số null.
+        // Forward: null argument.
         testForward(resolver, null, ipv4);
 
-        // Forward: policy null.
+        // Forward: null policy.
         testForward(resolver, HOST4, null);
 
-        // Forward: hostname không có trong bảng.
+        // Forward: hostname not in table.
         testForward(resolver, "missing.lab.invalid", ipv4);
 
-        // Forward: có hostname nhưng policy không chấp nhận họ IPv4.
+        // Forward: hostname exists, but policy disallows IPv4 family.
         testForward(resolver, HOST4, ipv6);
 
-        // Reverse: thành công.
+        // Reverse: success.
         testReverse(resolver, IP4);
 
         // Reverse: null.
         testReverse(resolver, null);
 
-        // Reverse: sai độ dài.
+        // Reverse: invalid length.
         testReverse(resolver, new byte[] {1, 2, 3});
 
-        // Reverse: độ dài hợp lệ nhưng không có hostname.
+        // Reverse: valid length, but no hostname.
         testReverse(resolver, new byte[] {(byte) 192, 0, 2, 99});
     }
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~shell
 javac ResolverErrorDemo.java
 java ResolverErrorDemo
 ~~~
 
-Kết quả có dạng:
+Output will look like:
 
 ~~~text
 Forward OK: [192.0.2.10]
@@ -403,93 +403,93 @@ Reverse IAE: IP address must contain 4 or 16 bytes
 Reverse UnknownHostException: No hostname for the supplied IP address
 ~~~
 
-Kết quả cho thấy ba loại lỗi không thay thế cho nhau:
+The output shows that the three error categories are not interchangeable:
 
-- `NullPointerException`: caller truyền thiếu đối số bắt buộc.
-- `IllegalArgumentException`: địa chỉ raw có độ dài không phải 4 hoặc 16 byte.
-- `UnknownHostException`: đầu vào có cấu trúc hợp lệ nhưng không tìm thấy kết quả phân giải.
+- `NullPointerException`: caller omitted a required argument.
+- `IllegalArgumentException`: raw address length is neither 4 nor 16 bytes.
+- `UnknownHostException`: input is structurally valid, yet no resolution result was found.
 
-Ví dụ gọi trực tiếp `DemoResolver`, nên kiểm chứng hợp đồng của implementation mà không phụ thuộc provider hoặc cache của `InetAddress`. Để JDK sử dụng resolver tùy biến trong toàn JVM, cần cung cấp nó qua `InetAddressResolverProvider` và đăng ký service theo JEP 418.
+The example calls `DemoResolver` directly, verifying the implementation's contract without depending on a provider or `InetAddress` cache. For the JDK to use a custom resolver JVM-wide, supply it via an `InetAddressResolverProvider` and register the service per JEP 418.
 
-## 6. Bắt exception ở phía caller
+## 6. Catching Exceptions on the Caller Side
 
-Caller nên bắt đúng loại lỗi theo hành động tiếp theo:
+Callers should catch the appropriate error type based on the next action:
 
 ~~~java
 try {
     Stream<InetAddress> addresses =
             resolver.lookupByName(host, policy);
-    // Tiêu thụ stream ở đây.
+    // Consume stream here.
 } catch (NullPointerException e) {
-    // Sửa dữ liệu đầu vào hoặc lỗi gọi API.
+    // Fix input data or API call bug.
 } catch (UnknownHostException e) {
-    // Báo không phân giải được; thử nguồn dự phòng nếu thiết kế cho phép.
+    // Report unresolvable; try fallback source if design allows.
 }
 ~~~
 
-Với reverse lookup:
+For reverse lookup:
 
 ~~~java
 try {
     String host = resolver.lookupByAddress(rawAddress);
     System.out.println(host);
 } catch (NullPointerException e) {
-    // Đầu vào null: lỗi của caller.
+    // Null input: caller bug.
 } catch (IllegalArgumentException e) {
-    // Độ dài raw IP sai: kiểm tra dữ liệu.
+    // Wrong raw IP length: check data.
 } catch (UnknownHostException e) {
-    // IP hợp lệ nhưng không có hostname.
+    // Valid IP, but no hostname.
 }
 ~~~
 
-Trong thực tế, `NullPointerException` và `IllegalArgumentException` thường chỉ ra lỗi lập trình hoặc dữ liệu đầu vào; không nên tự động retry mạng với cùng dữ liệu. `UnknownHostException` có thể là kết quả bình thường khi tên không tồn tại, nhưng cũng có thể do nguồn phân giải tạm thời không khả dụng; chính sách retry phải dựa vào cause và loại nguồn dữ liệu, tránh retry vô hạn.
+In practice, `NullPointerException` and `IllegalArgumentException` typically indicate programming bugs or bad input data; do not automatically retry network calls with the same data. `UnknownHostException` may be a normal result when a name does not exist, or it may indicate the resolution source is temporarily unavailable; retry policies should rely on the cause and data source type, avoiding infinite retries.
 
-Không nên bắt `Exception` chung rồi trả `null` để caller tiếp tục. Cách đó xóa mất khác biệt giữa lỗi đầu vào, lookup không có kết quả và lỗi lập trình.
+Do not catch generic `Exception` and return `null` to let the caller continue. That erases the distinction between input errors, empty lookup results, and programming errors.
 
-## 7. Checklist kiểm thử hợp đồng lỗi
+## 7. Error Contract Testing Checklist
 
-| Phương thức | Đầu vào | Kết quả mong đợi |
+| Method | Input | Expected Result |
 |---|---|---|
 | `lookupByName` | `host == null` | `NullPointerException` |
 | `lookupByName` | `policy == null` | `NullPointerException` |
-| `lookupByName` | Hostname không tồn tại | `UnknownHostException` |
-| `lookupByName` | Hostname có IPv4 nhưng policy chỉ IPv6 | `UnknownHostException` |
-| `lookupByName` | Hostname có địa chỉ phù hợp | Stream chứa địa chỉ theo policy |
+| `lookupByName` | Nonexistent hostname | `UnknownHostException` |
+| `lookupByName` | Hostname has IPv4, yet policy is IPv6-only | `UnknownHostException` |
+| `lookupByName` | Hostname has matching addresses | Stream containing addresses per policy |
 | `lookupByAddress` | `addr == null` | `NullPointerException` |
-| `lookupByAddress` | Mảng 0, 3, 5, 15 hoặc 17 byte | `IllegalArgumentException` |
-| `lookupByAddress` | Mảng 4 byte có mapping | Trả hostname |
-| `lookupByAddress` | Mảng 16 byte có mapping | Trả hostname |
-| `lookupByAddress` | Mảng 4/16 byte không có mapping | `UnknownHostException` |
+| `lookupByAddress` | 0, 3, 5, 15, or 17-byte array | `IllegalArgumentException` |
+| `lookupByAddress` | 4-byte array with mapping | Returns hostname |
+| `lookupByAddress` | 16-byte array with mapping | Returns hostname |
+| `lookupByAddress` | 4/16-byte array without mapping | `UnknownHostException` |
 
-Nên kiểm tra cả IPv4 và IPv6, địa chỉ có mapping và không có mapping. Với mảng byte, đừng chỉ kiểm thử mảng 3 byte; hãy có cả độ dài 0, 5, 15 và 17 để chắc chắn ranh giới được kiểm tra đúng.
+Test both IPv4 and IPv6, both mapped and unmapped addresses. For byte arrays, do not test only 3-byte arrays; include lengths 0, 5, 15, and 17 to make sure boundaries are checked properly.
 
-## 8. Những lỗi triển khai thường gặp
+## 8. Common Implementation Mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | How to Fix |
 |---|---|---|
-| Trả `null` khi đối số null | Che giấu vi phạm hợp đồng. | Ném `NullPointerException`. |
-| Ném `UnknownHostException` cho mảng sai độ dài | Nhầm lỗi cấu trúc với lỗi không tìm thấy hostname. | Ném `IllegalArgumentException`. |
-| Trả `Stream.empty()` khi không có IP | Không báo lookup thất bại theo hợp đồng. | Ném `UnknownHostException`. |
-| Trả chuỗi rỗng khi reverse lookup không có tên | Caller tưởng đã phân giải thành công. | Ném `UnknownHostException`. |
-| Bắt mọi exception rồi trả giá trị mặc định | Mất nguyên nhân và khó phát hiện bug. | Giữ đúng loại exception và cause. |
-| Gọi `InetAddress.getByName()` trong resolver để fallback | Có thể đệ quy về chính resolver. | Dùng `Configuration.builtinResolver()`. |
-| Dùng hợp đồng `InetAddress.getByAddress` cho SPI | Hai API có exception khác nhau. | Đọc Javadoc đúng phương thức. |
+| Returning `null` when an argument is null | Masks contract violation. | Throw `NullPointerException`. |
+| Throwing `UnknownHostException` for wrong-length arrays | Confuses structural error with missing hostname. | Throw `IllegalArgumentException`. |
+| Returning `Stream.empty()` when no IP exists | Fails to report lookup failure per contract. | Throw `UnknownHostException`. |
+| Returning empty string when reverse lookup has no name | Caller thinks resolution succeeded. | Throw `UnknownHostException`. |
+| Catching all exceptions and returning default values | Loses root cause and hides bugs. | Preserve exact exception type and cause. |
+| Calling `InetAddress.getByName()` inside the resolver for fallback | May recurse back into the resolver itself. | Use `Configuration.builtinResolver()`. |
+| Applying `InetAddress.getByAddress` contract to SPI | The two APIs have different exceptions. | Read the Javadoc of the exact method. |
 
-## 9. Câu hỏi tự đánh giá
+## 9. Self-Assessment Questions
 
-1. Vì sao `lookupByAddress(null)` phải ném `NullPointerException`, không phải `UnknownHostException`?
-2. Mảng 3 byte và mảng 4 byte không có hostname phải tạo ra hai exception nào?
-3. Nếu hostname có IPv4 nhưng policy chỉ yêu cầu IPv6, resolver nên trả stream rỗng hay ném exception?
-4. Vì sao `InetAddress.getByAddress(new byte[] {1, 2, 3})` và `resolver.lookupByAddress(new byte[] {1, 2, 3})` có thể ném hai loại exception khác nhau?
-5. Khi nguồn dữ liệu resolver bị lỗi kết nối, vì sao cần giữ cause trong `UnknownHostException`?
-6. Khi nào caller nên retry `UnknownHostException`, và vì sao không nên retry `NullPointerException` hoặc `IllegalArgumentException`?
+1. Why must `lookupByAddress(null)` throw `NullPointerException` rather than `UnknownHostException`?
+2. Which two exceptions must a 3-byte array and an unmapped 4-byte array produce?
+3. If a hostname has IPv4 yet the policy requests only IPv6, should the resolver return an empty stream or throw an exception?
+4. Why can `InetAddress.getByAddress(new byte[] {1, 2, 3})` and `resolver.lookupByAddress(new byte[] {1, 2, 3})` throw two different exception types?
+5. When a resolver's data source encounters a connection error, why is it important to keep the cause inside `UnknownHostException`?
+6. When should a caller retry `UnknownHostException`, and why should it not retry `NullPointerException` or `IllegalArgumentException`?
 
-**Ghi nhớ:** Phân loại lỗi theo đúng hợp đồng: đối số `null` → `NullPointerException`; mảng reverse lookup không dài 4 hoặc 16 byte → `IllegalArgumentException`; không có kết quả phân giải phù hợp → `UnknownHostException`. Giữ nguyên khác biệt này giúp resolver dễ kiểm thử, caller xử lý đúng và lỗi nguồn dữ liệu có thể được chẩn đoán.
+**Takeaway:** Classify errors according to the contract: `null` argument → `NullPointerException`; reverse lookup array length not 4 or 16 bytes → `IllegalArgumentException`; no matching resolution result → `UnknownHostException`. Preserving this distinction makes resolvers easy to test, allows callers to handle errors properly, and keeps data source failures diagnosable.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
-- [Java SE 26: `InetAddressResolver` – hợp đồng lookup và exception](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
-- [Java SE 26: `InetAddress` – `getByAddress` và `UnknownHostException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html).
+- [Java SE 26: `InetAddressResolver` – lookup and exception contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
+- [Java SE 26: `InetAddress` – `getByAddress` and `UnknownHostException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html).
 - [Java SE 26: `UnknownHostException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/UnknownHostException.html).
 - [Java SE 26: `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html).

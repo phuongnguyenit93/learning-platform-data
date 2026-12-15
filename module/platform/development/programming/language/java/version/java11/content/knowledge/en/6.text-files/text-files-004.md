@@ -1,31 +1,31 @@
-# Files.writeString với CharSequence — ghi tệp văn bản đúng cách (Java 11+)
+# Files.writeString with CharSequence — Writing Text Files Properly (Java 11+)
 
-> **Ngữ cảnh:** Java 11 giới thiệu `Files.writeString` trong `java.nio.file.Files`. API này vẫn được hỗ trợ trên các JDK hiện đại. Nó ghi một `CharSequence` ra tệp văn bản qua `Path`, mặc định mã hóa UTF-8. Đây là lựa chọn gọn cho nội dung có kích thước vừa và có thể tạo sẵn dưới dạng chuỗi ký tự.
+> **Context:** Java 11 introduced `Files.writeString` in `java.nio.file.Files`. This API remains supported on modern JDKs. It writes a `CharSequence` to a text file via `Path`, encoding as UTF-8 by default. It is a concise choice for moderately sized content that can be prepared in memory as a character sequence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích ý nghĩa của `Path`, `CharSequence`, `Charset`, `OpenOption` và kết quả `Path` trong `Files.writeString`.
-2. Viết tệp văn bản từ `String`, `StringBuilder` hoặc `CharSequence` tương thích Java 11.
-3. Phân biệt **mặc định ghi đè**, **ghi nối thêm** và **chỉ tạo tệp mới**; tránh làm mất nội dung do chọn sai tùy chọn.
-4. Xác định chính xác **UTF-8**, **xuống dòng** và **byte trên đĩa** khác nhau như thế nào.
-5. Đọc lại nội dung, xử lý `IOException` và hiểu giới hạn của thao tác ghi một lần.
-6. Chọn `Files.writeString`, `Files.write` hoặc `Files.newBufferedWriter` cho đúng tình huống.
+1. Explain the roles of `Path`, `CharSequence`, `Charset`, `OpenOption`, and the returned `Path` in `Files.writeString`.
+2. Write text files from `String`, `StringBuilder`, or any Java 11-compatible `CharSequence`.
+3. Distinguish **default overwrite**, **append**, and **create-new-only**; avoid losing content due to choosing the wrong options.
+4. Identify accurately how **UTF-8**, **newlines**, and **bytes on disk** differ.
+5. Read content back, handle `IOException`, and understand the limits of a single-shot write operation.
+6. Choose `Files.writeString`, `Files.write`, or `Files.newBufferedWriter` for the right scenario.
 
-## 2. Chữ ký API và hợp đồng quan trọng
+## 2. API Signatures and Key Contracts
 
-Có hai overload chính của `Files.writeString`, đều xuất hiện từ **Java 11**:
+There are two main overloads of `Files.writeString`, both introduced in **Java 11**:
 
 ~~~java
-// Mặc định mã hóa UTF-8
+// Defaults to UTF-8 encoding
 static Path writeString(
     Path path,
     CharSequence csq,
     OpenOption... options
 ) throws IOException;
 
-// Chỉ định bộ mã hóa
+// Specifies the encoding charset
 static Path writeString(
     Path path,
     CharSequence csq,
@@ -34,24 +34,24 @@ static Path writeString(
 ) throws IOException;
 ~~~
 
-Đây là **chữ ký rút gọn để giải thích**, không phải một chương trình Java độc lập. Phương thức thực sự được gọi dưới tên `Files.writeString(...)`, không cần tự viết lại chữ ký.
+These are **abbreviated signatures for explanation**, not a standalone Java program. The method is actually called as `Files.writeString(...)`; you do not rewrite the signatures yourself.
 
-| Thành phần | Vai trò | Điểm cần nhớ |
+| Component | Role | Key Points to Remember |
 | --- | --- | --- |
-| `path` — `java.nio.file.Path` | Định vị tệp cần ghi | `Path.of("notes.txt")` là đường dẫn tương đối; `Files` xử lý I/O |
-| `csq` — `CharSequence` | Nội dung ký tự cần ghi | Có thể là `String`, `StringBuilder`, `StringBuffer`, `CharBuffer` hoặc implementation khác |
-| `cs` — `Charset` | Chuyển ký tự thành các byte lưu trên đĩa | Nếu không truyền, **UTF-8**; không tự lấy charset mặc định hệ điều hành |
-| `options` — `OpenOption...` | Quy định tạo mới, ghi đè, nối thêm... | Không truyền tùy chọn nghĩa là tạo tệp nếu thiếu và **xóa nội dung cũ** nếu tệp đã tồn tại |
-| Kết quả `Path` | Trả về chính `path` được truyền vào | Không trả về chuỗi, số ký tự hoặc số byte đã ghi |
-| `IOException` | Báo lỗi tạo/ghi tệp hoặc lỗi mã hóa | Người gọi phải xử lý hoặc khai báo `throws IOException` |
+| `path` — `java.nio.file.Path` | Locates the file to write | `Path.of("notes.txt")` is a relative path; `Files` handles I/O |
+| `csq` — `CharSequence` | Character content to write | Can be `String`, `StringBuilder`, `StringBuffer`, `CharBuffer`, or another implementation |
+| `cs` — `Charset` | Converts characters into bytes stored on disk | If omitted, **UTF-8**; does not pick up the OS default charset |
+| `options` — `OpenOption...` | Controls creation, overwriting, appending, etc. | Passing no options means creating the file if missing and **erasing old content** if it already exists |
+| Returned `Path` | Returns the same `path` that was passed in | Does not return a string, character count, or byte count written |
+| `IOException` | Reports file creation/write errors or encoding errors | Caller must handle or declare `throws IOException` |
 
-**Hợp đồng mặc định:**
+**Default contract:**
 
 ~~~java
 Files.writeString(path, csq);
 ~~~
 
-Tương đương về charset và chế độ mở tệp với ý định:
+This is equivalent in charset and file open mode to:
 
 ~~~java
 Files.writeString(
@@ -64,15 +64,15 @@ Files.writeString(
 );
 ~~~
 
-Nói cách khác: nếu chưa có tệp thì tạo; nếu tệp thường đã tồn tại thì **ghi nội dung mới thay cho nội dung cũ**. Đừng gọi cách mặc định khi bạn muốn *append* một dòng log.
+In other words: if the file does not exist yet, create it; if a regular file already exists, **write the new content in place of the old content**. Do not call the default form when you intend to *append* a log line.
 
-**Từng ký tự được ghi đúng theo `CharSequence`:** nếu chuỗi có `"\n"`, dấu xuống dòng đó được ghi; nếu không có, `writeString` **không tự thêm** ký tự xuống dòng cuối tệp, dấu phân cách hoặc BOM. Số ký tự Java và số byte UTF-8 có thể khác nhau.
+**Every character is written verbatim from `CharSequence`:** if the sequence contains `"\n"`, that newline is written; if not, `writeString` **does not automatically add** a trailing newline, separator, or BOM. The Java character count and UTF-8 byte count may differ.
 
-## 3. Vì sao tham số là CharSequence, không chỉ String?
+## 3. Why Is the Parameter CharSequence, Not Just String?
 
-`CharSequence` là interface biểu diễn một chuỗi ký tự, khai báo các thao tác như `length()`, `charAt(int)` và `subSequence(int,int)`. `String` là một implementation phổ biến nhưng không phải loại duy nhất.
+`CharSequence` is an interface representing a sequence of characters, declaring operations such as `length()`, `charAt(int)`, and `subSequence(int,int)`. `String` is a common implementation, but not the only one.
 
-Ví dụ **minh họa các lời gọi**, giả sử biến `path` đã trỏ tới tệp có thể ghi:
+Example **illustrating the calls**, assuming `path` already points to a writable file:
 
 ~~~java
 Files.writeString(path, "Hello");                 // String
@@ -83,25 +83,25 @@ builder.append(" Java 11");
 Files.writeString(path, builder);                  // StringBuilder
 
 CharSequence message = new StringBuilder("Ready");
-Files.writeString(path, message);                  // Biến kiểu CharSequence
+Files.writeString(path, message);                  // CharSequence-typed variable
 ~~~
 
-Các lần gọi trên **thay thế nội dung tệp** theo thứ tự; kết quả cuối của tệp là `Ready`. Đoạn này không phải chương trình độc lập; muốn chạy cần tạo `Path`, import các class và xử lý `IOException`.
+The calls above **replace the file's contents** sequentially; the final content of the file is `Ready`. This snippet is not a standalone program; to run it, you must create `Path`, import the classes, and handle `IOException`.
 
-Phân biệt thêm:
+Further distinctions:
 
-- `String` không đổi nội dung sau khi tạo. `StringBuilder` có thể thêm, xóa hoặc thay ký tự; nó **không bảo đảm an toàn luồng** nếu bị nhiều thread sửa đồng thời.
-- `Files.writeString(path, builder)` ghi nội dung **tại lần thực hiện lệnh ghi**. Sửa `builder` sau khi phương thức trả về không cập nhật tệp tự động.
-- Tránh sửa `CharSequence` trong lúc thread khác đang ghi, vì API không cam kết một bản chụp nhất quán khi nguồn mutable bị thay đổi đồng thời. Nếu cần nội dung ổn định, tạo một `String` snapshot trước khi ghi.
-- `CharSequence` biểu diễn **ký tự**, còn tệp chứa **byte**. `Charset` quyết định cách chuyển từ chuỗi ký tự sang byte; không nên suy ra kích thước tệp từ `csq.length()`.
+- `String` is immutable after creation. `StringBuilder` can insert, delete, or replace characters; it is **not thread-safe** if modified concurrently by multiple threads.
+- `Files.writeString(path, builder)` writes the content **at the time of the write call**. Modifying `builder` after the method returns does not update the file automatically.
+- Avoid mutating a `CharSequence` while another thread is writing it, because the API does not guarantee a consistent snapshot when a mutable source changes concurrently. If stable content is needed, create a `String` snapshot before writing.
+- `CharSequence` represents **characters**, whereas a file stores **bytes**. `Charset` determines how characters map to bytes; do not infer file size from `csq.length()`.
 
-**Khi nào nên dùng `StringBuilder`?** Khi xây dựng nội dung từ nhiều phần, ví dụ ghép header, dữ liệu và dòng tổng kết. Bạn có thể truyền builder trực tiếp cho `Files.writeString`, không bắt buộc gọi `toString()` chỉ để đáp ứng kiểu tham số.
+**When should you use `StringBuilder`?** When building content from multiple pieces, such as combining a header, body data, and a summary line. You can pass the builder directly to `Files.writeString` without having to call `toString()` just to satisfy the parameter type.
 
-## 4. Chương trình đầy đủ: ghi, đọc lại, append, ghi đè và tạo mới
+## 4. Complete Program: Writing, Reading Back, Appending, Overwriting, and Creating New
 
-Ví dụ sau cố ý tạo **thư mục tạm riêng** để tránh sửa tệp có sẵn của bạn. Sau khi in kết quả, nó xóa các tệp thử và thư mục tạm. Các thao tác `Files.writeString` dùng API Java 11 tiêu chuẩn.
+The following example intentionally creates a **dedicated temporary directory** to avoid modifying any existing files of yours. After printing the results, it deletes the test files and temporary directory. The `Files.writeString` calls use the standard Java 11 API.
 
-Tạo tệp **`WriteStringDemo.java`**:
+Create the file **`WriteStringDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -118,14 +118,14 @@ public class WriteStringDemo {
         Path ascii = dir.resolve("ascii.txt");
 
         try {
-            // 1. CharSequence có thể là StringBuilder.
+            // 1. CharSequence can be a StringBuilder.
             CharSequence original = new StringBuilder("Xin chao");
             Path returned = Files.writeString(note, original);
 
             System.out.println("samePath=" + returned.equals(note));
             System.out.println("initial=" + Files.readString(note));
 
-            // 2. Nối thêm đúng một ký tự xuống dòng và một dòng văn bản.
+            // 2. Append exactly one newline character and one line of text.
             Files.writeString(
                     note,
                     "\nJava 11",
@@ -136,11 +136,11 @@ public class WriteStringDemo {
                     "append=" + Files.readString(note).replace("\n", " | ")
             );
 
-            // 3. Không có options: nội dung cũ bị thay bằng nội dung mới.
+            // 3. No options: old content is replaced by new content.
             Files.writeString(note, "Moi");
             System.out.println("replace=" + Files.readString(note));
 
-            // 4. CREATE_NEW từ chối ghi lên tệp đang tồn tại.
+            // 4. CREATE_NEW refuses to write over an existing file.
             try {
                 Files.writeString(
                         note,
@@ -151,7 +151,7 @@ public class WriteStringDemo {
                 System.out.println("createNew=exists");
             }
 
-            // 5. Chỉ định charset khi giao thức/tệp yêu cầu.
+            // 5. Specify a charset when the protocol/file requires it.
             Files.writeString(
                     ascii,
                     "A-B",
@@ -170,16 +170,16 @@ public class WriteStringDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ~~~bash
 javac WriteStringDemo.java
 java WriteStringDemo
 ~~~
 
-Nếu dùng JDK mới hơn và vẫn cần giới hạn mã nguồn ở Java 11, có thể biên dịch bằng `javac --release 11 WriteStringDemo.java` khi compiler hỗ trợ target release đó.
+If using a newer JDK and you still need to restrict the source to Java 11, you can compile with `javac --release 11 WriteStringDemo.java` when the compiler supports that target release.
 
-**Stdout đã kiểm thử trên JDK với filesystem mặc định:**
+**Stdout verified on JDK with the default filesystem:**
 
 ~~~text
 samePath=true
@@ -190,41 +190,41 @@ createNew=exists
 ascii=A-B
 ~~~
 
-Giải thích theo đúng thứ tự:
+Step-by-step explanation:
 
-1. `Files.writeString` tạo `note.txt` vì trước đó chưa có tệp. Nó trả về chính `Path` đã truyền, nên phép so sánh `returned.equals(note)` đúng.
-2. `Files.readString(note)` (cũng có từ Java 11) đọc nội dung và mặc định dùng UTF-8.
-3. `CREATE` kết hợp `APPEND` thêm `"\nJava 11"` vào cuối tệp; `replace("\n", " | ")` **chỉ thay cách hiển thị trên console** cho dễ xem, không thay nội dung tệp.
-4. Gọi `Files.writeString(note, "Moi")` không có tùy chọn sẽ truncate và ghi nội dung mới, vì vậy kết quả chỉ còn `Moi`.
-5. `CREATE_NEW` yêu cầu tạo **một tệp mới**; khi tệp hiện có, trên filesystem thông dụng của JDK sẽ nhận `FileAlreadyExistsException`. Javadoc đánh dấu đây là ngoại lệ cụ thể có thể có; các triển khai/provider khác vẫn có thể báo lỗi I/O phù hợp.
-6. Overload có `StandardCharsets.US_ASCII` ghi và đọc tệp chỉ chứa ký tự ASCII. Nếu văn bản có tiếng Việt, ưu tiên UTF-8.
+1. `Files.writeString` creates `note.txt` because no file existed yet. It returns the exact `Path` passed in, so `returned.equals(note)` evaluates to true.
+2. `Files.readString(note)` (also introduced in Java 11) reads the content and defaults to UTF-8.
+3. `CREATE` combined with `APPEND` appends `"\nJava 11"` to the end of the file; `replace("\n", " | ")` **only changes how it displays on the console** for readability, without altering the file content.
+4. Calling `Files.writeString(note, "Moi")` with no options truncates and writes the new content, so only `Moi` remains.
+5. `CREATE_NEW` requires creating **a new file**; when the file already exists, typical JDK filesystems throw `FileAlreadyExistsException`. Javadoc notes this as the specific exception that may be thrown; other implementations/providers may still report an appropriate I/O error.
+6. The overload with `StandardCharsets.US_ASCII` writes and reads a file containing only ASCII characters. If the text contains Vietnamese, prefer UTF-8.
 
-**Chú ý:** `finally` cố gắng dọn sạch tệp/thư mục tạm, nhưng việc xóa có thể ném `IOException` (ví dụ tệp đang bị tiến trình khác giữ). Với ứng dụng thực tế, xử lý cleanup theo chính sách lỗi của chương trình. Bài kiểm thử không in đường dẫn thư mục tạm để stdout không phụ thuộc máy.
+**Note:** `finally` attempts to clean up the temporary files/directory, though deletion can throw `IOException` (for example, if a file is locked by another process). In real applications, handle cleanup according to your program's error policy. The test avoids printing the temporary directory path so stdout does not depend on the machine.
 
-## 5. Tùy chọn mở tệp: chọn đúng hành vi
+## 5. File Open Options: Choosing the Right Behavior
 
-Đối số `OpenOption...` thường sử dụng các giá trị thuộc `StandardOpenOption`. Bảng dưới cho thấy các cách thường gặp:
+The `OpenOption...` argument typically uses constants from `StandardOpenOption`. The table below shows common combinations:
 
-| Yêu cầu | Lời gọi | Hành vi quan trọng |
+| Requirement | Call | Key Behavior |
 | --- | --- | --- |
-| Ghi văn bản mới, tạo nếu chưa có và **ghi đè** nếu đã có | `Files.writeString(path, text)` | Mặc định `CREATE` + `TRUNCATE_EXISTING` + `WRITE` |
-| Chỉ tạo nếu tệp chưa tồn tại | `Files.writeString(path, text, CREATE_NEW)` | Tránh ghi đè tệp đang tồn tại |
-| Thêm vào cuối tệp, tạo nếu chưa có | `Files.writeString(path, text, CREATE, APPEND)` | Không tự thêm xuống dòng; tự đưa dấu phân cách vào `text` |
-| Chỉ ghi nội dung mới vào tệp đang tồn tại | `Files.writeString(path, text, WRITE, TRUNCATE_EXISTING)` | Không chỉ định `CREATE`, nên tệp chưa có sẽ dẫn tới lỗi |
-| Tạo nếu thiếu hoặc ghi lại rõ ràng | `Files.writeString(path, text, CREATE, TRUNCATE_EXISTING, WRITE)` | Cách diễn đạt tường minh mục đích ghi đè |
+| Write new text, create if absent and **overwrite** if present | `Files.writeString(path, text)` | Defaults to `CREATE` + `TRUNCATE_EXISTING` + `WRITE` |
+| Create only if the file does not yet exist | `Files.writeString(path, text, CREATE_NEW)` | Prevents overwriting an existing file |
+| Append to the end of the file, create if absent | `Files.writeString(path, text, CREATE, APPEND)` | Does not add a newline automatically; include separator in `text` |
+| Write new content only to an existing file | `Files.writeString(path, text, WRITE, TRUNCATE_EXISTING)` | `CREATE` is omitted, so a missing file causes an error |
+| Explicitly create if missing or rewrite | `Files.writeString(path, text, CREATE, TRUNCATE_EXISTING, WRITE)` | Explicit way to express overwrite intent |
 
-Trong bảng, các tên `CREATE`, `APPEND`, `WRITE`, `TRUNCATE_EXISTING` và `CREATE_NEW` là hằng số `StandardOpenOption`; trong mã đầy đủ cần import hoặc viết `StandardOpenOption.CREATE`, v.v.
+In the table, `CREATE`, `APPEND`, `WRITE`, `TRUNCATE_EXISTING`, and `CREATE_NEW` are `StandardOpenOption` constants; in full code, import them or write `StandardOpenOption.CREATE`, etc.
 
-### 5.1. APPEND không thêm newline
+### 5.1. APPEND does not add a newline
 
-Hai lệnh:
+Two calls:
 
 ~~~java
 Files.writeString(path, "Dòng 1");
 Files.writeString(path, "Dòng 2", StandardOpenOption.APPEND);
 ~~~
 
-tạo văn bản **`Dòng 1Dòng 2`** vì không lệnh nào thêm `\n`. Nếu muốn xuống dòng:
+produce **`Dòng 1Dòng 2`** because neither call adds `\n`. If you want newlines:
 
 ~~~java
 Files.writeString(path, "Dòng 1" + System.lineSeparator());
@@ -237,50 +237,50 @@ Files.writeString(
 );
 ~~~
 
-`System.lineSeparator()` dùng dấu kết thúc dòng của nền tảng; nếu định dạng file/giao thức yêu cầu nhất quán ký tự LF `\n`, hãy dùng `\n` tường minh. Không cần `System.lineSeparator()` trong mọi tình huống.
+`System.lineSeparator()` uses the platform's line terminator; if the file format or protocol requires consistent LF `\n`, use `\n` explicitly. You do not need `System.lineSeparator()` in every situation.
 
-### 5.2. Các kết hợp không hợp lệ
+### 5.2. Invalid combinations
 
-- **`APPEND` và `TRUNCATE_EXISTING`** là hai ý định trái nhau; không phối hợp chúng. Tài liệu `StandardOpenOption` quy định việc phối hợp này không hợp lệ trên một số ngữ cảnh mở tệp.
-- `CREATE_NEW` khác `CREATE`: `CREATE` chấp nhận tệp đã có; `CREATE_NEW` yêu cầu không có tệp đang tồn tại và tạo mới một cách nguyên tử đối với việc kiểm tra-tạo tệp theo hợp đồng filesystem.
-- `CREATE` không có nghĩa là tự tạo toàn bộ **thư mục cha**. Nó chỉ có thể tạo tệp trong thư mục cha đã tồn tại.
-- Các `OpenOption` không hợp lệ hoặc không được filesystem provider hỗ trợ có thể dẫn tới `IllegalArgumentException` hoặc `UnsupportedOperationException`.
-- Đừng dựa vào “lệnh chạy được một lần” để kết luận một tổ hợp tùy chọn được hỗ trợ trên mọi filesystem.
+- **`APPEND` and `TRUNCATE_EXISTING`** represent contradictory intents; do not combine them. The `StandardOpenOption` documentation specifies that this combination is invalid in certain file-opening contexts.
+- `CREATE_NEW` differs from `CREATE`: `CREATE` accepts an existing file; `CREATE_NEW` requires no file to exist and creates it atomically with respect to the existence-check-and-creation under the filesystem contract.
+- `CREATE` does not automatically create all **parent directories**. It can only create a file inside an already-existing parent directory.
+- Invalid `OpenOption` values or options unsupported by the filesystem provider can result in `IllegalArgumentException` or `UnsupportedOperationException`.
+- Do not rely on "the command worked once" to conclude that an option combination is supported on every filesystem.
 
-### 5.3. CREATE_NEW phù hợp khi nào?
+### 5.3. When is CREATE_NEW appropriate?
 
-Nếu người dùng tạo báo cáo lần đầu và chương trình **không được ghi đè báo cáo cũ**, sử dụng `CREATE_NEW`. Tránh kiểu kiểm tra không an toàn:
+If a user generates a report for the first time and the program **must not overwrite an old report**, use `CREATE_NEW`. Avoid the unsafe check-then-write pattern:
 
 ~~~java
-// Có khoảng thời gian giữa kiểm tra và hành động: không phù hợp
-// khi nhiều tiến trình có thể cùng tạo tệp.
+// There is a window between check and action: unsuitable
+// when multiple processes may create the file concurrently.
 if (!Files.exists(path)) {
     Files.writeString(path, text);
 }
 ~~~
 
-Việc dùng `CREATE_NEW` kết hợp kiểm tra tồn tại và tạo tệp thành một yêu cầu tạo mới có bảo đảm phù hợp hơn cho cạnh tranh tạo tệp. Tuy nhiên, bạn vẫn phải xử lý `IOException` đúng cách và hiểu hành vi cụ thể của filesystem/provider.
+Using `CREATE_NEW` combines checking existence and creating the file into a single creation request that gives stronger guarantees against concurrent file creation races. However, you must still handle `IOException` properly and understand your specific filesystem/provider behavior.
 
-## 6. UTF-8, Charset và dữ liệu tiếng Việt
+## 6. UTF-8, Charsets, and Vietnamese Data
 
-`CharSequence` chứa **ký tự**, không phải byte. `Files.writeString(path, text)` mã hóa các ký tự thành **UTF-8**, **kể cả trên Windows**. Đây là quy tắc của chính overload này từ Java 11; không cần đoán `Charset.defaultCharset()` hay phụ thuộc cấu hình locale của người dùng.
+`CharSequence` holds **characters**, not bytes. `Files.writeString(path, text)` encodes characters into **UTF-8**, **even on Windows**. This is the rule of this overload itself since Java 11; there is no need to guess `Charset.defaultCharset()` or depend on the user's locale settings.
 
 ~~~java
 Path path = Path.of("loi-chao.txt");
 
-// UTF-8 mặc định.
+// Default UTF-8.
 Files.writeString(path, "Xin chào Java");
 
-// Cách viết rõ charset, tương đương về mã hóa.
+// Explicit charset form, equivalent in encoding.
 Files.writeString(path, "Xin chào Java", StandardCharsets.UTF_8);
 
-// Khi đọc lại, dùng cùng charset đã ghi.
+// When reading back, use the same charset used for writing.
 String content = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-Đoạn trên là ví dụ minh họa **cần import, xử lý IOException và thư mục làm việc thích hợp**. Hai lần gọi `writeString` thay thế nội dung tệp; chúng không tự nối thêm.
+The snippet above is an illustrative example that **requires imports, `IOException` handling, and an appropriate working directory**. The two `writeString` calls replace the file's contents; they do not append automatically.
 
-Một ví dụ gần với cấu trúc thực tế:
+An example closer to real-world structure:
 
 ~~~java
 Path directory = Path.of("output");
@@ -296,36 +296,36 @@ CharSequence content = new StringBuilder()
 Files.writeString(file, content, StandardCharsets.UTF_8);
 ~~~
 
-Nếu được thực thi trong một phương thức đã xử lý `IOException` và có các import tương ứng, đoạn này sẽ tạo thư mục `output` nếu cần và ghi `output/message.txt`. `Files.createDirectories(directory)` là bước riêng; `Files.writeString` không tự tạo thư mục cha.
+When executed inside a method that handles `IOException` with the appropriate imports, this snippet creates the `output` directory if needed and writes `output/message.txt`. `Files.createDirectories(directory)` is a separate step; `Files.writeString` does not automatically create parent directories.
 
-### 6.1. Độ dài ký tự khác số byte
+### 6.1. Character length differs from byte count
 
-Ví dụ, ký tự ASCII `A` chiếm một byte UTF-8; nhiều ký tự tiếng Việt có dấu cần nhiều byte; một số ký tự Unicode có thể dùng bốn byte UTF-8. Vì vậy:
+For example, the ASCII character `A` takes one UTF-8 byte; many accented Vietnamese characters need multiple bytes; some Unicode characters can use four UTF-8 bytes. Therefore:
 
 ~~~java
 String content = "Xin chào";
-// content.length() không phải là kích thước file UTF-8.
+// content.length() is not the UTF-8 file size.
 int numberOfBytes = content.getBytes(StandardCharsets.UTF_8).length;
 ~~~
 
-- `String.length()` đếm **đơn vị UTF-16**, không phải số Unicode code point và không phải số byte sau mã hóa.
-- `Files.size(path)` (sau khi ghi) cho biết kích thước tệp dưới dạng **byte**, có thể khác với cả `length()` và số code point.
-- Nếu chuỗi chứa ký tự không thể mã hóa bằng `Charset` đã chọn, `Files.writeString` có thể báo `IOException` theo hợp đồng; không nên âm thầm trông đợi việc chuyển thành dấu hỏi.
-- Không ghi bằng UTF-8 rồi đọc lại bằng một charset khác. Điều này có thể tạo nội dung sai hoặc lỗi giải mã.
+- `String.length()` counts **UTF-16 code units**, not Unicode code points and not encoded bytes.
+- `Files.size(path)` (after writing) reports the file size in **bytes**, which may differ from both `length()` and the code point count.
+- If the sequence contains characters unencodable by the chosen `Charset`, `Files.writeString` can report `IOException` per its contract; do not silently expect replacement with question marks.
+- Do not write as UTF-8 and read back with a different charset. Doing so can corrupt text or cause decoding errors.
 
-### 6.2. Không tự thêm BOM
+### 6.2. Does not automatically add a BOM
 
-`writeString` không tự thêm dấu BOM hoặc tiền tố file. Nếu định dạng bên ngoài yêu cầu BOM, đó là một yêu cầu định dạng riêng cần được triển khai và kiểm chứng. Đối với tệp UTF-8 thông thường, không cần thêm BOM chỉ để các dấu tiếng Việt hiển thị đúng.
+`writeString` does not automatically add a BOM or file prefix. If an external format requires a BOM, that is a separate format requirement that must be implemented and verified explicitly. For ordinary UTF-8 files, you do not need to add a BOM just for Vietnamese accents to display properly.
 
-## 7. CharSequence chứa dòng, không phải danh sách dòng
+## 7. CharSequence Holds Lines, Not a List of Lines
 
-So sánh hai cách API:
+Compare two API approaches:
 
 ~~~java
-Files.writeString(path, "A\nB");  // Ghi đúng ký tự A, LF, B
+Files.writeString(path, "A\nB");  // Writes exact characters A, LF, B
 ~~~
 
-và:
+and:
 
 ~~~java
 Files.write(
@@ -335,15 +335,15 @@ Files.write(
 );
 ~~~
 
-Ở cách thứ nhất, `writeString` ghi **nguyên chuỗi**, không thêm newline sau `B`. Ở cách thứ hai, overload `Files.write(path, Iterable<? extends CharSequence> lines, Charset, ...)` ghi **từng phần tử như một dòng** và thêm ký tự kết thúc dòng theo nền tảng sau mỗi phần tử, theo hợp đồng phương thức.
+In the first approach, `writeString` writes **the raw string**, without adding a newline after `B`. In the second approach, the `Files.write(path, Iterable<? extends CharSequence> lines, Charset, ...)` overload writes **each element as a line** and appends the platform line separator after each element, per its method contract.
 
-Vì vậy:
+Therefore:
 
-- Ghi sẵn một nội dung văn bản đầy đủ, bao gồm newline: **`Files.writeString`**.
-- Có sẵn một danh sách các dòng và muốn API xử lý dấu xuống dòng: có thể dùng **`Files.write` với `Iterable<? extends CharSequence>`**.
-- Nếu dữ liệu lớn, được sinh ra liên tục hoặc cần xử lý theo luồng: dùng **`Files.newBufferedWriter`** cùng `try-with-resources` để ghi từng phần, thay vì xây dựng một `StringBuilder` khổng lồ.
+- Writing ready-made full text content, including newlines: **`Files.writeString`**.
+- Having a list of lines and wanting the API to handle line separators: you can use **`Files.write` with `Iterable<? extends CharSequence>`**.
+- If data is large, generated continuously, or needs streaming: use **`Files.newBufferedWriter`** with `try-with-resources` to write incrementally, instead of building a huge `StringBuilder`.
 
-Ví dụ minh họa cách ghi từng dòng theo luồng, trong một method đã khai báo `throws IOException`:
+Illustrative example of streaming line-by-line writes, inside a method declaring `throws IOException`:
 
 ~~~java
 try (var writer = Files.newBufferedWriter(
@@ -359,53 +359,53 @@ try (var writer = Files.newBufferedWriter(
 }
 ~~~
 
-`var` được hỗ trợ từ Java 10 nên ví dụ trên tương thích Java 11. Với `newBufferedWriter`, bạn **phải** đóng writer bằng `try-with-resources` hoặc cơ chế tương đương; còn `Files.writeString` tự quản lý việc mở và đóng tài nguyên cho một lời gọi.
+`var` has been supported since Java 10, so the example above is Java 11 compatible. With `newBufferedWriter`, you **must** close the writer using `try-with-resources` or an equivalent mechanism; `Files.writeString` manages opening and closing the resource automatically per call.
 
-## 8. Ngoại lệ, ghi dở và tính an toàn dữ liệu
+## 8. Exceptions, Partial Writes, and Data Safety
 
-`Files.writeString` khai báo `throws IOException` vì quá trình tạo/ghi tệp có thể thất bại. Nguyên nhân thường gặp: thiếu thư mục cha, không có quyền ghi, đĩa đầy, đường dẫn trỏ tới thư mục, lỗi filesystem, không mã hóa được ký tự bằng charset được chọn hoặc cạnh tranh thao tác với tiến trình khác.
+`Files.writeString` declares `throws IOException` because creating/writing the file can fail. Common causes: missing parent directory, no write permission, disk full, path pointing to a directory, filesystem errors, characters unencodable in the chosen charset, or concurrent operations by another process.
 
-Các ngoại lệ liên quan:
+Related exceptions:
 
-| Loại lỗi | Bối cảnh điển hình | Phản ứng phù hợp |
+| Error Type | Typical Context | Appropriate Response |
 | --- | --- | --- |
-| `IOException` | Lỗi I/O hoặc mã hóa, kể cả lỗi phát sinh sau khi đã mở tệp | Xử lý ở ranh giới I/O, thông báo đường dẫn/thao tác và giữ nguyên nguyên nhân |
-| `NoSuchFileException` | Thư mục cha không tồn tại hoặc tệp cần mở không có | Xác nhận/`createDirectories` cho thư mục được phép; không tự tạo ngẫu nhiên mọi path |
-| `FileAlreadyExistsException` | `CREATE_NEW` khi tên đã tồn tại, nếu provider báo loại lỗi cụ thể này | Đổi tên, yêu cầu xác nhận hoặc giữ tệp cũ |
-| `IllegalArgumentException` | Kết hợp `OpenOption` không hợp lệ | Sửa tổ hợp tùy chọn trong code |
-| `UnsupportedOperationException` | Tùy chọn không được provider hỗ trợ | Chọn tùy chọn hợp lệ theo filesystem thực tế |
-| `NullPointerException` | Truyền tham số bắt buộc `null` | Kiểm tra/chặn null ở tầng gọi phù hợp |
+| `IOException` | I/O or encoding error, including errors occurring after the file is opened | Handle at the I/O boundary, report path/operation, and preserve the cause |
+| `NoSuchFileException` | Parent directory does not exist or target file to open is missing | Verify/`createDirectories` for permitted directories; do not blindly auto-create arbitrary paths |
+| `FileAlreadyExistsException` | `CREATE_NEW` when the name already exists, if the provider reports this specific error | Rename, prompt for confirmation, or keep the old file |
+| `IllegalArgumentException` | Invalid combination of `OpenOption`s | Fix the option combination in code |
+| `UnsupportedOperationException` | Option unsupported by the provider | Choose options valid for the actual filesystem |
+| `NullPointerException` | Passing `null` for a required parameter | Validate/reject nulls at the appropriate calling layer |
 
-Ví dụ mô hình xử lý cho một ứng dụng CLI:
+Example handling pattern for a CLI application:
 
 ~~~java
 try {
     Files.writeString(path, text, StandardCharsets.UTF_8);
-    System.out.println("Đã ghi tệp");
+    System.out.println("File written");
 } catch (IOException ex) {
-    System.err.println("Không thể ghi: " + path + " (" + ex + ")");
+    System.err.println("Cannot write: " + path + " (" + ex + ")");
 }
 ~~~
 
-Đây là **đoạn minh họa nằm trong method**, sử dụng `path` và `text` đã được khai báo; không phải tệp chạy độc lập.
+This is an **illustrative snippet inside a method**, using already-declared `path` and `text`; it is not a standalone runnable file.
 
-### 8.1. Ghi thành công không đồng nghĩa ghi nguyên tử
+### 8.1. Successful write does not mean atomic write
 
-Đặc biệt với chế độ ghi đè, một lần `Files.writeString` **không cam kết** cập nhật tệp như một giao dịch nguyên tử. Nếu gặp lỗi I/O, tệp đích có thể đã được tạo, đã bị truncate hoặc mới ghi được một phần nội dung. Cũng không nên coi lời gọi này là bảo đảm đồng bộ dữ liệu đã được lưu bền vững xuống thiết bị trong mọi tình huống.
+Especially in overwrite mode, a single `Files.writeString` call **does not promise** updating the file as an atomic transaction. If an I/O error occurs, the target file may have already been created, truncated, or partially written. Nor should this call be treated as guaranteeing durable flushing of data to hardware in all situations.
 
-Nếu bài toán yêu cầu bảo toàn phiên bản cũ đến khi phiên bản mới hoàn chỉnh, cân nhắc mô hình **ghi vào tệp tạm cùng filesystem, rồi thay thế bằng thao tác move thích hợp**. `StandardCopyOption.ATOMIC_MOVE` chỉ dùng khi provider hỗ trợ; vẫn phải xử lý việc move thất bại và kiểm thử trên filesystem triển khai. Đây là bài toán nâng cao về độ tin cậy, không phải mặc định của `Files.writeString`.
+If the task requires preserving the old version until the new version is complete, consider the pattern of **writing to a temporary file on the same filesystem, then replacing with an appropriate move operation**. Use `StandardCopyOption.ATOMIC_MOVE` only when the provider supports it; you must still handle move failures and test on the deployment filesystem. That is an advanced reliability concern, not the default behavior of `Files.writeString`.
 
-### 8.2. Nhiều thread/process cùng ghi
+### 8.2. Multiple threads/processes writing concurrently
 
-- `Files.writeString` không tự cung cấp khóa hoặc bảo đảm **mỗi lời gọi append của toàn bộ đoạn text** là một khối nguyên tử khi nhiều tiến trình/thread ghi đồng thời.
-- Nếu các writer phải cùng cập nhật một tệp, hãy thiết kế cơ chế đồng bộ/ghi theo hàng đợi hoặc hệ thống lưu trữ phù hợp; không trông đợi thứ tự ghi ngẫu nhiên.
-- Với log ứng dụng có nhiều thread, dùng logging framework được cấu hình thích hợp sẽ phù hợp hơn so với tự gọi `Files.writeString` nối tiếp ở nhiều chỗ.
+- `Files.writeString` does not automatically lock or guarantee that **each append call of the entire text** is an atomic block when multiple processes/threads write concurrently.
+- If writers must update the same file together, design synchronization, queued writing, or a suitable storage system; do not expect arbitrary write ordering to stay safe.
+- For multi-threaded application logging, using a properly configured logging framework is better than calling `Files.writeString` in append mode from many places.
 
-## 9. Viết helper để sử dụng trong ứng dụng
+## 9. Writing a Helper for Application Use
 
-`Files.writeString` thích hợp đặt trong một helper I/O nhỏ thay vì rải lệnh ghi tệp khắp logic nghiệp vụ.
+`Files.writeString` fits well inside a small I/O helper rather than scattering file write calls throughout business logic.
 
-Ví dụ method có thể đặt trong một lớp utility:
+Example method that could be placed in a utility class:
 
 ~~~java
 static Path saveText(Path file, CharSequence text) throws IOException {
@@ -424,30 +424,30 @@ static Path saveText(Path file, CharSequence text) throws IOException {
 }
 ~~~
 
-Đây là **method minh họa**, không phải chương trình độc lập; cần import `Path`, `Files`, `IOException`, `StandardCharsets` và `StandardOpenOption`, đồng thời có lớp bao ngoài.
+This is an **illustrative method**, not a standalone program; it requires importing `Path`, `Files`, `IOException`, `StandardCharsets`, and `StandardOpenOption`, along with an enclosing class.
 
-Helper này nhận `CharSequence`, tạo thư mục cha cho đường dẫn được truyền, rồi **ghi đè tệp** theo chính sách được ghi rõ trong code. Bởi vậy:
+This helper accepts a `CharSequence`, creates parent directories for the given path, and then **overwrites the file** according to the policy stated in code. Therefore:
 
-- Với tệp chứa dữ liệu quan trọng, cần quyết định chính sách ghi đè ở tầng gọi; không nên mặc định mọi tác vụ đều được phép thay nội dung.
-- Nếu ứng dụng chấp nhận đường dẫn từ người dùng, phải kiểm tra quyền truy cập và phạm vi thư mục hợp lệ ở tầng nghiệp vụ; việc gọi `toAbsolutePath()` không tự làm đường dẫn “an toàn”.
-- Dùng `Files.writeString` khi nội dung sẵn có trong bộ nhớ. Nếu nội dung lớn đến mức xây dựng toàn bộ `CharSequence` gây tốn RAM, chọn cách ghi theo dòng hoặc chunk.
+- For files containing important data, decide the overwrite policy at the calling layer; do not assume every task is allowed to replace content.
+- If the application accepts paths from users, verify permissions and allowed directory scope at the business layer; calling `toAbsolutePath()` does not automatically make a path "safe".
+- Use `Files.writeString` when the content is already in memory. If content is so large that building the entire `CharSequence` consumes too much RAM, switch to line-by-line or chunked writing.
 
-## 10. Kiểm thử đúng cách
+## 10. Testing Properly
 
-Khi viết test cho lệnh ghi tệp, hãy kiểm **nội dung thực tế** và **các điều kiện mở tệp**, không chỉ kiểm sự tồn tại của file.
+When writing tests for file write operations, verify **actual content** and **open conditions**, not just file existence.
 
-Các trường hợp đáng kiểm:
+Cases worth testing:
 
-1. **Tệp chưa có:** `writeString` mặc định tạo tệp và trả về `Path` mong muốn.
-2. **Tệp có nội dung cũ:** gọi mặc định phải thay thế nội dung, không nối thêm.
-3. **Append:** `CREATE, APPEND` phải giữ nội dung cũ và nối đúng chuỗi mới, gồm newline nếu người gọi cung cấp.
-4. **Unicode:** ghi/đọc bằng cùng UTF-8, ví dụ tiếng Việt, các ký tự đa byte hoặc emoji; so sánh chuỗi đọc lại với chuỗi gốc.
-5. **Tệp đang tồn tại với CREATE_NEW:** việc tạo mới phải thất bại; nội dung cũ không bị cố ý ghi đè.
-6. **Thiếu thư mục cha:** xác nhận lỗi hoặc logic tạo thư mục theo thiết kế.
-7. **Dữ liệu rỗng:** truyền `""` là hợp lệ; khi ghi đè, có thể khiến tệp có độ dài 0 byte. Đừng nhầm với `null`.
-8. **Lỗi I/O:** test phải xử lý đúng ngoại lệ và dọn tài nguyên tạm ngay cả khi thất bại.
+1. **Non-existent file:** default `writeString` creates the file and returns the expected `Path`.
+2. **File with existing content:** the default call must replace the content, not append.
+3. **Append:** `CREATE, APPEND` must preserve old content and append the exact new string, including newlines if provided by the caller.
+4. **Unicode:** write/read using the same UTF-8, such as Vietnamese text, multibyte characters, or emojis; compare the read-back string with the original.
+5. **Existing file with CREATE_NEW:** creation must fail; old content must not be overwritten.
+6. **Missing parent directory:** verify either the error or directory creation logic per design.
+7. **Empty data:** passing `""` is valid; when overwriting, it can leave a 0-byte file. Do not confuse with `null`.
+8. **I/O errors:** tests must handle exceptions properly and clean up temporary resources even on failure.
 
-Đoạn kiểm tra ngắn sau (trong một method đã khai báo `throws IOException`) thể hiện nguyên tắc:
+The short verification snippet below (inside a method declaring `throws IOException`) demonstrates the principle:
 
 ~~~java
 Path temp = Files.createTempFile("content-check-", ".txt");
@@ -464,63 +464,63 @@ try {
 }
 ~~~
 
-Dùng `Files.createTempFile` để tránh phụ thuộc tên tệp cố định và tránh sửa file người dùng. Không chỉ assert `Files.exists(temp)`: một tệp tồn tại vẫn có thể chứa dữ liệu thiếu hoặc sai charset.
+Use `Files.createTempFile` to avoid depending on hardcoded file names and modifying user files. Do not only assert `Files.exists(temp)`: an existing file can still contain incomplete data or the wrong charset.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Mistakes and How to Fix Them
 
-| Nhầm lẫn | Hậu quả | Cách làm đúng |
+| Misconception | Consequence | Correct Practice |
 | --- | --- | --- |
-| “Gọi `writeString` nhiều lần sẽ nối nội dung.” | Mỗi lời gọi mặc định ghi đè nội dung trước | Dùng `CREATE, APPEND` khi cần nối |
-| “Phương thức tự thêm dấu xuống dòng.” | Các dòng bị dính liền | Ghép `"\n"` hoặc `System.lineSeparator()` vào nội dung |
-| “Máy Windows dùng charset Windows mặc định.” | Suy luận sai về dữ liệu byte | Overload không truyền `Charset` **luôn dùng UTF-8** |
-| “`StringBuilder` phải gọi `toString()` mới ghi được.” | Thừa bước trong trường hợp đơn giản | `StringBuilder` là `CharSequence` nên có thể truyền trực tiếp |
-| “`csq.length()` là số byte trong file.” | Kích thước bị tính sai với Unicode | Tính số byte UTF-8 hoặc đọc `Files.size(path)` sau khi ghi |
-| “`CREATE` tự tạo mọi thư mục cấp cha.” | Gặp `NoSuchFileException` | Chủ động tạo thư mục bằng `Files.createDirectories` nếu được phép |
-| “`CREATE_NEW` và `CREATE` giống nhau.” | Vô tình ghi lên tệp có sẵn hoặc lỗi tạo mới | Chọn `CREATE_NEW` nếu bắt buộc không ghi đè |
-| “`writeString` ghi xong nghĩa là update file nguyên tử.” | Có thể để lại dữ liệu dở khi lỗi | Thiết kế ghi tạm và move nếu yêu cầu toàn vẹn cao |
-| “Bắt hết exception rồi bỏ qua.” | Mất dữ liệu mà ứng dụng không biết | Xử lý `IOException` có ngữ cảnh và giữ nguyên thông tin lỗi |
-| “Đọc bằng charset bất kỳ vẫn được.” | Sai nội dung hoặc lỗi giải mã | Ghi/đọc bằng cùng charset |
-| “Dùng `Files.writeString` cho dữ liệu cực lớn.” | Tăng dùng RAM vì phải có toàn bộ chuỗi trong bộ nhớ | Viết theo dòng/chunk bằng `BufferedWriter` |
+| "Calling `writeString` multiple times appends content." | Each default call overwrites previous content | Use `CREATE, APPEND` when appending is needed |
+| "The method automatically adds a newline." | Lines get concatenated together | Include `"\n"` or `System.lineSeparator()` in the content |
+| "Windows machines use the Windows charset by default." | Wrong assumptions about byte output | The overload without `Charset` **always uses UTF-8** |
+| "`StringBuilder` must call `toString()` to be written." | Unnecessary step in simple cases | `StringBuilder` implements `CharSequence` and can be passed directly |
+| "`csq.length()` equals the byte count in the file." | Wrong size calculation with Unicode | Compute UTF-8 byte length or read `Files.size(path)` after writing |
+| "`CREATE` automatically creates all parent directories." | Fails with `NoSuchFileException` | Explicitly create directories with `Files.createDirectories` when permitted |
+| "`CREATE_NEW` and `CREATE` are the same." | Accidental overwrite of existing file or creation failure | Choose `CREATE_NEW` when overwriting must be prevented |
+| "`writeString` completing means an atomic file update." | Can leave partial data on error | Design temp-write and move if high integrity is required |
+| "Catch all exceptions and ignore them." | Data loss without the application knowing | Handle `IOException` with context and preserve error details |
+| "Reading back with any charset still works." | Corrupted content or decoding errors | Write and read using the same charset |
+| "Using `Files.writeString` for huge datasets." | High RAM usage because the full string must be in memory | Write line-by-line or in chunks with `BufferedWriter` |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Cho `CharSequence text = new StringBuilder("A");` và tệp `a.txt` chưa tồn tại. Gọi `Files.writeString(Path.of("a.txt"), text)` sẽ tạo tệp gì, mã hóa nào?
+**Question 1.** Given `CharSequence text = new StringBuilder("A");` and a non-existent file `a.txt`. What file and encoding will calling `Files.writeString(Path.of("a.txt"), text)` create?
 
-**Đáp án:** Tạo tệp `a.txt` trong thư mục làm việc nếu có quyền; ghi ký tự `A` bằng **UTF-8**. `StringBuilder` được chấp nhận vì triển khai `CharSequence`.
+**Answer:** Creates `a.txt` in the working directory if permitted; writes character `A` in **UTF-8**. `StringBuilder` is accepted because it implements `CharSequence`.
 
-**Câu 2.** Chạy `Files.writeString(path, "A");` rồi `Files.writeString(path, "B");`. Nội dung sau cùng là gì?
+**Question 2.** Run `Files.writeString(path, "A");` followed by `Files.writeString(path, "B");`. What is the final content?
 
-**Đáp án:** `B`. Không có `APPEND` thì lần ghi thứ hai thay nội dung lần đầu.
+**Answer:** `B`. Without `APPEND`, the second write replaces the first write's content.
 
-**Câu 3.** Muốn tệp có `A` và `B` trên hai dòng riêng, không được làm mất dữ liệu trước đó. Bạn cần lưu ý gì?
+**Question 3.** You want the file to have `A` and `B` on two separate lines without losing previous data. What must you keep in mind?
 
-**Đáp án:** Sử dụng chế độ `APPEND` (thường kèm `CREATE`), tự thêm ký tự xuống dòng thích hợp giữa các phần. `APPEND` không tự tách dòng.
+**Answer:** Use `APPEND` mode (usually with `CREATE`), and add the appropriate newline character yourself between parts. `APPEND` does not split lines automatically.
 
-**Câu 4.** `Files.writeString(path, text, StandardCharsets.UTF_16)` có giống overload mặc định không?
+**Question 4.** Is `Files.writeString(path, text, StandardCharsets.UTF_16)` the same as the default overload?
 
-**Đáp án:** Không. Nó dùng **UTF-16** thay vì UTF-8. Khi đọc lại phải dùng charset tương ứng, ví dụ `Files.readString(path, StandardCharsets.UTF_16)`.
+**Answer:** No. It uses **UTF-16** instead of UTF-8. When reading back, you must use the matching charset, such as `Files.readString(path, StandardCharsets.UTF_16)`.
 
-**Câu 5.** Vì sao gọi `Files.writeString` không bảo đảm giữ nguyên tệp cũ nếu bị lỗi ghi đĩa?
+**Question 5.** Why does calling `Files.writeString` not guarantee keeping the old file intact if a disk write error occurs?
 
-**Đáp án:** Mặc định có thể truncate tệp trước khi ghi, và lỗi có thể xảy ra sau khi mới ghi một phần dữ liệu. Phải có cơ chế cập nhật an toàn hơn nếu nghiệp vụ yêu cầu thay thế nguyên tử hoặc phục hồi.
+**Answer:** By default it can truncate the file before writing, and an error can happen after only part of the data has been written. You need a safer update mechanism if business logic requires atomic replacement or recovery.
 
-## 13. Checklist áp dụng vào code thực tế
+## 13. Checklist for Production Code
 
-- `Path` trỏ đúng vị trí, có thư mục cha và có quyền ghi.
-- Dữ liệu đầu vào là `CharSequence` hợp lệ, không bị thay đổi đồng thời trong lúc ghi.
-- Đã quyết định rõ **ghi đè**, **ghi nối** hay **không ghi đè tệp có sẵn**.
-- Charset ghi và đọc đã thống nhất, ưu tiên **UTF-8** cho văn bản mới.
-- Dấu xuống dòng được đưa vào nội dung khi cần; không kỳ vọng API thêm giúp.
-- Dữ liệu đủ nhỏ để tạo một chuỗi trong bộ nhớ; nếu không, dùng writer/stream.
-- `IOException` được xử lý hoặc truyền đúng tầng ứng dụng; biết rằng lỗi có thể để lại tệp ghi dở.
-- Test có kiểm nội dung đọc lại và trường hợp tệp đã tồn tại.
+- `Path` points to the right location, has an existing parent directory, and has write permission.
+- Input data is a valid `CharSequence` and is not mutated concurrently during writing.
+- Overwrite, append, or no-overwrite policy is explicitly decided.
+- Write and read charsets match, preferring **UTF-8** for new text.
+- Line terminators are included in the content when needed; do not expect the API to add them.
+- Data is small enough to construct a single in-memory sequence; otherwise use a writer/stream.
+- `IOException` is handled or propagated to the right application layer; remember that failures can leave a partially written file.
+- Tests verify read-back content and existing-file cases.
 
-## Tài liệu chính thức, đối chiếu Java 11 và JDK hiện đại
+## Official Documentation Comparing Java 11 and Modern JDKs
 
-- [Java SE 11 — `Files` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `writeString`, `readString`, mặc định UTF-8, `Charset` và các `OpenOption`.
-- [Java SE 26 — `Files` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): đối chiếu hợp đồng `writeString` còn được hỗ trợ trong JDK hiện đại.
-- [Java SE 11 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/StandardOpenOption.html): ý nghĩa `CREATE`, `CREATE_NEW`, `APPEND`, `WRITE` và `TRUNCATE_EXISTING`.
-- [Java SE 11 — `CharSequence`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/CharSequence.html): hợp đồng chuỗi ký tự và các triển khai.
-- [Java SE 11 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn như `UTF_8`, `US_ASCII` và `UTF_16`.
+- [Java SE 11 — `Files` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `writeString`, `readString`, UTF-8 default, `Charset`, and `OpenOption`s.
+- [Java SE 26 — `Files` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): reference for the `writeString` contract still supported in modern JDKs.
+- [Java SE 11 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/StandardOpenOption.html): meanings of `CREATE`, `CREATE_NEW`, `APPEND`, `WRITE`, and `TRUNCATE_EXISTING`.
+- [Java SE 11 — `CharSequence`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/CharSequence.html): character sequence contract and implementations.
+- [Java SE 11 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets such as `UTF_8`, `US_ASCII`, and `UTF_16`.
 
-**Ghi nhớ:** `Files.writeString(path, csq)` **ghi một `CharSequence` dưới dạng UTF-8 và mặc định thay nội dung cũ**. Muốn nối thêm, bảo vệ tệp đã có hoặc dùng charset khác, phải chỉ định các tham số tương ứng. Những quy tắc này vẫn đúng với Java 11 và JDK hiện đại.
+**Remember:** `Files.writeString(path, csq)` **writes a `CharSequence` as UTF-8 and replaces old content by default**. To append, protect an existing file, or use a different charset, you must specify the corresponding parameters. These rules remain valid in Java 11 and modern JDKs.

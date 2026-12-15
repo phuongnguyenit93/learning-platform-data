@@ -1,73 +1,73 @@
-# Suy luận kiểu biến cục bộ và mục đích của `var` (Java 10+)
+# Local-Variable Type Inference and the Purpose of `var` (Java 10+)
 
-## 1. `var` là gì và giải quyết vấn đề nào?
+## 1. What is `var` and what problem does it solve?
 
-Từ Java 10, ta có thể dùng `var` trong **khai báo biến cục bộ** để trình biên dịch tự xác định kiểu của biến dựa trên **biểu thức khởi tạo** ở bên phải dấu `=`. Tính năng này gọi là *local-variable type inference* (suy luận kiểu biến cục bộ).
+Since Java 10, `var` can be used in **local variable declarations** so that the compiler determines the variable's type from the **initializer expression** on the right-hand side of `=`. This feature is called *local-variable type inference*.
 
-Ví dụ, hai cách khai báo sau có cùng kiểu biến là `ArrayList<String>`:
+For example, the following two declarations produce the same variable type, `ArrayList<String>`:
 
 ```java
 ArrayList<String> names1 = new ArrayList<String>();
 var names2 = new ArrayList<String>();
 ```
 
-Với `names2`, trình biên dịch thấy biểu thức `new ArrayList<String>()` có kiểu `ArrayList<String>` và dùng chính kiểu đó cho biến. Mục tiêu của `var` là **giảm phần lặp lại không cần thiết, giúp người đọc chú ý vào tên biến và giá trị khởi tạo**, nhất là khi kiểu đã rõ ngay ở dòng khai báo.
+With `names2`, the compiler sees that the expression `new ArrayList<String>()` has type `ArrayList<String>` and uses that exact type for the variable. The goal of `var` is to **reduce unnecessary repetition and help readers focus on the variable name and initializer value**, especially when the type is already clear on the declaration line.
 
-Điểm cốt lõi: Java **vẫn là ngôn ngữ kiểm tra kiểu tĩnh**. `var` không phải một kiểu dữ liệu mới, không biến Java thành ngôn ngữ kiểu động và không làm biến có thể tự đổi kiểu sau này. Kiểu được quyết định **lúc biên dịch**; trình biên dịch vẫn kiểm tra phép gán, gọi phương thức và các ràng buộc kiểu như khi ta viết kiểu tường minh.
+Key point: Java **remains a statically typed language**. `var` is not a new data type, does not turn Java into a dynamically typed language, and does not allow a variable to change its type later. The type is decided **at compile time**; the compiler still checks assignments, method calls, and type constraints just as when you write an explicit type.
 
-`var` là **tên kiểu bị hạn chế (*restricted type name*)**, không phải từ khóa dành riêng hoàn toàn (*reserved keyword*). Vì thế, đừng hiểu nó như một đối tượng hay lớp có tên `var`: nó chỉ là cú pháp yêu cầu suy luận kiểu ở các vị trí hợp lệ.
+`var` is a **restricted type name**, not a full *reserved keyword*. Therefore, do not think of it as an object or class named `var`: it is simply syntax requesting type inference in valid positions.
 
-## 2. Cách trình biên dịch xác định kiểu
+## 2. How the compiler determines the type
 
-Quy tắc thực hành: trong `var tenBien = bieuThuc;`, hãy nhìn **kiểu tĩnh của biểu thức khởi tạo**. Trình biên dịch suy ra một kiểu cụ thể, không đoán theo ý nghĩa tên biến và cũng không chờ xem những giá trị được gán sau đó.
+Practical rule: in `var variableName = expression;`, look at the **static type of the initializer expression**. The compiler infers one concrete type; it does not guess from the meaning of the variable name and does not wait to inspect values assigned later.
 
-| Khai báo | Kiểu tĩnh được suy ra | Ý nghĩa |
+| Declaration | Inferred static type | Meaning |
 | --- | --- | --- |
-| `var count = 10;` | `int` | Literal số nguyên mặc định có kiểu `int` nếu nằm trong phạm vi của `int`. |
-| `var total = 10L;` | `long` | Hậu tố `L` làm literal có kiểu `long`. |
-| `var rate = 2.5;` | `double` | Literal số thực mặc định là `double`. |
-| `var active = true;` | `boolean` | Kiểu suy ra từ literal Boolean. |
-| `var label = "Java";` | `String` | Kiểu suy ra từ literal chuỗi. |
-| `var codes = new int[] {1, 2};` | `int[]` | Biểu thức tạo mảng cung cấp kiểu rõ ràng. |
-| `var words = List.of("a", "b");` | `List<String>` | Kiểu trả về tĩnh của lời gọi `List.of`. |
-| `var names = new ArrayList<String>();` | `ArrayList<String>` | Kiểu cụ thể của biểu thức `new`. |
+| `var count = 10;` | `int` | An integer literal defaults to `int` if it fits within `int` range. |
+| `var total = 10L;` | `long` | The `L` suffix makes the literal have type `long`. |
+| `var rate = 2.5;` | `double` | A floating-point literal defaults to `double`. |
+| `var active = true;` | `boolean` | Type inferred from a Boolean literal. |
+| `var label = "Java";` | `String` | Type inferred from a string literal. |
+| `var codes = new int[] {1, 2};` | `int[]` | The array creation expression provides a clear type. |
+| `var words = List.of("a", "b");` | `List<String>` | Static return type of the `List.of` call. |
+| `var names = new ArrayList<String>();` | `ArrayList<String>` | Concrete type of the `new` expression. |
 
-Trong bảng, `List` và `ArrayList` là các kiểu trong `java.util`. Bảng diễn tả kiểu tĩnh của từng khai báo độc lập; không yêu cầu chạy chương trình.
+In the table, `List` and `ArrayList` are types in `java.util`. The table shows the static type of each independent declaration; running a program is not required.
 
-Sau khi suy luận, việc kiểm tra kiểu diễn ra bình thường:
-
-```java
-var quantity = 5;  // quantity có kiểu int
-quantity = 8;      // Hợp lệ: int -> int
-// quantity = "8"; // Lỗi biên dịch: String không thể gán cho int
-// quantity = 8L;  // Lỗi biên dịch: long không thể gán cho int nếu không ép kiểu
-```
-
-Với kiểu tham chiếu, giá trị vẫn có thể là `null` **sau khi** kiểu đã được xác định:
+After inference, type checking proceeds as usual:
 
 ```java
-var message = "Xin chao"; // message có kiểu String
-message = null;           // Hợp lệ về mặt kiểu, nhưng phải xét nguy cơ NullPointerException
+var quantity = 5;  // quantity has type int
+quantity = 8;      // Valid: int -> int
+// quantity = "8"; // Compile error: String cannot be assigned to int
+// quantity = 8L;  // Compile error: long cannot be assigned to int without a cast
 ```
 
-Ngược lại, `var message = null;` không hợp lệ: riêng literal `null` không cung cấp kiểu để suy luận.
+For reference types, the value can still be `null` **after** the type has been determined:
 
-### Kiểu tĩnh không nhất thiết là kiểu của đối tượng lúc chạy
+```java
+var message = "Xin chao"; // message has type String
+message = null;           // Type-valid, though NullPointerException risk must be considered
+```
 
-`var` dựa vào **kiểu khai báo/trả về tĩnh của biểu thức**, chứ không tự chọn lớp con cụ thể đang nằm trong biến:
+Conversely, `var message = null;` is invalid: the `null` literal alone provides no type to infer.
+
+### The static type is not necessarily the runtime object's type
+
+`var` relies on the **static declared/return type of the expression**, rather than automatically picking the concrete subclass held inside the variable:
 
 ```java
 List<String> source = new ArrayList<>();
-var copy = source; // copy có kiểu List<String>, không phải ArrayList<String>
+var copy = source; // copy has type List<String>, not ArrayList<String>
 ```
 
-Nếu viết `var list = new ArrayList<String>();` thì `list` được suy ra là `ArrayList<String>`, không tự động “nâng” thành giao diện `List<String>`. Khi muốn thể hiện rõ hợp đồng lập trình với giao diện, hãy khai báo tường minh `List<String> list = new ArrayList<>();`.
+If you write `var list = new ArrayList<String>();`, then `list` is inferred as `ArrayList<String>`, not automatically "widened" to the `List<String>` interface. When you want to express a clear programming contract against an interface, declare it explicitly: `List<String> list = new ArrayList<>();`.
 
-## 3. Các vị trí dùng `var` trong khai báo biến cục bộ
+## 3. Where `var` can be used in local variable declarations
 
-### 3.1. Biến trong khối lệnh
+### 3.1. Variables in a block
 
-Có thể dùng trong thân phương thức, constructor hoặc khối khởi tạo, miễn là có biểu thức khởi tạo hợp lệ:
+It can be used inside method bodies, constructors, or initializer blocks, provided there is a valid initializer expression:
 
 ```java
 var userName = "An";                   // String
@@ -75,9 +75,9 @@ var scores = List.of(8, 9, 10);        // List<Integer>
 var average = 9.0;                     // double
 ```
 
-Tên biến nên mang ý nghĩa rõ ràng. `var result = compute();` có thể khó đọc nếu không biết `compute()` trả về gì; `var scores = List.of(8, 9, 10);` rõ hơn nhiều nhờ biểu thức bên phải.
+Variable names should carry clear meaning. `var result = compute();` can be hard to read if you do not know what `compute()` returns; `var scores = List.of(8, 9, 10);` is much clearer thanks to the expression on the right.
 
-### 3.2. Vòng lặp `for` thông thường
+### 3.2. Standard `for` loops
 
 ```java
 for (var index = 0; index < 3; index++) {
@@ -85,9 +85,9 @@ for (var index = 0; index < 3; index++) {
 }
 ```
 
-`index` có kiểu `int`. Đây là trường hợp kiểu đã quá rõ, nên `var` thường làm cú pháp gọn hơn.
+`index` has type `int`. Here the type is already obvious, so `var` typically makes the syntax more concise.
 
-### 3.3. Vòng lặp `for-each`
+### 3.3. `for-each` loops
 
 ```java
 List<String> languages = List.of("Java", "Kotlin");
@@ -96,9 +96,9 @@ for (var language : languages) {
 }
 ```
 
-`language` có kiểu `String` vì phần tử của `languages` có kiểu `String`. Ở `for-each`, kiểu phần tử được suy ra từ mảng/`Iterable`, không cần viết biểu thức khởi tạo `= ...` riêng cho biến vòng lặp.
+`language` has type `String` because the elements of `languages` have type `String`. In `for-each`, the element type is inferred from the array/`Iterable`, without needing a separate `= ...` initializer expression for the loop variable.
 
-### 3.4. Biến tài nguyên của `try-with-resources`
+### 3.4. Resource variables in `try-with-resources`
 
 ```java
 try (var reader = new java.io.StringReader("OK")) {
@@ -106,85 +106,85 @@ try (var reader = new java.io.StringReader("OK")) {
 }
 ```
 
-`reader` có kiểu `StringReader`; tài nguyên vẫn phải thỏa điều kiện `AutoCloseable` của `try-with-resources` và vẫn được đóng tự động khi rời khối.
+`reader` has type `StringReader`; the resource must still satisfy the `AutoCloseable` requirement of `try-with-resources` and is still closed automatically upon leaving the block.
 
-### 3.5. Kết hợp `final`
+### 3.5. Combining with `final`
 
 ```java
-final var maxRetries = 3;  // int, không thể gán lại maxRetries
+final var maxRetries = 3;  // int, maxRetries cannot be reassigned
 ```
 
-`final` với `var` mang **đúng ý nghĩa thông thường của `final`**: không thể gán lại biến. Nếu biến chứa tham chiếu tới đối tượng có thể thay đổi, `final` không tự làm trạng thái bên trong đối tượng trở thành bất biến.
+`final` with `var` carries **the exact usual meaning of `final`**: the variable cannot be reassigned. If the variable holds a reference to a mutable object, `final` does not automatically make the object's internal state immutable.
 
-## 4. Những trường hợp không hợp lệ và cách sửa
+## 4. Invalid cases and how to fix them
 
-Các ví dụ dưới đây **cố ý không biên dịch**, dùng để nhận diện lỗi cú pháp/kiểu:
+The examples below **intentionally do not compile** and serve to identify syntax/type errors:
 
 ```java
-// var a;                          // Thiếu biểu thức khởi tạo
-// var n = null;                   // Không suy ra được kiểu từ null
-// var x = 1, y = 2;               // Một khai báo var không được khai báo nhiều biến
-// var items = {1, 2, 3};          // Array initializer cần kiểu đích
-// var numbers[] = new int[3];     // Không đặt [] sau tên biến khai báo bằng var
-// var self = self + 1;            // Không tự tham chiếu biến trong initializer
-// var operation = s -> s.trim();  // Lambda cần kiểu đích (target type)
-// var length = String::length;    // Method reference cũng cần kiểu đích
+// var a;                          // Missing initializer expression
+// var n = null;                   // Cannot infer a type from null
+// var x = 1, y = 2;               // A single var declaration cannot declare multiple variables
+// var items = {1, 2, 3};          // Array initializer needs a target type
+// var numbers[] = new int[3];     // Cannot place [] after the variable name in a var declaration
+// var self = self + 1;            // Cannot self-reference the variable in its own initializer
+// var operation = s -> s.trim();  // Lambda requires a target type
+// var length = String::length;    // Method reference also requires a target type
 ```
 
-Cách viết hợp lệ tương ứng:
+Corresponding valid ways to write them:
 
 ```java
-int a;                            // Khai báo tường minh, gán giá trị trước khi sử dụng
-String n = null;                  // Có kiểu khai báo tường minh
+int a;                            // Explicit declaration, assigned before use
+String n = null;                  // Has an explicitly declared type
 var x = 1;
 var y = 2;
 var items = new int[] {1, 2, 3};
 var numbers = new int[3];
-var self = 1;                     // Khởi tạo từ giá trị đã xác định
+var self = 1;                     // Initialized from a defined value
 java.util.function.Function<String, String> operation = s -> s.trim();
 java.util.function.Function<String, Integer> length = String::length;
 ```
 
-**Không dùng `var` làm kiểu của field, tham số phương thức/constructor hoặc kiểu trả về của phương thức:**
+**Do not use `var` as the type of a field, a method/constructor parameter, or a method return type:**
 
 ```java
 class InvalidExamples {
-    // var age = 20;                    // Sai: field
-    // void update(var value) {}         // Sai: tham số phương thức
-    // var getAge() { return 20; }       // Sai: kiểu trả về
+    // var age = 20;                    // Invalid: field
+    // void update(var value) {}         // Invalid: method parameter
+    // var getAge() { return 20; }       // Invalid: return type
 }
 ```
 
-Tại những vị trí mô tả hợp đồng của lớp/phương thức, Java cần kiểu được khai báo tường minh. Riêng **tham số lambda** có một cú pháp `var` được bổ sung từ **Java 11** và vẫn hợp lệ trong Java hiện nay, ví dụ:
+In places that describe the contract of a class or method, Java requires an explicitly declared type. **Lambda parameters**, specifically, gained a `var` syntax added in **Java 11** that remains valid in modern Java, for example:
 
 ```java
 java.util.function.BiFunction<Integer, Integer, Integer> add =
         (var left, var right) -> left + right;
 ```
 
-Trong một danh sách tham số lambda, không được trộn `var` với tham số không ghi kiểu hoặc với kiểu khai báo tường minh: `(var a, b) -> ...` và `(var a, int b) -> ...` đều sai. Đây là mở rộng cho cú pháp lambda, **khác** với chủ đề `var` của biến cục bộ xuất hiện từ Java 10.
+Within a lambda parameter list, you cannot mix `var` with untyped parameters or explicitly typed parameters: `(var a, b) -> ...` and `(var a, int b) -> ...` are both invalid. This is an extension to lambda syntax and is **distinct** from the local-variable `var` feature introduced in Java 10.
 
-## 5. Những bẫy thường gặp khi suy luận kiểu
+## 5. Common type-inference pitfalls
 
-### 5.1. Diamond `<>` thiếu ngữ cảnh kiểu
+### 5.1. Diamond `<>` lacking type context
 
 ```java
-var values = new ArrayList<>(); // ArrayList<Object>, KHÔNG phải ArrayList<String>
+var values = new ArrayList<>(); // ArrayList<Object>, NOT ArrayList<String>
 values.add("Java");
-values.add(42);                 // Cũng hợp lệ vì phần tử có kiểu Object
+values.add(42);                 // Also valid because elements have type Object
 ```
 
-Khi cần danh sách chuỗi, hãy cung cấp đủ thông tin về phần tử:
+When you need a list of strings, provide enough element type information:
 
 ```java
 var values = new ArrayList<String>(); // ArrayList<String>
-// Hoặc ưu tiên thể hiện hợp đồng giao diện:
+// Or prefer expressing the interface contract:
 List<String> strings = new ArrayList<>();
 ```
 
-Tên biến `values` hay `strings` không tham gia vào thuật toán suy luận kiểu. `var` cũng không suy ra tham số generic từ các lệnh `add` xuất hiện **sau** khai báo.
+Variable names like `values` or `strings` do not participate in the type inference algorithm. Nor does `var` infer generic type arguments from `add` calls appearing **after** the declaration.
 
-### 5.2. Literal số quyết định kiểu ngay từ đầu
+### 5.2. Numeric literals determine the type up front
 
 ```java
 var timeout = 1000;    // int
@@ -192,40 +192,40 @@ var largeTimeout = 1000L; // long
 var ratio = 1.0;       // double
 ```
 
-Nếu cần `long`, hãy dùng hậu tố `L` hoặc khai báo `long` ngay từ đầu. Không nên trông đợi phép gán về sau khiến biến đổi kiểu.
+If you need `long`, use the `L` suffix or declare `long` from the start. Do not expect a later assignment to change the variable's type.
 
-### 5.3. Kiểu cụ thể có thể làm mất ý đồ thiết kế
+### 5.3. Concrete types can obscure design intent
 
 ```java
-var items = new ArrayList<String>(); // Kiểu tĩnh là ArrayList<String>
-List<String> itemsByContract = new ArrayList<>(); // Kiểu tĩnh là List<String>
+var items = new ArrayList<String>(); // Static type is ArrayList<String>
+List<String> itemsByContract = new ArrayList<>(); // Static type is List<String>
 ```
 
-Cả hai cùng tạo `ArrayList`, nhưng dòng thứ hai nói rõ người dùng biến chỉ cần hợp đồng `List`. Điều này hữu ích khi muốn mã phụ thuộc vào giao diện thay vì lớp triển khai.
+Both create an `ArrayList`, but the second line makes it clear that consumers of the variable only need the `List` contract. This is useful when you want code to depend on an interface rather than an implementation class.
 
-### 5.4. `var` không làm giá trị thành “bất kỳ kiểu gì”
+### 5.4. `var` does not make a value "any type"
 
 ```java
 var name = "An";  // String
-// name = 123;    // Lỗi biên dịch: int không thể gán cho String
+// name = 123;    // Compile error: int cannot be assigned to String
 ```
 
-Kiểu vẫn cố định; `var` cũng không thêm khả năng chuyển kiểu tự động hay chi phí xử lý kiểu động khi chạy.
+The type remains fixed; `var` also adds neither automatic type conversion nor runtime dynamic-typing overhead.
 
-### 5.5. `var` có thể giảm tính dễ đọc
+### 5.5. `var` can reduce readability
 
-So sánh hai khai báo:
+Compare these two declarations:
 
 ```java
 var customer = repository.findById(id);
 Customer customer = repository.findById(id);
 ```
 
-Đây là **đoạn mã minh họa** (giả định có `repository`, `id` và kiểu `Customer`). Nếu người đọc không biết kiểu trả về của `findById`, dòng thứ hai dễ hiểu hơn. Hãy ưu tiên tính rõ ràng thay vì bắt buộc dùng `var` ở mọi nơi.
+This is an **illustrative snippet** (assuming `repository`, `id`, and type `Customer` exist). If the reader does not know the return type of `findById`, the second line is easier to understand. Prioritize clarity over forcing `var` everywhere.
 
-## 6. Ví dụ đầy đủ, chạy được với Java 17+
+## 6. Complete, runnable example for Java 17+
 
-Lưu toàn bộ chương trình sau vào tệp **`VarBasicsDemo.java`**. Chương trình dùng `var` cho kiểu chuỗi, số, danh sách, biến vòng lặp, tài nguyên và `final`.
+Save the following entire program to a file named **`VarBasicsDemo.java`**. The program uses `var` for strings, numbers, lists, loop variables, resources, and `final`.
 
 ```java
 import java.io.StringReader;
@@ -259,20 +259,20 @@ public class VarBasicsDemo {
             System.out.println((char) reader.read());
         }
 
-        final var limit = 3;                 // int và final
+        final var limit = 3;                 // int and final
         System.out.println(limit);
     }
 }
 ```
 
-Biên dịch và chạy (JDK 17 hoặc mới hơn):
+Compile and run (JDK 17 or newer):
 
 ```bash
 javac -encoding UTF-8 VarBasicsDemo.java
 java VarBasicsDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 Java 2
@@ -286,40 +286,40 @@ O
 3
 ```
 
-Giải thích: `title` có kiểu `String` nên nối với `count` thành `Java 2`; `tags.get(0)` là `"var"`; vòng `for-each` in hai tên; vòng `for` thường in hai chỉ số; `reader.read()` đọc ký tự đầu `'O'`, được ép từ giá trị mã ký tự thành `char`; `limit` là biến `final int`.
+Explanation: `title` has type `String`, so concatenating with `count` yields `Java 2`; `tags.get(0)` is `"var"`; the `for-each` loop prints the two names; the standard `for` loop prints two indices; `reader.read()` reads the first character `'O'`, cast from its character code value to `char`; `limit` is a `final int` variable.
 
-## 7. Khi nào nên dùng `var`, khi nào nên ghi kiểu?
+## 7. When should you use `var`, and when should you write the type?
 
-Dùng `var` khi **biểu thức khởi tạo nói rõ kiểu** và biến có phạm vi ngắn, ví dụ `var index = 0;`, `var path = Path.of("input.txt");` hay `var names = new ArrayList<String>();`. Trong các trường hợp này, việc lặp tên kiểu ít thêm thông tin.
+Use `var` when the **initializer expression makes the type obvious** and the variable has a short scope—for example `var index = 0;`, `var path = Path.of("input.txt");`, or `var names = new ArrayList<String>();`. In these cases, repeating the type name adds little information.
 
-Ưu tiên kiểu tường minh khi người đọc khó nhận ra kiểu từ biểu thức, khi kiểu là một phần quan trọng của thiết kế (đặc biệt `interface` so với lớp triển khai), khi literal số dễ gây nhầm (`int`/`long`/`double`), hoặc khi giá trị có thể là `null`. Ví dụ `List<String> names = new ArrayList<>();` thể hiện rõ hợp đồng `List`, còn `var names = new ArrayList<>();` lại suy ra `ArrayList<Object>`.
+Prefer an explicit type when it is hard for a reader to recognize the type from the expression, when the type is an important part of the design (especially `interface` vs. implementation class), when numeric literals can cause confusion (`int`/`long`/`double`), or when the value might be `null`. For example, `List<String> names = new ArrayList<>();` clearly expresses the `List` contract, whereas `var names = new ArrayList<>();` infers `ArrayList<Object>`.
 
-Có thể tự kiểm tra nhanh bằng ba câu hỏi:
+You can do a quick check with three questions:
 
-1. **Tôi có xác định ngay được kiểu tĩnh của vế phải không?** Nếu không, ghi kiểu tường minh.
-2. **Kiểu suy ra có đúng ý định không?** Chú ý literal số, generics và việc suy ra lớp triển khai.
-3. **Dùng `var` có làm đoạn mã dễ đọc hơn không?** Nếu chỉ tiết kiệm vài ký tự nhưng che mất thông tin quan trọng, không cần dùng.
+1. **Can I immediately determine the static type of the right-hand side?** If not, write the explicit type.
+2. **Does the inferred type match my intent?** Pay attention to numeric literals, generics, and inferring implementation classes.
+3. **Does using `var` make the code easier to read?** If it only saves a few characters while hiding important information, do not use it.
 
-## 8. Tự kiểm tra kiến thức
+## 8. Self-check questions
 
-**Câu 1.** `var price = 19.5;` tạo biến kiểu gì? Có thể gán `price = "19.5";` không?  
-**Đáp án:** `double`; không, vì `String` không thể gán cho `double`.
+**Question 1.** What variable type does `var price = 19.5;` create? Can you assign `price = "19.5";`?  
+**Answer:** `double`; no, because `String` cannot be assigned to `double`.
 
-**Câu 2.** Vì sao `var names = new ArrayList<>();` dễ gây lỗi thiết kế?  
-**Đáp án:** Khi không có ngữ cảnh kiểu phần tử, `<>` ở đây suy ra `Object`, nên biến có kiểu `ArrayList<Object>`. Hãy chỉ rõ `new ArrayList<String>()` hoặc khai báo `List<String> names = new ArrayList<>();` nếu cần danh sách chuỗi.
+**Question 2.** Why does `var names = new ArrayList<>();` easily cause a design bug?  
+**Answer:** Without element type context, `<>` here infers `Object`, so the variable has type `ArrayList<Object>`. Specify `new ArrayList<String>()` or declare `List<String> names = new ArrayList<>();` if you need a list of strings.
 
-**Câu 3.** `var text = null;` và `var text = "Hi"; text = null;` khác nhau ở đâu?  
-**Đáp án:** Trường hợp đầu không có kiểu khởi tạo để suy luận nên lỗi biên dịch; trường hợp sau suy ra `String` trước, rồi phép gán `null` hợp lệ với kiểu tham chiếu `String`.
+**Question 3.** How do `var text = null;` and `var text = "Hi"; text = null;` differ?  
+**Answer:** The first case has no initializer type to infer, causing a compile error; the second infers `String` first, and assigning `null` afterward is valid for the `String` reference type.
 
-## 9. Ghi nhớ
+## 9. Key takeaways
 
-- `var` suy luận **kiểu tĩnh từ biểu thức khởi tạo**, ngay tại lúc biên dịch.
-- Lợi ích chính là loại thông tin kiểu lặp lại và giữ mã cục bộ dễ đọc.
-- Trong phạm vi biến cục bộ, `var` dùng được ở khối lệnh, biến của vòng lặp và biến tài nguyên `try-with-resources`; không thay thế kiểu của field, tham số phương thức hay kiểu trả về.
-- Không khởi tạo `var` trực tiếp bằng `null`, lambda, method reference hoặc array initializer trần; không khai báo nhiều biến trong cùng một khai báo `var`.
-- Chọn giữa `var` và kiểu tường minh dựa trên **độ rõ ràng của kiểu suy ra và ý đồ thiết kế**.
+- `var` infers the **static type from the initializer expression**, right at compile time.
+- Its main benefit is eliminating redundant type information and keeping local code readable.
+- Within local-variable scope, `var` can be used in statement blocks, loop variables, and `try-with-resources` resource variables; it does not replace the type of fields, method parameters, or return types.
+- Do not initialize `var` directly with `null`, a lambda, a method reference, or a bare array initializer; do not declare multiple variables in a single `var` declaration.
+- Choose between `var` and an explicit type based on the **clarity of the inferred type and your design intent**.
 
-## Nguồn tham khảo chính thức
+## Official references
 
 - OpenJDK, JEP 286 — Local-Variable Type Inference: https://openjdk.org/jeps/286
 - Java Language Specification, `14.4 — Local Variable Declarations: https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4

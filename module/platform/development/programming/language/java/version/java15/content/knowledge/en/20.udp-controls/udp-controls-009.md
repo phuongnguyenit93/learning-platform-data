@@ -1,36 +1,36 @@
-# Kiểm thử mất gói, trùng gói, sai peer và dữ liệu rỗng — Điều khiển UDP (Java 15+)
+# Testing packet loss, duplicates, wrong peer, and empty payloads — UDP Controls (Java 15+)
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Một ứng dụng dùng **UDP (User Datagram Protocol)** cần xử lý cả các tình huống truyền tải không lý tưởng. Trong Java, `DatagramSocket` gửi/nhận từng `DatagramPacket`, nhưng bản thân UDP **không đảm bảo gói được giao đến nơi, không đảm bảo đúng thứ tự, không tự loại các bản sao trùng và không xác thực danh tính người gửi**.
+An application using **UDP (User Datagram Protocol)** must handle non-ideal transport conditions. In Java, `DatagramSocket` sends/receives individual `DatagramPacket`s, yet UDP itself **does not guarantee delivery, does not guarantee order, does not deduplicate duplicates, and does not authenticate sender identity**.
 
-Trong nhóm chủ đề **Điều khiển UDP**, bốn loại kiểm thử thiết yếu là:
+Under the **UDP Controls** topic, four essential test scenarios are:
 
-1. **Mất gói (packet loss):** thông điệp không đến receiver trong thời gian dự kiến.
-2. **Trùng gói (duplicate):** một thông điệp hoặc một message ID xuất hiện nhiều lần.
-3. **Sai peer (wrong source endpoint):** datagram đến từ IP hoặc cổng nguồn không đúng chính sách.
-4. **Dữ liệu rỗng (zero-length payload):** receiver nhận một datagram **có tồn tại** nhưng payload dài 0 byte.
+1. **Packet loss:** a message fails to reach the receiver within the expected time.
+2. **Duplicate:** a message or message ID appears multiple times.
+3. **Wrong peer (wrong source endpoint):** a datagram arrives from an IP or source port violating policy.
+4. **Empty payload (zero-length payload):** the receiver receives a **real datagram** whose payload length is 0 bytes.
 
-Bài học xây dựng một **fault-injection test** chạy thật trên UDP loopback. Nó chủ động tạo cả bốn trường hợp, thay vì hy vọng mạng nội bộ tình cờ làm mất hoặc nhân đôi packet. Phần ứng dụng phải phân biệt các kết quả một cách chính xác, không tạo side effect sai, không treo test vô hạn và không nhầm UDP rỗng với EOF.
+This lesson builds a **fault-injection test** that runs live on UDP loopback. It deliberately creates all four conditions instead of hoping the local network happens to drop or duplicate a packet. The application must classify outcomes accurately, avoid erroneous side effects, never hang tests indefinitely, and never confuse an empty UDP datagram with EOF.
 
-**Phạm vi Java:** ví dụ biên dịch với `javac --release 17` và chạy được trên JDK 17+. Các API `java.net.DatagramSocket`, `java.net.DatagramPacket`, `SocketTimeoutException` và `try-with-resources` vẫn là API chuẩn trong Java hiện đại, phù hợp để học trên module Java 15. Bài không dựa vào API legacy.
+**Java scope:** the example compiles with `javac --release 17` and runs on JDK 17+. The `java.net.DatagramSocket`, `java.net.DatagramPacket`, `SocketTimeoutException`, and `try-with-resources` APIs remain standard in modern Java and fit well for studying the Java 15 module. This lesson does not rely on legacy APIs.
 
-## 2. Bảng phân biệt bốn lỗi
+## 2. Table distinguishing the four faults
 
-| Trường hợp | Cách tạo tình huống | Dấu hiệu cần quan sát | Quyết định ứng dụng |
+| Case | How the condition is created | Signal to observe | Application decision |
 | --- | --- | --- | --- |
-| Mất gói | Relay nhận `id=1` rồi **không chuyển tiếp** | Receiver không nhận packet trong timeout, phát sinh `SocketTimeoutException` | Chờ/retry/hết hạn theo giao thức; không giả định packet đã được xử lý |
-| Trùng gói | Relay chuyển tiếp `id=2` **hai lần** | Hai `receive` trả packet cùng ID | Chỉ xử lý message ID lần đầu; lần sau báo `DUPLICATE` |
-| Sai peer | Một socket khác cổng nguồn gửi tới receiver | `packet.getPort()` khác cổng relay được cho phép | Từ chối hoặc bỏ packet trước khi xử lý payload |
-| Dữ liệu rỗng | Relay gửi `new byte[0]` | `receive` trả về, `packet.getLength() == 0` | Phân loại `EMPTY`; giao thức quyết định có hợp lệ hay không |
+| Packet loss | Relay receives `id=1` and **does not forward** | Receiver gets no packet within timeout, raising `SocketTimeoutException` | Wait/retry/expire per protocol; do not assume the packet was processed |
+| Duplicate | Relay forwards `id=2` **twice** | Two `receive` calls return packets with the same ID | Process message ID the first time only; report `DUPLICATE` afterward |
+| Wrong peer | Another socket with a different source port sends to receiver | `packet.getPort()` differs from the allowed relay port | Reject or discard packet before processing payload |
+| Empty payload | Relay sends `new byte[0]` | `receive` returns, `packet.getLength() == 0` | Classify `EMPTY`; protocol decides whether valid or not |
 
-**Giới hạn của mô hình:** “Drop” trong bài là hành động **cố ý tại relay thử nghiệm**, không phải bằng chứng hệ điều hành hoặc Internet đã làm rơi packet. “Wrong peer” được tạo bằng **cổng nguồn khác trên loopback**, không phải kỹ thuật giả mạo IP. Các giới hạn này làm cho demo kiểm chứng được, đồng thời tránh tuyên bố sai về bảo đảm UDP.
+**Model boundaries:** "Drop" in this lesson is an **intentional action in the test relay**, not proof that the OS or Internet dropped a packet. "Wrong peer" is created using a **different source port on loopback**, not IP spoofing techniques. These boundaries keep the demo verifiable while avoiding false claims about UDP guarantees.
 
-## 3. Cách DatagramSocket và DatagramPacket hoạt động
+## 3. How DatagramSocket and DatagramPacket work
 
-### 3.1. Gửi một gói
+### 3.1. Sending a packet
 
-Đoạn mã minh họa đặt trong một method có import, `sender`, `host`, `port` và xử lý `IOException` phù hợp:
+Illustrative snippet inside a method with proper imports, `sender`, `host`, `port`, and `IOException` handling:
 
 ```java
 byte[] payload = "id=2".getBytes(StandardCharsets.UTF_8);
@@ -39,9 +39,9 @@ DatagramPacket outbound = new DatagramPacket(
 sender.send(outbound);
 ```
 
-`send` gửi datagram qua socket. Lời gọi `send` **không tự chứng minh** packet đã đến receiver, đã được ứng dụng xử lý hoặc đã được lưu vào database. Nếu cần xác nhận ở tầng ứng dụng, hãy thiết kế **ACK/response**, message ID, timeout và retry theo giao thức.
+`send` transmits a datagram via the socket. Calling `send` **does not prove** the packet reached the receiver, was processed by the application, or was persisted to a database. If application-layer confirmation is needed, design **ACK/responses**, message IDs, timeouts, and retries in your protocol.
 
-### 3.2. Nhận packet đúng cách
+### 3.2. Receiving a packet properly
 
 ```java
 byte[] buffer = new byte[128];
@@ -55,35 +55,35 @@ String message = new String(inbound.getData(),
         inbound.getOffset(), inbound.getLength(), StandardCharsets.UTF_8);
 ```
 
-Các trường quan trọng:
+Key fields:
 
-- `getData()`: mảng buffer, **không phải mảng chỉ gồm payload hợp lệ**.
-- `getOffset()`: vị trí byte đầu tiên hợp lệ.
-- `getLength()`: độ dài payload thực nhận.
-- `getAddress()`: IP nguồn của datagram nhận.
-- `getPort()`: **cổng nguồn** của datagram nhận, không phải cổng receiver.
-- `receiver.getLocalPort()`: cổng cục bộ mà receiver đang bind.
+- `getData()`: the backing buffer array, **not an array trimmed to valid payload**.
+- `getOffset()`: index of the first valid byte.
+- `getLength()`: actual received payload length.
+- `getAddress()`: source IP of the received datagram.
+- `getPort()`: **source port** of the received datagram, not the receiver's local port.
+- `receiver.getLocalPort()`: the local port to which the receiver is bound.
 
-Nếu buffer có 128 byte mà packet chỉ dài 4 byte, `new String(inbound.getData())` sẽ không phản ánh chính xác thông điệp. Luôn giải mã trong **phạm vi offset/length**, và xác định encoding ở giao thức (ví dụ UTF-8).
+If the buffer has 128 bytes and the packet is only 4 bytes long, `new String(inbound.getData())` will not accurately reflect the message. Always decode within **offset/length bounds**, and define encoding in the protocol (e.g., UTF-8).
 
-### 3.3. Nhận không có dữ liệu và timeout
+### 3.3. Receiving with no data and timeouts
 
 ```java
 receiver.setSoTimeout(500);
 try {
     receiver.receive(inbound);
 } catch (SocketTimeoutException ex) {
-    // Không có datagram được nhận trong cửa sổ chờ 500 ms.
+    // No datagram received within the 500 ms wait window.
 }
 ```
 
-`setSoTimeout` đặt **giới hạn chờ `receive`**, không thay đổi đặc tính tin cậy của UDP. Timeout dương khiến `receive` ném `SocketTimeoutException` nếu chưa có packet trước deadline; **socket vẫn hợp lệ** để dùng sau đó. Giá trị timeout bằng 0 là chờ vô hạn theo cơ chế này.
+`setSoTimeout` sets the **`receive` wait limit** without changing UDP's reliability properties. A positive timeout causes `receive` to throw `SocketTimeoutException` if no packet arrives before the deadline; **the socket remains valid** for later use. A timeout of 0 means wait indefinitely under this mechanism.
 
-**Timeout không phải bằng chứng tuyệt đối về packet loss trên mạng:** nó còn có thể do gửi sai cổng, phía gửi chưa gửi, delay, lọc sai peer hoặc sự cố test runner. Trong demo, relay cung cấp chứng cứ riêng rằng packet đã tới relay rồi bị bỏ có chủ đích.
+**Timeout is not absolute proof of network packet loss:** it can also result from sending to the wrong port, the sender never sending, delays, peer filtering, or test-runner issues. In the demo, the relay provides independent evidence that the packet reached the relay and was deliberately dropped.
 
-## 4. Thiết kế fault-injection test trên loopback
+## 4. Designing the loopback fault-injection test
 
-Test dùng bốn socket được mở với `new DatagramSocket(0, InetAddress.getLoopbackAddress())`: `0` cho hệ điều hành chọn một cổng local khả dụng.
+The test uses four sockets opened via `new DatagramSocket(0, InetAddress.getLoopbackAddress())`: `0` lets the OS pick an available local port.
 
 ```text
   client                 relay                 receiver
@@ -100,16 +100,16 @@ wrongPeer ----------------------- id=3 ----------> | --WRONG_PEER
     |                      |----- 0 bytes -------> | --EMPTY
 ```
 
-- **client:** đưa message ID vào relay.
-- **relay:** nhận gói từ client, có thể cố ý bỏ qua hoặc gửi nhiều lần; chính relay là nguồn mà receiver mong đợi.
-- **receiver:** không `connect`, tự kiểm tra IP/cổng nguồn và message ID.
-- **wrongPeer:** một socket khác có cổng nguồn riêng, gửi thẳng vào receiver để kiểm tra bộ lọc peer.
+- **client:** feeds message IDs into the relay.
+- **relay:** receives packets from client and can deliberately drop or resend multiple times; the relay is the source the receiver expects.
+- **receiver:** does not call `connect`, manually checks source IP/port and message ID.
+- **wrongPeer:** another socket with its own source port, sending straight to receiver to test peer filtering.
 
-Bản test này **không** tạo lỗi “tự nhiên” của IP network. Nó điều khiển luồng packet ở tầng ứng dụng để có kết quả lặp lại được. Test mạng thực tế (latency, congestion, NAT, firewall...) cần môi trường riêng và các mức impairment phù hợp.
+This test **does not** generate "natural" IP network faults. It controls packet flow at the application layer for repeatable results. Real network testing (latency, congestion, NAT, firewalls...) requires a dedicated environment with appropriate network impairments.
 
-## 5. Chương trình Java 17+ đầy đủ, chạy độc lập
+## 5. Complete, standalone Java 17+ program
 
-Tạo file **`UdpFaultInjectionDemo.java`**:
+Create the file **`UdpFaultInjectionDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -211,14 +211,14 @@ public class UdpFaultInjectionDemo {
 }
 ```
 
-Lệnh chạy với **JDK 17 trở lên**:
+Command to run on **JDK 17 or newer**:
 
 ```bash
 javac --release 17 UdpFaultInjectionDemo.java
 java UdpFaultInjectionDemo
 ```
 
-**Stdout chính xác** đã kiểm chứng với `javac --release 17` và JDK 24:
+**Exact stdout** verified with `javac --release 17` and JDK 24:
 
 ```text
 relayDrop=id=1
@@ -231,29 +231,29 @@ emptyVerdict=EMPTY
 acceptedUnique=1
 ```
 
-Test sử dụng địa chỉ loopback và cổng ephemeral, không cần UDP server bên ngoài. Cần môi trường cho phép mở socket UDP local. Mỗi socket được đóng tự động bởi `try-with-resources` kể cả khi code throw exception. Thời gian chờ 500/2.000 ms là **cấu hình test**, không phải giới hạn chung của Java.
+The test uses the loopback address and ephemeral ports, requiring no external UDP server. It needs an environment that permits opening local UDP sockets. Each socket is closed automatically by `try-with-resources` even if code throws an exception. The 500/2,000 ms wait times are **test settings**, not general Java limits.
 
-### 5.1. Vì sao loss được báo TIMEOUT?
+### 5.1. Why is loss reported as TIMEOUT?
 
-Relay thực sự đã nhận packet `id=1`, kiểm tra nội dung rồi cố tình không chuyển tiếp. Khi receiver chờ 500 ms mà không thấy datagram, `SocketTimeoutException` xuất hiện và được chuyển thành `lossDetected=TIMEOUT`.
+The relay actually received packet `id=1`, verified its content, and intentionally did not forward it. When the receiver waits 500 ms without seeing a datagram, `SocketTimeoutException` occurs and is reported as `lossDetected=TIMEOUT`.
 
-Như vậy ta biết chắc **test đã inject drop ở relay**. Nếu chỉ nhìn thấy `SocketTimeoutException` mà không có sự kiện inject, không thể khẳng định gói bị mạng thật đánh rơi hay xác định vị trí xảy ra lỗi.
+Thus we know for certain **the test injected a drop at the relay**. Seeing `SocketTimeoutException` alone without an injection event cannot prove a real network dropped the packet or pinpoint where it failed.
 
-### 5.2. Vì sao một packet được ACCEPTED, bản sao bị DUPLICATE?
+### 5.2. Why is one packet ACCEPTED and the copy marked DUPLICATE?
 
-Relay chuyển tiếp cùng payload `id=2` hai lần. Receiver lưu ID đã được xử lý trong `Set<String>`:
+The relay forwarded the same payload `id=2` twice. The receiver tracks already-processed IDs in a `Set<String>`:
 
 ```java
 return seenIds.add(value) ? "ACCEPTED" : "DUPLICATE";
 ```
 
-`Set.add` trả `true` khi ID chưa tồn tại và `false` khi đã tồn tại. Hai lần nhận cùng `id=2` vì thế có kết quả khác nhau; `acceptedUnique=1`.
+`Set.add` returns `true` when the ID is not yet present and `false` when it already exists. The two receives of `id=2` therefore produce different verdicts; `acceptedUnique=1`.
 
-`HashSet` ở đây chỉ minh họa **định danh và phân loại trùng gói**. Nó không phải bộ chống replay production: còn cần scope ID theo peer đã xác thực, TTL, giới hạn bộ nhớ, xử lý đồng thời, lưu bền vững nếu thao tác quan trọng và tính nguyên tử giữa ghi nhận ID với side effect.
+`HashSet` here only illustrates **ID tracking and duplicate classification**. It is not a production anti-replay filter: production also needs ID scoping by authenticated peer, TTL, memory bounds, concurrency handling, durable storage for critical actions, and atomicity between recording the ID and executing side effects.
 
-### 5.3. Vì sao wrongPeer bị từ chối?
+### 5.3. Why is wrongPeer rejected?
 
-`wrongPeer` và `relay` có cùng địa chỉ loopback nhưng khác **source port**. Hàm `classify` kiểm tra:
+`wrongPeer` and `relay` share the loopback address yet have different **source ports**. The `classify` function checks:
 
 ```java
 if (!packet.getAddress().equals(trustedAddress)
@@ -262,259 +262,259 @@ if (!packet.getAddress().equals(trustedAddress)
 }
 ```
 
-Datagram `id=3` từ socket khác không khớp cổng relay nên bị phân loại `WRONG_PEER` và không tăng tập hợp message ID được chấp nhận.
+Datagram `id=3` from the other socket does not match the relay's port, so it is classified `WRONG_PEER` and does not increment the accepted message ID set.
 
-Đây là bài test **đúng IP, sai port**, không phải IP spoofing. Địa chỉ/cổng nguồn chỉ giúp thực hiện chính sách lọc endpoint; **không tự chứng minh danh tính bằng mật mã**.
+This is a **matching IP, wrong port** test, not IP spoofing. Source IP/port only enforce endpoint filtering policy; **they do not cryptographically authenticate identity**.
 
-### 5.4. Vì sao datagram 0 byte khác timeout?
+### 5.4. Why does a 0-byte datagram differ from timeout?
 
-Relay gửi `new byte[0]`. Lần gọi `receive` của receiver **trở về bình thường** với `getLength() == 0`, vì vậy in `emptyLength=0`, `emptyVerdict=EMPTY`.
+The relay sent `new byte[0]`. The receiver's `receive` call **returns normally** with `getLength() == 0`, printing `emptyLength=0`, `emptyVerdict=EMPTY`.
 
-Điều này khác hẳn nhánh mất gói: khi không có packet đến, `receive` phải chờ rồi ném `SocketTimeoutException`; khi có **gói rỗng**, nó vẫn là một sự kiện nhận datagram. UDP không có EOF giống `InputStream.read()` trên một byte stream. Ứng dụng phải quy định riêng có cho phép gói rỗng, coi nó là heartbeat, hoặc từ chối vì thiếu header/payload.
+This differs completely from the loss branch: when no packet arrives, `receive` waits and throws `SocketTimeoutException`; when an **empty packet** arrives, it is still a datagram arrival event. UDP has no EOF like `InputStream.read()` on a byte stream. The application must decide whether empty packets are allowed, treated as heartbeats, or rejected for missing header/payload.
 
-## 6. Kiểm thử loss có kiểm soát thay vì phụ thuộc may rủi
+## 6. Testing loss deterministically rather than relying on luck
 
-### 6.1. Cần tạo lỗi chủ động
+### 6.1. Faults must be injected intentionally
 
-Một phép test chỉ gửi UDP trên loopback rồi đợi "thỉnh thoảng mất gói" thường không kiểm tra đúng đường lỗi. Thay vào đó:
+A test that merely sends UDP over loopback hoping for "occasional packet loss" does not reliably exercise error paths. Instead:
 
-- **Relay/proxy:** nhận packet rồi bỏ, giữ lại, đảo thứ tự, làm trễ hoặc nhân đôi theo kịch bản có xác định.
-- **Fake transport trong unit test:** tách logic protocol khỏi socket; fake có thể trả `TIMEOUT`, `DUPLICATE` hoặc message theo lịch giả lập.
-- **Network impairment ở tầng OS/test environment:** gây loss, jitter, delay, reorder trong một mạng thử nghiệm có quyền cấu hình; dùng cho integration/performance test.
-- **Clock/scheduler điều khiển được:** khi kiểm thử state machine với retry/deadline, tránh phụ thuộc quá mức vào `Thread.sleep`.
+- **Relay/proxy:** receives packets and drops, delays, reorders, or duplicates them according to a deterministic script.
+- **Fake transport in unit tests:** decouples protocol logic from sockets; the fake can yield `TIMEOUT`, `DUPLICATE`, or messages on a simulated schedule.
+- **OS/test-environment network impairment:** introduces controlled loss, jitter, delay, and reordering in an authorized test network for integration/performance testing.
+- **Controllable clock/scheduler:** when testing retry/deadline state machines, avoid over-relying on `Thread.sleep`.
 
-Mỗi bài test cần biết **đã inject lỗi gì** và **receiver/ứng dụng phản ứng ra sao**. Một timeout bất ngờ trong ca thành công phải làm test thất bại; không nên "chữa" test flakiness bằng cách ngầm bỏ qua lỗi.
+Every test must know **what fault was injected** and **how the receiver/application reacted**. An unexpected timeout in a happy-path test must fail the test; never "fix" test flakiness by silently ignoring errors.
 
-### 6.2. Timeout không đồng nghĩa chắc chắn packet đã mất
+### 6.2. Timeout does not conclusively mean a packet was lost on the wire
 
-Timeout có thể do không gửi, gửi nhầm địa chỉ/cổng, gói đến muộn, bộ lọc peer loại packet, thread khác đã lấy packet hoặc hệ thống bị quá tải. Do đó, `SocketTimeoutException` chỉ cho biết **không nhận được datagram trong thời gian chờ**.
+A timeout can occur from not sending, sending to the wrong address/port, late arrival, peer filtering dropping the packet, another thread reading it, or system overload. Hence, `SocketTimeoutException` only means **no datagram was received within the wait window**.
 
-Nếu giao thức có retry, cần test riêng chính sách **deadline tổng, số lần retry, backoff và cancellation**. Không gửi lại vô hạn với tốc độ cao: ứng dụng UDP cũng phải tôn trọng congestion control và rủi ro amplification.
+If the protocol retries, separately test **total deadline, max retry count, backoff, and cancellation** policies. Do not retry infinitely at high rate: UDP apps must respect congestion control and amplification risks.
 
-### 6.3. Mất ACK cũng cần test
+### 6.3. Lost ACKs must also be tested
 
-Một trường hợp khó hơn là **server đã xử lý message nhưng ACK bị rơi**. Client có thể gửi lại cùng message, trong khi thao tác ban đầu đã thành công. Vì vậy, test loss không chỉ kiểm tra packet từ client đến server, mà còn phải kiểm tra **ACK/response bị mất** và việc retry có tạo side effect trùng hay không.
+A trickier case is when **the server processed the message yet the ACK was dropped**. The client may retransmit the same message while the original action already succeeded. Therefore, loss testing must cover not only client-to-server drops, but also **lost ACKs/responses** and whether retries trigger duplicate side effects.
 
-Ví dụ request "đặt chỗ" có `requestId=42` phải được xử lý **một lần theo hợp đồng nghiệp vụ**, dù server nhận nhiều datagram do client không thấy ACK. Khi test này, hãy assert cả trạng thái giao dịch, không chỉ số packet nhận.
+For example, a "reservation" request with `requestId=42` must be applied **once per the business contract**, even if the server receives multiple datagrams because the client missed the ACK. When testing this, assert transaction state, not only received packet counts.
 
-## 7. Kiểm thử duplicate và tính idempotent
+## 7. Testing duplicates and idempotency
 
-### 7.1. Không dùng raw payload làm định danh mãi mãi
+### 7.1. Do not use raw payloads as identifiers forever
 
-Ví dụ dùng nguyên chuỗi `"id=2"` cho dễ nhìn. Trong ứng dụng thực tế, một ID nên có phạm vi rõ như `(authenticatedPeerId, requestId)`, tránh hai peer khác nhau vô tình dùng cùng số.
+The example uses the literal string `"id=2"` for readability. In real apps, an ID should be properly scoped such as `(authenticatedPeerId, requestId)`, preventing two distinct peers from colliding on the same number.
 
-Bộ chống trùng cần:
+A deduplication filter should:
 
-1. Parse cấu trúc message một cách chặt chẽ, không chỉ `startsWith("id=")`.
-2. Xác định ID có độ dài, định dạng và scope hợp lệ.
-3. Kiểm tra ID đã xử lý trong **cửa sổ thời gian hoặc replay window**.
-4. Bảo đảm việc kiểm tra + ghi nhận + thực hiện side effect **nguyên tử khi cần**.
-5. Quy định phản ứng với duplicate: bỏ qua, trả ACK/kết quả cũ hay từ chối theo hợp đồng.
-6. Phát hiện **cùng ID nhưng payload khác** là trường hợp xung đột, không mặc định là retry hợp lệ.
+1. Parse message structure strictly, not merely `startsWith("id=")`.
+2. Validate ID length, format, and scope.
+3. Check whether the ID was already processed within a **time window or replay window**.
+4. Ensure check + record + side effect execution are **atomic where needed**.
+5. Define the duplicate response: ignore, return cached ACK/result, or reject per contract.
+6. Detect **same ID with different payload** as a conflict, rather than treating it as a valid retry.
 
-Với hệ thống cần lưu trạng thái qua restart, `HashSet` trong RAM không đủ. Có thể cần storage giao dịch hoặc idempotency registry có TTL/cơ chế dọn dữ liệu, tùy mức độ quan trọng.
+For systems needing state across restarts, an in-memory `HashSet` is insufficient. Transactional storage or an idempotency registry with TTL/cleanup may be needed depending on criticality.
 
-### 7.2. Kiểm thử vượt ra ngoài hai gói giống nhau
+### 7.2. Testing beyond two identical packets
 
-| Test | Dữ kiện | Mong đợi |
+| Test | Input | Expected behavior |
 | --- | --- | --- |
-| Duplicate đúng ID và đúng payload | Gửi `id=42` hai lần | Side effect tối đa một lần |
-| Duplicate sau timeout | Server xử lý trước, client retry vì không nhận ACK | Không lặp thao tác |
-| Cùng ID khác payload | `id=42;amount=10`, rồi `id=42;amount=99` | Phát hiện conflict/chính sách từ chối |
-| Hai peer khác nhau dùng cùng ID | Cùng `requestId`, peer/auth identity khác nhau | Scope phù hợp, không nhầm lẫn |
-| Duplicate sau TTL | Gửi ID cũ khi replay window hết hạn | Hành vi được định nghĩa rõ trong protocol |
-| Hai thread nhận cùng ID | Cạnh tranh xử lý đồng thời | Không vượt qua check-then-act để lặp side effect |
+| Duplicate same ID and same payload | Send `id=42` twice | Side effect happens at most once |
+| Duplicate after timeout | Server processed first, client retries due to missed ACK | Operation is not repeated |
+| Same ID, different payload | `id=42;amount=10`, then `id=42;amount=99` | Conflict detected / rejected per policy |
+| Different peers using same ID | Same `requestId`, different peer/auth identities | Properly scoped, no collision |
+| Duplicate after TTL | Re-send old ID after replay window expired | Explicitly defined protocol behavior |
+| Two threads receiving same ID | Concurrent race on processing | Does not bypass check-then-act to double-apply side effects |
 
-UDP không tự cung cấp "exactly once". Cách hệ thống xử lý duplicate phụ thuộc đặc tả và cách gắn ID, transaction, storage với nghiệp vụ.
+UDP does not automatically provide "exactly once". How a system handles duplicates depends on its specification and how IDs, transactions, and storage tie into business logic.
 
-## 8. Kiểm thử sai peer: source endpoint và bảo mật
+## 8. Testing wrong peer: source endpoint and security
 
-### 8.1. `getAddress()` và `getPort()` thực sự nói gì?
+### 8.1. What do `getAddress()` and `getPort()` actually tell you?
 
-Sau khi nhận datagram:
+After receiving a datagram:
 
 ```java
 InetAddress sourceAddress = packet.getAddress();
 int sourcePort = packet.getPort();
 ```
 
-Hai giá trị biểu diễn **endpoint nguồn** mà datagram cung cấp qua UDP/IP. Đừng nhầm source port (`packet.getPort()`) với local port của receiver (`receiver.getLocalPort()`).
+These two values represent the **source endpoint** delivered with the datagram over UDP/IP. Do not confuse source port (`packet.getPort()`) with the receiver's local port (`receiver.getLocalPort()`).
 
-Nếu giao thức chỉ chấp nhận gói từ một endpoint, nên test ít nhất bốn trường hợp: đúng IP + đúng port; đúng IP + sai port; sai IP + đúng port; và peer thay đổi địa chỉ/cổng do NAT rebinding theo chính sách được cho phép hoặc không.
+If a protocol accepts packets only from one endpoint, test at least four cases: right IP + right port; right IP + wrong port; wrong IP + right port; and a peer changing address/port due to NAT rebinding according to whether policy allows it.
 
-Không bắt buộc mọi ứng dụng phải cố định cổng nguồn: một số giao thức cho phép peer migration hoặc NAT traversal. Khi đó cần **session/authentication policy** rõ thay vì chỉ kiểm tra một hằng port.
+Not every application must pin a fixed source port: some protocols allow peer migration or NAT traversal. Those require an explicit **session/authentication policy** rather than checking only a constant port.
 
-### 8.2. DatagramSocket.connect có giúp lọc peer?
+### 8.2. Does `DatagramSocket.connect` help filter peers?
 
-Có. `DatagramSocket.connect(remoteAddress, remotePort)` gắn endpoint peer mặc định để chỉ gửi/nhận với endpoint đó; một socket UDP được "connected" có thể loại packet từ nguồn khác trước khi `receive` trả về.
+Yes. `DatagramSocket.connect(remoteAddress, remotePort)` sets a default remote peer endpoint to send/receive exclusively with it; a "connected" UDP socket may discard packets from other sources before `receive` returns.
 
-Tuy nhiên:
+However:
 
-- Đây không phải **kết nối TCP** có handshake và bảo đảm giao hàng.
-- Đây **không phải xác thực mật mã** người gửi.
-- Packet đã nằm trong receive buffer trước khi `connect` có thể chịu quy tắc discard riêng.
-- Khi muốn kiểm thử bộ lọc ở tầng ứng dụng, có thể dùng socket **không connect** rồi kiểm tra IP/port trên `DatagramPacket` như demo.
+- This is not a **TCP connection** with a handshake and delivery guarantees.
+- This is **not cryptographic authentication** of the sender.
+- Packets already in the receive buffer prior to `connect` may follow separate discard rules.
+- When testing application-layer filtering, use an **unconnected** socket and inspect IP/port on `DatagramPacket` as shown in the demo.
 
-Không coi việc `connect` thành công là bằng chứng peer thực sự đang online. `send` cũng không cung cấp ACK UDP.
+Do not treat a successful `connect` as proof that the peer is actually online. Nor does `send` provide a UDP ACK.
 
-### 8.3. Chống spoofing cần nhiều hơn địa chỉ/port
+### 8.3. Anti-spoofing requires more than address/port
 
-Trong mạng có khả năng giả mạo, kiểm tra `InetAddress` và port **không đủ để chứng thực danh tính**. Nếu giao thức có dữ liệu nhạy cảm, cần cơ chế xác thực và chống replay phù hợp, chẳng hạn giao thức bảo vệ UDP như DTLS hoặc thiết kế đã được thẩm định.
+On networks where spoofing is possible, checking `InetAddress` and port is **insufficient to verify identity**. If a protocol carries sensitive data, use proper authentication and anti-replay mechanisms, such as a UDP security protocol like DTLS or an audited design.
 
-Đừng lấy public key/token từ một datagram tùy ý rồi mặc định tin tưởng. Đối với một hệ thống có nhiều khách hàng, danh tính peer cần được ràng buộc với session/khóa và quyền đã được kiểm tra.
+Do not take a public key or token out of an arbitrary datagram and trust it by default. In multi-client systems, peer identity must be bound to verified sessions/keys and checked permissions.
 
-## 9. Dữ liệu rỗng, buffer cắt gói và tái sử dụng packet
+## 9. Empty payloads, buffer truncation, and packet reuse
 
-### 9.1. Phân biệt zero-length, timeout và close
+### 9.1. Distinguishing zero-length, timeout, and close
 
-| Trạng thái | Hành vi điển hình trong Java | Ý nghĩa |
+| State | Typical Java behavior | Meaning |
 | --- | --- | --- |
-| UDP packet 0 byte | `receive` trả về; `getLength() == 0` | Một datagram đã đến |
-| Không có packet trong thời gian chờ | `SocketTimeoutException` | Chưa nhận packet trong deadline |
-| Socket đóng khi luồng đang `receive` | `SocketException` | Endpoint đã đóng hoặc đang shutdown |
+| 0-byte UDP packet | `receive` returns; `getLength() == 0` | A datagram arrived |
+| No packet within wait window | `SocketTimeoutException` | No packet received before deadline |
+| Socket closed while thread is in `receive` | `SocketException` | Endpoint closed or shutting down |
 
-Không dùng `getLength()==0` để suy ra socket đóng. Không tự đóng server khi nhận một gói heartbeat rỗng nếu giao thức cho phép gói đó.
+Do not use `getLength()==0` to infer a closed socket. Do not shut down the server upon receiving an empty heartbeat packet if the protocol permits it.
 
-### 9.2. `getData().length` không phải số byte nhận được
+### 9.2. `getData().length` is not the received byte count
 
-Nếu buffer 128 byte nhưng packet chỉ 4 byte, `getData().length == 128` còn `getLength() == 4`. Khi parse, dùng đúng `getOffset()` và `getLength()`, tránh kéo các byte `0` hoặc dữ liệu cũ vào payload.
+If the buffer is 128 bytes while the packet is 4 bytes, `getData().length == 128` whereas `getLength() == 4`. When parsing, use exact `getOffset()` and `getLength()`, avoiding trailing `0` bytes or stale buffer data.
 
-### 9.3. Buffer quá nhỏ và truncation
+### 9.3. Too-small buffers and truncation
 
-`receive` dùng dung lượng được cung cấp trong `DatagramPacket`. Nếu datagram dài hơn receive length, nội dung có thể bị **cắt**. Phần bị cắt **không tự được giao ở lần receive tiếp theo** như một mảnh stream.
+`receive` uses the length allowance provided in `DatagramPacket`. If a datagram is longer than the receive length, its content may be **truncated**. The truncated tail **is not delivered in the next receive** like a stream fragment.
 
 ```java
 DatagramPacket packet = new DatagramPacket(new byte[8], 8);
-receiver.receive(packet); // Packet dài hơn 8 byte có thể bị cắt.
+receiver.receive(packet); // Packets longer than 8 bytes may be truncated.
 ```
 
-Đây là code minh họa trong method có xử lý `IOException`. Một giao thức nghiêm túc nên xác định giới hạn kích thước, có cách phát hiện packet thiếu hoặc checksum/authentication nếu thích hợp, và không chấp nhận message bị cắt thành một lệnh hợp lệ.
+This is illustrative code inside a method handling `IOException`. A serious protocol should define size limits, provide ways to detect truncated packets or checksums/authentication where appropriate, and never accept a truncated message as a valid command.
 
-### 9.4. Reset length khi tái sử dụng cùng DatagramPacket
+### 9.4. Resetting length when reusing the same DatagramPacket
 
-Sau một lần `receive(packet)`, trường length đổi thành độ dài đã nhận. Nếu tái dùng **chính cùng đối tượng** ở lần sau, cần đặt lại length theo dung lượng buffer trước khi receive tiếp:
+After a `receive(packet)` call, its length field changes to the received byte count. If reusing **the exact same object** next time, reset its length to buffer capacity before the next receive:
 
 ```java
 DatagramPacket packet = new DatagramPacket(new byte[128], 128);
 for (int i = 0; i < 2; i++) {
     packet.setLength(packet.getData().length);
     receiver.receive(packet);
-    // Chỉ xử lý vùng getOffset()..getOffset()+getLength().
+    // Process only the range getOffset()..getOffset()+getLength().
 }
 ```
 
-Một gói **0 byte** đặc biệt dễ phơi bày lỗi này: nếu dùng lại packet sau khi `getLength()==0` mà không reset, lần sau có thể chỉ dùng receive length 0 và cho kết quả sai. Vì lý do đó ví dụ chính **tạo mới DatagramPacket cho mỗi lần nhận**, đơn giản và tránh lỗi buffer cũ.
+A **0-byte** packet exposes this bug very easily: reusing a packet after `getLength()==0` without resetting leaves receive length at 0 and yields broken results on the next call. For that reason, the main example **allocates a new DatagramPacket for each receive**, which is simpler and avoids stale-buffer bugs.
 
-## 10. Ma trận test đầy đủ nên có
+## 10. Full test matrix to cover
 
-| Case | Cách inject hoặc tạo dữ kiện | Assertion chính |
+| Case | How to inject or construct input | Key assertion |
 | --- | --- | --- |
-| UDP-01: hợp lệ | Peer chuẩn gửi message hợp lệ | Được chấp nhận đúng một lần |
-| UDP-02: loss | Relay nhận rồi không forward | Không xử lý message; có timeout/deadline |
-| UDP-03: mất ACK | Server xử lý nhưng response bị drop | Client retry; server không lặp side effect |
-| UDP-04: duplicate | Relay forward một ID hai lần | Lần 2 đánh dấu duplicate |
-| UDP-05: duplicate khác payload | Cùng ID nhưng amount/resource thay đổi | Từ chối conflict hoặc theo policy |
-| UDP-06: sai source port | Socket khác trên cùng IP gửi packet | Bộ lọc peer phát hiện |
-| UDP-07: sai source IP | Nguồn khác trong test network | Từ chối nếu policy không cho phép |
-| UDP-08: socket connect | Receiver đã connect tới peer cụ thể | Gói khác peer không được giao tới ứng dụng |
-| UDP-09: zero payload | Gửi `new byte[0]` | `getLength()==0`, không nhầm timeout |
-| UDP-10: malformed packet | Thiếu ID/header hoặc sai encoding | Không thực hiện side effect |
-| UDP-11: truncated payload | Packet dài hơn buffer | Không chấp nhận im lặng như dữ liệu hợp lệ |
-| UDP-12: reuse buffer | Gói trước ngắn/rỗng, gói sau dài | Reset length, đọc đầy đủ đúng giới hạn |
-| UDP-13: reorder | Relay giữ gói 1, chuyển gói 2 trước | Ordering policy xử lý đúng |
-| UDP-14: delay | Relay trì hoãn gần deadline | Retry/timeout đúng, không flaky |
-| UDP-15: shutdown | Close socket khi receive đang chờ | Thread nhận thoát, tài nguyên được đóng |
+| UDP-01: valid | Authorized peer sends valid message | Accepted exactly once |
+| UDP-02: loss | Relay receives and does not forward | Message not processed; timeout/deadline triggers |
+| UDP-03: lost ACK | Server processes yet response is dropped | Client retries; server does not repeat side effect |
+| UDP-04: duplicate | Relay forwards one ID twice | Second delivery marked duplicate |
+| UDP-05: duplicate different payload | Same ID yet amount/resource changed | Rejected as conflict or handled per policy |
+| UDP-06: wrong source port | Another socket on same IP sends packet | Peer filter detects it |
+| UDP-07: wrong source IP | Different source in test network | Rejected if policy forbids |
+| UDP-08: socket connect | Receiver connected to specific peer | Packets from other peers not delivered to app |
+| UDP-09: zero payload | Send `new byte[0]` | `getLength()==0`, not confused with timeout |
+| UDP-10: malformed packet | Missing ID/header or bad encoding | No side effect executed |
+| UDP-11: truncated payload | Packet longer than buffer | Not silently accepted as valid data |
+| UDP-12: buffer reuse | Short/empty packet first, longer packet second | Length reset, full packet read within bounds |
+| UDP-13: reorder | Relay holds packet 1, forwards packet 2 first | Ordering policy handles properly |
+| UDP-14: delay | Relay delays near deadline | Retry/timeout behaves properly without flakiness |
+| UDP-15: shutdown | Close socket while receive is waiting | Receiver thread exits, resources closed |
 
-Bài tập chính bao phủ trực tiếp **UDP-02, UDP-04, UDP-06, UDP-09**. Các trường hợp còn lại là checklist phát triển test suite thực tế, không phải kết quả mà chương trình demo đã tự kiểm thử.
+The main exercise directly covers **UDP-02, UDP-04, UDP-06, UDP-09**. The remaining cases form a checklist for building a real test suite, not claims that the demo program tested all of them.
 
-### 10.1. Phân tầng kiểm thử
+### 10.1. Test layering
 
-- **Unit test:** tách logic parse/classify/dedup khỏi socket, dùng dữ liệu kiểm soát và fake clock; kiểm tra không lặp side effect.
-- **Integration test:** dùng `DatagramSocket` thực trên loopback, relay inject drop/duplicate/wrong port/empty như bài này.
-- **Network/system test:** dùng môi trường riêng với loss, latency, jitter, reorder và congestion có kiểm soát, kiểm tra performance và vận hành trên OS/network thực.
+- **Unit tests:** isolate parse/classify/dedup logic from sockets using controlled inputs and a fake clock; verify no duplicate side effects.
+- **Integration tests:** use real `DatagramSocket`s on loopback with a relay injecting drops/duplicates/wrong ports/empty payloads as in this lesson.
+- **Network/system tests:** use a dedicated environment with controlled loss, latency, jitter, reordering, and congestion to test performance and real OS/network behavior.
 
-Tất cả các test phải có timeout hữu hạn, tự đóng socket trong `try-with-resources` hoặc `finally`, và **fail khi thiếu điều kiện mong đợi**. Đừng chỉ in log mà không có assertion trong test automation production.
+All tests must enforce finite timeouts, close sockets in `try-with-resources` or `finally`, and **fail when expected conditions are missing**. Never just print logs without assertions in production test automation.
 
-## 11. Gợi ý thiết kế protocol và xử lý retry
+## 11. Protocol design and retry handling tips
 
-### 11.1. ACK và deadline
+### 11.1. ACKs and deadlines
 
-Nếu ứng dụng cần xác nhận xử lý, một giao thức đơn giản có thể gửi `requestId`, chờ `ACK(requestId)`, rồi retry sau timeout. Nhưng:
+If an application needs processing confirmation, a simple protocol can send `requestId`, wait for `ACK(requestId)`, and retry after timeout. However:
 
-- ACK có thể bị mất hoặc trễ.
-- Retry có thể tạo duplicate nếu server đã xử lý lần gửi đầu.
-- Cần deadline tổng, backoff và giới hạn số lần thử.
-- Server cần cơ chế idempotency/dedup, nhất là với lệnh không thể lặp an toàn.
-- Payload/ACK phải được xác thực nếu nguồn mạng không đáng tin.
+- ACKs can be lost or delayed.
+- Retries can produce duplicates if the server processed the first send.
+- You need an overall deadline, backoff, and retry cap.
+- The server needs idempotency/dedup, especially for non-idempotent commands.
+- Payloads/ACKs must be authenticated if the network is untrusted.
 
-**Không** lập trình `while (true) { send(); }` khi thiếu ACK. Điều đó có thể gây congestion và DoS vào peer hoặc mạng.
+**Do not** write `while (true) { send(); }` when ACKs are missing. That can cause congestion and DoS against the peer or network.
 
-### 11.2. Message ID không thay cho xác thực
+### 11.2. Message ID does not replace authentication
 
-Dùng `id=123` giúp phân biệt bản sao nhưng một peer không tin cậy cũng có thể gửi ID ấy. Nếu có yêu cầu an toàn, nên ràng buộc ID với danh tính đã xác thực, ngăn replay trong cửa sổ quy định và giới hạn bộ nhớ.
+Using `id=123` helps distinguish duplicates, yet an untrusted peer can still send that ID. Where security is required, bind IDs to authenticated identities, block replays within a defined window, and bound memory.
 
-### 11.3. Tránh nhầm idempotency và "exactly once"
+### 11.3. Avoid confusing idempotency with "exactly once"
 
-Chống trùng chỉ bằng RAM `Set` có thể giới hạn xử lý trùng khi server còn sống. Nếu server restart, quên Set hoặc chạy nhiều instance, ID cũ có thể được xử lý lần nữa. Nếu bài toán thực sự cần hiệu quả "một lần" cho thay đổi dữ liệu quan trọng, cần thiết kế transaction, kho trạng thái idempotency hoặc cơ chế đồng thuận/định danh theo yêu cầu nghiệp vụ.
+In-memory `Set` deduplication limits duplicate handling only while the server stays alive. If the server restarts, loses the Set, or runs multiple instances, an old ID can be processed again. If a problem genuinely needs "once" semantics for critical state changes, design transactions, persistent idempotency stores, or consensus/identity schemes per business needs.
 
-## 12. Quan sát, logging và bảo mật
+## 12. Observability, logging, and security
 
-Khi kiểm thử và vận hành UDP, nên tách hai loại chỉ số:
+When testing and operating UDP, separate two sets of metrics:
 
-- **Faults đã inject:** relay intentionally dropped `id=1`, forwarded `id=2` hai lần, gói wrong-peer được tạo, packet 0 byte được gửi.
-- **Hành vi quan sát được:** timeout, accepted ID, duplicate count, wrong-peer rejection và empty-payload handling.
+- **Injected faults:** relay intentionally dropped `id=1`, forwarded `id=2` twice, wrong-peer packet sent, 0-byte packet sent.
+- **Observed behavior:** timeouts, accepted IDs, duplicate count, wrong-peer rejections, and empty-payload handling.
 
-Nếu chỉ có counter timeout, không thể suy ra chính xác tỷ lệ packet bị mạng rơi. Nếu chỉ có `send` counter, không thể suy ra số packet đã được bên kia xử lý.
+With only a timeout counter, you cannot infer the true network packet-drop rate. With only a `send` counter, you cannot infer how many packets the peer processed.
 
-Logging an toàn nên có correlation/message ID đã kiểm soát, peer endpoint, kích thước payload, trạng thái xử lý và timestamp. Tránh log nguyên payload có token/dữ liệu cá nhân hoặc byte khóa nhạy cảm.
+Safe logging should include sanitized correlation/message IDs, peer endpoint, payload size, processing status, and timestamps. Avoid logging raw payloads containing tokens, personal data, or sensitive key bytes.
 
-**Một lưu ý bảo mật:** UDP thường bị lợi dụng để giả mạo nguồn hoặc amplification khi server gửi phản hồi lớn tới địa chỉ chưa được xác thực. Hệ thống có public UDP listener cần rate limit, giới hạn kích thước, xác thực peer phù hợp và tránh trả quá nhiều dữ liệu cho packet nhỏ không đáng tin.
+**A security note:** UDP is frequently abused for source spoofing or amplification when a server sends large responses to unverified addresses. Public UDP listeners need rate limits, size caps, proper peer authentication, and must avoid sending oversized replies to small untrusted packets.
 
-**Chuẩn vận hành:** RFC 8085 cung cấp hướng dẫn hiện hành về sử dụng UDP có trách nhiệm trên Internet, đặc biệt congestion control, reliability ở tầng ứng dụng và rủi ro mạng. Bài demo chỉ chạy loopback, không phải phép kiểm thử congestion trên mạng sản xuất.
+**Operational standard:** RFC 8085 provides current guidance on responsible UDP usage on the Internet, particularly application-layer congestion control, reliability, and network risks. The demo runs strictly on loopback and is not a production network congestion test.
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-1. **Trông chờ loopback tự làm mất gói:** kết quả gần như không lặp lại được; hãy inject drop có chủ đích.
-2. **Thấy `send` thành công thì kết luận receiver đã xử lý:** UDP không có bảo đảm đó.
-3. **Thấy timeout thì kết luận chính xác gói bị Internet đánh rơi:** timeout chỉ là dấu hiệu không nhận được packet trong deadline.
-4. **Cho phép xử lý duplicate như request mới:** có nguy cơ thực hiện thao tác nhạy cảm hai lần.
-5. **Dùng Set không giới hạn làm dedup vĩnh viễn:** rò rỉ bộ nhớ và không giải quyết reboot/đa instance.
-6. **Chỉ kiểm tra IP, bỏ qua source port dù protocol yêu cầu:** nhận sai peer.
-7. **Coi source endpoint là chứng thực mật mã:** không đủ trong môi trường có spoofing.
-8. **Cho rằng `DatagramSocket.connect` tạo phiên tin cậy như TCP:** UDP connect chỉ gắn/lọc peer.
-9. **Coi packet length 0 là EOF/socket closed:** zero-length UDP datagram vẫn là packet thật.
-10. **Giải mã cả `getData()` thay vì phần `getOffset()/getLength()`:** kéo dữ liệu đệm thừa vào payload.
-11. **Không reset `DatagramPacket.setLength()` khi tái sử dụng:** gói tiếp theo có thể bị cắt theo length cũ.
-12. **Gửi lại vô hạn khi timeout:** tạo duplicate và tăng congestion.
-13. **Nhầm test relay drop với đo loss tự nhiên của network:** cần phân biệt fault injection và network impairment.
-14. **Viết test không có timeout:** có thể treo CI vô hạn khi không nhận gói.
-15. **Bỏ qua peer mismatch hoặc malformed packet rồi vẫn xử lý nghiệp vụ:** làm mất ranh giới kiểm tra input.
+1. **Expecting loopback to drop packets on its own:** results are almost never reproducible; inject drops intentionally.
+2. **Concluding the receiver processed a packet because `send` succeeded:** UDP offers no such guarantee.
+3. **Concluding a packet was definitely dropped by the Internet upon timeout:** timeout only indicates no packet arrived before the deadline.
+4. **Treating duplicates as fresh requests:** risks executing sensitive actions twice.
+5. **Using an unbounded Set for permanent dedup:** leaks memory and fails across reboots/multiple instances.
+6. **Checking only IP and ignoring source port when the protocol requires it:** accepts the wrong peer.
+7. **Treating source endpoint as cryptographic authentication:** insufficient in environments permitting spoofing.
+8. **Assuming `DatagramSocket.connect` creates a reliable TCP-like session:** UDP connect only binds/filters a peer.
+9. **Treating packet length 0 as EOF/socket closed:** a zero-length UDP datagram is a real packet.
+10. **Decoding all of `getData()` instead of `getOffset()/getLength()`:** pulls excess buffer bytes into the payload.
+11. **Forgetting to reset `DatagramPacket.setLength()` on reuse:** subsequent packets may be truncated to the old length.
+12. **Retrying infinitely on timeout:** creates duplicates and worsens congestion.
+13. **Confusing relay-drop tests with measuring natural network loss:** distinguish fault injection from network impairment.
+14. **Writing tests without timeouts:** can hang CI indefinitely when no packet arrives.
+15. **Ignoring peer mismatches or malformed packets yet still running business logic:** breaks input validation boundaries.
 
-## 14. Checklist trước khi hoàn thành một bộ test UDP
+## 14. Checklist before finishing a UDP test suite
 
-- [ ] Có test riêng cho **mất gói, trùng gói, sai peer, gói rỗng**?
-- [ ] Loss/duplicate được tạo một cách có kiểm soát, có bằng chứng đã inject?
-- [ ] Sử dụng timeout hữu hạn và không coi timeout là chứng cứ duy nhất về nguyên nhân?
-- [ ] Kiểm tra đúng source IP và source port khi giao thức yêu cầu?
-- [ ] Có biện pháp xác thực peer ngoài việc so địa chỉ/port nếu dữ liệu cần bảo vệ?
-- [ ] Message ID và dedup có giới hạn thời gian/bộ nhớ, xử lý concurrency phù hợp?
-- [ ] Không có side effect trùng khi client retry hoặc ACK bị mất?
-- [ ] Datagram rỗng được phân loại khác timeout/đóng socket?
-- [ ] Tất cả parser sử dụng đúng `getOffset()`, `getLength()` và xử lý buffer truncation?
-- [ ] Nếu tái sử dụng DatagramPacket, đã reset receive length trước mỗi lần nhận?
-- [ ] Test có kiểm tra cả request lỗi, packet đảo thứ tự, chậm và source không hợp lệ?
-- [ ] Socket được đóng đúng lifecycle sau test?
-- [ ] Test được kiểm chứng trên JDK/OS/network phù hợp với môi trường triển khai?
+- [ ] Dedicated tests for **packet loss, duplicates, wrong peer, and empty packets**?
+- [ ] Loss/duplicates generated deterministically with proof of injection?
+- [ ] Finite timeouts used without treating timeout as sole proof of root cause?
+- [ ] Both source IP and source port checked when required by protocol?
+- [ ] Peer authentication beyond address/port comparison if data requires protection?
+- [ ] Message IDs and dedup bounded in time/memory with proper concurrency handling?
+- [ ] No duplicate side effects when clients retry or ACKs are lost?
+- [ ] Empty datagrams classified differently from timeouts/socket closure?
+- [ ] All parsers use exact `getOffset()`, `getLength()`, and handle buffer truncation?
+- [ ] If reusing `DatagramPacket`, receive length reset before every receive?
+- [ ] Tests also cover malformed requests, reordered packets, delays, and invalid sources?
+- [ ] Sockets closed properly in test lifecycle?
+- [ ] Tests verified on JDK/OS/network matching the deployment target?
 
-**Kết luận:** UDP không tự lo reliability hay peer identity. Một bài test tốt phải **inject lỗi có kiểm soát** rồi xác nhận hành vi ứng dụng. Demo Java 17+ minh họa relay drop một gói, forward một gói hai lần, packet từ cổng nguồn khác và datagram 0 byte. Receiver phân biệt `TIMEOUT`, `DUPLICATE`, `WRONG_PEER`, `EMPTY` và chỉ đánh dấu `ACCEPTED` cho message ID hợp lệ chưa xử lý.
+**Conclusion:** UDP does not handle reliability or peer identity automatically. A solid test must **inject faults in a controlled way** and verify application behavior. The Java 17+ demo illustrates a relay dropping one packet, forwarding one packet twice, a packet from a different source port, and a 0-byte datagram. The receiver distinguishes `TIMEOUT`, `DUPLICATE`, `WRONG_PEER`, `EMPTY`, and marks `ACCEPTED` only for valid, unseen message IDs.
 
-## Tài liệu chính thức và tiêu chuẩn còn hiệu lực
+## Official documentation and valid standards
 
-- [Oracle Java SE 27 — DatagramSocket](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/DatagramSocket.html): `send()`, `receive()`, `setSoTimeout()`, `connect()`, `close()`, hành vi nhận datagram và timeout.
+- [Oracle Java SE 27 — DatagramSocket](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/DatagramSocket.html): `send()`, `receive()`, `setSoTimeout()`, `connect()`, `close()`, datagram receive and timeout behavior.
 - [Oracle Java SE 27 — DatagramPacket](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/DatagramPacket.html): `getData()`, `getOffset()`, `getLength()`, `setLength()`, `getAddress()`, `getPort()`.
-- [Oracle Java SE 27 — SocketTimeoutException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/SocketTimeoutException.html): ngoại lệ khi thao tác chờ nhận vượt thời gian.
-- [Oracle Java SE 27 — InetAddress](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): địa chỉ loopback thông qua `getLoopbackAddress()`.
-- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP header, cổng nguồn/đích, length và payload.
-- [RFC 8085 — UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): reliability/congestion/control ở tầng ứng dụng và hướng dẫn sử dụng UDP hiện hành.
+- [Oracle Java SE 27 — SocketTimeoutException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/SocketTimeoutException.html): exception thrown when a receive wait exceeds timeout.
+- [Oracle Java SE 27 — InetAddress](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): loopback address via `getLoopbackAddress()`.
+- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP header, source/destination ports, length, and payload.
+- [RFC 8085 — UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): application-layer reliability/congestion/control and current UDP usage guidelines.
 
-Bài học chỉ dùng kiến thức còn áp dụng trong Java hiện đại; không đưa vào phương thức legacy đã lỗi thời hoặc giả định UDP bảo đảm giao hàng, thứ tự hay xác thực nguồn.
+This lesson uses only knowledge still applicable in modern Java; it avoids obsolete legacy methods or assuming UDP guarantees delivery, ordering, or source authentication.

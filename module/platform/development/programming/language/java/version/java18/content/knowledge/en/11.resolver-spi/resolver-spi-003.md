@@ -1,27 +1,27 @@
-# `lookupByAddress(byte[])`: tra cứu ngược với độ dài 4 hoặc 16 byte và network byte order
+# `lookupByAddress(byte[])`: Reverse Lookup with 4- or 16-Byte Lengths and Network Byte Order
 
-> **Phạm vi:** Chương **Resolver SPI** trong `JAVA_VERSION_JAVA18`, xuất phát từ **JEP 418 – Internet-Address Resolution SPI** (Java 18). Bài giải thích hợp đồng tra cứu ngược của `java.net.spi.InetAddressResolver` theo API vẫn được hỗ trợ trên JDK hiện đại: nhận địa chỉ IP dạng byte, trả tên máy, phân biệt chính xác lỗi dữ liệu và lỗi không tìm thấy. Để kiểm chứng hành vi trên JDK đang dùng, ví dụ chỉ sử dụng API công khai đã có từ Java 18.
+> **Scope:** **Resolver SPI** chapter in `JAVA_VERSION_JAVA18`, originating from **JEP 418 – Internet-Address Resolution SPI** (Java 18). This lesson explains the reverse lookup contract of `java.net.spi.InetAddressResolver` under the API still supported on modern JDKs: accepting an IP address as bytes, returning a hostname, and accurately distinguishing data errors from not-found errors. To verify behavior on your current JDK, the examples use only public APIs available since Java 18.
 
-## 1. Tra cứu ngược là gì?
+## 1. What Is Reverse Lookup?
 
-Tra cứu thuận (**forward lookup**) chuyển **tên máy → địa chỉ IP**:
+**Forward lookup** translates **hostname → IP address**:
 
 ~~~text
 api.lab.invalid ──lookupByName──▶ 192.0.2.42
 ~~~
 
-Tra cứu ngược (**reverse lookup**) chuyển **địa chỉ IP → tên máy**:
+**Reverse lookup** translates **IP address → hostname**:
 
 ~~~text
 192.0.2.42 ──lookupByAddress──▶ api.lab.invalid
 ~~~
 
-Trong DNS truyền thống, reverse lookup thường dựa trên bản ghi **PTR**. Với Resolver SPI, nguồn ánh xạ có thể là DNS, dữ liệu cấu hình nội bộ, một service discovery system hoặc bảng cố định cho kiểm thử. API không bắt buộc phải liên hệ DNS.
+In traditional DNS, reverse lookup typically relies on **PTR** records. With the Resolver SPI, the mapping source can be DNS, internal configuration data, a service discovery system, or a fixed table for testing. The API does not require contacting DNS.
 
-JEP 418 cho phép triển khai `InetAddressResolver` thông qua `InetAddressResolverProvider` để `InetAddress` sử dụng resolver của ứng dụng trên phạm vi JVM. Interface có hai hướng tra cứu:
+JEP 418 allows implementing `InetAddressResolver` via `InetAddressResolverProvider` so `InetAddress` uses the application's resolver JVM-wide. The interface has two lookup directions:
 
 ~~~java
-// Trích chữ ký hai phương thức của java.net.spi.InetAddressResolver:
+// Excerpt of the two method signatures of java.net.spi.InetAddressResolver:
 Stream<InetAddress> lookupByName(
         String host, InetAddressResolver.LookupPolicy policy)
         throws UnknownHostException;
@@ -30,45 +30,45 @@ String lookupByAddress(byte[] addr)
         throws UnknownHostException;
 ~~~
 
-Đây là **chữ ký minh họa** hai phương thức (interface thực tế đã nằm trong `java.base`; không cần khai báo lại). Bài tập trung vào phương thức thứ hai:
+These are **illustrative method signatures** (the actual interface is already in `java.base`; no need to redeclare it). This lesson focuses on the second method:
 
 ~~~java
 String lookupByAddress(byte[] addr) throws UnknownHostException;
 ~~~
 
-Lời gọi điển hình khi resolver được tích hợp:
+Typical call flow when the resolver is integrated:
 
 ~~~text
-InetAddress (cần tên máy của một IP)
+InetAddress (needs the hostname for an IP)
            │
            ▼
 InetAddressResolver.lookupByAddress(byte[] addr)
            │
-           ├── Thành công: String tên máy
-           └── Thất bại:
-                 ├── NullPointerException  (addr == null)
-                 ├── IllegalArgumentException (độ dài khác 4/16)
-                 └── UnknownHostException  (IP hợp lệ nhưng không có tên)
+           ├── Success: hostname String
+           └── Failure:
+                 ├── NullPointerException     (addr == null)
+                 ├── IllegalArgumentException (length other than 4/16)
+                 └── UnknownHostException     (valid IP, but no name)
 ~~~
 
-## 2. Hợp đồng đầu vào, kết quả và ba loại lỗi
+## 2. Input, Output, and Three Error Categories Contract
 
-Javadoc của `InetAddressResolver.lookupByAddress` quy định:
+The Javadoc of `InetAddressResolver.lookupByAddress` specifies:
 
-| Tình huống | Kết quả đúng |
+| Scenario | Correct Result |
 |---|---|
-| `addr` chứa **4 byte**, ánh xạ được thành hostname | Trả `String` tên máy tương ứng với IPv4. |
-| `addr` chứa **16 byte**, ánh xạ được thành hostname | Trả `String` tên máy tương ứng với IPv6. |
-| Độ dài hợp lệ nhưng không tìm được tên máy | Ném `UnknownHostException`. |
-| Mảng dài 0, 3, 5, 15, 17 byte… | Ném `IllegalArgumentException`. |
-| `addr == null` | Ném `NullPointerException`. |
+| `addr` contains **4 bytes**, maps to a hostname | Return the `String` hostname corresponding to the IPv4 address. |
+| `addr` contains **16 bytes**, maps to a hostname | Return the `String` hostname corresponding to the IPv6 address. |
+| Valid length, but no hostname found | Throw `UnknownHostException`. |
+| Array of length 0, 3, 5, 15, 17 bytes… | Throw `IllegalArgumentException`. |
+| `addr == null` | Throw `NullPointerException`. |
 
-**Hai điều cần nhớ:**
+**Two things to remember:**
 
-1. **Độ dài IP hợp lệ và khả năng tìm thấy hostname là hai vấn đề khác nhau.** Một địa chỉ 4 byte bất kỳ có cấu trúc IPv4 hợp lệ, nhưng có thể không có bản ghi tra cứu ngược. Khi ấy lỗi đúng là `UnknownHostException`.
-2. **Không trộn lỗi dữ liệu đầu vào với lỗi phân giải tên.** `IllegalArgumentException` báo rằng mảng không phải một địa chỉ IP 4/16 byte. `UnknownHostException` báo rằng mảng là IP hợp lệ về độ dài nhưng resolver không tìm thấy tên máy tương ứng.
+1. **Valid IP length and finding a hostname are two separate issues.** Any 4-byte address has a valid IPv4 structure, but may have no reverse lookup record. In that case, the right error is `UnknownHostException`.
+2. **Do not mix input data errors with name resolution errors.** `IllegalArgumentException` signals that the array is not a 4- or 16-byte IP address. `UnknownHostException` signals that the array has a valid IP length, but the resolver found no corresponding hostname.
 
-Kiểm tra đầu vào nên nằm ở **đầu phương thức**, trước khi gọi nguồn dữ liệu:
+Input validation should occur at the **start of the method**, before querying the data source:
 
 ~~~java
 Objects.requireNonNull(addr, "addr");
@@ -78,36 +78,36 @@ if (addr.length != 4 && addr.length != 16) {
 }
 ~~~
 
-Không nên trả `null`, chuỗi rỗng hoặc địa chỉ IP dạng văn bản như `"192.0.2.42"` để giả vờ phân giải ngược thành công khi **không** có hostname. Nếu không tìm được ánh xạ, ném `UnknownHostException`; lớp gọi sẽ quyết định hiển thị IP hay thông báo phù hợp.
+Do not return `null`, an empty string, or a textual IP address such as `"192.0.2.42"` to pretend reverse resolution succeeded when **no** hostname exists. If no mapping is found, throw `UnknownHostException`; the caller will decide whether to display the IP or an appropriate message.
 
-## 3. Network byte order: giải mã đúng từng byte
+## 3. Network Byte Order: Decoding Each Byte Correctly
 
-### 3.1. IPv4 luôn là 4 byte
+### 3.1. IPv4 Is Always 4 Bytes
 
-Network byte order đặt byte có trọng số cao nhất trước: `addr[0]` là octet đầu tiên trong địa chỉ IPv4. Ví dụ:
+Network byte order places the most significant byte first: `addr[0]` is the first octet of the IPv4 address. For example:
 
-| Thứ tự | `addr[0]` | `addr[1]` | `addr[2]` | `addr[3]` |
+| Order | `addr[0]` | `addr[1]` | `addr[2]` | `addr[3]` |
 |---|---:|---:|---:|---:|
-| Decimal không dấu | 192 | 0 | 2 | 42 |
+| Unsigned decimal | 192 | 0 | 2 | 42 |
 | Hex | `C0` | `00` | `02` | `2A` |
 
-Tập byte này biểu diễn IPv4 **`192.0.2.42`**, thuộc dải IP dành cho tài liệu.
+These bytes represent IPv4 **`192.0.2.42`**, from the IP range reserved for documentation.
 
-Trong Java, kiểu `byte` có dấu, miền giá trị từ `-128` đến `127`. Vì thế byte `0xC0` (192 không dấu) có giá trị biểu diễn Java là `(byte) 192`, tức `-64` khi in theo số nguyên có dấu:
+In Java, the `byte` type is signed, ranging from `-128` to `127`. Thus, byte `0xC0` (192 unsigned) has the Java representation `(byte) 192`, which prints as `-64` as a signed integer:
 
 ~~~java
 byte[] ipv4 = {(byte) 192, 0, 2, 42};
 
-// Khi cần hiển thị như octet không dấu:
+// When displaying as unsigned octets:
 for (byte part : ipv4) {
     System.out.println(Byte.toUnsignedInt(part));
 }
 // 192, 0, 2, 42
 ~~~
 
-Điều này **không** thay đổi các bit của địa chỉ. Khi so sánh mảng raw IP, dùng `Arrays.equals` hoặc khóa có so sánh theo **nội dung**; `byteArray1 == byteArray2` chỉ so sánh tham chiếu hai mảng.
+This **does not** alter the address bits. When comparing raw IP arrays, use `Arrays.equals` or a key that compares by **content**; `byteArray1 == byteArray2` only compares array references.
 
-Nếu cần dựng giá trị 32 bit để xử lý riêng, phải xử lý từng byte không dấu và đúng vị trí:
+If you need to construct a 32-bit value for custom processing, handle each byte as unsigned and in the proper position:
 
 ~~~java
 long unsignedIpv4 =
@@ -117,22 +117,22 @@ long unsignedIpv4 =
         | (ipv4[3] & 0xffL);
 ~~~
 
-Ở đây toán tử `& 0xff` tránh việc **sign extension** làm hỏng kết quả. Tuy nhiên, với reverse lookup đơn thuần, thường không cần chuyển mảng thành số nguyên: giữ nguyên `byte[]` sẽ dễ tránh lỗi endianness hơn.
+Here the `& 0xff` operator prevents **sign extension** from corrupting the result. However, for plain reverse lookup, you usually do not need to convert the array to an integer: keeping `byte[]` makes it easier to avoid endianness bugs.
 
-### 3.2. IPv6 luôn là 16 byte
+### 3.2. IPv6 Is Always 16 Bytes
 
-Một IPv6 có 128 bit = 16 byte, chia thành tám nhóm 16 bit khi hiển thị dạng văn bản. Ví dụ **`2001:db8::2a`**:
+An IPv6 address is 128 bits = 16 bytes, split into eight 16-bit groups when displayed as text. Example **`2001:db8::2a`**:
 
 ~~~text
-IPv6 hiển thị: 2001:0db8:0000:0000:0000:0000:0000:002a
+Displayed IPv6: 2001:0db8:0000:0000:0000:0000:0000:002a
 
-16 byte (hex):
+16 bytes (hex):
 20 01  0d b8  00 00  00 00  00 00  00 00  00 00  00 2a
 │             │                                        │
 └── 2001      └── 0000                    ... ────────┘
 ~~~
 
-Dùng mảng Java:
+Using a Java array:
 
 ~~~java
 byte[] ipv6 = {
@@ -143,20 +143,20 @@ byte[] ipv6 = {
 };
 ~~~
 
-Hai cách viết văn bản `2001:db8::2a` và `2001:0db8:0:0:0:0:0:002a` chỉ khác hình thức; chúng cùng 16 byte. API `lookupByAddress` nhận **raw bytes**, vì vậy không phải tự xử lý dấu hai chấm hay quy tắc rút gọn `::`.
+The two text forms `2001:db8::2a` and `2001:0db8:0:0:0:0:0:002a` differ only in formatting; they share the same 16 bytes. The `lookupByAddress` API accepts **raw bytes**, so you do not have to parse colons or `::` compression rules yourself.
 
-**Cẩn thận:** Mỗi nhóm hai byte luôn theo network byte order. Không đảo thứ tự byte vì máy đang chạy trên kiến trúc little-endian. Chẳng hạn `20 01` biểu diễn nhóm đầu `2001`, không phải `0120`.
+**Be careful:** Each two-byte group is always in network byte order. Do not swap byte order because the machine runs on a little-endian architecture. For example, `20 01` represents the first group `2001`, not `0120`.
 
-### 3.3. Khác biệt với `InetAddress.getByAddress(byte[])`
+### 3.3. Difference from `InetAddress.getByAddress(byte[])`
 
-Cùng từ “ByAddress” nhưng **khác hợp đồng**:
+Both share "ByAddress", yet have **different contracts**:
 
-| Phương thức | Mục đích | Với mảng sai độ dài |
+| Method | Purpose | On Wrong-Length Array |
 |---|---|---|
-| `InetAddressResolver.lookupByAddress(byte[])` | Tra cứu hostname từ IP; có thể dùng resolver tùy biến. | `IllegalArgumentException`. |
-| `InetAddress.getByAddress(byte[])` | Tạo đối tượng `InetAddress` từ raw IP; **không tra cứu ngược**. | `UnknownHostException` theo hợp đồng factory này. |
+| `InetAddressResolver.lookupByAddress(byte[])` | Looks up hostname from IP; may use a custom resolver. | `IllegalArgumentException`. |
+| `InetAddress.getByAddress(byte[])` | Creates an `InetAddress` object from raw IP; **no reverse lookup**. | `UnknownHostException` per this factory's contract. |
 
-Với dữ liệu có độ dài hợp lệ:
+With valid-length data:
 
 ~~~java
 byte[] raw = {(byte) 192, 0, 2, 42};
@@ -165,16 +165,16 @@ InetAddress ip = InetAddress.getByAddress(raw);
 System.out.println(ip.getHostAddress()); // 192.0.2.42
 ~~~
 
-Đoạn trên chỉ dựng và hiển thị địa chỉ. Nó **không chứng minh** `lookupByAddress` hay DNS reverse lookup đã chạy. `getHostName()` có thể thực hiện tra cứu ngược nếu đối tượng chưa được gán hostname; `getCanonicalHostName()` cố xác định tên đầy đủ qua resolver. Nhưng các API cấp cao có logic bổ sung và có thể trả về chính IP dạng văn bản nếu không xác định được tên.
+The snippet above only constructs and prints the address. It **does not prove** that `lookupByAddress` or a DNS reverse lookup ran. `getHostName()` can perform a reverse lookup if the object does not yet have a hostname assigned; `getCanonicalHostName()` attempts to determine the fully qualified name via the resolver. However, high-level APIs have extra logic and may return the textual IP itself if no name can be determined.
 
-## 4. Ví dụ chạy độc lập trên Java 18+: reverse mapping cả IPv4 và IPv6
+## 4. Standalone Java 18+ Example: Reverse Mapping Both IPv4 and IPv6
 
-Ví dụ sau triển khai trực tiếp `InetAddressResolver` để kiểm tra hợp đồng với dữ liệu xác định. Hai hostname giả lập dùng miền `.invalid` và địa chỉ tài liệu:
+The following example implements `InetAddressResolver` directly to test the contract with deterministic data. Two simulated hostnames use the `.invalid` domain and documentation addresses:
 
 - IPv4 `192.0.2.42` ↔ `service4.lab.invalid`.
 - IPv6 `2001:db8::2a` ↔ `service6.lab.invalid`.
 
-Lưu thành `ReverseLookupDemo.java`:
+Save as `ReverseLookupDemo.java`:
 
 ~~~java
 import java.net.InetAddress;
@@ -202,14 +202,14 @@ public class ReverseLookupDemo {
         @Override
         public String lookupByAddress(byte[] addr)
                 throws UnknownHostException {
-            // Kiểm tra null trước khi đọc độ dài mảng.
+            // Check null before reading array length.
             Objects.requireNonNull(addr, "addr");
             if (addr.length != 4 && addr.length != 16) {
                 throw new IllegalArgumentException(
                         "IP address must be 4 or 16 bytes");
             }
 
-            // Arrays.equals so sánh giá trị từng byte.
+            // Arrays.equals compares byte-by-byte values.
             if (Arrays.equals(addr, IP4)) {
                 return HOST4;
             }
@@ -217,7 +217,7 @@ public class ReverseLookupDemo {
                 return HOST6;
             }
 
-            // Địa chỉ có độ dài hợp lệ nhưng không có ánh xạ.
+            // Valid address length, but no mapping exists.
             throw new UnknownHostException(
                     "No hostname for raw IP "
                             + HexFormat.of().formatHex(addr));
@@ -227,7 +227,7 @@ public class ReverseLookupDemo {
         public Stream<InetAddress> lookupByName(
                 String host, LookupPolicy policy)
                 throws UnknownHostException {
-            // Cung cấp hướng thuận tối thiểu để ví dụ tự chứa.
+            // Provide minimal forward lookup so the example is self-contained.
             Objects.requireNonNull(host, "host");
             Objects.requireNonNull(policy, "policy");
 
@@ -264,29 +264,29 @@ public class ReverseLookupDemo {
     public static void main(String[] args) {
         DemoResolver resolver = new DemoResolver();
 
-        show(resolver, IP4); // IPv4 tìm thấy hostname
-        show(resolver, IP6); // IPv6 tìm thấy hostname
+        show(resolver, IP4); // IPv4 finds hostname
+        show(resolver, IP6); // IPv6 finds hostname
 
-        // Dữ liệu hợp lệ về độ dài nhưng không có hostname.
+        // Valid length, but no hostname.
         show(resolver, new byte[] {(byte) 192, 0, 2, 43});
 
-        // Dữ liệu không phải IPv4 hay IPv6.
+        // Neither IPv4 nor IPv6 data.
         show(resolver, new byte[] {1, 2, 3});
 
-        // Đối số null.
+        // Null argument.
         show(resolver, null);
     }
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 18 trở lên**:
+Compile and run with **JDK 18 or later**:
 
 ~~~shell
 javac ReverseLookupDemo.java
 java ReverseLookupDemo
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 c000022a -> service4.lab.invalid
@@ -296,21 +296,21 @@ c000022b -> UnknownHostException: No hostname for raw IP c000022b
 null -> NullPointerException: addr
 ~~~
 
-Giải thích:
+Explanation:
 
-- `c000022a` là bốn byte `C0 00 02 2A`, tương đương `192.0.2.42`.
-- Chuỗi hex thứ hai có **32 chữ số** = 16 byte, tương đương `2001:db8::2a`.
-- `c000022b` vẫn đủ 4 byte nhưng không có ánh xạ; phải trả lỗi **không tìm thấy tên máy**, thay vì lỗi độ dài.
-- Mảng `01 02 03` chỉ có 3 byte; báo `IllegalArgumentException` ngay trước khi truy vấn.
-- `null` phải được xử lý riêng bằng `NullPointerException`.
+- `c000022a` is the four bytes `C0 00 02 2A`, equivalent to `192.0.2.42`.
+- The second hex string has **32 digits** = 16 bytes, equivalent to `2001:db8::2a`.
+- `c000022b` still has 4 bytes, but no mapping; it must throw a **hostname not found** error rather than a length error.
+- Array `01 02 03` has only 3 bytes; reports `IllegalArgumentException` immediately before querying.
+- `null` must be handled separately with `NullPointerException`.
 
-Đoạn mã gọi **trực tiếp** `DemoResolver.lookupByAddress`, nên không phải đăng ký provider, không phụ thuộc DNS và không phụ thuộc cache `InetAddress`. Việc hiện thực `lookupByName` ở ví dụ là do `InetAddressResolver` yêu cầu cả hai phương thức, đồng thời tạo ánh xạ hai chiều thống nhất cho dữ liệu demo.
+The code calls `DemoResolver.lookupByAddress` **directly**, so it does not register a provider, does not depend on DNS, and does not depend on `InetAddress` caching. Implementing `lookupByName` in the example is required because `InetAddressResolver` demands both methods, and it also provides a consistent bidirectional mapping for the demo data.
 
-## 5. Đưa reverse lookup vào resolver thực tế: fallback đúng cách
+## 5. Bringing Reverse Lookup into a Real Resolver: Proper Fallback
 
-Nếu custom resolver chỉ sở hữu một số địa chỉ nội bộ, cách phù hợp là xử lý chúng trước, rồi **ủy quyền** địa chỉ còn lại cho resolver tích hợp lấy từ `InetAddressResolverProvider.Configuration`.
+If a custom resolver only owns certain internal addresses, the proper approach is to handle them first, then **delegate** remaining addresses to the built-in resolver obtained from `InetAddressResolverProvider.Configuration`.
 
-Cấu trúc minh họa:
+Illustrative structure:
 
 ~~~java
 @Override
@@ -345,67 +345,67 @@ public InetAddressResolver get(Configuration configuration) {
 }
 ~~~
 
-Đây là **mẫu thiết kế**, không phải chương trình độc lập: `INTERNAL_IP`, `INTERNAL_HOST`, `isInternalHost` và `lookupInternalAddresses` cần được định nghĩa bởi ứng dụng. Mã hiện thực đầy đủ có thể chạy độc lập nằm ở phần 4.
+This is a **design pattern**, not a standalone program: `INTERNAL_IP`, `INTERNAL_HOST`, `isInternalHost`, and `lookupInternalAddresses` must be defined by the application. A complete standalone runnable implementation is in Section 4.
 
-Không dùng cách sau làm fallback bên trong `lookupByAddress`:
+Do not use the following as a fallback inside `lookupByAddress`:
 
 ~~~java
-// Không dùng làm fallback trong chính resolver đang hoạt động:
+// Do not use as a fallback inside the active resolver itself:
 return InetAddress.getByAddress(addr).getCanonicalHostName();
 ~~~
 
-`InetAddress.getByAddress(addr)` tự nó **không tra cứu ngược**, nhưng `getCanonicalHostName()` có thể đi qua resolver toàn JVM, quay lại chính `lookupByAddress` đang chạy và tạo **đệ quy**. Thay vì gọi qua `InetAddress`, dùng trực tiếp `configuration.builtinResolver().lookupByAddress(addr)`.
+`InetAddress.getByAddress(addr)` itself **does not perform a reverse lookup**, whereas `getCanonicalHostName()` can go through the JVM-wide resolver, loop back into the currently running `lookupByAddress`, and cause **recursion**. Instead of calling through `InetAddress`, call `configuration.builtinResolver().lookupByAddress(addr)` directly.
 
-Tương tự, tên trả về từ reverse lookup không bảo đảm có thể tra cứu thuận về đúng IP ban đầu. Nếu ứng dụng cần xác nhận hai chiều, hãy thực hiện kiểm chứng có chủ đích và xử lý sai khác. Cần nhớ một IP có thể có nhiều hostname, trong khi `lookupByAddress` chỉ trả về **một String**.
+Similarly, a name returned by reverse lookup is not guaranteed to forward-resolve back to the original IP. If an application requires bidirectional confirmation, perform deliberate verification and handle discrepancies. Keep in mind an IP can have multiple hostnames, whereas `lookupByAddress` returns only **one String**.
 
-### Không đồng nhất reverse lookup với xác thực danh tính
+### Do Not Equate Reverse Lookup with Identity Verification
 
-Tên do resolver trả về có thể bị ảnh hưởng bởi cấu hình DNS hoặc dữ liệu nội bộ. Vì thế không nên dùng kết quả reverse lookup làm bằng chứng duy nhất cho danh tính của máy chủ, quyền truy cập hay tính đáng tin của kết nối. Với giao thức bảo mật, vẫn phải xác thực bằng cơ chế phù hợp, chẳng hạn kiểm tra danh tính được chứng thực trong TLS.
+Names returned by a resolver can be influenced by DNS configuration or internal data. Therefore, do not use reverse lookup results as sole proof of server identity, access rights, or connection trustworthiness. For secure protocols, still authenticate using proper mechanisms, such as verifying the authenticated identity in TLS.
 
-## 6. Những lỗi dễ mắc
+## 6. Common Mistakes
 
-| Cách làm sai | Hệ quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Dùng `addr.length == 4` nhưng bỏ quên IPv6 | Địa chỉ IPv6 16 byte bị từ chối. | Chấp nhận **4 hoặc 16 byte**. |
-| Coi `byte` âm là dữ liệu hỏng | Địa chỉ chứa octet từ 128 đến 255 bị đọc sai. | Giữ bit nguyên vẹn; khi cần số không dấu dùng `Byte.toUnsignedInt`. |
-| Đảo byte theo kiến trúc CPU | Tra cứu nhầm địa chỉ. | Dữ liệu IP đầu vào đã ở **network byte order**. |
-| So sánh `addr == KNOWN_IP` | Hai mảng bằng nhau về nội dung vẫn bị coi là khác. | Dùng `Arrays.equals(addr, KNOWN_IP)`. |
-| Trả `null` hoặc tên giả khi không có mapping | Khó chẩn đoán, làm sai hợp đồng phân giải tên. | Ném `UnknownHostException`. |
-| Ném `UnknownHostException` cho mảng dài 3 byte | Che giấu dữ liệu đầu vào sai. | Ném `IllegalArgumentException`. |
-| Gọi `getCanonicalHostName()` để fallback trong resolver | Có thể tạo vòng đệ quy. | Gọi resolver tích hợp qua `Configuration.builtinResolver()`. |
-| Giả định `getByAddress(byte[])` đã tra cứu ngược | Kiểm thử thành công giả. | Gọi trực tiếp `lookupByAddress` hoặc kiểm thử tầng tích hợp rõ ràng. |
+| Checking `addr.length == 4` and forgetting IPv6 | 16-byte IPv6 addresses are rejected. | Accept **4 or 16 bytes**. |
+| Treating negative `byte` values as corrupted data | Addresses with octets from 128 to 255 are misread. | Keep bits intact; when unsigned values are needed, use `Byte.toUnsignedInt`. |
+| Swapping bytes per CPU architecture | Looks up the wrong address. | Input IP bytes are already in **network byte order**. |
+| Comparing `addr == KNOWN_IP` | Two arrays with equal content are treated as different. | Use `Arrays.equals(addr, KNOWN_IP)`. |
+| Returning `null` or a fake name when unmapped | Hard to diagnose, breaks the name resolution contract. | Throw `UnknownHostException`. |
+| Throwing `UnknownHostException` for a 3-byte array | Masks invalid input data. | Throw `IllegalArgumentException`. |
+| Calling `getCanonicalHostName()` to fall back inside the resolver | Can create a recursive loop. | Call the built-in resolver via `Configuration.builtinResolver()`. |
+| Assuming `getByAddress(byte[])` already did a reverse lookup | False-positive tests. | Call `lookupByAddress` directly or test the integration layer explicitly. |
 
-**Chú ý về kiểm thử tích hợp:** `InetAddress` dùng resolver ở phạm vi JVM và có các cơ chế riêng khi phân giải tên. Khi thay đổi cách đăng ký provider hoặc dữ liệu cache, hãy kiểm thử trong tiến trình JVM mới để tránh suy luận sai từ trạng thái đã khởi tạo.
+**Note on integration testing:** `InetAddress` uses a JVM-wide resolver and has its own name resolution mechanics. When changing provider registration or cache data, test in a fresh JVM process to avoid drawing wrong conclusions from already-initialized state.
 
-## 7. Checklist kiểm chứng hợp đồng
+## 7. Contract Verification Checklist
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Mảng IPv4 4 byte, có mapping | Trả đúng hostname. |
-| Mảng IPv6 16 byte, có mapping | Trả đúng hostname. |
-| Mảng 4 byte không có mapping | `UnknownHostException`. |
-| Mảng 16 byte không có mapping | `UnknownHostException`. |
-| Mảng 0, 3, 5, 15, 17 byte | `IllegalArgumentException`. |
+| 4-byte IPv4 array, mapped | Returns the correct hostname. |
+| 16-byte IPv6 array, mapped | Returns the correct hostname. |
+| 4-byte array without mapping | `UnknownHostException`. |
+| 16-byte array without mapping | `UnknownHostException`. |
+| 0, 3, 5, 15, 17-byte arrays | `IllegalArgumentException`. |
 | `null` | `NullPointerException`. |
-| Mảng có byte Java mang giá trị âm | Vẫn so sánh đúng bit của IP. |
-| Hai mảng khác tham chiếu nhưng cùng byte | Nhận cùng kết quả mapping. |
-| Hostname trả về tra cứu thuận không được | Có quy tắc xử lý khi cần xác nhận hai chiều. |
-| Địa chỉ ngoài tập custom | Fallback đúng resolver tích hợp nếu thiết kế yêu cầu. |
+| Array containing negative Java byte values | Still matches the IP bits properly. |
+| Two arrays with different references but identical bytes | Receives the same mapping result. |
+| Returned hostname cannot be forward-resolved | Have rules to handle it when bidirectional verification is needed. |
+| Address outside custom set | Falls back properly to the built-in resolver if designed to do so. |
 
-Có thể bổ sung kiểm tra **không sửa mảng đầu vào** vì caller có thể tái sử dụng nó. Nếu lưu `byte[]` làm dữ liệu trong bộ nhớ hay cache, cân nhắc sao chép phòng ngừa và dùng key so sánh theo nội dung để tránh lỗi khi mảng thay đổi sau khi đưa vào cấu trúc dữ liệu.
+You can also add a check verifying **the input array is not mutated**, since the caller may reuse it. If storing `byte[]` as in-memory data or cache keys, consider defensive copying and content-based key comparison to avoid bugs if the array changes after insertion into the data structure.
 
-## 8. Câu hỏi tự đánh giá
+## 8. Self-Assessment Questions
 
-1. Với raw IP `{(byte) 192, 0, 2, 42}`, tại sao phần tử đầu in ra `-64` nhưng IP thực tế vẫn là `192.0.2.42`?
-2. `new byte[] {1, 2, 3}` và `new byte[] {(byte) 192, 0, 2, 43}` phải dẫn đến hai loại exception nào khác nhau?
-3. Vì sao không được đảo thứ tự byte khi nhận địa chỉ IP trên máy tính dùng little-endian?
-4. Khi nào `InetAddress.getByAddress(byte[])` có thể chạy thành công mà `lookupByAddress(byte[])` vẫn ném `UnknownHostException`?
-5. Tại sao không nên gọi `getCanonicalHostName()` từ bên trong triển khai `lookupByAddress` để xử lý fallback?
-6. Reverse lookup trả về một hostname có đủ chứng minh máy chủ đang dùng IP đó là đáng tin cậy không? Nếu không, cần xác thực bằng cách nào?
+1. For raw IP `{(byte) 192, 0, 2, 42}`, why does the first element print as `-64` while the actual IP remains `192.0.2.42`?
+2. Which two different exception types must `new byte[] {1, 2, 3}` and `new byte[] {(byte) 192, 0, 2, 43}` produce?
+3. Why must you not reverse the byte order when receiving an IP address on a little-endian machine?
+4. When can `InetAddress.getByAddress(byte[])` succeed while `lookupByAddress(byte[])` still throws `UnknownHostException`?
+5. Why should you not call `getCanonicalHostName()` from inside a `lookupByAddress` implementation to handle fallback?
+6. Is a hostname returned by reverse lookup enough to prove that the server at that IP is trustworthy? If not, how should it be verified?
 
-**Điểm cần nhớ:** `lookupByAddress(byte[])` nhận **4 byte IPv4 hoặc 16 byte IPv6 theo network byte order**, trả về một `String` hostname nếu tìm được, ném `UnknownHostException` nếu không có ánh xạ, `IllegalArgumentException` nếu độ dài sai và `NullPointerException` nếu mảng là `null`. Đây là hợp đồng công khai của Resolver SPI từ Java 18 vẫn phù hợp trên JDK hiện đại.
+**Key takeaway:** `lookupByAddress(byte[])` takes **4 bytes for IPv4 or 16 bytes for IPv6 in network byte order**, returns a hostname `String` if found, throws `UnknownHostException` if unmapped, `IllegalArgumentException` on invalid length, and `NullPointerException` if the array is `null`. This is the public Resolver SPI contract since Java 18, still applicable on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
 - [Java SE 25: `InetAddressResolver` – `lookupByAddress(byte[])`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html).

@@ -1,55 +1,55 @@
-# Member lưu trong static final và giới hạn khi suy rộng kết quả tối ưu sang mọi ứng dụng
+# Members Stored in `static final` and Limits of Generalizing Optimization Results to Every Application
 
-> **Chương:** Reflection và hiệu năng  
+> **Chapter:** Reflection and Performance  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Hiểu vì sao JEP 416 khuyến nghị giữ các đối tượng `Method`, `Constructor` và `Field` ổn định trong field `static final` để hỗ trợ tối ưu của JIT; phân biệt lợi thế có thể có với bảo đảm hiệu năng; xây dựng ví dụ và đo bằng JMH; biết khi nào caching phù hợp, khi nào nên dùng cơ chế động hoặc API truy cập trực tiếp.
+> **Goal:** Understand why JEP 416 recommends keeping `Method`, `Constructor`, and `Field` objects stable in `static final` fields to support JIT optimization; distinguish potential advantages from performance guarantees; build examples and measure with JMH; and know when caching fits versus when dynamic mechanisms or direct access APIs are preferable.
 >
-> **Phạm vi hiện đại:** Tập trung vào hợp đồng reflection công khai và hành vi tối ưu có thể đo trên JDK đang triển khai. Không sử dụng triển khai reflection cũ, option đã vô hiệu hóa hoặc API nội bộ làm khuyến nghị cho ứng dụng mới.
+> **Modern scope:** Focuses on public reflection contracts and measurable optimization behavior on the deployed JDK. Do not recommend legacy reflection implementations, disabled options, or internal APIs for new applications.
 
-## 1. Bối cảnh: hiệu năng reflection thay đổi ra sao từ Java 18?
+## 1. Context: how did reflection performance change from Java 18?
 
-Reflection cung cấp ba kiểu đối tượng biểu diễn thành viên của class:
+Reflection provides three object types representing class members:
 
-- `java.lang.reflect.Method`: gọi một method qua `invoke`.
-- `java.lang.reflect.Constructor`: tạo đối tượng qua `newInstance`.
-- `java.lang.reflect.Field`: đọc/ghi field qua `get`, `getInt`, `set` và các accessor khác.
+- `java.lang.reflect.Method`: invokes a method via `invoke`.
+- `java.lang.reflect.Constructor`: instantiates an object via `newInstance`.
+- `java.lang.reflect.Field`: reads/writes a field via `get`, `getInt`, `set`, and other accessors.
 
-Những API này có từ trước Java 18. **JEP 416** không bổ sung `Method.invoke()` hay một loại `Method` mới. JEP này **tái triển khai core reflection** trên nền method handles và các cơ chế liên quan, thay vì duy trì nhiều cơ chế gọi phản chiếu độc lập.
+These APIs existed before Java 18. **JEP 416** did not add `Method.invoke()` or a new `Method` type. It **reimplemented core reflection** on top of method handles and related mechanisms, rather than maintaining separate reflective invocation backends.
 
-Điểm đáng chú ý trong mục hiệu năng của JEP 416: JIT có thể tối ưu mạnh hơn khi biết rõ đối tượng `Method`, `Constructor` hoặc `Field` ở call site là một giá trị ổn định. Vì vậy, JEP khuyến nghị lưu các đối tượng ấy trong các field `static final` *khi thành viên cần truy cập đã được biết trước và có thể cache ổn định*.
+A notable point in JEP 416's performance section is that the JIT can optimize more aggressively when it knows the `Method`, `Constructor`, or `Field` object at a call site is a stable value. Consequently, the JEP recommends storing these objects in `static final` fields *when the target member is known ahead of time and can be stably cached*.
 
-Điều này **không** có nghĩa:
+This does **not** mean:
 
-1. Mọi lệnh `Method.invoke()` tự động nhanh ngang lời gọi Java trực tiếp.
-2. Mọi đối tượng `Method` nằm trong `static final` sẽ luôn được compiler constant-fold.
-3. Tất cả thư viện reflection phải chuyển sang `static final` dù thành viên chỉ được xác định lúc chạy.
-4. Mọi JDK, CPU, hình dạng call site và workload cho cùng tỷ lệ tăng tốc.
-5. Reflection có thể bỏ qua access control, module boundary hoặc chi phí boxing chỉ nhờ cache member.
+1. Every `Method.invoke()` automatically runs as fast as a direct Java call.
+2. Every `Method` held in `static final` is always constant-folded by the compiler.
+3. All reflection libraries must move everything to `static final` even when members are determined only at runtime.
+4. Every JDK, CPU, call-site shape, and workload sees the same speedup ratio.
+5. Reflection bypasses access control, module boundaries, or boxing costs simply by caching the member.
 
-Bài này phân biệt **khuyến nghị tạo điều kiện cho tối ưu** với **kết quả đo có điều kiện**.
+This lesson separates **recommendations that enable optimization** from **conditional empirical measurements**.
 
-## 2. static final đang giữ cái gì?
+## 2. What is `static final` actually holding?
 
-Xét:
+Consider:
 
 ~~~java
 private static final Method UPDATE =
         Profile.class.getMethod("update", int.class);
 ~~~
 
-`static final` ở đây nằm trên **biến tham chiếu có kiểu `Method`**. Nó không có nghĩa method `Profile.update` là `static` hoặc `final`.
+Here `static final` applies to the **reference variable of type `Method`**. It does not mean the method `Profile.update` is `static` or `final`.
 
-Có ít nhất ba khái niệm dễ bị trộn lẫn:
+At least three concepts are easily conflated:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Reflective object được giữ cố định | `private static final Method M = ...` | Tham chiếu tới metadata method được cache |
-| Modifier của method đích | `public final int update(...)` | Một thuộc tính của method Java được phản chiếu |
-| Modifier của field đích | `private static final int LIMIT = 10` | Field thuộc class đích; có thể là compile-time constant |
+| Fixed reflective object holder | `private static final Method M = ...` | Reference to cached method metadata |
+| Target method modifiers | `public final int update(...)` | A property of the reflected Java method |
+| Target field modifiers | `private static final int LIMIT = 10` | Field on the target class; may be a compile-time constant |
 
-`static final Method` có thể phản chiếu một **instance method không final**. `static final Field` có thể đại diện cho một **instance field có thể thay đổi**. Hai lớp modifier không liên quan trực tiếp đến nhau.
+A `static final Method` can reflect a **non-final instance method**. A `static final Field` can represent a **mutable instance field**. These two levels of modifiers are unrelated.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Account {
@@ -62,112 +62,112 @@ public class Account {
 }
 ~~~
 
-Một class khác có thể cache:
+Another class can cache:
 
 ~~~java
 private static final Field BALANCE_FIELD = /* lookup Account.balance */;
 private static final Method ADD_METHOD = /* lookup Account.add */;
 ~~~
 
-`BALANCE_FIELD` và `ADD_METHOD` là các tham chiếu metadata được giữ cố định. Chúng **không** làm `Account.balance` thành `final` hoặc `Account.add` thành `static`.
+`BALANCE_FIELD` and `ADD_METHOD` are fixed metadata references. They **do not** make `Account.balance` `final` or `Account.add` `static`.
 
-### 2.1. Không phải constant variable theo ngôn ngữ Java
+### 2.1. Not a constant variable under the Java language
 
-Theo JLS, *constant variable* chỉ là một field `final` kiểu primitive hoặc `String` được khởi tạo bằng constant expression đủ điều kiện. `Method`, `Field` và `Constructor` là object reference; không phải Java compile-time constant variables.
+Under the JLS, a *constant variable* is only a `final` variable of primitive type or `String` initialized with a qualifying constant expression. `Method`, `Field`, and `Constructor` are object references, not Java compile-time constant variables.
 
-Vì vậy, nói “JIT có thể constant-fold một `static final Method`” là mô tả **khả năng tối ưu của runtime**, không phải tuyên bố rằng `javac` đã đưa một object `Method` vào constant pool dưới dạng constant expression.
+Thus, saying "the JIT can constant-fold a `static final Method`" describes a **runtime optimization capability**, not a claim that `javac` emitted the `Method` object into the constant pool as a constant expression.
 
-Điểm khác biệt:
+Key distinctions:
 
-- `final` cấm gán lại field tham chiếu theo quy tắc Java.
-- `static` gắn field với class, không với instance.
-- JIT có thể nhận ra giá trị tham chiếu ổn định ở các call site thích hợp.
-- Khả năng JIT nhìn xuyên qua access path và inline code vẫn phụ thuộc profile, compilation tier và implementation.
+- `final` forbids reassigning the reference field under Java language rules.
+- `static` associates the field with the class, not an instance.
+- The JIT can recognize the stable reference value at suitable call sites.
+- Whether the JIT sees through the access path and inlines code still depends on profiles, compilation tiers, and implementation.
 
-### 2.2. final không làm reflective object bất biến toàn phần
+### 2.2. `final` does not make the reflective object completely immutable
 
-`final` bảo vệ **tham chiếu trong holder**, không đóng băng tất cả trạng thái của reflective object. Ví dụ, `AccessibleObject.trySetAccessible()` có thể cập nhật accessible flag nếu quyền module cho phép.
+`final` protects the **reference in the holder**, not all internal state of the reflective object. For example, `AccessibleObject.trySetAccessible()` can update the accessible flag if module permissions allow.
 
-Do đó không dựa vào `static final` để suy ra object miễn nhiễm với thay đổi trạng thái hoặc mọi thread có thể tùy ý bật/tắt access flag mà không có vấn đề thiết kế. Cách đơn giản là cache các member public được truy cập hợp lệ và không liên tục thay đổi accessible flag.
+Therefore, do not rely on `static final` to assume the object is immune to state mutation or that any thread can freely toggle access flags without design issues. The clean practice is caching legitimately accessible public members without repeatedly mutating accessible flags.
 
-## 3. JEP 416 đã khuyến nghị gì?
+## 3. What did JEP 416 recommend?
 
-Trong phần hiệu năng, JEP 416 nhấn mạnh rằng lưu `Method`, `Constructor` và `Field` vào `static final` giúp HotSpot JIT có cơ hội **constant-fold** reference. Với reference đã được xác định, compiler có thể đi sâu hơn vào đường gọi dựa trên method handle/var handle, chuyên biệt hóa và inline các bước liên quan.
+In its performance discussion, JEP 416 emphasizes that storing `Method`, `Constructor`, and `Field` in `static final` fields gives the HotSpot JIT an opportunity to **constant-fold** the reference. With a resolved constant reference, the compiler can optimize deeper through the method-handle/var-handle invocation path, specializing and inlining related steps.
 
-### 3.1. Đặt số liệu đúng bối cảnh lịch sử
+### 3.1. Placing numbers in historical context
 
-JEP 416 trình bày một nhóm **microbenchmark** của thời điểm đề xuất:
+JEP 416 presented a set of **microbenchmarks** from the time of its proposal:
 
-| Trường hợp được JEP 416 so sánh | Quan sát trong microbenchmark của JEP | Không được suy diễn |
+| Case compared in JEP 416 | Observation in JEP microbenchmarks | What must not be extrapolated |
 |---|---|---|
-| Các reflective object giữ trong `static final` | Triển khai mới đo nhanh hơn triển khai cũ khoảng **43–57%** trong nhóm benchmark này | Mọi ứng dụng sẽ nhanh hơn 43–57% |
-| `Field` object không thể constant-fold | Một số trường hợp đo **chậm hơn 51–77%** so với triển khai cũ | Trên mọi JDK mới, mọi field access đều chậm hơn 51–77% |
-| Member lấy từ field không hằng hoặc mảng | Kết quả thay đổi theo dạng truy cập và độ đa hình | Mọi mảng hoặc instance field đều chắc chắn chậm |
+| Reflective objects held in `static final` | New implementation measured roughly **43–57% faster** than the legacy implementation in this benchmark set | Every application will be 43–57% faster |
+| Non-constant-foldable `Field` object | Some cases measured **51–77% slower** than the legacy implementation | On all newer JDKs, every field access is 51–77% slower |
+| Members read from non-constant fields or arrays | Results varied by access pattern and polymorphism | Every array or instance field is always slow |
 
-Đây là **bằng chứng về tính nhạy với cách lưu và truy cập reflective object**, không phải bảng dự báo hiệu năng cho JDK hiện tại. Các tỷ lệ đến từ microbenchmark của JEP 416, không áp dụng như SLA hay bảo đảm API.
+These numbers are **evidence of sensitivity to how reflective objects are stored and accessed**, not a performance forecast table for current JDKs. Percentages from JEP 416 microbenchmarks must not be treated as SLAs or API guarantees.
 
-Từ JDK 22, triển khai core reflection cũ đã bị loại bỏ. Option từng dùng để thử nhánh cũ, `-Djdk.reflect.useDirectMethodHandle=false`, đã trở thành **no-op**. Trên JDK hiện đại, không thể dùng option này để tái lập so sánh cũ/mới như ở thời điểm Java 18.
+Starting in JDK 22, the legacy core reflection implementation was removed. The flag formerly used to test the old branch, `-Djdk.reflect.useDirectMethodHandle=false`, became a **no-op**. On modern JDKs, you cannot use this flag to reproduce the old-vs-new comparison from Java 18.
 
-### 3.2. “Có thể được JIT tối ưu” khác “luôn nhanh hơn”
+### 3.2. "Can be JIT-optimized" differs from "always faster"
 
-JIT chỉ tối ưu đường gọi mà nó biên dịch và có đủ thông tin. Kết quả có thể khác nếu:
+The JIT only optimizes call paths it compiles with sufficient information. Outcomes can differ when:
 
-- Code chạy ít lần, chưa đủ nóng để JIT biên dịch.
-- Member được thay đổi liên tục hoặc chọn động theo request.
-- Call site truy cập nhiều loại member hoặc nhiều receiver khác nhau.
-- Compiler không chứng minh được một đường truy cập dẫn tới một object ổn định.
-- Phần lớn thời gian nằm trong code method đích, I/O hoặc lock, không nằm trong reflection dispatch.
-- GC, allocation, access checks, class initialization hoặc cache miss chi phối.
-- JVM flags, JDK build, CPU và workload không giống benchmark gốc.
+- Code executes too infrequently to be JIT-compiled.
+- Members are swapped continuously or chosen dynamically per request.
+- A call site touches many member kinds or many distinct receiver types.
+- The compiler cannot prove that an access path yields a single stable object.
+- Most time is spent inside the target method body, I/O, or locks rather than reflection dispatch.
+- GC, allocations, access checks, class initialization, or cache misses dominate.
+- JVM flags, JDK builds, CPUs, and workloads differ from the original benchmark.
 
-Vì vậy, `static final` là **một lựa chọn thiết kế có cơ sở** cho những member cố định, không phải “cờ tăng tốc” bảo đảm.
+Hence `static final` is a **sound design option** for fixed members, not a guaranteed "turbo flag."
 
-## 4. JIT nhìn một member ổn định khác gì member động?
+## 4. How does the JIT view a stable member vs. a dynamic member?
 
-Có hai mô hình:
+Consider two models:
 
 ~~~text
-A. Target member cố định
+A. Fixed target member
 
   static final Method M = lookupOnce()
             |
             v
-      cùng object M
+      same object M
             |
        M.invoke(target, args)
             |
-     JIT có thể chuyên biệt hóa call site
+     JIT can specialize the call site
 
-B. Target member thay đổi lúc chạy
+B. Target member changes at runtime
 
-  Map/array/field mutable/request metadata
+  Map/array/mutable field/request metadata
             |
             v
-       chọn Method M1/M2/...
+       select Method M1/M2/...
             |
        M.invoke(target, args)
             |
-     JIT cần xử lý đường gọi rộng hơn
+     JIT must handle a broader invocation path
 ~~~
 
-Ở mô hình A, compiler có thể nhận ra target ổn định. Ở mô hình B, runtime có thể cần định tuyến giữa nhiều reflective members hoặc nhiều kiểu target.
+In model A, the compiler can recognize a stable target. In model B, runtime execution may have to route across multiple reflective members or target types.
 
-**Nhưng:** một giá trị trong instance field, mảng hoặc map vẫn có thể được JIT tối ưu nếu profile và đường truy cập cho phép. Ngược lại, `static final` không bảo đảm chắc chắn inlining. Không dùng câu “mảng luôn chậm” hay “static final luôn nhanh nhất” làm định luật Java.
+**However:** a value in an instance field, array, or map can still be JIT-optimized if profiles and access paths permit. Conversely, `static final` does not guarantee inlining. Never treat "arrays are always slow" or "`static final` is always fastest" as Java laws.
 
-### 4.1. Khác nhau giữa cache lookup và tối ưu invoke
+### 4.1. Difference between caching lookups and optimizing `invoke`
 
-Hai chi phí cần đo riêng:
+Measure two costs separately:
 
-1. **Tìm member:** gọi `Class.getMethod`, `getDeclaredMethod`, `getField`, `getDeclaredConstructor`.
-2. **Dùng member:** gọi `Method.invoke`, `Field.getInt`, `Constructor.newInstance`.
+1. **Finding the member:** calling `Class.getMethod`, `getDeclaredMethod`, `getField`, `getDeclaredConstructor`.
+2. **Using the member:** calling `Method.invoke`, `Field.getInt`, `Constructor.newInstance`.
 
-Cache metadata tránh lặp lại bước tìm member. `static final` còn có thể tạo điều kiện cho JIT chuyên biệt hóa **bước sử dụng** member.
+Metadata caching avoids repeating member discovery. `static final` can further enable JIT specialization of the **invocation** step.
 
-Một benchmark lặp `getDeclaredMethod(...)` ở mỗi invocation đang đo cả lookup lẫn invoke; không thể dùng kết quả đó để kết luận riêng tác dụng constant-fold của `static final Method`.
+A benchmark repeating `getDeclaredMethod(...)` on every invocation measures both lookup and invoke; its results cannot be used to isolate the constant-folding effect of `static final Method`.
 
-## 5. Ví dụ Java đầy đủ: cache Constructor, Method và Field
+## 5. Complete Java example: caching `Constructor`, `Method`, and `Field`
 
-Tạo file `MemberCacheDemo.java`:
+Create `MemberCacheDemo.java`:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -188,7 +188,7 @@ public final class MemberCacheDemo {
         }
     }
 
-    // Các reflective object được tra cứu một lần khi class khởi tạo.
+    // Reflective objects looked up once when the class initializes.
     private static final Constructor<Profile> CTOR;
     private static final Method ADD;
     private static final Field POINTS;
@@ -203,7 +203,7 @@ public final class MemberCacheDemo {
         }
     }
 
-    // Hai cách giữ member khác để minh họa, không phải thước đo tốc độ.
+    // Two other storage styles for illustration, not a speed test.
     private final Method instanceFinalMethod = ADD;
     private Method mutableMethod = ADD;
 
@@ -236,14 +236,14 @@ public final class MemberCacheDemo {
 }
 ~~~
 
-Biên dịch trên JDK hiện đại có hỗ trợ `--release 18`:
+Compile on a modern JDK supporting `--release 18`:
 
 ~~~shell
 javac -encoding UTF-8 --release 18 -d out MemberCacheDemo.java
 java -cp out MemberCacheDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 before=10
@@ -253,30 +253,30 @@ instanceFinal=16
 mutable=17
 ~~~
 
-Ví dụ cho thấy ba loại reflective object cùng có thể lưu ở `static final`. `ADD` là object `Method` mô tả **instance method**; khi gọi `ADD.invoke(profile, 5)` vẫn phải truyền receiver `profile`.
+This example shows all three reflective object types stored in `static final` fields. `ADD` is a `Method` object describing an **instance method**; calling `ADD.invoke(profile, 5)` still requires passing the receiver `profile`.
 
-**Không được suy ra benchmark:** Kết quả ở trên chỉ xác minh hành vi chức năng. Không thể nhìn output hay dùng vài lần gọi `nanoTime` để tuyên bố cách cache nào nhanh hơn.
+**Do not extrapolate a benchmark:** The output above only verifies functional behavior. You cannot look at the console output or wrap a few calls in `nanoTime` to declare which caching pattern is faster.
 
-### 5.1. Vì sao dùng public member trong ví dụ?
+### 5.1. Why use public members in the example?
 
-`Profile` là public nested class; constructor, method và field đều public. Vì vậy demo không cần `setAccessible(true)`, `--add-opens` hoặc quyền deep reflection.
+`Profile` is a public nested class; its constructor, method, and field are all public. Thus the demo needs no `setAccessible(true)`, `--add-opens`, or deep-reflection privileges.
 
-Khi đối tượng thuộc named module khác, vẫn cần xét `exports` và `opens` theo hợp đồng reflection. Caching không làm thay đổi quyền truy cập.
+When the target belongs to another named module, `exports` and `opens` still apply per the reflection contract. Caching does not alter access rights.
 
-### 5.2. Lỗi tra cứu xảy ra lúc class initialization
+### 5.2. Lookup failures happen at class initialization
 
-Trong code trên, nếu đổi `"add"` thành tên method không tồn tại, phần static initializer sẽ ném `ExceptionInInitializerError` ngay khi class holder được khởi tạo.
+In the code above, changing `"add"` to a non-existent method name causes the static initializer to throw `ExceptionInInitializerError` as soon as the holder class initializes.
 
-Đây là một trade-off:
+This is a trade-off:
 
-- **Ưu điểm:** phát hiện metadata cố định không đúng từ sớm, không tra cứu đi tra cứu lại.
-- **Nhược điểm:** đường khởi tạo class có thể thất bại, ảnh hưởng startup hoặc lần sử dụng đầu tiên; cần biết cách ghi log nguyên nhân.
+- **Advantage:** catches incorrect fixed metadata early without repeated lookups.
+- **Disadvantage:** class initialization can fail, impacting startup or first use; ensure failures are logged clearly.
 
-Không bắt `ReflectiveOperationException` rồi tiếp tục với `ADD = null` chỉ để class load thành công. Điều đó chuyển lỗi cấu hình rõ ràng thành `NullPointerException` muộn và khó chẩn đoán.
+Never catch `ReflectiveOperationException` and continue with `ADD = null` just so the class loads. That turns a clear configuration error into a delayed, harder-to-diagnose `NullPointerException`.
 
-## 6. Mẫu static final cho method cố định
+## 6. `static final` pattern for a fixed method
 
-Với một method được biết ngay khi viết code, có thể tách phần lookup:
+When a method is known at coding time, you can extract the lookup helper:
 
 ~~~java
 private static final Method HANDLER = findHandler();
@@ -290,19 +290,19 @@ private static Method findHandler() {
 }
 ~~~
 
-Ưu tiên `getMethod` cho public method được phép truy cập. Nếu thật sự cần member không public, đọc hợp đồng `getDeclaredMethod` và JPMS trước; không tự động bật accessibility như một thủ thuật hiệu năng.
+Prefer `getMethod` for accessible public methods. If you genuinely need a non-public member, review the `getDeclaredMethod` and JPMS contracts first; do not enable accessibility suppression automatically as a performance trick.
 
-Một điểm cần cân nhắc: nếu mã nguồn đã biết chính xác class và method, lời gọi trực tiếp:
+Another consideration: if source code already knows the exact class and method, a direct call:
 
 ~~~java
 handler.handle(payload);
 ~~~
 
-thường dễ hiểu, type-safe và có nhiều cơ hội tối ưu hơn reflection. Giữ reflection khi thực sự cần dynamic dispatch, adapter, annotation-driven framework hoặc metadata runtime.
+is usually simpler, type-safe, and gives the optimizer better opportunities than reflection. Keep reflection for genuine dynamic dispatch, adapters, annotation-driven frameworks, or runtime metadata inspection.
 
-### 6.1. Holder lazy initialization
+### 6.1. Lazy-initialization holder
 
-Nếu member chỉ cần khi sử dụng một nhánh tính năng, có thể dùng holder class được khởi tạo khi truy cập lần đầu:
+If a member is only needed along a specific feature branch, a holder class initializes on first access:
 
 ~~~java
 public final class LazyHandler {
@@ -325,13 +325,13 @@ public final class LazyHandler {
 }
 ~~~
 
-Class `Handler` ở ví dụ là class của dự án có public method `handle(String)`. Đoạn code minh họa mô hình khởi tạo, không tự chứa định nghĩa `Handler`.
+Class `Handler` represents a project class with a public `handle(String)` method. The snippet illustrates the initialization idiom, not a self-contained `Handler` definition.
 
-Holder giúp trì hoãn lookup đến lần dùng đầu tiên, nhưng không biến reflective invoke thành lời gọi không có chi phí. Cần cân nhắc cold-start latency ở yêu cầu đầu.
+A holder defers lookup until first use, yet does not make reflective invocation zero-cost. Account for cold-start latency on that first request.
 
-## 7. Lưu trong instance final, field mutable, mảng hoặc map
+## 7. Storing in instance `final`, mutable fields, arrays, or maps
 
-Các cấu trúc khác có đặc điểm riêng:
+Other storage shapes have distinct characteristics:
 
 ~~~java
 private static final Method FIXED = findMethod();
@@ -342,23 +342,23 @@ private final Method[] methods = { FIXED };
 private static final Map<String, Method> REGISTRY = createRegistry();
 ~~~
 
-| Hình dạng lưu trữ | Điều Java bảo đảm | Điều cần đo |
+| Storage shape | What Java guarantees | What must be measured |
 |---|---|---|
-| `static final Method` | Một biến tham chiếu gắn class, chỉ gán khi khởi tạo | JIT có specialization/inlining không |
-| `final Method` instance | Không gán lại tham chiếu trên instance sau khởi tạo hợp lệ | Mức ổn định của call site khi có nhiều instance |
-| `Method` mutable | Có thể đổi reference | Chi phí khi target thay đổi hoặc không |
-| `Method[]` | Phần tử có thể được thay đổi dù array reference là final | Chi phí array access, profile của phần tử |
-| `static final Map<String, Method>` | **Tham chiếu tới map** không được gán lại | `map.get`, lookup key, số target, mutation và cache behavior |
+| `static final Method` | One class-level reference variable, assigned only during initialization | Whether the JIT performs specialization/inlining |
+| Instance `final Method` | Reference on an instance cannot be reassigned after valid construction | Call-site stability across multiple instances |
+| Mutable `Method` | Reference can be changed | Cost when target varies or stays constant |
+| `Method[]` | Elements remain mutable even if the array reference is `final` | Array access cost and element profile |
+| `static final Map<String, Method>` | Only the **map reference** cannot be reassigned | `map.get`, key lookup, target count, mutation, and cache behavior |
 
-Đặc biệt, `static final Map` **không** làm mọi giá trị trong map trở thành compile-time constant hoặc JIT constant. Tương tự, `final Method[]` chỉ cố định tham chiếu array, không cố định từng slot.
+In particular, a `static final Map` **does not** turn values inside the map into compile-time or JIT constants. Likewise, `final Method[]` fixes only the array reference, not individual slots.
 
-Nếu framework thực sự phải chọn member theo schema/plugin/user input, registry có thể là mô hình đúng. Không làm hỏng cấu trúc API chỉ để nhồi mọi member vào `static final`.
+If a framework truly selects members from runtime schemas, plugins, or user input, a registry is the right model. Do not distort API architecture merely to force every member into `static final`.
 
-### 7.1. Caching theo class hoặc theo schema
+### 7.1. Caching per class or per schema
 
-Một framework serializer/mapper thường nhận nhiều class bất kỳ. Không thể khai báo một field `static final` cho mọi class xuất hiện tại runtime.
+A serializer/mapper framework often handles arbitrary classes. You cannot declare a `static final` field for every class encountered at runtime.
 
-Có thể thiết kế cache theo class:
+You can design a per-class cache:
 
 ~~~java
 private static final ClassValue<Method> ACCESSORS =
@@ -375,18 +375,18 @@ private static final ClassValue<Method> ACCESSORS =
         };
 ~~~
 
-`ClassValue` hỗ trợ dữ liệu gắn với `Class` và có thể phù hợp trong một số hệ thống dùng nhiều classloader. Đây là cách **cache lookup động**, không phải bằng chứng JIT chắc chắn coi `ACCESSORS.get(type)` là một `Method` hằng.
+`ClassValue` associates data with each `Class` and suits multi-classloader environments. This is a **dynamic lookup cache**, not proof that the JIT always treats `ACCESSORS.get(type)` as a constant `Method`.
 
-Đọc `ClassValue` và yêu cầu thực tế trước khi dùng: ví dụ này chỉ hỗ trợ những type có public no-arg method `value()`. Trong một số framework, cache cần chứa nhiều property hoặc nhiều operation thay vì một method.
+Review `ClassValue` and real requirements before adopting it: this example only supports types with a public no-arg `value()` method. Many frameworks need caches holding multiple properties or operations rather than a single method.
 
-## 8. Đừng lẫn bộ nhớ cache với vòng đời classloader
+## 8. Do not confuse caching with classloader lifetimes
 
-Static field tồn tại theo vòng đời class đã được load. Một static cache trong framework có vòng đời dài có thể giữ reference tới reflective object của class được load bằng classloader ngắn hạn.
+Static fields live as long as the loaded class holding them. A long-lived framework static cache can hold references to reflective objects belonging to classes loaded by short-lived classloaders.
 
-Đường tham chiếu thường gặp:
+Common reference chain:
 
 ~~~text
-Framework class (loader sống lâu)
+Framework class (long-lived loader)
      |
      v
 static cache / registry
@@ -401,50 +401,50 @@ Declaring Class
 Plugin ClassLoader
 ~~~
 
-Nếu cache giữ mạnh reference và không bao giờ loại bỏ entries, classloader của plugin có thể không được thu gom như mong đợi.
+If a cache holds strong references and never evicts entries, plugin classloaders may fail to be garbage-collected as expected.
 
-Điều này không chứng minh mọi `static final Method` gây leak. Một holder và declaring class được load/unload cùng nhau có vòng đời khác với global registry của framework chứa class thuộc child loader.
+This does not mean every `static final Method` causes a leak. A holder and declaring class loaded/unloaded together have a different lifecycle from a global framework registry holding classes from child loaders.
 
-Hãy cân nhắc `ClassValue`, cache theo vòng đời plugin/schema, weak reference hoặc cơ chế eviction phù hợp. **Hiệu năng hot path** không nên đánh đổi bằng leak không giới hạn trong ứng dụng chạy dài.
+Consider `ClassValue`, caches scoped to plugin/schema lifecycles, weak references, or explicit eviction policies. **Hot-path performance** should not come at the cost of unbounded retention leaks in long-running applications.
 
-## 9. Reflection invoke vẫn có những chi phí nào?
+## 9. What costs remain in reflective `invoke`?
 
-Ngay cả khi `Method` nằm trong `static final`, đường phản chiếu còn có thể bao gồm:
+Even when `Method` resides in `static final`, reflective invocation can still involve:
 
-- Kiểm tra receiver và kiểu đối số tại runtime.
-- Boxing/unboxing cho primitive khi gọi `Method.invoke`.
-- Tạo hoặc xử lý mảng varargs `Object...`.
-- Kiểm tra access control nếu accessible flag không suppress checks.
-- Chuyển exception từ method đích sang `InvocationTargetException`.
-- Dispatch qua hệ thống method handle/reflection ở một số call site.
-- Khởi tạo class lần đầu, cache miss hoặc JIT warmup.
+- Runtime validation of receiver and argument types.
+- Boxing/unboxing primitives when calling `Method.invoke`.
+- Allocating or handling the `Object...` varargs array.
+- Access-control checks when accessible flags do not suppress checks.
+- Wrapping exceptions thrown by the target method into `InvocationTargetException`.
+- Dispatching through method-handle/reflection layers at certain call sites.
+- First-time class initialization, cache misses, or JIT warmup.
 
-Không phải chi phí nào cũng xuất hiện giống nhau sau tối ưu, và không nên khẳng định JVM luôn allocation cho từng `invoke`. Escape analysis có thể loại bỏ một số allocation ở tình huống phù hợp.
+Not every cost remains identical after optimization, and you should not claim the JVM always allocates on every `invoke`. Escape analysis can eliminate some allocations in suitable cases.
 
-### 9.1. Field.getInt và Field.get khác nhau
+### 9.1. `Field.getInt` vs. `Field.get`
 
-Với một field `int`:
+For an `int` field:
 
 ~~~java
 int a = field.getInt(target);
 Object b = field.get(target);
 ~~~
 
-`getInt` trả primitive `int`, trong khi `get` trả `Object` và có thể đòi boxing giá trị primitive. Dù reflective object được cache giống nhau, benchmark hai API có shape và allocation profile khác.
+`getInt` returns a primitive `int`, whereas `get` returns `Object` and can require boxing the primitive value. Even if the reflective object is cached identically, benchmarks of these two APIs have different shapes and allocation profiles.
 
-`Field.setInt`/`Field.getInt` hoặc `VarHandle` có thể phù hợp trong trường hợp cần truy cập primitive nhiều lần, nhưng quyền truy cập, semantics và nhu cầu atomic operation vẫn phải được cân nhắc theo API contract.
+`Field.setInt`/`Field.getInt` or `VarHandle` can suit frequent primitive accesses, while access rights, memory semantics, and atomicity requirements must still match the API contract.
 
-### 9.2. MethodHandle không tự động thắng reflection
+### 9.2. `MethodHandle` does not automatically beat reflection
 
-`MethodHandle` có từ Java 7; `VarHandle` có từ Java 9. JEP 416 dùng những cơ chế này trong implementation core reflection, không có nghĩa code ứng dụng phải thay mọi reflection call bằng MethodHandle.
+`MethodHandle` dates from Java 7; `VarHandle` from Java 9. JEP 416 uses these mechanisms inside core reflection's implementation, which does not mean application code should replace every reflection call with `MethodHandle`.
 
-Với `MethodHandle.invokeExact`, call site có kiểu tĩnh chặt chẽ. Nếu handle ổn định và chữ ký phù hợp, JIT có cơ hội tối ưu tốt. Nhưng chuẩn bị handle, xử lý `MethodType`, quyền lookup và error behavior là những trade-off riêng.
+With `MethodHandle.invokeExact`, the call site is strictly typed. When the handle is stable and signatures match, the JIT has strong optimization opportunities. Yet handle preparation, `MethodType` management, lookup privileges, and exception semantics bring their own trade-offs.
 
-Chọn API theo tính năng; đo hiệu năng của hot path thực tế trước khi chuyển đổi quy mô lớn.
+Choose APIs by functional fit; measure real hot-path performance before undertaking large-scale migrations.
 
-## 10. Một so sánh chức năng với MethodHandle
+## 10. A functional comparison with `MethodHandle`
 
-Ví dụ gọi cùng instance method bằng reflection và method handle:
+Example invoking the same instance method via reflection and method handle:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -489,52 +489,52 @@ public final class HandleComparison {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 2
 2
 ~~~
 
-Trong `HANDLE.invokeExact(second, 2)`, kiểu của receiver và giá trị trả về phải khớp method type dự kiến. `Method.invoke` nhận `Object...` và áp dụng các quy tắc conversion khác. Hai lời gọi ở trên cùng làm tăng counter nhưng **không chứng minh tốc độ tương đương**.
+In `HANDLE.invokeExact(second, 2)`, receiver and return types must match the expected method type. `Method.invoke` takes `Object...` and applies different conversion rules. Both calls increment the counter, yet **do not prove equal speed**.
 
-Khi benchmark, cần đo cả lần lookup/khởi tạo handle nếu đó là phần thực của use case, hoặc bỏ phần lookup khỏi timed region cho cả hai nếu ứng dụng cache trước khi xử lý request.
+When benchmarking, include lookup/handle initialization if that reflects the real use case, or exclude lookup from the timed region for both paths if the application caches ahead of request handling.
 
-## 11. Vì sao microbenchmark không phải số liệu end-to-end?
+## 11. Why a microbenchmark is not an end-to-end metric
 
-Giả sử một serializer xử lý một triệu property read nhưng chỉ chiếm 5% thời gian tổng của request. Ngay cả khi một kỹ thuật làm thao tác reflection nhanh hơn 2 lần, phần lớn request vẫn còn các bước parse, validation, compression, I/O và ghi network.
+Suppose a serializer performs one million property reads, accounting for only 5% of total request latency. Even if a technique doubles reflection speed, most of the request still spends time parsing, validating, compressing, doing I/O, and writing to the network.
 
-Ví dụ định lượng:
+Quantitative illustration:
 
-| Thành phần trong một request | Trước tối ưu |
+| Request component | Before optimization |
 |---|---:|
 | Reflection/property access | 5 ms |
 | Parse/validate/business logic | 45 ms |
-| I/O và serialization khác | 50 ms |
-| **Tổng** | **100 ms** |
+| I/O and other serialization | 50 ms |
+| **Total** | **100 ms** |
 
-Nếu reflection giảm từ 5 ms xuống 2,5 ms, tổng giả định mới là 97,5 ms, tương ứng cải thiện **2,5%** trên request này, không phải 50%.
+If reflection drops from 5 ms to 2.5 ms, the new hypothetical total is 97.5 ms—a **2.5%** improvement on this request, not 50%.
 
-Đây là **ví dụ giả định minh họa hiệu ứng Amdahl**, không phải kết quả benchmark thực tế. Điều kiện phản xạ có thể chiếm phần lớn hơn hoặc nhỏ hơn tùy workload.
+This is a **hypothetical example illustrating Amdahl's law**, not empirical benchmark data. Reflection's share may be larger or smaller depending on the workload.
 
-Với hệ thống khác, những chi phí như cold-start, memory footprint, cache contention, JIT code cache, GC pressure hoặc classloader retention có thể quan trọng hơn throughput của một lần `Method.invoke`.
+In other systems, costs like cold start, memory footprint, cache contention, JIT code cache, GC pressure, or classloader retention can outweigh throughput of a single `Method.invoke`.
 
-## 12. Thiết kế benchmark đúng để so sánh cách giữ Member
+## 12. Proper benchmark design to compare member storage patterns
 
-Để phân biệt hiệu năng giữa các cách cache, cần giữ những yếu tố khác gần nhau nhất:
+To isolate performance differences across caching patterns, keep all other variables aligned:
 
-1. Dùng cùng một target method/field và cùng công việc bên trong.
-2. Tách thời gian lookup metadata khỏi invocation.
-3. Tránh tạo dữ liệu test lớn hoặc log trong timed region.
-4. Giữ target/object lifetime tương đương.
-5. Dùng warmup cho JIT, chạy fork mới để tránh state của JVM.
-6. Dùng đủ iteration và xem confidence/error chứ không chỉ score.
-7. Tránh constant folding của **kết quả nghiệp vụ** làm benchmark không đo công việc thật.
-8. Đo allocation rate và GC khi boxing/Object[] có thể ảnh hưởng.
-9. Đo thêm cold-start, tail latency, throughput khi chúng quan trọng.
-10. Ghi JDK vendor/version, VM flags, CPU, OS, container limits và phiên bản JMH.
+1. Use the same target method/field and identical inner work.
+2. Separate metadata lookup time from invocation time.
+3. Avoid building large test datasets or logging inside timed regions.
+4. Keep target/object lifetimes comparable.
+5. Warm up the JIT and run fresh forks to isolate JVM state.
+6. Run enough iterations and inspect confidence/error bounds, not just the score.
+7. Prevent constant folding of **business results** so the benchmark measures real work.
+8. Measure allocation rate and GC when boxing/`Object[]` may matter.
+9. Measure cold start, tail latency, and throughput where relevant.
+10. Record JDK vendor/version, VM flags, CPU, OS, container limits, and JMH version.
 
-Một vòng lặp thủ công:
+A manual loop:
 
 ~~~java
 long begin = System.nanoTime();
@@ -544,11 +544,11 @@ for (int i = 0; i < 1_000_000; i++) {
 System.out.println(System.nanoTime() - begin);
 ~~~
 
-**không phải** thước đo đáng tin để kết luận JEP 416 tối ưu bao nhiêu phần trăm. Kết quả bị ảnh hưởng bởi JIT warmup, compiler optimizations, allocation, exception, GC, loại method và cách dùng giá trị trả về. `System.nanoTime()` có thể đo thời gian, nhưng **không thay** một framework microbenchmark.
+is **not** a reliable measurement to conclude how much JEP 416 speeds things up. Results are skewed by JIT warmup, compiler optimizations, allocations, exceptions, GC, method shape, and whether return values are consumed. `System.nanoTime()` measures elapsed time, yet **cannot replace** a microbenchmarking harness.
 
-## 13. Ví dụ JMH: giữ cùng method, đổi vị trí lưu trữ
+## 13. JMH example: same method, different storage locations
 
-Ví dụ sau dùng JMH để tạo khung đo ba đường reflection và lời gọi trực tiếp. JMH là thư viện benchmarking riêng; phải thêm `jmh-core` và annotation processor `jmh-generator-annprocess` theo tài liệu JMH trước khi biên dịch. Không thể chỉ dùng một lệnh `javac` chuẩn mà chạy được annotation này nếu chưa cấu hình dependency.
+The following example uses JMH to structure measurements across three reflection storage patterns and a direct call. JMH is a separate benchmarking library; add `jmh-core` and annotation processor `jmh-generator-annprocess` per JMH documentation before compiling. You cannot compile and run these annotations with plain `javac` alone without configuring dependencies.
 
 File `MemberPlacementBenchmark.java`:
 
@@ -627,166 +627,166 @@ public class MemberPlacementBenchmark {
 }
 ~~~
 
-Trong bài, `Counter.add` cập nhật trạng thái để benchmark không chỉ cộng các constant độc lập. `@State(Scope.Thread)` tránh để các benchmark threads cùng tranh chấp một counter chung. Các annotation cho warmup/fork/measurement giúp thiết lập phép đo có tổ chức.
+Here `Counter.add` updates state so the benchmark does not simply add independent constants. `@State(Scope.Thread)` avoids cross-thread contention on a shared counter. Warmup/fork/measurement annotations establish an organized experiment.
 
-### 13.1. Đọc kết quả đúng cách
+### 13.1. Reading results properly
 
-Không có con số “đúng” cố định cho bốn phương thức. Có thể:
+There is no fixed "correct" set of numbers for these four methods. Possible outcomes include:
 
-- `reflectedStaticFinal` nhanh hơn trong một số JVM/cấu hình.
-- `reflectedMutableField` hoặc `reflectedArrayElement` tiệm cận khi JIT profile thấy cùng target ổn định.
-- `direct` có lợi thế từ lời gọi tĩnh rõ ràng và không phải đi qua reflection.
-- Khác biệt thu nhỏ hoặc biến mất nếu target method làm nhiều công việc thật.
+- `reflectedStaticFinal` runs faster on some JVMs/configurations.
+- `reflectedMutableField` or `reflectedArrayElement` approaches it when JIT profiling sees the same stable target.
+- `direct` benefits from explicit static dispatch and avoiding reflection layers.
+- Differences shrink or vanish when the target method performs substantial real work.
 
-`@Fork(2)` không có nghĩa sai số bằng 0; hãy xem error bars, variation giữa forks và stability. Nếu kết quả bất thường, không đưa ra kết luận trước khi kiểm tra output, generated benchmark code và profiler.
+`@Fork(2)` does not mean zero error; inspect error bars, variation across forks, and stability. If numbers look anomalous, inspect logs, generated benchmark code, and profiler data before concluding.
 
-### 13.2. Hạn chế của chính fixture JMH
+### 13.2. Limitations of the JMH fixture itself
 
-Ví dụ `ordinary` và `methods[0]` cũng giữ cùng target method trong suốt từng trial. JIT có thể nhận diện profile ổn định cho cả hai. Đây là ưu điểm về sự công bằng khi so cùng thao tác, nhưng **không đại diện cho registry chọn member khác nhau ở mỗi request**.
+Both `ordinary` and `methods[0]` hold the exact same target `Method` throughout each trial. The JIT can still detect a stable profile for both. That ensures fairness when comparing identical operations, yet **does not represent a registry selecting a different member on every request**.
 
-Nếu hệ thống thật là đa hình, cần thêm benchmark có nhiều target method/type và cùng distribution như production. Khi so với `static final`, phải diễn giải rằng việc lựa chọn target động là một yêu cầu chức năng, không chỉ một thay đổi modifier.
+If the real system is polymorphic, add benchmarks with multiple target methods/types matching production distributions. When comparing against `static final`, note that dynamic target selection is a functional requirement, not merely a missing modifier.
 
-Không dùng vòng đo này để kết luận logic bên trong JIT của mọi bản JDK; muốn hiểu inlining, cần profiler và số liệu của VM đang chạy.
+Do not use this loop alone to deduce internal JIT behavior across all JDKs; confirming inlining requires profilers and VM diagnostics on the running JVM.
 
-## 14. Những biến làm kết quả đổi chiều
+## 14. Variables that can flip results
 
-| Biến | Ảnh hưởng khả dĩ |
+| Variable | Possible impact |
 |---|---|
-| Cold start / chưa đủ warmup | Không kịp chuyên biệt hóa đường gọi |
-| Receiver có một runtime type | Dễ profile ổn định hơn trường hợp nhiều type |
-| Nhiều method target ở cùng call site | Có thể làm khó inlining/chuyên biệt hóa |
-| Field primitive so với object | Khác boxing, accessor và memory profile |
-| Static so với instance target method | Khác receiver handling |
-| Public member so với deep reflection | Khác access setup và JPMS constraints |
-| Reflection lookup trong timed region | Đo thêm metadata discovery, làm sai mục tiêu |
-| Target làm I/O hoặc computation nặng | Reflection dispatch chiếm tỷ trọng nhỏ |
-| Caching theo classloader/plugin | Memory retention có thể quan trọng hơn throughput |
-| JDK build/VM flags/hardware | Compiler heuristics và runtime behavior có thể khác |
+| Cold start / insufficient warmup | Call path never gets specialized |
+| Receiver has one runtime type | Easier to profile stably than multiple types |
+| Multiple target methods at one call site | Can hinder inlining/specialization |
+| Primitive vs. object fields | Different boxing, accessors, and memory profiles |
+| Static vs. instance target methods | Different receiver handling |
+| Public members vs. deep reflection | Different access setup and JPMS constraints |
+| Reflection lookup inside timed region | Measures metadata discovery too, skewing the target metric |
+| Target performs I/O or heavy computation | Reflection dispatch becomes a tiny fraction |
+| Per-classloader/plugin caching | Memory retention may matter more than throughput |
+| JDK build / VM flags / hardware | Compiler heuristics and runtime behavior differ |
 
-Không đồng nhất correlation trong microbenchmark với lời giải thích cơ chế chính xác. Khi cần chứng minh lý do nhanh/chậm, dùng JFR, profiler, assembly/inlining diagnostics có kiểm soát thay vì suy luận chỉ từ `ns/op`.
+Do not equate correlation in a microbenchmark with an exact causal explanation. When proving why one path is faster/slower, use JFR, profilers, or controlled assembly/inlining diagnostics rather than guessing from `ns/op` alone.
 
-## 15. Khi nào static final là lựa chọn hợp lý?
+## 15. When is `static final` a reasonable choice?
 
-`static final Method`/`Field`/`Constructor` phù hợp nếu:
+`static final Method`/`Field`/`Constructor` makes sense when:
 
-- Member được biết từ lúc viết code và hiếm khi thay đổi.
-- Holder được dùng thường xuyên trong hot path.
-- Không cần phân giải member khác nhau theo request.
-- Classloader/module lifecycle tương thích với vòng đời holder.
-- Bật quyền truy cập không phải thao tác ngẫu nhiên hoặc không cần thiết.
-- Đã đo được rằng lookup/dispatch thực sự đáng tối ưu.
+- The member is known when writing code and rarely changes.
+- The holder runs frequently on a hot path.
+- There is no need to resolve different members per request.
+- Classloader/module lifecycles align with the holder's lifetime.
+- Access suppression is not performed gratuitously or unsafely.
+- Profiling has shown lookup/dispatch is worth optimizing.
 
-Ví dụ: adapter cho một API cố định, một bridge tới public method của dependency cụ thể, hoặc internal component luôn gọi cùng constructor.
+Examples: an adapter for a fixed API, a bridge to a specific dependency's public method, or an internal component always calling the same constructor.
 
-**Ưu tiên:** giữ source code đơn giản, type-safe, không tạo abstraction reflection chỉ vì mong tăng tốc. Nếu có thể gọi trực tiếp thì không cần cache `Method`.
+**Priority:** keep source code simple and type-safe; do not introduce reflection abstractions solely hoping for speed. If direct calls work, you do not need a cached `Method`.
 
-## 16. Khi nào không nên cưỡng ép static final?
+## 16. When should you avoid forcing `static final`?
 
-Tránh thiết kế này khi:
+Avoid this pattern when:
 
-- Thành viên được chọn từ cấu hình, schema hoặc plugin runtime.
-- Class được load/unload độc lập theo plugin/tenant.
-- Nhiều target có signature khác nhau và cần registry động.
-- Lookup còn tùy permission/module boundary tại từng context.
-- Ứng dụng chỉ gọi method vài lần, không có bottleneck.
-- Cache static dài hạn có nguy cơ giữ classloader hoặc metadata không còn cần.
-- Mã nguồn phải dùng reflection do generic framework: việc tách hàng nghìn field `static final` làm code kém bảo trì.
+- Members are chosen from configuration, schemas, or runtime plugins.
+- Classes load/unload independently per plugin or tenant.
+- Many targets have varying signatures requiring a dynamic registry.
+- Lookup depends on per-context permissions or module boundaries.
+- The method is called only a few times and is not a bottleneck.
+- Long-lived static caches risk retaining unneeded classloaders or metadata.
+- Generic framework code requires reflection: splitting into thousands of `static final` fields hurts maintainability.
 
-Trong các trường hợp này, cache thích hợp có thể là `ClassValue`, per-schema metadata, một registry có eviction hoặc cache theo thời hạn plugin. Cách lưu member đúng với domain còn quan trọng hơn lợi thế microbenchmark.
+In these cases, suitable caches include `ClassValue`, per-schema metadata, eviction-enabled registries, or plugin-scoped caches. Matching member storage to the domain matters more than microbenchmark margins.
 
-## 17. JEP 416 và giới hạn của so sánh trên JDK hiện đại
+## 17. JEP 416 and comparison limits on modern JDKs
 
-JEP 416 được triển khai từ Java 18. Một số chi tiết trình bày trong JEP là bối cảnh lịch sử của quá trình chuyển đổi implementation.
+JEP 416 shipped in Java 18. Some details presented in the JEP reflect the historical context of transitioning implementations.
 
-**Điểm vẫn áp dụng:**
+**What still applies:**
 
-- `Method`, `Constructor`, `Field` giữ hợp đồng reflection.
-- Phương thức core reflection sử dụng nền tảng method handles/var handles ở JDK hiện đại.
-- JIT có thể tối ưu tốt hơn khi target object ổn định.
-- Benchmark thực tế là nguồn quyết định hiệu năng.
-- Truy cập reflection vẫn phải tuân thủ language/module access rules.
+- `Method`, `Constructor`, and `Field` preserve reflection contracts.
+- Core reflection operations use method-handle/var-handle foundations in modern JDKs.
+- The JIT can optimize better when target reflection objects are stable.
+- Real benchmarks remain the basis for performance decisions.
+- Reflective access still obeys language and module access rules.
 
-**Không nên lấy làm khuyến nghị hiện nay:**
+**What should no longer be recommended:**
 
-- Chạy nhánh reflection cũ bằng `-Djdk.reflect.useDirectMethodHandle=false`; option đã no-op từ JDK 22.
-- Cố so sánh JDK hiện đại với implementation cũ như thể cả hai cùng có mặt trên JDK hiện tại.
-- Dựa vào hook `sun.reflect`, `jdk.internal.reflect` hoặc bytecode hack để điều khiển đường gọi.
-- Diễn giải một bảng JEP 416 thành kết luận hiệu năng cho mọi phiên bản JDK tương lai.
+- Running the legacy reflection branch with `-Djdk.reflect.useDirectMethodHandle=false`; this option has been a no-op since JDK 22.
+- Comparing a modern JDK against the legacy implementation as if both coexisted on current JDKs.
+- Relying on `sun.reflect`, `jdk.internal.reflect` hooks, or bytecode hacks to steer invocation paths.
+- Treating a JEP 416 table as a universal performance guarantee for future JDK releases.
 
-Khi viết báo cáo benchmark, ghi rõ **“số liệu lịch sử từ microbenchmark JEP 416”** nếu trích những tỷ lệ đó, thay vì gọi chúng là benchmark Java 27.
+When writing benchmark reports, label those percentages **"historical figures from JEP 416 microbenchmarks"** if cited, rather than calling them Java 27 benchmarks.
 
-## 18. Checklist trước khi tối ưu reflection
+## 18. Checklist before optimizing reflection
 
-- [ ] Biết rõ member được xác định cố định hay động.
-- [ ] Phân biệt `static final` holder với modifier của member đích.
-- [ ] Đã loại metadata lookup lặp lại không cần thiết.
-- [ ] Không xem `static final Method` là compile-time constant theo JLS.
-- [ ] Hiểu JIT có thể specialization/inlining nhưng không bảo đảm.
-- [ ] Dùng lời gọi trực tiếp nếu không cần reflection.
-- [ ] Không tự động dùng `setAccessible(true)` như mẹo tăng tốc.
-- [ ] Kiểm tra `exports`/`opens` và access checks.
-- [ ] Không sửa final field đích bằng reflection để “tối ưu”.
-- [ ] Không dùng tùy chọn reflection legacy đã no-op trên JDK mới.
-- [ ] Dùng JMH với warmup/forks/iterations và workload đại diện.
-- [ ] Tách lookup cost, invocation cost và công việc của target.
-- [ ] Có so sánh direct call khi cần baseline.
-- [ ] Đo allocation/GC/throughput/tail latency nếu có ý nghĩa.
-- [ ] Ghi JDK build, VM flags, CPU, OS, các dependency benchmark.
-- [ ] Kiểm tra classloader lifetime và nguy cơ cache giữ object quá lâu.
-- [ ] Không suy từ một điểm ns/op ra % tăng tốc toàn ứng dụng.
-- [ ] Đã đo trên bản JDK và workload mà hệ thống thật chạy.
+- [ ] Known whether target members are fixed or dynamic.
+- [ ] Distinguished `static final` holder modifiers from target member modifiers.
+- [ ] Eliminated unnecessary repeated metadata lookups.
+- [ ] Avoided treating `static final Method` as a JLS compile-time constant.
+- [ ] Understood JIT may specialize/inline without guaranteeing it.
+- [ ] Used direct Java calls whenever reflection is unnecessary.
+- [ ] Avoided using `setAccessible(true)` as a speed trick.
+- [ ] Checked `exports`/`opens` and access checks.
+- [ ] Avoided mutating target `final` fields reflectively as an "optimization."
+- [ ] Avoided legacy reflection flags that are no-ops on newer JDKs.
+- [ ] Used JMH with warmup/forks/iterations and representative workloads.
+- [ ] Separated lookup cost, invocation cost, and target work.
+- [ ] Included direct-call baselines when appropriate.
+- [ ] Measured allocation/GC/throughput/tail latency where relevant.
+- [ ] Recorded JDK build, VM flags, CPU, OS, and benchmark dependencies.
+- [ ] Checked classloader lifetimes and retention risks.
+- [ ] Avoided extrapolating a single `ns/op` figure to whole-application % speedup.
+- [ ] Measured on the exact JDK and workload running in production.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài 1 — Phân biệt “static final Method” với “static method”
+### Exercise 1 — Distinguish `static final Method` from a `static` method
 
-Dùng `MemberCacheDemo`, giải thích vì sao `ADD` nằm trong field `static final` nhưng `Profile.add` vẫn cần receiver instance.
+Using `MemberCacheDemo`, explain why `ADD` resides in a `static final` field while `Profile.add` still requires a receiver instance.
 
-**Tiêu chí đạt:** Chỉ ra chính xác modifier thuộc holder hay target.
+**Pass criteria:** Accurately identify which modifiers belong to the holder versus the target.
 
-### Bài 2 — Cache metadata một lần
+### Exercise 2 — Cache metadata once
 
-Viết hai phiên bản: một phiên bản gọi `getMethod` mỗi lần xử lý, phiên bản còn lại cache `Method` ở field phù hợp.
+Write two versions: one calling `getMethod` per operation, and one caching `Method` in an appropriate field.
 
-**Tiêu chí đạt:** Nhận ra bạn đang tối ưu lookup cost; chưa được khẳng định % nhanh hơn nếu chưa benchmark.
+**Pass criteria:** Recognize you are eliminating lookup cost; avoid claiming a % speedup without benchmarking.
 
-### Bài 3 — Phân biệt static final, instance field và array
+### Exercise 3 — Distinguish `static final`, instance fields, and arrays
 
-Dùng JMH sample, đo bốn case trên JDK được dự án hỗ trợ. Ghi fork variation/error bars.
+Using the JMH template, measure all four cases on a project-supported JDK. Record fork variation and error bars.
 
-**Tiêu chí đạt:** Báo cáo kết quả đo của môi trường thật, không sao chép tỷ lệ từ JEP 416 làm kết quả của bạn.
+**Pass criteria:** Report actual measured results from your environment without copying JEP 416 ratios as your own.
 
-### Bài 4 — Tạo đa hình có kiểm soát
+### Exercise 4 — Controlled polymorphism
 
-Mở rộng fixture thành hai hoặc ba target method cùng signature, chọn theo phân bố request được xác định. Đo khả năng chuyên biệt hóa khi call site có nhiều target.
+Extend the fixture to two or three target methods sharing a signature, selected according to a defined request distribution. Measure specialization behavior when a call site has multiple targets.
 
-**Tiêu chí đạt:** Kết luận có điều kiện và nêu rõ việc chọn target động tăng thêm chi phí thực.
+**Pass criteria:** Draw conditional conclusions and explicitly account for dynamic target selection cost.
 
-### Bài 5 — Đánh giá tác động end-to-end
+### Exercise 5 — Assess end-to-end impact
 
-Giả sử reflection chiếm 5% request latency và riêng reflection nhanh hơn 2 lần. Ước lượng tổng latency mới.
+Suppose reflection accounts for 5% of request latency and reflection itself becomes 2x faster. Estimate the new total latency.
 
-**Gợi ý:** Theo ví dụ trước, 100 ms giảm xuống 97,5 ms.
+**Hint:** Following the earlier example, 100 ms drops to 97.5 ms.
 
-**Tiêu chí đạt:** Không báo cáo tăng tốc 50% cho toàn request.
+**Pass criteria:** Do not report a 50% speedup for the whole request.
 
-### Bài 6 — Classloader retention
+### Exercise 6 — Classloader retention
 
-Thiết kế một registry cho plugin classes có thể unload. So sánh một cache strong-reference toàn hệ thống với cache theo vòng đời plugin hoặc `ClassValue`.
+Design a registry for unloadable plugin classes. Compare a global strong-reference cache against a plugin-lifecycle cache or `ClassValue`.
 
-**Tiêu chí đạt:** Có chính sách loại bỏ metadata và không chỉ tối ưu dispatch throughput.
+**Pass criteria:** Include an explicit metadata eviction/lifecycle policy rather than optimizing dispatch throughput alone.
 
-## 20. Tài liệu chính thức
+## 20. Official references
 
-1. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): lý do tái triển khai, khuyến nghị `static final` và microbenchmark lịch sử.
-2. [Oracle JDK 22 Release Notes — Old Core Reflection Implementation Removed](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html): xác nhận nhánh cũ đã bị loại bỏ, option `jdk.reflect.useDirectMethodHandle=false` không còn tác dụng.
-3. [Method — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `invoke` và quy tắc tham số/exception.
-4. [Field — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Field.html): accessor primitive/object, access controls và final fields.
-5. [Constructor — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Constructor.html): `newInstance` và constructor reflection.
-6. [AccessibleObject — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): accessible flag, `canAccess`, `trySetAccessible` và module boundaries.
-7. [MethodHandle — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): Method Handle invocation, `invokeExact` và call-site typing.
-8. [ClassValue — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassValue.html): cache giá trị gắn với class.
-9. [JLS `4.12.4 — final Variables](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.12.4): định nghĩa constant variable, khác với `static final Method`.
-10. [JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): framework benchmark có warmup, forks và thống kê phép đo.
+1. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): rationale for reimplementation, `static final` guidance, and historical microbenchmarks.
+2. [Oracle JDK 22 Release Notes — Old Core Reflection Implementation Removed](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html): confirms removal of the legacy branch and that `jdk.reflect.useDirectMethodHandle=false` is a no-op.
+3. [Method — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `invoke` and parameter/exception rules.
+4. [Field — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Field.html): primitive/object accessors, access controls, and final fields.
+5. [Constructor — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Constructor.html): `newInstance` and constructor reflection.
+6. [AccessibleObject — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): accessible flag, `canAccess`, `trySetAccessible`, and module boundaries.
+7. [MethodHandle — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): Method Handle invocation, `invokeExact`, and call-site typing.
+8. [ClassValue — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassValue.html): caching values associated with a class.
+9. [JLS §4.12.4 — final Variables](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.12.4): definition of constant variables, distinct from `static final Method`.
+10. [JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): benchmarking framework with warmup, forks, and measurement statistics.
 
-**Kết quả cần đạt:** Bạn có thể giải thích vì sao `Method`, `Field` và `Constructor` được cache trong `static final` có thể tạo điều kiện cho JIT tối ưu sau JEP 416, nhưng không khẳng định kết quả đó đúng cho mọi code path hoặc ứng dụng. Hãy chọn mô hình cache theo tính chất động/tĩnh của metadata, giữ đúng access/module semantics và dựa vào JMH cùng profiling workload thật khi đưa ra quyết định hiệu năng.
+**Target outcome:** You can explain why `Method`, `Field`, and `Constructor` cached in `static final` fields can facilitate JIT optimizations after JEP 416, without claiming that result holds for every code path or application. Choose a caching model based on how static or dynamic your metadata is, preserve access and module semantics, and rely on JMH plus real-workload profiling when making performance decisions.

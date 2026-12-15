@@ -1,67 +1,67 @@
-# Phạm vi lớp và class loader theo khả năng JDK đang dùng — AppCDS (Java 10+)
+# Scope of Classes and Class Loaders According to Active JDK Capabilities — AppCDS (Java 10+)
 
-## 1. Vấn đề trọng tâm
+## 1. Core Problem
 
-Khi ứng dụng Java khởi động, JVM phải nạp nhiều lớp: lớp lõi của Java SE, lớp ứng dụng, thư viện trong JAR, các module và đôi khi lớp plugin được định nghĩa bởi `custom ClassLoader`. **Class Data Sharing (CDS)** và **Application Class-Data Sharing (AppCDS)** cho phép chuẩn bị trước metadata của một số lớp trong **shared archive**, giúp giảm chi phí khởi động và có thể tiết kiệm bộ nhớ khi nhiều JVM cùng dùng các trang dữ liệu chia sẻ.
+When a Java application starts up, the JVM must load many classes: core Java SE classes, application classes, libraries in JARs, modules, and sometimes plugin classes defined by a `custom ClassLoader`. **Class Data Sharing (CDS)** and **Application Class-Data Sharing (AppCDS)** allow pre-preparing metadata of certain classes in a **shared archive**, reducing startup costs and potentially saving memory when multiple JVMs share those data pages.
 
-Nhưng một điều thường bị hiểu sai là: “Bật AppCDS thì mọi lớp, kể cả lớp tải bằng custom loader, đều được nạp từ archive”. **Không đúng.** Phạm vi được hỗ trợ phụ thuộc vào **JDK đang dùng**, phương pháp tạo archive, nguồn JAR/module, loại class loader, quan hệ class identity và các điều kiện tương thích khi chạy lại.
+However, a frequent misconception is: "Enabling AppCDS means every class, including classes loaded by custom loaders, gets loaded from the archive." **Incorrect.** Supported scope depends on the **active JDK**, archive creation method, JAR/module source, class loader kind, class identity relationships, and compatibility conditions upon rerun.
 
-Tại **Java 10**, JEP 310 bổ sung AppCDS để mở rộng CDS tới các lớp ứng dụng trên class path. Các thế hệ JDK sau bổ sung module path support, dynamic archive và nhiều tối ưu mới. Vì vậy bài học này vừa giải thích nền tảng Java 10, vừa tập trung vào **những quy tắc còn áp dụng trên JDK hiện đại**, không khuyến nghị sử dụng runtime hoặc cờ cấu hình Java 10 đã lỗi thời cho ứng dụng mới.
+In **Java 10**, JEP 310 added AppCDS to extend CDS to application classes on the class path. Subsequent JDK generations added module path support, dynamic archives, and new optimizations. Therefore, this lesson explains the Java 10 foundation while focusing on **rules still applicable on modern JDKs**, without recommending obsolete Java 10 runtimes or configuration flags for new applications.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt CDS mặc định với AppCDS cho lớp ứng dụng.
-2. Nhận diện bootstrap, platform, system/application và custom class loader.
-3. Giải thích tại sao **defining loader** là một phần danh tính của class.
-4. Hiểu ranh giới archive trên class path, module path, JAR và lớp được sinh động.
-5. Phân biệt static archive với dynamic archive từ JDK 13.
-6. Dùng `-Xlog:class+load=info` và `-Xlog:cds=info` để kiểm tra lớp có thực sự lấy từ archive hay không.
-7. Viết thí nghiệm Java 10 chạy được, tạo dynamic archive bằng JDK hỗ trợ và xác minh custom loader có thể **hit/miss khác nhau**.
-8. Chọn chiến lược CDS/AppCDS hay AOT cache theo phiên bản JDK thực tế, thay vì copy lệnh cũ.
+1. Distinguish default CDS from AppCDS for application classes.
+2. Identify bootstrap, platform, system/application, and custom class loaders.
+3. Explain why the **defining loader** is part of a class's identity.
+4. Understand archive boundaries across class path, module path, JARs, and dynamically generated classes.
+5. Distinguish static archives from dynamic archives introduced in JDK 13.
+6. Use `-Xlog:class+load=info` and `-Xlog:cds=info` to verify whether a class actually came from the archive.
+7. Write a runnable Java 10 experiment, create a dynamic archive on a supporting JDK, and verify custom loaders can experience **different hits/misses**.
+8. Choose a CDS/AppCDS or AOT cache strategy based on the actual JDK version, rather than copying legacy commands.
 
-## 2. CDS, AppCDS và hiệu quả được kỳ vọng
+## 2. CDS, AppCDS, and Expected Effectiveness
 
-CDS lưu một phần dữ liệu lớp ở dạng HotSpot đã tối ưu trong một **archive**. Khi JVM tương thích khởi động, archive có thể được memory-map. Thay vì phải chuẩn bị từ đầu mọi metadata lớp, JVM có thể tận dụng phần đã lưu.
+CDS stores part of class data in a HotSpot-optimized form inside an **archive**. When a compatible JVM starts, the archive can be memory-mapped. Instead of preparing all class metadata from scratch, the JVM can leverage the pre-saved portion.
 
-AppCDS (Application Class-Data Sharing) mở rộng cơ chế này tới **các lớp của ứng dụng và thư viện**, đặc biệt từ JAR được dùng trong quá trình chạy.
+AppCDS (Application Class-Data Sharing) extends this mechanism to **application and library classes**, especially from JARs used during execution.
 
-**Lợi ích có thể đạt được:**
+**Achievable benefits:**
 
-- Rút ngắn startup time với workload nạp nhiều class.
-- Chia sẻ một phần metadata giữa nhiều tiến trình JVM trên cùng host.
-- Giảm chi phí nạp/parse class khi môi trường phù hợp.
-- Hỗ trợ container hoặc dịch vụ có yêu cầu khởi động nhanh.
+- Shorter startup time for class-loading-heavy workloads.
+- Sharing part of metadata across multiple JVM processes on the same host.
+- Reduced class loading/parsing overhead in suitable environments.
+- Supporting containers or services with fast startup requirements.
 
-**Không được suy ra:**
+**Do not infer:**
 
-- Archive là nơi chứa toàn bộ heap hay các object mutable của app.
-- CDS bảo đảm mọi ứng dụng sẽ nhanh hơn cùng một tỉ lệ.
-- Một class trong JAR tự động được archive chỉ vì JAR nằm trên class path.
-- Có thể đem archive từ một bản JDK sang bản JDK khác mà không kiểm tra.
-- CDS thay thế dependency management, bytecode verification, JPMS access hoặc cập nhật bảo mật.
+- The archive holds the entire heap or mutable application objects.
+- CDS guarantees every application speeds up by the same percentage.
+- A class inside a JAR is automatically archived merely because the JAR is on the class path.
+- An archive can be moved from one JDK build to another without checking.
+- CDS replaces dependency management, bytecode verification, JPMS access, or security updates.
 
-Từ JDK 12, default CDS archive được đóng gói trong nhiều phân phối JDK và thường có hiệu lực mặc định khi không tắt. **Default CDS archive không đồng nghĩa đã có AppCDS archive dành cho chính ứng dụng của bạn.**
+Since JDK 12, a default CDS archive is packaged in many JDK distributions and typically takes effect by default unless disabled. **A default CDS archive does not mean an AppCDS archive already exists for your own application.**
 
-## 3. Class loader trong Java 10+ và phạm vi thường gặp
+## 3. Class Loaders in Java 10+ and Common Scopes
 
-Một class loader có nhiệm vụ tìm hoặc định nghĩa class. Java có các loader built-in và cho phép tạo loader tùy chỉnh.
+A class loader is responsible for finding or defining classes. Java has built-in loaders and allows creating custom loaders.
 
-| Loader | Vai trò thường gặp | Cách nhận diện | Liên hệ với CDS/AppCDS |
+| Loader | Typical Role | How to Identify | Relation to CDS/AppCDS |
 | --- | --- | --- | --- |
-| **Bootstrap** | Lớp lõi JVM và một số lớp Java SE | `String.class.getClassLoader() == null` trên HotSpot | Nhiều lớp nền tảng là đối tượng tối ưu CDS cơ bản |
-| **Platform** | Các module/lớp JDK do platform loader định nghĩa | `ClassLoader.getPlatformClassLoader()` | Có khả năng dùng archive với lớp đủ điều kiện |
-| **System/Application** | Lớp ứng dụng thông thường từ class path/module path | `ClassLoader.getSystemClassLoader()` | Trường hợp AppCDS điển hình |
-| **Custom** | Plugin, framework, class loader con, loader riêng | Instance subclass `ClassLoader` như `URLClassLoader` | Có hỗ trợ ở JDK phù hợp, **không bảo đảm mọi trường hợp** |
+| **Bootstrap** | Core JVM classes and certain Java SE classes | `String.class.getClassLoader() == null` on HotSpot | Many core classes are targets of basic CDS optimization |
+| **Platform** | JDK modules/classes defined by the platform loader | `ClassLoader.getPlatformClassLoader()` | Eligible for archive usage with qualifying classes |
+| **System/Application** | Normal application classes from class path/module path | `ClassLoader.getSystemClassLoader()` | Typical AppCDS case |
+| **Custom** | Plugins, frameworks, child class loaders, custom loaders | Subclass instances of `ClassLoader` like `URLClassLoader` | Supported in suitable JDKs, **not guaranteed in all cases** |
 
-Lưu ý:
+Notes:
 
-- Bootstrap loader được biểu diễn bằng `null` trong nhiều lời gọi `Class.getClassLoader()`; không có nghĩa lớp ấy không được loader nạp.
-- Không phải toàn bộ JDK module đều thuộc platform loader. Một số class được bootstrap loader định nghĩa.
-- System loader thường là application loader built-in; JVM có cơ chế cho phép cấu hình system loader khác, vì vậy không dựa vào tên class implementation cố định.
-- Custom loader có thể **ủy quyền** tới parent. Một loader được yêu cầu load class không nhất thiết là loader cuối cùng **định nghĩa** class ấy.
-- Không thay đổi cây class loader chỉ vì muốn ép một class “dùng CDS”; sự thay đổi loader còn ảnh hưởng visibility, class identity, dependency resolution và isolation.
+- Bootstrap loader is represented as `null` in many `Class.getClassLoader()` calls; that does not mean the class was loaded without a loader.
+- Not all JDK modules belong to the platform loader. Some classes are defined by the bootstrap loader.
+- The system loader is typically the built-in application loader; the JVM has a mechanism allowing custom system loaders, so do not rely on a hardcoded implementation class name.
+- A custom loader can **delegate** to its parent. A loader requested to load a class is not necessarily the loader that ultimately **defines** that class.
+- Do not alter the class loader hierarchy solely to force a class to "use CDS"; changing loaders also affects visibility, class identity, dependency resolution, and isolation.
 
-### Ví dụ xác định loader
+### Example identifying loaders
 
 ```java
 ClassLoader system = ClassLoader.getSystemClassLoader();
@@ -71,17 +71,17 @@ System.out.println(String.class.getClassLoader() == null);
 System.out.println(system.getParent() == platform);
 ```
 
-Trong môi trường built-in application loader thông thường trên HotSpot, hai biểu thức có thể trả `true`. Nếu app sử dụng system loader tùy biến, phải kiểm tra thực tế.
+In a typical built-in application loader environment on HotSpot, both expressions may return `true`. If an app uses a custom system loader, verify against the actual runtime.
 
-## 4. Defining loader, initiating loader và Thread Context ClassLoader
+## 4. Defining Loader, Initiating Loader, and Thread Context ClassLoader
 
-Có ba khái niệm khác nhau:
+Three distinct concepts exist:
 
-- **Defining loader** là loader thực sự định nghĩa `Class<?>`. Bạn thường nhận được từ `SomeType.class.getClassLoader()`.
-- **Initiating loader** bắt đầu một yêu cầu nạp class; có thể dùng delegation và nhận kết quả từ loader cha.
-- **Thread Context ClassLoader (TCCL)** là giá trị `Thread.currentThread().getContextClassLoader()`. Framework có thể dùng nó cho service discovery hoặc plugin lookup.
+- **Defining loader** is the loader that actually defines `Class<?>`. You typically obtain it via `SomeType.class.getClassLoader()`.
+- **Initiating loader** initiates a class load request; it may use delegation and receive the result from a parent loader.
+- **Thread Context ClassLoader (TCCL)** is the value of `Thread.currentThread().getContextClassLoader()`. Frameworks may use it for service discovery or plugin lookup.
 
-Đổi TCCL **không** làm class đã tải bị định nghĩa lại:
+Changing the TCCL **does not** cause an already loaded class to be redefined:
 
 ```java
 Thread thread = Thread.currentThread();
@@ -89,25 +89,25 @@ ClassLoader oldContext = thread.getContextClassLoader();
 
 try {
     thread.setContextClassLoader(customLoader);
-    // Thread giờ có custom context loader.
-    // Defining loader của các Class<?> đã tồn tại không đổi.
+    // Thread now has the custom context loader.
+    // Defining loaders of existing Class<?> objects do not change.
 } finally {
     thread.setContextClassLoader(oldContext);
 }
 ```
 
-Đây là đoạn minh họa cần biến `customLoader`. Đừng xem TCCL là flag bật/tắt CDS. Nếu một class được bootstrap loader hoặc application loader định nghĩa, đổi context loader không biến nó thành class của custom loader.
+This is an illustrative snippet requiring the `customLoader` variable. Do not treat TCCL as a flag turning CDS on or off. If a class was defined by the bootstrap loader or application loader, switching context loaders does not turn it into a custom loader class.
 
-### Parent delegation ảnh hưởng cách đọc log
+### Parent delegation affects how logs are read
 
-Ví dụ một custom `URLClassLoader` có parent là system loader. Khi yêu cầu load `demo.SomeClass`, parent có thể tìm thấy và định nghĩa nó trước; custom loader không phải defining loader dù bạn gọi `custom.loadClass(...)`. Vì vậy kiểm tra `clazz.getClassLoader()` quan trọng hơn việc chỉ nhìn object loader dùng để khởi đầu lời gọi.
+For instance, a custom `URLClassLoader` has the system loader as its parent. When asked to load `demo.SomeClass`, the parent may locate and define it first; the custom loader is not the defining loader even though you called `custom.loadClass(...)`. Hence checking `clazz.getClassLoader()` matters more than looking only at the loader object that initiated the call.
 
-## 5. Cùng tên class nhưng khác defining loader vẫn là class khác
+## 5. Same Class Name With Different Defining Loaders Remains Different Classes
 
-Java phân biệt class không chỉ bằng **binary name** mà còn theo loader đã định nghĩa nó.
+Java distinguishes classes not only by **binary name** but also by the loader that defined them.
 
 ```java
-// Giả định first/second là hai custom loader độc lập:
+// Assuming first/second are two independent custom loaders:
 Class<?> a = Class.forName("plugin.PluginGreeting", true, first);
 Class<?> b = Class.forName("plugin.PluginGreeting", true, second);
 
@@ -115,101 +115,101 @@ System.out.println(a.getName().equals(b.getName())); // true
 System.out.println(a == b);                          // false
 ```
 
-Mã cần các biến loader và plugin thật; mục 12 có bản đầy đủ.
+Code requires actual loader variables and plugin JAR; Section 12 has the complete runnable version.
 
-**Vì sao quan trọng với AppCDS?**
+**Why does this matter for AppCDS?**
 
-1. Một entry archive không được làm hai class có loader khác nhau trở thành cùng một kiểu để tăng cache hit.
-2. Loader constraints, tính hợp lệ của bytecode, package và module access phải được bảo toàn.
-3. Nếu plugin reload bằng loader mới, class identity mới xuất hiện dù binary name không đổi.
-4. Hai class cùng tên từ hai loader có thể không cast cho nhau; việc quản lý API chung giữa plugin cần thiết kế đúng.
-5. Archive hit/miss phải được đánh giá theo **lần nạp cụ thể**, không chỉ theo tên class.
+1. An archive entry must not merge two classes with different loaders into the same type just to raise cache hits.
+2. Loader constraints, bytecode validity, package, and module access must be preserved.
+3. If a plugin reloads via a new loader, a new class identity arises even if the binary name is unchanged.
+4. Two same-named classes from two loaders cannot be cast to one another; managing shared APIs across plugins must be designed properly.
+5. Archive hit/miss must be evaluated per **specific load**, not merely by class name.
 
-Khi nghe “AppCDS hỗ trợ custom loader”, nên hiểu là **có những đường nạp lớp từ custom loader được HotSpot tối ưu**, chứ không phải toàn bộ loader tùy biến đều được bảo đảm như nhau.
+When hearing "AppCDS supports custom loaders," understand it as **there are class-loading paths from custom loaders optimized by HotSpot**, not that all custom loaders are guaranteed identical treatment.
 
-## 6. Phạm vi theo từng thế hệ JDK — không áp dụng nhầm lịch sử
+## 6. Scope Across JDK Generations — Do Not Misapply History
 
 ### Java 10: JEP 310 — Application Class-Data Sharing
 
-Java 10 mở rộng CDS với các lớp ứng dụng, nhất là lớp tải từ **application class path**. Đây là mốc giới thiệu nền tảng AppCDS. Tuy nhiên tài liệu công cụ JDK 10 tại thời điểm đó ghi rằng **application classes từ module path không được AppCDS hỗ trợ**.
+Java 10 extended CDS to application classes, particularly classes loaded from the **application class path**. This was the foundational milestone introducing AppCDS. However, JDK 10 tool documentation at the time stated that **application classes from the module path were not supported by AppCDS**.
 
-Đó là **giới hạn ở JDK 10**, không phải kết luận cho JDK hiện nay.
+That was a **JDK 10 limitation**, not a conclusion for modern JDKs.
 
-Một số cờ bật tính năng và điều kiện thương mại trong JDK 10 là thông tin **lịch sử**, không nên copy vào cấu hình hiện đại. Trên JDK đang được hỗ trợ, phải dùng tài liệu `java` của bản đó.
+Certain feature-enable flags and commercial conditions in JDK 10 are **historical** information and should not be copied into modern configurations. On currently supported JDKs, consult that release's `java` documentation.
 
-### Các JDK sau: mở rộng các nguồn class
+### Later JDKs: expanding class sources
 
-Trên JDK hiện đại, các nguồn lớp có thể được CDS/AppCDS hỗ trợ gồm:
+On modern JDKs, class sources eligible for CDS/AppCDS support include:
 
-- Lớp nền tảng và JDK runtime image.
-- Ứng dụng/thư viện từ **JAR trên class path**.
-- Class/module trong **modular JAR trên module path** theo các điều kiện liên quan.
-- Một số class được tải bằng **custom class loader** dưới những giới hạn thích hợp.
+- Base classes and the JDK runtime image.
+- Application/libraries from **JARs on the class path**.
+- Classes/modules in **modular JARs on the module path** under relevant conditions.
+- Certain classes loaded by **custom class loaders** under appropriate constraints.
 
-Đây là **tập có thể đủ điều kiện**, không phải danh sách toàn bộ class chắc chắn có trong archive.
+This is the **potentially eligible set**, not a list of all classes guaranteed to be in the archive.
 
 ### JDK 13: Dynamic CDS Archives — JEP 350
 
-JDK 13 bổ sung cơ chế **ghi dynamic archive khi ứng dụng kết thúc**, giảm thao tác thu thập class list thủ công:
+JDK 13 added a mechanism to **write a dynamic archive on application exit**, reducing manual class-list collection:
 
 ```bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar demo.ScopeDemo plugin.jar
 ```
 
-Ví dụ chỉ chạy khi các JAR đã được tạo và JDK có hỗ trợ tùy chọn. Lệnh này **không có trong JDK 10**.
+The example runs only once the JARs are built and the JDK supports the option. This command **does not exist in JDK 10**.
 
-Dynamic archive cải thiện tính tiện dụng và hỗ trợ tốt hơn với ứng dụng có custom loader, nhưng vẫn không có quy tắc “mọi lớp nạp trong trial run đều sẽ được archive”.
+Dynamic archives improve ergonomics and better support applications with custom loaders, yet there is still no rule that "every class loaded in a trial run will be archived."
 
-### JDK 24 và về sau: AOT cache
+### JDK 24 and beyond: AOT cache
 
-JDK 24 giới thiệu **Ahead-of-Time (AOT) Cache** qua JEP 483. Các bản JDK mới tiếp tục phát triển hình thức tối ưu trước runtime, bao gồm class loading/linking và khả năng lưu những dạng thông tin khác. Đây là hướng **rộng hơn** metadata class sharing truyền thống.
+JDK 24 introduced the **Ahead-of-Time (AOT) Cache** via JEP 483. Newer JDK releases continue advancing pre-runtime optimizations, including class loading/linking and storing other forms of information. This is a **broader** direction than traditional class metadata sharing.
 
-Tài liệu JDK 25 và JDK 27 vẫn mô tả CDS/AppCDS. Với hệ thống chạy JDK 24+, nên đánh giá hướng AOT cache được JDK/framework hỗ trợ, không mặc định quy trình AppCDS năm 2018 là phương án tốt nhất cho mọi trường hợp.
+JDK 25 and JDK 27 documentation still describe CDS/AppCDS. For systems running JDK 24+, evaluate the AOT cache direction supported by the JDK/framework, rather than assuming a 2018 AppCDS workflow is optimal in every case.
 
-Không trộn lệnh tạo AOT cache và CDS truyền thống từ hai thế hệ khác nhau khi chưa hiểu tính tương thích.
+Do not mix AOT cache creation commands and traditional CDS commands from two different generations without understanding compatibility.
 
-## 7. Bảng phạm vi: lớp nào có cơ hội được archive?
+## 7. Scope Table: Which Classes Have a Chance to Be Archived?
 
-| Lớp và nguồn nạp | Loader | Khả năng AppCDS | Điều cần kiểm tra |
+| Class and Loading Source | Loader | AppCDS Possibility | What to Check |
 | --- | --- | --- | --- |
-| Lớp JDK lõi như `String` | Bootstrap | CDS base archive thường liên quan | Không xem mỗi class JDK đều trong archive |
-| Một số platform module | Bootstrap/Platform | Có thể archive nếu đủ điều kiện | Module và defining loader |
-| Main class trong JAR | Built-in application | Trường hợp phổ biến | Class path khớp với training run |
-| Dependency từ JAR class path | Built-in application | Có thể archive tập class đã dùng | Không archive toàn bộ JAR nếu chưa tải |
-| Module app trong modular JAR | Loader theo JPMS | Hỗ trợ ở JDK mới | Module path và flags nhất quán |
-| Class từ thư mục `.class` đang mở | Application | Không mặc định là nguồn archiving theo công cụ CDS | Dùng JAR cho thí nghiệm |
-| Plugin class trong JAR | Custom `URLClassLoader` | **Có thể**, không chắc chắn | Log theo class/loader trên JDK mục tiêu |
-| Cùng FQN qua hai custom loader | Hai custom loader | Có thể hit/miss khác nhau | Class identity phải giữ nguyên |
-| Lớp tạo bằng bytecode runtime | Loader/frame­work đặc thù | Không được bảo đảm hỗ trợ tổng quát | Phân tích generated/hidden/proxy classes |
-| Array classes ghi như tên class trực tiếp vào static class list | Do JVM tạo | Không thể xem như ordinary class list entries | Quy tắc riêng cho array classes |
+| Core JDK classes like `String` | Bootstrap | CDS base archive typically involved | Do not assume every JDK class is in the archive |
+| Certain platform modules | Bootstrap/Platform | Can be archived if eligible | Module and defining loader |
+| Main class in JAR | Built-in application | Common case | Class path matches training run |
+| Dependency from class-path JAR | Built-in application | Can archive used class subset | Whole JAR is not archived if unloaded |
+| App module in modular JAR | JPMS-managed loader | Supported in newer JDKs | Consistent module path and flags |
+| Class from unpacked `.class` directory | Application | Not a default archiving source per CDS tools | Use JARs for experiments |
+| Plugin class in JAR | Custom `URLClassLoader` | **Possible**, not guaranteed | Check logs per class/loader on target JDK |
+| Same FQN across two custom loaders | Two custom loaders | May have different hit/miss outcomes | Class identity must remain intact |
+| Classes generated via runtime bytecode | Specialized loader/framework | Not generally guaranteed support | Analyze generated/hidden/proxy classes |
+| Array classes written directly as class names in static class list | JVM-created | Cannot be treated as ordinary class list entries | Special rules apply to array classes |
 
-**Phân biệt nguồn và kết quả:** “Lớp được nạp từ JAR” không có nghĩa “lớp đã được archive”. “Custom loader được JDK hỗ trợ” không có nghĩa “mọi instance custom loader đều hit cùng entry archive”.
+**Distinguish source and result:** "Class loaded from JAR" does not mean "class was archived." "Custom loader supported by JDK" does not mean "every custom loader instance hits the same archive entry."
 
-## 8. Class path, module path và JAR: điều kiện để archive được dùng lại
+## 8. Class Path, Module Path, and JARs: Conditions for Archive Reuse
 
-Trong tài liệu `java` của JDK hiện đại, các điều kiện đáng lưu ý:
+In modern JDK `java` documentation, notable conditions include:
 
-- CDS archiving của class path ứng dụng gắn với **JAR**, không nên xây bài test dựa vào thư mục non-empty chứa các `.class` rời.
-- Class path và module path có các hạn chế đối với **non-empty directory**.
-- Module path hỗ trợ **modular JAR**, không suy rằng các exploded module đủ điều kiện như JAR.
-- Class path lúc tạo archive phải phù hợp với hoặc là **tiền tố** của class path lúc sử dụng trong quy tắc được mô tả; thay đổi tùy ý thứ tự entry có thể làm archive không được dùng.
-- JAR được chỉnh sửa sau thời điểm archive tạo ra có thể khiến archive không được sử dụng.
-- Các tùy chọn module graph như `--module-path`, `--module`, `--add-modules` phải phù hợp giữa các lần chạy khi có yêu cầu.
-- Một số tùy chọn như `--patch-module`, `--upgrade-module-path` và `--limit-modules` không tương thích với CDS theo tài liệu JDK hiện đại.
+- CDS archiving of application class paths is tied to **JARs**; do not build tests relying on non-empty directories containing loose `.class` files.
+- Class path and module path have restrictions on **non-empty directories**.
+- Module path supports **modular JARs**; do not assume exploded modules qualify like JARs.
+- Class path at archive creation time must match or be a **prefix** of the runtime class path under documented rules; arbitrarily changing entry order can prevent archive use.
+- JARs modified after archive creation time can render the archive unusable.
+- Module graph options like `--module-path`, `--module`, `--add-modules` must match across runs when required.
+- Options like `--patch-module`, `--upgrade-module-path`, and `--limit-modules` are incompatible with CDS per modern JDK documentation.
 
-Điều này **không có nghĩa** JVM bình thường không thể chạy class từ một directory. Nó chỉ nói về **điều kiện tối ưu archive**. Ứng dụng vẫn có thể chạy đúng khi CDS bị bỏ qua; đó là một vấn đề hiệu năng, không được làm thay đổi ngữ nghĩa class loading.
+This **does not mean** the normal JVM cannot run classes from a directory. It only describes **archive optimization conditions**. Applications still run properly when CDS is skipped; it is a performance issue and must not alter class loading semantics.
 
-### Tập lớp archive không bằng toàn bộ library
+### Archived class set does not equal the entire library
 
-Một ứng dụng có thể mang JAR chứa hàng nghìn class nhưng chỉ tải một phần khi startup/training. Tạo archive với workload đại diện giúp tập lớp có ích hơn. Archiving thêm những class không được sử dụng cũng tiêu thụ dung lượng archive mà không chắc cải thiện kết quả.
+An application may carry JARs containing thousands of classes yet load only a fraction during startup/training. Creating an archive with a representative workload makes the class set more useful. Archiving unused classes consumes archive space without assured improvement.
 
-### Build JDK cụ thể là một phần ràng buộc
+### Specific JDK build is part of the constraint
 
-Archive phụ thuộc build/runtime và cơ chế nội bộ JVM. Khi đổi JDK, cập nhật bản vá, đổi image, thay JAR hoặc config liên quan, cần kiểm tra **tạo lại archive**. Không đóng gói archive như một artifact portable hoàn toàn tách khỏi JDK.
+Archives depend on the build/runtime and internal JVM mechanisms. When changing JDK, applying patch updates, switching images, or changing JARs/configs, check and **regenerate the archive**. Do not package an archive as a portable artifact completely decoupled from the JDK.
 
-## 9. Dynamic archive và hai tầng
+## 9. Dynamic Archive and Two Layers
 
-Ở cơ chế CDS truyền thống hiện đại, có thể hiểu:
+In modern traditional CDS mechanics, think of it as:
 
 ```text
 JDK/HotSpot
@@ -217,61 +217,61 @@ JDK/HotSpot
         └── Top/dynamic application archive
               ├── Eligible application classes
               ├── Eligible library classes
-              └── Eligible custom-loader classes (có điều kiện)
+              └── Eligible custom-loader classes (conditional)
 ```
 
-JVM có thể dùng static/base archive và top/dynamic archive, với tùy chọn:
+The JVM can use a static/base archive and a top/dynamic archive, with the option:
 
 ```text
 -XX:SharedArchiveFile=<static_archive>:<dynamic_archive>
 ```
 
-**Trên Windows**, dấu phân cách giữa hai archive là **dấu chấm phẩy** (`;`), không phải dấu hai chấm. Trong những trường hợp dynamic archive đã ghi liên hệ tới base archive thích hợp, có thể chỉ cung cấp đường dẫn top archive để JVM tìm ra base.
+**On Windows**, the separator between two archives is a **semicolon** (`;`), not a colon. Where the dynamic archive already records its link to an appropriate base archive, you can supply only the top archive path and let the JVM locate the base.
 
 ```bash
 java -XX:SharedArchiveFile=app.jsa -cp app.jar demo.ScopeDemo plugin.jar
 ```
 
-**Lưu ý:** Tên “static/dynamic” nói về cách tạo archive, không phải một bảo đảm rằng archive chứa “toàn bộ class tĩnh/động”. Tùy chế độ, tập lớp và mức độ tối ưu vẫn có khác biệt.
+**Note:** The names "static/dynamic" describe how the archive is created, not a guarantee that the archive holds "all static/dynamic classes." Depending on mode, class coverage and optimization level still differ.
 
-Nếu archive không tương thích, JVM có thể fallback sang đường load bình thường trong cấu hình cho phép. Đừng dùng `-Xshare:on` trong production chỉ để “bắt buộc nhanh” vì chế độ đó có thể làm tiến trình không khởi động.
+If an archive is incompatible, the JVM can fall back to normal loading under permissive configurations. Do not use `-Xshare:on` in production just to "force speed," as that mode can prevent the process from starting.
 
-## 10. Custom loader và điều kiện archive hit
+## 10. Custom Loaders and Archive Hit Conditions
 
-Trên JDK hiện đại, AppCDS có thể hỗ trợ một số class được tải bằng **custom class loader**. Các tài liệu Oracle và dev.java mô tả khả năng này, nhưng cần hiểu ranh giới:
+On modern JDKs, AppCDS can support certain classes loaded by **custom class loaders**. Oracle and dev.java documentation describe this capability, yet boundaries must be understood:
 
-- Archive không được làm thay đổi **defining loader** của class.
-- Class có thể không đủ điều kiện nếu bytecode được sinh/biến đổi theo runtime.
-- Trường hợp trùng binary name qua nhiều loader có thể được xử lý khác nhau, để giữ class identity.
-- Class không được tải trong training run thường không thể được kỳ vọng có trong archive ứng dụng đó.
-- Khác biệt về class path, plugin JAR, module graph, JVM agent hoặc VM options có thể khiến archived form không được dùng.
-- Mức độ hỗ trợ custom loader có thể khác nhau giữa các bản JDK và các phương pháp tạo archive.
+- The archive must not alter a class's **defining loader**.
+- Classes may be ineligible if bytecode is generated/transformed at runtime.
+- Duplicate binary names across multiple loaders may be handled differently to preserve class identity.
+- Classes not loaded during the training run generally cannot be expected to appear in that application archive.
+- Differences in class path, plugin JARs, module graph, JVM agents, or VM options can prevent using the archived form.
+- Custom loader support depth can vary across JDK versions and archive creation methods.
 
-**Ví dụ thực nghiệm:** Với hai `URLClassLoader` độc lập cùng đọc một plugin JAR, ở một bản JDK hiện đại, log cho thấy một lần tải `plugin.PluginGreeting` từ `shared objects file (top)` và một lần tải từ chính `plugin.jar`. Điều đó hoàn toàn phù hợp với việc hai `Class<?>` có danh tính khác nhau.
+**Experimental example:** With two independent `URLClassLoader`s reading the same plugin JAR on a modern JDK, logs showed one load of `plugin.PluginGreeting` from `shared objects file (top)` and another load from `plugin.jar` itself. That aligns completely with keeping two `Class<?>` objects with distinct identities.
 
-Kết luận đúng là **custom loader có thể hưởng lợi, nhưng cần kiểm chứng từng tình huống**, không phải “custom loader luôn không hỗ trợ” hoặc “custom loader luôn hỗ trợ”.
+The accurate conclusion is **custom loaders can benefit, but each scenario requires verification**, neither "custom loaders are never supported" nor "custom loaders are always supported."
 
-## 11. Thiết kế thí nghiệm có thể chạy lại
+## 11. Designing a Reproducible Experiment
 
-Ta cần hai JAR:
+We need two JARs:
 
-1. `app.jar` chứa `demo.ScopeDemo`, được system/application loader nạp thông qua `-cp`.
-2. `plugin.jar` chứa `plugin.PluginGreeting`. JAR plugin **không nằm trên `-cp`**; main nhận đường dẫn và tự tạo custom URLClassLoader.
+1. `app.jar` containing `demo.ScopeDemo`, loaded by the system/application loader via `-cp`.
+2. `plugin.jar` containing `plugin.PluginGreeting`. The plugin JAR **is not on `-cp`**; `main` receives its path and constructs custom `URLClassLoader`s itself.
 
-Chương trình:
+The program:
 
-- Kiểm tra bootstrap loader của `String`.
-- Kiểm tra class main do system loader định nghĩa.
-- Tạo hai URLClassLoader có **parent là platform loader** để class plugin được định nghĩa riêng biệt.
-- Tải cùng binary name ở hai loader, so sánh identity.
-- Thay đổi TCCL rồi khôi phục, chứng minh defining loader không đổi.
-- Chạy bình thường, tạo dynamic archive trên JDK 13+, rồi dùng log quan sát archive hit.
+- Checks `String`'s bootstrap loader.
+- Checks the main class defined by the system loader.
+- Creates two `URLClassLoader`s with **parent set to the platform loader** so the plugin class is defined independently.
+- Loads the same binary name in both loaders and compares identity.
+- Changes TCCL and restores it, proving the defining loader does not change.
+- Runs normally, creates a dynamic archive on JDK 13+, then uses logs to observe archive hits.
 
-Đây là thí nghiệm minh họa cơ chế VM, **không phải một mẫu kiến trúc plugin bắt buộc** cho mọi ứng dụng.
+This is an experiment demonstrating VM mechanics, **not a mandatory plugin architecture template** for every application.
 
-## 12. Chương trình đầy đủ — mã tương thích Java 10
+## 12. Complete Program — Java 10-Compatible Code
 
-Tạo tệp **`src/demo/ScopeDemo.java`**:
+Create the file **`src/demo/ScopeDemo.java`**:
 
 ```java
 package demo;
@@ -327,7 +327,7 @@ public final class ScopeDemo {
 }
 ```
 
-Tạo tệp **`src/plugin/PluginGreeting.java`**:
+Create the file **`src/plugin/PluginGreeting.java`**:
 
 ```java
 package plugin;
@@ -339,7 +339,7 @@ public final class PluginGreeting {
 }
 ```
 
-Ở thư mục gốc thí nghiệm, chuẩn bị hai thư mục đầu ra `appclasses` và `pluginclasses` có quyền ghi, sau đó biên dịch/đóng gói:
+In the experiment root directory, prepare two writable output directories `appclasses` and `pluginclasses`, then compile and package:
 
 ```bash
 javac --release 10 -d appclasses src/demo/ScopeDemo.java
@@ -351,12 +351,12 @@ jar --create --file plugin.jar -C pluginclasses .
 java -cp app.jar demo.ScopeDemo plugin.jar
 ```
 
-- `javac --release 10` xác nhận **source/API target Java 10**.
-- `jar --create` là cú pháp công cụ JAR được JDK hiện đại hỗ trợ.
-- Runtime chạy có thể là JDK mới; `--release 10` **không biến** JVM đang chạy thành JDK 10.
-- `-cp app.jar` chỉ chứa class main; plugin.jar là **tham số ứng dụng** cho custom loader.
+- `javac --release 10` confirms **Java 10 source/API target**.
+- `jar --create` is JAR tool syntax supported by modern JDKs.
+- The runtime JDK may be newer; `--release 10` **does not turn** the running JVM into JDK 10.
+- `-cp app.jar` holds only the main class; `plugin.jar` is an **application argument** for the custom loaders.
 
-**Stdout chạy baseline đã kiểm chứng:**
+**Verified baseline run stdout:**
 
 ```text
 bootstrapStringLoaderNull=true
@@ -372,284 +372,284 @@ mainDefiningLoaderUnchanged=true
 done=true
 ```
 
-Cách đọc:
+How to read this:
 
-1. `String.class.getClassLoader()==null` thể hiện biểu diễn bootstrap loader trong HotSpot thí nghiệm.
-2. Main class thuộc system loader trong lối chạy `-cp` thông thường.
-3. Parent của system loader là platform loader ở môi trường được test.
-4. Plugin class được **hai loader riêng** định nghĩa, vì plugin.jar không nằm trên class path của system.
-5. Hai binary name giống nhau nhưng hai đối tượng Class khác nhau, giữ đúng semantics loader.
-6. Thay TCCL chỉ đổi context của thread, không đổi defining loader của main.
-7. Hai loader được đóng khi thoát `try-with-resources`.
+1. `String.class.getClassLoader()==null` reflects the bootstrap loader representation in the tested HotSpot.
+2. The main class belongs to the system loader under normal `-cp` execution.
+3. The parent of the system loader is the platform loader in the tested environment.
+4. The plugin class is defined by **two separate loaders**, because `plugin.jar` is not on the system class path.
+5. Both have identical binary names yet are two different `Class` objects, preserving loader semantics.
+6. Changing TCCL only modifies the thread's context, not main's defining loader.
+7. Both loaders are closed upon exiting `try-with-resources`.
 
-Nếu thay custom system loader của JVM, một số giá trị loader/parent có thể khác. Đừng biến các chi tiết của bản baseline thành bất biến cho mọi JVM cấu hình tùy chỉnh.
+If the JVM's system class loader is replaced with a custom one, some loader/parent values may differ. Do not treat baseline details as invariants for every custom-configured JVM.
 
-## 13. Tạo dynamic CDS archive và đọc log trên JDK 13+
+## 13. Creating a Dynamic CDS Archive and Reading Logs on JDK 13+
 
-Các lệnh tiếp theo **không phải tính năng Java 10**: Dynamic CDS Archives có từ JDK 13. Chúng chạy được trên JDK hiện đại khi VM và môi trường hỗ trợ.
+The following commands **are not Java 10 features**: Dynamic CDS Archives were introduced in JDK 13. They work on modern JDKs when supported by the VM and environment.
 
-**Bước 1: tạo archive từ một lần chạy**
+**Step 1: create the archive from a run**
 
 ```bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar demo.ScopeDemo plugin.jar
 ```
 
-Sau khi chương trình chạy xong, JVM có thể ghi `app.jsa` chứa những lớp đủ điều kiện được tải trong quá trình đó.
+After the program finishes running, the JVM can write `app.jsa` containing eligible classes loaded during that run.
 
-**Bước 2: chạy lại với archive và log nạp class**
+**Step 2: re-run with the archive and class loading logs**
 
 ```bash
 java -XX:SharedArchiveFile=app.jsa -Xlog:class+load=info -cp app.jar demo.ScopeDemo plugin.jar
 ```
 
-**Bước 3 (tùy chọn): đọc log cơ chế CDS**
+**Step 3 (optional): read CDS mechanism logs**
 
 ```bash
 java -XX:SharedArchiveFile=app.jsa -Xlog:cds=info -cp app.jar demo.ScopeDemo plugin.jar
 ```
 
-Không cần chạy đồng thời cả hai lệnh logging trừ khi muốn. Chúng có thể in nhiều dòng debug; hãy lọc class main và plugin ở console/log file.
+You do not need to run both logging commands simultaneously unless desired. They can print many debug lines; filter for the main and plugin classes in console/log output.
 
-### Kết quả quan sát trong lần thực nghiệm
+### Observed experimental results
 
-Với hai JAR và source code phía trên, lần chạy đã kiểm chứng:
+With the two JARs and source code above, a verified run showed:
 
-- Biên dịch Java 10 thành công.
-- Baseline đúng 11 dòng stdout đã nêu.
-- Tạo dynamic archive thành công; file `app.jsa` tồn tại sau khi JVM kết thúc.
-- Lần chạy lại log **`demo.ScopeDemo source: shared objects file (top)`**.
-- Với `plugin.PluginGreeting`, log có **một lần nạp từ `shared objects file (top)`** và một lần nạp khác từ **plugin.jar**.
-- Khi dump, HotSpot có thể ghi warning **`Duplicated unregistered class`** đối với tên class plugin đã được hai custom loader định nghĩa.
+- Java 10 compilation succeeded.
+- Baseline produced the exact 11 stdout lines shown.
+- Dynamic archive creation succeeded; `app.jsa` existed after JVM exit.
+- Re-run logged **`demo.ScopeDemo source: shared objects file (top)`**.
+- For `plugin.PluginGreeting`, logs showed **one load from `shared objects file (top)`** and another load from **plugin.jar**.
+- During dumping, HotSpot may emit a **`Duplicated unregistered class`** warning for the plugin class name defined by two custom loaders.
 
-Ví dụ một dòng log:
+Example log line:
 
 ```text
 [class,load] demo.ScopeDemo source: shared objects file (top)
 ```
 
-Đây là **bằng chứng archive hit**, không chỉ là phỏng đoán vì file `app.jsa` có tồn tại.
+This is **archive hit evidence**, not speculation from `app.jsa` existing.
 
-Điều thú vị nhất: **hai custom loader nạp cùng tên lớp nhưng có thể có kết quả archive hit/miss khác nhau**. Điều đó không phá ngữ nghĩa của Java; hai Class object vẫn khác nhau, như đã thấy `sameClassObject=false`.
+Most interestingly: **two custom loaders loading the same class name can experience different archive hit/miss outcomes**. That does not break Java semantics; the two `Class` objects remain distinct, as shown by `sameClassObject=false`.
 
-**Không cố định hóa mọi warning hay đường dẫn file:** cấu trúc log, thứ tự nạp, mức hỗ trợ custom class loader và quyết định archive phụ thuộc JDK/build. Trên JDK khác, plugin có thể không vào archive hoặc được xử lý theo cách khác. Điều nên test là **semantics class loading đúng và đọc log thực tế**.
+**Do not hardcode every warning or file path:** log structure, load ordering, custom class loader support level, and archiving decisions depend on the JDK/build. On another JDK, the plugin class might not enter the archive or might be handled differently. What should be tested is **correct class loading semantics and reading actual logs**.
 
-## 14. Khi nào không nên dùng cách thử này trực tiếp?
+## 14. When Should This Approach Not Be Applied Directly?
 
-- **Đang chạy JDK 10:** `ArchiveClassesAtExit` là API launcher của JDK 13+, không phải JDK 10. Đừng ép cờ mới lên JDK cũ.
-- **Plugin được load từ nguồn không phải JAR hoặc bytecode thay đổi:** có thể không archive theo cách được ví dụ.
-- **JAR/Classpath đang thay đổi liên tục:** archive có thể hết tương thích nhanh.
-- **Framework có launcher đặc thù/nested JAR:** phải làm theo hướng dẫn CDS/AOT riêng của framework.
-- **Mục tiêu production là hot reload:** class loader identity có thể thay đổi qua mỗi lần reload.
-- **Muốn giảm warmup chứ không chỉ startup:** trên JDK 24+ nên cân nhắc thêm AOT cache nếu framework/JDK hỗ trợ.
+- **Running on JDK 10:** `ArchiveClassesAtExit` is a JDK 13+ launcher option, not JDK 10. Do not force new flags onto old JDKs.
+- **Plugins loaded from non-JAR sources or dynamically transformed bytecode:** may not archive in the manner illustrated.
+- **JARs/Classpath changing continuously:** the archive can quickly become incompatible.
+- **Frameworks with specialized launchers/nested JARs:** follow the framework's specific CDS/AOT guide.
+- **Production goal is hot reload:** class loader identities can change on every reload.
+- **Wanting to reduce warmup, not just startup:** on JDK 24+, consider AOT cache as well if supported by the framework/JDK.
 
-Không nên xây script triển khai chỉ dựa trên việc `java` không in exception. Hãy xác thực **lớp nào thực sự dùng archive** và đo hiệu quả.
+Do not build deployment scripts relying solely on `java` throwing no exceptions. Verify **which classes actually use the archive** and measure effectiveness.
 
-## 15. Xác minh bằng logging: điều gì có giá trị?
+## 15. Verification via Logging: What Is Meaningful?
 
-| Dấu hiệu | Kết luận đáng tin |
+| Signal | Reliable Conclusion |
 | --- | --- |
-| `app.jsa` xuất hiện | Có file archive; **chưa chứng minh lớp cụ thể được reuse** |
-| `-XX:SharedArchiveFile=...` không báo lỗi | JVM chạy; có thể archive đã được dùng một phần hoặc bỏ qua theo mode |
-| `source: shared objects file (top)` | Class ở lần load tương ứng có **archive hit** |
-| `source: file:/.../plugin.jar` | Class ở lần load tương ứng được nạp theo nguồn JAR |
-| Warning duplicate unregistered class | Có hiện tượng lớp trùng namespace/loader làm VM bỏ qua một bản khi dump |
-| `-Xlog:cds=info` | Thông tin tạo/nạp archive, các điều kiện tương thích/fallback |
-| `-Xshare:off` | Đối chứng tắt CDS để đo chênh lệch |
-| `-Xshare:on` | Chế độ chẩn đoán fail-fast, **không khuyến nghị production** |
+| `app.jsa` appears | An archive file exists; **does not yet prove specific classes are reused** |
+| `-XX:SharedArchiveFile=...` reports no error | JVM ran; archive may have been partially used or skipped per mode |
+| `source: shared objects file (top)` | Class in that load had an **archive hit** |
+| `source: file:/.../plugin.jar` | Class in that load was loaded from the JAR source |
+| Warning duplicate unregistered class | Duplicate class across namespace/loaders caused VM to skip one copy on dump |
+| `-Xlog:cds=info` | Information on archive creation/loading, compatibility/fallback conditions |
+| `-Xshare:off` | CDS-disabled control to measure differences |
+| `-Xshare:on` | Fail-fast diagnostic mode, **not recommended for production** |
 
-Tài liệu Oracle nêu `-Xshare:on` là lựa chọn kiểm thử: nếu archive không dùng được, JVM có thể kết thúc ngay. Cấu hình production thường nên cho phép app hoạt động bình thường ngay cả khi tối ưu thiếu, và đưa trạng thái này vào log/metric.
+Oracle documentation states `-Xshare:on` is a testing option: if the archive is unusable, the JVM may terminate immediately. Production configurations should generally allow the app to operate normally even if the optimization is unavailable, while reporting this status to logs/metrics.
 
-### Kiểm tra hiệu năng
+### Performance testing
 
-Để đánh giá CDS, đừng dùng một lần đo thời gian bằng mắt. Cần:
+To evaluate CDS, do not eyeball a single timing run. You need to:
 
-1. Giữ nguyên JDK build, máy/CPU, JAR, classpath, module path và startup workload.
-2. Chạy nhiều lần có và không có archive.
-3. Đo startup latency, CPU/memory footprint và phân bố kết quả.
-4. Quan sát class load source của các class quan trọng.
-5. Kiểm tra tính đúng đắn sau khi bật/tắt tối ưu.
+1. Hold JDK build, machine/CPU, JARs, classpath, module path, and startup workload constant.
+2. Run multiple iterations with and without the archive.
+3. Measure startup latency, CPU/memory footprint, and result distribution.
+4. Observe class load sources of critical classes.
+5. Verify correctness with the optimization enabled and disabled.
 
-Memory-mapped archive có thể làm một số metric trên Windows trông như **tăng address-space mapping**, dù việc chia sẻ trang giữa các JVM làm giảm tổng bộ nhớ vật lý. Cần chọn metric đúng.
+A memory-mapped archive may make some Windows metrics appear to **increase address-space mapping**, even though page sharing across JVMs lowers total physical memory. Choose the right metrics.
 
-## 16. Các giới hạn thường gặp khi dùng custom loader
+## 16. Common Limitations When Using Custom Loaders
 
-**Một — Parent delegation:** loader con có thể nhận class do loader cha định nghĩa. `custom.loadClass(name)` không chứng minh custom loader là defining loader; dùng `clazz.getClassLoader()`.
+**One — Parent delegation:** child loaders can receive classes defined by a parent loader. `custom.loadClass(name)` does not prove the custom loader is the defining loader; use `clazz.getClassLoader()`.
 
-**Hai — Class identity:** hai loader định nghĩa cùng binary name tạo hai class khác nhau; archive không thể hợp nhất chúng.
+**Two — Class identity:** two loaders defining the same binary name create two distinct classes; the archive cannot merge them.
 
-**Ba — Generated bytecode:** proxy, hidden classes, bytecode instrumentation và các loader chuyên biệt có điều kiện khác so với class thường từ JAR. Không có cam kết mọi generated class được archive.
+**Three — Generated bytecode:** proxies, hidden classes, bytecode instrumentation, and specialized loaders have different conditions than regular classes from JARs. There is no guarantee every generated class gets archived.
 
-**Bốn — Hot reload:** một lớp được reload qua loader mới có class identity mới. Archive có thể không tối ưu đường load tương ứng.
+**Four — Hot reload:** a class reloaded through a new loader gets a new class identity. The archive may not optimize the corresponding load path.
 
-**Năm — Module access:** việc có archive không cho phép vượt qua module readability, exports/opens hoặc kiểm tra bytecode.
+**Five — Module access:** having an archive does not permit bypassing module readability, exports/opens, or bytecode verification.
 
-**Sáu — Agents và bytecode transformer:** training run thiếu agent nhưng production có agent có thể tạo khác biệt, làm một số tối ưu không dùng được. Phải test cấu hình tương đồng.
+**Six — Agents and bytecode transformers:** a training run missing an agent present in production can create differences, disabling certain optimizations. Test matching configurations.
 
-**Bảy — Resource lifecycle:** nếu tự tạo URLClassLoader, đóng loader đúng thời điểm theo hợp đồng. Đóng loader không đồng nghĩa class đã unload ngay; phụ thuộc tham chiếu và GC.
+**Seven — Resource lifecycle:** if creating `URLClassLoader` manually, close the loader at the proper time per contract. Closing a loader does not immediately unload classes; unloading depends on references and GC.
 
-**Tám — Nhiều process:** bộ nhớ metadata chia sẻ hiệu quả hơn khi nhiều JVM có thể mmap cùng archive đúng điều kiện; không suy rằng mọi process trên máy khác nhau chia sẻ chung vật lý memory pages.
+**Eight — Multiple processes:** shared metadata memory is more effective when multiple JVMs can mmap the same archive under matching conditions; do not assume processes on different machines share physical memory pages.
 
-## 17. AOT cache của JDK hiện đại: liên hệ nhưng không đồng nhất
+## 17. Modern JDK AOT Cache: Related but Not Identical
 
-JDK 24 đưa vào AOT cache, JDK 25/27 tiếp tục mở rộng và đơn giản hóa khả năng này. Mục tiêu là thực hiện thêm công việc **trước khi chạy** ứng dụng, ví dụ class loading/linking, thay vì chỉ cache dạng metadata truyền thống.
+JDK 24 introduced the AOT cache, and JDK 25/27 continue expanding and simplifying this capability. The goal is performing more work **before running** the application, such as class loading/linking, rather than only caching traditional metadata formats.
 
-AOT cache có các điều kiện riêng về:
+AOT cache has its own conditions on:
 
 - JDK/distribution/build.
-- Đường dẫn ứng dụng, classpath, module path.
+- Application paths, classpath, module path.
 - OS/CPU architecture.
-- Training workload, nội dung dependency.
-- Các tùy chọn JVM có thể không tương thích.
+- Training workload, dependency contents.
+- Potentially incompatible JVM options.
 
-Không có lý do giả định một AOT cache tạo ra một lần có thể dùng vô hạn trên mọi container hoặc JDK mới. Khi framework cung cấp quy trình AOT riêng (ví dụ Spring trên JDK mới), ưu tiên tài liệu phiên bản của framework đó.
+There is no reason to assume an AOT cache generated once works indefinitely across all containers or newer JDKs. When a framework provides its own AOT workflow (such as Spring on newer JDKs), prioritize that framework's version-specific documentation.
 
-Điểm nhấn theo đề bài: **khả năng tối ưu class loading trong JDK mới còn phụ thuộc loader và cấu hình**; AOT cache không làm các quy tắc class identity trở nên không cần thiết.
+Key takeaway per topic: **class loading optimization capability in modern JDKs still depends on loaders and configuration**; AOT cache does not render class identity rules obsolete.
 
-## 18. Hướng dẫn triển khai theo khả năng JDK
+## 18. Deployment Guidelines by JDK Capability
 
-| JDK/môi trường | Hướng thực hiện có trách nhiệm |
+| JDK/Environment | Responsible Approach |
 | --- | --- |
-| Java 10 (mốc lịch sử) | Hiểu JEP 310; không triển khai runtime production mới chỉ để dùng cách bật AppCDS cũ |
-| JDK 13+ có dynamic archive | Thử `ArchiveClassesAtExit` và `SharedArchiveFile` theo tài liệu version |
-| JDK 24+ có AOT cache | Đánh giá AOT cache và workflow framework tương thích |
-| JDK 25/27 | Đọc trực tiếp man page và tài liệu CDS/AOT của phiên bản đang cài |
-| Ứng dụng classpath/JAR bình thường | Thường dễ thử AppCDS hơn loader/plugin tùy biến |
-| App dùng nhiều plugin/custom loaders | Phải có test log, loader identity và fallback |
-| App có instrumentation/hot reload | Đối chiếu điều kiện archive trong cấu hình thực |
-| Container/image thường xuyên rebuild | Đưa quy trình tạo lại archive vào pipeline nếu có lợi |
+| Java 10 (historical milestone) | Understand JEP 310; do not deploy new production runtimes just to use old AppCDS enablement |
+| JDK 13+ with dynamic archive | Try `ArchiveClassesAtExit` and `SharedArchiveFile` per version documentation |
+| JDK 24+ with AOT cache | Evaluate AOT cache and compatible framework workflows |
+| JDK 25/27 | Read the installed version's man page and CDS/AOT documentation directly |
+| Standard classpath/JAR applications | Usually easier to try AppCDS than custom loaders/plugins |
+| Apps using many plugins/custom loaders | Must include log tests, loader identity checks, and fallback |
+| Apps with instrumentation/hot reload | Cross-check archive conditions under real configuration |
+| Frequently rebuilt containers/images | Integrate archive regeneration into the pipeline if beneficial |
 
-Quy tắc: **không suy khả năng chỉ từ version string hay việc VM nhận cờ**. Cần đọc tài liệu đúng build và kiểm chứng trên runtime mục tiêu.
+Rule: **do not infer capability solely from a version string or from the VM accepting a flag**. Read version-accurate docs and verify on the target runtime.
 
-## 19. Sai lầm cần tránh
+## 19. Mistakes to Avoid
 
-**1.** Nghĩ AppCDS tự archive mọi class trong JAR. Thực tế nó chỉ lưu lớp được chọn/đủ điều kiện.
+**1.** Thinking AppCDS automatically archives every class in a JAR. In reality it only saves selected/eligible classes.
 
-**2.** Nghĩ JDK 10 và JDK 27 có cùng phạm vi module path. Tài liệu JDK 10 có hạn chế mà JDK mới đã thay đổi.
+**2.** Thinking JDK 10 and JDK 27 have the same module path scope. JDK 10 documentation had restrictions that newer JDKs changed.
 
-**3.** Nghĩ custom loader luôn không được AppCDS hỗ trợ. JDK hiện đại có những đường hỗ trợ có điều kiện.
+**3.** Thinking custom loaders are never supported by AppCDS. Modern JDKs have conditional support paths.
 
-**4.** Nghĩ mọi instance custom loader đều hưởng archive như nhau. Ví dụ hai URLClassLoader cho thấy có thể hit/miss khác nhau.
+**4.** Thinking every custom loader instance benefits from the archive equally. The two-`URLClassLoader` example shows hit/miss can differ.
 
-**5.** Nhầm binary name với toàn bộ class identity. Defining loader cũng là yếu tố quan trọng.
+**5.** Confusing binary name with full class identity. The defining loader is also a crucial factor.
 
-**6.** Nhầm TCCL với defining loader. Đổi TCCL không thay type identity.
+**6.** Confusing TCCL with the defining loader. Changing TCCL does not change type identity.
 
-**7.** Dùng `-XX:ArchiveClassesAtExit` trên JDK 10. Dynamic archive có từ JDK 13.
+**7.** Using `-XX:ArchiveClassesAtExit` on JDK 10. Dynamic archives started in JDK 13.
 
-**8.** Coi file archive tồn tại là bằng chứng lớp plugin đã được lưu. Cần log class loading.
+**8.** Treating an archive file existing as proof plugin classes were stored. Class loading logs are required.
 
-**9.** Tạo archive từ môi trường classpath/JDK khác rồi bắt production dùng. Điều kiện tương thích có thể không thỏa.
+**9.** Creating an archive from a different classpath/JDK environment and forcing production to use it. Compatibility conditions may fail.
 
-**10.** Thay JAR sau khi tạo archive nhưng giữ nguyên archive. Điều này có thể làm archive không dùng được.
+**10.** Replacing a JAR after creating an archive while keeping the old archive. This can render the archive unusable.
 
-**11.** Cho rằng class trong directory hay exploded module luôn tương đương class trong JAR đối với archiving. Công cụ CDS có ràng buộc riêng.
+**11.** Assuming classes in a directory or exploded module are always equivalent to classes in a JAR for archiving. CDS tools impose specific constraints.
 
-**12.** Chạy `-Xshare:on` ở production không có dự phòng. JVM có thể không khởi động khi archive không hợp lệ.
+**12.** Running `-Xshare:on` in production without a fallback. The JVM may fail to start when the archive is invalid.
 
-**13.** Nghĩ CDS làm thay đổi module permission/verification. Nó chỉ là tối ưu VM và phải giữ semantics.
+**13.** Thinking CDS alters module permissions/verification. It is strictly a VM optimization and must preserve semantics.
 
-**14.** Chỉ nhìn startup nhanh mà tuyên bố mọi plugin class đã hit. Phải xem nguồn load của từng class.
+**14.** Seeing fast startup and claiming every plugin class hit the archive. Inspect load sources of individual classes.
 
-**15.** Nghĩ archive có thể chuyển giữa mọi JDK build như một JAR. Archive phụ thuộc VM/build.
+**15.** Thinking an archive is portable across all JDK builds like a JAR. Archives depend on the VM/build.
 
-**16.** Nghĩ có AOT cache thì không cần test class loader. Cơ chế AOT cũng phải giữ đúng loader identity và có điều kiện riêng.
+**16.** Thinking AOT cache eliminates the need to test class loaders. AOT mechanisms must also preserve loader identity and carry their own conditions.
 
-## 20. Checklist code review/QA
+## 20. Code Review/QA Checklist
 
-- [ ] Xác định đúng JDK feature/update/build và vendor trên môi trường thật.
-- [ ] Đã phân biệt CDS mặc định với AppCDS ứng dụng tự tạo.
-- [ ] Không dùng cờ Java 10 đã lỗi thời cho JDK hiện đại.
-- [ ] Có danh sách nguồn class: runtime image, class path JAR, modular JAR, custom loader.
-- [ ] Kiểm tra defining loader của lớp, không nhầm với TCCL.
-- [ ] Hai lớp cùng binary name nhưng loader khác được quản lý đúng.
-- [ ] Dynamic dump chỉ dùng khi JDK hỗ trợ (JDK 13+).
-- [ ] Đã kiểm tra hạn chế classpath non-empty directory và exploded module.
-- [ ] JAR/module path/VM flags phù hợp giữa training, dump và run.
-- [ ] Archive được tạo lại khi nâng JDK hoặc thay dependency.
-- [ ] Có log `class+load`/`cds` để kiểm tra hit/miss.
-- [ ] Không mặc định mọi generated class hoặc plugin class đều archived.
-- [ ] Có policy khi archive không được dùng: fallback hoặc fail-fast chỉ ở test.
-- [ ] Có test startup và memory footprint trên workload đại diện.
-- [ ] Nếu dùng JDK 24+, đã cân nhắc AOT cache được framework hỗ trợ.
-- [ ] Archive và JDK/JAR có nguồn gốc triển khai tin cậy.
+- [ ] Identified exact JDK feature/update/build and vendor in the real environment.
+- [ ] Distinguished default CDS from application-created AppCDS.
+- [ ] Avoided obsolete Java 10 flags for modern JDKs.
+- [ ] Inventoried class sources: runtime image, class path JAR, modular JAR, custom loader.
+- [ ] Checked class defining loader, not confused with TCCL.
+- [ ] Managed two classes with identical binary names but different loaders properly.
+- [ ] Dynamic dump only used where supported by the JDK (JDK 13+).
+- [ ] Checked restrictions on classpath non-empty directories and exploded modules.
+- [ ] JAR/module path/VM flags align across training, dump, and run.
+- [ ] Archive regenerated when upgrading JDK or updating dependencies.
+- [ ] Logs `class+load`/`cds` inspected to verify hits/misses.
+- [ ] Did not assume every generated class or plugin class gets archived.
+- [ ] Defined policy when archive is unused: fallback or test-only fail-fast.
+- [ ] Tested startup and memory footprint on representative workloads.
+- [ ] If using JDK 24+, evaluated framework-supported AOT cache.
+- [ ] Archive and JDK/JAR originate from trusted deployment sources.
 
-## 21. Câu hỏi tự kiểm tra có đáp án
+## 21. Self-Check Questions With Answers
 
-**Câu 1.** CDS và AppCDS khác nhau ở điểm nào?
+**Question 1.** How do CDS and AppCDS differ?
 
-**Đáp án:** AppCDS mở rộng khả năng chia sẻ metadata từ lớp nền tảng tới các lớp ứng dụng/thư viện đủ điều kiện, trong khi CDS cơ bản chủ yếu tập trung lớp JDK.
+**Answer:** AppCDS extends metadata sharing from core classes to eligible application/library classes, whereas basic CDS focuses mainly on JDK classes.
 
-**Câu 2.** JEP nào đưa AppCDS vào Java 10?
+**Question 2.** Which JEP introduced AppCDS into Java 10?
 
-**Đáp án:** JEP 310.
+**Answer:** JEP 310.
 
-**Câu 3.** `String.class.getClassLoader()==null` có nghĩa String không được nạp không?
+**Question 3.** Does `String.class.getClassLoader()==null` mean `String` was not loaded?
 
-**Đáp án:** Không. Null ở đây thường biểu diễn bootstrap class loader trong HotSpot.
+**Answer:** No. `null` here commonly represents the bootstrap class loader in HotSpot.
 
-**Câu 4.** Hai URLClassLoader độc lập định nghĩa `plugin.PluginGreeting`, có phải cùng một class runtime không?
+**Question 4.** Two independent `URLClassLoader`s define `plugin.PluginGreeting`. Are they the same runtime class?
 
-**Đáp án:** Không. Dù binary name giống, defining loader khác nên Class object khác.
+**Answer:** No. Even though the binary name matches, different defining loaders mean different `Class` objects.
 
-**Câu 5.** Đổi TCCL có thay defining loader của class đã có không?
+**Question 5.** Does changing TCCL change the defining loader of an existing class?
 
-**Đáp án:** Không. TCCL là context của thread, không thay class identity.
+**Answer:** No. TCCL is thread context and does not alter class identity.
 
-**Câu 6.** Java 10 có `ArchiveClassesAtExit` không?
+**Question 6.** Does Java 10 have `ArchiveClassesAtExit`?
 
-**Đáp án:** Không. Dynamic CDS Archives được đưa vào ở JDK 13 (JEP 350).
+**Answer:** No. Dynamic CDS Archives were introduced in JDK 13 (JEP 350).
 
-**Câu 7.** AppCDS có hỗ trợ custom class loader trên JDK hiện đại không?
+**Question 7.** Does AppCDS support custom class loaders on modern JDKs?
 
-**Đáp án:** Có thể, dưới điều kiện JDK/VM và đường load lớp phù hợp; không đảm bảo mọi loader và mọi class đều hit.
+**Answer:** Potentially, under matching JDK/VM conditions and class load paths; not guaranteed that every loader and every class will hit.
 
-**Câu 8.** `source: shared objects file (top)` trong log có nghĩa gì?
+**Question 8.** What does `source: shared objects file (top)` in the log mean?
 
-**Đáp án:** Lần nạp class tương ứng lấy dữ liệu từ top/dynamic archive.
+**Answer:** That class load retrieved data from the top/dynamic archive.
 
-**Câu 9.** Cùng tên class plugin nạp bởi hai loader có thể một lần hit, một lần miss không?
+**Question 9.** Can the same plugin class name loaded by two loaders experience one hit and one miss?
 
-**Đáp án:** Có. Điều đó phù hợp với việc giữ namespace và class identity khác nhau.
+**Answer:** Yes. That is consistent with preserving distinct namespaces and class identities.
 
-**Câu 10.** JAR thay đổi sau khi dump archive, có nên reuse archive cũ không?
+**Question 10.** If a JAR changes after dumping an archive, should you reuse the old archive?
 
-**Đáp án:** Không nên. Archive có thể không hợp lệ; cần tạo lại và kiểm thử.
+**Answer:** Should not. The archive may be invalid; regenerate and retest.
 
-**Câu 11.** Vì sao không dùng `-Xshare:on` cho mọi production deployment?
+**Question 11.** Why should `-Xshare:on` not be used across all production deployments?
 
-**Đáp án:** Đây là chế độ fail-fast nếu CDS archive không dùng được, có thể làm ứng dụng không khởi động.
+**Answer:** It is a fail-fast mode if the CDS archive is unusable, which can prevent the application from starting.
 
-**Câu 12.** Archive có phải artifact độc lập portable giữa mọi bản JDK không?
+**Question 12.** Is an archive a standalone artifact portable across all JDK builds?
 
-**Đáp án:** Không. Nó phụ thuộc runtime/build và dữ liệu ứng dụng, cấu hình.
+**Answer:** No. It depends on runtime/build and application data and configuration.
 
-**Câu 13.** Nếu app chạy bình thường với archive bật, có bảo đảm custom plugin đã dùng archive không?
+**Question 13.** If the app runs normally with the archive enabled, is a custom plugin guaranteed to have used the archive?
 
-**Đáp án:** Không. Phải đọc log nguồn nạp class hoặc thông tin archive.
+**Answer:** No. You must inspect class loading source logs or archive info.
 
-**Câu 14.** JDK 24+ có gì cần cân nhắc thêm cho startup?
+**Question 14.** What additional consideration does JDK 24+ offer for startup?
 
-**Đáp án:** AOT cache, một cơ chế tối ưu rộng hơn CDS metadata truyền thống và có workflow/điều kiện riêng.
+**Answer:** AOT cache, a broader optimization mechanism than traditional CDS metadata with its own workflow and conditions.
 
-**Câu 15.** Một class từ JAR được load thành công, liệu chắc chắn nó có trong dynamic archive không?
+**Question 15.** If a class from a JAR loads successfully, is it guaranteed to be in the dynamic archive?
 
-**Đáp án:** Không. JVM chỉ lưu những lớp đủ điều kiện trong quá trình tạo archive.
+**Answer:** No. The JVM only stores eligible classes during archive creation.
 
-**Câu 16.** Kiểm thử tốt nhất đối với AppCDS trong ứng dụng có custom loader là gì?
+**Question 16.** What is the best testing strategy for AppCDS in an app with custom loaders?
 
-**Đáp án:** Kết hợp test class identity/defining loader, tạo archive với workload đại diện, chạy lại có log `class+load`, và đo startup/footprint trên JDK mục tiêu.
+**Answer:** Combine class identity/defining loader tests, archive creation with a representative workload, re-running with `class+load` logs, and measuring startup/footprint on the target JDK.
 
-## 22. Tài liệu chính thức còn áp dụng
+## 22. Official References Still Applicable
 
-1. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): mốc AppCDS trong Java 10.
-2. [Oracle JDK 10 — java launcher, AppCDS](https://docs.oracle.com/javase/10/tools/java.htm): tham khảo **giới hạn lịch sử**, không sao chép cờ cũ.
-3. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): kiến thức CDS/AppCDS hiện hành, built-in/custom loader, giới hạn.
-4. [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): class path/module path restrictions, static/dynamic archives, log và AOT.
+1. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): AppCDS milestone in Java 10.
+2. [Oracle JDK 10 — java launcher, AppCDS](https://docs.oracle.com/javase/10/tools/java.htm): reference for **historical limits only**; do not copy old flags.
+3. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): current CDS/AppCDS concepts, built-in/custom loaders, restrictions.
+4. [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): class path/module path restrictions, static/dynamic archives, logs, and AOT.
 5. [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): JDK 13, dynamic archiving.
-6. [dev.java — CDS and AppCDS in HotSpot](https://dev.java/learn/jvm/cps-appcds/): quy trình CDS/AppCDS, hỗ trợ loader và thí dụ.
-7. [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): bootstrap/platform/system loader và delegation.
-8. [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): cách nạp class từ URL/JAR.
-9. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): hướng AOT cache ở JDK 24.
-10. [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html): áp dụng trên framework hiện đại, cần kiểm tra version.
+6. [dev.java — CDS and AppCDS in HotSpot](https://dev.java/learn/jvm/cps-appcds/): CDS/AppCDS workflow, loader support, and examples.
+7. [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): bootstrap/platform/system loaders and delegation.
+8. [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): loading classes from URLs/JARs.
+9. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT cache direction in JDK 24.
+10. [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html): applying on modern frameworks; check exact versions.
 
-**Kết luận:** AppCDS mở rộng CDS tới lớp ứng dụng từ Java 10, nhưng **phạm vi class và class loader được tối ưu phụ thuộc JDK đang chạy**. Trên JDK mới, built-in và một số custom loader có thể dùng archived classes; tuy nhiên class identity, nguồn JAR, classpath/module path, version/build và cách tạo archive quyết định kết quả thực tế. Hãy **đo và đọc log**, đừng suy đoán; với JDK 24+, đánh giá thêm AOT cache nếu phù hợp.
+**Conclusion:** AppCDS extended CDS to application classes starting in Java 10, yet **the scope of classes and class loaders optimized depends on the running JDK**. On newer JDKs, built-in and certain custom loaders can use archived classes; however, class identity, JAR sources, classpath/module path, version/build, and archive creation method determine real outcomes. **Measure and read logs** rather than guessing; on JDK 24+, evaluate AOT cache as well if appropriate.

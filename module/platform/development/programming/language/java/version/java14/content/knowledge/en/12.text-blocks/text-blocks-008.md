@@ -1,8 +1,8 @@
-# Text blocks trong Java: tạo SQL, JSON, HTML và mẫu thông điệp nhiều dòng
+# Text Blocks in Java: Building SQL, JSON, HTML, and Multiline Message Templates
 
-## 1. Vì sao nên dùng text block?
+## 1. Why Use Text Blocks?
 
-Khi một chuỗi Java chứa nhiều dòng SQL, JSON, HTML hoặc nội dung thông báo, cách viết bằng nhiều chuỗi nối `+` dễ bị rối bởi dấu xuống dòng, dấu nháy kép và ký tự escape. **Text block** cho phép viết nội dung nhiều dòng gần giống với văn bản thực tế, ngay trong mã nguồn Java:
+When a Java string contains multiple lines of SQL, JSON, HTML, or message content, writing it with many `+`-concatenated strings quickly becomes cluttered by newlines, double quotes, and escape characters. **Text blocks** let you write multiline content closely resembling the actual text, directly inside Java source code:
 
 ```java
 String greeting = """
@@ -11,22 +11,22 @@ String greeting = """
         """;
 ```
 
-Biểu thức trên tạo chuỗi có hai dòng nội dung và một ký tự xuống dòng cuối chuỗi:
+The expression above produces a string with two lines of content and a trailing newline character:
 
 ```text
 Xin chào,
 Chào mừng bạn đến với Java.
 ```
 
-Trong chuỗi Java, nội dung tương ứng là `"Xin chào,\nChào mừng bạn đến với Java.\n"`. Khoảng thụt lề để canh mã nguồn thường được Java loại bỏ theo quy tắc *incidental indentation*, không trở thành một loạt dấu cách đầu mỗi dòng của kết quả.
+In a Java string, the content corresponds to `"Xin chào,\nChào mừng bạn đến với Java.\n"`. Source-code alignment indentation is normally stripped by Java according to *incidental indentation* rules rather than becoming a series of leading spaces on every line of the output.
 
-**Trạng thái hiện hành:** Text blocks có mặt ở Java 13/14 dưới dạng preview, trở thành tính năng **chính thức từ Java 15** (JEP 378), và dùng bình thường trên Java 17, 21 cùng các phiên bản Java mới hơn. Các ví dụ trong bài không cần `--enable-preview`. Mặc dù học trong chủ đề Java 14, nên dùng cú pháp **đã ổn định** thay vì hướng dẫn preview cũ.
+**Current status:** Text blocks appeared in Java 13/14 as a preview feature, became an **official feature in Java 15** (JEP 378), and work normally in Java 17, 21, and newer Java releases. Examples in this article do not need `--enable-preview`. Even though this lesson is studied under the Java 14 topic, use the **stabilized** syntax instead of old preview guides.
 
-Text block là **một biểu thức `String`**, không phải kiểu dữ liệu mới, không phải trình phân tích SQL/JSON/HTML, và **không tự thay biến hay tự escape dữ liệu không tin cậy**. Phần tạo văn bản và phần xử lý an toàn cần được phân biệt rõ.
+A text block is **a `String` expression**—not a new data type, not a SQL/JSON/HTML parser, and **it does not automatically substitute variables or escape untrusted data**. Text construction and security handling must be kept clearly separate.
 
-## 2. Cú pháp cơ bản và ý nghĩa xuống dòng
+## 2. Basic Syntax and Meaning of Line Breaks
 
-Mẫu khai báo:
+Declaration template:
 
 ```java
 String text = """
@@ -35,13 +35,13 @@ String text = """
         """;
 ```
 
-Một text block có:
+A text block has:
 
-1. **Opening delimiter** `"""`, theo sau bởi khoảng trắng tùy chọn rồi **bắt buộc có một dấu xuống dòng**; nội dung không bắt đầu ngay sau `"""` trên cùng dòng.
-2. **Nội dung**: một hoặc nhiều dòng. Có thể chứa dấu `"` thường mà không phải viết `\"` cho từng dấu nháy.
-3. **Closing delimiter** `"""`, có thể đặt trên dòng riêng hoặc ngay sau ký tự cuối của nội dung. Vị trí này ảnh hưởng tới chuỗi kết quả, đặc biệt là xuống dòng cuối.
+1. **Opening delimiter** `"""`, followed by optional whitespace and **a mandatory newline**; content does not start immediately after `"""` on the same line.
+2. **Content**: one or more lines. May contain ordinary `"` characters without writing `\"` for every quote.
+3. **Closing delimiter** `"""`, placed either on its own line or right after the last content character. Its position affects the resulting string, especially the trailing newline.
 
-Ví dụ cùng văn bản nhưng khác dấu xuống dòng cuối:
+Same text with different trailing newlines:
 
 ```java
 String hasFinalNewline = """
@@ -57,15 +57,15 @@ System.out.println(hasFinalNewline.endsWith("\n")); // true
 System.out.println(noFinalNewline.endsWith("\n"));  // false
 ```
 
-Đây là đoạn đặt trong một phương thức, không phải chương trình độc lập. Chuỗi thứ nhất chứa `"A\nB\n"`; chuỗi thứ hai chứa `"A\nB"`. Sự khác biệt quan trọng khi tạo thông báo, SQL gửi qua công cụ khác hoặc chuỗi cần so sánh chính xác trong kiểm thử.
+This snippet belongs inside a method, not as a standalone program. The first string contains `"A\nB\n"`; the second contains `"A\nB"`. The difference matters when building messages, SQL sent to external tools, or strings compared exactly in tests.
 
-Java chuẩn hóa các dấu kết thúc dòng trong nội dung text block về **LF** (`\n`) và loại thụt lề phụ thuộc vào bố cục mã nguồn. Vì vậy đừng mặc định text block giữ nguyên mọi khoảng trắng, tab hoặc kiểu xuống dòng trong tệp nguồn; nếu định dạng là một phần của giao thức, hãy kiểm tra chính xác chuỗi kết quả.
+Java normalizes line endings inside text block content to **LF** (`\n`) and removes indentation depending on source layout. Therefore, do not assume a text block preserves every space, tab, or line-ending style from the source file; if formatting is part of a protocol, inspect the exact resulting string.
 
-## 3. Dùng text block cho SQL
+## 3. Using Text Blocks for SQL
 
-### 3.1. Viết truy vấn dễ đọc
+### 3.1. Writing Readable Queries
 
-Không cần ghép chuỗi trên nhiều dòng:
+No need to concatenate strings across multiple lines:
 
 ```java
 String sql = """
@@ -76,13 +76,13 @@ String sql = """
         """;
 ```
 
-Nhờ cú pháp nhiều dòng, các mệnh đề `SELECT`, `FROM`, `WHERE` và `ORDER BY` được trình bày như truy vấn SQL thực tế. Đây vẫn là **một đối tượng `String`**; text block không hiểu cú pháp SQL và không kiểm tra tên bảng, cột hay tính tương thích với hệ quản trị cơ sở dữ liệu.
+Thanks to multiline syntax, the `SELECT`, `FROM`, `WHERE`, and `ORDER BY` clauses appear just like an actual SQL query. This is still **a `String` object**; the text block does not understand SQL syntax and does not check table names, column names, or database dialect compatibility.
 
-**Vấn đề bảo mật quan trọng:** text block **không ngăn SQL injection**. Khi điều kiện truy vấn đến từ đầu vào người dùng, hãy dùng **prepared statement và bind parameter**, không nối trực tiếp dữ liệu vào chuỗi SQL.
+**Important security concern:** text blocks **do not prevent SQL injection**. When query conditions come from user input, use a **prepared statement and parameter binding**—never concatenate data directly into the SQL string.
 
-### 3.2. Bind parameter bằng JDBC
+### 3.2. Binding Parameters with JDBC
 
-Ví dụ phương thức Java sau nhận kết nối JDBC đã mở và một trạng thái do người dùng nhập:
+The example Java method below accepts an already-open JDBC connection and a user-supplied status:
 
 ```java
 import java.sql.Connection;
@@ -115,17 +115,17 @@ public class CustomerQuery {
 }
 ```
 
-Đây là **lớp hợp lệ** có phương thức gọi từ mã ứng dụng; để chạy thực sự cần một `Connection` đến cơ sở dữ liệu có bảng và cột tương ứng, cùng JDBC driver. Không có stdout cố định vì kết quả phụ thuộc dữ liệu trong database.
+This is a **valid class** with a method callable from application code; actually running it requires a `Connection` to a database with matching tables and columns, plus a JDBC driver. There is no fixed stdout because results depend on database rows.
 
-- `?` là placeholder cho **giá trị dữ liệu**, được cung cấp qua `statement.setString(1, status)`.
-- Truy vấn giữ nguyên cấu trúc SQL; dữ liệu nhập không bị diễn giải thành một phần lệnh SQL.
-- `PreparedStatement` và `ResultSet` được đóng bằng *try-with-resources*.
-- Placeholder JDBC thường **không dùng để thay tên bảng, tên cột hoặc từ khóa ORDER BY**. Nếu có trường hợp tên cột cần thay đổi, dùng danh sách tên cột được cho phép (*allowlist*), không ghép chuỗi tùy ý từ người dùng.
+- `?` is a placeholder for a **data value**, supplied via `statement.setString(1, status)`.
+- The query keeps its SQL structure intact; input data is not interpreted as part of the SQL command.
+- `PreparedStatement` and `ResultSet` are closed via *try-with-resources*.
+- JDBC placeholders normally **cannot substitute table names, column names, or ORDER BY keywords**. If a column name must vary, use an explicit *allowlist* of permitted column names instead of concatenating arbitrary user strings.
 
-**Sai về bảo mật:**
+**Insecure approach:**
 
 ```java
-// Không thực hiện với dữ liệu không tin cậy:
+// Do not do this with untrusted data:
 String unsafeSql = """
         SELECT id, name
         FROM customers
@@ -133,13 +133,13 @@ String unsafeSql = """
         """.formatted(status);
 ```
 
-Dùng `formatted` chỉ thay chữ vào chuỗi, không bind parameter, không escape SQL đúng chuẩn và có thể tạo SQL injection. Việc xuống dòng đẹp không làm truy vấn an toàn hơn.
+Using `formatted` only substitutes text into the string; it does not bind parameters, does not properly escape SQL, and can introduce SQL injection. Tidy multiline formatting does not make a query safer.
 
-## 4. Dùng text block cho JSON
+## 4. Using Text Blocks for JSON
 
-### 4.1. Dữ liệu JSON tĩnh
+### 4.1. Static JSON Data
 
-Text block đặc biệt thuận tiện với JSON vì dấu `"` xuất hiện thường xuyên:
+Text blocks are particularly convenient for JSON because `"` characters appear frequently:
 
 ```java
 String json = """
@@ -152,20 +152,20 @@ String json = """
         """;
 ```
 
-Đoạn mã này là **giá trị chuỗi JSON cố định** trong một phương thức, phù hợp với mẫu response, fixture kiểm thử hoặc ví dụ tài liệu. Những dấu nháy kép trong JSON **không cần** `\"` chỉ vì chúng nằm trong text block.
+This snippet is a **fixed JSON string value** inside a method, well suited for sample responses, test fixtures, or documentation examples. Double quotes in JSON **do not need** `\"` simply because they sit inside a text block.
 
-Tuy nhiên:
+However:
 
-- Text block **không tự kiểm tra** JSON hợp lệ. Dấu phẩy sai, key trùng hoặc sai kiểu vẫn là trách nhiệm của parser/schema và logic ứng dụng.
-- **Không có interpolation tự động**: các chuỗi như `%s` không tự được thay; phải gọi `formatted(...)` nếu thật sự muốn dùng định dạng đó.
-- Nếu JSON chứa ký tự đặc biệt trong một **giá trị động** (dấu nháy, ký tự điều khiển, xuống dòng, dấu gạch chéo ngược), phép thay chuỗi đơn giản **không bảo đảm JSON hợp lệ hoặc đúng ý**.
+- Text blocks **do not automatically validate** JSON. Trailing commas, duplicate keys, or wrong types remain the responsibility of your parser/schema and application logic.
+- **No automatic interpolation**: tokens like `%s` are not automatically replaced; you must call `formatted(...)` if you intentionally want such formatting.
+- If JSON contains special characters inside a **dynamic value** (quotes, control characters, newlines, backslashes), simple string substitution **does not guarantee valid or intended JSON**.
 
-### 4.2. JSON động: nên dùng serializer
+### 4.2. Dynamic JSON: Use a Serializer
 
-Với dữ liệu lấy từ request hoặc database, chọn thư viện serialization phù hợp dự án (ví dụ Jackson) thay vì tự ghép JSON bằng `String.formatted`:
+For data coming from requests or databases, choose a serialization library suited to your project (such as Jackson) rather than assembling JSON manually with `String.formatted`:
 
 ```java
-// Minh họa khi dự án có dependency Jackson databind:
+// Illustrative when the project has the Jackson databind dependency:
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 
@@ -179,19 +179,19 @@ class JsonExample {
 }
 ```
 
-Đoạn này cần dependency **Jackson databind** trên classpath/module path; không phải ví dụ chỉ dùng Java SE. Serializer sẽ xử lý escaping JSON cho giá trị `userInput`. Ví dụ, đầu vào chứa dấu `"` hoặc ký tự xuống dòng được mã hóa đúng theo quy tắc JSON; tự viết `"""{"message": "%s"}"""` rồi gọi `formatted(...)` không làm được việc đó.
+This snippet requires the **Jackson databind** dependency on the classpath/module path; it is not a Java SE-only example. The serializer handles JSON escaping for `userInput`. For example, input containing `"` or newline characters is encoded properly per JSON rules; manually writing `"""{"message": "%s"}"""` and calling `formatted(...)` cannot do that safely.
 
-**Ngoại lệ thực tế:** Khi mọi giá trị trong JSON đều là hằng đã kiểm soát, text block tĩnh vẫn rất hữu ích. Khi giá trị là động, việc build mô hình đối tượng rồi serialize thường an toàn, dễ mở rộng và dễ kiểm thử hơn.
+**Practical exception:** When every value in the JSON is a controlled constant, a static text block remains very useful. When values are dynamic, building an object model and serializing it is usually safer, easier to extend, and easier to test.
 
-### 4.3. Text block không phải chuỗi raw
+### 4.3. Text Blocks Are Not Raw Strings
 
-Dù giảm đáng kể số dấu escape, text block **vẫn xử lý escape sequence của Java**. Ví dụ Java mã nguồn chứa `\n` sẽ cho ra ký tự xuống dòng trong chuỗi; nếu JSON cần **hai ký tự** backslash và `n` bên trong một giá trị, mã nguồn Java phải escape backslash thích hợp. Với dấu `"""` thực sự cần xuất hiện trong nội dung, phải escape ít nhất một dấu nháy, tránh bị nhận thành delimiter đóng.
+Although text blocks greatly reduce escaping, they **still process Java escape sequences**. For instance, `\n` in Java source produces a newline character in the string; if JSON requires **the two characters** backslash and `n` inside a value, Java source must escape the backslash appropriately. When `"""` itself must appear inside content, at least one quote must be escaped to avoid being treated as the closing delimiter.
 
-Đây là lý do việc tạo **JSON có dữ liệu động** nên giao cho serializer. Không nên suy luận rằng nhìn giống JSON trong text block thì chắc chắn đã có JSON encoding đúng.
+This is another reason why building **JSON with dynamic data** should be delegated to a serializer. Do not assume that because text inside a text block looks like JSON, it automatically has valid JSON encoding.
 
-## 5. Dùng text block cho HTML
+## 5. Using Text Blocks for HTML
 
-### 5.1. Khai báo markup nhiều dòng
+### 5.1. Declaring Multiline Markup
 
 ```java
 String html = """
@@ -202,13 +202,13 @@ String html = """
         """;
 ```
 
-Dấu `"` trong thuộc tính HTML được viết trực tiếp; không cần ghép nhiều chuỗi hoặc lặp lại `\n`. Text block thích hợp với HTML fixture, thư mẫu, đoạn thông báo tĩnh hoặc output mẫu trong kiểm thử.
+`"` characters in HTML attributes are written directly; no need to concatenate multiple strings or repeat `\n`. Text blocks suit HTML fixtures, email templates, static notice snippets, or expected outputs in tests.
 
-Nhưng text block chỉ cho ra **String**. Nó không chạy HTML parser, không thực hiện kiểm tra DOM, không ngăn XSS, không tự encode ký tự khi chèn dữ liệu do người dùng nhập.
+Yet a text block produces only a **`String`**. It does not run an HTML parser, does not validate the DOM, does not prevent XSS, and does not automatically encode characters when inserting user-supplied data.
 
-### 5.2. Chèn văn bản động vào HTML cần escaping
+### 5.2. Inserting Dynamic Text into HTML Requires Escaping
 
-Với vị trí là **nội dung văn bản bên trong một phần tử HTML**, cần escape những ký tự có ý nghĩa cú pháp như `&`, `<`, `>` trước khi chèn:
+When placing **text content inside an HTML element**, syntactically significant characters such as `&`, `<`, and `>` must be escaped before insertion:
 
 ```java
 static String escapeHtmlText(String input) {
@@ -226,19 +226,19 @@ static String notice(String userInput) {
 }
 ```
 
-Hai phương thức đặt trong một lớp Java. Nếu `userInput` là `"A&B <ready>"`, phần văn bản được chèn là `A&amp;B &lt;ready&gt;`; trình duyệt có thể hiển thị văn bản nguyên nghĩa, thay vì coi `<ready>` là markup.
+These two methods belong inside a Java class. If `userInput` is `"A&B <ready>"`, the inserted text is `A&amp;B &lt;ready&gt;`; the browser displays it as literal text rather than treating `<ready>` as markup.
 
-**Giới hạn quan trọng:** Hàm `escapeHtmlText` ở trên **chỉ minh họa trường hợp chèn vào HTML text node**. Nó **không** tự trở thành giải pháp escaping đầy đủ cho:
+**Important limitation:** the `escapeHtmlText` helper above **illustrates only insertion into an HTML text node**. It is **not** a complete escaping solution for:
 
-- Giá trị thuộc tính HTML (như `href`, `title`, `data-*`).
-- Ngữ cảnh URL, CSS, JavaScript nằm trong HTML.
-- Những nơi cần kiểm tra giao thức URL hoặc chính sách HTML sanitizer/CSP.
+- HTML attribute values (such as `href`, `title`, `data-*`).
+- URL, CSS, or JavaScript contexts embedded inside HTML.
+- Places requiring URL protocol validation or HTML sanitizer/CSP policies.
 
-Với HTML động ở ứng dụng thực tế, nên dùng **template engine có escaping phù hợp ngữ cảnh** và cơ chế bảo vệ XSS của framework. Không tự ghép dữ liệu không tin cậy vào `<script>` hoặc thuộc tính sự kiện chỉ vì chuỗi nguồn là text block.
+For dynamic HTML in real applications, use a **template engine with context-aware escaping** and your framework's XSS protections. Never concatenate untrusted data into `<script>` tags or event attributes just because the source string is a text block.
 
-## 6. Dùng text block cho mẫu thông điệp
+## 6. Using Text Blocks for Message Templates
 
-Text blocks tạo mẫu thông báo nhiều dòng dễ đọc:
+Text blocks make multiline message templates easy to read:
 
 ```java
 String template = """
@@ -251,7 +251,7 @@ String message = template.formatted("Lan", "DH-42");
 System.out.println(message);
 ```
 
-Đây là đoạn đặt trong phương thức; giá trị `message` bao gồm ba dòng và xuống dòng cuối:
+This snippet sits inside a method; `message` contains three lines and a trailing newline:
 
 ```text
 Xin chào Lan,
@@ -259,20 +259,20 @@ Xin chào Lan,
 Cảm ơn bạn đã sử dụng dịch vụ.
 ```
 
-`String.formatted(...)` dùng cú pháp format kiểu `Formatter` (`%s` cho chuỗi, `%d` cho số nguyên theo ngữ cảnh thích hợp, `%%` cho dấu phần trăm nguyên nghĩa). Phương thức `formatted` có trên Java hiện đại từ Java 15 và hoạt động với text block như mọi chuỗi khác.
+`String.formatted(...)` uses `Formatter`-style format syntax (`%s` for strings, `%d` for integers in the appropriate context, `%%` for a literal percent sign). The `formatted` method has been available in modern Java since Java 15 and works on text blocks like any other string.
 
-Lưu ý:
+Notes:
 
-- Chọn **chuỗi template do ứng dụng kiểm soát**, rồi truyền giá trị vào `formatted`. Không sử dụng dữ liệu không tin cậy làm chính chuỗi format, vì ký hiệu `%` trong format có nghĩa đặc biệt.
-- `formatted` **không tự làm SQL parameter binding, JSON escaping hoặc HTML escaping**. Chỉ dùng để trình bày một chuỗi khi việc chèn trực tiếp phù hợp ngữ cảnh.
-- Số lượng/ký hiệu định dạng phải đúng với đối số; nếu sai, `Formatter` có thể ném ngoại lệ như `MissingFormatArgumentException` hoặc `IllegalFormatConversionException`.
-- Mẫu thông điệp nhiều ngôn ngữ, quy tắc số nhiều hoặc nội dung được dịch nên dùng hệ thống i18n/resource và cơ chế template phù hợp, thay vì hard-code mọi bản dịch trong mã nguồn.
+- Choose an **application-controlled template string** and pass values to `formatted`. Never use untrusted data as the format string itself, because `%` symbols in the format string have special meaning.
+- `formatted` **does not perform SQL parameter binding, JSON escaping, or HTML escaping**. Use it only for formatting a string where direct substitution fits the context.
+- Format specifier counts and types must match the arguments; otherwise `Formatter` may throw exceptions such as `MissingFormatArgumentException` or `IllegalFormatConversionException`.
+- Multilingual templates, pluralization rules, or translated content should use proper i18n/resource systems and template mechanisms rather than hardcoding every translation in source code.
 
-Nếu không muốn một dòng trống ở cuối thông điệp, hãy kiểm soát **dấu xuống dòng cuối** trong text block hoặc sử dụng phép biến đổi có chủ đích như `stripTrailing()`; tránh `trim()` hoặc `strip()` vô tình xóa khoảng trắng có ý nghĩa ở cả hai đầu nội dung.
+If you do not want a blank line at the end of a message, control the **trailing newline** in the text block or apply an intentional transformation such as `stripTrailing()`; avoid `trim()` or `strip()`, which might unintentionally remove meaningful whitespace at both ends of the content.
 
-## 7. Chương trình Java 17+ hoàn chỉnh minh họa bốn loại nội dung
+## 7. Complete Java 17+ Program Demonstrating All Four Content Types
 
-Lưu toàn bộ chương trình sau vào **`Main.java`**. Nó sử dụng text block cho SQL, JSON, HTML và mẫu thông điệp; chỉ in một số kết quả kiểm chứng để đầu ra ngắn và dễ đối chiếu. Không cần JDBC driver hay thư viện JSON vì SQL và JSON ở đây chỉ là các **chuỗi minh họa tĩnh**.
+Save the entire program below as **`Main.java`**. It uses text blocks for SQL, JSON, HTML, and message templates, printing concise verification results so the output is short and easy to compare. No JDBC driver or JSON library is needed because SQL and JSON here are **static illustrative strings**.
 
 ```java
 public class Main {
@@ -318,14 +318,14 @@ public class Main {
 }
 ```
 
-Biên dịch bằng JDK 17 hoặc mới hơn:
+Compile with JDK 17 or newer:
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
 java Main
 ```
 
-**Stdout chính xác khi chạy chương trình:**
+**Exact stdout when running the program:**
 
 ```text
 SQL=SELECT id, name | FROM customers | WHERE status = ? | ORDER BY id
@@ -335,17 +335,17 @@ MESSAGE=Xin chào Lan, | Đơn DH-42 đã được xác nhận.
 TRAILING_NEWLINE=true
 ```
 
-Giải thích kết quả:
+Output explanation:
 
-1. `sql.stripTrailing().replace("\n", " | ")` biến các lần xuống dòng của truy vấn thành ` | ` chỉ để **dễ quan sát**. Bản SQL gốc vẫn giữ cấu trúc nhiều dòng và ký hiệu tham số `?`. `stripTrailing()` loại ký tự xuống dòng cuối trong chuỗi dùng để in.
-2. `json.contains("\"count\": 2")` là `true`, chứng minh dấu `"` nằm đúng trong chuỗi JSON; đây **không phải** một bài kiểm thử JSON parser và không chứng minh dữ liệu JSON bất kỳ đều hợp lệ.
-3. `html.contains(...)` là `true` vì dữ liệu `A&B <ready>` được escape khi chèn vào text node, tạo các entity HTML tương ứng.
-4. `message` được tạo bằng `.formatted("Lan", "DH-42")`; `stripTrailing()` dùng riêng để in một dòng kiểm chứng với dấu phân cách ` | `.
-5. `message.endsWith("\n")` là `true`, vì closing delimiter của text block đứng ở dòng riêng và văn bản có ký tự LF cuối. Hành vi này cần để ý khi so sánh chuỗi hoặc gửi nội dung ra hệ thống khác.
+1. `sql.stripTrailing().replace("\n", " | ")` converts line breaks in the query into ` | ` solely for **readability**. The original SQL retains its multiline structure and `?` parameter placeholder. `stripTrailing()` removes the final newline in the string used for printing.
+2. `json.contains("\"count\": 2")` is `true`, proving `"` characters appear properly inside the JSON string; this is **not** a JSON parser check and does not prove arbitrary JSON data is valid.
+3. `html.contains(...)` is `true` because `A&B <ready>` was escaped when inserted into a text node, producing the corresponding HTML entities.
+4. `message` was created with `.formatted("Lan", "DH-42")`; `stripTrailing()` is used only to print a single verification line separated by ` | `.
+5. `message.endsWith("\n")` is `true` because the closing delimiter of the text block sits on its own line and the text has a trailing LF. Watch out for this behavior when comparing strings or sending content to other systems.
 
-## 8. Kiểm soát indentation, whitespace và ký tự đặc biệt
+## 8. Controlling Indentation, Whitespace, and Special Characters
 
-### 8.1. Thụt lề trong mã nguồn không đồng nghĩa thụt lề trong String
+### 8.1. Indentation in Source Code Does Not Mean Indentation in the String
 
 ```java
 String sample = """
@@ -354,11 +354,11 @@ String sample = """
         """;
 ```
 
-Nội dung thực tế là `"first\n  second\n"`: Java bỏ phần lề chung của các dòng theo quy tắc text block, nhưng giữ **hai dấu cách có chủ ý** trước `second`. Đây là cách viết thích hợp khi muốn JSON/HTML có mức lồng nhau dễ nhìn mà không phải đếm thủ công toàn bộ khoảng trắng thụt lề của Java.
+The actual content is `"first\n  second\n"`: Java removes the common margin of the lines per text block rules, while keeping the **two intentional spaces** before `second`. This is ideal when you want nested JSON/HTML to remain readable without manually counting all Java indentation spaces.
 
-Vị trí dấu `"""` đóng có thể ảnh hưởng tới mức lề được loại bỏ. Khi thay đổi định dạng mã bằng IDE, cần kiểm tra xem chuỗi kết quả còn đúng ý hay không, nhất là với SQL nhạy cảm về ký tự hoặc kiểm thử snapshot.
+The position of the closing `"""` can affect how much margin is removed. When reformatting code with an IDE, verify that the resulting string still matches expectations—especially for character-sensitive SQL or snapshot tests.
 
-### 8.2. Chuỗi có xuống dòng cuối hay không?
+### 8.2. Does the String Have a Trailing Newline or Not?
 
 ```java
 String withNewline = """
@@ -372,21 +372,21 @@ System.out.println(withNewline.equals("hello\n")); // true
 System.out.println(withoutNewline.equals("hello")); // true
 ```
 
-Hai đoạn text block tương tự nhau ở mắt người đọc nhưng **khác chuỗi kết quả**. Nếu định dạng cần khớp chính xác với tiêu chuẩn bên ngoài, hãy xác định trước có cần xuống dòng kết thúc hay không và viết test tương ứng.
+Both text blocks look similar to a human reader, yet **produce different strings**. If the format must match an external standard exactly, decide upfront whether a trailing newline is needed and write corresponding tests.
 
-### 8.3. Text block vẫn hỗ trợ escape sequence
+### 8.3. Text Blocks Still Support Escape Sequences
 
-Text blocks không phải *raw string*. Các escape thông thường như `\n`, `\t`, `\"`, `\\` vẫn được xử lý theo quy tắc Java. Ngoài ra:
+Text blocks are not *raw strings*. Standard escapes such as `\n`, `\t`, `\"`, and `\\` are still processed according to Java rules. Additionally:
 
-- `\s` biểu diễn **một dấu cách** có thể giúp giữ khoảng trắng cuối dòng khi cần.
-- Dấu backslash ở cuối dòng nội dung có thể **nối dòng**, không đưa ký tự xuống dòng đó vào chuỗi kết quả.
-- Muốn chứa chuỗi có ba dấu nháy kép liên tiếp, phải escape ít nhất một dấu nháy để không vô tình kết thúc text block.
+- `\s` represents **a single space**, helping preserve trailing whitespace when needed.
+- A backslash at the end of a content line **joins lines** without adding that newline to the resulting string.
+- To include a sequence of three consecutive double quotes, escape at least one quote so the text block does not terminate accidentally.
 
-Những kỹ thuật này dành cho **trường hợp cần định dạng thật sự chính xác**. Trong SQL/JSON/HTML thông thường, hãy giữ cấu trúc đơn giản và tránh dùng escape phức tạp khi không cần.
+These techniques are meant for **cases requiring exact formatting**. In everyday SQL/JSON/HTML, keep the layout simple and avoid complicated escapes when unnecessary.
 
-### 8.4. Ký tự `%` và định dạng thông điệp
+### 8.4. The `%` Character and Message Formatting
 
-Với `String.formatted`, `%` là ký hiệu bắt đầu format specifier. Nếu mẫu thông điệp muốn in dấu phần trăm thực sự, viết `%%` trong mẫu khi gọi `formatted`:
+With `String.formatted`, `%` introduces a format specifier. If a message template needs to print a literal percent sign, write `%%` in the template when calling `formatted`:
 
 ```java
 String notice = """
@@ -397,60 +397,60 @@ String notice = """
 System.out.println(notice);
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Hoàn tất 100%.
 Tác vụ: Tải dữ liệu
 ```
 
-Không cần `%%` khi chỉ dùng text block như một `String` thông thường mà **không gọi** `formatted`/`String.format`. Lựa chọn công cụ định dạng ảnh hưởng đến cách diễn giải `%`.
+`%%` is not needed when using a text block simply as an ordinary `String` **without calling** `formatted`/`String.format`. Choosing a formatting tool affects how `%` is interpreted.
 
-## 9. Những lỗi thường gặp khi dùng text block theo từng định dạng
+## 9. Common Mistakes When Using Text Blocks by Format
 
-| Tình huống | Hệ quả hoặc hiểu nhầm | Cách dùng đúng |
+| Scenario | Consequence or Misconception | Correct Usage |
 | --- | --- | --- |
-| Viết text block rồi nghĩ nó tự chạy SQL | `String` không phải câu lệnh thực thi | Truyền `String` cho JDBC hoặc công cụ truy vấn phù hợp |
-| Dùng `formatted(userInput)` để nhét giá trị vào SQL | Có nguy cơ SQL injection và lỗi dấu nháy | `PreparedStatement` + `?` + `setXxx` |
-| Ghép giá trị động trực tiếp vào JSON | Dấu nháy, backslash và ký tự điều khiển có thể làm JSON sai | Dùng JSON serializer |
-| Dùng `formatted` cho HTML chứa dữ liệu người dùng | Có nguy cơ XSS | Escape đúng **ngữ cảnh HTML** hoặc dùng template engine |
-| Coi text block là raw string | Escape sequence vẫn được Java xử lý | Kiểm tra backslash, `\n`, `\t` và nháy kép |
-| Bỏ qua newline cuối | Test hoặc nội dung gửi đi có ký tự `\n` ngoài ý muốn | Kiểm tra vị trí delimiter đóng / `endsWith("\n")` |
-| Cho rằng indentation Java giữ nguyên tất cả | Chuỗi có thể mất phần thụt lề chung | Thử `equals` với chuỗi mong đợi, kiểm tra bản in |
-| Chèn `%` vào template có gọi `formatted` | `Formatter` diễn giải dấu `%` | Dùng `%%` cho dấu phần trăm nguyên nghĩa |
-| Không có newline sau dấu `"""` mở | Sai cú pháp text block | Đặt nội dung ở dòng sau opening delimiter |
-| Đặt dữ liệu không tin cậy vào chính format string | Có thể làm hỏng định dạng hoặc gây lỗi format | Giữ mẫu cố định, truyền dữ liệu làm đối số |
+| Writing a SQL text block and thinking it executes SQL | A `String` is not an executable query | Pass the `String` to JDBC or an appropriate query API |
+| Using `formatted(userInput)` to insert values into SQL | Risk of SQL injection and quote errors | `PreparedStatement` + `?` + `setXxx` |
+| Concatenating dynamic values directly into JSON | Quotes, backslashes, and control characters can break JSON | Use a JSON serializer |
+| Using `formatted` for HTML containing user data | Risk of XSS | Escape properly for **HTML context** or use a template engine |
+| Treating text blocks as raw strings | Escape sequences are still processed by Java | Check backslashes, `\n`, `\t`, and quotes |
+| Ignoring the trailing newline | Tests or outgoing payloads get an unintended `\n` | Check closing delimiter position / `endsWith("\n")` |
+| Assuming Java preserves all indentation | String may lose the common margin | Test `equals` against the expected string and inspect output |
+| Putting `%` in a template passed to `formatted` | `Formatter` interprets `%` | Use `%%` for a literal percent sign |
+| Missing newline after opening `"""` | Invalid text block syntax | Start content on the line after the opening delimiter |
+| Putting untrusted data into the format string itself | Can corrupt formatting or throw format errors | Keep the template fixed and pass data as arguments |
 
-### Ví dụ không hợp lệ về cú pháp
+### Syntactically Invalid Example
 
 ```java
-// Sai: opening delimiter của text block phải được theo sau bởi line terminator.
+// Wrong: a text block's opening delimiter must be followed by a line terminator.
 // String invalid = """one line""";
 ```
 
-Dòng trên được comment để nhấn mạnh **đây không phải cú pháp Java hợp lệ**. Nếu chỉ cần một chuỗi một dòng, dùng string literal `"one line"`.
+The line above is commented out to emphasize that **this is not valid Java syntax**. If you only need a single-line string, use the regular string literal `"one line"`.
 
-## 10. Khi nào chọn text block, khi nào chọn công cụ khác?
+## 10. When to Choose Text Blocks vs. Other Tools?
 
-**Chọn text block** khi phần lớn nội dung là **văn bản cố định nhiều dòng** và việc trình bày gần với định dạng đích làm mã nguồn dễ hiểu hơn:
+**Choose text blocks** when most of the content is **fixed multiline text** and laying it out close to the target format makes source code easier to understand:
 
-- SQL truy vấn tương đối dài, với placeholder phù hợp.
-- JSON fixture hoặc payload mẫu cố định trong kiểm thử.
-- HTML fragment tĩnh hay markup đơn giản.
-- Mẫu thông báo nhiều dòng có vài đối số định dạng đã kiểm soát.
+- Reasonably long SQL queries with proper placeholders.
+- JSON fixtures or fixed sample payloads in tests.
+- Static HTML fragments or simple markup.
+- Multiline message templates with a few controlled format arguments.
 
-**Chọn công cụ chuyên dụng** khi nội dung có nhiều dữ liệu động hoặc yêu cầu kiểm tra an toàn/đúng định dạng:
+**Choose specialized tools** when the content involves substantial dynamic data or requires format/safety validation:
 
-- **SQL:** JDBC prepared statements, API truy vấn tham số hóa hoặc ORM có hỗ trợ bind.
-- **JSON:** serializer/parser có kiểm tra và mã hóa đúng.
-- **HTML:** template engine, escaping theo ngữ cảnh, HTML sanitizer khi chấp nhận markup đầu vào.
-- **Thông báo đa ngôn ngữ/phức tạp:** resource bundles, message template engine hoặc i18n framework có xử lý locale/plural.
+- **SQL:** JDBC prepared statements, parameterized query APIs, or ORMs supporting binding.
+- **JSON:** serializers/parsers with proper validation and encoding.
+- **HTML:** template engines, context-aware escaping, and HTML sanitizers when accepting markup input.
+- **Multilingual/complex messages:** resource bundles, message template engines, or i18n frameworks handling locale/plurals.
 
-Text block và công cụ chuyên dụng **không loại trừ nhau**. Ví dụ một prepared statement vẫn lấy chuỗi SQL từ text block; HTML template có thể sử dụng text block làm nguồn mẫu cố định; một JSON serializer có thể dùng text block làm fixture kiểm thử trong khi payload động vẫn được serialize chính xác.
+Text blocks and specialized tools **are not mutually exclusive**. For instance, a prepared statement can still take its SQL string from a text block; an HTML template can use text blocks as fixed fixtures; a JSON serializer can be tested against text-block fixtures while dynamic payloads are still serialized properly.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Vì sao đoạn SQL bên dưới chưa an toàn khi `status` là dữ liệu người dùng?
+**Question 1.** Why is the SQL snippet below unsafe when `status` is user-supplied data?
 
 ```java
 String query = """
@@ -458,9 +458,9 @@ String query = """
         """.formatted(status);
 ```
 
-Vì `formatted` **chèn chữ vào cú pháp SQL**, không dùng bind parameter. Cách tốt hơn là `WHERE status = ?` rồi `PreparedStatement.setString(...)`.
+Because `formatted` **interpolates text into SQL syntax** instead of using parameter binding. A better approach is `WHERE status = ?` with `PreparedStatement.setString(...)`.
 
-**Câu 2.** Text block này chứa bao nhiêu lần xuống dòng cuối nội dung?
+**Question 2.** How many trailing line breaks does this text block have at the end of its content?
 
 ```java
 String html = """
@@ -468,21 +468,21 @@ String html = """
         """;
 ```
 
-Nó có **một dấu LF kết thúc** sau `</p>`. Không có một dòng rỗng thứ hai chỉ vì delimiter đóng nằm ở dòng riêng.
+It has **one trailing LF** after `</p>`. There is no second blank line merely because the closing delimiter sits on its own line.
 
-**Câu 3.** Tại sao không nên dùng `"<p>%s</p>".formatted(userInput)` với dữ liệu người dùng tùy ý?
+**Question 3.** Why should `"<p>%s</p>".formatted(userInput)` not be used with arbitrary user input?
 
-Vì nội dung có thể chứa HTML markup. Với text node, phải escape ký tự thích hợp hoặc dùng công cụ render có bảo vệ XSS theo ngữ cảnh.
+Because the input may contain HTML markup. For a text node, escape characters appropriately or use a rendering tool with context-aware XSS protection.
 
-**Câu 4.** Có thể giữ text block để làm JSON mẫu cố định mà vẫn dùng serializer cho dữ liệu JSON sinh động không?
+**Question 4.** Can you use text blocks for fixed JSON fixtures while still using a serializer for dynamic JSON data?
 
-Có. Text block chỉ là `String`. Dữ liệu tĩnh do ứng dụng kiểm soát có thể được ghi trực tiếp; dữ liệu động nên được tạo qua serializer.
+Yes. A text block is just a `String`. Static application-controlled data can be written directly; dynamic data should be produced via a serializer.
 
-**Ghi nhớ:** Text blocks giúp viết **chuỗi nhiều dòng dễ đọc**. Dấu nháy kép thông thường ít phải escape, nhưng Java vẫn áp dụng quy tắc indentation, escape và newline. Với SQL, JSON và HTML, **an toàn của dữ liệu động không đến từ text block**: hãy bind tham số SQL, serialize JSON, escape HTML đúng ngữ cảnh; với mẫu thông điệp, kiểm soát format string và số lượng đối số.
+**Key takeaway:** Text blocks make **multiline strings easier to read**. Ordinary double quotes rarely need escaping, yet Java still applies indentation, escape, and newline rules. For SQL, JSON, and HTML, **safety for dynamic data does not come from text blocks**: bind SQL parameters, serialize JSON, and escape HTML for the right context; for message templates, control the format string and argument count.
 
-### Tham khảo chính thức
+### Official References
 
-- [JEP 378 — Text Blocks, chuẩn từ Java 15](https://openjdk.org/jeps/378).
+- [JEP 378 — Text Blocks, standard since Java 15](https://openjdk.org/jeps/378).
 - [Java Language Specification — Text Blocks (`3.10.6)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-3.html#jls-3.10.6).
 - [Java SE API — String.formatted](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)).
 - [Java SE API — PreparedStatement](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/PreparedStatement.html).

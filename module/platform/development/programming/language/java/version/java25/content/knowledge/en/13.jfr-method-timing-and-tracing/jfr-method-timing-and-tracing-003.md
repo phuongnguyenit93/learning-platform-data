@@ -1,168 +1,168 @@
-# Phân biệt thống kê thời gian phương thức với sự kiện truy vết từng lần gọi
+# Distinguishing Method Timing Statistics from Per-Invocation Trace Events
 
-Khi một phương thức Java chạy chậm, có hai câu hỏi khác nhau cần trả lời:
+When a Java method runs slowly, there are two distinct questions to answer:
 
-- **Phương thức này nhìn chung mất bao lâu?** Có bao nhiêu lần gọi, thời gian tối thiểu, trung bình và tối đa là bao nhiêu?
-- **Một lần gọi cụ thể đã diễn ra như thế nào?** Nó bắt đầu lúc nào, chạy trên thread nào, mất bao lâu và được gọi từ đường stack nào?
+- **How long does this method take overall?** How many times was it called, and what are the minimum, average, and maximum times?
+- **How did a specific invocation unfold?** When did it start, which thread did it run on, how long did it take, and from which stack path was it called?
 
-Java 25 đưa hai khả năng này vào **JDK Flight Recorder (JFR)** qua **JEP 520 — JFR Method Timing & Tracing**. Sự khác biệt được thể hiện bằng hai event:
+Java 25 brings both capabilities into **JDK Flight Recorder (JFR)** via **JEP 520 — JFR Method Timing & Tracing**. The distinction is expressed through two events:
 
-- **jdk.MethodTiming:** tổng hợp thời gian thực thi theo phương thức, gồm số lần gọi và min/average/max.
-- **jdk.MethodTrace:** ghi một event cho từng lần gọi phương thức được chọn, kèm timestamp, duration, thread và stack trace.
+- **jdk.MethodTiming:** aggregates execution times per method, including invocation count and min/average/max.
+- **jdk.MethodTrace:** records an event for each invocation of a selected method, with timestamp, duration, thread, and stack trace.
 
-Cả hai dùng bytecode instrumentation ở runtime và được cấu hình bằng filter. Bạn không cần tự thêm log vào từng method hoặc viết Java agent chỉ để đo những phương thức được JFR hỗ trợ. Bài này thuộc chương **Đo và truy vết JFR** của module **JAVA_VERSION_JAVA25**, tập trung chọn đúng chế độ đo, đọc dữ liệu và kiểm soát chi phí khi chạy trong ứng dụng thực tế.
+Both use bytecode instrumentation at runtime and are configured via filters. You do not need to manually add logging to every method or write a Java agent just to measure JFR-supported methods. This lesson belongs to the **JFR Method Timing and Tracing** chapter of the **JAVA_VERSION_JAVA25** module, focusing on picking the right measurement mode, reading the data, and controlling overhead in real applications.
 
-> **Phạm vi Java 25:** JEP 520 là tính năng JDK 25 đã phát hành ổn định, không phải preview và không cần cờ --enable-preview. Bài cũng đối chiếu với method sampling của JFR để tránh nhầm số lượng mẫu CPU với số lần gọi thật. Các ví dụ dùng java, jcmd và jfr đi kèm JDK 25.
+> **Java 25 Scope:** JEP 520 is a stable feature released in JDK 25, not a preview feature, and does not require the --enable-preview flag. This lesson also contrasts it with JFR method sampling to avoid mistaking CPU sample counts for actual invocation counts. Examples use the java, jcmd, and jfr tools bundled with JDK 25.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt sampling profiler, thống kê thời gian phương thức và trace từng lần gọi.
-2. Giải thích jdk.MethodTiming tổng hợp dữ liệu gì và vì sao thời gian được báo là xấp xỉ wall-clock time.
-3. Dùng jdk.MethodTrace để xem từng invocation cùng stack trace.
-4. Cấu hình filter theo class, method hoặc annotation trong JDK 25.
-5. Chọn threshold và throttle để kiểm soát số event và overhead.
-6. Bắt đầu, kiểm tra, dump và dừng JFR recording bằng công cụ JDK.
-7. Đọc jfr view method-timing, jfr view jdk.MethodTrace, jfr view hot-methods và jfr summary.
-8. Kết hợp timing, trace, CPU samples và các event chờ để tìm nguyên nhân của một method chậm.
-9. Biết giới hạn của method tracing và cách bảo vệ file .jfr trong môi trường production.
+1. Distinguish a sampling profiler, method timing statistics, and per-invocation tracing.
+2. Explain what jdk.MethodTiming aggregates and why reported times approximate wall-clock time.
+3. Use jdk.MethodTrace to inspect individual invocations alongside stack traces.
+4. Configure filters by class, method, or annotation in JDK 25.
+5. Choose thresholds and throttling to control event volume and overhead.
+6. Start, check, dump, and stop JFR recordings using JDK tools.
+7. Read jfr view method-timing, jfr view jdk.MethodTrace, jfr view hot-methods, and jfr summary.
+8. Combine timing, trace, CPU samples, and wait events to diagnose why a method is slow.
+9. Understand the limits of method tracing and how to protect .jfr files in production environments.
 
-## 2. Ba cách quan sát phương thức trong JFR
+## 2. Three Ways to Observe Methods in JFR
 
-Không phải mọi dữ liệu được nhóm theo method đều có cùng ý nghĩa. Cần phân biệt ba loại sau.
+Not all data grouped by method means the same thing. Distinguish these three approaches:
 
-| Cách quan sát | Cơ chế | Dữ liệu nhận được | Có đếm chính xác từng invocation? |
+| Observation Approach | Mechanism | Data Received | Counts Every Invocation Accurately? |
 |---|---|---|---|
-| **Method sampling** (jdk.ExecutionSample) | JVM lấy mẫu stack của thread đang chạy theo chu kỳ | Phân bố mẫu theo method/stack, giúp tìm code tiêu thụ CPU | Không |
-| **Method timing** (jdk.MethodTiming) | Bytecode instrumentation đo từng lần thực thi rồi tổng hợp theo method | Invocation count, minimum, average, maximum duration | Có bộ đếm invocation cho method đã instrument; thời gian là xấp xỉ |
-| **Method tracing** (jdk.MethodTrace) | Bytecode instrumentation ghi event cho từng lần gọi phù hợp filter | Timestamp, duration, thread, method và stack trace của từng lần gọi | Có, đối với invocation được filter và không bị threshold/throttle loại bỏ |
+| **Method sampling** (jdk.ExecutionSample) | JVM periodically samples stacks of running threads | Distribution of samples by method/stack, helping locate CPU-consuming code | No |
+| **Method timing** (jdk.MethodTiming) | Bytecode instrumentation measures each execution and aggregates per method | Invocation count, minimum, average, maximum duration | Has an invocation counter for instrumented methods; times are approximate |
+| **Method tracing** (jdk.MethodTrace) | Bytecode instrumentation emits an event for each matching invocation | Timestamp, duration, thread, method, and stack trace of each call | Yes, for filtered invocations not dropped by threshold/throttle |
 
 ```mermaid
 flowchart TD
-    A["Một method trong ứng dụng"] --> B["JFR method sampling"]
+    A["A method in the application"] --> B["JFR method sampling"]
     A --> C["JFR MethodTiming"]
     A --> D["JFR MethodTrace"]
-    B --> E["Các stack sample"]
+    B --> E["Stack samples"]
     E --> F["Hot methods / CPU profile"]
     C --> G["Count + min / average / max"]
-    D --> H["Event riêng cho mỗi invocation"]
+    D --> H["Separate event per invocation"]
     H --> I["Timestamp + duration + thread + stack"]
 ```
 
-### 2.1. Method sampling trả lời câu hỏi về CPU
+### 2.1. Method Sampling Answers Questions About CPU
 
-JFR có event **jdk.ExecutionSample**. JVM lấy mẫu stack của những thread đang thực thi code. Những method xuất hiện trong nhiều mẫu thường là nơi ứng dụng tiêu thụ nhiều thời gian CPU tương đối trong khoảng recording.
+JFR provides the **jdk.ExecutionSample** event. The JVM samples stacks of threads executing code. Methods appearing in many samples are typically where the application spends a large relative share of CPU time during the recording.
 
-Sampling không ghi một event cho mỗi lần method được gọi. Nếu một method được gọi 100.000 lần nhưng mỗi lần rất ngắn, sample count không nhất thiết bằng 100.000. Ngược lại, một method chạy lâu có thể xuất hiện trong nhiều mẫu dù chỉ được gọi một vài lần.
+Sampling does not emit an event for every method call. If a method is invoked 100,000 times with each call being very short, the sample count will not necessarily be 100,000. Conversely, a long-running method may appear in many samples even if invoked only a few times.
 
-Sampling cũng tập trung vào thread đang chạy. Thread đang ngủ, chờ I/O hoặc chờ lock thường không được lấy mẫu như thread đang thực thi code. Vì vậy, sampling phù hợp để tìm CPU hotspot; nó không phải phép đo đầy đủ wall-clock latency của request.
+Sampling also focuses on runnable/running threads. Threads that are sleeping, waiting on I/O, or waiting on a lock are typically not sampled as executing code. Thus, sampling works well for finding CPU hotspots; it is not a complete measurement of request wall-clock latency.
 
-### 2.2. Method timing trả lời câu hỏi về phân bố thời gian theo method
+### 2.2. Method Timing Answers Questions About Per-Method Time Distribution
 
-**jdk.MethodTiming** gom thời gian của các lần gọi theo method được chọn. Một hàng kết quả có thể cho biết:
+**jdk.MethodTiming** aggregates call durations for selected methods. A result row can report:
 
-- **Invocations:** số lần method được gọi trong khoảng recording.
-- **Minimum Time:** thời gian nhỏ nhất ước lượng.
-- **Average Time:** thời gian trung bình ước lượng.
-- **Maximum Time:** thời gian lớn nhất ước lượng.
+- **Invocations:** number of times the method was called in the recording window.
+- **Minimum Time:** estimated minimum duration.
+- **Average Time:** estimated average duration.
+- **Maximum Time:** estimated maximum duration.
 
-Dữ liệu này giúp phát hiện method có số lần gọi lớn, average cao hoặc maximum bất thường. Tuy nhiên, bảng tổng hợp không chỉ ra chính xác invocation nào là lần chậm nhất, xảy ra lúc nào hoặc request nào gọi nó.
+This data helps surface methods with high call counts, high averages, or unusual maximums. However, the summary table does not pinpoint which exact invocation was slowest, when it occurred, or which request triggered it.
 
-### 2.3. Method trace trả lời câu hỏi về từng invocation
+### 2.3. Method Trace Answers Questions About Individual Invocations
 
-**jdk.MethodTrace** ghi event riêng cho từng lần gọi method đã chọn và vượt qua điều kiện ghi. Mỗi event có thể cung cấp:
+**jdk.MethodTrace** emits a separate event for each invocation of a selected method that passes recording criteria. Each event can provide:
 
-- Thời điểm bắt đầu và thời lượng.
-- Method được instrument.
-- Thread thực hiện invocation.
-- Stack trace để xem đường gọi.
-- Thứ tự các invocation trong khoảng recording.
+- Start time and duration.
+- Instrumented method.
+- Thread executing the invocation.
+- Stack trace showing the call path.
+- Ordering of invocations within the recording window.
 
-Method trace giúp điều tra một lần gọi cụ thể hoặc tái dựng đường gọi của một thao tác. Đổi lại, số event có thể tăng rất nhanh nếu method được gọi với tần suất cao.
+Method trace helps investigate a specific call or reconstruct an operation's call path. In return, event counts can grow very quickly if the method is invoked at high frequency.
 
-## 3. JEP 520 trong Java 25
+## 3. JEP 520 in Java 25
 
-**JEP 520 — JFR Method Timing & Tracing** mở rộng JFR bằng bytecode instrumentation để đo và truy vết method invocation. Hai event chính:
+**JEP 520 — JFR Method Timing & Tracing** extends JFR with bytecode instrumentation to time and trace method invocations. The two primary events:
 
-| Event | Dạng dữ liệu | Dùng khi |
+| Event | Data Shape | Use When |
 |---|---|---|
-| **jdk.MethodTiming** | Thống kê tổng hợp theo method | Muốn biết method nào được gọi nhiều, min/average/max ra sao |
-| **jdk.MethodTrace** | Event theo từng invocation | Muốn biết một lần gọi diễn ra lúc nào, trên thread nào và từ stack nào |
+| **jdk.MethodTiming** | Per-method aggregate statistics | You want to know which methods are called often and their min/average/max |
+| **jdk.MethodTrace** | Per-invocation event | You want to know when a call happened, on which thread, and from which stack |
 
-Các điểm quan trọng:
+Key points:
 
-- Chỉ các method khớp filter mới được instrument theo cấu hình tương ứng.
-- Filter có thể chọn class, method cụ thể, tên method hoặc annotation.
-- jdk.MethodTiming phù hợp để tổng hợp dữ liệu trong khoảng recording.
-- jdk.MethodTrace tạo dữ liệu chi tiết theo từng lần gọi; threshold và throttle giúp giới hạn lượng event.
-- Thời gian method bao gồm cả thời gian chờ trong method, không chỉ CPU time.
-- JFR vẫn ghi dữ liệu trong file .jfr cùng các event JVM khác, nên có thể đối chiếu method với GC, lock, I/O và thread events.
+- Only methods matching the filter are instrumented according to the configuration.
+- Filters can select classes, specific methods, method names, or annotations.
+- jdk.MethodTiming suits aggregating data across a recording interval.
+- jdk.MethodTrace produces per-invocation detail; threshold and throttle help bound event volume.
+- Method duration includes wait time inside the method, not just CPU time.
+- JFR stores data in the .jfr file alongside other JVM events, allowing correlation with GC, locks, I/O, and thread events.
 
-JEP 520 không thay thế JFR sampling. Ba cơ chế trả lời các câu hỏi khác nhau và có thể được sử dụng kết hợp trong một lần điều tra.
+JEP 520 does not replace JFR sampling. The three mechanisms answer different questions and can be combined in a single investigation.
 
-## 4. Hiểu đúng thời gian được đo
+## 4. Understanding the Measured Time
 
-Một điểm quan trọng là **wall-clock duration khác CPU time**.
+A crucial point is that **wall-clock duration differs from CPU time**.
 
-Giả sử một method xử lý đơn hàng mất 120 ms:
+Suppose an order-processing method takes 120 ms:
 
-- 8 ms thực thi CPU.
-- 70 ms chờ database.
-- 25 ms chờ lock.
-- 17 ms chịu ảnh hưởng của scheduling và các khoảng chờ khác.
+- 8 ms executing on CPU.
+- 70 ms waiting on the database.
+- 25 ms waiting on a lock.
+- 17 ms affected by scheduling and other waits.
 
-MethodTiming và MethodTrace đo thời gian trôi qua trong phạm vi method được instrument. Giá trị có thể bao gồm cả thời gian chờ, không chỉ thời gian thread thực sự chạy trên CPU.
+MethodTiming and MethodTrace measure elapsed time within the instrumented method's scope. The value can include waiting time, not only time the thread spent actively running on the CPU.
 
-| Dữ liệu | Phản ánh điều gì? | Không thể kết luận trực tiếp |
+| Data | What It Reflects | Cannot Conclude Directly |
 |---|---|---|
-| MethodTiming average/max | Thời gian trôi qua trong method theo thống kê | Method dùng CPU tương ứng từng ấy thời gian |
-| MethodTrace duration | Thời gian của một invocation cụ thể | Tất cả duration đều do code trong method gây ra |
-| jdk.ExecutionSample | Stack của thread được lấy mẫu khi đang chạy | Tổng thời gian wall-clock của method hoặc số lần gọi |
-| jdk.JavaMonitorEnter | Thời gian chờ vào monitor được ghi nhận | Toàn bộ thời gian chờ database/network |
-| jdk.SocketRead / jdk.SocketWrite | Thời gian thao tác socket được ghi nhận | Mọi loại latency trong ứng dụng |
+| MethodTiming average/max | Statistical elapsed time inside the method | That the method used that amount of CPU time |
+| MethodTrace duration | Elapsed time of a specific invocation | That all duration was caused by code in the method |
+| jdk.ExecutionSample | Stacks of threads sampled while running | Total wall-clock method time or invocation count |
+| jdk.JavaMonitorEnter | Recorded wait time to enter a monitor | Total database/network wait time |
+| jdk.SocketRead / jdk.SocketWrite | Recorded socket operation duration | Every kind of latency in the application |
 
-Nếu method timing cao nhưng method sampling không cho thấy CPU hotspot tương ứng, hãy điều tra I/O, lock, thread park, GC hoặc dependency bên ngoài. Nếu timing cao và sampling cũng tập trung vào method đó, có thể method vừa tiêu thụ CPU vừa có latency lớn.
+If method timing is high while method sampling shows no corresponding CPU hotspot, investigate I/O, locks, thread parks, GC, or external dependencies. If both timing and sampling point to the same method, the method may be both CPU-intensive and high-latency.
 
-## 5. Bật Method Timing bằng JDK 25
+## 5. Enabling Method Timing in JDK 25
 
-Cách trực tiếp nhất là dùng tùy chọn **method-timing** của **-XX:StartFlightRecording**. Ví dụ, đo method submit của OrderService:
+The most direct way is using the **method-timing** option of **-XX:StartFlightRecording**. For example, timing OrderService's submit method:
 
 ```bash
 java -XX:StartFlightRecording=method-timing='com.example.orders.OrderService::submit',dumponexit=true,filename=method-timing.jfr \
      -jar app.jar
 ```
 
-Giải thích:
+Explanation:
 
-- method-timing yêu cầu JFR tổng hợp thời gian cho method khớp filter.
-- com.example.orders.OrderService::submit chỉ rõ class và method cần đo.
-- dumponexit=true ghi recording ra file khi JVM kết thúc bình thường.
-- filename=method-timing.jfr đặt tên file recording.
-- Ứng dụng vẫn chạy bình thường trên HotSpot JVM.
+- method-timing tells JFR to aggregate timing for methods matching the filter.
+- com.example.orders.OrderService::submit specifies the class and method to measure.
+- dumponexit=true writes the recording to file on normal JVM exit.
+- filename=method-timing.jfr names the recording file.
+- The application runs normally on the HotSpot JVM.
 
-Đây là ví dụ giả định ứng dụng đóng gói thành app.jar và có class com.example.orders.OrderService. Hãy thay tên class/method bằng tên thực trong ứng dụng.
+This example assumes the application is packaged as app.jar and contains com.example.orders.OrderService. Replace the class and method names with actual ones from your application.
 
-### 5.1. Đọc kết quả tổng hợp
+### 5.1. Reading Aggregate Results
 
-Sau khi recording hoàn tất:
+After the recording finishes:
 
 ```bash
 jfr summary method-timing.jfr
 jfr view method-timing method-timing.jfr
 ```
 
-View method-timing hiển thị bảng thống kê theo method, thường có các cột:
+The method-timing view shows a per-method statistics table, typically with these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| Timed Method | Tên method được đo, có thể kèm signature |
-| Invocations | Số invocation trong recording |
-| Minimum Time | Thời gian nhỏ nhất ước lượng |
-| Average Time | Thời gian trung bình ước lượng |
-| Maximum Time | Thời gian lớn nhất ước lượng |
+| Timed Method | Measured method name, possibly with signature |
+| Invocations | Invocation count in the recording |
+| Minimum Time | Estimated minimum time |
+| Average Time | Estimated average time |
+| Maximum Time | Estimated maximum time |
 
-Ví dụ minh họa dạng kết quả:
+Illustrative output format example:
 
 ```text
 Timed Method                                  Invocations  Minimum Time  Average Time  Maximum Time
@@ -172,39 +172,39 @@ PaymentService.authorize(Payment)                       80       1.3 ms        5
 InventoryService.reserve(String, int)                  80       0.4 ms        1.2 ms        6.8 ms
 ```
 
-Các số trên chỉ minh họa định dạng. Không dùng chúng làm benchmark hoặc cam kết hiệu năng. Dữ liệu thật phụ thuộc workload, JDK build, filter và khoảng recording.
+These numbers only illustrate the format. Do not treat them as benchmarks or performance guarantees. Actual data depends on workload, JDK build, filters, and recording window.
 
-### 5.2. Diễn giải thống kê
+### 5.2. Interpreting Statistics
 
-Giả sử một method có invocation count lớn, average time thấp nhưng maximum time cao hơn nhiều lần average. Method đó có thể thường chạy nhanh nhưng thỉnh thoảng bị chậm do I/O, lock, GC hoặc dependency có latency biến động. Chỉ nhìn average sẽ che khuất tail latency.
+Suppose a method has a high invocation count, low average time, yet a maximum time many times higher than the average. That method may usually be fast while occasionally stalling due to I/O, locks, GC, or a dependency with variable latency. Looking only at the average hides tail latency.
 
-Nếu invocation count lớn và average cũng cao, method có thể là hotspot quan trọng. Hãy kết hợp với hot-methods để xác định phần CPU và các event chờ để tìm nguyên nhân.
+If both invocation count and average are high, the method may be a major hotspot. Combine with hot-methods to isolate the CPU portion and with wait events to pinpoint the cause.
 
-**Giới hạn:** MethodTiming cung cấp min/average/max, không tự tạo đầy đủ histogram hoặc percentile p95/p99. Nếu cần phân vị latency theo từng request hoặc theo nhóm nghiệp vụ, hãy dùng tracing/metrics phù hợp hoặc phân tích các event chi tiết.
+**Limitation:** MethodTiming provides min/average/max, not a full histogram or p95/p99 percentiles. If you need latency percentiles per request or business category, use appropriate tracing/metrics or analyze detailed events.
 
-## 6. Bật Method Trace để xem từng lần gọi
+## 6. Enabling Method Trace to Inspect Individual Calls
 
-Method tracing dùng event **jdk.MethodTrace**. Ví dụ ghi lại từng invocation của OrderService.submit:
+Method tracing uses the **jdk.MethodTrace** event. Example recording each invocation of OrderService.submit:
 
 ```bash
 java -XX:StartFlightRecording=jdk.MethodTrace#filter='com.example.orders.OrderService::submit',filename=method-trace.jfr,dumponexit=true \
      -jar app.jar
 ```
 
-Sau khi ứng dụng chạy xong:
+After the application finishes:
 
 ```bash
 jfr summary method-trace.jfr
 jfr view --cell-height 30 --width 200 jdk.MethodTrace method-trace.jfr
 ```
 
-Để xem event chi tiết ở dạng text:
+To inspect detailed events as text:
 
 ```bash
 jfr print --events jdk.MethodTrace --stack-depth 32 method-trace.jfr
 ```
 
-Một event method trace có thể hiển thị các trường như:
+A method trace event may display fields like:
 
 ```text
 jdk.MethodTrace {
@@ -219,136 +219,136 @@ jdk.MethodTrace {
 }
 ```
 
-Đây là ví dụ minh họa cách trình bày, không phải output thực từ ứng dụng. Khi có nhiều invocation, mỗi lần gọi được ghi thành một event riêng nếu nó khớp filter và vượt qua các điều kiện recording.
+This is an illustrative formatting example, not real application output. When multiple invocations occur, each call is recorded as a separate event if it matches the filter and satisfies recording conditions.
 
-### 6.1. Method trace cho biết thêm điều gì?
+### 6.1. What Else Does Method Trace Tell You?
 
-Giả sử method submit được gọi 100 lần. Bảng MethodTiming có thể cho thấy maximum là 47 ms, nhưng không xác định invocation nào đạt 47 ms. Method trace cho phép tìm event có duration cao nhất, xem timestamp, thread và stack trace của invocation đó.
+Suppose submit is called 100 times. The MethodTiming table might show a maximum of 47 ms, without identifying which invocation hit 47 ms. Method trace lets you find the event with the highest duration and inspect its timestamp, thread, and stack trace.
 
-Từ event cụ thể, bạn có thể đối chiếu thời điểm với:
+From that specific event, you can correlate timestamps with:
 
-- jdk.SocketRead hoặc jdk.SocketWrite.
-- jdk.JavaMonitorEnter hoặc jdk.JavaMonitorWait.
+- jdk.SocketRead or jdk.SocketWrite.
+- jdk.JavaMonitorEnter or jdk.JavaMonitorWait.
 - jdk.ThreadPark.
-- Các event GC.
-- Các method trace lồng nhau trong cùng luồng xử lý.
+- GC events.
+- Nested method traces on the same execution flow.
 
-Điều này giúp chuyển từ câu hỏi “method nào chậm?” sang “lần gọi nào chậm, xảy ra khi nào và có dấu hiệu chờ ở đâu?”.
+This moves the investigation from “which method is slow?” to “which call was slow, when did it occur, and where is there evidence of waiting?”.
 
-### 6.2. Trace từng invocation không đồng nghĩa distributed tracing
+### 6.2. Per-Invocation Tracing Is Not Distributed Tracing
 
-jdk.MethodTrace theo dõi method invocation bên trong một JVM. Nó không tự tạo OpenTelemetry span, không truyền trace context qua HTTP/message broker và không thay thế distributed tracing giữa nhiều process.
+jdk.MethodTrace tracks method invocations within a single JVM. It does not automatically create OpenTelemetry spans, propagate trace context across HTTP/message brokers, or replace distributed tracing across multiple processes.
 
-Nếu cần theo dõi request xuyên qua gateway, service, queue và database ở nhiều process, dùng hệ thống distributed tracing. JFR method trace có thể bổ sung dữ liệu chi tiết bên trong một JVM khi cần phân tích sâu.
+To follow a request through a gateway, services, queues, and databases across multiple processes, use a distributed tracing system. JFR method trace can supplement it with deep in-JVM detail when intensive analysis is needed.
 
-## 7. Filter: chỉ đo những method có ý nghĩa
+## 7. Filters: Measure Only Meaningful Methods
 
-JFR hỗ trợ filter cho jdk.MethodTiming và jdk.MethodTrace. Cú pháp filter có các dạng:
+JFR supports filters for jdk.MethodTiming and jdk.MethodTrace. Filter syntax takes these forms:
 
-| Dạng filter | Ví dụ | Ý nghĩa |
+| Filter Form | Example | Meaning |
 |---|---|---|
-| Class | com.example.orders.OrderService | Chọn các method trong class |
-| Class + method | com.example.orders.OrderService::submit | Chọn method cụ thể trong class |
-| Tên method | ::submit | Chọn method có tên submit theo filter |
-| Annotation | @jakarta.ws.rs.GET | Chọn method được đánh dấu annotation tương ứng |
-| Nhiều target | A::method;B::method | Ghép nhiều target bằng dấu chấm phẩy |
+| Class | com.example.orders.OrderService | Selects methods in the class |
+| Class + method | com.example.orders.OrderService::submit | Selects a specific method in the class |
+| Method name | ::submit | Selects methods named submit matching the filter |
+| Annotation | @jakarta.ws.rs.GET | Selects methods marked with the corresponding annotation |
+| Multiple targets | A::method;B::method | Combines multiple targets separated by semicolons |
 
-Ví dụ filter hai method:
+Example filtering two methods:
 
 ```bash
 java -XX:StartFlightRecording=jdk.MethodTrace#filter='com.example.orders.OrderService::submit;com.example.payment.PaymentService::authorize',filename=trace.jfr,dumponexit=true \
      -jar app.jar
 ```
 
-Filter có thể dùng cùng cho event jdk.MethodTiming thông qua setting filter, hoặc dùng tùy chọn method-timing để bật chế độ tổng hợp thời gian.
+The same filter can be applied to jdk.MethodTiming via its filter setting, or via the method-timing option to enable aggregate timing mode.
 
-### 7.1. Chọn đúng phạm vi
+### 7.1. Choosing the Right Scope
 
-Bắt đầu bằng một method hoặc một nhóm nhỏ có nghi vấn. Sau khi có kết quả, mở rộng filter nếu cần.
+Start with one method or a small suspect group. Once you have results, expand the filter if needed.
 
-Tránh chọn tất cả method trong framework hoặc toàn bộ thư viện ngay từ đầu. Một ứng dụng web có thể gọi hàng nghìn method cho mỗi request; tracing diện rộng tạo nhiều event, file recording lớn và overhead không cần thiết.
+Avoid selecting all framework methods or entire libraries from the outset. A web application may invoke thousands of methods per request; broad tracing produces excessive events, large recording files, and unnecessary overhead.
 
-### 7.2. Overload và constructor
+### 7.2. Overloads and Constructors
 
-Nếu class có nhiều overload cùng tên, filter theo class và method có thể chọn nhiều signature tương ứng. Dùng thông tin signature trong kết quả để phân biệt overload.
+If a class has multiple overloads with the same name, a class-and-method filter can match all corresponding signatures. Use signature details in the output to distinguish overloads.
 
-JFR filter cũng có thể chọn constructor bằng ::<init> và static initializer bằng ::<clinit>. Chỉ bật các mục này khi cần phân tích chi phí khởi tạo object/class.
+JFR filters can also select constructors via ::<init> and static initializers via ::<clinit>. Enable these only when analyzing object or class initialization costs.
 
-## 8. Threshold và throttle: điều khiển lượng trace
+## 8. Threshold and Throttle: Controlling Trace Volume
 
-Method tracing có thể tạo event cho từng lần gọi. Với method tần suất cao, lượng dữ liệu tăng nhanh. JFR có các setting để giới hạn event.
+Method tracing can emit an event for every invocation. For high-frequency methods, data volume grows rapidly. JFR provides settings to limit events.
 
 ### 8.1. Threshold
 
-threshold là thời lượng tối thiểu để event được ghi. Ví dụ chỉ lưu các lần gọi submit mất ít nhất 10 ms:
+threshold is the minimum duration required to record an event. For example, saving only submit calls that take at least 10 ms:
 
 ```bash
 java -XX:StartFlightRecording=jdk.MethodTrace#filter='com.example.orders.OrderService::submit',jdk.MethodTrace#threshold=10ms,filename=slow-methods.jfr,dumponexit=true \
      -jar app.jar
 ```
 
-Nếu muốn ghi mọi invocation phù hợp filter, dùng threshold bằng 0:
+To record every invocation matching the filter, set threshold to 0:
 
 ```bash
 java -XX:StartFlightRecording=jdk.MethodTrace#filter='com.example.orders.OrderService::submit',jdk.MethodTrace#threshold=0ns,filename=all-calls.jfr,dumponexit=true \
      -jar app.jar
 ```
 
-Threshold giúp giảm event theo thời lượng. Khi đặt threshold 10 ms, event ngắn hơn ngưỡng không xuất hiện; do đó recording không còn thể hiện mọi invocation.
+Threshold reduces event volume by duration. When a 10 ms threshold is set, calls shorter than the threshold are omitted; consequently, the recording no longer reflects every invocation.
 
 ### 8.2. Throttle
 
-throttle giới hạn số event tối đa trong một đơn vị thời gian. Ví dụ:
+throttle caps the maximum number of events per unit of time. For example:
 
 ```text
 jdk.MethodTrace#throttle=100/s
 ```
 
-Throttle có thể giảm volume trong method rất nóng, nhưng một số invocation sẽ không được ghi. Không dùng recording đã throttle để suy ra tổng số lần gọi thật.
+Throttle can curb volume on very hot methods, though some invocations will not be recorded. Do not use a throttled recording to infer total actual call counts.
 
-### 8.3. Stack trace
+### 8.3. Stack Trace
 
-Stack trace hữu ích để biết caller, nhưng làm event lớn hơn và tăng chi phí ghi. Giữ stack trace khi cần phân tích đường gọi; tắt nếu chỉ cần method, thread và duration và muốn giảm dung lượng.
+Stack traces are helpful for identifying callers, but enlarge events and increase recording cost. Keep stack traces enabled when analyzing call paths; turn them off if you only need method, thread, and duration and want smaller files.
 
-### 8.4. Bảng lựa chọn
+### 8.4. Selection Table
 
-| Mục tiêu | Filter | Threshold | Throttle |
+| Goal | Filter | Threshold | Throttle |
 |---|---|---:|---|
-| Tìm các lần gọi rất chậm | Method cụ thể | Ví dụ 10 ms | Có thể đặt nếu tần suất vẫn cao |
-| Kiểm tra mọi invocation trong một test ngắn | Method cụ thể | 0 ns | Off |
-| Theo dõi method tần suất rất cao | Method cụ thể | Theo ngưỡng điều tra | Giới hạn có chủ đích |
-| Đo thống kê tổng hợp | jdk.MethodTiming | Theo mục tiêu đo | Thường không cần trace event |
-| Tìm CPU hotspot trước khi chọn method | jdk.ExecutionSample | Sampling period | Không áp dụng như method trace |
+| Find very slow calls | Specific method | e.g., 10 ms | Can be set if rate remains high |
+| Inspect every invocation in a short test | Specific method | 0 ns | Off |
+| Monitor a very high-frequency method | Specific method | Matching investigation cutoff | Deliberate cap |
+| Measure aggregate statistics | jdk.MethodTiming | Matching measurement goal | Usually no trace events needed |
+| Find CPU hotspots before choosing methods | jdk.ExecutionSample | Sampling period | Not applied like method trace |
 
-Không có một ngưỡng đúng cho mọi ứng dụng. Hãy bắt đầu ở staging, kiểm tra số event, kích thước recording và overhead rồi mới chọn cấu hình production.
+There is no single right threshold for every application. Start in staging, inspect event counts, recording size, and overhead, and then pick a production configuration.
 
-## 9. Kết hợp MethodTiming, MethodTrace và Hot Methods
+## 9. Combining MethodTiming, MethodTrace, and Hot Methods
 
-Một quy trình điều tra hiệu quả thường có ba bước:
+An effective investigation workflow typically has three steps:
 
-1. Dùng **Hot Methods** để tìm nơi tiêu thụ CPU đáng chú ý.
-2. Dùng **MethodTiming** để xem invocation count và min/average/max của method nghi vấn.
-3. Dùng **MethodTrace** có filter hẹp để tìm các invocation bất thường và stack trace tương ứng.
+1. Use **Hot Methods** to locate notable CPU consumers.
+2. Use **MethodTiming** to check invocation counts and min/average/max of suspect methods.
+3. Use narrowly filtered **MethodTrace** to find anomalous invocations and their stack traces.
 
-### 9.1. Bước 1: tìm CPU hotspot bằng sampling
+### 9.1. Step 1: Locate CPU Hotspots via Sampling
 
-Chạy profiling recording có thời lượng giới hạn:
+Run a time-bounded profiling recording:
 
 ```bash
 java -XX:StartFlightRecording=filename=cpu-profile.jfr,settings=profile,duration=60s \
      -jar app.jar
 ```
 
-Đọc các method có nhiều mẫu:
+Inspect methods with many samples:
 
 ```bash
 jfr view hot-methods cpu-profile.jfr
 jfr print --events jdk.ExecutionSample --stack-depth 20 cpu-profile.jfr
 ```
 
-hot-methods tổng hợp các method theo sample. Đây là chỉ báo thống kê về code được lấy mẫu khi thread đang chạy, không phải bảng đếm chính xác mọi lần gọi.
+hot-methods aggregates methods by sample count. It is a statistical indicator of code sampled while threads are running, not an exact counter of every call.
 
-### 9.2. Bước 2: đo thống kê method nghi vấn
+### 9.2. Step 2: Measure Aggregate Statistics for Suspect Methods
 
 ```bash
 java -XX:StartFlightRecording=method-timing='com.example.orders.OrderService::submit',dumponexit=true,filename=timing.jfr \
@@ -356,9 +356,9 @@ java -XX:StartFlightRecording=method-timing='com.example.orders.OrderService::su
 jfr view method-timing timing.jfr
 ```
 
-So sánh invocation count và min/average/max trong cùng một workload đại diện.
+Compare invocation counts and min/average/max across a representative workload.
 
-### 9.3. Bước 3: truy vết invocation chậm
+### 9.3. Step 3: Trace Slow Invocations
 
 ```bash
 java -XX:StartFlightRecording=jdk.MethodTrace#filter='com.example.orders.OrderService::submit',jdk.MethodTrace#threshold=10ms,filename=trace.jfr,dumponexit=true \
@@ -366,287 +366,287 @@ java -XX:StartFlightRecording=jdk.MethodTrace#filter='com.example.orders.OrderSe
 jfr view jdk.MethodTrace trace.jfr
 ```
 
-Tìm các event có duration cao, kiểm tra thread và stack trace. Đối chiếu thời điểm với các event I/O, lock và GC trong cùng recording hoặc recording tương ứng.
+Locate events with high duration and inspect threads and stack traces. Correlate timestamps with I/O, lock, and GC events in the same or corresponding recording.
 
-### 9.4. Cách diễn giải kết hợp
+### 9.4. Combined Interpretation
 
-| Kết quả | Hướng điều tra |
+| Result | Investigation Direction |
 |---|---|
-| Hot Methods cao, MethodTiming average/max cao | Method có thể vừa tốn CPU vừa kéo dài wall-clock time |
-| Hot Methods thấp, MethodTiming max cao | Kiểm tra I/O, lock, scheduling, GC hoặc downstream latency |
-| Invocation count rất cao, average thấp | Xem chi phí cộng dồn, allocation và khả năng giảm số lần gọi |
-| Average thấp nhưng maximum cao | Tìm tail invocation bằng MethodTrace và đối chiếu sự kiện chờ |
-| MethodTrace cho thấy nhiều stack caller | Xác định caller nào tạo phần lớn invocation hoặc latency |
-| MethodTiming count khác kỳ vọng | Kiểm tra filter, thời lượng recording và phạm vi workload |
+| High Hot Methods, high MethodTiming average/max | Method may be both CPU-intensive and slow in wall-clock time |
+| Low Hot Methods, high MethodTiming max | Inspect I/O, locks, scheduling, GC, or downstream latency |
+| Very high invocation count, low average | Check cumulative cost, allocation, and potential to reduce call count |
+| Low average but high maximum | Find tail invocations with MethodTrace and correlate wait events |
+| MethodTrace shows multiple caller stacks | Determine which caller produces most invocations or latency |
+| MethodTiming count differs from expectation | Check filter, recording duration, and workload scope |
 
-Sampling và method timing đo hai khía cạnh khác nhau. Đừng kết luận method không quan trọng chỉ vì sample count thấp; một method có thể chủ yếu chờ I/O và vẫn là nguồn latency lớn.
+Sampling and method timing measure two different dimensions. Do not conclude a method is unimportant merely because its sample count is low; a method may spend most of its time waiting on I/O and still be a major source of latency.
 
-## 10. Điều khiển recording trên JVM đang chạy
+## 10. Controlling Recordings on a Running JVM
 
-JFR có thể được điều khiển bằng jcmd khi JVM đang hoạt động. Điều này hữu ích để kiểm tra hoặc dump một recording đã được khởi chạy.
+JFR can be controlled with jcmd while a JVM is running. This is useful for inspecting or dumping an already-started recording.
 
-Liệt kê JVM:
+List JVMs:
 
 ```bash
 jcmd -l
 ```
 
-Kiểm tra recording đang chạy:
+Check running recordings:
 
 ```bash
 jcmd <pid> JFR.check
 ```
 
-Dump dữ liệu recording ra file mà không cần kết thúc recording:
+Dump recording data to a file without stopping the recording:
 
 ```bash
 jcmd <pid> JFR.dump name=method-investigation filename=method-investigation.jfr
 ```
 
-Dừng recording và ghi file:
+Stop the recording and write the file:
 
 ```bash
 jcmd <pid> JFR.stop name=method-investigation filename=method-investigation-final.jfr
 ```
 
-<pid> là process ID của JVM. Tên recording phải khớp recording đang hoạt động. jcmd phải chạy trên cùng máy và với user/group phù hợp với tiến trình Java.
+<pid> is the JVM's process ID. The recording name must match an active recording. jcmd must be run on the same host as an appropriate user/group for the Java process.
 
-**Lưu ý về Method Timing/Trace:** hãy cấu hình filter tương ứng khi khởi chạy recording bằng -XX:StartFlightRecording theo ví dụ ở các phần trước. JFR.check, JFR.dump và JFR.stop dùng để quản lý recording đã có; chúng không tự chọn method cần instrument.
+**Note on Method Timing/Trace:** configure the corresponding filters when starting the recording with -XX:StartFlightRecording as shown earlier. JFR.check, JFR.dump, and JFR.stop manage existing recordings; they do not by themselves choose which methods to instrument.
 
-## 11. JFR file và công cụ phân tích
+## 11. JFR Files and Analysis Tools
 
-JFR ghi dữ liệu vào file nhị phân .jfr. Các lệnh thường dùng:
+JFR writes data to binary .jfr files. Common commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| jfr summary file.jfr | Thống kê event type, số event và kích thước |
-| jfr view method-timing file.jfr | Xem thống kê MethodTiming |
-| jfr view jdk.MethodTrace file.jfr | Xem bảng event MethodTrace |
-| jfr print --events jdk.MethodTrace file.jfr | In event chi tiết |
-| jfr print --events jdk.ExecutionSample file.jfr | Xem sampled stack |
-| jfr metadata --events jdk.MethodTrace file.jfr | Xem metadata/field layout của event |
-| jfr --help view | Liệt kê view có sẵn trong JDK đang dùng |
+| jfr summary file.jfr | Summarize event types, counts, and sizes |
+| jfr view method-timing file.jfr | View MethodTiming statistics |
+| jfr view jdk.MethodTrace file.jfr | View MethodTrace event table |
+| jfr print --events jdk.MethodTrace file.jfr | Print detailed events |
+| jfr print --events jdk.ExecutionSample file.jfr | View sampled stacks |
+| jfr metadata --events jdk.MethodTrace file.jfr | Inspect event metadata/field layout |
+| jfr --help view | List views available in the current JDK |
 
-JDK Mission Control (JMC) có thể giúp duyệt timeline, event, stack trace và các view hiệu năng bằng giao diện đồ họa. Dù dùng CLI hay JMC, hãy kiểm tra file recording có chứa event cần thiết trước khi đưa ra kết luận.
+JDK Mission Control (JMC) helps browse timelines, events, stack traces, and performance views graphically. Whether using CLI or JMC, verify that the recording contains the expected events before drawing conclusions.
 
-### 11.1. Đọc event MethodTrace theo thời gian
+### 11.1. Reading MethodTrace Events Over Time
 
-Dùng jfr view jdk.MethodTrace để xem nhiều invocation trong một bảng. Dùng jfr print khi cần field chi tiết hoặc stack trace dài hơn:
+Use jfr view jdk.MethodTrace to scan many invocations in a table. Use jfr print when you need detailed fields or deeper stack traces:
 
 ```bash
 jfr print --events jdk.MethodTrace --stack-depth 64 method-trace.jfr
 ```
 
-Stack depth mặc định có thể ngắn hơn mức cần thiết để thấy caller sâu. Tăng độ sâu chỉ khi cần; recording chứa nhiều stack dài sẽ làm dữ liệu lớn hơn.
+The default stack depth may be shorter than needed to reach deep callers. Increase depth only when required; recordings holding many deep stacks increase data volume.
 
-### 11.2. Đọc thống kê recording
+### 11.2. Reading Recording Statistics
 
 ```bash
 jfr summary method-trace.jfr
 ```
 
-Kiểm tra:
+Check:
 
-- Recording kéo dài bao lâu.
-- Có bao nhiêu event jdk.MethodTrace.
-- Có bao nhiêu event jdk.MethodTiming.
-- Có jdk.ExecutionSample hay không.
-- File có đủ khoảng workload cần phân tích hay bị dừng sớm.
+- How long the recording lasted.
+- How many jdk.MethodTrace events exist.
+- How many jdk.MethodTiming events exist.
+- Whether jdk.ExecutionSample is present.
+- Whether the file covers the target workload window or ended prematurely.
 
-Nếu số event bằng 0, hãy kiểm tra filter, recording settings, threshold và phiên bản JDK trước khi kết luận method không được gọi.
+If event counts are 0, inspect the filter, recording settings, threshold, and JDK version before concluding the method was not called.
 
-## 12. Phân biệt JFR MethodTrace với custom JFR event
+## 12. Distinguishing JFR MethodTrace from Custom JFR Events
 
-JEP 520 phù hợp khi mục tiêu là instrument method invocation theo filter. Có trường hợp ứng dụng cần ghi dữ liệu nghiệp vụ mà method trace không biết, ví dụ orderId, tenant, resultCode hoặc loại operation.
+JEP 520 works well when the goal is instrumenting method invocations by filter. Sometimes an application needs to record business data that method trace does not know about, such as orderId, tenant, resultCode, or operation type.
 
-Khi đó, ứng dụng có thể định nghĩa custom event bằng cách kế thừa jdk.jfr.Event, thêm field và gọi begin(), end(), commit(). Custom event giúp gắn payload nghiệp vụ vào khoảng thời gian của một operation.
+In those cases, the application can define a custom event by subclassing jdk.jfr.Event, adding fields, and calling begin(), end(), and commit(). Custom events attach business payloads to an operation's time interval.
 
-| Cơ chế | Ai định nghĩa phạm vi? | Dữ liệu chính |
+| Mechanism | Who Defines Scope? | Primary Data |
 |---|---|---|
-| jdk.MethodTiming | Filter JFR chọn method | Thống kê thời gian theo method |
-| jdk.MethodTrace | Filter JFR chọn method | Invocation event và stack trace |
-| Custom JFR event | Developer chọn operation trong code | Duration và field nghiệp vụ do ứng dụng cung cấp |
+| jdk.MethodTiming | JFR filter selects methods | Per-method timing statistics |
+| jdk.MethodTrace | JFR filter selects methods | Invocation events and stack traces |
+| Custom JFR event | Developer marks operations in code | Duration and application-supplied business fields |
 
-Ví dụ custom event phù hợp để đo một nghiệp vụ như checkout, một lần gọi downstream hoặc một bước xử lý batch. Nó không cần thiết chỉ để đo method thông thường khi JEP 520 đã cung cấp method timing/tracing.
+For example, custom events fit measuring a business flow like checkout, a downstream call, or a batch step. They are unnecessary for measuring ordinary methods when JEP 520 already provides method timing/tracing.
 
-## 13. Chi phí và giới hạn cần tính đến
+## 13. Costs and Limits to Account For
 
-Bytecode instrumentation giúp JFR quan sát method invocation, nhưng không miễn phí. Phạm vi instrumentation và số event cần được giới hạn theo mục tiêu điều tra.
+Bytecode instrumentation enables JFR to observe method invocations, but it is not free. Instrumentation scope and event counts must be bounded to the investigation goal.
 
-### 13.1. Chi phí theo chế độ
+### 13.1. Cost by Mode
 
-| Chế độ | Dung lượng dữ liệu | Chi phí thường gặp | Mục tiêu |
+| Mode | Data Volume | Typical Cost | Goal |
 |---|---|---|---|
-| Sampling với profile.jfc | Vừa phải | Có overhead do lấy mẫu và các event bổ sung | Tìm CPU hotspot |
-| MethodTiming hẹp | Thấp hơn trace chi tiết trong nhiều trường hợp | Instrumentation và tổng hợp theo method | Thống kê invocation và thời gian |
-| MethodTrace hẹp | Có thể tăng nhanh | Instrumentation, event creation, stack trace và I/O recording | Xem từng invocation |
-| MethodTrace rộng | Rất lớn | Có thể ảnh hưởng đáng kể throughput/latency | Chỉ dùng ngắn hạn trong môi trường kiểm soát |
+| Sampling with profile.jfc | Moderate | Overhead from sampling and additional events | Find CPU hotspots |
+| Narrow MethodTiming | Lower than detailed tracing in many cases | Instrumentation and per-method aggregation | Invocation counts and time statistics |
+| Narrow MethodTrace | Can grow quickly | Instrumentation, event creation, stack traces, and recording I/O | Inspect individual invocations |
+| Broad MethodTrace | Very large | Can noticeably affect throughput/latency | Use short-term only in controlled environments |
 
-Không có con số overhead cố định cho mọi ứng dụng. Hãy đo trên cùng workload với và không bật recording, đặc biệt nếu method được gọi hàng triệu lần mỗi phút.
+There is no fixed overhead figure for all applications. Measure under the same workload with and without recording enabled, especially if methods are called millions of times per minute.
 
-### 13.2. Chọn recording settings phù hợp
+### 13.2. Choosing Appropriate Recording Settings
 
-JFR cung cấp hai cấu hình thường dùng:
+JFR provides two commonly used configurations:
 
-- default.jfc: thu thập ít dữ liệu hơn, phù hợp recording liên tục với overhead thấp.
-- profile.jfc: thu thập nhiều dữ liệu hơn, phù hợp profiling trong khoảng thời gian ngắn.
+- default.jfc: collects less data, suitable for continuous low-overhead recording.
+- profile.jfc: collects more data, suitable for short-term profiling.
 
-Method Timing/Trace có filter riêng. Đừng bật mọi event và instrument toàn bộ code nếu chỉ cần đo một vài method. Giữ recording ngắn, đặt maxage/maxsize khi chạy liên tục và dump dữ liệu đúng thời điểm.
+Method Timing/Trace have their own filters. Do not enable all events and instrument the entire codebase if you only need to measure a few methods. Keep recordings short, set maxage/maxsize for continuous runs, and dump data at the right time.
 
-### 13.3. Không nhầm wall-clock duration với CPU time
+### 13.3. Do Not Confuse Wall-Clock Duration with CPU Time
 
-Nếu MethodTiming báo submit() mất 200 ms, điều đó không có nghĩa CPU chạy 200 ms. Method có thể chờ database, lock hoặc scheduler. Dùng các event JFR khác để xác định thành phần thời gian chờ.
+If MethodTiming reports submit() took 200 ms, that does not mean the CPU ran for 200 ms. The method may have waited on a database, lock, or scheduler. Use other JFR events to identify the waiting components.
 
-### 13.4. Không nhầm method trace với trace xuyên service
+### 13.4. Do Not Confuse Method Trace with Cross-Service Tracing
 
-jdk.MethodTrace không tự tạo trace ID xuyên JVM. Nếu muốn liên kết một request với nhiều service, cần distributed tracing. Nếu muốn đưa business ID vào JFR, hãy dùng custom event có field phù hợp và tuân thủ chính sách dữ liệu.
+jdk.MethodTrace does not automatically create cross-JVM trace IDs. To correlate a request across multiple services, use distributed tracing. To bring business IDs into JFR, use custom events with appropriate fields and follow data policies.
 
-## 14. Bảo vệ file recording
+## 14. Protecting Recording Files
 
-File .jfr có thể chứa tên class/method, stack trace, thread name, thông tin môi trường và payload từ custom events. Hãy xử lý recording như dữ liệu chẩn đoán nội bộ.
+.jfr files can contain class/method names, stack traces, thread names, environment info, and payloads from custom events. Treat recordings as internal diagnostic data.
 
-- Giới hạn quyền đọc/ghi file.
-- Không ghi token, mật khẩu, session cookie hoặc dữ liệu cá nhân nhạy cảm vào custom event.
-- Giữ recording trong thời gian cần thiết cho điều tra.
-- Scrub hoặc lọc event nhạy cảm trước khi chia sẻ ra ngoài.
-- Không tải recording production lên nơi công khai hoặc ticket không có quyền truy cập.
-- Ghi rõ JDK build, JVM options, thời gian capture và workload khi so sánh kết quả.
+- Restrict file read/write permissions.
+- Do not write tokens, passwords, session cookies, or sensitive personal data into custom events.
+- Retain recordings only as long as needed for the investigation.
+- Scrub or filter sensitive events before sharing externally.
+- Do not upload production recordings to public locations or unrestricted tickets.
+- Document the JDK build, JVM options, capture window, and workload when comparing results.
 
-Ví dụ loại bỏ một số event môi trường khỏi bản recording trước khi chia sẻ:
+Example removing certain environment events before sharing a recording:
 
 ```bash
 jfr scrub --exclude-events jdk.InitialEnvironmentVariable,jdk.InitialSystemProperty,jdk.JVMInformation original.jfr sanitized.jfr
 ```
 
-Scrub giúp loại bỏ các event được chỉ định; nó không tự phát hiện mọi secret trong custom event hoặc chuỗi dữ liệu ứng dụng. Hãy kiểm tra nội dung theo chính sách của tổ chức trước khi chia sẻ.
+Scrub removes the specified events; it does not automatically detect every secret inside custom events or application strings. Review contents against organizational policies before sharing.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| method-timing không có dữ liệu | Filter sai, method chưa chạy hoặc recording quá ngắn | Kiểm tra class/method, workload và jfr summary |
-| jdk.MethodTrace không xuất hiện | Event chưa được bật hoặc filter không khớp | Kiểm tra setting jdk.MethodTrace#filter, recording và JDK 25 |
-| MethodTrace có quá nhiều event | Filter quá rộng, threshold thấp hoặc throttle tắt | Thu hẹp filter, tăng threshold hoặc đặt throttle |
-| MethodTrace thiếu các invocation ngắn | Threshold lớn hơn duration của các lần gọi | Hạ threshold; nếu cần toàn bộ invocation, dùng 0ns |
-| Invocation count thấp hơn mong đợi | Workload chưa gọi đủ, filter không bao phủ overload hoặc recording dừng sớm | Kiểm tra scenario và signature method |
-| MethodTiming max cao nhưng hot-methods thấp | Method có thể chờ I/O/lock thay vì tiêu thụ CPU | Xem socket, monitor, park, GC và trace event |
-| Stack trace không đủ sâu | Stack depth đang thấp hoặc stack trace bị tắt | Tăng --stack-depth/bật stackTrace nếu cần |
-| Recording quá lớn | Trace nhiều method hoặc giữ dữ liệu quá lâu | Dùng filter hẹp, threshold, throttle, maxage/maxsize |
-| JFR overhead ảnh hưởng benchmark | Dùng profile/trace quá rộng hoặc thời gian ghi dài | Tách baseline không recording và recording ngắn |
-| Không thấy recording trong jcmd | PID sai, user không đủ quyền hoặc recording đã dừng | jcmd -l, JFR.check, kiểm tra user/process |
-| Không thấy event JEP 520 | Runtime không phải JDK 25+ phù hợp hoặc build/provider không hỗ trợ | Kiểm tra java --version và runtime thực của process |
+| method-timing has no data | Wrong filter, method did not run, or recording too short | Check class/method, workload, and jfr summary |
+| jdk.MethodTrace does not appear | Event not enabled or filter mismatch | Check jdk.MethodTrace#filter setting, recording, and JDK 25 |
+| MethodTrace has too many events | Filter too broad, low threshold, or throttle off | Narrow filter, raise threshold, or set throttle |
+| MethodTrace missing short invocations | Threshold higher than call durations | Lower threshold; use 0ns if all invocations are needed |
+| Invocation count lower than expected | Workload under-called method, filter missed overloads, or recording stopped early | Check scenario and method signatures |
+| MethodTiming max high but hot-methods low | Method likely waiting on I/O/locks rather than burning CPU | Inspect socket, monitor, park, GC, and trace events |
+| Stack trace not deep enough | Stack depth too low or stack traces disabled | Increase --stack-depth / enable stackTrace if needed |
+| Recording too large | Tracing too many methods or retaining data too long | Use narrow filter, threshold, throttle, maxage/maxsize |
+| JFR overhead skews benchmark | Profile/trace too broad or recording too long | Separate unrecorded baseline from short recordings |
+| Recording not visible in jcmd | Wrong PID, insufficient user permissions, or recording stopped | jcmd -l, JFR.check, verify user/process |
+| JEP 520 events missing | Runtime not a suitable JDK 25+ or unsupported build/provider | Check java --version and actual process runtime |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Practice Labs
 
-### Bài A — Đo thống kê thời gian một method
+### Lab A — Timing Statistics for One Method
 
-Tạo ứng dụng có OrderService.submit được gọi lặp lại với workload đại diện.
+Create an application where OrderService.submit is called repeatedly under a representative workload.
 
-1. Khởi chạy JDK 25 bằng method-timing filter.
-2. Ghi file method-timing.jfr.
-3. Chạy jfr view method-timing.
-4. Ghi invocation count, min, average và max.
-5. Thay đổi workload để tạo một số lần gọi chậm hơn và đo lại.
+1. Launch JDK 25 with a method-timing filter.
+2. Write method-timing.jfr.
+3. Run jfr view method-timing.
+4. Record invocation count, min, average, and max.
+5. Vary the workload to trigger some slower calls and measure again.
 
-**Sản phẩm:** lệnh chạy, file recording đã được phép chia sẻ, bảng kết quả và mô tả workload.
+**Deliverables:** run command, shareable recording file, results table, and workload description.
 
-### Bài B — Trace từng invocation
+### Lab B — Tracing Individual Invocations
 
-1. Dùng filter jdk.MethodTrace#filter cho OrderService.submit.
-2. Chạy một khoảng workload ngắn.
-3. Dùng jfr view jdk.MethodTrace và jfr print.
-4. Tìm invocation có duration lớn nhất.
-5. Ghi timestamp, thread và stack trace của event đó.
+1. Apply jdk.MethodTrace#filter to OrderService.submit.
+2. Run a short workload window.
+3. Use jfr view jdk.MethodTrace and jfr print.
+4. Find the invocation with the largest duration.
+5. Record that event's timestamp, thread, and stack trace.
 
-**Sản phẩm:** một bảng các invocation được chọn, nêu rõ vì sao lần gọi nào đáng điều tra.
+**Deliverables:** a table of selected invocations explaining why specific calls warrant investigation.
 
-### Bài C — So sánh threshold
+### Lab C — Comparing Thresholds
 
-Chạy cùng workload với hai cấu hình:
+Run the same workload under two configurations:
 
 - Threshold 0ns.
 - Threshold 10ms.
 
-So sánh số event, kích thước recording và số invocation chậm được giữ lại. Giải thích vì sao kết quả ở ngưỡng 10 ms không thể đại diện cho tổng số invocation.
+Compare event counts, recording size, and retained slow invocations. Explain why the 10 ms threshold result cannot represent the total invocation count.
 
-### Bài D — Kết hợp sampling và method timing
+### Lab D — Combining Sampling and Method Timing
 
-1. Chạy recording với settings=profile.
-2. Xem jfr view hot-methods.
-3. Chọn một method có nhiều sample.
-4. Đo method đó bằng method-timing.
-5. So sánh CPU sample và wall-clock timing.
-6. Nếu chênh lệch lớn, kiểm tra event I/O, lock hoặc thread park.
+1. Run a recording with settings=profile.
+2. Inspect jfr view hot-methods.
+3. Pick a method with many samples.
+4. Measure that method with method-timing.
+5. Compare CPU samples against wall-clock timing.
+6. If there is a large gap, inspect I/O, lock, or thread park events.
 
-### Bài E — Điều tra một tail invocation
+### Lab E — Investigating a Tail Invocation
 
-Dùng jdk.MethodTrace cho method có maximum time cao. Tìm invocation chậm nhất, xác định thread và stack trace. Đối chiếu timestamp với jdk.SocketRead, jdk.JavaMonitorEnter, jdk.ThreadPark hoặc GC event để hình thành giả thuyết nguyên nhân.
+Use jdk.MethodTrace on a method with a high maximum time. Find the slowest invocation and identify its thread and stack trace. Correlate its timestamp with jdk.SocketRead, jdk.JavaMonitorEnter, jdk.ThreadPark, or GC events to form a root-cause hypothesis.
 
-### Bài F — Đánh giá chi phí tracing
+### Lab F — Evaluating Tracing Cost
 
-Chạy cùng workload với:
+Run the same workload with:
 
-1. Không bật JFR.
-2. settings=profile và chỉ sampling.
-3. MethodTiming cho một method.
-4. MethodTrace cho cùng method với threshold 0.
-5. MethodTrace với threshold 10 ms.
+1. JFR disabled.
+2. settings=profile with sampling only.
+3. MethodTiming for one method.
+4. MethodTrace for the same method with threshold 0.
+5. MethodTrace with threshold 10 ms.
 
-Ghi throughput, latency, CPU, file size và số event. Không dùng recording có instrumentation làm kết quả benchmark duy nhất; xác nhận kết quả tối ưu bằng lượt chạy không tracing.
+Record throughput, latency, CPU, file size, and event count. Do not rely on instrumented recordings as your sole benchmark result; confirm optimization gains in an untraced run.
 
-## 17. Ma trận nghiệm thu
+## 17. Acceptance Matrix
 
-| Mã | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| JFR-MT-01 | Xác nhận runtime JDK 25 | JFR Method Timing & Tracing có sẵn |
-| JFR-MT-02 | Chạy method-timing cho một method | Có thống kê theo method |
-| JFR-MT-03 | Đọc jfr view method-timing | Có invocation count và min/average/max |
-| JFR-MT-04 | Bật jdk.MethodTrace#filter | Có event cho method được chọn |
-| JFR-MT-05 | Đọc jfr view jdk.MethodTrace | Thấy từng invocation event |
-| JFR-MT-06 | Đặt threshold 0ns | Không lọc invocation theo duration |
-| JFR-MT-07 | Đặt threshold 10ms | Invocation ngắn hơn ngưỡng không được ghi |
-| JFR-MT-08 | Dùng filter class + method | Chỉ instrument method phù hợp |
-| JFR-MT-09 | Dùng nhiều filter target | Các target được phân tách bằng dấu chấm phẩy |
-| JFR-MT-10 | So jdk.ExecutionSample với MethodTiming | Hiểu sample count không phải invocation count |
-| JFR-MT-11 | So MethodTiming với MethodTrace | Phân biệt thống kê tổng hợp và event từng lần gọi |
-| JFR-MT-12 | Đối chiếu method duration với I/O/lock events | Không nhầm wall-clock với CPU time |
-| JFR-MT-13 | Bật stack trace cho MethodTrace | Xác định caller chain của invocation |
-| JFR-MT-14 | Thu hẹp filter/throttle | Kiểm soát event volume |
-| JFR-MT-15 | Dùng jcmd JFR.check/dump/stop | Quản lý recording đang chạy |
-| JFR-MT-16 | Scrub recording trước chia sẻ | Loại bỏ event nhạy cảm đã chỉ định |
-| JFR-MT-17 | So sánh overhead giữa các chế độ | Có số liệu về chi phí instrumentation/recording |
-| JFR-MT-18 | Kiểm tra distributed tracing | Không coi MethodTrace là trace xuyên service |
+| JFR-MT-01 | Verify JDK 25 runtime | JFR Method Timing & Tracing available |
+| JFR-MT-02 | Run method-timing on one method | Per-method statistics present |
+| JFR-MT-03 | Read jfr view method-timing | Invocation count and min/average/max present |
+| JFR-MT-04 | Enable jdk.MethodTrace#filter | Events recorded for selected method |
+| JFR-MT-05 | Read jfr view jdk.MethodTrace | Individual invocation events visible |
+| JFR-MT-06 | Set threshold 0ns | No invocations filtered by duration |
+| JFR-MT-07 | Set threshold 10ms | Invocations shorter than threshold not recorded |
+| JFR-MT-08 | Use class + method filter | Only matching methods instrumented |
+| JFR-MT-09 | Use multiple filter targets | Targets separated by semicolons |
+| JFR-MT-10 | Compare jdk.ExecutionSample with MethodTiming | Understand sample count is not invocation count |
+| JFR-MT-11 | Compare MethodTiming with MethodTrace | Distinguish aggregate statistics from per-call events |
+| JFR-MT-12 | Correlate method duration with I/O/lock events | Do not confuse wall-clock with CPU time |
+| JFR-MT-13 | Enable stack trace for MethodTrace | Identify invocation caller chain |
+| JFR-MT-14 | Narrow filter/throttle | Event volume controlled |
+| JFR-MT-15 | Use jcmd JFR.check/dump/stop | Manage running recording |
+| JFR-MT-16 | Scrub recording before sharing | Specified sensitive events removed |
+| JFR-MT-17 | Compare overhead across modes | Instrumentation/recording cost figures recorded |
+| JFR-MT-18 | Verify distributed tracing scope | Do not treat MethodTrace as cross-service tracing |
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. JEP 520 bổ sung những event JFR nào trong Java 25?
-2. jdk.MethodTiming khác jdk.MethodTrace ở cách lưu dữ liệu như thế nào?
-3. Vì sao Invocations của MethodTiming không thể suy ra từ jdk.ExecutionSample?
-4. MethodTiming có cho biết CPU time chính xác của method không?
-5. Một method có average thấp nhưng maximum cao gợi ý điều gì?
-6. Khi nào cần xem từng invocation thay vì bảng tổng hợp?
-7. Filter com.example.Service::submit khác ::submit như thế nào?
-8. Dấu chấm phẩy trong filter được dùng để làm gì?
-9. Threshold 10 ms làm thay đổi ý nghĩa của recording ra sao?
-10. Vì sao trace toàn bộ method trong ứng dụng có thể tạo overhead lớn?
-11. JFR MethodTrace có thay thế OpenTelemetry distributed tracing không?
-12. Nếu MethodTiming cao nhưng Hot Methods thấp, nên kiểm tra nhóm event nào?
-13. jfr view method-timing và jfr view jdk.MethodTrace cho biết dữ liệu gì?
-14. Vì sao cần đo overhead của JFR trước khi bật tracing diện rộng trong production?
-15. Vì sao file .jfr cần được bảo vệ trước khi chia sẻ?
+1. Which JFR events does JEP 520 add in Java 25?
+2. How does jdk.MethodTiming differ from jdk.MethodTrace in how data is stored?
+3. Why cannot MethodTiming's Invocations count be inferred from jdk.ExecutionSample?
+4. Does MethodTiming report exact CPU time for a method?
+5. What does a method with a low average yet high maximum suggest?
+6. When should you inspect individual invocations instead of an aggregate table?
+7. How does the filter com.example.Service::submit differ from ::submit?
+8. What is the semicolon used for in a filter?
+9. How does a 10 ms threshold change the meaning of a recording?
+10. Why can tracing every method in an application create high overhead?
+11. Does JFR MethodTrace replace OpenTelemetry distributed tracing?
+12. If MethodTiming is high while Hot Methods is low, which event groups should you inspect?
+13. What data do jfr view method-timing and jfr view jdk.MethodTrace show?
+14. Why should you measure JFR overhead before enabling broad tracing in production?
+15. Why must .jfr files be protected before sharing?
 
-**Tiêu chí hoàn thành:** Bạn chọn đúng jdk.MethodTiming để lấy thống kê invocation và thời gian theo method, chọn jdk.MethodTrace để xem từng lần gọi, phân biệt cả hai với sampling profiler, cấu hình filter/threshold hợp lý và dùng dữ liệu JFR để xác định nguyên nhân của method chậm mà không nhầm wall-clock duration với CPU time.
+**Completion Criteria:** You select jdk.MethodTiming appropriately for per-method invocation counts and timing statistics, select jdk.MethodTrace to inspect individual calls, distinguish both from a sampling profiler, configure sensible filters/thresholds, and use JFR data to determine why a method is slow without confusing wall-clock duration with CPU time.
 
-## 19. Nguồn tham khảo chính thức
+## 19. Official References
 
 - [OpenJDK JEP 520 — JFR Method Timing & Tracing](https://openjdk.org/jeps/520)
 - [Inside.java — What's New in Java 25: JEP 520 Method Timing & Tracing](https://inside.java/2025/10/17/new-in-jdk-25-2-mins/)
 - [Inside.java — What's New for JFR in JDK 25](https://inside.java/2025/06/03/new-jfr-jdk25/)
-- [Oracle Java SE 25 — JFR package summary và filter grammar](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html)
+- [Oracle Java SE 25 — JFR package summary and filter grammar](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html)
 - [Oracle Java SE 25 — Event API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html)
-- [Oracle Java SE 25 — The java Command và StartFlightRecording](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
+- [Oracle Java SE 25 — The java Command and StartFlightRecording](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 - [Oracle Java SE 25 — The jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html)
 - [Oracle Java SE 25 — The jfr Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html)
 - [Oracle — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html)
 
-**Điểm cần nhớ:** jdk.MethodTiming cho biết một method được gọi bao nhiêu lần và thời gian min/average/max; jdk.MethodTrace cho biết từng invocation cụ thể. jdk.ExecutionSample là sampling thống kê để tìm CPU hotspot. Chọn đúng cơ chế theo câu hỏi cần trả lời, thu hẹp filter và kiểm soát recording để có dữ liệu đủ chi tiết mà vẫn giữ chi phí quan sát trong giới hạn.
+**Key Takeaways:** jdk.MethodTiming reports how many times a method was called and its min/average/max duration; jdk.MethodTrace reports individual invocations. jdk.ExecutionSample is statistical sampling to locate CPU hotspots. Choose the right mechanism for the question, narrow the filter, and bound the recording so you capture enough detail while keeping observation costs within limits.

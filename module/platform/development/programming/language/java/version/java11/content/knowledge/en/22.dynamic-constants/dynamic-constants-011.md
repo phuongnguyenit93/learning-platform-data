@@ -1,43 +1,43 @@
-# Java 11 — Kiểm thử thư viện bytecode với class file hiện hành
+# Java 11 — Testing Bytecode Libraries Against Current Class Files
 
-**Chủ đề:** Java 11 → **Hằng số động** (`CONSTANT_Dynamic`, thường gọi *condy*). Bài học hướng dẫn kiểm thử một thư viện đọc, sinh hoặc biến đổi bytecode — ví dụ **ASM** — khi phải xử lý cả class file Java 11 có hằng số động và **class file của các JDK hiện hành**. Kiểm thử không dừng ở “`ClassReader` không ném exception”: phải giữ được cấu trúc, ý nghĩa và thuộc tính cần bảo toàn sau biến đổi, đồng thời phân biệt khả năng **đọc bytecode** với khả năng **JVM thực thi** bytecode đó.
+**Topic:** Java 11 → **Dynamic Constants** (`CONSTANT_Dynamic`, often called *condy*). This lesson guides testing a library that reads, emits, or transforms bytecode — such as **ASM** — when it must handle both Java 11 class files containing dynamic constants and **class files from current JDKs**. Testing does not stop at "`ClassReader` throws no exception": it must preserve structure, semantics, and invariants after transformation, while distinguishing the ability to **read bytecode** from the ability of a **JVM to execute** that bytecode.
 
-**Special Note của module:** Chỉ lấy kiến thức **vẫn áp dụng hiện nay**, không sử dụng API incubator/lỗi thời. Các ví dụ được viết tương thích **Java 11**; một fixture class file của Java 27 được thư viện **phân tích nhưng không cố thực thi trên JDK cũ**. Phiên bản thư viện/định dạng được ghi rõ để có thể thay theo các bản phát hành sau này.
+**Module Special Note:** Use only knowledge **still applicable today**, with no incubator or obsolete APIs. Examples are written compatible with **Java 11**; a Java 27 class-file fixture is **parsed by the library without attempting to execute it on an older JDK**. Library/format versions are stated explicitly so they can be updated for later releases.
 
-**Mục tiêu sau bài:** Bạn sẽ biết `CONSTANT_Dynamic` (tag 17) khác `CONSTANT_InvokeDynamic` (tag 18) ra sao; các mốc major/minor version; lập ma trận parse/inspect/round-trip/transform/verify/load/execute; dùng ASM 9.11.1 tạo và kiểm hằng số động trong class file 55; đọc class file 71 hiện hành; chạy ví dụ Java và JUnit; kiểm cấu hình Maven, bảo vệ trước dữ liệu bytecode không đáng tin và thiết lập CI đa phiên bản JDK.
+**Lesson objectives:** You will learn how `CONSTANT_Dynamic` (tag 17) differs from `CONSTANT_InvokeDynamic` (tag 18); major/minor version milestones; how to build a parse/inspect/round-trip/transform/verify/load/execute matrix; how to use ASM 9.11.1 to emit and test dynamic constants in class file 55; how to read current class file 71; how to run Java and JUnit examples; and how to verify Maven configuration, guard against untrusted bytecode input, and set up multi-JDK CI.
 
-## 1. Vì sao “class file hiện hành” là vấn đề của thư viện bytecode?
+## 1. Why Are "Current Class Files" a Problem for Bytecode Libraries?
 
-Một thư viện bytecode có thể được triển khai cho ứng dụng chạy trên Java 11 nhưng phải **phân tích artifact** do Java 17, 21, 25, 26 hoặc 27 tạo ra. Đây là hai chiều tương thích **khác nhau**:
+A bytecode library may be deployed for an application running on Java 11 yet have to **analyze artifacts** produced by Java 17, 21, 25, 26, or 27. These are two **different** compatibility directions:
 
-- **Java runtime chạy thư viện:** JVM đang nạp `org.objectweb.asm.*`, chương trình kiểm thử và build tool. Một thư viện bytecode có thể được viết/biên dịch để chạy trên Java 11.
-- **Định dạng class file mà thư viện đọc:** các byte đầu vào có `major_version` cao hơn. Thư viện cập nhật có thể **đọc class file mới** trên JVM cũ mà **không nạp class đó để chạy**.
-- **Version của class file thư viện sinh:** `ClassWriter.visit(version, ...)` lựa chọn version output. Chọn version 71 không biến JVM 11 thành JVM 27.
-- **Khả năng thực thi/verify:** JVM phải hỗ trợ class major/minor, các cấu trúc/bytecode và những API runtime mà class tham chiếu. Parse thành công chưa đủ.
+- **Java runtime running the library:** the JVM loading `org.objectweb.asm.*`, test suites, and build tools. A bytecode library can be written/compiled to run on Java 11.
+- **Class-file format read by the library:** input bytes having a higher `major_version`. An up-to-date library can **read newer class files** on an older JVM without **loading those classes to execute**.
+- **Class-file version emitted by the library:** `ClassWriter.visit(version, ...)` selects the output version. Picking version 71 does not turn JVM 11 into JVM 27.
+- **Execution/verification capability:** the JVM must support the class major/minor, structures/bytecodes, and runtime APIs referenced by the class. Successful parsing alone is not enough.
 
-Ví dụ đúng:
+Right example:
 
 ~~~text
-JDK 11 + ASM phiên bản mới
-    | đọc các bytes của class file major 71
+JDK 11 + up-to-date ASM version
+    | reads bytes of a major 71 class file
     v
-ClassReader: có thể hiểu và phân tích cấu trúc
+ClassReader: can understand and analyze structure
     |
-    +-- ClassWriter: có thể ghi class file major 71
+    +-- ClassWriter: can emit a major 71 class file
     |
-    +-- JVM 11 defineClass(major 71): KHÔNG thể chạy
+    +-- JVM 11 defineClass(major 71): CANNOT execute
     |
-    +-- JVM 27 defineClass(major 71): có thể chạy nếu class hợp lệ,
-                                      không dùng feature ngoài runtime đó
+    +-- JVM 27 defineClass(major 71): can execute if the class is valid,
+                                      uses no features outside that runtime
 ~~~
 
-**Không** đánh đồng “thư viện hỗ trợ Java 27 class file” với “thư viện chỉ chạy được trên JDK 27”. Ngược lại, việc thư viện chạy được trên JDK 27 **không chứng minh** nó biết mọi cấu trúc mới xuất hiện trong class file 71.
+Do **not** equate "the library supports Java 27 class files" with "the library can only run on JDK 27". Conversely, the fact that a library runs on JDK 27 **does not prove** it understands every new structure introduced in class file 71.
 
-Trong hệ thống thực, các thư viện này nằm dưới compiler plugin, coverage tool, Java agent, ORM, mocking framework, proxy generator, dependency scanner, obfuscator hoặc static-analysis tool. Một bản ASM cũ bị kéo vào qua dependency bắc cầu cũng có thể gây lỗi đọc class file mới, dù code ứng dụng tự thân vẫn biên dịch.
+In real systems, these libraries sit underneath compiler plugins, coverage tools, Java agents, ORMs, mocking frameworks, proxy generators, dependency scanners, obfuscators, and static-analysis tools. An old ASM version pulled in via a transitive dependency can break reading new class files even when application source itself compiles cleanly.
 
-## 2. Hằng số động `CONSTANT_Dynamic` từ Java 11
+## 2. Dynamic Constants `CONSTANT_Dynamic` Since Java 11
 
-JEP 309 đưa **Dynamic Class-File Constants** vào Java 11, tức class file **major 55**. Constant pool có một entry:
+JEP 309 introduced **Dynamic Class-File Constants** in Java 11, i.e., class file **major 55**. The constant pool has an entry:
 
 ~~~text
 CONSTANT_Dynamic_info {
@@ -47,72 +47,72 @@ CONSTANT_Dynamic_info {
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-1. `tag = 17` cho biết đây là `CONSTANT_Dynamic`. Tag **18** là `CONSTANT_InvokeDynamic`, cơ chế liên quan nhưng dành cho **call site** của lệnh `invokedynamic`.
-2. `name_and_type_index` của condy chỉ đến `CONSTANT_NameAndType` chứa **tên và field descriptor** như `Ljava/lang/String;` hoặc `I`; `invokedynamic` dùng **method descriptor** như `()Ljava/lang/String;`.
-3. `bootstrap_method_attr_index` chỉ vào một entry của class-level `BootstrapMethods` attribute. Entry đó chứa `MethodHandle` đến bootstrap method và các static bootstrap arguments.
-4. Lệnh `ldc`/`ldc_w` có thể lấy dynamic constant kiểu không phải `long/double`; `ldc2_w` phù hợp với dynamic constant có descriptor `J` hoặc `D`.
-5. JVM **resolve dynamic constant khi được dùng**, không nhất thiết ngay khi đọc/nạp class. Bootstrap method có thể chạy, gây side effect hoặc báo lỗi tại thời điểm resolution.
-6. JVM chọn kết quả resolution cho một dynamic constant trong runtime constant pool. Nếu bootstrap bị gọi cạnh tranh giữa nhiều thread, không được thiết kế assumption “bootstrap method chắc chắn chỉ thực thi đúng một lần” khi có race; kết quả được chọn/cached theo contract.
-7. Dynamic constant có thể tham chiếu static bootstrap arguments khác, kể cả một dynamic constant lồng nhau; thư viện cần hỗ trợ đệ quy, kiểm tham chiếu và giới hạn tài nguyên.
+1. `tag = 17` indicates `CONSTANT_Dynamic`. Tag **18** is `CONSTANT_InvokeDynamic`, a related mechanism dedicated to **call sites** of the `invokedynamic` instruction.
+2. A condy's `name_and_type_index` points to `CONSTANT_NameAndType` holding a **name and field descriptor** like `Ljava/lang/String;` or `I`; `invokedynamic` uses a **method descriptor** like `()Ljava/lang/String;`.
+3. `bootstrap_method_attr_index` points into an entry of the class-level `BootstrapMethods` attribute. That entry contains a `MethodHandle` to the bootstrap method and static bootstrap arguments.
+4. `ldc`/`ldc_w` can load dynamic constants of types other than `long/double`; `ldc2_w` fits dynamic constants with descriptor `J` or `D`.
+5. The JVM **resolves a dynamic constant when used**, not necessarily immediately when reading/loading the class. The bootstrap method can execute, cause side effects, or throw errors at resolution time.
+6. The JVM selects a resolution result for a dynamic constant in the runtime constant pool. If the bootstrap is invoked concurrently by multiple threads, never design around an assumption that "the bootstrap method strictly executes only once" under races; the chosen result is cached per the contract.
+7. A dynamic constant can reference other static bootstrap arguments, including a nested dynamic constant; libraries must handle recursion, reference checks, and resource limits.
 
-Một lời gọi `ldc` tới `ConstantDynamic` **không phải** lời gọi Java thông thường tới `static final` field. Nó có metadata trong constant pool và JVM đi qua cơ chế bootstrap khi resolve. Tuy nhiên sau khi resolve, nó biểu thị một **giá trị hằng** cho entry đó trong runtime constant pool, không phải callback được gọi lại mỗi lần `ldc` chạy.
+An `ldc` referencing a `ConstantDynamic` **is not** an ordinary Java access to a `static final` field. It has metadata in the constant pool and the JVM goes through the bootstrap mechanism upon resolution. However, once resolved, it represents a **constant value** for that entry in the runtime constant pool, not a callback re-invoked every time `ldc` runs.
 
-### 2.1. So sánh nhanh
+### 2.1. Quick Comparison
 
-| Thuộc tính | `CONSTANT_Dynamic` | `CONSTANT_InvokeDynamic` |
+| Property | `CONSTANT_Dynamic` | `CONSTANT_InvokeDynamic` |
 | --- | --- | --- |
 | Constant pool tag | **17** | **18** |
-| Bắt đầu được hỗ trợ | **class file 55 / Java 11** | **class file 51 / Java 7** |
-| Entry đại diện | Giá trị hằng được tính qua bootstrap | Call site để gọi method handle động |
-| NameAndType descriptor | **Field descriptor**, như `Ljava/lang/String;` | **Method descriptor**, như `()V` |
-| Bytecode thường dùng | `ldc`, `ldc_w`, `ldc2_w` | `invokedynamic` |
-| Kết quả bootstrap | Giá trị phù hợp type của constant | `CallSite` phù hợp method type |
-| Kiểm thử bytecode | `ConstantDynamic` trong `visitLdcInsn` của ASM | `visitInvokeDynamicInsn` của ASM |
+| Supported since | **class file 55 / Java 11** | **class file 51 / Java 7** |
+| What entry represents | Constant value computed via bootstrap | Call site to invoke a method handle dynamically |
+| `NameAndType` descriptor | **Field descriptor**, like `Ljava/lang/String;` | **Method descriptor**, like `()V` |
+| Typical bytecode | `ldc`, `ldc_w`, `ldc2_w` | `invokedynamic` |
+| Bootstrap result | Value compatible with constant type | `CallSite` compatible with method type |
+| Bytecode inspection | `ConstantDynamic` in ASM's `visitLdcInsn` | ASM's `visitInvokeDynamicInsn` |
 
-Nếu tool chỉ kiểm `visitInvokeDynamicInsn` để phát hiện “dynamic”, nó **sẽ bỏ sót condy**. Ngược lại, nhìn thấy lambda/`invokedynamic` trong class file không chứng minh có tag 17.
+If a tool checks only `visitInvokeDynamicInsn` to detect "dynamic", it **will miss condy**. Conversely, seeing lambdas/`invokedynamic` in a class file does not prove tag 17 is present.
 
-### 2.2. `BootstrapMethods` là phần bắt buộc của bài kiểm tra
+### 2.2. `BootstrapMethods` Is a Mandatory Part of Testing
 
-Class có `CONSTANT_Dynamic` hoặc `CONSTANT_InvokeDynamic` cần `BootstrapMethods` attribute đúng cấu trúc. Nếu tool rewrite bytecode nhưng làm hỏng index, method handle hoặc static arguments, một `ClassReader` có thể vẫn trả kết quả ở mức nào đó nhưng JVM có thể không verify/link hoặc gặp lỗi khi resolve constant.
+A class with `CONSTANT_Dynamic` or `CONSTANT_InvokeDynamic` needs a properly structured `BootstrapMethods` attribute. If a tool rewrites bytecode and corrupts indices, method handles, or static arguments, a `ClassReader` might still parse partially, yet the JVM may fail verification/linking or error when resolving the constant.
 
-Kiểm thử phải quan sát ít nhất:
+Tests must observe at least:
 
-- Tên/descriptor của condy.
+- Name/descriptor of the condy.
 - Bootstrap method handle: owner, name, descriptor, invocation kind.
-- Số lượng, thứ tự và kiểu bootstrap arguments; dynamic constants lồng nhau khi có.
-- Sự tồn tại và tính hợp lệ của `BootstrapMethods` sau write.
-- Vị trí `ldc` và kiểu stack/result tương thích với signature của method.
-- Resolution khi **thực thi class file hợp lệ đã được tạo trong test**.
+- Count, order, and types of bootstrap arguments; nested dynamic constants when present.
+- Presence and validity of `BootstrapMethods` after writing.
+- `ldc` locations and stack/result types matching the method signature.
+- Resolution when **executing a valid class file produced in the test**.
 
-## 3. Class file version hiện hành tính đến tháng 11/2026
+## 3. Current Class-File Versions as of November 2026
 
-**Phân biệt JDK release với class file major.** Theo JVM Specification, class file có header bắt đầu bằng magic `0xCAFEBABE`, tiếp theo là `minor_version` và `major_version`. Một số mốc quan trọng:
+**Distinguish JDK releases from class-file majors.** Per the JVM Specification, a class file starts with a header having magic `0xCAFEBABE`, followed by `minor_version` and `major_version`. Key milestones:
 
-| Java release | Major | Thực hành kiểm thử |
+| Java Release | Major | Testing Practice |
 | --- | ---: | --- |
-| Java 8 | **52** | Test backward compatibility nếu còn yêu cầu artifact Java 8; **không** chèn condy vào class 52. |
-| Java 11 | **55** | Bản tối thiểu cho `CONSTANT_Dynamic` / JEP 309. |
-| Java 17 | **61** | Một mốc JDK LTS thường được kiểm trong CI. |
-| Java 21 | **65** | Một mốc JDK LTS thường được kiểm trong CI. |
-| Java 25 | **69** | Bản phát hành tháng 9/2025. |
-| Java 26 | **70** | Bản phát hành tháng 3/2026. |
-| Java 27 | **71** | **Bản phát hành tháng 9/2026; major hiện hành tại thời điểm viết.** |
+| Java 8 | **52** | Test backward compatibility if Java 8 artifacts are still required; do **not** emit condy into class 52. |
+| Java 11 | **55** | Minimum version for `CONSTANT_Dynamic` / JEP 309. |
+| Java 17 | **61** | A common LTS JDK milestone tested in CI. |
+| Java 21 | **65** | A common LTS JDK milestone tested in CI. |
+| Java 25 | **69** | September 2025 release. |
+| Java 26 | **70** | March 2026 release. |
+| Java 27 | **71** | **September 2026 release; current major at time of writing.** |
 
-**Java 28 đang ở giai đoạn phát triển** khi viết bài, không phải bản Java SE GA hiện hành. ASM 9.11.1 có `Opcodes.V28` cho class file 72 theo tài liệu release, nhưng điều đó **không có nghĩa mọi preview feature của Java 28 đã được hỗ trợ**. Khi Java tiếp tục ra phiên bản mới, hãy đối chiếu **JVM Specification và release notes thư viện**, không dùng bảng lịch sử như một giới hạn vĩnh viễn.
+**Java 28 is in development** at the time of writing, not a current GA Java SE release. ASM 9.11.1 includes `Opcodes.V28` for class file 72 per its release notes, yet that **does not mean every preview feature of Java 28 is already supported**. As Java continues releasing new versions, check **the JVM Specification and library release notes**, rather than treating a historical table as a permanent ceiling.
 
-### 3.1. Minor version và preview
+### 3.1. Minor Version and Preview
 
-- Header gồm `u4 magic; u2 minor_version; u2 major_version`, theo thứ tự **big-endian**.
-- Với class file major **56 trở lên**, minor thông thường là **0** hoặc **65535**.
-- `minor = 65535` đánh dấu class file phụ thuộc **preview features** của đúng Java release đó.
-- Preview class file major `M` **không thể** được nạp trên JDK mới hơn chỉ bằng cách bật `--enable-preview` của JDK mới. Nó chỉ phù hợp JVM đúng release `M` và preview được bật.
-- Do đó, test “thư viện đọc được 71.65535” và test “JDK 27 chạy được 71.65535” là **hai lớp**; một thư viện có thể parse bytes nhưng chưa hiểu preview semantics.
+- The header consists of `u4 magic; u2 minor_version; u2 major_version`, in **big-endian** order.
+- For class file major **56 and above**, minor is normally **0** or **65535**.
+- `minor = 65535` marks a class file relying on **preview features** of that exact Java release.
+- A preview class file of major `M` **cannot** be loaded on a newer JDK merely by passing `--enable-preview` on the newer JDK. It is only compatible with the exact release `M` JVM with preview enabled.
+- Thus testing "the library reads `71.65535`" and testing "JDK 27 runs `71.65535`" are **two separate layers**; a library may parse bytes without understanding preview semantics.
 
-Không cố “sửa” một class preview bằng cách tự đổi minor 65535 thành 0. Thao tác đó có thể xóa dấu hiệu tương thích quan trọng mà **không** chuyển đổi feature sang cấu trúc hợp lệ.
+Never attempt to "fix" a preview class by manually changing minor `65535` to `0`. Doing so erases an important compatibility marker **without** converting features into valid non-preview structures.
 
-### 3.2. Đọc header thủ công để chẩn đoán
+### 3.2. Reading the Header Manually for Diagnostics
 
 ~~~java
 static int major(byte[] bytes) {
@@ -127,61 +127,61 @@ static int major(byte[] bytes) {
 }
 ~~~
 
-Đây là **method Java độc lập ở mức logic**, không phải trình parser class file hoàn chỉnh. `bytes[4..5]` là minor; `bytes[6..7]` là major. `major` chỉ xác định **version header**, không chứng minh constant pool, methods, frames, attributes đều đúng. Không nạp class chưa tin cậy chỉ để “xem version”.
+This is a **standalone logical Java method**, not a full class-file parser. `bytes[4..5]` is minor; `bytes[6..7]` is major. `major` checks only the **version header**, without proving the constant pool, methods, frames, or attributes are valid. Never load an untrusted class just to "check its version".
 
-## 4. Bốn câu hỏi khác nhau khi nâng thư viện bytecode
+## 4. Four Distinct Questions When Upgrading a Bytecode Library
 
-| Câu hỏi | Cần kiểm tra | Ví dụ kết quả hợp lệ |
+| Question | What to Verify | Example Valid Outcome |
 | --- | --- | --- |
-| Runtime có chạy được **tool** không? | Java bytecode version của chính thư viện ASM/test app. | Tool build `--release 11` chạy trên JDK 11+. |
-| Tool có **đọc** class mới không? | `ClassReader` hiểu major, constant tags, attributes. | ASM 9.11.1 đọc fixture major 71. |
-| Tool có **rewrite** mà giữ nghĩa không? | ClassWriter, frames, attributes, condy/BootstrapMethods. | Class file 55 vẫn có `ConstantDynamic` sau round-trip. |
-| JVM có **nạp/chạy** output không? | Runtime version, verifier, symbol resolution, bootstrap. | Java 11+ chạy class 55 hợp lệ; Java 11 không chạy class 71. |
+| Can the runtime execute the **tool**? | Java bytecode version of the ASM/test app library itself. | Tool built with `--release 11` runs on JDK 11+. |
+| Can the tool **read** new classes? | `ClassReader` understands major, constant tags, attributes. | ASM 9.11.1 reads a major 71 fixture. |
+| Can the tool **rewrite** while preserving semantics? | `ClassWriter`, frames, attributes, condy/`BootstrapMethods`. | Class file 55 still has `ConstantDynamic` after round-trip. |
+| Can the JVM **load/run** the output? | Runtime version, verifier, symbol resolution, bootstrap. | Java 11+ runs valid class 55; Java 11 cannot run class 71. |
 
-Đừng thiết kế một test duy nhất `assertDoesNotThrow(new ClassReader(bytes))` rồi coi là hỗ trợ đầy đủ class file hiện hành. Một parser có thể đọc được header nhưng bỏ qua điều kiện ở later pass, bỏ mất attribute hoặc biến đổi frames sai.
+Never design a single test `assertDoesNotThrow(new ClassReader(bytes))` and claim full support for current class files. A parser can read the header yet fail on later passes, drop attributes, or transform frames incorrectly.
 
-**Nếu tool chỉ đọc để phân tích, bạn chưa cần execute** class file mới. **Nếu tool làm instrumentation/agent, việc chạy class đã biến đổi là bắt buộc** trên JVM có hỗ trợ target version.
+**If a tool only reads for analysis, you do not need to execute** the new class file. **If a tool performs instrumentation/agent rewriting, running the transformed class is mandatory** on a JVM supporting the target version.
 
-## 5. Chọn thư viện ASM hiện hành thay cho bản đã lỗi thời
+## 5. Choosing Current ASM Over Outdated Versions
 
-Ở thời điểm **07/11/2026**, bản ASM ổn định được công bố là **9.11.1** (17/10/2026). Release notes có các sửa lỗi/sửa regression và các thay đổi về kiểm soát tài nguyên khi xử lý class file. ASM 9.11 thêm nhận diện `V28` và những hardening liên quan `BootstrapMethods`, recursion, code length và analyzer.
+As of **November 7, 2026**, the published stable ASM release is **9.11.1** (October 17, 2026). Release notes include bug/regression fixes and resource-control changes when processing class files. ASM 9.11 added `V28` recognition and hardening around `BootstrapMethods`, recursion, code length, and analyzers.
 
-Các module thường gặp:
+Common modules:
 
-| Artifact | Khi nào cần |
+| Artifact | When Needed |
 | --- | --- |
 | `org.ow2.asm:asm` | `ClassReader`, `ClassWriter`, `ClassVisitor`, `MethodVisitor`, `ConstantDynamic`, `Handle`. |
-| `org.ow2.asm:asm-tree` | Cần cấu trúc cây `ClassNode`/`MethodNode` để inspect/transform. |
+| `org.ow2.asm:asm-tree` | When tree structures `ClassNode`/`MethodNode` are needed for inspection/transformation. |
 | `org.ow2.asm:asm-util` | `CheckClassAdapter`, `TraceClassVisitor`, text diagnostics/ASMifier. |
-| `org.ow2.asm:asm-analysis` | Phân tích frames, data-flow và một số dạng kiểm bytecode. |
-| `org.ow2.asm:asm-commons` | Adapters và thao tác transform thuận tiện; có dependencies riêng. |
+| `org.ow2.asm:asm-analysis` | Frame analysis, data-flow, and certain bytecode checks. |
+| `org.ow2.asm:asm-commons` | Adapters and convenient transform utilities; has its own dependencies. |
 
-Giữ **cùng version** cho các ASM artifacts liên quan và dependency graph thực tế. Một công cụ có thể dùng ASM qua Byte Buddy, compiler plugin hoặc coverage agent; **nâng ASM trực tiếp không bảo đảm** shaded copy ẩn trong dependency khác cũng được nâng.
+Keep the **same version** across related ASM artifacts and the actual dependency graph. A tool may pull ASM through Byte Buddy, a compiler plugin, or a coverage agent; **upgrading ASM directly does not guarantee** a shaded copy hidden inside another dependency is upgraded too.
 
-**Các thao tác kiểm dependency:**
+**Dependency-checking commands:**
 
 ~~~bash
 mvn dependency:tree
 mvn dependency:tree -Dincludes=org.ow2.asm
 ~~~
 
-Nếu dùng Gradle, kiểm `dependencyInsight` cho từng cấu hình. Với Java agent hoặc fat JAR/shading, kiểm cả thư viện đã relocate, không chỉ Maven dependency tree. Không sử dụng `jdk.internal.org.objectweb.asm` của JDK làm API công khai: đây là package nội bộ, không ổn định theo Java 11→27.
+With Gradle, check `dependencyInsight` for each configuration. For Java agents or fat JARs/shading, inspect relocated libraries too, not only the Maven dependency tree. Do not use the JDK's `jdk.internal.org.objectweb.asm` as a public API: it is an internal package, unstable across Java 11→27.
 
-### 5.1. Khi nào cần nâng ASM?
+### 5.1. When Must ASM Be Upgraded?
 
-- Compiler/JDK mới bắt đầu sinh class major mà bản hiện tại chưa hỗ trợ.
-- Có dạng attribute/constant pool/preview mới mà công cụ phải **hiểu và bảo toàn**.
-- Release notes nêu lỗi verifier, writer, analyzer, recursion, crash, OOM hoặc hardening ảnh hưởng input của bạn.
-- Tool gặp `IllegalArgumentException: Unsupported class file major version ...` khi phân tích artifact hợp lệ từ phiên bản mới.
-- Có class file lạ do agent, obfuscator, Kotlin/Scala compiler, generator hoặc Java toolchain tạo.
+- A newer compiler/JDK begins emitting a class major that the current version does not yet support.
+- New attribute/constant-pool/preview forms appear that the tool must **understand and preserve**.
+- Release notes cite bugs in the verifier, writer, analyzer, recursion, crashes, OOM, or hardening affecting your inputs.
+- The tool throws `IllegalArgumentException: Unsupported class file major version ...` when analyzing valid artifacts from a newer version.
+- Unusual class files appear from agents, obfuscators, Kotlin/Scala compilers, generators, or Java toolchains.
 
-**Chỉ nâng dependency sau khi chạy lại ma trận kiểm thử.** Không coi “version càng mới” đồng nghĩa output transform luôn chính xác nếu adapter hoặc plugin của chính bạn còn gọi API theo contract cũ.
+**Upgrade dependencies only after re-running the test matrix.** Never assume "newer version" means transformation output is always accurate if your own adapters or plugins still call APIs against older contracts.
 
-## 6. Cấu hình Maven minh họa, target Java 11
+## 6. Illustrative Maven Configuration, Targeting Java 11
 
-Ví dụ một project độc lập có hai file Java ở dưới cùng: source demo trong `src/main/java/CondyCompatibilityDemo.java`, tests trong `src/test/java/CondyCompatibilityDemoTest.java`. Maven config dùng `--release 11`, ASM 9.11.1 và JUnit Jupiter 5.13.4 (một bản JUnit 5 phù hợp Java 11). Với Maven/CI thật, quản lý versions tập trung và cập nhật dependency theo chính sách của tổ chức.
+Example standalone project with two Java files below: demo source in `src/main/java/CondyCompatibilityDemo.java`, tests in `src/test/java/CondyCompatibilityDemoTest.java`. The Maven config uses `--release 11`, ASM 9.11.1, and JUnit Jupiter 5.13.4 (a JUnit 5 version compatible with Java 11). In real Maven/CI setups, manage versions centrally and update dependencies per organizational policy.
 
-**Tệp `pom.xml`:**
+**File `pom.xml`:**
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -226,20 +226,20 @@ Ví dụ một project độc lập có hai file Java ở dưới cùng: source 
 </project>
 ~~~
 
-Đây là **POM có thể dùng để chạy demo và JUnit** khi có Maven, mạng/tập dependency đã cache và JDK phù hợp. Maven/JUnit không nằm sẵn trong Java SE. `maven.compiler.release=11` bảo đảm project source/class target 11; ASM vẫn được quyền **sinh bytes của class major 71 trong bộ nhớ** để parser kiểm tra.
+This is a **POM usable to run the demo and JUnit** when Maven, network/cached dependencies, and a suitable JDK are available. Maven/JUnit are not bundled in Java SE. `maven.compiler.release=11` ensures the project source/classes target 11; ASM is still able to **emit bytes of a major 71 class in memory** for parser testing.
 
-Cấu hình sau không bao gồm toàn bộ các plugin production (coverage, lint, repository mirror, checksum enforcement). Nếu dùng repository mirror hoặc môi trường offline, tải/cấp đúng artifact qua quy trình nội bộ trước khi chạy.
+This configuration omits full production plugins (coverage, lint, repository mirrors, checksum enforcement). In mirror or offline environments, provision artifacts through internal procedures before running.
 
-## 7. Chương trình Java 11 hoàn chỉnh: sinh condy, round-trip và đọc class file 71
+## 7. Complete Java 11 Program: Emitting Condy, Round-Tripping, and Reading Class File 71
 
-Demo này có **hai fixture khác nhau**:
+This demo uses **two separate fixtures**:
 
-- **`CondyFixture` major 55**: do ASM tạo với một `CONSTANT_Dynamic` tên `ticket`, descriptor `Ljava/lang/String;` và bootstrap method trong class demo. Nó được kiểm parse, round-trip và **thực thi** trên JVM hiện đang chạy (nếu JVM hỗ trợ Java 11).
-- **`ModernClassFileFixture` major 71**: do ASM 9.11.1 tạo với một method static `number()` trả 7, **chỉ parse và round-trip** trong demo. Không cố `defineClass` trên JVM 11/17/21/24 vì JVM đó không hỗ trợ major 71.
+- **`CondyFixture` major 55**: built by ASM with a `CONSTANT_Dynamic` named `ticket`, descriptor `Ljava/lang/String;`, and bootstrap method in the demo class. It is tested for parsing, round-tripping, and **execution** on the currently running JVM (provided the JVM supports Java 11).
+- **`ModernClassFileFixture` major 71**: built by ASM 9.11.1 with a static method `number()` returning 7, **parsed and round-tripped only** in the demo. Do not attempt `defineClass` on JVM 11/17/21/24 because those JVMs do not support major 71.
 
-Trong fixture condy, một method có bytecode `ldc dynamicConstant; areturn`. Bootstrap trả `"value:ticket"` và đếm số lượt gọi. Chương trình dùng hai class loaders khác nhau để định nghĩa **hai class độc lập nhưng cùng tên**, sau đó gọi mỗi class hai lần; kết quả bootstrap lần đầu của mỗi class được cache, tổng đếm trong đường thực thi đã thử là 2.
+In the condy fixture, a method has bytecode `ldc dynamicConstant; areturn`. The bootstrap returns `"value:ticket"` and counts calls. The program uses two separate class loaders to define **two independent classes with the same name**, then calls each class twice; each class's first bootstrap result is cached, so the total count along the tested execution path is 2.
 
-**Tệp `CondyCompatibilityDemo.java`:**
+**File `CondyCompatibilityDemo.java`:**
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -415,16 +415,16 @@ public final class CondyCompatibilityDemo {
 }
 ~~~
 
-**Lệnh với Maven project ở mục 6:**
+**Commands with the Maven project from Section 6:**
 
 ~~~bash
 mvn -q test
-# Khi chỉ muốn chạy main và đã có classpath đầy đủ của ASM:
+# When only running main and ASM classpath is already complete:
 # Linux/macOS: java -cp "target/classes:/path/to/asm-9.11.1.jar" CondyCompatibilityDemo
 # Windows:     java -cp "target/classes;C:\path\to\asm-9.11.1.jar" CondyCompatibilityDemo
 ~~~
 
-Nếu muốn chạy trực tiếp không tạo Maven project, tải ASM 9.11.1 về một thư mục thư viện hợp lệ rồi:
+To run directly without creating a Maven project, download ASM 9.11.1 into an appropriate library folder and run:
 
 ~~~bash
 # Linux/macOS
@@ -432,14 +432,14 @@ javac --release 11 -cp "lib/asm-9.11.1.jar" CondyCompatibilityDemo.java
 java -cp ".:lib/asm-9.11.1.jar" CondyCompatibilityDemo
 ~~~
 
-Trên Windows, thay dấu `:` phân cách classpath bằng `;`:
+On Windows, replace the `:` classpath separator with `;`:
 
 ~~~powershell
 javac --release 11 -cp "lib\asm-9.11.1.jar" CondyCompatibilityDemo.java
 java -cp ".;lib\asm-9.11.1.jar" CondyCompatibilityDemo
 ~~~
 
-**Stdout đã kiểm chứng với ASM 9.11.1:**
+**Verified stdout with ASM 9.11.1:**
 
 ~~~text
 condy.major=55
@@ -453,32 +453,32 @@ current.roundtrip.major=71
 current.execution=SKIPPED_REQUIRES_JDK_27
 ~~~
 
-Chương trình đã được biên dịch bằng `javac --release 11` và thực thi thành công trên **JDK 24** có ASM 9.11.1. `--release 11` xác minh source/API/bytecode của **demo** tương thích target Java 11; máy thử hiện có JDK 24 nên **chưa xác nhận trực tiếp main trên JVM Java 11 hoặc việc execute fixture 71 trên JDK 27**. Hai trường hợp runtime riêng phải thuộc ma trận CI tương ứng.
+The program compiled with `javac --release 11` and ran successfully on **JDK 24** with ASM 9.11.1. `--release 11` verifies that the **demo's** source/API/bytecode are Java 11-compatible; the test machine had JDK 24, so **running `main` directly on a Java 11 JVM or executing fixture 71 on JDK 27 was not directly verified here**. Those two distinct runtimes belong in the corresponding CI matrix.
 
-### 7.1. Tại sao `condy.bootstrap.calls=2`?
+### 7.1. Why Is `condy.bootstrap.calls=2`?
 
-- `oldClass` và `oldRoundTrip` có cùng tên logic `CondyFixture` nhưng được định nghĩa bằng **hai class loader khác nhau**, nên là hai class runtime riêng.
-- Mỗi class có một `CONSTANT_Dynamic` được tham chiếu từ method `value()`. Trong đường thực thi tuần tự này, hai lần gọi `value()` trên cùng class dùng cùng kết quả resolution.
-- Do đó counter toàn cục ở bootstrap tăng một lần cho mỗi class; tổng **2**.
-- Nếu thiết kế test nhiều thread đồng thời resolve cùng condy, đừng assert bootstrap callback vật lý chỉ chạy duy nhất một lần; JVM có thể cho nhiều thread chạy bootstrap cạnh tranh và chỉ chọn một kết quả.
+- `oldClass` and `oldRoundTrip` share the logical name `CondyFixture` yet are defined through **two different class loaders**, making them two distinct runtime classes.
+- Each class has a `CONSTANT_Dynamic` referenced by `value()`. In this sequential execution path, two calls to `value()` on the same class reuse the same resolution result.
+- Thus the global counter in the bootstrap increments once per class; total **2**.
+- If designing a multithreaded test resolving the same condy concurrently, do not assert the physical bootstrap callback runs strictly once; the JVM can let multiple threads run the bootstrap competitively and pick one result.
 
-### 7.2. Tại sao chỉ scan bằng `SKIP_FRAMES` trong `countDynamicLdc`?
+### 7.2. Why Scan Only with `SKIP_FRAMES` in `countDynamicLdc`?
 
-`countDynamicLdc` chỉ cần **quan sát `visitLdcInsn`**, không phân tích control-flow hay rewrite class. Bỏ debug/frames khi scan tiết kiệm thao tác. **Không copy tùy tiện flag `SKIP_FRAMES` vào pipeline transform**: nếu bạn thay method control flow rồi ghi lại mà không bảo toàn/recompute StackMapTable chính xác, JVM có thể ném `VerifyError`. Trong `roundTrip` demo, `ClassReader.accept(writer, 0)` giữ dữ liệu mà writer cần cho round-trip đơn giản.
+`countDynamicLdc` only needs to **observe `visitLdcInsn`**, not analyze control flow or rewrite the class. Skipping debug/frames during scanning saves work. **Do not copy the `SKIP_FRAMES` flag carelessly into a transformation pipeline**: if you alter method control flow and re-emit without preserving/recomputing `StackMapTable` accurately, the JVM may throw `VerifyError`. In the demo's `roundTrip`, `ClassReader.accept(writer, 0)` preserves data the writer needs for a simple round-trip.
 
-### 7.3. Vì sao dùng `Opcodes.V11` và `Opcodes.V27`?
+### 7.3. Why Use `Opcodes.V11` and `Opcodes.V27`?
 
-`Opcodes.V11` tạo header **major 55**, nơi tag 17 được phép. `Opcodes.V27` tạo header **major 71**, phù hợp Java 27. ASM 9.11.1 hỗ trợ viết/đọc class file version này mà code điều phối `CondyCompatibilityDemo` vẫn được compile target 11. **Tạo bytes major 71 khác với thực thi chúng.**
+`Opcodes.V11` writes header **major 55**, where tag 17 is permitted. `Opcodes.V27` writes header **major 71**, matching Java 27. ASM 9.11.1 supports writing/reading this class-file version while `CondyCompatibilityDemo`'s orchestration code still compiles targeting 11. **Creating major 71 bytes differs from executing them.**
 
-Fixture class 71 rất đơn giản: nó **không dùng tính năng ngôn ngữ độc quyền của Java 27**, ngoài việc gắn major 71. Đây là test header/parser/round-trip, **không phải bằng chứng công cụ đã hiểu toàn bộ các attributes mới, preview features hoặc bytecode phức tạp của Java 27**. Cần thêm corpus thực tế.
+The class 71 fixture is very simple: it **uses no Java 27-exclusive language features**, apart from setting major 71. This is a header/parser/round-trip test, **not proof that a tool understands every new attribute, preview feature, or complex bytecode of Java 27**. Real-world corpora are needed.
 
-## 8. JUnit Jupiter: ba test có thể chạy không cần Internet sau khi tải dependencies
+## 8. JUnit Jupiter: Three Tests That Run Offline After Downloading Dependencies
 
-Đặt class dưới đây ở `src/test/java/CondyCompatibilityDemoTest.java` (cùng default package với demo). Nó kiểm:
+Place the class below in `src/test/java/CondyCompatibilityDemoTest.java` (same default package as the demo). It checks:
 
-1. Condy tồn tại trước/sau rewrite và giá trị bootstrap vẫn chạy đúng.
-2. Parser đọc/ghi được class major 71 mà **không** load class đó trên JDK cũ.
-3. Header sai magic bị từ chối bởi validation của chương trình, không âm thầm coi input là class hợp lệ.
+1. Condy persists before/after rewriting and the bootstrap value still executes cleanly.
+2. The parser reads/writes a major 71 class without loading that class on an older JDK.
+3. A header with invalid magic is rejected by our validation rather than silently treating the input as a valid class.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -521,13 +521,13 @@ class CondyCompatibilityDemoTest {
 }
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 mvn -q test
 ~~~
 
-**Kết quả đã kiểm chứng qua Surefire report trong môi trường thử:**
+**Verified Surefire report results in the test environment:**
 
 ~~~text
 Tests run: 3
@@ -536,49 +536,49 @@ Errors: 0
 Skipped: 0
 ~~~
 
-Báo cáo JUnit/Surefire có thể có định dạng log khác nhau theo phiên bản; **các con số test mới là điều cần assert**. Bộ test này thực sự đã được biên dịch/chạy trong một Maven project tạm, độc lập với repository chính. Khi bổ sung thêm test mới, con số sẽ thay đổi.
+JUnit/Surefire log formatting may vary by version; **the test counts are what matter**. This test suite actually compiled and ran in a temporary Maven project separate from the main repository. When adding more tests, the counts will change.
 
-**Giới hạn của bộ này:** chưa có các case malformed `BootstrapMethods`, preview, JVM Java 11 thực tế, ClassWriter frame recomputation, các attributes mới của Java 27, nhiều toolchain khác nhau hoặc stress/fuzz. Đó là nhiệm vụ của các lớp test ở phần tiếp theo, không được “suy luận pass” từ 3 unit tests.
+**Suite limitations:** it lacks malformed `BootstrapMethods`, preview cases, an actual Java 11 JVM, `ClassWriter` frame recomputation, new Java 27 attributes, diverse toolchains, and stress/fuzz cases. Those belong in the test layers below—do not "infer a full pass" from 3 unit tests.
 
-## 9. Thứ tự các tầng QA nên áp dụng
+## 9. Ordered QA Layers to Apply
 
-Đối với bất kỳ tool đọc/biến đổi bytecode nào, hãy tách các tầng:
+For any tool reading or transforming bytecode, separate these layers:
 
-| Tầng | Hành động | Phát hiện |
+| Layer | Action | What It Catches |
 | --- | --- | --- |
-| **1. Header** | Kiểm magic, minor/major, length và byte budget. | File không phải class, version ngoài phạm vi. |
-| **2. Parse** | `new ClassReader(bytes)` rồi `accept(visitor, ...)`. | Unknown tag, lỗi cấu trúc, unsupported class major. |
-| **3. Semantic inspect** | Ghi lại name, super, interfaces, methods, code, condy và attributes. | Mất tag 17, sai descriptor/handle/metadata. |
-| **4. Round-trip** | `ClassReader → ClassWriter → ClassReader`. | Mất cấu trúc sau lần ghi lại. |
-| **5. Transform** | Áp dụng instrumentation thực; kiểm output. | Sai stack effects, frames, bootstrap references. |
-| **6. Static verifier** | ASM `CheckClassAdapter`/analysis phù hợp. | Một số lỗi bytecode, stack/local/frame. |
-| **7. JVM load/verify** | `defineClass` **chỉ với fixture tin cậy** trên JVM đúng version. | `ClassFormatError`, `VerifyError`, `UnsupportedClassVersionError`. |
-| **8. Execution** | Gọi method, resolve condy, đo kết quả/side effects. | `BootstrapMethodError`, sai giá trị hoặc lỗi runtime. |
-| **9. CI matrix** | Chạy các tầng phù hợp trên nhiều JDK/toolchain. | Regression ở JDK hoặc generator cụ thể. |
+| **1. Header** | Check magic, minor/major, length, and byte budget. | Non-class files, out-of-range versions. |
+| **2. Parse** | `new ClassReader(bytes)` then `accept(visitor, ...)`. | Unknown tags, structural errors, unsupported class major. |
+| **3. Semantic inspect** | Record name, super, interfaces, methods, code, condy, and attributes. | Lost tag 17, wrong descriptors/handles/metadata. |
+| **4. Round-trip** | `ClassReader → ClassWriter → ClassReader`. | Structure lost after re-emitting. |
+| **5. Transform** | Apply real instrumentation; inspect output. | Broken stack effects, frames, bootstrap references. |
+| **6. Static verifier** | ASM `CheckClassAdapter` / appropriate analysis. | Certain bytecode, stack/local/frame errors. |
+| **7. JVM load/verify** | `defineClass` **only on trusted fixtures** on a matching-version JVM. | `ClassFormatError`, `VerifyError`, `UnsupportedClassVersionError`. |
+| **8. Execution** | Invoke methods, resolve condy, measure results/side effects. | `BootstrapMethodError`, wrong values, runtime failures. |
+| **9. CI matrix** | Run appropriate layers across multiple JDKs/toolchains. | Regressions on specific JDKs or generators. |
 
-Không được “skip silently” các case không chạy được. Ghi rõ `PARSE_PASS`, `ROUNDTRIP_PASS`, `EXECUTION_SKIPPED_UNSUPPORTED_JVM` hoặc `EXECUTION_FAIL` thay vì một boolean `supported=true` không có ngữ cảnh.
+Never "skip silently" cases that cannot run. Explicitly record `PARSE_PASS`, `ROUNDTRIP_PASS`, `EXECUTION_SKIPPED_UNSUPPORTED_JVM`, or `EXECUTION_FAIL` instead of an uncontextualized boolean `supported=true`.
 
-## 10. Test corpus phải có cả class thật, không chỉ fixture tự sinh
+## 10. Test Corpora Must Include Real Classes, Not Only Self-Generated Fixtures
 
-Fixture sinh bằng cùng thư viện đang được kiểm là **smoke test**, không chứng minh interoperability với compiler hoặc producer khác. Nên duy trì corpus có nguồn gốc và build recipe rõ:
+A fixture generated by the very library under test is a **smoke test**, not proof of interoperability with other compilers or producers. Maintain a corpus with documented origins and build recipes:
 
-- Class do `javac --release 11` tạo từ nguồn bình thường; conformance cho major 55.
-- Class condy do ASM generator được giữ cố định, có bootstrap args và method `ldc` đã xác nhận.
-- Class Java 17/21/25/26/27 từ `javac` của **đúng toolchain** khi có JDK được cấp phép, không giả major bằng cách sửa header rồi coi là class compiler thật.
-- Artifact do Kotlin, Scala, Groovy hoặc một bytecode library khác sinh ra **nếu thật sự nằm trong sản phẩm**.
-- Class có `invokedynamic`, method handles, annotations, generic signatures, module metadata, nestmates, records, permitted subclasses và các attributes phù hợp version.
-- Class preview từ đúng JDK/version trong suite tách biệt, chỉ khi sản phẩm chủ động hỗ trợ preview.
-- Class được instrumentation thật bởi agent/coverage/mock framework ở các bản được dùng.
-- Class có constant pool lớn, nhiều methods, nested condy, nhiều bootstrap args và các edge cases của frames/exception tables.
-- Corpus negative: truncated constant pool, index không hợp lệ, thiếu/đứt `BootstrapMethods`, max length vượt giới hạn, version không hỗ trợ, malformed descriptors, bootstrap throw và input lồng sâu.
+- Classes compiled by `javac --release 11` from normal source; major 55 conformance.
+- Condy classes from a pinned ASM generator with verified bootstrap args and `ldc` methods.
+- Java 17/21/25/26/27 classes built by `javac` from **the real toolchain** when licensed JDKs are available—never fake a major by editing header bytes and pretending it is a real compiler class.
+- Artifacts generated by Kotlin, Scala, Groovy, or other bytecode libraries **if actually present in the product**.
+- Classes containing `invokedynamic`, method handles, annotations, generic signatures, module metadata, nestmates, records, permitted subclasses, and version-appropriate attributes.
+- Preview classes from the matching JDK/version in an isolated suite, only if the product actively supports preview.
+- Classes genuinely instrumented by the agent/coverage/mock framework versions in use.
+- Classes with large constant pools, many methods, nested condys, many bootstrap args, and frame/exception-table edge cases.
+- Negative corpus: truncated constant pools, invalid indices, missing/broken `BootstrapMethods`, excessive lengths, unsupported versions, malformed descriptors, throwing bootstraps, and deeply nested inputs.
 
-**Mỗi fixture nên lưu:** nguồn tạo, JDK/compiler version, compiler flags, SHA-256, major/minor, expected traits và lý do tồn tại. Không dựa vào tên tệp “Java27.class” như bằng chứng version; đọc header mới đúng.
+**For each fixture record:** origin, JDK/compiler version, compiler flags, SHA-256, major/minor, expected traits, and rationale. Do not trust a filename like `"Java27.class"` as proof of version; inspect the header.
 
-### 10.1. Đừng chỉ so bytes trước/sau round-trip
+### 10.1. Do Not Compare Only Bytes Before and After Round-Trip
 
-ClassWriter có thể thay đổi **thứ tự constant pool**, indexes, layout của attributes hoặc representations mà vẫn giữ semantics. `assertArrayEquals(input, output)` là một test **binary reproducibility** hữu ích nếu sản phẩm yêu cầu, nhưng **không phải điều kiện chung** để một round-trip hợp lệ.
+`ClassWriter` can alter **constant-pool ordering**, indices, attribute layouts, or representations while preserving semantics. `assertArrayEquals(input, output)` is a useful **binary reproducibility** test when required by a product, yet **not a general requirement** for a valid round-trip.
 
-Ưu tiên assert semantic invariants:
+Prefer asserting semantic invariants:
 
 ~~~text
 Input:
@@ -589,68 +589,68 @@ Input:
 
 Output:
   major = 55, class = CondyFixture
-  cùng method signature và type semantics
-  vẫn có cùng condy và bootstrap contract
-  nạp/verify/chạy đúng trên JVM 11+
+  same method signature and type semantics
+  still retains same condy and bootstrap contract
+  loads/verifies/runs cleanly on JVM 11+
 ~~~
 
-Cũng đừng chỉ so tên/major mà quên **behavior**: hai class có cùng metadata cơ bản vẫn có thể trả dữ liệu sai hoặc ném lỗi khi bootstrap resolve.
+Nor should you compare only names/major while forgetting **behavior**: two classes with identical basic metadata can still return wrong data or throw when the bootstrap resolves.
 
-## 11. Nâng độ khó: malformed condy và negative tests
+## 11. Raising Difficulty: Malformed Condy and Negative Tests
 
-Một số trường hợp cần test riêng (không có trong demo ngắn):
+Several cases need dedicated tests (not included in the short demo):
 
-| Input | Hành vi kỳ vọng của tool/test |
+| Input | Expected Tool / Test Behavior |
 | --- | --- |
-| `CONSTANT_Dynamic` trong class file major **54** | Class không phù hợp định dạng; không tự tuyên bố hợp lệ chỉ vì parser đọc được bytes. |
-| `CONSTANT_Dynamic` có field descriptor sai | Từ chối/đánh dấu invalid, JVM verification/link sẽ không hợp lệ. |
-| Bootstrap method index ngoài bảng `BootstrapMethods` | Phát hiện class malformed. |
-| Bootstrap handle/symbol không truy cập được | JVM có thể báo lỗi link/resolution; không biến thành success giả. |
-| Bootstrap trả giá trị sai type | Error khi resolve; giữ cause và tên constant, không in secrets. |
-| Bootstrap throw exception | Có thể dẫn đến `BootstrapMethodError` theo quy tắc linkage; test không phụ thuộc message cụ thể. |
-| Dynamic constant lồng nhau theo chu trình | Có quy tắc lỗi resolution; tool phải có giới hạn recursion và xử lý an toàn. |
-| Truncated class bytes hoặc độ dài attribute giả | Parser phải reject trong byte/resource budget. |
-| Major cao hơn thư viện hỗ trợ | Fail rõ: unsupported class version, không “sửa” major xuống cho qua. |
-| Minor `65535` của preview từ release khác | Không cố load bằng JVM bất kỳ/preview của release mới hơn. |
+| `CONSTANT_Dynamic` in a major **54** class file | Invalid format for that version; do not claim validity merely because the parser read bytes. |
+| `CONSTANT_Dynamic` with invalid field descriptor | Reject/flag invalid; JVM verification/linking will fail. |
+| Bootstrap method index outside `BootstrapMethods` table | Detect malformed class. |
+| Inaccessible bootstrap handle/symbol | JVM may report link/resolution errors; do not turn into fake success. |
+| Bootstrap returns wrong-typed value | Error at resolution; preserve cause and constant name, do not log secrets. |
+| Bootstrap throws exception | May produce `BootstrapMethodError` per linkage rules; tests should not depend on exact message text. |
+| Cyclically nested dynamic constant | Defined resolution failure rule; tool must enforce recursion limits and handle safely. |
+| Truncated class bytes or forged attribute length | Parser must reject within byte/resource budgets. |
+| Major higher than library supports | Fail clearly: unsupported class version; never "patch" major downward to pass. |
+| Minor `65535` preview from another release | Do not try loading with an arbitrary JVM or a newer release's preview. |
 
-**Lưu ý loại exception:** `ClassReader` là một thư viện parser, trong khi `ClassFormatError`, `VerifyError`, `BootstrapMethodError` và `UnsupportedClassVersionError` phát sinh tại các giai đoạn JVM khác. Không assert một exception class từ `ClassReader` cho mọi input có thể khiến JVM từ chối ở giai đoạn khác.
+**Note on exception types:** `ClassReader` is a library parser, whereas `ClassFormatError`, `VerifyError`, `BootstrapMethodError`, and `UnsupportedClassVersionError` arise at different JVM stages. Do not assert a single exception class from `ClassReader` for every input that the JVM would reject at another stage.
 
-### 11.1. Không tự “fix” class file bằng cách đổi major header
+### 11.1. Never "Fix" a Class File by Changing the Major Header
 
-Đổi hai bytes major từ 71 thành 55 có thể khiến một class trông như target Java 11 nhưng vẫn chứa constant tags, attributes, method descriptors hoặc bytecode không được phép ở version 55. **Đây không phải backport hay cross-compile**. Nếu cần tương thích JDK11, compiler/generator phải thật sự tạo class theo JVM spec target11, thay thế API runtime mới, biến đổi cấu trúc hợp lệ và chạy test trên JVM11.
+Changing two major bytes from 71 to 55 can make a class look like it targets Java 11 while still containing constant tags, attributes, method descriptors, or bytecodes forbidden in version 55. **That is neither backporting nor cross-compiling**. To be JDK 11 compatible, the compiler/generator must genuinely emit classes conforming to the target 11 JVM spec, replace newer runtime APIs, transform structures validly, and test on JVM 11.
 
-### 11.2. Binary fuzzing khác class fixture có chủ đích
+### 11.2. Binary Fuzzing Differs from Intentional Class Fixtures
 
-Các negative tests có thể mutate một byte trong class file hoặc tạo length sai để kiểm parser; nhưng đó là **input malformed có chủ đích**, không dùng làm oracle semantic của class hợp lệ. Hãy đặt timeout, memory budget, recursion limits và isolate fuzz worker để tránh test tự biến thành denial-of-service cho CI.
+Negative tests can mutate a byte in a class file or craft bad lengths to test parsers; those are **intentionally malformed inputs**, not semantic oracles for valid classes. Configure timeouts, memory budgets, recursion limits, and isolate fuzz workers so tests do not turn into a CI denial-of-service.
 
-## 12. Đọc/ghi frames đúng khi instrument code
+## 12. Reading/Writing Frames Correctly During Code Instrumentation
 
-Đối với tool sửa method, **StackMapTable** và control-flow graph đặc biệt quan trọng. Lỗi thường gặp:
+For tools modifying methods, **`StackMapTable`** and the control-flow graph are especially critical. Common mistakes:
 
-- Insert instruction hoặc thêm nhánh nhưng không cập nhật `max_stack`, `max_locals` và frames.
-- Bỏ `StackMapTable` khi class được verify theo class version hiện đại.
-- Dùng `ClassReader.SKIP_FRAMES` trong đường transform mà không có chiến lược tính lại frames.
-- Dùng `ClassWriter.COMPUTE_FRAMES` mà class loader không tìm được dependencies của class đang phân tích.
-- Remap tên class/interface/descriptor nhưng bỏ sót `ConstantDynamic` bootstrap handle, method types hoặc nested args.
-- Sửa method bytecode nhưng giữ signature/exception table không còn hợp lệ.
+- Inserting instructions or adding branches without updating `max_stack`, `max_locals`, and frames.
+- Dropping `StackMapTable` on classes verified under modern class versions.
+- Using `ClassReader.SKIP_FRAMES` in a transform pipeline without a frame-recomputation strategy.
+- Using `ClassWriter.COMPUTE_FRAMES` when the class loader cannot locate dependencies of the class being analyzed.
+- Remapping class/interface/descriptor names while overlooking `ConstantDynamic` bootstrap handles, method types, or nested args.
+- Modifying method bytecode while leaving signatures or exception tables inconsistent.
 
-**Chiến lược:** Với transform giữ nguyên control flow, dùng visitor phù hợp để bảo toàn frames/attributes. Với transform thay control flow, xây pipeline có tính lại frames, test `CheckClassAdapter` và load trên JVM đích. Nếu dùng `COMPUTE_FRAMES`, cân nhắc cách resolve common superclass trong ClassWriter: không để việc phân tích class input dẫn tới **tự động nạp/chạy class không đáng tin** trong JVM sản phẩm.
+**Strategy:** For transforms preserving control flow, use visitors that preserve frames/attributes. For transforms altering control flow, build a pipeline that recomputes frames, test with `CheckClassAdapter`, and load on the target JVM. If using `COMPUTE_FRAMES`, check how `ClassWriter` resolves common superclasses: never let analyzing untrusted input classes trigger **automatic loading/execution of untrusted classes** inside a production JVM.
 
-**ASM verification:** `asm-util` cung cấp `CheckClassAdapter`; một số chế độ dựa trên `asm-tree`/`asm-analysis`. Khi muốn dùng chúng, khai báo đúng module, version đồng bộ, và kiểm kết quả bằng JVM thực tế. **CheckClassAdapter pass ≠ JVM chạy được** — nó là một lớp phòng vệ, không thay thế verifier và execution test.
+**ASM verification:** `asm-util` provides `CheckClassAdapter`; some modes rely on `asm-tree`/`asm-analysis`. When using them, declare the matching modules, align versions, and validate outputs on a real JVM. **Passing `CheckClassAdapter` ≠ runnable on the JVM** — it is a defensive layer, not a substitute for the verifier and execution tests.
 
-## 13. Những vấn đề khi instrument thư viện có condy
+## 13. Issues When Instrumenting Libraries Containing Condy
 
-Khi viết transformer, visitor phải xử lý được:
+When writing transformers, visitors must handle:
 
-- `visitLdcInsn(Object value)` với `value instanceof ConstantDynamic`, không mặc định mọi `LDC` chỉ chứa `String`, `Integer`, `Type` hoặc `Handle`.
-- `ConstantDynamic.getName()` và `getDescriptor()`; field descriptor có thể là primitive hoặc reference hợp lệ.
-- `getBootstrapMethod()` và `getBootstrapMethodArgumentCount()/getBootstrapMethodArgument(i)`; arguments có thể chứa giá trị loadable khác, kể cả condy lồng.
-- Chuyển đổi owner/descriptor của bootstrap handle khi rename packages/classes.
-- Đảm bảo bootstrap owner/method tồn tại, accessible trong module/class loader đúng ngữ cảnh.
-- Giữ class version thích hợp: tag 17 không hợp lệ cho output major 52 hoặc 54.
-- Kiểm error path khi bootstrap resolve muộn, không chỉ khi visitor parse xong.
+- `visitLdcInsn(Object value)` with `value instanceof ConstantDynamic`, rather than assuming every `LDC` holds only `String`, `Integer`, `Type`, or `Handle`.
+- `ConstantDynamic.getName()` and `getDescriptor()`; field descriptors can be valid primitives or references.
+- `getBootstrapMethod()` and `getBootstrapMethodArgumentCount()`/`getBootstrapMethodArgument(i)`; arguments can hold other loadable values, including nested condy.
+- Remapping bootstrap handle owners/descriptors when renaming packages/classes.
+- Ensuring bootstrap owner/method exist and are accessible in the right module/class-loader context.
+- Maintaining the proper class version: tag 17 is invalid for output major 52 or 54.
+- Testing error paths when the bootstrap resolves lazily, not only after visitor parsing finishes.
 
-Ví dụ một inspector **minh họa** trong `MethodVisitor`:
+**Illustrative** inspector example inside `MethodVisitor`:
 
 ~~~java
 @Override
@@ -672,43 +672,43 @@ public void visitLdcInsn(Object value) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập; `inspectArgWithDepthLimit` phải do ứng dụng cài đặt với **depth/node budget**. `ConstantDynamic` có thể lồng nhau; không gọi đệ quy không giới hạn khi input không đáng tin. Khi code được đặt trực tiếp trong `MethodVisitor` không có delegate, `super.visitLdcInsn` có thể chỉ chuyển tiếp nếu visitor được cấu hình delegate thích hợp.
+This is an **illustrative snippet**, not a standalone program; `inspectArgWithDepthLimit` must be implemented by the application with a **depth/node budget**. `ConstantDynamic` can nest; never recurse unboundedly on untrusted input. When code sits directly inside a `MethodVisitor` with no delegate, `super.visitLdcInsn` forwards only if the visitor has an appropriate delegate configured.
 
-## 14. API Class-File của JDK mới và bài học Java 11
+## 14. Modern JDK Class-File APIs and the Java 11 Lesson
 
-Ngoài ASM, các bản JDK mới có **API class-file chuẩn** ở `java.lang.classfile`. Đây là một lựa chọn hiện đại đáng đánh giá trong những module chạy trên JDK hỗ trợ tương ứng; **nó không tồn tại trong Java 11**. Vì bài học target Java 11, ví dụ dùng ASM thay vì `java.lang.classfile.ClassFile`.
+Besides ASM, recent JDKs include a **standard class-file API** in `java.lang.classfile`. It is a modern option worth evaluating in modules running on supporting JDKs; **it does not exist in Java 11**. Because this lesson targets Java 11, examples use ASM instead of `java.lang.classfile.ClassFile`.
 
-**Cách quyết định:**
+**How to decide:**
 
-- Nếu **runtime phải là Java 11**, dùng thư viện bytecode tương thích Java 11 (chẳng hạn ASM phiên bản còn được duy trì) và kiểm class-file major riêng.
-- Nếu nâng **runtime/build tooling** lên JDK mới, có thể đánh giá `java.lang.classfile` để parse/transform nếu API và tính năng của nó đáp ứng; vẫn phải test output/semantic invariants.
-- Không import `java.lang.classfile` vào source `--release 11`: compile sẽ fail vì API không thuộc target.
-- Không nhầm API class file của JDK mới với khả năng JVM cũ thực thi class major mới. **Parser API và JVM supported bytecode là hai việc khác**.
+- If **the runtime must be Java 11**, use a Java 11-compatible bytecode library (such as a maintained ASM version) and test class-file majors separately.
+- If upgrading **runtime/build tooling** to a recent JDK, you can evaluate `java.lang.classfile` for parsing/transforming if its API and features fit; still test outputs and semantic invariants.
+- Never import `java.lang.classfile` into `--release 11` source: compilation will fail because the API is not in that target.
+- Do not confuse the newer JDK's class-file API with an older JVM's ability to execute newer class majors. **Parser API and JVM-supported bytecode are two separate things**.
 
-Nếu tool của bạn có plugin chạy trên JDK11 nhưng phân tích artifact JDK27, lựa chọn phổ biến vẫn là một **user-space library** đủ mới và kiểm chất lượng security/compatibility theo từng release.
+If your tool has a plugin running on JDK 11 yet analyzes JDK 27 artifacts, the standard choice remains an up-to-date **user-space library** with security/compatibility checks per release.
 
-## 15. Ma trận CI khuyến nghị
+## 15. Recommended CI Matrix
 
-Thay vì “một job `mvn test` trên một JDK là đủ”, tách kiểm thử theo **runtime** và **định dạng input/output**:
+Instead of "one `mvn test` job on one JDK is enough", split testing by **runtime** and **input/output format**:
 
-| Test suite | JDK chạy test | Fixture | Kỳ vọng |
+| Test Suite | Runner JDK | Fixture | Expectation |
 | --- | --- | --- | --- |
-| Core condy parse/rewrite | 11 | major 55 | PASS; đọc và bảo toàn `ConstantDynamic`. |
-| Core condy execute | 11 | major 55 | PASS nếu bootstrap/bytecode/API chỉ dùng Java 11. |
-| Core condy execute | 17, 21, 25, 27 | major 55 | PASS, theo phiên bản đích có trong CI. |
-| Current parser | 11 hoặc 17/21 | major 71 | PASS **parse/inspect/round-trip** bằng ASM đủ mới, không defineClass. |
-| Current execute | 27 | major 71 | PASS nếu fixture hợp lệ và thuộc feature JVM27 hỗ trợ. |
-| Preview class test | Đúng release tạo preview | minor 65535 | Chỉ chạy khi preview được bật và tool có hỗ trợ. |
-| Plugin transform | JVM runtime sản phẩm | Corpus compiler/agent thực tế | Không làm hỏng frames, attrs, condy, symbols. |
-| Negative/fuzz | Môi trường cô lập có budget | Malformed input | Reject có kiểm soát, không treo/OOM. |
+| Core condy parse/rewrite | 11 | major 55 | PASS; reads and preserves `ConstantDynamic`. |
+| Core condy execute | 11 | major 55 | PASS if bootstrap/bytecode/APIs use Java 11 only. |
+| Core condy execute | 17, 21, 25, 27 | major 55 | PASS, across target versions in CI. |
+| Current parser | 11 or 17/21 | major 71 | PASS **parse/inspect/round-trip** via sufficiently new ASM, no `defineClass`. |
+| Current execute | 27 | major 71 | PASS if fixture is valid and uses features supported by JVM 27. |
+| Preview class test | Exact release producing preview | minor 65535 | Run only when preview is enabled and tool supports it. |
+| Plugin transform | Production JVM runtime | Real compiler/agent corpus | Does not corrupt frames, attrs, condy, or symbols. |
+| Negative/fuzz | Isolated environment with budget | Malformed input | Controlled rejection, no hangs/OOM. |
 
-Với bộ test JUnit của bài, `mvn test` trên JDK11 có thể kiểm việc **parse major71** bằng ASM nhưng **không** thực thi fixture đó. Khi thêm JDK27 job, viết test load fixture 71 ở **JDK27**; không thêm điều kiện `if (currentJdk<27) return;` rồi báo toàn bộ bài test đã chạy. Nếu skip có chủ đích, dùng JUnit `Assumptions.assumeTrue(Runtime.version().feature() >= 27)` hoặc job riêng với báo cáo SKIPPED rõ ràng.
+With this lesson's JUnit suite, `mvn test` on JDK 11 can verify **parsing major 71** with ASM without executing that fixture. When adding a JDK 27 job, write the fixture 71 loading test on **JDK 27**; never insert `if (currentJdk<27) return;` and report the entire test as having run. When skipping intentionally, use JUnit `Assumptions.assumeTrue(Runtime.version().feature() >= 27)` or a dedicated job with an explicit `SKIPPED` report.
 
-**Tối thiểu nên lưu report:** tested JDK vendor/version, ASM version, input major/minor, parser result, rewrite result, verifier result, load/execute result và link tới fixture/stacktrace đã lọc. Nếu tool nhận nhiều class files, ghi số files qua mỗi phase nhưng không log raw bytecode nhạy cảm.
+**At minimum, reports should record:** tested JDK vendor/version, ASM version, input major/minor, parser outcome, rewrite outcome, verifier outcome, load/execute outcome, and links to sanitized fixtures/stacktraces. If the tool processes many class files, record file counts per phase without logging sensitive raw bytecode.
 
-## 16. Test runtime 27 phải là một job riêng
+## 16. Testing Runtime 27 Must Be a Separate Job
 
-Trên một JVM JDK27, có thể định nghĩa một fixture major71 **do test tự sinh tin cậy** và gọi method static `number()` trả 7. Việc này phải thực hiện **chỉ sau khi** xác nhận runtime đúng JDK27 hoặc cao hơn phù hợp với class target. Một mẫu minh họa cho test riêng:
+On a JDK 27 JVM, you can define a **trusted test-generated** major 71 fixture and call static method `number()` returning 7. This must run **only after** confirming the runtime is JDK 27 or higher matching the class target. Illustrative sketch for a dedicated test:
 
 ~~~java
 if (Runtime.version().feature() < 27) {
@@ -719,25 +719,25 @@ if (Runtime.version().feature() < 27) {
 byte[] bytes = CondyCompatibilityDemo.makeCurrentVersionFixture();
 ClassLoader isolated = new ClassLoader(
     CondyCompatibilityDemo.class.getClassLoader()) {
-    // Một helper defineClass phải được cung cấp bởi test loader.
+    // A defineClass helper must be provided by the test loader.
 };
-// Dùng helper ClassLoader.defineClass ở class test của bạn,
-// sau đó reflection gọi ModernClassFileFixture.number() và assert 7.
+// Use the ClassLoader.defineClass helper in your test class,
+// then reflectively invoke ModernClassFileFixture.number() and assert 7.
 ~~~
 
-**Đây là phác thảo, không phải chương trình độc lập**. Mục đích là chỉ ra điều kiện môi trường và phép assert cần thực hiện; **không** gọi thẳng `ClassLoader.defineClass` từ code ngoài subclass. Khi phát triển test này, xây một `FixtureLoader` có method định nghĩa class tên `ModernClassFileFixture` tương tự mục 7, và chỉ chạy ở JDK27.
+**This is an outline, not a standalone program.** Its purpose is to show the environment precondition and assertion needed; **never** invoke `ClassLoader.defineClass` directly from outside a subclass. When building this test, implement a `FixtureLoader` with a method defining `ModernClassFileFixture` similar to Section 7, and run it only on JDK 27.
 
-**Không** dùng header trick để thử ép JVM24 chạy major71. Nó phải ném `UnsupportedClassVersionError` và đó là hành vi đúng.
+**Never** use header tricks to try forcing JVM 24 to run major 71. It must throw `UnsupportedClassVersionError`, which is the correct behavior.
 
-## 17. Đọc class thực tế bằng các công cụ bổ trợ
+## 17. Reading Real Classes with Auxiliary Tools
 
-`javap -v` trên một JDK đủ mới giúp nhìn thấy version, constant pool, `BootstrapMethods` và bytecode:
+`javap -v` on a sufficiently new JDK shows version, constant pool, `BootstrapMethods`, and bytecode:
 
 ~~~bash
 javap -v -p -classpath target/classes YourClass
 ~~~
 
-Với class fixture sinh động **trong bộ nhớ** (như `CondyFixture` của demo), có thể tạm lưu nó vào thư mục test để xem với `javap`:
+For dynamic fixtures generated **in memory** (like the demo's `CondyFixture`), you can temporarily save it into a test directory to inspect with `javap`:
 
 ~~~java
 java.nio.file.Files.write(
@@ -745,7 +745,7 @@ java.nio.file.Files.write(
     CondyCompatibilityDemo.makeCondy());
 ~~~
 
-Đây là **đoạn minh họa**; nên đặt trong test được cấp quyền ghi tệp, không trong code production tự ghi bytecode ra thư mục chạy. Các điểm cần tìm khi kiểm bằng `javap -v`:
+This is an **illustrative snippet**; place it only in tests granted file-write permission, never in production code dumping bytecode into working directories. Signs to check in `javap -v`:
 
 ~~~text
 major version: 55
@@ -754,122 +754,122 @@ BootstrapMethods: ... CondyCompatibilityDemo.bootstrap ...
 Code: ldc ...; areturn
 ~~~
 
-Hình thức dòng/constant indexes do `javap` quyết định, không nên assert đúng số index khi không cần. Nếu dùng `javap` cũ cho class version mới hơn, tool có thể không hiểu mọi đặc tính. Dùng **JDK tương ứng class target** cho kiểm sâu, không dựa duy nhất vào một lệnh `javap` cũ.
+Line formatting and constant indices are chosen by `javap`; avoid asserting exact index numbers unnecessarily. If you run an older `javap` on a newer class version, the tool may not understand all features. Use **the JDK matching the target class** for deep inspection rather than relying solely on an outdated `javap`.
 
-### 17.1. Dấu vết nên đo khi tool lỗi
+### 17.1. Telemetry to Capture When Tools Fail
 
-- Major/minor và runtime Java feature version.
-- ASM / Byte Buddy / agent plugin version hiệu lực, không chỉ dependency bạn khai.
-- Class name (đã lọc), source artifact, SHA-256 và build tool/compilation flags.
-- Phase đang lỗi: parser, writer, verifier, defineClass, bootstrap resolution, execution.
-- Field descriptor, bootstrap handle owner/name và error category **không nhạy cảm**.
-- Nếu có `BootstrapMethodError`, cause chain ở log nội bộ có kiểm soát.
+- Major/minor and runtime Java feature version.
+- Effective ASM / Byte Buddy / agent plugin version, not just declared dependencies.
+- Sanitized class name, source artifact, SHA-256, and build tool/compilation flags.
+- Failing phase: parser, writer, verifier, `defineClass`, bootstrap resolution, execution.
+- **Non-sensitive** field descriptor, bootstrap handle owner/name, and error category.
+- On `BootstrapMethodError`, cause chain in controlled internal logs.
 
-Tránh log toàn bộ class bytes của sản phẩm nếu có chứa literal/token, key, thông tin nội bộ hoặc source nhạy cảm.
+Avoid logging full production class bytes if they might contain literals/tokens, keys, internal details, or sensitive source.
 
-## 18. Bảo mật khi nhận bytecode không tin cậy
+## 18. Security When Receiving Untrusted Bytecode
 
-Một class file là **binary input do bên ngoài cung cấp** nếu thư viện quét plugin, uploaded JAR hoặc dependency không đáng tin. Đọc class bằng parser có thể làm lộ bug về resource exhaustion, invalid length, recursion hoặc memory allocation. **Load/execute class là rủi ro lớn hơn nhiều**: Java không cung cấp một sandbox bảo mật chung đáng tin cậy chỉ vì bạn tạo `ClassLoader` khác.
+A class file is **externally supplied binary input** if your library scans plugins, uploaded JARs, or untrusted dependencies. Reading classes with a parser can expose bugs around resource exhaustion, invalid lengths, recursion, or memory allocation. **Loading/executing classes is a far greater risk**: Java provides no reliable general-purpose security sandbox merely because you create another `ClassLoader`.
 
-Khuyến nghị:
+Recommendations:
 
-1. Đặt **giới hạn kích thước file/JAR, số entry, tổng uncompressed bytes và thời gian** trước parse; chống ZIP bombs.
-2. Dùng **ASM bản được vá** và theo dõi advisories/release notes. ASM 9.11 có hardening liên quan `BootstrapMethods` length, code length, recursion, `ConstantDynamic`; 9.11.1 sửa regression và giới hạn tính frames.
-3. Giới hạn **độ sâu/khối lượng** khi duyệt nested dynamic constants, annotations, signatures và attributes.
-4. Không để các phân tích `ClassWriter.COMPUTE_FRAMES` tùy tiện nạp classes từ artifact chưa tin cậy vào JVM dịch vụ.
-5. Chạy fuzz/malformed tests trong **process/container cô lập** với CPU/memory/time quotas; hủy process khi vượt hạn.
-6. **Không bao giờ `defineClass`/invoke method từ class chưa tin cậy** trong cùng process production chỉ để “kiểm tương thích”.
-7. Ghi telemetry an toàn; không tạo high-cardinality metric từ mọi internal class name.
-8. Bảo vệ repository/toolchain supply chain; pin dependencies, kiểm signatures/checksums theo policy.
-9. Với input preview/unknown attribute, chọn **fail rõ ràng** thay vì xóa thông tin rồi trả output có vẻ thành công.
-10. Kiểm test assets và parser trên JDK/OS thực tế, không suy từ một môi trường development.
+1. Enforce **limits on file/JAR size, entry count, total uncompressed bytes, and time** before parsing; defend against ZIP bombs.
+2. Use a **patched ASM release** and monitor advisories/release notes. ASM 9.11 includes hardening for `BootstrapMethods` length, code length, recursion, and `ConstantDynamic`; 9.11.1 fixed a regression and frame-computation limits.
+3. Bound **depth and volume** when traversing nested dynamic constants, annotations, signatures, and attributes.
+4. Never let `ClassWriter.COMPUTE_FRAMES` analyses arbitrarily load classes from untrusted artifacts into a service JVM.
+5. Run fuzz/malformed tests in an **isolated process/container** with CPU/memory/time quotas; kill processes exceeding limits.
+6. **Never `defineClass`/invoke methods from untrusted classes** inside a production process merely to "check compatibility".
+7. Record safe telemetry; do not create high-cardinality metrics from every internal class name.
+8. Protect repository/toolchain supply chains; pin dependencies and verify signatures/checksums per policy.
+9. For preview or unknown-attribute inputs, choose **explicit failure** rather than stripping information and returning an apparently successful output.
+10. Verify test assets and parsers on real JDKs/OSes rather than extrapolating from a single development environment.
 
-Ví dụ demo **chỉ execute bytecode do chính test tạo**. Đây là một quyết định an toàn quan trọng, không phải một hạn chế ngẫu nhiên của ASM.
+The demo example **only executes bytecode generated by the test itself**. This is an intentional safety decision, not an accidental limitation of ASM.
 
-## 19. Các lỗi phổ biến và hướng sửa
+## 19. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ test `ClassReader` constructor | Có thể bỏ sót lỗi trong `accept`/visitor/write. | Parse + visitor + roundtrip + verifier/execute đúng mức. |
-| Thấy `invokedynamic` rồi coi đó là condy | Tag 18 khác tag 17. | Kiểm `ConstantDynamic` trong `visitLdcInsn`. |
-| Sinh condy ở major 52/54 | Vi phạm class file version hợp lệ. | Chọn major 55+ và test trên JVM phù hợp. |
-| Dùng ASM cũ với class major 71 | Có thể báo unsupported version. | Nâng ASM/tool chain theo release notes và CI. |
-| Chọn `Opcodes.V27` rồi kỳ vọng JVM11 chạy | JVM11 không hỗ trợ major71. | Tách parse/rewrite với execute; JDK27 job riêng. |
-| Đổi hai byte version về 55 để chạy | Không thực hiện semantic backport. | Dùng compiler/generator target 11 thực sự. |
-| Cho rằng mọi `ldc` là String/Integer | Bỏ qua `ConstantDynamic`. | Kiểm type, bootstrap metadata. |
-| Bỏ `BootstrapMethods` khi rewrite | Condy không resolve/link hợp lệ. | Bảo toàn attr/handles/args và test execution. |
-| Sai field descriptor của condy | Type mismatch hoặc verify/link error. | Validate descriptor theo JVMS. |
-| Chỉ so bytes roundtrip | Thứ tự CP có thể thay đổi mà semantic vẫn đúng. | So semantic invariants + execute. |
-| Chỉ so class name/version | Có thể mất condy hoặc hỏng method body. | Assert metadata, frames, bootstrap/result. |
-| `SKIP_FRAMES` trong transformer | Có thể tạo `VerifyError`. | Bảo toàn/recompute frames đúng. |
-| `COMPUTE_FRAMES` nạp class ngoài ý muốn | Thất bại classpath hoặc rủi ro execution. | Controlled loader & transform isolation. |
-| Nuốt lỗi `BootstrapMethodError` | Che lỗi runtime resolution. | Giữ cause/phase và fail test. |
-| Test Java27 class trên JVM24 và gọi đó là bug parser | JVM24 không chạy major71. | Parser test riêng, execute trên JDK27. |
-| Tắt skip của preview mà không kiểm minor | Test chạy sai release hoặc fail bí ẩn. | Preview chỉ trên JDK phù hợp với `--enable-preview`. |
-| ASM core mới nhưng plugin shaded ASM cũ | Dependency thực vẫn lỗi. | Kiểm dependency tree và shaded modules. |
-| Parse class lạ không giới hạn độ dài/recursion | OOM/CPU DoS. | Limit + sandbox + bản thư viện vá lỗi. |
-| Coi JUnit trên JDK24 đã chứng minh JVM11 | Chỉ chứng minh source target 11 và runtime24. | Chạy matrix job JDK11 thực sự. |
+| Testing only `ClassReader` constructor | Misses bugs in `accept`/visitor/write. | Parse + visitor + roundtrip + verifier/execute at right levels. |
+| Seeing `invokedynamic` and calling it condy | Tag 18 differs from tag 17. | Check `ConstantDynamic` in `visitLdcInsn`. |
+| Emitting condy in major 52/54 | Violates valid class-file version. | Choose major 55+ and test on matching JVM. |
+| Using old ASM on major 71 classes | Throws unsupported version. | Upgrade ASM/toolchain per release notes and CI. |
+| Selecting `Opcodes.V27` and expecting JVM 11 to run it | JVM 11 does not support major 71. | Separate parse/rewrite from execute; dedicated JDK 27 job. |
+| Changing two version bytes to 55 to run | Does not backport semantics. | Use a compiler/generator genuinely targeting 11. |
+| Assuming every `ldc` is `String`/`Integer` | Overlooks `ConstantDynamic`. | Check type and bootstrap metadata. |
+| Dropping `BootstrapMethods` when rewriting | Condy fails to resolve/link. | Preserve attr/handles/args and test execution. |
+| Wrong condy field descriptor | Type mismatch or verify/link error. | Validate descriptor per JVMS. |
+| Comparing only round-trip bytes | CP ordering can change while semantics stay valid. | Assert semantic invariants + execute. |
+| Comparing only class name/version | Can lose condy or corrupt method bodies. | Assert metadata, frames, bootstrap/result. |
+| `SKIP_FRAMES` in a transformer | Can produce `VerifyError`. | Preserve/recompute frames accurately. |
+| `COMPUTE_FRAMES` loading classes unexpectedly | Classpath failures or execution risk. | Controlled loader & isolated transforms. |
+| Swallowing `BootstrapMethodError` | Hides runtime resolution failures. | Preserve cause/phase and fail tests. |
+| Testing Java 27 class on JVM 24 and calling it a parser bug | JVM 24 cannot run major 71. | Test parser separately; execute on JDK 27. |
+| Disabling preview skip without checking minor | Tests run on wrong release or fail mysteriously. | Preview only on matching JDK with `--enable-preview`. |
+| Up-to-date ASM core yet plugin shades old ASM | Effective dependency still broken. | Inspect dependency tree and shaded modules. |
+| Parsing unknown classes without length/recursion limits | OOM/CPU DoS. | Limits + sandbox + patched library version. |
+| Treating JUnit on JDK 24 as proving JVM 11 | Proves only source target 11 and runtime 24. | Run a real JDK 11 matrix job. |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — đọc header:** Tạo class từ `javac --release 11`, đọc 8 byte đầu. Xác nhận `CAFEBABE`, major `55` và minor phù hợp. Tại sao đọc header không chứng minh bytecode hợp lệ?
+**Exercise 1 — reading headers:** Compile a class with `javac --release 11`, read its first 8 bytes. Confirm `CAFEBABE`, major `55`, and expected minor. Why does reading the header not prove valid bytecode?
 
-**Bài 2 — phân biệt tag:** Trong `CondyCompatibilityDemo`, chỉ ra `ConstantDynamic` tạo tag 17 ở đâu. So sánh với method visitor `visitInvokeDynamicInsn` cho tag 18. Tại sao không dùng một callback thay thế callback còn lại?
+**Exercise 2 — distinguishing tags:** In `CondyCompatibilityDemo`, point out where `ConstantDynamic` creates tag 17. Contrast with `visitInvokeDynamicInsn` for tag 18. Why cannot one callback replace the other?
 
-**Bài 3 — version matrix:** Chạy bộ test trên JDK11, JDK17 và JDK27 (khi có). Giải thích vì sao parse class71 có thể PASS trên JDK11 nhưng execution phải chuyển qua JDK27.
+**Exercise 3 — version matrix:** Run the test suite on JDK 11, JDK 17, and JDK 27 (when available). Explain why parsing class 71 can PASS on JDK 11 while execution must move to JDK 27.
 
-**Bài 4 — round-trip:** Đổi tên condy thành `configuration` và bootstrap trả `"value:configuration"`. Viết assertion không phụ thuộc thứ tự constant pool nhưng kiểm đúng result và bootstrap metadata.
+**Exercise 4 — round-trip:** Rename the condy to `configuration` and have the bootstrap return `"value:configuration"`. Write assertions independent of constant-pool order that still verify the exact result and bootstrap metadata.
 
-**Bài 5 — nested condy:** Tạo static bootstrap argument là một `ConstantDynamic` khác. Viết visitor đếm số dynamic constants theo chiều sâu có **depth limit** và phát hiện chu trình/input nguy hiểm.
+**Exercise 5 — nested condy:** Make the static bootstrap argument another `ConstantDynamic`. Write a visitor counting nested dynamic constants with a **depth limit** and detecting cycles or dangerous input.
 
-**Bài 6 — bootstrap error:** Thay bootstrap để ném một checked exception. Test class được load nhưng lỗi xuất hiện khi `ldc` resolve; ghi nhận `BootstrapMethodError` và cause theo JVM contract.
+**Exercise 6 — bootstrap error:** Change the bootstrap to throw a checked exception. Verify the class loads yet errors when `ldc` resolves; record `BootstrapMethodError` and its cause per the JVM contract.
 
-**Bài 7 — current class file:** Biên dịch một class đơn giản bằng JDK27 thật, đọc major71, đem vào ASM 9.11.1 và round-trip. So sánh với fixture `makeCurrentVersionFixture()` vốn chỉ tạo header/method đơn giản.
+**Exercise 7 — current class file:** Compile a simple class with real JDK 27, read major 71, feed it into ASM 9.11.1, and round-trip it. Compare against `makeCurrentVersionFixture()` which only builds a simple header/method.
 
-**Bài 8 — preview:** Chuẩn bị class minor65535 của đúng JDK release và thử test matrix. Vì sao bật `--enable-preview` trên một JDK khác không làm cho class cũ được phép chạy?
+**Exercise 8 — preview:** Prepare a `minor 65535` class for a matching JDK release and test the matrix. Why does enabling `--enable-preview` on another JDK not permit an older preview class to run?
 
-**Bài 9 — frames:** Dùng ASM chèn một nhánh vào method có nhiều branches. Chạy `CheckClassAdapter` và JVM verifier. Giải thích vì sao có thể cần tính lại frames thay vì chỉ tăng `maxStack`.
+**Exercise 9 — frames:** Use ASM to insert a branch into a method with multiple branches. Run `CheckClassAdapter` and the JVM verifier. Explain why recomputing frames may be needed instead of only increasing `maxStack`.
 
-**Bài 10 — dependency conflict:** Tạo dự án có hai thư viện kéo ASM versions khác nhau. Dùng `mvn dependency:tree` tìm phiên bản hiệu lực và kiểm tool/plugin shaded ASM.
+**Exercise 10 — dependency conflict:** Create a project with two libraries pulling in different ASM versions. Use `mvn dependency:tree` to locate the effective version and inspect shaded ASM tools/plugins.
 
-**Bài 11 — malformed input:** Tạo fixture class bị cắt giữa `constant_pool` hoặc có length sai. Test parser có quota, fail không treo. Không chạy bằng `defineClass` khi chưa tin cậy.
+**Exercise 11 — malformed input:** Create a class fixture truncated mid-`constant_pool` or with invalid length. Test the parser with quotas so it fails without hanging. Never execute with `defineClass` when untrusted.
 
-**Bài 12 — nghĩa của PASS:** Thiết kế báo cáo kết quả riêng cho PARSE, ROUNDTRIP, VERIFY, EXECUTE và BOOTSTRAP. Nếu parser71 pass nhưng JVM11 không hỗ trợ major71, trạng thái nào đúng?
+**Exercise 12 — meaning of PASS:** Design separate result reporting for PARSE, ROUNDTRIP, VERIFY, EXECUTE, and BOOTSTRAP. If parser 71 passes while JVM 11 does not support major 71, what statuses are accurate?
 
-**Bài 13 — corpus:** Lập danh sách classfiles từ javac11/17/21/27, một library ASM khác, và một agent thật. Ghi SHA-256/major/minor/expected trait cho từng fixture để CI có thể tái tạo.
+**Exercise 13 — corpus:** Assemble a list of classfiles from `javac` 11/17/21/27, another ASM library, and a real agent. Record SHA-256/major/minor/expected traits per fixture so CI can reproduce them.
 
-**Bài 14 — hardening:** Đọc release notes ASM 9.11/9.11.1; xác định các thay đổi liên quan recursion, `BootstrapMethods`, frame limits và thiết kế regression test có budget cho input không tin cậy.
+**Exercise 14 — hardening:** Read the ASM 9.11/9.11.1 release notes; identify changes around recursion, `BootstrapMethods`, and frame limits, and design budgeted regression tests for untrusted input.
 
-## 21. Checklist hoàn tất kiểm thử thư viện bytecode
+## 21. Bytecode Library Testing Completion Checklist
 
-- [ ] Đúng **target Java 11** cho source/tool nếu ứng dụng yêu cầu JVM11.
-- [ ] Hiểu tag **17** = `CONSTANT_Dynamic`; tag **18** = `CONSTANT_InvokeDynamic`.
-- [ ] Condy chỉ xuất hiện trong class file **major 55 trở lên**.
-- [ ] Đọc chính xác `major/minor`, không tự hạ version để chạy.
-- [ ] Class file hiện hành được đối chiếu với **JVM spec mới nhất**, không đoán từ tên JDK.
-- [ ] ASM/module versions đủ mới và đồng bộ, kể cả plugin/agent/shaded dependencies.
-- [ ] Có test `ConstantDynamic`, bootstrap handle, args, descriptor và `ldc`.
-- [ ] Có round-trip test dựa trên **semantic invariants**, không chỉ byte equality.
-- [ ] Có verifier và execute test trên **JVM đúng major**, chỉ với fixture tin cậy.
-- [ ] Có test `BootstrapMethodError`, malformed, unsupported/preview version và negative input.
-- [ ] Có corpus từ compiler/tool khác, không chỉ dữ liệu do chính ASM tạo.
-- [ ] Instrumentation bảo toàn/recompute frames, attributes và BootstrapMethods đúng.
-- [ ] Parser input không tin cậy có byte/time/depth/memory limits và môi trường cô lập.
-- [ ] CI chạy Java11 runtime riêng và JDK27 runtime riêng nếu sản phẩm đòi thực thi class71.
-- [ ] Telemetry phân biệt PARSE/ROUNDTRIP/VERIFY/EXECUTION/BOOTSTRAP và không báo pass giả khi skip.
-- [ ] Bài test ví dụ target11 đã compile/run và JUnit assertions đã được đối chiếu.
+- [ ] Correct **Java 11 target** for source/tool if the application requires JVM 11.
+- [ ] Understand tag **17** = `CONSTANT_Dynamic`; tag **18** = `CONSTANT_InvokeDynamic`.
+- [ ] Condy appears only in class files **major 55 or higher**.
+- [ ] Read `major/minor` accurately; never downgrade versions to run.
+- [ ] Current class files verified against the **latest JVM spec**, not guessed from JDK marketing names.
+- [ ] ASM/module versions sufficiently recent and aligned, including plugins/agents/shaded dependencies.
+- [ ] Tests cover `ConstantDynamic`, bootstrap handle, args, descriptor, and `ldc`.
+- [ ] Round-trip tests based on **semantic invariants**, not just byte equality.
+- [ ] Verifier and execution tests run on **matching-major JVMs**, strictly with trusted fixtures.
+- [ ] Tests cover `BootstrapMethodError`, malformed inputs, unsupported/preview versions, and negative inputs.
+- [ ] Corpus includes outputs from other compilers/tools, not solely data generated by ASM itself.
+- [ ] Instrumentation preserves/recomputes frames, attributes, and `BootstrapMethods` accurately.
+- [ ] Untrusted-input parser enforces byte/time/depth/memory limits and runs in an isolated environment.
+- [ ] CI runs dedicated Java 11 runtime and dedicated JDK 27 runtime jobs if the product requires executing class 71.
+- [ ] Telemetry separates PARSE/ROUNDTRIP/VERIFY/EXECUTION/BOOTSTRAP and never reports fake passes on skips.
+- [ ] Target 11 example tests compiled/run and JUnit assertions verified.
 
-## 22. Tài liệu chính thức và ghi nhớ
+## 22. Official References and Key Takeaways
 
-1. [JEP 309 — Dynamic Class-File Constants](https://openjdk.org/jeps/309): Java 11 bổ sung `CONSTANT_Dynamic`.
-2. [JVM Specification Java SE 11 — Chapter 4, class file format](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html): major55, constant pool, bootstrap metadata và format.
-3. [JVM Specification Java SE 27 — Chapter 1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html): release/major version đến Java 27 (71).
-4. [JVM Specification Java SE 27 — Chapter 4](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html): `CONSTANT_Dynamic`, `BootstrapMethods`, major/minor và preview rules hiện hành.
-5. [Java SE 11 — `java.lang.invoke`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/package-summary.html): cơ chế bootstrap, dynamic constants và thời điểm resolve.
-6. [ASM official site](https://asm.ow2.io/): giới thiệu, tài liệu, cách lấy thư viện.
-7. [ASM official release history](https://asm.ow2.io/versions.html): ASM 9.11.1 tháng 10/2026, hỗ trợ format và các fixes/hardening.
-8. [Maven Central — org.ow2.asm:asm](https://central.sonatype.com/artifact/org.ow2.asm/asm): tọa độ dependency và phiên bản artifact.
-9. [JUnit Jupiter 5.13.4 release notes](https://docs.junit.org/5.13.4/release-notes/): ví dụ test runner dùng với Maven/Java 11.
-10. [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): chạy unit tests, báo kết quả tự động.
+1. [JEP 309 — Dynamic Class-File Constants](https://openjdk.org/jeps/309): Java 11 adds `CONSTANT_Dynamic`.
+2. [JVM Specification Java SE 11 — Chapter 4, class file format](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html): major 55, constant pool, bootstrap metadata, and format.
+3. [JVM Specification Java SE 27 — Chapter 1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html): releases/major versions up to Java 27 (71).
+4. [JVM Specification Java SE 27 — Chapter 4](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html): `CONSTANT_Dynamic`, `BootstrapMethods`, major/minor, and current preview rules.
+5. [Java SE 11 — `java.lang.invoke`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/package-summary.html): bootstrap mechanism, dynamic constants, and resolution timing.
+6. [ASM official site](https://asm.ow2.io/): introduction, documentation, how to obtain the library.
+7. [ASM official release history](https://asm.ow2.io/versions.html): ASM 9.11.1 October 2026, format support and fixes/hardening.
+8. [Maven Central — org.ow2.asm:asm](https://central.sonatype.com/artifact/org.ow2.asm/asm): dependency coordinates and artifact versions.
+9. [JUnit Jupiter 5.13.4 release notes](https://docs.junit.org/5.13.4/release-notes/): example test runner used with Maven/Java 11.
+10. [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): running unit tests and reporting results automatically.
 
-**Ghi nhớ cuối:** Khi kiểm **thư viện bytecode** trong chủ đề **hằng số động**, phải kiểm cả `CONSTANT_Dynamic` (tag 17), `BootstrapMethods` và **khả năng resolve khi thực thi**, không chỉ class header. Một parser ASM hiện đại có thể đọc/ghi class file major **71** trên JVM chạy code Java **11**, nhưng **JVM 11 không thể load/execute class71**. Tách rõ parse, round-trip, transform, verify và execute; dùng test fixtures, CI matrix và giới hạn tài nguyên để chứng minh tương thích một cách có thể tái lập.
+**Final takeaway:** When testing **bytecode libraries** on **dynamic constants**, you must test `CONSTANT_Dynamic` (tag 17), `BootstrapMethods`, and **resolution during execution**, not merely class headers. A modern ASM parser can read/write class file major **71** on a JVM running Java **11** code, yet **JVM 11 cannot load/execute class 71**. Separate parsing, round-tripping, transforming, verifying, and executing; use test fixtures, a CI matrix, and resource limits to prove compatibility reproducibly.

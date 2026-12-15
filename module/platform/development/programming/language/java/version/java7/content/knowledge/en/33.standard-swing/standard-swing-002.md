@@ -1,38 +1,38 @@
-# Vẽ lớp phủ lên một nhóm thành phần Swing bằng `JLayer` và `LayerUI`
+# Painting an Overlay on a Group of Swing Components with `JLayer` and `LayerUI`
 
-Một giao diện Swing thường gồm nhiều thành phần nằm trong một vùng: `JPanel` chứa `JButton`, `JLabel`, `JTextField`, bảng, biểu mẫu hoặc các panel con. Có lúc ứng dụng cần **vẽ một hiệu ứng phủ chung lên toàn bộ vùng**: tô màu trạng thái, viền nhấn mạnh, làm mờ phần nội dung, hiển thị dấu cảnh báo hay chỉ báo đang xử lý. Nếu từng thành phần tự vẽ hiệu ứng riêng, mã dễ trùng lặp, hiệu ứng bị đứt ở khoảng trống giữa các thành phần và khó quản lý khi bố cục thay đổi.
+A Swing interface typically consists of multiple components placed within a region: a `JPanel` containing `JButton`, `JLabel`, `JTextField`, tables, forms, or nested panels. Sometimes an application needs to **paint a shared overlay effect across the entire region**: status tinting, highlight borders, dimming content, showing a warning badge, or a processing indicator. If each component paints its own effect individually, code becomes duplicated, the effect breaks across gaps between components, and it is hard to manage when the layout changes.
 
-Đối với ứng dụng Swing hiện nay, bộ đôi **`javax.swing.JLayer` + `javax.swing.plaf.LayerUI`** là API chuẩn để trang trí hình ảnh hoặc quan sát sự kiện trên **một cây thành phần** mà không phải sửa từng thành phần con. API được bổ sung từ Java 7 và tiếp tục có mặt trong `java.desktop` của các JDK hiện đại. Bài này tập trung vào **lớp phủ hiển thị**; quyền tương tác của các thành phần bên dưới cần được xử lý riêng khi thiết kế trạng thái khóa hoặc đang bận.
+For modern Swing applications, the **`javax.swing.JLayer` + `javax.swing.plaf.LayerUI`** pair is the standard API for visually decorating or observing events across **a component tree** without modifying each child component. The API was added in Java 7 and continues to be present in `java.desktop` of modern JDKs. This article focuses on **visual overlays**; interaction permissions of the underlying components must be handled separately when designing locked or busy states.
 
-## 1. Cơ chế: bọc một nhóm, vẽ một lần
+## 1. Mechanism: Wrap a Group, Paint Once
 
-`JLayer<V>` nhận một thành phần `view` và một đối tượng `LayerUI`. Nếu muốn hiệu ứng phủ lên **nhiều thành phần cùng lúc**, hãy tập hợp chúng trong một container Swing, thường là `JPanel`, rồi đặt container đó làm `view` của `JLayer`.
+`JLayer<V>` takes a `view` component and a `LayerUI` object. If you want an overlay effect covering **multiple components at once**, group them inside a Swing container, typically a `JPanel`, and set that container as the `view` of `JLayer`.
 
 ```text
 JFrame
-└── panel bố cục chính
-    ├── nút/chọn điều khiển lớp phủ (nằm ngoài vùng phủ)
-    └── JLayer<JPanel>                  <- diện tích phủ
+└── main layout panel
+    ├── overlay toggle control (outside the overlay region)
+    └── JLayer<JPanel>                  <- overlay area
         └── view: JPanel
             ├── JButton A
             ├── JButton B
             ├── JLabel
-            └── JPanel con (nếu có)
+            └── child JPanel (if any)
 
 LayerUI<JPanel>.paint()
-    1. Vẽ JLayer và toàn bộ cây con bằng super.paint(...)
-    2. Vẽ màu bán trong suốt, viền, nhãn... lên bề mặt đã vẽ
+    1. Paint JLayer and the entire subtree via super.paint(...)
+    2. Paint translucent color, border, label... over the rendered surface
 ```
 
-Trong mô hình này:
+In this model:
 
-1. **`JPanel` quản lý thành phần và layout** (`BorderLayout`, `GridLayout`, `GridBagLayout`...). Khi thêm/bớt các con trong `JPanel`, lớp phủ vẫn bao toàn bộ diện tích của view.
-2. **`JLayer` là một wrapper** đặt vào giao diện ở vị trí trước đây định đặt `JPanel`. `JLayer` là lớp `final`; cách mở rộng chính là viết một `LayerUI`, không kế thừa `JLayer`.
-3. **`LayerUI.paint(Graphics, JComponent)` chịu trách nhiệm trang trí.** Gọi `super.paint(g, c)` trước để giữ cách vẽ mặc định của các thành phần và mọi phần tử con, sau đó vẽ hiệu ứng của mình.
-4. **`repaint()` yêu cầu Swing vẽ lại**, không thực hiện thao tác vẽ tức thì theo cách ứng dụng tự gọi `paint()`.
-5. **Bản thân lớp phủ được vẽ không tự chặn sự kiện.** Nút và ô nhập phía dưới vẫn có thể được tương tác. Nếu cần ngăn thao tác, phải có cơ chế điều khiển tương tác riêng.
+1. **`JPanel` manages components and layout** (`BorderLayout`, `GridLayout`, `GridBagLayout`...). When children are added or removed in `JPanel`, the overlay still covers the entire area of the view.
+2. **`JLayer` is a wrapper** placed into the UI where the `JPanel` would previously have been placed. `JLayer` is a `final` class; the primary way to extend it is to write a `LayerUI`, not to subclass `JLayer`.
+3. **`LayerUI.paint(Graphics, JComponent)` is responsible for decoration.** Call `super.paint(g, c)` first to preserve the default rendering of the components and all descendants, then paint your effect.
+4. **`repaint()` asks Swing to repaint**, rather than performing immediate painting by having the application call `paint()` directly.
+5. **The painted overlay itself does not automatically block events.** Buttons and input fields underneath can still be interacted with. If you need to prevent interaction, a separate interaction-control mechanism is required.
 
-Ví dụ tạo wrapper tối thiểu:
+Minimal wrapper creation example:
 
 ```java
 JPanel group = new JPanel();
@@ -42,16 +42,16 @@ group.add(new JButton("B"));
 LayerUI<JPanel> ui = new LayerUI<>();
 JLayer<JPanel> decoratedGroup = new JLayer<>(group, ui);
 
-// Đưa decoratedGroup vào container cha thay cho group.
+// Add decoratedGroup to the parent container instead of group.
 ```
 
-Đoạn trên chỉ minh họa cách ghép các lớp; chưa có lớp phủ tùy biến. `LayerUI` mặc định chỉ vẽ view như bình thường.
+The snippet above only illustrates how to wire the classes together; there is no custom overlay yet. The default `LayerUI` simply paints the view as normal.
 
-## 2. Ví dụ hoàn chỉnh: bật/tắt lớp phủ cho cả nhóm
+## 2. Complete Example: Toggling an Overlay for the Whole Group
 
-Chương trình dưới đây có hai nút nằm **bên trong** vùng được phủ và một checkbox **bên ngoài** vùng phủ. Khi tích checkbox, một mảng màu xanh bán trong suốt, viền bo góc và dòng chú thích được vẽ trên toàn bộ nhóm. Hai nút vẫn hoạt động; nhấn nút sẽ đổi nhãn trạng thái. Điều đó cho thấy **vẽ lớp phủ** và **khóa tương tác** là hai vấn đề khác nhau.
+The program below has two buttons **inside** the overlaid region and a checkbox **outside** the overlaid region. When the checkbox is checked, a semi-transparent blue tint, a rounded border, and a caption are painted across the entire group. Both buttons remain functional; clicking a button updates the status label. This demonstrates that **painting an overlay** and **locking interaction** are two separate concerns.
 
-Lưu toàn bộ mã vào **`GroupOverlayDemo.java`**:
+Save the full code into **`GroupOverlayDemo.java`**:
 
 ```java
 import java.awt.BasicStroke;
@@ -88,7 +88,7 @@ public final class GroupOverlayDemo {
             boolean previous = active;
             active = value;
 
-            // Thông báo trạng thái giao diện đổi, để JLayer vẽ lại.
+            // Notify that UI state changed so JLayer repaints.
             firePropertyChange("active", previous, active);
         }
 
@@ -103,25 +103,25 @@ public final class GroupOverlayDemo {
 
         @Override
         public void paint(Graphics graphics, JComponent component) {
-            // Vẽ panel và mọi thành phần con trước khi trang trí.
+            // Paint the panel and all child components before decorating.
             super.paint(graphics, component);
 
             if (!active) {
                 return;
             }
 
-            // Sao chép Graphics để không làm thay đổi trạng thái
-            // của ngữ cảnh vẽ mà Swing cấp cho các lớp khác.
+            // Copy Graphics so we do not mutate the state
+            // of the graphics context Swing provides to other layers.
             Graphics2D g2 = (Graphics2D) graphics.create();
             try {
                 int w = component.getWidth();
                 int h = component.getHeight();
 
-                // Phủ một lớp màu bán trong suốt lên cả nhóm.
+                // Cover the entire group with a semi-transparent color layer.
                 g2.setColor(new Color(24, 95, 180, 38));
                 g2.fillRect(0, 0, w, h);
 
-                // Vẽ viền nhận diện vùng đang được đánh dấu.
+                // Draw a border identifying the highlighted region.
                 g2.setColor(new Color(24, 95, 180));
                 g2.setStroke(new BasicStroke(3.0f));
                 g2.drawRoundRect(
@@ -131,7 +131,7 @@ public final class GroupOverlayDemo {
                         16, 16);
 
                 g2.setFont(g2.getFont().deriveFont(Font.BOLD));
-                g2.drawString("Nhóm đang được đánh dấu", 18, 27);
+                g2.drawString("Highlighted group", 18, 27);
             } finally {
                 g2.dispose();
             }
@@ -142,33 +142,33 @@ public final class GroupOverlayDemo {
         JFrame frame = new JFrame("JLayer - Group Overlay");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
-        // Bốn thành phần cùng thuộc một nhóm Swing.
+        // Four components belonging to one Swing group.
         JPanel group = new JPanel(new GridLayout(2, 2, 10, 10));
         group.setBorder(
                 BorderFactory.createEmptyBorder(50, 20, 22, 20));
         group.setPreferredSize(new Dimension(460, 175));
 
-        JLabel status = new JLabel("Chưa chọn");
-        JButton buttonA = new JButton("Thành phần A");
-        JButton buttonB = new JButton("Thành phần B");
+        JLabel status = new JLabel("Not selected");
+        JButton buttonA = new JButton("Component A");
+        JButton buttonB = new JButton("Component B");
 
         buttonA.addActionListener(
-                e -> status.setText("Bạn đã chọn A"));
+                e -> status.setText("You selected A"));
         buttonB.addActionListener(
-                e -> status.setText("Bạn đã chọn B"));
+                e -> status.setText("You selected B"));
 
         group.add(buttonA);
         group.add(buttonB);
-        group.add(new JLabel("Trạng thái:"));
+        group.add(new JLabel("Status:"));
         group.add(status);
 
-        // Chỉ cần bọc panel chứa cả nhóm bằng một JLayer.
+        // Simply wrap the panel containing the whole group with one JLayer.
         GroupHighlightUI overlay = new GroupHighlightUI();
         JLayer<JPanel> decoratedGroup =
                 new JLayer<>(group, overlay);
 
         JCheckBox show = new JCheckBox(
-                "Bật lớp phủ trên cả nhóm");
+                "Enable overlay on entire group");
         show.addActionListener(
                 e -> overlay.setActive(show.isSelected()));
 
@@ -185,38 +185,38 @@ public final class GroupOverlayDemo {
     }
 
     public static void main(String[] args) {
-        // Khởi tạo và thay đổi giao diện Swing trên EDT.
+        // Initialize and modify Swing UI on the EDT.
         SwingUtilities.invokeLater(GroupOverlayDemo::createAndShow);
     }
 }
 ```
 
-Biên dịch và chạy với **Java 17+** (chương trình dùng Swing chuẩn trong JDK, không cần thư viện bên ngoài):
+Compile and run with **Java 17+** (the program uses standard Swing in the JDK, with no external libraries required):
 
 ```bash
 javac -encoding UTF-8 GroupOverlayDemo.java
 java GroupOverlayDemo
 ```
 
-**Kết quả quan sát trên giao diện** (chương trình không cố ý in stdout):
+**Observed result on the UI** (the program does not intentionally print to stdout):
 
-- Khi mới mở, checkbox chưa chọn, nhóm có hai nút và phần nhãn trạng thái; không thấy màu phủ hoặc viền xanh.
-- Khi tích **Bật lớp phủ trên cả nhóm**, vùng chứa cả bốn thành phần có màu xanh rất nhạt, viền xanh và chữ **Nhóm đang được đánh dấu**.
-- Khi bấm **Thành phần A/B**, nhãn trạng thái đổi thành **Bạn đã chọn A/B** ngay cả khi lớp phủ đang bật.
-- Bỏ chọn checkbox sẽ loại bỏ hiệu ứng trong lần vẽ lại tiếp theo, giữ nguyên trạng thái và bố cục các thành phần con.
+- When first opened, the checkbox is unchecked, the group shows two buttons and the status labels; no tint or blue border is visible.
+- When **Enable overlay on entire group** is checked, the region containing all four components gets a light blue tint, a blue border, and the text **Highlighted group**.
+- When **Component A/B** is clicked, the status label changes to **You selected A/B** even while the overlay is enabled.
+- Unchecking the checkbox removes the effect on the next repaint while preserving the state and layout of the child components.
 
-Ví dụ sử dụng một `GroupHighlightUI` cho đúng một `JLayer`. Nếu muốn nhiều nhóm bật/tắt độc lập, tạo các instance `GroupHighlightUI` riêng cho từng nhóm.
+The example uses one `GroupHighlightUI` for a single `JLayer`. If multiple groups need to toggle independently, create separate `GroupHighlightUI` instances for each group.
 
-## 3. Vì sao mã hoạt động?
+## 3. Why Does the Code Work?
 
-### 3.1. Thứ tự vẽ quyết định vị trí lớp phủ
+### 3.1. Painting Order Determines Overlay Position
 
-Phần quan trọng nhất của `paint()` là:
+The most important part of `paint()` is:
 
 ```java
 @Override
 public void paint(Graphics g, JComponent c) {
-    super.paint(g, c); // nội dung của JLayer, gồm view và các con
+    super.paint(g, c); // content of JLayer, including view and children
 
     Graphics2D g2 = (Graphics2D) g.create();
     try {
@@ -228,54 +228,54 @@ public void paint(Graphics g, JComponent c) {
 }
 ```
 
-Đây là **đoạn phương thức minh họa**, được đặt trong lớp kế thừa `LayerUI` chứ không phải tệp Java độc lập. Khi `super.paint(...)` chạy trước, Swing vẽ thành phần được bọc và cây con theo quy trình chuẩn; các lệnh đồ họa tiếp theo phủ lên kết quả đó. Nếu quên gọi `super.paint(...)`, nội dung Swing bên dưới có thể không được vẽ đúng.
+This is an **illustrative method snippet** placed inside a `LayerUI` subclass, not a standalone Java file. When `super.paint(...)` runs first, Swing paints the wrapped component and its subtree using the standard pipeline; subsequent graphics commands paint on top of that result. If you forget to call `super.paint(...)`, the underlying Swing content may fail to render properly.
 
-`Graphics2D.create()` tạo ngữ cảnh phụ để thay đổi màu, font, stroke, composite, clip hoặc transform mà không làm bẩn ngữ cảnh vẽ của Swing. Sau khi vẽ, luôn gọi `dispose()` cho ngữ cảnh phụ. Đối tượng `Graphics` do Swing cung cấp không do mã ứng dụng sở hữu, vì vậy không đóng đối tượng gốc.
+`Graphics2D.create()` creates a child context so you can change color, font, stroke, composite, clip, or transform without polluting Swing's graphics context. After painting, always call `dispose()` on the child context. The `Graphics` object supplied by Swing is not owned by application code, so do not dispose the original object.
 
-Màu `new Color(red, green, blue, alpha)` có alpha từ **0 đến 255**: `0` trong suốt, `255` đục hoàn toàn. Trong ví dụ, alpha `38` tạo một lớp phủ nhẹ. Phủ quá đậm có thể che chữ hoặc trạng thái focus của nút bên dưới; cần thử trên giao diện thực.
+`new Color(red, green, blue, alpha)` uses alpha from **0 to 255**: `0` is completely transparent, `255` is completely opaque. In the example, alpha `38` creates a light overlay. Too opaque an overlay may obscure text or the focus state of underlying buttons; test it on the actual UI.
 
-### 3.2. Kích thước lớp phủ lấy từ wrapper
+### 3.2. Overlay Dimensions Come from the Wrapper
 
-Tham số `component` trong `LayerUI.paint(Graphics, JComponent)` là `JLayer` đang được trang trí. `component.getWidth()` và `component.getHeight()` mô tả vùng của wrapper, không phải riêng kích thước của một nút. Nhờ đó, `fillRect(0, 0, width, height)` bao trùm cả khoảng đệm, khoảng trống giữa nút và các container con.
+The `component` parameter in `LayerUI.paint(Graphics, JComponent)` is the `JLayer` being decorated. `component.getWidth()` and `component.getHeight()` describe the wrapper's bounds, not just a single button's dimensions. Thus, `fillRect(0, 0, width, height)` covers padding, gaps between buttons, and nested containers alike.
 
-Tọa độ `(0, 0)` là góc trên bên trái của vùng đang vẽ. Với panel có layout co giãn, phương thức `paint()` được gọi lại khi cần vẽ; lớp phủ dùng kích thước hiện tại nên không cần tính tọa độ một lần rồi giữ cố định. Nếu chỉ muốn phủ một phần vùng, cần tính hình chữ nhật mục tiêu dựa trên kích thước thực tế hoặc dùng `SwingUtilities.convertRectangle(...)` để đổi hệ tọa độ của thành phần con.
+The coordinate `(0, 0)` is the top-left corner of the painted region. For panels with resizable layouts, `paint()` is called again whenever painting is needed; the overlay uses the current dimensions, so you do not need to compute coordinates once and hardcode them. If you only want to cover part of the region, compute the target rectangle from the actual dimensions or use `SwingUtilities.convertRectangle(...)` to transform a child component's coordinate system.
 
-### 3.3. Khi trạng thái đổi, yêu cầu vẽ lại
+### 3.3. Request a Repaint When State Changes
 
-Trong ví dụ, checkbox đổi `active` trong `GroupHighlightUI`. `firePropertyChange("active", previous, active)` phát sự kiện thuộc tính; `JLayer` gắn với `LayerUI` nhận sự kiện và gọi `applyPropertyChange(...)`. Phương thức này yêu cầu `layer.repaint()`.
+In the example, the checkbox toggles `active` inside `GroupHighlightUI`. `firePropertyChange("active", previous, active)` fires a property change event; the `JLayer` attached to `LayerUI` receives the event and calls `applyPropertyChange(...)`. That method calls `layer.repaint()`.
 
-Điều này có ba lợi ích: tách logic thay đổi trạng thái khỏi logic vẽ; không phải gọi trực tiếp `paint()`; dễ tái sử dụng delegate khi cần. Với một đoạn mã nhỏ, cũng có thể giữ tham chiếu `JLayer` trong controller và gọi `layer.repaint()` khi cập nhật trạng thái. Không gọi `revalidate()` chỉ để cập nhật màu/viền; `revalidate()` phù hợp khi kích thước hoặc cấu trúc layout thay đổi.
+This yields three benefits: separating state-change logic from painting logic; avoiding direct calls to `paint()`; and making the delegate easier to reuse when needed. For small snippets, you can also keep a reference to `JLayer` in a controller and call `layer.repaint()` when updating state. Do not call `revalidate()` just to update colors or borders; `revalidate()` is appropriate when layout sizes or structure change.
 
-Dù chọn cách nào, hãy thực hiện thay đổi trạng thái UI trên **Event Dispatch Thread (EDT)**. `ActionListener` của Swing thường đã chạy trên EDT; nếu cập nhật từ tác vụ nền, đưa phần cập nhật giao diện trở lại EDT bằng `SwingUtilities.invokeLater(...)` hoặc dùng `SwingWorker` để xử lý công việc dài.
+Whichever approach you choose, perform UI state updates on the **Event Dispatch Thread (EDT)**. A Swing `ActionListener` normally already runs on the EDT; if updating from a background task, marshal the UI update back to the EDT with `SwingUtilities.invokeLater(...)` or use `SwingWorker` for long work.
 
-## 4. Những vùng lớp phủ thường dùng
+## 4. Common Overlay Targets
 
-| Nhu cầu | Cách đặt `JLayer` |
+| Need | Where to place `JLayer` |
 | --- | --- |
-| Tô viền và phủ màu một biểu mẫu có nhiều ô nhập | Bọc `JPanel` chứa toàn bộ trường nhập và nhãn |
-| Đánh dấu một nhóm nút điều khiển | Bọc `JPanel` chứa nhóm nút |
-| Hiển thị tình trạng đang xử lý cho riêng một tab | Bọc panel nội dung của tab cần phủ |
-| Đánh dấu một vùng con trong dashboard Swing | Bọc đúng panel đại diện cho vùng đó |
-| Thêm cảnh báo trực quan lên một `JScrollPane` | Bọc `JScrollPane` hoặc panel bao quanh, xác định rõ vùng cần trang trí |
+| Add a border and tint to a form with multiple input fields | Wrap the `JPanel` containing all input fields and labels |
+| Highlight a group of control buttons | Wrap the `JPanel` containing the button group |
+| Display a processing state for a single tab | Wrap the content panel of the tab to be overlaid |
+| Highlight a subregion inside a Swing dashboard | Wrap the specific panel representing that region |
+| Add a visual warning onto a `JScrollPane` | Wrap the `JScrollPane` or its enclosing panel, clearly defining the decorated region |
 
-Điểm lựa chọn quan trọng là **phạm vi của view**. Muốn phủ ba nhóm như một khối, có thể bọc panel cha chứa cả ba; muốn ba trạng thái riêng, bọc ba panel con bằng ba `JLayer` khác nhau. Một `JLayer` không phải lớp phủ tự động trên mọi cửa sổ Swing và không bao phủ cửa sổ/popup tách riêng khỏi cây Swing đang được bọc.
+The key design decision is the **scope of the view**. To overlay three groups as a single block, wrap the parent panel containing all three; to give them three independent states, wrap the three child panels with three separate `JLayer` instances. A single `JLayer` is not an automatic overlay over every Swing window and does not cover separate windows or popups outside the wrapped Swing tree.
 
-### Phân biệt ba cơ chế dễ nhầm
+### Distinguishing Three Commonly Confused Mechanisms
 
-- **`JLayer` + `LayerUI`:** trang trí hoặc quan sát các sự kiện trong một *cây thành phần*; phù hợp để áp dụng một hiệu ứng chung cho nhóm mà không thay đổi logic layout của nhóm.
-- **`JLayeredPane`:** container quản lý các thành phần ở những **tầng z-order** khác nhau; hữu ích khi thực sự cần xếp những đối tượng giao diện độc lập chồng lên nhau và tự bố trí vị trí của chúng.
-- **Glass pane của `JRootPane`/`JFrame`:** một pane phía trên vùng nội dung của cửa sổ, phù hợp với những hiệu ứng/cơ chế tương tác có phạm vi gần như toàn cửa sổ. Phạm vi và cách nhận sự kiện khác với một `JLayer` bọc panel con.
+- **`JLayer` + `LayerUI`:** decorates or observes events within a *component tree*; suitable for applying a shared effect to a group without changing the group's layout logic.
+- **`JLayeredPane`:** a container that manages components at different **z-order layers**; useful when you genuinely need to stack independent UI objects on top of one another and position them manually.
+- **`JRootPane`/`JFrame` glass pane:** a pane above the window's content area, suitable for effects or interaction mechanisms spanning nearly the entire window. Its scope and event reception differ from a `JLayer` wrapping a child panel.
 
-Ngoài ra, `JLayer` có `getGlassPane()`/`setGlassPane(...)` riêng, dùng khi muốn cung cấp một thành phần phủ trong phạm vi của `JLayer`. Với hiệu ứng hình ảnh đơn giản, override `LayerUI.paint()` thường là cách trực tiếp và ít thành phần phụ hơn.
+In addition, `JLayer` has its own `getGlassPane()`/`setGlassPane(...)`, used when you want to supply an overlay component scoped to that `JLayer`. For simple visual effects, overriding `LayerUI.paint()` is usually more direct and involves fewer extra components.
 
-## 5. Sự kiện chuột, bàn phím và lớp phủ tương tác
+## 5. Mouse Events, Keyboard Events, and Interactive Overlays
 
-Ví dụ chỉ vẽ hình: **không cần** cấu hình nhận sự kiện. Hai nút vẫn nhận click như bình thường. Nếu cần **quan sát** sự kiện từ cả nhóm, `JLayer` cho phép đặt `setLayerEventMask(...)` và xử lý `LayerUI.eventDispatched(AWTEvent, JLayer<? extends V>)`.
+The visual-only example **does not need** event listening configured. Both buttons receive clicks as usual. If you need to **observe** events from the entire group, `JLayer` lets you call `setLayerEventMask(...)` and handle `LayerUI.eventDispatched(AWTEvent, JLayer<? extends V>)`.
 
-Ý tưởng triển khai khi thật sự cần bắt sự kiện chuột:
+Implementation sketch when mouse event interception is genuinely needed:
 
 ```java
-// Đoạn tích hợp vào lớp LayerUI<JPanel>; cần import java.awt.AWTEvent.
+// Snippet to integrate into a LayerUI<JPanel> class; requires importing java.awt.AWTEvent.
 @Override
 public void installUI(JComponent c) {
     super.installUI(c);
@@ -289,68 +289,68 @@ public void uninstallUI(JComponent c) {
 }
 ```
 
-Khi cấu hình đúng và `JLayer` đang ở trạng thái displayable, `eventDispatched(...)` có thể nhận sự kiện thuộc loại đã đăng ký xảy ra trong vùng của layer và các con. Trong ứng dụng thực, bổ sung phương thức `eventDispatched(...)` theo loại sự kiện cần xử lý, đồng thời trả event mask về `0` khi gỡ UI để tránh giữ thiết lập không còn dùng.
+When configured properly and `JLayer` is displayable, `eventDispatched(...)` can receive events of the registered type occurring within the layer and its descendants. In a real application, add `eventDispatched(...)` for the event types you need to handle, and reset the event mask to `0` when uninstalling the UI to avoid leaving unused configuration active.
 
-**Không đồng nhất quan sát sự kiện với chặn thao tác:** đăng ký event mask không tự biến lớp phủ thành một khóa modal, cũng không phải cơ chế kiểm soát phân quyền. Nếu ứng dụng thực sự cần không cho người dùng tương tác trong lúc xử lý, hãy thiết kế chính sách riêng: bật/tắt trạng thái của control, dùng pane chặn sự kiện phù hợp, quản lý keyboard focus và thông báo trạng thái có thể truy cập. Đừng chỉ vẽ một màu xám rồi giả định nút bên dưới đã bị vô hiệu hóa.
+**Do not equate event observation with blocking interaction:** registering an event mask does not automatically turn an overlay into a modal lock, nor is it an authorization control mechanism. If the application truly needs to prevent user interaction while processing, design an explicit policy: toggle control enabled states, use an appropriate event-blocking pane, manage keyboard focus, and expose accessible status notifications. Do not simply paint a gray tint and assume the buttons underneath are disabled.
 
-## 6. Thực hành đúng với Swing hiện đại
+## 6. Good Practices in Modern Swing
 
-### Giữ giao diện phản hồi nhanh
+### Keep the UI Responsive
 
-`paint()` có thể được gọi nhiều lần vì cửa sổ thay đổi kích thước, một control tự cập nhật hoặc hệ thống yêu cầu vẽ lại. Vì vậy:
+`paint()` can be called frequently due to window resizing, control updates, or system repaint requests. Therefore:
 
-- Chỉ thực hiện thao tác vẽ nhanh trong `paint()`; không gọi HTTP, truy vấn database, đọc file lớn hoặc đợi tác vụ nền tại đây.
-- Không thay đổi cấu trúc layout, thêm/xóa control hoặc gọi `repaint()` liên tục bên trong `paint()`; dễ dẫn tới vòng lặp vẽ hoặc hiệu năng kém.
-- Nếu cần animation, dùng `javax.swing.Timer` để cập nhật trạng thái và repaint theo nhịp phù hợp. Không dùng một vòng lặp ngủ chặn EDT.
-- Với hiệu ứng hình ảnh nặng, cân nhắc cache tài nguyên có kích thước thích hợp và bỏ cache khi kích thước thay đổi. Tránh tạo ảnh lớn mới trong mỗi lần vẽ.
-- Ưu tiên màu và viền vừa phải để người dùng vẫn đọc được text, nhận ra focus/selection và hiểu trạng thái của các nút.
+- Perform only fast drawing operations inside `paint()`; do not make HTTP calls, query databases, read large files, or wait on background tasks there.
+- Do not modify layout structure, add/remove controls, or call `repaint()` continuously inside `paint()`; this easily causes repaint loops or poor performance.
+- If animation is needed, use `javax.swing.Timer` to update state and repaint at an appropriate cadence. Do not use a sleeping loop that blocks the EDT.
+- For heavy visual effects, consider caching appropriately sized resources and invalidating the cache when dimensions change. Avoid allocating large new images on every paint.
+- Prefer moderate colors and borders so users can still read text, recognize focus/selection, and understand button states.
 
-### Tách trạng thái theo từng nhóm
+### Isolate State per Group
 
-Một instance `LayerUI` có thể được gắn với nhiều `JLayer`, nhưng các biến instance như `active` sẽ được **chia sẻ** giữa những layer đó. Nếu mỗi nhóm có trạng thái riêng, tạo mỗi nhóm một `LayerUI` riêng hoặc mô hình hóa trạng thái theo từng view. Không đặt trạng thái toàn cục chỉ vì cả ứng dụng cùng dùng kiểu phủ tương tự.
+A single `LayerUI` instance can be attached to multiple `JLayer`s, but instance fields like `active` will be **shared** across those layers. If each group has its own state, create a separate `LayerUI` per group or model state per view. Do not use global state merely because the application uses a similar overlay style everywhere.
 
-### Kiểm tra vùng vẽ và thứ tự đồ họa
+### Check Drawing Bounds and Graphics Order
 
-- **Vẽ trước hay sau `super.paint(...)`:** để phủ lên các thành phần, thường vẽ **sau** `super.paint(...)`; vẽ trước có thể bị nội dung của view che lấp.
-- **Đúng hệ tọa độ:** dùng kích thước wrapper hoặc chuyển tọa độ khi cần đánh dấu một thành phần bên trong. Không giả định nút luôn nằm ở tọa độ cố định.
-- **Màu có alpha:** dùng `Color(..., alpha)` hoặc `AlphaComposite` đúng chủ đích; alpha quá cao che chữ, alpha quá thấp không truyền đạt trạng thái.
-- **Dọn tài nguyên vẽ:** `dispose()` cho bản sao `Graphics2D`; không dispose bản `Graphics` Swing truyền vào.
-- **Đúng phạm vi:** bọc panel cha khi muốn phủ nhiều con, thay vì đưa từng control trực tiếp vào `JLayer` (wrapper có một `view` chính).
-- **Khi đổi cấu trúc giao diện:** Swing layout cần `revalidate()`, còn đổi trạng thái hiển thị chỉ cần `repaint()`.
-- **Accessibility:** dùng nhãn/trạng thái UI thật và thông báo có thể hiểu bằng công nghệ hỗ trợ; màu hoặc hình phủ đơn lẻ không đủ làm tín hiệu duy nhất.
+- **Paint before or after `super.paint(...)`:** to overlay components, usually paint **after** `super.paint(...)`; painting before may be covered by the view's own content.
+- **Correct coordinate system:** use wrapper dimensions or convert coordinates when highlighting an inner component. Never assume a button is always at a fixed coordinate.
+- **Colors with alpha:** use `Color(..., alpha)` or `AlphaComposite` intentionally; too high an alpha obscures text, too low fails to convey state.
+- **Clean up graphics resources:** call `dispose()` on the `Graphics2D` copy; do not dispose the `Graphics` passed in by Swing.
+- **Correct scope:** wrap the parent panel when overlaying multiple children, rather than putting individual controls directly into `JLayer` (the wrapper has one primary `view`).
+- **When UI structure changes:** Swing layout needs `revalidate()`, while visual state changes only need `repaint()`.
+- **Accessibility:** use real UI labels/states and announcements understandable by assistive technologies; color or an overlay shape alone is insufficient as the sole signal.
 
-## 7. Lỗi phổ biến và cách khắc phục
+## 7. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng khắc phục |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Bật lớp phủ nhưng không nhìn thấy gì | Chưa gọi repaint, alpha quá thấp, hoặc phương thức `paint()` không vẽ lớp phủ | Yêu cầu repaint khi trạng thái đổi; kiểm tra alpha và phương thức override |
-| Chỉ nút A có viền, các nút còn lại không có | `JLayer` đang bọc riêng nút A | Đưa các nút vào cùng một `JPanel`, bọc panel đó |
-| Cả nhóm trắng trơn sau khi áp dụng `LayerUI` | Override `paint()` nhưng quên gọi `super.paint(...)` | Gọi `super.paint(g, c)` trước khi vẽ phần phủ |
-| Đổi kích thước cửa sổ làm lệch hình phủ | Dùng tọa độ/kích thước tính cứng từ lần đầu | Dùng `c.getWidth()`, `c.getHeight()` hoặc đổi hệ tọa độ khi vẽ |
-| Nút vẫn bấm được khi đang phủ màu xám | Chỉ vẽ trang trí, không có chính sách chặn tương tác | Điều khiển trạng thái nút/keyboard hoặc dùng pane tương tác phù hợp |
-| Hiệu ứng của nhóm A cũng xuất hiện ở nhóm B | Hai nhóm dùng cùng instance `LayerUI` có trạng thái mutable | Dùng instance UI độc lập cho từng nhóm |
-| Giao diện giật/đơ khi bật animation | Làm việc nặng trong `paint()` hoặc chặn EDT | Chuyển việc nặng ra nền, dùng Swing Timer và repaint nhẹ |
-| Không thấy lớp phủ trên popup/cửa sổ khác | `JLayer` chỉ trang trí cây thành phần được bọc | Chọn lớp phủ ở đúng container/cửa sổ cần hiển thị |
+| Enabled overlay but nothing appears | Forgot to call repaint, alpha too low, or `paint()` does not draw the overlay | Request repaint on state change; check alpha and overridden method |
+| Only button A has a border, other buttons do not | `JLayer` is wrapping button A alone | Put the buttons into one `JPanel`, wrap that panel |
+| Entire group turns blank after applying `LayerUI` | Overrode `paint()` and forgot to call `super.paint(...)` | Call `super.paint(g, c)` before painting the overlay |
+| Resizing window misaligns the overlay | Used hardcoded coordinates/sizes computed once | Use `c.getWidth()`, `c.getHeight()` or convert coordinates during paint |
+| Buttons are still clickable under a gray overlay | Only painting decoration, no interaction-blocking policy | Control button/keyboard state or use an appropriate interactive pane |
+| Group A's effect also appears on group B | Both groups share the same mutable `LayerUI` instance | Use independent UI instances per group |
+| UI stutters/freezes when animation is enabled | Heavy work inside `paint()` or blocking the EDT | Move heavy work to background, use Swing Timer and lightweight repaints |
+| Overlay does not appear over popups/other windows | `JLayer` only decorates the wrapped component tree | Apply the overlay to the appropriate container/window where it should appear |
 
-## 8. Checklist kiểm thử bài thực hành
+## 8. Practice Testing Checklist
 
-Sau khi chạy `GroupOverlayDemo.java`, tự kiểm tra:
+After running `GroupOverlayDemo.java`, verify:
 
-1. **Phạm vi:** bật checkbox phải phủ toàn bộ `JPanel` chứa hai nút và hai nhãn, gồm cả các khoảng trống do layout tạo ra.
-2. **Bật/tắt:** đổi checkbox qua lại nhiều lần; lớp phủ xuất hiện/biến mất, không để lại vệt màu cũ.
-3. **Tương tác:** khi lớp phủ đang bật, bấm từng nút; nhãn trạng thái vẫn cập nhật chính xác.
-4. **Resize:** thay kích thước cửa sổ; viền và mảng màu vẫn nằm theo kích thước thực tế của vùng được bọc.
-5. **EDT:** khởi tạo giao diện qua `SwingUtilities.invokeLater(...)` và chỉ cập nhật Swing từ EDT.
-6. **Chính sách UX:** nếu chuyển sang trạng thái "đang xử lý", quyết định rõ người dùng có được click hay không; thực hiện bằng cơ chế sự kiện/trạng thái riêng thay vì suy ra từ màu phủ.
-7. **Hiệu năng:** khi bổ sung hiệu ứng chuyển động hoặc nhiều layer, đo tốc độ phản hồi và chỉ repaint khi trạng thái cần thay đổi.
+1. **Scope:** checking the box must cover the entire `JPanel` containing both buttons and both labels, including gaps created by the layout.
+2. **Toggle:** toggle the checkbox repeatedly; the overlay appears and disappears cleanly without leaving stale paint artifacts.
+3. **Interaction:** while the overlay is enabled, click each button; the status label still updates accurately.
+4. **Resize:** resize the window; the border and color tint still conform to the actual dimensions of the wrapped region.
+5. **EDT:** initialize the UI via `SwingUtilities.invokeLater(...)` and update Swing only from the EDT.
+6. **UX policy:** if switching to a "processing" state, decide explicitly whether clicks are allowed; implement it via event/state mechanisms rather than inferring it from overlay colors.
+7. **Performance:** when adding motion effects or multiple layers, measure responsiveness and repaint only when state actually changes.
 
-## Kết luận
+## Conclusion
 
-Để **vẽ một lớp phủ chung lên một nhóm thành phần Swing**, hãy gom các control vào `JPanel`, tạo `JLayer<JPanel>` bọc panel đó và đặt logic vẽ trong `LayerUI<JPanel>.paint()`. Luôn vẽ nội dung gốc bằng `super.paint(...)`, sau đó vẽ phần trang trí bằng bản sao `Graphics2D`; cập nhật trạng thái rồi yêu cầu repaint trên EDT. Đây là API Java chuẩn còn được hỗ trợ trong các JDK hiện đại. Khi cần chặn tương tác hoặc phủ nhiều cửa sổ, bổ sung cơ chế tương tác và chọn phạm vi phủ phù hợp với ứng dụng.
+To **paint a shared overlay across a group of Swing components**, place the controls into a `JPanel`, create a `JLayer<JPanel>` wrapping that panel, and put the painting logic in `LayerUI<JPanel>.paint()`. Always paint the original content with `super.paint(...)`, then draw the decoration using a `Graphics2D` copy; update state and request a repaint on the EDT. This is a standard Java API still supported in modern JDKs. When you need to block interaction or span multiple windows, add interaction controls and choose an overlay scope appropriate for the application.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JLayer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/swing/JLayer.html): lớp wrapper cho vùng Swing, `getView()`, `setLayerEventMask()`, `getGlassPane()`.
-- [LayerUI — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/plaf/LayerUI.html): `paint()`, `applyPropertyChange()`, `installUI()`, `uninstallUI()` và sự kiện.
-- [SwingUtilities — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingUtilities.html): `invokeLater()` để khởi tạo/cập nhật UI đúng EDT.
-- [How to Decorate Components with JLayer — Oracle Java Tutorials](https://docs.oracle.com/javase/tutorial/uiswing/misc/jlayer.html): tài liệu cơ chế `JLayer`/`LayerUI`; phần khái niệm vẫn phù hợp nhưng ví dụ hướng dẫn gắn JDK 8, nên ưu tiên API docs hiện hành khi cần tra cứu.
+- [JLayer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/swing/JLayer.html): wrapper class for a Swing region, `getView()`, `setLayerEventMask()`, `getGlassPane()`.
+- [LayerUI — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/plaf/LayerUI.html): `paint()`, `applyPropertyChange()`, `installUI()`, `uninstallUI()`, and events.
+- [SwingUtilities — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingUtilities.html): `invokeLater()` to initialize/update UI properly on the EDT.
+- [How to Decorate Components with JLayer — Oracle Java Tutorials](https://docs.oracle.com/javase/tutorial/uiswing/misc/jlayer.html): guide to the `JLayer`/`LayerUI` mechanism; the concepts remain relevant, though tutorial examples target JDK 8, so prefer current API docs for reference.

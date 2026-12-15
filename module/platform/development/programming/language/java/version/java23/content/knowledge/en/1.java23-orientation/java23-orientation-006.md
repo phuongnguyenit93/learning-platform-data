@@ -1,82 +1,82 @@
-# Quan hệ giữa Stream, Gatherer, ScopedValue và tác vụ đồng thời
+# Relationship Between Stream, Gatherer, ScopedValue, and Concurrent Tasks
 
-## 1. Bốn khái niệm, bốn vai trò trong ứng dụng Java hiện đại
+## 1. Four Concepts, Four Roles in Modern Java Applications
 
-Một dịch vụ Java thường nhận yêu cầu, gắn thông tin **request/tenant/trace**, truy xuất nhiều nguồn dữ liệu, rồi chuẩn hóa và tổng hợp kết quả. Những thao tác này có vẻ là một “pipeline” duy nhất, nhưng thực ra có **hai bài toán độc lập**:
+A Java service typically receives a request, attaches **request/tenant/trace** metadata, queries multiple data sources, and then normalizes and aggregates the results. These steps may look like a single "pipeline", yet they represent **two independent problems**:
 
-- **Dữ liệu đi qua những phép biến đổi nào?** `Stream` và `Gatherer` giúp mô tả *luồng phần tử* và các phép biến đổi (lọc, ánh xạ, nhóm cửa sổ, cộng dồn, biến đổi đồng thời).
-- **Công việc thực thi trên thread nào, ngữ cảnh thuộc ai và khi nào kết thúc?** `ScopedValue` giúp truyền **ngữ cảnh đọc** theo phạm vi thực thi; **virtual threads** cung cấp threads nhẹ cho các tác vụ chờ I/O; **structured concurrency** nhóm **các tác vụ con có vòng đời liên quan** vào một phạm vi có quản lý kết quả, lỗi và hủy.
+- **Which transformations does the data pass through?** `Stream` and `Gatherer` describe a *flow of elements* and its transformations (filtering, mapping, windowing, running totals, concurrent mapping).
+- **Which thread executes the work, whose context applies, and when does it finish?** `ScopedValue` carries **read-only context** across an execution scope; **virtual threads** provide lightweight threads for I/O-waiting tasks; and **structured concurrency** groups **child tasks with related lifecycles** into a scope managing results, errors, and cancellation.
 
-Không có cơ chế nào tự động thay thế tất cả các cơ chế còn lại. `Stream` **không phải thread pool**; `Gatherer` **không phải một scheduler tổng quát**; `ScopedValue` **không làm tác vụ chạy song song**; và mở nhiều virtual threads **không tự động tạo cấu trúc cha–con, truyền ngữ cảnh hay chính sách hủy đúng**.
+No single mechanism automatically replaces the others. `Stream` **is not a thread pool**; `Gatherer` **is not a general-purpose scheduler**; `ScopedValue` **does not parallelize tasks**; and spawning multiple virtual threads **does not automatically establish parent–child structure, propagate context, or enforce proper cancellation policies**.
 
-Bài **“Quan hệ giữa Stream, Gatherer, ScopedValue và tác vụ đồng thời”** thuộc chương **Định hướng Java 23** trong module **JAVA_VERSION_JAVA23**. Theo mô tả module, chúng ta khảo sát các hướng cải tiến được giới thiệu quanh **Java 23** nhưng **chỉ sử dụng những cách làm vẫn áp dụng trên Java hiện đại**, phân biệt tính năng đã ổn định với preview đang tiếp tục thay đổi. Không đề xuất sao chép nguyên API preview Java 23 vào ứng dụng JDK 27.
+The lesson **"Relationship Between Stream, Gatherer, ScopedValue, and Concurrent Tasks"** belongs to the **Java 23 Orientation** chapter of module **JAVA_VERSION_JAVA23**. Per the module scope, we examine enhancement directions introduced around **Java 23** while **using only approaches still applicable in modern Java**, distinguishing stabilized features from previews that continue evolving. Copying raw Java 23 preview APIs into JDK 27 applications is not recommended.
 
-> **Tình trạng xác minh đến 29/11/2026:** Ở **JDK 23**, `Stream Gatherers` là **preview lần 2 — JEP 473**, `Scoped Values` là **preview lần 3 — JEP 481**, và `Structured Concurrency` là **preview lần 3 — JEP 480**. Hiện nay, **Stream Gatherers đã chính thức từ JDK 24 — JEP 485**, **Scoped Values đã chính thức từ JDK 25 — JEP 506**. **Structured Concurrency vẫn là preview lần 7 trong JDK 27 — JEP 533**, cần `--enable-preview` cho mã sử dụng nó. **Virtual threads đã chính thức từ JDK 21 — JEP 444**. Những mốc này quyết định cách chọn API, flags và phiên bản ví dụ.
+> **Verification status as of November 29, 2026:** In **JDK 23**, `Stream Gatherers` was **2nd preview — JEP 473**, `Scoped Values` was **3rd preview — JEP 481**, and `Structured Concurrency` was **3rd preview — JEP 480**. Today, **Stream Gatherers is final since JDK 24 — JEP 485**, and **Scoped Values is final since JDK 25 — JEP 506**. **Structured Concurrency remains in its 7th preview in JDK 27 — JEP 533**, requiring `--enable-preview` for code that uses it. **Virtual threads have been final since JDK 21 — JEP 444**. These milestones govern API selection, flags, and example versions.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Mô tả đúng sự khác nhau giữa **dữ liệu** (`Stream/Gatherer`) và **ngữ cảnh/vòng đời thực thi** (`ScopedValue`, structured tasks).
-2. Biết khi nào dùng `map/filter/collect`, các `Gatherers` dựng sẵn, `mapConcurrent` hoặc `StructuredTaskScope`.
-3. Truyền request context **một chiều và có giới hạn thời gian**, không lạm dụng `ThreadLocal` hoặc biến toàn cục mutable.
-4. Hiểu chính xác **cơ chế kế thừa ScopedValue** trong tác vụ con có cấu trúc, và vì sao **không được tự giả định** áp dụng cho mọi executor hoặc worker của `mapConcurrent`.
-5. Xây dựng pipeline **chạy được trên JDK 25+ không preview**, và demo riêng **StructuredTaskScope của JDK 27 preview**.
-6. Thiết kế thử nghiệm về thứ tự, exception, cancellation, throughput, giới hạn đồng thời và latency tail.
+1. Accurately explain the difference between **data** (`Stream/Gatherer`) and **context/execution lifecycle** (`ScopedValue`, structured tasks).
+2. Know when to choose `map/filter/collect`, built-in `Gatherers`, `mapConcurrent`, or `StructuredTaskScope`.
+3. Propagate **one-way, time-bounded** request context without misusing `ThreadLocal` or mutable globals.
+4. Understand precisely the **`ScopedValue` inheritance mechanism** in structured child tasks, and why it **must not be assumed** to work on arbitrary executors or `mapConcurrent` workers.
+5. Build pipelines that **run on JDK 25+ without preview**, alongside a separate demo of **JDK 27 preview `StructuredTaskScope`**.
+6. Design tests covering ordering, exceptions, cancellation, throughput, concurrency limits, and tail latency.
 
-Nguồn nền: [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html), [JEP 473](https://openjdk.org/jeps/473), [JEP 481](https://openjdk.org/jeps/481), [JEP 480](https://openjdk.org/jeps/480).
+Background sources: [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html), [JEP 473](https://openjdk.org/jeps/473), [JEP 481](https://openjdk.org/jeps/481), [JEP 480](https://openjdk.org/jeps/480).
 
-## 2. Một sơ đồ để tránh nhầm tầng dữ liệu với tầng tác vụ
+## 2. A Diagram to Keep Data Layers Separate from Task Layers
 
 ```mermaid
 flowchart TB
-    A[HTTP / message / batch request] --> B[Bind RequestContext bằng ScopedValue]
-    B --> C{Có nhiều I/O độc lập?}
-    C -->|Có: có quan hệ cha-con| D[StructuredTaskScope: fork -> join -> close]
-    C -->|Không| E[Chạy tuần tự hoặc một tác vụ]
-    D --> F[Thu kết quả đã hoàn thành]
+    A[HTTP / message / batch request] --> B[Bind RequestContext using ScopedValue]
+    B --> C{Multiple independent I/O calls?}
+    C -->|Yes: parent-child relationship| D[StructuredTaskScope: fork -> join -> close]
+    C -->|No| E[Run sequentially or as a single task]
+    D --> F[Collect completed results]
     E --> F
     F --> G[Stream: filter / map / sort]
     G --> H[Gatherer: window / scan / fold]
-    H --> I[Đầu ra hoặc aggregate]
-    G --> J[mapConcurrent: biến đổi nhiều phần tử bằng virtual threads]
+    H --> I[Output or aggregate]
+    G --> J[mapConcurrent: transform elements using virtual threads]
     J --> H
-    B -. ScopedValue truyền vào subtasks do StructuredTaskScope tạo .-> D
+    B -. ScopedValue inherited by subtasks created by StructuredTaskScope .-> D
 ```
 
-**Phân lớp bằng câu hỏi:**
+**Layering by question:**
 
-| Câu hỏi | Công cụ nên nghĩ tới | Công cụ **không tự giải quyết** |
+| Question | Tool to consider | What that tool **does not solve on its own** |
 | --- | --- | --- |
-| Cần lọc, chuyển kiểu, gom hoặc tính toán trên các phần tử? | `Stream` | Không tự quản lý lifecycle một nhóm I/O tasks |
-| Cần tạo cửa sổ, tổng tiền chạy, phép biến đổi trung gian có trạng thái? | `Stream.gather(Gatherers...)` | Không tự xác thực user hoặc đặt deadline cho cả request |
-| Cần chạy một **hàm độc lập trên từng phần tử** bằng tối đa N virtual threads? | `Gatherers.mapConcurrent(N, mapper)` | Không cung cấp cây công việc, chính sách task-group và tự động bảo đảm context propagation |
-| Cần một request context chỉ có hiệu lực trong dynamic scope? | `ScopedValue` | Không tạo threads, không tự chặn kẻ tấn công truy cập dữ liệu |
-| Cần fork hai service calls và hủy tác vụ còn lại khi một tác vụ lỗi? | `StructuredTaskScope` với chính sách phù hợp | Vẫn là **preview** trên JDK 27; cần mã tương ứng đúng release |
-| Cần mở một tác vụ blocking I/O độc lập bằng thread nhẹ? | Virtual thread/executor | Không tự kế thừa mọi `ScopedValue` của caller hoặc có structured lifecycle |
+| Need to filter, transform, collect, or compute over elements? | `Stream` | Does not manage the lifecycle of a group of I/O tasks |
+| Need windows, running totals, or stateful intermediate ops? | `Stream.gather(Gatherers...)` | Does not authenticate users or set request-wide deadlines |
+| Need to run an **independent function per element** on at most N virtual threads? | `Gatherers.mapConcurrent(N, mapper)` | Does not provide a task tree, task-group policies, or guaranteed automatic context propagation |
+| Need request context valid only within a dynamic scope? | `ScopedValue` | Does not spawn threads or block attackers from accessing data |
+| Need to fork two service calls and cancel the other if one fails? | `StructuredTaskScope` with appropriate policy | Still **preview** on JDK 27; requires matching-release code |
+| Need to launch an independent blocking I/O task on a lightweight thread? | Virtual thread / executor | Does not automatically inherit caller `ScopedValue`s or enforce structured lifecycles |
 
-Một pipeline hợp lệ có thể **không cần** `StructuredTaskScope` nếu nó chỉ xử lý danh sách trong bộ nhớ, và **không cần** `Gatherers.mapConcurrent` nếu chỉ thực hiện tính toán nhanh theo thứ tự. Dùng thêm cơ chế chỉ khi có nhu cầu cụ thể.
+A valid pipeline may need **no** `StructuredTaskScope` if it processes only in-memory lists, and **no** `Gatherers.mapConcurrent` if it performs fast sequential work. Introduce extra mechanisms only when a concrete need demands them.
 
-## 3. Bảng vòng đời API: Java 23 so với JDK hiện nay
+## 3. API Lifecycle Table: Java 23 vs. Modern JDKs
 
-| Thành phần | Trạng thái **Java 23** | Mốc chính thức/thay đổi tiếp | Trạng thái **JDK 27** | Cách áp dụng hiện nay |
+| Component | **Java 23** status | Finalization / subsequent change | **JDK 27** status | Current adoption guidance |
 | --- | --- | --- | --- | --- |
-| `java.util.stream.Stream`, `map/filter/collect` | **Ổn định** từ Java 8 | Vẫn tiếp tục phát triển | **Ổn định** | Dùng mặc định cho biến đổi dữ liệu phù hợp |
-| `Stream.gather`, `Gatherer`, `Gatherers` | **Preview lần 2**, JEP 473 | **Chính thức JDK 24**, JEP 485 | **Ổn định**, không preview | Dùng từ JDK 24+ |
-| `ScopedValue` | **Preview lần 3**, JEP 481 | **Chính thức JDK 25**, JEP 506 | **Ổn định**, API `where(...).run/call` | Dùng từ JDK 25+ để truyền ngữ cảnh đọc |
-| `StructuredTaskScope` | **Preview lần 3**, JEP 480 | Thay đổi đáng kể API qua những vòng preview | **Preview lần 7**, JEP 533 | Chỉ dùng khi chấp nhận phụ thuộc preview của **release đích** |
-| Virtual threads, `Thread.ofVirtual()` | **Ổn định** từ JDK 21 | JDK 24 cải thiện đồng bộ `synchronized` theo JEP 491 | **Ổn định** | Phù hợp tác vụ chờ I/O, không mặc nhiên tăng tốc CPU-bound work |
-| `Executors.newVirtualThreadPerTaskExecutor()` | **Ổn định** | Không mang semantics structured concurrency | **Ổn định** | Dùng khi mô hình executor phù hợp, tự quản lý context và lifecycle |
+| `java.util.stream.Stream`, `map/filter/collect` | **Stable** since Java 8 | Continues evolving | **Stable** | Default choice for suitable data transformations |
+| `Stream.gather`, `Gatherer`, `Gatherers` | **2nd Preview**, JEP 473 | **Final in JDK 24**, JEP 485 | **Stable**, no preview | Use from JDK 24+ |
+| `ScopedValue` | **3rd Preview**, JEP 481 | **Final in JDK 25**, JEP 506 | **Stable**, `where(...).run/call` API | Use from JDK 25+ for read-only context propagation |
+| `StructuredTaskScope` | **3rd Preview**, JEP 480 | Substantial API changes across previews | **7th Preview**, JEP 533 | Use only when accepting **target-release** preview dependency |
+| Virtual threads, `Thread.ofVirtual()` | **Stable** since JDK 21 | JDK 24 improved `synchronized` handling per JEP 491 | **Stable** | Suited for blocking I/O; does not speed up CPU-bound work by itself |
+| `Executors.newVirtualThreadPerTaskExecutor()` | **Stable** | Lacks structured concurrency semantics | **Stable** | Use when executor model fits; manage context and lifecycle explicitly |
 
-**Quan trọng về source compatibility:** Mã gọi `ScopedValue.runWhere` theo JDK 23 và `new StructuredTaskScope.ShutdownOnFailure()` theo preview cũ **không** là công thức hiện hành cho JDK 27. `ScopedValue` hiện dùng `ScopedValue.where(KEY, value).run/call`, còn **StructuredTaskScope JDK 27** là **interface** tạo qua `StructuredTaskScope.open(...)`. Không đưa các tên preview đã thay đổi vào code production mới.
+**Critical source-compatibility note:** Code calling `ScopedValue.runWhere` from JDK 23 or `new StructuredTaskScope.ShutdownOnFailure()` from older previews is **not** current syntax for JDK 27. `ScopedValue` now uses `ScopedValue.where(KEY, value).run/call`, while **JDK 27's `StructuredTaskScope`** is an **interface** created via `StructuredTaskScope.open(...)`. Never put changed preview names into new production code.
 
-**Quy tắc về `--enable-preview`:**
+**Rules for `--enable-preview`:**
 
-- Với **JDK 23 preview**, mã liên quan cần `javac --enable-preview --release 23 ...` và `java --enable-preview ...` trên **JDK 23**. Chỉ dùng khi cần tái lập lịch sử, **không khuyến nghị tạo dependency mới trên preview cũ**.
-- **Gatherers** trên JDK 24+ và **ScopedValue** trên JDK 25+ là API **chính thức**, không cần preview cho hai API đó.
-- Với **Structured Concurrency JDK 27**, biên dịch **bằng JDK 27** với `javac --enable-preview --release 27 ...`, chạy `java --enable-preview ...`. Preview code có thể cần sửa khi chuyển release.
+- For **JDK 23 previews**, related code requires `javac --enable-preview --release 23 ...` and `java --enable-preview ...` on **JDK 23**. Use only to reproduce history; **avoid creating new dependencies on old previews**.
+- **Gatherers** on JDK 24+ and **ScopedValue** on JDK 25+ are **final** APIs requiring no preview flags.
+- For **JDK 27 Structured Concurrency**, compile **using JDK 27** with `javac --enable-preview --release 27 ...` and run with `java --enable-preview ...`. Preview code may need edits when moving releases.
 
-## 4. `Stream`: mô tả dữ liệu, **không tự chạy đồng thời**
+## 4. `Stream`: Describing Data, **Not Automatically Running Concurrently**
 
-`Stream<T>` là một **pipeline** gồm nguồn, các intermediate operations và terminal operation:
+`Stream<T>` is a **pipeline** made of a source, intermediate operations, and a terminal operation:
 
 ```java
 import java.util.List;
@@ -89,51 +89,51 @@ List<Integer> selected = ids.stream()
 // selected = [20, 80, 40]
 ```
 
-**Những điều cần phân biệt:**
+**Important distinctions:**
 
-1. `filter`/`map` là **intermediate** và thường **lazy**: nếu không có terminal operation như `toList`, `count`, `forEach` hoặc `reduce`, pipeline có thể chưa làm công việc mong đợi.
-2. `stream()` mặc định **sequential**; chỉ vì có nhiều phần tử không có nghĩa chúng được xử lý trên nhiều threads.
-3. `parallelStream()` hoặc `stream().parallel()` có thể chia công việc, nhưng có **quy tắc chia partition/reduction** và không bảo đảm hiệu quả cho nhiều tác vụ blocking I/O.
-4. `Stream` **single-use**: sau terminal operation, phải tạo stream mới nếu cần chạy tiếp.
-5. Với các phép biến đổi tiêu chuẩn, lambda nên **stateless, non-interfering**, tránh sửa nguồn và chia sẻ mutable state không đồng bộ.
-6. `Stream` có thể chứa reference tới tài nguyên cần đóng như `Files.lines(path)`; dùng `try-with-resources` khi nguồn yêu cầu. `Stream.toList` không tự giải phóng mọi file/connection mà nguồn mở.
+1. `filter`/`map` are **intermediate** and typically **lazy**: without a terminal operation such as `toList`, `count`, `forEach`, or `reduce`, the pipeline does not execute as expected.
+2. `stream()` defaults to **sequential**; having many elements does not mean they run across multiple threads.
+3. `parallelStream()` or `stream().parallel()` can split work, yet obeys **partitioning/reduction rules** and is rarely efficient for many blocking I/O calls.
+4. A `Stream` is **single-use**: after a terminal operation, create a fresh stream if further runs are needed.
+5. For standard transformations, lambdas should be **stateless and non-interfering**, avoiding mutating the source or sharing unsynchronized mutable state.
+6. A `Stream` may hold closeable resources such as `Files.lines(path)`; use `try-with-resources` when the source requires it. `Stream.toList` does not automatically close underlying files or connections.
 
-**Ví dụ sai cần tránh:**
+**Antipattern to avoid:**
 
 ```java
-// Không làm theo trong code thật: trạng thái mutable dùng chung giữa
-// nhiều phần tử có thể lỗi nếu pipeline chuyển sang parallel.
+// Do not use in real code: shared mutable state across elements
+// can break if the pipeline switches to parallel.
 java.util.ArrayList<Integer> sink = new java.util.ArrayList<>();
 List.of(1, 2, 3).parallelStream().forEach(sink::add);
 ```
 
-Lựa chọn tốt hơn là để terminal collector tạo cấu trúc đích, ví dụ `stream().map(...).toList()` hoặc `collect(Collectors.toList())`. Một list được trả từ `Stream.toList()` là **unmodifiable** theo hợp đồng Java hiện hành.
+A better approach is letting a terminal collector build the target structure, e.g., `stream().map(...).toList()` or `collect(Collectors.toList())`. Lists returned by `Stream.toList()` are **unmodifiable** per current Java contracts.
 
-## 5. `Gatherer`: mở rộng intermediate operations theo hướng có trạng thái
+## 5. `Gatherer`: Extending Intermediate Operations with Stateful Logic
 
-Đối với nhiều phép biến đổi, `map`, `filter`, `flatMap`, `distinct` và `reduce` đã đủ. Nhưng có những bài toán **không dễ diễn tả bằng một phép chuyển đổi phần tử độc lập**:
+For many transformations, `map`, `filter`, `flatMap`, `distinct`, and `reduce` suffice. However, certain problems **are hard to express as independent per-element transforms**:
 
-- Gom các phần tử liền nhau thành **cửa sổ cố định hoặc trượt**.
-- Xuất ra **tổng tích lũy** sau mỗi phần tử (prefix scan).
-- Gom toàn bộ đầu vào thành **một kết quả cuối** dưới dạng intermediate operation.
-- Cho một bước của pipeline xử lý các phần tử đồng thời, với **giới hạn số task đang chạy**.
-- Viết một **custom intermediate operation** có trạng thái theo từng pipeline evaluation.
+- Grouping adjacent elements into **fixed or sliding windows**.
+- Emitting **running totals** after each element (prefix scan).
+- Collapsing all inputs into **one final result** as an intermediate operation.
+- Letting one pipeline step process elements concurrently with a **cap on active tasks**.
+- Writing a **custom intermediate operation** holding state per pipeline evaluation.
 
-`Stream.gather(gatherer)` xử lý những việc này. Hợp đồng `Gatherer<T,A,R>` cho phép một bước nhận các phần tử loại `T`, sử dụng state loại `A` khi cần và đẩy ra phần tử loại `R`. Nhiều gatherer có thể được ghép nối bằng `andThen` hoặc thông qua các lệnh `gather` liên tiếp.
+`Stream.gather(gatherer)` handles these cases. The `Gatherer<T,A,R>` contract lets a stage accept elements of type `T`, maintain state of type `A` if needed, and push elements of type `R`. Multiple gatherers compose via `andThen` or chained `gather` calls.
 
-### 5.1. Các gatherers dựng sẵn vẫn phù hợp JDK 27
+### 5.1. Built-in Gatherers Still Applicable in JDK 27
 
-| Gatherer | Vai trò | Ví dụ và lưu ý |
+| Gatherer | Role | Example and notes |
 | --- | --- | --- |
-| `Gatherers.windowFixed(n)` | Gom các phần tử gặp theo thứ tự thành nhóm tối đa `n` | `[1,2,3,4,5]` với `n=2` → `[[1,2],[3,4],[5]]` |
-| `Gatherers.windowSliding(n)` | Cửa sổ trượt theo encounter order | `[1,2,3,4]` với `n=2` → `[[1,2],[2,3],[3,4]]` |
-| `Gatherers.scan(initial, f)` | Xuất **kết quả tích lũy sau mỗi phần tử** | `[1,2,3]` → `[1,3,6]` với phép cộng |
-| `Gatherers.fold(initial, f)` | Gộp dần thành **một giá trị cuối** | Nên chọn `reduce` nếu bài toán reduction cơ bản đã được hỗ trợ tốt |
-| `Gatherers.mapConcurrent(n, mapper)` | Gọi mapper đồng thời bằng **virtual threads**, tối đa mức đồng thời đặt trước | Giữ **encounter order của kết quả**, nhưng hoàn thành nội bộ có thể khác thứ tự |
+| `Gatherers.windowFixed(n)` | Groups encounter-order elements into batches of up to `n` | `[1,2,3,4,5]` with `n=2` → `[[1,2],[3,4],[5]]` |
+| `Gatherers.windowSliding(n)` | Sliding windows in encounter order | `[1,2,3,4]` with `n=2` → `[[1,2],[2,3],[3,4]]` |
+| `Gatherers.scan(initial, f)` | Emits **accumulated results after each element** | `[1,2,3]` → `[1,3,6]` with addition |
+| `Gatherers.fold(initial, f)` | Reduces sequentially to **one final value** | Prefer `reduce` when standard reduction already fits cleanly |
+| `Gatherers.mapConcurrent(n, mapper)` | Calls mapper concurrently using **virtual threads** up to the concurrency limit | Preserves **result encounter order**, though internal completion order may vary |
 
-`windowFixed/windowSliding` sản xuất các `List` **không thể sửa** theo hợp đồng API. Các windows được tạo với kích thước rất lớn có thể gây dùng nhiều bộ nhớ; kiểm soát `n` và kích thước input, nhất là dữ liệu do người dùng cung cấp.
+`windowFixed/windowSliding` emit **unmodifiable** `List`s per API contract. Very large window sizes can allocate substantial memory; bound `n` and input sizes, especially for user-supplied data.
 
-### 5.2. Ví dụ ngắn, chạy trên **JDK 24+**, không preview
+### 5.2. Short Example, Running on **JDK 24+** Without Preview
 
 ```java
 import java.util.List;
@@ -166,7 +166,7 @@ javac --release 24 GatherersBasics24.java
 java GatherersBasics24
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 fixed=[[1, 2], [3, 4], [5]]
@@ -174,20 +174,20 @@ sliding=[[1, 2], [2, 3], [3, 4]]
 running=[1, 3, 6]
 ```
 
-**Không dùng `--enable-preview`** cho `Stream.gather` trên JDK 24+. Ví dụ này **không cần** `ScopedValue` hay threads, giúp tách rõ chức năng **biến đổi dữ liệu** khỏi **truyền ngữ cảnh/tạo tác vụ**.
+**Do not pass `--enable-preview`** for `Stream.gather` on JDK 24+. This example **requires neither** `ScopedValue` nor threads, keeping **data transformation** clearly separate from **context propagation / task spawning**.
 
-### 5.3. Custom `Gatherer`: chỉ khi API dựng sẵn chưa đủ
+### 5.3. Custom `Gatherer`: Only When Built-in APIs Fall Short
 
-Đối với custom gatherer, vòng đời xử lý gồm các bước:
+For a custom gatherer, the processing lifecycle consists of:
 
-| Hook | Vai trò |
+| Hook | Role |
 | --- | --- |
-| `initializer` | Tạo state cho một evaluation/partition |
-| `integrator` | Tiếp nhận phần tử, cập nhật state và có thể `push` kết quả xuống downstream |
-| `combiner` | Ghép trạng thái các partitions khi phép gather có hỗ trợ xử lý parallel |
-| `finisher` | Phát ra kết quả cuối hoặc hoàn tất state |
+| `initializer` | Creates state for an evaluation/partition |
+| `integrator` | Consumes an element, updates state, and optionally calls `push` downstream |
+| `combiner` | Merges partition states when the gatherer supports parallel execution |
+| `finisher` | Emits final results or cleans up state |
 
-Ví dụ gatherer **tuần tự** gộp các số thành chuỗi tăng dần (minh họa kiến trúc, có thể dùng `scan` thay thế cho production):
+Example **sequential** gatherer accumulating numbers into growing string snapshots (architecture demo; use `scan` in production):
 
 ```java
 import java.util.ArrayList;
@@ -205,15 +205,15 @@ System.out.println(Stream.of(2, 4, 6).gather(gatherer).toList());
 // [[2], [2, 4], [2, 4, 6]]
 ```
 
-Đây là snippet nằm trong một method đã có imports, không phải file `.java` độc lập. **Điểm quan trọng:** `ofSequential` tuyên bố **integrator có trạng thái tuần tự**; không tự thêm `parallelStream` rồi giả định state `ArrayList` được chia sẻ thread-safe. Một gatherer tự viết với `combiner` phải thỏa yêu cầu hợp nhất state và tương thích thứ tự/cancellation nếu muốn vận hành đúng khi parallel.
+This snippet belongs inside a method with imports, not as a standalone `.java` file. **Crucial point:** `ofSequential` declares a **sequential stateful integrator**; never tack on `parallelStream` assuming the `ArrayList` state is thread-safe. A custom gatherer supplying a `combiner` must satisfy state-merging invariants, ordering, and cancellation semantics to behave safely in parallel.
 
-Với một phép `scan` thông thường, **ưu tiên `Gatherers.scan`** thay vì tự quản lý `ArrayList`. Viết custom gatherer chỉ khi logic thực tế không được diễn đạt đơn giản, hoặc cần control downstream/short-circuit đặc biệt.
+For standard running accumulation, **prefer `Gatherers.scan`** over managing an `ArrayList` yourself. Write custom gatherers only when built-ins cannot cleanly express the logic or special downstream/short-circuit control is required.
 
-## 6. `mapConcurrent`: ranh giới giữa data pipeline và tác vụ I/O
+## 6. `mapConcurrent`: The Boundary Between Data Pipelines and I/O Tasks
 
-`Gatherers.mapConcurrent(maxConcurrency, mapper)` dùng **virtual threads** để gọi `mapper` đồng thời trên các phần tử, và **giữ thứ tự encounter order** ở kết quả đẩy xuống stream. Đây là một điểm tiếp xúc giữa `Stream` và concurrency.
+`Gatherers.mapConcurrent(maxConcurrency, mapper)` uses **virtual threads** to run `mapper` concurrently across elements while **preserving encounter order** for downstream outputs. It sits at the boundary between `Stream` and concurrency.
 
-Ví dụ:
+Example:
 
 ```java
 var responses = requests.stream()
@@ -221,39 +221,39 @@ var responses = requests.stream()
         .toList();
 ```
 
-**Đọc chính xác hợp đồng:**
+**Read the contract carefully:**
 
-- `8` là giới hạn mức đồng thời **mong muốn** của gatherer này, **không phải** tổng số threads/requests đồng thời của cả JVM.
-- `mapper` được gọi trên **virtual threads**; tốc độ hoàn thành nội bộ khác nhau nhưng **dữ liệu đầu ra giữ encounter order**.
-- `mapConcurrent` phù hợp hơn với **I/O có thể chờ** (và có giới hạn tải downstream) so với các phép CPU-bound cực nhỏ.
-- Khi downstream kết thúc sớm hoặc mapper lỗi, các task đang chạy được **cố gắng hủy trên cơ sở best effort**, không cam kết mọi remote I/O bị hủy ngay.
-- Khi mapper phát sinh exception, API sẽ lan truyền lỗi dưới dạng `RuntimeException` theo hợp đồng; những task còn lại được cố gắng hủy. **Không** được bỏ qua lỗi hoặc trả kết quả từng phần mà không có chính sách.
-- Không truyền `maxConcurrency <= 0`; API ném `IllegalArgumentException`.
-- Tính đồng thời **không** tạo authentication/authorization, transaction boundary, deadline cho cả nhóm hay correlation ID một cách tự động.
+- `8` is the **desired concurrency cap** for this single gatherer, **not** a JVM-wide cap on concurrent threads or requests.
+- `mapper` runs on **virtual threads**; internal completion speeds may vary, yet **output elements preserve encounter order**.
+- `mapConcurrent` suits **blocking I/O** (with bounded downstream load) far better than tiny CPU-bound operations.
+- When downstream short-circuits or a mapper fails, in-flight tasks undergo **best-effort cancellation**, with no guarantee every remote I/O call aborts immediately.
+- When a mapper throws an exception, the API propagates it as a `RuntimeException` per contract and attempts to cancel remaining tasks. **Never** swallow errors or return partial results without a policy.
+- Never pass `maxConcurrency <= 0`; the API throws `IllegalArgumentException`.
+- Concurrency **does not** automatically provide authentication/authorization, transaction boundaries, group deadlines, or correlation IDs.
 
-**Backpressure cần hiểu đúng:** số mapper được chạy đồng thời có thể bị giới hạn bởi `maxConcurrency`, nhưng **một stream pipeline không tự là message broker có buffer vô hạn/đầy đủ retry/rate limiting**. Các yêu cầu khác trong service cũng đang tạo tác vụ. Với hệ thống có nhiều request đồng thời, phải có **global concurrency budget**, timeout, circuit breaker và downstream rate limits riêng.
+**Understanding backpressure accurately:** active mappers can be capped by `maxConcurrency`, yet **a stream pipeline is not a message broker with unbounded buffering, built-in retries, or rate limiting**. Other incoming requests in the service also spawn tasks. Multi-request systems need a **global concurrency budget**, timeouts, circuit breakers, and explicit downstream rate limits.
 
-### 6.1. `parallelStream` không đồng nghĩa `mapConcurrent`
+### 6.1. `parallelStream` Does Not Equal `mapConcurrent`
 
-| Thuộc tính | `stream().parallel()` | `gather(Gatherers.mapConcurrent(n, f))` |
+| Property | `stream().parallel()` | `gather(Gatherers.mapConcurrent(n, f))` |
 | --- | --- | --- |
-| Cơ chế lập lịch | Stream parallel execution, thường chia work qua ForkJoin | Virtual threads theo `maxConcurrency` |
-| Bài toán điển hình | Xử lý CPU-bound có thể phân hoạch tốt, phép toán associative | Nhiều lời gọi độc lập, thường blocking I/O |
-| Tầng giới hạn | Pool/parallelism của stream và runtime | Con số `n` cho riêng gatherer |
-| Thứ tự encounter | Phụ thuộc operation/terminal và yêu cầu ordered | Gatherer giữ thứ tự kết quả cho ordered stream |
-| Chính sách nhóm lỗi/hủy/deadline | Không phải API task-scope | Cũng **không phải** `StructuredTaskScope` tổng quát |
+| Scheduling mechanism | Parallel stream execution, typically via ForkJoin | Virtual threads up to `maxConcurrency` |
+| Typical use case | Partitionable CPU-bound work, associative operations | Many independent calls, usually blocking I/O |
+| Bounding layer | Stream/runtime parallelism pool | The `n` cap for this specific gatherer |
+| Encounter order | Depends on operations/terminals and ordered constraints | Preserves result order for ordered streams |
+| Task-group error/cancel/deadline policy | Not a task-scope API | Also **not** a general `StructuredTaskScope` |
 
-**Tránh áp dụng `parallel()` đồng thời với `mapConcurrent` chỉ vì muốn “song song hai lần”**. Nó dễ tạo thêm scheduling overhead, tăng tổng tải tới downstream và gây khó hiểu về thứ tự/thread safety mà không có lợi ích được chứng minh.
+**Avoid combining `parallel()` with `mapConcurrent` just to be "twice as parallel"**. Doing so adds scheduling overhead, spikes downstream load, and muddies ordering and thread safety with zero proven benefit.
 
-## 7. `ScopedValue`: ngữ cảnh đọc có phạm vi, **không phải queue**
+## 7. `ScopedValue`: Scoped Read-Only Context, **Not a Queue**
 
-`ScopedValue<T>` truyền dữ liệu **từ một caller xuống các method được gọi trong cùng dynamic scope** mà không cần đưa tham số đó qua mọi tầng API. Nó rất hợp với:
+`ScopedValue<T>` passes data **from a caller down to methods invoked within the same dynamic scope** without threading that parameter through every API signature. It fits:
 
-- Trace/request ID, correlation metadata.
-- Tenant ID, locale hoặc các thông tin request **đã được xác thực**.
-- Transaction context hoặc configuration read-only trong một lần xử lý.
+- Trace/request IDs and correlation metadata.
+- Tenant ID, locale, or **already-authenticated** request details.
+- Read-only transaction context or configuration within one execution.
 
-Khi chạy:
+At runtime:
 
 ```java
 private static final ScopedValue<String> TRACE_ID = ScopedValue.newInstance();
@@ -261,71 +261,71 @@ private static final ScopedValue<String> TRACE_ID = ScopedValue.newInstance();
 ScopedValue.where(TRACE_ID, "trace-42").run(() -> {
     System.out.println(TRACE_ID.get()); // trace-42
 });
-// Ra ngoài dynamic scope, TRACE_ID không còn binding đó.
+// Outside the dynamic scope, TRACE_ID no longer holds that binding.
 ```
 
-Đây là API **chính thức trên JDK 25+**. `ScopedValue` được tạo bằng `newInstance()`, sau đó gắn tạm giá trị bằng `ScopedValue.where(key, value).run(...)` hoặc `.call(...)`; `get()` trả giá trị đang bind trên **thread hiện tại**, `isBound()` để kiểm tra có binding không, `orElse()` nếu muốn fallback.
+This is a **final API on JDK 25+**. A `ScopedValue` is created with `newInstance()`, temporarily bound via `ScopedValue.where(key, value).run(...)` or `.call(...)`; `get()` returns the value bound on the **current thread**, `isBound()` checks whether a binding exists, and `orElse()` supplies a fallback.
 
-### 7.1. “Immutable binding” không đồng nghĩa “object bất biến”
+### 7.1. "Immutable Binding" Does Not Mean "Immutable Object"
 
-Binding từ `ScopedValue` tới một object không được thay đổi bằng `set()` trong phạm vi đó. **Nhưng object được bind có thể là một object mutable nếu bạn chủ ý đưa vào**, làm mất bảo đảm thread safety khi chia sẻ. Vì vậy:
+A `ScopedValue` binding to an object cannot be reassigned via `set()` within that scope. **However, the bound object itself can still be mutable if you intentionally pass one**, breaking thread safety when shared. Therefore:
 
 ```java
-// Tốt: RequestContext là record chứa dữ liệu immutable.
+// Good: RequestContext is a record holding immutable data.
 record RequestContext(String requestId, String tenantId) { }
 static final ScopedValue<RequestContext> CTX = ScopedValue.newInstance();
 ```
 
-Không bind một `HashMap` mutable dùng chung giữa requests rồi nghĩ vì `ScopedValue` không có setter nên mọi thứ thread-safe. Nếu context tham chiếu tới data structure mutable, cần cơ chế đồng bộ/ownership phù hợp hoặc chuyển sang snapshot bất biến.
+Never bind a mutable `HashMap` shared across requests assuming `ScopedValue`'s lack of a setter makes everything thread-safe. If context references mutable structures, enforce proper synchronization/ownership or switch to immutable snapshots.
 
-### 7.2. Scoped binding là ngữ cảnh, **không tự chứng minh quyền**
+### 7.2. Scoped Bindings Are Context, **Not Proof of Authorization**
 
-Một `tenantId` hoặc `principal` trong `ScopedValue` chỉ là **dữ liệu** được ứng dụng chọn bind. Nó **không** xác minh JWT, không cấp quyền đọc file và không tự chặn truy cập tenant khác. Authentication/authorization phải diễn ra ở **trusted boundary**, rồi dữ liệu tin cậy mới được truyền tới các method bên trong.
+A `tenantId` or `principal` inside a `ScopedValue` is just **data** the application chose to bind. It **does not** verify JWTs, grant file access, or automatically prevent cross-tenant reads. Authentication and authorization must happen at a **trusted boundary**, after which trusted data passes inward to inner methods.
 
-Khi dùng `ScopedValue` chứa token/credentials, vẫn phải áp dụng privacy policy, giới hạn người đọc key `ScopedValue` và tuyệt đối tránh log secret. Tên biến `REQUEST_CONTEXT` không biến dữ liệu do client tự gửi thành danh tính đã xác thực.
+When storing tokens/credentials in a `ScopedValue`, still enforce privacy policies, restrict visibility of the `ScopedValue` key, and never log secrets. Naming a variable `REQUEST_CONTEXT` does not turn client-supplied input into an authenticated identity.
 
-## 8. Phần quan trọng nhất: **ngữ cảnh có tự đi sang thread mới không?**
+## 8. Most Important Section: **Does Context Automatically Flow to New Threads?**
 
-**Không nên suy “ScopedValue là biến toàn cục nên thread nào cũng đọc được”**. Binding là **per-thread**, và cơ chế kế thừa được quy định rõ trong **structured concurrency**.
+**Never assume "ScopedValue is a global variable so every thread can read it"**. Bindings are **per-thread**, and inheritance is explicitly defined only within **structured concurrency**.
 
-### 8.1. `StructuredTaskScope`: kế thừa có cấu trúc
+### 8.1. `StructuredTaskScope`: Structured Inheritance
 
-Khi caller đã bind một `ScopedValue` rồi mở `StructuredTaskScope`, scope **chụp các bindings hiện tại**. Subtasks được tạo bằng `scope.fork(...)` **kế thừa bindings đó**; khi scope đóng, parent chỉ tiếp tục sau khi các subtasks đã kết thúc. Đây là cơ sở để đảm bảo context không biến mất giữa lúc child đang dùng.
+When a caller binds a `ScopedValue` and then opens a `StructuredTaskScope`, the scope **captures active bindings**. Subtasks created with `scope.fork(...)` **inherit those bindings**; when the scope closes, the parent proceeds only after all subtasks finish. This ensures context does not disappear while children still read it.
 
-**Không** tự ý mở scope dưới một binding, rồi `fork` nó trong một binding khác: API kiểm tra **khớp bindings tại lúc fork với lúc mở scope**. Nếu vi phạm cấu trúc, JDK có cơ chế lỗi để ngăn lifetime/context không nhất quán.
+**Do not** open a scope under one binding and then `fork` inside a different binding: the API checks that **bindings match between fork time and scope-open time**. Violating structure triggers JDK errors to prevent inconsistent lifetimes/context.
 
-### 8.2. Executor/virtual thread bất kỳ: **không tự đảm bảo kế thừa**
+### 8.2. Arbitrary Executors / Virtual Threads: **No Automatic Inheritance Guarantee**
 
-`Executors.newVirtualThreadPerTaskExecutor()` là API **ổn định**, nhưng task được submit qua executor không có chung hợp đồng kế thừa `ScopedValue` như `StructuredTaskScope.fork`. Không dựa vào việc “caller đang bind” để giả định `CTX.get()` chạy được từ mọi executor worker.
+`Executors.newVirtualThreadPerTaskExecutor()` is a **stable** API, yet tasks submitted to an executor do not share `StructuredTaskScope.fork`'s `ScopedValue` inheritance contract. Do not rely on "the caller had a binding" to assume `CTX.get()` works inside arbitrary executor workers.
 
-Để bảo đảm context có mặt trên worker không cấu trúc, **capture immutable context trước**, rồi **bind lại tường minh trong task**:
+To ensure context is present on unstructured workers, **capture the immutable context first**, then **explicitly rebind it inside the task**:
 
 ```java
-RequestContext snapshot = CTX.get(); // Chụp trên caller đang có binding.
+RequestContext snapshot = CTX.get(); // Capture on caller holding the binding.
 
 try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
     var future = executor.submit(() ->
             ScopedValue.where(CTX, snapshot).call(() -> {
-                // Code trên worker thread chạy bên trong binding mới.
+                // Code on the worker thread runs inside the fresh binding.
                 return CTX.get().requestId();
             }));
     System.out.println(future.get());
 }
 ```
 
-Đây là snippet dùng trong method có `throws Exception` hoặc xử lý `ExecutionException/InterruptedException`. Khi phải dùng executor, ứng dụng chịu trách nhiệm **deadline/cancellation/cleanup** và không được để tác vụ sống lâu hơn request chỉ vì đã capture context.
+This snippet assumes a method declaring `throws Exception` or handling `ExecutionException/InterruptedException`. When using an executor, the application owns **deadlines, cancellation, and cleanup**, and must ensure tasks do not outlive the request merely because they captured context.
 
-### 8.3. `Gatherers.mapConcurrent`: **truyền đối số rõ ràng**
+### 8.3. `Gatherers.mapConcurrent`: **Pass Arguments Explicitly**
 
-`mapConcurrent` dùng virtual threads, nhưng Javadoc của nó **không cam kết** truyền các scoped bindings của caller giống `StructuredTaskScope`. Vì vậy **không** viết:
+`mapConcurrent` uses virtual threads, yet its Javadoc **does not promise** propagating caller scoped bindings like `StructuredTaskScope`. Therefore, do **not** write:
 
 ```java
-// KHÔNG DỰA VÀO MẪU NÀY ĐỂ TRUYỀN NGỮ CẢNH:
+// DO NOT RELY ON THIS PATTERN FOR CONTEXT PROPAGATION:
 // list.stream().gather(Gatherers.mapConcurrent(8, x -> CTX.get().tenantId()))
-// Worker có thể KHÔNG có binding CTX theo hợp đồng API.
+// Workers may NOT have the CTX binding per API contract.
 ```
 
-Mẫu tin cậy hơn:
+More reliable pattern:
 
 ```java
 RequestContext captured = CTX.get();
@@ -334,7 +334,7 @@ var results = list.stream()
         .toList();
 ```
 
-Ở đây `transform` là hàm được thiết kế **nhận context tường minh**. Code không phụ thuộc ngầm vào cách `Gatherers.mapConcurrent` triển khai threads, và các worker chỉ đọc một record immutable. Khi `transform` *bắt buộc* gọi các method mà bên dưới dùng `CTX.get()`, có thể bind lại **trong chính mapper**:
+Here `transform` is designed to **receive context explicitly**. The code does not implicitly depend on how `Gatherers.mapConcurrent` schedules threads, and workers only read an immutable record. If `transform` *must* invoke legacy methods that internally call `CTX.get()`, rebind **inside the mapper itself**:
 
 ```java
 var results = list.stream()
@@ -344,19 +344,19 @@ var results = list.stream()
         .toList();
 ```
 
-**Không** bind bên ngoài pipeline rồi coi `mapConcurrent` tự mang binding sang mọi worker. Cả hai pattern trên yêu cầu `captured` được lấy từ trusted caller scope và dữ liệu bất biến/được đồng bộ.
+**Do not** bind outside the pipeline assuming `mapConcurrent` carries bindings to every worker. Both safe patterns require `captured` to originate from a trusted caller scope with immutable or synchronized data.
 
-## 9. Ví dụ **ổn định JDK 25+**: phối hợp Stream, Gatherer và ScopedValue
+## 9. **Stable JDK 25+** Example: Combining Stream, Gatherer, and ScopedValue
 
-Đây là chương trình **độc lập**, không cần preview và không gọi mạng. Nó mô phỏng việc xử lý một danh sách mặt hàng cho một request:
+This is a **self-contained** program needing no preview flags and making no network calls. It simulates processing a list of items for a single request:
 
-1. Bind một `RequestContext` cho **request scope** bằng `ScopedValue`.
-2. Capture context và thực hiện `mapConcurrent(3, ...)`; mỗi phần tử được xử lý qua virtual thread nhưng nhận context **tường minh**.
-3. `windowFixed(2)` chia kết quả thành các nhóm có thứ tự.
-4. `scan` tạo tổng tiền tích lũy.
-5. Kiểm tra **thứ tự, tenant/trace ID, tổng tiền và số cửa sổ**.
+1. Bind a `RequestContext` to the **request scope** using `ScopedValue`.
+2. Capture the context and run `mapConcurrent(3, ...)`; each item runs on a virtual thread yet receives context **explicitly**.
+3. `windowFixed(2)` splits results into ordered batches.
+4. `scan` computes running totals.
+5. Verify **ordering, tenant/trace IDs, totals, and window counts**.
 
-Tạo file **`GatherContext25.java`**:
+Create file **`GatherContext25.java`**:
 
 ```java
 import java.util.List;
@@ -372,13 +372,13 @@ public class GatherContext25 {
             ScopedValue.newInstance();
 
     private static Enriched enrich(Item item, RequestContext captured) {
-        // CPU work rất nhỏ: demo semantics, KHÔNG phải benchmark.
+        // Tiny CPU work: semantics demo, NOT a benchmark.
         return new Enriched(item.id(), item.cents(),
                 captured.tenantId(), captured.requestId());
     }
 
     private static void runRequest() {
-        RequestContext captured = CONTEXT.get(); // caller đang bind.
+        RequestContext captured = CONTEXT.get(); // caller holds binding.
         List<Item> items = List.of(
                 new Item(1, 100),
                 new Item(2, 200),
@@ -386,8 +386,8 @@ public class GatherContext25 {
                 new Item(4, 400),
                 new Item(5, 500));
 
-        // mapConcurrent xử lý trong virtual threads, giữ encounter order.
-        // Context truyền TƯỜNG MINH; không dựa vào inheritance ngầm.
+        // mapConcurrent runs in virtual threads, preserving encounter order.
+        // Context passed EXPLICITLY; does not rely on implicit inheritance.
         List<Enriched> enriched = items.stream()
                 .gather(Gatherers.mapConcurrent(
                         3, item -> enrich(item, captured)))
@@ -435,16 +435,16 @@ public class GatherContext25 {
 }
 ```
 
-Trên **JDK 25** hoặc JDK mới có API chính thức:
+On **JDK 25** or newer JDKs with final APIs:
 
 ```bash
-# Dùng chính JDK 25 trở lên; nếu chạy trên JDK 27, --release 25 vẫn hợp lệ.
+# Use JDK 25 or higher; if running on JDK 27, --release 25 remains valid.
 java --version
 javac --release 25 GatherContext25.java
 java GatherContext25
 ```
 
-Kết quả logic:
+Logical output:
 
 ```text
 ids=[1, 2, 3, 4, 5]
@@ -454,17 +454,17 @@ request=req-42, tenant=tenant-a
 afterScopeBound=false
 ```
 
-**Giới hạn của demo:** `enrich` làm việc nhỏ và thuần CPU, nên **không thể rút ra rằng `mapConcurrent` nhanh hơn `map`**. Trong bài thực hành này, nó cho thấy **bounded virtual-thread execution + encounter order + explicit context capture**, không phải lợi ích throughput. Muốn đánh giá hiệu năng, thay bằng một **I/O mock có latency được kiểm soát** hoặc môi trường staging và đo các metrics thật.
+**Demo limitation:** `enrich` performs tiny CPU-only work, so **you must not infer that `mapConcurrent` beats `map`**. In this exercise, it illustrates **bounded virtual-thread execution + encounter order + explicit context capture**, not throughput gains. To evaluate performance, substitute a **latency-controlled I/O mock** or staging environment and measure real metrics.
 
-**Tại sao chia thành hai pipelines?** `enriched` đã được materialize thành `List`, sau đó tạo stream mới cho `windowFixed` và `scan`. Một `Stream` sau terminal `toList` không thể dùng lần hai; code không cố tái sử dụng nó.
+**Why split into two pipelines?** `enriched` was materialized into a `List`, after which new streams were created for `windowFixed` and `scan`. Once a `Stream` completes a terminal `toList`, it cannot be reused; the code respects that single-use rule.
 
-## 10. Ví dụ **JDK 27 preview**: truyền `ScopedValue` qua `StructuredTaskScope`
+## 10. **JDK 27 Preview** Example: Propagating `ScopedValue` Across `StructuredTaskScope`
 
-Một nhóm tác vụ con có quan hệ theo **request** khác với việc gọi mapper độc lập cho mỗi phần tử: chẳng hạn **lấy catalogue và bảng giá từ hai service** rồi chỉ trả response khi cả hai đều thành công. Ở đây `StructuredTaskScope` phù hợp vì thể hiện **lifetime cha–con, join, hủy và xử lý lỗi**.
+A group of **request-scoped** child tasks differs from calling an independent mapper per element: for example, **fetching a catalog and price list from two services** and returning a response only if both succeed. Here `StructuredTaskScope` fits well because it captures **parent–child lifetime, joining, cancellation, and error handling**.
 
-Trên **JDK 27**, `StructuredTaskScope` là **preview lần 7 (JEP 533)**, đã chuyển sang **interface** và factory `open()`. Ví dụ dưới **không chạy trên JDK 23/24/25** bằng cách đơn giản đổi tham số `--release`.
+In **JDK 27**, `StructuredTaskScope` is in its **7th preview (JEP 533)**, refactored into an **interface** with an `open()` factory. The example below **will not run on JDK 23/24/25** merely by changing `--release`.
 
-Tạo file **`StructuredContext27.java`**:
+Create file **`StructuredContext27.java`**:
 
 ```java
 import java.util.List;
@@ -479,7 +479,7 @@ public class StructuredContext27 {
             ScopedValue.newInstance();
 
     private static String fetchFakeService(String service) {
-        // Chạy trong scope.fork() -> inherits ScopedValue binding.
+        // Runs inside scope.fork() -> inherits ScopedValue binding.
         RequestContext ctx = CONTEXT.get();
         return service + ":" + ctx.traceId() + ":" + ctx.tenantId();
     }
@@ -488,17 +488,17 @@ public class StructuredContext27 {
         String output = ScopedValue.where(
                 CONTEXT, new RequestContext("trace-007", "tenant-a"))
                 .call(() -> {
-                    // API PREVIEW của JDK 27: phải bật --enable-preview.
+                    // PREVIEW API in JDK 27: must enable --enable-preview.
                     try (var scope = StructuredTaskScope.<String>open()) {
                         var catalog = scope.fork(
                                 () -> fetchFakeService("catalog"));
                         var prices = scope.fork(
                                 () -> fetchFakeService("prices"));
 
-                        // Cùng một nhóm: chờ cả hai; nếu một lỗi thì throw.
+                        // Same group: wait for both; throws if one fails.
                         scope.join();
 
-                        // Kết quả dùng Stream/Gatherer sau khi các task xong.
+                        // Results processed via Stream/Gatherer after tasks finish.
                         List<List<String>> groups =
                                 Stream.of(catalog.get(), prices.get())
                                         .gather(Gatherers.windowFixed(2))
@@ -513,7 +513,7 @@ public class StructuredContext27 {
 }
 ```
 
-**Chỉ trên JDK 27:**
+**On JDK 27 only:**
 
 ```bash
 java --version
@@ -521,55 +521,55 @@ javac --enable-preview --release 27 StructuredContext27.java
 java --enable-preview StructuredContext27
 ```
 
-Kết quả logic:
+Logical output:
 
 ```text
 [catalog:trace-007:tenant-a, prices:trace-007:tenant-a]
 outsideBound=false
 ```
 
-**Những gì ví dụ chứng minh:**
+**What this example demonstrates:**
 
-- `ScopedValue.where(...).call` bind context **cho request scope**.
-- `StructuredTaskScope.open()` chụp bindings, hai task được `fork` **kế thừa binding** mà **không phải** truyền `RequestContext` vào `fetchFakeService`.
-- `join` chờ kết quả theo default policy; một task lỗi thì `join` ném `ExecutionException`, scope được cancel theo policy. Các task được yêu cầu hủy thông qua interruption, nhưng không có bảo đảm mọi native/network operation sẽ kết thúc ngay nếu nó không phản hồi interruption.
-- `close` trong `try-with-resources` bảo đảm không rời phạm vi quản lý khi các task con vẫn đang chạy; vì thế parent không rút binding trước khi child cần dùng nó.
-- `Stream`/`Gatherer` xử lý **kết quả đã có**, chứ không thay thế việc fork/join.
+- `ScopedValue.where(...).call` binds context **for the request scope**.
+- `StructuredTaskScope.open()` captures bindings; the two `fork`ed tasks **inherit the binding** without passing `RequestContext` into `fetchFakeService`.
+- `join` waits per default policy; if a task fails, `join` throws `ExecutionException` and the scope cancels siblings per policy. Tasks are requested to cancel via interruption, though native/network calls ignoring interrupts are not guaranteed to stop immediately.
+- `close` inside `try-with-resources` prevents leaving the managed scope while subtasks still run; thus the parent cannot drop the binding while children still use it.
+- `Stream`/`Gatherer` processes **completed results**, rather than replacing `fork`/`join`.
 
-**Không dùng đoạn này làm thư viện ổn định liên phiên bản** khi còn preview. Khi nâng JDK 27 lên release sau, kiểm tra JEP/Javadoc của target, cập nhật code và biên dịch lại bằng `--enable-preview --release <target>` nếu API vẫn preview.
+**Never ship this in a cross-version stable library** while it remains preview. When upgrading JDK 27 to a later release, check the target's JEP/Javadoc, update the code, and recompile with `--enable-preview --release <target>` if still preview.
 
-## 11. Từ JDK 23 đến JDK 27: thay đổi API cần biết
+## 11. From JDK 23 to JDK 27: API Changes to Know
 
-Java 23 là mốc **định hướng** quan trọng vì cả Stream Gatherers, Scoped Values và Structured Concurrency cùng đang được thiết kế qua preview, nhưng đó **không phải lý do duy trì cú pháp preview cũ**.
+Java 23 is an important **orientation** milestone because Stream Gatherers, Scoped Values, and Structured Concurrency were all evolving in preview together, yet that is **no reason to keep using old preview syntax**.
 
-| Mục đích | Cú pháp/kiểu **JDK 23 preview** (để nhận diện) | Cách hiện hành |
+| Purpose | **JDK 23 preview** syntax/type (for recognition) | Current approach |
 | --- | --- | --- |
-| Group/window bằng Gatherers | `Stream.gather(Gatherers.windowFixed(2))` với `--enable-preview` | **Cùng ý tưởng/cách gọi** trên JDK 24+, **không preview** |
-| Bind ScopedValue một scope | `ScopedValue.runWhere(KEY, value, action)` | **JDK 25+**: `ScopedValue.where(KEY, value).run(action)` |
-| Bind và trả kết quả | `ScopedValue.callWhere(KEY, value, operation)` | **JDK 25+**: `ScopedValue.where(KEY, value).call(operation)` |
-| Tạo structured task group | `new StructuredTaskScope<...>()` hoặc subclasses `ShutdownOnFailure/ShutdownOnSuccess` | **JDK 27 preview**: `StructuredTaskScope.open(...)`, cấu hình `Joiner` khi cần |
-| Quản lý task lifecycle | `fork`, `join`, `close` có các dạng preview cũ | Vẫn là ý tưởng chính, nhưng **API types/chính sách lỗi thay đổi** |
-| Dùng virtual threads | `Thread.ofVirtual`, `newVirtualThreadPerTaskExecutor` | Ổn định từ JDK 21, tiếp tục áp dụng |
+| Group/window with Gatherers | `Stream.gather(Gatherers.windowFixed(2))` with `--enable-preview` | **Same concept/calls** on JDK 24+, **no preview** |
+| Bind ScopedValue to a scope | `ScopedValue.runWhere(KEY, value, action)` | **JDK 25+**: `ScopedValue.where(KEY, value).run(action)` |
+| Bind and return a result | `ScopedValue.callWhere(KEY, value, operation)` | **JDK 25+**: `ScopedValue.where(KEY, value).call(operation)` |
+| Create a structured task group | `new StructuredTaskScope<...>()` or `ShutdownOnFailure/ShutdownOnSuccess` subclasses | **JDK 27 preview**: `StructuredTaskScope.open(...)`, configuring `Joiner` if needed |
+| Manage task lifecycle | `fork`, `join`, `close` in older preview forms | Core concept remains, yet **API types/error policies changed** |
+| Use virtual threads | `Thread.ofVirtual`, `newVirtualThreadPerTaskExecutor` | Stable since JDK 21, still applies |
 
-Các đoạn cú pháp cũ trong bảng chỉ có vai trò **đọc hiểu mã legacy**. **Không biên dịch chương trình Java 25/27 hiện đại bằng `javac --enable-preview --release 23`** và kỳ vọng các phiên bản API tự ánh xạ: preview không có cam kết tương thích nguồn/nhị phân qua các release.
+Older syntaxes in the table exist solely for **reading legacy code**. **Never compile modern Java 25/27 programs with `javac --enable-preview --release 23`** expecting API versions to map automatically: previews carry zero cross-release source/binary compatibility guarantees.
 
-### 11.1. Trạng thái “feature đã chính thức” là theo **từng API**
+### 11.1. "Final Feature" Status Is **Per API**
 
-Không nói “Project Loom đã final hết” vì virtual threads, ScopedValue và Structured Concurrency **không cùng trạng thái**:
+Do not say "Project Loom is completely final" because virtual threads, `ScopedValue`, and Structured Concurrency **do not share the same status**:
 
-- **Virtual threads** là feature chính thức từ JDK 21.
-- **ScopedValue** là API chính thức từ JDK 25.
-- **StructuredTaskScope** đến **JDK 27** vẫn là preview.
+- **Virtual threads** have been final since JDK 21.
+- **ScopedValue** has been final since JDK 25.
+- **StructuredTaskScope** remains preview as of **JDK 27**.
 
-Việc chúng bổ trợ nhau **không** khiến toàn bộ hệ sinh thái thành một đơn vị preview. Có thể dùng **virtual threads + stable ScopedValue + stable Stream/Gatherer** trong ứng dụng mà **không đụng vào StructuredTaskScope preview**. Cũng có thể dùng `StructuredTaskScope` có preview khi tổ chức chấp nhận rủi ro thay đổi API vì nhu cầu quản trị nhóm tác vụ.
+Because they complement one another **does not** turn the entire ecosystem into one preview bundle. You can use **virtual threads + stable `ScopedValue` + stable `Stream/Gatherer`** in production **without touching preview `StructuredTaskScope`**. You can also adopt `StructuredTaskScope` with preview flags when your organization accepts API-churn risks for structured task management.
 
-## 12. Lựa chọn thiết kế cho **ba tình huống**
+## 12. Design Choices for **Three Scenarios**
 
-### 12.1. Xử lý danh sách đã nằm trong bộ nhớ
+### 12.1. Processing an In-Memory List
 
-**Ví dụ:** làm sạch danh sách hàng hóa, phân nhóm và tính tổng theo cửa sổ.
+**Example:** filtering active products, grouping into batches, and computing windowed sums.
 
-Nên bắt đầu bằng:
+Start with:
 
 ```java
 var windows = products.stream()
@@ -579,11 +579,11 @@ var windows = products.stream()
         .toList();
 ```
 
-`Product` là kiểu dữ liệu giả định của ứng dụng, snippet không phải file độc lập. Không cần `ScopedValue`, virtual threads hay `StructuredTaskScope` nếu mọi dữ liệu đã được cung cấp tường minh và không có I/O đáng kể.
+`Product` is a hypothetical application type; this snippet is not a standalone file. There is no need for `ScopedValue`, virtual threads, or `StructuredTaskScope` when all inputs are passed explicitly and no significant I/O occurs.
 
-### 12.2. Enrichment I/O độc lập cho nhiều elements
+### 12.2. Independent I/O Enrichment for Multiple Elements
 
-**Ví dụ:** gọi API lấy metadata cho 50 item có nhu cầu giữ thứ tự kết quả. Có thể cân nhắc:
+**Example:** calling an API to fetch metadata for 50 items while preserving result order. Consider:
 
 ```java
 RequestContext ctx = CONTEXT.get();
@@ -592,21 +592,21 @@ var enriched = items.stream()
         .toList();
 ```
 
-Nhưng chỉ nên làm khi `enrich` là hàm I/O phù hợp, được **bounded** và tôn trọng timeout/cancellation. Với downstream có quota 5 requests/s, việc chọn maxConcurrency 10 không có nghĩa bạn đã thỏa rate limit. Cần giới hạn tốc độ, retries có backoff và circuit breaker ở tầng thích hợp.
+Use this only when `enrich` is a suitable I/O function that is **bounded** and honors timeouts/cancellation. If downstream allows only 5 requests/s, picking `maxConcurrency` 10 does not satisfy that rate limit. Enforce rate limiting, backoff retries, and circuit breakers at the proper layer.
 
-### 12.3. Một nghiệp vụ phải gọi **hai hay nhiều service phụ thuộc**
+### 12.3. A Business Operation Calling **Two or More Dependent Services**
 
-**Ví dụ:** tạo response đơn hàng cần cả pricing và inventory; nếu một tác vụ lỗi thì không thể dùng response còn lại.
+**Example:** building an order response needs both pricing and inventory; if either fails, the other's result cannot be used.
 
-Ở đây, khi dùng **JDK 27 preview**, `StructuredTaskScope` phản ánh tốt hơn mối quan hệ cha–con và chính sách failure/timeout. `ScopedValue` có thể truyền trace/tenant vào các subtasks; sau `join` dùng `Stream/Gatherer` để xử lý kết quả.
+Here, when **JDK 27 preview** is acceptable, `StructuredTaskScope` models parent–child relationships and failure/timeout policies cleanly. `ScopedValue` passes trace/tenant context to subtasks; after `join`, `Stream/Gatherer` transforms the results.
 
-Nếu dự án **không chấp nhận preview**, dùng một cấu trúc ổn định với `ExecutorService`/`CompletableFuture` (tự quản lý hủy, timeout và join/close) và truyền context **tường minh**. Một giải pháp ít “hiện đại” hơn nhưng **đúng lifecycle và được hỗ trợ** tốt hơn một giải pháp preview chưa có kế hoạch nâng cấp.
+If the project **forbids previews**, use a stable structure built on `ExecutorService`/`CompletableFuture` (managing cancellation, timeouts, and join/close manually) and pass context **explicitly**. A slightly less concise solution that is **lifecycle-sound and supported** beats a preview dependency with no upgrade plan.
 
-## 13. Cancellation, lỗi và tính đúng đắn
+## 13. Cancellation, Errors, and Correctness
 
-### 13.1. Khi downstream dừng sớm
+### 13.1. When Downstream Stops Early
 
-Trong stream:
+In a stream:
 
 ```java
 var first = items.stream()
@@ -614,209 +614,209 @@ var first = items.stream()
         .findFirst();
 ```
 
-Do `findFirst` có thể dừng sớm, mapConcurrent sẽ **cố gắng** hủy các tác vụ không còn cần thiết. Tuy nhiên, **cancellation là best effort**; network SDK/native operation không hỗ trợ interruption có thể tiếp tục chạy. Không dùng nó làm cơ chế bảo đảm **“request trả kết quả rồi mọi I/O dừng ngay”**.
+Because `findFirst` can short-circuit, `mapConcurrent` **attempts** to cancel unneeded tasks. Still, **cancellation is best effort**; network SDKs or native calls ignoring interruption can keep running. Never treat this as a guarantee that **"once a response returns, all background I/O stops instantly"**.
 
-### 13.2. Khi một subtask thất bại
+### 13.2. When a Subtask Fails
 
-Trong `StructuredTaskScope.open()` của JDK 27 (default policy), `join()` sẽ báo lỗi nếu một subtask thất bại, và scope cố hủy các task còn lại. Điều quan trọng:
+In JDK 27's `StructuredTaskScope.open()` (default policy), `join()` throws if a subtask fails, and the scope attempts to cancel siblings. Key rules:
 
-- **Xử lý lỗi trước khi công bố kết quả nghiệp vụ**; đừng chỉ lấy một kết quả đã thành công rồi bỏ lỗi của task còn lại.
-- **Viết các I/O tasks có khả năng đáp ứng interruption/timeout**; phải kiểm tra SDK thực tế, không coi interrupt đồng nghĩa cancel remote transaction.
-- **Chỉ đọc `Subtask.get()` khi nó ở trạng thái thành công**, theo hợp đồng scope/join.
-- **Dùng deadline chung** cho nghiệp vụ khi cần; mỗi request không được để vô hạn chỉ vì không có một remote timeout.
+- **Handle errors before publishing business outputs**; never grab one succeeded result and silently ignore a sibling failure.
+- **Write I/O tasks that honor interruption and timeouts**; test the real SDK rather than assuming an interrupt cancels a remote transaction.
+- **Read `Subtask.get()` only when it succeeded**, per the scope/join contract.
+- **Set an overall deadline** for the business operation when needed; no request should hang indefinitely because a remote call lacked a timeout.
 
-### 13.3. Thứ tự kết quả khác thứ tự thực thi
+### 13.3. Result Order Differs from Execution Order
 
-`Gatherers.mapConcurrent` giữ encounter order nhưng **các hàm mapper có thể hoàn thành khác thứ tự**. Đừng dùng thứ tự log hoặc thời điểm remote side effect để suy ra thứ tự của `List` trả về. Ngược lại, nếu mapper tạo tác dụng phụ (ghi DB, gửi message), việc `toList` giữ thứ tự **không** biến các side effects đó thành một transaction theo thứ tự.
+`Gatherers.mapConcurrent` preserves encounter order, yet **mappers can finish out of order**. Never infer the returned `List`'s order from log timestamps or when remote side effects occurred. Conversely, if a mapper performs side effects (DB writes, message publishing), `toList` preserving order **does not** turn those side effects into an ordered transaction.
 
-### 13.4. Idempotency và lỗi lặp
+### 13.4. Idempotency and Duplicate Failures
 
-Nếu có retry, timeout hoặc cancellation sau khi remote đã nhận request, task có thể bị xử lý **hai lần**. Với write operations, cần **idempotency key, transaction/outbox/compensation** theo kiến trúc dịch vụ; `Stream` và `StructuredTaskScope` tự chúng **không đảm bảo exactly-once delivery**.
+With retries, timeouts, or cancellation after a remote server received a request, a task may execute **twice**. For writes, enforce **idempotency keys, transactions, outboxes, or compensation** at the service architecture level; `Stream` and `StructuredTaskScope` alone **never guarantee exactly-once delivery**.
 
-## 14. Performance: khi nào concurrency giúp, khi nào làm chậm?
+## 14. Performance: When Concurrency Helps and When It Hurts
 
-### 14.1. Tách I/O-bound và CPU-bound
+### 14.1. Separating I/O-Bound from CPU-Bound
 
-| Workload | Điều kỳ vọng | Cách đo |
+| Workload | Expectation | What to measure |
 | --- | --- | --- |
-| Blocking I/O độc lập, độ trễ mỗi lần cao | `mapConcurrent(n,...)`/virtual threads có thể giảm wall-clock | Throughput thành công, p95/p99, downstream saturation, errors |
-| CPU-bound trên mảng/danh sách, phép map rất nhỏ | Thêm virtual threads có thể **chậm hơn** do overhead | CPU utilization, allocations, throughput; thử `map` và `parallelStream` |
-| Stateful window/scan trên ordered stream | `Gatherer` mô tả phép biến đổi gọn hơn | Kiểm tra đúng output, memory window sizes, latency và GC |
-| Nhiều tác vụ cùng một request, cần fail-fast | Structured task group giúp reliability/observability | Error/timeout, request lifecycle, cancellation lag, p99 |
-| Rất nhiều context variables trên virtual threads | ScopedValue có thể giảm overhead so với ThreadLocal trong một số cấu hình | NMT/heap, thread counts, CPU, latency; không tự suy từ API |
+| Independent blocking I/O with high per-call latency | `mapConcurrent(n,...)` / virtual threads can cut wall-clock time | Successful throughput, p95/p99, downstream saturation, errors |
+| CPU-bound over arrays/lists with tiny mappers | Adding virtual threads can be **slower** due to overhead | CPU utilization, allocations, throughput; test `map` and `parallelStream` |
+| Stateful window/scan on an ordered stream | `Gatherer` expresses transforms concisely | Output correctness, window memory sizes, latency, and GC |
+| Multiple tasks per request needing fail-fast | Structured task groups aid reliability/observability | Errors/timeouts, request lifecycle, cancellation lag, p99 |
+| Many context variables on virtual threads | `ScopedValue` can lower overhead vs. `ThreadLocal` in some setups | NMT/heap, thread counts, CPU, latency; never assume solely from API |
 
-**Virtual threads không làm CPU nhanh hơn**. Chúng làm lập trình blocking I/O có khả năng **scale nhiều concurrent tasks** thuận lợi hơn khi backend và OS cho phép. Một giới hạn đồng thời 1000 trên dịch vụ chỉ cho 20 connections có thể **làm xấu tail latency**.
+**Virtual threads do not make CPUs faster**. They help blocking I/O code **scale more concurrent tasks** smoothly when backends and the OS permit it. Setting concurrency to 1000 against a service allowing only 20 connections can **worsen tail latency**.
 
-### 14.2. Chi phí memory của windows và context
+### 14.2. Memory Cost of Windows and Context
 
-- `windowFixed(10000)` có thể cấp phát bộ nhớ lớn ngay cả khi stream ngắn; tránh chọn window size tùy ý từ dữ liệu không đáng tin.
-- `windowSliding(n)` tạo các cửa sổ chồng lặp; số lượng/công giữ references có thể tăng.
-- `mapConcurrent(n)` có thể giữ các kết quả hoàn thành sớm để **đợi phần tử trước đó** trong encounter order; chọn `n` phù hợp và theo dõi memory/latency khi có head-of-line blocking.
-- `ScopedValue` có thể giữ reference tới object lớn trong dynamic scope; đừng bind toàn bộ request body/log buffer khi chỉ cần một ID ngắn.
-- `StructuredTaskScope` có overhead khởi tạo subtasks; không fork riêng cho một phép cộng vài nanoseconds.
+- `windowFixed(10000)` can allocate huge buffers even for short streams; never accept arbitrary window sizes from untrusted input.
+- `windowSliding(n)` creates overlapping windows; object counts and retained references can grow.
+- `mapConcurrent(n)` buffers early-completed results while **waiting on earlier elements** in encounter order; tune `n` and watch memory/latency under head-of-line blocking.
+- `ScopedValue` retains references to large objects for the whole dynamic scope; avoid binding full request bodies or log buffers when a short ID suffices.
+- `StructuredTaskScope` incurs subtask creation overhead; do not fork a task to add two numbers in nanoseconds.
 
-### 14.3. Benchmark cần đo đủ
+### 14.3. Benchmarks Must Measure Enough Signals
 
-Khi so bản tuần tự với bản dùng concurrency, giữ **cùng workload, môi trường, nguồn dữ liệu và policy timeout**:
+When comparing sequential vs. concurrent implementations, keep **workload, environment, data source, and timeout policies identical**:
 
-1. Request/operation success rate và business correctness.
-2. p50/p95/p99 end-to-end, không chỉ thời gian mapper.
-3. Throughput tại **arrival rate cố định** hoặc concurrency được ghi rõ.
-4. Số virtual threads, pending tasks, downstream connections, retry counts.
-5. CPU/GC/RSS và peak memory, alloc/op khi có thể.
-6. Cancellation delay và lỗi phát sinh khi một task fail.
+1. Request/operation success rate and business correctness.
+2. End-to-end p50/p95/p99, not just mapper duration.
+3. Throughput at a **fixed arrival rate** or explicitly recorded concurrency.
+4. Virtual thread counts, pending tasks, downstream connections, retry counts.
+5. CPU/GC/RSS and peak memory, plus alloc/op where measurable.
+6. Cancellation delay and errors generated when one task fails.
 
-Không dùng một lần chạy ngắn trên laptop để kết luận một API luôn nhanh hơn. Sử dụng JFR/JMH khi phù hợp, giảm coordinated omission nếu mục tiêu là tail SLO, và giữ mức instrumentation giống nhau ở các lượt A/B.
+Never conclude an API is always faster from a brief laptop run. Use JFR/JMH where suitable, avoid coordinated omission when targeting tail SLOs, and keep instrumentation levels identical across A/B runs.
 
-## 15. Thử nghiệm cần có trước khi đưa vào hệ thống
+## 15. Tests Needed Before Production Rollout
 
-| Test | Tình huống | Điều kiện PASS |
+| Test | Scenario | Pass criteria |
 | --- | --- | --- |
-| **Ordered results** | Mapper hoàn thành theo thứ tự ngược | `mapConcurrent` vẫn trả kết quả theo encounter order |
-| **Context isolation** | Hai requests có tenant/trace khác nhau chạy đồng thời | Mỗi request dùng đúng context, không lẫn thông tin |
-| **Scope exit** | Kết thúc `ScopedValue.where(...).run` | Binding không còn hiệu lực ngoài scope |
-| **Scoped inheritance** | `StructuredTaskScope.fork` trong binding | Child đọc cùng context cha; chỉ kiểm tra trên đúng JDK preview |
-| **Executor behavior** | Submit task sang executor thông thường | Không giả định context được kế thừa; explicit rebind test đúng |
-| **Mapper exception** | Một item gây lỗi ở `mapConcurrent` | Pipeline báo lỗi; cancellation best effort; không báo thành công sai |
-| **Subtask exception** | Một remote task lỗi trong scope | `join` phát lỗi; siblings được yêu cầu hủy theo policy |
-| **Timeout** | Một remote call treo/không phản hồi interruption | Hệ thống có deadline, timeout và xử lý hạ tầng phù hợp |
-| **Window boundaries** | 0/1/(n−1)/n/(n+1) items | `windowFixed`/`windowSliding` đúng các biên, không lost/duplicate |
-| **Input validation** | `maxConcurrency=0`, `windowSize=0`, null mapper | API hoặc validation từ chối rõ |
-| **Load saturation** | 10× requests đồng thời trong staging | Không vượt global concurrency, DB pool/HTTP limits; p99/errors có ngưỡng |
-| **Sensitive data** | Log/JFR/traces | Không xuất credentials hoặc dữ liệu tenant khác vào logs |
+| **Ordered results** | Mappers complete in reverse order | `mapConcurrent` still returns results in encounter order |
+| **Context isolation** | Two requests with different tenants/traces run concurrently | Each request observes only its own context; zero leakage |
+| **Scope exit** | Exiting `ScopedValue.where(...).run` | Binding is no longer active outside the scope |
+| **Scoped inheritance** | `StructuredTaskScope.fork` inside a binding | Child reads parent context; tested on matching preview JDK only |
+| **Executor behavior** | Submit task to a standard executor | Do not assume automatic inheritance; explicit rebind test passes |
+| **Mapper exception** | One item throws inside `mapConcurrent` | Pipeline fails cleanly; best-effort cancel; no false success |
+| **Subtask exception** | One remote task fails in scope | `join` propagates failure; siblings receive cancellation per policy |
+| **Timeout** | One remote call hangs or ignores interrupts | System enforces deadlines, timeouts, and clean teardown |
+| **Window boundaries** | 0/1/(n−1)/n/(n+1) items | `windowFixed`/`windowSliding` handle all boundaries with no lost/duplicate items |
+| **Input validation** | `maxConcurrency=0`, `windowSize=0`, null mapper | API or validation rejects clearly |
+| **Load saturation** | 10× concurrent requests in staging | Stays within global concurrency, DB pool/HTTP limits; p99/errors within thresholds |
+| **Sensitive data** | Logs/JFR/traces | No credentials or cross-tenant data leaked in logs |
 
-**Không đo inheritance của scoped bindings bằng cách gọi `Thread.ofVirtual().start(...)` một lần rồi thấy may mắn chạy được.** Chỉ sử dụng **hợp đồng được Javadoc cam kết** hoặc truyền/bind lại tường minh.
+**Never validate scoped binding inheritance by calling `Thread.ofVirtual().start(...)` once and seeing it happen to work.** Rely solely on **Javadoc-guaranteed contracts** or explicit parameter passing / rebinding.
 
-## 16. Debug và khả năng quan sát tác vụ đồng thời
+## 16. Debugging and Observability for Concurrent Tasks
 
-Với ứng dụng sử dụng virtual threads và structured concurrency, nên thu thập ở tầng ứng dụng **trace IDs, task scopes, outcomes, deadlines và canceled subtasks**, sau đó ghép với runtime telemetry:
+In applications using virtual threads and structured concurrency, capture application-level **trace IDs, task scopes, outcomes, deadlines, and canceled subtasks**, then correlate with runtime telemetry:
 
 ```bash
-# PID là process ID thực tế, không phải chuỗi literal.
+# PID is the actual process ID, not a literal string.
 jcmd PID Thread.dump_to_file -format=json /path/to/threads.json
 
-# Có thể bắt đầu JFR nếu JVM cho phép attach và có quyền phù hợp.
+# Start JFR if the JVM permits attachment with proper privileges.
 jcmd PID JFR.start name=concurrency_diagnostics settings=profile
 jcmd PID JFR.dump name=concurrency_diagnostics filename=/path/to/diagnostics.jfr
 jcmd PID JFR.stop name=concurrency_diagnostics
 
-# Đọc recording qua công cụ JFR từ JDK tương thích.
+# Inspect the recording via the matching JDK's JFR tool.
 jfr summary /path/to/diagnostics.jfr
 ```
 
-Các lệnh là **mẫu dành cho môi trường bạn kiểm soát**, cần thay PID và paths, không chạy dump chứa dữ liệu nhạy cảm lên thư mục công khai. Việc các scope có tên xuất hiện trong thread dumps phụ thuộc **release và cấu hình scope**. Trên JDK 27 preview, có thể đặt `withName`/`withThreadFactory` trong `StructuredTaskScope.Configuration` để tăng khả năng quan sát.
+These commands are **templates for environments you control**—replace PID and paths, and never write dumps containing sensitive data to public directories. Whether named scopes appear in thread dumps depends on **release and scope configuration**. On JDK 27 preview, you can set `withName`/`withThreadFactory` on `StructuredTaskScope.Configuration` to improve observability.
 
-**JFR không tự đo SLA nghiệp vụ**. Nó giúp xác định virtual thread scheduling, blocking, allocations, GC hoặc scope hierarchy theo events được cấu hình. Kết hợp với metrics từ load generator và tracing của service; không kết luận “không có blocking” chỉ vì một snapshot thread dump không cho thấy thread đang chờ.
+**JFR does not measure business SLAs by itself**. It illuminates virtual thread scheduling, blocking, allocations, GC, or scope hierarchies per configured events. Combine it with load-generator metrics and service tracing; never conclude "zero blocking" simply because one thread-dump snapshot caught no waiting threads.
 
-Nguồn: [Oracle JDK 27 — Structured Concurrency Guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html), [Oracle JDK 27 `jcmd`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 `jfr`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html).
+Sources: [Oracle JDK 27 — Structured Concurrency Guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html), [Oracle JDK 27 `jcmd`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 `jfr`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html).
 
-## 17. Bảng lỗi và hiểu nhầm thường gặp
+## 17. Common Errors and Misconceptions Table
 
-| Triệu chứng | Nguyên nhân | Cách xử lý hiện hành |
+| Symptom | Cause | Modern resolution |
 | --- | --- | --- |
-| `Stream.gather` không compile trên JDK 23 | Đang gọi preview mà chưa bật `--enable-preview` | Nếu cần học lịch sử dùng đúng JDK 23/flags; trong code mới dùng JDK 24+ ổn định |
-| `ScopedValue.runWhere` không tìm thấy trên JDK 27 | API preview cũ đã đổi | Dùng `ScopedValue.where(...).run/call` chính thức |
-| `new StructuredTaskScope.ShutdownOnFailure()` không compile JDK 27 | Thiết kế API preview đã đổi sang `open` và `Joiner` | Dùng Javadoc JDK 27/JEP 533 và `--enable-preview` |
-| `StructuredTaskScope` cần preview trên JDK 27 | **Đúng**, vẫn là preview lần 7 | Compile/run với `--enable-preview` trên cùng release |
-| `ScopedValue.get()` thất bại trong worker của executor | Binding có phạm vi per-thread, không tự truyền | Capture immutable context và rebind trong task |
-| Mapper `mapConcurrent` đọc context không có binding | Giả định nhầm đây là `StructuredTaskScope.fork` | Truyền context tham số hoặc rebind trong mapper |
-| Dữ liệu kết quả đúng thứ tự nhưng logs khác thứ tự | Mapper thực thi đồng thời, completion order khác encounter order | Không dùng thứ tự logs suy ra thứ tự output |
-| `parallelStream` và `mapConcurrent` dùng cùng lúc lại chậm | Overhead, nested parallelism, saturation | Benchmark riêng, chọn một mô hình phù hợp |
-| CPU-bound nhỏ chậm hơn khi dùng virtual threads | Context switching/scheduling/alloc overhead | Dùng map/sequential hoặc parallel strategy thích hợp |
-| ScopedValue chứa `HashMap` bị race | Binding cố định nhưng object bên trong mutable | Dùng record/immutable snapshot hoặc synchronization |
-| `windowFixed` cuối cùng có nhóm ngắn hơn | Đúng hợp đồng gatherer | Kiểm thử biên, không giả định mọi nhóm đủ `n` |
-| `findFirst` vẫn thấy remote side effect tiếp tục chạy | Hủy `mapConcurrent` là best effort | Thiết kế timeout/idempotency/compensation |
-| Scope đóng nhưng rất lâu mới thoát | Task không đáp ứng interrupt, native/remote SDK block | Tạo deadlines ở client/I/O layer, fix interruptability |
-| Trộn `requestId` của tenant này sang tenant kia | Context bị giữ trong singleton/static mutable hoặc không rebind đúng | Scope riêng request, explicit propagation và negative tests |
-| JDK25 stable demo không chạy với `--release 23` | `ScopedValue` final và syntax mới ở JDK25 | Chọn toolchain/target đúng API, không “backport preview code” bằng flags |
+| `Stream.gather` fails to compile on JDK 23 | Calling preview without `--enable-preview` | For history study use exact JDK 23/flags; for new code use stable JDK 24+ |
+| `ScopedValue.runWhere` missing on JDK 27 | Old preview API changed | Use final `ScopedValue.where(...).run/call` |
+| `new StructuredTaskScope.ShutdownOnFailure()` fails on JDK 27 | Preview API redesigned around `open` and `Joiner` | Follow JDK 27 Javadoc/JEP 533 and `--enable-preview` |
+| `StructuredTaskScope` requires preview on JDK 27 | **Expected**, still 7th preview | Compile/run with `--enable-preview` on the same release |
+| `ScopedValue.get()` fails inside an executor worker | Bindings are per-thread and not auto-propagated | Capture immutable context and rebind inside the task |
+| `mapConcurrent` mapper sees unbound context | Mistakenly assuming `StructuredTaskScope.fork` behavior | Pass context as an argument or rebind inside the mapper |
+| Results arrive in order, yet logs appear out of order | Mappers run concurrently; completion order differs from encounter order | Never infer output order from log order |
+| Combining `parallelStream` and `mapConcurrent` runs slower | Scheduling overhead, nested parallelism, saturation | Benchmark separately and choose one model |
+| Tiny CPU-bound tasks run slower on virtual threads | Context-switching/scheduling/allocation overhead | Use sequential `map` or an appropriate parallel strategy |
+| `ScopedValue` holding a `HashMap` suffers race conditions | Binding is fixed, yet the inner object is mutable | Use records/immutable snapshots or synchronization |
+| Last `windowFixed` batch is shorter | Matches gatherer contract | Test boundaries; never assume every batch has size `n` |
+| `findFirst` leaves remote side effects running | `mapConcurrent` cancellation is best effort | Design timeouts, idempotency, and compensation |
+| Scope closes slowly | Task ignores interrupts or blocks in native/remote SDK | Enforce I/O-layer deadlines and fix interruptibility |
+| One tenant's `requestId` leaks to another tenant | Context kept in mutable static/singleton or misbound | Per-request scopes, explicit propagation, and negative tests |
+| JDK 25 stable demo fails under `--release 23` | `ScopedValue` finalization and new syntax require JDK 25 | Pick toolchain/target matching the API; never "backport preview code" with flags |
 
-## 18. Bài tập ứng dụng và câu hỏi suy luận
+## 18. Applied Exercises and Reasoning Questions
 
-### Bài tập A — Dữ liệu và Gatherer
+### Exercise A — Data and Gatherers
 
-Với danh sách `[3, 6, 9, 12, 15]`, dùng `Stream.gather` tính:
+Given `[3, 6, 9, 12, 15]`, use `Stream.gather` to compute:
 
 1. `windowFixed(2)` → `[[3,6],[9,12],[15]]`.
 2. `windowSliding(3)` → `[[3,6,9],[6,9,12],[9,12,15]]`.
 3. `scan(() -> 0, Integer::sum)` → `[3,9,18,30,45]`.
-4. So sánh ý nghĩa của `fold` và `reduce`; lý giải khi nào phép reduction phải giữ encounter order.
+4. Compare `fold` and `reduce`; explain when reduction must preserve encounter order.
 
-**Yêu cầu:** chạy trên JDK 24+ không preview, dùng test assertions thay vì chỉ đọc kết quả console.
+**Requirement:** run on JDK 24+ without preview, using test assertions rather than just reading console output.
 
-### Bài tập B — Scoped context
+### Exercise B — Scoped Context
 
-Trên JDK 25+:
+On JDK 25+:
 
-1. Bind `RequestContext("req-A", "tenant-A")` và xử lý một pipeline.
-2. Bind `RequestContext("req-B", "tenant-B")` trong một invocation riêng, chạy đồng thời hai requests.
-3. Xác nhận không có kết quả nào chứa `tenantId` của request khác.
-4. Kiểm tra `CTX.isBound() == false` sau khi thoát từng dynamic scope.
-5. Chạy lại với `Gatherers.mapConcurrent` và **explicit context capture**.
+1. Bind `RequestContext("req-A", "tenant-A")` and run a pipeline.
+2. Bind `RequestContext("req-B", "tenant-B")` in a separate invocation, running both concurrently.
+3. Assert no result contains the other request's `tenantId`.
+4. Verify `CTX.isBound() == false` after leaving each dynamic scope.
+5. Re-run with `Gatherers.mapConcurrent` and **explicit context capture**.
 
-**Yêu cầu:** biến context phải immutable, không bind một mutable map chia sẻ, không chấp nhận tenant ID do client tự khai báo mà không có authentication.
+**Requirement:** keep context immutable, never bind a shared mutable map, and never trust unauthenticated client-supplied tenant IDs.
 
-### Bài tập C — StructuredTaskScope preview
+### Exercise C — Preview `StructuredTaskScope`
 
-Chỉ khi được phép dùng JDK 27 preview:
+Only where JDK 27 preview is permitted:
 
-1. Mở một `StructuredTaskScope` bên trong `ScopedValue.where(...).call`.
-2. Fork hai tác vụ có các độ trễ khác nhau nhưng đều đọc cùng context.
-3. Kiểm tra `join` và tổng hợp kết quả bằng một `Stream/Gatherer`.
-4. Làm một tác vụ cố ý ném exception: ghi nhận chính sách hủy và exception propagate, không báo thành công sai.
-5. Đặt thời hạn cho scope và timeouts ở I/O layer; xác nhận không còn orphan task sau khi scope đóng.
+1. Open a `StructuredTaskScope` inside `ScopedValue.where(...).call`.
+2. Fork two tasks with differing latencies that both read the same context.
+3. Verify `join` and combine outputs with a `Stream/Gatherer`.
+4. Make one task throw an exception: observe cancellation policy and exception propagation without false success.
+5. Enforce a scope deadline and I/O timeouts; verify zero orphan tasks remain after close.
 
-**Không** đem cú pháp `new StructuredTaskScope.ShutdownOnFailure` của JDK 23 vào bài này.
+**Do not** bring JDK 23's `new StructuredTaskScope.ShutdownOnFailure` syntax into this exercise.
 
-### Bài tập D — Lựa chọn kiến trúc
+### Exercise D — Architectural Choice
 
-Cho một API thực hiện:
+Given an API performing:
 
 ```text
 request -> auth/trace -> fetch inventory + fetch price
         -> enrich 100 items -> window(10) -> response
 ```
 
-Hãy đề xuất:
+Propose:
 
-- Tác vụ nào thuộc **structured task group** và vì sao?
-- Context nào nên truyền bằng **ScopedValue**, context nào nên là tham số tường minh?
-- Có nên dùng `Gatherers.mapConcurrent` với 100 items không? Chọn `maxConcurrency` theo **DB/API quotas** và connection pool ra sao?
-- Khi pricing fail, làm sao hủy inventory và không trả dữ liệu nửa vời?
-- Mốc release nào cho phép bỏ `--enable-preview` và phần nào trên JDK 27 vẫn cần preview?
-- Các metrics nào cần có trước khi chấp nhận rollout: p99, throughput, timeout, errors, pending tasks, memory?
+- Which tasks belong in a **structured task group**, and why?
+- Which context should travel via **`ScopedValue`**, and which as explicit parameters?
+- Should `Gatherers.mapConcurrent` handle the 100 items? How should `maxConcurrency` reflect **DB/API quotas** and connection pools?
+- If pricing fails, how do you cancel inventory and avoid returning half-baked data?
+- Which release milestone lets you drop `--enable-preview`, and what still needs preview on JDK 27?
+- Which metrics are required before approving rollout (p99, throughput, timeouts, errors, pending tasks, memory)?
 
-## 19. Checklist áp dụng hiện nay
+## 19. Current Adoption Checklist
 
-1. **Đúng release:** Java 23 có Gatherers/ScopedValue/Structured Concurrency preview; JDK 27 có Gatherers/ScopedValue chính thức nhưng Structured Concurrency vẫn preview.
-2. **Stream cho dữ liệu:** stream operations lazy, single-use, không mặc nhiên concurrent.
-3. **Gatherer cho biến đổi trung gian:** dùng `windowFixed/windowSliding/scan/fold` trước khi tự viết custom stateful gatherer.
-4. **Kiểm soát window size:** tránh cấp phát quá lớn và phân biệt output list unmodifiable.
-5. **`mapConcurrent` cho independent mapper calls:** chọn max concurrency theo downstream budget, không coi đây là global rate limiter.
-6. **Phân biệt parallel stream với virtual-thread mapper:** benchmark theo loại CPU/I/O thật.
-7. **ScopedValue có phạm vi:** dùng `where(...).run/call` từ JDK25+, giữ key private và bind immutable context.
-8. **Không tự tin vào context inheritance:** executor/`mapConcurrent` cần explicit capture/rebind nếu contract không bảo đảm.
-9. **StructuredTaskScope khi có cha–con thật:** fork/join/close, failure/cancel policy, deadline; trên JDK27 cần preview.
-10. **Dùng cú pháp hiện hành:** không copy `runWhere/callWhere/ShutdownOnFailure` preview cũ vào JDK27.
-11. **Đúng error model:** hủy là best effort với I/O không đáp ứng interruption; thiết kế timeouts/idempotency.
-12. **Giữ thứ tự đúng kỳ vọng:** `mapConcurrent` giữ encounter order nhưng side effects không có transaction guarantee.
-13. **Giám sát đủ:** traces, p95/p99, errors, in-flight tasks, CPU, GC/RSS và downstream saturation.
-14. **Không thêm preview vô ý:** nếu dự án cấm preview, vẫn có thể dùng Gatherer + ScopedValue + virtual thread executor ổn định.
-15. **Kiểm thử tính an toàn và dữ liệu:** không lẫn tenant/trace giữa các request, không để credentials sống quá request.
-16. **Chọn JDK còn được hỗ trợ:** học từ Java 23 nhưng áp dụng API chính thức của release hiện tại khi xây sản phẩm mới.
+1. **Match the release:** Java 23 had Gatherers/`ScopedValue`/Structured Concurrency in preview; JDK 27 has Gatherers/`ScopedValue` final while Structured Concurrency remains preview.
+2. **Stream for data:** stream operations are lazy, single-use, and not concurrent by default.
+3. **Gatherer for intermediate transforms:** prefer `windowFixed/windowSliding/scan/fold` before writing a custom stateful gatherer.
+4. **Control window size:** avoid huge allocations and remember output lists are unmodifiable.
+5. **`mapConcurrent` for independent mapper calls:** pick `maxConcurrency` from downstream budgets, never treating it as a global rate limiter.
+6. **Separate parallel streams from virtual-thread mappers:** benchmark against actual CPU vs. I/O profiles.
+7. **Keep `ScopedValue` scoped:** use `where(...).run/call` from JDK 25+, keep keys private, and bind immutable context.
+8. **Never assume context inheritance blindly:** executors and `mapConcurrent` need explicit capture/rebinding where contracts do not guarantee propagation.
+9. **`StructuredTaskScope` for true parent–child work:** fork/join/close, failure/cancel policies, deadlines; requires preview on JDK 27.
+10. **Use current syntax:** never copy old preview `runWhere/callWhere/ShutdownOnFailure` into JDK 27.
+11. **Model errors realistically:** cancellation is best effort for non-interruptible I/O; enforce timeouts and idempotency.
+12. **Keep order expectations accurate:** `mapConcurrent` preserves encounter order, yet side effects carry no transactional ordering guarantee.
+13. **Monitor thoroughly:** traces, p95/p99, errors, in-flight tasks, CPU, GC/RSS, and downstream saturation.
+14. **Avoid accidental previews:** if previews are forbidden, combine stable Gatherers + `ScopedValue` + virtual thread executors cleanly.
+15. **Test security and data isolation:** no tenant/trace leakage across requests, and no credentials outliving requests.
+16. **Pick a maintained JDK:** learn from Java 23 while building new systems on finalized APIs of current releases.
 
-## 20. Tài liệu chính thức và nguồn theo phiên bản
+## 20. Official Documentation and Versioned Sources
 
-1. [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): mốc **JEP 473 (Gatherers 2nd Preview), JEP 480 (Structured Concurrency 3rd Preview), JEP 481 (Scoped Values 3rd Preview)**.
-2. [OpenJDK — JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473), [Oracle JDK 23 — Gatherers API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/stream/Gatherers.html): bối cảnh 2024 của hướng phát triển stream.
-3. [OpenJDK — JEP 485: Stream Gatherers](https://openjdk.org/jeps/485), [Oracle JDK 24 — Gatherers API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html), [Oracle JDK 27 — Gatherers API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html): **API chính thức** và hành vi `window/scan/fold/mapConcurrent`.
-4. [Oracle JDK 27 — Gatherer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): `initializer/integrator/combiner/finisher`, `ofSequential` và downstream short-circuit.
-5. [OpenJDK — JEP 481: Scoped Values (Third Preview)](https://openjdk.org/jeps/481), [Oracle JDK 23 — ScopedValue API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/ScopedValue.html): cú pháp preview lịch sử và structured inheritance.
-6. [OpenJDK — JEP 506: Scoped Values](https://openjdk.org/jeps/506), [Oracle JDK 25 — ScopedValue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html), [Oracle JDK 27 — ScopedValue API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): **API chính thức** `where/run/call`, lexical binding, lifetime, thread safety.
-7. [OpenJDK — JEP 480: Structured Concurrency (Third Preview)](https://openjdk.org/jeps/480), [Oracle JDK 23 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): nhận diện thiết kế preview Java 23, không dùng nguyên code cũ trên JDK mới.
-8. [OpenJDK — JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533), [Oracle JDK 27 — StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html), [Oracle JDK 27 — Structured Concurrency Guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): trạng thái preview **JDK 27**, `open/fork/join/close`, `Joiner` và ScopedValue inheritance.
-9. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads chính thức từ JDK 21.
-10. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): cải tiến runtime JDK 24, giúp hiểu vì sao concurrency performance còn phụ thuộc JVM release và locking patterns.
+1. [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): milestones for **JEP 473 (Gatherers 2nd Preview), JEP 480 (Structured Concurrency 3rd Preview), JEP 481 (Scoped Values 3rd Preview)**.
+2. [OpenJDK — JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473), [Oracle JDK 23 — Gatherers API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/stream/Gatherers.html): 2024 background on stream evolution.
+3. [OpenJDK — JEP 485: Stream Gatherers](https://openjdk.org/jeps/485), [Oracle JDK 24 — Gatherers API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html), [Oracle JDK 27 — Gatherers API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html): **final API** and `window/scan/fold/mapConcurrent` behavior.
+4. [Oracle JDK 27 — Gatherer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): `initializer/integrator/combiner/finisher`, `ofSequential`, and downstream short-circuiting.
+5. [OpenJDK — JEP 481: Scoped Values (Third Preview)](https://openjdk.org/jeps/481), [Oracle JDK 23 — ScopedValue API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/ScopedValue.html): historical preview syntax and structured inheritance.
+6. [OpenJDK — JEP 506: Scoped Values](https://openjdk.org/jeps/506), [Oracle JDK 25 — ScopedValue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html), [Oracle JDK 27 — ScopedValue API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): **final API** `where/run/call`, lexical binding, lifetime, thread safety.
+7. [OpenJDK — JEP 480: Structured Concurrency (Third Preview)](https://openjdk.org/jeps/480), [Oracle JDK 23 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): recognizing Java 23 preview designs; do not reuse verbatim on modern JDKs.
+8. [OpenJDK — JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533), [Oracle JDK 27 — StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html), [Oracle JDK 27 — Structured Concurrency Guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): **JDK 27** preview status, `open/fork/join/close`, `Joiner`, and `ScopedValue` inheritance.
+9. [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads final since JDK 21.
+10. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): JDK 24 runtime enhancement illustrating why concurrency performance also depends on JVM release and locking patterns.
 11. [Oracle JDK 27 — Stream API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): lazy evaluation, single-use, encounter order, terminal operations.
-12. [Oracle JDK 27 — Executors API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html), [Oracle JDK 27 `jcmd`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): executor/virtual threads và khả năng quan sát task runtime.
+12. [Oracle JDK 27 — Executors API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html), [Oracle JDK 27 `jcmd`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): executors/virtual threads and runtime task observability.
 
-**Kết luận:** `Stream/Gatherer` mô tả **cách dữ liệu được biến đổi**; `ScopedValue` mô tả **ngữ cảnh đọc hợp lệ trong phạm vi nào**; virtual threads/structured concurrency mô tả **tác vụ thực thi và kết thúc theo quan hệ nào**. Trên Java hiện đại, **Stream Gatherers và Scoped Values đã chính thức**, còn **Structured Concurrency trong JDK 27 vẫn preview**. Dùng đúng lớp công cụ và **chủ động truyền ngữ cảnh ở các ranh giới thread không được đặc tả**, thay vì kết hợp bốn API theo giả định mọi thứ tự đồng bộ.
+**Conclusion:** `Stream/Gatherer` describes **how data is transformed**; `ScopedValue` describes **which read-only context applies within a scope**; virtual threads and structured concurrency describe **how tasks execute and terminate relative to one another**. In modern Java, **Stream Gatherers and Scoped Values are final**, while **Structured Concurrency in JDK 27 remains preview**. Use the right layer for each job, and **explicitly pass or rebind context across thread boundaries lacking specification guarantees**, rather than combining all four APIs under the assumption everything propagates automatically.

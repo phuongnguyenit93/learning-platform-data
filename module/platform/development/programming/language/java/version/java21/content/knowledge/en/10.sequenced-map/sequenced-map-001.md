@@ -1,30 +1,30 @@
-# SequencedMap và encounter order của các entry
+# SequencedMap and the Encounter Order of Entries
 
-Trong Java 21, `SequencedMap<K, V>` biểu diễn một map có thứ tự encounter xác định cho các mapping. Thứ tự này quy định entry nào được xem là đầu tiên, entry nào là cuối cùng và thứ tự các entry xuất hiện khi duyệt map. Nhờ hợp đồng này, chương trình có thể đọc, thêm, lấy ra hoặc duyệt mapping ở hai đầu mà không phải tự chuyển map thành list.
+In Java 21, `SequencedMap<K, V>` represents a map with a well-defined encounter order for its mappings. This order determines which entry is considered first, which entry is considered last, and the order in which entries appear when iterating over the map. Thanks to this contract, a program can read, add, remove, or iterate over mappings at both ends without having to manually convert the map into a list.
 
-Encounter order không nhất thiết là thứ tự chèn. Nó phụ thuộc vào cách implementation tổ chức map: `LinkedHashMap` thường giữ thứ tự chèn (hoặc thứ tự truy cập nếu bật access-order), trong khi `TreeMap` giữ thứ tự theo comparator. `SequencedMap` chuẩn hóa cách làm việc với thứ tự đó qua một bộ API chung.
+Encounter order is not necessarily insertion order. It depends on how the implementation organizes the map: `LinkedHashMap` typically preserves insertion order (or access order if access-order is enabled), whereas `TreeMap` maintains order according to a comparator. `SequencedMap` standardizes working with that order through a common set of APIs.
 
-## 1. SequencedMap là gì?
+## 1. What is SequencedMap?
 
-`SequencedMap<K, V>` thuộc `java.util` và mở rộng `Map<K, V>`. Interface này bổ sung các thao tác để truy cập và thay đổi vị trí của mapping ở đầu hoặc cuối encounter order.
+`SequencedMap<K, V>` belongs to `java.util` and extends `Map<K, V>`. This interface adds operations to access and modify the position of mappings at the beginning or end of the encounter order.
 
-Các nhóm API quan trọng gồm:
+The key API groups include:
 
-| Nhóm | Phương thức | Ý nghĩa |
+| Group | Methods | Meaning |
 |---|---|---|
-| Đọc đầu/cuối | `firstEntry()`, `lastEntry()` | Lấy mapping đầu tiên hoặc cuối cùng |
-| Lấy và xóa đầu/cuối | `pollFirstEntry()`, `pollLastEntry()` | Lấy mapping ở đầu/cuối và loại bỏ nó khỏi map |
-| Đặt mapping ở đầu/cuối | `putFirst(key, value)`, `putLast(key, value)` | Thêm hoặc cập nhật mapping tại vị trí đầu/cuối encounter order |
-| View theo thứ tự | `sequencedKeySet()`, `sequencedValues()`, `sequencedEntrySet()` | Lấy các view có thứ tự tương ứng của key, value và entry |
-| Đảo thứ tự | `reversed()` | Lấy view có encounter order ngược với map hiện tại |
+| Read first/last | `firstEntry()`, `lastEntry()` | Retrieves the first or last mapping |
+| Retrieve and remove first/last | `pollFirstEntry()`, `pollLastEntry()` | Retrieves the first/last mapping and removes it from the map |
+| Place mapping at first/last | `putFirst(key, value)`, `putLast(key, value)` | Inserts or updates a mapping at the first/last position of the encounter order |
+| Ordered views | `sequencedKeySet()`, `sequencedValues()`, `sequencedEntrySet()` | Obtains the corresponding ordered views of keys, values, and entries |
+| Reverse order | `reversed()` | Obtains a view with the reversed encounter order of the current map |
 
-Các phương thức này bổ sung cho những thao tác quen thuộc của `Map` như `get`, `put`, `remove`, `containsKey` và `entrySet`. Chúng không thay thế mô hình key-value hoặc quy tắc duy nhất của key.
+These methods complement the familiar `Map` operations such as `get`, `put`, `remove`, `containsKey`, and `entrySet`. They do not replace the key-value model or key uniqueness rules.
 
-## 2. Encounter order của entry
+## 2. Encounter Order of Entries
 
-Encounter order là thứ tự các phần tử được gặp khi duyệt một collection hoặc view có thứ tự. Với `SequencedMap`, đối tượng được sắp thứ tự là các mapping (entry), mỗi mapping gồm một key và value.
+Encounter order is the order in which elements are encountered when iterating over an ordered collection or view. For `SequencedMap`, the ordered items are mappings (entries), each consisting of a key and a value.
 
-Ví dụ, nếu map có thứ tự:
+For example, if a map has the following order:
 
 ```text
 first                                      last
@@ -33,23 +33,23 @@ first                                      last
  An=8  ->  Binh=9  ->  Chi=10  ->  Dung=7
 ```
 
-Khi duyệt entry theo encounter order, chương trình gặp `An=8`, sau đó `Binh=9`, `Chi=10` và cuối cùng `Dung=7`. Từ cùng thứ tự đó:
+When iterating over entries in encounter order, the program encounters `An=8`, then `Binh=9`, `Chi=10`, and finally `Dung=7`. From that same order:
 
-- `firstEntry()` trả mapping `An=8`.
-- `lastEntry()` trả mapping `Dung=7`.
-- `sequencedKeySet()` duyệt các key theo thứ tự `An`, `Binh`, `Chi`, `Dung`.
-- `sequencedValues()` duyệt các value theo thứ tự `8`, `9`, `10`, `7`.
-- `sequencedEntrySet()` duyệt đầy đủ các cặp key-value theo thứ tự encounter.
+- `firstEntry()` returns the mapping `An=8`.
+- `lastEntry()` returns the mapping `Dung=7`.
+- `sequencedKeySet()` iterates over the keys in the order `An`, `Binh`, `Chi`, `Dung`.
+- `sequencedValues()` iterates over the values in the order `8`, `9`, `10`, `7`.
+- `sequencedEntrySet()` iterates over the full key-value pairs in encounter order.
 
-Key trong map là duy nhất, nhưng value có thể trùng lặp. Vì thế, `sequencedValues()` có thể chứa các giá trị bằng nhau ở nhiều vị trí; thứ tự của chúng vẫn tương ứng với thứ tự các mapping trong map.
+Keys in a map are unique, but values can be duplicated. Therefore, `sequencedValues()` may contain equal values at multiple positions; their order still corresponds to the order of the mappings in the map.
 
-## 3. Implementation nào cung cấp encounter order?
+## 3. Which Implementations Provide Encounter Order?
 
-`SequencedMap` là một hợp đồng về thứ tự, không phải một thuật toán sắp xếp duy nhất. Các implementation có thể xác định encounter order theo những quy tắc khác nhau.
+`SequencedMap` is a contract about ordering, not a single sorting algorithm. Implementations may define encounter order according to different rules.
 
-### LinkedHashMap: thứ tự chèn hoặc thứ tự truy cập
+### LinkedHashMap: Insertion Order or Access Order
 
-`LinkedHashMap` triển khai `SequencedMap`. Ở chế độ mặc định, các mapping được duyệt theo thứ tự chèn:
+`LinkedHashMap` implements `SequencedMap`. In its default mode, mappings are iterated in insertion order:
 
 ```java
 import java.util.LinkedHashMap;
@@ -64,7 +64,7 @@ System.out.println(scores.firstEntry()); // An=8
 System.out.println(scores.lastEntry());  // Chi=10
 ```
 
-Nếu cập nhật value của một key đã có trong `LinkedHashMap` ở chế độ insertion-order, mapping đó vẫn ở vị trí chèn ban đầu. Nếu tạo `LinkedHashMap` với `accessOrder` là `true`, encounter order thay đổi theo lần truy cập và mapping được truy cập gần đây sẽ chuyển về cuối thứ tự:
+If you update the value of an existing key in an insertion-order `LinkedHashMap`, that mapping remains in its original insertion position. If you create a `LinkedHashMap` with `accessOrder` set to `true`, the encounter order changes on access, and a recently accessed mapping is moved to the end of the order:
 
 ```java
 LinkedHashMap<String, Integer> cache =
@@ -79,11 +79,11 @@ cache.get("A");
 System.out.println(cache.keySet()); // [B, C, A]
 ```
 
-Do đó, khi nói về encounter order của `LinkedHashMap`, cần xác định map đang dùng insertion-order hay access-order.
+Therefore, when discussing the encounter order of `LinkedHashMap`, it is necessary to specify whether the map uses insertion-order or access-order.
 
-### TreeMap: thứ tự theo comparator
+### TreeMap: Comparator Order
 
-`SortedMap` mở rộng `SequencedMap`; vì vậy `TreeMap` cũng có encounter order. Thứ tự này được quyết định bởi natural ordering của key hoặc `Comparator` truyền vào, không phải thứ tự chèn:
+`SortedMap` extends `SequencedMap`; therefore, `TreeMap` also has an encounter order. This order is determined by the natural ordering of keys or the provided `Comparator`, not by insertion order:
 
 ```java
 import java.util.SequencedMap;
@@ -98,17 +98,17 @@ System.out.println(names.firstEntry()); // 10=An
 System.out.println(names.lastEntry());  // 30=Chi
 ```
 
-Mặc dù key `30` được thêm trước, nó vẫn nằm cuối vì thứ tự của `TreeMap` là tăng dần theo key. Các thao tác `putFirst` và `putLast` không thể ghi đè thứ tự do comparator quyết định; trên sorted map, các thao tác định vị này không được hỗ trợ và ném `UnsupportedOperationException`.
+Even though key `30` was added first, it still sits at the end because the order of `TreeMap` is ascending by key. The `putFirst` and `putLast` operations cannot override the order determined by the comparator; on a sorted map, these positioning operations are unsupported and throw `UnsupportedOperationException`.
 
-### HashMap không cam kết encounter order
+### HashMap Does Not Guarantee Encounter Order
 
-`HashMap` chỉ cung cấp các thao tác map thông thường và không đảm bảo thứ tự duyệt ổn định. Nó không triển khai `SequencedMap`, nên không thể gọi các phương thức `firstEntry`, `putFirst` hoặc `reversed` thông qua hợp đồng sequenced.
+`HashMap` only provides standard map operations and does not guarantee a stable iteration order. It does not implement `SequencedMap`, so you cannot call `firstEntry`, `putFirst`, or `reversed` through the sequenced contract.
 
-Nếu yêu cầu nghiệp vụ phụ thuộc vào thứ tự đầu/cuối hoặc thứ tự duyệt, hãy chọn một implementation có hợp đồng thứ tự rõ ràng, ví dụ `LinkedHashMap` hoặc `TreeMap`, thay vì dựa vào thứ tự quan sát tình cờ từ `HashMap`.
+If business requirements depend on first/last order or iteration order, choose an implementation with a clear ordering contract, such as `LinkedHashMap` or `TreeMap`, rather than relying on an incidental order observed from `HashMap`.
 
-## 4. Đọc mapping đầu tiên và cuối cùng
+## 4. Reading the First and Last Mapping
 
-`firstEntry()` và `lastEntry()` đọc mapping ở hai đầu encounter order. Nếu map rỗng, cả hai trả về `null`.
+`firstEntry()` and `lastEntry()` read the mappings at both ends of the encounter order. If the map is empty, both return `null`.
 
 ```java
 SequencedMap<String, Integer> stock = new LinkedHashMap<>();
@@ -124,9 +124,9 @@ System.out.println(first.getValue()); // 12
 System.out.println(last.getKey());    // paper
 ```
 
-Các entry được trả về bởi `firstEntry()` và `lastEntry()` là snapshot của mapping tại thời điểm gọi, không phải entry có thể dùng `setValue()` để cập nhật map. Muốn thay đổi value, hãy gọi `put(key, newValue)` trên map.
+The entries returned by `firstEntry()` and `lastEntry()` are snapshots of the mappings at the time of the call, not entries whose `setValue()` can be used to update the map. To change a value, call `put(key, newValue)` on the map.
 
-Nên kiểm tra map rỗng hoặc kiểm tra kết quả `null` trước khi truy cập `getKey()` và `getValue()`:
+You should check whether the map is empty or check for a `null` result before accessing `getKey()` and `getValue()`:
 
 ```java
 Map.Entry<String, Integer> firstEntry = stock.firstEntry();
@@ -135,11 +135,11 @@ if (firstEntry != null) {
 }
 ```
 
-Lưu ý rằng `null` trả về ở đây biểu thị map không có entry. Một implementation cho phép key có giá trị `null` vẫn có thể trả về một `Map.Entry` khác null, trong đó key của entry là null.
+Note that a `null` return here indicates that the map has no entries. An implementation that permits `null` keys can still return a non-null `Map.Entry` whose entry key is null.
 
-## 5. Lấy và xóa mapping ở hai đầu
+## 5. Retrieving and Removing Mappings at Both Ends
 
-`pollFirstEntry()` lấy mapping đầu tiên rồi xóa mapping đó khỏi map. `pollLastEntry()` làm tương tự với mapping cuối cùng. Nếu map rỗng, phương thức trả về `null`.
+`pollFirstEntry()` retrieves the first mapping and removes it from the map. `pollLastEntry()` does the same for the last mapping. If the map is empty, the method returns `null`.
 
 ```java
 SequencedMap<String, Integer> queue = new LinkedHashMap<>();
@@ -158,13 +158,13 @@ System.out.println(newest); // job-3=30
 System.out.println(queue);  // {job-2=20}
 ```
 
-Các phương thức `pollFirstEntry()` và `pollLastEntry()` phù hợp khi cần xử lý hoặc loại bỏ phần tử ở hai đầu theo thứ tự đã xác định, ví dụ lấy công việc cũ nhất từ hàng đợi có thứ tự hoặc loại bỏ entry cuối khỏi cấu trúc dữ liệu có giới hạn.
+`pollFirstEntry()` and `pollLastEntry()` are suitable when you need to process or remove elements at either end in a defined order, such as taking the oldest job from an ordered queue or evicting the last entry from a bounded data structure.
 
-Entry trả về là snapshot của mapping vừa bị lấy ra. Nếu map không hỗ trợ xóa, thao tác poll có thể ném `UnsupportedOperationException`; không nên giả định mọi `SequencedMap` đều có thể sửa đổi.
+The returned entry is a snapshot of the mapping that was just removed. If the map does not support removal, a poll operation may throw `UnsupportedOperationException`; you should not assume every `SequencedMap` is modifiable.
 
-## 6. Đặt mapping ở đầu hoặc cuối với putFirst và putLast
+## 6. Placing a Mapping at the Beginning or End with putFirst and putLast
 
-`putFirst(key, value)` và `putLast(key, value)` đặt mapping tại đầu hoặc cuối encounter order. Nếu key đã tồn tại, mapping hiện có được cập nhật và chuyển đến vị trí được yêu cầu, thay vì tạo thêm một key trùng lặp.
+`putFirst(key, value)` and `putLast(key, value)` place a mapping at the beginning or end of the encounter order. If the key already exists, the existing mapping is updated and moved to the requested position, rather than creating a duplicate key.
 
 ```java
 SequencedMap<String, Integer> priorities = new LinkedHashMap<>();
@@ -182,19 +182,19 @@ priorities.putLast("normal", 5);
 System.out.println(priorities.keySet()); // [urgent, low, normal]
 ```
 
-Lần gọi `putFirst` cập nhật value của `urgent` và đưa mapping lên đầu. Lần gọi `putLast` cập nhật `normal` và chuyển mapping đó xuống cuối. Mỗi key vẫn chỉ có một mapping.
+The `putFirst` call updates the value of `urgent` and moves the mapping to the front. The `putLast` call updates `normal` and moves that mapping to the end. Each key still has only one mapping.
 
-Các thao tác định vị này là thao tác tùy chọn. Chúng có thể ném `UnsupportedOperationException` nếu implementation không hỗ trợ thay đổi vị trí tường minh hoặc không hỗ trợ sửa đổi. Ví dụ, sorted map phải tuân theo comparator nên không thể tùy ý đưa một key lên đầu hoặc cuối bằng `putFirst`/`putLast`.
+These positioning operations are optional operations. They may throw `UnsupportedOperationException` if the implementation does not support explicit repositioning or does not support modification. For example, a sorted map must follow its comparator and therefore cannot arbitrarily move a key to the beginning or end using `putFirst`/`putLast`.
 
-## 7. Duyệt key, value và entry theo encounter order
+## 7. Iterating Over Keys, Values, and Entries in Encounter Order
 
-`SequencedMap` cung cấp ba view có thứ tự:
+`SequencedMap` provides three ordered views:
 
-- `sequencedKeySet()` trả về tập key theo encounter order của map.
-- `sequencedValues()` trả về collection value theo encounter order tương ứng với mapping.
-- `sequencedEntrySet()` trả về tập entry theo encounter order của map.
+- `sequencedKeySet()` returns the set of keys in the map's encounter order.
+- `sequencedValues()` returns the collection of values in the encounter order corresponding to the mappings.
+- `sequencedEntrySet()` returns the set of entries in the map's encounter order.
 
-Các view này được map hỗ trợ. Thay đổi map sẽ được phản ánh khi duyệt view; các thao tác sửa đổi qua view cũng tác động đến map nếu implementation hỗ trợ thao tác đó.
+These views are backed by the map. Changes to the map are reflected when iterating over the view; modification operations performed through a view also affect the map if the implementation supports those operations.
 
 ```java
 SequencedMap<String, Integer> inventory = new LinkedHashMap<>();
@@ -215,13 +215,13 @@ for (Map.Entry<String, Integer> entry : inventory.sequencedEntrySet()) {
 }
 ```
 
-`sequencedKeySet()` và `sequencedEntrySet()` giữ tính chất set: key và entry không bị lặp theo quy tắc của map. `sequencedValues()` là collection, không phải set, vì nhiều key có thể cùng ánh xạ tới một value.
+`sequencedKeySet()` and `sequencedEntrySet()` preserve set semantics: keys and entries are not duplicated according to map rules. `sequencedValues()` is a collection, not a set, because multiple keys can map to the same value.
 
-Các phương thức `keySet()`, `values()` và `entrySet()` kế thừa từ `Map` vẫn có thể dùng cho những thao tác map thông thường. Khi chương trình cần biểu diễn rõ ràng rằng view phải hỗ trợ truy cập theo thứ tự đầu/cuối, hãy dùng các phương thức sequenced tương ứng.
+The `keySet()`, `values()`, and `entrySet()` methods inherited from `Map` can still be used for standard map operations. When a program needs to explicitly express that a view must support first/last ordered access, use the corresponding sequenced methods.
 
-## 8. reversed() và quan hệ giữa hai encounter order
+## 8. reversed() and the Relationship Between the Two Encounter Orders
 
-`reversed()` trả về một `SequencedMap` view có encounter order đảo ngược so với map hiện tại. View chia sẻ mapping với map gốc; cập nhật hoặc xóa qua một phía được phản ánh ở phía còn lại.
+`reversed()` returns a `SequencedMap` view whose encounter order is the reverse of the current map. The view shares mappings with the original map; updates or removals through one side are reflected on the other.
 
 ```java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -235,36 +235,36 @@ System.out.println(reverseScores.firstEntry()); // Chi=10
 System.out.println(reverseScores.lastEntry());  // An=8
 ```
 
-Ở view đảo ngược, mapping đầu tiên là mapping cuối của map gốc. Vì đây là view, `putFirst` trên view tương ứng với việc đặt mapping ở cuối thứ tự của map gốc. Tương tự, `pollFirstEntry` trên view loại bỏ mapping cuối của map gốc.
+In the reversed view, the first mapping is the last mapping of the original map. Because it is a view, `putFirst` on the view corresponds to placing the mapping at the end of the original map's order. Similarly, `pollFirstEntry` on the view removes the last mapping of the original map.
 
-Hai lần đảo khôi phục encounter order ban đầu về mặt quan sát. Không nên phụ thuộc vào việc hai lần gọi `reversed()` trả về đúng cùng một object theo phép so sánh `==`; hợp đồng cần quan tâm là thứ tự và mối quan hệ view với map nền.
+Reversing twice restores the original encounter order from an observable standpoint. You should not rely on two calls to `reversed()` returning the exact same object under `==` comparison; the contract to care about is the ordering and the view relationship with the backing map.
 
-## 9. Lưu ý về null, mutability và đồng bộ hóa
+## 9. Notes on Nulls, Mutability, and Synchronization
 
-`SequencedMap` không áp đặt một chính sách null key hoặc null value chung cho mọi implementation. Khả năng chứa null phụ thuộc vào implementation cụ thể. Ví dụ, `LinkedHashMap` cho phép null key và null value; một số map khác từ chối chúng. Hãy kiểm tra hợp đồng của implementation đang dùng.
+`SequencedMap` does not impose a single policy for null keys or null values across all implementations. Support for nulls depends on the specific implementation. For example, `LinkedHashMap` permits null keys and null values; some other maps reject them. Check the contract of the implementation you are using.
 
-Khả năng sửa đổi cũng phụ thuộc implementation. Các map bất biến hoặc view không hỗ trợ sửa đổi có thể ném `UnsupportedOperationException` khi gọi `put`, `putFirst`, `pollFirstEntry` hoặc thực hiện thao tác xóa qua view. Các phương thức đọc như `firstEntry()` vẫn có thể dùng, nhưng cần xử lý trường hợp map rỗng.
+Modifiability also depends on the implementation. Immutable maps or views that do not support modification may throw `UnsupportedOperationException` when calling `put`, `putFirst`, `pollFirstEntry`, or performing removal operations through a view. Read operations such as `firstEntry()` can still be used, but the empty-map case must be handled.
 
-`SequencedMap` không tự cung cấp thread safety. Nếu nhiều luồng truy cập và sửa map đồng thời, cần dùng cơ chế đồng bộ phù hợp với implementation và bảo đảm việc duyệt không bị ảnh hưởng bởi cập nhật không được phối hợp.
+`SequencedMap` does not provide thread safety on its own. If multiple threads access and modify the map concurrently, you must use an appropriate synchronization mechanism for the implementation and ensure iteration is not disrupted by uncoordinated updates.
 
-## 10. Khi nào nên dùng SequencedMap?
+## 10. When Should You Use SequencedMap?
 
-| Nhu cầu | Lợi ích của SequencedMap |
+| Need | Benefit of SequencedMap |
 |---|---|
-| Cần biết mapping đầu tiên/cuối cùng | Dùng `firstEntry()` và `lastEntry()` trực tiếp |
-| Cần lấy và loại bỏ entry ở hai đầu | Dùng `pollFirstEntry()` và `pollLastEntry()` |
-| Cần đưa mapping lên đầu hoặc cuối | Dùng `putFirst()` và `putLast()` nếu implementation hỗ trợ |
-| Cần duyệt key, value hoặc entry theo cùng thứ tự | Dùng các sequenced views tương ứng |
-| Cần xem map theo chiều ngược | Dùng `reversed()` |
-| Thứ tự được quyết định bởi key sort | Dùng `SortedMap`/`TreeMap`, vốn cũng có hợp đồng sequenced |
+| Need to know the first/last mapping | Use `firstEntry()` and `lastEntry()` directly |
+| Need to retrieve and remove entries at both ends | Use `pollFirstEntry()` and `pollLastEntry()` |
+| Need to move a mapping to the front or back | Use `putFirst()` and `putLast()` if the implementation supports them |
+| Need to iterate over keys, values, or entries in the same order | Use the corresponding sequenced views |
+| Need to view the map in reverse order | Use `reversed()` |
+| Order is determined by key sorting | Use `SortedMap`/`TreeMap`, which also implements the sequenced contract |
 
-Hãy chọn `SequencedMap` khi encounter order là một phần của logic nghiệp vụ hoặc thuật toán. Nếu thứ tự không quan trọng, một `Map` thông thường vẫn đủ. Nếu thứ tự có ý nghĩa, đừng dựa vào hành vi quan sát được của implementation không cam kết thứ tự.
+Choose `SequencedMap` when encounter order is part of the business logic or algorithm. If order does not matter, a regular `Map` is sufficient. If order is meaningful, do not rely on the observed behavior of an implementation that does not guarantee order.
 
-## Kết luận
+## Conclusion
 
-`SequencedMap` chuẩn hóa encounter order của các mapping và cung cấp API làm việc trực tiếp với entry đầu/cuối, các view có thứ tự và góc nhìn đảo ngược. `LinkedHashMap` thường thể hiện thứ tự chèn hoặc truy cập; `TreeMap` thể hiện thứ tự theo comparator. Khi chọn implementation, cần hiểu nguồn gốc encounter order, khả năng định vị mapping, mutability và chính sách null để thao tác với map đúng hợp đồng.
+`SequencedMap` standardizes the encounter order of mappings and provides APIs to work directly with first/last entries, ordered views, and a reversed view. `LinkedHashMap` typically exhibits insertion order or access order; `TreeMap` exhibits comparator order. When choosing an implementation, understand the source of its encounter order, mapping positioning support, mutability, and null policy so you work with the map according to its contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API — SequencedMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html)
 - [Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html)

@@ -1,17 +1,17 @@
-# Chia sẻ socket qua volume và ranh giới namespace của container
+# Sharing Sockets Over Volumes and Container Namespace Boundaries
 
-## 1. Bài toán chia sẻ Unix-domain socket giữa các container
+## 1. The problem of sharing Unix-domain sockets between containers
 
-Unix-domain socket cho phép các tiến trình trên cùng host giao tiếp qua một địa chỉ cục bộ. Trong môi trường container, server và client thường chạy ở hai container riêng, mỗi container có filesystem view và namespace riêng.
+Unix-domain sockets allow processes on the same host to communicate via a local address. In containerized environments, the server and client typically run in two separate containers, each with its own filesystem view and namespaces.
 
-Ví dụ một ứng dụng có hai service:
+For example, an application has two services:
 
-- `socket-server` mở Unix-domain socket tại `/run/app/orders.sock`.
-- `socket-client` kết nối đến socket đó để gửi request và nhận response.
+- `socket-server` opens a Unix-domain socket at `/run/app/orders.sock`.
+- `socket-client` connects to that socket to send requests and receive responses.
 
-Nếu hai container có filesystem độc lập, đường dẫn `/run/app/orders.sock` trong container client không tự động trỏ đến socket do server tạo. Cách phổ biến trên Linux là đặt socket pathname trong một thư mục được chia sẻ qua named volume hoặc bind mount để cả hai container nhìn thấy cùng socket file.
+If the two containers have independent filesystems, the path `/run/app/orders.sock` inside the client container does not automatically point to the socket created by the server. The common approach on Linux is to place the socket pathname in a directory shared via a named volume or bind mount so both containers see the same socket file.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
                     Docker host
@@ -30,72 +30,72 @@ Sơ đồ:
       +----------------+        +----------------+
 ~~~
 
-Hai tiến trình không cần chia sẻ toàn bộ filesystem hoặc toàn bộ network namespace. Điều kiện cốt lõi với pathname socket là cả hai phải truy cập được cùng socket entry qua filesystem được mount vào từng container, đồng thời quyền truy cập phải cho phép kết nối.
+The two processes do not need to share the entire filesystem or the entire network namespace. The core requirement for pathname sockets is that both can access the same socket entry through a filesystem mounted into each container, and access permissions allow connecting.
 
-Bài học tập trung vào Unix-domain socket pathname trên Linux container, Java NIO từ Java 16 và các nguyên tắc vận hành vẫn áp dụng trong Java hiện đại.
+This lesson focuses on Unix-domain pathname sockets in Linux containers, Java NIO from Java 16 onward, and operational principles that remain applicable in modern Java.
 
-Mục tiêu:
+Objectives:
 
-- Phân biệt mount namespace với network namespace khi dùng Unix-domain socket.
-- Chia sẻ socket pathname qua Docker volume.
-- Hiểu vì sao nên mount thư mục chứa socket.
-- Tạo server và client Java dùng chung socket path.
-- Xử lý UID/GID, quyền thư mục và quyền socket.
-- Quản lý vòng đời socket khi container khởi động lại.
-- Tránh nhầm volume sharing với xác thực hoặc cấp quyền an toàn.
+- Distinguish mount namespaces from network namespaces when using Unix-domain sockets.
+- Share a socket pathname via a Docker volume.
+- Understand why you should mount the directory containing the socket.
+- Create a Java server and client using a shared socket path.
+- Handle UID/GID, directory permissions, and socket permissions.
+- Manage socket lifecycle when containers restart.
+- Avoid confusing volume sharing with secure authentication or authorization.
 
-## 2. Pathname socket và abstract socket khác nhau thế nào?
+## 2. How do pathname sockets and abstract sockets differ?
 
-Trên Linux, Unix-domain socket có thể dùng địa chỉ gắn với pathname trong filesystem hoặc địa chỉ thuộc abstract namespace.
+On Linux, Unix-domain sockets can use an address bound to a filesystem pathname or an address belonging to the abstract namespace.
 
-| Loại địa chỉ | Được đặt tên bằng | Cơ chế chia sẻ giữa container |
+| Address type | Named by | Sharing mechanism between containers |
 | --- | --- | --- |
-| Pathname socket | Đường dẫn như `/run/app/orders.sock` | Chia sẻ filesystem entry bằng volume hoặc bind mount. |
-| Abstract socket | Tên trừu tượng, không phải file trong filesystem | Không thể chia sẻ bằng volume; namespace mạng quyết định phạm vi nhìn thấy. |
+| Pathname socket | A path such as `/run/app/orders.sock` | Share the filesystem entry via a volume or bind mount. |
+| Abstract socket | An abstract name, not a file in the filesystem | Cannot be shared via volumes; the network namespace determines visibility. |
 
-Java NIO dùng `UnixDomainSocketAddress` với `Path`, vì vậy ví dụ trong bài dùng pathname socket:
+Java NIO uses `UnixDomainSocketAddress` with `Path`, so the examples in this lesson use pathname sockets:
 
 ~~~java
 UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(Path.of("/run/app/orders.sock"));
 ~~~
 
-Địa chỉ này cần được phân giải trong filesystem view của tiến trình đang gọi. Nếu container client không mount thư mục chứa socket, cùng chuỗi `/run/app/orders.sock` có thể không tồn tại trong container đó.
+This address must be resolved within the calling process's filesystem view. If the client container does not mount the directory containing the socket, the same `/run/app/orders.sock` string may not exist in that container.
 
-Abstract socket không có file pathname để mount. Trên Linux, abstract Unix-domain socket được cô lập theo network namespace; bind mount một thư mục không làm abstract name xuất hiện trong container khác. Vì vậy, khi cần chia sẻ socket bằng volume, hãy dùng pathname socket.
+Abstract sockets have no file pathname to mount. On Linux, abstract Unix-domain sockets are isolated by network namespace; bind-mounting a directory does not make an abstract name appear in another container. Therefore, when sharing sockets via volumes, use pathname sockets.
 
-## 3. Mount namespace quyết định pathname có nhìn thấy được hay không
+## 3. Mount namespaces determine whether a pathname is visible
 
-Container thường có mount namespace riêng. Namespace này cung cấp một góc nhìn riêng về các mount point và filesystem. Một thư mục có trong container server không tự động xuất hiện trong container client.
+Containers typically have their own mount namespace. This namespace provides an isolated view of mount points and filesystems. A directory present in the server container does not automatically appear in the client container.
 
-Khi cùng một volume được mount vào hai container, cả hai cùng nhìn thấy nội dung của volume đó tại mount point tương ứng.
+When the same volume is mounted into two containers, both see the contents of that volume at their respective mount points.
 
 ~~~text
 Host volume:      app-runtime
 
 Container server: /run/app  ----+
-                                +---- cùng volume
+                                +---- same volume
 Container client: /run/app  ----+
 ~~~
 
-Với pathname AF_UNIX trên Linux:
+For AF_UNIX pathnames on Linux:
 
-- Socket là filesystem object được tạo tại pathname khi server bind.
-- Mount namespace quyết định tiến trình có nhìn thấy pathname đó hay không.
-- Bind mount hoặc named volume có thể cung cấp cùng filesystem entry cho nhiều container.
-- Network namespace không phải cơ chế làm pathname socket xuất hiện trong filesystem view.
+- The socket is a filesystem object created at the pathname when the server binds.
+- The mount namespace determines whether a process can see that pathname.
+- Bind mounts or named volumes can expose the same filesystem entry to multiple containers.
+- The network namespace is not the mechanism that makes a pathname socket appear in the filesystem view.
 
-Cần phân biệt thêm:
+Also distinguish:
 
-- Network namespace cô lập tài nguyên mạng như interface, route, port và abstract Unix-domain socket namespace.
-- Mount namespace cô lập góc nhìn filesystem, gồm pathname Unix-domain socket.
-- IPC namespace chủ yếu cô lập System V IPC và POSIX message queue; không phải cơ chế chia sẻ pathname Unix-domain socket.
+- Network namespaces isolate network resources such as interfaces, routes, ports, and the abstract Unix-domain socket namespace.
+- Mount namespaces isolate the filesystem view, including pathname Unix-domain sockets.
+- IPC namespaces primarily isolate System V IPC and POSIX message queues; they are not the mechanism for sharing pathname Unix-domain sockets.
 
-Do đó, chỉ bật `--network host` hoặc chia sẻ network namespace không thay thế việc mount thư mục socket. Ngược lại, pathname socket được chia sẻ qua volume có thể dùng giữa các container có network namespace riêng, miễn là filesystem entry và quyền truy cập phù hợp.
+Consequently, merely enabling `--network host` or sharing a network namespace does not replace mounting the socket directory. Conversely, a pathname socket shared via a volume can be used between containers with separate network namespaces, provided the filesystem entry and access permissions are appropriate.
 
-## 4. Chia sẻ named volume bằng Docker Compose
+## 4. Sharing a named volume with Docker Compose
 
-Named volume là cách thuận tiện để hai service cùng dùng một thư mục runtime:
+A named volume is a convenient way for two services to share a runtime directory:
 
 ~~~yaml
 services:
@@ -113,18 +113,18 @@ volumes:
   uds-data:
 ~~~
 
-Cả hai container mount cùng volume `uds-data` tại `/run/app`. Server bind socket tại `/run/app/orders.sock`; client connect đến cùng pathname trong filesystem view của nó.
+Both containers mount the same `uds-data` volume at `/run/app`. The server binds the socket at `/run/app/orders.sock`; the client connects to the same pathname in its filesystem view.
 
-Một số lưu ý:
+Several notes:
 
-- Named volume được Docker quản lý và tồn tại độc lập với vòng đời của một container.
-- Việc tạo hoặc xóa container không đồng nghĩa volume bị xóa.
-- `docker compose down -v` có thể xóa named volume được Compose quản lý; không dùng tùy chọn này nếu cần giữ dữ liệu runtime hoặc dữ liệu khác trong volume.
-- Cả hai service phải mount đúng cùng volume. Hai volume khác nhau nhưng có cùng mount path không chia sẻ nội dung.
-- Có thể mount volume tại hai đường dẫn khác nhau, nhưng dùng cùng mount path trong các container giúp giảm nhầm lẫn.
-- `depends_on` chỉ điều khiển thứ tự khởi động theo cấu hình; nó không tự bảo đảm server đã bind socket và sẵn sàng nhận kết nối.
+- Named volumes are managed by Docker and exist independently of a single container's lifecycle.
+- Creating or deleting a container does not imply the volume is deleted.
+- `docker compose down -v` can delete Compose-managed named volumes; do not use this flag if runtime data or other data in the volume must be preserved.
+- Both services must mount the exact same volume. Two different volumes mounted at the same path do not share contents.
+- A volume can be mounted at two different paths, though using the same mount path in both containers reduces confusion.
+- `depends_on` only controls configured startup order; it does not guarantee the server has bound the socket and is ready to accept connections.
 
-Nếu dùng bind mount từ host, hai service phải tham chiếu cùng một thư mục host:
+If using a host bind mount, both services must reference the same host directory:
 
 ~~~yaml
 services:
@@ -143,41 +143,41 @@ services:
         target: /run/app
 ~~~
 
-Bind mount hữu ích khi host hoặc một tiến trình bên ngoài container cũng cần truy cập socket. Named volume thường dễ quản lý hơn khi socket chỉ phục vụ giao tiếp nội bộ giữa các container.
+Bind mounts are useful when the host or a process outside containers also needs to access the socket. Named volumes are usually easier to manage when the socket only serves internal communication between containers.
 
-## 5. Vì sao nên mount thư mục chứa socket?
+## 5. Why mount the directory containing the socket?
 
-Nên chia sẻ thư mục cha, chẳng hạn `/run/app`, thay vì bind mount riêng file `/run/app/orders.sock`.
+Share the parent directory, such as `/run/app`, rather than bind-mounting the individual file `/run/app/orders.sock`.
 
-Socket pathname là một filesystem entry. Khi server dừng và tạo lại socket, entry cũ có thể bị xóa rồi một socket object mới được bind tại cùng pathname. Nếu client chỉ mount riêng file socket cũ, mount có thể tiếp tục tham chiếu object cũ thay vì entry mới xuất hiện trong thư mục.
+A socket pathname is a filesystem entry. When the server stops and recreates the socket, the old entry may be unlinked and a new socket object bound at the same pathname. If the client mounted only the old individual socket file, that mount may continue referencing the old object instead of the new entry appearing in the directory.
 
-Chia sẻ thư mục cha giúp client tra cứu pathname hiện tại sau khi server tạo lại socket:
+Sharing the parent directory lets the client look up the current pathname after the server recreates the socket:
 
 ~~~text
-Khuyến nghị:
+Recommended:
 
 shared-volume/
-    orders.sock       <- server có thể unlink và bind lại entry này
+    orders.sock       <- server can unlink and rebind this entry
 
-Không nên chỉ mount file socket riêng:
-    orders.sock       <- có thể giữ tham chiếu tới socket object cũ
+Avoid mounting only the individual socket file:
+    orders.sock       <- may keep referencing the old socket object
 ~~~
 
-Quy tắc vận hành:
+Operational rules:
 
-1. Tạo hoặc mount thư mục runtime trước khi server khởi động.
-2. Server bind socket bên trong thư mục đó.
-3. Client kết nối bằng pathname bên trong mount point của nó.
-4. Khi server dừng, đóng channel và dọn socket pathname theo vòng đời đã định.
-5. Khi server khởi động lại, client tra cứu entry mới trong thư mục được chia sẻ.
+1. Create or mount the runtime directory before the server starts.
+2. The server binds the socket inside that directory.
+3. The client connects using the pathname inside its mount point.
+4. When the server stops, close the channel and clean up the socket pathname per the defined lifecycle.
+5. When the server restarts, the client looks up the new entry in the shared directory.
 
-Không xóa socket pathname đang được server hoạt động sử dụng. Unlink entry đang hoạt động có thể khiến client mới không còn tìm thấy listener tại đường dẫn đó, dù các kết nối đã được thiết lập có thể vẫn tồn tại.
+Do not delete a socket pathname currently used by an active server. Unlinking an active entry can prevent new clients from finding the listener at that path, even though established connections may persist.
 
-## 6. Server Java tạo socket trong thư mục volume
+## 6. Java server creating a socket in the volume directory
 
-Java 16 cung cấp `UnixDomainSocketAddress` và khả năng mở `ServerSocketChannel` với `StandardProtocolFamily.UNIX`.
+Java 16 provides `UnixDomainSocketAddress` and the ability to open `ServerSocketChannel` with `StandardProtocolFamily.UNIX`.
 
-Ví dụ server dùng `/run/app/orders.sock`:
+Server example using `/run/app/orders.sock`:
 
 ~~~java
 import java.io.IOException;
@@ -206,10 +206,10 @@ public class OrderSocketServer {
             System.out.println("Listening on " + socketPath);
 
             try (SocketChannel client = server.accept()) {
-                // Thực hiện protocol đọc/ghi với client.
+                // Execute read/write protocol with client.
             }
         } finally {
-            // Chỉ xóa pathname do lần chạy này bind thành công.
+            // Only delete the pathname successfully bound by this run.
             if (bound) {
                 Files.deleteIfExists(socketPath);
             }
@@ -218,22 +218,22 @@ public class OrderSocketServer {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `Files.createDirectories` bảo đảm thư mục mount point tồn tại.
-- `socketPath` là pathname nằm trong shared volume.
-- `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` mở server channel cho Unix-domain socket.
-- `bind` tạo socket entry tại pathname.
-- `accept` chờ client kết nối.
-- Khi server channel đóng, phần `finally` xóa pathname do lần chạy này tạo.
+- `Files.createDirectories` ensures the mount point directory exists.
+- `socketPath` is the pathname inside the shared volume.
+- `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` opens a server channel for Unix-domain sockets.
+- `bind` creates the socket entry at the pathname.
+- `accept` waits for a client to connect.
+- When the server channel closes, the `finally` block deletes the pathname created by this run.
 
-Ví dụ này giả định một server instance có quyền sở hữu độc quyền pathname. Nếu `bind` thất bại vì pathname đã tồn tại, `bound` vẫn là `false` nên đoạn `finally` không xóa entry mà server khác có thể đang sử dụng.
+This example assumes a single server instance holds exclusive ownership of the pathname. If `bind` fails because the pathname already exists, `bound` remains `false` so the `finally` block does not delete an entry another server may be using.
 
-Nếu server chết đột ngột, pathname có thể còn lại. Quy trình khởi động cần xử lý stale socket riêng sau khi xác nhận chắc chắn không còn listener cũ. Không dùng `Files.deleteIfExists` một cách mù quáng trên pathname đang hoạt động.
+If the server dies abruptly, the pathname may remain. Startup procedures need to handle stale sockets separately after confirming with certainty that no old listener remains. Do not blindly call `Files.deleteIfExists` on an active pathname.
 
-## 7. Client Java kết nối qua cùng volume
+## 7. Java client connecting over the same volume
 
-Client dùng cùng pathname bên trong container của nó:
+The client uses the same pathname inside its container:
 
 ~~~java
 import java.io.IOException;
@@ -255,38 +255,38 @@ public class OrderSocketClient {
 
             System.out.println("Connected to " + socketPath);
 
-            // Gửi request và nhận response theo protocol ứng dụng.
+            // Send request and receive response per application protocol.
         }
     }
 }
 ~~~
 
-Hai chương trình không cần chạy trong cùng container. Điều kiện để kết nối thành công:
+The two programs do not need to run in the same container. Conditions for a successful connection:
 
-- Server đã bind socket.
-- Client nhìn thấy cùng socket entry thông qua shared volume.
-- Đường dẫn client dùng trỏ đến entry đó.
-- UID/GID và quyền truy cập cho phép client kết nối.
-- Runtime và hệ điều hành hỗ trợ Unix-domain socket.
+- The server has bound the socket.
+- The client sees the same socket entry through the shared volume.
+- The path used by the client points to that entry.
+- UID/GID and access permissions allow the client to connect.
+- The runtime and operating system support Unix-domain sockets.
 
-Nếu client khởi động trước khi server bind, `connect` có thể thất bại vì pathname chưa tồn tại hoặc chưa có listener. Client nên retry có giới hạn và backoff, hoặc chờ readiness signal do ứng dụng cung cấp. Không nên lặp connect liên tục không có delay.
+If the client starts before the server binds, `connect` may fail because the pathname does not exist yet or there is no listener. The client should retry with bounds and backoff, or wait for an application-provided readiness signal. Do not loop connect continuously without delay.
 
-## 8. Quyền thư mục và quyền socket trên Linux
+## 8. Directory permissions and socket permissions on Linux
 
-Chia sẻ volume chỉ làm filesystem entry có thể nhìn thấy. Nó không tự cấp quyền kết nối.
+Sharing a volume only makes the filesystem entry visible. It does not automatically grant permission to connect.
 
-Trên Linux, cần xem xét ít nhất:
+On Linux, consider at least:
 
-- Quyền `x` trên từng thư mục cha để tiến trình đi qua pathname.
-- Server cần quyền ghi và tìm kiếm trên thư mục để tạo socket entry.
-- Client cần quyền truy cập thư mục và quyền phù hợp trên socket file.
-- UID, GID và supplementary groups của hai tiến trình.
-- `umask` khi server tạo socket.
-- Các chính sách bảo mật bổ sung như SELinux hoặc AppArmor.
+- `x` permission on each parent directory so the process can traverse the pathname.
+- The server needs write and search permissions on the directory to create the socket entry.
+- The client needs directory access permission and appropriate permissions on the socket file.
+- UID, GID, and supplementary groups of both processes.
+- `umask` when the server creates the socket.
+- Additional security policies such as SELinux or AppArmor.
 
-Linux có quy tắc riêng về quyền pathname socket: kết nối tới stream socket pathname yêu cầu quyền ghi trên socket object; việc tạo socket cũng cần quyền ghi và tìm kiếm trên thư mục chứa nó. Chi tiết permission của Unix-domain socket có khác biệt giữa các hệ điều hành, nên cần kiểm tra trên nền tảng triển khai.
+Linux has specific rules for pathname socket permissions: connecting to a stream socket pathname requires write permission on the socket object; creating a socket also requires write and search permissions on its containing directory. Unix-domain socket permission details differ across operating systems, so verify on the deployment platform.
 
-Ví dụ thiết kế quyền theo group:
+Example group-based permission design:
 
 ~~~text
 /run/app
@@ -297,29 +297,29 @@ directory mode: 2770
 orders.sock
 owner: socket-user
 group: app-socket
-socket mode: cho phép group app-socket kết nối
+socket mode: allows group app-socket to connect
 ~~~
 
-Bit setgid trên thư mục giúp entry mới kế thừa group của thư mục trong môi trường POSIX hỗ trợ hành vi đó. `umask` của server ảnh hưởng mode ban đầu của socket. Cấu hình thực tế cần xác nhận mode sau khi bind.
+The setgid bit on the directory helps new entries inherit the directory's group in POSIX environments supporting that behavior. The server's `umask` affects the initial socket mode. Real configurations must verify the mode after binding.
 
-Tránh dùng `chmod 777` cho thư mục socket. Mọi tiến trình có quyền ghi vào thư mục có thể xóa hoặc thay thế socket entry, gây gián đoạn hoặc giả mạo endpoint.
+Avoid using `chmod 777` on the socket directory. Any process with write permission to the directory can delete or replace the socket entry, causing disruption or endpoint spoofing.
 
-## 9. UID/GID, user namespace và quyền volume
+## 9. UID/GID, user namespaces, and volume permissions
 
-Container có thể chạy bằng UID/GID khác nhau. Khi dùng user namespace hoặc user-namespace remapping, UID/GID bên trong container có thể được ánh xạ sang ID khác trên host.
+Containers can run with different UIDs/GIDs. When using user namespaces or user-namespace remapping, UIDs/GIDs inside the container may map to different IDs on the host.
 
-Vì vậy, hai container cùng hiển thị user `app` không nhất thiết có cùng numeric UID/GID trên filesystem volume. Tên user chỉ là nhãn trong `/etc/passwd`; kernel kiểm tra credential số và group membership.
+Thus, two containers both displaying user `app` do not necessarily share the same numeric UID/GID on the volume filesystem. Usernames are merely labels in `/etc/passwd`; the kernel checks numeric credentials and group membership.
 
-Cần kiểm tra:
+Check:
 
-1. UID/GID thực của tiến trình server trong container.
-2. UID/GID thực của tiến trình client.
-3. Owner/group hiển thị trên shared volume.
-4. Mapping của user namespace nếu runtime bật remapping.
-5. Supplementary group mà tiến trình client được cấp.
-6. Quyền thư mục và socket sau khi server bind.
+1. Actual UID/GID of the server process inside its container.
+2. Actual UID/GID of the client process.
+3. Owner/group visible on the shared volume.
+4. User namespace mapping if the runtime enables remapping.
+5. Supplementary groups granted to the client process.
+6. Directory and socket permissions after the server binds.
 
-Một cấu hình Compose có thể khai báo user và group bổ sung:
+A Compose configuration can declare users and supplementary groups:
 
 ~~~yaml
 services:
@@ -341,163 +341,163 @@ volumes:
   uds-data:
 ~~~
 
-Đây là ví dụ minh họa. Volume phải được khởi tạo với owner/group phù hợp; chỉ đặt `user` trong Compose không tự sửa quyền của volume hiện có. Với user namespace remapping, phải đối chiếu ID bên trong container với ID được ánh xạ trên host.
+This is an illustrative example. The volume must be initialized with an appropriate owner/group; merely setting `user` in Compose does not automatically fix permissions on an existing volume. With user namespace remapping, map the IDs inside the container against the mapped IDs on the host.
 
-## 10. SELinux, AppArmor và chính sách mount
+## 10. SELinux, AppArmor, and mount policies
 
-Ngay cả khi Unix permission cho phép, chính sách bảo mật của host có thể chặn truy cập socket.
+Even when Unix permissions allow access, host security policies can block socket access.
 
-Với SELinux:
+With SELinux:
 
-- Bind mount từ host có thể cần label phù hợp cho container.
-- Docker hỗ trợ các tùy chọn relabel như `:z` và `:Z` trong những môi trường SELinux được hỗ trợ.
-- `:z` dùng cho nội dung được chia sẻ bởi nhiều container.
-- `:Z` áp dụng label riêng cho một container; không dùng tùy tiện cho cùng một thư mục cần chia sẻ giữa nhiều container vì label có thể không phù hợp với container còn lại.
+- Host bind mounts may need appropriate labels for containers.
+- Docker supports relabel options such as `:z` and `:Z` in supported SELinux environments.
+- `:z` is used for content shared across multiple containers.
+- `:Z` applies a private label for a single container; do not use it arbitrarily on a directory shared among multiple containers because the label may prevent other containers from accessing it.
 
-Với AppArmor hoặc các policy runtime khác, kiểm tra log audit và profile nếu kết nối bị từ chối dù pathname và mode có vẻ đúng.
+With AppArmor or other runtime policies, check audit logs and profiles if connections are denied even though the pathname and mode look correct.
 
-Không tắt toàn bộ cơ chế bảo vệ host để khắc phục lỗi socket. Hãy điều chỉnh label hoặc policy ở phạm vi nhỏ nhất cần thiết.
+Do not disable the entire host protection mechanism to work around socket errors. Adjust labels or policies to the smallest scope needed.
 
-Một mount read-only không đồng nghĩa với quyền kết nối được bảo đảm trên mọi runtime và filesystem. Server cần mount có thể ghi để tạo socket; phía client cần quyền truy cập socket theo quy tắc hệ điều hành và chính sách container. Kiểm thử cấu hình mount thực tế thay vì suy luận chỉ từ cờ read-only.
+A read-only mount does not imply guaranteed connect permission across every runtime and filesystem. The server needs a writable mount to create the socket; the client needs permission to access the socket per OS rules and container policy. Test the actual mount configuration instead of inferring from the read-only flag alone.
 
-## 11. Vòng đời socket và xử lý stale pathname
+## 11. Socket lifecycle and handling stale pathnames
 
-Socket pathname có vòng đời riêng với process và container:
+A socket pathname has a lifecycle distinct from processes and containers:
 
-- Server bind tạo filesystem entry.
-- Client kết nối qua entry đó.
-- Đóng `ServerSocketChannel` giải phóng listener.
-- Trên Linux, pathname có thể vẫn còn sau khi channel đóng nếu ứng dụng không unlink.
-- Nếu server chết bất thường, entry cũ có thể còn trong shared volume.
-- Server mới có thể không bind được khi pathname cũ vẫn tồn tại.
+- Server bind creates the filesystem entry.
+- Clients connect through that entry.
+- Closing `ServerSocketChannel` releases the listener.
+- On Linux, the pathname can remain after the channel closes if the application does not unlink it.
+- If the server dies abnormally, the old entry can remain in the shared volume.
+- A new server may fail to bind while the old pathname still exists.
 
-Một quy trình vận hành nên có các bước:
+An operational procedure should include:
 
-1. Dùng một instance server làm chủ pathname trong mỗi shared directory.
-2. Khi dừng bình thường, đóng channel rồi xóa pathname do server sở hữu.
-3. Khi khởi động, nếu pathname đã tồn tại, xác minh server cũ không còn hoạt động trước khi dọn.
-4. Không xóa socket path chỉ vì `connect` của client thất bại một lần.
-5. Không cho nhiều server instance cùng bind một pathname nếu giao thức và thiết kế không hỗ trợ cơ chế chia sẻ listener tương ứng.
-6. Dùng volume riêng cho từng ứng dụng hoặc từng instance để tránh xung đột tên.
+1. Use one server instance as owner of the pathname in each shared directory.
+2. On normal shutdown, close the channel and then delete the pathname owned by the server.
+3. On startup, if the pathname already exists, verify the old server is no longer running before cleaning up.
+4. Do not delete the socket path just because a client's `connect` fails once.
+5. Do not let multiple server instances bind the same pathname unless the protocol and design support a corresponding listener-sharing mechanism.
+6. Use separate volumes per application or per instance to avoid name conflicts.
 
-Không coi việc file socket tồn tại là bằng chứng server còn sống. Cũng không coi việc file socket không tồn tại là bằng chứng server không sắp khởi động. Readiness cần được xác định bằng kết nối thực tế hoặc health check phù hợp.
+Do not treat the existence of a socket file as proof the server is alive. Likewise, do not treat the absence of a socket file as proof the server is not about to start. Readiness must be determined by an actual connection or appropriate health check.
 
-## 12. Readiness, retry và khởi động theo thứ tự
+## 12. Readiness, retries, and ordered startup
 
-Container server có thể đã chạy nhưng chưa tạo socket. Container client có thể được khởi động ngay sau server mà vẫn gặp lỗi kết nối.
+The server container may already be running without having created the socket yet. The client container can be started right after the server and still encounter connection errors.
 
-`depends_on` trong Compose có thể sắp xếp thứ tự khởi động, nhưng không tự xác nhận ứng dụng server đã bind và nhận kết nối. Nên chọn một trong các cách:
+`depends_on` in Compose orders startup, but it does not automatically confirm the server application has bound and is accepting connections. Choose one of these approaches:
 
-- Client retry `connect` với backoff và deadline.
-- Server cung cấp health check kiểm tra listener thực sự sẵn sàng.
-- Một tiến trình điều phối chỉ khởi động client sau khi kiểm tra kết nối thành công.
-- Ứng dụng dùng một readiness protocol riêng nếu cần xác nhận phiên bản hoặc khả năng phục vụ.
+- Client retries `connect` with backoff and a deadline.
+- Server provides a health check verifying the listener is actually ready.
+- An orchestrator starts the client only after verifying a successful connection.
+- The application uses a dedicated readiness protocol if version or serving capability must be confirmed.
 
-Retry cần có giới hạn, delay tăng dần và xử lý shutdown. Không retry vô hạn khi lỗi là permission denied hoặc cấu hình path sai; các lỗi đó cần được báo rõ để người vận hành sửa cấu hình.
+Retries must have a limit, increasing delays, and shutdown handling. Do not retry infinitely when the error is permission denied or a misconfigured path; such errors should be reported clearly so operators can fix the configuration.
 
-## 13. Namespace nào cần chia sẻ?
+## 13. Which namespaces need to be shared?
 
-Bảng này áp dụng cho Linux:
+This table applies to Linux:
 
-| Namespace/cơ chế | Ảnh hưởng đến pathname AF_UNIX | Ảnh hưởng đến abstract AF_UNIX |
+| Namespace/mechanism | Effect on pathname AF_UNIX | Effect on abstract AF_UNIX |
 | --- | --- | --- |
-| Mount namespace | Quyết định filesystem pathname có nhìn thấy được hay không. | Không cung cấp cơ chế chia sẻ abstract name. |
-| Network namespace | Không phải cơ chế chính để chia sẻ pathname socket. | Cô lập abstract socket namespace. |
-| IPC namespace | Không cô lập pathname AF_UNIX. | Không phải cơ chế quản lý abstract socket. |
-| User namespace | Ảnh hưởng UID/GID và credential, có thể làm thay đổi quyền truy cập. | Credential vẫn liên quan đến kiểm soát truy cập; tên abstract không được chia sẻ bằng volume. |
+| Mount namespace | Determines whether the filesystem pathname is visible. | Does not provide a mechanism to share abstract names. |
+| Network namespace | Not the primary mechanism for sharing pathname sockets. | Isolates the abstract socket namespace. |
+| IPC namespace | Does not isolate pathname AF_UNIX. | Not the mechanism for managing abstract sockets. |
+| User namespace | Affects UID/GID and credentials, which can alter access permissions. | Credentials still affect access control; abstract names are not shared by volumes. |
 
-Với pathname socket, chia sẻ volume là cơ chế cần thiết để cung cấp filesystem entry. Không cần chia sẻ network namespace chỉ vì muốn client kết nối pathname socket. Nếu dùng abstract socket, volume không giúp; các tiến trình cần ở network namespace phù hợp để nhìn thấy cùng abstract namespace.
+For pathname sockets, volume sharing is the mechanism needed to provide the filesystem entry. You do not need to share the network namespace just so a client can connect to a pathname socket. If using abstract sockets, volumes do not help; processes must be in an appropriate network namespace to see the same abstract namespace.
 
-Không nhầm `--ipc=host` với việc chia sẻ pathname socket. Trên Linux, AF_UNIX pathname chịu ảnh hưởng của mount namespace; abstract socket chịu ảnh hưởng của network namespace.
+Do not confuse `--ipc=host` with sharing pathname sockets. On Linux, AF_UNIX pathnames are governed by the mount namespace; abstract sockets are governed by the network namespace.
 
-## 14. Bảo mật khi chia sẻ socket giữa container
+## 14. Security when sharing sockets between containers
 
-Một Unix-domain socket thường là cổng truy cập vào chức năng của server. Bất kỳ tiến trình nào có thể kết nối và được server chấp nhận đều có thể gọi giao thức mà server công bố.
+A Unix-domain socket is often an entry point into server functionality. Any process that can connect and is accepted by the server can invoke the protocol the server exposes.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ mount volume vào những container thực sự cần kết nối.
-- Dùng group riêng và quyền thư mục/socket tối thiểu.
-- Không chia sẻ thư mục runtime với container không tin cậy.
-- Xác thực và phân quyền request ở tầng ứng dụng khi chức năng yêu cầu.
-- Giới hạn kích thước message, timeout và số lượng kết nối.
-- Ghi log lỗi kết nối và request theo cách không làm lộ dữ liệu nhạy cảm.
-- Tránh đặt dữ liệu không liên quan vào cùng volume.
-- Không mount Docker daemon socket vào container ứng dụng thông thường.
+- Mount the volume only into containers that genuinely need to connect.
+- Use dedicated groups and minimal directory/socket permissions.
+- Do not share runtime directories with untrusted containers.
+- Authenticate and authorize requests at the application layer when functionality requires it.
+- Cap message sizes, timeouts, and connection counts.
+- Log connection errors and requests in a way that does not leak sensitive data.
+- Avoid placing unrelated data in the same volume.
+- Do not mount the Docker daemon socket into ordinary application containers.
 
-Đặc biệt, `/var/run/docker.sock` thường cho phép client điều khiển Docker daemon. Container có quyền truy cập socket này có thể tạo container đặc quyền hoặc truy cập tài nguyên host tùy cấu hình daemon. Chia sẻ Docker socket tương đương trao một quyền quản trị rất lớn; không xem đây là ví dụ volume chia sẻ vô hại.
+In particular, `/var/run/docker.sock` typically allows clients to control the Docker daemon. A container with access to this socket can create privileged containers or access host resources depending on daemon configuration. Sharing the Docker socket is equivalent to granting massive administrative privileges; do not treat this as a harmless volume-sharing example.
 
-Volume sharing không phải cơ chế xác thực client. Nó chỉ làm pathname có thể nhìn thấy và cho phép filesystem permission được áp dụng. Server vẫn cần kiểm tra request và quyền của caller theo mô hình bảo mật của ứng dụng.
+Volume sharing is not a client authentication mechanism. It only makes the pathname visible and allows filesystem permissions to be applied. The server must still validate requests and caller permissions per the application's security model.
 
-## 15. Kiểm tra và chẩn đoán khi client không kết nối được
+## 15. Inspecting and diagnosing when a client cannot connect
 
-Khi client không kết nối được, kiểm tra theo thứ tự:
+When a client cannot connect, check in order:
 
-1. Server đã khởi động và `bind` thành công chưa?
-2. Server và client có mount cùng named volume hoặc cùng host directory không?
-3. Pathname trong client có trỏ đến đúng mount point không?
-4. Socket entry có tồn tại trong cả hai filesystem view không?
-5. Quyền execute của các thư mục cha có cho phép traversal không?
-6. UID/GID và group của hai tiến trình có phù hợp không?
-7. SELinux/AppArmor có từ chối thao tác không?
-8. Socket path có stale hoặc đang thuộc một server instance khác không?
-9. Ứng dụng client có kết nối quá sớm trước readiness không?
-10. Hai phía có dùng cùng loại địa chỉ pathname, không nhầm abstract namespace không?
+1. Has the server started and bound successfully?
+2. Do the server and client mount the same named volume or same host directory?
+3. Does the pathname in the client point to the right mount point?
+4. Does the socket entry exist in both filesystem views?
+5. Do execute permissions on parent directories allow traversal?
+6. Are the UID/GID and groups of both processes compatible?
+7. Is SELinux/AppArmor denying the operation?
+8. Is the socket path stale or owned by another server instance?
+9. Is the client application connecting too early before readiness?
+10. Are both sides using the same pathname address type, without confusing abstract namespaces?
 
-Trên Linux, các lệnh kiểm tra hữu ích gồm:
+On Linux, useful diagnostic commands include:
 
 ~~~bash
-# Xem socket pathname và quyền của nó.
+# View socket pathname and its permissions.
 ls -l /srv/orders/runtime
 stat /srv/orders/runtime/orders.sock
 
-# Xem mount và filesystem view trong từng container.
+# View mounts and filesystem view in each container.
 findmnt /run/app
 mount | grep /run/app
 
-# Xem process nào đang lắng nghe socket (nếu công cụ có sẵn).
+# View which process is listening on the socket (if tools are available).
 ss -xl
 ~~~
 
-Thực hiện lệnh trong đúng host hoặc container cần kiểm tra. Một pathname tồn tại trên host không chứng minh client container nhìn thấy cùng entry; hãy kiểm tra từ bên trong từng container.
+Run commands inside the exact host or container being inspected. A pathname existing on the host does not prove the client container sees the same entry; check from inside each container.
 
-Nếu cần xác nhận mount có trỏ đến cùng volume, đối chiếu mount configuration của runtime và quan sát file socket trong hai container. Tránh xóa socket hoặc restart đồng thời nhiều service trước khi thu thập thông tin, vì hành động đó có thể làm mất dấu nguyên nhân ban đầu.
+If you need to confirm mounts point to the same volume, compare the runtime's mount configuration and inspect the socket file in both containers. Avoid deleting sockets or restarting multiple services simultaneously before collecting diagnostics, as those actions can erase the root-cause trail.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common mistakes and fixes
 
-1. **Chỉ tạo socket trong container server:** client có filesystem view riêng nên không thấy path; mount chung thư mục chứa socket.
-2. **Mount hai volume khác nhau tại cùng path:** cùng tên mount point không có nghĩa cùng dữ liệu; kiểm tra source volume.
-3. **Mount riêng file socket:** server unlink/rebind có thể tạo entry mới mà client vẫn nhìn object cũ; mount thư mục cha.
-4. **Chia sẻ network namespace nhưng không mount thư mục:** pathname socket vẫn không xuất hiện trong filesystem view của client.
-5. **Dùng abstract socket rồi mong volume chia sẻ:** abstract name không phải file; trên Linux nó thuộc network namespace.
-6. **Nhầm IPC namespace với AF_UNIX pathname:** `--ipc=host` không làm pathname socket được mount vào container.
-7. **UID/GID không khớp:** đối chiếu numeric IDs, group và user namespace mapping.
-8. **Thư mục thiếu quyền traversal hoặc tạo file:** kiểm tra quyền `x`, `w` và mode socket trên Linux.
-9. **SELinux chặn mount:** cấu hình label chia sẻ phù hợp; không tắt toàn bộ SELinux.
-10. **Server restart để lại stale socket:** chỉ dọn pathname sau khi xác nhận listener cũ đã dừng.
-11. **Client chạy trước server readiness:** retry có backoff hoặc dùng health check thực sự.
-12. **Dùng Docker daemon socket như socket ứng dụng thông thường:** nhận thức rõ quyền quản trị host mà socket đó có thể trao.
+1. **Creating the socket only inside the server container:** the client has a separate filesystem view and cannot see the path; share-mount the socket directory.
+2. **Mounting two different volumes at the same path:** identical mount point names do not mean identical data; check the source volume.
+3. **Mounting only the individual socket file:** server unlink/rebind can create a new entry while the client still sees the old object; mount the parent directory.
+4. **Sharing the network namespace without mounting the directory:** the pathname socket still does not appear in the client's filesystem view.
+5. **Using an abstract socket and expecting a volume to share it:** abstract names are not files; on Linux they belong to the network namespace.
+6. **Confusing IPC namespace with AF_UNIX pathname:** `--ipc=host` does not mount pathname sockets into containers.
+7. **UID/GID mismatch:** reconcile numeric IDs, groups, and user namespace mappings.
+8. **Directory lacks traverse or file-creation permissions:** verify `x`, `w`, and socket mode on Linux.
+9. **SELinux blocks the mount:** configure an appropriate sharing label; do not disable SELinux entirely.
+10. **Server restart leaves a stale socket:** clean up the pathname only after confirming the old listener has stopped.
+11. **Client runs before server readiness:** retry with backoff or use a real health check.
+12. **Treating the Docker daemon socket like a normal application socket:** recognize the host administrative privileges that socket can grant.
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercises
 
-1. Tạo hai service Compose cùng mount một named volume tại `/run/app`.
-2. Viết server Java 16 bind `UnixDomainSocketAddress` tại `/run/app/demo.sock`.
-3. Viết client trong container riêng connect đến cùng pathname.
-4. Thay named volume bằng bind mount từ host và so sánh filesystem view.
-5. Thử mount volume chỉ vào server; quan sát lỗi khi client không nhìn thấy pathname.
-6. Tạo một directory riêng cho socket và cấu hình UID/GID dùng chung qua group.
-7. Restart server bình thường rồi kiểm tra pathname cũ được dọn và entry mới được tạo.
-8. Mô phỏng server dừng bất thường; thiết kế quy trình xác minh và dọn stale socket an toàn.
-9. So sánh pathname socket và abstract socket trên Linux; giải thích vì sao volume chỉ chia sẻ loại pathname.
-10. Dùng hai network namespace riêng nhưng cùng mount thư mục pathname socket; kiểm tra client có thể kết nối khi quyền phù hợp.
-11. Thử thay đổi quyền thư mục và socket; ghi lại lỗi permission.
-12. Giải thích vì sao chia sẻ `/var/run/docker.sock` có rủi ro lớn hơn nhiều so với socket của ứng dụng giới hạn chức năng.
+1. Create two Compose services that both mount the same named volume at `/run/app`.
+2. Write a Java 16 server binding a `UnixDomainSocketAddress` at `/run/app/demo.sock`.
+3. Write a client in a separate container connecting to the same pathname.
+4. Replace the named volume with a host bind mount and compare filesystem views.
+5. Try mounting the volume only into the server; observe the error when the client cannot see the pathname.
+6. Create a dedicated directory for the socket and configure shared UID/GID via a group.
+7. Restart the server normally and verify the old pathname is cleaned up and a new entry is created.
+8. Simulate an abnormal server stop; design a procedure to verify and clean up stale sockets safely.
+9. Compare pathname sockets and abstract sockets on Linux; explain why volumes only share the pathname type.
+10. Use two separate network namespaces while mounting the same pathname socket directory; verify the client can connect when permissions match.
+11. Experiment with changing directory and socket permissions; record the permission errors.
+12. Explain why sharing `/var/run/docker.sock` carries far greater risk than sharing a socket for a scoped application.
 
-## Ghi nhớ
+## Key takeaway
 
-Để chia sẻ Unix-domain pathname socket giữa các container trên Linux, hãy đặt socket trong một thư mục được mount từ cùng named volume hoặc bind mount vào các container cần giao tiếp. Pathname socket thuộc filesystem view nên mount namespace quyết định nó có nhìn thấy được hay không; abstract socket thuộc network namespace và không thể chia sẻ bằng volume. Mount thư mục cha để client thấy socket entry mới khi server restart. Kiểm tra UID/GID, user namespace mapping, quyền thư mục/socket và chính sách SELinux/AppArmor. Quản lý stale pathname sau khi xác nhận server cũ đã dừng, dùng readiness/retry có giới hạn và chỉ cấp volume cho container cần quyền kết nối. Java NIO hỗ trợ pathname Unix-domain socket từ Java 16 qua `UnixDomainSocketAddress`, `ServerSocketChannel` và `SocketChannel`; đây là API ổn định còn áp dụng trong Java hiện đại.
+To share a Unix-domain pathname socket between containers on Linux, place the socket in a directory mounted from the same named volume or bind mount into the communicating containers. Pathname sockets belong to the filesystem view, so the mount namespace determines visibility; abstract sockets belong to the network namespace and cannot be shared by volumes. Mount the parent directory so clients see the new socket entry when the server restarts. Check UID/GID, user namespace mappings, directory/socket permissions, and SELinux/AppArmor policies. Manage stale pathnames after confirming the old server has stopped, use bounded readiness/retries, and grant volumes only to containers needing connect permissions. Java NIO supports pathname Unix-domain sockets from Java 16 via `UnixDomainSocketAddress`, `ServerSocketChannel`, and `SocketChannel`; this is a stable API still applicable in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [JEP 380 – Unix-Domain Socket Channels](https://openjdk.org/jeps/380)
 - [Java API – UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html)

@@ -1,35 +1,35 @@
-# `JavaCompiler.CompilationTask` và kết quả biên dịch trong Java
+# `JavaCompiler.CompilationTask` and Compilation Results in Java
 
-## 1. Học gì từ một tác vụ biên dịch?
+## 1. What Can You Learn from a Compilation Task?
 
-Java có API biên dịch chương trình ngay trong một ứng dụng Java, đặt trong package `javax.tools` của module chuẩn `java.compiler`. API này hữu ích khi xây dựng trình kiểm tra mã, IDE, công cụ sinh mã, bộ kiểm thử mã do người dùng nhập hoặc hệ thống build tùy biến. Nó vẫn là API **hiện hành trong Java 17+**.
+Java provides an API to compile programs directly inside a Java application, located in the `javax.tools` package of the standard `java.compiler` module. This API is useful when building code checkers, IDEs, code generators, test harnesses for user-supplied code, or custom build systems. It remains a **current API in Java 17+**.
 
-Cần phân biệt rõ ba bước:
+Three steps must be clearly distinguished:
 
-1. **Tạo tác vụ** bằng `JavaCompiler.getTask(...)`: xác định source, options, file manager và nơi nhận chẩn đoán. Tác vụ chưa thực thi biên dịch.
-2. **Chạy tác vụ** bằng `JavaCompiler.CompilationTask.call()`: thực sự chạy compiler và thu về `Boolean` cho biết biên dịch có lỗi hay không.
-3. **Đọc kết quả chi tiết** qua `DiagnosticCollector` hoặc `DiagnosticListener`, cùng sản phẩm đầu ra (`.class` hoặc artifact tùy file manager). `Boolean` không chứa thông báo lỗi, vị trí lỗi hay nội dung các class sinh ra.
+1. **Create the task** with `JavaCompiler.getTask(...)`: specifies the sources, options, file manager, and diagnostic receiver. The task has not executed compilation yet.
+2. **Run the task** with `JavaCompiler.CompilationTask.call()`: actually runs the compiler and returns a `Boolean` indicating whether compilation had any errors.
+3. **Read the detailed results** via `DiagnosticCollector` or `DiagnosticListener`, along with the output artifacts (`.class` files or artifacts depending on the file manager). The `Boolean` does not contain error messages, error locations, or the contents of the generated classes.
 
-Ví dụ: JavaCompiler có thể nhận source trong bộ nhớ thông qua `JavaFileObject`, kiểm tra nó, trả `false` nếu source sai kiểu, và cung cấp một diagnostic có `Kind.ERROR`. Không phải gọi một tiến trình `javac` bằng `ProcessBuilder` mới làm được điều này.
+For example, `JavaCompiler` can accept source in memory via `JavaFileObject`, check it, return `false` if the source has a type error, and provide a diagnostic with `Kind.ERROR`. You do not have to spawn a `javac` process with `ProcessBuilder` to do this.
 
-### Các kiểu cần nhớ
+### Key Types to Remember
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `ToolProvider.getSystemJavaCompiler()` | Lấy compiler do runtime cung cấp; có thể trả `null` khi runtime không có compiler |
-| `JavaCompiler` | Factory tạo tác vụ biên dịch và file manager |
-| `JavaCompiler.CompilationTask` | Một tác vụ biên dịch **chỉ chạy một lần** |
-| `JavaFileObject` | Đại diện source Java hoặc sản phẩm compiler |
-| `StandardJavaFileManager` | Quản lý source/output thường nằm trên filesystem và các vị trí như classpath |
-| `DiagnosticListener` | Nhận sự kiện lỗi, cảnh báo, ghi chú từ compiler |
-| `DiagnosticCollector` | Implementation của listener lưu lại danh sách `Diagnostic` |
-| `Diagnostic` | Mức độ, file nguồn, vị trí và thông báo lỗi/cảnh báo |
+| `ToolProvider.getSystemJavaCompiler()` | Obtains the compiler provided by the runtime; may return `null` when the runtime has no compiler |
+| `JavaCompiler` | Factory that creates compilation tasks and file managers |
+| `JavaCompiler.CompilationTask` | A compilation task **that runs only once** |
+| `JavaFileObject` | Represents a Java source or compiler artifact |
+| `StandardJavaFileManager` | Manages sources/outputs typically on the filesystem and locations such as classpath |
+| `DiagnosticListener` | Receives error, warning, and note events from the compiler |
+| `DiagnosticCollector` | A listener implementation that stores a list of `Diagnostic` objects |
+| `Diagnostic` | Severity, source file, position, and error/warning message |
 
-**Điểm mấu chốt:** `CompilationTask` là công việc biên dịch đang chờ chạy, **không phải đối tượng chứa kết quả sau biên dịch**. Giá trị trả về của `call()` và các diagnostics là hai đầu ra khác nhau, có nhiệm vụ bổ sung cho nhau.
+**Core point:** `CompilationTask` is a pending compilation job waiting to run, **not an object holding post-compilation results**. The return value of `call()` and the diagnostics are two distinct outputs with complementary roles.
 
-## 2. Tạo `CompilationTask`: chính xác sáu tham số của `getTask`
+## 2. Creating a `CompilationTask`: Exactly Six Parameters of `getTask`
 
-Chữ ký API:
+API signature:
 
 ~~~java
 JavaCompiler.CompilationTask getTask(
@@ -42,18 +42,18 @@ JavaCompiler.CompilationTask getTask(
 );
 ~~~
 
-Đây là **chữ ký phương thức minh họa trong interface `JavaCompiler`**, không phải chương trình chạy độc lập.
+This is an **illustrative method signature in the `JavaCompiler` interface**, not a standalone runnable program.
 
-| Tham số | Ý nghĩa và cách sử dụng |
+| Parameter | Meaning and usage |
 | --- | --- |
-| `out` | `Writer` nhận các đầu ra không được biểu diễn thành diagnostic; nếu `null`, compiler mặc định ghi ra `System.err` |
-| `fileManager` | Cách compiler tìm source, dependency và ghi output. Với ứng dụng thông thường, dùng `compiler.getStandardFileManager(...)` và đóng khi xong |
-| `diagnosticListener` | Nơi nhận các lỗi/cảnh báo cấu trúc; dùng `DiagnosticCollector<JavaFileObject>` nếu muốn đọc sau khi chạy. Nếu `null`, compiler sử dụng cách báo lỗi mặc định |
-| `options` | Các option như `--release`, `-d`, `--class-path`, `--module-path`, `-proc:none`; thường dùng `List.of(...)`; `null` nghĩa là không truyền option |
-| `classes` | **Tên class cần đưa vào annotation processing**, không phải source code thông thường hay danh sách file phải biên dịch; với biên dịch source bình thường, truyền `null` |
-| `compilationUnits` | Danh sách `JavaFileObject` loại `SOURCE` đại diện cho các đơn vị source cần biên dịch |
+| `out` | `Writer` receiving output not represented as diagnostics; if `null`, the compiler defaults to writing to `System.err` |
+| `fileManager` | How the compiler locates sources, dependencies, and writes outputs. For typical applications, use `compiler.getStandardFileManager(...)` and close it when done |
+| `diagnosticListener` | Receiver for structured errors/warnings; use `DiagnosticCollector<JavaFileObject>` if you want to read them after the run. If `null`, the compiler uses default error reporting |
+| `options` | Options such as `--release`, `-d`, `--class-path`, `--module-path`, `-proc:none`; commonly `List.of(...)`; `null` means no options passed |
+| `classes` | **Class names to submit for annotation processing**, not regular source code or a list of files to compile; for normal source compilation, pass `null` |
+| `compilationUnits` | List of `JavaFileObject` of kind `SOURCE` representing the source units to compile |
 
-Ví dụ tạo tác vụ sau khi đã chuẩn bị `compiler`, `fileManager`, `diagnostics`, `sourceFiles` và `outputDir`:
+Example of creating a task after preparing `compiler`, `fileManager`, `diagnostics`, `sourceFiles`, and `outputDir`:
 
 ~~~java
 JavaCompiler.CompilationTask task = compiler.getTask(
@@ -66,47 +66,47 @@ JavaCompiler.CompilationTask task = compiler.getTask(
 );
 ~~~
 
-Đây là **mã ghép vào ngữ cảnh**, các biến nói trên phải được khai báo trước. Ý nghĩa từng option:
+This is **context-dependent code**; the variables above must be declared beforehand. Meaning of each option:
 
-- `--release 17`: biên dịch theo bộ API và ngôn ngữ hướng đến Java 17; có thể dùng khi chạy compiler JDK 17 hoặc mới hơn có hỗ trợ release này. Đừng dùng riêng `-source` mà quên tính tương thích API của thư viện.
-- `-d <dir>`: đặt thư mục chứa output `.class`. Thư mục cần được chuẩn bị trước; ví dụ đầy đủ sẽ tự tạo thư mục tạm.
-- `-proc:none`: không chạy annotation processors được phát hiện trong quá trình biên dịch. Ví dụ sử dụng điều này để tập trung vào kiểm tra Java thông thường. Nếu ứng dụng thực sự cần generate code qua annotation processing, hãy cấu hình xử lý riêng và có chủ đích.
-- `--class-path`, `--module-path` hoặc cấu hình `StandardJavaFileManager`: cần khi source phụ thuộc thư viện/module không có sẵn. Không được cho rằng `getTask` tự tải dependency từ Internet.
+- `--release 17`: compiles against the API set and language targeting Java 17; usable when running a JDK 17 or newer compiler that supports this release. Do not use `-source` alone while forgetting library API compatibility.
+- `-d <dir>`: sets the directory for `.class` output. The directory must be prepared beforehand; the complete example creates a temporary directory itself.
+- `-proc:none`: does not run annotation processors discovered during compilation. The example uses this to focus on regular Java checking. If the application actually needs to generate code via annotation processing, configure processing explicitly and intentionally.
+- `--class-path`, `--module-path`, or `StandardJavaFileManager` configuration: needed when sources depend on unavailable libraries/modules. Do not assume `getTask` automatically downloads dependencies from the Internet.
 
-`getTask(...)` chỉ trả về tác vụ chưa chạy. Các thiết lập tùy chọn như `task.setLocale(...)`, `task.setProcessors(...)` và `task.addModules(...)` (khi áp dụng) cần được thực hiện **trước** `call()`; các thiết lập này không hợp lệ khi tác vụ đã bắt đầu.
+`getTask(...)` only returns an unstarted task. Optional settings such as `task.setLocale(...)`, `task.setProcessors(...)`, and `task.addModules(...)` (when applicable) must be applied **before** `call()`; these settings are invalid once the task has started.
 
-## 3. Chạy `call()` và hiểu đúng `Boolean`
+## 3. Running `call()` and Understanding `Boolean` Properly
 
 ~~~java
 Boolean result = task.call();
 boolean compiledWithoutErrors = Boolean.TRUE.equals(result);
 ~~~
 
-Đây là đoạn dùng khi đã có `task`. Theo hợp đồng `CompilationTask.call()`:
+This snippet is used once `task` exists. According to the `CompilationTask.call()` contract:
 
-- Trả về `true` **khi và chỉ khi các source được biên dịch mà không có lỗi**.
-- Trả về `false` khi quá trình biên dịch báo lỗi, chẳng hạn cú pháp sai hoặc một biểu thức không tương thích kiểu. Một số warning có thể xuất hiện khi kết quả vẫn `true`.
-- **Chỉ được gọi một lần trên mỗi `CompilationTask`.** Gọi `task.call()` lần thứ hai sẽ ném `IllegalStateException`, cho dù lần đầu thành công hay thất bại. Muốn biên dịch tiếp, hãy tạo **tác vụ mới** từ `getTask(...)`.
-- `call()` có thể ném `RuntimeException` khi có lỗi không thể phục hồi trong thành phần do ứng dụng cung cấp (ví dụ listener hoặc file manager tự viết); đây không phải lỗi source thông thường được mã hóa thành `false`.
-- `getTask(...)` có thể ném `IllegalArgumentException` với option không hợp lệ hoặc `compilationUnits` không phải source. Đó là lỗi cấu hình đầu vào, không phải một diagnostic của Java source.
+- Returns `true` **if and only if all compilation units compiled without errors**.
+- Returns `false` when compilation reports errors, such as invalid syntax or a type-incompatible expression. Warnings may still appear when the result is `true`.
+- **May only be called once per `CompilationTask`.** Calling `task.call()` a second time throws `IllegalStateException`, regardless of whether the first call succeeded or failed. To compile again, create a **new task** from `getTask(...)`.
+- `call()` may throw `RuntimeException` on unrecoverable errors in application-supplied components (for example, a custom listener or file manager); this is not a normal source error encoded as `false`.
+- `getTask(...)` may throw `IllegalArgumentException` for invalid options or `compilationUnits` that are not sources. That is an input configuration error, not a Java source diagnostic.
 
-**`true` không đồng nghĩa chương trình đã chạy thành công.** Nó chỉ nói rằng compiler biên dịch source không có lỗi. Không có phương thức `main`, sai điều kiện nghiệp vụ, lỗi khi chạy, sự cố truy cập tài nguyên hoặc thiếu dependency lúc runtime vẫn có thể xảy ra sau đó.
+**`true` does not mean the program ran successfully.** It only says the compiler compiled the sources without error. A missing `main` method, flawed business logic, runtime errors, resource access failures, or missing runtime dependencies can still occur afterward.
 
-**`false` không bảo đảm thư mục output hoàn toàn rỗng.** Khi biên dịch nhiều đơn vị, compiler có thể đã ghi một số output trước khi phát hiện lỗi ở đơn vị khác; thư mục output cũ cũng có thể chứa class từ lần biên dịch trước. Hãy coi `false` là trạng thái **không được phép phát hành hoặc nạp** tập output của lần build đó. Dùng thư mục riêng cho mỗi lượt hoặc dọn output theo chiến lược build đáng tin cậy.
+**`false` does not guarantee the output directory is completely empty.** When compiling multiple units, the compiler may have already written some outputs before detecting an error in another unit; an existing output directory may also contain classes from a previous compilation. Treat `false` as a state in which **publishing or loading** that build's output set is disallowed. Use a dedicated directory per run or clean outputs with a reliable build strategy.
 
-### Một `CompilationTask` khác gì chạy lệnh `javac`?
+### How Does a `CompilationTask` Differ from Running `javac`?
 
-| Hình thức | Kết quả chính | Cách lấy diagnostic |
+| Form | Primary result | How diagnostics are obtained |
 | --- | --- | --- |
-| `CompilationTask.call()` | `Boolean` của tác vụ | `DiagnosticListener`/`DiagnosticCollector` |
-| `JavaCompiler.run(...)` (Tool API) | Mã trả về dạng `int` | Các stream của công cụ |
-| CLI `javac ...` | Exit code của process | Terminal stdout/stderr hoặc các option của `javac` |
+| `CompilationTask.call()` | Task `Boolean` | `DiagnosticListener`/`DiagnosticCollector` |
+| `JavaCompiler.run(...)` (Tool API) | `int` return code | The tool's streams |
+| CLI `javac ...` | Process exit code | Terminal stdout/stderr or `javac` options |
 
-Đừng áp dụng công thức `exitCode == 0` cho `CompilationTask.call()`: API này trả `Boolean`, không trả `int`.
+Do not apply the `exitCode == 0` formula to `CompilationTask.call()`: this API returns `Boolean`, not `int`.
 
-## 4. `DiagnosticCollector`: lấy nguyên nhân và vị trí lỗi
+## 4. `DiagnosticCollector`: Getting Error Causes and Locations
 
-Tạo collector và dùng nó làm `diagnosticListener`:
+Create a collector and pass it as `diagnosticListener`:
 
 ~~~java
 DiagnosticCollector<JavaFileObject> diagnostics =
@@ -115,13 +115,13 @@ DiagnosticCollector<JavaFileObject> diagnostics =
 try (StandardJavaFileManager fileManager =
         compiler.getStandardFileManager(
                 diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
-    // Tạo task với cùng diagnostics và fileManager, sau đó gọi task.call().
+    // Create the task with the same diagnostics and fileManager, then call task.call().
 }
 ~~~
 
-Đây là **đoạn minh họa trong method đã có biến `compiler`**, cần các import trong chương trình hoàn chỉnh ở phần 5. `StandardJavaFileManager` triển khai `Closeable` nên dùng try-with-resources.
+This is an **illustrative snippet inside a method that already has `compiler`**, requiring the imports shown in the complete program in section 5. `StandardJavaFileManager` implements `Closeable`, so use `try-with-resources`.
 
-Sau `call()`, lặp danh sách:
+After `call()`, iterate through the list:
 
 ~~~java
 for (Diagnostic<? extends JavaFileObject> diagnostic
@@ -139,23 +139,23 @@ for (Diagnostic<? extends JavaFileObject> diagnostic
 }
 ~~~
 
-Đây là **đoạn ghép vào ngữ cảnh `diagnostics`**, không phải chương trình độc lập.
+This is a **snippet fitting into a `diagnostics` context**, not a standalone program.
 
-Một `Diagnostic` có những thông tin thiết yếu:
+A `Diagnostic` provides essential information:
 
-- `getKind()`: loại diagnostic. `ERROR` là lỗi, `WARNING`/`MANDATORY_WARNING` là cảnh báo, `NOTE` là ghi chú; còn có `OTHER`.
-- `getSource()`: `JavaFileObject` liên quan đến lỗi; **có thể là `null`** cho một số diagnostic không gắn với file.
-- `getLineNumber()` và `getColumnNumber()`: đánh số từ **1**, hoặc `Diagnostic.NOPOS` khi không có vị trí. Không giả định mọi diagnostic đều có dòng/cột.
-- `getMessage(Locale)`: mô tả chi tiết; wording có thể phụ thuộc **JDK/compiler và locale**, không nên snapshot chuỗi này trong test xuyên phiên bản.
-- `getCode()`: mã lỗi, **phụ thuộc implementation** và có thể `null`; hữu ích khi debug compiler cụ thể, không phải định danh lỗi portable giữa mọi compiler.
+- `getKind()`: diagnostic kind. `ERROR` is an error, `WARNING`/`MANDATORY_WARNING` are warnings, `NOTE` is a note; there is also `OTHER`.
+- `getSource()`: the `JavaFileObject` associated with the error; **may be `null`** for diagnostics not tied to a file.
+- `getLineNumber()` and `getColumnNumber()`: **1-based**, or `Diagnostic.NOPOS` when no position is available. Do not assume every diagnostic has a line/column.
+- `getMessage(Locale)`: detailed description; wording may depend on **JDK/compiler and locale**, so do not snapshot this string in cross-version tests.
+- `getCode()`: error code, **implementation-dependent** and possibly `null`; useful when debugging a specific compiler, not a portable error identifier across all compilers.
 
-**Đừng trộn `status` và số diagnostic:** `true` không nhất thiết đồng nghĩa diagnostics trống, vì còn warning/note. Một lỗi source có thể tạo nhiều thông báo `ERROR` liên quan; số lượng và nội dung thông báo không nên hardcode khi kiểm tra trên nhiều phiên bản JDK. Nếu chỉ cần biết có lỗi hay không, dùng `diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)`.
+**Do not conflate `status` with diagnostic count:** `true` does not necessarily mean diagnostics are empty, because warnings/notes may exist. A single source error may generate multiple related `ERROR` messages; message counts and wording should not be hardcoded when testing across JDK versions. If you only need to know whether an error occurred, use `diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)`.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: biên dịch source trong bộ nhớ
+## 5. Complete Java 17+ Program: Compiling In-Memory Sources
 
-Ví dụ dưới đây tự chứa một chương trình Java, tạo **hai tác vụ khác nhau**: source hợp lệ và source lỗi kiểu. Nó quan sát `call()`, diagnostic và việc gọi task lần thứ hai bị chặn. Mã nguồn cần kiểm tra nằm trong bộ nhớ thông qua `SimpleJavaFileObject`; các file `.class` được ghi vào thư mục tạm và được dọn sau thử nghiệm.
+The example below is a self-contained Java program creating **two different tasks**: a valid source and a source with a type error. It observes `call()`, diagnostics, and the rejection of calling a task a second time. The source code under test lives in memory via `SimpleJavaFileObject`; `.class` files are written to a temporary directory and cleaned up after the experiment.
 
-Tạo tệp **`CompilationTaskDemo.java`**:
+Create the file **`CompilationTaskDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -177,7 +177,7 @@ import javax.tools.StandardJavaFileManager;
 import javax.tools.ToolProvider;
 
 public final class CompilationTaskDemo {
-    // Một source .java được tạo từ chuỗi, không cần tệp .java trên đĩa.
+    // A .java source created from a string, no .java file on disk required.
     private static final class StringSource extends SimpleJavaFileObject {
         private final String text;
 
@@ -221,7 +221,7 @@ public final class CompilationTaskDemo {
 
             Boolean success = task.call();
 
-            // Task là one-shot: gọi lại phải báo IllegalStateException.
+            // Task is one-shot: calling again must throw IllegalStateException.
             boolean secondCallRejected;
             try {
                 task.call();
@@ -270,7 +270,7 @@ public final class CompilationTaskDemo {
             System.out.println("Broken task called twice: "
                     + broken.secondCallRejected());
         } finally {
-            // Đóng stream đi bộ cây trước khi xóa để tương thích Windows.
+            // Close the tree-walk stream before deleting for Windows compatibility.
             List<Path> paths;
             try (Stream<Path> walk = Files.walk(outputDir)) {
                 paths = walk.sorted(Comparator.reverseOrder()).toList();
@@ -283,14 +283,14 @@ public final class CompilationTaskDemo {
 }
 ~~~
 
-Chạy trong thư mục chứa tệp bằng **JDK 17+ có module `jdk.compiler`**:
+Run in the directory containing the file using **JDK 17+ with the `jdk.compiler` module**:
 
 ~~~bash
 javac CompilationTaskDemo.java
 java CompilationTaskDemo
 ~~~
 
-Stdout của chương trình với JDK chuẩn hỗ trợ Java 17:
+Program stdout on a standard JDK supporting Java 17:
 
 ~~~text
 Good compiled: true
@@ -302,20 +302,20 @@ Broken has errors: true
 Broken task called twice: true
 ~~~
 
-Ở đây hai dòng `task called twice: true` có nghĩa là lần gọi thứ hai **đã bị từ chối đúng hợp đồng**, không phải đã biên dịch lại. Diagnostic chi tiết của `Broken` được collector giữ, nhưng chương trình chỉ in việc **có ít nhất một lỗi** để tránh phụ thuộc thông báo và số lượng lỗi cụ thể theo compiler/JDK.
+Here, the two lines `task called twice: true` mean the second call **was rejected per contract**, not that it compiled again. Detailed diagnostics for `Broken` are retained by the collector, but the program only prints **whether at least one error exists** to avoid depending on compiler/JDK-specific messages and error counts.
 
-**Giải thích cơ chế:**
+**Mechanism explanation:**
 
-1. `StringSource` là `JavaFileObject` có `Kind.SOURCE`, URI đuôi `.java` và nội dung trả về từ `getCharContent(...)`. Đây là cách chuẩn để đưa source dạng chuỗi vào compiler mà không phải tạo file `Good.java`/`Broken.java`.
-2. `compile(...)` tạo **collector và manager riêng** cho mỗi lượt; vì vậy diagnostics của lượt tốt không lẫn với lượt lỗi.
-3. `getTask(...)` tạo đối tượng chưa chạy. Chỉ `call()` mới khởi động biên dịch và có thể tạo output.
-4. Source `Good` hợp lệ và output được ghi vào `Good.class` trong thư mục tạm. Source `Broken` cố trả `String` từ method khai báo `int`, tạo ít nhất một `Kind.ERROR`; `call()` trả `false`.
-5. Trong cả hai trường hợp, gọi lại cùng task sẽ bị từ chối. Muốn chạy lượt tiếp theo, chương trình tạo `CompilationTask` mới.
-6. `StandardJavaFileManager` đóng theo try-with-resources; file `.class` tạm được xóa ở `finally`. Ví dụ chỉ **biên dịch**, không nạp hoặc chạy `Good.class`.
+1. `StringSource` is a `JavaFileObject` with `Kind.SOURCE`, a `.java`-suffixed URI, and content returned from `getCharContent(...)`. This is the standard way to feed string-based source code to the compiler without creating `Good.java`/`Broken.java` files.
+2. `compile(...)` creates **a separate collector and manager** for each run; therefore, diagnostics from the good run do not mix with the failing run.
+3. `getTask(...)` creates an unstarted object. Only `call()` starts compilation and may produce output.
+4. The `Good` source is valid and output is written to `Good.class` in the temporary directory. The `Broken` source attempts to return a `String` from a method declared as `int`, producing at least one `Kind.ERROR`; `call()` returns `false`.
+5. In both cases, calling the same task again is rejected. To run a subsequent pass, the program creates a new `CompilationTask`.
+6. `StandardJavaFileManager` is closed via `try-with-resources`; temporary `.class` files are deleted in `finally`. The example only **compiles**, without loading or running `Good.class`.
 
-### Nếu muốn log diagnostic thực tế
+### If You Want to Log Actual Diagnostics
 
-Thay vì chỉ đếm error, tại nơi đã có `diagnostics`, có thể log:
+Instead of merely counting errors, wherever `diagnostics` is in scope you can log:
 
 ~~~java
 for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
@@ -329,68 +329,68 @@ for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
 }
 ~~~
 
-Đoạn này là **minh họa đặt bên trong phương thức `compile` trước khi thoát try-with-resources**; nếu thêm vào chương trình ở trên, stderr sẽ có thông báo lỗi của compiler, còn stdout mô tả ở trên không đổi. Đừng hardcode chính văn diagnostic cho mọi phiên bản JDK.
+This is an **illustrative snippet placed inside the `compile` method before exiting `try-with-resources`**; if added to the program above, `stderr` will contain the compiler error message while the `stdout` shown above remains unchanged. Do not hardcode exact diagnostic text across JDK versions.
 
-## 6. Khi chạy nhiều tác vụ: kết quả, file manager, processor
+## 6. When Running Multiple Tasks: Results, File Manager, Processors
 
-### Tạo task mới mỗi lượt
+### Create a New Task Each Run
 
-Mỗi `CompilationTask` là **one-shot**. Muốn biên dịch một project sau khi source thay đổi, lấy một tác vụ mới. `JavaCompiler` có thể được dùng để tạo nhiều task tuần tự. `StandardJavaFileManager` có thể tái sử dụng giữa các task (đôi khi tiết kiệm đọc lại JAR), nhưng việc tái sử dụng file manager không làm task cũ được gọi lại. Hãy đóng file manager khi owner không còn dùng và kiểm soát đồng thời nếu chia sẻ giữa các thread.
+Each `CompilationTask` is **one-shot**. To recompile a project after source changes, obtain a new task. `JavaCompiler` can be used to create multiple sequential tasks. `StandardJavaFileManager` can be reused across tasks (sometimes saving JAR re-reads), but reusing the file manager does not make an old task callable again. Close the file manager when the owner no longer needs it and control concurrency if sharing across threads.
 
-### Quản lý đầu ra như một build có trạng thái
+### Manage Outputs as a Stateful Build
 
-Không dùng `call() == true` làm bằng chứng duy nhất rằng tất cả class files đúng nơi hoặc đang là bản mới nhất. Kiểm tra thư mục output, quản lý output sạch cho từng build, phân biệt lỗi compiler với lỗi ghi file và chỉ xuất bản artifact khi toàn bộ các bước cần thiết đều thành công.
+Do not use `call() == true` as the sole proof that all class files are in the right place or up to date. Inspect the output directory, maintain clean outputs per build, distinguish compiler errors from file-writing errors, and only publish artifacts when all required steps succeed.
 
-Ví dụ với nhiều source, nếu một unit lỗi và unit khác đã có class output, `call()` vẫn là `false` cho cả task. Đừng lấy class còn nằm trên đĩa làm dấu hiệu “build thành công”.
+For instance, with multiple sources, if one unit fails and another unit already produced class output, `call()` still returns `false` for the whole task. Do not treat classes remaining on disk as a sign of a "successful build".
 
-### Diagnostic và exception khác nhau
+### Diagnostics and Exceptions Are Different
 
-- **Lỗi source** thường được trả dưới dạng diagnostic `ERROR` và `call() == false`.
-- **Option/configuration sai** có thể làm `getTask(...)` ném `IllegalArgumentException` trước khi compile.
-- **Thành phần tùy biến của ứng dụng bị lỗi nặng** (file manager, listener, custom `JavaFileObject`) có thể gây `RuntimeException`.
-- **Không có compiler**: `ToolProvider.getSystemJavaCompiler()` có thể trả `null`, thường do chạy trên runtime image không bao gồm `jdk.compiler`. Khi đó phải dùng JDK/runtime có compiler hoặc cung cấp toolchain thích hợp.
+- **Source errors** are normally reported as `ERROR` diagnostics and `call() == false`.
+- **Invalid options/configuration** may cause `getTask(...)` to throw `IllegalArgumentException` before compiling.
+- **Severe failures in application-supplied components** (custom file manager, listener, custom `JavaFileObject`) may throw `RuntimeException`.
+- **Missing compiler**: `ToolProvider.getSystemJavaCompiler()` may return `null`, usually due to running on a runtime image without `jdk.compiler`. In that case, use a JDK/runtime with a compiler or provide an appropriate toolchain.
 
-### Annotation processing có thể thay đổi kết quả
+### Annotation Processing Can Change Results
 
-Annotation processor có thể phát sinh source/class, cảnh báo hoặc lỗi trong cùng task. Nếu muốn chạy processor do ứng dụng quản lý, cần cấu hình processors, paths và options có chủ đích. `task.setProcessors(...)` phải gọi **trước** `call()`; không thể thay processor trên một task đã chạy. Ví dụ dùng `-proc:none` nên không chạy processor, giúp minh họa kết quả lõi.
+Annotation processors can generate sources/classes, warnings, or errors within the same task. If you want to run application-managed processors, configure processors, paths, and options intentionally. `task.setProcessors(...)` must be called **before** `call()`; processors cannot be changed on a task that has already run. The example uses `-proc:none` so no processors run, helping demonstrate the core outcome.
 
-Không biên dịch source không tin cậy như thể đó là sandbox bảo mật: một pipeline có processor hoặc công cụ tích hợp có thể thực thi code ở giai đoạn build. Muốn cô lập quá trình build/runtime cần thiết kế isolation riêng, không dựa vào việc `CompilationTask` trả `Boolean`.
+Do not compile untrusted sources as if the compiler were a security sandbox: a pipeline with processors or integrated tools can execute code during the build phase. Isolating build/runtime execution requires separate isolation design, not relying on `CompilationTask` returning `Boolean`.
 
-### Module và classpath
+### Modules and Classpath
 
-Chương trình ví dụ chạy trên **classpath** để dễ thử bằng `javac` và `java`. Với code ứng dụng chạy trong một **named module**, khai báo `requires java.compiler;` để dùng `javax.tools`. Đảm bảo runtime image có module triển khai compiler (`jdk.compiler`) nếu cần gọi `getSystemJavaCompiler()`. Khi biên dịch source modular, cân nhắc `--module-path`, `--module-source-path`, `--module` và file manager locations tương ứng; đặt option theo cấu trúc project và toolchain thực tế.
+The example program runs on the **classpath** to make testing with `javac` and `java` straightforward. For application code running in a **named module**, declare `requires java.compiler;` to use `javax.tools`. Ensure the runtime image includes the compiler implementation module (`jdk.compiler`) if `getSystemJavaCompiler()` must be called. When compiling modular sources, consider `--module-path`, `--module-source-path`, `--module`, and corresponding file manager locations; set options according to the actual project structure and toolchain.
 
-## 7. Lỗi thường gặp
+## 7. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`getTask` đã compile” | `getTask` tạo task; `call` mới thực thi |
-| “`call()` trả exit code” | `CompilationTask.call()` trả `Boolean`; exit code thuộc CLI hoặc `Tool.run` |
-| “`true` nghĩa là không có warning” | Warning/note vẫn có thể tồn tại khi compiler không có lỗi |
-| “`false` nghĩa là không có file output” | Output có thể sinh một phần hoặc còn từ build trước |
-| “Gọi `call` lại để compile lần hai” | Task chỉ chạy một lần, gọi lại ném `IllegalStateException` |
-| “`classes` là danh sách file `.java`” | `classes` dành cho tên class được xử lý bởi annotation processing; source nằm ở `compilationUnits` |
-| “Đọc chi tiết lỗi từ `Boolean`” | Dùng `DiagnosticListener`/`DiagnosticCollector` |
-| “Diagnostic luôn có file/dòng/cột” | `getSource()` có thể `null`; position có thể `NOPOS` |
-| “Thông báo lỗi giống nhau trên mọi JDK” | `getMessage` và `getCode` phụ thuộc compiler/locale |
-| “Đóng `CompilationTask`” | Task không có lifecycle close; đóng **file manager** và các resource do ứng dụng sở hữu |
+| "`getTask` already compiled" | `getTask` creates the task; `call` executes it |
+| "`call()` returns an exit code" | `CompilationTask.call()` returns `Boolean`; exit codes belong to CLI or `Tool.run` |
+| "`true` means no warnings" | Warnings/notes may still exist when the compiler has no errors |
+| "`false` means no output files" | Output may be partially generated or left over from a previous build |
+| "Call `call` again to compile a second time" | A task runs only once; calling again throws `IllegalStateException` |
+| "`classes` is the list of `.java` files" | `classes` is for class names processed by annotation processing; sources belong in `compilationUnits` |
+| "Read error details from the `Boolean`" | Use `DiagnosticListener`/`DiagnosticCollector` |
+| "Diagnostics always have file/line/column" | `getSource()` may be `null`; positions may be `NOPOS` |
+| "Error messages are identical across all JDKs" | `getMessage` and `getCode` depend on the compiler/locale |
+| "Close `CompilationTask`" | A task has no close lifecycle; close the **file manager** and application-owned resources |
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-1. **Tạo task với `getTask` rồi chưa gọi `call` có file `.class` chưa?** Không thể giả định có output do task đó; compiler chưa chạy.
-2. **`call` trả `false` nhưng chỉ thấy một vài `.class` thì build thành công chưa?** Chưa; kết quả task báo biên dịch có lỗi.
-3. **Muốn biết source lỗi ở dòng nào?** Lấy các `Diagnostic` từ collector và đọc `getLineNumber()`, `getColumnNumber()` nếu khác `NOPOS`.
-4. **Muốn biên dịch lại một source khác?** Tạo `CompilationTask` mới; không gọi lại task cũ.
-5. **Tại sao `getSystemJavaCompiler()` trả null trên một runtime tùy chỉnh?** Compiler implementation, thường là module `jdk.compiler`, có thể không nằm trong runtime image.
-6. **`call() == true` đã kiểm thử logic nghiệp vụ chưa?** Chưa; biên dịch thành công không thay thế chạy unit tests và kiểm thử thực thi.
-7. **Làm sao tránh log lỗi phụ thuộc ngôn ngữ/JDK khi viết test?** Kiểm tra `Kind.ERROR`, kết quả task và những thuộc tính được contract bảo đảm; tránh so sánh nguyên văn `getMessage(Locale)`.
+1. **After creating a task with `getTask` and not yet calling `call`, are there `.class` files?** You cannot assume any output from that task exists; the compiler has not run yet.
+2. **`call` returns `false`, yet a few `.class` files appear—did the build succeed?** No; the task result reports that compilation had errors.
+3. **How do you find which line had a source error?** Retrieve the `Diagnostic` objects from the collector and read `getLineNumber()` and `getColumnNumber()` if different from `NOPOS`.
+4. **How do you recompile another source?** Create a new `CompilationTask`; do not re-invoke the old task.
+5. **Why does `getSystemJavaCompiler()` return `null` on a custom runtime?** The compiler implementation, typically the `jdk.compiler` module, may not be included in the runtime image.
+6. **Does `call() == true` test business logic?** No; successful compilation does not replace running unit tests and execution testing.
+7. **How do you avoid language/JDK-dependent error logs when writing tests?** Check `Kind.ERROR`, the task result, and contract-guaranteed properties; avoid comparing `getMessage(Locale)` verbatim.
 
-## 9. Nguồn tham khảo chính thức, còn hiệu lực
+## 9. Official, Current References
 
-- [Java SE 25 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): chữ ký `getTask`, file manager, các tham số.
-- [Java SE 25 — `JavaCompiler.CompilationTask`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.CompilationTask.html): `call()` trả `Boolean`, chạy một lần, `setProcessors`, `setLocale`, `addModules`.
-- [Java SE 25 — `Diagnostic`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html): loại diagnostic, vị trí và thông điệp.
-- [Java SE 25 — `DiagnosticCollector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): thu thập diagnostics.
-- [Java SE 25 — `ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html): lấy system compiler và trường hợp trả `null`.
+- [Java SE 25 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask` signature, file manager, parameters.
+- [Java SE 25 — `JavaCompiler.CompilationTask`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.CompilationTask.html): `call()` returning `Boolean`, single-use execution, `setProcessors`, `setLocale`, `addModules`.
+- [Java SE 25 — `Diagnostic`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html): diagnostic kind, positions, and messages.
+- [Java SE 25 — `DiagnosticCollector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): collecting diagnostics.
+- [Java SE 25 — `ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html): obtaining the system compiler and `null` return cases.
 
-Tư duy đúng khi dùng API: **`getTask` chuẩn bị → `call` thực thi đúng một lần → `Boolean` nói trạng thái biên dịch → `DiagnosticCollector` giải thích lỗi/cảnh báo → file manager quản lý các output.**
+The right mental model for using the API: **`getTask` prepares → `call` executes exactly once → `Boolean` reports compilation status → `DiagnosticCollector` explains errors/warnings → file manager manages outputs.**

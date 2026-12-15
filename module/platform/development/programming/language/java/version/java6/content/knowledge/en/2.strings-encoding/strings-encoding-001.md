@@ -1,8 +1,8 @@
-# String.isEmpty và phân biệt chuỗi rỗng với giá trị null
+# String.isEmpty and Distinguishing an Empty String from a null Value
 
-## 1. Hai câu hỏi khác nhau: có chuỗi không, và chuỗi có nội dung không?
+## 1. Two Different Questions: Is There a String, and Does the String Have Content?
 
-Biến kiểu `String` giữ một **tham chiếu** tới đối tượng chuỗi hoặc giữ `null`. Chuỗi rỗng `""` là một giá trị chuỗi hợp lệ, chỉ có độ dài bằng không.
+A `String` variable holds a **reference** to a string object or holds `null`. The empty string `""` is a valid string value that simply has a length of zero.
 
 ```java
 String missing = null;
@@ -10,25 +10,25 @@ String empty = "";
 String text = "Java";
 ```
 
-Đoạn khai báo trên minh họa ba trạng thái, không phải một chương trình độc lập:
+The declarations above illustrate three states, not a standalone program:
 
-- `missing`: không tham chiếu tới đối tượng `String`.
-- `empty`: có chuỗi nhưng không có phần tử nội dung.
-- `text`: có chuỗi với nội dung `Java`.
+- `missing`: does not reference a `String` object.
+- `empty`: there is a string, but it has no content elements.
+- `text`: there is a string with the content `Java`.
 
-Phân biệt này quan trọng khi xử lý dữ liệu: người dùng chưa cung cấp tên khác với chủ động xóa tên; một cấu hình không có giá trị khác với một cấu hình được đặt thành chuỗi rỗng.
+This distinction matters when processing data: a user not having provided a name is different from actively clearing the name; a configuration without a value is different from a configuration set to an empty string.
 
-`String.isEmpty()` trả lời câu hỏi **chuỗi này có độ dài bằng không không?** Nó không trả lời câu hỏi **tham chiếu này có tồn tại không?**
+`String.isEmpty()` answers the question **does this string have zero length?** It does not answer the question **does this reference exist?**
 
-## 2. Hợp đồng của isEmpty
+## 2. The Contract of isEmpty
 
-Chữ ký:
+Signature:
 
 ```java
 public boolean isEmpty()
 ```
 
-Phương thức trả `true` khi và chỉ khi `length() == 0`. Nó có từ Java 6 và vẫn phù hợp trên Java hiện đại.
+The method returns `true` if and only if `length() == 0`. It has existed since Java 6 and remains relevant in modern Java.
 
 ```java
 "".isEmpty();       // true
@@ -37,73 +37,73 @@ Phương thức trả `true` khi và chỉ khi `length() == 0`. Nó có từ Jav
 "null".isEmpty();   // false
 ```
 
-Đây là các biểu thức minh họa. `" "` có một dấu cách nên không rỗng. `"null"` có bốn chữ cái; nó không phải giá trị `null`.
+These are illustrative expressions. `" "` contains one space character so it is not empty. `"null"` has four letters; it is not the `null` value.
 
-Với tham chiếu bằng `null`:
+With a `null` reference:
 
 ```java
 String value = null;
-value.isEmpty();    // ném NullPointerException
+value.isEmpty();    // throws NullPointerException
 ```
 
-JVM không có đối tượng để gọi phương thức instance. Nó không tự trả `true`, không tự thay `null` bằng `""` và không chạy thân `String.isEmpty()` như với đối tượng hợp lệ.
+The JVM has no object on which to invoke the instance method. It does not automatically return `true`, does not automatically replace `null` with `""`, and does not execute the body of `String.isEmpty()` as it would for a valid object.
 
-`String` bất biến; gọi `isEmpty()` không sửa chuỗi hoặc biến tham chiếu. Hợp đồng xem [String.isEmpty](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isEmpty()).
+`String` is immutable; calling `isEmpty()` does not modify the string or the reference variable. See the contract in [String.isEmpty](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isEmpty()).
 
-## 3. Bảng phân biệt các trạng thái thường gặp
+## 3. Table Distinguishing Common States
 
-| Giá trị của biến | Là null? | Gọi isEmpty trực tiếp | Ý nghĩa |
+| Variable Value | Is null? | Direct isEmpty Call | Meaning |
 | --- | --- | --- | --- |
-| `null` | Có | Ném `NullPointerException` | Không có đối tượng chuỗi |
-| `""` | Không | `true` | Chuỗi có độ dài 0 |
-| `" "` | Không | `false` | Chuỗi có một dấu cách |
-| `"\t\n"` | Không | `false` | Chuỗi có tab và xuống dòng |
-| `"null"` | Không | `false` | Văn bản gồm bốn chữ cái |
-| `"Java"` | Không | `false` | Văn bản thông thường |
+| `null` | Yes | Throws `NullPointerException` | No string object |
+| `""` | No | `true` | String of length 0 |
+| `" "` | No | `false` | String with one space |
+| `"\t\n"` | No | `false` | String with tab and newline |
+| `"null"` | No | `false` | Text consisting of four letters |
+| `"Java"` | No | `false` | Ordinary text |
 
-Không nên gọi mọi hàng ngoài `"Java"` là “rỗng”. Chúng có thể cần chính sách xử lý khác nhau.
+You should not call every row other than `"Java"` "empty". They may require different handling policies.
 
-Việc một biến được khai báo kiểu `String` không bảo đảm nó khác `null`. Điều đó phụ thuộc hợp đồng phương thức, dữ liệu đầu vào và cách chương trình quản lý trạng thái.
+Declaring a variable as type `String` does not guarantee that it is non-null. That depends on the method contract, input data, and how the program manages state.
 
-## 4. Kiểm tra an toàn bằng đánh giá ngắn mạch
+## 4. Safe Checking with Short-Circuit Evaluation
 
-Nếu nghiệp vụ muốn coi cả `null` và `""` là thiếu dữ liệu:
+If the business logic wants to treat both `null` and `""` as missing data:
 
 ```java
 boolean missing = value == null || value.isEmpty();
 ```
 
-Đây là đoạn mã đặt ở nơi đã có biến `String value`.
+This snippet belongs where a `String value` variable already exists.
 
-Toán tử `||` đánh giá từ trái sang phải. Nếu vế trái là `true`, nó bỏ qua vế phải:
+The `||` operator evaluates from left to right. If the left-hand side is `true`, it skips the right-hand side:
 
 ```text
 value == null?
-  có    -> kết quả true, không gọi isEmpty
-  không -> gọi isEmpty trên đối tượng chuỗi
+  yes -> result is true, do not call isEmpty
+  no  -> call isEmpty on the string object
 ```
 
-Tương tự, để yêu cầu có tham chiếu và chuỗi không rỗng:
+Similarly, to require both a non-null reference and a non-empty string:
 
 ```java
 boolean present = value != null && !value.isEmpty();
 ```
 
-Với `&&`, nếu vế trái là `false`, vế phải không được đánh giá.
+With `&&`, if the left-hand side is `false`, the right-hand side is not evaluated.
 
-Hai lỗi dễ gặp:
+Two common mistakes:
 
 ```java
-// Sai khi value == null: gọi phương thức trước khi kiểm tra.
+// Wrong when value == null: calls the method before checking.
 boolean wrongOrder = value.isEmpty() || value == null;
 
-// Sai khi value == null: | đánh giá cả hai vế boolean.
+// Wrong when value == null: | evaluates both boolean sides.
 boolean wrongOperator = value == null | value.isEmpty();
 ```
 
-Không thay `||` bằng `|`, hay `&&` bằng `&`, khi dựa vào việc bỏ qua lời gọi nguy hiểm. Quy tắc đánh giá ngắn mạch theo [JLS về && và ||](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.23).
+Do not replace `||` with `|`, or `&&` with `&`, when relying on skipping a dangerous call. Short-circuit evaluation rules follow [the JLS on && and ||](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.23).
 
-Có thể đóng gói chính sách thành một phương thức nhỏ:
+You can encapsulate the policy into a small method:
 
 ```java
 static boolean isNullOrEmpty(String value) {
@@ -111,11 +111,11 @@ static boolean isNullOrEmpty(String value) {
 }
 ```
 
-Tên phương thức nói rõ hai trạng thái được gộp. Đây là phương thức để đặt trong một lớp; không phải mọi nơi trong chương trình đều nên gộp hai trạng thái.
+The method name makes it clear that two states are combined. This is a method to place in a class; not everywhere in a program should combine these two states.
 
-## 5. Rỗng khác chỉ gồm khoảng trắng
+## 5. Empty Differs from Whitespace-Only
 
-Trên Java 11 trở lên, `String.isBlank()` trả `true` nếu chuỗi rỗng hoặc mọi code point đều thuộc nhóm khoảng trắng theo `Character.isWhitespace`.
+In Java 11 and later, `String.isBlank()` returns `true` if the string is empty or all code points belong to the whitespace group according to `Character.isWhitespace`.
 
 ```java
 "".isBlank();        // true
@@ -124,29 +124,29 @@ Trên Java 11 trở lên, `String.isBlank()` trả `true` nếu chuỗi rỗng h
 " Java ".isBlank();  // false
 ```
 
-`isBlank()` không tự xử lý `null`; gọi nó trên `null` vẫn ném `NullPointerException`.
+`isBlank()` does not handle `null` on its own; calling it on `null` still throws `NullPointerException`.
 
-Nếu nghiệp vụ coi null, rỗng và chỉ khoảng trắng là không có nội dung:
+If the business logic treats null, empty, and whitespace-only as having no content:
 
 ```java
 boolean missingText = value == null || value.isBlank();
 ```
 
-Đây là lựa chọn trên Java hiện đại, không phải thay đổi ý nghĩa của `isEmpty()`. Không cần cắt chuỗi bằng `trim()` chỉ để kiểm tra độ dài bằng không.
+This is an option in modern Java, not a change to the meaning of `isEmpty()`. There is no need to trim a string using `trim()` just to check for zero length.
 
-Cũng không coi mọi ký tự nhìn như khoảng trắng hoặc vô hình là blank:
+Nor should you assume every character that looks like whitespace or is invisible is blank:
 
-- `"\u2003"` — EM SPACE — được `isBlank()` coi là khoảng trắng.
-- `"\u00A0"` — NO-BREAK SPACE — không thuộc tập mà `Character.isWhitespace` dùng cho phép kiểm tra này.
-- `"\u200B"` — ZERO WIDTH SPACE — cũng không được `isBlank()` coi là blank.
+- `"\u2003"` — EM SPACE — is considered whitespace by `isBlank()`.
+- `"\u00A0"` — NO-BREAK SPACE — is not in the set used by `Character.isWhitespace` for this check.
+- `"\u200B"` — ZERO WIDTH SPACE — is also not considered blank by `isBlank()`.
 
-Vì thế, một chuỗi hiển thị gần như không có gì vẫn có thể không rỗng và không blank. Nếu ứng dụng cần chuẩn hóa các ký tự đặc biệt, hãy định nghĩa chính sách riêng theo dữ liệu thực tế; không tự xóa mọi ký tự vô hình ở mọi trường.
+Therefore, a string that appears almost empty can still be neither empty nor blank. If an application needs to normalize special characters, define a dedicated policy based on real data; do not blindly strip every invisible character in every field.
 
-`trim()`, `strip()`, `isEmpty()` và `isBlank()` phục vụ các hợp đồng khác nhau. Việc cắt ký tự còn có thể làm thay đổi dữ liệu; kiểm tra một điều kiện không mặc nhiên cho phép sửa nội dung. Xem [String.isBlank](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isBlank()) và [Character.isWhitespace](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html#isWhitespace(int)).
+`trim()`, `strip()`, `isEmpty()`, and `isBlank()` serve different contracts. Trimming characters can also alter data; checking a condition does not implicitly grant permission to modify content. See [String.isBlank](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#isBlank()) and [Character.isWhitespace](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html#isWhitespace(int)).
 
-## 6. Ví dụ Java 17+: quan sát từng trạng thái
+## 6. Java 17+ Example: Observing Each State
 
-Tệp `StringStateDemo.java`:
+File `StringStateDemo.java`:
 
 ```java
 public final class StringStateDemo {
@@ -195,7 +195,7 @@ public final class StringStateDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 StringStateDemo.java
@@ -217,17 +217,17 @@ text: state=TEXT, nullOrEmpty=false
 null.isEmpty -> NullPointerException
 ```
 
-Hàm `classify` kiểm tra theo thứ tự `null` → rỗng → blank → các chuỗi còn lại. Thứ tự có ý nghĩa: chuỗi rỗng cũng là blank, nên nếu kiểm tra `isBlank()` trước thì nhãn `EMPTY` sẽ không được dùng cho nó.
+The `classify` method checks in the order `null` → empty → blank → remaining strings. The order matters: an empty string is also blank, so if `isBlank()` were checked first, the `EMPTY` label would never be used for it.
 
-Nhãn `TEXT` trong ví dụ chỉ có nghĩa “không thuộc ba nhóm trước”, không khẳng định người dùng nhìn thấy chữ hoặc nội dung đã hợp lệ về nghiệp vụ. Hai dòng NO-BREAK SPACE và ZERO WIDTH SPACE minh họa giới hạn đó.
+The `TEXT` label in the example only means "does not belong to the first three groups"; it does not guarantee that the user sees visible letters or that the content is business-valid. The two rows for NO-BREAK SPACE and ZERO WIDTH SPACE illustrate that limitation.
 
-Khối `try/catch` cuối chỉ cố ý tạo lỗi để học hành vi. Trong mã xử lý bình thường, nên kiểm tra hoặc xác định hợp đồng null trước; không dùng bắt `NullPointerException` như cách thường xuyên kiểm tra chuỗi có rỗng không.
+The final `try/catch` block intentionally triggers an error to demonstrate the behavior. In normal processing code, you should check or establish the null contract beforehand; do not use catching `NullPointerException` as a routine way to check whether a string is empty.
 
-## 7. Chọn chính sách null theo ý nghĩa dữ liệu
+## 7. Choosing a Null Policy Based on Data Meaning
 
-### Trường bắt buộc
+### Required Fields
 
-Nếu null là lỗi của bên gọi, có thể yêu cầu hợp đồng rõ ràng rồi mới kiểm tra nội dung:
+If null is a caller error, you can enforce an explicit contract first and then validate the content:
 
 ```java
 static String requireDisplayName(String value) {
@@ -239,43 +239,43 @@ static String requireDisplayName(String value) {
 }
 ```
 
-Đây là phương thức minh họa để đặt trong một lớp. Nó phân biệt lỗi null với giá trị có đối tượng nhưng không đáp ứng điều kiện blank. Nó trả nguyên nội dung, không tự bỏ khoảng trắng hai đầu. Quy tắc này vẫn chưa phải bộ kiểm tra hoàn chỉnh cho mọi tên hiển thị; ví dụ các ký tự Unicode đặc biệt cần quyết định riêng nếu phạm vi sản phẩm yêu cầu.
+This is an illustrative method to place in a class. It distinguishes a null error from an existing object that fails the blank check. It returns the content untouched without automatically stripping leading or trailing whitespace. This rule is still not a complete validator for every display name; for example, special Unicode characters require separate decisions if the product scope demands it.
 
-### Trường tùy chọn
+### Optional Fields
 
-Nếu null nghĩa là chưa cung cấp còn chuỗi rỗng nghĩa là chủ động xóa, đừng gộp chúng ngay ở đầu:
+If null means not provided while an empty string means actively clearing the value, do not merge them right at the start:
 
 ```text
-null -> giữ giá trị hiện có
-""   -> xóa nội dung hiện có
-khác -> cập nhật nội dung
+null  -> keep the existing value
+""    -> clear the existing content
+other -> update the content
 ```
 
-Đây là một chính sách minh họa cho cập nhật dữ liệu. Một API cụ thể có thể phân biệt thêm trường không được gửi với trường được gửi bằng null; cần giữ đúng hợp đồng dữ liệu của API đó.
+This is an illustrative policy for updating data. A specific API may further distinguish an omitted field from a field sent as null; preserve the exact data contract of that API.
 
-### Dùng giá trị mặc định
+### Using Default Values
 
-Chuyển null thành chuỗi rỗng có thể hợp lý ở biên hiển thị nếu sản phẩm muốn thế. Nhưng nếu làm quá sớm ở tầng dữ liệu, bạn có thể mất thông tin về sự vắng mặt.
+Converting null to an empty string can make sense at the presentation boundary if the product wants that. However, doing so too early in the data layer can lose information about absence.
 
-Tương tự, `String.valueOf(value)` khi `value` là null tạo văn bản `"null"`, không phải `""`. Đây không phải phép kiểm tra hoặc chuẩn hóa “thiếu chuỗi”.
+Similarly, `String.valueOf(value)` when `value` is null produces the text `"null"`, not `""`. This is not a check or normalization for a "missing string".
 
-## 8. Những cách viết dễ gây hiểu nhầm
+## 8. Common Misleading Idioms
 
-| Cách viết/suy luận | Vấn đề |
+| Idiom / Reasoning | Problem |
 | --- | --- |
-| `value == ""` để kiểm tra rỗng | `==` so tham chiếu, không diễn đạt kiểm tra nội dung chuỗi |
-| `value.length() == 0` mà chưa xử lý null | Vẫn gọi phương thức instance trên null |
-| `"".equals(value)` rồi coi false là đã có nội dung | Với null cũng trả false; không tách riêng trạng thái thiếu |
-| `value != null || !value.isEmpty()` | Khi null vẫn đánh giá vế phải; khi không null lại trả true dù rỗng |
-| Dùng `isEmpty()` để cấm toàn bộ khoảng trắng | Chuỗi có khoảng trắng vẫn có độ dài lớn hơn 0 |
-| Dùng `isBlank()` để khẳng định có/không có ký tự nhìn thấy | Nó dựa vào định nghĩa khoảng trắng cụ thể, không phân tích hiển thị |
+| `value == ""` to check for empty | `==` compares references, not string content |
+| `value.length() == 0` without handling null | Still calls an instance method on null |
+| `"".equals(value)` and treating false as having content | Also returns false for null; fails to separate the missing state |
+| `value != null \|\| !value.isEmpty()` | When null, still evaluates the right side; when non-null, returns true even if empty |
+| Using `isEmpty()` to forbid all whitespace | A string with whitespace still has length greater than 0 |
+| Using `isBlank()` to assert presence/absence of visible characters | It relies on a specific whitespace definition, not visual rendering analysis |
 
-`value.length() == 0` và `value.isEmpty()` tương đương về điều kiện khi `value` là một `String` khác null. Chọn `isEmpty()` thường làm ý định đọc rõ hơn; không cần tuyên bố một cách nhanh hơn cách còn lại khi chưa có câu hỏi hiệu năng cụ thể.
+`value.length() == 0` and `value.isEmpty()` are conditionally equivalent when `value` is a non-null `String`. Choosing `isEmpty()` usually makes intent clearer to read; there is no need to claim one is faster than the other without a specific performance question.
 
-## 9. Tự thực hành
+## 9. Self-Practice
 
-1. Đổi `||` trong `isNullOrEmpty` thành `|`; chạy ca null và giải thích vì sao lỗi xuất hiện.
-2. Đưa kiểm tra `isBlank()` lên trước `isEmpty()` trong `classify`; dự đoán nhãn của `""`.
-3. Thêm `" Java "` vào ví dụ; phân biệt “có khoảng trắng” với “chỉ có khoảng trắng”.
-4. Với một trường dữ liệu thật, ghi rõ null, rỗng và blank có cùng ý nghĩa không.
-5. Nêu vì sao đổi toàn bộ null thành `""` có thể làm mất thông tin khi cập nhật một trường tùy chọn.
+1. Change `||` in `isNullOrEmpty` to `|`; run the null case and explain why the error occurs.
+2. Move the `isBlank()` check before `isEmpty()` in `classify`; predict the label for `""`.
+3. Add `" Java "` to the example; distinguish "contains whitespace" from "whitespace-only".
+4. For a real data field, explicitly state whether null, empty, and blank have the same meaning.
+5. Explain why converting all nulls to `""` can lose information when updating an optional field.

@@ -1,50 +1,50 @@
-# Kiểm thử truy cập cạnh tranh, lỗi và số lần tính giá trị
+# Testing Concurrent Access, Failures, and Value Computation Counts
 
-LazyConstant là một holder chỉ nhận một giá trị và giữ nguyên giá trị đó sau khi khởi tạo thành công. Trong JDK 26, giá trị chỉ được tính khi có lời gọi get() đầu tiên. Nếu nhiều thread cùng gọi get(), chỉ một thread được chọn để chạy computing function; các thread còn lại chờ kết quả. Điều này giúp tránh việc khởi tạo trùng lặp và bảo đảm đối tượng được công bố an toàn cho các thread khác.
+LazyConstant is a holder that accepts only a single value and retains that value unchanged after successful initialization. In JDK 26, the value is computed only upon the first call to get(). If multiple threads call get() concurrently, only one thread is selected to run the computing function; the remaining threads wait for the result. This prevents duplicate initialization and guarantees the object is safely published to other threads.
 
-Bài này hướng dẫn kiểm thử ba đặc tính quan trọng: nhiều thread cùng truy cập, computing function thất bại và số lần function thực sự được gọi. Nội dung tập trung vào API preview của JDK 26 theo JEP 526 – Lazy Constants (Second Preview). Vì JDK 27 đã thay đổi một số quy tắc lỗi và API, bài cũng chỉ rõ khác biệt khi nâng cấp để kết quả kiểm thử không bị hiểu sai.
+This lesson guides you through testing three critical properties: concurrent access by multiple threads, computing function failure, and the actual number of times the function is invoked. The content focuses on the JDK 26 preview API under JEP 526 – Lazy Constants (Second Preview). Because JDK 27 changed certain failure rules and APIs, the lesson also highlights upgrade differences so test results are not misinterpreted.
 
-## 1. Xác định phiên bản và bật preview
+## 1. Verifying Version and Enabling Preview
 
-LazyConstant thuộc package java.lang, được bổ sung dưới dạng preview API trong JDK 26. Dùng đúng JDK 26 để biên dịch và chạy ví dụ:
+LazyConstant belongs to package java.lang and was added as a preview API in JDK 26. Use JDK 26 itself to compile and run the examples:
 
 ~~~powershell
 javac --enable-preview --release 26 -d out src\LazyConstantCheck.java
 java --enable-preview -cp out LazyConstantCheck
 ~~~
 
-Trong JDK 26, các thành phần cần chú ý là:
+In JDK 26, the key components to note are:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| LazyConstant.of(Supplier) | Tạo holder chưa có giá trị và lưu computing function |
-| get() | Tính giá trị nếu chưa khởi tạo, sau đó trả lại giá trị đã lưu |
-| isInitialized() | Kiểm tra holder đã khởi tạo hay chưa mà không kích hoạt tính toán |
-| orElse(other) | Trả giá trị đã khởi tạo hoặc giá trị thay thế; không kích hoạt tính toán |
+| LazyConstant.of(Supplier) | Creates an unpopulated holder and stores the computing function |
+| get() | Computes the value if uninitialized, then returns the stored value |
+| isInitialized() | Checks whether the holder has been initialized without triggering computation |
+| orElse(other) | Returns the initialized value or the fallback value; does not trigger computation |
 
-LazyConstant là preview API. Mã dùng API này phải bật preview ở cả compiler và runtime. Không thể biên dịch bằng JDK 27 với --release 26 để dùng preview của JDK 26; compiler và runtime phải cùng release với preview đang thử nghiệm.
+LazyConstant is a preview API. Code using this API must enable preview in both the compiler and runtime. You cannot compile with JDK 27 using --release 26 to use JDK 26 preview features; compiler and runtime must match the release of the preview being tested.
 
-Tính đến ngày 27/11/2026, JDK 27 đã GA và Lazy Constants tiếp tục ở preview lần thứ ba theo JEP 531. JDK 27 đã thay đổi hành vi khi computing function thất bại và bỏ hai phương thức isInitialized() và orElse(). Phần kiểm thử chính bên dưới dùng API JDK 26; phần cuối bài mô tả cách điều chỉnh khi nâng cấp.
+As of 2026-11-27, JDK 27 has reached GA and Lazy Constants continue in a third preview under JEP 531. JDK 27 changed behavior when the computing function fails and removed the isInitialized() and orElse() methods. The main tests below use the JDK 26 API; the final section describes how to adapt them when upgrading.
 
-## 2. Những bất biến cần kiểm tra trong JDK 26
+## 2. Invariants to Verify in JDK 26
 
-Một lazy constant mới được tạo chưa có nội dung. Gọi get() lần đầu sẽ thực thi computing function. Nếu function trả về một giá trị khác null, holder được khởi tạo và mọi lần gọi get() thành công sau đó đều nhận cùng nội dung.
+A newly created lazy constant has no content yet. Calling get() for the first time executes the computing function. If the function returns a non-null value, the holder is initialized and all subsequent successful get() calls receive the same content.
 
-Các bất biến quan trọng:
+Key invariants:
 
-1. **Khởi tạo trễ:** gọi LazyConstant.of() không chạy computing function.
-2. **Khởi tạo tối đa một lần khi thành công:** nhiều thread cạnh tranh chỉ có một thread chạy computing function cho lần khởi tạo thành công.
-3. **Một giá trị duy nhất:** sau khi khởi tạo, nội dung không thể bị thay thế bằng kết quả khác.
-4. **Công bố an toàn:** việc chạy computing function và khởi tạo nội dung xảy ra trước khi thread khác đọc nội dung đã khởi tạo (happens-before).
-5. **Không lưu null:** nếu computing function trả về null, get() ném NullPointerException; holder không thể chứa giá trị null.
-6. **Lỗi từ computing function không bị cache trong JDK 26:** nếu computing function ném exception hoặc Error, throwable được truyền về caller và holder vẫn chưa được khởi tạo. Một lần gọi get() sau đó có thể chạy lại function.
-7. **Tự gọi đệ quy:** nếu computing function trực tiếp hoặc gián tiếp gọi lại get() của chính lazy constant đó, get() ném IllegalStateException và holder không được khởi tạo.
+1. **Lazy initialization:** calling LazyConstant.of() does not execute the computing function.
+2. **At-most-once initialization on success:** among competing threads, only one thread runs the computing function for a successful initialization.
+3. **Single value:** after initialization, the content cannot be replaced by another result.
+4. **Safe publication:** running the computing function and initializing the content happens-before another thread reads the initialized content.
+5. **No null storage:** if the computing function returns null, get() throws NullPointerException; the holder cannot hold a null value.
+6. **Failures from the computing function are not cached in JDK 26:** if the computing function throws an exception or Error, the throwable is propagated to the caller and the holder stays uninitialized. A subsequent get() call may run the function again.
+7. **Recursive self-invocation:** if the computing function directly or indirectly calls get() on that same lazy constant, get() throws IllegalStateException and the holder stays uninitialized.
 
-Cần phân biệt số lần tính toán với số lần khởi tạo thành công. Khi function thành công, nó chỉ chạy một lần. Khi function thất bại, lần gọi get() sau có thể thử lại; vì thế tổng số lần function được gọi có thể lớn hơn một.
+Distinguish computation count from successful initialization count. When the function succeeds, it runs only once. When the function fails, later get() calls may retry; thus, the total number of function invocations can exceed one.
 
-## 3. Kiểm tra khởi tạo trễ và số lần tính toán cơ bản
+## 3. Testing Lazy Initialization and Basic Computation Count
 
-Dùng AtomicInteger để đếm số lần computing function được gọi. Không dùng biến int thông thường nếu nhiều thread có thể cùng cập nhật bộ đếm.
+Use AtomicInteger to count how many times the computing function is invoked. Do not use a plain int variable if multiple threads might update the counter concurrently.
 
 ~~~java
 import java.lang.LazyConstant;
@@ -61,27 +61,27 @@ public class LazyConstantBasicCheck {
         });
 
         check(computations.get() == 0,
-                "of() không được tính giá trị ngay");
+                "of() must not compute the value immediately");
         check(!endpoint.isInitialized(),
-                "Holder mới phải ở trạng thái chưa khởi tạo");
+                "New holder must start in uninitialized state");
         check(endpoint.orElse("fallback").equals("fallback"),
-                "orElse() phải trả fallback khi chưa khởi tạo");
+                "orElse() must return fallback when uninitialized");
         check(computations.get() == 0,
-                "isInitialized() và orElse() không được kích hoạt tính toán");
+                "isInitialized() and orElse() must not trigger computation");
 
         String first = endpoint.get();
 
         check(first.equals("https://api.example.test"),
-                "Giá trị đầu tiên không đúng");
+                "First value is incorrect");
         check(endpoint.isInitialized(),
-                "Holder phải được khởi tạo sau get() thành công");
+                "Holder must be initialized after successful get()");
 
         String second = endpoint.get();
 
         check(first == second,
-                "Các lần get() phải trả cùng một object");
+                "Subsequent get() calls must return the same object");
         check(computations.get() == 1,
-                "Function thành công chỉ được chạy một lần");
+                "Successful function must run only once");
 
         System.out.println("PASS: lazy initialization");
         System.out.println("Computations: " + computations.get());
@@ -95,29 +95,29 @@ public class LazyConstantBasicCheck {
 }
 ~~~
 
-Các điểm cần quan sát:
+Key observations:
 
-- Sau LazyConstant.of(), bộ đếm vẫn bằng 0.
-- isInitialized() trả false khi holder chưa có giá trị.
-- orElse("fallback") trả fallback và không gọi computing function.
-- get() đầu tiên làm bộ đếm tăng lên 1.
-- get() tiếp theo trả lại đúng object đã lưu, không tính lại.
+- After LazyConstant.of(), the counter remains 0.
+- isInitialized() returns false while the holder has no value.
+- orElse("fallback") returns the fallback without invoking the computing function.
+- The first get() increments the counter to 1.
+- Subsequent get() calls return the exact stored object without recomputing.
 
-Dùng phép so sánh tham chiếu == trong ví dụ vì mục tiêu là xác nhận cùng một object được giữ lại, không chỉ hai object có nội dung bằng nhau. Với kiểu dữ liệu bất biến có equals() phù hợp, có thể kiểm tra thêm equality, nhưng điều đó không thay thế kiểm tra identity khi cần chứng minh chỉ một instance được tạo.
+Reference equality == is used in the example because the goal is to verify the exact same object is retained, not merely two objects with equal content. For immutable data types with an appropriate equals(), you can also check equality, though that does not replace an identity check when proving only one instance was created.
 
-## 4. Kiểm thử nhiều thread cùng gọi get()
+## 4. Testing Concurrent get() Calls Across Multiple Threads
 
-Kiểm thử cạnh tranh cần tạo tình huống nhiều thread cùng đến điểm gọi get() khi computing function đầu tiên vẫn đang chạy. Nếu chỉ tạo nhiều task rồi để function hoàn tất quá nhanh, các task có thể lần lượt đọc giá trị đã khởi tạo; phép thử đó chưa tạo được áp lực cạnh tranh đủ rõ.
+Concurrency testing needs to create a scenario where multiple threads reach the get() call while the first computing function is still running. If tasks simply finish too quickly, tasks might sequentially read an already initialized value; that test does not generate clear contention pressure.
 
-Dùng CountDownLatch để điều phối:
+Use CountDownLatch for coordination:
 
-- ready: tất cả worker đã sẵn sàng.
-- start: cho các worker bắt đầu cùng lúc.
-- supplierEntered: báo computing function đã bắt đầu.
-- atGet: các worker đã tiến đến ngay trước lời gọi get().
-- releaseSupplier: giữ computing function chưa trả về cho đến khi các worker còn lại đã tiến đến get().
+- ready: all workers are ready.
+- start: lets workers start together.
+- supplierEntered: signals that the computing function has started.
+- atGet: workers have reached right before the get() call.
+- releaseSupplier: holds the computing function from returning until the other workers have reached get().
 
-Ví dụ kiểm thử hoàn chỉnh:
+Complete test example:
 
 ~~~java
 import java.lang.LazyConstant;
@@ -166,7 +166,7 @@ public class LazyConstantConcurrencyCheck {
 
                         if (!start.await(5, TimeUnit.SECONDS)) {
                             throw new IllegalStateException(
-                                    "Không nhận được tín hiệu bắt đầu");
+                                    "Did not receive start signal");
                         }
 
                         atGet.countDown();
@@ -177,43 +177,43 @@ public class LazyConstantConcurrencyCheck {
                 }
 
                 if (!ready.await(5, TimeUnit.SECONDS)) {
-                    throw new AssertionError("Worker chưa sẵn sàng");
+                    throw new AssertionError("Workers not ready");
                 }
 
                 start.countDown();
 
                 if (!supplierEntered.await(5, TimeUnit.SECONDS)) {
                     throw new AssertionError(
-                            "Computing function chưa được gọi");
+                            "Computing function was not invoked");
                 }
 
                 if (!atGet.await(5, TimeUnit.SECONDS)) {
                     throw new AssertionError(
-                            "Không phải tất cả worker tiến đến get()");
+                            "Not all workers reached get()");
                 }
 
-                // Giải phóng function sau khi các worker đã cùng tiến đến get().
+                // Release the function after all workers have reached get().
                 releaseSupplier.countDown();
 
                 for (Future<Config> result : results) {
                     Config actual = result.get(10, TimeUnit.SECONDS);
 
                     check(actual == expected,
-                            "Worker nhận một instance khác");
+                            "Worker received a different instance");
                 }
             } finally {
-                // Mở latch trước khi close() chờ các worker kết thúc.
+                // Release latches before close() waits for workers to finish.
                 start.countDown();
                 releaseSupplier.countDown();
             }
         }
 
         check(computations.get() == 1,
-                "Chỉ một thread được chạy computing function");
+                "Only one thread may run the computing function");
         check(config.isInitialized(),
-                "Holder phải được khởi tạo sau khi function thành công");
+                "Holder must be initialized after function succeeds");
         check(config.get() == expected,
-                "Lần get() sau phải trả cùng nội dung");
+                "Subsequent get() must return the same content");
 
         System.out.println("PASS: concurrent initialization");
         System.out.println("Workers: " + workerCount);
@@ -245,7 +245,7 @@ public class LazyConstantConcurrencyCheck {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS: concurrent initialization
@@ -253,23 +253,23 @@ Workers: 8
 Computations: 1
 ~~~
 
-Tất cả Future phải trả về cùng object expected. Bộ đếm computations phải bằng 1, dù có tám thread gọi get() gần như đồng thời.
+All Futures must return the same expected object. The computations counter must equal 1, even though eight threads called get() nearly simultaneously.
 
-CountDownLatch ở đây dùng để tạo một cửa sổ cạnh tranh có kiểm soát. atGet báo worker đã đến ngay trước lệnh get(); nó không phải API để quan sát trạng thái lock bên trong LazyConstant. Không viết test phụ thuộc vào số thread đang BLOCKED, tên thread, monitor hoặc cấu trúc nội bộ của JDK vì các chi tiết đó không thuộc hợp đồng API.
+CountDownLatch here creates a controlled contention window. atGet reports that workers have arrived right before get(); it is not an API for observing internal locks inside LazyConstant. Do not write tests depending on the count of BLOCKED threads, thread names, monitors, or internal JDK structures because those details are not part of the API contract.
 
-### Công bố an toàn và dữ liệu bên trong object
+### Safe Publication and Data Inside the Object
 
-LazyConstant bảo đảm nội dung được khởi tạo an toàn và việc khởi tạo xảy ra-before các thread đọc nội dung. Các final field của object vừa tạo cũng được công bố an toàn.
+LazyConstant guarantees the content is safely initialized and initialization happens-before threads read the content. Final fields of the newly created object are also safely published.
 
-Tuy nhiên, holder chỉ bảo đảm tham chiếu/nội dung được thiết lập một lần; nó không tự biến object được giữ thành immutable sâu. Ví dụ, nếu holder chứa một ArrayList, các thread vẫn có thể sửa ArrayList đó và cần cơ chế đồng bộ phù hợp.
+However, the holder only guarantees the reference/content is set once; it does not make the held object deeply immutable. For example, if the holder contains an ArrayList, threads can still mutate that ArrayList and require appropriate synchronization.
 
-Không dùng một phép kiểm tra đồng thời chỉ đọc một field không-final đang bị thay đổi để kết luận LazyConstant có lỗi công bố dữ liệu. Hãy tách hai vấn đề: công bố object ban đầu và đồng bộ các mutation xảy ra sau đó.
+Do not use a concurrent test reading a mutating non-final field to conclude LazyConstant has a data publication bug. Separate the two concerns: initial object publication and synchronization of mutations occurring afterward.
 
-## 5. Kiểm thử exception và khả năng thử lại trong JDK 26
+## 5. Testing Exceptions and Retry Behavior in JDK 26
 
-Trong JDK 26, khi computing function ném unchecked exception hoặc Error, get() truyền throwable đó về caller. Lazy constant không chuyển sang trạng thái đã khởi tạo và không lưu exception làm nội dung. Một lời gọi get() sau đó có thể thực hiện lại phép tính.
+In JDK 26, when the computing function throws an unchecked exception or Error, get() propagates that throwable to the caller. The lazy constant does not transition to the initialized state and does not store the exception as content. A later get() call may re-execute the computation.
 
-Ví dụ function lỗi ở lần đầu rồi thành công ở lần thứ hai:
+Example of a function failing on the first attempt and succeeding on the second:
 
 ~~~java
 import java.lang.LazyConstant;
@@ -297,29 +297,29 @@ public class LazyConstantRetryCheck {
         } catch (IllegalStateException expected) {
             firstCallFailed = true;
             check("Temporary failure".equals(expected.getMessage()),
-                    "Throwable ban đầu phải được truyền về caller");
+                    "Original throwable must be propagated to caller");
         }
 
         check(firstCallFailed,
-                "Lần đầu phải phát sinh IllegalStateException");
+                "First call must raise IllegalStateException");
         check(!service.isInitialized(),
-                "Lỗi không được làm holder chuyển sang initialized");
+                "Failure must not transition holder to initialized");
         check(attempts.get() == 1,
-                "Lần đầu chỉ có một lần thực thi function");
+                "First call has only one function execution");
 
         String value = service.get();
 
         check(value.equals("service-ready"),
-                "Lần thử lại phải trả giá trị thành công");
+                "Retry must return the successful value");
         check(service.isInitialized(),
-                "Holder phải được khởi tạo sau lần thử thành công");
+                "Holder must be initialized after successful attempt");
         check(attempts.get() == 2,
-                "Function phải được gọi lại sau thất bại");
+                "Function must be called again after failure");
 
         check(service.get() == value,
-                "Lần đọc tiếp theo phải dùng lại giá trị");
+                "Subsequent read must reuse value");
         check(attempts.get() == 2,
-                "Không được tính lại sau khi đã khởi tạo");
+                "Must not recompute after initialization");
 
         System.out.println("PASS: exception and retry");
         System.out.println("Computations: " + attempts.get());
@@ -333,28 +333,28 @@ public class LazyConstantRetryCheck {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS: exception and retry
 Computations: 2
 ~~~
 
-Phép thử chứng minh:
+The test demonstrates:
 
-- Lần đầu function chạy và ném IllegalStateException.
-- Throwable được truyền về caller.
-- Holder vẫn chưa được khởi tạo.
-- Lần get() sau gọi function lần thứ hai.
-- Khi lần thứ hai thành công, holder giữ kết quả và không tính lại.
+- On the first call, the function runs and throws IllegalStateException.
+- The throwable is propagated to the caller.
+- The holder remains uninitialized.
+- The next get() calls the function a second time.
+- When the second attempt succeeds, the holder retains the result and does not recompute.
 
-Không diễn giải “at most once” thành “computing function chắc chắn chỉ được gọi đúng một lần trong toàn bộ vòng đời”. Cam kết là khởi tạo nội dung thành công tối đa một lần và chỉ một thread chạy function tại một thời điểm cho một lần cạnh tranh. Nếu các lần tính toán thất bại, JDK 26 cho phép các lần get() sau thử lại.
+Do not interpret "at most once" as meaning "the computing function is guaranteed to be called strictly once across the entire lifetime." The guarantee is at-most-once successful content initialization and only one thread running the function at a time for a given race. When computations fail, JDK 26 allows subsequent get() calls to retry.
 
-## 6. Kiểm thử Error, null và gọi đệ quy
+## 6. Testing Error, Null, and Recursive Calls
 
-### Computing function ném Error
+### Computing Function Throws an Error
 
-Supplier có thể ném Error vì Error là unchecked throwable. Trong JDK 26, Error được truyền về caller và holder vẫn chưa được khởi tạo. Nếu caller gọi get() lần nữa, function có thể được thực hiện lại.
+A Supplier can throw an Error because Error is an unchecked throwable. In JDK 26, the Error is propagated to the caller and the holder stays uninitialized. If the caller invokes get() again, the function may execute again.
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
@@ -372,8 +372,8 @@ try {
     firstFailed = true;
 }
 
-check(firstFailed, "Error phải được truyền về caller");
-check(!value.isInitialized(), "Holder vẫn chưa khởi tạo");
+check(firstFailed, "Error must be propagated to caller");
+check(!value.isInitialized(), "Holder stays uninitialized");
 
 boolean secondFailed = false;
 
@@ -383,15 +383,15 @@ try {
     secondFailed = true;
 }
 
-check(secondFailed, "Lần gọi sau có thể chạy function lại");
-check(attempts.get() == 2, "Function đã chạy hai lần");
+check(secondFailed, "Subsequent call may run function again");
+check(attempts.get() == 2, "Function ran twice");
 ~~~
 
-Đây là kiểm thử semantics của API, không phải khuyến nghị retry mọi Error trong ứng dụng. Các lỗi như OutOfMemoryError hoặc LinkageError thường cần xử lý ở cấp ứng dụng/JVM; việc gọi get() lại một cách mù quáng có thể làm tình hình nghiêm trọng hơn.
+This tests API semantics, not a recommendation to retry every Error in applications. Errors such as OutOfMemoryError or LinkageError usually require application/JVM-level handling; blindly calling get() again can worsen the situation.
 
-### Computing function trả về null
+### Computing Function Returns null
 
-LazyConstant không cho phép nội dung null. JDK 26 ném NullPointerException nếu computing function trả về null và holder vẫn chưa được khởi tạo.
+LazyConstant does not allow null content. JDK 26 throws NullPointerException if the computing function returns null, and the holder remains uninitialized.
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
@@ -409,13 +409,13 @@ try {
     nullRejected = true;
 }
 
-check(nullRejected, "null phải bị từ chối");
-check(!value.isInitialized(), "null không khởi tạo holder");
+check(nullRejected, "null must be rejected");
+check(!value.isInitialized(), "null does not initialize holder");
 check(attempts.get() == 1,
-        "Phép thử này chỉ gọi supplier một lần");
+        "This test calls the supplier only once");
 ~~~
 
-Nếu kết quả hợp lệ của nghiệp vụ có thể là “không có dữ liệu”, hãy lưu Optional thay vì trả null:
+If a valid business outcome can be "no data", store an Optional instead of returning null:
 
 ~~~java
 LazyConstant<Optional<Customer>> customer =
@@ -424,11 +424,11 @@ LazyConstant<Optional<Customer>> customer =
                 .orElseGet(Optional::empty));
 ~~~
 
-Không suy ra quy tắc retry sau null từ quy tắc retry khi computing function tự ném exception. Hãy xem null là kết quả không hợp lệ và kiểm tra riêng trên đúng bản JDK. Nếu kết quả hợp lệ của nghiệp vụ có thể là “không có dữ liệu”, hãy lưu Optional thay vì trả null. Khi đó, holder chứa một Optional không-null; Optional.empty() biểu diễn trường hợp không tìm thấy dữ liệu.
+Do not deduce retry rules after null from retry rules when the computing function explicitly throws an exception. Treat null as an invalid result and test it separately on the exact target JDK. If a valid business outcome can be "no data", store an Optional instead of returning null. In that case, the holder contains a non-null Optional; Optional.empty() represents the case where data is not found.
 
-### Computing function gọi lại chính nó
+### Computing Function Calls Itself Recursively
 
-Một lazy constant không được phép khởi tạo bằng cách gọi lại get() của chính nó trong computing function. Ví dụ:
+A lazy constant must not initialize by calling get() on itself inside its own computing function. Example:
 
 ~~~java
 import java.lang.LazyConstant;
@@ -451,86 +451,86 @@ try {
 }
 
 check(recursionRejected,
-        "Recursive initialization phải bị phát hiện");
+        "Recursive initialization must be detected");
 check(!recursive.isInitialized(),
-        "Holder không được khởi tạo khi recursion thất bại");
+        "Holder must not initialize when recursion fails");
 ~~~
 
-Cùng nguyên tắc áp dụng cho dependency cycle gián tiếp: A khởi tạo B, B lại yêu cầu A. Hãy thiết kế dependency graph một chiều hoặc tách phần khởi tạo dùng chung để tránh chu trình.
+The same rule applies to indirect dependency cycles: A initializes B, and B in turn requests A. Design a unidirectional dependency graph or extract shared initialization to avoid cycles.
 
-## 7. Đọc kết quả và xác định số lần tính giá trị
+## 7. Interpreting Results and Determining Value Computation Counts
 
-Một bộ kiểm thử nên ghi riêng ba loại số liệu:
+A test suite should record three metrics separately:
 
-| Số liệu | Ý nghĩa | Cách đo |
+| Metric | Meaning | How to Measure |
 |---|---|---|
-| Số lần gọi get() | Số yêu cầu đọc nội dung từ caller | Bộ đếm ở phía caller |
-| Số lần chạy computing function | Số lần supplier thực sự được thực thi | AtomicInteger tăng ngay đầu supplier |
-| Số lần khởi tạo thành công | Số lần holder chuyển từ chưa khởi tạo sang có nội dung | Kiểm tra kết quả thành công và trạng thái API JDK 26 |
+| Number of get() calls | Number of content read requests from callers | Counter on the caller side |
+| Number of computing function runs | Number of times the supplier actually executed | AtomicInteger incremented at the start of the supplier |
+| Number of successful initializations | Number of times the holder transitioned from uninitialized to populated | Check successful return and JDK 26 API state |
 
-Không dùng số lần gọi get() thay cho số lần chạy supplier. Mười thread có thể gọi get() nhưng chỉ một thread thực hiện supplier nếu phép tính thành công.
+Do not substitute the number of get() calls for the number of supplier runs. Ten threads can call get() while only one thread runs the supplier if computation succeeds.
 
-Bảng diễn giải kết quả điển hình trong JDK 26:
+Typical result interpretation table in JDK 26:
 
-| Kịch bản | get() được gọi | Supplier được chạy | Kết quả cuối |
+| Scenario | get() Called | Supplier Executed | Final Outcome |
 |---|---:|---:|---|
-| Tạo holder, chưa gọi get() | 0 | 0 | Chưa khởi tạo |
-| Một get() thành công | 1 | 1 | Đã khởi tạo |
-| Gọi get() thêm nhiều lần sau thành công | Nhiều | Vẫn 1 | Trả cùng nội dung |
-| Nhiều thread cạnh tranh, supplier thành công | Nhiều | 1 | Mọi thread nhận cùng nội dung |
-| Supplier lỗi một lần, lần gọi sau thành công | Ít nhất 2 | 2 | Đã khởi tạo sau lần thử lại |
-| Supplier trả null | 1 | 1 | Ném NullPointerException; không lưu nội dung null |
-| Supplier luôn lỗi | Mỗi lần get() đều có thể kích hoạt thử lại | Tăng theo số lần thử | Vẫn chưa khởi tạo |
+| Create holder, never call get() | 0 | 0 | Uninitialized |
+| One successful get() | 1 | 1 | Initialized |
+| Many more get() calls after success | Many | Still 1 | Returns same content |
+| Multiple competing threads, supplier succeeds | Many | 1 | All threads receive same content |
+| Supplier fails once, next call succeeds | At least 2 | 2 | Initialized after retry |
+| Supplier returns null | 1 | 1 | Throws NullPointerException; no null content stored |
+| Supplier always fails | Each get() may trigger a retry | Increases with attempt count | Remains uninitialized |
 
-Các con số trong bảng là số lần supplier được gọi trong những tình huống minh họa, không phải số thread hoặc số request tối đa mà API giới hạn.
+The numbers in the table represent supplier call counts in illustrative scenarios, not maximum thread or request limits imposed by the API.
 
-### Không dùng counter trong production để điều khiển logic
+### Do Not Use Counters in Production to Control Logic
 
-AtomicInteger trong bài chỉ phục vụ kiểm thử. Không nên để nghiệp vụ phụ thuộc vào bộ đếm số lần khởi tạo hoặc trạng thái isInitialized() để quyết định có được dùng nội dung hay không. Hãy gọi get() khi cần nội dung; chính API chịu trách nhiệm đồng bộ hóa và bảo đảm giá trị.
+AtomicInteger in this lesson is strictly for testing. Do not make business logic depend on an initialization counter or isInitialized() state to decide whether content can be used. Call get() when you need the content; the API itself handles synchronization and guarantees the value.
 
-isInitialized() và orElse() trong JDK 26 hữu ích cho quan sát trạng thái và kiểm thử, nhưng chúng không thay thế get() khi ứng dụng thực sự cần nội dung. Đặc biệt, kiểm tra isInitialized() rồi mới gọi get() không tạo thành một thao tác nguyên tử duy nhất; trạng thái có thể thay đổi giữa hai lời gọi do thread khác khởi tạo holder.
+isInitialized() and orElse() in JDK 26 are useful for state observation and testing, yet they do not replace get() when the application actually needs the content. In particular, checking isInitialized() before calling get() does not form a single atomic operation; state can change between the two calls because another thread initialized the holder.
 
-## 8. Giới hạn và các tình huống cần kiểm thử bổ sung
+## 8. Limitations and Additional Scenarios to Test
 
-**Supplier chạy trên thread gọi get().** LazyConstant không tự chuyển phép tính sang executor khác. Nếu supplier thực hiện I/O chậm hoặc chờ tài nguyên, thread gọi get() sẽ bị giữ trong thời gian đó.
+**Supplier runs on the thread calling get().** LazyConstant does not automatically offload computation to another executor. If the supplier performs slow I/O or waits for resources, the thread calling get() is held during that time.
 
-**Các thread cạnh tranh phải chờ.** Trong lúc một thread đang tính toán, các thread khác gọi get() có thể bị chặn cho đến khi tính toán hoàn tất hoặc thất bại. Nếu supplier bị treo vô thời hạn, các caller khác cũng có thể chờ vô thời hạn. LazyConstant không cung cấp timeout hay cơ chế hủy phép tính.
+**Competing threads must wait.** While one thread is computing, other threads calling get() may block until computation completes or fails. If the supplier hangs indefinitely, other callers may also wait indefinitely. LazyConstant provides no timeout or cancellation mechanism for computation.
 
-**Interruption không hủy khởi tạo.** Việc thread chờ bị interrupt không tự hủy computing function. get() không ném InterruptedException chỉ vì thread bị interrupt và không xóa trạng thái interrupt. Nếu supplier tự gọi API interruptible, supplier cần xử lý interruption theo logic riêng.
+**Interruption does not cancel initialization.** Interrupting a waiting thread does not automatically cancel the computing function. get() does not throw InterruptedException merely because a thread was interrupted and does not clear the interrupt status. If the supplier itself calls interruptible APIs, the supplier must handle interruption with its own logic.
 
-**Nội dung được giữ mạnh.** Sau khi khởi tạo, holder giữ tham chiếu mạnh đến nội dung và không có thao tác reset. Nếu nội dung giữ nhiều tài nguyên hoặc object lớn, LazyConstant có thể làm chúng tiếp tục reachable trong suốt vòng đời holder. Không dùng nó cho cache cần eviction hoặc dữ liệu cần giải phóng tùy ý.
+**Content is strongly retained.** Once initialized, the holder maintains a strong reference to its content and has no reset operation. If the content holds many resources or large objects, LazyConstant can keep them reachable for the holder's entire lifetime. Do not use it for caches needing eviction or data needing arbitrary release.
 
-**Không đồng nghĩa object bất biến sâu.** LazyConstant chỉ cố định giá trị tham chiếu/nội dung đã thiết lập. Nếu object bên trong mutable, ứng dụng vẫn phải bảo vệ các thay đổi sau khởi tạo.
+**Not synonymous with a deeply immutable object.** LazyConstant only fixes the assigned reference/content. If the inner object is mutable, the application must still protect mutations after initialization.
 
-**Dependency cycle và class initialization.** Lazy constant trong static initializer có thể tương tác với thứ tự khởi tạo class. Chu trình khởi tạo giữa các class có thể gây lỗi initialization theo JLS. Kiểm thử cả đường khởi tạo trực tiếp lẫn dependency gián tiếp.
+**Dependency cycles and class initialization.** A lazy constant in a static initializer can interact with class initialization order. Initialization cycles across classes can cause initialization errors per the JLS. Test both direct initialization paths and indirect dependencies.
 
-**Không dùng reflection để quan sát trạng thái nội bộ.** Chỉ dùng API công khai và bộ đếm trong computing function. Không dựa vào tên class implementation, monitor, field private hoặc stack trace nội bộ của JDK.
+**Do not use reflection to inspect internal state.** Use only the public API and counters inside the computing function. Do not rely on implementation class names, monitors, private fields, or internal JDK stack traces.
 
-## 9. Khác biệt khi nâng cấp lên JDK 27
+## 9. Differences When Upgrading to JDK 27
 
-JDK 27 phát hành ngày 15/09/2026 và đưa Lazy Constants sang preview lần thứ ba theo JEP 531. API và cách xử lý thất bại thay đổi so với JDK 26. Đây là điểm bắt buộc kiểm tra khi chuyển môi trường.
+JDK 27 reached general availability on 2026-09-15 and moved Lazy Constants to a third preview under JEP 531. The API and failure handling changed compared to JDK 26. This is a mandatory check when migrating environments.
 
-| Nội dung | JDK 26 – JEP 526, Second Preview | JDK 27 – JEP 531, Third Preview |
+| Item | JDK 26 – JEP 526, Second Preview | JDK 27 – JEP 531, Third Preview |
 |---|---|---|
-| Trạng thái | Preview API | Preview API |
-| Lỗi unchecked exception hoặc Error | Throwable ban đầu được truyền về caller; holder chưa khởi tạo; lần get() sau có thể thử lại | Holder chuyển sang error state; lần đầu ném NoSuchElementException với throwable gốc làm cause; lần sau tiếp tục ném NoSuchElementException và không chạy supplier lại |
-| Supplier trả null | Ném NullPointerException; không lưu nội dung null | Chuyển sang error state; ném NoSuchElementException với NullPointerException làm cause |
-| Supplier gọi đệ quy | Ném IllegalStateException; holder chưa khởi tạo | Chuyển sang error state; ném NoSuchElementException với IllegalStateException làm cause |
-| isInitialized() | Có | Đã bị loại khỏi API |
-| orElse(other) | Có, không kích hoạt khởi tạo | Đã bị loại khỏi API |
-| get() sau lỗi | Có thể tính lại | Không tính lại sau khi đã chuyển sang error state |
+| Status | Preview API | Preview API |
+| Unchecked exception or Error | Original throwable propagated to caller; holder stays uninitialized; later get() may retry | Holder transitions to error state; first call throws NoSuchElementException with original throwable as cause; later calls keep throwing NoSuchElementException without rerunning supplier |
+| Supplier returns null | Throws NullPointerException; no null content stored | Transitions to error state; throws NoSuchElementException with NullPointerException as cause |
+| Supplier calls recursively | Throws IllegalStateException; holder stays uninitialized | Transitions to error state; throws NoSuchElementException with IllegalStateException as cause |
+| isInitialized() | Present | Removed from API |
+| orElse(other) | Present, does not trigger initialization | Removed from API |
+| get() after failure | May recompute | Does not recompute after entering error state |
 
-Trong JDK 27, một unchecked exception hoặc Error không còn tạo cơ hội retry bằng cách gọi get() lần nữa. Lần đầu thất bại, caller nhận NoSuchElementException có cause là lỗi gốc. Những lần get() tiếp theo tiếp tục nhận NoSuchElementException nhưng không có cause và supplier không chạy lại.
+In JDK 27, an unchecked exception or Error no longer provides a retry opportunity by calling get() again. On the first failure, the caller receives NoSuchElementException whose cause is the original error. Subsequent get() calls continue receiving NoSuchElementException without a cause, and the supplier does not run again.
 
-Do đó, không mang nguyên bài test retry của JDK 26 sang JDK 27 rồi kỳ vọng cùng kết quả. Khi nâng cấp:
+Therefore, do not bring JDK 26 retry tests directly into JDK 27 expecting the same results. When upgrading:
 
-1. Đổi compiler và runtime sang JDK 27, bật preview của JDK 27.
-2. Thay test mong đợi IllegalStateException/NullPointerException trực tiếp bằng kiểm tra NoSuchElementException và cause theo JDK 27.
-3. Xác nhận supplier chỉ chạy một lần ngay cả khi lần đầu thất bại.
-4. Bỏ các lời gọi isInitialized() và orElse() vì hai phương thức này không còn trong API JDK 27.
-5. Đặt retry nghiệp vụ ở ngoài LazyConstant nếu hệ thống cần phục hồi sau lỗi tạm thời. Không cố tái sử dụng một holder đã chuyển sang error state.
+1. Switch both compiler and runtime to JDK 27, with JDK 27 preview enabled.
+2. Replace tests expecting IllegalStateException/NullPointerException directly with checks for NoSuchElementException and its cause per JDK 27.
+3. Verify the supplier runs only once even when the first attempt fails.
+4. Remove calls to isInitialized() and orElse() because these two methods no longer exist in the JDK 27 API.
+5. Place business retries outside LazyConstant if the system needs recovery after transient errors. Do not try to reuse a holder that has transitioned to the error state.
 
-Ví dụ khung kiểm thử lỗi trên JDK 27:
+Example failure test scaffold on JDK 27:
 
 ~~~java
 import java.lang.LazyConstant;
@@ -552,51 +552,50 @@ try {
     firstFailure = exception;
 }
 
-check(firstFailure != null, "Lần đầu phải có NoSuchElementException");
+check(firstFailure != null, "First call must throw NoSuchElementException");
 check(firstFailure.getCause() instanceof IllegalStateException,
-        "Cause phải là lỗi ban đầu");
+        "Cause must be the original failure");
 
 try {
     value.get();
-    throw new AssertionError("Lần gọi sau phải tiếp tục thất bại");
+    throw new AssertionError("Subsequent call must continue failing");
 } catch (NoSuchElementException expected) {
     check(expected.getCause() == null,
-            "Lần gọi sau không có cause");
+            "Subsequent call has no cause");
 }
 
 check(attempts.get() == 1,
-        "Supplier không được chạy lại trong error state");
+        "Supplier must not rerun in error state");
 ~~~
 
-Đoạn mã này chỉ dành cho JDK 27 preview. Không ghép nó vào source set Java 26 nếu source set đó cần biên dịch theo JDK 26.
+This snippet is strictly for JDK 27 preview. Do not include it in a Java 26 source set if that source set must compile against JDK 26.
 
-## 10. Bài thực hành tổng hợp
+## 10. Comprehensive Hands-On Exercise
 
-Thực hiện trên JDK 26 với preview và ghi lại số lần supplier được chạy:
+Run on JDK 26 with preview enabled and record how many times the supplier executes:
 
-1. Tạo holder chứa một cấu hình kết nối. Xác nhận tạo holder và gọi orElse() không chạy supplier.
-2. Gọi get() lần đầu. Xác nhận supplier chạy đúng một lần và holder được khởi tạo.
-3. Gọi get() thêm 100 lần. Xác nhận bộ đếm vẫn bằng 1 và mọi lần trả cùng object.
-4. Chạy kiểm thử cạnh tranh với 8, 16 và 32 thread. Dùng latch giữ supplier đang chạy để các caller cùng tiến đến get().
-5. Xác nhận tất cả Future nhận cùng một object và supplier chỉ chạy một lần trong lần khởi tạo thành công.
-6. Tạo supplier ném IllegalStateException lần đầu, thành công lần thứ hai. Xác nhận exception đầu tiên được truyền về caller, trạng thái chưa khởi tạo và lần gọi sau thử lại.
-7. Lặp lại với Error. Ghi nhận Error được truyền về caller và số lần supplier thực thi.
-8. Tạo supplier trả null. Xác nhận NullPointerException, holder không chứa null và phân biệt trường hợp này với supplier tự ném exception.
-9. Tạo dependency cycle để kiểm tra IllegalStateException do recursive initialization.
-10. Thử interrupt một thread đang chờ computing function. Xác nhận interruption không tự hủy phép tính; kiểm tra trạng thái interrupt của thread theo cách không làm mất tín hiệu.
-11. Chạy lại các test tương ứng trên JDK 27. Ghi rõ test nào phải thay đổi do error state và hai phương thức API đã bị loại bỏ.
+1. Create a holder containing a connection configuration. Verify creating the holder and calling orElse() do not run the supplier.
+2. Call get() for the first time. Verify the supplier runs once and the holder is initialized.
+3. Call get() 100 more times. Verify the counter remains 1 and all calls return the same object.
+4. Run a concurrency test with 8, 16, and 32 threads. Use latches to hold the supplier running so callers reach get() together.
+5. Verify all Futures receive the same object and the supplier executes only once during successful initialization.
+6. Create a supplier throwing IllegalStateException on the first run and succeeding on the second. Verify the first exception reaches the caller, state stays uninitialized, and the next call retries.
+7. Repeat with Error. Record the Error propagated to the caller and the supplier execution count.
+8. Create a supplier returning null. Verify NullPointerException, that the holder contains no null, and distinguish this case from a supplier throwing an exception itself.
+9. Create a dependency cycle to test IllegalStateException due to recursive initialization.
+10. Try interrupting a thread waiting on the computing function. Verify interruption does not abort computation; inspect the thread's interrupt status without losing the signal.
+11. Re-run corresponding tests on JDK 27. Document which tests must change due to the error state and the two removed API methods.
 
-**Tiêu chí hoàn thành:** tạo được phép thử cạnh tranh có điều phối; chứng minh một supplier thành công chỉ chạy một lần dù nhiều thread cùng gọi get(); phân biệt số lần gọi get() và số lần supplier thực thi; kiểm chứng exception, Error, null và recursion theo semantics JDK 26; giải thích được happens-before, safe publication và giới hạn khi supplier bị treo; nhận diện các thay đổi JDK 27 trước khi nâng cấp.
+**Completion criteria:** build a coordinated concurrency test; prove a successful supplier runs once even when many threads call get() concurrently; distinguish get() call count from supplier execution count; verify exceptions, Errors, null, and recursion per JDK 26 semantics; explain happens-before, safe publication, and limitations when a supplier hangs; identify JDK 27 changes prior to upgrading.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [JEP 526: Lazy Constants (Second Preview)](https://openjdk.org/jeps/526) — mục tiêu và phạm vi preview trong JDK 26.
-- [Java 26 LazyConstant API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html) — get(), isInitialized(), orElse(), thread safety và exception handling của JDK 26.
-- [Java 26 Core Libraries: Lazy Constants](https://docs.oracle.com/en/java/javase/26/core/lazy-constants.html) — cách sử dụng, dependency graph và chu trình khởi tạo.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — trạng thái JEP 526 trong JDK 26.
-- [JEP 531: Lazy Constants (Third Preview)](https://openjdk.org/jeps/531) — thay đổi của preview trong JDK 27.
-- [Java 27 LazyConstant API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html) — error state, NoSuchElementException và API hiện hành trong JDK 27.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — xác nhận Lazy Constants là Third Preview trong JDK 27.
+- [JEP 526: Lazy Constants (Second Preview)](https://openjdk.org/jeps/526) — goals and preview scope in JDK 26.
+- [Java 26 LazyConstant API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html) — get(), isInitialized(), orElse(), thread safety, and exception handling in JDK 26.
+- [Java 26 Core Libraries: Lazy Constants](https://docs.oracle.com/en/java/javase/26/core/lazy-constants.html) — usage, dependency graphs, and initialization cycles.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — status of JEP 526 in JDK 26.
+- [JEP 531: Lazy Constants (Third Preview)](https://openjdk.org/jeps/531) — preview changes in JDK 27.
+- [Java 27 LazyConstant API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html) — error state, NoSuchElementException, and current API in JDK 27.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — confirms Lazy Constants as Third Preview in JDK 27.
 
-Dùng JDK 26 Javadoc để xác định kết quả của bài test JDK 26 và JDK 27 Javadoc để xác định kết quả sau nâng cấp. Lazy Constants vẫn là preview trong cả hai release; không coi API hoặc hành vi lỗi của một preview là cam kết tương thích cho release tiếp theo.
-
+Use the JDK 26 Javadoc to verify results of JDK 26 tests and the JDK 27 Javadoc to verify results after upgrading. Lazy Constants remain preview in both releases; do not treat the API or failure behavior of a preview as a compatibility guarantee for the next release.

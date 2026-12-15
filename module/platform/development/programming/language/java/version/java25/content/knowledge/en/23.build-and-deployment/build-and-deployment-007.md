@@ -1,189 +1,189 @@
-# Thiết lập đường cơ sở hiệu năng và đối chiếu CPU, bộ nhớ, GC cùng độ trễ
+# Establishing a Performance Baseline and Comparing CPU, Memory, GC, and Latency
 
-## 1. Mục tiêu: đo hiệu năng có thể tái lập
+## 1. Goal: reproducible performance measurement
 
-Một lần chạy nhanh hơn không đủ chứng minh bản JDK mới tốt hơn. Kết quả có thể thay đổi do CPU đang bị tranh chấp, container có quota khác, dữ liệu test khác, JIT chưa warm-up, GC chưa vào trạng thái ổn định hoặc load generator trở thành bottleneck.
+A single faster run is not enough to prove a new JDK is better. Results can shift due to CPU contention, different container quotas, different test data, un-warmed JIT compilation, GC not yet in steady state, or the load generator becoming the bottleneck.
 
-**Đường cơ sở hiệu năng (performance baseline)** là tập kết quả được đo theo một quy trình cố định, trên workload và môi trường đã mô tả rõ. Baseline giúp nhóm biết ứng dụng đang tiêu thụ bao nhiêu CPU và bộ nhớ, GC hoạt động ra sao, request có độ trễ thế nào và mức biến động bình thường là bao nhiêu.
+A **performance baseline** is a set of measurements collected under a fixed procedure on a clearly described workload and environment. A baseline tells the team how much CPU and memory the application consumes, how GC behaves, what request latencies look like, and how much normal run-to-run variation exists.
 
-Bài thuộc chương **Build và triển khai** của module **JAVA_VERSION_JAVA25**, với đề bài **“Thiết lập đường cơ sở hiệu năng và đối chiếu CPU, bộ nhớ, GC cùng độ trễ”**. Nội dung dùng Java 25 làm mốc học tập và đối chiếu các thay đổi còn áp dụng ở JDK 27, là release GA hiện hành tại ngày biên soạn **27-11-2026**.
+This lesson belongs to the **Build and Deployment** chapter of the **JAVA_VERSION_JAVA25** module, covering **"Establishing a performance baseline and comparing CPU, memory, GC, and latency."** Content uses Java 25 as the study baseline and contrasts changes applicable in JDK 27, the current GA release as of **2026-11-27**.
 
-Mục tiêu là xây dựng baseline cho cả microbenchmark và service chạy thực tế; đo CPU, heap/native memory, garbage collection, throughput và latency; rồi so sánh các lần chạy theo cách có thể giải thích và lặp lại.
+The objective is to build baselines for both microbenchmarks and live services; measure CPU, heap/native memory, garbage collection, throughput, and latency; and compare runs in an explainable, repeatable way.
 
-### Sau bài này, bạn có thể
+### After this lesson, you will be able to
 
-1. Phân biệt microbenchmark, benchmark cấp ứng dụng và kiểm thử tải.
-2. Xác định workload, môi trường, warm-up và tiêu chí steady-state.
-3. Dùng JMH cho phép đo nhỏ và load test cho latency end-to-end.
-4. Đo CPU, allocation rate, heap, RSS, native memory và container limits.
-5. Đọc GC unified logs và JFR để tìm nguyên nhân tốn CPU/bộ nhớ.
-6. Phân tích latency bằng p50, p95, p99, throughput và error rate.
-7. So sánh JDK 25 với JDK 27 mà không gộp nhiều thay đổi vào một kết luận.
-8. Hiểu ảnh hưởng của G1 mặc định và compact object headers trong JDK 27.
-9. Đặt ngưỡng chấp nhận và quyết định rollout dựa trên SLO.
+1. Distinguish microbenchmarks, application-level benchmarks, and load testing.
+2. Define workload, environment, warm-up, and steady-state criteria.
+3. Use JMH for small measurements and load tests for end-to-end latency.
+4. Measure CPU, allocation rate, heap, RSS, native memory, and container limits.
+5. Read unified GC logs and JFR to diagnose CPU/memory consumption causes.
+6. Analyze latency using p50, p95, p99, throughput, and error rate.
+7. Compare JDK 25 and JDK 27 without conflating multiple changes into one conclusion.
+8. Understand the impact of default G1 and compact object headers in JDK 27.
+9. Set acceptance thresholds and make rollout decisions based on SLOs.
 
-## 2. Đường cơ sở gồm những gì?
+## 2. What makes up a baseline?
 
-Một baseline tốt có ba nhóm thông tin:
+A good baseline includes three groups of information:
 
-- **Mô tả môi trường:** JDK vendor/build, OS, CPU, RAM, container limits, JVM flags, GC, dependencies và cấu hình ứng dụng.
-- **Mô tả workload:** request mix, payload, concurrency hoặc arrival rate, dữ liệu, thời gian warm-up và thời gian đo.
-- **Kết quả:** CPU, heap/native memory, GC activity, throughput, latency percentiles, lỗi và độ phân tán giữa các lần chạy.
+- **Environment description:** JDK vendor/build, OS, CPU, RAM, container limits, JVM flags, GC, dependencies, and application configuration.
+- **Workload description:** request mix, payloads, concurrency or arrival rate, dataset, warm-up duration, and measurement duration.
+- **Results:** CPU, heap/native memory, GC activity, throughput, latency percentiles, errors, and variance across runs.
 
-Không có baseline độc lập với workload. Một dịch vụ có thể nhanh với request đọc cache nhưng chậm với request truy vấn database; một batch job có thể tối ưu throughput trong khi API cần p99 latency thấp.
+There is no workload-independent baseline. A service might be fast on cache-read requests yet slow on database queries; a batch job may optimize throughput while an API needs low p99 latency.
 
-### Bộ chỉ số tối thiểu
+### Minimum metric set
 
-| Nhóm | Chỉ số cần lưu | Câu hỏi trả lời |
+| Group | Metrics to record | Questions answered |
 | --- | --- | --- |
-| CPU | Process CPU, machine CPU, CPU throttling, GC CPU | Ứng dụng hay GC đang tiêu thụ CPU? Có bị quota giới hạn không? |
-| Bộ nhớ | Heap used/committed/max, live set, RSS, native memory | Ứng dụng cần bao nhiêu RAM thật? |
-| Allocation | Bytes allocated/s, objects allocated, promotion | Ứng dụng tạo object nhanh đến mức nào? |
-| GC | Pause count/time, pause percentiles, concurrent time, Full GC | GC ảnh hưởng latency và throughput ra sao? |
-| Latency | p50, p95, p99, max theo endpoint | Người dùng thực sự chờ bao lâu? |
-| Throughput | Requests/s, operations/s, records/s | Ứng dụng xử lý được bao nhiêu công việc? |
-| Reliability | Error rate, timeout, retry, rejected requests | Hiệu năng có đạt được bằng cách bỏ lỗi hoặc queue quá tải không? |
+| CPU | Process CPU, machine CPU, CPU throttling, GC CPU | Is the app or GC consuming CPU? Is it capped by quota? |
+| Memory | Heap used/committed/max, live set, RSS, native memory | How much real RAM does the application need? |
+| Allocation | Bytes allocated/s, objects allocated, promotion | How rapidly does the application create objects? |
+| GC | Pause count/time, pause percentiles, concurrent time, Full GC | How does GC affect latency and throughput? |
+| Latency | p50, p95, p99, max per endpoint | How long do users actually wait? |
+| Throughput | Requests/s, operations/s, records/s | How much work does the application complete? |
+| Reliability | Error rate, timeouts, retries, rejected requests | Was performance achieved by dropping errors or overflowing queues? |
 
 ~~~mermaid
 flowchart TD
-    A["Chốt câu hỏi và SLO"] --> B["Đóng băng artifact, JDK và môi trường"]
-    B --> C["Xác định workload và load model"]
-    C --> D["Warm-up theo điều kiện định trước"]
-    D --> E["Đo CPU, memory, GC và latency"]
-    E --> F["Lặp nhiều run độc lập"]
-    F --> G["Phân tích phân phối và sai số"]
-    G --> H{"Đạt ngưỡng và không có regression?"}
-    H -->|Có| I["Canary và rollout"]
-    H -->|Không| J["Tìm nguyên nhân, thay một yếu tố, đo lại"]
+    A["Lock down question and SLO"] --> B["Freeze artifact, JDK, and environment"]
+    B --> C["Define workload and load model"]
+    C --> D["Warm-up per predefined criteria"]
+    D --> E["Measure CPU, memory, GC, and latency"]
+    E --> F["Repeat multiple independent runs"]
+    F --> G["Analyze distribution and variance"]
+    G --> H{"Meets thresholds with no regression?"}
+    H -->|Yes| I["Canary and rollout"]
+    H -->|No| J["Investigate root cause, change one factor, re-measure"]
 ~~~
 
-## 3. Phân biệt ba cấp độ benchmark
+## 3. Distinguishing three benchmark levels
 
-Không dùng một công cụ cho mọi câu hỏi.
+Do not use one tool for every question.
 
-| Cấp độ | Ví dụ câu hỏi | Công cụ phù hợp |
+| Level | Example question | Suitable tool |
 | --- | --- | --- |
-| Microbenchmark | Hàm parse, serialize hoặc thuật toán có nhanh hơn không? | JMH |
-| Component benchmark | Repository, HTTP client, serializer hoặc pipeline có throughput thế nào? | JMH có fixture phù hợp hoặc test harness chuyên biệt |
-| Macrobenchmark / load test | Service xử lý request thực tế với p95/p99 bao nhiêu? | Gatling, k6, wrk2 hoặc load generator phù hợp |
-| Production observation | Sau deploy, CPU/heap/GC/latency thay đổi thế nào? | Metrics, tracing, JFR, GC logs và telemetry hạ tầng |
+| Microbenchmark | Is this parse, serialize, or algorithm faster? | JMH |
+| Component benchmark | What throughput does a repository, HTTP client, serializer, or pipeline achieve? | JMH with appropriate fixtures or a specialized test harness |
+| Macrobenchmark / load test | What p95/p99 does the service achieve on real requests? | Gatling, k6, wrk2, or suitable load generator |
+| Production observation | After deploy, how did CPU/heap/GC/latency change? | Metrics, tracing, JFR, GC logs, and infrastructure telemetry |
 
-### Microbenchmark không thay thế load test
+### Microbenchmarks do not replace load tests
 
-JMH đo một đoạn công việc ở mức JVM và kiểm soát một số yếu tố như warm-up, measurement iterations và forks. Nó không tự mô phỏng network, database, load balancer, queue, container scheduling hoặc toàn bộ request path.
+JMH measures a slice of work at the JVM level and controls factors such as warm-up, measurement iterations, and forks. It does not automatically simulate networking, databases, load balancers, queues, container scheduling, or full request paths.
 
-Ngược lại, load test cho thấy kết quả end-to-end nhưng khó cô lập một method cụ thể. Khi endpoint chậm, dùng JFR hoặc component benchmark để thu hẹp nguyên nhân.
+Conversely, load tests reveal end-to-end results yet struggle to isolate a single method. When an endpoint is slow, use JFR or component benchmarks to narrow down the cause.
 
-Một vòng lặp tự viết quanh System.nanoTime có thể bị ảnh hưởng bởi JIT compilation, dead-code elimination, constant folding, loop unrolling, GC và thứ tự chạy. JMH tạo harness phù hợp để giảm các sai lệch phổ biến. Tài liệu JMH khuyến nghị dùng project Maven benchmark độc lập để benchmark được khởi tạo đúng và đáng tin cậy hơn chạy tùy tiện trong IDE. [OpenJDK JMH](https://github.com/openjdk/jmh)
+A hand-written loop around System.nanoTime can be skewed by JIT compilation, dead-code elimination, constant folding, loop unrolling, GC, and execution order. JMH provides a proper harness to mitigate common biases. JMH documentation recommends using a standalone Maven benchmark project so benchmarks initialize properly and run more reliably than ad-hoc runs inside an IDE. [OpenJDK JMH](https://github.com/openjdk/jmh)
 
-## 4. Chốt câu hỏi và tiêu chí trước khi chạy
+## 4. Locking down the question and criteria before running
 
-Viết câu hỏi benchmark thành một giả thuyết có thể kiểm tra.
+Formulate the benchmark question as a testable hypothesis.
 
-Ví dụ:
+Example:
 
-> Với cùng artifact, request mix và container quota, nâng runtime từ JDK 25 lên JDK 27 có làm giảm p95 latency ít nhất 5% mà không tăng peak RSS quá 5% và không làm error rate tăng không?
+> With the same artifact, request mix, and container quota, does upgrading the runtime from JDK 25 to JDK 27 reduce p95 latency by at least 5% without increasing peak RSS by more than 5% and without increasing error rate?
 
-Câu hỏi này có một biến chính là JDK runtime, workload cố định, metric chính là p95 latency, guardrails là peak RSS và error rate, cùng ngưỡng chấp nhận được định trước.
+This question has one primary variable (JDK runtime), a fixed workload, primary metric p95 latency, guardrails peak RSS and error rate, and predefined acceptance thresholds.
 
-Nếu mục tiêu là kiểm tra thay đổi GC, câu hỏi nên tập trung vào GC collector hoặc cấu hình GC, không thay đồng thời JDK, heap, framework và database.
+If the goal is to test a GC change, focus the question on the GC collector or GC configuration; do not change JDK, heap, framework, and database simultaneously.
 
-### Định nghĩa SLO và ngưỡng
+### Defining SLOs and thresholds
 
-| Metric | Ví dụ tiêu chí | Lưu ý |
+| Metric | Example criterion | Notes |
 | --- | --- | --- |
-| p95 latency | ≤ 200 ms | Theo endpoint hoặc transaction |
-| p99 latency | ≤ 500 ms | Cần đủ số quan sát để ước lượng đuôi |
-| Throughput | ≥ 1.000 req/s | Phải kèm error rate |
-| Error rate | < 0,1% | Bao gồm timeout và lỗi server |
-| Peak RSS | ≤ 1,5 GiB | Phù hợp memory limit container |
-| CPU | ≤ 70% quota ở tải mục tiêu | Chừa headroom cho burst |
-| GC pause | Theo SLO latency | Không chỉ nhìn pause trung bình |
-| Full GC | Không xuất hiện trong steady-state test | Nếu workload yêu cầu, phải giải thích nguyên nhân |
+| p95 latency | ≤ 200 ms | Per endpoint or transaction |
+| p99 latency | ≤ 500 ms | Needs sufficient observations to estimate the tail |
+| Throughput | ≥ 1,000 req/s | Must accompany error rate |
+| Error rate | < 0.1% | Includes timeouts and server errors |
+| Peak RSS | ≤ 1.5 GiB | Fits container memory limit |
+| CPU | ≤ 70% of quota at target load | Leaves headroom for bursts |
+| GC pause | Per latency SLO | Do not look only at average pause |
+| Full GC | None during steady-state test | If workload causes one, explain why |
 
-Các con số trên chỉ là ví dụ. SLO phải dựa trên yêu cầu của sản phẩm và mức tải thực tế.
+The numbers above are examples only. SLOs must be derived from product requirements and actual load levels.
 
-## 5. Đóng băng môi trường trước khi đo
+## 5. Freezing the environment before measuring
 
-Để so sánh có ý nghĩa, ghi lại và giữ ổn định các yếu tố sau:
+For meaningful comparisons, record and hold steady these factors:
 
-| Nhóm | Cần cố định hoặc ghi nhận |
+| Group | Must fix or record |
 | --- | --- |
 | JDK | Vendor, full version, build, JVM implementation |
 | Artifact | Git commit, checksum, compiler release, dependencies |
-| Host | CPU model, số core, RAM, kernel/OS |
+| Host | CPU model, core count, RAM, kernel/OS |
 | Container | Image digest, CPU quota, memory limit, cgroup version |
 | JVM | Heap, GC, flags, agents, JFR settings |
-| Ứng dụng | Profiles, environment variables, feature flags |
+| Application | Profiles, environment variables, feature flags |
 | Dependencies | Database, cache, broker, HTTP services, network path |
-| Data | Dataset, cache state, DB snapshot, payload size |
+| Data | Dataset, cache state, DB snapshot, payload sizes |
 | Load | Arrival rate/concurrency, request mix, ramp-up |
 | Observability | Metrics, tracing, JFR, logging level |
 | Co-tenancy | Background jobs, noisy neighbors, CPU contention |
 
-### Cùng artifact hay biên dịch lại?
+### Same artifact or recompile?
 
-Khi đo riêng tác động runtime, ưu tiên dùng cùng artifact nếu bytecode đó chạy được trên cả hai JDK. Nếu đồng thời biên dịch lại source bằng JDK mới, compiler có thể sinh bytecode hoặc metadata khác; khi đó kết quả phản ánh cả thay đổi compiler lẫn runtime.
+When measuring runtime impact alone, prefer using the same artifact if its bytecode runs on both JDKs. If recompiling source with a new JDK at the same time, the compiler may emit different bytecode or metadata; results then reflect both compiler and runtime changes.
 
-Có thể chạy hai thí nghiệm riêng:
+Two separate experiments can be run:
 
-1. **Runtime-only comparison:** cùng artifact và dependencies, chỉ thay JDK runtime.
-2. **Full upgrade comparison:** build lại bằng toolchain mục tiêu và triển khai theo cấu hình dự kiến production.
+1. **Runtime-only comparison:** identical artifact and dependencies, changing only the JDK runtime.
+2. **Full upgrade comparison:** rebuilt with the target toolchain and deployed with the planned production configuration.
 
-Không gộp hai kết quả vào một con số “JDK mới nhanh hơn”.
+Do not collapse both results into a single "new JDK is faster" number.
 
-### Kiểm tra chính binary đang chạy
+### Verifying the exact running binary
 
 ~~~bash
 java -version
 java -XshowSettings:properties -version
 ~~~
 
-Lưu java.version, java.runtime.version, java.vendor, java.vm.name, java.vm.version, os.name và os.arch. Nếu chạy trong container, thực hiện kiểm tra trong chính image và process context triển khai.
+Record java.version, java.runtime.version, java.vendor, java.vm.name, java.vm.version, os.name, and os.arch. If running inside a container, execute this verification inside the exact deployment image and process context.
 
-## 6. Thiết kế workload đại diện
+## 6. Designing a representative workload
 
-Workload phải phản ánh phân bố công việc mà ứng dụng thực sự nhận.
+The workload must reflect the distribution of work the application actually receives.
 
-Với REST service, ghi rõ tỷ lệ request theo endpoint, payload size và độ phân bố dữ liệu, cache hit/miss ratio, authentication/authorization path, database query mix, số connection và transaction, concurrency hoặc arrival rate, tỷ lệ lỗi, retry và timeout.
+For a REST service, specify request proportions per endpoint, payload sizes and data distributions, cache hit/miss ratios, authentication/authorization paths, database query mixes, connection and transaction counts, concurrency or arrival rates, error rates, retries, and timeouts.
 
-Với batch/worker, ghi records/s hoặc jobs/s, kích thước batch, phân bố record size, tỷ lệ dữ liệu lỗi, số worker và thời gian đọc, xử lý, ghi.
+For batch/workers, specify records/s or jobs/s, batch sizes, record size distributions, malformed data rates, worker counts, and time spent reading, processing, and writing.
 
-### Load model: closed-loop và open-loop
+### Load model: closed-loop vs. open-loop
 
-- **Closed-loop:** load generator gửi request tiếp theo sau khi request trước hoàn thành. Khi service chậm, tốc độ phát request tự giảm.
-- **Open-loop:** load generator phát request theo arrival rate đã định, độc lập tương đối với thời gian phản hồi. Khi service không theo kịp, queue và latency sẽ bộc lộ rõ hơn.
+- **Closed-loop:** the load generator sends the next request after the previous one completes. When the service slows down, the request emission rate drops automatically.
+- **Open-loop:** the load generator emits requests at a configured arrival rate, relatively independent of response times. When the service falls behind, queues and latency surface more clearly.
 
-Closed-loop phù hợp với một số mô hình user/concurrency thực tế, nhưng có thể che giấu overload do request rate giảm theo latency. Open-loop hữu ích khi cần kiểm tra một arrival rate cố định; phải theo dõi queue, dropped requests và khả năng load generator tự theo kịp.
+Closed-loop suits some user/concurrency models, but can mask overload because request rate drops as latency rises. Open-loop is useful when testing a fixed arrival rate; monitor queues, dropped requests, and whether the load generator itself keeps up.
 
-Dùng cùng load model cho cả baseline và candidate. Không so sánh closed-loop ở JDK cũ với open-loop ở JDK mới.
+Use the same load model for both baseline and candidate. Never compare closed-loop on an old JDK against open-loop on a new JDK.
 
-### Kiểm tra load generator
+### Checking the load generator
 
-Load generator phải còn headroom CPU/network. Nếu máy phát tải bão hòa, số request đo được không còn đại diện cho năng lực service. Với benchmark mạng, nên chạy generator ở máy khác và ghi latency/network của cả hai phía.
+The load generator must have spare CPU/network headroom. If the load-generating machine saturates, measured request rates no longer represent service capacity. For network benchmarks, run the generator on a separate host and record latency/network metrics on both sides.
 
-## 7. Warm-up và steady-state
+## 7. Warm-up and steady-state
 
-JVM cần thời gian để tải class, profile code, biên dịch JIT, khởi tạo connection pool và làm nóng cache. Đo ngay sau process launch có thể phản ánh startup thay vì hiệu năng steady-state.
+The JVM needs time to load classes, profile code, JIT-compile, initialize connection pools, and warm caches. Measuring right after process launch reflects startup rather than steady-state performance.
 
-Tách ba giai đoạn:
+Separate three phases:
 
-1. **Startup:** process launch đến readiness.
-2. **Warm-up:** sau readiness đến khi workload và runtime ổn định theo tiêu chí đã định.
-3. **Measurement:** cửa sổ đo chính thức.
+1. **Startup:** process launch to readiness.
+2. **Warm-up:** post-readiness until workload and runtime stabilize per defined criteria.
+3. **Measurement:** official measurement window.
 
-### Ví dụ tiêu chí steady-state
+### Example steady-state criteria
 
-Một quy ước minh họa:
+An illustrative convention:
 
-- Throughput đạt ít nhất 95% target.
-- p95 latency không vượt SLO.
-- CPU/GC metrics không còn xu hướng tăng bất thường.
-- Các điều kiện trên duy trì qua ba cửa sổ liên tiếp, mỗi cửa sổ 30 giây.
+- Throughput reaches at least 95% of target.
+- p95 latency stays within SLO.
+- CPU/GC metrics show no abnormal upward trend.
+- Conditions above hold across three consecutive 30-second windows.
 
-Đừng chọn tiêu chí steady-state sau khi xem kết quả. Nếu ứng dụng có traffic biến động theo chu kỳ, thời gian đo cần đủ dài để bao phủ chu kỳ đó.
+Do not pick steady-state criteria after inspecting results. If the application sees periodic traffic variations, the measurement window must be long enough to cover that cycle.
 
-### Warm-up JMH
+### JMH warm-up
 
 ~~~java
 package benchmarks;
@@ -209,36 +209,36 @@ public class FindFieldBenchmark {
 }
 ~~~
 
-Ví dụ trên minh họa cấu hình harness, không phải phép đo thực tế. Benchmark thật cần thực hiện đúng nghiệp vụ, tránh input cố định khiến compiler tối ưu hóa quá mức và bảo đảm kết quả được tiêu thụ.
+The example above illustrates harness configuration, not a real measurement. Real benchmarks must perform realistic logic, avoid constant inputs that let the compiler over-optimize, and ensure results are consumed.
 
-Chạy benchmark bằng JMH runner được tạo trong project:
+Run the benchmark using the JMH runner built in the project:
 
 ~~~bash
 java -jar target/benchmarks.jar FindFieldBenchmark -f 3 -wi 5 -i 8
 ~~~
 
-Dùng tùy chọn profiler gc của JMH để thu thêm allocation/GC metrics khi cần:
+Use JMH's gc profiler option to gather additional allocation/GC metrics when needed:
 
 ~~~bash
 java -jar target/benchmarks.jar FindFieldBenchmark -prof gc
 ~~~
 
-JMH result cần được xem cùng fork, warm-up, measurement time và độ phân tán; đừng chỉ chép một score.
+JMH results must be reviewed alongside forks, warm-up, measurement time, and variance; do not just copy a single score.
 
-## 8. Lặp lại độc lập và giảm nhiễu
+## 8. Independent repetition and noise reduction
 
-Một lần chạy không thể mô tả biến động bình thường. Tạo nhiều lần chạy độc lập với process/JVM mới cho benchmark startup hoặc service-level test.
+A single run cannot describe normal variance. Execute multiple independent runs with fresh processes/JVMs for startup benchmarks or service-level tests.
 
-Quy trình thực tế:
+Practical procedure:
 
-1. Chạy pilot 5–10 lần mỗi biến thể để phát hiện nhiễu và lỗi test.
-2. Xác định số lần đo chính thức theo độ biến động và mức thay đổi tối thiểu cần phát hiện.
-3. Randomize thứ tự baseline/candidate hoặc dùng paired blocks.
-4. Chạy mỗi lần với cùng dữ liệu, load model và thời lượng.
-5. Ghi lại run bị lỗi hoặc timeout; không âm thầm loại khỏi báo cáo.
-6. Báo median, phân vị và khoảng tin cậy của chênh lệch.
+1. Run a pilot of 5–10 runs per variant to spot noise and test bugs.
+2. Determine the official run count based on variance and minimum detectable difference.
+3. Randomize baseline/candidate order or use paired blocks.
+4. Run each trial with identical data, load model, and duration.
+5. Record failed or timed-out runs; never silently drop them from reports.
+6. Report medians, percentiles, and confidence intervals of differences.
 
-Ví dụ paired blocks:
+Example paired blocks:
 
 ~~~text
 Block 01: JDK 25 -> JDK 27
@@ -247,41 +247,41 @@ Block 03: JDK 27 -> JDK 25
 Block 04: JDK 25 -> JDK 27
 ~~~
 
-Thứ tự ngẫu nhiên giúp giảm ảnh hưởng của nhiệt độ CPU, background load và drift theo thời gian. Nếu có nhiều host, phân tầng theo host/instance; không gộp dữ liệu từ máy có cấu hình khác nhau mà không ghi nhận.
+Randomizing order reduces the impact of CPU thermals, background load, and drift over time. If using multiple hosts, stratify by host/instance; do not pool data from differently configured machines without noting it.
 
-### Số mẫu và percentiles
+### Sample counts and percentiles
 
-p99 là phân vị đuôi, cần nhiều quan sát hơn median. Nếu chỉ có vài trăm request, p99 có thể phụ thuộc vào rất ít mẫu. Hãy báo số request thực tế và khoảng thời gian đo; không khẳng định p99 ổn định khi số mẫu quá nhỏ.
+p99 is a tail percentile and requires more observations than the median. With only a few hundred requests, p99 can depend on very few samples. Report actual request counts and measurement windows; do not claim p99 is stable when sample sizes are too small.
 
-Request samples trong một process cũng không phải nhiều lần startup độc lập. Với startup benchmark, một sample là một process launch mới. Với service load test, nhiều request trong một run mô tả latency distribution của run đó; cần nhiều run để đo độ ổn định giữa các lần.
+Request samples inside one process are also not multiple independent startups. For startup benchmarks, one sample is one fresh process launch. For service load tests, many requests within one run describe that run's latency distribution; multiple runs are needed to measure run-to-run stability.
 
-## 9. Đo CPU: process, host và container
+## 9. Measuring CPU: process, host, and container
 
-CPU utilization cần được đọc ở đúng phạm vi:
+CPU utilization must be read at the right scope:
 
-- **Process CPU:** CPU time được tiêu thụ bởi JVM process.
-- **Host CPU:** mức sử dụng tổng thể trên máy.
-- **Container CPU:** CPU usage so với quota/cpuset được cấp.
-- **GC CPU:** phần CPU dành cho các GC threads.
-- **Application CPU:** CPU dành cho application threads/JIT/compiler và các hoạt động runtime khác.
+- **Process CPU:** CPU time consumed by the JVM process.
+- **Host CPU:** overall utilization on the machine.
+- **Container CPU:** CPU usage relative to allocated quota/cpuset.
+- **GC CPU:** share of CPU spent on GC threads.
+- **Application CPU:** CPU spent on application threads/JIT/compiler and other runtime activities.
 
-Nếu process CPU cao nhưng host còn nhiều CPU, service có thể đang chạy đúng quota của container. Nếu host CPU cao do process khác, service có thể bị chậm dù JVM không dùng hết CPU.
+If process CPU is high while the host has ample spare CPU, the service may be hitting its container quota. If host CPU is high due to other processes, the service may slow down even if the JVM is not exhausting its own CPU quota.
 
-### Công cụ quan sát
+### Observation tools
 
-Linux có thể dùng:
+On Linux you can use:
 
 ~~~bash
 pidstat -u -r -d -p <pid> 1
 ~~~
 
-Hoặc xem tổng quan container:
+Or view a container summary:
 
 ~~~bash
 docker stats
 ~~~
 
-Với cgroup v2, có thể đối chiếu cpu.stat, memory.current, memory.max và memory.events trong thư mục cgroup của container. Trên nền tảng khác, dùng công cụ giám sát tương đương của hệ điều hành/container runtime.
+With cgroup v2, you can cross-check cpu.stat, memory.current, memory.max, and memory.events in the container's cgroup directory. On other platforms, use equivalent OS/container runtime monitoring tools.
 
 ### CPU ratio
 
@@ -289,46 +289,46 @@ Với cgroup v2, có thể đối chiếu cpu.stat, memory.current, memory.max v
 CPU\ cores\ used \approx \frac{\Delta process\ CPU\ time}{\Delta wall\ time}
 \]
 
-Ví dụ, process tiêu thụ 4 giây CPU trong 2 giây elapsed thì trung bình tương đương 2 CPU cores. Tỷ lệ này có thể vượt 100% vì nhiều thread chạy song song.
+For example, a process consuming 4 seconds of CPU over 2 elapsed seconds averages 2 CPU cores. This ratio can exceed 100% because multiple threads run in parallel.
 
-Không so sánh phần trăm CPU của hai container nếu quota khác nhau. Ghi cả CPU time/cores used và quota được cấp.
+Do not compare CPU percentages of two containers if their quotas differ. Record both CPU time/cores used and allocated quota.
 
 ### CPU throttling
 
-Trong container có CPU quota, process có thể bị throttled dù host vẫn còn CPU. Theo dõi số lần/thời gian throttling từ cgroup metrics. Khi benchmark, giữ quota và cpuset giống nhau; nếu không, CPU time và latency không thể so sánh trực tiếp.
+In containers with a CPU quota, a process can be throttled even when the host still has spare CPU. Track throttling counts/duration from cgroup metrics. When benchmarking, keep quotas and cpusets identical; otherwise CPU time and latency cannot be compared directly.
 
-## 10. Đo bộ nhớ: heap không phải RSS
+## 10. Measuring memory: heap is not RSS
 
-Heap chỉ là một phần của bộ nhớ process.
+Heap is only one part of process memory.
 
-| Thành phần | Nội dung |
+| Component | Contents |
 | --- | --- |
-| Java heap | Object, array và dữ liệu quản lý bởi GC |
+| Java heap | Objects, arrays, and GC-managed data |
 | Metaspace | Class metadata |
-| Code cache | JIT compiled code |
-| Thread stacks | Stack của platform threads và runtime threads |
-| Direct/native buffers | Bộ đệm ngoài heap, native allocation |
-| Native libraries/runtime | JVM structures, JNI, allocator và thư viện native |
-| Mapped memory | File mapping và vùng nhớ map khác |
+| Code cache | JIT-compiled code |
+| Thread stacks | Stacks of platform threads and runtime threads |
+| Direct/native buffers | Off-heap buffers, native allocations |
+| Native libraries/runtime | JVM structures, JNI, allocator, and native libraries |
+| Mapped memory | File mappings and other mapped regions |
 
-### Các metric heap
+### Heap metrics
 
-- **Used:** lượng heap đang được sử dụng.
-- **Committed:** lượng heap JVM đã cam kết với hệ điều hành.
-- **Max:** giới hạn heap tối đa được cấu hình/ergonomics xác định.
-- **Post-GC live set:** dữ liệu còn sống sau collection.
-- **Allocation rate:** tốc độ tạo object/bytes.
-- **Promotion rate:** tốc độ object chuyển sang old generation.
+- **Used:** amount of heap currently occupied.
+- **Committed:** amount of heap the JVM has committed from the OS.
+- **Max:** maximum heap limit configured/determined by ergonomics.
+- **Post-GC live set:** data remaining alive after collection.
+- **Allocation rate:** rate of object/byte creation.
+- **Promotion rate:** rate at which objects move to old generation.
 
-Không coi heap used cao ngay trước GC là memory leak. Cần xem xu hướng live set sau GC qua nhiều chu kỳ và dưới cùng workload.
+Do not treat high heap used right before GC as a memory leak. Watch the post-GC live set trend across multiple cycles under the same workload.
 
-### RSS và container memory
+### RSS and container memory
 
-RSS (Resident Set Size) gần với lượng trang bộ nhớ process đang cư trú trong RAM, gồm cả heap và phần native. RSS không bằng heap used hoặc heap committed.
+RSS (Resident Set Size) approximates the memory pages of a process resident in RAM, encompassing both heap and native portions. RSS does not equal heap used or heap committed.
 
-Trong container, memory usage còn chịu ảnh hưởng page cache và các thành phần tính theo cgroup. So sánh heap với memory limit mà bỏ qua direct buffers, thread stacks, metaspace và native libraries có thể dẫn tới OOMKilled dù heap chưa chạm Xmx.
+Inside a container, memory usage is also affected by page cache and cgroup-accounted items. Comparing heap against memory limit while ignoring direct buffers, thread stacks, metaspace, and native libraries can trigger OOMKilled before heap even reaches Xmx.
 
-### Lấy heap/native memory snapshot
+### Capturing heap/native memory snapshots
 
 ~~~bash
 jcmd <pid> GC.heap_info
@@ -336,46 +336,46 @@ jcmd <pid> VM.flags
 jcmd <pid> VM.command_line
 ~~~
 
-Để phân tích native memory, bật Native Memory Tracking (NMT) từ lúc JVM khởi động:
+To analyze native memory, enable Native Memory Tracking (NMT) from JVM startup:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary
 ~~~
 
-NMT có overhead và cần bật từ startup; dùng nó trong một lần diagnostic có kiểm soát, không bật/tắt tùy tiện giữa hai biến thể benchmark. Đối chiếu RSS từ OS/container với NMT và heap metrics để xác định phần native tăng.
+NMT carries overhead and must be enabled at startup; use it in a controlled diagnostic run rather than toggling it arbitrarily between benchmark variants. Cross-check OS/container RSS with NMT and heap metrics to pinpoint where native memory grows.
 
-## 11. Allocation rate và object lifetime
+## 11. Allocation rate and object lifetime
 
-Hai ứng dụng có cùng heap size nhưng hành vi GC rất khác nếu allocation rate hoặc object lifetime khác nhau.
+Two applications with the same heap size behave very differently under GC if allocation rates or object lifetimes differ.
 
-Ví dụ:
+For example:
 
-- Service A tạo nhiều object ngắn hạn nhưng phần lớn được thu hồi ở young generation.
-- Service B tạo ít object hơn nhưng nhiều object sống lâu, làm old generation tăng.
-- Service C tạo nhiều array/object lớn, có thể gây áp lực vùng humongous với G1.
+- Service A creates many short-lived objects mostly reclaimed in the young generation.
+- Service B creates fewer objects, yet many survive long enough to grow the old generation.
+- Service C allocates large arrays/objects, which can put humongous-region pressure on G1.
 
-Đo allocation bytes/s, object allocation hot spots, promotion và live set. JFR allocation sampling giúp tìm class/method tạo nhiều object; không cần bật mọi event ở mức chi tiết cao trong mọi production run.
+Measure allocation bytes/s, object allocation hot spots, promotion, and live set. JFR allocation sampling helps find classes/methods allocating heavily; you do not need every event enabled at high detail in every production run.
 
-Nếu allocation rate cao, kiểm tra:
-- Tạo object tạm trong loop.
-- Boxing/unboxing lặp lại.
+If allocation rate is high, check:
+- Creating temporary objects inside loops.
+- Repeated boxing/unboxing.
 - String concatenation/serialization.
-- Buffer copy.
-- Collection resize.
-- Request/response object graph lớn.
-- Cache không có giới hạn hoặc giữ reference quá lâu.
+- Buffer copying.
+- Collection resizing.
+- Large request/response object graphs.
+- Unbounded caches or holding references too long.
 
-Không tối ưu chỉ để giảm allocation nếu việc đó làm code phức tạp hoặc tăng CPU; đo lại latency, CPU và memory sau mỗi thay đổi.
+Do not optimize solely to reduce allocations if doing so complicates code or increases CPU; re-measure latency, CPU, and memory after each change.
 
-## 12. Đo GC bằng unified logging
+## 12. Measuring GC with unified logging
 
-Unified JVM logging là cơ chế hiện hành để ghi GC logs. Ví dụ:
+Unified JVM logging is the current mechanism for writing GC logs. Example:
 
 ~~~bash
 java \
@@ -383,7 +383,7 @@ java \
   -jar app.jar
 ~~~
 
-Nếu cần chẩn đoán sâu hơn cho G1:
+If deeper diagnostics are needed for G1:
 
 ~~~bash
 java \
@@ -391,78 +391,78 @@ java \
   -jar app.jar
 ~~~
 
-Không dùng các cờ GC logging cũ như PrintGCDetails hoặc Xloggc cho cấu hình mới; dùng unified logging và kiểm tra java -Xlog:help trên JDK mục tiêu.
+Do not use legacy GC logging flags like PrintGCDetails or Xloggc in new configurations; use unified logging and run java -Xlog:help on the target JDK.
 
-### Chỉ số GC cần trích xuất
+### GC metrics to extract
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Pause count | Số lần dừng ứng dụng do GC |
-| Pause duration | Thời gian mỗi pause |
-| Pause p95/p99/max | Đuôi phân phối pause |
-| Total pause time | Tổng thời gian ứng dụng bị dừng |
-| Concurrent cycle duration | Thời gian các pha concurrent |
-| Allocation rate | Áp lực cấp phát object |
-| Promotion/live set | Dữ liệu sống chuyển sang old generation |
-| Full GC | Dấu hiệu cần điều tra heap pressure hoặc collector không theo kịp |
-| Evacuation failure / allocation stall | GC không thu hồi/di chuyển kịp theo nhu cầu |
+| Pause count | Number of application pauses caused by GC |
+| Pause duration | Duration of each pause |
+| Pause p95/p99/max | Tail of the pause distribution |
+| Total pause time | Total time the application was paused |
+| Concurrent cycle duration | Duration of concurrent phases |
+| Allocation rate | Object allocation pressure |
+| Promotion/live set | Live data promoted to old generation |
+| Full GC | Signal to investigate heap pressure or collector falling behind |
+| Evacuation failure / allocation stall | GC could not reclaim/relocate fast enough to meet demand |
 
-Không chỉ nhìn pause trung bình. Một vài pause dài có thể ảnh hưởng p99 latency mạnh dù average pause thấp.
+Do not inspect only average pause time. A few long pauses can heavily impact p99 latency even when the average pause is low.
 
-### Tỷ lệ thời gian dừng
+### Pause time ratio
 
 \[
 GC\ pause\ ratio = \frac{Total\ GC\ pause\ time}{Measurement\ wall\ time}
 \]
 
-Tỷ lệ này hữu ích để so sánh dưới cùng workload nhưng không giải thích đầy đủ GC overhead; concurrent GC có thể tiêu thụ nhiều CPU mà không nằm trong stop-the-world pause. Luôn đọc cả concurrent time và GC CPU.
+This ratio helps compare under identical workloads, yet does not explain all GC overhead; concurrent GC can consume significant CPU outside stop-the-world pauses. Always read concurrent time and GC CPU as well.
 
-## 13. G1 trong JDK 27 và ý nghĩa khi so sánh JDK
+## 13. G1 in JDK 27 and implications when comparing JDKs
 
-JDK 27 thay đổi mặc định quan trọng qua **JEP 523**: G1 trở thành garbage collector mặc định trong mọi môi trường, thay vì chỉ mặc định trên môi trường server-class. Khi nâng từ JDK 25 lên JDK 27, máy nhỏ hoặc môi trường trước đây dùng Serial GC theo ergonomics có thể chuyển sang G1 nếu không cấu hình collector tường minh. [JEP 523 / JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
+JDK 27 makes an important default change via **JEP 523**: G1 becomes the default garbage collector in all environments, rather than defaulting only on server-class machines. When upgrading from JDK 25 to JDK 27, small machines or environments that previously used Serial GC by ergonomics may switch to G1 if no collector is explicitly configured. [JEP 523 / JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
 
-Vì vậy, khi benchmark nâng JDK:
+Therefore, when benchmarking a JDK upgrade:
 
-1. Ghi collector thực sự được chọn ở cả hai release.
-2. So sánh cùng collector nếu muốn cô lập tác động runtime.
-3. Chạy thêm một phép đo theo default configuration nếu muốn biết trải nghiệm production sau nâng cấp thực tế.
-4. Không quy mọi khác biệt cho JIT hoặc compiler nếu collector mặc định đã đổi.
+1. Record the actual collector selected in both releases.
+2. Compare using the same collector if you want to isolate runtime impact.
+3. Run an additional measurement under default configuration if you want to know the real post-upgrade production experience.
+4. Do not attribute all differences to JIT or compiler if the default collector changed.
 
-### G1 không phải real-time collector
+### G1 is not a real-time collector
 
-G1 cố gắng đạt pause-time goal với xác suất cao bằng cách dự đoán chi phí collection; nó không cam kết mọi pause đều nằm dưới ngưỡng. G1 sử dụng CPU song song với ứng dụng để làm một phần công việc concurrent, nên throughput có thể thấp hơn collector thiên về throughput. [G1 GC Guide](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html)
+G1 aims to meet its pause-time goal with high probability by predicting collection cost; it does not guarantee every pause stays under the threshold. G1 uses CPU alongside the application for part of its concurrent work, so throughput may be lower than throughput-oriented collectors. [G1 GC Guide](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html)
 
-Bắt đầu với G1 defaults, đặt Xmx nếu cần và chỉ điều chỉnh pause goal sau khi đã đo. Tránh khóa young generation bằng các tùy chọn như Xmn nếu không có bằng chứng rõ ràng, vì điều này có thể làm G1 mất khả năng điều chỉnh kích thước generation để đáp ứng pause-time target. [G1 Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html)
+Start with G1 defaults, set Xmx if needed, and tune pause goals only after measuring. Avoid locking the young generation with options like Xmn without clear evidence, as doing so prevents G1 from sizing generations dynamically to hit pause-time targets. [G1 Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html)
 
-### So sánh collector có kiểm soát
+### Controlled collector comparison
 
-| Collector | Khi cần thử | Metric phải xem |
+| Collector | When to test | Metrics to watch |
 | --- | --- | --- |
-| G1 | Baseline mặc định của JDK 27 | Throughput, pause distribution, CPU, heap |
-| Parallel GC | Ưu tiên throughput và pause dài chấp nhận được | Throughput, CPU, Full GC, pause |
-| ZGC | SLO latency rất nghiêm ngặt | p99 latency, CPU, heap headroom, concurrent work |
-| Shenandoah | Bản phân phối có hỗ trợ và cần low-pause concurrent GC | Pause, CPU, allocation pressure, pacing và throughput |
+| G1 | JDK 27 default baseline | Throughput, pause distribution, CPU, heap |
+| Parallel GC | Throughput prioritized and longer pauses acceptable | Throughput, CPU, Full GC, pauses |
+| ZGC | Very strict latency SLOs | p99 latency, CPU, heap headroom, concurrent work |
+| Shenandoah | Supported distribution needing low-pause concurrent GC | Pauses, CPU, allocation pressure, pacing, and throughput |
 
-Chỉ so sánh collector trên cùng binary/vendor, cùng workload, heap budget, CPU quota và load. Một collector có pause thấp hơn nhưng dùng nhiều CPU hơn có thể làm throughput hoặc p99 end-to-end xấu đi.
+Only compare collectors on the same binary/vendor, same workload, heap budget, CPU quota, and load. A collector with lower pauses that uses more CPU can worsen throughput or end-to-end p99.
 
-## 14. Compact object headers trong JDK 27
+## 14. Compact object headers in JDK 27
 
-JDK 27 bật **Compact Object Headers** mặc định qua JEP 534. Trên kiến trúc 64-bit, object header giảm từ 96 bit xuống 64 bit; thay đổi này có thể giảm heap footprint, cải thiện mật độ triển khai và locality dữ liệu. [JEP 534 / JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
+JDK 27 enables **Compact Object Headers** by default via JEP 534. On 64-bit architectures, object headers shrink from 96 bits to 64 bits; this change can reduce heap footprint, improve deployment density, and improve data locality. [JEP 534 / JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
 
-Khi so sánh memory footprint giữa JDK 25 và JDK 27, cần ghi nhận object header layout. Nếu JDK 27 dùng compact headers còn baseline JDK 25 không dùng, phần chênh lệch heap có thể đến từ layout object chứ không chỉ từ GC hoặc JIT.
+When comparing memory footprint between JDK 25 and JDK 27, record the object header layout. If JDK 27 uses compact headers while the JDK 25 baseline does not, part of the heap difference may come from object layout rather than solely from GC or JIT.
 
-Thiết kế hai lượt đo nếu cần:
+Design two measurement passes if needed:
 
-- **Default-to-default:** mỗi JDK chạy với mặc định của nó; đo kết quả nâng cấp thực tế.
-- **Controlled configuration:** cố gắng giữ các tính năng liên quan nhất quán nếu cả hai release đều hỗ trợ và mục tiêu là cô lập một yếu tố.
+- **Default-to-default:** each JDK runs with its own defaults; measures the real upgrade outcome.
+- **Controlled configuration:** try to keep relevant features aligned if both releases support them and the goal is isolating one factor.
 
-Không tắt compact headers trong production chỉ để làm hai số liệu giống nhau nếu đó không phải cấu hình triển khai dự kiến. Ghi rõ chế độ đang dùng và giải thích ảnh hưởng khi diễn giải.
+Do not disable compact headers in production just to make two metrics look alike if that is not your intended deployment configuration. Document the mode in use and explain its impact when interpreting results.
 
-## 15. JFR để liên kết CPU, allocation và GC
+## 15. JFR to correlate CPU, allocation, and GC
 
-JDK Flight Recorder (JFR) thu thập event về JVM, CPU, GC, allocation, thread, lock và runtime. Dùng JFR để tìm nguyên nhân đằng sau một metric đã quan sát, ví dụ CPU tăng hoặc p99 latency xấu đi.
+JDK Flight Recorder (JFR) collects events about the JVM, CPU, GC, allocations, threads, locks, and runtime. Use JFR to find the cause behind an observed metric, such as rising CPU or worsening p99 latency.
 
-Bắt đầu recording khi khởi chạy:
+Start a recording at launch:
 
 ~~~bash
 java \
@@ -470,103 +470,103 @@ java \
   -jar app.jar
 ~~~
 
-Hoặc attach vào process đang chạy:
+Or attach to a running process:
 
 ~~~bash
 jcmd <pid> JFR.start name=baseline settings=profile duration=5m filename=baseline.jfr
 ~~~
 
-Xem tổng quan recording:
+Inspect a recording summary:
 
 ~~~bash
 jfr summary baseline.jfr
 ~~~
 
-In một số event hữu ích:
+Print useful events:
 
 ~~~bash
 jfr print --events jdk.CPULoad,jdk.GarbageCollection,jdk.GCHeapSummary,jdk.ExecutionSample,jdk.ObjectAllocationSample baseline.jfr
 ~~~
 
-Tên event và field khả dụng có thể khác theo JDK release/recording settings. Kiểm tra jfr metadata hoặc jfr summary của đúng runtime trước khi viết parser cố định.
+Available event names and fields may differ across JDK releases/recording settings. Inspect jfr metadata or jfr summary on the exact runtime before writing rigid parsers.
 
-### Dùng JFR để trả lời câu hỏi cụ thể
+### Using JFR to answer specific questions
 
-| Dấu hiệu từ metrics | Event/khía cạnh nên kiểm tra |
+| Signal from metrics | Events/aspects to check |
 | --- | --- |
-| CPU tăng | CPU load, execution samples, hot methods |
-| Allocation tăng | Object allocation samples, allocation by class/method |
-| GC pause dài | GarbageCollection, GCPhasePause, heap summary |
-| Thread bị chờ | ThreadPark, JavaMonitorEnter, socket/file I/O |
-| Throughput giảm | CPU saturation, GC concurrent work, blocked threads |
-| Heap tăng dần | Live object samples, heap summaries, class histogram ở diagnostic run |
+| CPU rising | CPU load, execution samples, hot methods |
+| Allocation rising | Object allocation samples, allocation by class/method |
+| Long GC pauses | GarbageCollection, GCPhasePause, heap summary |
+| Threads waiting | ThreadPark, JavaMonitorEnter, socket/file I/O |
+| Throughput dropping | CPU saturation, GC concurrent work, blocked threads |
+| Heap steadily rising | Live object samples, heap summaries, class histogram in a diagnostic run |
 
-JFR recording có overhead tùy settings và workload. Giữ cùng recording settings giữa baseline và candidate nếu so sánh số liệu có JFR; nếu muốn đo hiệu năng thuần, chạy thêm lượt không profiling để đánh giá overhead quan sát.
+JFR recording incurs overhead depending on settings and workload. Keep recording settings identical between baseline and candidate when comparing metrics with JFR; to measure pure performance, run an additional pass without profiling to assess observation overhead.
 
-### JFR redaction trong JDK 27
+### JFR redaction in JDK 27
 
-JDK 27 bổ sung **JEP 536 — JFR In-Process Data Redaction**: command-line arguments và giá trị ban đầu của environment variables/system properties được redacted trong recording trước khi dữ liệu rời process. Điều này giảm nguy cơ lộ secret trong các trường đó. Tuy nhiên, không coi mọi JFR event đều tự động được làm sạch; vẫn cần bảo vệ file recording, giới hạn quyền truy cập và rà soát dữ liệu trước khi chia sẻ. [JEP 536](https://openjdk.org/jeps/536)
+JDK 27 adds **JEP 536 — JFR In-Process Data Redaction**: command-line arguments and initial values of environment variables/system properties are redacted in the recording before data leaves the process. This reduces secret exposure risk in those fields. However, do not assume every JFR event is automatically sanitized; still protect recording files, restrict access, and inspect data before sharing. [JEP 536](https://openjdk.org/jeps/536)
 
-## 16. Đo latency đúng cách
+## 16. Measuring latency properly
 
-Latency là thời gian một operation đi từ mốc bắt đầu tới mốc kết thúc. Với API, nên đo cả client-observed latency, server-side request duration, dependency latency (database, cache, remote HTTP) và queue/wait time nếu request đi qua executor hoặc broker.
+Latency is the time an operation takes from its start timestamp to its completion timestamp. For APIs, measure client-observed latency, server-side request duration, dependency latency (database, cache, remote HTTP), and queue/wait time if requests traverse an executor or broker.
 
-### Percentiles quan trọng hơn một average đơn lẻ
+### Percentiles matter more than a single average
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| p50 | Một request điển hình ở giữa phân phối |
-| p90 | 90% request nhanh hơn hoặc bằng giá trị này |
-| p95 | Độ trễ của phần lớn request, thường dùng cho SLO |
-| p99 | Đuôi chậm, nhạy với contention và dependency outliers |
-| max | Trường hợp chậm nhất trong cửa sổ đo; nhạy với outlier |
+| p50 | A typical request at the middle of the distribution |
+| p90 | 90% of requests are faster than or equal to this value |
+| p95 | Latency of most requests, commonly used for SLOs |
+| p99 | Slow tail, sensitive to contention and dependency outliers |
+| max | Slowest case in the measurement window; sensitive to outliers |
 
-Không cộng p95 của các endpoint để tạo p95 toàn hệ thống. Nếu cần latency toàn service, tính từ tập observation phù hợp hoặc dùng histogram có cùng bucket/aggregation semantics.
+Do not sum endpoint p95s to fabricate a system-wide p95. If a service-wide latency is needed, compute it from the appropriate observation set or use histograms with matching bucket/aggregation semantics.
 
 ### Coordinated omission
 
-Với closed-loop load generator, khi server chậm thì generator tự gửi ít request hơn; những khoảng đáng lẽ có request đến nhưng không được gửi sẽ không xuất hiện trong latency sample. Đây là coordinated omission, có thể khiến latency trông tốt hơn thực tế dưới overload.
+With a closed-loop load generator, when the server slows down, the generator sends fewer requests; intervals where requests would have arrived yet were never sent do not appear in latency samples. This is coordinated omission, which can make latency appear better than reality under overload.
 
-Chọn load model phản ánh traffic; với arrival rate cố định, dùng open-loop generator có cơ chế ghi nhận request bị trễ/dropped và xác minh generator không bão hòa. Báo offered load, achieved throughput, queue depth và dropped requests cùng latency.
+Choose a load model reflecting traffic; for fixed arrival rates, use an open-loop generator capable of recording delayed/dropped requests and confirm the generator does not saturate. Report offered load, achieved throughput, queue depth, and dropped requests alongside latency.
 
-### Error rate đi cùng latency
+### Error rate accompanies latency
 
-Một service có thể trả latency thấp vì từ chối phần lớn request. Báo success throughput, offered request rate, achieved request rate, timeout/error/retry rate, queue depth và rejected requests.
+A service can show low latency by rejecting most requests. Report success throughput, offered request rate, achieved request rate, timeout/error/retry rate, queue depth, and rejected requests.
 
-Không tuyên bố cải thiện latency nếu error rate tăng hoặc request bị drop nhiều hơn.
+Never claim a latency improvement if error rate increases or more requests are dropped.
 
-## 17. So sánh JDK 25 và JDK 27 theo hai góc nhìn
+## 17. Comparing JDK 25 and JDK 27 from two perspectives
 
-Khi nâng JDK, cần trả lời hai câu hỏi khác nhau:
+When upgrading the JDK, two distinct questions must be answered:
 
 ### A. Runtime-only comparison
 
-Giữ artifact, workload, heap, collector và flags giống nhau khi khả thi. Mục tiêu là tìm khác biệt runtime/JIT/GC trong một cấu hình có kiểm soát.
+Keep artifact, workload, heap, collector, and flags identical where feasible. The goal is identifying runtime/JIT/GC differences in a controlled configuration.
 
 ### B. Production-default comparison
 
-Dùng cấu hình mặc định dự kiến triển khai ở từng JDK. Mục tiêu là biết ứng dụng sẽ chạy thế nào sau nâng cấp thực tế, kể cả khi default GC hoặc object layout thay đổi.
+Use the default configuration planned for deployment on each JDK. The goal is knowing how the application will behave after an actual upgrade, including when default GC or object layout changes.
 
-| Yếu tố | Runtime-only | Production-default |
+| Factor | Runtime-only | Production-default |
 | --- | --- | --- |
-| Artifact | Giữ nguyên nếu tương thích | Có thể build theo toolchain mục tiêu |
-| GC | Cố định cùng collector nếu hỗ trợ | Dùng default của mỗi release |
-| Compact headers | Ghi nhận và kiểm soát nếu khả thi | Dùng default từng release |
-| Heap/CPU limits | Giống nhau | Giống production target |
-| JVM flags | Giống nhau ở phần liên quan | Theo cấu hình rollout |
-| Kết luận | Tác động runtime trong điều kiện kiểm soát | Tác động tổng thể của việc nâng cấp |
+| Artifact | Kept unchanged if compatible | Can be built with the target toolchain |
+| GC | Fixed to the same collector if supported | Uses each release's default |
+| Compact headers | Recorded and controlled if feasible | Uses each release's default |
+| Heap/CPU limits | Identical | Matches production target |
+| JVM flags | Identical for relevant flags | Per rollout configuration |
+| Conclusion | Runtime impact under controlled conditions | Overall impact of the upgrade |
 
-### Các thay đổi JDK 27 cần ghi trong báo cáo
+### JDK 27 changes to record in the report
 
-- G1 trở thành default collector trong mọi môi trường (JEP 523).
-- Compact object headers được bật mặc định (JEP 534).
-- JFR có in-process data redaction (JEP 536).
+- G1 becomes the default collector in all environments (JEP 523).
+- Compact object headers are enabled by default (JEP 534).
+- JFR includes in-process data redaction (JEP 536).
 
-Ba thay đổi này có thể ảnh hưởng tới baseline GC, heap footprint và quy trình profiling. Không diễn giải kết quả nâng JDK 25 lên JDK 27 mà bỏ qua chúng. [JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
+These three changes can affect baseline GC, heap footprint, and profiling workflows. Do not interpret a JDK 25 to JDK 27 upgrade result while ignoring them. [JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
 
-## 18. Bảng báo cáo baseline
+## 18. Baseline report tables
 
-Dùng một bảng nhất quán cho mỗi run:
+Use a consistent table per run:
 
 | Run | JDK/build | GC | CPU quota | Heap max | Offered load | Throughput | p95 | p99 | Peak RSS | GC pause ratio | Errors |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -575,9 +575,9 @@ Dùng một bảng nhất quán cho mỗi run:
 | 3 | 27.x | ... | ... | ... | ... | ... | ... | ... | ... | ... | ... |
 | 4 | 27.x | ... | ... | ... | ... | ... | ... | ... | ... | ... | ... |
 
-Một bảng tổng hợp cần thêm:
+A summary table should add:
 
-| Metric | Baseline median | Candidate median | Chênh lệch | CI / độ phân tán | Đạt ngưỡng? |
+| Metric | Baseline median | Candidate median | Difference | CI / variance | Meets threshold? |
 | --- | ---: | ---: | ---: | --- | --- |
 | Throughput | ... | ... | ...% | ... | ... |
 | p95 latency | ... | ... | ...% | ... | ... |
@@ -588,125 +588,125 @@ Một bảng tổng hợp cần thêm:
 | GC pause ratio | ... | ... | ...% | ... | ... |
 | Error rate | ... | ... | ... | ... | ... |
 
-Với metric thấp hơn là tốt hơn:
+For lower-is-better metrics:
 
 \[
 Improvement(\%) = \frac{Baseline - Candidate}{Baseline} \times 100
 \]
 
-Với throughput cao hơn là tốt hơn:
+For higher-is-better throughput:
 
 \[
 Gain(\%) = \frac{Candidate - Baseline}{Baseline} \times 100
 \]
 
-Báo cả số tuyệt đối và phần trăm. Nếu baseline gần 0, phần trăm có thể gây hiểu nhầm; ưu tiên chênh lệch tuyệt đối.
+Report both absolute numbers and percentages. If baseline is near 0, percentages can mislead; prefer absolute differences.
 
-### Diễn giải thống kê
+### Statistical interpretation
 
-- Dùng median và IQR/MAD để mô tả run-to-run variation.
-- Dùng confidence interval cho chênh lệch/ratio khi cần kết luận.
-- Với paired blocks, phân tích chênh lệch theo từng block.
-- Không bỏ outlier nếu không có tiêu chí loại trừ định trước và bằng chứng độc lập.
-- Nếu CI rộng hoặc bao gồm cả cải thiện lẫn suy giảm đáng kể, kết luận là chưa đủ bằng chứng.
+- Use median and IQR/MAD to describe run-to-run variation.
+- Use confidence intervals for differences/ratios when drawing conclusions.
+- For paired blocks, analyze differences within each block.
+- Do not discard outliers without predefined exclusion criteria and independent evidence.
+- If the CI is wide or spans both notable improvements and regressions, conclude there is insufficient evidence.
 
-## 19. Các lỗi benchmark thường gặp
+## 19. Common benchmarking mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đo ngay sau startup | JIT/cache/connection pool chưa warm-up | Tách startup, warm-up và measurement |
-| Chỉ chạy một lần | Không biết biến động | Lặp nhiều run độc lập |
-| Dùng vòng lặp nanoTime tự viết | JIT, dead-code elimination và setup gây sai lệch | Dùng JMH |
-| So sánh workload khác nhau | Không cô lập được thay đổi | Cố định request mix, data và load model |
-| Chỉ nhìn CPU host | Không biết process/container nào tiêu thụ | Ghi process CPU, quota và throttling |
-| Chỉ nhìn heap used | Bỏ sót native memory/RSS | Đo heap, RSS, NMT và cgroup |
-| Chỉ nhìn GC pause trung bình | Che mất pause tail | Báo p95/p99/max và concurrent time |
-| Chỉ nhìn latency trung bình | Che tail latency | Báo p50/p95/p99 |
-| Không báo error rate | Latency thấp giả do request fail/drop | Báo offered/achieved load và lỗi |
-| Chạy generator trên cùng host | Tranh CPU với service | Tách máy hoặc theo dõi generator |
-| Đổi nhiều flags cùng lúc | Không xác định được yếu tố gây thay đổi | Thay một nhóm biến mỗi thí nghiệm |
-| Bật profiler chỉ ở candidate | Overhead khác nhau | Dùng cùng settings hoặc đo riêng |
-| So JDK 25/27 nhưng bỏ qua default GC | Quy sai khác biệt cho JIT | Ghi collector thực tế và chạy hai góc nhìn |
-| So RSS với heap used | Hai đại lượng khác nhau | Phân tích native, committed và cgroup |
+| Measuring right after startup | JIT/cache/connection pool not warmed up | Separate startup, warm-up, and measurement |
+| Running only once | Variance is unknown | Repeat multiple independent runs |
+| Hand-written nanoTime loops | Skewed by JIT, dead-code elimination, and setup | Use JMH |
+| Comparing different workloads | Changes cannot be isolated | Fix request mix, data, and load model |
+| Looking only at host CPU | Unknown which process/container consumes CPU | Record process CPU, quota, and throttling |
+| Looking only at heap used | Misses native memory/RSS | Measure heap, RSS, NMT, and cgroup |
+| Looking only at average GC pause | Masks pause tails | Report p95/p99/max and concurrent time |
+| Looking only at average latency | Masks tail latency | Report p50/p95/p99 |
+| Omitting error rate | Artificially low latency from failed/dropped requests | Report offered/achieved load and errors |
+| Running generator on the same host | Competes for CPU with the service | Separate hosts or monitor generator |
+| Changing multiple flags at once | Cannot identify which factor caused the shift | Vary one parameter group per experiment |
+| Enabling profiler only on candidate | Unequal overhead | Use identical settings or measure separately |
+| Comparing JDK 25/27 while ignoring default GC | Misattributes difference to JIT | Record actual collector and run both perspectives |
+| Equating RSS with heap used | Two different quantities | Analyze native, committed, and cgroup |
 
-## 20. Bài thực hành: tạo baseline cho REST service
+## 20. Hands-on lab: creating a baseline for a REST service
 
-### Bối cảnh
+### Context
 
-Một REST service chạy trong container có 2 CPU quota và memory limit 2 GiB. Nhóm muốn nâng từ JDK 25 lên JDK 27 và xác định thay đổi ảnh hưởng đến latency, CPU, bộ nhớ và GC.
+A REST service runs in a container with a 2 CPU quota and a 2 GiB memory limit. The team plans to upgrade from JDK 25 to JDK 27 and determine how the change affects latency, CPU, memory, and GC.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi JDK vendor/build, OS/CPU, image digest, CPU quota và memory limit.
-2. Ghi checksum artifact, dependencies, JVM flags và application configuration.
-3. Xác định GC thực tế đang chạy trên JDK 25 và JDK 27.
-4. Thiết kế request mix gồm endpoint đọc, ghi và endpoint có xử lý dữ liệu lớn.
-5. Chọn open-loop hoặc closed-loop load model phù hợp; ghi rõ offered load và concurrency.
-6. Chạy pilot để kiểm tra load generator và warm-up.
-7. Chạy nhiều process/service runs độc lập theo thứ tự ngẫu nhiên.
-8. Thu process CPU, container CPU/throttling, heap used/committed/max, RSS và native memory.
-9. Bật GC unified logging với cùng cấu hình ở hai biến thể.
-10. Thu JFR recording cùng settings để điều tra CPU, allocation và GC.
-11. Đo throughput, p50, p95, p99, max, error rate và dropped requests.
-12. Tạo bảng runtime-only comparison nếu có thể giữ cùng collector/flags.
-13. Tạo bảng production-default comparison theo cấu hình triển khai thực tế.
-14. Đánh giá tác động của G1 default và compact object headers trên JDK 27.
-15. Viết kết luận đạt/không đạt SLO, nguyên nhân chính, rủi ro và kế hoạch canary/rollback.
+1. Record JDK vendor/build, OS/CPU, image digest, CPU quota, and memory limit.
+2. Record artifact checksum, dependencies, JVM flags, and application configuration.
+3. Identify the actual GC running on JDK 25 and JDK 27.
+4. Design a request mix covering read endpoints, write endpoints, and heavy data-processing endpoints.
+5. Choose an appropriate open-loop or closed-loop load model; specify offered load and concurrency.
+6. Run a pilot to verify the load generator and warm-up.
+7. Execute multiple independent process/service runs in randomized order.
+8. Collect process CPU, container CPU/throttling, heap used/committed/max, RSS, and native memory.
+9. Enable unified GC logging with identical configuration on both variants.
+10. Collect JFR recordings with identical settings to investigate CPU, allocation, and GC.
+11. Measure throughput, p50, p95, p99, max, error rate, and dropped requests.
+12. Create a runtime-only comparison table if collector/flags can be held equal.
+13. Create a production-default comparison table matching the planned deployment configuration.
+14. Assess the impact of default G1 and compact object headers on JDK 27.
+15. Write a conclusion on SLO pass/fail, key causes, risks, and canary/rollback plan.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Performance baseline cần ghi những nhóm thông tin nào?
-2. Khi nào dùng JMH và khi nào dùng macrobenchmark?
-3. Vì sao không dùng vòng lặp nanoTime đơn giản làm microbenchmark?
-4. Startup, warm-up và measurement khác nhau thế nào?
-5. Closed-loop load model có thể che giấu overload ra sao?
-6. Vì sao cần ghi offered load và achieved throughput?
-7. Process CPU có thể vượt 100% không? Vì sao?
-8. Heap used và RSS khác nhau như thế nào?
-9. Vì sao NMT cần bật từ lúc JVM khởi động?
-10. Vì sao pause ratio không phản ánh toàn bộ GC CPU cost?
-11. JDK 27 thay đổi mặc định G1 như thế nào?
-12. Compact object headers ảnh hưởng phép so sánh memory giữa JDK 25 và 27 ra sao?
-13. Vì sao p99 cần nhiều mẫu hơn p50?
-14. Khi nào cần paired runs và confidence interval?
-15. Vì sao phải báo error rate cùng latency?
+1. Which groups of information must a performance baseline record?
+2. When should JMH be used versus macrobenchmarks?
+3. Why should a simple nanoTime loop not be used as a microbenchmark?
+4. How do startup, warm-up, and measurement differ?
+5. How can a closed-loop load model mask overload?
+6. Why must both offered load and achieved throughput be reported?
+7. Can process CPU exceed 100%? Why?
+8. How do heap used and RSS differ?
+9. Why must NMT be enabled from JVM startup?
+10. Why does pause ratio not reflect total GC CPU cost?
+11. How does JDK 27 change G1 defaults?
+12. How do compact object headers affect memory comparisons between JDK 25 and 27?
+13. Why does p99 require more samples than p50?
+14. When are paired runs and confidence intervals needed?
+15. Why must error rate be reported alongside latency?
 
-## 21. Checklist chấp nhận baseline
+## 21. Baseline acceptance checklist
 
-- [ ] Đã xác định câu hỏi, metric chính, guardrails và SLO trước khi chạy.
-- [ ] JDK vendor/build, artifact và dependencies đã được ghi lại.
-- [ ] Host/container CPU và memory limits được cố định.
-- [ ] GC collector và JVM flags thực tế được xác nhận.
-- [ ] Workload, data, request mix và load model giống nhau.
-- [ ] Load generator có đủ CPU/network headroom.
-- [ ] Startup, warm-up và measurement được tách riêng.
-- [ ] Có nhiều run độc lập và thứ tự chạy được randomize.
-- [ ] CPU process, host, container và throttling được theo dõi.
-- [ ] Heap, RSS, native memory và allocation rate được ghi lại.
-- [ ] GC unified logs được thu với cùng settings.
-- [ ] JFR settings giống nhau nếu so sánh recording.
-- [ ] Throughput, p50/p95/p99, max, errors và dropped requests được báo.
-- [ ] Có độ phân tán hoặc confidence interval cho chênh lệch.
-- [ ] Đã ghi ảnh hưởng của G1 default và compact headers khi nâng lên JDK 27.
-- [ ] Không tune nhiều biến cùng lúc.
-- [ ] Có tiêu chí chấp nhận, canary metrics và rollback plan.
-- [ ] Kết luận dựa trên workload đại diện và dữ liệu có thể tái lập.
+- [ ] Question, primary metrics, guardrails, and SLOs defined before running.
+- [ ] JDK vendor/build, artifact, and dependencies recorded.
+- [ ] Host/container CPU and memory limits fixed.
+- [ ] Actual GC collector and JVM flags confirmed.
+- [ ] Workload, data, request mix, and load model identical.
+- [ ] Load generator has sufficient CPU/network headroom.
+- [ ] Startup, warm-up, and measurement separated.
+- [ ] Multiple independent runs executed in randomized order.
+- [ ] Process, host, container CPU, and throttling monitored.
+- [ ] Heap, RSS, native memory, and allocation rate recorded.
+- [ ] Unified GC logs collected with identical settings.
+- [ ] JFR settings identical when comparing recordings.
+- [ ] Throughput, p50/p95/p99, max, errors, and dropped requests reported.
+- [ ] Variance or confidence intervals included for differences.
+- [ ] Impact of default G1 and compact headers recorded when upgrading to JDK 27.
+- [ ] Multiple variables not tuned simultaneously.
+- [ ] Acceptance criteria, canary metrics, and rollback plan exist.
+- [ ] Conclusions rest on representative workloads and reproducible data.
 
-**Tiêu chí hoàn thành:** người học có thể tạo baseline hiệu năng có thể tái lập cho một ứng dụng Java, đối chiếu CPU, bộ nhớ, allocation, GC và latency dưới cùng workload, giải thích khác biệt giữa JDK 25 và JDK 27, rồi đưa ra quyết định nâng cấp dựa trên SLO và bằng chứng đo được.
+**Completion criteria:** learners can build a reproducible performance baseline for a Java application, compare CPU, memory, allocation, GC, and latency under the same workload, explain differences between JDK 25 and JDK 27, and make upgrade decisions grounded in SLOs and measured evidence.
 
-## 22. Tài liệu chính thức và công cụ
+## 22. Official references and tools
 
-- [OpenJDK JMH](https://github.com/openjdk/jmh): Java Microbenchmark Harness, hướng dẫn project benchmark độc lập và cách chạy.
-- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): G1 default mọi môi trường, compact object headers và JFR redaction.
-- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): thay đổi default GC trong JDK 27.
-- [JEP 534 — Compact Object Headers](https://openjdk.org/jeps/534): object header 64-bit trên kiến trúc 64-bit và tác động memory.
-- [JEP 536 — JFR In-Process Data Redaction](https://openjdk.org/jeps/536): redaction dữ liệu nhạy cảm trong JFR.
-- [Oracle JDK 27 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): cơ chế và mục tiêu của G1.
-- [Oracle JDK 27 — G1 Tuning](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): khuyến nghị tuning, GC logs và chẩn đoán Full GC.
-- [Oracle JDK 27 — Available Collectors](https://docs.oracle.com/en/java/javase/27/gctuning/available-collectors.html): lựa chọn collector theo latency, throughput và môi trường.
-- [Java Flight Recorder Runtime Guide](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): cấu hình recording và event settings.
-- [The jcmd Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): chẩn đoán process, JFR và native memory.
-- [The jfr Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): summary, print và phân tích recording.
-- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): JVM options, heap, GC và unified logging.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): Java Microbenchmark Harness, standalone benchmark project guide and execution instructions.
+- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): default G1 in all environments, compact object headers, and JFR redaction.
+- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): default GC change in JDK 27.
+- [JEP 534 — Compact Object Headers](https://openjdk.org/jeps/534): 64-bit object headers on 64-bit architectures and memory impact.
+- [JEP 536 — JFR In-Process Data Redaction](https://openjdk.org/jeps/536): redaction of sensitive data in JFR.
+- [Oracle JDK 27 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): G1 mechanisms and goals.
+- [Oracle JDK 27 — G1 Tuning](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): tuning recommendations, GC logs, and Full GC diagnostics.
+- [Oracle JDK 27 — Available Collectors](https://docs.oracle.com/en/java/javase/27/gctuning/available-collectors.html): choosing collectors by latency, throughput, and environment.
+- [Java Flight Recorder Runtime Guide](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): configuring recordings and event settings.
+- [The jcmd Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): process diagnostics, JFR, and native memory.
+- [The jfr Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): summary, print, and analyzing recordings.
+- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): JVM options, heap, GC, and unified logging.
 
-Khi áp dụng cho vendor JDK khác Oracle, xác nhận GC defaults, compact-header support, JFR events và công cụ chẩn đoán của đúng build. Không giả định cùng major version luôn có cùng default hoặc cùng cách đóng gói.
+When applying to JDK vendors other than Oracle, verify GC defaults, compact-header support, JFR events, and diagnostic tools for that exact build. Do not assume the same major version always shares identical defaults or packaging.

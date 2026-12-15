@@ -1,34 +1,34 @@
-# `BodyHandlers.ofPublisher()` và nhu cầu nhận dữ liệu (backpressure) trong Java 11+
+# `BodyHandlers.ofPublisher()` and Demand-Driven Data Consumption (Backpressure) in Java 11+
 
-## 1. Bài toán: nhận HTTP response theo tốc độ mà ứng dụng xử lý được
+## 1. The problem: receiving HTTP responses at a rate the application can process
 
-Một HTTP response có thể chứa vài byte, vài MB hoặc một luồng dữ liệu rất lớn. Nếu tải toàn bộ body thành `String` hoặc `byte[]` trước khi xử lý, ứng dụng có thể dùng nhiều bộ nhớ và khó phối hợp với một hệ thống nhận dữ liệu chậm (ghi database, ghi file, giải mã, truyền sang worker khác).
+An HTTP response may contain a few bytes, several MB, or a very large data stream. If the entire body is loaded into a `String` or `byte[]` before processing, the application can consume excessive memory and struggle to coordinate with a slow downstream sink (writing to a database, writing to a file, decoding, or forwarding to another worker).
 
-Java 11 cung cấp `java.net.http.HttpResponse.BodyHandlers.ofPublisher()` để trả response body dưới dạng **`Flow.Publisher<List<ByteBuffer>>`**. Ứng dụng đăng ký một `Flow.Subscriber<List<ByteBuffer>>`, chủ động thông báo **nhu cầu nhận bao nhiêu lượt dữ liệu** bằng `Flow.Subscription.request(long n)`, và xử lý từng lượt trong `onNext`.
+Java 11 provides `java.net.http.HttpResponse.BodyHandlers.ofPublisher()` to deliver the response body as a **`Flow.Publisher<List<ByteBuffer>>`**. The application subscribes a `Flow.Subscriber<List<ByteBuffer>>`, explicitly signals **how many data batches it demands** via `Flow.Subscription.request(long n)`, and processes each batch in `onNext`.
 
-Đây là cơ chế **Reactive Streams/Flow backpressure**: bên nhận có thể yêu cầu từng đợt thay vì ngầm nhận mọi nội dung về bộ nhớ. Nhưng có giới hạn cần hiểu chính xác: nhu cầu tính theo **số lần phát item (`List<ByteBuffer>`)**, **không phải số byte**, và nó không thay thế toàn bộ chính sách giới hạn bộ nhớ, dung lượng dữ liệu hoặc bảo vệ trước server chậm.
+This is the **Reactive Streams/Flow backpressure** mechanism: the receiver can request batches incrementally instead of implicitly buffering all content in memory. However, there is an important limitation to understand accurately: demand is measured in **number of emitted items (`List<ByteBuffer>`)**, **not in bytes**, and it does not replace overall memory limits, payload size caps, or protection against slow servers.
 
-Định dạng API:
+API signature:
 
 ~~~java
 HttpResponse.BodyHandler<Flow.Publisher<List<ByteBuffer>>> handler =
         HttpResponse.BodyHandlers.ofPublisher();
 ~~~
 
-`ofPublisher()` là API chuẩn của **Java 11**, vẫn xuất hiện trong tài liệu API Java hiện hành. Nó **không** phải `SubmissionPublisher`, không tự tạo subscriber xử lý dữ liệu giúp ứng dụng, và không biến tất cả HTTP calls thành thao tác thực hiện trong thread riêng.
+`ofPublisher()` is a standard **Java 11** API and remains present in current Java API documentation. It is **not** `SubmissionPublisher`, does not automatically create a subscriber to process data for the application, and does not turn all HTTP calls into operations running on a separate thread.
 
-### Ba mốc thời gian cần phân biệt
+### Three distinct points in time
 
 ~~~text
 client.send(request, BodyHandlers.ofPublisher())
        |
        v
-Nhận status + response headers
+Receive status + response headers
        |
        v
-HttpResponse<Flow.Publisher<List<ByteBuffer>>> được trả về
+HttpResponse<Flow.Publisher<List<ByteBuffer>>> is returned
        |
-       |    Body có thể chưa nhận hết
+       |    Body may not be fully received yet
        v
 response.body().subscribe(subscriber)
        |
@@ -36,52 +36,52 @@ response.body().subscribe(subscriber)
 subscriber.onSubscribe(subscription)
        |
        v
-subscription.request(n)  <-- bên nhận thông báo nhu cầu
+subscription.request(n)  <-- receiver signals demand
        |
        v
-subscriber.onNext(List<ByteBuffer>) ... có thể lặp nhiều lần
+subscriber.onNext(List<ByteBuffer>) ... may repeat multiple times
        |
-       +------> request(thêm nhu cầu) nếu còn chỗ xử lý
-       |
-       v
-subscriber.onComplete() hoặc onError(Throwable)
+       +------> request(more demand) if processing capacity remains
        |
        v
-Trao đổi body kết thúc theo hợp đồng
+subscriber.onComplete() or onError(Throwable)
+       |
+       v
+Body exchange ends per contract
 ~~~
 
-**`send(...)` vẫn là phương thức đồng bộ**: có thể chặn thread gọi để nhận response headers. Với `ofPublisher`, việc nhận **toàn bộ** body **không nhất thiết hoàn tất** khi `send` trả về. Tương tự, future của `sendAsync(..., ofPublisher())` có thể hoàn tất khi response/publisher đã sẵn sàng, không phải khi subscriber xử lý xong body.
+**`send(...)` is still a synchronous method**: it may block the calling thread to receive the response headers. With `ofPublisher`, receiving the **entire** body **does not necessarily complete** when `send` returns. Similarly, the future from `sendAsync(..., ofPublisher())` may complete once the response/publisher is ready, not when the subscriber finishes processing the body.
 
-## 2. Vai trò `HttpClient`, `HttpRequest`, `BodyHandler`, `Publisher` và `Subscriber`
+## 2. Roles of `HttpClient`, `HttpRequest`, `BodyHandler`, `Publisher`, and `Subscriber`
 
-| Thành phần | Trách nhiệm | Ai chủ động? |
+| Component | Responsibility | Who initiates? |
 | --- | --- | --- |
-| `HttpClient` | Gửi HTTP request, nhận status/headers và phối hợp nhận body | Client triển khai luồng HTTP |
-| `HttpRequest` | Mô tả URI, method, headers, timeout và request body nếu có | Ứng dụng tạo |
-| `BodyHandlers.ofPublisher()` | Chọn cách biểu diễn **response body** dưới dạng publisher | Ứng dụng chọn khi gọi `send` |
-| `HttpResponse<Flow.Publisher<List<ByteBuffer>>>` | Giữ metadata response và publisher của body | HTTP client trả về |
-| `Flow.Publisher<List<ByteBuffer>>` | Nguồn phát các nhóm `ByteBuffer` chứa bytes HTTP response | Publisher phát khi có demand |
-| `Flow.Subscriber<List<ByteBuffer>>` | Nhận dữ liệu, xử lý, quyết định yêu cầu tiếp hay hủy | Ứng dụng triển khai |
-| `Flow.Subscription` | Kết nối kiểm soát `request(n)` và `cancel()` giữa subscriber/publisher | Subscriber giữ và dùng |
-| `BodySubscriber<Flow.Publisher<...>>` | Adapter bên trong HTTP client tạo publisher từ luồng body | `ofPublisher()` tạo/điều phối |
+| `HttpClient` | Sends HTTP request, receives status/headers, and coordinates receiving the body | Client implementation runs HTTP flow |
+| `HttpRequest` | Describes URI, method, headers, timeout, and optional request body | Created by application |
+| `BodyHandlers.ofPublisher()` | Chooses to represent the **response body** as a publisher | Chosen by application when calling `send` |
+| `HttpResponse<Flow.Publisher<List<ByteBuffer>>>` | Holds response metadata and the body publisher | Returned by HTTP client |
+| `Flow.Publisher<List<ByteBuffer>>` | Source emitting groups of `ByteBuffer` containing HTTP response bytes | Publisher emits when demand exists |
+| `Flow.Subscriber<List<ByteBuffer>>` | Receives data, processes it, decides whether to request more or cancel | Implemented by application |
+| `Flow.Subscription` | Control link for `request(n)` and `cancel()` between subscriber and publisher | Held and used by subscriber |
+| `BodySubscriber<Flow.Publisher<...>>` | Internal HTTP client adapter creating a publisher from the body stream | Created/coordinated by `ofPublisher()` |
 
-Đừng nhầm `HttpRequest.BodyPublishers` với `HttpResponse.BodyHandlers`:
+Do not confuse `HttpRequest.BodyPublishers` with `HttpResponse.BodyHandlers`:
 
-- `HttpRequest.BodyPublishers.ofString(...)` là **đầu ra** từ client sang server.
-- `HttpResponse.BodyHandlers.ofPublisher()` là **đầu vào** từ server về client, được nhận qua subscriber.
+- `HttpRequest.BodyPublishers.ofString(...)` is **output** from client to server.
+- `HttpResponse.BodyHandlers.ofPublisher()` is **input** from server to client, consumed via a subscriber.
 
-Không thể truyền `Flow.Subscriber<ByteBuffer>` thay cho `Flow.Subscriber<List<ByteBuffer>>` một cách tùy tiện. Một **item** của publisher là một **`List<ByteBuffer>`**, tức có thể chứa nhiều buffer và nhiều byte. Generic type ở đây rất quan trọng.
+You cannot arbitrarily pass `Flow.Subscriber<ByteBuffer>` in place of `Flow.Subscriber<List<ByteBuffer>>`. One **item** from the publisher is a **`List<ByteBuffer>`**, meaning it can contain multiple buffers and multiple bytes. Generic types matter greatly here.
 
-## 3. Hợp đồng `BodyHandlers.ofPublisher()`
+## 3. Contract of `BodyHandlers.ofPublisher()`
 
-Chữ ký trong Java 11+:
+Signature in Java 11+:
 
 ~~~java
 public static HttpResponse.BodyHandler<
         Flow.Publisher<List<ByteBuffer>>> ofPublisher();
 ~~~
 
-Mẫu gọi:
+Call pattern:
 
 ~~~java
 HttpResponse<Flow.Publisher<List<ByteBuffer>>> response =
@@ -91,22 +91,22 @@ int status = response.statusCode();
 Flow.Publisher<List<ByteBuffer>> bodyPublisher = response.body();
 ~~~
 
-Các dòng là **minh họa**, cần imports `java.net.http.*`, `java.nio.ByteBuffer`, `java.util.List`, `java.util.concurrent.Flow` cùng `client`/`request` đã tạo hợp lệ.
+These lines are **illustrative**, requiring imports `java.net.http.*`, `java.nio.ByteBuffer`, `java.util.List`, `java.util.concurrent.Flow`, along with properly constructed `client`/`request`.
 
-Các quy tắc đặc biệt quan trọng:
+Especially important rules:
 
-1. **Status và headers có thể đã sẵn sàng trước body.** Khi `HttpResponse` được trả về, việc đọc headers đã hoàn tất; body có thể vẫn đang tải xuống. `response.body()` không phải mảng bytes hay nội dung đã tải xong.
-2. **Phải đăng ký subscriber đúng một lần.** Publisher trả về từ `ofPublisher()` chỉ hỗ trợ **một subscriber thành công**. Nếu `subscribe` thêm lần nữa, subscriber bổ sung nhận `onSubscribe` với subscription rỗng rồi `onError(new IllegalStateException(...))`. Không dùng cùng publisher như nguồn phát nhiều lần hay cho nhiều người nhận độc lập.
-3. **Phải xử lý vòng đời nhận dữ liệu.** Sau khi lấy body publisher, ứng dụng cần subscribe và một trong hai điều: (a) yêu cầu đủ dữ liệu đến `onComplete`/`onError`, hoặc (b) `cancel()` nếu không tiếp tục nhận. **Không chỉ lấy `HttpResponse` rồi bỏ mặc publisher.**
-4. **Không tự giải mã:** các phần tử là `ByteBuffer` chứa byte. Muốn hiểu text/JSON cần charset và parser riêng. Boundary của các buffer **không phải** ranh giới dòng, ký tự UTF-8 hay thông điệp nghiệp vụ.
-5. **Không tự bảo đảm giới hạn bộ nhớ:** có demand nhưng một item có thể chứa nhiều buffer và mỗi buffer có nhiều bytes; hệ điều hành và HTTP client cũng có thể buffer dữ liệu. Subscriber phải giới hạn tổng byte đã nhận/lưu và khả năng tiêu thụ.
-6. **HTTP 4xx/5xx vẫn có publisher.** `BodyHandlers.ofPublisher()` mặc định nhận body không phân biệt status. Quyết định xử lý/bỏ body phải dựa vào `statusCode()` và hợp đồng ứng dụng.
+1. **Status and headers may be ready before the body.** When `HttpResponse` is returned, reading headers has completed; the body may still be downloading. `response.body()` is neither a byte array nor fully downloaded content.
+2. **Must subscribe exactly once.** The publisher returned by `ofPublisher()` supports only **one successful subscriber**. If `subscribe` is called again, the additional subscriber receives `onSubscribe` with a dummy/empty subscription followed by `onError(new IllegalStateException(...))`. Do not reuse the same publisher to emit multiple times or serve multiple independent consumers.
+3. **Must manage the data consumption lifecycle.** After obtaining the body publisher, the application must subscribe and do one of two things: (a) demand enough data until `onComplete`/`onError`, or (b) `cancel()` if it will not continue receiving. **Do not simply obtain `HttpResponse` and abandon the publisher.**
+4. **No automatic decoding:** elements are `ByteBuffer` instances containing bytes. Interpreting text/JSON requires a separate charset and parser. Buffer boundaries are **not** line boundaries, UTF-8 character boundaries, or business message boundaries.
+5. **No automatic memory cap guarantee:** even with demand control, a single item can contain multiple buffers and each buffer can hold many bytes; the OS and HTTP client may also buffer data. The subscriber must cap total bytes received/stored and consumption capacity.
+6. **HTTP 4xx/5xx still carry a publisher.** `BodyHandlers.ofPublisher()` receives the body by default regardless of status. Deciding whether to process or discard the body must be based on `statusCode()` and application contract.
 
-`ofPublisher()` thường dùng khi muốn kết nối HTTP body đến một pipeline streaming có subscriber chuyên biệt. Nếu ứng dụng chỉ muốn tải tệp thông thường hoặc nhận chuỗi nhỏ, các handler khác có thể đơn giản hơn đáng kể.
+`ofPublisher()` is typically used when connecting an HTTP body to a streaming pipeline with a specialized subscriber. If the application merely wants to download a regular file or receive a small string, other handlers can be significantly simpler.
 
-## 4. Giao thức `Flow.Subscriber` và ý nghĩa của nhu cầu
+## 4. `Flow.Subscriber` protocol and the meaning of demand
 
-Subscriber triển khai bốn callback:
+A subscriber implements four callbacks:
 
 ~~~java
 public interface Subscriber<T> {
@@ -117,67 +117,67 @@ public interface Subscriber<T> {
 }
 ~~~
 
-Đây là **chữ ký rút gọn minh họa** của `Flow.Subscriber<T>` (trong JDK, interface là nested type của `Flow`). Với `ofPublisher`, `T` là `List<ByteBuffer>`. Ý nghĩa:
+This is an **illustrative abbreviated signature** of `Flow.Subscriber<T>` (in the JDK, the interface is a nested type of `Flow`). With `ofPublisher`, `T` is `List<ByteBuffer>`. Meaning:
 
-| Callback | Khi nào | Nên làm gì? |
+| Callback | When | What to do |
 | --- | --- | --- |
-| `onSubscribe(subscription)` | Đăng ký thành công; nhận khả năng điều khiển demand | Lưu subscription, gọi `request(n)` dương khi sẵn sàng |
-| `onNext(list)` | Publisher có một item được phép phát theo demand | Xử lý các `ByteBuffer` **theo thứ tự**, không giả định item = 1 byte |
-| `onError(error)` | Luồng thất bại, signal kết thúc do lỗi | Ghi nhận nguyên nhân, hoàn tất kết quả thất bại và giải phóng resource ứng dụng |
-| `onComplete()` | Publisher không còn dữ liệu, signal hoàn tất bình thường | Hoàn tất kết quả thành công và cleanup |
+| `onSubscribe(subscription)` | Subscription succeeds; receives demand control | Store subscription, call positive `request(n)` when ready |
+| `onNext(list)` | Publisher has an item permitted by demand | Process `ByteBuffer`s **in order**, do not assume item = 1 byte |
+| `onError(error)` | Stream failed; error termination signal | Record cause, fail the result, and release application resources |
+| `onComplete()` | Publisher has no more data; normal completion signal | Complete the result successfully and clean up |
 
-Một subscriber chuẩn có thể nhận **nhiều `onNext`**, và các signal đến subscriber phải tuân thủ thứ tự/hợp đồng của `Flow`. Đừng tự gọi trực tiếp `onNext` để mô phỏng lại cơ chế demand khi code thực đã có publisher.
+A standard subscriber may receive **multiple `onNext` calls**, and signals delivered to the subscriber must follow `Flow` ordering/contracts. Do not directly invoke `onNext` yourself to simulate demand when real code already has a publisher.
 
-### `request(n)`: chính xác là đếm cái gì?
+### `request(n)`: what exactly does it count?
 
 ~~~java
 subscription.request(1);
 ~~~
 
-Lệnh trên cấp phép **tối đa một lời gọi `onNext` mới** (hoặc ít hơn nếu đã kết thúc). Với `Flow.Publisher<List<ByteBuffer>>`, **một `onNext` chứa một `List<ByteBuffer>`** chứ không phải chỉ một buffer hay một byte.
+This call permits **at most one new `onNext` invocation** (or fewer if already terminated). With `Flow.Publisher<List<ByteBuffer>>`, **one `onNext` delivers one `List<ByteBuffer>`**, not just one buffer or one byte.
 
-Ví dụ *minh họa*, không phải kích thước cố định:
+*Illustrative* example, not fixed sizes:
 
 ~~~text
 request(1)
     --> onNext([ByteBuffer(100 bytes), ByteBuffer(40 bytes)])
-        (1 item, gồm 2 buffers và tổng 140 bytes)
+        (1 item, containing 2 buffers and 140 bytes total)
 
-request(1) lần nữa
+request(1) again
     --> onNext([ByteBuffer(18 bytes)])
-        (1 item, gồm 1 buffer và 18 bytes)
+        (1 item, containing 1 buffer and 18 bytes)
 ~~~
 
-Số byte/buffer mỗi item phụ thuộc mạng, provider, hệ điều hành và cách HTTP client phân phối dữ liệu; các con số 100/40/18 chỉ minh họa **không được dùng để dự đoán kết quả thực tế**.
+The number of bytes/buffers per item depends on the network, provider, OS, and how the HTTP client distributes data; the numbers 100/40/18 are merely illustrative and **must not be used to predict actual runtime results**.
 
-Theo `Flow.Subscription`:
+Per `Flow.Subscription`:
 
-- `request(n > 0)` tăng nhu cầu chưa được đáp ứng; có thể gọi nhiều lần theo hợp đồng.
-- `request(0)` hoặc `request(n < 0)` là **sai**: subscriber sẽ nhận `onError` với `IllegalArgumentException`.
-- `request(Long.MAX_VALUE)` có thể được xem như nhu cầu không giới hạn; tiện cho sink đủ nhanh nhưng làm mất kiểm soát từng lượt.
-- `request(1)` mỗi lần sau khi xử lý xong giúp kiểm soát lượng công việc đang chờ, **không** có nghĩa “chỉ được nhận một byte trong RAM”.
-- Khi subscriber **không request thêm**, publisher không được tự ý gọi `onNext` vượt demand, nhưng resource/connection có thể vẫn mở, và bytes có thể đang được buffer ở các tầng khác.
-- `request(n)` kiểm soát **số item**, không chỉ định max response size hay timeout.
+- `request(n > 0)` adds to unfulfilled demand; may be called multiple times per contract.
+- `request(0)` or `request(n < 0)` is **invalid**: the subscriber will receive `onError` with `IllegalArgumentException`.
+- `request(Long.MAX_VALUE)` may be treated as effectively unbounded demand; convenient for sufficiently fast sinks, but forfeits per-batch control.
+- Calling `request(1)` after finishing each item keeps in-flight work bounded, which does **not** mean "at most one byte may reside in RAM".
+- When the subscriber **stops requesting more**, the publisher must not emit `onNext` beyond demand, yet resources/connections may remain open and bytes may still be buffered at other layers.
+- `request(n)` controls **item count**, not max response size or timeouts.
 
-### Backpressure thực chất giúp ích gì?
+### What does backpressure actually help with?
 
-Nếu producer (HTTP response) phát nhanh nhưng consumer (ví dụ đẩy sang ổ đĩa hay một service xử lý) chậm, subscriber có thể yêu cầu dữ liệu mới **sau khi** đã xử lý/bố trí chỗ cho item trước. Đây là tín hiệu giúp hạn chế lượng dữ liệu đẩy vào pipeline nhanh hơn năng lực xử lý.
+If the producer (HTTP response) emits rapidly while the consumer (e.g., writing to disk or another service) is slow, the subscriber can request new data **only after** processing or making room for the previous item. This signals the pipeline to avoid pushing data faster than processing capacity.
 
-Đây là **điều phối nhu cầu**, không phải giao thức yêu cầu HTTP server phải sản xuất chính xác `n` byte mỗi lần, không phải cơ chế chống mọi cuộc tấn công DoS, và không thay thế một hàng đợi có giới hạn hoặc deadline ứng dụng.
+This is **demand coordination**, not a protocol forcing the HTTP server to produce exactly `n` bytes at a time, not a defense against all DoS attacks, and not a substitute for bounded queues or application deadlines.
 
-## 5. Ví dụ Java 11 hoàn chỉnh: `request(1)` và kiểm tra một subscriber duy nhất
+## 5. Complete Java 11 example: `request(1)` and verifying single-subscriber enforcement
 
-Ví dụ dùng `com.sun.net.httpserver.HttpServer` từ module **`jdk.httpserver`** để mở endpoint loopback, không cần Internet. Một `HttpClient` gửi GET tới server, `ofPublisher()` trả publisher, và một `CollectingSubscriber`:
+This example uses `com.sun.net.httpserver.HttpServer` from the **`jdk.httpserver`** module to open a loopback endpoint, requiring no Internet access. An `HttpClient` sends a GET to the server, `ofPublisher()` returns a publisher, and a `CollectingSubscriber`:
 
-- Ban đầu gọi `request(1)`.
-- Trong mỗi `onNext`, duyệt **toàn bộ** `List<ByteBuffer>`, copy các byte còn lại vào `ByteArrayOutputStream`, rồi gọi `request(1)` tiếp.
-- Khi `onComplete`, hoàn tất một `CompletableFuture<byte[]>`.
-- Khi có `onError`, hoàn tất future theo dạng thất bại.
-- Sau đó thử đăng ký subscriber thứ hai để thấy `IllegalStateException` theo hợp đồng `ofPublisher`.
+- Initially calls `request(1)`.
+- In each `onNext`, iterates over **the entire** `List<ByteBuffer>`, copies remaining bytes into a `ByteArrayOutputStream`, then calls `request(1)` again.
+- On `onComplete`, completes a `CompletableFuture<byte[]>`.
+- On `onError`, completes the future exceptionally.
+- Then attempts to subscribe a second subscriber to observe `IllegalStateException` per the `ofPublisher` contract.
 
-**Lưu ý:** gom bytes vào bộ nhớ ở ví dụ chỉ để dễ kiểm chứng. Với payload lớn, thay bộ đệm tích lũy bằng sink có giới hạn dung lượng và kiểm soát tốc độ/cleanup theo nghiệp vụ.
+**Note:** accumulating bytes in memory in this example is only for easy verification. For large payloads, replace the accumulating buffer with a capacity-bounded sink and enforce rate control/cleanup per business rules.
 
-Tạo tệp **PublisherDemandDemo.java**:
+Create file **PublisherDemandDemo.java**:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -302,14 +302,14 @@ public class PublisherDemandDemo {
 }
 ~~~
 
-Biên dịch bằng **JDK 11 trở lên** có module `jdk.httpserver`; ví dụ không dựa vào API chỉ có ở Java 21:
+Compile with **JDK 11 or later** having the `jdk.httpserver` module; the example does not rely on Java 21-only APIs:
 
 ~~~bash
 javac --release 11 --add-modules jdk.httpserver PublisherDemandDemo.java
 java --add-modules jdk.httpserver PublisherDemandDemo
 ~~~
 
-**Stdout chính xác** đã kiểm tra trên JDK 24 khi biên dịch `--release 11`:
+**Exact stdout** verified on JDK 24 when compiled with `--release 11`:
 
 ~~~text
 status=200
@@ -319,21 +319,21 @@ batchesPositive=true
 secondRejected=true
 ~~~
 
-### Tại sao kết quả đúng?
+### Why is this output correct?
 
-1. `status=200`: server nội bộ đã trả HTTP 200 với body. Status được đọc từ `HttpResponse` ngay khi response headers đã có.
-2. `publisherAvailable=true`: `response.body()` là publisher, không phải byte array. Publisher cần được subscribe để tiêu thụ nội dung.
-3. `text=STREAM-HELLO`: `onNext` duyệt mọi `ByteBuffer` theo thứ tự, copy byte đến khi hết dữ liệu, rồi `onComplete` hoàn tất future. Payload được tạo bằng UTF-8 và chỉ decode khi đã thu đủ bytes.
-4. `batchesPositive=true`: có ít nhất một `onNext` chứa bytes; demo **không in số lần `onNext` cụ thể**, vì độ phân mảnh buffer và số đợt phụ thuộc runtime/network.
-5. `secondRejected=true`: publisher không cho phép subscribe thành công hai lần. Subscriber thứ hai nhận lỗi `IllegalStateException` qua `onError` theo hợp đồng, chứ không phải nhận bản sao thứ hai của body.
+1. `status=200`: the internal server returned HTTP 200 with a body. The status was read from `HttpResponse` as soon as response headers arrived.
+2. `publisherAvailable=true`: `response.body()` is a publisher, not a byte array. The publisher must be subscribed to consume its content.
+3. `text=STREAM-HELLO`: `onNext` iterates over every `ByteBuffer` in order, copies bytes until data ends, and `onComplete` completes the future. The payload was encoded in UTF-8 and decoded only after all bytes were collected.
+4. `batchesPositive=true`: at least one `onNext` contained bytes; the demo intentionally **does not print the exact number of `onNext` calls**, because buffer fragmentation and batch counts depend on the runtime/network.
+5. `secondRejected=true`: the publisher does not allow subscribing successfully twice. The second subscriber receives `IllegalStateException` via `onError` per contract, rather than receiving a second copy of the body.
 
-Vòng đời tài nguyên của ví dụ: `try/finally` dừng server. HTTP request được xử lý hoàn tất đến `onComplete`, không bỏ publisher ở trạng thái chưa subscribe. Một ứng dụng thực tế còn phải có chính sách hủy subscription khi **đợi future vượt deadline**, quản lý lỗi từ sink, retry và đóng/giải phóng resource có ownership riêng.
+Resource lifecycle of the example: `try/finally` stops the server. The HTTP request runs to `onComplete`, never leaving the publisher unsubscribed. A real application also needs a policy to cancel the subscription when **waiting on the future exceeds a deadline**, handle sink errors, manage retries, and close/release owned resources.
 
-## 6. Điều gì xảy ra khi chỉ nhận một phần body?
+## 6. What happens when consuming only part of the body?
 
-Giả sử subscriber đã nhận vài KB nhưng người dùng hủy download, hoặc hệ thống đích không còn chỗ lưu. Không nên chỉ **ngừng gọi `request` và bỏ quên `Subscription`**. Khi không còn muốn dữ liệu, gọi `subscription.cancel()`.
+Suppose the subscriber has received a few KB, then the user cancels the download or the target system runs out of storage space. You should not merely **stop calling `request` and abandon the `Subscription`**. When you no longer want data, call `subscription.cancel()`.
 
-Mẫu ý tưởng:
+Conceptual pattern:
 
 ~~~java
 class CancellingSubscriber implements Flow.Subscriber<List<ByteBuffer>> {
@@ -343,7 +343,7 @@ class CancellingSubscriber implements Flow.Subscriber<List<ByteBuffer>> {
         s.request(1);
     }
     @Override public void onNext(List<ByteBuffer> item) {
-        // Kiểm tra điều kiện hủy; quản lý số byte thực tế.
+        // Check cancellation condition; track actual byte count.
         if (shouldStop()) {
             subscription.cancel();
             return;
@@ -356,24 +356,24 @@ class CancellingSubscriber implements Flow.Subscriber<List<ByteBuffer>> {
 }
 ~~~
 
-Đây là **mã phác thảo, không độc lập**: `shouldStop`, `consume`, `handleError` và `finish` phải do ứng dụng triển khai; cần imports, cleanup và thread-safety. Điểm chính là hành động **`cancel()` tường minh** khi không thể/không muốn tiếp tục.
+This is **sketch code, not standalone**: `shouldStop`, `consume`, `handleError`, and `finish` must be implemented by the application; imports, cleanup, and thread-safety are needed. The key point is the explicit **`cancel()`** action when unable or unwilling to continue.
 
-**Hợp đồng của `cancel()` trong `Flow`:**
+**Contract of `cancel()` in `Flow`:**
 
-- `cancel()` đề nghị dừng phát thêm item theo cơ chế *best effort*.
-- Một số signal có thể vẫn đến sau `cancel()` do race/in-flight data; handler cần chịu được.
-- Subscriber **không được trông chờ** `onComplete()` hay `onError()` sẽ luôn được gọi sau khi cancel.
-- HTTP client có thể phải hủy stream hoặc đóng underlying connection, tùy HTTP version/implementation. Vì vậy cancel sớm có thể giảm khả năng tái sử dụng kết nối so với việc đọc hết body.
-- Nếu đã cancel, ứng dụng phải tự hoàn tất promise/trạng thái nghiệp vụ phù hợp và thu hồi tài nguyên sink; đừng chỉ chờ một `onComplete` sẽ không bao giờ tới.
+- `cancel()` requests stopping further item emissions on a *best-effort* basis.
+- Some signals may still arrive after `cancel()` due to races/in-flight data; handlers must tolerate this.
+- Subscribers **must not expect** `onComplete()` or `onError()` to always be called after cancelling.
+- The HTTP client may have to cancel the stream or close the underlying connection, depending on HTTP version/implementation. Thus early cancellation may reduce connection reuse compared to reading the entire body.
+- Once cancelled, the application must complete its own promise/business state appropriately and reclaim sink resources; do not simply wait for an `onComplete` that will never arrive.
 
-**Quan trọng:** Nếu `response.statusCode()` là 404 nhưng application không cần error body, vẫn phải giải phóng publisher: lựa chọn subscribe rồi tiêu thụ/bỏ byte đến hết, hoặc subscribe và cancel ngay theo policy. Không được đơn thuần `return` sau khi đọc status mà không quản lý publisher.
+**Important:** If `response.statusCode()` is 404 and the application does not need the error body, it must still release the publisher: choose to subscribe and consume/discard bytes until the end, or subscribe and cancel immediately per policy. Never simply `return` after reading the status without managing the publisher.
 
-## 7. Nhu cầu dữ liệu có liên quan gì đến HTTP server?
+## 7. How does demand relate to the HTTP server?
 
-Cơ chế Flow có hai bên:
+The Flow mechanism has two sides:
 
 ~~~text
-Server gửi response bytes
+Server sends response bytes
            |
            v
 HTTP Client / network buffers / protocol
@@ -384,51 +384,51 @@ Flow.Publisher<List<ByteBuffer>>
         demand
            |
            v
-Subscriber xử lý onNext
+Subscriber processes onNext
            |
            v
-Sink (file / database / parser / queue có giới hạn)
+Sink (file / database / parser / bounded queue)
            |
-       yêu cầu tiếp
+       request next
            |
            +------ subscription.request(1)
 ~~~
 
-Backpressure có thể làm HTTP client hạn chế chuyển data xuống subscriber khi demand bằng 0. Tuy nhiên **không có cam kết byte-for-byte rằng server sẽ dừng gửi ngay**, vì còn buffer, TCP flow control và pipeline của runtime.
+Backpressure can cause the HTTP client to throttle forwarding data down to the subscriber when demand is 0. However, **there is no byte-for-byte guarantee that the server stops sending immediately**, because of buffers, TCP flow control, and runtime pipelines.
 
-### Bounded processing vs unbounded queue
+### Bounded processing vs. unbounded queue
 
-**Mẫu tốt:** subscriber chỉ gọi `request(1)` sau khi đã xử lý xong item trước hoặc khi sink có capacity. Nếu sink bất đồng bộ, có thể dùng một hàng đợi **có giới hạn**, xác nhận item đã được xử lý và sau đó phát demand mới. Việc điều phối cần đúng thread-safety và trạng thái hủy.
+**Good pattern:** the subscriber calls `request(1)` only after finishing the previous item or when the sink has capacity. If the sink is asynchronous, use a **bounded** queue, confirm the item was processed, and then issue new demand. Coordination requires proper thread-safety and cancellation state handling.
 
-**Mẫu dễ gây lỗi:** ngay khi `onNext` nhận item, sao chép vào một queue vô hạn rồi gọi `request(Long.MAX_VALUE)`. Khi sink chậm hơn nguồn, queue phát triển không giới hạn, khiến backpressure chỉ còn trên danh nghĩa. Cũng không nên giữ tham chiếu đến rất nhiều `ByteBuffer` trong bộ nhớ mà không có byte budget.
+**Error-prone pattern:** as soon as `onNext` receives an item, copy it into an unbounded queue and call `request(Long.MAX_VALUE)`. When the sink is slower than the source, the queue grows without bound, rendering backpressure purely nominal. Likewise, do not hold references to large numbers of `ByteBuffer` instances in memory without a byte budget.
 
-### Không giải mã UTF-8 riêng lẻ theo từng chunk
+### Do not decode UTF-8 individually per chunk
 
-Một ký tự Unicode UTF-8 có thể bị cắt giữa hai `ByteBuffer` hoặc hai lần `onNext`. Ví dụ chữ tiếng Việt có dấu không bắt buộc nằm trọn trong một buffer. Làm như sau dễ sai:
+A single Unicode character can be split across two `ByteBuffer`s or two `onNext` calls. For example, accented Vietnamese characters do not necessarily fit entirely inside a single buffer. Doing the following is error-prone:
 
 ~~~java
-// Minh họa LỖI có thể xảy ra khi chunk cắt giữa ký tự UTF-8:
+// Illustrating a BUG that can occur when a chunk splits a UTF-8 character:
 // String part = StandardCharsets.UTF_8.decode(buffer).toString();
 // processText(part);
 ~~~
 
-Thay vào đó, nếu dữ liệu text nhỏ và được giới hạn, có thể gom đủ byte rồi decode **một lần**. Với stream text lớn, dùng `CharsetDecoder` giữ trạng thái giữa các lần nhận, xử lý phần byte chưa đủ tạo thành code point và kết thúc bằng `flush` đúng hợp đồng. Nếu là nhị phân, đừng decode text. Đồng thời phải xử lý nội dung giả mạo charset, giới hạn dung lượng và ranh giới giao thức nghiệp vụ (message framing).
+Instead, if text data is small and bounded, collect all bytes and decode **once**. For large text streams, use a `CharsetDecoder` that preserves state across invocations, handles incomplete trailing bytes for a code point, and finishes with `flush` per contract. If data is binary, do not decode as text. Also handle charset spoofing, size caps, and business protocol message framing.
 
-## 8. Ví dụ tích hợp với `sendAsync`
+## 8. Integration example with `sendAsync`
 
-`sendAsync(request, BodyHandlers.ofPublisher())` trả:
+`sendAsync(request, BodyHandlers.ofPublisher())` returns:
 
 ~~~java
 CompletableFuture<HttpResponse<Flow.Publisher<List<ByteBuffer>>>> pending =
         client.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher());
 ~~~
 
-**Đây là mã minh họa**, cần có `client` và `request`, imports `CompletableFuture`/`Flow`/`List`/`ByteBuffer`. Future `pending` hoàn tất khi `HttpResponse` với publisher đã có (sau headers). Để đợi body xử lý xong, cần **một completion signal thứ hai của subscriber**:
+**This is illustrative code**, requiring `client` and `request` plus imports for `CompletableFuture`/`Flow`/`List`/`ByteBuffer`. The `pending` future completes when the `HttpResponse` with its publisher is available (after headers). To wait for body processing to finish, **a second completion signal from the subscriber** is needed:
 
 ~~~java
 CompletableFuture<byte[]> allBytes = pending.thenCompose(response -> {
     if (response.statusCode() != 200) {
-        // Không được bỏ mặc publisher; vẫn cần subscribe rồi drain/cancel.
+        // Must not abandon the publisher; still need to subscribe then drain/cancel.
     }
     CollectingSubscriber subscriber = new CollectingSubscriber();
     response.body().subscribe(subscriber);
@@ -436,115 +436,115 @@ CompletableFuture<byte[]> allBytes = pending.thenCompose(response -> {
 });
 ~~~
 
-Đoạn này là **mẫu kết nối phác thảo**, giả định lớp `CollectingSubscriber` ở phần 5 và quy tắc status riêng; comments chưa phải nhánh lỗi hoàn chỉnh. `thenCompose` hợp nhất future của response với future của **quá trình nhận/tiêu thụ body**, tránh lỗi phổ biến “future có HttpResponse rồi nên body đã xong”.
+This snippet is a **wiring sketch**, assuming the `CollectingSubscriber` class from Section 5 and custom status rules; the comments do not form a complete error branch. `thenCompose` composes the response future with the future of the **body reception/consumption process**, avoiding the common mistake of thinking "the future returned `HttpResponse`, so the body is done".
 
-Trong sản phẩm nên xử lý `onError`, timeout, cancellation, các trường hợp HTTP status không mong muốn và giới hạn byte trước khi coi `allBytes` thành công. Việc `CompletableFuture.cancel(...)` hoặc `orTimeout(...)` không tự tạo bằng chứng server đã ngừng truyền và không thay cho policy `Flow.Subscription.cancel()`.
+In production, handle `onError`, timeouts, cancellation, unexpected HTTP statuses, and byte limits before treating `allBytes` as successful. Calling `CompletableFuture.cancel(...)` or `orTimeout(...)` does not by itself prove the server stopped transmitting and does not replace a `Flow.Subscription.cancel()` policy.
 
-### Ai gọi callback? Có phải `onNext` được chạy ngay trong thread caller?
+### Who invokes the callbacks? Does `onNext` run on the caller's thread?
 
-Không được giả định như vậy. Các lời gọi signal của `Flow` theo hợp đồng được điều phối bởi publisher/implementation, **không phải cam kết chạy trên thread UI hay thread đã gọi `subscribe`**. Mỗi subscriber cần có trạng thái được công bố an toàn giữa các thread. Với kết quả `CompletableFuture`, callback có thể hoàn tất trên thread do HTTP client sử dụng.
+Do not assume so. `Flow` signal invocations are dispatched by the publisher/implementation per contract, **not guaranteed to run on the UI thread or the thread that called `subscribe`**. Every subscriber needs safely published state across threads. With `CompletableFuture` results, callbacks may complete on threads used by the HTTP client.
 
-Tránh giữ khóa nghiệp vụ trong `onNext` khi có thể block dài; tránh dùng `Thread.sleep` để mô phỏng xử lý nặng. Backpressure nên theo capacity thực tế, còn công việc nặng có thể được đưa vào executor/hàng đợi có giới hạn với tín hiệu hoàn tất rõ ràng.
+Avoid holding business locks inside `onNext` when they might block for long periods; avoid using `Thread.sleep` to simulate heavy processing. Backpressure should follow actual capacity, while heavy work can be offloaded to a bounded executor/queue with clear completion signals.
 
-## 9. So sánh các lựa chọn nhận body HTTP hiện hành
+## 9. Comparing current HTTP body reception options
 
-| Nhu cầu | `BodyHandler` | Kiểu `HttpResponse<T>` | Đặc điểm |
+| Need | `BodyHandler` | `HttpResponse<T>` type | Characteristics |
 | --- | --- | --- | --- |
-| Text/JSON nhỏ và đã giới hạn size | `ofString(UTF_8)` | `HttpResponse<String>` | Tích lũy/giải mã toàn bộ body, dễ dùng |
-| Bytes nhỏ cần giữ nguyên | `ofByteArray()` | `HttpResponse<byte[]>` | Lấy byte array sau khi nhận đủ |
-| Tải file thông thường | `ofFile(path, options)` | `HttpResponse<Path>` | HTTP client ghi xuống file, tự quản lý quyền/ghi đè |
-| Dòng dữ liệu theo pull-style | `ofInputStream()` | `HttpResponse<InputStream>` | `read` từng phần; phải đọc/đóng stream |
-| Text từng dòng | `ofLines()` | `HttpResponse<Stream<String>>` | Tiêu thụ một lần, đóng Java stream |
-| Reactive subscriber kiểm soát demand | `ofPublisher()` | `HttpResponse<Flow.Publisher<List<ByteBuffer>>>` | `request(n)`/`cancel()` và subscribe một lần |
-| Chỉ cần status/headers | `discarding()` | `HttpResponse<Void>` | Bỏ body theo handler |
-| Đã có subscriber và muốn nối trực tiếp | `fromSubscriber(subscriber)` | `HttpResponse<Void>` hoặc kiểu tùy biến với finisher | Tránh publisher trung gian, nhưng quản lý subscriber phải chuẩn |
+| Small, size-bounded text/JSON | `ofString(UTF_8)` | `HttpResponse<String>` | Accumulates/decodes full body, easy to use |
+| Small bytes needing raw form | `ofByteArray()` | `HttpResponse<byte[]>` | Obtains byte array after full reception |
+| Standard file download | `ofFile(path, options)` | `HttpResponse<Path>` | HTTP client writes to file; manage permissions/overwrite |
+| Pull-style data stream | `ofInputStream()` | `HttpResponse<InputStream>` | Incremental `read`; must read/close stream |
+| Line-by-line text | `ofLines()` | `HttpResponse<Stream<String>>` | Single-use consumption; close Java stream |
+| Reactive subscriber controlling demand | `ofPublisher()` | `HttpResponse<Flow.Publisher<List<ByteBuffer>>>` | `request(n)`/`cancel()` and single subscription |
+| Only status/headers needed | `discarding()` | `HttpResponse<Void>` | Discards body via handler |
+| Existing subscriber wired directly | `fromSubscriber(subscriber)` | `HttpResponse<Void>` or custom type with finisher | Avoids intermediate publisher, but subscriber management must be exact |
 
-### Khi nào nên chọn `ofPublisher()`?
+### When should you choose `ofPublisher()`?
 
-Chọn khi bài toán thực sự cần **tiếp nhận dữ liệu theo nhu cầu**: bơm body vào pipeline có backpressure, xử lý các chunk của response với logic riêng, đưa dữ liệu qua một reactive subscriber có khả năng hủy, và theo dõi completion của luồng riêng với việc nhận headers.
+Choose it when the problem genuinely requires **demand-driven data ingestion**: feeding the body into a backpressured pipeline, processing response chunks with custom logic, routing data through a cancellable reactive subscriber, and tracking stream completion separately from header reception.
 
-Không phải mọi download đều cần reactive API. Với yêu cầu lưu file không cần custom subscriber, `ofFile` đơn giản hơn; với một stream pull/read tuần tự, `ofInputStream` dễ tiếp cận hơn; với JSON nhỏ, `ofString` và parser thường dễ bảo trì hơn.
+Not every download needs reactive APIs. For saving a file without a custom subscriber, `ofFile` is simpler; for a sequential pull/read stream, `ofInputStream` is easier to work with; for small JSON, `ofString` plus a parser is usually easier to maintain.
 
-## 10. Xử lý lỗi và tình huống biên
+## 10. Error handling and edge cases
 
-### 10.1 HTTP status không mong đợi
+### 10.1 Unexpected HTTP status
 
-`ofPublisher()` không tự từ chối response khi mã 404/500. Có thể kiểm tra `response.statusCode()` trước `subscribe`, nhưng vẫn phải giải phóng body. Nếu cần lựa chọn cách nhận body dựa vào status **trước khi body bắt đầu đến**, hãy dùng `HttpResponse.BodyHandler<T>` tùy biến nhận `ResponseInfo`, giữ kiểu `T` nhất quán giữa các nhánh.
+`ofPublisher()` does not automatically reject responses on 404/500. You can check `response.statusCode()` before calling `subscribe`, but you still must release the body. If you need to choose how to receive the body based on status **before the body starts arriving**, use a custom `HttpResponse.BodyHandler<T>` inspecting `ResponseInfo`, keeping the return type `T` consistent across branches.
 
-### 10.2 Subscriber xử lý lỗi
+### 10.2 Subscriber processing errors
 
-`onNext` không khai báo checked `IOException`. Nếu đang ghi file/database và sink báo lỗi, catch exception ở callback, **cancel subscription**, đánh dấu future/trạng thái thất bại và dọn sink theo chính sách. Không ném unchecked exception tùy ý rồi trông chờ HTTP client tự dọn mọi resource ứng dụng. Thất bại có thể xảy ra sau khi đã xử lý một phần body; không mặc định thao tác có tính transactional.
+`onNext` does not declare checked `IOException`. If writing to a file/database fails in the sink, catch the exception in the callback, **cancel the subscription**, mark the future/state as failed, and clean up the sink per policy. Do not arbitrarily throw unchecked exceptions expecting the HTTP client to clean up all application resources. Failures may occur after part of the body has already been processed; do not assume operations are transactional.
 
-### 10.3 `request(0)`, nhu cầu bằng âm và nhu cầu vô hạn
+### 10.3 `request(0)`, negative demand, and unbounded demand
 
-`request(0)` hoặc giá trị âm vi phạm hợp đồng Flow và gây `onError(IllegalArgumentException)`. `request(Long.MAX_VALUE)` gần như bỏ giới hạn đếm item; chỉ dùng khi subscriber thực sự có thể xử lý liên tục theo đúng capacity. Không ép số byte muốn nhận thành giá trị `request(n)`.
+`request(0)` or negative values violate the Flow contract and trigger `onError(IllegalArgumentException)`. `request(Long.MAX_VALUE)` effectively disables item-count throttling; use it only when the subscriber can genuinely process continuously at full capacity. Do not treat a desired byte count as the value for `request(n)`.
 
-### 10.4 Hết timeout khi đang streaming
+### 10.4 Timeouts while streaming
 
-`HttpRequest.Builder.timeout(Duration)` không phải một lời hứa rằng mọi callback `onNext` hoặc việc xử lý downstream kéo dài về sau đều tự bị giới hạn bởi cùng deadline. Khi dùng publishing body, response có thể đã được trả về sau headers nhưng body chưa hoàn tất. Thiết kế deadline tổng, tín hiệu cancel và chính sách phát hiện HTTP peer quá chậm/không gửi thêm dữ liệu nếu nghiệp vụ cần.
+`HttpRequest.Builder.timeout(Duration)` does not promise that every `onNext` callback or subsequent long-running downstream processing is automatically bounded by the same deadline. When using a publishing body, the response may have already been returned after headers while the body is incomplete. Design an overall deadline, cancellation signals, and a policy to detect an HTTP peer that is too slow or stops sending data if business requirements demand it.
 
-### 10.5 `onComplete` và tài nguyên
+### 10.5 `onComplete` and resources
 
-Khi subscriber đã yêu cầu đủ và nhận `onComplete`, body hoàn tất bình thường theo hợp đồng; nếu xảy ra lỗi thì dùng `onError`. Sau `cancel` có thể **không** có signal kết thúc. Bất kể đường đi nào, resource đích do ứng dụng sở hữu (tệp, connection DB, parser, executor) vẫn cần được giải phóng.
+When the subscriber has requested enough data and receives `onComplete`, the body finished normally per contract; if an error occurs, `onError` is used. After `cancel`, there may be **no** terminal signal. Regardless of path, destination resources owned by the application (files, DB connections, parsers, executors) still must be released.
 
-### 10.6 Giới hạn bộ nhớ và dữ liệu độc hại
+### 10.6 Memory caps and malicious data
 
-`Flow` cung cấp backpressure theo item, **không phải** giới hạn tổng response bytes. Có thể từ chối response khi `Content-Length` vượt hạn mức, nhưng header có thể thiếu hoặc không đúng. Cần đếm bytes thực sự nhận trong `onNext`; nếu vượt hạn mức, hủy subscription và trả lỗi. Với archive, ảnh hoặc JSON, còn cần giới hạn sau giải nén/parse và kiểm soát CPU.
+`Flow` provides item-level backpressure, **not** a total response byte cap. You can reject a response when `Content-Length` exceeds a limit, but that header may be missing or inaccurate. Count actual bytes received in `onNext`; if the limit is exceeded, cancel the subscription and fail. For archives, images, or JSON, also enforce post-decompression/post-parse limits and CPU controls.
 
-### 10.7 Thao tác đồng thời và thứ tự
+### 10.7 Concurrency and ordering
 
-`Flow` quy định signal tới một subscriber có trật tự; tuy nhiên không được giả định `onNext` chạy cùng thread gửi request. Nếu dùng executor khác để xử lý body, thứ tự xử lý/commit byte phải được bảo toàn. Các lỗi copy buffer và race giữa cancel/demand/close có thể làm dữ liệu bị cắt thiếu hoặc thất bại.
+`Flow` specifies that signals to a single subscriber are ordered; however, do not assume `onNext` runs on the request-sending thread. If another executor processes the body, byte processing/commit ordering must be preserved. Buffer-copy bugs and races between cancel/demand/close can cause truncated or failed data.
 
-## 11. Checklist thực hành với `ofPublisher()`
+## 11. Practice checklist for `ofPublisher()`
 
-1. **Có cần reactive demand thật không?** Nếu chỉ đọc text/file, cân nhắc handler đơn giản hơn.
-2. **Khai báo đúng generic chưa?** `Flow.Publisher<List<ByteBuffer>>`, subscriber nhận `List<ByteBuffer>` chứ không chỉ `ByteBuffer`.
-3. **Đã kiểm tra HTTP status và headers?** Không coi 4xx/5xx là exception tự phát.
-4. **Đã subscribe đúng một lần?** Publisher từ `ofPublisher()` không được dùng để đăng ký nhiều consumer.
-5. **`onSubscribe` có lưu subscription và gọi `request(n)` dương?** Tránh `n <= 0`.
-6. **Đã nhận đúng mọi buffer trong mỗi list theo thứ tự chưa?** Không coi mỗi list là một byte hay một message.
-7. **Mỗi lần yêu cầu tiếp có dựa vào capacity xử lý thực không?** Tránh queue vô hạn hoặc request vô hạn vô tình.
-8. **Đã quản lý cả `onError` và `onComplete`?** Không chỉ quan sát future chứa `HttpResponse`.
-9. **Nếu không dùng hết body, đã gọi `cancel` tường minh chưa?** Tránh giữ resource/HTTP connection vô hạn.
-10. **Đã có chính sách khi cancel không tạo terminal event?** Chủ động hoàn tất promise và cleanup.
-11. **Đã giới hạn tổng bytes, thời gian, idle và tải hệ thống?** Demand không thay thế policy an toàn.
-12. **Nếu là text, đã xử lý charset và ký tự bị chia giữa buffer đúng cách chưa?**
-13. **Có quản lý thread-safety và quyền sở hữu resource đích?** Callback không nhất thiết chạy trên main thread.
-14. **Đã test response chậm, lỗi mạng, 404/500, hủy giữa chừng, subscriber thứ hai và thiếu demand?**
+1. **Do you actually need reactive demand?** If just reading text/files, consider a simpler handler.
+2. **Are generic types declared accurately?** `Flow.Publisher<List<ByteBuffer>>`; the subscriber receives `List<ByteBuffer>`, not bare `ByteBuffer`.
+3. **Did you check HTTP status and headers?** Do not treat 4xx/5xx as automatic exceptions.
+4. **Did you subscribe exactly once?** The publisher from `ofPublisher()` cannot register multiple consumers.
+5. **Does `onSubscribe` store the subscription and issue a positive `request(n)`?** Avoid `n <= 0`.
+6. **Did you consume every buffer in each list in order?** Do not treat each list as one byte or one message.
+7. **Is each subsequent request based on real processing capacity?** Avoid unbounded queues or accidental unbounded requests.
+8. **Did you handle both `onError` and `onComplete`?** Do not monitor only the future holding `HttpResponse`.
+9. **If not consuming the whole body, did you call `cancel` explicitly?** Avoid holding resources/HTTP connections indefinitely.
+10. **Is there a policy when cancel produces no terminal event?** Proactively complete promises and clean up.
+11. **Did you enforce total byte caps, timeouts, idle limits, and system load limits?** Demand does not replace safety policies.
+12. **If handling text, did you handle charsets and characters split across buffers properly?**
+13. **Did you manage thread-safety and ownership of destination resources?** Callbacks do not necessarily run on the main thread.
+14. **Did you test slow responses, network errors, 404/500, mid-stream cancellation, a second subscriber, and missing demand?**
 
-## 12. Những ngộ nhận phổ biến
+## 12. Common misconceptions
 
-| Ngộ nhận | Điều đúng theo API |
+| Misconception | What is true per API |
 | --- | --- |
-| “`send(..., ofPublisher())` nghĩa là tải xong toàn bộ response body.” | Trả response sau headers; body có thể chưa nhận hết |
-| “`response.body()` là `byte[]`.” | Nó là `Flow.Publisher<List<ByteBuffer>>` |
-| “`request(1)` nhận đúng một byte.” | Một item là **một list nhiều ByteBuffer**, có thể chứa nhiều byte |
-| “Cứ tạo subscriber mà không `request` vẫn có data.” | Demand dương cần thiết để nhận `onNext` |
-| “`request(0)` nghĩa là tạm dừng hợp lệ.” | Sai; `request(n <= 0)` gây `onError(IllegalArgumentException)` |
-| “Publisher cho nhiều subscriber đọc lại body.” | `ofPublisher` chỉ hỗ trợ một subscriber |
-| “Thêm `subscribe` lần hai thì nhận thêm dữ liệu.” | Lần hai bị từ chối `onError(IllegalStateException)` |
-| “Không cần subscribe nếu chỉ xem status.” | Phải tiêu thụ/cancel publisher để dọn exchange |
-| “Dừng request thêm là đã hủy resource.” | Phải `cancel()` nếu không muốn tiếp tục |
-| “`cancel` luôn dẫn đến `onComplete`.” | Không; cancel là best effort và terminal event không bảo đảm |
-| “Cứ `Long.MAX_VALUE` là có backpressure chặt.” | Gần như bỏ điều tiết số item phát |
-| “Một `onNext` là một message JSON/text hoàn chỉnh.” | Boundary không phải ranh giới ứng dụng/UTF-8 |
-| “`ofPublisher` tự parse JSON.” | Publisher chỉ phát byte; parser do ứng dụng xây |
-| “Đã kiểm tra `Content-Length` là chắc chắn byte budget an toàn.” | Header có thể thiếu/sai; phải đếm thực tế |
-| “Future của `sendAsync` hoàn tất là body đã consume xong.” | Future có thể chỉ báo response/publisher sẵn sàng |
-| “Backpressure bảo đảm server ngừng gửi ngay.” | Còn network/OS/HTTP client buffering và cơ chế giao thức |
+| "`send(..., ofPublisher())` means the full response body has finished downloading." | Returns response after headers; the body may still be incomplete |
+| "`response.body()` is a `byte[]`." | It is a `Flow.Publisher<List<ByteBuffer>>` |
+| "`request(1)` receives exactly one byte." | One item is **a list of multiple ByteBuffers**, potentially containing many bytes |
+| "Creating a subscriber without `request` still delivers data." | Positive demand is required to receive `onNext` |
+| "`request(0)` is a valid way to pause." | Wrong; `request(n <= 0)` triggers `onError(IllegalArgumentException)` |
+| "The publisher lets multiple subscribers re-read the body." | `ofPublisher` supports only one subscriber |
+| "Calling `subscribe` a second time receives more data." | The second subscription is rejected with `onError(IllegalStateException)` |
+| "No need to subscribe if only inspecting status." | Must consume/cancel the publisher to clean up the exchange |
+| "Stopping further requests already cancels the resource." | Must call `cancel()` if not continuing |
+| "`cancel` always leads to `onComplete`." | No; cancel is best-effort and terminal events are not guaranteed |
+| "Using `Long.MAX_VALUE` still provides tight backpressure." | Effectively disables throttling the number of emitted items |
+| "One `onNext` is one complete JSON/text message." | Boundaries are not application/UTF-8 boundaries |
+| "`ofPublisher` automatically parses JSON." | The publisher only emits bytes; the application provides the parser |
+| "Checking `Content-Length` guarantees a safe byte budget." | The header may be missing or wrong; must count actual bytes |
+| "The `sendAsync` future completing means the body was consumed." | The future may only indicate the response/publisher is ready |
+| "Backpressure guarantees the server stops sending immediately." | Network/OS/HTTP client buffering and protocol mechanics still apply |
 
-**Ghi nhớ cuối:** Với `BodyHandlers.ofPublisher()`, `HttpResponse.body()` là **publisher chỉ cho một subscriber**. Bên nhận phải `subscribe`, gọi `request(n)` để phát nhu cầu theo **số `List<ByteBuffer>`**, xử lý tuần tự các bytes, và kết thúc bằng `onComplete`/`onError` hoặc chủ động `cancel()` khi không tiếp tục. Đó là cách tận dụng streaming có backpressure mà không nhầm với giới hạn byte hay tự động hoàn tất download.
+**Final takeaway:** With `BodyHandlers.ofPublisher()`, `HttpResponse.body()` is a **single-subscriber publisher**. The consumer must `subscribe`, call `request(n)` to signal demand in **counts of `List<ByteBuffer>`**, process bytes sequentially, and finish via `onComplete`/`onError` or explicitly `cancel()` when stopping. That is how you leverage backpressured streaming without confusing it with byte limits or automatic download completion.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Official references that still apply
 
-- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofPublisher()` và thời điểm trả response.
-- [Oracle Java SE 11 — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): publisher một subscriber, quy định subscribe/consume/cancel.
-- [Oracle Java SE 11 — `HttpResponse.BodySubscriber<T>`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscriber.html): thứ tự `List<ByteBuffer>`, completion stage và Flow integration.
+- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofPublisher()` and response return timing.
+- [Oracle Java SE 11 — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): single-subscriber publisher, subscribe/consume/cancel rules.
+- [Oracle Java SE 11 — `HttpResponse.BodySubscriber<T>`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscriber.html): `List<ByteBuffer>` ordering, completion stage, and Flow integration.
 - [Oracle Java SE 11 — `Flow.Subscriber<T>`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscriber.html): `onSubscribe`, `onNext`, `onError`, `onComplete`.
-- [Oracle Java SE 11 — `Flow.Subscription`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html): `request(n)`, demand, `n <= 0` và `cancel()`.
-- [Oracle Java SE 25 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): mô tả API tiếp tục được hỗ trợ.
-- [Oracle Java SE 25 — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): quy tắc dọn HTTP exchange và tái sử dụng connection.
-- [Oracle Java SE 25 — `HttpClient`](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): vòng đời streaming/publishing body và shutdown tài nguyên.
-- [Oracle Java SE 11 — module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/module-summary.html): test HTTP server nội bộ của ví dụ.
+- [Oracle Java SE 11 — `Flow.Subscription`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html): `request(n)`, demand, `n <= 0`, and `cancel()`.
+- [Oracle Java SE 25 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): continued API support description.
+- [Oracle Java SE 25 — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): HTTP exchange cleanup and connection reuse rules.
+- [Oracle Java SE 25 — `HttpClient`](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): streaming/publishing body lifecycle and resource shutdown.
+- [Oracle Java SE 11 — module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/module-summary.html): local test HTTP server used in the example.
 
-Bài học chỉ sử dụng cơ chế `Flow` và HTTP Client API đã có trong Java 11 và tiếp tục được hỗ trợ trên JDK hiện đại; không đưa các API incubator hoặc kỹ thuật legacy vào chương trình ví dụ.
+This lesson uses only `Flow` and HTTP Client APIs introduced in Java 11 and still supported on modern JDKs; no incubator APIs or legacy techniques are used in the example program.

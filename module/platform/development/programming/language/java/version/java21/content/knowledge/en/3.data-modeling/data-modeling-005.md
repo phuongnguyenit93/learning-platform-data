@@ -1,14 +1,14 @@
-# Sealed class, sealed interface và tập hợp kiểu con được phép
+# Sealed classes, sealed interfaces, and permitted subclass sets
 
-Trong Java 21, `sealed class` và `sealed interface` giúp mô hình hóa một hệ phân cấp kiểu có tập hợp kiểu con được kiểm soát. Chúng phù hợp khi miền nghiệp vụ có một số biến thể đã biết và ứng dụng cần thể hiện rõ những biến thể hợp lệ đó. Thay vì cho phép bất kỳ mã nào cũng có thể triển khai interface hoặc kế thừa class, kiểu sealed khai báo những kiểu nào được phép kế thừa hoặc triển khai trực tiếp.
+In Java 21, `sealed class` and `sealed interface` help model a type hierarchy with a controlled set of subtypes. They are well suited when the business domain has a known set of variants and the application needs to explicitly express those valid variants. Rather than allowing arbitrary code to implement an interface or extend a class, a sealed type declares which types are permitted to extend or implement it directly.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), đây là công cụ thiết kế mô hình dữ liệu và hợp đồng API. Hãy dùng nó khi tập hợp biến thể thực sự có giới hạn và cần được kiểm tra ở thời điểm biên dịch. Với một extension point dành cho plugin hoặc bên thứ ba, interface thông thường vẫn có thể là lựa chọn phù hợp hơn.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), this is a tool for designing data models and API contracts. Use it when the set of variants is genuinely bounded and should be checked at compile time. For an extension point intended for plugins or third parties, a regular interface may still be the better choice.
 
-## Sealed type giải quyết vấn đề gì?
+## What problem do sealed types solve?
 
-Một interface thông thường có thể được triển khai bởi những lớp mà tác giả API chưa biết trước. Điều đó hữu ích với API mở, nhưng đôi khi khiến mã gọi phải dự phòng cho những kiểu ngoài dự kiến. Ví dụ, một kết quả xử lý đơn hàng chỉ có thể là thành công, bị từ chối hoặc cần xác minh thêm. Nếu mô hình chỉ dùng một interface mở, trình biên dịch không thể biết chắc ba trường hợp đó đã bao phủ toàn bộ các biến thể hợp lệ.
+A regular interface can be implemented by classes that the API author does not know in advance. That is useful for open APIs, yet sometimes forces calling code to guard against unexpected types. For example, an order processing result can only be accepted, rejected, or require further review. If the model uses only an open interface, the compiler cannot know for sure that those three cases cover all valid variants.
 
-Sealed type biến giới hạn của mô hình thành một phần của khai báo kiểu. Trình biên dịch biết các kiểu con trực tiếp được phép, có thể kiểm tra cấu trúc phân cấp và hỗ trợ kiểm tra tính đầy đủ của `switch` expression khi dùng pattern matching.
+A sealed type turns the model's boundary into part of the type declaration. The compiler knows the permitted direct subtypes, can verify the hierarchy structure, and supports exhaustiveness checking for `switch` expressions when using pattern matching.
 
 ```java
 sealed interface OrderResult
@@ -19,21 +19,21 @@ record Rejected(String reason) implements OrderResult {}
 record NeedsReview(String orderId, String note) implements OrderResult {}
 ```
 
-Trong ví dụ, `OrderResult` chỉ cho phép ba kiểu triển khai trực tiếp đã liệt kê. Các record là `final` một cách ngầm định, nên chúng không thể được kế thừa tiếp.
+In this example, `OrderResult` permits only the three listed direct implementations. Records are implicitly `final`, so they cannot be subclassed further.
 
-## Ba cách xác định khả năng kế thừa
+## Three ways to specify subclassability
 
-Mỗi kiểu con trực tiếp được phép của một sealed class hoặc sealed interface phải xác định rõ hệ phân cấp sẽ tiếp tục được kiểm soát hay được mở rộng:
+Each permitted direct subtype of a sealed class or sealed interface must explicitly specify whether the hierarchy remains controlled or becomes open for extension:
 
-| Khai báo | Ý nghĩa | Cách dùng thường gặp |
+| Modifier | Meaning | Common usage |
 | --- | --- | --- |
-| `final` | Không cho phép có lớp con tiếp theo | Một biến thể cụ thể đã hoàn chỉnh |
-| `sealed` | Tiếp tục giới hạn các kiểu con trực tiếp bằng danh sách `permits` riêng | Một nhánh có các biến thể con đã biết |
-| `non-sealed` | Mở nhánh đó cho phép kế thừa hoặc triển khai tiếp theo quy tắc truy cập thông thường | Một nhánh cần cho phép mở rộng |
+| `final` | Disallows any further subclasses | A concrete variant that is complete |
+| `sealed` | Continues restricting direct subtypes with its own `permits` list | A branch with known subvariants |
+| `non-sealed` | Opens that branch to further inheritance or implementation under normal access rules | A branch that needs to allow extension |
 
-Record vốn là kiểu `final`, vì vậy record có thể là kiểu con được phép mà không cần ghi thêm từ khóa `final`. Với class thông thường, hãy khai báo rõ một trong ba trạng thái trên.
+Records are inherently `final`, so a record can be a permitted subtype without adding the `final` keyword. For regular classes, explicitly declare one of the three modifiers above.
 
-Ví dụ về sealed class có một nhánh đóng và một nhánh mở:
+Example of a sealed class with one closed branch and one open branch:
 
 ```java
 sealed abstract class Document permits Invoice, DraftDocument {}
@@ -42,13 +42,13 @@ final class Invoice extends Document {}
 
 non-sealed class DraftDocument extends Document {}
 
-// Được phép vì DraftDocument đã mở nhánh kế thừa.
+// Permitted because DraftDocument opened the inheritance branch.
 final class InternalDraft extends DraftDocument {}
 ```
 
-`Invoice` là một kiểu lá của hệ phân cấp. `DraftDocument` là kiểu con trực tiếp được phép của `Document`, nhưng vì khai báo `non-sealed`, các kiểu khác có thể kế thừa nó theo quy tắc truy cập thông thường. Điều đó không làm `Document` trở thành kiểu mở hoàn toàn: tập hợp kiểu con trực tiếp của `Document` vẫn được kiểm soát.
+`Invoice` is a leaf type in the hierarchy. `DraftDocument` is a permitted direct subclass of `Document`, but because it is declared `non-sealed`, other types can extend it under normal access rules. That does not make `Document` completely open: the set of direct subclasses of `Document` remains controlled.
 
-Một nhánh cũng có thể tiếp tục sealed:
+A branch can also continue to be sealed:
 
 ```java
 sealed abstract class Message permits UserMessage, SystemMessage {}
@@ -61,21 +61,21 @@ final class TextMessage extends UserMessage {}
 final class ImageMessage extends UserMessage {}
 ```
 
-Ở đây, `Message` cho phép hai kiểu con trực tiếp. `UserMessage` tiếp tục giới hạn nhánh của nó thành `TextMessage` và `ImageMessage`. Một hệ phân cấp như vậy biểu diễn được cấu trúc nhiều tầng mà mỗi tầng vẫn xác định rõ những biến thể hợp lệ.
+Here, `Message` permits two direct subclasses. `UserMessage` further restricts its branch to `TextMessage` and `ImageMessage`. Such a hierarchy expresses a multi-level structure where each level still clearly defines its valid variants.
 
-## Khai báo permits và quy tắc vị trí kiểu con
+## The permits clause and subtype location rules
 
-Danh sách sau `permits` phải chứa các kiểu con trực tiếp của sealed type. Một kiểu được liệt kê không thể chỉ là kiểu cháu ở sâu hơn trong hệ phân cấp; nó phải trực tiếp `extends` sealed class hoặc trực tiếp `implements` sealed interface.
+The list after `permits` must contain the direct subtypes of the sealed type. A listed type cannot merely be a deeper descendant in the hierarchy; it must directly `extends` the sealed class or directly `implements` the sealed interface.
 
-Các kiểu được phép phải tuân thủ quy tắc vị trí:
+Permitted types must follow location rules:
 
-- Nếu sealed type nằm trong một named module, các kiểu con được phép phải nằm trong cùng module. Chúng có thể thuộc package khác nhau trong module đó.
-- Nếu sealed type nằm trong unnamed module, các kiểu con được phép phải nằm trong cùng package.
-- Mỗi kiểu con trực tiếp phải xác định trạng thái `final`, `sealed` hoặc `non-sealed`; record đã là `final` ngầm định.
+- If the sealed type resides in a named module, the permitted subtypes must reside in the same module. They may belong to different packages within that module.
+- If the sealed type resides in an unnamed module, the permitted subtypes must reside in the same package.
+- Each direct subtype must specify `final`, `sealed`, or `non-sealed`; records are implicitly `final`.
 
-Thông thường, hãy viết rõ danh sách `permits` để người đọc thấy hợp đồng của hệ phân cấp ngay tại khai báo sealed type. Java cho phép bỏ `permits` khi tất cả kiểu con trực tiếp được khai báo trong cùng compilation unit; khi đó trình biên dịch suy ra danh sách từ các khai báo trong compilation unit đó. Nếu các kiểu nằm ở các file nguồn riêng, hãy khai báo `permits` tường minh.
+Normally, write the `permits` list explicitly so readers see the hierarchy's contract directly at the sealed type declaration. Java allows omitting `permits` when all direct subtypes are declared in the same compilation unit; in that case, the compiler infers the list from the declarations in that compilation unit. If the types reside in separate source files, declare `permits` explicitly.
 
-Ví dụ interface và các record triển khai nó có thể được đặt trong cùng file nguồn:
+For example, an interface and the records implementing it can be placed in the same source file:
 
 ```java
 sealed interface Payment
@@ -99,11 +99,11 @@ final class BankTransfer implements Payment {
 }
 ```
 
-Nếu đặt các kiểu này trong những file riêng của một dự án chạy trên classpath (unnamed module), chúng vẫn phải ở cùng package. Với named module, chúng phải thuộc cùng module, dù có thể ở package khác.
+If these types are placed in separate files in a project running on the classpath (unnamed module), they must still be in the same package. With a named module, they must belong to the same module, even if in different packages.
 
-## Kết hợp với pattern matching trong switch của Java 21
+## Combining with pattern matching in Java 21 switch
 
-Pattern Matching for `switch` và Record Patterns đã là tính năng ổn định trong Java 21. Khi kết hợp với sealed type, switch expression có thể xử lý từng biến thể và để trình biên dịch kiểm tra tính đầy đủ của các nhánh.
+Pattern Matching for `switch` and Record Patterns are stable features in Java 21. When combined with sealed types, a `switch` expression can handle each variant and let the compiler verify exhaustiveness across branches.
 
 ```java
 sealed interface Payment
@@ -129,52 +129,52 @@ final class BankTransfer implements Payment {
 final class PaymentDescription {
     static String describe(Payment payment) {
         return switch (payment) {
-            case null -> "Chưa chọn phương thức thanh toán";
+            case null -> "No payment method selected";
             case CardPayment(var lastFour, var amount) ->
-                    "Thẻ kết thúc bằng " + lastFour + ", số tiền " + amount;
-            case CashPayment(var amount) -> "Tiền mặt, số tiền " + amount;
-            case BankTransfer transfer -> "Chuyển khoản: " + transfer.reference();
+                    "Card ending in " + lastFour + ", amount " + amount;
+            case CashPayment(var amount) -> "Cash, amount " + amount;
+            case BankTransfer transfer -> "Bank transfer: " + transfer.reference();
         };
     }
 }
 ```
 
-Các nhánh đã bao phủ cả ba kiểu con được phép, nên switch expression không cần nhánh `default`. `case null` được viết riêng vì `null` không tự khớp với type pattern; nhánh này cũng làm rõ cách xử lý dữ liệu thiếu. Nếu hợp đồng của hàm không chấp nhận `null`, có thể kiểm tra và từ chối đầu vào ở ranh giới phù hợp thay vì trả về thông báo.
+The branches cover all three permitted subtypes, so the `switch` expression does not need a `default` branch. `case null` is written explicitly because `null` does not automatically match a type pattern; this branch also clarifies how missing data is handled. If the method contract does not accept `null`, you can validate and reject the input at an appropriate boundary instead of returning a message.
 
-Khi thêm một kiểu con mới vào `permits`, các switch expression đang xử lý đầy đủ những biến thể cũ có thể cần được cập nhật. Trình biên dịch sẽ chỉ ra những switch expression không còn đầy đủ khi biên dịch lại cùng định nghĩa kiểu mới. Đây là lợi ích lớn khi mô hình thực sự có tập hợp biến thể đóng: thay đổi mô hình có thể làm lộ ra những nơi xử lý còn thiếu.
+When a new subtype is added to `permits`, `switch` expressions that exhaustively handled the old variants may need to be updated. The compiler will point out `switch` expressions that are no longer exhaustive when recompiling against the new type definition. This is a major advantage when the model genuinely has a closed set of variants: changing the model exposes places where handling is missing.
 
-Nếu một kiểu con trực tiếp được khai báo `non-sealed`, nhánh đó có thể có các kiểu con chưa biết trước. Một type pattern cho chính kiểu `non-sealed` đó có thể bao phủ cả các lớp kế thừa nó; nếu nghiệp vụ cần phân biệt sâu hơn, hãy thiết kế nhánh xử lý tương ứng hoặc dùng một mô hình kiểu khác.
+If a direct subtype is declared `non-sealed`, that branch may have unknown subclasses. A type pattern for that `non-sealed` type itself can cover all classes extending it; if business logic needs finer distinction, design corresponding branches or use a different type model.
 
-## Chọn sealed class hay sealed interface?
+## Choosing sealed class or sealed interface?
 
-Hai dạng này phục vụ cùng mục tiêu giới hạn hệ phân cấp, nhưng có vai trò thiết kế khác nhau:
+Both forms serve the same goal of constraining a hierarchy, yet have different design roles:
 
-| Tiêu chí | Sealed interface | Sealed class |
+| Criterion | Sealed interface | Sealed class |
 | --- | --- | --- |
-| Quan hệ kiểu | Các kiểu con trực tiếp `implements` interface | Các kiểu con trực tiếp `extends` class |
-| Kế thừa trạng thái và triển khai | Không cung cấp trạng thái instance hoặc constructor dùng chung | Có thể chứa state, constructor và phương thức dùng chung |
-| Khả năng kết hợp | Một class có thể triển khai nhiều interface | Một class chỉ có một superclass trực tiếp |
-| Khi nên chọn | Các biến thể có thể khác nhau về nền tảng nhưng cùng tuân theo một hợp đồng | Các biến thể có chung trạng thái hoặc hành vi nền tảng phù hợp để kế thừa |
+| Type relationship | Direct subtypes `implements` the interface | Direct subclasses `extends` the class |
+| Inheriting state and implementation | Does not provide instance state or shared constructors | Can contain shared state, constructors, and methods |
+| Composability | A class can implement multiple interfaces | A class can have only one direct superclass |
+| When to choose | Variants may differ in underlying structure while sharing a contract | Variants share foundational state or behavior suited for inheritance |
 
-Ví dụ, `Payment` thường hợp với sealed interface vì thẻ, tiền mặt và chuyển khoản là các dạng thanh toán có thể có dữ liệu và cách xử lý khác nhau. Một hệ thống tài liệu có các loại tài liệu dùng chung mã định danh, trạng thái và quy tắc vòng đời có thể cân nhắc sealed abstract class làm lớp cơ sở.
+For example, `Payment` usually fits a sealed interface because card, cash, and bank transfer are payment forms that can have different data and processing logic. A document system whose document types share an identifier, status, and lifecycle rules may consider a sealed abstract class as the base class.
 
-## Sealed type khác enum và interface thông thường thế nào?
+## How do sealed types differ from enums and regular interfaces?
 
-- **Chọn enum** khi mô hình là một tập hằng số cố định, mỗi giá trị thường là một instance duy nhất và không cần các kiểu dữ liệu riêng biệt. Ví dụ: `OrderStatus.NEW`, `OrderStatus.PAID`, `OrderStatus.CANCELLED`.
-- **Chọn sealed interface hoặc class** khi mỗi biến thể cần kiểu riêng, có thể mang cấu trúc dữ liệu khác nhau hoặc có hành vi riêng. Ví dụ: `Accepted(orderId)`, `Rejected(reason)` và `NeedsReview(orderId, note)`.
-- **Chọn interface hoặc class mở** khi thư viện chủ đích cho phép module, plugin hoặc bên tích hợp bên ngoài cung cấp kiểu triển khai mới mà tác giả API không cần cập nhật danh sách cho phép.
+- **Choose an enum** when the model is a fixed set of constants, each value is typically a unique instance, and distinct data structures are not needed. Example: `OrderStatus.NEW`, `OrderStatus.PAID`, `OrderStatus.CANCELLED`.
+- **Choose a sealed interface or class** when each variant needs its own type, may carry different data structures, or has distinct behavior. Example: `Accepted(orderId)`, `Rejected(reason)`, and `NeedsReview(orderId, note)`.
+- **Choose an open interface or class** when a library intentionally allows external modules, plugins, or integrators to provide new implementations without the API author updating a permitted list.
 
-Sealed không đồng nghĩa với immutable. Nó kiểm soát ai có thể mở rộng hệ phân cấp kiểu; trạng thái bên trong từng đối tượng vẫn phụ thuộc vào cách thiết kế class, record và các trường dữ liệu.
+Sealed does not mean immutable. It controls who can extend the type hierarchy; the internal state of each object still depends on how the classes, records, and data fields are designed.
 
-## Khi nào nên dùng và những điểm cần cân nhắc
+## When to use them and points to consider
 
-Nên dùng sealed type khi các biến thể là một phần của quy tắc nghiệp vụ có thể liệt kê, nhóm phát triển muốn kiểm soát những cách biểu diễn hợp lệ và việc xử lý đầy đủ các trường hợp mang lại lợi ích rõ ràng. Những ví dụ phù hợp gồm kết quả của một thao tác, loại thông điệp nội bộ, biểu thức trong một ngôn ngữ nhỏ hoặc các trạng thái có cấu trúc dữ liệu khác nhau.
+Use sealed types when the variants are part of an enumerable business rule, the development team wants to control valid representations, and exhaustive case handling provides clear benefits. Suitable examples include operation results, internal message types, expressions in a small language, or states with differing data structures.
 
-Không nên dùng sealed chỉ để mọi interface trong dự án trông có vẻ chặt chẽ. Nếu API là extension point công khai, nếu các module độc lập cần tự bổ sung kiểu triển khai, hoặc nếu danh sách biến thể thay đổi thường xuyên do tích hợp bên ngoài, giới hạn sealed có thể làm tăng chi phí phối hợp và nâng cấp. Hãy giữ mô hình mở trong trường hợp đó.
+Do not use `sealed` just to make every interface in a project look strict. If an API is a public extension point, if independent modules need to supply implementations on their own, or if the list of variants changes frequently due to external integrations, sealed restrictions can increase coordination and upgrade costs. Keep the model open in such cases.
 
-Khi công bố sealed type trong thư viện dùng chung, hãy xem danh sách `permits` là một phần hợp đồng API. Thêm, bỏ hoặc thay đổi một kiểu con được phép có thể yêu cầu các bên sử dụng xem lại switch expression, kiểm thử và phiên bản tương thích. Khi thay đổi mô hình, biên dịch lại các module phụ thuộc để phát hiện những nơi chưa xử lý biến thể mới.
+When publishing a sealed type in a shared library, treat the `permits` list as part of the API contract. Adding, removing, or changing a permitted subtype may require consumers to review `switch` expressions, tests, and version compatibility. When modifying the model, recompile dependent modules to detect places that do not yet handle the new variant.
 
-Java cũng cung cấp API reflection `Class.getPermittedSubclasses()` để xem các kiểu con được phép của một sealed class hoặc interface tại runtime:
+Java also provides the reflection API `Class.getPermittedSubclasses()` to inspect the permitted subclasses of a sealed class or interface at runtime:
 
 ```java
 for (Class<?> permitted : Payment.class.getPermittedSubclasses()) {
@@ -182,16 +182,16 @@ for (Class<?> permitted : Payment.class.getPermittedSubclasses()) {
 }
 ```
 
-Chỉ dùng reflection khi framework hoặc công cụ thực sự cần khám phá mô hình lúc chạy. Với logic nghiệp vụ thông thường, khai báo kiểu và pattern matching thường dễ kiểm tra hơn.
+Use reflection only when a framework or tool truly needs to discover the model at runtime. For normal business logic, type declarations and pattern matching are usually easier to verify.
 
-## Quy trình thiết kế một sealed hierarchy
+## Workflow for designing a sealed hierarchy
 
-1. **Liệt kê các biến thể hợp lệ của miền nghiệp vụ.** Mỗi biến thể có ý nghĩa riêng hay chỉ là một giá trị trong tập hằng số?
-2. **Chọn kiểu gốc.** Dùng interface nếu cần một hợp đồng chung có thể kết hợp với các hệ phân cấp khác; dùng abstract class nếu các biến thể thực sự cần chia sẻ trạng thái hoặc triển khai.
-3. **Khai báo các kiểu con trực tiếp.** Liệt kê chúng trong `permits` và bảo đảm mỗi kiểu trực tiếp `extends` hoặc `implements` đúng sealed type.
-4. **Chọn mức mở rộng cho từng nhánh.** Dùng `final` cho biến thể hoàn chỉnh, `sealed` cho nhánh có tập con được kiểm soát, và `non-sealed` khi cần mở rộng nhánh đó.
-5. **Kiểm tra vị trí và module.** Bảo đảm các kiểu con nằm cùng named module hoặc cùng package trong unnamed module.
-6. **Dùng switch expression để kiểm tra tính đầy đủ.** Xử lý rõ `null` nếu đầu vào có thể rỗng và cập nhật các nhánh khi tập hợp biến thể thay đổi.
-7. **Đánh giá hợp đồng mở rộng.** Nếu bên tích hợp cần tự định nghĩa kiểu mới, cân nhắc interface hoặc class thông thường thay cho sealed type.
+1. **Enumerate the valid variants of the business domain.** Does each variant have its own structure or is it just a value in a constant set?
+2. **Choose the root type.** Use an interface if a shared contract needs to compose with other hierarchies; use an abstract class if variants genuinely need to share state or implementation.
+3. **Declare the direct subtypes.** List them in `permits` and ensure each directly `extends` or `implements` the sealed type.
+4. **Choose the extensibility level for each branch.** Use `final` for a complete variant, `sealed` for a branch with a controlled subset, and `non-sealed` when that branch needs to be extensible.
+5. **Check location and modules.** Ensure subtypes reside in the same named module or the same package in an unnamed module.
+6. **Use switch expressions for exhaustiveness checking.** Handle `null` explicitly if inputs can be null and update branches when the variant set changes.
+7. **Evaluate the extension contract.** If integrators need to define new types themselves, consider a regular interface or class instead of a sealed type.
 
-Sealed class và sealed interface phù hợp nhất khi giới hạn của mô hình phản ánh đúng giới hạn của nghiệp vụ. Một hierarchy rõ ràng giúp trình biên dịch hỗ trợ kiểm tra tính đầy đủ và giúp người đọc hiểu những biến thể nào được hệ thống chấp nhận. Hãy chọn sealed khi lợi ích kiểm soát đó quan trọng hơn nhu cầu mở rộng tự do.
+Sealed classes and sealed interfaces work best when the model's boundaries accurately reflect the business boundaries. A clear hierarchy lets the compiler assist with exhaustiveness checks and helps readers understand which variants the system accepts. Choose `sealed` when that control outweighs the need for unrestricted extension.

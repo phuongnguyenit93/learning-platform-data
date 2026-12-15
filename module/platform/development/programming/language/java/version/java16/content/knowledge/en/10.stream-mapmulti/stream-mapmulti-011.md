@@ -1,14 +1,14 @@
-# mapMultiToLong và LongConsumer cho kết quả số nguyên dài
+# mapMultiToLong and LongConsumer for Long Integer Results
 
-`Stream.mapMultiToLong` là biến thể chuyên biệt của `mapMulti` khi các giá trị đầu ra có kiểu nguyên thủy `long`. Mapper nhận phần tử nguồn cùng một `LongConsumer`; mỗi lần gọi `accept(long)` sẽ phát một giá trị `long` vào `LongStream` kết quả. Một phần tử nguồn có thể phát không, một hoặc nhiều giá trị.
+`Stream.mapMultiToLong` is a specialized variant of `mapMulti` when output values have the primitive `long` type. The mapper receives the source element along with a `LongConsumer`; each call to `accept(long)` emits a `long` value into the resulting `LongStream`. A single source element can emit zero, one, or many values.
 
-Phương thức này phù hợp khi cần trích xuất nhiều số nguyên dài từ một đối tượng, duyệt các giá trị con hoặc phát các đại lượng như kích thước byte, số lượng bản ghi, mã định danh số lớn và thời điểm epoch. Vì kết quả là `LongStream`, pipeline có thể dùng các phép toán số học chuyên biệt mà không cần đóng gói từng giá trị thành `Long`.
+This method fits when you need to extract multiple long integers from an object, iterate over child values, or emit quantities such as byte sizes, record counts, large numeric identifiers, and epoch timestamps. Because the result is a `LongStream`, the pipeline can use specialized arithmetic operations without boxing each value into `Long`.
 
-## 1. mapMultiToLong là gì?
+## 1. What Is mapMultiToLong?
 
-`mapMultiToLong` là phương thức trên `Stream<T>`, được bổ sung trong Java 16. Phương thức nhận mapper kiểu `BiConsumer` và trả về `LongStream`.
+`mapMultiToLong` is a method on `Stream<T>`, added in Java 16. The method takes a mapper of type `BiConsumer` and returns a `LongStream`.
 
-Chữ ký tổng quát:
+General signature:
 
 ```java
 LongStream mapMultiToLong(
@@ -16,15 +16,15 @@ LongStream mapMultiToLong(
 )
 ```
 
-Các thành phần có ý nghĩa như sau:
+The components have the following meanings:
 
-- `T` là kiểu phần tử của Stream nguồn.
-- Mapper nhận phần tử nguồn kiểu `T` ở tham số thứ nhất.
-- Tham số thứ hai là `LongConsumer`, dùng để phát các giá trị `long`.
-- Mỗi lần gọi `accept(long)` tạo một phần tử trong `LongStream` kết quả.
-- Mapper không trả về `long` trực tiếp; nó gửi từng giá trị qua Consumer.
+- `T` is the element type of the source Stream.
+- The mapper receives the source element of type `T` as its first parameter.
+- The second parameter is a `LongConsumer`, used to emit `long` values.
+- Each call to `accept(long)` produces one element in the resulting `LongStream`.
+- The mapper does not return `long` directly; it sends each value through the Consumer.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 import java.util.stream.LongStream;
@@ -38,11 +38,11 @@ LongStream result = source.mapMultiToLong((batch, emit) -> {
 });
 ```
 
-Mỗi phần tử nguồn phát hai giá trị `long`. Nếu mapper không gọi `emit.accept`, phần tử nguồn hiện tại không đóng góp giá trị nào vào kết quả.
+Each source element emits two `long` values. If the mapper does not call `emit.accept`, the current source element contributes no values to the result.
 
-## 2. LongConsumer và phương thức accept(long)
+## 2. LongConsumer and the accept(long) Method
 
-`LongConsumer` là functional interface trong `java.util.function`, đại diện cho một hành động nhận một giá trị nguyên thủy kiểu `long`.
+`LongConsumer` is a functional interface in `java.util.function`, representing an action that accepts a primitive `long` value.
 
 ```java
 @FunctionalInterface
@@ -51,7 +51,7 @@ public interface LongConsumer {
 }
 ```
 
-Trong mapper của `mapMultiToLong`, tham số thứ hai có kiểu `LongConsumer`. Tên tham số có thể là `emit`, `output` hoặc `consumer`:
+In the mapper of `mapMultiToLong`, the second parameter has type `LongConsumer`. Parameter names can be `emit`, `output`, or `consumer`:
 
 ```java
 import java.util.List;
@@ -65,9 +65,9 @@ long[] sizes = files.stream()
     .toArray();
 ```
 
-Trong ví dụ này, `String.length()` trả về `int`; Java mở rộng giá trị đó thành `long` khi truyền vào `LongConsumer.accept`. Với dữ liệu thực tế vốn đã là `long`, giá trị được truyền trực tiếp mà không cần chuyển qua wrapper `Long`.
+In this example, `String.length()` returns `int`; Java widens that value to `long` when passing it to `LongConsumer.accept`. With real data that is already `long`, values are passed directly without going through a `Long` wrapper.
 
-Có thể gọi `accept` nhiều lần trong cùng một lần mapper chạy:
+You can call `accept` multiple times in the same mapper execution:
 
 ```java
 import java.util.List;
@@ -82,19 +82,19 @@ long[] metrics = files.stream()
     .toArray();
 ```
 
-Mỗi tên tệp phát hai số. Kết quả vẫn là `long[]`, vì thao tác trung gian trả về `LongStream`.
+Each filename emits two numbers. The result is still `long[]`, because the intermediate operation returns a `LongStream`.
 
-## 3. Phát không, một hoặc nhiều giá trị long
+## 3. Emitting Zero, One, or Many long Values
 
-Số lần gọi `accept` quyết định số phần tử đầu ra mà mỗi phần tử nguồn đóng góp:
+The number of `accept` calls determines how many output elements each source element contributes:
 
-| Cách mapper xử lý | Số phần tử đầu ra |
+| How the mapper handles it | Number of output elements |
 |---|---:|
-| Không gọi `emit.accept` | 0 |
-| Gọi `emit.accept` một lần | 1 |
-| Gọi `emit.accept` nhiều lần | Nhiều |
+| Do not call `emit.accept` | 0 |
+| Call `emit.accept` once | 1 |
+| Call `emit.accept` multiple times | Multiple |
 
-Ví dụ, mỗi gói dữ liệu chứa một số lượng byte đã truyền và byte nhận. Ta chỉ phát các giá trị dương:
+For example, each data packet contains counts of bytes sent and bytes received. We emit only positive values:
 
 ```java
 import java.util.List;
@@ -120,19 +120,19 @@ long[] byteCounts = samples.stream()
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [5000000000, 8000000000, 2500000000, 1200000000]
 ```
 
-Mỗi mẫu có thể phát không, một hoặc hai giá trị. Những trường bằng không không gọi Consumer nên không xuất hiện trong mảng kết quả. Các giá trị lớn hơn giới hạn của `int` vẫn được giữ nguyên vì mapper phát kiểu `long`.
+Each sample can emit zero, one, or two values. Fields that are zero do not call the Consumer and thus do not appear in the resulting array. Values larger than `int` limits are preserved because the mapper emits `long`.
 
-Nếu chỉ cần giữ hoặc loại một giá trị đã có sẵn, `filter` thường thể hiện ý định rõ hơn. `mapMultiToLong` phù hợp khi một phần tử nguồn có thể tạo nhiều giá trị hoặc cần duyệt các trường/dữ liệu con để phát số nguyên dài.
+If you only need to keep or discard an already existing value, `filter` usually expresses the intent more clearly. `mapMultiToLong` fits when one source element can produce multiple values or needs to inspect fields/child data to emit long integers.
 
-## 4. Ví dụ: làm phẳng danh sách số nguyên dài
+## 4. Example: Flattening Lists of Long Integers
 
-Một bản ghi có thể chứa danh sách các kích thước hoặc số đếm kiểu `long`. Ta có thể nối các danh sách con thành một `LongStream`:
+A record may contain a list of `long` sizes or counts. We can concatenate the nested lists into a single `LongStream`:
 
 ```java
 import java.util.List;
@@ -154,19 +154,19 @@ long[] allSizes = nodes.stream()
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [4000000000, 2500000000, 8000000000]
 ```
 
-Mapper duyệt danh sách kích thước của từng node và phát từng giá trị qua `LongConsumer`. Node có danh sách rỗng không phát phần tử nào. Thứ tự đầu ra tuân theo thứ tự các node trong Stream nguồn và thứ tự phần tử trong từng danh sách.
+The mapper iterates over each node's list of sizes and emits each value through `LongConsumer`. A node with an empty list emits no elements. Output order follows the order of nodes in the source Stream and the order of elements in each list.
 
-Vì `objectSizes()` trả về `List<Long>`, vòng lặp for-each đọc từng `Long` rồi unbox thành `long` khi gọi `emit.accept`. Nếu dữ liệu có thể chứa null, cần kiểm tra null trước khi unbox.
+Because `objectSizes()` returns `List<Long>`, the for-each loop reads each `Long` and unboxes it to `long` when calling `emit.accept`. If the data could contain nulls, check for null before unboxing.
 
-## 5. Ví dụ: phát các mốc thời gian epoch
+## 5. Example: Emitting Epoch Timestamps
 
-Thời điểm epoch milliseconds thường được biểu diễn bằng `long`. Một sự kiện có thể có thời điểm bắt đầu và một số mốc liên quan. Ta có thể phát các mốc hợp lệ:
+Epoch millisecond timestamps are commonly represented as `long`. An event may have a start time and several related milestones. We can emit the valid milestones:
 
 ```java
 import java.util.List;
@@ -198,25 +198,25 @@ long[] timestamps = jobs.stream()
     .toArray();
 ```
 
-Mỗi job luôn phát thời điểm bắt đầu; thời điểm hoàn tất và heartbeat chỉ được phát nếu có giá trị hợp lệ theo quy ước của ứng dụng. Kết quả vẫn là các số nguyên dài, phù hợp để tiếp tục tính khoảng cách hoặc sắp xếp theo thời gian.
+Each job always emits its start time; completion time and heartbeat are emitted only if they have valid values under the application's convention. The result remains long integers, suitable for subsequent interval calculations or time-based sorting.
 
-Lưu ý: giá trị `0` ở đây là quy ước dữ liệu của ví dụ để biểu thị mốc chưa có. Với hệ thống thực tế, nên mô hình hóa rõ trạng thái chưa có thời điểm, chẳng hạn bằng `OptionalLong` hoặc trường trạng thái riêng, thay vì mặc định mọi ứng dụng đều dùng epoch zero theo cách này.
+Note: the value `0` here is the example's data convention to represent an absent timestamp. In real systems, explicitly model absent timestamps—for example with `OptionalLong` or a separate status field—rather than assuming every application uses epoch zero this way.
 
-## 6. Tiếp tục xử lý bằng các phép toán của LongStream
+## 6. Continuing Processing with LongStream Operations
 
-`mapMultiToLong` trả về `LongStream`, vì vậy có thể dùng trực tiếp các thao tác chuyên biệt cho `long`:
+`mapMultiToLong` returns a `LongStream`, so specialized operations for `long` can be used directly:
 
-| Thao tác | Công dụng |
+| Operation | Purpose |
 |---|---|
-| `sum()` | Tính tổng và trả về `long` |
-| `average()` | Tính trung bình và trả về `OptionalDouble` |
-| `min()` / `max()` | Tìm giá trị nhỏ nhất/lớn nhất và trả về `OptionalLong` |
-| `count()` | Đếm số phần tử |
-| `summaryStatistics()` | Thu thập count, sum, min, max và average |
-| `toArray()` | Thu kết quả vào `long[]` |
-| `boxed()` | Chuyển thành `Stream<Long>` khi API phía sau cần object |
+| `sum()` | Computes the sum and returns `long` |
+| `average()` | Computes the average and returns `OptionalDouble` |
+| `min()` / `max()` | Finds minimum/maximum value and returns `OptionalLong` |
+| `count()` | Counts elements |
+| `summaryStatistics()` | Collects count, sum, min, max, and average |
+| `toArray()` | Collects results into `long[]` |
+| `boxed()` | Converts to `Stream<Long>` when downstream APIs require objects |
 
-Ví dụ tính tổng byte đã truyền và nhận:
+Example summing bytes sent and received:
 
 ```java
 long totalBytes = samples.stream()
@@ -232,9 +232,9 @@ long totalBytes = samples.stream()
     .sum();
 ```
 
-Với dữ liệu ở mục 3, tổng là `16_700_000_000L`. Không cần tạo `Long[]` hoặc `List<Long>` chỉ để cộng các giá trị.
+With the data in section 3, the total is `16_700_000_000L`. There is no need to create `Long[]` or `List<Long>` just to sum the values.
 
-Để lấy nhiều chỉ số thống kê cùng lúc:
+To obtain multiple statistical metrics at once:
 
 ```java
 import java.util.LongSummaryStatistics;
@@ -252,13 +252,13 @@ LongSummaryStatistics statistics = samples.stream()
     .summaryStatistics();
 ```
 
-Với cùng dữ liệu, thống kê có bốn phần tử, tổng `16_700_000_000`, nhỏ nhất `1_200_000_000` và lớn nhất `8_000_000_000`. Nếu Stream rỗng, `sum()` trả về `0`, còn `average()`, `min()` và `max()` trả về các Optional rỗng tương ứng.
+With the same data, the statistics cover four elements, with sum `16_700_000_000`, minimum `1_200_000_000`, and maximum `8_000_000_000`. If the Stream is empty, `sum()` returns `0`, while `average()`, `min()`, and `max()` return their respective empty Optionals.
 
-## 7. Chú ý tràn số khi tính tổng long
+## 7. Watch Out for Overflow When Summing long Values
 
-Kiểu `long` có phạm vi lớn hơn `int`, nhưng vẫn có giới hạn. `LongStream.sum()` thực hiện phép cộng trên `long`; nếu tổng vượt `Long.MAX_VALUE` hoặc nhỏ hơn `Long.MIN_VALUE`, kết quả có thể tràn và quay vòng theo biểu diễn số nguyên có dấu. Phương thức không tự báo lỗi tràn.
+The `long` type has a larger range than `int`, yet it still has limits. `LongStream.sum()` performs addition on `long`; if the sum exceeds `Long.MAX_VALUE` or falls below `Long.MIN_VALUE`, the result can overflow and wrap around according to signed integer representation. The method does not throw an overflow error on its own.
 
-Nếu tổng có thể vượt phạm vi `long`, cần chọn cách biểu diễn phù hợp với yêu cầu, chẳng hạn cộng bằng `BigInteger`:
+If the total could exceed the `long` range, choose a representation suited to your requirements, such as summing with `BigInteger`:
 
 ```java
 import java.math.BigInteger;
@@ -274,19 +274,19 @@ BigInteger exactTotal = values.stream()
     .reduce(BigInteger.ZERO, BigInteger::add);
 ```
 
-Trong ví dụ này, `BigInteger` giữ chính xác tổng lớn hơn `Long.MAX_VALUE`. Nếu từng giá trị nguồn vốn đã vượt phạm vi `long`, phải dùng kiểu dữ liệu phù hợp ngay từ đầu; `mapMultiToLong` không thể khôi phục độ chính xác đã mất khi ép kiểu.
+In this example, `BigInteger` accurately retains a sum larger than `Long.MAX_VALUE`. If individual source values already exceed the `long` range, an appropriate data type must be used from the start; `mapMultiToLong` cannot recover precision lost during casting.
 
-## 8. So sánh mapMultiToLong, mapMulti và mapToLong
+## 8. Comparing mapMultiToLong, mapMulti, and mapToLong
 
-Các phương thức này có hình dạng đầu ra khác nhau:
+These methods have different output shapes:
 
-| Phương thức | Mapper phát/trả về | Kiểu Stream kết quả |
+| Method | Mapper emits/returns | Resulting Stream type |
 |---|---|---|
-| `mapMulti` | `Consumer<R>` nhận object kiểu `R` | `Stream<R>` |
-| `mapMultiToLong` | `LongConsumer` nhận `long` | `LongStream` |
-| `mapToLong` | Mapper trả về đúng một `long` | `LongStream` |
+| `mapMulti` | `Consumer<R>` accepting object of type `R` | `Stream<R>` |
+| `mapMultiToLong` | `LongConsumer` accepting `long` | `LongStream` |
+| `mapToLong` | Mapper returns exactly one `long` | `LongStream` |
 
-Dùng `mapToLong` khi mỗi phần tử nguồn luôn tạo đúng một số nguyên dài:
+Use `mapToLong` when each source element always produces exactly one long integer:
 
 ```java
 long[] sizes = nodes.stream()
@@ -296,7 +296,7 @@ long[] sizes = nodes.stream()
     .toArray();
 ```
 
-Dùng `mapMultiToLong` khi một phần tử nguồn có thể phát không hoặc nhiều giá trị:
+Use `mapMultiToLong` when a source element can emit zero or many values:
 
 ```java
 long[] allSizes = nodes.stream()
@@ -308,7 +308,7 @@ long[] allSizes = nodes.stream()
     .toArray();
 ```
 
-Nếu dùng `mapMulti` để phát các đối tượng `Long`, kiểu đầu ra là `Stream<Long>`:
+If you use `mapMulti` to emit `Long` objects, the output type is `Stream<Long>`:
 
 ```java
 List<Long> allSizes = nodes.stream()
@@ -320,11 +320,11 @@ List<Long> allSizes = nodes.stream()
     .toList();
 ```
 
-Khi các bước tiếp theo là tính tổng, min, max hoặc thống kê số học, `mapMultiToLong` thường phù hợp hơn vì giữ kết quả trong `LongStream`. Nếu API đích cần object `Long`, có thể dùng `mapMulti` hoặc chuyển từ `LongStream` bằng `boxed()`.
+When subsequent steps compute sum, min, max, or arithmetic statistics, `mapMultiToLong` is usually more suitable because it keeps results in `LongStream`. If the target API needs `Long` objects, you can use `mapMulti` or convert from `LongStream` with `boxed()`.
 
-## 9. So sánh với flatMapToLong
+## 9. Comparing with flatMapToLong
 
-`flatMapToLong` phù hợp khi mapper tự nhiên trả về một `LongStream` cho mỗi phần tử nguồn. Với danh sách kích thước của các node, có thể viết:
+`flatMapToLong` fits when the mapper naturally returns a `LongStream` for each source element. With the list of node sizes, you can write:
 
 ```java
 import java.util.List;
@@ -337,7 +337,7 @@ List<Long> allSizes = nodes.stream()
     .toList();
 ```
 
-Nếu kết quả cần là mảng `long[]`, bỏ bước `boxed()` và gọi `toArray()` trực tiếp:
+If the result needs to be a `long[]` array, drop the `boxed()` step and call `toArray()` directly:
 
 ```java
 long[] allSizes = nodes.stream()
@@ -347,7 +347,7 @@ long[] allSizes = nodes.stream()
     .toArray();
 ```
 
-Cùng dữ liệu có thể được làm phẳng bằng `mapMultiToLong`:
+The same data can be flattened using `mapMultiToLong`:
 
 ```java
 long[] allSizes = nodes.stream()
@@ -359,22 +359,22 @@ long[] allSizes = nodes.stream()
     .toArray();
 ```
 
-Chọn `flatMapToLong` khi phép biến đổi tự nhiên tạo ra một `LongStream` và muốn kết hợp các thao tác trên Stream con. Chọn `mapMultiToLong` khi việc duyệt collection con bằng vòng lặp hoặc các nhánh điều kiện thể hiện logic rõ ràng hơn.
+Choose `flatMapToLong` when the transformation naturally produces a `LongStream` and you want to compose operations on the nested Stream. Choose `mapMultiToLong` when iterating over child collections with loops or conditional branches expresses the logic more clearly.
 
-`mapMultiToLong` thường phù hợp với số lượng đầu ra nhỏ cho mỗi phần tử nguồn. Nếu một phần tử có thể phát một lượng rất lớn hoặc không giới hạn giá trị, hãy cân nhắc `flatMapToLong` với một Stream con. Không mặc định rằng một phương thức luôn nhanh hơn phương thức còn lại; hiệu năng phụ thuộc dữ liệu, mapper, JDK và các thao tác tiếp theo.
+`mapMultiToLong` generally fits small output counts per source element. If an element can emit a very large or unbounded amount of values, consider `flatMapToLong` with a nested Stream. Do not assume one method is always faster than the other; performance depends on data, the mapper, the JDK, and subsequent operations.
 
-## 10. Vì sao dùng LongConsumer thay vì Consumer<Long>?
+## 10. Why Use LongConsumer Instead of Consumer<Long>?
 
-`Consumer<Long>` nhận object wrapper `Long`, trong khi `LongConsumer` nhận trực tiếp giá trị nguyên thủy `long`.
+`Consumer<Long>` accepts a `Long` wrapper object, while `LongConsumer` accepts a primitive `long` value directly.
 
-| Đặc điểm | `Consumer<Long>` | `LongConsumer` |
+| Aspect | `Consumer<Long>` | `LongConsumer` |
 |---|---|---|
-| Kiểu nhận | `Long` | `long` |
-| Kiểu Stream tương ứng | `Stream<Long>` | `LongStream` |
-| Boxing ở đầu ra | Có thể phát sinh khi chuyển `long` thành `Long` | Không cần boxing để gọi `accept(long)` |
-| Phép toán số học chuyên biệt | Cần chuyển đổi hoặc unbox | Có sẵn trên `LongStream` |
+| Accepted type | `Long` | `long` |
+| Corresponding Stream type | `Stream<Long>` | `LongStream` |
+| Boxing at output | May occur when converting `long` to `Long` | No boxing needed to call `accept(long)` |
+| Specialized arithmetic operations | Requires conversion or unboxing | Built into `LongStream` |
 
-Ví dụ dùng `Consumer<Long>`:
+Example using `Consumer<Long>`:
 
 ```java
 import java.util.List;
@@ -388,7 +388,7 @@ List<Long> lengths = ids.stream()
     .toList();
 ```
 
-Ví dụ dùng `LongConsumer`:
+Example using `LongConsumer`:
 
 ```java
 import java.util.List;
@@ -402,13 +402,13 @@ LongStream lengths = ids.stream()
     });
 ```
 
-Primitive specialization có thể giảm boxing và unboxing trong pipeline. Tuy nhiên, nếu nguồn dữ liệu là collection `Long`, việc đọc phần tử có thể vẫn cần unbox; nếu terminal operation yêu cầu `List<Long>`, bước `boxed()` sẽ tạo lại wrapper. Hãy xét toàn bộ pipeline thay vì chỉ một thao tác riêng lẻ.
+Primitive specialization can reduce boxing and unboxing in the pipeline. However, if the data source is a `Long` collection, reading elements may still require unboxing; if the terminal operation requires `List<Long>`, `boxed()` will recreate wrappers. Evaluate the entire pipeline rather than just one isolated operation.
 
-## 11. Chuyển từ LongStream sang object khi cần
+## 11. Converting from LongStream to Objects When Needed
 
-Nếu các phép toán số học đã hoàn tất và bước tiếp theo cần object, có thể dùng `mapToObj` hoặc `boxed()`.
+If arithmetic operations are complete and the next step requires objects, you can use `mapToObj` or `boxed()`.
 
-Ví dụ tạo nhãn cho từng kích thước:
+Example creating labels for each size:
 
 ```java
 import java.util.List;
@@ -423,7 +423,7 @@ List<String> labels = nodes.stream()
     .toList();
 ```
 
-Nếu chỉ cần danh sách `Long`, dùng `boxed()`:
+If you only need a list of `Long`, use `boxed()`:
 
 ```java
 List<Long> boxedSizes = nodes.stream()
@@ -436,61 +436,60 @@ List<Long> boxedSizes = nodes.stream()
     .toList();
 ```
 
-Chỉ chuyển sang object khi kiểu tham chiếu cần thiết cho API hoặc mô hình dữ liệu tiếp theo. Nếu pipeline chỉ tính toán số học, giữ `LongStream` sẽ tránh boxing không cần thiết.
+Convert to objects only when reference types are needed by the next API or data model. If the pipeline only performs arithmetic calculations, keeping `LongStream` avoids unnecessary boxing.
 
-## 12. Các biến thể primitive liên quan
+## 12. Related Primitive Variants
 
-Stream API có ba phương thức chuyên biệt cùng mô hình:
+The Stream API has three specialized methods following the same pattern:
 
-- `mapMultiToInt` dùng `IntConsumer` và trả về `IntStream`.
-- `mapMultiToLong` dùng `LongConsumer` và trả về `LongStream`.
-- `mapMultiToDouble` dùng `DoubleConsumer` và trả về `DoubleStream`.
+- `mapMultiToInt` uses `IntConsumer` and returns `IntStream`.
+- `mapMultiToLong` uses `LongConsumer` and returns `LongStream`.
+- `mapMultiToDouble` uses `DoubleConsumer` and returns `DoubleStream`.
 
-Hãy chọn kiểu theo miền giá trị của dữ liệu:
+Choose the type based on the data's value domain:
 
-- Dùng `int` khi giá trị nằm trong phạm vi số nguyên 32-bit.
-- Dùng `long` cho số đếm, kích thước hoặc thời điểm có thể vượt giới hạn `int`.
-- Dùng `double` cho đại lượng cần biểu diễn số thực dấu phẩy động.
+- Use `int` when values fit within the 32-bit integer range.
+- Use `long` for counts, sizes, or timestamps that may exceed `int` limits.
+- Use `double` for quantities requiring floating-point representation.
 
-Không ép một giá trị sang `long` chỉ để sử dụng `mapMultiToLong` nếu kiểu gốc hoặc độ chính xác cần thiết là kiểu khác. Primitive specialization giúp tránh wrapper, nhưng không thay đổi giới hạn biểu diễn của kiểu số.
+Do not force a value into `long` just to use `mapMultiToLong` if the original type or required precision is something else. Primitive specialization avoids wrappers, but it does not change the representational limits of the numeric type.
 
-## 13. Đặc tính lazy và lưu ý khi sử dụng
+## 13. Lazy Evaluation and Usage Notes
 
-`mapMultiToLong` là thao tác trung gian. Mapper chỉ được thực thi khi terminal operation tiêu thụ pipeline, chẳng hạn `sum()`, `toArray()`, `count()` hoặc `summaryStatistics()`.
+`mapMultiToLong` is an intermediate operation. The mapper executes only when a terminal operation consumes the pipeline, such as `sum()`, `toArray()`, `count()`, or `summaryStatistics()`.
 
-Nếu terminal operation có khả năng dừng sớm, pipeline có thể không xử lý toàn bộ phần tử nguồn. Không dựa vào mapper để thực hiện tác dụng phụ bắt buộc phải xảy ra đúng một lần cho mọi phần tử.
+If the terminal operation can short-circuit, the pipeline may not process all source elements. Do not rely on the mapper to perform side effects that must occur once for every element.
 
-Với parallel Stream, mapper của các phần tử nguồn khác nhau có thể chạy đồng thời. Hãy phát kết quả độc lập theo từng phần tử, không cập nhật một mảng hoặc collection mutable dùng chung từ mapper. Gọi `emit.accept` ngay trong callback; không lưu `LongConsumer` để gọi sau khi mapper kết thúc hoặc từ tác vụ bất đồng bộ.
+With parallel Streams, mappers for different source elements may run concurrently. Emit results independently per element, and do not update a shared array or mutable collection from the mapper. Call `emit.accept` immediately inside the callback; do not store the `LongConsumer` to call after the mapper finishes or from an asynchronous task.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-**Dùng Consumer<Long> khi cần LongConsumer.** `mapMultiToLong` yêu cầu `LongConsumer`. Gọi `emit.accept(longValue)` với giá trị nguyên thủy.
+**Using Consumer<Long> when LongConsumer is expected.** `mapMultiToLong` requires `LongConsumer`. Call `emit.accept(longValue)` with a primitive value.
 
-**Nghĩ rằng mapper phải trả về long.** Mapper là `BiConsumer`, không trả về kết quả. Mỗi giá trị phải được phát qua `emit.accept`.
+**Thinking the mapper must return long.** The mapper is a `BiConsumer` and returns no result. Every value must be emitted via `emit.accept`.
 
-**Chỉ gọi accept một lần dù cần phát nhiều giá trị.** Một phần tử nguồn có thể gọi `accept` nhiều lần. Đặt lời gọi trong vòng lặp hoặc các nhánh tương ứng.
+**Calling accept only once even when multiple values must be emitted.** One source element can call `accept` multiple times. Place the calls inside loops or corresponding branches.
 
-**Dùng mapMultiToLong cho phép biến đổi một-một đơn giản.** Nếu mỗi phần tử luôn tạo đúng một giá trị `long`, `mapToLong` thường ngắn gọn hơn.
+**Using mapMultiToLong for a simple one-to-one transformation.** If each element always produces exactly one `long` value, `mapToLong` is usually more concise.
 
-**Dùng mapMultiToLong khi mapper tự nhiên tạo LongStream.** Nếu đã có một Stream con phù hợp, `flatMapToLong` có thể thể hiện ý định rõ hơn.
+**Using mapMultiToLong when the mapper naturally creates a LongStream.** If a suitable nested Stream already exists, `flatMapToLong` may express the intent more clearly.
 
-**Giả định tổng long không thể tràn.** `LongStream.sum()` không tự kiểm tra overflow. Nếu tổng có thể vượt phạm vi `long`, hãy dùng cách tính chính xác phù hợp như `BigInteger`.
+**Assuming a long sum cannot overflow.** `LongStream.sum()` does not automatically check for overflow. If the total can exceed the `long` range, use an exact calculation method like `BigInteger`.
 
-**Boxing sớm rồi unbox lại.** Tránh chuyển sang `Stream<Long>` nếu các bước tiếp theo chỉ cần phép toán trên `LongStream`.
+**Boxing early and then unboxing again.** Avoid converting to `Stream<Long>` if subsequent steps only need operations on `LongStream`.
 
-**Giả định mapMultiToLong luôn nhanh hơn flatMapToLong.** Hãy đo trên dữ liệu và môi trường thực tế khi cần tối ưu.
+**Assuming mapMultiToLong is always faster than flatMapToLong.** Measure on realistic data and environment when optimization is needed.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- `mapMultiToLong` nhận mapper có kiểu `BiConsumer<? super T, ? super LongConsumer>`.
-- `LongConsumer.accept(long)` phát một giá trị nguyên thủy `long` vào `LongStream`.
-- Không gọi `accept` để phần tử nguồn không tạo kết quả; gọi nhiều lần để phát nhiều giá trị.
-- Dùng `mapMultiToLong` khi logic phát số bằng vòng lặp hoặc nhiều nhánh là tự nhiên và số kết quả trên mỗi phần tử ở mức nhỏ.
-- Dùng `mapToLong` cho phép biến đổi một-một; dùng `flatMapToLong` khi mapper tự nhiên tạo một `LongStream`.
-- `LongStream` hỗ trợ `sum`, `average`, `min`, `max`, `count` và `summaryStatistics`.
-- `LongConsumer` giúp phát `long` mà không cần đóng gói mỗi giá trị thành `Long` ở đầu ra.
-- Tổng kiểu `long` vẫn có thể tràn; dùng `BigInteger` nếu cần tổng chính xác vượt phạm vi `long`.
-- Dùng `boxed()` hoặc `mapToObj` khi bước tiếp theo cần object.
+- `mapMultiToLong` takes a mapper of type `BiConsumer<? super T, ? super LongConsumer>`.
+- `LongConsumer.accept(long)` emits a primitive `long` value into the `LongStream`.
+- Do not call `accept` so a source element produces no results; call it multiple times to emit multiple values.
+- Use `mapMultiToLong` when emitting numbers with loops or multiple branches is natural and the result count per element is small.
+- Use `mapToLong` for one-to-one transformations; use `flatMapToLong` when the mapper naturally produces a `LongStream`.
+- `LongStream` supports `sum`, `average`, `min`, `max`, `count`, and `summaryStatistics`.
+- `LongConsumer` lets you emit `long` without boxing each value into `Long` at the output.
+- `long` totals can still overflow; use `BigInteger` if exact totals beyond the `long` range are needed.
+- Use `boxed()` or `mapToObj` when the next step requires objects.
 
-Khi dữ liệu đầu ra là số nguyên dài và mỗi phần tử nguồn có thể phát không, một hoặc nhiều giá trị, `mapMultiToLong` kết hợp với `LongConsumer` tạo nên pipeline rõ ràng, tận dụng các phép toán của `LongStream` và hạn chế boxing không cần thiết.
-
+When output data consists of long integers and each source element can emit zero, one, or many values, `mapMultiToLong` combined with `LongConsumer` creates a clear pipeline that leverages `LongStream` operations and reduces unnecessary boxing.

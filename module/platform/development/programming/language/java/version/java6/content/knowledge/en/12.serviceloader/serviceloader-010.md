@@ -1,45 +1,45 @@
-# Tích hợp Java SPI gốc với cấu trúc module của dự án hiện đại
+# Integrating Native Java SPI with Modern Project Module Structures
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-**Java Service Provider Interface (SPI)** cho phép chương trình chọn các implementation theo một interface/abstract class mà không cần import hoặc khởi tạo trực tiếp từng implementation. Cơ chế chuẩn do JDK cung cấp gồm:
+**Java Service Provider Interface (SPI)** lets a program choose implementations against an interface or abstract class without importing or instantiating each implementation directly. The standard mechanism provided by the JDK includes:
 
-- **Service contract:** kiểu chung mà consumer biết, ví dụ `TextTransformer`.
-- **Service provider:** class triển khai contract, ví dụ `UppercaseTransformer`.
-- **Đăng ký provider:** file `META-INF/services/<tên đầy đủ của service>` trong JAR dùng classpath, hoặc `provides ... with ...` trong `module-info.java` của named module.
-- **Khám phá:** `ServiceLoader.load(ServiceType.class)`, sau đó duyệt provider theo nhu cầu.
+- **Service contract:** the shared type known to the consumer, e.g., `TextTransformer`.
+- **Service provider:** a class implementing the contract, e.g., `UppercaseTransformer`.
+- **Provider registration:** a `META-INF/services/<fully-qualified service name>` file in classpath JARs, or `provides ... with ...` in a named module's `module-info.java`.
+- **Discovery:** `ServiceLoader.load(ServiceType.class)`, then iterating providers on demand.
 
-**SPI gốc vẫn còn được dùng trong Java hiện đại.** Điều thay đổi từ Java 9 là hệ module JPMS có cơ chế mô tả service bằng `uses` và `provides`, trong khi dự án thực tế còn có module build của Gradle/Maven. Bài học tập trung vào cách đặt contract, provider và consumer vào những module có trách nhiệm rõ, đóng gói đúng, chạy được trên Java 17+ và tránh làm lẫn classpath với module path.
+**Native SPI is still used in modern Java.** What changed in Java 9 is that the JPMS module system added service declarations via `uses` and `provides`, while real-world projects also organize builds into Gradle/Maven modules. This lesson focuses on placing contracts, providers, and consumers into modules with clear responsibilities, packaging them properly, running on Java 17+, and avoiding confusion between classpath and module path.
 
-Sau bài này, bạn có thể:
-1. Phân biệt **Gradle/Maven module**, **JPMS named module** và **JAR trên classpath**.
-2. Thiết kế ranh giới `service-api` → `service-provider` và `app`, không để app phụ thuộc trực tiếp vào implementation.
-3. Tích hợp SPI bằng `META-INF/services` cho classpath và `uses`/`provides` cho JPMS.
-4. Chạy một ví dụ Gradle multi-project có provider là dependency **runtime-only**.
-5. Kiểm tra artifact/runtime, xử lý provider thiếu hoặc trùng, và xác định khi nào cần `ClassLoader` hay `ModuleLayer`.
+After this lesson, you will be able to:
+1. Distinguish **Gradle/Maven modules**, **JPMS named modules**, and **JARs on the classpath**.
+2. Design boundaries `service-api` → `service-provider` and `app`, without letting the app depend directly on implementations.
+3. Integrate SPI with `META-INF/services` for the classpath and `uses`/`provides` for JPMS.
+4. Run a multi-project Gradle example where the provider is a **runtime-only** dependency.
+5. Inspect artifacts/runtime, handle missing or duplicate providers, and decide when `ClassLoader` or `ModuleLayer` is needed.
 
-## 2. Ba khái niệm "module" không đồng nghĩa
+## 2. Three concepts of "module" that are not synonymous
 
-| Khái niệm | Ví dụ | Nó quyết định điều gì? |
+| Concept | Example | What does it govern? |
 | --- | --- | --- |
-| **Gradle subproject / Maven module** | `:service-api`, `:service-provider`, `:app` | Cách chia source, build, dependency, test, JAR và phiên bản. |
-| **JPMS named module** | `module demo.spi { ... }` trong `module-info.java` | Định danh module ở JVM; `requires`, `exports`, `uses`, `provides` và phạm vi truy cập. |
-| **Classpath / unnamed module** | JAR trong `-cp` hoặc runtime classpath | Các class không được JPMS mô tả theo named module; đăng ký SPI thường đi qua resource `META-INF/services`. |
+| **Gradle subproject / Maven module** | `:service-api`, `:service-provider`, `:app` | How sources, builds, dependencies, tests, JARs, and versions are split. |
+| **JPMS named module** | `module demo.spi { ... }` in `module-info.java` | Module identity in the JVM; `requires`, `exports`, `uses`, `provides`, and access encapsulation. |
+| **Classpath / unnamed module** | JARs on `-cp` or the runtime classpath | Classes not described as JPMS named modules; SPI registration normally goes through `META-INF/services` resources. |
 
-Một Gradle subproject **không tự biến thành JPMS named module**. Muốn là explicit named module, cần `module-info.java` biên dịch thành `module-info.class` và chạy/đóng gói qua module path thích hợp.
+A Gradle subproject **does not automatically become a JPMS named module**. To be an explicit named module, it needs `module-info.java` compiled into `module-info.class` and must be packaged/run via the appropriate module path.
 
-Ngược lại, một Gradle multi-project vẫn có thể chạy hoàn toàn trên classpath và dùng SPI bằng `META-INF/services`. Cơ chế này vẫn được JDK hỗ trợ; **không phải kiến thức lỗi thời**. Chỉ nên thêm JPMS khi dự án thực sự cần ranh giới module ở Java runtime, phân phối modular JAR hoặc runtime image.
+Conversely, a Gradle multi-project build can still run completely on the classpath and use SPI with `META-INF/services`. This mechanism remains JDK-supported; **it is not obsolete knowledge**. Add JPMS only when the project genuinely needs runtime Java module boundaries, modular JAR distribution, or runtime images.
 
-## 3. Kiến trúc module đề xuất
+## 3. Recommended module architecture
 
-Giả sử ứng dụng có nhiều phép biến đổi văn bản. Thiết kế ba module:
+Suppose an application has multiple text transformations. Design three modules:
 
 ```text
                      (compile contract)
   +---------------------+         +---------------------+
   | app                 | ------> | service-api         |
   | module demo.app     |         | module demo.spi     |
-  | uses TextTransformer|         | interface public    |
+  | uses TextTransformer|         | public interface    |
   +---------------------+         +---------------------+
            |                                 ^
            | runtimeOnly provider            | compile contract
@@ -51,19 +51,19 @@ Giả sử ứng dụng có nhiều phép biến đổi văn bản. Thiết kế
   +---------------------+
 ```
 
-**Ý nghĩa ranh giới:**
-- `service-api` chứa interface ổn định, chỉ các kiểu được consumer/provider cùng dùng. Nó không phụ thuộc implementation.
-- `service-provider` phụ thuộc `service-api`, triển khai nghiệp vụ và đăng ký provider. Không cần export package implementation khi chạy named module.
-- `app` phụ thuộc `service-api` để biên dịch và công bố `uses`. Provider được đưa vào **runtime** mà không thêm `requires demo.provider` vào `module-info.java` của app.
-- Có thể thêm nhiều provider module độc lập mà không sửa code nhận diện class implementation trong app; nếu có nhiều provider, consumer cần chính sách chọn lựa.
+**Boundary semantics:**
+- `service-api` holds stable interfaces and only types shared by consumer and provider. It does not depend on implementations.
+- `service-provider` depends on `service-api`, implements business logic, and registers providers. Exporting the implementation package is unnecessary when running as a named module.
+- `app` depends on `service-api` to compile and declares `uses`. Providers are supplied at **runtime** without adding `requires demo.provider` to the app's `module-info.java`.
+- Independent provider modules can be added without modifying implementation-lookup code in the app; when multiple providers exist, the consumer needs a selection policy.
 
-**Hai loại cạnh dependency khác nhau:** quan hệ `implementation project(':service-api')` trong Gradle nói về artifact khi build; `requires demo.spi` trong `module-info.java` nói về module được đọc khi biên dịch/chạy JPMS. Nên giữ hai khai báo nhất quán. `runtimeOnly project(':service-provider')` đưa JAR provider vào runtime mà không cần app import implementation.
+**Two different dependency edges:** `implementation project(':service-api')` in Gradle describes build-time artifacts; `requires demo.spi` in `module-info.java` describes modules read during JPMS compilation/execution. Keep both declarations consistent. `runtimeOnly project(':service-provider')` puts the provider JAR on the runtime path without letting the app import implementations.
 
-## 4. Ví dụ Gradle multi-project + JPMS trên Java 17+
+## 4. Multi-project Gradle + JPMS example on Java 17+
 
-Ví dụ dùng **Gradle Groovy DSL**, Java 17+, API `ServiceLoader` của JDK, không yêu cầu thư viện application bên ngoài. Dự án thực tế có Gradle Wrapper thì dùng `./gradlew` hoặc `gradlew.bat`; nếu không có wrapper, dùng bản Gradle cài đặt phù hợp.
+This example uses **Gradle Groovy DSL**, Java 17+, and the JDK `ServiceLoader` API, requiring no external application libraries. In real projects with a Gradle Wrapper, use `./gradlew` or `gradlew.bat`; without a wrapper, use an installed compatible Gradle version.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory layout
 
 ```text
 spi-demo/
@@ -87,9 +87,9 @@ spi-demo/
       demo/app/Main.java
 ```
 
-File resource `META-INF/services/...` trong module provider là **tùy chọn đối với JPMS**, nhưng được thêm ở đây để cùng artifact có thể chạy với SPI kiểu classpath. Nó có vai trò riêng, không thay thế `module-info.java` trong ví dụ JPMS.
+The `META-INF/services/...` resource in the provider module is **optional for JPMS**, yet included here so the same artifact can also run with classpath-style SPI. It serves its own role and does not replace `module-info.java` in the JPMS example.
 
-### 4.2. Khai báo các subproject và cấu hình Java
+### 4.2. Subproject declarations and Java configuration
 
 `settings.gradle`:
 
@@ -98,7 +98,7 @@ rootProject.name = 'spi-demo'
 include 'service-api', 'service-provider', 'app'
 ```
 
-`build.gradle` ở root:
+Root `build.gradle`:
 
 ```groovy
 subprojects {
@@ -113,9 +113,9 @@ subprojects {
 }
 ```
 
-Cấu hình trên áp dụng Java plugin cho cả ba subproject nên `service-api` không cần file `build.gradle` riêng trong ví dụ tối giản này. `modularity.inferModulePath` yêu cầu Gradle phân loại dependencies có thông tin module để dùng module path cho source set có `module-info.java`. Java toolchain giúp chọn JDK biên dịch nhất quán. Các phiên bản Gradle hiện đại đã hỗ trợ xử lý Java modules; khi dùng build có convention plugin riêng, hãy đặt cấu hình tương đương trong convention thay vì lặp tùy ý.
+This configuration applies the Java plugin to all three subprojects, so `service-api` needs no separate `build.gradle` in this minimal example. `modularity.inferModulePath` instructs Gradle to classify dependencies carrying module info so source sets with `module-info.java` use the module path. Java toolchains pick a consistent compilation JDK. Modern Gradle versions natively support Java modules; when using builds with custom convention plugins, put equivalent settings inside the convention instead of repeating them arbitrarily.
 
-### 4.3. service-api: chỉ định nghĩa hợp đồng công khai
+### 4.3. service-api: defining only the public contract
 
 `service-api/src/main/java/module-info.java`:
 
@@ -136,9 +136,9 @@ public interface TextTransformer {
 }
 ```
 
-`exports demo.spi` cho phép module consumer và provider truy cập kiểu `TextTransformer`. Nếu API chứa kiểu khác do module ngoài cung cấp, bạn có thể cần `requires`/`requires transitive` tương ứng; ví dụ này chỉ dùng kiểu trong `java.base` nên không cần thêm `requires java.base`.
+`exports demo.spi` grants consumer and provider modules access to `TextTransformer`. If the API includes types from external modules, you may need `requires`/`requires transitive` accordingly; this example uses only `java.base` types, so `requires java.base` is not needed.
 
-### 4.4. service-provider: triển khai và công bố provider
+### 4.4. service-provider: implementing and publishing the provider
 
 `service-provider/build.gradle`:
 
@@ -182,9 +182,9 @@ public final class UppercaseTransformer implements TextTransformer {
 }
 ```
 
-Vì module khai báo `provides ... with ...`, `ServiceLoader` có thể định vị provider mà consumer không cần import `demo.provider.UppercaseTransformer`. Package `demo.provider` **không cần export**: hệ module cấp quyền cần thiết để tạo provider theo cơ chế service. Provider được khai báo ở đây là class public, có constructor public không tham số, tương thích cả cơ chế classpath.
+Because the module declares `provides ... with ...`, `ServiceLoader` can locate the provider without the consumer importing `demo.provider.UppercaseTransformer`. The `demo.provider` package **does not need to be exported**: the module system grants the required permission to instantiate the provider through the service mechanism. The provider declared here is a public class with a public no-argument constructor, compatible with the classpath mechanism as well.
 
-### 4.5. app: chỉ biết interface, khai báo uses
+### 4.5. app: knowing only the interface, declaring uses
 
 `app/build.gradle`:
 
@@ -200,12 +200,12 @@ application {
     mainModule = 'demo.app'
     mainClass = 'demo.app.Main'
 
-    // Giải quyết rõ provider module ở thời điểm chạy ví dụ.
+    // Explicitly resolve the provider module when running the example.
     applicationDefaultJvmArgs = ['--add-modules=demo.provider']
 }
 ```
 
-`runtimeOnly` là quyết định có chủ đích: app cần API khi compile, nhưng không cần compile trực tiếp đối với class provider. `--add-modules=demo.provider` bảo đảm demo resolve provider trong boot module layer từ module path; nó **không có nghĩa** app cần `requires demo.provider`. Trong một runtime đã bind provider module bằng cơ chế service/module resolution, có thể không cần ép `--add-modules`; hãy kiểm tra thực tế khi đóng gói image hoặc phân phối.
+`runtimeOnly` is deliberate: the app needs the API at compile time, yet does not need to compile directly against provider classes. `--add-modules=demo.provider` ensures the demo resolves the provider from the module path into the boot module layer; it **does not mean** the app needs `requires demo.provider`. In a runtime that binds provider modules via service/module resolution, forcing `--add-modules` may be unnecessary; verify in practice when building an image or distribution.
 
 `app/src/main/java/module-info.java`:
 
@@ -216,7 +216,7 @@ module demo.app {
 }
 ```
 
-**Không bỏ `uses`:** một named module gọi `ServiceLoader.load(TextTransformer.class)` phải khai báo service mà nó sử dụng. Thiếu `uses` sẽ làm cơ chế load báo lỗi cấu hình. `requires demo.spi` là để đọc interface; `uses demo.spi.TextTransformer` là để khai báo ý định khám phá provider.
+**Do not omit `uses`:** a named module calling `ServiceLoader.load(TextTransformer.class)` must declare the service it uses. Missing `uses` causes a configuration error during loading. `requires demo.spi` is for reading the interface; `uses demo.spi.TextTransformer` declares the intent to discover providers.
 
 `app/src/main/java/demo/app/Main.java`:
 
@@ -249,58 +249,58 @@ public final class Main {
 }
 ```
 
-`toList()` có từ Java 16, hoạt động với Java 17+. Consumer sử dụng `ServiceLoader` để có các provider; ví dụ chọn theo `id()` và kiểm tra **đúng một** lựa chọn nhằm tránh phụ thuộc vào thứ tự provider khi ứng dụng tăng số plugin. `ServiceConfigurationError` vẫn có thể xuất hiện lúc duyệt nếu provider đăng ký không hợp lệ.
+`toList()` exists since Java 16 and works on Java 17+. The consumer uses `ServiceLoader` to obtain providers; the example selects by `id()` and checks for **exactly one** match to avoid relying on provider order as plugins grow. `ServiceConfigurationError` can still arise during iteration if a registered provider is invalid.
 
-### 4.6. Đăng ký SPI classpath để artifact cũng chạy kiểu truyền thống
+### 4.6. Classpath SPI registration so the artifact also runs traditionally
 
-Tạo file **đúng đường dẫn** `service-provider/src/main/resources/META-INF/services/demo.spi.TextTransformer` với nội dung:
+Create the file at the **exact path** `service-provider/src/main/resources/META-INF/services/demo.spi.TextTransformer` with contents:
 
 ```text
 demo.provider.UppercaseTransformer
 ```
 
-Đây là **UTF-8 text resource**, tên file phải là tên đầy đủ của interface service. Gradle Java plugin mặc định đưa file dưới `src/main/resources` vào JAR, giữ nguyên vị trí `META-INF/services/...`.
+This is a **UTF-8 text resource**, and the file name must be the fully qualified name of the service interface. By default, Gradle's Java plugin includes files under `src/main/resources` in the JAR while preserving `META-INF/services/...`.
 
-- Khi provider nằm ở **classpath/unnamed module**, `ServiceLoader` đọc service-configuration resource này.
-- Khi provider nằm trong **explicit named module** trên module path, `provides ... with ...` trong `module-info.class` là thông tin đăng ký chính; khai báo trùng trong service file cho cùng provider được bỏ qua, tránh nạp hai lần.
-- Chỉ tạo `META-INF/services` cho một JAR nếu bạn thực sự hỗ trợ chạy classpath. Không thêm file chỉ để “kích hoạt” JPMS: `provides` mới là khai báo dành cho named module.
+- When the provider is on the **classpath/unnamed module**, `ServiceLoader` reads this service-configuration resource.
+- When the provider is in an **explicit named module** on the module path, `provides ... with ...` in `module-info.class` is the primary registration; duplicate declarations in a service file for the same provider are ignored, avoiding double loading.
+- Only add `META-INF/services` to a JAR if you genuinely support classpath execution. Never add the file just to "enable" JPMS: `provides` is the declaration for named modules.
 
-Với provider chạy kiểu classpath, class được đăng ký phải public, triển khai service và có constructor public không tham số; cơ chế provider factory `public static provider()` chỉ áp dụng cho provider của named module thích hợp, không phải một lối thay thế cho constructor khi đăng ký classpath.
+For classpath-mode providers, the registered class must be public, implement the service, and have a public no-argument constructor; the `public static provider()` factory mechanism applies only to providers in appropriate named modules, not as a constructor substitute for classpath registration.
 
-### 4.7. Chạy và kết quả dự kiến
+### 4.7. Running and expected output
 
-Từ thư mục `spi-demo`, khi có Gradle Wrapper:
+From the `spi-demo` directory, with a Gradle Wrapper:
 
 ```bash
 ./gradlew :app:run --console=plain
 ```
 
-Trên Windows PowerShell/CMD, chạy tương đương:
+On Windows PowerShell/CMD, run the equivalent:
 
 ```powershell
 .\gradlew.bat :app:run --console=plain
 ```
 
-Nếu project không có Wrapper và đã cài Gradle, dùng `gradle :app:run --console=plain`.
+If the project has no Wrapper and Gradle is installed, use `gradle :app:run --console=plain`.
 
-Hai dòng stdout do **chương trình Java** in ra (Gradle còn in thêm thông tin task/build):
+The two stdout lines printed by the **Java program** (Gradle also prints task/build output):
 
 ```text
 provider=uppercase
 result=JAVA SPI
 ```
 
-Luồng thực thi:
-1. Gradle biên dịch `demo.spi`, `demo.provider` và `demo.app`, tách JAR/lớp theo subproject.
-2. App chạy như named module `demo.app` và được resolve cùng `demo.provider` trong runtime module layer.
-3. `ServiceLoader.load(TextTransformer.class)` khám phá thông tin provider từ JPMS `provides` (và có thể các provider khác nhìn thấy được), sau đó khởi tạo theo nhu cầu khi duyệt.
-4. App kiểm tra provider có `id="uppercase"` đúng một bản; kết quả chuyển `"Java SPI"` thành `"JAVA SPI"`.
+Execution flow:
+1. Gradle compiles `demo.spi`, `demo.provider`, and `demo.app`, separating JARs/classes per subproject.
+2. The app runs as named module `demo.app` and is resolved together with `demo.provider` in the runtime module layer.
+3. `ServiceLoader.load(TextTransformer.class)` discovers provider metadata from JPMS `provides` (and any other visible providers), then instantiates on demand during traversal.
+4. The app verifies exactly one provider with `id="uppercase"`; `"Java SPI"` is transformed into `"JAVA SPI"`.
 
-Nếu runtime thêm một provider khác có `id="uppercase"`, ví dụ chủ động báo lỗi thay vì tùy ý chọn một provider. Trong dự án lớn, có thể thiết kế registry với khóa duy nhất, ưu tiên rõ ràng, hoặc fail-fast theo ràng buộc nghiệp vụ.
+If another provider with `id="uppercase"` is added at runtime, the example explicitly throws an error instead of arbitrarily picking one. In larger projects, you can design a registry with unique keys, explicit priorities, or fail-fast checks per business constraints.
 
-## 5. Khi dự án chưa dùng JPMS: áp dụng SPI gốc trên classpath
+## 5. When a project does not use JPMS: applying native SPI on the classpath
 
-Nhiều hệ thống Java hiện đại xây thành nhiều Gradle subproject/Maven module nhưng **không khai báo `module-info.java`**. Chúng vẫn dùng SPI chuẩn:
+Many modern Java systems are structured into multiple Gradle subprojects or Maven modules **without declaring `module-info.java`**. They still use standard SPI:
 
 ```text
 api.jar            -> demo.spi.TextTransformer
@@ -310,46 +310,46 @@ app.jar            -> ServiceLoader.load(TextTransformer.class)
 runtime classpath  -> api.jar + provider.jar + app.jar
 ```
 
-Cách tích hợp:
-1. Đặt service interface ở module API, implementation ở module provider.
-2. Build app phụ thuộc API khi compile, chỉ thêm provider ở runtime. Trong Gradle có thể dùng `runtimeOnly project(':service-provider')`.
-3. Đóng gói `META-INF/services/<FQCN>` trong JAR provider, nội dung là FQCN provider.
-4. Bảo đảm runtime classpath có cả interface, provider và file resource; gọi `ServiceLoader.load(...)` từ consumer.
-5. Chạy smoke test xác minh kết quả ít nhất một provider hoặc đúng số lượng/khóa mà nghiệp vụ yêu cầu.
+Integration steps:
+1. Put the service interface in the API module and implementations in provider modules.
+2. Build the app depending on the API at compile time, adding providers only at runtime. In Gradle, use `runtimeOnly project(':service-provider')`.
+3. Package `META-INF/services/<FQCN>` inside the provider JAR with provider FQCNs.
+4. Ensure the runtime classpath has the interface, provider, and resource file; call `ServiceLoader.load(...)` from the consumer.
+5. Run smoke tests verifying at least one provider or the exact count/keys required by business rules.
 
-Đối với Maven, tư duy tương tự: tách artifact API/provider/consumer và khai báo dependency provider có phạm vi runtime khi phù hợp. **Tên Maven module trong reactor không tự là tên JPMS module.**
+With Maven, the mindset is identical: separate API/provider/consumer artifacts and declare provider dependencies with runtime scope where appropriate. **A Maven module name in a reactor does not automatically become a JPMS module name.**
 
-Nếu quyết định chuyển sang JPMS, bổ sung `module-info.java` với `exports`/`requires`/`uses`/`provides`, rồi kiểm tra module path và quyền truy cập thật. Không nhất thiết đồng thời đổi mọi thư viện thứ ba nếu chúng chưa tương thích với named module; hãy đánh giá từng dependency và cơ chế packaging đang dùng.
+If you decide to migrate to JPMS, add `module-info.java` with `exports`/`requires`/`uses`/`provides`, then verify the module path and actual access rules. You do not necessarily have to convert all third-party libraries at once if they are not yet named-module compatible; evaluate each dependency and packaging mechanism.
 
-## 6. ClassLoader, ModuleLayer và phạm vi khám phá
+## 6. ClassLoader, ModuleLayer, and discovery scope
 
-Trong môi trường classpath thông thường:
+In a typical classpath environment:
 
 ```java
 ServiceLoader<TextTransformer> byContext =
         ServiceLoader.load(TextTransformer.class);
 ```
 
-Overload một tham số sử dụng **Thread Context ClassLoader (TCCL)** làm điểm bắt đầu. Điều này hữu ích cho plugin/container nhưng có thể khác loader đã định nghĩa `TextTransformer`. Trong ứng dụng có plugin loader riêng, có thể truyền tường minh:
+The single-argument overload uses the **Thread Context ClassLoader (TCCL)** as its starting point. This helps plugins/containers, yet may differ from the loader that defined `TextTransformer`. In applications with dedicated plugin loaders, pass it explicitly:
 
 ```java
-ClassLoader pluginLoader = /* class loader được hệ thống plugin quản lý */;
+ClassLoader pluginLoader = /* class loader managed by the plugin system */;
 ServiceLoader<TextTransformer> explicit =
         ServiceLoader.load(TextTransformer.class, pluginLoader);
 ```
 
-Hai đoạn trên là **snippet API**, biến `pluginLoader` phải được cung cấp bởi hệ thống của bạn. Class loader phải nhìn thấy service contract và provider đúng runtime identity. Nếu host và plugin có hai bản riêng của cùng `demo.spi.TextTransformer` ở các loader khác nhau, Java có thể coi đó là hai kiểu khác nhau và provider bị báo `not a subtype`.
+Both snippets are **API examples**; `pluginLoader` must be supplied by your system. The class loader must see both the service contract and the provider with matching runtime identity. If host and plugin each hold separate copies of `demo.spi.TextTransformer` in different loaders, Java treats them as two distinct types and the provider fails with `not a subtype`.
 
-Nếu hệ plugin xây nhiều **named module trong ModuleLayer riêng**, nên khám phá theo layer:
+If a plugin system constructs multiple **named modules in a dedicated ModuleLayer**, discover by layer:
 
 ```java
 ServiceLoader<TextTransformer> inLayer =
         ServiceLoader.load(pluginLayer, TextTransformer.class);
 ```
 
-Đây là snippet khi `pluginLayer` đã là `ModuleLayer` hợp lệ. Overload này tìm provider trong named modules của layer đó và các layer cha; **không quét classpath unnamed modules**. Đừng tưởng một subproject Gradle tương ứng với một `ModuleLayer`: layer là khái niệm runtime, được resolve/define riêng.
+This snippet assumes `pluginLayer` is already a valid `ModuleLayer`. This overload searches providers in named modules of that layer and parent layers; it **does not scan classpath unnamed modules**. Never assume one Gradle subproject corresponds to one `ModuleLayer`: layers are a runtime concept, resolved and defined explicitly.
 
-Khi cần tạm thay TCCL cho một đoạn code dùng SPI mặc định, phải khôi phục trong `finally`:
+When temporarily swapping TCCL for code using default SPI, always restore it in `finally`:
 
 ```java
 Thread thread = Thread.currentThread();
@@ -358,67 +358,67 @@ try {
     thread.setContextClassLoader(pluginLoader);
     ServiceLoader<TextTransformer> loader =
             ServiceLoader.load(TextTransformer.class);
-    // Sử dụng loader ngay trong phạm vi context đã xác định.
+    // Use loader strictly within the established context scope.
 } finally {
     thread.setContextClassLoader(previous);
 }
 ```
 
-Đây cũng là snippet bên trong một phương thức đã có `pluginLoader`. Không giữ TCCL tùy tiện trong thread pool vì request sau có thể dùng sai provider hoặc giữ tham chiếu tới class loader đã gỡ.
+This is also a snippet inside a method that already has `pluginLoader`. Never leave a modified TCCL in a thread pool, as later requests could pick the wrong provider or retain references to unloaded class loaders.
 
-## 7. Kiểm tra build artifact và runtime
+## 7. Inspecting build artifacts and runtime
 
-Chỉ kiểm tra source đúng chưa đủ: lỗi SPI phần lớn lộ ra sau khi **đóng gói** và chạy trên runtime thực.
+Checking that sources look right is not enough: most SPI issues surface after **packaging** and running in a real runtime.
 
-### 7.1. Kiểm tra named module
+### 7.1. Inspecting named modules
 
-Chạy build JAR (khi dự án có Wrapper):
+Build the JARs (when the project has a Wrapper):
 
 ```bash
 ./gradlew :service-api:jar :service-provider:jar :app:jar
 ```
 
-Kiểm tra module descriptor của JAR provider với `jar --describe-module --file <đường-dẫn-JAR>`; một lệnh minh họa khi không cấu hình `version`/`archiveBaseName` tùy chỉnh:
+Inspect the provider JAR's module descriptor with `jar --describe-module --file <JAR-path>`; an illustrative command when no custom `version`/`archiveBaseName` is set:
 
 ```bash
 jar --describe-module --file service-provider/build/libs/service-provider.jar
 ```
 
-Bạn cần thấy module `demo.provider` và khai báo `provides demo.spi.TextTransformer with demo.provider.UppercaseTransformer`. Tên JAR thực tế có thể kèm phiên bản; lấy chính xác tên file trong thư mục build trước khi chạy lệnh.
+You should see module `demo.provider` and the declaration `provides demo.spi.TextTransformer with demo.provider.UppercaseTransformer`. Actual JAR names may include a version; check the exact file name in the build directory before running.
 
-Kiểm tra resource classpath (nếu hỗ trợ chế độ classpath):
+Inspect classpath resources (if classpath mode is supported):
 
 ```bash
 jar --list --file service-provider/build/libs/service-provider.jar
 ```
 
-Trong danh sách cần có `META-INF/services/demo.spi.TextTransformer` và `demo/provider/UppercaseTransformer.class`. Đây là ví dụ đường dẫn mặc định; tùy build, tên artifact có thể khác.
+The listing must contain `META-INF/services/demo.spi.TextTransformer` and `demo/provider/UppercaseTransformer.class`. This shows default paths; depending on the build, artifact names may vary.
 
-### 7.2. Bảng kiểm tra tích hợp
+### 7.2. Integration checklist
 
-| Lớp kiểm tra | Câu hỏi |
+| Inspection layer | Question |
 | --- | --- |
-| Contract | Consumer/provider cùng dùng **một** kiểu service, cùng package và runtime class identity? |
-| Gradle/Maven dependency | Consumer compile được với API; provider có trong **runtime** nhưng không bị hard-code làm compile dependency? |
-| JPMS descriptor | `demo.spi` có `exports`; app có `requires` và `uses`; provider có `requires` và `provides`? |
-| JPMS resolution | Provider JAR thực sự nằm trên module path và đã được resolve vào module layer khi chạy? |
-| Classpath resource | File `META-INF/services/<FQCN>` nằm trong JAR cuối; tên class provider đúng; loader có thể đọc resource? |
-| Provider construction | Class provider public, constructor public không tham số trong ví dụ; dependencies của provider có mặt ở runtime? |
-| Runtime behavior | App phát hiện đúng provider, có xử lý 0/nhiều provider, không phụ thuộc thứ tự ngẫu nhiên? |
-| Packaging | Khi tạo fat/shaded JAR, công cụ đóng gói có giữ và **gộp** các service files của nhiều dependency/provider? |
+| Contract | Do consumer and provider use **one** service type, same package, and same runtime class identity? |
+| Gradle/Maven dependencies | Does consumer compile against API; is provider in **runtime** without being hardcoded as a compile dependency? |
+| JPMS descriptors | Does `demo.spi` have `exports`; does app have `requires` and `uses`; does provider have `requires` and `provides`? |
+| JPMS resolution | Is the provider JAR actually on the module path and resolved into the module layer at runtime? |
+| Classpath resources | Is `META-INF/services/<FQCN>` inside the final JAR; are provider class names exact; can the loader read the resource? |
+| Provider construction | Is the provider class public with a public no-arg constructor in the example; are provider dependencies present at runtime? |
+| Runtime behavior | Does the app discover the right provider, handle 0/multiple providers, and avoid relying on arbitrary order? |
+| Packaging | When building a fat/shaded JAR, does the packaging tool preserve and **merge** service files from multiple dependencies/providers? |
 
-**Đặc biệt với fat JAR/shading:** nếu nhiều JAR cùng có `META-INF/services/demo.spi.TextTransformer`, thao tác copy mặc định có thể chỉ giữ một file. Hãy cấu hình công cụ đóng gói để merge nội dung service-configuration file. Với executable/nested JAR của framework, cần xác minh cách class loader và resource lookup chạy thực tế; tên “module” của framework hoặc Gradle không tự đồng nghĩa với JPMS. Đối với một project Spring Boot thông thường chạy theo executable JAR, có thể vẫn dùng classpath SPI, nhưng không nên giả định executable JAR đó chạy như một JPMS named module.
+**Especially for fat JARs/shading:** if multiple JARs carry `META-INF/services/demo.spi.TextTransformer`, a naive copy step may keep only one file. Configure your packaging tool to merge service-configuration file contents. With executable/nested framework JARs, verify how class loading and resource lookup behave in practice; framework or Gradle "modules" do not automatically mean JPMS. A typical Spring Boot project running as an executable JAR can still use classpath SPI, yet you should not assume that executable JAR runs as a JPMS named module.
 
-## 8. Cơ chế lazy loading, vòng đời và lựa chọn provider
+## 8. Lazy loading, lifecycle, and provider selection
 
-`ServiceLoader.load(...)` tạo bộ khám phá, nhưng provider thường được tìm và khởi tạo **lười** khi duyệt. `ServiceLoader` lưu cache các provider đã load trong instance đó. Vì vậy:
-- `iterator()`/`stream()` bắt đầu duyệt provider theo nhu cầu.
-- `ServiceLoader.Provider.type()` cho phép xét kiểu provider trước khi gọi `get()` khởi tạo.
-- `findFirst()` hợp lý khi bất kỳ provider nào cũng được, nhưng không nên dùng kết quả đầu tiên làm quy tắc ưu tiên nghiệp vụ nếu có nhiều provider.
-- `reload()` xóa cache; nó **không tự thêm JAR vào classpath/module path** và không thay thế class đã được JVM nạp.
-- `ServiceLoader` không thread-safe. Không vừa dùng chung loader ở nhiều thread vừa `reload()` mà thiếu phối hợp.
+`ServiceLoader.load(...)` creates the discovery loader, while providers are normally found and instantiated **lazily** during traversal. `ServiceLoader` caches loaded providers per instance. Thus:
+- `iterator()`/`stream()` starts traversing providers on demand.
+- `ServiceLoader.Provider.type()` lets you inspect provider types before calling `get()` to instantiate.
+- `findFirst()` is reasonable when any provider suffices, yet should not serve as a business priority rule when multiple providers exist.
+- `reload()` clears the cache; it **does not add JARs to the classpath/module path** and does not replace classes already loaded by the JVM.
+- `ServiceLoader` is not thread-safe. Do not share a loader across threads while calling `reload()` without coordination.
 
-Ví dụ snippet để xem kiểu provider trước khi khởi tạo (đặt trong phương thức của consumer):
+Illustrative snippet to inspect provider types before instantiation (placed in a consumer method):
 
 ```java
 ServiceLoader<TextTransformer> loader =
@@ -430,25 +430,25 @@ loader.stream()
         .forEach(System.out::println);
 ```
 
-Output phụ thuộc các provider thực tế được resolve. `stream()` không thay thế kiểm tra lỗi: provider hỏng vẫn có thể phát sinh `ServiceConfigurationError` trong quá trình locate/load.
+Output depends on the providers actually resolved. `stream()` does not bypass error checking: a broken provider can still throw `ServiceConfigurationError` during locating/loading.
 
-**Giữ vòng đời đúng:** khi thực sự hỗ trợ plugin thay nóng bằng `URLClassLoader` hoặc `ModuleLayer`, ứng dụng còn phải quản lý resource, thread, reference đến instance provider và loader cũ. SPI chỉ lo cơ chế discovery, không tự cách ly plugin, kiểm soát quyền, hoặc hot-reload bản triển khai đã nạp.
+**Manage lifecycle properly:** when genuinely supporting hot-swapped plugins via `URLClassLoader` or `ModuleLayer`, the application must also manage resources, threads, and references to old provider instances and loaders. SPI handles only discovery—it does not isolate plugins, enforce permissions, or hot-reload already-loaded implementations.
 
-## 9. Những lỗi tích hợp phổ biến
+## 9. Common integration pitfalls
 
-| Triệu chứng | Nguyên nhân hay gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `findFirst()` rỗng hoặc danh sách trống | Quên `META-INF/services` trong classpath hoặc `provides`/module resolution trong JPMS | Xem artifact cuối và startup module path/classpath. |
-| `ServiceConfigurationError: Provider ... not found` | Sai tên class, JAR provider/dependency vắng ở runtime | Kiểm tra FQCN, dependency runtimeOnly, nội dung JAR và class loader. |
-| `... not a subtype` | Host và plugin nạp hai bản của service contract hoặc provider implement sai interface | Dùng chung một API artifact/type runtime; tránh nhúng trùng API vào plugin. |
-| Named module consumer load lỗi | Thiếu `uses` trong `module-info.java` hoặc module không đọc được API | Bổ sung `uses`, `requires` và `exports` phù hợp. |
-| Chạy được trong IDE, lỗi khi phát hành | Runtime classpath/module path khác, resource bị mất khi shade/bootJar | Test artifact phát hành trên launcher thực, kiểm tra merge service files. |
-| Không thấy provider ngoài hệ thống | Sai TCCL, explicit loader chỉ thấy một phía, module layer chưa resolve provider | Chọn loader/layer chính xác; tránh dựa vào default không kiểm soát. |
-| Hai provider cùng ID, hành vi khác nhau giữa máy | Dựa vào thứ tự `ServiceLoader` | Chọn bằng capability/ID và báo lỗi nếu có trùng, như ví dụ chính. |
-| `reload()` không thấy JAR mới | Chỉ reset cache, classloader/module layer chưa được cập nhật | Thiết kế vòng đời plugin và loader/layer riêng. |
-| Runtime image thiếu provider | Module provider không nằm trong image hoặc không được bind/resolve | Kiểm tra cấu hình `jlink`/module graph và kiểm thử image sau build. |
+| `findFirst()` empty or empty list | Forgot `META-INF/services` on classpath or `provides`/module resolution in JPMS | Inspect final artifact and startup module path/classpath. |
+| `ServiceConfigurationError: Provider ... not found` | Wrong class name, provider JAR/dependency missing at runtime | Check FQCN, `runtimeOnly` dependencies, JAR contents, and class loader. |
+| `... not a subtype` | Host and plugin loaded two copies of the service contract, or provider implements wrong interface | Share one API artifact/runtime type; avoid bundling duplicate APIs inside plugins. |
+| Named module consumer load fails | Missing `uses` in `module-info.java` or module cannot read API | Add appropriate `uses`, `requires`, and `exports`. |
+| Works in IDE, fails in release | Different runtime classpath/module path, resource lost during shade/bootJar | Test the released artifact with the real launcher; verify service-file merging. |
+| External provider not seen | Wrong TCCL, explicit loader sees only one side, module layer did not resolve provider | Pick the exact loader/layer; avoid relying on uncontrolled defaults. |
+| Two providers share an ID; behavior varies across machines | Relying on `ServiceLoader` order | Select by capability/ID and fail on duplicates, as in the main example. |
+| `reload()` does not see new JAR | Only resets cache; class loader/module layer was not updated | Design explicit plugin and loader/layer lifecycle. |
+| Runtime image missing provider | Provider module omitted from image or not bound/resolved | Check `jlink`/module graph configuration and test the built image. |
 
-Nếu cần kiểm tra service file qua classloader (chỉ có giá trị cho provider classpath), snippet trong phương thức có xử lý `IOException`:
+To inspect service files via a class loader (valid only for classpath providers), snippet inside a method handling `IOException`:
 
 ```java
 ClassLoader cl = Thread.currentThread().getContextClassLoader();
@@ -459,44 +459,44 @@ while (resources.hasMoreElements()) {
 }
 ```
 
-Đoạn này **không thể** dùng để liệt kê đầy đủ provider được đăng ký bằng `provides` trong named modules: metadata JPMS không nhất thiết là một file resource `META-INF/services`.
+This snippet **cannot** enumerate all providers registered via `provides` in named modules: JPMS metadata is not necessarily a `META-INF/services` resource file.
 
-## 10. Nguyên tắc áp dụng vào dự án thật
+## 10. Principles for real-world projects
 
-1. **Bắt đầu từ contract ổn định.** Tách API module tối thiểu; chỉ public hóa những kiểu consumer cần. Duy trì khả năng mở rộng provider độc lập.
-2. **Chọn deployment model trước.** Classpath, named modules, hay runtime plugin layer? Kiểu module của build không quyết định tự động kiểu runtime.
-3. **Giữ dependency một chiều.** Provider → API; consumer → API; provider xuất hiện ở runtime. Không đưa class implementation vào module API hoặc hard-code import trong consumer.
-4. **Dùng registration tương ứng:** `META-INF/services` khi chạy classpath; `uses` và `provides` khi chạy JPMS. Có thể hỗ trợ cả hai nếu phân phối dual-mode và kiểm tra thực tế.
-5. **Chọn provider có chủ đích.** Phát hiện 0/1/nhiều provider, có quy tắc chọn bằng ID/capability/cấu hình; fail-fast khi thiếu hoặc trùng thay vì chọn theo thứ tự triển khai.
-6. **Kiểm thử bản đóng gói.** Chạy smoke test với JAR/distribution/container/runtime image thật, không chỉ unit test ở IDE. Xác nhận provider file/descriptor và đường đi của dependency.
-7. **Đảm bảo chất lượng và an toàn plugin.** Provider là code được thực thi trong process với quyền của ứng dụng; xác minh nguồn artifact, dependency và tương thích phiên bản. `ServiceLoader` không sandbox code không tin cậy.
-8. **Hạn chế trạng thái loader giữ lâu.** Quản lý TCCL/thread, cache, `reload`, resource; không gọi `ServiceLoader.loadInstalled` để thay cơ chế plugin ứng dụng: overload đó dùng platform class loader và thường bỏ qua provider ở application classpath/module path.
+1. **Start from a stable contract.** Keep the API module minimal; expose only types consumers need. Maintain independent provider extensibility.
+2. **Choose the deployment model first.** Classpath, named modules, or runtime plugin layers? Build-level module structure does not automatically dictate runtime mode.
+3. **Keep dependencies unidirectional.** Provider → API; consumer → API; providers appear at runtime. Never put implementation classes in the API module or hardcode imports in the consumer.
+4. **Use matching registration:** `META-INF/services` for classpath; `uses` and `provides` for JPMS. Both can be supported for dual-mode distribution if tested in practice.
+5. **Select providers intentionally.** Handle 0/1/many providers with selection rules based on ID/capability/config; fail fast on missing or duplicate entries rather than relying on deployment order.
+6. **Test the packaged output.** Run smoke tests against the real JAR/distribution/container/runtime image, not only IDE unit tests. Verify provider files/descriptors and dependency paths.
+7. **Ensure plugin quality and safety.** Providers are code executed in-process with the application's privileges; verify artifact sources, dependencies, and version compatibility. `ServiceLoader` does not sandbox untrusted code.
+8. **Limit long-lived loader state.** Manage TCCL/threads, caches, `reload`, and resources; never call `ServiceLoader.loadInstalled` as a substitute for application plugin lookup: that overload uses the platform class loader and normally skips providers on the application classpath/module path.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Câu 1.** Dự án có ba Gradle subproject nhưng không có `module-info.java`. Có thể dùng `ServiceLoader` không?
+**Question 1.** A project has three Gradle subprojects without `module-info.java`. Can it use `ServiceLoader`?
 
-**Đáp án:** Có. Đó vẫn là kiến trúc module ở mức build; SPI classpath đăng ký bằng `META-INF/services/<FQCN>` vẫn hoạt động khi JAR provider xuất hiện đúng runtime classpath.
+**Answer:** Yes. That is still a modular architecture at the build level; classpath SPI registered via `META-INF/services/<FQCN>` works when the provider JAR is on the runtime classpath.
 
-**Câu 2.** Trong JPMS, app cần `requires demo.provider` để gọi `ServiceLoader.load(TextTransformer.class)` không?
+**Question 2.** In JPMS, does the app need `requires demo.provider` to call `ServiceLoader.load(TextTransformer.class)`?
 
-**Đáp án:** Không. App cần `requires demo.spi` và `uses demo.spi.TextTransformer`. Provider khai báo `provides`, được đưa vào runtime và được resolve trong module layer phù hợp.
+**Answer:** No. The app needs `requires demo.spi` and `uses demo.spi.TextTransformer`. The provider declares `provides`, is supplied at runtime, and is resolved in the appropriate module layer.
 
-**Câu 3.** File service và `provides` đều đăng ký cùng provider trong JAR dual-mode. Trên module path, liệu provider có bị nạp hai lần chỉ vì hai khai báo?
+**Question 3.** Both a service file and `provides` register the same provider in a dual-mode JAR. On the module path, will the provider be loaded twice because of the two declarations?
 
-**Đáp án:** Không. Theo hợp đồng `ServiceLoader`, cấu hình service-file nhắc tới provider vốn đã được triển khai trong named module sẽ được bỏ qua để tránh duplicate.
+**Answer:** No. Per `ServiceLoader`'s contract, service-file entries referring to providers already deployed in named modules are ignored to prevent duplicates.
 
-**Câu 4.** Ứng dụng có provider JAR nhưng `findFirst()` rỗng. Hãy nêu hai việc nên kiểm tra.
+**Question 4.** The application has the provider JAR, yet `findFirst()` is empty. Name two things to check.
 
-**Đáp án:** Kiểm tra registration (`META-INF/services` hoặc `provides`) và liệu JAR/provider module có thực sự hiện diện, nhìn thấy và được resolve trong runtime tương ứng. Nếu classloader khác nhau, kiểm tra TCCL và service type identity.
+**Answer:** Check registration (`META-INF/services` or `provides`) and whether the JAR/provider module is actually present, visible, and resolved in the active runtime. If multiple class loaders exist, check TCCL and service type identity.
 
-**Câu 5.** `ServiceLoader.reload()` có tự thêm module provider mới vào module graph không?
+**Question 5.** Does `ServiceLoader.reload()` automatically add new provider modules to the module graph?
 
-**Đáp án:** Không. `reload()` chỉ xóa cache của ServiceLoader hiện có; thay đổi class loader/module layer là việc riêng của hệ plugin/runtime.
+**Answer:** No. `reload()` only clears the existing ServiceLoader's cache; changing class loaders/module layers is handled separately by the plugin/runtime system.
 
-## 12. Tài liệu chuẩn đang được hỗ trợ
+## 12. Currently supported reference documentation
 
-- [Java SE 17 API — ServiceLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html) — contract và hai cách đăng ký provider, cách khám phá named/unnamed modules, API `stream`/`reload`, lỗi cấu hình.
-- [Gradle — Building Modules for the Java Module System](https://docs.gradle.org/current/userguide/java_library_plugin.html#sec:java_library_modular) — `module-info.java`, `requires` và Gradle dependencies, suy luận module path.
-- [Gradle Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `mainModule`, `mainClass`, `applicationDefaultJvmArgs`, task `run`.
-- [Java SE 17 API — ModuleLayer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ModuleLayer.html) — scope của named module layer khi xây plugin runtime.
+- [Java SE 17 API — ServiceLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html) — contract and both registration mechanisms, named/unnamed module discovery, `stream`/`reload` APIs, configuration errors.
+- [Gradle — Building Modules for the Java Module System](https://docs.gradle.org/current/userguide/java_library_plugin.html#sec:java_library_modular) — `module-info.java`, `requires` and Gradle dependencies, module path inference.
+- [Gradle Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `mainModule`, `mainClass`, `applicationDefaultJvmArgs`, `run` task.
+- [Java SE 17 API — ModuleLayer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ModuleLayer.html) — named module layer scope when building plugin runtimes.

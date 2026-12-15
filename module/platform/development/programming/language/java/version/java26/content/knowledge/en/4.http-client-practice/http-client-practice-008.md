@@ -1,69 +1,69 @@
-# Offset, length và quyền sở hữu FileChannel
+# FileChannel Offset, Length, and Ownership
 
-Khi làm việc với file lớn, file tải xuống hoặc dữ liệu nhị phân, ứng dụng thường chỉ cần đọc hay ghi một vùng byte thay vì nạp toàn bộ file vào bộ nhớ. FileChannel cung cấp thao tác I/O theo vị trí tuyệt đối, cho phép chỉ định offset bắt đầu và xử lý số byte cần đọc hoặc ghi. Để dùng đúng API, cần phân biệt vị trí trong file với trạng thái của ByteBuffer, xử lý trường hợp I/O chưa hoàn tất trong một lần gọi và xác định rõ thành phần nào chịu trách nhiệm đóng channel.
+When working with large files, downloaded files, or binary data, an application often needs to read or write only a specific byte region rather than loading the entire file into memory. FileChannel provides I/O operations by absolute position, allowing you to specify a starting offset and process the required number of bytes. To use the API correctly, you must distinguish the position within the file from the state of a ByteBuffer, handle cases where I/O does not complete in a single call, and clearly define which component is responsible for closing the channel.
 
-FileChannel là API NIO ổn định, có từ Java 1.4 và vẫn được hỗ trợ trong JDK 26. Đây không phải tính năng mới của Java 26, cũng không phải preview hay incubator. Có thể sử dụng trực tiếp trong project Java 26 mà không cần cờ preview.
+FileChannel is a stable NIO API available since Java 1.4 and continues to be supported in JDK 26. It is not a new Java 26 feature, nor is it preview or incubator. It can be used directly in Java 26 projects without preview flags.
 
-## 1. Mô hình vị trí và độ dài
+## 1. Position and Length Model
 
-FileChannel làm việc với một file được xem như dãy byte. Trong các thao tác positional read/write và transfer, vị trí và số lượng dữ liệu được tính theo byte, không phải số ký tự, số dòng hay số phần tử Java. Có một ngoại lệ dễ nhầm: overload read(ByteBuffer[] dsts, int offset, int length) và write(ByteBuffer[] srcs, int offset, int length) dùng offset làm chỉ số bắt đầu trong mảng buffer và length làm số buffer tối đa cần xử lý; hai tham số đó không phải byte offset và byte length của file.
+FileChannel treats a file as a sequence of bytes. In positional read/write and transfer operations, positions and data counts are measured in bytes, not characters, lines, or Java elements. There is one easy-to-confuse exception: the overloads read(ByteBuffer[] dsts, int offset, int length) and write(ByteBuffer[] srcs, int offset, int length) use offset as the starting index in the buffer array and length as the maximum number of buffers to process; those two parameters are not file byte offsets or byte lengths.
 
-- **Offset** là vị trí byte bắt đầu tính từ đầu file.
-- **Length** là số byte muốn xử lý kể từ offset.
-- **End offset** là vị trí ngay sau vùng dữ liệu, thường tính bằng offset + length.
-- **Channel position** là con trỏ hiện tại của FileChannel, được dùng bởi các thao tác read/write không truyền vị trí tường minh.
-- **ByteBuffer position/limit** xác định vùng dữ liệu hiện đang được phép đọc hoặc ghi trong buffer.
+- **Offset** is the starting byte position measured from the beginning of the file.
+- **Length** is the number of bytes to process starting from offset.
+- **End offset** is the position immediately following the data region, typically calculated as offset + length.
+- **Channel position** is the current cursor of the FileChannel, used by read/write operations that do not pass an explicit position.
+- **ByteBuffer position/limit** defines the region of data currently available to read from or write to in the buffer.
 
-Một vùng file thường được biểu diễn theo khoảng nửa mở:
+A file region is commonly expressed as a half-open interval:
 
 ~~~text
 [offset, offset + length)
 ~~~
 
-Ví dụ, offset 100 và length 20 có nghĩa là xử lý các byte từ vị trí 100 đến 119. Byte ở vị trí 120 nằm ngoài vùng đó.
+For example, offset 100 and length 20 means processing bytes at positions 100 through 119. The byte at position 120 lies outside that region.
 
-| Khái niệm | Đơn vị | Vai trò |
+| Concept | Unit | Role |
 |---|---|---|
-| File offset | Byte, kiểu long | Vị trí bắt đầu trong file |
-| Length/count | Byte, thường là long hoặc int tùy API | Số byte tối đa cần xử lý |
-| FileChannel.position() | Byte | Vị trí hiện tại của channel |
-| ByteBuffer.position() | Phần tử byte trong buffer | Vị trí đọc/ghi tiếp theo trong buffer |
-| ByteBuffer.limit() | Phần tử byte trong buffer | Ranh giới cuối của vùng có thể đọc/ghi |
-| ByteBuffer.remaining() | Byte | Số byte còn lại giữa position và limit |
+| File offset | Bytes, long type | Starting position in the file |
+| Length/count | Bytes, typically long or int depending on API | Maximum number of bytes to process |
+| FileChannel.position() | Bytes | Current position of the channel |
+| ByteBuffer.position() | Byte elements in buffer | Next read/write position in the buffer |
+| ByteBuffer.limit() | Byte elements in buffer | End boundary of the readable/writable region |
+| ByteBuffer.remaining() | Bytes | Number of bytes remaining between position and limit |
 
-Không đồng nhất offset của file với position của ByteBuffer. Chẳng hạn, file offset có thể là 4.000.000 trong khi ByteBuffer.position() mới là 0. Hai giá trị thuộc hai không gian vị trí khác nhau.
+Do not equate the file offset with the ByteBuffer position. For instance, the file offset might be 4,000,000 while ByteBuffer.position() is 0. The two values belong to two different position spaces.
 
-## 2. Hai nhóm thao tác đọc và ghi
+## 2. Two Groups of Read and Write Operations
 
-FileChannel cung cấp hai kiểu thao tác chính.
+FileChannel provides two primary styles of operations.
 
-### 2.1. Relative I/O: dùng channel position hiện tại
+### 2.1. Relative I/O: Using the Current Channel Position
 
 ~~~java
 int bytesRead = channel.read(buffer);
 int bytesWritten = channel.write(buffer);
 ~~~
 
-Các thao tác này bắt đầu tại channel.position(). Sau khi đọc hoặc ghi, vị trí channel tiến lên số byte thực tế đã xử lý.
+These operations start at channel.position(). After reading or writing, the channel position advances by the actual number of bytes processed.
 
-Có thể đặt vị trí bằng:
+You can set the position with:
 
 ~~~java
 channel.position(1024);
 ~~~
 
-Sau đó, read hoặc write tiếp theo bắt đầu từ byte 1024. Đây là cách làm việc tuần tự hoặc truy cập ngẫu nhiên khi chỉ có một luồng điều khiển vị trí channel.
+Afterward, the next read or write begins at byte 1024. This suits sequential processing or random access when a single thread controls the channel position.
 
-### 2.2. Positional I/O: truyền offset trực tiếp
+### 2.2. Positional I/O: Passing the Offset Directly
 
 ~~~java
 int bytesRead = channel.read(buffer, fileOffset);
 int bytesWritten = channel.write(buffer, fileOffset);
 ~~~
 
-Hai phương thức này bắt đầu tại fileOffset và không thay đổi channel.position(). Đây là lựa chọn phù hợp khi cần đọc hoặc ghi một vùng file xác định mà không ảnh hưởng vị trí tuần tự hiện tại.
+These two methods start at fileOffset and do not modify channel.position(). This is the right choice when reading or writing a specific file region without disturbing the current sequential position.
 
-Ví dụ:
+Example:
 
 ~~~java
 long originalPosition = channel.position();
@@ -76,42 +76,42 @@ System.out.println("Channel position: " + channel.position());
 System.out.println("Unchanged: " + (channel.position() == originalPosition));
 ~~~
 
-Nếu channel đang ở vị trí 500, đọc tại offset 0 vẫn không chuyển channel về vị trí 16. Các thao tác positional không dùng hoặc cập nhật channel position.
+If the channel is at position 500, reading at offset 0 still does not move the channel to position 16. Positional operations neither use nor update the channel position.
 
-### 2.3. Đừng nhầm offset/length của scattering và gathering I/O
+### 2.3. Do Not Confuse Scattering and Gathering I/O Offset/Length
 
-FileChannel còn có các overload nhận mảng ByteBuffer:
+FileChannel also has overloads accepting a ByteBuffer array:
 
 ~~~java
 long count = channel.read(buffers, 1, 2);
 long written = channel.write(buffers, 1, 2);
 ~~~
 
-Ở đây offset = 1 là chỉ số buffer bắt đầu trong mảng, còn length = 2 là số buffer tối đa được xử lý. Các thao tác này dùng channel.position() hiện tại và cập nhật vị trí đó theo tổng số byte thực tế đã đọc/ghi. Chúng không chỉ định vị trí byte trong file. Cách truyền offset/length này khác với read(buffer, fileOffset) và write(buffer, fileOffset).
+Here offset = 1 is the starting buffer index in the array, and length = 2 is the maximum number of buffers to process. These operations use the current channel.position() and advance it by the total bytes actually read or written. They do not specify a byte position in the file. This offset/length convention differs from read(buffer, fileOffset) and write(buffer, fileOffset).
 
-### 2.4. Chọn kiểu thao tác nào?
+### 2.4. Which Style Should You Choose?
 
-| Tình huống | Cách phù hợp |
+| Scenario | Suitable Approach |
 |---|---|
-| Đọc file từ đầu đến cuối | Relative read/write |
-| Đọc header tại một offset cố định | Positional read |
-| Cập nhật một vùng byte mà không thay đổi vị trí tuần tự | Positional write |
-| Nhiều tác vụ đọc các vùng khác nhau của cùng file | Positional I/O |
-| Sao chép một đoạn file sang channel khác | transferTo hoặc transferFrom |
-| Cần xử lý file theo thứ tự, một luồng | Relative I/O hoặc positional I/O với offset tự quản lý |
+| Reading a file from start to end | Relative read/write |
+| Reading a header at a fixed offset | Positional read |
+| Updating a byte region without altering the sequential position | Positional write |
+| Multiple tasks reading different regions of the same file | Positional I/O |
+| Copying a file segment to another channel | transferTo or transferFrom |
+| Processing a file sequentially in one thread | Relative I/O or positional I/O with self-managed offset |
 
-FileChannel an toàn khi được nhiều thread sử dụng, nhưng các thao tác phụ thuộc channel position hoặc làm thay đổi kích thước file được điều phối để không chạy đồng thời theo cách gây xung đột. Các thao tác có offset tường minh có thể tiến hành đồng thời tùy implementation. Dù vậy, nếu nhiều tác vụ ghi chồng lên cùng vùng byte, ứng dụng vẫn phải tự thiết kế quy tắc phối hợp.
+FileChannel is safe for use by multiple threads, though operations that depend on the channel position or modify file size are coordinated so they do not run concurrently in conflicting ways. Operations taking an explicit offset may proceed concurrently depending on the implementation. Even so, if multiple tasks write to overlapping byte ranges, the application must still design its own coordination rules.
 
-## 3. ByteBuffer position, limit và flip
+## 3. ByteBuffer Position, Limit, and Flip
 
-Một lỗi phổ biến là nhầm vị trí trong buffer với vị trí trong file. ByteBuffer có trạng thái riêng:
+A common mistake is confusing the position inside the buffer with the position inside the file. ByteBuffer maintains its own state:
 
-- capacity: sức chứa tối đa của buffer.
-- position: vị trí mà thao tác get/put tiếp theo sử dụng.
-- limit: ranh giới mà thao tác get/put không được vượt qua.
-- remaining: limit trừ position.
+- capacity: the maximum capacity of the buffer.
+- position: the index used by the next get/put operation.
+- limit: the boundary beyond which get/put operations cannot go.
+- remaining: limit minus position.
 
-Khi ghi dữ liệu vào buffer để gửi xuống file, buffer thường ở chế độ ghi dữ liệu. Sau khi put xong, gọi flip() để chuyển sang chế độ đọc dữ liệu từ buffer:
+When putting data into a buffer to write to a file, the buffer is typically in write mode. After putting data, call flip() to switch to reading data from the buffer:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(8);
@@ -127,9 +127,9 @@ System.out.println(buffer.limit());    // 4
 System.out.println(buffer.remaining()); // 4
 ~~~
 
-Khi FileChannel ghi buffer, nó đọc các byte từ buffer.position() đến buffer.limit(). Sau mỗi lần ghi, buffer.position() tăng theo số byte thực tế đã ghi.
+When FileChannel writes a buffer, it reads bytes from buffer.position() up to buffer.limit(). After each write, buffer.position() advances by the number of bytes actually written.
 
-Khi FileChannel đọc vào buffer, nó ghi byte tại buffer.position() rồi tăng position. Sau khi đọc xong, gọi flip() để đọc dữ liệu vừa nhận:
+When FileChannel reads into a buffer, it writes bytes starting at buffer.position() and advances position. After reading finishes, call flip() to read the received data:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(32);
@@ -142,11 +142,11 @@ while (buffer.hasRemaining()) {
 }
 ~~~
 
-Nếu cần tái sử dụng buffer để đọc lần tiếp theo, clear() đặt position về 0 và limit về capacity. clear() không xóa dữ liệu trong bộ nhớ; nó chỉ đặt lại trạng thái buffer.
+If you need to reuse the buffer for a subsequent read, clear() resets position to 0 and limit to capacity. clear() does not erase data in memory; it only resets the buffer state.
 
-## 4. Thực hành ghi và đọc một vùng byte theo offset
+## 4. Practicing Writing and Reading a Byte Region by Offset
 
-Tạo file FileChannelRangeDemo.java. Ví dụ sau ghi một prefix và nội dung UTF-8 vào file, sau đó đọc lại đúng vùng byte của nội dung.
+Create a file named FileChannelRangeDemo.java. The example below writes a prefix and UTF-8 content to a file, then reads back the exact byte region of the content.
 
 ~~~java
 import java.io.EOFException;
@@ -267,14 +267,14 @@ public class FileChannelRangeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~sh
 javac FileChannelRangeDemo.java
 java FileChannelRangeDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 File size: 24
@@ -282,20 +282,20 @@ Channel position: 0
 Xin chào Java 26
 ~~~
 
-Độ dài file ở ví dụ được tính theo byte UTF-8. Chuỗi tiếng Việt có ký tự có thể chiếm nhiều byte, do đó không dùng String.length() để tính offset hoặc length của file. Hãy chuyển chuỗi thành byte[] bằng charset cụ thể rồi lấy độ dài mảng byte.
+The file length in this example is measured in UTF-8 bytes. Vietnamese strings contain characters that can occupy multiple bytes, so do not use String.length() to compute file offsets or lengths. Convert the string to a byte[] using a specific charset and take the byte array's length.
 
-Các helper trong ví dụ có hai trách nhiệm:
+The helpers in this example have two responsibilities:
 
-- writeFully tiếp tục ghi cho đến khi ByteBuffer hết dữ liệu. Offset file tăng theo số byte thực tế đã ghi.
-- readExactly tiếp tục đọc đến khi nhận đủ số byte yêu cầu. Nếu file ngắn hơn vùng được yêu cầu, helper báo EOFException thay vì âm thầm trả về dữ liệu thiếu.
+- writeFully keeps writing until the ByteBuffer has no remaining data. The file offset advances by the actual number of bytes written.
+- readExactly keeps reading until the requested number of bytes is received. If the file is shorter than the requested region, the helper throws EOFException instead of silently returning incomplete data.
 
-FileChannel là channel dạng blocking. Với buffer còn dữ liệu, một lần gọi vẫn có thể xử lý ít hơn số byte yêu cầu; vì vậy vòng lặp kiểm tra hasRemaining là cần thiết. Nhánh xử lý kết quả 0 tránh giả định rằng mọi lời gọi đều tiến triển ngay trong một lần gọi.
+FileChannel is a blocking channel. With data remaining in the buffer, a single call may still process fewer bytes than requested; thus looping on hasRemaining is necessary. Handling a 0 return avoids assuming every call makes forward progress in a single invocation.
 
-## 5. Offset và length với dữ liệu UTF-8
+## 5. Offset and Length with UTF-8 Data
 
-Offset và length của FileChannel luôn là byte offset. Chúng không đại diện cho vị trí ký tự trong String.
+FileChannel offsets and lengths are always byte offsets. They do not represent character indices in a String.
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = "AéViệt";
@@ -305,34 +305,34 @@ System.out.println(text.length());
 System.out.println(utf8.length);
 ~~~
 
-Hai giá trị có thể khác nhau vì ký tự ngoài ASCII thường được mã hóa thành nhiều byte trong UTF-8. Một ứng dụng cần đọc một đoạn văn bản từ file phải biết encoding và ranh giới mã hóa. Không nên tùy tiện cắt byte ở giữa một chuỗi mã hóa nhiều byte rồi giải mã như một chuỗi độc lập.
+The two values differ because non-ASCII characters are typically encoded as multiple bytes in UTF-8. An application reading a text segment from a file must know the encoding and encoding boundaries. Never arbitrarily slice bytes in the middle of a multi-byte sequence and decode it as a standalone string.
 
-Với file văn bản có cấu trúc, offset byte nên được xác định từ định dạng file hoặc từ quá trình mã hóa. Nếu chỉ muốn đọc theo dòng hoặc ký tự, API cấp cao như Files.newBufferedReader phù hợp hơn; FileChannel hữu ích khi định dạng hoặc yêu cầu hiệu năng đòi hỏi truy cập theo byte.
+For structured text files, byte offsets should come from the file format or from the encoding process itself. If you only want to read by lines or characters, higher-level APIs like Files.newBufferedReader are more appropriate; FileChannel is useful when the format or performance requirements demand byte-level access.
 
-## 6. Đọc đúng length và xử lý EOF
+## 6. Reading the Exact Length and Handling EOF
 
-Một lời gọi read không có nghĩa là buffer sẽ được lấp đầy. Giá trị trả về phải được kiểm tra:
+A single read call does not guarantee that the buffer will be filled. The return value must be checked:
 
-| Kết quả | Ý nghĩa |
+| Return Value | Meaning |
 |---|---|
-| Số dương | Số byte thực tế đã đọc |
-| 0 | Không có byte được đọc trong lần gọi đó |
-| -1 | Đã đến cuối file đối với vị trí đọc |
+| Positive number | Actual number of bytes read |
+| 0 | No bytes were read in that call |
+| -1 | End of file reached for the read position |
 
-Với positional read, nếu offset lớn hơn hoặc bằng kích thước file thì phương thức trả về -1. Nếu chỉ còn ít byte hơn length mong muốn, lời gọi có thể chỉ trả về số byte còn lại.
+With positional reads, if the offset is greater than or equal to the file size, the method returns -1. If fewer bytes remain than the desired length, the call may return only the remaining bytes.
 
-Có hai chính sách đọc phổ biến:
+There are two common read policies:
 
-- **Read at most length bytes**: đọc tối đa length byte, chấp nhận kết quả ngắn khi gặp EOF.
-- **Read exactly length bytes**: yêu cầu đủ số byte; nếu EOF xuất hiện trước khi đủ dữ liệu thì báo lỗi.
+- **Read at most length bytes**: read up to length bytes, accepting a shorter result when EOF is reached.
+- **Read exactly length bytes**: require the full byte count; if EOF occurs before enough data is read, report an error.
 
-Ví dụ helper readExactly ở trên triển khai chính sách thứ hai. Khi đọc file có thể bị tiến trình khác thay đổi đồng thời, việc kiểm tra size trước chỉ là kiểm tra sớm; vòng lặp vẫn phải xử lý EOF vì kích thước file có thể thay đổi sau đó.
+The readExactly helper above implements the second policy. When reading a file that might be modified concurrently by another process, checking size upfront is only an early check; the loop must still handle EOF because the file size can change afterward.
 
-Đối với buffer lớn hơn giới hạn int hoặc file có kích thước hàng GB, không cấp phát một ByteBuffer khổng lồ chỉ để đọc một vùng. Hãy chia dữ liệu thành chunk có kích thước phù hợp, giữ offset hiện tại và lặp cho đến khi xử lý đủ length hoặc gặp EOF.
+For buffers larger than the int limit or gigabyte-scale files, do not allocate one giant ByteBuffer just to read a region. Split the work into appropriately sized chunks, track the current offset, and loop until the full length is processed or EOF is reached.
 
-## 7. Ghi theo offset và cập nhật file
+## 7. Writing by Offset and Updating Files
 
-Positional write ghi từ offset được chỉ định và không thay đổi channel.position(). Kích thước file tăng nếu ghi vượt qua EOF.
+Positional writes start from the specified offset and do not change channel.position(). The file size grows if writing past EOF.
 
 ~~~java
 ByteBuffer update = ByteBuffer.wrap(
@@ -342,18 +342,18 @@ ByteBuffer update = ByteBuffer.wrap(
 writeFully(channel, 128, update);
 ~~~
 
-Nếu file hiện tại ngắn hơn 128 byte, thao tác ghi có thể mở rộng file. Các byte nằm giữa EOF cũ và vị trí ghi mới có giá trị không xác định theo đặc tả; không dựa vào chúng để lưu dữ liệu có ý nghĩa. Nếu cần vùng đệm có nội dung xác định, hãy ghi rõ các byte đó.
+If the current file is shorter than 128 bytes, the write operation can extend the file. According to the specification, bytes between the old EOF and the new write position have unspecified values; do not rely on them to store meaningful data. If you need padding with defined contents, explicitly write those bytes.
 
-Một số quy tắc quan trọng:
+Several important rules:
 
-- Không dùng offset âm.
-- Kiểm tra phép cộng offset + length để tránh tràn số.
-- Kiểm tra quyền mở file: READ để đọc, WRITE để ghi.
-- Ghi đủ buffer bằng vòng lặp khi yêu cầu toàn bộ dữ liệu.
-- Tránh APPEND nếu cần ghi theo offset. Khi channel ở append mode, hành vi của positional write được đặc tả là không xác định.
-- Chỉ dùng TRUNCATE_EXISTING khi thực sự muốn xóa nội dung cũ lúc mở file.
+- Do not use a negative offset.
+- Check offset + length addition for integer overflow.
+- Verify file open permissions: READ for reading, WRITE for writing.
+- Loop to write the full buffer when all data must be written.
+- Avoid APPEND when writing by offset. When a channel is in append mode, positional write behavior is unspecified by the specification.
+- Use TRUNCATE_EXISTING only when you genuinely want to discard existing contents upon opening the file.
 
-truncate(newSize) chỉ rút ngắn file khi newSize nhỏ hơn kích thước hiện tại. Nếu newSize lớn hơn hoặc bằng kích thước file, file không được mở rộng. Nếu channel position lớn hơn newSize sau khi truncate, position được đưa về newSize.
+truncate(newSize) shrinks the file only when newSize is less than the current size. If newSize is greater than or equal to the file size, the file is not extended. If the channel position is greater than newSize after truncation, the position is moved back to newSize.
 
 ~~~java
 try (FileChannel channel = FileChannel.open(
@@ -367,11 +367,11 @@ try (FileChannel channel = FileChannel.open(
 }
 ~~~
 
-truncate là thao tác làm mất dữ liệu ở phần cuối file. Không gọi nó trong luồng cập nhật nếu chưa xác định rõ kích thước mới và hậu quả.
+truncate discards data at the end of the file. Do not call it in an update flow without clearly establishing the new size and its consequences.
 
-## 8. Sao chép một vùng file với transferTo
+## 8. Copying a File Region with transferTo
 
-Khi cần chuyển một vùng byte từ FileChannel sang WritableByteChannel khác, transferTo có thể tận dụng tối ưu của hệ điều hành và filesystem.
+When transferring a byte region from a FileChannel to another WritableByteChannel, transferTo can leverage operating system and filesystem optimizations.
 
 ~~~java
 long transferred = source.transferTo(
@@ -381,13 +381,13 @@ long transferred = source.transferTo(
 );
 ~~~
 
-Các tham số:
+Parameters:
 
-- sourceOffset: offset bắt đầu trong file nguồn.
-- requestedLength: số byte tối đa muốn chuyển.
-- target: channel đích đang mở để ghi.
+- sourceOffset: starting offset in the source file.
+- requestedLength: maximum number of bytes to transfer.
+- target: destination channel opened for writing.
 
-transferTo không thay đổi channel position của nguồn. Phương thức có thể chuyển ít byte hơn requestedLength hoặc trả về 0, tùy trạng thái channel và nền tảng. Vì vậy, khi cần chuyển đủ một vùng, phải lặp và cập nhật offset cũng như số byte còn lại:
+transferTo does not modify the source's channel position. The method may transfer fewer bytes than requestedLength or return 0, depending on channel state and platform. Therefore, when you need to transfer an entire region, loop and update both the offset and remaining byte count:
 
 ~~~java
 static long transferFully(
@@ -422,11 +422,11 @@ static long transferFully(
 }
 ~~~
 
-Hàm trả về số byte thực tế đã chuyển. Nếu kết quả nhỏ hơn length, caller phải xác định nguyên nhân: EOF ở nguồn, target không nhận thêm dữ liệu hoặc điều kiện I/O của nền tảng. Không được giả định transferTo luôn chuyển hết dữ liệu trong một lần gọi.
+The method returns the actual number of bytes transferred. If the result is less than length, the caller must determine why: EOF on the source, target not accepting more data, or platform I/O conditions. Never assume transferTo always transfers all data in a single call.
 
-## 9. Quyền sở hữu và đóng FileChannel
+## 9. Ownership and Closing FileChannel
 
-FileChannel là tài nguyên hệ thống, nên phải có một nơi chịu trách nhiệm đóng nó. Mẫu thông dụng là thành phần mở channel sở hữu vòng đời channel và dùng try-with-resources:
+FileChannel is a system resource, so a single place must be responsible for closing it. The standard pattern is for the component that opens the channel to own its lifecycle and use try-with-resources:
 
 ~~~java
 Path path = Path.of("data.bin");
@@ -441,18 +441,18 @@ try (FileChannel channel = FileChannel.open(
 }
 ~~~
 
-Khi rời khỏi khối try, channel được đóng kể cả khi có exception. Không dựa vào garbage collection để giải phóng file descriptor; thời điểm GC chạy không xác định và không phải cơ chế quản lý tài nguyên.
+Upon leaving the try block, the channel is closed even if an exception occurs. Do not rely on garbage collection to release file descriptors; GC timing is nondeterministic and is not a resource management mechanism.
 
-### 9.1. Quy ước owner và borrower
+### 9.1. Owner and Borrower Convention
 
-Một quy ước dễ duy trì trong codebase:
+A maintainable convention in a codebase:
 
-- **Owner** là thành phần gọi FileChannel.open và chịu trách nhiệm đóng channel.
-- **Borrower** là hàm nhận FileChannel từ bên ngoài để thực hiện công việc; hàm đó không tự đóng channel nếu hợp đồng API không nói rõ quyền sở hữu được chuyển giao.
-- Khi owner truyền channel vào nhiều hàm, các hàm đó chỉ thao tác trong thời gian channel còn mở.
-- Không giữ tham chiếu channel để dùng sau khi owner đã thoát khỏi try-with-resources.
+- **Owner** is the component that calls FileChannel.open and is responsible for closing the channel.
+- **Borrower** is a function receiving a FileChannel from outside to do work; that function must not close the channel unless the API contract explicitly states ownership is transferred.
+- When the owner passes the channel to multiple functions, those functions operate only while the channel remains open.
+- Do not retain a reference to the channel for use after the owner has exited try-with-resources.
 
-Ví dụ hàm chỉ mượn channel:
+Example of a function that only borrows the channel:
 
 ~~~java
 static long readHeader(
@@ -463,7 +463,7 @@ static long readHeader(
 }
 ~~~
 
-Hàm này không đóng channel. Caller vẫn sở hữu và quản lý vòng đời:
+This function does not close the channel. The caller retains ownership and manages the lifecycle:
 
 ~~~java
 try (FileChannel channel = FileChannel.open(
@@ -475,11 +475,11 @@ try (FileChannel channel = FileChannel.open(
 }
 ~~~
 
-Java không có hệ thống kiểu ownership để compiler tự ngăn mọi trường hợp đóng nhầm tài nguyên. Vì vậy, quy ước API và phạm vi try-with-resources cần được thiết kế rõ ràng.
+Java does not have an ownership type system that lets the compiler prevent every accidental resource close. Therefore, API conventions and try-with-resources scopes must be designed clearly.
 
-### 9.2. Wrapper stream cũng có thể đóng channel
+### 9.2. Stream Wrappers Can Also Close the Channel
 
-Channels.newInputStream(channel) và Channels.newOutputStream(channel) tạo stream dựa trên channel. Khi đóng stream wrapper, channel nền cũng bị đóng.
+Channels.newInputStream(channel) and Channels.newOutputStream(channel) create streams backed by a channel. Closing the wrapper stream also closes the underlying channel.
 
 ~~~java
 FileChannel channel = FileChannel.open(
@@ -491,23 +491,23 @@ try (var input = java.nio.channels.Channels.newInputStream(channel)) {
     input.transferTo(System.out);
 }
 
-// Channel đã bị đóng cùng với input stream.
+// The channel was closed along with the input stream.
 System.out.println(channel.isOpen()); // false
 ~~~
 
-Không nên đặt cả wrapper và channel vào hai phạm vi try-with-resources độc lập nếu không thiết kế rõ quan hệ sở hữu. Đóng wrapper sẽ đóng channel; việc đóng channel thêm lần nữa không gây hại trong trường hợp thông thường, nhưng hai owner độc lập dễ làm code khó hiểu và dễ đóng tài nguyên quá sớm.
+Do not place both the wrapper and the channel in two independent try-with-resources blocks unless ownership is clearly designed. Closing the wrapper closes the channel; closing the channel a second time is normally harmless, yet two independent owners make code harder to understand and risk closing the resource prematurely.
 
-Nếu muốn chuyển đổi giữa byte channel và stream, hãy xác định rõ wrapper nào chịu trách nhiệm đóng channel. Đọc Javadoc của phương thức Channels tương ứng vì hành vi đóng của từng adapter được mô tả cụ thể.
+When converting between byte channels and streams, clarify which wrapper is responsible for closing the channel. Read the Javadoc of the corresponding Channels method because each adapter's closing behavior is explicitly documented.
 
-### 9.3. Channel lấy từ stream hoặc RandomAccessFile
+### 9.3. Channels Obtained from Streams or RandomAccessFile
 
-FileChannel có thể được lấy từ FileInputStream, FileOutputStream hoặc RandomAccessFile thông qua getChannel(). Khi đó channel và đối tượng nguồn cùng chia sẻ trạng thái file. Thay đổi vị trí hoặc nội dung qua một bên được phản ánh ở bên kia; đóng channel cũng đóng đối tượng nguồn.
+A FileChannel can be obtained from FileInputStream, FileOutputStream, or RandomAccessFile via getChannel(). In that case, the channel and the source object share file state. Position or content changes through one side are reflected on the other; closing the channel also closes the source object.
 
-Đối với code mới, thường nên mở trực tiếp bằng FileChannel.open(Path, OpenOption...) để quyền mở file và vòng đời tài nguyên rõ ràng. Chỉ dùng getChannel() khi cần tích hợp với một stream hoặc RandomAccessFile đang được quản lý theo hợp đồng có sẵn.
+For new code, it is usually better to open directly with FileChannel.open(Path, OpenOption...) so file open permissions and resource lifecycles are explicit. Use getChannel() only when integrating with an existing stream or RandomAccessFile managed under an established contract.
 
-## 10. Dùng FileChannel sau khi tải file bằng HttpClient
+## 10. Using FileChannel After Downloading a File with HttpClient
 
-Trong ứng dụng HTTP Client, BodyHandlers.ofFile(Path) có thể ghi response body trực tiếp ra file. Sau khi request hoàn tất thành công, có thể mở FileChannel để đọc header hoặc một vùng byte cụ thể mà không nạp toàn bộ file vào heap.
+In an HTTP Client application, BodyHandlers.ofFile(Path) can write the response body directly to a file. Once the request completes successfully, you can open a FileChannel to read a header or a specific byte region without loading the entire file into heap memory.
 
 ~~~java
 import java.net.URI;
@@ -559,60 +559,59 @@ public class DownloadAndInspect {
 }
 ~~~
 
-BodyHandlers.ofFile quản lý việc ghi response body theo cơ chế của HTTP Client. Chỉ mở FileChannel sau khi response hoàn tất để đọc file đã tải. Nếu cần tải xuống an toàn trong môi trường production, hãy bổ sung xác thực status, giới hạn dung lượng, xử lý file tạm và thay thế file đích theo chính sách của ứng dụng.
+BodyHandlers.ofFile manages writing the response body according to the HTTP Client's mechanics. Open the FileChannel only after the response completes to read the downloaded file. For safe downloads in production environments, add status validation, size limits, temporary file handling, and target file replacement according to application policy.
 
-Ví dụ này không giả định HTTP/3. HTTP Client có thể dùng phiên bản HTTP được thương lượng hoặc chọn theo cấu hình. Việc dùng FileChannel để đọc file sau download độc lập với giao thức HTTP đã vận chuyển response.
+This example does not assume HTTP/3. The HTTP Client may use whichever HTTP version is negotiated or selected by configuration. Using FileChannel to read a downloaded file is independent of the HTTP protocol that transported the response.
 
-## 11. Đồng thời và tính nhất quán
+## 11. Concurrency and Consistency
 
-FileChannel an toàn cho việc sử dụng từ nhiều thread, nhưng cần phân biệt an toàn ở mức đối tượng với tính đúng đắn của thao tác dữ liệu.
+FileChannel is safe for concurrent use by multiple threads, but you must distinguish object-level thread safety from the correctness of data operations.
 
-- Relative read/write dùng chung channel position. Nếu nhiều thread cùng di chuyển vị trí hoặc đọc ghi tương đối, thứ tự thao tác có thể không phù hợp với logic ứng dụng.
-- Positional read/write không thay đổi channel position, phù hợp hơn khi các tác vụ thao tác trên các vùng byte độc lập.
-- Hai positional write vào cùng vùng vẫn có thể ghi đè dữ liệu của nhau; cần phân vùng công việc hoặc cơ chế đồng bộ ở tầng ứng dụng.
-- FileChannel có thể được đóng từ thread khác. I/O đang chờ có thể kết thúc bằng exception liên quan đến đóng channel hoặc interrupt.
-- FileChannel lock là khóa vùng file phục vụ phối hợp với process khác; không nên dùng nó như cơ chế khóa giữa các thread trong cùng JVM.
+- Relative read/write operations share the channel position. If multiple threads move the position or perform relative I/O concurrently, the operation order may not match application logic.
+- Positional read/write operations do not alter the channel position, making them better suited when tasks operate on independent byte regions.
+- Two positional writes to the same region can still overwrite each other's data; partition work or synchronize at the application layer.
+- A FileChannel can be closed from another thread. Pending I/O may terminate with an exception related to channel closure or interruption.
+- FileChannel locks lock file regions to coordinate with other processes; do not use them as a locking mechanism between threads within the same JVM.
 
-Nếu nhiều thread ghi vào các offset không giao nhau, positional I/O giúp tránh tranh chấp channel position. Tuy nhiên, nếu chúng cùng cập nhật metadata hoặc kích thước file, ứng dụng vẫn cần kiểm soát thứ tự và tính nguyên tử theo yêu cầu dữ liệu.
+If multiple threads write to non-overlapping offsets, positional I/O avoids contention over the channel position. However, if they also update metadata or file size together, the application still needs to control ordering and atomicity according to data requirements.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Đọc nhầm vùng dữ liệu | Dùng ByteBuffer.position như file offset | Truyền file offset riêng vào read/write positional |
-| Buffer ghi ra file rỗng | Quên put dữ liệu hoặc buffer đã ở position cuối | Kiểm tra remaining và trạng thái buffer trước write |
-| Đọc buffer thấy không có dữ liệu | Quên flip sau khi đọc từ channel | Gọi flip trước khi get dữ liệu |
-| Chỉ ghi được một phần buffer | Một lần write không bảo đảm ghi hết | Lặp đến khi source.hasRemaining() là false |
-| Kết quả đọc ngắn hơn length | EOF trước khi đủ byte hoặc file thay đổi | Chọn chính sách read-at-most hoặc read-exactly và kiểm tra kết quả |
-| Dữ liệu tiếng Việt bị lỗi | Tính offset bằng số ký tự thay vì byte UTF-8 | Tính offset/length từ byte[] được mã hóa cùng charset |
-| Channel position thay đổi ngoài dự kiến | Dùng relative I/O ở nơi cần positional I/O | Dùng read(buffer, offset) hoặc write(buffer, offset) |
-| ClosedChannelException | Dùng channel sau khi owner hoặc wrapper đã đóng | Xem lại phạm vi try-with-resources và quy ước ownership |
-| Ghi nhầm cuối file thay vì offset | Mở channel ở append mode | Không kết hợp APPEND với positional write |
-| File bị mất phần cuối | Dùng TRUNCATE_EXISTING hoặc truncate sai kích thước | Kiểm tra open options và kích thước trước khi ghi |
-| Chuyển file không đủ byte | transferTo có thể chuyển ít hơn count | Lặp, cập nhật position/remaining và kiểm tra EOF |
-| Nhiều thread ghi đè nhau | Các vùng ghi giao nhau hoặc chia sẻ trạng thái không được điều phối | Phân vùng offset hoặc đồng bộ hóa ở tầng ứng dụng |
+| Reading the wrong data region | Using ByteBuffer.position as the file offset | Pass a separate file offset to positional read/write |
+| Buffer writes empty data to file | Forgot to put data or buffer is already at the end position | Check remaining and buffer state before writing |
+| Reading buffer yields no data | Forgot flip after reading from the channel | Call flip before getting data |
+| Only part of the buffer is written | A single write does not guarantee writing everything | Loop until source.hasRemaining() is false |
+| Read returns fewer bytes than length | EOF reached before enough bytes or file changed | Choose read-at-most or read-exactly policy and check the result |
+| Vietnamese text becomes corrupted | Computing offsets by character count instead of UTF-8 bytes | Compute offset/length from byte[] encoded with the same charset |
+| Channel position changes unexpectedly | Using relative I/O where positional I/O is needed | Use read(buffer, offset) or write(buffer, offset) |
+| ClosedChannelException | Using the channel after the owner or wrapper closed it | Review try-with-resources scopes and ownership conventions |
+| Writing to end of file instead of offset | Channel opened in append mode | Do not combine APPEND with positional writes |
+| End of file lost | Using TRUNCATE_EXISTING or truncating to the wrong size | Check open options and size before writing |
+| File transfer transfers fewer bytes | transferTo may transfer less than count | Loop, update position/remaining, and check for EOF |
+| Multiple threads overwrite each other | Write ranges overlap or shared state is uncoordinated | Partition offsets or synchronize at the application layer |
 
-## 13. Checklist trước khi đưa FileChannel vào sử dụng
+## 13. Pre-Production Checklist for FileChannel
 
-- [ ] Offset và length đều được hiểu là số byte.
-- [ ] Đã xác định dùng relative I/O hay positional I/O.
-- [ ] Không nhầm file offset với ByteBuffer.position().
-- [ ] Buffer được flip trước khi đọc dữ liệu đã nhận.
-- [ ] Vòng lặp xử lý partial read/write và EOF.
-- [ ] Phép cộng offset + length được kiểm tra tràn số khi dữ liệu đến từ bên ngoài.
-- [ ] Charset được xác định rõ khi xử lý văn bản.
-- [ ] Open options chỉ cấp quyền cần thiết và không vô tình truncate hoặc append.
-- [ ] Một owner rõ ràng chịu trách nhiệm đóng FileChannel.
-- [ ] Wrapper stream được coi là có khả năng đóng channel nền.
-- [ ] Các thao tác đồng thời không ghi chồng lên vùng dữ liệu ngoài ý muốn.
-- [ ] Với transferTo/transferFrom, đã xử lý trường hợp chỉ chuyển một phần dữ liệu.
-- [ ] Project dùng API FileChannel ổn định, không cần bật preview hoặc incubator.
+- [ ] Both offset and length are understood as byte counts.
+- [ ] Decided between relative I/O and positional I/O.
+- [ ] File offset is not confused with ByteBuffer.position().
+- [ ] Buffer is flipped before reading received data.
+- [ ] Loops handle partial reads/writes and EOF.
+- [ ] Addition of offset + length is checked for overflow when inputs come from external sources.
+- [ ] Charset is explicitly specified when handling text.
+- [ ] Open options grant only necessary permissions and do not accidentally truncate or append.
+- [ ] One clear owner is responsible for closing FileChannel.
+- [ ] Wrapper streams are treated as capable of closing the underlying channel.
+- [ ] Concurrent operations do not unintentionally overwrite overlapping data regions.
+- [ ] For transferTo/transferFrom, partial transfers are handled.
+- [ ] The project uses the stable FileChannel API without enabling preview or incubator features.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 26 FileChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): vị trí file, positional I/O, kích thước, truncate, transfer, đồng thời và quan hệ với stream.
-- [Java SE 26 ByteBuffer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html): capacity, position, limit, remaining, flip và trạng thái buffer.
-- [Java SE 26 Channels API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Channels.html): chuyển đổi giữa channel và stream, bao gồm quy tắc đóng tài nguyên.
-- [Java SE 26 StandardOpenOption API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/StandardOpenOption.html): các tùy chọn mở file.
-- [Java SE 26 HttpResponse.BodyHandlers API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): ghi response body ra file bằng HTTP Client.
-
+- [Java SE 26 FileChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): file position, positional I/O, size, truncate, transfer, concurrency, and stream relationships.
+- [Java SE 26 ByteBuffer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html): capacity, position, limit, remaining, flip, and buffer state.
+- [Java SE 26 Channels API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Channels.html): converting between channels and streams, including resource-closing rules.
+- [Java SE 26 StandardOpenOption API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/StandardOpenOption.html): file open options.
+- [Java SE 26 HttpResponse.BodyHandlers API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): writing response bodies to files with the HTTP Client.

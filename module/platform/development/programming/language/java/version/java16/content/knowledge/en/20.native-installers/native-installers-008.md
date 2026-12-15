@@ -1,32 +1,32 @@
-# Metadata, shortcut và dependency hệ điều hành cho gói Linux
+# Metadata, Shortcuts, and OS Dependencies for Linux Packages
 
-Khi đóng gói ứng dụng Java thành DEB hoặc RPM bằng **jpackage**, cần khai báo metadata của package, cách ứng dụng xuất hiện trong menu desktop và các thư viện hệ thống mà ứng dụng yêu cầu. Những thông tin này giúp package manager nhận diện gói, hiển thị thông tin phát hành, kiểm tra dependency và hỗ trợ người dùng tìm launcher sau khi cài đặt.
+When packaging a Java application into DEB or RPM with **jpackage**, you must declare package metadata, how the application appears in the desktop menu, and the system libraries the application requires. This information helps package managers identify the package, display release information, verify dependencies, and help users find the launcher after installation.
 
-Các tùy chọn Linux quan trọng gồm **--linux-package-name**, **--linux-deb-maintainer**, **--linux-menu-group**, **--linux-package-deps**, **--linux-rpm-license-type**, **--linux-app-release**, **--linux-app-category** và **--linux-shortcut**. Một số tùy chọn chỉ có ý nghĩa với DEB hoặc RPM; không nên áp dụng máy móc cùng một giá trị cho cả hai họ package.
+Key Linux options include **--linux-package-name**, **--linux-deb-maintainer**, **--linux-menu-group**, **--linux-package-deps**, **--linux-rpm-license-type**, **--linux-app-release**, **--linux-app-category**, and **--linux-shortcut**. Some options apply only to DEB or RPM; do not mechanically apply identical values to both package families.
 
-Trong module Java 16, jpackage đã là công cụ đóng gói ổn định và các tùy chọn Linux này vẫn có ích trong quy trình phát hành Java hiện đại. Bài này tập trung vào metadata, desktop entry, shortcut, dependency hệ điều hành và cách kiểm tra nội dung package. Cần phân biệt dependency của package Linux với dependency Java được đóng gói trong JAR hoặc runtime image.
+In the Java 16 module, jpackage is already a stable packaging tool and these Linux options remain useful in modern Java release workflows. This lesson focuses on metadata, desktop entries, shortcuts, OS dependencies, and inspecting package contents. Be careful to distinguish Linux package dependencies from Java dependencies bundled inside the JAR or runtime image.
 
-## 1. Metadata của DEB và RPM có vai trò gì?
+## 1. What Role Does DEB and RPM Metadata Play?
 
-DEB và RPM đều lưu metadata để hệ thống quản lý package hiểu ứng dụng là gì, phiên bản nào đang được cài, ai duy trì package và những package nào phải có trước khi cài.
+Both DEB and RPM store metadata so the package management system understands what the application is, which version is being installed, who maintains the package, and which packages must be present prior to installation.
 
-| Thông tin | DEB | RPM | Mục đích |
+| Information | DEB | RPM | Purpose |
 |---|---|---|---|
-| Tên package | Package | Name | Định danh ổn định để cài, nâng cấp và gỡ package. |
-| Phiên bản | Version | Version | Phiên bản phát hành của ứng dụng. |
-| Bản sửa đổi package | Debian revision trong Version | Release | Phân biệt lần đóng gói lại khi phiên bản ứng dụng không đổi. |
-| Maintainer | Maintainer | Thông tin vendor/packager tùy metadata | Cho biết đơn vị duy trì hoặc phát hành package. |
-| Dependency | Depends | Requires | Khai báo package hoặc capability cần có. |
-| Phân loại | Section | Group trong spec | Metadata phân loại package theo hệ sinh thái. |
-| License | Thông tin copyright/license trong package | License | Mô tả giấy phép của phần mềm được đóng gói. |
+| Package name | Package | Name | Stable identifier for installing, upgrading, and removing the package. |
+| Version | Version | Version | Release version of the application. |
+| Package revision | Debian revision in Version | Release | Distinguishes rebuilds when the application version has not changed. |
+| Maintainer | Maintainer | Vendor/packager info depending on metadata | Indicates who maintains or releases the package. |
+| Dependency | Depends | Requires | Declares required packages or capabilities. |
+| Category | Section | Group in spec | Metadata classifying the package within the ecosystem. |
+| License | Copyright/license info in package | License | Describes the license of the packaged software. |
 
-Metadata không thay thế nội dung ứng dụng. Ví dụ, **--linux-package-deps** không đóng gói thư viện vào JAR và cũng không thêm Java module vào runtime. Nó khai báo yêu cầu với package manager của hệ điều hành.
+Metadata does not replace application contents. For example, **--linux-package-deps** neither bundles libraries into the JAR nor adds Java modules to the runtime. It declares requirements to the operating system's package manager.
 
-## 2. Đặt tên package ổn định bằng --linux-package-name
+## 2. Setting a Stable Package Name with --linux-package-name
 
-**--name** là tên ứng dụng dùng trong quá trình đóng gói. **--linux-package-name** đặt tên package Linux. Hai tên có thể giống nhau nhưng không bắt buộc phải giống.
+**--name** is the application name used during packaging. **--linux-package-name** sets the Linux package name. The two names can match, though they are not required to be identical.
 
-Ví dụ:
+Example:
 
 ~~~bash
 jpackage \
@@ -40,26 +40,26 @@ jpackage \
   --dest dist
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Inventory Desk là tên ứng dụng hiển thị.
-- inventory-desk là tên package mà công cụ quản lý gói sử dụng.
-- 1.4.0 là phiên bản ứng dụng/package.
+- Inventory Desk is the displayed application name.
+- inventory-desk is the package name used by package management tools.
+- 1.4.0 is the application/package version.
 
-Nên giữ package name ổn định qua các bản phát hành. Nếu đổi tên package giữa hai phiên bản, hệ thống có thể xem đó là package khác, khiến nâng cấp, dependency hoặc script triển khai không còn hoạt động như mong đợi.
+Keep the package name stable across releases. Changing the package name between two versions can cause the system to treat them as different packages, breaking upgrades, dependencies, or deployment scripts.
 
-Đặt tên theo quy ước của hệ package đích. Với Debian, tên package thường dùng chữ thường, chữ số, dấu cộng, dấu trừ và dấu chấm theo quy tắc Debian Policy. Với RPM, kiểm tra quy tắc đặt tên của bản phân phối mục tiêu.
+Name packages following the target package system's conventions. For Debian, package names typically use lowercase letters, digits, plus signs, hyphens, and periods per Debian Policy. For RPM, verify naming conventions for the target distribution.
 
-Nếu bỏ **--linux-package-name**, jpackage mặc định dùng tên ứng dụng. Khi tên hiển thị có khoảng trắng hoặc ký tự không phù hợp với quy ước package, nên đặt package name tường minh.
+If **--linux-package-name** is omitted, jpackage defaults to the application name. When the display name contains spaces or characters incompatible with package naming rules, set an explicit package name.
 
-## 3. Phiên bản ứng dụng và revision của package
+## 3. Application Version and Package Revision
 
-**--app-version** đặt phiên bản ứng dụng/package. **--linux-app-release** đặt revision của package:
+**--app-version** sets the application/package version. **--linux-app-release** sets the package revision:
 
-- Với RPM, giá trị được dùng cho trường Release.
-- Với DEB, giá trị được dùng làm Debian revision trong trường Version.
+- For RPM, the value is used for the Release field.
+- For DEB, the value is used as the Debian revision in the Version field.
 
-Ví dụ:
+Example:
 
 ~~~bash
 jpackage \
@@ -74,21 +74,21 @@ jpackage \
   --dest dist
 ~~~
 
-Phiên bản DEB được tạo có thể thể hiện theo dạng 1.4.0-1. Nếu cần đóng gói lại cùng phiên bản ứng dụng để sửa metadata hoặc thay đổi cách đóng gói, có thể tăng revision package theo chính sách phát hành.
+The resulting DEB version may be represented as 1.4.0-1. If you need to repackage the same application version to fix metadata or packaging layout, increment the package revision per release policy.
 
-Ví dụ chuỗi phát hành:
+Example release sequence:
 
-| Phiên bản ứng dụng | Package revision | Ý nghĩa |
+| Application Version | Package Revision | Meaning |
 |---|---:|---|
-| 1.4.0 | 1 | Lần đóng gói đầu tiên. |
-| 1.4.0 | 2 | Đóng gói lại cùng phiên bản ứng dụng. |
-| 1.5.0 | 1 | Phiên bản ứng dụng mới. |
+| 1.4.0 | 1 | First packaging build. |
+| 1.4.0 | 2 | Repackaging of the same application version. |
+| 1.5.0 | 1 | New application version. |
 
-Không dùng revision package để thay thế version ứng dụng. Giữ hai khái niệm riêng giúp package manager so sánh phiên bản đúng và giúp người vận hành nhận biết bản sửa đổi đóng gói.
+Do not use the package revision as a substitute for the application version. Keeping both concepts separate helps package managers compare versions properly and helps operators identify packaging revisions.
 
-## 4. Khai báo maintainer cho DEB
+## 4. Declaring the Maintainer for DEB
 
-**--linux-deb-maintainer** đặt thông tin maintainer trong metadata của gói DEB. Giá trị thường là địa chỉ email liên hệ của đơn vị duy trì package.
+**--linux-deb-maintainer** sets the maintainer field in DEB package metadata. The value is typically a contact email address for the team maintaining the package.
 
 ~~~bash
 jpackage \
@@ -103,15 +103,15 @@ jpackage \
   --dest dist
 ~~~
 
-Hãy dùng địa chỉ liên hệ thực tế mà người dùng hoặc bộ phận quản trị có thể sử dụng. Không để email minh họa như packages@example.com trong package phát hành thật.
+Use a real contact address that users or administrators can reach. Do not leave illustrative emails like packages@example.com in production release packages.
 
-Tùy chọn này dành cho DEB. Không dùng nó để thay thế trường vendor chung hoặc trường license của RPM.
+This option is specific to DEB. Do not use it to replace general vendor fields or the RPM license field.
 
-## 5. Khai báo license cho RPM
+## 5. Declaring the License for RPM
 
-**--linux-rpm-license-type** đặt giá trị trường License trong metadata RPM. Giá trị phải mô tả giấy phép thực tế của ứng dụng và các thành phần được phân phối cùng.
+**--linux-rpm-license-type** sets the License field in RPM metadata. The value must accurately describe the license of the application and its bundled components.
 
-Ví dụ:
+Example:
 
 ~~~bash
 jpackage \
@@ -126,18 +126,18 @@ jpackage \
   --dest dist
 ~~~
 
-Apache-2.0 chỉ là ví dụ. Nếu ứng dụng sử dụng giấy phép khác, hãy khai báo đúng giấy phép đó và rà soát license của thư viện đi kèm theo chính sách phân phối.
+Apache-2.0 is only an example. If the application uses another license, declare that exact license and audit the licenses of bundled libraries per distribution policy.
 
-Trường License là metadata pháp lý. Nó không tự động cấp quyền sử dụng phần mềm, không thay thế file license và không chứng minh toàn bộ dependency đều tương thích với giấy phép của ứng dụng.
+The License field is legal metadata. It does not automatically grant usage rights, does not replace license files, and does not prove all dependencies are compatible with the application's license.
 
-## 6. Phân loại package bằng --linux-app-category
+## 6. Classifying Packages with --linux-app-category
 
-**--linux-app-category** đặt thông tin phân loại package:
+**--linux-app-category** sets package classification metadata:
 
-- Với DEB, giá trị được ghi vào trường Section của control metadata.
-- Với RPM, giá trị được dùng cho trường Group trong spec.
+- For DEB, the value is written into the Section field of control metadata.
+- For RPM, the value is used for the Group field in the spec.
 
-Ví dụ với DEB:
+Example with DEB:
 
 ~~~bash
 jpackage \
@@ -152,13 +152,13 @@ jpackage \
   --dest dist
 ~~~
 
-utils là ví dụ về Section của Debian. Chọn giá trị theo cách phân loại mà repository hoặc bản phân phối mục tiêu sử dụng.
+utils is an example of a Debian Section. Choose a value matching the classification used by the target repository or distribution.
 
-Không nhầm **--linux-app-category** với **--linux-menu-group**. Section của DEB hoặc Group trong RPM là metadata package; chúng không phải cấu hình shortcut hay dependency. Trường Group của RPM chủ yếu mang tính mô tả và không nên dùng để quyết định vị trí ứng dụng trong menu desktop.
+Do not confuse **--linux-app-category** with **--linux-menu-group**. Debian Section or RPM Group is package metadata; it is neither shortcut configuration nor dependency configuration. The RPM Group field is mainly descriptive and should not be used to control where an application appears in desktop menus.
 
-## 7. Đưa ứng dụng vào menu desktop bằng --linux-menu-group
+## 7. Placing the Application in the Desktop Menu with --linux-menu-group
 
-**--linux-menu-group** xác định nhóm menu mà ứng dụng được đặt vào trong môi trường desktop Linux:
+**--linux-menu-group** specifies the menu group where the application is placed in Linux desktop environments:
 
 ~~~bash
 jpackage \
@@ -173,13 +173,13 @@ jpackage \
   --dest dist
 ~~~
 
-Nếu không chỉ định nhóm menu, jpackage có thể đưa ứng dụng vào nhóm Unknown trong menu do môi trường desktop/window manager cung cấp. Chọn nhóm phù hợp với chức năng ứng dụng và kiểm tra cách desktop environment hiển thị sau khi cài.
+If no menu group is specified, jpackage may place the application into an Unknown group in the menu provided by the desktop environment/window manager. Choose a group appropriate to the application's function and inspect how the desktop environment displays it after installation.
 
-Nhóm menu là metadata dành cho trải nghiệm desktop. Nó không phải tên package, không phải dependency và cũng không thay thế **--linux-app-category**.
+Menu group is metadata for the desktop experience. It is not a package name, not a dependency, and does not replace **--linux-app-category**.
 
-## 8. Tạo shortcut bằng --linux-shortcut
+## 8. Creating Shortcuts with --linux-shortcut
 
-**--linux-shortcut** yêu cầu jpackage tạo shortcut cho ứng dụng trên Linux:
+**--linux-shortcut** requests jpackage to create an application shortcut on Linux:
 
 ~~~bash
 jpackage \
@@ -194,24 +194,24 @@ jpackage \
   --dest dist
 ~~~
 
-Shortcut giúp người dùng khởi chạy ứng dụng từ giao diện desktop thay vì phải mở terminal và chạy launcher bằng tay.
+Shortcuts allow users to launch the application from the desktop interface instead of opening a terminal and running the launcher manually.
 
-Nếu cung cấp icon tùy chỉnh bằng **--icon**, jpackage trên Linux tự tạo shortcut; trong trường hợp đó không cần thêm **--linux-shortcut**. Icon phải dùng định dạng được nền tảng hỗ trợ; với resource Linux, launcher icon thường là PNG.
+If a custom icon is supplied via **--icon**, jpackage on Linux automatically creates a shortcut; in that case **--linux-shortcut** does not need to be added. The icon must use a platform-supported format; for Linux resources, launcher icons are typically PNG.
 
-Nên kiểm tra shortcut sau khi cài trên desktop environment mục tiêu. Các môi trường như GNOME, KDE Plasma hoặc XFCE có thể trình bày menu và shortcut khác nhau.
+Verify the shortcut after installation on the target desktop environment. Environments such as GNOME, KDE Plasma, or XFCE may present menus and shortcuts differently.
 
-## 9. Tùy chỉnh desktop entry và icon bằng --resource-dir
+## 9. Customizing Desktop Entries and Icons with --resource-dir
 
-Ứng dụng Linux thường được tích hợp vào menu thông qua file .desktop. jpackage cung cấp **--resource-dir** để thay thế resource mặc định khi cần tùy chỉnh launcher.
+Linux applications typically integrate into menus via `.desktop` files. jpackage provides **--resource-dir** to override default resources when launcher customization is needed.
 
-Các resource Linux có thể dùng gồm:
+Available Linux resources include:
 
-| File resource | Vai trò |
+| Resource File | Role |
 |---|---|
-| <launcher-name>.png | Icon của launcher. |
-| <launcher-name>.desktop | Nội dung desktop entry dùng khi đăng ký ứng dụng vào menu. |
+| <launcher-name>.png | Launcher icon. |
+| <launcher-name>.desktop | Desktop entry contents used when registering the application in menus. |
 
-Ví dụ cấu trúc resource:
+Example resource layout:
 
 ~~~text
 packaging/
@@ -219,7 +219,7 @@ packaging/
   InventoryDesk.desktop
 ~~~
 
-Truyền thư mục resource khi tạo package:
+Pass the resource directory when creating the package:
 
 ~~~bash
 jpackage \
@@ -235,49 +235,49 @@ jpackage \
   --dest dist
 ~~~
 
-Tên file resource phải khớp với tên launcher mà jpackage sử dụng. Nếu có nhiều launcher, cần kiểm tra tên tương ứng của từng launcher.
+Resource filenames must match the launcher name used by jpackage. If there are multiple launchers, verify the corresponding name for each launcher.
 
-Khi tự cung cấp .desktop, kiểm tra ít nhất các trường Name, Exec, Icon, Type và Categories. Exec phải trỏ đến launcher được cài; không để đường dẫn tuyệt đối trên máy build. Kiểm tra icon có tồn tại sau cài đặt và menu entry mở đúng ứng dụng.
+When providing a custom `.desktop` file, check at least the Name, Exec, Icon, Type, and Categories fields. Exec must point to the installed launcher; do not leave absolute paths from the build machine. Confirm the icon exists after installation and the menu entry launches the right application.
 
-Không chỉnh sửa file .desktop sau khi package đã được cài trên máy người dùng như một bước triển khai thủ công. Hãy đưa resource vào quy trình build để package có thể tái tạo và nâng cấp nhất quán.
+Do not edit `.desktop` files after the package is installed on a user's machine as a manual deployment step. Include resources in the build workflow so packages are reproducible and upgrade consistently.
 
-## 10. Khai báo dependency hệ điều hành bằng --linux-package-deps
+## 10. Declaring OS Dependencies with --linux-package-deps
 
-**--linux-package-deps** khai báo các package hoặc capability của hệ điều hành mà ứng dụng yêu cầu. Metadata này được chuyển vào thông tin dependency của DEB hoặc RPM để package manager kiểm tra khi cài đặt.
+**--linux-package-deps** declares the operating system packages or capabilities the application requires. This metadata is placed into the dependency fields of DEB or RPM so the package manager verifies them at install time.
 
-Ví dụ dependency có thể là:
+Example dependencies may include:
 
-- Thư viện đồ họa hệ thống mà ứng dụng JavaFX hoặc JNI cần dùng.
-- Thư viện native do một dependency Java gọi qua JNI/JNA yêu cầu.
-- Công cụ hoặc package hệ thống mà ứng dụng cần để thực hiện chức năng.
+- System graphics libraries needed by a JavaFX or JNI application.
+- Native libraries required by a Java dependency called via JNI/JNA.
+- System tools or packages needed by the application to perform its functions.
 
-Tùy chọn này không đóng gói các dependency đó vào JAR và không tự tải chúng từ Internet. Package manager chỉ có thể cài hoặc xác minh dependency nếu package/capability tương ứng có trong repository hoặc nguồn package được cấu hình.
+This option does not bundle those dependencies into the JAR and does not automatically download them from the Internet. The package manager can only install or verify dependencies if the corresponding package/capability exists in configured repositories or package sources.
 
-### Dependency của package khác dependency Java
+### Package Dependencies Differ from Java Dependencies
 
-| Loại dependency | Ví dụ | Cách quản lý |
+| Dependency Type | Examples | How to Manage |
 |---|---|---|
-| Thư viện Java | JAR của logging framework hoặc JDBC driver | Đưa vào --input hoặc dependency bundle của ứng dụng. |
-| Java module | java.sql, java.desktop | Chọn runtime module qua jlink hoặc tùy chọn runtime của jpackage. |
-| Runtime Java | JVM, java.base, launcher runtime | Đóng gói runtime image cùng ứng dụng hoặc quy định runtime ngoài theo thiết kế. |
-| Thư viện hệ điều hành | GTK, OpenSSL, thư viện native mà ứng dụng gọi | Khai báo dependency package phù hợp bằng --linux-package-deps khi package manager cần quản lý. |
+| Java library | Logging framework or JDBC driver JAR | Include in --input or application dependency bundle. |
+| Java module | java.sql, java.desktop | Select runtime modules via jlink or jpackage runtime options. |
+| Java runtime | JVM, java.base, launcher runtime | Bundle runtime image with application or require external runtime by design. |
+| OS library | GTK, OpenSSL, native libraries invoked by the app | Declare appropriate package dependencies via --linux-package-deps when managed by the package manager. |
 
-Nếu ứng dụng đã đóng gói Java runtime riêng, không khai báo một JDK/JRE của hệ thống chỉ vì ứng dụng được viết bằng Java. Chỉ khai báo các package hệ điều hành thật sự cần thiết.
+If the application already bundles its own Java runtime, do not declare a system JDK/JRE dependency merely because the application is written in Java. Declare only the OS packages that are genuinely required.
 
-### Cú pháp phụ thuộc vào định dạng package
+### Syntax Depends on the Package Format
 
-DEB và RPM dùng quy tắc dependency khác nhau:
+DEB and RPM use different dependency rules:
 
-- DEB ghi dependency trong trường Depends của control metadata. Debian dùng danh sách package và có thể kèm ràng buộc phiên bản hoặc quan hệ thay thế.
-- RPM ghi dependency trong trường Requires của spec/package metadata. RPM hỗ trợ package name, capability và ràng buộc phiên bản theo cú pháp của RPM.
+- DEB records dependencies in the Depends field of control metadata. Debian uses a list of packages and may include version constraints or alternatives.
+- RPM records dependencies in the Requires field of spec/package metadata. RPM supports package names, capabilities, and version constraints using RPM syntax.
 
-Giá trị của **--linux-package-deps** là chuỗi dành cho backend đóng gói. jpackage chuyển giá trị này cho công cụ package tương ứng; không nên giả định một chuỗi dependency dùng được nguyên vẹn cho cả DEB và RPM.
+The value of **--linux-package-deps** is a string intended for the packaging backend. jpackage forwards this value to the corresponding packaging tool; do not assume one dependency string works unchanged for both DEB and RPM.
 
-Lưu ý về tài liệu phiên bản: man page JDK 16 hiển thị **--linux-package-deps** nhưng thiếu phần placeholder cho giá trị. Tài liệu jpackage hiện hành ghi rõ tham số package-dep-string. Khi dùng JDK 16, hãy kiểm tra hành vi của đúng bản JDK và smoke test package; không coi tùy chọn này là cờ boolean chỉ vì trang trợ giúp cũ bỏ sót đối số.
+Version documentation note: the JDK 16 man page lists **--linux-package-deps** without showing a value placeholder. Current jpackage documentation explicitly shows the `package-dep-string` argument. When using JDK 16, verify the exact JDK's behavior and smoke-test the package; do not treat this option as a boolean flag simply because older help pages omitted the argument.
 
-## 11. Ví dụ khai báo dependency cho DEB
+## 11. Example of Declaring Dependencies for DEB
 
-Với DEB, dependency phải dùng tên package và cú pháp quan hệ của Debian. Ví dụ:
+For DEB, dependencies must use Debian package names and relationship syntax. Example:
 
 ~~~bash
 jpackage \
@@ -297,20 +297,20 @@ jpackage \
   --dest dist
 ~~~
 
-Đây là ví dụ minh họa cho một ứng dụng cần glibc và X11. Hãy thay tên package, phiên bản tối thiểu và dependency theo thư viện native mà ứng dụng thực sự sử dụng. Không sao chép nguyên danh sách này nếu ứng dụng không cần X11.
+This illustrates an application requiring glibc and X11. Replace package names, minimum versions, and dependencies according to the native libraries your application actually uses. Do not copy this list verbatim if the application does not require X11.
 
-Kiểm tra package sau khi tạo:
+Inspect the package after creation:
 
 ~~~bash
 dpkg-deb --field dist/inventory-desk_1.4.0-1_amd64.deb Package Version Section Maintainer Depends
 dpkg-deb --contents dist/inventory-desk_1.4.0-1_amd64.deb
 ~~~
 
-Tên file đầu ra có thể khác theo kiến trúc và quy tắc đặt tên của jpackage. Dùng đúng đường dẫn package được tạo trong thư mục dist.
+Output filenames may differ depending on architecture and jpackage naming rules. Use the exact package path generated in the `dist` directory.
 
-## 12. Ví dụ khai báo dependency cho RPM
+## 12. Example of Declaring Dependencies for RPM
 
-Với RPM, dùng tên package hoặc capability mà hệ RPM của bản phân phối mục tiêu cung cấp:
+For RPM, use package names or capabilities provided by the target distribution's RPM system:
 
 ~~~bash
 jpackage \
@@ -329,45 +329,45 @@ jpackage \
   --dest dist
 ~~~
 
-gtk3 >= 3.24 chỉ là ví dụ về dependency theo tên và capability của một hệ RPM. Tên package có thể khác theo bản phân phối; kiểm tra package metadata trong repository mục tiêu trước khi phát hành.
+`gtk3 >= 3.24` is only an example of a dependency by name and capability on an RPM system. Package names may differ by distribution; check package metadata in the target repository before release.
 
-Kiểm tra metadata RPM:
+Inspect RPM metadata:
 
 ~~~bash
 rpm -qp --qf '%{NAME}\n%{VERSION}-%{RELEASE}\n%{LICENSE}\n%{REQUIRES}\n' dist/inventory-desk-1.4.0-1.x86_64.rpm
 rpm -qpl dist/inventory-desk-1.4.0-1.x86_64.rpm
 ~~~
 
-Đường dẫn và tên file là ví dụ. Dùng chính file RPM do lệnh build tạo ra.
+Paths and filenames are examples. Use the exact RPM file generated by the build command.
 
-## 13. Không khai báo dependency dư thừa hoặc sai tên
+## 13. Avoiding Redundant or Misnamed Dependencies
 
-Dependency không chính xác có thể khiến người dùng không cài được package dù ứng dụng thực tế chạy được, hoặc cài thành công nhưng thiếu thư viện native lúc khởi chạy.
+Inaccurate dependencies can prevent users from installing the package even when the application could run, or let installation succeed while missing native libraries at startup.
 
-Một số nguyên tắc:
+Principles to follow:
 
-- Chỉ khai báo package mà ứng dụng thực sự cần tại runtime.
-- Dùng tên package của đúng họ phân phối; libgtk-3-0 của Debian không nhất thiết có cùng tên trên RPM.
-- Chọn phiên bản tối thiểu theo API/ABI mà ứng dụng yêu cầu, không đặt cao hơn môi trường hỗ trợ thực tế.
-- Không đưa dependency Java hoặc Maven/Gradle vào trường dependency của package Linux.
-- Không khai báo JDK/JRE hệ thống nếu runtime đã được đóng gói cùng ứng dụng.
-- Kiểm thử trên baseline Linux thấp nhất mà sản phẩm công bố hỗ trợ.
-- Kiểm tra dependency được ghi vào metadata sau khi tạo package, không chỉ đọc lệnh build.
+- Declare only packages the application genuinely requires at runtime.
+- Use package names for the right distribution family; Debian's `libgtk-3-0` does not necessarily share the same name on RPM.
+- Choose minimum versions matching the API/ABI required by the application, not higher than the actual supported environment.
+- Do not put Java or Maven/Gradle dependencies into Linux package dependency fields.
+- Do not declare a system JDK/JRE if the runtime is already bundled with the application.
+- Test on the lowest Linux baseline the product commits to supporting.
+- Inspect dependencies written into metadata after building the package, not just the build command.
 
-Nếu ứng dụng hỗ trợ nhiều họ Linux, nên duy trì cấu hình dependency riêng cho DEB và RPM. Một tên package có thể tồn tại trên Debian nhưng không có trên Fedora/RHEL, hoặc có tên khác.
+If the application supports multiple Linux families, maintain separate dependency configurations for DEB and RPM. A package name may exist on Debian but not on Fedora/RHEL, or may have a different name.
 
-## 14. Kiểm tra shortcut và desktop entry sau khi cài
+## 14. Verifying Shortcuts and Desktop Entries After Installation
 
-Tạo package thành công chưa chứng minh menu và shortcut hiển thị đúng. Hãy cài package trên desktop environment mục tiêu rồi kiểm tra:
+Successful package creation does not prove menus and shortcuts render properly. Install the package on the target desktop environment and verify:
 
-1. Ứng dụng xuất hiện trong menu đúng nhóm.
-2. Shortcut mở đúng launcher và không trỏ đến thư mục build.
-3. Icon hiển thị đúng kích thước và định dạng.
-4. Tên ứng dụng và mô tả hiển thị đúng.
-5. Ứng dụng khởi chạy được từ menu và từ terminal.
-6. Gỡ cài đặt package loại bỏ desktop entry/shortcut do package tạo.
+1. The application appears in the menu under the right group.
+2. The shortcut opens the installed launcher and does not point to the build directory.
+3. The icon renders at the right size and format.
+4. The application name and description display properly.
+5. The application launches from both the menu and the terminal.
+6. Uninstalling the package removes the desktop entry/shortcut created by the package.
 
-Có thể giải nén DEB để xem nội dung:
+You can extract a DEB to inspect its contents:
 
 ~~~bash
 mkdir -p inspect-deb
@@ -375,86 +375,86 @@ dpkg-deb --extract dist/inventory-desk_1.4.0-1_amd64.deb inspect-deb
 find inspect-deb -name '*.desktop' -o -name '*.png'
 ~~~
 
-Với RPM, xem danh sách file được cài:
+For RPM, list installed files:
 
 ~~~bash
 rpm -qpl dist/inventory-desk-1.4.0-1.x86_64.rpm
 ~~~
 
-Nếu có .desktop tùy chỉnh, mở file trong package và xác nhận Exec trỏ đến launcher cài đặt, Icon trỏ đến icon được đóng gói, Categories phù hợp với desktop menu.
+If using a custom `.desktop` file, open it inside the package and confirm Exec points to the installed launcher, Icon points to the packaged icon, and Categories match the desktop menu.
 
-## 15. Kiểm thử dependency trong môi trường sạch
+## 15. Testing Dependencies in a Clean Environment
 
-Không chỉ chạy package trên máy build đã cài sẵn mọi thư viện. Hãy kiểm tra trong máy ảo hoặc môi trường tương đương với hệ điều hành đích:
+Do not only run the package on the build machine that already has every library installed. Test in a VM or environment matching the target operating system:
 
-1. Cài package trên hệ thống sạch có repository được cấu hình.
-2. Xác nhận package manager giải quyết dependency đã khai báo.
-3. Xác nhận không có dependency không cần thiết bị kéo vào.
-4. Khởi chạy ứng dụng và thực hiện các chức năng có dùng native library.
-5. Kiểm tra trường hợp dependency thiếu hoặc version thấp hơn mức yêu cầu.
-6. Nâng cấp từ phiên bản trước và kiểm tra metadata mới.
-7. Gỡ cài đặt và xác nhận package manager dọn file chương trình/shortcut đúng.
-8. Lặp lại với từng bản phân phối và kiến trúc được công bố hỗ trợ.
+1. Install the package on a clean system with configured repositories.
+2. Confirm the package manager resolves declared dependencies.
+3. Confirm no unnecessary dependencies are pulled in.
+4. Launch the application and exercise features that use native libraries.
+5. Test scenarios where a dependency is missing or below the required version.
+6. Upgrade from a previous version and inspect the new metadata.
+7. Uninstall and confirm the package manager cleans up program files/shortcuts properly.
+8. Repeat for each supported distribution and architecture.
 
-Với DEB, có thể dùng apt install ./package.deb trên môi trường thử nghiệm để xác minh dependency. Với RPM, dùng dnf install ./package.rpm trên hệ RPM tương ứng. Không dùng dpkg -i hoặc rpm -i như bằng chứng duy nhất về khả năng tự giải quyết dependency; các lệnh này có cách xử lý dependency khác với workflow của package manager cấp cao.
+For DEB, you can use `apt install ./package.deb` in a test environment to verify dependencies. For RPM, use `dnf install ./package.rpm` on the corresponding RPM system. Do not rely on `dpkg -i` or `rpm -i` as sole proof of automatic dependency resolution; those commands handle dependencies differently from high-level package manager workflows.
 
-## 16. Bảng tổng hợp tùy chọn Linux
+## 16. Summary Table of Linux Options
 
-| Tùy chọn | Metadata hoặc hành vi | Phạm vi |
+| Option | Metadata or Behavior | Scope |
 |---|---|---|
-| **--linux-package-name** | Tên package | DEB và RPM |
+| **--linux-package-name** | Package name | DEB and RPM |
 | **--linux-deb-maintainer** | Maintainer email | DEB |
-| **--linux-menu-group** | Nhóm menu desktop | DEB và RPM |
-| **--linux-package-deps** | Package/capability hệ điều hành cần có | DEB và RPM; chuỗi phụ thuộc backend |
-| **--linux-rpm-license-type** | Trường License trong RPM | RPM |
-| **--linux-app-release** | RPM Release hoặc Debian revision | DEB và RPM |
-| **--linux-app-category** | DEB Section hoặc RPM Group metadata | DEB và RPM |
-| **--linux-shortcut** | Tạo shortcut ứng dụng | DEB và RPM |
-| **--icon** | Icon ứng dụng; icon Linux tùy chỉnh cũng tạo shortcut | DEB và RPM |
-| **--resource-dir** | Thay resource .desktop và icon theo launcher | Linux |
+| **--linux-menu-group** | Desktop menu group | DEB and RPM |
+| **--linux-package-deps** | Required OS packages/capabilities | DEB and RPM; backend-dependent string |
+| **--linux-rpm-license-type** | License field in RPM | RPM |
+| **--linux-app-release** | RPM Release or Debian revision | DEB and RPM |
+| **--linux-app-category** | DEB Section or RPM Group metadata | DEB and RPM |
+| **--linux-shortcut** | Create application shortcut | DEB and RPM |
+| **--icon** | Application icon; custom Linux icon also creates shortcut | DEB and RPM |
+| **--resource-dir** | Override `.desktop` and icon resources per launcher | Linux |
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Package name không phù hợp với repository | Dùng tên hiển thị có khoảng trắng hoặc ký tự không hợp lệ | Đặt tên package ổn định bằng **--linux-package-name**. |
-| Package không cài được vì dependency | Sai tên package hoặc ràng buộc phiên bản quá cao | Kiểm tra repository và metadata Depends/Requires của hệ đích. |
-| Ứng dụng cài được nhưng lỗi khi chạy | Thiếu thư viện native chưa khai báo | Xác định thư viện hệ thống cần thiết và thêm dependency đúng cho DEB/RPM. |
-| DEB đúng nhưng RPM sai dependency | Dùng cùng chuỗi tên package cho hai họ phân phối | Duy trì dependency riêng theo backend. |
-| Ứng dụng nằm trong nhóm Unknown | Không chỉ định **--linux-menu-group** | Chọn nhóm menu phù hợp và kiểm tra trên desktop environment đích. |
-| Không có shortcut trên desktop | Thiếu **--linux-shortcut** và không có icon tùy chỉnh | Thêm **--linux-shortcut** hoặc cung cấp **--icon**. |
-| Icon không hiển thị | Sai định dạng, tên resource hoặc đường dẫn trong desktop entry | Dùng icon đúng định dạng, kiểm tra resource và file .desktop. |
-| Package metadata không phản ánh version mong muốn | Nhầm **--app-version** với **--linux-app-release** | Đặt version ứng dụng và revision package riêng. |
-| License RPM không đúng | Dùng giá trị minh họa hoặc tên giấy phép không khớp | Khai báo license thực tế bằng **--linux-rpm-license-type**. |
+| Package name unsuitable for repository | Used display name containing spaces or invalid characters | Set a stable package name with **--linux-package-name**. |
+| Package fails to install due to dependencies | Wrong package name or overly strict version constraint | Check target repository and Depends/Requires metadata. |
+| App installs but fails at runtime | Missing undeclared native library | Identify required system libraries and add proper DEB/RPM dependencies. |
+| DEB works but RPM has wrong dependencies | Used the same package name string across both families | Maintain separate backend-specific dependencies. |
+| App appears in Unknown menu group | Did not specify **--linux-menu-group** | Choose an appropriate menu group and verify on target desktop environment. |
+| No desktop shortcut | Missing **--linux-shortcut** and no custom icon | Add **--linux-shortcut** or provide **--icon**. |
+| Icon does not display | Wrong format, resource name, or path in desktop entry | Use a supported icon format, verify resources and `.desktop` file. |
+| Package metadata does not reflect intended version | Confused **--app-version** with **--linux-app-release** | Set application version and package revision separately. |
+| Wrong RPM license | Used illustrative value or mismatched license name | Declare actual license using **--linux-rpm-license-type**. |
 
-## 18. Quy trình phát hành DEB/RPM đề xuất
+## 18. Recommended DEB/RPM Release Workflow
 
-1. Xác định các bản phân phối Linux và kiến trúc CPU được hỗ trợ.
-2. Chọn package name ổn định cho sản phẩm.
-3. Xác định version ứng dụng và revision package.
-4. Khai báo maintainer cho DEB và license cho RPM.
-5. Chọn nhóm menu, icon và shortcut phù hợp.
-6. Phân tích dependency native thực tế; tạo danh sách riêng cho DEB và RPM.
-7. Dùng jpackage trên nền tảng Linux phù hợp để tạo từng package.
-8. Kiểm tra metadata bằng dpkg-deb hoặc rpm.
-9. Cài thử trên hệ thống sạch, xác nhận dependency, menu, shortcut và launcher.
-10. Lưu package, checksum, phiên bản JDK, cấu hình build và kết quả kiểm thử.
+1. Identify supported Linux distributions and CPU architectures.
+2. Choose a stable package name for the product.
+3. Determine application version and package revision.
+4. Declare maintainer for DEB and license for RPM.
+5. Select an appropriate menu group, icon, and shortcut behavior.
+6. Analyze actual native dependencies; build separate lists for DEB and RPM.
+7. Run jpackage on the appropriate Linux platform to build each package.
+8. Inspect metadata with `dpkg-deb` or `rpm`.
+9. Perform a test install on a clean system, confirming dependencies, menus, shortcuts, and launcher.
+10. Store the package, checksums, JDK version, build configuration, and test results.
 
-## 19. Cách áp dụng trong quy trình Java hiện đại
+## 19. Applying This in Modern Java Workflows
 
-- Dùng **--linux-package-name** cho định danh package ổn định, tách khỏi tên hiển thị.
-- Quản lý **--app-version** và **--linux-app-release** như hai thành phần version khác nhau.
-- Dùng **--linux-deb-maintainer** cho DEB và **--linux-rpm-license-type** cho RPM.
-- Dùng **--linux-menu-group** để phân loại menu desktop; dùng **--linux-shortcut** hoặc icon tùy chỉnh để tạo lối mở ứng dụng.
-- Dùng **--linux-app-category** cho metadata Section/Group khi repository mục tiêu cần trường đó; không dùng nó thay cho menu group.
-- Chỉ khai báo dependency hệ điều hành thật sự cần bằng **--linux-package-deps**.
-- Tạo cấu hình dependency riêng cho DEB và RPM vì tên package và cú pháp khác nhau.
-- Phân biệt package dependency với Java library, Java module và runtime image.
-- Kiểm tra metadata, .desktop, icon, shortcut và dependency trên môi trường Linux sạch trước khi phát hành.
+- Use **--linux-package-name** for a stable package identifier, separated from the display name.
+- Manage **--app-version** and **--linux-app-release** as two distinct version components.
+- Use **--linux-deb-maintainer** for DEB and **--linux-rpm-license-type** for RPM.
+- Use **--linux-menu-group** for desktop menu classification; use **--linux-shortcut** or a custom icon to create launch entries.
+- Use **--linux-app-category** for Section/Group metadata when required by the target repository; do not use it in place of menu group.
+- Declare only genuinely required OS dependencies via **--linux-package-deps**.
+- Maintain separate dependency configurations for DEB and RPM because package names and syntax differ.
+- Distinguish package dependencies from Java libraries, Java modules, and the runtime image.
+- Inspect metadata, `.desktop`, icons, shortcuts, and dependencies on a clean Linux environment before release.
 
-Metadata và dependency Linux quyết định cách package manager nhận diện, cài đặt và quản lý ứng dụng; menu group và shortcut quyết định cách người dùng tìm thấy ứng dụng trên desktop. Dùng đúng tùy chọn cho DEB/RPM, khai báo dependency native tối thiểu và kiểm tra package sau khi tạo giúp ứng dụng Java được phân phối ổn định trên các bản Linux mục tiêu.
+Linux metadata and dependencies govern how package managers identify, install, and manage the application; menu groups and shortcuts govern how users find the application on the desktop. Using the right options for DEB/RPM, declaring minimal native dependencies, and inspecting generated packages ensures reliable Java distribution across target Linux distributions.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 16 — The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Oracle JDK 16 — Packaging Overview](https://docs.oracle.com/en/java/javase/16/jpackage/packaging-overview.html)

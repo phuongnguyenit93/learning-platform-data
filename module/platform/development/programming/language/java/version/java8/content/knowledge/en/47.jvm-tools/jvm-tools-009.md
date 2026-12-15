@@ -1,67 +1,67 @@
-# Doclint, DocTree và chất lượng Javadoc trong Java
+# DocLint, DocTree, and Javadoc Quality in Java
 
-Javadoc không chỉ là phần mô tả để người đọc mở trên website API. Khi được viết và kiểm tra đúng cách, nó trở thành **hợp đồng dễ đọc của thư viện**: người dùng hiểu một method làm gì, nhận đầu vào nào, trả về điều gì, có thể ném ngoại lệ nào và những điều kiện nào phải được giữ. Trong JDK hiện đại, hai công cụ quan trọng cho công việc này là **DocLint** và **DocTree**:
+Javadoc is not merely descriptive text for readers browsing an API website. When written and checked properly, it becomes a **readable contract for the library**: users understand what a method does, what inputs it accepts, what it returns, which exceptions it can throw, and which invariants must hold. In modern JDKs, two key tools for this work are **DocLint** and **DocTree**:
 
-- **DocLint** kiểm tra các lỗi phổ biến trong documentation comments: cú pháp Javadoc, tham chiếu đến API, thẻ bị thiếu, cấu trúc HTML và một số vấn đề accessibility.
-- **DocTree API** biểu diễn nội dung comment thành **cây cú pháp (AST)** để công cụ phân tích thẻ, liên kết, HTML và ví dụ mã theo cấu trúc thay vì tự tách chuỗi bằng regex.
-- **Javadoc tool** dùng doclet để đọc source và tạo tài liệu. **StandardDoclet** là doclet mặc định, tạo HTML; custom Doclet/Taglet cho phép xây dựng quy trình xuất hoặc mở rộng nội dung riêng.
+- **DocLint** checks common errors in documentation comments: Javadoc syntax, API references, missing tags, HTML structure, and certain accessibility issues.
+- **DocTree API** represents comment content as an **abstract syntax tree (AST)** so tools can analyze tags, links, HTML, and code examples structurally rather than splitting strings with regex.
+- **The Javadoc tool** uses a doclet to read source and generate documentation. **StandardDoclet** is the default doclet, producing HTML; custom Doclets/Taglets allow building custom output formats or content extensions.
 
-Đây là các công cụ tiếp tục được duy trì. API DocTree có từ Java 8; Doclet API hiện đại có từ Java 9; `{@snippet}` có từ JDK 18; Markdown documentation comments với `///` được bổ sung ở JDK 23. Bài này tập trung vào khả năng còn áp dụng trong JDK hiện đại, đồng thời phân biệt phần nào có thể chạy trên Java 8 và phần nào cần JDK mới hơn.
+These tools continue to be maintained. The DocTree API has existed since Java 8; the modern Doclet API since Java 9; `{@snippet}` since JDK 18; Markdown documentation comments with `///` were added in JDK 23. This article focuses on capabilities still applicable in modern JDKs while distinguishing what runs on Java 8 versus what requires a newer JDK.
 
-## 1. Javadoc nằm ở đâu trong quy trình phát triển?
+## 1. Where does Javadoc sit in the development workflow?
 
-Javadoc là **công cụ của JDK**, không phải cơ chế chạy trong JVM mỗi khi ứng dụng gọi method. Nó đọc source code và documentation comments, phân tích cấu trúc chương trình, rồi tạo HTML hoặc đầu ra khác thông qua doclet.
+Javadoc is a **JDK tool**, not a runtime mechanism executing inside the JVM whenever an application calls a method. It reads source code and documentation comments, analyzes program structure, and produces HTML or other outputs through a doclet.
 
 ~~~text
 Java source
   |
   +-- declarations: class, method, field, package, module
   |
-  +-- documentation comments: /** ... */ hoặc /// ...
+  +-- documentation comments: /** ... */ or /// ...
              |
              v
        Javadoc tool
              |
-             +--> DocLint: kiểm tra lỗi phổ biến
+             +--> DocLint: checks common errors
              |
-             +--> DocTree / language model: cấu trúc để phân tích
+             +--> DocTree / language model: structure for analysis
              |
              v
-       Doclet (mặc định: StandardDoclet)
+       Doclet (default: StandardDoclet)
              |
              v
        HTML API documentation
 ~~~
 
-Điều này tạo ra ba loại kiểm tra khác nhau:
+This creates three distinct kinds of checks:
 
-1. **Biên dịch Java:** cú pháp và kiểu của chương trình có hợp lệ không?
-2. **Kiểm tra documentation:** comment có đúng cú pháp, thẻ và tham chiếu có hợp lệ không?
-3. **Đánh giá chất lượng nội dung:** người dùng có hiểu hợp đồng API và dùng đúng được không?
+1. **Java compilation:** are the program's syntax and types valid?
+2. **Documentation checking:** are comments syntactically valid, and are tags and references valid?
+3. **Content quality review:** do users understand the API contract and use it correctly?
 
-DocLint hỗ trợ mạnh bước 2. Nó không chứng minh bước 3 và cũng không thay thế compiler cho mã nguồn.
+DocLint strongly assists step 2. It does not prove step 3, nor does it replace the compiler for source code.
 
-### 1.1. Javadoc comment khác comment thông thường
+### 1.1. Javadoc comments differ from regular comments
 
 ~~~java
-// Comment dành cho người đọc source; Javadoc không xem đây là tài liệu API.
+// Comment for source readers; Javadoc does not treat this as API documentation.
 
-/* Comment nhiều dòng thông thường; không phải Javadoc comment. */
+/* Regular multi-line comment; not a Javadoc comment. */
 
 /**
- * Documentation comment gắn với declaration ngay bên dưới.
+ * Documentation comment attached to the declaration immediately below.
  */
 public final class AccountService {
 }
 ~~~
 
-Traditional Javadoc comment bắt đầu bằng `/**` và phải đặt ngay trước declaration mà nó mô tả. Nếu comment bị ngăn cách bởi một declaration khác hoặc đặt sai vị trí, tool có thể không gắn nó vào API mong muốn.
+A traditional Javadoc comment begins with `/**` and must be placed immediately before the declaration it describes. If separated by another declaration or misplaced, the tool may fail to attach it to the intended API.
 
-Javadoc nhận diện comment cho module, package, class, interface, constructor, method, annotation element, enum member và field. Một declaration chỉ có một documentation comment được nhận diện; nếu có nhiều comment liên tiếp, comment gần declaration nhất được dùng.
+Javadoc recognizes comments for modules, packages, classes, interfaces, constructors, methods, annotation elements, enum members, and fields. A declaration has only one recognized documentation comment; if multiple consecutive comments appear, the one closest to the declaration is used.
 
-### 1.2. Tài liệu cấp package và module
+### 1.2. Package-level and module-level documentation
 
-Với package, cách hiện hành là dùng `package-info.java`:
+For packages, the current approach is using `package-info.java`:
 
 ~~~java
 /**
@@ -72,9 +72,9 @@ Với package, cách hiện hành là dùng `package-info.java`:
 package com.example.account;
 ~~~
 
-`package.html` chỉ còn được hỗ trợ vì tương thích lịch sử; với dự án mới nên dùng `package-info.java`.
+`package.html` is only supported for historical compatibility; new projects should use `package-info.java`.
 
-Với module, có thể đặt documentation comment trong `module-info.java`:
+For modules, documentation comments can be placed in `module-info.java`:
 
 ~~~java
 /**
@@ -85,87 +85,87 @@ module com.example.account {
 }
 ~~~
 
-Tài liệu bổ sung cũng có thể đặt trong thư mục `doc-files` của package hoặc module. JDK hiện đại hỗ trợ tài liệu HTML và Markdown trong cấu trúc này.
+Supplementary documentation can also be placed in a package's or module's `doc-files` directory. Modern JDKs support HTML and Markdown files in this structure.
 
-## 2. DocLint kiểm tra điều gì?
+## 2. What does DocLint check?
 
-DocLint là bộ kiểm tra tích hợp với Javadoc và javac. Nó báo lỗi hoặc cảnh báo trong documentation comments, đặc biệt những vấn đề có thể làm liên kết sai, tạo HTML không hợp lệ hoặc khiến tài liệu thiếu thông tin quan trọng.
+DocLint is a checker integrated into Javadoc and javac. It reports errors or warnings in documentation comments, especially issues that could break links, emit invalid HTML, or omit important information.
 
-Trong JDK hiện đại, các nhóm kiểm tra chính gồm:
+In modern JDKs, the main check groups include:
 
-| Nhóm | Kiểm tra | Ví dụ lỗi |
+| Group | Checks | Example error |
 | --- | --- | --- |
-| `accessibility` | Vấn đề accessibility phổ biến trong HTML | Ảnh thiếu `alt`, bảng thiếu caption phù hợp |
-| `html` | Cấu trúc HTML sai hoặc thiếu thẻ đóng | Đặt block element trong inline element, quên `</p>` |
-| `missing` | Thiếu documentation comments hoặc thẻ cần thiết | Method thiếu `@param`, `@return` hoặc mô tả |
-| `reference` | Tham chiếu API trong Javadoc không hợp lệ | `{@link}` không tìm thấy method, `@param` sai tên |
-| `syntax` | Cú pháp Javadoc sai | Tag không hợp lệ, dấu `<`, `>` hoặc `&` không được escape đúng |
+| `accessibility` | Common HTML accessibility issues | Image missing `alt`, table missing appropriate caption |
+| `html` | Malformed HTML structure or missing closing tags | Block element inside inline element, missing `</p>` |
+| `missing` | Missing documentation comments or required tags | Method missing `@param`, `@return`, or description |
+| `reference` | Invalid API references in Javadoc | `{@link}` cannot find method, wrong `@param` name |
+| `syntax` | Invalid Javadoc syntax | Invalid tag, unescaped `<`, `>`, or `&` |
 
-### 2.1. DocLint được bật mặc định ở đâu?
+### 2.1. Where is DocLint enabled by default?
 
-Cần phân biệt hai lệnh:
+Distinguish the two commands:
 
-- **`javadoc`:** DocLint được bật mặc định trong Javadoc tool hiện đại. Có thể chỉ định rõ nhóm bằng `-Xdoclint:...` hoặc tắt bằng `-Xdoclint:none`.
-- **`javac`:** DocLint không được bật mặc định. Muốn kiểm tra documentation comments trong bước compile, phải thêm `-Xdoclint` hoặc `-Xdoclint:all`.
+- **`javadoc`:** DocLint is enabled by default in the modern Javadoc tool. Specific groups can be specified with `-Xdoclint:...` or disabled with `-Xdoclint:none`.
+- **`javac`:** DocLint is not enabled by default. To check documentation comments during compilation, you must pass `-Xdoclint` or `-Xdoclint:all`.
 
-Vì vậy, việc build source bằng `javac` thành công **không chứng minh** Javadoc hợp lệ. Ngược lại, Javadoc chạy thành công cũng không chứng minh code example trong comment đã được compile và test.
+Therefore, successfully building source with `javac` **does not prove** Javadoc is valid. Conversely, running Javadoc successfully does not prove code examples in comments have been compiled and tested.
 
-### 2.2. Chạy các nhóm kiểm tra tường minh
+### 2.2. Running check groups explicitly
 
 ~~~bash
 javadoc -Xdoclint:all -d build/docs src/main/java/com/example/ExampleApi.java
 ~~~
 
-`-Xdoclint:all` yêu cầu tất cả nhóm kiểm tra. Có thể chọn một số nhóm:
+`-Xdoclint:all` requests all check groups. You can select specific groups:
 
 ~~~bash
 javadoc -Xdoclint:html,syntax,reference -d build/docs src/main/java/com/example/ExampleApi.java
 ~~~
 
-Hoặc chạy kiểm tra khi compile:
+Or run checks during compilation:
 
 ~~~bash
 javac -Xdoclint:all -d build/classes src/main/java/com/example/ExampleApi.java
 ~~~
 
-Với dự án public API, nên giữ kiểm tra documentation trong CI thay vì chỉ chạy thủ công trước khi release.
+For public API projects, documentation checks should be kept in CI rather than run manually only before a release.
 
-### 2.3. Biến warning thành lỗi trong CI
+### 2.3. Turning warnings into errors in CI
 
-Javadoc có tùy chọn `-Werror` để build thất bại khi có warning:
+Javadoc has the `-Werror` option to fail the build on warnings:
 
 ~~~bash
 javadoc -Xdoclint:all -Werror -d build/docs src/main/java/com/example/ExampleApi.java
 ~~~
 
-Trong dự án nhiều package:
+In multi-package projects:
 
 ~~~bash
 javadoc -Xdoclint:all -Werror -d build/docs -sourcepath src/main/java -subpackages com.example
 ~~~
 
-**Không bật `-Werror` một cách mù quáng trên codebase cũ** nếu chưa xem warning hiện có. Hãy sửa warning thật, xác định package nào có legacy docs cần xử lý theo lộ trình, rồi đặt ngưỡng CI rõ. Đừng tắt toàn bộ DocLint chỉ để build xanh.
+**Do not enable `-Werror` blindly on legacy codebases** before reviewing existing warnings. Fix real warnings, identify packages with legacy docs needing phased remediation, and then set clear CI thresholds. Do not disable DocLint entirely just to get a green build.
 
-### 2.4. Phạm vi declaration được kiểm tra
+### 2.4. Scope of checked declarations
 
-Javadoc chỉ xử lý các module/package/type/member nằm trong tập đầu vào và phạm vi visibility được chọn. Các tùy chọn `-public`, `-protected`, `-package`, `-private` ảnh hưởng nội dung được đưa vào tài liệu. Khi kiểm tra API công khai, cần bảo đảm đúng package và visibility được đưa vào lệnh build.
+Javadoc only processes modules/packages/types/members within the input set and selected visibility scope. Options `-public`, `-protected`, `-package`, `-private` affect what is included in the documentation. When checking a public API, ensure the right packages and visibility are passed to the build command.
 
-Trong javac, `-Xdoclint:all/private` có thể mở rộng kiểm tra đến private declarations; mức truy cập mặc định của javac DocLint là private. Vì vậy một constructor private không có comment cũng có thể tạo warning khi bật đầy đủ.
+In javac, `-Xdoclint:all/private` can extend checks to private declarations; javac DocLint's default access scope is private. Thus even a private constructor without a comment can produce a warning when fully enabled.
 
-### 2.5. Giới hạn của DocLint
+### 2.5. Limitations of DocLint
 
-DocLint không cố sửa comment và không phải một HTML validator đầy đủ. Nó phát hiện một tập lỗi phổ biến trong ngữ cảnh Javadoc; nó không bảo đảm mọi HTML, CSS, accessibility, link ngoài hoặc bản dịch đều hoàn hảo.
+DocLint does not attempt to fix comments and is not a full HTML validator. It detects a set of common issues within the Javadoc context; it does not guarantee all HTML, CSS, accessibility, external links, or translations are flawless.
 
-Một quy trình tài liệu chất lượng có thể cần thêm:
-- Kiểm tra link ngoài và link tới tài liệu dependency.
-- HTML validator hoặc accessibility checker phù hợp.
-- Review nội dung API bởi người hiểu domain.
-- Kiểm tra code snippet bằng compiler/test.
-- Review generated HTML sau khi nâng JDK.
+A quality documentation pipeline may also need:
+- Checking external links and links to dependency documentation.
+- An appropriate HTML validator or accessibility checker.
+- API content review by someone who understands the domain.
+- Compiling/testing code snippets.
+- Reviewing generated HTML after a JDK upgrade.
 
-## 3. Ví dụ lỗi DocLint thường gặp
+## 3. Common DocLint error examples
 
-### 3.1. Thiếu @param hoặc @return
+### 3.1. Missing `@param` or `@return`
 
 ~~~java
 /**
@@ -178,9 +178,9 @@ public static long total(long quantity) {
 }
 ~~~
 
-Method trả về `long` nhưng thiếu `@return`. Nhóm `missing` có thể cảnh báo.
+The method returns `long` but is missing `@return`. The `missing` group can warn about this.
 
-Cách viết đầy đủ:
+Complete version:
 
 ~~~java
 /**
@@ -198,9 +198,9 @@ public static long total(long quantity) {
 }
 ~~~
 
-Mô tả `@param` nên nói ý nghĩa, đơn vị và điều kiện hợp lệ. `@return` nên nói giá trị trả về có nghĩa gì. `@throws` nên nói điều kiện thực tế khiến exception xuất hiện.
+`@param` descriptions should state meaning, units, and valid conditions. `@return` should explain what the returned value represents. `@throws` should explain the actual conditions causing the exception.
 
-### 3.2. Tham chiếu sai tên method hoặc parameter
+### 3.2. Referencing a wrong method or parameter name
 
 ~~~java
 /**
@@ -215,9 +215,9 @@ public static String displayName(String name) {
 }
 ~~~
 
-Ở đây `@param userName` không khớp parameter `name`; `#normalize(String)` có thể không tồn tại. Nhóm `reference` giúp phát hiện những lỗi này.
+Here `@param userName` does not match parameter `name`; `#normalize(String)` may not exist. The `reference` group helps catch these errors.
 
-### 3.3. HTML thiếu cấu trúc hoặc không hợp lệ
+### 3.3. Unbalanced or invalid HTML structure
 
 ~~~java
 /**
@@ -229,9 +229,9 @@ public String result() {
 }
 ~~~
 
-Đoạn trên mở `<b>` nhưng đóng bằng `</p>`; cấu trúc HTML không cân bằng. Cần dùng HTML5 hợp lệ và đóng đúng các element yêu cầu end tag.
+The snippet opens `<b>` but closes with `</p>`; HTML structure is unbalanced. Use valid HTML5 and properly close elements requiring end tags.
 
-### 3.4. Dấu ngoặc nhọn trong generic type
+### 3.4. Angle brackets in generic types
 
 ~~~java
 /**
@@ -242,7 +242,7 @@ public List<String> names() {
 }
 ~~~
 
-Trong traditional Javadoc, `<String>` có thể bị hiểu là HTML tag. Dùng `{@code}` hoặc escape HTML:
+In traditional Javadoc, `<String>` can be misinterpreted as an HTML tag. Use `{@code}` or HTML escaping:
 
 ~~~java
 /**
@@ -253,21 +253,21 @@ public List<String> names() {
 }
 ~~~
 
-`{@code}` phù hợp với tên kiểu, biểu thức và code ngắn. Không nên biến toàn bộ đoạn giải thích thành HTML entity nếu inline tag đã diễn đạt đúng ý.
+`{@code}` is suited for type names, expressions, and short code. Do not turn entire explanatory paragraphs into HTML entities when an inline tag expresses the intent cleanly.
 
-### 3.5. Không dùng suppression để che lỗi thiết kế
+### 3.5. Do not use suppression to hide design issues
 
-Có thể dùng `@SuppressWarnings("doclint:missing")` hoặc nhóm cụ thể khi một trường hợp thực sự không thể tài liệu hóa theo quy tắc chung. Nhưng suppression phải có lý do rõ và phạm vi nhỏ.
+`@SuppressWarnings("doclint:missing")` or a specific group can be used when a case genuinely cannot be documented per general rules. However, suppression must have a clear reason and narrow scope.
 
-Không đặt `@SuppressWarnings("doclint")` trên class lớn chỉ để bỏ mọi warning. Cách đó làm mất tín hiệu về link hỏng, parameter sai và HTML lỗi trong các member bên trong.
+Do not place `@SuppressWarnings("doclint")` on a large class just to silence all warnings. Doing so loses signal about broken links, wrong parameters, and malformed HTML on members inside.
 
-## 4. Viết Javadoc có chất lượng: nội dung quan trọng hơn số lượng tag
+## 4. Writing quality Javadoc: content matters more than tag count
 
-Một comment tốt trả lời các câu hỏi mà người dùng API cần biết: API giải quyết vấn đề gì, input có ý nghĩa gì, đơn vị nào, có thể null không, method trả về gì, điều kiện nào làm method ném exception, có side effect/I/O/blocking hay thay đổi trạng thái không, và có ví dụ sử dụng an toàn không.
+A good comment answers the questions API consumers need to know: what problem the API solves, what inputs mean, what units apply, whether null is allowed, what the method returns, which conditions cause exceptions, whether there are side effects/I/O/blocking or state mutations, and whether a safe usage example is provided.
 
-### 4.1. Câu đầu là summary sentence
+### 4.1. The first sentence is the summary sentence
 
-StandardDoclet thường dùng câu đầu tiên của phần mô tả làm summary trong trang API và bảng tổng hợp. Câu đầu nên ngắn gọn nhưng đủ ý, nói rõ declaration làm gì.
+StandardDoclet typically uses the first sentence of the description as the summary in API pages and summary tables. The first sentence should be concise yet informative, clearly stating what the declaration does.
 
 ~~~java
 /**
@@ -280,27 +280,27 @@ public long balance() {
 }
 ~~~
 
-Tránh mở đầu bằng câu chung chung như “This method is used to...” nếu có thể nói thẳng hành vi. Từ JDK 10, `{@summary ...}` cho phép chỉ rõ đoạn summary thay cho quy tắc lấy câu đầu.
+Avoid starting with generic filler like “This method is used to...” when you can state the behavior directly. Since JDK 10, `{@summary ...}` lets you explicitly specify the summary fragment instead of relying on the first-sentence heuristic.
 
-### 4.2. Viết @param theo domain
+### 4.2. Write `@param` in domain terms
 
-Không chỉ lặp lại tên biến:
+Do not merely repeat the variable name:
 
 ~~~java
 @param timeout timeout
 ~~~
 
-Hãy nêu đơn vị và giới hạn:
+State units and bounds:
 
 ~~~java
 @param timeout maximum wait time in milliseconds; must be non-negative
 ~~~
 
-Nếu giá trị là phần trăm, bytes, epoch milliseconds, số tiền theo minor units hoặc một ID có namespace, cần nói rõ.
+If a value represents percentages, bytes, epoch milliseconds, currency in minor units, or a namespaced ID, state it explicitly.
 
-### 4.3. Viết @return theo ngữ nghĩa
+### 4.3. Write `@return` semantically
 
-Không chỉ viết “the result”. Nên nêu giá trị có thể null hay không, đơn vị đo, thứ tự phần tử trong collection, collection mutable hay immutable nếu đó là hợp đồng, sentinel value có nghĩa gì và kết quả có phải snapshot hay live view.
+Do not just write “the result”. Mention whether the value can be null, measurement units, element ordering in collections, whether collections are mutable or immutable if that is part of the contract, what sentinel values mean, and whether the result is a snapshot or live view.
 
 ~~~java
 /**
@@ -314,9 +314,9 @@ public List<User> search(String query) {
 }
 ~~~
 
-### 4.4. Viết @throws theo điều kiện
+### 4.4. Write `@throws` by condition
 
-`@throws IllegalArgumentException` không nên chỉ ghi “if invalid”. Nêu input hoặc trạng thái nào bị xem là invalid.
+`@throws IllegalArgumentException` should not just say “if invalid”. State which inputs or states are considered invalid.
 
 ~~~java
 /**
@@ -331,11 +331,11 @@ public AccountId parse(String value) {
 }
 ~~~
 
-Tài liệu phải khớp implementation và contract thực tế. Không liệt kê exception chỉ vì một method gọi bên trong có thể ném; hãy mô tả exception mà caller có thể quan sát và cần xử lý.
+Documentation must match the implementation and actual contract. Do not list an exception merely because an internal helper might throw it; describe exceptions the caller can observe and needs to handle.
 
-### 4.5. Dùng @deprecated cùng annotation
+### 4.5. Use `@deprecated` alongside the annotation
 
-Với API không còn được khuyến nghị, dùng annotation `@Deprecated` và tag `@deprecated` để giải thích lý do và hướng thay thế:
+For APIs no longer recommended, use both the `@Deprecated` annotation and the `@deprecated` tag to explain the reason and migration path:
 
 ~~~java
 /**
@@ -349,11 +349,11 @@ public String legacyCode() {
 }
 ~~~
 
-Tag nên nói API bị deprecated vì sao và chuyển sang API nào. Nếu có thời điểm dự kiến removal hoặc thay đổi tương thích, hãy ghi rõ theo chính sách versioning của dự án.
+The tag should explain why the API is deprecated and which API to migrate to. If there is a planned removal timeline or compatibility change, note it clearly per the project's versioning policy.
 
-### 4.6. @inheritDoc cho method override
+### 4.6. `@inheritDoc` for overridden methods
 
-Khi override một method đã có contract tốt, `{@inheritDoc}` có thể kế thừa mô tả từ supertype:
+When overriding a method that already has a strong contract, `{@inheritDoc}` can inherit the description from the supertype:
 
 ~~~java
 /**
@@ -367,23 +367,23 @@ public User find(UserId id) {
 }
 ~~~
 
-Không dùng `{@inheritDoc}` để che việc method con có thêm parameter, exception hoặc behavior khác mà contract cha không mô tả.
+Do not use `{@inheritDoc}` to hide the fact that a subclass method adds parameters, exceptions, or altered behavior not described in the parent contract.
 
-### 4.7. Liên kết API đúng cách
+### 4.7. Linking APIs properly
 
-- `{@link Type#method(Type)}`: link inline, thường hiển thị kiểu code.
-- `{@linkplain Type#method(Type) readable label}`: link với nhãn văn bản thông thường.
-- `@see`: tạo mục tham khảo.
-- `{@code ...}`: hiển thị code literal.
-- `{@literal ...}`: hiển thị text literal, không diễn giải HTML/Javadoc tag.
+- `{@link Type#method(Type)}`: inline link, typically rendered in code font.
+- `{@linkplain Type#method(Type) readable label}`: link with normal text label.
+- `@see`: creates a “See Also” reference entry.
+- `{@code ...}`: renders code literally.
+- `{@literal ...}`: renders text literally without interpreting HTML/Javadoc tags.
 
-Nên dùng reference có kiểu và chữ ký rõ ràng để tránh link trỏ nhầm overload. Khi tạo tài liệu cho nhiều module hoặc dependency ngoài, cấu hình external Javadoc links tương ứng version để link được resolve.
+Use references with explicit types and signatures to avoid linking to the wrong overload. When generating docs across multiple modules or external dependencies, configure external Javadoc links matching versions so links resolve.
 
-## 5. HTML, accessibility và cấu trúc trang
+## 5. HTML, accessibility, and page structure
 
-Javadoc hiện đại sinh HTML5. HTML trong documentation comments cần hợp lệ và phù hợp vị trí được render.
+Modern Javadoc emits HTML5. HTML inside documentation comments must be valid and appropriate for where it renders.
 
-Không đặt block elements như `<p>`, `<div>`, `<ul>` bên trong inline elements như `<code>`, `<span>`, `<b>` theo cách làm hỏng cấu trúc. Dùng `<code>` cho đoạn ngắn hoặc `{@code}` để an toàn hơn.
+Do not place block elements like `<p>`, `<div>`, `<ul>` inside inline elements like `<code>`, `<span>`, `<b>` in ways that break structure. Use `<code>` for short snippets or `{@code}` for safety.
 
 ~~~java
 /**
@@ -399,11 +399,11 @@ public enum AccountState {
 }
 ~~~
 
-Nếu thêm hình ảnh trong Javadoc, cung cấp `alt` text có ý nghĩa. Tài nguyên có thể được đặt trong `doc-files` theo package/module. Với bảng, cung cấp caption hoặc cấu trúc tiêu đề rõ ràng để người dùng công nghệ hỗ trợ có thể hiểu nội dung.
+If adding images in Javadoc, provide meaningful `alt` text. Assets can be placed in `doc-files` per package/module. For tables, provide clear captions or header structures so users of assistive technology can understand the content.
 
-## 6. Markdown documentation comments từ JDK 23
+## 6. Markdown documentation comments since JDK 23
 
-JDK 23 bổ sung khả năng viết Javadoc comment bằng Markdown thông qua các dòng liên tiếp bắt đầu bằng `///`:
+JDK 23 added support for writing Javadoc comments in Markdown via consecutive lines starting with `///`:
 
 ~~~java
 /// Returns the total amount.
@@ -417,11 +417,11 @@ public long total(long quantity) {
 }
 ~~~
 
-StandardDoclet hỗ trợ CommonMark cùng Javadoc tags và links. Có thể dùng Markdown headings, lists, tables, fenced code blocks và inline formatting.
+StandardDoclet supports CommonMark alongside Javadoc tags and links. You can use Markdown headings, lists, tables, fenced code blocks, and inline formatting.
 
-**Giới hạn tương thích:** `///` documentation comments là tính năng JDK 23+. Nếu thư viện vẫn build bằng JDK 8, 11, 17 hoặc 21, hãy tiếp tục dùng `/** ... */` cho source compatibility hoặc nâng JDK toolchain trước khi chuyển cú pháp. Đừng nhầm việc code target một Java release với phiên bản Javadoc tool dùng để xử lý source.
+**Compatibility limit:** `///` documentation comments are a JDK 23+ feature. If a library still builds on JDK 8, 11, 17, or 21, continue using `/** ... */` for source compatibility or upgrade the JDK toolchain before switching syntax. Do not confuse the Java release targeted by the code with the Javadoc tool version processing the source.
 
-Để tạo dòng trống trong Markdown Javadoc comment, dòng đó cũng phải bắt đầu bằng `///`:
+To create a blank line inside a Markdown Javadoc comment, that line must also begin with `///`:
 
 ~~~java
 /// First paragraph.
@@ -431,11 +431,11 @@ public void execute() {
 }
 ~~~
 
-Một dòng trắng hoàn toàn không có `///` có thể kết thúc documentation comment. Markdown comments vẫn có thể dùng HTML khi cần và các inline/block tags của Javadoc.
+A completely blank line without `///` can terminate the documentation comment. Markdown comments can still use HTML when needed and inline/block Javadoc tags.
 
-## 7. Code snippets với {@snippet}
+## 7. Code snippets with `{@snippet}`
 
-`{@snippet}` được bổ sung từ JDK 18 để đưa code example vào tài liệu theo cách có cấu trúc. Nó hỗ trợ snippet inline, file bên ngoài hoặc dạng hybrid.
+`{@snippet}` was added in JDK 18 to embed code examples into documentation in a structured way. It supports inline, external file, or hybrid snippets.
 
 ~~~java
 /**
@@ -454,7 +454,7 @@ public String greeting() {
 }
 ~~~
 
-Với ví dụ dài, có thể đặt file trong `snippet-files` cạnh source package hoặc cấu hình `--snippet-path`. Khi dùng external snippet, có thể chỉ định `file` hoặc `class` và chọn region cần hiển thị.
+For longer examples, files can be placed in `snippet-files` alongside package sources or configured via `--snippet-path`. When using external snippets, you can specify `file` or `class` and select the region to display.
 
 ~~~java
 /**
@@ -466,29 +466,29 @@ public final class AccountService {
 }
 ~~~
 
-Snippet hỗ trợ markup comments như `@highlight`, `@replace`, `@link`, `@start` và `@end` để đánh dấu vùng, nhấn mạnh dòng hoặc liên kết tới API.
+Snippets support markup comments such as `@highlight`, `@replace`, `@link`, `@start`, and `@end` to mark regions, emphasize lines, or link to APIs.
 
-**Javadoc không thay thế test code snippet.** Đừng mặc định mọi đoạn trong `{@snippet}` đã được compile hoặc chạy. Một số snippet cố ý có dấu `...`, import rút gọn hoặc phụ thuộc ngữ cảnh. Đối với ví dụ phải chạy được, đặt source trong thư mục có thể compile/test, dùng snippet external hoặc hybrid, chạy compiler/test trong CI và chạy Javadoc để kiểm tra syntax, links và generated HTML.
+**Javadoc does not replace testing code snippets.** Do not assume every fragment inside `{@snippet}` has been compiled or executed. Some snippets intentionally contain `...`, abbreviated imports, or depend on context. For examples meant to be runnable, place source in a compilable/testable directory, use external or hybrid snippets, run the compiler/tests in CI, and run Javadoc to verify syntax, links, and generated HTML.
 
-## 8. DocTree: biểu diễn Javadoc thành AST
+## 8. DocTree: representing Javadoc as an AST
 
-Nếu công cụ chỉ cần tìm từ khóa đơn giản, đọc text có thể đủ. Nhưng khi cần biết một đoạn là `@param`, `{@link}`, HTML element, `@snippet` hay plain text, dùng **DocTree AST** đáng tin cậy hơn regex.
+If a tool only needs to search for simple keywords, reading raw text might suffice. However, when you need to tell whether a segment is `@param`, `{@link}`, an HTML element, `@snippet`, or plain text, using the **DocTree AST** is far more reliable than regex.
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `DocCommentTree` | Root node của documentation comment, chứa main description, first sentence và block tags |
-| `DocTree` | Interface chung của node trong cây comment |
-| `DocTree.Kind` | Loại node như `TEXT`, `LINK`, `PARAM`, `RETURN`, `THROWS`, `START_ELEMENT`, `SNIPPET` |
-| `DocTrees` | Cầu nối tới comment tree của declaration và language model |
-| `DocTreeScanner` | Visitor đi qua các node con của DocTree |
-| `DocTreePathScanner` | Visitor có giữ path từ root đến node hiện tại |
-| `DocTreePath` | Đường dẫn trong cây tài liệu, hữu ích khi cần phân giải reference |
-| `DocTreeFactory` | Tạo các node DocTree |
-| `DocSourcePositions` | Lấy vị trí source của node trong documentation comment |
+| `DocCommentTree` | Root node of a documentation comment, containing main description, first sentence, and block tags |
+| `DocTree` | Common interface of nodes in the comment tree |
+| `DocTree.Kind` | Node kind such as `TEXT`, `LINK`, `PARAM`, `RETURN`, `THROWS`, `START_ELEMENT`, `SNIPPET` |
+| `DocTrees` | Bridge to comment trees of declarations and the language model |
+| `DocTreeScanner` | Visitor traversing child nodes of a DocTree |
+| `DocTreePathScanner` | Visitor maintaining the path from root to the current node |
+| `DocTreePath` | Path inside the doc tree, useful when resolving references |
+| `DocTreeFactory` | Creates DocTree nodes |
+| `DocSourcePositions` | Obtains source positions of nodes in a documentation comment |
 
-`DocTree`, `DocTrees` và các API liên quan có từ Java 8. Trong JDK module system hiện đại, các package compiler tree nằm trong module `jdk.compiler`. Công cụ dùng API này cần chạy bằng JDK có compiler module; runtime image tối giản không nhất thiết có module đó.
+`DocTree`, `DocTrees`, and related APIs have existed since Java 8. In the modern JDK module system, compiler tree packages reside in module `jdk.compiler`. Tools using these APIs must run on a JDK containing the compiler module; minimal runtime images do not necessarily include it.
 
-Một comment như:
+A comment like:
 
 ~~~java
 /**
@@ -499,9 +499,9 @@ Một comment như:
  */
 ~~~
 
-có thể được biểu diễn thành cây chứa text node, link node, param node và return node. Công cụ kiểm tra API có thể tìm tất cả `@param` nodes, đối chiếu tên parameter với declaration, kiểm tra link nodes hoặc thống kê `@throws` mà không phải tự parse dấu ngoặc nhọn và dấu HTML.
+can be represented as a tree containing text nodes, link nodes, param nodes, and return nodes. An API checker can locate all `@param` nodes, match parameter names against declarations, verify link nodes, or tally `@throws` without manually parsing braces and HTML tags.
 
-### 8.1. Lấy DocCommentTree bằng DocTrees
+### 8.1. Obtaining DocCommentTree via DocTrees
 
 ~~~java
 JavacTask task = (JavacTask) compiler.getTask(...);
@@ -513,23 +513,23 @@ DocCommentTree comment =
         docTrees.getDocCommentTree(treePath);
 ~~~
 
-`treePath` xác định declaration trong compilation unit. `DocTrees` cũng có overload nhận `Element` hoặc `FileObject`. Cách chọn phụ thuộc công cụ đang làm việc với syntax tree, language model hay file tài liệu độc lập.
+`treePath` identifies a declaration inside the compilation unit. `DocTrees` also has overloads accepting `Element` or `FileObject`. The choice depends on whether the tool works with syntax trees, the language model, or standalone documentation files.
 
-### 8.2. Dùng visitor thay vì tự duyệt danh sách node
+### 8.2. Use visitors instead of manually traversing node lists
 
-`DocTreeScanner` tự gọi visitor cho các node con theo cấu trúc. Nếu cần ngữ cảnh cha/con hoặc phân giải reference, `DocTreePathScanner` duy trì path tới node hiện tại. Đây là cách thích hợp để viết công cụ kiểm tra Javadoc coverage, báo cáo liên kết API hỏng, kiểm tra tag bắt buộc theo annotation, tạo chỉ mục API hoặc xuất metadata.
+`DocTreeScanner` automatically invokes visitors for child nodes structurally. If parent/child context or reference resolution is needed, `DocTreePathScanner` maintains the path to the current node. This is the right approach for writing Javadoc coverage checkers, broken API link reporters, annotation-driven tag validators, API indexers, or metadata exporters.
 
-## 9. Chương trình Java hoàn chỉnh: DocTreeAudit
+## 9. Complete Java program: DocTreeAudit
 
-Chương trình `DocTreeAudit.java` dưới đây dùng compiler API để đọc source file, lấy documentation comments và duyệt cây DocTree. Nó:
-1. Dùng `ToolProvider` lấy system Java compiler.
-2. Tạo `JavacTask` và parse compilation unit.
-3. Lấy `DocTrees` từ task.
-4. Duyệt class và method bằng `TreePathScanner`.
-5. Lấy `DocCommentTree` của từng declaration.
-6. In loại block tags, tên parameter và reference trong `{@link}`.
+The `DocTreeAudit.java` program below uses the compiler API to read a source file, retrieve documentation comments, and traverse the DocTree. It:
+1. Uses `ToolProvider` to obtain the system Java compiler.
+2. Creates a `JavacTask` and parses the compilation unit.
+3. Obtains `DocTrees` from the task.
+4. Traverses classes and methods using `TreePathScanner`.
+5. Retrieves `DocCommentTree` for each declaration.
+6. Prints block tag kinds, parameter names, and references inside `{@link}`.
 
-Chương trình dùng API có từ Java 8 và đã được compile/run trên OpenJDK 24.
+The program uses APIs available since Java 8 and was compiled/run on OpenJDK 24.
 
 ### 9.1. File ExampleApi.java
 
@@ -677,16 +677,16 @@ public final class DocTreeAudit {
 }
 ~~~
 
-### 9.3. Biên dịch và chạy
+### 9.3. Compile and run
 
-Đặt hai file trong cùng thư mục:
+Place both files in the same directory:
 
 ~~~bash
 javac -encoding UTF-8 DocTreeAudit.java ExampleApi.java
 java DocTreeAudit ExampleApi.java
 ~~~
 
-### 9.4. Đầu ra đã kiểm tra
+### 9.4. Verified output
 
 ~~~text
 type ExampleApi: present
@@ -700,180 +700,180 @@ method normalize: present
   blockTag=SEE
 ~~~
 
-Kết quả cho thấy công cụ đã đọc được comment cấp type và method, nhận diện đúng `@param`, `@return`, `@throws`, `@see` và `{@link}`. Nó in reference dạng cấu trúc; đoạn demo này **chưa resolve link tới Element** và chưa kiểm tra type compatibility. Muốn xác minh target, cần phân tích semantic context và dùng `DocTreePath` cùng `DocTrees.getElement(...)`.
+The output shows the tool read both type-level and method-level comments, and accurately recognized `@param`, `@return`, `@throws`, `@see`, and `{@link}`. It prints the reference structurally; this demo **does not resolve the link to an Element** and does not check type compatibility. To verify targets, semantic context analysis and `DocTreePath` with `DocTrees.getElement(...)` are required.
 
-### 9.5. Giới hạn của ví dụ
+### 9.5. Limitations of the example
 
-- Đây là tool phân tích comment, không phải custom Doclet.
-- Nó chỉ parse source và duyệt declaration trong file đầu vào.
-- Nó không compile business logic, chạy test hoặc bảo đảm mọi link ngoài đều hợp lệ.
-- Nó không kiểm tra snippet có chạy hay không.
-- Nếu cần kiểm tra toàn bộ module/project, phải mở rộng input, source path, module path và error reporting theo build system.
+- This is a comment analysis tool, not a custom Doclet.
+- It only parses source and traverses declarations in the input file.
+- It does not compile business logic, run tests, or guarantee all external links are valid.
+- It does not check whether snippets execute.
+- To audit an entire module/project, you must expand inputs, source paths, module paths, and error reporting per the build system.
 
-## 10. DocTree, Doclet và Taglet khác nhau thế nào?
+## 10. How do DocTree, Doclet, and Taglet differ?
 
-| Thành phần | Vai trò | Dùng khi |
+| Component | Role | When to use |
 | --- | --- | --- |
-| DocTree API | Cấu trúc AST của comment để đọc/phân tích | Viết linter, analyzer, coverage checker |
-| Doclet API | Backend nhận chương trình và quyết định cách sinh tài liệu | Muốn xuất HTML tùy chỉnh, JSON, báo cáo hoặc format riêng |
-| Taglet API | Xử lý một loại tag tùy chỉnh trong doclet | Muốn thêm tag như `@permission` hoặc `{@badge}` |
+| DocTree API | AST structure of comments for reading/analysis | Writing linters, analyzers, coverage checkers |
+| Doclet API | Backend receiving the program and deciding how documentation is generated | Wanting custom HTML output, JSON, reports, or custom formats |
+| Taglet API | Handles one custom tag kind inside a doclet | Wanting to add a tag such as `@permission` or `{@badge}` |
 
 ### 10.1. StandardDoclet
 
-Nếu không chỉ định doclet, Javadoc dùng `StandardDoclet` để tạo HTML API docs. Nó hỗ trợ các Javadoc tags tiêu chuẩn và user-defined Taglets.
+If no doclet is specified, Javadoc uses `StandardDoclet` to generate HTML API docs. It supports standard Javadoc tags and user-defined Taglets.
 
 ### 10.2. Custom Doclet API
 
-Doclet API hiện đại nằm trong module `jdk.javadoc` và có từ JDK 9. Một implementation cần:
-- Public no-argument constructor.
+The modern Doclet API resides in module `jdk.javadoc` and has existed since JDK 9. An implementation needs:
+- A public no-argument constructor.
 - `init(Locale, Reporter)`.
 - `getSupportedOptions()`.
 - `getSupportedSourceVersion()`.
 - `run(DocletEnvironment)`.
 
-Doclet nhận `DocletEnvironment` để truy cập các element được chọn cho tài liệu. Khi cần đọc comments theo cấu trúc, nó có thể dùng `DocTrees`; khi cần type/package/module information, dùng Language Model API.
+The Doclet receives `DocletEnvironment` to access elements selected for documentation. When needing to read comments structurally, it can use `DocTrees`; when needing type/package/module information, use the Language Model API.
 
-Custom Doclet phù hợp khi StandardDoclet không đáp ứng format đầu ra. Nếu chỉ cần kiểm tra comment, viết DocTree-based analyzer hoặc chạy DocLint thường đơn giản hơn.
+Custom Doclets are appropriate when StandardDoclet does not fit the output format. If you only need to validate comments, writing a DocTree-based analyzer or running DocLint is usually simpler.
 
 ### 10.3. Taglet
 
-Taglet mở rộng cách StandardDoclet render tag tùy chỉnh. Taglet inline phải trả flow content hợp lệ; block taglet thường tạo nội dung phù hợp với definition list. Taglet không thay thế toàn bộ quá trình sinh tài liệu.
+A Taglet extends how StandardDoclet renders a custom tag. An inline taglet must return valid flow content; a block taglet usually generates content fitting a definition list. A Taglet does not replace the entire documentation generation process.
 
-Không nên tự xây một doclet mới chỉ để thêm một tag đơn giản. Chọn đúng mức mở rộng giúp công cụ ít phụ thuộc và dễ nâng JDK hơn.
+Do not build an entire new doclet just to add one simple tag. Choosing the right extension point keeps tooling less coupled and easier to upgrade across JDKs.
 
-## 11. Chất lượng Javadoc trong API thực tế
+## 11. Javadoc quality in real-world APIs
 
-DocLint chỉ phát hiện một phần lỗi. Để tài liệu thực sự hữu ích, cần review các khía cạnh sau.
+DocLint catches only part of potential issues. For documentation to be genuinely useful, review the following aspects.
 
-### 11.1. Contract và behavior
+### 11.1. Contract and behavior
 
-Mô tả input hợp lệ, output, nullability, đơn vị, side effects, exception conditions, thread safety, blocking, consistency và các giới hạn mà caller cần biết.
+Describe valid inputs, outputs, nullability, units, side effects, exception conditions, thread safety, blocking, consistency, and bounds that callers need to know.
 
-### 11.2. Compatibility và versioning
+### 11.2. Compatibility and versioning
 
-Dùng `@since` để ghi phiên bản API xuất hiện. Khi thay đổi contract, cập nhật docs cùng source. Khi deprecated, ghi rõ replacement và migration path.
+Use `@since` to record the version when an API appeared. When changing a contract, update docs alongside source. When deprecating, clearly document the replacement and migration path.
 
-Đừng ghi `@since Java 8` chỉ vì module được viết bằng Java 8 nếu method thực tế được bổ sung ở phiên bản thư viện khác. `@since` nói về lịch sử API của sản phẩm/thư viện.
+Do not write `@since Java 8` merely because the module is written in Java 8 if the method was actually added in a specific library version. `@since` refers to the API history of the product/library.
 
-### 11.3. Ví dụ code
+### 11.3. Code examples
 
-Một ví dụ nên có imports và context đủ để hiểu, dùng API hiện hành, compile/test được nếu được quảng bá là runnable, không bỏ qua resource cleanup hoặc error handling quan trọng, không hard-code secret/path và có output đúng nếu đưa output.
+An example should include enough imports and context to be understood, use current APIs, compile/test cleanly if advertised as runnable, not skip critical resource cleanup or error handling, not hard-code secrets/paths, and show accurate output if output is included.
 
-### 11.4. Links và external references
+### 11.4. Links and external references
 
-Link tới method/class cụ thể khi nó giúp caller hiểu hợp đồng. Với tài liệu dependency, cấu hình external Javadoc links tương ứng version. Kiểm tra cả link nội bộ và link ngoài trong CI; DocLint không thể bảo đảm website bên ngoài luôn tồn tại.
+Link to specific methods/classes when it helps callers understand the contract. For dependency docs, configure external Javadoc links matching their versions. Check both internal and external links in CI; DocLint cannot guarantee external websites remain reachable.
 
-### 11.5. Tính nhất quán giữa source và generated docs
+### 11.5. Consistency between source and generated docs
 
-Một số nội dung đến từ inherited docs, package docs, module docs, external snippet hoặc Taglet. Chỉ đọc source comment của một method chưa chắc thấy toàn bộ nội dung người dùng cuối nhìn thấy. Review generated HTML trong release.
+Some content comes from inherited docs, package docs, module docs, external snippets, or Taglets. Reading a method's source comment alone may not reveal everything end users see. Review generated HTML during releases.
 
-## 12. Tích hợp DocLint vào CI
+## 12. Integrating DocLint into CI
 
-Một quy trình phù hợp cho thư viện Java có thể gồm:
+A solid workflow for a Java library can include:
 
-1. Compile source với compiler warnings và DocLint theo policy.
-2. Chạy Javadoc cho toàn bộ public API.
-3. Dùng `-Xdoclint:all -Werror` để build fail khi có warning.
-4. Compile/test snippet độc lập nếu chúng được cam kết chạy được.
-5. Kiểm tra link ngoài, HTML và accessibility bằng công cụ phù hợp.
-6. Lưu generated docs như build artifact hoặc publish cùng release.
-7. Khi nâng JDK, xem thay đổi DocLint, HTML output và Markdown/snippet parsing.
+1. Compile source with compiler warnings and DocLint per policy.
+2. Run Javadoc for the entire public API.
+3. Use `-Xdoclint:all -Werror` to fail the build on warnings.
+4. Compile/test standalone snippets if they are promised to be runnable.
+5. Check external links, HTML, and accessibility with appropriate tools.
+6. Archive generated docs as a build artifact or publish with the release.
+7. When upgrading JDKs, review DocLint changes, HTML output, and Markdown/snippet parsing.
 
-### 12.1. Ví dụ lệnh cho project package
+### 12.1. Example command for a package-based project
 
 ~~~bash
 javadoc -Xdoclint:all -Werror -d build/docs -sourcepath src/main/java -subpackages com.example
 ~~~
 
-Nếu source dùng module path hoặc nhiều dependency, thêm cấu hình `--module-path`, `--module` hoặc các option phù hợp theo cấu trúc project. Không dùng một lệnh rút gọn rồi cho rằng nó tự tìm mọi source/module trong repository.
+If sources use the module path or multiple dependencies, add `--module-path`, `--module`, or appropriate options matching project layout. Do not use an abbreviated command assuming it automatically finds every source/module in the repository.
 
-### 12.2. javac và javadoc có vai trò bổ sung
+### 12.2. javac and javadoc have complementary roles
 
 ~~~bash
 javac -Xdoclint:all -Xlint:all -d build/classes @sources.txt
 javadoc -Xdoclint:all -Werror -d build/docs -sourcepath src/main/java -subpackages com.example
 ~~~
 
-`javac` DocLint disabled by default, vì vậy cần bật nếu muốn kiểm tra ở compile stage. Javadoc có DocLint enabled by default, nhưng nên dựa vào lệnh CI được ghi rõ và version JDK đã pin.
+`javac` DocLint is disabled by default, so it must be enabled if checks are desired at compile stage. Javadoc has DocLint enabled by default, though you should rely on explicitly written CI commands and pinned JDK versions.
 
-### 12.3. Maven và Gradle
+### 12.3. Maven and Gradle
 
-Với Maven/Gradle, đặt Javadoc generation trong lifecycle task tương ứng và truyền options của StandardDoclet/DocLint qua cấu hình plugin. Không chỉ dựa vào IDE hiển thị warning vì CI và local IDE có thể dùng JDK khác nhau.
+With Maven/Gradle, configure Javadoc generation in the corresponding lifecycle task and pass StandardDoclet/DocLint options via plugin configuration. Do not rely solely on IDE warning indicators because CI and local IDEs may use different JDKs.
 
-Build cần ghi nhận JDK dùng để chạy Javadoc, release/source level đang document, packages/module được đưa vào, DocLint flags và `-Werror`, external links và snippet paths, vị trí output và chính sách publish.
+The build should record the JDK used to run Javadoc, the release/source level being documented, included packages/modules, DocLint flags and `-Werror`, external links and snippet paths, output location, and publish policy.
 
-## 13. Phân biệt phiên bản công cụ
+## 13. Distinguishing tool versions
 
-| Tính năng | Mốc phiên bản | Ghi chú |
+| Feature | Version milestone | Notes |
 | --- | --- | --- |
-| Traditional `/** ... */` Javadoc comments | Từ các phiên bản Java đầu tiên | Vẫn hỗ trợ rộng rãi |
-| DocTree/DocTrees compiler APIs | Java 8 | AST và utilities để đọc comment |
-| Doclet API `jdk.javadoc.doclet` | JDK 9 | API hiện đại cho custom doclet |
-| `@summary` | JDK 10 | Chỉ định summary rõ ràng |
+| Traditional `/** ... */` Javadoc comments | Since the earliest Java versions | Still widely supported |
+| DocTree/DocTrees compiler APIs | Java 8 | AST and utilities for reading comments |
+| Doclet API `jdk.javadoc.doclet` | JDK 9 | Modern API for custom doclets |
+| `@summary` | JDK 10 | Explicitly designates the summary |
 | `{@snippet}` | JDK 18 | Inline/external/hybrid code snippets |
-| Markdown documentation comments `///` | JDK 23 | Dùng với Javadoc tool tương ứng trở lên |
+| Markdown documentation comments `///` | JDK 23 | Requires corresponding Javadoc tool or newer |
 
-Nếu dự án cần source compatibility với Java 8, dùng traditional comments và toolchain tương thích. Nếu dùng `///` hoặc `{@snippet}`, hãy ghi rõ minimum JDK của **documentation build**, vì toolchain xử lý docs có thể cần mới hơn runtime target của thư viện.
+If the project requires Java 8 source compatibility, use traditional comments and a compatible toolchain. If using `///` or `{@snippet}`, document the minimum JDK for the **documentation build**, because the toolchain processing docs may need to be newer than the library's runtime target.
 
-## 14. Lỗi thường gặp khi làm Javadoc tooling
+## 14. Common mistakes in Javadoc tooling
 
-1. **Nhầm comment `//` với Javadoc.** Chỉ `/** ... */` hoặc Markdown documentation comments `///` được StandardDoclet nhận diện theo quy tắc tương ứng.
-2. **Đặt comment sai vị trí.** Documentation comment phải gắn ngay trước declaration.
-3. **Nghĩ compile thành công nghĩa là docs hợp lệ.** `javac` không bật DocLint mặc định.
-4. **Tắt DocLint để bỏ warning.** Điều này có thể che link hỏng, tag thiếu và HTML sai.
-5. **Nghĩ DocLint là HTML validator đầy đủ.** Nó chỉ kiểm tra một tập lỗi phổ biến.
-6. **Dùng regex để parse Javadoc.** Nested inline tags, HTML, braces và block tags khiến regex dễ sai; dùng DocTree AST.
-7. **Import nhầm `DocTreeScanner`.** Class này nằm trong `com.sun.source.util`, không phải `com.sun.source.doctree`.
-8. **Nhầm DocTree với Doclet.** DocTree là AST của comment; Doclet là backend sinh tài liệu.
-9. **Nhầm Taglet với Doclet.** Taglet xử lý một tag, Doclet kiểm soát output toàn bộ.
-10. **Cho rằng `{@snippet}` tự compile code.** Snippet cần test bằng compiler/build task riêng khi yêu cầu runnable.
-11. **Dùng Markdown `///` với toolchain Java cũ.** Tính năng này cần JDK 23+.
-12. **Dùng `{@link}` sai overload.** Ghi đúng tên type và signature, sau đó chạy reference DocLint.
-13. **Thiếu `@param <T>` cho generic type parameter.** Tài liệu type parameter khác parameter value.
-14. **Ghi `@return` cho method void.** Dùng tag đúng declaration.
-15. **Bỏ qua nullability và unit.** Người dùng không biết có thể truyền null hay số đo theo milliseconds/seconds.
-16. **Ghi `@throws` không khớp implementation.** Tài liệu và behavior phải nhất quán.
-17. **Dùng `{@inheritDoc}` cho API khác contract.** Phải bổ sung phần behavior mới hoặc khác.
-18. **Không document deprecation migration.** Caller biết API deprecated nhưng không biết chuyển sang đâu.
-19. **Dùng HTML heading sai cấp.** Generated page có thể bị rối cấu trúc/accessibility.
-20. **Dùng Taglet trả block HTML trong vị trí inline.** Output có thể làm hỏng HTML.
-21. **Không đóng gói `doc-files`/`snippet-files`.** Generated docs thiếu hình, ví dụ hoặc tài nguyên.
-22. **Không kiểm tra generated HTML.** Source comment đúng chưa chắc output cuối dễ đọc hoặc link ngoài hoạt động.
-23. **Dùng JDK khác nhau giữa local và CI.** DocLint, Markdown comment và snippet support có thể khác.
-24. **Dùng API compiler trong runtime image thiếu `jdk.compiler`.** DocTree analyzer cần module compiler ở môi trường chạy tool.
-25. **Gộp tất cả docs vào một comment quá dài.** Tách phần contract, examples và guide theo đúng phạm vi.
-26. **Document implementation detail như contract.** Caller bị phụ thuộc vào behavior không được cam kết.
-27. **Không review API khi behavior đổi.** Docs cũ trở thành thông tin sai dù DocLint vẫn pass.
+1. **Confusing `//` comments with Javadoc.** Only `/** ... */` or Markdown documentation comments `///` are recognized by StandardDoclet per their respective rules.
+2. **Misplacing comments.** A documentation comment must attach immediately before the declaration.
+3. **Thinking compilation success means docs are valid.** `javac` does not enable DocLint by default.
+4. **Disabling DocLint to silence warnings.** This can hide broken links, missing tags, and malformed HTML.
+5. **Thinking DocLint is a complete HTML validator.** It only checks a set of common errors.
+6. **Using regex to parse Javadoc.** Nested inline tags, HTML, braces, and block tags make regex error-prone; use the DocTree AST.
+7. **Importing the wrong `DocTreeScanner`.** This class resides in `com.sun.source.util`, not `com.sun.source.doctree`.
+8. **Confusing DocTree with Doclet.** DocTree is the comment AST; Doclet is the documentation generation backend.
+9. **Confusing Taglet with Doclet.** Taglet handles one tag; Doclet controls the entire output.
+10. **Assuming `{@snippet}` automatically compiles code.** Snippets need separate compiler/build tasks when required to be runnable.
+11. **Using Markdown `///` with an old Java toolchain.** This feature requires JDK 23+.
+12. **Using `{@link}` with the wrong overload.** Specify exact type names and signatures, then run reference DocLint.
+13. **Missing `@param <T>` for generic type parameters.** Documenting type parameters differs from value parameters.
+14. **Writing `@return` on a void method.** Match tags to the declaration.
+15. **Omitting nullability and units.** Callers cannot tell whether null is permitted or whether numbers are in milliseconds or seconds.
+16. **Writing `@throws` inconsistent with implementation.** Documentation and behavior must stay aligned.
+17. **Using `{@inheritDoc}` for an API with a changed contract.** New or differing behavior must be documented additionally.
+18. **Not documenting deprecation migration.** Callers know the API is deprecated but not what to switch to.
+19. **Using improper HTML heading levels.** Generated pages can end up with broken structure/accessibility.
+20. **Using a Taglet returning block HTML in an inline position.** Output can corrupt HTML.
+21. **Not packaging `doc-files`/`snippet-files`.** Generated docs end up missing images, examples, or assets.
+22. **Not inspecting generated HTML.** Valid source comments do not guarantee readable final output or working external links.
+23. **Using different JDKs locally and in CI.** DocLint, Markdown comment, and snippet support may differ.
+24. **Using compiler APIs in a runtime image lacking `jdk.compiler`.** DocTree analyzers require the compiler module in the tool's execution environment.
+25. **Dumping all docs into one giant comment.** Separate contract, examples, and guides into appropriate scopes.
+26. **Documenting implementation details as contract.** Callers become coupled to unguaranteed behavior.
+27. **Not reviewing docs when API behavior changes.** Outdated docs become misleading even while DocLint still passes.
 
-## 15. Checklist chất lượng Javadoc
+## 15. Javadoc quality checklist
 
-- [ ] Comment gắn đúng declaration và đúng loại comment?
-- [ ] Summary sentence nói rõ API làm gì?
-- [ ] Input, output, nullability, đơn vị và giới hạn đã rõ?
-- [ ] `@param` khớp từng parameter và generic type parameter?
-- [ ] `@return` phù hợp với kiểu trả về và nêu ngữ nghĩa?
-- [ ] `@throws` khớp điều kiện lỗi có thể xảy ra?
-- [ ] Side effects, thread safety, blocking và consistency được mô tả khi caller cần?
-- [ ] `{@link}` trỏ đúng type/method/overload?
-- [ ] Generic types và dấu `<`, `>` được bọc `{@code}` hoặc escape?
-- [ ] HTML5 hợp lệ và element có cấu trúc đúng?
-- [ ] Accessibility của ảnh/bảng/heading được xem xét?
-- [ ] `@deprecated` đi cùng annotation và replacement rõ ràng?
-- [ ] `@since` phản ánh version API thật?
-- [ ] Override dùng `{@inheritDoc}` đúng ngữ cảnh?
-- [ ] Snippet có đủ context và đã được test nếu được mô tả là runnable?
-- [ ] Javadoc/DocLint chạy trong CI?
-- [ ] Build dùng `-Xdoclint:all` và policy warning rõ?
-- [ ] Có `-Werror` khi codebase đã sẵn sàng?
-- [ ] Generated HTML và external links được kiểm tra?
-- [ ] DocTree analyzer dùng AST thay vì regex?
-- [ ] Tooling chỉ phụ thuộc API JDK được tài liệu hóa, không dùng internal `com.sun.tools.*`?
-- [ ] JDK version hỗ trợ cú pháp Markdown/snippet được ghi rõ?
-- [ ] Tài liệu được review lại mỗi khi API contract thay đổi?
+- [ ] Comment attached to the right declaration with the right comment kind?
+- [ ] Summary sentence clearly states what the API does?
+- [ ] Inputs, outputs, nullability, units, and bounds are clear?
+- [ ] `@param` matches every parameter and generic type parameter?
+- [ ] `@return` matches return type and explains semantics?
+- [ ] `@throws` matches error conditions that can actually occur?
+- [ ] Side effects, thread safety, blocking, and consistency documented where callers need them?
+- [ ] `{@link}` points to the right type/method/overload?
+- [ ] Generic types and `<`, `>` wrapped in `{@code}` or escaped?
+- [ ] Valid HTML5 and properly structured elements?
+- [ ] Accessibility of images/tables/headings considered?
+- [ ] `@deprecated` paired with annotation and explicit replacement?
+- [ ] `@since` reflects the real API version?
+- [ ] Overrides use `{@inheritDoc}` appropriately?
+- [ ] Snippets have enough context and are tested if described as runnable?
+- [ ] Javadoc/DocLint runs in CI?
+- [ ] Build uses `-Xdoclint:all` and a clear warning policy?
+- [ ] `-Werror` enabled once the codebase is ready?
+- [ ] Generated HTML and external links verified?
+- [ ] DocTree analyzers use AST rather than regex?
+- [ ] Tooling depends only on documented JDK APIs, avoiding internal `com.sun.tools.*`?
+- [ ] JDK version supporting Markdown/snippet syntax clearly noted?
+- [ ] Documentation re-reviewed whenever API contracts change?
 
-**Ghi nhớ:** DocLint giúp phát hiện các lỗi phổ biến trong documentation comments; DocTree cho phép công cụ đọc comment như AST; Javadoc/StandardDoclet biến tài liệu thành HTML; Doclet và Taglet là các điểm mở rộng khi cần output hoặc tag riêng. Một build tốt nên chạy DocLint nghiêm ngặt trong CI, kiểm thử snippet bằng compiler/test riêng và review generated HTML. Javadoc có chất lượng khi mô tả đúng contract mà caller cần — không phải chỉ khi đủ số tag hoặc không còn warning.
+**Remember:** DocLint helps catch common errors in documentation comments; DocTree lets tools read comments as an AST; Javadoc/StandardDoclet turns documentation into HTML; Doclet and Taglet are extension points when custom output or tags are needed. A solid build runs strict DocLint in CI, tests snippets with dedicated compilation/test runs, and reviews generated HTML. Javadoc has quality when it accurately describes the contract callers need — not simply when tag counts are met or warnings reach zero.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Oracle JDK 26 — The javadoc Command: DocLint options, groups, -Werror](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html)
 - [Oracle JDK 26 — Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html)

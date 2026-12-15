@@ -1,150 +1,150 @@
-# Chọn phiên bản TLS, thuật toán và chính sách chứng thư còn được hỗ trợ
+# Choosing Supported TLS Versions, Algorithms, and Certificate Policies
 
-## 1. Mục tiêu và bối cảnh Java
+## 1. Goal and Java context
 
-Khi ứng dụng Java làm HTTPS client, TLS server hoặc kết nối đến một dịch vụ nội bộ, việc “bắt tay TLS thành công” **chưa đủ để chứng minh** kết nối đáp ứng chính sách bảo mật. Cần trả lời đồng thời các câu hỏi: giao thức TLS nào được thương lượng; cipher suite, chữ ký và nhóm trao đổi khóa có còn phù hợp; chứng thư máy chủ có được tin cậy và đúng hostname; và giao thức ứng dụng nào được chọn bởi ALPN.
+When a Java application acts as an HTTPS client, TLS server, or connects to an internal service, a "successful TLS handshake" **is not enough to prove** the connection satisfies security policy. You must simultaneously answer: which TLS protocol was negotiated; whether the cipher suite, signature, and key-exchange group remain appropriate; whether the server certificate is trusted and matches the hostname; and which application protocol was selected by ALPN.
 
-Java 9 đưa **Application-Layer Protocol Negotiation (ALPN)** vào JSSE để client/server lựa chọn tên giao thức ứng dụng như `h2` và `http/1.1` trong TLS handshake. **TLS 1.3 được đưa vào JDK 11**, tức sự xuất hiện của API ALPN trong Java 9 không có nghĩa Java 9 nguyên bản đã hỗ trợ TLS 1.3. Bài này tập trung vào những nguyên tắc và API **vẫn dùng được trong các JDK hiện hành** (ví dụ Java 17, 21, 25, 27).
+Java 9 brought **Application-Layer Protocol Negotiation (ALPN)** into JSSE so clients/servers can pick application protocol names like `h2` and `http/1.1` during the TLS handshake. **TLS 1.3 arrived in JDK 11**, meaning the presence of ALPN APIs in Java 9 does not imply Java 9 itself supported TLS 1.3 out of the box. This lesson focuses on principles and APIs **still usable in current JDKs** (such as Java 17, 21, 25, 27).
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Chọn **TLS 1.3 ưu tiên**, dùng **TLS 1.2 khi cần tương thích** với bộ thuật toán phù hợp, và loại các phiên bản không còn an toàn.
-2. Phân biệt **supported / enabled / negotiated** cho TLS versions và cipher suites.
-3. Phân biệt cipher suite TLS 1.2/TLS 1.3 với **signature algorithms, named groups và chứng thư X.509**.
-4. Xây dựng chính sách kiểm tra **certificate chain, hostname SAN, thuật toán khóa và truststore**, kể cả revocation nếu có yêu cầu.
-5. Dùng **JSSE `SSLParameters`**, quan sát kết quả handshake và xử lý **ALPN** chính xác.
-6. Chẩn đoán lỗi mà vẫn duy trì kiểm tra bảo mật, không hạ cấu hình khi thiếu giao điểm an toàn.
+1. Prefer **TLS 1.3**, use **TLS 1.2 when compatibility is required** with suitable algorithms, and exclude insecure legacy versions.
+2. Distinguish **supported / enabled / negotiated** for TLS versions and cipher suites.
+3. Distinguish TLS 1.2/TLS 1.3 cipher suites from **signature algorithms, named groups, and X.509 certificates**.
+4. Build verification policies covering **certificate chain, hostname SAN, key algorithms, and truststore**, including revocation when required.
+5. Use **JSSE `SSLParameters`**, inspect handshake outcomes, and handle **ALPN** accurately.
+6. Diagnose failures while preserving security checks, never downgrading settings when a secure intersection is missing.
 
-**Phạm vi:** TLS/ALPN trên JSSE và HTTPS Java. Chính sách cuối cùng phải dựa vào đúng provider, bản JDK, phía server, proxy/load balancer và yêu cầu của hệ thống. Không sao chép các cài đặt của một runtime cụ thể thành quy tắc chung cho mọi JVM.
+**Scope:** TLS/ALPN in JSSE and Java HTTPS. Final policies must reflect the actual provider, JDK version, server side, proxies/load balancers, and system requirements. Do not copy one runtime's settings as a blanket rule for every JVM.
 
-## 2. Một kết nối TLS thương lượng những gì?
+## 2. What does a TLS connection negotiate?
 
-Một lần handshake cần sự đồng thuận giữa client và server ở nhiều tầng:
+A handshake requires agreement between client and server at multiple layers:
 
 ```text
-Client Java                                     TLS Server
+Java Client                                     TLS Server
    |                                                |
-   |--- ClientHello -------------------------------->|
-   |      - phiên bản TLS được hỗ trợ               |
+   |--- ClientHello ------------------------------->|
+   |      - supported TLS versions                  |
    |      - cipher suites                           |
-   |      - nhóm trao đổi khóa, signature schemes   |
-   |      - SNI: hostname mong muốn                 |
+   |      - key-exchange groups, signature schemes  |
+   |      - SNI: intended hostname                  |
    |      - ALPN: h2, http/1.1                      |
    |                                                |
-   |<-- Chọn phiên bản/cipher/khóa/chứng thư --------|
-   |<-- Thương lượng ALPN (nếu có) ------------------|
+   |<-- Select version/cipher/key/certificate ------|
+   |<-- Negotiate ALPN (if used) -------------------|
    |                                                |
-   |--- Kiểm tra chain, hostname, mục đích cert ---|
-   |--- Hoàn tất handshake ------------------------>|
+   |--- Verify chain, hostname, cert purpose -------|
+   |--- Complete handshake ------------------------>|
    |                                                |
-   |<============== Dữ liệu ứng dụng ==============>|
+   |<============== Application data ==============>|
 ```
 
-Sơ đồ chỉ thể hiện các quyết định chính; thứ tự bản tin chi tiết của TLS 1.2 và TLS 1.3 khác nhau.
+The diagram shows only the main decisions; exact message ordering differs between TLS 1.2 and TLS 1.3.
 
-| Quyết định | Dấu hiệu quan sát được sau handshake | API JSSE |
+| Decision | Observable sign after handshake | JSSE API |
 | --- | --- | --- |
-| TLS version | `TLSv1.3` hoặc `TLSv1.2` | `SSLSession.getProtocol()` |
-| Cipher suite | Tên bộ thuật toán thực tế | `SSLSession.getCipherSuite()` |
-| Chứng thư peer | Chain X.509 được cung cấp | `SSLSession.getPeerCertificates()` |
-| Danh tính/trust của peer | Xác minh bởi trust manager + endpoint identification | `SSLParameters.setEndpointIdentificationAlgorithm(...)`, truststore |
-| Giao thức ứng dụng | `h2`, `http/1.1` hoặc không thương lượng | `SSLSocket.getApplicationProtocol()` |
+| TLS version | `TLSv1.3` or `TLSv1.2` | `SSLSession.getProtocol()` |
+| Cipher suite | Actual algorithm suite name | `SSLSession.getCipherSuite()` |
+| Peer certificates | Presented X.509 chain | `SSLSession.getPeerCertificates()` |
+| Peer identity/trust | Verified by trust manager + endpoint identification | `SSLParameters.setEndpointIdentificationAlgorithm(...)`, truststore |
+| Application protocol | `h2`, `http/1.1`, or unnegotiated | `SSLSocket.getApplicationProtocol()` |
 
-**Quan trọng:** lấy được peer certificate chain không tự chứng minh hostname đã được kiểm tra. Phần xác thực phụ thuộc trust manager và cấu hình endpoint identification. ALPN là quyết định của **tầng ứng dụng**, không phải một phiên bản TLS hay thuật toán mật mã.
+**Important:** obtaining the peer certificate chain does not itself prove the hostname was verified. Authentication depends on the trust manager and endpoint identification settings. ALPN is an **application-layer** decision, not a TLS version or cryptographic algorithm.
 
-## 3. Chọn phiên bản TLS đang thích hợp
+## 3. Choosing currently appropriate TLS versions
 
-### 3.1. TLS 1.3 ưu tiên, TLS 1.2 có điều kiện
+### 3.1. Prefer TLS 1.3, conditional TLS 1.2
 
-| Protocol | Lựa chọn cho triển khai mới | Lý do |
+| Protocol | Choice for new deployments | Reason |
 | --- | --- | --- |
-| `TLSv1.3` | **Ưu tiên** | Thiết kế TLS mới, dùng các cipher suites AEAD hiện đại và đơn giản hóa nhiều thành phần so với TLS 1.2 |
-| `TLSv1.2` | **Còn phù hợp khi cần tương thích và kiểm soát thuật toán** | Có thể dùng ECDHE và AES-GCM với xác thực chứng thư đúng; phải tránh các suite cũ/yếu |
-| `TLSv1.1` và `TLSv1` | Không dùng cho kết nối mới | Không còn phù hợp với hướng dẫn bảo mật TLS hiện đại |
-| SSLv2 / SSLv3 | Không dùng | Các phiên bản SSL không an toàn cho triển khai hiện đại |
+| `TLSv1.3` | **Preferred** | Modern TLS design, uses modern AEAD cipher suites, and simplifies several mechanisms compared to TLS 1.2 |
+| `TLSv1.2` | **Acceptable when compatibility is needed and algorithms are controlled** | Can use ECDHE and AES-GCM with proper cert verification; must avoid legacy/weak suites |
+| `TLSv1.1` and `TLSv1` | Do not use for new connections | No longer aligned with modern TLS security guidance |
+| SSLv2 / SSLv3 | Do not use | Insecure SSL versions for modern deployments |
 
-IETF RFC 9325 khuyến nghị hỗ trợ và ưu tiên TLS 1.3, đồng thời vẫn mô tả cấu hình TLS 1.2 an toàn cho môi trường cần tương thích. Một dịch vụ **nội bộ** có thể chọn *TLS 1.3 only* nếu mọi client đã đáp ứng; một API public có đối tác hợp lệ dùng TLS 1.2 có thể bật cả hai mà không hạ thấp cipher/certificate policy.
+IETF RFC 9325 recommends supporting and preferring TLS 1.3, while still detailing secure TLS 1.2 configurations for environments needing compatibility. An **internal** service can choose *TLS 1.3 only* if all clients support it; a public API with legitimate TLS 1.2 partners can enable both without weakening cipher or certificate policies.
 
-Không nên suy từ “TLS 1.2” rằng kết nối mặc nhiên yếu hoặc từ “TLS 1.3” rằng mọi thứ đã an toàn: endpoint vẫn có thể cấu hình sai trust manager, hostname validation, private keys, chứng thư hoặc quyền truy cập.
+Do not assume "TLS 1.2" automatically means weak or "TLS 1.3" means everything is secure: an endpoint can still misconfigure its trust manager, hostname validation, private keys, certificates, or access control.
 
-### 3.2. Supported, enabled và negotiated khác nhau
+### 3.2. Supported, enabled, and negotiated differ
 
-- `SSLSocket.getSupportedProtocols()` / `SSLContext.getSupportedSSLParameters().getProtocols()`: các phiên bản mà implementation **nhận biết/có thể hỗ trợ**.
-- `SSLSocket.getEnabledProtocols()` / `getDefaultSSLParameters().getProtocols()`: các phiên bản **đang được bật** cho một connection/default context.
-- `SSLSession.getProtocol()`: phiên bản **thực sự được thương lượng** sau handshake.
+- `SSLSocket.getSupportedProtocols()` / `SSLContext.getSupportedSSLParameters().getProtocols()`: versions the implementation **recognizes/can support**.
+- `SSLSocket.getEnabledProtocols()` / `getDefaultSSLParameters().getProtocols()`: versions **currently enabled** on a connection/default context.
+- `SSLSession.getProtocol()`: version **actually negotiated** after the handshake.
 
-Đối với cipher suites cũng có khác biệt tương tự: `getSupportedCipherSuites()` không đồng nghĩa các suite đều được bật và được cho phép. Một thuật toán có thể xuất hiện trong danh sách supported nhưng bị **`jdk.tls.disabledAlgorithms`** loại khỏi TLS handshake. Việc gọi `setEnabledProtocols()` hay `setEnabledCipherSuites()` không tự vô hiệu hóa chính sách cấm của JDK.
+The same distinction holds for cipher suites: `getSupportedCipherSuites()` does not mean all suites are enabled or permitted. An algorithm may appear in the supported list yet be excluded from TLS handshakes by **`jdk.tls.disabledAlgorithms`**. Calling `setEnabledProtocols()` or `setEnabledCipherSuites()` does not bypass the JDK's disabled-algorithm policy.
 
-`SSLContext.getInstance("TLS")` là tên context TLS tổng quát; bản thân nó **không khóa** giao thức vào duy nhất TLS 1.3 và không bảo đảm cấu hình giống nhau ở mọi runtime. Đừng kết luận chính sách từ tên context mà không kiểm tra bộ tham số đã bật và kết quả sau handshake.
+`SSLContext.getInstance("TLS")` is a general TLS context name; by itself it **does not lock** the protocol to TLS 1.3 only and does not guarantee identical settings across runtimes. Never infer policy from the context name without checking enabled parameters and post-handshake results.
 
-### 3.3. Lựa chọn tại đúng điểm kết thúc TLS
+### 3.3. Configuring at the true TLS termination point
 
-Nếu kết nối Internet chấm dứt TLS ở **gateway/reverse proxy/load balancer** rồi chuyển HTTP nội bộ sang Java, cấu hình JSSE trong ứng dụng phía sau **không quyết định** TLS handshake giữa người dùng và gateway. Phải đặt chính sách ở chính thành phần kết thúc TLS, đồng thời xem có yêu cầu TLS/mTLS cho hop gateway → ứng dụng hay không. Với nhiều hop, đánh giá từng hop riêng biệt.
+If Internet traffic terminates TLS at a **gateway/reverse proxy/load balancer** before forwarding internal HTTP to Java, JSSE settings inside the backend app **do not govern** the TLS handshake between users and the gateway. Apply policy at the component that terminates TLS, and evaluate whether TLS/mTLS is required for the gateway → app hop. For multi-hop architectures, assess each hop independently.
 
-## 4. Chọn cipher suites và các thuật toán còn phù hợp
+## 4. Choosing still-appropriate cipher suites and algorithms
 
 ### 4.1. TLS 1.3
 
-Những tên cipher suites phổ biến trong TLS 1.3 gồm:
+Common TLS 1.3 cipher suite names include:
 
 - `TLS_AES_128_GCM_SHA256`
 - `TLS_AES_256_GCM_SHA384`
 - `TLS_CHACHA20_POLY1305_SHA256`
 
-Các suite này dùng **AEAD** để vừa mã hóa vừa xác thực dữ liệu. **Tên suite TLS 1.3 không nói loại chứng thư là RSA hay ECDSA**, cũng không chỉ rõ named group trao đổi khóa. Chữ AES-256 không có nghĩa tất cả thành phần kết nối đều đạt mức 256-bit security strength.
+These suites use **AEAD** to provide both encryption and authentication of data. **A TLS 1.3 suite name does not indicate whether the certificate is RSA or ECDSA**, nor does it specify the key-exchange named group. Seeing AES-256 does not imply every link in the connection achieves 256-bit security strength.
 
-Tập suite được hỗ trợ/bật thực tế phụ thuộc provider, CPU, cấu hình và phiên bản JDK. Đối với đa số client HTTP, ưu tiên default an toàn của JDK được cập nhật, chỉ ép allowlist khi có yêu cầu rõ ràng và đã kiểm thử kết nối.
+Actual supported/enabled suites depend on provider, CPU, configuration, and JDK version. For most HTTP clients, prefer an updated JDK's secure defaults, setting an explicit allowlist only when clearly required and tested.
 
 ### 4.2. TLS 1.2
 
-Khi cần TLS 1.2, ưu tiên các cipher suites dùng **ECDHE** (trao đổi khóa tạm thời, hỗ trợ forward secrecy) với **AES-GCM**:
+When TLS 1.2 is needed, prefer cipher suites using **ECDHE** (ephemeral key exchange supporting forward secrecy) with **AES-GCM**:
 
 - `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`
 - `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`
 - `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`
 - `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384`
 
-Danh sách này là ví dụ các **họ suite phù hợp về thiết kế**; chỉ chọn tên mà server có chứng thư/khóa tương thích, client và server cùng hỗ trợ và provider cho phép. Không nhất thiết mọi runtime có toàn bộ các suite.
+This list illustrates **well-designed suite families**; choose only names compatible with the server's cert/key, supported by both client and server, and allowed by the provider. Not every runtime necessarily enables all of them.
 
-Trong chính sách mới, tránh RSA key transport tĩnh `TLS_RSA_WITH_*`, static ECDH, các suite anonymous/NULL, RC4, DES, 3DES, MD5 hoặc chữ ký SHA-1 và các cấu hình CBC lỗi thời. Nhiều thuật toán đã bị vô hiệu trong JDK hiện hành; đừng bật lại chỉ để tương thích với một server chưa được nâng cấp. Với TLS 1.2, cần để ý **forward secrecy**, xác thực peer và các ràng buộc thuật toán trong policy của tổ chức.
+In new policies, avoid static RSA key transport `TLS_RSA_WITH_*`, static ECDH, anonymous/NULL suites, RC4, DES, 3DES, MD5 or SHA-1 signatures, and outdated CBC modes. Many such algorithms are disabled in current JDKs; never re-enable them just for compatibility with an un-upgraded server. With TLS 1.2, pay attention to **forward secrecy**, peer authentication, and organizational algorithm constraints.
 
-### 4.3. Cipher, chữ ký và named groups không phải một cấu hình
+### 4.3. Ciphers, signatures, and named groups are separate settings
 
-| Thành phần | Ví dụ dùng hiện nay | Công dụng |
+| Component | Modern example | Role |
 | --- | --- | --- |
-| Cipher suite | `TLS_AES_128_GCM_SHA256` | Bảo vệ nội dung truyền trong TLS 1.3 |
-| Signature scheme | RSA-PSS/SHA-256, ECDSA với SHA-256 theo profile phù hợp | Chứng minh quyền sở hữu khóa/chứng thư |
-| Named group | `x25519`, `secp256r1` (khi policy/provider cho phép) | Trao đổi khóa/tạo shared secret |
-| Khóa chứng thư X.509 | RSA hoặc EC theo ngưỡng an toàn được chấp thuận | Xác thực danh tính của peer |
+| Cipher suite | `TLS_AES_128_GCM_SHA256` | Protects transmitted traffic in TLS 1.3 |
+| Signature scheme | RSA-PSS/SHA-256, ECDSA with SHA-256 per appropriate profile | Proves ownership of key/certificate |
+| Named group | `x25519`, `secp256r1` (when policy/provider allow) | Key exchange / deriving shared secret |
+| X.509 certificate key | RSA or EC meeting approved security thresholds | Authenticates peer identity |
 
-`x25519` là cơ chế trao đổi khóa, **không phải** một kiểu chữ ký chứng thư. Trong TLS 1.3, việc chọn signature scheme và named group tách khỏi tên cipher suite. Khi provider/JDK hỗ trợ thuật toán/hybrid group mới, chỉ áp dụng nếu chính sách và khả năng tương thích đã được xác minh; không mặc định rằng mọi JDK sẽ có cùng tập thuật toán.
+`x25519` is a key-exchange mechanism, **not** a certificate signature type. In TLS 1.3, signature scheme and named group selection are decoupled from the cipher suite name. When a provider/JDK introduces new algorithms or hybrid groups, adopt them only after verifying policy and compatibility; do not assume all JDKs expose identical algorithm sets.
 
-### 4.4. Khi nào tự đặt cipher suite allowlist?
+### 4.4. When should you set a cipher suite allowlist manually?
 
-Chỉ đặt allowlist thủ công nếu có yêu cầu từ security baseline/đối tác và người triển khai hiểu:
+Configure a manual allowlist only if mandated by a security baseline/partner and the implementer understands:
 
-1. Cipher suites thực sự được provider hỗ trợ và **không bị chặn**.
-2. Sự khác nhau giữa tên suite TLS 1.2 và TLS 1.3.
-3. Loại khóa/chứng thư, chữ ký và named groups của server.
-4. Yêu cầu HTTP/2 qua ALPN và những ràng buộc cipher của giao thức ứng dụng.
-5. Khả năng thay đổi khi cập nhật JDK; kiểm thử lại sau mỗi đợt nâng cấp.
+1. Which cipher suites are genuinely supported by the provider and **not disabled**.
+2. Differences between TLS 1.2 and TLS 1.3 suite names.
+3. The server's key/certificate type, signatures, and named groups.
+4. HTTP/2 over ALPN requirements and application-protocol cipher constraints.
+5. Potential changes across JDK upgrades; re-test after every upgrade.
 
-Tự chép một danh sách suite từ một JDK cũ dễ phá khả năng thương lượng TLS 1.3 hoặc khiến kết nối không có giao điểm an toàn.
+Blindly copying a suite list from an older JDK easily breaks TLS 1.3 negotiation or leaves no secure intersection.
 
-## 5. Java Security: hai lớp ràng buộc thuật toán
+## 5. Java Security: two algorithm constraint layers
 
-Hai thuộc tính bảo mật quan trọng của JSSE/JCA:
+Two key JSSE/JCA security properties:
 
-| Security property | Áp dụng ở đâu |
+| Security property | Where applied |
 | --- | --- |
-| `jdk.tls.disabledAlgorithms` | Cấm/hạn chế các TLS protocol versions, cipher suites, cơ chế trao đổi khóa, chữ ký và key sizes không đạt chuẩn |
-| `jdk.certpath.disabledAlgorithms` | Cấm/hạn chế thuật toán/khóa trong **đường dẫn chứng thư** khi kiểm tra PKIX/certpath |
+| `jdk.tls.disabledAlgorithms` | Disables/restricts non-compliant TLS protocol versions, cipher suites, key-exchange mechanisms, signatures, and key sizes |
+| `jdk.certpath.disabledAlgorithms` | Disables/restricts algorithms/keys along the **certificate path** during PKIX/certpath validation |
 
-**Đây là Java security properties**, thường được quản lý qua `conf/security/java.security` của JDK hoặc cấu hình security properties được runtime hỗ trợ. Phân biệt với **system properties** như `jdk.tls.client.protocols`, `jdk.tls.server.protocols`, `javax.net.ssl.trustStore`. Thêm `-Djdk.tls.disabledAlgorithms=...` không nên được coi là cách bảo đảm thay đổi cùng giá trị mà `Security.getProperty(...)` đọc.
+**These are Java security properties**, normally managed via the JDK's `conf/security/java.security` or runtime-supported security property configs. Distinguish them from **system properties** like `jdk.tls.client.protocols`, `jdk.tls.server.protocols`, and `javax.net.ssl.trustStore`. Passing `-Djdk.tls.disabledAlgorithms=...` should not be assumed to alter the same value read by `Security.getProperty(...)`.
 
-Các giá trị disabledAlgorithms **thay đổi giữa JDK vendors, phiên bản và bản cập nhật**. Không ghi nhớ một chuỗi bị cấm là đúng cho mọi nơi. Nếu một API đã đánh dấu “supported”, security policy vẫn có thể chặn nó khi handshake.
+`disabledAlgorithms` values **vary across JDK vendors, versions, and updates**. Do not memorize one disabled list as universally accurate. Even if an API marks something "supported," security policy can block it during the handshake.
 
-Đoạn Java minh họa cách đọc chính sách đang hiệu lực:
+Illustrative Java snippet to inspect the effective policy:
 
 ```java
 String tlsPolicy = java.security.Security.getProperty(
@@ -153,29 +153,29 @@ String certPolicy = java.security.Security.getProperty(
         "jdk.certpath.disabledAlgorithms");
 ```
 
-Đoạn trên cần đặt trong chương trình/phương thức Java, không phải tệp độc lập. Để xem chính sách thực tế phải đọc **giá trị của cả hai property**, cấu hình provider và policy phía đối tác. Không tùy tiện gỡ hạn chế an ninh cho toàn JVM để giải quyết một lỗi TLS của riêng một dịch vụ.
+This snippet must sit inside a Java program/method, not as a standalone file. Determining effective policy requires checking **both properties**, provider configuration, and peer policy. Never relax JVM-wide security restrictions arbitrarily to fix one service's TLS error.
 
-## 6. Chọn chính sách chứng thư X.509
+## 6. Choosing X.509 certificate policies
 
-Một client HTTPS cần biết **đang giao tiếp với đúng server** chứ không chỉ cần một kênh mã hóa nào đó. Nếu ứng dụng tắt kiểm tra hostname hoặc dùng trust manager chấp nhận mọi chứng thư, kẻ tấn công có thể tạo TLS handshake hợp lệ với **máy chủ giả**.
+An HTTPS client needs to know **it is talking to the right server**, not merely any encrypted channel. If an application disables hostname checks or uses a trust-all manager, an attacker can complete a valid TLS handshake as a **rogue server**.
 
-### 6.1. Kiểm tra certificate chain
+### 6.1. Certificate chain verification
 
-Trust manager/PKIX phải xây dựng và xác minh đường dẫn từ **leaf certificate** qua intermediate CA đến **trust anchor** được chấp thuận. Ngoài chữ ký hợp lệ, cần xét:
+The trust manager/PKIX must build and verify a path from the **leaf certificate** through intermediate CAs to an approved **trust anchor**. Beyond valid signatures, check:
 
-- **Validity:** certificate nằm trong khoảng `notBefore` / `notAfter`; đồng hồ server/client phải đúng.
-- **Basic constraints:** intermediate/root CA có vai trò CA và ràng buộc path length phù hợp.
-- **Key usage / extended key usage:** certificate sử dụng cho đúng mục đích, ví dụ `serverAuth` trên server certificate, `clientAuth` ở chiều mTLS khi cần.
-- **Thuật toán chữ ký/khóa:** được cho phép theo security policy; với profile phổ biến, RSA từ 2048 bit hoặc khóa EC ở mức mạnh tương ứng là ngưỡng thực hành, nhưng policy tổ chức có thể nghiêm hơn.
-- **Revocation nếu được yêu cầu:** OCSP/CRL phải thực sự được bật, có nguồn kiểm tra, kết nối mạng và quy tắc xử lý khi dịch vụ xác minh không khả dụng.
+- **Validity:** certificate falls within `notBefore` / `notAfter`; server/client clocks must be accurate.
+- **Basic constraints:** intermediate/root CAs have CA role and valid path length constraints.
+- **Key usage / extended key usage:** certificate matches its intended purpose, e.g., `serverAuth` on server certs and `clientAuth` for mTLS when needed.
+- **Signature/key algorithms:** permitted by security policy; in common profiles, 2048-bit+ RSA or equivalent-strength EC keys are baseline practice, though organizational policy may be stricter.
+- **Revocation when required:** OCSP/CRL must actually be enabled with a verification source, network reachability, and rules for unreachable verification services.
 
-**Không mặc định rằng mọi JSSE client đều bật kiểm tra thu hồi chứng thư qua OCSP/CRL.** Chỉ `ocsp.enable=true` cũng không tự bảo đảm rằng mọi đường TLS đều đang kiểm tra thu hồi: cần cấu hình revocation checking của trust manager/PKIX và nhà cung cấp tương ứng, kiểm thử bằng chứng thư/đường dẫn phù hợp.
+**Never assume every JSSE client checks OCSP/CRL revocation by default.** Even setting `ocsp.enable=true` alone does not guarantee every TLS path checks revocation: the trust manager/PKIX and provider must be configured for revocation checking and tested with suitable certs/paths.
 
-### 6.2. Hostname verification và Subject Alternative Name
+### 6.2. Hostname verification and Subject Alternative Name
 
-Certificate **có thể được ký bởi một CA tin cậy nhưng cấp cho tên khác**. Vì thế, ngoài chain, client còn phải xác minh hostname truy cập trùng danh tính trong **Subject Alternative Name (SAN)** theo quy tắc của HTTPS. Đừng bỏ qua kiểm tra SAN/hostname chỉ vì `getPeerCertificates()` trả về một mảng chứng thư.
+A certificate **can be signed by a trusted CA yet issued for a different name**. Hence, beyond the chain, the client must verify the target hostname matches an identity in **Subject Alternative Name (SAN)** per HTTPS rules. Never skip SAN/hostname checks merely because `getPeerCertificates()` returns a certificate array.
 
-Với API HTTPS cấp cao như `java.net.http.HttpClient`, sử dụng cấu hình HTTPS mặc định để được xác thực endpoint. Với **raw `SSLSocket`/`SSLEngine` do ứng dụng tự điều khiển**, hãy bật:
+With high-level HTTPS APIs like `java.net.http.HttpClient`, use default HTTPS configuration to get endpoint verification. With **raw `SSLSocket`/`SSLEngine` managed by your app**, enable:
 
 ```java
 SSLParameters parameters = socket.getSSLParameters();
@@ -183,18 +183,18 @@ parameters.setEndpointIdentificationAlgorithm("HTTPS");
 socket.setSSLParameters(parameters);
 ```
 
-Đây là đoạn minh họa cho socket TLS HTTPS đã tạo và cần `import javax.net.ssl.SSLParameters;`. Đặt **trước handshake**. Với giao thức TLS không phải HTTPS, cần một cơ chế kiểm tra định danh peer phù hợp với hợp đồng giao thức riêng; không mặc định mọi giao thức đều dùng quy tắc hostname HTTPS.
+This is an illustrative snippet for an already created HTTPS TLS socket requiring `import javax.net.ssl.SSLParameters;`. Apply **before the handshake**. For non-HTTPS TLS protocols, use a peer identity check matching that protocol's contract; do not assume every protocol follows HTTPS hostname rules.
 
-**SNI (Server Name Indication)** là tên client gửi tới server để chọn virtual host và chứng thư; **nó không thay cho bước hostname verification** phía client. Gửi đúng SNI vẫn có thể bị MITM nếu trust manager hoặc endpoint check bị vô hiệu.
+**SNI (Server Name Indication)** is the name the client sends to help the server pick a virtual host and certificate; **it does not replace client-side hostname verification**. Sending the right SNI can still fall victim to MITM if the trust manager or endpoint check is disabled.
 
-### 6.3. Truststore và keystore
+### 6.3. Truststore and keystore
 
-- **Truststore:** chứa các trust anchors CA/certificate được chấp thuận để xác thực peer.
-- **Keystore:** có thể chứa certificate và private key mà server hoặc client mTLS dùng để chứng minh danh tính.
-- **TrustManager/PKIX:** thực hiện logic chứng thực đường dẫn (có thể dùng cấu hình riêng).
-- **Hostname verification:** kiểm tra đúng danh tính mà ứng dụng yêu cầu, không thể thay bằng việc “CA đã được tin cậy”.
+- **Truststore:** holds approved CA/certificate trust anchors used to verify peers.
+- **Keystore:** can hold certificates and private keys used by a server or mTLS client to prove its identity.
+- **TrustManager/PKIX:** executes path validation logic (may use custom configuration).
+- **Hostname verification:** checks the exact identity requested by the app; "the CA is trusted" is no substitute.
 
-Khi dùng CA nội bộ, xác minh fingerprint của CA qua kênh đáng tin cậy trước khi import vào truststore. Ví dụ lệnh `keytool` (POSIX shell; trên PowerShell dùng từng lệnh một dòng):
+When using an internal CA, verify its fingerprint over a trusted channel before importing into the truststore. Example `keytool` commands (POSIX shell; on PowerShell run each command on one line):
 
 ```bash
 keytool -importcert -alias internal-root \
@@ -205,19 +205,19 @@ keytool -list -v \
   -keystore app-truststore.p12 -storetype PKCS12
 ```
 
-Các lệnh sẽ hỏi mật khẩu khi cần. **Không đặt mật khẩu keystore/truststore vào code, log hay tham số có thể lộ trên process list.** Sử dụng cơ chế secret quản lý bởi môi trường chạy.
+The commands prompt for passwords when needed. **Never put keystore/truststore passwords in source code, logs, or arguments exposed in process lists.** Use runtime secret management mechanisms.
 
-Khi đặt `javax.net.ssl.trustStore`, cần nhớ rằng truststore chỉ định có thể **thay thế** truststore mặc định của JDK. Nếu file riêng chỉ chứa private CA, ứng dụng có thể mất khả năng tin cậy public roots. Thiết kế một trust policy hợp nhất có kiểm soát hoặc `SSLContext` riêng cho đối tác nội bộ; đừng tạm thời sử dụng trust-all.
+When setting `javax.net.ssl.trustStore`, remember a specified truststore **replaces** the JDK default truststore. If your custom file contains only a private CA, the app may lose trust for public roots. Design a controlled merged trust policy or a dedicated `SSLContext` for internal peers; never temporarily drop in trust-all.
 
-### 6.4. mTLS, gia hạn và thu hồi
+### 6.4. mTLS, renewal, and revocation
 
-Trong **mutual TLS (mTLS)**, phía server cũng xác minh chứng thư client với chain, `clientAuth`, validity, thuật toán và trust policy được định nghĩa riêng. Server có thể yêu cầu client cert qua `SSLParameters.setNeedClientAuth(true)` hoặc cấu hình của framework/proxy. Đây là **xác thực hai chiều**, không thay thế xác minh hostname của server bởi client.
+In **mutual TLS (mTLS)**, the server also validates the client certificate's chain, `clientAuth`, validity, algorithms, and a dedicated trust policy. Servers can require client certs via `SSLParameters.setNeedClientAuth(true)` or framework/proxy settings. This is **two-way authentication** and does not exempt the client from checking the server's hostname.
 
-Quản lý chứng thư thực tế cần theo dõi hết hạn, tự động gia hạn, luân chuyển khóa, kế hoạch thay CA và xử lý thu hồi. Nếu có certificate pinning, phải chuẩn bị cho việc xoay khóa và thay intermediate; pinning thủ công thường tạo rủi ro gián đoạn nếu không có quy trình thay thế. Không tin cậy mọi chứng thư chỉ để tránh lỗi khi xoay CA.
+Real certificate management requires expiry monitoring, automated renewal, key rotation, CA rollover planning, and revocation handling. If using certificate pinning, plan for key rotation and intermediate changes; manual pinning often causes outages without a rotation process. Never trust all certificates just to avoid CA rotation errors.
 
-## 7. ALPN: lớp giao thức ứng dụng riêng biệt
+## 7. ALPN: a separate application protocol layer
 
-Trong ALPN, client gửi danh sách các tên giao thức ứng dụng mà nó hiểu; server chọn một giá trị tương thích khi TLS handshake. API Java 9+:
+In ALPN, the client sends a list of application protocol names it understands; the server picks a compatible value during the TLS handshake. Java 9+ API:
 
 ```java
 SSLParameters parameters = socket.getSSLParameters();
@@ -229,24 +229,24 @@ socket.startHandshake();
 String protocol = socket.getApplicationProtocol();
 ```
 
-Đây là đoạn mã **minh họa trong một chương trình có `SSLSocket socket`**, không phải chương trình độc lập. `getApplicationProtocol()` sau handshake trả protocol đã chọn; chuỗi rỗng khi không thương lượng ALPN, hoặc `null` nếu chưa có thông tin/kết quả tùy thời điểm.
+This is an **illustrative snippet inside a program with an `SSLSocket socket`**, not a standalone program. After the handshake, `getApplicationProtocol()` returns the chosen protocol; empty string when ALPN was not negotiated, or `null` when info/result is unavailable depending on timing.
 
-| TLS đã chọn | ALPN đã chọn | Ý nghĩa |
+| Selected TLS | Selected ALPN | Meaning |
 | --- | --- | --- |
-| `TLSv1.3` | `h2` | HTTP/2 trên TLS 1.3 |
-| `TLSv1.3` | `http/1.1` | HTTP/1.1 trên TLS 1.3 |
-| `TLSv1.2` | `h2` | HTTP/2 trên TLS 1.2 với profile TLS phù hợp |
-| `TLSv1.2` | `http/1.1` | HTTP/1.1 trên TLS 1.2 |
+| `TLSv1.3` | `h2` | HTTP/2 over TLS 1.3 |
+| `TLSv1.3` | `http/1.1` | HTTP/1.1 over TLS 1.3 |
+| `TLSv1.2` | `h2` | HTTP/2 over TLS 1.2 with compliant TLS profile |
+| `TLSv1.2` | `http/1.1` | HTTP/1.1 over TLS 1.2 |
 
-Các tổ hợp trên có thể hợp lệ; **không đảm bảo** server cụ thể sẽ chọn chúng. Đừng đồng nhất ALPN `h2` với TLS 1.3; cũng đừng suy từ `TLSv1.3` rằng ứng dụng tự động dùng HTTP/2.
+These combinations can be valid; there is **no guarantee** a specific server will pick them. Do not equate ALPN `h2` with TLS 1.3, and do not infer from `TLSv1.3` that the application automatically speaks HTTP/2.
 
-**Hệ quả quan trọng:** nếu đã thương lượng `h2`, tầng ứng dụng phải thực hiện framing HTTP/2. Không thể gửi text HTTP/1.1 vào raw TLS socket đã chọn `h2`. Với ứng dụng HTTP bình thường, dùng HTTP client/framework hỗ trợ HTTP/2 để nó quản lý ALPN và định dạng bản tin.
+**Important consequence:** once `h2` is negotiated, the application layer must speak HTTP/2 framing. You cannot write HTTP/1.1 text onto a raw TLS socket that selected `h2`. For typical HTTP apps, use an HTTP client/framework supporting HTTP/2 so it manages ALPN and wire formatting.
 
-**HTTP/3** chạy trên QUIC với TLS 1.3 tích hợp, không tự có khi thêm chuỗi `"h3"` vào `SSLSocket` TCP. Muốn dùng HTTP/3, cần giao thức/transport QUIC tương ứng.
+**HTTP/3** runs over QUIC with integrated TLS 1.3, not merely by adding `"h3"` to a TCP `SSLSocket`. Using HTTP/3 requires a corresponding QUIC protocol/transport stack.
 
-## 8. Ví dụ hoàn chỉnh 1 — xem TLS được JDK hỗ trợ (không cần mạng)
+## 8. Complete example 1 — inspecting JDK-supported TLS (offline)
 
-Tệp **`TlsPolicyInspect.java`**, biên dịch được với Java 17+:
+File **`TlsPolicyInspect.java`**, compiles with Java 17+:
 
 ```java
 import java.security.Security;
@@ -276,20 +276,20 @@ public class TlsPolicyInspect {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 TlsPolicyInspect.java
 java TlsPolicyInspect
 ```
 
-**Stdout không cố định:** danh sách supported, enabled và sự hiện diện của security properties khác nhau theo bản JDK/provider. Ví dụ trên một JDK hiện đại, enabled có thể chứa `[TLSv1.3, TLSv1.2]`. Nếu hai cờ property báo `true`, điều đó **chỉ xác nhận property tồn tại**, không nói rõ mọi thuật toán cụ thể bị cấm hay cho phép.
+**Non-fixed stdout:** supported lists, enabled lists, and presence of security properties vary by JDK/provider. For example, on a modern JDK, enabled may contain `[TLSv1.3, TLSv1.2]`. The two property flags printing `true` **only confirm the properties exist**, not which specific algorithms are blocked or allowed.
 
-Chương trình chưa kết nối tới server, do đó không kiểm tra certificate chain, hostname, ALPN hoặc negotiated protocol. Đây là bài kiểm tra **cấu hình runtime đầu vào**, chưa phải kiểm tra kết nối thực tế.
+The program connects to no server, so it checks neither certificate chains, hostnames, ALPN, nor negotiated protocols. This checks **baseline runtime configuration**, not a live connection test.
 
-## 9. Ví dụ hoàn chỉnh 2 — TLS handshake an toàn và xem kết quả
+## 9. Complete example 2 — secure TLS handshake and inspecting results
 
-Tệp **`TlsHandshakeProbe.java`** chạy với JDK 17+, yêu cầu có kết nối tới HTTPS endpoint và một truststore phù hợp. Chương trình giới hạn TLS 1.3/1.2, bật HTTPS endpoint identification và quảng bá `h2` / `http/1.1`.
+File **`TlsHandshakeProbe.java`** runs on JDK 17+, requiring connectivity to an HTTPS endpoint and an appropriate truststore. It restricts to TLS 1.3/1.2, enables HTTPS endpoint identification, and offers `h2` / `http/1.1`.
 
 ```java
 import java.net.InetSocketAddress;
@@ -354,31 +354,31 @@ public class TlsHandshakeProbe {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 17 TlsHandshakeProbe.java
 java TlsHandshakeProbe example.com 443
 ```
 
-**Không đưa ra stdout giả cố định**: tên cipher, TLS version, ALPN và số chứng thư phụ thuộc server và runtime. Nếu chain không tin cậy, hostname sai, protocol không chung hoặc thuật toán bị từ chối, handshake phải báo lỗi thay vì âm thầm bỏ qua bước xác thực.
+**No fixed fabricated stdout**: exact cipher name, TLS version, ALPN, and certificate count depend on the server and runtime. If the chain is untrusted, hostname mismatches, no protocol overlaps, or an algorithm is disallowed, the handshake must fail rather than silently bypassing verification.
 
-Giải thích:
+Explanation:
 
-- `createSocket(tcp, host, port, true)` chuyển hostname mục tiêu cho TLS socket; cấu hình implementation có thể sử dụng hostname đó cho SNI.
-- `setEndpointIdentificationAlgorithm("HTTPS")` yêu cầu kiểm tra danh tính hostname theo ngữ nghĩa HTTPS trong quá trình handshake.
-- `protocols` chỉ giữ TLS 1.3/1.2 từ các protocol **đã được bật** trên socket; không bật lại TLS cũ và không vượt `disabledAlgorithms`.
-- `setApplicationProtocols(...)` chỉ gửi **danh sách ALPN đề xuất**, không đảm bảo server chọn `h2`.
-- `getProtocol()` và `getCipherSuite()` xem thông số được thương lượng, không đoán từ `SSLContext("TLS")`.
-- Đây là **probe handshake**, chưa có request HTTP. Nếu kết quả ALPN là `h2`, ứng dụng cần HTTP/2 stack mới được trao đổi HTTP chính xác.
+- `createSocket(tcp, host, port, true)` passes the target hostname to the TLS socket; the implementation may use that hostname for SNI.
+- `setEndpointIdentificationAlgorithm("HTTPS")` enforces HTTPS hostname identity checking during the handshake.
+- `protocols` retains only TLS 1.3/1.2 from the socket's **already enabled** protocols; it neither re-enables legacy TLS nor overrides `disabledAlgorithms`.
+- `setApplicationProtocols(...)` sends only the **proposed ALPN list** without guaranteeing the server picks `h2`.
+- `getProtocol()` and `getCipherSuite()` inspect negotiated settings rather than guessing from `SSLContext("TLS")`.
+- This is a **handshake probe**, making no HTTP request. If ALPN selects `h2`, the app needs an HTTP/2 stack to exchange HTTP properly.
 
-Nếu `example.com` không truy cập được từ môi trường thử nghiệm, sử dụng endpoint HTTPS **đã được phép** và có chứng thư hợp lệ để chạy. Tránh sửa code theo hướng “trust-all” chỉ để có stdout.
+If `example.com` is unreachable from your test environment, use an **authorized** HTTPS endpoint with a valid certificate. Avoid modifying code to "trust-all" just to print stdout.
 
-## 10. Ví dụ hoàn chỉnh 3 — dùng HttpClient cho HTTP/2 qua HTTPS
+## 10. Complete example 3 — using HttpClient for HTTP/2 over HTTPS
 
-Trong ứng dụng thực tế, `java.net.http.HttpClient` (ổn định từ Java 11) xử lý HTTP và ALPN, thường phù hợp hơn việc tự xây HTTP/2 trên raw socket. Dưới đây là chương trình **biên dịch được với `--release 17`**, không phụ thuộc API đóng `HttpClient` mới xuất hiện ở các bản Java sau.
+In real applications, `java.net.http.HttpClient` (stable since Java 11) handles HTTP and ALPN, usually beating building HTTP/2 over raw sockets. Below is a program **compilable with `--release 17`**, not depending on `HttpClient` close APIs introduced in later Java versions.
 
-Tệp **`ModernHttpsClient.java`**:
+File **`ModernHttpsClient.java`**:
 
 ```java
 import java.net.URI;
@@ -409,123 +409,123 @@ public class ModernHttpsClient {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ModernHttpsClient.java
 java ModernHttpsClient
 ```
 
-**Stdout phụ thuộc mạng/server:** `HTTP_2` hoặc `HTTP_1_1` là phiên bản HTTP thực tế; `statusCode` cũng thay đổi. Yêu cầu `HttpClient.Version.HTTP_2` không đảm bảo peer đồng ý HTTP/2, và kết quả `HTTP_2` không nói rằng transport nhất thiết dùng TLS 1.3.
+**Network/server-dependent stdout:** `HTTP_2` or `HTTP_1_1` is the actual HTTP version; `statusCode` also varies. Requesting `HttpClient.Version.HTTP_2` does not guarantee the peer agrees to HTTP/2, and getting `HTTP_2` does not imply the transport necessarily used TLS 1.3.
 
-`HttpClient` quản lý ALPN cho HTTP version mà nó hỗ trợ. Không chỉnh thủ công `SSLParameters.setApplicationProtocols` của HTTP client/framework khi thiếu hướng dẫn chuyên biệt; việc ghi đè có thể làm sai lựa chọn HTTP/2. Nếu framework có cấu hình TLS riêng, hãy đặt version/cipher/trust ở chính API của framework đó.
+`HttpClient` manages ALPN for the HTTP versions it supports. Do not manually override `SSLParameters.setApplicationProtocols` on an HTTP client/framework without specific guidance; overriding it can break HTTP/2 selection. If a framework exposes its own TLS settings, configure versions/ciphers/trust through that framework's API.
 
-## 11. mTLS và chứng thư ứng dụng
+## 11. mTLS and application certificates
 
-Ở HTTPS thông thường, client xác thực chứng thư server. Với **mutual TLS**, server đồng thời yêu cầu client cung cấp chứng thư và kiểm tra chain, key usage/extended key usage `clientAuth` và trust policy dành cho danh tính client.
+In standard HTTPS, the client authenticates the server certificate. With **mutual TLS**, the server also requires the client to present a certificate and validates its chain, `clientAuth` key usage/extended key usage, and trust policy for client identities.
 
-Trong JSSE server, ví dụ `SSLParameters.setNeedClientAuth(true)` biểu đạt nhu cầu bắt buộc client certificate; nhưng trong ứng dụng server thực, cấu hình này thường đặt tại web container, reverse proxy hoặc framework đang sở hữu TLS endpoint. Client mTLS cần keystore chứa **khóa riêng/chứng thư client**; chỉ có truststore để xác minh server là chưa đủ.
+On a JSSE server, `SSLParameters.setNeedClientAuth(true)` expresses mandatory client certificates; however, in real server applications this is often configured on the web container, reverse proxy, or framework owning the TLS endpoint. An mTLS client needs a keystore holding the **client private key/certificate**; having only a truststore to verify the server is not enough.
 
-Đừng nhầm mTLS với quyền ứng dụng: chứng thư chứng minh một danh tính ở tầng kết nối; quyền truy cập tài nguyên vẫn cần chính sách authorization phù hợp. mTLS cũng không miễn trừ kiểm tra hostname của server phía client.
+Do not confuse mTLS with application authorization: a certificate proves an identity at the connection layer; resource access still needs proper authorization policies. Nor does mTLS exempt the client from verifying the server's hostname.
 
-## 12. Cách triển khai theo môi trường
+## 12. Deployment profiles by environment
 
-| Trường hợp | Lựa chọn TLS và thuật toán | Chứng thư/ALPN cần chú ý |
+| Scenario | TLS & algorithm choice | Certificates/ALPN to watch |
 | --- | --- | --- |
-| API HTTPS công khai | Ưu tiên TLS 1.3, TLS 1.2 nếu client hợp lệ còn cần | Public CA được tin cậy, SAN đúng, chứng thư/khóa đạt policy; `h2` và `http/1.1` theo khả năng |
-| API nội bộ kiểm soát toàn bộ client | Có thể TLS 1.3 only nếu mọi thành phần hỗ trợ | Private CA được quản lý; hostname đúng; xem xét mTLS |
-| Đối tác chỉ hỗ trợ TLS 1.2 | TLS 1.2 với ECDHE/AES-GCM, không hạ cipher yếu | Xác nhận chứng thư server phù hợp và ALPN/HTTP version yêu cầu |
-| Proxy/gateway termination | Chính sách đặt tại nơi **thực sự bắt tay TLS** | Kiểm tra từng hop, kể cả hop proxy → ứng dụng nếu mã hóa tiếp |
-| Microservice có mTLS | TLS 1.3 ưu tiên, TLS 1.2 theo chính sách | ServerAuth/clientAuth, trust policy hai chiều, xoay chứng thư và khóa |
+| Public HTTPS API | Prefer TLS 1.3, allow TLS 1.2 if legitimate clients still need it | Trusted public CA, exact SANs, compliant certs/keys; `h2` and `http/1.1` as capable |
+| Internal API controlling all clients | Can be TLS 1.3 only if all components support it | Managed private CA; exact hostnames; consider mTLS |
+| Partner supporting only TLS 1.2 | TLS 1.2 with ECDHE/AES-GCM, never downgrade to weak ciphers | Confirm valid server cert and required ALPN/HTTP version |
+| Proxy/gateway termination | Configure policy where **TLS actually handshakes** | Verify each hop, including proxy → app if encrypted onward |
+| Microservices with mTLS | Prefer TLS 1.3, TLS 1.2 per policy | ServerAuth/clientAuth, mutual trust policy, cert and key rotation |
 
-Những profile này là **nguyên tắc**, không thay thế chính sách tổ chức hoặc thử nghiệm thực tế. Điều kiện “còn được hỗ trợ” phải xác nhận qua tài liệu phiên bản driver/provider, config runtime và phía peer.
+These profiles are **guidelines**, not substitutes for organizational policy or real testing. "Still supported" must be verified against driver/provider version docs, runtime configs, and the peer side.
 
-## 13. Theo dõi, xoay vòng và thu hồi chứng thư
+## 13. Monitoring, rotating, and revoking certificates
 
-- Theo dõi ngày `notAfter` của tất cả leaf/intermediate có liên quan; tự động hóa gia hạn và thử nghiệm chain sau gia hạn.
-- Có kế hoạch đổi khóa riêng và trust anchors khi chứng thư/CA bị thu hồi hoặc lộ khóa; tránh cập nhật toàn bộ client cùng lúc mà không có giai đoạn tương thích có kiểm soát.
-- Kiểm tra SAN đúng cho DNS endpoint thực, đặc biệt khi đổi domain, tạo service alias hoặc thay ingress.
-- Kiểm tra `keyUsage`, `extendedKeyUsage`, thuật toán ký, độ dài khóa và các giới hạn PKIX trước khi đưa chứng thư vào production.
-- Nếu chính sách yêu cầu revocation, cấu hình đầy đủ OCSP/CRL và quy định hành vi khi nguồn thu hồi không truy cập được. Không mặc định revocation tự bật trong mọi JSSE setup.
-- Với certificate pinning, cân nhắc tác động khi CA/intermediate/key thay đổi. Chỉ sử dụng khi có bài toán bảo mật rõ ràng và quy trình xoay pin; không pin thủ công như cách chữa lỗi truststore.
-- Không lưu private key hoặc mật khẩu vào repository; giới hạn truy cập khóa, theo dõi thay đổi và dùng cơ chế secret của môi trường.
+- Track `notAfter` dates of all relevant leaf and intermediate certificates; automate renewal and test chains post-renewal.
+- Maintain a plan to rotate private keys and trust anchors if a certificate/CA is revoked or compromised; avoid updating all clients simultaneously without a controlled overlap window.
+- Verify SANs match real DNS endpoints, especially when changing domains, creating service aliases, or replacing ingresses.
+- Inspect `keyUsage`, `extendedKeyUsage`, signature algorithms, key lengths, and PKIX constraints before shipping certificates to production.
+- If policy requires revocation, configure OCSP/CRL fully and define behavior when revocation sources are unreachable. Never assume revocation is enabled automatically in every JSSE setup.
+- With certificate pinning, weigh the operational impact when CAs/intermediates/keys change. Use it only for a clear security requirement with a pin-rotation workflow; never pin manually as a workaround for truststore errors.
+- Never store private keys or passwords in repositories; restrict key access, audit changes, and use environment secret management.
 
-## 14. Chẩn đoán lỗi theo đúng tầng
+## 14. Diagnosing failures by layer
 
-| Triệu chứng | Tầng cần kiểm tra | Hành động phù hợp |
+| Symptom | Layer to inspect | Appropriate action |
 | --- | --- | --- |
-| `protocol_version`, `handshake_failure` | TLS versions/cipher suites không giao nhau | Xem enabled/supported ở cả hai đầu, security properties, nâng cấp peer |
-| `no cipher suites in common` | Không chung thuật toán/key/chứng thư/chính sách | Kiểm tra cipher, nhóm trao đổi khóa, signature schemes và certificate |
-| `PKIX path building failed` | Chưa xây được chain đến trust anchor được tin cậy | Xem root/intermediate CA, truststore và chain server |
-| `No subject alternative DNS name matching ...` | Hostname không khớp SAN | Sửa hostname URL hoặc cấp chứng thư đúng tên |
-| `CertificateExpiredException` | Thời hạn chứng thư hoặc đồng hồ không đúng | Gia hạn cert, kiểm tra đồng hồ/chain |
-| `Certificates do not conform to algorithm constraints` | Thuật toán chữ ký/độ dài khóa không đạt policy | Thay chứng thư/khóa/provider phù hợp, không bật lại thuật toán yếu |
-| `getApplicationProtocol()` rỗng | Không có ALPN chung hoặc server không thương lượng | Xem tên `h2`/`http/1.1`, hỗ trợ server và HTTP stack |
-| TLS thành công nhưng HTTP/2 lỗi | Framing HTTP không đúng ALPN đã chọn | Dùng HTTP/2 client/framework thay vì gửi text HTTP/1.1 |
-| Nâng cấp JDK xong kết nối đối tác lỗi | Default cipher, truststore hoặc algorithm constraints có thể đã đổi | So sánh config hiệu lực, nâng cấp đối tác, kiểm thử trường hợp bị từ chối |
+| `protocol_version`, `handshake_failure` | Non-overlapping TLS versions/cipher suites | Check enabled/supported on both ends, security properties, upgrade peer |
+| `no cipher suites in common` | No shared algorithms/keys/certs/policy | Inspect ciphers, key-exchange groups, signature schemes, and certificates |
+| `PKIX path building failed` | Cannot build chain to a trusted anchor | Inspect root/intermediate CAs, truststore, and server chain |
+| `No subject alternative DNS name matching ...` | Hostname mismatches SAN | Fix URL hostname or issue a cert with the right name |
+| `CertificateExpiredException` | Certificate validity or skewed clock | Renew cert, check system clock/chain |
+| `Certificates do not conform to algorithm constraints` | Signature algorithm or key size violates policy | Replace cert/key/provider appropriately; do not re-enable weak algorithms |
+| Empty `getApplicationProtocol()` | No common ALPN or server did not negotiate | Check `h2`/`http/1.1` names, server support, and HTTP stack |
+| TLS succeeds yet HTTP/2 fails | HTTP framing mismatches selected ALPN | Use an HTTP/2 client/framework instead of sending HTTP/1.1 text |
+| Partner connections break after JDK upgrade | Default ciphers, truststore, or algorithm constraints may have changed | Compare effective configs, upgrade partner, test rejected cases |
 
-**Bước chẩn đoán:** xác định nơi kết thúc TLS, ghi JDK/provider, enabled versions/ciphers và security properties, thu thông số negotiated sau handshake, xác minh chain/SAN, thử lại với peer và certificate hợp lệ. Khi sửa, kiểm tra cả các đường **phải thất bại** như hostname sai, CA không tin cậy, TLS cũ và cipher bị cấm.
+**Diagnostic steps:** locate where TLS terminates, record JDK/provider, enabled versions/ciphers, and security properties, capture negotiated post-handshake parameters, verify chain/SAN, and retest against valid peers and certificates. When fixing, also test **cases that must fail** such as wrong hostnames, untrusted CAs, legacy TLS, and disabled ciphers.
 
-Để xem handshake trong môi trường kiểm thử của SunJSSE có thể dùng:
+To inspect handshakes in a SunJSSE test environment, you can use:
 
 ```bash
 java -Djavax.net.debug=ssl:handshake TlsHandshakeProbe example.com 443
 ```
 
-Log TLS có thể chứa hostnames, danh sách certificate, thông tin handshake và dữ liệu vận hành nhạy cảm. Chỉ bật có kiểm soát, giới hạn lưu trữ và tắt khi xong. Debug log không thay thế kiểm thử chứng thư hoặc chính sách ứng dụng.
+TLS logs can expose hostnames, certificate lists, handshake info, and sensitive operational data. Enable them under control, restrict retention, and turn them off when finished. Debug logs do not substitute for testing certificates or application policy.
 
-## 15. Những lỗi phổ biến cần tránh
+## 15. Common mistakes to avoid
 
-1. **Java 9 có ALPN nên cũng có TLS 1.3:** sai; TLS 1.3 đến ở JDK 11.
-2. **`SSLContext("TLS")` tự đảm bảo mọi thứ an toàn:** sai; cần kiểm tra enabled protocols/ciphers và trust/hostname policy.
-3. **Thấy `TLSv1` trong supported thì được phép dùng:** sai; có thể bị disabledAlgorithms chặn.
-4. **TLS 1.2 chắc chắn không an toàn:** không chính xác; còn có cấu hình TLS 1.2 phù hợp, nhưng phải kiểm soát cipher/cert nghiêm ngặt.
-5. **Cipher TLS 1.3 chứa AES-256 nghĩa chứng thư/trao đổi khóa cũng 256 bit:** sai; các thuật toán có vai trò tách biệt.
-6. **Truststore có CA tin cậy thì không cần xác minh hostname:** sai; phải kiểm tra SAN/endpoint identity.
-7. **SNI là hostname verification:** sai; SNI hỗ trợ server chọn virtual host, chưa xác minh đúng peer.
-8. **Một `getPeerCertificates()` thành công đảm bảo hostname đã đúng:** sai nếu client chưa bật endpoint check.
-9. **Bật `ocsp.enable` là mọi JSSE client tự kiểm tra revocation:** sai; cần chính sách và cấu hình revocation đầy đủ.
-10. **ALPN `h2` buộc TLS là 1.3:** sai; HTTP/2 có thể sử dụng TLS 1.2 với profile tương thích.
-11. **Sau ALPN `h2` vẫn gửi HTTP/1.1 text được:** sai; phải dùng framing HTTP/2.
-12. **Ép HTTP/2 qua `HttpClient.Version.HTTP_2` là chắc chắn server trả HTTP/2:** sai; kiểm tra version thực tế.
-13. **Một đối tác TLS lỗi thì gỡ disabledAlgorithms cho cả JVM:** nguy hiểm; sửa peer/certificate hoặc xử lý ngoại lệ theo quy trình được kiểm soát.
-14. **Nhập bất kỳ cert vào truststore hoặc dùng trust-all để hết lỗi:** khiến ứng dụng dễ bị mạo danh máy chủ.
-15. **Cứ cập nhật JDK là không cần kiểm thử kết nối:** sai; thay đổi CA, provider và policy có thể ảnh hưởng tính tương thích và hành vi bảo mật.
+1. **Java 9 has ALPN, so it has TLS 1.3:** false; TLS 1.3 arrived in JDK 11.
+2. **`SSLContext("TLS")` guarantees everything is secure:** false; you must verify enabled protocols/ciphers and trust/hostname policies.
+3. **Seeing `TLSv1` in supported means it is allowed:** false; it may be blocked by `disabledAlgorithms`.
+4. **TLS 1.2 is inherently insecure:** inaccurate; secure TLS 1.2 configurations exist, provided ciphers/certs are tightly controlled.
+5. **A TLS 1.3 cipher containing AES-256 means certs/key exchange are also 256-bit:** false; those algorithms serve distinct roles.
+6. **Truststore has a trusted CA, so hostname verification isn't needed:** false; you must verify SAN/endpoint identity.
+7. **SNI is hostname verification:** false; SNI helps the server choose a virtual host, without authenticating the peer.
+8. **A successful `getPeerCertificates()` guarantees the hostname was right:** false if the client did not enable endpoint identification.
+9. **Setting `ocsp.enable` makes every JSSE client check revocation:** false; full revocation configuration and policy are needed.
+10. **ALPN `h2` forces TLS 1.3:** false; HTTP/2 can run over TLS 1.2 with a compatible profile.
+11. **After ALPN `h2` you can still send HTTP/1.1 text:** false; you must use HTTP/2 framing.
+12. **Forcing `HttpClient.Version.HTTP_2` guarantees the server responds in HTTP/2:** false; check the actual version.
+13. **When one TLS partner fails, disable `disabledAlgorithms` JVM-wide:** dangerous; fix the peer/cert or handle exceptions through a controlled process.
+14. **Importing arbitrary certs into the truststore or using trust-all to clear errors:** leaves the app vulnerable to server impersonation.
+15. **Updating the JDK requires no connection retesting:** false; CA, provider, and policy changes can affect compatibility and security behavior.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. **Với Java 17+, nên ưu tiên phiên bản nào?** TLS 1.3, giữ TLS 1.2 nếu có nhu cầu tương thích và cấu hình an toàn.
-2. **TLS 1.3 là tính năng có từ Java 9?** Không. Java 9 bổ sung ALPN API; TLS 1.3 có từ JDK 11.
-3. **`getSupportedProtocols()` chứng minh phiên bản được phép thương lượng?** Không. Cần xem enabled, disabledAlgorithms và kết quả handshake.
-4. **`TLS_AES_128_GCM_SHA256` cho biết server dùng RSA certificate hay ECDSA?** Không; certificate/signature tách khỏi cipher suite TLS 1.3.
-5. **Khi TLS 1.2 bắt buộc, một lựa chọn hợp lý là gì?** ECDHE + AES-GCM, certificate đúng và đầy đủ hostname validation.
-6. **Trust chain hợp lệ nhưng SAN sai hostname có nên cho qua?** Không; đây là lỗi xác thực máy chủ.
-7. **SNI có thay kiểm tra hostname phía client không?** Không.
-8. **`jdk.tls.disabledAlgorithms` là system property bình thường?** Không; là Java security property.
-9. **Sau handshake, xem TLS version và cipher bằng gì?** `SSLSession.getProtocol()` và `getCipherSuite()`.
-10. **Có thể có `TLSv1.3 + http/1.1`?** Có.
-11. **ALPN `h2` có nghĩa mình đã có một HTTP/2 parser?** Không; cần HTTP stack xử lý frame.
-12. **Với `HttpClient` yêu cầu HTTP/2, xem kết quả ở đâu?** `HttpResponse.version()`.
-13. **Dịch vụ nội bộ cần private CA thì làm gì?** Xác minh CA qua kênh tin cậy, quản lý truststore/SSLContext phù hợp, không bật trust-all.
-14. **Nếu cần kiểm tra chứng thư bị thu hồi, chỉ cần OS certificate store là đủ?** Không; phải đảm bảo revocation checking được cấu hình và kiểm thử trong đường xác minh thực tế.
-15. **Vì sao phải kiểm thử lại sau nâng JDK?** Default protocols, cipher suites, CA và algorithm constraints có thể thay đổi.
+1. **On Java 17+, which version should you prefer?** TLS 1.3, retaining TLS 1.2 if compatibility is needed with a secure configuration.
+2. **Was TLS 1.3 introduced in Java 9?** No. Java 9 added the ALPN API; TLS 1.3 arrived in JDK 11.
+3. **Does `getSupportedProtocols()` prove a version is permitted for negotiation?** No. Check enabled protocols, `disabledAlgorithms`, and handshake outcomes.
+4. **Does `TLS_AES_128_GCM_SHA256` tell you whether the server uses an RSA or ECDSA certificate?** No; certificates/signatures are separate from TLS 1.3 cipher suites.
+5. **When TLS 1.2 is mandatory, what is a reasonable choice?** ECDHE + AES-GCM, valid certificates, and full hostname validation.
+6. **If the trust chain is valid yet SAN mismatches the hostname, should it pass?** No; that is a server identity failure.
+7. **Does SNI replace client-side hostname verification?** No.
+8. **Is `jdk.tls.disabledAlgorithms` a normal system property?** No; it is a Java security property.
+9. **After a handshake, how do you check the TLS version and cipher?** `SSLSession.getProtocol()` and `getCipherSuite()`.
+10. **Is `TLSv1.3 + http/1.1` possible?** Yes.
+11. **Does ALPN `h2` mean you already have an HTTP/2 parser?** No; an HTTP stack handling frames is required.
+12. **With `HttpClient` requesting HTTP/2, where do you check the outcome?** `HttpResponse.version()`.
+13. **What should an internal service needing a private CA do?** Verify the CA over a trusted channel, manage appropriate truststores/`SSLContext`, and never enable trust-all.
+14. **If checking revoked certificates is required, is relying solely on the OS certificate store enough?** No; ensure revocation checking is configured and tested in the actual verification path.
+15. **Why retest after a JDK upgrade?** Default protocols, cipher suites, CAs, and algorithm constraints can change.
 
-## 17. Checklist triển khai cho dịch vụ Java hiện hành
+## 17. Deployment checklist for current Java services
 
-- [ ] Biết đúng thành phần nào thực hiện TLS handshake, không nhầm application với proxy.
-- [ ] TLS 1.3 được ưu tiên; TLS 1.2 chỉ khi cần và với cipher an toàn.
-- [ ] SSLv3, TLS 1.0/1.1 và cipher cũ không được bật lại.
-- [ ] Các suite, chữ ký và named groups được provider hỗ trợ và không vi phạm security properties.
-- [ ] Client kiểm tra chain, SAN/hostname, hạn sử dụng, EKU/keyUsage, thuật toán/key size.
-- [ ] Có truststore tin cậy, quản lý private CA và mTLS đúng phạm vi.
-- [ ] Revocation checking được cấu hình nếu security policy yêu cầu.
-- [ ] Không có trust-all manager hoặc hostname verifier chấp nhận tất cả.
-- [ ] ALPN chỉ quảng bá protocol ứng dụng mà HTTP stack thực sự xử lý.
-- [ ] Log/metric quan sát TLS version, cipher, ALPN và lỗi certificate trên đường kết nối thực.
-- [ ] Kiểm thử cả handshake thành công và các trường hợp chính sách phải từ chối.
-- [ ] Gia hạn/rotate chứng thư được giám sát, kiểm thử lại sau nâng cấp JDK/provider.
+- [ ] Know which exact component runs the TLS handshake; do not confuse the application with a proxy.
+- [ ] Prefer TLS 1.3; allow TLS 1.2 only when needed and with secure ciphers.
+- [ ] SSLv3, TLS 1.0/1.1, and legacy ciphers are not re-enabled.
+- [ ] Suites, signatures, and named groups are provider-supported and comply with security properties.
+- [ ] Client validates chain, SAN/hostname, validity period, EKU/keyUsage, and algorithms/key sizes.
+- [ ] Trusted truststore is present, with private CAs and mTLS scoped properly.
+- [ ] Revocation checking is configured if required by security policy.
+- [ ] No trust-all managers or accept-all hostname verifiers exist.
+- [ ] ALPN advertises only application protocols the HTTP stack actually handles.
+- [ ] Logs/metrics observe TLS version, cipher, ALPN, and cert errors on live paths.
+- [ ] Both successful handshakes and cases policy must reject are tested.
+- [ ] Certificate renewal/rotation is monitored, with retesting after JDK/provider upgrades.
 
-## Tài liệu chuẩn để đối chiếu
+## Authoritative references
 
 - Oracle Java SE 27 — JSSE Reference Guide (TLS, cipher policy, certificate validation, SNI, ALPN): https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html
 - Oracle Java SE 27 — `SSLParameters`: https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/net/ssl/SSLParameters.html
@@ -536,4 +536,4 @@ Log TLS có thể chứa hostnames, danh sách certificate, thông tin handshake
 - IETF RFC 9325 — Recommendations for Secure Use of TLS and DTLS: https://www.rfc-editor.org/rfc/rfc9325
 - IETF RFC 8446 — TLS 1.3: https://www.rfc-editor.org/rfc/rfc8446
 
-**Ghi nhớ:** TLS bảo mật khi **đúng phiên bản, bộ thuật toán được phép, chứng thư/hostname được xác thực và giao thức ứng dụng ALPN được xử lý chính xác**. Kiểm tra hiệu lực trên đúng nơi thực hiện handshake và trên đúng JDK/provider, thay vì suy từ tên API hoặc thông số cấu hình dự kiến.
+**Remember:** TLS is secure when **the version is right, algorithms are permitted, certificates/hostnames are authenticated, and the ALPN application protocol is handled accurately**. Verify effective settings at the real handshake termination point and on the exact JDK/provider, rather than assuming from API names or intended config values.

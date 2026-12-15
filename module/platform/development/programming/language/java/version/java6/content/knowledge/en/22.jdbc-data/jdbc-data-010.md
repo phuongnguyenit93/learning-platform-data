@@ -1,39 +1,39 @@
-# Kiểm thử Unicode, dữ liệu lớn và khả năng hỗ trợ của DBMS trong JDBC
+# Testing Unicode, Large Data, and DBMS Support in JDBC
 
-Trong JDBC, lưu được một chuỗi Java vào cột SQL **không đồng nghĩa** dữ liệu đã đi qua database một cách chính xác. Khi ứng dụng xử lý **tiếng Việt có dấu, emoji, ký tự ngoài Basic Multilingual Plane (BMP), văn bản dài hoặc LOB**, phải kiểm tra toàn bộ đường đi: **Java `String` → JDBC driver → cấu hình character set/type/collation của DBMS → lưu trữ → JDBC ResultSet/Reader → Java `String`**.
+In JDBC, successfully saving a Java string into a SQL column **does not mean** the data passed through the database accurately. When an application handles **accented Vietnamese, emoji, characters outside the Basic Multilingual Plane (BMP), long text, or LOBs**, you must test the entire path: **Java `String` → JDBC driver → DBMS character set/type/collation configuration → storage → JDBC ResultSet/Reader → Java `String`**.
 
-Ba nhóm rủi ro chính là:
+Three primary risk groups:
 
-1. **Unicode:** sai charset, mất dấu, thay emoji bằng `?`, surrogate pair không hợp lệ, normalize không mong muốn, so sánh/collation khác byte-for-byte equality.
-2. **Dữ liệu lớn:** vượt giới hạn cột, bị cắt ngầm hoặc ném `DataTruncation`, driver giữ toàn bộ dữ liệu trong RAM dù API cung cấp stream, stream/LOB bị đóng quá sớm, timeout hoặc áp lực lên transaction/log.
-3. **Khả năng hỗ trợ DBMS/driver:** có API Java `setNString`/`setNClob` không có nghĩa mọi driver/server đều hỗ trợ kiểu `NVARCHAR`/`NCLOB`; `DatabaseMetaData` cho biết khả năng **được công bố**, nhưng vẫn cần **integration test thực tế**.
+1. **Unicode:** wrong charset, lost diacritics, emoji replaced with `?`, invalid surrogate pairs, unwanted normalization, comparisons/collations differing from byte-for-byte equality.
+2. **Large data:** exceeding column limits, silent truncation or throwing `DataTruncation`, driver holding entire data in RAM despite streaming APIs, streams/LOBs closed too early, timeouts, or transaction/log pressure.
+3. **DBMS/driver support:** having Java `setNString`/`setNClob` APIs does not mean every driver/server supports `NVARCHAR`/`NCLOB`; `DatabaseMetaData` reports **advertised** capabilities, yet **real integration tests** are still required.
 
-Bài học thuộc ngữ cảnh **JDBC dữ liệu**, áp dụng các API hiện hành trên **Java 17+ và JDK hiện nay**, bao gồm `java.sql.PreparedStatement`, `ResultSet`, `Types`, `Clob`, `NClob`, `DatabaseMetaData`, `ResultSetMetaData`, `SQLFeatureNotSupportedException`, `DataTruncation` và các loại dữ liệu văn bản/nhị phân.
+This lesson sits in the **JDBC data** context, applying current APIs on **Java 17+ and modern JDKs**, including `java.sql.PreparedStatement`, `ResultSet`, `Types`, `Clob`, `NClob`, `DatabaseMetaData`, `ResultSetMetaData`, `SQLFeatureNotSupportedException`, `DataTruncation`, and text/binary data types.
 
-Nội dung có **hai ví dụ Java 17+**:
+The content includes **two Java 17+ examples**:
 
-- `UnicodeFixturesCheck.java`: chương trình **JDK-only chạy độc lập**, đã biên dịch và thực thi với 8 kiểm tra PASS trên JDK 24; minh họa fixture Unicode, NFC/NFD, dữ liệu lớn và `Reader`.
-- `JdbcUnicodeRoundTrip.java`: phép thử **tích hợp JDBC thật** có rollback và assertions cho cả văn bản ngắn/dài; **đã được biên dịch** bằng `javac --release 17`, nhưng cần bạn cung cấp database/driver/schema và **chưa được thực thi với DBMS thật** trong phần kiểm chứng này. Không giả định một DBMS bất kỳ đã PASS.
+- `UnicodeFixturesCheck.java`: a **standalone JDK-only** program, compiled and executed with 8 PASS checks on JDK 24; illustrating Unicode fixtures, NFC/NFD, large data, and `Reader`.
+- `JdbcUnicodeRoundTrip.java`: a **real JDBC integration** probe with rollback and assertions for both short and long text; **compiled** with `javac --release 17`, though it requires you to provide a database/driver/schema and **has not been executed against a real DBMS** in this verification. Do not assume any specific DBMS passed.
 
-**Lưu ý trọng tâm:** Unicode encoding, normalization, collation và case folding là **bốn vấn đề khác nhau**; API streaming, cột LOB và cơ chế streaming thực tế của driver cũng **không hoàn toàn đồng nhất**. Hãy kiểm tra riêng từng thuộc tính thay vì chỉ xem “INSERT không báo lỗi”.
+**Core note:** Unicode encoding, normalization, collation, and case folding are **four separate issues**; streaming APIs, LOB columns, and actual driver streaming mechanics are **not wholly uniform** either. Test each property individually rather than merely checking that "INSERT threw no error".
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế bộ dữ liệu kiểm thử có tiếng Việt, chữ viết khác, emoji, supplementary code points, combining marks, dạng NFC/NFD, ký tự ranh giới và chuỗi dài.
-- Hiểu sự khác biệt giữa **UTF-16 code units**, **Unicode code points**, **grapheme clusters** và **UTF-8 bytes**.
-- Dùng đúng `PreparedStatement.setString`, `setNString`, `setCharacterStream`, `setNCharacterStream`, `setClob`/`setNClob` và `setBinaryStream`/`setBlob` khi phù hợp.
-- Lấy dữ liệu qua `ResultSet.getString`, `getNString`, `getCharacterStream`, `getNCharacterStream`, `getClob`/`getNClob` hoặc `getBinaryStream` và xử lý vòng đời tài nguyên.
-- Biết cách dùng `DatabaseMetaData.getTypeInfo`, `getColumns`, `supportsTransactions`, `supportsBatchUpdates` để thăm dò khả năng hỗ trợ nhưng **không xem metadata là bằng chứng tuyệt đối**.
-- Phân biệt lỗi unsupported feature, lỗi encoding/conversion, truncation, DBMS collation và giới hạn cột.
-- Viết kiểm thử round-trip so sánh **exact Java String** và **Unicode normalization** riêng biệt.
-- Kiểm thử dữ liệu lớn bằng stream, quan sát memory/latency/log size mà không nhầm độ dài char với số byte UTF-8.
-- Bảo toàn dữ liệu và rollback sạch trong integration tests, không để lại dữ liệu thử ngoài ý muốn.
+- Design a test dataset containing Vietnamese, other scripts, emoji, supplementary code points, combining marks, NFC/NFD forms, boundary characters, and long strings.
+- Understand the differences among **UTF-16 code units**, **Unicode code points**, **grapheme clusters**, and **UTF-8 bytes**.
+- Properly use `PreparedStatement.setString`, `setNString`, `setCharacterStream`, `setNCharacterStream`, `setClob`/`setNClob`, and `setBinaryStream`/`setBlob` when appropriate.
+- Retrieve data via `ResultSet.getString`, `getNString`, `getCharacterStream`, `getNCharacterStream`, `getClob`/`getNClob`, or `getBinaryStream` and manage resource lifecycles.
+- Know how to use `DatabaseMetaData.getTypeInfo`, `getColumns`, `supportsTransactions`, and `supportsBatchUpdates` to probe capabilities without **treating metadata as absolute proof**.
+- Distinguish unsupported feature errors, encoding/conversion errors, truncation, DBMS collation, and column limits.
+- Write round-trip tests checking **exact Java String** and **Unicode normalization** separately.
+- Test large data with streams, observing memory/latency/log size without confusing char length with UTF-8 byte count.
+- Preserve data integrity and roll back cleanly in integration tests without leaving unintended test data behind.
 
-## 2. Java Unicode và database encoding là hai tầng riêng
+## 2. Java Unicode and database encoding are two separate layers
 
-Java `String` là chuỗi các **UTF-16 code units**. Những ký tự trong BMP thường chiếm một `char`, còn Unicode code point nằm ngoài BMP như nhiều emoji thường chiếm **một surrogate pair = hai `char`**. Một số ký tự hiển thị còn được tạo từ **nhiều code points**, ví dụ chữ `e` cộng combining acute mark.
+Java `String` is a sequence of **UTF-16 code units**. BMP characters typically occupy one `char`, whereas Unicode code points outside the BMP like many emoji usually occupy **one surrogate pair = two `char`s**. Some displayed characters are composed of **multiple code points**, such as `e` plus a combining acute mark.
 
 ```java
 String s = "😀";
@@ -41,35 +41,35 @@ System.out.println(s.length());                       // 2 UTF-16 code units
 System.out.println(s.codePointCount(0, s.length())); // 1 code point
 ```
 
-Đây là mảnh code có thể đặt trong method Java; không phải chương trình độc lập. Vì thế:
+This is a code snippet placed inside a Java method; not a standalone program. Therefore:
 
-- `String.length()` **không phải** số ký tự hiển thị và cũng **không phải** số byte UTF-8.
-- `codePointCount` đếm Unicode code points, không đếm grapheme clusters mà người dùng cảm nhận.
-- `str.getBytes(StandardCharsets.UTF_8).length` là số byte của bản mã UTF-8 tạo ở client, không phải số byte mà DBMS cuối cùng dùng để lưu.
-- DBMS có thể có ngữ nghĩa độ dài theo **byte**, **code point**, **UTF-16 code unit** hoặc **character set cụ thể**; tên `VARCHAR(500)` không tự giải quyết mọi sự khác biệt giữa vendors.
-- SQL string comparison có thể dùng **collation**, nơi hai chuỗi khác nhau về code point vẫn được xem là bằng nhau.
-- Chuyển encoding sai có thể gây lỗi, thay thế ký tự hoặc cắt dữ liệu; đừng giả định nhận HTTP 200 hoặc `executeUpdate()==1` nghĩa là chuỗi vẫn nguyên.
+- `String.length()` is **neither** the number of visible characters **nor** the number of UTF-8 bytes.
+- `codePointCount` counts Unicode code points, not user-perceived grapheme clusters.
+- `str.getBytes(StandardCharsets.UTF_8).length` is the byte count of a UTF-8 representation encoded on the client, not necessarily the byte count the DBMS ultimately stores.
+- DBMSs can have length semantics based on **bytes**, **code points**, **UTF-16 code units**, or a **specific character set**; the name `VARCHAR(500)` does not automatically resolve differences across vendors.
+- SQL string comparisons may use a **collation**, where two strings with different code points are considered equal.
+- Incorrect encoding conversion can cause errors, character replacement, or truncation; never assume getting HTTP 200 or `executeUpdate()==1` means the string stayed intact.
 
-### 2.1. Một ma trận Unicode cần có trong test fixtures
+### 2.1. A Unicode matrix to include in test fixtures
 
-| Nhóm | Fixture gợi ý | Điều cần kiểm tra |
+| Group | Suggested fixture | What to check |
 | --- | --- | --- |
-| ASCII | `"Hello 123"` | Baseline không dấu và khoảng trắng. |
-| Tiếng Việt dựng sẵn | `"Trường Đại học, Cộng hòa"` | Không mất dấu/hỏng bảng mã. |
-| Tiếng Việt tổ hợp | `"e\u0301"` (e + dấu acute) | Bảo toàn đúng chuỗi code units khi yêu cầu exact round-trip. |
-| NFC vs NFD | `"\u00E9"` đối chiếu `"e\u0301"` | Exact equality khác nhau, normalize NFC có thể bằng nhau. |
-| Supplementary emoji | `"😀"` | Không thay bằng `?`; không cắt surrogate pair. |
-| Ký tự ngoài BMP không phải emoji | `"𐐷"` | Phát hiện hệ DB chỉ hỗ trợ BMP hoặc xử lý surrogate sai. |
-| Ký tự từ nhiều script | `"مرحبا 漢字 한글"` | Hỗ trợ đa hệ chữ viết. |
-| Khoảng trắng đặc biệt | `"A\u00A0B"` (NBSP) | Kiểm tra trim/collation/normalization không làm đổi ngoài ý muốn. |
-| Line break | `"dòng 1\n dòng 2"` | Không cắt hoặc thay `\n` trong text/LOB. |
-| Dấu ngoặc kép/nháy đơn | `"O'Connor \u0022quoted\u0022"` | PreparedStatement bảo toàn dữ liệu mà không nối SQL string. |
-| Chuỗi rỗng và SQL NULL | `""` đối chiếu `null` | Phân biệt null và empty theo DBMS (một số DB đặc biệt). |
-| Chuỗi dài | Nhiều MB, có emoji ở gần ranh giới chunk | Không truncate, không tách surrogate pair khi streaming. |
+| ASCII | `"Hello 123"` | Baseline without accents and with spaces. |
+| Precomposed Vietnamese | `"Trường Đại học, Cộng hòa"` | No lost diacritics / broken code page. |
+| Decomposed Vietnamese | `"e\u0301"` (e + acute mark) | Preserves exact code-unit sequence when exact round-trip is required. |
+| NFC vs NFD | `"\u00E9"` vs `"e\u0301"` | Exact equality differs; NFC-normalized forms match. |
+| Supplementary emoji | `"😀"` | Not replaced with `?`; surrogate pair not split. |
+| Non-emoji outside BMP | `"𐐷"` | Detects DBs supporting only BMP or mishandling surrogates. |
+| Multi-script characters | `"مرحبا 漢字 한글"` | Multi-script support. |
+| Special whitespace | `"A\u00A0B"` (NBSP) | Checks trim/collation/normalization does not alter unexpectedly. |
+| Line breaks | `"dòng 1\n dòng 2"` | Does not truncate or alter `\n` in text/LOB. |
+| Quotes/apostrophes | `"O'Connor \u0022quoted\u0022"` | PreparedStatement preserves data without SQL string concatenation. |
+| Empty string and SQL NULL | `""` vs `null` | Distinguishes null and empty per DBMS (some DBs are special). |
+| Long string | Multiple MB, with emoji near chunk boundaries | No truncation, no split surrogate pairs while streaming. |
 
-Khi chuyển fixture có escape như `"\u0301"` vào Java source, nó tương ứng với ký tự kết hợp thật. Kiểm tra không nên chỉ dùng màn hình/console, vì font, terminal encoding và copy/paste có thể che sự khác nhau giữa các code points.
+When putting fixtures with escapes like `"\u0301"` into Java source, they correspond to real combining characters. Verification should not rely solely on screen/console output, because fonts, terminal encodings, and copy/paste can mask differences between code points.
 
-### 2.2. Exact equality khác canonical equivalence
+### 2.2. Exact equality differs from canonical equivalence
 
 ```java
 String composed = "\u00E9";
@@ -82,76 +82,76 @@ boolean nfcEqual = java.text.Normalizer.normalize(
                 decomposed, java.text.Normalizer.Form.NFC)); // true
 ```
 
-Nếu yêu cầu **giữ nguyên đầu vào**, dùng `String.equals` khi readback. Nếu nghiệp vụ cho phép xem hai chuỗi canonical-equivalent là tương đương, normalize theo một policy rõ ràng; phải lưu ý normalization có thể **thay representation code points**. Không dùng `NFKC`/`NFKD` mặc định cho mọi dữ liệu: compatibility normalization có thể làm mất các phân biệt có ý nghĩa.
+If **preserving the exact input** is required, use `String.equals` on readback. If business rules allow treating canonically equivalent strings as equal, normalize under an explicit policy; keep in mind normalization can **alter code point representations**. Do not use `NFKC`/`NFKD` by default for all data: compatibility normalization can discard meaningful distinctions.
 
-**Collation của DB khác normalization của Java.** Ví dụ một unique index với case-insensitive/accent-insensitive collation có thể coi hai giá trị là trùng dù raw bytes khác. Vì thế **vừa kiểm tra raw round-trip vừa kiểm tra SQL compare/order/unique** theo yêu cầu sản phẩm.
+**DB collation differs from Java normalization.** For instance, a unique index with a case-insensitive/accent-insensitive collation may treat two values as duplicates even though raw bytes differ. Hence **test both raw round-trips and SQL comparison/ordering/uniqueness** per product requirements.
 
-## 3. Các loại cột SQL và mapping qua JDBC
+## 3. SQL column types and JDBC mappings
 
-| SQL/JDBC data type | Java API thường dùng | Ghi chú |
+| SQL/JDBC data type | Commonly used Java APIs | Notes |
 | --- | --- | --- |
-| `CHAR`, `VARCHAR`, `LONGVARCHAR` | `setString`, `getString`, `setCharacterStream`, `getCharacterStream` | Charset/collation phụ thuộc DBMS và cột. |
-| `NCHAR`, `NVARCHAR`, `LONGNVARCHAR` | `setNString`, `getNString`, `setNCharacterStream`, `getNCharacterStream` | Dành cho national character set ở những DBMS/driver hỗ trợ. |
-| `CLOB` | `setClob`, `setCharacterStream`, `getClob`, `getCharacterStream` | Lưu lượng ký tự lớn, thường không nên materialize toàn bộ. |
-| `NCLOB` | `setNClob`, `setNCharacterStream`, `getNClob`, `getNCharacterStream` | National character large object; có thể không được hỗ trợ ở mọi DB. |
-| `BLOB` / `VARBINARY` / `LONGVARBINARY` | `setBlob`, `setBinaryStream`, `getBlob`, `getBinaryStream` | Byte stream; dùng cho ảnh/file hoặc dữ liệu nhị phân, không tự có Unicode interpretation. |
-| `SQLXML` | `setSQLXML` / `getSQLXML` | Kiểu XML được hỗ trợ tùy DB/driver, không mặc định thay cho text CLOB. |
+| `CHAR`, `VARCHAR`, `LONGVARCHAR` | `setString`, `getString`, `setCharacterStream`, `getCharacterStream` | Charset/collation depends on DBMS and column. |
+| `NCHAR`, `NVARCHAR`, `LONGNVARCHAR` | `setNString`, `getNString`, `setNCharacterStream`, `getNCharacterStream` | For national character sets on supporting DBMS/drivers. |
+| `CLOB` | `setClob`, `setCharacterStream`, `getClob`, `getCharacterStream` | Large character storage; generally should not materialize whole value. |
+| `NCLOB` | `setNClob`, `setNCharacterStream`, `getNClob`, `getNCharacterStream` | National character large object; may not be supported on every DB. |
+| `BLOB` / `VARBINARY` / `LONGVARBINARY` | `setBlob`, `setBinaryStream`, `getBlob`, `getBinaryStream` | Byte stream; for images/files or binary data, no automatic Unicode interpretation. |
+| `SQLXML` | `setSQLXML` / `getSQLXML` | XML type supported depending on DB/driver; not a default replacement for text CLOB. |
 
-Các constants `Types.NCHAR`, `Types.NVARCHAR`, `Types.LONGNVARCHAR` và `Types.NCLOB` là **JDBC type codes**, không có nghĩa tên SQL type trên server luôn viết hệt như vậy. Ví dụ các DBMS khác nhau dùng `TEXT`, `LONGTEXT`, `NVARCHAR2`, `NVARCHAR(MAX)` hoặc những kiểu tương đương.
+Constants `Types.NCHAR`, `Types.NVARCHAR`, `Types.LONGNVARCHAR`, and `Types.NCLOB` are **JDBC type codes**, which do not mean server SQL type names are always spelled identically. Different DBMSs use `TEXT`, `LONGTEXT`, `NVARCHAR2`, `NVARCHAR(MAX)`, or equivalents.
 
-**Đừng đoán**: `NVARCHAR` chắc chắn “Unicode hơn” `VARCHAR`. Có DBMS dùng Unicode database encoding cho `VARCHAR/TEXT`; có DBMS phân biệt national/non-national charsets. Cần xem **server encoding, collation, column type và JDBC driver implementation** cho từng hệ.
+**Do not guess** that `NVARCHAR` is inherently "more Unicode" than `VARCHAR`. Some DBMSs use Unicode database encodings for `VARCHAR/TEXT`; others distinguish national/non-national charsets. Inspect **server encoding, collation, column type, and JDBC driver implementation** for each system.
 
-### 3.1. setString và setNString khác nhau
+### 3.1. setString and setNString differ
 
 ```java
-// Mảnh code bên trong method có PreparedStatement ps và String text:
+// Code snippet inside a method with PreparedStatement ps and String text:
 ps.setString(1, text);
 ps.setNString(2, text);
 ```
 
-- `setString` gán một Java `String` vào parameter, driver chuyển đổi phù hợp với SQL target type.
-- `setNString` **chỉ rõ national character set semantics** cho dữ liệu parameter theo JDBC 4.0; driver có thể ném `SQLFeatureNotSupportedException` hoặc `SQLException` nếu không hỗ trợ kiểu/national character set/conversion.
-- Không dùng `setNString` vào mọi cột `VARCHAR/TEXT` chỉ vì chuỗi có emoji. Sự đúng đắn phụ thuộc cột DB, charset, driver và cách bind.
-- Không chuyển mọi `SQLException` từ `setNString` sang `setString` mà không đánh giá nguy cơ chuyển đổi sai dữ liệu.
-- `getNString` ở kết quả có contract và khả năng hỗ trợ tương ứng; nếu DB không có national types, dùng `getString` cho cột Unicode phù hợp có thể là lựa chọn đúng.
+- `setString` binds a Java `String` to a parameter, and the driver converts as appropriate for the target SQL type.
+- `setNString` **explicitly indicates national character set semantics** for parameter data per JDBC 4.0; the driver may throw `SQLFeatureNotSupportedException` or `SQLException` if it does not support the type/national character set/conversion.
+- Do not use `setNString` on every `VARCHAR/TEXT` column just because a string contains emoji. Correctness depends on DB column, charset, driver, and binding.
+- Do not convert every `SQLException` from `setNString` into `setString` without evaluating the risk of corrupting data conversion.
+- `getNString` on results has a matching contract and support matrix; if the DB has no national types, using `getString` on a Unicode-capable column may be the right choice.
 
-### 3.2. setCharacterStream và setNCharacterStream
+### 3.2. setCharacterStream and setNCharacterStream
 
 ```java
-// Mảnh code, Reader source đã có và PreparedStatement ps hợp lệ:
+// Code snippet with existing Reader source and valid PreparedStatement ps:
 ps.setCharacterStream(1, source, lengthInChars);
 ps.setNCharacterStream(2, source, lengthInChars);
 ```
 
-- `Reader` cung cấp **ký tự**, không cung cấp raw bytes.
-- Độ dài `lengthInChars` theo API là **số ký tự trong stream**, thực tế reader Java phục vụ **UTF-16 char units**; nếu truyền `StringReader` từ một `String`, dùng `string.length()`, không dùng `getBytes(UTF_8).length` hoặc `codePointCount(...)` để làm length hint. Điều này đặc biệt quan trọng khi có emoji.
-- Những overload **không truyền length** cũng còn được hỗ trợ từ JDBC 4.0, nhưng khả năng streaming và hiệu suất có thể khác giữa drivers.
-- Với `setNCharacterStream`, driver biết target là national character stream; không mặc định DBMS nào cũng hỗ trợ.
-- Reader phải **còn mở cho tới khi driver hoàn tất việc đọc**. Với nhiều driver, nó được tiêu thụ trong `executeUpdate()`/`execute()`, không nhất thiết ngay lúc gọi setter.
-- Driver có thể **buffer toàn bộ stream** trước khi gửi. API streaming không hứa memory luôn O(chunk size).
+- `Reader` provides **characters**, not raw bytes.
+- Length `lengthInChars` per API is the **number of characters in the stream**; in practice, Java Readers serve **UTF-16 `char` units**; when passing a `StringReader` from a `String`, use `string.length()`, not `getBytes(UTF_8).length` or `codePointCount(...)` as the length hint. This is especially important with emoji.
+- Overloads **without length** remain supported since JDBC 4.0, though streaming capability and performance can vary among drivers.
+- With `setNCharacterStream`, the driver knows the target is a national character stream; do not assume every DBMS supports it.
+- The Reader must **remain open until the driver finishes reading**. In many drivers, it is consumed during `executeUpdate()`/`execute()`, not necessarily when the setter is called.
+- The driver may **buffer the entire stream** before sending. Streaming APIs do not promise O(chunk size) memory.
 
-### 3.3. Binary stream không phải character stream
+### 3.3. Binary streams are not character streams
 
-`setBinaryStream(index, inputStream, bytesLength)` sử dụng **bytes**, thích hợp cho `BLOB` hoặc binary payload. Nếu một ứng dụng chọn lưu UTF-8 text như bytes vào BLOB, encoding phải được xác định rõ lúc ghi/đọc. Không dùng `getCharacterStream` để đọc một file PNG hay ZIP, và không dùng `getBinaryStream` rồi ngầm hiểu bytes là text không cần decoder.
+`setBinaryStream(index, inputStream, bytesLength)` works on **bytes**, suitable for `BLOB` or binary payloads. If an application chooses to store UTF-8 text as bytes in a BLOB, the encoding must be explicitly defined on write/read. Do not use `getCharacterStream` to read a PNG or ZIP file, and do not use `getBinaryStream` and implicitly assume bytes are text without a decoder.
 
-## 4. LOB là gì và nên quản lý thế nào?
+## 4. What is a LOB and how should it be managed?
 
-`CLOB` = Character Large Object; `NCLOB` = National Character Large Object; `BLOB` = Binary Large Object. JDBC có `Clob`, `NClob`, `Blob`, các method đọc stream và `free()` để giải phóng tài nguyên driver/server khi thích hợp.
+`CLOB` = Character Large Object; `NCLOB` = National Character Large Object; `BLOB` = Binary Large Object. JDBC provides `Clob`, `NClob`, `Blob`, stream reading methods, and `free()` to release driver/server resources appropriately.
 
-**Không phải mọi cột kiểu text lớn đều bắt buộc map qua `Clob` object.** Một số DBMS dùng `TEXT`/`LONGTEXT` và driver hỗ trợ `getCharacterStream` tốt hơn một API CLOB chuyên biệt; điều này phải được thử.
+**Not every large text column has to be mapped via a `Clob` object.** Some DBMSs use `TEXT`/`LONGTEXT` and the driver supports `getCharacterStream` better than a dedicated CLOB API; this must be tested.
 
 ```java
-// Mảnh code tích hợp: đọc dữ liệu text dài theo stream.
+// Integration code snippet: reading long text data via stream.
 try (ResultSet rs = statement.executeQuery()) {
     if (rs.next()) {
         try (Reader reader = rs.getCharacterStream("long_text")) {
             if (reader == null) {
-                // Giá trị SQL NULL; xử lý theo contract ứng dụng.
+                // SQL NULL value; handle per application contract.
             } else {
                 char[] buffer = new char[8192];
                 int n;
                 while ((n = reader.read(buffer)) != -1) {
-                    // Xử lý từng phần; không giữ toàn bộ vào một StringBuilder.
+                    // Process incrementally; do not accumulate everything into one StringBuilder.
                 }
             }
         }
@@ -159,78 +159,78 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-Đây là mảnh code **không độc lập**, cần `statement` và SQL/query hợp lệ. Khi dùng `ResultSet.getCharacterStream`, chú ý:
+This is a **non-standalone** snippet needing `statement` and a valid SQL/query. When using `ResultSet.getCharacterStream`, note:
 
-- Giữ `ResultSet`/`Statement`/`Connection` còn mở cho đến khi đọc xong stream; driver có thể đóng stream khi chuyển cột/hàng hoặc đóng result set.
-- Xử lý `null` nếu cột SQL NULL; không nên gọi method trên Reader null.
-- Luôn đóng Reader/stream và giải phóng CLOB/BLOB locator khi có.
-- Không giữ một `Clob` locator qua transaction/connection lifecycle vượt hợp đồng của driver.
-- `Clob.length()` trả `long`; `String.length()` trả `int`. Với dữ liệu khổng lồ, tránh materialize vào một Java `String`, vì giới hạn bộ nhớ/array.
-- Đọc/gửi theo chunk và kiểm tra EOF/độ dài/checksum; tránh `rs.getString("long_text")` cho payload quá lớn nếu có thể dùng stream.
+- Keep `ResultSet`/`Statement`/`Connection` open until finished reading the stream; drivers may close the stream when moving columns/rows or closing the result set.
+- Handle `null` if the column is SQL NULL; never call methods on a null Reader.
+- Always close Readers/streams and free CLOB/BLOB locators when present.
+- Do not retain a `Clob` locator across transaction/connection lifecycles beyond the driver's contract.
+- `Clob.length()` returns `long`; `String.length()` returns `int`. For huge data, avoid materializing into a Java `String` due to memory/array limits.
+- Read/send in chunks and check EOF/length/checksum; avoid `rs.getString("long_text")` for oversized payloads when streaming is possible.
 
-### 4.1. setClob/setNClob và cleanup
+### 4.1. setClob/setNClob and cleanup
 
 ```java
-// Mảnh code cho cột NCLOB mà driver hỗ trợ:
+// Snippet for an NCLOB column supported by the driver:
 try (Reader source = new StringReader(largeText)) {
     ps.setNClob(1, source, largeText.length());
     ps.executeUpdate();
 }
 ```
 
-Với `NClob` object do driver tạo, dùng `free()` khi không còn cần để giải phóng resources. `NClob` extends `Clob`; không coi nó là Java String bất biến. Các operations có thể bị ràng buộc bởi transaction mà locator được tạo ra. Khi driver không hỗ trợ national character set, `SQLFeatureNotSupportedException` hoặc `SQLException` có thể được báo; kiểm tra khả năng thực tế, không cố “ép cast” một `Clob` thành `NClob`.
+For driver-created `NClob` objects, call `free()` when no longer needed to release resources. `NClob` extends `Clob`; do not treat it as an immutable Java String. Operations may be bound by the transaction in which the locator was created. When a driver does not support the national character set, `SQLFeatureNotSupportedException` or `SQLException` may be reported; check actual capability rather than trying to force-cast a `Clob` to an `NClob`.
 
-## 5. Kiểm thử dữ liệu lớn cần phân biệt năm loại giới hạn
+## 5. Testing large data requires distinguishing five kinds of limits
 
-| Giới hạn | Ví dụ tác động | Biện pháp test |
+| Limit | Example impact | Testing measure |
 | --- | --- | --- |
-| **Độ rộng cột** | `VARCHAR(n)` có thể từ chối/truncate. | Test n−1, n, n+1 theo đơn vị mà DBMS dùng. |
-| **Charset/encoding** | Cùng số Unicode codepoints có số UTF-8 bytes khác nhau. | Ghi cả BMP và supplementary, so exact. |
-| **Protocol/driver binding** | Driver giới hạn length hoặc buffer payload. | Test `setCharacterStream`/`setNClob`, lặp kích thước tăng dần. |
-| **Java memory** | `getString`/`getBytes` copy một object cực lớn. | Stream từng chunk, profile heap/GC. |
-| **Server limits/transactions** | WAL/redo/log, LOB quota, timeout, replication cost. | Test môi trường cô lập, theo dõi DB metrics và rollback. |
+| **Column width** | `VARCHAR(n)` may reject/truncate. | Test n−1, n, n+1 in the unit used by the DBMS. |
+| **Charset/encoding** | Same number of Unicode code points has different UTF-8 byte counts. | Write both BMP and supplementary, compare exact. |
+| **Protocol/driver binding** | Driver limits length or buffers payload. | Test `setCharacterStream`/`setNClob` across increasing sizes. |
+| **Java memory** | `getString`/`getBytes` copies a massive object. | Stream in chunks, profile heap/GC. |
+| **Server limits/transactions** | WAL/redo/log, LOB quota, timeouts, replication cost. | Test in isolated environment, monitor DB metrics and rollback. |
 
-Không chỉ test kích thước “1 MB” rồi coi mọi loại dữ liệu đều tương đương. Một triệu **UTF-16 chars** không bằng một triệu **UTF-8 bytes**. Dữ liệu ASCII, tiếng Việt và emoji có byte density rất khác nhau.
+Do not just test a "1 MB" size and treat all data types as equivalent. One million **UTF-16 chars** do not equal one million **UTF-8 bytes**. ASCII, Vietnamese, and emoji have very different byte densities.
 
-### 5.1. Các mốc biên nên thử
+### 5.1. Boundary cases to test
 
-1. Chuỗi rỗng, chỉ một ký tự, chỉ một emoji, chỉ một dấu kết hợp.
-2. Giá trị dài ngay sát `VARCHAR(n)` theo cách DBMS đếm.
-3. Giá trị vượt `VARCHAR(n)` một đơn vị: DB báo lỗi, truncate, warning hay driver tự convert?
-4. Chuỗi dài gồm toàn ASCII, toàn tiếng Việt, nhiều supplementary emoji.
-5. Emoji nằm sát ranh giới khối đọc Reader 4096/8192 code units.
-6. Chuỗi chứa newline, apostrophe, NBSP và tổ hợp NFD.
-7. Giá trị NULL tách biệt chuỗi rỗng.
-8. LOB lớn nhiều MB, khả năng serialize/deserialize và bộ nhớ.
-9. Nhiều rows/batches, một transaction lớn, rollback/commit và recovery.
-10. Cùng bộ dữ liệu trên các version khác nhau của DBMS/driver/JDK.
+1. Empty string, single character, single emoji, single combining mark.
+2. Value right at the `VARCHAR(n)` limit per the DBMS's counting rule.
+3. Value exceeding `VARCHAR(n)` by one unit: does the DB error, truncate, warn, or silently convert?
+4. Long strings consisting of pure ASCII, pure Vietnamese, and many supplementary emoji.
+5. Emoji straddling Reader 4096/8192 code-unit read buffer boundaries.
+6. Strings containing newlines, apostrophes, NBSP, and NFD combinations.
+7. NULL values distinct from empty strings.
+8. Large multi-MB LOBs, serialization/deserialization capability, and memory usage.
+9. Many rows/batches, a large transaction, rollback/commit, and recovery.
+10. The same dataset across different DBMS/driver/JDK versions.
 
-Khi kiểm thử một **batch lớn**, đừng giữ hàng trăm nghìn `byte[]`/`String` đồng thời nếu mục tiêu là đánh giá streaming; dùng input data generator hoặc file/Reader và đo memory thực tế.
+When testing a **large batch**, do not hold hundreds of thousands of `byte[]`/`String` values simultaneously if the goal is evaluating streaming; use an input data generator or file/Reader and measure real memory.
 
-### 5.2. Truncation không luôn có cùng biểu hiện
+### 5.2. Truncation does not always manifest identically
 
-`java.sql.DataTruncation` là SQLException/SQLWarning liên quan tới việc dữ liệu bị cắt trong truyền/đọc ghi; nhưng driver/DBMS **không bắt buộc ném cùng class và message trong mọi tình huống**. Có thể là lỗi SQLState/vendor code, warning, hoặc server silently converts theo config.
+`java.sql.DataTruncation` is a `SQLException`/`SQLWarning` related to data truncation during transfer/read/write; however, drivers/DBMSs **are not required to throw the same class and message in every situation**. It may surface as a SQLState/vendor code error, warning, or silent server conversion depending on configuration.
 
-Khi test:
+When testing:
 
-- So sánh **exact readback** sau INSERT.
-- Đọc `Statement.getWarnings()` và `Connection.getWarnings()` khi có.
-- Bắt `SQLException` với `SQLState`, `getErrorCode()`, `getNextException()` và cause; không chỉ so English message.
-- Bật chế độ DBMS nghiêm ngặt khi có và phù hợp; không chọn cấu hình cho phép truncate âm thầm.
-- Kiểm tra *observed* column length/type bằng metadata và schema thực tế, không đoán từ Java `String.length()`.
-- Nếu yêu cầu bảo toàn tuyệt đối, **mọi thay đổi không được mong muốn phải làm test thất bại**.
+- Compare **exact readback** after INSERT.
+- Read `Statement.getWarnings()` and `Connection.getWarnings()` when available.
+- Catch `SQLException` inspecting `SQLState`, `getErrorCode()`, `getNextException()`, and cause; do not match only English messages.
+- Enable strict DBMS modes where available and appropriate; avoid configurations allowing silent truncation.
+- Inspect *observed* column length/type via metadata and real schema rather than guessing from Java `String.length()`.
+- If strict preservation is required, **any unintended alteration must fail the test**.
 
-## 6. Ví dụ JDK-only tự chạy: tạo bộ dữ liệu Unicode + Reader lớn
+## 6. Self-running JDK-only example: building a large Unicode + Reader dataset
 
-Ví dụ đầu tiên **không sử dụng JDBC driver hay database**. Nó kiểm tra các bất biến phía Java trước khi đưa dữ liệu qua JDBC:
+The first example **uses neither a JDBC driver nor a database**. It checks Java-side invariants before passing data through JDBC:
 
-- Supplementary code points khiến `String.length()` lớn hơn `codePointCount`.
-- UTF-8 encode/decode phải giữ nguyên chuỗi hợp lệ.
-- Dạng NFC/NFD của `é` và `e + combining acute` có thể khác raw nhưng tương đương chuẩn hóa.
-- Một chuỗi dài trên 1 triệu UTF-16 chars có thể so sánh qua `Reader`.
-- Mã hóa surrogate pair không hợp lệ sẽ bị từ chối nếu dùng `CharsetEncoder` với `CodingErrorAction.REPORT`.
+- Supplementary code points make `String.length()` greater than `codePointCount`.
+- UTF-8 encode/decode must preserve valid strings intact.
+- NFC/NFD forms of `é` and `e + combining acute` differ raw yet match when normalized.
+- A long string over 1 million UTF-16 chars can be compared via `Reader`.
+- Encoding an invalid surrogate pair is rejected if using `CharsetEncoder` with `CodingErrorAction.REPORT`.
 
-### 6.1. Tạo file `UnicodeFixturesCheck.java`
+### 6.1. Create file `UnicodeFixturesCheck.java`
 
 ```java
 import java.io.BufferedReader;
@@ -303,14 +303,14 @@ public final class UnicodeFixturesCheck {
 }
 ```
 
-### 6.2. Biên dịch và chạy
+### 6.2. Compiling and running
 
 ```bash
 javac --release 17 -encoding UTF-8 UnicodeFixturesCheck.java
 java UnicodeFixturesCheck
 ```
 
-**Stdout chính xác đã kiểm chứng bằng JDK 24:**
+**Exact stdout verified on JDK 24:**
 
 ```text
 supplementaryCodePoint=PASS
@@ -324,35 +324,35 @@ loneSurrogateRejected=PASS
 checks=8
 ```
 
-Đây là **8 assertions với 9 dòng stdout**, vì dòng cuối báo tổng. Những bài test này chứng minh **data fixtures và Java APIs**, **không** chứng minh một DBMS đã hỗ trợ chúng.
+This is **8 assertions with 9 stdout lines**, as the last line reports the total. These tests prove **data fixtures and Java APIs**, **not** that a DBMS supports them.
 
-### 6.3. Giải thích từng nhóm
+### 6.3. Explaining each group
 
-**Supplementary characters:** `😀` và `𐐷` chiếm hai UTF-16 code units trong `String`; nếu bạn cắt chuỗi bằng `substring`/`char[]` theo ranh giới sai, có thể tách đôi một surrogate pair.
+**Supplementary characters:** `😀` and `𐐷` occupy two UTF-16 code units in `String`; slicing strings with `substring`/`char[]` at the wrong boundary can split a surrogate pair in half.
 
-**UTF-8 round-trip:** khi dữ liệu nguồn là chuỗi Unicode hợp lệ và encoder/decoder cùng chuẩn, `new String(bytes, UTF_8)` khôi phục đúng code units. Đây là kiểm thử phía Java, không tự xác nhận charset của cột DB.
+**UTF-8 round-trip:** when the source data is a valid Unicode string and encoder/decoder match, `new String(bytes, UTF_8)` restores the exact code units. This is a Java-side check and does not verify DB column charsets.
 
-**NFC/NFD:** `"\u00E9"` và `"e\u0301"` raw không giống nhau nhưng có thể bằng nhau sau normalization. Không sửa input trước khi lưu nếu yêu cầu bảo toàn chính xác.
+**NFC/NFD:** `"\u00E9"` and `"e\u0301"` differ raw yet match after normalization. Do not alter input before saving if exact preservation is required.
 
-**Dữ liệu lớn:** `repeat(55_000)` tạo fixture lớn hơn một triệu char units; `equalReaders` so sánh tuần tự thay vì đọc một lượng lớn từ một `Reader` thành `StringBuilder`. Lưu ý tự tạo biến `large` và chuyển thành UTF-8 `byte[]` trong bài test vẫn chiếm bộ nhớ — đây **không phải chương trình chứng minh full pipeline có constant-memory streaming**.
+**Large data:** `repeat(55_000)` creates a fixture exceeding one million char units; `equalReaders` compares sequentially instead of reading a huge amount from a `Reader` into a `StringBuilder`. Note that constructing `large` and converting to UTF-8 `byte[]` in the test still consumes memory—this **does not prove a full pipeline has constant-memory streaming**.
 
-**Malformed surrogate:** `CharsetEncoder` với `CodingErrorAction.REPORT` từ chối một lone high surrogate. Nếu bạn sử dụng các API mặc định có chính sách replacement, một ký tự lỗi có thể trở thành `?`/U+FFFD thay vì được phát hiện; test cần ghi rõ yêu cầu xử lý input không hợp lệ.
+**Malformed surrogate:** `CharsetEncoder` with `CodingErrorAction.REPORT` rejects a lone high surrogate. If you use default APIs with a replacement policy, an invalid character may turn into `?`/U+FFFD instead of being detected; tests should explicitly specify invalid-input handling.
 
-## 7. Kiểm thử tích hợp JDBC thật: cần chuẩn bị gì?
+## 7. Real JDBC integration testing: what to prepare?
 
-Chương trình thứ hai sử dụng `java.sql.DriverManager` và `PreparedStatement` để **INSERT → SELECT → so exact → rollback**. Nó yêu cầu:
+The second program uses `java.sql.DriverManager` and `PreparedStatement` to **INSERT → SELECT → exact compare → rollback**. It requires:
 
-1. Một DBMS đang chạy mà bạn có quyền truy cập trong **môi trường thử nghiệm cô lập**.
-2. Một JDBC driver JAR đúng version trên runtime classpath, có service-provider registration phù hợp.
-3. Một bảng test được chuẩn bị trước, **không chứa dữ liệu sản xuất** và có 3 cột: `id` (số nguyên BIGINT hoặc tương đương), `short_text` (text ngắn hỗ trợ Unicode/supplementary) và `long_text` (large text có thể đọc ghi theo character stream).
-4. DBMS/driver hỗ trợ transactions/rollback cho bảng test và có quyền INSERT/SELECT.
-5. Biến môi trường `JDBC_URL` và credentials nếu cần. **Không có connection string universal**; dùng cấu hình do vendor công bố.
-6. Test dùng đúng char-set/collation/column type mà sản phẩm muốn xác minh, không giả định DB default luôn Unicode-safe.
+1. A running DBMS you have access to in an **isolated test environment**.
+2. A matching-version JDBC driver JAR on the runtime classpath, with proper service-provider registration.
+3. A pre-created test table **containing no production data**, with 3 columns: `id` (integer BIGINT or equivalent), `short_text` (short text supporting Unicode/supplementary), and `long_text` (large text readable/writable via character streams).
+4. DBMS/driver supporting transactions/rollback on the test table with INSERT/SELECT privileges.
+5. `JDBC_URL` environment variable and credentials if needed. **There is no universal connection string**; use the vendor-published configuration.
+6. Tests using the exact charset/collation/column type production aims to verify, without assuming DB defaults are always Unicode-safe.
 
-### 7.1. Schema minh họa, không universal DDL
+### 7.1. Illustrative schema, not universal DDL
 
 ```sql
--- Minh họa ngữ nghĩa kiểu dữ liệu, chỉ chạy nếu DBMS hỗ trợ cú pháp:
+-- Illustrating data type semantics; runs only if DBMS supports syntax:
 CREATE TABLE jdbc_unicode_probe (
     id BIGINT PRIMARY KEY,
     short_text NVARCHAR(500),
@@ -360,30 +360,30 @@ CREATE TABLE jdbc_unicode_probe (
 );
 ```
 
-**Không phải mọi DBMS hỗ trợ trực tiếp `NVARCHAR(500)` hoặc `CLOB`**, nên phải tạo schema tương đương theo tài liệu vendor. Các ví dụ có thể gặp:
+**Not every DBMS directly supports `NVARCHAR(500)` or `CLOB`**, so create an equivalent schema per vendor documentation. Examples you may encounter:
 
-| DBMS | Chiến lược cần kiểm tra |
+| DBMS | Strategy to verify |
 | --- | --- |
-| PostgreSQL | Database encoding `UTF8`, cột `TEXT`/`VARCHAR`; đường JDBC `setString/getString` và stream thực tế. |
-| MySQL | **`utf8mb4`** cho các cột ký tự cần emoji/supplementary, với kiểu `VARCHAR/TEXT/LONGTEXT` phù hợp. Không sử dụng `utf8mb3` cho thiết kế mới: MySQL ghi rõ nó chỉ hỗ trợ BMP và đã deprecated. |
-| SQL Server | `NVARCHAR`/`NVARCHAR(MAX)` hoặc kiểu/collation UTF-8 phù hợp; phải chú ý supplementary-character-aware collations và đơn vị độ dài. |
-| Oracle Database | Chọn đúng `VARCHAR2`, `NVARCHAR2`, `CLOB`, `NCLOB` theo database/national character set và cách driver bind. |
-| DBMS khác | Xem type system/charset/collation/driver docs, không sao chép cú pháp từ vendor khác. |
+| PostgreSQL | Database encoding `UTF8`, `TEXT`/`VARCHAR` columns; `setString/getString` and real stream paths. |
+| MySQL | **`utf8mb4`** for character columns needing emoji/supplementary, with suitable `VARCHAR/TEXT/LONGTEXT` types. Do not use `utf8mb3` in new designs: MySQL explicitly notes it supports only BMP and is deprecated. |
+| SQL Server | `NVARCHAR`/`NVARCHAR(MAX)` or suitable UTF-8 type/collation; pay attention to supplementary-character-aware collations and length units. |
+| Oracle Database | Pick `VARCHAR2`, `NVARCHAR2`, `CLOB`, `NCLOB` per database/national character set and driver binding behavior. |
+| Other DBMSs | Check type system/charset/collation/driver docs; never copy syntax blindly from another vendor. |
 
-Các ví dụ là **điểm cần xem xét, không phải lời cam kết portability**. Test trên DBMS và driver version cụ thể mới quyết định loại cột nào hoạt động.
+These examples are **points to verify, not portability promises**. Testing on the specific DBMS and driver version determines which column types work.
 
-### 7.2. Chọn chế độ JDBC binding
+### 7.2. Choosing JDBC binding mode
 
-Chương trình có biến `JDBC_USE_NATIONAL`:
+The program has the variable `JDBC_USE_NATIONAL`:
 
-- `false` (mặc định): `setString/getString` cho `short_text`, tiện cho DBMS dùng Unicode column ở non-national text type.
-- `true`: `setNString/getNString` cho `short_text`, chỉ bật khi target column/driver thực sự hỗ trợ national character semantics.
+- `false` (default): `setString/getString` for `short_text`, convenient for DBMSs using Unicode columns with non-national text types.
+- `true`: `setNString/getNString` for `short_text`, enabled only when the target column/driver actually supports national character semantics.
 
-Trong cả hai chế độ, `long_text` dùng `setCharacterStream`/`getCharacterStream`. Để test `NCLOB` thực sự, cần một test case riêng sử dụng `setNClob/getNClob` hoặc `setNCharacterStream/getNCharacterStream` cùng cột tương ứng; đừng gán nhãn bài test CLOB là bài test NCLOB.
+In both modes, `long_text` uses `setCharacterStream`/`getCharacterStream`. To genuinely test `NCLOB`, a separate test case using `setNClob/getNClob` or `setNCharacterStream/getNCharacterStream` with a matching column is needed; do not label a CLOB test as an NCLOB test.
 
-## 8. Java integration probe đầy đủ: `JdbcUnicodeRoundTrip.java`
+## 8. Complete Java integration probe: `JdbcUnicodeRoundTrip.java`
 
-Ví dụ dùng một bảng test duy nhất. Mọi thao tác dữ liệu được thực hiện trong transaction và rollback ở cuối. Nếu DBMS không hỗ trợ transactions, chương trình từ chối chạy test để giảm nguy cơ để lại dữ liệu.
+The example uses a single test table. All data operations execute within a transaction and roll back at the end. If the DBMS does not support transactions, the program refuses to run the test to avoid leaving test data behind.
 
 ### 8.1. Source code
 
@@ -550,86 +550,86 @@ public final class JdbcUnicodeRoundTrip {
 }
 ```
 
-### 8.2. Giải thích các quyết định của ví dụ
+### 8.2. Explaining the example's design choices
 
-**SQL identifier:** chương trình chỉ cho phép `JDBC_TEST_TABLE` theo dạng `[A-Za-z_][A-Za-z0-9_]*` trước khi ghép tên bảng vào SQL. `PreparedStatement` không thể bind table/column names bằng `?`. Với sản phẩm thật, tên bảng nên nằm trong danh sách cấu hình đã tin cậy, không lấy trực tiếp từ user input. Pattern trên là hạn chế đủ cho demo, **không xử lý đầy đủ mọi schema/quoted identifiers/case folding của mọi DBMS**.
+**SQL identifier:** the program only allows `JDBC_TEST_TABLE` matching `[A-Za-z_][A-Za-z0-9_]*` before interpolating the table name into SQL. `PreparedStatement` cannot bind table/column names with `?`. In real products, table names should come from a trusted configuration allowlist, never raw user input. That pattern suffices for a demo, and **does not handle all schemas/quoted identifiers/case folding of every DBMS**.
 
-**Dữ liệu thử:** `text` chứa tiếng Việt, emoji ngoài BMP, ký tự `𐐷` và cả dạng `e\u0301`/`\u00E9`. `large` chứa hơn một triệu UTF-16 code units, có newline và supplementary characters.
+**Test data:** `text` contains Vietnamese, non-BMP emoji, character `𐐷`, and both `e\u0301`/`\u00E9`. `large` exceeds one million UTF-16 code units, with newlines and supplementary characters.
 
-**Metadata trước khi ghi:** `getTypeInfo()` trả các SQL types mà driver/DBMS quảng cáo, gồm cột `DATA_TYPE` (JDBC `Types` codes). Hai cờ `advertisesNVARCHAR` và `advertisesNCLOB` chỉ nói metadata có liệt kê type đó hay không, **không chứng minh bind/read thật đã thành công**.
+**Metadata before writing:** `getTypeInfo()` returns SQL types advertised by the driver/DBMS, including the `DATA_TYPE` column (JDBC `Types` codes). The two flags `advertisesNVARCHAR` and `advertisesNCLOB` only indicate whether metadata lists those types, **not proving that real bind/read succeeds**.
 
-**Transaction:** kiểm tra `supportsTransactions()` trước khi thay `autoCommit`, sau đó `rollback()` trong `finally`. Bảng được tạo **trước khi chạy**, không cố CREATE/DROP trong test, tránh DDL tự commit trên một số vendors. Vẫn phải dùng **database test cô lập**, vì behavior rollback, triggers hoặc side effects không phải mọi hệ đều giống nhau.
+**Transaction:** checks `supportsTransactions()` before changing `autoCommit`, then calls `rollback()` in `finally`. The table is created **before running**, avoiding CREATE/DROP inside the test since DDL auto-commits on some vendors. Still, use an **isolated test database**, because rollback behavior, triggers, or side effects vary across systems.
 
-**PreparedStatement:** giá trị `id` được bind bằng `setLong`, chuỗi ngắn bằng `setString`/`setNString`, chuỗi dài bằng `setCharacterStream(index, Reader, long)`. Dùng `large.length()` vì Reader đọc UTF-16 `char`, không dùng số UTF-8 bytes.
+**PreparedStatement:** `id` is bound with `setLong`, the short string with `setString`/`setNString`, and the long string with `setCharacterStream(index, Reader, long)`. Uses `large.length()` because `Reader` reads UTF-16 `char` units, not UTF-8 byte counts.
 
-**Reader lifecycle:** `content` được giữ mở tới sau `executeUpdate`; Reader đọc từ ResultSet được so sánh/đóng **khi ResultSet còn mở**.
+**Reader lifecycle:** `content` stays open until after `executeUpdate`; the Reader read from `ResultSet` is compared and closed **while `ResultSet` is still open**.
 
-**Exact readback:** `text.equals(got)` làm test fail nếu DB/driver thay đổi code units, ví dụ normalize không mong muốn hoặc thay emoji. Một phép kiểm tra NFC bổ sung có ích để chẩn đoán, nhưng **không thay thế exact equality**.
+**Exact readback:** `text.equals(got)` fails the test if the DB/driver alters code units, such as unintended normalization or replacing emoji. An additional NFC check helps diagnostics, yet **does not replace exact equality**.
 
-**Long-text streaming:** `assertSameCharacters` đọc từng UTF-16 char qua `Reader` và so với expected, trả số chars thực nhận. Tối ưu về memory phía **đọc từ ResultSet**, nhưng fixture `large` vẫn được tạo nguyên trong RAM để có expected. Với dữ liệu rất lớn, có thể thay bằng generator/digest streaming theo contract đã xác minh.
+**Long-text streaming:** `assertSameCharacters` reads each UTF-16 char via `Reader` and compares with expected, returning the actual char count received. It optimizes memory on the **ResultSet reading** side, though the `large` fixture is still built in RAM to hold the expected string. For huge data, replace with a verified streaming generator/digest contract.
 
-**Cleanup:** phương thức `rollback` được gọi ngay cả khi assert thất bại. Nếu connection/DBMS đứt giữa chừng, chương trình không thể bảo đảm cleanup toàn bộ external effects; chỉ chạy trong môi trường thử an toàn.
+**Cleanup:** `rollback` is invoked even if assertions fail. If the connection/DBMS drops mid-way, the program cannot guarantee cleanup of all external effects; run only in a safe test environment.
 
-### 8.3. Biên dịch
+### 8.3. Compiling
 
 ```bash
 javac --release 17 -encoding UTF-8 JdbcUnicodeRoundTrip.java
 ```
 
-Lệnh biên dịch chỉ cần JDK; lúc **chạy** phải có JDBC driver/library vendor trên runtime classpath và DB/test table thật.
+Compiling requires only the JDK; **running** requires the vendor JDBC driver/library on the runtime classpath and a real DB/test table.
 
-### 8.4. Cách chạy với database của bạn
+### 8.4. Running against your database
 
-Trên Linux/macOS, sau khi xác nhận URL/driver/database/sandbox:
+On Linux/macOS, after confirming URL/driver/database/sandbox:
 
 ```bash
-# Export các biến bằng giá trị cấu hình thật của môi trường test.
-# Không ghi credentials vào source hoặc commit vào repository.
+# Export variables with actual configuration values for your test environment.
+# Never write credentials into source code or commit them to a repository.
 export JDBC_URL
 export JDBC_USER
 export JDBC_PASSWORD
 export JDBC_TEST_TABLE=jdbc_unicode_probe
 export JDBC_USE_NATIONAL=false
 
-# Đặt driver.jar là đường dẫn JAR driver bạn đã được cấp/cài đúng.
+# Set driver.jar to the path of the properly installed/supplied driver JAR.
 java -cp "driver.jar:." JdbcUnicodeRoundTrip
 ```
 
-Các dòng `export JDBC_URL` chỉ xuất những biến **đã được shell/công cụ quản lý secrets cấp sẵn**; nếu chưa có, chương trình sẽ báo thiếu `JDBC_URL` thay vì kết nối. Trong pipeline CI nên inject secrets an toàn. Không đưa password thật vào tài liệu, sample repo hoặc nhật ký dòng lệnh.
+The `export JDBC_URL` lines merely export variables **already supplied by your shell/secrets tool**; if missing, the program reports missing `JDBC_URL` instead of connecting. In CI pipelines, inject secrets securely. Never place real passwords in docs, sample repos, or command logs.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
-# JDBC_URL, JDBC_USER và JDBC_PASSWORD phải được cấu hình trước
-# bằng hệ thống secrets/môi trường test tương ứng.
+# JDBC_URL, JDBC_USER, and JDBC_PASSWORD must be pre-configured
+# via your corresponding test environment/secrets system.
 $env:JDBC_TEST_TABLE = "jdbc_unicode_probe"
 $env:JDBC_USE_NATIONAL = "false"
 java -cp 'driver.jar;.' JdbcUnicodeRoundTrip
 ```
 
-**Đây là ví dụ chạy có điều kiện**, không có stdout cố định từ DBMS. Các dòng `db=...`/`driver=...`, cờ metadata và `largeUtf16Chars=...` phụ thuộc database/driver/schemas. Nếu assertions vượt qua, bạn sẽ thấy `shortExact=PASS`, `longStreamExact=PASS` và `rollback=REQUESTED`. **Chưa chạy integration program với DBMS thật trong phiên kiểm chứng này**, nên không tuyên bố PASS cho một vendor cụ thể.
+**This is a conditional runnable example**, with no fixed stdout from a DBMS. The `db=...`/`driver=...` lines, metadata flags, and `largeUtf16Chars=...` depend on the database/driver/schemas. If assertions pass, you will see `shortExact=PASS`, `longStreamExact=PASS`, and `rollback=REQUESTED`. **The integration program was not run against a real DBMS during this verification**, so no PASS is claimed for any specific vendor.
 
-## 9. Cần kiểm tra gì trong DatabaseMetaData?
+## 9. What to inspect in DatabaseMetaData?
 
-`DatabaseMetaData` giúp quan sát môi trường thực tế:
+`DatabaseMetaData` helps inspect the actual environment:
 
-| API | Thông tin | Hạn chế |
+| API | Information | Limitations |
 | --- | --- | --- |
-| `getDatabaseProductName()` / `getDatabaseProductVersion()` | DBMS và version. | Không phải bảng tra tự động mọi tính năng tương thích. |
-| `getDriverName()` / `getDriverVersion()` | JDBC driver/version. | Cùng DB version nhưng driver khác có thể hành xử khác. |
-| `getTypeInfo()` | Các SQL type được quảng cáo, JDBC `DATA_TYPE` và tên `TYPE_NAME`. | Có entry `NVARCHAR`/`NCLOB` chưa chắc mọi setter/column combination chạy được. |
-| `getColumns(...)` | Schema, column type, type name, column size, nullable và metadata khác. | Case sensitivity/schema/catalog wildcard có thể khác vendor; cần đối chiếu DDL thật. |
-| `supportsTransactions()` | DB/driver công bố hỗ trợ transactions. | Không chứng minh bảng hiện dùng có rollback semantics phù hợp. |
-| `supportsBatchUpdates()` | Công bố hỗ trợ JDBC batch updates. | Không chứng minh throughput/atomicity/LOB streaming trong batch. |
-| `getMaxCharLiteralLength()` | Giới hạn literal ký tự mà DB có thể xử lý. | Không trực tiếp là giới hạn bind parameter LOB; giá trị 0 có thể nghĩa không rõ/không giới hạn. |
-| `getMaxRowSize()` | Giới hạn kích thước row được metadata công bố. | Không thay cho limit thực của LOB/out-of-row storage. |
-| `getSQLStateType()` | Kiểu SQLState mà driver báo. | Không khiến mọi vendor dùng cùng error codes. |
-| `getDefaultTransactionIsolation()` | Isolation mặc định. | Không chứng minh all transactions/LOB features supported. |
+| `getDatabaseProductName()` / `getDatabaseProductVersion()` | DBMS and version. | Not an automatic compatibility lookup table for every feature. |
+| `getDriverName()` / `getDriverVersion()` | JDBC driver/version. | Different drivers on the same DB version can behave differently. |
+| `getTypeInfo()` | Advertised SQL types, JDBC `DATA_TYPE`, and `TYPE_NAME`. | An `NVARCHAR`/`NCLOB` entry does not guarantee every setter/column combination works. |
+| `getColumns(...)` | Schema, column type, type name, column size, nullability, and other metadata. | Case sensitivity / schema / catalog wildcards vary by vendor; cross-check real DDL. |
+| `supportsTransactions()` | DB/driver advertises transaction support. | Does not prove the table in use has proper rollback semantics. |
+| `supportsBatchUpdates()` | Advertises JDBC batch update support. | Does not prove throughput/atomicity/LOB streaming in batches. |
+| `getMaxCharLiteralLength()` | Character literal limit the DB can process. | Not directly the LOB bind parameter limit; 0 may mean unknown/unlimited. |
+| `getMaxRowSize()` | Row size limit advertised by metadata. | Does not substitute for real LOB / out-of-row storage limits. |
+| `getSQLStateType()` | SQLState flavor reported by driver. | Does not make every vendor use identical error codes. |
+| `getDefaultTransactionIsolation()` | Default isolation level. | Does not prove all transaction/LOB features are supported. |
 
-Ví dụ mảnh thăm dò cột:
+Example column probe snippet:
 
 ```java
-// Đặt trong method có Connection c và thử table tương ứng.
+// Place inside a method with Connection c and matching test table.
 DatabaseMetaData meta = c.getMetaData();
 try (ResultSet columns = meta.getColumns(
         null, null, "jdbc_unicode_probe", "%")) {
@@ -641,114 +641,114 @@ try (ResultSet columns = meta.getColumns(
 }
 ```
 
-**Chú ý** `getColumns` có catalog/schema patterns và identifier-case rules của từng DBMS; nếu không trả hàng, có thể cần truyền đúng schema/case, **không lập tức kết luận bảng không tồn tại**.
+**Note** that `getColumns` follows catalog/schema patterns and per-DBMS identifier-case rules; if it returns no rows, you may need to pass the exact schema/casing rather than **immediately concluding the table does not exist**.
 
-Tương tự, `ResultSetMetaData.getColumnType/getColumnTypeName` cung cấp thông tin của kết quả SELECT, hữu ích khi mapping `CLOB`/`NCLOB`/`VARCHAR`. Hai nguồn metadata phải được đối chiếu với schema thực và integration test.
+Similarly, `ResultSetMetaData.getColumnType/getColumnTypeName` provides info on SELECT results, useful when mapping `CLOB`/`NCLOB`/`VARCHAR`. Both metadata sources must be cross-checked against the actual schema and integration tests.
 
-### 9.1. Unsupported features phải được kiểm chứng bằng thao tác
+### 9.1. Unsupported features must be verified operationally
 
-Một driver có thể ném:
+A driver may throw:
 
 ```java
 java.sql.SQLFeatureNotSupportedException
 ```
 
-khi `setNString`, `setNCharacterStream`, `setNClob` hoặc `getNClob` chưa hỗ trợ. Nhưng có thể gặp `SQLException` khác (conversion/unsupported type/driver-specific). Bắt và báo rõ **method nào, column SQL type nào, DB/driver version nào, SQLState/vendor code nào**.
+when `setNString`, `setNCharacterStream`, `setNClob`, or `getNClob` is unsupported. However, another `SQLException` may occur (conversion/unsupported type/driver-specific). Catch and clearly report **which method, which column SQL type, which DB/driver version, and which SQLState/vendor code**.
 
-Không lặng lẽ fallback mọi unsupported national stream sang binary hoặc một kiểu khác: có thể thay đổi semantics/làm hỏng Unicode. Một fallback chỉ hợp lệ nếu **đã xác minh** cột và driver thực sự bảo toàn Unicode theo cách bind mới.
+Do not silently fall back every unsupported national stream to binary or another type: that can alter semantics or corrupt Unicode. A fallback is only valid when **verified** that the column and driver truly preserve Unicode under the new binding.
 
-## 10. Bộ kiểm thử khả năng hỗ trợ DBMS nên gồm những lớp nào?
+## 10. What layers should a DBMS support test suite contain?
 
-Một test suite đáng tin có thể tách thành:
+A reliable test suite can be separated into:
 
-### 10.1. Unit tests phía Java
+### 10.1. Java-side unit tests
 
-- Unicode fixtures và `Normalizer`.
-- UTF-8 encode/decode strict; reject invalid surrogate.
-- Tạo payload lớn theo generator.
-- So sánh Reader theo chunks, không phụ thuộc timing.
-- Kiểm tra ranh giới surrogate pairs và string length units.
+- Unicode fixtures and `Normalizer`.
+- Strict UTF-8 encode/decode; rejecting invalid surrogates.
+- Large payload generation via generators.
+- Comparing `Reader`s by chunks, independent of timing.
+- Checking surrogate pair boundaries and string length units.
 
-**Không cần DB**, nhanh và deterministic. Chương trình ở mục 6 là ví dụ.
+**Requires no DB**, fast and deterministic. Section 6's program is an example.
 
-### 10.2. Driver discovery và environment checks
+### 10.2. Driver discovery and environment checks
 
-- Driver JAR có mặt ở runtime; `DriverManager.getConnection` nhận URL vendor.
-- Driver version và DB product/version được ghi lại.
-- Database charset/column types/collations được xác minh.
-- Test credentials chỉ có quyền trên môi trường thử, không production.
-- LOB/network timeouts/buffer settings được ghi rõ trong test report.
+- Driver JAR present at runtime; `DriverManager.getConnection` accepts vendor URL.
+- Driver version and DB product/version recorded.
+- Database charset/column types/collations verified.
+- Test credentials scoped strictly to test environments, never production.
+- LOB/network timeouts/buffer settings recorded in test reports.
 
 ### 10.3. Integration round-trip tests
 
-- `setString/getString` trên text Unicode-compatible.
-- `setNString/getNString` **chỉ khi** DB/driver hỗ trợ national type.
-- `setCharacterStream/getCharacterStream` trên large text.
-- `setNClob/getNClob` hoặc `setNCharacterStream/getNCharacterStream` trên NCLOB thích hợp.
-- `setBinaryStream/getBinaryStream` cho BLOB với bytes định danh rõ.
-- NULL so với empty, near-limit và over-limit payload.
-- Exact equality và optional Unicode normalization/collation tests.
+- `setString/getString` on Unicode-compatible text.
+- `setNString/getNString` **only when** DB/driver support national types.
+- `setCharacterStream/getCharacterStream` on large text.
+- `setNClob/getNClob` or `setNCharacterStream/getNCharacterStream` on appropriate NCLOBs.
+- `setBinaryStream/getBinaryStream` for BLOBs with well-defined bytes.
+- NULL vs. empty, near-limit and over-limit payloads.
+- Exact equality and optional Unicode normalization/collation tests.
 - Transaction rollback/cleanup.
-- Dữ liệu rất lớn với memory/latency instrumentation.
+- Very large data with memory/latency instrumentation.
 
 ### 10.4. Compatibility matrix
 
-Với mỗi tổ hợp **DBMS version × JDBC driver version × Java runtime × charset/collation × column type**, ghi lại:
+For each combination of **DBMS version × JDBC driver version × Java runtime × charset/collation × column type**, record:
 
-| Hạng mục | Kết quả cần ghi |
+| Item | Result to record |
 | --- | --- |
-| `setString/getString` | PASS/FAIL, exact comparison, SQLState nếu lỗi. |
-| `setNString/getNString` | PASS/UNSUPPORTED/FAIL theo column national type. |
-| `setCharacterStream/getCharacterStream` | PASS/FAIL, kích thước và thời gian đọc/ghi. |
-| `setNClob/getNClob` | PASS/UNSUPPORTED/FAIL, cleanup LOB locator. |
-| Unicode BMP + supplementary | Có bảo toàn code points/UTF-16 char units không? |
-| NFC vs NFD | DB giữ raw representation hay normalize? SQL equality/collation ra sao? |
-| LOB 1 MB / 10 MB / nhiều GB (nếu phù hợp) | Bộ nhớ, thời gian, errors, driver buffering behavior. |
-| Truncation | Error/warning/readback mismatch, SQLState và DB settings. |
-| Transactions | Rollback có loại bỏ test row không? |
-| Batch updates | Có hỗ trợ, có thật sự phù hợp với LOB stream không? |
-| Schema/index | Unique/search/order/collation có đúng nghiệp vụ không? |
+| `setString/getString` | PASS/FAIL, exact comparison, SQLState on error. |
+| `setNString/getNString` | PASS/UNSUPPORTED/FAIL per national column type. |
+| `setCharacterStream/getCharacterStream` | PASS/FAIL, size and read/write duration. |
+| `setNClob/getNClob` | PASS/UNSUPPORTED/FAIL, LOB locator cleanup. |
+| Unicode BMP + supplementary | Are code points/UTF-16 char units preserved? |
+| NFC vs NFD | Does DB preserve raw representation or normalize? How does SQL equality/collation behave? |
+| LOB 1 MB / 10 MB / multi-GB (if applicable) | Memory, time, errors, driver buffering behavior. |
+| Truncation | Error/warning/readback mismatch, SQLState, and DB settings. |
+| Transactions | Does rollback remove the test row? |
+| Batch updates | Supported, and actually suitable for LOB streams? |
+| Schema/index | Do unique/search/order/collation match business rules? |
 
-**Không đưa “UNSUPPORTED” thành “PASS”**; một API không được driver hỗ trợ là kết quả tương thích cần hiển thị rõ. Và không coi metadata khai báo hỗ trợ là kết quả pass của round-trip.
+**Do not turn "UNSUPPORTED" into "PASS"**; an API unsupported by a driver is a compatibility result that must be displayed clearly. And do not treat metadata advertising support as a passing round-trip result.
 
-## 11. Chuẩn hóa Unicode, collation, tìm kiếm và unique keys
+## 11. Unicode normalization, collation, search, and unique keys
 
-Giả sử hai chuỗi:
+Suppose two strings:
 
 ```text
 café      (U+00E9: composed é)
 café     (e + U+0301: decomposed)
 ```
 
-Trên Java, hai chuỗi có thể không `equals` dù hiển thị tương tự. Trong DB, một collation có thể coi chúng bằng nhau hoặc không tùy vendor/collation/version. Một index `UNIQUE`, `ORDER BY`, `LIKE` và `=` không có semantic “chuỗi codepoints byte-for-byte” chung cho mọi hệ.
+In Java, two strings may fail `equals` even if they render similarly. In a DB, a collation may treat them as equal or distinct depending on vendor/collation/version. A `UNIQUE` index, `ORDER BY`, `LIKE`, and `=` do not share universal "byte-for-byte code point sequence" semantics across all systems.
 
-Do đó có ít nhất **ba yêu cầu khác nhau**:
+Therefore, there are at least **three distinct requirements**:
 
-1. **Storage fidelity:** đọc lại chính xác những gì đã ghi.
-2. **Search equivalence:** khi tìm kiếm, người dùng gõ NFC/NFD hoặc dấu khác có được match không?
-3. **Uniqueness/security:** những chuỗi có vẻ giống nhau có bị gộp hay tách theo chính sách của sản phẩm không?
+1. **Storage fidelity:** read back exactly what was written.
+2. **Search equivalence:** when searching, should users typing NFC/NFD or different accents match?
+3. **Uniqueness/security:** should visually similar strings be merged or kept distinct per product policy?
 
-Nếu sản phẩm cần chuẩn hóa để tìm kiếm, có thể lưu **raw value** và thêm một **canonical search key** được tạo theo quy tắc được tài liệu hóa. Không âm thầm normalize/casefold toàn bộ dữ liệu lưu nếu có hậu quả về danh tính, pháp lý hoặc chữ ký số.
+If the product needs normalization for search, you can store the **raw value** and add a **canonical search key** generated under documented rules. Do not silently normalize/casefold all stored data if there are identity, legal, or digital-signature consequences.
 
-**Quan trọng:** `Normalizer` **không** tương đương `String.toLowerCase`, Unicode case folding hay DB collation. Và một kết quả SQL `WHERE text = ?` không chứng minh dữ liệu raw được bảo toàn. Luôn test `SELECT` và so exact trên Java để xác minh storage.
+**Important:** `Normalizer` is **not** equivalent to `String.toLowerCase`, Unicode case folding, or DB collation. And a SQL `WHERE text = ?` match does not prove the raw data was preserved intact. Always test `SELECT` and compare exact in Java to verify storage.
 
-### 11.1. Collation và index có thể thay đổi behavior theo upgrade
+### 11.1. Collation and index behavior can change across upgrades
 
-CLDR/Unicode tables, DBMS collations và driver conversion logic có thể thay đổi giữa versions. Cần regression tests cho tên người, địa chỉ, tiếng Việt có dấu, emoji và case-insensitive queries sau khi nâng DBMS/driver/JDK.
+CLDR/Unicode tables, DBMS collations, and driver conversion logic can change between versions. Maintain regression tests for personal names, addresses, accented Vietnamese, emoji, and case-insensitive queries after upgrading DBMS/driver/JDK.
 
-Không viết test hardcode kết quả order của những chuỗi gần nhau rồi coi đúng mọi collation. Hãy ghi rõ DB version và collation (ví dụ case/accent sensitivity) của môi trường kiểm chứng.
+Do not write tests hardcoding the sort order of similar strings and assume it holds for every collation. Always record the DB version and collation (e.g., case/accent sensitivity) of the verified environment.
 
-## 12. Byte, char, code point và giới hạn độ dài
+## 12. Bytes, chars, code points, and length limits
 
-| Biểu thức | Đếm gì? | Có phù hợp làm JDBC Reader length? |
+| Expression | What does it count? | Suitable as JDBC Reader length? |
 | --- | --- | --- |
-| `s.length()` | Java UTF-16 code units. | **Có**, với `StringReader` trên `s` trong overload cần length. |
-| `s.codePointCount(0, s.length())` | Unicode code points. | **Không nhất thiết**, vì supplementary char chiếm 2 UTF-16 units. |
-| `s.getBytes(UTF_8).length` | UTF-8 bytes. | **Không** phải character-stream length; dùng cho binary byte payload. |
-| `Clob.length()` | Số ký tự theo JDBC CLOB abstraction. | `long`, phụ thuộc driver/DBMS semantics; không áp vào bytes tự động. |
-| `ResultSetMetaData.getPrecision` | Precision metadata cho cột. | Không trực tiếp là kích thước UTF-8 payload trên wire. |
+| `s.length()` | Java UTF-16 code units. | **Yes**, with `StringReader` over `s` in length-based overloads. |
+| `s.codePointCount(0, s.length())` | Unicode code points. | **Not necessarily**, because supplementary chars occupy 2 UTF-16 units. |
+| `s.getBytes(UTF_8).length` | UTF-8 bytes. | **No**, not character-stream length; use for binary byte payloads. |
+| `Clob.length()` | Character count per JDBC CLOB abstraction. | `long`, driver/DBMS semantics dependent; do not automatically apply to bytes. |
+| `ResultSetMetaData.getPrecision` | Precision metadata for column. | Not directly the UTF-8 payload size on wire. |
 
-Ví dụ:
+Example:
 
 ```java
 String emoji = "😀";
@@ -757,200 +757,200 @@ int points = emoji.codePointCount(0, emoji.length()); // 1
 int utf8Bytes = emoji.getBytes(StandardCharsets.UTF_8).length; // 4
 ```
 
-Các chỉ số đều đúng **trong đơn vị của chúng**. Đặt giới hạn như “100 ký tự” cho UI có thể phải định nghĩa grapheme clusters, không phải `String.length()`. Với DBMS, cần biết cột giới hạn theo bytes/codepoints/UTF-16 units và có space dành cho supplementary characters.
+All these numbers are accurate **in their respective units**. Enforcing a UI limit like "100 characters" may require defining grapheme clusters, not `String.length()`. For the DBMS, you must know whether the column limits by bytes/code points/UTF-16 units and leave headroom for supplementary characters.
 
-**Đừng để stream length sai:** truyền `utf8Bytes` cho `setCharacterStream` có thể khiến driver chờ thêm characters hoặc ném lỗi, tùy overload/implementation. Ngược lại, truyền `String.length()` cho `setBinaryStream` có thể cắt bytes.
+**Do not supply a wrong stream length:** passing `utf8Bytes` to `setCharacterStream` can make the driver wait for more characters or throw an error, depending on overload/implementation. Conversely, passing `String.length()` to `setBinaryStream` can truncate bytes.
 
-## 13. Tính năng JDBC và dữ liệu lớn: những bẫy hiệu năng
+## 13. JDBC features and large data: performance traps
 
-- `getString` có thể tạo toàn bộ giá trị lớn thành Java String, gây heap pressure.
-- `setCharacterStream` **cho phép** truyền Reader nhưng driver có thể buffer dữ liệu trước khi gửi; phải đo thực tế.
-- Một batch INSERT rất nhiều LOB có thể giữ Readers/buffers lâu; hãy test kích thước batch, transaction và driver memory.
-- Autocommit trên từng row có thể tăng chi phí log/round-trip; gom transaction hợp lý, không tạo transaction quá lớn gây disk pressure.
-- `ResultSet.setFetchSize`/`Statement.setFetchSize` là **hint**, không đảm bảo server cursor/streaming ở mọi driver.
-- `PreparedStatement.setFetchSize` và JDBC fetch settings không tự chuyển `CLOB` thành constant-memory stream.
-- Driver có thể đóng input stream khi statement được thực thi hoặc khi statement/result set đóng; giữ stream scope đúng và đọc hết trước khi chuyển row nếu cần.
-- Một driver có thể giới hạn payload cho LOB streaming qua network packet/SSL/TLS buffer hoặc kích thước row; cần test cả lỗi lẫn throughput.
-- `SQLException` lớn hoặc timeout cần phân loại; tránh retry vô hạn trên một transaction/connection hỏng.
+- `getString` may materialize an entire large value into a Java `String`, causing heap pressure.
+- `setCharacterStream` **allows** passing a `Reader`, yet the driver may buffer data before sending; measure in practice.
+- A batch INSERT of many LOBs may hold Readers/buffers for a long time; test batch size, transactions, and driver memory.
+- Per-row autocommit can increase log/round-trip overhead; group transactions sensibly without creating oversized transactions causing disk pressure.
+- `ResultSet.setFetchSize`/`Statement.setFetchSize` is a **hint**, not a guarantee of server cursors/streaming on every driver.
+- `PreparedStatement.setFetchSize` and JDBC fetch settings do not automatically turn a `CLOB` into a constant-memory stream.
+- The driver may close input streams when the statement executes or when the statement/result set closes; keep stream scopes accurate and finish reading before advancing rows if needed.
+- A driver may cap LOB streaming payloads via network packet/SSL/TLS buffers or row limits; test both failures and throughput.
+- Large `SQLException`s or timeouts need classification; avoid infinite retries on a broken transaction/connection.
 
-### 13.1. Stress test phải đo cả DB server
+### 13.1. Stress tests must also measure the DB server
 
-Các metrics hữu ích:
+Useful metrics:
 
 - Client heap/GC, resident memory, allocation, time-to-first-byte.
 - Database CPU, WAL/redo/transaction log, temporary storage, LOB tablespace.
-- Network throughput và reconnects.
-- Average/p95/p99 insert/read latency theo kích thước text.
-- Truncation/unsupported feature errors theo driver/version.
-- Connection pool active/idle/waiting, acquisition timeout và max lifetime.
+- Network throughput and reconnects.
+- Average/p95/p99 insert/read latency by text size.
+- Truncation/unsupported feature errors by driver/version.
+- Connection pool active/idle/waiting counts, acquisition timeout, and max lifetime.
 - Batch throughput, rollback cost, cleanup time.
 
-Test dữ liệu khổng lồ nên chạy trong **sandbox có quota** để không làm đầy production storage hoặc transaction log. Đừng xem `rollback` là miễn phí: DB vẫn có thể tiêu tốn log, CPU, locks và side effects trước khi hoàn tác.
+Huge data tests should run in a **quota-limited sandbox** so they do not fill production storage or transaction logs. Never treat `rollback` as free: the DB may still burn log space, CPU, locks, and side effects before reverting.
 
-## 14. DBMS-specific Unicode chú ý gì?
+## 14. DBMS-specific Unicode considerations
 
-### 14.1. MySQL — ưu tiên utf8mb4
+### 14.1. MySQL — prefer utf8mb4
 
-Trong MySQL 8.4, tài liệu chính thức xác nhận:
+In MySQL 8.4, official documentation confirms:
 
-- `utf8mb4` hỗ trợ BMP **và supplementary** Unicode characters, tối đa 4 byte UTF-8/character.
-- `utf8mb3` chỉ hỗ trợ BMP và đã **deprecated**; không chọn cho ứng dụng mới.
-- Alias `utf8` có liên hệ lịch sử với `utf8mb3`, nên khi yêu cầu emoji/supplementary hãy **cấu hình rõ `utf8mb4`** theo DB/column/connection settings.
+- `utf8mb4` supports both BMP **and supplementary** Unicode characters, up to 4 UTF-8 bytes per character.
+- `utf8mb3` supports only the BMP and is **deprecated**; do not select it for new applications.
+- The alias `utf8` has historical ties to `utf8mb3`, so when emoji/supplementary characters are needed, **explicitly configure `utf8mb4`** across DB/column/connection settings.
 
-Test không chỉ `SHOW CREATE TABLE` mà cả connection character set, column collation, JDBC driver version và round-trip emoji. Không dựa vào chuyện MySQL JDBC `getNString` có tương đương Oracle/SQL Server; mỗi driver có type mapping riêng.
+Test not only `SHOW CREATE TABLE` but also connection character set, column collation, JDBC driver version, and emoji round-trips. Do not rely on MySQL JDBC `getNString` behaving identically to Oracle/SQL Server; each driver has its own type mapping.
 
-### 14.2. Microsoft SQL Server — NVARCHAR và collation
+### 14.2. Microsoft SQL Server — NVARCHAR and collation
 
-SQL Server cung cấp `NCHAR`/`NVARCHAR` cho Unicode text. Tài liệu Microsoft phân biệt supplementary-character-aware collations (được ghi nhận với `_SC` và các collations mới) và UTF-8 collations cho `VARCHAR` trên phiên bản phù hợp.
+SQL Server provides `NCHAR`/`NVARCHAR` for Unicode text. Microsoft documentation distinguishes supplementary-character-aware collations (noted with `_SC` and newer collations) and UTF-8 collations for `VARCHAR` on supporting versions.
 
-Khi test supplementary emoji, chú ý SQL string length/substrings và collation: cùng một chuỗi có thể được hàm SQL xử lý theo code units hoặc code points tùy collation. Đừng mặc định cách SQL Server `LEN` đếm có ý nghĩa giống `String.length()` hoặc ngược lại.
+When testing supplementary emoji, pay attention to SQL string lengths/substrings and collation: the same string may be processed by SQL functions by code units or code points depending on collation. Do not assume SQL Server's `LEN` counts the same thing as `String.length()` or vice versa.
 
-### 14.3. PostgreSQL và các DBMS Unicode khác
+### 14.3. PostgreSQL and other Unicode DBMSs
 
-PostgreSQL với database encoding UTF8 có thể sử dụng `TEXT`/`VARCHAR` lưu Unicode; việc dùng `setNString` không phải yêu cầu chung cho mọi text Unicode. Chọn JDBC setter theo **column mapping thực**, không theo suy luận “Unicode => N prefix”.
+PostgreSQL with a UTF8 database encoding can use `TEXT`/`VARCHAR` to store Unicode; calling `setNString` is not a universal requirement for all Unicode text. Choose the JDBC setter based on **actual column mapping**, not an assumption that "Unicode => N prefix".
 
-Với Oracle Database, cần phân biệt database character set và national character set, các kiểu `VARCHAR2`/`NVARCHAR2`/`CLOB`/`NCLOB` và khả năng JDBC driver tương ứng.
+With Oracle Database, distinguish the database character set from the national character set, `VARCHAR2`/`NVARCHAR2`/`CLOB`/`NCLOB` types, and the corresponding JDBC driver capabilities.
 
-**Bài học xuyên DBMS:** một tên API Java có thể tồn tại ở mọi JDK nhưng feature support, SQL type, length semantics, collation và conversion phụ thuộc **server + driver + column schema**. Không có phép thử metadata đơn lẻ thay được round-trip tests.
+**Cross-DBMS lesson:** a Java API method name exists across every JDK, yet feature support, SQL types, length semantics, collation, and conversions depend on **server + driver + column schema**. No single metadata call substitutes for round-trip tests.
 
-## 15. An toàn, bảo mật và tính đúng đắn khi kiểm thử JDBC
+## 15. Safety, security, and correctness when testing JDBC
 
-- Chỉ dùng `PreparedStatement` cho giá trị dữ liệu; không nối input người dùng trực tiếp vào SQL.
-- Cột/bảng SQL identifiers không bind bằng `?`; chỉ sử dụng tên đã kiểm soát/whitelist.
-- Không đặt database credentials vào source code, sample README, test output hoặc CI logs.
-- Tách tài khoản test và production, giới hạn quyền tối thiểu.
-- Không ghi text người dùng thật/PII vào dataset thử nghiệm khi không cần.
-- Dùng test fixtures synthetic và có kiểm soát.
-- Giữ `Connection`/`Statement`/`ResultSet`/`Reader` đúng lifecycle, đóng bằng try-with-resources.
-- Khi dùng `Clob`/`Blob`/`NClob` locator, xem contract `free()`/`close()` và phạm vi transaction.
-- Bắt `SQLFeatureNotSupportedException` hoặc `SQLException` và ghi DB/driver version, operation, SQLState; không ép fallback gây mất dữ liệu.
-- Định nghĩa trước việc expected round-trip là **exact code units** hay normalization-equivalent; không tự đổi tiêu chí sau khi test fail.
-- Không chạy stress test LOB hàng GB trên database production hoặc trên đường truyền/cluster chưa có quota.
-- Kiểm tra transaction cleanup và bảng test không bị để lại dữ liệu sau khi assertion fail.
-- Không lưu raw credentials hoặc full connection URL vào báo cáo public; các URL có thể chứa secret.
+- Use `PreparedStatement` exclusively for data values; never concatenate user input directly into SQL.
+- SQL table/column identifiers cannot be bound via `?`; only use controlled/allowlisted names.
+- Never place database credentials in source code, sample READMEs, test output, or CI logs.
+- Separate test accounts from production, granting least privilege.
+- Do not put real user text/PII into test datasets unnecessarily.
+- Use controlled synthetic test fixtures.
+- Manage `Connection`/`Statement`/`ResultSet`/`Reader` lifecycles properly, closing with try-with-resources.
+- When using `Clob`/`Blob`/`NClob` locators, review `free()`/`close()` contracts and transaction scope.
+- Catch `SQLFeatureNotSupportedException` or `SQLException` and log DB/driver version, operation, and SQLState; never force a lossy fallback.
+- Define upfront whether expected round-trip is **exact code units** or normalization-equivalent; do not change criteria after a test fails.
+- Never run multi-GB LOB stress tests against a production database or an unquota'd network/cluster.
+- Verify transaction cleanup and ensure test tables do not retain leftover data after assertion failures.
+- Never store raw credentials or full connection URLs in public reports; URLs can contain secrets.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm chứng |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Emoji thành `?` | Charset/cột/driver conversion không hỗ trợ supplementary. | Ghi `😀`/`𐐷`, đọc exact, kiểm tra DB charset. |
-| Tiếng Việt mất dấu | Sai encoding/collation/transcoding trước hoặc trong JDBC. | Test UTF-8 input, bind parameter, raw readback. |
-| Chuỗi giống nhau trên UI nhưng `equals=false` | NFC vs NFD/combining marks. | So code points và `Normalizer`. |
-| SQL equality khác Java `equals` | DB collation case/accent normalization. | Test SQL `=`/unique riêng raw readback. |
-| `VARCHAR(n)` bất ngờ truncate | Đơn vị length/charset/DB mode khác mong đợi. | Test n−1,n,n+1 và đọc lại exact. |
-| `setNString` không hỗ trợ | Driver/server/column không có national character semantics tương ứng. | `getTypeInfo` + test bind/read trên schema thật. |
-| Metadata nói có `NCLOB` nhưng test fail | Type advertisement không bảo đảm mọi overload và driver behavior. | Gọi `setNClob/getNClob` với cột thật. |
-| Gửi Reader với length sai | Nhầm UTF-8 bytes/code points với UTF-16 Reader chars. | Với StringReader dùng `String.length()`. |
-| Large payload làm OOM | Gọi `getString/getBytes` hoặc driver tự buffer. | Stream và profile heap, test driver config. |
-| Reader đóng quá sớm | Đóng trước khi `executeUpdate` đọc xong. | Giữ mở trong statement execution scope. |
-| ResultSet stream đọc lỗi | Chuyển row/đóng statement trước khi đọc hết. | Đọc trước khi `rs.next()`/close. |
-| `Clob` locator không còn hợp lệ | Vượt transaction/connection lifecycle. | Đọc/free trong scope đã quy định. |
-| SQLFeatureNotSupportedException | JDBC feature/overload chưa được driver triển khai. | Đọc docs driver, ghi feature support matrix. |
-| Unsupported conversion báo SQLException khác | Không phải mọi driver báo cùng exception class. | SQLState/vendor code + observed readback. |
-| DB rollback không xóa dữ liệu | Bảng/engine/DDL/triggers không theo transaction assumptions. | Test trên sandbox, xem storage/engine. |
-| Test báo PASS nhưng SQL search sai | Chỉ test storage, không test collation/index. | Kiểm tra search/unique/order theo yêu cầu. |
-| Mất dữ liệu khi nâng driver/JDK | Thay mapping/encoding/driver buffering/collation. | Regression test tổ hợp versions. |
-| Ký tự ngoài BMP bị cắt giữa stream chunks | Parser/streaming code tách surrogate pair. | Test emoji sát buffer boundary. |
-| Input chứa lone surrogate bị thay ký tự | Encoder mặc định có replacement policy. | `CharsetEncoder` với `REPORT`. |
-| Database stress test gây disk/lock pressure | Payload lớn và transaction/log nhiều. | Dùng test DB có quota và monitoring. |
+| Emoji becomes `?` | Charset/column/driver conversion lacks supplementary support. | Write `😀`/`𐐷`, read exact, check DB charset. |
+| Vietnamese loses diacritics | Wrong encoding/collation/transcoding before or inside JDBC. | Test UTF-8 input, parameter binding, raw readback. |
+| Strings look identical in UI yet `equals=false` | NFC vs NFD / combining marks. | Compare code points and `Normalizer`. |
+| SQL equality differs from Java `equals` | DB collation case/accent normalization. | Test SQL `=`/unique separately from raw readback. |
+| `VARCHAR(n)` truncates unexpectedly | Length unit/charset/DB mode differs from expectation. | Test n−1, n, n+1 and read back exact. |
+| `setNString` unsupported | Driver/server/column lacks matching national character semantics. | `getTypeInfo` + bind/read tests on real schema. |
+| Metadata lists `NCLOB` yet test fails | Type advertisement does not guarantee all overloads and driver behavior. | Call `setNClob/getNClob` on a real column. |
+| Reader sent with wrong length | Confusing UTF-8 bytes/code points with UTF-16 Reader chars. | With `StringReader` use `String.length()`. |
+| Large payload causes OOM | Calling `getString/getBytes` or driver buffering. | Stream and profile heap, check driver config. |
+| Reader closed too early | Closed before `executeUpdate` finished reading. | Keep open within statement execution scope. |
+| ResultSet stream read fails | Advancing row / closing statement before finishing read. | Read completely before `rs.next()`/close. |
+| `Clob` locator invalid | Exceeded transaction/connection lifecycle. | Read/free within defined scope. |
+| `SQLFeatureNotSupportedException` | JDBC feature/overload unimplemented by driver. | Check driver docs, record feature support matrix. |
+| Unsupported conversion throws different `SQLException` | Not all drivers throw the same exception class. | SQLState/vendor code + observed readback. |
+| DB rollback does not delete data | Table/engine/DDL/triggers violate transaction assumptions. | Test in sandbox, inspect storage/engine. |
+| Test reports PASS yet SQL search fails | Tested storage only, not collation/index. | Test search/unique/order per requirements. |
+| Data loss on driver/JDK upgrade | Changed mapping/encoding/driver buffering/collation. | Regression test version combinations. |
+| Non-BMP char split across stream chunks | Parser/streaming code split surrogate pair. | Test emoji right on buffer boundaries. |
+| Input with lone surrogate gets replaced | Default encoder uses replacement policy. | `CharsetEncoder` with `REPORT`. |
+| Database stress test causes disk/lock pressure | Huge payloads and heavy transactions/logs. | Use quota-enforced test DB with monitoring. |
 
-## 17. Checklist QA trước khi phát hành
+## 17. Pre-release QA checklist
 
-1. Đã ghi DBMS/version, JDBC driver/version, JDK version, charset và collation của test environment?
-2. Table test có đúng column types/sizes theo schema thật?
-3. Có fixture tiếng Việt precomposed và decomposed?
-4. Có emoji và supplementary code point khác emoji?
-5. Có test Unicode code units, code points và UTF-8 bytes riêng?
-6. Có test text empty vs SQL NULL?
-7. Có test string giới hạn n−1, n, n+1 theo semantics cột?
-8. `setString/getString` exact round-trip PASS trên cột text chính?
-9. `setNString/getNString` được test khi DB hỗ trợ national chars, không gán default PASS?
-10. `setCharacterStream/getCharacterStream` được test với payload lớn và Reader đúng scope?
-11. `NCLOB` được test riêng qua `setNClob/getNClob` khi cần?
-12. Binary BLOB được test theo byte stream riêng, không nhầm text encoding?
-13. `DatabaseMetaData.getTypeInfo` được lưu lại cùng kết quả thực thi API?
-14. Có kiểm tra warnings/truncation/SQLState thay vì chỉ `executeUpdate()==1`?
-15. Có kiểm tra raw Java String equality **và** normalization/search/collation theo mục tiêu sản phẩm?
-16. Streaming có được profile memory, latency và resource lifecycle?
-17. Có test transaction rollback/cleanup và đảm bảo không còn test rows?
-18. Pool/connection limits và stress test quota được xác định?
-19. Query use case thật có dùng `PreparedStatement` và tránh SQL injection?
-20. Test lại khi nâng JDK/driver/DBMS/charset/collation?
+1. Recorded DBMS/version, JDBC driver/version, JDK version, charset, and collation of the test environment?
+2. Test table has exact column types/sizes matching the real schema?
+3. Fixtures include both precomposed and decomposed Vietnamese?
+4. Includes emoji and non-emoji supplementary code points?
+5. Tested Unicode code units, code points, and UTF-8 bytes separately?
+6. Tested empty text vs. SQL NULL?
+7. Tested boundary strings at n−1, n, n+1 per column semantics?
+8. `setString/getString` exact round-trip PASS on primary text columns?
+9. `setNString/getNString` tested when DB supports national chars, never assumed PASS by default?
+10. `setCharacterStream/getCharacterStream` tested with large payloads and properly scoped Readers?
+11. `NCLOB` tested separately via `setNClob/getNClob` when needed?
+12. Binary BLOB tested via byte streams separately, without confusing text encodings?
+13. `DatabaseMetaData.getTypeInfo` saved alongside real API execution results?
+14. Checked warnings/truncation/SQLState instead of just `executeUpdate()==1`?
+15. Checked raw Java String equality **and** normalization/search/collation per product goals?
+16. Streaming profiled for memory, latency, and resource lifecycle?
+17. Tested transaction rollback/cleanup and ensured no leftover test rows?
+18. Pool/connection limits and stress test quotas defined?
+19. Real query use cases use `PreparedStatement` and prevent SQL injection?
+20. Re-tested whenever upgrading JDK/driver/DBMS/charset/collation?
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-**A — Unicode units.** Với `"😀"` và `"e\u0301"`, in `length`, `codePointCount` và UTF-8 byte length. Tại sao không thể dùng một giá trị thay cho ba đơn vị?
+**A — Unicode units.** For `"😀"` and `"e\u0301"`, print `length`, `codePointCount`, and UTF-8 byte length. Why can't one value replace all three units?
 
-**B — NFC/NFD.** Tạo các cặp `"\u00E9"`/`"e\u0301"`. Test raw equality, NFC equality và NFD equality. Chọn policy khi lưu tên người và khi xây search key.
+**B — NFC/NFD.** Create `"\u00E9"`/`"e\u0301"` pairs. Test raw equality, NFC equality, and NFD equality. Choose policies for storing user names vs. building search keys.
 
-**C — Ký tự lỗi.** Đổi mẫu `"\uD83D"` trong `UnicodeFixturesCheck` thành high-surrogate + low-surrogate hợp lệ; xem encoder có tiếp tục báo lỗi không. Giải thích sự khác nhau giữa reject/replace policy.
+**C — Malformed characters.** Change the `"\uD83D"` sample in `UnicodeFixturesCheck` to a valid high-surrogate + low-surrogate pair; see if the encoder still throws. Explain the difference between reject and replace policies.
 
-**D — Large Reader.** Thay số lần `repeat` từ 55.000 lên 150.000 trong test sandbox, đo heap/time. Phân biệt chương trình dùng String fixture với chương trình phát sinh chars thực sự theo stream.
+**D — Large Reader.** Increase `repeat` from 55,000 to 150,000 in a sandbox test and measure heap/time. Distinguish a program using a String fixture from one generating chars truly on the fly via stream.
 
-**E — Database round-trip.** Dựng bảng riêng trên DBMS bạn dùng, chọn đúng cột Unicode-safe rồi chạy `JdbcUnicodeRoundTrip`. Ghi lại DB/driver version, metadata và exact assertions. Đừng chạy trên bảng production.
+**E — Database round-trip.** Set up a dedicated table on your DBMS, choose Unicode-safe columns, and run `JdbcUnicodeRoundTrip`. Record DB/driver versions, metadata, and exact assertions. Do not run on production tables.
 
-**F — National character APIs.** Nếu driver có national type, dùng `JDBC_USE_NATIONAL=true` và cột tương ứng. Nếu driver không hỗ trợ, ghi UNSUPPORTED thay vì sửa test để che lỗi.
+**F — National character APIs.** If your driver has national types, run with `JDBC_USE_NATIONAL=true` and matching columns. If unsupported by the driver, record UNSUPPORTED rather than altering the test to hide the error.
 
-**G — LOB.** Bổ sung phép thử `setNClob/getNClob` hoặc `setBinaryStream/getBinaryStream`, sử dụng table chứa cột type tương ứng. Xác minh exact value/digest và cleanup.
+**G — LOB.** Add a test for `setNClob/getNClob` or `setBinaryStream/getBinaryStream`, using a table with matching column types. Verify exact value/digest and cleanup.
 
-**H — Truncation.** Thử một chuỗi vượt độ rộng cột trong sandbox. Quan sát error, warning hoặc raw mismatch; không giả định DB luôn từ chối như nhau.
+**H — Truncation.** Test a string exceeding column width in a sandbox. Observe errors, warnings, or raw mismatches; do not assume every DB rejects identically.
 
-**I — Collation.** Thử SQL equality, unique và ORDER BY trên hai chuỗi khác representation, test cả case và accent sensitivity. So với `String.equals` phía Java.
+**I — Collation.** Test SQL equality, uniqueness, and `ORDER BY` on two differently represented strings, checking both case and accent sensitivity. Compare against Java `String.equals`.
 
-**J — Compatibility.** Tái chạy cùng bộ fixtures với hai phiên bản JDBC driver hoặc hai DBMS được tổ chức hỗ trợ. Lập bảng PASS/UNSUPPORTED/FAIL theo từng API và kiểu cột.
+**J — Compatibility.** Re-run the same fixture suite across two JDBC driver versions or two supported DBMSs. Build a PASS/UNSUPPORTED/FAIL table per API and column type.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Câu 1.** `String.length()` của `"😀"` trả 1 đúng không?
+**Question 1.** Does `String.length()` of `"😀"` return 1?
 
-**Đáp án:** Không, Java `String` dùng UTF-16; supplementary code point này chiếm 2 `char`. `codePointCount` trả 1 và UTF-8 có 4 bytes.
+**Answer:** No, Java `String` uses UTF-16; this supplementary code point occupies 2 `char`s. `codePointCount` returns 1, and UTF-8 takes 4 bytes.
 
-**Câu 2.** Nếu SQL INSERT thành công có thể coi Unicode round-trip PASS chưa?
+**Question 2.** If a SQL INSERT succeeds, can a Unicode round-trip be considered PASS?
 
-**Đáp án:** Chưa. Phải SELECT lại và so exact, test both BMP/supplementary và kiểm tra truncation/conversion.
+**Answer:** Not yet. You must SELECT back and compare exact, test both BMP and supplementary characters, and check for truncation/conversion issues.
 
-**Câu 3.** `setNString` có phải luôn đúng hơn `setString` khi chuỗi chứa tiếng Việt?
+**Question 3.** Is `setNString` always more correct than `setString` when a string contains Vietnamese?
 
-**Đáp án:** Không. Việc chọn API phụ thuộc SQL column national-character semantics, driver và DBMS. Một cột TEXT/VARCHAR có charset Unicode phù hợp có thể hoạt động đúng với `setString`.
+**Answer:** No. API choice depends on SQL column national-character semantics, the driver, and the DBMS. A `TEXT`/`VARCHAR` column with an appropriate Unicode charset can work accurately with `setString`.
 
-**Câu 4.** `getTypeInfo` quảng cáo `NCLOB` có bảo đảm `setNClob/getNClob` hoạt động trên mọi cột không?
+**Question 4.** Does `getTypeInfo` advertising `NCLOB` guarantee `setNClob/getNClob` works on every column?
 
-**Đáp án:** Không. Metadata là thông tin được driver công bố; cần test thật với column type/driver/version và overload cụ thể.
+**Answer:** No. Metadata is information advertised by the driver; real testing is needed with the exact column type, driver/version, and overload.
 
-**Câu 5.** Vì sao phải test emoji khi đã test tiếng Việt?
+**Question 5.** Why test emoji when Vietnamese has already been tested?
 
-**Đáp án:** Nhiều chữ tiếng Việt thuộc BMP; emoji thường ngoài BMP và cần surrogate pair/4-byte UTF-8. Một hệ chỉ hỗ trợ BMP có thể PASS với tiếng Việt nhưng FAIL emoji.
+**Answer:** Many Vietnamese characters are in the BMP; emoji are often outside the BMP and need surrogate pairs / 4-byte UTF-8. A system supporting only BMP can PASS Vietnamese yet FAIL emoji.
 
-**Câu 6.** Tại sao `setCharacterStream` dùng `large.length()` chứ không `getBytes(UTF_8).length`?
+**Question 6.** Why does `setCharacterStream` pass `large.length()` rather than `getBytes(UTF_8).length`?
 
-**Đáp án:** Reader cung cấp chars, không phải bytes. Với `StringReader`, số UTF-16 `char` là `String.length()`; UTF-8 bytes có thể nhiều hơn.
+**Answer:** A Reader supplies chars, not bytes. For a `StringReader`, the UTF-16 `char` count is `String.length()`; UTF-8 bytes can be larger.
 
-**Câu 7.** `getCharacterStream` có bảo đảm JVM luôn dùng bộ nhớ O(1) với một LOB hàng GB không?
+**Question 7.** Does `getCharacterStream` guarantee the JVM always uses O(1) memory for a multi-GB LOB?
 
-**Đáp án:** Không. API cho phép đọc theo stream; driver, database protocol và phía client có thể buffer. Phải đo thực tế.
+**Answer:** No. The API enables streaming reads; the driver, database protocol, and client layers may still buffer. Measure in practice.
 
-**Câu 8.** Vì sao phải phân biệt NFC equivalence với Java raw equality và DB collation?
+**Question 8.** Why distinguish NFC equivalence from Java raw equality and DB collation?
 
-**Đáp án:** Hai chuỗi có thể biểu diễn Unicode khác nhau nhưng canonical-equivalent, và collation có thể xem nhiều chuỗi khác nhau là bằng; ba tiêu chí không đồng nhất.
+**Answer:** Two strings can have different Unicode representations while being canonically equivalent, and collation can treat different strings as equal; the three criteria are not identical.
 
-**Câu 9.** `SQLFeatureNotSupportedException` là dấu hiệu database đã làm hỏng dữ liệu Unicode đúng không?
+**Question 9.** Is `SQLFeatureNotSupportedException` a sign that the database corrupted Unicode data?
 
-**Đáp án:** Không. Nó cho biết một JDBC method/feature không được driver hỗ trợ. Ghi UNSUPPORTED và test phương án khác phù hợp, không tự coi data corruption.
+**Answer:** No. It indicates a JDBC method/feature is unsupported by the driver. Record UNSUPPORTED and test a suitable alternative rather than assuming data corruption.
 
-**Câu 10.** Bài test đã xác minh DBMS nào PASS?
+**Question 10.** Which DBMS did the test prove PASS?
 
-**Đáp án:** Chưa có DBMS được chạy trong bài này. Chương trình Java-only đã chạy PASS và chương trình JDBC integration đã biên dịch; kết quả DBMS thật phụ thuộc môi trường bạn cấu hình và chỉ được ghi nhận sau khi thực thi.
+**Answer:** No DBMS was run in this lesson. The Java-only program ran and passed, and the JDBC integration program compiled; real DBMS results depend on the environment you configure and can only be recorded after execution.
 
-## 20. Tài liệu chính thức, hiện hành
+## 20. Official, current documentation
 
-- [PreparedStatement — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setString`/`setNString`, `setCharacterStream`/`setNCharacterStream`, `setNClob`, `setBinaryStream` và `SQLFeatureNotSupportedException`.
+- [PreparedStatement — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setString`/`setNString`, `setCharacterStream`/`setNCharacterStream`, `setNClob`, `setBinaryStream`, and `SQLFeatureNotSupportedException`.
 - [ResultSet — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getString/getNString`, character streams, CLOB/NCLOB/BLOB, result lifecycle.
-- [DatabaseMetaData — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getTypeInfo`, `getColumns`, support flags và product/driver metadata.
-- [Types — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): `VARCHAR`, `NVARCHAR`, `CLOB`, `NCLOB`, `BLOB` và các type codes.
-- [Clob — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Clob.html), [NClob](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/NClob.html), [Blob](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Blob.html): LOB streams, length và cleanup.
-- [SQLFeatureNotSupportedException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html), [DataTruncation](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DataTruncation.html): unsupported features và truncation diagnostics.
+- [DatabaseMetaData — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getTypeInfo`, `getColumns`, support flags, and product/driver metadata.
+- [Types — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): `VARCHAR`, `NVARCHAR`, `CLOB`, `NCLOB`, `BLOB`, and type codes.
+- [Clob — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Clob.html), [NClob](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/NClob.html), [Blob](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Blob.html): LOB streams, length, and cleanup.
+- [SQLFeatureNotSupportedException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html), [DataTruncation](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DataTruncation.html): unsupported features and truncation diagnostics.
 - [Normalizer — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD, Unicode normalization.
-- [MySQL 8.4 Unicode support](https://dev.mysql.com/doc/refman/8.4/en/charset-unicode.html): `utf8mb4`, supplementary characters và `utf8mb3` deprecated.
-- [SQL Server Unicode and collations](https://learn.microsoft.com/en-us/sql/relational-databases/collations/collation-and-unicode-support): `NVARCHAR`, supplementary characters và collation behavior.
+- [MySQL 8.4 Unicode support](https://dev.mysql.com/doc/refman/8.4/en/charset-unicode.html): `utf8mb4`, supplementary characters, and deprecated `utf8mb3`.
+- [SQL Server Unicode and collations](https://learn.microsoft.com/en-us/sql/relational-databases/collations/collation-and-unicode-support): `NVARCHAR`, supplementary characters, and collation behavior.
 
-**Ghi nhớ:** Test JDBC Unicode phải **ghi → đọc lại → so chính xác**, không chỉ INSERT thành công. Dữ liệu lớn cần phân biệt **chars, code points, UTF-8 bytes và giới hạn cột**, đọc/ghi stream với lifecycle đúng và đo memory/driver buffering. DBMS feature support cần xem **schema + metadata + thử thao tác thật**, bởi API có mặt trong JDK không bảo đảm driver/server hỗ trợ mọi national/LOB methods. Bộ Java-only chỉ xác minh fixtures; tích hợp JDBC chỉ được coi PASS sau khi chạy trên DBMS/driver/version cụ thể và rollback sạch.
+**Key takeaway:** JDBC Unicode testing must **write → read back → compare accurately**, not merely verify INSERT success. Large data requires distinguishing **chars, code points, UTF-8 bytes, and column limits**, reading/writing streams with proper lifecycles, and measuring memory/driver buffering. DBMS feature support requires checking **schema + metadata + real operational tests**, since an API existing in the JDK does not guarantee the driver/server supports every national/LOB method. The Java-only suite only verifies fixtures; JDBC integration can only be considered PASS after running against the specific DBMS/driver/version and rolling back cleanly.

@@ -1,110 +1,110 @@
-# Tạo đối tượng qua constructor method handle của hidden class (Java 15+)
+# Instantiating Objects via Constructor Method Handles of a Hidden Class (Java 15+)
 
-> **Chủ đề cha: Định nghĩa lớp ẩn (Hidden class).** Java 15 giới thiệu API `MethodHandles.Lookup.defineHiddenClass()` để định nghĩa một lớp chỉ tồn tại như một runtime class, không thể tra cứu qua binary name thông thường. Sau khi có `Class<?>` của lớp này, bạn vẫn có thể **gọi constructor và tạo instance** bằng `MethodHandles.Lookup.findConstructor()` và `MethodHandle`. Bài này sử dụng API đang được hỗ trợ trong Java hiện đại, với ví dụ chạy trên Java 17+.
+> **Parent topic: Hidden class definition.** Java 15 introduced the `MethodHandles.Lookup.defineHiddenClass()` API to define a class that exists solely as a runtime class and cannot be looked up via an ordinary binary name. Once you have the `Class<?>` of this class, you can still **invoke constructors and create instances** using `MethodHandles.Lookup.findConstructor()` and `MethodHandle`. This lesson uses APIs supported in modern Java, with examples runnable on Java 17+.
 
-## Mục tiêu
+## Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích tại sao hidden class vẫn tạo được đối tượng dù không gọi được `new HiddenClass(...)` từ mã Java thông thường.
-2. Tạo hidden class từ class-file bytes và lấy `Lookup` có khả năng truy cập constructor.
-3. Phân biệt **chữ ký constructor để tìm kiếm** và **kiểu thực tế của constructor method handle**.
-4. Dùng `findConstructor()` để truy cập cả constructor không tham số và constructor có tham số, kể cả `private` khi `Lookup` đủ quyền.
-5. Gọi constructor bằng `invokeWithArguments()`, `invoke()` hoặc `invokeExact()` sau khi xử lý đúng kiểu trả về.
-6. Nhận biết `NoSuchMethodException`, `IllegalAccessException`, `WrongMethodTypeException`, và các lỗi liên quan đến class-file bytes hoặc class initialization.
-7. Thiết kế factory không phụ thuộc runtime name và không dựa vào ép kiểu sang lớp mẫu ban đầu.
+1. Explain why a hidden class can still instantiate objects even though `new HiddenClass(...)` cannot be written in ordinary Java source code.
+2. Create a hidden class from class-file bytes and obtain a `Lookup` capable of accessing constructors.
+3. Distinguish the **constructor signature used for lookup** from the **actual type of the constructor method handle**.
+4. Use `findConstructor()` to access both no-arg constructors and parameterized constructors, including `private` ones when `Lookup` has sufficient privileges.
+5. Invoke constructors using `invokeWithArguments()`, `invoke()`, or `invokeExact()` after properly adapting the return type.
+6. Recognize `NoSuchMethodException`, `IllegalAccessException`, `WrongMethodTypeException`, and errors related to class-file bytes or class initialization.
+7. Design factories that do not depend on runtime names and do not rely on casting to the original template class.
 
-## 1. Constructor của hidden class có gì đặc biệt?
+## 1. What Is Special About a Hidden Class's Constructor?
 
-Đối với lớp thông thường `Widget`, mã Java có thể viết `new Widget("x")` vì compiler có thể nhúng tham chiếu lớp và constructor vào bytecode. Với **hidden class**, lớp được tạo lúc runtime từ bytes; nó **không có binary name hợp lệ** để mã Java thông thường hoặc `Class.forName()` tìm lại theo tên.
+For an ordinary class `Widget`, Java code can write `new Widget("x")` because the compiler can embed class and constructor references in bytecode. With a **hidden class**, the class is created at runtime from bytes; it **has no valid binary name** for ordinary Java code or `Class.forName()` to look up by name.
 
-Tuy nhiên, sau khi gọi:
+However, after calling:
 
 ~~~java
-// Đoạn mã minh họa bên trong một phương thức, chưa phải chương trình độc lập.
+// Illustrative code snippet inside a method, not a standalone program.
 MethodHandles.Lookup hiddenLookup =
     MethodHandles.lookup().defineHiddenClass(classBytes, false);
 
 Class<?> hiddenType = hiddenLookup.lookupClass();
 ~~~
 
-`hiddenType` là một đối tượng `Class<?>` thật, phản ánh hidden class đã định nghĩa. Nó có thể chứa constructor, field, method và tạo instance như nhiều class runtime khác. Khác biệt là chúng ta **truy cập qua capability** (`Lookup`/`MethodHandle`), thay vì gọi một binary name không tồn tại.
+`hiddenType` is a real `Class<?>` object representing the defined hidden class. It can have constructors, fields, and methods, and instantiate objects like many other runtime classes. The difference is that we **access it through a capability** (`Lookup`/`MethodHandle`), rather than naming a nonexistent binary name.
 
-**Bản chất của constructor method handle:** Một `MethodHandle` do `findConstructor()` tạo ra biểu diễn thao tác **cấp phát đối tượng + gọi constructor**. Khi gọi handle, nó trả về tham chiếu đến instance mới. Bạn **không cần** tự cấp phát instance trước rồi “gọi lại” constructor.
+**Nature of a constructor method handle:** A `MethodHandle` produced by `findConstructor()` represents the combined operation **allocate object + invoke constructor**. When invoking the handle, it returns a reference to the new instance. You **do not need** to allocate the instance separately first and then "re-invoke" the constructor.
 
-### 1.1. Sơ đồ thao tác
+### 1.1. Operation Diagram
 
 ~~~text
-.class bytes thuộc cùng package với lookup class
+.class bytes in the same package as the lookup class
                      |
                      v
 MethodHandles.lookup()
   .defineHiddenClass(bytes, initialize)
                      |
                      v
-Lookup trên hidden class ----- lookupClass() ----> Class<?> hiddenType
+Lookup on hidden class ----- lookupClass() ----> Class<?> hiddenType
           |
           | findConstructor(hiddenType, MethodType(void.class, ...))
           v
 MethodHandle constructor factory
-  type() = (... tham số ...) -> hiddenType
+  type() = (... parameters ...) -> hiddenType
           |
           | invokeWithArguments / invoke / asType + invokeExact
           v
 Object instance ----> hiddenType.isInstance(instance) == true
           |
-          | method handle tới instance method, reflection phù hợp, ...
+          | method handle to instance method, appropriate reflection, ...
           v
-Kết quả hoạt động của đối tượng
+Result of object behavior
 ~~~
 
-## 2. Các API tham gia
+## 2. Participating APIs
 
-| Thành phần | Vai trò | Điều cần nhớ |
+| Component | Role | What to remember |
 | --- | --- | --- |
-| `MethodHandles.lookup()` | Tạo `Lookup` với quyền của **lớp đang gọi** | Là capability có quyền; không phát tán bừa bãi |
-| `Lookup.defineHiddenClass(bytes, initialize, options...)` | Định nghĩa hidden class từ class-file bytes | Cần full privilege lookup và bytes đúng runtime package |
-| `hiddenLookup.lookupClass()` | Lấy đối tượng `Class<?>` của hidden class mới | Không cần binary name |
-| `hiddenType.isHidden()` | Kiểm tra đây là hidden class | Dùng API thay vì phân tích suffix tên |
-| `hiddenLookup.findConstructor(hiddenType, ctorSignature)` | Tạo method handle để tạo instance | `ctorSignature` có **return type = void.class** |
-| `MethodHandle.type()` | Cho biết chữ ký **của handle đã tìm được** | Return type lúc này là **hiddenType**, không phải `void` |
-| `handle.invokeWithArguments(args...)` | Gọi linh hoạt từ danh sách đối số | Trả về `Object`, có bước thích ứng kiểu |
-| `handle.invoke(args...)` | Gọi theo kiểu call-site, cho phép một số chuyển đổi `asType` | Khác `invokeExact` |
-| `handle.invokeExact(args...)` | Gọi với **kiểu call-site khớp chính xác** `handle.type()` | Hidden return type cần adapter nếu không thể gọi trực tiếp từ Java source |
-| `handle.asType(methodType(...))` | Tạo adapter có chữ ký mong muốn | Cho phép chuyển hidden return type sang `Object` |
+| `MethodHandles.lookup()` | Creates a `Lookup` with privileges of the **calling class** | It is a privileged capability; do not distribute indiscriminately |
+| `Lookup.defineHiddenClass(bytes, initialize, options...)` | Defines a hidden class from class-file bytes | Requires a full-privilege lookup and bytes in the right runtime package |
+| `hiddenLookup.lookupClass()` | Gets the `Class<?>` object of the new hidden class | No binary name needed |
+| `hiddenType.isHidden()` | Checks whether this is a hidden class | Use the API instead of parsing name suffixes |
+| `hiddenLookup.findConstructor(hiddenType, ctorSignature)` | Creates a method handle to instantiate objects | `ctorSignature` has **return type = void.class** |
+| `MethodHandle.type()` | Reports the signature **of the found handle** | Return type here is **hiddenType**, not `void` |
+| `handle.invokeWithArguments(args...)` | Invokes flexibly from an argument list | Returns `Object`, performs type adaptation |
+| `handle.invoke(args...)` | Invokes according to call-site types, permitting certain `asType` conversions | Differs from `invokeExact` |
+| `handle.invokeExact(args...)` | Invokes with a **call-site type matching `handle.type()` exactly** | Hidden return type requires an adapter if it cannot be named directly in Java source |
+| `handle.asType(methodType(...))` | Creates an adapter with the desired signature | Allows adapting a hidden return type to `Object` |
 
-### 2.1. Tại sao tìm constructor phải dùng `void.class`?
+### 2.1. Why Must Looking Up a Constructor Use `void.class`?
 
-Giả sử hidden class có constructor khai báo trong class file tương đương:
+Suppose a hidden class has a constructor declared in the class file equivalent to:
 
 ~~~java
 private Blueprint(String word, int count) { ... }
 ~~~
 
-Bạn tìm nó bằng chữ ký của **constructor JVM**:
+You look it up using the signature of a **JVM constructor**:
 
 ~~~java
 MethodType.methodType(void.class, String.class, int.class)
 ~~~
 
-Constructor trong bytecode có tên đặc biệt `<init>` và descriptor có **kiểu trả về `V` (void)**. Vì thế `Lookup.findConstructor(refc, type)` đòi hỏi `type.returnType() == void.class`.
+Constructors in bytecode have the special name `<init>` and a descriptor with **return type `V` (void)**. Hence `Lookup.findConstructor(refc, type)` requires `type.returnType() == void.class`.
 
-Nhưng **handle trả về** từ `findConstructor` có kiểu:
+However, the **handle returned** by `findConstructor` has the type:
 
 ~~~text
 (String, int) -> hiddenType
 ~~~
 
-vì nó đại diện cho **factory tạo đối tượng**. Đây không phải mâu thuẫn:
+because it represents an **object-creation factory**. This is not a contradiction:
 
-- **Kiểu dùng để tìm:** `(String, int)void`.
-- **Kiểu của method handle nhận được:** `(String, int)HiddenClass`.
+- **Type used for lookup:** `(String, int)void`.
+- **Type of the resulting method handle:** `(String, int)HiddenClass`.
 
-Nếu truyền `MethodType.methodType(hiddenType, String.class, int.class)` làm tham số tìm constructor, bạn đã nhầm giữa hai khái niệm trên.
+If you pass `MethodType.methodType(hiddenType, String.class, int.class)` as the constructor lookup argument, you have confused those two concepts.
 
-### 2.2. Không có tham số và có tham số
+### 2.2. Zero-Arg and Parameterized Constructors
 
-Ví dụ một class file có hai constructor:
+For example, a class file has two constructors:
 
 ~~~java
 private Blueprint() {
@@ -112,15 +112,15 @@ private Blueprint() {
 }
 
 private Blueprint(String word, int count) {
-    // Khởi tạo state
+    // Initialize state
 }
 ~~~
 
-Bạn tìm lần lượt:
+You look them up in turn:
 
 ~~~java
-// Các biến hiddenLookup và hiddenType đã tồn tại.
-// Đây chỉ là đoạn mã minh họa, không phải tệp Java độc lập.
+// Variables hiddenLookup and hiddenType already exist.
+// This is only an illustrative snippet, not a standalone Java file.
 MethodHandle noArgs = hiddenLookup.findConstructor(
     hiddenType,
     MethodType.methodType(void.class)
@@ -132,23 +132,23 @@ MethodHandle withArgs = hiddenLookup.findConstructor(
 );
 ~~~
 
-Việc overload constructor được phân biệt bằng danh sách parameter types **chính xác**. Không tìm constructor chỉ từ số lượng tham số hay từ tên `<init>` bằng cách nối chuỗi.
+Constructor overloads are distinguished by the **exact** parameter type list. Do not look up constructors only by parameter count or from the `<init>` name via string concatenation.
 
-## 3. Ví dụ đầy đủ: tạo instance bằng constructor method handle
+## 3. Complete Example: Creating Instances with Constructor Method Handles
 
-Ví dụ không dùng thư viện ngoài. Để có `.class bytes` thật mà không cần một bytecode generator riêng, chương trình biên dịch một nested class `Blueprint` bình thường rồi đọc chính file `HiddenConstructorDemo$Blueprint.class` của nó làm **mẫu**. Việc gọi `defineHiddenClass()` tạo ra một **lớp mới, khác với `Blueprint.class`**, dù dùng cùng nội dung class-file ban đầu.
+The example uses no external libraries. To have real `.class bytes` without needing a separate bytecode generator, the program compiles a normal nested class `Blueprint` and then reads its own `HiddenConstructorDemo$Blueprint.class` file as a **template**. Calling `defineHiddenClass()` creates a **new class, distinct from `Blueprint.class`**, even though it uses the same initial class-file content.
 
-Cả hai đều thuộc package `demo.hidden` để đáp ứng ràng buộc **same runtime package** của `defineHiddenClass()`.
+Both belong to package `demo.hidden` to satisfy the **same runtime package** constraint of `defineHiddenClass()`.
 
-### 3.1. Chuẩn bị file
+### 3.1. Preparing the File
 
-Tạo:
+Create:
 
 ~~~text
 src/demo/hidden/HiddenConstructorDemo.java
 ~~~
 
-**Mã nguồn hoàn chỉnh — Java 17+:**
+**Complete source code — Java 17+:**
 
 ~~~java
 package demo.hidden;
@@ -178,7 +178,7 @@ public class HiddenConstructorDemo {
     }
 
     public static void main(String[] args) throws Throwable {
-        // Lấy class-file bytes đã được javac biên dịch.
+        // Read class-file bytes compiled by javac.
         byte[] bytes;
         try (InputStream stream = Blueprint.class.getResourceAsStream(
                 "HiddenConstructorDemo$Blueprint.class")) {
@@ -188,19 +188,19 @@ public class HiddenConstructorDemo {
             bytes = stream.readAllBytes();
         }
 
-        // Lớp mới được định nghĩa khi chạy, không có binary name.
+        // New class defined at runtime, with no binary name.
         MethodHandles.Lookup hiddenLookup =
                 MethodHandles.lookup().defineHiddenClass(bytes, false);
         Class<?> hiddenType = hiddenLookup.lookupClass();
 
-        // Constructor signature trong lookup trả về void.class.
+        // Constructor signature in lookup returns void.class.
         MethodHandle noArgs = hiddenLookup.findConstructor(
                 hiddenType, MethodType.methodType(void.class));
         MethodHandle withArgs = hiddenLookup.findConstructor(
                 hiddenType, MethodType.methodType(
                         void.class, String.class, int.class));
 
-        // Method handle của instance method có thêm receiver.
+        // Method handle for an instance method includes receiver.
         MethodHandle render = hiddenLookup.findVirtual(
                 hiddenType, "render", MethodType.methodType(String.class));
 
@@ -212,7 +212,7 @@ public class HiddenConstructorDemo {
         System.out.println("constructorTypeIsHidden=" +
                 (withArgs.type().returnType() == hiddenType));
 
-        // Cách gọi dễ dùng khi return type chỉ biết ở runtime.
+        // Convenient invocation style when return type is only known at runtime.
         Object first = noArgs.invokeWithArguments();
         Object second = withArgs.invokeWithArguments("Go", 3);
 
@@ -220,14 +220,14 @@ public class HiddenConstructorDemo {
         System.out.println("second=" + (String) render.invoke(second));
         System.out.println("isInstance=" + hiddenType.isInstance(second));
 
-        // Adapter có return type Object, phù hợp call site Java.
+        // Adapter with return type Object, matching Java call site.
         MethodHandle genericFactory = withArgs.asType(
                 MethodType.methodType(
                         Object.class, String.class, int.class));
         Object third = (Object) genericFactory.invokeExact("Hi", 2);
         System.out.println("exact=" + (String) render.invoke(third));
 
-        // Không thể tìm lại hidden class bằng runtime name.
+        // Cannot look up the hidden class again by runtime name.
         try {
             Class.forName(hiddenType.getName());
             System.out.println("classForName=found");
@@ -238,25 +238,25 @@ public class HiddenConstructorDemo {
 }
 ~~~
 
-### 3.2. Biên dịch và chạy
+### 3.2. Compiling and Running
 
-Chạy từ thư mục chứa `src`:
+Run from the directory containing `src`:
 
 ~~~bash
 javac -encoding UTF-8 -d out src/demo/hidden/HiddenConstructorDemo.java
 java -cp out demo.hidden.HiddenConstructorDemo
 ~~~
 
-`javac` sinh **hai file class**:
+`javac` produces **two class files**:
 
 ~~~text
 out/demo/hidden/HiddenConstructorDemo.class
 out/demo/hidden/HiddenConstructorDemo$Blueprint.class
 ~~~
 
-File thứ hai phải có trên classpath, vì `getResourceAsStream()` sử dụng nó làm nguồn bytes. Không tự tạo file `.class` bằng cách lưu Java source thành tên có đuôi `.class`.
+The second file must be on the classpath because `getResourceAsStream()` uses it as the byte source. Do not try to create a `.class` file by saving Java source under a `.class` extension.
 
-**Kết quả stdout xác định** (đã kiểm chứng khi chạy với JDK 24):
+**Deterministic stdout output** (verified when run with JDK 24):
 
 ~~~text
 hidden=true
@@ -270,85 +270,85 @@ exact=HiHi
 classForName=not-found
 ~~~
 
-### 3.3. Phân tích ví dụ
+### 3.3. Analyzing the Example
 
-**Bước 1 — Lấy bytes.** `Blueprint.class.getResourceAsStream(...)` đọc class-file bytes đã qua compiler, không phải một file văn bản. `readAllBytes()` dùng với stream nhỏ trong ví dụ là phù hợp; ở ứng dụng thực cần xác thực nguồn bytes và có giới hạn kích thước.
+**Step 1 — Obtaining bytes.** `Blueprint.class.getResourceAsStream(...)` reads compiler-produced class-file bytes, not a text file. `readAllBytes()` is appropriate for small streams in the example; in real applications, validate the byte source and enforce size limits.
 
-**Bước 2 — Định nghĩa lớp ẩn.** `MethodHandles.lookup()` gọi trong `HiddenConstructorDemo` có full privilege access của lớp đó. `defineHiddenClass(bytes, false)` định nghĩa hidden class và trả về `Lookup` mới mà `lookupClass()` là hidden class vừa tạo. `false` nghĩa là **không yêu cầu khởi tạo class ngay trong lúc define**; việc khởi tạo có thể xảy ra lúc sử dụng cần initialization (chẳng hạn tạo instance qua constructor).
+**Step 2 — Defining the hidden class.** `MethodHandles.lookup()` called in `HiddenConstructorDemo` has that class's full privilege access. `defineHiddenClass(bytes, false)` defines the hidden class and returns a new `Lookup` whose `lookupClass()` is the newly created hidden class. `false` means **do not require immediate class initialization during define**; initialization can occur when an operation requiring initialization happens (such as creating an instance via a constructor).
 
-**Bước 3 — Tìm private constructors.** `hiddenLookup.findConstructor(...)` thành công ngay cả khi `Blueprint` khai báo các constructor là `private`, vì `hiddenLookup` có quyền trên hidden class đã định nghĩa. Không cần `setAccessible(true)`, không cần đoán tên do VM tạo, không cần gọi `Class.forName()`.
+**Step 3 — Looking up private constructors.** `hiddenLookup.findConstructor(...)` succeeds even though `Blueprint` declared the constructors as `private`, because `hiddenLookup` has privileges on the defined hidden class. No `setAccessible(true)` is needed, no guessing VM-generated names, no calling `Class.forName()`.
 
-**Bước 4 — Đọc chữ ký handle.** `noArgs.type().returnType() == hiddenType` và `withArgs.type().returnType() == hiddenType`. Mỗi constructor handle là factory tạo đối tượng; trong kiểu handle không có tham số receiver. Với `withArgs`, `parameterCount() == 2`.
+**Step 4 — Inspecting handle signatures.** `noArgs.type().returnType() == hiddenType` and `withArgs.type().returnType() == hiddenType`. Every constructor handle is an object-creation factory; in the handle's type there is no receiver parameter. For `withArgs`, `parameterCount() == 2`.
 
-**Bước 5 — Tạo instance.** `invokeWithArguments()` trả về `Object` cho phép chương trình tiếp tục xử lý khi không thể viết tên hidden class trong source. Kết quả `first=ready` và `second=GoGoGo` chứng minh constructor tương ứng đã chạy và tạo state độc lập.
+**Step 5 — Creating instances.** `invokeWithArguments()` returns `Object`, allowing the program to continue working when the hidden class name cannot be written in source. The results `first=ready` and `second=GoGoGo` prove the respective constructors executed and produced independent state.
 
-**Bước 6 — Gọi instance method.** `findVirtual(hiddenType, "render", methodType(String.class))` lấy handle của phương thức `render()`. Handle của instance method chứa receiver là tham số đầu, nên `render.invoke(first)` cần instance hợp lệ. Phương thức ở đây là `private`; lookup trên hidden class có quyền truy cập.
+**Step 6 — Invoking an instance method.** `findVirtual(hiddenType, "render", methodType(String.class))` retrieves the handle for `render()`. An instance method handle includes the receiver as its first parameter, so `render.invoke(first)` requires a valid instance. The method here is `private`; the lookup on the hidden class has access privileges.
 
-**Bước 7 — Gọi `invokeExact()`.** Vì kiểu thật của `withArgs` trả về hidden class không thể nêu tên trong mã Java, `withArgs.asType(methodType(Object.class, String.class, int.class))` tạo adapter trả về `Object`. Lúc đó `(Object) genericFactory.invokeExact("Hi", 2)` khớp chính xác chữ ký `(String, int)Object`.
+**Step 7 — Calling `invokeExact()`.** Since `withArgs`'s actual return type is the hidden class that cannot be named in Java code, `withArgs.asType(methodType(Object.class, String.class, int.class))` creates an adapter returning `Object`. Then `(Object) genericFactory.invokeExact("Hi", 2)` matches the signature `(String, int)Object` exactly.
 
-**Bước 8 — Không tìm theo tên.** `Class.forName(hiddenType.getName())` không tìm được hidden class; nó không nằm trong cơ chế tra cứu class theo binary name bình thường. Bạn phải giữ `Class<?>`, `Lookup` hoặc constructor `MethodHandle` đã nhận được.
+**Step 8 — Not looking up by name.** `Class.forName(hiddenType.getName())` cannot find the hidden class; it is not part of ordinary class lookup by binary name. You must keep the `Class<?>`, `Lookup`, or constructor `MethodHandle` you received.
 
-**Vì sao không ép kiểu sang `Blueprint`?** Hidden class mới khác `Blueprint.class` dù được định nghĩa từ bytes của nó. Đừng giả định có thể viết `Blueprint x = (Blueprint) instance`; trong ví dụ, dùng `Object`, `hiddenType.isInstance()` và handle tới method là đúng ý nghĩa runtime.
+**Why not cast to `Blueprint`?** The new hidden class differs from `Blueprint.class` even though it was defined from its bytes. Do not assume you can write `Blueprint x = (Blueprint) instance`; in the example, using `Object`, `hiddenType.isInstance()`, and method handles matches the true runtime semantics.
 
-## 4. Chọn cách gọi handle: `invokeWithArguments`, `invoke`, `invokeExact`
+## 4. Choosing How to Invoke the Handle: `invokeWithArguments`, `invoke`, `invokeExact`
 
-Constructor handle sau khi lookup có một `MethodType` cụ thể. Chọn cách gọi theo mức độ biết trước kiểu ở call site.
+Once looked up, a constructor handle has a specific `MethodType`. Choose the invocation style based on how well types are known at the call site.
 
 ### 4.1. `invokeWithArguments(...)`
 
 ~~~java
-// Đoạn mã minh họa, các biến đã khai báo trong ví dụ đầy đủ.
+// Illustrative code snippet; variables were declared in the full example.
 Object obj = withArgs.invokeWithArguments("Go", 3);
 ~~~
 
-- Nhận danh sách giá trị động và trả về `Object`.
-- Thực hiện thích ứng kiểu, có thể boxing/unboxing hoặc kiểm tra cast nếu cần.
-- Thuận tiện khi lớp/parameter types chỉ biết lúc runtime.
-- Nếu số tham số hoặc kiểu không thể chuyển đổi, có thể gặp `WrongMethodTypeException`, `ClassCastException` hoặc lỗi tương ứng.
-- Không nên mặc định nó có cùng chi phí và đặc tính kiểm tra kiểu như `invokeExact` khi được gọi trong vòng lặp hiệu năng cao; hãy benchmark nếu đây là đường nóng.
+- Accepts a dynamic list of values and returns `Object`.
+- Performs type adaptation, potentially including boxing/unboxing or cast checks as needed.
+- Convenient when classes/parameter types are known only at runtime.
+- If the argument count or types cannot be converted, `WrongMethodTypeException`, `ClassCastException`, or a corresponding error may occur.
+- Do not assume it has the same overhead and type-checking characteristics as `invokeExact` when called in a high-performance loop; benchmark if this is a hot path.
 
 ### 4.2. `invoke(...)`
 
 ~~~java
-// Đoạn mã minh họa, không phải một class độc lập.
+// Illustrative code snippet, not a standalone class.
 Object obj = (Object) withArgs.invoke("Go", 3);
 ~~~
 
-- Call site có thể có kiểu mong muốn khác một chút so với `handle.type()`.
-- JVM có thể áp dụng chuyển đổi tương tự `asType()` khi hợp lệ.
-- Ở ví dụ, có thể thích ứng kiểu trả về từ hidden class sang `Object`.
+- The call site may have desired types slightly different from `handle.type()`.
+- The JVM can apply conversions equivalent to `asType()` when valid.
+- In the example, it can adapt the return type from the hidden class to `Object`.
 
-Không có nghĩa `invoke()` luôn ép kiểu tùy ý. Chuyển đổi không hợp lệ vẫn thất bại.
+This does not mean `invoke()` performs arbitrary casts. Invalid conversions still fail.
 
 ### 4.3. `invokeExact(...)`
 
 ~~~java
-// Đoạn minh họa đã có adapter genericFactory.
+// Illustrative snippet assuming adapter genericFactory already exists.
 Object obj = (Object) genericFactory.invokeExact("Go", 3);
 ~~~
 
-- Kiểu tham số **và kiểu trả về tại call site** phải khớp **chính xác** `MethodHandle.type()`.
-- Constructor handle gốc trả về hidden type, không phải `Object`; cast kết quả thành `Object` ở call site **không đủ** để biến nó thành exact call hợp lệ.
-- Cần adapter `asType(MethodType.methodType(Object.class, ...))` trước khi gọi `invokeExact()` nếu muốn chữ ký chứa `Object` ở vị trí return type.
-- Truyền `Integer` thay vì `int` ở một exact call site vốn cần `int` có thể gây `WrongMethodTypeException`, dù `invoke()` hoặc `invokeWithArguments()` có thể thực hiện unboxing hợp lệ.
+- Parameter types **and return type at the call site** must match `MethodHandle.type()` **exactly**.
+- The raw constructor handle returns the hidden type, not `Object`; casting the result to `Object` at the call site **is not enough** to turn it into a valid exact call.
+- An `asType(MethodType.methodType(Object.class, ...))` adapter is needed before calling `invokeExact()` if you want a signature with `Object` as the return type.
+- Passing `Integer` instead of `int` at an exact call site expecting primitive `int` can cause `WrongMethodTypeException`, even though `invoke()` or `invokeWithArguments()` could perform valid unboxing.
 
-**Cách nhớ:** `invokeWithArguments` cho dữ liệu động; `invoke` có thích ứng kiểu theo quy tắc; `invokeExact` yêu cầu khớp loại chính xác.
+**How to remember:** `invokeWithArguments` for dynamic data; `invoke` with rule-based type adaptation; `invokeExact` requiring exact type matching.
 
-### 4.4. Không nhầm kiểu của constructor với kiểu của instance method
+### 4.4. Do Not Confuse Constructor Types with Instance Method Types
 
-| Handle | Phần tham số của `MethodHandle.type()` | Return type |
+| Handle | Parameter part of `MethodHandle.type()` | Return type |
 | --- | --- | --- |
-| `findConstructor(hiddenType, methodType(void.class))` | Không có tham số | `hiddenType` |
+| `findConstructor(hiddenType, methodType(void.class))` | No parameters | `hiddenType` |
 | `findConstructor(hiddenType, methodType(void.class, String.class, int.class))` | `String, int` | `hiddenType` |
 | `findVirtual(hiddenType, "render", methodType(String.class))` | `hiddenType` (receiver) | `String` |
 
-Constructor không có receiver vì nó **tạo mới** đối tượng. `findVirtual` có receiver vì nó **gọi method trên instance đã có**.
+A constructor has no receiver because it **creates a new** object. `findVirtual` has a receiver because it **calls a method on an existing instance**.
 
-## 5. Ví dụ lỗi có chủ đích: method type sai và constructor không tồn tại
+## 5. Intentional Error Example: Wrong Method Type and Nonexistent Constructor
 
-Một `Lookup` đủ quyền vẫn không thể tìm constructor có chữ ký không tồn tại. Một method handle hợp lệ cũng không thể được gọi bằng `invokeExact()` với kiểu call site sai.
+Even a sufficiently privileged `Lookup` cannot find a constructor with a nonexistent signature. Even a valid method handle cannot be invoked with `invokeExact()` using a wrong call-site type.
 
-**Tệp `src/demo/hidden/HiddenConstructorErrors.java`, độc lập, Java 17+:**
+**File `src/demo/hidden/HiddenConstructorErrors.java`, standalone, Java 17+:**
 
 ~~~java
 package demo.hidden;
@@ -394,7 +394,7 @@ public class HiddenConstructorErrors {
         System.out.println("created=" + target.isInstance(valid));
 
         try {
-            // Call site cần Integer, handle lại cần int nguyên thủy.
+            // Call site passes Integer, whereas handle expects primitive int.
             Object invalid = (Object) general.invokeExact(
                     Integer.valueOf(7));
             System.out.println("wrongExact=accepted");
@@ -403,7 +403,7 @@ public class HiddenConstructorErrors {
         }
 
         try {
-            // Ticket chỉ có constructor nhận một int.
+            // Ticket only has a constructor taking one int.
             targetLookup.findConstructor(
                     target, MethodType.methodType(void.class));
             System.out.println("missingConstructor=found");
@@ -414,14 +414,14 @@ public class HiddenConstructorErrors {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa `src`:
+Compile and run from the directory containing `src`:
 
 ~~~bash
 javac -encoding UTF-8 -d out src/demo/hidden/HiddenConstructorErrors.java
 java -cp out demo.hidden.HiddenConstructorErrors
 ~~~
 
-**Stdout chính xác** (đã kiểm chứng trên JDK 24):
+**Exact stdout** (verified on JDK 24):
 
 ~~~text
 constructorReturnMatches=true
@@ -430,145 +430,145 @@ wrongExact=rejected
 missingConstructor=not-found
 ~~~
 
-Giải thích hai lỗi:
+Explaining the two errors:
 
-- `general.type()` là `(int)Object`. Gọi `invokeExact(Integer.valueOf(7))` tạo call-site parameter type **`Integer`**, không phải `int`, nên bị `WrongMethodTypeException`. Java compiler chấp nhận cú pháp `invokeExact` đặc biệt, nhưng việc so chữ ký chính xác xảy ra lúc liên kết/gọi handle.
-- `findConstructor(target, methodType(void.class))` yêu cầu constructor không tham số. `Ticket` chỉ có `Ticket(int)`, nên trả về lỗi `NoSuchMethodException`.
+- `general.type()` is `(int)Object`. Calling `invokeExact(Integer.valueOf(7))` emits a call-site parameter type of **`Integer`**, not `int`, so it fails with `WrongMethodTypeException`. The Java compiler accepts the special `invokeExact` syntax, while exact signature matching happens when linking/invoking the handle.
+- `findConstructor(target, methodType(void.class))` asks for a no-arg constructor. `Ticket` only has `Ticket(int)`, so it throws `NoSuchMethodException`.
 
-Khi ứng dụng bắt những lỗi này, hãy xử lý ở ranh giới **kiểm tra cấu hình/bytes/chữ ký**, không coi chúng là dấu hiệu rằng phải thử bừa nhiều chữ ký khác nhau.
+When an application catches these errors, handle them at the **configuration/bytes/signature validation** boundary rather than treating them as a sign to blindly probe multiple signatures.
 
-## 6. Quy tắc về quyền truy cập và bytecode
+## 6. Access Rules and Bytecode Rules
 
-### 6.1. `Lookup` quyết định quyền, không phải tên lớp
+### 6.1. `Lookup` Determines Privileges, Not Class Name
 
-`MethodHandles.Lookup` là một **capability object**: quyền của nó được xác định theo lookup class và lookup modes. Phương thức `findConstructor()` kiểm tra quyền khi tạo handle. Handle đã tạo thường không lặp lại kiểm tra quyền đó mỗi lần `invoke()`.
+`MethodHandles.Lookup` is a **capability object**: its privileges are determined by the lookup class and lookup modes. `findConstructor()` checks access when creating the handle. Once created, the handle normally does not repeat that access check on every `invoke()`.
 
-- `MethodHandles.lookup()` trả lookup với quyền của **lớp gọi**; nó không phải một “superuser lookup” có thể truy cập mọi class.
-- `defineHiddenClass()` yêu cầu **full privilege access**, và class-file bytes phải mô tả một lớp thuộc **cùng package** với lookup class.
-- `defineHiddenClass()` trả lookup trên hidden class, cho phép tìm các member/constructor của chính lớp mới đó theo quyền được cung cấp.
-- `publicLookup()` không thay thế được full-privilege lookup trong việc **định nghĩa** hidden class.
-- Không chia sẻ lookup có quyền truy cập private một cách tùy tiện với mã không tin cậy.
+- `MethodHandles.lookup()` returns a lookup with the **calling class's** privileges; it is not a "superuser lookup" that can access every class.
+- `defineHiddenClass()` requires **full privilege access**, and the class-file bytes must describe a class belonging to the **same package** as the lookup class.
+- `defineHiddenClass()` returns a lookup on the hidden class, enabling lookup of members/constructors of that new class according to the granted privileges.
+- `publicLookup()` cannot replace a full-privilege lookup for **defining** a hidden class.
+- Do not share a lookup with private access rights carelessly with untrusted code.
 
-Nếu lớp mẫu của bạn là nested class, nó có thể mang các thuộc tính `NestHost`, `InnerClasses`. Khi viết một framework tạo bytecode, phải đảm bảo bytes và quan hệ nest/quan hệ lớp phù hợp; không suy luận rằng chỉ cần gắn suffix vào tên lớp là đã tạo được hidden class hợp lệ.
+If your template class is a nested class, it may carry `NestHost` and `InnerClasses` attributes. When writing a bytecode-generation framework, ensure the bytes and nest/class relationships are consistent; do not assume merely appending a suffix to a class name produces a valid hidden class.
 
-### 6.2. `NESTMATE` và `STRONG` không phải yêu cầu để gọi constructor
+### 6.2. `NESTMATE` and `STRONG` Are Not Required to Invoke Constructors
 
-`defineHiddenClass(bytes, initialize, options...)` có các tùy chọn đang được hỗ trợ:
+`defineHiddenClass(bytes, initialize, options...)` has currently supported options:
 
-- `ClassOption.NESTMATE` làm hidden class trở thành nestmate của lookup class, hữu ích khi bytecode của hidden class cần quyền truy cập private tới các thành viên của nest host theo đúng quy tắc truy cập.
-- `ClassOption.STRONG` thay đổi quan hệ vòng đời/khả năng unloading: lớp được liên kết mạnh với defining loader theo hợp đồng API.
-- Trong **ví dụ ở mục 3**, không cần `NESTMATE` chỉ để constructor handle do lookup của **chính hidden class** tạo ra truy cập private constructor của nó.
+- `ClassOption.NESTMATE` makes the hidden class a nestmate of the lookup class, useful when the hidden class's bytecode needs private access to members of the nest host under access rules.
+- `ClassOption.STRONG` alters lifecycle/unloading association: the class is strongly linked to its defining loader per the API contract.
+- In the **example in section 3**, `NESTMATE` is not needed merely for a constructor handle created by the **hidden class's own lookup** to access its own private constructors.
 
-Đừng thêm option chỉ để “chữa” lỗi `WrongMethodTypeException`: lỗi đó thuộc **kiểu của method handle/call site**, không phải quan hệ nest.
+Do not add options just to "fix" `WrongMethodTypeException`: that error belongs to **method handle / call-site types**, not nest relationships.
 
-### 6.3. `initialize` là cờ điều khiển thời điểm khởi tạo class
+### 6.3. `initialize` Is the Flag Controlling Class Initialization Timing
 
-- `defineHiddenClass(bytes, true)` yêu cầu hidden class được **khởi tạo** khi định nghĩa.
-- `defineHiddenClass(bytes, false)` không yêu cầu khởi tạo tại thời điểm đó; class có thể được khởi tạo sau khi có một thao tác cần initialization.
-- Gọi constructor thông qua method handle là một thao tác cần class được khởi tạo nếu chưa khởi tạo.
+- `defineHiddenClass(bytes, true)` requests the hidden class to be **initialized** upon definition.
+- `defineHiddenClass(bytes, false)` does not request initialization at that moment; the class may initialize later when an operation requiring initialization occurs.
+- Invoking a constructor through a method handle is an operation requiring the class to be initialized if it is not initialized yet.
 
-Đừng hiểu `false` là “không bao giờ chạy static initializer”, cũng đừng hiểu nó là “bỏ qua constructor”. Constructor thực tế vẫn chạy khi handle được gọi.
+Do not read `false` as "never run the static initializer", nor as "skip the constructor". The actual constructor still runs when the handle is invoked.
 
-## 7. So sánh với cách tạo đối tượng khác
+## 7. Comparison with Other Object Creation Approaches
 
-| Cách tạo | Phù hợp với | Giới hạn với hidden class |
+| Creation approach | Suited for | Limitation with hidden classes |
 | --- | --- | --- |
-| `new SomeType(...)` | Lớp có tên tĩnh, biết khi biên dịch | Không thể viết literal binary name của hidden class runtime |
-| `Class.forName(name)` | Lớp có binary name hợp lệ và có thể discover | **Không** thể tìm hidden class bằng runtime name |
-| `clazz.getDeclaredConstructor(...).newInstance(...)` | Reflection khi đã giữ `Class<?>`; cần chính sách truy cập | Có thể dùng trong phạm vi quyền nhưng không tự tạo danh tính class qua tên; phải xử lý access |
-| `hiddenLookup.findConstructor(...).invokeWithArguments(...)` | Factory động, đã có lookup/hiddenType | Thuận tiện, có thích ứng kiểu và trả `Object` |
-| `hiddenLookup.findConstructor(...).asType(...).invokeExact(...)` | Factory được chuẩn bị kiểu call site rõ ràng | Cần adapter phù hợp, khớp chính xác kiểu |
-| `MethodHandle.invoke(...)` | Truy cập constructor/method handle linh hoạt | Chỉ có những chuyển đổi `asType` hợp lệ, không phải ép kiểu tùy ý |
+| `new SomeType(...)` | Static class names known at compile time | Cannot write literal binary name of a runtime hidden class |
+| `Class.forName(name)` | Classes with valid binary names that can be discovered | **Cannot** locate hidden classes by runtime name |
+| `clazz.getDeclaredConstructor(...).newInstance(...)` | Reflection when `Class<?>` is already held; requires access policy | Usable within privileges, but cannot discover class identity by name; must handle access |
+| `hiddenLookup.findConstructor(...).invokeWithArguments(...)` | Dynamic factories already holding lookup/hiddenType | Convenient, adapts types and returns `Object` |
+| `hiddenLookup.findConstructor(...).asType(...).invokeExact(...)` | Factories with well-prepared explicit call-site types | Needs appropriate adapter, exact type match |
+| `MethodHandle.invoke(...)` | Flexible constructor/method handle invocation | Only valid `asType` conversions apply, not arbitrary casts |
 
-Reflection không phải “lỗi thời” và vẫn có những trường hợp dùng hợp lý; điểm chính của bài này là **cơ chế constructor method handle**, đặc biệt hữu ích trong các runtime hoặc framework tạo lớp động. `MethodHandle` không tự bảo đảm mọi đường gọi đều nhanh hơn reflection: chi phí khởi tạo handle, số lần gọi, khả năng JIT tối ưu và cách thích ứng kiểu có thể ảnh hưởng. Đo bằng benchmark đáng tin cậy nếu hiệu năng là yêu cầu.
+Reflection is not "obsolete" and still has valid use cases; the focus of this lesson is the **constructor method handle mechanism**, particularly useful in runtimes or frameworks that dynamically generate classes. `MethodHandle` does not automatically guarantee every call path is faster than reflection: handle creation cost, call count, JIT optimization, and type adaptation can all affect performance. Measure with reliable benchmarks if performance is a requirement.
 
-## 8. Thiết kế factory thực tế
+## 8. Designing Practical Factories
 
-Khi một framework định nghĩa hidden class rồi tạo nhiều instance:
+When a framework defines a hidden class and creates many instances:
 
-1. **Xác thực nguồn class-file bytes.** Không đưa bytecode không tin cậy trực tiếp vào tiến trình và giả định hidden class là sandbox. Hidden class vẫn thực thi bytecode Java thực sự, theo quyền của runtime.
-2. **Giữ `Lookup` hoặc constructor `MethodHandle` cần thiết.** Không giữ mỗi `hiddenType.getName()` để tra cứu lại.
-3. **Tìm constructor một lần** theo đúng `MethodType` rồi tái sử dụng handle để giảm thao tác lookup lặp lại.
-4. **Chọn API gọi rõ ràng.** Dữ liệu động ít lần: `invokeWithArguments`. Call-site biết kiểu ổn định: thích ứng với `asType` và dùng `invokeExact` nếu phù hợp.
-5. **Giữ kiểu trả về tường minh.** Khi không thể nêu tên hidden type trong source, sử dụng `Object`, interface/supertype mà hidden class thực sự implement/extend, hoặc wrapper do ứng dụng kiểm soát.
-6. **Không ghép tên để quyết định identity.** Hai lần `defineHiddenClass()` từ cùng bytes là hai runtime classes khác nhau. Dùng `Class<?>` (identity) hoặc ID do ứng dụng quản lý.
-7. **Quản lý vòng đời.** Nếu cache lâu dài chứa `Class<?>`/`MethodHandle`, bạn có thể duy trì khả năng truy cập class/instance lâu hơn. Thiết kế cache phù hợp thay vì suy luận hidden class sẽ tự mất ngay khi không còn tên.
-8. **Kiểm tra lỗi tại đúng lớp.** Lỗi đọc file bytes, lỗi class format/linkage, lỗi quyền của lookup, lỗi chữ ký constructor và lỗi do constructor tự ném ra là các nhóm khác nhau.
+1. **Validate the source of class-file bytes.** Do not feed untrusted bytecode directly into the process assuming hidden classes are a sandbox. Hidden classes still execute real Java bytecode under the runtime's privileges.
+2. **Retain the required `Lookup` or constructor `MethodHandle`.** Do not store only `hiddenType.getName()` to look it up later.
+3. **Look up the constructor once** with the exact `MethodType` and reuse the handle to avoid repeated lookups.
+4. **Choose the invocation API explicitly.** Low-frequency dynamic data: `invokeWithArguments`. Call site with stable known types: adapt with `asType` and use `invokeExact` where appropriate.
+5. **Keep return types explicit.** When the hidden type cannot be named in source, use `Object`, an interface/supertype that the hidden class actually implements/extends, or an application-controlled wrapper.
+6. **Do not match names to determine identity.** Two `defineHiddenClass()` calls from the same bytes are two distinct runtime classes. Use `Class<?>` (identity) or application-managed IDs.
+7. **Manage lifecycle.** Long-lived caches holding `Class<?>`/`MethodHandle` can keep classes/instances reachable longer. Design caches intentionally rather than assuming a hidden class vanishes immediately because it lacks a public name.
+8. **Check errors at the right layer.** Errors reading byte files, class format/linkage errors, lookup privilege errors, constructor signature errors, and exceptions thrown by the constructor itself are separate groups.
 
-### 8.1. Nếu đã có interface chung
+### 8.1. When a Shared Interface Already Exists
 
-Nếu bạn kiểm soát class file và hidden class **thực sự implement một interface** được định nghĩa bình thường, code có thể dùng interface đó để gọi phương thức mà không cần cast sang **tên hidden class**. Ví dụ mô hình:
+If you control the class file and the hidden class **actually implements an ordinarily defined interface**, code can use that interface to call methods without casting to the **hidden class name**. Model example:
 
 ~~~java
-// Đoạn minh họa: giả sử hidden class implement giao diện Renderer.
+// Illustrative snippet: assuming the hidden class implements the Renderer interface.
 Object instance = constructor.invokeWithArguments(args);
 Renderer renderer = (Renderer) instance;
 String result = renderer.render();
 ~~~
 
-Đoạn trên **không độc lập**: `Renderer` phải là một interface được biên dịch, hidden class phải implement nó và `args` phải phù hợp constructor. Không được suy ra rằng hidden class tạo từ nested `Blueprint` ở ví dụ 3 tự nhiên implement một interface bất kỳ.
+The snippet above is **not standalone**: `Renderer` must be a compiled interface, the hidden class must implement it, and `args` must match the constructor. Do not assume that the hidden class created from nested `Blueprint` in example 3 naturally implements any arbitrary interface.
 
-## 9. Lỗi thường gặp và cách nhận diện
+## 9. Common Errors and How to Identify Them
 
-| Lỗi | Vì sao xảy ra? | Cách khắc phục |
+| Error | Why does it happen? | Resolution |
 | --- | --- | --- |
-| `Class.forName(hiddenType.getName())` không tìm thấy | Hidden class không có binary name có thể tra cứu | Giữ `Class<?>`/`Lookup`/`MethodHandle` |
-| `NoSuchMethodException` khi `findConstructor` | Chữ ký constructor không tồn tại | Kiểm tra parameter types và `void.class` khi tìm |
-| `IllegalAccessException` | Lookup không đủ quyền với member hoặc không đủ quyền định nghĩa hidden class | Sử dụng lookup thích hợp; không dùng bypass tùy ý |
-| `WrongMethodTypeException` tại `invokeExact` | Kiểu call site không đúng `handle.type()`, kể cả kiểu return | Kiểm tra `type()`; tạo adapter `asType(...)` rõ ràng |
-| `ClassCastException` khi gọi/invoke | Giá trị không thể chuyển sang kiểu cần thiết | Kiểm tra instance và kiểu đối số |
-| `ClassFormatError`/`VerifyError`/`LinkageError` khi định nghĩa | Bytes không phải class file hợp lệ, không đúng bytecode, hoặc không liên kết được | Tạo và xác thực bytes theo JVM class-file spec |
-| `IllegalArgumentException` trong `defineHiddenClass` | Package của class file không phù hợp, hoặc input không được phép | Bảo đảm cùng runtime package và class-file hợp lệ |
-| `IllegalStateException("Missing Blueprint.class")` | File resource `.class` không có trong output/classpath | Biên dịch cả nested class, giữ file `.class` được sinh |
-| `ClassNotFoundException` khi lookup theo tên runtime | Không thể lookup hidden class bằng binary name | Đừng coi tên runtime là cache key phục hồi class |
-| Dùng `invokeExact` trực tiếp với return type `Object` trên handle gốc | Handle trả hiddenType, không phải Object | `asType(methodType(Object.class, ...))` trước |
-| Constructor chạy nhưng kết quả không phải `Blueprint` | Hidden class mới khác class mẫu gốc | Dùng `Object`, interface chung, hoặc `hiddenType.isInstance` |
-| Tự động đổi `initialize=false` thành “không init” | Initialization vẫn xảy ra khi cần | Phân biệt lúc define và lúc new object |
-| Xem hidden class là ranh giới bảo mật | Hidden chỉ hạn chế tìm lớp theo tên | Không thi hành bytecode không tin cậy như mã an toàn |
+| `Class.forName(hiddenType.getName())` not found | Hidden classes have no lookupable binary name | Keep `Class<?>`/`Lookup`/`MethodHandle` |
+| `NoSuchMethodException` on `findConstructor` | Constructor signature does not exist | Check parameter types and `void.class` during lookup |
+| `IllegalAccessException` | Lookup lacks privileges for the member or for defining hidden classes | Use an appropriate lookup; do not rely on arbitrary bypasses |
+| `WrongMethodTypeException` at `invokeExact` | Call-site type does not match `handle.type()`, including return type | Check `type()`; create an explicit `asType(...)` adapter |
+| `ClassCastException` when calling/invoking | Value cannot be cast to the required type | Check instance and argument types |
+| `ClassFormatError`/`VerifyError`/`LinkageError` during definition | Bytes are not a valid class file, invalid bytecode, or failed to link | Generate and validate bytes per JVM class-file spec |
+| `IllegalArgumentException` in `defineHiddenClass` | Class file package is invalid, or disallowed input | Ensure same runtime package and valid class file |
+| `IllegalStateException("Missing Blueprint.class")` | `.class` resource file missing from output/classpath | Compile the nested class too, retain the generated `.class` file |
+| `ClassNotFoundException` when looking up by runtime name | Cannot look up hidden class by binary name | Do not treat runtime name as a cache key for class recovery |
+| Using `invokeExact` directly with `Object` return type on raw handle | Handle returns `hiddenType`, not `Object` | Call `asType(methodType(Object.class, ...))` first |
+| Constructor runs yet result is not a `Blueprint` | New hidden class differs from original template class | Use `Object`, a shared interface, or `hiddenType.isInstance` |
+| Misreading `initialize=false` as "no init" | Initialization still occurs when needed | Distinguish define time from new object time |
+| Treating hidden class as a security boundary | Hidden only restricts name-based class lookup | Do not execute untrusted bytecode as safe code |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Vì sao khi tìm `Hidden(String, int)` phải truyền `methodType(void.class, String.class, int.class)`, nhưng `constructorHandle.type().returnType()` lại là hidden class?
+**Question 1.** Why must you pass `methodType(void.class, String.class, int.class)` when looking up `Hidden(String, int)`, yet `constructorHandle.type().returnType()` is the hidden class?
 
-**Đáp án:** `findConstructor` nhận kiểu constructor JVM `<init>` (trả `void`). Handle được tạo là factory cấp phát và gọi constructor, nên trả instance của class đó.
+**Answer:** `findConstructor` expects the JVM `<init>` constructor descriptor (returning `void`). The created handle is a factory that allocates and calls the constructor, so it returns an instance of that class.
 
-**Câu 2.** Bạn đã có `Class<?> hiddenType`, nhưng không có binary name hợp lệ. Làm cách nào tạo instance?
+**Question 2.** You have `Class<?> hiddenType`, but no valid binary name. How do you create an instance?
 
-**Đáp án:** Dùng `Lookup` có quyền thích hợp, gọi `findConstructor(hiddenType, methodType(void.class, ...))`, rồi `invokeWithArguments(...)` hoặc thích ứng handle và gọi `invokeExact(...)`.
+**Answer:** Use a `Lookup` with appropriate privileges, call `findConstructor(hiddenType, methodType(void.class, ...))`, then call `invokeWithArguments(...)` or adapt the handle and call `invokeExact(...)`.
 
-**Câu 3.** Vì sao `(Object) rawCtor.invokeExact("Hi", 2)` có thể lỗi dù chữ ký constructor nhận `String, int`?
+**Question 3.** Why might `(Object) rawCtor.invokeExact("Hi", 2)` fail even though the constructor signature takes `String, int`?
 
-**Đáp án:** Call site yêu cầu return type `Object`, trong khi `rawCtor.type()` trả hiddenType. `invokeExact` cần khớp cả return type. Dùng `rawCtor.asType(methodType(Object.class, String.class, int.class))` rồi gọi.
+**Answer:** The call site expects return type `Object`, whereas `rawCtor.type()` returns `hiddenType`. `invokeExact` requires matching return types as well. Use `rawCtor.asType(methodType(Object.class, String.class, int.class))` and invoke that.
 
-**Câu 4.** Đưa `Integer.valueOf(7)` vào một `invokeExact` đang cần `int` có tự unbox không?
+**Question 4.** Does passing `Integer.valueOf(7)` to an `invokeExact` expecting `int` automatically unbox?
 
-**Đáp án:** Không. Kiểu call site là `Integer`, không khớp `int`. Nếu muốn tự động unboxing theo quy tắc `asType`, dùng API gọi/thích ứng có hỗ trợ chuyển đổi và kiểm tra điều kiện.
+**Answer:** No. The call-site type is `Integer`, which does not match `int`. If automatic unboxing under `asType` rules is desired, use an invocation/adaptation API that supports conversions and verify conditions.
 
-**Câu 5.** Hai lần `defineHiddenClass(bytes, false)` với cùng bytes có nhất thiết trả về cùng một class không?
+**Question 5.** Must two `defineHiddenClass(bytes, false)` calls with the same bytes return the same class?
 
-**Đáp án:** Không. Chúng tạo các hidden classes riêng biệt. Mỗi lớp có `Class<?>` và runtime identity khác nhau, dù có cùng class-file template.
+**Answer:** No. They create distinct hidden classes. Each class has a different `Class<?>` and runtime identity, despite sharing the same class-file template.
 
-**Câu 6.** Nếu constructor là `private`, nhất thiết phải gọi `setAccessible(true)` mới tạo được đối tượng?
+**Question 6.** If the constructor is `private`, must you call `setAccessible(true)` to instantiate an object?
 
-**Đáp án:** Không. `Lookup` có đủ quyền trên hidden class có thể `findConstructor()` tới private constructor và tạo handle trực tiếp.
+**Answer:** No. A `Lookup` with sufficient privileges on the hidden class can call `findConstructor()` on a private constructor and create the handle directly.
 
-**Câu 7.** Bạn đã tạo được handle, nhưng khi gọi constructor, static initializer có thể chạy không nếu `defineHiddenClass(bytes, false)`?
+**Question 7.** You have already created the handle; when invoking the constructor, can the static initializer run if `defineHiddenClass(bytes, false)` was used?
 
-**Đáp án:** Có. Cờ `false` không yêu cầu initialization trong bước định nghĩa; class được khởi tạo sau đó khi có một thao tác cần khởi tạo, chẳng hạn tạo instance.
+**Answer:** Yes. The `false` flag does not request initialization during the definition step; the class is initialized later when an operation requiring initialization occurs, such as creating an instance.
 
-## Ghi nhớ
+## Takeaways
 
-- `defineHiddenClass()` trả `Lookup` trên hidden class mới; gọi `lookupClass()` để lấy `Class<?>`.
-- `findConstructor(hiddenType, MethodType.methodType(void.class, ...))` tìm constructor; **kiểu handle trả về instance**, không phải `void`.
-- Hidden class không thể lookup bằng runtime name thông thường, nhưng **hoàn toàn có thể tạo đối tượng** qua constructor method handle.
-- `invokeWithArguments()` thích hợp cho lời gọi động. `invokeExact()` cần **khớp tuyệt đối tham số và return type**; khi return type là hidden class không thể gọi tên trong source, tạo adapter trả về `Object`.
-- Quyền truy cập do **`Lookup`** quyết định; không dùng tên class, suffix hoặc thủ thuật reflection để thay thế quyền.
-- Hai hidden classes từ cùng bytes vẫn là hai runtime classes riêng biệt. Tái sử dụng handle khi hợp lý, đồng thời quản lý vòng đời và nguồn bytes có chủ đích.
+- `defineHiddenClass()` returns a `Lookup` on the new hidden class; call `lookupClass()` to obtain `Class<?>`.
+- `findConstructor(hiddenType, MethodType.methodType(void.class, ...))` looks up the constructor; **the handle's type returns an instance**, not `void`.
+- A hidden class cannot be looked up by an ordinary runtime name, yet **objects can certainly be created** via constructor method handles.
+- `invokeWithArguments()` suits dynamic calls. `invokeExact()` requires **exact matching of parameters and return type**; when the return type is a hidden class that cannot be named in source, create an adapter returning `Object`.
+- Access privileges are determined by **`Lookup`**; do not use class names, suffixes, or reflection tricks as substitutes for privileges.
+- Two hidden classes from the same bytes are still two distinct runtime classes. Reuse handles when sensible, while managing lifecycle and byte sources deliberately.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 25 — MethodHandles.Lookup: defineHiddenClass và findConstructor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
-- [Java SE 25 — MethodHandle: type, invokeExact, invoke và invokeWithArguments](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html)
+- [Java SE 25 — MethodHandles.Lookup: defineHiddenClass and findConstructor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
+- [Java SE 25 — MethodHandle: type, invokeExact, invoke, and invokeWithArguments](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html)
 - [Java SE 25 — MethodType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html)
 - [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371)
-- [Java Virtual Machine Specification — `<init>` và method descriptors](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html)
+- [Java Virtual Machine Specification — `<init>` and method descriptors](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html)

@@ -1,151 +1,151 @@
-# Mục tiêu của AOT cache đối với thời gian khởi động và quá trình làm nóng ứng dụng
+# Goals of the AOT cache for startup time and application warmup
 
-> **Chương:** AOT cache  
-> **Học phần:** `JAVA_VERSION_JAVA25` — các khả năng Java 25 còn phù hợp trong phát triển hiện đại, gồm compact source files, module import, flexible constructor bodies, ScopedValue, Key Derivation Function API, AOT cache và JFR.  
-> **Trọng tâm:** Hiểu AOT cache giúp giảm công việc nào trong giai đoạn khởi động, vì sao Java 25 còn cải thiện warmup, cách tạo và sử dụng cache, và cách đo xem lợi ích có đáng để đưa vào quy trình build/deploy hay không.
+> **Chapter:** AOT cache  
+> **Module:** `JAVA_VERSION_JAVA25` — Java 25 capabilities still relevant in modern development, including compact source files, module imports, flexible constructor bodies, ScopedValue, the Key Derivation Function API, AOT cache, and JFR.  
+> **Focus:** Understanding what work the AOT cache reduces during startup, why Java 25 also improves warmup, how to create and use the cache, and how to measure whether the benefit justifies adding it to the build/deploy pipeline.
 
-## 1. Bài toán: ứng dụng Java phải làm gì trước khi phục vụ request?
+## 1. The problem: what must a Java application do before serving requests?
 
-Khi JVM khởi chạy một ứng dụng, nó không thể lập tức phục vụ mọi request ở hiệu năng ổn định. Trước khi request đầu tiên được xử lý, JVM và ứng dụng phải thực hiện nhiều công việc:
+When the JVM launches an application, it cannot immediately serve every request at steady-state performance. Before the first request is handled, the JVM and application must perform substantial work:
 
-- Tìm và đọc class từ classpath hoặc module path.
-- Nạp class, xác minh bytecode, liên kết symbolic references và chuẩn bị metadata.
-- Khởi tạo một số class, static fields, framework context, dependency injection và connection pool.
-- Chạy các luồng xử lý ban đầu để JVM thu thập thông tin về hành vi phương thức.
-- JIT compiler nhận diện method thường xuyên được gọi, nhánh thường được chọn và tối ưu mã thành native code.
-- Ứng dụng hoàn tất health checks, kết nối dependency và đạt trạng thái readiness.
+- Locate and read classes from the classpath or module path.
+- Load classes, verify bytecode, link symbolic references, and prepare metadata.
+- Initialize certain classes, static fields, framework contexts, dependency injection, and connection pools.
+- Run initial execution paths so the JVM can collect information about method behavior.
+- Have the JIT compiler identify frequently called methods and frequently taken branches, and optimize code into native code.
+- Complete health checks, connect to dependencies, and reach readiness state.
 
-Hai loại độ trễ cần phân biệt:
+Two types of latency need to be distinguished:
 
-**Startup time** là thời gian từ lúc tiến trình bắt đầu đến một mốc được định nghĩa rõ, ví dụ JVM khởi động, Spring ApplicationContext refresh xong hoặc instance chuyển sang Ready. Nếu class loading/linking và khởi tạo framework chiếm phần lớn thời gian, cache phù hợp có thể giúp giảm chi phí này.
+**Startup time** is the time from process start to a clearly defined milestone, such as JVM startup, Spring ApplicationContext refresh completion, or the instance transitioning to Ready. If class loading/linking and framework initialization account for most of this time, an appropriate cache can help reduce this cost.
 
-**Warmup time** là khoảng thời gian sau khi ứng dụng đã chạy nhưng hiệu năng còn thay đổi vì JIT chưa có đủ profile để tối ưu các method nóng. Request đầu tiên có thể chậm hơn request thứ 1.000 dù ứng dụng đã Ready. Java 25 có thể dùng profile thu thập trong training run để JIT bắt đầu với dữ liệu có sẵn, rút ngắn giai đoạn này.
+**Warmup time** is the period after the application is already running during which performance still varies because the JIT does not yet have enough profiles to optimize hot methods. The first request can be slower than the 1,000th request even when the application is already Ready. Java 25 can use profiles collected in a training run so the JIT starts with available data, shortening this phase.
 
-Một service có startup 2 giây nhưng cần 30 giây mới đạt throughput ổn định có hai bài toán khác nhau. AOT cache của Java 25 hướng tới cả hai, nhưng từng phần của cache đóng góp theo cách khác nhau.
+A service with a 2-second startup that needs 30 seconds to reach steady throughput faces two different problems. Java 25's AOT cache targets both, though different parts of the cache contribute in different ways.
 
-### Tình huống thực tế
+### Real-world scenario
 
-Một service Spring Boot chạy trong Kubernetes. Pod mới được tạo khi scale out hoặc sau rollout. Nếu mỗi instance cần nhiều giây để nạp class và khởi tạo Spring context, hệ thống có thể thiếu capacity trong giai đoạn scale. Sau khi Ready, vài request đầu vẫn chậm vì JIT đang thu thập profile.
+A Spring Boot service runs in Kubernetes. New pods are created during scale-out or after a rollout. If each instance needs many seconds to load classes and initialize the Spring context, the system may lack capacity during scaling. After becoming Ready, the first few requests are still slow because the JIT is collecting profiles.
 
-AOT cache cho phép chuyển một phần công việc có thể tái sử dụng sang **training/build phase**. Khi instance mới khởi động, JVM có thể dùng các dữ liệu đã chuẩn bị, thay vì lặp lại toàn bộ công việc từ đầu.
+The AOT cache allows shifting part of the reusable work to the **training/build phase**. When a new instance starts, the JVM can use prepared data instead of repeating all the work from scratch.
 
-Mục tiêu không phải loại bỏ JVM startup, loại bỏ JIT hay bảo đảm mọi request đều nhanh như nhau. Mục tiêu là giảm phần công việc lặp lại trước và ngay sau khi ứng dụng bắt đầu phục vụ.
+The goal is not to eliminate JVM startup, eliminate the JIT, or guarantee every request is equally fast. The goal is to reduce repeated work before and right after the application starts serving.
 
-## 2. AOT cache là gì?
+## 2. What is an AOT cache?
 
-**Ahead-of-Time Cache (AOT cache)** là vùng lưu trữ các artifacts mà HotSpot có thể chuẩn bị trước khi chạy ứng dụng. Khái niệm này được đưa vào JDK 24 qua JEP 483 (*Ahead-of-Time Class Loading & Linking*). Java 25 bổ sung hai cải tiến quan trọng:
+**Ahead-of-Time Cache (AOT cache)** is a storage area for artifacts that HotSpot can prepare before running the application. This concept was introduced in JDK 24 via JEP 483 (*Ahead-of-Time Class Loading & Linking*). Java 25 adds two important improvements:
 
-- **JEP 514 — Ahead-of-Time Command-Line Ergonomics:** đơn giản hóa cách tạo cache, có thể thực hiện training và assembly theo một lệnh `-XX:AOTCacheOutput`.
-- **JEP 515 — Ahead-of-Time Method Profiling:** cho phép đưa method execution profiles từ training run vào AOT cache để JIT có dữ liệu sớm hơn, cải thiện warmup.
+- **JEP 514 — Ahead-of-Time Command-Line Ergonomics:** simplifies cache creation, allowing training and assembly in a single `-XX:AOTCacheOutput` command.
+- **JEP 515 — Ahead-of-Time Method Profiling:** allows including method execution profiles from the training run in the AOT cache so the JIT has data earlier, improving warmup.
 
-Trong Java 25, AOT cache có thể mang thông tin class đã được nạp/liên kết, các heap objects được lưu trữ phù hợp và method profiles được ghi nhận trong training. JIT vẫn hoạt động trong production; profile được lưu giúp nó bắt đầu tối ưu sớm hơn, không biến ứng dụng thành native executable.
+In Java 25, the AOT cache can carry loaded/linked class information, eligible stored heap objects, and method profiles recorded during training. The JIT still runs in production; saved profiles help it start optimizing sooner rather than turning the application into a native executable.
 
-### Phân biệt AOT cache với những khái niệm gần tên
+### Distinguishing AOT cache from similarly named concepts
 
-| Khái niệm | Chuẩn bị trước điều gì? | Kết quả khi chạy |
+| Concept | What is prepared in advance? | Result at runtime |
 |---|---|---|
-| **Class Data Sharing (CDS)** | Class data đã được xử lý và lưu trong archive | Giảm một phần chi phí nạp class |
-| **AOT cache (Java 24+)** | Class loading/linking, một số heap objects và các artifacts AOT; Java 25 bổ sung method profiles | Giảm startup và có thể rút ngắn warmup |
-| **JIT compilation** | Không chuẩn bị toàn bộ trước; compiler tối ưu khi chương trình chạy | Tạo native code theo hành vi thực tế |
-| **GraalVM Native Image** | Biên dịch ứng dụng thành native executable trong build | Chạy binary native, không khởi động HotSpot theo cách thông thường |
-| **Spring AOT processing** | Sinh code/metadata phục vụ khởi tạo Spring context | Tối ưu xử lý framework; có thể kết hợp với JVM AOT cache nhưng là cơ chế khác |
+| **Class Data Sharing (CDS)** | Class data processed and stored in an archive | Reduces part of class-loading overhead |
+| **AOT cache (Java 24+)** | Class loading/linking, some heap objects, and AOT artifacts; Java 25 adds method profiles | Reduces startup and can shorten warmup |
+| **JIT compilation** | Not all prepared upfront; compiler optimizes while the program runs | Produces native code based on actual behavior |
+| **GraalVM Native Image** | Compiles the application into a native executable during build | Runs a native binary, does not launch HotSpot in the usual way |
+| **Spring AOT processing** | Generates code/metadata to support Spring context initialization | Optimizes framework processing; can be combined with JVM AOT cache, though it is a separate mechanism |
 
-CDS là nền tảng liên quan và có thể tiếp tục dùng trong các môi trường tương thích, nhưng với JDK 25 nên ưu tiên AOT cache khi ứng dụng và cách đóng gói đáp ứng điều kiện. Spring Boot hiện cũng khuyến nghị AOT cache cho Java 25 trở lên khi có thể sử dụng.
+CDS is a related foundation and can continue to be used in compatible environments, but with JDK 25 you should prefer the AOT cache when the application and packaging meet its requirements. Spring Boot now also recommends the AOT cache for Java 25 and later when usable.
 
-**AOT cache không phải native image.** Ứng dụng vẫn chạy trên JVM, vẫn có class loading cần thiết, garbage collector, interpreter và JIT. Cache cũng không đảm bảo mọi class của ứng dụng đã được lưu: class không xuất hiện trong training hoặc không đủ điều kiện có thể vẫn được xử lý khi runtime.
+**The AOT cache is not a native image.** The application still runs on the JVM, still has necessary class loading, garbage collector, interpreter, and JIT. Nor does the cache guarantee every application class is stored: classes that did not appear in training or are ineligible may still be processed at runtime.
 
-## 3. Hai mục tiêu riêng: startup và warmup
+## 3. Two distinct goals: startup and warmup
 
-### 3.1. Giảm startup bằng class loading và linking đã chuẩn bị
+### 3.1. Reducing startup with prepared class loading and linking
 
-JEP 483 chuyển một phần công việc class loading/linking sang trước thời điểm production. Trong training, JVM quan sát các class thực sự được sử dụng và tạo dữ liệu có thể tái sử dụng. Ở production, JVM có thể dùng các class đã được chuẩn bị để giảm công việc lặp lại.
+JEP 483 shifts part of the class loading/linking work before production. During training, the JVM observes the classes actually used and builds reusable data. In production, the JVM can use prepared classes to reduce repeated work.
 
-Lợi ích thường rõ hơn với ứng dụng:
+The benefit is usually clearer for applications that:
 
-- Có nhiều dependency và class cần nạp.
-- Dùng framework lớn như Spring Boot, nơi startup có thể khởi tạo nhiều bean và thư viện.
-- Khởi động instance thường xuyên: container scale out, serverless-like deployment hoặc test integration tạo nhiều process.
-- Có classpath ổn định giữa training và production.
+- Have many dependencies and classes to load.
+- Use large frameworks such as Spring Boot, where startup may initialize many beans and libraries.
+- Start instances frequently: container scale-out, serverless-like deployments, or integration tests spawning many processes.
+- Have a stable classpath between training and production.
 
-AOT cache không thay thế việc tối ưu startup của chính ứng dụng. Nếu ứng dụng mất 20 giây để gọi dịch vụ bên ngoài, chạy migration hoặc đợi database, việc giảm class loading có thể chỉ tác động một phần nhỏ của tổng thời gian.
+The AOT cache does not replace optimizing startup of the application itself. If an application spends 20 seconds calling external services, running migrations, or waiting on a database, reducing class loading may only affect a small fraction of total time.
 
-### 3.2. Giảm warmup bằng method profiles trong Java 25
+### 3.2. Reducing warmup with method profiles in Java 25
 
-Trong lần chạy thông thường, HotSpot thu thập profile khi method được thực thi. JIT dùng dữ liệu này để quyết định method nào nóng và tối ưu theo các đặc điểm đã quan sát. Việc thu thập profile rồi mới tối ưu tạo ra giai đoạn warmup.
+In a normal run, HotSpot collects profiles as methods execute. The JIT uses this data to decide which methods are hot and optimize according to observed characteristics. Collecting profiles before optimizing creates the warmup phase.
 
-Với **JEP 515**, training run có thể thu thập method profiles và đưa chúng vào AOT cache. Khi production JVM khởi động với cache đó, JIT có thể bắt đầu từ dữ liệu đã quan sát, thay vì bắt đầu hoàn toàn từ profile rỗng.
+With **JEP 515**, a training run can collect method profiles and place them in the AOT cache. When the production JVM starts with that cache, the JIT can start from observed data instead of starting completely from empty profiles.
 
-Điều này có ích nếu training workload đại diện cho hành vi production. Nếu training chỉ khởi tạo framework rồi thoát, nó chủ yếu giúp class loading/linking và startup; nó không cung cấp đủ dữ liệu về các đường nghiệp vụ mà người dùng sẽ thực hiện.
+This helps if the training workload is representative of production behavior. If training only initializes the framework and exits, it mainly helps class loading/linking and startup; it does not provide enough data about the business paths users will execute.
 
-### 3.3. JIT vẫn tiếp tục thích nghi
+### 3.3. The JIT continues to adapt
 
-Profile từ training không phải lời tiên tri về mọi request tương lai. Production có thể có:
+Training profiles are not prophecies for every future request. Production may have:
 
-- Tỷ lệ nhánh khác với training.
-- Loại dữ liệu, kích thước payload và mức đồng thời khác.
-- Tính năng chỉ được gọi theo mùa hoặc khi có traffic đặc biệt.
-- Thay đổi cấu hình, dependency hoặc workload sau triển khai.
+- Branch ratios different from training.
+- Different data types, payload sizes, and concurrency levels.
+- Features called only seasonally or during special traffic.
+- Changes in configuration, dependencies, or workload after deployment.
 
-HotSpot vẫn có thể thu thập profile khi chạy, điều chỉnh tối ưu và biên dịch lại khi cần. AOT method profiling giúp JIT có điểm xuất phát tốt hơn; nó không đóng băng chiến lược tối ưu.
+HotSpot can still collect profiles at runtime, adjust optimizations, and recompile when needed. AOT method profiling gives the JIT a better starting point; it does not freeze optimization strategy.
 
-## 4. Chu trình AOT cache: training, assembly và production
+## 4. The AOT cache lifecycle: training, assembly, and production
 
-AOT cache được tạo qua ba giai đoạn logic:
+The AOT cache is created through three logical phases:
 
 ```mermaid
 flowchart TD
-    A["Artifact + JDK + cấu hình runtime"] --> B["Training run"]
-    B --> C["Ghi AOT configuration / profile"]
-    C --> D["Assembly: tạo file .aot"]
-    D --> E["Đóng gói cache cùng artifact"]
-    E --> F["Production JVM nạp cache"]
-    F --> G["Startup nhanh hơn"]
-    F --> H["JIT dùng profile sớm hơn"]
-    G --> I["Đo readiness và latency"]
+    A["Artifact + JDK + runtime configuration"] --> B["Training run"]
+    B --> C["Record AOT configuration / profiles"]
+    C --> D["Assembly: build .aot file"]
+    D --> E["Package cache with artifact"]
+    E --> F["Production JVM loads cache"]
+    F --> G["Faster startup"]
+    F --> H["JIT uses profiles earlier"]
+    G --> I["Measure readiness and latency"]
     H --> I
 ```
 
-**Training:** chạy đúng ứng dụng với workload đại diện. JVM ghi nhận class, heap objects và method execution profiles có thể dùng lại. Chất lượng cache phụ thuộc những gì training thực sự thực thi.
+**Training:** run the exact application with a representative workload. The JVM records classes, heap objects, and method execution profiles that can be reused. Cache quality depends on what training actually executes.
 
-**Assembly:** JVM tạo file cache `.aot` từ dữ liệu đã ghi. Với cách dùng đơn giản của JDK 25, `-XX:AOTCacheOutput` có thể điều phối training và tự khởi chạy JVM thứ hai để assembly.
+**Assembly:** the JVM builds the `.aot` cache file from the recorded data. With JDK 25's simplified usage, `-XX:AOTCacheOutput` can coordinate training and automatically launch a second JVM for assembly.
 
-**Production:** khởi động ứng dụng với `-XX:AOTCache=...`. JVM kiểm tra cache có tương thích với ứng dụng và môi trường hiện tại hay không; nếu hợp lệ, cache được sử dụng để tối ưu.
+**Production:** launch the application with `-XX:AOTCache=...`. The JVM checks whether the cache is compatible with the current application and environment; if valid, the cache is used for optimization.
 
-Trong thực tế, có thể đặt training/assembly trong pipeline build hoặc chạy training trong môi trường có workload gần production. File `.aot` phải được phát hành cùng đúng artifact và môi trường tương thích.
+In practice, training/assembly can be placed in the build pipeline or training can run in an environment with a near-production workload. The `.aot` file must be released alongside the matching artifact and compatible environment.
 
-## 5. Khi nào AOT cache tạo ra giá trị?
+## 5. When does the AOT cache create value?
 
-| Bối cảnh | Giá trị tiềm năng | Điều cần xác minh |
+| Context | Potential value | What to verify |
 |---|---|---|
-| Spring Boot service có nhiều bean/dependency | Giảm một phần startup do class loading/linking | Training phải dùng đúng executable JAR layout và classpath |
-| Pod thường xuyên scale out | Giảm thời gian đưa instance mới vào capacity | Đo thời gian Ready, không chỉ thời gian JVM process bắt đầu |
-| CLI được gọi nhiều lần | Có thể giảm startup mỗi lần chạy | Cache phải tương thích với JDK, classpath và OS/CPU |
-| Worker xử lý workload lặp lại | Method profiles có thể giúp warmup | Training cần chạy các đường xử lý thực tế |
-| Ứng dụng chạy liên tục nhiều ngày, startup hiếm | Lợi ích startup có thể nhỏ | Đo tỷ lệ thời gian warmup so với tổng lifetime |
-| Ứng dụng thay đổi classpath liên tục | Cache dễ mất hiệu lực | Tính chi phí tạo cache lại trong pipeline |
-| Workload production rất khác training | Profile có thể không đại diện | Đo warmup thực tế, không chỉ dựa vào cache load thành công |
+| Spring Boot service with many beans/dependencies | Reduces part of startup from class loading/linking | Training must use the exact executable JAR layout and classpath |
+| Pods that frequently scale out | Reduces time to bring new instances into capacity | Measure time to Ready, not just JVM process start time |
+| Repeatedly invoked CLI | Can reduce startup on each run | Cache must match JDK, classpath, and OS/CPU |
+| Worker handling repetitive workloads | Method profiles can help warmup | Training needs to exercise actual processing paths |
+| Long-running app up for days, rare startups | Startup benefit may be small | Measure warmup time relative to total lifetime |
+| App with constantly changing classpath | Cache easily becomes invalidated | Account for cache regeneration cost in the pipeline |
+| Production workload differs greatly from training | Profiles may not be representative | Measure actual warmup, not just successful cache loading |
 
-Một phép tính đơn giản giúp ưu tiên:
+A simple calculation helps prioritize:
 
 \[
-\text{Giá trị startup/ngày}
+\text{Startup value/day}
 \approx
-N_{\text{lần khởi động}}
+N_{\text{startups}}
 \times
 \Delta T_{\text{startup}}
 \]
 
-Ví dụ một service có 80 lần khởi động instance mỗi ngày và AOT cache giảm trung bình 1,5 giây tới Ready, tổng thời gian chờ instance có thể giảm khoảng 120 giây/ngày. Đây chỉ là phép minh họa; giá trị thực tế còn phụ thuộc số replica khởi động song song, traffic, readiness và capacity dự phòng.
+For example, if a service has 80 instance startups per day and the AOT cache reduces average time to Ready by 1.5 seconds, total instance wait time can drop by about 120 seconds/day. This is only an illustration; actual value also depends on parallel replica startups, traffic, readiness, and buffer capacity.
 
-Với warmup, nên đo **thời gian đạt SLO/throughput ổn định**, không chỉ tổng thời gian process chạy. Một cache làm JVM startup nhanh hơn nhưng không cải thiện thời điểm đạt latency mục tiêu có thể chưa giải quyết nút thắt chính.
+For warmup, measure **time to reach SLO/steady throughput**, not just total process run time. A cache that speeds up JVM startup without improving the time to reach target latency may not address the main bottleneck.
 
-## 6. Tạo AOT cache bằng JDK 25
+## 6. Creating an AOT cache with JDK 25
 
-JEP 514 đơn giản hóa thao tác tạo cache. Trong trường hợp thông thường, chỉ cần cung cấp `-XX:AOTCacheOutput` ở training run. Với `AOTMode=auto` mặc định, JVM chuyển sang record, chạy ứng dụng để thu thập dữ liệu rồi tự khởi chạy JVM thứ hai để assembly cache khi training process kết thúc.
+JEP 514 simplifies cache creation operations. In the common case, simply supply `-XX:AOTCacheOutput` on the training run. With the default `AOTMode=auto`, the JVM switches to record, runs the application to collect data, and automatically launches a second JVM to assemble the cache when the training process finishes.
 
-### 6.1. Ứng dụng Java chạy từ classpath
+### 6.1. Java application run from the classpath
 
-Giả sử ứng dụng được đóng gói thành `app.jar`, main class là `com.example.Main`.
+Suppose the application is packaged as `app.jar`, with main class `com.example.Main`.
 
 **Training:**
 
@@ -154,7 +154,7 @@ java -XX:AOTCacheOutput=app.aot \
      -cp app.jar com.example.Main
 ```
 
-Trong training run, tạo workload gần với production: gọi các API quan trọng, xử lý message đại diện, chạy các nhánh nghiệp vụ thường xuyên và để JVM quan sát method execution. Với ứng dụng server, giữ process hoạt động trong thời gian tạo tải, sau đó dừng graceful để JVM hoàn tất quá trình tạo cache.
+During the training run, generate a workload close to production: call important APIs, process representative messages, exercise frequent business branches, and let the JVM observe method execution. For server applications, keep the process running while generating load, then shut down gracefully so the JVM completes cache creation.
 
 **Production:**
 
@@ -163,63 +163,63 @@ java -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 ```
 
-Đây là hai lệnh tối thiểu cho một ứng dụng đơn giản. Trong môi trường thật, phải giữ cùng cách khai báo classpath, JDK, OS và kiến trúc CPU. Nếu chương trình có nhiều thư viện, classpath cần được cung cấp theo đúng thứ tự dùng lúc training.
+These are the two minimal commands for a simple application. In real environments, keep the same classpath declaration style, JDK, OS, and CPU architecture. If the program has multiple libraries, the classpath must be supplied in the exact same order used during training.
 
-### 6.2. Cách tạo cache tường minh qua từng giai đoạn
+### 6.2. Explicit staged cache creation
 
-Khi cần giữ lại file cấu hình training để xem xét hoặc tái sử dụng, có thể tách thành hai lệnh:
+When you need to keep the training configuration file for inspection or reuse, you can split it into two commands:
 
 ```bash
-# Giai đoạn training: chạy ứng dụng và ghi thống kê.
+# Training phase: run the application and record statistics.
 java -XX:AOTMode=record \
      -XX:AOTConfiguration=app.aotconfig \
      -cp app.jar com.example.Main
 
-# Giai đoạn assembly: tạo app.aot từ cấu hình đã ghi.
+# Assembly phase: build app.aot from the recorded configuration.
 java -XX:AOTMode=create \
      -XX:AOTConfiguration=app.aotconfig \
      -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 ```
 
-Ở giai đoạn `create`, JVM đọc AOT configuration và tạo cache; nó **không chạy ứng dụng**. Giai đoạn production vẫn sử dụng `-XX:AOTCache=app.aot`.
+In the `create` phase, the JVM reads the AOT configuration and creates the cache; it **does not run the application**. The production phase still uses `-XX:AOTCache=app.aot`.
 
-Cách tường minh hữu ích khi pipeline muốn tách workload training khỏi assembly, lưu lại `.aotconfig` để kiểm tra hoặc điều khiển JVM options riêng. Với use case thông thường, cách một lệnh `-XX:AOTCacheOutput` của Java 25 ít bước hơn.
+The explicit approach is useful when a pipeline wants to separate training workload from assembly, retain `.aotconfig` for inspection, or control separate JVM options. For common use cases, Java 25's single `-XX:AOTCacheOutput` command has fewer steps.
 
-### 6.3. Vai trò các JVM options
+### 6.3. Roles of JVM options
 
-| Option | Vai trò | Khi sử dụng |
+| Option | Role | When to use |
 |---|---|---|
-| `-XX:AOTCacheOutput=app.aot` | Ghi cache; với `AOTMode=auto`, kích hoạt record và assembly tiếp theo | Cách đơn giản để tạo cache |
-| `-XX:AOTCache=app.aot` | Chỉ định cache để JVM nạp ở production; trong mode `create` cũng chỉ định file đích | Chạy với cache hoặc assembly tường minh |
-| `-XX:AOTConfiguration=app.aotconfig` | Chỉ định file thống kê training | Quy trình tách record/create |
-| `-XX:AOTMode=auto` | Chế độ mặc định: tự chọn record/on/off theo options và khả năng nạp cache | Thường phù hợp production |
-| `-XX:AOTMode=record` | Chạy training và ghi cấu hình | Điều khiển thủ công |
-| `-XX:AOTMode=create` | Assembly cache từ cấu hình; không chạy application | Pipeline tách giai đoạn |
-| `-XX:AOTMode=on` | Yêu cầu nạp cache; lỗi nếu không thể dùng | Kiểm tra tương thích theo kiểu fail-fast |
-| `-XX:AOTMode=off` | Không sử dụng AOT cache | Đối chứng benchmark hoặc tắt tạm |
+| `-XX:AOTCacheOutput=app.aot` | Writes cache; with `AOTMode=auto`, triggers record and subsequent assembly | Simple way to create a cache |
+| `-XX:AOTCache=app.aot` | Specifies cache for the JVM to load in production; in `create` mode also specifies destination file | Running with cache or explicit assembly |
+| `-XX:AOTConfiguration=app.aotconfig` | Specifies the training statistics file | Split record/create workflow |
+| `-XX:AOTMode=auto` | Default mode: automatically chooses record/on/off based on options and cache loadability | Usually suitable for production |
+| `-XX:AOTMode=record` | Runs training and writes configuration | Manual control |
+| `-XX:AOTMode=create` | Assembles cache from configuration; does not run application | Multi-stage pipelines |
+| `-XX:AOTMode=on` | Requires loading the cache; fails if unusable | Fail-fast compatibility checks |
+| `-XX:AOTMode=off` | Does not use AOT cache | Baseline benchmarks or temporary disablement |
 
-`-XX:AOTCache` và `-XX:AOTCacheOutput` không được dùng đồng thời trong cùng lệnh. Chúng có vai trò khác nhau: một option chỉ cache để đọc, option còn lại chỉ cache để ghi.
+`-XX:AOTCache` and `-XX:AOTCacheOutput` must not be used simultaneously in the same command. They serve different roles: one specifies a cache to read, the other a cache to write.
 
-Với chế độ mặc định `auto`:
+With the default `auto` mode:
 
-- Nếu có `-XX:AOTCacheOutput`, JVM thực hiện training.
-- Nếu không có output option nhưng cache hợp lệ có thể nạp, JVM dùng cache.
-- Nếu không có cache khả dụng, JVM tiếp tục chạy bình thường mà không dùng AOT cache.
+- If `-XX:AOTCacheOutput` is present, the JVM performs training.
+- If no output option is set and a valid cache can be loaded, the JVM uses the cache.
+- If no usable cache is available, the JVM continues running normally without using the AOT cache.
 
-Trong production, `auto` giúp ứng dụng vẫn có thể khởi động khi cache không tương thích. Dùng `-XX:AOTMode=on` trong giai đoạn kiểm tra để phát hiện lỗi rõ ràng; không mặc định dùng chế độ fail-fast này ở mọi production deployment, vì một option bổ sung từ agent giám sát hoặc môi trường có thể làm cache không còn tương thích.
+In production, `auto` allows the application to still start when the cache is incompatible. Use `-XX:AOTMode=on` during testing to catch errors clearly; do not enable this fail-fast mode by default in every production deployment, because an extra flag from a monitoring agent or environment could make the cache incompatible.
 
-### 6.4. Truyền options cho JVM assembly
+### 6.4. Passing options to the assembly JVM
 
-Khi `-XX:AOTCacheOutput` tự khởi chạy JVM thứ hai để assembly, có thể truyền thêm JVM options cho tiến trình assembly qua biến môi trường `JDK_AOT_VM_OPTIONS`. Chỉ dùng khi có nhu cầu cụ thể và bảo đảm các options đó tương thích với training/production. Không cần thiết lập biến này cho quy trình cơ bản.
+When `-XX:AOTCacheOutput` automatically launches a second JVM for assembly, you can pass extra JVM options to the assembly process via the `JDK_AOT_VM_OPTIONS` environment variable. Use this only when specifically needed and ensure those options are compatible with training/production. You do not need to set this variable for basic workflows.
 
-## 7. Spring Boot: tạo cache từ executable JAR đã extract
+## 7. Spring Boot: creating a cache from an extracted executable JAR
 
-Spring Boot có hỗ trợ AOT cache trên Java 25 trở lên. Với executable JAR, cần dùng **extracted form** để classpath ổn định và phù hợp với yêu cầu cache.
+Spring Boot supports the AOT cache on Java 25 and later. For executable JARs, use the **extracted form** so the classpath is stable and meets cache requirements.
 
-Giả sử artifact là `orders.jar`.
+Suppose the artifact is `orders.jar`.
 
-### 7.1. Extract ứng dụng
+### 7.1. Extract the application
 
 ```bash
 java -Djarmode=tools -jar orders.jar \
@@ -228,11 +228,11 @@ java -Djarmode=tools -jar orders.jar \
 cd application
 ```
 
-Sau bước này, chạy ứng dụng từ thư mục `application` theo cấu trúc đã extract. Không tạo cache từ một JAR nguyên khối rồi giả định cache sẽ hoạt động khi production dùng extracted layout hoặc ngược lại.
+After this step, run the application from the `application` directory using the extracted structure. Do not build a cache from a monolithic JAR and assume the cache will work when production uses the extracted layout, or vice versa.
 
-### 7.2. Training chỉ nhằm tối ưu startup
+### 7.2. Training aimed only at optimizing startup
 
-Spring Boot có thể thoát sau khi ApplicationContext refresh:
+Spring Boot can exit after ApplicationContext refresh:
 
 ```bash
 java -XX:AOTCacheOutput=orders.aot \
@@ -240,94 +240,94 @@ java -XX:AOTCacheOutput=orders.aot \
      -jar orders.jar
 ```
 
-Cách này khởi tạo ApplicationContext, tạo các singleton không lazy và thực hiện các callback khởi tạo tương ứng rồi thoát. Nó hữu ích khi mục tiêu chính là cache class loading/linking và startup framework.
+This initializes the ApplicationContext, creates non-lazy singletons, runs the corresponding initialization callbacks, and exits. It is useful when the primary goal is caching class loading/linking and framework startup.
 
-**Giới hạn:** ứng dụng thoát ngay sau refresh nên chưa chạy một phần workload nghiệp vụ đại diện. Do đó, không nên kỳ vọng nó thu được method profiles phong phú cho các endpoint hoặc luồng xử lý chưa từng được gọi.
+**Limitation:** because the application exits right after refresh, it has not run a representative business workload. Therefore, do not expect it to capture rich method profiles for endpoints or processing flows that were never invoked.
 
-### 7.3. Training để cải thiện cả warmup
+### 7.3. Training to improve warmup as well
 
-Nếu muốn tận dụng JEP 515, hãy chạy ứng dụng trong thời gian đủ để tạo tải nghiệp vụ gần production:
+If you want to leverage JEP 515, run the application long enough to generate near-production business load:
 
 ```bash
 java -XX:AOTCacheOutput=orders.aot \
      -jar orders.jar
 ```
 
-Trong khi process chạy, dùng test/load generator đã kiểm soát để thực hiện các workflow quan trọng, ví dụ:
+While the process runs, use controlled tests/load generators to execute important workflows, for example:
 
-- Tạo và đọc đơn hàng.
-- Tính giá, kiểm tra tồn kho và xử lý thanh toán giả lập.
-- Gọi các endpoint thường xuyên được sử dụng.
-- Xử lý message/event với tỷ lệ và kích thước dữ liệu đại diện.
-- Đi qua cả nhánh thành công và các nhánh xử lý thường gặp.
+- Create and read orders.
+- Calculate pricing, check inventory, and simulate payment processing.
+- Call frequently used endpoints.
+- Process messages/events with representative ratios and payload sizes.
+- Exercise both happy paths and common handling branches.
 
-Sau khi hoàn tất workload, dừng ứng dụng một cách graceful để JVM kết thúc training và assembly cache. Dùng dữ liệu giả lập hoặc đã khử nhạy cảm; không nạp secrets hay dữ liệu cá nhân thật vào training chỉ để tạo profile.
+After completing the workload, shut down the application gracefully so the JVM finishes training and cache assembly. Use synthetic or sanitized data; do not load real secrets or personal data into training just to generate profiles.
 
-### 7.4. Production dùng cache
+### 7.4. Production using the cache
 
 ```bash
 java -XX:AOTCache=orders.aot \
      -jar orders.jar
 ```
 
-Cache phải được đặt cùng artifact và dùng với extracted form tương ứng. Nếu cache không được nạp, kiểm tra logs và class loading; đừng chỉ dựa vào việc file `orders.aot` có tồn tại.
+The cache must be placed with the artifact and used with the matching extracted form. If the cache is not loaded, check logs and class loading; do not rely merely on the existence of `orders.aot`.
 
-**Phiên bản Spring Boot:** các lệnh trên dựa trên tính năng executable JAR tools và AOT cache của Spring Boot. Hãy kiểm tra tài liệu đúng nhánh Spring Boot đang dùng và đảm bảo phiên bản đó hỗ trợ quy trình extract. Không suy ra một ứng dụng Spring Boot cũ có thể dùng tính năng chỉ vì JVM của máy là Java 25.
+**Spring Boot version:** the commands above rely on Spring Boot's executable JAR tools and AOT cache features. Check the documentation for your exact Spring Boot branch and ensure that version supports the extract workflow. Do not assume an older Spring Boot application can use the feature merely because the machine's JVM is Java 25.
 
-## 8. Training workload quyết định chất lượng method profiles
+## 8. Training workload determines method profile quality
 
-JEP 515 giúp JIT bắt đầu từ profile thu thập trong training. Nếu training không phản ánh hành vi thực tế, profile có thể thiếu hoặc lệch.
+JEP 515 lets the JIT start from profiles collected during training. If training does not reflect real behavior, profiles may be incomplete or skewed.
 
-### 8.1. Workload đại diện cần bao gồm gì?
+### 8.1. What should a representative workload include?
 
-Một training plan tốt dựa trên số liệu production đã được khử nhạy cảm:
+A good training plan is based on sanitized production metrics:
 
-| Thành phần | Ví dụ | Lý do |
+| Component | Example | Reason |
 |---|---|---|
-| Tần suất operation | 60% đọc, 30% tạo/cập nhật, 10% tác vụ nền | Phản ánh tỷ trọng method được gọi |
-| Kích thước dữ liệu | Request nhỏ, trung bình và lớn theo phân phối thực tế | Nhánh xử lý có thể khác theo kích thước |
-| Dependency | Database, cache, HTTP client hoặc message broker giả lập/kiểm soát | Khởi tạo và code path tích hợp có thể khác |
-| Nhánh nghiệp vụ | Thành công, không tìm thấy, validation fail, retry | Không bỏ qua các đường chạy quan trọng |
-| Tải đồng thời | Mức concurrency gần mục tiêu vận hành | Thể hiện hành vi khi nhiều request cùng chạy |
-| Tác vụ định kỳ | Batch, scheduler hoặc consumer nếu là phần quan trọng | Đưa các method nền vào profile |
+| Operation frequency | 60% reads, 30% creates/updates, 10% background tasks | Reflects weights of invoked methods |
+| Data size | Small, medium, and large requests following real distribution | Code paths may vary by size |
+| Dependencies | Simulated/controlled database, cache, HTTP client, or message broker | Initialization and integration code paths may differ |
+| Business branches | Success, not found, validation failure, retry | Avoid skipping critical execution paths |
+| Concurrent load | Concurrency level near operational target | Reveals behavior when multiple requests run concurrently |
+| Periodic tasks | Batches, schedulers, or consumers if significant | Brings background methods into profiles |
 
-Không nhất thiết mô phỏng toàn bộ production. Hãy ưu tiên những operation ảnh hưởng SLO, chiếm phần lớn traffic hoặc cần warmup nhanh sau scale out.
+You do not need to simulate all of production. Prioritize operations affecting SLOs, accounting for most traffic, or needing fast warmup after scale-out.
 
-### 8.2. Training quá ít và quá nhiều
+### 8.2. Too little and too much training
 
-| Training | Hệ quả có thể gặp |
+| Training | Possible consequence |
 |---|---|
-| Chỉ start rồi thoát | Cache thiên về startup; method profiles nghiệp vụ ít |
-| Chỉ gọi health endpoint | Phần lớn đường xử lý chính chưa được quan sát |
-| Chạy workload không đại diện | JIT có thể khởi động với profile không khớp production |
-| Chạy rất nhiều test không liên quan | Cache có thể phình và chứa artifacts không mang lại lợi ích production |
-| Dùng profile từ phiên bản app khác | Classpath/artifact không còn tương thích hoặc profile không đại diện |
-| Training đúng workload nhưng khác runtime flags quan trọng | Cache có thể không nạp được hoặc lợi ích suy giảm |
+| Only start and exit | Cache skews toward startup; few business method profiles |
+| Only call health endpoint | Most core processing paths remain unobserved |
+| Run unrepresentative workload | JIT may start with profiles mismatched to production |
+| Run many unrelated tests | Cache can bloat and hold artifacts yielding no production benefit |
+| Use profiles from another app version | Classpath/artifact no longer compatible or profiles unrepresentative |
+| Train right workload with different key runtime flags | Cache may fail to load or benefits degrade |
 
-Mục tiêu là **đủ đại diện**, không phải chạy mọi test trong hệ thống. Chọn workload và thời lượng dựa trên coverage của các operation quan trọng, quan sát kích thước cache và đo hiệu năng.
+The goal is **sufficiently representative**, not running every test in the system. Choose workload and duration based on coverage of key operations, cache size observation, and performance measurement.
 
-## 9. Điều kiện tương thích: cache không phải file dùng chung vô điều kiện
+## 9. Compatibility conditions: a cache is not an unconditionally shared file
 
-AOT cache gắn với môi trường tạo ra nó. Theo tài liệu JDK, cache phụ thuộc vào:
+An AOT cache is tied to the environment that created it. According to JDK documentation, the cache depends on:
 
-- **Ứng dụng:** classpath, JAR hoặc module path dùng để chạy.
-- **JDK release:** thay JDK release thì phải tạo lại cache.
-- **Hệ điều hành và kiến trúc CPU:** cache cho Linux x64 không được mặc định dùng cho Windows hoặc Linux ARM64.
+- **Application:** classpath, JARs, or module path used to run.
+- **JDK release:** changing the JDK release requires rebuilding the cache.
+- **Operating system and CPU architecture:** a cache for Linux x64 cannot be assumed to work on Windows or Linux ARM64.
 
-Với Spring Boot extracted JAR, cần chú ý thêm:
+For Spring Boot extracted JARs, pay extra attention to:
 
-- Dùng cùng JVM/JDK phù hợp khi tạo và sử dụng cache.
-- Classpath nên là danh sách JAR ổn định; tránh directory và wildcard `*` trong classpath.
-- Giữ nguyên timestamps của JAR trong quá trình đóng gói/copy.
-- Classpath khi production phải giống classpath training và giữ nguyên thứ tự; JAR hoặc directory bổ sung ở cuối có thể chạy nhưng không được cache.
-- Không thay nội dung JAR sau khi tạo cache.
-- Nếu artifact, JDK hoặc nền tảng thay đổi, tạo cache mới.
+- Use the same matching JVM/JDK when creating and using the cache.
+- The classpath should be a stable list of JARs; avoid directories and `*` wildcards in the classpath.
+- Preserve JAR timestamps during packaging/copying.
+- Production classpath must match training classpath and preserve order; extra JARs or directories at the end may run, but will not be cached.
+- Do not modify JAR contents after creating the cache.
+- If the artifact, JDK, or platform changes, create a new cache.
 
-Một file cache tồn tại nhưng không nạp được **không** chứng minh JVM có lỗi. Thường cần kiểm tra sự khác biệt giữa training và production trước.
+A cache file existing yet failing to load does **not** prove a JVM bug. Usually, check differences between training and production first.
 
-### 9.1. Lưu cache cùng artifact
+### 9.1. Storing the cache alongside the artifact
 
-Một pipeline release nên coi cache là artifact được tạo từ đúng:
+A release pipeline should treat the cache as an artifact built from the exact:
 
 ```text
 application artifact
@@ -335,41 +335,41 @@ application artifact
 + OS image
 + CPU architecture
 + classpath/module path
-+ runtime options quan trọng
++ key runtime options
 + training workload version
 ```
 
-Không lấy một cache của build cũ rồi ghép vào image mới chỉ vì tên file giống nhau. Có thể lưu checksum/metadata build cạnh cache để deployment kiểm tra đúng cặp artifact–cache.
+Do not take a cache from an old build and pair it with a new image just because the filename matches. Store build checksum/metadata next to the cache so deployment verifies the exact artifact–cache pair.
 
-### 9.2. Agent và JVM options có thể làm cache không tương thích
+### 9.2. Agents and JVM options that can make the cache incompatible
 
-Một số options hoặc công cụ can thiệp vào class loading/bytecode (ví dụ một số JVMTI agents hoặc class-file load hooks) có thể ngăn cache được nạp. Các công cụ APM, profiler, coverage agent và instrumentation cần được kiểm thử cùng cấu hình production thật.
+Some options or tools that intervene in class loading/bytecode (such as certain JVMTI agents or class-file load hooks) can prevent the cache from loading. APM tools, profilers, coverage agents, and instrumentation must be tested alongside the actual production configuration.
 
-Không tắt agent giám sát chỉ để làm cache load thành công mà chưa đánh giá tác động quan sát và vận hành. Nếu cache không tương thích, chạy ứng dụng ở chế độ `auto` để JVM có thể fallback, sau đó điều tra bằng logs.
+Do not disable monitoring agents just to make the cache load without evaluating observability and operational impact. If the cache is incompatible, run the application in `auto` mode so the JVM can fall back, then investigate via logs.
 
-## 10. Những gì AOT cache không bảo đảm
+## 10. What the AOT cache does not guarantee
 
-| Kỳ vọng sai | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Tạo cache một lần rồi dùng cho mọi release | Cache phải được tái tạo khi ứng dụng/JDK/nền tảng thay đổi |
-| AOT cache biến ứng dụng thành native binary | Ứng dụng vẫn chạy trên HotSpot JVM |
-| Cache loại bỏ JIT | JIT tiếp tục hoạt động và thích nghi theo runtime |
-| Training chỉ cần khởi động app là đủ cho warmup | Method profiles cần workload thực tế |
-| Có file `.aot` là chắc chắn JVM đã dùng cache | Phải xem logs và nguồn class loading |
-| Cache luôn làm mọi request nhanh hơn | Lợi ích phụ thuộc code path, workload và môi trường |
-| Cache thay thế Spring AOT processing | Đây là hai cơ chế khác nhau, có thể bổ trợ nhau |
-| Cache hợp lệ nghĩa là app đã được tối ưu mọi mặt | I/O, database, network, lock contention và GC vẫn có thể là bottleneck |
-| AOT cache là một hệ thống build-time compiler đầy đủ | Nó lưu artifacts AOT phù hợp; JIT và runtime vẫn đóng vai trò quan trọng |
+| Build cache once and use across all releases | Cache must be regenerated when application/JDK/platform changes |
+| AOT cache turns the application into a native binary | Application still runs on the HotSpot JVM |
+| Cache eliminates the JIT | JIT continues running and adapting at runtime |
+| Training only needs to start the app for warmup | Method profiles require realistic workloads |
+| Having a `.aot` file guarantees the JVM used the cache | Must inspect logs and class-loading sources |
+| Cache always makes every request faster | Benefits depend on code paths, workload, and environment |
+| Cache replaces Spring AOT processing | These are two distinct mechanisms that can complement each other |
+| A valid cache means the app is optimized everywhere | I/O, database, network, lock contention, and GC can still be bottlenecks |
+| AOT cache is a full build-time compiler system | It stores eligible AOT artifacts; JIT and runtime remain central |
 
-Không dùng AOT cache để che một startup chậm do thiết kế ứng dụng, ví dụ khởi tạo đồng bộ quá nhiều kết nối hoặc thực hiện network call không cần thiết trong constructor. Hãy tối ưu nguyên nhân gốc song song với việc đo lợi ích cache.
+Do not use an AOT cache to mask slow startup caused by application design, such as synchronously initializing too many connections or making unnecessary network calls in constructors. Optimize root causes alongside measuring cache benefits.
 
-## 11. Xác minh cache đã được sử dụng và đo hiệu quả
+## 11. Verifying cache usage and measuring effectiveness
 
-Không thể kết luận AOT cache có tác dụng chỉ vì file `.aot` tồn tại hoặc process khởi động thành công. Cần xác minh cả hai việc: **JVM có nạp cache không** và **ứng dụng có cải thiện theo chỉ số cần tối ưu không**.
+You cannot conclude the AOT cache is working simply because the `.aot` file exists or the process starts successfully. Verify both: **did the JVM load the cache** and **did the application improve on the target metric**.
 
-### 11.1. Xem log AOT
+### 11.1. Inspecting AOT logs
 
-Trong môi trường thử nghiệm, thêm:
+In test environments, add:
 
 ```bash
 java -XX:AOTCache=app.aot \
@@ -378,7 +378,7 @@ java -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 ```
 
-`-Xlog:aot` giúp xem các thông tin liên quan đến việc nạp và sử dụng AOT cache. Nếu muốn kiểm tra nghiêm ngặt rằng cache phải được nạp, có thể dùng chế độ fail-fast:
+`-Xlog:aot` shows details about loading and using the AOT cache. If you want to strictly verify that the cache must load, use fail-fast mode:
 
 ```bash
 java -XX:AOTCache=app.aot \
@@ -386,11 +386,11 @@ java -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 ```
 
-Nếu cache không thể sử dụng, `AOTMode=on` báo lỗi và dừng. Chỉ dùng kiểu kiểm tra này trong test/staging hoặc khi chủ động muốn fail-fast; production thường nên cân nhắc `auto` để ứng dụng vẫn chạy khi cache không tương thích.
+If the cache cannot be used, `AOTMode=on` reports an error and exits. Use this check only in test/staging or when intentionally wanting fail-fast; production should usually consider `auto` so the application keeps running when a cache is incompatible.
 
-### 11.2. Theo dõi nguồn class loading
+### 11.2. Tracking class-loading sources
 
-Có thể bật unified logging cho class loading:
+You can enable unified logging for class loading:
 
 ```bash
 java -XX:AOTCache=app.aot \
@@ -398,212 +398,212 @@ java -XX:AOTCache=app.aot \
      -cp app.jar com.example.Main
 ```
 
-Trong log, class được nạp từ cache có thể hiện nguồn là `shared objects file`. Dùng log này để xác định cache có thực sự được tận dụng và class nào vẫn phải nạp theo cách thông thường.
+In the log, classes loaded from the cache can show their source as `shared objects file`. Use this log to determine whether the cache is actually utilized and which classes still must be loaded normally.
 
-Không bật log chi tiết liên tục trên production nếu chưa đánh giá dung lượng log và overhead. Đây là công cụ chẩn đoán có mục tiêu.
+Do not leave verbose logging enabled continuously in production without assessing log volume and overhead. This is a targeted diagnostic tool.
 
-### 11.3. So sánh ba cấu hình
+### 11.3. Comparing three configurations
 
-Để tách riêng lợi ích, benchmark tối thiểu ba cấu hình:
+To isolate benefits, benchmark at least three configurations:
 
-| Biến thể | Cache | Training workload | Mục đích |
+| Variant | Cache | Training workload | Purpose |
 |---|---|---|---|
-| A — Baseline | Không | Không | Mốc JVM mặc định |
-| B — Startup cache | Có | Chỉ khởi tạo ứng dụng | Đo lợi ích class loading/linking/startup |
-| C — Startup + profile cache | Có | Workload production-like | Đo thêm lợi ích warmup từ JEP 515 |
+| A — Baseline | No | None | Default JVM baseline |
+| B — Startup cache | Yes | Application initialization only | Measure class loading/linking/startup benefit |
+| C — Startup + profile cache | Yes | Production-like workload | Measure added warmup benefit from JEP 515 |
 
-Dùng cùng artifact, JDK, OS/CPU, GC, runtime flags và dữ liệu thử. Chạy lặp nhiều lần, luân phiên thứ tự biến thể để giảm ảnh hưởng của nhiệt độ CPU, cache hệ điều hành và tải máy.
+Use the same artifact, JDK, OS/CPU, GC, runtime flags, and test data. Run multiple repetitions and alternate variant order to reduce effects of CPU temperature, OS cache, and machine load.
 
-### 11.4. Chọn chỉ số đúng
+### 11.4. Choosing the right metrics
 
-| Chỉ số | Cách đo | Câu hỏi |
+| Metric | How to measure | Question |
 |---|---|---|
-| Process startup | Thời gian từ process start đến mốc log startup | JVM và framework khởi tạo nhanh hơn bao nhiêu? |
-| Readiness time | Thời gian từ start đến health/readiness thành công | Instance sẵn sàng nhận traffic sớm hơn không? |
-| First-request latency | p50/p95/p99 của request đầu | Request đầu còn bị cold-start ảnh hưởng không? |
-| Warmup curve | Throughput/latency theo thời gian hoặc số request | Bao lâu mới đạt SLO/hiệu năng ổn định? |
-| CPU trong startup | CPU time/utilization khi khởi động | Công việc có chuyển từ runtime sang training/assembly không? |
-| Cache size | Kích thước `.aot` | Lợi ích có xứng với dung lượng artifact không? |
-| Training/assembly time | Thời gian tạo cache | Chi phí build/release tăng bao nhiêu? |
-| Failure/fallback rate | Log cache load failure | Cache có ổn định giữa các lần deploy không? |
+| Process startup | Time from process start to startup log milestone | How much faster do JVM and framework initialize? |
+| Readiness time | Time from start to successful health/readiness | Is the instance ready to take traffic sooner? |
+| First-request latency | p50/p95/p99 of initial requests | Are first requests still affected by cold start? |
+| Warmup curve | Throughput/latency over time or request count | How long until SLO/steady performance is reached? |
+| CPU during startup | CPU time/utilization during startup | Was work shifted from runtime to training/assembly? |
+| Cache size | `.aot` file size | Is the benefit worth the artifact size? |
+| Training/assembly time | Time to create cache | How much does build/release cost increase? |
+| Failure/fallback rate | Cache load failure logs | Is the cache stable across deployments? |
 
-Không so sánh startup bằng thời gian in dòng `Started` nếu một biến thể chưa thực sự sẵn sàng nhận traffic. Với ứng dụng web, readiness probe hoặc một health check có tiêu chí phù hợp thường phản ánh mục tiêu vận hành tốt hơn.
+Do not compare startup by the time a `Started` log line prints if one variant is not yet truly ready to receive traffic. For web applications, a readiness probe or well-defined health check usually reflects operational goals better.
 
-### 11.5. Ví dụ cách ghi kết quả benchmark
+### 11.5. Example of recording benchmark results
 
-Giả sử chạy 30 lần trên cùng runner, lấy median:
+Suppose 30 runs are executed on the same runner, taking medians:
 
-| Chỉ số | Không cache | Cache startup | Cache có workload |
+| Metric | No cache | Startup cache | Workload cache |
 |---|---:|---:|---:|
-| Thời gian tới Ready | 4,8 s | 3,6 s | 3,5 s |
-| Thời gian đạt p95 mục tiêu | 22 s | 21 s | 12 s |
-| Kích thước cache | — | 38 MB | 45 MB |
-| Thời gian training + assembly | — | 18 s | 95 s |
+| Time to Ready | 4.8 s | 3.6 s | 3.5 s |
+| Time to target p95 | 22 s | 21 s | 12 s |
+| Cache size | — | 38 MB | 45 MB |
+| Training + assembly time | — | 18 s | 95 s |
 
-Đây là **số liệu giả định để minh họa cách đọc**, không phải cam kết hiệu năng của Java 25. Trong ví dụ, startup cache cải thiện Ready, còn workload training đem lại lợi ích rõ hơn cho warmup. Nếu service chỉ sống 5 giây thì training 95 giây có thể không hợp lý; nếu service được triển khai hàng trăm lần/ngày thì chi phí build có thể chấp nhận được.
+These are **hypothetical numbers to illustrate how to read results**, not Java 25 performance promises. In the example, the startup cache improves Ready, while workload training delivers clearer warmup gains. If a service lives only 5 seconds, 95 seconds of training may not make sense; if a service is deployed hundreds of times per day, build cost may be acceptable.
 
-## 12. Giới hạn riêng của Java 25 và các phiên bản sau
+## 12. Limitations specific to Java 25 and later versions
 
-### 12.1. Garbage collector và AOT object caching
+### 12.1. Garbage collectors and AOT object caching
 
-Trong JDK 25, một số tối ưu AOT dựa trên archived heap objects còn có giới hạn tương thích với garbage collector. Đặc biệt, không nên giả định mọi tối ưu object caching đều hoạt động đầy đủ khi dùng **ZGC**.
+In JDK 25, certain AOT optimizations relying on archived heap objects still have garbage collector compatibility limits. In particular, do not assume all object-caching optimizations work fully with **ZGC**.
 
-**JEP 516 — Ahead-of-Time Object Caching with Any GC**, được đưa vào JDK 26, thay đổi cách nạp các object đã cache sang định dạng trung lập với GC, giúp các tối ưu AOT cache hoạt động với mọi garbage collector, bao gồm ZGC.
+**JEP 516 — Ahead-of-Time Object Caching with Any GC**, introduced in JDK 26, changes how cached objects are loaded to a GC-neutral format, allowing AOT cache optimizations to work with every garbage collector, including ZGC.
 
-Khi ứng dụng bắt buộc dùng ZGC trên Java 25:
+When an application must use ZGC on Java 25:
 
-- Kiểm tra tài liệu và release notes của đúng JDK vendor/build.
-- Đo xem phần cache nào thực sự được sử dụng.
-- Không suy ra toàn bộ AOT cache bị vô hiệu hóa chỉ từ giới hạn object caching.
-- Nếu cần đầy đủ tối ưu archived-object với ZGC, đánh giá nâng cấp JDK có JEP 516 thay vì giả định Java 25 đã có tính năng đó.
+- Check documentation and release notes for the exact JDK vendor/build.
+- Measure which parts of the cache are actually used.
+- Do not infer that the entire AOT cache is disabled solely from object-caching limits.
+- If full archived-object optimizations with ZGC are required, evaluate upgrading to a JDK with JEP 516 rather than assuming Java 25 already includes it.
 
-### 12.2. JDK release và vendor
+### 12.2. JDK release and vendor
 
-Cache phụ thuộc JDK release và có thể phụ thuộc các chi tiết runtime của distribution. Hãy tạo cache bằng cùng bản JDK (vendor/build/patch) được dùng ở production, hoặc xác minh rõ khả năng tương thích trước khi phát hành. Đừng lấy cache từ máy developer chạy một bản JDK 25 khác rồi mặc định mọi production image đều nạp được.
+Caches depend on the JDK release and can depend on distribution runtime details. Create the cache with the same JDK (vendor/build/patch) used in production, or explicitly verify compatibility before release. Do not grab a cache from a developer machine running a different JDK 25 build and assume every production image can load it.
 
-### 12.3. Phân biệt với các hướng dẫn CDS cũ
+### 12.3. Distinguishing from older CDS guides
 
-CDS là tiền thân và vẫn có tài liệu/option riêng. Tuy nhiên, với Java 25 trở lên, Spring Boot khuyến nghị dùng AOT cache khi có thể. Không lấy một hướng dẫn cũ chỉ dùng `-XX:ArchiveClassesAtExit` và `-XX:SharedArchiveFile` rồi gọi đó là quy trình AOT cache Java 25.
+CDS is a predecessor and retains its own docs/options. However, with Java 25 and later, Spring Boot recommends using the AOT cache when possible. Do not take an old guide using only `-XX:ArchiveClassesAtExit` and `-XX:SharedArchiveFile` and call it the Java 25 AOT cache workflow.
 
-Tương tự, không nhầm các tùy chọn JDK 24 phải tách nhiều bước với workflow đơn giản hóa của JDK 25. Nếu cần kiểm soát riêng, quy trình `record`/`create` vẫn hữu ích; nếu không, `-XX:AOTCacheOutput` là lựa chọn ngắn gọn hiện hành.
+Similarly, do not confuse JDK 24 options requiring multiple separated steps with JDK 25's simplified workflow. If separate control is needed, the `record`/`create` flow remains useful; otherwise, `-XX:AOTCacheOutput` is the concise current option.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common errors and troubleshooting
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Check / Action |
 |---|---|---|
-| JVM chạy nhưng không thấy cache được dùng | Chế độ `auto` fallback hoặc cache không tương thích | Thử `-XX:AOTMode=on` ở staging và đọc `-Xlog:aot` |
-| `AOT cache is not compatible` hoặc thông báo tương tự | Khác app/classpath/JDK/OS/CPU hoặc JVM options | So sánh metadata training và production; tạo lại cache |
-| Cache có nhưng Spring Boot không có tác dụng | Dùng executable JAR chưa extract theo yêu cầu | Extract application và tạo/dùng cache trên cùng layout |
-| Class loading log ít class từ `shared objects file` | Training chưa tải class cần thiết hoặc classpath không giống | Mở rộng workload, kiểm tra classpath và thứ tự JAR |
-| Startup cải thiện nhưng warmup không đổi | Training chỉ khởi tạo context, chưa chạy workflow nghiệp vụ | Training lại với workload đại diện |
-| Warmup thay đổi không ổn định | Workload training không giống production hoặc profile không đại diện | So sánh tỷ lệ operation, dữ liệu và concurrency |
-| Cache không nạp khi thêm agent giám sát | Agent/JVMTI class transformation không tương thích | Kiểm thử từng agent và options; đọc log AOT |
-| Cache tăng kích thước mạnh | Training chạy nhiều class/test không dùng production | Thu hẹp workload vào code path thực sự quan trọng |
-| Tạo cache lâu hơn dự kiến | Training quá dài hoặc assembly nặng | Đo riêng training/assembly, giới hạn workload hợp lý |
-| Build mới dùng cache cũ | Pipeline không gắn cache với artifact version | Tạo cache theo release và phát hành đúng cặp artifact/cache |
+| JVM runs but cache does not appear used | `auto` mode fell back or cache is incompatible | Try `-XX:AOTMode=on` in staging and read `-Xlog:aot` |
+| `AOT cache is not compatible` or similar message | Different app/classpath/JDK/OS/CPU or JVM options | Compare training and production metadata; regenerate cache |
+| Cache exists but has no effect on Spring Boot | Used unextracted executable JAR instead of required layout | Extract application and create/use cache on the same layout |
+| Class loading log shows few classes from `shared objects file` | Training did not load needed classes or classpath differs | Expand workload, check classpath and JAR order |
+| Startup improves but warmup stays unchanged | Training only initialized context without running business workflows | Retrain with a representative workload |
+| Warmup varies inconsistently | Training workload differs from production or profiles unrepresentative | Compare operation ratios, data, and concurrency |
+| Cache fails to load when adding monitoring agent | Incompatible agent/JVMTI class transformation | Test each agent and options; read AOT logs |
+| Cache size grows sharply | Training ran many classes/tests unused in production | Narrow workload to actually important code paths |
+| Cache creation takes longer than expected | Training too long or heavy assembly | Measure training/assembly separately, bound workload reasonably |
+| New build uses old cache | Pipeline did not tie cache to artifact version | Build cache per release and publish matching artifact/cache pair |
 
-### Quy trình chẩn đoán nhanh
+### Quick diagnostic workflow
 
-1. Ghi lại JDK version, vendor, OS, architecture, GC, JVM options và classpath.
-2. Xác minh cache được tạo từ đúng artifact, classpath và JDK.
-3. Dùng `-Xlog:aot`; ở staging thử `-XX:AOTMode=on` để phát hiện mismatch.
-4. Với Spring Boot, xác nhận training và production đều dùng extracted application layout.
-5. Dùng class loading log để xem class nào thực sự được nạp từ cache.
-6. Nếu cache nạp thành công nhưng warmup không cải thiện, kiểm tra training workload và JEP 515 method profiles.
-7. Đo lại trên workload đại diện trước khi quyết định rollout.
+1. Record JDK version, vendor, OS, architecture, GC, JVM options, and classpath.
+2. Verify the cache was built from the exact artifact, classpath, and JDK.
+3. Use `-Xlog:aot`; in staging try `-XX:AOTMode=on` to catch mismatches.
+4. For Spring Boot, confirm both training and production use the extracted application layout.
+5. Use class-loading logs to see which classes actually load from cache.
+6. If the cache loads successfully but warmup does not improve, inspect training workload and JEP 515 method profiles.
+7. Re-measure on a representative workload before deciding on rollout.
 
-## 14. Đưa AOT cache vào CI/CD và production
+## 14. Bringing AOT cache into CI/CD and production
 
-Một quy trình phát hành có thể chia thành:
+A release workflow can be organized into:
 
 ```mermaid
 flowchart TD
-    A["Build artifact"] --> B["Chọn JDK / OS / CPU target"]
-    B --> C["Extract hoặc chuẩn bị classpath ổn định"]
-    C --> D["Training với workload đại diện"]
-    D --> E["Assembly .aot"]
-    E --> F["Kiểm tra cache load ở staging"]
-    F --> G{"Benchmark đạt tiêu chí?"}
-    G -->|Không| H["Không phát hành cache; điều tra và giữ baseline"]
-    G -->|Có| I["Đóng gói app + cache cùng image"]
+    A["Build artifact"] --> B["Select target JDK / OS / CPU"]
+    B --> C["Extract or prepare stable classpath"]
+    C --> D["Train with representative workload"]
+    D --> E["Assemble .aot"]
+    E --> F["Verify cache load in staging"]
+    F --> G{"Benchmark meets criteria?"}
+    G -->|No| H["Do not release cache; investigate and keep baseline"]
+    G -->|Yes| I["Package app + cache in same image"]
     I --> J["Canary deployment"]
-    J --> K["Theo dõi startup, warmup và lỗi cache"]
-    K --> L["Mở rộng rollout hoặc rollback"]
+    J --> K["Monitor startup, warmup, and cache errors"]
+    K --> L["Expand rollout or rollback"]
 ```
 
-### 14.1. Cache là artifact gắn với release
+### 14.1. Cache as a release-bound artifact
 
-Trong CI, lưu cùng metadata:
+In CI, store alongside metadata:
 
-- Version ứng dụng và checksum của JAR.
-- JDK vendor, release và patch/build.
-- OS image, architecture và GC.
-- Training workload/version của test harness.
-- JVM options dùng trong training và production.
-- Kích thước cache, thời gian training/assembly và kết quả kiểm tra nạp cache.
+- Application version and JAR checksum.
+- JDK vendor, release, and patch/build.
+- OS image, architecture, and GC.
+- Training workload/test harness version.
+- JVM options used in training and production.
+- Cache size, training/assembly duration, and cache load verification results.
 
-Nếu build cho nhiều nền tảng, tạo cache riêng theo từng tổ hợp OS/CPU/JDK cần triển khai. Không phát hành một cache duy nhất cho mọi image khác nền tảng.
+If building for multiple platforms, create separate caches per OS/CPU/JDK combination to be deployed. Do not release a single cache for every cross-platform image.
 
-### 14.2. Canary và fallback
+### 14.2. Canary and fallback
 
-Bắt đầu bằng một nhóm instance nhỏ có AOT cache. So sánh với nhóm baseline:
+Start with a small group of instances using the AOT cache. Compare against the baseline group:
 
-- Thời gian tới Ready và số instance thiếu capacity khi scale.
-- p95/p99 của request đầu và các phút đầu sau deploy.
-- Throughput, CPU, memory và GC.
-- Tỷ lệ cache load failure/fallback.
-- Tính ổn định của workload sau khi JIT tiếp tục tối ưu.
+- Time to Ready and instances lacking capacity during scaling.
+- p95/p99 of initial requests and early minutes after deploy.
+- Throughput, CPU, memory, and GC.
+- Cache load failure/fallback rate.
+- Workload stability after the JIT continues optimizing.
 
-Duy trì khả năng khởi động không cache khi cần rollback. Chỉ mở rộng khi hiệu quả lặp lại được và không phát sinh rủi ro về startup, memory, classpath hoặc agent.
+Maintain the ability to boot without the cache when rollback is needed. Expand rollout only when gains are repeatable and introduce no startup, memory, classpath, or agent risks.
 
-### 14.3. Tiêu chí quyết định áp dụng
+### 14.3. Adoption decision criteria
 
-Nên áp dụng khi:
+Adopt when:
 
-- Startup hoặc warmup là thành phần đáng kể của SLO.
-- Ứng dụng được khởi động thường xuyên hoặc cần scale nhanh.
-- Classpath, JDK và nền tảng triển khai ổn định.
-- Có thể tạo workload training an toàn, đại diện.
-- Benchmark cho thấy lợi ích rõ hơn chi phí build và vận hành.
+- Startup or warmup is a significant component of SLOs.
+- The application starts frequently or needs rapid scaling.
+- Classpath, JDK, and deployment platform are stable.
+- A safe, representative training workload can be produced.
+- Benchmarks show benefits outweighing build and operational costs.
 
-Chưa nên ưu tiên khi startup vốn rất ngắn, ứng dụng ít khởi động lại, artifact thay đổi liên tục, workload quá khó đại diện hoặc chi phí tạo cache vượt lợi ích đo được.
+Do not prioritize yet when startup is already very short, the application restarts rarely, artifacts change continuously, workloads are too hard to represent, or cache creation costs exceed measured gains.
 
-## 15. Bài tập thực hành và tiêu chí hoàn thành
+## 15. Hands-on exercises and completion criteria
 
-### Bài tập 1 — Tách startup và warmup
+### Exercise 1 — Separating startup and warmup
 
-Một Spring Boot service có thời gian tới Ready 5 giây và mất thêm 25 giây để p95 ổn định. Hãy đề xuất hai training run: một run dùng `spring.context.exit=onRefresh`, một run dùng workload production-like. Nêu mục tiêu mỗi run và chỉ số dùng để so sánh.
+A Spring Boot service takes 5 seconds to reach Ready and another 25 seconds for p95 to stabilize. Propose two training runs: one using `spring.context.exit=onRefresh` and one using a production-like workload. State the goal of each run and the metrics used for comparison.
 
-### Bài tập 2 — Chọn command line
+### Exercise 2 — Choosing command lines
 
-Với `catalog.jar` có main class `com.example.CatalogApp`, hãy viết:
+Given `catalog.jar` with main class `com.example.CatalogApp`, write:
 
-1. Lệnh training tạo `catalog.aot`.
-2. Lệnh production nạp cache.
-3. Lệnh staging buộc fail-fast khi cache không tương thích.
-4. Lệnh bật log AOT để điều tra.
+1. The training command producing `catalog.aot`.
+2. The production command loading the cache.
+3. The staging command forcing fail-fast when the cache is incompatible.
+4. The command enabling AOT logs for investigation.
 
-Giải thích khi nào nên dùng `AOTMode=auto` và vì sao `on` không nên mặc định bật ở production.
+Explain when to use `AOTMode=auto` and why `on` should not be enabled by default in production.
 
-### Bài tập 3 — Cache không được nạp
+### Exercise 3 — Cache fails to load
 
-Một image mới có `orders.aot`, nhưng `-Xlog:aot` báo cache không tương thích. Liệt kê các yếu tố cần so sánh: JDK release, classpath, thứ tự JAR, timestamp, OS/CPU, JVM options và agent.
+A new image contains `orders.aot`, yet `-Xlog:aot` reports the cache is incompatible. List the factors to compare: JDK release, classpath, JAR order, timestamps, OS/CPU, JVM options, and agents.
 
-### Bài tập 4 — Training thiếu nghiệp vụ
+### Exercise 4 — Training lacking business logic
 
-Nhóm tạo cache bằng `-Dspring.context.exit=onRefresh` và thấy startup giảm 20%, nhưng warmup không cải thiện. Hãy giải thích vì sao kết quả phù hợp với workload training và thiết kế một training workload khác.
+A team builds a cache with `-Dspring.context.exit=onRefresh` and observes 20% faster startup, but no warmup improvement. Explain why this matches the training workload and design a different training workload.
 
-### Bài tập 5 — Java 25 với ZGC
+### Exercise 5 — Java 25 with ZGC
 
-Ứng dụng dùng ZGC trên JDK 25. Hãy trình bày giới hạn AOT object caching cần lưu ý, cách kiểm chứng trên vendor/build đang triển khai và thay đổi của JEP 516 trong JDK 26.
+An application uses ZGC on JDK 25. Describe the AOT object caching limitations to watch for, how to verify on the deployed vendor/build, and what JEP 516 changes in JDK 26.
 
-### Bài tập 6 — Có nên dùng AOT cache?
+### Exercise 6 — Should we use AOT cache?
 
-Một worker chạy liên tục 14 ngày, khởi động lại một lần mỗi tháng; một API autoscaling có thể tạo hàng trăm pod mới mỗi ngày. Hãy đánh giá mức ưu tiên AOT cache cho hai hệ thống dựa trên startup, warmup, chi phí tạo cache và rủi ro triển khai.
+A worker runs continuously for 14 days and restarts once a month; an autoscaling API can spin up hundreds of new pods daily. Evaluate AOT cache priority for both systems based on startup, warmup, cache creation cost, and deployment risk.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Bạn đạt mục tiêu bài học khi có thể:
+You achieve the lesson objectives when you can:
 
-1. Phân biệt AOT cache, CDS, JIT và native image.
-2. Giải thích JEP 483, JEP 514 và JEP 515 theo vai trò riêng.
-3. Phân biệt startup improvement từ class loading/linking với warmup improvement từ method profiles.
-4. Tạo và sử dụng `.aot` bằng các options hiện hành của JDK 25.
-5. Thiết kế training workload đại diện thay vì chỉ khởi động ứng dụng khi cần cải thiện warmup.
-6. Nêu đúng các ràng buộc về ứng dụng, JDK release, OS/CPU, classpath, extracted layout và JVM options.
-7. Dùng logs để xác minh cache thực sự được nạp và benchmark bằng readiness/warmup metrics.
-8. Thiết kế CI/CD tạo cache theo artifact và rollout có fallback.
-9. Nhận diện giới hạn AOT object caching với ZGC ở Java 25 và phân biệt cải tiến JEP 516 của Java 26.
+1. Distinguish AOT cache, CDS, JIT, and native image.
+2. Explain JEP 483, JEP 514, and JEP 515 according to their distinct roles.
+3. Separate startup improvements from class loading/linking from warmup improvements from method profiles.
+4. Create and use `.aot` files with current JDK 25 options.
+5. Design representative training workloads rather than merely starting the application when warmup improvement is needed.
+6. Correctly state constraints regarding application, JDK release, OS/CPU, classpath, extracted layout, and JVM options.
+7. Use logs to verify the cache actually loads and benchmark with readiness/warmup metrics.
+8. Design CI/CD to build caches per artifact with fallback-capable rollout.
+9. Identify AOT object caching limits with ZGC in Java 25 and distinguish JEP 516 improvements in Java 26.
 
-### Tài liệu tham khảo
+### References
 
-1. [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT cache, training/assembly/production và điều kiện tương thích.
-2. [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): workflow đơn giản hóa bằng `-XX:AOTCacheOutput`.
-3. [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): ghi method execution profiles trong training và cải thiện warmup.
-4. [Oracle JDK 25 — The `java` Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `AOTCache`, `AOTCacheOutput`, `AOTConfiguration`, `AOTMode`, logging và fallback.
-5. [Oracle — Significant Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): tổng quan JEP 514 và JEP 515 trong Java 25.
-6. [Spring Boot — AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html): extract executable JAR, training run và cách dùng cache với Spring Boot.
-7. [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html): training, method profiling trên Java 25+ và điều kiện classpath.
-8. [JEP 516 — Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): cải tiến hỗ trợ AOT object caching với mọi GC trong JDK 26.
+1. [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT cache, training/assembly/production, and compatibility conditions.
+2. [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): simplified workflow using `-XX:AOTCacheOutput`.
+3. [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): recording method execution profiles in training and improving warmup.
+4. [Oracle JDK 25 — The `java` Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `AOTCache`, `AOTCacheOutput`, `AOTConfiguration`, `AOTMode`, logging, and fallback.
+5. [Oracle — Significant Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): overview of JEP 514 and JEP 515 in Java 25.
+6. [Spring Boot — AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html): extracting executable JARs, training runs, and using the cache with Spring Boot.
+7. [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html): training, method profiling on Java 25+, and classpath requirements.
+8. [JEP 516 — Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): improvement supporting AOT object caching with any GC in JDK 26.
 
-> **Ghi chú phiên bản:** Bài tập trung vào Java 25 chính thức. JEP 483 tạo nền tảng AOT cache, JEP 514 đơn giản hóa thao tác tạo cache, JEP 515 bổ sung method profiling. JDK 25 vẫn có giới hạn AOT object caching với một số GC; JEP 516 thuộc JDK 26. Khi triển khai, hãy kiểm tra tài liệu của đúng JDK vendor/build và framework version thay vì dùng lẫn lệnh từ các bản cũ.
+> **Version note:** This lesson focuses on official Java 25. JEP 483 establishes the AOT cache foundation, JEP 514 simplifies cache creation, and JEP 515 adds method profiling. JDK 25 still has AOT object caching limits with certain GCs; JEP 516 belongs to JDK 26. When deploying, consult the documentation for your exact JDK vendor/build and framework version rather than mixing commands from older releases.

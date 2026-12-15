@@ -1,44 +1,44 @@
-# Kiểm thử ServiceLoader: provider bị thiếu, cấu hình trùng và constructor thất bại
+# Testing ServiceLoader: Missing Providers, Duplicate Configurations, and Failing Constructors
 
-## 1. Mục tiêu kiểm thử
+## 1. Testing objectives
 
-`ServiceLoader` giúp ứng dụng tìm các implementation (provider) của một service type mà không phải tạo từng lớp bằng `new`. Với provider trên **classpath**, tên lớp triển khai được khai báo trong resource `META-INF/services/<tên nhị phân đầy đủ của service>`. Cơ chế này vẫn có mặt và được hỗ trợ trong Java hiện đại.
+`ServiceLoader` helps an application locate implementations (providers) of a service type without instantiating each class with `new`. For providers on the **classpath**, implementation class names are declared in the resource `META-INF/services/<fully-qualified binary name of service>`. This mechanism remains present and supported in modern Java.
 
-Điểm quan trọng khi kiểm thử không chỉ là “tải được provider”, mà là **phân biệt đúng ba nhóm tình huống**:
+The key when testing is not just "can a provider be loaded," but **accurately distinguishing three groups of scenarios**:
 
-1. Provider **không được đăng ký**: không có descriptor cho service trong classpath mà class loader nhìn thấy, hoặc descriptor hợp lệ không chứa provider nào; kết quả duyệt có thể **rỗng**, không mặc định là ngoại lệ.
-2. Descriptor **có tên provider nhưng lớp không tồn tại/không tải được**: đây là **cấu hình hỏng**, thường phát sinh `ServiceConfigurationError` khi việc khám phá được kích hoạt.
-3. Một provider **được đăng ký nhiều lần**: Java **bỏ qua tên provider trùng lặp** trong cùng file hoặc giữa nhiều file cấu hình cho cùng service. Việc trùng tên **không đồng nghĩa** tạo nhiều instance.
-4. Provider **có constructor bị lỗi**: khi `ServiceLoader` khởi tạo provider và constructor ném ngoại lệ, việc duyệt phát sinh `ServiceConfigurationError`, thường giữ ngoại lệ gốc ở `getCause()`.
+1. Provider **is not registered**: there is no descriptor for the service on the classpath visible to the class loader, or a valid descriptor contains no providers; iteration can return **empty**, without defaulting to an exception.
+2. Descriptor **names a provider whose class does not exist/cannot be loaded**: this is a **broken configuration**, typically throwing `ServiceConfigurationError` when discovery is triggered.
+3. A provider **is registered multiple times**: Java **ignores duplicate provider names** within a single file or across multiple configuration files for the same service. Duplicate entries **do not mean** creating multiple instances.
+4. Provider **has a failing constructor**: when `ServiceLoader` instantiates the provider and its constructor throws an exception, iteration throws `ServiceConfigurationError`, typically preserving the original exception in `getCause()`.
 
-Đây là các trường hợp khác nhau về ý nghĩa vận hành: **không có implementation** có thể là trạng thái hợp lệ của plugin tùy chọn; **có cấu hình không hợp lệ** là một lỗi triển khai cần điều tra.
+These cases carry different operational meanings: **having no implementation** can be a valid state for an optional plugin; **having an invalid configuration** is a deployment bug needing investigation.
 
-| Tình huống | Đầu vào thử nghiệm | Điều cần khẳng định |
+| Scenario | Test input | What to assert |
 | --- | --- | --- |
-| Không có provider được đăng ký | Class loader không thấy `META-INF/services/lab.spi.Processor` | Duyệt kết thúc, số provider bằng `0` |
-| Có tên lớp không tồn tại | Descriptor ghi `lab.providers.DoesNotExist` | Duyệt ném `ServiceConfigurationError` |
-| Lặp tên trong một file và giữa hai file | Cùng `lab.providers.GoodProcessor` xuất hiện nhiều lần | Chỉ một provider tương ứng được tạo trong lần duyệt |
-| Constructor ném ngoại lệ | Descriptor ghi `lab.providers.BadProcessor` có constructor ném `IllegalStateException` | Duyệt ném `ServiceConfigurationError`; `getCause()` là `IllegalStateException` |
+| No provider registered | Class loader sees no `META-INF/services/lab.spi.Processor` | Iteration completes, provider count equals `0` |
+| Non-existent class name | Descriptor lists `lab.providers.DoesNotExist` | Iteration throws `ServiceConfigurationError` |
+| Duplicate names within one file and across two files | Same `lab.providers.GoodProcessor` appears multiple times | Only one corresponding provider is instantiated during traversal |
+| Constructor throws exception | Descriptor lists `lab.providers.BadProcessor` whose constructor throws `IllegalStateException` | Iteration throws `ServiceConfigurationError`; `getCause()` is `IllegalStateException` |
 
-**Phạm vi:** ví dụ chạy hoàn toàn trên **classpath**, với `ServiceLoader.load(service, classLoader)` và provider descriptor dưới `META-INF/services`. Named modules có ngữ nghĩa `uses`/`provides` riêng; không trộn `module-info.java` vào fixture classpath này. Mã ví dụ tương thích **JDK 17 trở lên**.
+**Scope:** the example runs entirely on the **classpath**, using `ServiceLoader.load(service, classLoader)` and provider descriptors under `META-INF/services`. Named modules have their own `uses`/`provides` semantics; do not mix `module-info.java` into this classpath fixture. Example code is compatible with **JDK 17 and later**.
 
-## 2. Vì sao phải dựng fixture riêng cho từng kịch bản?
+## 2. Why build an isolated fixture for each scenario?
 
-`ServiceLoader` sử dụng các resource mà **class loader cụ thể** nhìn thấy. Nếu cả ứng dụng kiểm thử và dependency đều đặt các tệp `META-INF/services` trên cùng runtime classpath, kết quả có thể bị ảnh hưởng bởi plugin khác đã được đóng gói sẵn. Kiểm thử dễ đưa ra kết luận sai nếu chỉ đổi nội dung tệp trong thư mục source nhưng không kiểm tra classpath thực sự.
+`ServiceLoader` reads resources visible to a **specific class loader**. If both the test application and dependencies place `META-INF/services` files on the same runtime classpath, results can be polluted by other pre-packaged plugins. Tests easily draw false conclusions if you only edit files in a source folder without checking the actual classpath.
 
-Cách đáng tin cậy:
+Reliable approach:
 
-- **Giữ các lớp Java** trong một thư mục output (`out`), nhưng **không đặt descriptor thử nghiệm vào `out`**.
-- Mỗi test tạo một **thư mục resource riêng** (ví dụ `absent`, `missing`, `duplicate-1`, `duplicate-2`, `broken`).
-- Tạo `URLClassLoader` mới cho từng test và nạp descriptor từ đúng các resource root của kịch bản.
-- Mỗi kịch bản tạo một đối tượng `ServiceLoader` mới thông qua `load(service, classLoader)`, sau đó **duyệt thật** để ép khám phá và khởi tạo provider.
-- Đóng class loader, dọn các tệp tạm và đưa lỗi kiểm thử lên rõ ràng bằng `AssertionError` nếu kết quả sai.
+- **Keep Java classes** in an output directory (`out`), yet **do not place test descriptors inside `out`**.
+- Each test creates an **isolated resource directory** (e.g., `absent`, `missing`, `duplicate-1`, `duplicate-2`, `broken`).
+- Create a fresh `URLClassLoader` per test and load descriptors strictly from that scenario's resource roots.
+- Each scenario creates a fresh `ServiceLoader` via `load(service, classLoader)`, then **actually iterates** to force provider discovery and instantiation.
+- Close the class loader, clean up temporary files, and raise failures clearly via `AssertionError` if results are wrong.
 
-Fixture này vẫn dùng **đúng API chuẩn**; `URLClassLoader` được sử dụng để cách ly đầu vào kiểm thử trong JVM thông thường. Đây là cơ chế vẫn dùng được trên Java hiện đại, không phụ thuộc Java Extension Mechanism cũ.
+This fixture still uses the **standard API**; `URLClassLoader` is used to isolate test inputs inside a standard JVM. This mechanism still works on modern Java without relying on the old Java Extension Mechanism.
 
-## 3. Các lớp thuộc hợp đồng và provider
+## 3. Contract and provider classes
 
-Tạo cấu trúc thư mục sau:
+Create the following directory layout:
 
 ~~~text
 service-loader-cases/
@@ -53,11 +53,11 @@ service-loader-cases/
             └── ServiceLoaderCases.java
 ~~~
 
-Không tạo sẵn `META-INF/services` trong `src`. Chương trình kiểm thử ở mục 4 sẽ sinh descriptor trong thư mục tạm cho từng trường hợp, để test không phụ thuộc resource tình cờ tồn tại ở môi trường.
+Do not pre-create `META-INF/services` inside `src`. The test program in Section 4 generates descriptors in a temporary directory for each case so tests do not depend on resources incidentally present in the environment.
 
 ### 3.1. Service contract
 
-Tệp `src/lab/spi/Processor.java`:
+File `src/lab/spi/Processor.java`:
 
 ~~~java
 package lab.spi;
@@ -67,9 +67,9 @@ public interface Processor {
 }
 ~~~
 
-### 3.2. Provider hoạt động đúng, có bộ đếm constructor
+### 3.2. Valid provider with a constructor counter
 
-Tệp `src/lab/providers/GoodProcessor.java`:
+File `src/lab/providers/GoodProcessor.java`:
 
 ~~~java
 package lab.providers;
@@ -90,11 +90,11 @@ public final class GoodProcessor implements Processor {
 }
 ~~~
 
-`instances` giúp khẳng định không chỉ số phần tử được trả về, mà cả **số lần constructor chạy** khi có đăng ký trùng. Trong hệ thống thực tế, tránh dùng biến static toàn cục làm cơ chế thống kê provider; ở đây nó chỉ là dụng cụ quan sát của bài kiểm thử độc lập.
+`instances` lets us assert not just the number of elements returned, but also **how many times the constructor ran** when duplicate registrations exist. In real systems, avoid using global static fields to track provider counts; here it serves strictly as an observation hook for a standalone test.
 
-### 3.3. Provider có constructor thất bại
+### 3.3. Provider with a failing constructor
 
-Tệp `src/lab/providers/BadProcessor.java`:
+File `src/lab/providers/BadProcessor.java`:
 
 ~~~java
 package lab.providers;
@@ -113,11 +113,11 @@ public final class BadProcessor implements Processor {
 }
 ~~~
 
-Lớp này được khai báo đúng kiểu (`public`, implements `Processor`, constructor công khai không tham số). Lỗi xảy ra **bên trong constructor**, để chứng minh rằng ngay cả descriptor hợp lệ và lớp tồn tại vẫn có thể thất bại khi tạo instance.
+This class is properly declared (`public`, implements `Processor`, public no-argument constructor). The failure occurs **inside the constructor**, demonstrating that even a valid descriptor and existing class can still fail at instantiation time.
 
-## 4. Chương trình kiểm thử bốn tình huống, có assertion thật
+## 4. Test program for the four scenarios with real assertions
 
-Tệp `src/lab/app/ServiceLoaderCases.java`:
+File `src/lab/app/ServiceLoaderCases.java`:
 
 ~~~java
 package lab.app;
@@ -219,30 +219,30 @@ public final class ServiceLoaderCases {
 }
 ~~~
 
-### Giải thích bộ kiểm thử
+### Explaining the test suite
 
-**`CONFIG`:** được tạo từ `Processor.class.getName()`, nên resource có tên đúng là `META-INF/services/lab.spi.Processor`. Đó là định danh của **service**, không phải của lớp provider. Tệp cấu hình phải ở UTF-8; `Files.writeString(..., StandardCharsets.UTF_8)` bảo đảm điều đó.
+**`CONFIG`:** built from `Processor.class.getName()`, so the resource name is strictly `META-INF/services/lab.spi.Processor`. That is the **service** identifier, not the provider class name. Configuration files must be UTF-8; `Files.writeString(..., StandardCharsets.UTF_8)` guarantees that.
 
-**`classLoader(Path... roots)`:** URLClassLoader nhận một hoặc nhiều thư mục root chứa descriptor. Parent `Processor.class.getClassLoader()` giúp lớp provider và service contract được nạp qua cùng định danh kiểu Java; nếu tùy tiện nạp một bản sao `Processor.class` ở class loader khác, provider có thể không gán được vào service type và bài test sẽ kiểm tra sai thứ cần kiểm tra.
+**`classLoader(Path... roots)`:** `URLClassLoader` accepts one or more root directories containing descriptors. Setting the parent to `Processor.class.getClassLoader()` ensures provider classes and the service contract share the exact same Java type identity; if you accidentally load a duplicate copy of `Processor.class` in another class loader, the provider might not be assignable to the service type and the test would test the wrong thing.
 
-**`count(ClassLoader)`:** vòng `for` thật sự gọi iterator của `ServiceLoader` và dùng instance. Chỉ gọi `ServiceLoader.load(...)` rồi kết luận “không có lỗi” sẽ **bỏ sót lỗi lazy-loading**. Hàm kiểm tra cả hành vi `process()` của provider, sau đó mới trả số phần tử.
+**`count(ClassLoader)`:** the `for` loop actually invokes `ServiceLoader`'s iterator and uses each instance. Merely calling `ServiceLoader.load(...)` and concluding "no errors" would **miss lazy-loading failures**. The method also verifies the provider's `process()` behavior before returning the count.
 
-**`expectFailure(...)`:** dự kiến có `ServiceConfigurationError`; nếu không có lỗi, nó ném `AssertionError` để test thất bại. Với constructor lỗi, nó còn kiểm tra chính xác kiểu nguyên nhân ở `error.getCause()`. Với provider class hoàn toàn không tồn tại, `getCause()` có thể không có thông tin theo một đường lỗi cụ thể, vì vậy test khẳng định **kiểu lỗi hợp đồng** thay vì dựa vào chuỗi thông báo nội bộ.
+**`expectFailure(...)`:** expects a `ServiceConfigurationError`; if none is thrown, it throws `AssertionError` to fail the test. For the failing constructor, it also checks the exact cause class via `error.getCause()`. When a provider class does not exist at all, `getCause()` may not carry information along one specific error path, so the test asserts the **contract error type** rather than relying on internal message strings.
 
-**Tình huống trùng tên:** `duplicate-1` chứa cùng tên `GoodProcessor` hai lần; `duplicate-2` cũng đăng ký tên đó. Cả hai cùng được thêm vào class loader, nhằm kiểm chứng loại bỏ trùng **trong một file lẫn giữa các file**. Khẳng định `count == 1` và `instances == 1` với class loader/ServiceLoader mới sẽ phát hiện tình trạng tạo lặp ngoài ý muốn.
+**Duplicate-name scenario:** `duplicate-1` lists `GoodProcessor` twice; `duplicate-2` also registers that name. Both are added to the class loader to verify deduplication **both within one file and across files**. Asserting `count == 1` and `instances == 1` with a fresh class loader/ServiceLoader catches unintended duplicate instantiation.
 
-**Dọn dẹp:** `try-with-resources` đóng URLClassLoader. Khối `finally` xóa cây tệp tạm theo thứ tự con trước cha. Mỗi lần chạy test có đường dẫn tạm riêng nên không đụng nhau; nếu assertion thất bại, quá trình dọn dẹp vẫn được thực hiện.
+**Cleanup:** `try-with-resources` closes `URLClassLoader`. The `finally` block deletes the temporary directory tree children-first. Each test run gets a fresh temporary path so runs do not collide; cleanup still runs even if an assertion fails.
 
-## 5. Biên dịch, chạy và kết quả chính xác
+## 5. Compiling, running, and exact output
 
-Mở terminal trong thư mục `service-loader-cases`. Lệnh sau dùng `javac` sẵn có trong JDK 17+; không cần Maven/Gradle hoặc JUnit:
+Open a terminal in the `service-loader-cases` directory. These commands use `javac` built into JDK 17+; no Maven/Gradle or JUnit needed:
 
 ~~~bash
 javac -encoding UTF-8 -d out src/lab/spi/Processor.java src/lab/providers/GoodProcessor.java src/lab/providers/BadProcessor.java src/lab/app/ServiceLoaderCases.java
 java -cp out lab.app.ServiceLoaderCases
 ~~~
 
-Kết quả khi cả bốn assertion đều đạt:
+Output when all four assertions pass:
 
 ~~~text
 absent=0
@@ -251,93 +251,93 @@ duplicates=1
 bad constructor=ServiceConfigurationError
 ~~~
 
-Nếu xuất hiện sai biệt (ví dụ `duplicates=2` hoặc constructor không ném lỗi), chương trình sẽ ném `AssertionError` và chạy kết thúc không thành công. Vì thế đây là **bộ kiểm thử kiểm tra kết quả**, không chỉ in log để xem bằng mắt.
+If a discrepancy occurs (for example `duplicates=2` or the constructor fails to throw), the program throws `AssertionError` and exits unsuccessfully. Thus this is a **verification test suite**, not merely visual log output.
 
-Lưu ý khi chạy: `out` chứa những file `.class` được biên dịch từ bốn source trên. **Không sao chép descriptor thật cho `lab.spi.Processor` vào `out/META-INF/services`** khi chạy fixture này, bởi nếu parent class loader nhìn thấy descriptor ngoài ý muốn, test “absent” sẽ không còn độc lập. Các descriptor của từng kịch bản do chương trình tự tạo trong thư mục tạm và chỉ được gắn vào URLClassLoader tương ứng.
+Run note: `out` holds the `.class` files compiled from the four sources above. **Do not copy a real descriptor for `lab.spi.Processor` into `out/META-INF/services`** when running this fixture, because if the parent class loader sees an unintended descriptor, the "absent" test will no longer be isolated. Each scenario's descriptor is generated by the program inside a temporary directory and attached only to its corresponding `URLClassLoader`.
 
-### 5.1. Đọc từng kết quả
+### 5.1. Reading each result
 
-- `absent=0`: resource root `absent` không có `META-INF/services/lab.spi.Processor`; không có provider nào được phát hiện. Đây là trạng thái **đăng ký rỗng**, không phải cấu hình đã khai báo provider sai.
-- `missing class=ServiceConfigurationError`: cấu hình ghi `lab.providers.DoesNotExist` nhưng class loader không nạp được lớp đó. Không nên diễn giải trường hợp này thành “không có provider”.
-- `duplicates=1`: các bản đăng ký giống hệt nhau được nhận diện và bỏ qua, nên provider hợp lệ chỉ xuất hiện một lần trong lần duyệt này.
-- `bad constructor=ServiceConfigurationError`: tên provider và type đều hợp lệ; khi khởi tạo, constructor ném `IllegalStateException("ctor boom")`, được `ServiceLoader` báo thành lỗi cấu hình. Bài test xác minh nguyên nhân qua `getCause()`, không phụ thuộc vào văn bản lỗi.
+- `absent=0`: resource root `absent` has no `META-INF/services/lab.spi.Processor`; no providers are discovered. This is the **empty registration** state, not a misdeclared provider.
+- `missing class=ServiceConfigurationError`: config lists `lab.providers.DoesNotExist`, yet the class loader cannot load that class. Never interpret this case as "no providers."
+- `duplicates=1`: identical registrations are recognized and skipped, so the valid provider appears only once during this traversal.
+- `bad constructor=ServiceConfigurationError`: provider name and type are valid; during instantiation, the constructor throws `IllegalStateException("ctor boom")`, reported by `ServiceLoader` as a configuration error. The test verifies the cause via `getCause()`, without depending on error text.
 
-## 6. Những chi tiết API ảnh hưởng đến độ đúng của test
+## 6. API details that affect test accuracy
 
-### 6.1. Lỗi có thể xuất hiện khi duyệt, không phải ở `load()`
+### 6.1. Errors can appear during traversal, not at `load()`
 
-`ServiceLoader` làm việc **lười (lazy)**: provider được tìm/nạp/khởi tạo khi iterator hoặc luồng xử lý yêu cầu. Vì vậy kiểu test sau chưa đủ để chứng minh cấu hình hợp lệ:
+`ServiceLoader` works **lazily**: providers are located/loaded/instantiated when the iterator or processing stream demands them. Therefore, a test like the following is insufficient to prove valid configuration:
 
 ~~~java
-// Chưa bắt buộc phải nạp và khởi tạo các provider:
+// Does not necessarily load and instantiate providers yet:
 ServiceLoader<Processor> loader = ServiceLoader.load(Processor.class);
 ~~~
 
-Để kiểm thử constructor lỗi, cần buộc trình tải **tạo instance**. Vòng `for (Processor p : loader)` là cách rõ ràng. Nếu dùng API `stream()` (có từ Java 9), stream trả về các phần tử kiểu `ServiceLoader.Provider<Processor>` và `Provider.get()` mới yêu cầu tạo instance. Chỉ đếm số descriptor/provider qua stream **không nhất thiết kích hoạt constructor**; test constructor lỗi như vậy có thể báo đạt sai.
+To test a failing constructor, you must force the loader to **instantiate**. A `for (Processor p : loader)` loop is explicit. With the `stream()` API (since Java 9), the stream yields `ServiceLoader.Provider<Processor>` elements, and `Provider.get()` triggers instantiation. Simply counting descriptors/providers via stream **does not necessarily trigger constructors**; such a test for a failing constructor could report a false pass.
 
-Ví dụ khi đang ở trong một phương thức và đã có `loader`:
+Example inside a method that already has `loader`:
 
 ~~~java
 for (ServiceLoader.Provider<Processor> provider : loader.stream().toList()) {
-    Processor instance = provider.get(); // ép khởi tạo provider
+    Processor instance = provider.get(); // forces provider instantiation
     System.out.println(instance.process());
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải tệp Java độc lập. Với descriptor trỏ đến `BadProcessor`, lỗi xảy ra khi provider được khởi tạo; việc thu thập danh sách provider type trước đó chưa đủ để khẳng định constructor chạy thành công.
+This is an **illustrative snippet**, not a standalone Java file. With a descriptor pointing to `BadProcessor`, the error happens when the provider is instantiated; collecting provider types beforehand is not enough to assert constructor success.
 
-### 6.2. `ServiceConfigurationError` là `Error`
+### 6.2. `ServiceConfigurationError` is an `Error`
 
-`ServiceConfigurationError` kế thừa `java.lang.Error`, không kế thừa `Exception`. Do đó `catch (Exception e)` sẽ **không** bắt được lỗi này. Trong test có mục tiêu cố ý kiểm tra SPI bị hỏng, dùng `catch (ServiceConfigurationError e)` hoặc assertion tương ứng là chính xác.
+`ServiceConfigurationError` extends `java.lang.Error`, not `Exception`. Therefore `catch (Exception e)` will **not** catch it. In tests intentionally verifying broken SPI setups, using `catch (ServiceConfigurationError e)` or an equivalent assertion is right.
 
-Trong ứng dụng thực tế, không nên tự động nuốt lỗi này rồi giả lập rằng không có provider, vì nó có thể che giấu JAR lỗi, thiếu dependency hoặc lỗ hổng đóng gói. Khi lỗi là nghiêm trọng, báo lại nguyên nhân gốc và ngữ cảnh cấu hình. Khôi phục và bỏ qua provider lỗi sau một `ServiceConfigurationError` không được bảo đảm thành công trong mọi trường hợp; không thiết kế cơ chế điều hành dựa vào việc iterator tự phục hồi.
+In real applications, do not automatically swallow this error and pretend no providers exist, as it can hide broken JARs, missing dependencies, or packaging gaps. When an error is severe, report the root cause and configuration context. Recovering and skipping broken providers after a `ServiceConfigurationError` is not guaranteed to succeed in every case; never design operational control flow around the iterator self-recovering.
 
-### 6.3. Đừng nhầm cache với việc loại bỏ đăng ký trùng
+### 6.3. Do not confuse caching with duplicate registration removal
 
-Mỗi `ServiceLoader` có **cache các provider đã nạp**; `reload()` xóa cache. Việc loại bỏ tên trùng trong các descriptor lại là quy tắc của **khám phá provider**. Chúng liên quan nhưng không đồng nhất:
+Each `ServiceLoader` has a **cache of loaded providers**; `reload()` clears the cache. Deduplicating names across descriptors, on the other hand, is a rule of **provider discovery**. They are related yet not identical:
 
-- Duyệt lại **cùng một** `ServiceLoader` có thể trả các instance đã cache; điều này không chứng minh file cấu hình bị trùng.
-- Một test kiểm tra tên trùng nên tạo `ServiceLoader` mới, class loader sạch và đếm cả instance như ví dụ.
-- `reload()` có thể khiến provider được tạo lại khi duyệt, nhưng **không tự cập nhật runtime classpath** hay khiến lớp vừa thêm trên ổ đĩa được class loader hiện tại nhìn thấy.
-- Tạo các `ServiceLoader` độc lập có cache độc lập; không có cam kết rằng một lớp provider chỉ có một instance trên toàn JVM.
+- Iterating the **same** `ServiceLoader` again can return cached instances; that does not prove the config file had duplicates.
+- A test checking duplicate names should create a new `ServiceLoader`, a clean class loader, and count instantiations as in the example.
+- `reload()` can cause providers to be instantiated again on traversal, yet **does not automatically update the runtime classpath** or make classes just added on disk visible to the current class loader.
+- Separate `ServiceLoader` instances have separate caches; there is no guarantee a provider class has only one instance across the entire JVM.
 
-### 6.4. Thứ tự provider và nhiều file cấu hình
+### 6.4. Provider ordering and multiple configuration files
 
-Bên trong một descriptor, tên provider được xử lý theo thứ tự liệt kê. Khi descriptor nằm ở **nhiều resource root/JAR**, thứ tự resource phụ thuộc cách class loader trả về các URL. Không xây assertion về thứ tự bất biến giữa hai JAR khi mục tiêu bài test chỉ là kiểm tra **không lặp tên**.
+Within a single descriptor, provider names are processed in listed order. When descriptors span **multiple resource roots/JARs**, resource order depends on how the class loader returns URLs. Do not write assertions assuming invariant order across two JARs when the test's goal is merely checking **deduplication**.
 
-Nếu muốn kiểm thử chính xác thứ tự có ý nghĩa nghiệp vụ, hãy tự định nghĩa quy tắc chọn provider ổn định (ví dụ ID/priority nằm trong hợp đồng), rồi kiểm tra quy tắc đó; đừng dựa vào thứ tự classpath.
+If you want to test exact business-meaningful ordering, define a deterministic selection rule yourself (such as ID/priority in the contract) and test that rule rather than relying on classpath order.
 
-### 6.5. Class loader là một phần của đầu vào kiểm thử
+### 6.5. Class loaders are part of the test input
 
-Nếu test chạy trong IDE, Gradle hoặc một plugin framework khác, thread context class loader có thể nhìn thấy nhiều service descriptor hơn mong đợi. Để đầu vào rõ ràng, ví dụ dùng overload:
+If tests run in an IDE, Gradle, or another plugin framework, the thread context class loader may see more service descriptors than expected. To make inputs explicit, examples use the overload:
 
 ~~~java
 ServiceLoader<Processor> loader =
         ServiceLoader.load(Processor.class, explicitlyChosenClassLoader);
 ~~~
 
-Đây là **đoạn minh họa**; `explicitlyChosenClassLoader` phải là một biến ClassLoader đã có trong phương thức. Trong bài lab, `classLoader(...)` xây ClassLoader từ đúng fixture resource roots. Cần kiểm tra **cả nguồn cấu hình và khả năng nạp các class provider**: có descriptor chưa đủ nếu class của provider nằm ngoài phạm vi tìm kiếm.
+This is an **illustrative snippet**; `explicitlyChosenClassLoader` must be an existing `ClassLoader` variable in the method. In this lab, `classLoader(...)` builds a `ClassLoader` strictly from fixture resource roots. Verify **both the configuration source and the ability to load provider classes**: having a descriptor is not enough if the provider class lies outside the lookup scope.
 
-## 7. Mở rộng bộ kiểm thử vào dự án thật
+## 7. Extending the test suite into real projects
 
-Các kịch bản bổ sung có giá trị, khi service là một phần quan trọng của sản phẩm:
+Valuable additional scenarios when a service is critical to the product:
 
-| Trường hợp bổ sung | Fixture | Assertion cần có |
+| Additional case | Fixture | Required assertion |
 | --- | --- | --- |
-| Lớp provider không implement service | Descriptor trỏ đến class không gán được vào interface | `ServiceConfigurationError` khi nạp |
-| Constructor không công khai/không có no-arg | Provider ở **classpath** không có constructor công khai không tham số | `ServiceConfigurationError` |
-| Descriptor sai định dạng | Tệp UTF-8 có provider name không hợp lệ | `ServiceConfigurationError` khi parse |
-| Có provider tốt rồi đến provider lỗi | Một descriptor đăng ký provider hợp lệ trước, sau đó provider lỗi | Có thể đã nhận một số instance trước khi lỗi; kiểm thử lỗi khi duyệt đến provider hỏng |
-| Resource không được đóng gói vào JAR | Test artifact không chứa `META-INF/services/<service>` ở classpath root | Không phát hiện provider từ artifact đó |
-| Fat/shaded JAR làm mất descriptor | Hai thư viện có cùng tên tệp service, bản build gộp chỉ giữ một file | Soát descriptor cuối và khẳng định đủ provider cần thiết |
+| Provider class does not implement service | Descriptor points to a class not assignable to the interface | `ServiceConfigurationError` on load |
+| Non-public or missing no-arg constructor | **Classpath** provider lacks a public no-arg constructor | `ServiceConfigurationError` |
+| Malformed descriptor | UTF-8 file contains invalid provider name | `ServiceConfigurationError` on parse |
+| Good provider followed by failing provider | One descriptor registers a valid provider first, then a broken provider | Some instances may be received before failing; assert error upon reaching broken provider |
+| Resource omitted from JAR packaging | Test artifact lacks `META-INF/services/<service>` at classpath root | No provider discovered from that artifact |
+| Fat/shaded JAR drops descriptors | Two libraries share the service file name; merged build keeps only one | Inspect final descriptor and assert all required providers remain |
 
-Các test tích hợp thực tế nên dựng classpath từ **artifact cuối cùng**, đặc biệt nếu build dùng plugin shading/relocation. Một file resource có nội dung đúng trong `src/main/resources` chưa chứng minh file đó tồn tại nguyên vẹn trong JAR khi triển khai.
+Real integration tests should construct the classpath from the **final artifact**, especially if the build uses shading/relocation plugins. Having a valid resource file in `src/main/resources` does not prove it survives intact in the deployed JAR.
 
-Với JUnit Jupiter (JUnit 5), có thể dùng `assertThrows(ServiceConfigurationError.class, () -> { ... })`, nhưng thân lambda phải **duyệt hoặc khởi tạo provider thật**. Không kiểm tra ngoại lệ chỉ bằng cách gọi `ServiceLoader.load(...)`. Nếu dùng `assertEquals(0, ...)` với trường hợp không đăng ký, hãy duyệt hết loader; không dùng `loader != null` để kết luận có provider.
+With JUnit Jupiter (JUnit 5), you can use `assertThrows(ServiceConfigurationError.class, () -> { ... })`, provided the lambda body **actually iterates or instantiates providers**. Do not test for the exception merely by calling `ServiceLoader.load(...)`. When using `assertEquals(0, ...)` for unregistered cases, iterate through the loader completely; never use `loader != null` to conclude providers exist.
 
-### 7.1. Làm sao kiểm tra descriptor đã thật sự được tìm thấy?
+### 7.1. How to check whether a descriptor was actually found?
 
-Đoạn sau có thể đặt trong một phương thức Java để chẩn đoán (các import cần thiết: `java.util.Enumeration`, `java.net.URL`, `java.io.IOException`):
+The following snippet can be placed in a Java method for diagnostics (required imports: `java.util.Enumeration`, `java.net.URL`, `java.io.IOException`):
 
 ~~~java
 String path = "META-INF/services/" + Processor.class.getName();
@@ -347,46 +347,46 @@ while (found.hasMoreElements()) {
 }
 ~~~
 
-`someClassLoader` là class loader cần kiểm tra, không phải biến có sẵn trong chương trình. Đoạn mã có thể ném `IOException`. Nó giúp xác nhận những descriptor URL mà class loader tìm được, nhưng **không thay thế** kiểm tra lớp provider có tải/khởi tạo được hay không.
+`someClassLoader` is the class loader to inspect, not a predefined program variable. The snippet can throw `IOException`. It helps confirm which descriptor URLs the class loader locates, though **it does not replace** verifying that provider classes can actually be loaded and instantiated.
 
-## 8. Sai lầm thường gặp và cách tránh
+## 8. Common mistakes and how to avoid them
 
-1. **Gộp “không có file cấu hình” với “có file nhưng provider class bị thiếu”.** Trường hợp đầu thường cho kết quả rỗng; trường hợp sau là lỗi cấu hình cần được phát hiện.
-2. **Chỉ gọi `load()` rồi coi test thành công.** Do lazy loading, phải duyệt iterator hoặc gọi `Provider.get()` để bắt lỗi khởi tạo.
-3. **Dùng `catch (Exception)` để bắt `ServiceConfigurationError`.** Đây là `Error`; test nên bắt đúng kiểu muốn xác minh.
-4. **Đếm lần khởi tạo sau khi duyệt lại cùng loader** mà không xét cache. Tạo fixture/loader mới hoặc xác định rõ cache là điều đang muốn kiểm tra.
-5. **Coi cấu hình trùng là một lỗi mặc định.** API bỏ qua tên class provider trùng trong cùng hoặc nhiều descriptor; bài kiểm thử nên xác minh số provider còn lại.
-6. **Khẳng định thứ tự provider giữa nhiều JAR.** Thứ tự tìm resource phụ thuộc class loader, nên chỉ khẳng định yêu cầu nghiệp vụ tự xác định.
-7. **Cho toàn bộ test dùng classpath chính của ứng dụng** rồi vô tình phát hiện những provider nằm ở dependencies khác. Cách ly descriptor của từng kịch bản bằng class loader riêng.
-8. **So sánh chính xác chuỗi ngoại lệ nội bộ.** Chúng có thể thay đổi giữa các phiên bản hoặc ngữ cảnh. Kiểm tra **loại lỗi, nguyên nhân, số provider và hành vi quan sát được**.
-9. **Không thử artifact triển khai thật.** Khi build gộp nhiều service descriptor, phải xác nhận tất cả dòng provider vẫn còn trong `META-INF/services` của JAR cuối cùng.
+1. **Conflating "no configuration file" with "file exists but provider class is missing."** The former normally yields empty results; the latter is a configuration error that must be caught.
+2. **Calling only `load()` and treating the test as passed.** Due to lazy loading, you must iterate or call `Provider.get()` to catch instantiation errors.
+3. **Using `catch (Exception)` to catch `ServiceConfigurationError`.** It is an `Error`; tests should catch the exact type being verified.
+4. **Counting instantiations after re-iterating the same loader** without accounting for caching. Create a new fixture/loader or explicitly target caching as what you intend to test.
+5. **Treating duplicate configuration entries as an error by default.** The API ignores duplicate provider class names within or across descriptors; tests should verify the resulting provider count.
+6. **Asserting provider order across multiple JARs.** Resource lookup order depends on the class loader, so assert only application-defined business requirements.
+7. **Letting all tests share the main application classpath** and accidentally discovering providers from other dependencies. Isolate each scenario's descriptors with a dedicated class loader.
+8. **Comparing exact internal exception message strings.** They can change across versions or contexts. Assert **error type, cause, provider count, and observable behavior**.
+9. **Failing to test the real deployment artifact.** When a build merges multiple service descriptors, confirm every provider line remains in `META-INF/services` inside the final JAR.
 
-## 9. Bài tự luyện
+## 9. Self-practice exercises
 
-**Bài 1.** Cấu hình cho `lab.spi.Processor` không tồn tại. `ServiceLoader.load(Processor.class, cl)` có luôn ném `ServiceConfigurationError` ngay lập tức không?
+**Exercise 1.** No configuration exists for `lab.spi.Processor`. Will `ServiceLoader.load(Processor.class, cl)` always throw `ServiceConfigurationError` immediately?
 
-**Đáp án:** Không. Khi không có provider đăng ký mà class loader có thể thấy, việc duyệt bình thường không trả phần tử; `ServiceLoader` không bắt buộc ném lỗi chỉ vì số provider bằng 0.
+**Answer:** No. When no registered provider is visible to the class loader, normal iteration returns no elements; `ServiceLoader` does not require throwing an error merely because provider count is 0.
 
-**Bài 2.** Trong cùng descriptor có ba dòng tên `lab.providers.GoodProcessor`. Một descriptor khác cũng có dòng đó. Với fixture của mục 4, số provider và số lần constructor chạy là bao nhiêu?
+**Exercise 2.** One descriptor has three lines naming `lab.providers.GoodProcessor`. Another descriptor also contains that line. Using the Section 4 fixture, what are the provider count and constructor execution count?
 
-**Đáp án:** Một provider tương ứng, một lần constructor chạy trong lần duyệt của ServiceLoader mới. Việc trùng tên bị bỏ qua, không tạo bốn provider.
+**Answer:** One matching provider and one constructor execution during traversal of a fresh ServiceLoader. Duplicate names are ignored rather than creating four providers.
 
-**Bài 3.** Một descriptor ghi đúng tên `BadProcessor`, nhưng constructor ném `IllegalStateException`. Đâu là kiểu lỗi consumer nhận khi duyệt? Có thể tìm nguyên nhân gốc ở đâu?
+**Exercise 3.** A descriptor properly names `BadProcessor`, whose constructor throws `IllegalStateException`. Which error type does the consumer receive during iteration? Where can the root cause be found?
 
-**Đáp án:** `ServiceConfigurationError`. `getCause()` cho phép kiểm tra `IllegalStateException` trong kịch bản cụ thể này.
+**Answer:** `ServiceConfigurationError`. `getCause()` lets you inspect `IllegalStateException` in this specific scenario.
 
-**Bài 4.** Test `ServiceLoader.load(Processor.class).stream().count() > 0` có đủ khẳng định mọi constructor provider chạy thành công không?
+**Exercise 4.** Is `ServiceLoader.load(Processor.class).stream().count() > 0` sufficient to assert that all provider constructors ran successfully?
 
-**Đáp án:** Không. `stream()` là stream của metadata `Provider<S>`; muốn kiểm tra quá trình khởi tạo phải gọi `Provider.get()` hoặc duyệt bằng iterator của `ServiceLoader`.
+**Answer:** No. `stream()` is a stream of `Provider<S>` metadata; to test instantiation you must call `Provider.get()` or iterate via `ServiceLoader`'s iterator.
 
-**Bài 5.** Vì sao test case lỗi nên dùng class loader mới và fixture tài nguyên riêng?
+**Exercise 5.** Why should error test cases use a new class loader and isolated resource fixtures?
 
-**Đáp án:** Để cô lập descriptor có chủ đích, tránh tác động từ resource trên classpath bên ngoài và cache của một ServiceLoader đã được duyệt trước đó.
+**Answer:** To intentionally isolate descriptors, avoiding interference from external classpath resources and from the cache of a previously iterated ServiceLoader.
 
-## 10. Tài liệu API hiện hành
+## 10. Current API documentation
 
-- [Oracle Java SE 26 — `java.util.ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): provider-configuration files, duplicate names, lazy loading, error conditions, caching và class loader.
-- [Oracle Java SE 26 — `ServiceConfigurationError`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceConfigurationError.html): loại lỗi dành cho các tình huống locate/load/instantiate provider thất bại.
-- [Oracle Java SE 17 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): đối chiếu hợp đồng còn áp dụng khi chạy ví dụ trên Java 17+.
+- [Oracle Java SE 26 — `java.util.ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): provider-configuration files, duplicate names, lazy loading, error conditions, caching, and class loaders.
+- [Oracle Java SE 26 — `ServiceConfigurationError`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceConfigurationError.html): error type for failed provider lookup/load/instantiation scenarios.
+- [Oracle Java SE 17 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): contract reference still applicable when running examples on Java 17+.
 
-Những nguyên tắc và test trong bài sử dụng các API còn được hỗ trợ. Không cần các cơ chế Java extension directory hoặc công cụ triển khai provider đã lỗi thời.
+The principles and tests in this lesson use currently supported APIs. Deprecated Java extension directory mechanisms or legacy provider deployment tools are not required.

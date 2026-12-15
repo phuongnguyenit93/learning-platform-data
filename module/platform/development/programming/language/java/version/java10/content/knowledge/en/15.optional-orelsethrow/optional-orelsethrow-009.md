@@ -1,34 +1,34 @@
-# Kiểm thử hai nhánh có và không có giá trị với `Optional.orElseThrow` (Java 10+)
+# Testing Both Present and Empty Branches with `Optional.orElseThrow` (Java 10+)
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-`Optional<T>` biểu diễn một kết quả **có thể có hoặc không có giá trị**. Khi mã gọi `orElseThrow()`, Java thực hiện một trong hai nhánh:
+`Optional<T>` represents a result **that may or may not have a value**. When code calls `orElseThrow()`, Java takes one of two branches:
 
-- **Có giá trị (*present*):** trả chính giá trị kiểu `T` đang được chứa.
-- **Không có giá trị (*empty*):** ném `NoSuchElementException`.
+- **Present:** returns the contained value of type `T`.
+- **Empty:** throws `NoSuchElementException`.
 
-Phương thức `Optional.orElseThrow()` **không tham số** được bổ sung từ **Java 10** và vẫn dùng được trong Java hiện nay. Bên cạnh đó, overload `orElseThrow(Supplier<? extends X>)` đã có từ Java 8, cho phép tạo ngoại lệ tùy chỉnh khi Optional rỗng.
+The **no-parameter** `Optional.orElseThrow()` method was added in **Java 10** and remains usable in Java today. Alongside it, the `orElseThrow(Supplier<? extends X>)` overload has existed since Java 8, allowing a custom exception when Optional is empty.
 
 ```java
 Optional<String> present = Optional.of("An");
 Optional<String> absent = Optional.empty();
 
 String name = present.orElseThrow(); // "An"
-// absent.orElseThrow();             // ném NoSuchElementException
+// absent.orElseThrow();             // throws NoSuchElementException
 ```
 
-Đoạn trên là mã minh họa trong một phương thức, cần `import java.util.Optional;`.
+The snippet above is illustrative code inside a method, requiring `import java.util.Optional;`.
 
-**Kiểm thử đầy đủ không thể chỉ gọi một lần với giá trị có sẵn.** Bài test cần chứng minh cả kết quả thành công và ngoại lệ được ném đúng khi không có giá trị. Nếu dùng overload tùy chỉnh, cần thêm một điều: **supplier tạo ngoại lệ chỉ được gọi ở nhánh empty**.
+**Thorough testing cannot just call it once with a present value.** Tests must prove both the successful return value and that the right exception is thrown when no value exists. When using the custom overload, add one more verification: **the exception-creating supplier is invoked only on the empty branch**.
 
-## 2. Hợp đồng chính xác của hai overload
+## 2. Exact Contract of Both Overloads
 
-| Cách gọi | Nhánh present | Nhánh empty | Có từ |
+| Call | Present Branch | Empty Branch | Since |
 | --- | --- | --- | --- |
-| `optional.orElseThrow()` | Trả giá trị kiểu `T` | Ném `NoSuchElementException` | Java 10 |
-| `optional.orElseThrow(exceptionSupplier)` | Trả giá trị kiểu `T`, **không gọi supplier** | Gọi supplier để lấy và ném ngoại lệ `X` | Java 8 |
+| `optional.orElseThrow()` | Returns value of type `T` | Throws `NoSuchElementException` | Java 10 |
+| `optional.orElseThrow(exceptionSupplier)` | Returns value of type `T`, **does not call supplier** | Calls supplier to obtain and throw exception `X` | Java 8 |
 
-Các chữ ký trong Javadoc:
+Javadoc signatures:
 
 ```java
 public T orElseThrow();
@@ -37,110 +37,110 @@ public <X extends Throwable> T orElseThrow(
         Supplier<? extends X> exceptionSupplier) throws X;
 ```
 
-Đây là **chữ ký API**, không phải các phương thức bạn phải tự triển khai.
+These are **API signatures**, not methods you have to implement yourself.
 
-Với overload thứ nhất, lớp ngoại lệ `NoSuchElementException` là **một phần hợp đồng**. Không nên phụ thuộc vào chuỗi thông điệp cụ thể của ngoại lệ này trong test, vì hợp đồng API không bắt buộc một nội dung message cố định.
+For the first overload, the `NoSuchElementException` class is **part of the contract**. Do not depend on a specific message string for this exception in tests, because the API contract does not mandate fixed message text.
 
-Với overload thứ hai, đối tượng exception chỉ cần được tạo **nếu Optional rỗng**. Supplier có thể là constructor reference như `IllegalArgumentException::new` hoặc lambda chứa ngữ cảnh:
+For the second overload, the exception object only needs to be created **if Optional is empty**. The supplier can be a constructor reference like `IllegalArgumentException::new` or a lambda carrying context:
 
 ```java
 String name = optional.orElseThrow(
-        () -> new IllegalArgumentException("Không tìm thấy tên"));
+        () -> new IllegalArgumentException("Name not found"));
 ```
 
-Ở đoạn minh họa này, `optional` được giả định có kiểu `Optional<String>`.
+In this illustrative snippet, `optional` is assumed to have type `Optional<String>`.
 
-**Nếu supplier là `null` hoặc trả về `null` và Optional rỗng**, overload thứ hai ném `NullPointerException`. Ở nhánh có giá trị, supplier không được gọi. Dù vậy, truyền supplier `null` không phải một thiết kế nên chủ động sử dụng.
+**If the supplier is `null` or returns `null` when Optional is empty**, the second overload throws `NullPointerException`. On the present branch, the supplier is not called. Even so, passing a `null` supplier is not a design you should intentionally use.
 
-## 3. Chuẩn bị hai đầu vào kiểm thử độc lập
+## 3. Preparing Two Independent Test Inputs
 
-Để test có tính quyết định, không nên dựa vào database, mạng hoặc dữ liệu có thể thay đổi. Tạo hai Optional ngay trong test:
+To keep tests deterministic, do not depend on a database, network, or mutable external data. Create both Optionals directly in the test:
 
 ```java
 Optional<String> present = Optional.of("ready");
 Optional<String> empty = Optional.empty();
 ```
 
-Một số cách tạo trạng thái:
+Ways states are constructed:
 
-| Biểu thức | Trạng thái | Gọi `orElseThrow()` |
+| Expression | State | Calling `orElseThrow()` |
 | --- | --- | --- |
-| `Optional.of("A")` | Có `"A"` | Trả `"A"` |
-| `Optional.of("")` | Có **chuỗi rỗng** `""` | Trả `""`, **không ném** |
-| `Optional.empty()` | Không có giá trị | Ném `NoSuchElementException` |
-| `Optional.ofNullable(null)` | Không có giá trị | Ném `NoSuchElementException` |
-| `Optional.ofNullable("A")` | Có `"A"` | Trả `"A"` |
-| `Optional.of(null)` | **Ném `NullPointerException` ngay lúc tạo** | Chưa đến bước gọi `orElseThrow()` |
+| `Optional.of("A")` | Has `"A"` | Returns `"A"` |
+| `Optional.of("")` | Has **empty string** `""` | Returns `""`, **does not throw** |
+| `Optional.empty()` | Has no value | Throws `NoSuchElementException` |
+| `Optional.ofNullable(null)` | Has no value | Throws `NoSuchElementException` |
+| `Optional.ofNullable("A")` | Has `"A"` | Returns `"A"` |
+| `Optional.of(null)` | **Throws `NullPointerException` at creation time** | Never reaches `orElseThrow()` |
 
-**Điểm dễ nhầm:** `Optional.of("")` là **present**, không phải empty. Chuỗi rỗng, số `0`, `false` hoặc danh sách rỗng vẫn có thể là những **giá trị hợp lệ** chứa trong Optional nếu kiểu tương ứng cho phép.
+**Point of confusion:** `Optional.of("")` is **present**, not empty. An empty string, the number `0`, `false`, or an empty list can still be valid **values** held inside an Optional when the type permits them.
 
-`Optional.empty()` đại diện cho sự vắng mặt. Không kiểm tra nó bằng `== Optional.empty()` vì API không hứa một instance singleton theo identity; khi cần biết trạng thái, dùng `isPresent()`, `isEmpty()` hoặc trực tiếp kiểm thử hành vi.
+`Optional.empty()` represents absence. Do not check it with `== Optional.empty()` because the API does not promise a singleton instance by identity; when checking state, use `isPresent()`, `isEmpty()`, or test behavior directly.
 
-## 4. Nhánh present: kiểm tra giá trị trả về, không chỉ kiểm tra “không lỗi”
+## 4. Present Branch: Verify the Returned Value, Not Just "No Error"
 
-Một test yếu có thể chỉ gọi:
+A weak test might only call:
 
 ```java
 Optional.of("ready").orElseThrow();
 ```
 
-Nó chứng minh lời gọi không ném ngoại lệ trong lần chạy ấy, nhưng **không xác nhận giá trị trả về đúng**. Test tốt nên so sánh kết quả với dữ liệu mong đợi:
+That proves the call did not throw during that run, yet **fails to confirm the returned value is right**. Good tests compare the result against expected data:
 
 ```java
 var input = Optional.of("ready");
 var actual = input.orElseThrow();
 
 if (!"ready".equals(actual)) {
-    throw new AssertionError("Sai giá trị ở nhánh present");
+    throw new AssertionError("Wrong value on present branch");
 }
 ```
 
-Nếu Optional chứa object có thuộc tính nghiệp vụ, hãy xác minh các thuộc tính quan trọng:
+If the Optional holds an object with business properties, verify the important properties:
 
 ```java
 record User(long id, String name) {}
 
 var user = Optional.of(new User(7, "An")).orElseThrow();
-// Kiểm tra user.id() == 7 và user.name().equals("An").
+// Verify user.id() == 7 and user.name().equals("An").
 ```
 
-Đây là đoạn minh họa; `record User` nên khai báo ở cấp lớp hoặc phù hợp với ngữ cảnh Java, còn các câu lệnh có `var` phải đặt trong block/phương thức.
+This is an illustrative snippet; `record User` should be declared at class level or where appropriate in Java, while statements with `var` must sit inside a block/method.
 
-**Khuyến nghị:** ở nhánh thành công, test **đúng giá trị hoặc trạng thái object được trả về**. Nếu chỉ dùng `assertDoesNotThrow(...)` mà không kiểm tra kết quả, một thay đổi ngoài ý muốn có thể không bị phát hiện.
+**Recommendation:** on the success branch, test **the exact returned value or object state**. If you only use `assertDoesNotThrow(...)` without inspecting the result, an unintended change could go unnoticed.
 
-## 5. Nhánh empty: xác minh đúng kiểu ngoại lệ
+## 5. Empty Branch: Verify the Exact Exception Type
 
-Với overload không tham số:
+With the no-parameter overload:
 
 ```java
 Optional<String> empty = Optional.empty();
 
-// Lời gọi sau ném NoSuchElementException:
+// The following call throws NoSuchElementException:
 empty.orElseThrow();
 ```
 
-Khi viết unit test, không gọi trực tiếp rồi coi việc test bị crash là thành công. Cần bọc trong một assertion **mong đợi đúng ngoại lệ**. Với JUnit Jupiter:
+When writing unit tests, do not call it directly and treat a crashed test as passing. Wrap it in an assertion **expecting the exact exception**. With JUnit Jupiter:
 
 ```java
 assertThrows(NoSuchElementException.class,
         () -> Optional.<String>empty().orElseThrow());
 ```
 
-Đây là đoạn **JUnit minh họa**, cần dependency và test runner JUnit Jupiter; cần static import `assertThrows`, import `NoSuchElementException`, `Optional`.
+This is an **illustrative JUnit snippet**, requiring JUnit Jupiter dependencies and test runner; it needs static import `assertThrows` and imports for `NoSuchElementException`, `Optional`.
 
-Lưu ý:
+Notes:
 
-- `Optional.<String>empty()` cung cấp kiểu rõ ràng khi cần; không ảnh hưởng trạng thái empty.
-- `assertThrows(NoSuchElementException.class, executable)` thành công khi hành động ném đúng lớp ngoại lệ hoặc một lớp con tương thích.
-- Nếu không có ngoại lệ, assertion **thất bại**.
-- Nếu ném một ngoại lệ không phù hợp, assertion cũng **thất bại**.
-- Không nên bắt `NoSuchElementException` rồi **bỏ qua** trong test vì cách đó có thể khiến test thành công dù lời gọi không ném gì.
+- `Optional.<String>empty()` provides an explicit type when needed; it does not alter the empty state.
+- `assertThrows(NoSuchElementException.class, executable)` succeeds when the action throws that exact exception class or a compatible subclass.
+- If no exception is thrown, the assertion **fails**.
+- If an incompatible exception is thrown, the assertion also **fails**.
+- Do not catch `NoSuchElementException` and **ignore** it in a test, because that lets the test pass even if the call threw nothing.
 
-Nếu yêu cầu kiểm tra **chính xác lớp ngoại lệ**, JUnit Jupiter còn có `assertThrowsExactly`. Với hợp đồng `orElseThrow()`, dùng `assertThrows(NoSuchElementException.class, ...)` thường đủ và dễ hiểu.
+If checking the **exact exception class** is required, JUnit Jupiter also offers `assertThrowsExactly`. For the `orElseThrow()` contract, `assertThrows(NoSuchElementException.class, ...)` is usually sufficient and easy to read.
 
-## 6. Kiểm thử overload tùy chỉnh: loại, thông điệp và sự lười tạo exception
+## 6. Testing the Custom Overload: Type, Message, and Lazy Exception Creation
 
-Giả sử API cần ném `IllegalArgumentException` khi không tìm thấy user:
+Suppose the API must throw `IllegalArgumentException` when a user is not found:
 
 ```java
 var missing = Optional.<String>empty();
@@ -149,13 +149,13 @@ String value = missing.orElseThrow(
         () -> new IllegalArgumentException("User 99 not found"));
 ```
 
-Lời gọi này ném `IllegalArgumentException` có thông điệp do **ứng dụng tự thiết kế**. Trong test nên xác minh:
+This call throws `IllegalArgumentException` with an **application-designed message**. Tests should verify:
 
-1. **Đúng loại exception** khi empty.
-2. **Đúng thông điệp hoặc thuộc tính nghiệp vụ** nếu message là một phần hợp đồng đã đặt ra.
-3. **Không tạo exception** nếu Optional có giá trị.
+1. **Exact exception type** when empty.
+2. **Exact message or business properties** if the message is part of the established contract.
+3. **No exception created** if Optional has a value.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 var error = assertThrows(IllegalArgumentException.class,
@@ -165,11 +165,11 @@ var error = assertThrows(IllegalArgumentException.class,
 assertEquals("User 99 not found", error.getMessage());
 ```
 
-Vì chính ứng dụng đặt message trên nên kiểm tra chuỗi này là hợp lý nếu nó quan trọng. Điều đó khác với việc cố kiểm tra một message JDK không cam kết.
+Because the application itself set that message, asserting that string is reasonable when it matters. That differs from trying to assert an unguaranteed JDK message.
 
-### Kiểm tra supplier có thực sự lazy không?
+### Checking Whether the Supplier Is Truly Lazy
 
-Supplier của overload tùy chỉnh **không được gọi** ở nhánh present. Có thể kiểm tra rõ bằng một counter:
+The custom overload's supplier **must not be called** on the present branch. You can verify this explicitly with a counter:
 
 ```java
 var calls = new AtomicInteger();
@@ -183,41 +183,41 @@ var result = Optional.of("ready").orElseThrow(() -> {
 // calls.get() == 0
 ```
 
-Đoạn minh họa cần `import java.util.concurrent.atomic.AtomicInteger;`.
+This snippet requires `import java.util.concurrent.atomic.AtomicInteger;`.
 
-Sau đó gọi nhánh empty bằng một supplier tương đương để xác minh counter tăng:
+Then invoke the empty branch with an equivalent supplier to verify the counter increments:
 
 ```java
-// Bọc trong assertThrows ở bài test:
+// Wrap in assertThrows in a test:
 Optional.<String>empty().orElseThrow(() -> {
     calls.incrementAndGet();
     return new IllegalStateException("missing");
 });
 
-// Nếu ngoại lệ được bắt đúng, calls.get() tăng từ 0 thành 1.
+// If the exception is properly caught, calls.get() increments from 0 to 1.
 ```
 
-Không gọi các câu lệnh trên nối tiếp nhau ngoài test có xử lý ngoại lệ: lời gọi empty sẽ ném trước khi chuyển sang câu lệnh kế tiếp.
+Do not place those statements consecutively outside a test with exception handling: the empty call will throw before reaching subsequent statements.
 
-**Tại sao nên test sự lazy?** Một lời gọi supplier có thể tạo exception với message tốn công tính toán hoặc có side effect ngoài ý muốn. Hợp đồng của `orElseThrow(exceptionSupplier)` là **chỉ yêu cầu exception khi thực sự không có giá trị**; test giúp phòng việc code bị viết lại thành một đường xử lý gọi supplier sớm.
+**Why test laziness?** A supplier call might build an exception with a costly message or unintended side effects. The contract of `orElseThrow(exceptionSupplier)` is **to request an exception only when no value truly exists**; tests guard against code being refactored into a path that invokes the supplier eagerly.
 
-## 7. Ma trận kiểm thử tối thiểu
+## 7. Minimum Test Matrix
 
-| Trường hợp | Dữ liệu | Hành vi kỳ vọng | Assertion trọng tâm |
+| Case | Data | Expected Behavior | Core Assertion |
 | --- | --- | --- | --- |
-| Không tham số, present | `Optional.of("A")` | Trả `"A"` | So sánh giá trị |
-| Không tham số, empty | `Optional.empty()` | `NoSuchElementException` | `assertThrows` |
-| Tùy chỉnh, present | `Optional.of("A")` | Trả `"A"`, supplier không gọi | Giá trị + số lần gọi `0` |
-| Tùy chỉnh, empty | `Optional.empty()` | Ném exception do supplier sinh ra | Loại, message, số lần gọi `1` |
-| Giá trị là chuỗi rỗng | `Optional.of("")` | Trả `""`, không ném | So sánh chuỗi rỗng |
-| Đầu vào nullable | `Optional.ofNullable(null)` | Tạo empty, sau đó ném `NoSuchElementException` khi unwrap | Test riêng hai bước |
-| Lỗi tại lúc tạo Optional | `Optional.of(null)` | Ném `NullPointerException` **trước** unwrap | Không quy lỗi cho `orElseThrow` |
+| No-parameter, present | `Optional.of("A")` | Returns `"A"` | Value comparison |
+| No-parameter, empty | `Optional.empty()` | `NoSuchElementException` | `assertThrows` |
+| Custom, present | `Optional.of("A")` | Returns `"A"`, supplier not called | Value + call count `0` |
+| Custom, empty | `Optional.empty()` | Throws supplier-produced exception | Type, message, call count `1` |
+| Value is empty string | `Optional.of("")` | Returns `""`, does not throw | Empty string comparison |
+| Nullable input | `Optional.ofNullable(null)` | Creates empty, then throws `NoSuchElementException` on unwrap | Test the two steps separately |
+| Error at Optional creation | `Optional.of(null)` | Throws `NullPointerException` **before** unwrap | Do not blame `orElseThrow` |
 
-**Nguyên tắc:** mỗi test nên có một mục đích rõ và một đầu vào quyết định. Không cần mô phỏng nhiều trạng thái ngẫu nhiên mới kiểm tra được hợp đồng của `Optional`.
+**Principle:** each test should have one clear purpose and deterministic inputs. You do not need to simulate many random states to verify the `Optional` contract.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: chạy test không cần thư viện ngoài
+## 8. Complete Java 17+ Program: Running Tests Without External Libraries
 
-Tạo tệp `OptionalBranchesDemo.java`:
+Create the file `OptionalBranchesDemo.java`:
 
 ```java
 import java.util.NoSuchElementException;
@@ -256,18 +256,18 @@ public class OptionalBranchesDemo {
     }
 
     public static void main(String[] args) {
-        // Nhánh 1: có dữ liệu => trả đúng object/value
+        // Branch 1: data present => returns exact object/value
         var user = findUser(7).orElseThrow();
         require("An".equals(user.name()), "present branch");
         System.out.println("present=" + user.name());
 
-        // Nhánh 2: không có dữ liệu => NoSuchElementException
+        // Branch 2: no data => NoSuchElementException
         var missing = expectException(NoSuchElementException.class,
                 () -> findUser(99).orElseThrow());
         System.out.println(
                 "empty=" + missing.getClass().getSimpleName());
 
-        // Nhánh empty với exception nghiệp vụ được cung cấp
+        // Empty branch with supplied domain exception
         var customized = expectException(
                 IllegalArgumentException.class,
                 () -> findUser(99).orElseThrow(
@@ -277,7 +277,7 @@ public class OptionalBranchesDemo {
                 customized.getMessage()), "custom message");
         System.out.println("custom=" + customized.getMessage());
 
-        // Supplier phải không được gọi ở nhánh có dữ liệu
+        // Supplier must not be called on the present branch
         var callCount = new AtomicInteger();
         var alreadyThere = findUser(7).orElseThrow(() -> {
             callCount.incrementAndGet();
@@ -288,7 +288,7 @@ public class OptionalBranchesDemo {
         System.out.println(
                 "supplier.presentCalls=" + callCount.get());
 
-        // Supplier chỉ được gọi khi empty
+        // Supplier is called only when empty
         expectException(IllegalStateException.class,
                 () -> findUser(99).orElseThrow(() -> {
                     callCount.incrementAndGet();
@@ -299,13 +299,13 @@ public class OptionalBranchesDemo {
         System.out.println(
                 "supplier.emptyCalls=" + callCount.get());
 
-        // ofNullable(null) tạo empty, không phải present-null
+        // ofNullable(null) creates empty, not present-null
         expectException(NoSuchElementException.class,
                 () -> Optional.<String>ofNullable(null)
                         .orElseThrow());
         System.out.println("nullInput=NoSuchElementException");
 
-        // "" vẫn là giá trị hiện diện
+        // "" is still a present value
         var emptyString = Optional.of("").orElseThrow();
         require(emptyString.isEmpty(),
                 "empty string is a present value");
@@ -317,14 +317,14 @@ public class OptionalBranchesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac OptionalBranchesDemo.java
 java OptionalBranchesDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 present=An
@@ -337,22 +337,22 @@ emptyStringPresent=true
 tests=PASS
 ```
 
-**Cách đọc output và vai trò của từng assertion:**
+**How to read the output and the role of each assertion:**
 
-- `present=An` chỉ xuất hiện sau khi kiểm tra tên của object trả về.
-- `empty=NoSuchElementException` cho biết test đã bắt đúng lớp ngoại lệ ở nhánh vắng giá trị.
-- `custom=User 99 not found` xác nhận cả ngoại lệ tùy chỉnh và thông điệp do ứng dụng đặt.
-- `supplier.presentCalls=0` chứng minh không gọi supplier khi Optional chứa giá trị.
-- `supplier.emptyCalls=1` chứng minh supplier được gọi đúng một lần để tạo ngoại lệ khi Optional rỗng.
-- `nullInput=NoSuchElementException` chứng minh `ofNullable(null)` tạo empty trước khi gọi `orElseThrow`.
-- `emptyStringPresent=true` nhắc rằng chuỗi rỗng là một **giá trị**, không phải một Optional rỗng.
-- `tests=PASS` chỉ được in khi các kiểm tra phía trên không ném `AssertionError`.
+- `present=An` appears only after checking the returned object's name.
+- `empty=NoSuchElementException` indicates the test caught the exact exception class on the absent branch.
+- `custom=User 99 not found` confirms both the custom exception and the application-set message.
+- `supplier.presentCalls=0` proves the supplier was not invoked when the Optional contained a value.
+- `supplier.emptyCalls=1` proves the supplier was invoked once to build the exception when Optional was empty.
+- `nullInput=NoSuchElementException` proves `ofNullable(null)` creates empty before `orElseThrow` is called.
+- `emptyStringPresent=true` serves as a reminder that an empty string is a **value**, not an empty Optional.
+- `tests=PASS` prints only when none of the checks above threw `AssertionError`.
 
-Trong chương trình này, helper `expectException` **bắt ngoại lệ mong đợi**, nhưng **ném AssertionError** nếu xảy ra loại khác hoặc không có ngoại lệ. Đây là khác biệt quan trọng so với kiểu `try/catch` trống khiến test dễ cho kết quả sai.
+In this program, the `expectException` helper **catches the expected exception**, while **throwing AssertionError** if another type occurs or no exception is thrown. This is an important contrast to an empty `try/catch` that can silently let a test pass erroneously.
 
-## 9. Viết unit test với JUnit Jupiter
+## 9. Writing Unit Tests with JUnit Jupiter
 
-Trong dự án có dependency và test runner **JUnit Jupiter**, nên dùng assertion chuyên dụng thay vì tự viết helper. Ví dụ tệp `OptionalBranchesTest.java`:
+In a project with **JUnit Jupiter** dependencies and test runner, use dedicated assertions instead of writing custom helpers. Example file `OptionalBranchesTest.java`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -420,18 +420,18 @@ class OptionalBranchesTest {
 }
 ```
 
-**Phạm vi chạy:** tệp JUnit này cần thư viện `org.junit.jupiter` và test engine/runner được cấu hình bằng Maven, Gradle hoặc IDE. Nó không phải chương trình chạy độc lập bằng lệnh `java OptionalBranchesTest` như ví dụ ở phần 8; không cần `main` vì JUnit tìm các phương thức có `@Test`.
+**Execution scope:** this JUnit file requires `org.junit.jupiter` libraries and a test engine/runner configured via Maven, Gradle, or an IDE. It is not a standalone program run with `java OptionalBranchesTest` like the section 8 example; no `main` is needed because JUnit discovers `@Test` methods.
 
-- `assertDoesNotThrow` làm rõ nhánh thành công; `assertEquals` xác minh giá trị.
-- `assertThrows` xác minh nhánh lỗi; lấy exception trả về để kiểm tra thông điệp do ứng dụng kiểm soát.
-- Mỗi test tạo state riêng, không phụ thuộc thứ tự chạy hay kết quả các test khác.
-- Test tính lazy kiểm tra riêng cả present và empty; không trộn vào một test khó đọc.
+- `assertDoesNotThrow` makes the success branch explicit; `assertEquals` verifies the value.
+- `assertThrows` verifies the failure branch; capture the returned exception to inspect application-controlled messages.
+- Each test creates isolated state, independent of execution order or other test outcomes.
+- Laziness tests check present and empty separately instead of mixing them into one hard-to-read test.
 
-**Lưu ý phiên bản:** cú pháp annotation `@Test`, `assertEquals`, `assertThrows` và `assertDoesNotThrow` thuộc mô hình JUnit Jupiter hiện hành. Đọc tài liệu JUnit dành cho dependency của dự án; không dùng lệnh biên dịch JUnit thuần khi classpath chưa được cấu hình.
+**Version note:** `@Test`, `assertEquals`, `assertThrows`, and `assertDoesNotThrow` annotations and assertions belong to the current JUnit Jupiter model. Consult the JUnit documentation for your project's dependency; do not use plain `javac` commands for JUnit without configuring the classpath.
 
-## 10. Test ở lớp API: thật sự gọi nguồn nào tạo Optional?
+## 10. Testing at the API Layer: Which Source Actually Produces the `Optional`?
 
-Nhiều lỗi chỉ xuất hiện khi method trả `Optional` được triển khai sai. Giả sử repository:
+Many bugs surface only when the method returning `Optional` is implemented incorrectly. Suppose a repository has:
 
 ```java
 static Optional<String> findLabel(long id) {
@@ -442,32 +442,32 @@ static Optional<String> findLabel(long id) {
 }
 ```
 
-Đoạn minh họa đặt trong một lớp, cần `import java.util.Optional;`.
+This illustrative snippet is placed inside a class and requires `import java.util.Optional;`.
 
-Hãy tách **hai hợp đồng**:
+Separate **two contracts**:
 
-1. **Hợp đồng repository:** với id tồn tại, trả `Optional.of(label)`; với id không tồn tại, trả `Optional.empty()`, **không trả `null` thay cho Optional**.
-2. **Hợp đồng phía gọi:** gọi `findLabel(id).orElseThrow()` trả label nếu có và ném `NoSuchElementException` nếu empty.
+1. **Repository contract:** for an existing ID, return `Optional.of(label)`; for a non-existent ID, return `Optional.empty()`, **never returning `null` instead of Optional**.
+2. **Caller contract:** calling `findLabel(id).orElseThrow()` returns the label if present and throws `NoSuchElementException` if empty.
 
-Việc test thẳng `Optional.of("An").orElseThrow()` là một **unit test của API Optional**. Nếu đang test service thực tế, cần test cả cách service/repository tạo Optional và xử lý giá trị vắng mặt, có thể dùng fake repository hoặc stub để chủ động điều khiển hai nhánh. Đừng cho rằng vì `Optional` của JDK đã hoạt động đúng nên service của bạn chắc chắn dùng nó đúng.
+Testing `Optional.of("An").orElseThrow()` directly is a **unit test of the Optional API**. When testing a real service, test both how the service/repository produces the Optional and how it handles absent values, using a fake repository or stub to deterministically control both branches. Do not assume that because the JDK's `Optional` works, your service uses it correctly.
 
-Ví dụ các ranh giới thường cần cả hai nhánh: tìm user theo id, tìm cấu hình bắt buộc, tra khóa trong Map, hoặc tìm phần tử đầu tiên thỏa điều kiện.
+Examples of boundaries commonly needing both branches: finding a user by ID, finding a required config key, looking up a Map key, or finding the first element matching a condition.
 
-## 11. Bốn điều kiện biên cần phân biệt
+## 11. Four Boundary Conditions to Distinguish
 
-### 11.1. `Optional.ofNullable(null)` khác `Optional.of(null)`
+### 11.1. `Optional.ofNullable(null)` Differs from `Optional.of(null)`
 
 ```java
 Optional<String> a = Optional.ofNullable(null);
 // a.isEmpty() == true
-// a.orElseThrow() ném NoSuchElementException
+// a.orElseThrow() throws NoSuchElementException
 
-// Optional.of(null); // Ném NullPointerException NGAY khi gọi of(...)
+// Optional.of(null); // Throws NullPointerException IMMEDIATELY when calling of(...)
 ```
 
-Cần nêu rõ **lỗi xảy ra ở bước nào**. Không quy `NullPointerException` của `Optional.of(null)` thành kết quả của `orElseThrow()`.
+State clearly **at which step the error occurs**. Do not attribute `Optional.of(null)`'s `NullPointerException` to `orElseThrow()`.
 
-### 11.2. Có giá trị nhưng giá trị “rỗng” theo nghiệp vụ
+### 11.2. Present Value That Is Business-"Empty"
 
 ```java
 var a = Optional.of("");
@@ -475,10 +475,10 @@ var b = Optional.of(0);
 var c = Optional.of(false);
 var d = Optional.of(List.of());
 
-// Tất cả đều có giá trị. orElseThrow() không ném.
+// All of these are present. orElseThrow() does not throw.
 ```
 
-`Optional` chỉ biểu diễn **có/không có đối tượng giá trị khác null**, không tự kiểm tra “chuỗi có ký tự không?”, “số có dương không?” hoặc “list có phần tử không?”. Muốn “chuỗi trắng” trở thành trạng thái empty, cần thể hiện điều đó trong pipeline:
+`Optional` models only **the presence or absence of a non-null value object**; it does not automatically check "does the string have characters?", "is the number positive?", or "does the list have elements?". To turn a "blank string" into an empty state, express that in the pipeline:
 
 ```java
 Optional<String> clean = Optional.of("   ")
@@ -486,28 +486,28 @@ Optional<String> clean = Optional.of("   ")
         .filter(s -> !s.isEmpty());
 
 // clean.isEmpty() == true
-// clean.orElseThrow() ném NoSuchElementException
+// clean.orElseThrow() throws NoSuchElementException
 ```
 
-Đó là kết quả của **quy tắc filter do ứng dụng cung cấp**, không phải cơ chế tự động của `orElseThrow`.
+That is the result of **application-supplied filter rules**, not an automatic feature of `orElseThrow`.
 
-### 11.3. Supplier không hợp lệ
+### 11.3. Invalid Supplier
 
 ```java
 var missing = Optional.<String>empty();
 
 // missing.orElseThrow((java.util.function.Supplier<RuntimeException>) null);
-// Ném NullPointerException vì supplier là null khi Optional empty.
+// Throws NullPointerException because supplier is null when Optional is empty.
 
 // missing.orElseThrow(() -> null);
-// Ném NullPointerException vì supplier trả về null.
+// Throws NullPointerException because supplier returns null.
 ```
 
-Với Optional **có giá trị**, supplier không cần được gọi. Dù vậy, code sạch nên cung cấp một supplier hợp lệ ngay từ đầu. Test không nên dùng supplier null như một “thủ thuật” để xác minh laziness khi một counter hoặc test double có thể làm ý định rõ hơn.
+With a **present** Optional, the supplier does not need to be invoked. Still, clean code should pass a valid supplier from the start. Tests should not use a null supplier as a "trick" to verify laziness when a counter or test double makes the intent clearer.
 
-### 11.4. Ngoại lệ tùy chỉnh có thể là checked exception
+### 11.4. Custom Exceptions Can Be Checked Exceptions
 
-Overload `orElseThrow(Supplier<? extends X>)` cho phép `X extends Throwable`, không chỉ exception runtime. Ví dụ:
+The `orElseThrow(Supplier<? extends X>)` overload permits `X extends Throwable`, not only runtime exceptions. Example:
 
 ```java
 static String requireData(Optional<String> input)
@@ -517,19 +517,19 @@ static String requireData(Optional<String> input)
 }
 ```
 
-Đây là phương thức minh họa đặt trong một lớp, cần `java.util.Optional`. Vì `IOException` là checked exception, phương thức bao ngoài phải **khai báo hoặc xử lý** nó theo quy tắc Java. Nhánh có giá trị vẫn trả String mà không tạo exception.
+This is an illustrative method inside a class requiring `java.util.Optional`. Since `IOException` is a checked exception, the enclosing method must **declare or handle** it under Java rules. The present branch still returns the String without creating an exception.
 
-## 12. Khi nào nên dùng `orElseThrow` thay vì các cách xử lý khác?
+## 12. When to Use `orElseThrow` Instead of Other Handlers
 
-| Ý định nghiệp vụ | API thường phù hợp | Nhánh empty |
+| Business Intent | Usually Appropriate API | Empty Branch |
 | --- | --- | --- |
-| Thiếu giá trị là lỗi; chấp nhận `NoSuchElementException` | `orElseThrow()` | Ném `NoSuchElementException` |
-| Thiếu giá trị là lỗi có ngữ cảnh | `orElseThrow(() -> new DomainException(...))` | Ném exception từ supplier |
-| Thiếu giá trị có fallback cố định | `orElse(defaultValue)` | Trả fallback |
-| Thiếu giá trị cần tính fallback khi cần | `orElseGet(() -> computeDefault())` | Chỉ lúc empty mới gọi supplier |
-| Thiếu giá trị cần được xử lý mềm | `ifPresentOrElse(...)`, `map`/`flatMap`, hoặc giữ Optional | Không nhất thiết ném exception |
+| Missing value is an error; `NoSuchElementException` is acceptable | `orElseThrow()` | Throws `NoSuchElementException` |
+| Missing value is a contextual error | `orElseThrow(() -> new DomainException(...))` | Throws exception from supplier |
+| Missing value has a fixed fallback | `orElse(defaultValue)` | Returns fallback |
+| Missing value needs on-demand fallback calculation | `orElseGet(() -> computeDefault())` | Calls supplier only when empty |
+| Missing value needs soft handling | `ifPresentOrElse(...)`, `map`/`flatMap`, or keep Optional | Does not necessarily throw |
 
-Chẳng hạn, trong một API **bắt buộc** phải có cấu hình:
+For example, in an API where configuration is **mandatory**:
 
 ```java
 var config = findRequiredConfig(key)
@@ -537,54 +537,54 @@ var config = findRequiredConfig(key)
                 "Required config is absent"));
 ```
 
-Nếu việc không tìm thấy là một trạng thái bình thường, dùng exception có thể làm code gọi phức tạp và tạo điều khiển luồng bằng lỗi không cần thiết. Khi đó trả tiếp `Optional` hoặc dùng fallback là lựa chọn hợp lý hơn.
+If not finding the value is normal, throwing exceptions complicates calling code and introduces unnecessary exception-driven control flow. Returning `Optional` or using a fallback is better then.
 
-**Đừng nhầm `orElse` với `orElseGet`:** đối số của `orElse(fallbackExpression)` được đánh giá khi gọi phương thức theo quy tắc biểu thức Java, ngay cả nếu Optional có giá trị; `orElseGet(supplier)` chỉ gọi supplier khi empty. Điều này tương tự tính lazy của exceptionSupplier ở `orElseThrow(exceptionSupplier)`, nhưng khác **hành động**: một bên trả fallback, bên kia ném ngoại lệ.
+**Do not confuse `orElse` with `orElseGet`:** the argument to `orElse(fallbackExpression)` is evaluated at call time under Java expression rules, even when Optional has a value; `orElseGet(supplier)` calls the supplier only when empty. That mirrors the laziness of `exceptionSupplier` in `orElseThrow(exceptionSupplier)`, though the **action** differs: one returns a fallback, the other throws an exception.
 
-## 13. Những lỗi trong unit test và cách khắc phục
+## 13. Unit Test Mistakes and How to Fix Them
 
-| Cách test hoặc giả định sai | Hậu quả | Cách viết đúng |
+| Wrong Test Practice or Assumption | Consequence | Correct Approach |
 | --- | --- | --- |
-| Chỉ test `Optional.of(value).orElseThrow()` | Bỏ sót nhánh empty | Có test riêng `Optional.empty()` |
-| Chỉ kiểm tra “không ném” mà không assert giá trị | Có thể bỏ qua giá trị trả về sai | `assertEquals(expected, actual)` |
-| Gọi `Optional.empty().orElseThrow()` trong test mà không `assertThrows` | Test thất bại vì exception dù đó là kết quả mong đợi | Dùng `assertThrows(NoSuchElementException.class, ...)` |
-| `try { call(); } catch (NoSuchElementException ignored) {}` | Test vẫn qua nếu `call()` không ném | Dùng `assertThrows` hoặc helper có nhánh fail khi không ném |
-| Assert message cố định của `NoSuchElementException` no-arg | Phụ thuộc chi tiết không phải hợp đồng ổn định | Assert lớp exception |
-| Kỳ vọng `Optional.of("")` là empty | Nhầm giá trị rỗng với vắng mặt | Test riêng empty string và `Optional.empty()` |
-| Dùng `Optional.of(null)` để tạo empty | Ném `NullPointerException` trước khi unwrap | Dùng `Optional.empty()` hoặc `ofNullable(null)` |
-| Supplier có side effect nhưng không test nhánh present | Có thể bỏ sót việc gọi supplier quá sớm | Đếm số lần gọi; present phải là `0` |
-| Lấy `Optional.empty() == otherEmpty` để khẳng định trạng thái | Identity không phải hợp đồng của Optional | Dùng `isEmpty()` hoặc kiểm tra hành vi |
-| Biến `Optional<T>` do method trả về lại là `null` | NPE khi gọi method trên tham chiếu null, không phải NoSuchElementException của empty | Sửa hợp đồng method: trả `Optional.empty()` |
-| Một test phụ thuộc DB/mạng và thời điểm chạy chỉ để kiểm tra Optional | Kết quả không xác định, khó tái lập | Dùng đầu vào dựng trực tiếp/fake repository |
-| Coi `get()` là cách khuyến nghị khi chắc chắn có giá trị | Javadoc ưu tiên `orElseThrow()` để thể hiện ý định | Dùng `orElseThrow()` khi thiếu giá trị là lỗi |
+| Testing only `Optional.of(value).orElseThrow()` | Misses the empty branch | Add a dedicated `Optional.empty()` test |
+| Checking only "does not throw" without asserting the value | Could miss a wrong return value | `assertEquals(expected, actual)` |
+| Calling `Optional.empty().orElseThrow()` in a test without `assertThrows` | Test fails due to the exception even though that is expected | Use `assertThrows(NoSuchElementException.class, ...)` |
+| `try { call(); } catch (NoSuchElementException ignored) {}` | Test still passes if `call()` throws nothing | Use `assertThrows` or a helper that fails when nothing is thrown |
+| Asserting a fixed message on no-arg `NoSuchElementException` | Depends on an unstable non-contract detail | Assert the exception class |
+| Expecting `Optional.of("")` to be empty | Confuses an empty value with absence | Test empty string and `Optional.empty()` separately |
+| Using `Optional.of(null)` to create empty | Throws `NullPointerException` before unwrap | Use `Optional.empty()` or `ofNullable(null)` |
+| Supplier has side effects but present branch isn't tested | Might miss eager supplier invocation | Count invocations; present must be `0` |
+| Checking `Optional.empty() == otherEmpty` to verify state | Identity is not part of Optional's contract | Use `isEmpty()` or test behavior |
+| A method returning `Optional<T>` actually returns `null` | NPE when invoking method on null reference, not empty's `NoSuchElementException` | Fix method contract: return `Optional.empty()` |
+| Depending on DB/network/timing just to test Optional | Non-deterministic, hard to reproduce | Use direct inputs or fake repositories |
+| Treating `get()` as recommended when value is sure to exist | Javadoc prefers `orElseThrow()` to state intent | Use `orElseThrow()` when missing value is an error |
 
-## 14. Quy tắc thiết kế test ổn định và có thể bảo trì
+## 14. Rules for Writing Stable, Maintainable Tests
 
-1. **Arrange / Act / Assert:** tạo `Optional` rõ ràng, thực hiện đúng một lời gọi, rồi kiểm tra giá trị hoặc exception.
-2. **Mỗi nhánh có ít nhất một test:** present, empty; thêm kiểm tra supplier laziness khi dùng overload.
-3. **Không assert chi tiết JDK không hứa:** ví dụ message chính xác của exception mặc định hoặc identity của `Optional.empty()`.
-4. **Với thông điệp do ứng dụng đặt:** có thể assert thông điệp nếu nó là hợp đồng cần giữ.
-5. **Kiểm tra bất biến của side effect:** supplier custom phải chỉ chạy khi empty.
-6. **Dùng dữ liệu quyết định:** `Optional.of(...)` và `Optional.empty()` hoặc fake repository không phụ thuộc IO.
-7. **Đặt tên test nêu hành vi:** `returnsValueWhenPresent`, `throwsWhenEmpty`, `doesNotCallSupplierWhenPresent`.
-8. **Chú ý trường hợp “present nhưng rỗng theo nghiệp vụ”:** chuỗi rỗng, list rỗng, số `0`... cần được phân biệt với Optional không chứa giá trị.
-9. **Không biến mọi empty thành exception:** việc coi thiếu dữ liệu là lỗi hay trạng thái được phép phải do hợp đồng nghiệp vụ quyết định.
-10. **Nếu dùng checked exception:** kiểm tra chữ ký `throws`/cách xử lý đúng trong code production và test.
+1. **Arrange / Act / Assert:** build the `Optional` clearly, make one exact call, then verify the value or exception.
+2. **At least one test per branch:** present, empty; add a supplier-laziness check when using the overload.
+3. **Do not assert unpromised JDK details:** e.g., exact message text of the default exception or object identity of `Optional.empty()`.
+4. **For application-defined messages:** asserting the message is appropriate when it is a contract to preserve.
+5. **Verify side-effect invariants:** custom suppliers must execute only when empty.
+6. **Use deterministic data:** `Optional.of(...)` and `Optional.empty()`, or fake repositories without I/O dependencies.
+7. **Name tests after behavior:** `returnsValueWhenPresent`, `throwsWhenEmpty`, `doesNotCallSupplierWhenPresent`.
+8. **Watch out for "present yet business-empty" cases:** empty strings, empty lists, `0`, etc., must be distinguished from an Optional holding no value.
+9. **Do not turn every empty into an exception:** let the business contract decide whether missing data is an error or permitted state.
+10. **If using checked exceptions:** verify proper `throws` signatures/handling in both production code and tests.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Câu 1: Hai nhánh cơ bản
+### Question 1: Two Basic Branches
 
 ```java
 Optional<Integer> a = Optional.of(42);
 Optional<Integer> b = Optional.empty();
 ```
 
-Điều gì xảy ra với `a.orElseThrow()` và `b.orElseThrow()`?
+What happens with `a.orElseThrow()` and `b.orElseThrow()`?
 
-**Đáp án:** `a.orElseThrow()` trả `42`; `b.orElseThrow()` ném `NoSuchElementException`. Nên test giá trị của `a` và loại exception của `b`.
+**Answer:** `a.orElseThrow()` returns `42`; `b.orElseThrow()` throws `NoSuchElementException`. Tests should check `a`'s value and `b`'s exception type.
 
-### Câu 2: Supplier có được gọi không?
+### Question 2: Is the Supplier Called?
 
 ```java
 var calls = new AtomicInteger();
@@ -594,13 +594,13 @@ var a = Optional.of("ok").orElseThrow(() -> {
 });
 ```
 
-Sau lời gọi, `calls.get()` là bao nhiêu?
+After the call, what is `calls.get()`?
 
-**Đáp án:** `0`, vì Optional có `"ok"`; không cần tạo exception. `a` có giá trị `"ok"`.
+**Answer:** `0`, because Optional has `"ok"`; no exception needs to be created. `a` holds `"ok"`.
 
-### Câu 3: Vì sao một assertion bắt exception là cần thiết?
+### Question 3: Why Is an Exception-Asserting Check Necessary?
 
-Một người viết test:
+Someone writes a test:
 
 ```java
 try {
@@ -609,46 +609,46 @@ try {
 }
 ```
 
-Test này có xác minh nhánh empty không?
+Does this test verify the empty branch?
 
-**Đáp án:** Không. Không có ngoại lệ nào phát sinh, nhưng test vẫn chạy hết mà không báo sai. Cần một `assertThrows`/helper thất bại nếu không ném exception và phải gọi với `Optional.empty()`.
+**Answer:** No. No exception is thrown, yet the test finishes without failing. It needs `assertThrows` or a helper that fails if no exception is thrown, and must be called with `Optional.empty()`.
 
-### Câu 4: Present có phải là dữ liệu hợp lệ về nghiệp vụ?
+### Question 4: Is Present Always Business-Valid Data?
 
 ```java
 String text = Optional.of("").orElseThrow();
 ```
 
-Có lỗi không?
+Is there an error?
 
-**Đáp án:** Không. `Optional` chứa chuỗi rỗng `""`, nên `orElseThrow()` trả chuỗi ấy. Nếu ứng dụng cấm chuỗi rỗng, cần `filter` hoặc validator riêng trước khi unwrap.
+**Answer:** No. `Optional` contains the empty string `""`, so `orElseThrow()` returns that string. If the application forbids empty strings, apply `filter` or a dedicated validator before unwrapping.
 
-### Câu 5: Empty có thông điệp riêng
+### Question 5: Empty with a Custom Message
 
-Muốn thiếu user ném `IllegalArgumentException("user 9 missing")`, viết thế nào?
+How do you throw `IllegalArgumentException("user 9 missing")` when a user is missing?
 
-**Đáp án:**
+**Answer:**
 
 ```java
 var user = lookup(9).orElseThrow(
         () -> new IllegalArgumentException("user 9 missing"));
 ```
 
-Đây là đoạn minh họa, giả định `lookup` trả `Optional<User>` phù hợp. Test nên kiểm tra đúng loại `IllegalArgumentException` và message do ứng dụng cung cấp, đồng thời có test nhánh present chứng minh supplier không bị gọi.
+This is an illustrative snippet assuming `lookup` returns an appropriate `Optional<User>`. Tests should check the exact `IllegalArgumentException` type and application-supplied message, along with a present-branch test proving the supplier is not called.
 
-## Kết luận
+## Conclusion
 
-Với `Optional.orElseThrow()` của Java 10+, cần kiểm thử **đủ hai nhánh**:
+For Java 10+'s `Optional.orElseThrow()`, test **both branches thoroughly**:
 
-- **Present:** trả đúng giá trị; không ném ngoại lệ.
-- **Empty:** ném đúng `NoSuchElementException`.
+- **Present:** returns the exact value; throws no exception.
+- **Empty:** throws the exact `NoSuchElementException`.
 
-Với `orElseThrow(exceptionSupplier)`, còn phải đảm bảo **supplier chỉ chạy ở nhánh empty**, tạo đúng exception tùy chỉnh và thông điệp khi hợp đồng yêu cầu. `Optional.ofNullable(null)` tạo empty, trong khi `Optional.of("")` vẫn chứa một giá trị; phân biệt các trường hợp này giúp test không bỏ sót tình huống biên.
+With `orElseThrow(exceptionSupplier)`, also ensure **the supplier runs only on the empty branch**, creating the exact custom exception and message when required by the contract. `Optional.ofNullable(null)` yields empty, while `Optional.of("")` still holds a value; distinguishing these cases keeps tests from missing edge cases.
 
-Mã ví dụ có thể kiểm chứng hoàn toàn bằng Java 17+ không phụ thuộc thư viện ngoài; trong dự án sử dụng JUnit Jupiter, `assertEquals`, `assertThrows` và `assertDoesNotThrow` giúp các yêu cầu trở thành những assertion rõ ràng, dễ bảo trì.
+All example code can be verified purely with Java 17+ and no external libraries; in projects using JUnit Jupiter, `assertEquals`, `assertThrows`, and `assertDoesNotThrow` turn these requirements into clear, maintainable assertions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 26 — `Optional.orElseThrow()` và overload có `Supplier`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html#orElseThrow()): hiện hành, không tham số từ Java 10; hành vi khi present/empty và tùy chỉnh exception.
-- [Java SE 26 — `Optional.of`, `ofNullable`, `empty`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html): cách tạo trạng thái có/không có giá trị và lưu ý identity.
-- [JUnit — Tài liệu hiện hành về JUnit Jupiter](https://docs.junit.org/current/user-guide/): cách viết test với `@Test`, `assertEquals`, `assertThrows` và `assertDoesNotThrow`.
+- [Java SE 26 — `Optional.orElseThrow()` and the `Supplier` overload](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html#orElseThrow()): current, no-parameter since Java 10; present/empty behavior and exception customization.
+- [Java SE 26 — `Optional.of`, `ofNullable`, `empty`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html): creating present/empty states and identity notes.
+- [JUnit — Current JUnit Jupiter documentation](https://docs.junit.org/current/user-guide/): how to write tests with `@Test`, `assertEquals`, `assertThrows`, and `assertDoesNotThrow`.

@@ -1,94 +1,94 @@
-# Bật ZGC bằng -XX:+UseZGC trên tổ hợp JDK và nền tảng được hỗ trợ
+# Enabling ZGC with -XX:+UseZGC on Supported JDK and Platform Combinations
 
-> **Chương:** GC và độ trễ  
-> **Phạm vi:** Bật Z Garbage Collector (ZGC) trên HotSpot, xác minh tổ hợp JDK/kiến trúc hệ điều hành, cấu hình heap và kiểm tra độ trễ sau khi khởi chạy. Bài phân biệt ZGC trong Java 16 với Generational ZGC trên JDK hiện đại; không dùng tùy chọn thử nghiệm cũ cho runtime đã phát hành chính thức.
+> **Chapter:** GC and Latency  
+> **Scope:** Enabling the Z Garbage Collector (ZGC) on HotSpot, verifying JDK/OS architecture combinations, configuring the heap, and checking latency after startup. This lesson distinguishes ZGC in Java 16 from Generational ZGC on modern JDKs; do not use legacy experimental options on official production runtimes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích trường hợp ZGC phù hợp và những đánh đổi về CPU, throughput, bộ nhớ.
-2. Kiểm tra JDK, JVM vendor, hệ điều hành và kiến trúc trước khi bật ZGC.
-3. Xác định nền tảng upstream hỗ trợ ZGC từ JDK 16 và các nền tảng được bổ sung sau đó.
-4. Bật ZGC bằng -XX:+UseZGC mà không thêm cờ thử nghiệm không còn cần thiết.
-5. Phân biệt ZGC không phân thế hệ ở JDK 16, Generational ZGC trên JDK 21–22 và mặc định từ JDK 23.
-6. Chọn -Xms, -Xmx và các tùy chọn liên quan dựa trên workload.
-7. Xác minh collector đang chạy và đọc GC log, số liệu heap cùng độ trễ ứng dụng.
-8. Xây dựng quy trình thử nghiệm trước khi đưa ZGC vào production.
+1. Explain when ZGC is appropriate and the trade-offs involving CPU, throughput, and memory.
+2. Check the JDK, JVM vendor, operating system, and architecture before enabling ZGC.
+3. Identify upstream platforms supporting ZGC starting in JDK 16 and platforms added later.
+4. Enable ZGC with `-XX:+UseZGC` without adding experimental flags that are no longer needed.
+5. Distinguish non-generational ZGC in JDK 16, Generational ZGC on JDK 21–22, and the default starting in JDK 23.
+6. Choose `-Xms`, `-Xmx`, and related options based on workload.
+7. Verify the active collector and read GC logs, heap metrics, and application latency.
+8. Build a testing workflow before rolling ZGC out to production.
 
-## 1. ZGC giải quyết vấn đề gì?
+## 1. What Problem Does ZGC Solve?
 
-ZGC là garbage collector của HotSpot được thiết kế cho ứng dụng cần độ trễ thấp. Phần lớn công việc tốn thời gian của collector được thực hiện đồng thời với các luồng ứng dụng, nhờ đó giảm thời gian ứng dụng phải dừng để chờ GC.
+ZGC is a HotSpot garbage collector designed for applications requiring low latency. Most of the collector's time-consuming work is performed concurrently with application threads, thereby reducing the time the application must pause waiting for GC.
 
-ZGC thường đáng để đánh giá khi:
+ZGC is often worth evaluating when:
 
-- Ứng dụng có yêu cầu nghiêm ngặt về p99 hoặc p999 latency.
-- Heap lớn và các khoảng dừng GC của collector hiện tại ảnh hưởng đến response time.
-- Dịch vụ tương tác cần giữ thời gian phản hồi ổn định trong lúc thu gom rác.
-- Workload có đủ CPU và memory headroom cho công việc GC đồng thời.
+- The application has strict p99 or p999 latency requirements.
+- The heap is large and GC pauses from the current collector affect response times.
+- Interactive services need to keep response times steady during garbage collection.
+- The workload has sufficient CPU and memory headroom for concurrent GC work.
 
-ZGC không phải lựa chọn mặc định tốt nhất cho mọi ứng dụng. Công việc đồng thời sử dụng CPU trong khi ứng dụng vẫn chạy, vì vậy throughput có thể thấp hơn hoặc cần thêm tài nguyên so với collector tối ưu throughput. ZGC cũng cần đủ dung lượng heap để ứng dụng tiếp tục cấp phát trong khi GC đang xử lý.
+ZGC is not the best default choice for every application. Concurrent work uses CPU while the application is running, so throughput may be lower or require additional resources compared to a throughput-oriented collector. ZGC also needs enough heap capacity for the application to keep allocating while GC processes memory.
 
-Oracle mô tả ZGC là collector có thời gian pause tối đa dưới một millisecond trong tài liệu JDK hiện đại. Đây là mục tiêu thiết kế của collector, không phải cam kết SLA cho mọi workload, phần cứng hoặc mọi thành phần của ứng dụng. Độ trễ tổng thể còn chịu ảnh hưởng của lock contention, I/O, scheduling, safepoint khác và hoạt động của hệ điều hành.
+Oracle describes ZGC as a collector with maximum pause times under one millisecond in modern JDK documentation. This is a design goal of the collector, not an SLA guarantee for every workload, hardware setup, or application component. Overall latency is still affected by lock contention, I/O, scheduling, other safepoints, and operating system activity.
 
-## 2. ZGC là collector của HotSpot
+## 2. ZGC Is a HotSpot Collector
 
--XX:+UseZGC là tùy chọn của HotSpot VM. Không suy luận rằng mọi JVM implementation hoặc mọi bản phân phối Java đều cung cấp ZGC chỉ vì chúng có cùng số phiên bản Java.
+`-XX:+UseZGC` is a HotSpot VM option. Do not infer that every JVM implementation or Java distribution provides ZGC simply because they share the same Java version number.
 
-Trước khi cấu hình, xác định:
+Before configuring, identify:
 
-- JVM thực tế là HotSpot hay một implementation khác.
-- Vendor và build đang chạy.
-- Phiên bản JDK và bản cập nhật.
-- Hệ điều hành và kiến trúc CPU.
-- Bản phân phối JDK có build ZGC cho tổ hợp đó hay không.
+- Whether the actual JVM is HotSpot or another implementation.
+- The vendor and build running.
+- The JDK version and update.
+- The operating system and CPU architecture.
+- Whether the JDK distribution builds ZGC for that combination.
 
-ZGC đã trở thành tính năng production-ready từ JDK 15 theo JEP 377. Do đó, với JDK 16 trở lên trên HotSpot build có hỗ trợ, bật ZGC bằng -XX:+UseZGC; không cần thêm -XX:+UnlockExperimentalVMOptions chỉ để bật ZGC.
+ZGC became a production-ready feature in JDK 15 under JEP 377. Therefore, on JDK 16 and later on supported HotSpot builds, enable ZGC with `-XX:+UseZGC`; there is no need to add `-XX:+UnlockExperimentalVMOptions` just to enable ZGC.
 
-## 3. Kiểm tra tổ hợp JDK và nền tảng
+## 3. Checking JDK and Platform Combinations
 
-ZGC được hỗ trợ theo tổ hợp hệ điều hành và kiến trúc, không chỉ theo tên hệ điều hành. Bảng dưới đây thể hiện mốc hỗ trợ của upstream OpenJDK HotSpot:
+ZGC is supported by operating system and architecture combination, not by operating system name alone. The table below shows upstream OpenJDK HotSpot support milestones:
 
-| Hệ điều hành | Kiến trúc | Bắt đầu được hỗ trợ production | Có trong JDK 16? |
+| Operating System | Architecture | Production Support Started | Present in JDK 16? |
 | --- | --- | --- | --- |
-| Linux | x64 | JDK 15 | Có |
-| Linux | AArch64 | JDK 15 | Có |
-| Linux | PowerPC | JDK 18 | Không |
-| macOS | x64 | JDK 15 | Có |
-| macOS | AArch64 (Apple Silicon) | JDK 17 | Không |
-| Windows | x64 | JDK 15 | Có |
-| Windows | AArch64 | JDK 16 | Có |
+| Linux | x64 | JDK 15 | Yes |
+| Linux | AArch64 | JDK 15 | Yes |
+| Linux | PowerPC | JDK 18 | No |
+| macOS | x64 | JDK 15 | Yes |
+| macOS | AArch64 (Apple Silicon) | JDK 17 | No |
+| Windows | x64 | JDK 15 | Yes |
+| Windows | AArch64 | JDK 16 | Yes |
 
-Lưu ý khi dùng bảng:
+Notes when using the table:
 
-- Đây là mốc hỗ trợ của upstream ZGC; vendor có thể phát hành bộ JDK với tập nền tảng và chính sách hỗ trợ riêng.
-- Một tổ hợp có trong mã nguồn upstream không bảo đảm mọi vendor đều phát hành binary cho tổ hợp đó.
-- Trên Windows x64, tài liệu OpenJDK nêu yêu cầu Windows 10 version 1803 hoặc Windows Server 2019 trở lên.
-- Với macOS AArch64, hỗ trợ bắt đầu từ JDK 17; không suy ngược rằng JDK 16 đã hỗ trợ Apple Silicon.
-- Linux PowerPC được bổ sung từ JDK 18, không có trong JDK 16.
+- These are upstream ZGC support milestones; vendors may ship JDK builds with their own platform sets and support policies.
+- A combination existing in upstream source does not guarantee every vendor releases binaries for that combination.
+- On Windows x64, OpenJDK documentation states Windows 10 version 1803 or Windows Server 2019 or later is required.
+- For macOS AArch64, support began in JDK 17; do not assume JDK 16 already supported Apple Silicon.
+- Linux PowerPC was added in JDK 18 and was not in JDK 16.
 
-Nếu triển khai JDK 25 hoặc một bản JDK mới hơn, vẫn phải kiểm tra ma trận hỗ trợ của vendor và binary cụ thể. Không lấy mốc hỗ trợ lịch sử làm bằng chứng rằng một bản Linux distribution, kernel hoặc CPU bất kỳ đều được nhà cung cấp chứng nhận.
+If deploying JDK 25 or a newer JDK release, still check your vendor's support matrix and specific binary. Do not treat historical support milestones as proof that any arbitrary Linux distribution, kernel, or CPU is certified by a vendor.
 
-### Kiểm tra môi trường trước khi bật
+### Checking the Environment Before Enabling
 
-Chạy bằng đúng executable mà service sẽ sử dụng:
+Run using the exact executable the service will use:
 
 ```bash
 java -version
 java -XshowSettings:properties -version
 ```
 
-Ghi lại ít nhất:
+Record at least:
 
-- java.vendor
-- java.vm.name
-- java.vm.version
-- os.name
-- os.arch
-- JDK feature version và update/build
-- Đường dẫn binary thực tế của service
+- `java.vendor`
+- `java.vm.name`
+- `java.vm.version`
+- `os.name`
+- `os.arch`
+- JDK feature version and update/build
+- Actual path to the service's binary
 
-Có thể in các thông tin cơ bản từ ứng dụng:
+You can print basic info from an application:
 
 ```java
 public final class RuntimeInfo {
@@ -103,27 +103,27 @@ public final class RuntimeInfo {
 }
 ```
 
-Kết quả từ máy build không thay thế việc kiểm tra runtime production. Container, service manager hoặc script khởi chạy có thể sử dụng một binary Java khác với binary nằm đầu PATH.
+Results from a build machine do not replace checking the production runtime. Containers, service managers, or startup scripts may invoke a different Java binary than the one first on `PATH`.
 
-## 4. Bật ZGC bằng -XX:+UseZGC
+## 4. Enabling ZGC with -XX:+UseZGC
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 java -XX:+UseZGC -jar application.jar
 ```
 
-Để đặt giới hạn heap và bật GC logging:
+To set heap limits and enable GC logging:
 
 ```bash
 java -XX:+UseZGC -Xms2g -Xmx8g -Xlog:gc* -jar application.jar
 ```
 
-Các giá trị 2g và 8g chỉ là ví dụ minh họa. Hãy chọn heap dựa trên live set, tốc độ cấp phát, giới hạn container và memory budget của máy.
+The values `2g` and `8g` are illustrative examples only. Size the heap based on live set, allocation rate, container limits, and machine memory budget.
 
-### Bật ZGC trong script service
+### Enabling ZGC in a Service Script
 
-Ví dụ script Linux:
+Linux script example:
 
 ```bash
 #!/usr/bin/env bash
@@ -135,125 +135,125 @@ exec /opt/jdk/bin/java \
   -jar /opt/myapp/application.jar
 ```
 
-Đảm bảo thư mục log tồn tại và user chạy service có quyền ghi. Nếu ứng dụng chạy trong container, đặt heap phù hợp với memory limit của container; không cấp -Xmx bằng toàn bộ giới hạn bộ nhớ vì JVM còn cần native memory, thread stack, metaspace, code cache và các thành phần khác.
+Ensure the log directory exists and the service user has write permissions. If the application runs in a container, set heap appropriately for the container memory limit; do not set `-Xmx` equal to the entire memory limit because the JVM also needs native memory, thread stacks, metaspace, code cache, and other components.
 
-### Bật ZGC trong PowerShell
+### Enabling ZGC in PowerShell
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" -XX:+UseZGC -Xms2g -Xmx8g -Xlog:gc* -jar .\application.jar
 ```
 
-Dùng đúng JDK đã xác minh có hỗ trợ ZGC trên Windows và kiến trúc CPU mục tiêu.
+Use the exact JDK verified to support ZGC on Windows and the target CPU architecture.
 
-## 5. Khác biệt giữa ZGC Java 16 và Generational ZGC hiện đại
+## 5. Differences Between Java 16 ZGC and Modern Generational ZGC
 
-Tên tùy chọn bật collector vẫn là -XX:+UseZGC, nhưng chế độ ZGC đã phát triển qua các phiên bản:
+The collector option name remains `-XX:+UseZGC`, but ZGC modes have evolved across releases:
 
-| Phiên bản JDK | Chế độ ZGC |
+| JDK Version | ZGC Mode |
 | --- | --- |
-| JDK 16–20 | ZGC không phân thế hệ |
-| JDK 21–22 | Có ZGC không phân thế hệ và Generational ZGC; bật Generational ZGC bằng -XX:+ZGenerational |
-| JDK 23 | Generational ZGC trở thành mặc định; chế độ không phân thế hệ bị deprecated |
-| JDK 24 trở lên | Chỉ còn Generational ZGC; chế độ không phân thế hệ đã bị loại bỏ |
+| JDK 16–20 | Non-generational ZGC |
+| JDK 21–22 | Both non-generational ZGC and Generational ZGC; enable Generational ZGC with `-XX:+ZGenerational` |
+| JDK 23 | Generational ZGC becomes default; non-generational mode is deprecated |
+| JDK 24 and later | Generational ZGC only; non-generational mode removed |
 
 ### JDK 16
 
-Trong JDK 16, bật ZGC bằng:
+In JDK 16, enable ZGC with:
 
 ```bash
 java -XX:+UseZGC -Xmx8g -Xlog:gc* -jar application.jar
 ```
 
-Đây là ZGC không phân thế hệ. Không thêm -XX:+ZGenerational; tùy chọn này chưa có trong JDK 16.
+This is non-generational ZGC. Do not add `-XX:+ZGenerational`; that option did not exist in JDK 16.
 
 ### JDK 21–22
 
-Generational ZGC được giới thiệu trong JDK 21. Nếu muốn bật chế độ mới trên các bản JDK 21–22, dùng:
+Generational ZGC was introduced in JDK 21. If you want to enable the new mode on JDK 21–22 releases, use:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational -Xmx8g -Xlog:gc* -jar application.jar
 ```
 
-Đây là khác biệt phiên bản cần biết khi đọc cấu hình cũ. Không sao chép tùy chọn này sang JDK 24 trở lên.
+This is a version difference to keep in mind when reading older configurations. Do not copy this option to JDK 24 or later.
 
-### JDK 23 trở lên
+### JDK 23 and Later
 
-Từ JDK 23, Generational ZGC là mặc định khi chọn ZGC. Từ JDK 24, chế độ không phân thế hệ bị loại bỏ theo JEP 490. Vì vậy, trên JDK hiện đại, lệnh thông thường chỉ cần:
+Starting in JDK 23, Generational ZGC is the default when ZGC is selected. Starting in JDK 24, non-generational mode was removed under JEP 490. Thus, on modern JDKs, the command usually only needs:
 
 ```bash
 java -XX:+UseZGC -Xmx8g -Xlog:gc* -jar application.jar
 ```
 
-Không truyền -XX:+ZGenerational trên JDK 24 trở lên; tùy chọn này đã bị loại bỏ cùng chế độ cũ. Cũng không dùng tùy chọn thử nghiệm hoặc cờ unlock từ giai đoạn ZGC còn experimental trong JDK 11–14.
+Do not pass `-XX:+ZGenerational` on JDK 24 or later; that option was removed along with the legacy mode. Also do not use experimental options or unlock flags from when ZGC was experimental in JDK 11–14.
 
-## 6. Xác minh JVM đã bật ZGC
+## 6. Verifying the JVM Has Enabled ZGC
 
-Việc lệnh khởi chạy không báo lỗi chưa đủ để xác nhận ứng dụng đang chạy với collector mong muốn. Kiểm tra cả flag và log của tiến trình thực tế.
+A launch command succeeding without errors is not enough to confirm the application is running with the intended collector. Check both the flags and logs of the actual process.
 
-### Kiểm tra tùy chọn JVM
+### Checking JVM Options
 
-Có thể chạy một tiến trình ngắn:
+You can run a short-lived process:
 
 ```bash
 java -XX:+UseZGC -version
 ```
 
-Lệnh này kiểm tra runtime chấp nhận tùy chọn và khởi động được. Nó chưa kiểm tra tải ứng dụng, classpath, native library hoặc khả năng vận hành lâu dài.
+This command verifies that the runtime accepts the option and can start. It does not test application load, classpath, native libraries, or long-term operation.
 
-### Kiểm tra flag của tiến trình
+### Checking Process Flags
 
-Tìm PID của ứng dụng và xem flag:
+Find the application's PID and view flags:
 
 ```bash
 jcmd <pid> VM.flags -all
 ```
 
-Kiểm tra giá trị UseZGC trong danh sách. Có thể dùng jcmd với đúng user hoặc quyền truy cập tiến trình theo chính sách hệ điều hành.
+Check the `UseZGC` value in the list. Run `jcmd` with the appropriate user or process permissions per OS policy.
 
-### Kiểm tra GC log
+### Checking GC Logs
 
-Khởi chạy với:
+Launch with:
 
 ```bash
 -Xlog:gc*
 ```
 
-Trong log, xác nhận collector là ZGC và theo dõi các chu kỳ GC. Log cũng giúp nhận biết lỗi khởi tạo collector hoặc các cảnh báo liên quan tới heap.
+In the logs, confirm the collector is ZGC and observe GC cycles. Logs also help spot collector initialization errors or heap-related warnings.
 
-Không chỉ dựa vào một dòng log đầu tiên. Hãy quan sát trong lúc ứng dụng thực hiện workload đại diện.
+Do not rely only on the first log line. Observe while the application executes a representative workload.
 
-## 7. Chọn kích thước heap phù hợp
+## 7. Choosing an Appropriate Heap Size
 
-Đối với ZGC, -Xmx là một trong những tham số quan trọng nhất. Vì phần lớn công việc GC chạy đồng thời, heap phải chứa được live set và có đủ headroom cho các allocation trong thời gian GC xử lý.
+For ZGC, `-Xmx` is one of the most important parameters. Because most GC work runs concurrently, the heap must hold the live set and provide enough headroom for allocations while GC is processing.
 
-Cần xem xét:
+Consider:
 
-- Live set sau khi ứng dụng đã warm-up.
-- Allocation rate ở tải bình thường và tải đỉnh.
-- Các đợt tăng allocation đột ngột.
-- Thời gian cần để ZGC hoàn tất chu kỳ.
-- CPU dành cho ứng dụng và GC.
-- Giới hạn bộ nhớ của máy hoặc container.
-- Native memory ngoài Java heap.
+- Live set after the application has warmed up.
+- Allocation rate at normal and peak load.
+- Sudden allocation bursts.
+- Time needed for ZGC to complete a cycle.
+- CPU available for the application and GC.
+- Memory limit of the host or container.
+- Native memory outside the Java heap.
 
-Nếu heap quá nhỏ, ứng dụng có thể phải chờ GC thu hồi bộ nhớ hoặc gặp allocation stall. Nếu heap quá lớn, tiến trình có thể chiếm nhiều RAM hơn cần thiết và ảnh hưởng mật độ triển khai.
+If the heap is too small, the application may have to wait for GC to reclaim memory or suffer allocation stalls. If the heap is too large, the process may consume more RAM than necessary and reduce deployment density.
 
-### Ví dụ cấu hình heap
+### Heap Configuration Example
 
 ```bash
 java -XX:+UseZGC -Xms2g -Xmx8g -jar application.jar
 ```
 
-- -Xms2g: heap ban đầu.
-- -Xmx8g: giới hạn tối đa của heap.
+- `-Xms2g`: initial heap size.
+- `-Xmx8g`: maximum heap limit.
 
-Đây không phải giá trị mặc định hay khuyến nghị chung. Đo live set và allocation rate trước khi chọn thông số.
+These are neither defaults nor universal recommendations. Measure live set and allocation rate before choosing parameters.
 
 ### SoftMaxHeapSize
 
-ZGC hỗ trợ giới hạn mềm -XX:SoftMaxHeapSize. JVM cố gắng giữ heap ở dưới mức này nhưng vẫn có thể tăng tới -Xmx nếu cần để tránh ứng dụng bị đình trệ vì thiếu chỗ cấp phát.
+ZGC supports the soft limit `-XX:SoftMaxHeapSize`. The JVM tries to keep the heap below this level while still allowing growth up to `-Xmx` if needed to avoid stalling the application due to lack of allocation space.
 
-Ví dụ:
+Example:
 
 ```bash
 java -XX:+UseZGC \
@@ -262,22 +262,22 @@ java -XX:+UseZGC \
   -jar application.jar
 ```
 
-Ở đây 6 GB là mục tiêu mềm và 8 GB là giới hạn cứng. Không dùng soft limit thấp hơn live set thực tế rồi kỳ vọng ZGC có thể duy trì nó mà không ảnh hưởng hiệu năng.
+Here, 6 GB is the soft target and 8 GB is the hard limit. Do not set a soft limit lower than the actual live set and expect ZGC to maintain it without impacting performance.
 
-## 8. Cân bằng độ trễ với việc trả bộ nhớ về hệ điều hành
+## 8. Balancing Latency with Returning Memory to the OS
 
-ZGC có thể uncommit heap memory không còn dùng và trả lại cho hệ điều hành. Cơ chế này giúp giảm footprint khi ứng dụng nhàn rỗi hoặc nhu cầu bộ nhớ giảm.
+ZGC can uncommit unused heap memory and return it to the operating system. This mechanism helps reduce footprint when the application is idle or memory demand drops.
 
-Các tùy chọn liên quan gồm:
+Related options include:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| -XX:+ZUncommit | Bật việc uncommit vùng heap không dùng; mặc định bật |
-| -XX:ZUncommitDelay | Thời gian vùng memory phải không được dùng trước khi đủ điều kiện uncommit; mặc định thường là 300 giây |
-| -Xms | Mức heap tối thiểu/ban đầu |
-| -Xmx | Mức heap tối đa |
+| `-XX:+ZUncommit` | Enables uncommitting unused heap regions; enabled by default |
+| `-XX:ZUncommitDelay` | Time a memory region must remain unused before becoming eligible to uncommit; default is typically 300 seconds |
+| `-Xms` | Minimum/initial heap level |
+| `-Xmx` | Maximum heap level |
 
-Việc commit/uncommit trong lúc ứng dụng chạy có thể ảnh hưởng latency do thao tác quản lý bộ nhớ và page fault. Với workload cực kỳ nhạy độ trễ, có thể thử cố định heap bằng -Xms bằng -Xmx và pre-touch memory lúc khởi động:
+Committing/uncommitting while the application runs can affect latency due to memory management operations and page faults. For extremely latency-sensitive workloads, you can try fixing heap size with `-Xms` equal to `-Xmx` and pre-touching memory at startup:
 
 ```bash
 java -XX:+UseZGC \
@@ -288,25 +288,25 @@ java -XX:+UseZGC \
   -jar application.jar
 ```
 
-Cấu hình này yêu cầu đủ RAM ngay khi khởi động và làm tăng thời gian khởi tạo. Khi -Xms bằng -Xmx, heap không thể co xuống dưới mức tối thiểu, nên khả năng trả heap về hệ điều hành bị giới hạn. Chỉ chọn sau khi đo trên máy có memory budget phù hợp.
+This configuration requires full RAM upfront at startup and increases startup time. When `-Xms` equals `-Xmx`, the heap cannot shrink below the minimum, limiting the ability to return heap memory to the OS. Choose this only after measuring on a machine with a suitable memory budget.
 
-## 9. Bật logging và theo dõi độ trễ
+## 9. Enabling Logging and Monitoring Latency
 
-Unified logging là cách hiện hành để quan sát GC trên các JDK hiện đại.
+Unified logging is the current way to observe GC on modern JDKs.
 
-### GC log cơ bản
+### Basic GC Log
 
 ```bash
 java -XX:+UseZGC -Xlog:gc -jar application.jar
 ```
 
-### GC log chi tiết hơn
+### More Detailed GC Log
 
 ```bash
 java -XX:+UseZGC -Xlog:gc* -jar application.jar
 ```
 
-Có thể ghi log vào file với timestamp:
+You can log to a file with timestamps:
 
 ```bash
 java -XX:+UseZGC \
@@ -314,154 +314,153 @@ java -XX:+UseZGC \
   -jar application.jar
 ```
 
-Không bật mức log quá chi tiết trong production mà không kiểm tra lượng log, chi phí I/O và chính sách lưu trữ.
+Do not enable overly verbose logging in production without checking log volume, I/O cost, and retention policies.
 
-### Các chỉ số cần quan sát
+### Metrics to Observe
 
-| Chỉ số | Vì sao cần theo dõi |
+| Metric | Why Monitor |
 | --- | --- |
-| GC pause duration | Xác nhận thời gian dừng ứng dụng trong các pha GC |
-| GC cycle duration | Cho biết thời gian một chu kỳ thu gom hoàn tất |
-| Allocation rate | Đánh giá tốc độ ứng dụng tạo object |
-| Live set | Dung lượng object còn sống sau GC |
-| Heap used/committed | Phân biệt bộ nhớ đang dùng và đã commit |
-| CPU utilization | Xác định chi phí GC đồng thời có cạnh tranh CPU không |
-| Allocation stalls | Phát hiện ứng dụng phải chờ GC cấp phát/reclaim |
-| p50, p95, p99, p999 latency | Đo tác động GC lên trải nghiệm thực tế |
-| Throughput | Đảm bảo giảm pause không làm mất quá nhiều năng lực xử lý |
+| GC pause duration | Confirms how long GC phases pause the application |
+| GC cycle duration | Shows how long a collection cycle takes to complete |
+| Allocation rate | Evaluates how fast the application creates objects |
+| Live set | Volume of live objects remaining after GC |
+| Heap used/committed | Distinguishes memory in use vs. memory committed |
+| CPU utilization | Determines whether concurrent GC CPU cost competes for CPU |
+| Allocation stalls | Detects when the application must wait for GC to allocate/reclaim |
+| p50, p95, p99, p999 latency | Measures GC impact on actual experience |
+| Throughput | Ensures reducing pauses does not lose too much processing capacity |
 
-ZGC có thể giảm pause nhưng không tự sửa allocation rate quá cao, object retention, lock contention hoặc I/O chậm. Đọc GC log cùng application metrics để tìm nguyên nhân.
+ZGC can reduce pauses, but it does not automatically fix excessive allocation rates, object retention, lock contention, or slow I/O. Read GC logs together with application metrics to find root causes.
 
-## 10. Đánh giá ZGC so với collector khác
+## 10. Evaluating ZGC vs. Other Collectors
 
-| Tiêu chí | ZGC | G1 | Parallel GC |
+| Criterion | ZGC | G1 | Parallel GC |
 | --- | --- | --- | --- |
-| Mục tiêu chính | Độ trễ rất thấp | Cân bằng throughput và pause goal | Throughput cao |
-| Công việc GC | Phần lớn đồng thời | Phần lớn đồng thời, có các pha dừng | Thu gom song song với pause |
-| CPU overhead | Có thể cao hơn do concurrent work | Phụ thuộc workload | Tập trung vào thời gian GC |
-| Phù hợp | Dịch vụ nhạy p99/p999, heap lớn | Ứng dụng tổng quát cần cân bằng | Batch hoặc workload ưu tiên throughput |
-| Đánh đổi | Cần CPU và heap headroom | Pause có thể dài hơn ZGC | Pause có thể dài hơn nhưng throughput tốt |
+| Primary goal | Very low latency | Balance throughput and pause goals | High throughput |
+| GC work | Mostly concurrent | Mostly concurrent, with pause phases | Parallel collection with pauses |
+| CPU overhead | Can be higher due to concurrent work | Workload-dependent | Concentrated during GC time |
+| Best suited for | p99/p999-sensitive services, large heaps | General applications needing balance | Batch or throughput-first workloads |
+| Trade-offs | Needs CPU and heap headroom | Pauses can be longer than ZGC | Pauses can be longer, but good throughput |
 
-Không đổi sang ZGC chỉ vì heap lớn hoặc vì tên collector có chữ low latency. Hãy so sánh bằng workload thực tế và cùng giới hạn tài nguyên.
+Do not switch to ZGC just because the heap is large or because the collector description mentions low latency. Compare using real workloads and identical resource limits.
 
-## 11. Những tình huống ZGC có thể không phù hợp
+## 11. Situations Where ZGC May Not Be Suitable
 
-- Ứng dụng có heap nhỏ và không có yêu cầu pause nghiêm ngặt.
-- Máy bị giới hạn CPU; concurrent GC cạnh tranh với luồng ứng dụng.
-- Container có memory limit thấp, không đủ heap headroom và native memory.
-- Batch workload ưu tiên throughput hơn latency.
-- Runtime/vendor build không hỗ trợ tổ hợp OS/CPU.
-- Ứng dụng có allocation rate vượt khả năng xử lý của GC.
-- Độ trễ chủ yếu đến từ database, network, lock hoặc thread scheduling thay vì GC.
+- Applications with small heaps and no strict pause requirements.
+- CPU-constrained machines where concurrent GC competes with application threads.
+- Containers with low memory limits lacking enough heap headroom and native memory.
+- Batch workloads prioritizing throughput over latency.
+- Runtime/vendor builds that do not support the OS/CPU combination.
+- Applications whose allocation rate exceeds GC's processing capacity.
+- Latency coming primarily from databases, networks, locks, or thread scheduling rather than GC.
 
-Trong các trường hợp đó, hãy giữ collector hiện tại làm baseline, đo số liệu rồi thử ZGC trong môi trường có thể lặp lại.
+In those cases, keep the current collector as a baseline, measure metrics, and then test ZGC in a repeatable environment.
 
-## 12. Lỗi thường gặp khi bật ZGC
+## 12. Common Errors When Enabling ZGC
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Unrecognized VM option UseZGC | JVM hoặc build không có ZGC | Xác minh HotSpot, vendor, version và OS/CPU |
-| ZGC không khởi tạo trên macOS ARM với JDK 16 | ZGC trên macOS AArch64 bắt đầu từ JDK 17 | Dùng JDK/vendor build có hỗ trợ |
-| ZGC không có trên Linux PowerPC ở JDK 16 | Upstream bổ sung nền tảng này từ JDK 18 | Nâng JDK hoặc chọn nền tảng được hỗ trợ |
-| Windows ARM64 không có ZGC ở JDK cũ hơn 16 | Hỗ trợ upstream bắt đầu từ JDK 16 | Kiểm tra build và vendor cụ thể |
-| -XX:+ZGenerational bị báo không nhận diện trên JDK 24+ | Tùy chọn đã bị loại bỏ cùng non-generational mode | Chỉ dùng -XX:+UseZGC |
-| Ứng dụng chạy nhưng latency không cải thiện | GC không phải nguyên nhân chính hoặc CPU/heap headroom không đủ | Đối chiếu GC log, allocation rate và application metrics |
-| CPU tăng sau khi bật ZGC | Concurrent GC dùng CPU trong lúc ứng dụng chạy | Đánh giá CPU capacity và workload; so sánh collector khác |
-| Allocation stall hoặc OOM | Heap thiếu headroom, live set lớn hoặc allocation quá nhanh | Đo live set, tăng heap phù hợp hoặc sửa allocation/retention |
-| Container bị OOMKilled | -Xmx cộng native memory vượt memory limit | Dành headroom cho native memory và đo memory usage thực tế |
-| Heap không trả memory như kỳ vọng | -Xms, ZUncommit hoặc delay ảnh hưởng khả năng uncommit | Kiểm tra min/max heap và số liệu committed memory |
+| Unrecognized VM option `UseZGC` | JVM or build lacks ZGC | Verify HotSpot, vendor, version, and OS/CPU |
+| ZGC fails to initialize on macOS ARM with JDK 16 | ZGC on macOS AArch64 started in JDK 17 | Use a supported JDK/vendor build |
+| ZGC unavailable on Linux PowerPC in JDK 16 | Upstream added this platform in JDK 18 | Upgrade JDK or choose a supported platform |
+| Windows ARM64 lacks ZGC in JDKs older than 16 | Upstream support began in JDK 16 | Check specific build and vendor |
+| `-XX:+ZGenerational` reported unrecognized on JDK 24+ | Option was removed along with non-generational mode | Use `-XX:+UseZGC` only |
+| App runs but latency does not improve | GC is not the main cause or CPU/heap headroom is insufficient | Compare GC logs, allocation rate, and application metrics |
+| CPU increases after enabling ZGC | Concurrent GC uses CPU while the app runs | Evaluate CPU capacity and workload; compare other collectors |
+| Allocation stalls or OOM | Heap lacks headroom, large live set, or rapid allocation | Measure live set, increase heap appropriately, or fix allocation/retention |
+| Container gets OOMKilled | `-Xmx` plus native memory exceeds memory limit | Reserve headroom for native memory and measure actual memory usage |
+| Heap does not return memory as expected | `-Xms`, `ZUncommit`, or delay affects uncommitting | Check min/max heap and committed memory metrics |
 
-## 13. Quy trình triển khai ZGC
+## 13. ZGC Rollout Process
 
-1. **Xác định mục tiêu latency:** ghi nhận p95/p99/p999 hiện tại và yêu cầu của dịch vụ.
-2. **Xác định runtime:** vendor, HotSpot build, JDK version, OS và CPU architecture.
-3. **Đối chiếu nền tảng:** kiểm tra bảng hỗ trợ upstream và ma trận chứng nhận của vendor.
-4. **Tạo baseline:** chạy collector hiện tại với cùng dữ liệu, tải và giới hạn CPU/RAM.
-5. **Bật ZGC ở staging:** dùng -XX:+UseZGC, đặt heap ban đầu có headroom và bật -Xlog:gc*.
-6. **Xác minh collector:** kiểm tra startup log và jcmd <pid> VM.flags -all.
-7. **Chạy workload đại diện:** warm-up, tải bình thường, tải đỉnh và allocation spike.
-8. **Đo cả latency lẫn throughput:** so sánh GC pause, CPU, heap, allocation stall và application latency.
-9. **Điều chỉnh heap:** thử -Xmx, -Xms và soft limit khi số liệu chỉ ra nhu cầu.
-10. **Canary production:** triển khai một phần traffic, đặt ngưỡng rollback và theo dõi.
-11. **Mở rộng hoặc quay lại:** chỉ tăng tỷ lệ khi mục tiêu latency và throughput đều đạt.
+1. **Define latency targets:** record current p95/p99/p999 and service requirements.
+2. **Verify runtime:** vendor, HotSpot build, JDK version, OS, and CPU architecture.
+3. **Check platform support:** verify against upstream support tables and vendor certification matrices.
+4. **Establish baseline:** run the current collector with identical data, load, and CPU/RAM limits.
+5. **Enable ZGC in staging:** use `-XX:+UseZGC`, set initial heap with headroom, and enable `-Xlog:gc*`.
+6. **Verify collector:** check startup logs and `jcmd <pid> VM.flags -all`.
+7. **Run representative workload:** warm-up, normal load, peak load, and allocation spikes.
+8. **Measure both latency and throughput:** compare GC pauses, CPU, heap, allocation stalls, and application latency.
+9. **Adjust heap:** test `-Xmx`, `-Xms`, and soft limits when metrics indicate a need.
+10. **Production canary:** roll out a portion of traffic, define rollback thresholds, and monitor.
+11. **Scale out or roll back:** increase traffic share only when both latency and throughput targets are met.
 
-### Sơ đồ quyết định
+### Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Đo latency và GC hiện tại"] --> B{"Có yêu cầu pause rất thấp?"}
-    B -->|Không| C["Giữ collector hiện tại làm baseline"]
-    B -->|Có| D["Kiểm tra HotSpot, JDK, OS và kiến trúc"]
-    D --> E{"Tổ hợp có hỗ trợ ZGC?"}
-    E -->|Không| F["Chọn JDK/vendor/platform được hỗ trợ"]
-    E -->|Có| G["Khởi chạy với -XX:+UseZGC"]
-    G --> H["Xác minh GC log và VM flags"]
-    H --> I["Chạy workload đại diện"]
-    I --> J{"Latency đạt và throughput chấp nhận được?"}
-    J -->|Có| K["Canary rồi mở rộng"]
-    J -->|Không| L["Phân tích heap, CPU, allocation và GC"]
-    L --> M["Điều chỉnh hoặc so sánh collector khác"]
+    A["Measure current latency and GC"] --> B{"Very low pause requirement?"}
+    B -->|No| C["Keep current collector as baseline"]
+    B -->|Yes| D["Check HotSpot, JDK, OS, and architecture"]
+    D --> E{"Combination supports ZGC?"}
+    E -->|No| F["Choose supported JDK/vendor/platform"]
+    E -->|Yes| G["Launch with -XX:+UseZGC"]
+    G --> H["Verify GC logs and VM flags"]
+    H --> I["Run representative workload"]
+    I --> J{"Latency met and throughput acceptable?"}
+    J -->|Yes| K["Canary then expand"]
+    J -->|No| L["Analyze heap, CPU, allocation, and GC"]
+    L --> M["Tune or compare another collector"]
     M --> I
 ```
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Verification Question |
 | --- | --- |
-| JVM | Đã xác nhận runtime là HotSpot và đúng vendor/build chưa? |
-| JDK | Phiên bản có hỗ trợ chế độ ZGC cần dùng chưa? |
-| OS/CPU | Tổ hợp hệ điều hành và kiến trúc có trong ma trận hỗ trợ không? |
-| Windows | Nếu dùng Windows x64, hệ điều hành có đáp ứng yêu cầu phiên bản không? |
-| macOS | Nếu dùng Apple Silicon, JDK có từ phiên bản hỗ trợ AArch64 không? |
-| Linux PowerPC | Nếu cần nền tảng này, JDK có từ phiên bản hỗ trợ phù hợp không? |
-| JVM flags | Đã dùng -XX:+UseZGC và bỏ các flag generational cũ không còn cần chưa? |
-| Heap | -Xmx có đủ live set và allocation headroom không? |
-| Container | Heap có chừa RAM cho native memory và phần ngoài heap không? |
-| Logging | Có GC log với timestamp và chính sách lưu trữ phù hợp không? |
-| Metrics | Có GC pause, allocation rate, heap, CPU và p99/p999 không? |
-| Workload | Đã chạy warm-up, tải đỉnh và allocation spike chưa? |
-| Canary | Có ngưỡng rollback khi latency, throughput hoặc memory xấu đi không? |
+| JVM | Confirmed the runtime is HotSpot and the right vendor/build? |
+| JDK | Does the version support the needed ZGC mode? |
+| OS/CPU | Is the OS and architecture combination in the support matrix? |
+| Windows | If using Windows x64, does the OS meet version requirements? |
+| macOS | If using Apple Silicon, is the JDK from a version supporting AArch64? |
+| Linux PowerPC | If this platform is needed, is the JDK from an appropriately supported version? |
+| JVM flags | Using `-XX:+UseZGC` and removed legacy generational flags no longer needed? |
+| Heap | Does `-Xmx` suffice for live set plus allocation headroom? |
+| Container | Does heap sizing leave RAM for native memory and off-heap usage? |
+| Logging | Are GC logs configured with timestamps and an appropriate retention policy? |
+| Metrics | Tracking GC pauses, allocation rate, heap, CPU, and p99/p999? |
+| Workload | Tested warm-up, peak load, and allocation spikes? |
+| Canary | Are rollback thresholds defined if latency, throughput, or memory degrades? |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Xác định nền tảng
+### Exercise 1 — Identify the Platform
 
-Dùng java -version và -XshowSettings:properties để ghi nhận vendor, VM name, OS và architecture. Đối chiếu với bảng hỗ trợ ZGC. Giải thích vì sao JDK 16 không hỗ trợ macOS AArch64 nhưng JDK 17 có.
+Use `java -version` and `-XshowSettings:properties` to record vendor, VM name, OS, and architecture. Cross-check against the ZGC support table. Explain why JDK 16 does not support macOS AArch64 while JDK 17 does.
 
-### Bài 2 — Bật ZGC
+### Exercise 2 — Enable ZGC
 
-Chạy ứng dụng thử nghiệm bằng -XX:+UseZGC -Xmx2g -Xlog:gc*. Xác nhận collector xuất hiện trong log và ứng dụng thực hiện được các luồng chức năng chính.
+Run a test application with `-XX:+UseZGC -Xmx2g -Xlog:gc*`. Confirm the collector appears in logs and the application executes its main functional flows.
 
-### Bài 3 — So sánh chế độ theo JDK
+### Exercise 3 — Compare Modes by JDK
 
-So sánh JDK 16, JDK 21, JDK 23 và JDK 24+: ghi lại chế độ ZGC, vai trò của -XX:+ZGenerational và lý do không dùng cờ này trên JDK 24+.
+Compare JDK 16, JDK 21, JDK 23, and JDK 24+: record the ZGC mode, the role of `-XX:+ZGenerational`, and why this flag is not used on JDK 24+.
 
-### Bài 4 — Kiểm tra heap headroom
+### Exercise 4 — Check Heap Headroom
 
-Đo live set và allocation rate trong workload thử nghiệm. Thử hai mức -Xmx khác nhau và quan sát allocation stall, GC cycle cùng p99 latency.
+Measure live set and allocation rate in a test workload. Try two different `-Xmx` levels and observe allocation stalls, GC cycles, and p99 latency.
 
-### Bài 5 — Quan sát uncommit
+### Exercise 5 — Observe Uncommit
 
-Chạy workload tăng tải rồi giảm tải. Theo dõi heap committed và kiểm tra tác động của -XX:+ZUncommit, -XX:ZUncommitDelay trong môi trường thử nghiệm. Không thay đổi tham số production trước khi đo.
+Run a workload that ramps load up and then down. Monitor committed heap and inspect the impact of `-XX:+ZUncommit` and `-XX:ZUncommitDelay` in a test environment. Do not change production parameters before measuring.
 
-### Bài 6 — So sánh ZGC và G1
+### Exercise 6 — Compare ZGC and G1
 
-Chạy cùng workload, cùng dữ liệu và giới hạn CPU/RAM với ZGC và G1. So sánh p99/p999, throughput, CPU, heap và thời gian GC. Viết kết luận dựa trên mục tiêu dịch vụ.
+Run the same workload, data, and CPU/RAM limits with ZGC and G1. Compare p99/p999, throughput, CPU, heap, and GC time. Write conclusions based on service goals.
 
-### Bài 7 — Kiểm thử triển khai
+### Exercise 7 — Deployment Testing
 
-Đưa ZGC vào staging, bật GC logging, kiểm tra flag runtime và chạy canary. Viết điều kiện rollback nếu latency, throughput hoặc memory usage không đạt ngưỡng.
+Deploy ZGC to staging, enable GC logging, verify runtime flags, and run a canary. Write rollback criteria if latency, throughput, or memory usage misses thresholds.
 
-## Tài liệu chính thức
+## Official References
 
-- [JEP 377 — ZGC: Production Ready](https://openjdk.org/jeps/377) — ZGC trở thành tính năng production-ready trong JDK 15.
-- [OpenJDK ZGC Project — Supported Platforms](https://wiki.openjdk.org/display/zgc) — nền tảng và mốc hỗ trợ của upstream ZGC.
-- [JEP 439 — Generational ZGC](https://openjdk.org/jeps/439) — Generational ZGC được giới thiệu trong JDK 21.
-- [JEP 474 — ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — Generational ZGC trở thành mặc định trong JDK 23.
-- [JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — loại bỏ chế độ không phân thế hệ từ JDK 24.
-- [Java SE 25 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/z-garbage-collector.html) — hướng dẫn heap sizing, uncommit, large pages và logging.
-- [Java SE 25 — Available Collectors](https://docs.oracle.com/en/java/javase/25/gctuning/available-collectors.html) — lựa chọn collector theo mục tiêu hiệu năng.
-- [Java SE 25 — java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — tùy chọn -XX:+UseZGC và các tham số JVM.
+- [JEP 377 — ZGC: Production Ready](https://openjdk.org/jeps/377) — ZGC became a production-ready feature in JDK 15.
+- [OpenJDK ZGC Project — Supported Platforms](https://wiki.openjdk.org/display/zgc) — upstream ZGC platforms and support milestones.
+- [JEP 439 — Generational ZGC](https://openjdk.org/jeps/439) — Generational ZGC introduced in JDK 21.
+- [JEP 474 — ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — Generational ZGC became default in JDK 23.
+- [JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — removed non-generational mode in JDK 24.
+- [Java SE 25 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/z-garbage-collector.html) — guide to heap sizing, uncommit, large pages, and logging.
+- [Java SE 25 — Available Collectors](https://docs.oracle.com/en/java/javase/25/gctuning/available-collectors.html) — choosing a collector by performance goals.
+- [Java SE 25 — java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — `-XX:+UseZGC` option and JVM parameters.
 
-**Nguyên tắc áp dụng:** Chỉ bật -XX:+UseZGC sau khi xác minh đúng HotSpot build và tổ hợp JDK/OS/CPU. Trên JDK 16, ZGC chưa phân thế hệ; từ JDK 23 Generational ZGC là mặc định và từ JDK 24 chỉ còn chế độ này. Đánh giá bằng workload thật, đủ heap headroom và số liệu latency/throughput trước khi triển khai production.
-
+**Guiding Principle:** Enable `-XX:+UseZGC` only after verifying the HotSpot build and JDK/OS/CPU combination. On JDK 16, ZGC is non-generational; from JDK 23 Generational ZGC is default and from JDK 24 it is the only mode. Evaluate with real workloads, sufficient heap headroom, and latency/throughput measurements before deploying to production.

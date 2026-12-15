@@ -1,8 +1,8 @@
-# Tách một chuỗi xử lý phức tạp thành các biến cục bộ rõ nghĩa (Java 10+)
+# Splitting a Complex Processing Pipeline into Meaningful Local Variables (Java 10+)
 
-## 1. Vấn đề và mục tiêu của bài thực hành
+## 1. Problem and Goal of the Hands-on Lesson
 
-Trong các ứng dụng Java, một chuỗi xử lý dài thường bắt đầu từ **dữ liệu thô**, sau đó liên tiếp **parse → validate → filter → sort → aggregate → format**. Stream API khiến những thao tác này có thể được viết rất gọn:
+In Java applications, a long processing chain often starts from **raw data**, then runs sequentially through **parse → validate → filter → sort → aggregate → format**. The Stream API lets these operations be written very concisely:
 
 ~~~java
 var output = input.stream()
@@ -13,9 +13,9 @@ var output = input.stream()
         .collect(Collectors.joining(", "));
 ~~~
 
-Đoạn trên là **minh họa cấu trúc**, chưa phải một chương trình độc lập. Nó thể hiện một bài toán đọc có vẻ đơn giản: ta biết có nhiều thao tác, nhưng phải tìm từng method mới hiểu **dữ liệu đang ở trạng thái nào** và **điều kiện nghiệp vụ** áp dụng ở bước nào.
+The snippet above is a **structural illustration**, not a standalone program. It shows a problem that looks simple to read: we know several operations occur, yet we must inspect each method to understand **what state the data is in** and **which business rule** applies at each step.
 
-Một kỹ thuật refactor là **tách các kết quả trung gian thành local variables có tên rõ nghĩa**:
+One refactoring technique is **splitting intermediate results into meaningfully named local variables**:
 
 ~~~java
 var parsedRecords = parseRecords(input);
@@ -24,57 +24,57 @@ var sortedRecords = sortForPresentation(eligibleRecords);
 var output = formatRecords(sortedRecords);
 ~~~
 
-Mỗi tên trả lời một câu hỏi:
-- `parsedRecords`: đầu vào đã được phân tích cú pháp chưa?
-- `eligibleRecords`: dữ liệu nào qua được điều kiện?
-- `sortedRecords`: thứ tự đã được đảm bảo chưa?
-- `output`: đã là chuỗi dành cho người đọc chưa?
+Each name answers a question:
+- `parsedRecords`: has the input been parsed yet?
+- `eligibleRecords`: which data passed the condition?
+- `sortedRecords`: is ordering guaranteed yet?
+- `output`: is it already a human-readable string?
 
-Bài này thuộc nhóm **Thực hành tổng hợp** trong module **Java 10**. Nó minh họa cách kết hợp **local-variable type inference với `var` (JEP 286)** và nguyên tắc **đặt tên theo ý nghĩa dữ liệu**; những kiến thức này vẫn áp dụng trong JDK 17, 21, 25 và các phiên bản Java hiện đại.
+This lesson belongs to the **Hands-on Project** group in the **Java 10** module. It demonstrates combining **local-variable type inference with `var` (JEP 286)** and the principle of **naming by data meaning**; these concepts still apply in JDK 17, 21, 25, and modern Java releases.
 
-**Thông điệp quan trọng:** Không phải cứ thêm nhiều biến hay thay mọi kiểu tường minh bằng `var` là code sẽ tốt. Mục tiêu là làm rõ **những ranh giới xử lý có giá trị**, giữ nguyên kết quả/side effects của code gốc và cân bằng với chi phí bộ nhớ.
+**Key takeaway:** Simply adding more variables or replacing every explicit type with `var` does not automatically improve code. The goal is to clarify **valuable processing boundaries**, preserve the original code's results and side effects, and balance memory cost.
 
-Sau bài học, bạn có thể:
-1. Phân tích một chuỗi Stream dài thành các giai đoạn logic.
-2. Đặt local variables dựa trên *ý nghĩa kết quả* thay vì tên `a`, `tmp`, `list2`.
-3. Sử dụng `var` đúng với quy tắc **static typing** của Java 10.
-4. Giữ kết quả ổn định khi đổi từ một pipeline sang nhiều bước.
-5. Đọc rõ business rule, ví dụ khoảng ngày, trạng thái, thứ tự sắp xếp và đơn vị tiền.
-6. Phân biệt Stream lazy với List đã được materialize.
-7. Hiểu trade-off về heap, allocation, GC và số lượt duyệt dữ liệu.
-8. Chạy ví dụ Java 17+ tương thích với language/API Java 10.
-9. Kiểm tra kết quả và cả các edge cases.
-10. Chọn khi nào nên đặt biến, khi nào nên trích xuất named helper methods.
+After this lesson, you can:
+1. Break down a long Stream chain into logical stages.
+2. Name local variables after the *meaning of the result* rather than `a`, `tmp`, or `list2`.
+3. Use `var` in accordance with Java 10's **static typing** rules.
+4. Keep results stable when converting from a single pipeline to multiple steps.
+5. Make business rules explicit, such as date ranges, status, sort order, and currency units.
+6. Distinguish a lazy Stream from a materialized List.
+7. Understand trade-offs in heap, allocation, GC, and number of data passes.
+8. Run a Java 17+ example compatible with Java 10 language/APIs.
+9. Verify both normal results and edge cases.
+10. Decide when to introduce variables versus extracting named helper methods.
 
-## 2. `var` của Java 10 giúp kỹ thuật này như thế nào?
+## 2. How Does Java 10's `var` Support This Technique?
 
-**JEP 286 — Local-Variable Type Inference** cho phép viết:
+**JEP 286 — Local-Variable Type Inference** lets you write:
 
 ~~~java
 var firstDay = LocalDate.of(2026, 10, 1);
 var nextMonth = firstDay.plusMonths(1);
 ~~~
 
-thay cho:
+instead of:
 
 ~~~java
 LocalDate firstDay = LocalDate.of(2026, 10, 1);
 LocalDate nextMonth = firstDay.plusMonths(1);
 ~~~
 
-Trong cả hai cách, **mỗi biến vẫn có kiểu tĩnh `LocalDate`**. Compiler xác định kiểu qua initializer ngay lúc biên dịch, không đợi runtime và không đổi kiểu theo lần gán sau.
+In both forms, **each variable still has static type `LocalDate`**. The compiler determines the type from the initializer at compile time, without waiting for runtime and without changing the type on later assignments.
 
 ~~~java
 var count = 4;    // int
-count = 5;        // hợp lệ
+count = 5;        // valid
 // count = "five"; // compile-time error
 ~~~
 
-`var` là **reserved type name** dành cho những vị trí khai báo thích hợp, không phải kiểu dữ liệu tên `var`, cũng không giống `var` của JavaScript.
+`var` is a **reserved type name** for valid declaration positions, not a data type named `var`, and not like JavaScript's `var`.
 
-### Vì sao `var` hữu ích khi tách pipeline?
+### Why Is `var` Useful When Splitting a Pipeline?
 
-Với generic types dài, lặp lại kiểu bên trái có thể che tên biến:
+With long generic types, repeating the type on the left can obscure the variable name:
 
 ~~~java
 List<Order> parsedOrders = rawLines.stream()
@@ -82,7 +82,7 @@ List<Order> parsedOrders = rawLines.stream()
         .collect(Collectors.toList());
 ~~~
 
-Từ Java 10:
+From Java 10 onward:
 
 ~~~java
 var parsedOrders = rawLines.stream()
@@ -90,81 +90,81 @@ var parsedOrders = rawLines.stream()
         .collect(Collectors.toList());
 ~~~
 
-Khi `Order.parse` trả `Order`, compiler suy ra kiểu của `parsedOrders` từ kết quả collector. Tên biến `parsedOrders` trở thành điểm nhấn dễ đọc.
+When `Order.parse` returns `Order`, the compiler infers the type of `parsedOrders` from the collector's result. The variable name `parsedOrders` becomes the readable focal point.
 
-Tuy nhiên **không lạm dụng**:
+However, **do not overuse it**:
 
 ~~~java
 var x = factory.create();
 var y = transform(x);
 ~~~
 
-Nếu `factory.create()` hoặc `transform(x)` không cho biết giá trị được tạo là gì, khai báo kiểu tường minh hoặc đổi tên method/variable có thể dễ hiểu hơn.
+If `factory.create()` or `transform(x)` does not make clear what value is produced, an explicit type declaration or better method/variable names may be easier to understand.
 
-### Những giới hạn cần nhớ
+### Limitations to Remember
 
-Không hợp lệ trong Java 10:
+Invalid in Java 10:
 
 ~~~java
-// var a;                 // thiếu initializer
-// var a = null;          // null literal không cung cấp kiểu
-// var fn = x -> x;       // lambda cần target functional-interface type
-// var make = String::new;// method reference cần target type
-// var a = 1, b = 2;      // không khai báo nhiều biến kiểu này
+// var a;                 // missing initializer
+// var a = null;          // null literal provides no type
+// var fn = x -> x;       // lambda needs a target functional-interface type
+// var make = String::new;// method reference needs a target type
+// var a = 1, b = 2;      // cannot declare multiple variables this way
 ~~~
 
-`var` không dùng cho **fields**, **method parameters thông thường** hay **return types**. Java 11 bổ sung cú pháp `var` cho các **lambda parameters** trong những điều kiện cụ thể; điều đó không làm Java trở thành dynamic typing.
+`var` cannot be used for **fields**, **regular method parameters**, or **return types**. Java 11 added `var` syntax for **lambda parameters** under specific conditions; that does not make Java dynamically typed.
 
-Cũng phải thận trọng khi dùng diamond:
+You must also be careful with the diamond operator:
 
 ~~~java
 var names = new ArrayList<>();
-// Kiểu thường được suy ra là ArrayList<Object>.
+// Typically inferred as ArrayList<Object>.
 
 var typedNames = new ArrayList<String>();
 // ArrayList<String>.
 
 List<String> namesAsInterface = new ArrayList<>();
-// List<String> do người viết code chỉ định.
+// List<String> as specified by the author.
 ~~~
 
-Nếu cần bảo toàn **interface type** hoặc generic target typing, viết kiểu tường minh vẫn có thể tốt hơn.
+If you need to preserve an **interface type** or generic target typing, writing an explicit type can still be better.
 
-## 3. Khi nào đáng tạo một biến cục bộ trung gian?
+## 3. When Is an Intermediate Local Variable Worth Creating?
 
-| Tình huống | Tên gợi ý | Lợi ích |
+| Situation | Suggested name | Benefit |
 | --- | --- | --- |
-| Dữ liệu từ bên ngoài, chưa kiểm tra | `rawOrderLines` | Không nhầm raw text với domain objects |
-| Dữ liệu đã parse | `parsedOrders` | Có điểm kiểm tra lỗi parsing |
-| Đã qua điều kiện nghiệp vụ | `paidInMonth` | Thể hiện ngữ nghĩa ngay từ tên |
-| Có thứ tự xác định | `rankedOrders` | Dễ xem sort/tie-break |
-| Giá trị tính toán quan trọng | `totalPaidVnd` | Có ý nghĩa và đơn vị |
-| Mốc thời gian ranh giới | `endExclusive` | Rõ chính sách date range |
-| Quy tắc so sánh | `amountDescendingThenId` | Có thể review/reuse comparator |
-| Các phần tử để render | `displayParts` | Tách domain model khỏi trình bày |
-| Kết quả cuối cùng | `orderSummary` | Không đặt chung chung `result` |
+| External data, unvalidated | `rawOrderLines` | Avoids confusing raw text with domain objects |
+| Parsed data | `parsedOrders` | Provides a checkpoint for parsing errors |
+| Passed business filters | `paidInMonth` | Expresses semantics directly in the name |
+| Deterministic ordering | `rankedOrders` | Easy to inspect sorting/tie-breaking |
+| Key computed value | `totalPaidVnd` | Includes meaning and unit |
+| Boundary timestamp/date | `endExclusive` | Clarifies date-range policy |
+| Comparison rule | `amountDescendingThenId` | Comparator can be reviewed/reused |
+| Elements for rendering | `displayParts` | Separates domain model from presentation |
+| Final result | `orderSummary` | Avoids generic names like `result` |
 
-Một biến nên mang **thông tin mới** về dữ liệu hoặc cách xử lý. Ngược lại, các tên `data1`, `list2`, `temp3` chỉ làm pipeline dài hơn mà không dễ đọc hơn.
+A variable should carry **new information** about the data or how it was processed. Conversely, names like `data1`, `list2`, or `temp3` only lengthen the pipeline without improving readability.
 
-Tách bước là hợp lý khi:
-- Một kết quả có tên nghiệp vụ rõ;
-- Cần đặt breakpoint hoặc unit test;
-- Giá trị dùng hơn một lần;
-- Có một validation, side effect hoặc điểm có thể fail cần tách;
-- Một comparator/predicate quá dài;
-- Có ranh giới giữa domain data và presentation.
+Splitting a step makes sense when:
+- A result has a clear business name;
+- You need to set a breakpoint or write a unit test;
+- The value is used more than once;
+- There is a validation, side effect, or potential failure point to isolate;
+- A comparator/predicate is too long;
+- There is a boundary between domain data and presentation.
 
-**Không nhất thiết tạo biến** cho phép tính trivial chỉ dùng một lần nếu tên không đóng góp ý nghĩa. Cũng không phải mọi bước Stream đều phải kết thúc bằng `collect(toList())`; phần dưới sẽ chỉ ra chi phí của cách đó.
+**There is no need to create a variable** for a trivial one-off expression if the name adds no meaning. Nor does every Stream step have to end with `collect(toList())`; later sections show the cost of doing so.
 
-## 4. Bài toán tổng hợp: báo cáo đơn hàng đã thanh toán
+## 4. Hands-on Problem: Paid Orders Report
 
-Để có ví dụ thật sự chạy được, ta sử dụng dữ liệu đơn hàng giả lập theo format:
+To have a genuinely runnable example, we use simulated order data in the format:
 
 ~~~text
 id|customer|date|status|amountVnd
 ~~~
 
-Dữ liệu:
+Data:
 
 ~~~text
 ORD-104|Lan|2026-10-02|PAID|150000
@@ -177,34 +177,34 @@ ORD-108|Ha|2026-11-01|PAID|99000
 ORD-109|Linh|2026-10-11|REFUNDED|100000
 ~~~
 
-Yêu cầu:
-1. Chuyển từng dòng thành đối tượng `Order`.
-2. Dữ liệu có cấu trúc sai phải bị **từ chối rõ ràng**, không âm thầm bỏ qua.
-3. Chỉ lấy đơn `PAID`.
-4. Chỉ lấy đơn trong **tháng 10/2026**.
-5. Sắp xếp **số tiền giảm dần**, nếu bằng nhau thì **ID tăng dần**.
-6. Tính **số đơn**, **tổng tiền VND** và chuỗi `ID(số tiền)` nối bằng `, `.
-7. So sánh kết quả với một pipeline viết gộp để chắc chắn refactor không làm sai.
+Requirements:
+1. Convert each line into an `Order` object.
+2. Malformed data must be **explicitly rejected**, not silently skipped.
+3. Include only `PAID` orders.
+4. Include only orders in **October 2026**.
+5. Sort by **amount descending**, and if tied, by **ID ascending**.
+6. Compute **order count**, **total VND**, and a string of `ID(amount)` joined by `, `.
+7. Compare the result against a single combined pipeline to verify the refactor did not alter behavior.
 
-Những đơn thỏa điều kiện là:
+The qualifying orders are:
 - `ORD-101`: 200000;
 - `ORD-106`: 200000;
 - `ORD-104`: 150000;
 - `ORD-107`: 75000.
 
-Tổng cần đúng **625000 VND**. Hai đơn cùng 200000 được sắp theo ID. Không tính `PENDING`, `REFUNDED`, đơn thuộc tháng 9 hoặc tháng 11.
+The total must be exact: **625000 VND**. The two orders with 200000 are ordered by ID. `PENDING`, `REFUNDED`, September orders, and November orders are excluded.
 
-### Vì sao chọn `LocalDate` và `BigDecimal`?
+### Why Choose `LocalDate` and `BigDecimal`?
 
-**`LocalDate`** biểu diễn ngày theo lịch, không có time-of-day hoặc timezone. Với bài tập báo cáo theo ngày, nó cho kết quả không phụ thuộc đồng hồ hệ thống.
+**`LocalDate`** represents a calendar date without time-of-day or timezone. For a daily reporting exercise, it produces results independent of the system clock.
 
-**`BigDecimal`** phù hợp khi mô hình nghiệp vụ yêu cầu số học thập phân chính xác. Chương trình chỉ chấp nhận amount dưới dạng số nguyên dương VND; dùng `toPlainString()` để có output ổn định, không phụ thuộc locale hoặc ký hiệu khoa học.
+**`BigDecimal`** fits when the business model requires exact decimal arithmetic. The program accepts amounts only as positive integer VND; `toPlainString()` ensures stable output independent of locale or scientific notation.
 
-Với tiền ở production, chính sách rounding, currency và minor units cần được định nghĩa tại domain boundary. Ví dụ này chọn dạng nguyên VND để tránh đưa ra một rounding policy không nằm trong đề bài.
+For money in production, rounding policy, currency, and minor units must be defined at the domain boundary. This example uses integer VND to avoid introducing an unspecified rounding policy.
 
-## 5. “Trước khi refactor”: pipeline gộp
+## 5. "Before Refactoring": Combined Pipeline
 
-Một đoạn xử lý có thể trông như thế này:
+A processing snippet might look like this:
 
 ~~~java
 var details = inputLines.stream()
@@ -221,21 +221,21 @@ var details = inputLines.stream()
         .collect(Collectors.joining(", "));
 ~~~
 
-Đây là **đoạn trích trong ngữ cảnh một method**, không phải chương trình độc lập; lớp `Order`, enum `Status` và imports sẽ có trong mã hoàn chỉnh.
+This is an **excerpt inside a method context**, not a standalone program; the `Order` class, `Status` enum, and imports are included in the complete code.
 
-Vấn đề khi cần bảo trì:
-- Điều kiện thời gian và status nằm chung trong lambda;
-- Comparator dài chen giữa;
-- Từ `String` → `Order` → `String` diễn ra trong một biểu thức;
-- Khó xem dữ liệu trung gian trong debugger;
-- Khi cần thêm tổng tiền, dễ viết thêm pipeline khác và parse/filter lại;
-- Có thể quên tie-break làm kết quả không xác định.
+Maintenance issues:
+- Date and status conditions are mixed inside one lambda;
+- A long comparator sits in the middle;
+- `String` → `Order` → `String` happens inside a single expression;
+- Hard to inspect intermediate data in a debugger;
+- When needing a total amount as well, it is tempting to write a second pipeline that parses and filters again;
+- Easy to forget the tie-breaker, leaving the result nondeterministic.
 
-Tuy vậy, **một chuỗi Stream liên tiếp không phải lỗi chỉ vì dài**. Với dữ liệu lớn, nó còn có thể hiệu quả hơn khi tránh tạo List trung gian. Mục tiêu refactor là **làm rõ trách nhiệm**, không phải áp dụng một mẫu cứng.
+Even so, **a continuous Stream chain is not wrong merely for being long**. On large datasets, it can even be more efficient by avoiding intermediate Lists. The goal of refactoring is to **clarify responsibilities**, not blindly apply a rigid pattern.
 
-## 6. “Sau khi refactor”: các bước được đặt tên
+## 6. "After Refactoring": Named Steps
 
-Một cách tách:
+One way to split it:
 
 ~~~java
 var endExclusive = firstDay.plusMonths(1);
@@ -270,14 +270,14 @@ var totalPaidVnd = rankedOrders.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-**Dòng dữ liệu trở nên dễ đọc hơn:**
+**The data flow becomes easier to read:**
 
 ~~~text
 inputLines (List<String>)
         │ parse
         ▼
 parsedOrders (List<Order>)
-        │ filter PAID + tháng cần tính
+        │ filter PAID + target month
         ▼
 paidInMonth (List<Order>)
         │ sort amount DESC, ID ASC
@@ -293,20 +293,20 @@ totalPaidVnd       displayParts
                     details (String)
 ~~~
 
-Ở mỗi ranh giới, debugger có thể giúp xem danh sách, số phần tử và invariants. Các local variables đều có **kiểu tĩnh suy luận được**, không chứa một kiểu “dynamic”.
+At each boundary, a debugger can inspect the list, element count, and invariants. All local variables have **inferred static types**, not a "dynamic" type.
 
-**Đánh đổi:** Có thêm các `List` được materialize, làm tăng bộ nhớ và số lượt duyệt. Trong một hệ thống đọc hàng triệu rows, cân nhắc giữ pipeline lazy và chỉ tách những predicate/comparator/helper methods có tên.
+**Trade-off:** Additional `List`s are materialized, increasing memory usage and pass count. In a system reading millions of rows, consider keeping the pipeline lazy and extracting only named predicates, comparators, and helper methods.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh, chạy được theo Java 10
+## 7. Complete Java 17+ Example Runnable Under Java 10 Rules
 
-File **`OrderPipelineRefactorDemo.java`** sau đây:
-- Không cần thư viện ngoài JDK.
-- Chỉ dùng APIs và cú pháp phù hợp với **Java 10**.
-- Dùng `var` ở các biến cục bộ có initializer rõ.
-- Dùng `BigDecimal` và `LocalDate`.
-- Có hai implementations `detailsInline` và `buildReportStepwise`.
-- Kiểm tra output, count và total bằng điều kiện luôn được thực thi, không phụ thuộc flag `-ea`.
-- Có một phép kiểm tra parser từ chối dòng sai.
+The file **`OrderPipelineRefactorDemo.java`** below:
+- Requires no libraries outside the JDK.
+- Uses only APIs and syntax compatible with **Java 10**.
+- Uses `var` for local variables with clear initializers.
+- Uses `BigDecimal` and `LocalDate`.
+- Contains both `detailsInline` and `buildReportStepwise` implementations.
+- Verifies output, count, and total with checks that always execute regardless of `-ea`.
+- Includes a test confirming the parser rejects malformed lines.
 
 ~~~java
 import java.math.BigDecimal;
@@ -403,7 +403,7 @@ public class OrderPipelineRefactorDemo {
         return order.id + "(" + order.amountVnd.toPlainString() + ")";
     }
 
-    // Cách viết một Stream pipeline:
+    // Single Stream pipeline style:
     static String detailsInline(List<String> inputLines,
                                 LocalDate firstDay) {
         var endExclusive = firstDay.plusMonths(1);
@@ -417,7 +417,7 @@ public class OrderPipelineRefactorDemo {
                 .collect(Collectors.joining(", "));
     }
 
-    // Cách tách các kết quả trung gian thành local variables:
+    // Splitting intermediate results into local variables:
     static Report buildReportStepwise(List<String> inputLines,
                                       LocalDate firstDay) {
         var endExclusive = firstDay.plusMonths(1);
@@ -467,7 +467,7 @@ public class OrderPipelineRefactorDemo {
         var report = buildReportStepwise(inputLines, firstDay);
         var inlineDetails = detailsInline(inputLines, firstDay);
 
-        // Kiểm tra bằng if, không phụ thuộc Java assert có bật không.
+        // Verify with if instead of relying on whether Java assert is enabled.
         if (!inlineDetails.equals(report.details)
                 || report.paidCount != 4
                 || report.totalPaidVnd.compareTo(
@@ -497,23 +497,23 @@ public class OrderPipelineRefactorDemo {
 }
 ~~~
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
-Bằng JDK 17+ có hỗ trợ target Java 10:
+Using JDK 17+ that supports the Java 10 target:
 
 ~~~bash
 javac --release 10 OrderPipelineRefactorDemo.java
 java OrderPipelineRefactorDemo
 ~~~
 
-Hoặc compile với phiên bản hiện tại của compiler:
+Or compile with the compiler's current version:
 
 ~~~bash
 javac OrderPipelineRefactorDemo.java
 java OrderPipelineRefactorDemo
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact stdout of the program:**
 
 ~~~text
 Month: 2026-10
@@ -524,39 +524,39 @@ Equivalent detail: true
 Invalid row rejected: true
 ~~~
 
-**Vì sao chắc chắn kết quả này?**
-- `LocalDate.of(2026, 10, 1)` cố định tháng; không dùng `LocalDate.now()`.
-- Có bốn đơn đúng `PAID` và thuộc `[2026-10-01, 2026-11-01)`.
-- Tổng `200000 + 200000 + 150000 + 75000 = 625000`.
-- Comparator sắp amount giảm dần; `ORD-101` đứng trước `ORD-106` khi amount bằng nhau.
-- Cả `detailsInline` và `buildReportStepwise` gọi cùng các quy tắc parse, filter, sort, format nên chuỗi details trùng trên dataset này.
-- Dòng `INVALID` không có năm trường; parser ném `IllegalArgumentException`, phép kiểm tra in `true`.
+**Why is this output deterministic?**
+- `LocalDate.of(2026, 10, 1)` fixes the month; it does not use `LocalDate.now()`.
+- Exactly four orders are `PAID` and fall in `[2026-10-01, 2026-11-01)`.
+- The sum is `200000 + 200000 + 150000 + 75000 = 625000`.
+- The comparator sorts by amount descending; `ORD-101` precedes `ORD-106` when amounts are equal.
+- Both `detailsInline` and `buildReportStepwise` invoke the same parse, filter, sort, and format rules, so the details strings match on this dataset.
+- The `INVALID` line does not have five fields; the parser throws `IllegalArgumentException`, and the check prints `true`.
 
-**Không cần database, network, đồng hồ hiện tại hoặc random**, nên stdout có thể tái lập.
+**No database, network, system clock, or randomness is needed**, so stdout is reproducible.
 
-### Lưu ý về `--release 10`
+### Note on `--release 10`
 
-Các API được ví dụ sử dụng đều có mặt trong Java 10: `List.of`, `LocalDate`, `BigDecimal`, `Comparator`, `Collectors.toList`, `var`. Tùy compiler JDK rất mới, một số target `--release` cũ có thể không còn được hỗ trợ; khi đó biên dịch mặc định trên một JDK hiện đại để học ngữ nghĩa refactor, hoặc dùng compiler phù hợp nếu thực sự cần target Java 10.
+The APIs used in the example are all present in Java 10: `List.of`, `LocalDate`, `BigDecimal`, `Comparator`, `Collectors.toList`, and `var`. Depending on a very new JDK compiler, some older `--release` targets may no longer be supported; in that case, compile with defaults on a modern JDK to study the refactoring semantics, or use a suitable compiler if you genuinely need a Java 10 target.
 
-**Đừng đổi `.collect(Collectors.toList())` thành `.toList()` khi vẫn cần `--release 10`.** `Stream.toList()` chỉ xuất hiện từ Java 16. Việc sử dụng `Collectors.toList()` ở đây là chủ ý để giữ source/API compatibility, không phải lời khuyên về khả năng thay đổi nội dung của List kết quả (API không cam kết list type/mutability cụ thể).
+**Do not replace `.collect(Collectors.toList())` with `.toList()` when `--release 10` is still required.** `Stream.toList()` was only introduced in Java 16. Using `Collectors.toList()` here is intentional for source/API compatibility, not a recommendation regarding mutability of the resulting List (the API makes no guarantee about concrete list type or mutability).
 
-## 8. Giải thích từng biến cục bộ trong bản refactor
+## 8. Explaining Each Local Variable in the Refactored Version
 
-### 8.1. `endExclusive` biểu đạt thời gian rõ ràng
+### 8.1. `endExclusive` Expresses the Time Window Clearly
 
 ~~~java
 var endExclusive = firstDay.plusMonths(1);
 ~~~
 
-Thay vì gọi `firstDay.plusMonths(1)` ở nhiều vị trí, tên `endExclusive` biểu đạt khoảng thời gian **nửa mở**:
+Instead of calling `firstDay.plusMonths(1)` in multiple places, the name `endExclusive` expresses a **half-open interval**:
 
 ~~~text
 [firstDay, endExclusive)
 ~~~
 
-Ngày 01/10 được tính, ngày 01/11 không được tính. Đặt tên có thể tránh lỗi khi code được mở rộng sang thời gian có timezone.
+October 1 is included, while November 1 is excluded. Naming it explicitly helps prevent bugs if the code is later extended to timezones.
 
-### 8.2. `parsedOrders` là kiểu dữ liệu đã được chuyển đổi
+### 8.2. `parsedOrders` Marks the Converted Data Type
 
 ~~~java
 var parsedOrders = inputLines.stream()
@@ -564,15 +564,15 @@ var parsedOrders = inputLines.stream()
         .collect(Collectors.toList());
 ~~~
 
-Kiểu suy luận là `List<Order>`, không phải `List<String>`. Tên cho biết dữ liệu đã qua parser, giúp:
-- Xem được số record trước lọc;
-- Phát hiện lỗi cấu trúc đầu vào;
-- Đặt breakpoint sau parse;
-- Tránh dùng nhầm raw text ở bước nghiệp vụ.
+The inferred type is `List<Order>`, not `List<String>`. The name indicates the data has passed through the parser, helping to:
+- Inspect the record count before filtering;
+- Catch input structural errors;
+- Set a breakpoint after parsing;
+- Avoid accidentally using raw text in business steps.
 
-Ở code gốc, toàn bộ parse nằm trong pipeline; debug theo giai đoạn khó hơn. Trong bản tách, `parsedOrders` là một List thực sự đã được tính.
+In the original code, all parsing happened inside the pipeline; stage-by-stage debugging was harder. In the split version, `parsedOrders` is an actual computed `List`.
 
-### 8.3. `paidInMonth` là kết quả lọc có ý nghĩa nghiệp vụ
+### 8.3. `paidInMonth` Is the Filtered Result with Business Meaning
 
 ~~~java
 var paidInMonth = parsedOrders.stream()
@@ -582,9 +582,9 @@ var paidInMonth = parsedOrders.stream()
         .collect(Collectors.toList());
 ~~~
 
-Tên nói rõ **đã thanh toán và trong tháng**. Ta không cần đoán `filter1` là gì. Hàm `inMonth` còn tách được logic date range để test boundary cases.
+The name clearly states **paid and within the month**. We do not have to guess what `filter1` means. The `inMonth` helper also isolates date-range logic for testing boundary cases.
 
-### 8.4. `ranking` và `rankedOrders` tách policy khỏi dữ liệu
+### 8.4. `ranking` and `rankedOrders` Separate Policy from Data
 
 ~~~java
 var ranking = amountDescendingThenId();
@@ -593,11 +593,11 @@ var rankedOrders = paidInMonth.stream()
         .collect(Collectors.toList());
 ~~~
 
-`ranking` có kiểu tĩnh `Comparator<Order>`. `rankedOrders` có kiểu tĩnh `List<Order>`.
+`ranking` has static type `Comparator<Order>`. `rankedOrders` has static type `List<Order>`.
 
-Comparator có tên giúp trả lời: *Sắp xếp theo tiêu chí nào?* Nó là một quy tắc đọc độc lập với việc dữ liệu được lưu trong List hay xuất ra String.
+A named comparator answers: *By what criteria are we sorting?* It is a rule that reads independently of whether the data is stored in a `List` or formatted as a `String`.
 
-### 8.5. `displayParts` chỉ chứa dữ liệu presentation
+### 8.5. `displayParts` Contains Presentation Data Only
 
 ~~~java
 var displayParts = rankedOrders.stream()
@@ -607,11 +607,11 @@ var displayParts = rankedOrders.stream()
 var details = String.join(", ", displayParts);
 ~~~
 
-Domain object `Order` được chuyển thành String riêng ở giai đoạn hiển thị. Nếu thay cách định dạng, không cần sửa điều kiện lọc hoặc comparator.
+The domain object `Order` is converted to `String` specifically in the presentation stage. If the formatting changes, neither the filter conditions nor the comparator need edits.
 
-**Không bắt buộc tạo `displayParts` ở mọi ứng dụng**. Nếu chỉ dùng một lần, `.map(...).collect(Collectors.joining(", "))` thường gọn và ít cấp phát hơn.
+**Creating `displayParts` is not mandatory in every application.** If used only once, `.map(...).collect(Collectors.joining(", "))` is usually more concise and allocates less.
 
-### 8.6. `totalPaidVnd` cho thấy đơn vị và phép toán
+### 8.6. `totalPaidVnd` Shows Both Unit and Operation
 
 ~~~java
 var totalPaidVnd = rankedOrders.stream()
@@ -619,52 +619,52 @@ var totalPaidVnd = rankedOrders.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Tên làm rõ **tổng tiền VND**, tránh nhầm với số đơn. `BigDecimal.ZERO` cho kết quả 0 khi tập đầu vào rỗng. Vì amount được parse từ chữ số nguyên dương, output `toPlainString()` có thể dự đoán.
+The name clarifies **total money in VND**, avoiding confusion with order count. `BigDecimal.ZERO` produces 0 when the input set is empty. Because amounts are parsed from positive integer digits, `toPlainString()` output is predictable.
 
-### 8.7. `report` và `inlineDetails` được dùng để đối chiếu
+### 8.7. `report` and `inlineDetails` Are Used for Cross-Checking
 
 ~~~java
 var report = buildReportStepwise(inputLines, firstDay);
 var inlineDetails = detailsInline(inputLines, firstDay);
 ~~~
 
-Cặp biến giúp kiểm tra refactor: cùng raw data và rules phải tạo cùng chi tiết. Chương trình còn so tổng tiền và count mong đợi.
+This pair verifies the refactor: identical raw data and rules must produce identical details. The program also checks expected total amount and count.
 
-**Một dataset trùng output chưa chứng minh mọi trường hợp đều tương đương.** Với production còn phải test edge cases, thứ tự exception và side effects.
+**Matching output on one dataset does not prove equivalence across all inputs.** Production code must also test edge cases, exception order, and side effects.
 
-## 9. Quy trình refactor giữ nguyên hành vi
+## 9. Behavior-Preserving Refactoring Process
 
-### Bước 1 — Chốt hợp đồng đầu vào/đầu ra
+### Step 1 — Lock Down the Input/Output Contract
 
-Trước khi sửa:
-- Input là loại gì?
-- Có dữ liệu null/trống/sai định dạng không?
-- Filtering rules cụ thể?
-- Sort/ordering contract?
-- Aggregation dùng đơn vị và precision nào?
-- Có side effects, transactions hoặc I/O không?
-- Những exceptions là một phần contract?
+Before changing anything:
+- What is the input type?
+- Can data be null, empty, or malformed?
+- What are the exact filtering rules?
+- What is the sort/ordering contract?
+- What unit and precision does aggregation use?
+- Are there side effects, transactions, or I/O?
+- Which exceptions are part of the contract?
 
-Không hiểu contract thì một thay đổi “cho dễ đọc” có thể là **feature change**.
+Without understanding the contract, a change "for readability" can accidentally become a **feature change**.
 
-### Bước 2 — Viết test kết quả ban đầu
+### Step 2 — Write Baseline Result Tests
 
-Dùng:
-- Dataset bình thường;
-- Danh sách rỗng;
-- Một phần tử;
-- Ngày đầu tháng, cuối tháng;
-- Ngày ngoài tháng;
-- Hai đơn cùng amount;
-- Trạng thái khác `PAID`;
-- Dòng thiếu field hoặc amount sai;
-- Input null nếu cần chính sách null.
+Include:
+- Normal dataset;
+- Empty list;
+- Single element;
+- First day and last day of the month;
+- Dates outside the month;
+- Two orders with the same amount;
+- Statuses other than `PAID`;
+- Lines missing fields or with invalid amounts;
+- Null input if a null policy is required.
 
-Test cả **count**, **total** và **order details**, vì một pipeline sai thứ tự vẫn có thể cho tổng tiền đúng.
+Test **count**, **total**, and **order details**, because an improperly ordered pipeline can still yield the right total.
 
-### Bước 3 — Đặt tên cho các ranh giới có ý nghĩa
+### Step 3 — Name Meaningful Boundaries
 
-Ví dụ:
+For example:
 
 ~~~text
 raw input
@@ -674,35 +674,35 @@ raw input
 → aggregate / rendered output
 ~~~
 
-Đặt biến theo **dữ liệu đã đạt trạng thái nào**, không đặt tên theo vị trí câu lệnh.
+Name variables after **what state the data has reached**, not after statement order.
 
-### Bước 4 — Chọn local variable hay helper method
+### Step 4 — Choose Local Variable vs. Helper Method
 
-Local variable phù hợp khi:
-- Giá trị trung gian cần được xem hoặc dùng nhiều lần;
-- Scope ngắn;
-- Tên có ý nghĩa;
-- Memory overhead chấp nhận được.
+A local variable fits when:
+- An intermediate value needs to be inspected or reused multiple times;
+- The scope is short;
+- The name is meaningful;
+- Memory overhead is acceptable.
 
-Helper method phù hợp khi:
-- Predicate/comparator/formatting cần kiểm thử độc lập;
-- Có thể dùng lại;
-- Một đoạn lambda quá dài;
-- Muốn giữ một pipeline duy nhất để tránh extra Lists.
+A helper method fits when:
+- A predicate, comparator, or formatter needs independent unit testing;
+- It can be reused;
+- A lambda is too long;
+- You want to keep a single pipeline to avoid extra `List`s.
 
-**Không biến mọi biểu thức trivial thành một method hoặc biến**, làm người đọc phải nhảy qua nhiều nơi.
+**Do not turn every trivial expression into a method or variable**, forcing readers to jump around constantly.
 
-### Bước 5 — Giữ đúng thứ tự validation, filtering và side effects
+### Step 5 — Preserve Validation, Filtering, and Side-Effect Order
 
-Stream pipeline có tính **lazy**. Ví dụ:
+Stream pipelines are **lazy**. For example:
 
 ~~~java
 var stream = rawLines.stream().map(Order::parse);
 ~~~
 
-Chỉ khai báo `stream` thường **chưa chạy parser**. Parser được tiêu thụ khi có terminal operation.
+Merely declaring `stream` typically **does not run the parser yet**. The stream is consumed only when a terminal operation runs.
 
-Trong bản tách:
+In the split version:
 
 ~~~java
 var parsedOrders = rawLines.stream()
@@ -710,25 +710,25 @@ var parsedOrders = rawLines.stream()
         .collect(Collectors.toList());
 ~~~
 
-toàn bộ input được parse trước khi lọc. Nếu có dữ liệu sai định dạng mà pipeline gốc chỉ xử lý một phần vì short-circuiting, thời điểm hoặc khả năng ném lỗi có thể khác.
+all input is parsed before filtering. If there is malformed data that the original pipeline only partially touched due to short-circuiting, when or whether an exception is thrown may differ.
 
-**Refactor không được tự ý bỏ qua các lỗi parsing** bằng cách lọc chuỗi raw trước khi parse mà không có lý do nghiệp vụ.
+**Refactoring must not arbitrarily suppress parsing errors** by pre-filtering raw strings before parsing without a business requirement.
 
-### Bước 6 — Đo memory/performance nếu là hot path
+### Step 6 — Measure Memory/Performance on Hot Paths
 
-Nhiều lần `collect(toList())` tạo nhiều Lists:
+Multiple `collect(toList())` calls allocate multiple `List`s:
 - `parsedOrders`;
 - `paidInMonth`;
 - `rankedOrders`;
 - `displayParts`.
 
-Trên vài trăm records, overhead có thể chấp nhận để đổi lấy readability. Trên hàng triệu records, peak heap và GC pressure có thể lớn.
+Across a few hundred records, the overhead may be an acceptable trade-off for readability. Across millions of records, peak heap and GC pressure can be significant.
 
-Dùng profiler/benchmark đúng workload để quyết định. Đừng tuyên bố “refactor nhanh hơn” chỉ từ việc nhìn code.
+Use a profiler or benchmark matching your workload to decide. Never claim "the refactor is faster" simply by looking at the code.
 
-## 10. Trường hợp nên tách logic nhưng giữ một Stream duy nhất
+## 10. When to Split Logic While Keeping a Single Stream
 
-Tính rõ nghĩa không bắt buộc tạo List mỗi stage. Một phiên bản cân bằng:
+Clarity does not require creating a `List` at every stage. A balanced version:
 
 ~~~java
 var endExclusive = firstDay.plusMonths(1);
@@ -746,9 +746,9 @@ var details = orders.stream()
         .collect(Collectors.joining(", "));
 ~~~
 
-**Đây là trích đoạn minh họa trong class của bài**, giả sử `orders` là `List<Order>` đã parse. Tên predicate/comparator rõ mà chỉ cần một terminal operation.
+**This is an illustrative excerpt inside the lesson's class**, assuming `orders` is an already-parsed `List<Order>`. Predicate and comparator names stay clear with only one terminal operation.
 
-Một cách khác là đưa các bước vào helper methods:
+Another option is moving steps into helper methods:
 
 ~~~java
 static boolean isEligible(Order order, LocalDate start,
@@ -758,7 +758,7 @@ static boolean isEligible(Order order, LocalDate start,
 }
 ~~~
 
-Rồi gọi:
+Then call:
 
 ~~~java
 var details = orders.stream()
@@ -769,11 +769,11 @@ var details = orders.stream()
         .collect(Collectors.joining(", "));
 ~~~
 
-Kết quả vẫn có ý nghĩa, không cần thêm List ở từng ranh giới. **Đặt tên cho chính sách** thường là bước refactor mang lại giá trị cao nhất khi pipeline chạy với dữ liệu lớn.
+The code remains meaningful without extra `List`s at each boundary. **Naming the policy** is often the highest-value refactoring step for pipelines processing large datasets.
 
-## 11. Không dùng lại cùng một Stream sau terminal operation
+## 11. Do Not Reuse the Same Stream After a Terminal Operation
 
-Một nhầm lẫn thường gặp:
+A common mistake:
 
 ~~~java
 var paidStream = orders.stream().filter(Order::isPaid);
@@ -784,14 +784,14 @@ var paidStream = orders.stream().filter(Order::isPaid);
 //         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Hai terminal operations trên cùng `paidStream` là không hợp lệ: Stream chỉ được tiêu thụ một lần.
+Two terminal operations on the same `paidStream` are invalid: a Stream can only be consumed once.
 
-Nếu cần count và total:
-- Tạo Stream mới từ collection có thể lặp lại;
-- Materialize một List đúng chỗ;
-- Hoặc viết collector/aggregation trong một lượt.
+If you need both count and total:
+- Create a fresh Stream from a repeatable collection;
+- Materialize a `List` at the appropriate boundary;
+- Or write a collector/aggregation in a single pass.
 
-Ví dụ giả định `Order` có methods `isPaid()`, `amountVnd()`:
+Example assuming `Order` has `isPaid()` and `amountVnd()` methods:
 
 ~~~java
 var paidOrders = orders.stream()
@@ -804,15 +804,15 @@ var total = paidOrders.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Đoạn này **không phải mã chạy độc lập**, mà minh họa việc lưu kết quả dưới dạng List để có thể duyệt lại. Chương trình runnable ở mục 7 dùng fields `status`, `amountVnd` thay vì hai getter đó.
+This snippet **is not standalone runnable code**, but illustrates saving the result as a `List` so it can be traversed again. The runnable program in Section 7 uses fields `status` and `amountVnd` instead of those two getters.
 
-**Phân biệt:** Một biến `var stream = ...` chỉ có kiểu Stream và vẫn là pipeline lazy. Nó **không tự biến thành kết quả đã lọc**, dù tên biến có chữ `paid`.
+**Distinction:** A variable `var stream = ...` still has type `Stream` and remains a lazy pipeline. It **does not magically become a filtered result**, even if the variable name contains `paid`.
 
-## 12. Những lỗi dễ làm thay đổi semantics
+## 12. Mistakes That Easily Alter Semantics
 
-### 12.1. Đổi thứ tự parse và filter
+### 12.1. Reordering Parse and Filter
 
-Không tương đương:
+Not equivalent:
 
 ~~~java
 lines.stream()
@@ -820,7 +820,7 @@ lines.stream()
         .filter(order -> order.status == Status.PAID);
 ~~~
 
-và:
+and:
 
 ~~~java
 lines.stream()
@@ -828,75 +828,75 @@ lines.stream()
         .map(Order::parse);
 ~~~
 
-Đoạn thứ hai có thể bỏ qua input sai hoặc match một chuỗi `PAID` xuất hiện trong phần khác của record. Một filter trên raw text không thể tự thay thế validation có kiểu.
+The second snippet could skip malformed input or match a `"|PAID|"` substring appearing elsewhere in the record. A raw-text filter cannot silently replace typed validation.
 
-### 12.2. Đổi các phép short-circuit
+### 12.2. Changing Short-Circuit Operations
 
-Pipeline gốc dùng `findFirst`, `anyMatch`, `limit` có thể **không cần xử lý toàn bộ nguồn**. Nếu refactor bằng cách collect mọi phần tử trước, bạn có thể:
-- Parse nhiều record hơn;
-- Tăng CPU/heap;
-- Gây thêm lỗi vốn không xảy ra;
-- Thay side effects;
-- Tăng I/O nếu source là file/network.
+An original pipeline using `findFirst`, `anyMatch`, or `limit` may **avoid processing the entire source**. If you refactor by collecting all elements upfront, you may:
+- Parse more records;
+- Increase CPU/heap usage;
+- Trigger errors that previously would not have occurred;
+- Alter side effects;
+- Increase I/O if the source is a file or network stream.
 
-Giữ lazy processing nếu early-stop là một phần của contract.
+Preserve lazy processing when early termination is part of the contract.
 
-### 12.3. Đổi thứ tự sắp xếp
+### 12.3. Changing Sort Order
 
-Nếu thiếu tie-break:
-- Kết quả có thể phụ thuộc encounter order;
-- Khi source/collection thay đổi, output có thể đổi;
-- Dù count và total vẫn đúng, chi tiết report có thể sai yêu cầu.
+Without a tie-breaker:
+- Results may depend on encounter order;
+- Changing the source collection can change the output;
+- Even if count and total are right, report details may violate requirements.
 
-Trong bài, amount DESC rồi ID ASC là hợp đồng được nêu rõ.
+In this lesson, amount descending then ID ascending is the stated contract.
 
-### 12.4. Dùng `peek` cho side effect
+### 12.4. Using `peek` for Side Effects
 
-`peek` có thể hữu ích để quan sát trong lúc debug, nhưng không nên thực hiện những thay đổi nghiệp vụ quan trọng dựa trên giả định mọi phần tử luôn đi qua đó. Stream optimization/short-circuiting có thể ảnh hưởng số lần chạy callback.
+`peek` can be useful for observing items while debugging, but you should not perform critical business mutations assuming every element always passes through it. Stream optimizations and short-circuiting can affect how often the callback runs.
 
-Nếu cần ghi DB, gửi message hoặc gọi API, hãy tách **side-effect boundary** rõ ràng và dùng cơ chế transaction/retry/idempotency phù hợp.
+When you need to write to a DB, send a message, or call an API, establish an explicit **side-effect boundary** with proper transaction, retry, and idempotency mechanisms.
 
-### 12.5. Làm mất độ chính xác tiền tệ
+### 12.5. Losing Monetary Precision
 
-Không đổi `BigDecimal` thành `double` chỉ vì muốn một phép `sum()` ngắn hơn. Với tiền, precision/currency/rounding policy có thể là một phần của contract.
+Do not switch from `BigDecimal` to `double` just to get a shorter `sum()` call. With money, precision, currency, and rounding policy may be part of the contract.
 
-### 12.6. Thay đổi exception và validation order
+### 12.6. Changing Exception and Validation Order
 
-Nếu code gốc kiểm tra null trước khi gọi service, refactor không nên vô tình gọi service trước rồi mới ném exception. Khi xử lý I/O, transaction hoặc security, thứ tự lỗi/side effect có thể rất quan trọng.
+If the original code checks for `null` before calling a service, a refactor should not inadvertently call the service first and throw later. With I/O, transactions, or security, error and side-effect ordering can be critical.
 
-### 12.7. Bị thay đổi quyền sửa List
+### 12.7. Changing List Mutability
 
-`List.of` trả collection không cho mutate. `Collectors.toList()` **không hứa chắc** implementation type hay mutability cụ thể. `Stream.toList()` từ Java 16 trả unmodifiable list.
+`List.of` returns an unmodifiable collection. `Collectors.toList()` **makes no guarantees** about concrete implementation type or mutability. `Stream.toList()` from Java 16 returns an unmodifiable list.
 
-Khi refactor collection handling, phải xác định **có cần mutate kết quả hay không**. Nếu cần ArrayList có thể thay đổi:
- 
+When refactoring collection handling, decide **whether the result needs to be mutated**. If you need a mutable `ArrayList`:
+
 ~~~java
 var mutableOrders = orders.stream()
         .filter(Order::isPaid)
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-Đây là đoạn minh họa, cần import và các members tương ứng nếu dùng độc lập. Không dựa vào việc một JDK hiện tại trả ArrayList từ `Collectors.toList()` như một cam kết API.
+This is an illustrative snippet requiring appropriate imports and members if used standalone. Do not rely on a current JDK returning `ArrayList` from `Collectors.toList()` as an API guarantee.
 
-## 13. Kiểm thử sau refactor: danh sách tình huống
+## 13. Post-Refactor Testing: Case Matrix
 
-| Trường hợp | Kết quả mong muốn | Vì sao cần |
+| Case | Expected result | Why it is needed |
 | --- | --- | --- |
-| Input rỗng | Count 0, total 0, details rỗng | Không được có lỗi từ reduce/join |
-| Một đơn PAID đúng tháng | Count 1 | Kiểm tra logic tối thiểu |
-| Đơn PENDING đúng tháng | Bị loại | Đảm bảo lọc status |
-| Đơn REFUNDED đúng tháng | Bị loại | Không tính tiền đã hoàn |
-| PAID ngày 01/10/2026 | Được lấy | Ranh giới đầu kỳ inclusive |
-| PAID ngày 31/10/2026 | Được lấy | Ngày cuối tháng vẫn hợp lệ |
-| PAID ngày 01/11/2026 | Bị loại | Ranh giới cuối kỳ exclusive |
-| Cùng amount, ID khác | ID ASC | Đảm bảo tie-break |
-| Dòng thiếu trường | Bị từ chối | Không bỏ qua dữ liệu hỏng |
-| Ngày sai ISO | Bị từ chối | Không parse sai |
-| Status không hỗ trợ | Bị từ chối | Không tự coi như PAID |
-| Amount âm/zero/chứa ký tự | Bị từ chối | Bảo toàn invariant |
-| Dữ liệu lượng lớn | Chạy trong memory budget | Materialization có chi phí |
+| Empty input | Count 0, total 0, empty details | Reduce/join must not fail |
+| One PAID order in month | Count 1 | Tests minimal logic |
+| PENDING order in month | Excluded | Ensures status filtering |
+| REFUNDED order in month | Excluded | Excludes refunded amounts |
+| PAID on 2026-10-01 | Included | Inclusive start boundary |
+| PAID on 2026-10-31 | Included | Last day of month still valid |
+| PAID on 2026-11-01 | Excluded | Exclusive end boundary |
+| Same amount, different ID | ID ascending | Verifies tie-breaking |
+| Line missing fields | Rejected | Does not skip corrupted data |
+| Invalid ISO date | Rejected | Does not misparse |
+| Unsupported status | Rejected | Does not default to PAID |
+| Negative/zero/non-numeric amount | Rejected | Preserves invariant |
+| High data volume | Runs within memory budget | Materialization has a cost |
 
-Một kiểm thử bổ sung khi sử dụng class bài tập:
+An additional test when using the exercise class:
 
 ~~~java
 var report = buildReportStepwise(
@@ -904,55 +904,55 @@ var report = buildReportStepwise(
         java.time.LocalDate.of(2026, 10, 1));
 ~~~
 
-**Đây là trích đoạn gọi phương thức trong class, không phải chương trình độc lập.** Với input rỗng, mong đợi:
+**This is an excerpt calling a method within the class, not a standalone program.** With empty input, expect:
 - `report.paidCount == 0`;
 - `report.totalPaidVnd.compareTo(BigDecimal.ZERO) == 0`;
 - `report.details.equals("")`.
 
-Nếu test tự động:
-- Dùng JUnit hoặc framework phù hợp trong dự án (phiên bản hiện hành của project);
-- Tách parser/filter/comparator khi cần unit test;
-- Thêm property-based tests nếu phải bảo toàn nhiều invariants;
-- Dùng integration tests cho các side effects thật.
+For automated testing:
+- Use JUnit or the project's appropriate test framework (current version in the project);
+- Extract parser/filter/comparator when unit tests need to target them individually;
+- Add property-based tests if many invariants must hold;
+- Use integration tests for real side effects.
 
-**Một stdout mẫu đúng không tự chứng minh mọi input tương đương.**
+**A single passing sample stdout does not by itself prove equivalence across all inputs.**
 
-## 14. Đặt tên biến thế nào cho dễ review?
+## 14. How to Name Variables for Easy Code Review
 
-| Tên mơ hồ | Tên rõ nghĩa | Ý nghĩa |
+| Vague name | Clear name | Meaning |
 | --- | --- | --- |
-| `x` | `rawOrderLines` | Chuỗi chưa parse |
-| `data` | `parsedOrders` | Domain objects đã parse |
-| `list1` | `paidInMonth` | Đã qua điều kiện thanh toán/tháng |
-| `list2` | `rankedOrders` | Đã sắp xếp |
+| `x` | `rawOrderLines` | Unparsed strings |
+| `data` | `parsedOrders` | Parsed domain objects |
+| `list1` | `paidInMonth` | Filtered by payment status and month |
+| `list2` | `rankedOrders` | Sorted |
 | `cmp` | `amountDescendingThenId` | Comparator policy |
-| `date2` | `endExclusive` | Đầu kỳ kế tiếp |
-| `num` | `paidOrderCount` | Đơn vị đếm |
-| `sum` | `totalPaidVnd` | Tổng tiền theo VND |
-| `str` | `orderDetails` | Chuỗi hiển thị |
-| `ok` | `isEligibleForBilling` | Điều kiện Boolean |
+| `date2` | `endExclusive` | Start of next period |
+| `num` | `paidOrderCount` | Count |
+| `sum` | `totalPaidVnd` | Total amount in VND |
+| `str` | `orderDetails` | Display string |
+| `ok` | `isEligibleForBilling` | Boolean condition |
 
-Các quy tắc có ích:
-- Danh từ cho dữ liệu: `parsedOrders`, `summary`.
-- Động từ cho hành động: `parseOrders`, `calculateTotal`.
-- Boolean có dạng khẳng định rõ: `isPaid`, `hasAccess`.
-- Thêm đơn vị ở chỗ dễ nhầm: `amountVnd`, `durationMillis`, `sizeBytes`.
-- Nếu biến thể hiện dữ liệu đã qua xử lý, tên nên nói rõ trạng thái: `validatedRequest`, `normalizedEmails`.
-- Tránh tên dài một cách máy móc. `eligibleOrders` có thể đủ nếu method/context đã chỉ rõ tháng và loại nghiệp vụ.
+Helpful rules:
+- Nouns for data: `parsedOrders`, `summary`.
+- Verbs for actions: `parseOrders`, `calculateTotal`.
+- Clear affirmative form for booleans: `isPaid`, `hasAccess`.
+- Include units where ambiguity is possible: `amountVnd`, `durationMillis`, `sizeBytes`.
+- When a variable holds processed data, its name should reflect that state: `validatedRequest`, `normalizedEmails`.
+- Avoid mechanically long names. `eligibleOrders` may be enough if the method or context already specifies the month and business scope.
 
-**Không dùng `var` như lý do để đặt tên kém.** Khi kiểu không xuất hiện bên trái, tên và initializer càng cần chất lượng.
+**Never use `var` as an excuse for poor naming.** Without the type on the left, both the variable name and the initializer need higher clarity.
 
-## 15. Khi nào dùng kiểu tường minh thay `var`?
+## 15. When to Use Explicit Types Instead of `var`
 
-Có thể viết:
+You can write:
 
 ~~~java
 var ranking = amountDescendingThenId();
 ~~~
 
-Nếu method name rõ, kiểu `Comparator<Order>` dễ suy ra.
+If the method name is clear, `Comparator<Order>` is easy to infer.
 
-Nhưng khi muốn nhấn mạnh hợp đồng:
+Yet when you want to emphasize the contract:
 
 ~~~java
 Comparator<Order> ranking = amountDescendingThenId();
@@ -960,187 +960,187 @@ List<Order> orders = new ArrayList<>();
 BigDecimal totalPaidVnd = calculateTotal(orders);
 ~~~
 
-cũng hoàn toàn hợp lý.
+is also completely reasonable.
 
-Chọn **kiểu tường minh** khi:
-- Muốn giới hạn API interface như `List<Order>` thay vì concrete `ArrayList<Order>`;
-- Initializer quá mơ hồ;
-- Generic type inference dễ ra kiểu khác mong muốn;
-- Kiểu trả về của helper API là điều người đọc cần thấy ngay;
-- Một thay đổi trong initializer không nên âm thầm đổi static type của local variable.
+Choose **explicit types** when:
+- You want to constrain the variable to an interface like `List<Order>` rather than concrete `ArrayList<Order>`;
+- The initializer is too vague;
+- Generic type inference can produce an unintended type;
+- The helper API's return type is something readers should see immediately;
+- A change in the initializer should not silently change the local variable's static type.
 
-Chọn `var` khi:
-- Initializer là `new SomeDescriptiveType(...)`;
-- Method name trả về kiểu rõ;
-- Generic type quá dài và không có thông tin mới;
-- Scope ngắn;
-- Tên biến nói rõ nội dung.
+Choose `var` when:
+- The initializer is `new SomeDescriptiveType(...)`;
+- The method name makes the return type obvious;
+- A generic type is overly verbose and adds no new information;
+- The scope is short;
+- The variable name clearly states what it holds.
 
-**Không có quy tắc “luôn var” hay “không bao giờ var”.** OpenJDK Project Amber Style Guidelines nhấn mạnh dùng local type inference khi nó làm code dễ đọc hơn, không phải chỉ để giảm số ký tự.
+**There is no "always use `var`" or "never use `var`" rule.** The OpenJDK Project Amber Style Guidelines emphasize using local type inference when it makes code more readable, not merely to reduce character count.
 
-## 16. Bộ nhớ và hiệu năng: cái giá của những List trung gian
+## 16. Memory and Performance: The Cost of Intermediate Lists
 
-Trong bản stepwise, các `collect(Collectors.toList())` tạo thêm kết quả được giữ trong memory:
-- `parsedOrders` giữ toàn bộ đối tượng đã parse.
-- `paidInMonth` giữ references tới những đối tượng đủ điều kiện.
-- `rankedOrders` giữ references ở thứ tự mới.
-- `displayParts` giữ Strings để định dạng.
+In the stepwise version, `collect(Collectors.toList())` keeps additional results in memory:
+- `parsedOrders` retains all parsed objects.
+- `paidInMonth` retains references to qualifying objects.
+- `rankedOrders` retains references in sorted order.
+- `displayParts` retains formatted Strings.
 
-Chúng không nhất thiết **nhân bản sâu** toàn bộ các đối tượng `Order`, nhưng vẫn tạo List structures, references và Strings mới. Với dữ liệu hàng triệu records, overhead có thể đáng kể.
+They do not necessarily **deep-clone** every `Order` object, yet they still allocate new `List` structures, reference arrays, and `String`s. On millions of records, the overhead can be substantial.
 
-Tuy nhiên bản tách có lợi khi:
-- Cần tái sử dụng `rankedOrders` cho nhiều thống kê;
-- Cần debug từng mốc;
-- Parser/validation có chi phí cao và không muốn chạy lại;
-- Bộ dữ liệu vừa phải, ưu tiên maintainability.
+Still, the split version helps when:
+- `rankedOrders` is reused for multiple summaries;
+- You need to debug stage by stage;
+- Parsing/validation is expensive and should not be repeated;
+- The dataset is moderate and maintainability comes first.
 
-Bản pipeline một lượt có lợi khi:
-- Dữ liệu lớn;
-- Các bước chỉ dùng một lần;
-- Không cần giữ kết quả trung gian;
-- Không cần debug các trạng thái bên trong lâu dài.
+The single-pass pipeline helps when:
+- Data volume is large;
+- Steps are used only once;
+- Intermediate results do not need to be retained;
+- Long-lived inspection of intermediate states is unnecessary.
 
-**Giải pháp cân bằng:** trích xuất các named functions/predicates/comparators nhưng vẫn thực hiện trên một Stream.
+**Balanced solution:** extract named functions, predicates, and comparators while still executing on a single Stream.
 
-Không công bố kết luận “tách biến nhanh hơn” hay “tách biến chậm hơn” nếu chưa đo allocation, peak heap, GC pauses và thời gian chạy trên workload thực. Nếu tối ưu, dùng profiler/benchmark và bảo toàn tính đúng đắn.
+Do not declare "splitting variables is faster" or "splitting variables is slower" without measuring allocations, peak heap, GC pauses, and execution time on a real workload. When optimizing, profile/benchmark and preserve correctness.
 
-## 17. Những lỗi phổ biến khi thực hành
+## 17. Common Pitfalls During Practice
 
-**Lỗi 1 — Đặt tất cả biến là `tmp`, `data`, `list1`.**  
-Không có ý nghĩa; tên phải giải thích trạng thái dữ liệu hoặc mục đích nghiệp vụ.
+**Pitfall 1 — Naming every variable `tmp`, `data`, `list1`.**  
+Meaningless; names should explain data state or business purpose.
 
-**Lỗi 2 — Tưởng `var` làm biến đổi kiểu khi gán.**  
-Sai. Inferred type là static type của local variable.
+**Pitfall 2 — Thinking `var` lets a variable change type on reassignment.**  
+False. The inferred type is the local variable's static type.
 
-**Lỗi 3 — Dùng `var` với initializer `null`.**  
-Không có inferred type phù hợp; compilation thất bại.
+**Pitfall 3 — Using `var` with a `null` initializer.**  
+There is no valid inferred type; compilation fails.
 
-**Lỗi 4 — Dùng `var list = new ArrayList<>()` rồi nghĩ element type chắc chắn là `Order`.**  
-Không. Cần type argument tường minh hoặc target type.
+**Pitfall 4 — Writing `var list = new ArrayList<>()` and assuming the element type is `Order`.**  
+False. An explicit type argument or target type is needed.
 
-**Lỗi 5 — Dùng lại một Stream sau terminal operation.**  
-Không hợp lệ. Dùng List, tạo Stream mới hoặc thiết kế aggregator.
+**Pitfall 5 — Reusing a Stream after a terminal operation.**  
+Invalid. Use a List, create a new Stream, or design a combined aggregator.
 
-**Lỗi 6 — Materialize mọi bước mà không quan tâm heap.**  
-Có thể làm tăng memory/GC pressure; tách logic không bắt buộc tách tất cả collections.
+**Pitfall 6 — Materializing every step without considering heap usage.**  
+Can raise memory and GC pressure; separating logic does not require materializing every collection.
 
-**Lỗi 7 — Đổi thứ tự `filter` và `map` mà chưa kiểm tra.**  
-Có thể làm thay đổi validation và exception behavior.
+**Pitfall 7 — Reordering `filter` and `map` without checking.**  
+Can change validation and exception behavior.
 
-**Lỗi 8 — Lạm dụng `peek` cho side effects.**  
-Không nên đưa business mutations vào một điểm không có contract phù hợp về số lần chạy.
+**Pitfall 8 — Abusing `peek` for side effects.**  
+Do not place business mutations in an operation without a strict execution-count contract.
 
-**Lỗi 9 — Chỉ test tổng tiền, không test thứ tự.**  
-Sort/tie-break có thể sai dù total đúng.
+**Pitfall 9 — Testing only total amount and skipping sort order.**  
+Sorting or tie-breaking can be broken even when the total matches.
 
-**Lỗi 10 — Dùng `LocalDate.now()` trong demo yêu cầu output cố định.**  
-Output phụ thuộc ngày chạy; dùng ngày cố định hoặc inject `Clock` cho test.
+**Pitfall 10 — Using `LocalDate.now()` in a demo requiring fixed output.**  
+Output depends on the run date; use a fixed date or inject a `Clock` for tests.
 
-**Lỗi 11 — Dùng `double` cho tiền vì ngắn hơn.**  
-Có thể mất precision. Giữ domain type phù hợp.
+**Pitfall 11 — Using `double` for money because it is shorter.**  
+Can lose precision. Keep the proper domain type.
 
-**Lỗi 12 — Giữ cùng một biến `data` rồi liên tục đổi nội dung.**  
-Dễ nhầm raw/parsed/filtered. Tên riêng ở các ranh giới giúp review hơn.
+**Pitfall 12 — Reusing a single variable `data` while constantly mutating its contents.**  
+Easy to confuse raw, parsed, and filtered states. Distinct names at boundaries aid code review.
 
-**Lỗi 13 — Nghĩ `Collectors.toList()` luôn trả ArrayList mutable.**  
-API không cam kết. Chọn `toCollection(ArrayList::new)` nếu đó là yêu cầu.
+**Pitfall 13 — Assuming `Collectors.toList()` always returns a mutable `ArrayList`.**  
+The API makes no such guarantee. Choose `toCollection(ArrayList::new)` if required.
 
-**Lỗi 14 — Dùng `Stream.toList()` rồi compile `--release 10`.**  
-Không được: `Stream.toList()` mới xuất hiện Java 16.
+**Pitfall 14 — Using `Stream.toList()` while compiling with `--release 10`.**  
+Will not work: `Stream.toList()` was added in Java 16.
 
-**Lỗi 15 — Biến mọi biểu thức một dòng thành một local variable.**  
-Thường làm rối thêm và tăng scope; chỉ tách những kết quả đáng đặt tên.
+**Pitfall 15 — Turning every one-line expression into a local variable.**  
+Often adds clutter and widens scope; extract only results worth naming.
 
-**Lỗi 16 — So sánh hai phiên bản với dữ liệu đầu vào khác nhau.**  
-Không chứng minh được semantic equivalence. Giữ cùng input, environment và contracts.
+**Pitfall 16 — Comparing two versions on different input datasets.**  
+Does not prove semantic equivalence. Keep inputs, environment, and contracts identical.
 
-**Lỗi 17 — Refactor pipeline có network/DB calls mà không kiểm tra số lượt gọi.**  
-Side effects, retries và transaction boundaries có thể đổi. Phải kiểm thử riêng.
+**Pitfall 17 — Refactoring a pipeline with network/DB calls without checking call counts.**  
+Side effects, retries, and transaction boundaries can change. Test those separately.
 
-## 18. Checklist code review
+## 18. Code Review Checklist
 
-1. Có mô tả input/output và business contract không?
-2. Các biến có tên như `parsedOrders`, `paidInMonth`, `rankedOrders` thay vì `list1`, `list2`?
-3. Mỗi local variable có mang thông tin mới không?
-4. Có dùng `var` ở initializer rõ, và explicit type ở nơi cần?
-5. Có giữ nguyên type/generic contract sau khi đổi sang `var`?
-6. Có giữ logic validation của dữ liệu sai?
-7. Có giữ đúng date boundaries và timezone semantics?
-8. Có giữ sort order và tie-break?
-9. Có bảo toàn precision/currency/units?
-10. Có tránh reuse Stream sau terminal operation?
-11. Có kiểm tra khi đổi lazy pipeline thành nhiều Lists?
-12. Có giữ side-effect count, exceptions và transactions theo contract?
-13. Có test input rỗng và dữ liệu lỗi?
-14. Có test hai phần tử cùng sort key?
-15. Có test kết quả trước–sau tương đương?
-16. Có kiểm tra peak memory nếu tập dữ liệu lớn?
-17. Có loại bỏ local variables quá vụn khi chúng không giúp đọc?
-18. Có dùng helper method khi cần tái sử dụng/test riêng?
-19. Có giữ scope các biến ngắn và gần nơi sử dụng?
-20. Có code compile/run trên JDK mục tiêu và stdout đúng?
+1. Are the input/output and business contract described?
+2. Are variables named like `parsedOrders`, `paidInMonth`, `rankedOrders` instead of `list1`, `list2`?
+3. Does each local variable add new information?
+4. Is `var` used for clear initializers, and explicit types where needed?
+5. Are type and generic contracts preserved after switching to `var`?
+6. Is invalid-data validation preserved?
+7. Are date boundaries and timezone semantics preserved?
+8. Are sort order and tie-breaking preserved?
+9. Are precision, currency, and units preserved?
+10. Is reusing a Stream after a terminal operation avoided?
+11. Were consequences checked when turning a lazy pipeline into multiple `List`s?
+12. Are side-effect counts, exceptions, and transactions preserved per contract?
+13. Are empty input and malformed data tested?
+14. Are two items with the same primary sort key tested?
+15. Are before-and-after outputs tested for equivalence?
+16. Is peak memory checked if the dataset is large?
+17. Are overly fragmented local variables removed if they hurt readability?
+18. Are helper methods used where reuse or isolated testing is needed?
+19. Are variable scopes kept short and close to usage?
+20. Does the code compile/run on the target JDK with the expected stdout?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Mục tiêu của việc tách chuỗi xử lý là gì?**  
-Làm rõ các bước có ý nghĩa, dễ debug/review/test mà không làm đổi hợp đồng nghiệp vụ.
+**1. What is the goal of splitting a processing pipeline?**  
+To clarify meaningful stages so code is easier to debug, review, and test without altering the business contract.
 
-**2. Tại sao `var` phù hợp với các locals trung gian?**  
-Vì compiler suy ra kiểu từ initializer, giảm sự lặp kiểu generic dài trong source mà Java vẫn static typed.
+**2. Why does `var` fit intermediate local variables?**  
+Because the compiler infers the type from the initializer, reducing long generic type repetition in source code while keeping Java statically typed.
 
-**3. `var` có là dynamic typing không?**  
-Không. Java compiler xác định static type khi khai báo.
+**3. Is `var` dynamic typing?**  
+No. The Java compiler determines the static type at declaration.
 
-**4. Tên `parsedOrders` có ý nghĩa gì?**  
-Dữ liệu đã chuyển từ raw lines thành domain objects và được kiểm tra cấu trúc.
+**4. What does the name `parsedOrders` mean?**  
+Data that has been converted from raw lines into domain objects and structurally validated.
 
-**5. Tên `paidInMonth` nói gì?**  
-Các orders đã qua status PAID và date range của tháng được chọn.
+**5. What does the name `paidInMonth` indicate?**  
+Orders that have passed the `PAID` status check and the selected month's date range.
 
-**6. Tại sao dùng `endExclusive`?**  
-Để biểu đạt rõ ranh giới nửa mở `[start, end)` và tránh nhầm ngày cuối kỳ.
+**6. Why use `endExclusive`?**  
+To clearly express a half-open interval `[start, end)` and avoid off-by-one confusion on the final day.
 
-**7. Comparator trong ví dụ dùng hai tiêu chí nào?**  
-Số tiền giảm dần, sau đó ID tăng dần.
+**7. Which two criteria does the example's comparator use?**  
+Amount descending, then ID ascending.
 
-**8. Tổng tiền kỳ vọng là bao nhiêu?**  
-625000 VND cho bốn đơn thỏa điều kiện.
+**8. What is the expected total amount?**  
+625000 VND for the four qualifying orders.
 
-**9. Vì sao cần BigDecimal?**  
-Để dùng số học thập phân phù hợp với tiền, tránh sai số không cần thiết của binary floating point.
+**9. Why is `BigDecimal` needed?**  
+To perform decimal arithmetic suited to currency, avoiding unnecessary binary floating-point rounding errors.
 
-**10. Có được gọi hai terminal operations trên cùng một Stream không?**  
-Không. Stream chỉ được dùng một lần.
+**10. Can two terminal operations be called on the same Stream?**  
+No. A Stream can only be used once.
 
-**11. Cách nào tách logic mà không tạo nhiều Lists?**  
-Đặt tên cho predicate/comparator/helper methods và giữ một Stream pipeline.
+**11. How can logic be separated without creating multiple Lists?**  
+Name predicates, comparators, and helper methods while keeping a single Stream pipeline.
 
-**12. Vì sao materialize sớm có thể đổi behavior?**  
-Nó đổi thời điểm thực thi lazy operations, exception/side effects và có thể bỏ short-circuiting.
+**12. Why can eager materialization change behavior?**  
+It changes when lazy operations, exceptions, and side effects execute, and may eliminate short-circuiting.
 
-**13. `Stream.toList()` có thuộc Java 10 không?**  
-Không; API được thêm ở Java 16. Dùng collector phù hợp nếu cần tương thích Java 10.
+**13. Does `Stream.toList()` belong to Java 10?**  
+No; that API was added in Java 16. Use an appropriate collector when targeting Java 10 compatibility.
 
-**14. `final var` có biến List mutable thành immutable không?**  
-Không; nó chỉ cấm gán lại local variable, không tự đóng băng object.
+**14. Does `final var` turn a mutable `List` into an immutable one?**  
+No; it only forbids reassigning the local variable, without freezing the object itself.
 
-**15. Một dataset có output đúng đã chứng minh mọi input tương đương chưa?**  
-Chưa. Cần edge-case tests, kiểm tra side effects và hiệu năng khi thích hợp.
+**15. Does matching output on one dataset prove equivalence for all inputs?**  
+Not yet. Edge-case tests, side-effect checks, and performance measurements are needed where appropriate.
 
-## 20. Tổng kết
+## 20. Summary
 
-- Tách một chuỗi xử lý phức tạp thành các biến cục bộ **giúp nhìn rõ trạng thái dữ liệu tại từng ranh giới**.
-- `var` từ **Java 10/JEP 286** giúp viết local declarations ngắn nhưng vẫn **có kiểu tĩnh**.
-- Tên tốt là `parsedOrders`, `paidInMonth`, `rankedOrders`, `totalPaidVnd`; tên mơ hồ làm mất tác dụng refactor.
-- **Đừng tự đổi thứ tự xử lý, validation, sort hay rounding** khi mục tiêu chỉ là refactor.
-- Stream là lazy và single-use; List là dữ liệu đã được materialize có thể duyệt lại. Chia pipeline thành nhiều List có thể tăng allocation/heap.
-- Có thể giữ một pipeline duy nhất và tách **named predicates/comparators/helpers** để cân bằng readability và memory.
-- Khi type/interface quan trọng, **khai báo kiểu tường minh** vẫn cần thiết; `var` không phải lựa chọn bắt buộc.
-- Với Java 10 compatibility, dùng các API phù hợp như `Collectors.toList()`, không dùng `Stream.toList()` được thêm sau này.
-- **Kết quả của refactor phải được kiểm chứng** bằng test, bao gồm count/total/order, dữ liệu lỗi và behavior liên quan side effects.
-- Tối ưu hiệu năng bằng số đo từ workload thực, không chỉ bằng số dòng code.
+- Splitting a complex processing chain into local variables **makes data state visible at each boundary**.
+- `var` from **Java 10 / JEP 286** keeps local declarations concise while remaining **statically typed**.
+- Good names include `parsedOrders`, `paidInMonth`, `rankedOrders`, and `totalPaidVnd`; vague names defeat the refactor.
+- **Do not inadvertently change processing order, validation, sorting, or rounding** when the goal is purely refactoring.
+- Streams are lazy and single-use; Lists are materialized data that can be traversed again. Splitting a pipeline into multiple Lists can increase allocations and heap usage.
+- You can keep a single pipeline and extract **named predicates/comparators/helpers** to balance readability and memory.
+- When types or interfaces matter, **explicit type declarations** remain necessary; `var` is not mandatory.
+- For Java 10 compatibility, use appropriate APIs such as `Collectors.toList()`, rather than `Stream.toList()` added later.
+- **Refactored results must be verified** with tests covering count/total/order, invalid data, and side-effect behavior.
+- Optimize performance using measurements from real workloads, not line count.
 
-**Tài liệu tham khảo chính thức, hiện vẫn áp dụng:**
+**Official, currently applicable references:**
 - [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286).
 - [OpenJDK Project Amber — Local Variable Type Inference Style Guidelines](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-style-guide.md).
 - [OpenJDK Project Amber — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md).

@@ -1,12 +1,12 @@
-# Chọn overload clamp cho số nguyên và số thực
+# Choosing clamp Overloads for Integer and Floating-Point Types
 
-Java 21 bổ sung `Math.clamp()` để giới hạn một giá trị vào khoảng đóng `[min, max]`. Nếu `value` nhỏ hơn `min`, phương thức trả về `min`; nếu lớn hơn `max`, phương thức trả về `max`; nếu nằm trong khoảng, phương thức trả lại giá trị ban đầu.
+Java 21 adds `Math.clamp()` to clamp a value into the closed interval `[min, max]`. If `value` is less than `min`, the method returns `min`; if it is greater than `max`, the method returns `max`; if it lies within the interval, the method returns the original value.
 
-Điểm cần chú ý khi sử dụng là `Math.clamp()` có bốn overload với kiểu tham số và kiểu trả về khác nhau. Đặc biệt, Java không có overload `(int, int, int)`: ba đối số `int` được xử lý bằng overload `(long, int, int)` và kết quả có kiểu `int`. Với số thực, `float` và `double` có quy tắc riêng cho `NaN` và signed zero.
+An important point when using it is that `Math.clamp()` has four overloads with different parameter types and return types. In particular, Java does not have an `(int, int, int)` overload: three `int` arguments are handled by the `(long, int, int)` overload, and the result has type `int`. For floating-point numbers, `float` and `double` have specific rules for `NaN` and signed zero.
 
-## 1. Bốn overload của Math.clamp trong Java 21
+## 1. The Four Overloads of Math.clamp in Java 21
 
-Các chữ ký được cung cấp trong `java.lang.Math` là:
+The signatures provided in `java.lang.Math` are:
 
 ```java
 int    clamp(long value, int min, int max)
@@ -15,22 +15,22 @@ float  clamp(float value, float min, float max)
 double clamp(double value, double min, double max)
 ```
 
-Cả bốn overload đều có từ Java 21. Bảng sau giúp chọn phương thức theo kiểu dữ liệu:
+All four overloads have been available since Java 21. The following table helps choose the method by data type:
 
-| Overload | Kiểu trả về | Mục đích thường gặp |
+| Overload | Return type | Common purpose |
 |---|---|---|
-| `clamp(long, int, int)` | `int` | Giới hạn một giá trị `long` trong khoảng `int`; hữu ích khi chuyển kiểu có bão hòa |
-| `clamp(long, long, long)` | `long` | Giới hạn giá trị nguyên 64 bit trong khoảng `long` |
-| `clamp(float, float, float)` | `float` | Giữ phép tính và kết quả ở độ chính xác `float` |
-| `clamp(double, double, double)` | `double` | Giữ phép tính và kết quả ở độ chính xác `double` |
+| `clamp(long, int, int)` | `int` | Clamps a `long` value within an `int` range; useful for saturating type conversion |
+| `clamp(long, long, long)` | `long` | Clamps a 64-bit integer value within a `long` range |
+| `clamp(float, float, float)` | `float` | Keeps the computation and result at `float` precision |
+| `clamp(double, double, double)` | `double` | Keeps the computation and result at `double` precision |
 
-Không có phương thức `clamp(int, int, int)`, `clamp(int, long, long)` hay overload nhận kết hợp tùy ý giữa `float` và `double`. Java chọn overload dựa trên kiểu tĩnh của các biểu thức tại thời điểm biên dịch, có xét các phép widening primitive conversion hợp lệ.
+There is no `clamp(int, int, int)` method, `clamp(int, long, long)` method, or overload accepting an arbitrary mix of `float` and `double`. Java selects an overload based on the static types of the expressions at compile time, taking valid widening primitive conversions into account.
 
-## 2. Chọn overload cho số nguyên
+## 2. Choosing Overloads for Integers
 
-### Ba đối số int
+### Three int arguments
 
-Khi cả ba đối số là `int`, Java chọn `clamp(long, int, int)`. Đối số đầu tiên được mở rộng từ `int` sang `long`; hai cận vẫn giữ kiểu `int`; kết quả trả về là `int`:
+When all three arguments are `int`, Java selects `clamp(long, int, int)`. The first argument is widened from `int` to `long`; the two bounds remain `int`; the returned result is `int`:
 
 ```java
 int score = Math.clamp(125, 0, 100);
@@ -40,11 +40,11 @@ int temperature = Math.clamp(-8, 0, 50);
 System.out.println(temperature); // 0
 ```
 
-Có thể gán trực tiếp cho biến `int` vì kiểu trả về của overload được chọn là `int`. Không cần ép kiểu kết quả.
+You can assign directly to an `int` variable because the return type of the selected overload is `int`. No cast is needed on the result.
 
-### Dùng long với hai cận int để chuyển kiểu có bão hòa
+### Using long with two int bounds for saturating conversion
 
-Overload `clamp(long value, int min, int max)` được thiết kế để giá trị đầu vào `long` có thể lớn hơn phạm vi `int`, nhưng kết quả luôn nằm trong hai cận `int`:
+The `clamp(long value, int min, int max)` overload is designed so that the `long` input value can exceed the `int` range, while the result always stays within the two `int` bounds:
 
 ```java
 long importedValue = 5_000_000_000L;
@@ -53,7 +53,7 @@ int safeValue = Math.clamp(importedValue, 0, Integer.MAX_VALUE);
 System.out.println(safeValue); // 2147483647
 ```
 
-Nếu `value` nhỏ hơn `min`, kết quả là `min`; nếu lớn hơn `max`, kết quả là `max`; nếu nằm trong khoảng, giá trị đó chắc chắn biểu diễn được bằng `int`. Đây là phép chuyển kiểu có bão hòa (*saturating conversion*), khác với ép kiểu `int` thông thường có thể làm tràn và đổi dấu.
+If `value` is less than `min`, the result is `min`; if it is greater than `max`, the result is `max`; if it lies within the range, the value is guaranteed to be representable as an `int`. This is a *saturating conversion*, unlike a regular `int` cast which can overflow and change sign.
 
 ```java
 long value = 3_000_000_000L;
@@ -61,13 +61,13 @@ long value = 3_000_000_000L;
 int wrapped = (int) value;
 int saturated = Math.clamp(value, Integer.MIN_VALUE, Integer.MAX_VALUE);
 
-System.out.println(wrapped);   // Có thể là số âm do tràn khi ép kiểu
+System.out.println(wrapped);   // May be negative due to overflow during casting
 System.out.println(saturated); // 2147483647
 ```
 
-### Giữ kết quả long
+### Keeping a long result
 
-Khi hai cận là `long`, Java chọn overload `clamp(long, long, long)` và trả về `long`:
+When both bounds are `long`, Java selects the `clamp(long, long, long)` overload and returns `long`:
 
 ```java
 long fileSize = 8_000_000_000L;
@@ -77,105 +77,105 @@ long acceptedSize = Math.clamp(fileSize, 0L, maxAllowed);
 System.out.println(acceptedSize); // 8000000000
 ```
 
-Hậu tố `L` làm rõ kiểu `long` của literal. Nếu cần giữ giá trị lớn hơn phạm vi `int`, hãy dùng các cận `long` để chọn đúng overload và tránh chuyển kết quả về `int`.
+The `L` suffix makes the `long` type of the literal explicit. If you need to preserve values larger than the `int` range, use `long` bounds to select the right overload and avoid narrowing the result back to `int`.
 
-### Bảng chọn overload số nguyên
+### Integer overload selection table
 
-| Biểu thức gọi | Overload được chọn | Kiểu kết quả |
+| Call expression | Selected overload | Result type |
 |---|---|---|
 | `Math.clamp(10, 0, 100)` | `clamp(long, int, int)` | `int` |
 | `Math.clamp(longValue, 0, 100)` | `clamp(long, int, int)` | `int` |
 | `Math.clamp(longValue, 0L, 100L)` | `clamp(long, long, long)` | `long` |
 | `Math.clamp(intValue, 0L, 100L)` | `clamp(long, long, long)` | `long` |
 
-Quy tắc thực hành: nếu cận là `int`, overload đầu có thể trả về `int` kể cả khi giá trị đầu vào là `long`. Nếu muốn kết quả `long`, hãy truyền các cận kiểu `long`.
+Rule of thumb: if the bounds are `int`, the first overload can return `int` even when the input value is `long`. If you want a `long` result, pass `long` bounds.
 
-## 3. Chọn overload cho float và double
+## 3. Choosing Overloads for float and double
 
-Khi cả ba đối số có kiểu `float`, Java chọn overload `clamp(float, float, float)` và trả về `float`:
+When all three arguments have type `float`, Java selects the `clamp(float, float, float)` overload and returns `float`:
 
 ```java
 float opacity = Math.clamp(1.25f, 0.0f, 1.0f);
 System.out.println(opacity); // 1.0
 ```
 
-Khi giá trị hoặc một trong các cận có kiểu `double`, overload `clamp(double, double, double)` thường được chọn vì các đối số `float` và kiểu nguyên có thể được mở rộng sang `double`:
+When the value or one of the bounds has type `double`, the `clamp(double, double, double)` overload is typically selected because `float` and integer arguments can be widened to `double`:
 
 ```java
 double zoom = Math.clamp(1.25, 0.5, 2.0);
 System.out.println(zoom); // 1.25
 
 double mixed = Math.clamp(1.25f, 0.0, 1.0);
-// Các cận là double nên kết quả là double.
+// The bounds are double, so the result is double.
 ```
 
-Hậu tố literal có ảnh hưởng đến overload resolution:
+Literal suffixes affect overload resolution:
 
-| Literal | Kiểu |
+| Literal | Type |
 |---|---|
 | `1.0f` | `float` |
 | `1.0` | `double` |
 | `1` | `int` |
 | `1L` | `long` |
 
-Một số trường hợp trộn kiểu thường gặp:
+Some common mixed-type cases:
 
-| Kiểu đối số `(value, min, max)` | Overload được chọn | Lưu ý |
+| Argument types `(value, min, max)` | Selected overload | Note |
 |---|---|---|
-| `(float, int, int)` | `clamp(float, float, float)` | Hai cận nguyên được mở rộng thành `float` |
-| `(double, float, float)` | `clamp(double, double, double)` | Các cận `float` được mở rộng thành `double` |
-| `(long, float, float)` | `clamp(float, float, float)` | `long` được chuyển thành `float`, có thể mất độ chính xác |
-| `(long, double, double)` | `clamp(double, double, double)` | `long` được chuyển thành `double`; số nguyên lớn hơn khả năng biểu diễn chính xác của double có thể bị làm tròn |
+| `(float, int, int)` | `clamp(float, float, float)` | Both integer bounds are widened to `float` |
+| `(double, float, float)` | `clamp(double, double, double)` | `float` bounds are widened to `double` |
+| `(long, float, float)` | `clamp(float, float, float)` | `long` is converted to `float`, which can lose precision |
+| `(long, double, double)` | `clamp(double, double, double)` | `long` is converted to `double`; integers larger than double's exact representation range may be rounded |
 
-Nếu muốn giữ phép tính ở `float`, hãy dùng nhất quán giá trị và cận kiểu `float`, thường bằng hậu tố `f`. Nếu muốn giữ độ chính xác `double`, dùng `double` cho các biến và cận. Tránh trộn kiểu không chủ ý vì Java có thể chọn overload trả về kiểu rộng hơn và làm thay đổi kiểu kết quả.
+If you want to keep computations in `float`, consistently use `float` values and bounds, usually with the `f` suffix. If you want to preserve `double` precision, use `double` for variables and bounds. Avoid unintentional type mixing because Java may pick an overload returning a wider type and change the result type.
 
-Đặc biệt, `long` có thể được mở rộng sang `float`, nhưng phép chuyển đổi này có thể mất độ chính xác vì `float` không biểu diễn chính xác mọi số nguyên lớn. Ví dụ, `16_777_217L` không thể được biểu diễn chính xác dưới dạng `float`:
+In particular, `long` can be widened to `float`, but this conversion can lose precision because `float` cannot represent every large integer accurately. For example, `16_777_217L` cannot be represented accurately as a `float`:
 
 ```java
 long measurement = 16_777_217L;
 
 float rounded = Math.clamp(measurement, 0.0f, 20_000_000.0f);
-// Overload float được chọn; measurement được chuyển sang float.
+// Float overload is selected; measurement is converted to float.
 System.out.println(rounded); // 1.6777216E7
 
 long exactInteger = Math.clamp(measurement, 0L, 20_000_000L);
-// Overload long được chọn; giữ nguyên giá trị nguyên.
+// Long overload is selected; the exact integer value is preserved.
 System.out.println(exactInteger); // 16777217
 ```
 
-Nếu dữ liệu có ý nghĩa nguyên, hãy dùng cận nguyên. Đừng dùng cận `float` chỉ để tận dụng một overload nếu điều đó làm mất độ chính xác của giá trị `long`.
+If the data has integer semantics, use integer bounds. Do not use `float` bounds just to take advantage of an overload if doing so loses precision on a `long` value.
 
-## 4. Quy tắc chung và điều kiện hợp lệ của cận
+## 4. General Rules and Bound Validity Conditions
 
-Với overload số nguyên, `min` và `max` xác định khoảng đóng. Nếu `min > max`, phương thức ném `IllegalArgumentException`:
+For integer overloads, `min` and `max` define a closed interval. If `min > max`, the method throws `IllegalArgumentException`:
 
 ```java
 int result = Math.clamp(50, 100, 0); // IllegalArgumentException
 ```
 
-Với overload `float` và `double`, cận cũng phải hợp lệ:
+For `float` and `double` overloads, the bounds must also be valid:
 
-- `min` hoặc `max` là `NaN`: ném `IllegalArgumentException`.
-- `min > max`: ném `IllegalArgumentException`.
-- `min` là `+0.0` và `max` là `-0.0`: ném `IllegalArgumentException`.
-- Nếu `value` là `NaN` và hai cận hợp lệ: kết quả là `NaN`.
+- `min` or `max` is `NaN`: throws `IllegalArgumentException`.
+- `min > max`: throws `IllegalArgumentException`.
+- `min` is `+0.0` and `max` is `-0.0`: throws `IllegalArgumentException`.
+- If `value` is `NaN` and both bounds are valid: the result is `NaN`.
 
-Điểm cuối rất quan trọng: `NaN` ở vị trí giá trị được clamp khác với `NaN` ở vị trí cận. `Math.clamp(Double.NaN, 0.0, 1.0)` trả về `NaN`; `Math.clamp(0.5, Double.NaN, 1.0)` ném `IllegalArgumentException`.
+The last point is crucial: `NaN` in the clamped value position differs from `NaN` in a bound position. `Math.clamp(Double.NaN, 0.0, 1.0)` returns `NaN`; `Math.clamp(0.5, Double.NaN, 1.0)` throws `IllegalArgumentException`.
 
-## 5. NaN, vô cực và signed zero
+## 5. NaN, Infinity, and Signed Zero
 
-Các giá trị đặc biệt của IEEE 754 cần được hiểu rõ khi clamp số thực.
+Special IEEE 754 values must be clearly understood when clamping floating-point numbers.
 
 ### NaN
 
-Nếu `value` là `NaN`, phương thức trả `NaN` khi cận hợp lệ. Nó không tự biến `NaN` thành `min` hoặc `max`:
+If `value` is `NaN`, the method returns `NaN` when the bounds are valid. It does not automatically turn `NaN` into `min` or `max`:
 
 ```java
 double result = Math.clamp(Double.NaN, 0.0, 1.0);
 System.out.println(Double.isNaN(result)); // true
 ```
 
-Nếu nghiệp vụ yêu cầu `NaN` được thay bằng giá trị mặc định, hãy kiểm tra riêng trước khi gọi `clamp`:
+If business rules require replacing `NaN` with a default value, check separately before calling `clamp`:
 
 ```java
 double input = readSensorValue();
@@ -184,9 +184,9 @@ double normalized = Double.isNaN(input)
         : Math.clamp(input, 0.0, 100.0);
 ```
 
-### Vô cực
+### Infinity
 
-Với cận hợp lệ, giá trị vô cực được đưa về cận gần nhất:
+With valid bounds, infinity values are brought to the nearest bound:
 
 ```java
 double high = Math.clamp(Double.POSITIVE_INFINITY, 0.0, 10.0);
@@ -196,24 +196,24 @@ System.out.println(high); // 10.0
 System.out.println(low);  // 0.0
 ```
 
-Nếu cận là vô cực và được sắp xếp hợp lệ, chúng cũng có thể được sử dụng. Ví dụ khoảng `[-Infinity, +Infinity]` không giới hạn các giá trị số thực thông thường.
+If the bounds themselves are infinite and validly ordered, they can also be used. For example, the interval `[-Infinity, +Infinity]` does not restrict ordinary floating-point values.
 
-### Âm zero và dương zero
+### Negative zero and positive zero
 
-Khác với toán tử so sánh số học thông thường, `Math.clamp` xem `-0.0` nhỏ hơn `+0.0`. Vì vậy:
+Unlike ordinary arithmetic comparison operators, `Math.clamp` considers `-0.0` to be less than `+0.0`. Therefore:
 
 ```java
 double result = Math.clamp(-0.0, +0.0, 1.0);
 System.out.println(result); // 0.0
 ```
 
-Ở đây kết quả là dương zero vì `-0.0` nằm dưới cận `+0.0`. Cặp cận `min = +0.0`, `max = -0.0` bị xem là khoảng không hợp lệ và gây `IllegalArgumentException`, dù toán tử `>` thông thường không phân biệt hai giá trị zero này.
+Here the result is positive zero because `-0.0` falls below the lower bound `+0.0`. The bound pair `min = +0.0`, `max = -0.0` is treated as an invalid interval and causes `IllegalArgumentException`, even though the regular `>` operator does not distinguish these two zero values.
 
-Nếu dấu của zero có ý nghĩa trong tính toán, hãy kiểm tra bằng `Double.doubleToRawLongBits()` hoặc `Float.floatToRawIntBits()` thay vì chỉ in giá trị ra console; cách hiển thị thông thường có thể không thể hiện dấu zero.
+If the sign of zero matters in a calculation, check with `Double.doubleToRawLongBits()` or `Float.floatToRawIntBits()` instead of merely printing the value to the console; standard display output may not reflect the sign of zero.
 
-## 6. Ứng dụng thực tế
+## 6. Practical Applications
 
-### Giới hạn phần trăm hoặc opacity
+### Clamping percentage or opacity
 
 ```java
 static float normalizeOpacity(float requested) {
@@ -221,9 +221,9 @@ static float normalizeOpacity(float requested) {
 }
 ```
 
-Giá trị opacity được giới hạn trong khoảng 0 đến 1 và giữ kiểu `float` để tương thích với API đồ họa nhận float.
+The opacity value is clamped to the range 0 to 1 and keeps the `float` type for compatibility with graphics APIs that accept float.
 
-### Giới hạn số lượng kết quả
+### Clamping result counts
 
 ```java
 static int pageSize(int requested) {
@@ -231,9 +231,9 @@ static int pageSize(int requested) {
 }
 ```
 
-Ví dụ này dùng overload trả `int`, phù hợp với tham số page size thường được khai báo là `int`.
+This example uses the `int`-returning overload, matching page size parameters that are typically declared as `int`.
 
-### Chuyển giá trị nhập từ hệ thống ngoài
+### Converting values imported from external systems
 
 ```java
 static int toBoundedInt(long externalId) {
@@ -241,48 +241,48 @@ static int toBoundedInt(long externalId) {
 }
 ```
 
-Khi tích hợp với thành phần chỉ nhận `int`, overload `(long, int, int)` cho phép chuyển một giá trị `long` về phạm vi `int` bằng bão hòa thay vì để phép ép kiểu làm tràn.
+When integrating with a component that only accepts `int`, the `(long, int, int)` overload lets you bring a `long` value into the `int` range by saturation rather than letting a cast overflow.
 
-## 7. Không nhầm clamp với kiểm tra dữ liệu đầu vào
+## 7. Do Not Confuse clamp with Input Data Validation
 
-`Math.clamp` bảo đảm kết quả nằm trong khoảng khi đầu vào và cận đáp ứng hợp đồng. Nó không thay thế việc xác thực dữ liệu nghiệp vụ.
+`Math.clamp` guarantees that the result lies within the interval when the input and bounds satisfy the contract. It does not replace business data validation.
 
-Ví dụ, nếu điểm thi hợp lệ phải nằm trong `[0, 100]`, clamp sẽ biến `150` thành `100`. Nhưng nếu `150` thể hiện dữ liệu sai cần báo lỗi, clamp có thể che giấu lỗi đó. Hãy quyết định rõ hai chính sách:
+For example, if a valid exam score must be in `[0, 100]`, clamp will turn `150` into `100`. But if `150` represents erroneous data that must be reported, clamp could hide that bug. Clearly decide between two policies:
 
-- **Normalize/saturate:** dữ liệu ngoài khoảng được đưa về cận gần nhất.
-- **Validate/reject:** dữ liệu ngoài khoảng bị từ chối hoặc báo lỗi.
+- **Normalize/saturate:** out-of-range data is brought to the nearest bound.
+- **Validate/reject:** out-of-range data is rejected or reported as an error.
 
-Không dùng clamp để âm thầm sửa các giá trị mà hợp đồng nghiệp vụ yêu cầu phải hợp lệ ngay từ đầu.
+Do not use clamp to silently fix values that the business contract requires to be valid up front.
 
-Ngoài ra, clamp không ngăn overflow xảy ra trước khi lời gọi được thực hiện. Ví dụ:
+In addition, clamp does not prevent overflow that occurs before the call is made. For example:
 
 ```java
 long next = Math.clamp(balance + delta, 0L, maximumBalance);
 ```
 
-Nếu `balance + delta` tràn kiểu `long`, `Math.clamp` chỉ nhận giá trị đã bị tràn và không thể khôi phục giá trị toán học ban đầu. Nếu cần phát hiện overflow, dùng `Math.addExact(balance, delta)` hoặc thuật toán kiểm tra overflow trước khi clamp.
+If `balance + delta` overflows `long`, `Math.clamp` only receives the already overflowed value and cannot recover the original mathematical value. When you need to detect overflow, use `Math.addExact(balance, delta)` or an overflow-checking algorithm before clamping.
 
-## 8. So sánh với cách dùng Math.min và Math.max
+## 8. Comparison with Using Math.min and Math.max
 
-Trước Java 21, một biểu thức thường được dùng để giới hạn giá trị là:
+Before Java 21, a common expression used to clamp a value was:
 
 ```java
 int result = Math.max(min, Math.min(max, value));
 ```
 
-Với các giá trị nguyên và cận đã được xác thực, biểu thức này có thể tạo kết quả clamp tương tự. Tuy nhiên, `Math.clamp` thể hiện trực tiếp ý định, cung cấp overload chuyển `long` sang `int` có bão hòa và kiểm tra cận `min <= max` bằng exception.
+For integer values and already validated bounds, this expression can produce a similar clamping result. However, `Math.clamp` directly expresses intent, provides a saturating `long`-to-`int` conversion overload, and checks `min <= max` via an exception.
 
-Với số thực, không nên xem biểu thức `Math.max(min, Math.min(max, value))` là thay thế hoàn toàn tương đương cho `Math.clamp`: hợp đồng xử lý cận `NaN`, thứ tự hai zero và khoảng cận không hợp lệ cần được xét riêng. Khi cần đúng semantics của API Java 21, dùng `Math.clamp`.
+For floating-point numbers, you should not treat `Math.max(min, Math.min(max, value))` as a fully equivalent replacement for `Math.clamp`: the contract for handling `NaN` bounds, the ordering of the two zeros, and invalid bound intervals must be considered separately. When you need the exact semantics of the Java 21 API, use `Math.clamp`.
 
-## 9. Bảng kiểm thử các trường hợp quan trọng
+## 9. Test Table of Key Cases
 
-| Lời gọi | Kết quả hoặc hành vi |
+| Call | Result or behavior |
 |---|---|
-| `Math.clamp(5, 0, 10)` | `5`, kiểu trả về `int` |
+| `Math.clamp(5, 0, 10)` | `5`, return type `int` |
 | `Math.clamp(-5, 0, 10)` | `0` |
 | `Math.clamp(15, 0, 10)` | `10` |
-| `Math.clamp(5_000_000_000L, 0, 100)` | `100`, kiểu trả về `int` |
-| `Math.clamp(5_000_000_000L, 0L, 10_000_000_000L)` | `5_000_000_000L`, kiểu trả về `long` |
+| `Math.clamp(5_000_000_000L, 0, 100)` | `100`, return type `int` |
+| `Math.clamp(5_000_000_000L, 0L, 10_000_000_000L)` | `5_000_000_000L`, return type `long` |
 | `Math.clamp(1.5f, 0.0f, 1.0f)` | `1.0f` |
 | `Math.clamp(1.5, 0.0, 2.0)` | `1.5` |
 | `Math.clamp(Double.NaN, 0.0, 1.0)` | `NaN` |
@@ -290,21 +290,21 @@ Với số thực, không nên xem biểu thức `Math.max(min, Math.min(max, va
 | `Math.clamp(0.5, Double.NaN, 1.0)` | `IllegalArgumentException` |
 | `Math.clamp(5, 10, 0)` | `IllegalArgumentException` |
 
-## 10. Checklist chọn overload
+## 10. Checklist for Choosing an Overload
 
-- [ ] Xác định kiểu tĩnh của `value`, `min` và `max` trước khi gọi.
-- [ ] Với ba đối số `int`, nhớ Java chọn `clamp(long, int, int)` và trả `int`.
-- [ ] Dùng cận `int` khi cần saturating conversion từ `long` về `int`.
-- [ ] Dùng cả ba đối số `long` khi cần giữ kết quả `long`.
-- [ ] Dùng hậu tố `f` nhất quán nếu cần overload `float`.
-- [ ] Dùng `double` nhất quán nếu cần kết quả `double`.
-- [ ] Kiểm tra `min <= max`; riêng số thực còn phải loại `NaN` ở hai cận và cặp `+0.0`/`-0.0` không hợp lệ.
-- [ ] Xác định rõ cách xử lý `value` là `NaN` trước khi dùng trong nghiệp vụ.
-- [ ] Không dùng clamp để che giấu dữ liệu sai nếu nghiệp vụ yêu cầu từ chối.
-- [ ] Kiểm tra overflow ở biểu thức tính `value` trước khi gọi clamp.
+- [ ] Determine the static types of `value`, `min`, and `max` before calling.
+- [ ] With three `int` arguments, remember Java selects `clamp(long, int, int)` and returns `int`.
+- [ ] Use `int` bounds when you need a saturating conversion from `long` to `int`.
+- [ ] Use all three `long` arguments when you need to preserve a `long` result.
+- [ ] Consistently use the `f` suffix if you need the `float` overload.
+- [ ] Consistently use `double` if you need a `double` result.
+- [ ] Check `min <= max`; for floating-point numbers, also exclude `NaN` in both bounds and the invalid `+0.0`/`-0.0` pair.
+- [ ] Clearly decide how to handle `value` being `NaN` before using it in business logic.
+- [ ] Do not use clamp to mask bad data if business rules require rejection.
+- [ ] Check for overflow in expressions computing `value` before calling clamp.
 
-## Tài liệu tham khảo
+## References
 
-- [Math — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): bốn overload `clamp`, kiểu trả về, saturating conversion, quy tắc NaN, signed zero và exception khi cận không hợp lệ.
-- [StrictMath — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StrictMath.html): các phương thức clamp tương ứng và semantics được đặc tả.
-- [Java Language Specification, Java SE 21 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12): quy tắc overload resolution và chuyển đổi kiểu khi gọi phương thức.
+- [Math — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): the four `clamp` overloads, return types, saturating conversion, NaN rules, signed zero, and exceptions on invalid bounds.
+- [StrictMath — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StrictMath.html): corresponding clamp methods and specified semantics.
+- [Java Language Specification, Java SE 21 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12): overload resolution rules and type conversions at method invocation.

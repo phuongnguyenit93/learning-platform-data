@@ -1,23 +1,23 @@
-# Đăng ký và hủy event mask theo vòng đời giao diện Swing
+# Registering and Removing Event Masks Following the Swing UI Lifecycle
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goal
 
-Một ứng dụng Swing có thể tạo nhiều cửa sổ, mở/đóng dialog, ẩn/hiện một view hoặc chuyển qua lại các tab. Nếu đăng ký `AWTEventListener` khi mở màn hình mà không hủy lúc màn hình kết thúc, listener tiếp tục nhận event không còn liên quan, giữ tham chiếu tới view/controller, chạy logic lặp hoặc khiến GUI chậm dần. Hủy quá sớm lại làm tính năng ngừng quan sát dù view vẫn đang hoạt động.
+A Swing application can create multiple windows, open/close dialogs, show/hide a view, or switch between tabs. If you register an `AWTEventListener` when opening a screen without removing it when the screen ends, the listener keeps receiving irrelevant events, retains references to the view/controller, runs duplicate logic, or gradually slows down the GUI. Removing it too early stops observation while the view is still active.
 
-Bài học tập trung vào cặp API AWT vẫn được hỗ trợ trong Java hiện đại:
+This lesson focuses on the AWT API pair that remains supported in modern Java:
 
 ~~~java
 Toolkit.getDefaultToolkit().addAWTEventListener(observer, eventMask);
 Toolkit.getDefaultToolkit().removeAWTEventListener(observer);
 ~~~
 
-Mục tiêu: hiểu ý nghĩa `eventMask`, phân biệt listener cấp Toolkit với listener trên component, quản lý start/stop/close theo lifecycle, xử lý đúng EDT và kiểm chứng không đăng ký trùng hoặc leak.
+Goal: understand the meaning of `eventMask`, distinguish Toolkit-level listeners from component listeners, manage start/stop/close along the lifecycle, handle the EDT properly, and verify there are no duplicate registrations or leaks.
 
-**Lưu ý phạm vi thực tế:** Javadoc `Toolkit.addAWTEventListener` coi listener cấp Toolkit là công cụ cho nhu cầu đặc biệt như accessibility, event tracing và diagnostic. Với hành động thường ngày của một nút, form hoặc phím tắt Swing, ưu tiên `addActionListener`, `addMouseListener`, `addFocusListener` hoặc `InputMap`/`ActionMap`. Ta chỉ dùng event mask toàn Toolkit khi thật sự cần quan sát nhiều component theo chính sách chung.
+**Practical scope note:** The `Toolkit.addAWTEventListener` Javadoc treats Toolkit-level listeners as tools for special needs such as accessibility, event tracing, and diagnostics. For everyday actions on a button, form, or Swing shortcut, prefer `addActionListener`, `addMouseListener`, `addFocusListener`, or `InputMap`/`ActionMap`. Use a Toolkit-wide event mask only when you genuinely need to observe many components under a shared policy.
 
-## 2. Event mask là gì?
+## 2. What Is an Event Mask?
 
-`java.awt.AWTEvent` định nghĩa các mask kiểu `long`, mỗi mask đại diện một **nhóm sự kiện**. Chọn nhiều nhóm bằng toán tử OR bit `|`:
+`java.awt.AWTEvent` defines `long` masks, each representing an **event group**. Select multiple groups using the bitwise OR operator `|`:
 
 ~~~java
 long mask = AWTEvent.MOUSE_EVENT_MASK
@@ -25,55 +25,55 @@ long mask = AWTEvent.MOUSE_EVENT_MASK
           | AWTEvent.KEY_EVENT_MASK;
 ~~~
 
-| Mask | Nhóm event | Ghi chú |
+| Mask | Event Group | Notes |
 | --- | --- | --- |
-| `MOUSE_EVENT_MASK` | Mouse pressed, released, clicked, entered, exited | Không bao gồm mouse moved/dragged hay wheel. |
-| `MOUSE_MOTION_EVENT_MASK` | Mouse moved, dragged | Tần suất cao; không log tràn lan. |
-| `MOUSE_WHEEL_EVENT_MASK` | Mouse wheel | Có mask riêng. |
-| `KEY_EVENT_MASK` | Key pressed, released, typed | Dễ nhận sự kiện từ nhiều ô nhập liệu; hạn chế ghi phím. |
-| `FOCUS_EVENT_MASK` | Focus gained/lost của component | Khác focus của cửa sổ. |
-| `WINDOW_EVENT_MASK` | Window opened, closing, closed, activated... | `WINDOW_CLOSING` và `WINDOW_CLOSED` khác nhau. |
-| `HIERARCHY_EVENT_MASK` | Thay đổi cây UI, trạng thái displayable/showing | Đối với lifecycle một panel, `HierarchyListener` cục bộ dễ kiểm soát hơn. |
+| `MOUSE_EVENT_MASK` | Mouse pressed, released, clicked, entered, exited | Does not include mouse moved/dragged or wheel. |
+| `MOUSE_MOTION_EVENT_MASK` | Mouse moved, dragged | High frequency; do not log indiscriminately. |
+| `MOUSE_WHEEL_EVENT_MASK` | Mouse wheel | Has its own mask. |
+| `KEY_EVENT_MASK` | Key pressed, released, typed | Easily receives events from many text fields; avoid logging keystrokes. |
+| `FOCUS_EVENT_MASK` | Component focus gained/lost | Distinct from window focus. |
+| `WINDOW_EVENT_MASK` | Window opened, closing, closed, activated... | `WINDOW_CLOSING` and `WINDOW_CLOSED` are different. |
+| `HIERARCHY_EVENT_MASK` | UI tree changes, displayable/showing state | For a single panel's lifecycle, a local `HierarchyListener` is easier to control. |
 
-**Mask khác event ID.** `AWTEvent.MOUSE_EVENT_MASK` yêu cầu Toolkit gọi observer cho một nhóm mouse event; `MouseEvent.MOUSE_PRESSED` là ID của sự kiện nhấn chuột cụ thể. Dùng mask ở thời điểm **đăng ký**, rồi kiểm tra `event instanceof MouseEvent` và `event.getID()` ở callback nếu cần lọc chi tiết.
+**Masks differ from event IDs.** `AWTEvent.MOUSE_EVENT_MASK` asks the Toolkit to call the observer for a group of mouse events; `MouseEvent.MOUSE_PRESSED` is the ID of a specific mouse-press event. Use the mask at **registration** time, then check `event instanceof MouseEvent` and `event.getID()` in the callback if fine-grained filtering is needed.
 
-Mask của Toolkit chỉ lọc **loại event**, không chỉ định cửa sổ nguồn. `Toolkit.addAWTEventListener` có phạm vi quan sát các AWTEvent dispatch qua Toolkit của ứng dụng; không phải hook bàn phím/chuột toàn hệ điều hành hay cho các process khác. Muốn observer chỉ phục vụ một cửa sổ, phải tự lọc `event.getSource()` về đúng cửa sổ đó.
+A Toolkit mask only filters **event types**, not the source window. `Toolkit.addAWTEventListener` observes AWT events dispatched through the application's Toolkit; it is not an OS-wide keyboard/mouse hook or a hook for other processes. If the observer should serve only one window, you must filter `event.getSource()` down to that specific window.
 
-### So sánh ba cơ chế đăng ký
+### Comparing Three Registration Mechanisms
 
-| Cơ chế | Đăng ký / hủy | Phạm vi |
+| Mechanism | Register / Unregister | Scope |
 | --- | --- | --- |
-| Component listeners | `button.addActionListener(a)` / `button.removeActionListener(a)`, `panel.addMouseListener(m)` / `panel.removeMouseListener(m)` | Một component và loại sự kiện tương ứng. |
-| Toolkit observer | `toolkit.addAWTEventListener(listener, mask)` / `toolkit.removeAWTEventListener(listener)` | Nhiều component/window trong phạm vi Toolkit; phải lọc source nếu chỉ muốn một view. |
-| `Component.enableEvents(mask)` | `enableEvents(mask)` / `disableEvents(mask)` trong subclass; thường override `processEvent` hoặc phương thức xử lý tương ứng | Cơ chế nhận event mức thấp của chính component đó; không đăng ký observer cấp Toolkit. |
+| Component listeners | `button.addActionListener(a)` / `button.removeActionListener(a)`, `panel.addMouseListener(m)` / `panel.removeMouseListener(m)` | One component and its corresponding event type. |
+| Toolkit observer | `toolkit.addAWTEventListener(listener, mask)` / `toolkit.removeAWTEventListener(listener)` | Multiple components/windows within the Toolkit scope; must filter source if targeting one view. |
+| `Component.enableEvents(mask)` | `enableEvents(mask)` / `disableEvents(mask)` inside a subclass; typically override `processEvent` or the corresponding handler | Low-level event reception for that component itself; does not register a Toolkit-level observer. |
 
-Không gọi `removeAWTEventListener` để thay thế `disableEvents` và ngược lại. Hai cặp này phục vụ các cơ chế khác nhau.
+Do not call `removeAWTEventListener` in place of `disableEvents`, or vice versa. These two pairs serve different mechanisms.
 
-## 3. Vòng đời của registration
+## 3. Registration Lifecycle
 
-Một **owner** (window, panel hoặc controller) nên sở hữu đúng listener mà nó tạo ra. Owner giữ trạng thái để bảo đảm lệnh start/stop **idempotent**: gọi nhiều lần liên tiếp vẫn chỉ có tối đa một registration do owner quản lý.
+An **owner** (window, panel, or controller) should own the exact listener it creates. The owner maintains state so that start/stop commands are **idempotent**: calling them multiple times in succession still leaves at most one registration managed by the owner.
 
-| Thời điểm | Hành động | Lý do |
+| Moment | Action | Reason |
 | --- | --- | --- |
-| Khởi tạo controller/view nhưng chưa hiển thị | Chưa cần add | Chưa có phiên quan sát đang chạy. |
-| Window/panel bắt đầu hiển thị | `start()` nếu chưa registered | Bật mask cần dùng. |
-| Window bị ẩn, view chuyển khỏi màn hình | `stop()` nếu chỉ quan sát khi hiển thị | Tránh sự kiện ngoài phiên đang active. |
-| Window/panel hiển thị lại | `start()` idempotent | Tái kích hoạt mà không add chồng. |
-| View dispose/hủy vĩnh viễn | `close()` và gỡ listener gắn với lifecycle khi cần | Tránh Toolkit giữ tham chiếu tới controller/view đã kết thúc. |
+| Controller/view created but not yet shown | No need to add yet | No active observation session is running. |
+| Window/panel becomes visible | `start()` if not yet registered | Enable the required mask. |
+| Window hidden, view leaves screen | `stop()` if observing only while visible | Avoid events outside the active session. |
+| Window/panel becomes visible again | Idempotent `start()` | Re-enable without stacking duplicate adds. |
+| View disposed / permanently destroyed | `close()` and detach lifecycle listeners if needed | Prevent Toolkit from holding references to an ended controller/view. |
 
-**Sự kiện đóng cửa sổ:**
-- `windowClosing` là yêu cầu đóng từ thao tác người dùng; ứng dụng có thể từ chối đóng.
-- `windowClosed` được phát sau khi window được `dispose()`. Đây là điểm dọn cuối phù hợp cho scope gắn với một `JFrame`.
-- `JFrame.HIDE_ON_CLOSE` chỉ ẩn window, không bảo đảm có `windowClosed`; nếu muốn ngừng quan sát lúc ẩn, phải xử lý sự kiện hidden hoặc tự gọi stop.
-- Gọi `frame.dispose()` bằng code không yêu cầu người dùng bấm nút X, vì thế không nên chỉ gắn cleanup vào `windowClosing`.
+**Window-closing events:**
+- `windowClosing` is a close request from user interaction; the application can veto closing.
+- `windowClosed` is fired after the window is `dispose()`d. This is the appropriate final cleanup point for a scope tied to a `JFrame`.
+- `JFrame.HIDE_ON_CLOSE` only hides the window and does not guarantee `windowClosed`; if you want to stop observing when hidden, handle the hidden event or call stop explicitly.
+- Calling `frame.dispose()` programmatically does not require the user to click the X button, so cleanup should not be attached solely to `windowClosing`.
 
-**Quy tắc bắt buộc:** lưu **cùng một đối tượng listener** để add và remove. Hai biểu thức lambda nhìn giống nhau như `e -> handle(e)` được tạo ở hai thời điểm có thể là hai instance khác nhau. Đừng tạo lambda mới ở lệnh remove. Listener cấp Toolkit có thể giữ tham chiếu tới controller hoặc cửa sổ kể cả sau `dispose()`; GC không thay thế cleanup chủ động.
+**Mandatory rule:** store **the exact same listener object** for both add and remove. Two identical-looking lambda expressions such as `e -> handle(e)` created at two different points may be two distinct instances. Never create a new lambda inside the remove call. A Toolkit-level listener can keep referencing a controller or window even after `dispose()`; GC does not replace active cleanup.
 
-## 4. Ví dụ Java 17+: observer gắn với vòng đời JFrame
+## 4. Java 17+ Example: Observer Tied to JFrame Lifecycle
 
-Chương trình hoàn chỉnh sau quan sát mouse press **chỉ trong một JFrame**. Nó dùng `componentShown` để start, `componentHidden` để stop, và `windowClosed` để close vĩnh viễn. Các lời gọi chồng nhau vẫn an toàn nhờ cờ `registered`/`closed`.
+The following complete program observes mouse presses **only inside one JFrame**. It uses `componentShown` to start, `componentHidden` to stop, and `windowClosed` to permanently close. Repeated calls remain safe thanks to `registered`/`closed` flags.
 
-**Tệp `EventMaskLifecycleDemo.java`:**
+**File `EventMaskLifecycleDemo.java`:**
 
 ~~~java
 import java.awt.AWTEvent;
@@ -201,14 +201,14 @@ public final class EventMaskLifecycleDemo {
 }
 ~~~
 
-Biên dịch và chạy trên máy có giao diện đồ họa:
+Compile and run on a machine with a graphical interface:
 
 ~~~bash
 javac -encoding UTF-8 EventMaskLifecycleDemo.java
 java EventMaskLifecycleDemo
 ~~~
 
-Ứng dụng yêu cầu môi trường desktop; chạy ở CI headless không thể tạo `JFrame`. Bấm `Click inside` vài lần rồi `Dispose window`. Trace minh họa khi người dùng nhấn chuột hai lần trong cửa sổ:
+The application requires a desktop environment; running in headless CI cannot create a `JFrame`. Click `Click inside` a few times and then `Dispose window`. Sample trace when the user presses the mouse twice inside the window:
 
 ~~~text
 Mask: ON
@@ -217,27 +217,27 @@ Mouse press inside tracked window
 Mask: OFF
 ~~~
 
-Đây là **trace ví dụ, không phải stdout cố định**: nút đóng cũng có thể phát `MOUSE_PRESSED`, và số dòng mouse phụ thuộc số lần nhấn thực tế. Chỉ kỳ vọng một dòng `Mask: ON` cho mỗi lần scope đăng ký thực sự và một dòng `Mask: OFF` cho lần hủy thực sự; `stop()` gọi lặp không tạo thêm dòng.
+This is a **sample trace, not fixed stdout**: the close button can also emit `MOUSE_PRESSED`, and the number of mouse lines depends on actual clicks. Expect only one `Mask: ON` line per actual scope registration and one `Mask: OFF` line per actual removal; repeated `stop()` calls produce no extra lines.
 
-### Vì sao ví dụ cần nhiều lớp bảo vệ?
+### Why Does the Example Need Multiple Layers of Protection?
 
-- `MouseMaskScope.listener` là **một field ổn định**, được dùng lại trong `addAWTEventListener` và `removeAWTEventListener`.
-- `registered` ngăn `componentShown` lặp làm add nhiều lần; `closed` chặn hồi sinh scope đã đóng.
-- `SwingUtilities.getWindowAncestor(source) == owner` bỏ qua những event từ window khác. Nếu app mở dialog/popup riêng, phải định nghĩa chính xác scope muốn tính những window đó hay không.
-- `componentHidden` hủy khi ẩn; `windowClosed` đảm bảo dọn sau dispose. Bất kể thứ tự callback, logic stop/close là idempotent.
-- `requireEdt()` giúp phát hiện start/stop trên sai thread; `SwingUtilities.invokeLater` chuyển thao tác tạo UI từ `main` sang EDT.
-- Mask chỉ là `MOUSE_EVENT_MASK`. Lọc riêng `MOUSE_PRESSED` tránh log các mouse entered/exited/released/clicked không cần thiết.
+- `MouseMaskScope.listener` is **a stable field** reused in both `addAWTEventListener` and `removeAWTEventListener`.
+- `registered` prevents repeated `componentShown` callbacks from adding multiple times; `closed` prevents resurrecting a closed scope.
+- `SwingUtilities.getWindowAncestor(source) == owner` ignores events from other windows. If the app opens separate dialogs or popups, you must define explicitly whether the scope should include those windows.
+- `componentHidden` unregisters when hidden; `windowClosed` guarantees cleanup after dispose. Regardless of callback order, stop/close logic is idempotent.
+- `requireEdt()` helps catch start/stop calls on the wrong thread; `SwingUtilities.invokeLater` moves UI creation from `main` to the EDT.
+- The mask is only `MOUSE_EVENT_MASK`. Filtering specifically for `MOUSE_PRESSED` avoids logging unnecessary mouse entered/exited/released/clicked events.
 
-### Vấn đề cần cân nhắc khi dùng source filter
+### Considerations When Using a Source Filter
 
-Một `AWTEventListener` cấp Toolkit có thể thấy event từ nhiều component trong cùng process, gồm nhiều JFrame. Điều kiện ancestor trong ví dụ phù hợp khi chỉ cần một window. Nhưng nó không tự bao gồm một `JDialog` sở hữu bởi window đó (dialog là một `Window` riêng), không tự phân biệt hành vi của các tab và không phải bộ lọc bảo mật. Nếu yêu cầu quan sát một cây `JPanel`, sử dụng `SwingUtilities.isDescendingFrom(source, panel)` (hoặc `source == panel`) để giới hạn đúng cây; khi panel rời khỏi cây hoặc được thay thế, cập nhật phạm vi tương ứng.
+A Toolkit-level `AWTEventListener` can see events from many components in the same process, including multiple `JFrame`s. The ancestor check in the example works when targeting a single window. However, it does not automatically include a `JDialog` owned by that window (a dialog is a separate `Window`), does not distinguish tab behavior on its own, and is not a security filter. If you need to observe a `JPanel` tree, use `SwingUtilities.isDescendingFrom(source, panel)` (or `source == panel`) to restrict to that exact tree; when the panel leaves the tree or is replaced, update the scope accordingly.
 
-## 5. Lifecycle của JPanel, tab hoặc view động
+## 5. Lifecycle of a JPanel, Tab, or Dynamic View
 
-`JPanel` có thể được gắn vào frame đã hiển thị, chuyển sang tab khác hoặc bị tháo khỏi container mà frame vẫn còn sống. Dùng riêng `windowClosed` của frame sẽ quá muộn nếu observer chỉ dành cho một panel. Trong trường hợp này, `HierarchyListener` + `panel.isShowing()` thường phù hợp:
+A `JPanel` can be attached to an already-shown frame, switched to another tab, or removed from a container while the frame stays alive. Relying only on the frame's `windowClosed` is too late if the observer is meant only for one panel. In this case, `HierarchyListener` + `panel.isShowing()` is usually suitable:
 
 ~~~java
-// Đoạn minh họa đặt trong controller đã có biến panel và scope.
+// Illustrative snippet placed in a controller that already holds panel and scope.
 HierarchyListener lifecycleListener = event -> {
     long flags = event.getChangeFlags();
     boolean changed =
@@ -254,92 +254,92 @@ HierarchyListener lifecycleListener = event -> {
 };
 panel.addHierarchyListener(lifecycleListener);
 
-// Khi controller kết thúc vĩnh viễn:
+// When the controller ends permanently:
 panel.removeHierarchyListener(lifecycleListener);
 scope.close();
 ~~~
 
-Đoạn này **không phải chương trình độc lập**; phải có `panel`, `scope` và import `java.awt.event.HierarchyEvent`, `java.awt.event.HierarchyListener`. Các dòng cleanup cuối chỉ chạy ở thời điểm **hủy controller**, không nằm ngay sau `addHierarchyListener` trong lúc view còn hoạt động. Với Swing, `isShowing()` xét cả trạng thái của ancestor nên đáng tin hơn `isVisible()` khi parent bị ẩn. `DISPLAYABILITY_CHANGED` mô tả thay đổi resource/displayability, `SHOWING_CHANGED` mô tả chuyển trạng thái thực sự đang hiển thị.
+This snippet **is not a standalone program**; it requires `panel`, `scope`, and imports for `java.awt.event.HierarchyEvent` and `java.awt.event.HierarchyListener`. The final cleanup lines run only when **destroying the controller**, not immediately after `addHierarchyListener` while the view is still active. In Swing, `isShowing()` also checks ancestors' states, making it more reliable than `isVisible()` when a parent is hidden. `DISPLAYABILITY_CHANGED` describes resource/displayability changes, while `SHOWING_CHANGED` describes transitions in actual showing state.
 
-Nếu chỉ cần pause/resume theo tab, cũng có thể quản lý lifecycle tập trung tại controller lúc chọn/bỏ chọn tab; quan trọng là một nơi duy nhất chịu trách nhiệm `start/stop`. Nếu view bị remove rồi add lại, quyết định có dùng lại scope hay tạo scope mới dựa trên **tuổi thọ controller**, không phải chỉ dựa vào số lần add/remove component.
+If you only need pause/resume per tab, you can also manage lifecycle centrally in the controller when selecting/deselecting tabs; the important thing is having a single place responsible for `start/stop`. If a view is removed and re-added, decide whether to reuse the scope or create a new one based on **controller lifetime**, not merely the number of component add/remove calls.
 
-### `enableEvents` / `disableEvents` trong custom component
+### `enableEvents` / `disableEvents` in Custom Components
 
-Một subclass custom có thể chọn nhận các event mức thấp của **chính component đó** bằng `enableEvents(mask)` và override phương thức xử lý thích hợp. Đây là API vẫn hiện hành, nhưng là trường hợp khác hẳn observer toàn Toolkit:
+A custom subclass can opt in to low-level events for **that component itself** using `enableEvents(mask)` and overriding the appropriate handler method. This API is still current, but it is a completely different case from a Toolkit-wide observer:
 
 ~~~java
-// Ví dụ minh họa nằm trong subclass của JComponent:
+// Illustrative snippet inside a JComponent subclass:
 enableEvents(AWTEvent.MOUSE_EVENT_MASK);
-// ... subclass có thể override processMouseEvent(MouseEvent event).
+// ... the subclass can override processMouseEvent(MouseEvent event).
 disableEvents(AWTEvent.MOUSE_EVENT_MASK);
 ~~~
 
-Chỉ subclass mới gọi được các phương thức `protected` này. Đừng cố gọi `disableEvents` để hủy `Toolkit.addAWTEventListener`, và đừng dùng cách này khi `addMouseListener` là đủ. Khi subclass nhận event, nhớ giữ hành vi xử lý phù hợp (ví dụ khi override `processMouseEvent` thì cân nhắc gọi `super.processMouseEvent(event)` để không cắt listener thông thường).
+Only subclasses can call these `protected` methods. Do not try calling `disableEvents` to cancel `Toolkit.addAWTEventListener`, and do not use this approach when `addMouseListener` is sufficient. When a subclass receives events, remember to preserve proper handling behavior (for example, when overriding `processMouseEvent`, consider calling `super.processMouseEvent(event)` so regular listeners are not cut off).
 
-## 6. EDT, hiệu năng và dữ liệu quan sát
+## 6. EDT, Performance, and Observed Data
 
-Swing phần lớn **không thread-safe**. Tạo/đổi trạng thái component và quản lý các hook gắn với vòng đời UI trên **Event Dispatch Thread (EDT)**. Nếu một worker ngoài EDT muốn bắt đầu/kết thúc quan sát, hãy điều phối:
+Swing is largely **not thread-safe**. Create/mutate component state and manage hooks tied to the UI lifecycle on the **Event Dispatch Thread (EDT)**. If a background worker outside the EDT needs to start or stop observation, marshal the call:
 
 ~~~java
 SwingUtilities.invokeLater(scope::stop);
 ~~~
 
-Đây là **đoạn minh họa** với `scope` có sẵn; không dùng `invokeLater` để né việc quản lý vòng đời hoặc biến listener thành shared mutable state khó kiểm soát.
+This is an **illustrative snippet** with an existing `scope`; do not use `invokeLater` to evade lifecycle management or turn the listener into hard-to-control shared mutable state.
 
-Callback toàn Toolkit chạy trong luồng xử lý event và có thể được gọi rất thường xuyên. Không làm I/O lâu, gọi HTTP, `Thread.sleep`, chờ lock, truy vấn DB hoặc log mọi mouse-move trong callback. Hãy lọc theo event ID và owner trước, sau đó thực hiện thao tác nhẹ; nếu cần công việc dài, chuyển ra background worker và quay lại EDT khi cập nhật GUI.
+Toolkit-wide callbacks run on the event-dispatch thread and can be invoked very frequently. Do not perform long I/O, HTTP calls, `Thread.sleep`, lock waiting, DB queries, or log every mouse-move inside the callback. Filter by event ID and owner first, then perform lightweight work; if long work is needed, offload to a background worker and return to the EDT when updating the GUI.
 
-**Sự kiện bàn phím đặc biệt nhạy cảm:** `KEY_EVENT_MASK` có thể nhìn thấy phím được gõ vào các ô nhập trong ứng dụng. Không dùng nó để ghi lại nội dung mật khẩu/thông tin bí mật. Với phím tắt tại một màn hình, dùng `InputMap`/`ActionMap` và `KeyStroke` của Swing thay vì quan sát toàn Toolkit.
+**Keyboard events are especially sensitive:** `KEY_EVENT_MASK` can see keys typed into input fields across the application. Do not use it to record password contents or confidential information. For screen-local keyboard shortcuts, use Swing's `InputMap`/`ActionMap` and `KeyStroke` instead of Toolkit-wide observation.
 
-**Event mask không phải cơ chế chặn event.** `AWTEventListener` quan sát event được dispatch; để ngăn thao tác, hãy sử dụng trạng thái `setEnabled(false)`, focus policy hoặc logic tương tác phù hợp của component. Không giả định việc thấy `MouseEvent` trong Toolkit observer cho phép chặn mọi thao tác của người dùng.
+**Event masks are not an event-blocking mechanism.** `AWTEventListener` observes dispatched events; to prevent interaction, use `setEnabled(false)`, focus policies, or appropriate component interaction logic. Do not assume seeing a `MouseEvent` in a Toolkit observer lets you block all user actions.
 
-## 7. Kiểm tra việc đăng ký/hủy đúng
+## 7. Verifying Proper Registration and Removal
 
-Khi chạy ứng dụng trong môi trường desktop, nên kiểm thử các tình huống sau:
+When running the application in a desktop environment, test the following scenarios:
 
-1. **Mở lần đầu:** `start()` được gọi lúc UI hiển thị, chỉ một lần add thực sự.
-2. **Nhận event:** nhấn chuột trong owner sẽ có callback; thao tác trong một cửa sổ khác không kích hoạt logic của owner này.
-3. **Ẩn/hiện nhiều lần:** mỗi chu kỳ thay đổi active tạo tối đa một ON và một OFF; sau khi hiện lại quan sát hoạt động.
-4. **Dispose từ nhiều đường:** nút X, nút gọi `frame.dispose()`, logic đóng chương trình đều dẫn tới cleanup; không dựa riêng vào `windowClosing`.
-5. **Tạo instance mới:** observer từ instance cũ không còn nhận event; observer mới không bị trộn với instance cũ.
-6. **Màn hình động:** panel bị tháo khỏi cây, đổi tab hoặc ẩn ancestor thì `isShowing()` được đồng bộ với scope.
-7. **Đúng EDT:** không update Swing UI trực tiếp từ worker thread; listener chạy ngắn, không làm UI đứng.
+1. **Initial open:** `start()` is called when the UI becomes visible, resulting in only one actual add.
+2. **Event reception:** pressing the mouse inside the owner triggers the callback; actions in another window do not trigger this owner's logic.
+3. **Repeated hide/show:** each active transition produces at most one ON and one OFF; after showing again, observation works.
+4. **Dispose via multiple paths:** the X button, a button calling `frame.dispose()`, and programmatic shutdown all lead to cleanup; do not rely solely on `windowClosing`.
+5. **Creating a new instance:** the observer from the old instance no longer receives events; the new observer does not mix with the old instance.
+6. **Dynamic screens:** when a panel is removed from the tree, tabs are switched, or an ancestor is hidden, `isShowing()` stays synchronized with the scope.
+7. **Correct EDT:** never update Swing UI directly from a worker thread; listeners run briefly without freezing the UI.
 
-`Toolkit.getAWTEventListeners()` và `getAWTEventListeners(mask)` giúp xem observer đang có khi debug; kết quả có thể chứa `AWTEventListenerProxy` kèm mask. Tuy nhiên, cùng một listener được thêm nhiều lần vẫn có thể chỉ xuất hiện **một lần** trong mảng kết quả. Vì vậy **độ dài mảng không là bằng chứng đã tránh double-registration**. Tự quản lý trạng thái owner và đo số lần callback trong một kịch bản có kiểm soát đáng tin hơn. Không bao giờ gỡ listener thuộc framework hoặc owner khác.
+`Toolkit.getAWTEventListeners()` and `getAWTEventListeners(mask)` help inspect active observers when debugging; results may contain `AWTEventListenerProxy` entries with masks. However, the same listener added multiple times may still appear **only once** in the returned array. Therefore, **array length is not proof that double-registration was avoided**. Managing owner state explicitly and measuring callback counts in a controlled scenario is more reliable. Never remove listeners owned by frameworks or other owners.
 
-Một bài test Swing trực quan cần màn hình thật hoặc virtual display; việc chạy `JFrame` trong môi trường `java.awt.headless=true` sẽ thất bại do giới hạn môi trường, không chứng minh `AWTEventListener` đã bị loại bỏ.
+A visual Swing test requires a real display or virtual display; running `JFrame` under `java.awt.headless=true` fails due to environment constraints and does not prove that `AWTEventListener` has been removed.
 
-## 8. Lỗi thường gặp
+## 8. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Add listener trong `paintComponent`, `actionPerformed` hoặc mỗi lần refresh | Đăng ký lặp và xử lý dư | Gắn vào lifecycle start của owner, kiểm tra `registered`. |
-| Remove bằng một lambda khác instance | Listener cũ không bị gỡ | Lưu đúng instance vào field và remove field đó. |
-| Chỉ dùng mask mà không lọc source | Xử lý event của window khác | Lọc component/ancestor/window tại callback. |
-| Chỉ cleanup trong `windowClosing` | Bỏ sót code gọi `dispose()`, xử lý sai tình huống close bị hủy | Dùng `windowClosed` cho dispose, hidden cho pause. |
-| Chỉ cleanup trong `windowClosed` khi UI được ẩn tạm | Listener tiếp tục chạy trong thời gian hidden | Dùng component/hierarchy visibility lifecycle hoặc stop chủ động. |
-| Dùng `isVisible()` cho panel nằm trong tab/parent ẩn | Hiểu sai trạng thái hoạt động | Dùng `isShowing()` và hierarchy changes khi phù hợp. |
-| Chặn EDT bằng logging hoặc việc nặng | UI giật/đơ | Mask hẹp, filter sớm, chuyển việc dài ra background. |
-| Gỡ tất cả listener trên Toolkit để dọn | Phá hành vi thư viện/owner khác | Chỉ remove listener do scope của mình sở hữu. |
-| Dùng Toolkit observer cho shortcut đơn giản | Scope quá rộng và logic phức tạp | Dùng `InputMap`/`ActionMap`, listener cục bộ. |
+| Adding listener inside `paintComponent`, `actionPerformed`, or on every refresh | Duplicate registrations and redundant processing | Tie to owner's start lifecycle, check `registered`. |
+| Removing with a different lambda instance | Old listener is never removed | Store exact instance in a field and remove that field. |
+| Using mask alone without filtering source | Processes events from other windows | Filter component/ancestor/window inside callback. |
+| Cleaning up only in `windowClosing` | Misses programmatic `dispose()`, mishandles canceled close | Use `windowClosed` for dispose, hidden for pause. |
+| Cleaning up only in `windowClosed` when UI is temporarily hidden | Listener keeps running while hidden | Use component/hierarchy visibility lifecycle or explicit stop. |
+| Using `isVisible()` for a panel inside a hidden tab/parent | Misreads active state | Use `isShowing()` and hierarchy changes as appropriate. |
+| Blocking EDT with logging or heavy work | UI stutters/freezes | Narrow mask, filter early, offload long work to background. |
+| Removing all Toolkit listeners to clean up | Breaks third-party libraries or other owners | Remove only listeners owned by your own scope. |
+| Using Toolkit observer for simple shortcuts | Overly broad scope and complex logic | Use `InputMap`/`ActionMap` and local listeners. |
 
-## 9. Checklist đưa vào dự án
+## 9. Project Adoption Checklist
 
-- [ ] Xác định đúng owner: component, panel, JFrame hoặc công cụ quan sát toàn ứng dụng.
-- [ ] Phân biệt mask (`AWTEvent.*_EVENT_MASK`) và ID (`MouseEvent.MOUSE_PRESSED`).
-- [ ] Giữ một listener instance; start/stop idempotent; close khi owner kết thúc vĩnh viễn.
-- [ ] Lọc source và owner ngay trong callback của Toolkit listener.
-- [ ] Bắt đúng lifecycle: visible/hidden, hierarchy showing hoặc dispose, tùy owner.
-- [ ] Gỡ luôn local lifecycle listener khi controller thật sự kết thúc nếu cần.
-- [ ] Cập nhật Swing trên EDT; giữ callback nhanh và tránh dữ liệu phím nhạy cảm.
-- [ ] Thử ẩn/hiện, mở/đóng nhiều lần, nhiều cửa sổ và dispose từ code.
-- [ ] Chọn listener hoặc key bindings cục bộ cho phần lớn yêu cầu UI thông thường.
+- [ ] Identify the exact owner: component, panel, `JFrame`, or application-wide diagnostic tool.
+- [ ] Distinguish mask (`AWTEvent.*_EVENT_MASK`) from ID (`MouseEvent.MOUSE_PRESSED`).
+- [ ] Keep a single listener instance; make start/stop idempotent; close when the owner ends permanently.
+- [ ] Filter source and owner immediately inside the Toolkit listener callback.
+- [ ] Hook the right lifecycle: visible/hidden, hierarchy showing, or dispose, depending on the owner.
+- [ ] Remove local lifecycle listeners too when the controller truly ends, if needed.
+- [ ] Update Swing on the EDT; keep callbacks fast and avoid sensitive keystroke data.
+- [ ] Test repeated hide/show, open/close, multiple windows, and programmatic dispose.
+- [ ] Choose local listeners or key bindings for most ordinary UI requirements.
 
-## Tài liệu API còn hiệu lực
+## Active API Documentation
 
 - [Oracle JDK 25: `Toolkit.addAWTEventListener`, `removeAWTEventListener`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Toolkit.html).
-- [Oracle JDK 25: `AWTEvent` và các event mask](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/AWTEvent.html).
+- [Oracle JDK 25: `AWTEvent` and event masks](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/AWTEvent.html).
 - [Oracle JDK 25: `Component` — showing, displayability, enableEvents/disableEvents](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Component.html).
-- [Oracle JDK 25: `HierarchyEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/event/HierarchyEvent.html) và [`WindowEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/event/WindowEvent.html).
+- [Oracle JDK 25: `HierarchyEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/event/HierarchyEvent.html) and [`WindowEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/event/WindowEvent.html).
 - [Oracle JDK 25: `javax.swing` — Swing threading policy](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/package-summary.html).
 
-**Ghi nhớ:** event mask xác định **nhóm sự kiện**; listener cấp Toolkit quan sát rộng hơn một view; còn **vòng đời owner** mới quyết định khi nào phải add, stop và remove đúng instance.
+**Remember:** the event mask determines the **event group**; a Toolkit-level listener observes more broadly than a single view; and **owner lifecycle** decides when to add, stop, and remove the exact instance.

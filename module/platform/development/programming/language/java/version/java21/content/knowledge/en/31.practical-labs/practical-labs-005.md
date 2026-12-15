@@ -1,32 +1,32 @@
-# Xây dịch vụ gọi nhiều dependency bằng virtual thread và `ExecutorService`
+# Building a Multi-Dependency Service with Virtual Threads and `ExecutorService`
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Trong bài lab này, bạn xây một HTTP service tổng hợp dữ liệu từ ba dependency độc lập: hồ sơ người dùng, đơn hàng và gợi ý sản phẩm. Service nhận một request, gọi đồng thời ba dependency bằng `ExecutorService` tạo virtual thread, chờ kết quả trong một deadline chung rồi trả về một JSON response.
+In this lab, you build an HTTP service that aggregates data from three independent dependencies: user profile, orders, and product recommendations. The service receives a request, calls the three dependencies concurrently using an `ExecutorService` that creates virtual threads, waits for results within a shared deadline, and returns a JSON response.
 
-Lab sử dụng API có sẵn trong Java 21, không cần framework hay thư viện bên ngoài. Một HTTP server nhỏ đóng vai trò dependency giả lập để bạn có thể chạy và thử cả tình huống thành công, dependency lỗi, timeout và quá tải ngay trên máy local.
+The lab uses APIs built into Java 21 with no external frameworks or libraries. A small HTTP server acts as a stub dependency server so you can run and test success, dependency failure, timeout, and overload scenarios locally.
 
-Sau khi hoàn thành, bạn sẽ biết cách:
+After completing this lab, you will know how to:
 
-- Tái sử dụng `HttpClient` và `ExecutorService` trong vòng đời service.
-- Chạy blocking HTTP call trên virtual thread.
-- Fan-out nhiều dependency bằng `submit()` và thu kết quả qua `Future`.
-- Áp dụng request timeout và một deadline tổng cho cả nhóm lời gọi.
-- Hủy các task còn lại khi có lỗi hoặc timeout.
-- Giới hạn số request đồng thời bằng admission control và `Semaphore`.
-- Phân biệt lỗi dependency, timeout và quá tải để trả HTTP status phù hợp.
+- Reuse `HttpClient` and `ExecutorService` over the service lifecycle.
+- Execute blocking HTTP calls on virtual threads.
+- Fan out to multiple dependencies using `submit()` and collect results via `Future`.
+- Apply per-request timeouts and a shared overall deadline for the entire call group.
+- Cancel remaining tasks on failure or timeout.
+- Limit concurrent requests using admission control and `Semaphore`.
+- Distinguish dependency failures, timeouts, and overload to return appropriate HTTP status codes.
 
-## 1. Bài toán và kiến trúc
+## 1. Problem Statement and Architecture
 
-Client gọi `GET /dashboard`. API cần dữ liệu từ ba dependency độc lập. Nếu gọi tuần tự, thời gian chờ gần bằng tổng thời gian của cả ba lời gọi. Nếu gọi đồng thời, thời gian chờ gần với dependency chậm nhất, cộng overhead của service.
+A client calls `GET /dashboard`. The API needs data from three independent dependencies. If called sequentially, wait time is roughly the sum of all three calls. If called concurrently, wait time is close to the slowest dependency plus service overhead.
 
 ```mermaid
 flowchart TD
     C[HTTP Client] --> API[Dashboard HTTP Server<br/>virtual thread per request]
     API --> S[DashboardService]
     S --> G{Admission control}
-    G -->|Có slot| E[Shared virtual-thread ExecutorService]
-    G -->|Hết slot| R[HTTP 503]
+    G -->|Slot available| E[Shared virtual-thread ExecutorService]
+    G -->|No slot| R[HTTP 503]
     E --> P[Profile dependency]
     E --> O[Orders dependency]
     E --> D[Recommendations dependency]
@@ -37,30 +37,30 @@ flowchart TD
     S --> C
 ```
 
-Các dependency không phụ thuộc lẫn nhau nên có thể được gọi song song. Service dùng `HttpClient.send()` theo phong cách blocking bên trong virtual thread. Cách này giữ code tuần tự, dễ đọc trong từng task, trong khi các lời gọi I/O có thể tiến triển đồng thời.
+Because the dependencies do not depend on one another, they can be called in parallel. The service uses `HttpClient.send()` in a blocking style inside virtual threads. This keeps code sequential and easy to read within each task while allowing I/O calls to progress concurrently.
 
-Trong ví dụ, server API và server giả lập dependency đều dùng virtual-thread-per-task executor. `DashboardService` có một executor dùng chung cho các lời gọi dependency; không tạo executor mới cho từng request.
+In the example, both the API server and the dependency stub server use a virtual-thread-per-task executor. `DashboardService` owns one shared executor for dependency calls; it does not create a new executor per request.
 
-## 2. Quy tắc thiết kế trước khi viết code
+## 2. Design Decisions Before Writing Code
 
-| Thành phần | Quyết định trong lab | Lý do |
+| Component | Decision in Lab | Reason |
 |---|---|---|
-| HTTP client | Một `HttpClient` dùng chung | Tái sử dụng cấu hình và connection management |
-| Request handler | Virtual thread cho mỗi request | Phù hợp với HTTP handler có thao tác blocking |
-| Fan-out | Một `ExecutorService` virtual-thread-per-task dùng chung | Chạy các dependency call đồng thời |
-| Deadline | 900 ms cho toàn bộ dashboard | Tránh chờ mỗi dependency một timeout riêng nối tiếp nhau |
-| HTTP request timeout | 750 ms cho từng dependency | Giới hạn thời gian của từng exchange |
-| Admission control | Tối đa 32 request tổng hợp đồng thời | Ngăn số task tăng không giới hạn khi service quá tải |
-| Outbound limit | Tối đa 96 dependency call đang giữ permit | Giới hạn số lời gọi HTTP đang hoạt động |
-| Lỗi dependency | HTTP 502 | Service tổng hợp không lấy được dữ liệu upstream |
-| Timeout | HTTP 504 | Dependency hoặc nhóm lời gọi vượt deadline |
-| Quá tải nội bộ | HTTP 503 | Service tạm thời không nhận thêm request |
+| HTTP client | One shared `HttpClient` | Reuse configuration and connection management |
+| Request handler | Virtual thread per request | Suits HTTP handlers performing blocking operations |
+| Fan-out | One shared virtual-thread-per-task `ExecutorService` | Execute dependency calls concurrently |
+| Deadline | 900 ms for the entire dashboard | Avoid waiting for each dependency's timeout sequentially |
+| HTTP request timeout | 750 ms per dependency | Bound the duration of each individual exchange |
+| Admission control | Maximum 32 concurrent aggregate requests | Prevent unbounded task growth when the service is overloaded |
+| Outbound limit | Maximum 96 dependency calls holding permits | Bound the number of active outbound HTTP calls |
+| Dependency failure | HTTP 502 | Aggregator service failed to obtain upstream data |
+| Timeout | HTTP 504 | Dependency or call group exceeded the deadline |
+| Internal overload | HTTP 503 | Service temporarily refuses additional requests |
 
-Virtual thread có chi phí thấp hơn platform thread trong workload blocking, nhưng không miễn phí và không tự giới hạn concurrency. `newVirtualThreadPerTaskExecutor()` không phải thread pool có kích thước cố định. Vì vậy, service vẫn cần giới hạn admission, timeout, giới hạn connection và backpressure phù hợp.
+Virtual threads have lower cost than platform threads for blocking workloads, but they are not free and do not self-limit concurrency. `newVirtualThreadPerTaskExecutor()` is not a fixed-size thread pool. Therefore, a service still needs admission limits, timeouts, connection limits, and proper backpressure.
 
-## 3. Tạo project lab
+## 3. Creating the Lab Project
 
-Tạo một thư mục mới và lưu toàn bộ chương trình dưới đây vào file `DashboardApplication.java`. Chương trình chỉ dùng JDK 21 và module `jdk.httpserver` để dựng HTTP server demo.
+Create a new directory and save the entire program below as `DashboardApplication.java`. The program uses only JDK 21 and the `jdk.httpserver` module to run the demo HTTP servers.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -174,7 +174,7 @@ public class DashboardApplication {
                     sendJson(exchange, 503,
                             "{\"error\":\"dependency request interrupted\"}");
                 } catch (IOException ignored) {
-                    // Client có thể đã đóng connection sau timeout/cancellation.
+                    // Client may have already closed the connection after timeout/cancellation.
                 }
             } finally {
                 exchange.close();
@@ -266,7 +266,7 @@ public class DashboardApplication {
                     + TimeUnit.MILLISECONDS.toNanos(TOTAL_DEADLINE_MILLIS);
 
             try {
-                // Submit cả ba task trước khi chờ bất kỳ kết quả nào.
+                // Submit all three tasks before awaiting any result.
                 profile = dependencyExecutor.submit(() -> get("/profile"));
                 orders = dependencyExecutor.submit(() -> get("/orders"));
                 recommendations = dependencyExecutor.submit(
@@ -276,7 +276,7 @@ public class DashboardApplication {
                 String ordersJson = await(orders, deadline);
                 String recommendationsJson = await(recommendations, deadline);
 
-                // Các body trong lab là JSON cố định từ dependency giả lập.
+                // Bodies in this lab are fixed JSON from the stub dependencies.
                 return "{\"profile\":" + profileJson
                         + ",\"orders\":" + ordersJson
                         + ",\"recommendations\":" + recommendationsJson + "}";
@@ -372,21 +372,21 @@ public class DashboardApplication {
 }
 ```
 
-## 4. Đọc luồng xử lý
+## 4. Walking Through the Flow
 
-### 4.1. Executor dùng chung
+### 4.1. Shared Executors
 
-Ứng dụng tạo ba executor và đóng chúng khi process shutdown:
+The application creates three executors and closes them on process shutdown:
 
-- `dependencyServerExecutor` phục vụ các dependency giả lập.
-- `apiServerExecutor` phục vụ request đến `/dashboard`.
-- `dependencyCallExecutor` chạy các lời gọi outbound từ `DashboardService`.
+- `dependencyServerExecutor` serves the stub dependencies.
+- `apiServerExecutor` serves incoming requests to `/dashboard`.
+- `dependencyCallExecutor` runs outbound calls from `DashboardService`.
 
-Các executor được tạo một lần ở cấp ứng dụng. Không đặt `Executors.newVirtualThreadPerTaskExecutor()` bên trong `handleDashboard()` hoặc `loadDashboard()`, vì tạo executor cho từng request làm vòng đời tài nguyên khó quản lý và có thể gây overhead không cần thiết.
+The executors are created once at the application level. Do not place `Executors.newVirtualThreadPerTaskExecutor()` inside `handleDashboard()` or `loadDashboard()`, because creating an executor per request makes resource lifecycles hard to manage and introduces unnecessary overhead.
 
-### 4.2. Submit trước, chờ sau
+### 4.2. Submit First, Await After
 
-Ba lời gọi được submit liên tiếp:
+The three calls are submitted consecutively:
 
 ```java
 profile = dependencyExecutor.submit(() -> get("/profile"));
@@ -394,54 +394,54 @@ orders = dependencyExecutor.submit(() -> get("/orders"));
 recommendations = dependencyExecutor.submit(() -> get("/recommendations"));
 ```
 
-Sau khi cả ba task đã được gửi, service mới gọi `Future.get()` để thu kết quả. Nếu chờ profile trước khi submit orders và recommendations, các dependency sẽ bị gọi tuần tự và mất lợi ích fan-out.
+Only after all three tasks are submitted does the service call `Future.get()` to collect results. Waiting for `profile` before submitting `orders` and `recommendations` would serialize the dependency calls and lose the benefit of fan-out.
 
-`Future.get()` là blocking, nhưng request handler đang chạy trên virtual thread. Khi chờ, virtual thread có thể nhường carrier trong các thao tác blocking được JVM hỗ trợ. Mỗi dependency call cũng chạy trong virtual thread riêng.
+`Future.get()` is blocking, but the request handler runs on a virtual thread. While waiting, the virtual thread can yield its carrier during JVM-supported blocking operations. Each dependency call also executes in its own virtual thread.
 
-### 4.3. Deadline chung và timeout từng request
+### 4.3. Shared Deadline and Per-Request Timeout
 
-`HttpRequest.timeout(750 ms)` giới hạn một HTTP exchange. `TOTAL_DEADLINE_MILLIS` tạo deadline 900 ms cho toàn bộ dashboard. Phương thức `await()` tính thời gian còn lại từ một mốc `System.nanoTime()` chung, nên không cấp lại 900 ms cho từng dependency.
+`HttpRequest.timeout(750 ms)` bounds a single HTTP exchange. `TOTAL_DEADLINE_MILLIS` sets a 900 ms deadline for the entire dashboard. `await()` calculates remaining time from a single shared `System.nanoTime()` deadline, so it does not grant a fresh 900 ms to each dependency.
 
-Nếu chờ lần lượt ba future với timeout riêng 900 ms, tổng thời gian chờ có thể tiến gần 2,7 giây. Dùng deadline chung giúp tổng thời gian bị giới hạn bởi cùng một ngân sách.
+Waiting sequentially on three futures with independent 900 ms timeouts could push total wait time close to 2.7 seconds. Using a shared deadline keeps total wait time bounded by one budget.
 
-### 4.4. Cancellation và cleanup
+### 4.4. Cancellation and Cleanup
 
-Khi một dependency lỗi hoặc deadline hết hạn, service gọi `cancel(true)` cho các future còn lại. Đây là yêu cầu hủy có interrupt, không phải bảo đảm server phía dependency lập tức dừng xử lý. Timeout trên `HttpRequest` vẫn là lớp giới hạn quan trọng cho HTTP exchange.
+When a dependency fails or the deadline expires, the service calls `cancel(true)` on the remaining futures. This is an interrupt-based cancellation request, not a guarantee that the dependency server immediately stops processing. The timeout on `HttpRequest` remains an important bound on each HTTP exchange.
 
-`outboundSlots` được release trong `finally` bên trong task thực hiện HTTP call. Nhờ đó permit chỉ được trả khi lời gọi đã thoát khỏi phần xử lý của task, kể cả khi task gặp exception.
+`outboundSlots` is released in `finally` inside the task executing the HTTP call. This guarantees the permit is returned as soon as the call exits its execution block, even if the task throws an exception.
 
-`requestSlots` giới hạn số dashboard request đang được nhận xử lý. `tryAcquire()` không chờ permit; nếu đã đủ 32 request, service trả lỗi quá tải ngay. Đây là admission control, tránh tạo thêm một hàng đợi virtual thread chờ không giới hạn.
+`requestSlots` limits the number of dashboard requests currently accepted for processing. `tryAcquire()` does not wait for a permit; if 32 requests are already in flight, the service fails fast with an overload error. This provides admission control and prevents an unbounded queue of waiting virtual threads.
 
-## 5. Biên dịch và chạy
+## 5. Compiling and Running
 
-Yêu cầu JDK 21. Từ thư mục chứa `DashboardApplication.java`, biên dịch:
+JDK 21 is required. From the directory containing `DashboardApplication.java`, compile:
 
 ```bash
 javac --release 21 --add-modules jdk.httpserver DashboardApplication.java
 ```
 
-Chạy ứng dụng:
+Run the application:
 
 ```bash
 java --add-modules jdk.httpserver DashboardApplication
 ```
 
-Ứng dụng mở hai listener local:
+The application opens two local listeners:
 
-| Địa chỉ | Vai trò |
+| Address | Role |
 |---|---|
-| `http://127.0.0.1:8080/dashboard` | API tổng hợp cho client |
-| `http://127.0.0.1:8081` | Dependency stub dùng trong lab |
+| `http://127.0.0.1:8080/dashboard` | Aggregator API for clients |
+| `http://127.0.0.1:8081` | Stub dependencies used in the lab |
 
-Trong terminal khác, gọi API:
+In another terminal, call the API:
 
 ```bash
 curl -i http://127.0.0.1:8080/dashboard
 ```
 
-Trên Windows PowerShell có thể dùng `curl.exe` để gọi chương trình curl thực tế, tránh alias `curl` của PowerShell.
+On Windows PowerShell, you can use `curl.exe` to invoke the actual curl binary and avoid PowerShell's `curl` alias.
 
-Response thành công có dạng:
+A successful response looks like:
 
 ```json
 {
@@ -451,78 +451,78 @@ Response thành công có dạng:
 }
 ```
 
-Các dependency giả lập chờ lần lượt khoảng 120 ms, 180 ms và 90 ms. Vì được gọi song song, tổng thời gian thường gần với dependency chậm nhất thay vì tổng ba độ trễ. Thời gian đo thực tế còn phụ thuộc startup, scheduling, connection và máy chạy.
+The stub dependencies sleep approximately 120 ms, 180 ms, and 90 ms respectively. Because they are called in parallel, total latency is typically close to the slowest dependency rather than the sum of all three delays. Actual measured time also depends on startup, scheduling, connections, and the host machine.
 
-## 6. Thử các tình huống lỗi
+## 6. Testing Failure Scenarios
 
-Dừng ứng dụng bằng `Ctrl+C` trước khi chạy lại với từng system property.
+Stop the application with `Ctrl+C` before restarting with each system property.
 
-### Dependency trả lỗi 503
+### Dependency Returning HTTP 503
 
-Khởi chạy service với orders dependency bị lỗi:
+Start the service with the orders dependency failing:
 
 ```bash
 java --add-modules jdk.httpserver -Ddemo.failOrders=true DashboardApplication
 ```
 
-Gọi lại `/dashboard`. Service trả HTTP 502 vì upstream trả status không thành công. Các future còn lại được yêu cầu hủy.
+Call `/dashboard` again. The service returns HTTP 502 because an upstream dependency returned an unsuccessful status. The remaining futures are requested to cancel.
 
-### Dependency phản hồi quá chậm
+### Slow Dependency Response
 
-Khởi chạy service với recommendations dependency chậm 1,5 giây:
+Start the service with the recommendations dependency delayed by 1.5 seconds:
 
 ```bash
 java --add-modules jdk.httpserver -Ddemo.slowRecommendations=true DashboardApplication
 ```
 
-Request timeout của dependency là 750 ms, trong khi deadline tổng là 900 ms. Gọi `/dashboard`; service sẽ trả HTTP 504 khi dependency vượt timeout/deadline.
+The per-dependency request timeout is 750 ms, while the total deadline is 900 ms. Call `/dashboard`; the service returns HTTP 504 when the dependency exceeds the timeout/deadline.
 
-### Admission control từ chối request
+### Admission Control Rejecting Requests
 
-Trong code, `MAX_IN_FLIGHT_REQUESTS` là 32. Hạ giá trị này xuống 1 để quan sát rõ hành vi từ chối khi một request khác đang xử lý. Có thể tăng độ trễ của một dependency bằng system property rồi gửi nhiều request gần như đồng thời bằng công cụ load test đang có trong môi trường.
+In code, `MAX_IN_FLIGHT_REQUESTS` is 32. Lower this value to 1 to clearly observe rejection behavior while another request is being processed. You can increase one dependency's latency using a system property and send multiple near-simultaneous requests with an available load-testing tool.
 
-Request không lấy được slot sẽ nhận HTTP 503 ngay, thay vì xếp hàng không giới hạn. Khi thử tải, ghi nhận throughput, p95/p99 latency, tỷ lệ 503, CPU, heap và số outbound call đang hoạt động. Không kết luận chỉ dựa trên số virtual thread.
+Requests that fail to acquire a slot immediately receive HTTP 503 rather than queuing unboundedly. During load testing, record throughput, p95/p99 latency, 503 rate, CPU, heap, and active outbound calls. Do not draw conclusions based solely on virtual thread count.
 
-## 7. Bài tập mở rộng
+## 7. Extension Exercises
 
-Sau khi chạy được phiên bản cơ bản, thực hiện các thay đổi sau và ghi lại kết quả:
+After running the basic version, implement the following changes and record your results:
 
-1. **Thêm dependency thứ tư:** tạo `/inventory` và thêm một future vào fan-out. Cập nhật giới hạn outbound để phản ánh số dependency tối đa trên mỗi request.
-2. **Đưa URL ra cấu hình:** đọc base URI từ environment variable hoặc system property thay vì hard-code `127.0.0.1:8081`.
-3. **Tách lỗi bắt buộc và tùy chọn:** quyết định dependency nào làm dashboard thất bại toàn bộ và dependency nào có thể trả dữ liệu fallback. Thể hiện trạng thái partial result trong response.
-4. **Thêm retry có kiểm soát:** chỉ retry lỗi tạm thời phù hợp, giới hạn số lần, dùng backoff và tính retry vào deadline tổng. Không retry mọi lỗi 4xx hoặc retry vô hạn.
-5. **Thêm metric:** đo request active, dependency duration, timeout, failure, rejection và số permit đang dùng. Đặt tên metric theo đúng phạm vi đo.
-6. **Kiểm tra shutdown:** gửi request đang chạy rồi dừng process; xác nhận server ngừng nhận request mới và executor được đóng có trật tự.
-7. **Thay JSON nối chuỗi bằng DTO:** trong service thực tế, dùng JSON library đã được dự án quản lý để parse và serialize response. Không nối trực tiếp body không tin cậy từ dependency vào JSON output.
+1. **Add a fourth dependency:** create `/inventory` and add another future to the fan-out. Update the outbound limit to reflect the maximum dependencies per request.
+2. **Externalize URLs:** read the base URI from an environment variable or system property instead of hardcoding `127.0.0.1:8081`.
+3. **Separate required and optional failures:** decide which dependencies fail the entire dashboard and which can return fallback data. Reflect partial-result status in the response.
+4. **Add controlled retries:** retry only appropriate transient failures, cap retry attempts, use backoff, and account for retries within the overall deadline. Do not retry arbitrary 4xx errors or retry indefinitely.
+5. **Add metrics:** track active requests, dependency duration, timeouts, failures, rejections, and permits in use. Name metrics consistently with their measurement scope.
+6. **Verify shutdown:** send an in-flight request and stop the process; verify the server stops accepting new requests and executors shut down cleanly.
+7. **Replace string-concatenated JSON with DTOs:** in a real service, use a project-managed JSON library to parse and serialize responses. Never concatenate untrusted dependency response bodies directly into JSON output.
 
-## 8. Tiêu chí hoàn thành
+## 8. Completion Criteria
 
-| Tiêu chí | Kết quả mong đợi |
+| Criterion | Expected Outcome |
 |---|---|
-| Happy path | `/dashboard` trả dữ liệu từ cả ba dependency với HTTP 200 |
-| Fan-out | Cả ba task được submit trước khi service chờ kết quả |
-| Virtual thread | Request handler và dependency tasks chạy trên virtual-thread executor |
-| Timeout | Dependency chậm bị giới hạn bởi request timeout/deadline tổng |
-| Dependency failure | Upstream 5xx được chuyển thành lỗi gateway HTTP 502 |
-| Deadline exceeded | Request vượt thời gian được trả HTTP 504 |
-| Admission control | Khi hết slot, request mới nhận HTTP 503 ngay |
-| Cancellation | Task còn lại nhận yêu cầu `cancel(true)` sau lỗi/timeout |
-| Lifecycle | Executor được dùng chung và đóng khi ứng dụng shutdown |
-| Observability | Có thể đo latency, throughput, rejection và lỗi theo dependency |
+| Happy path | `/dashboard` returns data from all three dependencies with HTTP 200 |
+| Fan-out | All three tasks are submitted before the service awaits results |
+| Virtual threads | Request handlers and dependency tasks run on virtual-thread executors |
+| Timeout | Slow dependencies are bounded by request timeout and total deadline |
+| Dependency failure | Upstream 5xx is mapped to gateway error HTTP 502 |
+| Deadline exceeded | Requests exceeding time budget return HTTP 504 |
+| Admission control | When slots are exhausted, new requests immediately receive HTTP 503 |
+| Cancellation | Remaining tasks receive `cancel(true)` after failure or timeout |
+| Lifecycle | Executors are shared and closed on application shutdown |
+| Observability | Latency, throughput, rejections, and per-dependency errors can be measured |
 
-## 9. Câu hỏi tự đánh giá
+## 9. Self-Assessment Questions
 
-1. Vì sao phải submit cả ba task trước khi gọi `Future.get()`?
-2. Vì sao `newVirtualThreadPerTaskExecutor()` không thay thế admission control?
-3. Khác biệt giữa connect timeout, request timeout và deadline tổng là gì?
-4. Vì sao phải dùng cùng một mốc `System.nanoTime()` để tính thời gian còn lại?
-5. `Future.cancel(true)` bảo đảm điều gì và không bảo đảm điều gì?
-6. Vì sao semaphore được release trong `finally` của chính dependency task?
-7. Khi một dependency trả HTTP 503, tại sao API tổng hợp có thể trả HTTP 502?
-8. Khi nào nên trả partial response thay vì fail toàn bộ dashboard?
-9. Vì sao không nên tạo một virtual-thread executor mới cho từng HTTP request?
-10. Khi tăng concurrency, cần theo dõi những giới hạn nào ngoài số virtual thread?
+1. Why must all three tasks be submitted before calling `Future.get()`?
+2. Why does `newVirtualThreadPerTaskExecutor()` not replace admission control?
+3. What is the difference between connect timeout, request timeout, and overall deadline?
+4. Why must a single `System.nanoTime()` baseline be used to calculate remaining time?
+5. What does `Future.cancel(true)` guarantee, and what does it not guarantee?
+6. Why is the semaphore released in `finally` inside the dependency task itself?
+7. When a dependency returns HTTP 503, why might the aggregator API return HTTP 502?
+8. When should a partial response be returned instead of failing the whole dashboard?
+9. Why should you not create a new virtual-thread executor for every HTTP request?
+10. When increasing concurrency, what limits besides virtual thread count must be monitored?
 
-## Kết luận
+## Conclusion
 
-Lab đã xây một HTTP service Java 21 gọi ba dependency đồng thời bằng `ExecutorService` tạo virtual thread. `HttpClient.send()` giúp mỗi lời gọi I/O giữ cách viết blocking dễ đọc; `Future` phối hợp kết quả; deadline chung, request timeout, cancellation và semaphore kiểm soát thời gian cùng mức concurrency. Virtual thread giúp mở rộng số tác vụ chờ I/O, nhưng hệ thống vẫn cần admission control, giới hạn dependency, quan sát tài nguyên và xử lý lỗi rõ ràng. Khi đưa mô hình này vào production, hãy thay dependency stub bằng client thật, dùng JSON DTO, cấu hình endpoint từ môi trường và kiểm thử dưới workload đại diện.
+This lab built a Java 21 HTTP service that calls three dependencies concurrently using a virtual-thread `ExecutorService`. `HttpClient.send()` keeps each I/O call in a readable blocking style; `Future` coordinates results; and shared deadlines, request timeouts, cancellation, and semaphores bound both execution time and concurrency. Virtual threads help scale I/O-bound tasks, yet systems still require admission control, dependency limits, resource observability, and clear error handling. When moving this pattern to production, replace stub dependencies with real clients, use JSON DTOs, configure endpoints from the environment, and test under representative workloads.

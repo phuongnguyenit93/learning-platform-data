@@ -1,52 +1,52 @@
-# SplittableRandom và nguồn ngẫu nhiên cho tính toán
+# `SplittableRandom` and Random Sources for Computation
 
-**`java.util.SplittableRandom`** là lớp sinh **số giả ngẫu nhiên** (*pseudorandom number generator — PRNG*) có mặt từ **Java 8**, đặc biệt hữu ích để hiểu cách cung cấp **nguồn số ngẫu nhiên riêng cho các tác vụ tính toán có thể phân nhánh**. Điểm nổi bật là phương thức **`split()`**: tạo một generator con có trạng thái thay đổi độc lập với generator cha. Cách dùng phù hợp là **mỗi tác vụ hoặc mỗi thread sở hữu riêng một generator**, chứ không chia sẻ một instance `SplittableRandom` giữa các thread.
+**`java.util.SplittableRandom`** is a **pseudorandom number generator** (*PRNG*) introduced in **Java 8**, particularly useful for providing **dedicated random number streams to forkable computational tasks**. Its standout method is **`split()`**, which creates a child generator whose mutable state is independent of the parent generator. The proper usage pattern is **each task or thread owning its own generator**, rather than sharing a single `SplittableRandom` instance across threads.
 
-**Cần biết khi dùng Java hiện đại:** Từ Java 17, JDK bổ sung `java.util.random.RandomGenerator`, `RandomGenerator.SplittableGenerator` và họ thuật toán **LXM**. Tài liệu package JDK hiện tại xếp `SplittableRandom` vào **nhóm PRNG “legacy” theo lịch sử thuật toán**, nhưng **class chưa bị loại bỏ và các method đang bàn vẫn được hỗ trợ**. Vì vậy bài học giải thích chính xác API `SplittableRandom` để đọc/vận hành code Java 8+ còn dùng nó, **không quảng bá thuật toán cũ này như mặc định tốt nhất cho phần mềm mới**. Khi thiết kế dự án Java 17+, nên đánh giá các generator hiện đại như **`L64X128MixRandom`** qua `RandomGeneratorFactory` và chỉ chọn thuật toán sau khi hiểu yêu cầu về thống kê, hiệu năng, khả năng tái lập và bảo mật.
+**Important note for modern Java:** Since Java 17, the JDK added `java.util.random.RandomGenerator`, `RandomGenerator.SplittableGenerator`, and the **LXM** algorithm family. Current JDK package documentation classifies `SplittableRandom` in the **"legacy" PRNG group by algorithm history**, yet **the class has not been removed and all methods covered here remain supported**. Therefore, this lesson accurately explains the `SplittableRandom` API so you can read and maintain Java 8+ code using it, **without promoting this older algorithm as the best default for brand-new software**. When designing new Java 17+ projects, evaluate modern generators such as **`L64X128MixRandom`** via `RandomGeneratorFactory` and choose an algorithm only after understanding statistical, performance, reproducibility, and security requirements.
 
-Nội dung gồm: tạo và seed generator, `nextInt`/`nextLong`/`nextDouble` theo khoảng, `split` và **ownership** theo tác vụ, sinh streams, lập mô phỏng Monte Carlo, reproducibility trong xử lý song song, kiểm thử histogram, các sai lầm như `Math.random`/`new Random` chia sẻ hoặc modulo bias, lựa chọn PRNG hiện hành, và giới hạn bảo mật. Có **bảy chương trình Java 17+ độc lập, đã chạy kiểm tra với OpenJDK 24**; ví dụ ghi rõ API nào cần Java 17 thay vì Java 8.
+Contents include: creating and seeding generators, bounded `nextInt`/`nextLong`/`nextDouble`, `split` and per-task **ownership**, generating streams, Monte Carlo simulation, reproducibility in parallel processing, histogram sanity checks, pitfalls such as shared `Math.random`/`new Random` or modulo bias, selecting modern PRNGs, and security boundaries. There are **seven standalone Java 17+ programs verified on OpenJDK 24**; examples explicitly note which APIs require Java 17 rather than Java 8.
 
-## 1. Ngẫu nhiên thật và giả ngẫu nhiên khác nhau ở đâu?
+## 1. How does true randomness differ from pseudorandomness?
 
-Một PRNG là thuật toán tạo dãy giá trị từ **trạng thái nội bộ**. Khi đầu vào/thứ tự các lời gọi được giữ nguyên, một instance có seed xác định sẽ cho **dãy tái lập** trong cùng điều kiện thực thi. Dãy trông ngẫu nhiên trong các phép thống kê phù hợp nhưng vẫn là **deterministic computation**, không phải phép đo entropy vật lý.
+A PRNG is an algorithm generating a sequence of values from **internal state**. When inputs and call order are preserved, an instance initialized with a fixed seed produces a **reproducible sequence** under matching execution conditions. The sequence appears random under relevant statistical tests yet remains a **deterministic computation**, not physical entropy measurement.
 
-Ví dụ tác vụ mô phỏng:
-- Sinh một số từ 1 tới 6 để mô phỏng xúc xắc.
-- Lấy tọa độ điểm đều trong hình vuông để xấp xỉ số π.
-- Sinh các mẫu input cho thuật toán Monte Carlo.
-- Chia nguồn PRNG cho những bài toán con theo worker.
-- Tạo test data **không mang ý nghĩa bảo mật**.
-- Dùng seed đã ghi nhận để tái chạy một thí nghiệm.
+Simulation task examples:
+- Rolling a number from 1 to 6 to simulate a die.
+- Sampling uniform coordinates in a square to approximate π.
+- Generating input samples for Monte Carlo algorithms.
+- Splitting a PRNG source across worker subtasks.
+- Generating **non-security-sensitive** test data.
+- Recording a seed to replay an experiment.
 
-PRNG khác với **nguồn mật mã**: việc các giá trị có histogram trông đều không đủ đảm bảo không ai dự đoán được trạng thái. Token đăng nhập, reset-password, API key, nonce mật mã, salt cần đúng mô hình bảo mật — **không dùng `SplittableRandom`**.
+PRNGs differ from **cryptographic sources**: having a uniform-looking histogram does not ensure an attacker cannot predict internal state. Login tokens, password resets, API keys, cryptographic nonces, and salts require a proper security model — **never use `SplittableRandom`**.
 
-Trong khoa học tính toán, đôi khi **khả năng tái lập** quan trọng ngang hoặc hơn việc một seed “khó đoán”. Việc lưu seed và partition ID giúp gỡ lỗi hoặc tái tạo một simulation. Nhưng seed một mình chưa đủ nếu lịch phân chia tác vụ hoặc thuật toán sinh số đã thay đổi.
+In scientific computing, **reproducibility** can matter as much as or more than an "unpredictable" seed. Saving the seed and partition ID helps debug or reproduce a simulation. Still, a seed alone is insufficient if task-splitting schedules or the RNG algorithm change.
 
-## 2. SplittableRandom được thiết kế cho điều gì?
+## 2. What is `SplittableRandom` designed for?
 
-Theo JavaDoc hiện hành, `SplittableRandom`:
-- Sinh `int`, `long`, `double` giả ngẫu nhiên với một số phương thức tương tự `Random`.
-- Có chu kỳ của một dãy là **2^64**, theo mô tả class.
-- Hỗ trợ `split()` tạo một `SplittableRandom` mới **không chia sẻ mutable state** với instance hiện tại.
-- Hai generator cha/con có kỳ vọng về **đặc tính thống kê** giống các lần tạo giá trị độc lập thích hợp, với xác suất rất cao; đây không phải định lý “mọi giá trị khác nhau” hoặc bảo đảm không bao giờ va chạm.
-- **Không thread-safe**: không được chia sẻ một instance để nhiều thread gọi `nextX` đồng thời.
-- **Không cryptographically secure**.
-- Có nguồn stream `ints`, `longs`, `doubles`, có cơ chế splitting khi dùng parallel stream.
+According to current Javadoc, `SplittableRandom`:
+- Generates pseudorandom `int`, `long`, and `double` values with methods resembling `Random`.
+- Has a sequence period of **2^64**, per the class description.
+- Supports `split()`, creating a new `SplittableRandom` that **shares no mutable state** with the current instance.
+- Parent and child generators are expected to exhibit **statistical properties** comparable to independent draws with very high probability; this is not a theorem that "no values ever collide" or an absolute non-collision guarantee.
+- **Not thread-safe**: never share one instance for concurrent `nextX` calls across threads.
+- **Not cryptographically secure**.
+- Provides `ints`, `longs`, and `doubles` streams with splitting support when run as parallel streams.
 
-Một thiết kế fork/join có thể hoạt động:
+A fork/join layout works like this:
 ```text
-Generator cha (owner: task A)
-   ├─ sử dụng riêng trong task A
+Parent generator (owner: task A)
+   ├─ used exclusively in task A
    ├─ split() → child B (owner: task B)
    │             └─ split() → child D (owner: task D)
    └─ split() → child C (owner: task C)
 ```
 
-**Mỗi generator có một owner tại một thời điểm**. `split` không có nghĩa tạo hẳn một tập random bytes hoàn toàn độc lập theo nghĩa toán học tuyệt đối; nó thiết kế để giảm nguy cơ tương quan thống kê và tránh chia sẻ state.
+**Each generator has one owner at a time**. `split` does not create a pool of bytes that are mathematically independent in an absolute sense; it is designed to minimize statistical correlation and eliminate shared state.
 
-Khi chia một task, hãy gọi `split()` **ở thread đang sở hữu parent** rồi chuyển child cho task con. Đừng để nhiều tasks cùng gọi `parent.split()` đồng thời trên một parent không đồng bộ.
+When spawning a task, call `split()` **on the thread owning the parent** and hand the child to the subtask. Never let multiple tasks call `parent.split()` concurrently on an unsynchronized parent.
 
-## 3. Khởi tạo: constructor không seed và constructor có seed
+## 3. Instantiation: unseeded and seeded constructors
 
 ```java
 SplittableRandom variable = new SplittableRandom();
@@ -54,48 +54,48 @@ SplittableRandom variable = new SplittableRandom();
 SplittableRandom seeded = new SplittableRandom(2026L);
 ```
 
-Đây là snippet đặt trong method sau khi `import java.util.SplittableRandom;`.
+This snippet sits inside a method after `import java.util.SplittableRandom;`.
 
-`new SplittableRandom()` khởi tạo seed được chọn nội bộ, thông thường có thể thay đổi giữa các lần chạy. Nó phù hợp nếu không cần replay dựa vào một seed cụ thể. **Đừng in một giá trị từ default constructor rồi dùng làm output cố định cho unit test**: seed không do test kiểm soát.
+`new SplittableRandom()` initializes with an internally chosen seed that typically varies across runs. It fits when replay from a specific seed is unnecessary. **Do not print a value from the default constructor and hardcode it as a fixed unit-test expectation**: the test does not control the seed.
 
-`new SplittableRandom(long seed)` dùng seed được chỉ định. Ví dụ dùng `2026L` là một số `long`, không phải timestamp trong giao thức. Khi tạo hai generator bằng cùng seed và dùng cùng thứ tự API trong cùng điều kiện, dãy có thể tái lập; đây là cơ chế thích hợp để tạo các trường hợp test có thể chạy lại.
+`new SplittableRandom(long seed)` uses the specified seed. The example `2026L` is a `long`, not a protocol timestamp. Creating two generators with the same seed and calling the same API sequence under identical conditions reproduces the sequence; this is ideal for repeatable test cases.
 
-**Không có `setSeed(long)` trên `SplittableRandom` như ở `Random`.** Muốn bắt đầu lại từ seed, tạo **instance mới**. Sau mỗi lần `nextInt`/`split`, trạng thái instance tiến lên.
+**There is no `setSeed(long)` on `SplittableRandom` as on `Random`.** To restart from a seed, construct a **new instance**. Every `nextInt` or `split` call advances the instance's state.
 
-Cũng đừng nhầm default seed với cryptographic seed. JavaDoc cảnh báo: default construction không dùng nguồn seed mật mã trừ khi có cấu hình system property thích hợp; nhưng kể cả có seed khó đoán, **bản thân algorithm vẫn không phải CSPRNG**.
+Also do not confuse the default seed with a cryptographic seed. Javadoc notes that default construction does not use a cryptographic seed source unless an appropriate system property is configured; even with an unpredictable seed, **the algorithm itself is still not a CSPRNG**.
 
-## 4. Tái lập không chỉ là nhớ một số seed
+## 4. Reproducibility is more than remembering one seed
 
-Để phát lại một dãy, thường cần giữ:
-1. **Thuật toán/generator family** đã dùng.
-2. Seed ban đầu của generator.
-3. Thứ tự và loại lệnh gọi: `nextInt`, `nextLong`, `nextDouble`, `split`, các bound.
-4. Cấu trúc chia task và thứ tự tạo generators con.
-5. Phiên bản runtime hoặc kiểm tra tương thích khi đòi một golden output byte-for-byte trên nhiều JDK.
-6. Cách xử lý floating-point/reduction nếu kết quả tổng hợp là số thực.
-7. Tập dữ liệu và logic mô phỏng cùng phiên bản.
+To replay a sequence, you generally must preserve:
+1. The **algorithm/generator family** used.
+2. The initial generator seed.
+3. The exact order and kinds of calls: `nextInt`, `nextLong`, `nextDouble`, `split`, and bounds.
+4. The task-splitting tree and child creation order.
+5. Runtime version or compatibility verification when golden byte-for-byte output is required across JDKs.
+6. Floating-point and reduction ordering when aggregating floating-point results.
+7. Identical input datasets and simulation logic versions.
 
-**Dùng cùng seed không đủ nếu thứ tự các lời gọi khác nhau.** Chỉ cần một lần `nextInt()` thêm ở nhánh logging/debug cũng có thể làm các giá trị tiếp theo dịch đi. Tương tự, `split()` tiêu thụ/biến đổi state, nên cách phân chia tasks ảnh hưởng dãy từng child.
+**Using the same seed is not enough if call order changes.** A single extra `nextInt()` in a debug/logging branch shifts all subsequent values. Likewise, `split()` consumes/advances state, so how tasks are partitioned alters each child's sequence.
 
-Không nên định nghĩa “reproducibility” là “bất kể số thread, mọi lần chạy sẽ sinh đúng cùng một dãy theo lịch scheduler”. Muốn kết quả ổn định **theo work item**, gán một generator/seed cố định cho từng work item trước khi chạy song song.
+Do not define "reproducibility" as "regardless of thread count, every run produces the exact same sequence under arbitrary scheduler timing". For stability **per work item**, assign a fixed generator/seed to each work item before running in parallel.
 
-## 5. `nextInt`, `nextLong`, `nextDouble`
+## 5. `nextInt`, `nextLong`, and `nextDouble`
 
-| API | Kết quả |
+| API | Result |
 | --- | --- |
-| `nextInt()` | Một giá trị `int` giả ngẫu nhiên trên miền int |
-| `nextInt(bound)` | `int` trong **[0, bound)**, bound phải dương |
-| `nextInt(origin,bound)` | `int` trong **[origin, bound)** |
-| `nextLong()` | Một giá trị `long` giả ngẫu nhiên |
-| `nextLong(bound)` | `long` trong **[0, bound)**, bound phải dương |
-| `nextLong(origin,bound)` | `long` trong **[origin, bound)** |
-| `nextDouble()` | `double` trong **[0.0, 1.0)** |
-| `nextDouble(bound)` | `double` trong **[0.0, bound)** với bound dương và hữu hạn |
-| `nextDouble(origin,bound)` | `double` trong **[origin, bound)**, hai mốc hữu hạn và origin nhỏ hơn bound |
+| `nextInt()` | A pseudorandom `int` over the full `int` range |
+| `nextInt(bound)` | `int` in **[0, bound)**, `bound` must be positive |
+| `nextInt(origin,bound)` | `int` in **[origin, bound)** |
+| `nextLong()` | A pseudorandom `long` |
+| `nextLong(bound)` | `long` in **[0, bound)**, `bound` must be positive |
+| `nextLong(origin,bound)` | `long` in **[origin, bound)** |
+| `nextDouble()` | `double` in **[0.0, 1.0)** |
+| `nextDouble(bound)` | `double` in **[0.0, bound)** with positive finite `bound` |
+| `nextDouble(origin,bound)` | `double` in **[origin, bound)**, both finite and `origin < bound` |
 
-Ký hiệu **[a,b)** nghĩa là `a` **bao gồm**, `b` **loại trừ**. Đây là convention quan trọng khi mô phỏng xúc xắc, chọn chỉ số mảng, hoặc sampling trên khoảng giá trị.
+The notation **[a,b)** means `a` **inclusive**, `b` **exclusive**. This convention is critical when simulating dice, selecting array indices, or sampling intervals.
 
-Ví dụ:
+Example:
 ```java
 SplittableRandom random = new SplittableRandom(17L);
 
@@ -105,37 +105,37 @@ long delta = random.nextLong(-5, 6); // -5..5
 double ratio = random.nextDouble();  // 0.0 <= ratio < 1.0
 ```
 
-Các biến local là kết quả của lệnh gọi theo thứ tự. **Không biết trước cụ thể một giá trị nếu không chạy cùng thuật toán và seed**, nhưng có thể đảm bảo chúng nằm trong khoảng hợp lệ.
+These local variables hold results of sequential calls. **You cannot predict an exact value without running the same algorithm and seed**, yet you can guarantee they lie within their valid bounds.
 
-Đừng dùng `nextInt(1,6)` để mô phỏng xúc xắc sáu mặt: nó chỉ sinh **1..5**. Không cộng 1 vào mọi result mà không kiểm tra bound — thêm thao tác không đúng có thể đưa kết quả ra ngoài miền mong muốn.
+Never write `nextInt(1,6)` to simulate a six-sided die: it yields **1..5** only. Never add 1 to every result without checking the bound — an off-by-one shift can push values out of range.
 
-## 6. Vì sao nên dùng bounded API thay vì lấy modulo?
+## 6. Why use bounded APIs instead of modulo?
 
-Một pattern dễ viết sai:
+An error-prone pattern:
 
 ```java
 int bad = Math.abs(random.nextInt()) % 6;
 ```
 
-Đây là **phản ví dụ** trong method có `random`. Có nhiều rủi ro:
-- `Math.abs(Integer.MIN_VALUE)` vẫn âm vì overflow `int`.
-- Chia lấy dư `% 6` có thể tạo **modulo bias** nếu số trạng thái đầu vào không chia hết cho 6.
-- Khi muốn 1..6 còn phải cộng 1 và kiểm soát dấu.
-- Với `long` và range lớn, tính `bound-origin` không đúng kiểu có thể overflow.
+This is an **anti-pattern** inside a method with `random`. It carries multiple risks:
+- `Math.abs(Integer.MIN_VALUE)` stays negative due to `int` overflow.
+- `% 6` introduces **modulo bias** when the input space size is not divisible by 6.
+- Getting `1..6` also requires adding 1 and guarding signs.
+- For `long` and wide ranges, computing `bound-origin` carelessly can overflow.
 
-Dùng:
+Instead use:
 
 ```java
 int die = random.nextInt(1, 7);
 ```
 
-API sẽ sinh trong miền có hai biên đúng và xử lý kỹ thuật mapping/rejection cần thiết theo contract, thay vì áp phép modulo ngây thơ. Không cần tự viết vòng rejection sampling nếu chỉ muốn giá trị đồng đều trong một khoảng nguyên.
+The API produces values within `[origin, bound)` and applies proper mapping/rejection sampling per contract rather than naive modulo. There is no need to hand-roll a rejection loop just to draw uniformly from an integer range.
 
-**Lưu ý thống kê:** một PRNG tốt vẫn chỉ mô phỏng phân phối đều theo giả định nguồn sinh. Bounded API không biến thuật toán thành cryptographic RNG, không loại bỏ mọi rủi ro sai mô hình và không bảo đảm histogram nhỏ sẽ chia đều chính xác.
+**Statistical note:** a good PRNG still only approximates a uniform distribution under its generator model. Bounded APIs do not make an algorithm cryptographically secure, eliminate modeling flaws, or guarantee exact equal counts in small histograms.
 
-## 7. Ví dụ 1 — cùng seed, cùng dãy và split có thể tái lập
+## 7. Example 1 — same seed, same sequence, and reproducible `split`
 
-Tạo `SeedReproDemo.java`:
+Create `SeedReproDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -176,7 +176,7 @@ javac -encoding UTF-8 SeedReproDemo.java
 java SeedReproDemo
 ```
 
-Đầu ra đã chạy trên OpenJDK 24:
+Output verified on OpenJDK 24:
 
 ```text
 first=[3, 2, 10, 8, 10, 3, 1, 8]
@@ -185,28 +185,28 @@ split child same seed=true
 parent after split reproducible=true
 ```
 
-Tại sao hai child được tạo từ hai parents cùng seed lại cho cùng một giá trị? Vì hai parents có **cùng trạng thái tại thời điểm gọi `split()`**, nên các child được tạo theo cùng quá trình. Đây là kiểm chứng của **replay**, không phải bảo đảm các children từ **cùng một parent được split ở các lần khác nhau** sẽ bằng nhau.
+Why do two children split from two same-seed parents yield identical values? Because both parents shared **the exact same state when `split()` was called**, so both children were derived identically. This verifies **replay**, not that multiple children split sequentially from **the same parent** will match each other.
 
-**Chú ý về golden output:** các con số cụ thể phản ánh thuật toán/triển khai trong môi trường đã kiểm tra. Với các yêu cầu tái lập qua nhiều phiên bản JDK hoặc một algorithm khác, lưu thông tin algorithm và kiểm tra version compatibility; đừng gắn một bài toán khoa học dài hạn vào các số demo mà chưa có kiểm chứng liên phiên bản.
+**Note on golden outputs:** exact numbers reflect the algorithm and implementation in the tested environment. For long-term reproducibility across JDK releases or different algorithms, record the algorithm and verify cross-version compatibility; never hardcode demo numbers into long-lived scientific assertions without cross-version verification.
 
-## 8. Giới hạn khoảng nguyên, số thực và argument validation
+## 8. Integer bounds, floating-point bounds, and argument validation
 
-Với `nextInt(origin,bound)`, cần `origin < bound`, dù origin có thể âm. Với `nextInt(bound)`, cần `bound > 0`. Các overload tương ứng cho long có nguyên tắc như vậy.
+For `nextInt(origin,bound)`, `origin < bound` is required, though `origin` may be negative. For `nextInt(bound)`, `bound > 0` is required. The `long` overloads follow the same rules.
 
-Với `double`, cần để ý `NaN`, `Infinity` và khoảng rỗng. Cú pháp:
+For `double`, watch for `NaN`, `Infinity`, and empty intervals. Usage:
 ```java
 random.nextDouble(2.5, 3.5); // [2.5,3.5)
 ```
 
-Nếu origin không hữu hạn, bound không hữu hạn hoặc origin >= bound, overload hai tham số ném `IllegalArgumentException`. Đây là lựa chọn API hiện hành an toàn hơn tự tính `origin + (bound-origin) * nextDouble()` mà không xét overflow, rounding, Infinity.
+If `origin` is non-finite, `bound` is non-finite, or `origin >= bound`, the two-argument overload throws `IllegalArgumentException`. This standard API is safer than hand-writing `origin + (bound-origin) * nextDouble()` without checking overflow, rounding, and `Infinity`.
 
-**Các sample double không được kỳ vọng chia đều chính xác từng real number**, vì `double` chỉ biểu diễn một tập rời rạc các giá trị nổi dấu phẩy động. Độ chính xác và rounding là đặc điểm của floating-point; nó không phải phân phối liên tục lý tưởng theo toán học.
+**`double` samples cannot cover every real number uniformly**, because `double` represents only a discrete set of floating-point values. Finite precision and rounding are inherent to floating-point arithmetic, not an idealized continuous distribution.
 
-**Cẩn thận với “bao gồm bound”**: muốn xúc xắc tới 6, dùng bound=7; với double thông thường nên giữ half-open interval theo API. Không tự `nextDouble(0,1+epsilon)` để lấy 1.0 vì điều đó thay đổi phân phối và có nguy cơ chọn sai epsilon.
+**Watch out for "inclusive bound":** for a 6-sided die use `bound=7`; for `double`, keep the API's half-open interval. Never call `nextDouble(0,1+epsilon)` trying to include `1.0`, as doing so distorts the distribution and risks picking a bad epsilon.
 
-## 9. Ví dụ 2 — kiểm tra các biên và lỗi input
+## 9. Example 2 — checking bounds and invalid input errors
 
-Tạo `BoundsDemo.java`:
+Create `BoundsDemo.java`:
 
 ```java
 import java.util.SplittableRandom;
@@ -277,13 +277,13 @@ long empty interval rejected=true
 negative stream size rejected=true
 ```
 
-Một vòng 10.000 lần giúp kiểm thử property **giá trị sinh ra nằm trong miền**, nhưng không chứng minh phân phối lý tưởng. Các trường hợp lỗi được bao trong `try/catch` để bài học tiếp tục chạy và thể hiện `IllegalArgumentException` đúng.
+A 10,000-iteration loop sanity-checks the **values stay within bounds** property, though it does not prove an ideal distribution. Failure cases are wrapped in `try/catch` so the program continues running and verifies `IllegalArgumentException`.
 
-Với stream size âm, ngoại lệ được tạo khi gọi `ints(-1L,...)`. Không cần tiêu thụ stream mới biết tham số đếm phần tử không hợp lệ.
+With a negative stream size, the exception is thrown immediately when calling `ints(-1L,...)`. You do not need to consume the stream to detect an invalid count parameter.
 
-## 10. `split()`: tách một generator thành hai trạng thái riêng
+## 10. `split()`: splitting one generator into two separate states
 
-API cốt lõi từ Java 8:
+Core Java 8 API:
 
 ```java
 SplittableRandom parent = new SplittableRandom(123L);
@@ -294,16 +294,16 @@ int a = parent.nextInt(1, 7);
 int b = child.nextInt(1, 7);
 ```
 
-`parent` và `child` sau `split()` là **hai object khác nhau**, không dùng chung mutable state. Mỗi object có thể tiếp tục sinh số; mỗi object cũng có thể được split thêm để tạo cây PRNG.
+After `split()`, `parent` and `child` are **two distinct objects** sharing no mutable state. Either can generate values, and either can be split again to build a PRNG tree.
 
-Quan trọng:
-- `split` **có ảnh hưởng tới state của parent**, nên thứ tự gọi split quan trọng cho replay.
-- `split` không tạo một shared “pool” để thread nào cũng lấy giá trị ngẫu nhiên một cách thread-safe.
-- `child` nên được chuyển cho một owner mới (thread/task) và không dùng tiếp trong parent nếu cùng lúc task con đang sử dụng.
-- Khả năng sinh các dãy ít tương quan là **kỳ vọng thống kê**, không phải cam kết hai generator không bao giờ sinh cùng một số.
-- “Independent state” là tính chất về **object state**, khác với một lời đảm bảo tuyệt đối về statistical independence.
+Key facts:
+- `split` **updates `parent`'s state**, so split order matters for replay.
+- `split` does not create a thread-safe shared "pool" for arbitrary concurrent callers.
+- `child` should be handed off to a new owner (thread/task) and not also used by the parent while the child task runs.
+- Generating low-correlation sequences is a **statistical expectation**, not a guarantee that two generators can never emit the same number.
+- "Independent state" refers to **object state**, not an absolute mathematical guarantee of statistical independence.
 
-Sơ đồ ownership:
+Ownership diagram:
 
 ```text
 Thread A:
@@ -312,30 +312,30 @@ Thread A:
   childC = parent.split()
   submit Task B(childB)
   submit Task C(childC)
-  tiếp tục dùng parent ở Thread A
+  continue using parent on Thread A
 
-Thread B chỉ sử dụng childB
-Thread C chỉ sử dụng childC
+Thread B uses childB only
+Thread C uses childC only
 ```
 
-Nếu application muốn xử lý 4 tasks cố định, một cách đơn giản là **split 4 children theo thứ tự task IDs rồi mới submit**. Sự phân tách xác định trước giúp output từng task không phụ thuộc vào thread nào được scheduler chạy trước.
+If an application processes 4 fixed tasks, a clean pattern is to **split 4 children in deterministic task-ID order before submitting**. Pre-splitting deterministically keeps each task's output independent of scheduler execution order.
 
-## 11. Vì sao không nên chia sẻ một SplittableRandom giữa threads?
+## 11. Why shouldn't one `SplittableRandom` be shared across threads?
 
-JavaDoc ghi rõ `SplittableRandom` **không thread-safe**. Khi hai thread cùng gọi `nextInt` lên cùng instance, state updates có thể race; thứ tự sinh số và trạng thái có thể không hợp lệ theo giả định của chương trình.
+Javadoc explicitly states `SplittableRandom` is **not thread-safe**. If two threads call `nextInt` concurrently on the same instance, state updates can race; the generated sequence and internal state may violate program assumptions.
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ: cùng đối tượng generator dùng ở nhiều threads.
+// ANTI-PATTERN: same generator instance used across multiple threads.
 SplittableRandom shared = new SplittableRandom(123);
 executor.submit(() -> shared.nextInt());
 executor.submit(() -> shared.nextInt());
 ```
 
-Đây là snippet trong class có `ExecutorService executor`. Dù hai lời gọi đều trả một số int, **không có hợp đồng thread safety** và không nên dựa vào lịch chạy ngẫu nhiên để coi output là đúng.
+This snippet assumes an `ExecutorService executor` inside a class. Even if both calls return an `int`, there is **no thread-safety contract**, so you cannot rely on lucky scheduling to assume correctness.
 
-Thay vào đó:
+Instead:
 
 ```java
 SplittableRandom master = new SplittableRandom(123);
@@ -346,32 +346,32 @@ executor.submit(() -> forTaskA.nextInt());
 executor.submit(() -> forTaskB.nextInt());
 ```
 
-Phần tạo children được thực hiện **tuần tự trước khi submit** ở một thread sở hữu master. Từ đây mỗi task chỉ dùng instance của riêng mình.
+Children are created **sequentially before submission** on the single thread owning `master`. Thereafter each task uses only its own instance.
 
-Đừng giải quyết bằng `synchronized(shared)` theo phản xạ nếu mục đích là **hiệu năng song song**, vì sẽ đưa contention trở lại một tài nguyên chung và khiến kết quả phụ thuộc thứ tự các thread tranh khóa. Có thể đúng về an toàn nếu đồng bộ đầy đủ, nhưng thường đánh mất động cơ dùng `SplittableRandom`.
+Do not reflexively wrap `synchronized(shared)` when your goal is **parallel throughput**, as that reintroduces contention on a shared resource and makes results depend on lock-acquisition order. Full synchronization may be thread-safe, yet defeats the purpose of `SplittableRandom`.
 
-## 12. Reproducibility trong parallel tasks: gắn RNG với **work item**
+## 12. Reproducibility in parallel tasks: bind the RNG to the **work item**
 
-Có hai mô hình dễ lẫn:
-1. **Per-thread generator:** mỗi thread có RNG; phù hợp việc xử lý tùy ý nhưng kết quả gắn với worker được phân công. Thay số threads hoặc scheduling có thể thay thứ tự các số dùng cho mỗi work item.
-2. **Per-work-item generator:** mỗi job ID có RNG riêng, tạo theo thứ tự xác định trước. Job được chạy bởi thread nào cũng dùng cùng RNG và cùng các lời gọi, nên có thể tái lập output theo job.
+Two easily confused models:
+1. **Per-thread generator:** each thread owns an RNG; good for throughput, yet results depend on which worker receives which task. Changing thread counts or scheduling changes the numbers each work item receives.
+2. **Per-work-item generator:** each job ID receives its own RNG, created in a deterministic order. Whichever thread executes that job uses the exact same RNG and call sequence, making per-job output reproducible.
 
-Nếu cần so sánh kết quả chạy sequential và parallel, cách thứ hai thường mạnh hơn.
+When comparing sequential vs. parallel runs, the second model is far stronger.
 
-Ví dụ:
-- Dùng một master seed.
-- Gọi `master.split()` bốn lần **ở caller thread**, theo thứ tự task 0,1,2,3.
-- Mỗi task chạy đúng 10.000 lần `nextInt(1,7)` trên child của chính nó.
-- Collect `Future` **theo thứ tự jobs**, không theo completion order.
-- So với bản sequential tạo master từ cùng seed và chia children cùng thứ tự.
+Example:
+- Start from one master seed.
+- Call `master.split()` four times **on the caller thread**, in task order 0,1,2,3.
+- Each task runs exactly 10,000 calls to `nextInt(1,7)` on its own child.
+- Collect `Future` results **in job order**, not completion order.
+- Compare against a sequential run creating `master` from the same seed and splitting children in the same order.
 
-Khi thuật toán tính từng job là deterministic và không phụ thuộc shared mutable state, output từng job sẽ khớp. Không cần scheduler phải chạy jobs theo một thứ tự nhất định.
+When each job's computation is deterministic and free of shared mutable state, per-job outputs match. The scheduler does not need to execute jobs in any fixed order.
 
-**Không đảm bảo** kết quả dạng floating-point giảm tổng song song theo một reduction tree bất kỳ luôn bitwise-identical với sequential, bởi phép cộng floating-point không kết hợp tuyệt đối. Muốn so sánh exact cần thiết kế reduction/order tương ứng.
+**No guarantee** applies that arbitrary parallel floating-point tree reductions are bitwise-identical to sequential summation, because floating-point addition is not strictly associative. Exact comparisons require matching reduction structure or ordering.
 
-## 13. Ví dụ 3 — chia child theo work item, chạy song song và tuần tự
+## 13. Example 3 — splitting children per work item, parallel vs. sequential
 
-Tạo `OwnedSplitTasksDemo.java`:
+Create `OwnedSplitTasksDemo.java`:
 
 ```java
 import java.util.*;
@@ -448,20 +448,20 @@ parallel equals serial=true
 total=140368
 ```
 
-**Vì sao output tái lập?** Hai lần gọi `compute` đều tạo cùng master seed `99L`, split ra 4 children theo cùng thứ tự, mỗi child dùng chỉ trong một Callable để cộng **10.000 lần gieo xúc xắc**. `invokeAll` trả danh sách `Future` theo thứ tự jobs đầu vào; code thu kết quả theo thứ tự đó. Scheduler có thể chạy job 3 trước job 0, nhưng mỗi job vẫn giữ child PRNG của chính mình.
+**Why is the output reproducible?** Both calls to `compute` start with master seed `99L`, split 4 children in the exact same order, and dedicate each child to one `Callable` summing **10,000 die rolls**. `invokeAll` returns the `Future` list in input job order, and the code collects in that order. Even if the scheduler runs job 3 before job 0, each job uses its own child PRNG.
 
-Không chia sẻ một child cho hai jobs. Không dùng một `AtomicInteger` để tự tăng thứ tự lấy random từ master giữa nhiều threads rồi kỳ vọng tái lập theo task. Nếu thay số jobs, cách split sẽ thay; muốn thí nghiệm so sánh phải ghi **seed và partition scheme**.
+Never share a child across two jobs. Never use an `AtomicInteger` to pull numbers concurrently from `master` across threads expecting per-task reproducibility. If the job count changes, the split sequence changes; comparative experiments must record **both seed and partition scheme**.
 
-## 14. Streams của SplittableRandom
+## 14. Streams from `SplittableRandom`
 
-Bên cạnh các lời gọi từng số, API Java 8 có:
-- `ints()`: stream rất dài các `int` giả ngẫu nhiên.
-- `ints(streamSize)`: stream giới hạn số phần tử.
-- `ints(origin,bound)`: stream với khoảng giá trị.
-- `ints(streamSize,origin,bound)`: giới hạn cả số lượng lẫn khoảng.
-- Tương tự `longs()`/`longs(...)` và `doubles()`/`doubles(...)`.
+In addition to single-value methods, the Java 8 API provides:
+- `ints()`: effectively infinite stream of pseudorandom `int` values.
+- `ints(streamSize)`: bounded-length stream.
+- `ints(origin,bound)`: stream with value bounds.
+- `ints(streamSize,origin,bound)`: bounded in both count and value range.
+- Matching `longs()`/`longs(...)` and `doubles()`/`doubles(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 SplittableRandom r = new SplittableRandom(123);
@@ -474,17 +474,17 @@ double average = r.doubles(10_000).average()
         .orElseThrow();
 ```
 
-Đây là snippet trong method. **Các method stream là lazy**: giá trị được sinh khi terminal operation tiêu thụ. Một instance được dùng để tạo stream nên không đồng thời cho thread khác gọi `nextX` nếu không có protocol ownership rõ.
+This is a snippet inside a method. **Stream methods are lazy**: values are drawn only when consumed by a terminal operation. An instance backing an active stream must not be mutated concurrently by another thread calling `nextX` without an explicit ownership protocol.
 
-Các overload không có `streamSize` tạo một stream **hiệu quả là vô hạn**. Đừng gọi `r.ints().count()` rồi đợi hữu hạn; hãy dùng `limit(n)` hoặc tham số `streamSize`.
+Overloads without `streamSize` create an **effectively unbounded** stream. Never call `r.ints().count()` expecting termination; always use `limit(n)` or the `streamSize` parameter.
 
-Ví dụ dùng `toArray()`/`sum()`/`average()` chỉ thích hợp với số lượng mẫu có kiểm soát; stream tạo hàng trăm triệu phần tử có thể tốn CPU/time ngay cả khi không cần lưu tất cả.
+Calling `toArray()`/`sum()`/`average()` suits controlled sample sizes; streams drawing hundreds of millions of values consume significant CPU and time even without storing every element.
 
-## 15. `ints(...).parallel()` có ý nghĩa gì?
+## 15. What does `ints(...).parallel()` mean?
 
-Theo JavaDoc, stream sinh bởi `SplittableRandom` được thiết kế hỗ trợ **cơ chế splitting khi dùng parallel stream**. Thực thi có thể dùng các generator tách ra khi chia traversal cho nhiều worker.
+Per Javadoc, streams created by `SplittableRandom` are designed to support **splitting during parallel stream execution**. The runtime can split generators across worker traversals.
 
-Ví dụ:
+Example:
 
 ```java
 long count = new SplittableRandom(123)
@@ -493,15 +493,15 @@ long count = new SplittableRandom(123)
         .count();
 ```
 
-Trong bài này, phép count có kết quả **100000** theo số phần tử đã khai báo; nhưng không nên dựa vào dãy từng phần tử trong một parallel stream **giống hệt thứ tự dãy sequential**. Việc stream bị chia/tiêu thụ có thể ảnh hưởng generator nào phát từng số.
+Here `count` is deterministically **100000** per the requested stream size; however, never assume the element sequence in a parallel stream matches **the sequential order**. How the stream splits and consumes elements affects which generator produces each number.
 
-**Không suy ra một `SplittableRandom` tự trở thành thread-safe vì một stream được gọi `parallel()`.** Hợp đồng của stream do class cung cấp có cơ chế splitting; việc bạn tự chia sẻ cùng instance trực tiếp cho các thread là câu chuyện khác.
+**Do not assume a `SplittableRandom` becomes thread-safe just because its stream supports `parallel()`.** The class's stream implementation manages internal splitting; sharing the same `SplittableRandom` instance directly across threads yourself is completely different.
 
-Nếu cần **kết quả deterministic theo job IDs**, nên tạo các generators riêng có ownership rõ như ví dụ `OwnedSplitTasksDemo` thay vì dùng một parallel random stream và mong mỗi index nhận đúng một giá trị giống bản sequential trong mọi lịch.
+If you need **deterministic per-job results**, create dedicated owned generators as in `OwnedSplitTasksDemo` instead of using a parallel random stream and expecting identical element-by-element placement across schedules.
 
-## 16. Ví dụ 4 — finite streams và thống kê cơ bản
+## 16. Example 4 — finite streams and basic statistics
 
-Tạo `StreamsAndStatisticsDemo.java`:
+Create `StreamsAndStatisticsDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -565,34 +565,34 @@ parallel min/max valid=true
 sample and stream finite=true
 ```
 
-Bài test không kiểm tra các số cụ thể mà parallel stream đã sinh — điều ổn định theo **hợp đồng API** là đúng count và các giá trị thuộc khoảng `[1,7)`. Trong một run có seed cố định và cùng triển khai, dãy sequential đầu tiên có thể được lặp lại như ví dụ; với parallel stream không nên gắn regression vào thứ tự các số nếu không kiểm soát splitting.
+The test avoids asserting specific numbers emitted by the parallel stream — what is stable under the **API contract** is the exact count and values falling in `[1,7)`. For a fixed seed and the same implementation, the initial sequential array can repeat as shown; for parallel streams, never write regression checks against element order without controlling splitting.
 
-`ints(0,1,7)` trả stream rỗng vì yêu cầu đúng 0 phần tử, khác với `ints()` không có giới hạn.
+`ints(0,1,7)` returns an empty stream of size 0, unlike unbounded `ints()`.
 
-## 17. Monte Carlo là gì và vì sao hợp với PRNG?
+## 17. What is Monte Carlo simulation and why does it fit PRNGs?
 
-Monte Carlo dùng nhiều **mẫu giả ngẫu nhiên** để xấp xỉ một đại lượng khó tính trực tiếp. Ví dụ kinh điển ước lượng π:
+Monte Carlo methods use many **pseudorandom samples** to approximate quantities that are hard to compute directly. Classic example estimating π:
 
-- Chọn `x`, `y` độc lập trong **[0,1)**.
-- Điểm nằm trong góc phần tư hình tròn bán kính 1 khi `x*x + y*y <= 1`.
-- Xác suất lý tưởng của điều kiện là diện tích góc phần tư hình tròn chia diện tích hình vuông đơn vị: **π/4**.
-- Sau `N` điểm, đặt `hits` là số điểm nằm trong vùng tròn: **π ≈ 4 × hits / N**.
+- Pick independent `x`, `y` in **[0,1)**.
+- A point lies inside the unit quarter-circle of radius 1 when `x*x + y*y <= 1`.
+- Ideal probability is the quarter-circle area divided by the unit square area: **π/4**.
+- After `N` points, let `hits` be the points inside the circle: **π ≈ 4 × hits / N**.
 
-Công thức:
+Formula:
 
 ```text
 N = 100000
-hits = số lần x*x + y*y <= 1
+hits = count where x*x + y*y <= 1
 estimatedPi = 4.0 * hits / N
 ```
 
-Đây là một **ước lượng thống kê**, không phải phép tính π chính xác. Dùng nhiều mẫu thường giúp giảm sai số trung bình theo cỡ `1/sqrt(N)`, nhưng không đảm bảo từng lần tăng N luôn tiến gần π hơn. PRNG quality, cách tính và floating-point đều có vai trò.
+This is a **statistical estimate**, not an exact calculation of π. More samples typically reduce average error at roughly `1/sqrt(N)`, though increasing `N` does not guarantee every single run gets closer to π. PRNG quality, summation method, and floating-point arithmetic all play a role.
 
-Nguồn `SplittableRandom` thích hợp làm ví dụ Java 8 cho loại simulation **không đòi tính bảo mật**; với Java 17+ và mô phỏng nặng, nên so sánh với các PRNG mới hơn thuộc `java.util.random` theo tài liệu hiện hành.
+`SplittableRandom` serves well as a Java 8 example for **non-cryptographic** simulation; for Java 17+ and heavy scientific workloads, compare against modern PRNGs in `java.util.random` per current documentation.
 
-## 18. Ví dụ 5 — Monte Carlo ước lượng π có thể phát lại
+## 18. Example 5 — replayable Monte Carlo estimation of π
 
-Tạo `PiMonteCarloDemo.java`:
+Create `PiMonteCarloDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -651,29 +651,29 @@ replay equal=true
 plausible=true
 ```
 
-`3.14576` là kết quả **một lần chạy đã kiểm tra trên OpenJDK 24** với seed và thuật toán cụ thể. Nó là ước lượng, không phải giá trị thật của π. Đừng yêu cầu mọi bản JDK/thuật toán cho cùng số chữ số trong tất cả điều kiện nếu chưa có contract portability.
+`3.14576` is the result of **a single verified run on OpenJDK 24** with that specific seed and algorithm. It is an estimate, not the true value of π. Never require every JDK or algorithm to produce identical digits unless cross-version portability is contracted.
 
-`Locale.ROOT` giúp dùng dấu thập phân `.` nhất quán khi in. Điều này quan trọng khi viết stdout test hoặc dữ liệu kết quả để so sánh trong các môi trường có locale khác nhau.
+`Locale.ROOT` ensures a consistent `.` decimal separator when formatting across environments with different locales.
 
-Với mô phỏng có nhiều tasks, cho mỗi task **seed/split child riêng**, sau đó cộng `hits` dạng `long` theo thứ tự ổn định. Không chia sẻ generator mutable giữa các tasks. Với sample count rất lớn, kiểm tra tràn `int`/`long` khi cộng số mẫu.
+For multi-task simulations, give each task **its own seed or split child**, then sum `hits` as `long` in a deterministic order. Never share a mutable generator across tasks. For massive sample counts, guard against `int`/`long` overflow when summing counts.
 
-## 19. Histogram: ngẫu nhiên đều không có nghĩa số lần bằng nhau
+## 19. Histograms: uniform randomness does not mean equal bin counts
 
-Gieo một xúc xắc công bằng `N=120000` lần thì **kỳ vọng** mỗi mặt xuất hiện `20000` lần, nhưng không bắt buộc đúng 20000 trong một lần mô phỏng.
+Rolling a fair die `N=120000` times gives an **expected** count of `20000` per face, not an exact `20000` in a single trial.
 
-Kiểm tra đơn giản:
-- Sinh nhiều `nextInt(1,7)`.
-- Đếm vào sáu bins.
-- Kiểm tra không có giá trị ngoài `1..6`.
-- Xem tổng bins bằng N.
-- Xem mức chênh lệch giữa các bins có hợp lý đối với lượng mẫu.
-- Nếu cần đánh giá nghiêm túc chất lượng PRNG, dùng bộ kiểm tra thống kê chuyên dụng; đừng suy tính an toàn từ một histogram nhỏ.
+Simple sanity checks:
+- Generate many `nextInt(1,7)` draws.
+- Tally into six bins.
+- Verify no value falls outside `1..6`.
+- Verify the sum of bins equals `N`.
+- Check whether bin spread looks reasonable for the sample size.
+- To rigorously evaluate PRNG quality, use dedicated statistical test suites; never infer security from a small histogram.
 
-Một kết quả như `[19822,20149,...]` không chứng minh hoàn hảo, nhưng là test để phát hiện lỗi mapping, bound và data collection. Nếu dùng modulo thay vì bounded API, histogram ngắn vẫn có thể trông khá đều, nên không dùng mỗi histogram để chứng minh không có modulo bias.
+Counts like `[19822,20149,...]` do not prove perfection, yet catch mapping, bound, and tally bugs. Even modulo instead of bounded APIs can yield a fairly even short histogram, so a histogram alone does not prove absence of modulo bias.
 
-## 20. Ví dụ 6 — đếm phân phối xúc xắc
+## 20. Example 6 — die distribution tally
 
-Tạo `DistributionSanityDemo.java`:
+Create `DistributionSanityDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -718,56 +718,56 @@ all bins populated=true
 spread=327
 ```
 
-Các bin counts được kiểm thử trên OpenJDK 24. `spread` là difference max-min, không phải metric chất lượng PRNG đủ mạnh để chọn thuật toán cho nghiên cứu. Với một thí nghiệm khoa học lớn, nên kiểm tra autocorrelation, independence, period và properties cần thiết riêng; khi cần đặc tính thống kê cao hơn, xem các thuật toán hiện đại thuộc `java.util.random`.
+Bin counts were verified on OpenJDK 24. `spread` is `max - min`, not a sufficient statistical quality metric for choosing a research generator. For major scientific experiments, evaluate autocorrelation, independence, period, and relevant statistical properties; for stronger statistical quality, inspect the modern algorithms in `java.util.random`.
 
-Vì `nextInt(1,7)` sinh 1..6, chỉ số bin được tính bằng `face-1` nên luôn nằm trong `0..5`. Đừng dùng `r.nextInt(7)` rồi trừ 1, sẽ có thể sinh -1.
+Because `nextInt(1,7)` produces `1..6`, the bin index is `face - 1`, staying within `0..5`. Never write `r.nextInt(7)` minus 1, which can produce `-1`.
 
-## 21. Phân phối đều không thay thế mọi phân phối khác
+## 21. Uniform distribution does not replace other distributions
 
-`SplittableRandom.nextDouble()` cung cấp mẫu đều trên `[0,1)`. Nhiều bài toán lại cần phân phối **không đều**:
-- Gaussian/normal cho nhiễu đo đạc.
-- Exponential cho một số mô hình thời gian chờ.
-- Poisson cho số lần xảy ra sự kiện trong khoảng thời gian.
-- Weighted categorical sampling cho xác suất không bằng nhau.
-- Uniform sampling trên một miền hình học không phải hình chữ nhật.
+`SplittableRandom.nextDouble()` draws uniformly from `[0,1)`. Many problems require **non-uniform** distributions:
+- Gaussian/normal for measurement noise.
+- Exponential for certain waiting-time models.
+- Poisson for event counts in fixed intervals.
+- Weighted categorical sampling for unequal probabilities.
+- Uniform sampling over non-rectangular geometric regions.
 
-Không được dùng `nextInt(1,7)` để mô hình một xúc xắc có trọng số nếu xác suất từng mặt khác nhau. Cần một phương pháp sampling đúng theo phân phối mong muốn.
+Never use `nextInt(1,7)` to model a loaded die with unequal face probabilities. Use an appropriate sampling algorithm for the target distribution.
 
-**Phân biệt phiên bản:** từ Java 17, `SplittableRandom` implement `RandomGenerator` và có thể thừa hưởng các phương thức mặc định hiện hành như `nextGaussian`/`nextExponential`. **Không dạy rằng mọi phương thức mới này đã có trên `SplittableRandom` của Java 8**. Với ứng dụng Java 17+, cân nhắc thiết kế theo interface `RandomGenerator` và thuật toán thích hợp; nếu cần thư viện phân phối xác suất chuyên biệt, lựa chọn theo mô hình thống kê thay vì tự ghép đại vài lần nextDouble.
+**Version distinction:** since Java 17, `SplittableRandom` implements `RandomGenerator` and inherits current default methods such as `nextGaussian`/`nextExponential`. **Do not teach that these newer methods existed on `SplittableRandom` in Java 8.** For Java 17+ applications, design against the `RandomGenerator` interface and choose an appropriate algorithm; for specialized statistical distributions, use a dedicated library rather than ad-hoc combinations of `nextDouble`.
 
-## 22. RandomGenerator API từ Java 17 thay đổi thiết kế thế nào?
+## 22. How does Java 17's `RandomGenerator` API change design?
 
-`java.util.random` là package được giới thiệu trong **JDK 17** để cung cấp một framework thống nhất cho các PRNG. Các interface quan trọng:
-- `RandomGenerator`: hợp đồng sinh số giả ngẫu nhiên và nhiều phương thức bounded/stream.
-- `RandomGenerator.SplittableGenerator`: hỗ trợ `split()` để tạo generator mới cho tác vụ.
-- `RandomGenerator.StreamableGenerator`: tạo streams các generators cho lập trình song song.
-- `RandomGeneratorFactory`: tạo instance theo tên algorithm, có thể khám phá lựa chọn.
+`java.util.random` was introduced in **JDK 17** to provide a unified framework for PRNGs. Key interfaces:
+- `RandomGenerator`: contract for PRNGs with bounded and stream methods.
+- `RandomGenerator.SplittableGenerator`: supports `split()` for task-based generators.
+- `RandomGenerator.StreamableGenerator`: produces streams of generators for parallel computing.
+- `RandomGeneratorFactory`: creates instances by algorithm name and supports discovery.
 
-`SplittableRandom` đã có từ Java 8, và trên JDK 17+ implements các interface phù hợp. Tuy nhiên tài liệu `java.util.random` **xếp SplittableRandom vào nhóm legacy** cùng các generator cũ; đó là phân loại theo **họ thuật toán tồn tại trước JDK 17**, không tự có nghĩa class bị xóa khỏi Java hay code đang dùng nó bỗng không chạy.
+`SplittableRandom` has existed since Java 8 and implements the corresponding interfaces on JDK 17+. However, `java.util.random` documentation **places `SplittableRandom` in the legacy group** alongside older generators; that classification reflects **algorithm families predating JDK 17**, not class removal or breakage of existing code.
 
-**Lựa chọn hiện đại cho code mới:** package Java SE hiện hành nêu `L64X128MixRandom` như thuật toán có cân bằng tốt về hiệu năng, trạng thái và period cho nhiều use case không yêu cầu mật mã. Các LXM khác thích hợp khi cần period hoặc đặc tính tương quan khác. Không suy từ điều đó rằng một thuật toán thắng mọi workload; hãy tham khảo tài liệu, yêu cầu mô phỏng và benchmark.
+**Modern choice for new code:** current Java SE docs highlight `L64X128MixRandom` as an algorithm with a good balance of speed, state size, and period for many non-cryptographic workloads. Other LXM variants suit different period or correlation needs. Do not assume one algorithm wins every workload; consult documentation, simulation requirements, and benchmarks.
 
-Nếu dự án bắt buộc chạy trên Java 8, `RandomGeneratorFactory` và các LXM interfaces **không khả dụng** ở runtime đó. Trong phạm vi Java 8, `SplittableRandom` và `split()` vẫn là kiến thức vận hành hợp lệ cho thuật toán hiện có; với yêu cầu nâng cấp, đây là điểm để lên kế hoạch migration.
+If a project must run on Java 8, `RandomGeneratorFactory` and the LXM interfaces are **unavailable** on that runtime. Within Java 8, `SplittableRandom` and `split()` remain valid tools for existing algorithms; when planning an upgrade, this is a clear migration point.
 
-## 23. So sánh các nguồn random trong Java hiện tại
+## 23. Comparing current random sources in Java
 
-| Lựa chọn | Mục đích | Giới hạn/cảnh báo |
+| Option | Purpose | Limits/warnings |
 | --- | --- | --- |
-| `SplittableRandom` | Java 8+ simulation, fork/join có child RNG riêng | Legacy family theo Java 17+, không thread-safe, không CSPRNG |
-| `RandomGeneratorFactory.of("L64X128MixRandom")` | Java 17+ non-crypto simulation với generator LXM hiện đại | Chọn và quản lý owner; không thread-safe theo mặc định |
-| `ThreadLocalRandom.current()` | Lấy RNG gắn thread hiện tại, giảm contention so với shared Random | Không seed dễ dàng cho replay per-task; không mật mã |
-| `java.util.Random` | Code cũ cần tương thích API/seeding của Random | Thuật toán truyền thống trong legacy group, không phải khuyến nghị mặc định về statistical quality |
-| `SecureRandom` | Token, key/nonce/salt thuộc phạm vi bảo mật | Chi phí khác, phụ thuộc provider; cần thiết kế cryptographic workflow đúng |
-| `Math.random()` | Convenience số `double` nhanh cho logic đơn giản | Không kiểm soát seed/partition per task theo API, không phù hợp replay quy mô lớn |
-| `RandomGenerator` interface | Tách code tiêu thụ random khỏi thuật toán cụ thể | Java 17+; mỗi concrete implementation có contract/state riêng |
+| `SplittableRandom` | Java 8+ simulation, fork/join with per-child RNG | Legacy family in Java 17+, not thread-safe, not a CSPRNG |
+| `RandomGeneratorFactory.of("L64X128MixRandom")` | Java 17+ non-crypto simulation with modern LXM generator | Manage ownership explicitly; not thread-safe by default |
+| `ThreadLocalRandom.current()` | Per-thread RNG reducing contention vs. shared `Random` | Not easily seeded for per-task replay; not cryptographic |
+| `java.util.Random` | Legacy code needing `Random` API/seeding compatibility | Traditional algorithm in legacy group; not recommended default for statistical quality |
+| `SecureRandom` | Security tokens, keys, nonces, salts | Different cost and provider behavior; requires proper cryptographic design |
+| `Math.random()` | Quick `double` convenience for simple logic | No API for explicit seeding or per-task partitioning; unsuitable for large replayable simulations |
+| `RandomGenerator` interface | Decouples random consumers from concrete algorithm | Java 17+; concrete implementations have distinct contracts/state |
 
-Đối với chương trình non-crypto và phát triển mới trên JDK 17+, nên **lập trình qua `RandomGenerator` hoặc `SplittableGenerator`** thay vì buộc mọi method phải nhận đúng `SplittableRandom`, nếu không cần một phương thức cụ thể của class cũ. Điều này giúp đổi algorithm khi có kết quả benchmark và đánh giá thống kê mới.
+For new non-cryptographic Java 17+ code, **program to `RandomGenerator` or `SplittableGenerator`** instead of tying every method parameter to `SplittableRandom`, unless a class-specific feature is needed. That makes swapping algorithms straightforward as benchmarks or statistical evaluations evolve.
 
-**SecureRandom không phải thuật toán mô phỏng mặc định** chỉ vì “random càng bảo mật càng tốt”; nó thuộc use case cryptographic và có trade-off riêng. Ngược lại, **SplittableRandom/LXM không dùng cho token bảo mật** dù seed có vẻ bí mật hoặc nhiều bytes.
+**`SecureRandom` is not the default simulation generator** simply because "more secure means better"; it serves cryptographic use cases with different trade-offs. Conversely, **never use `SplittableRandom`/LXM for security tokens** even with a seemingly secret or multi-byte seed.
 
-## 24. Ví dụ 7 — generator LXM hiện đại qua RandomGeneratorFactory
+## 24. Example 7 — modern LXM generator via `RandomGeneratorFactory`
 
-Tạo `ModernRngDemo.java` (yêu cầu **JDK 17+**):
+Create `ModernRngDemo.java` (requires **JDK 17+**):
 
 ```java
 import java.util.SplittableRandom;
@@ -829,277 +829,277 @@ split stream size=4
 legacy SplittableRandom supported=true
 ```
 
-Giải thích:
-- `RandomGeneratorFactory.of("L64X128MixRandom")` chọn một thuật toán LXM cụ thể, không mặc định vào một implementation không nêu tên.
-- Hai generators tạo cùng algorithm và seed cho cùng kết quả khi gọi `nextLong` tương ứng.
-- LXM cụ thể này supports splitting; ép sang `SplittableGenerator` cho phép `split` và `splits(4)`.
-- `splits(4).count()` đếm **bốn generator được tạo từ stream**, không phải bốn số nguyên ngẫu nhiên.
-- `SplittableRandom` vẫn implements interface splitting trong JDK 17+ dù được xếp nhóm legacy.
+Explanation:
+- `RandomGeneratorFactory.of("L64X128MixRandom")` selects a specific LXM algorithm rather than an unnamed default implementation.
+- Two generators created with the same algorithm and seed produce identical results on matching `nextLong` calls.
+- This LXM algorithm supports splitting; casting to `SplittableGenerator` enables `split` and `splits(4)`.
+- `splits(4).count()` counts **four generated child generators from the stream**, not four random integers.
+- `SplittableRandom` still implements the splitting interface in JDK 17+ even though classified in the legacy group.
 
-**Cần phân biệt API availability:** đoạn này **không chạy trên Java 8**, vì package `java.util.random` chỉ xuất hiện ở Java 17. Trong Java 8, dùng concrete `SplittableRandom` với `split()` và các `ints`/`longs`/`doubles` theo code ở các phần trước.
+**Check API availability:** this program **does not run on Java 8**, because `java.util.random` was introduced in Java 17. On Java 8, use concrete `SplittableRandom` with `split()` and `ints`/`longs`/`doubles` as shown in earlier examples.
 
-Không tự động cast mọi `RandomGenerator` sang `SplittableGenerator`; hãy kiểm tra `instanceof` hoặc chọn một factory algorithm đã được document hỗ trợ splitting.
+Do not blindly cast every `RandomGenerator` to `SplittableGenerator`; check `instanceof` or select a factory algorithm documented to support splitting.
 
-## 25. Các phương thức Java 17+ không nên gán ngược cho Java 8
+## 25. Java 17+ features not to back-attribute to Java 8
 
-| Khả năng | Java 8 SplittableRandom | JDK 17+ |
+| Capability | Java 8 `SplittableRandom` | JDK 17+ |
 | --- | --- | --- |
-| Constructor `SplittableRandom(long seed)` | Có | Có |
-| `nextInt`, `nextLong`, `nextDouble`, bounded overloads | Có | Có |
-| `split()` không tham số | Có | Có |
-| `ints`, `longs`, `doubles` và size/range overloads | Có | Có |
-| `nextBytes(byte[])` | **Chưa có ở Java 8** (được bổ sung sau đó) | Có |
-| `RandomGenerator` interface | Không | Có |
-| `RandomGenerator.SplittableGenerator` | Không | Có |
-| `RandomGeneratorFactory` | Không | Có |
-| `SplittableRandom.splits(n)` generator stream | Không | Có |
-| `RandomGenerator` default methods như `nextGaussian` | Không qua interface mới | Có theo API JDK 17+ |
-| `L64X128MixRandom` | Không | Có |
+| `SplittableRandom(long seed)` constructor | Yes | Yes |
+| `nextInt`, `nextLong`, `nextDouble`, bounded overloads | Yes | Yes |
+| No-arg `split()` | Yes | Yes |
+| `ints`, `longs`, `doubles` and size/range overloads | Yes | Yes |
+| `nextBytes(byte[])` | **Not in Java 8** (added later) | Yes |
+| `RandomGenerator` interface | No | Yes |
+| `RandomGenerator.SplittableGenerator` | No | Yes |
+| `RandomGeneratorFactory` | No | Yes |
+| `SplittableRandom.splits(n)` generator stream | No | Yes |
+| `RandomGenerator` default methods like `nextGaussian` | Not via new interface | Yes per JDK 17+ API |
+| `L64X128MixRandom` | No | Yes |
 
-Việc học một module tên “Java 8” không buộc ta xem Java 8 là runtime tốt nhất cho ứng dụng mới. Nó có nghĩa các khái niệm gốc từ Java 8 được giải thích và phân biệt với API hiện đại **không bị lẫn phiên bản**.
+Studying a module titled "Java 8" does not imply Java 8 is the best runtime for new applications. It means original Java 8 concepts are taught accurately and distinguished from modern APIs **without mixing up versions**.
 
-JDK 17+ đã có các lựa chọn PRNG mới được nghiên cứu để nâng cao statistical properties. Khi nâng cấp hệ thống, đánh giá khả năng chạy lại nghiên cứu cũ: **đổi algorithm có thể đổi toàn bộ dãy random ngay cả khi seed giữ nguyên**. Không thay nguồn RNG âm thầm rồi so sánh golden outputs cũ theo từng số.
+JDK 17+ provides new PRNG options engineered for improved statistical properties. When upgrading systems, assess replay requirements for past studies: **changing the algorithm changes the entire random sequence even with the same seed**. Never swap RNG implementations silently and expect old golden outputs to match number-for-number.
 
-## 26. Reproducibility và test science: nhiều mức “giống nhau”
+## 26. Reproducibility and scientific testing: different levels of "same"
 
-Phân biệt:
-1. **Same-seed, same-generator, same-call-order**: mục tiêu dãy giống nhau trong môi trường tương ứng.
-2. **Same seed nhưng khác algorithm**: không yêu cầu giống dãy.
-3. **Same seed nhưng khác split tree**: child RNG và kết quả theo task có thể thay đổi.
-4. **Same seed nhưng khác số workers**: kết quả có thể đổi nếu owner là thread thay vì work item.
-5. **Same stochastic model nhưng khác seed**: kết quả mẫu khác, song thống kê kỳ vọng gần nhau khi đủ mẫu.
-6. **Same source nhưng parallel floating-point sum**: thứ tự cộng khác có thể tạo chênh lệch last bits.
-7. **Same distribution nhưng hardware/JDK khác**: cần kiểm tra implementation, floating-point mode và version cho yêu cầu exact.
+Distinguish:
+1. **Same seed, same generator, same call order**: identical sequence in matching environments.
+2. **Same seed, different algorithm**: sequences are not expected to match.
+3. **Same seed, different split tree**: child RNGs and per-task outputs change.
+4. **Same seed, different worker count**: outputs can change if generators are bound to threads rather than work items.
+5. **Same stochastic model, different seed**: individual samples differ, while expected statistics converge with enough samples.
+6. **Same source, parallel floating-point sum**: different summation orders can alter low-order bits.
+7. **Same distribution, different hardware/JDK**: verify implementation, floating-point modes, and versions for strict exactness.
 
-Trong CI, phù hợp hơn khi viết property tests như:
-- Mọi `nextInt(1,7)` nằm trong 1..6.
-- Các generators có cùng seed và cùng use sequence cho kết quả giống nhau.
-- Task-level results từ generator riêng trùng khi chạy sequential/parallel với cùng partition scheme.
-- Một số thống kê Monte Carlo nằm trong khoảng dung sai có cơ sở, **không** assert luôn chính xác π tới nhiều chữ số.
-- Không chia sẻ generator mutable giữa tasks.
+In CI, prefer property tests such as:
+- Every `nextInt(1,7)` lies in `1..6`.
+- Generators with identical seed and call sequence produce identical outputs.
+- Per-task results from dedicated generators match between sequential and parallel runs under the same partition scheme.
+- Monte Carlo estimates lie within justified statistical tolerances rather than asserting π to many fixed digits.
+- Mutable generators are never shared across tasks.
 
-**Không dùng random test data không ghi seed** rồi để test thỉnh thoảng fail mà không tái tạo được. Khi fail, log **seed và test case ID**, nhưng không log secrets hoặc dữ liệu nhạy cảm của user.
+**Never run randomized test data without recording the seed**, causing flaky failures you cannot reproduce. When tests fail, log the **seed and test case ID**, without logging secrets or sensitive user data.
 
-## 27. Quản lý seed cho job có thể chạy lại
+## 27. Seed management for replayable jobs
 
-Một quy trình thực tế:
-1. Chọn **master seed** (ví dụ `long 20261106L`) và lưu trong metadata job.
-2. Ghi **algorithm name** và JDK/build version nếu yêu cầu reproducibility dài hạn.
-3. Xác định danh sách work item IDs theo thứ tự ổn định.
-4. Tạo child generators sequentially qua `split()` hoặc dùng một strategy deterministic seed derivation đã được thiết kế/test riêng.
-5. Chuyển mỗi child cho đúng work item, không chia sẻ mutable RNG.
-6. Không làm thay đổi thứ tự tạo children chỉ vì scheduler hoặc queue.
-7. Thu kết quả theo order được định nghĩa.
-8. Ghi model parameters, version input data và kết quả thống kê.
-9. Nếu migrate từ SplittableRandom sang LXM, lưu algorithm trong metadata và chấp nhận số mẫu khác.
-10. Nếu cần statistical reproducibility thay vì bitwise, xác định tolerance và cách kiểm định.
+A practical workflow:
+1. Pick a **master seed** (e.g. `long 20261106L`) and store it in job metadata.
+2. Record the **algorithm name** and JDK/build version when long-term reproducibility is required.
+3. Establish a stable ordering of work-item IDs.
+4. Derive child generators sequentially via `split()` or use a dedicated, tested deterministic seed-derivation scheme.
+5. Assign each child to its exact work item without sharing mutable RNGs.
+6. Never let scheduler timing or queue order alter child creation order.
+7. Collect results in the defined deterministic order.
+8. Record model parameters, input data versions, and summary statistics.
+9. When migrating from `SplittableRandom` to LXM, record the algorithm in metadata and expect different sample sequences.
+10. When statistical reproducibility rather than bitwise identity is required, specify tolerances and validation criteria.
 
-Không tự lấy `System.nanoTime()` ở mỗi task như một giải pháp tái lập: không thể replay, cũng không bảo đảm seed khác biệt theo cách phù hợp với mọi thiết kế.
+Do not call `System.nanoTime()` inside each task as a reproducibility strategy: it cannot be replayed and does not guarantee well-separated seeds across designs.
 
-`split()` tiện dụng khi task tree được quyết định theo thứ tự rõ, nhưng nếu job IDs được tạo động và phải độc lập hoàn toàn với thứ tự xuất hiện, một cơ chế **derive seed by stable ID** có thiết kế riêng có thể phù hợp hơn. Phải đánh giá chất lượng mixing và collisions, không chỉ viết `masterSeed + id` rồi tuyên bố an toàn trong mọi trường hợp.
+`split()` works well when the task tree follows a clear deterministic order; when job IDs are dynamic and must be completely independent of arrival order, a well-designed **derive-seed-by-stable-ID** scheme can fit better. Evaluate mixing quality and collision risk rather than writing `masterSeed + id` and assuming it is safe everywhere.
 
-## 28. Bảo mật: tuyệt đối không dùng SplittableRandom cho secrets
+## 28. Security: never use `SplittableRandom` for secrets
 
-Các trường hợp **không dùng** `SplittableRandom`, `Random`, `ThreadLocalRandom` hoặc LXM PRNG thông thường:
-- Sinh **password reset token** hoặc magic login link.
-- Sinh session secret, API key hoặc OAuth state cần unpredictability.
-- Sinh salt/IV/nonce mật mã khi giao thức yêu cầu randomness/security properties.
-- Sinh private key hoặc các bytes cung cấp entropy cho key derivation.
-- Sinh verification code nếu đối thủ có thể khai thác tính dự đoán của output.
-- Sinh dữ liệu bí mật chỉ dựa vào một seed “khó đoán”.
+Cases where you must **never use** `SplittableRandom`, `Random`, `ThreadLocalRandom`, or ordinary LXM PRNGs:
+- Generating **password reset tokens** or magic login links.
+- Generating session secrets, API keys, or OAuth state requiring unpredictability.
+- Generating cryptographic salts, IVs, or nonces when protocols require security properties.
+- Generating private keys or entropy bytes for key derivation.
+- Generating verification codes if an adversary could exploit output predictability.
+- Generating secrets relying merely on a "hard-to-guess" seed.
 
-Dùng `java.security.SecureRandom` hoặc thư viện mật mã chuyên dụng có thiết kế đúng cho use case. `SecureRandom` có provider, seed strategy và API riêng; cần tuân thủ hướng dẫn bảo mật của hệ thống, không chỉ thay class name.
+Use `java.security.SecureRandom` or a dedicated cryptographic library designed for your use case. `SecureRandom` has its own providers, seeding strategies, and APIs; follow system security guidelines rather than merely swapping class names.
 
-**Không hiểu nhầm** rằng `java.util.secureRandomSeed=true` biến SplittableRandom thành cryptographically secure. Property này liên quan nguồn seed mặc định, **không nâng cấp thuật toán** thành CSPRNG.
+**Do not misunderstand:** `java.util.secureRandomSeed=true` does not make `SplittableRandom` cryptographically secure. That property affects only the default seed source, **not the algorithm**, which remains non-CSPRNG.
 
-Nếu dữ liệu được lưu/đăng trong log, một seed không phải lúc nào cũng là secret, nhưng có thể tiết lộ cách tái tạo simulation. Với nhiệm vụ cần security, thiết kế threat model riêng thay vì lấy yêu cầu tái lập của Monte Carlo áp vào token generation.
+Even when seeds are logged, a seed is not always a secret, though it reveals how to replay a simulation. For security-sensitive tasks, build a proper threat model instead of applying Monte Carlo replay ideas to token generation.
 
-## 29. ThreadLocalRandom và SplittableRandom: khác mục tiêu
+## 29. `ThreadLocalRandom` vs. `SplittableRandom`: different goals
 
-`ThreadLocalRandom.current()` cho generator gắn thread hiện tại. Nó hữu ích khi mỗi thread muốn sinh vài số mà **không cần điều khiển seed** và không muốn tranh chấp một `Random` object chung.
+`ThreadLocalRandom.current()` gives a generator bound to the current thread. It is ideal when threads just need random numbers **without controlling seeds** and without contending on a shared `Random` instance.
 
-`SplittableRandom` phù hợp khi một computation **fork thêm subtasks** và muốn phát các child generators riêng cho chúng. Nó hỗ trợ **seed cụ thể** để test và cách phân nhánh rõ qua `split()`.
+`SplittableRandom` fits when a computation **forks subtasks** and needs to hand dedicated child generators to each subtask. It supports **explicit seeds** for testing and clear tree branching via `split()`.
 
-| Câu hỏi | ThreadLocalRandom | SplittableRandom |
+| Question | `ThreadLocalRandom` | `SplittableRandom` |
 | --- | --- | --- |
-| Dùng trực tiếp từ nhiều threads trên một instance? | Mỗi thread gọi `current()` của mình | Không chia sẻ instance; mỗi thread sở hữu child |
-| Cần explicit seed để replay per-task? | Không phải thế mạnh | Có constructor `long seed` và split strategy |
-| Có `split()`? | Không phải API công khai thông thường để chia cho jobs | Có |
-| Tự an toàn cho cryptographic secrets? | Không | Không |
-| Dễ dùng trong thread pool khi không cần replay? | Có | Cần ownership và setup rõ |
-| Chọn cho code Java17+ mới? | Đánh giá cùng các PRNG hiện đại | Cân nhắc legacy classification và LXM |
+| Used directly across threads on one instance? | Each thread calls its own `current()` | Never share instances; each task owns a child |
+| Need explicit seed for per-task replay? | Not its strength | Has `long seed` constructor and split strategy |
+| Has `split()`? | Not a public task-splitting API | Yes |
+| Safe for cryptographic secrets? | No | No |
+| Easy in thread pools when replay isn't needed? | Yes | Requires explicit ownership and setup |
+| Choosing for new Java 17+ code? | Evaluate alongside modern PRNGs | Consider legacy classification and LXM |
 
-**Đừng nhầm “ThreadLocalRandom không cần tự chia sẻ” với “đã có determinism theo work item”.** Khi task A hôm nay chạy trên thread 1 và ngày mai thread 3, dãy lấy từ ThreadLocalRandom có thể khác dù inputs khác không đổi.
+**Do not confuse "ThreadLocalRandom avoids manual sharing" with "per-work-item determinism".** If task A runs on thread 1 today and thread 3 tomorrow, numbers from `ThreadLocalRandom` will differ even with identical inputs.
 
-## 30. Hiệu năng: đo đúng hơn là đoán
+## 30. Performance: measure rather than guess
 
-Không có nguồn ngẫu nhiên nào nhanh nhất trong tất cả workload. Đo:
-- Số lần gọi `nextX` mỗi job.
-- Tỷ lệ tạo/split generator so với thời gian simulation.
-- Số tasks và số CPU cores thực.
-- Lịch phân chia workload và memory locality.
-- Lock contention nếu ai đó chia sẻ một generator và dùng synchronized.
-- Distribution type và bound (một số phép rejection có chi phí khác nhau).
-- Tỷ lệ overhead cho PRNG vs phần tính toán khoa học chính.
-- Sự khác biệt giữa single-thread, parallel stream và per-task generator.
-- Phân phối/period requirements của mô hình.
-- Kết quả khi dùng `L64X128MixRandom` hoặc các LXM khác thay SplittableRandom.
+No single random source is fastest across every workload. Measure:
+- `nextX` call frequency per job.
+- Cost of creating/splitting generators vs. actual simulation compute.
+- Task count and physical CPU cores.
+- Workload partitioning and memory locality.
+- Lock contention if anyone mistakenly shares a synchronized generator.
+- Distribution and bound shapes (rejection sampling cost varies).
+- PRNG overhead relative to core scientific math.
+- Single-thread vs. parallel stream vs. per-task generator behavior.
+- Distribution and period requirements of the model.
+- Impact of switching from `SplittableRandom` to `L64X128MixRandom` or other LXM generators.
 
-Nếu cần microbenchmark JVM, dùng **JMH** thay cho `System.nanoTime` quanh vài vòng lặp mà không warmup. Compiler có thể tối ưu các giá trị không được tiêu thụ, khiến benchmark giả nhanh. Không gắn profiler hoặc logging quá nặng trong hot loop rồi coi đó là overhead thuật toán RNG.
+For JVM microbenchmarks, use **JMH** instead of `System.nanoTime` loops without warmup. The JIT compiler can eliminate unused values, creating bogus speedups. Never run heavy profilers or logging inside hot loops and attribute that cost to RNG overhead.
 
-**Correctness trước, speed sau**: một generator nhanh nhưng bị chia sẻ không đúng giữa threads có thể làm hỏng tính hợp lệ của simulation. Một thuật toán chất lượng cao hơn nhưng được gán seed sai cũng có thể tạo các kết quả tương quan ngoài ý muốn.
+**Correctness first, speed second**: a fast generator shared unsafely across threads invalidates simulation results. A higher-quality algorithm seeded poorly can likewise produce unintended correlations.
 
-## 31. Những sai lầm phổ biến và cách sửa
+## 31. Common pitfalls and fixes
 
-| Sai lầm | Tại sao nguy hiểm? | Cách phù hợp |
+| Pitfall | Why is it dangerous? | Proper approach |
 | --- | --- | --- |
-| Dùng một `SplittableRandom` instance cho mọi threads | Class không thread-safe | Split per-task, ownership rõ |
-| Cho rằng `split` tạo ra hai dãy **không có giá trị trùng** | Sai tính chất xác suất | Hiểu “đặc tính thống kê tốt với xác suất cao” |
-| Gọi `split()` đồng thời từ nhiều threads trên parent | Parent bị chia sẻ mutable state | Split ở owner thread trước submit |
-| Cho rằng same seed đủ cho parallel replay | Lịch phân task/call-order thay đổi | Gắn RNG theo work item ID |
-| Khởi tạo RNG ở mỗi vòng lặp | Tăng chi phí, mất kiểm soát seed | Tái dùng RNG trong scope owner |
-| `Math.abs(nextInt()) % n` | MIN_VALUE overflow, modulo bias | `nextInt(n)` |
-| `nextInt(1,6)` cho xúc xắc | Bound exclusive, không có mặt 6 | `nextInt(1,7)` |
-| `nextInt(0)` | Bound phải dương | Validate before call |
-| `nextInt(7,7)` | Khoảng rỗng | origin < bound |
-| `nextDouble(NaN,1)` | NaN không hữu hạn | Valid finite bounds |
-| `ints()` rồi `count()` không giới hạn | Stream effectively unbounded | `ints(n)` / `limit(n)` |
-| Dùng `parallel` rồi test exact same sequence như sequential | Splitting/scheduling có thể đổi dãy | Test bounds/stats hoặc per-job RNG |
-| Dùng `ThreadLocalRandom` và mong explicit seed/replay theo job | Thread-bound, không job-bound | Generator có seed theo task |
-| Đổi sang LXM nhưng test exact output SplittableRandom | Khác thuật toán | Ghi algorithm/version, update protocol |
-| Gọi API `java.util.random` trong Java 8 | Chỉ có từ Java 17 | Tách code theo minimum JDK |
-| Cho rằng `nextBytes` là method SplittableRandom Java 8 | Bổ sung sau Java 8 | Version-check |
-| Coi PRNG là mật mã vì seed khó đoán | Không CSPRNG | `SecureRandom` cho secrets |
-| Dùng `secureRandomSeed` để “nâng cấp” SplittableRandom | Chỉ liên quan nguồn seed | Chọn CSPRNG thật |
-| So sánh Monte Carlo với π chính xác từng lần | Có sai số lấy mẫu | Tolerance/statistical CI |
-| Histogram hơi lệch rồi cho RNG hỏng | Sampling noise tự nhiên | Kích thước mẫu/test thống kê thích hợp |
-| Histogram nhìn đều rồi cho crypto-safe | Không chứng minh unpredictability | Threat model/cryptographic testing |
-| Giữ seed nhưng thay số lượng tasks và đòi exact output | Split tree đã đổi | Partition scheme cố định |
-| Dùng floating-point reduction parallel rồi đòi exact bit equality | Thứ tự cộng không associative tuyệt đối | Cố định reduction/so tolerance |
-| Không ghi algorithm, seed và config | Không tái tạo được bug | Metadata thực nghiệm |
-| Dùng fixed seed trong security tokens | Dễ bị dự đoán | SecureRandom + threat model |
-| Nhầm `SplittableRandom` legacy với đã bị remove | Nó vẫn là API được hỗ trợ | Dạy đúng API kèm modern alternatives |
-| Coi SplittableRandom là PRNG khuyến nghị mặc định JDK26 | JDK giới thiệu LXM chất lượng cao hơn | Cân nhắc `RandomGeneratorFactory` |
+| Sharing one `SplittableRandom` across threads | Class is not thread-safe | Split per task with clear ownership |
+| Assuming `split` yields sequences with **zero overlap** | Misunderstands probability | Means "good statistical properties with high probability" |
+| Calling `split()` concurrently from multiple threads on one parent | Parent has shared mutable state | Split on owner thread before submitting |
+| Assuming same seed guarantees parallel replay | Task scheduling and call order vary | Bind RNG per work-item ID |
+| Allocating a new RNG on every loop iteration | Higher overhead, loses seed control | Reuse RNG within owner scope |
+| `Math.abs(nextInt()) % n` | `MIN_VALUE` overflow, modulo bias | `nextInt(n)` |
+| `nextInt(1,6)` for a 6-sided die | Exclusive upper bound omits 6 | `nextInt(1,7)` |
+| `nextInt(0)` | Bound must be positive | Validate before calling |
+| `nextInt(7,7)` | Empty interval | `origin < bound` |
+| `nextDouble(NaN,1)` | `NaN` is not finite | Valid finite bounds |
+| `ints()` then `count()` unbounded | Effectively infinite stream | `ints(n)` / `limit(n)` |
+| Using `parallel` and asserting identical sequence to sequential | Splitting/scheduling alters order | Test bounds/stats or per-job RNGs |
+| Using `ThreadLocalRandom` expecting per-job seeded replay | Thread-bound, not job-bound | Seeded per-task generator |
+| Switching to LXM while asserting exact `SplittableRandom` output | Different algorithm | Record algorithm/version, update expectations |
+| Calling `java.util.random` APIs in Java 8 | Available only in Java 17+ | Scope code to minimum target JDK |
+| Assuming `nextBytes` was on `SplittableRandom` in Java 8 | Added after Java 8 | Version-check APIs |
+| Treating a PRNG as cryptographic because its seed is secret | Not a CSPRNG | `SecureRandom` for secrets |
+| Using `secureRandomSeed` to "upgrade" `SplittableRandom` | Affects seed source only | Pick a real CSPRNG |
+| Comparing a single Monte Carlo run directly to exact π | Sampling variance exists | Tolerance / statistical CI |
+| Assuming slightly uneven histogram means broken RNG | Natural sampling noise | Proper sample size / statistical tests |
+| Assuming uniform histogram proves crypto-safety | Does not prove unpredictability | Threat model / cryptographic analysis |
+| Keeping seed while changing task count expecting exact match | Split tree changed | Fixed partition scheme |
+| Expecting bitwise equality from parallel floating-point sum | Floating-point addition isn't strictly associative | Fixed reduction / tolerance |
+| Failing to log algorithm, seed, and config | Cannot reproduce failures | Experimental metadata |
+| Using fixed seeds for security tokens | Easily predicted | `SecureRandom` + threat model |
+| Confusing legacy classification of `SplittableRandom` with removal | Still a supported API | Teach API accurately alongside modern options |
+| Treating `SplittableRandom` as the top default recommendation in JDK 26 | JDK provides stronger LXM generators | Evaluate `RandomGeneratorFactory` |
 
-## 32. Checklist code review cho tính toán ngẫu nhiên
+## 32. Code review checklist for randomized computation
 
-1. Số liệu cần **cryptographic unpredictability** hay chỉ statistical simulation?
-2. Đang dùng algorithm nào, version JDK nào, có được ghi lại không?
-3. Nếu code mới trên JDK 17+, đã đánh giá `RandomGenerator` và thuật toán LXM chưa?
-4. Với Java 8, đang dùng `SplittableRandom` như class hiện có với API đúng phiên bản chứ?
-5. Seed có cố định/log hợp lý để tái lập các lỗi không?
-6. Có nhầm seed với bí mật/entropy mật mã không?
-7. Có đảm bảo **mỗi instance một owner** hoặc một protocol đồng bộ được chứng minh không?
-8. `split()` có được gọi ở owner thread, không chia parent cho nhiều threads?
-9. Đã map child generator tới **work item** cố định trước khi chạy parallel?
-10. Có tránh phụ thuộc hoàn toàn vào scheduler trong reproducibility?
-11. Bounded range `[origin,bound)` có đúng business rule?
-12. Có dùng API bounded thay cho `Math.abs(nextInt()) % n`?
-13. Có kiểm tra bound invalid/NaN/Infinity và stream size âm?
-14. Infinite random streams có được giới hạn trước terminal operation?
-15. Có để side effects ngoài generator như mutable shared accumulator làm sai parallel results?
-16. Có test same-seed same-call-order và deterministic task partition?
-17. Có test miền giá trị và đủ sample cho những kiểm tra thống kê phù hợp?
-18. Với floating-point, có đặt tolerance/reduction order thay vì so exact vô điều kiện?
-19. Với Monte Carlo, có báo uncertainty thay vì in số chính xác giả?
-20. Có benchmark trên workload thật trước khi tối ưu?
-21. Có tránh API Java 17+ trong module compile Java 8 không?
-22. Có tránh sử dụng PRNG thường cho token, key hoặc nonce bảo mật?
-23. Có metadata mô tả algorithm, seed, task partition, model version?
-24. Có kế hoạch migration/compatibility khi thay PRNG algorithm?
+1. Does the use case require **cryptographic unpredictability** or statistical simulation?
+2. Are the algorithm name and JDK version documented?
+3. For new JDK 17+ code, have `RandomGenerator` and LXM algorithms been evaluated?
+4. For Java 8, is `SplittableRandom` used strictly with Java 8-compatible APIs?
+5. Are seeds fixed/logged appropriately to reproduce failures?
+6. Have simulation seeds been kept distinct from cryptographic secrets/entropy?
+7. Does **each instance have a single owner** or a proven synchronization protocol?
+8. Is `split()` called on the owner thread without sharing the parent concurrently?
+9. Are child generators mapped to fixed **work items** before parallel execution?
+10. Does reproducibility avoid depending on thread scheduler timing?
+11. Does the bounded range `[origin,bound)` match business rules?
+12. Are bounded APIs used instead of `Math.abs(nextInt()) % n`?
+13. Are invalid bounds, `NaN`/`Infinity`, and negative stream sizes guarded?
+14. Are infinite random streams bounded before terminal operations?
+15. Are external side effects such as shared mutable accumulators kept out of parallel streams?
+16. Are same-seed same-call-order and deterministic task partitioning tested?
+17. Are value bounds and adequate sample sizes tested statistically?
+18. For floating-point aggregations, are tolerances or fixed reduction orders used instead of unconditional exact checks?
+19. For Monte Carlo outputs, is uncertainty reported rather than false precision?
+20. Was performance benchmarked on realistic workloads before optimizing?
+21. Are Java 17+ APIs excluded from Java 8 compilation targets?
+22. Are ordinary PRNGs strictly avoided for security tokens, keys, or nonces?
+23. Does experiment metadata capture algorithm, seed, task partition, and model version?
+24. Is there a migration/compatibility plan when switching PRNG algorithms?
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-**Câu 1.** `SplittableRandom` có từ phiên bản nào?  
-**Đáp án:** Java 8. Nó vẫn được hỗ trợ, nhưng thuộc nhóm PRNG legacy trong tài liệu `java.util.random` của Java 17+.
+**Question 1.** Which Java version introduced `SplittableRandom`?  
+**Answer:** Java 8. It remains supported, though classified in the legacy PRNG group in Java 17+ `java.util.random` docs.
 
-**Câu 2.** Tại sao gọi là pseudorandom?  
-**Đáp án:** Giá trị được tạo bởi thuật toán với trạng thái/seed, chứ không phải entropy vật lý trực tiếp.
+**Question 2.** Why is it called pseudorandom?  
+**Answer:** Values are computed deterministically by an algorithm from internal state/seed, not direct physical entropy.
 
-**Câu 3.** Có nên dùng một instance cho nhiều thread không?  
-**Đáp án:** Không, class không thread-safe; mỗi task/thread nên sở hữu một generator riêng.
+**Question 3.** Should a single instance be shared across multiple threads?  
+**Answer:** No, the class is not thread-safe; each task or thread should own its own generator.
 
-**Câu 4.** `split()` trả gì?  
-**Đáp án:** Một `SplittableRandom` mới không chia sẻ mutable state với parent.
+**Question 4.** What does `split()` return?  
+**Answer:** A new `SplittableRandom` sharing no mutable state with its parent.
 
-**Câu 5.** Split có bảo đảm hai generators không bao giờ trả cùng một số không?  
-**Đáp án:** Không. API nói về khả năng có các đặc tính thống kê tốt, không loại trừ trùng output.
+**Question 5.** Does `split()` guarantee two generators never emit the same number?  
+**Answer:** No. The API describes strong statistical independence properties, not zero collisions.
 
-**Câu 6.** Hai generators cùng seed có bảo đảm same sequence khi lời gọi tương ứng giống nhau không?  
-**Đáp án:** Đó là cơ sở replay trong cùng algorithm/điều kiện, nhưng phải xét version, call order và split pattern.
+**Question 6.** Do two generators with the same seed guarantee the same sequence when called identically?  
+**Answer:** That is the basis of replay within the same algorithm/conditions, subject to version, call order, and split pattern.
 
-**Câu 7.** Vì sao `nextInt(1,7)` mô phỏng sáu mặt?  
-**Đáp án:** `1` được bao gồm, `7` bị loại trừ, nên kết quả 1..6.
+**Question 7.** Why does `nextInt(1,7)` simulate a 6-sided die?  
+**Answer:** `1` is inclusive and `7` is exclusive, producing `1..6`.
 
-**Câu 8.** `nextDouble()` có thể trả 1.0 không?  
-**Đáp án:** Không theo contract `[0.0,1.0)`.
+**Question 8.** Can `nextDouble()` return `1.0`?  
+**Answer:** No, per its `[0.0,1.0)` contract.
 
-**Câu 9.** `Math.abs(nextInt()) % 6` có gì sai?  
-**Đáp án:** `Integer.MIN_VALUE` và modulo bias; nên dùng bounded API.
+**Question 9.** What is wrong with `Math.abs(nextInt()) % 6`?  
+**Answer:** `Integer.MIN_VALUE` overflow and modulo bias; use bounded APIs instead.
 
-**Câu 10.** `nextInt(0)` và `nextInt(5,5)` có hợp lệ không?  
-**Đáp án:** Không, ném IllegalArgumentException.
+**Question 10.** Are `nextInt(0)` and `nextInt(5,5)` valid?  
+**Answer:** No, both throw `IllegalArgumentException`.
 
-**Câu 11.** Dùng một parent để `split` trong các tasks đang chạy đồng thời có nên không?  
-**Đáp án:** Không; hãy split ở owner trước khi chuyển child.
+**Question 11.** Should concurrent running tasks call `split()` on a shared parent?  
+**Answer:** No; split on the owner thread before handing children off.
 
-**Câu 12.** Muốn sequential và parallel cùng kết quả theo task phải làm gì?  
-**Đáp án:** Gán child generator theo job ID và cố định thứ tự split/lời gọi, không theo lịch thread.
+**Question 12.** How do you make sequential and parallel runs match per task?  
+**Answer:** Assign child generators by job ID with a fixed split/call order, independent of thread scheduling.
 
-**Câu 13.** `ints()` tạo finite stream không?  
-**Đáp án:** Không có giới hạn nhỏ tự động; dùng `ints(n)` hoặc `limit(n)`.
+**Question 13.** Does `ints()` produce a finite stream?  
+**Answer:** No automatic small limit; use `ints(n)` or `limit(n)`.
 
-**Câu 14.** `parallel()` trên random stream có bắt buộc cùng dãy với sequential không?  
-**Đáp án:** Không nên dựa vào điều đó; splitting có thể thay pattern tiêu thụ.
+**Question 14.** Must `parallel()` on a random stream emit the exact same sequence as sequential?  
+**Answer:** Never rely on that; splitting can alter consumption patterns.
 
-**Câu 15.** Monte Carlo π dùng điều kiện gì?  
-**Đáp án:** Lấy x,y trong [0,1); nếu x²+y²<=1 thì đếm hit; pi≈4*hits/N.
+**Question 15.** What condition does Monte Carlo π estimation check?  
+**Answer:** Sample `x,y` in `[0,1)`; count a hit when `x²+y²<=1`; `pi≈4*hits/N`.
 
-**Câu 16.** Vì sao ước lượng π khác π thật?  
-**Đáp án:** Có sai số lấy mẫu và floating-point; thêm mẫu chỉ cải thiện về xác suất.
+**Question 16.** Why does estimated π differ from true π?  
+**Answer:** Sampling variance and floating-point arithmetic; more samples only improve accuracy probabilistically.
 
-**Câu 17.** Một histogram 120.000 lần phải có mỗi mặt đúng 20.000 không?  
-**Đáp án:** Không. 20.000 là kỳ vọng; các counts dao động.
+**Question 17.** Must a 120,000-roll histogram hit exactly 20,000 for every face?  
+**Answer:** No. 20,000 is the expectation; actual counts fluctuate.
 
-**Câu 18.** `RandomGeneratorFactory` có trong Java 8 không?  
-**Đáp án:** Không; package `java.util.random` có từ JDK 17.
+**Question 18.** Is `RandomGeneratorFactory` available in Java 8?  
+**Answer:** No; `java.util.random` was added in JDK 17.
 
-**Câu 19.** Tên một LXM phù hợp để đánh giá cho code mới là gì?  
-**Đáp án:** `L64X128MixRandom`, theo hướng dẫn của package `java.util.random` hiện hành.
+**Question 19.** Name an LXM algorithm recommended for evaluating new code.  
+**Answer:** `L64X128MixRandom`, per current `java.util.random` package documentation.
 
-**Câu 20.** SplittableRandom có dùng cho API token không?  
-**Đáp án:** Không. Dùng `SecureRandom`/cryptographic library với thiết kế bảo mật đúng.
+**Question 20.** Can `SplittableRandom` generate API tokens?  
+**Answer:** No. Use `SecureRandom` or a cryptographic library with proper security design.
 
-**Câu 21.** Default constructor có tạo cùng dãy mỗi lần app chạy không?  
-**Đáp án:** Không có bảo đảm đó; khi cần replay dùng explicit seed.
+**Question 21.** Does the default constructor produce the same sequence on every app run?  
+**Answer:** There is no such guarantee; use an explicit seed when replay is needed.
 
-**Câu 22.** Giữ seed nhưng thay số work items có thể đổi output không?  
-**Đáp án:** Có, vì cách tạo/chia generators và thứ tự calls có thể đổi.
+**Question 22.** Can keeping the same seed while changing work-item count alter output?  
+**Answer:** Yes, because the split tree and call sequence can change.
 
-**Câu 23.** `RandomGenerator.SplittableGenerator` có phải chỉ dành cho SplittableRandom không?  
-**Đáp án:** Không, nhiều LXM generators hiện đại cũng triển khai.
+**Question 23.** Is `RandomGenerator.SplittableGenerator` only for `SplittableRandom`?  
+**Answer:** No, many modern LXM generators also implement it.
 
-**Câu 24.** Cần ghi gì để phát lại thí nghiệm?  
-**Đáp án:** Algorithm, seed, JDK/build khi cần, model version, input, split tree/partition và call order.
+**Question 24.** What must be recorded to reproduce an experiment?  
+**Answer:** Algorithm, seed, JDK/build when relevant, model version, inputs, split tree/partition, and call order.
 
-## 34. Tổng kết kiến thức còn áp dụng
+## 34. Summary of still-applicable knowledge
 
-- **`SplittableRandom` là PRNG Java 8 hỗ trợ `split()`**, vẫn chạy và có API hợp lệ trong Java hiện nay.
-- **Class không thread-safe**: không chia sẻ một generator cho nhiều threads. Hãy split và giao child generator cho từng task.
-- `nextInt`, `nextLong`, `nextDouble` có các overload với khoảng **[origin,bound)**, tránh lỗi off-by-one và modulo bias.
-- **Same seed + same algorithm + same call/split order** là nền tảng replay; scheduling có thể làm lệch kết quả nếu generator gắn theo thread thay vì theo work item.
-- Dùng finite streams hoặc `limit`, tránh terminal operation trên infinite random stream.
-- Monte Carlo và histogram giúp học thống kê, nhưng kết quả mẫu có sai số và không tự chứng minh RNG an toàn bảo mật.
-- **Không dùng SplittableRandom cho secrets**: dùng `SecureRandom` hoặc các API mật mã phù hợp.
-- Java 17+ có `RandomGenerator`, `SplittableGenerator` và các thuật toán **LXM**. `SplittableRandom` được phân nhóm “legacy” theo lịch sử thuật toán, nên với thiết kế mới cần cân nhắc nguồn RNG hiện đại thay vì xem class cũ là mặc định tối ưu.
-- Các ví dụ Java 17+ ở đây dùng API hiện hành; nếu phải chạy Java 8, dùng constructor/split/nextX/streams tương ứng và **không gọi `java.util.random`**.
+- **`SplittableRandom` is a Java 8 PRNG supporting `split()`**, still runnable with valid APIs in modern Java.
+- **Not thread-safe**: never share one generator across threads. Split and assign child generators per task.
+- `nextInt`, `nextLong`, and `nextDouble` offer **`[origin,bound)`** overloads that avoid off-by-one errors and modulo bias.
+- **Same seed + same algorithm + same call/split order** enables replay; thread scheduling shifts results if generators are thread-bound instead of work-item-bound.
+- Use finite streams or `limit`, avoiding terminal operations on unbounded random streams.
+- Monte Carlo simulations and histograms illustrate statistics, yet carry sampling variance and never prove cryptographic safety.
+- **Never use `SplittableRandom` for secrets**: use `SecureRandom` or appropriate cryptographic APIs.
+- Java 17+ introduced `RandomGenerator`, `SplittableGenerator`, and **LXM** algorithms. `SplittableRandom` is categorized as "legacy" by algorithm history, so new designs should evaluate modern RNGs rather than assuming the older class is optimal.
+- The Java 17+ demos here use current APIs; if targeting Java 8, use the corresponding constructors/`split`/`nextX`/streams and **avoid `java.util.random`**.
 
-### Tài liệu chính thức
+### Official documentation
 
-- [Oracle Java SE 26 — `SplittableRandom`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SplittableRandom.html): hợp đồng `split()`, thread safety, phạm vi `nextInt/Long/Double`, streams, seed, giới hạn non-cryptographic.
-- [Oracle Java SE 8 — `SplittableRandom`](https://docs.oracle.com/javase/8/docs/api/java/util/SplittableRandom.html): kiểm tra API gốc từ Java 8 và các overload có sẵn tại thời điểm đó.
-- [Oracle Java SE 26 — `java.util.random`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/package-summary.html): khuyến nghị chọn thuật toán, phân nhóm legacy/LXM/Xoroshiro, `RandomGenerator` và các nguồn SplittableGenerator hiện đại.
-- [Oracle Java SE 26 — `RandomGeneratorFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/RandomGeneratorFactory.html): tạo PRNG theo algorithm name.
-- [Oracle Java SE 26 — `RandomGenerator.SplittableGenerator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/RandomGenerator.SplittableGenerator.html): interface splitting và generator streams.
-- [Oracle Java SE 26 — `ThreadLocalRandom`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): nguồn theo thread.
-- [Oracle Java SE 26 — `SecureRandom`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/SecureRandom.html): nguồn sinh số thích hợp cho mục đích bảo mật.
+- [Oracle Java SE 26 — `SplittableRandom`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SplittableRandom.html): `split()` contract, thread safety, `nextInt/Long/Double` ranges, streams, seeding, non-cryptographic limits.
+- [Oracle Java SE 8 — `SplittableRandom`](https://docs.oracle.com/javase/8/docs/api/java/util/SplittableRandom.html): verify original Java 8 API and overloads available then.
+- [Oracle Java SE 26 — `java.util.random`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/package-summary.html): algorithm guidance, legacy/LXM/Xoroshiro groups, `RandomGenerator`, and modern `SplittableGenerator` sources.
+- [Oracle Java SE 26 — `RandomGeneratorFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/RandomGeneratorFactory.html): creating PRNGs by algorithm name.
+- [Oracle Java SE 26 — `RandomGenerator.SplittableGenerator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/RandomGenerator.SplittableGenerator.html): splitting interface and generator streams.
+- [Oracle Java SE 26 — `ThreadLocalRandom`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): per-thread generator source.
+- [Oracle Java SE 26 — `SecureRandom`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/SecureRandom.html): suitable generator for security purposes.

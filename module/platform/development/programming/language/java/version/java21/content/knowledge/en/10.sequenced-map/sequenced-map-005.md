@@ -1,15 +1,15 @@
-# `putFirst`, `putLast` và định vị lại entry
+# `putFirst`, `putLast`, and Repositioning Entries
 
-## 1. Vai trò của `putFirst` và `putLast`
+## 1. Role of `putFirst` and `putLast`
 
-Java 21 bổ sung `SequencedMap` để biểu diễn map có **encounter order** (thứ tự duyệt) rõ ràng. Bên cạnh các thao tác đọc entry đầu/cuối như `firstEntry()` và `lastEntry()`, interface này cung cấp hai method để chủ động đặt một mapping ở đầu hoặc cuối thứ tự:
+Java 21 introduces `SequencedMap` to represent maps with a well-defined **encounter order** (iteration order). Alongside operations for reading first/last entries such as `firstEntry()` and `lastEntry()`, this interface provides two methods to explicitly place a mapping at the beginning or end of the order:
 
-- `putFirst(key, value)`: thêm hoặc cập nhật mapping rồi đặt entry ở đầu encounter order.
-- `putLast(key, value)`: thêm hoặc cập nhật mapping rồi đặt entry ở cuối encounter order.
+- `putFirst(key, value)`: inserts or updates the mapping and places the entry at the beginning of the encounter order.
+- `putLast(key, value)`: inserts or updates the mapping and places the entry at the end of the encounter order.
 
-Hai method có kiểu trả về `void`. Chúng tập trung vào việc định vị entry trong map, khác với `Map.put()` vốn trả về giá trị cũ của key nếu có.
+Both methods have a `void` return type. They focus on positioning the entry in the map, unlike `Map.put()`, which returns the previous value of the key if present.
 
-Ví dụ với `LinkedHashMap`:
+Example with `LinkedHashMap`:
 
 ```java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -30,16 +30,16 @@ System.out.println(scores);
 // {Chi=11, Binh=9, An=12}
 ```
 
-Lần gọi đầu tiên thêm ba key mới. Lần gọi `putFirst("Chi", 11)` cập nhật value của key `Chi` và đưa entry đó lên đầu. Sau đó `putLast("An", 12)` cập nhật value của `An` và chuyển entry này xuống cuối. Map vẫn chỉ có một entry cho mỗi key.
+The first calls insert three new keys. The `putFirst("Chi", 11)` call updates the value of key `Chi` and moves that entry to the front. Then `putLast("An", 12)` updates the value of `An` and moves this entry to the end. The map still has only one entry per key.
 
-## 2. Điều gì xảy ra khi key đã tồn tại?
+## 2. What Happens When the Key Already Exists?
 
-`putFirst` và `putLast` xử lý cả hai tình huống:
+`putFirst` and `putLast` handle both situations:
 
-1. **Key chưa tồn tại**: tạo mapping mới và đặt mapping ở vị trí được yêu cầu.
-2. **Key đã tồn tại**: thay value cũ bằng value mới và định vị lại mapping hiện tại ở đầu hoặc cuối encounter order.
+1. **Key does not exist yet**: creates a new mapping and places it at the requested position.
+2. **Key already exists**: replaces the old value with the new value and repositions the existing mapping at the beginning or end of the encounter order.
 
-Ví dụ:
+Example:
 
 ```java
 SequencedMap<String, String> cache = new LinkedHashMap<>();
@@ -53,13 +53,13 @@ System.out.println(cache);
 // {B=updated-B, A=value-A, C=value-C}
 ```
 
-Key `B` không được thêm lần thứ hai. Mapping cũ được cập nhật và entry được đưa lên đầu. Điều này hữu ích khi cần đánh dấu một entry là quan trọng, đưa một mục lên đầu danh sách ưu tiên hoặc đặt một mapping ở vị trí cuối mà không phải xóa rồi chèn lại thủ công.
+Key `B` is not added a second time. The old mapping is updated and the entry is moved to the beginning. This is useful when you need to mark an entry as important, move an item to the top of a priority list, or place a mapping at the last position without manually removing and reinserting it.
 
-Nếu key đã ở đúng vị trí đầu/cuối, gọi method tương ứng vẫn cập nhật value theo quy tắc của map; thứ tự quan sát được vẫn ở vị trí đó.
+If the key is already at the corresponding first/last position, calling the respective method still updates the value according to map rules; the observed order remains at that position.
 
-## 3. Khác biệt giữa `put`, `putFirst` và `putLast`
+## 3. Differences Between `put`, `putFirst`, and `putLast`
 
-`Map.put()` cập nhật hoặc thêm mapping theo chính sách thứ tự của implementation. Nó không cung cấp yêu cầu định vị entry ở đầu/cuối. Hai method mới của `SequencedMap` thể hiện rõ ý định đó.
+`Map.put()` updates or inserts a mapping according to the implementation's ordering policy. It does not offer a request to position the entry at the beginning/end. The two new methods on `SequencedMap` express that intent explicitly.
 
 ```java
 SequencedMap<String, Integer> map = new LinkedHashMap<>();
@@ -67,29 +67,29 @@ map.put("A", 1);
 map.put("B", 2);
 map.put("C", 3);
 
-map.put("A", 10);       // Cập nhật value; không chuyển A trong insertion-order mode
+map.put("A", 10);       // Updates value; does not move A in insertion-order mode
 System.out.println(map); // {A=10, B=2, C=3}
 
-map.putFirst("C", 30);  // Cập nhật và đưa C lên đầu
+map.putFirst("C", 30);  // Updates and moves C to the front
 System.out.println(map); // {C=30, A=10, B=2}
 
-map.putLast("A", 100);  // Cập nhật và đưa A xuống cuối
+map.putLast("A", 100);  // Updates and moves A to the back
 System.out.println(map); // {C=30, B=2, A=100}
 ```
 
-Trong ví dụ này, `LinkedHashMap` sử dụng chế độ insertion-order mặc định. Nếu tạo `LinkedHashMap` ở chế độ access-order, các thao tác truy cập entry có thể thay đổi encounter order theo chính sách truy cập. Khi dùng chế độ đó, cần tính đến các lần đọc hoặc cập nhật tiếp theo có thể làm thứ tự thay đổi sau khi đã định vị entry.
+In this example, `LinkedHashMap` uses the default insertion-order mode. If you create a `LinkedHashMap` in access-order mode, entry access operations can change the encounter order according to the access policy. When using that mode, keep in mind that subsequent reads or updates may alter the order after positioning an entry.
 
-| Method | Thêm key mới | Key đã tồn tại | Mục đích chính |
+| Method | Adding a new key | Existing key | Primary purpose |
 |---|---|---|---|
-| `put(key, value)` | Thêm theo chính sách của map | Cập nhật mapping theo chính sách của map | Thêm hoặc cập nhật mapping |
-| `putFirst(key, value)` | Thêm ở đầu | Cập nhật và đặt entry ở đầu | Đưa entry lên đầu encounter order |
-| `putLast(key, value)` | Thêm ở cuối | Cập nhật và đặt entry ở cuối | Đưa entry xuống cuối encounter order |
+| `put(key, value)` | Inserts according to map policy | Updates mapping according to map policy | Insert or update a mapping |
+| `putFirst(key, value)` | Inserts at the beginning | Updates and places entry at the beginning | Move entry to the start of the encounter order |
+| `putLast(key, value)` | Inserts at the end | Updates and places entry at the end | Move entry to the end of the encounter order |
 
-Không cần gọi `remove(key)` trước khi gọi `putFirst` hoặc `putLast`. Các method này đã xử lý trường hợp key tồn tại và thực hiện việc định vị lại entry.
+There is no need to call `remove(key)` before calling `putFirst` or `putLast`. These methods already handle the existing-key case and perform the entry repositioning.
 
-## 4. Sử dụng với `LinkedHashMap`
+## 4. Using with `LinkedHashMap`
 
-`LinkedHashMap` là implementation phổ biến của `SequencedMap`. Nó duy trì encounter order và hỗ trợ `putFirst` cùng `putLast`.
+`LinkedHashMap` is a common implementation of `SequencedMap`. It maintains encounter order and supports `putFirst` and `putLast`.
 
 ```java
 SequencedMap<String, String> navigation = new LinkedHashMap<>();
@@ -98,21 +98,21 @@ navigation.putLast("home", "/");
 navigation.putLast("products", "/products");
 navigation.putLast("orders", "/orders");
 
-// Đưa trang được ghim lên đầu.
+// Move pinned page to the front.
 navigation.putFirst("support", "/support");
 
-// Đưa trang mới truy cập gần đây xuống cuối.
+// Move recently visited page to the end.
 navigation.putLast("profile", "/profile");
 
 System.out.println(navigation.keySet());
 // [support, home, products, orders, profile]
 ```
 
-Đây là cách biểu diễn một menu có thứ tự tùy chỉnh, danh sách mục ưu tiên hoặc một danh sách mapping mà thứ tự được ứng dụng điều khiển. Nếu thứ tự là một phần của nghiệp vụ, `SequencedMap` giúp thể hiện ý định rõ hơn so với việc phải xây dựng lại toàn bộ map.
+This is a way to represent a menu with a custom order, a list of priority items, or a mapping list whose order is controlled by the application. When order is part of the business logic, `SequencedMap` expresses intent more clearly than rebuilding the entire map.
 
-### 4.1. `LinkedHashMap` ở chế độ access-order
+### 4.1. `LinkedHashMap` in Access-Order Mode
 
-`LinkedHashMap` có thể được tạo ở chế độ insertion-order hoặc access-order. Ở chế độ access-order, thứ tự duyệt phản ánh lần truy cập gần nhất: một số thao tác như `get` có thể đưa entry được truy cập về cuối encounter order.
+`LinkedHashMap` can be created in insertion-order or access-order mode. In access-order mode, iteration order reflects the most recent access: certain operations such as `get` can move the accessed entry to the end of the encounter order.
 
 ```java
 SequencedMap<String, Integer> lru =
@@ -131,11 +131,11 @@ System.out.println(lru.keySet());
 // [C, B, A]
 ```
 
-`putFirst` và `putLast` cho phép đặt entry ở đầu/cuối một cách tường minh. Tuy nhiên, với access-order map, các thao tác truy cập sau đó vẫn có thể làm encounter order thay đổi theo chính sách LRU. Vì vậy, khi dùng `LinkedHashMap` làm cache, cần phân biệt thao tác định vị chủ động với thay đổi thứ tự do truy cập.
+`putFirst` and `putLast` allow placing an entry at the beginning or end explicitly. However, with an access-order map, subsequent access operations can still alter the encounter order according to the LRU policy. Therefore, when using `LinkedHashMap` as a cache, distinguish explicit positioning operations from order changes caused by accesses.
 
-## 5. `putFirst` và `putLast` trên reversed view
+## 5. `putFirst` and `putLast` on a Reversed View
 
-`SequencedMap.reversed()` trả về một view có encounter order ngược với map gốc. Đây là view liên kết với map nền, không phải bản sao độc lập.
+`SequencedMap.reversed()` returns a view whose encounter order is the reverse of the original map. This is a view connected to the backing map, not an independent copy.
 
 ```java
 SequencedMap<String, Integer> original = new LinkedHashMap<>();
@@ -152,20 +152,20 @@ System.out.println(original.keySet()); // [A, C, B]
 System.out.println(original.get("B")); // 20
 ```
 
-`putFirst` trên reversed view đặt entry ở đầu thứ tự đảo ngược, tương ứng với cuối thứ tự của map gốc. Vì view và map gốc cùng phản ánh một mapping, value được cập nhật cũng nhìn thấy từ cả hai phía.
+`putFirst` on the reversed view places the entry at the beginning of the reversed order, corresponding to the end of the original map's order. Because the view and the original map reflect the same mappings, the updated value is also visible from both sides.
 
-Tương tự:
+Similarly:
 
-- `reversed.putFirst(key, value)` tương ứng với `original.putLast(key, value)`.
-- `reversed.putLast(key, value)` tương ứng với `original.putFirst(key, value)`.
+- `reversed.putFirst(key, value)` corresponds to `original.putLast(key, value)`.
+- `reversed.putLast(key, value)` corresponds to `original.putFirst(key, value)`.
 
-Quy tắc này giúp xử lý thứ tự từ góc nhìn ngược mà không cần tự đảo map hoặc sao chép dữ liệu.
+This rule helps process order from the reverse perspective without having to reverse the map manually or copy data.
 
-## 6. Vì sao `SortedMap` không hỗ trợ `putFirst` và `putLast`?
+## 6. Why Does `SortedMap` Not Support `putFirst` and `putLast`?
 
-`SortedMap` và `SortedSet` xác định thứ tự dựa trên thứ tự tự nhiên hoặc comparator. Vị trí của entry được quyết định bởi key, không phải bởi yêu cầu chèn ở đầu hoặc cuối của caller.
+`SortedMap` and `SortedSet` determine order based on natural ordering or a comparator. An entry's position is decided by its key, not by a caller's request to insert at the beginning or end.
 
-Trong Java 21, `SortedMap` cũng là một `SequencedMap`, nhưng `putFirst` và `putLast` không được hỗ trợ. Gọi các method này trên `TreeMap` sẽ ném `UnsupportedOperationException`:
+In Java 21, `SortedMap` is also a `SequencedMap`, but `putFirst` and `putLast` are not supported. Calling these methods on `TreeMap` throws `UnsupportedOperationException`:
 
 ```java
 SequencedMap<String, Integer> sorted = new TreeMap<>();
@@ -177,28 +177,28 @@ System.out.println(sorted.keySet()); // [A, B]
 sorted.putFirst("C", 3); // UnsupportedOperationException
 ```
 
-`TreeMap` vẫn hỗ trợ `put`, `remove`, `firstEntry` và `lastEntry`. Nó từ chối các method yêu cầu caller điều khiển vị trí entry vì điều đó mâu thuẫn với thứ tự do comparator quyết định.
+`TreeMap` still supports `put`, `remove`, `firstEntry`, and `lastEntry`. It rejects methods that ask the caller to control entry placement because that conflicts with the order determined by the comparator.
 
-Nếu nghiệp vụ cần thứ tự tùy chỉnh theo thao tác, hãy chọn implementation hỗ trợ như `LinkedHashMap`. Nếu cần thứ tự sắp xếp theo key, hãy dùng `TreeMap` và để comparator xác định vị trí.
+If business logic needs an order customized by operations, choose a supporting implementation such as `LinkedHashMap`. If you need ordering sorted by key, use `TreeMap` and let the comparator determine the position.
 
-## 7. Các trường hợp không hỗ trợ hoặc đầu vào không hợp lệ
+## 7. Unsupported Cases or Invalid Inputs
 
-`putFirst` và `putLast` là thao tác thay đổi map. Kết quả phụ thuộc vào implementation và các ràng buộc của map.
+`putFirst` and `putLast` are map-mutating operations. Outcomes depend on the implementation and the map's constraints.
 
-| Tình huống | Kết quả có thể gặp |
+| Situation | Possible outcome |
 |---|---|
-| Map hỗ trợ thay đổi thứ tự, chẳng hạn `LinkedHashMap` | Mapping được thêm/cập nhật và đặt ở đầu/cuối |
-| Map không hỗ trợ thao tác định vị, chẳng hạn `TreeMap` | `UnsupportedOperationException` |
-| Map không cho phép key `null` nhưng caller truyền key `null` | `NullPointerException` |
-| Map không cho phép value `null` nhưng caller truyền value `null` | `NullPointerException` |
-| Key không tương thích với kiểu hoặc comparator của map | Có thể ném `ClassCastException` |
-| Map là unmodifiable map hoặc unmodifiable sequenced view | `UnsupportedOperationException` |
+| Map supports reordering, such as `LinkedHashMap` | Mapping is inserted/updated and placed at the beginning/end |
+| Map does not support positioning operations, such as `TreeMap` | `UnsupportedOperationException` |
+| Map does not allow `null` keys, but caller passes a `null` key | `NullPointerException` |
+| Map does not allow `null` values, but caller passes a `null` value | `NullPointerException` |
+| Key is incompatible with the map's type or comparator | May throw `ClassCastException` |
+| Map is an unmodifiable map or unmodifiable sequenced view | `UnsupportedOperationException` |
 
-Không nên bắt `UnsupportedOperationException` rồi bỏ qua. Nếu việc định vị entry là yêu cầu bắt buộc, hãy chọn implementation hỗ trợ ngay từ đầu hoặc để exception được truyền lên để caller xử lý đúng.
+You should not catch `UnsupportedOperationException` and ignore it. If entry positioning is a mandatory requirement, choose a supporting implementation from the start or let the exception propagate so the caller handles it properly.
 
-## 8. Kết hợp với unmodifiable `SequencedMap`
+## 8. Combining with an Unmodifiable `SequencedMap`
 
-Java 21 cung cấp `Collections.unmodifiableSequencedMap(map)` để tạo view không cho phép thay đổi mapping qua view đó. Các thao tác như `put`, `putFirst`, `putLast`, `remove`, `pollFirstEntry` và `pollLastEntry` đều không được phép qua wrapper này.
+Java 21 provides `Collections.unmodifiableSequencedMap(map)` to create a view that disallows modifying mappings through that view. Operations such as `put`, `putFirst`, `putLast`, `remove`, `pollFirstEntry`, and `pollLastEntry` are all disallowed through this wrapper.
 
 ```java
 SequencedMap<String, Integer> source = new LinkedHashMap<>();
@@ -212,44 +212,44 @@ System.out.println(readOnly.firstEntry()); // A=1
 readOnly.putFirst("C", 3);                // UnsupportedOperationException
 ```
 
-Đây là unmodifiable view. Nếu code vẫn giữ tham chiếu đến `source`, thay đổi trực tiếp trên `source` có thể được quan sát qua `readOnly`. Wrapper ngăn sửa đổi thông qua view; nó không làm cho map nền trở nên bất biến.
+This is an unmodifiable view. If code still holds a reference to `source`, direct modifications on `source` can be observed through `readOnly`. The wrapper prevents modification through the view; it does not make the backing map immutable.
 
-Nếu cần tạo một map mới có thể thay đổi độc lập, hãy sao chép:
+If you need to create a new independently modifiable map, make a copy:
 
 ```java
 SequencedMap<String, Integer> copy = new LinkedHashMap<>(source);
 copy.putFirst("C", 3);
 ```
 
-Constructor của `LinkedHashMap` sao chép các mapping từ map nguồn theo encounter order của nguồn. Bản sao sau đó có thể được định vị lại mà không thay đổi map ban đầu.
+`LinkedHashMap`'s constructor copies mappings from the source map in the source's encounter order. The copy can then be repositioned without modifying the original map.
 
-## 9. Khi nào nên sử dụng `putFirst` và `putLast`?
+## 9. When Should You Use `putFirst` and `putLast`?
 
-Hai method phù hợp khi encounter order có ý nghĩa nghiệp vụ và ứng dụng cần thay đổi vị trí entry một cách trực tiếp:
+Both methods are appropriate when encounter order has business meaning and the application needs to change an entry's position directly:
 
-- Đưa một mục được ghim lên đầu menu hoặc danh sách điều hướng.
-- Đưa một entry mới vào cuối lịch sử thao tác.
-- Cập nhật một key hiện có và đồng thời chuyển nó lên đầu/cuối danh sách.
-- Quản lý thứ tự ưu tiên trong một map insertion-order.
-- Làm việc với reversed view mà vẫn thao tác theo góc nhìn hiện tại.
+- Moving a pinned item to the top of a menu or navigation list.
+- Appending a new entry to the end of an operation history.
+- Updating an existing key while moving it to the beginning or end of a list.
+- Managing priority order in an insertion-order map.
+- Working with a reversed view while still operating from the current perspective.
 
-Không nên dùng `putFirst` hoặc `putLast` khi thứ tự cần được quyết định bởi comparator, hoặc khi map chỉ cung cấp quyền đọc. Trong những trường hợp đó, hãy chọn `TreeMap`, unmodifiable map hoặc một API phù hợp với hợp đồng dữ liệu.
+Do not use `putFirst` or `putLast` when the order must be determined by a comparator, or when the map only provides read access. In those cases, choose `TreeMap`, an unmodifiable map, or an API aligned with the data contract.
 
-Trước khi gọi method, hãy xác định:
+Before calling the method, verify:
 
-1. Kiểu thực tế của map có hỗ trợ định vị entry không?
-2. Key đã tồn tại chưa, và nếu tồn tại thì có chủ đích cập nhật value hay không?
-3. Thứ tự là insertion-order, access-order hay sorted-order?
-4. Đang thao tác trên map gốc hay reversed view?
-5. Map có cho phép null key/value và có cho phép thay đổi không?
+1. Does the actual map type support entry positioning?
+2. Does the key already exist, and if so, is updating its value intentional?
+3. Is the order insertion-order, access-order, or sorted-order?
+4. Are you operating on the original map or a reversed view?
+5. Does the map permit null keys/values and allow modification?
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): hợp đồng của `putFirst`, `putLast`, reversed view và các sequenced views.
-- [Java SE 21 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): hỗ trợ định vị entry, insertion-order và access-order.
-- [Java SE 21 API — `SortedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedMap.html): thứ tự theo comparator và giới hạn của các thao tác đầu/cuối.
-- [Java SE 21 API — `TreeMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html): implementation sorted map và các thao tác không hỗ trợ.
-- [Java SE 21 API — `Collections.unmodifiableSequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableSequencedMap(java.util.SequencedMap)): tạo view không cho phép sửa đổi sequenced map.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): mục tiêu thiết kế và các interface sequenced được bổ sung trong Java 21.
+- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): contract of `putFirst`, `putLast`, reversed views, and sequenced views.
+- [Java SE 21 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): support for entry positioning, insertion-order, and access-order.
+- [Java SE 21 API — `SortedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedMap.html): comparator ordering and limitations of first/last operations.
+- [Java SE 21 API — `TreeMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html): sorted map implementation and unsupported operations.
+- [Java SE 21 API — `Collections.unmodifiableSequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableSequencedMap(java.util.SequencedMap)): creates a view that disallows modifying a sequenced map.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): design goals and sequenced interfaces added in Java 21.
 
-`putFirst` và `putLast` giúp điều khiển encounter order của mapping mà không phải xóa rồi thêm lại bằng nhiều bước. Hãy nhớ rằng key đã tồn tại sẽ được cập nhật và định vị lại; khả năng này phụ thuộc implementation. `LinkedHashMap` hỗ trợ thao tác, còn `TreeMap` và unmodifiable sequenced map từ chối vì thứ tự hoặc hợp đồng của chúng không cho phép thay đổi vị trí theo yêu cầu caller.
+`putFirst` and `putLast` let you control the encounter order of mappings without removing and re-adding in multiple steps. Keep in mind that an existing key is updated and repositioned; this capability depends on the implementation. `LinkedHashMap` supports the operations, whereas `TreeMap` and unmodifiable sequenced maps reject them because their ordering or contract does not allow changing positions at the caller's request.

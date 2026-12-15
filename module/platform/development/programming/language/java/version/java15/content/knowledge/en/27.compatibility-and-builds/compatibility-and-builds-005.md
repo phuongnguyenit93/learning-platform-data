@@ -1,48 +1,48 @@
-# Ranh giới module và `MethodHandles.Lookup` khi đóng gói (Java 15+)
+# Module Boundaries and `MethodHandles.Lookup` When Packaging (Java 15+)
 
-> **Phạm vi:** Cách Java kiểm soát truy cập giữa các module khi mã được biên dịch, đóng JAR và chạy trên module path; cách `MethodHandles.Lookup` làm việc với quyền truy cập đó; và ý nghĩa của `Lookup.defineHiddenClass`, API được bổ sung chính thức ở Java 15. Các nguyên tắc và API dưới đây vẫn áp dụng trên JDK hiện đại. Ví dụ chạy bằng JDK 17 trở lên.
+> **Scope:** How Java enforces access control between modules when code is compiled, packaged into JARs, and run on the module path; how `MethodHandles.Lookup` interacts with those access rights; and the significance of `Lookup.defineHiddenClass`, an API formally added in Java 15. The principles and APIs below still apply on modern JDKs. Examples run on JDK 17 and above.
 
-## 1. Cần phân biệt những ranh giới nào?
+## 1. Which boundaries must be distinguished?
 
-Một ứng dụng có thể chạy tốt khi các thư viện cùng nằm trên classpath nhưng gặp lỗi truy cập sau khi chuyển thành các **named module** trên `--module-path`. Lý do là Java áp dụng đồng thời quy tắc ngôn ngữ (`public`, `private`, package-private), quy tắc module (đọc module nào, export/open package nào) và quyền của đối tượng `Lookup`.
+An application may work fine when libraries sit together on the classpath yet hit access errors once converted into **named modules** on `--module-path`. The reason is that Java simultaneously enforces language visibility rules (`public`, `private`, package-private), module rules (which modules are read, which packages are exported/opened), and the access privileges of a `Lookup` object.
 
-| Thành phần | Quyết định điều gì? | Ví dụ |
+| Component | What does it decide? | Example |
 | --- | --- | --- |
-| `module-info.java` | Module phụ thuộc module nào; package nào là API công khai hoặc được mở cho phản chiếu | `requires`, `exports`, `opens` |
-| `requires other.module` | Module hiện tại **đọc** module khác, cho phép giải quyết các API được xuất phù hợp | `requires demo.vault` |
-| `exports p` | Mã ở module khác có thể biên dịch và truy cập kiểu/thành viên `public` thuộc package `p`, nếu đọc được module | `exports demo.vault.api` |
-| `opens p to m` | Module `m` được phép phản chiếu sâu vào package `p` ở thời điểm chạy, theo quy tắc API | `opens demo.vault.api to demo.client` |
-| `MethodHandles.Lookup` | Chứa ngữ cảnh class gọi và các quyền có thể dùng để lấy `MethodHandle` hoặc định nghĩa class | `MethodHandles.lookup()` |
-| `ClassLoader` và tên package | Quyết định định danh lớp/runtime package; class cùng tên package nhưng ở loader/module khác không tự có quyền của nhau | `defineHiddenClass` phải dùng đúng ngữ cảnh |
+| `module-info.java` | Which modules a module depends on; which packages are public API or opened for reflection | `requires`, `exports`, `opens` |
+| `requires other.module` | The current module **reads** the other module, allowing resolution of suitably exported APIs | `requires demo.vault` |
+| `exports p` | Code in other modules can compile against and access `public` types/members in package `p`, provided they read the module | `exports demo.vault.api` |
+| `opens p to m` | Module `m` is allowed deep reflection into package `p` at runtime, subject to API rules | `opens demo.vault.api to demo.client` |
+| `MethodHandles.Lookup` | Carries the calling class context and access modes usable to obtain `MethodHandle`s or define classes | `MethodHandles.lookup()` |
+| `ClassLoader` and package name | Determines class identity/runtime package; classes in the same package name across different loaders/modules do not inherit each other's access | `defineHiddenClass` must use the right context |
 
-**`exports` không đồng nghĩa với `opens`.** Export cho phép dùng API `public` theo quy tắc truy cập thông thường; không tự cấp quyền lấy private field/method. Open chủ yếu phục vụ deep reflection ở runtime; không làm cho package trở thành API có thể import và biên dịch từ module khác. Với mã đi qua biên giới module, có thể cần cả `requires`, `exports` và `opens` tùy thao tác.
+**`exports` does not mean `opens`.** Exporting permits using `public` APIs under normal access rules; it does not grant access to private fields/methods. Opening serves primarily runtime deep reflection; it does not make a package importable and compilable as public API from another module. Code crossing module boundaries may need `requires`, `exports`, and `opens` depending on the operation.
 
-Sơ đồ kiểm tra khi từ module A muốn truy cập thành viên của lớp ở module B:
+Checklist when module A wants to access a member of a class in module B:
 
-1. A có đọc được B không (`requires` hoặc cạnh đọc thích hợp)?
-2. Lớp có thể truy cập công khai qua package được `exports` cho A không, hay thao tác cần `opens` cho A?
-3. Modifier của lớp/thành viên và quyền thực tế của `Lookup` có đủ không?
-4. Khi tạo class động, vị trí package, loader và module có phù hợp với `Lookup` đang dùng không?
+1. Does A read B (`requires` or an appropriate readability edge)?
+2. Is the class publicly accessible via a package `exports`ed to A, or does the operation require `opens` to A?
+3. Are the class/member modifiers and the actual privileges of `Lookup` sufficient?
+4. When dynamically creating a class, do the package location, loader, and module match the `Lookup` being used?
 
-## 2. Quyền của `MethodHandles.Lookup`
+## 2. Privileges of `MethodHandles.Lookup`
 
-`MethodHandles.lookup()` lấy lookup theo **class thực sự gọi phương thức này**, không theo nơi một tham chiếu `Lookup` được truyền đến sau đó. Nó kiểm tra quyền khi tạo `MethodHandle`, chẳng hạn bằng `findVirtual`, `findStatic`, `findGetter` hoặc `findConstructor`; việc gọi handle đã tạo không lặp lại toàn bộ bước kiểm tra truy cập theo cách tra cứu ban đầu.
+`MethodHandles.lookup()` captures a lookup for the **actual class calling this method**, not where a `Lookup` reference is later passed. It checks access when creating a `MethodHandle`, such as via `findVirtual`, `findStatic`, `findGetter`, or `findConstructor`; invoking the created handle does not repeat all initial lookup access checks.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- `MethodHandles.lookup()`: lookup gắn với class đang gọi, thường có quyền đầy đủ đối với ngữ cảnh class đó. `hasFullPrivilegeAccess()` kiểm tra lookup có cả quyền `PRIVATE` và `MODULE`.
-- `MethodHandles.publicLookup()`: dành cho API `public` có thể truy cập công khai; không cấp quyền private hay package. Đặc biệt, nó không thay thế một lookup theo module khi cần qualified export.
-- `lookup.in(Target.class)`: đổi class đích để tra cứu nhưng có thể **mất** các mode như `PRIVATE`, `PACKAGE`, `MODULE`. Đây không phải cách nâng quyền.
-- `MethodHandles.privateLookupIn(Target.class, callerLookup)`: xin lookup có quyền truy cập private ở `Target`. Cần `callerLookup` ban đầu có `PRIVATE` và `MODULE`; khi target nằm ở **module khác**, module của caller phải đọc module target và package của target phải `opens` cho caller. Lookup trả về khi vượt module có quyền private trong target nhưng **không còn quyền MODULE**, nên `hasFullPrivilegeAccess()` là `false`.
-- `Lookup.defineHiddenClass(bytes, initialize, options)`: cần **full privilege access** và bytecode khai báo lớp thuộc cùng package với lookup class. Không thể dùng một lookup đã mất `MODULE` để định nghĩa hidden class, kể cả khi `privateLookupIn` đã cho phép tra cứu private member.
+- `MethodHandles.lookup()`: a lookup bound to the calling class, typically holding full privileges for that class's context. `hasFullPrivilegeAccess()` checks whether the lookup holds both `PRIVATE` and `MODULE` access.
+- `MethodHandles.publicLookup()`: intended for publicly accessible `public` APIs; grants neither private nor package access. Notably, it does not substitute for a module-scoped lookup when a qualified export is required.
+- `lookup.in(Target.class)`: switches the target lookup class, which can **drop** modes such as `PRIVATE`, `PACKAGE`, and `MODULE`. This is not a privilege-escalation mechanism.
+- `MethodHandles.privateLookupIn(Target.class, callerLookup)`: requests a lookup with private access to `Target`. Requires the initial `callerLookup` to have `PRIVATE` and `MODULE`; when the target resides in **another module**, the caller's module must read the target module and the target's package must be `opens` to the caller. A cross-module returned lookup holds private access in the target, yet **no longer retains `MODULE` access**, so `hasFullPrivilegeAccess()` returns `false`.
+- `Lookup.defineHiddenClass(bytes, initialize, options)`: requires **full privilege access** and bytecode declaring a class in the same package as the lookup class. You cannot use a lookup that has lost `MODULE` to define a hidden class, even if `privateLookupIn` already permitted looking up private members.
 
-**Nguyên tắc bảo mật:** Không truyền `Lookup` có đặc quyền đầy đủ như một tiện ích mở cho mã không đáng tin cậy. Nó là một năng lực truy cập; giữ việc tạo class động trong module tin cậy, cung cấp API hẹp để sử dụng kết quả.
+**Security principle:** Never pass a full-privilege `Lookup` as a general utility to untrusted code. It is an access capability; keep dynamic class creation inside the trusted module and expose a narrow API to consume the result.
 
-## 3. Ví dụ hoàn chỉnh: hai module, truy cập private và hidden class
+## 3. Complete example: two modules, private access, and hidden class
 
-Ví dụ dùng một module thư viện `demo.vault` và một module gọi `demo.client`. Thư viện xuất API công khai, chỉ mở package cho module client, đồng thời tự định nghĩa hidden class từ bytecode được đóng trong JAR.
+This example uses a library module `demo.vault` and a caller module `demo.client`. The library exports its public API, opens the package only to the client module, and defines a hidden class itself from bytecode packaged inside its JAR.
 
-Cấu trúc thư mục:
+Directory layout:
 
 ```text
 src/
@@ -67,7 +67,7 @@ module demo.vault {
 }
 ```
 
-`exports` giúp client import `Vault` và `HiddenFactory`. `opens ... to demo.client` là quyền chủ đích, cho phép riêng `demo.client` sử dụng `privateLookupIn` để tra cứu thành viên private. Không mở toàn bộ module.
+`exports` allows the client to import `Vault` and `HiddenFactory`. `opens ... to demo.client` is an intentional qualified open, allowing `demo.client` specifically to use `privateLookupIn` for private member lookup without opening the entire module.
 
 **`src/demo.vault/demo/vault/api/Vault.java`**
 
@@ -95,7 +95,7 @@ final class HiddenTemplate {
 }
 ```
 
-`HiddenTemplate` là file class mẫu được biên dịch và đóng trong JAR. Nó không phải hidden class ngay khi biên dịch; một **bản thể class mới** chỉ trở thành hidden khi `defineHiddenClass` nhận bytecode của file này.
+`HiddenTemplate` is a compiled template class file packaged in the JAR. It is not a hidden class at compile time; a **new class instance** becomes hidden only when `defineHiddenClass` receives this file's bytecode.
 
 **`src/demo.vault/demo/vault/api/HiddenFactory.java`**
 
@@ -133,7 +133,7 @@ public final class HiddenFactory {
 }
 ```
 
-Tại đây, `MethodHandles.lookup()` được tạo **bên trong** `HiddenFactory`, cùng module và package với bytecode `HiddenTemplate`; do đó nó còn full privilege và được phép định nghĩa hidden class. `getResourceAsStream` đọc bytecode nằm trong chính JAR/module, không phụ thuộc thư mục source ở runtime. Lệnh `defineHiddenClass(bytes, true)` định nghĩa và yêu cầu khởi tạo lớp mới; `lookupClass()` trả về `Class<?>` của hidden class để tạo handle gọi `message`.
+Here, `MethodHandles.lookup()` is created **inside** `HiddenFactory`, in the same module and package as `HiddenTemplate` bytecode; therefore it retains full privilege and is permitted to define a hidden class. `getResourceAsStream` reads bytecode stored inside the JAR/module itself, without depending on source directories at runtime. `defineHiddenClass(bytes, true)` defines and initializes the new class; `lookupClass()` returns the `Class<?>` of the hidden class to obtain a handle invoking `message`.
 
 **`src/demo.client/module-info.java`**
 
@@ -175,9 +175,9 @@ public final class Main {
 }
 ```
 
-### Biên dịch, đóng modular JAR và chạy
+### Compiling, packaging modular JARs, and running
 
-Từ thư mục chứa `src/`, dùng JDK 17+; những API chính trong ví dụ có từ Java 15:
+From the directory containing `src/`, using JDK 17+; the core APIs in this example have been available since Java 15:
 
 ```bash
 javac --module-source-path src -d mods -m demo.vault,demo.client
@@ -189,7 +189,7 @@ jar --create --file dist/demo.client.jar -C mods/demo.client .
 java --module-path dist --module demo.client/demo.client.Main
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 status=ready
@@ -198,77 +198,77 @@ crossModuleFullPrivilege=false
 hidden=true:generated-ok
 ```
 
-Giải thích:
+Explanation:
 
-1. `caller.findVirtual` thành công vì client `requires demo.vault`, package `demo.vault.api` được `exports`, và `status()` là `public`.
-2. `privateLookupIn` thành công vì ngoài quyền full privilege của `caller` còn có `opens demo.vault.api to demo.client`. Nó đọc được `token` private nhưng lookup kết quả không giữ mode `MODULE` khi đi qua module, nên in `false`.
-3. `HiddenFactory.inspect()` chạy trong **module sở hữu bytecode**, tạo hidden class cùng package rồi truy cập bằng handle trên lookup vừa được trả về. Khách hàng chỉ gọi API công khai, không cần quyền định nghĩa class.
-4. Cả hai JAR phải chứa `module-info.class` ở gốc; `demo.vault.jar` còn phải chứa `demo/vault/api/HiddenTemplate.class`. Nếu thiếu class mẫu, `getResourceAsStream` trả `null` và ví dụ báo lỗi có ý nghĩa.
+1. `caller.findVirtual` succeeds because client `requires demo.vault`, package `demo.vault.api` is `exports`ed, and `status()` is `public`.
+2. `privateLookupIn` succeeds because in addition to `caller`'s full privilege, `opens demo.vault.api to demo.client` is present. It reads the private `token`, yet the resulting lookup drops `MODULE` mode across module boundaries, so it prints `false`.
+3. `HiddenFactory.inspect()` executes inside **the module owning the bytecode**, defines a hidden class in the same package, and accesses it via the returned lookup. The client only invokes a public API and needs no class-definition privileges.
+4. Both JARs must contain `module-info.class` at their root; `demo.vault.jar` must also contain `demo/vault/api/HiddenTemplate.class`. If the template class is missing, `getResourceAsStream` returns `null` and the example fails meaningfully.
 
-Có thể kiểm tra mô tả module ngay từ sản phẩm đóng gói:
+You can inspect the module descriptors directly from the packaged artifacts:
 
 ```bash
 jar --describe-module --file dist/demo.vault.jar
 jar --describe-module --file dist/demo.client.jar
 ```
 
-## 4. Hidden class của Java 15: vì sao liên quan đến đóng gói?
+## 4. Java 15 hidden classes: why do they relate to packaging?
 
-Hidden classes được đưa vào Java 15 qua JEP 371 và là API chính thức, không cần bật preview. Chúng phục vụ framework/runtime tạo code lúc chạy, chẳng hạn triển khai lambda, proxy hoặc logic sinh động có vòng đời ngắn. Khác với class thông thường:
+Hidden classes were introduced in Java 15 via JEP 371 as a standard API requiring no preview flag. They serve frameworks/runtimes generating code at runtime, such as lambda implementations, proxies, or short-lived dynamic logic. Unlike ordinary classes:
 
-- `Lookup.defineHiddenClass` nhận bytecode `.class` và trả về một `Lookup` trỏ đến lớp mới. Bytecode phải có tên lớp nội bộ thuộc **cùng package** với lookup class; runtime package, class loader và module tương ứng do lookup quyết định.
-- Hidden class có danh tính thực, có thể thao tác qua `Class<?>`, reflection hoặc `MethodHandle` đã có; nhưng nó **không có tên nhị phân thông thường** để tìm bằng `Class.forName` hoặc `ClassLoader.loadClass`. Không dùng tên của nó làm khóa cấu hình, tên plugin hay API công khai.
-- Theo mặc định hidden class không bị class loader giữ mạnh như class thường, vì vậy có thể được thu hồi khi không còn tham chiếu phù hợp. Tùy chọn `Lookup.ClassOption.STRONG` tạo quan hệ mạnh hơn với class loader khi cần giữ vòng đời lâu hơn.
-- Tùy chọn `Lookup.ClassOption.NESTMATE` dùng khi hidden class cần tham gia cùng nest với lookup class, ví dụ để truy cập private member của nest host; nó không phải tùy chọn bắt buộc cho trường hợp gọi phương thức package-private trong ví dụ.
-- `initialize=true` yêu cầu khởi tạo hidden class khi định nghĩa; `false` cho phép khởi tạo theo nhu cầu sử dụng sau. Dù chọn cách nào, bytecode vẫn phải hợp lệ và có phiên bản class file mà JVM hiện tại hỗ trợ.
+- `Lookup.defineHiddenClass` accepts `.class` bytecode and returns a `Lookup` pointing to the new class. The bytecode must declare an internal class name in **the same package** as the lookup class; the runtime package, class loader, and module are determined by the lookup.
+- A hidden class has a real runtime identity usable via `Class<?>`, reflection, or an existing `MethodHandle`; however, it **has no ordinary binary name** discoverable via `Class.forName` or `ClassLoader.loadClass`. Do not use its name as a config key, plugin name, or public API.
+- By default, a hidden class is not strongly held by its class loader like a normal class, allowing reclamation once no relevant references remain. `Lookup.ClassOption.STRONG` establishes a stronger relationship with the class loader when a longer lifetime is needed.
+- `Lookup.ClassOption.NESTMATE` is used when the hidden class needs to belong to the same nest as the lookup class, for example to access private members of the nest host; it is not required for calling the package-private method in the example.
+- `initialize=true` initializes the hidden class upon definition; `false` defers initialization until first use. Either way, the bytecode must be valid and use a class-file version supported by the running JVM.
 
-**Ranh giới quan trọng nhất:** `opens` cho một module khác giúp deep reflection qua `privateLookupIn`, nhưng lookup liên module đó **không đủ full privilege cho `defineHiddenClass`**. Nếu một thư viện tạo code động cần định nghĩa class trong package của module khác, hãy thiết kế factory tin cậy thực thi ở module đích hoặc một giao diện ủy quyền đặc quyền có kiểm soát; đừng mặc định mở package là đủ.
+**Most critical boundary:** `opens` to another module enables deep reflection via `privateLookupIn`, yet that cross-module lookup **lacks full privilege for `defineHiddenClass`**. If a dynamic code-generating library needs to define classes in another module's package, design a trusted factory executing in the target module or a controlled privileged delegation interface; never assume opening a package suffices.
 
-## 5. Khi nào build thành công nhưng chạy thất bại?
+## 5. When does the build succeed yet runtime fail?
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách sửa đúng thiết kế |
+| Symptom | Common cause | Design-sound fix |
 | --- | --- | --- |
-| `package ... is not visible` khi `javac` | Thiếu `requires` hoặc package chưa được `exports` cho module gọi | Khai báo đúng dependency và export API cần dùng |
-| `IllegalAccessException` từ `privateLookupIn` | Package của module đích chưa `opens` cho module caller, caller không đọc module đích, hoặc lookup đầu vào thiếu quyền | Dùng `opens p to m` có phạm vi nhỏ, kiểm tra module graph và lookup nguồn |
-| `IllegalAccessException` từ `defineHiddenClass` | Lookup thiếu `PRIVATE`/`MODULE`, hay đã đi qua `privateLookupIn` liên module | Định nghĩa trong module sở hữu package bằng full privilege lookup |
-| `IllegalArgumentException` về package khi định nghĩa hidden class | Tên package của bytecode khác package của lookup class | Sinh/đóng đúng binary name và đặt factory vào package tương ứng |
-| `ClassFormatError` hoặc `UnsupportedClassVersionError` | Bytecode không hợp lệ hoặc phiên bản class file vượt JVM chạy | Dùng compiler/generator tạo bytecode hợp lệ phù hợp runtime |
-| `Missing HiddenTemplate.class in package` | JAR/shading/minimizer đã bỏ resource `.class` mà factory đọc | Kiểm tra nội dung JAR và quy tắc đóng gói resource |
-| `ClassNotFoundException` khi dùng tên hidden class | Hidden class không thể tải lại qua tìm kiếm theo tên thông thường | Giữ `Class<?>` hoặc method handle do factory trả về |
-| Chạy trên classpath được, chạy trên module path lỗi | Named module kích hoạt quy tắc readability/export/open và resolution khác môi trường classpath | Kiểm tra `module-info.class`, đường dẫn chạy và module graph, không dựa vào truy cập private ngầm |
+| `package ... is not visible` during `javac` | Missing `requires` or package not `exports`ed to the calling module | Declare proper dependency and export needed APIs |
+| `IllegalAccessException` from `privateLookupIn` | Target module package not `opens` to caller module, caller does not read target module, or input lookup lacks privileges | Use scoped `opens p to m`, check module graph and source lookup |
+| `IllegalAccessException` from `defineHiddenClass` | Lookup lacks `PRIVATE`/`MODULE`, or passed through cross-module `privateLookupIn` | Define inside the module owning the package with a full-privilege lookup |
+| `IllegalArgumentException` about package when defining hidden class | Bytecode's package name differs from the lookup class's package | Generate/package the right binary name and place the factory in the matching package |
+| `ClassFormatError` or `UnsupportedClassVersionError` | Invalid bytecode or class-file version newer than running JVM | Use a compiler/generator emitting valid bytecode compatible with the runtime |
+| `Missing HiddenTemplate.class in package` | JAR/shading/minimizer stripped `.class` resources read by the factory | Check JAR contents and resource packaging rules |
+| `ClassNotFoundException` when using a hidden class name | Hidden classes cannot be reloaded via ordinary name lookup | Retain the `Class<?>` or method handles returned by the factory |
+| Runs on classpath, fails on module path | Named modules enforce readability/export/open rules and different resolution than classpath | Inspect `module-info.class`, runtime paths, and module graph; do not rely on implicit private access |
 
-**Chú ý:** `InaccessibleObjectException` thường gặp với Core Reflection (`setAccessible`) khi bị chặn bởi module encapsulation; các thao tác `Lookup` ở ví dụ chủ yếu báo `IllegalAccessException`. Không nên gộp mọi lỗi thành “JAR hỏng”.
+**Note:** `InaccessibleObjectException` commonly occurs with Core Reflection (`setAccessible`) when blocked by module encapsulation; the `Lookup` operations in the example primarily throw `IllegalAccessException`. Do not lump all errors together as "corrupted JAR."
 
-Để khoanh vùng lỗi quyền truy cập lúc chạy, JVM còn hỗ trợ `--show-module-resolution`; có thể thử lệnh chẩn đoán sau:
+To isolate runtime access failures, the JVM also supports `--show-module-resolution`; you can try this diagnostic command:
 
 ```bash
 java --show-module-resolution --module-path dist --module demo.client/demo.client.Main
 ```
 
-Nếu cần kiểm chứng tác động của `opens` trong một môi trường thử nghiệm, có thể bỏ chỉ thị `opens` khỏi descriptor và chạy với tùy chọn chẩn đoán `--add-opens demo.vault/demo.vault.api=demo.client`. Đây là cấu hình cấp quyền lúc khởi động, không nên dùng lâu dài để che một hợp đồng module thiết kế chưa đúng.
+To verify the effect of `opens` in a test environment, you can remove the `opens` directive from the descriptor and run with the diagnostic option `--add-opens demo.vault/demo.vault.api=demo.client`. This is a startup permission grant and should not be used long-term to mask a poorly designed module contract.
 
-## 6. Checklist dành cho người phát hành thư viện/framework
+## 6. Checklist for library/framework authors
 
-1. **Xác định API cần export.** Chỉ export package dùng làm hợp đồng `public`; giữ package triển khai không export để tránh khóa chặt API vào chi tiết nội bộ.
-2. **Phân biệt compile-time và runtime access.** Dùng `requires`/`exports` cho mã gọi bình thường; chỉ thêm `opens ... to ...` khi có nhu cầu reflection cụ thể. Tránh `open module` nếu không thật sự cần mở toàn bộ.
-3. **Đặt nơi tạo lookup đúng chỗ.** `MethodHandles.lookup()` phản ánh class gọi; đưa factory vào đúng module/package nếu cần định nghĩa class. Đừng mặc định `lookup.in(...)` hoặc `privateLookupIn(...)` liên module sẽ cho quyền định nghĩa class.
-4. **Đóng đủ bytecode.** Kiểm tra JAR chứa `module-info.class`, mọi class/resource mà factory đọc, không nhầm `src/` với classpath ở runtime. Kiểm tra sau bước shading/minimization.
-5. **Biên dịch hướng đúng runtime.** Nếu phát hành cho một phiên bản JDK cụ thể, cấu hình `javac --release <version>` tương ứng; build chạy trên JDK mới không bảo đảm class file sẽ chạy trên JVM cũ.
-6. **Thử ở chế độ phát hành.** Chạy JAR thực tế từ `--module-path` và qua lệnh `--module` giống môi trường triển khai, ngoài các bài test từ IDE; kiểm tra cả lối đi reflection và hidden-class factory.
-7. **Hạn chế quyền mở package.** Quyền `opens` sâu có thể cho phép thao tác private và định nghĩa class thường trong package qua các API thích hợp. Chỉ cấp cho module thực sự tin cậy; ưu tiên factory/API công khai có hợp đồng rõ ràng.
-8. **Không dựa vào tên hidden class.** Duy trì tham chiếu `Class<?>`/`MethodHandle` nếu cần; cân nhắc vòng đời và `STRONG` theo nhu cầu thực tế.
+1. **Identify packages to export.** Export only packages serving as a `public` contract; keep implementation packages unexported to avoid locking APIs to internal details.
+2. **Distinguish compile-time and runtime access.** Use `requires`/`exports` for normal calls; add `opens ... to ...` only for concrete reflection needs. Avoid `open module` unless full openness is genuinely required.
+3. **Place lookup creation in the right location.** `MethodHandles.lookup()` reflects the calling class; put the factory inside the proper module/package if it needs to define classes. Never assume `lookup.in(...)` or cross-module `privateLookupIn(...)` grants class-definition rights.
+4. **Package all bytecode.** Verify the JAR includes `module-info.class` and every class/resource read by factories; do not confuse `src/` with runtime classpath. Re-check after shading/minimization.
+5. **Compile for the target runtime.** If releasing for a specific JDK version, configure `javac --release <version>` accordingly; building on a new JDK does not guarantee class files run on older JVMs.
+6. **Test in packaged mode.** Run actual JARs from `--module-path` with `--module` just like deployment, in addition to IDE tests; test both reflection paths and hidden-class factories.
+7. **Minimize package opening.** Deep `opens` access can enable private manipulation and normal class definition inside the package via appropriate APIs. Grant it only to genuinely trusted modules; prefer factories/public APIs with clear contracts.
+8. **Do not rely on hidden class names.** Keep references to `Class<?>`/`MethodHandle` when needed; consider lifecycle and `STRONG` according to actual needs.
 
-## 7. Tự kiểm tra hiểu bài
+## 7. Self-check understanding
 
-- **Chỉ `exports p` có đủ để đọc `private` field từ module khác?** Không. Cần điều kiện của `privateLookupIn`, gồm việc package target mở cho caller khi vượt module.
-- **`privateLookupIn` sang module khác có dùng để gọi `defineHiddenClass` không?** Không, vì lookup kết quả thiếu `MODULE` và không có full privilege.
-- **Hidden class có phải class mẫu `HiddenTemplate.class` đã được nạp bình thường không?** Không. `HiddenTemplate.class` là bytecode đầu vào; `defineHiddenClass` định nghĩa một class mới với định danh hidden riêng.
-- **Đưa JAR lên `--module-path` có tự biến mọi package thành API công khai?** Không. Named module chỉ công bố các package được `exports`, còn `opens` kiểm soát truy cập phản chiếu sâu.
-- **Mỗi module có cần mở package chứa factory của nó cho client khi factory tự tạo hidden class?** Không. Factory chạy cùng module và dùng lookup của chính nó; client chỉ cần truy cập API public được export.
+- **Is `exports p` alone enough to read a `private` field from another module?** No. The conditions of `privateLookupIn` are required, including the target package being opened to the caller across modules.
+- **Can `privateLookupIn` across modules be used to call `defineHiddenClass`?** No, because the resulting lookup lacks `MODULE` and does not have full privilege.
+- **Is a hidden class simply the template `HiddenTemplate.class` loaded normally?** No. `HiddenTemplate.class` is input bytecode; `defineHiddenClass` defines a brand-new class with a distinct hidden identity.
+- **Does placing a JAR on `--module-path` automatically make every package public API?** No. A named module exposes only `exports`ed packages, while `opens` controls deep reflective access.
+- **Does a module need to open the package containing its factory to the client when the factory creates hidden classes itself?** No. The factory runs in the same module and uses its own lookup; the client only needs access to the exported public API.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): thiết kế và mục đích của hidden classes trong Java 15.
-- [Java API — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): quyền lookup, `privateLookupIn`, `defineHiddenClass`, `NESTMATE` và `STRONG`.
-- [Dev.java — Introduction to Modules](https://dev.java/learn/modules/intro/): `requires`, `exports`, `opens` và ranh giới truy cập.
-- [javac Tool Reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--module-path` và đóng gói module.
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): design and purpose of hidden classes in Java 15.
+- [Java API — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): lookup privileges, `privateLookupIn`, `defineHiddenClass`, `NESTMATE`, and `STRONG`.
+- [Dev.java — Introduction to Modules](https://dev.java/learn/modules/intro/): `requires`, `exports`, `opens`, and access boundaries.
+- [javac Tool Reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--module-path`, and module packaging.

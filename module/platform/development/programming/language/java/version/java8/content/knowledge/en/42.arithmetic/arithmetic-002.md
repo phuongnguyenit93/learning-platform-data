@@ -1,16 +1,16 @@
-# compareUnsigned, divideUnsigned và remainderUnsigned trong Java
+# `compareUnsigned`, `divideUnsigned`, and `remainderUnsigned` in Java
 
-## 1. Mục tiêu: diễn giải đúng các bit số nguyên theo nghĩa không dấu
+## 1. Goal: interpreting integer bits with unsigned semantics
 
-Java có các kiểu nguyên thủy `byte`, `short`, `int` và `long` **có dấu**. Đôi khi bạn đọc 32 bit hoặc 64 bit từ một gói mạng, file nhị phân, mã băm, giá trị phiên bản hay bộ đếm do hệ thống khác cung cấp, mà đặc tả của dữ liệu lại coi dãy bit ấy là **số nguyên không dấu (unsigned integer)**.
+Java's primitive types `byte`, `short`, `int`, and `long` are **signed**. Sometimes you read 32 or 64 bits from a network packet, binary file, hash code, version number, or counter supplied by another system whose specification defines that bit sequence as an **unsigned integer**.
 
-Một dãy bit có thể mang hai ý nghĩa:
+A single bit sequence can carry two meanings:
 
-- Với `int`, 32 bit `0xFFFFFFFF` được in theo signed decimal là `-1`, nhưng unsigned decimal là **4.294.967.295**.
-- Với `long`, 64 bit `0xFFFFFFFFFFFFFFFF` được in theo signed decimal là `-1`, nhưng unsigned decimal là **18.446.744.073.709.551.615**.
-- Với một `int` có bit cao nhất bằng 1, phép toán `<`, `/`, `%` mặc định dùng **signed semantics**, không phải unsigned semantics của đặc tả dữ liệu bên ngoài.
+- For `int`, the 32 bits `0xFFFFFFFF` print as `-1` in signed decimal, yet **4,294,967,295** in unsigned decimal.
+- For `long`, the 64 bits `0xFFFFFFFFFFFFFFFF` print as `-1` in signed decimal, yet **18,446,744,073,709,551,615** in unsigned decimal.
+- For an `int` whose highest bit is 1, operators `<`, `/`, and `%` default to **signed semantics**, not the unsigned semantics of the external data specification.
 
-Kể từ **Java 8**, hai lớp `java.lang.Integer` và `java.lang.Long` cung cấp ba phương thức tĩnh trọng tâm:
+Since **Java 8**, `java.lang.Integer` and `java.lang.Long` provide three core static methods:
 
 ```java
 Integer.compareUnsigned(int x, int y);
@@ -22,39 +22,39 @@ Long.divideUnsigned(long dividend, long divisor);
 Long.remainderUnsigned(long dividend, long divisor);
 ```
 
-Cả ba nhóm API này vẫn có trong Java SE hiện đại. Chúng **không tạo kiểu primitive unsigned mới**. Thay vào đó, chúng nhận những giá trị `int` hoặc `long` có sẵn và **diễn giải cùng các bit theo nghĩa không dấu** trong đúng phép toán.
+All three API groups remain present in modern Java SE. They **do not create new unsigned primitive types**. Instead, they take existing `int` or `long` values and **interpret those same bits as unsigned** for that specific operation.
 
-Bài này thuộc chủ đề cha **“Số học”** và đề mục trực tiếp **“compareUnsigned, divideUnsigned, remainderUnsigned”** của module Java 8. Mục tiêu là giải thích cách dùng đúng cả `Integer` lẫn `Long`, kết quả có thể mang dấu âm khi in bằng phương thức thông thường, các lỗi dễ gặp và cách kiểm thử. Các ví dụ dùng API hiện còn áp dụng; chương trình hoàn chỉnh có thể biên dịch với **JDK 17+**.
+This lesson belongs to the parent topic **"Arithmetic"** and the direct subtopic **"compareUnsigned, divideUnsigned, remainderUnsigned"** in the Java 8 module. It explains how to use both `Integer` and `Long` variants properly, why results can look negative when printed with ordinary methods, common pitfalls, and how to test them. Examples use current APIs; the full program compiles on **JDK 17+**.
 
-### Bạn sẽ học được gì?
+### What will you learn?
 
-1. Phân biệt **bit pattern**, **signed value** và **unsigned interpretation**.
-2. Hiểu miền giá trị unsigned 32-bit, unsigned 64-bit và vai trò bit dấu.
-3. Dùng `Integer.compareUnsigned` và `Long.compareUnsigned` để so sánh đúng khi đầu vào có bit cao nhất bằng 1.
-4. Dùng `divideUnsigned`, `remainderUnsigned` thay cho `/`, `%` khi đặc tả nói unsigned.
-5. Hiểu thương/số dư trả về **vẫn là `int` hoặc `long`**, có thể in ra số âm nếu lớn hơn giới hạn signed.
-6. Hiển thị/parse unsigned decimal bằng `toUnsignedString` và `parseUnsignedInt/Long`.
-7. Biết khi nào `Integer.toUnsignedLong` đủ, khi nào cần `BigInteger`.
-8. Không nhầm `>>>` với giải pháp cho mọi bài toán chia unsigned.
-9. Dùng unsigned remainder trong phép chia bucket có kiểm tra divisor và hiểu giới hạn phân phối.
-10. Kiểm thử cùng kết quả bằng `BigInteger` để tránh kỳ vọng sai do signed display.
-11. Xử lý chia cho 0, input vượt miền và mixed-width conversion.
-12. Đánh giá các rủi ro khi truyền số unsigned qua JSON, database hoặc API khác.
+1. Distinguish **bit pattern**, **signed value**, and **unsigned interpretation**.
+2. Understand 32-bit unsigned range, 64-bit unsigned range, and the role of the sign bit.
+3. Use `Integer.compareUnsigned` and `Long.compareUnsigned` to compare accurately when inputs have their highest bit set.
+4. Use `divideUnsigned` and `remainderUnsigned` instead of `/` and `%` when specifications state unsigned.
+5. Understand that returned quotients/remainders **remain `int` or `long`**, which can print as negative if larger than signed max.
+6. Format/parse unsigned decimals with `toUnsignedString` and `parseUnsignedInt`/`Long`.
+7. Know when `Integer.toUnsignedLong` suffices and when `BigInteger` is required.
+8. Avoid mistaking `>>>` for a general solution to all unsigned division problems.
+9. Use unsigned remainder for bucket hashing with divisor validation and understand distribution limits.
+10. Verify results against `BigInteger` to avoid wrong expectations caused by signed display.
+11. Handle division by zero, out-of-range inputs, and mixed-width conversions.
+12. Evaluate risks when passing unsigned numbers across JSON, databases, or external APIs.
 
-## 2. Java lưu bit, còn “có dấu/không dấu” là cách diễn giải
+## 2. Java stores bits; "signed/unsigned" is an interpretation
 
-Về mặt bit, một `int` có **32 bit**, một `long` có **64 bit**. Khi coi chúng là số signed, Java diễn giải theo **two's complement**: bit cao nhất góp phần tạo ra giá trị âm nếu nó được đặt.
+At the bit level, an `int` has **32 bits** and a `long` has **64 bits**. When treated as signed, Java uses **two's complement**: the highest bit contributes a negative weight if set.
 
-| Kiểu / cách diễn giải | Dãy bit | Miền giá trị theo số học |
+| Type / interpretation | Bit sequence | Arithmetic value range |
 | --- | --- | --- |
-| `int` signed | 32 | -2^31 đến 2^31 - 1 |
-| `int` unsigned | Cùng 32 bit | 0 đến 2^32 - 1 |
-| `long` signed | 64 | -2^63 đến 2^63 - 1 |
-| `long` unsigned | Cùng 64 bit | 0 đến 2^64 - 1 |
+| `int` signed | 32 | -2^31 to 2^31 - 1 |
+| `int` unsigned | Same 32 bits | 0 to 2^32 - 1 |
+| `long` signed | 64 | -2^63 to 2^63 - 1 |
+| `long` unsigned | Same 64 bits | 0 to 2^64 - 1 |
 
-Không có `uint` hay `ulong` primitive riêng trong Java. Trong bảng, “unsigned `int`” và “unsigned `long`” có nghĩa là **diễn giải dãy bit** của một `int/long` theo miền không dấu, chứ không phải khai báo kiểu mới.
+Java has no separate `uint` or `ulong` primitives. In the table, "unsigned `int`" and "unsigned `long`" mean **interpreting the bit sequence** of an `int`/`long` over the unsigned domain, not declaring a new type.
 
-### 2.1. Ví dụ -1 chính là dãy toàn bit 1
+### 2.1. Example: `-1` is literally all 1 bits
 
 ```java
 int bits32 = -1;
@@ -67,13 +67,13 @@ System.out.println(bits64);                       // -1
 System.out.println(Long.toUnsignedString(bits64));    // 18446744073709551615
 ```
 
-**Không có bit nào thay đổi.** Hai phương thức `toUnsignedString` chỉ định dạng lại cùng bit pattern theo một cách diễn giải khác.
+**No bits changed.** The two `toUnsignedString` methods simply format the same bit pattern under a different interpretation.
 
-### 2.2. Bit dấu không phải bit “dữ liệu thừa”
+### 2.2. The sign bit is not "unused garbage data"
 
-Nếu đặc tả gói tin ghi rằng 32 bit là một unsigned sequence number, bit cao nhất **là một phần của giá trị**. Khi nó bằng 1, Java có thể nhìn `int` đó như số âm, nhưng điều này **không có nghĩa dữ liệu bị hỏng**.
+If a packet specification states that 32 bits represent an unsigned sequence number, the highest bit **is part of the value**. When it is 1, Java may view that `int` as negative, yet this **does not mean the data is corrupted**.
 
-Ví dụ:
+Example:
 
 ```java
 int minAsSigned = Integer.MIN_VALUE;  // -2147483648
@@ -81,16 +81,16 @@ System.out.println(Integer.toUnsignedString(minAsSigned));
 // 2147483648.
 ```
 
-Giá trị bit `0x80000000` là âm theo signed, nhưng là 2^31 theo unsigned. Tương tự, `Long.MIN_VALUE` biểu diễn unsigned **9.223.372.036.854.775.808**, tức 2^63.
+The bit pattern `0x80000000` is negative as signed, yet `2^31` as unsigned. Likewise, `Long.MIN_VALUE` represents unsigned **9,223,372,036,854,775,808**, i.e. `2^63`.
 
-### 2.3. Quy ước ký hiệu U32 và U64
+### 2.3. Notation convention `U32` and `U64`
 
-Để tránh nhầm các phép tính, ký hiệu:
+To keep operations unambiguous, denote:
 
-- `U32(x)`: xem 32 bit của `int x` như số từ 0 tới 2^32 - 1.
-- `U64(x)`: xem 64 bit của `long x` như số từ 0 tới 2^64 - 1.
+- `U32(x)`: view the 32 bits of `int x` as a number from `0` to `2^32 - 1`.
+- `U64(x)`: view the 64 bits of `long x` as a number from `0` to `2^64 - 1`.
 
-Ví dụ:
+Example:
 
 ```text
 x (int) = -1
@@ -100,38 +100,38 @@ y (long) = -1L
 U64(y)   = 18_446_744_073_709_551_615
 ```
 
-Về mặt toán học, đối với giá trị signed âm, `U32(x) = x + 2^32` và `U64(y) = y + 2^64`. Đây là **cách hiểu toán học**, không phải khuyến nghị viết `2^32` trong Java (toán tử `^` trong Java là XOR, **không** phải lũy thừa).
+Mathematically, for negative signed values, `U32(x) = x + 2^32` and `U64(y) = y + 2^64`. This is **mathematical notation**, not a recommendation to write `2^32` in Java (`^` in Java is bitwise XOR, **not** exponentiation).
 
-## 3. Ba phương thức cốt lõi: cùng chữ ký nhưng khác phép toán
+## 3. The three core methods: similar signatures, different operations
 
-| Phương thức | Đầu vào | Giá trị trả về | Ý nghĩa |
+| Method | Inputs | Return value | Meaning |
 | --- | --- | --- | --- |
-| `Integer.compareUnsigned(x,y)` | Hai `int` | `int` âm/0/dương | So sánh thứ tự unsigned 32 bit |
-| `Integer.divideUnsigned(a,b)` | Hai `int` | `int` | Thương khi chia hai số unsigned 32 bit |
-| `Integer.remainderUnsigned(a,b)` | Hai `int` | `int` | Số dư khi chia hai số unsigned 32 bit |
-| `Long.compareUnsigned(x,y)` | Hai `long` | `int` âm/0/dương | So sánh thứ tự unsigned 64 bit |
-| `Long.divideUnsigned(a,b)` | Hai `long` | `long` | Thương khi chia hai số unsigned 64 bit |
-| `Long.remainderUnsigned(a,b)` | Hai `long` | `long` | Số dư khi chia hai số unsigned 64 bit |
+| `Integer.compareUnsigned(x,y)` | Two `int`s | Negative/0/positive `int` | Compares 32-bit unsigned order |
+| `Integer.divideUnsigned(a,b)` | Two `int`s | `int` | Quotient of two 32-bit unsigned integers |
+| `Integer.remainderUnsigned(a,b)` | Two `int`s | `int` | Remainder of two 32-bit unsigned integers |
+| `Long.compareUnsigned(x,y)` | Two `long`s | Negative/0/positive `int` | Compares 64-bit unsigned order |
+| `Long.divideUnsigned(a,b)` | Two `long`s | `long` | Quotient of two 64-bit unsigned integers |
+| `Long.remainderUnsigned(a,b)` | Two `long`s | `long` | Remainder of two 64-bit unsigned integers |
 
-**Điểm dễ nhầm:** `Long.compareUnsigned(...)` trả **`int`**, không phải `long`, vì so sánh chỉ cần biểu thị quan hệ nhỏ hơn/bằng/lớn hơn. Ngược lại `Long.divideUnsigned` và `Long.remainderUnsigned` trả `long` để chứa 64 bit kết quả.
+**Common point of confusion:** `Long.compareUnsigned(...)` returns **`int`**, not `long`, because comparison only indicates less-than/equal/greater-than. By contrast, `Long.divideUnsigned` and `Long.remainderUnsigned` return `long` to hold 64 result bits.
 
-**Không phải hai phép `compareUnsigned` cùng dùng một thứ tự signed.** Cùng bit pattern âm theo signed được xếp **ở phía trên** những giá trị có bit cao nhất bằng 0 trong unsigned order.
+**Two `compareUnsigned` calls do not share signed order.** Bit patterns that are negative when signed are ordered **above** values whose highest bit is 0 in unsigned order.
 
-## 4. Integer.compareUnsigned: so sánh theo 32 bit không dấu
+## 4. `Integer.compareUnsigned`: 32-bit unsigned comparison
 
-Chữ ký từ Java 8:
+Signature since Java 8:
 
 ```java
 public static int compareUnsigned(int x, int y)
 ```
 
-Hợp đồng trả:
+Return contract:
 
-- Một `int` **âm** khi `U32(x) < U32(y)`.
-- `0` khi hai dãy bit bằng nhau.
-- Một `int` **dương** khi `U32(x) > U32(y)`.
+- A **negative** `int` when `U32(x) < U32(y)`.
+- `0` when both bit patterns are equal.
+- A **positive** `int` when `U32(x) > U32(y)`.
 
-### 4.1. Ví dụ signed khác unsigned
+### 4.1. Signed vs. unsigned example
 
 ```java
 int a = -1;
@@ -141,11 +141,11 @@ System.out.println(Integer.compare(a, b));         // -1.
 System.out.println(Integer.compareUnsigned(a, b)); // 1.
 ```
 
-Với signed, `-1 < 1`. Nhưng theo unsigned, `4_294_967_295 > 1`. Do đó cả hai phép so sánh đều đúng **theo những ý nghĩa khác nhau**.
+Under signed semantics, `-1 < 1`. Under unsigned semantics, `4_294_967_295 > 1`. Hence both comparisons are correct **under different interpretations**.
 
-Một sai lầm là thấy `a` âm rồi kết luận nó “nhỏ hơn” trong mọi giao thức. Nếu tài liệu giao thức nói trường đó là `uint32`, phải dùng đúng unsigned order.
+A common mistake is seeing `a` negative and concluding it is "smaller" in every protocol. If the protocol specifies `uint32`, use unsigned order.
 
-### 4.2. Ví dụ Integer.MIN_VALUE so với Integer.MAX_VALUE
+### 4.2. `Integer.MIN_VALUE` vs. `Integer.MAX_VALUE`
 
 ```java
 int highBitSet = Integer.MIN_VALUE; // U32 = 2147483648.
@@ -156,23 +156,23 @@ boolean greaterAsUnsigned =
 // true.
 ```
 
-Đây là ranh giới giữa hai nửa của không gian 32 bit. Signed order đặt `Integer.MIN_VALUE` thấp nhất; unsigned order đặt nó **ngay sau `Integer.MAX_VALUE`**.
+This marks the boundary between the two halves of the 32-bit space. Signed order puts `Integer.MIN_VALUE` lowest; unsigned order places it **immediately after `Integer.MAX_VALUE`**.
 
-### 4.3. Chỉ kiểm tra dấu của kết quả
+### 4.3. Check only the sign of the result
 
-Không nên xây business logic phụ thuộc `compareUnsigned(x,y) == 1` hoặc `== -1`. Javadoc cam kết **âm/0/dương**, không yêu cầu người dùng suy luận một độ lớn kết quả cụ thể. Dùng:
+Never write business logic depending on `compareUnsigned(x,y) == 1` or `== -1`. Javadoc promises **negative/0/positive**, not a specific magnitude. Write:
 
 ```java
 if (Integer.compareUnsigned(x, y) < 0) {
-    // x đứng trước y theo unsigned order.
+    // x precedes y in unsigned order.
 }
 ```
 
-Đoạn này là snippet trong method với `x/y` đã khai báo.
+This is a snippet inside a method with `x`/`y` already declared.
 
-### 4.4. Phép so sánh cũng có dạng tương đương theo bit
+### 4.4. Bit-level equivalent of the comparison
 
-Đối với những `int` cụ thể, bạn có thể hiểu unsigned comparison bằng cách đảo bit cao nhất của cả hai rồi dùng signed comparison:
+For specific `int` values, you can understand unsigned comparison as flipping the highest bit of both operands and doing a signed comparison:
 
 ```java
 int unsignedOrdering =
@@ -180,17 +180,17 @@ int unsignedOrdering =
                         y ^ Integer.MIN_VALUE);
 ```
 
-Theo two's-complement ordering, kết quả quan hệ có cùng dấu với `Integer.compareUnsigned(x,y)`. Nhưng trong code production, ưu tiên **`compareUnsigned`** vì rõ ý nghĩa và tránh lỗi triển khai tự viết.
+Under two's-complement ordering, the result has the same sign as `Integer.compareUnsigned(x,y)`. In production code, prefer **`compareUnsigned`** for clarity and to avoid bugs in hand-rolled logic.
 
-## 5. Long.compareUnsigned: so sánh theo 64 bit không dấu
+## 5. `Long.compareUnsigned`: 64-bit unsigned comparison
 
-Chữ ký:
+Signature:
 
 ```java
 public static int compareUnsigned(long x, long y)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 long x = -1L; // U64 = 18446744073709551615.
@@ -200,9 +200,9 @@ System.out.println(Long.compare(x, y));          // -1.
 System.out.println(Long.compareUnsigned(x, y));  // 1.
 ```
 
-Điểm quan trọng: số `18_446_744_073_709_551_615` **lớn hơn `Long.MAX_VALUE`**. Java `long` không thể giữ nó dưới dạng signed nonnegative value; vì vậy bạn vẫn giữ nguyên 64 bit trong một `long` và so sánh bằng `Long.compareUnsigned`.
+Crucial point: `18_446_744_073_709_551_615` is **greater than `Long.MAX_VALUE`**. Java `long` cannot store it as a signed non-negative value; therefore you keep all 64 bits inside a `long` and compare via `Long.compareUnsigned`.
 
-### 5.1. Long.MIN_VALUE là 2^63 theo unsigned
+### 5.1. `Long.MIN_VALUE` is `2^63` in unsigned
 
 ```java
 long highBitSet = Long.MIN_VALUE;
@@ -213,9 +213,9 @@ boolean larger =
 // true.
 ```
 
-Đây là một ranh giới hữu ích để kiểm thử: nếu một hàm so sánh unsigned trả kết quả ngược, nó đã có bug ở trường hợp bit dấu.
+This is a useful boundary test: if an unsigned comparator returns the opposite result, it has a bug on the sign-bit boundary.
 
-### 5.2. Sorting danh sách unsigned long
+### 5.2. Sorting a list of unsigned `long`s
 
 ```java
 List<Long> values = new ArrayList<>(
@@ -224,21 +224,21 @@ List<Long> values = new ArrayList<>(
 values.sort(Long::compareUnsigned);
 ```
 
-Sau khi sort, các phần tử theo unsigned tăng dần: 0; Long.MAX_VALUE; Long.MIN_VALUE; -1L (khi in signed phần tử thứ ba và thứ tư là âm, nhưng thứ tự bit theo unsigned là đúng).
+After sorting, elements in ascending unsigned order are: `0`; `Long.MAX_VALUE`; `Long.MIN_VALUE`; `-1L` (when printed signed, the third and fourth appear negative, yet their unsigned bit ordering is exact).
 
-**Không dùng `Long::compare` hoặc default `Long.compareTo`** khi muốn thứ tự của một trường `uint64`. Java Collection comparator tự nhiên đối với `Long` là signed.
+**Never use `Long::compare` or default `Long.compareTo`** when sorting a `uint64` field. Java's natural comparator for `Long` is signed.
 
-## 6. Integer.divideUnsigned: chia 32 bit theo unsigned
+## 6. `Integer.divideUnsigned`: 32-bit unsigned division
 
-Chữ ký:
+Signature:
 
 ```java
 public static int divideUnsigned(int dividend, int divisor)
 ```
 
-Nó trả **thương** của `U32(dividend) / U32(divisor)` dưới dạng **32 bit `int`**.
+It returns the **quotient** of `U32(dividend) / U32(divisor)` as a **32-bit `int`**.
 
-Ví dụ:
+Example:
 
 ```java
 int x = -1;
@@ -252,18 +252,18 @@ System.out.println(Integer.toUnsignedString(unsignedQuotient));
 // 429496729.
 ```
 
-Giải thích:
+Explanation:
 
 ```text
-Signed:    -1 / 10 = 0           (Java chia số nguyên, cắt về 0).
-Unsigned:  4294967295 / 10 = 429496729, dư 5.
+Signed:    -1 / 10 = 0           (Java integer division truncates toward 0).
+Unsigned:  4294967295 / 10 = 429496729, remainder 5.
 ```
 
-Cùng hai bit patterns nhưng khác cách diễn giải số học. Đừng thay `divideUnsigned` bằng `/` khi dữ liệu là unsigned và có thể đặt bit cao nhất.
+Same bit patterns, different arithmetic interpretations. Never replace `divideUnsigned` with `/` when the data is unsigned and the highest bit can be set.
 
-### 6.1. Thương có thể được lưu thành int âm
+### 6.1. The quotient can be stored as a negative `int`
 
-Đặc biệt:
+Special case:
 
 ```java
 int q = Integer.divideUnsigned(-1, 1);
@@ -272,11 +272,11 @@ System.out.println(q);                           // -1.
 System.out.println(Integer.toUnsignedString(q)); // 4294967295.
 ```
 
-Thương toán học là 4.294.967.295; nhưng phương thức trả **`int`**, không phải `long`. Nó trả dãy bit `0xFFFFFFFF`, được `System.out.println(int)` diễn giải signed thành `-1`.
+The mathematical quotient is 4,294,967,295, yet the method returns **`int`**, not `long`. It returns the bit pattern `0xFFFFFFFF`, which `System.out.println(int)` formats signed as `-1`.
 
-Điều này **không có nghĩa phép chia sai hoặc có overflow ngoài contract**. Bạn phải tiếp tục dùng unsigned semantics khi xử lý/hiển thị kết quả.
+This **does not mean the division failed or overflowed outside its contract**. Continue using unsigned semantics when processing or displaying the result.
 
-### 6.2. Divisor âm theo signed vẫn có thể hợp lệ
+### 6.2. A signed-negative divisor can still be valid
 
 ```java
 int dividend = -1; // U32 = 4294967295.
@@ -286,42 +286,42 @@ int quotient = Integer.divideUnsigned(dividend, divisor);
 System.out.println(quotient); // 1.
 ```
 
-Dù `divisor < 0` theo signed, nó **không âm theo unsigned**. Nó là một số lớn và khác 0, hoàn toàn có thể dùng làm divisor.
+Although `divisor < 0` when signed, it is **not negative as unsigned**. It is a huge non-zero number and completely valid as a divisor.
 
-Không viết rule sai `if (divisor <= 0) throw ...` cho dữ liệu unsigned, vì rule ấy loại bỏ cả một nửa miền hợp lệ. Nếu business yêu cầu divisor nằm trong khoảng nhỏ, kiểm tra theo **unsigned bounds** đã quy định.
+Do not write a broken guard `if (divisor <= 0) throw ...` for unsigned data, because that rejects half of the valid range. If business logic requires a small divisor, check against the specified **unsigned bounds**.
 
-### 6.3. Divisor bằng 0
+### 6.3. Divisor equal to 0
 
-Như phép chia nguyên thông thường, `Integer.divideUnsigned(a, 0)` ném `ArithmeticException`. Không phải trả 0, không phải saturate tới MAX và không phải lấy số dư tự động.
+Just like ordinary integer division, `Integer.divideUnsigned(a, 0)` throws `ArithmeticException`. It does not return 0, saturate to MAX, or return the dividend automatically.
 
 ```java
 try {
     int q = Integer.divideUnsigned(7, 0);
 } catch (ArithmeticException error) {
-    // Dữ liệu hoặc điều kiện chia không hợp lệ.
+    // Invalid input data or division condition.
 }
 ```
 
-Trong production, nếu divisor đến từ request hoặc cấu hình, validate `divisor != 0` và nêu lỗi có ngữ cảnh nghiệp vụ. Không cần tìm một “giá trị unsigned đặc biệt” thay cho 0.
+In production, if the divisor comes from a request or configuration, validate `divisor != 0` and raise a domain-contextual error. Do not invent a "special unsigned value" for division by zero.
 
-## 7. Integer.remainderUnsigned: số dư 32 bit theo unsigned
+## 7. `Integer.remainderUnsigned`: 32-bit unsigned remainder
 
-Chữ ký:
+Signature:
 
 ```java
 public static int remainderUnsigned(int dividend, int divisor)
 ```
 
-Nó trả số dư theo phép chia không dấu. Với divisor unsigned khác 0:
+It returns the remainder under unsigned division. For any non-zero unsigned divisor:
 
 ```text
 U32(dividend) = U32(divisor) * U32(quotient) + U32(remainder)
 0 <= U32(remainder) < U32(divisor)
 ```
 
-Đây là **quan hệ số học unsigned**, không phải so sánh signed Java thông thường.
+This is an **unsigned arithmetic relation**, not ordinary Java signed comparison.
 
-Ví dụ:
+Example:
 
 ```java
 int signedRemainder = -1 % 10; // -1.
@@ -331,27 +331,27 @@ System.out.println(signedRemainder);                    // -1.
 System.out.println(Integer.toUnsignedString(unsignedRemainder)); // 5.
 ```
 
-Vì `4_294_967_295 = 10 * 429_496_729 + 5`, số dư unsigned là 5. Toán tử `%` trên `int` lại dùng signed operands và giữ dấu liên quan đến dividend.
+Since `4_294_967_295 = 10 * 429_496_729 + 5`, the unsigned remainder is 5. The `%` operator on `int` uses signed operands and ties the sign to the dividend.
 
-### 7.1. Kết quả dư có thể là int âm khi in signed
+### 7.1. The remainder can print as a negative `int` when signed
 
-Nếu unsigned divisor lớn, số dư hợp lệ theo unsigned có thể mang bit dấu:
+If the unsigned divisor is large, a valid unsigned remainder can have the sign bit set:
 
 ```java
 int dividend = -1;                  // U32 = 4294967295.
 int divisor = Integer.MIN_VALUE;    // U32 = 2147483648.
 
 int remainder = Integer.remainderUnsigned(dividend, divisor);
-// U32(remainder) = 2147483647, trường hợp này vẫn dương.
+// U32(remainder) = 2147483647, which happens to stay positive here.
 ```
 
-Một số dư bất kỳ phải **nhỏ hơn divisor theo unsigned**, nhưng divisor có thể lớn hơn `Integer.MAX_VALUE`, nên về nguyên tắc remainder có thể rơi vào nửa signed-âm tùy dữ liệu. Đừng kiểm tra `remainder >= 0` để xác minh độ hợp lệ; dùng `Integer.compareUnsigned(remainder, divisor) < 0`.
+Any valid remainder must be **unsigned-less than the divisor**, yet the divisor can exceed `Integer.MAX_VALUE`, so in principle the remainder can fall into the signed-negative half depending on inputs. Do not check `remainder >= 0` to verify validity; check `Integer.compareUnsigned(remainder, divisor) < 0`.
 
-### 7.2. Đừng nhầm với Math.floorMod
+### 7.2. Do not confuse with `Math.floorMod`
 
-`Math.floorMod(int,int)` giải quyết mô đun dựa trên giá trị **signed** và quy tắc làm tròn xuống, không phải diễn giải unsigned bit pattern.
+`Math.floorMod(int,int)` computes modulus based on **signed** values and floor rounding, not unsigned bit-pattern interpretation.
 
-Ví dụ với 32-bit high bit:
+Example with the 32-bit high bit set:
 
 ```java
 int x = Integer.MIN_VALUE;
@@ -360,28 +360,28 @@ System.out.println(Math.floorMod(x, 10));            // 2.
 System.out.println(Integer.remainderUnsigned(x, 10)); // 8.
 ```
 
-Ba kết quả là khác nhau:
+All three results differ:
 
-- `x % 10` là remainder có signed dividend âm, ra -8.
-- `floorMod` cho 2 vì diễn giải số signed -2.147.483.648.
-- `remainderUnsigned` cho 8 vì diễn giải cùng bit pattern thành unsigned 2.147.483.648.
+- `x % 10` is the remainder for a negative signed dividend, giving `-8`.
+- `floorMod` gives `2` because it interprets signed `-2,147,483,648`.
+- `remainderUnsigned` gives `8` because it interprets that same bit pattern as unsigned `2,147,483,648`.
 
-**Không thay thế một API bằng API khác chỉ vì mục tiêu “lấy phần dư không âm”.** Chọn theo **ý nghĩa dữ liệu**.
+**Never swap one API for another merely to "get a non-negative remainder".** Choose based on **the data's true semantics**.
 
-## 8. Long.divideUnsigned: chia theo unsigned 64 bit
+## 8. `Long.divideUnsigned`: 64-bit unsigned division
 
-Chữ ký:
+Signature:
 
 ```java
 public static long divideUnsigned(long dividend, long divisor)
 ```
 
-Đặc biệt hữu ích khi gặp unsigned 64-bit values không biểu diễn được bằng signed positive `long`.
+Especially valuable for unsigned 64-bit values that cannot be represented as positive signed `long`.
 
-Ví dụ:
+Example:
 
 ```java
-long bits = -1L; // 2^64 - 1 theo unsigned.
+long bits = -1L; // 2^64 - 1 unsigned.
 
 long quotient = Long.divideUnsigned(bits, 10L);
 long remainder = Long.remainderUnsigned(bits, 10L);
@@ -392,15 +392,15 @@ System.out.println(Long.toUnsignedString(remainder));
 // 5.
 ```
 
-Quan hệ:
+Relation:
 
 ```text
 18446744073709551615 = 10 * 1844674407370955161 + 5
 ```
 
-Nếu dùng `bits / 10L` trực tiếp, Java hiểu `bits == -1L` nên quotient signed là 0 — hoàn toàn khác.
+Using `bits / 10L` directly treats `bits` as `-1L`, giving signed quotient `0` — completely wrong.
 
-### 8.1. Thương Long.divideUnsigned vẫn có thể in âm
+### 8.1. `Long.divideUnsigned` quotient can still print negative
 
 ```java
 long q = Long.divideUnsigned(-1L, 1L);
@@ -409,9 +409,9 @@ System.out.println(q);                       // -1.
 System.out.println(Long.toUnsignedString(q)); // 18446744073709551615.
 ```
 
-Hãy nhìn vào **bit pattern của kết quả**, không chỉ định dạng signed decimal. Khi tiếp tục so sánh hai quotient unsigned, dùng `Long.compareUnsigned`.
+Inspect the **bit pattern of the result**, not just signed decimal formatting. When comparing two unsigned quotients further, use `Long.compareUnsigned`.
 
-### 8.2. Long.MIN_VALUE và divisor 3
+### 8.2. `Long.MIN_VALUE` and divisor `3`
 
 ```java
 long value = Long.MIN_VALUE;
@@ -428,9 +428,9 @@ System.out.println(Long.toUnsignedString(
 // 2.
 ```
 
-Đây là test tốt vì signed `Long.MIN_VALUE` rất âm, nhưng unsigned nó nằm đúng ở 2^63.
+This is a great test because signed `Long.MIN_VALUE` is deeply negative, whereas unsigned it sits at exactly `2^63`.
 
-### 8.3. Divisor mang bit dấu hợp lệ
+### 8.3. A divisor with the sign bit set is valid
 
 ```java
 long numerator = -1L;
@@ -440,20 +440,20 @@ long quotient = Long.divideUnsigned(numerator, divisor);
 // 1.
 
 long remainder = Long.remainderUnsigned(numerator, divisor);
-// Long.MAX_VALUE, tức unsigned 9223372036854775807.
+// Long.MAX_VALUE, i.e. unsigned 9223372036854775807.
 ```
 
-Divisor signed-âm không phải nguyên nhân lỗi: unsigned divisor ở đây là 2^63. Lỗi chia chỉ xuất hiện nếu **bit pattern divisor bằng 0**.
+A signed-negative divisor is not an error: the unsigned divisor here is `2^63`. Division fails only when **the divisor bit pattern is 0**.
 
-## 9. Long.remainderUnsigned: modulo unsigned 64 bit
+## 9. `Long.remainderUnsigned`: 64-bit unsigned modulo
 
-Chữ ký:
+Signature:
 
 ```java
 public static long remainderUnsigned(long dividend, long divisor)
 ```
 
-Nó trả số dư trong **unsigned 64-bit arithmetic**. Không dùng `%` khi dividend hoặc divisor có thể đặt sign bit và giao thức muốn unsigned semantics.
+Returns the remainder in **64-bit unsigned arithmetic**. Never use `%` when either dividend or divisor can have its sign bit set and the protocol requires unsigned semantics.
 
 ```java
 long raw = -1L;
@@ -463,11 +463,11 @@ long unsignedRemainder =
         Long.remainderUnsigned(raw, 10L); // 5.
 ```
 
-Nếu một giá trị `long` đại diện unsigned ID/hash trong protocol, việc lấy bucket bằng `Long.remainderUnsigned(hash, bucketCount)` có thể phù hợp.
+If a `long` represents an unsigned ID or hash in a protocol, mapping to a bucket with `Long.remainderUnsigned(hash, bucketCount)` may be appropriate.
 
-### 9.1. Remainder và quotient luôn là bit patterns kiểu long
+### 9.1. Both remainder and quotient are always `long` bit patterns
 
-Đừng làm:
+Do not write:
 
 ```java
 long q = Long.divideUnsigned(raw, divisor);
@@ -476,15 +476,15 @@ if (q < 0) {
 }
 ```
 
-Lỗi tư duy ở đây: `q < 0` theo signed không có nghĩa quotient **unsigned** vô hiệu. Một thương lớn hơn `Long.MAX_VALUE` được trả thành một `long` có bit cao nhất đặt. Hãy dùng `Long.toUnsignedString(q)` hoặc `Long.compareUnsigned` để đánh giá.
+The bug in this thinking: signed `q < 0` does not mean the **unsigned** quotient is invalid. A quotient exceeding `Long.MAX_VALUE` is returned as a `long` with the highest bit set. Evaluate it using `Long.toUnsignedString(q)` or `Long.compareUnsigned`.
 
-### 9.2. Trường hợp số dư không âm khi divisor nhỏ
+### 9.2. When remainder is non-negative for small divisors
 
-Khi divisor là một số signed dương **nhỏ** (ví dụ 10 hoặc một bucket count dương), unsigned remainder luôn trong `0 .. divisor-1`, vì vậy nó cũng là một `long` không âm. Nhưng với divisor có bit cao nhất đặt, remainder có thể nằm trong miền signed-âm. Vì vậy câu “`remainderUnsigned` luôn trả số không âm khi in bằng System.out.println” là **không chính xác trong mọi trường hợp**.
+When `divisor` is a **small** positive signed number (such as 10 or a positive bucket count), the unsigned remainder always lies in `0 .. divisor-1`, so it is also a non-negative `long`. Yet for a divisor with the sign bit set, the remainder can lie in the signed-negative half. Thus the claim "`remainderUnsigned` always returns a non-negative number when printed with `System.out.println`" is **false in general**.
 
-## 10. Các thuộc tính toán học cần nhớ
+## 10. Mathematical properties to remember
 
-Với độ rộng `w=32` hoặc `w=64`, khi divisor khác 0:
+For bit width `w=32` or `w=64`, with non-zero divisor:
 
 ```text
 UnsignedDividend = UnsignedDivisor * UnsignedQuotient
@@ -492,45 +492,45 @@ UnsignedDividend = UnsignedDivisor * UnsignedQuotient
 0 <= UnsignedRemainder < UnsignedDivisor
 ```
 
-Đây là **số học toán học không giới hạn**; để kiểm chứng trên Java khi w=64 và có số lớn, dùng `BigInteger`, không bắt buộc mọi tích đều nằm trong `long` signed.
+This is **unbounded mathematical arithmetic**; to verify it in Java when `w=64` with large numbers, use `BigInteger`, since not every product fits in signed `long`.
 
-### 10.1. Remainder khi divisor lớn hơn dividend
+### 10.1. Remainder when divisor exceeds dividend
 
-Nếu `Integer.compareUnsigned(a,b) < 0` và b khác 0, thì:
+If `Integer.compareUnsigned(a,b) < 0` and `b != 0`, then:
 
 ```java
 Integer.divideUnsigned(a, b) == 0
 Integer.remainderUnsigned(a, b) == a
 ```
 
-Điều tương tự đúng cho `Long`. Ví dụ `U32(1) < U32(-1)`, nên `Integer.divideUnsigned(1,-1) == 0` và `remainderUnsigned(1,-1)==1`.
+The same holds for `Long`. For example, `U32(1) < U32(-1)`, so `Integer.divideUnsigned(1,-1) == 0` and `remainderUnsigned(1,-1)==1`.
 
-Không dùng signed compare `a < b` để quyết định trường hợp này, vì `b` có thể là signed âm nhưng unsigned rất lớn.
+Never use signed `a < b` to decide this case, because `b` may be signed-negative yet unsigned-huge.
 
-### 10.2. Cộng, trừ, nhân có cùng bit result theo hai cách hiểu modulo 2^w
+### 10.2. Addition, subtraction, and multiplication produce identical bit results modulo `2^w`
 
-Javadoc của `Integer.divideUnsigned` và `Long.divideUnsigned` giải thích rằng trong số học two's complement, ba phép toán **cộng, trừ, nhân** trên cùng bit width tạo kết quả bit-wise giống nhau dù xem operands là signed hay unsigned khi tính **modulo 2^w**. Do đó không có các API riêng `addUnsigned`, `subtractUnsigned` hoặc `multiplyUnsigned` chỉ để thực hiện các phép toán cơ bản ấy.
+Javadoc for `Integer.divideUnsigned` and `Long.divideUnsigned` explains that in two's-complement arithmetic, **addition, subtraction, and multiplication** at the same bit width produce identical bitwise results whether operands are viewed as signed or unsigned **modulo `2^w`**. Therefore there are no separate `addUnsigned`, `subtractUnsigned`, or `multiplyUnsigned` APIs for those basic operations.
 
-Ví dụ:
+Example:
 
 ```java
 int result = -1 + 1;
 System.out.println(result); // 0.
 ```
 
-Đây cũng là phép cộng unsigned `4_294_967_295 + 1` **bị tràn modulo 2^32 thành 0**. Nếu nghiệp vụ **không** cho phép wrap-around, phải dùng kiểu rộng hơn (`long` cho unsigned int) hoặc `BigInteger` (cho unsigned long) và kiểm tra giới hạn.
+This is also the unsigned addition `4_294_967_295 + 1` **wrapping modulo `2^32` to 0**. If business logic **forbids** wrap-around, use a wider type (`long` for unsigned `int`) or `BigInteger` (for unsigned `long`) and check bounds.
 
-### 10.3. Vì sao chia và remainder cần API riêng?
+### 10.3. Why do division and remainder need separate APIs?
 
-Phép chia có đáp án phụ thuộc cách diễn giải số (ví dụ signed -1/10 = 0, unsigned 4294967295/10 = 429496729). Số dư cũng khác. Vì vậy Java cung cấp `divideUnsigned` và `remainderUnsigned` thay vì kỳ vọng toán tử `/`/`%` tự đoán.
+Division yields answers that depend on numeric interpretation (e.g. signed `-1/10 = 0`, unsigned `4294967295/10 = 429496729`). Remainders differ too. Thus Java provides `divideUnsigned` and `remainderUnsigned` rather than expecting `/` and `%` to guess.
 
-### 10.4. Chia cho 0 luôn không hợp lệ
+### 10.4. Division by 0 is always invalid
 
-`Integer.divideUnsigned(x,0)`, `Integer.remainderUnsigned(x,0)`, `Long.divideUnsigned(x,0L)` và `Long.remainderUnsigned(x,0L)` đều ném `ArithmeticException`. Không có định nghĩa kiểu “remainder unsigned của phép chia cho 0 bằng x”.
+`Integer.divideUnsigned(x,0)`, `Integer.remainderUnsigned(x,0)`, `Long.divideUnsigned(x,0L)`, and `Long.remainderUnsigned(x,0L)` all throw `ArithmeticException`. There is no notion of "unsigned remainder mod 0 equals x".
 
-## 11. Hiển thị đúng kết quả: toUnsignedString
+## 11. Formatting results properly: `toUnsignedString`
 
-Nếu bạn muốn lưu giá trị unsigned vào log, JSON, SQL/text, CSV hay HTTP response, phải định dạng đúng:
+If you write unsigned values to logs, JSON, SQL/text, CSV, or HTTP responses, format them properly:
 
 ```java
 int unsigned32Bits = -1;
@@ -542,18 +542,18 @@ String decimal64 = Long.toUnsignedString(unsigned64Bits);
 // "18446744073709551615".
 ```
 
-Không làm:
+Never write:
 
 ```java
 String wrong32 = Integer.toString(unsigned32Bits); // "-1".
 String wrong64 = Long.toString(unsigned64Bits);    // "-1".
 ```
 
-Hai chuỗi sai chỉ là **sai đối với ý nghĩa unsigned**, không phải lỗi của `toString`. Phải chọn đúng format theo hợp đồng dữ liệu.
+Those two strings are **wrong for unsigned semantics**, not bugs in `toString`. Pick the formatter matching the data contract.
 
-### 11.1. Định dạng theo radix
+### 11.1. Formatting with a radix
 
-`Integer.toUnsignedString(int value, int radix)` và `Long.toUnsignedString(long value,int radix)` cho phép hiển thị hệ 2, 8, 10, 16 và các radix hợp lệ khác.
+`Integer.toUnsignedString(int value, int radix)` and `Long.toUnsignedString(long value,int radix)` format in base 2, 8, 10, 16, or other valid radices.
 
 ```java
 int bits = -1;
@@ -566,29 +566,29 @@ System.out.println(Long.toUnsignedString(longBits, 16));
 // ffffffffffffffff.
 ```
 
-Hex display hữu ích với bit masks, packet fields, file formats và debugging. Không nhầm biểu diễn ký tự hex với một kiểu primitive unsigned mới.
+Hex display helps with bit masks, packet fields, file formats, and debugging. Never confuse hex string representation with a new unsigned primitive type.
 
-### 11.2. Không ghi literal unsigned max dưới dạng signed long literal
+### 11.2. Do not write unsigned max as a signed `long` literal
 
-Mẫu này **không hợp lệ**:
+This is **invalid**:
 
 ```java
-// long maxUnsigned = 18446744073709551615L; // Lỗi biên dịch: out of range.
+// long maxUnsigned = 18446744073709551615L; // Compile error: out of range.
 ```
 
-Thay vào đó, nếu cần đúng bit pattern max unsigned 64:
+Instead, if you need the max unsigned64 bit pattern:
 
 ```java
 long maxUnsignedBits =
         Long.parseUnsignedLong("18446744073709551615");
-// raw signed value là -1L.
+// raw signed value is -1L.
 ```
 
-Dữ liệu thực tế thường đến từ network/file hoặc parse input, không cần hardcode literal vượt miền signed.
+Real data usually comes from networks, files, or parsed inputs, eliminating the need to hardcode literals outside the signed range.
 
-## 12. Parse unsigned values: số thập phân lớn nhưng cùng bit
+## 12. Parsing unsigned values: large decimals, same bits
 
-Các API từ Java 8:
+Java 8 APIs:
 
 ```java
 int raw32 = Integer.parseUnsignedInt("4294967295");
@@ -598,40 +598,40 @@ System.out.println(raw32); // -1.
 System.out.println(raw64); // -1.
 ```
 
-Hai giá trị đã được parse đúng theo **unsigned range**, nhưng kết quả Java vẫn là int/long với bit pattern tương ứng. Khi muốn trả lại chuỗi decimal cho người dùng, dùng `toUnsignedString`.
+Both values were parsed accurately within the **unsigned range**, yet Java stores them in `int`/`long` with the corresponding bit patterns. To output decimal text back to users, call `toUnsignedString`.
 
-### 12.1. Giá trị vượt miền được từ chối
+### 12.1. Out-of-range values are rejected
 
 ```java
 Integer.parseUnsignedInt("4294967296");
-// NumberFormatException: vượt 2^32 - 1.
+// NumberFormatException: exceeds 2^32 - 1.
 
 Long.parseUnsignedLong("18446744073709551616");
-// NumberFormatException: vượt 2^64 - 1.
+// NumberFormatException: exceeds 2^64 - 1.
 ```
 
-Đây là **code cố ý gây lỗi**, không phải happy path. Một unsigned parser không được chấp nhận các giá trị ngoài miền, dù bạn có thể parse chuỗi ấy bằng `BigInteger`.
+This is **intentionally failing code**, not a happy path. An unsigned parser must reject out-of-range values, even though `BigInteger` could parse those strings.
 
-### 12.2. Chuỗi có dấu âm không phải unsigned decimal hợp lệ
+### 12.2. Strings with a minus sign are invalid unsigned decimals
 
 ```java
 Long.parseUnsignedLong("-1"); // NumberFormatException.
 ```
 
-`"-1"` **không giống** `"18446744073709551615"` ở mặt hợp đồng đầu vào: chuỗi đầu là một signed decimal âm; chuỗi sau là unsigned decimal tối đa. Dù cả hai có thể tương ứng cùng bit pattern theo một phép chuyển đổi có chủ đích, parser unsigned từ chối dấu âm.
+`"-1"` is **not the same** as `"18446744073709551615"` in input contract: the first is a negative signed decimal; the second is maximum unsigned decimal. Even though both can map to the same bit pattern under an explicit conversion, the unsigned parser rejects the minus sign.
 
-### 12.3. Dùng parse theo radix của format
+### 12.3. Parse using the format's radix
 
 ```java
 int bits = Integer.parseUnsignedInt("ffffffff", 16);
 long longBits = Long.parseUnsignedLong("ffffffffffffffff", 16);
 ```
 
-Cả hai cho raw bit pattern -1. Nếu dữ liệu có tiền tố `0x`, đừng mặc định overload `parseUnsignedInt(...,16)` tự bỏ tiền tố: hãy parse đúng theo định dạng/protocol của ứng dụng, xử lý prefix riêng nếu có.
+Both produce the `-1` bit pattern. If input has a `0x` prefix, do not assume `parseUnsignedInt(...,16)` strips it automatically: parse per application protocol and handle prefixes explicitly.
 
-### 12.4. Round-trip có thể kiểm thử chính xác
+### 12.4. Round-trip can be tested accurately
 
-Đối với raw `int` bất kỳ:
+For any raw `int`:
 
 ```java
 int original = -1;
@@ -640,13 +640,13 @@ int parsed = Integer.parseUnsignedInt(
 boolean sameBits = original == parsed; // true.
 ```
 
-Tương tự `long`. Đây là một cách kiểm tra chắc chắn khi xuất dữ liệu unsigned ra text và đọc lại: **phải round-trip nguyên 32 hoặc 64 bit**, không dựa vào signed decimal được hiển thị.
+Same for `long`. This is a reliable check when serializing unsigned values to text and reading them back: **all 32 or 64 bits must round-trip**, regardless of signed decimal appearance.
 
-## 13. Integer.toUnsignedLong: cầu nối unsigned 32 bit sang long chính xác
+## 13. `Integer.toUnsignedLong`: exact bridge from 32-bit unsigned to `long`
 
-Java `long` signed có tối đa `Long.MAX_VALUE`, lớn hơn rất nhiều so với `2^32 - 1`. Vì vậy toàn bộ unsigned 32-bit range **biểu diễn chính xác được dưới dạng long không âm**.
+Signed Java `long` has maximum `Long.MAX_VALUE`, vastly larger than `2^32 - 1`. Hence the entire 32-bit unsigned range **is exactly representable as non-negative `long` values**.
 
-API từ Java 8:
+Java 8 API:
 
 ```java
 int raw = -1;
@@ -655,14 +655,14 @@ long unsignedValue = Integer.toUnsignedLong(raw);
 System.out.println(unsignedValue); // 4294967295.
 ```
 
-Đây là lựa chọn tốt khi bạn muốn:
+This is ideal when you want to:
 
-- Tính toán một trường `uint32` trong miền không dấu nhưng không muốn thao tác bit patterns.
-- Kết hợp với arithmetic trên `long` và kiểm tra range.
-- Serialize ra decimal mà vẫn chính xác trong Java.
-- Lấy giá trị không âm từ 4 bytes được nạp vào `int`.
+- Perform arithmetic on a `uint32` field in the unsigned range without raw bit manipulation.
+- Combine with `long` arithmetic and range checks.
+- Serialize accurately to decimal in Java.
+- Obtain a non-negative value from 4 bytes loaded into an `int`.
 
-### 13.1. Cast thông thường là sai cho giá trị int âm
+### 13.1. Ordinary casting is wrong for negative `int`s
 
 ```java
 int raw = -1;
@@ -671,20 +671,20 @@ long signExtended = (long) raw;              // -1.
 long zeroExtended = Integer.toUnsignedLong(raw); // 4294967295.
 ```
 
-Cast `(long)raw` là **sign extension**; nó giữ ý nghĩa signed của raw. Còn `toUnsignedLong` thực hiện **zero extension**, giữ 32 bit thấp và đặt 32 bit cao thành 0.
+`(long)raw` performs **sign extension**, preserving the raw signed value. `toUnsignedLong` performs **zero extension**, preserving the lower 32 bits and setting the upper 32 bits to 0.
 
-Tương đương trong trường hợp cần hiểu bit:
+Bit-level equivalent when understanding bits:
 
 ```java
 long masked = raw & 0xFFFF_FFFFL;
-// Cùng kết quả với Integer.toUnsignedLong(raw).
+// Same result as Integer.toUnsignedLong(raw).
 ```
 
-Ưu tiên `toUnsignedLong` vì ý nghĩa trực tiếp hơn.
+Prefer `toUnsignedLong` because its intent is direct.
 
-### 13.2. Khi có thể tính phép chia unsigned int bằng long arithmetic?
+### 13.2. When can unsigned `int` division use `long` arithmetic?
 
-Nếu bạn đã chuyển **cả hai operands** sang `long` không âm bằng `Integer.toUnsignedLong`, phép `/` và `%` trên `long` có cùng kết quả toán học với chia/remainder unsigned 32 bit:
+If you convert **both operands** to non-negative `long` using `Integer.toUnsignedLong`, `/` and `%` on `long` give the same mathematical results as 32-bit unsigned division/remainder:
 
 ```java
 int rawDividend = -1;
@@ -697,11 +697,11 @@ long quotient = a / b;  // 429496729.
 long remainder = a % b; // 5.
 ```
 
-Nhưng nếu chỉ cast dividend còn để divisor với signed semantics, bạn có thể sai. Nếu không cần kiểu rộng cho downstream, `Integer.divideUnsigned`/`remainderUnsigned` thể hiện hợp đồng rõ ràng và ít cơ hội cast sai hơn.
+Yet if you convert only the dividend and leave the divisor signed, bugs appear. When downstream code does not need a wider type, `Integer.divideUnsigned`/`remainderUnsigned` state the contract clearly with fewer chances for casting mistakes.
 
-### 13.3. Đổi ngược từ long unsigned 32 bit về int raw
+### 13.3. Converting back from unsigned 32-bit `long` to raw `int`
 
-Khi caller cung cấp `long` trong miền 0..4294967295, bạn có thể kiểm tra:
+When a caller supplies a `long` in `0..4294967295`, validate first:
 
 ```java
 if (value < 0 || value > 0xFFFF_FFFFL) {
@@ -710,13 +710,13 @@ if (value < 0 || value > 0xFFFF_FFFFL) {
 int bits = (int) value;
 ```
 
-Đây là snippet trong method với `long value`. `(int) value` sau validation trả raw 32 bit đúng. Không bỏ kiểm tra nếu nguồn có thể chứa long âm hoặc lớn hơn miền uint32.
+This snippet belongs in a method with `long value`. `(int) value` after validation produces the right 32 raw bits. Never skip the check if the source can hold negative or above-`uint32` `long`s.
 
-## 14. Unsigned long và BigInteger: khi cần một số dương thật sự
+## 14. Unsigned `long` and `BigInteger`: when a true positive number is needed
 
-Unsigned 64-bit tối đa `18_446_744_073_709_551_615`, lớn hơn signed `Long.MAX_VALUE = 9_223_372_036_854_775_807`. Không có một primitive signed rộng hơn `long` trong Java để biểu diễn **đầy đủ** miền unsigned long dưới dạng không âm.
+64-bit unsigned max is `18_446_744_073_709_551_615`, exceeding signed `Long.MAX_VALUE = 9_223_372_036_854_775_807`. Java has no signed primitive wider than `long` to represent the **entire** unsigned `long` range as non-negative.
 
-Khi nghiệp vụ cần số nguyên toán học không âm thực sự, dùng `java.math.BigInteger`:
+When business logic needs true non-negative mathematical integers, use `java.math.BigInteger`:
 
 ```java
 long raw = -1L;
@@ -728,18 +728,18 @@ System.out.println(unsigned);
 // 18446744073709551615.
 ```
 
-**Không dùng `BigInteger.valueOf(raw)`** nếu muốn unsigned semantics:
+**Never use `BigInteger.valueOf(raw)`** if unsigned semantics are intended:
 
 ```java
 BigInteger wrongForUnsigned = BigInteger.valueOf(-1L);
 // -1.
 ```
 
-Cả hai đều hợp lệ theo ý nghĩa riêng; phải chọn theo nguồn dữ liệu.
+Each is valid under its own contract; choose based on the data source.
 
-### 14.1. Chuyển qua byte array với signum dương
+### 14.1. Converting from a byte array with positive signum
 
-Nếu bạn có chính xác 8 bytes mạng biểu diễn một unsigned 64-bit number, có thể tạo:
+If you have 8 network bytes representing a 64-bit unsigned integer, construct:
 
 ```java
 byte[] bytes = {
@@ -751,11 +751,11 @@ BigInteger value = new BigInteger(1, bytes);
 // 18446744073709551615.
 ```
 
-Ở constructor `new BigInteger(signum, magnitude)`, `signum=1` yêu cầu số dương và `magnitude` là độ lớn dạng big-endian bytes. Nếu protocol là little-endian, phải sắp xếp bytes đúng trước khi giải mã; đừng nhầm signedness với endianness.
+In `new BigInteger(signum, magnitude)`, `signum=1` specifies a positive number and `magnitude` holds big-endian magnitude bytes. If the protocol is little-endian, reorder bytes before decoding; do not confuse signedness with endianness.
 
-### 14.2. So sánh/ký tự/chia khi dùng BigInteger
+### 14.2. Comparing and dividing with `BigInteger`
 
-Nếu cả hai unsigned longs đã được chuyển thành `BigInteger` không âm:
+Once both unsigned `long`s are converted to non-negative `BigInteger`s:
 
 ```java
 BigInteger numerator =
@@ -767,15 +767,15 @@ int order = numerator.compareTo(denominator);
 BigInteger[] qr = numerator.divideAndRemainder(denominator);
 ```
 
-Đây là code minh họa với `long rawA/rawB` và `denominator.signum()!=0`. Kết quả tương thích về số học với `Long.compareUnsigned` và `Long.divideUnsigned/Long.remainderUnsigned` sau khi ta diễn giải raw quotients/remainders thành unsigned.
+This illustrates `long rawA`/`rawB` with `denominator.signum()!=0`. Results match `Long.compareUnsigned` and `Long.divideUnsigned`/`Long.remainderUnsigned` arithmetically once raw quotients/remainders are interpreted as unsigned.
 
-Dùng BigInteger khi **vượt khỏi miền 64-bit**, cần biểu diễn nonnegative decimal nhiều thao tác, hoặc cần arithmetic chính xác không wrap. Không dùng BigInteger chỉ để thay một `Long.compareUnsigned` đơn giản trong hot path nếu không có yêu cầu.
+Use `BigInteger` when **exceeding 64 bits**, performing multi-step non-negative decimal arithmetic, or needing exact non-wrapping arithmetic. Do not replace a simple `Long.compareUnsigned` in a hot path with `BigInteger` unnecessarily.
 
-## 15. Byte/Short không dấu và width conversion
+## 15. Unsigned `byte`/`short` and width conversion
 
-Mặc dù đề bài tập trung vào Integer/Long, dữ liệu binary thường có field 8 hoặc 16 bit unsigned.
+Although the title focuses on `Integer`/`Long`, binary data frequently contains 8- or 16-bit unsigned fields.
 
-### 15.1. Dùng các API chuyển đổi hiện đại
+### 15.1. Using modern conversion APIs
 
 ```java
 byte rawByte = (byte) 0xFF;
@@ -788,11 +788,11 @@ System.out.println(unsigned8);  // 255.
 System.out.println(unsigned16); // 65535.
 ```
 
-Các API chuyển đổi này có từ Java 8. Chúng rõ ý nghĩa hơn việc tự viết `rawByte & 0xFF` hoặc `rawShort & 0xFFFF` khi không cần làm việc với masks.
+These conversion APIs have existed since Java 8. They express intent better than `rawByte & 0xFF` or `rawShort & 0xFFFF` when you are not manipulating bitmasks directly.
 
-### 15.2. CompareUnsigned cho Byte/Short ở JDK mới
+### 15.2. `compareUnsigned` for `Byte`/`Short` in newer JDKs
 
-`Byte.compareUnsigned` và `Short.compareUnsigned` xuất hiện **từ Java 9**, không phải Java 8 gốc. Nếu cần tương thích source level Java 8, bạn có thể zero-extend sang `int` rồi dùng `Integer.compare`:
+`Byte.compareUnsigned` and `Short.compareUnsigned` arrived **in Java 9**, not Java 8. When Java 8 source compatibility is required, zero-extend to `int` and call `Integer.compare`:
 
 ```java
 int a = Byte.toUnsignedInt(rawByteA);
@@ -800,11 +800,11 @@ int b = Byte.toUnsignedInt(rawByteB);
 int order = Integer.compare(a, b);
 ```
 
-Đây là snippet với hai `byte` đã khai báo. Vì giá trị đã nằm trong 0..255, signed comparison trên `int` là đúng cho unsigned byte values. Phân biệt **phiên bản có API** giúp code không vô tình fail khi biên dịch `--release 8`.
+This snippet assumes two declared `byte`s. Because both values lie in `0..255`, signed `int` comparison matches unsigned byte ordering. Distinguishing **which JDK introduced each API** prevents accidental failures when compiling with `--release 8`.
 
-### 15.3. ByteBuffer đọc int/long raw bits
+### 15.3. `ByteBuffer` reading raw `int`/`long` bits
 
-Một giao thức có thể lưu 4 bytes unsigned trong network order. `ByteBuffer.getInt()` trả signed `int` có cùng bit pattern:
+A protocol may store 4 unsigned bytes in network order. `ByteBuffer.getInt()` returns a signed `int` with the same bit pattern:
 
 ```java
 byte[] bytes = {
@@ -818,27 +818,27 @@ long unsigned = Integer.toUnsignedLong(raw);
 // 4294967295.
 ```
 
-`ByteBuffer` mặc định sử dụng big-endian. Nếu giao thức đòi little-endian, phải gọi `order(ByteOrder.LITTLE_ENDIAN)`. **Endianness** điều khiển thứ tự bytes; **unsignedness** điều khiển cách diễn giải giá trị số sau khi đã ghép bytes. Đây là hai vấn đề khác nhau.
+`ByteBuffer` defaults to big-endian. If the protocol requires little-endian, call `order(ByteOrder.LITTLE_ENDIAN)`. **Endianness** governs byte order; **unsignedness** governs numeric interpretation once bytes are assembled. These are two orthogonal concerns.
 
-## 16. Shift và bitwise: >>> không đồng nghĩa phép chia unsigned tổng quát
+## 16. Shifts and bitwise ops: `>>>` is not general unsigned division
 
-Java có hai toán tử dịch phải:
+Java has two right-shift operators:
 
-- `>>`: arithmetic right shift, giữ bit dấu.
-- `>>>`: logical right shift, chèn 0 vào bit cao.
+- `>>`: arithmetic right shift, preserving the sign bit.
+- `>>>`: logical right shift, inserting 0s into high bits.
 
-Ví dụ:
+Example:
 
 ```java
 System.out.println(-1 >> 1);   // -1.
 System.out.println(-1 >>> 1);  // 2147483647.
 ```
 
-Với 32 bit `-1`, phép `>>> 1` tương ứng phép chia unsigned cho 2 và lấy phần nguyên. Đây là trường hợp đặc biệt vì divisor là lũy thừa của 2.
+For 32-bit `-1`, `>>> 1` equals unsigned integer division by 2. That is a special case because the divisor is a power of 2.
 
-### 16.1. Khi divisor bằng 2^k
+### 16.1. When the divisor equals `2^k`
 
-Trong arithmetic unsigned, chia cho 2^k tương ứng dịch phải logical k bit:
+In unsigned arithmetic, dividing by `2^k` matches logical right shift by `k` bits:
 
 ```java
 int raw = -1;
@@ -849,11 +849,11 @@ int shifted = raw >>> 3;
 boolean sameBits = q == shifted; // true.
 ```
 
-Nhưng **không** thể thay chia cho 10 bằng dịch phải một số bit nào đó. Đừng tự viết bit hack nếu divisor tùy ý; sử dụng `divideUnsigned`.
+Yet you **cannot** replace dividing by 10 with any bit shift. Never invent bit hacks for general divisors; call `divideUnsigned`.
 
-### 16.2. Remainder với power-of-two divisor
+### 16.2. Remainder with power-of-two divisors
 
-Khi divisor là một lũy thừa của 2 và nhỏ hơn 2^w, unsigned remainder tương ứng giữ những bit thấp:
+When the divisor is a power of 2 less than `2^w`, unsigned remainder matches keeping low bits:
 
 ```java
 int raw = -1;
@@ -863,15 +863,15 @@ System.out.println(rem);          // 15.
 System.out.println(raw & 0x0F);   // 15.
 ```
 
-Nhưng khi divisor không phải lũy thừa của 2, dùng phép AND mask như `raw & (divisor-1)` **không** nói chung tương đương remainder. Trong code production, dùng `Integer.remainderUnsigned`/`Long.remainderUnsigned` cho độ rõ, trừ khi bạn có benchmark và case đặc biệt được kiểm chứng.
+When the divisor is not a power of 2, masking like `raw & (divisor-1)` is **not** equivalent to remainder in general. In production code, prefer `Integer.remainderUnsigned`/`Long.remainderUnsigned` for clarity unless benchmarks and special constraints justify bit tricks.
 
-### 16.3. Shift distance có quy tắc riêng
+### 16.3. Shift distance has its own rules
 
-Java chỉ dùng 5 bit thấp của shift distance cho `int` và 6 bit thấp cho `long`. Nghĩa là `x >>> 32` với `int` thực chất như dịch 0 bit, **không** phải kết quả unsigned division cho 2^32. Đừng viết code nhận shift distance chưa validate rồi suy ra phép chia/nhân bằng lũy thừa vô hạn.
+Java uses only the lower 5 bits of the shift distance for `int` and the lower 6 bits for `long`. That means `x >>> 32` on an `int` actually shifts by 0 bits, **not** unsigned division by `2^32`. Never accept unvalidated shift counts and expect division/multiplication by arbitrary powers of two.
 
-## 17. Unsigned sorting trong Collection và data processing
+## 17. Unsigned sorting in Collections and data processing
 
-Default sort trên `Integer` và `Long` là signed order:
+Default sorting on `Integer` and `Long` uses signed order:
 
 ```java
 List<Integer> ids = new ArrayList<>(
@@ -880,15 +880,15 @@ List<Integer> ids = new ArrayList<>(
 ids.sort(Integer::compareUnsigned);
 ```
 
-Khi định dạng unsigned, thứ tự là:
+When formatted as unsigned, the order is:
 
 ```text
 0,1,2147483647,2147483648,4294967295
 ```
 
-Các giá trị có bit cao nhất bằng 1 được đặt **sau** mọi giá trị 0..Integer.MAX_VALUE, đúng unsigned order.
+Values with the highest bit set are placed **after** all `0..Integer.MAX_VALUE` values, matching unsigned order.
 
-### 17.1. Stream.sorted và comparator
+### 17.1. `Stream.sorted` and comparators
 
 ```java
 List<String> ordered =
@@ -898,36 +898,36 @@ List<String> ordered =
                 .toList();
 ```
 
-Dùng Java 17+ vì `Stream.toList()` có từ Java 16. Với Java 8 gốc, dùng `collect(Collectors.toList())`. `Integer::compareUnsigned` có từ Java 8 nên cả hai cách chỉ khác terminal collection API.
+Requires Java 17+ because `Stream.toList()` arrived in Java 16. On Java 8, use `collect(Collectors.toList())`. `Integer::compareUnsigned` has existed since Java 8, so only the terminal collector differs.
 
-### 17.2. Arrays.sort(int[]) mặc định theo signed order
+### 17.2. `Arrays.sort(int[])` defaults to signed order
 
-`Arrays.sort(int[])` không tự chọn unsigned semantics. Nếu bạn sort một mảng primitive `int[]` và muốn unsigned order, cần một chiến lược riêng, ví dụ chuyển sang `Integer[]` với comparator rõ ràng, hoặc thiết kế primitive sorting/bit transform đã kiểm thử.
+`Arrays.sort(int[])` does not automatically support unsigned semantics. To sort a primitive `int[]` in unsigned order, use an explicit strategy such as converting to `Integer[]` with a comparator, or a tested bit-transform/primitive sort.
 
-Không viết:
+Do not write:
 
 ```java
 int[] ids = {-1, 0, 1};
 Arrays.sort(ids);
-// Kết quả signed: [-1, 0, 1], không phải unsigned order.
+// Signed result: [-1, 0, 1], not unsigned order.
 ```
 
-Nếu dùng `Arrays.compareUnsigned` cho mảng, lưu ý API này có từ **Java 9**, và nó là **so sánh thứ tự từ điển các mảng**, không phải thuật toán tự động sắp xếp từng phần tử.
+If using `Arrays.compareUnsigned` on arrays, note it arrived in **Java 9** and performs **lexicographical array comparison**, not element sorting.
 
-### 17.3. TreeSet và HashMap không dùng cùng nghĩa thứ tự
+### 17.3. `TreeSet` and `HashMap` do not share the same notion of order
 
-Một `TreeSet<Integer>` với default comparator dùng signed ordering. Nếu cần unsigned order:
+A `TreeSet<Integer>` with its default comparator uses signed order. For unsigned order:
 
 ```java
 NavigableSet<Integer> ordered =
         new TreeSet<>(Integer::compareUnsigned);
 ```
 
-Ngược lại `HashMap`/`HashSet` dùng equality/hash, không có khái niệm thứ tự signed/unsigned đối với key. `Integer.equals` so bit pattern; một raw `-1` chỉ là một key, còn cách hiển thị/so sánh thứ tự là chính sách khác.
+By contrast, `HashMap`/`HashSet` use equality and hashing, with no signed/unsigned key ordering. `Integer.equals` compares bit patterns; raw `-1` is simply one key, while display and sorting order are separate policies.
 
-## 18. Ứng dụng thực tế: chia bucket bằng remainderUnsigned
+## 18. Practical application: bucket partitioning with `remainderUnsigned`
 
-Khi một key đã được ánh xạ thành một `int` gồm các bit hash, bạn thường muốn bucket index thuộc `0..bucketCount-1`.
+When a key has been hashed to an `int` of hash bits, you often want a bucket index in `0..bucketCount-1`.
 
 ```java
 static int bucketFor(int rawHash, int bucketCount) {
@@ -939,9 +939,9 @@ static int bucketFor(int rawHash, int bucketCount) {
 }
 ```
 
-Vì `bucketCount` được validate là một `int` dương, unsigned divisor cũng là cùng số. Số dư nằm trong `0..bucketCount-1` và có thể được dùng làm array index.
+Because `bucketCount` is validated as a positive `int`, its unsigned divisor value is identical. The remainder stays in `0..bucketCount-1` and is safe as an array index.
 
-Ví dụ:
+Example:
 
 ```java
 int rawHash = Integer.MIN_VALUE;
@@ -949,7 +949,7 @@ int bucket = Integer.remainderUnsigned(rawHash, 10);
 // 8.
 ```
 
-So sánh:
+Comparison:
 
 ```text
 rawHash                  = -2147483648 (signed)
@@ -959,39 +959,39 @@ U32(rawHash)              = 2147483648
 U32(rawHash) % 10         = 8
 ```
 
-**Không có “modulo đúng duy nhất”** nếu chưa xác định có đang băm một signed integer hay lấy bucket từ unsigned hash bits. Với raw hash 32 bit được coi unsigned, `remainderUnsigned` trực tiếp biểu thị ý định.
+**There is no single "correct modulo"** without knowing whether you are hashing a signed integer or extracting a bucket from unsigned hash bits. For 32-bit raw hashes treated as unsigned, `remainderUnsigned` expresses intent directly.
 
-### 18.1. Đừng kỳ vọng tự đảm bảo phân phối đều
+### 18.1. Do not expect uniform distribution automatically
 
-Nếu giá trị hash không phân bố đều hoặc bucketCount không chia hết kích thước không gian 2^32, modulo có thể có bias. `remainderUnsigned` **chỉ tính toán đúng số dư**, không tự cải thiện chất lượng hash hoặc bảo đảm uniform distribution.
+If hashes are skewed or `bucketCount` does not evenly divide `2^32`, modulo introduces bias. `remainderUnsigned` **only computes the mathematical remainder**—it does not improve hash quality or guarantee uniform distribution.
 
-Khi các đối tượng được phân vùng giữa nhiều máy, cần thêm quy tắc stability của hash function, thay đổi số bucket, consistent hashing và protocol chung; unsigned remainder chỉ là một bước.
+When partitioning across nodes, also consider hash stability, bucket resizing, consistent hashing, and cluster protocols; unsigned remainder is just one building block.
 
-### 18.2. Cẩn thận với Math.abs(hash)
+### 18.2. Beware `Math.abs(hash)`
 
-`Math.abs(Integer.MIN_VALUE)` vẫn là `Integer.MIN_VALUE` vì miền signed `int` không chứa 2^31 dưới dạng số dương. Do đó dùng `Math.abs(hash) % bucketCount` có thể còn âm, gây index lỗi.
+`Math.abs(Integer.MIN_VALUE)` stays `Integer.MIN_VALUE` because signed `int` cannot hold `2^31` positively. Thus `Math.abs(hash) % bucketCount` can remain negative and trigger out-of-bounds index errors.
 
-Đối với unsigned bits, `Integer.remainderUnsigned(hash,bucketCount)` không có bẫy này. Nếu yêu cầu signed modulo không âm, `Math.floorMod(hash,bucketCount)` có nghĩa khác, không được đánh tráo.
+For unsigned bits, `Integer.remainderUnsigned(hash,bucketCount)` avoids this trap. If non-negative signed modulo is desired, `Math.floorMod(hash,bucketCount)` has distinct semantics and must not be swapped arbitrarily.
 
-### 18.3. BucketCount hợp lệ phải được validate
+### 18.3. Validate `bucketCount` properly
 
-`bucketCount==0` làm unsigned remainder ném `ArithmeticException`. `bucketCount < 0` tuy là unsigned divisor rất lớn nhưng không có ý nghĩa là “số bucket âm” đối với Java arrays. Validate `bucketCount > 0` trước khi tính index.
+`bucketCount==0` makes unsigned remainder throw `ArithmeticException`. `bucketCount < 0` is a huge unsigned divisor that makes no sense as a "negative bucket count" for Java arrays. Always validate `bucketCount > 0` before computing indices.
 
-## 19. Ranh giới giao thức: unsigned không phải kiểu dữ liệu mới
+## 19. Protocol boundaries: unsigned is not a new type
 
-Một field 32 bit trong file có thể được document là uint32, nhưng trong code Java bạn vẫn khai báo `int`. Việc **đúng về nghĩa** phụ thuộc các điểm tiếp nối:
+A 32-bit file field may be documented as `uint32`, yet in Java code you still declare `int`. **Semantic correctness** depends on every boundary:
 
-1. **Đọc bytes:** diễn giải đúng byte order và bit width.
-2. **So sánh:** `Integer.compareUnsigned` hoặc `Long.compareUnsigned`.
-3. **Chia và modulo:** `divideUnsigned`, `remainderUnsigned` tương ứng.
-4. **Hiển thị:** `toUnsignedString` hoặc chuyển rộng đúng cách.
-5. **Parse input:** `parseUnsignedInt/Long`, kiểm tra range.
-6. **Lưu trữ/transport:** chọn kiểu hoặc format hỗ trợ đủ miền.
-7. **Viết tests:** có sign-bit-set cases và divisor boundary.
+1. **Reading bytes:** apply right byte order and bit width.
+2. **Comparing:** `Integer.compareUnsigned` or `Long.compareUnsigned`.
+3. **Dividing and modulo:** `divideUnsigned`, `remainderUnsigned` respectively.
+4. **Displaying:** `toUnsignedString` or proper widening.
+5. **Parsing input:** `parseUnsignedInt/Long` with range checking.
+6. **Storage/transport:** pick types/formats covering the full range.
+7. **Writing tests:** cover sign-bit-set cases and divisor boundaries.
 
-### 19.1. Đọc long unsigned từ 8 bytes
+### 19.1. Reading unsigned `long` from 8 bytes
 
-Ví dụ:
+Example:
 
 ```java
 byte[] payload = {
@@ -1003,163 +1003,163 @@ String unsignedDecimal = Long.toUnsignedString(raw);
 // "18446744073709551615".
 ```
 
-Nếu một API JSON khác nhận số dưới dạng JavaScript `Number`, những nguyên lớn hơn 2^53-1 không được đảm bảo chính xác nguyên dạng. Với unsigned 64-bit, nên cân nhắc **serialize decimal dưới dạng chuỗi** và parse với logic hỗ trợ 64-bit unsigned hoặc BigInt/BigInteger ở phía nhận.
+If an external JSON API parses numbers as JavaScript `Number`, integers above `2^53-1` lose exact representation. For 64-bit unsigned values, consider **serializing decimals as strings** and parsing with 64-bit unsigned or `BigInt`/`BigInteger` support on the receiver.
 
-### 19.2. Database signed BIGINT không chứa toàn miền unsigned 64
+### 19.2. Signed database `BIGINT` does not fit the full unsigned64 range
 
-Một cột SQL `BIGINT` signed thông thường có miền gần tương ứng signed long; không thể trực tiếp lưu mọi uint64 như số dương. Có thể dùng decimal/numeric type đủ precision hoặc lưu bit pattern/chuỗi với contract rõ.
+A typical SQL signed `BIGINT` column roughly matches signed `long`; it cannot directly store every `uint64` as a positive number. Use a wide enough `DECIMAL`/`NUMERIC` type or store bit patterns/strings under an explicit contract.
 
-Không ghi `Long.toUnsignedString(raw)` vào signed BIGINT rồi giả định cơ sở dữ liệu tự mở rộng miền. Cũng không lấy raw `-1` lưu vào cột signed rồi mong báo cáo SQL biết nó đại diện 2^64-1 nếu chưa có quy ước.
+Never write `Long.toUnsignedString(raw)` into a signed `BIGINT` expecting the database to widen the range automatically. Nor store raw `-1` in a signed column expecting SQL reports to know it means `2^64-1` without an explicit convention.
 
-### 19.3. ID/sequence number wrapping cần protocol riêng
+### 19.3. Wrapping ID/sequence numbers need protocol-specific logic
 
-Một sequence number unsigned thường tăng rồi **wrap từ MAX về 0**. `compareUnsigned` cung cấp **unsigned total order**, không tự giải quyết **cửa sổ wrap-around** cho giao thức mạng.
+Unsigned sequence numbers frequently increment and **wrap from `MAX` to `0`**. `compareUnsigned` provides an **unsigned total order**, not **wrap-around window ordering** for network protocols.
 
-Ví dụ, nếu counter vừa wrap: unsigned MAX → 0, việc hỏi “0 có mới hơn MAX không?” phụ thuộc quy tắc sequence-window của giao thức, **không thể chỉ dùng** `compareUnsigned(0, -1) > 0` (nó false vì 0 nhỏ hơn MAX theo unsigned). Nếu protocol định nghĩa thứ tự tuần hoàn, phải xây logic modular ordering riêng và nêu giới hạn khoảng cách rõ.
+For instance, if a counter just wrapped `unsigned MAX → 0`, asking "is 0 newer than MAX?" depends on the protocol's sequence window, **not** `compareUnsigned(0, -1) > 0` (which is `false` because 0 is numerically less than unsigned MAX). If a protocol defines cyclic ordering, implement modular window logic with explicit distance limits.
 
-### 19.4. Unsigned không có nghĩa thông tin được mã hóa hoặc bí mật
+### 19.4. Unsigned does not imply encryption or secrecy
 
-Unsigned comparison/division là số học bit pattern, không phải biện pháp bảo mật. Không dùng nó để tự tạo hash có khả năng chống tấn công, không tuyên bố các phương thức unsigned chạy constant-time hoặc mã hóa thông tin. Với security-sensitive algorithms, theo API/provider và kiểm toán chuyên biệt.
+Unsigned comparison and division are bit-pattern arithmetic, not security mechanisms. Never use them to build attack-resistant hashes, nor claim unsigned methods run in constant time or conceal values. For security-sensitive algorithms, follow cryptographic providers and specialized audits.
 
-## 20. Các lỗi hay gặp và cách sửa
+## 20. Common mistakes and fixes
 
-### Lỗi 1. Tưởng int và long đã có primitive unsigned riêng
+### Mistake 1. Thinking `int` and `long` already have unsigned primitive counterparts
 
-**Sai:** `uint`/`ulong` không phải primitive Java. **Đúng:** giữ bits trong `int/long`, sử dụng API unsigned đúng phép toán.
+**Wrong:** `uint`/`ulong` are not Java primitives. **Fix:** keep bits in `int`/`long` and use unsigned API helpers for each operation.
 
-### Lỗi 2. Dùng dấu của biến raw để kiểm tra dữ liệu xấu
+### Mistake 2. Using a raw variable's sign to reject bad data
 
-**Sai:** thấy `raw < 0` rồi bác bỏ một uint32 từ network. **Sửa:** xác định protocol unsigned, dùng `toUnsignedLong` hoặc format/compare tương ứng.
+**Wrong:** seeing `raw < 0` and rejecting a `uint32` from the network. **Fix:** check the unsigned protocol spec, use `toUnsignedLong`, or format/compare as unsigned.
 
-### Lỗi 3. Dùng `Integer.compare` thay compareUnsigned cho uint32
+### Mistake 3. Using `Integer.compare` instead of `compareUnsigned` for `uint32`
 
-Một raw signed -1 được xếp trước 1 thay vì sau. **Sửa:** dùng `Integer.compareUnsigned`.
+Signed `-1` gets sorted before `1` instead of after. **Fix:** use `Integer.compareUnsigned`.
 
-### Lỗi 4. Dùng `Long.compare` thay compareUnsigned cho uint64
+### Mistake 4. Using `Long.compare` instead of `compareUnsigned` for `uint64`
 
-Giá trị raw long âm có thể đại diện unsigned rất lớn. **Sửa:** dùng `Long.compareUnsigned`.
+Negative raw `long`s can represent huge unsigned numbers. **Fix:** use `Long.compareUnsigned`.
 
-### Lỗi 5. Dựa vào kết quả compareUnsigned luôn bằng -1/0/1
+### Mistake 5. Relying on `compareUnsigned` returning strictly `-1`/`0`/`1`
 
-Javadoc bảo đảm âm/0/dương. **Sửa:** kiểm tra `<0`, `==0`, `>0` thay vì suy đoán magnitude.
+Javadoc guarantees negative/0/positive only. **Fix:** test `<0`, `==0`, `>0` rather than exact magnitudes.
 
-### Lỗi 6. Dùng `/` khi input thực sự là unsigned
+### Mistake 6. Using `/` when inputs are truly unsigned
 
-`-1 / 10 = 0` không phải `U32(-1) / 10 = 429496729`. **Sửa:** `Integer.divideUnsigned` hoặc tính trên long đã zero-extend chính xác.
+`-1 / 10 = 0`, not `U32(-1) / 10 = 429496729`. **Fix:** `Integer.divideUnsigned` or zero-extend both operands to `long` accurately.
 
-### Lỗi 7. Dùng `%` khi input thực sự là unsigned
+### Mistake 7. Using `%` when inputs are truly unsigned
 
-`-1 % 10 = -1`, unsigned remainder là 5. **Sửa:** `Integer.remainderUnsigned`.
+`-1 % 10 = -1`, whereas unsigned remainder is `5`. **Fix:** `Integer.remainderUnsigned`.
 
-### Lỗi 8. Dùng `Math.floorMod` vì tưởng đó là unsigned modulo
+### Mistake 8. Using `Math.floorMod` thinking it is unsigned modulo
 
-Floor mod của signed negative không nhất thiết bằng modulo của unsigned bits. **Sửa:** dùng đúng remainderUnsigned theo đặc tả giao thức.
+Floor mod of a signed negative number does not generally match unsigned bit remainder. **Fix:** use `remainderUnsigned` per protocol spec.
 
-### Lỗi 9. Thấy kết quả unsigned quotient âm rồi coi là lỗi
+### Mistake 9. Seeing a negative unsigned quotient and treating it as an error
 
-Kết quả vẫn là raw int/long bits. **Sửa:** `toUnsignedString` khi in hoặc `toUnsignedLong` khi là int.
+The result is still raw `int`/`long` bits. **Fix:** use `toUnsignedString` when printing or `toUnsignedLong` for `int`.
 
-### Lỗi 10. Coi divisor signed-âm là không hợp lệ trong mọi trường hợp
+### Mistake 10. Treating signed-negative divisors as invalid in all cases
 
-Unsigned divisor với bit cao nhất bằng 1 là một số unsigned lớn. **Sửa:** chỉ check zero nếu cần chia; validation nghiệp vụ riêng cho domain.
+An unsigned divisor with its high bit set is a large valid unsigned integer. **Fix:** check only against 0 for division; apply domain limits separately.
 
-### Lỗi 11. Quên chia cho 0
+### Mistake 11. Forgetting division by 0
 
-`divideUnsigned` và `remainderUnsigned` ném ArithmeticException. **Sửa:** validate divisor khi nhận dữ liệu từ caller.
+`divideUnsigned` and `remainderUnsigned` throw `ArithmeticException`. **Fix:** validate the divisor at caller boundaries.
 
-### Lỗi 12. Dùng `Long.parseLong` với unsigned long decimal tối đa
+### Mistake 12. Using `Long.parseLong` for max unsigned `long` decimal
 
-Không thể parse thành signed positive long vì vượt `Long.MAX_VALUE`. **Sửa:** `Long.parseUnsignedLong` rồi xử lý raw bits.
+Cannot parse as positive signed `long` because it exceeds `Long.MAX_VALUE`. **Fix:** `Long.parseUnsignedLong` and work with raw bits.
 
-### Lỗi 13. Dùng `Integer.parseInt` với unsigned int decimal tối đa
+### Mistake 13. Using `Integer.parseInt` for max unsigned `int` decimal
 
-`"4294967295"` vượt `Integer.MAX_VALUE`. **Sửa:** `Integer.parseUnsignedInt`.
+`"4294967295"` exceeds `Integer.MAX_VALUE`. **Fix:** `Integer.parseUnsignedInt`.
 
-### Lỗi 14. Dùng `Integer.toString(raw)`/`Long.toString(raw)` cho unsigned decimal
+### Mistake 14. Using `Integer.toString(raw)`/`Long.toString(raw)` for unsigned decimal
 
-Có thể in -1, không theo contract. **Sửa:** `toUnsignedString`.
+Can print `-1`, violating contract. **Fix:** `toUnsignedString`.
 
-### Lỗi 15. Gán `(long) rawInt` rồi tưởng đã zero extend
+### Mistake 15. Assigning `(long) rawInt` expecting zero extension
 
-Cast sign-extends int âm. **Sửa:** `Integer.toUnsignedLong(rawInt)`.
+Casting sign-extends negative `int`s. **Fix:** `Integer.toUnsignedLong(rawInt)`.
 
-### Lỗi 16. Gọi `BigInteger.valueOf(rawLong)` rồi coi nó unsigned
+### Mistake 16. Calling `BigInteger.valueOf(rawLong)` expecting unsigned
 
-Giữ signed nghĩa của rawLong. **Sửa:** `new BigInteger(Long.toUnsignedString(rawLong))` hoặc constructor magnitude với signum=1.
+Preserves signed semantics of `rawLong`. **Fix:** `new BigInteger(Long.toUnsignedString(rawLong))` or magnitude constructor with `signum=1`.
 
-### Lỗi 17. Ép một số unsigned 64 bit vượt MAX_VALUE thành signed long để in số dương
+### Mistake 17. Forcing a 64-bit unsigned value above `MAX_VALUE` into signed `long` to print positively
 
-Không thể biểu diễn nguyên vẹn toàn miền dưới dạng signed positive long. **Sửa:** giữ raw bits + format unsigned hoặc BigInteger.
+Cannot represent the full range as positive signed `long`. **Fix:** keep raw bits + `toUnsignedString` or use `BigInteger`.
 
-### Lỗi 18. Dùng `Math.abs(Integer.MIN_VALUE)` để tạo bucket
+### Mistake 18. Using `Math.abs(Integer.MIN_VALUE)` for bucketing
 
-`Math.abs(Integer.MIN_VALUE)` vẫn âm. **Sửa:** chọn `remainderUnsigned` hoặc `floorMod` tùy ý nghĩa dữ liệu và check divisor dương.
+`Math.abs(Integer.MIN_VALUE)` stays negative. **Fix:** choose `remainderUnsigned` or `floorMod` per data semantics and validate positive divisor.
 
-### Lỗi 19. Nghĩ `>>>` thay được divideUnsigned với divisor bất kỳ
+### Mistake 19. Thinking `>>>` replaces `divideUnsigned` for arbitrary divisors
 
-Logical shift chỉ tương đương unsigned division trong những trường hợp power-of-two tương ứng. **Sửa:** dùng `divideUnsigned` cho divisor chung.
+Logical shift matches unsigned division only for powers of two. **Fix:** use `divideUnsigned` for general divisors.
 
-### Lỗi 20. Không chú ý shift distance bị mask
+### Mistake 20. Ignoring shift distance masking
 
-`int >>> 32` không phải dịch 32 bit theo cách toán học mong đợi. **Sửa:** validate khoảng 0..31 cho int và 0..63 cho long khi dùng shift.
+`int >>> 32` does not shift 32 bits mathematically. **Fix:** validate `0..31` for `int` and `0..63` for `long` when shifting.
 
-### Lỗi 21. Sort Integer/Long bằng natural order trong dữ liệu unsigned
+### Mistake 21. Sorting `Integer`/`Long` by natural order on unsigned data
 
-`Arrays.sort` và default comparators dùng signed. **Sửa:** comparator unsigned phù hợp hoặc representation dương.
+`Arrays.sort` and default comparators are signed. **Fix:** use an unsigned comparator or positive widened representations.
 
-### Lỗi 22. Trộn int và long rồi so sánh sai width
+### Mistake 22. Mixing `int` and `long` and comparing across mismatched widths
 
-Cùng bit pattern 32 bit có thể thành `long -1` qua sign extension, khác `4294967295L`. **Sửa:** chuẩn hóa width và zero-extend theo contract.
+A 32-bit pattern can become `long -1` via sign extension instead of `4294967295L`. **Fix:** standardize widths and zero-extend per contract.
 
-### Lỗi 23. Bỏ qua endianness khi đọc uint32/uint64 từ bytes
+### Mistake 23. Ignoring endianness when reading `uint32`/`uint64` from bytes
 
-Byte order và signedness là hai khái niệm độc lập. **Sửa:** cấu hình `ByteOrder` đúng rồi xử lý unsigned.
+Byte order and signedness are independent concepts. **Fix:** configure `ByteOrder` first, then handle unsignedness.
 
-### Lỗi 24. Serialize uint64 vào JavaScript Number không kiểm soát precision
+### Mistake 24. Serializing `uint64` into JavaScript `Number` without precision checks
 
-Trên 2^53-1, nhiều số nguyên không được biểu diễn chính xác bằng Number. **Sửa:** protocol lưu decimal string/BigInt hoặc format chính xác có schema rõ.
+Above `2^53-1`, many integers cannot be represented exactly by `Number`. **Fix:** serialize as decimal strings/`BigInt` or a precision-safe schema.
 
-### Lỗi 25. Dùng signed BIGINT cho toàn miền unsigned 64 bit
+### Mistake 25. Using signed `BIGINT` for the entire 64-bit unsigned range
 
-Không chứa đủ giá trị nonnegative. **Sửa:** database numeric precision đủ hoặc lưu raw bit pattern với lớp diễn giải.
+Cannot store all values as positive. **Fix:** sufficient database numeric precision or raw bit storage with an explicit interpretation layer.
 
-### Lỗi 26. Coi compareUnsigned là thứ tự thời gian của sequence đã wrap
+### Mistake 26. Treating `compareUnsigned` as chronological order across sequence wrap
 
-Unsigned total order không tự tính toán recency theo vòng modulo. **Sửa:** thuật toán window/sequence-wrap phù hợp giao thức.
+Unsigned total order does not determine recency across wrap-around. **Fix:** protocol-specific window/sequence-wrap algorithm.
 
-### Lỗi 27. Dùng phép cộng unsigned mà không định nghĩa overflow policy
+### Mistake 27. Performing unsigned addition without an overflow policy
 
-Cộng trừ nhân trong fixed width có thể wrap. **Sửa:** dùng kiểu rộng/BigInteger nếu không được wrap, và validate bounds.
+Fixed-width `+`, `-`, `*` wrap around. **Fix:** use wider types/`BigInteger` when wrapping is forbidden, and validate bounds.
 
-### Lỗi 28. Viết comparator bằng phép trừ `x-y`
+### Mistake 28. Writing a comparator by subtracting `x-y`
 
-Phép trừ có thể overflow; dấu kết quả không bảo đảm quan hệ thứ tự đúng. **Sửa:** dùng `Integer.compareUnsigned`/`Long.compareUnsigned`.
+Subtraction can overflow; sign of difference breaks ordering. **Fix:** use `Integer.compareUnsigned`/`Long.compareUnsigned`.
 
-### Lỗi 29. Bỏ qua remainder unsigned âm khi divisor lớn
+### Mistake 29. Rejecting negative-printing unsigned remainders on large divisors
 
-Remainder là raw bit pattern; signed print có thể âm dù hợp lệ theo unsigned. **Sửa:** compareUnsigned và format unsigned.
+Remainder is a raw bit pattern; signed print can be negative while unsigned-valid. **Fix:** `compareUnsigned` and unsigned formatting.
 
-### Lỗi 30. Chọn modulo nhưng không xem phân phối hash hoặc bucketCount
+### Mistake 30. Choosing modulo without checking hash quality or `bucketCount`
 
-Remainder tính đúng toán học nhưng không tự bảo đảm uniformity hay cân bằng cluster. **Sửa:** thiết kế hash function và partitioning policy riêng.
+Mathematical remainder does not guarantee uniformity or cluster balance. **Fix:** design hash functions and partitioning policies separately.
 
-### Lỗi 31. Dùng unsigned methods như crypto primitive
+### Mistake 31. Treating unsigned methods as cryptographic primitives
 
-Các hàm là arithmetic helpers, không tuyên bố constant-time. **Sửa:** dùng thư viện mật mã khi yêu cầu an toàn side-channel.
+These are arithmetic helpers with no constant-time guarantees. **Fix:** use cryptographic libraries where side-channel safety is required.
 
-### Lỗi 32. Tạo expected results bằng cùng API cần test
+### Mistake 32. Generating expected test results with the same API under test
 
-Nếu test gọi `divideUnsigned` để tạo expected cho chính `divideUnsigned`, lỗi có thể bị che. **Sửa:** dùng independent oracle như `BigInteger`.
+Calling `divideUnsigned` to compute expected values for `divideUnsigned` hides bugs. **Fix:** use an independent oracle like `BigInteger`.
 
-## 21. Kiểm thử boundary: trường hợp nên có trong test suite
+## 21. Boundary testing: cases every test suite should include
 
-| Input | Phép toán | Kết quả đúng / ý nghĩa |
+| Input | Operation | Correct result / meaning |
 | --- | --- | --- |
-| `-1, 1` | `Integer.compareUnsigned` | Dương; 4294967295 lớn hơn 1 |
-| `-1L, 1L` | `Long.compareUnsigned` | Dương; 2^64-1 lớn hơn 1 |
-| `Integer.MIN_VALUE, Integer.MAX_VALUE` | compareUnsigned | Dương |
-| `Long.MIN_VALUE, Long.MAX_VALUE` | compareUnsigned | Dương |
-| `-1, 10` | `Integer.divideUnsigned` | 429496729, trả int dương |
+| `-1, 1` | `Integer.compareUnsigned` | Positive; 4294967295 is greater than 1 |
+| `-1L, 1L` | `Long.compareUnsigned` | Positive; 2^64-1 is greater than 1 |
+| `Integer.MIN_VALUE, Integer.MAX_VALUE` | `compareUnsigned` | Positive |
+| `Long.MIN_VALUE, Long.MAX_VALUE` | `compareUnsigned` | Positive |
+| `-1, 10` | `Integer.divideUnsigned` | 429496729, returns positive `int` |
 | `-1, 10` | `Integer.remainderUnsigned` | 5 |
 | `-1, 1` | `Integer.divideUnsigned` | Raw `-1`, unsigned decimal 4294967295 |
 | `-1, -2` | `Integer.divideUnsigned` | 1 |
@@ -1167,35 +1167,35 @@ Nếu test gọi `divideUnsigned` để tạo expected cho chính `divideUnsigne
 | `Integer.MIN_VALUE, 10` | `Integer.remainderUnsigned` | 8 |
 | `-1L, 10L` | `Long.divideUnsigned` | 1844674407370955161 |
 | `-1L, 10L` | `Long.remainderUnsigned` | 5 |
-| `-1L, 1L` | `Long.divideUnsigned` | Raw -1L, unsigned decimal 18446744073709551615 |
+| `-1L, 1L` | `Long.divideUnsigned` | Raw `-1L`, unsigned decimal 18446744073709551615 |
 | `Long.MIN_VALUE, 3L` | `Long.divideUnsigned` | 3074457345618258602 |
 | `Long.MIN_VALUE, 3L` | `Long.remainderUnsigned` | 2 |
-| `anyValue, 0` | Divide/remainder unsigned | ArithmeticException |
-| `"4294967295"` | parseUnsignedInt | Raw -1 |
-| `"18446744073709551615"` | parseUnsignedLong | Raw -1L |
-| `"4294967296"` | parseUnsignedInt | NumberFormatException |
-| `"-1"` | parseUnsignedLong | NumberFormatException |
-| `byte 0xFF` | Byte.toUnsignedInt | 255 |
-| `short 0xFFFF` | Short.toUnsignedInt | 65535 |
+| `anyValue, 0` | Divide/remainder unsigned | `ArithmeticException` |
+| `"4294967295"` | `parseUnsignedInt` | Raw `-1` |
+| `"18446744073709551615"` | `parseUnsignedLong` | Raw `-1L` |
+| `"4294967296"` | `parseUnsignedInt` | `NumberFormatException` |
+| `"-1"` | `parseUnsignedLong` | `NumberFormatException` |
+| `byte 0xFF` | `Byte.toUnsignedInt` | 255 |
+| `short 0xFFFF` | `Short.toUnsignedInt` | 65535 |
 
-Khi test cần so sánh các kết quả lớn, chuyển thành **decimal unsigned** bằng `toUnsignedString` hoặc so với **BigInteger**. Đừng viết assertion signed kiểu `assert q >= 0` khi quotient unsigned có thể vượt miền signed dương.
+When comparing large test outputs, convert to **unsigned decimal** via `toUnsignedString` or compare against **`BigInteger`**. Never write signed assertions like `assert q >= 0` when an unsigned quotient can exceed signed max.
 
-## 22. Chương trình Java 17+ hoàn chỉnh, có kiểm chứng chéo bằng BigInteger
+## 22. Complete Java 17+ program cross-checked with `BigInteger`
 
-Tạo file **`UnsignedArithmeticDemo.java`**. Chương trình chỉ dùng Java Standard Library và bao gồm:
+Create **`UnsignedArithmeticDemo.java`**. The program uses only the Java Standard Library and covers:
 
-- Hai cách hiển thị signed/unsigned trên cùng bit pattern.
-- `Integer.compareUnsigned` và `Long.compareUnsigned`.
-- Chia/số dư signed so với unsigned.
-- Thương lớn hơn max signed khi divisor = 1.
-- Trường hợp `MIN_VALUE` và trường hợp divisor có sign bit.
-- Logical shift so với arithmetic shift.
-- Sort 5 giá trị `int` theo unsigned order.
-- Bucket modulo từ raw negative hash.
-- Chuyển đổi Byte/Short không dấu.
-- Parse uint32/uint64 tối đa và chuyển sang BigInteger.
-- Input bị từ chối khi vượt unsigned range, có dấu âm hoặc chia cho 0.
-- Đối chiếu **42 phép chia/số dư unsigned 32-bit và 42 phép 64-bit** với BigInteger oracle; cùng lúc kiểm chứng dấu của kết quả compareUnsigned với phép so sánh BigInteger trong toàn bộ 49 cặp mỗi width.
+- Signed and unsigned views of the same bit pattern.
+- `Integer.compareUnsigned` and `Long.compareUnsigned`.
+- Signed vs. unsigned division and remainder.
+- Quotients exceeding signed max when `divisor = 1`.
+- `MIN_VALUE` cases and divisors with the sign bit set.
+- Logical right shift vs. arithmetic right shift.
+- Sorting 5 `int` values in unsigned order.
+- Bucket modulo from a raw negative hash.
+- Unsigned `Byte`/`Short` conversions.
+- Parsing max `uint32`/`uint64` and converting to `BigInteger`.
+- Input rejection on unsigned range overflow, minus signs, and divide-by-zero.
+- Cross-checking **42 32-bit and 42 64-bit unsigned division/remainder operations** against a `BigInteger` oracle, while also verifying `compareUnsigned` signs against `BigInteger.compareTo` across all 49 pairs per width.
 
 ```java
 import java.math.*;
@@ -1210,7 +1210,7 @@ public class UnsignedArithmeticDemo {
         }
     }
 
-    // Chuyển bit pattern long thành BigInteger dương theo unsigned 64.
+    // Convert long bit pattern into positive BigInteger as unsigned 64.
     static BigInteger u64(long value) {
         return new BigInteger(Long.toUnsignedString(value));
     }
@@ -1219,7 +1219,7 @@ public class UnsignedArithmeticDemo {
         return Integer.compare(value, 0);
     }
 
-    // Independent mathematical oracle cho unsigned 32-bit.
+    // Independent mathematical oracle for unsigned 32-bit.
     static int test32() {
         int[] values = {
             0, 1, -1, Integer.MIN_VALUE, Integer.MAX_VALUE,
@@ -1256,7 +1256,7 @@ public class UnsignedArithmeticDemo {
         return checks;
     }
 
-    // Independent mathematical oracle cho unsigned 64-bit.
+    // Independent mathematical oracle for unsigned 64-bit.
     static int test64() {
         long[] values = {
             0, 1, -1, Long.MIN_VALUE, Long.MAX_VALUE, -2, 2
@@ -1434,14 +1434,14 @@ public class UnsignedArithmeticDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac UnsignedArithmeticDemo.java
 java UnsignedArithmeticDemo
 ```
 
-**Stdout chính xác khi chạy JDK 17+**:
+**Exact stdout when running on JDK 17+**:
 
 ```text
 signedInt=-1
@@ -1487,227 +1487,227 @@ bigIntegerCrossChecks64=42
 ALL CHECKS PASSED
 ```
 
-### 22.1. Diễn giải nhóm so sánh
+### 22.1. Interpreting the comparison group
 
-`signedCompare32=-1` vì -1 nhỏ hơn 1 theo signed; `unsignedCompare32=1` và `unsignedCompare64=1` vì dãy toàn bit 1 biểu diễn unsigned value tối đa.
+`signedCompare32=-1` because -1 is less than 1 when signed; `unsignedCompare32=1` and `unsignedCompare64=1` because all-ones bits represent the maximum unsigned value.
 
-### 22.2. Diễn giải nhóm phép chia/số dư
+### 22.2. Interpreting the division/remainder group
 
-`intUnsignedQuotient=429496729` và `intUnsignedRemainder=5` xuất phát từ phép chia 4.294.967.295 cho 10. Với long, kết quả tương ứng là 1.844.674.407.370.955.161 và dư 5.
+`intUnsignedQuotient=429496729` and `intUnsignedRemainder=5` come from dividing 4,294,967,295 by 10. For `long`, the corresponding results are 1,844,674,407,370,955,161 remainder 5.
 
-Khi divisor = 1, quotient bằng chính unsigned max nên raw int/long là -1; chương trình in riêng **bit pattern signed** và **decimal unsigned** để bạn thấy cả hai đều đúng.
+When `divisor = 1`, the quotient equals unsigned max, so raw `int`/`long` is -1; the program prints **signed bit pattern** and **unsigned decimal** separately so you see both are right.
 
-### 22.3. Diễn giải trường hợp sign bit
+### 22.3. Interpreting the sign-bit cases
 
-`intMinUnsigned=2147483648` và `longMinUnsigned=9223372036854775808` là hai giá trị tại ranh giới signed/unsigned. Chia chúng cho 3 bằng unsigned methods cho các quotient/remainder được tính theo số học không dấu, không phải lấy giá trị âm mà chia thông thường.
+`intMinUnsigned=2147483648` and `longMinUnsigned=9223372036854775808` sit at the signed/unsigned boundary. Dividing them by 3 with unsigned methods computes quotients and remainders in unsigned arithmetic rather than dividing negative numbers.
 
-### 22.4. Diễn giải sorting/bucket/parse
+### 22.4. Interpreting sorting, bucketing, and parsing
 
-Unsigned sort đặt `-1` ở cuối vì U32(-1) là lớn nhất. Khi lấy modulo cho `Integer.MIN_VALUE` bằng 10, remainder unsigned là 8; signed modulo ra -8. Byte 0xFF trở thành 255, short 0xFFFF thành 65535 sau zero-extension.
+Unsigned sorting places `-1` last because `U32(-1)` is largest. When taking modulo `10` of `Integer.MIN_VALUE`, unsigned remainder is 8 while signed modulo gives -8. Byte `0xFF` becomes 255 and short `0xFFFF` becomes 65535 after zero extension.
 
-Parse unsigned decimal tối đa trả raw -1, đúng bit pattern. Overflow và input âm bị từ chối bằng `NumberFormatException`.
+Parsing max unsigned decimals returns raw -1, preserving bit patterns. Overflows and minus-sign inputs are rejected with `NumberFormatException`.
 
-### 22.5. Vì sao có 42 trường hợp mỗi độ rộng?
+### 22.5. Why are there 42 cases per bit width?
 
-Test dùng 7 bit patterns đại diện: 0, 1, -1, MIN_VALUE, MAX_VALUE, -2 và 2. Trong mỗi vòng lặp, có 7 lựa chọn dividend và **6 lựa chọn divisor khác 0**, nên số phép chia/số dư mỗi width là **7 * 6 = 42**.
+The test uses 7 representative bit patterns: `0`, `1`, `-1`, `MIN_VALUE`, `MAX_VALUE`, `-2`, and `2`. In the nested loops, there are 7 dividends and **6 non-zero divisors**, giving **7 * 6 = 42** division/remainder checks per width.
 
-Mỗi kết quả được so độc lập với `BigInteger.divideAndRemainder` sau khi chuyển operands thành unsigned positive values. Ngoài ra, test kiểm chứng dấu compareUnsigned với BigInteger.compareTo cho **toàn bộ 7 * 7 = 49 cặp** mỗi width, kể cả divisor=0 vì phép compare không bị hạn chế bởi zero.
+Each result is verified independently against `BigInteger.divideAndRemainder` after converting operands to positive unsigned values. Furthermore, the test checks `compareUnsigned` signs against `BigInteger.compareTo` across **all 7 * 7 = 49 pairs** per width, including `divisor=0` because comparison is unrestricted by zero.
 
-### 22.6. Có cần import java.nio trong code?
+### 22.6. Is `import java.nio.*` needed in the code?
 
-Ví dụ đầy đủ import `java.nio.*` để gợi ý ngữ cảnh byte-oriented; chương trình chính không đọc `ByteBuffer` nên import ấy không bắt buộc. Việc import thừa này không thay đổi kết quả. Trong code production, giữ imports tối thiểu theo quy ước dự án.
+The complete example imports `java.nio.*` to reflect the byte-oriented context; the main class does not instantiate `ByteBuffer`, so that import is optional. Having that unused import does not change behavior. In production code, keep imports minimal per project conventions.
 
-## 23. Bài tập thực hành và đáp án
+## 23. Practice exercises and answers
 
-**Bài 1.** Java có `uint` và `ulong` primitive chuẩn không?
+**Exercise 1.** Does Java have standard `uint` and `ulong` primitives?
 
-**Đáp án:** Không. Dùng `int`/`long` giữ raw bit patterns, với các static helpers trên `Integer`/`Long` để diễn giải unsigned khi cần.
+**Answer:** No. Use `int`/`long` to hold raw bit patterns, with static helpers on `Integer`/`Long` for unsigned interpretation where needed.
 
-**Bài 2.** `Integer.compareUnsigned(-1,1)` trả dấu gì?
+**Exercise 2.** What sign does `Integer.compareUnsigned(-1,1)` return?
 
-**Đáp án:** Dương vì U32(-1)=4.294.967.295 lớn hơn 1.
+**Answer:** Positive because `U32(-1)=4,294,967,295` is greater than 1.
 
-**Bài 3.** `Integer.compare(-1,1)` trả dấu gì?
+**Exercise 3.** What sign does `Integer.compare(-1,1)` return?
 
-**Đáp án:** Âm vì đây là so sánh signed -1 với 1.
+**Answer:** Negative because this is signed comparison of -1 against 1.
 
-**Bài 4.** `Long.compareUnsigned(Long.MIN_VALUE, Long.MAX_VALUE)` lớn hơn 0 không?
+**Exercise 4.** Is `Long.compareUnsigned(Long.MIN_VALUE, Long.MAX_VALUE)` greater than 0?
 
-**Đáp án:** Có. U64(Long.MIN_VALUE)=2^63, còn Long.MAX_VALUE=2^63-1.
+**Answer:** Yes. `U64(Long.MIN_VALUE)=2^63`, while `Long.MAX_VALUE=2^63-1`.
 
-**Bài 5.** `Integer.divideUnsigned(-1,10)` cho thương unsigned bao nhiêu?
+**Exercise 5.** What unsigned quotient does `Integer.divideUnsigned(-1,10)` give?
 
-**Đáp án:** 429496729, số dư 5.
+**Answer:** `429496729`, remainder `5`.
 
-**Bài 6.** Tại sao `Integer.divideUnsigned(-1,1)` in bằng println lại là -1?
+**Exercise 6.** Why does `Integer.divideUnsigned(-1,1)` print `-1` with `println`?
 
-**Đáp án:** Kết quả vẫn là raw int 32 bit `0xFFFFFFFF`, diễn giải signed là -1, unsigned là 4294967295. Dùng `toUnsignedString`.
+**Answer:** The return value is still a raw 32-bit `int` `0xFFFFFFFF`, interpreted signed as `-1` and unsigned as `4294967295`. Use `toUnsignedString`.
 
-**Bài 7.** `Integer.remainderUnsigned(-1,10)` trả gì?
+**Exercise 7.** What does `Integer.remainderUnsigned(-1,10)` return?
 
-**Đáp án:** 5, vì 4.294.967.295 chia 10 dư 5.
+**Answer:** `5`, because `4,294,967,295` divided by 10 leaves remainder 5.
 
-**Bài 8.** Có thể dùng `Math.floorMod(-1,10)` thay `remainderUnsigned(-1,10)` không?
+**Exercise 8.** Can `Math.floorMod(-1,10)` replace `remainderUnsigned(-1,10)`?
 
-**Đáp án:** Không nếu đặc tả là unsigned bits. FloorMod(-1,10)=9, còn unsigned remainder của 4.294.967.295 mod 10 là 5.
+**Answer:** No if the spec requires unsigned bits. `floorMod(-1,10)=9`, whereas the unsigned remainder of `4,294,967,295 mod 10` is `5`.
 
-**Bài 9.** `Integer.MIN_VALUE` diễn giải unsigned là bao nhiêu?
+**Exercise 9.** What is `Integer.MIN_VALUE` interpreted as unsigned?
 
-**Đáp án:** 2147483648, tức 2^31.
+**Answer:** `2147483648`, which is `2^31`.
 
-**Bài 10.** `Long.MIN_VALUE` diễn giải unsigned là bao nhiêu?
+**Exercise 10.** What is `Long.MIN_VALUE` interpreted as unsigned?
 
-**Đáp án:** 9223372036854775808, tức 2^63.
+**Answer:** `9223372036854775808`, which is `2^63`.
 
-**Bài 11.** `Long.divideUnsigned(-1L,10L)` có thương unsigned bao nhiêu?
+**Exercise 11.** What unsigned quotient does `Long.divideUnsigned(-1L,10L)` yield?
 
-**Đáp án:** 1844674407370955161, dư 5.
+**Answer:** `1844674407370955161`, remainder `5`.
 
-**Bài 12.** `Long.divideUnsigned(-1L,1L)` có phải ném overflow exception vì quá Long.MAX_VALUE không?
+**Exercise 12.** Must `Long.divideUnsigned(-1L,1L)` throw an overflow exception because the result exceeds `Long.MAX_VALUE`?
 
-**Đáp án:** Không. Trả raw long -1L; diễn giải unsigned của quotient là 18446744073709551615.
+**Answer:** No. It returns raw `long -1L`; the unsigned interpretation of that quotient is `18446744073709551615`.
 
-**Bài 13.** Nếu divisor signed âm như -2, có thể chia unsigned không?
+**Exercise 13.** If the signed divisor is negative like `-2`, can unsigned division proceed?
 
-**Đáp án:** Có, vì U32(-2)=4294967294, khác 0 và hợp lệ. `Integer.divideUnsigned(-1,-2)==1`.
+**Answer:** Yes, because `U32(-2)=4294967294`, which is non-zero and valid. `Integer.divideUnsigned(-1,-2)==1`.
 
-**Bài 14.** Chia unsigned cho 0 có trả 0 không?
+**Exercise 14.** Does unsigned division by 0 return 0?
 
-**Đáp án:** Không; ném `ArithmeticException`.
+**Answer:** No; it throws `ArithmeticException`.
 
-**Bài 15.** `Integer.parseUnsignedInt("4294967295")` trả raw signed value nào?
+**Exercise 15.** What raw signed value does `Integer.parseUnsignedInt("4294967295")` return?
 
-**Đáp án:** -1, cùng bit pattern 32 bit.
+**Answer:** `-1`, sharing the same 32-bit pattern.
 
-**Bài 16.** `Long.parseUnsignedLong("18446744073709551615")` trả raw signed value nào?
+**Exercise 16.** What raw signed value does `Long.parseUnsignedLong("18446744073709551615")` return?
 
-**Đáp án:** -1L, cùng bit pattern 64 bit.
+**Answer:** `-1L`, sharing the same 64-bit pattern.
 
-**Bài 17.** `Long.parseUnsignedLong("-1")` có hợp lệ không?
+**Exercise 17.** Is `Long.parseUnsignedLong("-1")` valid?
 
-**Đáp án:** Không. Chuỗi decimal có dấu âm bị từ chối; phải dùng chuỗi unsigned decimal hoặc một conversion bit pattern có chủ đích.
+**Answer:** No. Decimal strings with a minus sign are rejected; use an unsigned decimal string or an explicit bit-pattern conversion.
 
-**Bài 18.** Có thể viết literal `18446744073709551615L` không?
+**Exercise 18.** Can you write the literal `18446744073709551615L`?
 
-**Đáp án:** Không; vượt miền literal signed long. Dùng `Long.parseUnsignedLong` hoặc một bit pattern tương ứng.
+**Answer:** No; it exceeds the signed `long` literal range. Use `Long.parseUnsignedLong` or the matching bit pattern.
 
-**Bài 19.** Đổi `int raw=-1` sang `long value=(long)raw` có bằng U32(raw) không?
+**Exercise 19.** For `int raw=-1`, does `long value=(long)raw` equal `U32(raw)`?
 
-**Đáp án:** Không, nó sign-extend và trả -1. Dùng `Integer.toUnsignedLong(raw)` để có 4294967295.
+**Answer:** No, it sign-extends and returns `-1`. Use `Integer.toUnsignedLong(raw)` to get `4294967295`.
 
-**Bài 20.** Tại sao unsigned long cần BigInteger khi muốn biểu diễn số dương thật sự?
+**Exercise 20.** Why does unsigned `long` require `BigInteger` when a true positive number is needed?
 
-**Đáp án:** U64 max lớn hơn Long.MAX_VALUE, nên chỉ giữ raw bits trong long và định dạng unsigned; BigInteger chứa được số nguyên dương toán học đầy đủ.
+**Answer:** `U64` max exceeds `Long.MAX_VALUE`, so `long` only holds raw bits and formats unsigned; `BigInteger` holds the full positive mathematical integer.
 
-**Bài 21.** `BigInteger.valueOf(-1L)` có diễn giải U64(-1L) không?
+**Exercise 21.** Does `BigInteger.valueOf(-1L)` interpret `U64(-1L)`?
 
-**Đáp án:** Không; nó trả -1. Dùng `new BigInteger(Long.toUnsignedString(-1L))` để được 18446744073709551615.
+**Answer:** No; it returns `-1`. Use `new BigInteger(Long.toUnsignedString(-1L))` to get `18446744073709551615`.
 
-**Bài 22.** `Byte.toUnsignedInt((byte)0xFF)` trả gì?
+**Exercise 22.** What does `Byte.toUnsignedInt((byte)0xFF)` return?
 
-**Đáp án:** 255.
+**Answer:** `255`.
 
-**Bài 23.** `Short.toUnsignedInt((short)0xFFFF)` trả gì?
+**Exercise 23.** What does `Short.toUnsignedInt((short)0xFFFF)` return?
 
-**Đáp án:** 65535.
+**Answer:** `65535`.
 
-**Bài 24.** `raw >>> 3` có luôn tương đương `divideUnsigned(raw,8)` với int không?
+**Exercise 24.** Is `raw >>> 3` always equivalent to `divideUnsigned(raw,8)` for `int`?
 
-**Đáp án:** Có cho phép dịch phải logical 3 và divisor unsigned 8 trong ngữ cảnh 32 bit; nhưng không thể thay divideUnsigned tùy ý bằng shift khi divisor không phải power of two.
+**Answer:** Yes for logical right shift by 3 and unsigned divisor 8 in 32-bit arithmetic; however, `divideUnsigned` cannot generally be replaced by bit shifts when the divisor is not a power of two.
 
-**Bài 25.** `Integer.remainderUnsigned(Integer.MIN_VALUE,10)` là 2 hay 8?
+**Exercise 25.** Is `Integer.remainderUnsigned(Integer.MIN_VALUE,10)` equal to 2 or 8?
 
-**Đáp án:** 8. Số 2 là kết quả của `Math.floorMod(Integer.MIN_VALUE,10)` theo signed meaning.
+**Answer:** `8`. `2` is the result of `Math.floorMod(Integer.MIN_VALUE,10)` under signed semantics.
 
-**Bài 26.** Khi sort `List<Integer>` unsigned, viết comparator nào?
+**Exercise 26.** When sorting `List<Integer>` unsigned, which comparator should you pass?
 
-**Đáp án:** `Integer::compareUnsigned`.
+**Answer:** `Integer::compareUnsigned`.
 
-**Bài 27.** `Arrays.sort(int[])` mặc định sắp theo unsigned không?
+**Exercise 27.** Does `Arrays.sort(int[])` sort unsigned by default?
 
-**Đáp án:** Không. Nó dùng signed integer ordering.
+**Answer:** No. It uses signed integer ordering.
 
-**Bài 28.** Lấy hash âm làm bucket index bằng `Math.abs(hash) % n` luôn an toàn không?
+**Exercise 28.** Is turning a negative hash into a bucket index with `Math.abs(hash) % n` always safe?
 
-**Đáp án:** Không, vì `Math.abs(Integer.MIN_VALUE)` vẫn âm. Dùng semantics rõ ràng `Math.floorMod` hoặc `remainderUnsigned` tùy dữ liệu, và validate n>0.
+**Answer:** No, because `Math.abs(Integer.MIN_VALUE)` stays negative. Pick explicit semantics (`Math.floorMod` or `remainderUnsigned`) per data meaning and validate `n>0`.
 
-**Bài 29.** Có thể truyền uint64 lớn hơn 2^53 qua JSON number của JavaScript mà luôn chính xác không?
+**Exercise 29.** Can `uint64` values larger than `2^53` always pass accurately through JavaScript JSON numbers?
 
-**Đáp án:** Không. Nếu không có BigInt/decimal support chính xác ở phía nhận, cân nhắc gửi dạng chuỗi decimal unsigned và có schema rõ.
+**Answer:** No. Unless the receiver supports `BigInt`/exact decimals, prefer sending unsigned decimal strings with an explicit schema.
 
-**Bài 30.** compareUnsigned có tự biết sequence number nào “mới hơn” sau wrap-around không?
+**Exercise 30.** Does `compareUnsigned` know which sequence number is "newer" after wrap-around?
 
-**Đáp án:** Không. Nó là unsigned total order, không phải thuật toán modular recency cho sequence đã wrap.
+**Answer:** No. It is an unsigned total order, not a modular recency algorithm for wrapped sequences.
 
-**Bài 31.** Nếu một phép cộng unsigned 32-bit vượt MAX, có được ném overflow exception mặc định không?
+**Exercise 31.** If a 32-bit unsigned addition exceeds `MAX`, is an overflow exception thrown by default?
 
-**Đáp án:** Các phép cộng primitive Java tính theo fixed width và wrap bits; nếu nghiệp vụ không cho wrap, chuyển sang kiểu rộng và kiểm tra range.
+**Answer:** Java primitive addition operates at fixed width and wraps bits; if wrapping is forbidden, use a wider type and check bounds.
 
-**Bài 32.** Với U32(1) và U32(-1), chia 1 cho -1 bằng divideUnsigned cho kết quả gì?
+**Exercise 32.** With `U32(1)` and `U32(-1)`, what does dividing `1` by `-1` with `divideUnsigned` return?
 
-**Đáp án:** Quotient 0, remainder 1 vì unsigned divisor lớn hơn dividend.
+**Answer:** Quotient `0`, remainder `1`, because the unsigned divisor exceeds the dividend.
 
-**Bài 33.** Vì sao BigInteger là oracle tốt cho kiểm thử divideUnsigned 64 bit?
+**Exercise 33.** Why is `BigInteger` a good oracle for testing 64-bit `divideUnsigned`?
 
-**Đáp án:** Nó biểu diễn toàn bộ unsigned 64-bit range dưới dạng số dương và phép chia/số dư toán học không bị signed 64-bit wrap.
+**Answer:** It represents the entire 64-bit unsigned range positively and performs mathematical division/remainder without 64-bit signed wrapping.
 
-**Bài 34.** `Integer.compareUnsigned(x,y)` có cần chuyển x,y thành long trước không?
+**Exercise 34.** Does `Integer.compareUnsigned(x,y)` require converting `x` and `y` to `long` first?
 
-**Đáp án:** Không; nó nhận trực tiếp int bit patterns và thực hiện unsigned comparison theo contract.
+**Answer:** No; it accepts `int` bit patterns directly and performs unsigned comparison per contract.
 
-**Bài 35.** Nên kiểm tra `remainder >= 0` để xác nhận mọi remainderUnsigned hợp lệ không?
+**Exercise 35.** Should you check `remainder >= 0` to validate every valid `remainderUnsigned` result?
 
-**Đáp án:** Không cho divisor unsigned lớn. Dùng `Integer.compareUnsigned(remainder,divisor) < 0` hoặc phiên bản Long tương ứng.
+**Answer:** Not for large unsigned divisors. Check `Integer.compareUnsigned(remainder,divisor) < 0` or the `Long` equivalent.
 
-## 24. Checklist production khi xử lý unsigned integer
+## 24. Production checklist for handling unsigned integers
 
-- [ ] Đã xác định **bit width**: uint8/uint16/uint32/uint64; không suy luận width từ kiểu Java khác đi.
-- [ ] Đã phân biệt bit pattern và signed decimal được in bởi Java.
-- [ ] Dữ liệu unsigned int có thể mang raw int âm; không loại bỏ nó chỉ vì `raw < 0`.
-- [ ] Dữ liệu unsigned long có thể mang raw long âm; không ép tất cả vào positive long.
-- [ ] Với unsigned int order, dùng `Integer.compareUnsigned`.
-- [ ] Với unsigned long order, dùng `Long.compareUnsigned`.
-- [ ] Đã kiểm tra dấu âm/0/dương của compare result, không phụ thuộc magnitude -1/1.
-- [ ] Với phép chia unsigned int, dùng `Integer.divideUnsigned` hoặc cả hai operands đã zero-extend chính xác sang long.
-- [ ] Với phép chia unsigned long, dùng `Long.divideUnsigned`.
-- [ ] Với modulo unsigned int, dùng `Integer.remainderUnsigned`.
-- [ ] Với modulo unsigned long, dùng `Long.remainderUnsigned`.
-- [ ] Không dùng `Math.floorMod` thay unsigned remainder nếu protocol không có signed meaning.
-- [ ] Nếu divisor lấy từ input, có xử lý divisor 0 và validate domain/bucketCount đúng.
-- [ ] Không xem divisor raw signed âm là vô hiệu khi dữ liệu unsigned cho phép giá trị ấy.
-- [ ] Hiểu quotient/remainder vẫn là int/long bits, có thể in âm khi diễn giải signed.
-- [ ] Khi in/serialize unsigned, dùng `Integer.toUnsignedString` hoặc `Long.toUnsignedString`.
-- [ ] Khi parse unsigned decimal, dùng `parseUnsignedInt` hoặc `parseUnsignedLong` và xử lý NumberFormatException.
-- [ ] Đã kiểm tra input vượt 2^32-1 hoặc 2^64-1; không silently truncate số ngoại miền.
-- [ ] Khi chuyển int unsigned sang long, dùng `Integer.toUnsignedLong`, không chỉ cast sign-extend.
-- [ ] Khi cần unsigned long positive full-range, dùng BigInteger có conversion đúng.
-- [ ] Không dùng `BigInteger.valueOf(rawLong)` như unsigned converter.
-- [ ] Khi đọc bytes, đã thiết lập đúng byte order (endianness) và width.
-- [ ] Đã kiểm tra sort, min/max, compare và bucket dùng cùng unsigned convention.
-- [ ] Đã kiểm tra Math.abs(MIN_VALUE) trap khi lấy bucket.
-- [ ] Không thay divideUnsigned tùy ý bằng logical shift hoặc signed division.
-- [ ] Nếu dùng shift distance, đã validate giới hạn bởi width.
-- [ ] Không nghĩ add/subtract/multiply primitive có overflow exception; nếu không muốn wrap, kiểm tra bằng kiểu rộng/BigInteger.
-- [ ] Nếu unsigned sequence number có wrap, đã dùng modular protocol riêng thay cho unsigned total order.
-- [ ] Với JSON/JavaScript, có xử lý precision của uint64 vượt safe integer range.
-- [ ] Với database, đã xác định signed BIGINT có chứa được toàn miền dữ liệu không.
-- [ ] Test có trường hợp 0,1,-1,MIN_VALUE,MAX_VALUE, divisor 0, divisor có sign bit.
-- [ ] Test sử dụng independent BigInteger oracle, không lấy expected bằng cùng hàm được test.
-- [ ] Đã phân biệt API Java 8 và API hỗ trợ từ Java 9+ (ví dụ Byte.compareUnsigned).
-- [ ] Không coi unsigned helpers là crypto/security primitives.
-- [ ] Code comment/Javadoc ghi rõ khi một trường `int/long` đại diện unsigned protocol value.
+- [ ] Is the **bit width** explicitly identified (`uint8`/`uint16`/`uint32`/`uint64`) rather than inferred from another Java type?
+- [ ] Are bit patterns clearly distinguished from the signed decimal Java prints?
+- [ ] Can unsigned `int` fields carry negative raw `int`s without being rejected merely because `raw < 0`?
+- [ ] Can unsigned `long` fields carry negative raw `long`s without forcing everything into positive `long`?
+- [ ] For unsigned `int` ordering, is `Integer.compareUnsigned` used?
+- [ ] For unsigned `long` ordering, is `Long.compareUnsigned` used?
+- [ ] Are comparison signs checked (`<0`, `==0`, `>0`) rather than relying on exact `-1`/`1` magnitudes?
+- [ ] For unsigned `int` division, is `Integer.divideUnsigned` used or are both operands properly zero-extended to `long`?
+- [ ] For unsigned `long` division, is `Long.divideUnsigned` used?
+- [ ] For unsigned `int` modulo, is `Integer.remainderUnsigned` used?
+- [ ] For unsigned `long` modulo, is `Long.remainderUnsigned` used?
+- [ ] Is `Math.floorMod` avoided in place of unsigned remainder when the protocol has no signed meaning?
+- [ ] When divisors come from input, are zero divisors handled and domain/`bucketCount` bounds validated?
+- [ ] Are signed-negative divisors allowed when unsigned data permits those bit values?
+- [ ] Is it understood that quotients/remainders remain `int`/`long` bits and may print negative as signed?
+- [ ] When printing/serializing unsigned values, are `Integer.toUnsignedString` or `Long.toUnsignedString` used?
+- [ ] When parsing unsigned decimals, are `parseUnsignedInt` or `parseUnsignedLong` used with `NumberFormatException` handled?
+- [ ] Are inputs exceeding `2^32-1` or `2^64-1` tested and never silently truncated?
+- [ ] When widening unsigned `int` to `long`, is `Integer.toUnsignedLong` used instead of sign-extending casts?
+- [ ] When full-range positive unsigned `long` arithmetic is needed, is `BigInteger` properly constructed?
+- [ ] Is `BigInteger.valueOf(rawLong)` avoided as an unsigned converter?
+- [ ] When reading bytes, are both byte order (endianness) and width set correctly?
+- [ ] Do sort, min/max, compare, and bucketing share one consistent unsigned convention?
+- [ ] Is the `Math.abs(MIN_VALUE)` trap avoided when computing buckets?
+- [ ] Are `divideUnsigned` calls never arbitrarily replaced by logical shifts or signed division?
+- [ ] When using shifts, are shift distances validated against bit width?
+- [ ] Is it understood that primitive add/subtract/multiply lack overflow exceptions, using wider types/`BigInteger` when wrapping is forbidden?
+- [ ] If unsigned sequence numbers wrap, is a dedicated modular protocol algorithm used instead of unsigned total order?
+- [ ] For JSON/JavaScript, is precision handled for `uint64` values exceeding the safe integer range?
+- [ ] For databases, has it been verified whether signed `BIGINT` covers the full data range?
+- [ ] Do tests cover `0`, `1`, `-1`, `MIN_VALUE`, `MAX_VALUE`, divisor `0`, and divisors with the sign bit set?
+- [ ] Do tests use an independent `BigInteger` oracle rather than generating expected values with the same method under test?
+- [ ] Are Java 8 APIs distinguished from Java 9+ additions (e.g. `Byte.compareUnsigned`)?
+- [ ] Are unsigned helpers never treated as cryptographic/security primitives?
+- [ ] Do code comments/Javadoc clearly state when an `int`/`long` field holds an unsigned protocol value?
 
-## 25. Tài liệu tham khảo chính thức vẫn áp dụng
+## 25. Still-applicable official references
 
-1. [Oracle Java SE 26 — Integer: compareUnsigned, divideUnsigned, remainderUnsigned, parseUnsignedInt, toUnsignedString, toUnsignedLong](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Integer.html)
-2. [Oracle Java SE 26 — Long: compareUnsigned, divideUnsigned, remainderUnsigned, parseUnsignedLong, toUnsignedString](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Long.html)
-3. [Oracle Java SE 26 — BigInteger: biểu diễn số nguyên lớn và divideAndRemainder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html)
-4. [Oracle Java SE 26 — Byte: toUnsignedInt, toUnsignedLong và compareUnsigned từ Java 9](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Byte.html)
-5. [Oracle Java SE 26 — Short: toUnsignedInt và compareUnsigned từ Java 9](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Short.html)
-6. [Oracle Java SE 26 — ByteBuffer: getInt/getLong và byte order](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html)
-7. [Oracle Java SE 26 — Math: floorMod và sự khác nhau với remainder unsigned](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html)
-8. [Oracle Java SE 26 — Arrays: compareUnsigned cho mảng từ Java 9, khác sort signed](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
-9. [Java Language Specification — `15.17: Multiplicative Operators (/ và %) và `15.19: Shift Operators](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.17)
-10. [Oracle Java SE 26 — Comparator: quan hệ thứ tự khi truyền Integer::compareUnsigned hoặc Long::compareUnsigned](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
+1. [Oracle Java SE 26 — Integer: `compareUnsigned`, `divideUnsigned`, `remainderUnsigned`, `parseUnsignedInt`, `toUnsignedString`, `toUnsignedLong`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Integer.html)
+2. [Oracle Java SE 26 — Long: `compareUnsigned`, `divideUnsigned`, `remainderUnsigned`, `parseUnsignedLong`, `toUnsignedString`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Long.html)
+3. [Oracle Java SE 26 — BigInteger: arbitrary-precision integers and `divideAndRemainder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html)
+4. [Oracle Java SE 26 — Byte: `toUnsignedInt`, `toUnsignedLong`, and `compareUnsigned` since Java 9](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Byte.html)
+5. [Oracle Java SE 26 — Short: `toUnsignedInt` and `compareUnsigned` since Java 9](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Short.html)
+6. [Oracle Java SE 26 — ByteBuffer: `getInt`/`getLong` and byte order](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html)
+7. [Oracle Java SE 26 — Math: `floorMod` and how it differs from unsigned remainder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html)
+8. [Oracle Java SE 26 — Arrays: `compareUnsigned` for arrays since Java 9, distinct from signed sort](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
+9. [Java Language Specification — §15.17: Multiplicative Operators (`/` and `%`) and §15.19: Shift Operators](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.17)
+10. [Oracle Java SE 26 — Comparator: ordering relations when passing `Integer::compareUnsigned` or `Long::compareUnsigned`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
 
-**Ghi nhớ:** `compareUnsigned` so sánh theo **giá trị không dấu của các bit**; `divideUnsigned` và `remainderUnsigned` trả thương/số dư theo cùng cách diễn giải. Chúng **không tạo unsigned primitives mới**: mọi kết quả vẫn là `int` hoặc `long`. Khi có sign bit, phép toán `<, /, %` thông thường và cách in signed decimal có thể khác unsigned semantics. Muốn chương trình đúng, hãy thống nhất cách hiểu tại mọi điểm **đọc dữ liệu → xử lý → so sánh/chia/modulo → xuất dữ liệu**, và kiểm chứng boundary bằng BigInteger khi cần.
+**Takeaway:** `compareUnsigned` compares by the **unsigned value of the bits**; `divideUnsigned` and `remainderUnsigned` return quotients and remainders under that same interpretation. They **do not create new unsigned primitives**: every result remains an `int` or `long`. Whenever the sign bit is set, ordinary `<`, `/`, `%` operators and signed decimal formatting diverge from unsigned semantics. For a correct program, keep one consistent interpretation across **reading data → processing → comparing/dividing/modulo → outputting data**, and verify boundaries with `BigInteger` where needed.

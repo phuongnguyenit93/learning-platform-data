@@ -1,32 +1,32 @@
-# Giữ tham chiếu mạnh và giới hạn vòng đời dữ liệu
+# Holding Strong References and Data Lifetime Boundaries
 
-`LazyConstant<T>` trì hoãn việc tạo một giá trị đến lần gọi `get()` đầu tiên, sau đó giữ nội dung đó cố định. Một hệ quả quan trọng khi thiết kế vòng đời là **lazy constant giữ tham chiếu mạnh đến nội dung**. Khi holder còn reachable, đối tượng nội dung và những đối tượng còn reachable từ nó cũng có thể tiếp tục tồn tại. Lazy constant không có thao tác xóa, thay thế, đặt lại hoặc hết hạn nội dung.
+`LazyConstant<T>` defers creating a value until the first `get()` call, and then holds that content immutably. An important consequence when designing lifecycles is that **a lazy constant holds a strong reference to its content**. As long as the holder remains reachable, the content object and any objects reachable from it can also continue to exist. A lazy constant has no operations to remove, replace, reset, or expire its content.
 
-Vì vậy, `LazyConstant` phù hợp với giá trị đắt để tạo nhưng có vòng đời ổn định, chẳng hạn metadata, bộ phân tích cú pháp hoặc cấu trúc quy tắc dùng chung trong suốt vòng đời một component. Nó không phải cache có eviction, không phải cơ chế làm mới cấu hình và không tự quản lý việc đóng tài nguyên. Những khác biệt này đặc biệt quan trọng khi giữ dữ liệu lớn, dữ liệu theo tenant/session hoặc đối tượng sở hữu thread, socket, file và native resource.
+Accordingly, `LazyConstant` is suited for values that are expensive to construct yet have a stable lifetime, such as metadata, parsers, or rule structures shared across the lifetime of a component. It is not an evicting cache, not a configuration refresh mechanism, and does not automatically manage resource closing. These differences are especially important when holding large data, tenant/session-scoped data, or objects owning threads, sockets, files, and native resources.
 
-## 1. Tham chiếu mạnh có nghĩa gì?
+## 1. What Does a Strong Reference Mean?
 
-Sau khi khởi tạo thành công, holder giữ nội dung bằng tham chiếu mạnh. Garbage collector không thể thu gom nội dung chỉ vì ứng dụng không còn gọi `get()` hoặc không còn giữ một biến cục bộ trỏ trực tiếp đến nội dung đó. Nội dung còn reachable thông qua holder thì vẫn còn reachable.
+After successful initialization, the holder retains its content via a strong reference. The garbage collector cannot reclaim the content merely because the application stops calling `get()` or no longer holds a local variable pointing directly to that content. As long as the content is reachable through the holder, it remains reachable.
 
-Nếu nội dung là một đối tượng chứa những đối tượng khác, toàn bộ đồ thị đối tượng có thể được giữ lại theo các tham chiếu mạnh từ nội dung:
+If the content is an object referencing other objects, the entire object graph can be retained through strong references from the content:
 
 ```mermaid
 flowchart TD
-    R["GC root"] --> L["Class loader / class còn sống"]
+    R["GC root"] --> L["Live class loader / class"]
     L --> S["static final LazyConstant"]
     S --> C["Content object"]
     C --> M["Map / cache"]
     C --> A["Large byte[]"]
-    M --> V["Các value và object liên quan"]
+    M --> V["Related values and objects"]
 ```
 
-Ví dụ, một `LazyConstant<RuleCatalog>` có thể giữ `RuleCatalog`, catalog giữ một `Map`, map giữ hàng nghìn rule và mỗi rule giữ thêm metadata. Dù ứng dụng chỉ thường xuyên dùng một vài rule, tất cả dữ liệu reachable từ catalog vẫn có thể được giữ trong bộ nhớ.
+For example, a `LazyConstant<RuleCatalog>` may hold a `RuleCatalog`, the catalog holds a `Map`, the map holds thousands of rules, and each rule holds additional metadata. Even if the application frequently uses only a few rules, all data reachable from the catalog can remain retained in memory.
 
-Điều này không tự động là memory leak. Nếu catalog được chủ ý dùng trong toàn bộ thời gian ứng dụng chạy, việc giữ nó là đúng thiết kế. Vấn đề xuất hiện khi vòng đời của holder dài hơn vòng đời dữ liệu mà ứng dụng mong muốn.
+This is not automatically a memory leak. If the catalog is intentionally used for the entire duration the application runs, retaining it is by design. The problem arises when the holder's lifetime exceeds the intended lifetime of the data.
 
-## 2. Vòng đời phụ thuộc vào nơi đặt holder
+## 2. Lifetime Depends on Where the Holder Is Placed
 
-Với một trường `static final`, vòng đời của nội dung thường gần với vòng đời của lớp và class loader chứa trường đó:
+With a `static final` field, the lifetime of the content typically matches the lifetime of the class and the class loader containing that field:
 
 ```java
 public final class GlobalCatalog {
@@ -42,9 +42,9 @@ public final class GlobalCatalog {
 }
 ```
 
-Sau lần gọi `GlobalCatalog.get()` đầu tiên, `CATALOG` giữ catalog. Nếu lớp được nạp bởi class loader của ứng dụng và class loader đó vẫn còn sống, nội dung cũng còn reachable. Trong ứng dụng server có triển khai nhiều lần, một static holder trong class loader sống lâu hơn module hoặc web application có thể giữ dữ liệu của lần triển khai cũ. Muốn class loader cũ được thu gom, cần bảo đảm không còn tham chiếu bên ngoài giữ class loader, lớp hoặc đối tượng thuộc lớp đó.
+After the first call to `GlobalCatalog.get()`, `CATALOG` retains the catalog. If the class was loaded by the application class loader and that class loader remains alive, the content remains reachable too. In server applications with multiple redeployments, a static holder in a class loader that outlives a module or web application can retain data from an older deployment. For the old class loader to be collected, you must ensure no external references still hold that class loader, class, or objects of that class.
 
-Nếu holder là trường instance, vòng đời của nó có thể gắn với đối tượng sở hữu:
+If the holder is an instance field, its lifetime can be tied to the owning object:
 
 ```java
 public final class TenantContext {
@@ -62,15 +62,15 @@ public final class TenantContext {
 }
 ```
 
-Khi `TenantContext` và mọi tham chiếu khác đến holder không còn reachable, holder cùng `TenantRules` có thể trở thành đối tượng đủ điều kiện thu gom. Garbage collector không bảo đảm thu gom ngay lập tức. Nếu một registry, callback, thread hoặc đối tượng dùng chung khác vẫn giữ `TenantContext`, dữ liệu theo tenant cũng tiếp tục được giữ.
+When `TenantContext` and all other references to the holder become unreachable, both the holder and `TenantRules` become eligible for garbage collection. The garbage collector does not guarantee immediate collection. If a registry, callback, thread, or another shared object still retains `TenantContext`, the tenant-scoped data remains retained as well.
 
-Do đó, hãy chọn phạm vi holder trùng với phạm vi dữ liệu: static cho dữ liệu thực sự dùng chung toàn ứng dụng; instance cho dữ liệu thuộc component hoặc tenant; tránh đặt dữ liệu ngắn hạn của request/session vào static holder.
+Therefore, match the holder scope to the data scope: static for truly application-wide shared data; instance for component- or tenant-scoped data; avoid placing short-lived request/session data into static holders.
 
-## 3. Supplier cũng có thể giữ một đồ thị đối tượng
+## 3. The Supplier Can Also Retain an Object Graph
 
-`LazyConstant.of(Supplier)` giữ computing function trước khi nội dung được khởi tạo thành công. Lambda có thể capture biến hoặc `this`; các đối tượng được capture vì thế có thể bị giữ thông qua supplier trong thời gian holder còn chưa khởi tạo.
+`LazyConstant.of(Supplier)` retains the computing function before the content is successfully initialized. A lambda can capture variables or `this`; captured objects can therefore be retained through the supplier while the holder remains uninitialized.
 
-Ví dụ sau tạo lambda capture `this`:
+The following example creates a lambda capturing `this`:
 
 ```java
 public final class ReportService {
@@ -89,20 +89,20 @@ public final class ReportService {
 }
 ```
 
-Lambda truy cập `configuration` là lambda instance-bound và có thể giữ `ReportService` cùng đồ thị đối tượng mà service tham chiếu. Trong JDK 26, API quy định holder giữ computing function ít nhất cho đến khi khởi tạo hoàn tất thành công; implementation note nêu rằng sau khi thành công, computing function không còn được giữ mạnh và có thể đủ điều kiện thu gom. Nếu việc tính toán thất bại, holder vẫn chưa khởi tạo và lần `get()` tiếp theo có thể thử lại, nên không nên giả định supplier và các đối tượng capture đã được giải phóng.
+The lambda accessing `configuration` is an instance-bound lambda and can retain `ReportService` along with the object graph referenced by the service. In JDK 26, the API specifies that the holder retains the computing function at least until initialization completes successfully; an implementation note states that after success, the computing function is no longer strongly held and may become eligible for collection. If computation fails, the holder remains uninitialized and a subsequent `get()` may retry, so you should not assume the supplier and captured objects have been released.
 
-Khi phù hợp, ưu tiên supplier không capture một đối tượng lớn hoặc một context có vòng đời dài hơn giá trị cần tạo:
+Where appropriate, prefer suppliers that do not capture a large object or a context whose lifetime exceeds the value to be created:
 
 ```java
 private static final LazyConstant<RuleCatalog> CATALOG =
         LazyConstant.of(RuleCatalog::loadDefault);
 ```
 
-Nếu cần truyền cấu hình, chỉ capture dữ liệu nhỏ, bất biến và cần thiết cho phép tính. Không capture cả request context, session, class loader hoặc service container chỉ để lấy một vài giá trị từ chúng.
+If configuration must be passed in, capture only small, immutable data needed for the computation. Do not capture an entire request context, session, class loader, or service container merely to extract a few values from them.
 
-## 4. Nội dung cố định không đồng nghĩa đối tượng bất biến sâu
+## 4. Immutable Content Binding Does Not Mean Deeply Immutable Object
 
-Lazy constant không cho thay thế tham chiếu nội dung sau khi khởi tạo. Tuy nhiên, bản thân đối tượng được giữ có thể mutable. Ví dụ:
+A lazy constant does not allow replacing the content reference after initialization. However, the held object itself can be mutable. Example:
 
 ```java
 private static final LazyConstant<List<String>> ALLOWED =
@@ -113,31 +113,31 @@ static void addPermission(String permission) {
 }
 ```
 
-Holder vẫn chứa cùng một `List`, nhưng các phần tử bên trong có thể thay đổi. `LazyConstant` không tự làm cho `ArrayList` bất biến và không tự đồng bộ các thao tác sửa đổi sau khi khởi tạo. Việc công bố an toàn ban đầu không thay thế các quy tắc đồng bộ hóa cần thiết cho những lần đọc/ghi mutable state về sau.
+The holder still contains the same `List`, yet the elements inside can change. `LazyConstant` does not make `ArrayList` immutable and does not automatically synchronize mutations after initialization. Initial safe publication does not replace the synchronization rules needed for subsequent reads/writes of mutable state.
 
-Nếu dữ liệu phải là snapshot cố định, hãy tạo bản sao bất biến trước khi trả về từ supplier, ví dụ `List.copyOf(...)`, `Map.copyOf(...)` hoặc một kiểu domain bất biến. Nếu dữ liệu phải thay đổi theo thời gian, hãy dùng một cơ chế có chính sách cập nhật và đồng bộ rõ ràng thay vì cố biến `LazyConstant` thành một ô cache có thể thay đổi.
+If the data must be a fixed snapshot, create an immutable copy before returning from the supplier, such as `List.copyOf(...)`, `Map.copyOf(...)`, or an immutable domain type. If the data must change over time, use a mechanism with explicit update and synchronization policies instead of trying to turn `LazyConstant` into a mutable cache cell.
 
-Một mảng cũng có thể được giữ làm nội dung, nhưng lazy constant chỉ giữ tham chiếu đến mảng; điều này không khiến từng phần tử mảng được constant-fold. Nếu mục tiêu là truy cập các phần tử được tính lười và có thể tối ưu theo từng chỉ số, hãy đánh giá các cấu trúc lazy collection phù hợp của JDK thay vì dùng một mảng lớn trong `LazyConstant`.
+An array can also be stored as content, yet the lazy constant only holds the reference to the array; this does not cause individual array elements to be constant-folded. If the goal is lazily computed element access with per-index optimization potential, evaluate suitable JDK lazy collection structures rather than placing a large array inside a `LazyConstant`.
 
-## 5. Không dùng LazyConstant làm cache có thể làm mới hoặc eviction
+## 5. Do Not Use LazyConstant as a Refreshable or Evicting Cache
 
-Sau khi nội dung được thiết lập, không có API để xóa, đặt lại, thay thế hoặc đặt thời hạn cho nó. Vì vậy, các trường hợp sau thường không phù hợp:
+Once content is set, there is no API to clear, reset, replace, or expire it. Accordingly, the following cases are usually unsuitable:
 
-| Dữ liệu | Vì sao không phù hợp | Cơ chế nên cân nhắc |
+| Data | Why Unsuitable | Mechanism to Consider |
 |---|---|---|
-| Cấu hình cần reload khi file thay đổi | Holder không thể nhận snapshot mới | `AtomicReference`, `volatile` hoặc cơ chế reload có phiên bản |
-| Token, credential hoặc khóa cần rotate | Nội dung cũ không thể được thay thế trong holder | Secret provider hoặc cơ chế cập nhật có vòng đời rõ ràng |
-| Cache có TTL, giới hạn kích thước hoặc eviction | Holder không có expiry/eviction | Cache có chính sách TTL và giới hạn dung lượng |
-| Dữ liệu theo request/session | Static holder có thể giữ dữ liệu lâu hơn request/session | Biến cục bộ, request scope hoặc session scope |
-| Đối tượng chỉ nên tồn tại khi còn người dùng tham chiếu | Strong reference của holder ngăn thu gom khi holder còn sống | Weak-reference cache nếu chấp nhận việc giá trị có thể biến mất |
+| Configuration needing reload when files change | Holder cannot accept a new snapshot | `AtomicReference`, `volatile`, or versioned reload mechanism |
+| Tokens, credentials, or keys needing rotation | Old content cannot be replaced in the holder | Secret provider or update mechanism with explicit lifecycle |
+| Caches with TTL, size limits, or eviction | Holder has no expiry/eviction | Cache with TTL and capacity policies |
+| Request/session-scoped data | Static holder may retain data longer than request/session | Local variables, request scope, or session scope |
+| Objects that should exist only while consumers hold references | Holder's strong reference prevents collection while holder lives | Weak-reference cache if vanishing values are acceptable |
 
-Không nên bọc `WeakReference<T>` trong `LazyConstant<WeakReference<T>>` rồi xem đó là cache có thể tự tính lại. Holder chỉ giữ cố định đối tượng `WeakReference`; khi referent bị thu gom, `get()` của weak reference có thể trả về `null`, nhưng `LazyConstant` không chạy supplier lần nữa để tạo referent mới. Nếu cần cache tự nạp lại, dùng cấu trúc cache được thiết kế cho mục đích đó.
+Do not wrap `WeakReference<T>` in `LazyConstant<WeakReference<T>>` and treat it as a self-recomputing cache. The holder only retains the fixed `WeakReference` object; once the referent is collected, `get()` on the weak reference returns `null`, and `LazyConstant` will not rerun the supplier to create a new referent. If a self-repopulating cache is needed, use a cache structure designed for that purpose.
 
-## 6. Đối tượng sở hữu tài nguyên cần có quy trình đóng rõ ràng
+## 6. Resource-Owning Objects Require an Explicit Closing Process
 
-Một lazy constant có thể giữ `ExecutorService`, `HttpClient`, pool kết nối, file handle hoặc đối tượng quản lý native resource. Holder không tự gọi `close()`, `shutdown()` hay giải phóng tài nguyên khi nội dung không còn được sử dụng. Nó cũng không có thao tác xóa tham chiếu sau khi tài nguyên được đóng.
+A lazy constant can hold an `ExecutorService`, `HttpClient`, connection pool, file handle, or an object managing native resources. The holder does not automatically call `close()`, `shutdown()`, or release resources when the content is no longer used. Nor does it have an operation to clear the reference after the resource is closed.
 
-Nếu vòng đời tài nguyên đúng bằng vòng đời của một component, component đó phải sở hữu quy trình shutdown và đóng tài nguyên một cách tường minh:
+If the resource lifetime matches the lifetime of a component, that component must explicitly own the shutdown and closing process:
 
 ```java
 public final class ExportComponent implements AutoCloseable {
@@ -157,15 +157,15 @@ public final class ExportComponent implements AutoCloseable {
 }
 ```
 
-Ví dụ trên minh họa ý tưởng với API preview JDK 26: chỉ đóng engine nếu nó đã được khởi tạo, tránh gọi `get()` trong `close()` rồi vô tình tạo engine mới khi component chưa từng dùng. Phương thức `isInitialized()` có trong API preview JDK 26; API Lazy Constants đã thay đổi ở preview JDK 27 và không còn phương thức này. Vì vậy, đoạn code minh họa này chỉ dành cho JDK 26 preview, không phải mẫu mã tương thích xuyên phiên bản.
+The example above illustrates the idea using the JDK 26 preview API: only close the engine if it has already been initialized, avoiding calling `get()` inside `close()` and accidentally creating a new engine when the component was never used. The `isInitialized()` method existed in the JDK 26 preview API; the Lazy Constants API changed in the JDK 27 preview and no longer includes this method. Thus, this illustrative code snippet is only for JDK 26 preview, not a cross-version compatible pattern.
 
-Khi `close()` chạy, engine đã đóng nhưng vẫn được holder giữ nếu `ExportComponent` còn reachable. Nếu component cần được tái sử dụng sau khi đóng, `LazyConstant` không phù hợp vì nó không thể tạo engine mới. Nếu component không còn được dùng, bỏ mọi tham chiếu đến component để holder và engine có thể đủ điều kiện thu gom.
+When `close()` runs, the closed engine remains retained by the holder if `ExportComponent` is still reachable. If the component needs to be reused after closing, `LazyConstant` is unsuitable because it cannot create a new engine. If the component is no longer used, drop all references to the component so the holder and engine can become eligible for collection.
 
-Trong thực tế, có thể đơn giản hơn nếu tạo tài nguyên tại tầng quản lý vòng đời (dependency injection container, application lifecycle hoặc component owner) và chỉ dùng lazy constant cho dữ liệu không cần đóng. Đừng chọn lazy initialization chỉ vì constructor của tài nguyên đắt; hãy xét cả cách đóng, retry, thay thế và shutdown.
+In practice, it may be simpler to construct resources in a lifecycle management layer (dependency injection container, application lifecycle, or owning component) and reserve lazy constants for data that does not need closing. Do not choose lazy initialization solely because a resource's constructor is expensive; also consider closing, retry, replacement, and shutdown.
 
-## 7. Đồ thị phụ thuộc và vòng đời của các lazy constant
+## 7. Dependency Graphs and Lifetime of Lazy Constants
 
-Một lazy constant có thể phụ thuộc vào lazy constant khác. Khi holder A tạo đối tượng cần giá trị từ holder B, việc gọi `A.get()` có thể kích hoạt `B.get()` trước. Đồ thị phụ thuộc này có thể giữ toàn bộ các đối tượng được tạo từ các holder có vòng đời dài.
+One lazy constant can depend on another lazy constant. When holder A builds an object needing a value from holder B, calling `A.get()` can trigger `B.get()` first. This dependency graph can retain all created objects from long-lived holders.
 
 ```java
 private static final LazyConstant<Schema> SCHEMA =
@@ -175,60 +175,60 @@ private static final LazyConstant<Validator> VALIDATOR =
         LazyConstant.of(() -> new Validator(SCHEMA.get()));
 ```
 
-Sau khi cả hai được khởi tạo, `VALIDATOR` giữ `Validator`, còn `Validator` có thể giữ `Schema`; `SCHEMA` cũng giữ chính `Schema`. Dù `VALIDATOR` không được gọi lại, các tham chiếu mạnh vẫn tồn tại theo đồ thị. Nếu không còn nhu cầu giữ validator hoặc schema, không có thao tác nào trên `LazyConstant` để tháo cạnh tham chiếu.
+Once both are initialized, `VALIDATOR` retains `Validator`, and `Validator` may retain `Schema`; `SCHEMA` also retains `Schema` itself. Even if `VALIDATOR` is never called again, strong references remain along the graph. If there is no longer a need to retain the validator or schema, there is no operation on `LazyConstant` to detach reference edges.
 
-Tránh chu trình phụ thuộc trực tiếp hoặc gián tiếp. Nếu computing function gọi lại chính holder đang khởi tạo, JDK 26 ném `IllegalStateException` và holder không được khởi tạo. Khi dùng các static initializer, hãy xem xét thứ tự khởi tạo lớp và phụ thuộc giữa các lớp để tránh lỗi khởi tạo vòng.
+Avoid direct or indirect dependency cycles. If the computing function calls back into the same holder currently initializing, JDK 26 throws `IllegalStateException` and the holder remains uninitialized. When using static initializers, examine class initialization order and inter-class dependencies to avoid circular initialization failures.
 
-## 8. Kiểm tra trạng thái và memory retention
+## 8. Inspecting State and Memory Retention
 
-Khi điều tra việc bộ nhớ không giảm sau khi một component ngừng sử dụng, hãy lần theo đường tham chiếu từ GC root:
+When investigating why memory does not drop after a component stops being used, trace reference paths from GC roots:
 
-1. Xác định holder là static field hay instance field; kiểm tra class loader hoặc owner còn sống không.
-2. Xác định holder đã được khởi tạo chưa. Với JDK 26 preview, `isInitialized()` cho phép kiểm tra mà không kích hoạt tính toán.
-3. Nếu chưa khởi tạo, xem computing function có capture `this`, service container, request/session context hoặc dữ liệu lớn không.
-4. Nếu đã khởi tạo, kiểm tra object graph từ nội dung: collection, mảng, map, callback, listener, thread, class loader và resource wrapper.
-5. Kiểm tra có cache, registry, thread hoặc static field khác vẫn giữ owner/holder hay không.
-6. Xác nhận resource được đóng theo lifecycle; nhớ rằng đóng resource không xóa nội dung khỏi holder.
+1. Determine whether the holder is a static field or an instance field; check whether the class loader or owner is still alive.
+2. Determine whether the holder has been initialized. In JDK 26 preview, `isInitialized()` allows checking without triggering computation.
+3. If uninitialized, inspect whether the computing function captures `this`, a service container, a request/session context, or large data.
+4. If initialized, inspect the object graph from the content: collections, arrays, maps, callbacks, listeners, threads, class loaders, and resource wrappers.
+5. Check whether any cache, registry, thread, or other static field still retains the owner/holder.
+6. Verify resources are closed according to lifecycle; remember that closing a resource does not remove the content from the holder.
 
-Heap dump và công cụ phân tích dominator tree giúp xác định holder nào đang giữ phần lớn retained heap. Hãy tìm đường tham chiếu mạnh từ GC root đến holder rồi đến content, thay vì chỉ dựa vào việc một biến cục bộ đã ra khỏi scope.
+Heap dumps and dominator tree analysis tools help identify which holder retains the bulk of retained heap. Look for strong reference chains from GC roots to the holder and then to the content, rather than relying solely on a local variable going out of scope.
 
-## 9. Khác biệt preview giữa JDK 26 và JDK 27
+## 9. Preview Differences Between JDK 26 and JDK 27
 
-`LazyConstant` vẫn là preview API ở cả JDK 26 và JDK 27: JDK 26 dùng JEP 526 (preview lần thứ hai), JDK 27 dùng JEP 531 (preview lần thứ ba). Không xem đây là API ổn định để đưa vào hợp đồng thư viện dài hạn.
+`LazyConstant` remains a preview API in both JDK 26 and JDK 27: JDK 26 uses JEP 526 (second preview), and JDK 27 uses JEP 531 (third preview). Do not treat this as a stable API for long-term library contracts.
 
-Vòng đời của computing function cũng có thay đổi:
+The computing function's lifetime has also changed:
 
-- **JDK 26:** holder giữ mạnh computing function ít nhất đến khi khởi tạo thành công. Nếu supplier ném ngoại lệ, holder vẫn chưa khởi tạo và lần `get()` sau có thể thử lại; supplier có thể tiếp tục giữ các đối tượng đã capture.
-- **JDK 27:** computing function được giữ đến khi quá trình tính toán kết thúc, kể cả khi thất bại; sau đó implementation note cho biết supplier không còn được giữ mạnh. Lỗi unchecked chuyển holder sang error state; những lần `get()` tiếp theo ném `NoSuchElementException` thay vì chạy supplier lại.
-- **API cũng thay đổi:** `isInitialized()` và `orElse()` có ở preview JDK 26 nhưng đã bị loại khỏi preview JDK 27. Không dùng chúng trong mã muốn biên dịch trên cả hai bản.
+- **JDK 26:** the holder strongly retains the computing function at least until initialization succeeds. If the supplier throws an exception, the holder stays uninitialized and a subsequent `get()` may retry; the supplier may continue retaining captured objects.
+- **JDK 27:** the computing function is retained until computation finishes, even upon failure; afterward, implementation notes indicate the supplier is no longer strongly held. Unchecked failures transition the holder to an error state; subsequent `get()` calls throw `NoSuchElementException` instead of rerunning the supplier.
+- **The API also changed:** `isInitialized()` and `orElse()` existed in the JDK 26 preview but were removed from the JDK 27 preview. Do not use them in code intended to compile on both versions.
 
-Để thử nghiệm với JDK 26, bật preview ở cả bước biên dịch và chạy bằng đúng JDK 26:
+To experiment with JDK 26, enable preview at both compile time and runtime using JDK 26 itself:
 
 ```bash
 javac --release 26 --enable-preview -d out src/LifecycleExample.java
 java --enable-preview -cp out LifecycleExample
 ```
 
-Với JDK 27, dùng JDK 27 ở cả hai bước và mức phát hành 27:
+With JDK 27, use JDK 27 for both steps and release level 27:
 
 ```bash
 javac --release 27 --enable-preview -d out src/LifecycleExample.java
 java --enable-preview -cp out LifecycleExample
 ```
 
-Lớp được biên dịch với preview của một bản JDK không phải artifact tương thích preview cho bản JDK khác. Khi nâng cấp, biên dịch lại, đọc API đúng phiên bản và kiểm tra hành vi supplier khi có lỗi. Nếu hệ thống production cần API ổn định, ưu tiên holder idiom hoặc một cơ chế cache/lifecycle ổn định cho đến khi Lazy Constants được chuẩn hóa.
+Classes compiled with preview of one JDK release are not compatible preview artifacts for another JDK release. When upgrading, recompile, read the version-specific API, and verify supplier behavior on errors. If production systems need stable APIs, favor the holder idiom or a stable cache/lifecycle mechanism until Lazy Constants are standardized.
 
-## 10. Những điểm cần nhớ
+## 10. Key Takeaways
 
-- Lazy constant giữ tham chiếu mạnh đến nội dung; nội dung còn reachable miễn holder còn reachable.
-- Static holder thường giữ dữ liệu theo vòng đời class/class loader; instance holder có thể gắn với owner, nếu không còn tham chiếu nào khác giữ owner.
-- Nội dung có thể kéo theo cả đồ thị đối tượng lớn. Việc không gọi `get()` nữa không làm nội dung được giải phóng.
-- Supplier cũng có thể giữ các đối tượng capture trước khi khởi tạo; tránh capture context hoặc owner lớn không cần thiết.
-- Nội dung chỉ bất biến ở mức tham chiếu. Một `ArrayList` hay đối tượng mutable bên trong vẫn có thể thay đổi và cần đồng bộ riêng.
-- Không có reset, eviction, TTL hay tự đóng tài nguyên. Dùng cache hoặc cơ chế quản lý vòng đời khác cho dữ liệu cần làm mới hoặc giải phóng.
-- `LazyConstant` là preview ở JDK 26 và JDK 27; API và hành vi lỗi/supplier retention thay đổi giữa các preview.
+- A lazy constant holds a strong reference to its content; content stays reachable as long as the holder stays reachable.
+- Static holders typically retain data for the class/class loader lifetime; instance holders can tie to their owner, provided no other references retain the owner.
+- Content can drag along an entire large object graph. No longer calling `get()` does not cause the content to be released.
+- The supplier can also retain captured objects before initialization; avoid unnecessarily capturing large contexts or owners.
+- Content is immutable only at the reference level. An inner `ArrayList` or mutable object can still change and requires separate synchronization.
+- There is no reset, eviction, TTL, or automatic resource closing. Use a cache or another lifecycle management mechanism for data needing refresh or release.
+- `LazyConstant` is preview in JDK 26 and JDK 27; APIs and failure/supplier-retention behaviors differ across previews.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: `LazyConstant` — strong references, content lifetime, supplier](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html)
 - [Java SE 26 Core Libraries: Lazy Constants](https://docs.oracle.com/en/java/javase/26/core/lazy-constants.html)

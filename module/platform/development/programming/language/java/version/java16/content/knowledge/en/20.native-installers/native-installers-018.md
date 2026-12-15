@@ -1,44 +1,44 @@
-# Đối chiếu checksum, phiên bản runtime và hành vi gói trước phát hành
+# Verifying Checksums, Runtime Versions, and Package Behavior Before Release
 
-## 1. Vì sao phải kiểm tra gói trước khi phát hành?
+## 1. Why Must Packages Be Verified Before Release?
 
-Một ứng dụng Java có thể chạy tốt trong môi trường phát triển nhưng gặp lỗi sau khi đóng gói hoặc cài trên máy người dùng. Nguyên nhân có thể đến từ file package bị thay đổi, runtime đi kèm không đúng phiên bản, thiếu module, sai metadata hoặc hành vi cài đặt khác với dự kiến.
+A Java application may run smoothly in a development environment yet fail after packaging or installing on user machines. Causes can include modified package files, an incorrect bundled runtime version, missing modules, wrong metadata, or unexpected installation behavior.
 
-Với `jpackage`, quy trình phát hành cần kiểm tra ít nhất ba nhóm:
+With `jpackage`, a release workflow must verify at least three areas:
 
-1. **Tính toàn vẹn của artifact:** checksum của file phát hành có khớp với checksum được tạo sau khi hoàn tất đóng gói và ký hay không.
-2. **Runtime thực tế:** application image chứa runtime nào, runtime đó có đúng phiên bản và module ứng dụng cần hay không.
-3. **Hành vi của package:** installer có cài đúng ứng dụng, launcher, runtime, shortcut, file association và gỡ cài đặt đúng hay không.
+1. **Artifact integrity:** whether the release file's checksum matches the checksum generated after packaging and signing complete.
+2. **Actual runtime:** which runtime the application image contains, and whether that runtime has the exact version and modules the application needs.
+3. **Package behavior:** whether the installer accurately installs the app, launcher, runtime, shortcuts, file associations, and uninstalls cleanly.
 
-Cần phân biệt ba phiên bản thường xuất hiện trong quy trình:
+Distinguish three versions that often appear in workflows:
 
-- Phiên bản ứng dụng, được khai báo qua metadata như `--app-version`.
-- Phiên bản JDK dùng để biên dịch hoặc chạy công cụ đóng gói.
-- Phiên bản Java runtime thực sự được đặt trong application image.
+- Application version, declared in metadata such as `--app-version`.
+- JDK version used to compile or invoke the packaging tool.
+- Java runtime version actually placed inside the application image.
 
-Ba giá trị này có liên quan nhưng không nhất thiết giống nhau. Người phát hành phải kiểm tra runtime nằm trong gói thay vì suy luận từ JDK cài trên máy build.
+These three values are related yet not necessarily identical. Publishers must inspect the runtime inside the package rather than inferring it from the JDK installed on the build machine.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Tạo và đối chiếu checksum SHA-256 cho artifact.
-- Phân biệt checksum với chữ ký số.
-- Xác minh chữ ký theo nền tảng.
-- Tìm và kiểm tra runtime được đóng gói cùng ứng dụng.
-- Xác nhận phiên bản ứng dụng và metadata của package.
-- Kiểm thử cài đặt, chạy, nâng cấp và gỡ cài đặt trên môi trường sạch.
-- Lập checklist và lưu bằng chứng trước khi phát hành.
+- Generate and compare SHA-256 checksums for artifacts.
+- Distinguish checksums from digital signatures.
+- Verify signatures per platform.
+- Locate and inspect the runtime bundled with the application.
+- Confirm application version and package metadata.
+- Test installation, execution, upgrade, and uninstallation in a clean environment.
+- Build a checklist and store evidence before release.
 
-## 2. Phân biệt application image, installer và artifact phát hành
+## 2. Distinguishing Application Image, Installer, and Release Artifact
 
-`jpackage` có thể tạo application image hoặc native installer. Hai loại đầu ra phục vụ các mục đích kiểm tra khác nhau.
+`jpackage` can generate an application image or a native installer. These two outputs serve different verification goals.
 
-| Đầu ra | Mục đích | Cách kiểm tra |
+| Output | Purpose | How to Verify |
 | --- | --- | --- |
-| Application image | Thư mục ứng dụng gồm launcher, file ứng dụng và runtime. | Chạy trực tiếp launcher, kiểm tra runtime và cấu hình. |
-| Native installer | Gói cài đặt như MSI, EXE, DEB, RPM, PKG hoặc DMG. | Kiểm tra metadata, chữ ký, cài đặt, nâng cấp và gỡ cài đặt. |
-| Archive phát hành | File ZIP/TAR chứa application image hoặc tài liệu phân phối. | Kiểm tra nội dung archive và checksum của archive cuối. |
+| Application image | App directory containing launcher, app files, and runtime. | Run launcher directly; inspect runtime and config. |
+| Native installer | Installable package such as MSI, EXE, DEB, RPM, PKG, or DMG. | Inspect metadata, signatures, install, upgrade, and uninstall. |
+| Release archive | ZIP/TAR file containing an application image or distribution files. | Inspect archive contents and checksum of the final archive. |
 
-Nên tạo application image trước:
+Create the application image first:
 
 ~~~bash
 jpackage \
@@ -51,7 +51,7 @@ jpackage \
     --dest dist
 ~~~
 
-Sau đó chạy thử launcher trong application image. Khi image đạt yêu cầu, tạo installer từ image đó:
+Then test running the launcher inside the application image. Once the image passes, create the installer from that image:
 
 ~~~bash
 jpackage \
@@ -62,54 +62,54 @@ jpackage \
     --dest release
 ~~~
 
-`msi` là định dạng Windows. Trên Linux và macOS, chọn loại package phù hợp với nền tảng. `jpackage` không tạo native package chéo nền tảng; mỗi nền tảng đích cần quy trình đóng gói và kiểm thử tương ứng.
+`msi` is a Windows format. On Linux and macOS, pick the package type matching the platform. `jpackage` does not build cross-platform native packages; each target platform needs its own packaging and testing workflow.
 
-Không nên chỉ kiểm tra lệnh `jpackage` kết thúc thành công rồi xem package là sẵn sàng phát hành. Lệnh thành công xác nhận công cụ đã tạo đầu ra, không chứng minh ứng dụng hoạt động đúng trên máy người dùng.
+Do not treat `jpackage` exiting successfully as proof that the package is ready to release. A successful command confirms the tool wrote output, not that the application runs properly on user machines.
 
-## 3. Checksum là gì và xác nhận điều gì?
+## 3. What Is a Checksum and What Does It Verify?
 
-Checksum là giá trị băm được tính từ nội dung file. Với cùng một thuật toán và cùng một nội dung, giá trị băm sẽ giống nhau. Chỉ cần một thay đổi nhỏ trong file cũng làm giá trị băm thay đổi với xác suất rất cao.
+A checksum is a hash value calculated from file contents. Given the same algorithm and identical contents, the hash value matches. Even a tiny change to the file alters the hash with overwhelmingly high probability.
 
-Trong quy trình phát hành, checksum giúp:
+In release workflows, checksums help:
 
-- Phát hiện file bị hỏng khi tải xuống hoặc sao chép.
-- So sánh artifact ở hai vị trí.
-- Xác nhận file người dùng nhận được giống file đã được ghi nhận trong manifest phát hành.
-- Phát hiện việc artifact bị thay đổi sau khi tạo manifest.
+- Detect corrupted files during download or copying.
+- Compare artifacts across two locations.
+- Confirm the file a user received matches the file recorded in the release manifest.
+- Detect whether an artifact changed after manifest generation.
 
-Dùng SHA-256 cho checksum phát hành:
+Use SHA-256 for release checksums:
 
 ~~~text
-SHA256 (AcmeDesk-2.1.0.msi) = <64 ký tự hex>
+SHA256 (AcmeDesk-2.1.0.msi) = <64 hex characters>
 ~~~
 
-Không dùng MD5 hoặc SHA-1 làm cơ chế bảo vệ tính toàn vẹn trước hành vi giả mạo. Các thuật toán này không còn phù hợp cho mục đích bảo mật hiện đại.
+Do not use MD5 or SHA-1 as integrity protection against tampering. Those algorithms are unsuitable for modern security needs.
 
-### Checksum không tự xác thực người phát hành
+### Checksums Do Not Authenticate the Publisher Alone
 
-Nếu package và file checksum được tải từ cùng một nguồn đã bị xâm nhập, kẻ tấn công có thể thay cả hai. Vì vậy:
+If a package and its checksum file are downloaded from the same compromised source, an attacker could alter both. Therefore:
 
-- Checksum giúp so sánh nội dung.
-- Chữ ký số giúp xác minh nguồn ký và tính toàn vẹn theo chuỗi tin cậy.
-- Manifest checksum nên được phân phối qua kênh tin cậy hoặc được ký số.
+- Checksums compare contents.
+- Digital signatures prove signing origin and integrity via a trust chain.
+- Checksum manifests should be distributed via a trusted channel or digitally signed.
 
-Checksum và chữ ký số bổ sung cho nhau, không thay thế nhau.
+Checksums and digital signatures complement rather than replace each other.
 
-## 4. Tạo SHA-256 trên Windows
+## 4. Generating SHA-256 on Windows
 
-PowerShell có cmdlet `Get-FileHash`. Thuật toán mặc định hiện nay là SHA-256, nhưng nên ghi rõ thuật toán trong lệnh phát hành:
+PowerShell provides the `Get-FileHash` cmdlet. Its default algorithm is SHA-256, though release commands should specify the algorithm explicitly:
 
 ~~~powershell
 Get-FileHash .\AcmeDesk-2.1.0.msi -Algorithm SHA256
 ~~~
 
-Kết quả có các trường:
+Output fields include:
 
-- `Algorithm`: thuật toán được dùng.
-- `Hash`: giá trị băm.
-- `Path`: đường dẫn file.
+- `Algorithm`: algorithm used.
+- `Hash`: hash value.
+- `Path`: file path.
 
-Có thể ghi kết quả vào manifest:
+You can write the output into a manifest:
 
 ~~~powershell
 $artifact = ".\AcmeDesk-2.1.0.msi"
@@ -118,7 +118,7 @@ $hash = (Get-FileHash $artifact -Algorithm SHA256).Hash
     Set-Content -Encoding ascii .\SHA256SUMS.txt
 ~~~
 
-Để kiểm tra file tải xuống:
+To verify a downloaded file:
 
 ~~~powershell
 $expected = "<SHA256_EXPECTED>"
@@ -131,158 +131,158 @@ if ($actual -ne $expected) {
 "Checksum verified"
 ~~~
 
-Không chép giá trị hash từ ví dụ vào release thực tế. `<SHA256_EXPECTED>` phải được thay bằng giá trị lấy từ manifest phát hành đáng tin cậy.
+Do not copy hash values from examples into real releases. `<SHA256_EXPECTED>` must be replaced with the value retrieved from a trusted release manifest.
 
-## 5. Tạo và kiểm tra SHA-256 trên Linux và macOS
+## 5. Generating and Checking SHA-256 on Linux and macOS
 
-Trên Linux có thể dùng `sha256sum`:
+On Linux, use `sha256sum`:
 
 ~~~bash
 sha256sum AcmeDesk-2.1.0.deb
 ~~~
 
-Tạo manifest:
+Create a manifest:
 
 ~~~bash
 sha256sum AcmeDesk-2.1.0.deb > SHA256SUMS
 ~~~
 
-Kiểm tra file theo manifest:
+Verify files against the manifest:
 
 ~~~bash
 sha256sum --check SHA256SUMS
 ~~~
 
-Trên macOS, có thể dùng `shasum`:
+On macOS, use `shasum`:
 
 ~~~bash
 shasum -a 256 AcmeDesk-2.1.0.dmg
 ~~~
 
-Nếu cần kiểm tra archive chứa application image, hãy tính hash trên archive cuối cùng:
+If verifying an archive containing an application image, compute the hash on the final archive:
 
 ~~~bash
 tar -czf AcmeDesk-2.1.0-linux.tar.gz AcmeDesk/
 sha256sum AcmeDesk-2.1.0-linux.tar.gz
 ~~~
 
-Một thư mục application image không có một checksum file đơn giản như installer. Có hai cách phổ biến:
+An application image directory does not have a single simple file checksum like an installer. Two common options are:
 
-- Đóng gói thư mục thành ZIP/TAR rồi tính checksum cho archive cuối.
-- Tạo manifest gồm checksum của từng file và lưu cấu trúc đường dẫn tương ứng.
+- Package the directory into a ZIP/TAR and compute the checksum for the final archive.
+- Create a manifest listing checksums of each individual file alongside its relative path structure.
 
-Nếu tạo archive, hãy tính checksum sau khi archive đã hoàn tất. Mọi thay đổi sau đó, kể cả đổi file hoặc nén lại, đều tạo artifact khác và cần checksum mới.
+When creating an archive, compute the checksum after the archive finishes building. Any subsequent change—even modifying a file or re-compressing—produces a different artifact requiring a new checksum.
 
-## 6. Thời điểm tính checksum trong quy trình phát hành
+## 6. When to Compute Checksums in the Release Workflow
 
-Checksum phải đại diện cho đúng file người dùng tải về. Vì vậy, hãy tính checksum sau khi mọi thao tác làm thay đổi artifact đã hoàn tất.
+Checksums must represent the exact file users download. Thus, compute checksums after all operations that modify the artifact have completed.
 
-Một thứ tự tham khảo:
+A reference order:
 
-1. Build ứng dụng và chuẩn bị runtime.
-2. Tạo application image.
-3. Kiểm thử application image.
-4. Tạo native installer.
-5. Ký package hoặc bundle nếu nền tảng yêu cầu.
-6. Xác minh chữ ký.
-7. Tính SHA-256 trên file cuối cùng sau khi ký.
-8. Tạo manifest checksum.
-9. Ký manifest hoặc phát hành qua kênh tin cậy.
-10. Tải lại artifact từ nơi phân phối và đối chiếu checksum.
+1. Build the application and prepare the runtime.
+2. Create the application image.
+3. Test the application image.
+4. Create the native installer.
+5. Sign the package or bundle if required by platform.
+6. Verify the signature.
+7. Compute SHA-256 on the final file after signing.
+8. Generate the checksum manifest.
+9. Sign the manifest or distribute it through a trusted channel.
+10. Re-download the artifact from the distribution point and verify the checksum.
 
-Không tính checksum trước khi ký rồi dùng giá trị đó cho file sau khi ký. Chữ ký nhúng hoặc metadata ký có thể làm thay đổi byte của file, khiến checksum trước và sau ký khác nhau.
+Never compute a checksum before signing and reuse that value for the signed file. Embedded signatures or signing metadata alter file bytes, making pre-signing and post-signing checksums differ.
 
-Nếu package được ký lại hoặc được sửa metadata sau khi tính hash, phải tạo lại checksum và manifest.
+If a package is re-signed or metadata is edited after hashing, regenerate checksums and the manifest.
 
-## 7. Phân biệt checksum và chữ ký số
+## 7. Distinguishing Checksums from Digital Signatures
 
-| Đặc điểm | Checksum SHA-256 | Chữ ký số |
+| Characteristic | SHA-256 Checksum | Digital Signature |
 | --- | --- | --- |
-| Dựa trên | Nội dung file và thuật toán hash. | Nội dung file, khóa riêng và chứng thư/khóa công khai. |
-| Phát hiện thay đổi file | Có, khi so với giá trị tin cậy. | Có, khi xác minh chữ ký thành công. |
-| Xác nhận danh tính người ký | Không. | Có thể xác nhận danh tính theo chuỗi tin cậy và chính sách xác minh. |
-| Cần khóa/chứng thư | Không cần để tính hash. | Có. |
-| Phân phối | Có thể dùng manifest checksum. | Chữ ký nhúng hoặc chữ ký tách rời tùy định dạng. |
+| Based on | File contents and hash algorithm. | File contents, private key, and certificate/public key. |
+| Detects file tampering | Yes, when compared to a trusted value. | Yes, upon successful signature verification. |
+| Authenticates signer identity | No. | Can authenticate identity via trust chain and verification policy. |
+| Requires keys/certificates | No, to compute hash. | Yes. |
+| Distribution | Can use a checksum manifest. | Embedded or detached signature depending on format. |
 
-Một file checksum đặt cạnh package không chứng minh package do nhà phát hành chính thức tạo. Để xác thực nguồn, người dùng cần xác minh chữ ký số hoặc lấy manifest đã ký từ một kênh tin cậy.
+A checksum file placed next to a package does not prove an official publisher built the package. To authenticate origin, users need to verify a digital signature or fetch a signed manifest from a trusted channel.
 
-Trước phát hành, cần kiểm tra:
+Before release, check:
 
-- Chữ ký có hợp lệ không.
-- Chứng thư có đúng publisher dự kiến không.
-- Chuỗi chứng thư có được hệ điều hành tin cậy không.
-- Chữ ký có timestamp phù hợp khi chính sách yêu cầu không.
-- File có bị thay đổi sau khi ký không.
+- Is the signature valid?
+- Does the certificate match the expected publisher?
+- Is the certificate chain trusted by the OS?
+- Does the signature carry a valid timestamp when policy requires it?
+- Was the file altered after signing?
 
-## 8. Xác minh chữ ký trên Windows
+## 8. Verifying Signatures on Windows
 
-Nếu package hoặc executable được ký Authenticode, có thể dùng SignTool từ Windows SDK:
+If a package or executable is Authenticode-signed, use SignTool from the Windows SDK:
 
 ~~~powershell
 signtool verify /pa /v .\AcmeDesk-2.1.0.msi
 ~~~
 
-Các phần quan trọng:
+Key parts:
 
-- `verify` yêu cầu kiểm tra chữ ký.
-- `/pa` dùng Default Authentication Verification Policy.
-- `/v` hiển thị thông tin chi tiết hơn, gồm signer và trạng thái kiểm tra.
+- `verify` requests signature verification.
+- `/pa` uses the Default Authentication Verification Policy.
+- `/v` prints verbose output including signer and check status.
 
-Có thể kiểm tra thêm bằng PowerShell:
+Inspect further with PowerShell:
 
 ~~~powershell
 Get-AuthenticodeSignature .\AcmeDesk-2.1.0.msi |
     Format-List Status, StatusMessage, SignerCertificate
 ~~~
 
-Khi review kết quả, không chỉ nhìn thấy trạng thái có chữ ký. Hãy kiểm tra:
+When reviewing results, do not stop at seeing a signed status. Check:
 
-- `Status` là hợp lệ.
-- Publisher trong chứng thư đúng tổ chức phát hành.
-- Chứng thư còn hiệu lực hoặc có timestamp hợp lệ theo chính sách.
-- Chữ ký bao phủ đúng file package được phát hành.
+- `Status` is valid.
+- Publisher in the certificate matches the releasing organization.
+- Certificate is still valid or has a valid timestamp per policy.
+- Signature covers the exact released package file.
 
-## 9. Xác minh chữ ký trên macOS
+## 9. Verifying Signatures on macOS
 
-Với ứng dụng dạng `.app`, dùng `codesign` để xác minh code signature:
+For `.app` applications, use `codesign` to verify code signatures:
 
 ~~~bash
 codesign --verify --deep --strict --verbose=2 "AcmeDesk.app"
 ~~~
 
-Lệnh này kiểm tra tính hợp lệ của chữ ký và các thành phần được seal theo cấu trúc code signing.
+This command checks signature validity and all components sealed under the code-signing layout.
 
-Có thể xem thông tin signer:
+View signer information:
 
 ~~~bash
 codesign --display --verbose=4 "AcmeDesk.app"
 ~~~
 
-Để đánh giá Gatekeeper có chấp nhận ứng dụng theo policy trên máy kiểm tra hay không:
+To evaluate whether Gatekeeper accepts the app under the test machine's policy:
 
 ~~~bash
 spctl --assess --type execute --verbose=4 "AcmeDesk.app"
 ~~~
 
-Các bước này trả lời những câu hỏi khác nhau:
+These steps answer different questions:
 
-- `codesign --verify` kiểm tra tính hợp lệ của code signature.
-- `spctl --assess` đánh giá ứng dụng theo policy bảo mật của macOS trên máy đó.
+- `codesign --verify` checks code signature validity.
+- `spctl --assess` evaluates the app against macOS security policy on that machine.
 
-Chữ ký hợp lệ không tự chứng minh ứng dụng đã được notarize hoặc chắc chắn được chấp nhận trong mọi môi trường. Nếu phát hành ngoài App Store theo quy trình yêu cầu notarization, hãy kiểm tra trạng thái notarization và thử cài/chạy trên phiên bản macOS mục tiêu.
+A valid signature does not automatically prove the app is notarized or guaranteed accepted in all environments. When releasing outside the App Store under workflows requiring notarization, verify notarization status and test installing/running on target macOS versions.
 
-Sau khi ký hoặc notarize, tính lại checksum của file DMG hoặc archive cuối cùng được phân phối.
+After signing or notarizing, recalculate the checksum of the final distributed DMG or archive.
 
-## 10. Kiểm tra package trên Linux
+## 10. Checking Packages on Linux
 
-Với gói DEB, xem metadata và nội dung:
+For DEB packages, inspect metadata and contents:
 
 ~~~bash
 dpkg-deb --info AcmeDesk-2.1.0.deb
 dpkg-deb --contents AcmeDesk-2.1.0.deb
 ~~~
 
-Với gói RPM:
+For RPM packages:
 
 ~~~bash
 rpm -qpi AcmeDesk-2.1.0.rpm
@@ -290,29 +290,29 @@ rpm -qpl AcmeDesk-2.1.0.rpm
 rpm --checksig --verbose AcmeDesk-2.1.0.rpm
 ~~~
 
-Các lệnh này giúp kiểm tra:
+These commands check:
 
-- Tên và phiên bản package.
-- Kiến trúc package.
-- Metadata về maintainer/vendor.
-- Danh sách file sẽ được cài.
-- Digest và chữ ký RPM theo cấu hình xác minh của hệ thống.
+- Package name and version.
+- Package architecture.
+- Maintainer/vendor metadata.
+- List of files to be installed.
+- RPM digests and signatures per system verification settings.
 
-Với DEB, tính toàn vẹn và xác thực nguồn trong hệ thống phân phối thường được bảo vệ qua metadata và chữ ký của repository APT. `dpkg-deb --info` và `--contents` chủ yếu kiểm tra metadata/cấu trúc package, không phải xác minh publisher signature cho file DEB độc lập.
+For DEB, integrity and origin authentication in distribution systems are typically protected via APT repository metadata and signatures. `dpkg-deb --info` and `--contents` mainly inspect package metadata/structure, not publisher signatures for standalone DEB files.
 
-Sau khi xem nội dung package, cần cài thử trên máy hoặc container Linux sạch có đúng hệ phân phối và kiến trúc được hỗ trợ. Xác minh launcher, thư mục cài, quyền file và hành vi gỡ cài đặt.
+After inspecting package contents, test installing on a clean Linux machine or container matching supported distributions and architectures. Verify the launcher, install directories, file permissions, and uninstallation behavior.
 
-## 11. Kiểm tra runtime thực sự được đóng gói
+## 11. Verifying the Actual Bundled Runtime
 
-`jpackage` có thể tự tạo runtime bằng `jlink` hoặc nhận runtime đã chuẩn bị qua `--runtime-image`.
+`jpackage` can generate a runtime with `jlink` or accept a prepared runtime via `--runtime-image`.
 
-Nếu không truyền `--runtime-image`, công cụ tạo runtime dựa trên JDK dùng để chạy `jpackage` và các module cần thiết cho ứng dụng. Nếu truyền runtime có sẵn, application image sử dụng runtime được chỉ định.
+If `--runtime-image` is omitted, the tool generates a runtime based on the JDK running `jpackage` and modules needed by the application. If an existing runtime is passed, the application image uses the specified runtime.
 
-Vì vậy, lệnh `java --version` chạy trong terminal của máy build không chứng minh runtime trong package có cùng phiên bản.
+Consequently, running `java --version` in the build machine's terminal does not prove the runtime inside the package has the same version.
 
-### Vị trí runtime trong application image
+### Runtime Location in Application Images
 
-Cấu trúc thư mục phụ thuộc nền tảng. Ví dụ thường gặp:
+Directory layout depends on the platform. Common examples:
 
 ~~~text
 Linux:
@@ -342,81 +342,81 @@ AcmeDesk.app/
           bin/java
 ~~~
 
-Đây là bố cục tham khảo của application image. Một số chi tiết triển khai có thể thay đổi theo JDK và nền tảng. Dùng đường dẫn runtime thực tế trong image đang kiểm tra.
+This is a reference layout for application images. Some implementation details vary by JDK and platform. Use the actual runtime path inside the image under inspection.
 
-### Xem phiên bản runtime đi kèm
+### Checking the Bundled Runtime Version
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ./AcmeDesk/lib/runtime/bin/java --version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\AcmeDesk\runtime\bin\java.exe --version
 ~~~
 
-Trên macOS:
+On macOS:
 
 ~~~bash
 ./AcmeDesk.app/Contents/runtime/Contents/Home/bin/java --version
 ~~~
 
-So sánh kết quả với phiên bản Java mục tiêu của sản phẩm. Nếu sử dụng custom runtime image, xác minh chính runtime nguồn trước khi đóng gói và xác minh lại runtime đã copy vào application image.
+Compare the output with the product's target Java version. If using a custom runtime image, verify the source runtime before packaging and re-verify the runtime copied into the application image.
 
-## 12. Kiểm tra module và runtime metadata
+## 12. Checking Modules and Runtime Metadata
 
-Runtime được tạo bằng `jlink` có thể chỉ chứa những module cần thiết. Không giả định nó giống một JDK đầy đủ được cài trên máy phát triển.
+A `jlink`-created runtime may contain only required modules. Do not assume it resembles a full JDK installed on a developer machine.
 
-Có thể liệt kê module trong runtime:
+List modules inside the runtime:
 
 ~~~bash
 ./runtime/bin/java --list-modules
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\runtime\bin\java.exe --list-modules
 ~~~
 
-Kiểm tra module ứng dụng cần, chẳng hạn:
+Verify modules the application requires, such as:
 
 - `java.base`
-- `java.desktop` nếu ứng dụng dùng AWT/Swing.
-- `java.logging` nếu dùng logging API.
-- `java.sql` nếu ứng dụng dùng JDBC API.
-- Các module khác theo dependency thực tế.
+- `java.desktop` if the app uses AWT/Swing.
+- `java.logging` if using the logging API.
+- `java.sql` if using the JDBC API.
+- Other modules matching actual dependencies.
 
-Không thêm module chỉ vì nó thường có trong JDK đầy đủ. Hãy xác nhận ứng dụng và thư viện thực sự cần module nào, sau đó chạy smoke test trên runtime tối giản.
+Do not add modules solely because they normally exist in a full JDK. Confirm which modules the app and libraries genuinely need, then run smoke tests on the minimal runtime.
 
-Runtime image thường có file `release` chứa thông tin build và cấu hình runtime. Có thể đọc file này để đối chiếu metadata:
+Runtime images usually contain a `release` file with build info and runtime configuration. You can read it to cross-check metadata:
 
 ~~~bash
 cat runtime/release
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-Content .\runtime\release
 ~~~
 
-File `release` là bằng chứng bổ sung; lệnh chạy `java --version` và kiểm thử ứng dụng trên chính runtime được đóng gói vẫn là bước cần thiết.
+The `release` file is supplementary evidence; running `java --version` and testing the application on the packaged runtime itself remains essential.
 
-## 13. Phân biệt phiên bản ứng dụng, JDK đóng gói và runtime
+## 13. Distinguishing Application Version, Packaging JDK, and Runtime
 
-Một bản phát hành có thể ghi nhận ba giá trị khác nhau:
+One release can record three distinct values:
 
-| Giá trị | Nguồn kiểm tra | Ý nghĩa |
+| Value | Verification Source | Meaning |
 | --- | --- | --- |
-| Application version | Metadata package và cấu hình `--app-version` | Phiên bản sản phẩm được phát hành. |
-| Packaging JDK | `java --version` và `jpackage --version` trên máy build | Bộ công cụ dùng để tạo application image/installer. |
-| Bundled runtime | Chạy `runtime/bin/java --version` trong image | Phiên bản Java mà launcher đóng gói sẽ sử dụng. |
+| Application version | Package metadata and `--app-version` setting | Released product version. |
+| Packaging JDK | `java --version` and `jpackage --version` on build machine | Toolset used to create the application image/installer. |
+| Bundled runtime | Running `runtime/bin/java --version` in the image | Java version the packaged launcher executes. |
 
-Ví dụ hồ sơ build:
+Example build record:
 
 ~~~text
 Application: AcmeDesk 2.1.0
@@ -427,150 +427,150 @@ Target OS: Windows 11 x64
 Package: AcmeDesk-2.1.0.msi
 ~~~
 
-Các số phiên bản trong ví dụ chỉ minh họa cách ghi hồ sơ. Thay bằng giá trị thực từ build của bạn.
+Version numbers in the example only illustrate how to document a build record. Substitute actual values from your build.
 
-Nếu packaging JDK và bundled runtime khác phiên bản, hãy ghi rõ lý do và xác minh tương thích. Tránh dùng một dòng “Java version” chung chung vì không cho biết nó nói đến công cụ build hay runtime người dùng chạy.
+If the packaging JDK and bundled runtime differ in version, document the reason and verify compatibility. Avoid a vague generic `"Java version"` line that fails to clarify whether it refers to the build tool or the runtime users execute.
 
-## 14. Kiểm thử hành vi cài đặt và chạy
+## 14. Testing Installation and Runtime Behavior
 
-Sau khi checksum, signature và runtime đạt yêu cầu, cài package trên môi trường sạch.
+After checksums, signatures, and runtime pass inspection, install the package in a clean environment.
 
-Môi trường sạch nên:
+A clean environment should:
 
-- Không có JDK/JRE phát triển cài sẵn nếu sản phẩm hứa tự mang runtime.
-- Không phụ thuộc biến môi trường `JAVA_HOME` hoặc `PATH` của máy build.
-- Có user account và quyền cài đặt tương tự người dùng mục tiêu.
-- Dùng đúng hệ điều hành, kiến trúc CPU và phiên bản nền tảng được hỗ trợ.
-- Không có thư mục hoặc file cũ từ lần cài trước làm che giấu lỗi.
+- Have no pre-installed development JDK/JRE if the product promises to carry its own runtime.
+- Not rely on the build machine's `JAVA_HOME` or `PATH` environment variables.
+- Use a user account and install privileges resembling target users.
+- Match supported operating system, CPU architecture, and platform versions.
+- Contain no leftover folders or files from previous installs masking errors.
 
-Các hành vi cần kiểm tra:
+Behaviors to verify:
 
-1. Installer khởi chạy và hoàn tất không lỗi.
-2. Tên, phiên bản, vendor và vị trí cài đúng metadata.
-3. Launcher chính xuất hiện đúng vị trí.
-4. Shortcut/menu entry được tạo theo cấu hình.
-5. Ứng dụng chạy bằng runtime đi kèm.
-6. Các chức năng chính hoạt động.
-7. Tệp cấu hình, log và dữ liệu được ghi vào vị trí phù hợp.
-8. File association mở đúng launcher nếu package có khai báo.
-9. Quyền truy cập file và thư mục đúng với user mục tiêu.
-10. Ứng dụng không yêu cầu JDK ngoài nếu không nằm trong yêu cầu sản phẩm.
+1. Installer launches and completes without error.
+2. Name, version, vendor, and install location match metadata.
+3. Main launcher appears in the exact expected location.
+4. Shortcuts/menu entries are created per configuration.
+5. Application runs using the bundled runtime.
+6. Core features work.
+7. Config files, logs, and data are written to appropriate locations.
+8. File associations open the right launcher if declared by the package.
+9. File and directory permissions match the target user.
+10. Application does not require an external JDK unless specified in product requirements.
 
-Nếu ứng dụng khởi động được trên máy build nhưng không chạy trên máy sạch, kiểm tra log launcher, runtime đi kèm, native dependency và quyền truy cập trước khi thay đổi package.
+If the application starts on the build machine yet fails on a clean machine, check launcher logs, bundled runtime, native dependencies, and permissions before modifying the package.
 
-## 15. Kiểm tra nâng cấp, gỡ cài đặt và dữ liệu người dùng
+## 15. Verifying Upgrades, Uninstallation, and User Data
 
-Package cần được kiểm tra qua toàn bộ vòng đời, không chỉ cài lần đầu.
+Packages must be verified across their entire lifecycle, not only first-time installation.
 
-### Nâng cấp
+### Upgrade
 
-Thử nâng cấp từ phiên bản đang phát hành trước đó:
+Test upgrading from the previous released version:
 
-- Package mới có nhận diện đúng sản phẩm cũ không?
-- File ứng dụng được cập nhật đầy đủ không?
-- Runtime cũ có được thay bằng runtime mới không?
-- Shortcut và file association có còn đúng không?
-- Cấu hình và dữ liệu người dùng có được bảo toàn theo chính sách không?
+- Does the new package properly recognize the old product?
+- Are application files fully updated?
+- Is the old runtime replaced by the new runtime?
+- Do shortcuts and file associations remain accurate?
+- Are user configuration and data preserved per policy?
 
-### Gỡ cài đặt
+### Uninstall
 
-Sau khi uninstall, xác minh:
+After uninstalling, verify:
 
-- File ứng dụng và runtime được gỡ đúng.
-- Shortcut/menu entry được dọn.
-- File association được khôi phục hoặc gỡ theo thiết kế.
-- Dữ liệu người dùng được giữ hay xóa đúng chính sách đã công bố.
-- Không còn service hoặc process do package tạo ra mà không được dọn.
+- Application files and runtime are cleanly removed.
+- Shortcuts/menu entries are cleaned up.
+- File associations are restored or removed per design.
+- User data is kept or deleted per published policy.
+- No package-created services or processes remain uncleaned.
 
-Không xóa dữ liệu người dùng một cách bất ngờ khi uninstall. Nếu sản phẩm giữ lại cấu hình hoặc dữ liệu, ghi rõ vị trí và chính sách đó trong tài liệu vận hành.
+Never unexpectedly delete user data on uninstall. If the product preserves configuration or data, document the location and policy in operational documentation.
 
-### Cài mới sau khi gỡ
+### Fresh Install After Uninstall
 
-Thử cài lại sau uninstall để phát hiện file hoặc registry entry cũ gây xung đột. Kiểm tra cả cài đặt theo user và cài đặt toàn hệ thống nếu sản phẩm hỗ trợ hai chế độ.
+Test reinstalling after uninstalling to catch leftover files or registry entries causing conflicts. Test both per-user and system-wide installations if the product supports both modes.
 
-## 16. Quy trình kiểm tra trước khi phát hành
+## 16. Pre-Release Verification Workflow
 
-Có thể dùng quy trình sau cho mỗi release:
+You can follow this workflow for each release:
 
-1. Ghi lại commit/source revision và phiên bản ứng dụng.
-2. Ghi lại vendor, version của JDK và `jpackage` dùng để build.
-3. Tạo application image bằng `--type app-image`.
-4. Kiểm tra runtime version bằng executable trong application image.
-5. Kiểm tra module cần thiết và chạy smoke test.
-6. Tạo native installer trên đúng nền tảng.
-7. Kiểm tra metadata và danh sách file của package.
-8. Ký package/bundle theo yêu cầu nền tảng.
-9. Xác minh chữ ký và publisher.
-10. Tính SHA-256 trên artifact cuối cùng sau khi ký.
-11. Tạo manifest checksum và bảo vệ manifest bằng kênh tin cậy hoặc chữ ký.
-12. Cài package trên máy sạch.
-13. Kiểm tra launch, chức năng, shortcut, quyền và file association.
-14. Kiểm tra upgrade và uninstall.
-15. Tải artifact từ nơi phát hành và xác minh lại checksum.
-16. Lưu kết quả kiểm thử, log, checksum, chữ ký và thông tin runtime cùng release.
+1. Record commit/source revision and application version.
+2. Record vendor and versions of the JDK and `jpackage` used for building.
+3. Build the application image via `--type app-image`.
+4. Verify the runtime version using the executable inside the application image.
+5. Verify required modules and run smoke tests.
+6. Build the native installer on the matching platform.
+7. Inspect package metadata and file lists.
+8. Sign the package/bundle per platform requirements.
+9. Verify signatures and publisher.
+10. Compute SHA-256 on the final artifact after signing.
+11. Generate the checksum manifest and protect it via a trusted channel or signature.
+12. Install the package on a clean machine.
+13. Verify launch, features, shortcuts, permissions, and file associations.
+14. Verify upgrade and uninstall.
+15. Download the artifact from the release channel and re-verify checksums.
+16. Store test results, logs, checksums, signatures, and runtime metadata with the release.
 
-Nếu một bước thất bại, dừng phát hành artifact đó cho đến khi nguyên nhân được xác định và kiểm thử lại.
+If any step fails, halt releasing that artifact until the cause is identified and re-tested.
 
-## 17. Checklist phát hành
+## 17. Release Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing Criterion |
 | --- | --- |
-| Application version | Khớp version đã phê duyệt. |
-| Packaging JDK | Ghi nhận vendor và version thực tế. |
-| jpackage | Ghi nhận version công cụ. |
-| Bundled runtime | Chạy `java --version` từ runtime trong image và đối chiếu mục tiêu. |
-| Required modules | Runtime có đủ module cho chức năng đã kiểm thử. |
-| Package metadata | Tên, version, vendor, kiến trúc và loại package đúng. |
-| Package signature | Chữ ký hợp lệ, đúng publisher khi nền tảng yêu cầu. |
-| SHA-256 | Checksum được tính từ artifact cuối sau ký. |
-| Checksum manifest | Được lưu hoặc phân phối qua kênh tin cậy. |
-| Clean install | Cài đặt được trên môi trường không có JDK phát triển. |
-| Launch | Launcher dùng runtime đi kèm và mở được ứng dụng. |
-| Core functions | Smoke test đạt. |
-| Upgrade | Nâng cấp từ phiên bản trước đạt. |
-| Uninstall | Gỡ đúng và xử lý dữ liệu theo chính sách. |
-| Download verification | File tải từ kênh phát hành có checksum khớp. |
-| Release evidence | Log, kết quả kiểm tra và thông tin build được lưu. |
+| Application version | Matches approved version. |
+| Packaging JDK | Actual vendor and version recorded. |
+| `jpackage` | Tool version recorded. |
+| Bundled runtime | Executed `java --version` from image runtime and verified against target. |
+| Required modules | Runtime includes all modules for tested features. |
+| Package metadata | Name, version, vendor, architecture, and package type are accurate. |
+| Package signature | Valid signature and right publisher when required by platform. |
+| SHA-256 | Checksum computed from final post-signing artifact. |
+| Checksum manifest | Stored or distributed through a trusted channel. |
+| Clean install | Installs in an environment lacking a development JDK. |
+| Launch | Launcher uses bundled runtime and opens the app. |
+| Core functions | Smoke tests pass. |
+| Upgrade | Upgrading from previous version succeeds. |
+| Uninstall | Uninstalls cleanly and handles data per policy. |
+| Download verification | File fetched from distribution channel matches checksum. |
+| Release evidence | Logs, verification results, and build metadata are archived. |
 
-## 18. Lỗi thường gặp và cách khắc phục
+## 18. Common Errors and Remedies
 
-1. **Tính checksum trước khi ký:** chữ ký có thể thay đổi file; tính lại hash sau khi ký.
-2. **So sánh checksum với nguồn không tin cậy:** lấy manifest từ kênh phát hành tin cậy hoặc xác minh chữ ký manifest.
-3. **Dùng MD5 hoặc SHA-1 cho bảo vệ release:** dùng SHA-256 hoặc thuật toán mạnh được chính sách phát hành chấp nhận.
-4. **Chỉ kiểm tra java --version trên máy build:** chạy executable Java nằm trong runtime của application image.
-5. **Nhầm application version với Java version:** ghi riêng version sản phẩm, packaging JDK và bundled runtime.
-6. **Giả định runtime là JDK đầy đủ:** runtime từ `jlink` thường chỉ chứa module và file cần thiết; kiểm tra module và chức năng thực tế.
-7. **Chỉ chạy application image trên máy phát triển:** cài installer trên môi trường sạch để phát hiện dependency ngoài.
-8. **Chỉ kiểm tra installer tạo thành công:** kiểm tra metadata, signature, cài đặt, launcher, upgrade và uninstall.
-9. **Không kiểm tra package sau khi tải xuống:** tính lại checksum trên file tải về.
-10. **Cho rằng chữ ký hợp lệ đồng nghĩa ứng dụng đã được hệ điều hành chấp nhận:** kiểm tra thêm policy nền tảng, notarization hoặc trust chain khi áp dụng.
-11. **Dùng cấu trúc runtime hard-code cho mọi nền tảng:** xác định vị trí runtime theo application image của nền tảng và JDK đang dùng.
-12. **Bỏ qua file association và shortcut:** kiểm tra hành vi người dùng thực tế sau khi cài.
-13. **Không lưu hồ sơ build:** ghi lại source revision, JDK, jpackage, runtime, package hash và kết quả kiểm thử.
-14. **Thay đổi artifact sau khi kiểm tra:** mọi sửa đổi sau ký hoặc sau khi tính hash đều cần xác minh lại.
+1. **Computing checksum before signing:** signing alters file bytes; recompute hash after signing.
+2. **Comparing checksums against an untrusted source:** obtain the manifest from a trusted release channel or verify the manifest signature.
+3. **Using MD5 or SHA-1 for release integrity:** use SHA-256 or a strong algorithm approved by release policy.
+4. **Checking only `java --version` on the build machine:** run the Java executable inside the application image's runtime.
+5. **Confusing application version with Java version:** record product version, packaging JDK, and bundled runtime separately.
+6. **Assuming the runtime is a full JDK:** `jlink` runtimes typically contain only required modules and files; verify actual modules and features.
+7. **Running only the application image on a developer machine:** install the installer in a clean environment to catch external dependencies.
+8. **Checking only that installer generation succeeded:** verify metadata, signatures, installation, launcher, upgrade, and uninstall.
+9. **Skipping verification after download:** recompute checksums on the downloaded file.
+10. **Assuming a valid signature means OS acceptance:** also verify platform policy, notarization, or trust chain where applicable.
+11. **Hardcoding runtime layout across all platforms:** resolve runtime paths according to the active platform and JDK's application image layout.
+12. **Skipping file associations and shortcuts:** verify real user experience after installation.
+13. **Failing to archive build records:** retain source revision, JDK, `jpackage`, runtime, package hash, and test results.
+14. **Modifying artifacts after verification:** any edit after signing or hashing requires full re-verification.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. Tạo application image bằng `jpackage --type app-image` và xác định vị trí runtime trên hệ điều hành đang dùng.
-2. Chạy `java --version` từ runtime nằm trong application image; so sánh với JDK dùng để chạy `jpackage`.
-3. Dùng `java --list-modules` để liệt kê module của runtime và đối chiếu với module ứng dụng cần.
-4. Tạo SHA-256 cho một installer bằng PowerShell `Get-FileHash`.
-5. Tạo manifest bằng `sha256sum` và xác minh với `sha256sum --check` trên Linux.
-6. Thay đổi một byte trong bản sao package và quan sát checksum khác nhau.
-7. Giải thích vì sao checksum và chữ ký số giải quyết hai vấn đề khác nhau.
-8. Xác minh chữ ký MSI/EXE bằng `signtool verify /pa /v`.
-9. Xác minh bundle macOS bằng `codesign --verify --deep --strict` và đánh giá Gatekeeper bằng `spctl`.
-10. Kiểm tra metadata và danh sách file của DEB/RPM.
-11. Cài package trên VM không có JDK phát triển và xác nhận ứng dụng chạy bằng runtime đóng gói.
-12. Thử nâng cấp từ phiên bản cũ, sau đó uninstall và cài mới.
-13. Lập release manifest gồm application version, packaging JDK, bundled runtime, target platform, package type và SHA-256.
-14. Viết checklist kiểm thử cho một ứng dụng desktop có shortcut, file association và dữ liệu người dùng.
+1. Build an application image with `jpackage --type app-image` and locate the runtime on your current operating system.
+2. Run `java --version` from the runtime inside the application image; compare with the JDK used to invoke `jpackage`.
+3. Use `java --list-modules` to list runtime modules and cross-check against modules required by the application.
+4. Generate SHA-256 for an installer using PowerShell `Get-FileHash`.
+5. Create a manifest with `sha256sum` and verify using `sha256sum --check` on Linux.
+6. Modify one byte in a copy of a package and observe the checksum change.
+7. Explain why checksums and digital signatures solve two different problems.
+8. Verify an MSI/EXE signature using `signtool verify /pa /v`.
+9. Verify a macOS bundle using `codesign --verify --deep --strict` and evaluate Gatekeeper with `spctl`.
+10. Inspect metadata and file lists of DEB/RPM packages.
+11. Install a package on a VM without a development JDK and confirm the app runs via its bundled runtime.
+12. Test upgrading from an older version, then uninstall and fresh install.
+13. Draft a release manifest containing application version, packaging JDK, bundled runtime, target platform, package type, and SHA-256.
+14. Write a verification checklist for a desktop app with shortcuts, file associations, and user data.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trước khi phát hành, hãy kiểm tra artifact cuối bằng SHA-256 và xác minh chữ ký số theo nền tảng. Checksum xác nhận nội dung file khớp với giá trị tham chiếu; chữ ký số giúp xác minh nguồn ký và tính toàn vẹn theo chuỗi tin cậy. Tính checksum sau khi ký và bảo vệ manifest bằng kênh phân phối đáng tin cậy. Với `jpackage`, kiểm tra runtime thực sự nằm trong application image bằng cách chạy executable Java bên trong runtime, không suy luận từ JDK của máy build. Đối chiếu riêng phiên bản ứng dụng, JDK đóng gói và bundled runtime. Cuối cùng, cài thử trên môi trường sạch, kiểm tra launcher và chức năng, nâng cấp, gỡ cài đặt, rồi tải lại artifact từ kênh phát hành để xác minh checksum lần cuối.
+Before releasing, check final artifacts with SHA-256 and verify digital signatures per platform. Checksums confirm file contents match reference values; digital signatures authenticate signing origin and integrity through a trust chain. Compute checksums after signing and protect manifests via trusted distribution channels. With `jpackage`, verify the actual runtime inside the application image by running the Java executable inside that runtime rather than inferring from the build machine's JDK. Track application version, packaging JDK, and bundled runtime separately. Finally, test install in a clean environment, check launcher and functionality, upgrade, uninstall, and re-download the artifact from the release channel for a final checksum check.
 
-**Tài liệu tham khảo chính thức:**
+**Official References:**
 
 - [JDK 16 – The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Current jpackage – Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)

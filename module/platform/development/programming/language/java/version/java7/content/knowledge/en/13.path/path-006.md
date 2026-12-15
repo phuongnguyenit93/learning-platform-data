@@ -1,18 +1,18 @@
-# `Path` trong Java: Tạo đường dẫn tương đối bằng `relativize`
+# `Path` in Java: Creating Relative Paths with `relativize`
 
-## 1. Mục tiêu: tạo đường dẫn từ một vị trí gốc đến một vị trí đích
+## 1. Objective: Creating a Path from a Base Location to a Target Location
 
-Trong ứng dụng Java, không phải lúc nào ta cũng muốn lưu hoặc hiển thị **đường dẫn tuyệt đối**. Khi tạo liên kết giữa các tệp trong cùng một dự án, đóng gói nội dung, hiển thị vị trí tài nguyên hoặc di chuyển thư mục, ta thường cần biết:
+In Java applications, we do not always want to store or display **absolute paths**. When creating links between files within the same project, packaging content, displaying resource locations, or moving directories, we often need to know:
 
-> **Đang đứng tại đường dẫn `base`, cần đi tương đối như thế nào để tới `target`?**
+> **Standing at path `base`, how do I navigate relatively to reach `target`?**
 
-`java.nio.file.Path` cung cấp phương thức:
+`java.nio.file.Path` provides the method:
 
 ```java
 Path relative = base.relativize(target);
 ```
 
-Kết quả `relative` là một **`Path` tương đối**, có thể kết hợp với `base` qua `resolve`. Ví dụ trên một cây thư mục:
+The result `relative` is a **relative `Path`** that can be combined with `base` via `resolve`. Example on a directory tree:
 
 ```text
 workspace/
@@ -23,10 +23,10 @@ workspace/
 
 base:    workspace/docs
 target:  workspace/assets/images/logo.png
-relative từ base đến target: ../assets/images/logo.png
+relative from base to target: ../assets/images/logo.png
 ```
 
-Cú pháp Java 17+:
+Java 17+ syntax:
 
 ```java
 import java.nio.file.Path;
@@ -38,20 +38,20 @@ Path relative = base.relativize(target);
 System.out.println(relative);
 ```
 
-Trên Linux/macOS, ví dụ in `../assets/images/logo.png`. Trên Windows, dấu phân cách có thể là dấu gạch chéo ngược: `..\assets\images\logo.png`. **Ý nghĩa các thành phần giống nhau**, còn cách hiển thị phụ thuộc provider/hệ điều hành.
+On Linux/macOS, the example prints `../assets/images/logo.png`. On Windows, the separator may be a backslash: `..\assets\images\logo.png`. **The meaning of the components is the same**, while display formatting depends on the provider/operating system.
 
-**Điểm cốt lõi:** Gọi **`base.relativize(target)`**, không gọi ngược. Phương thức có từ Java 7 và vẫn là API chuẩn trong Java hiện đại. `Path.of(...)` là factory được hỗ trợ từ Java 11; bài này chọn Java 17+ cho ví dụ chạy độc lập.
+**Core point:** Call **`base.relativize(target)`**, not the reverse. This method has existed since Java 7 and remains standard API in modern Java. `Path.of(...)` is a factory supported from Java 11; this lesson uses Java 17+ for standalone runnable examples.
 
-## 2. Hiểu đúng công thức `base.relativize(target)`
+## 2. Understanding the Formula `base.relativize(target)` Correctly
 
-### 2.1. `relativize` là thao tác ngược ý nghĩa với `resolve`
+### 2.1. `relativize` is the semantic inverse of `resolve`
 
-Hai phương thức cần đi thành cặp:
+The two methods form a natural pair:
 
-- `base.relativize(target)`: tìm một đường tương đối mô tả cách đi **từ base đến target**.
-- `base.resolve(relative)`: ghép đường tương đối trở lại base để tạo một đường dẫn đến đích.
+- `base.relativize(target)`: finds a relative path describing how to go **from `base` to `target`**.
+- `base.resolve(relative)`: appends the relative path back onto `base` to reconstruct a path to the target.
 
-Với các đường dẫn phù hợp, đã chuẩn hóa và cùng hệ thống tệp:
+With compatible, normalized paths on the same file system:
 
 ```java
 Path base = Path.of("workspace", "docs");
@@ -64,52 +64,52 @@ boolean same = reconstructed.equals(target.normalize());
 System.out.println(same); // true
 ```
 
-Đây là **đoạn minh họa bên trong một phương thức**, có `import java.nio.file.Path;`.
+This is an **illustrative snippet inside a method**, with `import java.nio.file.Path;`.
 
-**Đọc `resolve` cho đúng:** `base.resolve(relative)` xem `base` là **đường dẫn thư mục để ghép thêm** một đường dẫn con hoặc đường tương đối. Nếu `base` thực ra trỏ đến **một tệp**, cần xác định rằng điểm xuất phát hợp lý thường là **thư mục chứa tệp**, tức `base.getParent()`, chứ không phải chính path đến tệp ấy.
+**Read `resolve` properly:** `base.resolve(relative)` treats `base` as **the directory path onto which** a child or relative path is appended. If `base` actually points to **a file**, recognize that the appropriate starting point is usually **the directory containing the file**, i.e., `base.getParent()`, not the path to the file itself.
 
-### 2.2. Tại sao kết quả có `..`?
+### 2.2. Why does the result contain `..`?
 
-Mỗi thành phần `..` là một bước đi lên **một cấp** trong cấu trúc tên đường dẫn:
+Each `..` component is a step up by **one level** in the path name structure:
 
 ```text
 base = workspace/docs
-             └── đi lên 1 cấp → workspace
+             └── go up 1 level → workspace
 
 target = workspace/assets/images/logo.png
-                  └── từ workspace đi xuống assets/images/logo.png
+                  └── from workspace go down assets/images/logo.png
 
-kết quả = ../assets/images/logo.png
+result = ../assets/images/logo.png
 ```
 
-`..` không mặc định là dấu hiệu nguy hiểm, lỗi hay sai cú pháp. Nó là một thành phần đường dẫn tương đối hợp lệ, đặc biệt khi hai tài nguyên là **anh em** trong cây thư mục. Tuy nhiên, khi đường dẫn đến từ người dùng không tin cậy, `..` cần được xử lý theo chính sách bảo mật vì nó có thể cho phép truy cập ra ngoài thư mục dự kiến.
+`..` is not inherently dangerous, an error, or invalid syntax. It is a valid relative path component, especially when two resources are **siblings** in the directory tree. However, when paths come from untrusted users, `..` must be handled under a security policy because it can allow access outside the intended directory.
 
-### 2.3. `relativize` trả về `Path`, không phải chuỗi URL
+### 2.3. `relativize` returns a `Path`, not a URL string
 
-`Path` biểu diễn tên đường dẫn trong **một file system/provider**. Nó không phải `URI`, không phải URL HTTP và không tự thêm chuẩn phân tách `/` cho mọi hệ điều hành.
+`Path` represents path names within **a file system/provider**. It is not a `URI`, not an HTTP URL, and does not enforce `/` separators across every operating system.
 
 ```java
 Path relative = base.relativize(target);
 String display = relative.toString();
 ```
 
-Nếu cần gửi đường dẫn qua giao thức ngoài hoặc lưu trong định dạng dùng quy tắc riêng, hãy xác định hợp đồng serialization tương ứng. **Đừng ép mọi `Path` thành chuỗi bằng `replace("\\", "/")` rồi coi đó là chuyển đổi phổ quát đúng cho mọi filesystem**. Trong chương trình thử ở cuối bài chỉ dùng phép thay dấu phân cách để **chuẩn hóa đầu ra hiển thị** của ví dụ học tập, không dùng để thực hiện truy cập file.
+If you need to send a path over an external protocol or store it in a format with its own rules, define the corresponding serialization contract. **Do not force every `Path` into a string with `replace("\\", "/")` and treat that as a universal conversion valid for every file system**. The demo program at the end of this lesson replaces separators solely to **normalize display output** for learning purposes, not to perform file access.
 
-## 3. Những trường hợp cơ bản phải nắm
+## 3. Essential Cases to Master
 
-### 3.1. Đích nằm ngay bên dưới thư mục gốc
+### 3.1. Target lies directly beneath the base directory
 
 ```java
 Path base = Path.of("project", "docs");
 Path target = Path.of("project", "docs", "java", "guide.md");
 
 Path relative = base.relativize(target);
-// java/guide.md  (theo cách hiển thị kiểu Unix)
+// java/guide.md  (in Unix-style display)
 ```
 
-Hai đường dẫn có prefix chung `project/docs`. Phần còn lại sau prefix là `java/guide.md`, **không cần `..`**.
+The two paths share the common prefix `project/docs`. The remainder after the prefix is `java/guide.md`, **requiring no `..`**.
 
-### 3.2. Đích là tệp/thư mục ở nhánh anh em
+### 3.2. Target is a file/directory in a sibling branch
 
 ```java
 Path base = Path.of("project", "docs");
@@ -119,9 +119,9 @@ Path relative = base.relativize(target);
 // ../images/logo.svg
 ```
 
-Đi lên từ `docs` đến `project`, rồi đi xuống `images/logo.svg`.
+Go up from `docs` to `project`, then down into `images/logo.svg`.
 
-### 3.3. Đích là thư mục cha
+### 3.3. Target is a parent directory
 
 ```java
 Path base = Path.of("project", "docs", "java");
@@ -131,9 +131,9 @@ Path relative = base.relativize(parent);
 // ../..
 ```
 
-Đi lên hai cấp từ `project/docs/java` để về `project`.
+Go up two levels from `project/docs/java` back to `project`.
 
-### 3.4. Hai đường dẫn bằng nhau
+### 3.4. Both paths are equal
 
 ```java
 Path base = Path.of("project", "docs");
@@ -142,22 +142,22 @@ Path same = base.relativize(base);
 System.out.println(same.toString().isEmpty()); // true
 ```
 
-Theo API Java, hai `Path` bằng nhau cho kết quả là **empty path**, không phải chuỗi `"."` được thêm sẵn.
+Per the Java API, two equal `Path` objects yield an **empty path**, not a pre-populated `"."` string.
 
-Khi hiển thị cho người dùng, bạn **có thể tùy chọn** hiển thị `"."` thay cho chuỗi rỗng để nói “vị trí hiện tại”. Nhưng phải phân biệt **cách hiển thị do ứng dụng chọn** với giá trị trả về thật từ `relativize`.
+When displaying to users, you **may optionally** render `"."` instead of an empty string to mean "current location". However, distinguish **application-chosen presentation** from the actual value returned by `relativize`.
 
-### 3.5. Đích nằm ở nhiều nhánh khác nhau
+### 3.5. Target lies across multiple differing branches
 
 ```java
 Path base = Path.of("root", "a", "b");
 Path target = Path.of("root", "c", "d", "file.txt");
 
-// Kết quả có ý nghĩa: ../../c/d/file.txt
+// Meaningful result: ../../c/d/file.txt
 ```
 
-Hãy tìm **phần chung theo các thành phần tên**, không theo tiền tố ký tự. `root/a` và `root/archive` là các thư mục khác nhau, dù chuỗi `"root/a"` là tiền tố của `"root/archive"`.
+Find the **common portion by name elements**, not character prefixes. `root/a` and `root/archive` are different directories, even though the string `"root/a"` is a character prefix of `"root/archive"`.
 
-**Bảng suy luận nhanh** (dấu phân cách `/` chỉ dùng để minh họa):
+**Quick deduction table** (`/` separator used for illustration only):
 
 | `base` | `target` | `base.relativize(target)` |
 | --- | --- | --- |
@@ -168,13 +168,13 @@ Hãy tìm **phần chung theo các thành phần tên**, không theo tiền tố
 | `a/b` | `a/b/c/d` | `c/d` |
 | `a/b` | `a/d/e` | `../d/e` |
 
-Các ví dụ giả sử hai path có cùng provider và cùng kiểu tương đối, không chứa thành phần `..` chưa được chuẩn hóa.
+These examples assume both paths share the same provider and relative kind, without unnormalized `..` elements.
 
-## 4. Điểm xuất phát phải phù hợp: thư mục hay đường dẫn tệp?
+## 4. Choosing the Right Starting Point: Directory or File Path?
 
-Một trong những lỗi khó nhận ra nhất là gọi `relativize` từ **đường dẫn đến một tệp**, rồi sử dụng kết quả như thể “tương đối với thư mục chứa tệp”.
+One of the subtlest mistakes is calling `relativize` from **the path to a file**, and then using the result as though it were "relative to the directory containing the file".
 
-Giả sử:
+Suppose:
 
 ```text
 workspace/
@@ -184,9 +184,9 @@ workspace/
     └── logo.svg
 ```
 
-Ta muốn tạo đường dẫn từ **vị trí của `guide.md`** tới `logo.svg` để nhúng vào Markdown. Thông thường liên kết trong tài liệu được giải thích theo **thư mục chứa `guide.md`**, không xem `guide.md` là một thư mục.
+We want to build a path from **the location of `guide.md`** to `logo.svg` to embed in Markdown. Normally links inside a document are resolved relative to the **directory containing `guide.md`**, without treating `guide.md` as a directory.
 
-**Cách đúng:**
+**Correct approach:**
 
 ```java
 Path document = Path.of("workspace", "docs", "guide.md");
@@ -196,31 +196,31 @@ Path relativeLink = document.getParent().relativize(image);
 // ../assets/logo.svg
 ```
 
-Nếu viết:
+If you write:
 
 ```java
 Path wrongBase = document.relativize(image);
 // ../../assets/logo.svg
 ```
 
-thì phép tính vẫn là một **phép biến đổi path hợp lệ** ở mức tên, nhưng nó tính từ `workspace/docs/guide.md` như thể path đó là một **vị trí có thể làm base để đi xuống**. Kết quả không phù hợp để dùng như liên kết tương đối từ nội dung `guide.md`.
+the calculation is still a **valid path transformation** at the name level, yet it computes from `workspace/docs/guide.md` as if that path were a **location you could descend under**. The result is wrong for use as a relative link inside `guide.md`.
 
-**Quy tắc:** Nếu một API yêu cầu đường dẫn “relative to the directory containing a file”, hãy dùng `file.getParent()`. Nếu path tệp chỉ có một tên, chẳng hạn `Path.of("guide.md")`, `getParent()` có thể trả `null`. Khi đó cần chủ động xác định thư mục làm việc/gốc dự án hoặc dùng `toAbsolutePath().getParent()` theo yêu cầu ứng dụng; không gọi `relativize` trên `null`.
+**Rule:** If an API needs a path "relative to the directory containing a file", use `file.getParent()`. If the file path has only one name, such as `Path.of("guide.md")`, `getParent()` can return `null`. In that case, explicitly determine the working directory/project root or use `toAbsolutePath().getParent()` per application requirements; do not call `relativize` on `null`.
 
-`Path.resolveSibling(...)` cũng hữu ích khi muốn thay tên tệp ở cùng thư mục:
+`Path.resolveSibling(...)` is also handy when replacing a filename in the same directory:
 
 ```java
 Path renamed = document.resolveSibling("new-guide.md");
 // workspace/docs/new-guide.md
 ```
 
-Nhưng **`resolveSibling` không thay thế `relativize`** khi muốn tính đường tương đối đến một tài nguyên ở nhánh khác.
+However, **`resolveSibling` does not replace `relativize`** when computing a relative route to a resource in another branch.
 
-## 5. `normalize()` trước khi tính đường tương đối
+## 5. Calling `normalize()` Before Computing Relative Paths
 
-### 5.1. Vì sao `.` và `..` trong đầu vào dễ gây bất ngờ?
+### 5.1. Why `.` and `..` in inputs cause surprises
 
-`Path.normalize()` tạo một `Path` mới bằng cách bỏ những thành phần tên dư thừa theo ngữ nghĩa từ vựng (*lexical*). Ví dụ:
+`Path.normalize()` returns a new `Path` by removing redundant name elements according to *lexical* semantics. Example:
 
 ```java
 Path raw = Path.of("workspace", "docs", ".", "..",
@@ -230,7 +230,7 @@ Path normalized = raw.normalize();
 // workspace/assets/logo.svg
 ```
 
-Chúng ta muốn tính đường đi từ `workspace/docs` đến đích `workspace/assets/logo.svg`. Với path đầu vào đã chuẩn hóa:
+We want to compute the route from `workspace/docs` to target `workspace/assets/logo.svg`. With normalized input paths:
 
 ```java
 Path base = Path.of("workspace", "docs").normalize();
@@ -240,38 +240,38 @@ Path relative = base.relativize(target);
 // ../assets/logo.svg
 ```
 
-Việc chuẩn hóa giúp kết quả dễ đọc và phép kiểm tra round-trip dễ hiểu. Đặc biệt khi input được ghép từ nhiều bước `resolve`, nên loại bỏ các thành phần `.`, `folder/..` không cần thiết **nếu việc chuẩn hóa từ vựng phù hợp với ngữ nghĩa ứng dụng**.
+Normalization makes results readable and round-trip checks easy to understand. Especially when inputs are built through multiple `resolve` steps, strip unnecessary `.` and `folder/..` elements **if lexical normalization fits the application's semantics**.
 
-### 5.2. `normalize()` không truy cập hệ thống tệp
+### 5.2. `normalize()` does not access the file system
 
-`normalize()` không cần một file hay thư mục thật tồn tại. Nó xử lý **cấu trúc tên đường dẫn**.
+`normalize()` does not require a real file or directory to exist. It operates on **path name structure**.
 
-**Nhưng có cảnh báo quan trọng về symlink:** Nếu thành phần `folder` thực tế là symbolic link, việc rút gọn `folder/..` bằng xử lý từ vựng **có thể thay đổi file thực tế được trỏ tới** so với việc lần lượt đi qua symlink ở runtime. Java API nêu rõ trường hợp này.
+**However, there is an important symlink warning:** If `folder` is actually a symbolic link, lexically collapsing `folder/..` **can change the actual file pointed to** compared to stepping through the symlink at runtime. The Java API explicitly highlights this case.
 
-Vì vậy:
+Therefore:
 
-- Với path dùng để tính liên kết nội bộ theo cấu trúc tên và không cần xét symlink, `normalize` thường hợp lý.
-- Với path đại diện **tài nguyên thật có symlink**, không được khẳng định `normalize` có nghĩa “đã giải quyết symlink”.
-- Với nhu cầu **đường dẫn vật lý thực** của một tệp/thư mục tồn tại, dùng `toRealPath(...)` theo hợp đồng và xử lý `IOException`. Phương thức đó có thể kiểm tra sự tồn tại và giải quyết liên kết theo tùy chọn; khác bản chất với `normalize`.
+- For paths used to compute internal links by name structure without needing symlink traversal, `normalize` is usually appropriate.
+- For paths representing **real resources with symlinks**, never claim `normalize` means "symlinks have been resolved".
+- When you need the **real physical path** of an existing file/directory, use `toRealPath(...)` per contract and handle `IOException`. That method can check existence and resolve links per options, which is fundamentally different from `normalize`.
 
-### 5.3. Chuẩn hóa không tự quyết định đường dẫn nào đáng tin
+### 5.3. Normalization does not automatically decide which paths are trustworthy
 
-`normalize()` có thể loại bỏ `..`, nhưng **không bảo đảm** path sau chuẩn hóa ở trong thư mục mà chương trình cho phép.
+`normalize()` can eliminate `..`, yet **does not guarantee** the normalized path stays inside a directory permitted by the program.
 
 ```java
 Path root = Path.of("workspace").toAbsolutePath().normalize();
 Path outside = root.resolve(Path.of("..", "secret.txt")).normalize();
 
-System.out.println(outside.startsWith(root)); // false trong ví dụ
+System.out.println(outside.startsWith(root)); // false in this example
 ```
 
-Đây là kiểm tra **lexical containment** đơn giản, không phải cơ chế sandbox hoàn chỉnh. Symlink, race condition và quyền truy cập cần được giải quyết riêng (xem mục 11).
+This is a simple **lexical containment** check, not a complete sandbox mechanism. Symlinks, race conditions, and permissions must be handled separately (see section 11).
 
-## 6. Hai `Path` phải tương thích về absolute/relative và filesystem
+## 6. Two `Path`s Must Be Compatible in Absolute/Relative Kind and File System
 
-### 6.1. Trộn một path tương đối với một path tuyệt đối
+### 6.1. Mixing a relative path with an absolute path
 
-Đây là lỗi thường gặp:
+This is a common mistake:
 
 ```java
 Path base = Path.of("workspace", "docs");          // relative
@@ -281,71 +281,71 @@ Path absoluteTarget = target.toAbsolutePath();     // absolute
 // base.relativize(absoluteTarget); // IllegalArgumentException
 ```
 
-Theo Java API, **không thể tạo relative path nếu một bên có root còn bên kia không có root**. Với default filesystem, phép trộn relative/absolute như trên làm `relativize` ném `IllegalArgumentException`.
+Per the Java API, **a relative path cannot be constructed if one side has a root and the other does not**. With the default file system, mixing relative and absolute as above causes `relativize` to throw `IllegalArgumentException`.
 
-**Cách xử lý:** lựa chọn nhất quán một trong hai phương án:
+**How to handle it:** consistently choose one of two options:
 
 ```java
-// Cách A: cả hai đều relative
+// Option A: both relative
 Path linkA = base.normalize().relativize(target.normalize());
 
-// Cách B: cả hai đều absolute
+// Option B: both absolute
 Path linkB = base.toAbsolutePath().normalize()
         .relativize(target.toAbsolutePath().normalize());
 ```
 
-Với dữ liệu lấy từ những tầng khác nhau, không tự động `toAbsolutePath()` một bên rồi quên bên kia. Hai đường dẫn tương đối được chuyển sang tuyệt đối sẽ dùng thư mục làm việc của process theo quy tắc provider; đó phải là **cùng điểm gốc hợp lý** cho ứng dụng.
+When data arrives from different layers, do not call `toAbsolutePath()` on one side and forget the other. Relative paths converted to absolute use the process's working directory per provider rules; both must share **the same logical origin** for the application.
 
-### 6.2. Cùng absolute không luôn có nghĩa có thể relativize
+### 6.2. Both being absolute does not always mean they can be relativized
 
-Hai đường dẫn tuyệt đối có thể nằm ở **hai root không tương thích**. Ví dụ trên Windows, một path thuộc ổ `C:\` và path khác thuộc ổ `D:\` thường **không thể** tìm relative path dùng `..` từ ổ này sang ổ kia. UNC shares và các filesystem providers khác cũng có quy tắc riêng.
+Two absolute paths may reside on **two incompatible roots**. For example, on Windows, a path on drive `C:\` and another on drive `D:\` typically **cannot** produce a relative path using `..` from one drive to the other. UNC shares and other file system providers also have their own rules.
 
-Trong Java, khả năng relativize giữa hai absolute paths có root được tài liệu quy định là **phụ thuộc implementation**; do đó không viết thuật toán “cứ hai absolute path thì chắc chắn relativize được”.
+In Java, whether two absolute paths with roots can be relativized is documented as **implementation-dependent**; therefore, never write algorithms assuming "any two absolute paths can always be relativized".
 
 ```java
 static Path tryRelative(Path base, Path target) {
     try {
         return base.relativize(target);
     } catch (IllegalArgumentException ex) {
-        // Chính sách thực tế có thể trả về thông báo lỗi,
-        // trả target tuyệt đối hoặc dùng URI tùy hợp đồng.
+        // Real policy might return an error message,
+        // return the absolute target, or use a URI per contract.
         throw new IllegalArgumentException(
                 "Paths are not relativizable in this filesystem", ex);
     }
 }
 ```
 
-Đây là **phương thức minh họa** trong lớp có import `java.nio.file.Path`. Nếu định dạng đích **bắt buộc** là relative path, cần thông báo lỗi hoặc đổi nơi đặt file, chứ không đơn giản lưu đường dẫn tuyệt đối thay thế.
+This is an **illustrative method** inside a class with `import java.nio.file.Path`. If the output format **strictly requires** a relative path, report an error or relocate the file rather than silently storing an absolute path instead.
 
-### 6.3. Không trộn `Path` của các filesystem providers
+### 6.3. Do not mix `Path`s from different file system providers
 
-`Path` có thể đến từ filesystem mặc định, file system ZIP/JAR, hoặc custom provider. Hai đối tượng có cùng tên thư mục dạng text chưa chắc cùng **filesystem**.
+A `Path` may come from the default file system, a ZIP/JAR file system, or a custom provider. Two objects with identical text directory names might not share the same **file system**.
 
-Ví dụ ứng dụng có thể mở một ZIP filesystem:
+For example, an application might open a ZIP file system:
 
 ```java
-// Path thuộc ZIP filesystem không nhất thiết tương thích
-// với Path.of(...) thuộc default filesystem.
+// A Path belonging to a ZIP file system is not necessarily compatible
+// with Path.of(...) belonging to the default file system.
 ```
 
-Trước khi relativize những path từ nhiều nguồn, cần chắc chắn chúng thuộc cùng filesystem/provider và phép tính được phép. Không thay `Path` bằng string nối tay để lách sự không tương thích: khi đó bạn chỉ tạo ra **chuỗi**, không chứng minh được nó chỉ đúng đến một file trong filesystem đích.
+Before relativizing paths from multiple sources, ensure they belong to the same file system/provider and that the calculation is valid. Do not replace `Path` with manually concatenated strings to work around incompatibility: doing so only produces **strings**, without proving they refer to a valid file in the target file system.
 
-### 6.4. `Path.of(...)` và cách ghi dấu phân cách
+### 6.4. `Path.of(...)` and writing separators
 
-`Path.of("workspace", "docs", "guide.md")` để provider tạo đường dẫn theo dấu phân cách hệ thống. Cách này dễ đọc và tránh phải tự gõ `/` hoặc `\`.
+`Path.of("workspace", "docs", "guide.md")` lets the provider build the path using the system separator. This is readable and avoids manually typing `/` or `\`.
 
-`Path.of(...)` có từ Java 11, nhưng **`Path.relativize(...)` đã có từ Java 7** và vẫn được hỗ trợ. Trong code Java 17+, dùng `Path.of` là cách trình bày hiện đại, không phải chuyển ngược sang API đã lỗi thời.
+`Path.of(...)` was added in Java 11, while **`Path.relativize(...)` has existed since Java 7** and remains supported. In Java 17+ code, using `Path.of` is the modern style rather than reverting to older APIs.
 
-## 7. Đường dẫn tương đối không kiểm tra file tồn tại
+## 7. Relative Paths Do Not Check File Existence
 
-`Path.relativize` là **phép tính tên đường dẫn**. Nó không:
+`Path.relativize` is a **path name calculation**. It does not:
 
-- Mở tệp.
-- Kiểm tra thư mục/tệp có tồn tại.
-- Kiểm tra quyền đọc/ghi.
-- Kiểm tra xem một thành phần có phải symbolic link hay không.
-- Thực hiện copy hoặc di chuyển file.
-- Tự phát hiện root được phép của ứng dụng.
+- Open files.
+- Check whether directories/files exist.
+- Check read/write permissions.
+- Check whether a component is a symbolic link.
+- Copy or move files.
+- Automatically detect the application's allowed root.
 
 ```java
 Path base = Path.of("__folder_not_created_123__");
@@ -355,36 +355,36 @@ Path relative = base.relativize(target);
 System.out.println(relative); // missing.txt
 ```
 
-Đoạn code hợp lệ **ngay cả khi thư mục và tệp không tồn tại**. Do đó không dùng `relativize` như một phương thức kiểm tra file.
+This code is valid **even if the directory and file do not exist**. Therefore, do not use `relativize` as a file existence check.
 
-Muốn làm việc với file thật, `java.nio.file.Files` có các thao tác như `Files.exists`, `Files.readString`, `Files.copy`, `Files.move`, v.v. Hãy dùng chúng theo từng yêu cầu, cân nhắc race condition khi kiểm tra tồn tại rồi thao tác ở bước sau.
+To work with real files, `java.nio.file.Files` provides operations like `Files.exists`, `Files.readString`, `Files.copy`, `Files.move`, etc. Use them per requirement, keeping race conditions in mind when checking existence before acting.
 
-### 7.1. Kết quả có `..` không phải thao tác filesystem
+### 7.1. A result with `..` is not a file system operation
 
-`base.relativize(target)` có thể trả `../images/pic.png`. Nó **chỉ trả một đối tượng `Path`**; không di chuyển, không xóa, không đọc bất kỳ tệp nào. Những tác động lên dữ liệu chỉ xuất hiện khi caller thực sự đem path này đi dùng trong các API I/O hoặc truyền sang hệ thống khác.
+`base.relativize(target)` might return `../images/pic.png`. It **only returns a `Path` object**; it moves, deletes, or reads no files. Data effects only occur when the caller actually passes this path into I/O APIs or sends it to another system.
 
-Đây là lý do `relativize` thích hợp để tạo **đường dẫn liên kết** hoặc một phần metadata mà không cần đọc toàn bộ cây tệp.
+This is why `relativize` is well-suited for generating **link paths** or metadata without scanning the entire file tree.
 
-## 8. Chương trình Java 17+ đầy đủ, kết quả không lệ thuộc dấu phân cách OS
+## 8. Complete Java 17+ Program, Output Independent of OS Separators
 
-Chương trình bên dưới kiểm tra:
+The program below verifies:
 
-1. Đường tương đối từ `workspace/docs` tới `workspace/assets/images/logo.png`.
-2. Lời gọi `resolve + normalize` khôi phục đúng đường dẫn đích.
-3. Đường đến tệp con, đường trùng nhau và đường chứa `.`/`..`.
-4. Sự khác nhau giữa tính từ **thư mục chứa file** và tính từ **path tới file**.
-5. Dạng tuyệt đối/tuyệt đối phù hợp, và lỗi khi trộn absolute với relative.
-6. Kiểm tra lexical `startsWith(root)` và việc `relativize` không cần file tồn tại.
-7. Những assertion khiến chương trình thất bại nếu kết quả quan trọng không đúng.
+1. The relative route from `workspace/docs` to `workspace/assets/images/logo.png`.
+2. Calling `resolve + normalize` properly reconstructs the target path.
+3. Paths to child files, identical paths, and paths containing `.`/`..`.
+4. The difference between computing from the **containing directory** vs computing from the **file path itself**.
+5. Compatible absolute/absolute pairs, and failure when mixing absolute and relative.
+6. Lexical `startsWith(root)` checks and that `relativize` needs no existing files.
+7. Assertions that fail the program if key outcomes are wrong.
 
-Tệp **`PathRelativizeDemo.java`**:
+File **`PathRelativizeDemo.java`**:
 
 ```java
 import java.nio.file.Path;
 
 public final class PathRelativizeDemo {
 
-    // Chỉ phục vụ in kết quả portable; KHÔNG dùng để thao tác file.
+    // Only for portable demo printing; DO NOT use for file operations.
     static String portable(Path path) {
         return path.toString().replace('\\', '/');
     }
@@ -475,14 +475,14 @@ public final class PathRelativizeDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 PathRelativizeDemo.java
 java PathRelativizeDemo
 ```
 
-**Stdout chính xác của chương trình:**
+**Exact stdout of the program:**
 
 ```text
 base=workspace/docs
@@ -504,64 +504,64 @@ noExistenceCheck=x.txt
 checks=PASS
 ```
 
-### 8.1. Giải thích đầu ra quan trọng
+### 8.1. Explaining key output lines
 
-- `relative=../assets/images/logo.png`: đi lên một cấp rồi xuống nhánh `assets/images`.
-- `resolved=workspace/assets/images/logo.png` và `roundTrip=true`: tổ hợp `resolve/normalize` khôi phục đúng tên đường dẫn đích trong ví dụ.
-- `nested=java/guide.md`: đích nằm trực tiếp dưới base nên không có `..`.
-- `sameEmpty=true`: hai path bằng nhau cho empty path.
-- `normalizedTarget` và `normalizedRelative`: loại bỏ `.` và cặp `docs/..` trước khi tạo kết quả.
-- `fromFileParent=../assets/logo.svg`: link tính từ thư mục chứa file; `fileAsBase=../../assets/logo.svg` thể hiện vì sao dùng chính path tới file làm base có thể cho kết quả không mong muốn.
-- `absoluteRelative=../assets/images/logo.png`: khi cả hai path được chuyển sang absolute cùng root, các thành phần tương đối vẫn giống trường hợp này.
-- `mixedKindsRejected=true`: Java từ chối một relative path và một absolute path không tương thích.
-- `insideRoot=true`, `outsideRoot=false`: kiểm tra containment **lexical** bằng `Path.startsWith`; đây không phải bảo đảm an toàn trước symlink.
-- `noExistenceCheck=x.txt`: relativize dựa trên path expressions, không yêu cầu tệp thật.
-- `checks=PASS`: các assertion chính đều thành công.
+- `relative=../assets/images/logo.png`: goes up one level and down into the `assets/images` branch.
+- `resolved=workspace/assets/images/logo.png` and `roundTrip=true`: `resolve/normalize` reconstructs the exact target path name in the example.
+- `nested=java/guide.md`: target is directly under base so there is no `..`.
+- `sameEmpty=true`: two equal paths yield an empty path.
+- `normalizedTarget` and `normalizedRelative`: strips `.` and `docs/..` before producing the result.
+- `fromFileParent=../assets/logo.svg`: link computed from the directory containing the file; `fileAsBase=../../assets/logo.svg` shows why using the file path itself as base yields an unwanted result.
+- `absoluteRelative=../assets/images/logo.png`: when both paths are converted to absolute under the same root, the relative components remain the same in this case.
+- `mixedKindsRejected=true`: Java rejects an incompatible relative path and absolute path pair.
+- `insideRoot=true`, `outsideRoot=false`: **lexical** containment check via `Path.startsWith`; not a safety guarantee against symlinks.
+- `noExistenceCheck=x.txt`: `relativize` operates on path expressions without requiring real files.
+- `checks=PASS`: all main assertions passed.
 
-Lớp `portable` chỉ phục vụ **in demo dễ đọc** trên cả Windows và Unix. Trong code ứng dụng, hãy giữ nguyên đối tượng `Path` khi gọi `Files`, `resolve`, `relativize` và các API khác; tránh chuyển qua string nếu không có lý do hoặc hợp đồng rõ ràng.
+The `portable` helper is only for **readable demo output** on both Windows and Unix. In application code, keep the original `Path` object when calling `Files`, `resolve`, `relativize`, and other APIs; avoid converting to strings without a clear reason or contract.
 
-## 9. Phân biệt `relativize`, `resolve`, `normalize` và `toRealPath`
+## 9. Distinguishing `relativize`, `resolve`, `normalize`, and `toRealPath`
 
-| API | Câu hỏi mà API giải quyết | Có truy cập filesystem? |
+| API | Question the API answers | Accesses file system? |
 | --- | --- | --- |
-| `base.relativize(target)` | Từ base cần đi đường tương đối nào đến target? | Không cần |
-| `base.resolve(child)` | Ghép một đường dẫn khác vào base ra sao? | Không cần |
-| `path.normalize()` | Loại các thành phần `.`/`..` dư theo cấu trúc tên ra sao? | Không |
-| `path.toAbsolutePath()` | Biểu diễn path thành dạng tuyệt đối theo provider/môi trường? | Không phải thao tác xác thực file; quy trình xác định có thể phụ thuộc môi trường |
-| `path.toRealPath()` | Tên đường dẫn thật của file/thư mục đã tồn tại là gì? | **Có**, có thể ném `IOException` |
-| `Files.isSameFile(a,b)` | Hai path trỏ tới cùng một file thật không? | Có thể truy cập filesystem, có thể ném `IOException` |
+| `base.relativize(target)` | What relative route goes from `base` to `target`? | Not required |
+| `base.resolve(child)` | How do I append another path onto `base`? | Not required |
+| `path.normalize()` | How are redundant `.`/`..` elements removed structurally? | No |
+| `path.toAbsolutePath()` | How is the path represented in absolute form per provider/environment? | Not a file validation op; resolution may depend on environment |
+| `path.toRealPath()` | What is the real path name of an existing file/directory? | **Yes**, may throw `IOException` |
+| `Files.isSameFile(a,b)` | Do two paths point to the same real file? | May access file system, may throw `IOException` |
 
-Sự khác nhau này quyết định **khi nào nên dùng API nào**.
+This difference determines **when to use which API**.
 
-### 9.1. `relativize` không đảm bảo hai path trỏ tới cùng một file thực
+### 9.1. `relativize` does not guarantee two paths point to the same real file
 
-Một `Path` có thể chỉ chứa tên, chưa có đối tượng vật lý. Kể cả khi hai path đều đang tồn tại, symlink có thể khiến một path có `..` sau `resolve` dẫn tới nơi khác dự kiến. Tài liệu `Path.relativize` **nêu rõ khả năng ánh xạ tới cùng file khi có symlink phụ thuộc implementation**.
+A `Path` can contain only names, with no physical object. Even when both paths exist, symlinks can make a path containing `..` after `resolve` lead somewhere unexpected. The `Path.relativize` documentation **explicitly notes that mapping to the same file when symlinks exist is implementation-dependent**.
 
-Nếu nghiệp vụ yêu cầu xác nhận **cùng file thật**, nên xem `Files.isSameFile` hoặc `toRealPath` phù hợp theo điều kiện tồn tại và quyền truy cập. Đừng suy ra tương đương vật lý chỉ từ việc chuỗi `Path` sau `normalize` nhìn giống nhau.
+If business logic needs to confirm **the same real file**, consider `Files.isSameFile` or `toRealPath` as appropriate given existence and permissions. Do not infer physical equivalence merely because normalized `Path` strings look identical.
 
-### 9.2. `normalize` không tự nhận diện symbolic link
+### 9.2. `normalize` does not recognize symbolic links
 
-Ví dụ trên một filesystem có symlink:
+Example on a file system with symlinks:
 
 ```text
 real/
   photos/
   reports/
 
-alias -> real/photos  (symlink, minh họa)
+alias -> real/photos  (symlink, illustrative)
 ```
 
-Một đường dẫn chứa `alias/..` có thể có ý nghĩa khác với phép loại bỏ từ vựng `alias/..`, tùy cách hệ điều hành/provider duyệt symlink. Vì vậy, **kết quả lexical ngắn hơn không đồng nghĩa đã xác minh đường đi vật lý**.
+A path containing `alias/..` can have a different meaning from lexically stripping `alias/..`, depending on how the OS/provider traverses symlinks. Therefore, **a shorter lexical result does not imply a verified physical route**.
 
-Nếu tồn tại symlink, hãy xác định rõ yêu cầu: tạo một **đường liên kết tương đối theo tên** hay tìm **đường từ tài nguyên thực này đến tài nguyên thực khác**.
+If symlinks exist, clarify the requirement: generating a **relative link by name** or finding a **route from one real resource to another real resource**.
 
-### 9.3. Đường dẫn đến file và URI dùng cho web khác nhau
+### 9.3. File paths and web URIs differ
 
-`Path.relativize` là API của `java.nio.file.Path`, không đồng nghĩa `java.net.URI.relativize`. URI có cú pháp scheme, authority và escape riêng. Với link HTML/Markdown muốn có `/`, thành phần URL cần được mã hóa đúng theo URI/URL contract, không nên coi `Path.toString()` là một URL di động qua hệ điều hành.
+`Path.relativize` is an API on `java.nio.file.Path`, not `java.net.URI.relativize`. URIs have their own scheme, authority, and escaping syntax. For HTML/Markdown links wanting `/`, URL segments must be encoded properly per URI/URL contract; `Path.toString()` should not be treated as a portable URL across operating systems.
 
-## 10. Ứng dụng thực tế: lưu đường dẫn liên kết trong dự án
+## 10. Practical Application: Storing Link Paths in a Project
 
-Giả sử hệ thống tạo tài liệu:
+Suppose a documentation generator has:
 
 ```text
 site/
@@ -574,7 +574,7 @@ site/
         └── architecture.png
 ```
 
-Tài liệu `intro.md` cần tham chiếu ảnh:
+Document `intro.md` needs to reference an image:
 
 ```java
 Path page = Path.of("site", "docs", "intro.md");
@@ -585,11 +585,11 @@ Path relative = page.getParent().relativize(picture);
 // ../media/diagrams/architecture.png
 ```
 
-Trong ngữ cảnh Markdown link, đường dẫn thường được trình bày theo ký tự phân cách `/`. Nhưng việc **chuyển `Path` thành đường URL tương đối** cần quan tâm encode ký tự đặc biệt và quy tắc của target format. Ví dụ này mô tả cách tính **các thành phần tên** trước; không tuyên bố mọi string `Path.toString()` đều là URL hợp lệ.
+In Markdown links, paths are usually presented using the `/` separator. Still, **converting a `Path` into a relative URL** requires considering special-character encoding and target format rules. This example shows how to compute **name elements** first; it does not claim every `Path.toString()` string is a valid URL.
 
-### 10.1. Lưu path trong cấu hình và đóng gói dự án
+### 10.1. Storing paths in configuration and packaging projects
 
-Nếu muốn cấu hình được di chuyển cùng một thư mục, có thể lưu path tương đối **đối với một root do ứng dụng quy định**:
+If configuration must travel along with a directory, you can store paths relative **to an application-defined root**:
 
 ```java
 Path projectRoot = Path.of("site");
@@ -600,7 +600,7 @@ Path stored = projectRoot.relativize(target);
 // media/diagrams/architecture.png
 ```
 
-Sau này, tại môi trường khác:
+Later, in another environment:
 
 ```java
 Path newRoot = Path.of("copied-site");
@@ -608,13 +608,13 @@ Path restored = newRoot.resolve(stored).normalize();
 // copied-site/media/diagrams/architecture.png
 ```
 
-Điều này hữu ích khi **đồng bộ cấu trúc tương đối** giữa các môi trường. Tuy nhiên, nếu cấu hình thực tế chứa đường dẫn tới ổ ngoài, root khác hoặc filesystem provider khác, không được giả định relative path luôn tạo được.
+This is useful when **synchronizing relative structures** across environments. However, if actual configuration contains paths to external drives, different roots, or different file system providers, do not assume a relative path can always be constructed.
 
-**Quy ước quan trọng:** Luôn lưu cả **ý nghĩa của base** (“tương đối với project root”, “tương đối với file chứa liên kết”…) trong tài liệu hợp đồng. Một chuỗi `../media/architecture.png` không có nghĩa đầy đủ nếu không biết tính từ đâu.
+**Important convention:** Always document **what the base means** ("relative to project root", "relative to the file containing the link", etc.) in the contract. A string `../media/architecture.png` is incomplete without knowing where it starts from.
 
-### 10.2. Hiển thị đường dẫn gọn hơn cho log/CLI
+### 10.2. Displaying shorter paths for logs/CLI
 
-Khi một tệp nằm trong project root, log có thể hiển thị đường dẫn tương đối thay vì đường dẫn máy cục bộ dài:
+When a file sits under the project root, logs can print a relative path instead of a long local machine path:
 
 ```java
 Path root = Path.of("site").toAbsolutePath().normalize();
@@ -625,23 +625,23 @@ if (output.startsWith(root)) {
 }
 ```
 
-Đây là **minh họa trong phương thức**. `startsWith(Path)` là so sánh các **thành phần Path**, không đơn thuần là `String.startsWith`. `root.relativize(output)` tạo tên ngắn hơn và tránh ghi toàn bộ đường dẫn local vào log khi không cần.
+This is **illustrative inside a method**. `startsWith(Path)` compares **Path components**, not simply `String.startsWith`. `root.relativize(output)` produces a shorter name and avoids writing full local paths to logs unnecessarily.
 
-Tuy nhiên, nếu file chứa symlink hoặc input đến từ nguồn không đáng tin cậy, kiểm tra trên chỉ mang nghĩa **lexical**; không nên dùng một mình như bảo đảm truy cập file an toàn.
+However, if files contain symlinks or inputs come from untrusted sources, the check above is strictly **lexical**; it should not be used alone as a safe file access guarantee.
 
-### 10.3. Tạo liên kết giữa các file sau khi di chuyển cây thư mục
+### 10.3. Recomputing links between files after moving a directory tree
 
-Khi cả base và target cùng nằm dưới một thư mục cha được di chuyển nguyên vẹn, relative path giữa chúng thường vẫn giữ cấu trúc logic. Nhưng nếu chỉ di chuyển một nhánh hoặc thay đổi tên thư mục, có thể phải tính lại relative path. Điều này là lý do **lưu đường tương đối có ích cho dự án di động**, chứ không phải mọi relative path tự động bất biến trước mọi thay đổi cấu trúc.
+When both base and target reside under a parent directory that is moved intact, the relative path between them usually preserves its logical structure. However, if only one branch is moved or directories are renamed, relative paths may need recalculation. Thus, **storing relative paths helps portable projects**, rather than making every relative path automatically invariant to every structural change.
 
-## 11. Bảo mật: `relativize` không phải công cụ chống path traversal
+## 11. Security: `relativize` Is Not an Anti-Path-Traversal Tool
 
-Việc tạo đường tương đối và việc **giới hạn quyền truy cập tệp** là hai bài toán khác nhau.
+Generating relative paths and **restricting file access** are two separate problems.
 
-Giả sử ứng dụng cho người dùng tải tệp từ root `uploads`. Một đầu vào như `../private/secret.txt` có thể đi ra ngoài root nếu ứng dụng ghép vào rồi truy cập mà không kiểm soát. `relativize` **có thể trả ra `..` hợp lệ theo ngữ nghĩa**, vì nó không được thiết kế như validator bảo mật.
+Suppose an application lets users download files from an `uploads` root. An input like `../private/secret.txt` can escape root if the application appends and accesses it without controls. `relativize` **can validly emit `..` semantically**, because it was not designed as a security validator.
 
-### 11.1. Kiểm tra prefix ở mức `Path`, không phải string
+### 11.1. Checking prefixes at the `Path` level, not string level
 
-Với dữ liệu tin cậy và nhu cầu kiểm tra **lexical**, cách chuẩn bị ban đầu:
+For trusted data and **lexical** checking needs, an initial setup:
 
 ```java
 Path root = Path.of("uploads")
@@ -654,48 +654,48 @@ if (!candidate.startsWith(root)) {
 }
 ```
 
-Đây là **đoạn minh họa**; `userSuppliedPath` có kiểu `Path` và phải được xử lý/giới hạn theo hợp đồng trước khi thực hiện I/O. `startsWith(Path)` phân biệt các **thành phần** đường dẫn; `String.startsWith` có thể nhầm `/data/app` với `/data/app-backup`.
+This is an **illustrative snippet**; `userSuppliedPath` has type `Path` and must be sanitized/constrained per contract before I/O. `startsWith(Path)` distinguishes **path components**; `String.startsWith` can confuse `/data/app` with `/data/app-backup`.
 
-Cần quyết định thêm liệu có **cho phép path tuyệt đối** đến từ người dùng hay không: theo `Path.resolve`, nếu đối số đã absolute thì kết quả có thể chính là đối số ấy, chứ không được ghép trong root. Kiểm tra đầu vào `isAbsolute()` và containment cần phù hợp chính sách.
+You must also decide whether **absolute paths** from users are allowed: per `Path.resolve`, if the argument is already absolute, the result can be the argument itself rather than joined under `root`. Input `isAbsolute()` checks and containment must align with policy.
 
-### 11.2. Kiểm tra lexical không chặn được mọi symlink escape
+### 11.2. Lexical checks cannot block all symlink escapes
 
-Nếu `uploads/link` là symbolic link dẫn tới thư mục bên ngoài, một path có tên `uploads/link/file.txt` vẫn bắt đầu bằng root ở mức lexical nhưng thực tế có thể truy cập ngoài root.
+If `uploads/link` is a symbolic link leading to an external directory, a path named `uploads/link/file.txt` still starts with `root` lexically, yet actually accesses outside `root`.
 
-Với những đường dẫn **đã tồn tại**, có thể dùng `toRealPath()` cho root và path dự kiến để kiểm tra đường thực sau khi giải quyết symlink, đồng thời xử lý `IOException`. Nhưng điều này **vẫn không tự loại bỏ mọi race condition**: file/symlink có thể bị thay đổi giữa lúc kiểm tra và lúc mở.
+For **existing** paths, you can call `toRealPath()` on root and candidate to inspect the real path after resolving symlinks, while handling `IOException`. Even this **does not eliminate all race conditions**: files/symlinks can change between check time and open time.
 
-Khi phải xử lý đường dẫn không tin cậy trong môi trường có khả năng bị thay đổi đồng thời, cần thiết kế mở file an toàn theo provider, quyền hệ điều hành và cơ chế thao tác tương ứng (ví dụ `SecureDirectoryStream` trên filesystem hỗ trợ), thay vì xem `normalize`/`relativize` là một sandbox.
+When handling untrusted paths in environments prone to concurrent modifications, design safe file opening per provider, OS permissions, and appropriate mechanisms (e.g., `SecureDirectoryStream` on supporting file systems) rather than treating `normalize`/`relativize` as a sandbox.
 
-### 11.3. Không cấm mọi `..` nếu ứng dụng cần liên kết hợp lệ
+### 11.3. Do not ban all `..` if the application needs valid links
 
-Đối với một hệ thống sinh Markdown, `../images/logo.svg` là đường tương đối đúng. Cấm toàn bộ `..` có thể làm hỏng chức năng tạo liên kết.
+For a Markdown generator, `../images/logo.svg` is a valid relative route. Banning all `..` would break link generation.
 
-Đối với một endpoint phục vụ tệp **chỉ trong uploads**, `..` lại cần kiểm soát theo root và đường thực. **Cùng một ký hiệu, nhưng chính sách khác nhau theo mục đích sử dụng.**
+For an endpoint serving files **strictly within uploads**, `..` must be controlled against root and real paths. **Same notation, different policies depending on purpose.**
 
-## 12. Phân biệt lỗi theo tình huống
+## 12. Diagnosing Errors by Scenario
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Kết quả có `..` | Hai đường dẫn thuộc nhánh khác nhau | Bình thường; kiểm tra xem base có đúng không |
-| Kết quả có quá nhiều `..` | Dùng path tới file làm base thay vì thư mục chứa file | `file.getParent().relativize(target)` |
-| `IllegalArgumentException` | Trộn absolute/relative, root/provider không tương thích | Chuẩn hóa loại path và kiểm tra filesystem |
-| `relativize` thành công nhưng file không tồn tại | Đây là phép toán tên, không làm I/O | Dùng `Files` nếu cần xác minh file thật |
-| `base.resolve(relative)` không bằng target thô | Có `.`/`..` hoặc path chưa normalized | So sánh các Path đã `normalize` khi phù hợp |
-| Kết quả in dấu `\` trên Windows | File-system separator khác Unix | Giữ Path; chỉ chuẩn hóa hiển thị nếu cần |
-| Kết quả empty path | Hai path bằng nhau | Trình bày `"."` ở UI nếu muốn |
-| Dùng `String.startsWith` để kiểm tra root | So theo ký tự chứ không phải thành phần Path | Dùng `Path.startsWith(Path)` |
-| Tài nguyên thực khác khi có symlink | `normalize`/`relativize` xử lý tên theo provider | Kiểm tra đường thực/ownership khi cần |
-| Tưởng `Path.relativize` trả URL dùng ngay | Path và URI có contract khác nhau | Chuyển đổi cho định dạng đích rõ ràng |
-| Lưu relative path nhưng không lưu base contract | Sau này không biết resolve từ đâu | Định nghĩa base cố định trong cấu hình |
-| Trộn path của ZIP filesystem với default filesystem | Khác provider/root | Xử lý theo cùng provider hoặc định dạng khác |
+| Result contains `..` | Two paths lie on different branches | Normal; verify whether base is correct |
+| Result has too many `..` | Used file path as base instead of containing directory | `file.getParent().relativize(target)` |
+| `IllegalArgumentException` | Mixed absolute/relative, incompatible roots/providers | Align path kinds and verify file system |
+| `relativize` succeeds yet file doesn't exist | It is a name operation, does no I/O | Use `Files` when real-file verification is needed |
+| `base.resolve(relative)` does not equal raw target | Contains `.`/`..` or unnormalized paths | Compare `normalize`d Paths when appropriate |
+| Result prints `\` on Windows | File-system separator differs from Unix | Keep Path; normalize display only if needed |
+| Result is an empty path | Both paths are equal | Display `"."` in UI if desired |
+| Used `String.startsWith` to check root | Compares characters rather than Path components | Use `Path.startsWith(Path)` |
+| Real resource differs with symlinks | `normalize`/`relativize` process names per provider | Check real paths/ownership when needed |
+| Thought `Path.relativize` returns a ready-to-use URL | Path and URI have different contracts | Convert explicitly for target format |
+| Stored relative path without base contract | Later callers don't know what to resolve against | Document a fixed base in configuration |
+| Mixed ZIP file system path with default file system | Different providers/roots | Process within same provider or another format |
 
-## 13. Phương pháp kiểm thử `relativize` chính xác
+## 13. Testing `relativize` Accurately
 
-Một bộ test tốt nên kiểm tra **kết quả và quan hệ round-trip**, thay vì so chuỗi theo một hệ điều hành duy nhất.
+A good test suite should verify **results and round-trip relationships**, rather than comparing strings for a single OS.
 
-### 13.1. Test với các vị trí trong cây thư mục
+### 13.1. Testing with positions in a directory tree
 
-Tạo các path **ảo trong bộ nhớ**, không cần tạo file vật lý:
+Create **virtual paths in memory**, without creating physical files:
 
 ```java
 Path base = Path.of("a", "b");
@@ -707,92 +707,92 @@ assert base.relativize(sibling)
         .equals(Path.of("..", "d.txt"));
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập; keyword `assert` của Java cần chạy JVM với `-ea` để assertions được kiểm tra. Trong unit test thực tế, dùng assertions của JUnit hoặc một hàm `check` chủ động ném `AssertionError` như ở chương trình mục 8.
+This is an **illustrative snippet**, not a standalone program; Java's `assert` keyword requires running the JVM with `-ea` for assertions to execute. In real unit tests, use JUnit assertions or a `check` helper that actively throws `AssertionError` as in section 8's program.
 
-Kiểm tra bằng `Path.of("..", "d.txt")` thay vì chuỗi `"../d.txt"` thường tránh được khác biệt separator giữa Windows và Linux.
+Comparing with `Path.of("..", "d.txt")` instead of the string `"../d.txt"` generally avoids separator differences between Windows and Linux.
 
-### 13.2. Test cùng path, parent/child, sibling và path đã normalize
+### 13.2. Testing same path, parent/child, sibling, and normalized paths
 
-Nên bao phủ:
+Cover:
 
 - `base == target` → empty path.
-- Target là con trực tiếp của base → tên con.
-- Target là con nhiều cấp → đường đi xuống nhiều cấp.
-- Target ở nhánh khác → có `..`.
-- Target là thư mục cha → một hoặc nhiều `..`.
-- Base được cho dưới dạng path tới file → xác minh có dùng `getParent()`.
-- Target có `.`, `..` → làm rõ hợp đồng có normalize trước không.
-- Cả hai là absolute → hoạt động trong root tương thích.
-- Một absolute, một relative → kiểm tra lỗi.
-- Path khác root/provider → kiểm tra chính sách fallback theo môi trường được hỗ trợ.
+- Target is a direct child of base → child name.
+- Target is nested several levels deep → multi-level descending path.
+- Target is in another branch → contains `..`.
+- Target is a parent directory → one or more `..`.
+- Base given as a file path → verify `getParent()` is used.
+- Target contains `.`, `..` → clarify contract on whether to normalize first.
+- Both absolute → works under compatible roots.
+- One absolute, one relative → verify error.
+- Paths on different roots/providers → verify fallback policy per supported environment.
 
-**Đừng hard-code root như `C:\` trong test cần chạy trên Linux**, và không giả định dấu phân cách của `Path.toString()` luôn là `/`.
+**Do not hardcode roots like `C:\` in tests meant to run on Linux**, and do not assume `Path.toString()` always uses `/`.
 
-### 13.3. Test không đồng nghĩa với kiểm tra symlink
+### 13.3. Testing does not equate to symlink testing
 
-Unit test với `Path.of` chứng minh tính toán tên đường dẫn. Nếu ứng dụng có yêu cầu theo symlink, cần thêm **integration test** trên filesystem thật với những symlink/permission do môi trường test kiểm soát và skip/điều chỉnh khi provider không hỗ trợ symlink. Không nên tạo symlink tùy ý bên ngoài thư mục thử nghiệm hoặc yêu cầu quyền quản trị không cần thiết.
+Unit tests with `Path.of` verify path name computations. If the application has symlink requirements, add **integration tests** on a real file system with symlinks/permissions controlled by the test environment, skipping/adapting when the provider does not support symlinks. Avoid creating arbitrary symlinks outside test directories or requiring unnecessary administrator privileges.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Với `base = a/b` và `target = a/c.txt`, `base.relativize(target)` cho gì?  
-**Đáp án:** `../c.txt`: lên từ `b` về `a` rồi tới `c.txt`.
+**Question 1.** Given `base = a/b` and `target = a/c.txt`, what does `base.relativize(target)` yield?  
+**Answer:** `../c.txt`: up from `b` to `a`, then to `c.txt`.
 
-**Câu 2.** `target.relativize(base)` có tương đương `base.relativize(target)` không?  
-**Đáp án:** Không. Đảo thứ tự thay đổi điểm xuất phát và đích, nên có thể tạo một path hoàn toàn khác.
+**Question 2.** Is `target.relativize(base)` equivalent to `base.relativize(target)`?  
+**Answer:** No. Reversing the order swaps origin and destination, producing a completely different path.
 
-**Câu 3.** Một tệp Markdown ở `docs/guide.md` muốn nhúng ảnh `images/logo.svg` ở nhánh anh em, nên dùng base nào?  
-**Đáp án:** Thư mục chứa tài liệu, ví dụ `Path.of("docs","guide.md").getParent()`, so với đường dẫn ảnh theo cùng gốc. Không nên coi tệp `guide.md` là một thư mục để resolve từ đó.
+**Question 3.** A Markdown file at `docs/guide.md` wants to embed image `images/logo.svg` in a sibling branch; what base should be used?  
+**Answer:** The directory containing the document, e.g., `Path.of("docs","guide.md").getParent()`, against the image path from the same origin. Do not treat `guide.md` as a directory to resolve from.
 
-**Câu 4.** Hai path bằng nhau thì `relativize` trả `"."` hay chuỗi rỗng?  
-**Đáp án:** Theo Java API, trả **empty path**. Ứng dụng có thể hiển thị `"."` nếu muốn, nhưng đó là cách trình bày tự chọn.
+**Question 4.** When two paths are equal, does `relativize` return `"."` or an empty string?  
+**Answer:** Per the Java API, it returns an **empty path**. An application can display `"."` if desired, which is a presentation choice.
 
-**Câu 5.** Tại sao `relativeBase.relativize(absoluteTarget)` có thể ném lỗi?  
-**Đáp án:** Vì một bên không có root còn bên kia có root. Java không thể tạo relative path hợp lệ theo quy tắc này.
+**Question 5.** Why can `relativeBase.relativize(absoluteTarget)` throw an error?  
+**Answer:** Because one side has no root while the other has a root. Java cannot construct a valid relative path under this rule.
 
-**Câu 6.** `normalize()` có bảo đảm đường dẫn không vượt ra ngoài root hoặc không qua symlink không?  
-**Đáp án:** Không. Nó là phép biến đổi tên theo cấu trúc, không kiểm tra đường thực hoặc quyền truy cập.
+**Question 6.** Does `normalize()` guarantee a path does not escape root or traverse a symlink?  
+**Answer:** No. It is a structural name transformation, without checking real paths or permissions.
 
-**Câu 7.** `Path.relativize` có kiểm tra target tồn tại không?  
-**Đáp án:** Không. Nó không làm I/O và có thể tạo relative path cho tên file chưa tồn tại.
+**Question 7.** Does `Path.relativize` check whether target exists?  
+**Answer:** No. It performs no I/O and can compute relative paths for nonexistent filenames.
 
-**Câu 8.** Muốn kiểm tra liên kết được tính đúng, có thể dùng công thức nào?  
-**Đáp án:** Với các path tương thích, có thể kiểm tra `base.resolve(base.relativize(target)).normalize().equals(target.normalize())`, đồng thời hiểu giới hạn lexical và symlink.
+**Question 8.** To verify a computed link is correct, what formula can you check?  
+**Answer:** For compatible paths, check `base.resolve(base.relativize(target)).normalize().equals(target.normalize())`, while recognizing lexical and symlink limitations.
 
-**Câu 9.** Trên Windows, kết quả `..\assets\logo.png` là sai vì không có dấu `/`?  
-**Đáp án:** Không. `Path.toString()` dùng cách biểu diễn theo provider. Khi thao tác filesystem, giữ đối tượng `Path` thay vì so chuỗi raw.
+**Question 9.** On Windows, is the result `..\assets\logo.png` wrong because it lacks `/`?  
+**Answer:** No. `Path.toString()` uses the provider's representation. For file system operations, keep the `Path` object rather than comparing raw strings.
 
-**Câu 10.** Có thể dùng `relativize` làm cơ chế duy nhất chặn path traversal không?  
-**Đáp án:** Không. Nó có thể sinh `..` hợp lệ và không nhận diện symlink, race condition hoặc quyền truy cập. Bảo mật cần kiểm tra root và đường thực/hợp đồng hệ điều hành theo tình huống.
+**Question 10.** Can `relativize` be used as the sole mechanism to block path traversal?  
+**Answer:** No. It can validly emit `..` and does not detect symlinks, race conditions, or permissions. Security requires checking roots and real paths/OS contracts per scenario.
 
-## 15. Checklist áp dụng vào dự án
+## 15. Project Application Checklist
 
-- [ ] Xác định rõ `base` là **thư mục** hay path tới tệp.
-- [ ] Gọi `base.relativize(target)` đúng thứ tự.
-- [ ] Dùng đối tượng `Path` thay vì tự tính số dấu `../` bằng string.
-- [ ] Hai đường dẫn cùng kiểu relative/absolute và provider có thể relativize.
-- [ ] Chỉ dùng `normalize()` khi hợp với yêu cầu lexical và đã xét symlink.
-- [ ] Kiểm tra tính đúng bằng `base.resolve(relative).normalize()` khi phù hợp.
-- [ ] Với link từ tệp, dùng `getParent()` và xử lý khả năng `null`.
-- [ ] Tài liệu hóa root mà các đường dẫn tương đối dựa vào.
-- [ ] Không coi `relativize` là phép kiểm tra file tồn tại.
-- [ ] Không dùng `relativize` để thay thế kiểm soát truy cập, symlink hoặc path traversal.
-- [ ] Test đủ child/sibling/parent/same, mixed absolute-relative và normalize.
-- [ ] Chỉ chuyển kết quả `Path` thành URL/chuỗi khi định dạng đích và dấu phân cách đã được quy định.
-- [ ] Tránh test phụ thuộc ổ đĩa Windows, separator hay thư mục làm việc cụ thể.
+- [ ] Clearly distinguish whether `base` is a **directory** or a path to a file.
+- [ ] Call `base.relativize(target)` in the right order.
+- [ ] Use `Path` objects instead of manually counting `../` with strings.
+- [ ] Both paths share compatible relative/absolute kind and provider for relativizing.
+- [ ] Use `normalize()` only when aligned with lexical requirements and after considering symlinks.
+- [ ] Verify correctness via `base.resolve(relative).normalize()` when appropriate.
+- [ ] For links from files, use `getParent()` and handle possible `null`.
+- [ ] Document the root against which relative paths are interpreted.
+- [ ] Do not treat `relativize` as a file existence check.
+- [ ] Do not use `relativize` in place of access control, symlink handling, or path traversal defense.
+- [ ] Test child/sibling/parent/same, mixed absolute-relative, and normalized cases.
+- [ ] Convert `Path` results to URLs/strings only after the target format and separator rules are defined.
+- [ ] Avoid tests tied to Windows drives, separators, or specific working directories.
 
-## 16. Kết luận và tài liệu chính thức
+## 16. Conclusion and Official Documentation
 
-**`Path.relativize(target)` tạo đường dẫn tương đối từ một `Path` gốc đến một `Path` đích.** Nó kết hợp tự nhiên với `resolve`, cho phép mô tả liên kết giữa các tài nguyên mà không gắn cứng vị trí tuyệt đối của chúng.
+**`Path.relativize(target)` computes a relative path from a base `Path` to a target `Path`.** It pairs naturally with `resolve`, allowing links between resources to be described without hardcoding their absolute locations.
 
-Ba điều quyết định chất lượng triển khai:
+Three things determine implementation quality:
 
-1. **Đúng điểm xuất phát:** từ một thư mục hay từ thư mục chứa tệp, không nhầm với chính tệp.
-2. **Đúng loại đường dẫn:** relative và absolute phải tương thích; root và provider phải cho phép relativize. Chuẩn hóa từ vựng khi phù hợp.
-3. **Đúng ranh giới tin cậy:** tương đối hóa tên đường dẫn không đồng nghĩa kiểm tra file tồn tại, giải quyết symlink hoặc cấp quyền truy cập.
+1. **Right starting point:** from a directory or the directory containing a file, without mistaking the file itself for a directory.
+2. **Right path kinds:** relative and absolute must be compatible; roots and providers must allow relativizing. Normalize lexically when appropriate.
+3. **Right trust boundaries:** relativizing path names does not equate to checking file existence, resolving symlinks, or granting access permissions.
 
-### Tài liệu Oracle còn hiệu lực
+### Official Oracle Documentation Still Applicable
 
-- [Java SE 17 API — `java.nio.file.Path`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `relativize`, `resolve`, `normalize`, `getParent`, `toAbsolutePath`, `toRealPath` và quy tắc root/provider.
-- [Java SE 17 API — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): API thực hiện I/O, `isSameFile`, `exists` và xử lý tài nguyên thực.
-- [Java SE 17 API — `java.nio.file.SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): cơ chế thao tác theo directory stream có khả năng giảm một số race condition trên filesystem hỗ trợ.
-- [Java SE 17 API — `java.nio.file.Path.of`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html#of(java.lang.String,java.lang.String...)): tạo các đường dẫn theo provider trên Java 17+.
+- [Java SE 17 API — `java.nio.file.Path`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `relativize`, `resolve`, `normalize`, `getParent`, `toAbsolutePath`, `toRealPath`, and root/provider rules.
+- [Java SE 17 API — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): APIs for performing I/O, `isSameFile`, `exists`, and handling real resources.
+- [Java SE 17 API — `java.nio.file.SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-stream-based operations capable of reducing certain race conditions on supporting file systems.
+- [Java SE 17 API — `java.nio.file.Path.of`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html#of(java.lang.String,java.lang.String...)): creating paths per provider on Java 17+.

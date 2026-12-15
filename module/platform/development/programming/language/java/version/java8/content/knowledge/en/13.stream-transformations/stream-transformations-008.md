@@ -1,35 +1,35 @@
-# Stream.peek(): quan sát luồng xử lý và giới hạn sử dụng
+# Stream.peek(): Observing Processing Flow and Usage Limitations
 
-`Stream.peek(Consumer<? super T> action)` xuất hiện từ Java 8 và vẫn là API hiện hành của `java.util.stream.Stream`. Đây là **phép toán trung gian (intermediate operation)** dùng chủ yếu để **quan sát phần tử khi chúng đi qua một vị trí trong pipeline**: in thông tin debug, ghi dấu một bước xử lý hoặc kiểm tra một giả định khi phát triển. `peek` không phải công cụ biến đổi dữ liệu, không phải một điểm móc sự kiện được bảo đảm chạy cho mọi phần tử và không phải nơi đặt logic nghiệp vụ có tác dụng phụ bắt buộc.
+`Stream.peek(Consumer<? super T> action)` has been available since Java 8 and remains a current API of `java.util.stream.Stream`. It is an **intermediate operation** used primarily to **observe elements as they pass through a position in a pipeline**: printing debug information, logging a processing step, or verifying an assumption during development. `peek` is not a data transformation tool, not an event hook guaranteed to run for every element, and not a place to put business logic with required side effects.
 
-## 1. Bản chất và hợp đồng API
+## 1. Nature and API Contract
 
-Chữ ký phương thức:
+Method signature:
 
 ~~~java
 Stream<T> peek(Consumer<? super T> action)
 ~~~
 
-- `action` là một `Consumer`: nhận phần tử và thực hiện hành động, không trả về giá trị mới.
-- Kết quả của `peek` là một `Stream<T>` chứa **chính các phần tử đang đi qua**; `peek` không đổi kiểu, không thêm/bớt phần tử và không tự biến đổi giá trị của chúng.
-- `peek` **lazy**: khi chỉ khai báo pipeline, callback chưa cần chạy. Việc xử lý thường bắt đầu khi có terminal operation, ví dụ `toList()`, `collect(...)`, `forEach(...)`, `findFirst()` hoặc `count()`.
-- Khi pipeline thực sự duyệt một phần tử qua vị trí `peek`, callback có thể được gọi để quan sát phần tử tại vị trí ấy. Tuy nhiên, **không có bảo đảm callback sẽ được gọi cho mọi phần tử nguồn**: short-circuit và tối ưu hóa có thể bỏ qua một phần hoặc toàn bộ callback.
-- `action` phải **non-interfering**: không sửa nguồn Stream trong lúc pipeline đang chạy. Tránh phụ thuộc vào trạng thái biến đổi được chia sẻ, nhất là khi pipeline chạy song song.
+- `action` is a `Consumer`: it accepts an element and performs an action without returning a new value.
+- The result of `peek` is a `Stream<T>` containing **the exact elements passing through**; `peek` does not change the type, does not add or remove elements, and does not transform their values on its own.
+- `peek` is **lazy**: merely declaring the pipeline does not mean the callback has to run yet. Processing usually begins when there is a terminal operation, such as `toList()`, `collect(...)`, `forEach(...)`, `findFirst()`, or `count()`.
+- When the pipeline actually traverses an element past the `peek` stage, the callback may be invoked to observe the element at that point. However, **there is no guarantee that the callback will be called for every source element**: short-circuiting and optimizations may skip part or all of the callbacks.
+- `action` must be **non-interfering**: do not modify the Stream source while the pipeline is running. Avoid relying on shared mutable state, especially when the pipeline runs in parallel.
 
-So sánh nhanh các phép toán thường gặp:
+Quick comparison of common operations:
 
-| Phép toán | Vai trò | Điều cần nhớ |
+| Operation | Role | Key point to remember |
 |---|---|---|
-| `map(x -> f(x))` | Biến đổi phần tử thành giá trị khác | Dùng khi thực sự cần giá trị mới |
-| `filter(x -> test(x))` | Giữ lại phần tử đạt điều kiện | Dùng khi cần quyết định phần tử nào được đi tiếp |
-| `peek(x -> log(x))` | Quan sát phần tử đi qua một giai đoạn | Hữu ích để debug; callback không được bảo đảm luôn chạy |
-| `forEach(action)` | Terminal operation thực hiện hành động trên phần tử được duyệt | Dùng khi mục tiêu cuối là tác dụng phụ có chủ đích; lưu ý thứ tự và an toàn luồng |
+| `map(x -> f(x))` | Transforms an element into another value | Use when a new value is actually needed |
+| `filter(x -> test(x))` | Keeps elements matching a condition | Use when deciding which elements proceed |
+| `peek(x -> log(x))` | Observes elements passing through a stage | Useful for debugging; callback is not guaranteed to always run |
+| `forEach(action)` | Terminal operation performing an action on traversed elements | Use when the final goal is an intentional side effect; note ordering and thread safety |
 
-**Mô hình tư duy:** `peek` giống một cửa sổ quan sát đặt giữa các bước, không phải một trạm bắt buộc mà mọi phần tử nhất định phải đi qua.
+**Mental model:** `peek` is like an observation window placed between steps, not a mandatory checkpoint that every element is guaranteed to pass through.
 
-## 2. Ví dụ chạy được: quan sát trước và sau `filter`
+## 2. Runnable Example: Observing Before and After `filter`
 
-Tạo tệp `PeekDemo.java` (JDK 17 trở lên):
+Create the file `PeekDemo.java` (JDK 17 or later):
 
 ~~~java
 import java.util.List;
@@ -40,112 +40,112 @@ public class PeekDemo {
 
         List<String> result = input.stream()
                 .map(String::trim)
-                .peek(value -> System.out.println("Sau trim: [" + value + "]"))
+                .peek(value -> System.out.println("After trim: [" + value + "]"))
                 .filter(value -> !value.isEmpty())
-                .peek(value -> System.out.println("Qua filter: [" + value + "]"))
+                .peek(value -> System.out.println("Passed filter: [" + value + "]"))
                 .map(String::toUpperCase)
                 .toList();
 
-        System.out.println("Kết quả: " + result);
+        System.out.println("Result: " + result);
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~text
 javac -encoding UTF-8 PeekDemo.java
 java PeekDemo
 ~~~
 
-Kết quả với pipeline tuần tự này:
+Output for this sequential pipeline:
 
 ~~~text
-Sau trim: [java]
-Qua filter: [java]
-Sau trim: []
-Sau trim: [stream]
-Qua filter: [stream]
-Kết quả: [JAVA, STREAM]
+After trim: [java]
+Passed filter: [java]
+After trim: []
+After trim: [stream]
+Passed filter: [stream]
+Result: [JAVA, STREAM]
 ~~~
 
-**Đọc kết quả từng bước:**
+**Reading the output step by step:**
 
-1. `map(String::trim)` tạo chuỗi đã bỏ khoảng trắng đầu/cuối, nên `peek` thứ nhất thấy `java`, chuỗi rỗng rồi `stream`.
-2. `filter(value -> !value.isEmpty())` chặn chuỗi rỗng, nên `peek` thứ hai chỉ thấy `java` và `stream`.
-3. `map(String::toUpperCase)` mới là bước chuyển đổi dữ liệu thành chữ hoa. `peek` chỉ in nội dung; xóa cả hai `peek` thì danh sách kết quả vẫn là `[JAVA, STREAM]`.
-4. Trong pipeline tuần tự gồm các bước stateless ở đây, các bước được thực hiện theo luồng từng phần tử, nên log của hai `peek` xen kẽ. **Không được mở rộng quan sát này thành bảo đảm về thứ tự callback trong mọi pipeline**, đặc biệt khi có `parallel()` hoặc các bước như `sorted()`.
+1. `map(String::trim)` produces strings with leading/trailing whitespace removed, so the first `peek` sees `java`, an empty string, and then `stream`.
+2. `filter(value -> !value.isEmpty())` blocks the empty string, so the second `peek` only sees `java` and `stream`.
+3. `map(String::toUpperCase)` is the step that actually transforms the data to uppercase. `peek` only prints the content; if both `peek` calls are removed, the resulting list is still `[JAVA, STREAM]`.
+4. In this sequential pipeline consisting of stateless steps, operations are executed element-by-element through the pipeline, so the logs of the two `peek` calls interleave. **Do not generalize this observation into a guarantee of callback execution order for all pipelines**, especially when `parallel()` or operations like `sorted()` are involved.
 
-`List.of(...)` được bổ sung từ Java 9 và `Stream.toList()` từ Java 16; chúng đang được dùng vì ví dụ chạy trên JDK 17+. Riêng `peek`, `map`, `filter` và nguyên lý được giải thích ở đây đều có từ Java 8. Nếu dự án cần biên dịch bằng Java 8, thay `List.of(...)` bằng `Arrays.asList(...)` và `toList()` bằng `collect(Collectors.toList())`; không cần thay `peek`.
+`List.of(...)` was added in Java 9 and `Stream.toList()` in Java 16; they are used here because the example runs on JDK 17+. `peek`, `map`, `filter`, and the principles explained here have existed since Java 8. If a project must compile on Java 8, replace `List.of(...)` with `Arrays.asList(...)` and `toList()` with `collect(Collectors.toList())`; `peek` does not need to change.
 
-## 3. Lazy: khai báo `peek` không đồng nghĩa với thực thi
+## 3. Laziness: Declaring `peek` Does Not Mean Executing It
 
-Xét đoạn mã sau đặt trong `main`:
+Consider the following code placed inside `main`:
 
 ~~~java
 var pipeline = java.util.stream.Stream.of("A", "B")
         .peek(value -> System.out.println("peek: " + value));
 
-System.out.println("Đã tạo pipeline");
+System.out.println("Pipeline created");
 pipeline.forEach(value -> System.out.println("forEach: " + value));
 ~~~
 
-Với Stream tuần tự, đầu ra là:
+With a sequential Stream, the output is:
 
 ~~~text
-Đã tạo pipeline
+Pipeline created
 peek: A
 forEach: A
 peek: B
 forEach: B
 ~~~
 
-Dòng đầu xuất hiện trước các dòng `peek` vì lúc tạo pipeline chưa có terminal operation. `forEach` kích hoạt việc duyệt; từng phần tử đi qua `peek` trước khi vào hành động ở `forEach`. Không thể dùng lại biến `pipeline` cho một terminal operation khác sau khi đã tiêu thụ Stream; cần tạo Stream mới từ nguồn nếu muốn chạy lại.
+The first line appears before the `peek` lines because when the pipeline was created, there was no terminal operation yet. `forEach` triggers traversal; each element passes through `peek` before entering the action in `forEach`. You cannot reuse the `pipeline` variable for another terminal operation after the Stream has been consumed; create a new Stream from the source if you want to run it again.
 
-Điều này còn giải thích vì sao đặt breakpoint hoặc `println` trong `peek` mà không thấy gì **chưa chắc là lỗi**: có thể chưa gọi terminal operation, hoặc phần tử đó không được pipeline yêu cầu tính đến.
+This also explains why putting a breakpoint or `println` inside `peek` and seeing nothing **is not necessarily a bug**: either no terminal operation was called, or that element did not need to be evaluated by the pipeline.
 
-## 4. Các giới hạn quan trọng khi quan sát
+## 4. Important Limitations When Observing
 
-### 4.1. `count()` có thể tối ưu bỏ qua toàn bộ `peek`
+### 4.1. `count()` May Optimize Away `peek` Completely
 
-Đoạn mã sau đặt trong `main`:
+Consider the following code placed inside `main`:
 
 ~~~java
 long total = java.util.List.of("A", "B", "C").stream()
-        .peek(value -> System.out.println("Đang quan sát: " + value))
+        .peek(value -> System.out.println("Observing: " + value))
         .count();
 
-System.out.println("Tổng = " + total);
+System.out.println("Total = " + total);
 ~~~
 
-`total` bằng `3`. Tuy nhiên, **không có cam kết** sẽ xuất hiện các dòng `Đang quan sát: ...`. Nguồn `List` đã biết kích thước và `peek` không thay đổi số phần tử; một Stream implementation có thể tính trực tiếp `count()` mà không duyệt phần tử, nên không gọi `peek`. Đây là ví dụ được nêu ngay trong tài liệu API `Stream.count()` hiện hành.
+`total` equals `3`. However, **there is no guarantee** that the `Observing: ...` lines will appear. The `List` source has a known size and `peek` does not change the number of elements; a Stream implementation may compute `count()` directly without traversing elements, and therefore skip calling `peek`. This exact example is noted directly in the current `Stream.count()` API documentation.
 
-Hệ quả: **không dùng `peek` để cập nhật bộ đếm chính xác, ghi audit bắt buộc, thanh toán, đồng bộ dữ liệu hay gửi thông điệp quan trọng**. Nếu kết quả cần là số phần tử, dùng trực tiếp `count()`. Nếu cần một hành động bảo đảm trên các phần tử được terminal operation xử lý, thiết kế nó ở bước xử lý thích hợp thay vì phụ thuộc vào tác dụng phụ của intermediate operation.
+Consequence: **do not use `peek` to update accurate counters, write mandatory audit logs, process payments, synchronize data, or send critical messages**. If the needed result is the element count, use `count()` directly. If a guaranteed action is needed on elements processed by a terminal operation, design it at the appropriate processing step rather than relying on an intermediate operation's side effect.
 
-### 4.2. Short-circuit chỉ xử lý phần tử cần thiết
+### 4.2. Short-Circuiting Only Processes Necessary Elements
 
-Các terminal operation như `findFirst()`, `findAny()`, `anyMatch()`, `allMatch()`, `noneMatch()` có thể kết thúc sớm. `limit(n)` cũng giới hạn số phần tử cần chuyển đến phần sau của pipeline.
+Terminal operations such as `findFirst()`, `findAny()`, `anyMatch()`, `allMatch()`, and `noneMatch()` can terminate early. `limit(n)` also restricts the number of elements passed to the rest of the pipeline.
 
 ~~~java
 boolean found = java.util.stream.Stream.of(8, 3, 5)
-        .peek(value -> System.out.println("Đã nhìn thấy: " + value))
+        .peek(value -> System.out.println("Seen: " + value))
         .anyMatch(value -> value % 2 == 0);
 
 System.out.println("found = " + found);
 ~~~
 
-Ở pipeline **tuần tự** trên, `8` là số chẵn đầu tiên, nên `anyMatch` có thể kết thúc ngay với `found = true` và không cần quan sát `3`, `5`. Đừng suy số phần tử nguồn từ số dòng log. Với pipeline song song, các phần tử được yêu cầu tính và thời điểm callback chạy còn có thể khác.
+In the **sequential** pipeline above, `8` is the first even number, so `anyMatch` can finish immediately with `found = true` without observing `3` or `5`. Do not infer the source element count from the number of log lines. With a parallel pipeline, which elements are evaluated and when the callback runs can also differ.
 
-Vị trí `peek` cũng quan trọng:
+The position of `peek` also matters:
 
 ~~~java
-stream.filter(predicate).peek(logger);  // Quan sát các phần tử vượt qua filter.
-stream.peek(logger).filter(predicate);  // Quan sát ở vị trí trước filter.
+stream.filter(predicate).peek(logger);  // Observes elements that pass the filter.
+stream.peek(logger).filter(predicate);  // Observes at a position before the filter.
 ~~~
 
-Hai dòng là **mẫu minh họa**, không phải chương trình chạy độc lập: `stream`, `predicate`, `logger` cần được định nghĩa trong ứng dụng. Ngay cả `peek` đặt trước một bước short-circuit cũng không trở thành lời hứa quan sát hết nguồn.
+These two lines are **illustrative patterns**, not a standalone runnable program: `stream`, `predicate`, and `logger` must be defined in the application. Even `peek` placed before a short-circuiting step does not become a promise to observe the entire source.
 
-### 4.3. Parallel Stream không bảo đảm thứ tự hoặc luồng chạy của callback
+### 4.3. Parallel Streams Do Not Guarantee Callback Order or Thread
 
 ~~~java
 java.util.stream.IntStream.rangeClosed(1, 6)
@@ -155,31 +155,31 @@ java.util.stream.IntStream.rangeClosed(1, 6)
         .sum();
 ~~~
 
-Đây là đoạn mã đặt trong `main` để **khám phá**, không có stdout cố định: khi chạy song song, callback có thể chạy vào những lúc khác nhau và trên những thread khác nhau. Thứ tự dòng log không nhất thiết là `1, 2, 3, 4, 5, 6`. Ngay cả khi terminal operation tạo kết quả có thứ tự encounter order, **thứ tự tác dụng phụ trong `peek` vẫn không được bảo đảm**.
+This snippet is placed in `main` for **exploration** and has no fixed stdout: when running in parallel, the callback may execute at different times and on different threads. The order of log lines is not necessarily `1, 2, 3, 4, 5, 6`. Even when a terminal operation produces results in encounter order, **the order of side effects inside `peek` is still not guaranteed**.
 
-Nếu cần terminal action theo encounter order của nguồn có thứ tự, `forEachOrdered` là công cụ phù hợp hơn `forEach`; điều đó **không biến log trong `peek` thành log có thứ tự**. Với trạng thái dùng chung, phải xem xét an toàn luồng và chi phí đồng bộ; lựa chọn tốt hơn thường là tránh side effect trong pipeline.
+If you need a terminal action in the encounter order of an ordered source, `forEachOrdered` is more appropriate than `forEach`; that **does not turn logs inside `peek` into ordered logs**. For shared state, thread safety and synchronization overhead must be considered; a better choice is usually to avoid side effects in the pipeline.
 
-### 4.4. Tối ưu hóa và thao tác stateful làm log khó suy diễn
+### 4.4. Optimizations and Stateful Operations Make Logs Hard to Reason About
 
-`sorted()` có thể cần giữ các phần tử trước khi phát ra kết quả; `distinct()` thay đổi phần tử được truyền tiếp. Vì vậy log `peek` đặt **trước** và **sau** các bước ấy có thể phản ánh hai tập/thứ tự khác nhau. Ở pipeline song song, kể cả khi kết quả cuối đúng, không được suy ra thứ tự tính toán từ thứ tự dòng in.
+`sorted()` may need to buffer elements before emitting results; `distinct()` changes which elements are passed downstream. Therefore, `peek` logs placed **before** and **after** such steps may reflect two different sets or orders. In a parallel pipeline, even when the final result is correct, do not infer evaluation order from the order of printed lines.
 
-Tài liệu Stream hiện hành cho phép bỏ qua cả bước trung gian khi việc bỏ qua không làm đổi **kết quả tính toán**. Side effect của `peek` không được xem là kết quả cần bảo toàn. Không nên viết logic dựa trên giả định “mỗi phần tử nguồn sẽ gọi `peek` đúng một lần”.
+Current Stream documentation allows omitting intermediate steps altogether when doing so does not change the **computed result**. Side effects of `peek` are not considered results that must be preserved. Do not write logic assuming that "every source element will invoke `peek` exactly once."
 
-## 5. Không dùng `peek` để sửa dữ liệu nguồn hoặc biến đổi đối tượng
+## 5. Do Not Use `peek` to Mutate the Source or Transform Objects
 
-**Sai về mục đích thiết kế:**
+**Wrong by design intent:**
 
 ~~~java
-// Mẫu phản ví dụ; không đưa vào logic ứng dụng.
+// Anti-pattern example; do not put in application logic.
 List<String> names = new ArrayList<>(List.of("Ana", "Binh"));
 names.stream()
-        .peek(names::remove) // Sửa chính nguồn đang duyệt: vi phạm non-interference.
+        .peek(names::remove) // Mutating the traversed source itself: violates non-interference.
         .forEach(System.out::println);
 ~~~
 
-Đoạn trên chỉ minh họa lỗi, **không phải ví dụ nên chạy**. Thay đổi nguồn không đồng thời trong lúc duyệt có thể khiến kết quả sai, gặp `ConcurrentModificationException` hoặc hành vi không phù hợp hợp đồng Stream.
+The snippet above only illustrates the bug and is **not an example to run**. Modifying a non-concurrent source during traversal can cause incorrect results, `ConcurrentModificationException`, or behavior violating the Stream contract.
 
-Ngay cả khi không sửa danh sách, việc gọi `peek(person -> person.setActive(true))` để thay đổi trạng thái đối tượng đi qua Stream cũng dễ làm tác dụng phụ bị bỏ qua, khó kiểm thử và khó an toàn luồng. Nếu mục tiêu là tạo dữ liệu mới, dùng `map` với đối tượng kết quả mới:
+Even without modifying the list, calling `peek(person -> person.setActive(true))` to mutate the state of objects flowing through a Stream easily leads to skipped side effects, difficult testing, and thread-safety issues. If the goal is to produce new data, use `map` with new result objects:
 
 ~~~java
 List<String> normalized = names.stream()
@@ -188,76 +188,76 @@ List<String> normalized = names.stream()
         .toList();
 ~~~
 
-Ở đây `names` là một `List<String>` đã khai báo; `map` diễn đạt rõ phép biến đổi, còn `toList()` thu kết quả. Trường hợp cần chỉnh sửa đối tượng mutable thật sự, nên xử lý một cách tường minh và có kiểm soát ngoài pipeline hoặc ở một bước nghiệp vụ được thiết kế cho việc đó.
+Here `names` is an already-declared `List<String>`; `map` clearly expresses the transformation, and `toList()` collects the results. When mutable objects genuinely need to be updated, handle it explicitly and under control outside the pipeline or in a business step designed for that purpose.
 
-**Lưu ý thêm:** `peek` không tự sao chép phần tử. Với phần tử là object mutable, `peek` vẫn nhận tham chiếu tới object đó. Việc sửa object trong callback có thể làm các bước sau nhìn thấy trạng thái đã đổi, nhưng không vì thế mà callback được bảo đảm chạy hay hành vi đó trở thành cách biến đổi được khuyến nghị.
+**Additional note:** `peek` does not copy elements automatically. For mutable object elements, `peek` still receives a reference to that object. Mutating the object inside the callback can make downstream steps see the modified state, but that neither guarantees the callback will run nor makes that behavior a recommended way to transform data.
 
-## 6. Ghi log và đo lường: dùng đúng mức
+## 6. Logging and Instrumentation: Use in Moderation
 
-`peek` phù hợp cho **quan sát tạm thời khi phát triển hoặc điều tra lỗi**: xem dữ liệu đi vào/ra `map` hay `filter`, phát hiện giá trị bất thường, xác định giai đoạn làm phần tử bị loại. Với log trong ứng dụng thực tế:
+`peek` is suitable for **temporary observation during development or troubleshooting**: inspecting data entering or leaving `map` or `filter`, spotting abnormal values, or identifying which stage drops an element. For logging in real applications:
 
-- Ưu tiên log ở mức `DEBUG`/`TRACE` và kiểm soát phạm vi, tần suất; gọi logger hoặc format chuỗi cho từng phần tử có thể tăng CPU, I/O và làm thay đổi thời gian thực thi.
-- Không ghi token, mật khẩu, thông tin cá nhân hoặc dữ liệu nhạy cảm chỉ vì phần tử đi qua pipeline; chỉ log trường thật sự cần thiết và đã được che phù hợp.
-- Khi dùng `parallelStream()`, log có thể xen kẽ; ghi thêm định danh tương quan nếu thật sự cần điều tra một tác vụ.
-- Không dùng số dòng `peek` làm metric chính xác. Để biết tổng số phần tử kết quả, lấy từ `count()` hoặc kích thước collection đã thu; để đo một công việc nghiệp vụ, đặt bộ đo ở nơi công việc đó được thực thi và có ngữ nghĩa bảo đảm rõ ràng.
-- Không dùng `System.out.println` làm cơ chế logging production: ví dụ dùng `println` để dễ học; trong ứng dụng dùng logging framework và cấu hình mức log phù hợp.
+- Prefer logging at `DEBUG`/`TRACE` level and control scope and frequency; invoking a logger or formatting strings for every element can increase CPU and I/O usage and alter execution timing.
+- Do not log tokens, passwords, personal information, or sensitive data just because elements pass through a pipeline; only log fields that are genuinely needed and properly masked.
+- When using `parallelStream()`, logs may interleave; include a correlation identifier if you truly need to investigate a task.
+- Do not use the number of `peek` log lines as an exact metric. To get the total output element count, use `count()` or the size of the collected collection; to measure a business operation, place instrumentation where that operation actually executes with clear guaranteed semantics.
+- Do not use `System.out.println` as a production logging mechanism: the examples use `println` for ease of learning; in applications, use a logging framework and configure appropriate log levels.
 
-Ví dụ **quan sát hai mốc** (đoạn đặt trong `main`):
+Example of **observing at two checkpoints** (snippet placed in `main`):
 
 ~~~java
 List<Integer> output = java.util.List.of(2, 5, 8, 11).stream()
-        .peek(n -> System.out.println("Đầu vào: " + n))
+        .peek(n -> System.out.println("Input: " + n))
         .filter(n -> n % 2 == 0)
-        .peek(n -> System.out.println("Sau filter: " + n))
+        .peek(n -> System.out.println("After filter: " + n))
         .map(n -> n * n)
         .toList();
 
 System.out.println("output = " + output);
 ~~~
 
-Với pipeline tuần tự này, kết quả danh sách là `[4, 64]`; `peek` trước `filter` giúp theo dõi vị trí đang xét, còn `peek` sau `filter` chỉ quan sát số chẵn. Xóa các `peek` không làm thay đổi kết quả tính toán.
+With this sequential pipeline, the resulting list is `[4, 64]`; `peek` before `filter` helps trace which item is being examined, while `peek` after `filter` only observes even numbers. Removing the `peek` calls does not change the computed result.
 
-## 7. Chọn thao tác theo yêu cầu thực tế
+## 7. Choosing Operations Based on Practical Requirements
 
-| Yêu cầu | Lựa chọn | Vì sao |
+| Requirement | Choice | Why |
 |---|---|---|
-| Xem giá trị sau một bước khi debug | `peek(...)` | Quan sát nhanh theo vị trí trong pipeline; không dựa vào việc callback luôn chạy |
-| Chuyển chuỗi, tính toán giá trị, tạo object mới | `map(...)` hoặc `flatMap(...)` | Kết quả mới là một phần ý nghĩa của pipeline |
-| Loại dữ liệu không hợp lệ | `filter(...)` | Điều kiện chọn phần tử hiện rõ, kiểm thử được |
-| Tính số phần tử đầu ra | `count()` hoặc kích thước kết quả | Không dựa vào side effect để đếm |
-| Thu dữ liệu thành danh sách/tập | `toList()`, `collect(...)` | Terminal operation tạo dữ liệu mong muốn |
-| Thực hiện tác vụ có side effect trên phần tử đã chọn | `forEach(...)` / `forEachOrdered(...)` với thiết kế an toàn | Tác dụng phụ là mục đích rõ ràng của terminal operation; cần cân nhắc thứ tự và thread |
-| Kiểm tra pipeline bằng test | Assert kết quả `toList()`, `count()`, `findFirst()`... | Hợp đồng test dựa trên kết quả được API bảo đảm |
+| Inspect values after a step while debugging | `peek(...)` | Quick observation by pipeline position; do not rely on the callback always running |
+| Transform strings, compute values, create new objects | `map(...)` or `flatMap(...)` | The new result is part of the pipeline's meaning |
+| Remove invalid data | `filter(...)` | Element selection condition is explicit and testable |
+| Count output elements | `count()` or size of collected result | Do not rely on side effects for counting |
+| Collect data into a list or set | `toList()`, `collect(...)` | Terminal operation producing the desired data |
+| Perform a side-effecting action on selected elements | `forEach(...)` / `forEachOrdered(...)` with safe design | Side effects are the explicit purpose of the terminal operation; consider ordering and threading |
+| Verify a pipeline with tests | Assert results of `toList()`, `count()`, `findFirst()`, etc. | Test contract relies on API-guaranteed results |
 
-`Stream.toList()` có từ Java 16 và trả danh sách không thể thay đổi bằng các thao tác như `add`/`remove`. Nếu cần một danh sách có thể chỉnh sửa, lựa chọn phải phù hợp yêu cầu về mutability, chẳng hạn thu về `ArrayList` bằng collector. Đó là quyết định về kết quả dữ liệu, không liên quan đến `peek`.
+`Stream.toList()` was added in Java 16 and returns a list that cannot be modified by operations like `add`/`remove`. If a modifiable list is needed, the choice must match the mutability requirement, such as collecting into an `ArrayList` with a collector. That is a decision about the output data, unrelated to `peek`.
 
-## 8. Các lỗi dễ gặp và cách tự kiểm tra
+## 8. Common Mistakes and How to Check Yourself
 
-**Lỗi 1 — Không thấy log nên tưởng `peek` không hoạt động.** Hãy kiểm tra pipeline đã có terminal operation chưa, giai đoạn `filter` có loại phần tử không, terminal có short-circuit không, và terminal có thể tính kết quả bằng tối ưu hóa không (đặc biệt `count()` trên nguồn biết kích thước).
+**Mistake 1 — Seeing no logs and thinking `peek` is broken.** Check whether the pipeline has a terminal operation, whether a `filter` stage dropped the elements, whether the terminal short-circuits, and whether the terminal can compute the result via an optimization (especially `count()` on a sized source).
 
-**Lỗi 2 — Coi `peek` như `map`.** Callback nhận giá trị nhưng không trả giá trị thay thế; muốn biến đổi, dùng `map` hoặc `flatMap`. Thay đổi trường bên trong object qua `peek` là side effect, không phải phép biến đổi hàm thuần.
+**Mistake 2 — Treating `peek` like `map`.** The callback receives a value without returning a replacement; to transform data, use `map` or `flatMap`. Mutating fields inside an object via `peek` is a side effect, not a pure functional transformation.
 
-**Lỗi 3 — Dùng `peek` để tăng bộ đếm hoặc ghi audit quan trọng.** Callback có thể không được gọi, hoặc bị short-circuit; tránh phụ thuộc vào side effect này. Chọn phương án đếm, lưu vết hoặc xử lý có hợp đồng rõ ràng.
+**Mistake 3 — Using `peek` to increment counters or write critical audit records.** The callback might not be called, or might be short-circuited; avoid relying on this side effect. Choose a counting, auditing, or processing mechanism with a clear contract.
 
-**Lỗi 4 — Dựa vào thứ tự log để suy ra kết quả parallel.** Kết quả và thứ tự thực thi callback là hai khái niệm khác nhau; `parallel()` làm thứ tự và thread chạy khó đoán. Kiểm tra dữ liệu cuối và đặc tính ordering của từng operation.
+**Mistake 4 — Relying on log order to infer parallel results.** Results and callback execution order are two distinct concepts; `parallel()` makes execution order and threads unpredictable. Verify the final data and the ordering guarantees of each operation.
 
-**Lỗi 5 — Mutate nguồn hoặc trạng thái dùng chung trong callback.** Có thể vi phạm non-interference hoặc gặp race condition. Tránh biến đổi nguồn khi duyệt; với kết quả mới, dùng operation biểu đạt phép biến đổi.
+**Mistake 5 — Mutating the source or shared state inside the callback.** This can violate non-interference or cause race conditions. Avoid mutating the source during traversal; for new results, use operations that express transformations.
 
-**Lỗi 6 — Test đếm số lần gọi `peek` như một hợp đồng của Stream.** Test đáng tin cậy nên kiểm tra giá trị đầu ra. Chỉ sử dụng `peek` như hỗ trợ chẩn đoán, không ép implementation phải giữ các callback mà API cho phép tối ưu bỏ đi.
+**Mistake 6 — Testing the invocation count of `peek` as a Stream contract.** Reliable tests should assert output values. Use `peek` only as a diagnostic aid, not to force an implementation to retain callbacks that the API allows optimizing away.
 
-## 9. Tự luyện và kiểm tra hiểu bài
+## 9. Practice and Self-Check
 
-1. Trong pipeline `Stream.of("a", "bb", "ccc").filter(s -> s.length() >= 2).peek(System.out::println).findFirst()`, kết quả của `findFirst()` là gì? Có cần in cả `bb` và `ccc` không?
-2. Vì sao `List.of(1, 2, 3).stream().peek(System.out::println).count()` không phải cách đáng tin để chứng minh cả ba số đều đã được duyệt?
-3. Muốn biến `" java "` thành `"JAVA"`, dùng `map` hay `peek`? Nếu muốn nhìn giá trị trước và sau biến đổi để debug thì chèn `peek` ở đâu?
+1. In the pipeline `Stream.of("a", "bb", "ccc").filter(s -> s.length() >= 2).peek(System.out::println).findFirst()`, what is the result of `findFirst()`? Does it need to print both `bb` and `ccc`?
+2. Why is `List.of(1, 2, 3).stream().peek(System.out::println).count()` not a reliable way to prove all three numbers were traversed?
+3. To turn `" java "` into `"JAVA"`, should you use `map` or `peek`? If you want to inspect the value before and after transformation for debugging, where should you insert `peek`?
 
-**Đáp án gợi ý:** (1) `Optional[bb]`; với pipeline tuần tự, không cần xét `ccc` sau khi gặp phần tử đầu thỏa điều kiện. (2) `count()` có thể suy từ kích thước nguồn mà không duyệt phần tử. (3) dùng `map(String::trim)` và `map(String::toUpperCase)` để tạo giá trị mới; đặt `peek` ở mốc cần quan sát, chẳng hạn trước và sau chuỗi `map`.
+**Suggested answers:** (1) `Optional[bb]`; in a sequential pipeline, there is no need to evaluate `ccc` after finding the first matching element. (2) `count()` can be deduced directly from the source size without traversing elements. (3) Use `map(String::trim)` and `map(String::toUpperCase)` to produce new values; place `peek` at the checkpoints you want to observe, such as before and after the `map` chain.
 
-## Ghi nhớ
+## Takeaways
 
-`peek` là công cụ quan sát thuận tiện trong Stream pipeline **khi callback thực sự được thực thi**. Nó là intermediate operation lazy, giữ nguyên phần tử, phụ thuộc nhu cầu duyệt của terminal operation và có thể bị tối ưu bỏ qua. **Kết quả nghiệp vụ phải được biểu đạt bằng các operation của Stream có hợp đồng phù hợp**, không dựa trên log hoặc side effect của `peek`.
+`peek` is a convenient observation tool in a Stream pipeline **when the callback actually executes**. It is a lazy intermediate operation that leaves elements unchanged, depends on the traversal needs of the terminal operation, and may be optimized away. **Business results must be expressed using Stream operations with appropriate contracts**, not by relying on logs or side effects inside `peek`.
 
-### Tài liệu API hiện hành
+### Current API Documentation
 
-- [Oracle Java SE 25 — `Stream.peek` và `Stream.count`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
-- [Oracle Java SE 25 — `java.util.stream`: laziness, non-interference, statelessness và side effects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)
+- [Oracle Java SE 25 — `Stream.peek` and `Stream.count`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 25 — `java.util.stream`: laziness, non-interference, statelessness, and side effects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)

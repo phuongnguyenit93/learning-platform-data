@@ -1,57 +1,57 @@
-# Thiết kế chuỗi xử lý có kiểu và điều kiện biên rõ ràng trong Java
+# Designing Typed Processing Pipelines and Clear Boundary Conditions in Java
 
-## 1. Tại sao cần thiết kế *pipeline* có kiểu?
+## 1. Why design a *typed processing pipeline*?
 
-Trong ứng dụng Java, một yêu cầu tưởng chừng đơn giản như “nhận dữ liệu người dùng, làm sạch, kiểm tra, tính toán rồi trả kết quả” thường gồm nhiều bước. Nếu nhồi toàn bộ vào một phương thức với nhiều điều kiện lồng nhau, ta dễ gặp lỗi về kiểu dữ liệu, `null`, dữ liệu rỗng, giá trị sát ngưỡng và ngoại lệ.
+In a Java application, a seemingly simple requirement such as "take user input, clean it, validate it, compute, and return a result" typically consists of multiple steps. Cramming everything into one method with nested conditionals easily leads to bugs with data types, `null`, empty values, boundary values, and exceptions.
 
-Một **chuỗi xử lý có kiểu** (typed processing pipeline) chia yêu cầu thành các giai đoạn có hợp đồng rõ ràng:
+A **typed processing pipeline** breaks the requirement into stages with clear contracts:
 
 ~~~text
-Input thô
+Raw input
    |
    v
-Chuẩn hóa          String? -> Optional<String>
+Normalize           String? -> Optional<String>
    |
    v
-Chuyển kiểu         String  -> Optional<Integer>
+Parse type          String  -> Optional<Integer>
    |
    v
-Kiểm tra miền       Integer -> Optional<Integer>
+Range check         Integer -> Optional<Integer>
    |
    v
-Biến đổi            Integer -> Integer
+Transform           Integer -> Integer
    |
    v
-Kết quả             Optional<Integer>
+Result              Optional<Integer>
 ~~~
 
-Ký hiệu `String?` ở đây có nghĩa **đầu vào có thể null** để dễ đọc sơ đồ, **không phải cú pháp kiểu nullable của Java**. `Optional<T>` đại diện cho việc một giá trị có thể không tồn tại, nhưng không tự cho biết *vì sao* nó không tồn tại.
+The notation `String?` here means **nullable input** to make the diagram easier to read, **not Java nullable type syntax**. `Optional<T>` represents that a value may be absent, though it does not by itself explain *why* it is absent.
 
-Bài học nằm trong nhóm **hàm chuẩn** của Java: tận dụng `Function<T,R>`, `Predicate<T>`, `UnaryOperator<T>`, `Supplier<T>`, `Consumer<T>`, cùng `Optional`, `Stream` và `IntStream` khi phù hợp. Đây đều là các ý tưởng và API tiếp tục có giá trị trên JDK hiện đại.
+This lesson belongs to Java's **standard functional interfaces** group: leveraging `Function<T,R>`, `Predicate<T>`, `UnaryOperator<T>`, `Supplier<T>`, `Consumer<T>`, alongside `Optional`, `Stream`, and `IntStream` where appropriate. All of these ideas and APIs continue to be valuable on modern JDKs.
 
-Mục tiêu thiết kế không phải dùng nhiều lambda nhất có thể. Mục tiêu là:
+The design goal is not to use as many lambdas as possible. The goals are:
 
-1. Mỗi bước có **kiểu vào/ra** và trách nhiệm rõ ràng.
-2. Phân biệt **lọc điều kiện**, **biến đổi**, **xử lý vắng mặt** và **thực hiện tác động phụ**.
-3. Định nghĩa trước các **điều kiện biên** như `null`, trống, sai định dạng, overflow, bằng ngưỡng.
-4. Không vô tình làm mất thông tin lỗi hoặc phụ thuộc vào thứ tự thực thi ngẫu nhiên.
-5. Dễ kiểm thử từng bước và toàn bộ quy trình.
+1. Each step has clear **input/output types** and responsibilities.
+2. Distinguish **condition filtering**, **transformation**, **absence handling**, and **side effects**.
+3. Define **boundary conditions** up front, such as `null`, blank, invalid format, overflow, and exact thresholds.
+4. Avoid accidentally losing error information or relying on incidental execution order.
+5. Make both individual steps and the entire process easy to test.
 
-## 2. Chọn đúng functional interface cho từng giai đoạn
+## 2. Choosing the right functional interface for each stage
 
-| Hành vi | Functional interface | Phương thức SAM | Đặc trưng |
+| Behavior | Functional interface | SAM method | Characteristics |
 | --- | --- | --- | --- |
-| Biến đổi một giá trị | `Function<T,R>` | `R apply(T value)` | Đầu vào T, đầu ra R |
-| Kiểm tra điều kiện | `Predicate<T>` | `boolean test(T value)` | Trả true/false |
-| Biến đổi cùng một kiểu | `UnaryOperator<T>` | `T apply(T value)` | Trường hợp đặc biệt của Function |
-| Nhận một giá trị và thực hiện hành động | `Consumer<T>` | `void accept(T value)` | Không trả dữ liệu |
-| Tạo/cung cấp dữ liệu khi được gọi | `Supplier<T>` | `T get()` | Không nhận tham số |
-| Biến đổi số nguyên thủy | `IntUnaryOperator` | `int applyAsInt(int)` | Không boxing Integer |
-| Kiểm tra số nguyên thủy | `IntPredicate` | `boolean test(int)` | Không boxing Integer |
-| Gộp hai đầu vào | `BiFunction<T,U,R>` | `R apply(T,U)` | Hai tham số, một kết quả |
-| Điều kiện hai đầu vào | `BiPredicate<T,U>` | `boolean test(T,U)` | Hai tham số, kết quả boolean |
+| Transform a value | `Function<T,R>` | `R apply(T value)` | Input T, output R |
+| Check a condition | `Predicate<T>` | `boolean test(T value)` | Returns true/false |
+| Transform within the same type | `UnaryOperator<T>` | `T apply(T value)` | Special case of Function |
+| Receive a value and perform an action | `Consumer<T>` | `void accept(T value)` | Returns no data |
+| Create/supply data when invoked | `Supplier<T>` | `T get()` | Takes no parameters |
+| Transform a primitive number | `IntUnaryOperator` | `int applyAsInt(int)` | Avoids Integer boxing |
+| Check a primitive number | `IntPredicate` | `boolean test(int)` | Avoids Integer boxing |
+| Combine two inputs | `BiFunction<T,U,R>` | `R apply(T,U)` | Two parameters, one result |
+| Two-input condition | `BiPredicate<T,U>` | `boolean test(T,U)` | Two parameters, boolean result |
 
-Ví dụ đơn giản (các đoạn trong phần này là **mảnh mã minh họa**, đặt bên trong phương thức với import phù hợp):
+Simple examples (snippets in this section are **illustrative snippets**, placed inside a method with appropriate imports):
 
 ~~~java
 Function<String, String> normalize = String::trim;
@@ -62,20 +62,20 @@ Consumer<String> print = System.out::println;
 Supplier<String> defaultName = () -> "Anonymous";
 ~~~
 
-`normalize` biến `String` thành `String`, `length` biến `String` thành `Integer` (có boxing từ `int`), `nonEmpty` chỉ quyết định đúng/sai. `Consumer` không thay thế `Function` trong bước cần trả giá trị; `Supplier` không nhận đầu vào.
+`normalize` converts `String` to `String`, `length` converts `String` to `Integer` (incurring boxing from `int`), and `nonEmpty` only decides true/false. `Consumer` does not replace `Function` in a step that must return a value; `Supplier` takes no input.
 
-**Hợp đồng kiểu mạnh** giúp trình biên dịch phát hiện việc nối hai giai đoạn không tương thích, chẳng hạn nối một hàm trả `Integer` với hàm chỉ nhận `LocalDate`.
+**Strong type contracts** enable the compiler to catch incompatible stage connections, such as connecting a function returning `Integer` to one requiring `LocalDate`.
 
-## 3. Nối `Function` đúng kiểu bằng `andThen` và `compose`
+## 3. Chaining `Function` with matching types via `andThen` and `compose`
 
-Với hai hàm:
+Given two functions:
 
 ~~~text
 f : A -> B
 g : B -> C
 ~~~
 
-`f.andThen(g)` tạo hàm `A -> C`, chạy `f` trước rồi `g`. Còn `g.compose(f)` cũng tạo `A -> C`, chạy `f` trước rồi `g`:
+`f.andThen(g)` produces a function `A -> C`, running `f` first and then `g`. `g.compose(f)` also produces `A -> C`, running `f` first and then `g`:
 
 ~~~java
 Function<String, String> trim = String::trim;
@@ -85,9 +85,9 @@ Function<String, Integer> first = trim.andThen(length);
 Function<String, Integer> second = length.compose(trim);
 ~~~
 
-Hai lời nối trên đều hợp kiểu và cùng tính **độ dài chuỗi sau khi trim**. Lưu ý thứ tự viết trong `compose`: `length.compose(trim)` nghĩa là **trim trước**, không phải length trước.
+Both chains type-check and both compute **string length after trimming**. Note the written order in `compose`: `length.compose(trim)` means **trim first**, not length first.
 
-Trường hợp **cố ý không biên dịch**:
+An **intentionally non-compiling** case:
 
 ~~~java
 Function<String, Integer> length = String::length;
@@ -95,18 +95,18 @@ Function<java.time.LocalDate, String> yearText =
         date -> date.getYear() + "";
 
 Function<String, String> invalid = length.andThen(yearText);
-// Lỗi: length trả Integer, nhưng yearText đòi LocalDate.
+// Error: length returns Integer, but yearText requires LocalDate.
 ~~~
 
-Đây là mảnh mã minh họa lỗi. Không nên cố “chữa” bằng ép kiểu không an toàn. Hãy xem lại hợp đồng hoặc thêm bước chuyển dữ liệu có nghĩa rõ ràng.
+This snippet illustrates a compile error. Never try to "fix" it with an unsafe cast. Revisit the contract or add a meaningful conversion step.
 
-### `andThen` có biến đổi dữ liệu ngay không?
+### Does `andThen` transform data immediately?
 
-Không. Tạo `Function<String,Integer> composed = trim.andThen(length);` mới chỉ **xây hành vi**. Phép biến đổi xảy ra khi gọi `composed.apply(input)`. Đây là điểm phân biệt giữa xây pipeline và chạy pipeline.
+No. Creating `Function<String,Integer> composed = trim.andThen(length);` only **builds the behavior**. Transformation occurs when calling `composed.apply(input)`. That is the distinction between building a pipeline and executing it.
 
-### Thêm điều kiện cuối chuỗi
+### Adding a condition at the end of the chain
 
-`Function<T,R>` có thể nối tiếp một `Function<R,Boolean>`, nhưng điều kiện thực sự nên có kiểu `Predicate<R>` khi dùng với API lọc:
+`Function<T,R>` could be followed by `Function<R,Boolean>`, yet an actual condition should have type `Predicate<R>` when used with filtering APIs:
 
 ~~~java
 Function<String, Integer> trimmedLength = trim.andThen(length);
@@ -115,11 +115,11 @@ Predicate<Integer> atLeastFour = n -> n >= 4;
 boolean accepted = atLeastFour.test(trimmedLength.apply(" Java "));
 ~~~
 
-Tách biến đổi và điều kiện cho phép tái sử dụng mỗi phần, kiểm thử kiểu độc lập và dùng `Predicate` với `Stream.filter`.
+Separating transformation and condition allows reusing each part, testing types independently, and using `Predicate` with `Stream.filter`.
 
-## 4. Ví dụ chạy đầy đủ 1: từ các hàm chuẩn đến chuỗi có kiểu
+## 4. Complete runnable example 1: from standard functions to a typed pipeline
 
-Tạo tệp **TypedPipelineDemo.java**:
+Create the file **TypedPipelineDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -163,14 +163,14 @@ public class TypedPipelineDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+ (đoạn chương trình dùng API có từ Java 8):
+Compile/run with JDK 17+ (the program uses APIs available since Java 8):
 
 ~~~bash
 javac TypedPipelineDemo.java
 java TypedPipelineDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 4
@@ -180,27 +180,27 @@ false
 5
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `trim.andThen(length)` nhận `String`, trả `Integer`: `"  Java  "` được trim thành `"Java"`, độ dài là 4.
-2. `length.compose(trim)` cũng trim trước, nên `"  ab  "` có độ dài 2.
-3. `atLeastFour` kiểm tra `2 >= 4`, trả `false`.
-4. `filter(usable)` loại `null` và chuỗi rỗng sau khi trim **trước** khi chạy `map(trim)`. Nhờ vậy `trim` không nhận null.
-5. `map(trim)` giữ kiểu phần tử là `String` nhưng chuẩn hóa nội dung; `filter(text -> text.length() >= 4)` tiếp tục giữ những chuỗi đủ dài.
-6. `raw` vẫn có 5 phần tử, vì pipeline tạo danh sách kết quả mới thay vì sửa danh sách nguồn.
+1. `trim.andThen(length)` takes `String` and returns `Integer`: `"  Java  "` is trimmed to `"Java"`, whose length is 4.
+2. `length.compose(trim)` also trims first, so `"  ab  "` has length 2.
+3. `atLeastFour` checks `2 >= 4`, returning `false`.
+4. `filter(usable)` excludes `null` and strings empty after trimming **before** running `map(trim)`. Thus `trim` never receives null.
+5. `map(trim)` keeps the element type as `String` while normalizing content; `filter(text -> text.length() >= 4)` keeps strings of sufficient length.
+6. `raw` still has 5 elements, because the pipeline creates a new result list instead of mutating the source list.
 
-Đặt tên các giai đoạn giúp người đọc kiểm tra hợp đồng: tại điểm `map(trim)`, dữ liệu đã được lọc null; tại điểm kiểm tra `length()`, dữ liệu đã được chuẩn hóa.
+Naming stages helps readers verify contracts: at `map(trim)`, data has already been filtered for null; at the `length()` check, data has already been normalized.
 
-## 5. Ranh giới của từng API: `filter`, `map`, `flatMap` và terminal operation
+## 5. Boundaries of each API: `filter`, `map`, `flatMap`, and terminal operations
 
-Trong Stream:
+In Stream:
 
-- `filter(Predicate<? super T>)`: kiểm tra điều kiện và giữ/bỏ phần tử; **không thay kiểu phần tử**.
-- `map(Function<? super T,? extends R>)`: biến đổi một phần tử T thành một giá trị R; **có thể thay kiểu**.
-- `flatMap(...)`: mỗi phần tử có thể tạo ra một luồng kết quả; flatten các luồng con thành một luồng kết quả.
-- `collect`, `toList`, `count`, `findFirst`, `forEach`... là terminal operations; tùy mục tiêu, chúng thu thập hoặc tiêu thụ kết quả.
+- `filter(Predicate<? super T>)`: tests a condition and keeps/drops elements; **does not change element type**.
+- `map(Function<? super T,? extends R>)`: transforms one element T into one value R; **can change type**.
+- `flatMap(...)`: each element can produce a stream of results; flattens sub-streams into one result stream.
+- `collect`, `toList`, `count`, `findFirst`, `forEach`, etc. are terminal operations; depending on the goal, they collect or consume results.
 
-Ví dụ biểu đồ kiểu:
+Example type diagram:
 
 ~~~text
 Stream<String>
@@ -215,71 +215,71 @@ Stream<String>
   .sum() -> int
 ~~~
 
-Khi đọc chuỗi từ trái sang phải, hãy hỏi **đầu ra của bước này có chính là đầu vào được bước sau chấp nhận không?**
+Reading the chain left to right, ask: **is the output of this step the exact input accepted by the next step?**
 
-### `map` hay `flatMap` với kết quả có thể thiếu?
+### `map` or `flatMap` with potentially absent results?
 
-Nếu hàm `parse(String)` trả về `Optional<Integer>`:
+If a `parse(String)` method returns `Optional<Integer>`:
 
 ~~~java
 Stream<String> source = java.util.stream.Stream.of("1", "2");
 Stream<Optional<Integer>> nested = source.map(MyClass::parse);
 ~~~
 
-Đây là **mảnh mã minh họa** (cần định nghĩa `MyClass.parse`). `map` ở đây tạo `Stream<Optional<Integer>>`, không tự bỏ các `Optional.empty()`.
+This is an **illustrative snippet** (requires defining `MyClass.parse`). `map` here produces `Stream<Optional<Integer>>`, without removing `Optional.empty()`.
 
-Với JDK 9+ có thể viết:
+With JDK 9+, you can write:
 
 ~~~java
 Stream<Integer> values = nested.flatMap(Optional::stream);
 ~~~
 
-`Optional::stream` đưa `Optional.of(v)` thành luồng 1 phần tử và `Optional.empty()` thành luồng rỗng. Nếu cần hỗ trợ chính xác JDK 8, có thể dùng một `flatMap` trả `Stream.of(v)` hoặc `Stream.empty()` theo `isPresent`; không có `Optional.stream()` trong JDK 8. Trong dự án mới dùng JDK 17+, `Optional::stream` là API được hỗ trợ và diễn đạt rất rõ ý nghĩa.
+`Optional::stream` turns `Optional.of(v)` into a 1-element stream and `Optional.empty()` into an empty stream. If you must support strictly JDK 8, you can use `flatMap` returning `Stream.of(v)` or `Stream.empty()` based on `isPresent`; `Optional.stream()` does not exist in JDK 8. In new projects on JDK 17+, `Optional::stream` is supported and expresses intent very clearly.
 
-### Pipeline Stream có đặc tính lazy
+### Stream pipelines are lazy
 
-Các bước `filter`, `map`, `flatMap` là **intermediate operations**. Chúng thường thực thi khi có terminal operation. Một số terminal operations có thể dừng sớm (`findFirst`, `anyMatch`); Stream song song còn có thể thay đổi thứ tự thực thi callback.
+`filter`, `map`, and `flatMap` are **intermediate operations**. They typically execute when a terminal operation runs. Some terminal operations can stop early (`findFirst`, `anyMatch`); parallel Streams can also alter callback execution order.
 
-Vì vậy không được xây logic nghiệp vụ dựa trên số lần `Predicate.test`, `Function.apply` được gọi, hoặc dựa trên side effect của `peek`. Hãy diễn đạt mục tiêu bằng các phép biến đổi và một kết quả cuối rõ ràng.
+Therefore, never build business logic relying on how many times `Predicate.test` or `Function.apply` is called, or on side effects in `peek`. Express the goal through pure transformations and a clear final result.
 
-## 6. Điều kiện biên là một phần của hợp đồng, không phải phần sửa lỗi về sau
+## 6. Boundary conditions are part of the contract, not an afterthought fix
 
-Trước khi viết pipeline, xác định rõ chính sách cho các nhóm đầu vào sau:
+Before writing a pipeline, define explicit policies for these input categories:
 
-| Tình huống | Câu hỏi bắt buộc | Ví dụ hợp đồng |
+| Scenario | Required question | Example contract |
 | --- | --- | --- |
-| `null` | Thiếu dữ liệu có được chấp nhận không? | Từ chối với lỗi `MISSING` hoặc trả kết quả vắng mặt |
-| Chuỗi rỗng `""` | Được dùng làm giá trị thật hay coi là thiếu? | Từ chối với lỗi `BLANK` |
-| Chỉ chứa ký tự trắng | Trim/strip rồi mới kiểm tra hay giữ nguyên? | `"   "` thành rỗng sau chuẩn hóa |
-| Sai định dạng | Cho phép dấu `+`, dấu `-`, dấu phẩy, dấu chấm? | Chỉ chấp nhận định dạng số nguyên thập phân do `Integer.parseInt` hiểu |
-| Giá trị nhỏ hơn ngưỡng | Ngưỡng có bao gồm đầu mút không? | `value >= 0` |
-| Giá trị lớn hơn ngưỡng | Giới hạn trên là `<` hay `<=`? | `value <= 100` |
-| Số vượt giới hạn của kiểu | Cần thông báo gì khi overflow? | `Integer.parseInt` báo `NumberFormatException` |
-| Danh sách rỗng | Trả danh sách rỗng, giá trị mặc định, hay lỗi? | Trả danh sách rỗng, không gọi mapper |
-| Trùng dữ liệu | Giữ thứ tự và các phần tử trùng hay khử trùng? | Giữ nguyên trừ khi có yêu cầu `distinct()` |
-| Dữ liệu bị sửa đồng thời | Có snapshot, immutability hay đồng bộ hóa không? | Dùng snapshot nếu cần kết quả nhất quán |
+| `null` | Is missing data allowed? | Reject with error `MISSING` or return absent result |
+| Empty string `""` | Treated as a real value or missing? | Reject with error `BLANK` |
+| Whitespace only | Trim/strip before checking or keep as-is? | `"   "` becomes empty after normalization |
+| Invalid format | Are `+`, `-`, commas, dots allowed? | Accept only decimal integers understood by `Integer.parseInt` |
+| Below lower bound | Is the bound inclusive? | `value >= 0` |
+| Above upper bound | Is the upper bound `<` or `<=`? | `value <= 100` |
+| Number out of type range | What should happen on overflow? | `Integer.parseInt` reports `NumberFormatException` |
+| Empty list | Return empty list, default value, or error? | Return empty list, do not call mapper |
+| Duplicates | Preserve order and duplicates or deduplicate? | Preserve unless `distinct()` is required |
+| Concurrent data mutation | Snapshot, immutability, or synchronization? | Use a snapshot if consistent results are needed |
 
-**Quan trọng:** dùng `value > 0` hay `value >= 0` không phải khác biệt hình thức. Đây là khác biệt nghiệp vụ cần được chốt trước khi coding. Với miền `0..100` bao gồm đầu mút, cả `0` lẫn `100` phải hợp lệ; `-1` và `101` phải không hợp lệ.
+**Important:** using `value > 0` vs. `value >= 0` is not a minor stylistic difference. It is a business difference that must be settled before coding. For the inclusive range `0..100`, both `0` and `100` must be valid; `-1` and `101` must be invalid.
 
-### `trim()` và `strip()`
+### `trim()` vs. `strip()`
 
-`String.trim()` có từ Java rất lâu và vẫn dùng được, nhưng cách nhận diện khoảng trắng dựa trên ký tự có mã nhỏ hơn hoặc bằng U+0020. `String.strip()` có từ Java 11 và dựa trên `Character.isWhitespace`. Hai phương thức không hoàn toàn giống nhau với các ký tự Unicode; muốn chấp nhận “khoảng trắng” theo ngôn ngữ/nghiệp vụ cụ thể phải định nghĩa và kiểm thử.
+`String.trim()` has existed in Java for a long time and still works, yet it detects whitespace based on character codes less than or equal to U+0020. `String.strip()` was added in Java 11 and uses `Character.isWhitespace`. The two methods are not completely identical for Unicode characters; if you need to accept "whitespace" per a specific language/business rule, define and test it explicitly.
 
-Ví dụ ở phần tiếp theo dành cho **JDK 17+**, dùng `strip()` để thể hiện chủ ý chuẩn hóa chuỗi hiện đại. Không suy ra `strip()` xử lý mọi ký tự Unicode trông giống dấu cách theo cách người dùng mong muốn.
+The next example targets **JDK 17+**, using `strip()` to reflect modern string normalization intent. Do not assume `strip()` treats every space-like Unicode character the way a user expects.
 
-## 7. Ví dụ chạy đầy đủ 2: pipeline có Optional và kiểm tra giới hạn
+## 7. Complete runnable example 2: pipeline with Optional and boundary checks
 
-Giả sử ứng dụng nhận một chuỗi, cần:
+Suppose an application receives a string and must:
 
-1. Từ chối `null`, chuỗi trống hoặc chỉ có khoảng trắng.
-2. Chuyển thành **số nguyên thập phân**.
-3. Chỉ giữ số trong miền **0 đến 100, bao gồm hai đầu mút**.
-4. Nhân đôi kết quả hợp lệ.
-5. Trả kết quả vắng mặt khi bước nào đó không hợp lệ.
+1. Reject `null`, empty strings, or whitespace-only strings.
+2. Convert to a **decimal integer**.
+3. Keep only numbers in the range **0 to 100, inclusive**.
+4. Double valid results.
+5. Return an absent result when any step is invalid.
 
-`Optional` phù hợp khi người gọi chỉ cần biết “có giá trị hay không”; nếu cần phân biệt lý do bị từ chối, ta sẽ dùng một kiểu kết quả có lỗi rõ ràng ở phần sau.
+`Optional` fits when the caller only needs to know "is there a value or not"; when you need to distinguish rejection reasons, we will use a result type with explicit errors in the next section.
 
-Tạo tệp **BoundaryPipelineDemo.java**:
+Create the file **BoundaryPipelineDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -338,14 +338,14 @@ public class BoundaryPipelineDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17+** (`String.strip` cần Java 11+, `Optional.stream` cần Java 9+):
+Compile/run with **JDK 17+** (`String.strip` requires Java 11+, `Optional.stream` requires Java 9+):
 
 ~~~bash
 javac BoundaryPipelineDemo.java
 java BoundaryPipelineDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [84, 18, 0, 200]
@@ -358,34 +358,34 @@ false
 false
 ~~~
 
-Giải thích theo từng bước:
+Step-by-step explanation:
 
-- `normalize(null)` trả `Optional.empty()`; `normalize("  ")` cũng rỗng sau `strip` và `filter`. Các giai đoạn sau **không chạy** với giá trị vắng mặt.
-- `parseInt("oops")` trả Optional rỗng vì bắt `NumberFormatException`. Chuỗi `"2147483648"` vượt miền của `int` cũng tạo `NumberFormatException`.
-- `inRange` chấp nhận `0` và `100` (giới hạn **bao gồm**), loại `-5` và `120`.
-- Sau cùng, `42 -> 84`, `9 -> 18`, `0 -> 0`, `100 -> 200`. `flatMap(Optional::stream)` lấy riêng các kết quả tồn tại và giữ thứ tự gặp của Stream tuần tự.
-- `Integer.parseInt("+0")` trả 0; `parseInt("001")` trả 1; sau khi nhân đôi, kết quả tương ứng là 0 và 2.
-- `Integer.parseInt("1.5")` không nhận chuỗi số thập phân có dấu chấm; kết quả là Optional rỗng theo hợp đồng đã chọn.
+- `normalize(null)` returns `Optional.empty()`; `normalize("  ")` is also empty after `strip` and `filter`. Subsequent stages **do not run** on absent values.
+- `parseInt("oops")` returns an empty Optional by catching `NumberFormatException`. `"2147483648"` exceeds the `int` range and also raises `NumberFormatException`.
+- `inRange` accepts `0` and `100` (**inclusive** bounds) and excludes `-5` and `120`.
+- Finally, `42 -> 84`, `9 -> 18`, `0 -> 0`, `100 -> 200`. `flatMap(Optional::stream)` extracts only present results and preserves encounter order of the sequential Stream.
+- `Integer.parseInt("+0")` returns 0; `parseInt("001")` returns 1; after doubling, the results are 0 and 2 respectively.
+- `Integer.parseInt("1.5")` does not accept decimal strings with a dot; the result is an empty Optional per the chosen contract.
 
-**Tại sao dùng `flatMap` thay vì `map` liên tục trên Optional?** `normalize` trả `Optional<String>`, trong khi `parseInt` trả `Optional<Integer>`. Nếu viết `normalize(raw).map(BoundaryPipelineDemo::parseInt)` thì nhận `Optional<Optional<Integer>>`. `flatMap` tránh lớp Optional lồng nhau và truyền trạng thái “vắng mặt” xuyên suốt chuỗi.
+**Why use `flatMap` instead of repeated `map` on Optional?** `normalize` returns `Optional<String>`, while `parseInt` returns `Optional<Integer>`. Writing `normalize(raw).map(BoundaryPipelineDemo::parseInt)` would yield `Optional<Optional<Integer>>`. `flatMap` avoids nested Optionals and propagates the "absent" state cleanly through the chain.
 
-### Ranh giới cần nhớ khi dùng Optional
+### Boundaries to remember when using Optional
 
 - `Optional.ofNullable(null)` -> empty; `Optional.of(null)` -> `NullPointerException`.
-- `map` dùng hàm biến đổi; nếu mapper trả `null`, Optional kết quả là empty.
-- `flatMap` yêu cầu mapper trả một **Optional không null**; trả chính `null` sẽ gây lỗi.
-- `filter` giữ giá trị khi predicate đúng, trả empty khi sai; với Optional rỗng, predicate không chạy.
-- `get()` trên Optional rỗng ném `NoSuchElementException`. Ưu tiên `orElse`, `orElseGet`, `orElseThrow` hoặc xử lý theo hợp đồng.
-- `orElse(defaultValue)` đánh giá đối số trước khi gọi; `orElseGet(supplier)` chỉ gọi supplier khi rỗng. Với fallback tốn kém hoặc có side effect, chọn đúng phương thức.
-- Optional chỉ mô tả **có/không có giá trị**, không tự thể hiện nhiều loại lỗi. Đừng “làm sạch” mọi exception thành `Optional.empty()` khi caller cần biết nguyên nhân.
+- `map` applies a transformation function; if the mapper returns `null`, the resulting Optional is empty.
+- `flatMap` requires the mapper to return a **non-null Optional**; returning `null` itself causes an error.
+- `filter` keeps the value when the predicate is true, returning empty when false; on an empty Optional, the predicate does not run.
+- `get()` on an empty Optional throws `NoSuchElementException`. Prefer `orElse`, `orElseGet`, `orElseThrow`, or handle per contract.
+- `orElse(defaultValue)` evaluates the argument before calling; `orElseGet(supplier)` calls the supplier only when empty. For costly or side-effecting fallbacks, choose the right method.
+- Optional only models **presence/absence of a value**, not multiple error categories. Do not "clean up" every exception into `Optional.empty()` when callers need to know the cause.
 
-## 8. Khi Optional không đủ: trả kết quả có kiểu lỗi rõ ràng
+## 8. When Optional is not enough: returning a result with an explicit error type
 
-Trong API nghiệp vụ, việc coi `null`, chuỗi trống, sai định dạng và ngoài ngưỡng là cùng một trạng thái “không có giá trị” có thể làm mất thông tin cần thiết. Để làm rõ **điều kiện biên**, ta có thể trả một kết quả mang mã lỗi.
+In business APIs, collapsing `null`, empty strings, bad formats, and out-of-range values into a single "no value" state can lose vital information. To make **boundary conditions** explicit, we can return a result carrying an error code.
 
-Trên JDK 17, `record` phù hợp để biểu diễn dữ liệu kết quả gọn và bất biến theo các trường. Ví dụ sau dùng `record` như một kiểu dữ liệu nội bộ, không yêu cầu thư viện bên ngoài.
+On JDK 17, `record` fits nicely to represent concise, shallowly immutable result data. The following example uses `record` as an internal data type, requiring no external libraries.
 
-Tạo tệp **ExplicitOutcomeDemo.java**:
+Create the file **ExplicitOutcomeDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -437,7 +437,7 @@ public class ExplicitOutcomeDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+ (record chuẩn hóa từ Java 16, `strip` từ Java 11):
+Compile/run with JDK 17+ (`record` was standardized in Java 16, `strip` in Java 11):
 
 ~~~bash
 javac ExplicitOutcomeDemo.java
@@ -455,17 +455,17 @@ OK:200
 OK:50
 ~~~
 
-Ví dụ này diễn đạt riêng từng **trường hợp biên**. Người gọi không phải đoán ý nghĩa của Optional rỗng. Đây là bước tiến về hợp đồng API khi cần hiển thị thông báo lỗi, ghi thống kê hoặc phân biệt dữ liệu sai với trường hợp vắng mặt hợp lệ.
+This example explicitly models each **boundary case**. Callers do not have to guess what an empty Optional meant. This is an improvement in API contracts when displaying error messages, recording metrics, or distinguishing invalid data from valid absence.
 
-Trong một hệ thống lớn, nên tránh mô hình luôn dùng `null` để đánh dấu một trong hai field của `Outcome`: có thể dùng kiểu kết quả phân biệt hai nhánh thành công/thất bại (chẳng hạn sealed interface và record trên JDK 17+) để tránh trạng thái không hợp lệ như cả `doubled` và `errorCode` cùng có giá trị. Ở ví dụ ngắn này, factory `evaluate` là nơi đảm bảo chỉ tạo hai dạng hợp lệ.
+In a larger system, avoid models that always use `null` to mark one of two fields in `Outcome`: you can use a discriminated result type with separate success/failure variants (such as a sealed interface and records on JDK 17+) to prevent invalid states where both `doubled` and `errorCode` are populated. In this short example, the `evaluate` factory ensures only the two valid shapes are constructed.
 
-**Không bắt tất cả `RuntimeException` để trả “INVALID_INPUT”.** Chỉ bắt ngoại lệ đúng với lỗi dữ liệu mình chủ động phân loại; những lỗi lập trình như `NullPointerException` ngoài dự kiến cần được phát hiện và xử lý khác với nhập sai số.
+**Do not catch every `RuntimeException` and return `"INVALID_INPUT"`.** Catch only the specific exceptions corresponding to data errors you intentionally classify; unexpected programming bugs like `NullPointerException` should surface and be handled differently from invalid numeric input.
 
-## 9. Chọn cách tổ hợp nào khi lỗi có ý nghĩa?
+## 9. Which composition style to choose when errors matter?
 
-Có hai cách diễn đạt pipeline phổ biến:
+There are two common ways to express a pipeline:
 
-**A. Pipeline theo *vắng mặt*:**
+**A. *Absence*-oriented pipeline:**
 
 ~~~text
 String -> Optional<String>
@@ -474,21 +474,21 @@ String -> Optional<String>
        -> Optional<Integer>
 ~~~
 
-Phù hợp với các hoạt động chọn lọc, tìm kiếm, kiểm tra tùy chọn, hoặc khi caller chỉ cần giá trị hợp lệ cuối cùng.
+Suitable for filtering, searching, optional checks, or when the caller only needs the final valid value.
 
-**B. Pipeline theo *kết quả có lỗi*:**
+**B. *Error-carrying result* pipeline:**
 
 ~~~text
 String -> Result<Integer, ErrorCode>
 ~~~
 
-Phù hợp khi phải phân biệt `MISSING`, `INVALID_INTEGER`, `OUT_OF_RANGE`, xung đột nghiệp vụ, và đưa ra hành động khắc phục. Java không có sẵn một kiểu `Result<T,E>` chuẩn trong `java.util.function`; có thể thiết kế kiểu riêng phù hợp, sử dụng record/sealed type hoặc thư viện đã được chấp thuận trong dự án.
+Suitable when you must distinguish `MISSING`, `INVALID_INTEGER`, `OUT_OF_RANGE`, or business conflicts, and take corrective action. Java does not include a built-in `Result<T,E>` type in `java.util.function`; you can design a suitable custom type using records/sealed types or an approved library in your project.
 
-Một quy tắc thực tế: **đừng để việc muốn viết nhiều `map` đẹp mắt quyết định hình dạng dữ liệu lỗi**. Hãy chọn hợp đồng lỗi trước, rồi chọn cách tổ hợp giai đoạn tương ứng.
+A practical rule: **never let the desire to write pretty `map` chains dictate the shape of your error data**. Decide the error contract first, then choose the corresponding stage-composition pattern.
 
-## 10. Kiểu generic và tính tái sử dụng của bước xử lý
+## 10. Generics and reusability of processing steps
 
-Khi viết một utility cho danh sách:
+When writing a list transformation utility:
 
 ~~~java
 static <T, R> List<R> transform(
@@ -499,35 +499,35 @@ static <T, R> List<R> transform(
 }
 ~~~
 
-Đây là **mảnh mã minh họa đặt trong một lớp**. Tham số generic `T` là kiểu phần tử đầu vào, `R` là kiểu đầu ra. Wildcard `? super T` cho phép mapper nhận T hoặc kiểu cha; `? extends R` cho phép trả R hoặc kiểu con. Cách khai báo này giúp API dùng được với nhiều kiểu mà không phải ép kiểu bằng tay.
+This is an **illustrative snippet placed inside a class**. Generic parameter `T` is the input element type, and `R` is the output type. Wildcards `? super T` allow the mapper to accept T or a supertype; `? extends R` allows returning R or a subtype. This signature makes the API usable across many types without manual casting.
 
-Nhưng một API generic không tự làm mọi biến đổi an toàn. Đầu vào phải phù hợp hợp đồng, mapper không được giả định dữ liệu không null nếu danh sách có null, và cách trả lỗi cần được xác định. Nếu mapper có thể trả null, cần quyết định **giữ null**, **loại null**, hay **báo lỗi** thay vì để hành vi bất ngờ lan tới giai đoạn kế tiếp.
+However, a generic API does not automatically make every transformation safe. Inputs must meet the contract, the mapper must not assume non-null data if the list can contain null, and error reporting must be defined. If the mapper can return null, decide whether to **keep null**, **filter null**, or **report an error** rather than letting surprising values leak into the next stage.
 
-### Tránh kiểu quá rộng
+### Avoid overly broad types
 
-Các kiểu như `Function<Object,Object>`, `List<Object>` hoặc ép kiểu `(T)` tùy tiện làm trình biên dịch mất khả năng kiểm tra giai đoạn. Hãy giữ kiểu thực `Function<String,Integer>`, `Predicate<Integer>`, `List<Integer>` càng lâu càng tốt. Việc suy luận kiểu của lambda và method reference dựa trên *target type*; khai báo kiểu rõ ràng giúp thông báo lỗi biên dịch hữu ích hơn.
+Types such as `Function<Object,Object>`, `List<Object>`, or arbitrary `(T)` casts deprive the compiler of the ability to check stages. Keep concrete types like `Function<String,Integer>`, `Predicate<Integer>`, and `List<Integer>` as long as possible. Type inference for lambdas and method references relies on the *target type*; clear type declarations produce far more helpful compiler error messages.
 
-Khi thao tác dữ liệu số lớn, cân nhắc `IntStream`, `IntPredicate`, `IntUnaryOperator` để giảm boxing/unboxing. Tuy nhiên, ưu tiên hợp đồng đúng trước rồi tối ưu hóa dựa trên đo đạc.
+When handling large numeric datasets, consider `IntStream`, `IntPredicate`, and `IntUnaryOperator` to reduce boxing/unboxing. Still, prioritize a correct contract first and optimize based on measurement.
 
-## 11. Những nguyên tắc thiết kế giúp pipeline dễ bảo trì
+## 11. Design principles for maintainable pipelines
 
-### 11.1. Một giai đoạn, một trách nhiệm
+### 11.1. One stage, one responsibility
 
-Nên tách `normalize`, `parse`, `inRange`, `transform`. Điều đó giúp viết unit test riêng: kiểm tra chuẩn hóa Unicode, kiểm tra số nguyên, kiểm tra hai đầu mút, kiểm tra overflow. Một lambda dài vừa sửa dữ liệu, vừa gọi database, vừa bắt lỗi rất khó kiểm thử.
+Separate `normalize`, `parse`, `inRange`, and `transform`. That allows writing focused unit tests: testing Unicode normalization, integer parsing, both boundary endpoints, and overflow. One giant lambda that mutates data, queries a database, and catches errors is very hard to test.
 
-### 11.2. Ưu tiên bước biến đổi thuần, hạn chế side effect
+### 11.2. Prefer pure transformations, limit side effects
 
-Một `Function` không bắt buộc thuần về mặt ngôn ngữ, nhưng trong pipeline nó nên tránh sửa trạng thái ngoài. `Stream.filter`, `map` và terminal operations có thể phối hợp lười và short-circuit; callback side effect có thể chạy số lần khác dự đoán. Với Stream song song, dữ liệu mutable còn có nguy cơ data race.
+A `Function` is not required to be pure by the language, yet in a pipeline it should avoid mutating external state. `Stream.filter`, `map`, and terminal operations may combine lazily and short-circuit; side-effecting callbacks can run an unexpected number of times. With parallel Streams, mutable data also risks data races.
 
-Dùng `Consumer` tại **ranh giới thực hiện hành động có chủ ý**, ví dụ ghi kết quả sau khi tính toán, thay vì dùng nó giả dạng giai đoạn trả dữ liệu. `peek` phù hợp nhất với chẩn đoán có kiểm soát, không phải nơi triển khai quy tắc nghiệp vụ bắt buộc.
+Use `Consumer` at **intentional action boundaries**, such as writing results after computation, instead of disguising it as a data-returning stage. `peek` is best reserved for controlled diagnostics, not mandatory business rules.
 
-### 11.3. Không lạm dụng `Optional`
+### 11.3. Do not overuse `Optional`
 
-`Optional` rất hữu ích cho giá trị **có thể thiếu** khi trả về từ phương thức. Không nên mặc định đổi mọi field/entity thành `Optional`, hoặc dùng Optional để thay thế toàn bộ ngoại lệ, lỗi validation hay collection rỗng. Nếu một phương thức trả danh sách kết quả, **danh sách rỗng** thường là hợp đồng rõ hơn `Optional<List<T>>`, trừ khi nghiệp vụ thật sự cần phân biệt “không có danh sách” với “danh sách rỗng”.
+`Optional` is great for **possibly absent** method return values. Do not blindly turn every field or entity into an `Optional`, or use Optional to replace all exceptions, validation errors, or empty collections. If a method returns a list of results, an **empty list** is usually a clearer contract than `Optional<List<T>>`, unless business logic truly distinguishes "no list" from "empty list".
 
-### 11.4. Giữ rõ ranh giới mutable/immutable
+### 11.4. Keep mutable/immutable boundaries clear
 
-`collect(Collectors.toList())` không hứa hẹn về loại List cụ thể hoặc khả năng sửa đổi theo đặc tả. `Stream.toList()` (Java 16+) trả danh sách không cho sửa đổi. Nếu cần một `ArrayList` có thể thêm/xóa, dùng:
+`collect(Collectors.toList())` makes no specification guarantee about the concrete List class or mutability. `Stream.toList()` (Java 16+) returns an unmodifiable list. If you need an `ArrayList` supporting add/remove, use:
 
 ~~~java
 List<String> editable = source.stream()
@@ -537,93 +537,93 @@ List<String> editable = source.stream()
         ));
 ~~~
 
-Đây là mã minh họa cần khai báo `source`. Phân biệt kết quả có thể sửa đổi với bất biến là một **điều kiện biên của API**, không chỉ là chi tiết triển khai.
+This is an illustrative snippet requiring `source` declared. Distinguishing a modifiable result from an immutable one is an **API boundary condition**, not merely an implementation detail.
 
-### 11.5. Xử lý lỗi tại nơi có đủ ngữ cảnh
+### 11.5. Handle errors where enough context exists
 
-`Function.apply`, `Predicate.test`, `Consumer.accept`, `Supplier.get` không khai báo checked exception. Nếu một bước cần thực hiện I/O và có thể ném `IOException`, phải xử lý, chuyển thành kiểu kết quả lỗi hoặc thiết kế functional interface có `throws` phù hợp. Không lặng lẽ nuốt ngoại lệ khiến pipeline trả tập kết quả thiếu mà không ai biết lý do.
+`Function.apply`, `Predicate.test`, `Consumer.accept`, and `Supplier.get` do not declare checked exceptions. If a step must perform I/O and might throw `IOException`, handle it, translate it into an error result type, or design a functional interface with an appropriate `throws` clause. Never silently swallow exceptions and let the pipeline return an incomplete result set with no clue why.
 
-### 11.6. Không biến null thành hợp đồng ngầm
+### 11.6. Do not turn null into an implicit contract
 
-Java không tự kiểm tra null cho `Function<T,R>`: mapper có thể nhận null và ném NPE. Nếu null là dữ liệu được cho phép, từng stage cần định nghĩa cách xử lý; nếu null bị cấm, kiểm tra ở **ranh giới hệ thống** bằng `Objects.requireNonNull` hoặc bước xác thực đầu vào. Ranh giới rõ ràng tốt hơn chuỗi `filter(Objects::nonNull)` đặt tùy tiện chỉ để hết lỗi.
+Java does not automatically check null for `Function<T,R>`: a mapper can receive null and throw NPE. If null is allowed data, each stage must define how it handles it; if null is forbidden, check at the **system boundary** with `Objects.requireNonNull` or an input validation step. Clear boundaries are far better than sprinkling `filter(Objects::nonNull)` arbitrarily just to silence errors.
 
-## 12. Ma trận test cho điều kiện biên
+## 12. Test matrix for boundary conditions
 
-Với hàm `BoundaryPipelineDemo.process` có miền `0..100` và phép biến đổi nhân hai, bộ test tối thiểu nên có:
+For `BoundaryPipelineDemo.process` with range `0..100` and doubling transformation, a minimal test suite should include:
 
-| Input | Nhóm | Kết quả mong đợi |
+| Input | Category | Expected output |
 | --- | --- | --- |
-| `null` | Vắng mặt | Empty |
-| `""` | Rỗng | Empty |
-| `"  "` | Chỉ trắng | Empty |
-| `"abc"` | Sai định dạng | Empty |
-| `"1.5"` | Không phải số nguyên | Empty |
-| `"-1"` | Ngay dưới cận dưới | Empty |
-| `"0"` | Đúng cận dưới | `0` |
-| `"1"` | Trong miền | `2` |
-| `"99"` | Trong miền | `198` |
-| `"100"` | Đúng cận trên | `200` |
-| `"101"` | Ngay trên cận trên | Empty |
-| `"2147483648"` | Overflow của `int` | Empty |
-| `" +0 "` | Dấu +, có khoảng trắng | `0` |
-| `"001"` | Dẫn số 0 | `2` |
+| `null` | Absent | Empty |
+| `""` | Empty | Empty |
+| `"  "` | Whitespace only | Empty |
+| `"abc"` | Invalid format | Empty |
+| `"1.5"` | Non-integer | Empty |
+| `"-1"` | Just below lower bound | Empty |
+| `"0"` | Exact lower bound | `0` |
+| `"1"` | In range | `2` |
+| `"99"` | In range | `198` |
+| `"100"` | Exact upper bound | `200` |
+| `"101"` | Just above upper bound | Empty |
+| `"2147483648"` | `int` overflow | Empty |
+| `" +0 "` | `+` sign with whitespace | `0` |
+| `"001"` | Leading zeros | `2` |
 
-Nên kiểm thử thêm: input gồm ký tự Unicode trắng mà `strip` nhận/không nhận, tập đầu vào rỗng, dữ liệu có `null` lẫn số hợp lệ, phần tử lặp, tính ổn định thứ tự kết quả của Stream tuần tự, và lỗi từ các dịch vụ bên ngoài nếu pipeline tích hợp I/O.
+Additional cases to test: inputs with Unicode whitespace accepted/rejected by `strip`, empty input collections, mixed `null` and valid numbers, duplicate elements, order stability of sequential Streams, and external service errors if the pipeline integrates I/O.
 
-### Hai chiến lược test bổ sung
+### Two complementary testing strategies
 
-1. **Test từng hàm:** `normalize(null)`, `parseInt("oops")`, `inRange(0)`, `inRange(100)`, `inRange(101)`. Lỗi được định vị tại bước hẹp.
-2. **Test end-to-end:** đưa danh sách input hỗn hợp qua `process`, so sánh danh sách kết quả có thứ tự và kiểm tra dữ liệu gốc không bị sửa.
+1. **Per-function tests:** `normalize(null)`, `parseInt("oops")`, `inRange(0)`, `inRange(100)`, `inRange(101)`. Failures are isolated to a narrow step.
+2. **End-to-end tests:** feed a mixed input list through `process`, compare the ordered result list, and verify the original input data is untouched.
 
-Với quy tắc tổng quát, có thể dùng property-based testing để kiểm tra bất biến như “mọi kết quả hiện diện đều là số chẵn trong miền `0..200`”, nhưng test biên cụ thể vẫn rất cần thiết.
+For general rules, property-based testing can check invariants such as "every present result is an even integer in `0..200`", though concrete boundary tests remain essential.
 
-## 13. Lỗi thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt `map(String::trim)` trước khi kiểm tra null | Có thể NPE | Kiểm tra null, hoặc dùng `Optional.ofNullable` |
-| Nối `Function<A,B>` với `Function<C,D>` dù B không tương thích C | Lỗi biên dịch hoặc phải ép kiểu nguy hiểm | Thiết kế kiểu trung gian đúng |
-| Dùng `map` khi hàm trả `Optional<R>` rồi tưởng đã unwrap | Tạo `Optional<Optional<R>>` hoặc `Stream<Optional<R>>` | Dùng `flatMap` phù hợp |
-| Viết `x > 0 && x < 100` khi yêu cầu bao gồm cận | Loại nhầm 0,100 | Dùng `>=`, `<=` và test hai đầu mút |
-| Bắt mọi ngoại lệ thành `Optional.empty()` | Che giấu lỗi hệ thống | Phân loại đúng lỗi nhập liệu, dùng outcome có mã lỗi |
-| Dùng `Optional.get()` không kiểm tra | Có thể `NoSuchElementException` | `orElse`, `orElseGet`, `orElseThrow` theo hợp đồng |
-| Trông chờ side effect trong `Stream.peek` | Không đảm bảo điểm thực thi cho nghiệp vụ | Dời tác động ra biên, dùng terminal operation có chủ đích |
-| Giả định `Collectors.toList()` luôn tạo `ArrayList` sửa được | Phụ thuộc triển khai | Dùng `toCollection(ArrayList::new)` nếu cần |
-| Dùng `trim` và `strip` như hoàn toàn tương đương | Sai quy tắc khoảng trắng Unicode | Xác định chuẩn hóa đầu vào và test |
-| Để API trả `null` hoặc empty không được giải thích | Caller không biết nguyên nhân | Định nghĩa rõ hợp đồng kết quả/lỗi |
-| Bỏ qua giới hạn số khi parse | `NumberFormatException` ở dữ liệu lớn | Bắt đúng lỗi, kiểm tra miền trước biến đổi |
-| Trộn xử lý I/O, ghi log, mutation vào predicate/map | Khó test, dễ lỗi khi short-circuit/song song | Tách lớp biên và hàm biến đổi thuần |
+| Putting `map(String::trim)` before checking null | Potential NPE | Check null first, or use `Optional.ofNullable` |
+| Chaining `Function<A,B>` with `Function<C,D>` when B is incompatible with C | Compile error or dangerous cast | Design compatible intermediate types |
+| Using `map` when a function returns `Optional<R>` expecting automatic unwrapping | Produces `Optional<Optional<R>>` or `Stream<Optional<R>>` | Use `flatMap` appropriately |
+| Writing `x > 0 && x < 100` when bounds are inclusive | Accidentally excludes 0 and 100 | Use `>=`, `<=` and test both endpoints |
+| Catching all exceptions into `Optional.empty()` | Masks system bugs | Classify real input errors, use an error-carrying outcome |
+| Calling `Optional.get()` without checking | Potential `NoSuchElementException` | Use `orElse`, `orElseGet`, or `orElseThrow` per contract |
+| Relying on side effects inside `Stream.peek` | Execution is not guaranteed for business logic | Move effects to boundaries, use intentional terminal operations |
+| Assuming `Collectors.toList()` always returns a mutable `ArrayList` | Implementation-dependent | Use `toCollection(ArrayList::new)` if needed |
+| Treating `trim` and `strip` as completely equivalent | Wrong Unicode whitespace behavior | Define input normalization and test it |
+| Letting an API return unexplained `null` or empty | Caller cannot tell the reason | Define clear result/error contracts |
+| Ignoring numeric limits when parsing | `NumberFormatException` on large numbers | Catch proper errors, check range before transforming |
+| Mixing I/O, logging, and mutation into predicates/mappers | Hard to test, fragile under short-circuit/parallelism | Separate boundary layers from pure transformations |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1 — Vẽ luồng kiểu.** Cho `Function<String,Integer> count = String::length`, `Predicate<Integer> large = n -> n >= 5`, `Function<Integer,String> label = n -> "L=" + n`. Vẽ `String -> Integer -> boolean` cho nhánh kiểm tra và `String -> Integer -> String` cho nhánh biến đổi; giải thích tại sao `count.andThen(label)` hợp lệ, còn `count.andThen(String::trim)` không hợp lệ.
+**Exercise 1 — Diagram the type flow.** Given `Function<String,Integer> count = String::length`, `Predicate<Integer> large = n -> n >= 5`, and `Function<Integer,String> label = n -> "L=" + n`, draw `String -> Integer -> boolean` for the check branch and `String -> Integer -> String` for the transformation branch; explain why `count.andThen(label)` is valid whereas `count.andThen(String::trim)` is invalid.
 
-**Bài 2 — Sửa pipeline có null.** Một danh sách có `null`, `""`, `"  Java  "`. Hãy chọn thứ tự `filter`, `map(String::trim)`, `filter` để loại null, bỏ chuỗi rỗng và giữ chuỗi dài ít nhất 4 sau trim. Test kết quả.
+**Exercise 2 — Fix a pipeline with null.** A list contains `null`, `""`, and `"  Java  "`. Choose the order of `filter`, `map(String::trim)`, and `filter` to exclude null, drop empty strings, and keep strings of length at least 4 after trimming. Test the output.
 
-**Bài 3 — Thêm điều kiện biên.** Đổi miền số từ `0..100` thành `10..90` nhưng vẫn bao gồm hai đầu mút. Viết các test `9`, `10`, `90`, `91`; giải thích kết quả sau phép nhân đôi.
+**Exercise 3 — Adjust boundary conditions.** Change the numeric range from `0..100` to `10..90` while keeping both bounds inclusive. Write tests for `9`, `10`, `90`, and `91`; explain the results after doubling.
 
-**Bài 4 — Báo lỗi thay vì empty.** Sửa `ExplicitOutcomeDemo` để trả mã `TOO_SMALL` khi giá trị âm và `TOO_LARGE` khi vượt 100, vẫn giữ `MISSING`, `BLANK`, `INVALID_INTEGER`. Viết test cho tất cả các nhánh.
+**Exercise 4 — Report errors instead of empty.** Modify `ExplicitOutcomeDemo` to return error code `TOO_SMALL` when negative and `TOO_LARGE` when over 100, while keeping `MISSING`, `BLANK`, and `INVALID_INTEGER`. Write tests for every branch.
 
-**Bài 5 — So sánh `map`/`flatMap`.** Viết hàm `parse(String)` trả `Optional<Integer>` và truyền nó qua `Stream<String>`. Xác định kiểu kết quả của `map(parse)` và `flatMap(Optional::stream)`. Nêu phiên bản JDK tối thiểu cho `Optional.stream`.
+**Exercise 5 — Compare `map`/`flatMap`.** Write `parse(String)` returning `Optional<Integer>` and pass it across a `Stream<String>`. Identify the return types of `map(parse)` and `flatMap(Optional::stream)`. State the minimum JDK version for `Optional.stream`.
 
-**Bài 6 — Thiết kế API thực tế.** Một hệ thống nhận danh sách email người dùng: có `null`, khoảng trắng, giá trị trùng, và địa chỉ không hợp lệ. Hãy định nghĩa hợp đồng cho chuẩn hóa, validation, duplicate handling, thứ tự kết quả và báo lỗi. Không chỉ viết regex rồi coi mọi lỗi là `false`; hãy đưa ra quy tắc rõ ràng, có thể kiểm thử, và nêu trách nhiệm của bước xác thực thực tế.
+**Exercise 6 — Real-world API design.** A system receives a list of user emails containing `null`, whitespace, duplicates, and invalid addresses. Define a contract for normalization, validation, duplicate handling, result ordering, and error reporting. Do not just write a regex and treat all failures as `false`; establish clear, testable rules and explain the responsibilities of real validation.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-Trước khi giao một pipeline vào sử dụng, tự hỏi:
+Before shipping a pipeline, ask yourself:
 
-- **Kiểu:** Input, output của từng giai đoạn đã rõ chưa? Có generic wildcard đúng phạm vi chưa?
-- **Thiếu dữ liệu:** `null`, chuỗi rỗng, Optional rỗng và collection rỗng được xử lý thế nào?
-- **Biên:** Có bao gồm ngưỡng? Có xử lý overflow, dữ liệu sai định dạng, ký tự trắng đặc biệt?
-- **Lỗi:** Caller cần biết “không có kết quả” hay cần phân biệt nguyên nhân? Ngoại lệ checked/unchecked được xử lý ra sao?
-- **Thực thi:** Pipeline lazy hay eager? Có short-circuit hoặc dùng parallel stream? Có phụ thuộc side effect không?
-- **Kết quả:** Danh sách trả về có sửa được không? Có giữ thứ tự/trùng lặp không?
-- **Test:** Đã có happy path, sát hai cận, null/blank, sai định dạng, overflow và danh sách rỗng chưa?
+- **Types:** Are input and output types of every stage clear? Are generic wildcards appropriately scoped?
+- **Missing data:** How are `null`, empty strings, empty Optionals, and empty collections handled?
+- **Boundaries:** Are bounds inclusive? Are overflow, malformed data, and special whitespace handled?
+- **Errors:** Does the caller only need "no result" or need to distinguish causes? How are checked/unchecked exceptions handled?
+- **Execution:** Is the pipeline lazy or eager? Could short-circuiting or parallel streams occur? Does anything rely on side effects?
+- **Output:** Should the returned list be modifiable? Does it preserve order/duplicates?
+- **Tests:** Have you covered the happy path, values around both bounds, null/blank, invalid format, overflow, and empty lists?
 
-## 16. Tóm tắt
+## 16. Summary
 
-Thiết kế **chuỗi xử lý có kiểu và điều kiện biên rõ ràng** không phải chỉ là nối nhiều lambda. Đó là việc biến yêu cầu nghiệp vụ thành chuỗi hợp đồng tường minh: `Function` cho biến đổi, `Predicate` cho điều kiện, `Optional` cho vắng mặt, kiểu kết quả có lỗi khi cần giải thích thất bại, và `Stream` cho việc xử lý tập dữ liệu.
+Designing **typed processing pipelines and clear boundary conditions** is not just about chaining lambdas. It is about turning business requirements into explicit contracts: `Function` for transformations, `Predicate` for conditions, `Optional` for absence, error-carrying result types when failures must be explained, and `Stream` for dataset processing.
 
-`andThen`/`compose` giúp nối các `Function` có kiểu đầu ra/đầu vào tương thích. `map` và `flatMap` giải quyết các tầng kết quả khác nhau; `filter` chỉ giữ/bỏ phần tử. Ranh giới `null`, blank, số âm, giá trị bằng ngưỡng, overflow và checked exception phải được định nghĩa và kiểm thử từ đầu.
+`andThen`/`compose` connect `Function` stages with compatible output/input types. `map` and `flatMap` handle different nesting levels; `filter` only keeps/drops elements. Boundaries around `null`, blank values, negative numbers, inclusive thresholds, overflow, and checked exceptions must be defined and tested from the start.
 
-Hãy ưu tiên **hợp đồng đúng, hàm nhỏ, kiểu rõ, lỗi không bị che giấu và test biên có hệ thống**. Các nguyên tắc này là nền tảng bền vững của lập trình Java hiện đại.
+Prioritize **sound contracts, small functions, clear types, visible errors, and systematic boundary tests**. These principles form a durable foundation of modern Java programming.

@@ -1,26 +1,26 @@
-# Thiết kế hàng đợi và ngăn xếp bằng ArrayDeque trong Java
+# Designing Queues and Stacks with ArrayDeque in Java
 
-## 1. Bài toán và mục tiêu thực hành
+## 1. Problem Statement and Practice Goals
 
-Khi xử lý công việc theo **thứ tự đến trước làm trước**, ta cần một **hàng đợi (queue, FIFO)**. Khi muốn lấy phần tử **mới được đưa vào gần nhất**, ta cần **ngăn xếp (stack, LIFO)**. Java có class `java.util.ArrayDeque<E>` triển khai interface `Deque<E>` (double-ended queue): cho phép thao tác ở cả đầu lẫn cuối, vì vậy chỉ một implementation có thể làm hai nhiệm vụ.
+When processing work in **first-come, first-served order**, we need a **queue (FIFO)**. When we want to retrieve the **most recently added** element, we need a **stack (LIFO)**. Java provides the `java.util.ArrayDeque<E>` class implementing the `Deque<E>` (double-ended queue) interface: it supports operations at both the front and the back, so a single implementation can serve both roles.
 
-Bài học này là một bài **thực hành Java**. Các mục tiêu cụ thể:
+This lesson is a **Java hands-on exercise**. Specific goals:
 
-1. Khai báo đúng interface `Queue<E>` khi ứng dụng chỉ cần FIFO và `Deque<E>` khi cần stack hoặc hai đầu.
-2. Dùng `offer/poll/peek` để thiết kế FIFO và `push/pop/peek` để thiết kế LIFO.
-3. Xử lý queue/stack rỗng, exceptions và quy tắc không chèn `null`.
-4. Hiểu `ArrayDeque` là mảng tự mở rộng, không phải hàng đợi có giới hạn dung lượng.
-5. Đánh giá độ phức tạp, iterator và thao tác ở hai đầu.
-6. Áp dụng vào BFS, DFS, kiểm dấu ngoặc và sliding-window maximum.
-7. Tạo history undo/redo bằng hai stacks, tránh lỗi redo sau khi tạo nhánh mới.
-8. Xây bounded queue **đơn luồng**, rồi so sánh với `LinkedBlockingDeque` khi có nhiều threads.
-9. Biên dịch và chạy **ba chương trình Java 17+ hoàn chỉnh** có assertions và stdout đã được xác minh.
+1. Declare the proper interface `Queue<E>` when the application only needs FIFO and `Deque<E>` when a stack or both ends are needed.
+2. Use `offer/poll/peek` for FIFO design and `push/pop/peek` for LIFO design.
+3. Handle empty queues/stacks, exceptions, and the rule prohibiting `null` insertion.
+4. Understand that `ArrayDeque` is a resizable array, not a capacity-bounded queue.
+5. Evaluate time complexity, iterators, and operations at both ends.
+6. Apply it to BFS, DFS, balanced parentheses checking, and sliding-window maximum.
+7. Build undo/redo history using two stacks, avoiding redo bugs after creating a new branch.
+8. Build a **single-threaded** bounded queue, then compare it with `LinkedBlockingDeque` when multiple threads are involved.
+9. Compile and run **three complete Java 17+ programs** with verified assertions and stdout.
 
-Các API `ArrayDeque`, `Deque` và `Queue` đã có từ lâu nhưng **vẫn đang được Java 17–26 hỗ trợ**. Đây là kiến thức hiện hành, không dựa vào cơ chế legacy. JavaDoc `Deque` khuyến nghị dùng interface này thay cho class `Stack` kiểu cũ trong code LIFO mới. Điều đó **không** có nghĩa class `Stack` đã bị xóa khỏi JDK.
+The `ArrayDeque`, `Deque`, and `Queue` APIs have existed for a long time, yet they **remain supported in Java 17–26**. This is current knowledge and does not rely on legacy mechanisms. The `Deque` Javadoc recommends using this interface instead of the old-style `Stack` class in new LIFO code. That does **not** mean the `Stack` class has been removed from the JDK.
 
-## 2. FIFO và LIFO khác nhau ở đâu?
+## 2. How Do FIFO and LIFO Differ?
 
-Một deque có hai đầu:
+A deque has two ends:
 
 ~~~text
                 FRONT / HEAD                  BACK / TAIL
@@ -34,7 +34,7 @@ Một deque có hai đầu:
                 addFirst(x)                  pollLast()
 ~~~
 
-Hình vẽ biểu diễn **thứ tự logic**. Không cần biết chỉ số mảng nội bộ hoặc vị trí wrap-around mới dùng được API.
+The diagram illustrates **logical order**. You do not need to know internal array indices or wrap-around positions to use the API.
 
 **FIFO — First In, First Out:**
 
@@ -42,14 +42,14 @@ Hình vẽ biểu diễn **thứ tự logic**. Không cần biết chỉ số m�
 offer("A")  -> [A]
 offer("B")  -> [A, B]
 offer("C")  -> [A, B, C]
-peek()      -> A       deque vẫn là [A, B, C]
-poll()      -> A       deque thành [B, C]
-poll()      -> B       deque thành [C]
-poll()      -> C       deque thành []
-poll()      -> null    không còn phần tử
+peek()      -> A       deque is still [A, B, C]
+poll()      -> A       deque becomes [B, C]
+poll()      -> B       deque becomes [C]
+poll()      -> C       deque becomes []
+poll()      -> null    no elements remaining
 ~~~
 
-Phần tử được đưa vào **cuối**, lấy ra từ **đầu**.
+Elements are inserted at the **back** and removed from the **front**.
 
 **LIFO — Last In, First Out:**
 
@@ -57,15 +57,15 @@ Phần tử được đưa vào **cuối**, lấy ra từ **đầu**.
 push("save1") -> [save1]
 push("save2") -> [save2, save1]
 push("save3") -> [save3, save2, save1]
-peek()        -> save3    không xóa
-pop()         -> save3    còn [save2, save1]
-pop()         -> save2    còn [save1]
-pop()         -> save1    còn []
+peek()        -> save3    does not remove
+pop()         -> save3    [save2, save1] remains
+pop()         -> save2    [save1] remains
+pop()         -> save1    [] remains
 ~~~
 
-Phần tử được **push ở đầu** và cũng được **pop ở đầu**, vì vậy lần cuối vào sẽ ra trước. Cùng một method `peek()` đọc **đầu deque**, nhưng khi dùng như FIFO đó là phần tử cũ nhất còn chờ; khi dùng như LIFO đó là phần tử vừa push gần nhất.
+Elements are **pushed at the front** and also **popped from the front**, so the last element in comes out first. The same `peek()` method reads the **head of the deque**, which when used as FIFO is the oldest waiting element, and when used as LIFO is the most recently pushed element.
 
-### 2.1. Ba interface/class cần phân biệt
+### 2.1. Three Interfaces/Classes to Distinguish
 
 ~~~java
 import java.util.ArrayDeque;
@@ -76,25 +76,25 @@ Queue<String> pending = new ArrayDeque<>();
 Deque<String> undo = new ArrayDeque<>();
 ~~~
 
-Đây là **snippet khai báo**, các source files độc lập có `main` nằm phía sau.
+This is a **declaration snippet**; standalone source files with `main` appear later.
 
-- `Queue<E>` định nghĩa enqueue/dequeue/inspect theo FIFO.
-- `Deque<E>` extends `Queue<E>` và cung cấp thêm các phương thức đầu/cuối, stack operations.
-- `ArrayDeque<E>` là một implementation dựa trên resizable array, không thread-safe, không chấp nhận null.
-- Đặt biến với type interface thường tốt hơn gắn caller chặt với class `ArrayDeque`, giúp thay implementation nếu cần bounded hoặc concurrent behavior.
+- `Queue<E>` defines FIFO enqueue/dequeue/inspect operations.
+- `Deque<E>` extends `Queue<E>` and provides additional head/tail methods and stack operations.
+- `ArrayDeque<E>` is a resizable-array-based implementation that is not thread-safe and does not accept `null`.
+- Typing variables with the interface is generally better than coupling callers tightly to the `ArrayDeque` class, making it easier to swap implementations if bounded or concurrent behavior is needed.
 
-## 3. Bảng phương thức FIFO đầy đủ
+## 3. Complete FIFO Method Table
 
-| Nhu cầu | API nên dùng khi “rỗng/không thêm được” là trạng thái bình thường | API ném exception trong tình huống tương ứng |
+| Need | API to use when "empty/cannot add" is a normal state | API that throws an exception in the corresponding situation |
 | --- | --- | --- |
-| Thêm một phần tử vào cuối | `offer(e)` → boolean | `add(e)` |
-| Lấy/xóa phần tử đầu | `poll()` → null khi rỗng | `remove()` → `NoSuchElementException` khi rỗng |
-| Xem phần tử đầu, không xóa | `peek()` → null khi rỗng | `element()` → `NoSuchElementException` khi rỗng |
-| Thêm trực tiếp vào cuối deque | `offerLast(e)` | `addLast(e)` |
-| Lấy từ đầu deque | `pollFirst()` | `removeFirst()` |
-| Xem đầu deque | `peekFirst()` | `getFirst()` |
+| Add an element to the back | `offer(e)` → boolean | `add(e)` |
+| Retrieve/remove the head element | `poll()` → null when empty | `remove()` → `NoSuchElementException` when empty |
+| Inspect the head element without removing | `peek()` → null when empty | `element()` → `NoSuchElementException` when empty |
+| Add directly to the tail of the deque | `offerLast(e)` | `addLast(e)` |
+| Retrieve from the head of the deque | `pollFirst()` | `removeFirst()` |
+| Inspect the head of the deque | `peekFirst()` | `getFirst()` |
 
-Với một `Deque`, các cặp tương đương: `offer(e)==offerLast(e)` về vị trí, `poll()==pollFirst()`, `peek()==peekFirst()`, `remove()==removeFirst()` và `element()==getFirst()`.
+For a `Deque`, the equivalent pairs are: `offer(e)==offerLast(e)` in position, `poll()==pollFirst()`, `peek()==peekFirst()`, `remove()==removeFirst()`, and `element()==getFirst()`.
 
 ~~~java
 Queue<String> queue = new ArrayDeque<>();
@@ -107,33 +107,33 @@ System.out.println(queue.poll()); // ticket-2
 System.out.println(queue.poll()); // null
 ~~~
 
-Đây là snippet hoạt động trong một method Java, không phải một file độc lập. Khi queue rỗng, `poll()` trả null; không cần try/catch `NoSuchElementException` nếu rỗng là tình huống đã dự kiến.
+This is a snippet that operates inside a Java method, not a standalone file. When the queue is empty, `poll()` returns `null`; there is no need to try/catch `NoSuchElementException` if empty is an expected situation.
 
-### 3.1. `offer` khác `add` ở contract
+### 3.1. `offer` Differs from `add` in Contract
 
-Interface `Queue` có cả hai vì có các queue bị giới hạn capacity. Khi không thể chèn ngay vì hết chỗ:
+The `Queue` interface has both because capacity-bounded queues exist. When immediate insertion fails because space is full:
 
-- `offer(e)` có thể báo `false`.
-- `add(e)` có thể ném `IllegalStateException`.
+- `offer(e)` can return `false`.
+- `add(e)` can throw `IllegalStateException`.
 
-Nhưng `ArrayDeque` **không có hard maximum capacity** theo constructor; nó tăng backing storage khi cần. Vì vậy với một element hợp lệ, `offer` trên `ArrayDeque` không phải cơ chế backpressure, và không tự trả false chỉ vì đạt mức initial capacity. Nếu cấp phát bộ nhớ thất bại thì hành vi có thể là lỗi tài nguyên, không phải một giới hạn queue được thiết kế.
+However, `ArrayDeque` has **no hard maximum capacity** from its constructor; it grows its backing storage as needed. Therefore, for a valid element, `offer` on `ArrayDeque` is not a backpressure mechanism and will not return `false` merely because the initial capacity is reached. If memory allocation fails, the behavior may be a resource error rather than a designed queue limit.
 
-### 3.2. `remove()` và `remove(Object)` là hai thao tác khác nhau
+### 3.2. `remove()` and `remove(Object)` Are Two Different Operations
 
 ~~~java
 Queue<String> queue = new ArrayDeque<>();
 queue.offer("A");
 queue.offer("B");
 
-queue.remove();       // Lấy/xóa A ở đầu.
-queue.remove("B");    // Tìm B ở giữa/cuối rồi xóa nếu có.
+queue.remove();       // Retrieves/removes A at the head.
+queue.remove("B");    // Searches for B in the middle/end and removes it if present.
 ~~~
 
-Method `remove()` không đối số xử lý **head**; method `remove(Object)` tìm theo equals và có thể mất O(n). Không đánh đồng hai overload khi phân tích hiệu năng.
+The no-argument `remove()` method operates on the **head**; `remove(Object)` searches by `equals` and can take O(n). Do not equate the two overloads when analyzing performance.
 
-## 4. Bảng phương thức LIFO
+## 4. LIFO Method Table
 
-Khai báo:
+Declaration:
 
 ~~~java
 Deque<Integer> stack = new ArrayDeque<>();
@@ -142,23 +142,23 @@ stack.push(20);
 stack.push(30);
 ~~~
 
-Các operations:
+Operations:
 
-| Nhiệm vụ | Method | Tương đương ở Deque | Trường hợp rỗng |
+| Task | Method | Deque Equivalent | When Empty |
 | --- | --- | --- | --- |
-| Push lên đỉnh | `push(e)` | `addFirst(e)` | Element hợp lệ được chèn |
-| Pop đỉnh | `pop()` | `removeFirst()` | Ném `NoSuchElementException` |
-| Xem đỉnh | `peek()` | `peekFirst()` | Trả null |
-| Lấy đỉnh nhưng không throw | `pollFirst()` | `poll()` | Trả null |
-| Xem đỉnh, rỗng là lỗi | `getFirst()` | `element()` | Ném `NoSuchElementException` |
+| Push onto top | `push(e)` | `addFirst(e)` | Valid element is inserted |
+| Pop top | `pop()` | `removeFirst()` | Throws `NoSuchElementException` |
+| Peek top | `peek()` | `peekFirst()` | Returns null |
+| Pop top without throwing | `pollFirst()` | `poll()` | Returns null |
+| Peek top, empty is error | `getFirst()` | `element()` | Throws `NoSuchElementException` |
 
-Trong ví dụ, lần lượt `stack.pop()` sẽ trả 30, 20, 10. `stack.peek()` trước khi pop sẽ trả 30 nhưng không giảm `size()`.
+In the example, successive calls to `stack.pop()` return 30, 20, 10. Calling `stack.peek()` before popping returns 30 without decreasing `size()`.
 
-**Quy tắc thiết kế:** Nếu đang dùng deque làm stack, đừng tùy tiện chèn thêm bằng `offerLast` rồi vẫn kỳ vọng thứ tự LIFO. Duy trì một “đỉnh stack” thống nhất: `push/pop` ở đầu.
+**Design rule:** If you are using a deque as a stack, do not arbitrarily insert with `offerLast` and still expect LIFO order. Maintain a consistent "stack top": `push/pop` at the head.
 
-### 4.1. `isEmpty` và phép lấy phần tử
+### 4.1. `isEmpty` and Popping Elements
 
-Trong code đơn luồng:
+In single-threaded code:
 
 ~~~java
 if (!stack.isEmpty()) {
@@ -167,19 +167,19 @@ if (!stack.isEmpty()) {
 }
 ~~~
 
-Nếu stack có thể bị một thread khác thay đổi, sequence `isEmpty` rồi `pop` không atomic. Nhưng quan trọng hơn, bản thân `ArrayDeque` **không thread-safe**, nên không được chia sẻ không đồng bộ giữa threads. Các giải pháp concurrent được giải thích ở phần sau.
+If the stack can be modified by another thread, the `isEmpty` followed by `pop` sequence is not atomic. More importantly, `ArrayDeque` itself is **not thread-safe**, so it must not be shared unsynchronized across threads. Concurrent solutions are explained in a later section.
 
-## 5. Hai đầu deque: vì sao không phải lúc nào cũng là queue hoặc stack?
+## 5. Two-Ended Deque: Why Is It Not Always Just a Queue or Stack?
 
-`Deque` có thể làm nhiều hơn FIFO/LIFO:
+`Deque` can do more than FIFO/LIFO:
 
-| Tác vụ | Phía trước | Phía sau |
+| Operation | Front | Back |
 | --- | --- | --- |
-| Thêm | `addFirst(e)` / `offerFirst(e)` | `addLast(e)` / `offerLast(e)` |
-| Xóa/lấy và trả null nếu rỗng | `pollFirst()` | `pollLast()` |
-| Xóa/lấy, throw nếu rỗng | `removeFirst()` | `removeLast()` |
-| Xem, trả null nếu rỗng | `peekFirst()` | `peekLast()` |
-| Xem, throw nếu rỗng | `getFirst()` | `getLast()` |
+| Insert | `addFirst(e)` / `offerFirst(e)` | `addLast(e)` / `offerLast(e)` |
+| Remove/get and return null if empty | `pollFirst()` | `pollLast()` |
+| Remove/get, throw if empty | `removeFirst()` | `removeLast()` |
+| Inspect, return null if empty | `peekFirst()` | `peekLast()` |
+| Inspect, throw if empty | `getFirst()` | `getLast()` |
 
 ~~~java
 Deque<Integer> deque = new ArrayDeque<>();
@@ -196,31 +196,31 @@ System.out.println(deque.pollLast());  // 3
 System.out.println(deque);           // [1, 2]
 ~~~
 
-Thứ tự iterate mặc định là **front → back**. Khi cần duyệt ngược dùng `descendingIterator()`:
+The default iteration order is **front → back**. When you need to iterate in reverse, use `descendingIterator()`:
 
 ~~~java
 Deque<String> values = new ArrayDeque<>(
         java.util.List.of("A", "B", "C"));
 java.util.Iterator<String> it = values.descendingIterator();
 while (it.hasNext()) {
-    System.out.println(it.next()); // C, B, A (mỗi dòng).
+    System.out.println(it.next()); // C, B, A (one per line).
 }
 ~~~
 
-`ArrayDeque` không phải `List`: không có indexed `get(i)` hay `set(i,value)` để truy cập random access. Nếu bài toán chủ yếu cần vị trí i, chọn cấu trúc phù hợp như `ArrayList`.
+`ArrayDeque` is not a `List`: it has no indexed `get(i)` or `set(i,value)` for random access. If the problem primarily needs position `i`, choose an appropriate structure such as `ArrayList`.
 
-## 6. Empty, null và exceptions — hợp đồng quan trọng
+## 6. Empty, Null, and Exceptions — Important Contracts
 
-`ArrayDeque` **cấm chèn null**:
+`ArrayDeque` **forbids null insertion**:
 
 ~~~java
 Deque<String> d = new ArrayDeque<>();
 d.offer(null); // NullPointerException.
 ~~~
 
-Lý do thực dụng: nhiều API của `Deque` trả null để báo **không có phần tử**. Nếu null cũng là một phần tử hợp lệ, code không thể phân biệt “lấy được null” với “deque rỗng” qua `poll` hoặc `peek`.
+The practical reason: many `Deque` APIs return `null` to indicate **no element present**. If `null` were also a valid element, code could not distinguish "retrieved a null" from "deque is empty" via `poll` or `peek`.
 
-| Tình huống | Kết quả |
+| Scenario | Result |
 | --- | --- |
 | `new ArrayDeque<String>().peek()` | null |
 | `new ArrayDeque<String>().poll()` | null |
@@ -231,24 +231,24 @@ Lý do thực dụng: nhiều API của `Deque` trả null để báo **không c
 | `new ArrayDeque<String>().offer(null)` | `NullPointerException` |
 | `new ArrayDeque<String>().push(null)` | `NullPointerException` |
 
-Nếu cần “poison pill” báo consumer dừng, dùng một event/command object có type rõ ràng, không dùng null. Nếu empty là điều bình thường, dùng `poll`/`peek`. Nếu empty đại diện bug của thuật toán, `pop`/`remove` giúp fail fast.
+If you need a "poison pill" to signal a consumer to stop, use an explicit typed event/command object, not `null`. If empty is a normal condition, use `poll`/`peek`. If empty represents an algorithmic bug, `pop`/`remove` helps fail fast.
 
-### 6.1. Đừng chuyển lỗi rỗng thành giá trị giả
+### 6.1. Do Not Turn an Empty Error into a Fake Value
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
 int next = 0;
 try {
     next = stack.pop();
 } catch (java.util.NoSuchElementException ignored) {
-    // Sai nếu 0 là một giá trị nghiệp vụ thực sự.
+    // Wrong if 0 is a real business value.
 }
 ~~~
 
-Đây là snippet mô tả code **không nên dùng**. Một queue rỗng không có nghĩa kết quả số 0; định nghĩa trạng thái rõ ràng hoặc để exception chỉ ra bug logic.
+This snippet demonstrates code **not to use**. An empty queue does not mean a numeric result of 0; define an explicit state or let the exception expose the logic bug.
 
-## 7. Initial capacity không phải maximum capacity
+## 7. Initial Capacity Is Not Maximum Capacity
 
 ~~~java
 ArrayDeque<Integer> deque = new ArrayDeque<>(2);
@@ -258,41 +258,41 @@ for (int i = 0; i < 128; i++) {
 System.out.println(deque.size()); // 128
 ~~~
 
-Với `new ArrayDeque<>(2)`, tham số 2 chỉ là **initial capacity hint**, không phải giới hạn 2 elements. `ArrayDeque` tự mở rộng mảng khi cần đến giới hạn bộ nhớ. Vì vậy:
+With `new ArrayDeque<>(2)`, the parameter `2` is only an **initial capacity hint**, not a limit of 2 elements. `ArrayDeque` expands its backing array as needed up to memory limits. Therefore:
 
-- Không dùng constructor capacity để thực thi “chỉ nhận tối đa N jobs”.
-- Không dựa vào một growth factor hoặc exact internal array length của một bản JDK.
-- Không coi `offerLast` trả false khi queue đầy, vì ArrayDeque không có giới hạn logic cố định.
-- Không có public method `ensureCapacity` giống `ArrayList`.
-- Nếu producer quá nhanh và không có consumer/backpressure, bộ nhớ có thể tăng không kiểm soát.
+- Do not use the constructor capacity to enforce "accept at most N jobs".
+- Do not rely on a specific growth factor or exact internal array length of a particular JDK release.
+- Do not assume `offerLast` returns `false` when the queue is full, because `ArrayDeque` has no fixed logical bound.
+- There is no public `ensureCapacity` method like on `ArrayList`.
+- If a producer is too fast and there is no consumer/backpressure, memory can grow unboundedly.
 
-Muốn bounded single-thread queue, cần kiểm size trước khi chèn và bao bằng interface. Muốn bounded multi-thread queue, dùng `ArrayBlockingQueue` hoặc `LinkedBlockingDeque` tùy cần FIFO hay hai đầu.
+To build a bounded single-threaded queue, check the size before inserting and wrap it behind an interface. For a bounded multi-threaded queue, use `ArrayBlockingQueue` or `LinkedBlockingDeque` depending on whether you need FIFO or both ends.
 
-## 8. Chi phí và đặc tính bộ nhớ
+## 8. Costs and Memory Characteristics
 
-`ArrayDeque` là resizable-array deque; **hầu hết phép thêm/xóa/xem ở đầu/cuối** có chi phí amortized O(1). Có thể có một lần resize O(n), nhưng phân bổ qua chuỗi thao tác thì trung bình O(1).
+`ArrayDeque` is a resizable-array deque; **most add/remove/inspect operations at the head/tail** have amortized O(1) cost. A resize of O(n) may occur occasionally, but amortized over a sequence of operations it averages O(1).
 
-| Operation | Chi phí điển hình | Giải thích |
+| Operation | Typical Cost | Explanation |
 | --- | --- | --- |
-| `offerLast / addLast` | O(1) amortized | Có thể resize |
-| `offerFirst / addFirst / push` | O(1) amortized | Chèn đầu |
-| `pollFirst / removeFirst / pop` | O(1) | Xóa đầu |
-| `pollLast / removeLast` | O(1) | Xóa cuối |
-| `peekFirst / peekLast` | O(1) | Chỉ xem |
-| `size / isEmpty` | O(1) | Không cần quét |
-| `contains(value)` | O(n) | Tìm tuyến tính |
-| `removeFirstOccurrence / removeLastOccurrence` | O(n) | Tìm và dịch chuyển khi cần |
-| `remove(Object)` | O(n) | Không giống `remove()` |
-| Duyệt tất cả phần tử | O(n) | N phần tử |
-| `Iterator.remove` | Có thể O(n) | Xóa ở vị trí không phải endpoint |
-| Bulk operations | Có thể O(n) hoặc hơn theo input | Xét từng operation cụ thể |
-| Index-based `get(i)` | Không có API | Chọn List nếu cần |
+| `offerLast / addLast` | O(1) amortized | May resize |
+| `offerFirst / addFirst / push` | O(1) amortized | Head insertion |
+| `pollFirst / removeFirst / pop` | O(1) | Head removal |
+| `pollLast / removeLast` | O(1) | Tail removal |
+| `peekFirst / peekLast` | O(1) | Inspection only |
+| `size / isEmpty` | O(1) | No scan required |
+| `contains(value)` | O(n) | Linear search |
+| `removeFirstOccurrence / removeLastOccurrence` | O(n) | Search and shift as needed |
+| `remove(Object)` | O(n) | Not the same as `remove()` |
+| Iterate all elements | O(n) | N elements |
+| `Iterator.remove` | Can be O(n) | Removing at a non-endpoint position |
+| Bulk operations | Can be O(n) or more depending on input | Evaluate each operation individually |
+| Index-based `get(i)` | No API | Choose a `List` if needed |
 
-ArrayDeque thường có locality tốt hơn linked nodes và JavaDoc nhận xét nó **có xu hướng nhanh hơn Stack khi làm stack, LinkedList khi làm queue**, nhưng không phải performance guarantee tuyệt đối. Benchmark theo JDK, kích thước, memory pressure, pattern thao tác và GC trước khi tối ưu cho production.
+`ArrayDeque` generally has better locality than linked nodes, and the Javadoc notes that it **tends to be faster than `Stack` when used as a stack, and faster than `LinkedList` when used as a queue**, though that is not an absolute performance guarantee. Benchmark for your JDK, sizes, memory pressure, access patterns, and GC before optimizing for production.
 
-`ArrayDeque` dùng internal array/circular indexing theo implementation; application code **không được phụ thuộc** private head/tail indices hoặc chi tiết tăng capacity. `clear()` xóa elements logic nhưng không nên coi là một lời hứa thu nhỏ backing array về initial capacity.
+`ArrayDeque` uses an internal array and circular indexing by implementation; application code **must not depend on** private head/tail indices or capacity growth details. `clear()` removes logical elements, but should not be treated as a promise to shrink the backing array back to the initial capacity.
 
-## 9. Iterator, equality và tránh dùng fail-fast làm concurrency control
+## 9. Iterators, Equality, and Avoiding Fail-Fast as Concurrency Control
 
 ~~~java
 Deque<String> colors = new ArrayDeque<>(
@@ -303,23 +303,23 @@ while (it.hasNext()) {
         it.remove();
     }
 }
-// colors là [red, blue].
+// colors is [red, blue].
 ~~~
 
-`Iterator.remove()` xóa phần tử vừa được iterator trả về trong một vòng duyệt hợp lệ. Tránh tự sửa `colors.remove(...)` trong `for-each` đang chạy; iterator có thể phát hiện concurrent structural modification và ném `ConcurrentModificationException`.
+`Iterator.remove()` removes the element most recently returned by the iterator during a valid traversal. Avoid modifying `colors.remove(...)` directly inside a running `for-each` loop; the iterator may detect concurrent structural modification and throw `ConcurrentModificationException`.
 
-**Cảnh báo:** Fail-fast là **best effort**. Nó không được bảo đảm khi có unsynchronized concurrent modification và không phải “khóa tự động”. Không dùng việc **không** thấy ConcurrentModificationException làm bằng chứng code thread-safe.
+**Warning:** Fail-fast is **best effort**. It is not guaranteed under unsynchronized concurrent modification and is not an "automatic lock." Never use the **absence** of `ConcurrentModificationException` as proof that code is thread-safe.
 
-### 9.1. So sánh hai deque có cùng nội dung
+### 9.1. Comparing Two Deques with the Same Contents
 
-Không viết:
+Do not write:
 
 ~~~java
 boolean same = new ArrayDeque<>(java.util.List.of(1, 2))
         .equals(new ArrayDeque<>(java.util.List.of(1, 2)));
 ~~~
 
-rồi kỳ vọng `same==true` theo semantics `List.equals`. `ArrayDeque` không mặc định có element-wise sequence equality; JavaDoc `Deque` lưu ý implementations thường kế thừa identity-based equals/hashCode từ Object. Khi cần so nội dung theo thứ tự, lấy snapshot:
+and expect `same==true` under `List.equals` semantics. `ArrayDeque` does not provide element-wise sequence equality by default; the `Deque` Javadoc notes that implementations typically inherit identity-based `equals`/`hashCode` from `Object`. When you need to compare contents in order, take a snapshot:
 
 ~~~java
 boolean sameContents =
@@ -327,15 +327,15 @@ boolean sameContents =
                 java.util.List.copyOf(right));
 ~~~
 
-Đây là snippet; `left` và `right` là deque không có null. Với concurrent queues, cần snapshot policy/consistency phù hợp, không mặc nhiên rằng đọc snapshot có transaction isolation.
+This is a snippet; `left` and `right` are deques without `null`. For concurrent queues, use an appropriate snapshot policy/consistency model rather than assuming snapshot reads have transaction isolation.
 
-## 10. Ví dụ chạy #1: các phép cơ bản và giới hạn
+## 10. Runnable Example #1: Basic Operations and Bounds
 
-### 10.1. Mục tiêu kiểm thử
+### 10.1. Testing Goals
 
-File `ArrayDequeWorkshop.java` tự xác nhận FIFO, LIFO, hai đầu, rỗng/exception, null, capacity, iterator.remove và equality semantics. Tất cả assertions thật đều thực thi; không chỉ in văn bản PASS mà không kiểm tra.
+`ArrayDequeWorkshop.java` self-verifies FIFO, LIFO, both ends, empty/exception behavior, `null` handling, capacity growth, `iterator.remove`, and equality semantics. All assertions execute for real; it does not just print PASS text without checking.
 
-### 10.2. Source đầy đủ: ArrayDequeWorkshop.java
+### 10.2. Complete Source: ArrayDequeWorkshop.java
 
 ~~~java
 import java.util.*;
@@ -443,14 +443,14 @@ public class ArrayDequeWorkshop {
 }
 ~~~
 
-### 10.3. Compile và stdout đã kiểm
+### 10.3. Compile and Verified Stdout
 
 ~~~sh
 javac --release 17 ArrayDequeWorkshop.java
 java ArrayDequeWorkshop
 ~~~
 
-Chạy với JDK24, biên dịch source compatibility Java17. Stdout **chính xác 19 dòng**:
+Run on JDK 24, compiled with Java 17 source compatibility. Stdout **exactly 19 lines**:
 
 ~~~text
 FIFO before: [A, B, C]
@@ -474,19 +474,19 @@ DEQUE equals is not List value equality: true
 ALL ArrayDeque assertions passed: true
 ~~~
 
-### 10.4. Phân tích
+### 10.4. Analysis
 
-- `List.copyOf(q)` tạo snapshot theo iterator order để dễ so sánh. Không lầm `ArrayDeque` là List.
-- `peek()` không xóa, nhưng `poll()` và `pop()` có xóa.
-- `poll()` trên empty trả null; `remove()` và `pop()` trên empty ném exception.
-- `descendingIterator()` duyệt tail→head, còn for-each duyệt head→tail.
-- `new ArrayDeque<>(2)` vẫn chứa 128 values: **capacity hint khác hard capacity**.
-- Xóa bằng iterator.remove trong cùng iterator là hợp lệ trong điều kiện single-thread.
-- Hai ArrayDeque cùng data không mặc nhiên value-equal theo List.
+- `List.copyOf(q)` creates a snapshot in iterator order for easy comparison. Do not mistake `ArrayDeque` for a `List`.
+- `peek()` does not remove, whereas `poll()` and `pop()` do remove.
+- `poll()` on empty returns `null`; `remove()` and `pop()` on empty throw an exception.
+- `descendingIterator()` iterates tail→head, while `for-each` iterates head→tail.
+- `new ArrayDeque<>(2)` still holds 128 values: **capacity hint differs from hard capacity**.
+- Removing via `iterator.remove` within the same iterator is valid under single-threaded conditions.
+- Two `ArrayDeque` instances with the same data are not value-equal by default like `List`.
 
-## 11. BFS: queue để duyệt đồ thị theo lớp
+## 11. BFS: Using a Queue for Level-Order Graph Traversal
 
-Với đồ thị không trọng số, BFS tìm được số cạnh tối thiểu từ nguồn đến từng đỉnh reachable. Trong Java:
+For an unweighted graph, BFS finds the minimum number of edges from the source to each reachable vertex. In Java:
 
 ~~~java
 Queue<Integer> queue = new ArrayDeque<>();
@@ -504,9 +504,9 @@ while (!queue.isEmpty()) {
 }
 ~~~
 
-Đây là snippet trong graph traversal, có `start`, `seen`, `parent`, `adjacency` được khai báo. Mark `seen[v]` **khi enqueue** để tránh chèn đỉnh đó nhiều lần. Với adjacency list, BFS O(V+E).
+This is a graph traversal snippet, assuming `start`, `seen`, `parent`, and `adjacency` are declared. Mark `seen[v]` **when enqueuing** to avoid inserting the same vertex multiple times. With an adjacency list, BFS runs in O(V+E).
 
-Đồ thị bài tập:
+Exercise graph:
 
 ~~~text
 0: [1, 2]
@@ -519,13 +519,13 @@ while (!queue.isEmpty()) {
 7: []
 ~~~
 
-Từ 0, BFS order là `[0,1,2,3,4,5,6,7]` theo adjacency order đã khai báo. Shortest path theo số cạnh từ 0 đến 7 là `[0,2,5,7]`, 3 cạnh.
+Starting from 0, the BFS order is `[0,1,2,3,4,5,6,7]` following the declared adjacency order. The shortest path by edge count from 0 to 7 is `[0,2,5,7]`, 3 edges.
 
-**Giới hạn:** BFS theo số cạnh không tự giải weighted shortest path. Nếu edges có trọng số, chọn thuật toán phù hợp (Dijkstra với nonnegative weights, v.v.).
+**Limitation:** Edge-count BFS does not solve weighted shortest paths on its own. If edges have weights, choose the appropriate algorithm (Dijkstra for nonnegative weights, etc.).
 
-## 12. DFS: stack để đi sâu theo một nhánh
+## 12. DFS: Using a Stack to Explore Deeply Along a Branch
 
-DFS iterative dùng LIFO:
+Iterative DFS uses LIFO:
 
 ~~~java
 Deque<Integer> stack = new ArrayDeque<>();
@@ -542,39 +542,39 @@ while (!stack.isEmpty()) {
 }
 ~~~
 
-Vì stack lấy phần tử push **sau cùng** trước, việc push neighbors theo **thứ tự đảo** khiến neighbor đầu tiên trong adjacency được xử lý trước.
+Because the stack retrieves the **last** pushed element first, pushing neighbors in **reverse order** ensures the first neighbor in the adjacency list is processed first.
 
-Ví dụ đầy đủ đánh dấu visited **khi pop**. Do đó cùng một đỉnh có thể nằm trong stack nhiều lần trước khi được đánh dấu; dòng `if(seen[u]) continue` là điều kiện quan trọng để không xử lý lặp. Có biến thể đánh dấu khi push, nhưng thứ tự DFS có thể khác, hãy chọn rõ semantics.
+The full example marks vertices visited **when popping**. Therefore, the same vertex may appear in the stack multiple times before being marked; the line `if(seen[u]) continue` is an essential guard against duplicate processing. There is a variant that marks on push, though the DFS order may differ; choose your semantics explicitly.
 
-Trong graph ở mục trước, DFS order từ 0 là `[0,1,3,6,7,4,2,5]` với implementation ví dụ. DFS không bảo đảm shortest path như BFS.
+In the graph from the previous section, the DFS order from 0 is `[0,1,3,6,7,4,2,5]` with the example implementation. DFS does not guarantee a shortest path like BFS.
 
-## 13. Kiểm dấu ngoặc bằng stack
+## 13. Balanced Parentheses Checking with a Stack
 
-Một ứng dụng stack rất trực quan:
+A very intuitive stack application:
 
-- Mở `(`, `[`, `{`: `stack.push(c)`.
-- Đóng `)`, `]`, `}`: nếu rỗng, biểu thức sai; nếu không, pop và so đúng loại.
-- Kết thúc: stack phải rỗng.
+- Opening `(`, `[`, `{`: `stack.push(c)`.
+- Closing `)`, `]`, `}`: if empty, the expression is invalid; otherwise, pop and check that the type matches.
+- At the end: the stack must be empty.
 
-| Chuỗi | Hợp lệ? | Lý do |
+| String | Valid? | Reason |
 | --- | --- | --- |
-| `a{b[c](d)}` | true | Cặp ngoặc lồng đúng |
-| `([)]` | false | Đóng sai thứ tự |
-| `(()` | false | Còn ngoặc mở |
-| `)()` | false | Ngoặc đóng khi stack rỗng |
+| `a{b[c](d)}` | true | Properly nested bracket pairs |
+| `([)]` | false | Closed in wrong order |
+| `(()` | false | Unclosed opening bracket remains |
+| `)()` | false | Closing bracket when stack is empty |
 
-Đây là parser **chỉ xét ký tự ngoặc**. Nó bỏ qua mọi ký tự khác, không xử lý string/comment/escape theo cú pháp Java. Muốn parse Java source thật, dùng lexer/parser đúng ngữ pháp.
+This parser **only inspects bracket characters**. It ignores all other characters and does not handle strings/comments/escapes according to Java syntax. To parse real Java source, use a proper grammar-based lexer/parser.
 
-## 14. Sliding-window maximum: dùng deque để đạt O(n)
+## 14. Sliding-Window Maximum: Using a Deque to Achieve O(n)
 
-Với dãy `[1,3,-1,-3,5,3,6,7]` và cửa sổ width=3, các maximum liên tiếp là `[3,3,5,5,6,7]`.
+For the sequence `[1,3,-1,-3,5,3,6,7]` and window `width=3`, the consecutive maxima are `[3,3,5,5,6,7]`.
 
-Giữ deque chứa **indices**, không chỉ raw values:
+Store **indices** in the deque, not just raw values:
 
-1. Xóa ở **đầu** indices đã rời window: `index <= i - width`.
-2. Xóa ở **cuối** những indices có value `<= current`: vì phần tử mới hơn luôn tốt hơn/bằng trong mọi window tương lai.
-3. Thêm i vào cuối.
-4. Khi đã đủ width phần tử, đọc max từ `numbers[deque.peekFirst()]`.
+1. Remove from the **front** indices that have left the window: `index <= i - width`.
+2. Remove from the **back** indices whose value is `<= current`: because the newer element is always better than or equal to them in every future window.
+3. Append `i` to the back.
+4. Once `width` elements are covered, read the maximum from `numbers[deque.peekFirst()]`.
 
 ~~~java
 Deque<Integer> indices = new ArrayDeque<>();
@@ -594,9 +594,9 @@ for (int i = 0; i < numbers.length; i++) {
 }
 ~~~
 
-Snippet này yêu cầu `numbers`, `width`, `maxima` hợp lệ. Code đầy đủ ở mục 15 kiểm width. Vì mỗi index vào deque **một lần** và ra tối đa **một lần**, thuật toán chạy O(n); dùng quét lại toàn bộ k phần tử cho mỗi window dễ thành O(nk).
+This snippet requires valid `numbers`, `width`, and `maxima`. The full code in Section 15 validates `width`. Because each index enters the deque **once** and leaves at most **once**, the algorithm runs in O(n); rescanning all `k` elements per window easily degrades to O(nk).
 
-## 15. Chương trình đầy đủ #2: BFS, DFS, ngoặc và sliding window
+## 15. Complete Program #2: BFS, DFS, Brackets, and Sliding Window
 
 ### 15.1. Source: DequeAlgorithmsDemo.java
 
@@ -755,14 +755,14 @@ public final class DequeAlgorithmsDemo {
 }
 ~~~
 
-### 15.2. Compile và đầu ra
+### 15.2. Compile and Output
 
 ~~~sh
 javac --release 17 DequeAlgorithmsDemo.java
 java DequeAlgorithmsDemo
 ~~~
 
-**Stdout chính xác đã kiểm trên JDK24 — 11 dòng:**
+**Exact stdout verified on JDK 24 — 11 lines:**
 
 ~~~text
 BFS FIFO order: [0, 1, 2, 3, 4, 5, 6, 7]
@@ -778,23 +778,23 @@ SLIDING MAX invalid width rejected: true
 ALL algorithm assertions passed: true
 ~~~
 
-### 15.3. Chú ý khi mở rộng
+### 15.3. Notes for Extension
 
-- BFS path ở demo hợp lệ vì đích reachable; với unreachable target, cần kiểm `seen[target]` trước khi truy ngược parent.
-- DFS iteration order phụ thuộc adjacency order và chiến lược đánh dấu visited; không có một “thứ tự DFS duy nhất” cho mọi cách triển khai.
-- Với graph có chu trình, đừng bỏ visited guard, nếu không có thể lặp vô hạn.
-- Balanced brackets ở demo không hiểu escape sequences hoặc strings/comments.
-- Window maximum từ chối width=0 hoặc width lớn hơn số elements bằng `IllegalArgumentException`. Khi thiết kế library, ghi rõ behavior của empty input và k=0.
+- The BFS path in the demo is valid because the target is reachable; for an unreachable target, check `seen[target]` before backtracking `parent`.
+- DFS iteration order depends on adjacency order and the visited-marking strategy; there is no single "unique DFS order" across all implementations.
+- For graphs with cycles, do not omit the visited guard, or it may loop infinitely.
+- Balanced brackets in the demo do not understand escape sequences or strings/comments.
+- Window maximum rejects `width=0` or `width` greater than the number of elements with `IllegalArgumentException`. When designing a library, document behavior for empty input and `k=0`.
 
-## 16. Undo/redo dùng hai ArrayDeque stacks
+## 16. Undo/Redo Using Two ArrayDeque Stacks
 
-Một editor đơn giản lưu current state và hai history stacks:
+A simple editor stores `current` state and two history stacks:
 
-- `undo`: các trạng thái trước đó, đỉnh là trạng thái sẽ quay lại.
-- `redo`: các trạng thái mới hơn đã bị undo, đỉnh là trạng thái có thể áp lại.
-- Khi **áp dụng chỉnh sửa mới** sau một lần undo, **phải clear redo** để không quay lại một history branch cũ.
+- `undo`: previous states, with the top being the state to revert to.
+- `redo`: newer states that were undone, with the top being the state that can be reapplied.
+- When **applying a new edit** after an undo, you **must clear `redo`** so you cannot jump back into an obsolete history branch.
 
-Ví dụ:
+Example:
 
 ~~~text
 current = "";   undo=[]          redo=[]
@@ -803,10 +803,10 @@ apply("AB")     undo=["A",""]    current="AB"  redo=[]
 undo()          undo=[""]        current="A"   redo=["AB"]
 redo()          undo=["A",""]    current="AB"  redo=[]
 undo()          undo=[""]        current="A"   redo=["AB"]
-apply("AX")     undo=["A",""]    current="AX"  redo=[]  (nhánh mới)
+apply("AX")     undo=["A",""]    current="AX"  redo=[]  (new branch)
 ~~~
 
-Các thao tác:
+Operations:
 
 ~~~java
 void apply(String next) {
@@ -833,17 +833,17 @@ boolean redo() {
 }
 ~~~
 
-Đây là **snippets** trong class có fields `text`, `undo` và `redo`. Chương trình hoàn chỉnh có class này trong mục 19.
+These are **snippets** inside a class with fields `text`, `undo`, and `redo`. The complete program includes this class in Section 19.
 
-**Điểm thiết kế:** Khi không thể undo/redo, trả false là phù hợp với hành vi UI bình thường. Không nhất thiết ném exception. Khi `apply` nhận state giống hiện tại, tránh tạo history entry vô nghĩa.
+**Design point:** When undo/redo cannot proceed, returning `false` fits normal UI behavior. Throwing an exception is unnecessary. When `apply` receives the same state as the current one, avoid creating a meaningless history entry.
 
-### 16.1. Giới hạn của lưu snapshots
+### 16.1. Limitations of Storing Snapshots
 
-Với String nhỏ, lưu toàn bộ state là cách dạy dễ hiểu. Với document khổng lồ, history snapshots có thể tốn memory. Hệ thống production có thể lưu diffs/commands, checkpoints, giới hạn số bước và có transaction/authorization semantics riêng. `ArrayDeque` chỉ cung cấp LIFO, **không tự thực hiện rollback của database, file, network side effects**.
+For small strings, storing full state is easy to teach. For huge documents, history snapshots can consume significant memory. Production systems may store diffs/commands, checkpoints, step limits, and separate transaction/authorization semantics. `ArrayDeque` only provides LIFO; it **does not automatically roll back database, file, or network side effects**.
 
-## 17. Manual bounded queue cho ứng dụng một thread
+## 17. Manual Bounded Queue for Single-Threaded Applications
 
-`new ArrayDeque<>(2)` không đặt max 2. Muốn hard bound tự quản lý ở app đơn luồng:
+`new ArrayDeque<>(2)` does not enforce a max of 2. To enforce a self-managed hard bound in a single-threaded app:
 
 ~~~java
 final class SingleThreadBoundedQueue<E> {
@@ -868,7 +868,7 @@ final class SingleThreadBoundedQueue<E> {
 }
 ~~~
 
-Đây là snippet yêu cầu imports `ArrayDeque`, `Queue`, `Objects`. Ví dụ với max=2:
+This snippet requires imports for `ArrayDeque`, `Queue`, and `Objects`. Example with `max=2`:
 
 ~~~text
 offer(J1) -> true     [J1]
@@ -878,21 +878,21 @@ poll()    -> J1       [J2]
 offer(J3) -> true     [J2, J3]
 ~~~
 
-**Quan trọng:** Check `pending.size()<max` và `pending.offer(value)` là **hai thao tác riêng**. Nếu hai producer threads cùng truy cập, cả hai có thể thấy còn chỗ và enqueue, vượt limit. Ngoài race trên limit, `ArrayDeque` bản thân không thread-safe. Đừng dùng wrapper này trong nhiều threads nếu không có cơ chế đồng bộ atomic và visibility đầy đủ.
+**Important:** Checking `pending.size()<max` and calling `pending.offer(value)` are **two separate operations**. If two producer threads access concurrently, both may see room available and enqueue, exceeding the limit. Beyond the limit race, `ArrayDeque` itself is not thread-safe. Do not use this wrapper across multiple threads without atomic synchronization and full memory visibility.
 
-## 18. Nếu cần queue đa luồng, chọn đúng collection
+## 18. When a Multi-Threaded Queue Is Needed, Choose the Right Collection
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Queue FIFO một thread | `ArrayDeque` như `Queue` |
-| Stack LIFO một thread | `ArrayDeque` như `Deque` |
-| Deque concurrent không blocking | `ConcurrentLinkedDeque` |
-| Queue FIFO concurrent có fixed capacity | `ArrayBlockingQueue` |
-| Deque concurrent có bounded capacity | `LinkedBlockingDeque<>(capacity)` |
-| FIFO concurrent không giới hạn logic | `ConcurrentLinkedQueue` hoặc `LinkedBlockingQueue` theo semantics |
-| Queue priority thay FIFO | `PriorityQueue` hoặc `PriorityBlockingQueue` tùy concurrency |
+| Single-threaded FIFO queue | `ArrayDeque` as `Queue` |
+| Single-threaded LIFO stack | `ArrayDeque` as `Deque` |
+| Non-blocking concurrent deque | `ConcurrentLinkedDeque` |
+| Fixed-capacity concurrent FIFO queue | `ArrayBlockingQueue` |
+| Bounded-capacity concurrent deque | `LinkedBlockingDeque<>(capacity)` |
+| Logically unbounded concurrent FIFO | `ConcurrentLinkedQueue` or `LinkedBlockingQueue` depending on semantics |
+| Priority queue instead of FIFO | `PriorityQueue` or `PriorityBlockingQueue` depending on concurrency |
 
-`LinkedBlockingDeque<String> queue = new LinkedBlockingDeque<>(2)` khác `new ArrayDeque<>(2)`: với LinkedBlockingDeque, **2 là maximum capacity thật**. Ví dụ:
+`LinkedBlockingDeque<String> queue = new LinkedBlockingDeque<>(2)` differs from `new ArrayDeque<>(2)`: with `LinkedBlockingDeque`, **2 is a real maximum capacity**. Example:
 
 ~~~java
 java.util.concurrent.BlockingDeque<String> queue =
@@ -900,15 +900,15 @@ java.util.concurrent.BlockingDeque<String> queue =
 
 System.out.println(queue.offerLast("A")); // true
 System.out.println(queue.offerLast("B")); // true
-System.out.println(queue.offerLast("C")); // false, đã đầy.
+System.out.println(queue.offerLast("C")); // false, full.
 System.out.println(queue.pollFirst());     // A
 ~~~
 
-Ngoài `offerLast/pollFirst`, blocking deque hỗ trợ `putLast` (có thể chờ khi đầy), `takeFirst` (chờ khi trống), và overload timeout. Thiết kế cancellation/interrupt/shutdown và backpressure rõ ràng; tránh consumer kẹt vô hạn ở `takeFirst` khi producers đã dừng.
+Besides `offerLast/pollFirst`, a blocking deque supports `putLast` (can wait when full), `takeFirst` (waits when empty), and timed overloads. Design cancellation/interruption/shutdown and backpressure explicitly; avoid consumers hanging indefinitely in `takeFirst` after producers have stopped.
 
-**Không coi ConcurrentLinkedDeque là blocking deque.** Nó thread-safe nhưng không cung cấp cùng blocking/backpressure semantics như LinkedBlockingDeque.
+**Do not treat `ConcurrentLinkedDeque` as a blocking deque.** It is thread-safe, but it does not provide the same blocking/backpressure semantics as `LinkedBlockingDeque`.
 
-## 19. Chương trình đầy đủ #3: undo/redo và bounded queues
+## 19. Complete Program #3: Undo/Redo and Bounded Queues
 
 ### 19.1. Source: DequeWorkflowsDemo.java
 
@@ -1042,14 +1042,14 @@ public final class DequeWorkflowsDemo {
 }
 ~~~
 
-### 19.2. Compile và stdout
+### 19.2. Compile and Stdout
 
 ~~~sh
 javac --release 17 DequeWorkflowsDemo.java
 java DequeWorkflowsDemo
 ~~~
 
-Chạy thật trên JDK24 với Java17 source compatibility. **Stdout chính xác 14 dòng:**
+Run on JDK 24 with Java 17 source compatibility. **Exact stdout 14 lines:**
 
 ~~~text
 EDIT after two changes: 'AB'
@@ -1068,19 +1068,19 @@ BLOCKING deque FIFO after slot reuse: [J2, J3]
 ALL workflow assertions passed: true
 ~~~
 
-### 19.3. Phạm vi đã được xác minh
+### 19.3. Verified Scope
 
-- Undo/redo cập nhật đúng trạng thái và clear redo khi tạo một nhánh edit mới.
-- Gọi apply với cùng state không tạo thêm undo entry.
-- Manual size-bound wrapper từ chối chèn thứ ba khi max=2 trong code **đơn luồng**.
-- Bounded `LinkedBlockingDeque` trả false khi đầy và nhận lại phần tử sau khi có slot.
-- Bài kiểm `LinkedBlockingDeque` là basic semantic test, **không phải multi-thread stress test**.
-- Không có file ngoài/JAR thư viện ngoài hoặc server cần chạy kèm.
+- Undo/redo updates state properly and clears `redo` when creating a new edit branch.
+- Calling `apply` with the same state does not add an undo entry.
+- The manual size-bound wrapper rejects the third insertion when `max=2` in **single-threaded** code.
+- Bounded `LinkedBlockingDeque` returns `false` when full and accepts another element once a slot opens.
+- The `LinkedBlockingDeque` check is a basic semantic test, **not a multi-threaded stress test**.
+- No external files/third-party JARs or companion servers are required.
 
-## 20. Chọn cấu trúc khi triển khai thật
+## 20. Choosing a Structure in Real Implementations
 
 ~~~text
-Bài toán lấy element nào trước?
+Which element should be retrieved first?
              |
       +------+------+
       |             |
@@ -1093,161 +1093,161 @@ Single thread?    Single thread?
    /    \            /     \
   yes   no          yes     no
    |     |            |       |
-ArrayDeque  cần bounded?  ArrayDeque  concurrency-aware design
+ArrayDeque  need bounded?  ArrayDeque  concurrency-aware design
             /      \
            yes      no
             |        |
  ArrayBlockingQueue  ConcurrentLinkedQueue /
- hoặc LinkedBlockingDeque  LinkedBlockingQueue
+ or LinkedBlockingDeque  LinkedBlockingQueue
 ~~~
 
-Đây là cây lựa chọn minh họa. Nếu cần deque concurrent **hai đầu**, dùng `ConcurrentLinkedDeque` hoặc `LinkedBlockingDeque` tùy cần blocking/capacity bound. Nếu chỉ làm DFS bằng một method trong một thread, `new ArrayDeque<>()` là lựa chọn đơn giản và hiện hành.
+This is an illustrative decision tree. If you need a **two-ended** concurrent deque, use `ConcurrentLinkedDeque` or `LinkedBlockingDeque` depending on whether you need blocking/capacity bounds. If you only need DFS inside a single-threaded method, `new ArrayDeque<>()` is the simple, modern choice.
 
-**Thứ tự ra quyết định đúng:** semantics FIFO/LIFO → empty/null contract → đồng bộ hay một thread → giới hạn dung lượng/backpressure → benchmark nếu thực sự cần tối ưu.
+**Proper decision order:** FIFO/LIFO semantics → empty/null contract → concurrent or single-threaded → capacity limit/backpressure → benchmark if optimization is actually needed.
 
-## 21. Test matrix thực tế
+## 21. Practical Test Matrix
 
-| Test | Thiết lập | Mong đợi |
+| Test | Setup | Expected |
 | --- | --- | --- |
-| FIFO order | Offer A, B, C rồi poll | A, B, C |
-| FIFO peek | Peek trước poll | Không giảm size |
-| FIFO empty | Poll rỗng | null |
-| FIFO empty exception | Remove rỗng | `NoSuchElementException` |
-| LIFO order | Push 1, 2, 3 rồi pop | 3, 2, 1 |
-| LIFO empty | Pop rỗng | `NoSuchElementException` |
-| Deque endpoints | addFirst/addLast | Đúng thứ tự đầu/cuối |
-| Deque inspection | peekFirst/peekLast | Hai đầu chính xác |
-| Reverse iterator | descendingIterator | Ngược thứ tự |
+| FIFO order | Offer A, B, C then poll | A, B, C |
+| FIFO peek | Peek before poll | Does not reduce size |
+| FIFO empty | Poll empty | null |
+| FIFO empty exception | Remove empty | `NoSuchElementException` |
+| LIFO order | Push 1, 2, 3 then pop | 3, 2, 1 |
+| LIFO empty | Pop empty | `NoSuchElementException` |
+| Deque endpoints | addFirst/addLast | Correct front/back order |
+| Deque inspection | peekFirst/peekLast | Both ends accurate |
+| Reverse iterator | descendingIterator | Reverse order |
 | Null insertion | offer(null), push(null) | `NullPointerException` |
 | Capacity | ArrayDeque<>(2), 128 inserts | Size 128 |
-| Iterator remove | Xóa bằng iterator | Không fail-fast sai cách |
-| Equality | Hai ArrayDeque cùng data | Không tự value-equal theo List |
-| BFS order | Adjacency cụ thể | [0,1,2,3,4,5,6,7] |
-| BFS shortest | 0→7 graph không trọng số | [0,2,5,7] |
-| BFS seen | Mark khi enqueue | Không enqueue trùng đỉnh |
-| DFS order | Push neighbor đảo | [0,1,3,6,7,4,2,5] |
-| DFS cycle | Graph có chu trình | Có visited guard |
+| Iterator remove | Remove via iterator | No spurious fail-fast |
+| Equality | Two ArrayDeques with same data | Not automatically value-equal like List |
+| BFS order | Specific adjacency | [0,1,2,3,4,5,6,7] |
+| BFS shortest | 0→7 unweighted graph | [0,2,5,7] |
+| BFS seen | Mark on enqueue | No duplicate vertex enqueues |
+| DFS order | Push neighbors reversed | [0,1,3,6,7,4,2,5] |
+| DFS cycle | Cyclic graph | Visited guard present |
 | Brackets good | a{b[c](d)} | true |
 | Brackets crossed | ([)] | false |
 | Brackets incomplete | (() | false |
-| Sliding max | k=3, input đã cho | [3,3,5,5,6,7] |
+| Sliding max | k=3, given input | [3,3,5,5,6,7] |
 | Sliding max bounds | k=0 | `IllegalArgumentException` |
-| Undo | Undo edit gần nhất | Trạng thái cũ |
-| Redo | Redo sau undo | Trạng thái mới |
-| Undo branching | Edit mới sau undo | Redo bị clear |
-| No-op edit | Apply cùng text | History depth không đổi |
+| Undo | Undo latest edit | Previous state |
+| Redo | Redo after undo | Newer state |
+| Undo branching | New edit after undo | Redo cleared |
+| No-op edit | Apply same text | History depth unchanged |
 | Manual bound | Max 2, offer 3 | false |
-| Manual slot reuse | Poll rồi offer | Đúng FIFO |
-| Blocking bound | LinkedBlockingDeque(2) đầy | offerLast trả false |
-| Blocking slot reuse | Poll rồi offer | Đúng FIFO |
-| Concurrency | Nhiều producers | Không dùng ArrayDeque unsynchronized |
-| Shutdown | Blocking consumers | Có cancellation/interruption policy |
-| Java17 compile | `javac --release 17` | Cả ba ví dụ chạy |
-| API note | Java SE26/17 docs | Không dùng API legacy làm giải pháp mới |
+| Manual slot reuse | Poll then offer | Correct FIFO |
+| Blocking bound | Full LinkedBlockingDeque(2) | offerLast returns false |
+| Blocking slot reuse | Poll then offer | Correct FIFO |
+| Concurrency | Multiple producers | Do not use unsynchronized ArrayDeque |
+| Shutdown | Blocking consumers | Explicit cancellation/interruption policy |
+| Java 17 compile | `javac --release 17` | All three examples run |
+| API note | Java SE 26/17 docs | Do not use legacy APIs as new solutions |
 
-### 21.1. Kiểm thử gì chưa làm?
+### 21.1. What Was Not Tested?
 
-Bài đã kiểm các chức năng ở trên bằng chương trình Java thật. Nó **không** kiểm benchmark throughput thực tế, multi-thread stress test cho `LinkedBlockingDeque` hay latency dưới load. Với production work queue, cần thêm tests đồng thời, shutdown/cancel, timeout, duplicate-job và metrics.
+This lesson verified the behaviors above using real Java programs. It did **not** run real throughput benchmarks, multi-threaded stress tests for `LinkedBlockingDeque`, or latency tests under load. For a production work queue, add concurrency, shutdown/cancel, timeout, duplicate-job, and metrics tests.
 
-## 22. Bài tập có đáp án định hướng
+## 22. Exercises with Guided Answers
 
-**Bài 1: FIFO.** Khởi tạo `Queue<String>`, chèn `email`, `billing`, `report` rồi poll đến hết. Kỳ vọng thứ tự `email → billing → report`. Vì sao dùng `push` làm sai thứ tự?
+**Exercise 1: FIFO.** Create a `Queue<String>`, insert `email`, `billing`, `report`, then poll until empty. Expected order: `email → billing → report`. Why does using `push` break the order?
 
-**Bài 2: LIFO.** Push `v1`, `v2`, `v3` rồi pop. Kỳ vọng `v3 → v2 → v1`. Dùng `peek` trước pop để xác nhận không xóa đỉnh.
+**Exercise 2: LIFO.** Push `v1`, `v2`, `v3`, then pop. Expected: `v3 → v2 → v1`. Use `peek` before `pop` to confirm the top is not removed.
 
-**Bài 3: Đảo chuỗi ASCII.** Push từng char trong `JAVA` rồi pop để tạo `AVAJ`. Với Unicode có surrogate pairs hoặc grapheme clusters, cần thiết kế theo code points/graphemes; đảo từng `char` đơn giản có thể phá text.
+**Exercise 3: Reverse an ASCII string.** Push each `char` of `JAVA`, then pop to produce `AVAJ`. For Unicode with surrogate pairs or grapheme clusters, you must design around code points/graphemes; naively reversing individual `char`s can corrupt text.
 
-**Bài 4: Kiểm dấu ngoặc.** `()[]{}` và `([{}])` đúng; `([)]` và `((()` sai. Chứng minh chỉ đếm số dấu mở/đóng không đủ.
+**Exercise 4: Bracket validation.** `()[]{}` and `([{}])` are valid; `([)]` and `((()` are invalid. Show why merely counting opening and closing brackets is insufficient.
 
-**Bài 5: BFS/DFS.** Dùng graph ở mục 11–15, tính cả traversal order và shortest path. Đổi adjacency order rồi dự đoán DFS order; lưu ý BFS shortest distance vẫn đúng nhưng có thể đổi parent nếu có nhiều đường ngắn nhất.
+**Exercise 5: BFS/DFS.** Using the graph in Sections 11–15, compute both traversal order and shortest path. Change the adjacency order and predict the DFS order; note that BFS shortest distance remains valid, though `parent` may change if multiple shortest paths exist.
 
-**Bài 6: Sliding max.** Dùng dãy `[4,2,12,3,8,7]` với k=2. Kết quả phải là `[4,12,12,8,8]`. Tại sao cần lưu **indices** trong deque?
+**Exercise 6: Sliding max.** Use `[4,2,12,3,8,7]` with `k=2`. The result must be `[4,12,12,8,8]`. Why is it necessary to store **indices** in the deque?
 
-**Bài 7: Bounded queue.** Chứng minh `new ArrayDeque<Integer>(1)` có thể chứa 50 phần tử. Sau đó tạo wrapper max=10 và giải thích race khi hai threads cùng đọc size=9 rồi chèn.
+**Exercise 7: Bounded queue.** Demonstrate that `new ArrayDeque<Integer>(1)` can hold 50 elements. Then create a `max=10` wrapper and explain the race when two threads concurrently read `size=9` and insert.
 
-**Bài 8: Undo/redo.** Làm chuỗi `"" → "a" → "ab"`, undo về `"a"`, apply `"ax"`. Kiểm redo không còn. Làm sao giới hạn history tối đa 100 steps mà vẫn giữ đúng thứ tự?
+**Exercise 8: Undo/redo.** Perform `"" → "a" → "ab"`, undo to `"a"`, apply `"ax"`. Verify `redo` is empty. How do you cap history at 100 steps while preserving order?
 
-**Bài 9: Chọn collection.** Một HTTP server có nhiều producer threads và một consumer đang đợi jobs. Bạn cần 1.000 slots, từ chối quá tải thay vì tăng memory vô hạn. Tại sao `ArrayDeque(1000)` không đáp ứng? Một lựa chọn là `ArrayBlockingQueue<>(1000)` hoặc `LinkedBlockingDeque<>(1000)` với offer và metrics.
+**Exercise 9: Choosing a collection.** An HTTP server has multiple producer threads and one consumer waiting for jobs. You need 1,000 slots and must reject overload instead of growing memory unboundedly. Why does `ArrayDeque(1000)` fail to meet this? Options include `ArrayBlockingQueue<>(1000)` or `LinkedBlockingDeque<>(1000)` with `offer` and metrics.
 
-**Bài 10: Xử lý empty.** Nêu lúc nào nên chọn `poll` và lúc nào chọn `remove/pop`. Nếu queue rỗng là trạng thái bình thường, đừng dùng exception làm control flow thường xuyên.
+**Exercise 10: Handling empty.** State when to choose `poll` and when to choose `remove/pop`. If an empty queue is a normal state, do not use exceptions for routine control flow.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. ArrayDeque là FIFO hay LIFO?** Cả hai, tùy methods bạn dùng.
+**1. Is ArrayDeque FIFO or LIFO?** Both, depending on the methods you use.
 
-**2. Queue lấy ở đầu hay cuối?** Thêm cuối, lấy đầu.
+**2. Does a Queue insert at the front or back?** Insert at back, remove from front.
 
-**3. Stack push và pop ở đâu?** Đều ở đầu.
+**3. Where does a Stack push and pop?** Both at the front.
 
-**4. `push(e)` tương đương method nào?** `addFirst(e)`.
+**4. Which method is `push(e)` equivalent to?** `addFirst(e)`.
 
-**5. `pop()` tương đương method nào?** `removeFirst()`.
+**5. Which method is `pop()` equivalent to?** `removeFirst()`.
 
-**6. `offer(e)` tương đương method nào?** `offerLast(e)`.
+**6. Which method is `offer(e)` equivalent to?** `offerLast(e)`.
 
-**7. `poll()` tương đương method nào?** `pollFirst()`.
+**7. Which method is `poll()` equivalent to?** `pollFirst()`.
 
-**8. `peek()` đọc đầu hay cuối?** Đầu, cả queue và stack view.
+**8. Does `peek()` read the front or back?** The front, in both queue and stack views.
 
-**9. Queue rỗng poll cho kết quả gì?** null.
+**9. What does `poll` return on an empty queue?** `null`.
 
-**10. Stack rỗng pop cho kết quả gì?** `NoSuchElementException`.
+**10. What does `pop` do on an empty stack?** Throws `NoSuchElementException`.
 
-**11. Có được offer(null) không?** Không, ném `NullPointerException`.
+**11. Can you call `offer(null)`?** No, it throws `NullPointerException`.
 
-**12. Constructor ArrayDeque(2) có cố định size=2 không?** Không, là capacity hint.
+**12. Does `ArrayDeque(2)` fix size=2?** No, it is a capacity hint.
 
-**13. ArrayDeque có thread-safe không?** Không.
+**13. Is ArrayDeque thread-safe?** No.
 
-**14. ArrayDeque có get(index) không?** Không.
+**14. Does ArrayDeque have `get(index)`?** No.
 
-**15. Hầu hết endpoint operations là O(1)?** O(1) amortized cho phần lớn operations ở đầu/cuối.
+**15. Are most endpoint operations O(1)?** O(1) amortized for most head/tail operations.
 
-**16. contains(value) là O(1)?** Không, O(n) với ArrayDeque.
+**16. Is `contains(value)` O(1)?** No, O(n) on `ArrayDeque`.
 
-**17. remove() và remove(Object) giống nhau?** Không; remove() xóa đầu, remove(Object) tìm element.
+**17. Are `remove()` and `remove(Object)` the same?** No; `remove()` removes the head, `remove(Object)` searches for the element.
 
-**18. Fail-fast iterator có đảm bảo phát hiện mọi concurrent bug?** Không; best effort.
+**18. Is a fail-fast iterator guaranteed to catch every concurrency bug?** No; best effort only.
 
-**19. Dùng ArrayDeque làm BFS như thế nào?** `Queue<Integer>` với offer/poll.
+**19. How is ArrayDeque used for BFS?** `Queue<Integer>` with `offer`/`poll`.
 
-**20. Dùng ArrayDeque làm DFS như thế nào?** `Deque<Integer>` với push/pop.
+**20. How is ArrayDeque used for DFS?** `Deque<Integer>` with `push`/`pop`.
 
-**21. BFS trong unweighted graph tìm gì?** Shortest path theo số cạnh từ nguồn tới đỉnh reachable.
+**21. What does BFS find in an unweighted graph?** Shortest path by edge count from the source to reachable vertices.
 
-**22. Sliding-window maximum lưu gì trong deque?** Các indices ứng viên.
+**22. What does sliding-window maximum store in the deque?** Candidate indices.
 
-**23. Undo/redo cần mấy stack trong ví dụ?** Hai stack.
+**23. How many stacks are needed for undo/redo in the example?** Two stacks.
 
-**24. Khi edit mới sau undo cần làm gì?** Xóa redo history.
+**24. What must be done on a new edit after undo?** Clear the redo history.
 
-**25. Manual bounded ArrayDeque size-check có dùng đa luồng được không?** Không nếu không có đồng bộ atomic; ArrayDeque cũng không thread-safe.
+**25. Can a manual size-check bounded ArrayDeque be used multi-threaded?** Not without atomic synchronization; `ArrayDeque` is also not thread-safe.
 
-**26. LinkedBlockingDeque<>(2) có capacity limit thật không?** Có.
+**26. Does `LinkedBlockingDeque<>(2)` enforce a real capacity limit?** Yes.
 
-**27. ConcurrentLinkedDeque có blocking semantics không?** Không.
+**27. Does `ConcurrentLinkedDeque` have blocking semantics?** No.
 
-**28. Stack class có bị xóa khỏi Java không?** Không; Deque được khuyến nghị cho LIFO mới.
+**28. Has the `Stack` class been removed from Java?** No; `Deque` is recommended for new LIFO code.
 
-**29. Vì sao không dùng ArrayDeque làm unlimited job queue không giám sát?** Dễ tăng memory, cần backpressure/shutdown.
+**29. Why not use `ArrayDeque` as an unmonitored unlimited job queue?** Easy to grow memory unboundedly; backpressure and shutdown are needed.
 
-**30. Ghi nhớ cốt lõi?** **FIFO offerLast/pollFirst; LIFO push/pop; xử lý empty và null rõ ràng; ArrayDeque không bounded, không thread-safe.**
+**30. Core takeaway?** **FIFO `offerLast/pollFirst`; LIFO `push/pop`; handle empty and `null` explicitly; `ArrayDeque` is neither bounded nor thread-safe.**
 
-## 24. Kết luận và tài liệu hiện hành
+## 24. Conclusion and Current Documentation
 
-`ArrayDeque<E>` là một giải pháp **hiện đại, đơn giản và hiệu quả** cho queue/stack **trong phạm vi một thread**. Interface `Queue` biểu đạt FIFO, `Deque` biểu đạt stack/hai đầu. Những thuật toán như BFS, DFS, dấu ngoặc và sliding window cho thấy việc chọn thao tác đầu/cuối ảnh hưởng trực tiếp tới tính đúng đắn.
+`ArrayDeque<E>` is a **modern, simple, and efficient** solution for queues/stacks **within a single thread**. The `Queue` interface expresses FIFO, while `Deque` expresses stack/double-ended usage. Algorithms such as BFS, DFS, bracket checking, and sliding window show how choosing head/tail operations directly affects correctness.
 
-Ba chương trình `ArrayDequeWorkshop.java`, `DequeAlgorithmsDemo.java` và `DequeWorkflowsDemo.java` đã được biên dịch bằng `javac --release 17` và chạy trên JDK24 với tổng cộng **44 dòng output được kiểm chứng** (19 + 11 + 14). Bài không nhầm capacity hint thành giới hạn, không khẳng định thread safety và không dùng Stack legacy làm lựa chọn mới.
+The three programs `ArrayDequeWorkshop.java`, `DequeAlgorithmsDemo.java`, and `DequeWorkflowsDemo.java` were compiled with `javac --release 17` and executed on JDK 24 with a total of **44 verified output lines** (19 + 11 + 14). This lesson does not mistake a capacity hint for a bound, does not claim thread safety, and does not use legacy `Stack` as a new choice.
 
-**Tóm tắt ngắn:** Queue = vào cuối, ra đầu; Stack = vào đầu, ra đầu; deque cho phép cả hai đầu. Không chèn null. Đừng phụ thuộc fail-fast để đồng bộ. Nếu có nhiều producers/consumers, dùng đúng concurrent collection và policy backpressure thay vì chia sẻ ArrayDeque không đồng bộ.
+**Brief summary:** Queue = in at the back, out from the front; Stack = in at the front, out from the front; deque allows both ends. Never insert `null`. Do not rely on fail-fast for synchronization. If there are multiple producers/consumers, choose an appropriate concurrent collection and backpressure policy rather than sharing an unsynchronized `ArrayDeque`.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Oracle Java SE 26 — ArrayDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayDeque.html): mảng tự mở rộng, null, concurrency, complexity và iterator.
-- [Oracle Java SE 26 — Deque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Deque.html): method mappings FIFO/LIFO, two-ended operations, legacy Stack recommendation.
-- [Oracle Java SE 26 — Queue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Queue.html): offer/add, poll/remove, peek/element.
+- [Oracle Java SE 26 — ArrayDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayDeque.html): resizable array, `null`, concurrency, complexity, and iterators.
+- [Oracle Java SE 26 — Deque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Deque.html): FIFO/LIFO method mappings, two-ended operations, legacy `Stack` recommendation.
+- [Oracle Java SE 26 — Queue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Queue.html): `offer/add`, `poll/remove`, `peek/element`.
 - [Oracle Java SE 26 — LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html): bounded concurrent double-ended queue.
 - [Oracle Java SE 26 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded blocking FIFO queue.
 - [Oracle Java SE 26 — ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html): lock-free concurrent deque.
-- [Oracle Java SE 26 — Iterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Iterator.html): iteration và remove contract.
-- [Oracle Java SE 17 — ArrayDeque](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayDeque.html): xác nhận tương thích API Java 17.
+- [Oracle Java SE 26 — Iterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Iterator.html): iteration and `remove` contract.
+- [Oracle Java SE 17 — ArrayDeque](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayDeque.html): confirmation of Java 17 API compatibility.

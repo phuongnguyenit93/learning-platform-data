@@ -1,44 +1,44 @@
-# Class, Method, Constructor và Field: metadata cần thiết cho lời gọi động
+# Class, Method, Constructor, and Field: Required Metadata for Dynamic Invocation
 
-> **Bối cảnh học tập:** Bài thuộc chương **Hợp đồng reflection** của module `JAVA_VERSION_JAVA18`. Trong nhóm kiến thức Java 18 còn hữu ích trên JDK hiện đại, JEP 416 thay đổi cách JDK triển khai *core reflection* dựa trên method handles, nhưng hợp đồng công khai của `Class`, `Method`, `Constructor` và `Field` vẫn là nền tảng để kiểm tra kiểu, tìm thành viên và gọi mã được chọn lúc chạy. Bài này tập trung vào API được hỗ trợ chính thức, cách kiểm chứng metadata, các ngoại lệ và ranh giới truy cập; không dựa vào API nội bộ hay hành vi legacy.
+> **Learning context:** This lesson belongs to the **Reflection Contracts** chapter of the `JAVA_VERSION_JAVA18` module. Among the Java 18 topics that remain useful on modern JDKs, JEP 416 changed how the JDK implements *core reflection* based on method handles, but the public contracts of `Class`, `Method`, `Constructor`, and `Field` remain the foundation for checking types, finding members, and invoking code selected at runtime. This lesson focuses on officially supported APIs, how to verify metadata, exceptions, and access boundaries; it does not rely on internal APIs or legacy behavior.
 
-## 1. Reflection cần những metadata nào?
+## 1. What metadata does Reflection need?
 
-Trong lời gọi thông thường, trình biên dịch thường biết lớp, constructor và phương thức:
+In a normal invocation, the compiler typically knows the class, constructor, and method:
 
 ~~~java
-GreetingService service = new GreetingService("Xin chào");
+GreetingService service = new GreetingService("Hello");
 String result = service.greet("Java");
 ~~~
 
-Với **lời gọi động**, tên lớp hoặc tên phương thức có thể đến từ cấu hình, framework, cơ chế plugin hoặc hệ thống ánh xạ dữ liệu lúc chạy. Khi đó ứng dụng cần trả lời từng câu hỏi trước khi thực thi:
+With **dynamic invocation**, the class name or method name may come from configuration, a framework, a plugin mechanism, or a runtime data mapping system. In that case, the application needs to answer each question before execution:
 
-1. **Đây là kiểu nào?** — `Class<?>`.
-2. **Tạo đối tượng bằng constructor nào?** — `Constructor<?>`.
-3. **Gọi phương thức nào, với chữ ký tham số nào?** — `Method`.
-4. **Đọc hoặc ghi trường dữ liệu nào, thuộc kiểu gì?** — `Field`.
-5. **Thành viên có thể truy cập từ vị trí gọi hiện tại không?** — modifier, quy tắc truy cập Java và ranh giới module.
+1. **What type is this?** — `Class<?>`.
+2. **Which constructor should create the object?** — `Constructor<?>`.
+3. **Which method should be called, with what parameter signature?** — `Method`.
+4. **Which field should be read or written, and of what type?** — `Field`.
+5. **Is the member accessible from the current call site?** — modifiers, Java access rules, and module boundaries.
 
-Bốn đối tượng trên đại diện cho metadata runtime; bản thân việc lấy `Method` hay `Field` **không thực thi** phương thức hoặc đọc giá trị trường. Hành vi bắt đầu khi gọi `newInstance`, `invoke`, `get` hoặc `set`.
+The four objects above represent runtime metadata; merely obtaining a `Method` or `Field` **does not execute** the method or read the field value. Behavior begins when calling `newInstance`, `invoke`, `get`, or `set`.
 
-| Thành phần | Metadata thường dùng | Hành động phản chiếu |
+| Component | Commonly used metadata | Reflective action |
 |---|---|---|
-| `Class<?>` | Tên kiểu, kiểu cha, interface, modifier, phương thức/constructor/field | Tìm và kiểm chứng thành viên |
-| `Constructor<?>` | Danh sách kiểu tham số, modifier, annotation, varargs | `newInstance(args...)` |
-| `Method` | Tên, kiểu trả về, danh sách kiểu tham số, modifier, annotation | `invoke(target, args...)` |
-| `Field` | Tên trường, kiểu trường, modifier, annotation | `get(target)`, `set(target, value)` |
+| `Class<?>` | Type name, superclass, interfaces, modifiers, methods/constructors/fields | Finding and verifying members |
+| `Constructor<?>` | Parameter type list, modifiers, annotations, varargs | `newInstance(args...)` |
+| `Method` | Name, return type, parameter type list, modifiers, annotations | `invoke(target, args...)` |
+| `Field` | Field name, field type, modifiers, annotations | `get(target)`, `set(target, value)` |
 
-**Giới hạn hợp đồng:** Reflection cho phép tìm và sử dụng các thành viên mà chương trình được quyền truy cập. Việc tìm thấy một thành viên trong metadata không tự động cấp quyền sử dụng nó.
+**Contract limitation:** Reflection allows finding and using members that the program has permission to access. Finding a member in metadata does not automatically grant permission to use it.
 
-## 2. `Class<?>`: điểm bắt đầu để chọn đúng kiểu runtime
+## 2. `Class<?>`: the starting point to choose the right runtime type
 
-Mỗi đối tượng Java có thể cung cấp `Class<?>` qua `getClass()`. Với kiểu đã biết lúc biên dịch, dùng `SomeType.class`. Nếu chỉ có tên kiểu ở thời điểm chạy, dùng `Class.forName(...)`.
+Every Java object can provide its `Class<?>` via `getClass()`. For a type known at compile time, use `SomeType.class`. If only the type name is available at runtime, use `Class.forName(...)`.
 
 ~~~java
 Class<String> known = String.class;
 Class<?> actual = "hello".getClass();
 
-// Trì hoãn khởi tạo lớp khi chỉ cần xem metadata:
+// Defer class initialization when only inspecting metadata:
 Class<?> loaded = Class.forName(
         "java.util.ArrayList",
         false,
@@ -46,20 +46,20 @@ Class<?> loaded = Class.forName(
 );
 ~~~
 
-Tham số `false` trong overload ba đối số yêu cầu không khởi tạo lớp do chính lời gọi `Class.forName` này. Nếu tiếp tục tạo instance, đọc/ghi static field hoặc gọi static method, quy tắc khởi tạo lớp của Java vẫn được áp dụng. Overload `Class.forName(String)` thông thường yêu cầu khởi tạo lớp.
+The `false` argument in the three-argument overload requests not initializing the class as a result of this `Class.forName` call itself. If you subsequently create an instance, read/write a static field, or call a static method, Java's class initialization rules still apply. The standard `Class.forName(String)` overload requests class initialization.
 
-Các nhóm metadata hữu ích:
+Useful metadata groups:
 
-| API | Mục đích | Lưu ý |
+| API | Purpose | Notes |
 |---|---|---|
-| `getName()` | Tên binary của lớp | Lớp lồng nhau thường có ký tự `$`, ví dụ `Outer$Inner` |
-| `getSimpleName()` / `getPackageName()` | Tên đơn giản / package | Tên đơn giản có thể rỗng ở một số kiểu vô danh |
-| `isInterface()`, `isEnum()`, `isRecord()` | Phân loại kiểu | `isRecord()` là API hiện đại, có thể dùng khi xử lý record |
-| `getSuperclass()`, `getInterfaces()` | Quan hệ kiểu | Kết quả phụ thuộc loại `Class` đang xét |
-| `isAssignableFrom(other)` | Kiểm tra có thể gán kiểu `other` vào kiểu nhận hay không | Hữu ích khi nạp plugin hoặc implementation |
-| `getModifiers()` | Bit mask modifier của kiểu | Giải mã với `java.lang.reflect.Modifier` |
+| `getName()` | Binary name of the class | Nested classes typically contain `$`, e.g., `Outer$Inner` |
+| `getSimpleName()` / `getPackageName()` | Simple name / package | Simple name may be empty for some anonymous types |
+| `isInterface()`, `isEnum()`, `isRecord()` | Type classification | `isRecord()` is a modern API, usable when handling records |
+| `getSuperclass()`, `getInterfaces()` | Type relationships | Result depends on the `Class` being inspected |
+| `isAssignableFrom(other)` | Checks whether type `other` can be assigned to the receiving type | Useful when loading plugins or implementations |
+| `getModifiers()` | Modifier bit mask of the type | Decoded with `java.lang.reflect.Modifier` |
 
-Ví dụ kiểm tra hợp đồng kiểu trước khi cho phép tạo một đối tượng:
+Example of checking a type contract before allowing object creation:
 
 ~~~java
 Class<?> candidate = Class.forName(className);
@@ -69,79 +69,79 @@ if (!TaskHandler.class.isAssignableFrom(candidate)) {
 }
 ~~~
 
-`TaskHandler` trong ví dụ trên là interface ứng dụng tự định nghĩa. Việc kiểm tra bằng `isAssignableFrom` giúp ngăn lỗi ép kiểu sau khi nạp, nhưng **không thay thế** chính sách tin cậy hoặc allowlist đối với class name đến từ nguồn không tin cậy.
+`TaskHandler` in the example above is an application-defined interface. Checking with `isAssignableFrom` helps prevent cast errors after loading, but **does not replace** a trust policy or allowlist for class names coming from untrusted sources.
 
-### Kiểu `Class` và generic
+### The `Class` type and generics
 
-`Class<?>` biểu thị một kiểu runtime, **không** mang thông tin của mọi type argument tại nơi sử dụng. Chẳng hạn, `List<String>` và `List<Integer>` cùng có runtime class của `ArrayList` khi đối tượng là `ArrayList`. Nếu cần xem khai báo generic, sử dụng các API trả về `Type` như `getGenericSuperclass()`, `Method.getGenericParameterTypes()`; không suy luận rằng có thể khôi phục type argument của mọi object.
+`Class<?>` represents a runtime type and **does not** carry information about every type argument at the use site. For example, `List<String>` and `List<Integer>` share the same runtime class of `ArrayList` when the object is an `ArrayList`. If you need to inspect generic declarations, use APIs that return `Type` such as `getGenericSuperclass()` or `Method.getGenericParameterTypes()`; do not assume you can recover the type arguments of every object.
 
-`int.class`, `String[].class` và `void.class` cũng là các đối tượng `Class`, nhưng không phải tất cả đều biểu diễn kiểu có thể khởi tạo bằng constructor.
+`int.class`, `String[].class`, and `void.class` are also `Class` objects, though not all of them represent types that can be instantiated via a constructor.
 
-## 3. Tìm thành viên: phân biệt `get...` và `getDeclared...`
+## 3. Finding members: distinguishing `get...` and `getDeclared...`
 
-Chọn đúng hàm tìm kiếm là phần quan trọng của hợp đồng reflection.
+Choosing the right lookup method is an essential part of the reflection contract.
 
-| Thành viên | API tìm public, kể cả kế thừa khi phù hợp | API tìm khai báo trực tiếp trên lớp |
+| Member | API for finding public members, including inherited ones when applicable | API for finding members declared directly on the class |
 |---|---|---|
-| Phương thức | `getMethod(name, parameterTypes...)`, `getMethods()` | `getDeclaredMethod(name, parameterTypes...)`, `getDeclaredMethods()` |
+| Method | `getMethod(name, parameterTypes...)`, `getMethods()` | `getDeclaredMethod(name, parameterTypes...)`, `getDeclaredMethods()` |
 | Constructor | `getConstructor(parameterTypes...)`, `getConstructors()` | `getDeclaredConstructor(parameterTypes...)`, `getDeclaredConstructors()` |
 | Field | `getField(name)`, `getFields()` | `getDeclaredField(name)`, `getDeclaredFields()` |
 
-**Phân biệt quan trọng:**
+**Key distinctions:**
 
-- `getMethod` tìm phương thức `public` theo tên và **kiểu tham số**, có xét phương thức được kế thừa. `getDeclaredMethod` chỉ xét phương thức được khai báo bởi lớp đang kiểm tra, kể cả non-public; không tự tra lớp cha.
-- Constructor không được kế thừa. Sự khác nhau giữa `getConstructor` và `getDeclaredConstructor` nằm ở phạm vi constructor public hoặc mọi mức truy cập được khai báo.
-- `getField` có thể tìm public field được kế thừa; `getDeclaredField` tìm field được khai báo trực tiếp.
-- `getDeclared...` trả về metadata kể cả thành viên private, **không có nghĩa** ứng dụng được phép gọi/đọc/ghi thành viên đó.
-- Thứ tự phần tử do các phương thức dạng `getMethods()`, `getDeclaredFields()`... trả về không được bảo đảm theo thứ tự khai báo trong mã nguồn. Nếu cần thứ tự ổn định để sinh schema hoặc tài liệu, hãy tự sắp xếp theo khóa xác định.
+- `getMethod` searches for `public` methods by name and **parameter types**, considering inherited methods. `getDeclaredMethod` only considers methods declared by the class being inspected, including non-public ones; it does not search superclasses automatically.
+- Constructors are not inherited. The difference between `getConstructor` and `getDeclaredConstructor` lies in searching public constructors versus all declared access levels.
+- `getField` can find inherited public fields; `getDeclaredField` searches directly declared fields.
+- `getDeclared...` returns metadata including private members, **which does not mean** the application is permitted to invoke/read/write those members.
+- The element order returned by methods such as `getMethods()`, `getDeclaredFields()`, etc., is not guaranteed to match the declaration order in source code. If a stable order is needed to generate schemas or documentation, sort explicitly by a deterministic key.
 
-Ví dụ tìm đúng overload:
+Example of finding the right overload:
 
 ~~~java
 Method index1 = String.class.getMethod("indexOf", String.class);
 Method index2 = String.class.getMethod("indexOf", String.class, int.class);
 
-// Đây là hai Method khác nhau vì danh sách tham số khác nhau.
+// These are two different Method objects because their parameter lists differ.
 System.out.println(index1.getParameterCount()); // 1
 System.out.println(index2.getParameterCount()); // 2
 ~~~
 
-Không thể chọn một overload chỉ dựa vào tên phương thức. `getMethod("indexOf")` chỉ tìm phiên bản không tham số, và sẽ ném `NoSuchMethodException` nếu không tồn tại.
+You cannot select an overload based solely on the method name. `getMethod("indexOf")` only searches for a no-argument version, and will throw `NoSuchMethodException` if none exists.
 
-## 4. `Method`: từ metadata đến lời gọi động
+## 4. `Method`: from metadata to dynamic invocation
 
-`Method` mô tả một phương thức. Các phép kiểm tra đáng dùng trước `invoke` gồm:
+`Method` describes a method. Useful checks before calling `invoke` include:
 
-| Metadata | API | Vì sao cần |
+| Metadata | API | Why it is needed |
 |---|---|---|
-| Tên và lớp khai báo | `getName()`, `getDeclaringClass()` | Xác định chính xác thành viên |
-| Kiểu tham số | `getParameterTypes()` | Chọn overload, kiểm tra cách truyền đối số |
-| Kiểu trả về | `getReturnType()` | Diễn giải kết quả, tránh ép kiểu sai |
-| Khai báo generic | `getGenericParameterTypes()`, `getGenericReturnType()` | Đọc thông tin kiểu tổng quát tại vị trí khai báo |
-| Modifier | `getModifiers()` và `Modifier.isStatic(...)` | Biết có cần instance làm receiver hay không |
-| Kiểu tham số biến đổi | `isVarArgs()` | Biết đối số cuối được khai báo là varargs |
-| Phương thức do compiler sinh | `isBridge()`, `isSynthetic()` | Tránh nhầm phương thức hỗ trợ compiler với API nghiệp vụ |
-| Annotation | `getAnnotations()`, `getDeclaredAnnotations()` | Đọc cấu hình giữ lại ở runtime |
+| Name and declaring class | `getName()`, `getDeclaringClass()` | Identify the exact member |
+| Parameter types | `getParameterTypes()` | Select overload, verify argument passing |
+| Return type | `getReturnType()` | Interpret result, avoid invalid casts |
+| Generic declaration | `getGenericParameterTypes()`, `getGenericReturnType()` | Read generic type information at the declaration site |
+| Modifiers | `getModifiers()` and `Modifier.isStatic(...)` | Know whether an instance receiver is required |
+| Variable-arity parameter | `isVarArgs()` | Know whether the last parameter is declared as varargs |
+| Compiler-generated methods | `isBridge()`, `isSynthetic()` | Avoid mistaking compiler helper methods for business APIs |
+| Annotations | `getAnnotations()`, `getDeclaredAnnotations()` | Read configuration retained at runtime |
 
-Để gọi một phương thức public trên instance:
+To invoke a public method on an instance:
 
 ~~~java
 Method method = target.getClass().getMethod("greet", String.class);
 Object returned = method.invoke(target, "Java");
 ~~~
 
-Đối với **static method**, truyền `null` ở vị trí receiver:
+For a **static method**, pass `null` as the receiver:
 
 ~~~java
 Method parse = Integer.class.getMethod("parseInt", String.class);
-Object number = parse.invoke(null, "42"); // Integer chứa giá trị 42
+Object number = parse.invoke(null, "42"); // Integer containing value 42
 ~~~
 
-`Method.invoke` trả về `Object`: giá trị primitive được boxing; phương thức trả `void` cho kết quả `null`. Một phép ép kiểu tùy tiện sau khi gọi vẫn có thể ném `ClassCastException`. Với instance method, receiver phải có kiểu phù hợp; truyền `null` làm receiver sẽ thất bại.
+`Method.invoke` returns `Object`: primitive values are boxed; a `void` method returns `null`. An arbitrary cast after invocation can still throw `ClassCastException`. For an instance method, the receiver must have a compatible type; passing `null` as the receiver will fail.
 
-### Hợp đồng ngoại lệ khi gọi phương thức
+### Exception contract when invoking a method
 
-Mã bên trong phương thức được gọi có thể ném exception. `Method.invoke` bọc exception từ lời gọi đích trong `InvocationTargetException`:
+Code inside the invoked method may throw an exception. `Method.invoke` wraps exceptions thrown by the target invocation in `InvocationTargetException`:
 
 ~~~java
 try {
@@ -153,20 +153,20 @@ try {
 }
 ~~~
 
-Đoạn minh họa giả định `method` và `target` đã được khai báo, và vị trí gọi xử lý hoặc khai báo các checked exceptions khác của reflection. Đừng coi `InvocationTargetException` là lỗi tìm metadata; hãy kiểm tra `getCause()` để thấy nguyên nhân thực sự từ phương thức đích.
+The snippet assumes `method` and `target` are already declared, and the call site handles or declares the other checked reflection exceptions. Do not treat `InvocationTargetException` as a metadata lookup failure; inspect `getCause()` to see the actual cause from the target method.
 
-Các ngoại lệ khác gồm `IllegalAccessException` khi không có quyền gọi và `IllegalArgumentException` khi receiver/đối số không phù hợp.
+Other exceptions include `IllegalAccessException` when invocation permission is lacking and `IllegalArgumentException` when the receiver or arguments are incompatible.
 
-### Generic, varargs và tên tham số
+### Generics, varargs, and parameter names
 
-- `getParameterTypes()` phản ánh kiểu tham số sau khi **type erasure**. Ví dụ, phương thức `List.add(E)` được tìm bằng `List.class.getMethod("add", Object.class)`, không phải `String.class`.
-- `getGenericParameterTypes()` trả về `Type[]`, có thể biểu diễn `TypeVariable` hoặc `ParameterizedType` từ **khai báo**; không phải lúc nào cũng cho biết type argument của một đối tượng cụ thể.
-- `isVarArgs()` cho biết cách phương thức được khai báo. Khi dùng reflection, phải truyền đúng kiểu mảng cho tham số varargs cuối; không giả định `Method.invoke` tự đóng gói đối số như cú pháp gọi Java thông thường. Ví dụ nếu tham số phương thức đích là `String...`, có thể truyền đối số cuối dưới dạng `(Object) new String[] {"a", "b"}` để tránh nhập nhằng với chính varargs của `invoke`.
-- `getParameters()` cung cấp metadata `Parameter`. Tên nguồn như `name` chỉ đáng tin khi bytecode chứa thông tin tên tham số (ví dụ biên dịch với `javac -parameters`); luôn kiểm tra `Parameter.isNamePresent()` nếu framework phụ thuộc vào tên đó.
+- `getParameterTypes()` reflects parameter types after **type erasure**. For example, `List.add(E)` is looked up with `List.class.getMethod("add", Object.class)`, not `String.class`.
+- `getGenericParameterTypes()` returns `Type[]`, which can represent a `TypeVariable` or `ParameterizedType` from the **declaration**; it does not always indicate the type arguments of a specific object.
+- `isVarArgs()` indicates how the method was declared. When using reflection, you must pass the exact array type for the final varargs parameter; do not assume `Method.invoke` automatically packs arguments like normal Java call syntax. For example, if the target method parameter is `String...`, you can pass the final argument as `(Object) new String[] {"a", "b"}` to avoid ambiguity with `invoke`'s own varargs.
+- `getParameters()` provides `Parameter` metadata. Source names such as `name` are only reliable when bytecode contains parameter name information (for example, compiled with `javac -parameters`); always check `Parameter.isNamePresent()` if a framework depends on those names.
 
-## 5. `Constructor<?>`: tạo đối tượng đúng chữ ký
+## 5. `Constructor<?>`: creating objects with the exact signature
 
-Một lớp có thể có nhiều constructor; `getConstructor(String.class)` tìm **đúng** constructor public nhận một `String`, và sẽ ném `NoSuchMethodException` nếu không có.
+A class can have multiple constructors; `getConstructor(String.class)` finds the **exact** public constructor taking one `String`, and throws `NoSuchMethodException` if none exists.
 
 ~~~java
 Constructor<StringBuilder> constructor =
@@ -176,39 +176,39 @@ StringBuilder builder = constructor.newInstance(64);
 System.out.println(builder.capacity()); // 64
 ~~~
 
-Trước khi gọi, có thể kiểm tra `constructor.getParameterTypes()`, `getParameterCount()`, `isVarArgs()` và `getModifiers()`. `Constructor.newInstance` trả về instance của lớp khai báo constructor; nếu code khởi tạo ném exception, nó cũng có thể được bọc trong `InvocationTargetException`.
+Before invoking, you can inspect `constructor.getParameterTypes()`, `getParameterCount()`, `isVarArgs()`, and `getModifiers()`. `Constructor.newInstance` returns an instance of the constructor's declaring class; if initialization code throws an exception, it can likewise be wrapped in `InvocationTargetException`.
 
-Cần phân biệt:
+Key distinctions to make:
 
-- **Không có constructor không tham số:** gọi `getConstructor()` thất bại; reflection không tự tạo constructor bị thiếu.
-- **Constructor tồn tại nhưng không có quyền gọi:** metadata có thể tìm thấy bằng `getDeclaredConstructor`, nhưng khi sử dụng vẫn phải tuân thủ quyền truy cập Java/module.
-- **Constructor abstract/interface:** không thể tạo instance trực tiếp của abstract class/interface chỉ bằng reflection; phải chọn implementation cụ thể.
-- **Kiểu tham số:** khi khai báo `int`, hãy tìm bằng `int.class`, không dùng `Integer.class`. Tra cứu thành viên yêu cầu chữ ký chính xác dù khi thực thi có một số chuyển đổi boxing/unboxing/widening được hỗ trợ.
+- **No no-arg constructor:** calling `getConstructor()` fails; reflection does not synthesize a missing constructor.
+- **Constructor exists but lacks invocation permission:** metadata can be found with `getDeclaredConstructor`, but using it still must obey Java/module access rules.
+- **Abstract class/interface constructor:** an instance of an abstract class/interface cannot be created directly via reflection alone; a concrete implementation must be selected.
+- **Parameter types:** when declared as `int`, look up with `int.class`, not `Integer.class`. Member lookup requires the exact signature even though some boxing/unboxing/widening conversions are supported at invocation time.
 
-## 6. `Field`: đọc metadata, đọc giá trị, ghi giá trị
+## 6. `Field`: reading metadata, reading values, writing values
 
-`Field` là metadata về một trường, không phải giá trị của trường. Hai phép lấy thông tin cơ bản là `getType()` và `getModifiers()`; có thể dùng thêm `getGenericType()`, `getAnnotations()` và `isSynthetic()`.
+`Field` is metadata about a field, not the field's value. Two basic information getters are `getType()` and `getModifiers()`; you can additionally use `getGenericType()`, `getAnnotations()`, and `isSynthetic()`.
 
 ~~~java
 Field field = SomePublicType.class.getField("description");
 Class<?> fieldType = field.getType();
 
 Object current = field.get(instance);
-field.set(instance, "Mô tả mới");
+field.set(instance, "New description");
 ~~~
 
-Ví dụ minh họa trên giả định `SomePublicType` khai báo hoặc kế thừa một public, non-final field tên `description` có kiểu tương thích và `instance` là đối tượng phù hợp. Với **static field**, receiver truyền cho `Field.get`/`Field.set` có thể là `null`.
+The illustrative example above assumes `SomePublicType` declares or inherits a public, non-final field named `description` of a compatible type and `instance` is an appropriate object. For a **static field**, the receiver passed to `Field.get`/`Field.set` may be `null`.
 
-Nên kiểm tra các giới hạn:
+Limitations to check:
 
-- `Field.get`/`set` có thể thất bại vì không có quyền truy cập, receiver không phù hợp hoặc giá trị ghi không tương thích.
-- `final` biểu diễn ràng buộc về khả năng thay đổi trường. Không xây framework dựa vào việc ép ghi các final field; nhiều loại final field có giới hạn đặc biệt, và thay đổi cưỡng ép có thể phá vỡ bất biến của đối tượng.
-- Reflection không gọi setter, không tự chạy validation trong setter và không tự bảo vệ invariant của domain object. Với logic nghiệp vụ, thường nên gọi public method/setter thay vì ghi field trực tiếp.
-- Trường có thể bị **ẩn** trong lớp con; `Field.getDeclaringClass()` cho biết field thực sự thuộc lớp nào. Trường không có dispatch đa hình như instance method.
+- `Field.get`/`set` can fail due to lack of access permission, an incompatible receiver, or an incompatible written value.
+- `final` expresses a constraint on field mutability. Do not build frameworks that rely on forcibly writing final fields; many kinds of final fields have special restrictions, and forced mutation can break object invariants.
+- Reflection does not call setters, does not automatically run validation in setters, and does not automatically preserve domain object invariants. For business logic, it is usually better to call public methods/setters rather than writing fields directly.
+- Fields can be **hidden** in a subclass; `Field.getDeclaringClass()` indicates which class the field actually belongs to. Fields do not have polymorphic dispatch like instance methods.
 
-## 7. Ví dụ hoàn chỉnh: nạp lớp, kiểm tra kiểu, tạo instance, đọc field và gọi method
+## 7. Complete example: loading a class, checking type, creating an instance, reading a field, and invoking a method
 
-Tạo một file `ReflectionContractsDemo.java` với nội dung:
+Create a file `ReflectionContractsDemo.java` with the following contents:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -233,12 +233,12 @@ public class ReflectionContractsDemo {
     public static void main(String[] args)
             throws ReflectiveOperationException {
 
-        // Binary name của nested class có dấu '$'.
+        // Binary name of a nested class contains '$'.
         String implementationName = args.length == 0
                 ? "ReflectionContractsDemo$GreetingService"
                 : args[0];
 
-        // Xem metadata trước khi khởi tạo lớp.
+        // Inspect metadata before initializing the class.
         Class<?> implementation = Class.forName(
                 implementationName,
                 false,
@@ -250,17 +250,17 @@ public class ReflectionContractsDemo {
                     "Unsupported implementation: " + implementationName);
         }
 
-        // Constructor public có đúng một tham số String.
+        // Public constructor with a single String parameter.
         Constructor<?> constructor =
                 implementation.getConstructor(String.class);
-        Object service = constructor.newInstance("Xin chào");
+        Object service = constructor.newInstance("Hello");
 
-        // Field public, không phải final.
+        // Public, non-final field.
         Field prefix = implementation.getField("prefix");
         System.out.println("Prefix before: " + prefix.get(service));
-        prefix.set(service, "Chào");
+        prefix.set(service, "Hi");
 
-        // Method public: tên + danh sách kiểu tham số chính xác.
+        // Public method: name + exact parameter type list.
         Method greet = implementation.getMethod("greet", String.class);
         System.out.println("Return type: "
                 + greet.getReturnType().getTypeName());
@@ -276,44 +276,44 @@ public class ReflectionContractsDemo {
 }
 ~~~
 
-Biên dịch và chạy với một JDK hiện đại (từ Java 18 trở lên):
+Compile and run with a modern JDK (Java 18 or later):
 
 ~~~shell
 javac -encoding UTF-8 ReflectionContractsDemo.java
 java ReflectionContractsDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
-Prefix before: Xin chào
+Prefix before: Hello
 Return type: java.lang.String
-Result: Chào, Java
+Result: Hi, Java
 ~~~
 
-**Vì sao ví dụ hoạt động:**
+**Why the example works:**
 
-1. `Class.forName(..., false, loader)` tìm kiểu qua binary name, chưa yêu cầu khởi tạo lớp tại bước xem metadata.
-2. `isAssignableFrom` kiểm tra kiểu được nạp tương thích với giao diện thực tế mà ví dụ mong đợi.
-3. `getConstructor(String.class)` trả metadata constructor public phù hợp; `newInstance("Xin chào")` tạo đối tượng.
-4. `getField("prefix")` tìm field public; `get` đọc, `set` cập nhật giá trị trên instance.
-5. `getMethod("greet", String.class)` xác định overload; `invoke` thực thi instance method với receiver `service`.
-6. Khi mã đích ném exception, `InvocationTargetException.getCause()` cho biết nguyên nhân cần chẩn đoán.
+1. `Class.forName(..., false, loader)` looks up the type by binary name without requiring class initialization during metadata inspection.
+2. `isAssignableFrom` verifies the loaded type is compatible with the concrete interface/type expected by the example.
+3. `getConstructor(String.class)` returns metadata for the matching public constructor; `newInstance("Hello")` creates the object.
+4. `getField("prefix")` finds the public field; `get` reads and `set` updates the value on the instance.
+5. `getMethod("greet", String.class)` identifies the overload; `invoke` executes the instance method with receiver `service`.
+6. When target code throws an exception, `InvocationTargetException.getCause()` reveals the cause needed for diagnostics.
 
-**Lưu ý khi tùy biến:** Thay tên lớp trong đối số CLI chỉ có ý nghĩa nếu lớp mới có thể nạp bởi class loader được truyền vào, thỏa `isAssignableFrom` và công khai constructor, field, method đúng hợp đồng ví dụ. Ứng dụng thực tế nên dùng interface/annotation hoặc factory để định nghĩa hợp đồng cấu hình rõ ràng, đồng thời kiểm soát danh sách implementation được phép nạp.
+**Customization note:** Changing the class name in CLI arguments only makes sense if the new class can be loaded by the passed class loader, satisfies `isAssignableFrom`, and exposes a public constructor, field, and method matching the example's contract. Real-world applications should use interfaces/annotations or factories to define a clear configuration contract, while controlling the list of implementations allowed to load.
 
-## 8. Truy cập reflection trên classpath và module path
+## 8. Reflection access on the classpath and module path
 
-Khi chương trình chạy trên classpath thông thường, các quy tắc Java access control vẫn chi phối thành viên public/protected/package-private/private. Khi chạy trong **named modules**, ranh giới module bổ sung điều kiện quan trọng.
+When a program runs on the regular classpath, Java access control rules still govern public/protected/package-private/private members. When running inside **named modules**, module boundaries add important conditions.
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 |---|---|
-| Public type và public member trong package được `exports` phù hợp | Thường có thể gọi bằng reflection theo quy tắc truy cập thông thường |
-| Lấy được `getDeclaredMethod` cho private method | Có metadata nhưng chưa chắc được phép gọi |
-| Muốn deep reflection trên package của named module | Module sở hữu cần `opens` package đến module gọi, hoặc cơ chế mở tương đương được cấu hình rõ ràng |
-| Package không được mở cho caller | `trySetAccessible()` có thể trả `false`; cưỡng ép `setAccessible(true)` có thể ném `InaccessibleObjectException` |
+| Public type and public member in an appropriately `exports`-ed package | Generally callable via reflection under standard access rules |
+| Obtaining `getDeclaredMethod` for a private method | Metadata is available, but invocation is not guaranteed to be permitted |
+| Wanting deep reflection on a package in a named module | The owning module must `opens` the package to the calling module, or an equivalent opening mechanism must be explicitly configured |
+| Package is not opened to the caller | `trySetAccessible()` may return `false`; forcing `setAccessible(true)` may throw `InaccessibleObjectException` |
 
-Ví dụ một **module cung cấp API** có thể xuất package API và mở riêng package model cho framework:
+For example, an **API-providing module** can export its API package and selectively open its model package to a framework:
 
 ~~~java
 module demo.domain {
@@ -322,9 +322,9 @@ module demo.domain {
 }
 ~~~
 
-`opens ... to ...` chỉ áp dụng cho module đích được chỉ định, giúp giới hạn deep reflection. Đó là khai báo minh họa trong `module-info.java`, không phải nội dung cần thêm vào ví dụ classpath ở phần 7.
+`opens ... to ...` applies only to the specified target module, helping limit deep reflection. That is an illustrative declaration in `module-info.java`, not content to add to the classpath example in section 7.
 
-Nếu thực sự cần gọi thành viên không public trong phạm vi được phép, dùng API hiện đại:
+If you genuinely need to invoke a non-public member within permitted boundaries, use the modern API:
 
 ~~~java
 Method selected = type.getDeclaredMethod("internalOperation");
@@ -334,93 +334,92 @@ if (!selected.canAccess(receiver) && !selected.trySetAccessible()) {
 Object value = selected.invoke(receiver);
 ~~~
 
-Đoạn minh họa giả định `type`, `receiver` và phương thức không tham số đã tồn tại, receiver phù hợp; cần xử lý checked exceptions của reflection. `canAccess(receiver)` đánh giá khả năng truy cập tại vị trí gọi; nếu là static method, truyền `null`. `trySetAccessible()` không vượt qua mọi ranh giới module. Với API public đã được export, ưu tiên gọi bình thường, không cần bỏ kiểm tra quyền truy cập.
+The snippet assumes `type`, `receiver`, and the no-argument method exist and the receiver is compatible; reflection checked exceptions must be handled. `canAccess(receiver)` evaluates accessibility at the call site; for a static method, pass `null`. `trySetAccessible()` does not bypass all module boundaries. For exported public APIs, prefer normal invocation without bypassing access checks.
 
-Việc JDK triển khai core reflection bằng method handles từ Java 18 **không** khiến module encapsulation trở nên tùy chọn. Không dùng lớp nội bộ `jdk.internal.*` hoặc các kỹ thuật phụ thuộc vào cấu trúc triển khai để né quyền truy cập.
+The fact that the JDK implements core reflection with method handles starting in Java 18 **does not** make module encapsulation optional. Do not use internal `jdk.internal.*` classes or techniques that depend on implementation internals to evade access checks.
 
-## 9. Phân loại lỗi theo từng giai đoạn
+## 9. Classifying errors by stage
 
-Khi viết framework sử dụng reflection, hãy ghi rõ thao tác nào thất bại thay vì gộp mọi tình huống thành một thông báo "reflection failed".
+When writing a framework that uses reflection, record which operation failed instead of lumping every situation into a generic "reflection failed" message.
 
-| Giai đoạn | Lỗi thường gặp | Cách hiểu và xử lý |
+| Stage | Common error | Interpretation and handling |
 |---|---|---|
-| Nạp kiểu bằng tên | `ClassNotFoundException` | Tên binary sai, thiếu JAR/module hoặc class loader không nhìn thấy kiểu |
-| Tìm constructor/method | `NoSuchMethodException` | Sai tên, sai loại public/declared hoặc chữ ký tham số không khớp |
-| Tìm field | `NoSuchFieldException` | Field không tồn tại trong phạm vi tìm kiếm đã chọn |
-| Gọi hoặc đọc/ghi | `IllegalAccessException` | Quy tắc truy cập không cho phép thao tác |
-| Chuyển đối số/receiver | `IllegalArgumentException` | Đối số sai số lượng/kiểu, receiver không phù hợp |
-| Constructor hoặc method đích ném lỗi | `InvocationTargetException` | Kiểm tra `getCause()`; lỗi có nguồn gốc từ code được gọi |
-| Khởi tạo lớp | `ExceptionInInitializerError` | Lỗi trong quá trình khởi tạo static; có thể xảy ra khi bắt đầu sử dụng lớp |
-| Cố nới quyền truy cập | `InaccessibleObjectException` | Thường liên quan module encapsulation và deep reflection bị cấm |
+| Loading type by name | `ClassNotFoundException` | Wrong binary name, missing JAR/module, or class loader cannot see the type |
+| Finding constructor/method | `NoSuchMethodException` | Wrong name, wrong public/declared scope, or mismatched parameter signature |
+| Finding field | `NoSuchFieldException` | Field does not exist in the selected search scope |
+| Invoking or reading/writing | `IllegalAccessException` | Access rules do not permit the operation |
+| Passing arguments/receiver | `IllegalArgumentException` | Wrong argument count/types, or incompatible receiver |
+| Target constructor or method throws | `InvocationTargetException` | Inspect `getCause()`; the error originated in the invoked code |
+| Class initialization | `ExceptionInInitializerError` | Error during static initialization; can happen when the class begins to be used |
+| Attempting to widen access | `InaccessibleObjectException` | Usually related to module encapsulation and prohibited deep reflection |
 
-`ReflectiveOperationException` là superclass checked exception cho nhiều lỗi reflection, thuận tiện ở ví dụ ngắn. Với dịch vụ thật, nên xử lý riêng các trường hợp cần phản hồi khác nhau: cấu hình sai, quyền truy cập thiếu, hay code nghiệp vụ thất bại.
+`ReflectiveOperationException` is the checked exception superclass for many reflection errors, convenient in short examples. In production services, handle cases separately when different responses are needed: misconfiguration, missing access permission, or business logic failure.
 
-**Chú ý:** `Class.forName`, `Constructor.newInstance`, `Method.invoke` và `Field.get/set` không có chung một bộ ngoại lệ. Đọc hợp đồng của từng API và giữ nguyên cause khi wrap exception để không mất thông tin chẩn đoán.
+**Note:** `Class.forName`, `Constructor.newInstance`, `Method.invoke`, and `Field.get/set` do not share the exact same set of exceptions. Read each API's contract and preserve the cause when wrapping exceptions so diagnostic information is not lost.
 
-## 10. Bẫy metadata trong hệ thống động
+## 10. Metadata pitfalls in dynamic systems
 
-### 10.1. Chữ ký thực sự là danh sách kiểu tham số
+### 10.1. The real signature is the parameter type list
 
 ~~~java
-// Hợp lệ: List.add(E) được xóa kiểu thành add(Object).
+// Valid: List.add(E) is erased to add(Object).
 Method add = java.util.List.class.getMethod("add", Object.class);
 System.out.println(add.getParameterTypes()[0]); // class java.lang.Object
 ~~~
 
-Trong reflection, một overload `work(int)` khác `work(Integer)`. Nếu ứng dụng có dispatcher nhận đối số từ JSON hoặc CLI, cần chọn method sau khi kiểm tra chuyển đổi kiểu có chủ đích; reflection không tự giải quyết overload dựa trên giá trị như compiler Java.
+In reflection, an overload `work(int)` differs from `work(Integer)`. If an application has a dispatcher receiving arguments from JSON or CLI, it must select the method after intentional type-conversion checks; reflection does not perform value-based overload resolution like the Java compiler.
 
-### 10.2. Không dựa vào thứ tự hoặc tên tham số không được lưu
+### 10.2. Do not rely on order or unretained parameter names
 
-`getDeclaredMethods()` không cam kết trả theo thứ tự trong source. Metadata tên tham số cũng phụ thuộc cách biên dịch. Framework dùng annotation, parameter type hoặc metadata được khai báo rõ ràng thường ổn định hơn giả định rằng phần tử thứ nhất là hành động chính và tên tham số luôn được lưu.
+`getDeclaredMethods()` does not guarantee returning elements in source order. Parameter name metadata also depends on compilation options. Frameworks that rely on annotations, parameter types, or explicitly declared metadata are generally more stable than assuming the first element is the primary action or that parameter names are always stored.
 
-### 10.3. Bridge/synthetic method có thể xuất hiện
+### 10.3. Bridge/synthetic methods can appear
 
-Compiler đôi khi sinh bridge method để giữ hành vi đa hình khi dùng generics. Công cụ quét method cần cân nhắc `isBridge()` và `isSynthetic()` trước khi xem mọi `Method` là một endpoint do developer trực tiếp khai báo. Không xóa bừa những method này nếu mục tiêu là phân tích đầy đủ bytecode hoặc hành vi Java.
+The compiler sometimes generates bridge methods to preserve polymorphic behavior when using generics. Method-scanning tools should check `isBridge()` and `isSynthetic()` before treating every `Method` as an endpoint directly declared by a developer. Do not blindly discard these methods if the goal is full analysis of bytecode or Java behavior.
 
-### 10.4. Có metadata không đồng nghĩa là được gọi
+### 10.4. Having metadata does not imply permission to invoke
 
-Một public method của một lớp có thể không được truy cập từ module hiện tại nếu package không được export đúng cách. `getDeclaredMethod` cũng không bỏ qua privacy. Hãy phân biệt **tìm thành viên**, **kiểm tra quyền truy cập** và **thực thi** khi thiết kế lỗi hoặc log.
+A public method of a class may not be accessible from the current module if its package is not properly exported. `getDeclaredMethod` does not bypass privacy either. Separate **member lookup**, **access checking**, and **execution** when designing error handling or logging.
 
-### 10.5. Reflection có chi phí nhưng không có tỉ lệ chậm cố định
+### 10.5. Reflection has overhead, but no fixed slowdown ratio
 
-JEP 416 tái triển khai core reflection bằng method handles trong JDK, giúp thống nhất một phần cơ sở triển khai. Chi phí thực tế của `Method.invoke` phụ thuộc kiểu member, khả năng tối ưu hóa JIT, cách giữ metadata và tải ứng dụng. Đừng khẳng định reflection luôn chậm hơn theo một hệ số cố định. Với đường gọi nóng và hợp đồng phương thức đã biết, có thể đo đạc rồi cân nhắc lời gọi trực tiếp hoặc `java.lang.invoke.MethodHandle`; hai cơ chế có quy tắc gọi và kiểm tra kiểu khác nhau.
+JEP 416 reimplemented core reflection with method handles in the JDK, unifying part of the underlying implementation. The actual cost of `Method.invoke` depends on the member kind, JIT optimization capabilities, how metadata is retained, and application workload. Do not claim reflection is always slower by a fixed factor. For hot call paths with known method contracts, measure first and then consider direct calls or `java.lang.invoke.MethodHandle`; the two mechanisms have different invocation and type-checking rules.
 
-## 11. Checklist trước khi đưa reflection vào ứng dụng
+## 11. Pre-deployment checklist for reflection in applications
 
-| Câu hỏi kiểm chứng | Kết quả mong muốn |
+| Verification question | Expected outcome |
 |---|---|
-| Tên kiểu có đúng **binary name** và class loader có thấy lớp không? | `Class.forName` thành công |
-| Implementation có tuân thủ interface/base class đã yêu cầu? | `isAssignableFrom` trả `true` |
-| Member có đúng tên và danh sách kiểu tham số? | Tra cứu thành công đúng overload |
-| Có cần public/inherited member hay declared member? | Dùng đúng cặp `get...` / `getDeclared...` |
-| Có kiểm tra static/instance trước khi chọn receiver? | Receiver phù hợp hoặc `null` cho static member |
-| Code có chú ý return type, boxing, varargs, generic erasure? | Không ép kiểu hoặc truyền tham số sai |
-| Caller có quyền truy cập thành viên trong named module không? | Không phụ thuộc deep reflection bị cấm |
-| Có tách lỗi tra cứu với exception từ code đích? | Log được giai đoạn và giữ nguyên `cause` |
-| Field cần ghi có thể sửa hợp lệ và không phá bất biến? | Ưu tiên public API và validation của domain |
-| Có cần sắp xếp kết quả metadata để ổn định? | Sắp xếp bằng khóa thay vì dựa vào thứ tự reflection |
+| Is the type name the exact **binary name** and visible to the class loader? | `Class.forName` succeeds |
+| Does the implementation conform to the required interface/base class? | `isAssignableFrom` returns `true` |
+| Does the member have the exact name and parameter type list? | Lookup finds the exact overload |
+| Do you need a public/inherited member or a declared member? | Use the right `get...` / `getDeclared...` pair |
+| Did you check static/instance before choosing the receiver? | Compatible receiver, or `null` for static members |
+| Does the code account for return type, boxing, varargs, generic erasure? | No invalid casts or mispassed arguments |
+| Does the caller have permission to access the member in a named module? | No reliance on prohibited deep reflection |
+| Are lookup errors separated from target code exceptions? | Stage is logged and `cause` is preserved |
+| Is the field to be written legitimately mutable without breaking invariants? | Prefer public APIs and domain validation |
+| Does metadata output need sorting for stability? | Sort by key instead of relying on reflection order |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-1. Một lớp có `process(String)` và `process(Object)`. Hãy viết hai lời gọi `getMethod` để tìm đúng từng overload. Vì sao chỉ cung cấp tên `"process"` là không đủ?
-2. Lớp con kế thừa public `execute()` nhưng không khai báo lại. `getMethod("execute")` và `getDeclaredMethod("execute")` trên lớp con khác nhau như thế nào?
-3. Điều gì khác nhau giữa tìm thấy một private method bằng `getDeclaredMethod` và gọi thành công phương thức ấy trong một named module?
-4. Tại sao ứng dụng không thể dùng `Integer.class` để tìm constructor nhận tham số `int`?
-5. Nếu `Method.invoke` báo `InvocationTargetException`, cách xác định lỗi thực sự do code đích ném là gì?
-6. Khi `getDeclaredMethods()` trả các method có `isBridge() == true`, trình quét endpoint nên xem xét điều gì?
-7. `Class.forName(name, false, loader)` có bảo đảm lớp không bao giờ được khởi tạo trong phần còn lại của chương trình không? Giải thích.
-8. Nếu muốn truy cập public API ở package được export từ named module, có cần gọi `trySetAccessible()` trước hay không?
-9. Tại sao xử lý `Field.set` trên private/final fields không phải phương án thay thế tốt cho validation trong public setter?
-10. Một framework dựa vào tên tham số từ `getParameters()` nên kiểm tra metadata và tùy chọn biên dịch nào?
+1. A class has `process(String)` and `process(Object)`. Write two `getMethod` calls to find each exact overload. Why is providing only the name `"process"` insufficient?
+2. A subclass inherits public `execute()` without redeclaring it. How do `getMethod("execute")` and `getDeclaredMethod("execute")` on the subclass differ?
+3. What is the difference between finding a private method with `getDeclaredMethod` and successfully invoking that method in a named module?
+4. Why can an application not use `Integer.class` to find a constructor that takes an `int` parameter?
+5. If `Method.invoke` throws `InvocationTargetException`, how do you determine the actual error thrown by the target code?
+6. When `getDeclaredMethods()` returns methods with `isBridge() == true`, what should an endpoint scanner consider?
+7. Does `Class.forName(name, false, loader)` guarantee the class will never be initialized for the rest of the program? Explain.
+8. To access a public API in an exported package from a named module, do you need to call `trySetAccessible()` first?
+9. Why is using `Field.set` on private/final fields not a good substitute for validation in a public setter?
+10. What metadata and compiler option should a framework check if it relies on parameter names from `getParameters()`?
 
-**Ghi nhớ:** `Class` xác định kiểu runtime; `Constructor` tạo instance; `Method` mô tả và gọi phương thức theo chữ ký; `Field` mô tả và truy cập trường. Luôn kiểm tra kiểu, chữ ký, modifier, receiver, ranh giới module và nguyên nhân ngoại lệ trước khi coi một thao tác reflection là hợp lệ. Những hợp đồng công khai này vẫn cần thiết trên JDK hiện đại dù phần triển khai core reflection đã thay đổi từ Java 18.
+**Remember:** `Class` identifies the runtime type; `Constructor` creates instances; `Method` describes and invokes methods by signature; `Field` describes and accesses fields. Always check types, signatures, modifiers, receivers, module boundaries, and exception causes before treating a reflection operation as valid. These public contracts remain essential on modern JDKs even though the core reflection implementation changed in Java 18.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).
 - [Java SE 25: `Class` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html).
 - [Java SE 25: `Method` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html).
 - [Java SE 25: `Constructor` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html).
 - [Java SE 25: `Field` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html).
-- [Java SE 25: `AccessibleObject` API và ranh giới truy cập](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
-
+- [Java SE 25: `AccessibleObject` API and access boundaries](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html).

@@ -1,44 +1,44 @@
-# EdDSA: Phân biệt chữ ký số, trao đổi khóa và mã hóa trong Java 15+
+# EdDSA: Distinguishing Digital Signatures, Key Exchange, and Encryption in Java 15+
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Khi một ứng dụng Java cần trao đổi thông điệp an toàn, ba yêu cầu thường bị nhầm lẫn:
+When a Java application needs to exchange messages securely, three requirements are frequently confused:
 
-1. **Ai thực sự tạo hoặc phê duyệt thông điệp, và nội dung có bị thay đổi không?** Đây là bài toán **chữ ký số (digital signature)**.
-2. **Hai bên ở hai máy khác nhau làm thế nào thống nhất một bí mật chung qua kênh công khai?** Đây là bài toán **thỏa thuận/trao đổi khóa (key agreement)**.
-3. **Làm sao ngăn người nghe lén đọc nội dung, đồng thời phát hiện bản mã bị sửa?** Đây là bài toán **mã hóa có xác thực (authenticated encryption)**.
+1. **Who actually created or approved the message, and was the content altered?** This is the **digital signature** problem.
+2. **How do two parties on different machines agree on a shared secret over a public channel?** This is the **key agreement / key exchange** problem.
+3. **How do we prevent eavesdroppers from reading the content while detecting ciphertext tampering?** This is the **authenticated encryption** problem.
 
-**EdDSA** (Edwards-Curve Digital Signature Algorithm) giải quyết **bài toán 1**, không tự giải quyết bài toán 2 hoặc 3. Java 15 giới thiệu hỗ trợ EdDSA chuẩn (JEP 339), gồm **Ed25519** và **Ed448**, qua Java Cryptography Architecture (JCA). Hỗ trợ này vẫn được sử dụng trong Java hiện hành.
+**EdDSA** (Edwards-Curve Digital Signature Algorithm) solves **problem 1**; it does not by itself solve problem 2 or 3. Java 15 introduced standard EdDSA support (JEP 339), including **Ed25519** and **Ed448**, via the Java Cryptography Architecture (JCA). This support remains active in modern Java.
 
-Đối với hai bài toán còn lại, ví dụ Java thường dùng **X25519/X448 (XDH)** để thỏa thuận bí mật chung, **HKDF** để dẫn xuất khóa phù hợp và **AES-GCM** để mã hóa/bảo vệ tính toàn vẹn của dữ liệu. XDH đã có trong Java từ trước Java 15; nó **khác** EdDSA dù tên Ed25519 và X25519 gợi liên hệ về họ đường cong.
+For the other two problems, Java typically uses **X25519/X448 (XDH)** to agree on a shared secret, **HKDF** to derive appropriate keys, and **AES-GCM** to encrypt data and protect integrity. XDH has been in Java since before Java 15; it is **distinct** from EdDSA even though the names Ed25519 and X25519 reflect related curve families.
 
-Mục tiêu sau khi học:
+Learning objectives:
 
-- Phân biệt chính xác đầu vào, đầu ra, loại khóa và thuộc tính bảo mật của chữ ký, key agreement và mã hóa.
-- Tạo/xác minh chữ ký **Ed25519** bằng `KeyPairGenerator` và `Signature`.
-- Thỏa thuận bí mật **X25519** bằng `KeyAgreement`; hiểu vì sao phải dẫn xuất khóa qua KDF và vì sao cần xác thực khóa công khai.
-- Mã hóa/giải mã bằng `AES/GCM/NoPadding`, dùng nonce và AAD đúng vai trò.
-- Chạy chương trình Java 15 độc lập minh họa cả ba chức năng và phát hiện hai kiểu sửa dữ liệu.
-- Tránh nhầm lẫn nguy hiểm như “ký là mã hóa”, “X25519 tự xác thực đối tác”, “có shared secret là đủ an toàn” hoặc “có tag nghĩa là chống được replay”.
+- Accurately distinguish the inputs, outputs, key types, and security properties of signatures, key agreement, and encryption.
+- Create and verify **Ed25519** signatures using `KeyPairGenerator` and `Signature`.
+- Agree on a shared secret with **X25519** using `KeyAgreement`; understand why keys must be derived via a KDF and why public keys must be authenticated.
+- Encrypt and decrypt using `AES/GCM/NoPadding`, using nonces and AAD in their proper roles.
+- Run a standalone Java 15 program demonstrating all three primitives and detecting two kinds of data tampering.
+- Avoid dangerous misconceptions such as "signing is encryption," "X25519 authenticates the peer," "having a shared secret is enough," or "having an authentication tag prevents replay."
 
-**Giới hạn:** Chương trình ở đây là bài minh họa API mật mã trong cùng một tiến trình, **không phải giao thức truyền thông có xác thực hoàn chỉnh**. Với kết nối mạng sản xuất, ưu tiên TLS 1.3 hoặc một giao thức được đánh giá bảo mật và thư viện triển khai uy tín thay vì tự thiết kế protocol.
+**Scope limit:** The program here is an in-process demonstration of cryptographic APIs, **not a complete authenticated communication protocol**. For production network connections, prefer TLS 1.3 or a security-reviewed protocol and reputable implementation rather than inventing your own protocol.
 
-## 2. Bảng phân biệt nhanh
+## 2. Quick Comparison Table
 
-| Thuộc tính | Chữ ký số | Thỏa thuận khóa | Mã hóa có xác thực |
+| Property | Digital Signature | Key Agreement | Authenticated Encryption |
 | --- | --- | --- | --- |
-| Câu hỏi | “Ai đã ký, và dữ liệu có bị sửa?” | “Hai bên thống nhất bí mật nào?” | “Ai có khóa mới đọc được, và bản mã có nguyên vẹn?” |
-| Ví dụ thuật toán | **Ed25519, Ed448** (EdDSA) | **X25519, X448** (XDH) | **AES-GCM** |
-| Java API chính | `java.security.Signature` | `javax.crypto.KeyAgreement` | `javax.crypto.Cipher` |
-| Loại khóa | Cặp **private/public ký số** | Mỗi bên có cặp **private/public trao đổi khóa** | **Khóa bí mật đối xứng** |
-| Đầu ra | Chữ ký; xác minh trả true/false hoặc báo lỗi | Shared secret bytes; thường đưa qua KDF | Ciphertext + authentication tag |
-| Chống đọc trộm? | **Không** | **Không**, bản thân nó chưa mã hóa thông điệp | **Có**, với khóa an toàn và nonce đúng |
-| Xác minh thay đổi dữ liệu? | **Có**, đối với dữ liệu đã ký và khóa tin cậy | **Không** | **Có**, đối với ciphertext và AAD dưới khóa hợp lệ |
-| Tự xác thực danh tính bên kia? | Chỉ khi **public verification key** được gắn đúng với danh tính tin cậy | **Không**, XDH đơn thuần dễ bị man-in-the-middle | **Không**, tag chứng minh biết khóa, không tự xác nhận danh tính ngoài protocol |
+| Question | "Who signed it, and was the data altered?" | "What secret do both parties agree on?" | "Who holds the key to read it, and is the ciphertext intact?" |
+| Example algorithms | **Ed25519, Ed448** (EdDSA) | **X25519, X448** (XDH) | **AES-GCM** |
+| Primary Java API | `java.security.Signature` | `javax.crypto.KeyAgreement` | `javax.crypto.Cipher` |
+| Key types | **Private/public signing** key pair | Each side has a **private/public key-exchange** pair | **Symmetric secret key** |
+| Output | Signature; verification returns true/false or throws an error | Shared secret bytes; usually fed into a KDF | Ciphertext + authentication tag |
+| Prevents eavesdropping? | **No** | **No**, by itself it does not encrypt messages | **Yes**, with a secure key and unique nonce |
+| Detects data tampering? | **Yes**, for signed data and a trusted key | **No** | **Yes**, for ciphertext and AAD under a valid key |
+| Authenticates peer identity? | Only when the **public verification key** is properly bound to a trusted identity | **No**, bare XDH is vulnerable to man-in-the-middle | **No**, the tag proves key possession, not identity outside a protocol |
 
-**HKDF (HMAC-based Extract-and-Expand Key Derivation Function)** là một bước **dẫn xuất khóa**, không phải thuật toán chữ ký hay mã hóa. Nó biến đầu vào bí mật của XDH thành khóa đối xứng có chiều dài và mục đích xác định, với `salt` và `info` phù hợp; nhưng HKDF **không xác thực đối tác**.
+**HKDF (HMAC-based Extract-and-Expand Key Derivation Function)** is a **key derivation** step, not a signature or encryption algorithm. It transforms XDH secret material into symmetric keys of specified length and purpose using appropriate `salt` and `info`; however, HKDF **does not authenticate the peer**.
 
-Nhớ theo luồng:
+Remember the flow:
 
 ```text
 Ed25519 private key + message
@@ -49,41 +49,41 @@ Ed25519 private key + message
 Ed25519 public key + message + signature ---> Signature.verify()
 
 Alice X25519 private + Bob X25519 public -----+
-                                               |--> shared secret
+                                              |--> shared secret
 Bob X25519 private + Alice X25519 public -----+
-                                               |
-                                               v
-                                         HKDF (salt, info)
-                                               |
-                                               v
-                                            AES key
-                                               |
+                                              |
+                                              v
+                                        HKDF (salt, info)
+                                              |
+                                              v
+                                           AES key
+                                              |
 plaintext + AES key + unique nonce + AAD --> AES-GCM encrypt
-                                               |
-                                               v
-                                        ciphertext + tag
-                                               |
+                                              |
+                                              v
+                                       ciphertext + tag
+                                              |
 AES key + same nonce + AAD + ciphertext + tag --> AES-GCM decrypt
 ```
 
-Trong sơ đồ, hai phép tính X25519 tạo ra **cùng giá trị bí mật** nếu đầu vào và khóa phù hợp. Alice và Bob không gửi private key và cũng không truyền trực tiếp shared secret qua mạng. Public key, salt và nonce thường có thể truyền công khai, nhưng **public key phải được xác thực** nếu cần chống kẻ tấn công đứng giữa.
+In this diagram, both X25519 computations produce the **same secret value** given matching inputs and keys. Alice and Bob never send their private keys and never transmit the shared secret directly over the network. Public keys, salts, and nonces can generally be sent publicly, but **public keys must be authenticated** to defend against an active man-in-the-middle attacker.
 
-## 3. EdDSA/Ed25519: ký và xác minh, không phải mã hóa
+## 3. EdDSA/Ed25519: Signing and Verification, Not Encryption
 
-### 3.1. Mô hình bảo mật của chữ ký số
+### 3.1. Security Model of Digital Signatures
 
-- Alice giữ **private signing key**, không tiết lộ khóa này.
-- Alice ký đúng một chuỗi byte `message` bằng `Signature.sign()`, thu `signature`.
-- Bob nhận `message`, `signature` và sử dụng **public verification key** của Alice để gọi `Signature.verify(...)`.
-- Nếu dữ liệu bị sửa hoặc chữ ký không đúng với khóa, quá trình xác minh thất bại. Tuy nhiên “xác minh toán học thành công” **không tự chứng minh public key thật sự của Alice**; Bob phải tin cậy việc gắn khóa đó với danh tính qua chứng thư, public key pinning, danh bạ khóa được xác thực hoặc cơ chế phù hợp.
+- Alice keeps her **private signing key** secret and never discloses it.
+- Alice signs an exact byte sequence `message` with `Signature.sign()`, producing `signature`.
+- Bob receives `message` and `signature`, and uses Alice's **public verification key** to call `Signature.verify(...)`.
+- If the data is modified or the signature does not match the key, verification fails. However, "mathematical verification succeeded" **does not automatically prove the public key genuinely belongs to Alice**; Bob must trust the key-to-identity binding via certificates, public key pinning, an authenticated key directory, or another appropriate mechanism.
 
-Một chữ ký Ed25519 **không che giấu nội dung thông điệp**. Người không có khóa riêng vẫn có thể đọc `message` nếu thông điệp truyền dạng rõ. Chữ ký giải quyết **tính toàn vẹn và tính xác thực theo khóa**, không cung cấp **bí mật nội dung (confidentiality)**.
+An Ed25519 signature **does not conceal message content**. Anyone without the private key can still read `message` if it is sent in the clear. Signatures provide **integrity and key-based authenticity**, not **confidentiality**.
 
-Cần phân biệt hai tuyên bố:
-- “Dữ liệu được xác minh bằng public key P”: kết luận mật mã sau khi `verify` thành công.
-- “Dữ liệu chắc chắn đến từ đúng cá nhân/tổ chức X”: còn cần cơ chế **tin cậy và quản lý khóa P ↔ X**. Chữ ký tự thân không đưa ra kết luận pháp lý tuyệt đối về không thể chối bỏ.
+Distinguish two statements:
+- "Data verified with public key P": the cryptographic conclusion after `verify` succeeds.
+- "Data definitely came from person/organization X": additionally requires **trust and key management binding P ↔ X**. A signature alone does not establish absolute legal non-repudiation.
 
-### 3.2. API chuẩn từ Java 15
+### 3.2. Standard API Since Java 15
 
 ```java
 KeyPair signingKeys = KeyPairGenerator.getInstance("Ed25519")
@@ -100,28 +100,28 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(signature);
 ```
 
-Đây là **đoạn nằm trong một phương thức** đã import JCA và có `byte[] messageBytes`; chương trình hoàn chỉnh nằm ở mục 7.
+This is a **snippet inside a method** where JCA classes are imported and `byte[] messageBytes` is defined; the complete program is in Section 7.
 
-Trong Java SE:
-- `KeyPairGenerator.getInstance("Ed25519")` tạo cặp khóa Ed25519 (khác với cặp khóa X25519).
-- `Signature.getInstance("Ed25519")` lấy triển khai chữ ký thích hợp từ provider.
-- `initSign(privateKey)` / `initVerify(publicKey)` chọn vai trò; `update(...)` nạp **chính xác byte cần ký/kiểm tra**.
-- `sign()` tạo chữ ký; `verify(signature)` cho biết chữ ký có đúng với dữ liệu và public key không.
-- Có thể chọn Ed448 qua tên thuật toán **`Ed448`** khi provider hỗ trợ và chính sách ứng dụng yêu cầu. `EdDSA` là tên họ thuật toán; dùng tên cụ thể `Ed25519` hoặc `Ed448` giúp tránh nhầm tham số.
+In Java SE:
+- `KeyPairGenerator.getInstance("Ed25519")` generates an Ed25519 key pair (distinct from an X25519 key pair).
+- `Signature.getInstance("Ed25519")` obtains a suitable signature implementation from a provider.
+- `initSign(privateKey)` / `initVerify(publicKey)` select the role; `update(...)` feeds the **exact bytes to sign or verify**.
+- `sign()` generates the signature; `verify(signature)` reports whether the signature matches the data and public key.
+- You can select Ed448 using the algorithm name **`Ed448`** when supported by the provider and required by application policy. `EdDSA` is the family name; using the specific name `Ed25519` or `Ed448` avoids parameter ambiguity.
 
-**Không tự băm bằng SHA-256 rồi gọi Ed25519 để “thêm độ an toàn”.** Ed25519 tiêu chuẩn có quy tắc hash nội bộ theo RFC 8032. Nếu protocol thật sự yêu cầu biến thể prehash/context, phải chọn đúng biến thể/tham số theo quy tắc giao thức; tự thay byte message bằng digest sẽ đổi **thông điệp được ký**, không mặc nhiên tương đương Ed25519ph. Không dùng tên tưởng tượng như `SHA256withEd25519` thay cho tên chuẩn.
+**Do not hash manually with SHA-256 and then call Ed25519 to "add extra security."** Standard Ed25519 has internal hashing rules defined in RFC 8032. If a protocol truly requires a prehash or context variant, select the exact variant/parameters specified by the protocol; replacing message bytes with a digest changes **the signed message itself**, and does not automatically equate to Ed25519ph. Do not invent names like `SHA256withEd25519` instead of standard names.
 
-### 3.3. Ký thông điệp không thay thế xác thực phiên làm việc
+### 3.3. Signing a Message Does Not Replace Session Authentication
 
-Nếu Alice ký một thông điệp chung nhưng Bob không xác thực chính public key X25519 mà họ đang dùng để trao đổi khóa, kẻ tấn công vẫn có thể thay public key X25519 trong quá trình bắt tay. Muốn dùng EdDSA để **xác thực key exchange**, phải ký và kiểm tra đúng **handshake transcript**: thuật toán/protocol version, danh tính, thứ tự vai trò, các public XDH keys, context và những tham số quan trọng. Cần định dạng transcript rõ ràng, tránh nối chuỗi mơ hồ, và bảo vệ chống replay theo protocol.
+If Alice signs a generic message while Bob fails to authenticate the X25519 public key used for key exchange, an attacker can still substitute the X25519 public key during the handshake. To use EdDSA to **authenticate a key exchange**, you must sign and verify the proper **handshake transcript**: algorithm/protocol version, identities, role ordering, XDH public keys, context, and critical parameters. Format the transcript unambiguously—avoiding ambiguous concatenation—and protect against replay per protocol.
 
-Đừng kết luận “có một chữ ký ở đâu đó” thì key exchange đã an toàn.
+Never assume that "having a signature somewhere" makes a key exchange secure.
 
-## 4. XDH/X25519: thỏa thuận khóa khác EdDSA
+## 4. XDH/X25519: Key Agreement Is Not EdDSA
 
-**X25519** là một phép thỏa thuận khóa Diffie–Hellman được đặc tả trong **RFC 7748**, được Java cung cấp qua XDH/JCA (JEP 324). Nó **không** tạo chữ ký và **không** mã hóa payload trực tiếp.
+**X25519** is a Diffie–Hellman key agreement function specified in **RFC 7748**, provided in Java via XDH/JCA (JEP 324). It **does not** create signatures and **does not** encrypt payloads directly.
 
-Mỗi bên cần một cặp khóa X25519:
+Each party needs an X25519 key pair:
 
 ```java
 KeyPair alice = KeyPairGenerator.getInstance("X25519")
@@ -140,63 +140,63 @@ b.doPhase(alice.getPublic(), true);
 byte[] bobSecret = b.generateSecret();
 ```
 
-Hai phía hợp lệ thu được cùng giá trị shared secret. Trong một giao thức, mỗi bên **chỉ trao đổi public key** qua mạng; private key được giữ nội bộ. `KeyAgreement.generateSecret()` xuất bytes của bí mật, **chưa phải quy trình mã hóa dữ liệu**.
+Both valid parties derive the same shared secret value. In a protocol, each party **exchanges only its public key** over the network; private keys stay local. `KeyAgreement.generateSecret()` outputs raw secret bytes, **not a data encryption pipeline**.
 
-**Không sử dụng trực tiếp shared secret làm khóa AES trong một thiết kế mới.** Hãy dùng một KDF đã được chuẩn hóa như HKDF để tách mục đích khóa, chiều dài, ngữ cảnh giao thức, nhánh truyền hai chiều và các ràng buộc cần thiết. Một shared secret cần được xác thực nguồn gốc trước khi tin tưởng giao tiếp.
+**Never use the shared secret directly as an AES key in a new design.** Use a standardized KDF such as HKDF to separate key purposes, lengths, protocol context, bidirectional traffic keys, and required bindings. A shared secret also requires origin authentication before trusting the communication.
 
-### 4.1. Ed25519 không phải X25519
+### 4.1. Ed25519 Is Not X25519
 
-Tên có cùng số “25519” nhưng khác chức năng và kiểu khóa:
+Both names contain "25519," yet their functions and key types differ:
 
-| Tên | Mục đích | Java nên gọi |
+| Name | Purpose | What Java should call |
 | --- | --- | --- |
-| `Ed25519` | Chữ ký số EdDSA | `Signature.getInstance("Ed25519")`, `KeyPairGenerator.getInstance("Ed25519")` |
-| `Ed448` | Chữ ký số EdDSA | `Signature.getInstance("Ed448")` |
-| `X25519` | Key agreement XDH | `KeyAgreement.getInstance("X25519")`, `KeyPairGenerator.getInstance("X25519")` |
-| `X448` | Key agreement XDH | `KeyAgreement.getInstance("X448")` |
+| `Ed25519` | EdDSA digital signature | `Signature.getInstance("Ed25519")`, `KeyPairGenerator.getInstance("Ed25519")` |
+| `Ed448` | EdDSA digital signature | `Signature.getInstance("Ed448")` |
+| `X25519` | XDH key agreement | `KeyAgreement.getInstance("X25519")`, `KeyPairGenerator.getInstance("X25519")` |
+| `X448` | XDH key agreement | `KeyAgreement.getInstance("X448")` |
 
-Ed25519 sử dụng biểu diễn Edwards của họ đường cong liên quan Curve25519; X25519 sử dụng cơ chế Montgomery cho Diffie–Hellman. **Không coi khóa Ed25519 là đối tượng `PrivateKey`/`PublicKey` có thể truyền thẳng cho `KeyAgreement.getInstance("X25519")`** và không tự chuyển đổi khóa bằng thao tác byte tùy tiện. Nếu một giao thức có quy tắc chuyển đổi chuyên biệt, đó là vấn đề thiết kế riêng đã được chuẩn hóa/đánh giá; với JCA và ứng dụng thông thường, hãy tạo **các cặp khóa riêng theo đúng mục đích**.
+Ed25519 uses the Edwards representation of the Curve25519 family; X25519 uses Montgomery coordinates for Diffie–Hellman. **Do not treat an Ed25519 `PrivateKey`/`PublicKey` as directly usable by `KeyAgreement.getInstance("X25519")`** and do not manually convert keys with ad-hoc byte manipulation. If a protocol defines specialized conversion rules, that is a standardized/audited protocol-specific design; for JCA and standard applications, generate **separate key pairs for each purpose**.
 
-### 4.2. XDH đơn thuần không chống man-in-the-middle
+### 4.2. Bare XDH Does Not Prevent Man-in-the-Middle Attacks
 
-Một kẻ tấn công đứng giữa có thể thay public X25519 của Alice/Bob bằng public key của hắn, dẫn đến Alice và Bob lần lượt thống nhất shared secret với **kẻ tấn công**, không phải với nhau. Cả hai phép tính `generateSecret()` tại mỗi kết nối vẫn có thể thành công; không xuất hiện một ngoại lệ tự động chỉ ra danh tính sai.
+A man-in-the-middle attacker can replace Alice's and Bob's X25519 public keys with the attacker's own public keys, causing Alice and Bob to agree on shared secrets with the **attacker** instead of with each other. Both `generateSecret()` calls will still succeed; no exception automatically warns of an unauthenticated identity.
 
-Để triển khai thật:
-- Dùng protocol xác thực như **TLS 1.3**, hoặc giao thức đã phân tích bảo mật.
-- Nếu cần xác thực bằng EdDSA, tin cậy public signing key bằng một cơ chế độc lập và ký/kiểm tra toàn bộ transcript thỏa thuận khóa.
-- Dùng khóa trao đổi ephemeral và các bước xác thực theo protocol khi cần forward secrecy; xóa/giới hạn vòng đời khóa bí mật theo khả năng công nghệ.
-- Đừng gửi private key, shared secret hoặc AES key trong request, log, telemetry hay storage không được bảo vệ.
+For real deployments:
+- Use an authenticated protocol like **TLS 1.3**, or a security-analyzed protocol.
+- If authenticating with EdDSA, trust the public signing keys via an independent mechanism and sign/verify the entire key-agreement transcript.
+- Use ephemeral exchange keys and protocol-specified authentication steps when forward secrecy is needed; erase or limit the lifetime of ephemeral private keys as capabilities permit.
+- Never leak private keys, shared secrets, or AES keys in requests, logs, telemetry, or unprotected storage.
 
-## 5. HKDF: biến shared secret thành khóa đối xứng
+## 5. HKDF: Turning a Shared Secret into Symmetric Keys
 
-**HKDF** theo RFC 5869 gồm hai bước:
+**HKDF** per RFC 5869 has two stages:
 
 1. **Extract:** `PRK = HMAC-SHA256(salt, sharedSecret)`.
-2. **Expand:** sinh khóa từ `PRK` cùng `info` và bộ đếm; ví dụ 32 byte đầu tiên là `HMAC-SHA256(PRK, info || 0x01)`.
+2. **Expand:** derives keys from `PRK` along with `info` and a counter; for example, the first 32 bytes are `HMAC-SHA256(PRK, info || 0x01)`.
 
-Ở đây:
-- **`sharedSecret`** là đầu ra X25519, không lộ cho đối tác thứ ba.
-- **`salt`** là giá trị công khai (trong demo là 32 byte ngẫu nhiên), được hai bên thống nhất và truyền cùng metadata khi cần; không cần giữ bí mật nhưng không được để hai phía dùng salt khác nhau cho cùng phiên.
-- **`info`** mô tả mục đích/phiên bản/giao thức hoặc chiều truyền, giúp *domain separation*. Trong hệ thống thực, cần thiết kế cách mã hóa bối cảnh và transcript chặt chẽ, đồng nhất giữa hai phía.
-- **Khóa đầu ra** có độ dài tương ứng thuật toán mã hóa, ví dụ 32 byte cho AES-256.
+Here:
+- **`sharedSecret`** is the X25519 output, never exposed to third parties.
+- **`salt`** is a public value (32 random bytes in the demo), agreed upon or transmitted with metadata as needed; it does not have to be secret, but both sides must use the exact same salt for the session.
+- **`info`** describes the purpose, version, protocol, or direction, providing *domain separation*. In production systems, encode context and transcript information strictly and consistently on both sides.
+- **Output key** has the length required by the cipher, e.g., 32 bytes for AES-256.
 
-Với Java 15, có thể thực hiện HKDF-SHA256 bằng `javax.crypto.Mac` (HmacSHA256). Chương trình đầy đủ ở mục 7 minh họa **đúng một block 32 byte** của bước Expand; nó **không** phải thư viện HKDF tổng quát cho mọi độ dài. Trong hệ thống sản xuất, nên ưu tiên KDF trong thư viện mật mã/giao thức được kiểm tra kỹ, không tự sao chép một snippet nhỏ rồi coi là protocol hoàn chỉnh.
+In Java 15, HKDF-SHA256 can be built using `javax.crypto.Mac` (`HmacSHA256`). The complete program in Section 7 demonstrates **only a single 32-byte Expand block**; it is **not** a general-purpose HKDF library for arbitrary lengths. In production systems, prefer a KDF from a well-tested cryptographic/protocol library rather than copying a minimal snippet and treating it as a complete protocol.
 
-**HKDF không làm một shared secret bị man-in-the-middle trở thành an toàn.** Nếu X25519 không được xác thực, dẫn xuất khóa chính xác đến đâu thì kẻ tấn công cũng có thể có khóa riêng trên mỗi liên kết do hắn thay thế.
+**HKDF does not make a man-in-the-middle-compromised shared secret secure.** If X25519 is unauthenticated, no matter how properly you derive keys, the attacker will hold matching keys on each substituted leg.
 
-## 6. AES-GCM: mã hóa có xác thực, không phải chữ ký số
+## 6. AES-GCM: Authenticated Encryption, Not a Digital Signature
 
-Sau khi có khóa AES phù hợp, **`Cipher.getInstance("AES/GCM/NoPadding")`** giúp bảo vệ nội dung bằng một thuật toán AEAD (*Authenticated Encryption with Associated Data*).
+Once you have a proper AES key, **`Cipher.getInstance("AES/GCM/NoPadding")`** protects content using an AEAD (*Authenticated Encryption with Associated Data*) cipher.
 
-Đầu vào chính:
+Key inputs:
 
-- **Secret key:** khóa AES đối xứng, ví dụ 256 bit được dẫn xuất qua HKDF.
-- **Nonce/IV:** trong demo là 12 byte (96 bit) được tạo bằng `SecureRandom`; **phải không trùng đối với cùng khóa**. Reuse nonce trong AES-GCM có thể phá hủy bí mật và tính toàn vẹn.
-- **Plaintext:** bytes cần bí mật hóa.
-- **AAD:** bytes không mã hóa nhưng được xác thực cùng ciphertext; ví dụ protocol version, loại bản tin hoặc mã định danh ngữ cảnh.
-- **Tag:** authentication tag (demo là 128 bit) thường được provider ghép vào đầu ra của `doFinal`.
+- **Secret key:** symmetric AES key, e.g., 256-bit derived via HKDF.
+- **Nonce/IV:** 12 bytes (96 bits) generated with `SecureRandom` in the demo; **must never repeat under the same key**. Nonce reuse in AES-GCM can catastrophically break confidentiality and integrity.
+- **Plaintext:** bytes to keep confidential.
+- **AAD:** unencrypted bytes authenticated alongside the ciphertext, such as protocol version, message type, or context identifier.
+- **Tag:** authentication tag (128 bits in the demo), typically appended by the provider to the `doFinal` output.
 
-Đầu ra:
+Outputs:
 
 ```text
 AES-GCM Encrypt(key, nonce, AAD, plaintext)
@@ -206,28 +206,28 @@ AES-GCM Encrypt(key, nonce, AAD, plaintext)
 
 AES-GCM Decrypt(key, same nonce, same AAD, ciphertext + tag)
                |
-               +--> plaintext nếu tag hợp lệ
+               +--> plaintext if tag is valid
                |
-               +--> lỗi xác thực nếu ciphertext/tag/AAD bị sửa
+               +--> authentication failure if ciphertext/tag/AAD was tampered
 ```
 
-Dùng `GCMParameterSpec(128, nonce)` để chỉ định tag 128 bit và nonce; gọi `cipher.updateAAD(aad)` **trước** khi xử lý dữ liệu. Khi giải mã thất bại kiểm tra tag, **không sử dụng plaintext chưa xác thực** và không coi ngoại lệ thành thông điệp rỗng hợp lệ.
+Use `GCMParameterSpec(128, nonce)` to specify a 128-bit tag and nonce; call `cipher.updateAAD(aad)` **before** processing data. When tag verification fails during decryption, **never use unauthenticated plaintext** and never treat the exception as a valid empty message.
 
-**Một tag GCM không đồng nghĩa chữ ký số.** Bất kỳ bên nào có cùng khóa AES đều có thể tạo tag hợp lệ; nó không chỉ ra danh tính ai trong số những bên biết khóa đã gửi dữ liệu. GCM cũng **không tự ngăn replay**: attacker có thể gửi lại một ciphertext + nonce + tag nguyên vẹn. Để chống phát lại cần sequence number, session state, nonce policy hoặc giao thức thích hợp.
+**A GCM tag is not a digital signature.** Any party holding the same AES key can produce a valid tag; it does not identify which key holder sent the data. GCM also **does not automatically prevent replay**: an attacker can resend a valid ciphertext + nonce + tag intact. Replay protection requires sequence numbers, session state, nonce policies, or an appropriate protocol.
 
-**Nonce và salt không phải secret**, nhưng cần truyền đúng cùng thông điệp và ràng buộc vào protocol. Không dùng nonce cố định cho nhiều lần mã hóa dưới cùng AES key; không đổi sang `AES/ECB` hoặc mã hóa không có bảo vệ integrity chỉ để “đơn giản hóa”.
+**Nonces and salts are not secrets**, yet they must be transmitted reliably with the message and bound to the protocol. Never reuse a fixed nonce across multiple encryptions under the same AES key; never switch to `AES/ECB` or unauthenticated encryption to "simplify" things.
 
-## 7. Chương trình Java 15 đầy đủ: ba vai trò và hai bài kiểm tra sửa dữ liệu
+## 7. Complete Java 15 Program: Three Roles and Two Tampering Checks
 
-Chương trình chạy **trong một tiến trình** để minh họa Alice và Bob; không thiết lập một mạng có xác thực. Chúng ta:
+This program runs **in a single process** to illustrate Alice and Bob; it does not establish an authenticated network channel. It performs:
 
-1. Tạo cặp ký Ed25519, ký một thông điệp và xác minh; sửa thông điệp rồi xác minh lại.
-2. Tạo **hai cặp khóa X25519 độc lập**, thực hiện agreement theo hai chiều và đối chiếu shared secret.
-3. Dùng HKDF-SHA256 với một salt chung và info cố định để tạo khóa AES-256 ở hai phía.
-4. Mã hóa bằng AES-GCM với nonce 12 byte ngẫu nhiên và AAD; giải mã bằng khóa của phía nhận.
-5. Lật một bit trong ciphertext+tag và xác nhận quá trình giải mã **từ chối** dữ liệu bị sửa.
+1. Generating an Ed25519 signing key pair, signing a message, and verifying; modifying the message and verifying again.
+2. Generating **two independent X25519 key pairs**, running agreement in both directions, and comparing the shared secrets.
+3. Using HKDF-SHA256 with a shared salt and fixed info string to derive an AES-256 key on both sides.
+4. Encrypting with AES-GCM using a random 12-byte nonce and AAD; decrypting with the recipient's key.
+5. Flipping one bit in `ciphertext+tag` and verifying that decryption **rejects** the tampered data.
 
-Lưu tệp đúng tên **`CryptoRolesDemo.java`**:
+Save the file as **`CryptoRolesDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -335,7 +335,7 @@ public final class CryptoRolesDemo {
         return agreement.generateSecret();
     }
 
-    // HKDF-SHA256 (RFC 5869), mot block Expand 32 byte.
+    // HKDF-SHA256 (RFC 5869), one 32-byte Expand block.
     private static byte[] hkdfAes256(byte[] ikm, byte[] salt)
             throws GeneralSecurityException {
         Mac hmac = Mac.getInstance("HmacSHA256");
@@ -354,14 +354,14 @@ public final class CryptoRolesDemo {
 }
 ```
 
-Biên dịch và chạy với một JDK có hỗ trợ đích Java 15:
+Compile and run with a JDK supporting target Java 15:
 
 ```bash
 javac --release 15 CryptoRolesDemo.java
 java CryptoRolesDemo
 ```
 
-**Stdout chính xác** (đã kiểm tra trên JDK hiện đại, chương trình biên dịch bằng `javac --release 15`):
+**Exact stdout** (verified on a modern JDK, compiled with `javac --release 15`):
 
 ```text
 signature valid: true
@@ -372,155 +372,155 @@ decrypted: Hello, Java 15
 modified ciphertext rejected: true
 ```
 
-### Giải thích output
+### Explaining the Output
 
-- `signature valid: true`: chữ ký đúng với byte `"Thong diep mau"` và public Ed25519 tương ứng.
-- `modified message accepted: false`: khi dùng chữ ký cũ trên `"Thong diep da sua"`, xác minh trả `false`. Đây là phép kiểm tính toàn vẹn của **thông điệp đã ký**, không phải phép giải mã.
-- `X25519 secrets match: true`: hai bên tính được cùng shared secret từ private key của mình và public key của bên kia. **Chưa có bảo đảm danh tính** của bên nhận trong demo.
-- `HKDF keys match: true`: cùng shared secret, salt và info sinh cùng 32 byte khóa AES.
-- `decrypted: Hello, Java 15`: AES-GCM khôi phục plaintext khi dùng đúng key, nonce, AAD và ciphertext+tag.
-- `modified ciphertext rejected: true`: thay một bit của ciphertext+tag làm kiểm tra xác thực GCM thất bại; trong JDK/provider của demo, nhận `AEADBadTagException`.
+- `signature valid: true`: signature matches `"Thong diep mau"` bytes and the corresponding Ed25519 public key.
+- `modified message accepted: false`: verifying the old signature against `"Thong diep da sua"` returns `false`. This is an integrity check of the **signed message**, not decryption.
+- `X25519 secrets match: true`: both sides computed the same shared secret from their own private key and the peer's public key. **No identity assurance** of the peer is provided in this demo.
+- `HKDF keys match: true`: identical shared secret, salt, and info yield the same 32-byte AES key.
+- `decrypted: Hello, Java 15`: AES-GCM recovers plaintext when given the matching key, nonce, AAD, and ciphertext+tag.
+- `modified ciphertext rejected: true`: flipping one bit in ciphertext+tag causes GCM authentication to fail; on the demo's JDK/provider, `AEADBadTagException` is thrown.
 
-**Vì sao output ổn định dù khóa ngẫu nhiên?** Chương trình không in private key, shared secret, signature, AES key, salt, nonce hay ciphertext. Các bytes ngẫu nhiên thay đổi mỗi lần chạy, nhưng các kiểm tra đúng/sai và plaintext recovered vẫn có kết quả xác định.
+**Why is the output deterministic despite random keys?** The program never prints private keys, shared secrets, signatures, AES keys, salts, nonces, or ciphertexts. Those random bytes change on every run, while the boolean checks and recovered plaintext remain deterministic.
 
-**Cần có provider phù hợp:** JDK được dùng để thử có các thuật toán Ed25519, X25519, HmacSHA256 và AES/GCM/NoPadding. Các triển khai Java khác có thể có chính sách/provider khác nhau; với môi trường triển khai thực tế, kiểm tra các thuật toán được provider cấu hình hỗ trợ. Không coi `NoSuchAlgorithmException` là lý do để tự đổi sang thuật toán yếu hơn.
+**Proper providers are required:** The JDK used for testing includes `Ed25519`, `X25519`, `HmacSHA256`, and `AES/GCM/NoPadding`. Other Java distributions may have different policies or providers; in real deployment environments, check which algorithms are supported by the configured providers. Never treat `NoSuchAlgorithmException` as a reason to downgrade to a weaker algorithm.
 
-### 7.1. HKDF trong demo dùng một block, không phải hàm HKDF tổng quát
+### 7.1. HKDF in the Demo Uses One Block, Not General HKDF
 
-Trong `hkdfAes256(...)`:
+In `hkdfAes256(...)`:
 
 ```text
 PRK    = HMAC-SHA256(salt, ikm)
 AESKey = HMAC-SHA256(PRK, UTF8("lesson-x25519-aesgcm-v1") || 0x01)
 ```
 
-Đầu ra HMAC-SHA256 dài 32 byte, đúng chiều dài khóa AES-256 đang sử dụng. Nếu một hệ thống cần nhiều khóa, nhiều chiều truyền hoặc chiều dài khác, phải thực hiện đầy đủ quy tắc HKDF-Expand của RFC 5869 (nhiều block, counter) và domain separation của protocol; **không sửa qua loa một ký tự counter rồi dùng chung tất cả khóa**.
+HMAC-SHA256 outputs 32 bytes, matching the AES-256 key size used here. If a system needs multiple keys, bidirectional keys, or other lengths, it must implement the full RFC 5869 HKDF-Expand specification (multiple blocks, counter) and protocol domain separation; **do not casually tweak a counter byte and share material improperly across keys**.
 
-Việc gọi `Arrays.fill(...)` trong ví dụ chỉ là nỗ lực xóa các mảng byte mà mã nắm quyền truy cập. Nó **không bảo đảm** xóa mọi bản sao key trong JVM, đối tượng `KeyPair`, provider hoặc bộ nhớ hệ thống. Mã thật cần chính sách lưu, vòng đời và hủy khóa theo thư viện/thiết bị đang dùng.
+Calling `Arrays.fill(...)` in the example is merely a best-effort zeroing of byte arrays directly accessible to the code. It **does not guarantee** wiping all copies of keys inside the JVM, `KeyPair` objects, providers, or system memory. Real code needs key storage, lifecycle, and destruction policies suited to the libraries and hardware in use.
 
-## 8. Khi ghép ba cơ chế thành giao thức thực tế
+## 8. Combining All Three Primitives into a Real Protocol
 
-Một giao thức ứng dụng tự thiết kế cần trả lời thêm những câu hỏi mà chương trình ở mục 7 **chưa** giải quyết:
+A custom application protocol must answer questions that the program in Section 7 **does not** solve:
 
-| Câu hỏi | Vì sao quan trọng? | Cách tiếp cận |
+| Question | Why does it matter? | Approach |
 | --- | --- | --- |
-| Public Ed25519 của Alice đáng tin bằng cách nào? | Nếu attacker thay khóa xác minh, chữ ký của attacker cũng có thể “verify true” | PKI/chứng thư xác thực, pinning, key registry được bảo vệ |
-| Public X25519 nào thực sự thuộc phiên Alice ↔ Bob? | X25519 thu shared secret nhưng không xác thực peer | Ký/xác minh transcript hoặc dùng giao thức AKE có xác thực |
-| Có phân biệt role, protocol version và thuật toán đã thương lượng không? | Tránh tráo vai trò, context confusion, downgrade | Transcript có version, identities, algorithm IDs, cả hai XDH public keys và dữ liệu ngẫu nhiên phù hợp |
-| Khi nào khóa AES đổi? | Giới hạn tác động nếu khóa lộ hoặc gần giới hạn nonce | KDF phân tách chiều và phiên, rekey/rotate theo protocol |
-| Nonce GCM được quản lý ra sao? | Reuse nonce với cùng key nguy hiểm nghiêm trọng | Bộ đếm/thiết kế nonce được chứng minh không trùng; tránh để nhiều worker dùng trùng cặp key+nonce |
-| Nếu kẻ xấu phát lại ciphertext cũ thì sao? | GCM tag của bản mã cũ vẫn có thể hợp lệ | Sequence number, replay window, session state, thời gian hoặc protocol-level replay checks |
-| Metadata nào không bí mật nhưng phải bảo vệ? | Thay header/cấu hình phiên có thể thay ý nghĩa dữ liệu | Dùng `updateAAD(...)` và/hoặc ký transcript theo format xác định |
-| Key material trao qua mạng ở định dạng nào? | Raw bytes, public key encoded, protocol framing khác nhau | Chuẩn hóa encoding và parse; `PublicKey.getEncoded()` theo JCA thường dùng X.509 SubjectPublicKeyInfo chứ không mặc định là raw 32 bytes |
+| How is Alice's Ed25519 public key trusted? | If an attacker swaps the verification key, their signature can also verify as `true` | PKI/verified certificates, pinning, protected key registry |
+| Which X25519 public key truly belongs to the Alice ↔ Bob session? | X25519 produces a shared secret without peer authentication | Sign/verify the transcript or use an authenticated key exchange (AKE) protocol |
+| Are roles, protocol version, and negotiated algorithms distinguished? | Prevents role confusion, context confusion, and downgrade attacks | Transcript includes version, identities, algorithm IDs, both XDH public keys, and appropriate nonces/randomness |
+| When do AES keys rotate? | Limits exposure if a key leaks or approaches nonce limits | KDF separates directions and sessions; rekey/rotate per protocol |
+| How are GCM nonces managed? | Reusing a nonce with the same key is a severe failure | Counters/nonce schemes proven unique; avoid multiple workers reusing the same key+nonce pair |
+| What if an attacker replays an old ciphertext? | The GCM tag on an old ciphertext can still be valid | Sequence numbers, replay windows, session state, timestamps, or protocol-level replay checks |
+| What non-secret metadata must be protected? | Altering headers or session config can change data meaning | Use `updateAAD(...)` and/or sign the transcript in a deterministic format |
+| In what format is key material sent over the wire? | Raw bytes, encoded public keys, and protocol framing differ | Standardize encoding and parsing; JCA `PublicKey.getEncoded()` typically uses X.509 SubjectPublicKeyInfo rather than raw 32 bytes |
 
-### Ví dụ mô hình bắt tay có xác thực (mức thiết kế)
+### Example Authenticated Handshake Model (Design Level)
 
-Giả sử Alice và Bob đã có cách **tin cậy Ed25519 identity public keys**. Một mô hình đơn giản để suy nghĩ về cách kết hợp:
+Suppose Alice and Bob already have a way to **trust Ed25519 identity public keys**. A simple conceptual model for combining them:
 
 ```text
-Alice sinh X25519 ephemeral keypair A
-Bob   sinh X25519 ephemeral keypair B
+Alice generates ephemeral X25519 keypair A
+Bob   generates ephemeral X25519 keypair B
 
-Xây dựng transcript rõ độ dài/trường:
-  protocol-id, version, role Alice/Bob,
+Construct an unambiguous length/field-delimited transcript:
+  protocol-id, version, Alice/Bob roles,
   identity IDs, A.public, B.public,
   nonce/algorithm negotiation
 
-Alice ký transcript bằng Ed25519 identity private key
-Bob kiểm chữ ký bằng Ed25519 identity public key đã tin cậy
-(Nếu cần xác thực hai chiều, Bob cũng ký và Alice xác minh.)
+Alice signs the transcript with her Ed25519 identity private key
+Bob verifies the signature with Alice's trusted Ed25519 identity public key
+(If mutual authentication is needed, Bob also signs and Alice verifies.)
 
-Hai phía thực hiện X25519 A.private x B.public / B.private x A.public
-Dẫn xuất AES keys bằng HKDF, ràng buộc transcript/protocol/chiều truyền
-Mã hóa payload bằng AES-GCM với nonce không trùng; AAD ràng buộc metadata
-Theo dõi sequence number, chống replay và xử lý lỗi xác thực
+Both sides compute X25519 A.private x B.public / B.private x A.public
+Derive AES keys with HKDF, binding transcript/protocol/direction
+Encrypt payloads with AES-GCM using unique nonces; AAD binds metadata
+Track sequence numbers, prevent replay, and handle authentication failures
 ```
 
-**Đây là bản phác thảo kiến trúc, không phải đặc tả giao thức đã được kiểm chứng.** Từng giao thức thực phải quy định chặt chẽ thứ tự bước, điều kiện xác minh, cách encode không mơ hồ, cơ chế chống downgrade, xử lý lỗi, giới hạn nonce và tính chất forward secrecy. Nếu dùng cho HTTP hoặc kết nối client–server, **TLS 1.3** đã giải quyết nhiều khía cạnh này ở mức giao thức; không nên viết một “TLS tự chế” từ các primitive JCA riêng lẻ.
+**This is an architectural sketch, not a formally verified protocol specification.** Any real protocol must rigorously specify step ordering, verification conditions, unambiguous encoding, downgrade resistance, error handling, nonce limits, and forward secrecy properties. For HTTP or client–server connections, **TLS 1.3** already addresses these aspects at the protocol layer; do not build a "homebrew TLS" out of raw JCA primitives.
 
-**Forward secrecy** không tự xuất hiện chỉ vì thấy chữ “X25519”. Nó đòi hỏi cách dùng khóa ephemeral, xác thực phiên và xóa/giới hạn vòng đời private ephemeral đúng protocol. Ed25519/X25519 cũng không được coi là thuật toán **kháng máy tính lượng tử**; nếu bài toán có yêu cầu hậu lượng tử, phải đánh giá giao thức/thuật toán được hỗ trợ phù hợp trong môi trường hiện tại.
+**Forward secrecy** does not appear automatically just because "X25519" is used. It requires ephemeral keys, session authentication, and proper lifecycle/deletion of ephemeral private keys per protocol. Ed25519 and X25519 are also not **quantum-resistant** algorithms; if your system has post-quantum requirements, evaluate supported protocols and algorithms suited to your current environment.
 
-## 9. Các lỗi nhầm lẫn phổ biến
+## 9. Common Misconceptions
 
-1. **“EdDSA mã hóa plaintext bằng private key.”** Sai. EdDSA tạo chữ ký; dữ liệu gốc vẫn có thể đọc nếu không được mã hóa bằng cơ chế khác.
-2. **“Verify true nghĩa là chắc chắn đúng người gửi.”** Chưa đủ. Public verification key phải được xác thực/gắn với danh tính kỳ vọng.
-3. **“X25519 là Ed25519 chỉ khác tên API.”** Sai. Mục đích, loại key và phép toán khác nhau. Hãy tạo cặp khóa riêng theo đúng algorithm.
-4. **“Shared secret chính là thông điệp đã được mã hóa.”** Sai. Shared secret là đầu vào để dẫn xuất khóa; nó không bảo vệ payload nếu không có mã hóa riêng.
-5. **“X25519 tự chống man-in-the-middle.”** Sai. Public keys không được xác thực có thể bị tráo.
-6. **“HMAC-SHA256/HKDF tự xác thực đối tác.”** Sai. KDF chỉ biến đổi secret/keying material; không ràng buộc danh tính tin cậy nếu protocol không thiết kế điều đó.
-7. **“Dùng shared secret trực tiếp làm AES key cho tiện.”** Không nên làm trong thiết kế mới; hãy dùng KDF theo protocol để tách khóa, mục đích, chiều truyền và ngữ cảnh.
-8. **“AES-GCM chỉ cần key, dùng nonce cố định được.”** Sai. **Không reuse cặp (key, nonce)**.
-9. **“GCM tag là chữ ký số của người gửi.”** Sai. Bất cứ bên nào giữ cùng symmetric key cũng có thể tạo tag hợp lệ.
-10. **“Mã hóa GCM đã tự chống phát lại.”** Sai. Ciphertext hợp lệ có thể bị gửi lại; cần replay protection ở mức giao thức.
-11. **“Có thể giải mã rồi bỏ qua AEADBadTagException.”** Sai. Nếu xác thực tag thất bại, dữ liệu không đáng tin, không được dùng như plaintext hợp lệ.
-12. **“Cứ `Base64` một thông điệp là đã được mã hóa.”** Sai. Base64 là encoding, không giấu thông tin và không tạo xác thực.
-13. **“Có thể ký riêng khóa X25519 công khai mà không cần thêm metadata.”** Chưa đủ cho mọi protocol. Cần ràng buộc cả hai key, role, version và ngữ cảnh; tránh key swap hoặc downgrade.
-14. **“Chỉ cần dùng JCA primitives là protocol tự an toàn.”** Sai. JCA cung cấp các thuật toán đúng chức năng, còn tính an toàn của phiên còn tùy xác thực, KDF, nonce, transcript, replay, vòng đời khóa, và implement.
-15. **“Có thể log tất cả secrets để dễ debug.”** Sai. Giữ private signing keys, private XDH keys, derived keys và shared secrets khỏi log/telemetry; chỉ log trạng thái kiểm thử hoặc metadata không nhạy cảm được cho phép.
+1. **"EdDSA encrypts plaintext with the private key."** False. EdDSA produces a signature; the original data remains readable unless encrypted separately.
+2. **"Verify true means the sender identity is guaranteed."** Insufficient. The public verification key must be authenticated and bound to the expected identity.
+3. **"X25519 is just Ed25519 under a different API name."** False. Their purposes, key types, and operations differ. Generate separate key pairs for each algorithm.
+4. **"The shared secret is the encrypted message."** False. The shared secret is input for key derivation; it does not protect payloads without separate encryption.
+5. **"X25519 prevents man-in-the-middle attacks on its own."** False. Unauthenticated public keys can be replaced in transit.
+6. **"HMAC-SHA256/HKDF automatically authenticates the peer."** False. A KDF only transforms secret/keying material; it does not bind trusted identity unless designed into the protocol.
+7. **"Using the shared secret directly as an AES key is convenient and fine."** Avoid this in new designs; use a protocol-defined KDF to separate keys, purposes, directions, and contexts.
+8. **"AES-GCM only needs a key; a fixed nonce is fine."** False. **Never reuse a `(key, nonce)` pair**.
+9. **"A GCM tag is the sender's digital signature."** False. Any party possessing the same symmetric key can generate a valid tag.
+10. **"GCM encryption prevents replay attacks automatically."** False. Valid ciphertexts can be replayed; protocol-level replay protection is required.
+11. **"You can decrypt and ignore `AEADBadTagException`."** False. If tag authentication fails, the data is untrusted and must never be used as valid plaintext.
+12. **"Base64-encoding a message encrypts it."** False. Base64 is an encoding; it provides neither secrecy nor authenticity.
+13. **"You can sign only the X25519 public key without extra metadata."** Insufficient for most protocols. You must bind both keys, roles, version, and context to prevent key-swap or downgrade attacks.
+14. **"Just using JCA primitives makes the protocol secure."** False. JCA supplies correct cryptographic primitives, while session security depends on authentication, KDFs, nonces, transcripts, replay protection, key lifecycles, and implementation.
+15. **"Logging all secrets makes debugging easier and is okay."** False. Keep private signing keys, private XDH keys, derived keys, and shared secrets out of logs and telemetry; log only test statuses or permitted non-sensitive metadata.
 
-## 10. Checklist chọn API đúng
+## 10. Checklist for Choosing the Right API
 
-Khi thiết kế một chức năng cần bảo mật:
+When designing a feature requiring security:
 
-1. **Cần chứng minh nguồn gốc và phát hiện sửa dữ liệu?** Chọn `Signature.getInstance("Ed25519")` (hoặc Ed448 theo yêu cầu), quản lý signing private key và trusted verifying public key.
-2. **Cần đồng thuận bí mật giữa hai bên?** Chọn `KeyPairGenerator.getInstance("X25519")` và `KeyAgreement.getInstance("X25519")`, với cơ chế xác thực peer/public key thích hợp.
-3. **Cần khóa AES từ shared secret?** Dẫn xuất qua HKDF và thống nhất salt/info, context và định dạng dữ liệu giữa hai phía.
-4. **Cần giữ bí mật plaintext và phát hiện sửa bản mã?** Chọn AEAD như `Cipher.getInstance("AES/GCM/NoPadding")`, chọn key/nonce/tag và AAD đúng contract; bảo đảm nonce độc nhất cho từng key.
-5. **Cần giao thức end-to-end?** Xem xét TLS 1.3 hoặc thiết kế được kiểm toán; đảm bảo xác thực bắt tay, format transcript, anti-replay, key separation và error handling.
-6. **Đang lưu/đưa key qua mạng?** Dùng encoding và cấu trúc chuẩn; tuyệt đối không gửi private keys và không xem public key “công khai” là “đã được xác thực”.
-7. **Cần kiểm thử?** Test chữ ký hợp lệ và thông điệp sửa; XDH hai bên thu secret giống nhau; KDF hai bên thu key giống nhau; GCM decrypt đúng, ciphertext hoặc AAD sửa bị từ chối; test cả trường hợp peer key bị tráo và nonce trùng ở mức protocol.
+1. **Need to prove origin and detect data tampering?** Choose `Signature.getInstance("Ed25519")` (or Ed448 as required), and manage the signing private key and trusted verifying public key.
+2. **Need two parties to agree on a shared secret?** Choose `KeyPairGenerator.getInstance("X25519")` and `KeyAgreement.getInstance("X25519")`, paired with proper peer/public-key authentication.
+3. **Need an AES key from a shared secret?** Derive it with HKDF and align salt, info, context, and data format on both sides.
+4. **Need plaintext confidentiality and ciphertext tampering detection?** Choose an AEAD such as `Cipher.getInstance("AES/GCM/NoPadding")`, align key/nonce/tag and AAD contracts, and guarantee nonce uniqueness per key.
+5. **Need an end-to-end protocol?** Consider TLS 1.3 or an audited design; ensure handshake authentication, transcript formatting, anti-replay, key separation, and error handling.
+6. **Storing or transmitting keys over a network?** Use standard encodings and structures; never transmit private keys and never treat a "public" key as "already authenticated."
+7. **Need tests?** Test valid signatures and modified messages; verify both XDH sides produce identical secrets; verify both KDF sides produce identical keys; verify GCM decryption works and tampered ciphertext or AAD is rejected; also test peer-key substitution and nonce reuse handling at the protocol level.
 
-Không thay đổi cơ chế chữ ký thành mã hóa, hoặc biến một API thành chức năng khác chỉ vì các thuật toán đều dùng toán học đường cong elliptic.
+Do not repurpose a signature primitive as encryption, or force an API into another role simply because the algorithms share elliptic-curve mathematics.
 
-## 11. Tự kiểm tra có đáp án
+## 11. Self-Check Questions with Answers
 
-**Câu 1.** Alice ký một file bằng Ed25519 rồi gửi cả file và chữ ký qua Internet. Người nghe lén có đọc nội dung file được không?
+**Q1.** Alice signs a file with Ed25519 and sends both the file and signature over the Internet. Can an eavesdropper read the file's contents?
 
-**Đáp án:** **Có**, nếu file không được mã hóa. Ed25519 cho Bob kiểm tra tính xác thực theo public key đáng tin và tính toàn vẹn file, nhưng không che giấu bytes file.
+**Answer:** **Yes**, if the file is not encrypted. Ed25519 lets Bob verify authenticity under a trusted public key and file integrity, but it does not conceal the file's bytes.
 
-**Câu 2.** Alice và Bob dùng X25519, hai bên cùng tính ra một shared secret. Điều đó đã chứng minh họ thực sự đang nói chuyện với nhau chưa?
+**Q2.** Alice and Bob use X25519 and both compute the same shared secret. Does that prove they are actually talking to each other?
 
-**Đáp án:** **Chưa**. X25519 thu secret giữa cặp key được cung cấp; nếu attacker tráo public key, hai phía có thể kết nối với attacker. Cần xác thực peer key/handshake.
+**Answer:** **No**. X25519 derives a secret from whatever key pairs were supplied; if an attacker substitutes public keys, both parties may establish connections with the attacker. Peer key / handshake authentication is required.
 
-**Câu 3.** Vì sao cần HKDF sau X25519?
+**Q3.** Why is HKDF needed after X25519?
 
-**Đáp án:** Dẫn xuất từ shared secret ra một hoặc nhiều khóa có độ dài/mục đích/ngữ cảnh xác định và tách vai trò bằng `salt`/`info`. HKDF không thay được xác thực khóa công khai.
+**Answer:** To derive from the shared secret one or more keys of defined length, purpose, and context, separating roles via `salt`/`info`. HKDF does not replace public key authentication.
 
-**Câu 4.** `Signature.getInstance("Ed25519")` có dùng với một keypair tạo bởi `KeyPairGenerator.getInstance("X25519")` không?
+**Q4.** Can `Signature.getInstance("Ed25519")` be used with a key pair generated by `KeyPairGenerator.getInstance("X25519")`?
 
-**Đáp án:** **Không**. Đây là hai loại key và hai thuật toán khác mục đích. Dùng Ed25519 keypair cho ký số; X25519 keypair cho key agreement.
+**Answer:** **No**. Those are two distinct key types and algorithms with different purposes. Use an Ed25519 key pair for digital signatures; use an X25519 key pair for key agreement.
 
-**Câu 5.** Có thể dùng một nonce GCM cố định cho mọi lần mã hóa khi key giống nhau không?
+**Q5.** Can you use a fixed GCM nonce for every encryption when the key stays the same?
 
-**Đáp án:** **Không**. Reuse nonce trong AES-GCM với cùng key là lỗi bảo mật nghiêm trọng; cần nonce strategy bảo đảm độc nhất theo key.
+**Answer:** **No**. Reusing a nonce in AES-GCM with the same key is a severe security flaw; you need a nonce strategy that guarantees uniqueness per key.
 
-**Câu 6.** Một bản tin AES-GCM giải mã và xác thực tag thành công. Điều đó có tự chứng minh Bob nhận đúng **người gửi có danh tính Alice** không?
+**Q6.** An AES-GCM message decrypts and passes tag verification. Does that automatically prove Bob received it from **the specific sender Alice**?
 
-**Đáp án:** **Không** nếu chưa có xác thực phiên. Tag chứng minh bên tạo có khóa tương ứng, không chỉ đích danh ai trong các bên có cùng khóa. Phải xác thực key exchange/identity.
+**Answer:** **No** without session authentication. The tag proves the creator held the matching key, not which party among key holders sent it. Key exchange/identity authentication is required.
 
-**Câu 7.** Kẻ tấn công gửi lại nguyên ciphertext, nonce, tag và AAD từng hợp lệ. AES-GCM tự phát hiện replay không?
+**Q7.** An attacker resends an intact ciphertext, nonce, tag, and AAD that were previously valid. Does AES-GCM automatically detect the replay?
 
-**Đáp án:** **Không**. Tag vẫn có thể hợp lệ. Replay cần được phát hiện bằng sequence number, session state hoặc cơ chế của protocol.
+**Answer:** **No**. The tag can still be valid. Replays must be detected using sequence numbers, session state, or protocol-level mechanisms.
 
-**Câu 8.** Trong chương trình demo, nếu sửa message trước khi gọi `Signature.verify` và giữ signature cũ, kết quả là gì?
+**Q8.** In the demo program, if you modify `message` before calling `Signature.verify` while keeping the original signature, what is the result?
 
-**Đáp án:** `false` (với dữ liệu sửa đúng như chương trình). Nếu sửa ciphertext+tag trước AES-GCM decrypt, provider trong bài thử ném `AEADBadTagException`.
+**Answer:** `false` (for the tampered input shown in the program). If you modify `ciphertext+tag` before AES-GCM decryption, the provider in the test throws `AEADBadTagException`.
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích vai trò riêng của **EdDSA chữ ký**, **XDH trao đổi khóa**, **HKDF dẫn xuất khóa** và **AES-GCM mã hóa có xác thực**; không dùng sai khóa hoặc API; nhận diện rõ các vấn đề còn thiếu là **trust, MITM, nonce, replay và giao thức**.
+**Completion criteria:** You can explain the distinct roles of **EdDSA signatures**, **XDH key exchange**, **HKDF key derivation**, and **AES-GCM authenticated encryption**; avoid misusing keys or APIs; and clearly identify the remaining concerns of **trust, MITM, nonces, replay, and protocol design**.
 
-## 12. Tài liệu chính thức và chuẩn còn giá trị
+## 12. Current Official Documentation and Standards
 
-- [OpenJDK JEP 339 – Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): EdDSA trong Java 15, Ed25519/Ed448 và phạm vi API.
-- [OpenJDK JEP 324 – Key Agreement with Curve25519 and Curve448](https://openjdk.org/jeps/324): X25519/X448 cho XDH, khác chữ ký.
-- [Java SE 15 – Standard Algorithm Names](https://docs.oracle.com/en/java/javase/15/docs/specs/security/standard-names.html): tên `Signature`, `KeyPairGenerator`, `KeyAgreement`, `Cipher` và `Mac`.
-- [Java SE 15 – JDK Providers Documentation](https://docs.oracle.com/en/java/javase/15/security/oracle-providers.html): các triển khai và tham số EdDSA/XDH trong provider tích hợp.
-- [Java SE 25 – Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): đối chiếu tên thuật toán vẫn được tài liệu hóa trong Java hiện đại.
-- [Java SE 25 – `java.security.Signature`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): cách ký/xác minh và xử lý trạng thái `Signature`.
+- [OpenJDK JEP 339 – Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): EdDSA in Java 15, Ed25519/Ed448, and API scope.
+- [OpenJDK JEP 324 – Key Agreement with Curve25519 and Curve448](https://openjdk.org/jeps/324): X25519/X448 for XDH, distinct from signatures.
+- [Java SE 15 – Standard Algorithm Names](https://docs.oracle.com/en/java/javase/15/docs/specs/security/standard-names.html): names for `Signature`, `KeyPairGenerator`, `KeyAgreement`, `Cipher`, and `Mac`.
+- [Java SE 15 – JDK Providers Documentation](https://docs.oracle.com/en/java/javase/15/security/oracle-providers.html): EdDSA/XDH implementations and parameters in built-in providers.
+- [Java SE 25 – Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): cross-reference for algorithm names still documented in modern Java.
+- [Java SE 25 – `java.security.Signature`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): signing/verifying and `Signature` state handling.
 - [Java SE 25 – `javax.crypto.KeyAgreement`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KeyAgreement.html): `init`, `doPhase`, `generateSecret`.
-- [Java SE 25 – `javax.crypto.Cipher`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html): AES-GCM, AAD, `doFinal` và yêu cầu nonce.
-- [RFC 8032 – Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032): định nghĩa Ed25519 và Ed448.
-- [RFC 7748 – Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748): X25519, X448 và trao đổi khóa.
-- [RFC 5869 – HKDF](https://www.rfc-editor.org/rfc/rfc5869): quy tắc Extract/Expand với salt và info.
-- [NIST SP 800-38D – Galois/Counter Mode (GCM)](https://csrc.nist.gov/pubs/sp/800/38/d/final): chế độ GCM và yêu cầu an toàn khi chọn IV.
+- [Java SE 25 – `javax.crypto.Cipher`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html): AES-GCM, AAD, `doFinal`, and nonce requirements.
+- [RFC 8032 – Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032): definition of Ed25519 and Ed448.
+- [RFC 7748 – Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748): X25519, X448, and key exchange.
+- [RFC 5869 – HKDF](https://www.rfc-editor.org/rfc/rfc5869): Extract/Expand rules with salt and info.
+- [NIST SP 800-38D – Galois/Counter Mode (GCM)](https://csrc.nist.gov/pubs/sp/800/38/d/final): GCM mode and security requirements for choosing IVs.
 
-**Ghi nhớ:** **EdDSA ký dữ liệu; XDH thỏa thuận shared secret; HKDF biến bí mật thành khóa; AES-GCM mã hóa và xác thực bản mã.** Chúng có thể được kết hợp, nhưng không thay thế lẫn nhau. Để một kết nối thực sự an toàn cần thêm **trust đối với public key, xác thực handshake, quản lý nonce/khóa và chống replay**.
+**Key takeaway:** **EdDSA signs data; XDH agrees on a shared secret; HKDF turns secrets into keys; AES-GCM encrypts and authenticates ciphertext.** They can be combined, but never substituted for one another. A genuinely secure connection additionally requires **public key trust, handshake authentication, nonce/key management, and replay protection**.

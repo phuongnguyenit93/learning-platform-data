@@ -1,22 +1,22 @@
-# Chọn plugin tối ưu theo JDK đang dùng
+# Choosing Optimization Plugins for the Active JDK
 
-## 1. Hiểu đúng plugin trong quá trình tạo runtime riêng
+## 1. Understanding Plugins Correctly When Building a Custom Runtime
 
-Trong ngữ cảnh tạo runtime riêng bằng JPMS, plugin được nhắc đến ở đây là **plugin của công cụ jlink**. jlink ghép các module cần thiết thành một runtime image có thể triển khai cùng ứng dụng. Các plugin tham gia xử lý nội dung image, chẳng hạn loại bỏ debug information, nén tài nguyên, bỏ header hoặc man page và tối ưu thứ tự tài nguyên.
+In the context of creating a custom runtime with JPMS, the plugins discussed here are **plugins of the jlink tool**. `jlink` assembles required modules into a runtime image that can be deployed alongside an application. Plugins participate in processing the image's contents, such as stripping debug information, compressing resources, removing headers or man pages, and ordering resources.
 
-Plugin của jlink được cung cấp theo JDK đang chạy công cụ. Danh sách và tùy chọn có thể khác giữa các phiên bản JDK hoặc các bản phân phối JDK. Vì vậy, không nên sao chép một danh sách plugin từ tài liệu của JDK khác rồi mặc định rằng mọi tùy chọn đều có mặt.
+`jlink` plugins are provided by the JDK running the tool. The available list and options can vary across JDK versions or JDK distributions. Therefore, do not copy a plugin list from another JDK's documentation and assume every option is present.
 
-Cần phân biệt ba nhóm:
+Three groups must be distinguished:
 
-- **jlink options** điều khiển quá trình tạo image, ví dụ **--module-path**, **--add-modules**, **--bind-services** và **--output**.
-- **jlink plugins** xử lý hoặc biến đổi nội dung image, ví dụ **--strip-debug**, **--compress** hoặc **--include-locales** nếu JDK hiện tại cung cấp.
-- **Maven/Gradle plugins** là phần mở rộng của build tool. Chúng có thể gọi jlink hoặc chuẩn bị artifact, nhưng không phải plugin tích hợp của jlink.
+- **jlink options** control the image creation process, such as **--module-path**, **--add-modules**, **--bind-services**, and **--output**.
+- **jlink plugins** process or transform the image's contents, such as **--strip-debug**, **--compress**, or **--include-locales** if provided by the current JDK.
+- **Maven/Gradle plugins** are build tool extensions. They may invoke `jlink` or prepare artifacts, but they are not built-in `jlink` plugins.
 
-Bài này tập trung vào plugin của jlink vì mục tiêu là lựa chọn cấu hình phù hợp khi tạo runtime riêng. Nguyên tắc quan trọng là chọn theo danh sách mà đúng JDK mục tiêu cung cấp, mục đích triển khai và kết quả đo kiểm.
+This lesson focuses on `jlink` plugins because the goal is selecting an appropriate configuration when building a custom runtime. The key principle is to choose based on the list provided by the exact target JDK, deployment objectives, and benchmark measurements.
 
-## 2. Kiểm tra JDK và plugin có sẵn
+## 2. Checking the JDK and Available Plugins
 
-Trước khi chọn plugin, hãy xác định chính xác JDK mà build đang sử dụng:
+Before choosing plugins, verify the exact JDK the build is using:
 
 ~~~bash
 java --version
@@ -24,11 +24,11 @@ jlink --version
 jlink --list-plugins
 ~~~
 
-- **java --version** hiển thị phiên bản Java của lệnh java đang được tìm thấy qua PATH.
-- **jlink --version** hiển thị phiên bản công cụ jlink.
-- **jlink --list-plugins** liệt kê plugin cùng cú pháp và mô tả mà công cụ jlink hiện tại hỗ trợ.
+- **java --version** shows the Java version of the `java` command found on `PATH`.
+- **jlink --version** shows the version of the `jlink` tool.
+- **jlink --list-plugins** lists the plugins along with their syntax and descriptions supported by the current `jlink` tool.
 
-Khi hai lệnh java và jlink trỏ tới hai JDK khác nhau, kết quả kiểm tra có thể gây nhầm lẫn. Trong CI hoặc script phát hành, nên gọi công cụ bằng đường dẫn tuyệt đối từ cùng một thư mục JDK, chẳng hạn:
+When `java` and `jlink` point to two different JDKs, verification results can be misleading. In CI or release scripts, invoke the tools using absolute paths from the same JDK directory, for example:
 
 ~~~bash
 "$JAVA_HOME/bin/java" --version
@@ -36,7 +36,7 @@ Khi hai lệnh java và jlink trỏ tới hai JDK khác nhau, kết quả kiểm
 "$JAVA_HOME/bin/jlink" --list-plugins
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 & "$env:JAVA_HOME\bin\java.exe" --version
@@ -44,137 +44,137 @@ Trên Windows PowerShell:
 & "$env:JAVA_HOME\bin\jlink.exe" --list-plugins
 ~~~
 
-Đầu ra của **--list-plugins** là nguồn kiểm tra trực tiếp cho JDK đang dùng. Hãy đọc cả cú pháp, giá trị hợp lệ và mô tả của từng plugin. Nếu plugin cần dùng không xuất hiện trong danh sách, hãy kiểm tra lại JDK, nhà cung cấp và phiên bản trước khi thiết kế cấu hình thay thế.
+The output of **--list-plugins** is the direct source of truth for the active JDK. Read the syntax, valid values, and description of each plugin. If a plugin you need does not appear in the list, check the JDK, vendor, and version before designing an alternative configuration.
 
-## 3. Chọn plugin theo mục tiêu triển khai
+## 3. Selecting Plugins by Deployment Goal
 
-Không có một bộ plugin tối ưu cho mọi ứng dụng. Hãy bắt đầu từ yêu cầu của runtime image:
+There is no single optimal plugin set for every application. Start from the requirements of the runtime image:
 
-| Mục tiêu | Plugin hoặc tùy chọn cần xem xét | Đánh đổi cần đánh giá |
+| Goal | Plugin or Option to Consider | Trade-Offs to Evaluate |
 |---|---|---|
-| Giảm kích thước image | **--compress** | Giảm dung lượng lưu trữ; cần đo thời gian khởi động và tải tài nguyên. |
-| Loại bỏ thông tin debug | **--strip-debug** | Image gọn hơn; việc debug và phân tích stack trace có thể ít thông tin hơn. |
-| Không cần header C/C++ | **--no-header-files** | Phù hợp runtime triển khai; không phù hợp image dùng làm SDK để biên dịch native code. |
-| Không cần tài liệu man | **--no-man-pages** | Giảm nội dung image; không phù hợp môi trường cần tài liệu man tại chỗ. |
-| Chỉ cần một số locale | **--include-locales** | Giảm dữ liệu locale; phải giữ đủ locale mà ứng dụng thực sự hỗ trợ. |
-| Sắp xếp resource | **--order-resources** | Có thể cải thiện locality trong một số trường hợp; cần đo trên ứng dụng thực tế. |
-| Tạo CDS archive | **--generate-cds-archive**, nếu có trong danh sách | Có thể cải thiện thời gian khởi động; cần kiểm tra điều kiện sử dụng và chi phí tạo archive. |
-| Giữ provider cho ServiceLoader | **--bind-services** | Đây là tùy chọn tạo image, không phải plugin xử lý nén; có thể làm image chứa thêm module provider. |
+| Reduce image size | **--compress** | Reduces storage footprint; measure startup time and resource loading. |
+| Strip debug information | **--strip-debug** | Leaner image; debugging and stack trace analysis may contain less detail. |
+| Exclude C/C++ headers | **--no-header-files** | Suitable for deployment runtimes; unsuitable for images used as an SDK to compile native code. |
+| Exclude man pages | **--no-man-pages** | Reduces image contents; unsuitable for environments needing local man pages. |
+| Keep only selected locales | **--include-locales** | Reduces locale data; must retain all locales the application actually supports. |
+| Order resources | **--order-resources** | Can improve locality in some cases; measure on the actual application. |
+| Generate CDS archive | **--generate-cds-archive**, if listed | Can improve startup time; verify usage conditions and archive creation cost. |
+| Retain ServiceLoader providers | **--bind-services** | This is an image creation option, not a compression plugin; can make the image include additional provider modules. |
 
-Hãy ưu tiên yêu cầu chức năng và kích thước thực tế. Không bật tất cả plugin chỉ vì chúng có trong danh sách. Một runtime image nhỏ hơn nhưng thiếu locale, provider hoặc tài nguyên mà ứng dụng cần sẽ không phải là kết quả tối ưu.
+Prioritize functional requirements and real size targets. Do not enable every plugin simply because it is listed. A smaller runtime image that lacks locales, providers, or resources needed by the application is not an optimal result.
 
-## 4. Các plugin jlink thường gặp
+## 4. Common jlink Plugins
 
-Danh sách thực tế phải lấy từ **jlink --list-plugins** của JDK mục tiêu. Những plugin dưới đây là các lựa chọn phổ biến trên nhiều bản JDK hiện đại; cú pháp và khả năng cụ thể vẫn cần đối chiếu với đầu ra của công cụ đang dùng.
+The actual list must be taken from **jlink --list-plugins** on the target JDK. The plugins below are common choices across many modern JDKs; exact syntax and capabilities should still be verified against the output of the tool in use.
 
-### 4.1. Nén tài nguyên bằng --compress
+### 4.1. Compressing Resources with `--compress`
 
-Plugin **--compress** điều khiển cách nén nội dung trong runtime image. Các mức thường gặp:
+The **--compress** plugin controls how contents inside the runtime image are compressed. Common levels:
 
-- **0**: không nén.
-- **1**: chia sẻ chuỗi hằng theo cơ chế hỗ trợ của jlink.
-- **2**: nén tài nguyên theo ZIP.
+- **0**: no compression.
+- **1**: constant string sharing as supported by jlink.
+- **2**: ZIP-based resource compression.
 
-Ví dụ:
+Example:
 
 ~~~bash
 jlink --compress=2 --module-path mods --add-modules com.acme.hello --output runtime
 ~~~
 
-Mức nén cao hơn có thể làm image nhỏ hơn nhưng có chi phí CPU khi runtime đọc hoặc giải nén dữ liệu. Hãy đo cả kích thước image, thời gian khởi động và hành vi tải resource của ứng dụng. Không chọn mức nén chỉ dựa trên kích thước file đầu ra.
+Higher compression levels can make the image smaller but incur CPU overhead when the runtime reads or decompresses data. Measure image size, startup time, and the application's resource loading behavior. Do not choose a compression level based solely on output file size.
 
-### 4.2. Loại bỏ debug information bằng --strip-debug
+### 4.2. Stripping Debug Information with `--strip-debug`
 
-Plugin **--strip-debug** loại bỏ thông tin debug khỏi các class được đưa vào runtime image:
+The **--strip-debug** plugin strips debug information from classes placed into the runtime image:
 
 ~~~bash
 jlink --strip-debug --module-path mods --add-modules com.acme.hello --output runtime
 ~~~
 
-Tùy chọn này phù hợp với runtime triển khai khi không cần giữ đầy đủ metadata phục vụ debug. Nếu hệ thống cần phân tích lỗi production với thông tin dòng nguồn hoặc debug metadata, hãy đánh giá tác động trước khi bật.
+This option suits deployment runtimes when keeping full debug metadata is unnecessary. If the system requires production error analysis with source line info or debug metadata, evaluate the impact before enabling it.
 
-Có thể duy trì một image phục vụ chẩn đoán và một image tối ưu cho triển khai nếu quy trình vận hành yêu cầu hai mục tiêu khác nhau.
+You can maintain one image for diagnostics and one optimized image for deployment if operational processes require two different targets.
 
-### 4.3. Bỏ header và man page
+### 4.3. Excluding Headers and Man Pages
 
-Hai plugin thường được dùng khi tạo runtime image chỉ để chạy ứng dụng:
+Two plugins commonly used when creating a runtime image solely to run an application:
 
 ~~~bash
 jlink --no-header-files --no-man-pages --module-path mods --add-modules com.acme.hello --output runtime
 ~~~
 
-- **--no-header-files** bỏ các header native.
-- **--no-man-pages** bỏ tài liệu man.
+- **--no-header-files** omits native headers.
+- **--no-man-pages** omits man pages.
 
-Các tùy chọn này thường hợp lý cho image triển khai ứng dụng Java. Không bật chúng nếu image còn được dùng làm môi trường phát triển native hoặc cần tài liệu man cục bộ.
+These options generally make sense for Java application deployment images. Do not enable them if the image is also used as a native development environment or requires local man pages.
 
-### 4.4. Giới hạn locale bằng --include-locales
+### 4.4. Limiting Locales with `--include-locales`
 
-Một số ứng dụng chỉ cần một tập locale xác định. Plugin **--include-locales** cho phép giới hạn dữ liệu locale được đưa vào image. Plugin này liên quan tới module **jdk.localedata**; hãy xác nhận module và plugin đều có trong JDK đang dùng.
+Some applications only require a defined set of locales. The **--include-locales** plugin allows limiting the locale data included in the image. This plugin relates to the **jdk.localedata** module; verify that both the module and the plugin exist in the active JDK.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 jlink --add-modules com.acme.hello,jdk.localedata --include-locales=en,vi --module-path mods --output runtime
 ~~~
 
-Chỉ giữ các locale đã được kiểm thử với yêu cầu sản phẩm. Nếu người dùng có thể chọn locale khác, image rút gọn có thể khiến định dạng ngày tháng, số, tiền tệ hoặc thông điệp bản địa hóa không đáp ứng mong đợi.
+Keep only locales that have been tested against product requirements. If users can select other locales, a stripped image may cause date, number, currency formatting, or localized messages not to behave as expected.
 
-### 4.5. Sắp xếp tài nguyên bằng --order-resources
+### 4.5. Ordering Resources with `--order-resources`
 
-Plugin **--order-resources** cho phép chỉ định thứ tự tài nguyên trong image. Nó có thể hữu ích khi muốn ưu tiên những tài nguyên được truy cập sớm.
+The **--order-resources** plugin lets you specify the ordering of resources inside the image. It can be useful when prioritizing resources accessed early.
 
 ~~~bash
 jlink --order-resources='**/module-info.class' --module-path mods --add-modules com.acme.hello --output runtime
 ~~~
 
-Mẫu trên chỉ minh họa cách truyền một pattern; thứ tự hữu ích phụ thuộc cách ứng dụng tải class và resource. Không nên xem việc sắp xếp resource là cải thiện hiệu năng chắc chắn. Hãy đo bằng workload đại diện trước và sau khi bật plugin.
+The pattern above only illustrates passing a pattern; useful ordering depends on how the application loads classes and resources. Do not treat resource ordering as a guaranteed performance improvement. Measure with a representative workload before and after enabling the plugin.
 
-### 4.6. Tạo CDS archive nếu JDK hỗ trợ
+### 4.6. Generating a CDS Archive If Supported by the JDK
 
-Một số bản JDK cung cấp plugin **--generate-cds-archive** để tạo Class Data Sharing archive trong quá trình tạo runtime image.
+Some JDK distributions provide the **--generate-cds-archive** plugin to generate a Class Data Sharing archive during runtime image creation.
 
-CDS có thể giảm công việc khởi tạo class ở các lần chạy sau trong môi trường phù hợp. Tuy nhiên, plugin và điều kiện sử dụng phụ thuộc JDK. Chỉ dùng khi **--list-plugins** xác nhận plugin có sẵn, sau đó kiểm tra image thực tế và đo thời gian khởi động trên môi trường triển khai.
+CDS can reduce class initialization work on subsequent runs in suitable environments. However, the plugin and usage conditions depend on the JDK. Use it only when **--list-plugins** confirms the plugin is available, then inspect the actual image and measure startup time in the deployment environment.
 
-## 5. Phân biệt plugin với các tùy chọn tạo runtime
+## 5. Distinguishing Plugins from Runtime Creation Options
 
-Một số tùy chọn quan trọng của jlink không phải plugin. Chúng quyết định module nào được đưa vào image và cách runtime được đóng gói.
+Several important `jlink` options are not plugins. They determine which modules are included in the image and how the runtime is packaged.
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 |---|---|
-| **--module-path** | Chỉ định nơi jlink tìm module ứng dụng và module JDK. |
-| **--add-modules** | Chọn các module gốc cần đưa vào image; jlink giải quyết dependency của chúng. |
-| **--bind-services** | Bổ sung các module provider phù hợp với service binding trong đồ thị module. |
-| **--launcher** | Tạo launcher tùy chỉnh cho ứng dụng. |
-| **--output** | Chỉ định thư mục runtime image đầu ra. |
-| **--plugin-module-path** | Chỉ định module path chứa plugin mở rộng nếu môi trường có plugin bổ sung. |
-| **--list-plugins** | Liệt kê plugin mà jlink hiện tại cung cấp. |
+| **--module-path** | Specifies where `jlink` searches for application modules and JDK modules. |
+| **--add-modules** | Selects root modules to include in the image; `jlink` resolves their dependencies. |
+| **--bind-services** | Adds provider modules matching service bindings in the module graph. |
+| **--launcher** | Creates a custom launcher for the application. |
+| **--output** | Specifies the output runtime image directory. |
+| **--plugin-module-path** | Specifies a module path containing extension plugins if the environment has extra plugins. |
+| **--list-plugins** | Lists plugins provided by the current `jlink`. |
 
-Ví dụ, nếu ứng dụng sử dụng ServiceLoader, chỉ thêm module ứng dụng vào image có thể chưa đủ để đưa provider mong muốn vào. Khi đó cần hiểu khai báo **uses**, **provides** và cân nhắc **--bind-services**.
+For example, if an application uses `ServiceLoader`, adding only the application module to the image might not be enough to include the desired providers. In that case, understand `uses` and `provides` declarations and consider **--bind-services**.
 
-Không dùng **--bind-services** như một plugin nén hoặc tối ưu kích thước. Nó thay đổi tập module provider được đưa vào image, nên có thể làm image lớn hơn để bảo đảm chức năng dịch vụ.
+Do not use **--bind-services** as a compression or size-optimization plugin. It changes the set of provider modules included in the image, so it can make the image larger to ensure service functionality.
 
-## 6. Quy trình chọn plugin theo JDK
+## 6. Workflow for Selecting Plugins by JDK
 
-Một quy trình lựa chọn có thể áp dụng trong dự án:
+A selection workflow applicable to a project:
 
-1. **Chốt JDK mục tiêu.** Ghi rõ nhà cung cấp, phiên bản phát hành, kiến trúc và hệ điều hành của runtime sẽ triển khai.
-2. **Dùng jlink từ chính JDK đó.** Kiểm tra java --version và jlink --version để tránh dùng nhầm công cụ trong PATH.
-3. **Liệt kê plugin.** Chạy jlink --list-plugins và lưu đầu ra trong log build để có thể truy lại cấu hình.
-4. **Xác định module cần thiết.** Phân tích dependency của ứng dụng, khai báo service và các module mà runtime cần có.
-5. **Chọn plugin theo mục tiêu.** Chọn nén, strip debug, locale, resource ordering hoặc CDS khi có yêu cầu rõ ràng và JDK hỗ trợ.
-6. **Tạo image thử nghiệm.** Dùng đúng module path, plugin và tùy chọn sẽ dùng trong pipeline phát hành.
-7. **Kiểm thử chức năng.** Chạy luồng nghiệp vụ, nạp resource, định dạng locale, tải provider và các tác vụ khởi động quan trọng.
-8. **Đo hiệu năng và dung lượng.** So sánh kích thước image, thời gian khởi động, mức dùng bộ nhớ và thời gian tải tài nguyên.
-9. **Cố định cấu hình.** Ghi nhận JDK, plugin và tham số đã chọn trong script build hoặc pipeline để kết quả có thể tái lập.
+1. **Lock down the target JDK.** Record the vendor, release version, architecture, and operating system of the runtime to be deployed.
+2. **Use `jlink` from that exact JDK.** Verify `java --version` and `jlink --version` to avoid accidentally using a different tool on `PATH`.
+3. **List plugins.** Run `jlink --list-plugins` and save the output in the build log so the configuration is traceable.
+4. **Identify required modules.** Analyze application dependencies, service declarations, and modules needed by the runtime.
+5. **Select plugins by goal.** Choose compression, debug stripping, locales, resource ordering, or CDS when there is a clear requirement and the JDK supports it.
+6. **Build a test image.** Use the exact module path, plugins, and options that will run in the release pipeline.
+7. **Test functionality.** Run business flows, resource loading, locale formatting, provider loading, and critical startup tasks.
+8. **Measure performance and footprint.** Compare image size, startup time, memory usage, and resource loading time.
+9. **Pin the configuration.** Record the chosen JDK, plugins, and parameters in the build script or pipeline so results are reproducible.
 
-Khi nâng JDK, hãy chạy lại bước liệt kê plugin và kiểm thử. Không mặc định plugin cũ vẫn có cùng tên, cùng tham số hoặc cùng hành vi ở phiên bản mới.
+When upgrading the JDK, re-run the plugin listing and testing steps. Do not assume old plugins still have the same name, same parameters, or same behavior in a newer version.
 
-## 7. Ví dụ hoàn chỉnh: tạo runtime riêng cho ứng dụng modular
+## 7. Complete Example: Creating a Custom Runtime for a Modular Application
 
-Ví dụ sau tạo một ứng dụng Java nhỏ và dùng jlink để tạo runtime image. Cấu hình chọn một số plugin phổ biến; trước khi chạy, xác nhận JDK đang dùng liệt kê các tùy chọn đó.
+The following example creates a small Java application and uses `jlink` to produce a runtime image. The configuration selects several common plugins; before running, confirm the active JDK lists those options.
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 project/
@@ -203,7 +203,7 @@ public class Main {
 }
 ~~~
 
-### 7.1. Kiểm tra công cụ và plugin
+### 7.1. Checking Tools and Plugins
 
 ~~~bash
 java --version
@@ -211,123 +211,123 @@ jlink --version
 jlink --list-plugins
 ~~~
 
-Xác nhận JDK đang dùng hỗ trợ **--strip-debug**, **--no-header-files**, **--no-man-pages** và **--compress** trước khi dùng các tham số này.
+Confirm the active JDK supports **--strip-debug**, **--no-header-files**, **--no-man-pages**, and **--compress** before using these parameters.
 
-### 7.2. Biên dịch module ứng dụng
+### 7.2. Compiling the Application Module
 
-Tại thư mục project:
+From the `project` directory:
 
 ~~~bash
 javac --module-source-path src -d mods -m com.acme.hello
 ~~~
 
-Lệnh này biên dịch module vào thư mục **mods**. Module ứng dụng chỉ sử dụng **java.base** ngầm định nên không cần khai báo requires riêng cho module nền tảng đó.
+This command compiles the module into the **mods** directory. The application module only uses **java.base** implicitly, so it does not need a separate `requires` declaration for that platform module.
 
-### 7.3. Tạo runtime image
+### 7.3. Creating the Runtime Image
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods:mods" --add-modules com.acme.hello --strip-debug --no-header-files --no-man-pages --compress=2 --output runtime
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 & "$env:JAVA_HOME\bin\jlink.exe" --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.acme.hello --strip-debug --no-header-files --no-man-pages --compress=2 --output runtime
 ~~~
 
-Thư mục **jmods** cung cấp các module của JDK; **mods** cung cấp module ứng dụng. jlink phân giải dependency của module gốc và tạo image trong thư mục **runtime**.
+The **jmods** directory provides JDK modules; **mods** provides the application module. `jlink` resolves dependencies of the root module and creates the image inside the **runtime** directory.
 
-### 7.4. Chạy bằng runtime image vừa tạo
+### 7.4. Running Using the Newly Created Runtime Image
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 runtime/bin/java -m com.acme.hello/com.acme.hello.Main
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\runtime\bin\java.exe -m com.acme.hello/com.acme.hello.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello from custom runtime
 ~~~
 
-Ứng dụng chạy bằng Java runtime được tạo trong thư mục **runtime**. Không cần dùng JDK đầy đủ để khởi chạy image này.
+The application runs using the Java runtime created in the **runtime** directory. No full JDK is needed to launch this image.
 
-## 8. Cách đánh giá plugin đã chọn
+## 8. How to Evaluate Selected Plugins
 
-Sau khi tạo image, hãy so sánh với image cơ sở không bật các plugin tối ưu. Một bảng đo đơn giản:
+After creating the image, compare it against a baseline image without optimization plugins enabled. A simple measurement table:
 
-| Chỉ số | Image cơ sở | Image tối ưu |
+| Metric | Baseline Image | Optimized Image |
 |---|---|---|
-| Kích thước thư mục image | Đo thực tế | Đo thực tế |
-| Thời gian khởi động | Đo nhiều lần | Đo nhiều lần |
-| Thời gian tải resource | Đo theo workload | Đo theo workload |
-| Hành vi locale | Kiểm thử các locale yêu cầu | Kiểm thử lại |
-| Service provider | Kiểm thử danh sách provider | Kiểm thử lại |
-| Chức năng nghiệp vụ | Bộ kiểm thử chuẩn | Chạy lại toàn bộ |
+| Image directory size | Measure directly | Measure directly |
+| Startup time | Measure multiple runs | Measure multiple runs |
+| Resource loading time | Measure by workload | Measure by workload |
+| Locale behavior | Test required locales | Retest |
+| Service providers | Test provider list | Retest |
+| Business functionality | Standard test suite | Re-run full suite |
 
-Để phép đo có ý nghĩa:
+To make measurements meaningful:
 
-- Dùng cùng ứng dụng, dữ liệu, máy và điều kiện chạy.
-- Thực hiện nhiều lần và so sánh median hoặc phân vị phù hợp.
-- Phân biệt thời gian khởi động nguội và khởi động khi cache đã nóng.
-- Đo kích thước image sau khi tạo hoàn chỉnh, không chỉ kích thước thư mục module trung gian.
-- Kiểm tra ứng dụng trên đúng hệ điều hành và kiến trúc mục tiêu.
+- Use the same application, data, machine, and runtime conditions.
+- Run multiple iterations and compare medians or appropriate percentiles.
+- Distinguish cold startup time from warm-cache startup time.
+- Measure image size after complete creation, not just intermediate module directory size.
+- Test the application on the exact target operating system and architecture.
 
-Plugin chỉ nên được giữ trong cấu hình phát hành khi kết quả đo hoặc yêu cầu chức năng chứng minh giá trị của nó.
+A plugin should only be kept in the release configuration when measurement results or functional requirements prove its value.
 
-## 9. Plugin mở rộng và tính tương thích
+## 9. Extension Plugins and Compatibility
 
-Ngoài plugin được tích hợp trong JDK, jlink có thể nhận plugin mở rộng qua **--plugin-module-path** nếu JDK và plugin cung cấp cơ chế tương thích.
+In addition to built-in JDK plugins, `jlink` can accept extension plugins via **--plugin-module-path** if the JDK and plugin provide compatible mechanisms.
 
-Khi dùng plugin bên ngoài:
+When using external plugins:
 
-- Kiểm tra tài liệu và phiên bản plugin có hỗ trợ đúng phiên bản JDK mục tiêu hay không.
-- Chỉ dùng plugin từ nguồn đáng tin cậy và quản lý phiên bản như một dependency build.
-- Kiểm tra module plugin có thể được jlink nạp và đăng ký đúng cách.
-- Chạy lại jlink --list-plugins với đúng cấu hình plugin module path nếu công cụ hỗ trợ liệt kê chúng trong môi trường đó.
-- Kiểm thử runtime image được tạo ra; không chỉ dựa vào việc lệnh jlink kết thúc thành công.
+- Check documentation and plugin versions to ensure support for the exact target JDK version.
+- Only use plugins from trusted sources and manage versions as a build dependency.
+- Verify the plugin module can be loaded and registered properly by `jlink`.
+- Re-run `jlink --list-plugins` with the appropriate plugin module path configuration if the tool supports listing them in that environment.
+- Test the generated runtime image; do not rely solely on `jlink` exiting successfully.
 
-Không đưa plugin được build cho một JDK khác vào pipeline phát hành khi chưa xác nhận tương thích. Plugin có thể phụ thuộc API nội bộ hoặc SPI của phiên bản JDK cụ thể.
+Do not place a plugin built for a different JDK into the release pipeline without verifying compatibility. Plugins may depend on internal APIs or SPIs of a specific JDK version.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| jlink báo unrecognized option hoặc unknown plugin | Plugin không có trong JDK đang dùng, hoặc cú pháp tham số không đúng. Chạy --list-plugins để đối chiếu. |
-| java và jlink báo phiên bản khác nhau | PATH đang trỏ tới các JDK khác nhau. Dùng đường dẫn từ cùng JAVA_HOME. |
-| Không tìm thấy module khi tạo image | Module path thiếu JMOD hoặc module ứng dụng; kiểm tra --module-path và --add-modules. |
-| Runtime thiếu provider | Ứng dụng dùng service nhưng provider chưa được đưa vào image. Kiểm tra uses/provides và --bind-services. |
-| Image nhỏ nhưng ứng dụng lỗi khi hiển thị ngôn ngữ | Plugin locale đã loại bỏ dữ liệu mà ứng dụng cần. Kiểm tra jdk.localedata và --include-locales. |
-| Không thể biên dịch native code trên image | Header files đã bị loại bỏ bằng --no-header-files. Dùng JDK hoặc môi trường SDK phù hợp cho tác vụ biên dịch. |
-| Khởi động hoặc tải tài nguyên chậm hơn sau nén | Chi phí giải nén có thể ảnh hưởng workload. Đo các mức nén và chọn theo kết quả thực tế. |
-| Plugin hoạt động trên máy phát triển nhưng thất bại trong CI | JDK hoặc nhà cung cấp trong CI khác môi trường phát triển. Cố định JDK và lưu kết quả --list-plugins. |
-| Image chạy trên máy build nhưng không chạy ở máy đích | Runtime image gắn với nền tảng hệ điều hành và kiến trúc. Tạo và kiểm thử image cho đúng nền tảng triển khai. |
+| `jlink` reports unrecognized option or unknown plugin | Plugin does not exist in the active JDK, or argument syntax is incorrect. Run `--list-plugins` to check. |
+| `java` and `jlink` report different versions | `PATH` points to different JDKs. Use paths from the same `JAVA_HOME`. |
+| Module not found when creating image | Module path is missing JMODs or application modules; check `--module-path` and `--add-modules`. |
+| Runtime missing providers | Application uses a service, but the provider was not included in the image. Check `uses`/`provides` and `--bind-services`. |
+| Small image, yet app fails when displaying languages | Locale plugin stripped data needed by the application. Check `jdk.localedata` and `--include-locales`. |
+| Cannot compile native code against image | Header files were removed with `--no-header-files`. Use a JDK or suitable SDK environment for compilation tasks. |
+| Slower startup or resource loading after compression | Decompression overhead may affect the workload. Benchmark compression levels and choose based on actual results. |
+| Plugin works on dev machine, fails in CI | JDK or vendor in CI differs from development environment. Pin the JDK and save `--list-plugins` output. |
+| Image runs on build machine, fails on target | Runtime images are tied to OS and architecture. Build and test the image for the exact deployment platform. |
 
-## 11. Checklist trước khi phát hành runtime riêng
+## 11. Pre-Release Custom Runtime Checklist
 
-- [ ] Đã cố định nhà cung cấp, phiên bản JDK, hệ điều hành và kiến trúc mục tiêu.
-- [ ] java và jlink được gọi từ cùng một JDK.
-- [ ] Đã lưu đầu ra của jlink --list-plugins.
-- [ ] Mỗi plugin được chọn có mục đích rõ ràng và được JDK hiện tại hỗ trợ.
-- [ ] Đã xác định đủ module ứng dụng và dependency.
-- [ ] Đã kiểm tra service provider nếu ứng dụng dùng ServiceLoader.
-- [ ] Locale và resource cần thiết vẫn có trong image.
-- [ ] Image được kiểm thử bằng chính runtime java nằm trong image.
-- [ ] Đã đo kích thước và hiệu năng với workload đại diện.
-- [ ] Pipeline build cố định các tham số để có thể tái lập kết quả.
-- [ ] Đã chạy lại toàn bộ kiểm thử khi nâng JDK.
+- [ ] Target vendor, JDK version, operating system, and architecture are pinned.
+- [ ] `java` and `jlink` are invoked from the same JDK.
+- [ ] Output of `jlink --list-plugins` is saved.
+- [ ] Each selected plugin has a clear purpose and is supported by the active JDK.
+- [ ] All required application modules and dependencies are identified.
+- [ ] Service providers are checked if the application uses `ServiceLoader`.
+- [ ] Required locales and resources remain in the image.
+- [ ] The image is tested using the `java` runtime inside the image itself.
+- [ ] Size and performance are measured with a representative workload.
+- [ ] The build pipeline pins parameters so results are reproducible.
+- [ ] Full tests are re-run whenever upgrading the JDK.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Cách chọn plugin jlink đáng tin cậy nhất là kiểm tra danh sách từ đúng JDK sẽ tạo runtime image, sau đó chọn plugin theo mục tiêu cụ thể của ứng dụng. **--list-plugins** giúp xác nhận tên, cú pháp và khả năng hiện có; các plugin như **--compress**, **--strip-debug**, **--no-header-files**, **--no-man-pages** và **--include-locales** giải quyết những nhu cầu khác nhau và có các đánh đổi riêng.
+The most reliable way to select `jlink` plugins is to inspect the list from the exact JDK that will generate the runtime image, then select plugins based on specific application goals. **--list-plugins** helps confirm names, syntax, and available capabilities; plugins such as **--compress**, **--strip-debug**, **--no-header-files**, **--no-man-pages**, and **--include-locales** address different needs and carry distinct trade-offs.
 
-Kết quả tối ưu phải giữ đủ module, provider, locale và resource mà ứng dụng cần, đồng thời đáp ứng mục tiêu dung lượng, thời gian khởi động và khả năng vận hành. Khi đổi phiên bản hoặc nhà cung cấp JDK, hãy kiểm tra lại plugin và tạo image thử nghiệm. Đừng chọn plugin chỉ vì nó có sẵn; hãy giữ lại plugin đã được kiểm chứng trên runtime và môi trường triển khai thực tế.
+An optimal result must retain all modules, providers, locales, and resources the application needs while meeting footprint, startup time, and operational targets. When changing JDK versions or vendors, re-check plugins and build a test image. Do not pick a plugin simply because it exists; keep only plugins verified on the actual runtime and deployment environment.

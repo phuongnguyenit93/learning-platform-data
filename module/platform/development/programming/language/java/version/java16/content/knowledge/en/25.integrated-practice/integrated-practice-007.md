@@ -1,23 +1,23 @@
-# Xây dịch vụ IPC cục bộ truyền thông điệp qua Unix-domain socket
+# Building a Local IPC Service Passing Messages Over Unix-Domain Sockets
 
 **Module:** JAVA_VERSION_JAVA16  
-**Chương:** Thực hành tổng hợp  
-**Áp dụng:** Java 16 trở lên. Unix-domain socket channels được chuẩn hóa trong Java 16 qua JEP 380; API này tiếp tục dùng được trong các JDK hiện đại.
+**Chapter:** Integrated Practice  
+**Applies to:** Java 16 and later. Unix-domain socket channels were standardized in Java 16 via JEP 380; this API continues to work in modern JDKs.
 
-Trong bài thực hành này, bạn sẽ xây một dịch vụ IPC (inter-process communication) cục bộ bằng Java. Một tiến trình server lắng nghe trên Unix-domain socket; một tiến trình client kết nối, gửi thông điệp và nhận phản hồi. Hai tiến trình chạy độc lập nhưng trao đổi dữ liệu qua một socket file trên cùng máy.
+In this practice, you will build a local IPC (inter-process communication) service in Java. A server process listens on a Unix-domain socket; a client process connects, sends a message, and receives a response. Both processes run independently while exchanging data via a socket file on the same machine.
 
-Bài tập kết hợp các API NIO được bổ sung trong Java 16:
+This exercise combines the NIO APIs introduced in Java 16:
 
-- `UnixDomainSocketAddress` biểu diễn địa chỉ Unix-domain socket từ một `Path`.
-- `StandardProtocolFamily.UNIX` chọn họ giao thức Unix-domain.
-- `ServerSocketChannel` lắng nghe kết nối cục bộ.
-- `SocketChannel` chấp nhận kết nối và truyền dữ liệu hai chiều.
+- `UnixDomainSocketAddress` represents a Unix-domain socket address from a `Path`.
+- `StandardProtocolFamily.UNIX` selects the Unix-domain protocol family.
+- `ServerSocketChannel` listens for local connections.
+- `SocketChannel` accepts connections and transfers bidirectional data.
 
-Các API này là tính năng chuẩn, không cần bật preview hoặc dùng thư viện bên ngoài. Hãy chạy trên hệ điều hành và JDK có hỗ trợ Unix-domain sockets; nếu provider không hỗ trợ, thao tác mở channel có thể ném `UnsupportedOperationException`.
+These APIs are standard features requiring no preview flags or external libraries. Run on an operating system and JDK that support Unix-domain sockets; if the provider does not support them, opening a channel may throw `UnsupportedOperationException`.
 
-## 1. Kiến trúc bài thực hành
+## 1. Practice Architecture
 
-Ta xây một server nhỏ cung cấp ba lệnh:
+We build a small server providing three commands:
 
 | Request | Response |
 | --- | --- |
@@ -25,16 +25,16 @@ Ta xây một server nhỏ cung cấp ba lệnh:
 | `ECHO hello Java` | `hello Java` |
 | `UPPER hello Java` | `HELLO JAVA` |
 
-Mỗi client mở một kết nối, gửi một request, đọc một response rồi đóng kết nối. Server chấp nhận nhiều client và xử lý bằng một worker pool có hàng đợi giới hạn.
+Each client opens a connection, sends one request, reads one response, and closes the connection. The server accepts multiple clients and processes them using a worker pool with a bounded queue.
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 Process A: LocalIpcClient                 Process B: LocalIpcServer
         |                                          |
         | SocketChannel.open(UNIX)                 |
         |----------------------------------------->|
-        | connect(socketPath)                     | ServerSocketChannel
+        | connect(socketPath)                      | ServerSocketChannel
         |                                          | bind(socketPath)
         |  4-byte length + UTF-8 request           |
         |=========================================>|
@@ -46,38 +46,38 @@ Process A: LocalIpcClient                 Process B: LocalIpcServer
         | close                                    | close client channel
 ```
 
-Unix-domain socket là kênh IPC trên cùng máy. Nó không phải TCP socket lắng nghe trên địa chỉ IP và không cần chọn port. Hai tiến trình phải dùng cùng đường dẫn socket.
+A Unix-domain socket is an IPC channel on the same machine. It is not a TCP socket listening on an IP address and does not require choosing a port. Both processes must use the same socket path.
 
-## 2. Chọn giao thức truyền thông điệp
+## 2. Choosing the Message Protocol
 
-Socket là luồng byte. Một lần gọi `write()` ở client không đảm bảo tương ứng với một lần gọi `read()` ở server. Một frame có thể được đọc thành nhiều phần; nhiều lần ghi cũng có thể được nhận trong một lần đọc.
+Sockets are byte streams. A single `write()` call on the client is not guaranteed to correspond to a single `read()` call on the server. One frame may be read in multiple chunks; multiple writes may also be received in a single read.
 
-Vì vậy, bài tập dùng giao thức **length-prefixed**:
+Therefore, this exercise uses a **length-prefixed** protocol:
 
 ```text
 +----------------------+------------------------------+
 | 4 bytes              | N bytes                      |
 +----------------------+------------------------------+
-| Payload length       | UTF-8 payload                 |
-| signed int, big-endian| N <= 64 KiB                   |
+| Payload length       | UTF-8 payload                |
+| signed int, big-endian| N <= 64 KiB                 |
 +----------------------+------------------------------+
 ```
 
-Quy ước:
+Conventions:
 
-1. Header là số nguyên 32-bit big-endian biểu diễn số byte của payload.
-2. Payload là chuỗi UTF-8.
-3. Payload không vượt quá 64 KiB.
-4. Mỗi kết nối trong lab truyền đúng một request và một response.
-5. Client đóng kết nối sau khi nhận response.
+1. The header is a 32-bit big-endian integer representing the byte length of the payload.
+2. The payload is a UTF-8 string.
+3. The payload does not exceed 64 KiB.
+4. Each connection in the lab carries exactly one request and one response.
+5. The client closes the connection after receiving the response.
 
-Độ dài phải tính theo byte UTF-8, không phải số ký tự Java. Ví dụ, một ký tự tiếng Việt có dấu có thể chiếm nhiều byte.
+The length must be measured in UTF-8 bytes, not Java character count. For example, an accented Vietnamese character may occupy multiple bytes.
 
-Length prefix giúp payload có thể chứa dấu cách hoặc ký tự xuống dòng mà không làm mất ranh giới thông điệp. Giới hạn frame ngăn client gửi một length quá lớn khiến server cấp phát bộ nhớ ngoài dự kiến.
+Length prefixing allows payloads to contain spaces or newlines without losing message boundaries. Frame size limits prevent a client from sending a huge length that causes the server to allocate unexpected memory.
 
-## 3. Tạo lớp FrameProtocol
+## 3. Creating the FrameProtocol Class
 
-Lớp này đóng gói việc đọc và ghi một frame. Nó xử lý partial read/write bằng vòng lặp cho đến khi buffer được lấp đầy hoặc gửi hết.
+This class encapsulates reading and writing a single frame. It handles partial reads and writes by looping until the buffer is filled or completely sent.
 
 ```java
 import java.io.EOFException;
@@ -95,7 +95,7 @@ final class FrameProtocol {
 
         int firstRead = channel.read(header);
         if (firstRead == -1) {
-            return null; // Peer đóng kết nối trước khi gửi frame.
+            return null; // Peer closed connection before sending a frame.
         }
 
         readFully(channel, header, "header");
@@ -103,7 +103,7 @@ final class FrameProtocol {
 
         int length = header.getInt();
         if (length < 0 || length > MAX_FRAME_BYTES) {
-            throw new IOException("Frame length không hợp lệ: " + length);
+            throw new IOException("Invalid frame length: " + length);
         }
 
         ByteBuffer payload = ByteBuffer.allocate(length);
@@ -114,7 +114,7 @@ final class FrameProtocol {
     static void writeFrame(SocketChannel channel, byte[] payload)
             throws IOException {
         if (payload.length > MAX_FRAME_BYTES) {
-            throw new IOException("Payload vượt giới hạn 64 KiB");
+            throw new IOException("Payload exceeds 64 KiB limit");
         }
 
         ByteBuffer header = ByteBuffer.allocate(Integer.BYTES);
@@ -133,7 +133,7 @@ final class FrameProtocol {
         while (buffer.hasRemaining()) {
             int count = channel.read(buffer);
             if (count == -1) {
-                throw new EOFException("Peer đóng giữa frame " + part);
+                throw new EOFException("Peer closed mid-frame " + part);
             }
         }
     }
@@ -149,13 +149,13 @@ final class FrameProtocol {
 }
 ```
 
-Các channel được mở ở chế độ blocking mặc định. Vòng lặp vẫn cần thiết vì `SocketChannel.write()` có thể ghi ít byte hơn số byte còn lại trong buffer; protocol không được giả định một lần ghi luôn gửi hết dữ liệu.
+The channels are opened in default blocking mode. Loops are still required because `SocketChannel.write()` may write fewer bytes than remain in the buffer; the protocol must never assume a single write sends all data.
 
-`readFrame()` trả về `null` nếu peer đóng kết nối trước khi có byte header nào. Nếu peer đóng sau khi đã bắt đầu header hoặc payload, phương thức ném `EOFException` vì frame chưa hoàn chỉnh.
+`readFrame()` returns `null` if the peer closes the connection before any header bytes arrive. If the peer closes after starting the header or payload, the method throws `EOFException` because the frame is incomplete.
 
-## 4. Xây server bằng ServerSocketChannel
+## 4. Building the Server with ServerSocketChannel
 
-Server bind vào một đường dẫn socket, nhận client và chuyển từng kết nối cho worker pool. Hàng đợi có giới hạn để số kết nối chờ xử lý không tăng vô hạn.
+The server binds to a socket path, accepts clients, and hands each connection off to a worker pool. The queue is bounded so pending connections cannot grow indefinitely.
 
 ```java
 import java.io.IOException;
@@ -196,10 +196,10 @@ public final class LocalIpcServer {
             Files.createDirectories(parent);
         }
 
-        // Không xóa một socket có thể đang được server khác sử dụng.
+        // Do not delete a socket that may be in use by another server.
         if (Files.exists(socketPath, LinkOption.NOFOLLOW_LINKS)) {
             throw new FileAlreadyExistsException(
-                "Socket path đã tồn tại: " + socketPath
+                "Socket path already exists: " + socketPath
             );
         }
 
@@ -217,8 +217,8 @@ public final class LocalIpcServer {
                         PosixFilePermissions.fromString("rw-------")
                     );
                 } catch (UnsupportedOperationException ignored) {
-                    // File system không cung cấp POSIX permissions.
-                    // Khi đó cần dùng ACL/quyền của hệ điều hành.
+                    // File system does not provide POSIX permissions.
+                    // Use OS ACLs/permissions instead.
                 }
 
                 Thread shutdownHook = new Thread(() -> {
@@ -229,7 +229,7 @@ public final class LocalIpcServer {
                     try {
                         Files.deleteIfExists(socketPath);
                     } catch (IOException ignored) {
-                        // Main thread cũng thử xóa socket khi kết thúc.
+                        // Main thread also attempts to delete the socket on exit.
                     }
                 }, "local-ipc-shutdown");
                 Runtime.getRuntime().addShutdownHook(shutdownHook);
@@ -262,13 +262,13 @@ public final class LocalIpcServer {
                             activeClients.remove(client);
                             closeQuietly(client);
                             System.err.println(
-                                "Server quá tải; đã từ chối một kết nối."
+                                "Server overloaded; rejected a connection."
                             );
                         }
                     }
                 } catch (AsynchronousCloseException stopping) {
-                    // Shutdown hook đóng server channel để thoát accept().
-                    System.out.println("IPC server đang dừng.");
+                    // Shutdown hook closed server channel to exit accept().
+                    System.out.println("IPC server stopping.");
                 } finally {
                     for (SocketChannel client : activeClients) {
                         closeQuietly(client);
@@ -330,26 +330,26 @@ public final class LocalIpcServer {
         try {
             channel.close();
         } catch (IOException ignored) {
-            // Đang dọn dẹp khi server dừng.
+            // Cleaning up during server shutdown.
         }
     }
 }
 ```
 
-Một số điểm đáng chú ý:
+Key points to note:
 
-- `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` tạo server channel cho Unix-domain socket.
-- `bind(UnixDomainSocketAddress.of(socketPath))` gắn server với đường dẫn socket.
-- `accept()` chờ kết nối mới và trả về một `SocketChannel`.
-- Worker pool xử lý nhiều client mà không để một client chiếm vòng lặp accept.
-- Hàng đợi có giới hạn 32 kết nối đang chờ; khi đầy, server đóng kết nối mới thay vì giữ một lượng công việc không giới hạn.
-- Server không xóa path có sẵn lúc khởi động vì path đó có thể thuộc một server còn hoạt động.
+- `ServerSocketChannel.open(StandardProtocolFamily.UNIX)` creates a server channel for Unix-domain sockets.
+- `bind(UnixDomainSocketAddress.of(socketPath))` binds the server to the socket path.
+- `accept()` waits for a new connection and returns a `SocketChannel`.
+- The worker pool handles multiple clients without letting one client block the accept loop.
+- The queue is bounded to 32 waiting connections; when full, the server closes incoming connections instead of holding unbounded work.
+- The server does not delete an existing path at startup because that path might belong to an active server.
 
-Server xử lý một frame cho mỗi kết nối trong bài lab. Một dịch vụ production có thể giữ kết nối lâu hơn và lặp đọc nhiều frame, nhưng khi đó cần thiết kế thêm giới hạn số frame, thời gian chờ, backpressure và lifecycle của connection.
+The server processes one frame per connection in this lab. A production service might keep connections open longer and loop reading multiple frames, which requires designing frame limits, timeouts, backpressure, and connection lifecycle management.
 
-## 5. Xây client bằng SocketChannel
+## 5. Building the Client with SocketChannel
 
-Client mở channel cùng protocol family, kết nối tới đúng socket path, gửi frame rồi đọc phản hồi:
+The client opens a channel with the same protocol family, connects to the same socket path, sends a frame, and reads the response:
 
 ```java
 import java.io.EOFException;
@@ -390,7 +390,7 @@ public final class LocalIpcClient {
             byte[] response = FrameProtocol.readFrame(channel);
             if (response == null) {
                 throw new EOFException(
-                    "Server đóng kết nối trước khi gửi response"
+                    "Server closed connection before sending response"
                 );
             }
 
@@ -402,11 +402,11 @@ public final class LocalIpcClient {
 }
 ```
 
-Client dùng try-with-resources để luôn đóng channel khi gửi thành công hoặc gặp lỗi. Đường dẫn client truyền vào phải trùng với path mà server bind.
+The client uses try-with-resources so the channel is always closed on success or failure. The path passed to the client must match the path bound by the server.
 
-## 6. Biên dịch và chạy hai tiến trình
+## 6. Compiling and Running Two Processes
 
-Đặt ba file Java trong cùng thư mục:
+Place all three Java files in the same directory:
 
 ```text
 ipc-lab/
@@ -415,19 +415,19 @@ ipc-lab/
   LocalIpcClient.java
 ```
 
-Biên dịch bằng JDK 16 hoặc mới hơn:
+Compile with JDK 16 or newer:
 
 ```sh
 javac --release 16 FrameProtocol.java LocalIpcServer.java LocalIpcClient.java
 ```
 
-Mở terminal thứ nhất và chạy server:
+Open the first terminal and start the server:
 
 ```sh
 java LocalIpcServer /tmp/acme-ipc.sock
 ```
 
-Server hiển thị đường dẫn đang lắng nghe. Mở terminal thứ hai và gửi request:
+The server displays the path it is listening on. Open a second terminal and send requests:
 
 ```sh
 java LocalIpcClient /tmp/acme-ipc.sock PING
@@ -435,7 +435,7 @@ java LocalIpcClient /tmp/acme-ipc.sock ECHO xin chao Java
 java LocalIpcClient /tmp/acme-ipc.sock UPPER java 16
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PONG
@@ -443,59 +443,59 @@ xin chao Java
 JAVA 16
 ```
 
-Dừng server bằng Ctrl+C. Server đóng các client đang hoạt động và xóa socket path do chính nó tạo.
+Stop the server with Ctrl+C. The server closes active clients and deletes the socket path it created.
 
-Các lệnh trên dùng đường dẫn kiểu POSIX. Trên hệ điều hành khác, chọn một path hợp lệ trên file system của máy đó và xác minh JDK/provider hỗ trợ Unix-domain socket channels.
+The commands above use POSIX-style paths. On other operating systems, choose a valid path on that machine's file system and verify that the JDK/provider supports Unix-domain socket channels.
 
-## 7. Thử payload có dấu cách, Unicode và giới hạn frame
+## 7. Testing Payloads with Spaces, Unicode, and Frame Limits
 
-Thử gửi tiếng Việt:
+Try sending Vietnamese text:
 
 ```sh
 java LocalIpcClient /tmp/acme-ipc.sock ECHO Xin chào từ Java 16
 ```
 
-UTF-8 giúp client và server trao đổi văn bản có dấu. Length prefix tính theo số byte UTF-8 nên không bị sai khi payload chứa ký tự nhiều byte.
+UTF-8 allows client and server to exchange accented text. The length prefix is calculated in UTF-8 bytes so it remains accurate when payloads contain multi-byte characters.
 
-Thử gửi payload vượt quá 64 KiB bằng cách điều chỉnh client hoặc tạo một test harness. Server phải từ chối frame có length âm hoặc lớn hơn `MAX_FRAME_BYTES` trước khi cấp phát payload buffer.
+Try sending a payload exceeding 64 KiB by adjusting the client or creating a test harness. The server must reject frames with a negative length or a length greater than `MAX_FRAME_BYTES` before allocating the payload buffer.
 
-Trong production, giới hạn frame cần được chọn theo nhu cầu nghiệp vụ và memory budget. Không nhận một length tùy ý từ peer rồi gọi `ByteBuffer.allocate(length)` mà không kiểm tra.
+In production, frame limits should be chosen based on business needs and memory budget. Never accept an arbitrary length from a peer and pass it directly to `ByteBuffer.allocate(length)` without validation.
 
-## 8. Vì sao phải xử lý partial read và partial write?
+## 8. Why Handle Partial Reads and Partial Writes?
 
-Socket channel truyền byte stream. Ranh giới của lần gọi API không phải ranh giới message:
+Socket channels transmit byte streams. API call boundaries are not message boundaries:
 
 ```text
-Client ghi:
+Client writes:
   [HEADER + PAYLOAD] -------------------->
 
-Server có thể đọc:
-  lần 1: [2 byte đầu header]
-  lần 2: [2 byte còn lại + một phần payload]
-  lần 3: [phần payload còn lại]
+Server may read:
+  read 1: [first 2 bytes of header]
+  read 2: [remaining 2 bytes + part of payload]
+  read 3: [remaining part of payload]
 ```
 
-Nếu code chỉ gọi `channel.read(buffer)` một lần rồi giả định buffer đã đầy, có thể giải mã length sai hoặc xử lý payload bị thiếu.
+If code calls `channel.read(buffer)` only once and assumes the buffer is full, it may decode the wrong length or process an incomplete payload.
 
-Hai helper trong `FrameProtocol` giải quyết điều đó:
+The two helpers in `FrameProtocol` solve this:
 
-- `readFully()` lặp cho đến khi buffer đầy; EOF giữa frame là lỗi protocol.
-- `writeFully()` lặp cho đến khi buffer được gửi hết.
+- `readFully()` loops until the buffer is full; EOF mid-frame is a protocol error.
+- `writeFully()` loops until the entire buffer has been sent.
 
-Các helper trên phù hợp với channel blocking trong bài lab. Nếu chuyển sang non-blocking mode, một thao tác có thể trả về 0 khi chưa có tiến triển; khi đó phải dùng selector và state machine để tiếp tục thao tác sau, không spin-loop chờ dữ liệu.
+These helpers fit blocking channels in this lab. If switching to non-blocking mode, an operation can return 0 when no progress is possible; in that case, use a selector and state machine to resume later rather than spin-looping for data.
 
-## 9. Quản lý socket path và quyền truy cập
+## 9. Managing the Socket Path and Access Permissions
 
-Unix-domain socket dùng một path trong file system để hai tiến trình tìm thấy endpoint. Path này là tài nguyên cần quản lý:
+A Unix-domain socket uses a file-system path so two processes can locate the endpoint. This path is a resource that must be managed:
 
-- Tạo socket trong thư mục riêng của user/service.
-- Giới hạn quyền truy cập thư mục cha; trên POSIX có thể dùng mode `rwx------`.
-- Server đặt quyền socket thành `rw-------` khi file system hỗ trợ POSIX permissions.
-- Khi dừng bình thường, xóa socket path do server tạo.
-- Nếu server bị kill đột ngột và để lại path, kiểm tra process trước khi xóa file socket cũ.
-- Giữ path ngắn vì giới hạn độ dài Unix socket path phụ thuộc hệ điều hành.
+- Create the socket in a private directory belonging to the user/service.
+- Restrict parent directory permissions; on POSIX, mode `rwx------` can be used.
+- The server sets socket permissions to `rw-------` when the file system supports POSIX permissions.
+- On normal shutdown, remove the socket path created by the server.
+- If the server is killed abruptly and leaves a stale path behind, check running processes before deleting the old socket file.
+- Keep paths short because Unix socket path length limits depend on the operating system.
 
-Ví dụ chuẩn bị thư mục riêng trên Linux/macOS:
+Example preparing a private directory on Linux/macOS:
 
 ```sh
 mkdir -p "$HOME/.acme-ipc"
@@ -503,105 +503,105 @@ chmod 700 "$HOME/.acme-ipc"
 java LocalIpcServer "$HOME/.acme-ipc/service.sock"
 ```
 
-Chạy client với đúng path:
+Run the client with the exact path:
 
 ```sh
 java LocalIpcClient "$HOME/.acme-ipc/service.sock" PING
 ```
 
-Quyền file và directory là một phần của kiểm soát truy cập trên hệ điều hành hỗ trợ POSIX. Trên nền tảng dùng ACL hoặc cơ chế khác, cấu hình quyền tương ứng của OS; không giả định `setPosixFilePermissions()` hoạt động trên mọi provider.
+File and directory permissions are part of access control on POSIX-supporting operating systems. On platforms using ACLs or other mechanisms, configure the corresponding OS permissions; do not assume `setPosixFilePermissions()` works on every provider.
 
-Unix-domain socket giới hạn giao tiếp ở máy cục bộ nhưng không tự xác thực danh tính nghiệp vụ của client. Hãy giới hạn quyền path, xác thực/ủy quyền nếu cần và kiểm tra mọi message như dữ liệu đầu vào không tin cậy.
+Unix-domain sockets restrict communication to the local machine, but they do not automatically authenticate the client's business identity. Restrict path permissions, enforce authentication/authorization if needed, and validate every message as untrusted input.
 
-## 10. Vòng đời và xử lý lỗi
+## 10. Lifecycle and Error Handling
 
-Một dịch vụ IPC cần có quy tắc rõ ràng khi kết nối thất bại:
+An IPC service needs clear rules when connections fail:
 
-| Tình huống | Nguyên nhân có thể | Cách xử lý |
+| Scenario | Possible Cause | Resolution |
 | --- | --- | --- |
-| `UnsupportedOperationException` khi mở channel | JDK/provider hoặc OS không hỗ trợ Unix-domain socket | Xác minh nền tảng và provider; không tự chuyển sang API preview |
-| `ConnectException` hoặc lỗi connect | Server chưa chạy, path sai hoặc socket không còn listener | Kiểm tra server và dùng cùng socket path |
-| `FileAlreadyExistsException` lúc server bind | Path đã tồn tại, có thể là server khác hoặc socket stale | Xác minh process đang giữ socket trước khi dọn path |
-| `AccessDeniedException` | Quyền thư mục hoặc socket không cho phép truy cập | Kiểm tra owner, permissions và ACL |
-| `EOFException` giữa frame | Peer đóng kết nối trước khi gửi đủ header/payload | Xem đây là request không hoàn chỉnh và đóng connection |
-| Frame length không hợp lệ | Client gửi dữ liệu sai protocol hoặc cố tình gây áp lực bộ nhớ | Từ chối frame và đóng connection |
-| Server từ chối kết nối khi tải cao | Worker pool và queue đã đầy | Điều chỉnh capacity dựa trên tải và memory budget; áp dụng backpressure |
+| `UnsupportedOperationException` opening channel | JDK/provider or OS lacks Unix-domain socket support | Verify platform and provider; do not fall back to preview APIs |
+| `ConnectException` or connect failure | Server not running, wrong path, or socket has no listener | Check server status and use the exact same socket path |
+| `FileAlreadyExistsException` at server bind | Path already exists, possibly another server or stale socket | Verify which process holds the socket before cleaning the path |
+| `AccessDeniedException` | Directory or socket permissions forbid access | Check owner, permissions, and ACLs |
+| `EOFException` mid-frame | Peer closed connection before sending full header/payload | Treat as incomplete request and close connection |
+| Invalid frame length | Client sent malformed protocol data or attempted memory pressure | Reject frame and close connection |
+| Server rejects connections under load | Worker pool and queue are full | Tune capacity based on load and memory budget; apply backpressure |
 
-Server không nên để một request lỗi làm sập accept loop. Ví dụ đã giới hạn lỗi đọc/ghi ở worker của từng client; accept loop chỉ dừng khi server channel đóng hoặc gặp lỗi server-level.
+The server must not let a faulty request crash the accept loop. The example scopes read/write failures to each client's worker; the accept loop only stops when the server channel closes or a server-level error occurs.
 
-## 11. Kiểm tra nhiều client đồng thời
+## 11. Testing Multiple Concurrent Clients
 
-Mở nhiều terminal client và gửi lệnh cùng lúc. Server nhận từng connection rồi giao cho worker pool. Bài lab dùng bốn worker và queue 32 phần tử để giới hạn công việc chờ.
+Open multiple client terminals and send commands simultaneously. The server accepts each connection and dispatches it to the worker pool. The lab uses four workers and a 32-element queue to bound pending work.
 
-Đây là cấu hình minh họa. Khi thiết kế thật:
+This configuration is illustrative. In a real design:
 
-- Chọn số worker theo CPU, latency và thời gian xử lý request.
-- Giới hạn số connection đang hoạt động và số request chờ.
-- Không giữ connection nhàn rỗi vô thời hạn.
-- Có timeout/lifecycle policy ở tầng ứng dụng nếu client không gửi đủ frame.
-- Theo dõi số kết nối bị từ chối và thời gian xử lý.
+- Size worker counts based on CPU, latency, and request processing time.
+- Bound active connections and queued requests.
+- Do not keep idle connections open indefinitely.
+- Enforce application-level timeouts/lifecycle policies if clients send incomplete frames slowly.
+- Monitor rejected connection counts and processing durations.
 
-Unix-domain socket không làm mất nhu cầu backpressure. Một client cục bộ vẫn có thể gửi dữ liệu chậm, mở nhiều kết nối hoặc gửi frame không hợp lệ.
+Unix-domain sockets do not eliminate the need for backpressure. A local client can still trickle data slowly, open many connections, or send invalid frames.
 
-## 12. Phân biệt Unix-domain socket với TCP socket
+## 12. Comparing Unix-Domain Sockets with TCP Sockets
 
-| Tiêu chí | Unix-domain socket | TCP socket |
+| Criterion | Unix-Domain Socket | TCP Socket |
 | --- | --- | --- |
-| Phạm vi | IPC trên cùng máy | Giao tiếp qua IP, local hoặc network |
-| Địa chỉ | File-system path (`UnixDomainSocketAddress`) | IP address và port |
-| Protocol family | `StandardProtocolFamily.UNIX` | `StandardProtocolFamily.INET` hoặc `INET6` |
-| Thiết lập endpoint server | `ServerSocketChannel.open(UNIX)` và bind path | `ServerSocketChannel.open()` và bind IP/port |
-| Kiểm soát truy cập | Quyền path/directory và cơ chế OS | Firewall, network policy và xác thực ứng dụng |
-| Dùng khi | Service local, agent, database local, daemon | Client/server qua mạng hoặc cần tương tác host khác |
+| Scope | IPC on the same machine | Communication over IP, local or networked |
+| Addressing | File-system path (`UnixDomainSocketAddress`) | IP address and port |
+| Protocol family | `StandardProtocolFamily.UNIX` | `StandardProtocolFamily.INET` or `INET6` |
+| Server endpoint setup | `ServerSocketChannel.open(UNIX)` and bind path | `ServerSocketChannel.open()` and bind IP/port |
+| Access control | Path/directory permissions and OS mechanisms | Firewalls, network policies, and application auth |
+| When to use | Local services, agents, local databases, daemons | Networked client/server or cross-host communication |
 
-Unix-domain socket có thể tránh một số chi phí của đường truyền IP và cung cấp quyền truy cập theo file system trên nền tảng phù hợp. Tuy nhiên, không nên khẳng định nó luôn nhanh hơn TCP trong mọi workload; hãy benchmark trên hệ thống mục tiêu.
+Unix-domain sockets can avoid some IP stack overhead and offer file-system-based access control on supporting platforms. However, do not claim they are always faster than TCP for every workload; benchmark on the target system.
 
-## 13. Mở rộng giao thức cho ứng dụng thực tế
+## 13. Extending the Protocol for Production Applications
 
-Sau khi lab hoạt động, có thể mở rộng giao thức theo nhu cầu:
+Once the lab works, the protocol can be extended as needed:
 
-1. Thêm version field để client và server phát hiện khác phiên bản protocol.
-2. Thêm request ID để ghép response với request khi một connection truyền nhiều message.
-3. Thêm status code và error payload có cấu trúc.
-4. Thêm giới hạn số frame và tổng byte cho mỗi connection.
-5. Thêm timeout và chính sách đóng client gửi chậm.
-6. Thêm xác thực/ủy quyền theo mô hình threat của máy cục bộ.
-7. Dùng structured payload như JSON/CBOR/Protocol Buffers nếu cần schema; giữ length prefix bên ngoài để phân định frame.
-8. Có thể chuyển sang non-blocking channel và `Selector` nếu số lượng kết nối đồng thời lớn, nhưng cần state machine cho từng connection.
+1. Add a version field so client and server detect protocol mismatches.
+2. Add a request ID to correlate responses with requests when a connection carries multiple messages.
+3. Add status codes and structured error payloads.
+4. Add limits on frame count and total bytes per connection.
+5. Add timeouts and policies for closing slow-sending clients.
+6. Add authentication/authorization suited to the local machine's threat model.
+7. Use structured payloads such as JSON/CBOR/Protocol Buffers if a schema is needed; keep the outer length prefix for framing.
+8. Switch to non-blocking channels and `Selector` if concurrent connection counts are high, though a per-connection state machine will be needed.
 
-Giữ framing độc lập với định dạng payload. Khi thay UTF-8 text bằng JSON hoặc binary payload, server vẫn đọc length prefix trước rồi mới giải mã nội dung.
+Keep framing independent of payload format. When replacing UTF-8 text with JSON or binary payloads, the server still reads the length prefix first before decoding the body.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao `UnixDomainSocketAddress` nhận `Path` thay vì host và port?
-2. `StandardProtocolFamily.UNIX` được dùng khi mở channel nào ở phía server và client?
-3. Vì sao một lần `SocketChannel.read()` không đảm bảo đã nhận toàn bộ frame?
-4. Tại sao length prefix cần giới hạn tối đa trước khi cấp phát buffer?
-5. Vì sao độ dài payload UTF-8 phải tính theo byte thay vì số ký tự?
-6. `URL` hoặc TCP port có cần thiết cho Unix-domain socket không?
-7. Khi nào server nên xóa socket path và vì sao không xóa path tùy tiện lúc startup?
-8. Queue giới hạn của worker pool giúp bảo vệ tài nguyên như thế nào?
-9. Vì sao quyền thư mục cha quan trọng đối với socket file?
-10. Khi nào nên dùng Unix-domain socket thay vì TCP?
+1. Why does `UnixDomainSocketAddress` take a `Path` instead of a host and port?
+2. Which channels are opened with `StandardProtocolFamily.UNIX` on the server and client sides?
+3. Why does a single `SocketChannel.read()` call not guarantee receiving an entire frame?
+4. Why does a length prefix need a maximum limit before allocating a buffer?
+5. Why must UTF-8 payload length be measured in bytes rather than character count?
+6. Is a `URL` or TCP port needed for a Unix-domain socket?
+7. When should the server delete the socket path, and why should it not delete an arbitrary existing path at startup?
+8. How does a bounded worker pool queue protect resources?
+9. Why are parent directory permissions important for a socket file?
+10. When should you choose a Unix-domain socket instead of TCP?
 
-## 15. Checklist hoàn thành lab
+## 15. Lab Completion Checklist
 
-- [ ] Biên dịch ba file bằng JDK 16 hoặc mới hơn.
-- [ ] Server bind được vào một Unix-domain socket path.
-- [ ] Client kết nối bằng `SocketChannel` với protocol family `UNIX`.
-- [ ] Client gửi request có length prefix và UTF-8 payload.
-- [ ] Server đọc đủ header và payload, kể cả khi dữ liệu đến theo nhiều phần.
-- [ ] Server từ chối length âm hoặc vượt 64 KiB.
-- [ ] `PING`, `ECHO` và `UPPER` trả đúng response.
-- [ ] Nhiều client có thể kết nối đồng thời.
-- [ ] Queue đầy không làm accept loop sập.
-- [ ] Server đóng client channel và xóa socket path khi shutdown.
-- [ ] Thư mục socket có quyền phù hợp với user/service.
-- [ ] Đã thử trường hợp path sai, server chưa chạy và quyền truy cập bị từ chối.
+- [ ] Compiled all three files with JDK 16 or newer.
+- [ ] Server binds to a Unix-domain socket path.
+- [ ] Client connects using `SocketChannel` with protocol family `UNIX`.
+- [ ] Client sends a length-prefixed request with UTF-8 payload.
+- [ ] Server reads the complete header and payload, even when data arrives in multiple chunks.
+- [ ] Server rejects negative lengths or lengths exceeding 64 KiB.
+- [ ] `PING`, `ECHO`, and `UPPER` return the expected responses.
+- [ ] Multiple clients can connect concurrently.
+- [ ] A full queue does not crash the accept loop.
+- [ ] Server closes client channels and removes the socket path on shutdown.
+- [ ] Socket directory has permissions appropriate for the user/service.
+- [ ] Tested wrong path, server not running, and access-denied scenarios.
 
-**Ghi nhớ:** Java 16 cung cấp Unix-domain socket channels chuẩn qua JEP 380. Dùng `ServerSocketChannel` để bind và accept, `SocketChannel` để trao đổi byte, `UnixDomainSocketAddress` để định vị endpoint. Vì socket là byte stream, hãy tự định nghĩa framing, xử lý partial read/write và giới hạn payload. Quản lý socket path, quyền truy cập, worker queue và shutdown lifecycle như các tài nguyên thực sự của dịch vụ.
+**Key Takeaways:** Java 16 provides standard Unix-domain socket channels via JEP 380. Use `ServerSocketChannel` to bind and accept, `SocketChannel` to exchange bytes, and `UnixDomainSocketAddress` to locate endpoints. Because sockets are byte streams, define your own framing, handle partial reads/writes, and bound payload sizes. Manage socket paths, permissions, worker queues, and shutdown lifecycles as real service resources.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380).
 - [Java SE 26 API — `UnixDomainSocketAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/UnixDomainSocketAddress.html).

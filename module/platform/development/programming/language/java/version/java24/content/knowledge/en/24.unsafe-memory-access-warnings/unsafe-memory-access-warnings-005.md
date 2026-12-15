@@ -1,29 +1,29 @@
-# Thay truy cập field, array và thao tác atomic bằng VarHandle
+# Replacing Field, Array, and Atomic Operations with VarHandle
 
-## 1. Mục tiêu, phạm vi và trạng thái Java hiện hành
+## 1. Objectives, Scope, and Current Java Status
 
-Trong chương **Cảnh báo `sun.misc.Unsafe`** của module `JAVA_VERSION_JAVA24`, bài này tập trung vào một công việc thực tế: **thay truy cập field, array và cập nhật nguyên tử đang dùng `sun.misc.Unsafe` bằng `java.lang.invoke.VarHandle`** mà không làm sai ngữ nghĩa đa luồng.
+Within the **`sun.misc.Unsafe` Warnings** chapter of module `JAVA_VERSION_JAVA24`, this lesson focuses on a practical task: **replacing field, array, and atomic update operations currently using `sun.misc.Unsafe` with `java.lang.invoke.VarHandle`** without breaking multithreaded semantics.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận biết các lời gọi memory-access của `sun.misc.Unsafe` và cảnh báo runtime từ Java 24.
-2. Tạo VarHandle cho **instance field**, **static field**, **array element**, hiểu tọa độ và kiểu dữ liệu cần truyền.
-3. Chọn đúng `get`/`set`, `getVolatile`/`setVolatile`, `getAcquire`/`setRelease`, CAS, `getAndAdd`, `getAndSet`.
-4. Giữ tính nguyên tử và **memory ordering** khi chuyển thuật toán concurrency.
-5. Chạy được ví dụ Java 24 chỉ dùng API chuẩn, thử nhiều threads và kiểm tra `deny` trong CI.
-6. Phân biệt VarHandle trên Java heap với **Foreign Function & Memory API** cho off-heap.
+1. Recognize `sun.misc.Unsafe` memory-access calls and runtime warnings starting in Java 24.
+2. Create VarHandles for **instance fields**, **static fields**, and **array elements**, understanding the coordinates and data types to pass.
+3. Choose the right `get`/`set`, `getVolatile`/`setVolatile`, `getAcquire`/`setRelease`, CAS, `getAndAdd`, and `getAndSet`.
+4. Preserve atomicity and **memory ordering** when migrating concurrency algorithms.
+5. Run Java 24 examples using only standard APIs, test across multiple threads, and verify `deny` in CI.
+6. Distinguish on-heap Java VarHandles from the **Foreign Function & Memory API** for off-heap memory.
 
-> **Trạng thái tháng 11/2026:** JEP 471 đánh dấu các memory-access methods trong `sun.misc.Unsafe` là **deprecated for removal từ JDK 23**. JEP 498 khiến **JDK 24** phát cảnh báo lúc runtime khi lần đầu sử dụng nhóm method này. Theo tài liệu **JDK 27**, `sun.misc.Unsafe` **chưa bị xóa toàn bộ** nhưng các memory-access methods vẫn **không được hỗ trợ và có kế hoạch loại bỏ**. Flag `--sun-misc-unsafe-memory-access` có các mode `allow|warn|debug|deny`, **mặc định `warn`** trong JDK 24–27. Không đưa ra ngày loại bỏ giả định. **VarHandle là API Java SE chuẩn từ JDK 9 (JEP 193)** và vẫn được hỗ trợ; **FFM API chuẩn từ JDK 22 (JEP 454)** dành cho native/off-heap memory.
+> **Status as of November 2026:** JEP 471 marked the memory-access methods in `sun.misc.Unsafe` as **deprecated for removal since JDK 23**. JEP 498 causes **JDK 24** to emit a runtime warning upon first use of this group of methods. According to **JDK 27** documentation, `sun.misc.Unsafe` **has not been completely removed**, though its memory-access methods remain **unsupported and slated for removal**. The `--sun-misc-unsafe-memory-access` flag has modes `allow|warn|debug|deny`, **defaulting to `warn`** in JDK 24–27. Do not state hypothetical removal dates. **`VarHandle` has been a standard Java SE API since JDK 9 (JEP 193)** and remains supported; **FFM API has been standard since JDK 22 (JEP 454)** for native/off-heap memory.
 
-Java 24 là non-LTS đã qua chu kỳ cập nhật thông thường. Khi triển khai thực tế, sử dụng bản JDK còn được nhà cung cấp hỗ trợ (chẳng hạn JDK 25 LTS) và thử nghiệm trên chính runtime đó. Cơ chế cảnh báo Unsafe **không phải preview feature**, không có lý do bật `--enable-preview`; API VarHandle nằm trong `java.base`, không phải module incubator.
+Java 24 is a non-LTS release past its regular update cycle. For actual deployment, use a vendor-supported JDK (such as JDK 25 LTS) and test on that exact runtime. The Unsafe warning mechanism is **not a preview feature**, so there is no reason to enable `--enable-preview`; the VarHandle API resides in `java.base`, not an incubator module.
 
-## 2. Vì sao phải rời bỏ sun.misc.Unsafe?
+## 2. Why Must We Move Off sun.misc.Unsafe?
 
-Code Java cũ có thể lấy một **byte offset** của field, sau đó đọc/ghi trực tiếp theo offset:
+Older Java code could obtain a **byte offset** of a field and then read/write directly by offset:
 
 ```java
-// Chỉ minh họa kiểu mã legacy, không phải code nên viết mới.
-// Giả sử biến 'unsafe' là một sun.misc.Unsafe đã lấy từ nơi khác.
+// Illustrates legacy coding style only, not code to write anew.
+// Assume 'unsafe' is a sun.misc.Unsafe obtained elsewhere.
 long offset = unsafe.objectFieldOffset(
         Account.class.getDeclaredField("balance"));
 int x = unsafe.getIntVolatile(account, offset);
@@ -31,21 +31,21 @@ boolean updated = unsafe.compareAndSwapInt(
         account, offset, x, x + 1);
 ```
 
-Những rủi ro:
+Risks:
 
-- Caller tự quản lý offset, primitive type, layout object, bounds và memory ordering.
-- Khi layout/field bị thay đổi, offset không phải hợp đồng Java SE ổn định.
-- Nhiều method có khả năng phá các ràng buộc mà JVM áp dụng đối với một field hoặc bộ nhớ cụ thể.
-- Một số thư viện phụ thuộc `Unsafe` qua reflection, nên **source code ứng dụng không import `Unsafe` vẫn có warning**.
-- Phương thức deprecated-for-removal có thể bị xóa về sau, khiến runtime/library không còn hoạt động.
+- The caller manually manages offsets, primitive types, object layout, bounds, and memory ordering.
+- When layout/fields change, offsets are not a stable Java SE contract.
+- Many methods can violate constraints that the JVM enforces on a specific field or memory region.
+- Some libraries depend on `Unsafe` via reflection, so **application source code that does not import `Unsafe` still emits warnings**.
+- Deprecated-for-removal methods may be deleted later, breaking runtimes/libraries.
 
-**VarHandle** là một tham chiếu có kiểu tới một biến hoặc tập biến được định vị theo tọa độ (instance, static, array). Nó hỗ trợ nhiều *access modes*, JVM kiểm tra quyền tạo handle và loại biến, thay vì yêu cầu caller tính offset byte.
+**VarHandle** is a typed reference to a variable or family of variables located by coordinates (instance, static, array). It supports multiple *access modes*, and the JVM checks handle-creation permissions and variable types rather than requiring callers to compute byte offsets.
 
-Việc `VarHandle` đủ an toàn theo API **không đồng nghĩa mọi thuật toán CAS dùng nó đều tự động đúng**: bạn vẫn phải xác định happens-before, ABA, retry, overflow và các invariants của ứng dụng.
+That `VarHandle` is API-safe **does not mean every CAS algorithm using it is automatically correct**: you still must determine happens-before, ABA, retries, overflow, and application invariants.
 
-## 3. Cảnh báo JEP 498 và các chế độ dòng lệnh
+## 3. JEP 498 Warnings and Command-Line Modes
 
-JDK 24 bổ sung tùy chọn launcher:
+JDK 24 adds the launcher option:
 
 ```text
 --sun-misc-unsafe-memory-access=allow
@@ -54,14 +54,14 @@ JDK 24 bổ sung tùy chọn launcher:
 --sun-misc-unsafe-memory-access=deny
 ```
 
-| Chế độ | Hành vi theo tài liệu `java` của JDK 24/27 | Khi nên dùng |
+| Mode | Behavior per JDK 24/27 `java` documentation | When to use |
 |---|---|---|
-| **`warn`** | Vẫn cho phép gọi memory-access methods; cảnh báo lần đầu, **tối đa một warning** | Mặc định để nhận biết vấn đề |
-| **`debug`** | Vẫn cho phép gọi, kèm **warning và stack trace ở mỗi lần** | Phân tích caller / dependency trong staging |
-| **`deny`** | Những lời gọi được áp dụng bị từ chối bằng **`UnsupportedOperationException`** | Kiểm thử CI/integration, phát hiện phụ thuộc chưa migrate |
-| **`allow`** | Không phát warning nhưng vẫn cho phép legacy methods | Biện pháp **tạm thời** nếu vendor chưa có bản thay thế |
+| **`warn`** | Still allows calling memory-access methods; warns on first use, **at most one warning** | Default to identify issues |
+| **`debug`** | Still allows calling, with **warning and stack trace on every call** | Analyzing callers / dependencies in staging |
+| **`deny`** | Applicable calls are rejected with **`UnsupportedOperationException`** | CI/integration testing, uncovering unmigrated dependencies |
+| **`allow`** | Emits no warning while still allowing legacy methods | **Temporary** measure if vendor has no replacement yet |
 
-Ví dụ:
+Examples:
 
 ```bash
 java --sun-misc-unsafe-memory-access=debug -jar app.jar
@@ -69,35 +69,35 @@ java --sun-misc-unsafe-memory-access=deny  -jar app.jar
 java --sun-misc-unsafe-memory-access=warn  -jar app.jar
 ```
 
-Một số điều cần phân biệt:
+Several things to distinguish:
 
-- `javac` có thể cảnh báo source dùng internal/deprecated API; **JEP 498 là cảnh báo lúc chạy**, khi method liên quan thực sự được gọi.
-- `warn` không liệt kê mọi caller. Để tìm các lời gọi trong thư viện, dùng `debug`.
-- Thành công ở `deny` trên một lần smoke test **không chứng minh mọi nhánh lazy/plugin đều an toàn**; phải chạy đủ workload.
-- `--add-opens` nhằm cấu hình reflective access trong module system; **không giải quyết** cảnh báo JEP 498. `--enable-preview` cũng không giải quyết.
-- Không dùng `allow` làm lời giải lâu dài, vì nó chỉ **che warning**, không thay thế unsupported APIs.
+- `javac` can warn on source using internal/deprecated APIs; **JEP 498 is a runtime warning**, triggered when an affected method is actually invoked.
+- `warn` does not list all callers. To find calls inside libraries, use `debug`.
+- Passing `deny` on a single smoke test **does not prove every lazy/plugin branch is safe**; run thorough workloads.
+- `--add-opens` configures reflective access in the module system; it **does not resolve** JEP 498 warnings. `--enable-preview` does not resolve them either.
+- Do not use `allow` as a long-term solution, as it only **hides warnings** without replacing unsupported APIs.
 
-Các cờ trên **không cấm mọi method có trong class `Unsafe`**; phạm vi JEP 498 là nhóm **memory-access methods** mà thay thế bằng VarHandle/FFM. Đừng giả định mọi lời gọi `Unsafe` khác đều gây warning giống nhau.
+The flags above **do not prohibit every method in the `Unsafe` class**; JEP 498's scope is the group of **memory-access methods** replaced by VarHandle/FFM. Do not assume every other `Unsafe` call produces the same warning.
 
-## 4. Mô hình VarHandle: variable type, coordinates, access modes
+## 4. The VarHandle Model: Variable Type, Coordinates, Access Modes
 
 ```java
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 ```
 
-VarHandle có một **variable type** (`int`, `long`, `String`, ...), một danh sách **coordinate types** định vị chính xác biến và các **access modes**.
+A VarHandle has a **variable type** (`int`, `long`, `String`, ...), a list of **coordinate types** pinpointing the variable, and **access modes**.
 
-| Nơi chứa biến | Factory | Coordinates khi gọi | Ví dụ |
+| Variable location | Factory | Coordinates on call | Example |
 |---|---|---|---|
 | Instance field `int value` | `lookup.findVarHandle(Owner.class, "value", int.class)` | `Owner` instance | `(int) VH.get(owner)` |
-| Static field `static int total` | `lookup.findStaticVarHandle(Owner.class, "total", int.class)` | **Không có receiver** | `(int) VH.getVolatile()` |
-| Mảng `int[]` | `MethodHandles.arrayElementVarHandle(int[].class)` | `int[]`, `int index` | `(int) VH.get(array, 2)` |
-| Mảng `String[]` | `MethodHandles.arrayElementVarHandle(String[].class)` | `String[]`, `int index` | `(String) VH.get(array, 0)` |
+| Static field `static int total` | `lookup.findStaticVarHandle(Owner.class, "total", int.class)` | **No receiver** | `(int) VH.getVolatile()` |
+| Array `int[]` | `MethodHandles.arrayElementVarHandle(int[].class)` | `int[]`, `int index` | `(int) VH.get(array, 2)` |
+| Array `String[]` | `MethodHandles.arrayElementVarHandle(String[].class)` | `String[]`, `int index` | `(String) VH.get(array, 0)` |
 
-**Không dùng `baseOffset + index * scale` để truy cập mảng qua VarHandle**: tham số thứ hai là **index theo phần tử**, không phải byte offset.
+**Do not use `baseOffset + index * scale` to access arrays via VarHandle**: the second argument is the **element index**, not a byte offset.
 
-VarHandle methods là **signature-polymorphic**; kiểu receiver, index, giá trị và kiểu trả về được kiểm tra tại call site. Dùng sai có thể gây `WrongMethodTypeException` hoặc `ClassCastException`. Hãy cast cụ thể kết quả khi cần:
+VarHandle methods are **signature-polymorphic**; receiver, index, value, and return types are checked at the call site. Misuse can throw `WrongMethodTypeException` or `ClassCastException`. Cast the result explicitly as needed:
 
 ```java
 int v = (int) VH.get(owner);
@@ -105,29 +105,29 @@ VH.set(owner, 42);
 boolean success = VH.compareAndSet(owner, 42, 43);
 ```
 
-Đoạn trên là minh họa trong method đã có đúng `VH` và `owner`; trên static handle bạn **không truyền** `owner`. Factory kiểm tra access permissions tại lúc tìm field. VarHandle nên lưu `static final` để reuse thay vì lookup liên tục.
+The snippet above illustrates calls inside a method that already holds the right `VH` and `owner`; on a static handle you **do not pass** `owner`. The factory checks access permissions when looking up the field. VarHandles should be stored as `static final` for reuse rather than looking them up repeatedly.
 
-## 5. Ánh xạ Unsafe sang API chuẩn
+## 5. Mapping Unsafe to Standard APIs
 
-| Tình huống legacy | Thay bằng | Chú ý khi chuyển |
+| Legacy scenario | Replace with | Notes when migrating |
 |---|---|---|
-| `objectFieldOffset` + `getInt(obj, offset)` | `findVarHandle` + `get(obj)` | Không tính/sử dụng offset nữa |
-| `putInt(obj, offset, value)` | `set(obj, value)` | Plain write, **không tự tạo happens-before** |
-| `getIntVolatile` / `putIntVolatile` | `getVolatile` / `setVolatile` | Giữ ngữ nghĩa volatile |
-| `putOrderedInt` (lazy-set) | `setRelease` | Xem giao thức release/acquire của reader |
-| `compareAndSwapInt` / `compareAndSetInt` | `compareAndSet` | CAS trả `boolean`, atomic |
-| `getAndAddInt` | `getAndAdd` | Trả **giá trị cũ**, không phải mới |
-| `getAndSetInt`, `getAndSetObject` | `getAndSet` | Atomic exchange, trả old value |
-| `staticFieldOffset`, `staticFieldBase` | `findStaticVarHandle` | Static field **không có receiver coordinate** |
-| `arrayBaseOffset` + `arrayIndexScale` + `getInt` | `arrayElementVarHandle(int[].class)` + `get(array, index)` | Dùng element index, kiểm tra bounds |
-| CAS vào phần tử của `int[]` qua offset | `arrayElementVarHandle(...).compareAndSet(array, i, old, next)` | Atomic đúng phần tử i |
-| Native pointer + `allocateMemory/freeMemory` + load/store | FFM `Arena`/`MemorySegment`/`ValueLayout` | **Không** dùng field/array VarHandle như native pointer |
+| `objectFieldOffset` + `getInt(obj, offset)` | `findVarHandle` + `get(obj)` | Stop computing/using offsets |
+| `putInt(obj, offset, value)` | `set(obj, value)` | Plain write, **does not establish happens-before on its own** |
+| `getIntVolatile` / `putIntVolatile` | `getVolatile` / `setVolatile` | Preserves volatile semantics |
+| `putOrderedInt` (lazy-set) | `setRelease` | Verify reader's release/acquire protocol |
+| `compareAndSwapInt` / `compareAndSetInt` | `compareAndSet` | CAS returning `boolean`, atomic |
+| `getAndAddInt` | `getAndAdd` | Returns **old value**, not new value |
+| `getAndSetInt`, `getAndSetObject` | `getAndSet` | Atomic exchange, returns old value |
+| `staticFieldOffset`, `staticFieldBase` | `findStaticVarHandle` | Static field **has no receiver coordinate** |
+| `arrayBaseOffset` + `arrayIndexScale` + `getInt` | `arrayElementVarHandle(int[].class)` + `get(array, index)` | Uses element index, bounds-checked |
+| CAS on `int[]` element via offset | `arrayElementVarHandle(...).compareAndSet(array, i, old, next)` | Atomic on element `i` |
+| Native pointer + `allocateMemory/freeMemory` + load/store | FFM `Arena`/`MemorySegment`/`ValueLayout` | **Do not** treat field/array VarHandles as native pointers |
 
-Bảng này chỉ định hướng thay thế, **không** bảo đảm mọi method Unsafe có một đối ứng hoàn toàn giống hệt. Phải xét đúng kiểu field, memory ordering và lifecycle, đặc biệt nếu thuật toán cũ phối hợp nhiều địa chỉ hoặc fences.
+This table only guides replacement and **does not** guarantee every Unsafe method has an identical counterpart. You must verify field types, memory ordering, and lifecycle, especially if the legacy algorithm coordinates multiple addresses or fences.
 
-## 6. Instance field và final field
+## 6. Instance Fields and Final Fields
 
-Ví dụ hoàn chỉnh `IntCell.java`:
+Complete example `IntCell.java`:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -173,13 +173,13 @@ public final class IntCell {
 }
 ```
 
-`MethodHandles.lookup()` trong chính `IntCell` có quyền truy cập `private int value`. Tuy nhiên **không nên trộn plain và volatile access tùy tiện** trên cùng biến giữa các threads: chọn protocol cụ thể. Nếu chỉ cần một counter, `AtomicInteger` là lựa chọn cấp cao thường dễ hiểu hơn.
+`MethodHandles.lookup()` inside `IntCell` itself has permission to access `private int value`. However, **do not arbitrarily mix plain and volatile accesses** on the same variable across threads: choose a clear protocol. If you simply need a counter, `AtomicInteger` is a higher-level option that is usually easier to understand.
 
-VarHandle không phá được `final`: nếu field là `private final int id`, handle có thể **đọc**, nhưng `set`, CAS và atomic update trên field này **không được hỗ trợ**, thường ném `UnsupportedOperationException` khi gọi. Khi mã legacy dùng Unsafe để sửa final fields, phải **thiết kế lại mô hình dữ liệu/serialization** chứ không đổi tên method.
+VarHandle cannot break `final`: if a field is `private final int id`, a handle can **read** it, but `set`, CAS, and atomic updates on that field are **unsupported**, typically throwing `UnsupportedOperationException` when called. When legacy code used Unsafe to mutate final fields, you must **redesign the data/serialization model** rather than just renaming methods.
 
-## 7. Static field: tìm handle khác instance field
+## 7. Static Fields: Looking Up Handles Differently from Instance Fields
 
-Với field `static`, sử dụng **`findStaticVarHandle`**. Không truyền object base/receiver:
+For `static` fields, use **`findStaticVarHandle`**. Do not pass an object base/receiver:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -210,7 +210,7 @@ public final class SharedTotals {
 }
 ```
 
-So sánh tọa độ:
+Comparing coordinates:
 
 ```text
 Instance: COUNT.get(obj) / COUNT.getAndAdd(obj, 1)
@@ -218,9 +218,9 @@ Static:   TOTAL.get()   / TOTAL.getAndAdd(1)
 Array:    SLOT.get(arr, index)
 ```
 
-Điều này thay trực tiếp ý tưởng `staticFieldOffset` và `staticFieldBase` của Unsafe mà **không phải giữ byte offset/base object**. Với một biến đếm static thông thường, `static final AtomicInteger TOTAL` còn đơn giản hơn và rất đáng cân nhắc.
+This directly replaces Unsafe's `staticFieldOffset` and `staticFieldBase` concept **without keeping byte offsets or base objects**. For a regular static counter, `static final AtomicInteger TOTAL` is even simpler and well worth considering.
 
-## 8. Array element: dùng chỉ số phần tử, không dùng byte offset
+## 8. Array Elements: Use Element Index, Not Byte Offset
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -243,15 +243,15 @@ public class ArrayVarHandleExample {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Hai coordinates là **`int[]` và `int index`**; index bằng 1 nghĩa là `values[1]`, không phải byte offset `base + scale`.
-- `getAndAdd` trả **giá trị cũ**; giá trị sau đó ở `values[1]` là 13.
-- CAS trên `values[2]` chỉ thành công nếu giá trị witness **bằng 12**.
-- API kiểm tra chỉ số. Truy cập ngoài phạm vi gây `ArrayIndexOutOfBoundsException`, không được mặc định bỏ qua.
-- `values[i]++` tự nó **không phải atomic** khi nhiều threads cùng tăng một ô.
+- The two coordinates are **`int[]` and `int index`**; index 1 means `values[1]`, not a byte offset `base + scale`.
+- `getAndAdd` returns the **old value**; the resulting value at `values[1]` is 13.
+- CAS on `values[2]` succeeds only if the witness value **equals 12**.
+- The API checks bounds. Out-of-range access throws `ArrayIndexOutOfBoundsException`, never silently skipped.
+- `values[i]++` by itself is **not atomic** when multiple threads increment the same slot.
 
-**Reference arrays** cũng có VarHandle:
+**Reference arrays** also have VarHandles:
 
 ```java
 VarHandle names =
@@ -264,20 +264,20 @@ boolean ok = names.compareAndSet(
         values, 0, original, "done"); // true
 ```
 
-CAS trên reference dùng **reference identity** (`==`), không dùng `equals()`:
+CAS on references uses **reference identity** (`==`), not `equals()`:
 
 ```java
 String[] values = {new String("pending")};
 boolean changed = names.compareAndSet(
         values, 0, new String("pending"), "done");
-// false: nội dung giống nhưng hai String objects khác nhau.
+// false: same content but two distinct String objects.
 ```
 
-Hai đoạn này là **trích đoạn trong method**, giả sử `names` đã được tạo như trên. Với data có value-based equality, cần thiết kế cấu trúc/concurrency protocol thích hợp thay vì coi CAS trên reference sẽ gọi `equals()`.
+Both snippets are **excerpts inside a method**, assuming `names` was created as above. For data relying on value-based equality, design an appropriate structure/concurrency protocol instead of expecting reference CAS to invoke `equals()`.
 
-Nếu muốn byte-array/ByteBuffer **view** sang kiểu `int[]` hay `long[]`, dùng `MethodHandles.byteArrayViewVarHandle` / `byteBufferViewVarHandle` và chỉ định `ByteOrder`. **Coordinate thứ hai là byte offset**, không phải element index; có **alignment restrictions** cho một số access modes. Không nhầm hai nhóm factory.
+If you want a byte-array/ByteBuffer **view** typed as `int[]` or `long[]`, use `MethodHandles.byteArrayViewVarHandle` / `byteBufferViewVarHandle` and specify a `ByteOrder`. **The second coordinate is a byte offset**, not an element index; there are **alignment restrictions** for certain access modes. Do not confuse the two factory families.
 
-## 9. Atomic operations: CAS không giống đọc-ghi thường
+## 9. Atomic Operations: CAS Is Not Ordinary Read-Write
 
 ### Compare-and-set (CAS)
 
@@ -286,16 +286,16 @@ boolean success =
         COUNT.compareAndSet(counter, expected, updated);
 ```
 
-CAS cập nhật một biến **nguyên tử** nếu giá trị đang đọc bằng `expected`. Đừng viết:
+CAS updates a variable **atomically** if its current value equals `expected`. Do not write:
 
 ```java
-// Sai trong môi trường có update cạnh tranh:
+// Wrong in the presence of concurrent updates:
 if ((int) COUNT.get(counter) == expected) {
     COUNT.set(counter, updated);
 }
 ```
 
-Giữa `get` và `set`, thread khác có thể thay giá trị; đây là **check-then-act race**.
+Between `get` and `set`, another thread can modify the value; this is a **check-then-act race**.
 
 ### Get-and-add / get-and-set
 
@@ -304,9 +304,9 @@ int previous = (int) COUNT.getAndAdd(counter, 3);
 int removed = (int) COUNT.getAndSet(counter, 0);
 ```
 
-Cả hai đều là **atomic read-modify-write**; trả **giá trị cũ**. Nếu `getAndAdd` trả 4 và cộng thêm 3, giá trị mới là 7. Nếu logic sử dụng counter làm sequence number, phải kiểm tra **integer overflow** và giới hạn ring buffer.
+Both are **atomic read-modify-write** operations; they return the **old value**. If `getAndAdd` returns 4 after adding 3, the new value is 7. If logic uses a counter as a sequence number, check for **integer overflow** and ring-buffer limits.
 
-Một atomic update trên một field **không đồng nghĩa hai field của cùng object được cập nhật atomically như transaction**.
+An atomic update on one field **does not mean two fields of the same object are updated atomically like a transaction**.
 
 ### Compare-and-exchange
 
@@ -315,9 +315,9 @@ int witness = (int) COUNT.compareAndExchange(
         counter, expected, updated);
 ```
 
-`compareAndExchange` trả **giá trị witness** quan sát được. Khi witness bằng `expected`, cập nhật diễn ra. Nó khác `compareAndSet`, vốn trả boolean.
+`compareAndExchange` returns the observed **witness value**. When the witness equals `expected`, the update occurred. It differs from `compareAndSet`, which returns a boolean.
 
-### Weak CAS có thể thất bại giả
+### Weak CAS Can Fail Spuriously
 
 ```java
 int seen;
@@ -327,13 +327,13 @@ do {
         counter, seen, seen + 1));
 ```
 
-`weakCompareAndSet` có thể trả `false` **dù expected đúng** (*spurious failure*). Chỉ dùng khi thuật toán đã tính đến retry, contention, starvation. Với trường hợp cộng một số đơn giản, **`getAndAdd` thường dễ dùng và dễ kiểm tra hơn**.
+`weakCompareAndSet` can return `false` **even when expected matches** (*spurious failure*). Use it only when your algorithm accounts for retries, contention, and starvation. For simply adding a number, **`getAndAdd` is usually easier to use and verify**.
 
-Không gọi `getAndAdd` trên kiểu `boolean` hay `Object`: numeric atomic update chỉ hỗ trợ những variable types phù hợp. Với một abstraction động, có thể kiểm tra `vh.isAccessModeSupported(...)`; với code tĩnh, hãy chọn đúng kiểu và method ngay từ đầu.
+Do not call `getAndAdd` on `boolean` or `Object`: numeric atomic updates support only appropriate variable types. With a dynamic abstraction, you can check `vh.isAccessModeSupported(...)`; in static code, pick the right type and method upfront.
 
-## 10. Chương trình đầy đủ Java 24: field, static, array và multi-thread
+## 10. Complete Java 24 Program: Field, Static, Array, and Multi-Thread
 
-Tạo file **`VarHandleMigration24.java`**:
+Create file **`VarHandleMigration24.java`**:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -375,14 +375,14 @@ public class VarHandleMigration24 {
             throw new AssertionError("Instance field mismatch");
         }
 
-        // 2. Static field (không truyền receiver)
+        // 2. Static field (no receiver passed)
         GLOBAL.setVolatile(10);
         int oldGlobal = (int) GLOBAL.getAndAdd(2);
         if (oldGlobal != 10 || (int) GLOBAL.getVolatile() != 12) {
             throw new AssertionError("Static field mismatch");
         }
 
-        // 3. Array element (truyền array và element index)
+        // 3. Array element (pass array and element index)
         int[] slots = {5, 8};
         int oldSlot = (int) SLOT.getAndAdd(slots, 0, 3);
         boolean slotCas = SLOT.compareAndSet(slots, 1, 8, 9);
@@ -393,7 +393,7 @@ public class VarHandleMigration24 {
             throw new AssertionError("Array mismatch");
         }
 
-        // 4. Nhiều threads tăng chung một biến.
+        // 4. Multiple threads incrementing a shared variable.
         VarHandleMigration24 shared = new VarHandleMigration24();
         int workers = 4;
         int iterations = 10_000;
@@ -403,7 +403,7 @@ public class VarHandleMigration24 {
             threads[i] = new Thread(() -> {
                 for (int n = 0; n < iterations; n++) {
                     int old = (int) COUNT.getAndAdd(shared, 1);
-                    // old được cast rõ ràng cho VarHandle call-site type.
+                    // old is explicitly cast for the VarHandle call-site type.
                     if (old < 0) {
                         throw new AssertionError("Counter overflow");
                     }
@@ -429,7 +429,7 @@ public class VarHandleMigration24 {
 }
 ```
 
-Biên dịch và chạy trên JDK 24:
+Compile and run on JDK 24:
 
 ```bash
 java --version
@@ -438,7 +438,7 @@ javac VarHandleMigration24.java
 java VarHandleMigration24
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 instance=7, global=12, slots=[8,9]
@@ -446,33 +446,33 @@ atomic counter=40000
 All VarHandle checks passed
 ```
 
-Không cần `--enable-preview`, `--add-opens`, `--add-exports` hoặc thêm module incubator. Cần nhớ `COUNT.getAndAdd` là một call-site type-returning `int`, vì vậy ví dụ **nhận và cast kết quả `(int)`** ngay cả khi chỉ muốn kiểm tra concurrency.
+No `--enable-preview`, `--add-opens`, `--add-exports`, or incubator modules needed. Remember `COUNT.getAndAdd` is a call-site type returning `int`, so the example **receives and casts the result `(int)`** even when only testing concurrency.
 
-Hãy thử mode deny:
+Try deny mode:
 
 ```bash
 java --sun-misc-unsafe-memory-access=deny VarHandleMigration24
 ```
 
-Chương trình chỉ dùng API chuẩn nên vẫn chạy. Trên một hệ thống thật, phải test thêm toàn bộ dependencies và nhánh runtime, không suy từ demo rằng tất cả ứng dụng đều không còn gọi Unsafe.
+The program uses only standard APIs, so it still runs. In a real system, you must additionally test all dependencies and runtime branches rather than concluding from a demo that the entire app has no Unsafe calls left.
 
-**Tại sao kết quả đa luồng phải chính xác?** Mỗi increment là một atomic RMW của đúng `COUNT`. Sau `Thread.join()`, main thread đã đồng bộ kết thúc worker. Lưu ý thứ tự chạy các threads và tốc độ **không được đảm bảo**, nhưng tổng cuối phải là `40_000` khi đủ các increments hoàn thành.
+**Why must the multithreaded result be exact?** Each increment is an atomic RMW on the exact `COUNT`. After `Thread.join()`, the main thread has synchronized with worker completion. Note that thread scheduling order and speed are **not guaranteed**, yet the final total must be `40_000` once all increments complete.
 
-## 11. Memory ordering: giữ nguyên quan hệ đồng bộ
+## 11. Memory Ordering: Preserving Synchronization Relationships
 
-VarHandle có nhiều access modes với semantics khác nhau:
+VarHandle provides multiple access modes with distinct semantics:
 
-| Nhóm | Đọc | Ghi | Ý nghĩa |
+| Group | Read | Write | Meaning |
 |---|---|---|---|
-| **Plain** | `get` | `set` | Không có ordering riêng giữa threads |
-| **Opaque** | `getOpaque` | `setOpaque` | Có coherence/atomicity cho biến nhưng ràng buộc ordering yếu |
-| **Acquire/Release** | `getAcquire` | `setRelease` | Hỗ trợ đồng bộ publish rồi consume theo protocol |
-| **Volatile** | `getVolatile` | `setVolatile` | Ngữ nghĩa tương tự volatile; mạnh hơn |
-| **Atomic RMW** | CAS, `getAndAdd`, `getAndSet` | Cập nhật nguyên tử; có biến thể Acquire/Release | Atomicity và ordering đều cần xét |
+| **Plain** | `get` | `set` | No cross-thread ordering guarantees |
+| **Opaque** | `getOpaque` | `setOpaque` | Coherence/atomicity for the variable with weak ordering constraints |
+| **Acquire/Release** | `getAcquire` | `setRelease` | Supports publish-then-consume synchronization per protocol |
+| **Volatile** | `getVolatile` | `setVolatile` | Volatile-like semantics; stronger |
+| **Atomic RMW** | CAS, `getAndAdd`, `getAndSet` | Atomic updates; Acquire/Release variants exist | Both atomicity and ordering must be considered |
 
-Một migration nguy hiểm là chuyển `Unsafe.getIntVolatile` sang `vh.get`, hoặc `Unsafe.putOrderedInt` sang `vh.set`: chương trình có thể qua unit tests một thread nhưng **mất visibility/happens-before trong môi trường cạnh tranh**.
+A dangerous migration is turning `Unsafe.getIntVolatile` into `vh.get`, or `Unsafe.putOrderedInt` into `vh.set`: the program may pass single-threaded unit tests yet **lose visibility/happens-before under contention**.
 
-### Publication bằng release và acquire
+### Publication Using Release and Acquire
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -492,13 +492,13 @@ public final class Publication {
         }
     }
 
-    // Demo với một writer, không viết thêm payload sau khi publish.
+    // Single-writer demo; payload is not modified after publishing.
     public void publish(int value) {
         payload = value;
         READY.setRelease(this, true);
     }
 
-    // Demo với một reader, chờ cho đến khi thấy ready=true.
+    // Single-reader demo; waits until ready=true is observed.
     public int await() {
         while (!(boolean) READY.getAcquire(this)) {
             Thread.onSpinWait();
@@ -508,26 +508,26 @@ public final class Publication {
 }
 ```
 
-Cặp `setRelease` và `getAcquire` dùng để truyền thông tin từ writer đến reader theo thứ tự đúng: writer viết `payload` trước khi publish, reader chỉ đọc sau khi quan sát `ready=true` qua acquire-load. Ví dụ **không có writer tiếp tục sửa payload** sau đó. Với nhiều writer/cycle cần protocol phức tạp hơn.
+The `setRelease` and `getAcquire` pair passes data from writer to reader in proper order: the writer writes `payload` before publishing, and the reader reads only after observing `ready=true` via acquire-load. The example has **no writer modifying `payload` afterwards**. Multiple writers/cycles require a more complex protocol.
 
-**Không nên triển khai busy-wait một cách mặc định**: `Thread.onSpinWait` vẫn có thể tiêu tốn CPU, đặc biệt khi chờ lâu. Khi bài toán không yêu cầu lock-free protocol cấp thấp, ưu tiên `CountDownLatch`, `BlockingQueue`, `CompletableFuture`, `synchronized` hoặc `Lock`.
+**Do not deploy busy-wait by default**: `Thread.onSpinWait` can still burn CPU, especially during long waits. When the problem does not require a low-level lock-free protocol, prefer `CountDownLatch`, `BlockingQueue`, `CompletableFuture`, `synchronized`, or `Lock`.
 
-Các sai lầm dễ gặp:
+Common pitfalls:
 
-- Dùng `get` + `set` thay CAS làm mất updates.
-- Dùng `set` thay `setRelease` khi reader cần `getAcquire`.
-- Giả định atomic counter làm mọi field của object thành transaction nguyên tử.
-- Dùng `weakCompareAndSetPlain` nhưng không retry khi thất bại giả.
-- Trộn direct field writes, plain accesses và volatile accesses trên cùng biến mà không có protocol nhất quán.
+- Using `get` + `set` instead of CAS causes lost updates.
+- Using `set` instead of `setRelease` when the reader needs `getAcquire`.
+- Assuming an atomic counter turns every field of an object into an atomic transaction.
+- Using `weakCompareAndSetPlain` without retrying on spurious failures.
+- Mixing direct field writes, plain accesses, and volatile accesses on the same variable without a consistent protocol.
 
-## 12. Private field lookup, modules và giới hạn của `final`
+## 12. Private Field Lookup, Modules, and `final` Limits
 
-`MethodHandles.Lookup` kiểm tra quyền tại **thời điểm tạo handle**. Trong chính class định nghĩa private field, `MethodHandles.lookup()` có đủ quyền để gọi `findVarHandle` như ví dụ ở mục 6.
+`MethodHandles.Lookup` checks permissions at **handle-creation time**. Inside the class itself that defines a private field, `MethodHandles.lookup()` has sufficient rights to call `findVarHandle` as in section 6.
 
-Khi một framework thực sự được cấp quyền truy cập private field của một class khác, nó có thể sử dụng `MethodHandles.privateLookupIn`:
+When a framework legitimately has permission to access private fields of another class, it can use `MethodHandles.privateLookupIn`:
 
 ```java
-// Minh họa trong một method có class Owner thích hợp:
+// Illustrated inside a method with an appropriate Owner class:
 MethodHandles.Lookup caller = MethodHandles.lookup();
 
 MethodHandles.Lookup ownerLookup =
@@ -537,29 +537,29 @@ VarHandle value = ownerLookup.findVarHandle(
         Owner.class, "value", int.class);
 ```
 
-Điều này **không vượt qua Java access control**. Nếu field không accessible hoặc package thuộc named module chưa được mở phù hợp với module của caller, lookup có thể ném `IllegalAccessException`. Trên ứng dụng modular:
+This **does not bypass Java access control**. If the field is inaccessible or the package belongs to a named module not appropriately opened to the caller's module, lookup may throw `IllegalAccessException`. In modular applications:
 
-- Tốt nhất tạo VarHandle **trong chính class sở hữu field** hoặc cung cấp public API đúng thiết kế.
-- Nếu framework bắt buộc cần private lookup, khai báo `opens` một package cụ thể cho module framework hoặc cấu hình quyền có kiểm soát.
-- Không mặc định mở toàn bộ JDK internals bằng `--add-opens` để giữ cơ chế Unsafe cũ.
-- Không coi `privateLookupIn` cho phép ghi `final` fields; các update modes không được hỗ trợ trên field `final`.
+- Best practice is creating the VarHandle **inside the class owning the field** or exposing a well-designed public API.
+- If a framework truly requires private lookup, declare `opens` for a specific package to the framework module or configure controlled permissions.
+- Do not open all JDK internals by default with `--add-opens` just to preserve an old Unsafe mechanism.
+- Do not assume `privateLookupIn` allows writing `final` fields; update modes are unsupported on `final` fields.
 
-VarHandle không phải phương tiện để thay đổi bất biến `record`, `final` fields hoặc object headers. Nếu serializer/framework từng dùng Unsafe để ghi vào fields bất biến, hãy chuyển sang constructor, factory, builder hoặc serialization contract được hỗ trợ.
+VarHandle is not a mechanism to mutate `record` invariants, `final` fields, or object headers. If a serializer/framework previously used Unsafe to write into immutable fields, switch to constructors, factories, builders, or supported serialization contracts.
 
-## 13. Đọc/ghi off-heap: FFM thay vì field VarHandle
+## 13. Off-Heap Read/Write: FFM Instead of Field VarHandles
 
-Nếu mã legacy cấp phát memory bằng địa chỉ:
+If legacy code allocates memory by address:
 
 ```java
-// Legacy pseudo-code, KHÔNG khuyến nghị dùng tiếp:
+// Legacy pseudo-code, NOT recommended for continued use:
 long address = unsafe.allocateMemory(4096);
 unsafe.putInt(address, 123);
 // ... freeMemory(address) ...
 ```
 
-thì `findVarHandle(SomeClass.class, ...)` **không phải phép thay thế**. Với dữ liệu native/off-heap, Java hiện hành hỗ trợ **Foreign Function & Memory API** (FFM), chuẩn từ **Java 22 — JEP 454**.
+then `findVarHandle(SomeClass.class, ...)` **is not the replacement**. For native/off-heap data, modern Java provides the **Foreign Function & Memory API** (FFM), standard since **Java 22 — JEP 454**.
 
-Ví dụ file **`NativeMemoryDemo.java`** trên JDK 24:
+Example file **`NativeMemoryDemo.java`** on JDK 24:
 
 ```java
 import java.lang.foreign.Arena;
@@ -575,32 +575,32 @@ public class NativeMemoryDemo {
             memory.set(ValueLayout.JAVA_INT, 0, 123);
             int value = memory.get(ValueLayout.JAVA_INT, 0);
             System.out.println(value); // 123
-        } // Arena đóng, native memory được thu hồi.
+        } // Arena closes, native memory is reclaimed.
     }
 }
 ```
 
-FFM cung cấp **lifetime, bounds, layout, alignment và access checks**. Với cấu trúc bộ nhớ phức tạp, `MemoryLayout` có thể tạo VarHandle theo layout; đó là **trường hợp dùng VarHandle cho một memory layout được mô tả an toàn**, khác với việc lấy raw `long address` làm coordinate.
+FFM provides **lifetime, bounds, layout, alignment, and access checks**. For complex memory structures, `MemoryLayout` can derive VarHandles for the layout; that is a **use case of VarHandle for a safely described memory layout**, quite different from passing a raw `long address` as a coordinate.
 
-Bảng chọn giải pháp:
+Solution selection table:
 
-| Nhu cầu | API nên cân nhắc |
+| Need | APIs to consider |
 |---|---|
-| Truy cập field Java thường | Cú pháp field trực tiếp; VarHandle khi thật sự cần mode đặc biệt |
-| Bộ đếm độc lập | `AtomicInteger`, `AtomicLong`, `LongAdder` |
-| CAS trên field | VarHandle `compareAndSet` |
-| Atomic update array element | `arrayElementVarHandle`, `AtomicIntegerArray` |
-| Byte buffer với endianness, đọc/ghi nhiều byte | `ByteBuffer` hoặc `byteArrayViewVarHandle` / `byteBufferViewVarHandle` |
-| Native/off-heap allocation và access | `Arena`, `MemorySegment`, `ValueLayout` (FFM) |
-| Coordination giữa nhiều threads | `synchronized`, `Lock`, `BlockingQueue`, `CountDownLatch` khi phù hợp |
+| Normal Java field access | Direct field syntax; VarHandle when special modes are truly needed |
+| Standalone counters | `AtomicInteger`, `AtomicLong`, `LongAdder` |
+| CAS on fields | VarHandle `compareAndSet` |
+| Atomic updates on array elements | `arrayElementVarHandle`, `AtomicIntegerArray` |
+| Byte buffers with endianness, multi-byte read/write | `ByteBuffer` or `byteArrayViewVarHandle` / `byteBufferViewVarHandle` |
+| Native/off-heap allocation and access | `Arena`, `MemorySegment`, `ValueLayout` (FFM) |
+| Coordination across multiple threads | `synchronized`, `Lock`, `BlockingQueue`, `CountDownLatch` when suitable |
 
-**View VarHandle từ `byte[]`/`ByteBuffer` nhận byte offset**, có thể có alignment restrictions đối với atomic modes. Không nhầm với **element index** của `arrayElementVarHandle` và cũng không suy rằng mọi vị trí memory đều hỗ trợ CAS.
+**View VarHandles from `byte[]`/`ByteBuffer` take byte offsets**, which can have alignment restrictions for atomic modes. Do not confuse them with the **element index** of `arrayElementVarHandle`, nor assume every memory location supports CAS.
 
-## 14. Quy trình migration cho dự án và dependencies
+## 14. Migration Process for Projects and Dependencies
 
-### Bước 1 — Tìm các lời gọi Unsafe
+### Step 1 — Find Unsafe Calls
 
-Tìm trong source của ứng dụng, cấu hình và những dependencies có thể thay:
+Search application source, configuration, and replaceable dependencies:
 
 ```text
 sun.misc.Unsafe
@@ -617,123 +617,123 @@ getAndAddInt
 getObjectVolatile
 ```
 
-`jdk.internal.misc.Unsafe` là API nội bộ khác, **không được coi là một API thay thế hợp lệ**. Việc chuyển từ `sun.misc.Unsafe` sang `jdk.internal.misc.Unsafe` chỉ đổi rủi ro sang một dạng internal API khác.
+`jdk.internal.misc.Unsafe` is another internal API and **must not be treated as a valid replacement API**. Switching from `sun.misc.Unsafe` to `jdk.internal.misc.Unsafe` only trades one internal-API risk for another.
 
-Có thể dùng `jdeps` như một lớp kiểm tra tĩnh:
+You can use `jdeps` as a static check layer:
 
 ```bash
 jdeps --jdk-internals app.jar
 ```
 
-Cần kiểm tra cả các JAR libraries thực sự triển khai. `jdeps` không thể tìm hết reflection, lazy code, native calls và bytecode sinh động. Nó **không thay thế** runtime diagnostics.
+Inspect the actual deployed JAR libraries as well. `jdeps` cannot find all reflection, lazy code, native calls, and dynamically generated bytecode. It **does not replace** runtime diagnostics.
 
-### Bước 2 — Kích hoạt các code paths trong staging
+### Step 2 — Exercise Code Paths in Staging
 
 ```bash
 java --sun-misc-unsafe-memory-access=debug \
      -jar app.jar
 ```
 
-Chạy startup, HTTP/API routes, database drivers, serializers, cache/messaging, error paths, background jobs và shutdown. Ghi nhận stack traces để tìm dependency/caller. `debug` có thể tạo **nhiều logs và ảnh hưởng hiệu năng**, không nên bật lâu dài trên production.
+Run startup, HTTP/API routes, database drivers, serializers, cache/messaging, error paths, background jobs, and shutdown. Capture stack traces to identify dependencies/callers. `debug` can generate **heavy logs and performance impact**, so do not leave it on long-term in production.
 
-### Bước 3 — Chuyển code và nâng thư viện
+### Step 3 — Migrate Code and Upgrade Libraries
 
-- Với code tự quản lý: lập mapping **method cũ → VarHandle/Atomic/FFM → ordering → test case**.
-- Với thư viện: cập nhật phiên bản được vendor công bố tương thích JDK mới, đồng thời kiểm tra các thay đổi hiệu năng/khả năng native.
-- Không sửa JVM internals hoặc repackage module để lách warning.
-- Nếu chưa nâng được thư viện, `allow` có thể làm giảm noise **tạm thời** sau khi chấp nhận rủi ro, nhưng phải có thời hạn và kế hoạch thay thế.
-- Tránh fallback im lặng: thất bại trong VarHandle lookup không nên tự đổi về Unsafe mà không quan sát.
+- For self-managed code: map **old method → VarHandle/Atomic/FFM → ordering → test case**.
+- For libraries: update to a version declared compatible with the newer JDK by the vendor, while checking performance/native behavior changes.
+- Do not patch JVM internals or repackage modules to bypass warnings.
+- If a library cannot be upgraded yet, `allow` can **temporarily** reduce noise after accepting the risk, but must have an expiration date and replacement plan.
+- Avoid silent fallbacks: failure in a VarHandle lookup should not quietly fall back to Unsafe without visibility.
 
-### Bước 4 — Kiểm thử fail-fast
+### Step 4 — Fail-Fast Testing
 
 ```bash
 java --sun-misc-unsafe-memory-access=deny \
      -jar app.jar
 ```
 
-Trên JDK 24–27, nếu code path gọi method thuộc diện bị deny, JVM ném `UnsupportedOperationException`. Nếu ứng dụng pass trên workload đã thử, ghi nhận **phiên bản JDK/vendor, các nhánh chạy, libraries và test coverage**; đừng tuyên bố mọi code path đều đã sạch.
+On JDK 24–27, if a code path calls a denied method, the JVM throws `UnsupportedOperationException`. If the app passes on the tested workload, record the **JDK/vendor version, executed branches, libraries, and test coverage**; do not claim every code path is clean.
 
-**Không bật `deny` trực tiếp trên production còn legacy libraries** trước khi kiểm tra vì có thể làm ngừng ứng dụng.
+**Do not enable `deny` directly in production still running legacy libraries** before testing, as it can bring down the application.
 
-### Bước 5 — Kiểm tra semantics, tải và hiệu năng
+### Step 5 — Verify Semantics, Load, and Performance
 
-| Đối tượng kiểm thử | Trường hợp cần bao phủ |
+| Test target | Cases to cover |
 |---|---|
-| Instance field | Các kiểu primitive/reference, private lookup, null receiver, final fields |
-| Static field | Không receiver coordinate, đúng class initialization |
-| Array | Index đầu/cuối, out-of-bounds, null, kiểu primitive/reference |
+| Instance field | Primitive/reference types, private lookup, null receiver, final fields |
+| Static field | No receiver coordinate, proper class initialization |
+| Array | First/last index, out-of-bounds, null, primitive/reference types |
 | Atomic operations | `getAndAdd`, CAS, get-and-set, compare-and-exchange |
-| CAS contention | Nhiều threads, retry của weak CAS, ABA/identity nếu thuật toán có |
-| Visibility | Volatile, release/acquire, không trộn plain access sai protocol |
-| Library | Startup, lazy path, serializer/IO, custom class loaders và plugin |
-| JDK versions | JDK 24 để hiểu warning và JDK còn được hỗ trợ để triển khai |
-| Performance | JMH/JCStress hoặc benchmark load thật với warm-up và repeated runs |
+| CAS contention | Multiple threads, weak CAS retries, ABA/identity if applicable |
+| Visibility | Volatile, release/acquire, no invalid mixing with plain accesses |
+| Library | Startup, lazy paths, serializer/IO, custom class loaders, and plugins |
+| JDK versions | JDK 24 to understand warnings and a supported JDK for deployment |
+| Performance | JMH/JCStress or realistic load benchmarks with warm-up and repeated runs |
 
-Đừng lấy một lần `System.nanoTime` làm bằng chứng VarHandle “nhanh bằng” hoặc “nhanh hơn” Unsafe. Hãy đo **đúng workload và CPU/JDK**, so throughput, latency, contention, CPU và GC. Trong Java HotSpot, VarHandle có thể được tối ưu tốt, nhưng tối ưu hóa không làm cho thuật toán dùng memory ordering sai trở nên đúng.
+Do not use a single `System.nanoTime` measurement as proof that VarHandle is "as fast as" or "faster than" Unsafe. Measure on the **exact workload and CPU/JDK**, comparing throughput, latency, contention, CPU, and GC. In HotSpot Java, VarHandle can be well optimized, yet optimization never makes an algorithm with broken memory ordering correct.
 
-## 15. Lỗi và hiểu nhầm thường gặp
+## 15. Common Errors and Misconceptions
 
-| Triệu chứng / phát biểu | Nguyên nhân | Cách giải quyết |
+| Symptom / statement | Cause | Solution |
 |---|---|---|
-| Cảnh báo Unsafe dù source không import | Library/agent vẫn gọi memory-access methods | Dùng `debug` tìm stack trace, cập nhật dependency |
-| `deny` làm app ném `UnsupportedOperationException` | Code path còn dùng method bị cấm | Xác định caller, migrate/thay thư viện |
-| Bật `--enable-preview` mà warning vẫn xuất hiện | Sai cơ chế; VarHandle là API Java SE chuẩn | Không cần preview |
-| Thêm `--add-opens` nhưng warning vẫn còn | Mở module không loại bỏ lời gọi Unsafe | Chuyển sang API chuẩn |
-| `NoSuchFieldException` từ `findVarHandle` | Sai tên field hoặc variable type | Kiểm tra class khai báo, tên và `int.class` vs `long.class` |
-| `IllegalAccessException` từ lookup | Caller thiếu quyền private/module | Dùng lookup hợp lệ, `opens` có mục đích |
-| `WrongMethodTypeException` | Truyền sai coordinates hoặc kiểu return/value | Xem `coordinateTypes` và `varType`, cast đúng |
-| CAS hai `String` cùng nội dung luôn fail | CAS so **reference identity** chứ không `equals` | Chọn object identity đúng protocol |
-| Dùng `get` + `set` thay CAS làm mất increments | Check-then-act race | Dùng RMW atomically |
-| `getAndAdd` trả giá trị cũ | Đây là API semantics, không phải lỗi | Cộng thêm 1 nếu muốn increment-and-get |
-| `getAndAdd` trên kiểu `boolean`/`Object` lỗi | Numeric mode không hỗ trợ kiểu đó | Dùng đúng variable type/mode |
-| Dùng `set` thay `setRelease` | Mất publish/consume ordering | Bảo toàn acquire/release protocol |
-| Không thể cập nhật field `final` | VarHandle tôn trọng finality | Thiết kế lại construction/serialization |
-| Dùng offset bytes cho `arrayElementVarHandle` | Nhầm Unsafe layout với index của array | Dùng `vh.get(array, index)` |
-| View VarHandle lỗi alignment | Byte offset/byte order không phù hợp | Căn chỉnh dữ liệu hoặc dùng ByteBuffer API |
-| Chạy trên JDK24 nhưng nâng JDK mới lỗi | Code vẫn phụ thuộc unsupported API hoặc JDK vendor khác | Build/test trên JDK target, bỏ Unsafe |
+| Unsafe warning even though source does not import it | A library/agent calls memory-access methods | Use `debug` to get stack trace, update dependency |
+| `deny` makes app throw `UnsupportedOperationException` | Code path still calls a prohibited method | Locate caller, migrate/replace library |
+| Enabled `--enable-preview` yet warning persists | Wrong mechanism; VarHandle is a standard Java SE API | Preview is not needed |
+| Added `--add-opens` yet warning persists | Opening modules does not remove Unsafe calls | Migrate to standard APIs |
+| `NoSuchFieldException` from `findVarHandle` | Wrong field name or variable type | Check declaring class, name, and `int.class` vs `long.class` |
+| `IllegalAccessException` from lookup | Caller lacks private/module access | Use valid lookup, targeted `opens` |
+| `WrongMethodTypeException` | Wrong coordinates or return/value type passed | Check `coordinateTypes` and `varType`, cast properly |
+| CAS on two `String`s with equal content always fails | CAS compares **reference identity**, not `equals` | Choose object identity per protocol |
+| Using `get` + `set` instead of CAS loses increments | Check-then-act race | Use atomic RMW |
+| `getAndAdd` returns old value | Intended API semantics, not a bug | Add 1 if increment-and-get behavior is desired |
+| `getAndAdd` fails on `boolean`/`Object` | Numeric mode does not support those types | Use appropriate variable type/mode |
+| Using `set` instead of `setRelease` | Loses publish/consume ordering | Preserve acquire/release protocol |
+| Cannot update `final` field | VarHandle respects finality | Redesign construction/serialization |
+| Passing byte offsets to `arrayElementVarHandle` | Confused Unsafe layout with array index | Use `vh.get(array, index)` |
+| View VarHandle alignment error | Unaligned byte offset/byte order | Align data or use ByteBuffer API |
+| Works on JDK 24 but fails on newer JDK upgrade | Code still depends on unsupported API or different JDK vendor | Build/test on target JDK, remove Unsafe |
 
-## 16. Bài tập, câu hỏi và checklist
+## 16. Exercises, Questions, and Checklist
 
-### Bài tập
+### Exercises
 
-1. Với `Account { private int balance; }`, viết `VarHandle` và ba method `readVolatile`, `deposit` bằng `getAndAdd` và `compareAndSet` để trừ tiền có điều kiện. **Vì sao một CAS trên balance chưa tự bảo vệ mọi invariant nghiệp vụ?**
-2. Với `static int total`, viết `findStaticVarHandle` và giải thích vì sao `getAndAdd(1)` không nhận receiver.
-3. Với `int[] counts={5,8,12}`, tăng nguyên tử `counts[1]` lên 13 và CAS `counts[2]` từ 12 thành 20. Vì sao không cần `arrayBaseOffset`/`arrayIndexScale`?
-4. Chạy `VarHandleMigration24` trên JDK 24 hoặc JDK đích. Thử tăng số threads và iterations; `atomic counter` phải bằng tích nào? Thử chuyển sang `get` + `set` và quan sát lost updates **có thể** xảy ra.
-5. Thử `Publication` với một writer và một reader. Vì sao phải giữ `setRelease`/`getAcquire` và không cho writer tiếp tục sửa payload sau khi publish?
-6. Dùng `debug` trên ứng dụng có dependency legacy. Thu **method và stack trace** còn gọi Unsafe, rồi tìm bản nâng dependency và thử `deny`.
-7. Tạo VarHandle cho `private final int id`. Mode nào dùng được? Tại sao `set`/CAS không được hỗ trợ?
-8. Viết phiên bản FFM `Arena`/`MemorySegment` cho một trường hợp cấp phát native 4 bytes; so với `Unsafe.allocateMemory` về bounds và lifetime.
-9. Lập checklist CI để đảm bảo library mới không tái đưa lời gọi Unsafe vào startup, serialization, database, error paths và shutdown.
+1. For `Account { private int balance; }`, write a `VarHandle` and three methods: `readVolatile`, `deposit` using `getAndAdd`, and `compareAndSet` for conditional withdrawal. **Why doesn't a single CAS on balance automatically protect every business invariant?**
+2. For `static int total`, write `findStaticVarHandle` and explain why `getAndAdd(1)` takes no receiver.
+3. For `int[] counts={5,8,12}`, atomically increment `counts[1]` to 13 and CAS `counts[2]` from 12 to 20. Why are `arrayBaseOffset`/`arrayIndexScale` unnecessary?
+4. Run `VarHandleMigration24` on JDK 24 or target JDK. Try increasing thread count and iterations; what product must `atomic counter` equal? Try switching to `get` + `set` and observe that lost updates **can** occur.
+5. Test `Publication` with one writer and one reader. Why must `setRelease`/`getAcquire` be preserved and the writer prevented from modifying payload after publishing?
+6. Use `debug` on an app with a legacy dependency. Capture the **method and stack trace** calling Unsafe, then locate an upgraded dependency and test `deny`.
+7. Create a VarHandle for `private final int id`. Which modes work? Why are `set`/CAS unsupported?
+8. Write an FFM `Arena`/`MemorySegment` version for a 4-byte native allocation case; compare with `Unsafe.allocateMemory` on bounds and lifetime.
+9. Build a CI checklist ensuring new libraries do not reintroduce Unsafe calls in startup, serialization, database, error paths, or shutdown.
 
 ### Checklist
 
-- [ ] Biết JEP 471/JDK 23 deprecated-for-removal và JEP 498/JDK 24 phát runtime warning; không tuyên bố đã xóa ở JDK 27.
-- [ ] Biết `allow`, `warn`, `debug`, `deny` và hiểu `deny` chỉ được xác minh cho các code paths đã chạy.
-- [ ] Tạo được `findVarHandle` cho instance field và `findStaticVarHandle` cho static field.
-- [ ] Tạo được `arrayElementVarHandle` và biết coordinate là **array và element index**.
-- [ ] Phân biệt `get`/`set`, opaque, acquire/release và volatile.
-- [ ] Dùng CAS, compare-and-exchange, get-and-add/get-and-set đúng atomic semantics.
-- [ ] Biết `getAndAdd` trả old value, weak CAS có thể fail giả.
-- [ ] Không dùng VarHandle như cách vượt quyền private/module hoặc sửa final fields.
-- [ ] Không sao chép byte offset Unsafe sang VarHandle array coordinates.
-- [ ] Biết dùng FFM cho native/off-heap memory.
-- [ ] Đã kiểm thử nhiều threads, dependencies và JDK target bằng `deny` có kiểm soát.
-- [ ] Ưu tiên API cấp cao khi không thật sự cần low-level handle.
+- [ ] Know JEP 471/JDK 23 deprecated-for-removal and JEP 498/JDK 24 runtime warnings; do not claim removal in JDK 27.
+- [ ] Know `allow`, `warn`, `debug`, `deny` and understand `deny` only verifies executed code paths.
+- [ ] Can create `findVarHandle` for instance fields and `findStaticVarHandle` for static fields.
+- [ ] Can create `arrayElementVarHandle` and know coordinates are **array and element index**.
+- [ ] Distinguish `get`/`set`, opaque, acquire/release, and volatile.
+- [ ] Use CAS, compare-and-exchange, and get-and-add/get-and-set with proper atomic semantics.
+- [ ] Know `getAndAdd` returns old value and weak CAS can fail spuriously.
+- [ ] Do not use VarHandle to bypass private/module permissions or mutate final fields.
+- [ ] Do not copy Unsafe byte offsets into VarHandle array coordinates.
+- [ ] Know to use FFM for native/off-heap memory.
+- [ ] Tested multiple threads, dependencies, and target JDK under controlled `deny`.
+- [ ] Prefer higher-level APIs when low-level handles are not truly needed.
 
-## Tài liệu chính thức và còn hiệu lực
+## Official and Currently Applicable Documentation
 
-1. [OpenJDK — JEP 471: Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471) — trạng thái từ JDK 23, thay thế bằng API chuẩn.
-2. [OpenJDK — JEP 498: Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — warning JDK 24 và các chế độ quản lý.
-3. [OpenJDK — JEP 193: Variable Handles](https://openjdk.org/jeps/193) — VarHandle chuẩn từ JDK 9.
-4. [Oracle JDK 24 — `VarHandle`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, coordinates, atomicity và ordering.
-5. [Oracle JDK 24 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — field lookup và access checking.
-6. [Oracle JDK 24 — `MethodHandles`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.html) — array element/view handles và privateLookupIn.
+1. [OpenJDK — JEP 471: Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471) — status since JDK 23, standard API replacements.
+2. [OpenJDK — JEP 498: Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — JDK 24 warnings and control modes.
+3. [OpenJDK — JEP 193: Variable Handles](https://openjdk.org/jeps/193) — VarHandle standard since JDK 9.
+4. [Oracle JDK 24 — `VarHandle`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, coordinates, atomicity, and ordering.
+5. [Oracle JDK 24 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — field lookup and access checking.
+6. [Oracle JDK 24 — `MethodHandles`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/MethodHandles.html) — array element/view handles and `privateLookupIn`.
 7. [Oracle JDK 24 — The `java` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — `--sun-misc-unsafe-memory-access=allow|warn|debug|deny`.
 8. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — JEP 498.
-9. [Oracle JDK 27 — Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html) — lộ trình loại bỏ Unsafe, các API chuẩn thay thế.
-10. [Oracle JDK 27 — `VarHandle`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — trạng thái API hiện hành.
-11. [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM chuẩn từ JDK 22.
-12. [Oracle JDK 24 — `MemorySegment`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/MemorySegment.html) — lifetime, bounds và memory layouts.
-13. [Oracle JDK 24 — `AtomicInteger`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — giải pháp đơn giản cho counter atomic.
-14. [Oracle JDK 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — còn hỗ trợ option và mặc định `warn`.
+9. [Oracle JDK 27 — Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html) — Unsafe removal roadmap, standard replacement APIs.
+10. [Oracle JDK 27 — `VarHandle`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — current API status.
+11. [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM standard since JDK 22.
+12. [Oracle JDK 24 — `MemorySegment`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/MemorySegment.html) — lifetime, bounds, and memory layouts.
+13. [Oracle JDK 24 — `AtomicInteger`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — simple solution for atomic counters.
+14. [Oracle JDK 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — option still supported and defaults to `warn`.

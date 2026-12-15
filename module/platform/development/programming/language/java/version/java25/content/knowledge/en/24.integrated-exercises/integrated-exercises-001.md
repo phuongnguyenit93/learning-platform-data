@@ -1,59 +1,59 @@
-# Xây dựng công cụ dòng lệnh với tệp nguồn gọn, IO và instance main
+# Building a Command-Line Tool with Compact Source Files, IO, and Instance Main
 
-## 1. Mục tiêu bài thực hành
+## 1. Lab Objectives
 
-Một công cụ dòng lệnh nhỏ thường cần nhận tham số từ shell, hỏi dữ liệu người dùng, hiển thị kết quả và lưu trạng thái vào file. Trước Java 25, ngay cả chương trình một file cũng thường bắt đầu bằng khai báo class và phương thức `public static void main(String[] args)`. Cách viết đó vẫn đúng, nhưng với một tiện ích nhỏ, phần khung có thể che khuất luồng xử lý chính.
+A small command-line tool often needs to accept arguments from the shell, prompt the user for input, display output, and persist state to a file. Before Java 25, even a single-file program typically started with a class declaration and a `public static void main(String[] args)` method. That style is still valid, but for a small utility, the boilerplate can obscure the main processing flow.
 
-Java 25 hoàn thiện **Compact Source Files and Instance Main Methods** qua **JEP 512**. Tính năng này cho phép viết các field và method ở cấp cao nhất của file mà không cần tự khai báo class. Launcher cũng có thể gọi một phương thức `main` dạng instance, không bắt buộc `public static` và có thể bỏ `String[]` nếu chương trình không cần đối số.
+Java 25 finalizes **Compact Source Files and Instance Main Methods** via **JEP 512**. This feature lets you write fields and methods at the top level of a file without explicitly declaring a class. The launcher can also invoke an instance `main` method, without requiring `public static`, and can omit `String[]` if the program does not need arguments.
 
-Bài thực hành xây dựng một tiện ích quản lý việc cần làm tên **TaskCli**. Chương trình có thể:
+This lab builds a to-do list management utility named **TaskCli**. The program can:
 
-- Thêm một việc mới.
-- Liệt kê các việc đã lưu và trạng thái hoàn thành.
-- Đánh dấu một việc hoàn thành.
-- Xóa một việc theo số thứ tự.
-- Chạy ở chế độ tương tác bằng `java.lang.IO`.
-- Lưu dữ liệu trong file UTF-8 bằng `Path` và `Files`.
+- Add a new task.
+- List saved tasks and their completion status.
+- Mark a task as done.
+- Remove a task by its index.
+- Run in interactive mode using `java.lang.IO`.
+- Store data in a UTF-8 file using `Path` and `Files`.
 
-Qua bài này, người học thực hành kết hợp ba phần của Java 25:
+Through this exercise, learners practice combining three parts of Java 25:
 
-1. **Compact source file:** viết field, record và method mà không bao một class tường minh.
-2. **Instance main:** dùng trạng thái instance và method instance ngay trong chương trình entry point.
-3. **Console và file I/O:** dùng `IO.readln`/`IO.println` cho terminal và `Files`/`Path` cho dữ liệu lưu trữ.
+1. **Compact source file:** write fields, records, and methods without enclosing them in an explicit class.
+2. **Instance main:** use instance state and instance methods directly in the program entry point.
+3. **Console and file I/O:** use `IO.readln`/`IO.println` for the terminal and `Files`/`Path` for persisted data.
 
-## 2. Kết quả cần đạt
+## 2. Learning Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you can:
 
-- Nhận biết compact source file và lớp được khai báo ngầm.
-- Giải thích cách launcher tìm và gọi instance `main`.
-- Dùng `String[] args` để xây CLI có subcommand.
-- Dùng `java.lang.IO` để đọc từng dòng và hiển thị prompt.
-- Phân biệt console I/O với file I/O.
-- Đọc/ghi file có chỉ định UTF-8 rõ ràng.
-- Thiết kế định dạng lưu dữ liệu nhiều dòng và xử lý dữ liệu lỗi.
-- Chạy source file trực tiếp hoặc biên dịch trước bằng `javac`.
-- Nhận biết khi nào tiện ích đã lớn đến mức nên chuyển sang class/package thông thường.
+- Recognize a compact source file and its implicitly declared class.
+- Explain how the launcher finds and invokes an instance `main`.
+- Use `String[] args` to build a CLI with subcommands.
+- Use `java.lang.IO` to read lines and display prompts.
+- Distinguish console I/O from file I/O.
+- Read and write files with explicit UTF-8 encoding.
+- Design a multi-line data storage format and handle malformed data.
+- Run a source file directly or pre-compile it with `javac`.
+- Recognize when a utility has grown large enough to migrate to regular classes and packages.
 
-## 3. JEP 512 là tính năng final trong Java 25
+## 3. JEP 512 Is a Final Feature in Java 25
 
-**Compact Source Files and Instance Main Methods** đã trải qua các vòng preview trước khi trở thành tính năng chính thức:
+**Compact Source Files and Instance Main Methods** went through preview rounds before becoming an official feature:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 | --- | --- | --- |
-| JDK 21 | JEP 445 | Preview lần đầu |
-| JDK 22 | JEP 463 | Preview lần hai |
-| JDK 23 | JEP 477 | Preview lần ba |
-| JDK 24 | JEP 495 | Preview lần bốn |
-| **JDK 25** | **JEP 512** | **Final, không còn preview** |
+| JDK 21 | JEP 445 | First Preview |
+| JDK 22 | JEP 463 | Second Preview |
+| JDK 23 | JEP 477 | Third Preview |
+| JDK 24 | JEP 495 | Fourth Preview |
+| **JDK 25** | **JEP 512** | **Final, no longer preview** |
 
-Vì vậy, ví dụ trong bài chạy trên JDK 25 mà không cần `--enable-preview`. Đây là điểm khác với các hướng dẫn Java 21–24 cũ: những ví dụ đó có thể dùng tên hoặc cú pháp của vòng preview trước và không nên lấy làm mẫu cho Java 25.
+Therefore, the examples in this lab run on JDK 25 without `--enable-preview`. This differs from older Java 21–24 guides: those examples may use names or syntax from earlier preview rounds and should not be used as templates for Java 25.
 
-## 4. Compact source file là gì?
+## 4. What Is a Compact Source File?
 
-Một compact source file là file Java có các khai báo như field, method hoặc member type không nằm bên trong một khai báo class tường minh. Compiler hiểu các khai báo này là thành viên của một **implicitly declared class** (lớp được khai báo ngầm).
+A compact source file is a Java file whose declarations—such as fields, methods, or member types—are not enclosed within an explicit class declaration. The compiler treats these declarations as members of an **implicitly declared class**.
 
-Ví dụ chương trình tối giản:
+Minimal program example:
 
 ~~~java
 void main() {
@@ -61,31 +61,31 @@ void main() {
 }
 ~~~
 
-Lưu nội dung trên trong file `Hello.java` rồi chạy:
+Save the content above in a file named `Hello.java` and run:
 
 ~~~bash
 java Hello.java
 ~~~
 
-Không có khai báo `class`, không có từ khóa `static`, không cần `public` và không cần `String[] args`. Compiler vẫn tạo một class để JVM thực thi; cú pháp gọn chỉ giúp người viết không phải khai báo class đó bằng tay.
+There is no `class` declaration, no `static` keyword, no `public`, and no `String[] args`. The compiler still generates a class for the JVM to execute; the compact syntax simply saves the author from having to declare that class manually.
 
-### Những đặc điểm của lớp được khai báo ngầm
+### Characteristics of the Implicitly Declared Class
 
-Theo quy tắc Java 25, lớp này:
+According to Java 25 rules, this class:
 
-- Là top-level class `final`.
-- Nằm trong unnamed package và unnamed module.
-- Kế thừa `java.lang.Object`, không triển khai interface nào.
-- Có default constructor không tham số.
-- Có các field, method và member type được khai báo trong compact source file.
-- Phải có ít nhất một launchable `main` method.
-- Không thể được tham chiếu bằng tên class từ source code; tên class file do compiler chọn là chi tiết triển khai.
+- Is a `final` top-level class.
+- Resides in the unnamed package and unnamed module.
+- Extends `java.lang.Object` and implements no interfaces.
+- Has a no-arg default constructor.
+- Contains the fields, methods, and member types declared in the compact source file.
+- Must have at least one launchable `main` method.
+- Cannot be referenced by class name from source code; the class file name chosen by the compiler is an implementation detail.
 
-Compact source file không phải một ngôn ngữ Java riêng. Các quy tắc về kiểu dữ liệu, biểu thức, vòng lặp, exception, record, collection và method vẫn là Java.
+A compact source file is not a separate Java language. Rules for data types, expressions, loops, exceptions, records, collections, and methods remain Java.
 
-## 5. Field và method ở cấp cao nhất được hiểu như thế nào?
+## 5. How Are Top-Level Fields and Methods Interpreted?
 
-Trong compact source file, field và method không có class bao quanh vẫn là thành viên của lớp ngầm:
+In a compact source file, fields and methods without an enclosing class are still members of the implicit class:
 
 ~~~java
 String greeting = "Chào bạn";
@@ -99,34 +99,34 @@ void main(String[] args) {
 }
 ~~~
 
-Field `greeting` là instance field theo mặc định. Method `message` là instance method theo mặc định. Phương thức `main` có thể gọi trực tiếp `message` và đọc `greeting` trên cùng object.
+The field `greeting` is an instance field by default. The method `message` is an instance method by default. The `main` method can call `message` directly and read `greeting` on the same object.
 
-Bạn vẫn có thể khai báo `static` khi có lý do, nhưng không cần biến mọi method thành static chỉ vì điểm vào chương trình trước đây phải là static.
+You can still declare `static` when there is a reason to, but you do not have to make every method static just because the program entry point used to be static.
 
-### Giới hạn cần nhớ
+### Limitations to Keep in Mind
 
-Compact source file không cho phép khai báo tường minh:
+A compact source file does not allow explicit declarations of:
 
 - `package`.
-- Class bao ngoài.
-- Constructor của lớp ngầm.
-- Instance initializer hoặc static initializer của lớp ngầm.
+- An enclosing class.
+- Constructors of the implicit class.
+- Instance initializers or static initializers of the implicit class.
 
-Lớp ngầm chỉ có default constructor không tham số. Các field có thể có initializer; điều này khác với việc tự khai báo một initializer block.
+The implicit class has only a no-arg default constructor. Fields may have initializers; this is different from declaring an initializer block explicitly.
 
-Do lớp ngầm nằm trong unnamed package và không thể tham chiếu bằng tên từ source code, compact source file phù hợp với chương trình độc lập, tiện ích nhỏ hoặc bài thực hành. Nó không phải cách tạo một API thư viện để các package khác import và sử dụng.
+Because the implicit class resides in the unnamed package and cannot be referenced by name from source code, a compact source file is suitable for standalone programs, small utilities, or labs. It is not the way to create a library API for other packages to import and use.
 
-## 6. Instance main method hoạt động ra sao?
+## 6. How Does an Instance Main Method Work?
 
-Trong Java 25, launcher nhận diện một `main` method có:
+In Java 25, the launcher recognizes a `main` method that has:
 
-- Tên `main`.
-- Kiểu trả về `void`.
-- Một trong hai dạng tham số: không có tham số hoặc một tham số `String[]`.
-- Mức truy cập cho phép launcher gọi: `public`, `protected` hoặc package access.
-- Có thể là instance method hoặc static method.
+- The name `main`.
+- A `void` return type.
+- One of two parameter forms: no parameters or a single `String[]` parameter.
+- Access level allowing the launcher to invoke it: `public`, `protected`, or package access.
+- Either an instance method or a static method.
 
-Các ví dụ hợp lệ:
+Valid examples:
 
 ~~~java
 void main() {
@@ -146,25 +146,25 @@ public static void main(String[] args) {
 }
 ~~~
 
-Với instance `main`, launcher tạo instance của lớp entry point bằng default constructor rồi gọi method đó. Trong compact source file, compiler cung cấp default constructor cho lớp ngầm.
+For an instance `main`, the launcher creates an instance of the entry-point class using the default constructor and then invokes that method. In a compact source file, the compiler provides the default constructor for the implicit class.
 
-Nếu file có nhiều candidate `main`, launcher ưu tiên dạng có `String[]` trước dạng không tham số. Với chương trình CLI, dùng `void main(String[] args)` để nhận subcommand và đối số từ shell.
+If the file has multiple `main` candidates, the launcher prefers the `String[]` form over the no-parameter form. For CLI programs, use `void main(String[] args)` to receive subcommands and arguments from the shell.
 
-**Instance main không chỉ dành cho compact source file.** Một class được khai báo bình thường cũng có thể có instance `main`, miễn thỏa quy tắc launchable main và có constructor không tham số phù hợp để launcher tạo instance.
+**Instance main is not limited to compact source files.** A normally declared class can also have an instance `main`, provided it satisfies the launchable main rules and has a suitable no-arg constructor for the launcher to instantiate it.
 
-## 7. `java.lang.IO` dùng cho console I/O
+## 7. `java.lang.IO` for Console I/O
 
-Java 25 bổ sung `java.lang.IO` để thực hiện các thao tác console theo dòng:
+Java 25 adds `java.lang.IO` for line-oriented console operations:
 
-| Method | Công dụng |
+| Method | Purpose |
 | --- | --- |
-| `IO.print(Object)` | In giá trị, không tự xuống dòng. |
-| `IO.println(Object)` | In giá trị và xuống dòng. |
-| `IO.println()` | In dòng trống. |
-| `IO.readln()` | Đọc một dòng từ standard input. |
-| `IO.readln(String prompt)` | In prompt rồi đọc một dòng. |
+| `IO.print(Object)` | Prints a value without automatically adding a newline. |
+| `IO.println(Object)` | Prints a value followed by a newline. |
+| `IO.println()` | Prints a blank line. |
+| `IO.readln()` | Reads one line from standard input. |
+| `IO.readln(String prompt)` | Prints a prompt and then reads one line. |
 
-Ví dụ:
+Example:
 
 ~~~java
 void main() {
@@ -177,62 +177,62 @@ void main() {
 }
 ~~~
 
-`readln` trả về `null` khi gặp end-of-stream mà không còn ký tự nào để trả về. Vì vậy, chương trình tương tác nên kiểm tra `null` thay vì mặc định luôn có input.
+`readln` returns `null` when it reaches end-of-stream with no remaining characters to return. Therefore, interactive programs should check for `null` instead of assuming input is always present.
 
-### IO không phải là file API
+### IO Is Not a File API
 
-`java.lang.IO` đọc từ standard input và ghi ra standard output. Nó không mở file, không tạo thư mục và không lưu dữ liệu lâu dài.
+`java.lang.IO` reads from standard input and writes to standard output. It does not open files, create directories, or persist data long-term.
 
-Không trộn `IO.readln()` với các cách đọc khác từ `System.in` trong cùng chương trình. API có thể buffer thêm byte sau phần văn bản đã trả về; tài liệu Java 25 nêu việc dùng tiếp `System.in` sau khi đã gọi `IO.readln` có hành vi không được xác định.
+Do not mix `IO.readln()` with other ways of reading from `System.in` in the same program. The API may buffer additional bytes beyond the returned text; the Java 25 documentation states that continuing to use `System.in` after calling `IO.readln` has unspecified behavior.
 
-Trong bài này, console chỉ dùng `IO.readln` và `IO.println`; file dùng `Files`.
+In this lab, the console uses only `IO.readln` and `IO.println`; files use `Files`.
 
-## 8. `java.base` được import tự động trong compact source file
+## 8. `java.base` Is Automatically Imported in Compact Source Files
 
-Compact source file tự động import on-demand các public top-level class và interface trong những package được export bởi module `java.base`. Có thể hiểu như thể file có:
+A compact source file automatically imports on-demand the public top-level classes and interfaces in the packages exported by the `java.base` module. You can think of it as if the file had:
 
 ~~~java
 import module java.base;
 ~~~
 
-được thêm ngầm.
+added implicitly.
 
-Vì vậy, compact source file có thể dùng trực tiếp các kiểu phổ biến như:
+Thus, a compact source file can directly use common types such as:
 
 - `String`, `Integer`, `System`.
 - `List`, `ArrayList`, `Map`.
 - `Path`, `Files`, `StandardCharsets`.
 - `IOException`, `Base64`.
 
-Trong TaskCli bên dưới, các kiểu trên được dùng mà không cần import từng package.
+In `TaskCli` below, the types above are used without importing individual packages.
 
-Giới hạn: tự động import chỉ áp dụng cho module `java.base`, không phải mọi module của JDK. Ví dụ `java.sql` hoặc module thư viện ngoài không tự động có mặt. Khi dùng package ngoài `java.base`, cần import type/package hoặc dùng module import declaration phù hợp và bảo đảm module đó có trong runtime.
+Limitation: automatic import applies only to the `java.base` module, not all JDK modules. For example, `java.sql` or external library modules are not automatically present. When using packages outside `java.base`, you need to import the type/package or use an appropriate module import declaration and ensure that module is present at runtime.
 
-`IO` nằm trong `java.lang`, nên tên class có thể được tham chiếu trực tiếp. Tuy nhiên, các method static của `IO` **không được static-import tự động**; gọi `IO.println(...)` và `IO.readln(...)`, không gọi trần `println(...)` hay `readln(...)`.
+`IO` is in `java.lang`, so the class name can be referenced directly. However, the static methods of `IO` **are not automatically static-imported**; call `IO.println(...)` and `IO.readln(...)`, not bare `println(...)` or `readln(...)`.
 
-## 9. Thiết kế công cụ TaskCli
+## 9. Designing the TaskCli Tool
 
-Ta xây một danh sách việc cần làm đơn giản. Mỗi task có hai thuộc tính:
+We will build a simple to-do list. Each task has two properties:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `done` | `boolean` | Task đã hoàn thành hay chưa. |
-| `description` | `String` | Nội dung công việc. |
+| `done` | `boolean` | Whether the task is completed. |
+| `description` | `String` | The task description. |
 
-Dữ liệu được lưu trong file `.java25-tasks.txt` ở thư mục home của người dùng. Mỗi task chiếm một dòng theo cấu trúc:
+Data is stored in `.java25-tasks.txt` in the user's home directory. Each task occupies one line with the structure:
 
 ~~~text
-0:<Base64 URL-safe của description UTF-8>
-1:<Base64 URL-safe của description UTF-8>
+0:<URL-safe Base64 of UTF-8 description>
+1:<URL-safe Base64 of UTF-8 description>
 ~~~
 
-`0` là chưa hoàn thành, `1` là đã hoàn thành. Phần mô tả được mã hóa Base64 URL-safe để nội dung có dấu tiếng Việt, dấu hai chấm hoặc ký tự xuống dòng không làm hỏng cấu trúc một task mỗi dòng.
+`0` means not done, `1` means done. The description is encoded in URL-safe Base64 so that Vietnamese accents, colons, or newline characters do not break the one-task-per-line structure.
 
-Đây là định dạng lưu trữ nhỏ phục vụ bài tập. Nó không mã hóa bí mật và không thay thế database. Người dùng có quyền đọc file vẫn có thể Base64 decode nội dung.
+This is a small storage format for the exercise. It does not encrypt secrets and does not replace a database. Any user with read permission on the file can Base64-decode its contents.
 
-## 10. Hoàn thiện chương trình TaskCli.java
+## 10. Completing TaskCli.java
 
-Tạo file `TaskCli.java` với toàn bộ nội dung sau. Đây là **compact source file**: không có `package`, không có class bao ngoài và không có import declaration. Các method/field nằm ở cấp cao nhất sẽ trở thành thành viên của lớp được khai báo ngầm.
+Create the file `TaskCli.java` with the full contents below. This is a **compact source file**: there is no `package`, no enclosing class, and no import declarations. Top-level methods and fields become members of the implicitly declared class.
 
 ~~~java
 record Task(boolean done, String description) {}
@@ -483,54 +483,54 @@ void showHelp() {
 }
 ~~~
 
-### Đọc cấu trúc của chương trình
+### Reading the Program Structure
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `record Task(...)` | Kiểu dữ liệu lưu trạng thái và nội dung task. |
-| `dataFile` | Instance field giữ vị trí file dữ liệu. |
-| `void main(String[] args)` | Instance main nhận subcommand từ launcher. |
-| `run(...)` | Điều phối lệnh chạy từ command line. |
-| `interactive()` | Vòng lặp console dùng `IO.readln`. |
-| `loadTasks()` / `saveTasks()` | Đọc/ghi file bằng `Files`. |
-| `encodeTask()` / `decodeTask()` | Chuyển task giữa object và định dạng một dòng. |
-| `parseIndex()` / `checkedIndex()` | Kiểm tra đầu vào và số thứ tự. |
+| `record Task(...)` | Data type storing task status and description. |
+| `dataFile` | Instance field holding the data file location. |
+| `void main(String[] args)` | Instance main receiving subcommands from the launcher. |
+| `run(...)` | Dispatches commands run from the command line. |
+| `interactive()` | Console loop using `IO.readln`. |
+| `loadTasks()` / `saveTasks()` | Reads/writes the file using `Files`. |
+| `encodeTask()` / `decodeTask()` | Converts tasks between objects and the single-line format. |
+| `parseIndex()` / `checkedIndex()` | Validates input and task indices. |
 
-### Vì sao `record Task` có thể đặt ở đây?
+### Why Can `record Task` Be Placed Here?
 
-Compact source file cho phép khai báo member type ở cấp cao nhất. `Task` trở thành member type của lớp ngầm, không phải một top-level class độc lập trong package. Record tự sinh constructor và accessor; giới hạn không khai báo constructor áp dụng cho lớp ngầm, không cấm constructor do compiler tạo cho record member.
+A compact source file allows declaring member types at the top level. `Task` becomes a member type of the implicit class, not an independent top-level class in a package. A record automatically generates its constructor and accessors; the restriction on declaring constructors applies to the implicit class, not to the compiler-generated constructor of a record member.
 
-## 11. Chạy chương trình trực tiếp bằng source-file mode
+## 11. Running the Program Directly in Source-File Mode
 
-Đặt terminal tại thư mục chứa `TaskCli.java`, sau đó chạy:
+Open a terminal in the directory containing `TaskCli.java`, then run:
 
 ~~~bash
-# Thêm task
+# Add a task
 java --source 25 TaskCli.java add "Ôn tập compact source files"
 
-# Thêm task có dấu tiếng Việt
+# Add a task with Vietnamese accents
 java --source 25 TaskCli.java add "Thực hành đọc ghi file UTF-8"
 
-# Xem danh sách
+# List tasks
 java --source 25 TaskCli.java list
 
-# Đánh dấu task số 1 hoàn thành
+# Mark task 1 as done
 java --source 25 TaskCli.java done 1
 
-# Xóa task số 2
+# Remove task 2
 java --source 25 TaskCli.java remove 2
 
-# Xem vị trí file dữ liệu
+# View the data file path
 java --source 25 TaskCli.java path
 ~~~
 
-Nếu không truyền command-line arguments, chương trình vào chế độ tương tác:
+If no command-line arguments are passed, the program enters interactive mode:
 
 ~~~bash
 java --source 25 TaskCli.java
 ~~~
 
-Sau đó nhập:
+Then enter:
 
 ~~~text
 tasks> add Chuẩn bị bài thuyết trình
@@ -541,78 +541,78 @@ tasks> list
 tasks> quit
 ~~~
 
-Trong source-file mode, launcher biên dịch source rồi chạy chương trình. Các đối số xuất hiện sau tên file được chuyển vào `main(String[] args)`. Tùy chọn `--source 25` khóa source/API level của chương trình ở Java 25; khi chạy trên JDK 25, có thể bỏ tùy chọn này nếu file `.java` đã đủ để launcher chọn source-file mode.
+In source-file mode, the launcher compiles the source and then runs the program. Arguments appearing after the file name are passed to `main(String[] args)`. The `--source 25` option locks the source/API level of the program to Java 25; when running on JDK 25, you can omit this option if the `.java` file extension is enough for the launcher to select source-file mode.
 
-Không cần `--enable-preview`, vì JEP 512 đã final trong Java 25.
+No `--enable-preview` is needed, because JEP 512 is final in Java 25.
 
-### Source-file mode không đồng nghĩa với compact source file
+### Source-File Mode Is Not the Same as Compact Source File
 
-- Source-file mode là cách launcher \`java\` biên dịch và chạy một file source trực tiếp; file đó có thể chứa class thông thường.
-- Compact source file là cú pháp ngôn ngữ cho phép khai báo thành viên mà không viết class bao ngoài.
+- Source-file mode is how the `java` launcher compiles and runs a source file directly; that file may contain a regular class.
+- Compact source file is the language syntax that lets you declare members without writing an enclosing class.
 
-Một file class truyền thống cũng chạy được bằng \`java SomeClass.java\`. Ngược lại, compact source file có thể được biên dịch trước bằng \`javac\` rồi chạy class file được tạo ra.
+A traditional class file can also be run with `java SomeClass.java`. Conversely, a compact source file can be pre-compiled with `javac` and the resulting class file can be run.
 
-## 12. Chạy với javac sau khi biên dịch
+## 12. Running with `javac` After Compilation
 
-Compact source file cũng có thể biên dịch trước như file Java thông thường:
+A compact source file can also be compiled beforehand like a regular Java file:
 
 ~~~bash
 javac --release 25 -d out TaskCli.java
 ~~~
 
-Sau đó chạy class do compiler tạo:
+Then run the class generated by the compiler:
 
 ~~~bash
 java -cp out TaskCli add "Viết báo cáo"
 java -cp out TaskCli list
 ~~~
 
-Trong cách này, compiler thường dùng basename của file làm tên class entry point. Tên class đó là chi tiết triển khai của lớp ngầm; không dùng tên đó để tham chiếu class trong source code khác.
+In this approach, the compiler typically uses the basename of the file as the entry-point class name. That class name is an implementation detail of the implicit class; do not use that name to reference the class from other source code.
 
-Khi cần đóng gói ứng dụng thành JAR, hãy cân nhắc chuyển sang class tường minh có package và entry point ổn định. Điều này giúp manifest, API, test và công cụ build có tên class rõ ràng.
+When you need to package the application into a JAR, consider migrating to an explicit class with a package and a stable entry point. This gives the manifest, API, tests, and build tools a clear class name.
 
-## 13. Phân tích luồng command-line arguments
+## 13. Analyzing the Command-Line Arguments Flow
 
-Launcher chuyển mọi đối số sau source file hoặc tên class thành phần tử của `String[] args`.
+The launcher passes all arguments after the source file or class name as elements of `String[] args`.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java TaskCli.java add "Hoàn thiện bài tập Java"
 ~~~
 
-Mảng `args` có nội dung:
+The `args` array contains:
 
-| Index | Giá trị |
+| Index | Value |
 | ---: | --- |
 | `args[0]` | `add` |
 | `args[1]` | `Hoàn thiện bài tập Java` |
 
-Shell xử lý dấu nháy trước khi chuyển đối số cho JVM. Nếu bỏ dấu nháy, cụm từ có dấu cách có thể bị tách thành nhiều đối số. Bởi vậy TaskCli yêu cầu mô tả task nằm trong một đối số được quote.
+The shell processes quotes before passing arguments to the JVM. If quotes are omitted, a phrase with spaces may be split into multiple arguments. That is why TaskCli requires the task description to be a single quoted argument.
 
-`String[] args` là input từ người gọi, không phải nơi lưu trạng thái ứng dụng. Mỗi lần chạy command mới, JVM khởi tạo chương trình mới; dữ liệu giữa các lần chạy được giữ trong file.
+`String[] args` is input from the caller, not a place to store application state. Each time a new command runs, the JVM initializes a fresh program; data across runs is persisted in the file.
 
-## 14. Phân biệt console I/O và file I/O
+## 14. Distinguishing Console I/O and File I/O
 
-Hai loại I/O trong bài có trách nhiệm riêng:
+The two types of I/O in this lab have separate responsibilities:
 
-| Nhu cầu | API | Nguồn/đích |
+| Need | API | Source/Destination |
 | --- | --- | --- |
-| Hiển thị prompt | `IO.readln(String)` | Standard output và standard input |
-| Đọc lệnh tương tác | `IO.readln()` | Standard input |
-| Hiển thị danh sách | `IO.println(...)` | Standard output |
-| Tạo đường dẫn file | `Path.of(...)` | Mô tả vị trí file |
-| Kiểm tra file | `Files.notExists(...)` | File system |
-| Đọc dữ liệu task | `Files.readAllLines(...)` | File system |
-| Ghi dữ liệu task | `Files.write(...)` | File system |
+| Display prompt | `IO.readln(String)` | Standard output and standard input |
+| Read interactive command | `IO.readln()` | Standard input |
+| Display list | `IO.println(...)` | Standard output |
+| Build file path | `Path.of(...)` | File location descriptor |
+| Check file | `Files.notExists(...)` | File system |
+| Read task data | `Files.readAllLines(...)` | File system |
+| Write task data | `Files.write(...)` | File system |
 
-Không dùng `IO.readln()` để đọc file và không dùng `Files.readAllLines()` để đọc bàn phím. Chọn API đúng theo nguồn/đích dữ liệu giúp code rõ ràng và dễ kiểm thử.
+Do not use `IO.readln()` to read files, and do not use `Files.readAllLines()` to read keyboard input. Choosing the right API for the data source/destination keeps code clear and easy to test.
 
-## 15. Vì sao chỉ định UTF-8 cho file?
+## 15. Why Specify UTF-8 for Files?
 
-Task có thể chứa tiếng Việt, emoji hoặc ký tự ngoài ASCII. Vì vậy, khi đổi String thành byte và ngược lại, chương trình phải dùng cùng charset.
+Tasks may contain Vietnamese characters, emojis, or non-ASCII characters. Therefore, when converting Strings to bytes and back, the program must use the same charset.
 
-Trong code:
+In the code:
 
 ~~~java
 task.description().getBytes(StandardCharsets.UTF_8);
@@ -620,13 +620,13 @@ Files.readAllLines(dataFile, StandardCharsets.UTF_8);
 Files.write(dataFile, lines, StandardCharsets.UTF_8, options);
 ~~~
 
-JDK 18 trở lên đã dùng UTF-8 làm default charset trên mọi nền tảng, nhưng chỉ định charset tường minh vẫn là thói quen tốt cho định dạng file và giao thức. Nó ghi rõ hợp đồng dữ liệu, không phụ thuộc môi trường chạy hoặc thay đổi cấu hình.
+JDK 18 and later already use UTF-8 as the default charset across platforms, but specifying the charset explicitly remains good practice for file formats and protocols. It documents the data contract clearly and does not depend on the runtime environment or configuration changes.
 
-Với console, `IO.readln` sử dụng charset theo system property `stdin.encoding`; nếu property không có hoặc không nạp được charset, UTF-8 được dùng. Điều này tách biệt với charset mà TaskCli chọn cho file.
+For the console, `IO.readln` uses the charset specified by the `stdin.encoding` system property; if the property is missing or the charset cannot be loaded, UTF-8 is used. This is separate from the charset that TaskCli chooses for files.
 
-## 16. Vì sao dùng Base64 URL-safe cho nội dung task?
+## 16. Why Use URL-Safe Base64 for Task Content?
 
-Nếu lưu trực tiếp mỗi task trên một dòng:
+If each task were stored directly on one line:
 
 ~~~text
 Học Java
@@ -634,70 +634,70 @@ Học Java
 Hoàn thành bài tập
 ~~~
 
-thì nội dung có ký tự xuống dòng sẽ phá cấu trúc. Nếu thêm trạng thái vào đầu dòng như `[x]`, nội dung task có thể gây nhầm lẫn khi parse.
+then content with newline characters would break the structure. If a status prefix like `[x]` were added at the start of the line, task content could cause ambiguity during parsing.
 
-TaskCli mã hóa UTF-8 bytes bằng Base64 URL-safe và thêm một byte trạng thái dạng ký tự:
+TaskCli encodes the UTF-8 bytes with URL-safe Base64 and prepends a character status byte:
 
 ~~~text
 0:SG9jIEphdmE
 1:SG9hbiB0aGFuaCBiYWk
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Mỗi task luôn nằm trên một dòng.
-- Nội dung tiếng Việt được giữ nguyên qua UTF-8.
-- Dấu phân cách `:` chỉ xuất hiện ở vị trí trạng thái.
-- Base64 URL-safe không dùng ký tự xuống dòng hoặc dấu phân cách của file.
+- Every task always stays on a single line.
+- Vietnamese content is preserved via UTF-8.
+- The `:` delimiter appears only at the status position.
+- URL-safe Base64 uses neither newlines nor the file's delimiter character.
 
-Base64 chỉ là encoding, không phải encryption. Không dùng file này để lưu mật khẩu, token hoặc private key.
+Base64 is only encoding, not encryption. Do not use this file to store passwords, tokens, or private keys.
 
-## 17. Kiểm tra dữ liệu và xử lý lỗi
+## 17. Data Validation and Error Handling
 
-Một CLI tốt cần xử lý các đầu vào không hợp lệ:
+A good CLI needs to handle invalid inputs:
 
-| Tình huống | Kiểm tra trong TaskCli |
+| Situation | Check in TaskCli |
 | --- | --- |
-| Không truyền nội dung task | `description.isBlank()` |
-| Nhập số thứ tự không phải số nguyên | `Integer.parseInt` và bắt `NumberFormatException` |
-| Nhập số thứ tự nhỏ hơn 1 | `parseIndex` |
-| Nhập số task không tồn tại | `checkedIndex` |
-| File chưa tồn tại | `Files.notExists` trả về true, dùng danh sách rỗng |
-| File có status hoặc delimiter sai | `decodeTask` ném `IOException` |
-| Base64 bị hỏng | `Base64.getUrlDecoder()` ném `IllegalArgumentException` và được chuyển thành `IOException` |
-| Byte UTF-8 lỗi | `CharsetDecoder` dùng `CodingErrorAction.REPORT` |
+| Missing/empty task content | `description.isBlank()` |
+| Non-integer index entered | `Integer.parseInt` catching `NumberFormatException` |
+| Index less than 1 entered | `parseIndex` |
+| Non-existent task index entered | `checkedIndex` |
+| File does not exist yet | `Files.notExists` returns true, uses an empty list |
+| File has invalid status or delimiter | `decodeTask` throws `IOException` |
+| Corrupted Base64 | `Base64.getUrlDecoder()` throws `IllegalArgumentException`, converted to `IOException` |
+| Invalid UTF-8 bytes | `CharsetDecoder` uses `CodingErrorAction.REPORT` |
 
-Không nên âm thầm bỏ qua dòng dữ liệu hỏng. Nếu ứng dụng bỏ qua dữ liệu sai mà vẫn ghi lại file, người dùng có thể mất dữ liệu mà không biết. TaskCli dừng với lỗi để người dùng kiểm tra file.
+Do not silently skip corrupted data lines. If an application skips bad data and writes the file back out, the user can lose data without knowing. TaskCli fails with an error so the user can inspect the file.
 
-### Vì sao decode UTF-8 có `REPORT`?
+### Why Decode UTF-8 with `REPORT`?
 
-`new String(bytes, UTF_8)` có thể thay thế byte UTF-8 sai bằng ký tự replacement. Với file dữ liệu có định dạng, điều đó có thể che giấu lỗi hỏng dữ liệu. `CharsetDecoder` kết hợp `CodingErrorAction.REPORT` khiến lỗi được thể hiện thành `CharacterCodingException`, sau đó được xử lý như một lỗi I/O.
+`new String(bytes, UTF_8)` can replace invalid UTF-8 bytes with a replacement character. For a structured data file, that can hide data corruption. `CharsetDecoder` combined with `CodingErrorAction.REPORT` turns the error into a `CharacterCodingException`, which is then handled as an I/O error.
 
-## 18. Các giới hạn của phiên bản TaskCli
+## 18. Limitations of This TaskCli Version
 
-Đây là công cụ thực hành nhỏ, có một số giới hạn có chủ đích:
+This is a small practice tool with several intentional limitations:
 
-- `Files.readAllLines` nạp toàn bộ file vào bộ nhớ; phù hợp với danh sách nhỏ, không phù hợp hàng triệu bản ghi.
-- Mỗi thay đổi ghi lại toàn bộ file; phù hợp dữ liệu ít, không phù hợp cập nhật đồng thời từ nhiều tiến trình.
-- Chưa dùng file lock hoặc atomic replacement; hai lệnh chạy cùng lúc có thể ghi đè thay đổi của nhau.
-- File lưu trong home directory và không được mã hóa.
-- Chương trình không có database, transaction hoặc backup.
-- Compact source file nằm trong unnamed package, không phải cấu trúc lý tưởng cho ứng dụng nhiều module hoặc API tái sử dụng.
+- `Files.readAllLines` loads the entire file into memory; suitable for small lists, not for millions of records.
+- Every change rewrites the entire file; suitable for small data, not for concurrent updates from multiple processes.
+- No file locking or atomic replacement is used; two commands running simultaneously may overwrite each other's changes.
+- The file is stored in the home directory unencrypted.
+- The program has no database, transactions, or backups.
+- A compact source file resides in the unnamed package, which is not ideal for multi-module applications or reusable APIs.
 
-Khi mở rộng, có thể chuyển phần lưu trữ sang SQLite/JDBC, thêm file lock hoặc ghi qua temporary file rồi atomic move. Khi ứng dụng có nhiều domain type, package và module, hãy chuyển sang class tường minh và tách trách nhiệm thành các lớp service/repository.
+When expanding, you can move storage to SQLite/JDBC, add file locking, or write via a temporary file followed by an atomic move. When an application grows to have multiple domain types, packages, and modules, migrate to explicit classes and separate responsibilities into service/repository layers.
 
-## 19. Khi nào nên chuyển compact source file thành class thông thường?
+## 19. When Should You Migrate a Compact Source File to a Regular Class?
 
-Compact source file hữu ích khi chương trình nhỏ, độc lập và chưa cần API công khai. Khi chương trình phát triển, một số dấu hiệu cho thấy nên chuyển:
+A compact source file is useful when a program is small, standalone, and does not yet need a public API. As the program grows, several signs indicate it is time to migrate:
 
-- Cần nhiều file source và package có tên.
-- Cần expose type để module khác sử dụng.
-- Cần dependency injection, plugin hoặc service provider.
-- Cần nhiều constructor hoặc quản lý vòng đời object rõ ràng.
-- Cần public API và Javadoc ổn định.
-- Cần chia trách nhiệm CLI, domain, persistence và configuration.
+- Needing multiple source files and named packages.
+- Needing to expose types for other modules to use.
+- Needing dependency injection, plugins, or service providers.
+- Needing multiple constructors or explicit object lifecycle management.
+- Needing a stable public API and Javadoc.
+- Needing to separate CLI, domain, persistence, and configuration responsibilities.
 
-Việc chuyển đổi rất trực tiếp: giữ các import, bọc các member còn lại trong class tường minh và đổi tên class theo API dự án. Ví dụ cấu trúc class thông thường:
+The migration is straightforward: keep the imports, wrap the remaining members in an explicit class, and name the class according to project conventions. Example regular class structure:
 
 ~~~java
 package com.example.tasks;
@@ -708,75 +708,75 @@ import java.nio.file.Path;
 
 public final class TaskCli {
     public static void main(String[] args) throws IOException {
-        // Gọi application service.
+        // Call the application service.
     }
 }
 ~~~
 
-Khi chuyển sang class thông thường, không còn tự động import toàn bộ `java.base` như compact source file; hãy thêm import cần thiết. Có thể giữ instance main nếu muốn, nhưng class tường minh thường dùng `public static void main(String[] args)` cho entry point của ứng dụng đóng gói và tương thích rộng với tooling.
+When migrating to a regular class, the entire `java.base` module is no longer automatically imported as in a compact source file; add the needed imports. You may keep an instance `main` if desired, but explicit classes commonly use `public static void main(String[] args)` for packaged application entry points and broad tooling compatibility.
 
-## 20. Bài tập mở rộng
+## 20. Extension Exercises
 
-### Bài A — Thêm lệnh `clear`
+### Exercise A — Add the `clear` Command
 
-Bổ sung command `clear` để xóa toàn bộ task. Yêu cầu xác nhận trước khi ghi file rỗng.
+Add a `clear` command to remove all tasks. Require confirmation before writing an empty file.
 
-**Đạt:** dùng `IO.readln` nhận xác nhận, xử lý EOF và chỉ gọi `saveTasks` sau khi người dùng đồng ý.
+**Pass criteria:** use `IO.readln` to read confirmation, handle EOF, and call `saveTasks` only after the user agrees.
 
-### Bài B — Thêm lệnh `find`
+### Exercise B — Add the `find` Command
 
-Thêm `find <keyword>` để lọc task theo từ khóa không phân biệt hoa thường.
+Add `find <keyword>` to filter tasks by keyword case-insensitively.
 
-**Đạt:** dùng `String.contains` sau khi chuẩn hóa bằng `toLowerCase(Locale.ROOT)`, giữ nguyên nội dung gốc khi hiển thị.
+**Pass criteria:** use `String.contains` after normalizing with `toLowerCase(Locale.ROOT)`, while preserving the original text when displaying.
 
-### Bài C — Thêm ngày tạo
+### Exercise C — Add Creation Timestamp
 
-Mở rộng record thành `Task(boolean done, String description, Instant createdAt)`. Cập nhật định dạng lưu file và kiểm tra dữ liệu cũ.
+Extend the record to `Task(boolean done, String description, Instant createdAt)`. Update the storage format and validate old data.
 
-**Đạt:** dùng `Instant` cho thời điểm tuyệt đối, không parse chuỗi ngày theo locale máy.
+**Pass criteria:** use `Instant` for absolute timestamps, without parsing date strings using the machine locale.
 
-### Bài D — Thêm bộ lọc hoàn thành
+### Exercise D — Add Completion Filters
 
-Bổ sung `list --done` và `list --open`.
+Add `list --done` and `list --open`.
 
-**Đạt:** tách parse command-line arguments khỏi logic hiển thị để tránh lặp code.
+**Pass criteria:** separate command-line argument parsing from display logic to avoid duplicate code.
 
-### Bài E — Chuyển sang class tường minh
+### Exercise E — Migrate to Explicit Classes
 
-Tạo class `TaskCli` trong package có tên. Di chuyển record và persistence code thành các type phù hợp.
+Create a `TaskCli` class in a named package. Move the record and persistence code into appropriate types.
 
-**Đạt:** giải thích được điểm khác nhau giữa unnamed package và named package, implicit class và explicit class, implicit `java.base` import và import thông thường.
+**Pass criteria:** explain the differences between unnamed and named packages, implicit and explicit classes, and implicit `java.base` imports vs. regular imports.
 
-### Bài F — Kiểm thử file bị hỏng
+### Exercise F — Test Corrupted Files
 
-Sửa thủ công một dòng trong file dữ liệu để tạo status sai, Base64 sai hoặc UTF-8 sai. Chạy `list` và quan sát lỗi.
+Manually edit a line in the data file to create an invalid status, invalid Base64, or invalid UTF-8. Run `list` and observe the error.
 
-**Đạt:** chương trình không âm thầm bỏ dữ liệu hỏng hoặc ghi đè file khi chưa xử lý.
+**Pass criteria:** the program does not silently discard corrupted data or overwrite the file unhandled.
 
-## 21. Checklist tự đánh giá
+## 21. Self-Assessment Checklist
 
-- [ ] File `TaskCli.java` không có khai báo package hoặc class bao ngoài.
-- [ ] Có instance `void main(String[] args)` và launcher gọi được.
-- [ ] Chương trình dùng `IO.readln`/`IO.println` cho terminal.
-- [ ] Không trộn `IO.readln` với một reader khác trên `System.in`.
-- [ ] Dùng `Path` và `Files` cho file I/O.
-- [ ] Chỉ định UTF-8 khi đọc và ghi file.
-- [ ] Có thể thêm, liệt kê, hoàn thành và xóa task.
-- [ ] Dữ liệu còn sau khi JVM kết thúc và chạy lại.
-- [ ] Đầu vào sai và file dữ liệu lỗi được báo rõ.
-- [ ] Hiểu giới hạn của compact source file và biết khi nào chuyển sang class/package thông thường.
+- [ ] `TaskCli.java` has no package declaration or enclosing class.
+- [ ] Has an instance `void main(String[] args)` and the launcher can invoke it.
+- [ ] The program uses `IO.readln`/`IO.println` for terminal interaction.
+- [ ] Does not mix `IO.readln` with another reader on `System.in`.
+- [ ] Uses `Path` and `Files` for file I/O.
+- [ ] Specifies UTF-8 when reading and writing files.
+- [ ] Can add, list, complete, and remove tasks.
+- [ ] Data persists after the JVM exits and restarts.
+- [ ] Invalid input and corrupted data files are reported clearly.
+- [ ] Understands the limits of compact source files and knows when to migrate to regular classes/packages.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): đặc tả và mục tiêu của tính năng final trong Java 25.
-- [Compact Source Files and Instance Main Methods — Java SE 25 Language Guide](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): lớp được khai báo ngầm, `main`, IO, tự động import `java.base` và cách phát triển chương trình.
-- [The java Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): source-file mode, `--source` và cách truyền đối số.
-- [Class IO — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): `readln`, `print` và `println`.
-- [Files — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): đọc/ghi file, `readAllLines` và `write`.
-- [Path — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): tạo và thao tác đường dẫn.
-- [StandardCharsets — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): charset UTF-8 chuẩn.
-- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): module import declarations cũng được hoàn thiện trong Java 25; compact source files tự động import các kiểu public từ `java.base`.
+- [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): specification and goals of the final feature in Java 25.
+- [Compact Source Files and Instance Main Methods — Java SE 25 Language Guide](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): implicitly declared classes, `main`, IO, automatic `java.base` import, and how to evolve programs.
+- [The java Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): source-file mode, `--source`, and argument passing.
+- [Class IO — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): `readln`, `print`, and `println`.
+- [Files — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): reading/writing files, `readAllLines`, and `write`.
+- [Path — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): creating and manipulating paths.
+- [StandardCharsets — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard UTF-8 charset.
+- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): module import declarations also finalized in Java 25; compact source files automatically import public types from `java.base`.
 
-**Ghi chú tính hiện hành:** Compact source files và instance main methods là tính năng final từ Java 25 theo JEP 512, không cần preview flag. `java.lang.IO`, `Path` và `Files` là API Java SE hiện hành. Bài dùng UTF-8 tường minh cho dữ liệu file và giới hạn compact source file ở một tiện ích độc lập; khi cần package, API tái sử dụng hoặc module hóa, hãy chuyển sang class thông thường.
+**Currency note:** Compact source files and instance main methods are a final feature as of Java 25 under JEP 512, requiring no preview flag. `java.lang.IO`, `Path`, and `Files` are current Java SE APIs. This lab uses explicit UTF-8 for file data and limits compact source files to a standalone utility; when you need packages, reusable APIs, or modularization, migrate to regular classes.
 
-**Kết quả cần nộp:** file `TaskCli.java` chạy được trên JDK 25, ảnh hoặc log các lệnh add/list/done/remove, file dữ liệu UTF-8 sau khi chạy, cùng phần giải thích cách launcher tạo instance cho `main` và cách file I/O giữ dữ liệu giữa các lần chạy.
+**Deliverables:** a runnable `TaskCli.java` file on JDK 25, screenshots or logs of add/list/done/remove commands, the UTF-8 data file after execution, and an explanation of how the launcher instantiates `main` and how file I/O preserves data across runs.

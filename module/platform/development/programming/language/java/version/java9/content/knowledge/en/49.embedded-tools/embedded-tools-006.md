@@ -1,12 +1,12 @@
-# ModuleTree và các chỉ thị của module-info.java trong cây cú pháp Java
+# `ModuleTree` and `module-info.java` Directives in the Java AST
 
-## 1. Vì sao công cụ phân tích Java cần `ModuleTree`?
+## 1. Why Do Java Analysis Tools Need `ModuleTree`?
 
-Từ Java 9, Java Platform Module System (JPMS) đưa khai báo module vào tệp `module-info.java`. Một chương trình phân tích mã nguồn, quy tắc kiểm tra kiến trúc, IDE hoặc plugin compiler có thể cần đọc **module tên gì, phụ thuộc module nào, công khai package nào, mở package nào và đăng ký service nào** mà không phải tự tách chuỗi bằng biểu thức chính quy.
+Since Java 9, the Java Platform Module System (JPMS) places module declarations in `module-info.java`. A source code analyzer, architectural rule checker, IDE, or compiler plugin may need to inspect **what the module is named, which modules it depends on, which packages it exports, which packages it opens, and which services it registers** without resorting to fragile regular expressions.
 
-JDK Java Compiler Tree API trong module `jdk.compiler` cung cấp giao diện `com.sun.source.tree.ModuleTree` để biểu diễn **cây cú pháp trừu tượng (AST)** của khai báo module. Đây là API xuất hiện từ Java 9 và vẫn được JDK hiện đại công bố (Java 17+, Java 21, Java 25).
+The JDK Java Compiler Tree API in the `jdk.compiler` module provides the `com.sun.source.tree.ModuleTree` interface to represent the **abstract syntax tree (AST)** of a module declaration. This API was introduced in Java 9 and remains publicly supported in modern JDKs (Java 17+, Java 21, Java 25).
 
-Ví dụ tệp nguồn:
+Example source file:
 
 ~~~java
 module com.example.billing {
@@ -20,12 +20,12 @@ module com.example.billing {
 }
 ~~~
 
-Cây cú pháp tương ứng có một `CompilationUnitTree` chứa `ModuleTree`; trong `ModuleTree.getDirectives()` là các node con: `RequiresTree`, `ExportsTree`, `OpensTree`, `UsesTree` và `ProvidesTree`.
+The corresponding syntax tree has a `CompilationUnitTree` containing a `ModuleTree`; inside `ModuleTree.getDirectives()` are child nodes: `RequiresTree`, `ExportsTree`, `OpensTree`, `UsesTree`, and `ProvidesTree`.
 
 ~~~text
-CompilationUnitTree  (đại diện file module-info.java)
+CompilationUnitTree  (represents the module-info.java file)
     └── getModule() -> ModuleTree
-          ├── getModuleType(): STRONG hoặc OPEN
+          ├── getModuleType(): STRONG or OPEN
           ├── getName(): ExpressionTree (com.example.billing)
           ├── getAnnotations(): List<AnnotationTree>
           └── getDirectives(): List<DirectiveTree>
@@ -37,38 +37,38 @@ CompilationUnitTree  (đại diện file module-info.java)
                  └── ProvidesTree
 ~~~
 
-**Phân biệt bản chất:** AST phản ánh **mã nguồn đã viết**; nó không phải bảng module thực sự đã resolve ở runtime. `ModuleTree` dùng để phân tích cú pháp `module-info.java`; `java.lang.module.ModuleDescriptor` dùng khi cần đọc descriptor/module đã đóng gói; `javax.lang.model.element.ModuleElement` cung cấp biểu diễn module ở mức phần tử chương trình khi compiler đã phân tích ngữ nghĩa. Ba tầng phục vụ các câu hỏi khác nhau.
+**Distinction in essence:** the AST reflects the **written source code**; it is not the table of modules actually resolved at runtime. `ModuleTree` is used to parse `module-info.java`; `java.lang.module.ModuleDescriptor` is used when reading descriptors/modules from packaged artifacts; `javax.lang.model.element.ModuleElement` provides a program-element representation once the compiler has performed semantic analysis. These three layers answer different questions.
 
-## 2. Những giao diện hiện hành và quan hệ giữa chúng
+## 2. Current Interfaces and Their Relationships
 
-Các kiểu cốt lõi thuộc `com.sun.source.tree`. Mọi node triển khai `Tree`, có `getKind()` và `accept(TreeVisitor, ...)`.
+The core types live in `com.sun.source.tree`. Every node implements `Tree`, exposing `getKind()` and `accept(TreeVisitor, ...)`.
 
-| Giao diện | Nội dung AST | API chính |
+| Interface | AST Content | Key API |
 | --- | --- | --- |
-| `CompilationUnitTree` | Một compilation unit Java, bao gồm module declaration nếu có | `getModule()`, `getSourceFile()`, `getLineMap()` |
-| `ModuleTree` | Khai báo `module ... { ... }` hoặc `open module ... { ... }` | `getName()`, `getModuleType()`, `getAnnotations()`, `getDirectives()` |
-| `DirectiveTree` | Kiểu cha chung của các chỉ thị bên trong module | `getKind()`, `accept(...)` |
-| `RequiresTree` | Phụ thuộc module | `getModuleName()`, `isStatic()`, `isTransitive()` |
-| `ExportsTree` | Công khai package ở biên giới module | `getPackageName()`, `getModuleNames()` |
-| `OpensTree` | Mở package cho truy cập lúc chạy, đặc biệt reflective access | `getPackageName()`, `getModuleNames()` |
-| `UsesTree` | Khai báo dịch vụ được module tiêu thụ | `getServiceName()` |
-| `ProvidesTree` | Khai báo implementation cung cấp dịch vụ | `getServiceName()`, `getImplementationNames()` |
+| `CompilationUnitTree` | A Java compilation unit, including a module declaration if present | `getModule()`, `getSourceFile()`, `getLineMap()` |
+| `ModuleTree` | Declaration `module ... { ... }` or `open module ... { ... }` | `getName()`, `getModuleType()`, `getAnnotations()`, `getDirectives()` |
+| `DirectiveTree` | Common supertype of directives inside a module | `getKind()`, `accept(...)` |
+| `RequiresTree` | Module dependency | `getModuleName()`, `isStatic()`, `isTransitive()` |
+| `ExportsTree` | Package exported at module boundary | `getPackageName()`, `getModuleNames()` |
+| `OpensTree` | Package opened for runtime access, especially reflective access | `getPackageName()`, `getModuleNames()` |
+| `UsesTree` | Service consumed by the module | `getServiceName()` |
+| `ProvidesTree` | Service provider implementations | `getServiceName()`, `getImplementationNames()` |
 
-Hai enum khác nhau dễ gây nhầm:
+Two distinct enums are easily confused:
 
-- `moduleTree.getKind()` trả `Tree.Kind.MODULE`: **đây là node thuộc loại cú pháp module**.
-- `moduleTree.getModuleType()` trả `ModuleTree.ModuleKind.STRONG` cho khai báo `module` bình thường, hoặc `ModuleTree.ModuleKind.OPEN` cho `open module`: **đây là kiểu mở của module**.
-- `directive.getKind()` là một trong `Tree.Kind.REQUIRES`, `EXPORTS`, `OPENS`, `USES`, `PROVIDES`. Nó **không** trả `ModuleTree.ModuleKind`.
+- `moduleTree.getKind()` returns `Tree.Kind.MODULE`: **this indicates the node's syntactic tree kind**.
+- `moduleTree.getModuleType()` returns `ModuleTree.ModuleKind.STRONG` for a normal `module` declaration, or `ModuleTree.ModuleKind.OPEN` for `open module`: **this indicates whether the module is open**.
+- `directive.getKind()` is one of `Tree.Kind.REQUIRES`, `EXPORTS`, `OPENS`, `USES`, or `PROVIDES`. It **does not** return `ModuleTree.ModuleKind`.
 
-`ModuleTree.getAnnotations()` trả các annotation được khai báo trên module, chẳng hạn annotation có `@Target(ElementType.MODULE)`; danh sách rỗng nếu không có annotation. `getName()` và các tên module/package/service là `ExpressionTree`, không phải đối tượng module đã được resolve.
+`ModuleTree.getAnnotations()` returns annotations declared on the module, such as annotations with `@Target(ElementType.MODULE)`; the list is empty if none are present. `getName()` and the module/package/service names are `ExpressionTree`s, not resolved module objects.
 
-**Lưu ý version:** Các interface `Tree` được JDK cảnh báo là có thể phát triển khi ngôn ngữ Java phát triển. Hãy dùng giao diện `com.sun.source.*` được export bởi `jdk.compiler` và biên dịch/kiểm thử trên JDK mục tiêu; tránh ép kiểu sang các lớp triển khai nội bộ `com.sun.tools.javac.*` hoặc dựa vào cấu trúc chi tiết của chúng.
+**Version note:** the JDK warns that `Tree` interfaces may evolve as the Java language evolves. Use the `com.sun.source.*` interfaces exported by `jdk.compiler` and compile/test on your target JDK; avoid casting to internal `com.sun.tools.javac.*` implementation classes or relying on their internal details.
 
-## 3. Đọc đúng từng loại chỉ thị
+## 3. Reading Each Directive Type Correctly
 
-### 3.1. `requires`: đọc module và hai modifier
+### 3.1. `requires`: Reading the Module and Two Modifiers
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.feature {
@@ -78,22 +78,22 @@ module com.example.feature {
 }
 ~~~
 
-Với từng node `RequiresTree`:
+For each `RequiresTree` node:
 
-| Cú pháp | `getModuleName()` | `isStatic()` | `isTransitive()` |
+| Syntax | `getModuleName()` | `isStatic()` | `isTransitive()` |
 | --- | --- | --- | --- |
 | `requires java.sql;` | `java.sql` | `false` | `false` |
 | `requires transitive java.logging;` | `java.logging` | `false` | `true` |
 | `requires static java.xml;` | `java.xml` | `true` | `false` |
 
-- `requires` tạo quan hệ phụ thuộc để một module có thể đọc module khác.
-- `requires transitive` cho phép các module đọc module hiện tại đồng thời đọc module được yêu cầu theo quy tắc transitive readability.
-- `requires static` đánh dấu phụ thuộc cần tại thời điểm biên dịch nhưng là tùy chọn khi chạy; **không** có nghĩa là Java class `static` hay chặn mọi liên kết runtime vào module đó.
-- Về cú pháp, hai modifier có thể cùng xuất hiện trong một chỉ thị; hai cờ trong AST cho phép công cụ phân biệt chúng.
+- `requires` establishes a dependency so one module can read another module.
+- `requires transitive` allows modules that read the current module to also read the required module under transitive readability rules.
+- `requires static` marks a dependency required at compile time but optional at runtime; it **does not** refer to Java's `static` class/member keyword nor forbid runtime linkage to that module.
+- Syntactically, both modifiers may appear together on one directive; the two boolean flags in the AST let tools distinguish them.
 
-Node AST chỉ lưu điều người viết khai báo. Phụ thuộc ngầm `java.base` của named module **không được tự tạo ra** trong danh sách `getDirectives()` của một source không ghi rõ `requires java.base`. Nếu cần đồ thị module đã resolve đầy đủ, phải dùng mô hình ngữ nghĩa hoặc descriptor/runtime, không suy ra từ danh sách node cú pháp.
+AST nodes store only what the author wrote. A named module's implicit dependency on `java.base` **is not synthesized** into `getDirectives()` when the source file does not explicitly write `requires java.base`. If you need the fully resolved module graph, use the semantic model or descriptor/runtime APIs rather than inferring it from syntax nodes.
 
-### 3.2. `exports`: package công khai, không đồng nghĩa mở sâu
+### 3.2. `exports`: Public Packages, Not Deep Reflection
 
 ~~~java
 module com.example.catalog {
@@ -102,14 +102,14 @@ module com.example.catalog {
 }
 ~~~
 
-`ExportsTree.getPackageName()` lấy tên package; `getModuleNames()` lấy danh sách **đích được cấp quyền**.
+`ExportsTree.getPackageName()` retrieves the package name; `getModuleNames()` retrieves the list of **permitted target modules**.
 
-- Với `exports p;`, `getModuleNames() == null` vì package được export không điều kiện cho mọi module có thể đọc nó.
-- Với `exports p to a, b;`, danh sách chứa các tên `a` và `b`.
-- **Không tự đổi `null` thành “không có module nào được phép”**: `null` ở đây có nghĩa không giới hạn theo danh sách module đích.
-- `exports` điều khiển quyền truy cập tới public types/public members theo module rules; nó không thay cho `opens` khi thư viện cần deep reflection.
+- For `exports p;`, `getModuleNames() == null` because the package is exported unconditionally to every module that can read this module.
+- For `exports p to a, b;`, the list contains the names `a` and `b`.
+- **Do not misinterpret `null` as “no module is allowed”**: here `null` means unrestricted by a target module list.
+- `exports` governs compile-time and runtime access to public types/members under module rules; it does not substitute for `opens` when a library needs deep reflection.
 
-### 3.3. `opens`: mở package ở thời gian chạy
+### 3.3. `opens`: Opening Packages at Runtime
 
 ~~~java
 module com.example.catalog {
@@ -118,16 +118,16 @@ module com.example.catalog {
 }
 ~~~
 
-`OpensTree.getPackageName()` là package được mở; `getModuleNames()`:
+`OpensTree.getPackageName()` is the opened package; `getModuleNames()` is:
 
-- `null` khi `opens p;` mở cho mọi module;
-- danh sách module đích khi `opens p to m1, m2;`.
+- `null` when `opens p;` opens the package to all modules;
+- a list of target module names when `opens p to m1, m2;`.
 
-Một package được `opens` để cho phép truy cập reflective ở runtime theo JPMS, **không đồng nghĩa package đó được `exports` cho client code compile thông thường**. Cũng không có quan hệ “export package thì mặc nhiên deep reflection được phép”.
+A package is `opens`-ed to allow reflective access at runtime under JPMS, which **does not mean that package is `exports`-ed for ordinary compile-time client code**. Nor does exporting a package implicitly grant deep reflection.
 
-Ở mức thiết kế, ưu tiên mở đúng package cho đúng framework/module khi cần, thay vì mở toàn bộ vì tiện lợi.
+As a design practice, prefer opening only the specific packages needed by specific frameworks/modules rather than opening everything for convenience.
 
-### 3.4. `uses` và `provides`: khai báo dịch vụ
+### 3.4. `uses` and `provides`: Service Declarations
 
 ~~~java
 module com.example.payment {
@@ -138,14 +138,14 @@ module com.example.payment {
 }
 ~~~
 
-- `UsesTree.getServiceName()` là tên kiểu dịch vụ mà module sử dụng.
-- `ProvidesTree.getServiceName()` là tên service interface/abstract type.
-- `ProvidesTree.getImplementationNames()` là **danh sách** các implementation được khai báo, không chỉ một tên.
-- Các node mô tả **khai báo** cho Java service loading; chúng không tạo instance, không gọi `ServiceLoader.load` và không chứng minh provider class thực sự hợp lệ cho dịch vụ. Những điều đó cần semantic checks/runtime.
+- `UsesTree.getServiceName()` is the service type name used by the module.
+- `ProvidesTree.getServiceName()` is the service interface/abstract type name.
+- `ProvidesTree.getImplementationNames()` is a **list** of declared implementations, not just a single name.
+- These nodes describe **declarations** for Java service loading; they do not instantiate services, invoke `ServiceLoader.load`, or prove that provider classes validly implement the service. Those checks require semantic analysis or runtime execution.
 
-Hai chỉ thị độc lập: một module có thể chỉ dùng dịch vụ, chỉ cung cấp hoặc làm cả hai, tùy thiết kế.
+The two directives are independent: a module may only consume a service, only provide one, or do both depending on its design.
 
-### 3.5. `open module` khác với `opens package`
+### 3.5. `open module` vs. `opens package`
 
 ~~~java
 open module com.example.plugins {
@@ -154,9 +154,9 @@ open module com.example.plugins {
 }
 ~~~
 
-Ở đây `ModuleTree.getModuleType() == ModuleTree.ModuleKind.OPEN`. `open module` mở **tất cả package** cho deep reflection tại runtime; tuy nhiên package không tự được export cho source-level access. Không viết thêm `opens ...` bên trong một `open module` vì cú pháp/quy tắc JPMS không cho phép điều đó.
+Here `ModuleTree.getModuleType() == ModuleTree.ModuleKind.OPEN`. An `open module` opens **all packages** for deep reflection at runtime; however, packages are not automatically exported for source-level access. Do not write `opens ...` inside an `open module` because JPMS syntax/rules disallow it.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 module com.example.plugins {
@@ -164,13 +164,13 @@ module com.example.plugins {
 }
 ~~~
 
-Là module `STRONG` chỉ mở package được chỉ định cho module đích. Phân tích AST phải đọc **cả** `getModuleType()` và `getDirectives()`; không thể chỉ tìm `OpensTree` để kết luận một package có được mở không.
+is a `STRONG` module that opens only the specified package to the target module. AST analysis must inspect **both** `getModuleType()` and `getDirectives()`; you cannot check only for `OpensTree` to determine whether a package is open.
 
-## 4. Một chương trình đầy đủ đọc `module-info.java` bằng compiler AST
+## 4. A Complete Program Reading `module-info.java` via the Compiler AST
 
-### 4.1. Tệp nguồn cần phân tích
+### 4.1. Source File to Analyze
 
-Tạo thư mục thử nghiệm và lưu tệp `module-info.java` như sau:
+Create a test directory and save `module-info.java` as follows:
 
 ~~~java
 module demo.viewer {
@@ -185,11 +185,11 @@ module demo.viewer {
 }
 ~~~
 
-Đây là **fixture minh họa cú pháp**, chưa chứa package `demo.api`, `demo.spi`, interface `Codec` hay các module `demo.consumer` và `demo.reflection`. Chương trình bên dưới **chỉ parse** nên vẫn đọc được AST. **Không coi fixture này là một ứng dụng module đã biên dịch/chạy thành công**: nếu gọi bước semantic analysis/generate, compiler sẽ yêu cầu các module, package và class hợp lệ.
+This is a **syntax-illustration fixture** without packages `demo.api`, `demo.spi`, interface `Codec`, or modules `demo.consumer` and `demo.reflection`. The program below **only parses**, so it can still read the AST. **Do not treat this fixture as a compiled or runnable modular application**: if semantic analysis or code generation were invoked, the compiler would require valid modules, packages, and classes.
 
-### 4.2. Chương trình `ModuleTreeDemo.java`
+### 4.2. The `ModuleTreeDemo.java` Program
 
-Lưu tệp **`ModuleTreeDemo.java`** trong cùng thư mục:
+Save **`ModuleTreeDemo.java`** in the same directory:
 
 ~~~java
 import com.sun.source.tree.CompilationUnitTree;
@@ -294,29 +294,29 @@ public final class ModuleTreeDemo {
 }
 ~~~
 
-Lý do chọn cách viết:
+Why this implementation is structured this way:
 
-1. `ToolProvider.getSystemJavaCompiler()` lấy Java compiler có trong JDK. Trong runtime image bị cắt bỏ module `jdk.compiler`, giá trị có thể `null` và công cụ phải báo thiếu compiler rõ ràng.
-2. `StandardJavaFileManager` mở tệp với mã hóa `UTF-8`, dùng `try-with-resources` đóng tài nguyên.
-3. `compiler.getTask(...)` cung cấp compilation task. Với JDK compiler thông thường, task là `JavacTask` nên có thể gọi `parse()` để nhận AST mà không tạo `.class` cho fixture.
-4. `-proc:none` vô hiệu annotation processing trong một tác vụ compiler; trong ví dụ chỉ gọi `parse()`. Tránh tự kích hoạt các bước analyze/generate khi nhiệm vụ là đọc cú pháp.
-5. Lấy `CompilationUnitTree.getModule()` trước khi duyệt directives. Phương thức này trả `null` đối với source không có module declaration; riêng một implementation không hỗ trợ API có thể ném `UnsupportedOperationException` theo contract của interface. Ví dụ được thiết kế cho javac trên JDK hiện hành.
-6. Dùng `switch (directive.getKind())` rồi ép kiểu sang subtype đúng. Không cần class nội bộ của javac.
-7. Với `exports`/`opens`, `targets(null)` in `ALL` vì unqualified directive không có danh sách đích; khi có `to`, in tên module.
-8. Chương trình xem danh sách diagnostics và từ chối input có lỗi cú pháp; việc parse trả về một tree **không tự chứng minh input hợp lệ về cú pháp hoặc ngữ nghĩa**.
+1. `ToolProvider.getSystemJavaCompiler()` retrieves the Java compiler included in the JDK. In a stripped runtime image without `jdk.compiler`, this can be `null`, so the tool reports the missing compiler clearly.
+2. `StandardJavaFileManager` opens the file with `UTF-8` encoding and closes resources using `try-with-resources`.
+3. `compiler.getTask(...)` creates a compilation task. With the standard JDK compiler, the task is a `JavacTask`, allowing `parse()` to produce an AST without generating `.class` files for the fixture.
+4. `-proc:none` disables annotation processing in the compiler task; the example calls only `parse()`. This avoids accidentally triggering analyze/generate phases when the goal is purely syntax inspection.
+5. `CompilationUnitTree.getModule()` is checked before iterating directives. This method returns `null` for ordinary sources lacking a module declaration; an implementation that does not support the API may throw `UnsupportedOperationException` per the interface contract. The example targets `javac` on current JDKs.
+6. `switch (directive.getKind())` casts safely to the corresponding subtype without relying on internal `javac` classes.
+7. For `exports`/`opens`, `targets(null)` prints `ALL` because unqualified directives have no target list; when `to` is present, it prints the module names.
+8. The program inspects diagnostics and rejects inputs with syntax errors; returning a syntax tree from `parse()` **does not by itself prove the input is syntactically or semantically valid**.
 
-### 4.3. Biên dịch và chạy
+### 4.3. Compiling and Running
 
-Từ thư mục chứa hai tệp nguồn, dùng JDK 17+:
+From the directory containing both source files, using JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 ModuleTreeDemo.java
 java ModuleTreeDemo module-info.java
 ~~~
 
-Không cần dependency bên thứ ba hay tùy chọn `--add-exports`. Module `jdk.compiler` export các package `com.sun.source.tree` và `com.sun.source.util` cần thiết cho API này. Trên classpath với JDK đầy đủ, chương trình có thể gọi chúng như ví dụ đã biên dịch.
+No third-party dependencies or `--add-exports` flags are needed. The `jdk.compiler` module exports the `com.sun.source.tree` and `com.sun.source.util` packages required by this API. On the classpath with a full JDK, the program can invoke them directly as shown.
 
-**Stdout chính xác** trên JDK 24 khi chạy fixture đã cho:
+**Exact stdout** on JDK 24 for the fixture above:
 
 ~~~text
 Module: demo.viewer (STRONG)
@@ -330,9 +330,9 @@ USES demo.spi.Codec
 PROVIDES demo.spi.Codec -> demo.impl.SimpleCodec
 ~~~
 
-Kết quả trên không chứa `requires java.base` vì nó là phụ thuộc ngầm, không xuất hiện thành chỉ thị được viết trong fixture. Trình parse cũng không tự kiểm tra sự tồn tại của `demo.consumer`, `demo.spi.Codec` hoặc tính hợp lệ của provider: việc đó thuộc bước phân tích ngữ nghĩa.
+The output does not include `requires java.base` because it is an implicit dependency, not a directive written in the fixture. Nor does the parser verify the existence of `demo.consumer`, `demo.spi.Codec`, or provider validity: that belongs to semantic analysis.
 
-Nếu đóng gói **công cụ phân tích** `ModuleTreeDemo` thành một named module riêng, một module descriptor phù hợp có thể là:
+If packaging the **analysis tool** `ModuleTreeDemo` as its own named module, an appropriate module descriptor would be:
 
 ~~~java
 module demo.inspector {
@@ -341,14 +341,14 @@ module demo.inspector {
 }
 ~~~
 
-`java.compiler` chứa `javax.tools`; `jdk.compiler` chứa tree API và `JavacTask`. Đây là descriptor của **công cụ**, không phải descriptor fixture mà công cụ đọc. Cả hai phải được đặt trong vị trí source/module path phù hợp nếu xây dự án modular thực sự.
+`java.compiler` provides `javax.tools`; `jdk.compiler` provides the Tree API and `JavacTask`. This is the **tool's** descriptor, not the fixture descriptor that the tool reads. Both must be placed in proper source/module path locations when building a real modular project.
 
-## 5. Dùng visitor thay vì switch thủ công
+## 5. Using a Visitor Instead of a Manual `switch`
 
-Khi một công cụ chỉ cần ghi nhận dependency, có thể dùng `TreePathScanner` (hoặc `TreeScanner`) để duyệt cây:
+When a tool only needs to record dependencies, you can use `TreePathScanner` (or `TreeScanner`) to traverse the tree:
 
 ~~~java
-// Đoạn minh họa nằm sau bước parse(), với biến unit kiểu CompilationUnitTree.
+// Illustrative snippet placed after parse(), given variable `unit` of type CompilationUnitTree.
 new com.sun.source.util.TreePathScanner<Void, Void>() {
     @Override
     public Void visitRequires(RequiresTree directive, Void unused) {
@@ -364,18 +364,18 @@ new com.sun.source.util.TreePathScanner<Void, Void>() {
 }.scan(unit, null);
 ~~~
 
-Đây là **đoạn mã đặt trong chương trình parse**, dùng các import `RequiresTree` và `ProvidesTree` giống mục 4; nó không tự chạy độc lập. Visitor framework sẽ đi theo cây nguồn từ compilation unit. Có thể override thêm `visitModule`, `visitExports`, `visitOpens` hoặc `visitUses` để thu thập chính xác những directive quan tâm.
+This is a **code snippet inside a parsing program**, using the same `RequiresTree` and `ProvidesTree` imports as Section 4; it does not run standalone. The visitor framework walks the syntax tree from the compilation unit. You can also override `visitModule`, `visitExports`, `visitOpens`, or `visitUses` to collect the exact directives of interest.
 
-Khi cần ngữ cảnh cha hoặc vị trí node, `TreePathScanner` cung cấp `TreePath` (đường đi từ gốc đến node hiện tại). Nếu chỉ cần tổng hợp cây mà không cần path, `TreeScanner` thường đủ. Với quy tắc phân tích không phức tạp, duyệt trực tiếp `module.getDirectives()` dễ đọc và tường minh hơn.
+When parent context or node path information is needed, `TreePathScanner` provides `TreePath` (the path from root to current node). If you only need tree aggregation without the path, `TreeScanner` is usually sufficient. For straightforward rules, iterating `module.getDirectives()` directly is easier to read and more explicit.
 
-**Không tự suy từ `Tree.toString()` rằng đó là mã nguồn gốc còn nguyên comments/whitespace.** `ExpressionTree.toString()` hữu ích để minh họa hoặc log tên, nhưng AST không phải định dạng giữ toàn bộ văn bản. Dùng `SourcePositions` nếu cần ánh xạ node tới các đoạn trong tệp gốc.
+**Do not assume `Tree.toString()` preserves original source text with comments and whitespace.** `ExpressionTree.toString()` is handy for illustrating or logging names, but the AST is not a full-fidelity text-preserving format. Use `SourcePositions` when you need to map nodes to spans in the original file.
 
-## 6. Lấy vị trí dòng/cột để gợi ý cải thiện module-info.java
+## 6. Getting Line/Column Positions for `module-info.java` Linter Suggestions
 
-Khi viết linter, thông báo “package này mở quá rộng” sẽ hữu ích hơn nếu trỏ tới đúng chỉ thị. `Trees.instance(task).getSourcePositions()` kết hợp `CompilationUnitTree.getLineMap()` cho biết vị trí trong source.
+In a linter, a message like “this package is opened too broadly” is far more useful when it points to the exact directive. `Trees.instance(task).getSourcePositions()` combined with `CompilationUnitTree.getLineMap()` yields exact source positions.
 
 ~~~java
-// Đoạn minh họa trong scope có sẵn:
+// Illustrative snippet in scope with:
 // JavacTask task, CompilationUnitTree unit, DirectiveTree directive.
 com.sun.source.util.SourcePositions positions =
         com.sun.source.util.Trees.instance(task).getSourcePositions();
@@ -387,13 +387,13 @@ if (offset != javax.tools.Diagnostic.NOPOS && unit.getLineMap() != null) {
 }
 ~~~
 
-Một số node có thể không có vị trí xác định, nên phải kiểm tra `Diagnostic.NOPOS`. Đối với công cụ chỉnh sửa source, nên dùng cả `getEndPosition(...)`, giữ nguyên encoding, line endings và dấu cách; không thay đổi văn bản bằng cách chỉnh trực tiếp đối tượng AST.
+Some nodes may have no defined position, so always check against `Diagnostic.NOPOS`. For source-editing tools, also use `getEndPosition(...)` and preserve encoding, line endings, and whitespace; never mutate source text by modifying AST objects directly.
 
-Có thể dùng `DiagnosticCollector<JavaFileObject>` để báo lỗi parse hoặc compiler; từng diagnostic cho biết `Kind`, vị trí, source, mã và thông điệp. Khi phân tích source người khác, dùng diagnostic để từ chối đề xuất tự động nếu có lỗi cú pháp thay vì tiếp tục suy đoán tree từ phần recovery của parser.
+You can use `DiagnosticCollector<JavaFileObject>` to report parse or compiler errors; each diagnostic provides `Kind`, position, source, code, and message. When analyzing external source files, use diagnostics to reject automated suggestions if syntax errors exist rather than guessing from parser error recovery.
 
-## 7. Từ cú pháp đến ngữ nghĩa: đâu là ranh giới?
+## 7. From Syntax to Semantics: Where Is the Boundary?
 
-Giả sử source ghi:
+Suppose a source file declares:
 
 ~~~java
 module demo.missing {
@@ -403,41 +403,41 @@ module demo.missing {
 }
 ~~~
 
-`JavacTask.parse()` có thể tạo `ModuleTree` biểu diễn đủ các chỉ thị vì **cú pháp** là hợp lệ. Nhưng `requires something.not.installed` có thể tham chiếu module không có trên module path, package `demo.missing.api` có thể chưa tồn tại hoặc provider không đáp ứng contract. Muốn khẳng định module hợp lệ, cần chạy `analyze()` với nguồn, dependency và compiler options đúng, rồi kiểm tra diagnostics, hoặc biên dịch module thật.
+`JavacTask.parse()` can construct a `ModuleTree` representing all directives because the **syntax** is valid. However, `requires something.not.installed` may reference a module absent from the module path, `demo.missing.api` may not exist, or the provider may fail to satisfy the contract. To confirm the module is valid, you must run `analyze()` with proper sources, dependencies, and compiler options, and check diagnostics, or actually compile the module.
 
-Bảng quyết định:
+Decision table:
 
-| Câu hỏi của công cụ | Nguồn dữ liệu thích hợp |
+| Tool Question | Appropriate Data Source |
 | --- | --- |
-| “Tệp `module-info.java` **đang viết** các chỉ thị nào?” | `JavacTask.parse()` → `CompilationUnitTree.getModule()` → `ModuleTree.getDirectives()` |
-| “Dòng nào khai báo `opens p;`?” | `SourcePositions` và `LineMap` của AST |
-| “Provider class có thực sự thực thi service interface hợp lệ?” | Compiler `analyze()`/type model; kiểm tra diagnostic với dependency đầy đủ |
-| “Module nào đã được resolve, có bao nhiêu layer?” | `ModuleLayer`, `java.lang.Module` và `java.lang.module.ModuleDescriptor` |
-| “Descriptor trong JAR/module runtime ghi những gì?” | `ModuleDescriptor` hoặc công cụ như `jar --describe-module` |
-| “Một JAR không có `module-info.java` nhưng đặt trên module path thì sao?” | Nó có thể thành **automatic module**; không thể tự giả định có `ModuleTree` nguồn tương ứng |
-| “Một class nằm trong unnamed module có ModuleTree không?” | Không có khai báo module nguồn dạng `module-info.java` cho unnamed module |
+| “Which directives **are written** in `module-info.java`?” | `JavacTask.parse()` → `CompilationUnitTree.getModule()` → `ModuleTree.getDirectives()` |
+| “Which line declares `opens p;`?” | AST `SourcePositions` and `LineMap` |
+| “Does the provider class validly implement the service interface?” | Compiler `analyze()`/type model; inspect diagnostics with full dependencies |
+| “Which modules are resolved, and how many layers exist?” | `ModuleLayer`, `java.lang.Module`, and `java.lang.module.ModuleDescriptor` |
+| “What does the descriptor inside a built JAR/runtime module say?” | `ModuleDescriptor` or tools such as `jar --describe-module` |
+| “What about a JAR without `module-info.java` placed on the module path?” | It can become an **automatic module**; do not assume a corresponding source `ModuleTree` exists |
+| “Does a class in the unnamed module have a `ModuleTree`?” | There is no `module-info.java` source declaration for the unnamed module |
 
-Đừng nhầm `ModuleTree.getModuleType() == STRONG` với kết luận rằng **mọi package thực sự bị đóng**. Vẫn phải duyệt `opens`/`exports`; mặt khác Java command line có thể có tùy chọn điều chỉnh quyền trong runtime. AST chỉ phản ánh source, không phản ánh mọi điều chỉnh khi chạy.
+Do not equate `ModuleTree.getModuleType() == STRONG` with concluding that **all packages are actually closed**. You still must inspect `opens`/`exports`; furthermore, Java command-line flags can adjust runtime accessibility. The AST reflects only source declarations, not runtime adjustments.
 
-`ModuleDescriptor` có cấu trúc thông tin khác AST; nó có thể bao gồm thông tin được compiler/runtime tổng hợp hoặc suy ra từ tệp module. Một bộ linter **nguồn** nên hỏi từ AST; một bộ kiểm tra **sản phẩm build** nên hỏi từ descriptor thực.
+`ModuleDescriptor` has a different information structure from the AST; it may include information synthesized or inferred by the compiler/runtime from the module artifact. A **source** linter should query the AST; a **build-artifact** checker should query the actual descriptor.
 
-## 8. Thiết kế một rule kiểm tra kiến trúc nhỏ
+## 8. Designing a Small Architectural Rule Check
 
-Ví dụ yêu cầu: “Hạn chế `opens` không điều kiện ở các module nghiệp vụ”.
+Example requirement: “Restrict unconditional `opens` in business modules.”
 
-Các bước triển khai hợp lý:
+Reasonable implementation steps:
 
-1. Dùng `JavaCompiler`/`JavacTask.parse()` đọc từng `module-info.java` thuộc phạm vi dự án đã chỉ định.
-2. Kiểm tra `module.getModuleType()`. Nếu là `OPEN`, thông báo policy vì **toàn bộ package** được mở sâu; kiểm tra có ngoại lệ được duyệt hay không.
-3. Với `STRONG`, duyệt `getDirectives()`. Khi `getKind() == Tree.Kind.OPENS`, ép sang `OpensTree`.
-4. Nếu `getModuleNames() == null`, đánh dấu **mở không điều kiện**. Nếu có danh sách module, đối chiếu allowlist hoặc quy tắc kiến trúc.
-5. Dùng `SourcePositions` để chỉ rõ file/dòng. Không tự rewrite source nếu diagnostics chưa sạch hoặc vì tool chưa biết phụ thuộc thật của framework.
-6. Khi cần kiểm tra module có thật sự compile và các provider có hợp lệ, bổ sung bước semantic compile/integration test riêng.
+1. Use `JavaCompiler`/`JavacTask.parse()` to read each `module-info.java` within the designated project scope.
+2. Check `module.getModuleType()`. If `OPEN`, report a policy violation because **all packages** are opened for deep reflection; check whether an approved exception applies.
+3. For `STRONG`, iterate `getDirectives()`. When `getKind() == Tree.Kind.OPENS`, cast to `OpensTree`.
+4. If `getModuleNames() == null`, flag an **unconditional opens**. If a target module list exists, check it against an allowlist or architectural rules.
+5. Use `SourcePositions` to pinpoint the file and line. Do not automatically rewrite source files if diagnostics are not clean or because the tool lacks full knowledge of framework dependencies.
+6. When you also need to verify that the module actually compiles and providers are valid, add a separate semantic compile/integration test step.
 
-Ví dụ logic kiểm tra là một phần của vòng lặp `for (DirectiveTree directive : module.getDirectives())`:
+Example check logic inside the `for (DirectiveTree directive : module.getDirectives())` loop:
 
 ~~~java
-// Đoạn minh họa đặt trong chương trình có biến module kiểu ModuleTree.
+// Illustrative snippet in a program that has variable `module` of type ModuleTree.
 if (module.getModuleType() == ModuleTree.ModuleKind.OPEN) {
     System.out.println("Policy: entire module is open");
 }
@@ -452,66 +452,66 @@ for (DirectiveTree directive : module.getDirectives()) {
 }
 ~~~
 
-Công cụ này chỉ **phát hiện mẫu cú pháp**; chưa kết luận đó là lỗ hổng bảo mật hoặc sai kiến trúc. Nhiều framework serialization, injection hay proxy có thể cần mở package. Quy tắc policy nên xét use case, mức tin cậy và module đích trước khi chặn build.
+This tool only **detects syntactic patterns**; it does not prove a security vulnerability or architectural defect on its own. Many serialization, dependency injection, or proxy frameworks require opened packages. Policy rules should weigh use cases, trust levels, and target modules before failing a build.
 
-## 9. Các lỗi thường gặp khi phân tích `ModuleTree`
+## 9. Common Mistakes When Analyzing `ModuleTree`
 
-| Hiện tượng hoặc sai lầm | Nguyên nhân | Cách xử lý |
+| Symptom or Mistake | Cause | Resolution |
 | --- | --- | --- |
-| `CompilationUnitTree.getModule() == null` | Đang parse tệp Java bình thường không có module declaration | Kiểm tra file đúng là `module-info.java`; đối xử `null` như tình huống hợp lệ với ordinary compilation unit. |
-| Môi trường không có compiler | Chạy bằng runtime image tối giản thiếu `jdk.compiler` | Sử dụng JDK đầy đủ hoặc build image có module compiler cần thiết. |
-| `getModuleNames() == null` bị diễn giải là “không export/open tới ai” | `exports p;`/`opens p;` không có mệnh đề `to` | Hiểu `null` là **mở quyền cho mọi module phù hợp**, không phải danh sách rỗng. |
-| Dùng `module.getKind()` để phân biệt `open module` | `Tree.Kind.MODULE` áp dụng cho cả hai | Dùng `getModuleType()` và enum `OPEN`/`STRONG`. |
-| Linter chỉ tìm `OpensTree` nên bỏ qua `open module` | `open module` là thuộc tính toàn module, không phải chuỗi `opens` con | Kiểm tra `ModuleKind.OPEN` trước khi duyệt directives. |
-| Tưởng `parse()` xác minh dependency và service implementation | Parse chỉ tạo cây cú pháp | Gọi `analyze()`/compile với đúng module path và xem diagnostics khi cần ngữ nghĩa. |
-| Dùng regex để parse `module-info.java` | Comment, annotation, multiline, modifiers và service list dễ làm regex sai | Dùng AST theo ngữ pháp Java hiện hành. |
-| Gọi API nội bộ `com.sun.tools.javac.tree.JCTree` | Phụ thuộc implementation và quyền export nội bộ | Chỉ dùng `com.sun.source.tree`/`com.sun.source.util` được export bởi `jdk.compiler`. |
-| Linter bịa thêm `requires java.base` trong danh sách “đã viết” | Trộn implicit readability với source AST | Báo riêng explicit và implicit nếu cần; đừng sửa `getDirectives()` bằng giả định. |
-| Báo lỗi từ tree khi parser đã phục hồi cú pháp sai | `parse()` có thể trả tree dù có diagnostic lỗi | Kiểm tra `DiagnosticCollector`, tránh kết luận source hợp lệ chỉ vì có node. |
-| Bảo rằng package tồn tại vì có `exports p;` | AST chỉ giữ ký hiệu package | Chuyển sang semantic analysis/build để xác minh. |
-| Biên dịch chương trình dùng Tree API mà thiếu `jdk.compiler` trong module descriptor | Named module công cụ chưa `requires jdk.compiler` | Khai báo module dependency của công cụ, chạy bằng JDK. |
+| `CompilationUnitTree.getModule() == null` | Parsing a normal Java file without a module declaration | Verify the file is `module-info.java`; treat `null` as expected for ordinary compilation units. |
+| Compiler unavailable in environment | Running on a minimal runtime image lacking `jdk.compiler` | Use a full JDK or build an image containing the required compiler module. |
+| `getModuleNames() == null` interpreted as “exported/opened to nobody” | `exports p;`/`opens p;` has no `to` clause | Interpret `null` as **open to all eligible modules**, not an empty list. |
+| Using `module.getKind()` to distinguish `open module` | `Tree.Kind.MODULE` applies to both | Use `getModuleType()` and the `OPEN`/`STRONG` enum. |
+| Linter checks only `OpensTree` and misses `open module` | `open module` is a module-wide attribute, not nested `opens` nodes | Check `ModuleKind.OPEN` before iterating directives. |
+| Assuming `parse()` validates dependencies and service implementations | Parsing only builds the syntax tree | Run `analyze()`/compile with the proper module path and check diagnostics for semantics. |
+| Using regex to parse `module-info.java` | Comments, annotations, multiline formatting, modifiers, and service lists break regex | Use the AST aligned with current Java grammar. |
+| Calling internal `com.sun.tools.javac.tree.JCTree` APIs | Couples to internals and module export restrictions | Use only `com.sun.source.tree`/`com.sun.source.util` exported by `jdk.compiler`. |
+| Linter fabricates `requires java.base` in the “written” list | Confuses implicit readability with source AST | Report explicit and implicit separately if needed; do not mutate `getDirectives()` assumptions. |
+| Reporting tree errors when the parser recovered from bad syntax | `parse()` may return a tree despite error diagnostics | Inspect `DiagnosticCollector`; avoid treating source as valid just because nodes exist. |
+| Claiming a package exists because `exports p;` is present | AST holds only the syntactic package symbol | Defer existence verification to semantic analysis/build. |
+| Compiling a Tree API tool without `jdk.compiler` in its module descriptor | Tool's named module is missing `requires jdk.compiler` | Declare the tool's module dependency and run with a JDK. |
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Practice Exercises
 
-**Bài 1.** Với `requires static java.sql;`, giá trị của `RequiresTree.isStatic()` và `isTransitive()` là gì?
+**Exercise 1.** For `requires static java.sql;`, what are the values of `RequiresTree.isStatic()` and `isTransitive()`?
 
-Đáp án: `true` và `false`. `isStatic` ở đây là modifier phụ thuộc module; nó không liên quan tới static field hay static method.
+Answer: `true` and `false`. Here `isStatic` is a module dependency modifier; it has nothing to do with `static` fields or `static` methods.
 
-**Bài 2.** Hai chỉ thị `exports demo.api;` và `exports demo.api to demo.client;` có cùng `getPackageName()`. Phân biệt chúng bằng gì?
+**Exercise 2.** `exports demo.api;` and `exports demo.api to demo.client;` have the same `getPackageName()`. How do you distinguish them?
 
-Đáp án: `getModuleNames()` là `null` với chỉ thị không có `to`; với chỉ thị có `to`, nó chứa tên `demo.client`.
+Answer: `getModuleNames()` is `null` for the directive without `to`; for the directive with `to`, it contains `demo.client`.
 
-**Bài 3.** Một source khai báo `open module x { requires java.sql; }`. `getModuleType()` trả gì? Có `OpensTree` nào không?
+**Exercise 3.** A source file declares `open module x { requires java.sql; }`. What does `getModuleType()` return? Are there any `OpensTree` nodes?
 
-Đáp án: trả `OPEN` và không cần có `OpensTree`. Mọi package trong open module được mở sâu theo JPMS dù không có chỉ thị `opens` riêng.
+Answer: It returns `OPEN`, and there need not be any `OpensTree`. All packages in an open module are open for deep reflection under JPMS even without individual `opens` directives.
 
-**Bài 4.** `ModuleTree.getDirectives()` có chắc chứa node `requires java.base` không?
+**Exercise 4.** Is `ModuleTree.getDirectives()` guaranteed to contain a `requires java.base` node?
 
-Không. Nếu nguồn không ghi chỉ thị đó, AST không tự thêm node chỉ vì runtime có phụ thuộc ngầm `java.base`.
+No. If the source file does not write that directive, the AST does not synthesize a node merely because runtime has an implicit dependency on `java.base`.
 
-**Bài 5.** Khi parse một fixture có `provides SomeService with MissingClass;`, không thấy parse error có nghĩa provider hợp lệ không?
+**Exercise 5.** When parsing a fixture containing `provides SomeService with MissingClass;`, does having no parse error mean the provider is valid?
 
-Không. Parser kiểm tra cú pháp; khả năng tìm symbol, quyền truy cập, quan hệ implements và khả năng khởi tạo provider thuộc bước phân tích ngữ nghĩa.
+No. The parser checks syntax; symbol resolution, accessibility, `implements` relationships, and provider instantiation belong to semantic analysis.
 
-**Bài 6.** Khi nào dùng `ModuleDescriptor` thay vì `ModuleTree`?
+**Exercise 6.** When should you use `ModuleDescriptor` instead of `ModuleTree`?
 
-Khi muốn biết **module descriptor của artifact đã build hoặc module runtime**. `ModuleTree` phù hợp với công cụ đọc/chẩn đoán **source declaration**.
+When you want the **module descriptor of a built artifact or runtime module**. `ModuleTree` is suited for tools reading/diagnosing **source declarations**.
 
-**Bài 7.** Một linter muốn tìm chỉ thị `opens` trên dòng mấy nên dựa vào `toString()` hay `SourcePositions`?
+**Exercise 7.** A linter wants to find which line has an `opens` directive. Should it rely on `toString()` or `SourcePositions`?
 
-Dựa vào `SourcePositions` phối hợp `LineMap`; `toString()` không bảo đảm giữ đầy đủ whitespace và comment của source.
+Rely on `SourcePositions` together with `LineMap`; `toString()` is not guaranteed to preserve original whitespace and comments.
 
-## 11. Tài liệu API và ngữ nghĩa đang được hỗ trợ
+## 11. Supported API and Semantics Documentation
 
 - [JDK 25 — `com.sun.source.tree.ModuleTree`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/ModuleTree.html)
 - [JDK 25 — `ModuleTree.ModuleKind` (`STRONG`/`OPEN`)](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/ModuleTree.ModuleKind.html)
-- [JDK 25 — `DirectiveTree` và các subtype](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/DirectiveTree.html)
+- [JDK 25 — `DirectiveTree` and subtypes](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/DirectiveTree.html)
 - [JDK 25 — `RequiresTree`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/RequiresTree.html)
 - [JDK 25 — `ExportsTree`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/ExportsTree.html)
 - [JDK 25 — `OpensTree`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/OpensTree.html)
-- [JDK 25 — `UsesTree` và `ProvidesTree`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/UsesTree.html)
+- [JDK 25 — `UsesTree` and `ProvidesTree`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/UsesTree.html)
 - [JDK 25 — `JavacTask.parse()`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html)
 - [JDK 25 — `CompilationUnitTree.getModule()`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/CompilationUnitTree.html)
-- [JDK 25 — `SourcePositions` và `Trees`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html)
+- [JDK 25 — `SourcePositions` and `Trees`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html)
 - [JDK 25 — Module `jdk.compiler`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/module-summary.html)
 - [JLS `7.7` — Module Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7)

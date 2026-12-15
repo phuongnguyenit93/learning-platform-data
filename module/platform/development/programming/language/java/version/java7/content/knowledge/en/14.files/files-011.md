@@ -1,18 +1,18 @@
-# Ngoại lệ cụ thể và thông tin đường dẫn khi thao tác `Files` thất bại trong Java
+# Specific Exceptions and Path Details When `Files` Operations Fail in Java
 
-## 1. Vì sao cần phân biệt lỗi của hệ thống tệp?
+## 1. Why Must File System Errors Be Distinguished?
 
-Một thao tác tệp tưởng chừng đơn giản có thể thất bại vì nhiều lý do khác nhau:
+A seemingly simple file operation can fail for many different reasons:
 
-- Tệp nguồn đã bị xóa hoặc thư mục cha không tồn tại.
-- Đường dẫn đích đã có một tệp, trong khi ứng dụng chỉ cho phép tạo mới.
-- Thư mục đang chứa dữ liệu nên không thể xóa theo cách thông thường.
-- Quyền truy cập không cho phép đọc, ghi, đổi tên hoặc xóa.
-- Tên đường dẫn không hợp lệ ngay từ lúc phân tích, trước khi có thao tác I/O.
-- Hệ thống tệp, thiết bị lưu trữ, mạng, provider hoặc chức năng được yêu cầu gặp lỗi.
-- Hai đường dẫn có quan hệ không phù hợp với thao tác (ví dụ di chuyển nguyên tử không được hỗ trợ).
+- The source file was deleted or a parent directory does not exist.
+- The target path already holds a file, while the application only permits creating a new one.
+- A directory still contains entries so it cannot be deleted normally.
+- Permissions do not allow reading, writing, renaming, or deleting.
+- The path string is invalid during parsing, before any I/O occurs.
+- The file system, storage device, network, provider, or requested capability encounters an error.
+- Two paths have an incompatible relationship for the operation (e.g., atomic move is unsupported).
 
-Nếu ứng dụng chỉ viết:
+If an application writes only:
 
 ```java
 try {
@@ -22,22 +22,22 @@ try {
 }
 ```
 
-thì người dùng và người vận hành không biết **tệp nào, thao tác nào, vì sao thất bại và hành động tiếp theo là gì**. Đoạn trên là mã minh họa trong phương thức có biến `path` và `import java.nio.file.Files; import java.io.IOException;`; nó còn cố ý đơn giản quá mức và không phải mẫu xử lý lỗi nên sao chép nguyên trạng.
+then users and operators do not know **which file, which operation, why it failed, and what action comes next**. The snippet above is illustrative code inside a method with `path` and `import java.nio.file.Files; import java.io.IOException;`; it is intentionally oversimplified and not an error-handling template to copy verbatim.
 
-Từ **Java 7**, Java NIO.2 cung cấp lớp tiện ích `java.nio.file.Files` cùng các **ngoại lệ cụ thể** trong gói `java.nio.file`. Chúng cho phép xử lý chính xác hơn thay vì dựa vào việc so khớp chuỗi của `IOException.getMessage()`. Những API này **vẫn hiện hành trên Java 17+ và Java hiện đại**.
+Since **Java 7**, Java NIO.2 has provided `java.nio.file.Files` along with **specific exceptions** in `java.nio.file`. They enable precise handling instead of string matching on `IOException.getMessage()`. These APIs **remain current on Java 17+ and modern Java**.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Nhận biết các ngoại lệ hay gặp khi đọc, ghi, tạo, xóa, sao chép hoặc di chuyển tệp.
-2. Hiểu quan hệ kiểu giữa `IOException`, `FileSystemException` và các ngoại lệ chuyên biệt.
-3. Trích xuất thông tin `getFile()`, `getOtherFile()`, `getReason()` một cách có kiểm tra `null`.
-4. Viết `catch` đúng thứ tự và phân biệt lỗi I/O với lỗi phân tích `Path`.
-5. Kiểm thử tình huống thất bại có thể tái lập, không phụ thuộc một thông báo lỗi riêng của hệ điều hành.
-6. Thiết kế thông báo cho người dùng và log kỹ thuật vừa hữu ích vừa không lộ dữ liệu nhạy cảm.
+1. Recognize common exceptions when reading, writing, creating, deleting, copying, or moving files.
+2. Understand type relationships among `IOException`, `FileSystemException`, and specialized exceptions.
+3. Extract `getFile()`, `getOtherFile()`, and `getReason()` with proper `null` checks.
+4. Order `catch` blocks properly and distinguish I/O errors from `Path` parsing errors.
+5. Write reproducible failure tests that do not depend on OS-specific error message strings.
+6. Design user-facing messages and technical logs that are informative without leaking sensitive data.
 
-## 2. Sơ đồ phân cấp ngoại lệ liên quan đến `Files`
+## 2. Exception Hierarchy Related to `Files`
 
-Các ngoại lệ chuyên biệt của Java NIO.2 có quan hệ kiểu gần như sau:
+Specialized Java NIO.2 exceptions have roughly this type hierarchy:
 
 ```text
 java.lang.Exception
@@ -54,40 +54,40 @@ java.lang.Exception
 java.lang.RuntimeException                     (unchecked)
 ├── java.nio.file.InvalidPathException
 ├── java.io.UncheckedIOException
-└── các lỗi sử dụng API/đối số khác tùy thao tác
+└── other API/argument usage errors depending on operation
 ```
 
-Đây là **sơ đồ khái niệm**, không phải mã Java thực thi. Các lớp kể tên vẫn có trong API Java hiện đại. Một số ngoại lệ thuộc phạm vi liên quan khác không nhất thiết là con của `FileSystemException`, nhưng vẫn có thể phát sinh khi thực hiện I/O hoặc duyệt cây tệp.
+This is a **conceptual diagram**, not executable Java code. All named classes exist in modern Java APIs. Other related exceptions are not necessarily subclasses of `FileSystemException`, yet can still arise during I/O or file-tree traversal.
 
-Điểm cần ghi nhớ:
+Key takeaways:
 
-- `IOException` là **checked exception**. Nếu phương thức `Files` khai báo có thể ném nó, mã Java phải bắt hoặc khai báo `throws IOException`.
-- `FileSystemException` kế thừa `IOException` và bổ sung các trường thông tin đường dẫn.
-- `NoSuchFileException`, `FileAlreadyExistsException`, `AccessDeniedException`... kế thừa `FileSystemException`.
-- `InvalidPathException` là **unchecked exception** phát sinh khi chuỗi không thể chuyển thành `Path` theo quy tắc của provider. Nó **không phải** con của `IOException`.
-- `UncheckedIOException` gói một `IOException` vào dạng unchecked, thường đáng chú ý khi các API lazy/stream thực hiện I/O trong quá trình duyệt.
-- Ngoại lệ thực tế phụ thuộc **loại thao tác, các option, provider và trạng thái file system**. Không phải mọi provider đều buộc phải báo đúng cùng một subclass cho mọi lỗi; phải có đường xử lý `IOException` tổng quát.
+- `IOException` is a **checked exception**. When a `Files` method declares it can throw it, Java code must catch it or declare `throws IOException`.
+- `FileSystemException` extends `IOException` and adds path-information fields.
+- `NoSuchFileException`, `FileAlreadyExistsException`, `AccessDeniedException`, etc. extend `FileSystemException`.
+- `InvalidPathException` is an **unchecked exception** thrown when a string cannot be parsed into a `Path` under provider rules. It is **not** a subclass of `IOException`.
+- `UncheckedIOException` wraps an `IOException` in unchecked form, notably relevant when lazy/stream APIs perform I/O during traversal.
+- The actual exception thrown depends on **operation type, options, provider, and file system state**. Not every provider is required to throw the exact same subclass for every error; always keep a general `IOException` handling path.
 
-## 3. Bảng nhận diện lỗi theo thao tác
+## 3. Error Identification Table by Operation
 
-| Ngoại lệ | Tình huống thường gặp | Hướng xử lý cần cân nhắc |
+| Exception | Typical Scenario | Handling Approach to Consider |
 | --- | --- | --- |
-| `NoSuchFileException` | Đọc một tệp không tồn tại; một thành phần đường dẫn cần thiết không tồn tại | Kiểm tra tên đầu vào, xác định tài nguyên có bắt buộc không, không mặc định tự tạo |
-| `FileAlreadyExistsException` | `Files.createFile(path)` hoặc `CREATE_NEW` gặp đối tượng đã tồn tại | Đổi tên, từ chối trùng, hoặc đổi chính sách ghi đè theo nghiệp vụ |
-| `DirectoryNotEmptyException` | Xóa thư mục vẫn chứa entry | Chỉ xóa đệ quy nếu **được phép rõ ràng**, hoặc yêu cầu xử lý nội dung trước |
-| `AccessDeniedException` | Đọc/ghi/xóa bị từ chối theo quyền hoặc chính sách hệ thống tệp | Kiểm tra cấu hình quyền; không tự nâng quyền hay thử lặp vô hạn |
-| `NotDirectoryException` | Một thành phần được kỳ vọng là thư mục thực ra không phải | Kiểm tra cấu trúc đường dẫn và loại đối tượng |
-| `FileSystemLoopException` | Duyệt cây có vòng liên kết khi theo symbolic links | Xem lại chính sách theo link, phát hiện vòng và tránh duyệt vô hạn |
-| `AtomicMoveNotSupportedException` | Yêu cầu `ATOMIC_MOVE` nhưng hệ thống không hỗ trợ | Xác định có chấp nhận fallback phi nguyên tử hay phải thất bại |
-| `FileSystemException` (lớp tổng quát) | Lỗi của provider không được biểu diễn bởi subclass cụ thể | Đọc thông tin đường dẫn/reason, giữ cause, xử lý I/O phù hợp |
-| `IOException` (khác các trường hợp trên) | Lỗi đọc/ghi, thiết bị, stream hoặc thao tác I/O khác | Không đoán loại lỗi từ message; báo cáo và bảo toàn cause |
-| `InvalidPathException` | Chuỗi đường dẫn chứa ký tự/cú pháp không hợp lệ | Xác thực đầu vào, không thực hiện I/O, cung cấp thông báo an toàn |
+| `NoSuchFileException` | Reading a missing file; a required path component does not exist | Validate input name, check whether resource is mandatory, do not auto-create by default |
+| `FileAlreadyExistsException` | `Files.createFile(path)` or `CREATE_NEW` encounters an existing entry | Rename, reject duplicate, or adjust overwrite policy per business rules |
+| `DirectoryNotEmptyException` | Deleting a directory that still contains entries | Delete recursively only when **explicitly authorized**, or require clearing contents first |
+| `AccessDeniedException` | Read/write/delete rejected by permissions or filesystem policy | Check permission configuration; do not elevate privileges or retry infinitely |
+| `NotDirectoryException` | A component expected to be a directory is not | Check path structure and entry type |
+| `FileSystemLoopException` | Traversing a tree encounters a link cycle while following symlinks | Review link-following policy, detect cycles, avoid infinite traversal |
+| `AtomicMoveNotSupportedException` | Requested `ATOMIC_MOVE` when unsupported by system | Decide whether non-atomic fallback is acceptable or fail |
+| `FileSystemException` (base class) | Provider error not mapped to a more specific subclass | Inspect path/reason info, preserve cause, handle I/O appropriately |
+| `IOException` (other cases) | Read/write, device, stream, or other I/O failures | Do not guess error type from message; report and preserve cause |
+| `InvalidPathException` | Path string contains illegal characters/syntax | Validate input, skip I/O, provide safe error message |
 
-**Quan trọng:** “Thường gặp” không đồng nghĩa “mọi máy sẽ ném đúng subclass đó”. Ví dụ provider khác nhau có thể trả một `FileSystemException` tổng quát hoặc `IOException` khác. Mã xử lý lỗi nên ưu tiên loại cụ thể **khi có thể**, đồng thời chấp nhận một nhánh lỗi chưa phân loại.
+**Important:** "Typical" does not mean "every machine throws that exact subclass". Different providers may throw a general `FileSystemException` or another `IOException`. Error-handling code should target specific types **when applicable**, while keeping a fallback branch for uncategorized errors.
 
-## 4. `FileSystemException`: thông tin quan trọng về đường dẫn
+## 4. `FileSystemException`: Important Path Information
 
-Lớp `FileSystemException` mang tối đa ba mảnh thông tin có cấu trúc:
+`FileSystemException` carries up to three pieces of structured information:
 
 ```java
 String file = ex.getFile();
@@ -95,20 +95,20 @@ String otherFile = ex.getOtherFile();
 String reason = ex.getReason();
 ```
 
-Đoạn trên nằm trong ngữ cảnh có `ex` là `FileSystemException`.
+This snippet assumes `ex` is a `FileSystemException`.
 
-| Getter | Ý nghĩa | Có thể `null`? |
+| Getter | Meaning | Nullable? |
 | --- | --- | --- |
-| `getFile()` | Đường dẫn tệp liên quan đến ngoại lệ, dưới dạng chuỗi | Có |
-| `getOtherFile()` | Đường dẫn thứ hai, nếu thao tác có liên quan hai đường dẫn như copy/move | Có |
-| `getReason()` | Lý do chi tiết do provider hoặc người tạo ngoại lệ cung cấp | Có |
-| `getMessage()` | Chuỗi thông điệp được tạo để đọc, có thể kết hợp đường dẫn và lý do | Không nên coi cấu trúc là ổn định để phân tích |
+| `getFile()` | File path related to the exception, as a string | Yes |
+| `getOtherFile()` | Second path, if the operation involved two paths such as copy/move | Yes |
+| `getReason()` | Detailed reason supplied by provider or exception creator | Yes |
+| `getMessage()` | Human-readable message string, potentially combining paths and reason | Do not rely on structure as stable for parsing |
 
-Lưu ý: Các getter trả **`String`**, **không** trả đối tượng `Path`. `getFile()` và `getOtherFile()` có thể không đầy đủ hoặc không có; `getReason()` có thể thiếu hoặc chứa lời giải thích phụ thuộc hệ điều hành.
+Note: These getters return **`String`**, **not** `Path` objects. `getFile()` and `getOtherFile()` may be incomplete or absent; `getReason()` may be missing or contain OS-dependent explanations.
 
-### 4.1. Lấy dữ liệu bằng getter, không giải mã `getMessage()`
+### 4.1. Extract Data via Getters, Do Not Parse `getMessage()`
 
-Ví dụ tạo một ngoại lệ để minh họa cấu trúc **mà không cần gây lỗi I/O thật**:
+Example constructing an exception to illustrate structure **without causing a real I/O failure**:
 
 ```java
 import java.nio.file.FileSystemException;
@@ -121,11 +121,11 @@ System.out.println(ex.getOtherFile()); // target.bin
 System.out.println(ex.getReason());    // demo
 ```
 
-Đây là mã minh họa trong phương thức. Một ngoại lệ được **tạo thủ công** chỉ để dạy getters; nó **không chứng minh** một lần gọi `Files.copy` thật sẽ cung cấp mọi trường này ở mọi provider.
+This is illustrative code inside a method. A **manually constructed** exception only teaches the getters; it **does not prove** a real `Files.copy` call populates all fields on every provider.
 
-Khi thực hiện một thao tác thất bại, `getMessage()` có thể chứa đường dẫn đầy đủ, lý do bằng ngôn ngữ của hệ điều hành hoặc mã thông báo nội bộ. **Không phân nhánh logic dựa trên văn bản tiếng Anh** như `message.contains("Permission denied")`: message không phải API có cấu trúc và có thể thay đổi theo nền tảng.
+During a failed operation, `getMessage()` can include full paths, OS-localized messages, or internal codes. **Never branch business logic on English message text** such as `message.contains("Permission denied")`: messages are not structured APIs and vary across platforms.
 
-### 4.2. Ví dụ lấy thông tin và kiểm tra `null`
+### 4.2. Example Extracting Info with `null` Checks
 
 ```java
 import java.nio.file.FileSystemException;
@@ -144,67 +144,67 @@ static void inspect(FileSystemException ex) {
 }
 ```
 
-Đây là **phương thức minh họa cho log kỹ thuật nội bộ**, cần đặt trong một lớp. Không sao chép nguyên việc in đường dẫn và reason đầy đủ vào response công khai: đường dẫn có thể chứa tên người dùng, đường dẫn mạng, thư mục riêng hoặc cấu trúc máy chủ.
+This is an **illustrative method for internal technical logs**, meant to reside in a class. Do not copy raw paths and reasons verbatim into public responses: paths can expose usernames, network shares, private directories, or server layout.
 
-Tốt hơn nên ghi **operation ID, tên tác vụ và mã lỗi ổn định** cho người dùng, còn thông tin kỹ thuật được phân quyền và che bớt theo quy định. Ví dụ đối với upload thất bại, có thể hiển thị “Không thể lưu tệp do tệp đích đã tồn tại” thay vì công bố toàn bộ đường dẫn máy chủ.
+It is better to provide an **operation ID, task name, and stable error code** to end users, keeping technical details access-controlled and redacted per policy. For a failed upload, you can display "Cannot save file because the target file already exists" instead of exposing full server paths.
 
-### 4.3. Khi chỉ có một đường dẫn
+### 4.3. When Only One Path Is Involved
 
-Các lỗi `NoSuchFileException` khi đọc một tệp hoặc `FileAlreadyExistsException` khi tạo trùng thường có `getFile()` nhưng **không nhất thiết** có `getOtherFile()`. Vì vậy đừng dựa vào `getOtherFile().isEmpty()` trước khi kiểm tra `null`.
+Errors like `NoSuchFileException` when reading a file or `FileAlreadyExistsException` on duplicate creation usually populate `getFile()` yet **do not necessarily** populate `getOtherFile()`. Therefore, never call `getOtherFile().isEmpty()` without checking for `null` first.
 
-### 4.4. Khi thao tác có hai đường dẫn
+### 4.4. When an Operation Involves Two Paths
 
-Các thao tác:
+Operations such as:
 
 ```java
 Files.copy(source, destination);
 Files.move(source, destination);
 ```
 
-liên quan cả nguồn lẫn đích. Nếu `FileSystemException` xảy ra, provider có thể cung cấp thông tin về một hoặc hai đường dẫn. **Không mặc định `getFile()` luôn là nguồn, `getOtherFile()` luôn là đích** trong mọi kiểu lỗi/provider. Ứng dụng vẫn nên ghi riêng ngữ cảnh `operation`, `source`, `destination` đã biết (được kiểm soát quyền khi log), rồi xem các getters là dữ liệu bổ sung của ngoại lệ.
+involve both source and destination. When `FileSystemException` occurs, the provider may populate one or both paths. **Never assume `getFile()` is always source and `getOtherFile()` is always destination** across every error type/provider. Applications should record their own known `operation`, `source`, and `destination` context (redacted per logging access rules), treating exception getters as supplemental data.
 
-## 5. `NoSuchFileException`: đường dẫn không dẫn tới tài nguyên cần thiết
+## 5. `NoSuchFileException`: Path Does Not Lead to the Required Resource
 
-Một tình huống phổ biến là đọc tệp bắt buộc chưa tồn tại:
+A common case is reading a required file that does not exist:
 
 ```java
 Path path = Path.of("missing.txt");
 Files.readAllBytes(path);
 ```
 
-Đây là **đoạn cố ý có thể ném lỗi I/O** nếu tệp không tồn tại, trong phương thức khai báo `throws IOException`. Provider mặc định thông thường ném `NoSuchFileException`; thông tin `getFile()` có thể giúp chỉ ra đường dẫn liên quan.
+This is a **snippet intentionally capable of throwing an I/O error** if the file is absent, inside a method declaring `throws IOException`. The default provider typically throws `NoSuchFileException`; `getFile()` can help identify the path involved.
 
-### Khi nào phải báo lỗi, khi nào có thể bỏ qua?
+### When to Fail vs. When to Skip?
 
-- Nếu tệp là **đầu vào bắt buộc**, thiếu tệp là lỗi của thao tác: báo rõ sự cố và kết thúc/phục hồi có kiểm soát.
-- Nếu hành vi được thiết kế là **xóa nếu có**, `Files.deleteIfExists(path)` là API diễn đạt đúng ý định; trả `false` khi mục tiêu không tồn tại.
-- Nếu tệp có thể được sinh ra hợp lệ khi chưa có, hãy dùng API tạo phù hợp, **không tự động tạo mọi đường dẫn chỉ vì catch `NoSuchFileException`**.
-- Không dùng `Files.exists(path)` rồi tin rằng lần đọc kế tiếp chắc chắn thành công: tệp có thể bị xóa/đổi tên giữa hai lần gọi.
+- If the file is a **required input**, missing is an operation failure: report clearly and terminate/recover in a controlled way.
+- If intended behavior is **delete if present**, `Files.deleteIfExists(path)` expresses that intent cleanly, returning `false` when the target does not exist.
+- If a file may legitimately be generated when absent, use the proper creation API—**do not auto-create arbitrary paths merely from catching `NoSuchFileException`**.
+- Never call `Files.exists(path)` and assume the next read is guaranteed to succeed: the file may be deleted/renamed between calls.
 
-Ví dụ:
+Example:
 
 ```java
 boolean deleted = Files.deleteIfExists(path);
 ```
 
-Nếu tệp không có, `deleted` là `false`. Nếu có nhưng xóa thất bại vì quyền, thư mục không rỗng hoặc lỗi khác, phương thức vẫn có thể ném ngoại lệ; tên “IfExists” **không có nghĩa nuốt mọi lỗi**.
+If the file does not exist, `deleted` is `false`. If it exists yet deletion fails due to permissions, non-empty directory, or other error, the method can still throw an exception; "IfExists" **does not mean swallowing all errors**.
 
-### `NoSuchFileException` không phải lúc nào cũng là “sai tên file cuối”
+### `NoSuchFileException` Is Not Always "Wrong Final Filename"
 
-Một thành phần trung gian của đường dẫn có thể bị thiếu. Ví dụ `data/2026/report.bin` thất bại vì thư mục `data/2026` chưa tồn tại, không nhất thiết vì tên `report.bin` sai. Cần xem đường dẫn đã biết, thao tác yêu cầu và thông tin từ provider.
+An intermediate path component might be missing. For example, `data/2026/report.bin` fails because directory `data/2026` does not exist yet, not necessarily because `report.bin` is wrong. Inspect the known path, requested operation, and provider information.
 
-**Không dùng `getMessage()` để đoán chính xác thành phần nào bị thiếu** nếu API không có dữ liệu cấu trúc tương ứng.
+**Do not parse `getMessage()` to guess which exact component is missing** when the API provides no structured data for it.
 
-## 6. `FileAlreadyExistsException`: xung đột tên khi tạo mới
+## 6. `FileAlreadyExistsException`: Name Conflict When Creating New Entries
 
-Khi muốn tạo file chỉ nếu chưa tồn tại:
+When wanting to create a file only if absent:
 
 ```java
 Path target = Path.of("result.bin");
 Files.createFile(target);
 ```
 
-Nếu `target` đã tồn tại, provider mặc định thường ném `FileAlreadyExistsException`. Tương tự, với output stream:
+If `target` already exists, the default provider typically throws `FileAlreadyExistsException`. Similarly, with an output stream:
 
 ```java
 Files.newOutputStream(target,
@@ -212,11 +212,11 @@ Files.newOutputStream(target,
         java.nio.file.StandardOpenOption.WRITE);
 ```
 
-Đây là các câu lệnh minh họa trong ngữ cảnh có xử lý `IOException`; khi mở output stream thật, phải đóng stream bằng `try-with-resources`.
+These are illustrative statements in a context with `IOException` handling; when actually opening an output stream, close it with `try-with-resources`.
 
-### Tại sao `CREATE_NEW` tốt hơn tự kiểm tra trước?
+### Why Is `CREATE_NEW` Better Than Checking First?
 
-Mẫu dễ gặp nhưng có race:
+Common pattern that suffers from a race:
 
 ```java
 if (!Files.exists(target)) {
@@ -224,54 +224,54 @@ if (!Files.exists(target)) {
 }
 ```
 
-Một tiến trình khác có thể tạo file sau phép kiểm tra `exists` nhưng trước `createFile`. Đây là vấn đề *time-of-check to time-of-use* (TOCTOU). Phép tạo mới với ngữ nghĩa “thất bại nếu đã tồn tại” được thực hiện như một yêu cầu của **chính thao tác tạo**, phù hợp hơn cho chính sách không ghi đè.
+Another process can create the file after `exists` and before `createFile`. This is a *time-of-check to time-of-use* (TOCTOU) issue. Creating with "fail if already exists" semantics embeds the requirement into **the creation operation itself**, fitting a no-overwrite policy far better.
 
-**Đừng xử lý `FileAlreadyExistsException` bằng cách xóa tệp cũ ngay lập tức.** Tệp có thể thuộc người dùng khác, chứa dữ liệu quan trọng hoặc tượng trưng cho một phiên làm việc đồng thời. Hành vi nên theo hợp đồng nghiệp vụ: báo trùng, tạo tên mới, cập nhật có điều kiện hoặc dùng một quy trình thay thế file an toàn.
+**Never handle `FileAlreadyExistsException` by immediately deleting the existing file.** That file may belong to another user, hold important data, or represent a concurrent session. Handling should follow the business contract: report conflict, pick a new name, perform conditional updates, or use a safe file-replacement workflow.
 
-### `Files.createDirectories` khác `Files.createDirectory`
+### `Files.createDirectories` Differs from `Files.createDirectory`
 
-- `Files.createDirectory(path)` muốn tạo **một thư mục**; nếu mục tiêu đã tồn tại, thường phát sinh lỗi.
-- `Files.createDirectories(path)` tạo các thư mục cha còn thiếu và **không báo lỗi chỉ vì đường dẫn đích đã là một thư mục tồn tại**.
-- Nếu một thành phần cần là thư mục nhưng thực tế là tệp thường, `createDirectories` vẫn có thể thất bại, thường qua `FileAlreadyExistsException` hoặc ngoại lệ file system phù hợp.
+- `Files.createDirectory(path)` attempts to create **one directory**; if target already exists, an error typically occurs.
+- `Files.createDirectories(path)` creates missing parent directories and **does not error solely because the target path is already an existing directory**.
+- If a component expected to be a directory is actually a regular file, `createDirectories` can still fail, typically with `FileAlreadyExistsException` or an appropriate file-system exception.
 
-Không phải mọi thao tác tạo thư mục “đã có thì bỏ qua” đều an toàn nếu đường dẫn có thể do người dùng đối kháng kiểm soát: phải xét quyền, symbolic link và root.
+Not every "ignore if already exists" directory creation is safe if the path can be controlled by an adversarial user: permissions, symbolic links, and root boundaries must be examined.
 
-## 7. `DirectoryNotEmptyException`: xóa thư mục còn nội dung
+## 7. `DirectoryNotEmptyException`: Deleting a Directory with Contents
 
-`Files.delete(path)` không tự động xóa toàn bộ cây thư mục:
+`Files.delete(path)` does not automatically delete an entire directory tree:
 
 ```java
 Files.delete(directory);
 ```
 
-Nếu `directory` chứa tệp hoặc thư mục con, provider mặc định thường ném `DirectoryNotEmptyException`. Điều này giúp tránh vô tình xóa sâu nhiều dữ liệu.
+If `directory` contains files or subdirectories, the default provider typically throws `DirectoryNotEmptyException`. This helps avoid accidentally wiping deep trees of data.
 
-**Cần phân biệt hai ý định:**
+**Distinguish two intents:**
 
-1. **Xóa chính thư mục rỗng:** `Files.delete(directory)` hoặc `Files.deleteIfExists(directory)` là lựa chọn phù hợp; lỗi “không rỗng” là thông tin cần xử lý.
-2. **Xóa đệ quy toàn bộ cây:** cần quy trình riêng với `Files.walkFileTree`, quyền và kiểm tra an toàn. Không bắt `DirectoryNotEmptyException` rồi tự động xóa mọi phần tử bên dưới trừ khi người dùng và nghiệp vụ **đã cho phép hành vi phá hủy đó**.
+1. **Delete strictly an empty directory:** `Files.delete(directory)` or `Files.deleteIfExists(directory)` is the right choice; "not empty" is an error to handle.
+2. **Recursively delete the entire tree:** requires a dedicated workflow with `Files.walkFileTree`, authorization, and safety checks. Never catch `DirectoryNotEmptyException` and blindly delete everything underneath unless the user and business rules **explicitly authorized that destructive behavior**.
 
-`Files.deleteIfExists(directory)` chỉ tránh lỗi **đường dẫn không tồn tại** theo hợp đồng; **nó không xóa đệ quy** và vẫn có thể ném `DirectoryNotEmptyException`.
+`Files.deleteIfExists(directory)` avoids errors only for **non-existent paths** per contract; **it does not delete recursively** and can still throw `DirectoryNotEmptyException`.
 
-Một tình huống kiểm thử:
+A test scenario:
 
 ```java
 Path dir = Files.createTempDirectory("not-empty-");
 Path child = Files.createFile(dir.resolve("child.txt"));
 
 try {
-    Files.delete(dir); // Cố ý lỗi: thư mục vẫn có child.
+    Files.delete(dir); // Intentionally fails: directory still contains child.
 } finally {
     Files.deleteIfExists(child);
     Files.deleteIfExists(dir);
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `throws IOException`. Mã không bắt cụ thể `DirectoryNotEmptyException` ở đây nên ngoại lệ có thể thoát ra khỏi khối, sau khi `finally` cố dọn tệp/thư mục. Chương trình đầy đủ ở mục 14 cho thấy cách catch và in đúng tên ngoại lệ.
+This is an illustrative snippet inside a method declaring `throws IOException`. It does not specifically catch `DirectoryNotEmptyException` here, so the exception propagates out after `finally` attempts to clean up the file/directory. The complete program in Section 14 shows catching and printing the exact exception class name.
 
-## 8. `AccessDeniedException`: bị từ chối truy cập
+## 8. `AccessDeniedException`: Access Rejected
 
-Khi quyền hệ thống tệp hoặc chính sách môi trường không cho phép thao tác, provider có thể ném `AccessDeniedException`:
+When filesystem permissions or environment policies forbid an operation, the provider may throw `AccessDeniedException`:
 
 ```java
 try {
@@ -282,55 +282,55 @@ try {
 }
 ```
 
-Đây là đoạn minh họa bên trong phương thức khai báo `throws IOException`, với biến `source` kiểu `Path`. Ngoại lệ này có thể phát sinh khi đọc, tạo, ghi, xóa hoặc thao tác file khác, nhưng **không phải mọi lỗi quyền ở mọi hệ điều hành đều được báo đúng subclass này**.
+This is an illustrative snippet inside a method declaring `throws IOException`, with `Path source`. This exception can occur during read, create, write, delete, or other file operations, though **not every permission error on every OS is reported with this exact subclass**.
 
-### Không đoán nguyên nhân chỉ từ loại ngoại lệ
+### Do Not Guess the Root Cause Solely from the Exception Class
 
-Nguyên nhân thực tế có thể liên quan đến ACL, quyền của user chạy ứng dụng, thư mục được bảo vệ, file đang bị phần mềm khác sử dụng hoặc hành vi của provider. Có trường hợp provider trả `FileSystemException` chung kèm `reason`, thay vì `AccessDeniedException`.
+The actual cause can involve ACLs, OS user account privileges, protected directories, locks held by another program, or provider behavior. Sometimes a provider throws a general `FileSystemException` with a `reason` instead of `AccessDeniedException`.
 
-Đừng suy ra rằng:
+Do not assume:
 
-- Tệp chắc chắn tồn tại, chỉ vì nhận lỗi truy cập.
-- Người dùng ứng dụng chắc chắn thiếu quyền theo logic nghiệp vụ.
-- Chỉ cần chạy lại với đặc quyền quản trị là cách giải quyết phù hợp.
-- Có thể đưa nguyên đường dẫn máy chủ vào thông báo cho người dùng.
+- The file definitely exists merely because access was denied.
+- The application user definitely lacks business-level permissions.
+- Re-running with administrator privileges is the proper fix.
+- Raw server paths can be included in user-facing error messages.
 
-Một hướng xử lý thường hữu ích là ghi nhận operation, loại ngoại lệ, môi trường/quyền được cấu hình, rồi cung cấp hướng dẫn hoặc mã lỗi ổn định. Không cần cố tái tạo một `AccessDeniedException` bằng cách sửa quyền thư mục trong unit test chạy trên mọi OS: test như vậy dễ không ổn định trên CI hoặc tài khoản có đặc quyền khác nhau.
+A helpful approach is recording operation, exception type, environment/permission configuration, and then returning user guidance or a stable error code. Avoid trying to force `AccessDeniedException` by mutating directory permissions in cross-OS unit tests: such tests are brittle across CI runners and privileged accounts.
 
-## 9. Các ngoại lệ chuyên biệt khác đáng biết
+## 9. Other Specialized Exceptions Worth Knowing
 
 ### 9.1. `NotDirectoryException`
 
-Khi một thao tác cần một đường dẫn hoặc thành phần là **thư mục**, nhưng đối tượng thực tế không phải thư mục, provider có thể ném `NotDirectoryException`.
+When an operation requires a path or component to be a **directory**, yet the actual object is not a directory, the provider may throw `NotDirectoryException`.
 
-Ví dụ ứng dụng muốn truy cập `data/file.txt/child.bin`, trong khi `data/file.txt` là tệp thường, không phải thư mục. Đây không phải cùng vấn đề với một tệp đầu vào đơn thuần bị thiếu. Không phải mọi provider đều bắt buộc phân biệt bằng cùng subclass; vẫn cần nhánh `IOException` dự phòng.
+For example, the application attempts to access `data/file.txt/child.bin` while `data/file.txt` is a regular file, not a directory. This is distinct from a plain missing input file. Not every provider is required to distinguish it with the exact same subclass; keep a fallback `IOException` branch.
 
 ### 9.2. `FileSystemLoopException`
 
-Khi duyệt cây thư mục và **theo symbolic link**, có thể gặp vòng liên kết. Các API như `Files.walkFileTree` với `FileVisitOption.FOLLOW_LINKS` có thể cung cấp lỗi liên quan `FileSystemLoopException` cho bước duyệt thất bại.
+When traversing a directory tree and **following symbolic links**, a link cycle may be encountered. APIs such as `Files.walkFileTree` with `FileVisitOption.FOLLOW_LINKS` can report `FileSystemLoopException` for the failed traversal step.
 
-Không tự viết vòng lặp theo symbolic link mà không có chính sách phát hiện vòng và giới hạn độ sâu. Trong môi trường có đường dẫn không tin cậy, chính sách có theo link hay không phải được xác định trước.
+Never write manual loops following symbolic links without cycle detection and depth limits. In environments with untrusted paths, decide in advance whether links are followed at all.
 
 ### 9.3. `AtomicMoveNotSupportedException`
 
-Khi yêu cầu một thao tác di chuyển **nguyên tử** qua:
+When requesting an **atomic** move via:
 
 ```java
 Files.move(source, destination,
         java.nio.file.StandardCopyOption.ATOMIC_MOVE);
 ```
 
-nếu provider không thể thực hiện di chuyển nguyên tử theo hợp đồng, có thể ném `AtomicMoveNotSupportedException`.
+if the provider cannot perform an atomic move per contract, it can throw `AtomicMoveNotSupportedException`.
 
-Điều đó **khác** việc file đích trùng tên, source bị thiếu hoặc quyền bị từ chối. Nếu ứng dụng cần bảo đảm nguyên tử để tránh trạng thái nửa chừng, không được âm thầm fallback sang di chuyển không nguyên tử chỉ để cho chương trình chạy tiếp. Hãy xác định rõ chính sách fallback, kiểm chứng môi trường triển khai và xử lý thất bại.
+This **differs** from target name collisions, missing source, or denied permissions. If the application requires atomicity to prevent partial states, never silently fall back to a non-atomic move just to keep running. Define the fallback policy explicitly, verify deployment environments, and handle failures.
 
-### 9.4. `FileSystemException` tổng quát
+### 9.4. General `FileSystemException`
 
-Có những lỗi không được biểu diễn bằng một subclass chuyên biệt hoặc provider không thể cung cấp nguyên nhân cụ thể. Khi đó `FileSystemException` chung vẫn có thể mang `file`, `otherFile` và `reason`. Một nhánh `catch (FileSystemException ex)` sau các lớp chuyên biệt có thể ghi nhận thông tin bổ sung, nhưng **vẫn không nên phân tích text `getReason()` để quyết định logic nghiệp vụ cứng**.
+Some errors are not represented by a specialized subclass, or the provider cannot supply a specific reason. A general `FileSystemException` can still carry `file`, `otherFile`, and `reason`. A `catch (FileSystemException ex)` branch after specific subclasses can log additional details, while **still avoiding parsing `getReason()` text for hard business logic**.
 
-## 10. `InvalidPathException`: lỗi phân tích tên, không phải lỗi đọc file
+## 10. `InvalidPathException`: Name Parsing Error, Not a File-Read Error
 
-`InvalidPathException` không kế thừa `IOException`. Nó xảy ra khi chuỗi không thể chuyển thành đường dẫn theo quy tắc `FileSystem`:
+`InvalidPathException` does not extend `IOException`. It occurs when a string cannot be converted to a path under `FileSystem` rules:
 
 ```java
 import java.nio.file.InvalidPathException;
@@ -343,21 +343,21 @@ try {
 }
 ```
 
-Đây là đoạn minh họa chạy với file system mặc định phổ biến, nơi ký tự NUL không hợp lệ trong tên đường dẫn. Provider khác có thể có quy tắc phân tích khác. `Path.of` có từ **Java 11**; việc tạo `Path` qua `Paths.get` từ Java 7 cũng có thể gặp `InvalidPathException`.
+This illustrative snippet runs on typical default file systems where the NUL character is illegal in path names. Other providers may have different parsing rules. `Path.of` was added in **Java 11**; creating a `Path` via `Paths.get` from Java 7 can likewise throw `InvalidPathException`.
 
-`InvalidPathException` có các thông tin như `getInput()`, `getReason()` và `getIndex()`, khác với `FileSystemException.getFile/getOtherFile`. `getIndex()` có thể bằng `-1` nếu không có vị trí lỗi cụ thể.
+`InvalidPathException` exposes `getInput()`, `getReason()`, and `getIndex()`, unlike `FileSystemException.getFile/getOtherFile`. `getIndex()` can be `-1` if no specific error index is available.
 
-**Không chỉ catch `IOException` rồi nghĩ mọi lỗi đường dẫn đã được xử lý.** Nếu ứng dụng nhận tên đường dẫn từ API bên ngoài, hãy có ranh giới xác thực/catch `InvalidPathException` phù hợp. Khi báo lỗi công khai, không in nguyên `getInput()` nếu chuỗi có thể chứa dữ liệu nhạy cảm hoặc ký tự điều khiển gây hỏng log.
+**Do not catch only `IOException` and think all path errors are covered.** If the application accepts path strings from external APIs, place proper validation/`InvalidPathException` handling at the input boundary. In public error responses, do not echo raw `getInput()`, as it may contain sensitive data or control characters that corrupt logs.
 
-### Một số lỗi không phải `IOException`
+### Some Non-`IOException` Errors
 
-Tùy API/đối số, cũng có thể gặp `IllegalArgumentException`, `UnsupportedOperationException` hoặc loại unchecked khác. Ví dụ một option không được provider hỗ trợ có thể dẫn đến lỗi khác với lỗi thiếu file. **Không nên viết `catch (Exception)` bao trùm mọi lỗi rồi tự chuyển tất cả thành “file not found”.**
+Depending on APIs/arguments, `IllegalArgumentException`, `UnsupportedOperationException`, or other unchecked errors may also occur. For example, an option unsupported by a provider can raise a different error from a missing file. **Never write an overarching `catch (Exception)` and translate everything into "file not found".**
 
-## 11. Cách viết `catch` đúng thứ tự và giữ nguyên cause
+## 11. Ordering `catch` Blocks Properly and Preserving `cause`
 
-Vì `NoSuchFileException`, `FileAlreadyExistsException` và `AccessDeniedException` là các lớp con của `FileSystemException`, còn `FileSystemException` là con của `IOException`, nhánh `catch` phải đi **từ cụ thể đến tổng quát**.
+Because `NoSuchFileException`, `FileAlreadyExistsException`, and `AccessDeniedException` are subclasses of `FileSystemException`, which in turn extends `IOException`, `catch` blocks must go **from most specific to most general**.
 
-Ví dụ phương thức đọc bắt buộc:
+Example of a required-read helper:
 
 ```java
 import java.io.IOException;
@@ -384,27 +384,27 @@ static byte[] loadRequired(Path path) throws IOException {
 }
 ```
 
-Đây là **phương thức cần đặt trong một lớp**. Những loại `IOException` không nằm trong các nhánh trên vẫn được truyền ra vì phương thức khai báo `throws IOException`. Mã không ép mọi nguyên nhân về một loại lỗi duy nhất.
+This is a **method to place inside a class**. Any `IOException` types outside those branches still propagate because the method declares `throws IOException`. The code avoids collapsing all causes into one generic error type.
 
-### Vì sao phải đặt `catch(IOException)` sau các subclass?
+### Why Must `catch(IOException)` Follow Subclasses?
 
-Đoạn sau là **ví dụ cố ý không biên dịch**:
+The following is an **intentionally non-compiling example**:
 
 ```java
 try {
     Files.readAllBytes(path);
 } catch (IOException ex) {
-    // Bắt tất cả IOException trước.
+    // Catches all IOExceptions first.
 } catch (NoSuchFileException ex) {
-    // Không thể tới đây: subclass đã bị catch phía trên bao phủ.
+    // Unreachable: subclass already covered by catch above.
 }
 ```
 
-Với hai lớp có quan hệ cha–con, compiler từ chối nhánh catch con không thể đạt tới. Trong mã thực tế, có thể dùng nhiều nhánh subclass trước một nhánh `catch(IOException ex)` cuối, hoặc để `throws IOException` truyền lên tầng gọi nếu tầng hiện tại không thể xử lý tốt.
+For two classes in a parent–child relationship, the compiler rejects unreachable child catch clauses. In real code, place multiple specific subclass branches before a final `catch(IOException ex)`, or declare `throws IOException` to let callers handle it if the current layer cannot recover meaningfully.
 
-### Khi nào dùng multi-catch?
+### When to Use Multi-Catch?
 
-Nếu nhiều lỗi có cùng chính sách, có thể viết:
+When multiple errors share the same handling policy, you can write:
 
 ```java
 try {
@@ -416,11 +416,11 @@ try {
 }
 ```
 
-Đây là đoạn trong phương thức khai báo `throws IOException`, có hai biến `Path` và các import tương ứng. Java cho phép multi-catch giữa các loại không nằm trong quan hệ subtype trực tiếp với nhau. Không được đưa đồng thời `FileSystemException` và `NoSuchFileException` vào **cùng một multi-catch**, vì một loại là lớp cha của loại kia.
+This snippet is inside a method declaring `throws IOException` with two `Path` variables and matching imports. Java allows multi-catch among types not in a direct subtype relationship with each other. You cannot place both `FileSystemException` and `NoSuchFileException` in **the same multi-catch**, because one is the superclass of the other.
 
-### Đừng làm mất exception gốc
+### Never Drop the Original Exception
 
-Sai về chẩn đoán:
+Wrong for diagnostics:
 
 ```java
 catch (IOException ex) {
@@ -428,7 +428,7 @@ catch (IOException ex) {
 }
 ```
 
-Cách này bỏ mất **cause**. Khi cần chuyển tầng lỗi, giữ nguyên chuỗi nguyên nhân:
+This drops the **`cause`**. When translating error layers, preserve the causal chain:
 
 ```java
 catch (IOException ex) {
@@ -436,51 +436,51 @@ catch (IOException ex) {
 }
 ```
 
-Trong hai snippet trên, khối `catch` là minh họa nằm trong một cấu trúc `try` hợp lệ. Ở tầng ứng dụng, việc chọn checked hay unchecked, và nội dung thông điệp, phải theo hợp đồng API. Nếu không cần chuyển đổi loại lỗi, **rethrow ngoại lệ gốc** có thể giữ thông tin chuyên biệt tốt hơn.
+In both snippets above, the `catch` block is an illustration inside a valid `try` construct. At application boundaries, whether to throw checked or unchecked exceptions and what message to use must follow the API contract. If type conversion is unnecessary, **rethrowing the original exception** preserves specialized metadata better.
 
-## 12. Thông tin đường dẫn và bảo mật log
+## 12. Path Information and Log Security
 
-Một ngoại lệ có thể chứa:
+An exception may contain:
 
-- Tên thư mục home, tên tài khoản hệ điều hành hoặc vùng mount nội bộ.
-- Đường dẫn mạng/UNC, tên máy chủ hoặc thư mục được bảo vệ.
-- Tên file do người dùng cung cấp, có thể chứa ký tự điều khiển hoặc dữ liệu riêng tư.
-- Lý do từ provider, có thể mang chi tiết của hệ thống triển khai.
+- Home directory names, OS usernames, or internal mount paths.
+- Network/UNC paths, hostnames, or protected directories.
+- User-supplied filenames containing control characters or private info.
+- Provider reasons exposing deployment system details.
 
-Do đó, có hai nhóm người cần thông tin khác nhau:
+Therefore, two audiences need different information:
 
-| Người nhận | Nên cung cấp | Cần tránh |
+| Audience | What to Provide | What to Avoid |
 | --- | --- | --- |
-| Người dùng cuối | Mô tả hành động thất bại, nguyên nhân ở mức phù hợp, mã lỗi có thể tra cứu | Toàn bộ absolute path của server, stack trace, chi tiết hệ thống |
-| Log kỹ thuật có kiểm soát | Loại exception, operation, correlation ID, nguồn/đích đã được lọc, cause, thời điểm | Log đầu vào chưa escape hoặc chứa bí mật ở nơi không phân quyền |
-| Hệ thống giám sát | Loại lỗi và nhóm operation có cấu trúc, tỷ lệ lỗi, môi trường | Dùng chuỗi `getMessage()` làm khóa metric không ổn định |
-| Test tự động | Class ngoại lệ, trạng thái file trước/sau, giá trị getter phù hợp | So khớp nguyên thông báo lỗi phụ thuộc OS/ngôn ngữ |
+| End user | Description of failed action, high-level reason, lookup error code | Full server absolute paths, stack traces, internal system details |
+| Access-controlled technical logs | Exception class, operation, correlation ID, redacted source/target, cause, timestamp | Logging unescaped user input or secrets in unrestricted locations |
+| Monitoring systems | Structured error class and operation group, error rate, environment | Using unstable `getMessage()` strings as metric keys |
+| Automated tests | Exception class, pre/post file state, relevant getter values | Exact matching on OS/locale-dependent error strings |
 
-### Mẫu suy nghĩ theo ngữ cảnh thao tác
+### Operation-Context Thinking Pattern
 
-Với một thao tác:
+For an operation:
 
 ```java
 Files.copy(source, destination);
 ```
 
-hãy giữ riêng **operation = COPY**, đường dẫn do ứng dụng đã xác định, rồi khi có lỗi xem:
+keep **`operation = COPY`** and application-resolved paths separately, then upon failure inspect:
 
-- `ex.getClass().getSimpleName()` — loại lỗi, có giá trị phân loại.
-- `ex.getFile()` — có đường dẫn liên quan không?
-- `ex.getOtherFile()` — có một đường dẫn thứ hai không?
-- `ex.getReason()` — có giải thích phụ thuộc provider không?
-- `ex.getCause()` và các suppressed exceptions nếu có — có lỗi gốc khác không?
+- `ex.getClass().getSimpleName()` — exception type, useful for classification.
+- `ex.getFile()` — is there an associated path?
+- `ex.getOtherFile()` — is there a second path?
+- `ex.getReason()` — is there a provider-specific explanation?
+- `ex.getCause()` and suppressed exceptions if any — is there another underlying error?
 
-**Không tự kết luận** rằng chỉ một chuỗi `getMessage()` là đủ cho mọi công cụ điều tra. Trong mã production, log nên có request ID, operation, trạng thái nghiệp vụ và chính sách che dữ liệu; nhưng đừng tạo thêm log trùng lặp ở mọi tầng khi lỗi đã được ghi rõ ở boundary.
+**Do not conclude** that a single `getMessage()` string suffices for all diagnostics. In production code, logs should carry request ID, operation, business state, and redaction policies; avoid duplicating identical logs at every layer once an error is logged cleanly at the boundary.
 
-### Tên đường dẫn không giống dữ liệu an toàn để hiển thị
+### Path Names Are Not Automatically Safe to Display
 
-Nếu chỉ muốn đưa tên cuối cho người dùng, vẫn phải cân nhắc rằng nó có thể do người dùng tự nhập và chứa dữ liệu nhạy cảm. Việc gọi `Path.of(ex.getFile())` để lấy tên cuối chỉ phù hợp khi chuỗi đó là đường dẫn hợp lệ của provider phù hợp và **khác `null`**. Với custom provider, đường dẫn có thể không parse được bởi default `Path.of`; tốt nhất nên lưu một **nhãn tài nguyên đáng tin** của ứng dụng từ trước.
+Even if you only want to show the final filename to users, remember it could be user-supplied and hold sensitive data. Calling `Path.of(ex.getFile())` to extract the filename works only when the string is **non-null** and valid for the default provider. On custom providers, paths might not parse under default `Path.of`; it is safer to retain a **trusted application resource label** beforehand.
 
-## 13. Đọc/ghi bằng stream: lỗi có thể xảy ra muộn
+## 13. Reading/Writing with Streams: Errors Can Happen Late
 
-Không phải lỗi luôn xảy ra tại dòng mở tệp. Với:
+Errors do not always happen on the line that opens the file. With:
 
 ```java
 try (var input = Files.newInputStream(path)) {
@@ -492,17 +492,17 @@ try (var input = Files.newInputStream(path)) {
 }
 ```
 
-đây là đoạn minh họa trong phương thức khai báo `throws IOException`; `consume` là hàm của ứng dụng cần tự định nghĩa. Ngoại lệ có thể xuất hiện khi **mở**, **đọc một lượt sau đó**, hoặc **đóng stream**. Nếu đã xử lý một phần dữ liệu, caller cần biết liệu có phải hủy kết quả trung gian hoặc đánh dấu tác vụ thất bại.
+this is an illustrative snippet inside a method declaring `throws IOException`; `consume` is an application method to define. An exception can occur when **opening**, **reading a later chunk**, or **closing the stream**. If partial data has already been processed, the caller must know whether to discard intermediate results or mark the task failed.
 
-### `try-with-resources` và lỗi khi đóng
+### `try-with-resources` and Errors During Close
 
-`try-with-resources` tự gọi `close()`, kể cả khi thân `try` ném lỗi. Nếu có lỗi chính trong thân và lỗi lúc đóng tài nguyên, Java thường giữ lỗi đóng dưới dạng **suppressed exception** của lỗi chính, có thể kiểm tra bằng `ex.getSuppressed()`. Điều này giúp không đánh mất toàn bộ ngữ cảnh của lỗi đóng.
+`try-with-resources` invokes `close()` automatically even when the `try` body throws an exception. If both the body and resource closing fail, Java preserves the close failure as a **suppressed exception** on the primary error, inspectable via `ex.getSuppressed()`. This prevents silently losing close-failure diagnostics.
 
-Không chỉ bắt `IOException`, in “đã đóng” rồi coi nội dung đã ghi chắc chắn hoàn tất. Với `OutputStream` có buffer, lỗi có thể xuất hiện trong lúc flush/close; file đích có thể mới chứa **một phần byte**. Đối với file quan trọng cần chính sách ghi file tạm, kiểm tra kết quả và thay thế phù hợp.
+Never just catch `IOException`, print "closed", and assume written contents are complete. With buffered `OutputStream`s, errors can surface during flush/close; the target file may hold only **partial bytes**. For critical files, use a temp-file, verify, and replace workflow.
 
-### `UncheckedIOException` trong API lazy
+### `UncheckedIOException` in Lazy APIs
 
-Một số API trả stream, ví dụ `Files.lines` hoặc `Files.walk`, có thể phát sinh `UncheckedIOException` trong quá trình xử lý **sau khi đã tạo stream**:
+Some stream-returning APIs, such as `Files.lines` or `Files.walk`, can raise `UncheckedIOException` during processing **after the stream has been created**:
 
 ```java
 import java.io.UncheckedIOException;
@@ -519,25 +519,25 @@ static long countLines(Path path) throws java.io.IOException {
 }
 ```
 
-Đây là **phương thức Java để đặt trong một lớp**. `UncheckedIOException.getCause()` trả một `IOException`. Trong ứng dụng thật, cần biết I/O đã thực hiện đến đâu trước khi lỗi xảy ra. Không để stream `Files.lines` hoặc `Files.walk` mở mà không có cơ chế đóng; chúng có thể giữ tài nguyên hệ thống tệp.
+This is a **Java method to place inside a class**. `UncheckedIOException.getCause()` returns an `IOException`. In real applications, account for how much I/O occurred before the failure. Never leave `Files.lines` or `Files.walk` streams unclosed; they hold open file-system resources.
 
-**Phân biệt:** `InvalidPathException` là unchecked vì **cú pháp đường dẫn không hợp lệ**; `UncheckedIOException` là unchecked wrapper cho **lỗi I/O thật**. Hai loại không nên được chuyển thành cùng thông báo “file không tồn tại” khi chưa xem nguyên nhân.
+**Distinction:** `InvalidPathException` is unchecked due to **invalid path syntax**; `UncheckedIOException` is an unchecked wrapper for a **real I/O error**. Never translate both into the same "file does not exist" message without inspecting the cause.
 
-## 14. Chương trình Java 17+ độc lập: kiểm thử các lỗi cụ thể và metadata
+## 14. Standalone Java 17+ Program: Testing Specific Errors and Metadata
 
-Ví dụ dưới đây tạo một thư mục tạm, chủ động dựng những tình huống **có thể tái lập**:
+The following example creates a temporary directory and intentionally triggers **reproducible** scenarios:
 
-1. Đọc một tệp `missing.txt` chưa tồn tại → `NoSuchFileException`.
-2. Tạo lại `existing.txt` đã tồn tại → `FileAlreadyExistsException`.
-3. Xóa thư mục vẫn còn `existing.txt` → `DirectoryNotEmptyException`.
-4. Gọi `deleteIfExists` trên tệp thiếu → trả `false` thay vì ném lỗi không tồn tại.
-5. Tạo `FileSystemException` minh họa để đọc `getFile/getOtherFile/getReason` không phụ thuộc hệ điều hành.
-6. Thử tạo `Path` chứa ký tự NUL → `InvalidPathException` trên provider mặc định thông thường.
-7. Dọn tệp/thư mục mẫu sau khi kiểm thử.
+1. Reading a missing `missing.txt` → `NoSuchFileException`.
+2. Re-creating an existing `existing.txt` → `FileAlreadyExistsException`.
+3. Deleting a directory still holding `existing.txt` → `DirectoryNotEmptyException`.
+4. Calling `deleteIfExists` on a missing file → returns `false` instead of throwing.
+5. Constructing an illustrative `FileSystemException` to read `getFile/getOtherFile/getReason` independently of OS.
+6. Attempting to construct a `Path` containing NUL → `InvalidPathException` on typical default providers.
+7. Cleaning up sample files/directory after testing.
 
-Các tình huống này đã được kiểm thử với **JDK 17**. Ta cố ý **không ép hệ điều hành tạo `AccessDeniedException` bằng cách chỉnh quyền**, vì kết quả phụ thuộc đặc quyền CI, Windows/Linux và provider.
+These scenarios were tested on **JDK 17**. We intentionally **do not force the OS to raise `AccessDeniedException` by modifying permissions**, because results depend on CI privileges, Windows/Linux differences, and providers.
 
-Tạo tệp **`FilesFailureDemo.java`**:
+Create file **`FilesFailureDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -627,14 +627,14 @@ public final class FilesFailureDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 FilesFailureDemo.java
 java FilesFailureDemo
 ```
 
-**Stdout đã kiểm chứng trên hệ thống tệp mặc định Windows với Java 17:**
+**Verified stdout on Windows default file system with Java 17:**
 
 ```text
 read = NoSuchFileException
@@ -650,38 +650,38 @@ parse = InvalidPathException
 cleanup = done
 ```
 
-### 14.1. Những điều đã được kiểm chứng
+### 14.1. What Was Verified
 
-- `NoSuchFileException` có `getFile()` trỏ tới đường dẫn liên quan; mã chỉ hiển thị **tên cuối** từ đường dẫn của provider mặc định.
-- `Files.createFile(existing)` thất bại với loại `FileAlreadyExistsException`, chứ không âm thầm ghi đè.
-- `Files.delete(dir)` không xóa đệ quy; thư mục còn file gây `DirectoryNotEmptyException`.
-- `Files.deleteIfExists(missing)` trả `false` khi tệp không tồn tại.
-- `FileSystemException` được tạo **chủ đích** với cả hai đường dẫn và lý do, nên ba getter trả đúng chuỗi đã cung cấp.
-- `InvalidPathException` là lỗi của việc tạo giá trị `Path` chứa NUL, xuất hiện trước mọi lần mở file.
-- `finally` thử xóa các đối tượng tạm bất kể một bước trong `try` thành công hay thất bại.
+- `NoSuchFileException` populates `getFile()` pointing to the relevant path; the code prints only the **final filename** from the default provider's path.
+- `Files.createFile(existing)` fails with `FileAlreadyExistsException`, rather than silently overwriting.
+- `Files.delete(dir)` does not delete recursively; a directory still holding a file throws `DirectoryNotEmptyException`.
+- `Files.deleteIfExists(missing)` returns `false` when the file does not exist.
+- `FileSystemException` was **explicitly** constructed with both paths and a reason, so all three getters return the supplied strings.
+- `InvalidPathException` is an error constructing a `Path` containing NUL, occurring prior to any file open.
+- `finally` attempts to delete temporary entries regardless of whether steps in `try` succeeded or failed.
 
-### 14.2. Giới hạn của ví dụ
+### 14.2. Limitations of the Example
 
-Không coi các chuỗi thông báo lỗi hoặc việc provider chọn một subclass là **cam kết xuyên mọi hệ điều hành**. Với file system/provider khác, một thao tác có thể ném `IOException` tổng quát hay một ngoại lệ chuyên biệt khác. Vì thế code production phải có nhánh dự phòng và test môi trường đang triển khai.
+Do not treat error message strings or a provider's choice of subclass as a **cross-OS guarantee**. On another file system/provider, an operation might throw a general `IOException` or another specific exception. Production code must therefore have fallback branches and tests against deployment environments.
 
-Đoạn kiểm tra `InvalidPathException` sử dụng ký tự NUL, bị từ chối trên các file system mặc định thông thường. Với custom provider có quy tắc khác, không được lấy ví dụ này làm điều kiện tuyệt đối cho mọi provider.
+The `InvalidPathException` check uses NUL, which is rejected on common default file systems. On custom providers with different rules, do not treat this example as an absolute condition for every provider.
 
-Thư mục tạm yêu cầu quyền tạo/xóa file. Nếu ổ đĩa đầy, bị chặn quyền hoặc có tác nhân ngoài can thiệp, chương trình có thể thất bại vì môi trường; đây không phải khác biệt của luật kế thừa exception.
+The temp directory requires permissions to create/delete files. If disk is full, permissions are blocked, or external actors interfere, the program can fail due to environment issues rather than differences in exception inheritance rules.
 
-## 15. Thiết kế kiểm thử thất bại không phụ thuộc message của hệ điều hành
+## 15. Designing Failure Tests Without Depending on OS Messages
 
-### 15.1. Kiểm tra class ngoại lệ thay vì khớp chuỗi lỗi
+### 15.1. Check Exception Class Rather Than Matching Error Strings
 
-Không viết unit test kiểu:
+Do not write unit tests like:
 
 ```java
-// Không ổn định trên mọi nền tảng:
+// Unstable across platforms:
 assertTrue(ex.getMessage().contains("No such file or directory"));
 ```
 
-Đây là mã giả phong cách unit test, cần framework để chạy. Trên Windows, Linux hoặc provider khác, message có thể thay đổi hoặc không chứa tiếng Anh đúng như mong đợi.
+This is unit-test-style pseudocode requiring a test framework to run. Across Windows, Linux, or different providers, messages vary or may not contain the expected English wording.
 
-Thay vào đó, khi contract môi trường kiểm thử phù hợp:
+Instead, when the test environment contract matches:
 
 ```java
 try {
@@ -694,114 +694,114 @@ try {
 }
 ```
 
-Đây là đoạn cần đặt trong phương thức khai báo `throws IOException`, có biến `missing` kiểu `Path`. Nó test **loại lỗi và metadata có liên quan**, không cần dựa vào chuỗi message.
+This snippet belongs inside a method declaring `throws IOException`, with `Path missing`. It tests **the exception type and relevant metadata** without relying on message strings.
 
-Với ứng dụng chạy trên nhiều provider, có thể tách **integration tests theo provider** và kiểm tra lớp `IOException` dự phòng, thay vì buộc một provider bất kỳ phải cung cấp đúng cùng một subclass.
+For applications running across multiple providers, separate **per-provider integration tests** and check the fallback `IOException` class instead of forcing arbitrary providers to emit the exact same subclass.
 
-### 15.2. Bảng ca kiểm thử đề xuất
+### 15.2. Recommended Test Case Table
 
-| Thao tác | Chuẩn bị tình huống | Kỳ vọng trọng tâm |
+| Operation | Scenario Setup | Core Expectation |
 | --- | --- | --- |
-| `readAllBytes` trên tệp thiếu | Đảm bảo target chưa có trong thư mục tạm | Không đọc được; provider mặc định thường `NoSuchFileException` |
-| `createFile` khi target đã có | Tạo một file trước | `FileAlreadyExistsException` ở provider phù hợp, không ghi đè |
-| `delete` thư mục không rỗng | Tạo file con | `DirectoryNotEmptyException` thường gặp |
-| `deleteIfExists` trên tệp thiếu | Target chưa tồn tại | Trả `false` |
-| `CREATE_NEW` trên target đã có | Tạo target trước | Thao tác tạo bị từ chối |
-| `Path.of` với input bất hợp lệ | Chuỗi có NUL trên default provider | `InvalidPathException`, không phải `IOException` |
-| Đọc/ghi không đủ quyền | Test fixture/quyền kiểm soát được | `AccessDeniedException` hoặc lỗi provider phù hợp |
-| Copy/move liên quan hai đường dẫn | Kiểm soát nguồn và đích | Theo dõi operation, path context; `getOtherFile` có thể `null` |
-| `ATOMIC_MOVE` ở provider không hỗ trợ | Integration test trên môi trường phù hợp | `AtomicMoveNotSupportedException` |
-| Duyệt symlink vòng | Fixture link có thể tạo và provider theo link | Kiểm tra báo lỗi vòng/visitor callback, không treo |
+| `readAllBytes` on missing file | Ensure target does not exist in temp dir | Cannot read; default provider usually throws `NoSuchFileException` |
+| `createFile` when target exists | Create a file beforehand | `FileAlreadyExistsException` on supporting providers, no overwrite |
+| `delete` non-empty directory | Create a child file | `DirectoryNotEmptyException` commonly thrown |
+| `deleteIfExists` on missing file | Target does not exist | Returns `false` |
+| `CREATE_NEW` on existing target | Create target beforehand | Creation is rejected |
+| `Path.of` with invalid input | String containing NUL on default provider | `InvalidPathException`, not `IOException` |
+| Read/write without permission | Controlled test fixture/permissions | `AccessDeniedException` or appropriate provider error |
+| Copy/move involving two paths | Control source and target | Track operation, path context; `getOtherFile` may be `null` |
+| `ATOMIC_MOVE` on unsupported provider | Integration test in suitable environment | `AtomicMoveNotSupportedException` |
+| Traversing symlink cycle | Fixture where links can be created and provider follows links | Verify cycle error/visitor callback without hanging |
 
-**Cẩn trọng:** Đừng sửa ACL hoặc tạo/xóa cây thư mục ngoài khu vực tạm chỉ để ép một ngoại lệ trong CI. Tình huống quyền, lock, mạng và symlink nên được test riêng trong môi trường cho phép, không cần làm chương trình minh họa phá dữ liệu.
+**Caution:** Never alter ACLs or create/delete directory trees outside temporary areas just to force an exception in CI. Permission, lock, network, and symlink scenarios should be tested separately in authorized environments, without making demo programs destructive.
 
-### 15.3. Test phải xác minh trạng thái sau lỗi
+### 15.3. Tests Must Verify Post-Failure State
 
-Chỉ test tên ngoại lệ chưa đủ. Ví dụ:
+Checking just the exception name is not enough. For example:
 
-- Sau `FileAlreadyExistsException`, tệp cũ còn đúng nội dung không?
-- Sau copy/ghi bị lỗi giữa chừng, file đích có tồn tại và chứa dữ liệu một phần không?
-- Sau xóa thư mục thất bại, thư mục và các phần tử còn nguyên không?
-- Sau lỗi phân tích `Path`, có tránh được mọi thao tác mở tệp không?
-- Sau xử lý exception, có bảo toàn cause, đường dẫn đã che và correlation ID trong telemetry không?
+- After `FileAlreadyExistsException`, does the old file still hold its exact content?
+- After a mid-copy/mid-write error, does the target file exist with partial data?
+- After failed directory deletion, are the directory and its entries still intact?
+- After a `Path` parsing error, were all file-open operations avoided?
+- After exception handling, are cause, redacted paths, and correlation ID preserved in telemetry?
 
-Bộ test tốt phản ánh **hợp đồng của ứng dụng** về sự an toàn dữ liệu, không chỉ về loại exception.
+Good tests reflect **the application's contract** for data safety, not merely exception types.
 
-## 16. Hướng xử lý phục hồi theo từng lỗi
+## 16. Recovery Strategies by Error Type
 
-Một dịch vụ hoặc công cụ CLI thường có thể gắn một chính sách phục hồi tương ứng:
+A service or CLI tool can generally attach a matching recovery policy:
 
-| Loại lỗi | Có nên retry ngay? | Hành động tốt hơn |
+| Error Type | Should You Retry Immediately? | Better Action |
 | --- | --- | --- |
-| `NoSuchFileException` trên input bắt buộc | Thường không nếu không có producer được chờ | Báo input thiếu; nếu quy trình biết file sẽ đến, dùng lịch chờ có giới hạn |
-| `FileAlreadyExistsException` với `CREATE_NEW` | Không lặp vô hạn cùng tên | Từ chối trùng hoặc tạo tên mới theo hợp đồng |
-| `DirectoryNotEmptyException` | Không tự động xóa toàn bộ dữ liệu | Yêu cầu xử lý nội dung hoặc xác nhận quyền xóa đệ quy |
-| `AccessDeniedException` | Không retry mù quáng | Kiểm tra quyền, người vận hành và cấu hình bảo mật |
-| `AtomicMoveNotSupportedException` | Không retry y nguyên để hy vọng nguyên tử | Quyết định hỗ trợ fallback hay dừng |
-| `InvalidPathException` | Không retry cùng input | Yêu cầu đường dẫn hợp lệ theo provider |
-| `IOException` do lỗi thiết bị/mạng tạm thời | Có thể cân nhắc trong chính sách hạn chế | Giới hạn số lần, backoff, tính idempotent và báo lỗi khi hết hạn |
+| `NoSuchFileException` on required input | Usually no unless waiting for a producer | Report missing input; if workflow expects arrival, use a bounded wait schedule |
+| `FileAlreadyExistsException` with `CREATE_NEW` | Never loop infinitely with the same name | Reject conflict or pick a new name per contract |
+| `DirectoryNotEmptyException` | Never auto-delete all data | Require handling contents or confirming recursive delete authorization |
+| `AccessDeniedException` | Do not retry blindly | Check permissions, operators, and security configuration |
+| `AtomicMoveNotSupportedException` | Do not retry identically hoping for atomicity | Decide between supported fallback or failing |
+| `InvalidPathException` | Do not retry the same input | Require a valid path per provider |
+| `IOException` from transient device/network error | May consider under bounded policy | Cap attempts, backoff, ensure idempotence, fail upon exhaustion |
 
-Một file output được ghi một phần **không nhất thiết an toàn để retry bằng thao tác `APPEND`**: retry có thể làm trùng byte. Khi cần tính idempotent, thường nên tạo file tạm riêng, ghi đầy đủ, xác minh rồi chuyển đổi trạng thái bằng thao tác thích hợp.
+A partially written output file **is not necessarily safe to retry with `APPEND`**: retrying can duplicate bytes. When idempotence is needed, write a separate temporary file, complete and verify it, and transition state via an appropriate operation.
 
-Với các thao tác xóa hoặc thay thế file, phải xác định rõ **đối tượng sở hữu** và tính quan trọng của nội dung trước khi phục hồi tự động. Không biến một lỗi thành hành vi phá dữ liệu.
+For deletion or file-replacement operations, verify **ownership** and content criticality before attempting automatic recovery. Never turn an error into data-destructive behavior.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Confusions
 
-| Sai lầm | Tác hại | Cách sửa |
+| Mistake | Harm | Fix |
 | --- | --- | --- |
-| Chỉ catch `IOException` và in “unknown error” | Mất ngữ cảnh nguyên nhân | Catch lớp cụ thể khi có hành động riêng, giữ fallback |
-| Đặt `catch(IOException)` trước subclass | Nhánh subclass không thể đạt tới | Catch từ cụ thể đến tổng quát |
-| Nhận biết lỗi qua `getMessage().contains(...)` | Phụ thuộc OS/ngôn ngữ/provider | Dùng loại exception và getters |
-| Giả định `getReason()` luôn có nội dung | Có thể `null` | Kiểm tra `null` |
-| Giả định `getOtherFile()` luôn tồn tại khi copy/move | Provider có thể không cung cấp | Ghi thêm context ứng dụng |
-| In raw path và reason cho mọi người dùng | Lộ cấu trúc hệ thống hoặc dữ liệu riêng tư | Phân quyền log và che thông tin |
-| Nghĩ `InvalidPathException` là `IOException` | Catch I/O không bắt được lỗi parse | Bắt riêng ở boundary đầu vào |
-| Cho rằng `deleteIfExists` xóa mọi thư mục kể cả có con | Không xóa đệ quy | Xác định chính sách xóa cây |
-| Xử lý `FileAlreadyExistsException` bằng cách xóa file cũ | Có thể mất dữ liệu hoặc quyền không hợp lệ | Từ chối trùng/tạo tên mới có kiểm soát |
-| Dựa vào `Files.exists` trước `createFile` để tránh trùng | TOCTOU | Sử dụng thao tác tạo mới nguyên tử theo hợp đồng |
-| Nghĩ `AccessDeniedException` luôn có cùng nguyên nhân | Provider, quyền, lock khác nhau | Chẩn đoán theo môi trường |
-| Ép test lỗi quyền bằng cách sửa permission toàn máy | Test không ổn định/nguy hiểm | Dùng fixture và integration test kiểm soát |
-| Xem `toAbsolutePath` là chắc chắn file tồn tại | Chỉ xử lý tên đường dẫn | Kiểm tra I/O thực và xử lý lỗi |
-| Bắt xong không giữ `cause` khi bọc exception | Mất chuỗi điều tra lỗi | Rethrow hoặc truyền exception gốc làm cause |
-| Tin rằng try-with-resources không thể lỗi lúc close | Có thể phát sinh `IOException`/suppressed | Xem lỗi close và chính sách hoàn tất dữ liệu |
-| Retry copy/append không xem file đích đã ghi dở | Có thể tạo dữ liệu trùng/hỏng | Thiết kế atomicity hoặc file tạm |
-| Coi hai `Path` khác chuỗi chắc chắn khác file | Symlink/hard link | Dùng `Files.isSameFile` nếu cần và có điều kiện |
-| Cho rằng lớp exception chuyên biệt được bảo đảm trên mọi provider | Có thể nhận một `IOException` khác | Có nhánh fallback theo hợp đồng |
-| Bắt `Exception` và coi mọi tình huống là thiếu file | Che lỗi lập trình và lỗi input | Phân loại checked/unchecked đúng tầng |
+| Catching only `IOException` and printing "unknown error" | Loses root-cause context | Catch specific classes when distinct actions apply; keep fallback |
+| Placing `catch(IOException)` before subclasses | Subclass branches become unreachable | Catch from specific to general |
+| Detecting errors via `getMessage().contains(...)` | Dependent on OS/locale/provider | Use exception types and getters |
+| Assuming `getReason()` is always non-null | May be `null` | Check for `null` |
+| Assuming `getOtherFile()` is always populated on copy/move | Provider may omit it | Record application context separately |
+| Printing raw paths and reasons to all users | Leaks system structure or private data | Restrict logs and redact details |
+| Thinking `InvalidPathException` is an `IOException` | I/O catch misses parse errors | Catch separately at input boundary |
+| Assuming `deleteIfExists` deletes any directory even with children | Does not delete recursively | Define tree deletion policy explicitly |
+| Handling `FileAlreadyExistsException` by deleting old file | Can destroy data or violate permissions | Reject duplicate or generate new name safely |
+| Relying on `Files.exists` before `createFile` to prevent collisions | TOCTOU | Use atomic creation operations per contract |
+| Thinking `AccessDeniedException` always has one cause | Providers, permissions, and locks differ | Diagnose per environment |
+| Forcing permission errors by modifying system-wide permissions | Unstable/dangerous tests | Use controlled fixtures and integration tests |
+| Treating `toAbsolutePath` as proof the file exists | Operates only on path syntax | Perform actual I/O check and handle errors |
+| Catching and dropping `cause` when wrapping exceptions | Breaks investigation trail | Rethrow or pass original exception as `cause` |
+| Believing try-with-resources cannot fail on close | Can raise `IOException`/suppressed | Account for close failures and data-completion policies |
+| Retrying copy/append without inspecting partially written target | Can duplicate or corrupt data | Design atomicity or temp files |
+| Treating two `Path`s with different strings as different files | Symlinks/hard links | Use `Files.isSameFile` when needed and applicable |
+| Assuming specific subclasses are guaranteed on every provider | May receive another `IOException` | Maintain fallback branches per contract |
+| Catching `Exception` and treating all failures as missing file | Masks programming and input bugs | Separate checked/unchecked handling at proper layers |
 
-## 18. Bài tập tự luyện và đáp án
+## 18. Self-Practice Exercises and Answers
 
-### Bài 1 — Nêu loại ngoại lệ
+### Exercise 1 — Naming the Exception Type
 
-Một chương trình gọi `Files.readAllBytes` trên tệp vừa bị xóa trước đó. Với provider mặc định thông thường, lớp ngoại lệ nào hay xuất hiện?
+A program calls `Files.readAllBytes` on a file deleted just beforehand. On typical default providers, which exception class usually appears?
 
-**Đáp án:** `NoSuchFileException`, một subclass của `FileSystemException` và `IOException`. Cần hiểu provider có thể đưa lỗi khác; dùng nhánh xử lý `IOException` dự phòng.
+**Answer:** `NoSuchFileException`, a subclass of `FileSystemException` and `IOException`. Understand providers may throw another error; keep a fallback `IOException` handler.
 
-### Bài 2 — Vì sao không dựa vào `getMessage()`?
+### Exercise 2 — Why Not Rely on `getMessage()`?
 
-Trong mã production, người viết dùng `ex.getMessage().contains("Permission denied")` để quyết định hiện thông báo “Bạn không có quyền”. Vì sao cách này không ổn?
+In production code, a developer uses `ex.getMessage().contains("Permission denied")` to decide whether to show "You lack permission". Why is this unstable?
 
-**Đáp án:** Message không có hợp đồng cấu trúc ổn định; thay đổi theo OS/ngôn ngữ/provider và có thể lộ đường dẫn. Dùng loại exception cụ thể khi có, lưu context thao tác và quyền nghiệp vụ riêng, phân quyền log kỹ thuật.
+**Answer:** Messages have no stable structural contract; they vary by OS/language/provider and can leak paths. Use specific exception types when available, store operation context and business permissions separately, and protect technical logs.
 
-### Bài 3 — Trường nào có thể thiếu?
+### Exercise 3 — Which Field Might Be Missing?
 
-`FileSystemException` có ba getter `getFile`, `getOtherFile`, `getReason`. Có thể gọi trực tiếp `getReason().trim()` không?
+`FileSystemException` has three getters: `getFile`, `getOtherFile`, `getReason`. Can you call `getReason().trim()` directly?
 
-**Đáp án:** Không nên. `getReason()` có thể `null`; phải kiểm tra trước. Hai getter đường dẫn cũng có thể `null`. Thông tin trả về là chuỗi, không phải `Path`.
+**Answer:** No. `getReason()` can be `null`; check first. The two path getters can also be `null`. Returned values are strings, not `Path` objects.
 
-### Bài 4 — Trùng file đích
+### Exercise 4 — Target File Collision
 
-Ứng dụng cần tạo một báo cáo mới và không được ghi đè tên đã có. Nên gọi `Files.exists` rồi `Files.write` không option, hay dùng `CREATE_NEW`?
+An application needs to create a new report without overwriting an existing name. Should it call `Files.exists` then `Files.write` without options, or use `CREATE_NEW`?
 
-**Đáp án:** Dùng `CREATE_NEW` với thao tác ghi/tạo phù hợp. Kiểm tra tồn tại trước rồi ghi không option dễ gặp race và có thể truncate tệp cũ.
+**Answer:** Use `CREATE_NEW` with the appropriate write/create call. Checking existence first and writing without options risks a race and can truncate the existing file.
 
-### Bài 5 — Thư mục không rỗng
+### Exercise 5 — Non-Empty Directory
 
-`Files.deleteIfExists(dir)` được gọi trên một thư mục đang chứa file. Có chắc trả `true` không?
+`Files.deleteIfExists(dir)` is called on a directory holding files. Will it definitely return `true`?
 
-**Đáp án:** Không. Nó có thể ném `DirectoryNotEmptyException`; `deleteIfExists` chỉ làm cho trường hợp đường dẫn không tồn tại trở thành một kết quả bình thường. Nó không tự động xóa đệ quy.
+**Answer:** No. It can throw `DirectoryNotEmptyException`; `deleteIfExists` only makes an absent path a normal return case. It does not delete recursively.
 
-### Bài 6 — Thứ tự catch
+### Exercise 6 — Catch Order
 
 ```java
 try {
@@ -813,60 +813,60 @@ try {
 }
 ```
 
-**Câu hỏi:** Có biên dịch không?
+**Question:** Does this compile?
 
-**Đáp án:** Không: nhánh `catch(FileSystemException)` không thể đạt tới vì `IOException` phía trước đã bao phủ nó. Hãy đặt `FileSystemException` và các subclass chuyên biệt trước `IOException`.
+**Answer:** No: the `catch(FileSystemException)` branch is unreachable because the preceding `IOException` covers it. Place `FileSystemException` and specialized subclasses before `IOException`.
 
-### Bài 7 — Lỗi phân tích path
+### Exercise 7 — Path Parsing Error
 
-`Path.of(String.valueOf((char)0))` tạo một `InvalidPathException` trên provider mặc định thông thường. `catch(IOException)` có bắt được không?
+`Path.of(String.valueOf((char)0))` throws `InvalidPathException` on typical default providers. Will `catch(IOException)` catch it?
 
-**Đáp án:** Không. `InvalidPathException` là unchecked exception và không kế thừa `IOException`. Cần catch riêng tại ranh giới nhận chuỗi đường dẫn nếu ứng dụng muốn đưa thông báo đầu vào không hợp lệ.
+**Answer:** No. `InvalidPathException` is an unchecked exception and does not extend `IOException`. Catch it separately at the path-string input boundary if the application wants to report invalid input.
 
-### Bài 8 — Xem hai đường dẫn trong lỗi
+### Exercise 8 — Reading Two Paths in an Error
 
-Một tác vụ `Files.move(source,destination)` thất bại và nhận `FileSystemException`. Có nên suy ra `getFile()` luôn là `source` và `getOtherFile()` luôn là `destination` không?
+`Files.move(source,destination)` fails with `FileSystemException`. Should you assume `getFile()` is always `source` and `getOtherFile()` is always `destination`?
 
-**Đáp án:** Không nên giả định cứng cho mọi provider và loại lỗi. Hãy lưu **ngữ cảnh operation, source, destination** do ứng dụng biết, sau đó bổ sung những trường có thực từ ngoại lệ. Chú ý che đường dẫn trong log và thông báo công khai.
+**Answer:** Do not assume that rigidly across all providers and error types. Store the application-known **`operation`, `source`, `destination` context**, then attach whichever exception fields are populated. Remember to redact paths in logs and public messages.
 
-### Bài 9 — Lỗi khi đóng stream
+### Exercise 9 — Error Closing a Stream
 
-Một stream bị lỗi khi đọc, sau đó `close()` cũng thất bại. Cần điều tra gì?
+A stream fails while reading, and then `close()` also fails. What should be investigated?
 
-**Đáp án:** Giữ ngoại lệ chính, kiểm tra `getSuppressed()` khi dùng `try-with-resources` và xem dữ liệu đã xử lý đến đâu. Không chỉ in một thông điệp “file error” rồi coi kết quả ghi là nguyên vẹn.
+**Answer:** Preserve the primary exception, inspect `getSuppressed()` when using `try-with-resources`, and determine how much data was processed. Do not just print "file error" and assume written results are intact.
 
-### Bài 10 — Có nên retry mọi `IOException`?
+### Exercise 10 — Should You Retry Every `IOException`?
 
-Một thao tác append thất bại sau khi đã ghi một số byte. Hệ thống định lặp lại toàn bộ append ngay lập tức.
+An append operation fails after writing some bytes. The system plans to immediately repeat the entire append.
 
-**Đáp án:** Không an toàn nếu chưa biết trạng thái đích và tính idempotent. Retry có thể làm trùng dữ liệu. Cần cơ chế xác minh, file tạm, ranh giới record, transaction logic hoặc thiết kế phục hồi theo nghiệp vụ.
+**Answer:** Unsafe without knowing target state and idempotence. Retrying can duplicate data. Use verification, temp files, record boundaries, logical transactions, or business-driven recovery.
 
-### Bài 11 — `FileAlreadyExistsException` và xóa dữ liệu
+### Exercise 11 — `FileAlreadyExistsException` and Deleting Data
 
-Nếu `CREATE_NEW` báo trùng tên, tại sao không nên xóa ngay file hiện có rồi thử tạo lại?
+If `CREATE_NEW` reports a name collision, why shouldn't you immediately delete the existing file and retry creating?
 
-**Đáp án:** File cũ có thể là dữ liệu của một tác vụ khác, tài liệu quan trọng hoặc kết quả của thao tác đồng thời. Loại ngoại lệ chỉ cho biết xung đột; nó không cấp quyền hay yêu cầu xóa. Chính sách xử lý phải do ứng dụng và quyền sở hữu quyết định.
+**Answer:** The existing file may be data from another task, an important document, or the output of a concurrent operation. The exception type merely signals conflict; it grants neither permission nor a mandate to delete. Resolution must follow application policy and ownership.
 
-## 19. Checklist khi triển khai xử lý lỗi `Files`
+## 19. Checklist When Implementing `Files` Error Handling
 
-- [ ] Xác định **operation** và những `Path` liên quan ngay tại nơi gọi.
-- [ ] Catch loại ngoại lệ cụ thể nếu có hành động riêng; còn lại giữ `IOException` fallback.
-- [ ] Đặt `catch` từ subclass đến superclass, tránh nhánh unreachable.
-- [ ] Dùng `getFile/getOtherFile/getReason` với kiểm tra `null`, không parse `getMessage()` để quyết định logic.
-- [ ] Phân biệt `InvalidPathException` khi tạo `Path` với `IOException` khi thực hiện I/O.
-- [ ] Không mặc định provider sẽ luôn báo đúng một subclass chuyên biệt.
-- [ ] Dùng `CREATE_NEW` khi yêu cầu không ghi đè; tránh `Files.exists` rồi ghi theo hai bước.
-- [ ] Hiểu `deleteIfExists` không xóa đệ quy và không nuốt mọi loại lỗi.
-- [ ] Có chính sách cho tệp ghi dở, rollback logic, cleanup và retry idempotent.
-- [ ] Dùng `try-with-resources` và giữ nguyên cause/suppressed exceptions khi điều tra.
-- [ ] Phân biệt **dữ liệu log kỹ thuật** với thông báo cho người dùng cuối; che đường dẫn nhạy cảm.
-- [ ] Với stream/lazy traversal, cân nhắc `UncheckedIOException` trong quá trình duyệt.
-- [ ] Test lỗi thiếu file, trùng tên, thư mục không rỗng, invalid path, quyền và tình huống phụ thuộc provider.
-- [ ] Không thay đổi ACL, xóa cây tệp hoặc chạy lệnh phá dữ liệu chỉ để tạo test.
-- [ ] Đánh dấu API theo phiên bản: `Files` và các ngoại lệ cụ thể (Java 7), `Files.writeString` và `Path.of` (Java 11), các cấu trúc dùng trong ví dụ hoàn chỉnh chạy trên Java 17+.
+- [ ] Identify **operation** and involved `Path`s right at the call site.
+- [ ] Catch specific exception types when distinct actions apply; keep an `IOException` fallback for the rest.
+- [ ] Order `catch` blocks from subclass to superclass, avoiding unreachable branches.
+- [ ] Use `getFile/getOtherFile/getReason` with `null` checks rather than parsing `getMessage()` for control flow.
+- [ ] Distinguish `InvalidPathException` during `Path` construction from `IOException` during I/O.
+- [ ] Do not assume providers always report the exact same specialized subclass.
+- [ ] Use `CREATE_NEW` when no-overwrite is required; avoid two-step `Files.exists` then write.
+- [ ] Understand `deleteIfExists` does not delete recursively and does not swallow all error types.
+- [ ] Define policies for partially written files, logical rollback, cleanup, and idempotent retries.
+- [ ] Use `try-with-resources` and preserve cause/suppressed exceptions for investigation.
+- [ ] Separate **technical log details** from end-user messages; redact sensitive paths.
+- [ ] With lazy streams/traversal, account for `UncheckedIOException` during processing.
+- [ ] Test missing file, duplicate name, non-empty directory, invalid path, permissions, and provider-specific cases.
+- [ ] Never modify ACLs, delete directory trees, or run destructive commands solely to create a test.
+- [ ] Note APIs by version: `Files` and specific exceptions (Java 7), `Files.writeString` and `Path.of` (Java 11), with complete runnable examples targeting Java 17+.
 
-## 20. Tổng kết
+## 20. Summary
 
-Khi làm việc với `java.nio.file.Files`, một lỗi `IOException` thường không đủ chi tiết để quyết định cách xử lý. Java NIO.2 có các lớp chuyên biệt **`NoSuchFileException`, `FileAlreadyExistsException`, `DirectoryNotEmptyException`, `AccessDeniedException`** và nhiều lớp khác. Chúng kế thừa **`FileSystemException`**, cung cấp thông tin có cấu trúc về **đường dẫn liên quan, đường dẫn thứ hai nếu có và lý do từ provider**.
+When working with `java.nio.file.Files`, a bare `IOException` often lacks enough detail to decide how to recover. Java NIO.2 provides specialized classes—**`NoSuchFileException`, `FileAlreadyExistsException`, `DirectoryNotEmptyException`, `AccessDeniedException`** and more. They extend **`FileSystemException`**, offering structured info about **the associated path, a second path if applicable, and a provider reason**.
 
-Hãy dùng **loại ngoại lệ** thay vì giải mã chuỗi message, **kiểm tra `null`** trước khi đọc metadata, giữ **ngữ cảnh thao tác** và **cause**, phân biệt **lỗi phân tích `Path`** với lỗi I/O thực tế, đồng thời thiết kế hành vi phục hồi để không gây mất dữ liệu. Mã Java 17+ trong bài chứng minh trực tiếp ba ngoại lệ file system và cách đọc getters; các nguyên tắc còn phù hợp trong các dự án Java hiện đại, kể cả khi file system/provider khác nhau.
+Rely on **exception types** instead of parsing message strings, **check for `null`** before reading metadata, preserve **operation context** and **`cause`**, separate **`Path` parsing errors** from actual I/O errors, and design recovery so data is never lost. The Java 17+ code in this lesson directly demonstrates three file system exceptions and reading their getters; these principles remain relevant in modern Java projects across diverse file systems and providers.

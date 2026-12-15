@@ -1,67 +1,67 @@
-# DriverManager, DataSource và nơi quản lý cấu hình kết nối JDBC trong Java
+# DriverManager, DataSource, and Where to Manage JDBC Connection Configuration in Java
 
-## 1. Vấn đề thiết kế: mở kết nối và quản lý cấu hình là hai nhiệm vụ khác nhau
+## 1. Design Problem: Opening Connections and Managing Configuration Are Two Different Responsibilities
 
-Trong Java 17+, JDBC cung cấp các giao diện tiêu chuẩn để ứng dụng thực thi SQL qua `java.sql.Connection`. Hai con đường thường gặp để lấy một connection là:
+In Java 17+, JDBC provides standard interfaces for applications to execute SQL through `java.sql.Connection`. Two common paths to obtain a connection are:
 
-- **`java.sql.DriverManager.getConnection(...)`:** nhận JDBC URL, user/credential và yêu cầu một JDBC driver đã đăng ký tạo kết nối. Đây là API **static**.
-- **`javax.sql.DataSource.getConnection()`:** ứng dụng gọi lên **một đối tượng nhà máy kết nối đã được cấu hình trước**. DataSource là **interface**, không phải một class driver cụ thể.
+- **`java.sql.DriverManager.getConnection(...)`:** accepts a JDBC URL and user/credentials, and asks a registered JDBC driver to create a connection. This is a **static** API.
+- **`javax.sql.DataSource.getConnection()`:** the application calls **a pre-configured connection factory object**. `DataSource` is an **interface**, not a concrete driver class.
 
-Theo Javadoc Java SE 25, **`DataSource` là cách được ưu tiên** khi ứng dụng cần lấy kết nối database. `DriverManager` vẫn còn hợp lệ, **không deprecated**, rất phù hợp trong ứng dụng nhỏ, công cụ một lần hoặc bên trong một lớp hạ tầng.
+According to the Java SE 25 Javadoc, **`DataSource` is the preferred way** when an application needs database connections. `DriverManager` remains valid, is **not deprecated**, and works very well in small applications, one-off tools, or inside an infrastructure layer.
 
-Các câu hỏi về **cấu hình và vận hành** không được giải quyết chỉ bằng việc đổi tên API:
+**Configuration and operational** questions are not solved simply by renaming the API:
 
-1. JDBC URL, host, port, database, user, secret và TLS settings được lấy từ đâu?
-2. Ai tạo DataSource/connection pool và sở hữu vòng đời của nó?
-3. Repository có được phép tự đọc `System.getenv`, tự quyết định URL và tạo pool mỗi request không?
-4. Ai chịu trách nhiệm close Connection? Ai đóng pool khi ứng dụng ngừng chạy?
-5. Login timeout, pool acquisition timeout, network timeout và query timeout khác nhau thế nào?
-6. Làm sao kiểm thử logic không cần database, nhưng vẫn có integration test với driver/database thật?
+1. Where do the JDBC URL, host, port, database, user, secret, and TLS settings come from?
+2. Who creates the `DataSource`/connection pool and owns its lifecycle?
+3. Should a repository be allowed to read `System.getenv` itself, decide the URL, and create a pool per request?
+4. Who is responsible for closing the `Connection`? Who closes the pool when the application shuts down?
+5. How do login timeout, pool acquisition timeout, network timeout, and query timeout differ?
+6. How do you test logic without a database, while still having integration tests against a real driver/database?
 
-**Nguyên tắc thực hành:** Tạo và cấu hình `DataSource` tại **application bootstrap/composition root** hoặc framework/container; inject nó vào code nghiệp vụ. Mỗi request hoặc đơn vị transaction mượn `Connection` rồi đóng bằng `try-with-resources`. Owner của connection pool quản lý pooling, secrets, reload/rotation và shutdown.
+**Practical rule:** Create and configure `DataSource` at the **application bootstrap/composition root** or framework/container; inject it into business code. Each request or unit of transaction borrows a `Connection` and closes it with `try-with-resources`. The connection pool owner manages pooling, secrets, reload/rotation, and shutdown.
 
-## 2. So sánh chính xác `DriverManager` và `DataSource`
+## 2. Exact Comparison of `DriverManager` and `DataSource`
 
-| Thuộc tính | `DriverManager` | `DataSource` |
+| Attribute | `DriverManager` | `DataSource` |
 | --- | --- | --- |
-| Java API | `java.sql.DriverManager` | `javax.sql.DataSource`, thuộc module `java.sql` |
-| Bản chất | Static class quản lý các JDBC drivers | Interface mô tả factory cung cấp `Connection` |
-| Mã gọi phổ biến | `DriverManager.getConnection(url, user, password)` | `dataSource.getConnection()` |
-| Cấu hình | Được truyền vào từng lời gọi hoặc được một factory/facade đóng gói | Gắn với instance DataSource đã cấu hình trước |
-| Chọn driver | DriverManager chọn trong các `java.sql.Driver` đã có | Vendor DataSource, pool hoặc container chọn cách tạo connection |
-| Pooling mặc định | **Không có** connection pool chuẩn do DriverManager tự cung cấp | **Không được bảo đảm bởi interface**; có thể được pool implementation cung cấp |
-| Code phụ thuộc cụ thể | Dễ làm business code biết URL/user nếu gọi trực tiếp | Repository chỉ phụ thuộc interface và được inject |
-| Thay config môi trường | Cần quản lý ở nơi tạo arguments | Cấu hình ở bootstrap; repository dùng cùng hợp đồng |
-| Đời sống | `Connection` do caller đóng | `Connection` do caller đóng; pool owner đóng pool nếu pool hỗ trợ |
-| Dùng khi nào? | CLI, migration tool, smoke test, demo, lớp thấp của hạ tầng | Ứng dụng server, jobs, nhiều repositories, quản lý cấu hình lâu dài |
-| Thử nghiệm | Có thể fake nhưng static calls cần wrapper | Dễ inject fake/real DataSource trong tests |
+| Java API | `java.sql.DriverManager` | `javax.sql.DataSource`, in module `java.sql` |
+| Nature | Static class managing JDBC drivers | Interface describing a factory providing `Connection` |
+| Common call | `DriverManager.getConnection(url, user, password)` | `dataSource.getConnection()` |
+| Configuration | Passed into each call or encapsulated by a factory/facade | Bound to a pre-configured `DataSource` instance |
+| Driver selection | `DriverManager` picks among available `java.sql.Driver`s | Vendor `DataSource`, pool, or container chooses how to create connections |
+| Default pooling | **No** standard connection pool provided by `DriverManager` | **Not guaranteed by the interface**; may be provided by a pool implementation |
+| Concrete code coupling | Easy to leak URL/user into business code if called directly | Repository depends only on the interface and receives it via injection |
+| Environment config changes | Must be managed where arguments are constructed | Configured at bootstrap; repository uses the same contract |
+| Lifecycle | `Connection` closed by caller | `Connection` closed by caller; pool owner closes pool if supported |
+| When to use? | CLI, migration tools, smoke tests, demos, low-level infrastructure layers | Server applications, jobs, multiple repositories, long-lived configuration management |
+| Testing | Can be faked, though static calls require a wrapper | Easy to inject fake/real `DataSource` in tests |
 
-**`javax.sql.DataSource` vẫn là tên chuẩn trên Java SE hiện đại**: không phải `jakarta.sql.DataSource`. Dù dùng Jakarta EE hoặc framework mới, JDBC interface này vẫn thuộc module `java.sql` của JDK.
+**`javax.sql.DataSource` remains the standard name in modern Java SE**: it is not `jakarta.sql.DataSource`. Even when using Jakarta EE or modern frameworks, this JDBC interface still resides in the JDK's `java.sql` module.
 
-### Dòng chảy kết nối
+### Connection Flow
 
 ~~~text
-Nhánh DriverManager:
+DriverManager branch:
     Application/CLI
        -> DriverManager.getConnection(url, credentials)
-          -> Chọn JDBC Driver phù hợp
+          -> Select matching JDBC Driver
              -> Connection
 
-Nhánh DataSource:
+DataSource branch:
     Config/Secrets -> Bootstrap/DI/Container
-                         -> Tạo và giữ DataSource/Pool
-                            -> Inject vào Repository
+                         -> Create and hold DataSource/Pool
+                            -> Inject into Repository
                                -> dataSource.getConnection()
                                   -> JDBC work
                                      -> connection.close()
-                                        -> nếu pooled: trả về pool
+                                        -> if pooled: return to pool
 ~~~
 
-**`DataSource` không tự động là pool.** Một DataSource basic có thể mở connection vật lý mới mỗi lần. Một DataSource có pooling trả logical connection được quản lý bởi pool/driver; close thường đánh dấu kết thúc lượt mượn và trả kết nối về pool.
+**`DataSource` is not automatically a pool.** A basic `DataSource` may open a new physical connection every time. A pooling-capable `DataSource` returns a logical connection managed by the pool/driver; closing typically marks the end of the borrow and returns the connection to the pool.
 
-## 3. Sử dụng `DriverManager` đúng cách
+## 3. Using `DriverManager` Properly
 
-Trong một utility nhỏ, bạn có thể dùng:
+In a small utility, you can use:
 
 ~~~java
 import java.sql.Connection;
@@ -74,7 +74,7 @@ public final class ConnectionCheck {
         String user = System.getenv("DB_USER");
         String password = System.getenv("DB_PASSWORD");
         if (url == null || user == null || password == null) {
-            throw new IllegalStateException("Thiếu cấu hình kết nối");
+            throw new IllegalStateException("Missing connection configuration");
         }
 
         try (Connection c = DriverManager.getConnection(url, user, password)) {
@@ -84,17 +84,17 @@ public final class ConnectionCheck {
 }
 ~~~
 
-Đây là **file Java biên dịch được**, nhưng việc **chạy thành công cần JDBC driver JAR thật**, database endpoint, DB credentials và environment variables hợp lệ. Ví dụ không có stdout cố định vì phụ thuộc môi trường. Đặt password trong secret manager hoặc cơ chế cung cấp environment secrets của platform; mã ví dụ **không chứa secret thật** và không log secret.
+This is a **compilable Java file**, though **running it successfully requires a real JDBC driver JAR**, a database endpoint, DB credentials, and valid environment variables. The example has no fixed stdout because it depends on the environment. Store passwords in a secret manager or the platform's environment-secret provisioning mechanism; the sample code **contains no real secrets** and does not log secrets.
 
-### Driver JDBC được nạp như thế nào?
+### How Are JDBC Drivers Loaded?
 
-JDBC 4+ có **service-provider mechanism**. Một JDBC driver hiện đại thường đóng gói service descriptor `META-INF/services/java.sql.Driver` trong JAR; `DriverManager` có thể khám phá driver nhờ `ServiceLoader` khi driver hiện diện trong loading context thích hợp. Do đó lời khuyên “bất cứ ứng dụng JDBC nào cũng bắt buộc phải gọi `Class.forName("vendor.Driver")`” là lỗi thời đối với phần lớn driver hiện hành.
+JDBC 4+ has a **service-provider mechanism**. A modern JDBC driver typically packages the service descriptor `META-INF/services/java.sql.Driver` inside its JAR; `DriverManager` can discover the driver via `ServiceLoader` when the driver is present in the appropriate loading context. Therefore, the advice that "every JDBC application must call `Class.forName("vendor.Driver")`" is outdated for most current drivers.
 
-Tuy nhiên, **auto-discovery không thể thay dependency**. Nếu thiếu driver artifact ở runtime, hoặc class/module loader không nhìn thấy driver, việc truyền đúng `jdbc:...` URL vẫn không mở được kết nối.
+However, **auto-discovery cannot replace the dependency**. If the driver artifact is missing at runtime, or the class/module loader cannot see the driver, passing a valid `jdbc:...` URL still cannot open a connection.
 
-Javadoc còn lưu ý việc `DriverManager` khởi tạo **lazy** và quá trình khám phá driver phụ thuộc classloader context khi khởi tạo. Với application servers và plugin classloaders, cần quản lý visibility và lifecycle. Một driver tự đăng ký vào `DriverManager` có thể cần được deregister đúng lúc khi hot-unload plugin để tránh giữ tham chiếu classloader; không deregister driver mà request khác vẫn dùng.
+The Javadoc also notes that `DriverManager` initializes **lazily** and driver discovery depends on the classloader context at initialization. In application servers and plugin classloaders, visibility and lifecycle must be managed. A driver that registers itself with `DriverManager` may need to be deregistered appropriately upon plugin hot-unload to avoid retaining classloader references; do not deregister a driver that other requests still use.
 
-### Các overload và credentials
+### Overloads and Credentials
 
 ~~~java
 Connection c1 = DriverManager.getConnection(url, user, password);
@@ -105,20 +105,20 @@ properties.setProperty("password", password);
 Connection c2 = DriverManager.getConnection(url, properties);
 ~~~
 
-Đây là đoạn **minh họa trong method** với `url`, `user`, `password` đã có, cần import `Properties`, `Connection` và xử lý `SQLException`. Phải đóng `c1` và `c2` trong ứng dụng thật, ưu tiên try-with-resources.
+This is an **illustrative snippet inside a method** where `url`, `user`, `password` already exist, requiring imports for `Properties`, `Connection` and handling `SQLException`. Both `c1` and `c2` must be closed in real applications, preferring try-with-resources.
 
-**Không đặt `user/password` cả trong URL lẫn trong `Properties`**: theo Javadoc `DriverManager`, thứ tự ưu tiên nếu một property bị truyền hai lần là **implementation-defined**. Tránh đưa secret vào URL/command line nếu driver có hỗ trợ credentials riêng, vì URL rất dễ bị log, in ra exception hoặc metrics.
+**Do not put `user/password` in both the URL and `Properties`**: according to the `DriverManager` Javadoc, precedence when a property is supplied twice is **implementation-defined**. Avoid placing secrets in URLs/command lines if the driver supports separate credential channels, because URLs are easily logged or printed in exceptions and metrics.
 
-## 4. `DataSource` là contract cho repository và service
+## 4. `DataSource` Is the Contract for Repositories and Services
 
-Các phương thức quan trọng của interface:
+Key methods of the interface:
 
 ~~~java
 Connection getConnection() throws SQLException;
 Connection getConnection(String username, String password) throws SQLException;
 ~~~
 
-Một repository dùng constructor injection:
+A repository using constructor injection:
 
 ~~~java
 import javax.sql.DataSource;
@@ -150,62 +150,62 @@ public final class ItemRepository {
 }
 ~~~
 
-Class này **biên dịch trên Java 17**, nhưng chạy SQL đòi hỏi bảng `items` và DataSource của database thật. Mục đích là minh họa dependency inversion: repository **không cần biết** JDBC URL, password, driver class, pool size hay cloud region. `PreparedStatement` dùng parameter `?` thay vì ghép giá trị input vào SQL.
+This class **compiles on Java 17**, though running the SQL requires an `items` table and a real database `DataSource`. Its purpose is to demonstrate dependency inversion: the repository **does not need to know** the JDBC URL, password, driver class, pool size, or cloud region. `PreparedStatement` uses the `?` parameter rather than concatenating input values into SQL.
 
-Khi đổi DB vendor, code repository vẫn có thể cần sửa SQL dialect hoặc schema; **DataSource không tự làm SQL portable hoàn toàn**.
+When switching DB vendors, repository code may still need adjustments for SQL dialect or schema; **`DataSource` does not make SQL completely portable by itself**.
 
-### Ba nhóm triển khai được Javadoc nêu
+### Three Implementation Categories Noted by Javadoc
 
-1. **Basic DataSource:** cấp một `Connection` thông thường.
-2. **Pooling-capable DataSource:** cấp logical connections tham gia pool do middle-tier/connection-pool manager quản lý.
-3. **Distributed transaction DataSource:** tích hợp transaction manager phân tán, thường cũng dùng pooling.
+1. **Basic `DataSource`:** issues a standard `Connection`.
+2. **Pooling-capable `DataSource`:** issues logical connections participating in a pool managed by a middle-tier/connection-pool manager.
+3. **Distributed transaction `DataSource`:** integrates with a distributed transaction manager, typically also using pooling.
 
-Có những interface bổ sung như `ConnectionPoolDataSource` và `XADataSource` để hạ tầng kết nối/giao dịch tương tác với driver, nhưng repository đa phần vẫn chỉ cần `DataSource`.
+Additional interfaces such as `ConnectionPoolDataSource` and `XADataSource` exist so connection/transaction infrastructure can interact with drivers, while repositories mostly only need `DataSource`.
 
-**`DataSource` không kế thừa `AutoCloseable`**, không có method `close()` trong interface. Pool implementation như HikariDataSource có thể có `close()`; chỉ bootstrap/container là nơi quản lý đóng pool theo lifecycle. Đừng gọi close pool ở mỗi repository request.
+**`DataSource` does not extend `AutoCloseable`**, and has no `close()` method in the interface. Pool implementations like `HikariDataSource` may provide `close()`; only the bootstrap/container manages closing the pool according to its lifecycle. Never close the pool on every repository request.
 
-## 5. Nơi quản lý cấu hình: bootstrap/composition root
+## 5. Where to Manage Configuration: Bootstrap / Composition Root
 
-Một thiết kế dễ quản lý:
+A maintainable design:
 
 ~~~text
        Deployment config / Secret Manager
              |
              v
-    DbSettings đã validate một lần
+    DbSettings validated once
              |
              v
       Application bootstrap / DI
              |
              v
-    Vendor DataSource hoặc Pool
+    Vendor DataSource or Pool
              |
              +---- ItemRepository
              +---- InvoiceRepository
              +---- ReportingJob
                      |
                      v
-             JDBC Connection mượn ngắn hạn
+             Short-lived borrowed JDBC Connection
 ~~~
 
-**Composition root** là điểm khởi tạo application graph: đọc config, truy xuất secrets, validate options, tạo DataSource, inject vào services, đăng ký cleanup. Nó có thể là một `main` Java SE, một bean/framework startup, hoặc resource configuration của application server.
+The **composition root** is where the application object graph is constructed: reading config, retrieving secrets, validating options, creating the `DataSource`, injecting into services, and registering cleanup. It can be a Java SE `main`, framework startup/beans, or application server resource configuration.
 
-### Thông tin cấu hình nên ở đâu?
+### Where Should Each Configuration Item Live?
 
-| Loại thông tin | Nơi quản lý ưu tiên |
+| Information type | Preferred management location |
 | --- | --- |
 | JDBC URL, host, DB name, port | Deployment config / environment-specific config / config service |
-| Username, password, access token, DB certificate private key | Secret manager / secret provisioning với phân quyền rõ |
-| TLS mode, trust store, certificate verification | Deployment security configuration, được audit |
+| Username, password, access token, DB certificate private key | Secret manager / secret provisioning with explicit access control |
+| TLS mode, trust store, certificate verification | Audited deployment security configuration |
 | Pool maximum size, minimum idle, max lifetime | App bootstrap/framework pool configuration |
-| Pool acquisition timeout, connection/login timeout, socket timeout | Config tập trung, đặt đúng cấp driver/pool |
-| Tên resource JNDI hoặc DataSource bean | Application/container configuration |
-| Schema migrations | Quy trình triển khai riêng, theo version và DB role có quyền thích hợp |
+| Pool acquisition timeout, connection/login timeout, socket timeout | Centralized config, set at the right driver/pool level |
+| JNDI resource name or DataSource bean | Application/container configuration |
+| Schema migrations | Separate deployment process, versioned with an appropriately privileged DB role |
 | Metrics, connection validation query/strategy | Monitoring/health configuration |
 
-Không để từng repository gọi `System.getenv("DB_URL")` rồi tự tạo driver/pool trong mỗi method. Điều đó khiến đổi environment khó, test khó, thông tin bí mật rải rác và dễ phát sinh nhiều pools ngoài ý muốn.
+Do not let individual repositories call `System.getenv("DB_URL")` and create drivers/pools inside each method. That makes switching environments hard, testing hard, scatters secrets, and easily spawns unintended multiple pools.
 
-### Typed config ở điểm khởi tạo
+### Typed Config at Startup
 
 ~~~java
 import java.util.Objects;
@@ -216,14 +216,14 @@ record DbSettings(String url, String user, String password) {
         Objects.requireNonNull(user);
         Objects.requireNonNull(password);
         if (!url.startsWith("jdbc:")) {
-            throw new IllegalArgumentException("DB_URL phải là JDBC URL");
+            throw new IllegalArgumentException("DB_URL must be a JDBC URL");
         }
     }
 
     static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu cấu hình " + key);
+            throw new IllegalStateException("Missing configuration " + key);
         }
         return value;
     }
@@ -237,13 +237,13 @@ record DbSettings(String url, String user, String password) {
 }
 ~~~
 
-Đây là **record cần đặt trong file Java thích hợp**; không chứa `main` độc lập. Kiểm tra prefix `jdbc:` chỉ là validation đơn giản. Production phải validate **host/database nằm trong allowlist/môi trường được phép**, TLS options, driver-specific connection parameters và DB role. Nếu hệ thống dùng identity-based authentication không có password, cấu trúc record phải điều chỉnh đúng giao thức đó.
+This is a **record to place in an appropriate Java file**; it has no standalone `main`. Checking the `jdbc:` prefix is only simple validation. Production must validate **hosts/databases against an allowlist/permitted environment**, TLS options, driver-specific connection parameters, and DB roles. If the system uses passwordless identity-based authentication, the record structure must adapt to that protocol.
 
-**Environment variables không tự biến thành kho bí mật an toàn.** Chúng có thể bị lộ qua deployment manifests, process debugging, support dumps hoặc cấu hình logs nếu quyền truy cập bị sai. Ưu tiên secrets API và access control của nền tảng, cấp secrets tại điểm khởi tạo, không log `DbSettings` khi chứa password. Nếu rotate credentials, cần policy refresh/drain/recreate pool và physical connections; sửa một giá trị environment giữa runtime không bảo đảm pool tự cập nhật.
+**Environment variables do not automatically turn into a secure secret vault.** They can leak through deployment manifests, process debugging, support dumps, or log configuration if permissions are misconfigured. Prefer the platform's secrets API and access controls, supply secrets at startup, and do not log `DbSettings` when it holds passwords. When rotating credentials, a policy to refresh/drain/recreate the pool and physical connections is needed; changing an environment value at runtime does not guarantee the pool updates itself.
 
-### JNDI/DI và môi trường app server
+### JNDI/DI and App Server Environments
 
-Một DataSource do application server cấp có thể được tra theo JNDI:
+A `DataSource` provided by an application server can be looked up via JNDI:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -253,17 +253,17 @@ DataSource source = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/AppDb");
 ~~~
 
-Đoạn này **chỉ minh họa trong một method**, cần xử lý `NamingException` và container phải cấu hình tên `java:comp/env/jdbc/AppDb`. Một ứng dụng standalone không tự có JNDI resource ấy. Ngoài JNDI, Spring, Micronaut, Quarkus và các DI container có thể tạo/inject DataSource theo cấu hình riêng; code repository vẫn giữ constructor nhận `DataSource`.
+This snippet **only illustrates usage inside a method**, requires handling `NamingException`, and requires the container to configure the name `java:comp/env/jdbc/AppDb`. A standalone application does not automatically have that JNDI resource. Beyond JNDI, Spring, Micronaut, Quarkus, and DI containers can create/inject `DataSource` via their own configuration; repository code still keeps its constructor accepting `DataSource`.
 
-**Owner quan trọng:** Nếu container quản lý pool, ứng dụng thường **không** tự đóng pool đó ngoài lifecycle của container. Nếu ứng dụng tự tạo pool, chính bootstrap phải đăng ký close khi shutdown và tránh tạo pool ở scope request.
+**Ownership matters:** If the container manages the pool, the application normally **does not** close that pool outside the container's lifecycle. If the application creates the pool itself, the bootstrap must register close on shutdown and avoid creating pools at request scope.
 
-## 6. Chương trình Java 17+ hoàn chỉnh, không cần database thật
+## 6. Complete Java 17+ Program, Without a Real Database
 
-Ví dụ này tách hai cách cấp connection bằng một **fake JDBC driver** có thể biên dịch và chạy với **JDK thuần**, không mở socket và **không thể chạy SQL thực**. Nó minh họa interface, cách truyền cấu hình, đóng connection và việc `DataSource` không mặc định pool.
+This example separates the two connection-acquisition approaches using a **fake JDBC driver** that compiles and runs on **plain JDK**, opens no sockets, and **cannot run real SQL**. It illustrates the interfaces, passing configuration, closing connections, and the fact that `DataSource` does not pool by default.
 
-`DriverManager` được đăng ký `DemoDriver` để phục vụ một lần `getConnection`. `ConfiguredDataSource` là DataSource **basic**, lưu config và gọi `Driver.connect` trực tiếp (không đi qua DriverManager); nhờ vậy thấy DataSource interface không bắt buộc phụ thuộc DriverManager hay có pooling.
+`DriverManager` is registered with `DemoDriver` to serve one `getConnection` call. `ConfiguredDataSource` is a **basic** `DataSource` that stores configuration and calls `Driver.connect` directly (bypassing `DriverManager`), demonstrating that the `DataSource` interface neither requires `DriverManager` nor includes pooling.
 
-Tạo file **`JdbcConfigDemo.java`** với toàn bộ nội dung:
+Create **`JdbcConfigDemo.java`** with the full content:
 
 ~~~java
 import java.io.PrintWriter;
@@ -401,14 +401,14 @@ public final class JdbcConfigDemo {
 }
 ~~~
 
-Chạy với JDK **17 hoặc mới hơn**, trong thư mục có file:
+Run with JDK **17 or newer**, in the directory containing the file:
 
 ~~~bash
 javac --release 17 JdbcConfigDemo.java
 java JdbcConfigDemo
 ~~~
 
-**Stdout chính xác**, đã được biên dịch và chạy trên **OpenJDK 24.0.2** với `--release 17`:
+**Exact stdout**, compiled and run on **OpenJDK 24.0.2** with `--release 17`:
 
 ~~~text
 DriverManager -> demo-connection-1
@@ -418,22 +418,22 @@ connections closed: 2
 pool built in: no
 ~~~
 
-### Tại sao các dòng xuất hiện?
+### Why Do These Lines Appear?
 
-- `DbConfig` tập hợp URL, user, password. Dữ liệu `"test-only"` chỉ dành cho mô phỏng; **không** hardcode password production.
-- `DemoDriver` implement `java.sql.Driver`. Dùng `Proxy` để tạo một `Connection` giả hỗ trợ `toString`, `close`, `isClosed` và `isValid`; các JDBC operations khác ném `SQLFeatureNotSupportedException`. Đây không phải database driver triển khai SQL thật.
-- `DriverManager.registerDriver(driver)` cố ý đăng ký fake driver. Driver vendor hiện đại thường được auto-discover từ JDBC SPI JAR, không cần code ứng dụng tự `registerDriver`.
-- `ConfiguredDataSource` implement interface `DataSource` và gọi driver trực tiếp, nên không có pool. Hai kết nối độc lập được tạo cho hai lần gọi.
-- `try-with-resources` bảo đảm `close` gọi trên hai kết nối. Bộ đếm `opened=2`, `closed=2` cho thấy không bỏ quên close trong tình huống thử.
-- `deregisterDriver` trong `finally` chỉ dọn đăng ký global mà demo tự tạo; không deregister một driver đang có consumers khác.
-- `ConfiguredDataSource.setLoginTimeout(...)` trong ví dụ **chỉ lưu setting**, không enforce timeouts: fake driver không có network. Đừng dùng class demo làm DataSource production.
-- `jdbcCompliant() == false` phản ánh fake driver chưa cung cấp hành vi JDBC hoàn chỉnh.
+- `DbConfig` groups URL, user, and password. The data `"test-only"` is strictly for simulation; **never** hardcode production passwords.
+- `DemoDriver` implements `java.sql.Driver`. It uses `Proxy` to build a fake `Connection` supporting `toString`, `close`, `isClosed`, and `isValid`; other JDBC operations throw `SQLFeatureNotSupportedException`. This is not a real SQL database driver.
+- `DriverManager.registerDriver(driver)` intentionally registers the fake driver. Modern vendor drivers are normally auto-discovered from the JDBC SPI JAR without application code calling `registerDriver`.
+- `ConfiguredDataSource` implements the `DataSource` interface and calls the driver directly, so there is no pool. Two independent connections are created for the two calls.
+- `try-with-resources` ensures `close` is called on both connections. Counters `opened=2`, `closed=2` confirm no close was missed in the test scenario.
+- `deregisterDriver` in `finally` only cleans up the global registration the demo itself created; never deregister a driver that other consumers are still using.
+- `ConfiguredDataSource.setLoginTimeout(...)` in the example **only stores the setting** and does not enforce timeouts: the fake driver has no network. Do not use the demo class as a production `DataSource`.
+- `jdbcCompliant() == false` reflects that the fake driver does not provide complete JDBC behavior.
 
-## 7. Tạo DataSource production: driver, pool và lifecycle
+## 7. Creating a Production DataSource: Driver, Pool, and Lifecycle
 
-Một vendor JDBC driver có thể cung cấp một DataSource basic; một thư viện pool như **HikariCP** hoặc application server có pooling-capable DataSource. **Cả HikariCP và JDBC vendor driver đều là dependencies ngoài Java SE**; thêm phiên bản tương thích runtime vào Maven/Gradle và test với database tương ứng.
+A vendor JDBC driver may provide a basic `DataSource`; a pool library like **HikariCP** or an application server provides a pooling-capable `DataSource`. **Both HikariCP and the vendor JDBC driver are external dependencies outside Java SE**; add runtime-compatible versions in Maven/Gradle and test against the corresponding database.
 
-Đoạn **minh họa** cách bootstrap pool HikariCP (không chạy độc lập nếu chưa có dependency, cấu hình và DB thật):
+Snippet **illustrating** how to bootstrap a HikariCP pool (not runnable standalone without dependencies, configuration, and a real DB):
 
 ~~~java
 import com.zaxxer.hikari.HikariConfig;
@@ -445,40 +445,40 @@ config.setJdbcUrl(settings.url());
 config.setUsername(settings.user());
 config.setPassword(settings.password());
 config.setMaximumPoolSize(8);
-config.setConnectionTimeout(3_000); // Thời gian chờ mượn connection (ms).
+config.setConnectionTimeout(3_000); // Wait time to borrow a connection (ms).
 
 try (HikariDataSource pool = new HikariDataSource(config)) {
     try (Connection connection = pool.getConnection()) {
-        // Thực thi JDBC work.
+        // Execute JDBC work.
     }
 }
-// Chỉ owner ở bootstrap đóng pool; không tạo/đóng pool mỗi request.
+// Only the bootstrap owner closes the pool; do not create/close a pool per request.
 ~~~
 
-Biến `settings` ở đây là cấu hình đã được tạo/validate và có secrets từ thành phần tin cậy. Trong một server lâu dài, DataSource/pool sống đến **application shutdown**, không nằm trong try-with-resources của từng request. Pool có thể có thread nền và nhiều physical connections: tạo mới nó liên tục là **phá mục tiêu pooling**.
+The `settings` variable here is validated configuration holding secrets from a trusted component. In a long-lived server, the `DataSource`/pool lives until **application shutdown**, not inside each request's try-with-resources block. A pool may maintain background threads and multiple physical connections: recreating it continuously **defeats the purpose of pooling**.
 
-### Pool size không càng lớn càng tốt
+### Larger Pool Size Is Not Better
 
-Nếu có 6 application replicas và mỗi pool tối đa 15 physical connections, riêng hệ thống này có thể dùng **90 DB connections**, chưa tính migrations, admin tools và các service khác. Pool sizing phải xét `max_connections` của DB, concurrency, query latency, transaction duration, số replicas và headroom khi rolling deploy.
+If there are 6 application replicas and each pool has at most 15 physical connections, that system alone can consume **90 DB connections**, excluding migrations, admin tools, and other services. Pool sizing must account for the DB's `max_connections`, concurrency, query latency, transaction duration, replica count, and headroom during rolling deploys.
 
-Một pool lớn quá có thể khiến DB quá tải. Nên quan sát các chỉ số **active/idle/pending connections**, acquisition wait, timeout rates, DB CPU/locks và slow queries để điều chỉnh. Khi latency cao, pool size chỉ là một phần chẩn đoán; tối ưu SQL và transaction length có thể quan trọng hơn.
+An oversized pool can overload the DB. Observe **active/idle/pending connections**, acquisition wait, timeout rates, DB CPU/locks, and slow queries to tune it. When latency is high, pool size is only part of the diagnosis; optimizing SQL and transaction duration can matter far more.
 
-### `DataSource.getConnection(user,password)` có phải per-user pool không?
+### Is `DataSource.getConnection(user,password)` a Per-User Pool?
 
-Không. Những pooled DataSource implementations thường được cấu hình cho một account/credential set. Overload hai tham số có thể bị hạn chế, unsupported hoặc tuân thủ chính sách riêng của implementation. Không dùng một pool để thay account tùy request nếu chưa có thiết kế isolation. Khi multi-tenant database/role cần phân tách, tạo datasource/pool theo scope được phép hoặc dùng cơ chế database support đúng chuẩn.
+No. Pooled `DataSource` implementations are usually configured for a single account/credential set. The two-argument overload may be restricted, unsupported, or subject to implementation-specific policy. Do not use one pool to swap accounts per request without an isolation design. When multi-tenant databases/roles require separation, create datasources/pools per permitted scope or use proper database-supported mechanisms.
 
-## 8. Bốn loại timeout phải phân biệt
+## 8. Four Timeouts You Must Distinguish
 
-| Tầng | API/config | Nội dung |
+| Layer | API / config | Meaning |
 | --- | --- | --- |
-| **Pool acquisition** | Hikari `connectionTimeout` hoặc container borrow timeout | Tối đa chờ lấy connection rảnh từ pool |
-| **Login/connection establishment** | `DataSource.setLoginTimeout(seconds)` / `DriverManager.setLoginTimeout(seconds)` | Thời gian chờ kết nối/login theo driver |
-| **Network** | Driver-specific connect/socket timeouts; `Connection.setNetworkTimeout(...)` khi được hỗ trợ | Kết nối TCP, đọc/ghi network, tình huống mạng treo |
-| **SQL execution** | `Statement.setQueryTimeout(seconds)`, database statement timeout | Thời gian chạy câu lệnh SQL theo driver/database |
+| **Pool acquisition** | Hikari `connectionTimeout` or container borrow timeout | Maximum wait to acquire an idle connection from the pool |
+| **Login/connection establishment** | `DataSource.setLoginTimeout(seconds)` / `DriverManager.setLoginTimeout(seconds)` | Wait time for connection/login establishment per driver |
+| **Network** | Driver-specific connect/socket timeouts; `Connection.setNetworkTimeout(...)` when supported | TCP connect, network read/write, hung network situations |
+| **SQL execution** | `Statement.setQueryTimeout(seconds)`, database statement timeout | SQL execution duration per driver/database |
 
-`DriverManager.setLoginTimeout` là setting **static/process-wide**, không phải một timeout riêng cho từng repository request. `DataSource.setLoginTimeout` cũng **không** có nghĩa mọi query sẽ timeout sau cùng số giây đó. Pool borrowing timeout, TCP connect timeout và query timeout phải được cấu hình riêng theo driver/pool.
+`DriverManager.setLoginTimeout` is a **static/process-wide** setting, not a per-repository-request timeout. `DataSource.setLoginTimeout` likewise **does not** mean every query times out after that many seconds. Pool borrowing timeout, TCP connect timeout, and query timeout must be configured separately per driver/pool.
 
-Ví dụ query timeout:
+Query timeout example:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -487,18 +487,18 @@ try (Connection connection = dataSource.getConnection();
     statement.setQueryTimeout(4);
     statement.setLong(1, itemId);
     try (ResultSet rows = statement.executeQuery()) {
-        // Đọc kết quả tại đây; ResultSet cũng được đóng.
+        // Read results here; ResultSet is also closed.
     }
 }
 ~~~
 
-Đây là **mã minh họa bên trong method** với `dataSource` và `itemId` đã tồn tại. Cần các JDBC imports và xử lý `SQLException`. Không coi statement timeout là một **hard deadline** tuyệt đối cho mọi loại lỗi network; phải kiểm thử theo driver và database thật.
+This is an **illustrative snippet inside a method** with `dataSource` and `itemId` already present. It requires JDBC imports and `SQLException` handling. Do not treat statement timeout as an absolute **hard deadline** for every kind of network failure; test against your real driver and database.
 
-Khi pool cạn connections, có thể xảy ra timeout mượn pool **mà chưa hề thử tạo query**. Khi DB tạm down, driver có thể ném lỗi kết nối. Cần phân biệt chúng ở logs/metrics và cơ chế retry.
+When a pool runs out of connections, a pool borrow timeout can occur **before any query is even attempted**. When the DB is temporarily down, the driver may throw a connection error. Distinguish them in logs/metrics and retry policies.
 
-## 9. Đóng Connection, transaction và pooling
+## 9. Closing Connections, Transactions, and Pooling
 
-Một `Connection` phải có **phạm vi sở hữu rõ ràng**. Mỗi request hoặc job mượn connection, chạy SQL, rồi close. Với pool, `Connection.close()` thường trả **logical handle** về pool; với non-pooled connection, close thường giải phóng **physical** resource.
+A `Connection` must have **clear ownership scope**. Each request or job borrows a connection, runs SQL, and closes it. With a pool, `Connection.close()` usually returns the **logical handle** to the pool; with non-pooled connections, close usually frees the **physical** resource.
 
 ~~~text
 Request A  -> DataSource.getConnection() -> logical connection A -> close()
@@ -509,15 +509,15 @@ Request B  -> DataSource.getConnection() -> logical connection B -> close()
 Application shutdown -> pool owner closes pool once
 ~~~
 
-Không lưu `Connection` như field singleton trong repository để nhiều threads dùng chung. Pool DataSource mới là đối tượng có lifecycle dài; mỗi Connection cần được mượn ngắn hạn. Nếu một Connection chứa transaction state, isolation level, schema hoặc session variables, pool cần reset chúng trước khi tái sử dụng theo implementation; ứng dụng phải tránh để lại session state vô tình rò rỉ.
+Do not store a `Connection` as a singleton field in a repository shared across multiple threads. The pooled `DataSource` is the long-lived object; each `Connection` should be short-lived. If a `Connection` holds transaction state, isolation level, schema, or session variables, the pool must reset them before reuse depending on its implementation; the application must avoid accidentally leaking session state.
 
-Ví dụ transaction dùng cùng một Connection:
+Transaction example using the same `Connection`:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Thực thi các PreparedStatement thuộc cùng một transaction.
+        // Execute PreparedStatements belonging to the same transaction.
         connection.commit();
     } catch (SQLException | RuntimeException ex) {
         try {
@@ -530,128 +530,128 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Đây là **mã minh họa**, yêu cầu `dataSource` trong method và xử lý `SQLException`. Framework có transaction manager sẽ quản lý boundary; khi dùng framework không tự commit/rollback bên dưới theo ý riêng của mỗi repository. Nếu transaction rollback thất bại, ví dụ giữ exception gốc và `addSuppressed` thông tin rollback.
+This is an **illustrative snippet**, requiring `dataSource` in the method and handling `SQLException`. Frameworks with a transaction manager manage boundaries; when using a framework, do not manually commit/rollback underneath it on a per-repository whim. If transaction rollback fails, the example preserves the original exception and calls `addSuppressed` for the rollback failure.
 
-### Đóng pool khi nào?
+### When Should the Pool Be Closed?
 
-- **Có pool do ứng dụng tạo:** đóng khi application shutdown sau khi ngừng nhận việc mới và drain in-flight requests theo deadline.
-- **Container-managed DataSource:** container/framework quản lý pool; application code chỉ đóng `Connection` do nó mượn.
-- **Basic DataSource:** interface không có `close()`; đọc tài liệu vendor để biết có tài nguyên cần cleanup hay không.
-- **Không bao giờ** tạo `HikariDataSource` trong mỗi HTTP handler rồi đóng ngay sau query; như thế có thể tạo/đóng hàng loạt physical DB connections và threads.
+- **Application-created pool:** close at application shutdown after stopping new work and draining in-flight requests within a deadline.
+- **Container-managed `DataSource`:** the container/framework manages the pool; application code only closes the `Connection`s it borrows.
+- **Basic `DataSource`:** the interface has no `close()`; check vendor docs to see if resources need cleanup.
+- **Never** create a `HikariDataSource` inside every HTTP handler and close it right after the query; doing so can churn physical DB connections and threads.
 
-## 10. Security: kết nối DB là ranh giới có quyền truy cập dữ liệu
+## 10. Security: DB Connections Are a Data-Access Boundary
 
-Một hệ thống với JDBC cần nhiều hơn việc “kết nối được”:
+A JDBC system needs more than just "being able to connect":
 
-- **Least privilege:** account đọc, ghi, migration/schema owner có quyền tách biệt nếu nghiệp vụ yêu cầu. Không chạy backend bằng DB superuser khi chỉ cần SELECT/INSERT.
-- **Secrets:** lấy credentials từ secret manager/orchestrator, không commit vào source, Docker image hoặc public config. Hạn chế quyền xem logs/support dumps/CI variables.
-- **Không đặt real password trong JDBC URL** nếu driver có trường credentials riêng; không log toàn bộ config object/Properties hay exception chứa secrets.
-- **TLS với server identity verification:** kiểm tra CA/trust store và hostname/certificate theo driver. Bật encryption mà tắt verify không phải cấu hình production an toàn.
-- **Không nhận URL tùy ý từ user.** JDBC URLs có thể trỏ tới host/database ngoài ranh giới cho phép; lấy endpoint từ trusted deployment config, validate allowlist và các vendor-specific properties.
-- **Parameterized SQL:** `PreparedStatement` tránh nối giá trị input trực tiếp vào SQL. Việc dùng pool không bảo vệ khỏi SQL injection.
-- **Credential rotation:** khi đổi secret, cần refresh/drain/recreate physical connections/pool theo hỗ trợ; không đợi một biến môi trường runtime tự cập nhật tất cả sessions.
-- **Tenant isolation:** định nghĩa account/schema/connection scope; không để session-level state của tenant A sót lại khi connection được trả về và sau đó tenant B mượn.
-- **No secret logging:** pool metrics nên dùng tên pool/DB role đã sanitize; tránh in `Connection.toString()` nếu vendor có thể chứa URL/parameters.
-- **Resource exhaustion:** giới hạn pool size, acquisition waiting, retry rate và tổng kết nối trên mọi replicas; DB connection limit là tài nguyên hữu hạn.
+- **Least privilege:** read, write, and migration/schema-owner accounts should have separate permissions as required by the business. Do not run the backend as DB superuser when only `SELECT`/`INSERT` are needed.
+- **Secrets:** fetch credentials from a secret manager/orchestrator; never commit them into source, Docker images, or public configs. Restrict read access to logs/support dumps/CI variables.
+- **Do not place real passwords in the JDBC URL** if the driver has separate credential fields; do not log full config objects/`Properties` or exceptions containing secrets.
+- **TLS with server identity verification:** verify CA/trust store and hostname/certificate according to the driver. Enabling encryption while disabling verification is not a safe production configuration.
+- **Do not accept arbitrary URLs from users.** JDBC URLs can point to hosts/databases outside allowed boundaries; source endpoints from trusted deployment config, validate allowlists, and verify vendor-specific properties.
+- **Parameterized SQL:** `PreparedStatement` avoids concatenating input values directly into SQL. Using a pool does not protect against SQL injection.
+- **Credential rotation:** when changing secrets, refresh/drain/recreate physical connections/pools as supported; do not expect a runtime environment variable change to update all active sessions automatically.
+- **Tenant isolation:** define account/schema/connection scope; do not leave tenant A's session-level state behind when a connection is returned and later borrowed by tenant B.
+- **No secret logging:** pool metrics should use sanitized pool/DB role names; avoid printing `Connection.toString()` if a vendor includes URL/parameters.
+- **Resource exhaustion:** bound pool size, acquisition waiting, retry rates, and total connections across all replicas; DB connection limits are finite resources.
 
-### Không retry vô hạn khi connect lỗi
+### Do Not Retry Indefinitely on Connection Errors
 
-`SQLException` có thể biểu thị user/password sai, DB host sai, TLS config lỗi, mạng gián đoạn, quyền thiếu hoặc DB quá tải. Retry nên dựa vào SQLState/vendor code hoặc các class lỗi transient được driver hỗ trợ, có **backoff**, hạn lần và deadline rõ. Đặc biệt với một giao dịch ghi, mất phản hồi sau commit khiến caller không biết liệu DB đã áp dụng thao tác hay chưa: retry mù có thể gây **ghi trùng**. Pool tự reconnect physical connection cũng không tự biến một business transaction thành idempotent.
+`SQLException` may indicate wrong user/password, wrong DB host, broken TLS config, network interruption, missing permissions, or an overloaded DB. Retries should inspect SQLState/vendor code or driver-supported transient error classes, with **backoff**, retry limits, and clear deadlines. Especially for write transactions, losing the response after commit leaves the caller unsure whether the DB applied the operation: blind retries can cause **duplicate writes**. A pool reconnecting a physical connection automatically does not make a business transaction idempotent.
 
-## 11. Test đúng tầng: unit, integration, operational
+## 11. Testing at the Right Layer: Unit, Integration, Operational
 
-### Unit test
+### Unit Tests
 
-Vì repository nhận `DataSource` trong constructor, bạn có thể inject fake/mock DataSource để kiểm tra việc request luôn close connection, xử lý exception và chọn branch. Nhưng việc mock hàng loạt `Connection`, `PreparedStatement`, `ResultSet` không tự chứng minh SQL được DB thật chấp nhận.
+Because a repository takes a `DataSource` in its constructor, you can inject a fake/mock `DataSource` to verify that requests always close connections, handle exceptions, and pick branches. However, mocking fleets of `Connection`, `PreparedStatement`, and `ResultSet` does not prove the SQL is accepted by a real DB.
 
-Chương trình `JdbcConfigDemo` ở phần 6 là **unit-style demonstration về API và lifecycle**, không kiểm thử SQL, authentication, socket, TLS, pooling hay transaction isolation. Dòng `pool built in: no` là một **kết luận từ implementation demo**, không phải khẳng định tất cả DataSource đều thiếu pool.
+The `JdbcConfigDemo` program in section 6 is a **unit-style demonstration of API and lifecycle**, not a test of SQL, authentication, sockets, TLS, pooling, or transaction isolation. The line `pool built in: no` is a **conclusion about the demo implementation**, not a claim that all `DataSource`s lack pools.
 
-### Integration test
+### Integration Tests
 
-Với đường SQL thật, dùng DB test riêng (ví dụ một container database tạm thời) và cùng JDBC driver/dialect dự kiến ở production. Các trường hợp quan trọng:
+For real SQL paths, use a dedicated test DB (such as an ephemeral database container) with the same JDBC driver/dialect expected in production. Key scenarios:
 
-1. Driver dependency ở runtime, URL/hostname/TLS đúng và thiếu driver được báo rõ.
-2. DataSource tạo được kết nối, query thật và đóng resources trên mọi code path.
-3. Username/secret sai; role thiếu quyền; database read-only hoặc schema không tồn tại.
-4. Pool acquire/release, maximum size, timeout khi pool đầy và leak detection.
-5. Transaction commit, rollback, isolation phù hợp, connection/session reset.
-6. Lỗi network, DB restart/failover, credential rotation, stale connections.
-7. Tải đồng thời nhiều requests; tổng connections theo replicas trong giới hạn DB.
-8. Shutdown/drain không bỏ sót kết nối và background threads.
-9. Environment config tách riêng test/prod; không bao giờ dùng production secrets trong CI.
-10. Quan sát được acquisition latency và failed connections mà không ghi log secrets.
+1. Driver dependency at runtime, valid URL/hostname/TLS, and clear error reporting when the driver is missing.
+2. `DataSource` opens connections, executes real queries, and closes resources on all code paths.
+3. Wrong username/secret; role lacking permissions; read-only database or missing schema.
+4. Pool acquire/release, maximum size, timeout when pool is full, and leak detection.
+5. Transaction commit, rollback, proper isolation, connection/session reset.
+6. Network errors, DB restart/failover, credential rotation, stale connections.
+7. High concurrent load across requests; total connections across replicas within DB limits.
+8. Shutdown/drain without leaking connections or background threads.
+9. Separate test/prod environment configs; never use production secrets in CI.
+10. Observability of acquisition latency and failed connections without logging secrets.
 
-### Metrics nên theo dõi
+### Metrics to Monitor
 
-Active/idle/total/pending connections, pool acquisition latency, connection creation failures, pool timeouts, slow queries, transaction duration, database `max_connections` usage và tỷ lệ retry. Nếu pending queue tăng liên tục, chưa chắc cần tăng pool size: bottleneck có thể là SQL, locks, CPU, network hoặc transaction giữ connection quá lâu.
+Active/idle/total/pending connections, pool acquisition latency, connection creation failures, pool timeouts, slow queries, transaction duration, database `max_connections` usage, and retry rates. If the pending queue grows continuously, increasing pool size is not necessarily the answer: the bottleneck may be SQL, locks, CPU, network, or transactions holding connections too long.
 
-## 12. Những lỗi và hiểu lầm phổ biến
+## 12. Common Mistakes and Misconceptions
 
-| Hiểu lầm | Thực tế / cách sửa |
+| Misconception | Reality / how to fix |
 | --- | --- |
-| “`DriverManager` đã deprecated.” | Không; nó vẫn được hỗ trợ, còn DataSource được khuyến nghị cho application design |
-| “`DataSource` luôn có pool.” | Không; chỉ pooling implementation có cơ chế tái sử dụng |
-| “DataSource là class tạo bằng `new DataSource()`.” | Interface, phải dùng implementation |
-| “Trong Java mới dùng `jakarta.sql.DataSource`.” | JDBC Java SE vẫn dùng `javax.sql.DataSource` |
-| “Luôn cần `Class.forName` để nạp JDBC driver.” | JDBC 4+ driver JAR thường có service discovery; kiểm tra runtime classloader |
-| “Đóng Connection sẽ đóng cả pool.” | Nếu pooled thường trả logical connection về pool; owner đóng pool lúc shutdown |
-| “DataSource nào cũng có method `close`.” | Interface không có close; pool implementation có thể hỗ trợ |
-| “Mỗi request tự tạo pool thì sẽ an toàn hơn.” | Tốn tài nguyên và phá pooling; tạo pool ở application scope |
-| “Chỉ cần `setLoginTimeout` để SQL không treo.” | Query/network/acquisition/login timeout là các lớp riêng |
-| “Nhân pool size lên càng cao càng tốt.” | Tổng số connections có thể vượt DB capacity trên nhiều replicas |
-| “`Connection` có thể dùng chung cho mọi threads.” | Dễ gây transaction state/thread safety bugs; dùng borrow-per-unit-of-work |
-| “Config DB nên đặt trong repository.” | Tập trung ở bootstrap/framework, inject DataSource |
-| “Environment variables tự bảo vệ password.” | Phải kiểm soát secrets provisioning, quyền và logging |
-| “Sửa environment là pool đọc lại ngay.” | Cần lifecycle/rotation plan cho pool và physical sessions |
-| “Đặt user/password cả URL lẫn Properties thì có thứ tự ưu tiên chuẩn.” | Precedence implementation-defined; chỉ cung cấp một lần |
-| “JNDI luôn có trong Java CLI.” | Cần naming environment/application server được cấu hình |
-| “Một pool dùng credentials tùy request luôn hoạt động.” | Tùy implementation, thường pool theo một auth identity |
-| “`SQLException` nào cũng nên retry.” | Phân loại, backoff, deadline, idempotency và transaction semantics |
-| “Fake Driver example kiểm thử SQL production.” | Chỉ minh họa API/cấu hình/close, không có DB thật |
+| "`DriverManager` is deprecated." | No; it is still supported, while `DataSource` is recommended for application design |
+| "`DataSource` always includes a pool." | No; only pooling implementations provide reuse mechanisms |
+| "`DataSource` is a class created with `new DataSource()`." | It is an interface; use an implementation |
+| "Modern Java uses `jakarta.sql.DataSource`." | Java SE JDBC still uses `javax.sql.DataSource` |
+| "You always need `Class.forName` to load a JDBC driver." | JDBC 4+ driver JARs usually have service discovery; verify runtime classloader |
+| "Closing a `Connection` closes the whole pool." | When pooled, it usually returns the logical connection to the pool; the owner closes the pool on shutdown |
+| "Every `DataSource` has a `close` method." | The interface has no `close`; pool implementations may support it |
+| "Creating a pool per request is safer." | Wastes resources and defeats pooling; create pools at application scope |
+| "Just setting `setLoginTimeout` prevents SQL from hanging." | Query/network/acquisition/login timeouts are separate layers |
+| "The higher the pool size multiplier, the better." | Total connections across replicas can exceed DB capacity |
+| "`Connection` can be shared across all threads." | Causes transaction state/thread safety bugs; borrow per unit of work |
+| "DB config belongs inside the repository." | Centralize in bootstrap/framework, inject `DataSource` |
+| "Environment variables automatically protect passwords." | Secrets provisioning, permissions, and logging must still be controlled |
+| "Updating an environment variable makes the pool re-read it immediately." | A lifecycle/rotation plan for the pool and physical sessions is required |
+| "Putting user/password in both URL and `Properties` has a standard precedence." | Precedence is implementation-defined; supply them in one place only |
+| "JNDI is always available in Java CLI apps." | Requires a configured naming environment/application server |
+| "One pool with per-request credentials always works." | Implementation-dependent; pools usually share a single auth identity |
+| "Every `SQLException` should be retried." | Classify errors, use backoff, deadlines, idempotency, and transaction semantics |
+| "The fake Driver example tests production SQL." | It only illustrates API/config/closing without a real DB |
 
-## 13. Quy tắc chọn công cụ theo tình huống
+## 13. Choosing the Right Tool by Scenario
 
-| Tình huống | Hướng thích hợp |
+| Scenario | Appropriate approach |
 | --- | --- |
-| CLI nhỏ có một tác vụ DB | `DriverManager.getConnection` và try-with-resources |
-| Web backend nhiều request, job workers | Inject `DataSource` do bootstrap/framework quản lý |
-| Muốn connection pooling | Dùng pool implementation hoặc container-managed DataSource, không chỉ một interface basic |
-| Spring/Micronaut/Quarkus | Dùng DataSource bean/config và lifecycle của framework |
-| Jakarta EE server | Dùng container-managed DataSource, thường qua JNDI/DI |
-| Nhiều DB roles/tenants | Tách DataSource/pool theo role hoặc policy isolation |
-| Unit test không có DB | Inject fake DataSource hoặc interface service hẹp |
-| SQL integration test | Database thật tạm thời, driver đúng, schema migrations |
-| Môi trường cần secrets rotation | Secret provider + pool refresh/drain hoặc restart theo policy |
-| Phân tán giao dịch qua nhiều resources | Transaction manager/XA infrastructure khi có yêu cầu thật, không mặc định DataSource basic hỗ trợ |
+| Small CLI performing a single DB task | `DriverManager.getConnection` and try-with-resources |
+| Multi-request web backend, job workers | Inject `DataSource` managed by bootstrap/framework |
+| Want connection pooling | Use a pool implementation or container-managed `DataSource`, not just a basic interface |
+| Spring/Micronaut/Quarkus | Use the framework's `DataSource` bean/config and lifecycle |
+| Jakarta EE server | Use a container-managed `DataSource`, typically via JNDI/DI |
+| Multiple DB roles/tenants | Separate `DataSource`/pools per role or isolation policy |
+| Unit tests without a DB | Inject a fake `DataSource` or narrow service interface |
+| SQL integration tests | Temporary real database, exact driver, schema migrations |
+| Environments requiring secrets rotation | Secret provider + pool refresh/drain or restart per policy |
+| Distributed transactions across multiple resources | Transaction manager/XA infrastructure when truly required; do not assume a basic `DataSource` supports it |
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. **`DriverManager` có lỗi thời trên Java 17+ không?** Không; vẫn hợp lệ, còn DataSource thường phù hợp hơn cho ứng dụng cần abstraction và DI.
-2. **`DataSource` nằm ở package nào?** `javax.sql` thuộc module `java.sql`, không phải `jakarta.sql`.
-3. **`DataSource.getConnection()` có luôn tái sử dụng physical connection không?** Không; phụ thuộc pooling implementation.
-4. **Vì sao repository nhận DataSource qua constructor?** Không phụ thuộc URL, secrets, pool vendor, dễ test và thay config.
-5. **Ai nên đọc `DB_URL/DB_PASSWORD`?** Composition root, framework bootstrap hoặc một config/secret injection layer tin cậy.
-6. **Khi nào đóng Connection?** Sau mỗi unit of work/transaction, tốt nhất dùng try-with-resources.
-7. **Khi nào đóng pool?** Khi application owner shutdown; không trong mỗi request.
-8. **`Class.forName` có bắt buộc cho driver hiện đại không?** Thông thường không nhờ JDBC 4+ service discovery; vẫn cần dependency/visibility.
-9. **`setLoginTimeout` kiểm soát `SELECT` chứ?** Không; cần query timeout và driver/network config riêng.
-10. **Vì sao không bỏ password vào URL?** Giảm nguy cơ lộ qua logs/diagnostics và tránh ambiguity với Properties.
-11. **6 replicas × pool max 15 bằng bao nhiêu connection tiềm năng?** 90 connection cho hệ thống đó, chưa kể consumers khác.
-12. **`JdbcConfigDemo` chứng minh gì?** Hai cách cấp Connection, lifecycle close và DataSource không tự pooling; không chứng minh SQL thật.
-13. **Dùng một connection như singleton cho mọi request có ổn không?** Không; chia sẻ session/transaction state nguy hiểm.
-14. **Nếu đổi DB cần thay repository không?** Interface có thể giữ, nhưng SQL dialect/schema vẫn có thể cần thay.
-15. **Tại sao retry `SQLException` vô hạn là nguy hiểm?** Có lỗi vĩnh viễn, có thể overload DB và có rủi ro ghi trùng khi commit không rõ.
-16. **Container quản lý JNDI DataSource thì ai close pool?** Container theo lifecycle của nó; application close các Connections đã mượn.
+1. **Is `DriverManager` obsolete on Java 17+?** No; it remains valid, while `DataSource` is usually better suited for applications needing abstraction and DI.
+2. **Which package is `DataSource` in?** `javax.sql` in module `java.sql`, not `jakarta.sql`.
+3. **Does `DataSource.getConnection()` always reuse physical connections?** No; it depends on the pooling implementation.
+4. **Why does a repository accept `DataSource` via its constructor?** Avoids coupling to URLs, secrets, and pool vendors; easy to test and swap configuration.
+5. **Who should read `DB_URL/DB_PASSWORD`?** The composition root, framework bootstrap, or a trusted config/secret injection layer.
+6. **When should a `Connection` be closed?** After each unit of work/transaction, best done with try-with-resources.
+7. **When should the pool be closed?** When the application owner shuts down; not on every request.
+8. **Is `Class.forName` mandatory for modern drivers?** Normally no, thanks to JDBC 4+ service discovery; dependency/visibility are still required.
+9. **Does `setLoginTimeout` govern `SELECT` queries?** No; query timeouts and separate driver/network config are required.
+10. **Why not embed passwords in the URL?** Reduces risk of leaking via logs/diagnostics and avoids ambiguity with `Properties`.
+11. **6 replicas × pool max 15 equals how many potential connections?** 90 connections for that system, not counting other consumers.
+12. **What does `JdbcConfigDemo` demonstrate?** Two ways of supplying a `Connection`, close lifecycle, and that `DataSource` does not pool by itself; it does not verify real SQL.
+13. **Is using a single connection as a singleton for all requests fine?** No; sharing session/transaction state is dangerous.
+14. **If changing DBs, might the repository need changes?** The interface can stay, though SQL dialect/schema may still need updates.
+15. **Why is retrying `SQLException` infinitely dangerous?** There are permanent errors, it can overload the DB, and there is a risk of duplicate writes when commit status is unclear.
+16. **When a container manages a JNDI `DataSource`, who closes the pool?** The container per its lifecycle; the application closes borrowed `Connection`s.
 
-## 15. Tham khảo chính thức, còn áp dụng
+## 15. Official References, Still Applicable
 
-- [Java SE 25 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/javax/sql/DataSource.html): ưu tiên DataSource, basic/pooling/distributed implementations, getConnection, login timeout.
-- [Java SE 25 — java.sql.DriverManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DriverManager.html): driver service discovery, getConnection overloads và property precedence.
-- [Java SE 25 — java.sql.Driver](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Driver.html): `connect`, `acceptsURL` và JDBC driver contract.
-- [Java SE 25 — java.sql.Connection](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html): `close`, `AutoCloseable`, transactions và network timeout.
-- [Java SE 25 — javax.sql package](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/javax/sql/package-summary.html): DataSource, ConnectionPoolDataSource, XADataSource.
+- [Java SE 25 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/javax/sql/DataSource.html): preferring `DataSource`, basic/pooling/distributed implementations, `getConnection`, login timeout.
+- [Java SE 25 — java.sql.DriverManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DriverManager.html): driver service discovery, `getConnection` overloads, and property precedence.
+- [Java SE 25 — java.sql.Driver](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Driver.html): `connect`, `acceptsURL`, and the JDBC driver contract.
+- [Java SE 25 — java.sql.Connection](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html): `close`, `AutoCloseable`, transactions, and network timeout.
+- [Java SE 25 — javax.sql package](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/javax/sql/package-summary.html): `DataSource`, `ConnectionPoolDataSource`, `XADataSource`.
 - [Java SE 25 — java.sql.Statement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Statement.html): query timeout API.
 - [Java SE 25 — java.sql.SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, chained exceptions.
-- [HikariCP — official source/configuration](https://github.com/brettwooldridge/HikariCP): ví dụ thư viện pool ngoài JDK và vòng đời HikariDataSource.
+- [HikariCP — official source/configuration](https://github.com/brettwooldridge/HikariCP): example of an external pooling library outside the JDK and `HikariDataSource` lifecycle.
 
-**Ghi nhớ:** `DriverManager` là con đường trực tiếp để **driver mở kết nối**; `DataSource` là interface **cấp kết nối có thể inject**; **cấu hình, secrets, pooling và lifecycle** nằm ở bootstrap/container. Repository chỉ cần DataSource và đóng Connection đúng lúc. Chọn API theo ngữ cảnh, không dùng DriverManager để thay pool hay dùng DataSource để che giấu cấu hình rải rác.
+**Remember:** `DriverManager` is the direct path for **a driver to open a connection**; `DataSource` is the **injectable connection-providing** interface; **configuration, secrets, pooling, and lifecycle** belong in bootstrap/container. Repositories only need `DataSource` and to close `Connection`s promptly. Choose the API for the context — do not use `DriverManager` as a pool replacement or use `DataSource` to hide scattered configuration.

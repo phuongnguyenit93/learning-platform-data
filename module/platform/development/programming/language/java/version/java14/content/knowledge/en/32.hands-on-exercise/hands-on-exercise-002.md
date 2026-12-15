@@ -1,22 +1,22 @@
-# Kiểm thử yield, nhánh throw và kiểu kết quả hỗn hợp trong switch expression
+# Testing `yield`, `throw` Branches, and Mixed Result Types in Switch Expressions
 
-## 1. Mục tiêu của bài thực hành tổng hợp
+## 1. Objective of This Hands-On Practice
 
-Từ **Java 14**, `switch expression` đã là một cấu trúc ngôn ngữ **chính thức** theo JEP 361. Khác với `switch statement` truyền thống chủ yếu thực hiện các câu lệnh, switch expression **tạo một kết quả** được sử dụng trong phép gán, lời gọi phương thức hoặc biểu thức lớn hơn. Tuy nhiên, một nhánh có thể **ném ngoại lệ** thay vì tạo kết quả. Những nhánh hợp lệ khác có thể sinh ra **các kiểu dữ liệu khác nhau**.
+Since **Java 14**, the `switch expression` has been a **standard** language construct under JEP 361. Unlike traditional `switch statements`, which primarily execute statements, a switch expression **produces a result** used in an assignment, method call, or larger expression. However, a branch can **throw an exception** instead of producing a result. Other valid branches can produce **different data types**.
 
-Bài **“Kiểm thử yield, nhánh throw và kiểu kết quả hỗn hợp”** thuộc mục **Thực hành tổng hợp** tập trung vào ba trục:
+The lesson **"Testing `yield`, `throw` Branches, and Mixed Result Types"** in the **Hands-On Practice** section focuses on three axes:
 
-- **`yield`**: chứng minh mỗi đường đi tạo đúng giá trị, kể cả arrow block, nhóm label dấu hai chấm và điều kiện bên trong block.
-- **`throw`**: chứng minh nhánh lỗi ném đúng **exception class**, có message đúng với thông điệp do ứng dụng định nghĩa, và không tiếp tục chạy nhánh khác.
-- **Kiểu kết quả hỗn hợp**: chứng minh compiler và runtime xử lý `int`, `double`, `String` như thế nào khi switch expression có target type `Object`, `Number` hoặc khi suy luận kiểu bằng `var`.
+- **`yield`**: proving that every path produces the expected value, including arrow blocks, colon label groups, and conditionals inside blocks.
+- **`throw`**: proving that error branches throw the exact **exception class**, carry the application-defined message, and do not continue executing another branch.
+- **Mixed result types**: proving how the compiler and runtime handle `int`, `double`, and `String` when a switch expression has a target type of `Object`, `Number`, or uses type inference with `var`.
 
-Để kết quả đáng tin, bài có **chương trình Java 17+ hoàn chỉnh**, tự chạy **26 assertions**, một **ma trận nhánh**, bốn **ví dụ compiler phải từ chối**, cách diễn giải output và các bài tự kiểm tra.
+To ensure reliable results, this lesson includes a **complete Java 17+ program** that runs **26 assertions**, a **branch matrix**, four **examples the compiler must reject**, guidance on interpreting output, and self-check exercises.
 
-**Special Note:** Chỉ dùng quy tắc Java còn hiệu lực trên Java 17 và JDK hiện đại. Cú pháp switch expression được **chính thức hóa từ Java 14**, không dùng kỹ thuật preview lịch sử, cũng không dựa vào các switch selector primitive hiện còn thuộc diện preview ở một số JDK mới.
+**Special Note:** Only use Java rules still valid on Java 17 and modern JDKs. Switch expression syntax has been **standardized since Java 14**, does not use historical preview techniques, and does not rely on primitive switch selectors that remain in preview in some newer JDKs.
 
-## 2. Ôn lại cú pháp chuẩn
+## 2. Reviewing Standard Syntax
 
-### 2.1. Arrow expression trực tiếp
+### 2.1. Direct arrow expression
 
 ~~~java
 int letters = switch (day) {
@@ -26,9 +26,9 @@ int letters = switch (day) {
 };
 ~~~
 
-Đây là mảnh code đặt trong method có biến `String day`. Với `case L -> expression;`, chính expression tạo kết quả; **không cần thêm `yield`**. Arrow case không tự fall-through sang case khác.
+This is a code snippet placed inside a method with a `String day` variable. With `case L -> expression;`, the expression itself produces the result; **no additional `yield` is needed**. Arrow cases do not automatically fall through to other cases.
 
-### 2.2. Arrow block phải yield khi có kết quả
+### 2.2. Arrow block must `yield` when producing a result
 
 ~~~java
 int letters = switch (day) {
@@ -41,9 +41,9 @@ int letters = switch (day) {
 };
 ~~~
 
-Khi `->` đi với block `{ ... }`, có thể viết nhiều statements, log hoặc rẽ nhánh trước khi tạo giá trị. `yield length;` **chuyển giá trị đến switch expression bao ngoài**, không phải lệnh trả khỏi toàn bộ phương thức. Nếu block có thể chạy xong bình thường mà không `yield` hoặc `throw`, compiler báo lỗi.
+When `->` is followed by a block `{ ... }`, you can write multiple statements, log, or branch before producing a value. `yield length;` **delivers the value to the enclosing switch expression**, rather than returning from the entire method. If a block can complete normally without `yield` or `throw`, the compiler reports an error.
 
-### 2.3. Colon labels và yield
+### 2.3. Colon labels and `yield`
 
 ~~~java
 String category = switch (code) {
@@ -57,9 +57,9 @@ String category = switch (code) {
 };
 ~~~
 
-Đây cũng là mảnh code trong method có `int code`. `case 10:` và `case 11:` là hai label dùng chung một statement group. Trong switch expression, `yield` mới tạo giá trị; **`break;` không thay cho `yield`**. Kiểm thử vẫn phải có **cả input 10 lẫn 11**, dù chúng chung đoạn code.
+This is also a code snippet inside a method with `int code`. `case 10:` and `case 11:` are two labels sharing a single statement group. In a switch expression, `yield` produces the value; **`break;` cannot replace `yield`**. Testing must still cover **both inputs 10 and 11**, even though they share the same code block.
 
-### 2.4. Throw branch không tạo kết quả
+### 2.4. A `throw` branch does not produce a result
 
 ~~~java
 String category = switch (code) {
@@ -73,26 +73,26 @@ String category = switch (code) {
 };
 ~~~
 
-`throw` là cách kết thúc bất thường hợp lệ của một nhánh. Nó **không tạo ra kiểu kết quả String**, không phải `yield null`, và không chuyển sang default sau đó. Caller nhận ngoại lệ nếu không có handler khác bắt lại.
+`throw` is a valid abrupt completion for a branch. It **does not produce a `String` result type**, is not `yield null`, and does not fall through to `default` afterward. The caller receives the exception if no other handler catches it.
 
-## 3. Quy tắc kiểu: poly expression và standalone expression
+## 3. Type Rules: Poly Expressions and Standalone Expressions
 
-JLS Java 17 phân biệt hai bối cảnh:
+The Java 17 JLS distinguishes two contexts:
 
-- **Poly expression**: switch expression ở vị trí có **target type** (như assignment hoặc invocation), các result expressions được kiểm tra tương thích với target.
-- **Standalone expression**: compiler suy ra kiểu của switch từ các result expressions; nếu chúng toàn numeric, áp dụng **numeric promotion**, nếu mixed reference/primitive không chỉ toàn numeric, có thể dùng boxing và **least upper bound**.
+- **Poly expression**: a switch expression in a position with a **target type** (such as assignment or invocation), where result expressions are checked for compatibility with the target.
+- **Standalone expression**: the compiler infers the switch type from its result expressions; if all are numeric, **numeric promotion** applies; if mixed reference/primitive types are not purely numeric, boxing and **least upper bound** may be used.
 
-Nhánh `throw` **không góp một result expression** có giá trị vào phép xác định kiểu.
+A `throw` branch **does not contribute a value-producing result expression** to type determination.
 
-| Ngữ cảnh | Các nhánh giá trị | Ý nghĩa kiểm thử |
+| Context | Value branches | Testing implication |
 |---|---|---|
-| `Object result = switch (...)` | `7`, `2.5`, `"READY"` | Primitive được boxing; runtime types là `Integer`, `Double`, `String` |
-| `Number number = switch (...)` | `10`, `2.5` | `Number` là target type, hai runtime wrappers vẫn khác nhau |
-| `var result = switch (...)` | `4`, `2.5` | Standalone numeric promotion thành `double`, nhánh 4 thành `4.0` |
-| `String text = switch (...)` | `"OK"`, `"OTHER"` | Mỗi result expression phải tương thích với String |
-| `int count = switch (...)` | `0`, `1`, `throw ...` | Throw không cần tạo int; các đường bình thường phải tạo int |
+| `Object result = switch (...)` | `7`, `2.5`, `"READY"` | Primitives are boxed; runtime types are `Integer`, `Double`, `String` |
+| `Number number = switch (...)` | `10`, `2.5` | `Number` is the target type; the two runtime wrappers remain distinct |
+| `var result = switch (...)` | `4`, `2.5` | Standalone numeric promotion yields `double`; branch 4 becomes `4.0` |
+| `String text = switch (...)` | `"OK"`, `"OTHER"` | Every result expression must be compatible with `String` |
+| `int count = switch (...)` | `0`, `1`, `throw ...` | `throw` need not produce an `int`; normal paths must produce an `int` |
 
-### 3.1. Object target giữ nhiều runtime types
+### 3.1. `Object` target preserves multiple runtime types
 
 ~~~java
 Object value = switch (code) {
@@ -103,11 +103,11 @@ Object value = switch (code) {
 };
 ~~~
 
-Nếu `code` là 0, runtime object là `Integer(7)`; nếu 1 thì `Double(2.5)`; nếu 2 thì `String("READY")`. Điều này **không có nghĩa mọi switch trộn kiểu sẽ tự có static type Object**. Ở đây **chúng ta chủ động chọn target type Object** để mọi result expression tương thích.
+If `code` is 0, the runtime object is `Integer(7)`; if 1, `Double(2.5)`; if 2, `String("READY")`. This **does not mean every mixed-type switch automatically has static type `Object`**. Here, **we explicitly chose `Object` as the target type** so all result expressions are compatible.
 
-Đừng dùng `value.toString()` làm phép thử kiểu: hai giá trị có thể in giống nhau dù runtime type khác. Nên kiểm tra giá trị bằng `equals` và loại bằng `getClass()` hoặc `instanceof`.
+Do not use `value.toString()` as a type check: two values can print identically despite having different runtime types. Check values with `equals` and types with `getClass()` or `instanceof`.
 
-### 3.2. Number target giữ boxing của từng nhánh
+### 3.2. `Number` target preserves each branch's boxing
 
 ~~~java
 Number n = switch (code) {
@@ -117,9 +117,9 @@ Number n = switch (code) {
 };
 ~~~
 
-`10` được boxing thành `Integer`, `2.5` thành `Double`. Vì target type là `Number`, Java không bắt buộc chuyển cả hai runtime objects thành Double. Test về **runtime class** giúp phát hiện thay đổi API contract do refactor.
+`10` is boxed into `Integer`, `2.5` into `Double`. Because the target type is `Number`, Java does not force both runtime objects to become `Double`. Testing the **runtime class** catches API contract changes caused by refactoring.
 
-### 3.3. var với các result numeric
+### 3.3. `var` with numeric results
 
 ~~~java
 var n = switch (code) {
@@ -129,11 +129,11 @@ var n = switch (code) {
 };
 ~~~
 
-`var` được suy luận từ standalone switch expression. Với `int` và `double`, kết quả là `double` theo numeric promotion. Giá trị nhánh 0 sẽ là `4.0`, khác với `Integer(4)` trong một Object-target switch.
+`var` is inferred from the standalone switch expression. With `int` and `double`, the result is `double` via numeric promotion. The value for branch 0 will be `4.0`, unlike `Integer(4)` in an `Object`-target switch.
 
-**Không giả định `var` luôn là Object khi kiểu các nhánh khác nhau.** Với result expressions thuộc reference types khác nhau, compiler có thể suy ra type liên quan least upper bound, thậm chí intersection type. Để API và test rõ ràng, chọn một type có ý nghĩa đối với miền nghiệp vụ hoặc khai báo `Object`/`Number` khi việc trộn kiểu thực sự cần thiết.
+**Do not assume `var` always infers `Object` when branch types differ.** For result expressions of different reference types, the compiler may infer a least upper bound type, or even an intersection type. To keep APIs and tests clear, choose a domain-meaningful type or declare `Object`/`Number` when mixed types are truly required.
 
-### 3.4. Không phải mọi kiểu đều tương thích target
+### 3.4. Not all types are compatible with the target
 
 ~~~java
 String text = switch (code) {
@@ -142,9 +142,9 @@ String text = switch (code) {
 };
 ~~~
 
-Đây là **đoạn cố ý sai**: kiểu `int` không tương thích với target type `String`. Không nên cố ép `(String)(Object)7`, vì chỉ đẩy lỗi sang runtime. Nếu muốn text, dùng `Integer.toString(7)`; nếu API thật sự cho phép số và chuỗi, chọn một target type phù hợp hoặc thiết kế một result type có ý nghĩa.
+This is an **intentionally invalid snippet**: `int` is incompatible with the target type `String`. Do not try to force `(String)(Object)7`, which merely defers the error to runtime. If you want text, use `Integer.toString(7)`; if the API truly allows numbers and strings, choose an appropriate target type or design a meaningful result type.
 
-### 3.5. Switch chỉ có throw cũng sai
+### 3.5. A switch with only `throw` is also invalid
 
 ~~~java
 int number = switch (code) {
@@ -153,56 +153,56 @@ int number = switch (code) {
 };
 ~~~
 
-Trong Java 17, switch expression **phải có ít nhất một result expression**. Nếu tất cả branches chỉ throw, compiler từ chối, dù mọi đường đi đều kết thúc bất thường. Với logic chỉ ném ngoại lệ, dùng switch **statement** phù hợp, không ép tạo switch expression vô giá trị.
+In Java 17, a switch expression **must have at least one result expression**. If all branches only throw, the compiler rejects it even though all paths complete abruptly. For exception-only logic, a switch **statement** is appropriate; do not force a valueless switch expression.
 
-## 4. Ma trận kiểm thử cần bao phủ
+## 4. Test Matrix to Cover
 
-Trước khi chạy code, liệt kê rõ input, output, runtime type và side effect.
+Before running code, clearly list inputs, outputs, runtime types, and side effects.
 
-### 4.1. Đường đi của phương thức mixed
+### 4.1. Paths of the `mixed` method
 
 | `code` | Rule | Expected value | Runtime type | Trace |
 |---|---|---|---|---|
 | `0` | Arrow block `yield 7` | `7` | `Integer` | `i` |
 | `1` | Arrow block `yield 2.5` | `2.5` | `Double` | `d` |
 | `2` | Arrow block `yield "READY"` | `READY` | `String` | `t` |
-| `3` | `throw IllegalArgumentException` | Không có | Exception | Không đổi |
+| `3` | `throw IllegalArgumentException` | None | Exception | Unchanged |
 | `99` | `default` yield | `OTHER` | `String` | `x` |
 
-Khi gọi lần lượt 0, 1, 2, 99 rồi 3 trên cùng `StringBuilder`, trace phải bằng **`idtx`**. Test kiểm tra trace giúp xác nhận đường lỗi không vô tình chạy nhánh khác hoặc để lại side effect sai.
+When calling 0, 1, 2, 99, and then 3 sequentially on the same `StringBuilder`, the trace must equal **`idtx`**. Testing the trace confirms that the error path does not accidentally run another branch or leave behind unwanted side effects.
 
-### 4.2. Đường đi của phương thức grouped
+### 4.2. Paths of the `grouped` method
 
-| code | premium | Expected | Điều cần xác minh |
+| code | premium | Expected | What to verify |
 |---|---|---|---|
-| 10 | false | `PAIR` | Colon label đầu tiên |
-| 11 | true | `PAIR` | Colon label thứ hai |
-| 12 | true | `VIP` | `yield` trong `if` |
-| 12 | false | `STANDARD` | `yield` ở đường còn lại |
+| 10 | false | `PAIR` | First colon label |
+| 11 | true | `PAIR` | Second colon label |
+| 12 | true | `VIP` | `yield` inside `if` |
+| 12 | false | `STANDARD` | `yield` on the remaining path |
 | 13 | false | `IllegalStateException` | Throw branch |
 | 100 | false | `OTHER` | Default |
 
-Một case có nhiều nhãn và điều kiện nội bộ **không thể được xem là đã test đủ** chỉ vì một input bất kỳ vào case đó chạy thành công.
+A case with multiple labels and internal conditions **cannot be considered adequately tested** just because one arbitrary input to that case succeeds.
 
-### 4.3. Numeric và enum
+### 4.3. Numeric and enum
 
-Phương thức `numeric` dùng target `Number`, test cả giá trị **và** class `Integer`/`Double`. Phương thức `promoted` dùng `var` và kiểm tra `4.0`/`2.5`. Phương thức `state` switch trên enum `NEW`/`DONE`, không có default khi enum đã được bao phủ toàn bộ, đồng thời kiểm tra input `null` trong Java 17 phải ném `NullPointerException`.
+The `numeric` method uses target `Number`, testing both values **and** `Integer`/`Double` classes. The `promoted` method uses `var` and checks `4.0`/`2.5`. The `state` method switches on enum `NEW`/`DONE` without a default because the enum is exhaustively covered, while also testing that a `null` input in Java 17 throws `NullPointerException`.
 
-## 5. Các nguyên tắc viết phép kiểm thử tin cậy
+## 5. Principles for Writing Reliable Tests
 
-**Thứ nhất — giá trị và kiểu phải được test riêng khi có kết quả hỗn hợp.** `Integer(7)` và `Double(7.0)` có thể cùng được in thành các chuỗi giống nhau trong một số format; việc kiểm tra runtime class giúp chứng minh API return đúng kiểu.
+**First — value and type must be tested separately for mixed results.** `Integer(7)` and `Double(7.0)` can render identically in certain formats; checking the runtime class proves the API returns the exact type.
 
-**Thứ hai — test nhánh throw bằng đúng exception class.** Bắt mọi `Exception` rồi cho PASS có thể vô tình chấp nhận `NullPointerException` do bug. Với message do code chủ động tạo, có thể assert exact message. Với message do JVM sinh, tránh ràng buộc chính xác toàn văn.
+**Second — test `throw` branches using the exact exception class.** Catching any `Exception` and passing the test can accidentally accept a buggy `NullPointerException`. For application-created messages, you can assert the exact message. For JVM-generated messages, avoid brittle full-text assertions.
 
-**Thứ ba — test default, enums và các đường yield điều kiện.** Java compiler giúp kiểm tra exhaustiveness nhưng không thay thế test về behavior của từng case.
+**Third — test defaults, enums, and conditional yield paths.** The Java compiler checks exhaustiveness, but does not replace behavioral testing of each case.
 
-**Thứ tư — phân biệt compile-time failure với runtime exception.** Code sai `yield` hoặc sai target type không thể được test bằng `assertThrows` vì nó còn chưa biên dịch.
+**Fourth — distinguish compile-time failures from runtime exceptions.** Code with invalid `yield` or incompatible target types cannot be tested with `assertThrows` because it will not even compile.
 
-**Thứ năm — không dùng Java `assert` một cách mặc định để đo tính đúng của test suite.** Từ khóa `assert` có thể bị vô hiệu hóa nếu không chạy `java -ea`. Bài dưới sử dụng helper tự ném `AssertionError` nên luôn kiểm tra; trong dự án thực có thể dùng JUnit.
+**Fifth — do not rely on Java `assert` by default to measure test suite correctness.** The `assert` keyword can be disabled unless running with `java -ea`. The exercise below uses a helper that explicitly throws `AssertionError` so checks always execute; in real projects, JUnit can be used.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: 26 assertions
+## 6. Complete Java 17+ Program: 26 Assertions
 
-Lưu chương trình vào **`SwitchYieldMixedTest.java`**. Đây là class tự chạy, không cần thư viện ngoài JDK. Nội dung dưới đây đã được biên dịch và chạy với `javac --release 17`. Các nhánh `yield`, `throw`, type boxing/promotion, enum và null đều được kiểm tra bằng phép so sánh thực.
+Save the program as **`SwitchYieldMixedTest.java`**. This is a self-running class requiring no libraries outside the JDK. The code below was compiled and run with `javac --release 17`. `yield` branches, `throw`, type boxing/promotion, enums, and null are all verified with real comparisons.
 
 ~~~java
 import java.util.Objects;
@@ -354,16 +354,16 @@ public final class SwitchYieldMixedTest {
 }
 ~~~
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
 ~~~bash
 javac --release 17 SwitchYieldMixedTest.java
 java SwitchYieldMixedTest
 ~~~
 
-Không cần bật bất kỳ preview feature nào. Chạy từ thư mục chứa source, có `javac` và `java` của JDK phù hợp trong PATH. Khi test sai, helper sẽ ném `AssertionError` và không in dòng PASS cuối cùng.
+No preview features need to be enabled. Run from the directory containing the source, with `javac` and `java` from a suitable JDK on `PATH`. If a check fails, the helper throws `AssertionError` and will not print the final `PASS` line.
 
-### Stdout đã chạy thực tế
+### Actual Verified Stdout
 
 ~~~text
 mixed=Integer:7,Double:2.5,String:READY
@@ -375,40 +375,40 @@ exceptions=IllegalArgumentException,IllegalStateException,NullPointerException
 PASS assertions=26
 ~~~
 
-**Số lượng assertions** được kiểm tra:
+**Number of assertions** verified:
 
-| Nhóm | Giá trị/nhánh/kiểu | Số phép thử |
+| Group | Values/branches/types | Checks |
 |---|---|---:|
-| `mixed` | int/double/text, types, fallback, throw và trace | 9 |
-| `grouped` | Hai labels, hai yield paths, fallback, throw | 6 |
-| `numeric` | Hai giá trị, hai runtime wrapper types, throw | 5 |
-| `promoted` | 4.0, 2.5 và throw | 3 |
-| `state` | NEW, DONE và null | 3 |
-| **Tổng** | | **26** |
+| `mixed` | int/double/text, types, fallback, throw, and trace | 9 |
+| `grouped` | Two labels, two yield paths, fallback, throw | 6 |
+| `numeric` | Two values, two runtime wrapper types, throw | 5 |
+| `promoted` | 4.0, 2.5, and throw | 3 |
+| `state` | NEW, DONE, and null | 3 |
+| **Total** | | **26** |
 
-### Vì sao helper kiểm tra exception dùng null cho expectedMessage?
+### Why does the exception helper pass `null` for `expectedMessage`?
 
-Trong `throwsExactly`, tham số `expectedMessage==null` được hiểu là **không kiểm tra message**, không phải kỳ vọng thực tế ngoại lệ phải có message null. `NullPointerException` do JVM sinh có thể chứa **Helpful NPE message**, thay đổi theo compiler/JDK. Khi kiểm tra `state(null)`, phần quan trọng là đúng exception type; message cụ thể không phải thông điệp do ứng dụng quản lý.
+In `throwsExactly`, the parameter `expectedMessage == null` means **do not check the message**, not an expectation that the exception's message must actually be null. A JVM-generated `NullPointerException` may contain a **Helpful NPE message**, which varies across compilers/JDKs. When testing `state(null)`, what matters is the exact exception type; the specific message is not managed by the application.
 
-### Vì sao trace quan trọng?
+### Why does `trace` matter?
 
-Bốn lần gọi thành công `mixed(0,1,2,99)` nối `i`, `d`, `t`, `x`. Sau khi `mixed(3, trace)` ném lỗi, trace phải giữ nguyên. Nếu default chạy sau throw, nếu branch bị nhầm, hoặc code có side effect thừa, một trong các test sẽ thất bại.
+Four successful calls `mixed(0,1,2,99)` append `i`, `d`, `t`, `x`. After `mixed(3, trace)` throws an error, `trace` must remain unchanged. If `default` ran after `throw`, if branches were misrouted, or if the code had extra side effects, one of the checks would fail.
 
-### Khác biệt của numeric và promoted
+### Difference between `numeric` and `promoted`
 
-`numeric(0)` trả `Number` chứa `Integer`, trong khi `promoted(0)` trả primitive `double` là `4.0`. Cả hai đều hợp lệ; đừng refactor `Number` thành `var` rồi mặc định hợp đồng về runtime type giữ nguyên.
+`numeric(0)` returns a `Number` holding an `Integer`, while `promoted(0)` returns a primitive `double` equal to `4.0`. Both are valid; do not refactor `Number` to `var` and assume the runtime type contract stays the same.
 
-### Enum exhaustive
+### Enum exhaustiveness
 
-`State` chỉ có `NEW` và `DONE`, nên `state(State)` có thể không dùng default theo Java 17. Nếu enum thêm một constant và biên dịch lại, compiler buộc bạn xử lý đủ nhánh. Với binary enum thay đổi mà code không biên dịch lại, runtime behavior có thể khác; phải có versioning/regression tests phù hợp.
+`State` has only `NEW` and `DONE`, so `state(State)` can omit `default` in Java 17. If a constant is added to the enum and the code is recompiled, the compiler forces you to handle all branches. If a binary enum changes without recompiling dependent code, runtime behavior can differ; proper versioning and regression tests are needed.
 
-## 7. Những ví dụ compiler phải từ chối
+## 7. Examples the Compiler Must Reject
 
-Bộ test thực thi nói trên đã PASS. Để kiểm tra **các quy tắc không hợp lệ**, tạo **bốn file độc lập**, chạy `javac --release 17` trên từng file và kỳ vọng **exit code khác 0**. Các ví dụ dưới là code cố ý sai, **không được đưa vào file runnable**.
+The executable test suite above passed. To verify **invalid rules**, create **four separate files**, run `javac --release 17` on each, and expect a **non-zero exit code**. The examples below are intentionally invalid code and **must not be placed into the runnable file**.
 
-### 7.1. Không dùng break mang giá trị
+### 7.1. Do not use `break` with a value
 
-Lưu `InvalidBreak.java`:
+Save `InvalidBreak.java`:
 
 ~~~java
 class InvalidBreak {
@@ -421,11 +421,11 @@ class InvalidBreak {
 }
 ~~~
 
-Trong switch expression Java 17+, cú pháp `break 7;` **không hợp lệ**. Cách trả kết quả trong colon group là `yield 7;`. Đây là test từ chối syntax cũ không còn áp dụng, không phải hướng dẫn sử dụng một tính năng legacy.
+In Java 17+ switch expressions, the syntax `break 7;` is **invalid**. The way to return a result in a colon group is `yield 7;`. This is a test rejecting old inapplicable syntax, not an instruction to use a legacy feature.
 
-### 7.2. Arrow block thiếu yield
+### 7.2. Arrow block missing `yield`
 
-Lưu `InvalidMissingYield.java`:
+Save `InvalidMissingYield.java`:
 
 ~~~java
 class InvalidMissingYield {
@@ -440,11 +440,11 @@ class InvalidMissingYield {
 }
 ~~~
 
-Compiler từ chối vì block có đường đi **hoàn thành bình thường nhưng không tạo giá trị**. Một diagnostic quan sát được từ `javac` là `switch rule completes without providing a value`. Sửa bằng `yield 0;` sau side effect, hoặc `throw` nếu nhánh thực sự biểu thị lỗi nghiệp vụ.
+The compiler rejects this because the block has a path that **completes normally without providing a value**. One diagnostic observed from `javac` is `switch rule completes without providing a value`. Fix it with `yield 0;` after the side effect, or `throw` if the branch genuinely represents a business error.
 
-### 7.3. Mixed result incompatible với target String
+### 7.3. Mixed result incompatible with target `String`
 
-Lưu `InvalidMixedTarget.java`:
+Save `InvalidMixedTarget.java`:
 
 ~~~java
 class InvalidMixedTarget {
@@ -457,11 +457,11 @@ class InvalidMixedTarget {
 }
 ~~~
 
-Result expression `7` không gán được vào `String` target. Muốn text, dùng `Integer.toString(7)`; muốn API thực sự hỗn hợp, chọn type cho phép kết quả hỗn hợp và test runtime types.
+Result expression `7` cannot be assigned to a `String` target. If you want text, use `Integer.toString(7)`; if the API is genuinely mixed, choose a type that permits mixed results and test runtime types.
 
-### 7.4. Toàn bộ các nhánh đều throw
+### 7.4. All branches only `throw`
 
-Lưu `InvalidNoValue.java`:
+Save `InvalidNoValue.java`:
 
 ~~~java
 class InvalidNoValue {
@@ -474,9 +474,9 @@ class InvalidNoValue {
 }
 ~~~
 
-JLS yêu cầu switch expression có ít nhất **một result expression**. Nếu mục tiêu chỉ chọn ngoại lệ để ném, dùng switch statement thay vì cố biểu diễn kết quả không tồn tại.
+The JLS requires a switch expression to have at least **one result expression**. If the goal is purely to choose an exception to throw, use a switch statement instead of forcing a nonexistent result.
 
-### Kiểm tra bằng javac
+### Verifying with `javac`
 
 ~~~bash
 javac --release 17 InvalidBreak.java
@@ -485,13 +485,13 @@ javac --release 17 InvalidMixedTarget.java
 javac --release 17 InvalidNoValue.java
 ~~~
 
-**Tất cả các lệnh này được kỳ vọng thất bại.** Bốn trường hợp đã được chạy thử và `javac --release 17` đều trả exit code khác 0. Thông báo đầy đủ của compiler có thể khác theo release, OS và vị trí dòng; một negative-test harness nên kiểm tra exit code và một phần diagnostic bền vững thay vì hard-code toàn bộ output gồm path/line numbers.
+**All of these commands are expected to fail.** All four cases were tested and `javac --release 17` returned a non-zero exit code for each. Full compiler messages may vary by release, OS, and line numbers; a negative-test harness should check the exit code and a stable diagnostic substring rather than hardcoding the full output including paths and line numbers.
 
-**Tách hai cấp kiểm tra:** code sai compile-time không được kiểm thử bằng `assertThrows` lúc runtime, bởi nó không thể tạo bytecode để chạy. Với source hợp lệ, kiểm thử runtime mới xác minh giá trị, side effect và ngoại lệ.
+**Separate the two testing levels:** compile-time invalid code cannot be tested with `assertThrows` at runtime because it cannot produce bytecode to run. Only for valid source does runtime testing verify values, side effects, and exceptions.
 
-## 8. Khi sử dụng JUnit trong dự án
+## 8. When Using JUnit in a Project
 
-Chương trình 26 assertions chạy được chỉ với JDK. Dự án thực tế thường đã dùng JUnit Jupiter để tổ chức nhiều test, chạy trên CI và báo cáo kết quả từng method. Khi có dependency JUnit phù hợp, có thể tạo **`SwitchYieldMixedJUnitTest.java`** trong cùng package:
+The 26-assertion program runs with the JDK alone. Real projects typically already use JUnit Jupiter to organize many tests, run them on CI, and report per-method results. With the appropriate JUnit dependency, you can create **`SwitchYieldMixedJUnitTest.java`** in the same package:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -525,15 +525,15 @@ class SwitchYieldMixedJUnitTest {
 }
 ~~~
 
-Đây là **ví dụ tích hợp framework**, **không phải mã đã chạy trong lần thử JDK-only**: nó cần JUnit Jupiter trong dependencies và test runner Maven/Gradle/JUnit Platform. Các static methods trong class demo là package-private nên file test phải nằm **cùng package** (hoặc API được điều chỉnh có chủ đích). Cấu hình test build nên quyết định phiên bản JUnit được hỗ trợ; không giả định Java standard library tự cung cấp `@Test` hoặc `assertThrows`.
+This is a **framework integration example**, **not code run during the JDK-only verification**: it requires JUnit Jupiter in dependencies and a Maven/Gradle/JUnit Platform test runner. The static methods in the demo class are package-private, so the test file must be in **the same package** (or the API deliberately adjusted). Your test build configuration determines the supported JUnit version; do not assume the Java standard library provides `@Test` or `assertThrows`.
 
-**Lợi ích khi chuyển sang JUnit:** dễ tách case, dùng parameterized tests cho selector values, có report CI và dễ đo branch coverage. Tuy nhiên, coverage phần trăm cao không tự chứng minh đúng **runtime type** hay đúng **exception message**; assertions về hợp đồng vẫn cần rõ.
+**Benefits of moving to JUnit:** easy case separation, parameterized tests for selector values, CI reports, and straightforward branch coverage measurement. However, a high coverage percentage alone does not prove the **runtime type** or **exception message** is correct; explicit contract assertions remain necessary.
 
-## 9. Xử lý những tình huống biên
+## 9. Handling Edge Cases
 
-### 9.1. Null selector trong Java 17
+### 9.1. Null selector in Java 17
 
-Với switch enum trong bài:
+With the enum switch in this lesson:
 
 ~~~java
 String stateLabel = switch (state) {
@@ -542,13 +542,13 @@ String stateLabel = switch (state) {
 };
 ~~~
 
-Nếu selector `state` bằng null trên Java 17, có `NullPointerException`. Không có nghĩa default tự bắt null. Những phiên bản Java mới hơn có một số dạng switch hỗ trợ `case null` ổn định, nhưng không đem cú pháp ngoài phạm vi vào ví dụ Java 17 rồi tuyên bố không cần cấu hình thêm.
+If selector `state` is null on Java 17, a `NullPointerException` occurs. `default` does not catch null automatically. Newer Java versions support stable `case null` in certain switch forms, but do not introduce out-of-scope syntax into a Java 17 example and claim no extra configuration is needed.
 
-### 9.2. Exhaustiveness không thay thế branch testing
+### 9.2. Exhaustiveness does not replace branch testing
 
-Compiler bắt buộc switch expression bao phủ các trường hợp cần thiết, nhưng nó không biết `case 12` nên trả VIP hay STANDARD. Do đó ma trận test cần ít nhất một input cho mỗi label/đường điều kiện, một input cho default, và input ném exception.
+The compiler requires a switch expression to cover required cases, but it does not know whether `case 12` should return VIP or STANDARD. Therefore, the test matrix needs at least one input for each label/conditional path, one input for default, and an input that throws an exception.
 
-### 9.3. Throw có thể phát sinh trước yield
+### 9.3. A `throw` can occur before `yield`
 
 ~~~java
 case 5 -> {
@@ -557,133 +557,133 @@ case 5 -> {
 }
 ~~~
 
-Đây là ví dụ **chỉ minh họa**, giả sử đã có method `recordAudit` và `createResult`. Nếu `recordAudit()` ném exception, `yield` không chạy. Một test bổ sung trong ứng dụng thực nên mô phỏng lỗi của dependency bên trong branch và kiểm tra việc không tạo kết quả sai. Đừng chỉ test các exception được viết trực tiếp ngay sau `->`.
+This example is **illustrative only**, assuming methods `recordAudit` and `createResult` exist. If `recordAudit()` throws an exception, `yield` does not execute. An additional test in a real application should simulate a dependency failure inside a branch and verify that no incorrect result is produced. Do not test only exceptions written directly after `->`.
 
-### 9.4. Yield không bỏ qua quy tắc method control flow
+### 9.4. `yield` does not bypass method control-flow rules
 
-`yield` target là **switch expression gần nhất**, không phải statement `if` hay phương thức Java. Không dùng `return`, `break` hoặc `continue` tùy ý trong block để thay cho việc tạo result. Khi có nested switch expressions, cần xác định `yield` thuộc expression nào; code khó đọc nên được tách thành hàm nhỏ có type rõ.
+The target of `yield` is the **innermost enclosing switch expression**, not an `if` statement or a Java method. Do not arbitrarily use `return`, `break`, or `continue` inside a block in place of producing a result. With nested switch expressions, determine which expression each `yield` belongs to; hard-to-read code should be extracted into a small helper method with an explicit type.
 
-### 9.5. Trường hợp nhận null làm result
+### 9.5. Returning `null` as a result
 
-Với `Object` hoặc `String` target type, `yield null;` có thể hợp lệ theo type system nhưng caller phải xử lý null; `result.getClass()` sẽ ném NPE. Nếu miền nghiệp vụ cấm null, nên dùng `throw` hoặc một kiểu kết quả biểu đạt rõ tình trạng thay vì phát null bất ngờ.
+With an `Object` or `String` target type, `yield null;` may be valid under the type system, but the caller must handle null; `result.getClass()` will throw NPE. If the business domain forbids null, use `throw` or a result type that explicitly expresses the state instead of returning an unexpected null.
 
-### 9.6. Tránh thiết kế API có mixed result types tùy tiện
+### 9.6. Avoid designing APIs with arbitrary mixed result types
 
-Bài tập dùng `Object` để minh họa boxing và type inference. Trong dự án thực tế, nếu caller thường xuyên phải hỏi `instanceof Integer`/`Double`/`String`, nên cân nhắc trả một record/sealed domain result (nếu đó là mô hình phù hợp) hoặc chuẩn hóa các case sang một kiểu cụ thể. Mục tiêu là hợp đồng API rõ, không phải làm switch khó đoán kiểu.
+This exercise uses `Object` to demonstrate boxing and type inference. In real projects, if callers constantly have to check `instanceof Integer`/`Double`/`String`, consider returning a record/sealed domain result (if that fits the model) or normalizing cases to a single concrete type. The goal is a clear API contract, not making switches unpredictable in type.
 
-## 10. Sai lầm thường gặp và hướng sửa
+## 10. Common Mistakes and Fixes
 
-| Lỗi | Biểu hiện | Cách sửa |
+| Error | Symptom | Fix |
 |---|---|---|
-| Arrow block chỉ log rồi hết | Compile error vì thiếu result | `yield` hoặc `throw` |
-| `break 7;` trong switch expression | Compile error | `yield 7;` |
-| Dùng `break;` để trả kết quả | Không tạo giá trị | Dùng `yield value;` |
-| Dùng `return` trong rule block để thay yield | Sai điều khiển luồng | Dùng `yield` |
-| Không có result expression nào | Compiler từ chối switch chỉ throw | Dùng switch statement khi chỉ cần throw |
-| Target `String` nhưng nhánh trả `int` | Incompatible result type | Chuyển kiểu đúng hoặc đổi target type |
-| `var` được mặc định xem là `Object` | Sai inference | Kiểm tra numeric promotion/LUB |
-| `Number` bị tưởng là luôn `Double` | Sai runtime wrapper | Test `Integer` và `Double` |
-| Chỉ test một label trong nhóm colon | Thiếu coverage | Test mọi label cần thiết |
-| Chỉ test `premium=true` | Bỏ sót yield còn lại | Test true/false |
-| Bắt bất kỳ exception và cho PASS | Có thể che bug | Kiểm tra exact class và message có chủ đích |
-| Bắt buộc message JVM NPE bằng null | Test dễ vỡ giữa JDK | Kiểm tra NPE class, không cố định message |
-| Cho rằng default bắt null Java 17 | Có thể NPE | Test null theo hợp đồng |
-| Dùng Java keyword `assert` nhưng không có `-ea` | Tests không chạy | JUnit hoặc helper ném AssertionError |
-| Test code không biên dịch bằng runtime asserts | Không chạy được | Tách negative compilation tests |
-| Tin compiler diagnostics giống nhau mọi JDK | CI flaky | Kiểm tra exit code và pattern ổn định |
-| Thay enum constants nhưng không recompile/test | Có thể mismatch behavior | Recompile và cập nhật test cases |
-| Dùng kiểu hỗn hợp `Object` ở mọi API | Caller ép kiểu rối | Chọn domain result type rõ ràng |
-| Dùng tính năng switch preview mới với `--release 17` | Compile failure | Dùng syntax ổn định đúng source target |
+| Arrow block only logs and ends | Compile error due to missing result | `yield` or `throw` |
+| `break 7;` in switch expression | Compile error | `yield 7;` |
+| Using `break;` to return a result | Fails to produce a value | Use `yield value;` |
+| Using `return` in a rule block instead of `yield` | Invalid control flow | Use `yield` |
+| No result expression at all | Compiler rejects throw-only switch | Use a switch statement when only throwing |
+| Target `String` but branch returns `int` | Incompatible result type | Convert types properly or change target type |
+| Assuming `var` is always `Object` | Wrong type inference | Check numeric promotion/LUB |
+| Assuming `Number` is always `Double` | Wrong runtime wrapper | Test `Integer` and `Double` |
+| Testing only one label in a colon group | Incomplete coverage | Test all required labels |
+| Testing only `premium=true` | Misses the other yield path | Test both true and false |
+| Catching any exception and marking PASS | Can hide bugs | Check exact class and intentional message |
+| Requiring JVM NPE message to be null | Flaky tests across JDKs | Check NPE class, do not hardcode message |
+| Assuming `default` catches null in Java 17 | Potential NPE | Test null per contract |
+| Using Java `assert` keyword without `-ea` | Tests do not run | JUnit or a helper throwing `AssertionError` |
+| Testing non-compilable code with runtime asserts | Cannot run | Separate negative compilation tests |
+| Trusting compiler diagnostics match across all JDKs | Flaky CI | Check exit code and stable patterns |
+| Changing enum constants without recompiling/testing | Potential behavior mismatch | Recompile and update test cases |
+| Using mixed `Object` type in every API | Messy caller casting | Choose a clear domain result type |
+| Using new preview switch features with `--release 17` | Compile failure | Use stable syntax matching source target |
 
-## 11. Checklist kiểm thử trước khi hoàn tất
+## 11. Pre-Completion Testing Checklist
 
-- [ ] Đã tạo đúng file `SwitchYieldMixedTest.java` có class public cùng tên.
-- [ ] Biên dịch bằng `javac --release 17` thành công.
-- [ ] Chạy `java SwitchYieldMixedTest` và thấy `PASS assertions=26`.
-- [ ] Đã test arrow expression và arrow block có `yield`.
-- [ ] Đã test colon form với hai label chung.
-- [ ] Đã test hai `yield` khác nhau theo điều kiện `premium`.
-- [ ] Đã test nhánh `throw` đúng exception class.
-- [ ] Message ứng dụng tự viết được kiểm tra khi cần.
-- [ ] Không hard-code JVM Helpful NPE message.
-- [ ] Đã test default/fallback.
-- [ ] Đã test runtime `Integer`/`Double`/`String` dưới target `Object`.
-- [ ] Đã test `Integer`/`Double` trong target `Number`.
-- [ ] Đã test numeric promotion dưới `var`.
-- [ ] Đã test enum exhaustive và null selector theo Java 17.
-- [ ] Đã test trace/side effect không thay đổi sau throw.
-- [ ] Đã biên dịch riêng các mẫu sai và xác nhận javac trả nonzero.
-- [ ] Không đặt negative samples cùng file runnable.
-- [ ] Nếu dùng JUnit, đã khai báo dependencies và chạy bằng test runner thực.
-- [ ] Khi thêm case/enum constant, đã cập nhật ma trận test.
-- [ ] Không nhầm kiểm thử compile-time với runtime exception test.
+- [ ] Created the exact file `SwitchYieldMixedTest.java` with a public class of the same name.
+- [ ] Compiled cleanly with `javac --release 17`.
+- [ ] Ran `java SwitchYieldMixedTest` and saw `PASS assertions=26`.
+- [ ] Tested arrow expressions and arrow blocks with `yield`.
+- [ ] Tested colon form with two shared labels.
+- [ ] Tested two different `yield` paths under the `premium` condition.
+- [ ] Tested `throw` branches with exact exception classes.
+- [ ] Verified application-authored messages where applicable.
+- [ ] Did not hardcode JVM Helpful NPE messages.
+- [ ] Tested default/fallback paths.
+- [ ] Tested runtime `Integer`/`Double`/`String` under `Object` target.
+- [ ] Tested `Integer`/`Double` under `Number` target.
+- [ ] Tested numeric promotion under `var`.
+- [ ] Tested exhaustive enum and null selector under Java 17.
+- [ ] Tested that trace/side effects remain unchanged after `throw`.
+- [ ] Compiled invalid samples separately and confirmed `javac` returns non-zero.
+- [ ] Did not place negative samples inside the runnable file.
+- [ ] If using JUnit, declared dependencies and ran via an actual test runner.
+- [ ] Updated the test matrix when adding cases/enum constants.
+- [ ] Did not confuse compile-time checks with runtime exception tests.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Knowledge Quiz
 
-**Câu 1.** `case 1 -> 10;` có cần `yield` không?
+**Question 1.** Does `case 1 -> 10;` need `yield`?
 
-**Đáp án:** Không. Expression sau arrow là result expression trực tiếp của switch expression.
+**Answer:** No. The expression after the arrow is directly the result expression of the switch expression.
 
-**Câu 2.** `case 1 -> { System.out.println("x"); }` có hợp lệ nếu switch cần trả int không?
+**Question 2.** Is `case 1 -> { System.out.println("x"); }` valid if the switch must return `int`?
 
-**Đáp án:** Không. Block hoàn thành bình thường mà không tạo giá trị; cần yield hoặc throw.
+**Answer:** No. The block completes normally without producing a value; it requires `yield` or `throw`.
 
-**Câu 3.** `case 1 -> throw new IllegalArgumentException();` trong switch trả String có hợp lệ không?
+**Question 3.** Is `case 1 -> throw new IllegalArgumentException();` valid in a switch returning `String`?
 
-**Đáp án:** Có. Throw kết thúc bất thường, không cần giá trị String.
+**Answer:** Yes. `throw` completes abruptly, so no `String` value is required.
 
-**Câu 4.** Tất cả nhánh chỉ throw có tạo được switch expression Java 17 không?
+**Question 4.** Can a Java 17 switch expression have only `throw` branches?
 
-**Đáp án:** Không. Switch expression phải có ít nhất một result expression.
+**Answer:** No. A switch expression must have at least one result expression.
 
-**Câu 5.** `String text = switch(x) { case 0 -> "OK"; default -> 7; };` có compile không?
+**Question 5.** Does `String text = switch(x) { case 0 -> "OK"; default -> 7; };` compile?
 
-**Đáp án:** Không. Result `int` không tương thích target String.
+**Answer:** No. Result `int` is incompatible with target `String`.
 
-**Câu 6.** `Number n = switch(x){case 0 -> 10;default -> 2.5;};` giữ runtime types nào?
+**Question 6.** What runtime types does `Number n = switch(x){case 0 -> 10;default -> 2.5;};` preserve?
 
-**Đáp án:** Integer và Double tương ứng với hai nhánh.
+**Answer:** `Integer` and `Double` for the respective branches.
 
-**Câu 7.** `var n = switch(x){case 0 -> 4;default -> 2.5;};` suy ra kiểu gì?
+**Question 7.** What type does `var n = switch(x){case 0 -> 4;default -> 2.5;};` infer?
 
-**Đáp án:** double, do numeric promotion trong standalone switch expression.
+**Answer:** `double`, due to numeric promotion in a standalone switch expression.
 
-**Câu 8.** Tại sao phải test `grouped(12,true)` và `grouped(12,false)`?
+**Question 8.** Why must both `grouped(12,true)` and `grouped(12,false)` be tested?
 
-**Đáp án:** Vì đó là hai đường yield khác nhau nằm trong cùng case.
+**Answer:** Because they are two distinct `yield` paths inside the same case.
 
-**Câu 9.** Vì sao không ép Helpful NPE message phải rỗng?
+**Question 9.** Why shouldn't you require the Helpful NPE message to be empty?
 
-**Đáp án:** JVM có thể sinh message khác theo JDK và ngữ cảnh; loại NPE mới là hợp đồng nên test ở đây.
+**Answer:** The JVM can generate different messages depending on the JDK and context; the NPE type is the contract to test here.
 
-**Câu 10.** Khi enum đã cover mọi constant, có cần default không?
+**Question 10.** When an enum covers every constant, is `default` required?
 
-**Đáp án:** Không bắt buộc trong Java 17; compiler kiểm tra exhaustiveness.
+**Answer:** Not required in Java 17; the compiler verifies exhaustiveness.
 
-**Câu 11.** Code không thể biên dịch vì thiếu yield nên test bằng `assertThrows` không?
+**Question 11.** Should code that fails to compile due to missing `yield` be tested with `assertThrows`?
 
-**Đáp án:** Không. Phải kiểm tra compile-time bằng javac, thường kỳ vọng exit code khác 0.
+**Answer:** No. It must be checked at compile time with `javac`, typically expecting a non-zero exit code.
 
-**Câu 12.** Vì sao output value đúng vẫn có thể chưa chứng minh type đúng?
+**Question 12.** Why might a correct output value still not prove the type is correct?
 
-**Đáp án:** Cùng biểu diễn text có thể đến từ các runtime types khác nhau; với mixed results cần kiểm tra cả value và class.
+**Answer:** The same text representation can come from different runtime types; with mixed results, check both value and class.
 
-**Câu 13.** Java `assert` và JUnit `assertEquals` có luôn chạy như nhau không?
+**Question 13.** Do Java `assert` and JUnit `assertEquals` always execute the same way?
 
-**Đáp án:** Không. Java `assert` có thể bị tắt nếu không bật `-ea`; JUnit assertions chạy trong test runner.
+**Answer:** No. Java `assert` can be disabled if `-ea` is not passed; JUnit assertions execute inside the test runner.
 
-**Câu 14.** Vì sao không được giả định `Object` luôn là type compiler tự suy ra khi dùng `var`?
+**Question 14.** Why shouldn't you assume `Object` is always inferred by the compiler when using `var`?
 
-**Đáp án:** Vì numeric promotion và least-upper-bound inference có quy tắc riêng tùy result expressions; ví dụ int/double suy ra double.
+**Answer:** Because numeric promotion and least-upper-bound inference have specific rules depending on the result expressions; for example, `int`/`double` infers `double`.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Oracle Java SE 17 — Switch Expressions](https://docs.oracle.com/en/java/javase/17/language/switch-expressions-and-statements.html): arrow/colon, yield, throw, exhaustiveness.
-- [JLS Java SE 17 — `15.28 Switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): result expressions, poly/standalone type, numeric promotion, runtime evaluation.
-- [JLS Java SE 17 — `14.11 Switch Statements](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.11): switch labels, nhóm colon và phân biệt statement/expression.
-- [JLS Java SE 17 — `14.21 Yield Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.21): yield target, chuyển điều khiển và các giới hạn hợp lệ.
-- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): chuyển switch expressions thành tính năng chính thức Java 14.
-- [Oracle Java SE 26 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): xác minh cú pháp cốt lõi tiếp tục được duy trì; các phần preview của JDK mới không dùng trong bài này.
-- [JUnit 5 User Guide](https://docs.junit.org/5.13.4/user-guide/): tham khảo chuyển self-contained tests sang framework test với CI.
+- [JLS Java SE 17 — §15.28 Switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): result expressions, poly/standalone type, numeric promotion, runtime evaluation.
+- [JLS Java SE 17 — §14.11 Switch Statements](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.11): switch labels, colon groups, and distinguishing statements from expressions.
+- [JLS Java SE 17 — §14.21 Yield Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.21): yield target, control transfer, and valid restrictions.
+- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): making switch expressions a standard feature in Java 14.
+- [Oracle Java SE 26 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): confirms core syntax continues to be maintained; preview features of newer JDKs are not used in this lesson.
+- [JUnit 5 User Guide](https://docs.junit.org/5.13.4/user-guide/): reference for migrating self-contained tests to a CI test framework.
 
-**Ghi nhớ:** `yield` trả kết quả từ rule block/colon group, `throw` làm nhánh kết thúc bất thường, còn **kiểu của switch expression** phụ thuộc vào target typing hay standalone inference. Phải kiểm thử cả value, runtime type, exception, default, các đường yield bên trong và những lỗi compile-time. Bộ kiểm thử 26 assertions cùng bốn negative compile cases minh họa cách làm điều đó bằng Java ổn định từ Java 14 trở đi.
+**Takeaway:** `yield` returns a result from a rule block/colon group, `throw` terminates a branch abruptly, and the **type of a switch expression** depends on target typing or standalone inference. You must test values, runtime types, exceptions, defaults, internal yield paths, and compile-time errors. The 26-assertion test suite along with the four negative compilation cases demonstrate how to do this using standard Java available from Java 14 onward.

@@ -1,31 +1,31 @@
-# Giới hạn luồng vô hạn và quản lý tài nguyên của nguồn trong Java Stream
+# Bounding Infinite Streams and Managing Source Resources in Java Streams
 
-## 1. Mục tiêu và tư duy nền tảng
+## 1. Objectives and Core Mindset
 
-Java Stream API có từ Java 8 và **vẫn hiện hành trên JDK được bảo trì**. Một nguồn Stream có thể hữu hạn như `List.stream()`, `Arrays.stream(...)`, `Files.lines(path)`, hoặc **không có điểm dừng tự nhiên** như `Stream.generate(supplier)` và `Stream.iterate(seed, next)`. Dù các phần tử được tạo hoặc đọc **lazily** theo nhu cầu, pipeline vẫn có thể gây quá tải CPU, tăng bộ nhớ liên tục, giữ file/socket/connection quá lâu hoặc không bao giờ hoàn tất nếu thiếu giới hạn và cơ chế đóng nguồn.
+Java's Stream API has existed since Java 8 and **remains current on maintained JDKs**. A Stream source can be finite like `List.stream()`, `Arrays.stream(...)`, `Files.lines(path)`, or **have no natural stopping point** like `Stream.generate(supplier)` and `Stream.iterate(seed, next)`. Even though elements are generated or read **lazily** on demand, a pipeline can still overload CPU, grow memory endlessly, hold files/sockets/connections open too long, or never finish if bounds and source closing mechanisms are missing.
 
-Bài học trả lời hai câu hỏi khác nhau nhưng liên quan:
+This lesson answers two distinct yet related questions:
 
-1. **Làm thế nào giới hạn công việc và output?** Sử dụng `limit`, điều kiện kết thúc, terminal short-circuit, cách sắp xếp các stage, giới hạn số phần tử được đọc và những biện pháp timeout/cancellation ở lớp điều phối.
-2. **Làm thế nào quản lý tài nguyên của nguồn?** Phân biệt stream từ collection/generator thuần với stream giữ tài nguyên ngoài; dùng `try-with-resources`, `close()`, `onClose`, xử lý lỗi I/O và vòng đời của nguồn.
+1. **How do you bound work and output?** Using `limit`, terminating conditions, short-circuiting terminals, stage ordering, input-attempt caps, and timeout/cancellation controls at the orchestration layer.
+2. **How do you manage source resources?** Distinguishing pure collection/generator streams from streams holding external resources; using `try-with-resources`, `close()`, `onClose`, handling I/O failures, and managing source lifecycle.
 
-Bài này phân biệt đặc biệt rõ:
+This lesson draws sharp distinctions among:
 
-- **Finite source**: nguồn có số phần tử hữu hạn.
-- **Conceptually infinite source**: nguồn có thể tiếp tục sinh phần tử nếu được yêu cầu, không mang hạn cuối tự nhiên.
-- **Short-circuit**: một operation có **khả năng** hoàn tất trước khi tiêu thụ tất cả đầu vào.
-- **Bounded output**: kết quả có giới hạn số phần tử, **không đồng nghĩa** chi phí hoặc thời gian xử lý đã được giới hạn.
-- **Closed resource**: một tài nguyên của nguồn thực sự đã được đóng, **không đồng nghĩa** terminal operation đã kết thúc.
+- **Finite source**: a source with a finite number of elements.
+- **Conceptually infinite source**: a source capable of generating elements whenever requested, without a natural upper bound.
+- **Short-circuit**: an operation **capable** of completing before consuming all inputs.
+- **Bounded output**: results capped at a finite element count, **which does not mean** processing cost or duration is bounded.
+- **Closed resource**: a source's underlying resource has actually been closed, **which does not mean** merely that a terminal operation finished.
 
-Cuối bài có chương trình Java 17+ tự tạo một file tạm, tìm một dòng bằng `findFirst`, xác nhận close handler được gọi, đồng thời minh họa nguồn sinh vô hạn được cắt bằng `limit`. Các phần dùng API xuất hiện từ Java 9+ sẽ được đánh dấu riêng, không gán sai chúng cho Java 8.
+At the end is a Java 17+ program that creates a temp file, finds a line via `findFirst`, verifies the close handler ran, and demonstrates an infinite generator truncated with `limit`. Sections using APIs introduced in Java 9+ are labeled separately rather than misattributed to Java 8.
 
-## 2. Mô hình pipeline và chỗ phát sinh rủi ro
+## 2. Pipeline Model and Where Risks Arise
 
 ~~~text
 Source
-  ├── List / array / finite range                  → hữu hạn
-  ├── Stream.generate / Stream.iterate              → có thể không giới hạn
-  └── Files.lines / Files.walk / socket-adapter      → có thể giữ tài nguyên
+  ├── List / array / finite range                  → finite
+  ├── Stream.generate / Stream.iterate              → potentially unbounded
+  └── Files.lines / Files.walk / socket-adapter      → may hold resources
        │
        ▼
 Intermediate stages
@@ -35,17 +35,17 @@ Intermediate stages
 Terminal
   findFirst / anyMatch / collect / count / forEach ...
        │
-       ├── Có kết quả trong thời gian hữu hạn?
-       ├── Đã giới hạn CPU / kích thước / memory?
-       └── Đã đóng file / directory / connection?
+       ├── Completes in finite time?
+       ├── Bounds CPU / count / memory?
+       └── Closes file / directory / connection?
 ~~~
 
-**Lazy evaluation** nghĩa là các thao tác trung gian như `filter` và `map` nói chung chưa kéo nguồn cho đến khi một terminal operation bắt đầu traversal. Lazy **không** đảm bảo nguồn không thể chặn: một Supplier có thể chờ network, một file stream có thể gặp lỗi đọc giữa chừng, và một `collect(toList())` có thể yêu cầu vô số phần tử.
+**Lazy evaluation** means intermediate operations such as `filter` and `map` generally do not pull from the source until a terminal operation begins traversal. Lazy **does not** mean a source cannot block: a Supplier can wait on a network call, a file stream can fail mid-read, and `collect(toList())` can request infinitely many elements.
 
 ~~~java
 java.util.stream.Stream<Integer> pending =
     java.util.stream.Stream.iterate(0, n -> n + 1);
-// Chưa yêu cầu toàn bộ dữ liệu, nhưng vẫn không có biên kết thúc.
+// Has not pulled all data yet, yet still has no stopping bound.
 
 java.util.List<Integer> firstFive = pending
     .limit(5)
@@ -53,11 +53,11 @@ java.util.List<Integer> firstFive = pending
 // [0, 1, 2, 3, 4]
 ~~~
 
-Đối tượng `pending` đã được tiêu thụ bởi terminal `collect`; không được gọi terminal lần hai trên cùng stream. Nếu cần một phép tính khác, tạo **stream mới** từ nguồn hoặc dùng một supplier tạo pipeline mới.
+`pending` has been consumed by the `collect` terminal; never invoke a second terminal on the same stream. If another computation is needed, create a **fresh stream** from the source or use a supplier constructing a fresh pipeline.
 
-Không phải mọi stream đều cần `close()` sau mỗi lần tính. Stream dựa trên collection/array hoặc generator thuần thường không giữ tài nguyên ngoài; stream từ `Files.lines`/`Files.walk` thì khác. Vì vậy quản lý lifecycle phải dựa trên **loại nguồn** chứ không dựa vào việc có gọi `limit` hay không.
+Not every stream needs `close()` after each computation. Collection/array streams or pure generators normally hold no external resources; streams from `Files.lines`/`Files.walk` do. Therefore, lifecycle management must depend on **source kind**, not on whether `limit` was called.
 
-## 3. Các nguồn vô hạn thường gặp
+## 3. Common Infinite Sources
 
 ### 3.1. `Stream.generate(Supplier)`
 
@@ -69,9 +69,9 @@ java.util.List<String> result =
 // [tick, tick, tick]
 ~~~
 
-`generate` trả về stream **sequential, unordered, conceptually infinite**. `Supplier.get()` được gọi khi pipeline yêu cầu thêm phần tử. Bản thân API không có tham số số lượng hoặc điều kiện kết thúc. Khi số phần tử cần thiết đã đủ, `limit(3)` cho phép pipeline dừng.
+`generate` returns a **sequential, unordered, conceptually infinite** stream. `Supplier.get()` is invoked whenever the pipeline requests another element. The API itself has no element-count parameter or stopping condition. Once enough elements arrive, `limit(3)` lets the pipeline stop.
 
-Không được suy ra rằng `generate` có encounter order ổn định chỉ vì Supplier tăng một counter. Đặc biệt khi gọi `parallel()`, stateful Supplier hoặc mutable counter có thể chạy từ nhiều luồng. `AtomicInteger` bảo đảm cập nhật nguyên tử, **không** tạo một hợp đồng về thứ tự được chọn trên nguồn unordered.
+Never infer that `generate` has a stable encounter order just because a Supplier increments a counter. Especially when calling `parallel()`, a stateful Supplier or mutable counter can run from multiple threads. `AtomicInteger` guarantees atomic increments, **not** an ordering contract on an unordered source.
 
 ### 3.2. `Stream.iterate(seed, next)`
 
@@ -83,9 +83,9 @@ java.util.List<Integer> result =
 // [10, 20, 30, 40]
 ~~~
 
-`iterate(seed,next)` trả stream **sequential, ordered, conceptually infinite**; giá trị tiếp theo phụ thuộc giá trị trước. Nó không tự ngừng nếu số nguyên overflow, nếu giá trị lặp lại hoặc nếu một trạng thái trông như “hết”. Cần giới hạn rõ.
+`iterate(seed,next)` returns a **sequential, ordered, conceptually infinite** stream; each next value depends on the previous value. It does not automatically stop if an integer overflows, if values repeat, or if a state looks "done." Explicit bounds are required.
 
-Cả `generate` và bản `iterate` hai đối số có từ Java 8; **không** có timeout mặc định, backpressure kiểu reactive-stream, hoặc bảo đảm dừng sau một số lần gọi Supplier/next.
+Both `generate` and the two-argument `iterate` exist since Java 8; **neither** has built-in timeouts, reactive-streams backpressure, or guarantees to stop after a fixed number of Supplier/next calls.
 
 ### 3.3. `Stream.iterate(seed, hasNext, next)` (Java 9+)
 
@@ -99,11 +99,11 @@ java.util.List<Integer> bounded =
 // [1, 4, 7, 10]
 ~~~
 
-Overload ba đối số có **từ Java 9**. Nó kiểm `hasNext` trước khi phát mỗi giá trị. Vì vậy giá trị ứng viên 13 không được phát, và nếu seed đã không thỏa predicate thì stream rỗng. Đây là cách tự nhiên để biểu diễn “duyệt đến khi điều kiện dừng”. Nhưng **chỉ** hữu hạn nếu điều kiện thật sự trở thành false trong quá trình chuyển trạng thái.
+The three-argument overload exists **since Java 9**. It evaluates `hasNext` before emitting each value. Thus candidate 13 is never emitted, and if the seed fails the predicate initially, the stream is empty. This is a natural way to express "iterate until a stop condition." Still, it is finite **only** if the condition actually becomes false during state transitions.
 
-### 3.4. Các nguồn hữu hạn không cần giả lập bằng iterate
+### 3.4. Finite Sources Do Not Need to Be Simulated with iterate
 
-Đối với khoảng nguyên hữu hạn, `IntStream.range(0, 10)` hoặc `rangeClosed(1, 10)` thể hiện biên rõ, thường dễ hiểu hơn việc tạo nguồn vô hạn rồi cắt. Với dữ liệu từ `List`, dùng `list.stream()`. Với file, cần chọn API duyệt file theo yêu cầu bộ nhớ và lifecycle.
+For finite integer intervals, `IntStream.range(0, 10)` or `rangeClosed(1, 10)` states explicit bounds and is usually clearer than generating an infinite source and truncating it. For `List` data, use `list.stream()`. For files, pick a file-traversal API matching memory and lifecycle needs.
 
 ~~~java
 int sum = java.util.stream.IntStream.rangeClosed(1, 4)
@@ -111,11 +111,11 @@ int sum = java.util.stream.IntStream.rangeClosed(1, 4)
 // 10
 ~~~
 
-Không sử dụng `Stream.generate`/`iterate` chỉ vì tất cả đoạn code đều có thể viết thành Stream. Chọn nguồn mang semantics đúng sẽ giảm rủi ro vô hạn hoặc mất thứ tự.
+Do not use `Stream.generate`/`iterate` merely because everything can be written as a Stream. Picking a source with the right semantics reduces risks of non-termination or lost ordering.
 
-## 4. `limit(n)`: giới hạn số phần tử đầu ra, không phải toàn bộ chi phí
+## 4. `limit(n)`: Bounds Output Count, Not Total Cost
 
-`Stream.limit(long maxSize)` là **stateful short-circuiting intermediate operation**, trả stream có tối đa `maxSize` phần tử. `maxSize` phải không âm; `limit(0)` cho kết quả rỗng; `limit(-1)` ném `IllegalArgumentException`.
+`Stream.limit(long maxSize)` is a **stateful short-circuiting intermediate operation**, returning a stream truncated to at most `maxSize` elements. `maxSize` must be non-negative; `limit(0)` yields an empty result; `limit(-1)` throws `IllegalArgumentException`.
 
 ~~~java
 java.util.List<Integer> page =
@@ -125,9 +125,9 @@ java.util.List<Integer> page =
 // [1, 2, 3, 4, 5]
 ~~~
 
-Ở pipeline này, `limit` đứng trực tiếp sau một nguồn iterate không chặn, nên việc collect chỉ cần các phần tử tương ứng để tạo danh sách hữu hạn.
+In this pipeline, `limit` sits directly after a non-blocking iterate source, so collecting only pulls the corresponding elements to build a finite list.
 
-### 4.1. `limit` sau `filter`: không biết phải duyệt bao nhiêu input
+### 4.1. `limit` After `filter`: Unknown How Many Inputs Must Be Traversed
 
 ~~~java
 java.util.List<Integer> firstThreeMultiples =
@@ -138,17 +138,17 @@ java.util.List<Integer> firstThreeMultiples =
 // [7, 14, 21]
 ~~~
 
-Output có ba phần tử, nhưng nguồn phải cung cấp **ít nhất đến 21** trong ví dụ tuần tự để thấy đủ ba phần tử đạt điều kiện. Nếu predicate không bao giờ true trên một nguồn không giới hạn, `limit(3)` **không thể tự tạo phần tử phù hợp**; traversal có thể không bao giờ hoàn tất.
+Output has three elements, yet the source must supply **at least up to 21** sequentially to find three matching elements. If the predicate never becomes true on an unbounded source, `limit(3)` **cannot conjure matching elements**; traversal may never finish.
 
 ~~~java
-// KHÔNG chạy: filter luôn false trên nguồn vô hạn.
+// DO NOT RUN: filter is always false on an infinite source.
 // Stream.generate(() -> 1)
 //     .filter(n -> n == 2)
 //     .limit(1)
 //     .collect(Collectors.toList());
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~java
 java.util.List<Integer> firstFive =
@@ -156,12 +156,12 @@ java.util.List<Integer> firstFive =
         .limit(5)
         .filter(n -> n % 7 == 0)
         .collect(java.util.stream.Collectors.toList());
-// []  (chỉ xét 1..5)
+// []  (examines only 1..5)
 ~~~
 
-**Thứ tự thao tác thay đổi ý nghĩa**: `filter().limit(3)` là “ba giá trị đầu thỏa điều kiện”; `limit(5).filter()` là “trong năm giá trị nguồn đầu, giữ giá trị thỏa điều kiện”. Không được tùy tiện hoán vị để nhanh hơn.
+**Operation order changes meaning**: `filter().limit(3)` means "the first three values passing the condition"; `limit(5).filter()` means "among the first five source values, keep those passing the condition." Never reorder them casually for speed.
 
-### 4.2. `limit` trước hoặc sau `sorted`
+### 4.2. `limit` Before or After `sorted`
 
 ~~~java
 java.util.List<Integer> a =
@@ -173,51 +173,51 @@ java.util.List<Integer> a =
 ~~~
 
 ~~~java
-// KHÔNG chạy với nguồn không giới hạn:
+// DO NOT RUN with an unbounded source:
 // Stream.iterate(1, n -> n + 1)
 //     .sorted()
 //     .limit(5)
 //     .collect(Collectors.toList());
 ~~~
 
-`sorted` là **stateful intermediate operation** thường cần thấy toàn bộ input để sắp xếp chính xác. Khi `sorted` đứng **trước** `limit` trên nguồn vô hạn, việc sắp xếp toàn bộ input không hoàn tất. `limit` ở phía sau không thể giải quyết việc upstream chưa phát phần tử nào.
+`sorted` is a **stateful intermediate operation** that normally needs to see all input to sort accurately. When `sorted` sits **before** `limit` on an infinite source, sorting all input never finishes. `limit` downstream cannot unblock an upstream stage that emits nothing yet.
 
-### 4.3. `distinct` cũng có thể khiến giới hạn không bao giờ đạt
+### 4.3. `distinct` Can Also Prevent a Limit from Ever Being Reached
 
 ~~~java
-// KHÔNG chạy: chỉ có một giá trị duy nhất, không thể lấy 2 distinct.
+// DO NOT RUN: only one unique value exists, cannot obtain 2 distinct.
 // Stream.generate(() -> "A")
 //     .distinct()
 //     .limit(2)
 //     .collect(Collectors.toList());
 ~~~
 
-`distinct` cần nhớ các giá trị đã thấy để chỉ phát giá trị chưa trùng. Nếu nguồn cứ sinh `"A"`, pipeline sẽ chỉ tìm được một giá trị duy nhất và không thể lấp `limit(2)`. **`limit(2)` không chứng minh pipeline hữu hạn về thời gian**.
+`distinct` must remember seen values to emit only unseen ones. If the source keeps yielding `"A"`, the pipeline finds only one distinct value and can never fill `limit(2)`. **`limit(2)` does not prove a pipeline terminates in finite time**.
 
-Với stream tạo giá trị mới liên tục, `distinct` cũng có thể tăng bộ nhớ theo số phần tử unique đã gặp. Hãy xác định **biên input**, **biên số lượng unique** và **biên bộ nhớ**, không dựa vào `limit` ở cuối như cơ chế chống quá tải tổng quát.
+On streams producing continuously novel values, `distinct` can also grow memory with the count of unique elements encountered. Define **input bounds**, **unique-count bounds**, and **memory bounds** instead of relying on a trailing `limit` as a general overload safeguard.
 
-### 4.4. `skip` không biến vô hạn thành hữu hạn
+### 4.4. `skip` Does Not Turn Infinite into Finite
 
 ~~~java
-// Không có điểm dừng:
+// Has no stopping point:
 // Stream.iterate(0, n -> n + 1)
 //     .skip(10)
 //     .collect(Collectors.toList());
 ~~~
 
-`skip(10)` chỉ bỏ 10 phần tử ban đầu, phần còn lại vẫn không giới hạn. Muốn số lượng output hữu hạn, có thể dùng `skip(offset).limit(size)` với offset và size đã kiểm tra. Với offset lớn, vẫn có chi phí duyệt qua các phần tử bỏ qua; trong ứng dụng DB, nên phân trang tại nguồn khi phù hợp.
+`skip(10)` only discards the first 10 elements; the remainder stays infinite. For finite output, use `skip(offset).limit(size)` with validated offset and size. With large offsets, skipped elements still incur traversal cost; in database apps, paginate at the source when appropriate.
 
-## 5. Các terminal short-circuit và giới hạn logic
+## 5. Short-Circuiting Terminals and Logical Bounds
 
-Một **short-circuiting terminal** có thể dừng khi thấy kết quả đủ để quyết định:
+A **short-circuiting terminal** can stop once enough information is seen to decide:
 
-| Terminal | Khi nào có thể hoàn tất sớm? | Nếu điều kiện không xuất hiện trên nguồn vô hạn? |
+| Terminal | When can it finish early? | What if condition never occurs on an infinite source? |
 | --- | --- | --- |
-| `findFirst()` | Khi đã xác định phần tử đầu theo encounter order | Có thể chờ mãi nếu trước đó có filter không cho phần tử nào qua |
-| `findAny()` | Khi tìm thấy một phần tử bất kỳ | Có thể chờ mãi nếu không có phần tử qua các stage |
-| `anyMatch(p)` | Khi gặp phần tử thỏa `p` | Có thể chạy mãi nếu `p` không bao giờ đúng |
-| `allMatch(p)` | Khi gặp phần tử không thỏa `p` | Có thể chạy mãi nếu mọi phần tử luôn thỏa |
-| `noneMatch(p)` | Khi gặp phần tử thỏa `p` | Có thể chạy mãi nếu mọi phần tử luôn không thỏa |
+| `findFirst()` | Once the first element in encounter order is determined | Can wait forever if a preceding filter lets nothing through |
+| `findAny()` | Once any matching element is found | Can wait forever if no element passes stages |
+| `anyMatch(p)` | When an element satisfies `p` | Can run forever if `p` is never true |
+| `allMatch(p)` | When an element fails `p` | Can run forever if every element always satisfies `p` |
+| `noneMatch(p)` | When an element satisfies `p` | Can run forever if no element ever satisfies `p` |
 
 ~~~java
 boolean found =
@@ -226,28 +226,28 @@ boolean found =
 // true
 ~~~
 
-Ở ví dụ hữu hạn về mặt công việc này, predicate đã đạt tại số 4 nên `anyMatch` có thể hoàn tất sớm. Nhưng:
+In this finitely-bounded work example, the predicate hits at 4 so `anyMatch` finishes early. However:
 
 ~~~java
-// KHÔNG chạy trên nguồn không giới hạn:
+// DO NOT RUN on an unbounded source:
 // Stream.generate(() -> 1).anyMatch(n -> n == 2);
 ~~~
 
-vì điều kiện không bao giờ thỏa. Từ **“có thể dừng”** trong định nghĩa short-circuit không phải “luôn dừng”.
+never satisfies the condition. **"May stop"** in the definition of short-circuiting does not mean "always stops."
 
-### 5.1. `findFirst` và `findAny`
+### 5.1. `findFirst` and `findAny`
 
-- `Stream.iterate` tạo ordered source, nên `findFirst` giữ quan hệ “đầu tiên theo encounter order”.
-- `Stream.generate` tạo unordered source, vì thế không có cam kết “giá trị thứ nhất của supplier” theo nghĩa thứ tự nghiệp vụ khi parallel.
-- `findAny` có thể trả bất kỳ phần tử phù hợp, hữu ích khi order không cần thiết.
-- Với object stream, `findFirst`/`findAny` trả `Optional<T>`, không thể tạo `Optional` chứa null: nếu phần tử được chọn là null, có thể có `NullPointerException`.
+- `Stream.iterate` creates an ordered source, so `findFirst` preserves "first in encounter order."
+- `Stream.generate` creates an unordered source, so there is no promise of "first supplier value" in a business-order sense when parallel.
+- `findAny` can return any matching element, useful when order is unneeded.
+- On object streams, `findFirst`/`findAny` return `Optional<T>`, which cannot wrap null: if the selected element is null, `NullPointerException` can occur.
 
-Không viết test cho parallel stream dựa vào số lần gọi predicate hay thread cụ thể; đó không phải hợp đồng đầu ra chung của Stream API.
+Do not write parallel stream tests asserting exact predicate call counts or specific threads; that is not a general Stream API output contract.
 
-### 5.2. `takeWhile` từ Java 9+: chặn theo một prefix
+### 5.2. `takeWhile` Since Java 9+: Truncating by a Prefix
 
 ~~~java
-// Chỉ Java 9+:
+// Java 9+ only:
 java.util.List<Integer> firstFive =
     java.util.stream.Stream.iterate(1, n -> n + 1)
         .takeWhile(n -> n <= 5)
@@ -255,10 +255,10 @@ java.util.List<Integer> firstFive =
 // [1, 2, 3, 4, 5]
 ~~~
 
-Trên **ordered stream**, `takeWhile` trả longest prefix thỏa predicate. Nó có thể đưa pipeline vô hạn thành hữu hạn nếu predicate eventually false. `takeWhile` **khác** `filter`: sau khi gặp phần tử không thỏa, `takeWhile` không tiếp tục tìm phần tử thỏa ở phía sau trong encounter order.
+On an **ordered stream**, `takeWhile` yields the longest prefix matching the predicate. It can turn an infinite pipeline finite if the predicate eventually becomes false. `takeWhile` **differs** from `filter`: once a non-matching element is encountered, `takeWhile` does not continue looking for later matching elements in encounter order.
 
 ~~~java
-// Java 9+; trên ordered source:
+// Java 9+; on an ordered source:
 java.util.List<Integer> prefix =
     java.util.stream.Stream.of(1, 2, 0, 3, 4)
         .takeWhile(n -> n > 0)
@@ -266,12 +266,12 @@ java.util.List<Integer> prefix =
 // [1, 2]
 ~~~
 
-`dropWhile` cũng có từ Java 9+ nhưng **không phải một operation short-circuit để cắt toàn bộ output**: nó bỏ prefix thỏa predicate rồi tiếp tục cho phần còn lại đi qua. Không dùng `dropWhile` một mình để đảm bảo nguồn vô hạn kết thúc.
+`dropWhile` also exists since Java 9+, yet **is not a short-circuiting operation that bounds total output**: it skips a matching prefix and passes everything afterward. Never rely on `dropWhile` alone to terminate an infinite source.
 
-### 5.3. Dừng theo predicate tại source
+### 5.3. Stopping via Predicate at the Source
 
 ~~~java
-// Java 9+: nguồn tự có điều kiện kết thúc.
+// Java 9+: source itself has a stop condition.
 java.util.List<Integer> bounded =
     java.util.stream.Stream.iterate(
         0, n -> n < 5, n -> n + 1)
@@ -279,38 +279,38 @@ java.util.List<Integer> bounded =
 // [0, 1, 2, 3, 4]
 ~~~
 
-Đặt điều kiện dừng **ngay tại nguồn** thường giúp semantics rõ hơn khi bài toán vốn có ranh giới theo trạng thái; điều kiện phải được kiểm thử với seed, step, null và overflow. Nếu predicate không bao giờ false thì dù overload có ba tham số, stream vẫn có thể vô hạn.
+Placing the stop condition **right at the source** often makes semantics clearer when a problem inherently has state bounds; test the condition against seed, step, null, and overflow. If the predicate never turns false, even the three-argument overload remains infinite.
 
-## 6. Giới hạn số phần tử khác với timeout, cancellation và backpressure
+## 6. Bounding Element Count Differs from Timeouts, Cancellation, and Backpressure
 
-Một pipeline có `limit(100)` không tự đảm bảo hoàn tất trong 100 ms hay chỉ tốn 100 lần đọc:
+A pipeline with `limit(100)` does not guarantee completing within 100 ms or performing only 100 reads:
 
-- Supplier đọc network có thể chờ vô hạn ngay ở lần đầu.
-- Một `filter` có thể phải xét hàng triệu phần tử mới lấy đủ 100 kết quả.
-- `sorted` ở upstream có thể cần toàn bộ input.
-- Nguồn I/O có thể gặp lỗi hoặc network bị đứt giữa traversal.
-- Parallel pipeline có thể xử lý thêm phần tử đang chạy dở trước khi short-circuit có hiệu lực.
-- Một `map` có thể thực hiện công việc CPU rất nặng cho từng phần tử.
-- Một nguồn có data không giới hạn và `collect(toList())` trước khi giới hạn ở lớp ứng dụng có thể gây hết bộ nhớ.
+- A network-reading Supplier can block indefinitely on the very first call.
+- A `filter` might examine millions of elements before finding 100 matches.
+- An upstream `sorted` may need all inputs.
+- An I/O source may fail or drop its connection mid-traversal.
+- A parallel pipeline may have in-flight elements already processing before short-circuiting takes effect.
+- A `map` can run heavy CPU work per element.
+- Unbounded source data with `collect(toList())` before application-level limiting can exhaust memory.
 
-Hãy phân biệt **bốn loại ngân sách**:
+Distinguish **four kinds of budgets**:
 
-| Ngân sách | Ví dụ ràng buộc | Cơ chế phù hợp |
+| Budget | Example constraint | Appropriate mechanism |
 | --- | --- | --- |
-| Số phần tử **output** | Tối đa 100 record | `limit(100)` hoặc source có giới hạn |
-| Số phần tử **input/attempt** | Không đọc quá 1.000 candidate | Đặt `limit(1000)` phía **trước** filter phù hợp, hoặc kiểm budget tại nguồn |
-| Thời gian | Dừng request sau một deadline | Timeout/cancellation của executor, I/O và layer điều phối; không chỉ `limit` |
-| Bộ nhớ/tài nguyên | Không buffer toàn file, không giữ open socket | Stream tiêu thụ từng phần tử, tránh barrier, đóng nguồn trong scope |
+| **Output** element count | Max 100 records | `limit(100)` or bounded source |
+| **Input/attempt** count | Read no more than 1,000 candidates | Put `limit(1000)` **before** the filter when appropriate, or enforce budget at source |
+| **Time** | Abort request after a deadline | Executor/I/O timeouts and cancellation at the orchestration layer; not `limit` alone |
+| **Memory/resource** | Do not buffer whole file or leak open socket | Stream element-by-element, avoid barriers, close source in scope |
 
-**Cảnh báo về semantics:** `source.limit(1000).filter(...).limit(100)` không phải yêu cầu “trả đủ 100 kết quả”; nó nói “chỉ xem tối đa 1.000 input đầu để tìm tối đa 100 kết quả”. Chấp nhận có ít kết quả hơn khi hết ngân sách. Điều đó phải được document trong API.
+**Semantics warning:** `source.limit(1000).filter(...).limit(100)` does not demand "return 100 results"; it states "inspect at most the first 1,000 inputs to find up to 100 results." Fewer results may be returned when the input budget runs out. Document this in the API.
 
-### 6.1. Timeout bên ngoài không mặc định dừng worker bên trong
+### 6.1. An External Timeout Does Not Automatically Stop Inner Workers
 
-Ví dụ, một Future timeout ở thread gọi có thể khiến caller ngừng chờ, nhưng tác vụ nền hoặc I/O đang kẹt có thể **vẫn tiếp tục** nếu không có cơ chế hủy/cooperative cancellation ở tầng tương ứng. Một stream API không tự cấp backpressure giữa remote producer và consumer; nếu nguồn là network hoặc message broker, hãy dùng API streaming/cancellation có hợp đồng lifecycle riêng của thư viện đang được bảo trì.
+For example, timing out a Future on the calling thread stops the caller from waiting, yet background tasks or blocked I/O **may keep running** without cooperative cancellation at the underlying layer. A Stream API does not provide backpressure between a remote producer and consumer; for network or message-broker sources, use streaming/cancellation APIs with proper lifecycle contracts from maintained libraries.
 
-Khi thiết kế service, cân nhắc deadline, cancel propagation, interrupt handling, kết thúc resource trong `finally`/`try-with-resources`, và quota số requests/bytes. Không lấy `limit` làm một cơ chế bảo vệ hệ thống duy nhất.
+When designing services, account for deadlines, cancel propagation, interrupt handling, resource cleanup in `finally`/`try-with-resources`, and request/byte quotas. Never treat `limit` as a standalone system protection mechanism.
 
-### 6.2. Kiểm giới hạn do người dùng truyền
+### 6.2. Validating User-Supplied Limits
 
 ~~~java
 static int validatedPageSize(int requested) {
@@ -321,41 +321,41 @@ static int validatedPageSize(int requested) {
 }
 ~~~
 
-Đây là **mảnh method minh họa**, không phải file độc lập. Nó cho thấy phải phân biệt logic validation trong ứng dụng với hợp đồng `limit(maxSize)` (chỉ từ chối giá trị âm, không từ chối giá trị cực lớn). Giới hạn tối đa riêng là yêu cầu nghiệp vụ.
+This is an **illustrative method fragment**, not a standalone file. It shows you must separate application validation logic from `limit(maxSize)`'s contract (which rejects only negative values, not huge values). Maximum upper bounds are a business requirement.
 
-Kiểm cả `offset`/`pageSize`, overflow khi tính `page * size`, khả năng dữ liệu thay đổi giữa nhiều pages và việc phân trang tại nguồn (database) thường hiệu quả hơn stream toàn bộ dữ liệu rồi `skip`.
+Check `offset`/`pageSize`, overflow when computing `page * size`, data shifts across pages, and remember source-level (database) pagination is usually far better than streaming everything and calling `skip`.
 
-## 7. Khi nào cần đóng một Stream?
+## 7. When Must a Stream Be Closed?
 
-`Stream<T>` kế thừa `BaseStream<T,Stream<T>>`, triển khai `AutoCloseable` và hỗ trợ `close()`/`onClose(Runnable)`. Nhưng tài nguyên thật **do nguồn sở hữu**:
+`Stream<T>` extends `BaseStream<T,Stream<T>>`, implements `AutoCloseable`, and supports `close()`/`onClose(Runnable)`. Yet actual resources **are owned by the source**:
 
-| Nguồn | Có tài nguyên ngoài cần đóng? | Cách thực hành |
+| Source | Holds external resource needing close? | Best practice |
 | --- | --- | --- |
-| `List.stream()`, `Arrays.stream(...)` | Thường không | Tiêu thụ một lần; không cần đóng chỉ vì đã dùng Stream |
-| `Stream.generate`/`iterate` với hàm thuần | Thường không | Đặt biên dừng; tránh giữ state dùng chung |
-| `Files.lines(path)` | **Có**: file mở | Dùng `try-with-resources` bao quanh **toàn bộ traversal** |
-| `Files.list(dir)` | **Có**: directory mở | Đóng stream sau khi xử lý |
-| `Files.walk(dir)` / `Files.find(...)` | **Có**: có thể mở directory resources | Đóng stream |
-| `BufferedReader.lines()` | Reader sở hữu nguồn có thể cần đóng | Quản lý/đóng **BufferedReader** sở hữu resource |
-| Stream từ adapter database/network | Tùy contract của thư viện | Xác minh chính xác owner và close semantics; thường dùng scoped resource/transaction |
+| `List.stream()`, `Arrays.stream(...)` | Usually no | Consume once; no need to close just because it is a Stream |
+| `Stream.generate`/`iterate` with pure functions | Usually no | Set bounds; avoid shared mutable state |
+| `Files.lines(path)` | **Yes**: open file | Use `try-with-resources` wrapping the **entire traversal** |
+| `Files.list(dir)` | **Yes**: open directory | Close stream after processing |
+| `Files.walk(dir)` / `Files.find(...)` | **Yes**: may open directory resources | Close stream |
+| `BufferedReader.lines()` | Owning reader may need closing | Manage/close the owning **BufferedReader** |
+| Stream from database/network adapter | Depends on library contract | Verify exact owner and close semantics; typically scoped resource/transaction |
 
-**Phân biệt rất quan trọng:** `BufferedReader.lines()` cung cấp stream trên reader; đừng mặc định `stream.close()` sẽ đóng mọi `BufferedReader` giống `Files.lines()`. Hợp đồng đóng của nguồn ngoài cần được kiểm. Khi chính bạn mở reader, cách rõ nhất là:
+**Crucial distinction:** `BufferedReader.lines()` streams over a reader; do not assume `stream.close()` closes every `BufferedReader` the way `Files.lines()` does. Check the close contract of external sources. When you open the reader yourself, the clearest pattern is:
 
 ~~~java
-// Trong method throws IOException hoặc xử lý checked exception:
+// Inside a method declaring throws IOException or handling checked exceptions:
 try (java.io.BufferedReader reader =
          java.nio.file.Files.newBufferedReader(
              path, java.nio.charset.StandardCharsets.UTF_8)) {
     java.util.Optional<String> first = reader.lines()
         .filter(s -> s.startsWith("WARN"))
         .findFirst();
-    // Tài nguyên reader được đóng khi rời block.
+    // Reader resource closes upon leaving the block.
 }
 ~~~
 
-Tương tự, không giả định mọi stream object truy xuất từ HTTP client/DB driver có thể đóng toàn bộ connection pool, hoặc rằng `close` trả connection về pool, nếu docs/framework không bảo đảm điều đó.
+Similarly, never assume a stream returned by an HTTP client or DB driver closes an entire connection pool or returns a connection to the pool unless docs/frameworks guarantee it.
 
-## 8. `Files.lines` và `try-with-resources`: mẫu chuẩn
+## 8. `Files.lines` and `try-with-resources`: Standard Pattern
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -364,48 +364,48 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.stream.Stream;
 
-// Fragment bên trong method có xử lý IOException:
+// Fragment inside a method handling IOException:
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     Optional<String> firstWarning = lines
         .filter(s -> s.startsWith("WARN"))
         .findFirst();
-    // Dùng firstWarning bên trong hoặc lấy kết quả ra ngoài block.
+    // Use firstWarning inside or extract value out of the block.
 }
 ~~~
 
-`Files.lines` mở file và trả một **lazily populated stream**. Theo Javadoc, file sẽ được đóng khi stream được đóng; phải dùng try-with-resources hoặc cấu trúc tương đương. `findFirst` thường không cần đọc hết file, nhưng **việc tìm thấy kết quả không tự gọi `lines.close()`**. Tài nguyên được giải phóng bởi phần `try` khi rời scope, kể cả khi có exception.
+`Files.lines` opens the file and returns a **lazily populated stream**. Per Javadoc, the file is closed when the stream is closed; use try-with-resources or an equivalent construct. `findFirst` usually avoids reading the whole file, yet **finding a result does not call `lines.close()` automatically**. The resource is released by `try` on scope exit, even when exceptions occur.
 
-### 8.1. Tạo stream bên ngoài rồi đóng quá sớm
+### 8.1. Creating a Stream Inside a Block and Closing Too Early
 
 ~~~java
-// Đừng làm vậy:
+// Do not do this:
 Stream<String> lines;
 try (Stream<String> opened = Files.lines(path)) {
     lines = opened;
 }
-// lines đã đóng; dùng terminal ở đây là sai lifecycle.
+// lines is already closed; running a terminal here violates lifecycle.
 ~~~
 
-Nếu cần trả kết quả, hãy **trả một giá trị đã materialize phù hợp** như `Optional<String>`, `List<String>` đã giới hạn, hoặc DTO; không trả một lazy stream đã đóng. Nếu API thật sự trả `Stream` đang mở, phải document rõ **caller là owner và phải close**, và có test chứng minh trách nhiệm được thực hiện. Thiết kế trả stream mở có thể hữu ích trong một số thư viện, nhưng làm tăng nguy cơ resource leak nếu không quản lý ownership.
+When returning results, return an **appropriate materialized value** such as `Optional<String>`, a bounded `List<String>`, or a DTO; never return a closed lazy stream. If an API intentionally returns an open `Stream`, document clearly that **the caller is the owner and must close it**, and write tests proving cleanup happens. Returning open streams can help in some libraries, yet increases leak risk without strict ownership discipline.
 
-### 8.2. Chỉ đóng khi sử dụng xong, không đợi GC
+### 8.2. Close When Done — Never Wait for GC
 
-Rely on garbage collection/finalization để đóng file là không đáng tin và không đảm bảo đóng đúng lúc. Trên server có nhiều requests, leaked file descriptors có thể làm toàn bộ service không mở được file/socket mới. Dùng `try-with-resources` và kiểm scope ngay cả khi pipeline short-circuit, thất bại hoặc bị hủy.
+Relying on garbage collection/finalization to close files is unreliable and fails to close promptly. In busy servers, leaked file descriptors can prevent the entire service from opening new files or sockets. Use `try-with-resources` and check scoping even on short-circuit, failure, or cancellation.
 
-### 8.3. Terminal operation không đồng nghĩa close
+### 8.3. Terminal Operations Do Not Imply Closing
 
 ~~~java
-// Có thể đọc xong, nhưng nguồn Files.lines vẫn cần close.
+// May finish reading, yet the Files.lines source still needs close.
 Stream<String> lines = Files.lines(path);
 long count = lines.limit(10).count();
-// Đừng bỏ qua lines.close(); trong code đúng nên dùng try-with-resources.
+// Do not omit lines.close(); proper code uses try-with-resources.
 ~~~
 
-Đoạn trên là **anti-pattern minh họa**, không phải khuyến nghị thực thi. Với stream từ `List`, terminal xong thường đủ vì không có file/socket cần giải phóng; điều này không mở rộng sang nguồn I/O.
+The snippet above is an **illustrative anti-pattern**, not recommended practice. With a `List` stream, finishing the terminal is usually enough since no file/socket needs releasing; this does not extend to I/O sources.
 
-## 9. `onClose` và propagation qua pipeline
+## 9. `onClose` and Propagation Through Pipelines
 
-`BaseStream.onClose(Runnable)` đăng ký một hành động chạy khi gọi `close()` trên stream/pipeline. Đây là công cụ hữu ích để nối lifecycle cho nguồn custom hoặc quan sát đóng nguồn trong test.
+`BaseStream.onClose(Runnable)` registers an action to run when `close()` is called on the stream/pipeline. This is useful for wiring lifecycle cleanup into custom sources or observing closure in tests.
 
 ~~~java
 java.util.concurrent.atomic.AtomicBoolean closed =
@@ -415,68 +415,68 @@ try (java.util.stream.Stream<Integer> stream =
          java.util.stream.Stream.iterate(1, n -> n + 1)
              .onClose(() -> closed.set(true))) {
     long count = stream.limit(2).count();
-    // count == 2, nhưng closed có thể vẫn false trong block.
+    // count == 2, yet closed may still be false inside the block.
 }
-// try-with-resources gọi close(), handler đánh dấu true.
+// try-with-resources calls close(), handler sets true.
 // closed.get() == true
 ~~~
 
-**Điểm then chốt:** `onClose` **không** nói “hành động này được gọi sau mỗi terminal operation”; nó chạy khi pipeline được **đóng**. Hệ thống không đóng stream tự động chỉ vì `count`, `findFirst` hoặc `collect` đã hoàn tất. Nếu bạn cần close handler, hãy thực sự gọi `close()`/dùng try-with-resources.
+**Key point:** `onClose` **does not** mean "run this after every terminal operation"; it runs when the pipeline is **closed**. The runtime does not automatically close a stream merely because `count`, `findFirst`, or `collect` finished. When close handlers must run, explicitly invoke `close()` or use try-with-resources.
 
-### 9.1. Close handler không phải callback cho từng phần tử
+### 9.1. A Close Handler Is Not a Per-Element Callback
 
-Không dùng `onClose` để xử lý record cuối hoặc điều khiển counter dữ liệu. Nó là callback lifecycle của stream, không phải `peek` và không gắn với mỗi lần Supplier được gọi.
+Never use `onClose` to process the last record or drive data counters. It is a stream lifecycle callback, not `peek` and not tied to individual Supplier invocations.
 
-### 9.2. Nhiều close handlers và exception
+### 9.2. Multiple Close Handlers and Exceptions
 
-Theo `BaseStream` API, các close handlers được gọi theo thứ tự thêm vào; nếu một handler ném exception, framework vẫn gọi các handlers tiếp theo. Exception đầu tiên được truyền ra và các exception còn lại có thể được thêm dưới dạng **suppressed exceptions**. Đây là lý do nên viết handler an toàn, idempotent và có test cleanup khi nhiều resource.
+Per the `BaseStream` API, close handlers run in the order added; if one handler throws an exception, the framework still invokes subsequent handlers. The first exception is thrown and remaining exceptions are attached as **suppressed exceptions**. Write safe, idempotent handlers and test cleanup when multiple resources exist.
 
 ~~~java
 // Fragment:
 Stream<String> stream = Stream.of("A")
     .onClose(() -> System.out.print("A"))
     .onClose(() -> System.out.print("B"));
-// Gọi stream.close() sẽ thực thi handlers theo thứ tự A rồi B.
+// Calling stream.close() runs handlers in order A then B.
 ~~~
 
-Tránh việc close handler ném exception che khuất lỗi nghiệp vụ chính; khi cần xử lý, logging và suppressed-exception inspection nên làm theo exception policy của ứng dụng.
+Avoid having a close handler throw an exception that obscures the primary business error; logging and suppressed-exception inspection should follow the application's exception policy.
 
-### 9.3. Close propagation qua một số combinators
+### 9.3. Close Propagation Across Combinators
 
-`Stream.concat(a, b)` tạo stream mới; khi đóng stream concat, close handlers của cả `a` và `b` được gọi theo hợp đồng API. `flatMap` xử lý inner streams và đóng mỗi mapped stream sau khi nội dung của nó được đưa vào outer stream. Nhưng điều đó **không miễn** trách nhiệm đóng **outer stream sở hữu nguồn** khi cần.
+`Stream.concat(a, b)` creates a new stream; closing the concatenated stream invokes close handlers of both `a` and `b` per API contract. `flatMap` handles inner streams and closes each mapped stream once its contents have been pushed into the outer stream. Still, that **does not remove** the responsibility to close **the outer resource-owning stream** when needed.
 
-Không suy ra mọi custom operator/gatherer/plugin đều có cùng close propagation; đọc contract của operator cụ thể, nhất là khi nó mở resource ngoài hoặc chuyển execution sang thread khác.
+Never assume every custom operator/gatherer/plugin shares identical close propagation; check the specific operator's contract, especially if it opens external resources or shifts execution across threads.
 
-## 10. Lỗi I/O trong traversal và quản lý exception
+## 10. I/O Errors During Traversal and Exception Management
 
-Đối với `Files.lines`, lỗi mở file xảy ra tại invocation có thể là checked `IOException`. Một lỗi đọc xuất hiện **sau đó khi terminal duyệt stream** có thể được bọc trong `UncheckedIOException`; lỗi đóng file cũng có thể xuất hiện theo contract. Vì vậy:
+With `Files.lines`, file-open failures at invocation time can throw checked `IOException`. Read errors occurring **later while the terminal traverses the stream** can be wrapped in `UncheckedIOException`; close errors can also surface per contract. Therefore:
 
-- Đặt cả **mở nguồn và terminal traversal** bên trong scope có quản lý resource.
-- Xử lý/ghi log lỗi ở boundary phù hợp; đừng nuốt exception rồi tuyên bố xử lý thành công.
-- Nếu business operation và close cùng lỗi, hiểu cơ chế suppressed exceptions của try-with-resources.
-- Không dùng `findFirst` như bằng chứng “toàn bộ file không còn lỗi”; nó chỉ đọc đủ để tìm phần tử phù hợp, có thể không đọc phần file sau đó.
+- Put both **source opening and terminal traversal** inside the resource-managed scope.
+- Handle/log errors at the proper boundary; never swallow exceptions and claim success.
+- When both business logic and closing fail, understand try-with-resources suppressed-exception behavior.
+- Never treat `findFirst` as proof "the whole file is error-free"; it only reads far enough to find a match, leaving later file sections unread.
 
 ~~~java
-// Cần khai báo throws IOException hoặc catch IOException ở method:
+// Requires throws IOException or catching IOException on the method:
 try (Stream<String> lines =
          Files.lines(path, StandardCharsets.UTF_8)) {
     lines.filter(s -> !s.isEmpty())
          .limit(100)
          .forEach(System.out::println);
 } catch (java.io.UncheckedIOException ex) {
-    // Lỗi phát sinh khi đang đọc/đóng file: xử lý hoặc báo về caller.
+    // Error during reading/closing file: handle or propagate to caller.
     throw ex;
 }
 ~~~
 
-**Lưu ý:** catch `UncheckedIOException` ở đây không bắt mọi checked `IOException` lúc `Files.lines(...)` mở file; code xung quanh vẫn cần method `throws IOException` hoặc catch riêng. Không dùng code này để giấu các lỗi I/O.
+**Note:** catching `UncheckedIOException` here does not catch checked `IOException` when `Files.lines(...)` opens the file; surrounding code still needs `throws IOException` or a separate catch. Never use this snippet to hide I/O failures.
 
-### Khi dùng `Files.walk`
+### When Using `Files.walk`
 
-`Files.walk(start)` tạo stream Path có thể mở nhiều directory resources; nên giới hạn độ sâu với overload `Files.walk(start, maxDepth)` khi yêu cầu nghiệp vụ cho phép, đồng thời dùng try-with-resources. Một `limit(10)` trên `Files.walk` **không thay thế** depth/permission/symlink policy và không tự đóng directories khi dừng sớm.
+`Files.walk(start)` creates a Path stream that may open multiple directory resources; cap depth with `Files.walk(start, maxDepth)` when requirements allow, and use try-with-resources. Placing `limit(10)` on `Files.walk` **does not replace** depth/permission/symlink policies and does not automatically close directories on early stop.
 
 ~~~java
-// Fragment trong method throws IOException:
+// Fragment inside a method declaring throws IOException:
 try (Stream<Path> paths = Files.walk(root, 2)) {
     long fileCount = paths
         .filter(Files::isRegularFile)
@@ -484,20 +484,20 @@ try (Stream<Path> paths = Files.walk(root, 2)) {
 }
 ~~~
 
-Ví dụ tính `fileCount` sau khi giới hạn độ sâu. Trong production, cân nhắc symbolic links, đường dẫn untrusted, access controls, file-tree mutations và chi phí file metadata; nếu chỉ cần file đầu tiên, dùng `findFirst` nhưng vẫn phải close stream.
+This example computes `fileCount` after capping depth. In production, account for symbolic links, untrusted paths, access controls, file-tree mutations, and file metadata cost; if you only need the first file, use `findFirst` while still closing the stream.
 
-## 11. Chương trình Java 17+ chạy độc lập, xác minh cả giới hạn và đóng nguồn
+## 11. Standalone Java 17+ Program Verifying Both Bounds and Source Closing
 
-Tạo file **`BoundedSourcesDemo.java`** bằng UTF-8. Chương trình chạy với Java 17+ (các API sử dụng ở đây đã có từ Java 8), không cần thư viện ngoài. Nó:
+Create UTF-8 file **`BoundedSourcesDemo.java`**. The program runs on Java 17+ (the APIs used here have existed since Java 8) with no external libraries. It:
 
-1. Tạo một `generate` chưa được tiêu thụ, chứng minh lazy.
-2. Lấy đúng ba phần tử rồi thu kết quả.
-3. Tạo một `iterate` vô hạn về mô hình nhưng lấy bốn phần tử đầu.
-4. Giới hạn trước khi sort để có kết quả hữu hạn.
-5. Kiểm `limit(0)` với nguồn tạo giá trị.
-6. Tạo file tạm, đọc bằng `Files.lines`, `findFirst` và đóng bằng try-with-resources.
-7. Tạo một stream generator có close handler, chứng minh terminal `count` không tự thay thế việc đóng stream.
-8. Dọn file tạm cả khi xảy ra lỗi.
+1. Creates an unconsumed `generate` stream, proving laziness.
+2. Takes exactly three elements and collects results.
+3. Creates a conceptually infinite `iterate` stream and takes the first four elements.
+4. Limits before sorting to produce a finite result.
+5. Tests `limit(0)` on a generating source.
+6. Creates a temp file, reads with `Files.lines` and `findFirst`, and closes via try-with-resources.
+7. Creates a generator stream with a close handler, proving terminal `count` does not replace closing the stream.
+8. Cleans up the temp file even on error.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -585,14 +585,14 @@ public final class BoundedSourcesDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK hiện đại có hỗ trợ target 17:
+Compile/run with a modern JDK supporting target 17:
 
 ~~~text
 javac --release 17 -encoding UTF-8 BoundedSourcesDemo.java
 java BoundedSourcesDemo
 ~~~
 
-**Stdout chính xác — 10 dòng:**
+**Exact stdout — 10 lines:**
 
 ~~~text
 generate-before: 0
@@ -607,20 +607,20 @@ generated-count: 2
 generated-close: true
 ~~~
 
-**Phân tích kết quả:**
+**Output analysis:**
 
-- Trước terminal, `calls == 0`, thể hiện nguồn generate chưa bị kéo.
-- `limit(3).collect(toList())` lấy ba chuỗi `ping`. Trong **sequential pipeline cụ thể** này Supplier được gọi ba lần; không dùng số lần gọi Supplier làm hợp đồng của bất kỳ parallel pipeline nào.
-- `iterate(1,n->n+1).limit(4)` tạo 1,2,3,4. `limit(4).sorted(reverse)` sort **sau** khi cắt xuống bốn phần tử, tạo 4,3,2,1.
-- `limit(0)` trả stream rỗng, `count` bằng 0.
-- `Files.lines` tìm WARN đầu tiên rồi block try-with-resources đóng stream. `onClose` xác nhận `fileClosed == true`. File tạm được xóa trong `finally` sau khi stream đã đóng.
-- `Stream.iterate` có close handler dù bản thân nguồn thuần không đòi file descriptor. Chương trình thực sự đóng stream bằng try-with-resources, nên `generatedClosed == true`; terminal `count` không được hiểu là hành động đóng.
+- Before the terminal operation, `calls == 0`, showing the generate source has not been pulled yet.
+- `limit(3).collect(toList())` retrieves three `ping` strings. In this **specific sequential pipeline**, Supplier ran three times; never use Supplier call counts as a contract for arbitrary parallel pipelines.
+- `iterate(1,n->n+1).limit(4)` generates 1,2,3,4. `limit(4).sorted(reverse)` sorts **after** truncating to four elements, yielding 4,3,2,1.
+- `limit(0)` yields an empty stream with `count` 0.
+- `Files.lines` finds the first WARN line and then try-with-resources closes the stream. `onClose` confirms `fileClosed == true`. The temp file is deleted in `finally` after the stream closes.
+- `Stream.iterate` carries a close handler even though the pure source holds no file descriptor. The program explicitly closes the stream via try-with-resources, so `generatedClosed == true`; terminal `count` is not treated as closing.
 
-Chương trình dùng đường dẫn file tạm ngẫu nhiên **nhưng không in tên file**, vì thế stdout ổn định. Nó không đòi network hay framework ngoài Java SE. Nếu môi trường không cho phép tạo file tạm hoặc gặp lỗi I/O, chương trình ném exception thay vì bịa một kết quả thành công; đó là điều cần kiểm trong CI có filesystem bị hạn chế.
+The program uses a random temp file path **without printing the filename**, keeping stdout deterministic. It needs no network or external framework beyond Java SE. If the environment forbids creating temp files or hits an I/O error, the program throws instead of faking success; handle that in restricted-filesystem CI environments rather than dropping lifecycle checks.
 
-## 12. Mẫu riêng cho Java 8 (không dùng API từ Java 9)
+## 12. Dedicated Sample for Java 8 (No Java 9+ APIs)
 
-Đây là file độc lập **`BoundedJava8Demo.java`** dùng API tồn tại ngay từ Java 8:
+This is standalone file **`BoundedJava8Demo.java`** using APIs present since Java 8:
 
 ~~~java
 import java.util.List;
@@ -645,7 +645,7 @@ public final class BoundedJava8Demo {
 }
 ~~~
 
-Biên dịch trên JDK hiện đại có hỗ trợ release 8:
+Compile on a modern JDK supporting release 8:
 
 ~~~text
 javac --release 8 -encoding UTF-8 BoundedJava8Demo.java
@@ -659,33 +659,33 @@ Stdout:
 [OK, OK]
 ~~~
 
-Đừng compile những snippet chứa `takeWhile` hoặc `iterate(seed,hasNext,next)` bằng `--release 8`: hai tính năng đó được thêm từ Java 9. Java 8-origin `limit`, `Files.lines`, `onClose` và try-with-resources vẫn được dùng trong ứng dụng trên JDK hiện đại; không xem chúng là legacy chỉ vì nguồn gốc phiên bản.
+Never compile snippets containing `takeWhile` or `iterate(seed,hasNext,next)` with `--release 8`: those two features were added in Java 9. Java 8-origin `limit`, `Files.lines`, `onClose`, and try-with-resources remain widely used on modern JDKs; do not label them legacy merely because of their version origin.
 
-## 13. Lưu ý đặc biệt khi stream có nguồn bên ngoài
+## 13. Special Considerations When Streams Have External Sources
 
-### 13.1. File handle và directory handle
+### 13.1. File Handles and Directory Handles
 
-File và directory stream có thể giữ descriptor/handle. Trong một API web, việc rò rỉ một handle mỗi request có thể dẫn tới lỗi “too many open files” hoặc không thể xóa/rename file trên một số hệ điều hành. Đừng dựa vào garbage collector để đóng đúng lúc. Kiểm bằng test lặp lại, logging resource usage ở môi trường thử nghiệm, và code review scope TWR.
+File and directory streams can hold descriptors/handles. In a web API, leaking one handle per request can cause "too many open files" errors or prevent deleting/renaming files on some operating systems. Never rely on the garbage collector to close promptly. Verify via repeated tests, resource-usage logging in test environments, and code review of TWR scoping.
 
-### 13.2. Database cursor và transaction
+### 13.2. Database Cursors and Transactions
 
-Một số ORM/driver có API trả stream từ query, nhưng contract **không phải JDK Stream chuẩn thống nhất về việc mở/đóng JDBC resources**. Có thư viện yêu cầu transaction còn mở trong suốt traversal và gọi close trên stream, một số thư viện sở hữu statement/result set riêng. Hãy đọc docs của phiên bản đang dùng, đặt traversal **bên trong** transaction/resource scope và viết integration test khi dừng sớm hoặc exception.
+Some ORMs/drivers expose query methods returning Streams, yet their contract **is not a uniform JDK Stream standard for opening/closing JDBC resources**. Some libraries require an active transaction throughout traversal and closing the stream, while others own separate statements/result sets. Read the docs of your exact library version, place traversal **inside** the transaction/resource scope, and write integration tests covering early stop and exceptions.
 
-Không trả một lazy query stream sau khi transaction scope đã đóng. Ngược lại, không mở transaction quá lâu để tiêu thụ một nguồn vô hạn. Có thể cần pagination/batching hoặc API cursor có lifecycle tường minh.
+Never return a lazy query stream after the transaction scope has closed. Conversely, avoid keeping a transaction open too long while consuming an unbounded source. Pagination/batching or an explicit-lifecycle cursor API may be preferable.
 
-### 13.3. Network, message broker và producer vô hạn
+### 13.3. Networks, Message Brokers, and Infinite Producers
 
-Một stream adapter trên socket không tự mang demand/backpressure/cancel semantics chỉ vì nó trả `java.util.stream.Stream`. Producer có thể tiếp tục phát dữ liệu dù consumer dùng `limit` và ngừng yêu cầu. Nếu nguồn có listener/thread/background task, thiết kế close handler hoặc cơ chế subscription cancellation theo thư viện tương ứng, xác minh nó **thật sự dừng producer**.
+A Stream adapter over a socket does not inherently provide demand/backpressure/cancel semantics just by returning `java.util.stream.Stream`. The producer may keep sending data even after the consumer hits `limit` and stops pulling. If a source involves listeners/threads/background tasks, build a close handler or subscription-cancellation mechanism per the library and verify it **actually stops the producer**.
 
-Dùng API phản ứng có backpressure khi workload cần điều phối tốc độ producer/consumer, thay vì collect vô hạn vào List. Không lẫn khái niệm Stream API với các API reactive có contract khác.
+Use a reactive API with backpressure when workloads need producer/consumer rate coordination, instead of collecting unboundedly into a List. Do not conflate the Stream API with reactive APIs that carry different contracts.
 
-### 13.4. Dữ liệu từ bên thứ ba có thể không ổn định
+### 13.4. Third-Party Data Can Mutate
 
-File đang bị sửa trong lúc `Files.lines` duyệt có semantics ngoài kỳ vọng; tài liệu nêu không nên sửa file khi terminal đang chạy. Với nguồn network/DB, kết quả có thể thay đổi khi các request bị phân trang theo thời gian. Hãy xác định snapshot/isolation/version cần thiết cho tính đúng của API, không giả định Stream mang ảnh chụp bất biến của dữ liệu.
+A file modified while `Files.lines` traverses it yields unexpected semantics; docs advise against modifying files while terminals run. With network/DB sources, results can shift when requests paginate over time. Establish the snapshot/isolation/version guarantees required for API correctness rather than assuming Stream takes an immutable data snapshot.
 
-## 14. Parallel stream và rủi ro khi giới hạn
+## 14. Parallel Streams and Risks When Bounding
 
-Trên ordered parallel stream, `limit(n)` có thể cần giữ **đúng n phần tử đầu** theo encounter order, làm tăng đồng bộ/buffering. `unordered()` có thể giảm chi phí nhưng **chỉ** khi nghiệp vụ không cần kết quả đầu tiên theo thứ tự.
+On an ordered parallel stream, `limit(n)` may have to retain **exactly the first n elements** in encounter order, increasing synchronization/buffering. `unordered()` can cut overhead, **only** when business logic does not require the first results in order.
 
 ~~~java
 java.util.List<Integer> values =
@@ -694,157 +694,157 @@ java.util.List<Integer> values =
         .limit(3)
         .boxed()
         .collect(java.util.stream.Collectors.toList());
-// Kết quả theo order nguồn là [0, 1, 2] đối với pipeline này.
+// Result in source order is [0, 1, 2] for this pipeline.
 ~~~
 
-Khi không cần order, `findAny` thay cho `findFirst` có thể hữu ích; nhưng không thể viết test bắt `findAny` luôn trả một phần tử cố định.
+When ordering is unnecessary, `findAny` instead of `findFirst` can help; however, you cannot write tests asserting `findAny` always returns a fixed element.
 
-**Hạn chế shared-state Supplier:**
+**Avoid shared-state Suppliers:**
 
 ~~~java
-// Tránh diễn giải đây là "10 số liên tiếp đầu" trong parallel:
+// Avoid interpreting this as "first 10 consecutive numbers" in parallel:
 // AtomicInteger counter = new AtomicInteger();
 // Stream.generate(counter::incrementAndGet).parallel()
 //     .limit(10).collect(Collectors.toList());
 ~~~
 
-Cập nhật nguyên tử không đồng nghĩa phần tử có encounter order. Nếu cần range hữu hạn và có thể chia đều, `IntStream.range` hoặc `LongStream.range` thường tốt hơn.
+Atomic updates do not mean elements have an encounter order. When a finite, evenly splittable range is needed, `IntStream.range` or `LongStream.range` is usually better.
 
-**Tối ưu hóa và side effects:** Stream implementation được phép bỏ qua một số lời gọi behavioral parameters khi kết quả không đổi. `peek` không phải một công cụ audit/metering đáng tin cho mọi pipeline; đặc biệt `count()` trên nguồn có exact size metadata có thể không duyệt phần tử. Đừng đo “số phần tử đã đọc” bằng side effects của `peek` rồi dùng như security quota toàn cục. Đặt budget ở lớp nguồn/connector đáng tin và test.
+**Optimizations and side effects:** Stream implementations are permitted to skip behavioral parameter calls when the result is unaffected. `peek` is not a reliable audit/metering tool across pipelines; specifically `count()` on sources with exact size metadata may skip traversing elements. Never measure "elements read" via `peek` side effects and rely on it as a global security quota. Enforce budgets at the source/connector layer and test them.
 
-## 15. Bảng lựa chọn theo loại bài toán
+## 15. Selection Table by Problem Type
 
-| Bài toán | Hướng làm | Nguy cơ chính |
+| Problem | Approach | Primary risk |
 | --- | --- | --- |
-| Lấy 20 phần tử đầu của dãy sinh đơn giản | `generate(...).limit(20)` hoặc `iterate(...).limit(20)` | Shared state, output count |
-| Lấy các phần tử đến một mốc trạng thái | Bounded `iterate(seed,hasNext,next)` Java 9+ | Predicate không kết thúc, overflow |
-| Tìm dòng đầu tiên có chứa ERROR trong log lớn | `Files.lines` + `filter` + `findFirst` trong TWR | File handle leak, read-time IOException |
-| Lấy N dòng đầu của file | `Files.lines` + `limit(N)` trong TWR | N cần validate, file vẫn cần close |
-| Quét thư mục giới hạn độ sâu | `Files.walk(root,maxDepth)` trong TWR | Symlink policy, handle/depth |
-| Tìm N giá trị thỏa từ nguồn vô hạn | `filter` + `limit(N)` **và** budget input/deadline | Không đủ N matches nên không kết thúc |
-| Cần sort toàn bộ một stream vô hạn | Đổi yêu cầu/thuật toán; không dùng `sorted()` toàn nguồn | Không thể hoàn tất, memory |
-| Top-k từ nguồn hữu hạn lớn | Heap/selection hoặc `sorted().limit(k)` nếu hợp lý | Memory, tie-breaking, comparator |
-| Batch hàng triệu bản ghi DB | Pagination/cursor API có lifecycle rõ | Transaction/cursor leak, DB load |
-| Network feed liên tục | API streaming có cancellation và backpressure | Không có giới hạn tốc độ/tài nguyên |
-| Đọc dữ liệu vào tài liệu/report | Giới hạn số dòng/bytes và materialize kết quả cần thiết trong resource scope | Output không giới hạn, latency |
+| Take first 20 elements of a simple generated sequence | `generate(...).limit(20)` or `iterate(...).limit(20)` | Shared state, output count |
+| Take elements up to a state milestone | Java 9+ bounded `iterate(seed,hasNext,next)` | Non-terminating predicate, overflow |
+| Find first line containing ERROR in a large log | `Files.lines` + `filter` + `findFirst` in TWR | File handle leak, read-time IOException |
+| Take first N lines of a file | `Files.lines` + `limit(N)` in TWR | N needs validation, file still needs close |
+| Walk directory tree with depth bound | `Files.walk(root,maxDepth)` in TWR | Symlink policy, handle/depth |
+| Find N matching values from an infinite source | `filter` + `limit(N)` **plus** input budget/deadline | Fewer than N matches causing non-termination |
+| Need to sort an entire infinite stream | Change requirement/algorithm; never `sorted()` an unbounded source | Never terminates, memory exhaustion |
+| Top-k from a large finite source | Heap/selection or `sorted().limit(k)` if reasonable | Memory, tie-breaking, comparator |
+| Batch millions of DB records | Explicit-lifecycle pagination/cursor API | Transaction/cursor leak, DB load |
+| Continuous network feed | Streaming API with cancellation and backpressure | Unbounded rate/resources |
+| Read data into document/report | Cap line/byte counts and materialize needed results within resource scope | Unbounded output, latency |
 
-**Không cần dùng Stream trong mọi tình huống.** Một vòng `for` với counter kiểm tổng số lần đọc, timeout/cancel và tài nguyên trong TWR đôi khi diễn đạt contract dễ kiểm hơn một pipeline có nhiều stage stateful.
+**Streams are not required in every situation.** A `for` loop with an explicit read-attempt counter, timeout/cancellation checks, and TWR-scoped resources sometimes expresses contracts more cleanly than a pipeline with multiple stateful stages.
 
-## 16. Những hiểu nhầm và lỗi thường gặp
+## 16. Common Misconceptions and Mistakes
 
-### 16.1. “Lazy nghĩa là không thể hết bộ nhớ”
+### 16.1. "Lazy means you can never run out of memory"
 
-Sai. Lazy chỉ hoãn traversal. `Stream.generate(...).collect(toList())` có thể liên tục thêm vào List mà không có giới hạn và cuối cùng hết bộ nhớ.
+False. Laziness only defers traversal. `Stream.generate(...).collect(toList())` can append to a List indefinitely until memory runs out.
 
-### 16.2. “Có `limit(10)` là chắc chắn chỉ gọi Supplier 10 lần”
+### 16.2. "Having `limit(10)` guarantees Supplier runs at most 10 times"
 
-Không phải hợp đồng chung trong mọi pipeline, đặc biệt nếu có filter, parallel stage hoặc optimizer. `limit` bảo đảm **kích thước kết quả tối đa** trong vị trí mà nó được áp dụng, không cam kết số lần gọi mọi callback trong mọi thực thi.
+Not a universal contract across pipelines, especially with filters, parallel stages, or optimizers. `limit` guarantees **maximum result size** at its position, not exact callback invocation counts across every execution.
 
-### 16.3. “`filter` tự dừng khi predicate false”
+### 16.3. "`filter` stops automatically when the predicate is false"
 
-Sai. `filter` chỉ bỏ phần tử hiện tại, không báo source kết thúc. `takeWhile` có semantics prefix từ Java 9+, khác `filter` và có thể dừng ở phần tử không thỏa đầu tiên trên ordered stream.
+False. `filter` only skips the current element; it does not signal the source to stop. `takeWhile` has prefix semantics since Java 9+, differing from `filter`, and stops at the first non-matching element on an ordered stream.
 
-### 16.4. “`skip` biến nguồn vô hạn thành hữu hạn”
+### 16.4. "`skip` turns an infinite source finite"
 
-Sai. `skip(n)` chỉ loại n phần tử đầu. Phần còn lại có thể vẫn vô hạn.
+False. `skip(n)` only drops the first n elements. What remains can still be infinite.
 
-### 16.5. “`sorted().limit(10)` luôn an toàn trên nguồn vô hạn”
+### 16.5. "`sorted().limit(10)` is always safe on an infinite source"
 
-Sai. `sorted` ở upstream cần thấy hết input trước khi cung cấp kết quả; nguồn vô hạn khiến việc sort không hoàn tất.
+False. Upstream `sorted` needs all input before yielding results; an infinite source prevents sorting from ever completing.
 
-### 16.6. “`findFirst` đóng file khi tìm được dữ liệu”
+### 16.6. "`findFirst` closes the file once data is found"
 
-Sai. `findFirst` là terminal short-circuit, **không phải** lời gọi `close()` trên stream giữ file. Dùng TWR.
+False. `findFirst` is a short-circuiting terminal, **not** a `close()` call on a file-backed stream. Use TWR.
 
-### 16.7. “Tất cả Java Streams phải được đóng như file”
+### 16.7. "All Java Streams must be closed like files"
 
-Không đúng. Stream từ collection/generator thuần thường không nắm tài nguyên ngoài. Đóng những stream cần đóng và stream có close handler để bảo đảm lifecycle, nhưng không phát sinh nghi thức đóng giả tạo chỉ vì muốn “chuẩn” hóa mọi List stream.
+Incorrect. Streams from collections/pure generators normally hold no external resources. Close streams that need closing and streams with close handlers for lifecycle correctness, without inventing artificial close rituals on every `List` stream.
 
-### 16.8. “`BufferedReader.lines()` được đóng y hệt `Files.lines()`”
+### 16.8. "`BufferedReader.lines()` is closed identically to `Files.lines()`"
 
-Không nên suy luận vậy. Đối với reader tự mở, đặt **reader** trong TWR; `Files.lines()` là API có tài liệu nói stream close sẽ đóng file được mở cho stream.
+Do not infer that. For a reader you opened, put the **reader** in TWR; `Files.lines()` is specifically documented so closing the stream closes the file opened for that stream.
 
-### 16.9. “`onClose` chạy sau mọi terminal”
+### 16.9. "`onClose` runs after every terminal"
 
-Không. Nó chạy khi `close` được gọi. Test bằng `AtomicBoolean` trong ví dụ mục 11.
+No. It runs when `close` is invoked. Verify with `AtomicBoolean` as in Section 11's example.
 
-### 16.10. “Timeout hoàn tất là task I/O cũng đã bị hủy”
+### 16.10. "When a timeout finishes, the I/O task has also been canceled"
 
-Không được bảo đảm. Future timeout có thể chỉ dừng việc caller chờ. Phải có cancellation hợp tác và cơ chế đóng ngắt nguồn/I/O phù hợp.
+Not guaranteed. A Future timeout may only stop the caller from waiting. You need cooperative cancellation and explicit source/I/O shutdown.
 
-### 16.11. “Parallel làm `limit` luôn nhanh hơn”
+### 16.11. "Parallel makes `limit` always faster"
 
-Không. Với encounter order, parallel limit có thể đòi synchronization và buffer. Chọn đúng semantics trước rồi benchmark.
+No. With encounter order, parallel limit can require synchronization and buffering. Get semantics right first, then benchmark.
 
-### 16.12. “Đã dùng `Files.walk` thì không cần xét security”
+### 16.12. "Using `Files.walk` removes security concerns"
 
-Sai. Cần quản lý maxDepth, symlink, path permissions, TOCTOU và tài nguyên. Stream không tự đặt sandbox hoặc bảo vệ truy cập file.
+False. You must manage maxDepth, symlinks, path permissions, TOCTOU, and resources. Streams do not sandbox or guard file access automatically.
 
-### 16.13. “Không thể phát sinh exception khi đã mở được file”
+### 16.13. "No exceptions can happen once a file is opened"
 
-Lỗi đọc có thể xuất hiện **giữa traversal** dưới dạng `UncheckedIOException`, không chỉ lúc mở bằng `Files.lines`. Scope đóng tài nguyên và exception handling phải bao cả terminal.
+Read errors can surface **mid-traversal** as `UncheckedIOException`, not just when `Files.lines` opens the file. Resource-closing scope and exception handling must cover the terminal operation.
 
-### 16.14. “Nguồn vô hạn luôn có thể được giới hạn bằng `count`”
+### 16.14. "An infinite source can always be bounded by `count`"
 
-Sai. `count` là phép đếm, không phải một biên số phần tử khi nguồn không có finite size; không nên gọi trực tiếp trên nguồn vô hạn.
+False. `count` is a counting reduction, not an element-count limit when a source has no finite size; never call it directly on an infinite source.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- [ ] Xác định nguồn hữu hạn, conceptually infinite hay chỉ là external feed không biết độ dài.
-- [ ] Có biên output rõ (số record tối đa), kiểm `limit` nhận số không âm.
-- [ ] Có biên input/attempt và thời gian khi một `filter` có thể hiếm khi đạt điều kiện.
-- [ ] Tránh blocking stateful stage trên stream không có điểm kết thúc.
-- [ ] Chọn `findFirst`, `findAny`, `anyMatch` theo semantics và điều kiện dừng thật.
-- [ ] Các nguồn `Files.lines`, `Files.list`, `Files.walk`/`find` đều ở trong TWR.
-- [ ] Với reader/DB/network, xác định chính xác owner và close/cancel contract.
-- [ ] Không trả lazy stream đã đóng ra khỏi scope; khi trả stream mở, document caller ownership.
-- [ ] Biết rằng terminal kết thúc **không** tự gọi `close`; close handlers chỉ chạy khi đóng.
-- [ ] Kiểm lỗi mở/đọc/đóng tài nguyên; không nuốt lỗi hoặc lộ file paths nhạy cảm qua log công khai.
-- [ ] Có timeout/cancellation/backpressure riêng cho I/O hoặc feed liên tục, không chỉ `limit`.
-- [ ] Không dùng mutable shared Supplier như nguồn sequence khi parallel.
-- [ ] Tôn trọng encounter order hoặc chủ động bỏ nếu semantics cho phép.
-- [ ] Đánh giá chi phí buffer của `sorted`/`distinct` và memory usage trước khi collect.
-- [ ] Dùng API phù hợp phiên bản: bounded iterate và `takeWhile` có từ Java 9; các API Java 8 còn được hỗ trợ.
-- [ ] Viết test ngăn regression về leak, source đã đóng sớm, nguồn không dừng và lỗi I/O trong traversal.
-- [ ] Chọn JDK/tooling còn được bảo trì theo project policy; không dùng kỹ thuật đóng resource lỗi thời.
+- [ ] Determined whether source is finite, conceptually infinite, or an unknown-length external feed.
+- [ ] Set an explicit output bound (max records), validating `limit` receives a non-negative number.
+- [ ] Set input/attempt and time budgets when a `filter` might rarely match.
+- [ ] Avoided blocking stateful stages on unbounded streams.
+- [ ] Picked `findFirst`, `findAny`, `anyMatch` per real semantics and termination conditions.
+- [ ] Wrapped `Files.lines`, `Files.list`, `Files.walk`/`find` in TWR.
+- [ ] For readers/DB/network, identified exact owner and close/cancel contract.
+- [ ] Avoided returning closed lazy streams out of scope; documented caller ownership when returning open streams.
+- [ ] Understood that terminal completion **does not** call `close`; close handlers run only on close.
+- [ ] Checked open/read/close errors; avoided swallowing errors or leaking sensitive file paths in public logs.
+- [ ] Added separate timeout/cancellation/backpressure for I/O or continuous feeds, not just `limit`.
+- [ ] Avoided mutable shared Suppliers as sequence sources in parallel.
+- [ ] Respected encounter order or explicitly dropped it when semantics permit.
+- [ ] Evaluated buffering costs of `sorted`/`distinct` and memory usage before collecting.
+- [ ] Used version-appropriate APIs: bounded iterate and `takeWhile` are Java 9+; Java 8 APIs remain supported.
+- [ ] Wrote regression tests for leaks, prematurely closed sources, non-terminating sources, and mid-traversal I/O errors.
+- [ ] Selected maintained JDKs/tooling per project policy; avoided obsolete resource-closing idioms.
 
-## 18. Bài tập có đáp án định hướng
+## 18. Exercises with Guided Answers
 
-**Bài 1 — Limit đơn giản.** `Stream.generate(() -> "x").limit(4).collect(toList())` tạo gì? **Đáp án:** `[x, x, x, x]`. Nêu rõ vì sao không cần tạo sẵn collection vô hạn.
+**Exercise 1 — Simple limit.** What does `Stream.generate(() -> "x").limit(4).collect(toList())` produce? **Answer:** `[x, x, x, x]`. Explain why an infinite collection does not need to be pre-allocated.
 
-**Bài 2 — Input budget khác output limit.** Với `Stream.iterate(1,n->n+1)`, thử `filter(n->n%100==0).limit(2)`. Đáp án là `[100,200]`; để lấy 2 outputs cần xét ít nhất đến 200 trong tuần tự. Thêm `limit(150)` trước filter thì chỉ có `[100]`.
+**Exercise 2 — Input budget vs. output limit.** On `Stream.iterate(1,n->n+1)`, try `filter(n->n%100==0).limit(2)`. Answer is `[100,200]`; getting 2 outputs requires inspecting at least up to 200 sequentially. Adding `limit(150)` before the filter yields only `[100]`.
 
-**Bài 3 — Filter không kết thúc.** Vì sao `Stream.generate(()->1).filter(n->n==2).limit(1).collect(toList())` không nên chạy? Vì nguồn mãi sinh 1, filter không cho phần tử nào qua.
+**Exercise 3 — Non-terminating filter.** Why shouldn't `Stream.generate(()->1).filter(n->n==2).limit(1).collect(toList())` be run? Because the source forever produces 1 and the filter lets nothing through.
 
-**Bài 4 — Distinct hiếm.** Vì sao `Stream.generate(()->"A").distinct().limit(2)` không hoàn tất? Vì chỉ có một giá trị unique, không có giá trị thứ hai.
+**Exercise 4 — Rare distinct.** Why doesn't `Stream.generate(()->"A").distinct().limit(2)` terminate? Because only one distinct value exists, so a second never arrives.
 
-**Bài 5 — Sort.** Đổi thứ tự `Stream.iterate(1,n->n+1).sorted().limit(5)` thành `limit(5).sorted()`. Giải thích tại sao bản sau có thể hoàn tất.
+**Exercise 5 — Sort.** Change `Stream.iterate(1,n->n+1).sorted().limit(5)` to `limit(5).sorted()`. Explain why the latter can complete.
 
-**Bài 6 — Predicate hữu hạn.** `Stream.iterate(0,n->n<5,n->n+1)` (Java 9+) cho `[0,1,2,3,4]`; giải thích seed được kiểm trước khi emit và không có 5.
+**Exercise 6 — Finite predicate.** `Stream.iterate(0,n->n<5,n->n+1)` (Java 9+) produces `[0,1,2,3,4]`; explain that seed is tested before emission and 5 is excluded.
 
-**Bài 7 — Short-circuit terminal.** `Stream.iterate(0,n->n+1).anyMatch(n->n==3)` là true. Thay predicate thành điều kiện không bao giờ đúng trên nguồn bất biến toàn 1 để thấy nguy cơ không kết thúc.
+**Exercise 7 — Short-circuiting terminal.** `Stream.iterate(0,n->n+1).anyMatch(n->n==3)` is true. Replace the predicate with a condition never satisfied on a constant source of all 1s to see the non-termination hazard.
 
-**Bài 8 — Files.lines.** Viết `try (Stream<String> lines = Files.lines(path))` kết hợp `filter`/`findFirst`. Trả `Optional<String>` từ method khi đã đóng stream; không trả `lines` sau scope.
+**Exercise 8 — Files.lines.** Write `try (Stream<String> lines = Files.lines(path))` with `filter`/`findFirst`. Return `Optional<String>` from the method after closing the stream; never return `lines` out of scope.
 
-**Bài 9 — Close handler.** Tạo `AtomicBoolean closed`, gắn `onClose` cho stream, chạy `count` rồi kiểm `closed` trong block TWR và sau block. Đáp án: terminal không mặc nhiên gọi handler; sau TWR `closed==true`.
+**Exercise 9 — Close handler.** Create `AtomicBoolean closed`, attach `onClose` to a stream, run `count`, and check `closed` inside and after the TWR block. Answer: terminal does not implicitly invoke the handler; after TWR, `closed==true`.
 
-**Bài 10 — Files.walk.** Tạo temp directory có vài file, gọi `Files.walk(root,2)` trong TWR, tính số file regular. Kiểm không leak directory handle, và dọn temp tree đúng cách.
+**Exercise 10 — Files.walk.** Create a temp directory with a few files, call `Files.walk(root,2)` in TWR, and count regular files. Verify no directory handle leaks and clean up the temp tree properly.
 
-**Bài 11 — Lỗi I/O.** Thiết kế test để nguồn bị lỗi khi traversal, kiểm `UncheckedIOException` và resource close. Không khẳng định `Files.lines` đã đọc toàn file ngay tại lúc mở.
+**Exercise 11 — I/O errors.** Design a test where the source fails mid-traversal, verifying `UncheckedIOException` and resource closure. Never claim `Files.lines` reads the whole file upon opening.
 
-**Bài 12 — API server.** Một endpoint cần tối đa 50 kết quả, nhưng nguồn có thể có hàng triệu phần tử không phù hợp. Thiết kế output limit, input attempt cap, deadline và error response có nghĩa. Vì sao chỉ thêm `limit(50)` sau filter là chưa đủ?
+**Exercise 12 — Server API.** An endpoint needs at most 50 results, yet the source may contain millions of non-matching items. Design an output limit, input attempt cap, deadline, and meaningful error response. Why is merely putting `limit(50)` after `filter` insufficient?
 
-**Bài 13 — Parallel.** So sánh `IntStream.range(0,1000).parallel().limit(3)` với `Stream.generate(counter::incrementAndGet).parallel().limit(3)`. Đáp án: range có order/semantics khoảng; generate unordered và shared counter không định nghĩa “ba giá trị đầu”.
+**Exercise 13 — Parallel.** Compare `IntStream.range(0,1000).parallel().limit(3)` with `Stream.generate(counter::incrementAndGet).parallel().limit(3)`. Answer: range has ordering/interval semantics; generate is unordered and a shared counter does not define "the first three values."
 
-**Bài 14 — DB cursor.** Nếu repository trả stream từ một query còn mở transaction, xác định ai đóng stream, khi nào transaction kết thúc, và test với short-circuit. Không trả stream ra ngoài transaction scope đã đóng.
+**Exercise 14 — DB cursor.** If a repository returns a stream from a query inside an open transaction, determine who closes the stream, when the transaction ends, and test short-circuiting. Never return the stream outside a closed transaction scope.
 
-**Bài 15 — Stream vs reactive.** Một feed không có hồi kết và producer nhanh hơn consumer. Giải thích tại sao Stream API `limit` không tự mang backpressure/cancel propagation. Đề xuất API phù hợp mà hệ thống hỗ trợ.
+**Exercise 15 — Stream vs. reactive.** An endless feed has a producer faster than the consumer. Explain why Stream API `limit` provides no backpressure or cancel propagation. Suggest suitable APIs supported by the ecosystem.
 
-**Bài 16 — Review toàn diện.** Với pipeline `Files.lines(path).filter(expensivePredicate).limit(100).collect(toList())`, viết checklist cho file handle, biên input, CPU, timeout, PII logging, exception handling và test. Chứng minh `limit(100)` chỉ giới hạn output, không đảm bảo thời gian hoặc số dòng thực đọc.
+**Exercise 16 — Comprehensive review.** Given `Files.lines(path).filter(expensivePredicate).limit(100).collect(toList())`, write a checklist covering file handles, input bounds, CPU, timeouts, PII logging, exception handling, and tests. Demonstrate that `limit(100)` bounds only output, not time or lines actually read.
 
-**Tiêu chí đạt:** Bạn lý giải được vì sao **giới hạn output ≠ giới hạn input/time/memory**, phân biệt short-circuit với guarantee kết thúc, đặt `limit` đúng phía của stateful stages, dùng `try-with-resources` cho nguồn I/O và xác minh `onClose` chỉ chạy khi đóng. Chạy được ví dụ `BoundedSourcesDemo.java` với **10 dòng stdout**; nếu không có quyền tạo file tạm, cần điều chỉnh môi trường test thay vì bỏ kiểm resource lifecycle.
+**Success criteria:** You can explain why **bounding output ≠ bounding input/time/memory**, distinguish short-circuiting from guaranteed termination, place `limit` on the right side of stateful stages, use `try-with-resources` for I/O sources, and verify `onClose` runs only on close. You can run `BoundedSourcesDemo.java` with **10 lines of stdout**; if temp-file permissions are restricted, adjust the test environment rather than skipping resource-lifecycle checks.
 
-## 19. Tài liệu chính thức, kiến thức vẫn áp dụng
+## 19. Official Documentation Still Applicable
 
 - **Java SE 25 Stream API:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
 - **Java SE 25 BaseStream.close / onClose / AutoCloseable:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html
@@ -855,4 +855,4 @@ Sai. `count` là phép đếm, không phải một biên số phần tử khi ng
 - **Java SE 25 UncheckedIOException:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/UncheckedIOException.html
 - **Dev.java — Stream API:** https://dev.java/learn/api/streams/
 
-**Ghi nhớ:** Stream được tiêu thụ lazily nhưng **không tự bảo đảm hữu hạn**; `limit` không phải timeout hoặc backpressure. `Files.lines`/`Files.walk` có lifecycle của tài nguyên khác `List.stream()`; terminal kết thúc không đồng nghĩa nguồn đã đóng. Cách lập trình tin cậy là **giới hạn đầu vào/đầu ra/tài nguyên và đóng đúng owner**, kiểm thử cả kết quả, khả năng kết thúc, cancellation và resource cleanup trên JDK còn được bảo trì.
+**Remember:** Streams are consumed lazily, which **does not guarantee finiteness**; `limit` is neither a timeout nor backpressure. `Files.lines`/`Files.walk` carry resource lifecycles distinct from `List.stream()`; terminal completion does not mean the source has closed. Reliable programming means **bounding inputs/outputs/resources and closing at the proper owner**, testing results, termination, cancellation, and resource cleanup on a maintained JDK.

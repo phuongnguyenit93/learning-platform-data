@@ -1,55 +1,55 @@
-# ThreadLocalRandom: Phân biệt nhu cầu ngẫu nhiên thông thường với ngẫu nhiên mật mã
+# ThreadLocalRandom: Distinguishing Ordinary Randomness from Cryptographic Randomness
 
-## 1. Vì sao chọn sai bộ sinh số ngẫu nhiên có thể thành lỗ hổng?
+## 1. Why can choosing the wrong random generator become a vulnerability?
 
-Java có nhiều API tạo giá trị ngẫu nhiên, nhưng **không phải mọi bộ sinh ngẫu nhiên đều phù hợp để tạo bí mật**. Một con số trông khó đoán khi in ra màn hình chưa đủ để ngăn kẻ tấn công suy đoán những giá trị tiếp theo. Ngược lại, dùng một bộ sinh mật mã cho mỗi lựa chọn UI nhỏ có thể gây chi phí và độ phức tạp không cần thiết.
+Java provides multiple APIs for generating random values, yet **not every random generator is suitable for generating secrets**. A number that looks unpredictable when printed to the screen is not enough to stop an attacker from deducing subsequent values. Conversely, using a cryptographic generator for every minor UI choice can introduce unnecessary cost and complexity.
 
-Bài **“Phân biệt nhu cầu ngẫu nhiên thông thường với ngẫu nhiên mật mã”** thuộc chủ đề **`ThreadLocalRandom`** của module Java 7. Các khái niệm và API chính vẫn còn hiệu lực trên **Java 17+**:
+The lesson **"Distinguishing Ordinary Randomness from Cryptographic Randomness"** belongs to the **`ThreadLocalRandom`** topic of the Java 7 module. Its core concepts and APIs remain valid on **Java 17+**:
 
-- **Ngẫu nhiên thông thường:** dữ liệu giả ngẫu nhiên phục vụ load balancing trong thuật toán, mô phỏng, sample không nhạy cảm, số xúc xắc trong game không đặt cược, thời điểm jitter cho retry.
-- **Ngẫu nhiên mật mã:** dữ liệu phải khó dự đoán đối với đối thủ có khả năng quan sát hệ thống, dùng cho access/reset tokens, session secrets, OTP, nonce/IV khi một giao thức bảo mật yêu cầu, và các bí mật tương tự.
-- **`ThreadLocalRandom`:** nhanh và tránh tranh chấp khi nhiều threads cùng cần ngẫu nhiên thông thường; **không an toàn về mật mã**.
-- **`SecureRandom`:** API Java cho bộ sinh số ngẫu nhiên mạnh về mật mã; lựa chọn mặc định khi tạo những giá trị **phải chống dự đoán**.
+- **Ordinary randomness:** pseudorandom data used for load balancing in algorithms, simulations, non-sensitive sampling, dice numbers in non-wagering games, and retry jitter delays.
+- **Cryptographic randomness:** data that must resist prediction by an adversary able to observe the system, used for access/reset tokens, session secrets, OTPs, nonces/IVs when required by a security protocol, and similar secrets.
+- **`ThreadLocalRandom`:** fast and avoids contention when multiple threads need ordinary randomness; **not cryptographically secure**.
+- **`SecureRandom`:** Java's API for a cryptographically strong random number generator; the default choice when generating values that **must resist prediction**.
 
-**Nguyên tắc quyết định:** hãy hỏi “nếu người ngoài dự đoán được giá trị kế tiếp thì có dẫn tới truy cập trái phép, giả mạo hoặc lợi ích tài chính không?”. Nếu có, yêu cầu là **security-sensitive**, không dùng `ThreadLocalRandom`, `Random`, `Math.random` hoặc `SplittableRandom` làm nguồn bí mật.
+**Decision rule:** ask "if an outsider can predict the next value, could it lead to unauthorized access, forgery, or financial gain?" If yes, the requirement is **security-sensitive**; do not use `ThreadLocalRandom`, `Random`, `Math.random`, or `SplittableRandom` as the source of secrets.
 
-## 2. PRNG thông thường và CSPRNG khác nhau như thế nào?
+## 2. How do an ordinary PRNG and a CSPRNG differ?
 
 ### 2.1. Pseudorandom Number Generator (PRNG)
 
-Bộ sinh giả ngẫu nhiên (PRNG) tạo một dãy số từ trạng thái/seed nội bộ theo một thuật toán xác định. Các giá trị có thể phân bố đủ tốt cho những công việc thống kê hoặc phân phối tải. Nhưng:
+A pseudorandom number generator (PRNG) produces a sequence of numbers from internal state/seed via a deterministic algorithm. Values may be distributed well enough for statistical tasks or load distribution. However:
 
-- Tính phân bố hợp lý **không** tự chứng minh độ khó dự đoán.
-- Một thuật toán PRNG thông thường có thể để lộ trạng thái hoặc chuỗi tiếp theo nếu một phần output bị quan sát.
-- Có seed khởi tạo “trông ngẫu nhiên” không tự biến thuật toán thành CSPRNG.
-- Tốc độ và contention khi nhiều threads dùng chung một instance có thể khác nhau giữa API.
+- Reasonable distribution **does not** prove unpredictability.
+- An ordinary PRNG algorithm can leak its state or future sequence once part of its output is observed.
+- Having an initial seed that "looks random" does not automatically turn an algorithm into a CSPRNG.
+- Speed and contention when multiple threads share one instance vary across APIs.
 
 ### 2.2. Cryptographically Secure PRNG (CSPRNG)
 
-CSPRNG được thiết kế cho yêu cầu dự đoán khó ngay cả khi đối thủ biết thuật toán và có thể quan sát outputs. Nó còn cần nguồn entropy/seed phù hợp, thiết kế thuật toán và cơ chế thực thi đúng.
+A CSPRNG is designed to resist prediction even when an adversary knows the algorithm and can observe outputs. It also requires suitable entropy/seeding sources, algorithmic design, and proper execution mechanisms.
 
-Trong Java, `java.security.SecureRandom` là API tiêu chuẩn cho nhu cầu này. Việc dùng nó **không tự giải quyết** các yếu tố khác: độ dài token, cách mã hóa, lưu token, expiration, rate limiting, chống replay, quản lý phiên, bảo vệ logs và quyền của người dùng.
+In Java, `java.security.SecureRandom` is the standard API for this need. Using it **does not automatically solve** other factors: token length, encoding, token storage, expiration, rate limiting, replay protection, session management, log protection, and user permissions.
 
-### 2.3. Không lấy “đẹp về thống kê” làm chứng chỉ an toàn
+### 2.3. Do not treat "statistically neat" as a security certificate
 
-Một dãy xúc xắc hiển thị tỷ lệ 1..6 gần nhau qua hàng triệu mẫu **không nói lên** người ngoài có thể dự đoán chính xác giá trị kế tiếp hay không. Kiểm thử tần suất phân bố không thay thế đánh giá mật mã.
+A die sequence showing nearly equal proportions across `1..6` over millions of samples **says nothing about** whether an outsider can accurately predict the next value. Distribution frequency tests do not substitute for cryptographic evaluation.
 
-**Cặp khái niệm cần nhớ:**
+**Concept pair to remember:**
 
-| Thuộc tính | PRNG thông thường | CSPRNG |
+| Property | Ordinary PRNG | CSPRNG |
 | --- | --- | --- |
-| Mục tiêu chủ đạo | Hiệu quả, phân bố phù hợp với ứng dụng | Khó đoán cho mục đích bảo mật |
-| Đầu ra nhìn ngẫu nhiên | Có | Có |
-| Được thiết kế chống dự đoán bởi đối thủ | Không nhất thiết | Có |
-| Dùng tạo reset/session token | **Không** | **Có, với thiết kế bổ sung phù hợp** |
-| Seed có thể điều khiển trong test | Tùy implementation | Không nên gắn test security vào seed cố định |
-| Chọn trong Java | `ThreadLocalRandom`, `Random`, `SplittableRandom` tùy bài toán | `SecureRandom` |
+| Primary goal | Efficiency, distribution suited to application | Unpredictability for security purposes |
+| Output looks random | Yes | Yes |
+| Designed to resist adversarial prediction | Not necessarily | Yes |
+| Suitable for reset/session tokens | **No** | **Yes, with proper additional design** |
+| Seed controllable in tests | Depends on implementation | Should not tie security tests to a fixed seed |
+| Choices in Java | `ThreadLocalRandom`, `Random`, `SplittableRandom` depending on problem | `SecureRandom` |
 
-## 3. `ThreadLocalRandom`: lợi thế và giới hạn
+## 3. `ThreadLocalRandom`: advantages and limits
 
-### 3.1. Mục đích chính
+### 3.1. Primary purpose
 
-`java.util.concurrent.ThreadLocalRandom` được đưa vào Java 7 và vẫn còn hiệu lực. Javadoc Java 17 mô tả nó là một bộ sinh ngẫu nhiên được **cô lập theo thread hiện tại**. Trong một chương trình nhiều threads, cách gọi điển hình:
+`java.util.concurrent.ThreadLocalRandom` was introduced in Java 7 and remains valid. The Java 17 Javadoc describes it as a random number generator **isolated to the current thread**. In a multithreaded program, typical calls are:
 
 ```java
 int slot = ThreadLocalRandom.current().nextInt(0, 8);
@@ -57,42 +57,42 @@ long delayMs = ThreadLocalRandom.current().nextLong(100, 500);
 double sample = ThreadLocalRandom.current().nextDouble();
 ```
 
-Đây là snippet trong method có import `java.util.concurrent.ThreadLocalRandom`; không có stdout cố định vì kết quả là ngẫu nhiên.
+This is a method-body snippet with `import java.util.concurrent.ThreadLocalRandom`; there is no fixed stdout because the results are random.
 
-Các range ở trên là:
-- `nextInt(0,8)`: nhận giá trị nguyên 0..7, **8 bị loại trừ**.
-- `nextLong(100,500)`: 100..499, **500 bị loại trừ**.
-- `nextDouble()`: thuộc [0,1).
+The ranges above are:
+- `nextInt(0,8)`: integer values `0..7`, **8 excluded**.
+- `nextLong(100,500)`: `100..499`, **500 excluded**.
+- `nextDouble()`: in `[0,1)`.
 
-Java API cũng cung cấp overloads `nextInt(bound)`, `nextLong(bound)`, `nextDouble(origin,bound)` và các lựa chọn tương ứng. Dùng đúng semantics **inclusive origin, exclusive bound**.
+The Java API also provides `nextInt(bound)`, `nextLong(bound)`, `nextDouble(origin,bound)`, and corresponding variants. Apply the **inclusive origin, exclusive bound** semantics accurately.
 
-### 3.2. Vì sao `current()`?
+### 3.2. Why `current()`?
 
-`ThreadLocalRandom.current()` lấy generator của **thread đang chạy lời gọi**. Khi dùng `current().nextX(...)` ở ngay vị trí cần số ngẫu nhiên, các threads có thể sinh số mà không cùng tranh chấp một seed của `Random` được chia sẻ.
+`ThreadLocalRandom.current()` retrieves the generator of **the thread executing the call**. Using `current().nextX(...)` right where a random number is needed allows threads to generate numbers without contending over a shared `Random` seed.
 
-**Không truyền một instance `ThreadLocalRandom` lấy từ thread A sang thread B** rồi sử dụng trực tiếp. Javadoc nói các methods của instance phải được gọi bởi thread hiện tại; nên lấy `current()` tại chỗ sử dụng.
+**Do not pass a `ThreadLocalRandom` instance obtained on thread A to thread B** and use it directly. The Javadoc states that instance methods should be invoked by the current thread; obtain `current()` at the point of use.
 
-### 3.3. Không đặt seed thủ công
+### 3.3. No manual seeding
 
-Theo Javadoc Java 17, phương thức:
+Per the Java 17 Javadoc, calling:
 
 ```java
 ThreadLocalRandom.current().setSeed(42L);
 ```
 
-**luôn ném `UnsupportedOperationException`.** `ThreadLocalRandom` khởi tạo seed bằng cơ chế nội bộ, không hỗ trợ việc đặt seed của thread để chạy lại cùng chuỗi. Đây không phải lỗi của JDK, không phải dấu hiệu nên sử dụng reflection truy cập field private.
+**always throws `UnsupportedOperationException`.** `ThreadLocalRandom` initializes its seed internally and does not support setting a thread's seed to replay the same sequence. This is not a JDK bug, nor a cue to use reflection on private fields.
 
-Nếu muốn test logic theo một chuỗi cố định, giải pháp hiện hành là **tách phần random source thành dependency** rồi dùng một generator/fake deterministic trong unit test, không “cưỡng ép seed” trên `ThreadLocalRandom`.
+If you want to test logic against a fixed sequence, the modern solution is to **extract the random source into a dependency** and supply a deterministic generator/fake in unit tests rather than "forcing a seed" onto `ThreadLocalRandom`.
 
-### 3.4. Không có bảo đảm mật mã
+### 3.4. No cryptographic guarantees
 
-Oracle Java 17 nói rõ `ThreadLocalRandom` **không an toàn về mật mã**. Ngay cả khi cấu hình một system property liên quan đến seed bảo mật, **đừng nhầm seed của một PRNG thông thường với sự bảo đảm CSPRNG**. Giá trị do `ThreadLocalRandom` phát ra không được dùng làm bí mật.
+Oracle Java 17 explicitly states that `ThreadLocalRandom` is **not cryptographically secure**. Even when configuring a system property related to secure seeding, **do not mistake a regular PRNG's seed for a CSPRNG guarantee**. Values emitted by `ThreadLocalRandom` must not be used as secrets.
 
-## 4. `SecureRandom`: dành cho các giá trị phải khó đoán
+## 4. `SecureRandom`: for values that must be hard to guess
 
-`java.security.SecureRandom` là API Java cho bộ sinh ngẫu nhiên mạnh về mật mã.
+`java.security.SecureRandom` is Java's API for a cryptographically strong random number generator.
 
-Ví dụ tạo token:
+Example token creation:
 
 ```java
 SecureRandom secure = new SecureRandom();
@@ -104,108 +104,108 @@ String token = Base64.getUrlEncoder()
         .encodeToString(tokenBytes);
 ```
 
-Đây là snippet có import `java.security.SecureRandom` và `java.util.Base64`. Chuỗi Base64 URL-safe không padding của 32 bytes có **43 ký tự**, nhưng **không được in token vào log** trong hệ thống thật. Độ dài 32 bytes cung cấp **256 bit dữ liệu đầu vào ngẫu nhiên**; tính an toàn thực tế còn phụ thuộc entropy, hệ thống và protocol, không tự được quyết định chỉ bởi số bit.
+This is a snippet importing `java.security.SecureRandom` and `java.util.Base64`. An unpadded URL-safe Base64 string of 32 bytes has **43 characters**, yet **the token must never be printed into logs** in a real system. A 32-byte length supplies **256 bits of random input data**; actual security still depends on entropy, system, and protocol rather than bit count alone.
 
-### 4.1. OTP dạng sáu chữ số
+### 4.1. Six-digit OTP
 
 ```java
 int codeNumber = secure.nextInt(1_000_000);
 String sixDigits = String.format("%06d", codeNumber);
 ```
 
-Có đúng 1.000.000 khả năng từ `000000` đến `999999`. Dùng `String.format("%06d", ...)` giữ các số 0 đầu. Mã sáu chữ số **không đủ mạnh để dùng như một bearer token dài hạn**: phải có thời hạn ngắn, giới hạn số lần nhập/rate limit, ràng buộc người dùng/giao dịch và chống replay.
+There are exactly 1,000,000 possibilities from `000000` to `999999`. Using `String.format("%06d", ...)` preserves leading zeros. A six-digit code is **not strong enough to act as a long-lived bearer token**: it must have a short lifetime, attempt/rate limits, user/transaction binding, and replay protection.
 
-### 4.2. Nonce, salt, IV không phải cùng một thứ
+### 4.2. Nonce, salt, and IV are not the same thing
 
-- **Session/reset token:** cần khó đoán, đủ entropy, lifecycle hạn chế và lưu/so sánh an toàn.
-- **Salt của password hashing:** thường cần độc nhất/không lặp cho mỗi giá trị và không phải bí mật; vẫn thường được tạo ngẫu nhiên bằng nguồn an toàn, rồi lưu cùng hash.
-- **Nonce/IV cho encryption:** yêu cầu **phụ thuộc thuật toán/mode**, đôi khi đòi **uniqueness** hơn là chỉ “khó đoán”. Ví dụ AES-GCM không được tái sử dụng cùng nonce với cùng key; phải tuân thủ đặc tả protocol và thư viện crypto chứ không chỉ gọi `nextBytes` rồi suy rằng mọi xác suất va chạm đã bị loại bỏ.
-- **Signing keys / encryption keys:** dùng API tạo khóa của `KeyGenerator`/`KeyPairGenerator` với provider/algorithm đúng, không tự cắt số từ `ThreadLocalRandom`.
+- **Session/reset token:** needs unpredictability, sufficient entropy, limited lifecycle, and secure storage/comparison.
+- **Password hashing salt:** usually needs uniqueness/non-repetition per value and is not secret; still normally generated randomly using a safe source and stored alongside the hash.
+- **Encryption nonce/IV:** requirements **depend on the algorithm/mode**, sometimes demanding **uniqueness** more than mere "unpredictability." For example, AES-GCM must never reuse the same nonce with the same key; follow protocol and crypto library specifications rather than calling `nextBytes` and assuming all collision risk is gone.
+- **Signing keys / encryption keys:** use `KeyGenerator`/`KeyPairGenerator` key-creation APIs with the right provider/algorithm, rather than slicing numbers from `ThreadLocalRandom`.
 
-### 4.3. Provider/entropy và hiệu năng
+### 4.3. Provider/entropy and performance
 
-`new SecureRandom()` chọn một implementation của provider được cấu hình theo runtime. `SecureRandom.getInstanceStrong()` chọn theo chính sách strong algorithms của nền tảng, nhưng **có thể chậm hoặc block hơn tùy nguồn entropy/provider**; không mặc định dùng nó cho mọi UI effect.
+`new SecureRandom()` picks a configured provider implementation per runtime. `SecureRandom.getInstanceStrong()` selects according to the platform's strong-algorithms policy, yet **can be slower or block depending on the entropy source/provider**; do not default to it for every UI effect.
 
-Hãy đánh giá cấu hình crypto/provider thực tế và nhu cầu độ trễ thay vì chọn theo tên method. Tránh tự đặt seed thấp entropy bằng hằng số, PID hoặc timestamp để “giúp bảo mật”; hãy để `SecureRandom` tự khởi tạo an toàn theo provider, trừ khi hệ thống có quy trình entropy chuyên biệt được thẩm định.
+Evaluate actual crypto/provider configuration and latency requirements rather than picking solely by method name. Avoid manually setting low-entropy seeds from constants, PIDs, or timestamps to "help security"; let `SecureRandom` initialize itself safely via the provider unless the system has a vetted dedicated entropy workflow.
 
-## 5. Ma trận chọn API đúng mục đích
+## 5. Purpose-driven API selection matrix
 
-| Nhu cầu thực tế | Lựa chọn thông dụng | Vì sao |
+| Actual need | Common choice | Why |
 | --- | --- | --- |
-| Demo xúc xắc không cược | `ThreadLocalRandom.current().nextInt(1,7)` | Nhanh, bounded, không bí mật |
-| Chọn thứ tự xử lý task nội bộ | `ThreadLocalRandom` | Tránh contention giữa workers |
-| Jitter cho retry và backoff | `ThreadLocalRandom` | Thường chỉ cần random hóa để tránh đồng bộ tải |
-| Sample dữ liệu không nhạy cảm | `ThreadLocalRandom`/`RandomGenerator` | Cần phân bố và performance |
-| Mô phỏng có khả năng tái lập | `Random(seed)` hoặc generator định seed được | Chủ động tái chạy cùng case |
-| Random generator tách thành dependency | `RandomGenerator` (Java 17+) | Testability, thuật toán có thể đổi |
-| Session/access token | `SecureRandom` | Phải chống dự đoán |
-| Reset password / account verification secret | `SecureRandom` | Kẻ tấn công có động cơ đoán token |
-| OTP sáu chữ số | `SecureRandom` + rate limiting/TTL | CSPRNG nhưng không làm OTP đủ mạnh một mình |
-| Nonce cho encryption | Crypto API + quy tắc nonce của mode | **Tính uniqueness và scope key** rất quan trọng |
-| Khóa đối xứng/bất đối xứng | `KeyGenerator`/`KeyPairGenerator` | Dùng API thiết kế cho thuật toán |
-| Random từ user input không tin cậy | Validate input trước | Đầu ra random không thay validation |
+| Non-wagering dice demo | `ThreadLocalRandom.current().nextInt(1,7)` | Fast, bounded, non-secret |
+| Internal task processing order | `ThreadLocalRandom` | Avoids contention among workers |
+| Jitter for retries and backoff | `ThreadLocalRandom` | Usually only needs randomization to avoid synchronized load spikes |
+| Non-sensitive data sampling | `ThreadLocalRandom`/`RandomGenerator` | Needs distribution and performance |
+| Reproducible simulation | `Random(seed)` or seedable generator | Actively rerun the same case |
+| Decoupled random generator dependency | `RandomGenerator` (Java 17+) | Testability, swappable algorithms |
+| Session/access token | `SecureRandom` | Must resist prediction |
+| Password reset / account verification secret | `SecureRandom` | Attackers have incentive to guess tokens |
+| Six-digit OTP | `SecureRandom` + rate limiting/TTL | CSPRNG alone does not make an OTP strong enough |
+| Encryption nonce | Crypto API + mode's nonce rules | **Uniqueness and key scoping** are critical |
+| Symmetric/asymmetric keys | `KeyGenerator`/`KeyPairGenerator` | Use APIs designed for the algorithm |
+| Randomness from untrusted user input | Validate input first | Random output does not replace validation |
 
-**Không có API ngẫu nhiên duy nhất tốt nhất cho mọi bài toán.** Bắt đầu từ threat model và tính đúng nghiệp vụ, sau đó mới xét performance.
+**There is no single best random API for every problem.** Start from the threat model and business correctness, then consider performance.
 
-## 6. Vì sao `Random`, `Math.random` và `SplittableRandom` không thay `SecureRandom`?
+## 6. Why don't `Random`, `Math.random`, and `SplittableRandom` replace `SecureRandom`?
 
-`Random` có thể được khởi tạo bằng seed để tạo dãy xác định; Java SE 17 ghi rõ nó không an toàn về mật mã. `Math.random()` cũng dùng generator thông thường, phù hợp cho nhu cầu không bảo mật. `SplittableRandom` hữu ích khi muốn chia các nguồn random riêng cho xử lý song song/mô phỏng; cũng **không** tự trở thành CSPRNG.
+`Random` can be initialized with a seed to produce a deterministic sequence; Java SE 17 notes it is not cryptographically secure. `Math.random()` likewise uses an ordinary generator suited to non-security needs. `SplittableRandom` is useful for splitting separate random streams in parallel processing/simulations; it also does **not** become a CSPRNG.
 
-`java.util.random.RandomGenerator` là **giao diện** được thêm trong Java 17 để thống nhất API nhiều thuật toán. **Chỉ vì một object implements `RandomGenerator` không có nghĩa đó là CSPRNG**. Nguồn được truyền vào phải được chọn theo yêu cầu: deterministic seedable generator cho test/mô phỏng; `SecureRandom` hoặc crypto API phù hợp khi bảo mật.
+`java.util.random.RandomGenerator` is an **interface** added in Java 17 to unify many algorithms under one API. **Merely implementing `RandomGenerator` does not mean an object is a CSPRNG**. The injected source must be chosen by requirement: a deterministic seedable generator for tests/simulations; `SecureRandom` or an appropriate crypto API for security.
 
-### 6.1. Một mẫu anti-pattern
+### 6.1. An anti-pattern example
 
 ```java
-// SAI cho token đặt lại mật khẩu:
+// WRONG for password-reset tokens:
 long resetToken = ThreadLocalRandom.current().nextLong();
 ```
 
-Một số `long` rộng 64 bit và trông ngẫu nhiên vẫn không thể thay cho một CSPRNG được thiết kế cho threat model. Không nên dựa vào việc “người ngoài không biết seed” như bằng chứng bảo mật.
+A 64-bit random-looking `long` still cannot substitute for a CSPRNG designed for the threat model. Never rely on "outsiders don't know the seed" as proof of security.
 
-### 6.2. UUID có giải quyết tất cả không?
+### 6.2. Does UUID solve everything?
 
-`UUID.randomUUID()` là cách tạo UUID v4 ngẫu nhiên và trong Java SE 17 dùng một nguồn ngẫu nhiên mạnh về mật mã theo mô tả API; tuy nhiên **UUID còn là identifier với định dạng và số bit không hoàn toàn dành cho secrets**. Chọn token có entropy, định dạng, scope và lifecycle theo yêu cầu bảo mật thay vì dùng “UUID” như một nhãn bảo đảm. Tránh tiết lộ cấu trúc/ID dùng để phân quyền: một ID có dạng ngẫu nhiên không thay authorization checks.
+`UUID.randomUUID()` generates a random v4 UUID and in Java SE 17 uses a cryptographically strong random source per the API description; however, **a UUID is also an identifier whose format and bit count are not purely dedicated to secrets**. Choose tokens with entropy, format, scope, and lifecycle tailored to security needs rather than using "UUID" as a rubber stamp. Avoid exposing structured/permission-bearing IDs: a random-looking ID does not replace authorization checks.
 
-## 7. Bounded random đúng cách
+## 7. Proper bounded randomness
 
-### 7.1. Không dùng modulo tùy ý cho bảo mật
+### 7.1. Do not use arbitrary modulo for security
 
-Cách dễ sai:
+Error-prone approach:
 
 ```java
 int value = Math.abs(random.nextInt()) % 6;
 ```
 
-Đây là **phản ví dụ**. `Math.abs(Integer.MIN_VALUE)` vẫn âm, và phép modulo có thể tạo phân bố không đều khi range không chia hết kích thước không gian đầu ra. Trong crypto, modulo bias có thể làm giảm security margin hoặc tạo thông tin có ích cho tấn công.
+This is a **counterexample**. `Math.abs(Integer.MIN_VALUE)` stays negative, and modulo can create uneven distributions when the range does not evenly divide the output space size. In cryptography, modulo bias can shrink security margins or leak information helpful to attacks.
 
-Hãy dùng API bounded có sẵn:
+Use the built-in bounded API:
 
 ```java
 int dice = ThreadLocalRandom.current().nextInt(1, 7);
 int otp = new SecureRandom().nextInt(1_000_000);
 ```
 
-Trong service thật có thể tái sử dụng `SecureRandom` được quản lý phù hợp thay vì tạo object mới trên mỗi request nếu provider và concurrency design cho phép.
+In a real service, a properly managed `SecureRandom` can be reused instead of allocating a new object on every request if provider and concurrency design permit.
 
-### 7.2. Bound là exclusive
+### 7.2. Bound is exclusive
 
-Đối với `nextInt(origin, bound)`:
-- `origin` **được bao gồm**.
-- `bound` **không được bao gồm**.
-- `origin >= bound` là input không hợp lệ và có thể ném `IllegalArgumentException`.
-- `nextInt(bound)` yêu cầu `bound > 0`.
+For `nextInt(origin, bound)`:
+- `origin` is **inclusive**.
+- `bound` is **exclusive**.
+- `origin >= bound` is invalid input and throws `IllegalArgumentException`.
+- `nextInt(bound)` requires `bound > 0`.
 
-Test contract kiểm tra dải, không khẳng định một output ngẫu nhiên cụ thể.
+Contract tests check the range, not a specific random output.
 
-### 7.3. Tránh phép toán overflows
+### 7.3. Avoid arithmetic overflows
 
-Tự viết `int range = max - min + 1` có thể overflow nếu min/max rất rộng. Dùng API overloads của JDK cho origin/bound và validate input; nếu range không hợp lệ, fail rõ chứ không dùng modulo trên giá trị âm.
+Writing `int range = max - min + 1` yourself can overflow if `min`/`max` are very wide. Use the JDK's `origin`/`bound` API overloads and validate inputs; if a range is invalid, fail clearly rather than taking modulo over negative values.
 
-## 8. Ví dụ Java 17+ biên dịch và chạy: thông thường và bảo mật
+## 8. Compiled & run Java 17+ example: ordinary and security
 
-Chương trình dưới đây **không in token, salt hoặc OTP thật**. Thay vào đó nó in các đặc điểm có thể kiểm tra ổn định: giá trị trong giới hạn, số lượng mẫu, việc `setSeed` không được hỗ trợ, độ dài token, và định dạng OTP.
+The program below **never prints real tokens, salts, or OTPs**. Instead it prints stably verifiable traits: values within bounds, sample counts, `setSeed` being unsupported, token length, and OTP formatting.
 
-Lưu toàn bộ file **`RandomPurposeDemo.java`**:
+Save the full file **`RandomPurposeDemo.java`**:
 
 ```java
 import java.security.SecureRandom;
@@ -283,14 +283,14 @@ public final class RandomPurposeDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 RandomPurposeDemo.java
 java RandomPurposeDemo
 ```
 
-**Stdout chính xác đã kiểm chứng:**
+**Exact verified stdout:**
 
 ```text
 ordinary.boundValid=true
@@ -304,26 +304,26 @@ security.saltBytes=16
 checks=PASS
 ```
 
-### 8.1. Đọc đúng ý nghĩa kết quả
+### 8.1. Reading the output accurately
 
-- `ordinary.boundValid=true`: một giá trị có random origin 10, bound 20 thỏa `10 <= x < 20`.
-- `ordinary.parallelSamples=4000`: bốn workers mỗi worker tạo 1.000 giá trị; `Future.get` bảo đảm main chờ từng worker hoàn tất hoặc báo exception.
-- `ordinary.parallelBoundsValid=true`: tất cả giá trị trong range 1..6 theo contract; **không chứng minh chúng khó dự đoán**.
-- `ordinary.setSeedUnsupported=true`: `ThreadLocalRandom.current().setSeed(42)` ném `UnsupportedOperationException` như Javadoc.
-- `security.tokenBytes=32`: buffer CSPRNG được điền với 32 bytes, còn token string Base64URL có 43 ký tự; actual bytes/token thay đổi theo lần chạy.
-- `security.otpSixDigits=true`: mã có đúng sáu chữ số, kể cả zero đầu; **không in OTP thật**.
-- `security.saltBytes=16`: buffer salt 16 bytes được tạo; không thể suy từ đó rằng protocol hash password bất kỳ đã an toàn.
-- `checks=PASS`: chương trình kiểm tra các contracts được nêu; **không phải chứng nhận security audit**.
+- `ordinary.boundValid=true`: a value with random origin 10 and bound 20 satisfies `10 <= x < 20`.
+- `ordinary.parallelSamples=4000`: four workers each generate 1,000 values; `Future.get` ensures `main` waits for each worker to finish or propagates exceptions.
+- `ordinary.parallelBoundsValid=true`: all values fall in `1..6` per contract; **this does not prove they are hard to predict**.
+- `ordinary.setSeedUnsupported=true`: `ThreadLocalRandom.current().setSeed(42)` throws `UnsupportedOperationException` per the Javadoc.
+- `security.tokenBytes=32`: the CSPRNG buffer is filled with 32 bytes, and the Base64URL token string has 43 characters; actual bytes/token change every run.
+- `security.otpSixDigits=true`: the code has exactly six digits, including leading zeros; **the real OTP is not printed**.
+- `security.saltBytes=16`: a 16-byte salt buffer is generated; one cannot infer from this alone that any given password-hashing protocol is secure.
+- `checks=PASS`: the program checks the stated contracts; **it is not a security-audit certification**.
 
-### 8.2. Vì sao không assert giá trị random cố định?
+### 8.2. Why not assert fixed random values?
 
-`ThreadLocalRandom` không cho set seed và `SecureRandom` cũng không nên có test dựa vào một chuỗi bí mật cố định. Unit test nên kiểm tra **range, length, format, exception behavior, thread-safety contract và logic tiêu thụ random**, không yêu cầu `nextInt` trả đúng con số cụ thể.
+`ThreadLocalRandom` disallows setting a seed, and `SecureRandom` should likewise never have tests relying on a fixed secret sequence. Unit tests should check **range, length, format, exception behavior, thread-safety contracts, and random-consuming logic**, rather than demanding `nextInt` return a specific number.
 
-Nếu logic cần deterministic branch coverage, **inject một random source có thể điều khiển trong test**. Đây là vấn đề testability riêng; tránh cố hack seed nội bộ của `ThreadLocalRandom`.
+If logic needs deterministic branch coverage, **inject a controllable random source in tests**. That is a separate testability concern; avoid trying to hack `ThreadLocalRandom`'s internal seed.
 
-## 9. Tách nguồn random khỏi logic nghiệp vụ
+## 9. Decoupling the random source from business logic
 
-### 9.1. Wrapper dùng cho mục đích thông thường
+### 9.1. Wrapper for ordinary purposes
 
 ```java
 import java.util.function.IntUnaryOperator;
@@ -342,115 +342,115 @@ public final class SimpleChooser {
 }
 ```
 
-Đây là class ví dụ độc lập nhưng không có `main`, nên không có stdout cố định. Khi unit test, truyền stub `bound -> 0` hoặc `bound -> bound - 1` để kiểm tra first/last branch **mà không điều khiển seed**. Trong production phải tin nguồn đáp ứng contract hoặc validate kết quả khi nhận dependency không tin cậy.
+This is a standalone example class without `main`, so it has no fixed stdout. In unit tests, pass stubs `bound -> 0` or `bound -> bound - 1` to test first/last branches **without controlling any seed**. In production, trust the source to satisfy the contract or validate results when accepting an untrusted dependency.
 
-Đối với Java 17+, `RandomGenerator` có thể là abstraction giàu API hơn `IntUnaryOperator`. Dùng factory/supplier phù hợp để không chia sẻ sai đối tượng `ThreadLocalRandom` giữa threads.
+For Java 17+, `RandomGenerator` can provide a richer API abstraction than `IntUnaryOperator`. Use an appropriate factory/supplier so a `ThreadLocalRandom` object is never wrongly shared across threads.
 
-### 9.2. Đối với security, không tùy tiện inject PRNG yếu
+### 9.2. For security, never casually inject a weak PRNG
 
-Nếu tạo access token, type signatures nên thể hiện rõ dependency `SecureRandom` hoặc một **crypto random abstraction có yêu cầu security**. Một interface chung cho phép truyền `new Random(1)` vào quá trình tạo reset token sẽ làm hệ thống dễ bị cấu hình sai.
+When generating access tokens, type signatures should explicitly express a `SecureRandom` dependency or a **security-mandated crypto random abstraction**. A generic interface that allows passing `new Random(1)` into reset-token generation leaves the system vulnerable to misconfiguration.
 
-Có thể mock/test một crypto-random boundary ở tầng unit, nhưng **production wiring phải bắt buộc nguồn CSPRNG**. Test security quan trọng nên chạy qua `SecureRandom` thật và đánh giá policy/protocol, không chỉ qua deterministic fake.
+You may mock/test a crypto-random boundary at the unit level, yet **production wiring must enforce a CSPRNG source**. Important security tests should run against real `SecureRandom` and evaluate policy/protocol, not only deterministic fakes.
 
-## 10. Những hiểu nhầm cần loại bỏ
+## 10. Misconceptions to eliminate
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`ThreadLocalRandom` có chữ ThreadLocal nên output khó đoán hơn về mật mã.” | Nó hướng đến hiệu quả khi chạy đa luồng, **không phải CSPRNG** |
-| “Seed được tạo tự động nên an toàn cho password reset.” | Seed khác crypto unpredictability; không dùng làm token |
-| “`setSeed` giúp unit test ThreadLocalRandom.” | Javadoc nêu `UnsupportedOperationException` |
-| “Cứ tạo `Random(System.nanoTime())` sẽ bảo mật.” | Timestamp không tạo CSPRNG |
-| “`Math.random()` đủ tốt vì output nhìn ngẫu nhiên.” | Không bảo đảm chống dự đoán |
-| “`SplittableRandom` là crypto vì có splittable.” | Không phải API sinh bí mật |
-| “`RandomGenerator` tên chung nghĩa an toàn cho mọi use case.” | Interface không bảo đảm tính mật mã |
-| “`SecureRandom` bảo đảm token không bao giờ va chạm.” | Va chạm vẫn có xác suất, cần xử lý uniqueness nếu protocol đòi |
-| “`SecureRandom.getInstanceStrong` luôn nhanh hơn hoặc tốt hơn cho mọi app.” | Phụ thuộc provider, entropy, latency và policy |
-| “Token 6 chữ số đủ mạnh nếu sinh bằng SecureRandom.” | Không; cần rate limiting, TTL, binding và chống replay |
-| “Một UUID random thay thế được authorization.” | ID format không tự cấp quyền |
-| “Dùng modulo sau `nextInt` luôn công bằng.” | Có thể modulo bias và lỗi `Integer.MIN_VALUE` |
-| “Nếu test chi-square pass thì bảo mật đã đạt.” | Test phân bố không chứng minh unpredictability |
-| “In token để debug có sao đâu?” | Log token có thể tiết lộ quyền truy cập |
-| “Một seed cố định giúp tính random trở nên thật sự ngẫu nhiên.” | Seed cố định tạo tính tái lập, không phải security |
+| "`ThreadLocalRandom` has ThreadLocal in its name so output is cryptographically harder to predict." | It targets multithreaded efficiency, **not a CSPRNG** |
+| "The seed is generated automatically so it's safe for password resets." | Automatic seeding differs from crypto unpredictability; do not use for tokens |
+| "`setSeed` helps unit-test `ThreadLocalRandom`." | Javadoc specifies `UnsupportedOperationException` |
+| "Just calling `Random(System.nanoTime())` is secure." | Timestamps do not create a CSPRNG |
+| "`Math.random()` is good enough because the output looks random." | No guarantee of prediction resistance |
+| "`SplittableRandom` is crypto because it has splittable." | Not an API for generating secrets |
+| "`RandomGenerator`'s generic name means safe for all use cases." | The interface does not guarantee cryptographic strength |
+| "`SecureRandom` guarantees tokens never collide." | Collisions remain possible; handle uniqueness if the protocol demands it |
+| "`SecureRandom.getInstanceStrong` is always faster or better for every app." | Depends on provider, entropy, latency, and policy |
+| "A 6-digit token is strong enough if generated by `SecureRandom`." | No; needs rate limiting, TTL, binding, and replay protection |
+| "A random UUID replaces authorization." | ID format does not grant permissions |
+| "Using modulo after `nextInt` is always fair." | Can introduce modulo bias and `Integer.MIN_VALUE` bugs |
+| "If a chi-square test passes, security is achieved." | Distribution tests do not prove unpredictability |
+| "Printing tokens for debugging is harmless." | Logging tokens can expose access rights |
+| "A fixed seed makes randomness truly random." | Fixed seeds provide reproducibility, not security |
 
-## 11. Câu hỏi thường gặp
+## 11. Frequently asked questions
 
-**1. Khi nào dùng `ThreadLocalRandom.current()`?**  
-Khi mỗi worker trong chương trình đa luồng cần random thông thường, không phải bí mật.
+**1. When should `ThreadLocalRandom.current()` be used?**  
+When each worker in a multithreaded program needs ordinary, non-secret randomness.
 
-**2. Khi nào buộc dùng `SecureRandom`?**  
-Khi đối thủ có thể lợi dụng việc đoán giá trị: session/reset/access token, OTP, secret nonce/IV theo protocol hoặc các bí mật tương đương.
+**2. When is `SecureRandom` mandatory?**  
+When an adversary could exploit predicting the value: session/reset/access tokens, OTPs, protocol-mandated secret nonces/IVs, or equivalent secrets.
 
-**3. Nếu chỉ random hóa UI hoặc tần suất retry thì sao?**  
-`ThreadLocalRandom` thường phù hợp; không cần tạo token mật mã cho jitter thông thường.
+**3. What if we only randomize UI or retry timing?**  
+`ThreadLocalRandom` is usually appropriate; cryptographic tokens are unnecessary for ordinary jitter.
 
-**4. `ThreadLocalRandom` có cho gọi `setSeed` không?**  
-Không; method ném `UnsupportedOperationException`.
+**4. Does `ThreadLocalRandom` allow calling `setSeed`?**  
+No; the method throws `UnsupportedOperationException`.
 
-**5. Có thể kiểm thử kết quả ngẫu nhiên thông thường bằng exact expected values không?**  
-Không nên với `ThreadLocalRandom`. Tách nguồn random khỏi logic và inject deterministic source vào unit test.
+**5. Can ordinary random outcomes be tested via exact expected values?**  
+Not with `ThreadLocalRandom`. Decouple the random source from logic and inject a deterministic source in unit tests.
 
-**6. Ngẫu nhiên có phân bố tốt thì có an toàn mật mã không?**  
-Không. Phân bố chỉ là một phần của yêu cầu, không bảo đảm khó dự đoán khi có đối thủ.
+**6. Is well-distributed randomness cryptographically secure?**  
+No. Distribution is only one requirement and does not guarantee unpredictability against an adversary.
 
-**7. `SecureRandom` có tạo token độc nhất tuyệt đối không?**  
-Không. Nếu cần uniqueness mạnh, thêm kiểm tra tồn tại/giao thức uniqueness ở hệ thống sử dụng.
+**7. Does `SecureRandom` produce strictly unique tokens?**  
+No. If strong uniqueness is needed, add existence checks or uniqueness protocols in the consuming system.
 
-**8. Token được Base64URL hóa có tăng entropy không?**  
-Không. Encoding chỉ đổi cách biểu diễn, không tự tăng entropy của bytes đầu vào.
+**8. Does Base64URL-encoding a token increase entropy?**  
+No. Encoding only changes representation without adding entropy to the input bytes.
 
-**9. Vì sao OTP sáu chữ số không thể là session token dài hạn?**  
-Chỉ có một triệu khả năng; phải giới hạn đoán, có TTL và bind đúng ngữ cảnh.
+**9. Why can't a six-digit OTP be a long-lived session token?**  
+It has only one million possibilities; guessing must be rate-limited, with a TTL and proper context binding.
 
-**10. Có dùng `SecureRandom.nextInt(bound)` được không?**  
-Có. Khi cần một số bí mật trong range, dùng bounded API thay vì modulo tự chế.
+**10. Can `SecureRandom.nextInt(bound)` be used?**  
+Yes. When a secret number in a range is needed, use the bounded API instead of homebrew modulo.
 
-**11. Có nên log actual reset token để điều tra không?**  
-Không. Ghi id/correlation metadata phù hợp; bảo vệ secrets khỏi logs.
+**11. Should actual reset tokens be logged for investigation?**  
+No. Log appropriate ID/correlation metadata; keep secrets out of logs.
 
-**12. Một seed “cryptographic” của ThreadLocalRandom có làm class thành CSPRNG?**  
-Không. Javadoc vẫn nói instance không an toàn về mật mã.
+**12. Does a "cryptographic" seed in `ThreadLocalRandom` turn the class into a CSPRNG?**  
+No. The Javadoc still states instances are not cryptographically secure.
 
-**13. Có thể dùng `Random` với fixed seed để chạy mô phỏng?**  
-Có, khi tính tái lập là yêu cầu và không có threat model bí mật.
+**13. Can `Random` with a fixed seed be used to run simulations?**  
+Yes, when reproducibility is required and there is no secret threat model.
 
-**14. `SecureRandom` có thay thế được kiểm tra quyền truy cập không?**  
-Không. Secrets chỉ là một phần của authentication/authorization protocol.
+**14. Does `SecureRandom` replace access-control checks?**  
+No. Secrets are only one part of an authentication/authorization protocol.
 
-**15. Gọi `current()` trước ở main rồi chia cho threads khác có đúng không?**  
-Không phải mẫu nên dùng. Gọi `ThreadLocalRandom.current()` từ chính thread cần random.
+**15. Is calling `current()` upfront in `main` and sharing across other threads valid?**  
+Not the recommended pattern. Call `ThreadLocalRandom.current()` from the exact thread needing randomness.
 
-## 12. Checklist lựa chọn trong dự án
+## 12. Project selection checklist
 
-- [ ] Xác định ai có thể quan sát output và hậu quả nếu dự đoán được.
-- [ ] Với dữ liệu không nhạy cảm, xem `ThreadLocalRandom` và random generator phù hợp.
-- [ ] Với secret/security-sensitive, chọn `SecureRandom` hoặc crypto API tương ứng.
-- [ ] Không dùng `Math.random`, `Random`, `SplittableRandom` làm reset/session token.
-- [ ] Không thử `setSeed` trên `ThreadLocalRandom` để ép tính tái lập.
-- [ ] Không chia sẻ instance `ThreadLocalRandom` giữa threads; gọi `current` tại nơi dùng.
-- [ ] Xác nhận origin inclusive, bound exclusive.
-- [ ] Không dùng `Math.abs(nextInt()) % n` cho random bounded.
-- [ ] Không nhầm `SecureRandom` với guarantee chống duplicate tuyệt đối.
-- [ ] Nếu tạo OTP, có TTL, rate limit và replay protection.
-- [ ] Nếu tạo nonce/IV, tuân thủ uniqueness/size theo algorithm và key.
-- [ ] Không ghi giá trị token/OTP thực vào stdout, metrics hoặc logs.
-- [ ] Đánh giá entropy/provider/config của hệ thống deploy.
-- [ ] Tách nguồn random để test logic, không hard-code chuỗi ThreadLocalRandom.
-- [ ] Không biến một test distribution thành bằng chứng security.
-- [ ] Giữ error handling và processing của values riêng khỏi nguồn random.
-- [ ] Java 17+ examples được biên dịch và kiểm tra bằng `javac/java`.
+- [ ] Identified who can observe outputs and the consequences if predicted.
+- [ ] For non-sensitive data, considered `ThreadLocalRandom` and appropriate random generators.
+- [ ] For secrets/security-sensitive values, selected `SecureRandom` or the corresponding crypto API.
+- [ ] Avoided `Math.random`, `Random`, `SplittableRandom` for reset/session tokens.
+- [ ] Avoided calling `setSeed` on `ThreadLocalRandom` to force reproducibility.
+- [ ] Avoided sharing `ThreadLocalRandom` instances across threads; called `current` at point of use.
+- [ ] Confirmed `origin` is inclusive and `bound` is exclusive.
+- [ ] Avoided `Math.abs(nextInt()) % n` for bounded randomness.
+- [ ] Avoided mistaking `SecureRandom` for an absolute duplicate-prevention guarantee.
+- [ ] When generating OTPs, enforced TTL, rate limits, and replay protection.
+- [ ] When generating nonces/IVs, followed uniqueness/size rules per algorithm and key.
+- [ ] Kept real token/OTP values out of stdout, metrics, and logs.
+- [ ] Evaluated deployment system entropy/provider/config.
+- [ ] Decoupled the random source to test logic without hardcoding `ThreadLocalRandom` sequences.
+- [ ] Never treated a distribution test as proof of security.
+- [ ] Kept error handling and value processing separate from the random source.
+- [ ] Compiled and verified Java 17+ examples using `javac`/`java`.
 
-## 13. Kết luận và tài liệu chính thức
+## 13. Conclusion and official documentation
 
-**`ThreadLocalRandom` giải quyết nhu cầu random hiệu quả cho ứng dụng đa luồng, không giải quyết nhu cầu tạo bí mật.** Khi sự an toàn phụ thuộc vào việc người ngoài không thể đoán output, dùng **`SecureRandom`** và quản lý đầy đủ entropy, độ dài, thời hạn, giới hạn đoán, reuse/uniqueness và logs theo đúng protocol.
+**`ThreadLocalRandom` solves efficient randomness for multithreaded applications, not secret generation.** When safety depends on outsiders being unable to guess outputs, use **`SecureRandom`** and properly manage entropy, length, lifetime, guess limits, reuse/uniqueness, and logs according to protocol.
 
-Đừng lấy các đặc điểm **đẹp về phân bố**, **không trùng trong một lần chạy**, **thread-local**, **seed tự động** hay **tên API có chữ random** làm chứng chỉ an toàn mật mã. Mục tiêu bảo vệ và threat model quyết định phương thức sinh ngẫu nhiên.
+Do not mistake **clean distribution**, **lack of collisions in a single run**, **thread-local state**, **automatic seeding**, or **an API name containing "random"** for cryptographic security certification. Protection goals and the threat model dictate the randomness method.
 
-Tài liệu chính thức Java SE 17:
+Official Java SE 17 documentation:
 
-- [`ThreadLocalRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): `current()`, `setSeed` luôn bị từ chối, bounded APIs và cảnh báo không an toàn mật mã.
-- [`SecureRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): cryptographically strong random number generator, `nextBytes`, provider và seeding.
-- [`Random`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Random.html): PRNG thông thường và khả năng dùng seed để test.
-- [`RandomGenerator`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGenerator.html): interface random mới trong Java 17.
-- [`SplittableRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/SplittableRandom.html): nguồn PRNG dùng cho mô phỏng/parallel split.
-- [`UUID`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html): random v4 UUID và các giới hạn khi dùng identifiers.
+- [`ThreadLocalRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): `current()`, `setSeed` always rejected, bounded APIs, and non-cryptographic-security warning.
+- [`SecureRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): cryptographically strong random number generator, `nextBytes`, providers, and seeding.
+- [`Random`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Random.html): ordinary PRNG and seedability for tests.
+- [`RandomGenerator`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGenerator.html): new random interface in Java 17.
+- [`SplittableRandom`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/SplittableRandom.html): PRNG source for simulation/parallel splitting.
+- [`UUID`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html): random v4 UUIDs and limitations when used as identifiers.
 - [`Base64`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Base64.html): URL-safe/no-padding encoding.

@@ -1,31 +1,31 @@
-# Xử lý MatchException khi quá trình matching không hoàn tất bình thường
+# Handling `MatchException` When Matching Does Not Complete Normally
 
-Trong Java 21, pattern matching có thể kết thúc theo hai cách khác nhau: một giá trị không khớp pattern theo cách bình thường, hoặc quá trình matching bị gián đoạn bởi một lỗi. Trường hợp thứ hai có thể phát sinh `MatchException`. Ngoài ra, một `switch` đã được compiler xác định là exhaustive vẫn có thể gặp `MatchException` nếu các kiểu dữ liệu thực tế lúc chạy khác với những kiểu đã dùng khi biên dịch.
+In Java 21, pattern matching can end in two different ways: a value fails to match a pattern normally, or the matching process is interrupted by an error. The second case can raise `MatchException`. In addition, a `switch` that the compiler determined to be exhaustive can still encounter `MatchException` if the actual runtime types differ from those used during compilation.
 
-Bài này giải thích các tình huống đó, cách phân biệt `MatchException` với một lần không khớp pattern thông thường và cách xử lý lỗi ở đúng ranh giới của ứng dụng. Các ví dụ dùng cú pháp Record Patterns và Pattern Matching for `switch` đã trở thành tính năng chính thức trong Java 21; không cần bật preview feature.
+This article explains those situations, how to distinguish `MatchException` from a normal pattern mismatch, and how to handle the error at the right application boundary. The examples use Record Patterns and Pattern Matching for `switch`, which became standard features in Java 21; no preview flags are needed.
 
-## 1. MatchException là gì?
+## 1. What Is `MatchException`?
 
-`java.lang.MatchException` là một lớp `final` kế thừa `RuntimeException`, được bổ sung từ Java 21. Nó biểu thị một lỗi bất ngờ trong quá trình pattern matching.
+`java.lang.MatchException` is a `final` class extending `RuntimeException`, added in Java 21. It indicates an unexpected failure during pattern matching.
 
-Có hai nhóm tình huống chính:
+There are two main categories of situations:
 
-- Một record pattern cần gọi accessor để lấy giá trị component, nhưng accessor ném exception. Java kết thúc quá trình matching bằng `MatchException` và đặt exception ban đầu vào `getCause()`.
-- Một enhanced `switch` hoặc `switch` expression được xem là exhaustive khi biên dịch, nhưng lúc chạy không có case label nào áp dụng cho giá trị đầu vào. Trường hợp này có thể xuất hiện khi kiểu dữ liệu thay đổi sau khi class chứa `switch` đã được biên dịch, hoặc khi các nested pattern không khớp với dữ liệu thực tế.
+- A record pattern needs to invoke an accessor to retrieve a component value, and the accessor throws an exception. Java terminates the matching process with `MatchException` and sets the original exception in `getCause()`.
+- An enhanced `switch` or `switch` expression was considered exhaustive at compile time, yet at runtime no case label applies to the input value. This can happen when data types change after the class containing the `switch` was compiled, or when nested patterns fail to match the actual runtime data.
 
-Không phải mọi lần pattern không khớp đều tạo ra `MatchException`. Nếu đối tượng sai kiểu, hoặc một component không thỏa pattern, quá trình matching có thể chỉ trả về kết quả không khớp để chương trình xét nhánh tiếp theo. `MatchException` dành cho trường hợp matching bị gián đoạn hoặc một `switch` exhaustive không tìm được nhánh tại runtime.
+Not every failed pattern match throws `MatchException`. If an object has the wrong type, or a component fails to satisfy a pattern, matching can simply return a non-match so the program evaluates the next branch. `MatchException` is reserved for interrupted matching or an exhaustive `switch` finding no matching branch at runtime.
 
-## 2. Accessor của record ném exception
+## 2. Record Accessor Throwing an Exception
 
-Khi Java kiểm tra một record pattern, runtime gọi accessor tương ứng của từng record component để lấy giá trị. Ví dụ pattern `SensorReading(int celsius)` cần gọi `celsius()` trên đối tượng `SensorReading`.
+When Java tests a record pattern, the runtime calls the corresponding accessor for each record component to obtain its value. For example, the pattern `SensorReading(int celsius)` must invoke `celsius()` on the `SensorReading` instance.
 
-Accessor có thể được viết tường minh trong record. Nếu accessor đó ném exception, quá trình matching hoàn tất bất thường và Java ném `MatchException`. Exception gốc được giữ trong `cause`.
+An accessor can be written explicitly in the record. If that accessor throws an exception, matching completes abruptly and Java throws `MatchException`. The original exception is preserved in `cause`.
 
 ~~~java
 record SensorReading(int celsius) {
     public int celsius() {
         if (celsius < -273) {
-            throw new IllegalStateException("Giá trị thấp hơn giới hạn hợp lệ");
+            throw new IllegalStateException("Value below valid limit");
         }
         return celsius;
     }
@@ -34,22 +34,22 @@ record SensorReading(int celsius) {
 static String describe(Object value) {
     return switch (value) {
         case SensorReading(int celsius) -> celsius + " °C";
-        default -> "Không phải SensorReading";
+        default -> "Not a SensorReading";
     };
 }
 ~~~
 
-Khi gọi `describe(new SensorReading(-300))`, Java phải gọi `celsius()` để lấy component. Accessor ném `IllegalStateException`, vì vậy lời gọi `describe` kết thúc bằng `MatchException` có cause là `IllegalStateException`.
+When calling `describe(new SensorReading(-300))`, Java must call `celsius()` to retrieve the component. The accessor throws `IllegalStateException`, so the call to `describe` terminates with `MatchException` whose cause is `IllegalStateException`.
 
-Nhánh `default` không xử lý được lỗi này. `default` chỉ được xét khi quá trình xác định case label diễn ra bình thường và không có pattern nào khớp. Nếu accessor ném exception trong lúc Java đang thử một record pattern, quá trình chọn case đã kết thúc bất thường; Java không tiếp tục thử `default`.
+The `default` branch cannot handle this error. `default` is considered only when case label resolution completes normally and no pattern matches. If an accessor throws an exception while Java is testing a record pattern, case selection has completed abruptly; Java does not continue trying `default`.
 
-Quy tắc này cũng áp dụng khi record pattern được dùng trong `instanceof`. Một lần kiểm tra `instanceof` thông thường có thể trả về `false`, nhưng nếu accessor của record pattern ném exception thì lời gọi có thể kết thúc bằng `MatchException`.
+This rule also applies when a record pattern is used in `instanceof`. A regular `instanceof` check can return `false`, whereas if a record pattern's accessor throws an exception, the evaluation can end with `MatchException`.
 
-## 3. Switch exhaustive không tìm thấy nhánh lúc runtime
+## 3. Exhaustive Switch Finding No Branch at Runtime
 
-Java 21 cho phép compiler xác định tính exhaustive của pattern switch dựa trên kiểu selector, các nhánh pattern và tập subtype của sealed hierarchy. Với enum, compiler cũng có thể xác định tính đầy đủ từ các enum constant đã biết.
+Java 21 lets the compiler determine exhaustiveness of a pattern switch based on the selector type, pattern branches, and the set of subtypes in a sealed hierarchy. For enums, the compiler can also establish exhaustiveness from the known enum constants.
 
-Ví dụ:
+Example:
 
 ~~~java
 sealed interface Payment permits Cash, Card {}
@@ -59,15 +59,15 @@ record Card(String lastFour) implements Payment {}
 
 static String describe(Payment payment) {
     return switch (payment) {
-        case Cash(int amount) -> "Tiền mặt: " + amount;
-        case Card(String lastFour) -> "Thẻ kết thúc bằng " + lastFour;
+        case Cash(int amount) -> "Cash: " + amount;
+        case Card(String lastFour) -> "Card ending in " + lastFour;
     };
 }
 ~~~
 
-Ở thời điểm biên dịch, hai record `Cash` và `Card` bao phủ toàn bộ subtype được khai báo trong `Payment`, nên switch expression là exhaustive và không cần `default`.
+At compile time, the two records `Cash` and `Card` cover all subtypes declared in `Payment`, so the switch expression is exhaustive and requires no `default`.
 
-Giả sử một phiên bản thư viện mới bổ sung `BankTransfer` vào sealed hierarchy:
+Suppose a new library version adds `BankTransfer` to the sealed hierarchy:
 
 ~~~java
 sealed interface Payment permits Cash, Card, BankTransfer {}
@@ -77,23 +77,23 @@ record Card(String lastFour) implements Payment {}
 record BankTransfer(String reference) implements Payment {}
 ~~~
 
-Nếu ứng dụng chỉ biên dịch lại thư viện chứa `Payment` và `BankTransfer`, nhưng vẫn chạy class cũ chứa phương thức `describe`, đối tượng `BankTransfer` có thể đi vào switch mà không khớp hai nhánh đã biên dịch. Khi đó Java ném `MatchException`.
+If the application recompiles only the library containing `Payment` and `BankTransfer`, while still running the older class containing the `describe` method, a `BankTransfer` instance can enter the switch without matching either compiled branch. Java then throws `MatchException`.
 
-Tình huống tương tự có thể xảy ra khi một enum được bổ sung constant mới nhưng class chứa switch expression exhaustive vẫn là bytecode cũ. Đây là vấn đề không đồng bộ phiên bản giữa các class được biên dịch riêng, không phải lỗi cú pháp của pattern switch.
+A similar situation can occur when a new constant is added to an enum while the class containing an exhaustive switch expression still runs older bytecode. This is a binary version mismatch between separately compiled classes, not a syntax bug in the pattern switch.
 
-Cách xử lý:
+How to handle it:
 
-- Khi thay đổi sealed hierarchy hoặc enum, biên dịch lại các module có switch phụ thuộc vào kiểu đó.
-- Đảm bảo các artifact được triển khai đồng bộ, tránh ghép một thư viện mới với consumer còn bytecode cũ.
-- Nếu ứng dụng cần tiếp tục chạy khi gặp subtype hoặc enum constant mới, thêm nhánh `default` với hành vi fallback được xác định rõ. Đổi lại, compiler không còn buộc người viết switch liệt kê mọi subtype đã biết.
+- When changing a sealed hierarchy or enum, recompile modules that contain switches depending on that type.
+- Ensure artifacts are deployed consistently, avoiding pairing a new library with consumers still running stale bytecode.
+- If the application must continue running when encountering a new subtype or enum constant, add a `default` branch with clearly defined fallback behavior. In return, the compiler no longer forces switch authors to enumerate every known subtype.
 
-Nên giữ switch exhaustive khi muốn compiler phát hiện thay đổi của mô hình dữ liệu trong quá trình build. Chỉ dùng `default` khi khả năng tiếp nhận giá trị chưa biết là một yêu cầu tương thích có chủ đích.
+Keep switches exhaustive when you want the compiler to detect data model changes during the build. Use `default` only when accepting unknown future values is an intentional compatibility requirement.
 
-## 4. Null trong nested record pattern
+## 4. `null` Inside a Nested Record Pattern
 
-Một record pattern không khớp với chính giá trị `null`. Với nested record pattern, một component có thể là `null` dù compiler đã xác định các pattern bao phủ đầy đủ các subtype có thể có.
+A record pattern does not match a `null` value itself. With a nested record pattern, a component can be `null` even when the compiler has determined that the patterns exhaustively cover all possible subtypes.
 
-Xét mô hình:
+Consider this model:
 
 ~~~java
 sealed interface Delivery permits EmailDelivery, SmsDelivery {}
@@ -110,17 +110,17 @@ static String route(Envelope envelope) {
 }
 ~~~
 
-Hai nhánh bao phủ các subtype được phép của `Delivery`. Tuy nhiên, nếu đầu vào là `new Envelope(null)`, component `delivery` không khớp `EmailDelivery` cũng không khớp `SmsDelivery`. Vì switch được xem là exhaustive khi biên dịch nhưng không tìm được nhánh phù hợp lúc chạy, Java ném `MatchException`.
+The two branches cover the permitted subtypes of `Delivery`. However, if the input is `new Envelope(null)`, the `delivery` component matches neither `EmailDelivery` nor `SmsDelivery`. Because the switch was considered exhaustive at compile time but finds no matching branch at runtime, Java throws `MatchException`.
 
-Nếu `null` là trạng thái hợp lệ của mô hình, hãy xử lý rõ ràng:
+If `null` is a valid state in the model, handle it explicitly:
 
 ~~~java
 static String route(Envelope envelope) {
     return switch (envelope) {
-        case null -> "Envelope không tồn tại";
+        case null -> "Envelope does not exist";
         case Envelope(Delivery delivery) -> {
             if (delivery == null) {
-                yield "Chưa có phương thức giao hàng";
+                yield "No delivery method yet";
             }
             yield switch (delivery) {
                 case EmailDelivery email -> "Email: " + email.address();
@@ -131,31 +131,31 @@ static String route(Envelope envelope) {
 }
 ~~~
 
-Ở vị trí component pattern, type pattern không điều kiện đối với chính kiểu component (ở đây là `Delivery delivery`) có thể khớp cả `null` khi nó xuất hiện trực tiếp trong record pattern. Vì vậy ví dụ có thể lấy component ra, kiểm tra `delivery == null`, rồi mới thực hiện switch bên trong.
+In a component pattern position, an unconditional type pattern for the component's exact type (here `Delivery delivery`) can also match `null` when it appears directly in a record pattern. Therefore, the example can extract the component, check `delivery == null`, and only then perform the inner switch.
 
-Cần phân biệt hai vị trí của `null`:
+Distinguish two locations of `null`:
 
-- `envelope == null`: selector của switch là `null`. Nếu không có `case null`, Java ném `NullPointerException`.
-- `envelope` khác `null` nhưng `envelope.delivery() == null`: outer record pattern có thể được kiểm tra, nhưng nested pattern không khớp component. Với switch exhaustive như ví dụ trước, Java có thể ném `MatchException`.
+- `envelope == null`: the switch selector is `null`. Without `case null`, Java throws `NullPointerException`.
+- `envelope` is non-null but `envelope.delivery() == null`: the outer record pattern can be tested, yet the nested pattern does not match the component. With an exhaustive switch as in the earlier example, Java can throw `MatchException`.
 
-Tương tự, với nested record pattern như `Customer(Address(var city))`, nếu `Customer` tồn tại nhưng component `address` là `null`, pattern lồng bên trong không khớp. Nếu switch được compiler xem là exhaustive, tình huống này có thể dẫn đến `MatchException`. Nếu `null` không được phép, hãy xác thực dữ liệu khi tạo record; nếu được phép, hãy tạo nhánh xử lý riêng.
+Similarly, with a nested record pattern such as `Customer(Address(var city))`, if `Customer` exists but its `address` component is `null`, the inner nested pattern does not match. If the switch was considered exhaustive by the compiler, this situation can lead to `MatchException`. If `null` is disallowed, validate data when constructing the record; if allowed, create a dedicated handling branch.
 
-## 5. Phân biệt MatchException với các kết quả khác
+## 5. Distinguishing `MatchException` from Other Outcomes
 
-| Tình huống | Kết quả thường gặp |
+| Situation | Typical Result |
 |---|---|
-| Giá trị không thuộc kiểu của type pattern | Pattern không khớp; `instanceof` trả về `false` hoặc switch xét case tiếp theo |
-| Một component không thỏa component pattern | Record pattern không khớp; switch xét case tiếp theo |
-| Accessor của record component ném exception | `MatchException`; exception gốc nằm trong `getCause()` |
-| Switch expression hoặc enhanced switch không có case phù hợp với selector khác `null` | `MatchException` |
-| Selector của switch là `null` và không có `case null` | `NullPointerException` |
-| Nested record pattern không khớp vì component lồng bên trong là `null`, trong khi switch được xem là exhaustive | Có thể phát sinh `MatchException` |
+| Value is not of the type pattern's type | Pattern does not match; `instanceof` returns `false` or switch checks the next case |
+| A component does not satisfy its component pattern | Record pattern does not match; switch checks the next case |
+| A record component's accessor throws an exception | `MatchException`; original exception is in `getCause()` |
+| Switch expression or enhanced switch has no matching case for a non-null selector | `MatchException` |
+| Switch selector is `null` and there is no `case null` | `NullPointerException` |
+| Nested record pattern fails to match because inner component is `null`, while switch is considered exhaustive | Can raise `MatchException` |
 
-Bảng này giúp tránh một cách xử lý sai thường gặp: bắt `MatchException` cho mọi lần pattern không khớp. Hãy để các trường hợp không khớp bình thường đi theo luồng điều khiển của pattern matching; chỉ xử lý exception khi quá trình matching thực sự kết thúc bất thường.
+This table helps avoid a common mistake: catching `MatchException` for every non-matching pattern. Let normal non-matches follow pattern-matching control flow; handle the exception only when matching genuinely completes abruptly.
 
-## 6. Bắt và xử lý MatchException
+## 6. Catching and Handling `MatchException`
 
-Vì `MatchException` là unchecked exception, phương thức không cần khai báo `throws`. Hãy bắt nó ở ranh giới có đủ ngữ cảnh để ghi log, chuyển đổi lỗi hoặc quyết định có thể tiếp tục xử lý hay không.
+Because `MatchException` is an unchecked exception, methods do not need to declare `throws`. Catch it at a boundary with enough context to log, translate the error, or decide whether processing can continue.
 
 ~~~java
 static String safeDescribe(Object value) {
@@ -166,72 +166,72 @@ static String safeDescribe(Object value) {
 
         if (cause instanceof IllegalStateException) {
             throw new IllegalArgumentException(
-                "Không thể đọc component của SensorReading",
+                "Unable to read SensorReading component",
                 cause
             );
         }
 
-        // Trường hợp không xác định được nguyên nhân: giữ nguyên lỗi.
+        // Unknown cause: preserve the original error.
         throw ex;
     }
 }
 ~~~
 
-Một số nguyên tắc khi xử lý:
+Principles for handling:
 
-- Kiểm tra `getCause()` để tìm exception gốc nếu lỗi phát sinh từ accessor. Không giả định cause luôn khác `null`, vì `MatchException` cũng có thể phát sinh do switch không tìm được nhánh.
-- Giữ lại cause khi chuyển đổi sang exception của tầng nghiệp vụ. Điều này giúp truy vết lỗi ban đầu.
-- Ghi nhận stack trace của `MatchException` và cause. Theo API Java 21, trường hợp accessor ném exception không ghi exception vào danh sách suppressed của `MatchException`.
-- Chỉ chuyển đổi hoặc phục hồi khi biết nguyên nhân và có hành vi thay thế hợp lệ. Không bắt rồi bỏ qua lỗi, cũng không retry mù quáng.
-- Tránh bắt `RuntimeException` quá rộng nếu chỉ muốn xử lý lỗi pattern matching; bắt đúng `MatchException` giúp giữ nguyên ý nghĩa của các lỗi runtime khác.
+- Inspect `getCause()` to find the original exception if the failure originated from an accessor. Do not assume the cause is always non-null, because `MatchException` can also occur when a switch finds no matching branch.
+- Preserve the cause when translating into a business-layer exception. This helps trace the root failure.
+- Record the stack trace of both `MatchException` and its cause. Under the Java 21 API, when an accessor throws an exception, that exception is not added to `MatchException`'s suppressed list.
+- Translate or recover only when you know the cause and have valid fallback behavior. Neither swallow the error silently nor retry blindly.
+- Avoid catching overly broad `RuntimeException` if you only intend to handle pattern-matching failures; catching `MatchException` specifically preserves the semantics of other runtime errors.
 
-Không nên phụ thuộc vào nội dung message của `MatchException` để quyết định nghiệp vụ. Hãy dựa vào loại exception, cause, stack trace và trạng thái dữ liệu thực tế.
+Do not rely on the message text of `MatchException` for business decisions. Rely on exception type, cause, stack trace, and actual data state.
 
-## 7. Ngăn ngừa lỗi từ thiết kế record và quy trình build
+## 7. Preventing Errors Through Record Design and Build Processes
 
-### Giữ accessor đơn giản
+### Keep accessors simple
 
-Record accessor thường chỉ nên trả về component tương ứng. Tránh đưa I/O, truy vấn cơ sở dữ liệu, gọi dịch vụ mạng hoặc thay đổi trạng thái vào accessor. Record pattern có thể gọi accessor trong lúc kiểm tra pattern, vì vậy một accessor có side effect hoặc phụ thuộc môi trường bên ngoài sẽ làm matching khó dự đoán.
+Record accessors should usually just return their corresponding component. Avoid putting I/O, database queries, network calls, or state mutations inside accessors. Record patterns can invoke accessors while testing patterns, so an accessor with side effects or external environment dependencies makes matching unpredictable.
 
-Nếu cần bảo vệ bất biến dữ liệu, hãy kiểm tra ở canonical constructor:
+If you need to protect data invariants, validate in the canonical constructor:
 
 ~~~java
 record SensorReading(int celsius) {
     SensorReading {
         if (celsius < -273) {
-            throw new IllegalArgumentException("Nhiệt độ không hợp lệ");
+            throw new IllegalArgumentException("Invalid temperature");
         }
     }
 }
 ~~~
 
-Khi dữ liệu sai, lỗi được phát hiện lúc tạo record. Accessor được sinh tự động có thể trả component mà không cần kiểm tra lại hoặc thực hiện công việc có thể thất bại.
+When data is invalid, the error is caught at record construction time. Automatically generated accessors can return components without re-validating or performing work that can fail.
 
-### Xác định chính sách null
+### Define a null policy
 
-Nếu component bắt buộc phải có giá trị, kiểm tra điều kiện đó trong constructor, chẳng hạn dùng `Objects.requireNonNull`. Nếu `null` có ý nghĩa nghiệp vụ, hãy thể hiện nó trong các nhánh pattern hoặc xử lý trước khi thực hiện nested matching.
+If a component is required to have a value, enforce that condition in the constructor, such as using `Objects.requireNonNull`. If `null` carries business meaning, express it in pattern branches or check it before performing nested matching.
 
-Đừng chỉ dựa vào việc compiler chấp nhận một switch là exhaustive để suy ra mọi tổ hợp dữ liệu runtime đều hợp lệ. Tính exhaustive của nested pattern có thể dựa trên tập kiểu, trong khi dữ liệu component vẫn có thể chứa `null`.
+Do not rely solely on the compiler accepting a switch as exhaustive to conclude that every runtime data combination is valid. Exhaustiveness of nested patterns can be based on type sets while component data can still contain `null`.
 
-### Đồng bộ binary khi thay đổi mô hình
+### Keep binaries synchronized when changing models
 
-Khi thêm subtype vào sealed hierarchy hoặc thêm enum constant, hãy build lại các module phụ thuộc và kiểm thử ứng dụng với đúng tập artifact sẽ triển khai. Nếu thư viện và consumer được phát hành riêng, cần có quy trình nâng phiên bản consumer tương ứng.
+When adding a subtype to a sealed hierarchy or adding an enum constant, rebuild dependent modules and test the application with the exact set of artifacts to be deployed. If a library and its consumers are released separately, maintain a process for upgrading consumers accordingly.
 
-Nếu cần tương thích với giá trị mới từ thư viện được nâng cấp độc lập, thiết kế nhánh `default` để xử lý trạng thái chưa biết và ghi log đủ thông tin để nhóm có thể cập nhật sau đó.
+If compatibility with new values from an independently upgraded library is required, design a `default` branch to handle unknown states and log enough information for the team to update later.
 
-## 8. Checklist chẩn đoán
+## 8. Diagnostic Checklist
 
-Khi gặp `MatchException`, kiểm tra theo thứ tự:
+When encountering `MatchException`, check in order:
 
-1. Xác định exception xảy ra tại record pattern hay tại điểm kết thúc của switch.
-2. Đọc stack trace để tìm switch hoặc biểu thức pattern đang được đánh giá.
-3. Kiểm tra `getCause()`. Nếu cause có giá trị, xác định accessor nào đã ném exception và vì sao.
-4. Nếu không có cause, kiểm tra xem switch exhaustive có đang chạy với subtype, enum constant hoặc dữ liệu nested `null` chưa được tính đến hay không.
-5. Đối chiếu phiên bản class chứa switch với phiên bản sealed hierarchy, enum và record đang được nạp ở runtime.
-6. Kiểm tra lại chính sách null ở selector và từng record component.
-7. Tạo test cho accessor có thể lỗi, component null và các subtype hợp lệ; sau khi thay đổi hierarchy, build lại toàn bộ consumer liên quan.
+1. Determine whether the exception occurred at a record pattern or at the end of a switch.
+2. Read the stack trace to locate the switch or pattern expression being evaluated.
+3. Inspect `getCause()`. If a cause is present, identify which accessor threw the exception and why.
+4. If there is no cause, check whether an exhaustive switch is running against an unaccounted subtype, enum constant, or nested `null` value.
+5. Compare the version of the class containing the switch against the versions of the sealed hierarchy, enum, and records loaded at runtime.
+6. Review the null policy on the selector and each record component.
+7. Write tests for failing accessors, null components, and valid subtypes; after changing a hierarchy, rebuild all affected consumers.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API: MatchException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/MatchException.html)
 - [Java Language Specification 21 — 14.30.2 Pattern Matching](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.2)
@@ -240,4 +240,3 @@ Khi gặp `MatchException`, kiểm tra theo thứ tự:
 - [Oracle Java 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html)
 - [JEP 440: Record Patterns](https://openjdk.org/jeps/440)
 - [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441)
-

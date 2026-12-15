@@ -1,16 +1,16 @@
-# Tránh để `this` thoát ra ngoài khi đối tượng chưa hoàn chỉnh
+# Avoiding Letting `this` Escape When an Object Is Incomplete
 
-Khi một đối tượng Java đang được tạo, các trường của nó có thể vẫn mang giá trị mặc định như `null`, `0` hoặc `false`, hoặc các bước thiết lập bất biến của lớp chưa hoàn tất. Nếu constructor đưa tham chiếu `this` ra bên ngoài quá sớm, một đối tượng khác hoặc một luồng khác có thể truy cập đối tượng ở trạng thái dở dang. Lỗi này được gọi là *this escape*.
+While a Java object is being created, its fields may still hold default values such as `null`, `0`, or `false`, or the steps establishing the class's invariants may not yet be complete. If a constructor exposes the `this` reference externally too early, another object or another thread can access the object in an unfinished state. This bug is called *this escape*.
 
-`this` escape thường xảy ra khi constructor đăng ký callback, đưa đối tượng vào registry dùng chung, khởi chạy thread, gửi tác vụ đến executor hoặc gọi một phương thức bên ngoài và truyền `this` làm đối số. Việc đối tượng đã được cấp phát bộ nhớ hay một số trường đã có giá trị không có nghĩa là quá trình khởi tạo đã hoàn tất.
+`this` escape often happens when a constructor registers a callback, puts the object into a shared registry, starts a thread, submits a task to an executor, or calls an external method passing `this` as an argument. The fact that the object has had memory allocated or some fields already have values does not mean initialization is complete.
 
-Java 25 đã chuẩn hóa Flexible Constructor Bodies (JEP 513), cho phép thực hiện một số thao tác trước lời gọi `super(...)` hoặc `this(...)` nhưng vẫn giới hạn chặt việc truy cập đối tượng đang được tạo. Cơ chế này giúp kiểm tra tham số và chuẩn bị dữ liệu an toàn trước khi dựng lớp cha. Nó không tự động ngăn mọi trường hợp `this` escape xảy ra sau lời gọi constructor cha; lập trình viên vẫn phải kiểm soát thời điểm công bố đối tượng.
+Java 25 standardized Flexible Constructor Bodies (JEP 513), allowing certain operations before a `super(...)` or `this(...)` invocation while still strictly restricting access to the object being created. This mechanism helps validate parameters and prepare data safely before constructing the superclass. It does not automatically prevent all cases of `this` escape occurring after the superclass constructor call; developers must still control when the object is published.
 
-## 1. `this` escape là gì?
+## 1. What Is `this` Escape?
 
-Trong một constructor, `this` tham chiếu đến đối tượng đang được khởi tạo. Tham chiếu này bị escape khi nó được đưa ra ngoài phạm vi khởi tạo hiện tại trước khi constructor hoàn tất. Từ thời điểm đó, mã bên ngoài có thể giữ tham chiếu và gọi phương thức trên đối tượng, kể cả khi constructor sau đó ném ngoại lệ.
+Inside a constructor, `this` refers to the object currently being initialized. This reference escapes when it is exposed outside the current initialization scope before the constructor completes. From that point onward, external code can retain the reference and invoke methods on the object, even if the constructor later throws an exception.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 final class Service {
@@ -20,24 +20,24 @@ final class Service {
     private boolean ready;
 
     Service(String name) {
-        current = this;       // Đưa this ra ngoài quá sớm.
+        current = this;       // Exposes this externally too early.
         this.name = name;
         this.ready = true;
     }
 }
 ```
 
-Một luồng khác có thể đọc `Service.current` sau khi dòng gán đầu tiên chạy nhưng trước khi `name` và `ready` được thiết lập. Luồng đó có thể nhìn thấy `name == null` hoặc `ready == false` dù constructor vẫn đang chạy.
+Another thread could read `Service.current` after the first assignment runs but before `name` and `ready` are set. That thread could observe `name == null` or `ready == false` even though the constructor is still running.
 
-Khai báo `current` là `volatile` không sửa được thứ tự sai này. Một lần ghi tham chiếu vào trường `volatile` chỉ tạo quan hệ hiển thị cho các thao tác xảy ra trước lần ghi đó. Các phép gán `name` và `ready` ở sau lần ghi không được bảo đảm hiển thị cho luồng đọc tham chiếu. Cách đúng là hoàn tất việc khởi tạo trước, sau đó mới công bố tham chiếu bằng một cơ chế có bảo đảm an toàn luồng.
+Declaring `current` as `volatile` does not fix this incorrect ordering. Writing a reference to a `volatile` field only establishes visibility for operations that happened before that write. The assignments to `name` and `ready` after the write are not guaranteed to be visible to threads reading the reference. The proper way is to finish initialization first, and only then publish the reference via a mechanism that guarantees thread safety.
 
-`this` escape cũng có thể xảy ra dù không gán trực tiếp vào biến static. Bất kỳ API bên ngoài nào giữ lại tham chiếu nhận được đều có thể khiến đối tượng thoát ra ngoài.
+`this` escape can also occur without assigning directly to a static variable. Any external API that retains a received reference can cause the object to escape.
 
-## 2. Những cách phổ biến làm `this` escape
+## 2. Common Ways `this` Escapes
 
-### Đăng ký listener hoặc callback trong constructor
+### Registering listeners or callbacks in a constructor
 
-Đây là lỗi thường gặp trong hệ thống sự kiện, giao diện người dùng, observer và bộ xử lý thông báo:
+This is a common bug in event systems, user interfaces, observers, and notification handlers:
 
 ```java
 import java.util.Objects;
@@ -51,7 +51,7 @@ final class Subscriber {
     private String state;
 
     Subscriber(EventBus bus, String name) {
-        bus.subscribe(this::onEvent); // Callback giữ tham chiếu đến this.
+        bus.subscribe(this::onEvent); // The callback holds a reference to this.
         this.name = Objects.requireNonNull(name);
         this.state = "READY";
     }
@@ -62,11 +62,11 @@ final class Subscriber {
 }
 ```
 
-Method reference `this::onEvent` giữ tham chiếu đến đối tượng hiện tại. Nếu `EventBus` phát sự kiện ngay trong lúc đăng ký hoặc một luồng khác phát sự kiện trước khi constructor kết thúc, `onEvent()` có thể đọc `name` hoặc `state` khi chúng vẫn chưa được thiết lập.
+The method reference `this::onEvent` retains a reference to the current object. If `EventBus` fires an event immediately during subscription or another thread fires an event before the constructor finishes, `onEvent()` can read `name` or `state` while they are still unset.
 
-Ngay cả khi API hiện tại chỉ lưu callback và chưa gọi ngay, việc đăng ký vẫn làm đối tượng thoát ra ngoài. Một thay đổi triển khai sau này có thể khiến callback được gọi đồng thời với quá trình khởi tạo.
+Even if the current API only stores the callback and does not invoke it immediately, registering it still causes the object to escape. A later implementation change could cause the callback to be invoked concurrently with initialization.
 
-### Khởi chạy thread hoặc gửi tác vụ
+### Starting threads or submitting tasks
 
 ```java
 import java.util.Objects;
@@ -77,29 +77,29 @@ final class Worker {
     private boolean initialized;
 
     Worker(ExecutorService executor, String taskName) {
-        executor.execute(this::runTask); // Tác vụ có thể chạy ngay.
+        executor.execute(this::runTask); // Task could run immediately.
         this.taskName = Objects.requireNonNull(taskName);
         this.initialized = true;
     }
 
     private void runTask() {
         if (!initialized) {
-            throw new IllegalStateException("Worker chưa sẵn sàng");
+            throw new IllegalStateException("Worker is not ready");
         }
-        System.out.println("Đang chạy: " + taskName);
+        System.out.println("Running: " + taskName);
     }
 }
 ```
 
-`this::runTask` chuyển tham chiếu đến đối tượng cho executor. Thread pool có thể bắt đầu chạy tác vụ trước khi constructor hoàn tất, khiến phương thức đọc trạng thái chưa được khởi tạo. Tự tạo `new Thread(this::runTask).start()` trong constructor có cùng vấn đề.
+`this::runTask` passes a reference to the object to the executor. A thread pool can begin running the task before the constructor finishes, causing the method to read uninitialized state. Directly creating `new Thread(this::runTask).start()` in a constructor has the same problem.
 
-### Đưa đối tượng vào registry hoặc cấu trúc dùng chung
+### Putting the object into a registry or shared structure
 
-Các lời gọi như `Registry.register(this)`, `Cache.put(key, this)` hoặc `Application.setCurrent(this)` đều có thể công bố đối tượng. Nếu API giữ tham chiếu hoặc cung cấp nó cho luồng khác, đối tượng đã thoát khỏi quá trình khởi tạo.
+Calls such as `Registry.register(this)`, `Cache.put(key, this)`, or `Application.setCurrent(this)` can all publish the object. If the API keeps the reference or provides it to another thread, the object has escaped initialization.
 
-### Tạo inner class rồi đưa nó ra ngoài
+### Creating an inner class and exposing it
 
-Một inner class không static giữ tham chiếu ngầm định đến đối tượng bao quanh. Nếu constructor tạo inner class rồi gửi nó cho một thành phần bên ngoài, tham chiếu đến outer `this` cũng có thể thoát ra ngoài.
+A non-static inner class holds an implicit reference to the enclosing object. If a constructor creates an inner class and passes it to an external component, the reference to the outer `this` can also escape.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -119,11 +119,11 @@ final class Controller {
 }
 ```
 
-Anonymous inner class ở đây giữ tham chiếu đến `Controller.this`. Dùng lambda hoặc method reference cũng không làm vấn đề biến mất nếu callback vẫn được lưu hoặc chạy trước khi constructor kết thúc.
+The anonymous inner class here holds a reference to `Controller.this`. Using a lambda or method reference does not make the problem disappear if the callback is still stored or executed before the constructor finishes.
 
-## 3. Hoàn tất constructor rồi mới đăng ký callback
+## 3. Completing the Constructor Before Registering Callbacks
 
-Một cách rõ ràng là để constructor chỉ thiết lập trạng thái nội tại. Việc đăng ký callback được chuyển sang factory method, chạy sau khi biểu thức `new` đã trả về một đối tượng được khởi tạo hoàn chỉnh.
+A clear approach is to let the constructor only establish internal state. Callback registration is moved to a factory method, which runs after the `new` expression has returned a fully initialized object.
 
 ```java
 import java.util.Objects;
@@ -167,13 +167,13 @@ final class Subscriber {
 }
 ```
 
-`new Subscriber(...)` hoàn tất trước khi `create()` gọi `bus.subscribe(...)`. Callback chỉ được đăng ký khi `name`, `bus` và `state` đã có giá trị. `CopyOnWriteArrayList` cũng cung cấp bảo đảm hiển thị giữa thao tác thêm listener và thao tác truy cập listener theo hợp đồng của API; nếu dùng một registry khác, cần kiểm tra cơ chế đồng bộ và công bố an toàn của nó.
+`new Subscriber(...)` completes before `create()` calls `bus.subscribe(...)`. The callback is registered only when `name`, `bus`, and `state` already have values. `CopyOnWriteArrayList` also provides visibility guarantees between adding a listener and accessing listeners per its API contract; if using a different registry, verify its synchronization and safe publication mechanisms.
 
-Factory method đặc biệt hữu ích khi khởi tạo cần nhiều bước: tạo đối tượng, kiểm tra cấu hình, đăng ký listener, rồi trả kết quả cho bên gọi. Nếu đăng ký thất bại, factory có thể xử lý lỗi hoặc hủy tài nguyên trước khi trả về.
+A factory method is especially useful when initialization requires multiple steps: creating the object, checking configuration, registering listeners, and returning the result to the caller. If registration fails, the factory can handle the error or clean up resources before returning.
 
-## 4. Dùng phương thức `start()` để tách khởi tạo và kích hoạt
+## 4. Using a `start()` Method to Separate Initialization and Activation
 
-Với worker, scheduler hoặc service cần bắt đầu xử lý bất đồng bộ, hãy tách hai giai đoạn: constructor thiết lập dữ liệu; `start()` mới gửi tác vụ đến executor.
+For a worker, scheduler, or service that needs to start asynchronous processing, separate the two phases: the constructor sets up data; `start()` submits the task to the executor.
 
 ```java
 import java.util.Objects;
@@ -193,7 +193,7 @@ final class ReportWorker {
     }
 
     private void generateReport() {
-        System.out.println("Đang tạo báo cáo: " + reportName);
+        System.out.println("Generating report: " + reportName);
     }
 }
 
@@ -201,7 +201,7 @@ class Application {
     public static void main(String[] args) {
         ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
-            ReportWorker worker = new ReportWorker(executor, "Doanh thu tháng");
+            ReportWorker worker = new ReportWorker(executor, "Monthly Revenue");
             worker.start();
         } finally {
             executor.shutdown();
@@ -210,17 +210,17 @@ class Application {
 }
 ```
 
-Ở đây `worker.start()` chỉ được gọi sau khi constructor trả về. `ExecutorService` quy định rằng các hành động của luồng trước khi gửi tác vụ xảy ra trước các hành động trong tác vụ đó. Vì vậy, trạng thái đã thiết lập trước `execute()` được hiển thị cho tác vụ. Trong ứng dụng thực tế, cần quản lý vòng đời executor phù hợp với toàn bộ ứng dụng; ví dụ trên chỉ minh họa thời điểm bắt đầu worker.
+Here `worker.start()` is called only after the constructor returns. `ExecutorService` specifies that actions in a thread prior to submitting a task happen-before actions taken by that task. Therefore, state established before `execute()` is visible to the task. In a real application, manage the executor lifecycle appropriately for the whole application; the example above only illustrates when the worker starts.
 
-Không nên gọi `start()` từ constructor. Nếu phương thức khởi động được gọi tự động trước khi constructor kết thúc, việc tách tên phương thức không đem lại lợi ích.
+Do not call `start()` from the constructor. If the startup method is invoked automatically before the constructor ends, splitting the method name yields no benefit.
 
-## 5. Flexible Constructor Bodies: giới hạn truy cập đối tượng trước `super(...)`
+## 5. Flexible Constructor Bodies: Restricting Object Access Before `super(...)`
 
-Trong ngôn ngữ Java ổn định trước Java 25, lời gọi constructor tường minh `super(...)` hoặc `this(...)` phải đứng đầu constructor. Java 22, 23 và 24 lần lượt cung cấp các bản preview của Flexible Constructor Bodies; từ Java 25, tính năng này trở thành chính thức. Nó cho phép đặt một số câu lệnh trước lời gọi đó. Các câu lệnh trước lời gọi tạo thành *prologue*; các câu lệnh sau lời gọi tạo thành *epilogue*.
+In stable Java prior to Java 25, explicit `super(...)` or `this(...)` constructor invocations had to appear at the beginning of a constructor. Java 22, 23, and 24 successively provided previews of Flexible Constructor Bodies; starting in Java 25, this feature became official. It allows placing certain statements before that call. The statements before the call form the *prologue*; the statements after the call form the *epilogue*.
 
-Phần prologue và các đối số của lời gọi constructor nằm trong *early construction context*. Trong vùng này, mã nguồn không được truy cập đối tượng đang được tạo: không được đọc trường instance, gọi instance method, dùng `this` để truyền đối tượng ra ngoài, hoặc truy cập thành viên `super`. Quy tắc này ngăn việc sử dụng đối tượng trước khi constructor của lớp cha chạy xong.
+The prologue and the arguments of the constructor invocation lie in the *early construction context*. In this region, source code cannot access the object being created: it cannot read instance fields, call instance methods, use `this` to pass the object out, or access `super` members. This rule prevents using the object before the superclass constructor finishes running.
 
-Ví dụ hợp lệ: kiểm tra tham số và chuẩn bị giá trị truyền cho lớp cha.
+Valid example: validating parameters and preparing values to pass to the superclass.
 
 ```java
 import java.math.BigInteger;
@@ -230,16 +230,16 @@ public final class PositiveBigInteger extends BigInteger {
     public PositiveBigInteger(String value) {
         String normalized = Objects.requireNonNull(value).strip();
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("Giá trị không được để trống");
+            throw new IllegalArgumentException("Value must not be blank");
         }
         super(normalized);
     }
 }
 ```
 
-Các thao tác trên chỉ dùng tham số và biến cục bộ. Nếu dữ liệu không hợp lệ, constructor ném ngoại lệ trước khi constructor `BigInteger` được gọi.
+The operations above use only parameters and local variables. If the data is invalid, the constructor throws an exception before the `BigInteger` constructor is invoked.
 
-Không hợp lệ nếu cố đưa `this` ra ngoài trong prologue:
+Trying to pass `this` out in the prologue is invalid:
 
 ```java
 class Parent { }
@@ -250,13 +250,13 @@ interface Registry {
 
 class Child extends Parent {
     Child(Registry registry) {
-        registry.register(this); // Lỗi biên dịch: early construction context không được dùng this.
+        registry.register(this); // Compilation error: early construction context cannot use this.
         super();
     }
 }
 ```
 
-Có một ngoại lệ hẹp: prologue có thể gán trực tiếp cho trường instance được khai báo trong chính lớp đó nếu trường chưa có initializer. Không được đọc giá trị trường này trước `super(...)`.
+There is one narrow exception: the prologue can directly assign an instance field declared in the current class itself if the field has no initializer. Reading that field's value before `super(...)` is disallowed.
 
 ```java
 import java.util.Objects;
@@ -275,7 +275,7 @@ final class Child extends Parent {
     private final String label;
 
     Child(String label) {
-        this.label = Objects.requireNonNull(label); // Gán trường chưa có initializer.
+        this.label = Objects.requireNonNull(label); // Assigning a field without an initializer.
         super();
     }
 
@@ -286,15 +286,15 @@ final class Child extends Parent {
 }
 ```
 
-Trong ví dụ, `Parent()` gọi phương thức `describe()` theo cơ chế dynamic dispatch. Nếu `Child` chỉ gán `label` sau `super()`, phiên bản override có thể nhìn thấy `null`. Java 25 cho phép gán trường `label` chưa có initializer trong prologue để tránh trường hợp cụ thể này.
+In the example, `Parent()` invokes `describe()` via dynamic dispatch. If `Child` only assigned `label` after `super()`, the overridden version could see `null`. Java 25 allows assigning the `label` field without an initializer in the prologue to avoid this specific case.
 
-Tuy vậy, gọi phương thức có thể override từ constructor vẫn là thiết kế dễ lỗi. Nếu kiểm soát được lớp cha, hãy tránh gọi phương thức override trong constructor; có thể dùng phương thức `private` hoặc `final`, hoặc chuyển thao tác đó sang bước khởi tạo sau. Gán trường trong prologue là giải pháp hữu ích khi cần tương thích với một lớp cha mà bạn không thể thay đổi, không phải lý do để chủ động gọi callback trên đối tượng đang xây dựng.
+However, calling an overridable method from a constructor remains an error-prone design. If you control the superclass, avoid calling overridden methods in the constructor; you can use `private` or `final` methods, or move that operation to a later initialization step. Assigning a field in the prologue is a useful workaround when needing compatibility with a superclass you cannot change, not a reason to deliberately invoke callbacks on an object under construction.
 
-### Flexible Constructor Bodies không thay thế quy tắc chống `this` escape
+### Flexible Constructor Bodies Do Not Replace Rules Against `this` Escape
 
-Các giới hạn của early construction context chỉ bảo vệ giai đoạn trước lời gọi `super(...)` hoặc `this(...)`. Sau khi lời gọi đó hoàn tất, phần epilogue vẫn có thể truy cập `this`; vì thế, lập trình viên vẫn có thể vô tình đăng ký callback hoặc công bố đối tượng quá sớm.
+The restrictions of the early construction context only protect the phase before the `super(...)` or `this(...)` call. After that call completes, the epilogue can still access `this`; therefore, a developer can still accidentally register a callback or publish the object too early.
 
-Ví dụ sau vẫn có rủi ro dù sử dụng cú pháp constructor hợp lệ:
+The following example still carries risk even though it uses valid constructor syntax:
 
 ```java
 import java.util.Objects;
@@ -308,7 +308,7 @@ class Listener extends BaseListener {
 
     Listener(EventBus bus, String topic) {
         super();
-        bus.subscribe(this::onEvent); // Vẫn làm this escape.
+        bus.subscribe(this::onEvent); // Still causes this escape.
         this.topic = Objects.requireNonNull(topic);
     }
 
@@ -322,11 +322,11 @@ class BaseListener {
 }
 ```
 
-Flexible Constructor Bodies không kiểm tra rằng constructor đã hoàn tất mọi invariant trước khi `this` được chuyển cho API bên ngoài. Hãy dùng factory method hoặc `start()` như các phần trước để kiểm soát thời điểm công bố.
+Flexible Constructor Bodies do not check that the constructor has completed all invariants before `this` is passed to an external API. Use a factory method or `start()` as in the previous sections to control when publication occurs.
 
-## 6. Một rủi ro liên quan: gọi phương thức có thể override từ constructor
+## 6. A Related Risk: Calling Overridable Methods from a Constructor
 
-`this` không cần được gán vào registry thì đối tượng mới gặp rủi ro. Constructor của lớp cha có thể gọi một phương thức instance bị lớp con override. Java vẫn thực hiện dynamic dispatch đến phiên bản lớp con ngay cả khi các field initializer của lớp con chưa chạy.
+`this` does not have to be stored in a registry for an object to be at risk. A superclass constructor can call an instance method overridden by a subclass. Java still performs dynamic dispatch to the subclass version even when the subclass's field initializers have not yet run.
 
 ```java
 class Base {
@@ -355,42 +355,42 @@ class Demo {
 }
 ```
 
-Khi `Base()` chạy, `Derived.limit` chưa được khởi tạo bởi field initializer, nên phương thức override có thể in `0`. Sau khi constructor hoàn tất, trường mới có giá trị `42`.
+When `Base()` runs, `Derived.limit` has not yet been initialized by its field initializer, so the overridden method can print `0`. Only after the constructor completes does the field hold the value `42`.
 
-Flexible Constructor Bodies cho phép gán một trường chưa có initializer trước `super()` như ví dụ `Child` ở phần trên. Dù vậy, cách thiết kế an toàn hơn vẫn là không gọi phương thức có thể override từ constructor. Phương thức override có thể truy cập nhiều trường khác chưa được thiết lập, gọi callback hoặc đưa tham chiếu ra ngoài.
+Flexible Constructor Bodies allow assigning a field without an initializer before `super()`, as in the `Child` example above. Even so, the safer design remains not calling overridable methods from constructors. An overridden method could access many other unset fields, invoke callbacks, or leak a reference externally.
 
-## 7. Checklist khi viết constructor
+## 7. Checklist When Writing Constructors
 
-- Chỉ xác thực tham số và tính toán dữ liệu từ tham số trước `super(...)` hoặc `this(...)`.
-- Không truyền `this` cho registry, listener, callback, executor hoặc đối tượng bên ngoài trong constructor.
-- Không khởi chạy thread hoặc gửi tác vụ có thể truy cập đối tượng trước khi constructor kết thúc.
-- Không gọi phương thức có thể override từ constructor.
-- Hoàn tất các trường và invariant trước khi đăng ký listener hoặc công bố đối tượng.
-- Nếu cần kích hoạt bất đồng bộ, cung cấp `start()` hoặc factory method để thực hiện sau khi tạo đối tượng.
-- Sau khi hoàn tất constructor, dùng cơ chế công bố an toàn phù hợp như `volatile`, `synchronized`, concurrent collection hoặc `ExecutorService`; cơ chế này phải bao quanh chính thao tác công bố sau khởi tạo.
-- Không dựa vào `final` field để hợp thức hóa việc công bố đối tượng trước khi constructor hoàn tất.
+- Only validate parameters and compute data from parameters before `super(...)` or `this(...)`.
+- Do not pass `this` to a registry, listener, callback, executor, or external object in a constructor.
+- Do not start threads or submit tasks that can access the object before the constructor ends.
+- Do not call overridable methods from a constructor.
+- Finalize all fields and invariants before registering listeners or publishing the object.
+- If asynchronous activation is needed, provide a `start()` or factory method to execute after object creation.
+- After completing the constructor, use an appropriate safe publication mechanism such as `volatile`, `synchronized`, a concurrent collection, or `ExecutorService`; this mechanism must enclose the actual publication operation after initialization.
+- Do not rely on `final` fields to legitimize publishing an object before the constructor completes.
 
-## 8. Trạng thái tính năng theo phiên bản Java
+## 8. Feature Status by Java Version
 
-Flexible Constructor Bodies đã trải qua các mốc sau:
+Flexible Constructor Bodies passed through the following milestones:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| Java 22 | JEP 447 | Preview lần đầu, tên ban đầu là *Statements before super(...)* |
-| Java 23 | JEP 482 | Preview lần thứ hai, đổi tên thành *Flexible Constructor Bodies* |
-| Java 24 | JEP 492 | Preview lần thứ ba |
-| Java 25 | JEP 513 | Chính thức, không còn yêu cầu bật preview |
-| Java 26 | — | Tiếp tục được hỗ trợ như tính năng ổn định |
+| Java 22 | JEP 447 | First preview, initially named *Statements before super(...)* |
+| Java 23 | JEP 482 | Second preview, renamed *Flexible Constructor Bodies* |
+| Java 24 | JEP 492 | Third preview |
+| Java 25 | JEP 513 | Official, no longer requires enabling preview |
+| Java 26 | — | Continues to be supported as a stable feature |
 
-Trên JDK 25 trở lên, có thể dùng Flexible Constructor Bodies mà không cần `--enable-preview`. Nếu dự án vẫn biên dịch với mức ngôn ngữ thấp hơn Java 25, cú pháp này không được bật chỉ vì máy phát triển cài JDK mới; cần đặt source/release level phù hợp với tính năng mà dự án được phép sử dụng.
+On JDK 25 and later, Flexible Constructor Bodies can be used without `--enable-preview`. If a project still compiles with a language level lower than Java 25, this syntax is not enabled merely because the developer machine has a newer JDK installed; set a source/release level matching the features the project is permitted to use.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513) — phiên bản chính thức của tính năng trong Java 25.
-- [Oracle Java 26 Language Guide: Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/26/language/flexible-constructor-bodies.html) — prologue, epilogue, early construction context và ví dụ gán trường trước `super(...)`.
-- [Java Language Specification 26, §8.8 — Constructor Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.8) — quy tắc constructor và early construction context.
-- [Java Language Specification 26, §12.5 — Creation of New Class Instances](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html#jls-12.5) — thứ tự thực thi constructor, initializer và dynamic dispatch khi tạo đối tượng.
-- [CopyOnWriteArrayList (Java SE 26 API)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html) — bảo đảm happens-before khi đưa listener vào collection và luồng khác truy cập listener.
-- [ExecutorService (Java SE 26 API)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html) — bảo đảm happens-before giữa các thao tác trước khi submit tác vụ và thao tác trong tác vụ.
-- [SEI CERT Oracle Coding Standard for Java, TSM01-J](https://cmu-sei.github.io/secure-coding-standards/sei-cert-oracle-coding-standard-for-java/rules/thread-safety-miscellaneous-tsm/tsm01-j/) — các dạng `this` escape và ảnh hưởng đến an toàn luồng, trạng thái khởi tạo.
-- [Oracle Java 25: Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — xác nhận Flexible Constructor Bodies trở thành tính năng chính thức trong Java 25.
+- [JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513) — official version of the feature in Java 25.
+- [Oracle Java 26 Language Guide: Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/26/language/flexible-constructor-bodies.html) — prologue, epilogue, early construction context, and examples of assigning fields before `super(...)`.
+- [Java Language Specification 26, §8.8 — Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.8) — constructor rules and early construction context.
+- [Java Language Specification 26, §12.5 — Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.5) — execution order of constructors, initializers, and dynamic dispatch during object creation.
+- [CopyOnWriteArrayList (Java SE 26 API)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html) — happens-before guarantees when adding listeners to the collection and another thread accessing listeners.
+- [ExecutorService (Java SE 26 API)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html) — happens-before guarantees between actions prior to submitting a task and actions within the task.
+- [SEI CERT Oracle Coding Standard for Java, TSM01-J](https://cmu-sei.github.io/secure-coding-standards/sei-cert-oracle-coding-standard-for-java/rules/thread-safety-miscellaneous-tsm/tsm01-j/) — forms of `this` escape and impacts on thread safety and initialization state.
+- [Oracle Java 25: Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — confirms Flexible Constructor Bodies became an official feature in Java 25.

@@ -1,20 +1,20 @@
-# Biểu thức chính quy bằng Pattern và Matcher trong Java 27
+# Regular Expressions with Pattern and Matcher in Java 27
 
-Khi xử lý văn bản, ta thường cần xác nhận một mã đơn hàng đúng định dạng, tìm tất cả số trong thông điệp, tách các trường được phân cách bằng dấu phẩy, che một phần dữ liệu nhạy cảm hoặc trích xuất thông tin từ nhật ký. **Biểu thức chính quy** (*regular expression*, viết tắt là *regex*) mô tả các quy tắc nhận diện chuỗi ký tự. Java cung cấp bộ công cụ chính thức trong gói `java.util.regex`, chủ yếu gồm **`Pattern`**, **`Matcher`** và **`MatchResult`**.
+When processing text, we often need to validate that an order code matches a format, find all numbers in a message, split comma-separated fields, mask sensitive data, or extract information from logs. A **regular expression** (*regex*) describes rules for recognizing character sequences. Java provides its official toolkit in the `java.util.regex` package, primarily consisting of **`Pattern`**, **`Matcher`**, and **`MatchResult`**.
 
-Trong **Java 27**, những API này vẫn là cách chuẩn để tìm kiếm, kiểm tra, tách và thay thế văn bản bằng regex. Bài học trình bày từ cú pháp đến cách vận dụng an toàn với Unicode, dữ liệu đầu vào không tin cậy và các bài toán thực tế; chỉ dùng tính năng Java hiện hành, không phụ thuộc API lỗi thời hay tính năng preview.
+In **Java 27**, these APIs remain the standard way to search, validate, split, and replace text using regex. This lesson covers everything from syntax to safe usage with Unicode, untrusted input, and real-world problems; it uses only current Java features without depending on deprecated APIs or preview features.
 
-Nguồn đối chiếu chính thức: [Java SE 27 – Pattern](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html), [Matcher](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Matcher.html), [MatchResult](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/MatchResult.html) và [PatternSyntaxException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/PatternSyntaxException.html).
+Official reference sources: [Java SE 27 – Pattern](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html), [Matcher](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Matcher.html), [MatchResult](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/MatchResult.html), and [PatternSyntaxException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/PatternSyntaxException.html).
 
-## 1. Ba thành phần của regex trong Java
+## 1. Three Components of Regex in Java
 
-| Thành phần | Vai trò | Đặc điểm |
+| Component | Role | Characteristics |
 | --- | --- | --- |
-| `Pattern` | Biểu thức chính quy **đã biên dịch** | Bất biến; có thể dùng lại và chia sẻ giữa các luồng |
-| `Matcher` | Thực hiện tìm khớp trên một `CharSequence` | Có trạng thái; **không an toàn** để dùng chung đồng thời giữa các luồng |
-| `MatchResult` | Cung cấp thông tin về một kết quả khớp | Truy vấn đoạn khớp, nhóm, vị trí bắt đầu/kết thúc; không cho điều khiển quá trình tìm |
+| `Pattern` | A **compiled** regular expression | Immutable; can be reused and shared across threads |
+| `Matcher` | Performs matching against a `CharSequence` | Stateful; **not safe** to share concurrently across threads |
+| `MatchResult` | Provides information about a match | Queries matched text, groups, start/end positions; does not control search progression |
 
-Luồng cơ bản là **biên dịch regex thành Pattern → tạo Matcher cho văn bản → gọi một thao tác tìm khớp → đọc kết quả**:
+The basic flow is **compile regex into Pattern → create Matcher for text → invoke a match operation → read results**:
 
 ~~~~java
 import java.util.regex.Matcher;
@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 public class RegexFirstExample {
     public static void main(String[] args) {
         Pattern invoice = Pattern.compile("INV-\\d{4}");
-        Matcher matcher = invoice.matcher("Đơn A: INV-0248; đơn B: INV-1052");
+        Matcher matcher = invoice.matcher("Order A: INV-0248; order B: INV-1052");
 
         while (matcher.find()) {
             System.out.println(matcher.group());
@@ -34,76 +34,76 @@ public class RegexFirstExample {
 }
 ~~~~
 
-Trong ví dụ này, `\\d` đại diện chữ số (mặc định là `[0-9]` khi chưa bật chế độ lớp ký tự Unicode) và `{4}` yêu cầu đúng bốn lần xuất hiện. `find()` tìm từng đoạn phù hợp; `group()` lấy nội dung đoạn khớp gần nhất.
+In this example, `\\d` represents a digit (defaulting to `[0-9]` when Unicode character-class mode is not enabled) and `{4}` requires exactly four occurrences. `find()` locates each matching subsequence; `group()` retrieves the text of the most recent match.
 
-Có thể hình dung mối quan hệ:
+You can visualize the relationship as:
 
 ~~~~text
 Regex: "INV-\\d{4}"
         |
         v
-Pattern.compile(...)   -> Pattern bất biến, dùng lại
+Pattern.compile(...)   -> Immutable, reusable Pattern
         |
-        +-- matcher(văn bản A) -> Matcher A, trạng thái riêng
+        +-- matcher(text A) -> Matcher A, independent state
         |
-        +-- matcher(văn bản B) -> Matcher B, trạng thái riêng
+        +-- matcher(text B) -> Matcher B, independent state
 ~~~~
 
-Nếu cùng một quy tắc được dùng nhiều lần, nên biên dịch một lần (thường lưu trong `private static final Pattern`) và tạo `Matcher` mới cho mỗi văn bản. `Pattern.matches(regex, input)` là phương thức tiện lợi cho một lần kiểm tra nhưng **biên dịch lại** regex mỗi khi gọi.
+If the same rule is used repeatedly, compile it once (typically stored in a `private static final Pattern`) and create a new `Matcher` for each text. `Pattern.matches(regex, input)` is a convenience method for a single check, yet it **recompiles** the regex every time it is called.
 
-## 2. Vì sao phải viết hai dấu gạch chéo ngược?
+## 2. Why Must You Write Two Backslashes?
 
-Một regex có thể chứa `\d`, `\s`, `\w` hoặc `\b`. Nhưng khi viết nó trong **chuỗi Java**, ký tự `\` còn có vai trò mở đầu escape của Java. Vì vậy cần phân biệt hai tầng:
+A regex can contain `\d`, `\s`, `\w`, or `\b`. However, when written inside a **Java string**, the `\` character also introduces Java string escapes. Therefore, two layers must be distinguished:
 
-| Muốn regex engine nhận | Mã chuỗi Java cần viết | Ý nghĩa |
+| What the regex engine should receive | Java string code to write | Meaning |
 | --- | --- | --- |
-| `\d+` | `"\\d+"` | Một hay nhiều chữ số |
-| `\s+` | `"\\s+"` | Một hay nhiều ký tự khoảng trắng |
-| `\.` | `"\\."` | Dấu chấm thật thay vì ký tự bất kỳ |
-| `\bword\b` | `"\\bword\\b"` | Từ `word` tại hai ranh giới từ |
-| `\\` | `"\\\\"` | Một dấu gạch chéo ngược trong văn bản |
+| `\d+` | `"\\d+"` | One or more digits |
+| `\s+` | `"\\s+"` | One or more whitespace characters |
+| `\.` | `"\\."` | A literal dot rather than any character |
+| `\bword\b` | `"\\bword\\b"` | The word `word` at two word boundaries |
+| `\\` | `"\\\\"` | A literal backslash in text |
 
-Ví dụ:
+Example:
 
 ~~~~java
-Pattern dot = Pattern.compile("\\.");     // Tìm dấu chấm thật
-Pattern number = Pattern.compile("\\d+"); // Tìm dãy chữ số
+Pattern dot = Pattern.compile("\\.");     // Match a literal dot
+Pattern number = Pattern.compile("\\d+"); // Match a sequence of digits
 
 System.out.println(dot.matcher("a.b").find());    // true
 System.out.println(number.matcher("x123").find()); // true
 ~~~~
 
-Nếu viết `"."` làm regex, dấu chấm là ký tự đặc biệt khớp với một ký tự bất kỳ (trừ một số ký tự kết thúc dòng trong chế độ mặc định). Nếu viết `"\\b"` sai thành `"\b"`, Java sẽ tạo ký tự backspace, làm regex có nghĩa khác hoàn toàn.
+If you write `"."` as a regex, the dot is a special character matching any character (except certain line terminators in default mode). If you mistakenly write `"\\b"` as `"\b"`, Java produces a backspace character, giving the regex an entirely different meaning.
 
-**Text block** của Java cũng xử lý escape; nó không biến văn bản thành raw regex. Quy tắc phân biệt tầng escape vẫn áp dụng khi đặt regex trong text block.
+Java **text blocks** also process escapes; they do not turn text into raw regex. The rule of distinguishing escape layers still applies when placing regex inside a text block.
 
-## 3. Cú pháp regex cần nắm
+## 3. Essential Regex Syntax
 
-### 3.1. Ký tự thường, lớp ký tự và lớp có sẵn
+### 3.1. Literal Characters, Character Classes, and Predefined Classes
 
-| Regex | Ý nghĩa | Ví dụ khớp |
+| Regex | Meaning | Match example |
 | --- | --- | --- |
-| `cat` | Chính xác chuỗi `cat` | `cat` |
-| `.` | Một ký tự bất kỳ, tùy chế độ đối với xuống dòng | `A` |
-| `[abc]` | Một trong ba ký tự `a`, `b`, `c` | `b` |
-| `[A-Z]` | Chữ cái viết hoa ASCII từ A đến Z | `Q` |
-| `[^0-9]` | Một ký tự không thuộc dãy chữ số ASCII | `x` |
-| `[a-zA-Z0-9_]` | Chữ, số ASCII hoặc dấu gạch dưới | `_` |
-| `\d` | Chữ số; mặc định ASCII, có thể thay đổi theo flag | `5` |
-| `\D` | Ký tự không thuộc `\d` | `!` |
-| `\s` | Khoảng trắng theo chế độ của regex | Dấu cách, tab |
-| `\S` | Ký tự không thuộc `\s` | `X` |
-| `\w` | Ký tự “word”; mặc định `[a-zA-Z_0-9]` | `x` |
-| `\W` | Ký tự không thuộc `\w` | `-` |
-| `\p{L}` | Ký tự thuộc phân loại Unicode Letter | `Đ` |
-| `\p{M}` | Dấu kết hợp Unicode (*combining mark*) | Dấu thanh tách rời |
-| `\p{Nd}` | Chữ số thập phân Unicode | `7` |
-| `\R` | Một chuỗi ngắt dòng Unicode | `\r\n` |
-| `\X` | Một cụm ký tự đồ họa Unicode mở rộng (*grapheme cluster*) | Ký tự có dấu và các mã kết hợp |
+| `cat` | Exact string `cat` | `cat` |
+| `.` | Any single character, depending on mode for newlines | `A` |
+| `[abc]` | One of the three characters `a`, `b`, `c` | `b` |
+| `[A-Z]` | ASCII uppercase letter from A to Z | `Q` |
+| `[^0-9]` | One character outside the ASCII digit range | `x` |
+| `[a-zA-Z0-9_]` | ASCII letter, digit, or underscore | `_` |
+| `\d` | Digit; ASCII by default, changeable via flag | `5` |
+| `\D` | Character not in `\d` | `!` |
+| `\s` | Whitespace according to regex mode | Space, tab |
+| `\S` | Character not in `\s` | `X` |
+| `\w` | "Word" character; defaults to `[a-zA-Z_0-9]` | `x` |
+| `\W` | Character not in `\w` | `-` |
+| `\p{L}` | Character in Unicode Letter category | `Đ` |
+| `\p{M}` | Unicode combining mark | Separate tone mark |
+| `\p{Nd}` | Unicode decimal digit | `7` |
+| `\R` | Any Unicode linebreak sequence | `\r\n` |
+| `\X` | One Unicode extended grapheme cluster | Accented character with combining marks |
 
-Với tiếng Việt, `[a-zA-Z]` không bao phủ nhiều chữ có dấu. `\p{L}` có phạm vi rộng hơn nhưng các chuỗi Unicode có dấu tổ hợp có thể chứa thêm `\p{M}`. Chọn regex dựa trên **quy tắc dữ liệu thực**, không mặc định mọi “chữ cái” đều là ASCII.
+For Vietnamese, `[a-zA-Z]` does not cover many accented letters. `\p{L}` has broader coverage, though Unicode strings with decomposed diacritics can also include `\p{M}`. Choose regexes based on **actual data rules**, rather than assuming every "letter" is ASCII.
 
-Ví dụ nhận diện một mã sản phẩm chỉ gồm chữ cái Latin viết hoa và chữ số ASCII:
+Example matching a product code consisting solely of uppercase Latin letters and ASCII digits:
 
 ~~~~java
 Pattern productCode = Pattern.compile("[A-Z]{2,5}-[0-9]{3,6}");
@@ -112,22 +112,22 @@ System.out.println(productCode.matcher("ABC-2501").matches());  // true
 System.out.println(productCode.matcher("ABC_2501").matches());  // false
 ~~~~
 
-Ở đây dùng `[0-9]` là chủ đích vì hệ thống chỉ cho phép mã số ASCII. Nếu nghiệp vụ chấp nhận số từ những hệ chữ viết khác, cần kiểm tra định nghĩa “số” và cách chuẩn hóa trước khi dùng `\p{Nd}`.
+Here `[0-9]` is intentional because the system only allows ASCII digits. If business rules accept digits from other scripts, check the definition of "digit" and normalization rules before using `\p{Nd}`.
 
-### 3.2. Lượng từ (quantifier)
+### 3.2. Quantifiers
 
-Lượng từ biểu thị số lần một thành phần được phép xuất hiện:
+Quantifiers indicate how many times an element may appear:
 
-| Cú pháp | Số lần xuất hiện | Ví dụ |
+| Syntax | Occurrences | Example |
 | --- | --- | --- |
-| `X?` | 0 hoặc 1 | `colou?r` |
-| `X*` | 0 hoặc nhiều | `ab*` |
-| `X+` | 1 hoặc nhiều | `ab+` |
-| `X{3}` | Đúng 3 | `[0-9]{3}` |
-| `X{2,}` | Từ 2 trở lên | `[A-Z]{2,}` |
-| `X{2,5}` | Từ 2 đến 5 | `[A-Z]{2,5}` |
+| `X?` | 0 or 1 | `colou?r` |
+| `X*` | 0 or more | `ab*` |
+| `X+` | 1 or more | `ab+` |
+| `X{3}` | Exactly 3 | `[0-9]{3}` |
+| `X{2,}` | 2 or more | `[A-Z]{2,}` |
+| `X{2,5}` | From 2 to 5 | `[A-Z]{2,5}` |
 
-Ví dụ cho phép mã có 2–4 chữ cái viết hoa và đúng 3 chữ số:
+Example allowing codes with 2–4 uppercase letters and exactly 3 digits:
 
 ~~~~java
 Pattern code = Pattern.compile("[A-Z]{2,4}-\\d{3}");
@@ -136,7 +136,7 @@ System.out.println(code.matcher("AB-123").matches());   // true
 System.out.println(code.matcher("ABCDE-123").matches()); // false
 ~~~~
 
-Lượng từ thường ở chế độ **greedy**: thử nhận nhiều nhất có thể rồi lùi lại nếu cần. Java còn hỗ trợ **reluctant** (`*?`, `+?`, `??`) và **possessive** (`*+`, `++`, `?+`):
+Quantifiers default to **greedy** mode: trying to consume as much as possible and backtracking if needed. Java also supports **reluctant** (`*?`, `+?`, `??`) and **possessive** (`*+`, `++`, `?+`) quantifiers:
 
 ~~~~java
 String input = "<b>one</b><i>two</i>";
@@ -151,32 +151,32 @@ while (reluctant.find()) {
 // <b>, </b>, <i>, </i>
 ~~~~
 
-`<.*>` sẽ khớp một đoạn dài từ dấu mở đầu đến dấu kết thúc cuối cùng có thể sử dụng; `<.*?>` ưu tiên điểm kết thúc sớm hơn. Ví dụ chỉ minh họa cơ chế lượng từ: **không dùng regex tổng quát để phân tích HTML/XML đầy đủ**, vì hai định dạng này cần parser chuyên dụng.
+`<.*>` matches a long span from the first opening bracket to the last usable closing bracket; `<.*?>` prefers the earliest ending point. This example only illustrates quantifier behavior: **do not use general regex to parse full HTML/XML**, as both formats require dedicated parsers.
 
-Lượng từ possessive không nhả lại ký tự đã nhận để thử nhánh khác:
+Possessive quantifiers never release already-matched characters to try other branches:
 
 ~~~~java
 System.out.println(Pattern.matches("a+a", "aaa"));  // true
 System.out.println(Pattern.matches("a++a", "aaa")); // false
 ~~~~
 
-Với `a++a`, phần `a++` đã nhận hết các ký tự `a` và không backtrack cho `a` ở cuối. Kỹ thuật possessive hữu ích để hạn chế backtracking khi phù hợp với ngữ nghĩa cần nhận diện.
+With `a++a`, the `a++` part consumes all `a` characters and does not backtrack for the trailing `a`. Possessive quantifiers are useful for limiting backtracking when appropriate to the matching semantics.
 
-### 3.3. Ranh giới và neo (anchor)
+### 3.3. Boundaries and Anchors
 
-| Regex | Ý nghĩa |
+| Regex | Meaning |
 | --- | --- |
-| `^` | Đầu input hoặc đầu dòng khi bật `MULTILINE` |
-| `$` | Cuối input (có quy tắc riêng với ký tự kết thúc dòng) hoặc cuối dòng khi bật `MULTILINE` |
-| `\A` | Đầu input tuyệt đối |
-| `\z` | Cuối input tuyệt đối |
-| `\Z` | Cuối input, có thể bỏ qua ký tự kết thúc dòng cuối |
-| `\b` | Ranh giới từ theo quy tắc regex |
-| `\B` | Vị trí không phải ranh giới từ |
+| `^` | Start of input, or start of line when `MULTILINE` is enabled |
+| `$` | End of input (with special rules for line terminators), or end of line when `MULTILINE` is enabled |
+| `\A` | Absolute start of input |
+| `\z` | Absolute end of input |
+| `\Z` | End of input, optionally ignoring a final line terminator |
+| `\b` | Word boundary per regex rules |
+| `\B` | Non-word boundary |
 
-Để xác minh **toàn bộ input**, `matcher.matches()` thường dễ đọc hơn việc tự bọc `^...$`, vì `matches()` kiểm tra toàn bộ vùng đối chiếu. Nếu dùng anchor trong regex, lưu ý `MULTILINE` thay đổi ý nghĩa của `^` và `$`.
+To validate **the entire input**, `matcher.matches()` is usually more readable than wrapping with `^...$`, because `matches()` checks the entire matching region. When using anchors in regex, keep in mind that `MULTILINE` changes the meaning of `^` and `$`.
 
-Regex ranh giới từ hữu ích cho việc tìm `cat` trong `"a cat sleeps"` mà không nhận `"catalog"`:
+Word boundaries are useful for finding `cat` in `"a cat sleeps"` without matching `"catalog"`:
 
 ~~~~java
 Pattern word = Pattern.compile("\\bcat\\b");
@@ -184,11 +184,11 @@ System.out.println(word.matcher("a cat sleeps").find()); // true
 System.out.println(word.matcher("catalog").find());      // false
 ~~~~
 
-Ranh giới từ của regex không phải bộ tách từ tự nhiên cho mọi ngôn ngữ. Nếu cần phân đoạn từ tiếng Việt hoặc ngôn ngữ phức tạp, hãy xác định yêu cầu xử lý ngôn ngữ thay vì giả định `\b` luôn là ranh giới từ theo nghĩa ngôn ngữ học.
+Regex word boundaries are not natural word segmenters for every language. When Vietnamese or complex linguistic word segmentation is needed, define the linguistic processing requirements instead of assuming `\b` always matches linguistic word boundaries.
 
-### 3.4. Phép chọn, nhóm và thứ tự ưu tiên
+### 3.4. Alternation, Grouping, and Precedence
 
-`|` diễn đạt “hoặc” giữa các nhánh. Dấu ngoặc đơn gom biểu thức thành một đơn vị:
+`|` expresses "or" between branches. Parentheses group an expression into a single unit:
 
 ~~~~java
 Pattern imageName = Pattern.compile("photo\\.(?:jpg|jpeg|png)");
@@ -197,21 +197,21 @@ System.out.println(imageName.matcher("photo.jpeg").matches()); // true
 System.out.println(imageName.matcher("photo.gif").matches());  // false
 ~~~~
 
-`(?:...)` là **non-capturing group**: dùng để gom biểu thức nhưng không tạo nhóm dữ liệu có thể đọc qua `group(n)`. Nó hữu ích khi chỉ cần ưu tiên phép chọn, không cần trích xuất.
+`(?:...)` is a **non-capturing group**: used to group subexpressions without creating a group readable via `group(n)`. It is useful when you only need alternation precedence without extracting text.
 
-Không viết `photo\\.jpg|png` nếu muốn nhận `photo.jpg` hoặc `photo.png`: phép chọn khi đó có thể nhận nguyên chuỗi `png` mà không cần tiền tố `photo.`. Đặt các nhánh trong nhóm đúng vị trí.
+Do not write `photo\\.jpg|png` if you intend `photo.jpg` or `photo.png`: alternation would otherwise match a bare `png` without the `photo.` prefix. Place branches inside parentheses at the right position.
 
-## 4. `matches()`, `lookingAt()` và `find()`
+## 4. `matches()`, `lookingAt()`, and `find()`
 
-Ba thao tác của Matcher phục vụ các yêu cầu khác nhau:
+These three Matcher operations serve different needs:
 
-| Phương thức | Cách kiểm tra | Tình huống |
+| Method | How it checks | Use case |
 | --- | --- | --- |
-| `matches()` | Toàn bộ vùng input phải khớp | Kiểm tra một giá trị đúng định dạng |
-| `lookingAt()` | Phải khớp từ **đầu vùng input**, có thể không hết | Kiểm tra tiền tố |
-| `find()` | Tìm một đoạn phù hợp ở vị trí tiếp theo | Trích xuất một hay nhiều kết quả trong văn bản |
+| `matches()` | The entire input region must match | Validating that a value conforms to a format |
+| `lookingAt()` | Must match from the **start of the input region**, not necessarily to the end | Checking a prefix |
+| `find()` | Searches for the next matching subsequence | Extracting one or more matches in text |
 
-Ví dụ:
+Example:
 
 ~~~~java
 Pattern pattern = Pattern.compile("[A-Z]{2}-\\d{3}");
@@ -225,38 +225,38 @@ System.out.println(pattern.matcher("prefix AB-123").lookingAt()); // false
 System.out.println(pattern.matcher("prefix AB-123").find()); // true
 ~~~~
 
-Sau một lần tìm khớp **thành công**, `group()` lấy đoạn khớp, `start()` và `end()` trả về vị trí:
+After a **successful** match, `group()` retrieves the matched text, and `start()` and `end()` return positions:
 
 ~~~~java
-String text = "Phiếu AB-123, phiếu CD-456";
+String text = "Ticket AB-123, ticket CD-456";
 Matcher matcher = pattern.matcher(text);
 
 while (matcher.find()) {
-    System.out.printf("%s tại [%d, %d)%n",
+    System.out.printf("%s at [%d, %d)%n",
             matcher.group(), matcher.start(), matcher.end());
 }
-// AB-123 tại [6, 12)
-// CD-456 tại [20, 26)
+// AB-123 at [7, 13)
+// CD-456 at [22, 28)
 ~~~~
 
-Vị trí `start()` bao gồm, `end()` loại trừ: đoạn văn bản tương ứng là `text.substring(start, end)`. Đó là **chỉ số UTF-16** của `CharSequence`, không phải số byte UTF-8 và cũng không phải số grapheme/“ký tự nhìn thấy” trong Unicode.
+`start()` is inclusive and `end()` is exclusive: the corresponding substring is `text.substring(start, end)`. These are **UTF-16 indexes** into the `CharSequence`, not UTF-8 byte counts and not Unicode grapheme / "visible character" counts.
 
-**Lưu ý trạng thái:** gọi `group()`, `start()` hoặc `end()` trước một lần khớp thành công sẽ ném `IllegalStateException`. Một lần tìm thất bại cũng không cung cấp match hiện hành để đọc:
+**State warning:** calling `group()`, `start()`, or `end()` before a successful match throws `IllegalStateException`. A failed match attempt also leaves no current match to inspect:
 
 ~~~~java
 Matcher matcher = Pattern.compile("\\d+").matcher("no digits");
 if (matcher.find()) {
     System.out.println(matcher.group());
 } else {
-    System.out.println("Không tìm thấy số");
+    System.out.println("No digits found");
 }
 ~~~~
 
-Nếu cần tìm từ đầu lại hoặc thay input, dùng `matcher.reset()` hoặc `matcher.reset(newInput)`. Đừng dùng cùng một Matcher giữa những lời gọi độc lập mà không kiểm soát trạng thái hiện tại của nó.
+If you need to search from the start again or change input, use `matcher.reset()` or `matcher.reset(newInput)`. Do not reuse the same Matcher across independent calls without controlling its current state.
 
-### 4.1. Giới hạn tìm trong một vùng với `region`
+### 4.1. Restricting Searches to a Subregion with `region`
 
-`Matcher.region(start, end)` chỉ cho phép tìm trong một đoạn của input:
+`Matcher.region(start, end)` restricts matching to a slice of the input:
 
 ~~~~java
 String source = "abc123xyz456";
@@ -265,20 +265,20 @@ Matcher matcher = Pattern.compile("\\d+").matcher(source);
 matcher.region(6, source.length());
 System.out.println(matcher.find());  // true
 System.out.println(matcher.group()); // 456
-System.out.println(matcher.start()); // 9: vị trí trong input gốc
+System.out.println(matcher.start()); // 9: position in original input
 ~~~~
 
-Vùng `[start, end)` có điểm kết thúc loại trừ. Mặc định region có **anchoring bounds**, nghĩa là các anchor như `^` và `$` có thể xét ranh giới vùng như ranh giới input. Mặc định region có **opaque bounds**, nên lookaround không nhìn xuyên qua giới hạn vùng. Khi cần xử lý nâng cao, có thể xem `useAnchoringBounds(boolean)` và `useTransparentBounds(boolean)` của Matcher.
+The region `[start, end)` has an exclusive end index. By default, a region has **anchoring bounds**, meaning anchors like `^` and `$` treat the region boundaries as input boundaries. By default, a region has **opaque bounds**, so lookarounds cannot inspect past region limits. For advanced control, see Matcher's `useAnchoringBounds(boolean)` and `useTransparentBounds(boolean)`.
 
-## 5. Capturing group, nhóm có tên và lookaround
+## 5. Capturing Groups, Named Groups, and Lookaround
 
-### 5.1. Capturing group theo chỉ số
+### 5.1. Indexed Capturing Groups
 
-Dấu ngoặc tròn `(...)` mặc định tạo một **capturing group**. Các nhóm được đánh số từ 1 theo thứ tự dấu ngoặc mở, còn `group(0)` là toàn bộ đoạn khớp:
+Parentheses `(...)` create a **capturing group** by default. Groups are numbered starting at 1 in order of opening parentheses, while `group(0)` is the entire match:
 
 ~~~~java
 Pattern id = Pattern.compile("([A-Z]{2})-(\\d{4})");
-Matcher matcher = id.matcher("Mã: AB-2048");
+Matcher matcher = id.matcher("Code: AB-2048");
 
 if (matcher.find()) {
     System.out.println(matcher.group(0)); // AB-2048
@@ -288,11 +288,11 @@ if (matcher.find()) {
 }
 ~~~~
 
-`groupCount()` không tính group 0. Với nhóm tùy chọn không tham gia vào lần khớp thành công, `group(n)` trả về `null`, còn `start(n)`/`end(n)` trả về `-1`. Trường hợp này khác nhóm tham gia nhưng khớp **chuỗi rỗng**, khi đó `group(n)` trả về `""`.
+`groupCount()` does not count group 0. For an optional group that did not participate in a successful match, `group(n)` returns `null`, and `start(n)`/`end(n)` return `-1`. This differs from a group that participated and matched the **empty string**, in which case `group(n)` returns `""`.
 
-### 5.2. Named capturing group
+### 5.2. Named Capturing Groups
 
-Cú pháp `(?<name>...)` đặt tên cho nhóm để tránh phụ thuộc vào thứ tự đếm:
+The syntax `(?<name>...)` names a group so you do not have to rely on positional numbering:
 
 ~~~~java
 Pattern order = Pattern.compile(
@@ -306,9 +306,9 @@ if (matcher.matches()) {
 }
 ~~~~
 
-Tên nhóm phân biệt chữ hoa và chữ thường; mỗi tên phải duy nhất và theo cú pháp được Java quy định. `group("name")` giúp thể hiện ý nghĩa dữ liệu rõ hơn `group(2)` trong các regex dài. Java 27 còn có `namedGroups()` để lấy ánh xạ tên sang số thứ tự nhóm.
+Group names are case-sensitive; each name must be unique and follow Java's prescribed syntax. `group("name")` clarifies data meaning better than `group(2)` in long regexes. Java 27 also provides `namedGroups()` to retrieve the map of group names to group numbers.
 
-Backreference `\1` hoặc `\k<name>` yêu cầu một đoạn xuất hiện giống nội dung đã nhận bởi nhóm trước:
+Backreferences `\1` or `\k<name>` require a subsequence matching the exact content captured earlier by that group:
 
 ~~~~java
 Pattern repeatedWord = Pattern.compile(
@@ -318,24 +318,24 @@ System.out.println(repeatedWord.matcher("hello hello").matches()); // true
 System.out.println(repeatedWord.matcher("hello world").matches()); // false
 ~~~~
 
-Ví dụ so khớp chữ phân biệt hoa thường; nếu muốn bỏ qua hoa thường phải đưa vào cấu hình regex một cách có chủ đích.
+This example matches words case-sensitively; if case should be ignored, configure that intentionally in the regex.
 
-### 5.3. Lookahead và lookbehind
+### 5.3. Lookahead and Lookbehind
 
-**Lookaround** kiểm tra ngữ cảnh mà không tiêu thụ các ký tự trong đoạn kết quả:
+**Lookaround** checks surrounding context without consuming characters as part of the match result:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `(?=X)` | Positive lookahead: phía sau phải khớp `X` |
-| `(?!X)` | Negative lookahead: phía sau không được khớp `X` |
-| `(?<=X)` | Positive lookbehind: phía trước phải khớp `X` |
-| `(?<!X)` | Negative lookbehind: phía trước không được khớp `X` |
+| `(?=X)` | Positive lookahead: what follows must match `X` |
+| `(?!X)` | Negative lookahead: what follows must not match `X` |
+| `(?<=X)` | Positive lookbehind: what precedes must match `X` |
+| `(?<!X)` | Negative lookbehind: what precedes must not match `X` |
 
-Ví dụ, lấy chữ số đứng sau dấu `#` nhưng không lấy chính dấu đó:
+For example, capturing digits following `#` without including `#` itself:
 
 ~~~~java
 Pattern ticketNumber = Pattern.compile("(?<=#)\\d+");
-Matcher matcher = ticketNumber.matcher("Vé #125, vé #207");
+Matcher matcher = ticketNumber.matcher("Ticket #125, ticket #207");
 
 while (matcher.find()) {
     System.out.println(matcher.group());
@@ -344,37 +344,37 @@ while (matcher.find()) {
 // 207
 ~~~~
 
-Regex có lookaround dài và các lượng từ lồng nhau có thể khó bảo trì và khó dự đoán hiệu năng. Nếu yêu cầu là phân tích một ngôn ngữ hoặc cấu trúc phức tạp, hãy cân nhắc parser hoặc thao tác chuỗi rõ ràng hơn.
+Regexes with long lookarounds and nested quantifiers can become hard to maintain and unpredictable in performance. If the task requires parsing a language or complex structure, consider a parser or clearer string operations.
 
-## 6. Flags điều chỉnh cách diễn giải regex
+## 6. Flags Adjusting Regex Interpretation
 
-Có thể truyền flags vào `Pattern.compile(regex, flags)` bằng phép `|` bit:
+Flags can be passed to `Pattern.compile(regex, flags)` using bitwise `|`:
 
-| Flag | Ảnh hưởng |
+| Flag | Effect |
 | --- | --- |
-| `CASE_INSENSITIVE` | Bỏ qua hoa/thường khi khớp |
-| `UNICODE_CASE` | Áp dụng quy tắc case folding Unicode khi dùng cùng chế độ bỏ qua hoa/thường |
-| `MULTILINE` | `^` và `$` có thể khớp ở đầu/cuối từng dòng |
-| `DOTALL` | `.` có thể khớp cả ký tự kết thúc dòng |
-| `UNICODE_CHARACTER_CLASS` | Dùng phiên bản Unicode của các lớp ký tự có sẵn và POSIX; đồng thời bật Unicode case |
-| `COMMENTS` | Cho phép khoảng trắng và chú thích trong regex theo quy tắc flag |
-| `LITERAL` | Đọc toàn bộ biểu thức được cung cấp như ký tự literal, không phải cú pháp regex |
-| `UNIX_LINES` | Chỉ nhận line terminator kiểu Unix trong các thao tác liên quan |
+| `CASE_INSENSITIVE` | Ignores case when matching |
+| `UNICODE_CASE` | Applies Unicode case-folding rules when combined with case-insensitive matching |
+| `MULTILINE` | `^` and `$` can match at the start/end of each line |
+| `DOTALL` | `.` can also match line terminators |
+| `UNICODE_CHARACTER_CLASS` | Uses Unicode versions of predefined and POSIX character classes; also enables Unicode case |
+| `COMMENTS` | Permits whitespace and comments inside regex per flag rules |
+| `LITERAL` | Treats the entire supplied pattern as literal characters rather than regex syntax |
+| `UNIX_LINES` | Recognizes only Unix line terminators in relevant operations |
 
-Ví dụ tìm một trường trên nhiều dòng, không phân biệt chữ hoa chữ thường:
+Example finding a field across multiple lines, case-insensitively:
 
 ~~~~java
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 String text = """
-        Mã: AB-2048
-        Ghi chú: đã nhận
-        MÃ: CD-1033
+        Code: AB-2048
+        Note: received
+        CODE: CD-1033
         """;
 
 Pattern codeLine = Pattern.compile(
-        "^mã:\\h*(?<code>[A-Z]{2}-\\d{4})$",
+        "^code:\\h*(?<code>[A-Z]{2}-\\d{4})$",
         Pattern.MULTILINE | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
 Matcher matcher = codeLine.matcher(text);
@@ -385,13 +385,13 @@ while (matcher.find()) {
 // CD-1033
 ~~~~
 
-Ở đây `MULTILINE` làm cho các anchor tác động trên từng dòng, còn `\\h*` chỉ nhận **khoảng trắng ngang** sau dấu hai chấm, tránh vô tình tiêu thụ ký tự xuống dòng như `\\s*` có thể làm.
+Here `MULTILINE` makes anchors operate per line, and `\\h*` matches only **horizontal whitespace** after the colon, avoiding accidentally consuming newline characters as `\\s*` might.
 
-Java cũng hỗ trợ các flag dạng inline như `(?i)`, `(?m)`, `(?s)`, hoặc giới hạn phạm vi bằng `(?i:...)`. Hãy chọn một cách cấu hình nhất quán để người đọc dễ nhận ra những quy tắc đang có hiệu lực.
+Java also supports inline flags such as `(?i)`, `(?m)`, `(?s)`, or scoped flags like `(?i:...)`. Choose one consistent configuration style so readers can easily spot which rules are active.
 
-### 6.1. Regex và Unicode trong dữ liệu tiếng Việt
+### 6.1. Regex and Unicode in Vietnamese Text
 
-Ở chế độ mặc định, `\\d`, `\\w` và `\\s` không bao trùm toàn bộ các lớp ký tự Unicode tương ứng. Khi thực sự cần hành vi Unicode, có thể bật:
+By default, `\\d`, `\\w`, and `\\s` do not cover the full corresponding Unicode character classes. When Unicode behavior is truly needed, enable:
 
 ~~~~java
 Pattern unicodeWords = Pattern.compile(
@@ -400,23 +400,23 @@ Pattern unicodeWords = Pattern.compile(
 System.out.println(unicodeWords.matcher("Tiếng Việt").find()); // true
 ~~~~
 
-Tuy nhiên, “ký tự Unicode” không đồng nghĩa với “tên người hợp lệ”, “từ tiếng Việt” hoặc “mọi chữ cái được nghiệp vụ chấp nhận”. Các quy tắc nghiệp vụ có thể cần phân biệt dấu kết hợp, ký tự điều khiển, chữ số ở hệ chữ viết khác hoặc những ký tự tương tự nhau về hình thức.
+However, "Unicode character" does not equal "valid person name," "Vietnamese word," or "any letter accepted by business rules." Business rules may need to distinguish combining marks, control characters, digits from other scripts, or visually similar characters.
 
-Nếu phải so sánh văn bản với các dạng Unicode tương đương (ví dụ chữ có dấu được biểu diễn bằng một code point hoặc một chuỗi ký tự tổ hợp), có thể chuẩn hóa với `java.text.Normalizer` theo dạng được hợp đồng quy định trước khi áp dụng regex. Không tự động loại dấu hoặc chuẩn hóa thông tin nhạy cảm nếu quy tắc đầu vào không cho phép.
+If you must match text across equivalent Unicode forms (for instance, accented characters represented as a single code point or a combining sequence), normalize with `java.text.Normalizer` into the form specified by your contract before applying regex. Do not automatically strip diacritics or normalize sensitive data if input rules prohibit it.
 
-**Không dùng `CANON_EQ` theo thói quen** để xử lý mọi chuỗi Unicode: API Java 27 có cảnh báo chế độ này có thể tiêu thụ nhiều bộ nhớ với dữ liệu chứa nhiều dấu kết hợp. Trong nhiều bài toán thông thường, chuẩn hóa có chủ đích và kiểm tra độ dài là hướng kiểm soát được hơn.
+**Do not use `CANON_EQ` by habit** for all Unicode strings: Java 27 API documentation warns that this mode can consume large amounts of memory on input with many combining marks. In many common tasks, intentional normalization and length checks are more controllable.
 
-### 6.2. Chỉ số khớp và các ký tự Unicode nhiều đơn vị UTF-16
+### 6.2. Match Indexes and Multi-Unit UTF-16 Unicode Characters
 
-`Matcher.start()` và `end()` dùng offset trong `CharSequence`. Với một `String` Java, offset là vị trí **UTF-16 code unit**, nên một ký tự bổ sung ngoài Basic Multilingual Plane có thể chiếm hai đơn vị. Ví dụ emoji có thể làm vị trí hiển thị khác số code point hoặc số cụm grapheme.
+`Matcher.start()` and `end()` use offsets into `CharSequence`. On a Java `String`, offsets are **UTF-16 code unit** positions, so a supplementary character outside the Basic Multilingual Plane can occupy two units. For example, an emoji can make display positions differ from code point counts or grapheme cluster counts.
 
-Khi tính chiều dài văn bản theo người đọc, hãy phân biệt code unit, code point và grapheme cluster. Java hỗ trợ `String.codePoints()` và regex `\\X` cho một số công việc xử lý theo cụm ký tự; không coi `end() - start()` là số “ký tự nhìn thấy” trong mọi văn bản.
+When measuring text length from a reader's perspective, distinguish code units, code points, and grapheme clusters. Java provides `String.codePoints()` and the `\\X` regex for certain cluster-level tasks; do not treat `end() - start()` as the number of "visible characters" across all text.
 
-## 7. Thay thế bằng `replaceAll`, `replaceFirst` và `quoteReplacement`
+## 7. Replacing with `replaceAll`, `replaceFirst`, and `quoteReplacement`
 
-### 7.1. Thay thế tĩnh
+### 7.1. Static Replacement
 
-`Matcher.replaceAll(replacement)` tạo String mới với tất cả đoạn khớp được thay; `replaceFirst` chỉ thay đoạn khớp đầu tiên:
+`Matcher.replaceAll(replacement)` returns a new String with all matches replaced; `replaceFirst` replaces only the first match:
 
 ~~~~java
 Pattern digits = Pattern.compile("\\d+");
@@ -428,7 +428,7 @@ System.out.println(digits.matcher("A12 B345").replaceFirst("#"));
 // A# B345
 ~~~~
 
-Chuỗi thay thế có cú pháp riêng: `$1`, `$2` tham chiếu nhóm đánh số; dạng `${name}` tham chiếu nhóm có tên.
+Replacement strings have their own syntax: `$1`, `$2` reference numbered groups; `${name}` references named groups.
 
 ~~~~java
 Pattern name = Pattern.compile("(?<first>[A-Za-z]+)\\s+(?<last>[A-Za-z]+)");
@@ -436,7 +436,7 @@ String result = name.matcher("An Nguyen").replaceAll("${last}, ${first}");
 System.out.println(result); // Nguyen, An
 ~~~~
 
-**Chú ý:** trong replacement, `$` và `\` có ý nghĩa đặc biệt. Nếu replacement đến từ người dùng hoặc cần được chèn **nguyên văn**, phải dùng `Matcher.quoteReplacement`:
+**Attention:** in a replacement string, `$` and `\` have special meaning. If the replacement comes from user input or must be inserted **literally**, use `Matcher.quoteReplacement`:
 
 ~~~~java
 String userReplacement = "$5\\docs";
@@ -449,11 +449,11 @@ String result = Pattern.compile("PLACEHOLDER")
 System.out.println(result); // Value: $5\docs
 ~~~~
 
-Không nhầm `Pattern.quote` với `Matcher.quoteReplacement`: một bên escape **biểu thức tìm kiếm**, bên còn lại escape **nội dung thay thế**.
+Do not confuse `Pattern.quote` with `Matcher.quoteReplacement`: one escapes the **search expression**, while the other escapes the **replacement content**.
 
-### 7.2. Thay thế có tính toán cho từng match
+### 7.2. Computed Replacement per Match
 
-Java 27 hỗ trợ overload `replaceAll(Function<MatchResult, String>)`. Mỗi lần khớp, lambda được gọi với kết quả của lần khớp đó:
+Java 27 supports the `replaceAll(Function<MatchResult, String>)` overload. On each match, the lambda is invoked with that match's result:
 
 ~~~~java
 Pattern number = Pattern.compile("\\d+");
@@ -464,9 +464,9 @@ String changed = number.matcher("A12 B345")
 System.out.println(changed); // A[12] B[345]
 ~~~~
 
-Kết quả String của lambda **vẫn được diễn giải theo cú pháp replacement**, nên nếu lambda tạo chuỗi có `$` hoặc `\` với ý nghĩa literal, phải bọc bằng `Matcher.quoteReplacement(...)`. Không sửa trạng thái của chính Matcher từ trong lambda; tài liệu API cảnh báo về việc thay đổi Matcher trong quá trình thay thế.
+The String returned by the lambda **is still interpreted according to replacement syntax**, so if the lambda produces a string containing literal `$` or `\`, wrap it with `Matcher.quoteReplacement(...)`. Do not mutate the Matcher's state from inside the lambda; the API documentation warns against modifying the Matcher during replacement.
 
-Với trường hợp cần xây dựng kết quả theo nhiều bước, Java còn hỗ trợ `appendReplacement(StringBuilder, ...)` và `appendTail(StringBuilder)`:
+When building output step by step, Java also supports `appendReplacement(StringBuilder, ...)` and `appendTail(StringBuilder)`:
 
 ~~~~java
 Matcher matcher = Pattern.compile("\\d+").matcher("A12 B345");
@@ -480,29 +480,29 @@ matcher.appendTail(builder);
 System.out.println(builder); // A[12] B[345]
 ~~~~
 
-Không cần dùng phiên bản `StringBuffer` nếu ứng dụng chỉ xây dựng chuỗi trong một luồng; overload `StringBuilder` là API hiện hành và phù hợp cho trường hợp này.
+There is no need to use the `StringBuffer` version when building strings on a single thread; the `StringBuilder` overload is the current API suited for this case.
 
-### 7.3. Phân biệt `String.replace` và `String.replaceAll`
+### 7.3. Distinguishing `String.replace` and `String.replaceAll`
 
-| API | Đối số tìm kiếm được hiểu là | Dùng khi |
+| API | Search argument interpreted as | When to use |
 | --- | --- | --- |
-| `String.replace(CharSequence, CharSequence)` | Chuỗi literal | Chỉ đổi một đoạn văn bản cố định |
-| `String.replaceAll(String, String)` | Regex | Cần thay các đoạn theo một mẫu |
-| `Pattern.matcher(input).replaceAll(...)` | Pattern đã biên dịch | Cần tái sử dụng mẫu hoặc lấy nhóm và kết quả |
+| `String.replace(CharSequence, CharSequence)` | Literal string | Simply replacing a fixed text snippet |
+| `String.replaceAll(String, String)` | Regex | Replacing substrings matching a pattern |
+| `Pattern.matcher(input).replaceAll(...)` | Compiled Pattern | Reusing a pattern or accessing groups and match results |
 
-Ví dụ thay mọi dấu chấm **literal** trong tên tệp:
+Example replacing every **literal** dot in a filename:
 
 ~~~~java
 String fileName = "report.v2.txt";
-System.out.println(fileName.replace(".", "_"));   // report_v2_txt
+System.out.println(fileName.replace(".", "_"));      // report_v2_txt
 System.out.println(fileName.replaceAll("\\.", "_")); // report_v2_txt
 ~~~~
 
-Nếu đã biết chuỗi cố định và không cần regex, `String.replace` thường rõ ý định hơn và tránh sai vì ký tự đặc biệt.
+When the target string is fixed and regex is unnecessary, `String.replace` expresses intent more clearly and avoids mistakes with special characters.
 
-## 8. Tách chuỗi bằng `Pattern.split` và `splitAsStream`
+## 8. Splitting Strings with `Pattern.split` and `splitAsStream`
 
-`Pattern.split(input)` tách input tại những đoạn khớp với regex. Với cách tách theo dấu phẩy và khoảng trắng quanh dấu phẩy:
+`Pattern.split(input)` splits input at matches of the regex. For splitting on commas and surrounding whitespace:
 
 ~~~~java
 import java.util.Arrays;
@@ -514,13 +514,13 @@ System.out.println(Arrays.toString(comma.split("An, Binh, Lan")));
 // [An, Binh, Lan]
 ~~~~
 
-Phương thức `split(input, limit)` xử lý số phần tử đầu ra:
+The `split(input, limit)` method controls the number of output elements:
 
-| `limit` | Hành vi chính |
+| `limit` | Key behavior |
 | --- | --- |
-| Dương | Áp dụng tối đa `limit - 1` lần tách; phần cuối giữ lại phần dữ liệu còn lại |
-| 0 | Tách nhiều nhất có thể và **bỏ các chuỗi rỗng ở cuối** |
-| Âm | Tách nhiều nhất có thể và **giữ các chuỗi rỗng ở cuối** |
+| Positive | Applies at most `limit - 1` splits; the last element holds the remaining data |
+| 0 | Splits as many times as possible and **discards trailing empty strings** |
+| Negative | Splits as many times as possible and **keeps trailing empty strings** |
 
 ~~~~java
 Pattern comma = Pattern.compile(",");
@@ -536,7 +536,7 @@ System.out.println(Arrays.toString(comma.split(data, 2)));
 // [A, B,]
 ~~~~
 
-`splitAsStream(input)` tạo `Stream<String>` từ các đoạn tách; các chuỗi rỗng cuối bị loại bỏ. Đây là API thuận tiện để tiếp tục lọc hoặc biến đổi dữ liệu:
+`splitAsStream(input)` creates a `Stream<String>` from the split segments; trailing empty strings are discarded. This is a convenient API for further filtering or transforming data:
 
 ~~~~java
 Pattern comma = Pattern.compile("\\s*,\\s*");
@@ -547,20 +547,20 @@ java.util.List<String> codes = comma
         .toList();
 ~~~~
 
-Với CSV đầy đủ, nơi trường có thể được đặt trong dấu nháy và chứa dấu phẩy hoặc xuống dòng, một regex tách theo dấu phẩy là **không đủ**. Hãy dùng parser CSV phù hợp với đặc tả đầu vào.
+For full CSV, where fields may be quoted and contain commas or newlines, a comma-splitting regex is **insufficient**. Use a CSV parser compliant with the input specification.
 
-## 9. `Matcher.results()` và `Pattern` dưới dạng Predicate
+## 9. `Matcher.results()` and `Pattern` as a Predicate
 
-### 9.1. Lấy danh sách các kết quả bằng Stream
+### 9.1. Collecting Matches with a Stream
 
-`Matcher.results()` trả về một `Stream<MatchResult>` tuần tự, rất tiện khi cần trích xuất tất cả lần khớp:
+`Matcher.results()` returns a sequential `Stream<MatchResult>`, very convenient when extracting all matches:
 
 ~~~~java
 import java.util.List;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
-String text = "Đơn 103, đơn 204, đơn 305";
+String text = "Order 103, order 204, order 305";
 
 List<String> ids = Pattern.compile("\\d+")
         .matcher(text)
@@ -571,11 +571,11 @@ List<String> ids = Pattern.compile("\\d+")
 System.out.println(ids); // [103, 204, 305]
 ~~~~
 
-Các `MatchResult` do stream trả về cung cấp dữ liệu của từng lần khớp. Đừng gọi thao tác khác làm thay đổi Matcher khi stream vẫn đang được duyệt. Nếu cần tái sử dụng Matcher sau khi kết thúc stream, nên `reset()` trước.
+Each `MatchResult` yielded by the stream holds the data for that match. Do not invoke other operations that mutate the Matcher while the stream is being consumed. If you need to reuse the Matcher after the stream finishes, call `reset()` first.
 
-### 9.2. Predicate: toàn chuỗi hay chỉ một phần?
+### 9.2. Predicate: Full String or Substring?
 
-`Pattern.asMatchPredicate()` kiểm tra **toàn chuỗi** (tương đương `matches()`), trong khi `Pattern.asPredicate()` tìm **một đoạn khớp** (tương đương `find()`).
+`Pattern.asMatchPredicate()` checks the **entire string** (equivalent to `matches()`), whereas `Pattern.asPredicate()` searches for **a matching subsequence** (equivalent to `find()`).
 
 ~~~~java
 import java.util.List;
@@ -595,74 +595,74 @@ System.out.println(values.stream()
 // [AB-2027, prefix AB-2027]
 ~~~~
 
-Lựa chọn Predicate đúng theo mục tiêu của pipeline: **xác thực dữ liệu** thường cần toàn chuỗi; **phát hiện văn bản chứa mẫu** thường chỉ cần một đoạn.
+Choose the right Predicate for your pipeline goal: **data validation** usually needs full-string matching; **detecting text containing a pattern** usually only needs a subsequence.
 
-## 10. Regex động và dữ liệu không tin cậy
+## 10. Dynamic Regex and Untrusted Data
 
-### 10.1. Dùng `Pattern.quote` khi đầu vào là chuỗi cần tìm nguyên văn
+### 10.1. Use `Pattern.quote` When Searching for Literal Input
 
-Giả sử người dùng yêu cầu tìm chuỗi `a.b`. Nếu ghép trực tiếp vào regex, dấu chấm sẽ khớp với ký tự bất kỳ và tạo kết quả sai:
+Suppose a user wants to search for the string `a.b`. If concatenated directly into a regex, the dot matches any character and yields false positives:
 
 ~~~~java
-String keyword = "a.b"; // Nội dung do người dùng cung cấp
+String keyword = "a.b"; // User-supplied content
 
 Pattern unsafe = Pattern.compile(keyword);
-System.out.println(unsafe.matcher("aXb").find()); // true (không mong muốn)
+System.out.println(unsafe.matcher("aXb").find()); // true (unintended)
 
 Pattern literal = Pattern.compile(Pattern.quote(keyword));
 System.out.println(literal.matcher("aXb").find()); // false
 System.out.println(literal.matcher("a.b").find()); // true
 ~~~~
 
-`Pattern.quote(keyword)` biến toàn bộ keyword thành biểu thức nhận đúng ký tự literal, kể cả nếu chuỗi chứa `.`, `*`, `[` hoặc dấu gạch chéo ngược. Với nhu cầu này cũng có thể dùng `Pattern.compile(keyword, Pattern.LITERAL)`.
+`Pattern.quote(keyword)` turns the entire keyword into an expression matching literal characters, even if the string contains `.`, `*`, `[`, or backslashes. For this purpose, you can also use `Pattern.compile(keyword, Pattern.LITERAL)`.
 
-Chỉ nên cho người dùng nhập **regex thực sự** khi sản phẩm có tính năng tìm kiếm regex rõ ràng và có biện pháp kiểm soát tài nguyên phù hợp.
+Only allow users to enter **actual regexes** when the product explicitly offers regex search and has appropriate resource controls in place.
 
-### 10.2. Tránh regex quá tốn tài nguyên
+### 10.2. Avoiding Overly Expensive Regexes
 
-Một số regex có các lựa chọn lồng nhau hoặc lượng từ lặp gây **backtracking rất lớn** trên chuỗi gần khớp. Ví dụ dạng `(a+)+$` có thể mất nhiều thời gian với một chuỗi dài gồm nhiều chữ `a` theo sau bởi ký tự không phù hợp.
+Some regexes with nested alternations or repeated quantifiers can cause **massive backtracking** on near-matching strings. For example, a pattern like `(a+)+$` can take a long time on a long string of many `a` characters followed by a non-matching character.
 
-Trong ứng dụng nhận dữ liệu không tin cậy:
+In applications accepting untrusted input:
 
-- Giới hạn kích thước input trước khi chạy regex.
-- Giữ regex đơn giản, tránh các lượng từ lồng nhau mơ hồ và những nhánh thay thế chồng lấp.
-- Neo kiểm tra toàn chuỗi bằng `matches()` khi thực sự xác minh định dạng; đừng quét `find()` không cần thiết trên văn bản dài.
-- Khi ngữ nghĩa cho phép, xem xét lượng từ possessive hoặc nhóm atomic `(?>...)` để tránh backtracking không cần thiết.
-- Đánh giá độ phức tạp với cả input hợp lệ và những chuỗi gần khớp nhưng sai ở cuối.
-- Dùng parser hay xử lý chuỗi chuyên dụng nếu bài toán cần cấu trúc nhiều cấp hoặc ngữ nghĩa phức tạp.
+- Limit input size before running regex.
+- Keep regexes simple, avoiding ambiguous nested quantifiers and overlapping alternatives.
+- Anchor full-string checks with `matches()` when genuinely validating formats; avoid unnecessary `find()` scans over long text.
+- When semantics permit, consider possessive quantifiers or atomic groups `(?>...)` to avoid unnecessary backtracking.
+- Evaluate complexity against both valid inputs and near-matching strings that fail at the end.
+- Use a parser or dedicated string processing if the task involves multi-level structure or complex semantics.
 
-API `java.util.regex` không cung cấp trực tiếp tham số **timeout cho từng phép match**. Không nên coi việc hủy một tác vụ bên ngoài là bảo đảm rằng một lời gọi regex đã lập tức ngừng tiêu tốn tài nguyên. Với dữ liệu không đáng tin và regex do người dùng tùy ý định nghĩa, cần thiết kế giới hạn tài nguyên ở kiến trúc phù hợp và kiểm thử khả năng chống quá tải.
+The `java.util.regex` API does not directly provide a **timeout parameter per match call**. Do not assume external task cancellation guarantees that a regex call immediately stops consuming resources. With untrusted data and arbitrary user-defined regexes, design resource limits at an appropriate architectural layer and test overload resilience.
 
-### 10.3. Tránh coi regex là bộ xác nhận mọi loại dữ liệu
+### 10.3. Avoid Treating Regex as a Universal Validator for Every Data Type
 
-Một regex có thể kiểm tra **hình dạng sơ bộ** của ngày, email hoặc URL, nhưng không nhất thiết xác nhận được ý nghĩa:
+A regex can check the **preliminary shape** of a date, email, or URL, yet does not necessarily validate meaning:
 
-- `\\d{4}-\\d{2}-\\d{2}` có thể nhận `2026-02-30`, dù ngày này không tồn tại.
-- Email có nhiều quy tắc cú pháp và chính sách thực tế; một regex ngắn không thay thế được xác minh địa chỉ hoặc chính sách chấp nhận email của sản phẩm.
-- URI/URL cần API phân tích cú pháp và chính sách kiểm soát scheme/host/path tùy ngữ cảnh.
-- HTML, XML, JSON và CSV phức tạp cần parser đúng định dạng.
+- `\\d{4}-\\d{2}-\\d{2}` accepts `2026-02-30`, even though that date does not exist.
+- Emails have complex syntax rules and practical policies; a short regex cannot replace address verification or product email acceptance policies.
+- URIs/URLs require parsing APIs and context-dependent scheme/host/path controls.
+- Complex HTML, XML, JSON, and CSV require proper format parsers.
 
-Hãy dùng regex để **phát hiện hoặc tách cấu trúc văn bản phù hợp**, sau đó áp dụng validation bằng kiểu dữ liệu hoặc thư viện chuyên dụng.
+Use regex to **detect or extract suitable text structures**, then apply validation via data types or specialized libraries.
 
-## 11. Ví dụ tổng hợp: phân tích một dòng nhật ký
+## 11. End-to-End Example: Parsing a Log Line
 
-Ví dụ sau trích xuất ngày, mức độ log và thông điệp từ một dòng có cấu trúc:
+The following example extracts the date, log level, and message from a structured line:
 
 ~~~~text
-2026-11-27 INFO Đã bắt đầu phiên xử lý
-2026-11-27 WARN Bộ nhớ cache gần đầy
-2026-02-30 ERROR Ngày không tồn tại
+2026-11-27 INFO Processing session started
+2026-11-27 WARN Cache memory nearly full
+2026-02-30 ERROR Date does not exist
 ~~~~
 
-Yêu cầu:
+Requirements:
 
-1. Dòng phải khớp **toàn bộ** mẫu có ba nhóm `date`, `level` và `message`.
-2. Ngày phải là ngày hợp lệ thực sự, không chỉ đúng dạng `YYYY-MM-DD`.
-3. Mức độ log chỉ thuộc `INFO`, `WARN` hoặc `ERROR`.
-4. Không tạo đối tượng khi dữ liệu không hợp lệ.
-5. Biên dịch regex một lần, tạo Matcher cho từng dòng.
+1. The line must match the **entire** pattern containing three groups: `date`, `level`, and `message`.
+2. The date must be a real calendar date, not merely shaped like `YYYY-MM-DD`.
+3. The log level must be `INFO`, `WARN`, or `ERROR`.
+4. Do not construct an object when data is invalid.
+5. Compile the regex once and create a Matcher per line.
 
-Chương trình sau có thể lưu thành `LogParserDemo.java`:
+Save the following program as `LogParserDemo.java`:
 
 ~~~~java
 import java.time.LocalDate;
@@ -705,10 +705,10 @@ public class LogParserDemo {
 
     public static void main(String[] args) {
         List<String> lines = List.of(
-                "2026-11-27 INFO Đã bắt đầu phiên xử lý",
-                "2026-11-27 WARN Bộ nhớ cache gần đầy",
-                "2026-02-30 ERROR Ngày không tồn tại",
-                "2026-11-27 DEBUG Mức log chưa được hỗ trợ");
+                "2026-11-27 INFO Processing session started",
+                "2026-11-27 WARN Cache memory nearly full",
+                "2026-02-30 ERROR Date does not exist",
+                "2026-11-27 DEBUG Unsupported log level");
 
         lines.stream()
                 .map(LogParserDemo::parse)
@@ -718,50 +718,50 @@ public class LogParserDemo {
 }
 ~~~~
 
-**Vì sao ví dụ tách regex và validation?** Regex xác nhận khuôn dạng và loại trừ những mức log ngoài `INFO|WARN|ERROR`. `LocalDate.parse` xác nhận ngày lịch thực sự, nên dòng `2026-02-30` bị loại. Một số định dạng dữ liệu đòi hỏi nhiều bước xác nhận như vậy; ép tất cả logic vào một regex thường làm chương trình khó kiểm tra.
+**Why does the example separate regex and validation?** The regex verifies structure and excludes log levels outside `INFO|WARN|ERROR`. `LocalDate.parse` validates real calendar dates, so the line `2026-02-30` is rejected. Many data formats require multi-step validation like this; cramming all logic into a single regex usually makes the program hard to test.
 
-Nếu dữ liệu log có thể chứa dòng rất dài, hãy kiểm tra giới hạn độ dài trước khi gọi `matcher.matches()`. Nếu thông điệp cần hỗ trợ nhiều dòng, quy tắc và cách đọc log phải được định nghĩa lại, thay vì chỉ bật `DOTALL` một cách tùy ý.
+If log data can contain very long lines, check a length limit before calling `matcher.matches()`. If messages need multi-line support, redefine the format and log-reading rules rather than blindly turning on `DOTALL`.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Regex `"\\d+"` bị viết thành `"\d+"` trong Java | Quên tầng escape của String literal | Viết `"\\d+"` |
-| `matches()` trả `false` dù nhìn thấy đoạn đúng mẫu | `matches()` kiểm tra **toàn bộ vùng input** | Dùng `find()` nếu cần tìm đoạn, hoặc sửa quy tắc xác thực |
-| `find()` bỏ sót trường hợp mong muốn | Regex quá chặt, vùng tìm kiếm sai hoặc đã thay đổi trạng thái Matcher | Kiểm tra pattern, flags, `region` và `reset` |
-| `group()` ném `IllegalStateException` | Chưa có lần khớp thành công hoặc lần thử gần nhất thất bại | Chỉ đọc group sau khi `find`/`matches`/`lookingAt` trả true |
-| `group(1)` không có dữ liệu | Nhóm là tùy chọn và không tham gia match | Xem xét null và dùng nhóm có tên khi phù hợp |
-| `replaceAll` gây lỗi với dấu `$` hoặc `\` của dữ liệu đầu vào | Replacement được hiểu theo cú pháp tham chiếu nhóm | Dùng `Matcher.quoteReplacement` cho replacement literal |
-| Tìm keyword `a.b` lại nhận `aXb` | Keyword được hiểu như regex | Dùng `Pattern.quote(keyword)` hoặc `Pattern.LITERAL` |
-| `^`/`$` không làm việc theo từng dòng | Chưa bật `MULTILINE` | Bật flag nếu cần; lưu ý `matches()` vẫn cần toàn bộ region |
-| `.` không nhận ký tự xuống dòng | Chế độ mặc định không nhận mọi line terminator | Dùng `DOTALL` khi nghiệp vụ cần |
-| Ký tự tiếng Việt không khớp với `[A-Za-z]` hoặc `\\w` mặc định | Lớp ASCII không bao gồm mọi ký tự Unicode | Dùng `\\p{L}`/`\\p{M}` hoặc `UNICODE_CHARACTER_CLASS` theo yêu cầu |
-| Chỉ số `start/end` lệch với vị trí nhìn thấy | Offset theo UTF-16 code unit | Phân biệt code unit, code point và grapheme |
-| `split` làm mất phần tử rỗng cuối | `limit = 0` mặc định loại phần tử rỗng cuối | Dùng `split(input, -1)` khi cần giữ |
-| Regex chạy rất chậm trên dữ liệu dài | Backtracking quá lớn | Đơn giản hóa pattern, giới hạn input, kiểm tra dữ liệu gần khớp |
-| Chia sẻ Matcher giữa nhiều luồng tạo kết quả không nhất quán | Matcher có trạng thái, không thread-safe | Chia sẻ Pattern và tạo Matcher riêng mỗi lần xử lý |
-| `Pattern.compile` ném `PatternSyntaxException` | Regex sai cú pháp | Sửa biểu thức; nếu người dùng chỉ nhập từ khóa literal, dùng `Pattern.quote` |
+| Regex `"\\d+"` written as `"\d+"` in Java | Forgot the String literal escape layer | Write `"\\d+"` |
+| `matches()` returns `false` even when a matching segment is visible | `matches()` checks the **entire input region** | Use `find()` to locate a substring, or fix the validation rule |
+| `find()` misses expected cases | Regex too strict, wrong region, or altered Matcher state | Check pattern, flags, `region`, and `reset` |
+| `group()` throws `IllegalStateException` | No successful match yet, or most recent attempt failed | Only read groups after `find`/`matches`/`lookingAt` returns true |
+| `group(1)` has no data | Group is optional and did not participate in the match | Check for null and use named groups where helpful |
+| `replaceAll` fails on `$` or `\` in input data | Replacement is parsed for group references | Use `Matcher.quoteReplacement` for literal replacements |
+| Searching for keyword `a.b` also matches `aXb` | Keyword is interpreted as regex | Use `Pattern.quote(keyword)` or `Pattern.LITERAL` |
+| `^`/`$` does not match per line | `MULTILINE` is not enabled | Enable the flag if needed; note `matches()` still requires the full region |
+| `.` does not match newline characters | Default mode excludes line terminators | Use `DOTALL` when business rules require it |
+| Vietnamese letters fail to match `[A-Za-z]` or default `\\w` | ASCII classes exclude many Unicode characters | Use `\\p{L}`/`\\p{M}` or `UNICODE_CHARACTER_CLASS` per requirements |
+| `start/end` indexes differ from visible positions | Offsets are in UTF-16 code units | Distinguish code units, code points, and graphemes |
+| `split` drops trailing empty elements | `limit = 0` discards trailing empty strings by default | Use `split(input, -1)` when trailing empties must be kept |
+| Regex runs very slowly on long input | Excessive backtracking | Simplify pattern, limit input, test near-matching inputs |
+| Sharing a Matcher across threads gives inconsistent results | Matcher is stateful and not thread-safe | Share `Pattern` and create a separate `Matcher` per execution |
+| `Pattern.compile` throws `PatternSyntaxException` | Invalid regex syntax | Fix the expression; if users only enter literal keywords, use `Pattern.quote` |
 
-## 13. Checklist lựa chọn API
+## 13. API Selection Checklist
 
-- [ ] Bài toán thực sự cần regex, thay vì thao tác chuỗi literal, parser hoặc kiểu dữ liệu chuyên dụng.
-- [ ] Đã xác định rõ cần **khớp toàn chuỗi** (`matches`), **tiền tố** (`lookingAt`) hay **tìm đoạn** (`find`).
-- [ ] Đã viết đúng hai tầng escape: String Java và cú pháp regex.
-- [ ] Đã chọn lớp ký tự phù hợp cho ASCII/Unicode và quy tắc thực tế của dữ liệu.
-- [ ] Có nhóm `(?:...)` nếu chỉ cần gom biểu thức, nhóm `(...)`/`(?<name>...)` nếu cần trích xuất.
-- [ ] Chỉ truy cập `group`, `start` và `end` sau lần khớp thành công.
-- [ ] Tái sử dụng Pattern khi cần khớp nhiều lần; tạo Matcher riêng cho từng input hoặc từng luồng.
-- [ ] Đã phân biệt `Pattern.quote` (regex literal) và `Matcher.quoteReplacement` (replacement literal).
-- [ ] Với split, đã quyết định có cần giữ phần tử rỗng cuối hay không.
-- [ ] Với input không tin cậy, đã hạn chế kích thước và đánh giá rủi ro backtracking.
-- [ ] Với ngày, URI, email hoặc cấu trúc phức tạp, đã áp dụng kiểm tra ngữ nghĩa ngoài regex.
-- [ ] Đã kiểm tra đầu vào hợp lệ, không hợp lệ, chuỗi rỗng, Unicode và trường hợp gần khớp.
+- [ ] The problem genuinely needs regex rather than literal string operations, a parser, or a dedicated data type.
+- [ ] Clearly decided between **full-string match** (`matches`), **prefix** (`lookingAt`), or **subsequence search** (`find`).
+- [ ] Both escape layers are written correctly: Java String and regex syntax.
+- [ ] Appropriate character classes are chosen for ASCII/Unicode and actual data rules.
+- [ ] Use `(?:...)` when only grouping subexpressions, and `(...)`/`(?<name>...)` when extracting text.
+- [ ] Access `group`, `start`, and `end` only after a successful match.
+- [ ] Reuse `Pattern` for repeated matches; create a separate `Matcher` per input or per thread.
+- [ ] Distinguished `Pattern.quote` (literal regex) and `Matcher.quoteReplacement` (literal replacement).
+- [ ] For `split`, decided whether trailing empty elements must be retained.
+- [ ] For untrusted input, bounded input size and evaluated backtracking risk.
+- [ ] For dates, URIs, emails, or complex structures, applied semantic validation beyond regex.
+- [ ] Tested valid input, invalid input, empty strings, Unicode, and near-matching cases.
 
-## Tài liệu chính thức để tra cứu thêm
+## Official References for Further Lookup
 
-- [Pattern – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html): bảng cú pháp regex, Unicode, flags, `compile`, `quote`, `split`, Predicate.
-- [Matcher – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Matcher.html): `find`, `matches`, `lookingAt`, nhóm, region, replacement, `results`.
-- [MatchResult – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/MatchResult.html): vị trí và dữ liệu của một lần khớp, nhóm theo chỉ số và nhóm có tên.
-- [PatternSyntaxException – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/PatternSyntaxException.html): thông tin lỗi cú pháp và vị trí trong biểu thức chính quy.
+- [Pattern – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html): regex syntax summary, Unicode, flags, `compile`, `quote`, `split`, Predicate.
+- [Matcher – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Matcher.html): `find`, `matches`, `lookingAt`, groups, region, replacement, `results`.
+- [MatchResult – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/MatchResult.html): match positions and data, indexed and named groups.
+- [PatternSyntaxException – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/PatternSyntaxException.html): syntax error details and index in regular expressions.
 
-Nắm vững `Pattern` và `Matcher` nghĩa là biết mô tả **đúng quy tắc**, chọn **đúng thao tác khớp**, đọc **đúng nhóm/vị trí**, và sử dụng regex **đúng phạm vi**. Khi cần, hãy kết hợp với parser và validation của kiểu dữ liệu để xây dựng xử lý văn bản rõ ràng, hiệu quả và đáng tin cậy trong Java 27.
+Mastering `Pattern` and `Matcher` means knowing how to specify **the right rule**, choose **the right match operation**, read **the right groups/positions**, and apply regex **within the right scope**. When needed, combine it with parsers and data-type validation to build clear, efficient, and reliable text processing in Java 27.

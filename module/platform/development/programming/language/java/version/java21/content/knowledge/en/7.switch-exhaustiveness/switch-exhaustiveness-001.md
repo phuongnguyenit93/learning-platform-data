@@ -1,22 +1,22 @@
-# Type coverage và điều kiện exhaustive của switch có pattern
+# Type coverage and exhaustiveness conditions for pattern switch
 
-Trong Java 21, một switch có pattern phải được kiểm tra để bảo đảm mọi giá trị thuộc phạm vi kiểu của selector đều có nhánh xử lý. Trình biên dịch thực hiện việc này bằng khái niệm **type coverage**: xác định những kiểu nào đã được các nhãn case bao phủ, rồi so sánh với kiểu tĩnh của biểu thức selector.
+In Java 21, a `switch` with patterns must be checked to ensure that every value within the selector type's domain has a handling branch. The compiler does this using the concept of **type coverage**: determining which types are covered by the `case` labels, then comparing that against the static type of the selector expression.
 
-Pattern matching for switch là tính năng ngôn ngữ chuẩn từ Java 21, không cần bật preview flag khi biên dịch với release 21.
+Pattern matching for `switch` is a standard language feature as of Java 21, without needing to enable preview flags when compiling with release 21.
 
-Quy tắc này đặc biệt hữu ích với sealed hierarchy. Khi một sealed type có tập kiểu con được khai báo hữu hạn, trình biên dịch có thể xác nhận switch đã xử lý tất cả nhánh. Với kiểu mở, hoặc khi pattern chỉ khớp một phần giá trị, cần bổ sung nhánh bao quát như default.
+This rule is especially useful with sealed hierarchies. When a sealed type has a finite declared set of subtypes, the compiler can confirm that the `switch` has handled all branches. With open types, or when a pattern matches only part of the values, a catch-all branch such as `default` must be added.
 
-## 1. Exhaustive switch là gì?
+## 1. What is an exhaustive switch?
 
-Một switch được xem là exhaustive (đầy đủ) khi các nhãn của nó bao phủ mọi trường hợp mà quy tắc ngôn ngữ yêu cầu đối với kiểu selector. Đây là kiểm tra tĩnh tại thời điểm biên dịch, giúp tránh trường hợp một giá trị hợp lệ đi vào switch nhưng không có nhánh phù hợp.
+A `switch` is considered exhaustive when its labels cover every case required by the language rules for the selector type. This is a static check at compile time, helping avoid situations where a valid value enters the `switch` without a matching branch.
 
-Java 21 yêu cầu:
+Java 21 requires:
 
-- **Switch expression** phải exhaustive vì biểu thức phải tạo ra một giá trị cho mọi trường hợp được phép.
-- **Switch statement có sử dụng pattern label** cũng phải exhaustive.
-- **Switch statement kiểu truyền thống** chỉ dùng các hằng số như số nguyên hoặc enum vẫn có thể không exhaustive; nếu không có nhãn phù hợp, statement đơn giản là không thực hiện nhánh nào.
+- A **switch expression** must be exhaustive because the expression must produce a value for every permitted case.
+- A **switch statement that uses pattern labels** must also be exhaustive.
+- A **traditional switch statement** that only uses constants such as integers or enums can still be non-exhaustive; if no label matches, the statement simply executes no branch.
 
-Ví dụ một switch expression không đầy đủ:
+Example of a non-exhaustive switch expression:
 
 ~~~java
 static String describe(Object value) {
@@ -26,9 +26,9 @@ static String describe(Object value) {
 }
 ~~~
 
-Selector có kiểu Object, nên nó có thể chứa một đối tượng không phải String. Chỉ có pattern String không bao phủ mọi giá trị của Object; trình biên dịch báo lỗi vì switch expression chưa exhaustive.
+The selector has type `Object`, so it can hold an object that is not a `String`. Having only a `String` pattern does not cover all values of `Object`; the compiler reports an error because the switch expression is not exhaustive.
 
-Có thể hoàn thiện bằng default:
+It can be completed with `default`:
 
 ~~~java
 static String describe(Object value) {
@@ -39,25 +39,25 @@ static String describe(Object value) {
 }
 ~~~
 
-## 2. Type coverage của case label
+## 2. Type coverage of case labels
 
-Type coverage mô tả tập kiểu mà một nhãn case có thể bao phủ. Khi xác định switch có exhaustive hay không, trình biên dịch xét kiểu tĩnh của selector và coverage của toàn bộ nhãn.
+Type coverage describes the set of types that a `case` label can cover. When determining whether a `switch` is exhaustive, the compiler examines the static type of the selector and the coverage of all labels combined.
 
-| Dạng nhãn | Coverage và ý nghĩa |
+| Label form | Coverage and meaning |
 |---|---|
-| case String text | Bao phủ các giá trị không null có kiểu String hoặc kiểu con phù hợp |
-| case Object object | Bao phủ mọi giá trị không null thuộc Object |
-| case Point(var x, var y) | Bao phủ mọi Point vì các component pattern var đều khớp mọi giá trị component |
-| case Point(0, var y) | Chỉ khớp Point có component x bằng 0; không bao phủ toàn bộ kiểu Point |
-| case String text when !text.isBlank() | Chỉ khớp chuỗi thỏa điều kiện guard; không thể dùng để chứng minh đã bao phủ mọi String |
-| default | Bao phủ các trường hợp kiểu còn lại; không bao gồm null |
-| case null | Xử lý riêng giá trị null, không bổ sung type coverage cho các kiểu tham chiếu |
+| case String text | Covers non-null values of type String or a compatible subtype |
+| case Object object | Covers all non-null values belonging to Object |
+| case Point(var x, var y) | Covers every Point because all var component patterns match every component value |
+| case Point(0, var y) | Matches only a Point whose x component equals 0; does not cover the entire Point type |
+| case String text when !text.isBlank() | Matches only strings satisfying the guard condition; cannot be used to prove coverage of all Strings |
+| default | Covers the remaining type cases; does not include null |
+| case null | Handles the null value separately; does not add type coverage for reference types |
 
-Type pattern T t bao phủ các giá trị không null có kiểu tương thích với T, kể cả đối tượng thuộc lớp con của T. Vì vậy, nếu selector có kiểu Object, case String text chỉ bao phủ phần giá trị là chuỗi; các kiểu khác vẫn cần nhánh.
+A type pattern `T t` covers non-null values whose type is compatible with `T`, including objects of subclasses of `T`. Therefore, if the selector has type `Object`, `case String text` covers only the values that are strings; other types still need a branch.
 
-### Record pattern có thể bao phủ toàn bộ kiểu record
+### Record patterns can cover an entire record type
 
-Một record pattern chỉ bao phủ toàn bộ kiểu record khi các component pattern bên trong cũng bao phủ toàn bộ giá trị có thể có của component tương ứng.
+A record pattern covers an entire record type only when the component patterns inside it also cover all possible values of the corresponding components.
 
 ~~~java
 record Point(int x, int y) {}
@@ -69,21 +69,21 @@ static String describe(Point point) {
 }
 ~~~
 
-var pattern khớp mọi giá trị của component, nên Point(var x, var y) bao phủ toàn bộ Point.
+A `var` pattern matches every value of its component, so `Point(var x, var y)` covers the entire `Point` type.
 
-Ngược lại, pattern sau chỉ khớp một phần các đối tượng:
+By contrast, the following pattern matches only a subset of instances:
 
 ~~~java
 case Point(0, var y) -> "on the y-axis";
 ~~~
 
-Những Point có x khác 0 không khớp nhãn này. Nếu selector có kiểu Point, cần thêm pattern bao phủ phần còn lại hoặc một nhãn default.
+`Point` instances with `x` different from `0` do not match this label. If the selector has type `Point`, you must add a pattern covering the remainder or a `default` label.
 
-Với record lồng nhau, quy tắc được áp dụng đệ quy. Một component pattern lồng nhau có thể chỉ khớp một phần giá trị của component đó; khi ấy record pattern bên ngoài cũng không được xem là bao phủ toàn bộ kiểu record.
+For nested records, the rule applies recursively. A nested component pattern may match only part of that component's values; in that case, the outer record pattern is likewise not considered to cover the entire record type.
 
-## 3. Guard và ảnh hưởng đến coverage
+## 3. Guards and their impact on coverage
 
-Guard được viết bằng từ khóa when để bổ sung điều kiện cho một pattern:
+A guard is written with the `when` keyword to attach an extra condition to a pattern:
 
 ~~~java
 static String classify(Object value) {
@@ -95,15 +95,15 @@ static String classify(Object value) {
 }
 ~~~
 
-Nhãn đầu tiên chỉ xử lý chuỗi không rỗng theo nghĩa isBlank() == false. Vì guard có thể sai, nhãn đó không bao phủ mọi giá trị String. Nhãn case String text tiếp theo xử lý những chuỗi còn lại, do đó toàn bộ kiểu String được bao phủ.
+The first label handles only non-blank strings in the sense of `isBlank() == false`. Because the guard can evaluate to false, that label does not cover all `String` values. The subsequent `case String text` label handles the remaining strings, so the entire `String` type is covered.
 
-Với guard là biểu thức hằng có giá trị true, quy tắc coverage có thể xem pattern như không có guard. Trong trường hợp thông thường, hãy coi một guard có thể trả về false là điều kiện làm giảm tập giá trị được nhãn xử lý.
+When a guard is a constant expression with value `true`, the coverage rules can treat the pattern as unguarded. In the general case, treat any guard that can return `false` as a condition that narrows the set of values handled by the label.
 
-Không nên dựa vào guard để thay thế một nhánh bao quát. Nếu mọi nhãn đều có điều kiện riêng, hãy kiểm tra xem còn giá trị nào không thỏa bất kỳ điều kiện nào hay không và bổ sung nhánh phù hợp.
+Do not rely on guards to replace a catch-all branch. If every label has its own condition, check whether any value fails to satisfy all conditions and add an appropriate branch.
 
-## 4. Sealed hierarchy giúp chứng minh switch exhaustive
+## 4. Sealed hierarchies help prove switch exhaustiveness
 
-Sealed class hoặc sealed interface giới hạn các kiểu con trực tiếp bằng mệnh đề permits (hoặc danh sách kiểu con được suy ra khi khai báo cùng compilation unit). Trình biên dịch có thể dựa vào danh sách này để xác định các nhánh kiểu có thể xuất hiện.
+A `sealed` class or `sealed` interface restricts its direct subtypes using a `permits` clause (or an inferred list of subtypes when declared in the same compilation unit). The compiler can rely on this list to determine which type branches can occur.
 
 ~~~java
 sealed interface Payment permits Cash, Card {}
@@ -119,18 +119,18 @@ static String describe(Payment payment) {
 }
 ~~~
 
-Switch expression trên exhaustive vì:
+The switch expression above is exhaustive because:
 
-1. Kiểu selector là Payment.
-2. Payment chỉ cho phép hai kiểu con trực tiếp là Cash và Card.
-3. Cash(var cents) bao phủ toàn bộ Cash; Card(var lastFour) bao phủ toàn bộ Card.
-4. Hợp coverage của hai nhãn bao phủ mọi trường hợp thuộc Payment.
+1. The selector type is `Payment`.
+2. `Payment` permits only two direct subtypes: `Cash` and `Card`.
+3. `Cash(var cents)` covers all of `Cash`; `Card(var lastFour)` covers all of `Card`.
+4. The union of the two labels' coverage covers every case belonging to `Payment`.
 
-Không cần thêm default chỉ để làm switch này exhaustive. Việc liệt kê các kiểu con đã biết cũng giúp trình biên dịch báo lỗi nếu hierarchy được thay đổi và mã nguồn được biên dịch lại nhưng switch chưa xử lý kiểu con mới.
+There is no need to add `default` just to make this `switch` exhaustive. Listing the known subtypes also lets the compiler report an error if the hierarchy changes and the source code is recompiled without the `switch` handling the new subtype.
 
-### Sealed hierarchy nhiều cấp
+### Multi-level sealed hierarchies
 
-Quá trình kiểm tra có thể đi qua nhiều cấp sealed type. Ví dụ:
+The checking process can traverse multiple levels of sealed types. For example:
 
 ~~~java
 sealed interface Expr permits Literal, BinaryExpr {}
@@ -141,7 +141,7 @@ record Add(Expr left, Expr right) implements BinaryExpr {}
 record Multiply(Expr left, Expr right) implements BinaryExpr {}
 ~~~
 
-Switch sau bao phủ các kiểu lá có thể xuất hiện:
+The following `switch` covers the leaf types that can occur:
 
 ~~~java
 static int evaluate(Expr expr) {
@@ -153,11 +153,11 @@ static int evaluate(Expr expr) {
 }
 ~~~
 
-BinaryExpr là sealed và chỉ cho phép Add cùng Multiply. Khi cả Literal, Add và Multiply đều được bao phủ, type coverage bao phủ toàn bộ Expr.
+`BinaryExpr` is `sealed` and permits only `Add` and `Multiply`. When `Literal`, `Add`, and `Multiply` are all covered, type coverage covers all of `Expr`.
 
-### Nhánh non-sealed trong hierarchy
+### Non-sealed branches in a hierarchy
 
-Một permitted subtype có thể được khai báo non-sealed. Khi đó, các lớp khác có thể tiếp tục kế thừa nhánh này. Pattern cho chính kiểu non-sealed vẫn bao phủ các instance của nó và các kiểu con:
+A permitted subtype can be declared `non-sealed`. Other classes can then continue extending that branch. A pattern for the `non-sealed` type itself still covers its instances and its subtypes:
 
 ~~~java
 sealed interface Message permits TextMessage, ExtensionMessage {}
@@ -172,11 +172,11 @@ static String route(Message message) {
 }
 ~~~
 
-Hai nhãn bao phủ hai permitted subtype trực tiếp. Nhãn ExtensionMessage extension cũng bao phủ các lớp dẫn xuất hợp lệ từ nhánh non-sealed đó.
+The two labels cover the two direct permitted subtypes. The `ExtensionMessage extension` label also covers any valid classes derived from that `non-sealed` branch.
 
-## 5. Kiểu mở cần nhánh bao quát
+## 5. Open types require a catch-all branch
 
-Với một interface hoặc class không sealed, trình biên dịch không thể biết toàn bộ kiểu con có thể tồn tại. Chỉ liệt kê một vài implementation hiện tại không đủ để chứng minh exhaustive:
+With a non-sealed interface or class, the compiler cannot know all subtypes that may exist. Listing only a few current implementations is not enough to prove exhaustiveness:
 
 ~~~java
 interface Payment {}
@@ -192,15 +192,15 @@ static String describe(Payment payment) {
 }
 ~~~
 
-Payment là interface mở, vì vậy một module khác có thể bổ sung implementation. default xử lý những kiểu không được liệt kê.
+`Payment` is an open interface, so another module could add an implementation. `default` handles the unlisted types.
 
-Nếu miền dữ liệu thực sự cần đóng và muốn trình biên dịch kiểm tra mọi kiểu con, hãy cân nhắc sealed hierarchy. Nếu API được thiết kế để mở rộng bởi module bên ngoài, default thường là lựa chọn thích hợp cho hành vi dự phòng.
+If the data domain truly needs to be closed and you want the compiler to check every subtype, consider a sealed hierarchy. If the API is designed to be extended by external modules, `default` is usually the appropriate choice for fallback behavior.
 
-## 6. null được xử lý riêng
+## 6. `null` is handled separately
 
-Type coverage và exhaustiveness của pattern switch không đồng nghĩa với việc null đã được xử lý. Type pattern không khớp null, và nhãn default cũng không bắt giá trị này. Nếu selector là null mà không có nhãn null, switch ném NullPointerException.
+Type coverage and exhaustiveness of a pattern `switch` do not imply that `null` is handled. Type patterns do not match `null`, and the `default` label does not catch this value either. If the selector is `null` and there is no `null` label, the `switch` throws `NullPointerException`.
 
-Có thể thêm nhánh null riêng:
+You can add a separate `null` branch:
 
 ~~~java
 static String describe(Payment payment) {
@@ -212,7 +212,7 @@ static String describe(Payment payment) {
 }
 ~~~
 
-Hoặc gộp xử lý null với nhánh mặc định:
+Or combine `null` handling with the default branch:
 
 ~~~java
 static String describe(Object value) {
@@ -223,13 +223,13 @@ static String describe(Object value) {
 }
 ~~~
 
-Trong ví dụ thứ hai, case null, default xử lý cả giá trị null lẫn mọi kiểu không phải String. Nếu muốn phân biệt hai tình huống, hãy viết case null và default thành hai nhãn riêng.
+In the second example, `case null, default` handles both `null` values and every non-`String` type. If you want to distinguish the two situations, write `case null` and `default` as two separate labels.
 
-## 7. Dominance: nhãn rộng có thể làm nhãn sau không thể đạt tới
+## 7. Dominance: a broad label can make a later label unreachable
 
-Một switch không chỉ cần exhaustive; các nhãn cũng phải có khả năng được chọn. Nếu nhãn trước đã bao phủ toàn bộ trường hợp của nhãn sau, nhãn sau bị xem là dominated và trình biên dịch báo lỗi.
+A `switch` does not only need to be exhaustive; its labels must also be reachable. If an earlier label already covers every case of a later label, the later label is considered dominated and the compiler reports an error.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ~~~java
 static String describe(Object value) {
@@ -240,7 +240,7 @@ static String describe(Object value) {
 }
 ~~~
 
-case Object object đã khớp mọi giá trị không null, bao gồm mọi String. Vì vậy, case String text phía sau không thể được chọn. Có thể sửa bằng cách đặt nhãn cụ thể trước:
+`case Object object` already matches every non-null value, including every `String`. Therefore, `case String text` after it can never be selected. This can be fixed by placing the more specific label first:
 
 ~~~java
 static String describe(Object value) {
@@ -251,11 +251,11 @@ static String describe(Object value) {
 }
 ~~~
 
-Tương tự, hãy đặt pattern record cụ thể trước pattern bao phủ toàn bộ record đó. Nhãn default cũng nên đặt cuối vì nó xử lý các trường hợp kiểu còn lại.
+Similarly, place specific record patterns before a pattern that covers the entire record. The `default` label should also be placed last because it handles the remaining type cases.
 
-## 8. Exhaustiveness với enum và thay đổi kiểu theo thời gian
+## 8. Exhaustiveness with enums and type changes over time
 
-Với enum, switch expression có thể exhaustive khi liệt kê đủ các hằng số của enum:
+With an enum, a switch expression can be exhaustive when it lists all constants of the enum:
 
 ~~~java
 enum Status {
@@ -271,20 +271,20 @@ static String label(Status status) {
 }
 ~~~
 
-Nếu thêm một hằng số enum rồi biên dịch lại, compiler sẽ yêu cầu cập nhật switch expression chưa có nhánh cho hằng số mới (hoặc thêm default). Với sealed hierarchy, thay đổi danh sách permitted subtype cũng có thể làm switch không còn exhaustive khi biên dịch lại.
+If an enum constant is added and the code is recompiled, the compiler will require updating any switch expression that lacks a branch for the new constant (or adding `default`). With sealed hierarchies, changing the list of permitted subtypes can likewise make a `switch` non-exhaustive on recompilation.
 
-Exhaustiveness là bảo đảm dựa trên khai báo kiểu mà compiler nhìn thấy lúc biên dịch. Khi chạy các binary được biên dịch ở những thời điểm khác nhau, một enum hoặc sealed hierarchy có thể đã thay đổi; switch cũ vẫn cần có chiến lược xử lý tương thích phù hợp. Nếu cần hành vi dự phòng cho giá trị mới từ thư viện được nâng cấp độc lập, cân nhắc thêm default có chủ đích.
+Exhaustiveness is a guarantee based on the type declarations visible to the compiler at compile time. When running binaries compiled at different times, an enum or sealed hierarchy may have changed; the old `switch` still needs an appropriate compatibility strategy. If fallback behavior is needed for new values from an independently upgraded library, consider adding an intentional `default`.
 
-## 9. Checklist khi thiết kế pattern switch
+## 9. Checklist when designing a pattern switch
 
-- [ ] Xác định kiểu tĩnh của selector; coverage được đánh giá theo kiểu này.
-- [ ] Kiểm tra switch expression và switch statement có pattern label đã exhaustive.
-- [ ] Với sealed type, kiểm tra mọi permitted subtype; nếu subtype tiếp tục sealed, xét các nhánh con của nó.
-- [ ] Với nhánh non-sealed, dùng pattern cho chính nhánh đó nếu muốn bao phủ cả các lớp dẫn xuất.
-- [ ] Đảm bảo record pattern dùng component pattern toàn phần nếu muốn bao phủ toàn bộ record type.
-- [ ] Không dùng guard có thể false làm bằng chứng rằng toàn bộ kiểu đã được bao phủ.
-- [ ] Xử lý null riêng nếu nghiệp vụ cần; default không xử lý null.
-- [ ] Sắp xếp pattern cụ thể trước pattern tổng quát để tránh dominance.
-- [ ] Cân nhắc default khi selector thuộc API mở hoặc cần hành vi dự phòng khi kiểu mở rộng.
+- [ ] Determine the static type of the selector; coverage is evaluated against this type.
+- [ ] Verify that switch expressions and switch statements with pattern labels are exhaustive.
+- [ ] For a sealed type, check every permitted subtype; if a subtype is also sealed, inspect its sub-branches.
+- [ ] For a `non-sealed` branch, use a pattern for that branch itself if you want to cover derived classes as well.
+- [ ] Ensure record patterns use total component patterns if you intend to cover the entire record type.
+- [ ] Do not use a guard that can evaluate to `false` as proof that an entire type is covered.
+- [ ] Handle `null` explicitly if business logic requires it; `default` does not handle `null`.
+- [ ] Order specific patterns before general patterns to avoid dominance.
+- [ ] Consider `default` when the selector belongs to an open API or when fallback behavior is needed as types evolve.
 
-Type coverage giúp chuyển câu hỏi “switch đã xử lý đủ chưa?” thành một kiểm tra dựa trên kiểu tĩnh và cấu trúc pattern. Với sealed hierarchy, compiler có thể chứng minh coverage từ danh sách kiểu con; với kiểu mở, guard hoặc record pattern chỉ khớp một phần dữ liệu, cần thiết kế thêm nhánh bao quát để switch hoạt động đầy đủ.
+Type coverage turns the question "has the switch handled enough?" into a check based on static types and pattern structure. With sealed hierarchies, the compiler can prove coverage from the list of subtypes; with open types, guards, or record patterns that match only part of the data, additional catch-all branches must be designed so the `switch` handles all cases completely.

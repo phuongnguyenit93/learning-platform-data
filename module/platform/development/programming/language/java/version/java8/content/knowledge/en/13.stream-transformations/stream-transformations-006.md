@@ -1,15 +1,15 @@
-# sorted và thứ tự tự nhiên hoặc Comparator — biến đổi Stream trong Java 8
+# `sorted` and Natural Ordering or `Comparator` — Stream Transformations in Java 8
 
-## 1. Mục tiêu và ý nghĩa
+## 1. Goal and Meaning
 
-Trong Java 8, `Stream.sorted()` và `Stream.sorted(Comparator)` là **intermediate operations** để sắp xếp các phần tử của một Stream. Chúng trả về một **Stream mới mô tả thứ tự sắp xếp**, chứ không phải phương thức sửa thứ tự trực tiếp của `List` nguồn. Việc sắp xếp được thực thi khi pipeline được tiêu thụ bởi một **terminal operation** như `collect`, `toArray`, `forEachOrdered`.
+In Java 8, `Stream.sorted()` and `Stream.sorted(Comparator)` are **intermediate operations** for sorting the elements of a Stream. They return a **new Stream describing the sorted order**, rather than a method that mutates the order of the source `List` in place. Sorting executes when the pipeline is consumed by a **terminal operation** such as `collect`, `toArray`, or `forEachOrdered`.
 
-Hai cách sắp xếp cần phân biệt:
+Two sorting approaches to distinguish:
 
-- **Thứ tự tự nhiên (natural ordering)**: `stream.sorted()`. Dùng cách so sánh do `Comparable` của phần tử quy định, ví dụ `Integer`, `Long`, `String`, `LocalDate`.
-- **Thứ tự theo Comparator**: `stream.sorted(comparator)`. Lập quy tắc so sánh tùy mục đích, ví dụ tên A–Z, điểm giảm dần, phòng ban tăng dần rồi điểm giảm dần, hoặc cho phép phần tử `null`.
+- **Natural ordering**: `stream.sorted()`. Uses the comparison defined by the elements' `Comparable` implementation, such as `Integer`, `Long`, `String`, or `LocalDate`.
+- **Comparator ordering**: `stream.sorted(comparator)`. Defines custom comparison rules for the task, such as name A–Z, score descending, department ascending then score descending, or handling `null` elements.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 List<Integer> numbers = Arrays.asList(7, 2, 10, 2);
@@ -23,45 +23,45 @@ List<Integer> descending = numbers.stream()
         .collect(Collectors.toList()); // [10, 7, 2, 2]
 ```
 
-Đây là đoạn minh họa bên trong một method; cần import `java.util.Arrays`, `java.util.List`, `java.util.Comparator`, `java.util.stream.Collectors`. `numbers` **vẫn là** `[7, 2, 10, 2]`; hai `List` kết quả được tạo qua terminal `collect`.
+This is an illustrative snippet inside a method; it requires importing `java.util.Arrays`, `java.util.List`, `java.util.Comparator`, and `java.util.stream.Collectors`. `numbers` **remains** `[7, 2, 10, 2]`; the two result `List`s are created by the terminal `collect`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn giữa `sorted()` và `sorted(Comparator)`.
-2. Dùng `Comparable` và `Comparator` đúng loại đối tượng.
-3. Viết nhiều tiêu chí bằng `comparing`, `comparingInt`, `thenComparing`, `reversed`.
-4. Xử lý `null`, String phân biệt hoa thường và so sánh theo ngôn ngữ khi cần.
-5. Giải thích **tính ổn định (stable sort)**, **encounter order**, stream có/không có thứ tự và parallel.
-6. Hiểu `sorted` là **stateful intermediate operation**, có chi phí thời gian/bộ nhớ khác `filter` hoặc `map`.
-7. Tránh comparator sai contract, tràn số khi so sánh, nhầm giữa `distinct` và sắp xếp, nhầm về việc Stream sửa nguồn.
-8. Kiểm thử chương trình chạy độc lập và biết đọc chính xác stdout.
+1. Choose between `sorted()` and `sorted(Comparator)`.
+2. Use `Comparable` and `Comparator` for the right kinds of objects.
+3. Write multi-criteria sorting using `comparing`, `comparingInt`, `thenComparing`, and `reversed`.
+4. Handle `null`, case-sensitive Strings, and locale-aware collation when needed.
+5. Explain **stability (stable sort)**, **encounter order**, ordered vs. unordered streams, and parallelism.
+6. Understand that `sorted` is a **stateful intermediate operation**, with different time/memory costs from `filter` or `map`.
+7. Avoid broken comparator contracts, integer overflow during comparison, confusing `distinct` with sorting, and misconceptions about Streams mutating sources.
+8. Test a standalone runnable program and read its stdout accurately.
 
-**Special Note:** chỉ sử dụng những kiến thức vẫn áp dụng trong Java hiện đại; các phương thức `Stream.sorted`, `Comparator` từ Java 8 vẫn được hỗ trợ, không có cơ sở coi chúng đã lỗi thời.
+**Special Note:** only use knowledge that still applies in modern Java; `Stream.sorted` and `Comparator` from Java 8 remain supported, with no basis to treat them as obsolete.
 
-## 2. Hai overload của Stream.sorted
+## 2. Two Overloads of `Stream.sorted`
 
-Với `java.util.stream.Stream<T>`:
+On `java.util.stream.Stream<T>`:
 
 ```java
 Stream<T> sorted()
 Stream<T> sorted(Comparator<? super T> comparator)
 ```
 
-Đây là **chữ ký API minh họa**, không phải hai phương thức bạn cần tự định nghĩa.
+These are **illustrative API signatures**, not two methods you need to define yourself.
 
-| Phương thức | Quy tắc so sánh | Yêu cầu |
+| Method | Comparison Rule | Requirement |
 | --- | --- | --- |
-| `sorted()` | Natural order qua `Comparable` | Những phần tử phải so sánh được với nhau theo natural ordering |
-| `sorted(comparator)` | Dùng `Comparator<? super T>` bạn cung cấp | Comparator phải hợp lệ, phù hợp kiểu dữ liệu, non-interfering và stateless theo contract Stream |
+| `sorted()` | Natural order via `Comparable` | Elements must be mutually comparable under natural ordering |
+| `sorted(comparator)` | Uses the `Comparator<? super T>` you supply | Comparator must be valid, type-compatible, non-interfering, and stateless per the Stream contract |
 
-Cả hai:
+Both:
 
-- **Không phải terminal operation**: gọi `sorted(...)` chỉ tạo stage.
-- **Là stateful intermediate operation**: để quyết định phần tử nhỏ nhất/đúng thứ tự, việc triển khai sắp xếp thường phải **xem và đệm nhiều hoặc toàn bộ phần tử đầu vào**.
-- **Trả về Stream**, không phải List hoặc array. Muốn kết quả lưu được, dùng `collect`/`toArray` phù hợp.
-- **Có quy tắc stability**: với **ordered streams**, sắp xếp ổn định; với **unordered streams**, không có bảo đảm ổn định.
+- **Are not terminal operations**: calling `sorted(...)` only adds a stage.
+- **Are stateful intermediate operations**: to determine the smallest element / sorted order, the sorting implementation usually must **inspect and buffer many or all input elements**.
+- **Return a Stream**, not a List or array. To store results, use an appropriate `collect`/`toArray`.
+- **Follow stability rules**: for **ordered streams**, the sort is stable; for **unordered streams**, there is no stability guarantee.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> words = Arrays.asList("pear", "Apple", "banana");
@@ -72,27 +72,27 @@ List<String> natural = words.stream()
 // [Apple, banana, pear]
 ```
 
-`String` implements `Comparable<String>`, nên `sorted()` có thể dùng trực tiếp. Natural order của String **không tự động là thứ tự từ điển tiếng Việt**, cũng không tự bỏ qua hoa/thường.
+`String` implements `Comparable<String>`, so `sorted()` can be used directly. String's natural order **is not automatically Vietnamese dictionary order**, nor does it ignore uppercase/lowercase.
 
-## 3. Natural ordering với Comparable
+## 3. Natural Ordering With `Comparable`
 
-`Comparable<T>` cung cấp phương thức:
+`Comparable<T>` provides the method:
 
 ```java
 int compareTo(T other);
 ```
 
-Quy ước giá trị trả về:
+Return value convention:
 
-- Giá trị **âm**: đối tượng hiện tại đứng **trước** `other`.
-- Bằng **0**: hai giá trị ngang nhau theo quy tắc thứ tự.
-- Giá trị **dương**: đối tượng hiện tại đứng **sau** `other`.
+- **Negative**: the current object comes **before** `other`.
+- **Zero (`0`)**: the two values are equal in ordering.
+- **Positive**: the current object comes **after** `other`.
 
-Không có yêu cầu kết quả phải **đúng -1 hoặc 1**; chương trình chỉ nên kiểm tra **dấu**.
+There is no requirement that the result be **strictly `-1` or `1`**; programs should only check the **sign**.
 
-Các kiểu thông dụng như `Integer`, `Long`, `String`, `BigDecimal`, `LocalDate` có natural ordering tương ứng. Nếu một class nghiệp vụ có một thứ tự "mặc định" rõ ràng, nó có thể implement `Comparable<ThatClass>` để sử dụng với `sorted()`.
+Common types like `Integer`, `Long`, `String`, `BigDecimal`, and `LocalDate` define natural ordering. If a domain class has one clear "default" order, it can implement `Comparable<ThatClass>` for use with `sorted()`.
 
-Ví dụ trong class minh họa:
+Illustrative class example:
 
 ```java
 final class Ticket implements Comparable<Ticket> {
@@ -112,9 +112,9 @@ final class Ticket implements Comparable<Ticket> {
 }
 ```
 
-Đây là **khai báo class** có thể được dùng cùng `Ticket` trong project. So sánh theo `priority` tăng dần, nếu trùng mới so sánh `id`. Việc có tie-breaker giúp tạo thứ tự rõ ràng ngay cả khi nhiều ticket cùng độ ưu tiên. Nếu `id` có thể null, ví dụ cần thêm quy tắc null; đoạn trên giả định `id` không null.
+This is a **class declaration** usable with `Ticket` in a project. It compares by `priority` ascending, and breaks ties by `id`. Having a tie-breaker produces a clear order even when multiple tickets share the same priority. If `id` could be null, the example would need an explicit null rule; the snippet assumes `id` is non-null.
 
-### Khi nào sorted() có thể lỗi?
+### When Can `sorted()` Fail?
 
 ```java
 Stream.of(new Object(), new Object())
@@ -122,21 +122,21 @@ Stream.of(new Object(), new Object())
         .toArray();
 ```
 
-Đây là snippet **cố ý gây lỗi**. `Object` không implement `Comparable`; với hai object đó, terminal `toArray` khiến việc so sánh xảy ra và có thể ném `ClassCastException`. Lỗi có thể xuất hiện **khi terminal operation được thực thi**, không nhất thiết lúc vừa gọi `sorted()`.
+This snippet **intentionally triggers an error**. `Object` does not implement `Comparable`; with those two objects, the terminal `toArray` causes comparison to run and can throw `ClassCastException`. The error occurs **when the terminal operation executes**, not necessarily right when `sorted()` is called.
 
-Một class `Comparable` được khai báo không hợp lệ hoặc hỗn hợp những kiểu không so sánh lẫn nhau cũng có thể gây lỗi. Ví dụ không nên tạo `Stream<Object>` gồm `Integer` và `String` rồi mong natural sort tự biết quy tắc chuyển đổi kiểu.
+An improperly declared `Comparable` class or mixing mutually incomparable types can also fail. For instance, do not build a `Stream<Object>` containing both `Integer` and `String` expecting natural sort to figure out type conversions automatically.
 
-**Không dùng `sorted()` cho đối tượng nghiệp vụ không có natural order rõ ràng**; hãy đưa `Comparator` cụ thể vào pipeline.
+**Do not use `sorted()` on business objects lacking a clear natural order**; pass an explicit `Comparator` into the pipeline.
 
-## 4. Comparator: định nghĩa thứ tự ngay tại nơi sử dụng
+## 4. `Comparator`: Defining Order at the Point of Use
 
-`java.util.Comparator<T>` là functional interface:
+`java.util.Comparator<T>` is a functional interface:
 
 ```java
 int compare(T left, T right);
 ```
 
-Một Comparator có thể được khai báo bằng lambda, method reference, hoặc các factory methods hiện đại:
+A `Comparator` can be written with a lambda, method reference, or modern factory methods:
 
 ```java
 Comparator<String> byLength =
@@ -148,52 +148,52 @@ List<String> result = Stream.of("pear", "kiwi", "a", "banana")
 // [a, pear, kiwi, banana]
 ```
 
-Với nguồn `Stream.of("pear", "kiwi", "a", "banana")`, `pear` và `kiwi` cùng độ dài 4; kết quả của một **ordered stream** bảo toàn thứ tự tương đối giữa chúng. Đây là ví dụ minh họa trong method với import `Comparator`, `List`, `Stream`, `Collectors`.
+With the source `Stream.of("pear", "kiwi", "a", "banana")`, `pear` and `kiwi` both have length 4; the result of an **ordered stream** preserves their relative order. This is an illustrative snippet inside a method importing `Comparator`, `List`, `Stream`, and `Collectors`.
 
-Cách dùng API factory ngắn gọn hơn:
+More concise API factory approach:
 
 ```java
 Comparator<String> byLength = Comparator.comparingInt(String::length);
 ```
 
-Không cần tạo class riêng chỉ để so sánh độ dài nếu dùng quy tắc này ở một chỗ.
+There is no need to write a separate class just to compare lengths if the rule is used in one place.
 
-**Ưu điểm:** cùng một loại đối tượng có thể được sắp xếp theo nhiều tiêu chí mà **không phải thay đổi class hoặc `compareTo` tự nhiên**.
+**Advantage:** the same object type can be sorted by many criteria **without modifying the class or its natural `compareTo`**.
 
-## 5. Comparator.comparing, comparingInt, thenComparing, reversed
+## 5. `Comparator.comparing`, `comparingInt`, `thenComparing`, `reversed`
 
-### 5.1. `comparing` — so sánh theo thuộc tính
+### 5.1. `comparing` — Sorting by Property
 
-Giả sử class `Employee` có getters `getName()`, `getTeam()`, `getScore()`:
+Suppose class `Employee` has getters `getName()`, `getTeam()`, and `getScore()`:
 
 ```java
 Comparator<Employee> byName =
         Comparator.comparing(Employee::getName);
 ```
 
-Nếu `getName()` trả `String`, factory này dùng natural ordering của String cho thuộc tính. Nếu key có thể null, cần policy null riêng; `Comparator.comparing` không tự bảo đảm xử lý null.
+If `getName()` returns `String`, this factory uses String's natural ordering for that property. If the key can be null, an explicit null policy is required; `Comparator.comparing` does not automatically handle null keys.
 
 ### 5.2. `comparingInt`, `comparingLong`, `comparingDouble`
 
-Khi thuộc tính là số primitive, có thể tránh boxing:
+When the property is a primitive number, you can avoid boxing:
 
 ```java
 Comparator<Employee> byScore =
         Comparator.comparingInt(Employee::getScore);
 ```
 
-Tương tự, `comparingLong` và `comparingDouble` dành cho các key thuộc kiểu `long` và `double`. Cần nhớ `double` có những quy tắc đặc biệt với NaN và signed zero theo `Double.compare`; nếu dữ liệu khoa học cần policy riêng về giá trị đặc biệt, hãy định nghĩa rõ.
+Similarly, `comparingLong` and `comparingDouble` handle keys of type `long` and `double`. Remember `double` has special rules for `NaN` and signed zero under `Double.compare`; if scientific data requires a specific policy for special values, define it explicitly.
 
-### 5.3. `reversed()` — đảo thứ tự
+### 5.3. `reversed()` — Reversing Order
 
 ```java
 Comparator<Employee> scoreDescending =
         Comparator.comparingInt(Employee::getScore).reversed();
 ```
 
-Các nhân viên có điểm lớn hơn đứng trước.
+Employees with higher scores come first.
 
-**Cảnh báo về thứ tự thao tác `reversed`:**
+**Warning about where `reversed` is applied:**
 
 ```java
 Comparator<Employee> wholeOrderReversed =
@@ -202,7 +202,7 @@ Comparator<Employee> wholeOrderReversed =
                 .reversed();
 ```
 
-Đoạn này đảo **toàn bộ Comparator đã ghép**, tức vừa đảo team vừa đảo score. Nếu muốn **team tăng nhưng score giảm**, phải đảo chỉ **Comparator của score** rồi ghép vào:
+This reverses the **entire composed Comparator**, reversing both `team` and `score`. If you want **`team` ascending yet `score` descending**, reverse only the **score Comparator** before chaining it:
 
 ```java
 Comparator<Employee> teamAscScoreDesc =
@@ -211,9 +211,9 @@ Comparator<Employee> teamAscScoreDesc =
                         Comparator.comparingInt(Employee::getScore).reversed());
 ```
 
-Thứ tự đặt `reversed` không chỉ khác về style, mà **khác kết quả**.
+Where `reversed` is placed is not merely a style choice—it **changes the result**.
 
-### 5.4. `thenComparing` — nhiều tiêu chí
+### 5.4. `thenComparing` — Multiple Criteria
 
 ```java
 Comparator<Employee> order =
@@ -223,19 +223,19 @@ Comparator<Employee> order =
                 .thenComparing(Employee::getName);
 ```
 
-Diễn giải từng tầng:
+Step-by-step breakdown:
 
-1. So sánh `team` tăng dần.
-2. Nếu `team` bằng nhau, so sánh `score` **giảm dần**.
-3. Nếu cả `team` và `score` bằng nhau, dùng `name` tăng dần.
+1. Compare `team` ascending.
+2. If `team` ties, compare `score` **descending**.
+3. If both `team` and `score` tie, compare `name` ascending.
 
-`thenComparing` chỉ xem tiêu chí tiếp theo khi tiêu chí trước đó trả về **0**. Do đó chuỗi `thenComparing` là cách diễn đạt **thứ tự ưu tiên so sánh** minh bạch.
+`thenComparing` only inspects the next criterion when the preceding criterion returns **`0`**. Thus a `thenComparing` chain transparently expresses **comparison priority order**.
 
-Nếu cần tie-breaker không có khả năng trùng nhau trong miền dữ liệu, có thể thêm `thenComparing(Employee::getId)` theo business contract. Nếu comparator trả 0 cho hai bản ghi khác nhau, `sorted` vẫn sắp xếp được, nhưng những API như `TreeSet` có semantics khác cần lưu ý (mục 12).
+If you need a tie-breaker unlikely to collide in the data domain, add `thenComparing(Employee::getId)` per the business contract. If a comparator returns 0 for two distinct records, `sorted` still sorts properly, though APIs like `TreeSet` have different semantics worth noting (Section 12).
 
-## 6. Thứ tự tự nhiên, đảo chiều và sorting theo chữ
+## 6. Natural Order, Reversing, and Sorting Text
 
-### Số
+### Numbers
 
 ```java
 List<Integer> sorted = Stream.of(10, 2, -1, 2)
@@ -244,9 +244,9 @@ List<Integer> sorted = Stream.of(10, 2, -1, 2)
 // [-1, 2, 2, 10]
 ```
 
-`Integer.compareTo` so sánh **giá trị số học**, không so sánh chữ số trong dạng String.
+`Integer.compareTo` compares **numeric values**, not digit characters as Strings.
 
-### String và chữ hoa/thường
+### `String` and Uppercase/Lowercase
 
 ```java
 List<String> values = Arrays.asList("pear", "Apple", "banana");
@@ -256,9 +256,9 @@ List<String> natural = values.stream()
 // [Apple, banana, pear]
 ```
 
-Natural ordering của String so sánh các giá trị theo quy tắc của `String.compareTo` (dựa trên thứ tự các ký tự UTF-16), vì vậy chữ hoa có thể đứng trước chữ thường. Nó **không** cung cấp collation tự nhiên theo văn hóa hoặc ngôn ngữ.
+`String`'s natural ordering compares values according to `String.compareTo` (based on UTF-16 code unit order), so uppercase letters can precede lowercase letters. It **does not** provide culturally or linguistically natural collation.
 
-Bỏ qua khác biệt hoa/thường theo comparator có sẵn:
+Ignore case differences with the built-in comparator:
 
 ```java
 List<String> names = Arrays.asList("bob", "Alice", "alice", "BOB", "carol");
@@ -269,9 +269,9 @@ List<String> sorted = names.stream()
 // [Alice, alice, bob, BOB, carol]
 ```
 
-`Alice` và `alice` so sánh ngang nhau theo `CASE_INSENSITIVE_ORDER`; `bob` và `BOB` cũng vậy. Vì nguồn là **List có encounter order**, stable sort giữ thứ tự tương đối trong từng nhóm được comparator xem là bằng nhau.
+`Alice` and `alice` compare equal under `CASE_INSENSITIVE_ORDER`; so do `bob` and `BOB`. Because the source is an **ordered List**, stable sorting preserves relative order within each group treated as equal by the comparator.
 
-**Không đồng nghĩa với bỏ dấu hoặc collation tiếng Việt.** Nếu cần sắp xếp tên theo ngôn ngữ, hãy xem `java.text.Collator` cùng `Locale` thích hợp, kiểm thử cách xử lý dấu và hoa/thường với dữ liệu thật. Ví dụ:
+**This does not mean stripping accents or Vietnamese collation.** If you need locale-aware sorting of names, consider `java.text.Collator` with an appropriate `Locale`, and test how diacritics and casing behave on real data. Example:
 
 ```java
 Collator collator = Collator.getInstance(Locale.forLanguageTag("vi-VN"));
@@ -280,23 +280,23 @@ List<String> ordered = names.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là snippet trong method với import `java.text.Collator`, `java.util.Locale` và các loại collection/stream tương ứng. Thứ tự cụ thể phụ thuộc collation rules/provider/runtime; **không bịa một stdout cố định cho tiếng Việt** khi chưa kiểm thử môi trường và cấu hình locale. `Collator` có thể cấu hình độ nhạy, và một instance cấu hình mutable không nên bị thay đổi trong lúc comparator đang được stream dùng.
+This is a snippet inside a method importing `java.text.Collator`, `java.util.Locale`, and the corresponding collection/stream types. The exact ordering depends on collation rules, providers, and runtime; **do not fabricate a fixed Vietnamese stdout** without testing the environment and locale configuration. `Collator` sensitivity can be configured, and a mutable configured instance should not be mutated while in use by a stream.
 
-## 7. Null trong sorted: lựa chọn chính sách rõ ràng
+## 7. Null in `sorted`: Choosing an Explicit Policy
 
-`sorted()` theo natural ordering thông thường **không hỗ trợ `null` như một phần tử có thể so sánh**; khi thực sự cần so sánh `null` với String/Integer, có thể ném `NullPointerException`.
+`sorted()` with normal natural ordering **does not support `null` as a comparable element**; when `null` actually needs to be compared against a `String` or `Integer`, it can throw `NullPointerException`.
 
-Ví dụ phản ví dụ:
+Counterexample:
 
 ```java
 Stream.of("a", null, "b")
         .sorted()
-        .toArray(); // Lỗi với natural ordering khi so sánh null.
+        .toArray(); // Fails under natural ordering when comparing null.
 ```
 
-Đây là snippet **cố ý không hợp lệ về dữ liệu đầu vào**.
+This snippet is **intentionally invalid in input data**.
 
-Nếu `null` là giá trị hợp lệ trong nghiệp vụ, hãy định nghĩa rõ null đứng đầu hay cuối:
+If `null` is a valid value in business logic, explicitly specify whether null goes first or last:
 
 ```java
 Comparator<String> nullLast =
@@ -308,11 +308,11 @@ List<String> result = Stream.of("pear", null, "apple", null, "banana")
 // [apple, banana, pear, null, null]
 ```
 
-`Comparator.nullsFirst(otherComparator)` làm `null` đứng đầu, `nullsLast` làm `null` đứng cuối, theo thứ tự của comparator bên trong cho các phần tử khác null.
+`Comparator.nullsFirst(otherComparator)` places `null` first, and `nullsLast` places `null` last, ordering non-null elements using the inner comparator.
 
-### Nếu bản thân object không null nhưng key null
+### If the Object Itself Is Non-Null, but a Key Is Null
 
-Ví dụ `Employee` luôn tồn tại, nhưng `employee.getTeam()` có thể trả null:
+For example, `Employee` always exists, yet `employee.getTeam()` may return null:
 
 ```java
 Comparator<Employee> byTeamNullable =
@@ -321,22 +321,22 @@ Comparator<Employee> byTeamNullable =
                 Comparator.nullsLast(Comparator.naturalOrder()));
 ```
 
-Điều này xử lý **giá trị key `team` null**, không phải **một phần tử Employee null**. Nếu danh sách có thể chứa `null Employee`, phải bọc **comparator ngoài cùng** bằng `Comparator.nullsFirst(...)` hoặc `nullsLast(...)`.
+This handles **a null `team` key value**, not **a null `Employee` element**. If the list can contain a `null Employee`, wrap the **outermost comparator** with `Comparator.nullsFirst(...)` or `nullsLast(...)`.
 
-### reversed() và null position
+### `reversed()` and Null Placement
 
-Nếu viết `Comparator.nullsLast(byName).reversed()`, bạn đảo **cả quy tắc null**, nên null có thể chuyển lên trước. Muốn giữ null cuối nhưng đảo thứ tự đối tượng không null, viết `Comparator.nullsLast(byName.reversed())`. Đây là khác biệt quan trọng khi nhiều tiêu chí và null policy kết hợp.
+If you write `Comparator.nullsLast(byName).reversed()`, you reverse **the null rule as well**, moving nulls to the front. To keep nulls last while reversing non-null objects, write `Comparator.nullsLast(byName.reversed())`. This distinction matters when combining multiple criteria with a null policy.
 
-## 8. Stability và encounter order
+## 8. Stability and Encounter Order
 
-Javadoc `Stream.sorted` quy định:
+The `Stream.sorted` Javadoc specifies:
 
-- Với **ordered stream**, `sorted()` hoặc `sorted(comparator)` là **stable**.
-- Với **unordered stream**, **không có bảo đảm ổn định**.
+- For an **ordered stream**, `sorted()` or `sorted(comparator)` is **stable**.
+- For an **unordered stream**, **stability is not guaranteed**.
 
-**Stable sort** nghĩa là: nếu Comparator coi hai phần tử có thứ tự bằng nhau (`compare(a,b)==0`), thì trong **ordered stream**, chúng giữ nguyên thứ tự tương đối như ở nguồn.
+**Stable sort** means: if the Comparator treats two elements as equal in order (`compare(a,b) == 0`), then in an **ordered stream**, they preserve their relative order from the source.
 
-Ví dụ một ordered stream từ `List`:
+Example of an ordered stream from a `List`:
 
 ```java
 List<Entry> entries = Arrays.asList(
@@ -353,14 +353,14 @@ List<String> sorted = entries.stream()
 // [a, b, x, y, z]
 ```
 
-Đây là snippet minh họa có class `Entry` gồm `String id` và `int priority` (được định nghĩa trong chương trình hoàn chỉnh ở mục 15). Các phần tử priority 1 là `a,b`, priority 2 là `x,y,z`. Comparator chỉ so sánh priority nhưng stable sort giữ thứ tự trong từng nhóm.
+This illustrative snippet uses an `Entry` class with `String id` and `int priority` (defined in the complete program in Section 15). Elements with priority 1 are `a, b`, and priority 2 are `x, y, z`. The comparator compares only priority, while stable sorting preserves order within each group.
 
-### Nếu source không có encounter order?
+### What if the Source Has No Encounter Order?
 
-Một stream từ một số nguồn như `HashSet` có thể **không có encounter order xác định**. `sorted` vẫn định nghĩa thứ tự theo Comparator cho các phần tử khác nhau, nhưng **không bảo đảm** thứ tự các phần tử comparator xem là ngang nhau. Nếu cần kết quả hoàn toàn xác định:
+A stream from a source like `HashSet` may have **no defined encounter order**. `sorted` still defines order by the Comparator for unequal elements, yet **does not guarantee** order among elements the comparator considers tied. If completely deterministic output is needed:
 
-1. Dùng một **nguồn có encounter order** phù hợp; hoặc
-2. Thêm **tie-breaker** đủ để phân biệt các bản ghi theo business contract.
+1. Use an appropriate **source with encounter order**; or
+2. Add a **tie-breaker** sufficient to distinguish records under the business contract.
 
 ```java
 Comparator<Entry> deterministic =
@@ -368,23 +368,23 @@ Comparator<Entry> deterministic =
                 .thenComparing(e -> e.id);
 ```
 
-### Parallel có làm mất stable sort?
+### Does Parallel Execution Break Stable Sort?
 
-Không thể nói "parallel stream luôn làm sorted không ổn định". Với **ordered stream**, `sorted` vẫn có bảo đảm stable **ngay cả khi pipeline chạy parallel**. Với **unordered stream**, không có bảo đảm ổn định dù chạy sequential hay parallel.
+You cannot say "parallel streams always make `sorted` unstable." For an **ordered stream**, `sorted` still guarantees stability **even when the pipeline runs in parallel**. For an **unordered stream**, stability is not guaranteed whether sequential or parallel.
 
-**Không nhầm thứ tự kết quả với thứ tự side effects:** `parallelStream().sorted(...).forEach(System.out::println)` không hứa thứ tự in. `forEach` không cam kết tôn trọng encounter order trong parallel. Muốn một trình tự đầu ra theo thứ tự, dùng `collect(Collectors.toList())` hoặc `forEachOrdered` khi phù hợp với yêu cầu.
+**Do not confuse result order with side-effect order:** `parallelStream().sorted(...).forEach(System.out::println)` does not promise print order. `forEach` does not commit to respecting encounter order in parallel. If ordered output is required, use `collect(Collectors.toList())` or `forEachOrdered` when appropriate for the requirement.
 
-## 9. sorted là stateful intermediate operation, không phải thao tác miễn phí
+## 9. `sorted` Is a Stateful Intermediate Operation, Not Free
 
-`filter` và `map` là **stateless intermediate operations**: chúng có thể xử lý từng phần tử mà không cần giữ toàn bộ đầu vào để quyết định phần tử kế tiếp. `sorted` thì khác: để biết phần tử nào nhỏ nhất, thông thường **phải quan sát toàn bộ dữ liệu đầu vào** (hoặc một tập đã được giới hạn trước).
+`filter` and `map` are **stateless intermediate operations**: they can process one element at a time without holding the entire input to decide the next element. `sorted` is different: to know which element is smallest, it generally **must observe all input data** (or a pre-bounded subset).
 
-Hệ quả:
+Consequences:
 
-- `sorted` thường có chi phí xấp xỉ **O(n log n)** cho n phần tử với các thuật toán sort so sánh và có thể cần **O(n)** bộ nhớ đệm. Con số thực tế phụ thuộc implementation, dữ liệu, comparator và parallelism.
-- Nếu comparator tính toán đắt tiền (đọc file, truy vấn database, gọi API), sắp xếp trở nên rất chậm và có thể gây side effects khó đoán. Comparator nên **stateless, non-interfering**, không sửa nguồn stream.
-- Với **nguồn vô hạn/không giới hạn**, `sorted()` rồi `limit(k)` thường **không thể tạo kết quả** vì sorting cần biết toàn bộ đầu vào. `limit(k)` **trước** `sorted()` giới hạn tập cần sắp xếp; thứ tự hai operations thay đổi ý nghĩa.
+- `sorted` typically costs around **O(n log n)** time for `n` elements with comparison-based sorting algorithms and may require **O(n)** buffer memory. Exact numbers depend on implementation, data, comparator, and parallelism.
+- If the comparator is expensive (reading files, querying databases, calling APIs), sorting becomes very slow and can cause unpredictable side effects. A comparator should be **stateless, non-interfering**, and never mutate the stream source.
+- With **infinite/unbounded sources**, `sorted()` followed by `limit(k)` generally **cannot produce a result** because sorting requires knowing the entire input. Placing `limit(k)` **before** `sorted()` bounds the set to sort; the order of the two operations changes the meaning.
 
-Ví dụ:
+Example:
 
 ```java
 List<Integer> firstFiveSorted = Stream.iterate(1, n -> n + 1)
@@ -394,11 +394,11 @@ List<Integer> firstFiveSorted = Stream.iterate(1, n -> n + 1)
 // [5, 4, 3, 2, 1]
 ```
 
-Đây là snippet trong method, không có nguồn vô hạn nào phải được duyệt hết: `limit(5)` đứng **trước** `sorted`.
+This snippet sits inside a method and does not exhaust an infinite source: `limit(5)` comes **before** `sorted`.
 
-### sorted rồi limit khác limit rồi sorted
+### `sorted` Then `limit` Differs From `limit` Then `sorted`
 
-Giả sử nguồn `[8,3,5,1,7]`:
+Given source `[8,3,5,1,7]`:
 
 ```java
 List<Integer> smallestTwo = Stream.of(8, 3, 5, 1, 7)
@@ -414,20 +414,20 @@ List<Integer> firstTwoSorted = Stream.of(8, 3, 5, 1, 7)
 // [3, 8]
 ```
 
-- `sorted().limit(2)`: lấy hai phần tử nhỏ nhất của **toàn bộ nguồn hữu hạn**.
-- `limit(2).sorted()`: chỉ sắp xếp **hai phần tử đầu tiên** được nguồn phát ra.
+- `sorted().limit(2)`: takes the two smallest elements of **the entire finite source**.
+- `limit(2).sorted()`: sorts only **the first two elements** emitted by the source.
 
-Không thay đổi thứ tự các operations để "tối ưu" mà bỏ qua semantics nghiệp vụ.
+Never reorder operations to "optimize" while ignoring business semantics.
 
-### Lazy và tối ưu terminal
+### Laziness and Terminal Optimizations
 
-Vì `sorted` là intermediate, gọi `stream.sorted()` **chưa làm sắp xếp**. Thêm nữa, Stream implementation có thể tối ưu loại bỏ một stage **không cần thiết cho kết quả terminal**. Ví dụ `sorted().count()` không phải cách đáng tin để buộc Comparator được gọi hay để buộc tất cả side effects trong comparator/peek thực thi.
+Because `sorted` is intermediate, calling `stream.sorted()` **does not sort immediately**. Moreover, a Stream implementation may optimize away a stage **unnecessary for the terminal result**. For instance, `sorted().count()` is not a reliable way to force a Comparator to be called or force all side effects inside comparators/`peek` to run.
 
-**Đừng viết comparator có nhiệm vụ ghi audit, đếm, cập nhật database** rồi dựa vào số lần `compare` được gọi: thuật toán sort không cam kết số lượt compare và các tối ưu có thể thay đổi việc thực thi.
+**Do not write comparators that log audits, count items, or update databases** relying on how many times `compare` is invoked: sorting algorithms do not guarantee comparison counts, and optimizations can alter execution.
 
-## 10. Primitive streams: IntStream, LongStream, DoubleStream
+## 10. Primitive Streams: `IntStream`, `LongStream`, `DoubleStream`
 
-Các primitive specializations của Stream trong Java 8 có:
+The primitive specializations of Stream in Java 8 provide:
 
 ```java
 IntStream.sorted()
@@ -435,16 +435,16 @@ LongStream.sorted()
 DoubleStream.sorted()
 ```
 
-Chúng sắp xếp **natural numeric order** cho từng kiểu primitive và **không có overload nhận Comparator** giống `Stream<T>.sorted(comparator)`.
+They sort in **natural numeric order** for each primitive type and **have no overload accepting a `Comparator`** like `Stream<T>.sorted(comparator)`.
 
-Ví dụ:
+Example:
 
 ```java
 int[] numbers = IntStream.of(9, 4, 2).sorted().toArray();
 // [2, 4, 9]
 ```
 
-Muốn sắp xếp `IntStream` theo thứ tự giảm dần bằng Comparator, có thể chuyển sang `Stream<Integer>`:
+To sort an `IntStream` in descending order using a `Comparator`, you can convert to `Stream<Integer>`:
 
 ```java
 List<Integer> reversed = IntStream.of(9, 4, 2)
@@ -454,13 +454,13 @@ List<Integer> reversed = IntStream.of(9, 4, 2)
 // [9, 4, 2]
 ```
 
-`boxed()` tạo wrapper objects, có chi phí boxing/memory. Với dữ liệu rất lớn, cân nhắc yêu cầu thực tế: sort tăng bằng primitive trước, rồi duyệt mảng ngược nếu chỉ cần trình tự giảm; đừng boxing mọi số nếu không cần.
+`boxed()` allocates wrapper objects, incurring boxing/memory cost. For very large datasets, consider practical alternatives: sort ascending as primitives first, then traverse the array in reverse if only descending sequence is needed; avoid boxing every number unnecessarily.
 
-**Lưu ý về `DoubleStream.sorted()`:** thứ tự được định nghĩa theo `Double.compare`, gồm các quy tắc riêng với `NaN`, `-0.0` và `+0.0`. Nếu domain yêu cầu xử lý NaN khác (chẳng hạn bỏ NaN trước khi sort), lọc hoặc mô tả policy rõ ràng thay vì kỳ vọng so sánh dấu phẩy động giống số thực toán học hoàn toàn.
+**Note on `DoubleStream.sorted()`:** order is defined by `Double.compare`, including special rules for `NaN`, `-0.0`, and `+0.0`. If the domain requires different `NaN` handling (such as dropping `NaN` before sorting), filter or state the policy explicitly rather than expecting floating-point comparison to match pure mathematical real numbers identically.
 
-## 11. sorted không sửa List nguồn; khác List.sort
+## 11. `sorted` Does Not Mutate the Source `List`; Differs From `List.sort`
 
-So sánh hai cách sắp xếp:
+Compare the two sorting approaches:
 
 ```java
 List<Integer> source = new ArrayList<>(Arrays.asList(3, 1, 2));
@@ -475,66 +475,66 @@ source.sort(Comparator.naturalOrder());
 // source     = [1, 2, 3]
 ```
 
-Đây là snippet trong method với các import phù hợp.
+This is a snippet inside a method with appropriate imports.
 
-- `source.stream().sorted()` **không tự sắp xếp lại source**. `collect` tạo một collection kết quả khác.
-- `source.sort(comparator)` là phương thức trên `List` để **sắp xếp chính List đó**, nếu List hỗ trợ operation.
-- `Collections.sort(list)` và `Arrays.sort(array)` là các lựa chọn cho sorting cấu trúc lưu trữ cụ thể; đừng nhầm với semantics của Stream pipeline.
+- `source.stream().sorted()` **does not re-sort `source`**. `collect` creates a separate result collection.
+- `source.sort(comparator)` is a `List` method to **sort that `List` itself**, if the `List` supports the operation.
+- `Collections.sort(list)` and `Arrays.sort(array)` are options for sorting specific storage structures; do not confuse them with Stream pipeline semantics.
 
-**Shallow semantics:** nếu Stream chứa các object mutable, `sorted().collect(toList())` thường tạo List mới nhưng **không deep copy các phần tử**. Hai List có thể tham chiếu cùng các object. Comparator không nên tự sửa object trong lúc so sánh vì có thể phá tính nhất quán của thứ tự.
+**Shallow semantics:** if the Stream holds mutable objects, `sorted().collect(toList())` usually creates a new List yet **does not deep-copy elements**. Both Lists can reference the same objects. A comparator should never mutate objects during comparison, as doing so can break order consistency.
 
-**Không bảo đảm kiểu List cụ thể:** `Collectors.toList()` không cam kết một implementation/mutability cụ thể. Nếu cần `ArrayList`, dùng `Collectors.toCollection(ArrayList::new)`. `Stream.toList()` được giới thiệu từ **Java 16** và trả List unmodifiable; không dùng nó trong code cần biên dịch với Java 8.
+**No guaranteed concrete List type:** `Collectors.toList()` does not promise a specific implementation or mutability. If an `ArrayList` is needed, use `Collectors.toCollection(ArrayList::new)`. `Stream.toList()` was introduced in **Java 16** and returns an unmodifiable List; do not use it in code that must compile on Java 8.
 
-## 12. Contract của Comparator: đúng dấu, nhất quán và không overflow
+## 12. Comparator Contract: Right Sign, Consistency, and No Overflow
 
-Comparator không chỉ là một lambda trả kết quả bất kỳ. Để sorting có ý nghĩa, các phép so sánh phải tuân thủ **contract**:
+A `Comparator` is not just a lambda returning any arbitrary integer. For sorting to be meaningful, comparisons must obey the **contract**:
 
-1. **Antisymmetry theo dấu:** dấu của `compare(a,b)` phải đối ngược dấu của `compare(b,a)`.
-2. **Transitivity:** nếu a đứng trước b và b đứng trước c, thì a phải đứng trước c theo cùng thứ tự.
-3. **Nhất quán khi comparator trả 0:** nếu `compare(a,b)==0`, hai phần tử phải có quan hệ so sánh nhất quán với phần tử khác.
-4. **Không thay đổi tiêu chí trong một lần sort:** Comparator nên stateless, không phụ thuộc biến mutable thay đổi giữa các lần compare, không can thiệp source.
+1. **Antisymmetry in sign:** the sign of `compare(a,b)` must be the opposite of `compare(b,a)`.
+2. **Transitivity:** if `a` precedes `b` and `b` precedes `c`, then `a` must precede `c` under the same order.
+3. **Consistency when returning 0:** if `compare(a,b) == 0`, both elements must compare identically against any third element.
+4. **No changing criteria during a sort:** the Comparator should be stateless, not depend on mutable variables changing between comparisons, and never interfere with the source.
 
-### Tránh tràn số khi so sánh
+### Avoid Overflow When Comparing
 
-Không nên:
+Avoid:
 
 ```java
 Comparator<Employee> byScoreBad =
         (a, b) -> a.getScore() - b.getScore();
 ```
 
-Nếu các score có thể gần `Integer.MIN_VALUE`/`MAX_VALUE`, hiệu có thể **overflow** và trả dấu sai. Chọn cách an toàn:
+If scores can approach `Integer.MIN_VALUE`/`MAX_VALUE`, subtraction can **overflow** and return the wrong sign. Choose the safe way:
 
 ```java
 Comparator<Employee> byScore =
         Comparator.comparingInt(Employee::getScore);
 
-// Hoặc:
+// Or:
 Comparator<Employee> byScoreExplicit =
         (a, b) -> Integer.compare(a.getScore(), b.getScore());
 ```
 
-Với `long`, dùng `Long.compare` hoặc `comparingLong`; với `double`, dùng `Double.compare` hoặc `comparingDouble`.
+For `long`, use `Long.compare` or `comparingLong`; for `double`, use `Double.compare` or `comparingDouble`.
 
-### Comparator nhất quán với equals: khi nào quan trọng?
+### Comparator Consistent With `equals`: When Does It Matter?
 
-`Comparator.compare(a,b)==0` **không bắt buộc** nghĩa là `a.equals(b)`. Ví dụ nếu chỉ so sánh Employee theo score, hai nhân viên khác nhau có cùng score sẽ so sánh bằng nhau.
+`Comparator.compare(a,b) == 0` **does not necessarily** imply `a.equals(b)`. For example, comparing `Employee` only by score makes two different employees with equal scores compare as equal in order.
 
-- **Stream.sorted** vẫn giữ được cả hai phần tử; nó **không tự xóa phần tử trùng thứ tự**.
-- **Stream.distinct()** dựa trên `Object.equals`, không dùng comparator như quy tắc khử trùng.
-- **TreeSet/TreeMap** dùng thứ tự Comparator làm tiêu chí phân biệt key; comparator coi hai key ngang nhau có thể dẫn đến hành vi khác với ý định nếu không nhất quán với `equals`.
+- **`Stream.sorted`** still keeps both elements; it **does not automatically delete order-tied elements**.
+- **`Stream.distinct()`** uses `Object.equals`, not a comparator, as its deduplication rule.
+- **`TreeSet`/`TreeMap`** use Comparator ordering as key-equality criteria; a comparator treating two distinct keys as tied can behave unexpectedly if inconsistent with `equals`.
 
-Nếu business requirement là có thứ tự hoàn toàn xác định, thêm tie-breaker như một mã định danh phù hợp. Nếu business requirement là **khử trùng theo key**, cần một bước/grouping riêng với semantics được xác định, không kỳ vọng `sorted(comparator)` tự làm dedup.
+If business requirements demand a total deterministic order, add a tie-breaker such as an appropriate identifier. If business requirements demand **key-based deduplication**, use a separate step/grouping with defined semantics instead of expecting `sorted(comparator)` to deduplicate.
 
-### Comparator luôn trả 0 hoặc so sánh theo chu kỳ
+### Comparators Always Returning 0 or Forming Cycles
 
-Một Comparator sai có thể làm sorting cho kết quả khó đoán hoặc ném `IllegalArgumentException` ở một số implementation/đầu vào nếu vi phạm general contract. Đừng cố kiểm soát bằng việc "bắt exception rồi tiếp tục"; hãy sửa quy tắc so sánh.
+A broken Comparator can make sorting yield unpredictable results or throw `IllegalArgumentException` on some implementations/inputs if the general contract is violated. Do not try to work around it by "catching exceptions and continuing"; fix the comparison logic.
 
-**Kiểm thử tốt:** chọn ba giá trị a,b,c và xác nhận tính đối xứng theo dấu, tính bắc cầu và tie-breakers, bao gồm `null` và các cực trị số khi chúng hợp lệ với domain.
+**Good testing:** pick three values `a, b, c` and verify antisymmetry in sign, transitivity, and tie-breakers, including `null` and numeric extremes when valid in the domain.
 
-## 13. Top-k, distinct, ordering và hiệu năng
+## 13. Top-k, `distinct`, Ordering, and Performance
 
-### Chọn k phần tử nhỏ nhất/lớn nhất
+### Selecting the k Smallest/Largest Elements
 
 ```java
 List<Integer> smallest = numbers.stream()
@@ -548,20 +548,20 @@ List<Integer> largest = numbers.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là snippets trong method có `numbers` là collection hữu hạn. Các cách này dễ đọc nhưng để sắp xếp toàn bộ n phần tử thường cần chi phí sort đáng kể.
+These are snippets inside a method where `numbers` is a finite collection. They are easy to read, though sorting all `n` elements usually carries significant sorting cost.
 
-Nếu chỉ cần **một** phần tử lớn nhất/nhỏ nhất, `max(comparator)` hoặc `min(comparator)` là terminal reduction phù hợp hơn so với sort toàn bộ rồi lấy phần tử đầu:
+If you only need **one** maximum/minimum element, `max(comparator)` or `min(comparator)` is a better terminal reduction than sorting everything just to take the first element:
 
 ```java
 Optional<Employee> top = employees.stream()
         .max(Comparator.comparingInt(Employee::getScore));
 ```
 
-`max` trả `Optional` vì stream có thể rỗng. Khi nhiều phần tử cùng maximum, đừng đưa ra bảo đảm tùy tiện về phần tử được chọn nếu tie-breaker không xác định rõ nhu cầu.
+`max` returns `Optional` because the stream may be empty. When multiple elements tie for maximum, do not make arbitrary assumptions about which element is chosen unless a tie-breaker specifies the requirement.
 
-Nếu tập dữ liệu cực lớn mà chỉ cần top-k rất nhỏ, cân nhắc thuật toán bounded heap/priority queue với độ phức tạp thích hợp, nhưng **đừng tối ưu sớm** khi tập dữ liệu nhỏ và pipeline dễ đọc là mục tiêu.
+If a dataset is huge and only a very small top-k is needed, consider a bounded heap/priority-queue algorithm with suitable complexity, yet **do not optimize prematurely** when datasets are small and readable pipelines are the goal.
 
-### sorted() rồi distinct() không đồng nghĩa sort khử trùng
+### `sorted()` Then `distinct()` Does Not Mean Sort Deduplicates
 
 ```java
 List<Integer> result = Stream.of(3, 1, 3, 2)
@@ -571,38 +571,38 @@ List<Integer> result = Stream.of(3, 1, 3, 2)
 // [1, 2, 3]
 ```
 
-`distinct` loại giá trị trùng theo `equals`; `sorted` chỉ xác định thứ tự, không tự xóa bản ghi. Đảo thứ tự `distinct`/`sorted` trên số có thể giữ kết quả cuối như nhau trong ví dụ, nhưng với object, order/identity và hiệu năng có thể khác theo pipeline; phải xem contract từng operation.
+`distinct` drops duplicate values per `equals`; `sorted` only determines order and does not delete records on its own. Swapping `distinct`/`sorted` on integers yields the same final output in this example, whereas for objects, ordering/identity and performance can differ by pipeline; always check each operation's contract.
 
-### sorted và các source vô hạn
+### `sorted` and Infinite Sources
 
-Không viết `Stream.generate(...).sorted().limit(5)` rồi mong sort biết "năm số đầu". Sort cần đầu vào hữu hạn để biết thứ tự tổng thể. Nếu muốn sort một **mẫu gồm năm phần tử**, đặt `limit(5).sorted()` — và phải hiểu đây là **năm phần tử được lấy trước**, không phải năm phần tử nhỏ nhất của một nguồn vô hạn bất định.
+Do not write `Stream.generate(...).sorted().limit(5)` expecting sort to find "the first five numbers." Sorting needs finite input to determine total order. If you want to sort a **five-element sample**, place `limit(5).sorted()`—and recognize this yields **the first five taken elements**, not the five smallest elements of an unbounded source.
 
-## 14. Những lỗi thực tế và cách sửa
+## 14. Practical Mistakes and Fixes
 
-| Nhầm lẫn hoặc lỗi | Hướng xử lý đúng |
+| Misconception or Bug | Correct Handling |
 | --- | --- |
-| Dùng `sorted()` cho class không có `Comparable` | Cung cấp `Comparator` hoặc natural order hợp lệ |
-| Nghĩ `sorted()` sửa luôn `List` nguồn | Dùng `List.sort` nếu muốn sort in-place; dùng Stream.sorted cho pipeline |
-| Nghĩ `sorted` đã chạy trước terminal | Intermediate operations lazy; cần terminal để quan sát kết quả |
-| Dùng `Comparator.comparing(Employee::getScore)` rồi tin không có boxing | Nếu key là primitive, chọn `comparingInt` |
-| Dùng `a.score - b.score` | Có thể overflow; dùng `Integer.compare` |
-| Đặt `reversed()` cuối chuỗi nhiều tiêu chí mà chỉ muốn đảo một key | Đảo comparator của key đó **trước** khi `thenComparing` |
-| Quên `null` trong phần tử hoặc key | Dùng `nullsFirst/nullsLast` đúng cấp, hoặc lọc/validate |
-| Mong natural order String giống từ điển tiếng Việt | Cân nhắc `Collator` với `Locale` cụ thể |
-| Mong `CASE_INSENSITIVE_ORDER` phân biệt strings chỉ khác case | Nó có thể coi các string khác nhau ngang thứ tự; thêm tie-breaker nếu cần |
-| Tưởng Stream.sorted luôn stable với mọi nguồn | Stable khi **ordered**; unordered không có bảo đảm stability |
-| Nghĩ parallel `forEach` vẫn in đúng thứ tự đã sort | Dùng `forEachOrdered` hoặc `collect` |
-| Dùng `sorted().limit(k)` trên nguồn vô hạn | Không kết thúc; giới hạn đầu vào trước sort nếu ý định là sort một mẫu |
-| Dùng `sorted().count()` để kích hoạt side effects trong comparator | Không đảm bảo; đừng đưa side effects vào comparator |
-| Muốn top-1 nhưng sort toàn bộ | `min` hoặc `max` thường phù hợp hơn |
-| Mong `sorted(comparator)` xóa duplicate | Dùng `distinct` hoặc grouping theo key được xác định |
-| Dùng Comparator không bắc cầu | Vi phạm contract; sửa logic, viết test |
-| Dùng `IntStream.sorted(Comparator)` | Primitive streams không có overload đó; chuyển `boxed()` hoặc cách khác |
-| Nghĩ `Collectors.toList()` luôn là mutable ArrayList | Không cam kết; dùng `toCollection(ArrayList::new)` nếu cần |
+| Using `sorted()` on a class without `Comparable` | Supply a `Comparator` or a valid natural order |
+| Thinking `sorted()` also mutates the source `List` | Use `List.sort` for in-place sorting; use `Stream.sorted` for pipelines |
+| Thinking `sorted` runs before a terminal | Intermediate operations are lazy; a terminal is needed to observe results |
+| Using `Comparator.comparing(Employee::getScore)` believing there is no boxing | When the key is primitive, choose `comparingInt` |
+| Using `a.score - b.score` | Can overflow; use `Integer.compare` |
+| Putting `reversed()` at the end of a multi-key chain when only one key should be reversed | Reverse that key's comparator **before** `thenComparing` |
+| Forgetting `null` in elements or keys | Use `nullsFirst`/`nullsLast` at the proper level, or filter/validate |
+| Expecting String natural order to match Vietnamese dictionary order | Consider `Collator` with a specific `Locale` |
+| Expecting `CASE_INSENSITIVE_ORDER` to distinguish strings differing only in case | It treats them as equal in order; add a tie-breaker if needed |
+| Assuming `Stream.sorted` is always stable for every source | Stable when **ordered**; unordered has no stability guarantee |
+| Thinking parallel `forEach` still prints in sorted order | Use `forEachOrdered` or `collect` |
+| Using `sorted().limit(k)` on an infinite source | Does not terminate; limit input before sorting if sampling is intended |
+| Using `sorted().count()` to trigger side effects in a comparator | Not guaranteed; never put side effects in comparators |
+| Sorting the whole stream just for top-1 | `min` or `max` is usually better |
+| Expecting `sorted(comparator)` to remove duplicates | Use `distinct` or key-based grouping with defined semantics |
+| Using a non-transitive Comparator | Violates contract; fix logic and write tests |
+| Calling `IntStream.sorted(Comparator)` | Primitive streams lack that overload; convert via `boxed()` or use another approach |
+| Thinking `Collectors.toList()` always returns a mutable `ArrayList` | Not guaranteed; use `toCollection(ArrayList::new)` if needed |
 
-## 15. Chương trình Java hoàn chỉnh, có kết quả kiểm thử
+## 15. Complete Java Program With Verified Test Output
 
-Tạo file **`StreamSortedDemo.java`**. Chương trình xác minh natural order, reverse order, String, Comparator nhiều tiêu chí, stable sorting, null policy, primitive stream và lỗi khi dữ liệu không so sánh được.
+Create the file **`StreamSortedDemo.java`**. The program verifies natural order, reverse order, String sorting, multi-criteria Comparator, stable sorting, null policy, primitive stream, and errors on incomparable data.
 
 ```java
 import java.util.Arrays;
@@ -707,14 +707,14 @@ public class StreamSortedDemo {
 }
 ```
 
-Chạy trên **JDK 17+** (code sử dụng những API đã có từ Java 8):
+Run on **JDK 17+** (the code uses APIs available since Java 8):
 
 ```bash
 javac StreamSortedDemo.java
 java StreamSortedDemo
 ```
 
-**Stdout chính xác của chương trình trên OpenJDK 24:**
+**Exact stdout of the program on OpenJDK 24:**
 
 ```text
 natural=[1, 2, 2, 3, 10]
@@ -730,107 +730,107 @@ nonComparable=rejected
 naturalNull=rejected
 ```
 
-### Phân tích đầu ra
+### Output Breakdown
 
-1. **`natural=[1,2,2,3,10]`**: Integer có natural order tăng dần; phần tử trùng vẫn được giữ lại.
-2. **`descending=[10,3,2,2,1]`**: `Comparator.reverseOrder()` đảo thứ tự tự nhiên.
-3. **`source=[3,1,10,2,2]`**: hai pipeline sorted/collect **không chỉnh sửa List nguồn**.
-4. **`wordNatural=[Apple,banana,pear]`**: String natural order phân biệt hoa/thường theo quy tắc `String.compareTo`.
-5. **`caseInsensitive=[Alice,alice,bob,BOB,carol]`**: bỏ qua hoa/thường khi so sánh; vì nguồn ordered và sort stable nên giữ thứ tự trong từng nhóm ngang nhau.
-6. **`employees=...`**: nhóm Dev đứng trước QA; trong nhóm score 90 đứng trước 70; khi score trùng thì sắp tên tăng dần.
-7. **`stable=[a,b,x,y,z]`**: Entry chỉ so sánh priority nhưng giữ encounter order trong nhóm bằng nhau.
-8. **`nullsLast=[apple,banana,pear,null,null]`**: Comparator null policy đưa null xuống cuối và sắp phần tử không null không phân biệt hoa/thường.
-9. **`primitive=[2,4,9]`**: `IntStream.sorted()` sắp xếp natural order mà không boxing.
-10. **`nonComparable=rejected`**: natural sort trên những Object không Comparable ném `ClassCastException`.
-11. **`naturalNull=rejected`**: natural sort gặp null khi so sánh gây `NullPointerException`.
+1. **`natural=[1,2,2,3,10]`**: `Integer` has ascending natural order; duplicates are preserved.
+2. **`descending=[10,3,2,2,1]`**: `Comparator.reverseOrder()` reverses natural order.
+3. **`source=[3,1,10,2,2]`**: the two `sorted`/`collect` pipelines **do not modify the source List**.
+4. **`wordNatural=[Apple,banana,pear]`**: String natural order is case-sensitive per `String.compareTo`.
+5. **`caseInsensitive=[Alice,alice,bob,BOB,carol]`**: ignores case when comparing; because the source is ordered and the sort is stable, original order within each tied group is preserved.
+6. **`employees=...`**: `Dev` team precedes `QA`; within each team score 90 precedes 70; when scores tie, names sort ascending.
+7. **`stable=[a,b,x,y,z]`**: `Entry` compares only by priority, preserving encounter order within equal-priority groups.
+8. **`nullsLast=[apple,banana,pear,null,null]`**: Comparator null policy puts nulls at the end and sorts non-null elements case-insensitively.
+9. **`primitive=[2,4,9]`**: `IntStream.sorted()` sorts in natural order without boxing.
+10. **`nonComparable=rejected`**: natural sort on non-`Comparable` `Object`s throws `ClassCastException`.
+11. **`naturalNull=rejected`**: natural sort encountering null during comparison throws `NullPointerException`.
 
-Hai ví dụ lỗi cuối được **bắt ngoại lệ có chủ đích**, nên chương trình vẫn chạy thành công. Không dùng exception như cơ chế xử lý một thứ tự so sánh sai trong production; hãy validate đầu vào và chọn Comparator đúng.
+The final two error examples **catch the exceptions intentionally**, so the program completes successfully. Never use exceptions as a mechanism for handling bad comparison orders in production; validate inputs and pick the right Comparator.
 
-## 16. Bài tập tự kiểm tra có đáp án
+## 16. Self-Check Exercises With Answers
 
-**Câu 1.** `sorted()` dùng quy tắc nào?  
-**Đáp án:** Natural ordering từ `Comparable` của phần tử.
+**Question 1.** Which rule does `sorted()` use?  
+**Answer:** Natural ordering from the elements' `Comparable`.
 
-**Câu 2.** `sorted(Comparator.comparingInt(User::getAge))` làm gì?  
-Sắp xếp theo `age` tăng dần mà không cần implement `Comparable<User>` (giả sử `User` có `getAge(): int`).
+**Question 2.** What does `sorted(Comparator.comparingInt(User::getAge))` do?  
+Sorts by `age` ascending without needing to implement `Comparable<User>` (assuming `User` has `getAge(): int`).
 
-**Câu 3.** `sorted` có sửa thứ tự `List` nguồn?  
-**Không.** `List.sort` là cách sắp xếp chính List nếu đó là mục tiêu.
+**Question 3.** Does `sorted` modify the order of the source `List`?  
+**No.** `List.sort` sorts the `List` itself if that is the goal.
 
-**Câu 4.** Vì sao `Stream.of(1,2,3).sorted()` chưa chạy sort ngay?  
-Vì sorted là **intermediate operation lazy**; terminal mới đòi kết quả.
+**Question 4.** Why doesn't `Stream.of(1,2,3).sorted()` execute sorting immediately?  
+Because `sorted` is a **lazy intermediate operation**; a terminal triggers evaluation.
 
-**Câu 5.** Có thể dùng `sorted()` trên một object không Comparable không?  
-Không an toàn; lúc cần so sánh sẽ gây `ClassCastException`. Dùng Comparator.
+**Question 5.** Can `sorted()` be safely used on a non-`Comparable` object?  
+Not safely; when comparisons occur, it throws `ClassCastException`. Supply a `Comparator`.
 
-**Câu 6.** Muốn team A–Z, score giảm, name A–Z, đặt `reversed` ở đâu?  
-Đảo **Comparator score** trước khi ghép với `thenComparing`, không đảo cả chuỗi cuối cùng.
+**Question 6.** To sort team A–Z, score descending, name A–Z, where should `reversed` be placed?  
+Reverse the **score Comparator** before chaining with `thenComparing`, rather than reversing the whole chain at the end.
 
-**Câu 7.** `Comparator.comparingInt` khác `Comparator.comparing` ở điểm gì?  
-Trích xuất **int primitive key**, tránh boxing wrapper trong phép so sánh key.
+**Question 7.** How does `Comparator.comparingInt` differ from `Comparator.comparing`?  
+Extracts a **primitive `int` key**, avoiding wrapper boxing during key comparison.
 
-**Câu 8.** `sorted(Comparator.nullsLast(...))` dùng khi nào?  
-Khi phần tử có thể null và business policy muốn null đứng cuối.
+**Question 8.** When is `sorted(Comparator.nullsLast(...))` used?  
+When elements may be null and business policy wants nulls placed last.
 
-**Câu 9.** Một field key có thể null, nhưng object không null, xử lý thế nào?  
+**Question 9.** A key field may be null, while the object itself is non-null—how should that be handled?  
 `Comparator.comparing(getter, Comparator.nullsLast(keyComparator))`.
 
-**Câu 10.** Hai phần tử khác nhau mà Comparator trả 0 sẽ mất một phần tử sau `sorted`?  
-**Không.** `sorted` không deduplicate; ordered stable sort còn giữ encounter order giữa chúng.
+**Question 10.** If two distinct elements make the Comparator return 0, will one element be lost after `sorted`?  
+**No.** `sorted` does not deduplicate; ordered stable sort even preserves encounter order between them.
 
-**Câu 11.** Tính ổn định của sorted được bảo đảm với stream nào?  
-**Ordered streams**. Unordered streams không có stability guarantee.
+**Question 11.** For which streams is stability of `sorted` guaranteed?  
+**Ordered streams**. Unordered streams have no stability guarantee.
 
-**Câu 12.** `parallelStream().sorted().forEach(print)` có in đúng thứ tự sort?  
-**Không bảo đảm** vì parallel `forEach` không giữ encounter order. Dùng `forEachOrdered` hoặc materialize kết quả.
+**Question 12.** Does `parallelStream().sorted().forEach(print)` print in sorted order?  
+**Not guaranteed**, because parallel `forEach` does not preserve encounter order. Use `forEachOrdered` or materialize results.
 
-**Câu 13.** `Stream.generate(...).sorted().limit(3)` có dễ hoàn tất?  
-**Không.** Sorting nguồn vô hạn đòi biết toàn bộ đầu vào. Nếu muốn sort ba mẫu đầu, đặt `limit(3)` trước `sorted()`.
+**Question 13.** Will `Stream.generate(...).sorted().limit(3)` easily finish?  
+**No.** Sorting an infinite source requires knowing the entire input. To sort three sampled items, put `limit(3)` before `sorted()`.
 
-**Câu 14.** `IntStream.sorted(Comparator.reverseOrder())` có hợp lệ?  
-**Không.** Primitive stream chỉ có `sorted()` tự nhiên; có thể `boxed()` trước.
+**Question 14.** Is `IntStream.sorted(Comparator.reverseOrder())` valid?  
+**No.** Primitive streams only have natural `sorted()`; you can call `boxed()` first.
 
-**Câu 15.** Có nên so sánh `int` bằng phép trừ `a-b`?  
-**Không nên**, có nguy cơ overflow. Dùng `Integer.compare` hoặc `comparingInt`.
+**Question 15.** Should `int` values be compared using subtraction `a - b`?  
+**No**, due to overflow risk. Use `Integer.compare` or `comparingInt`.
 
-**Câu 16.** `sorted(comparator)` và `distinct()` có cùng tiêu chí bằng nhau không?  
-**Không.** `distinct` dùng `equals`; comparator dùng `compare`.
+**Question 16.** Do `sorted(comparator)` and `distinct()` share the same equality criterion?  
+**No.** `distinct` uses `equals`; the comparator uses `compare`.
 
-**Câu 17.** Comparator trả 0 cho hai key khác nhau có thể ảnh hưởng `TreeSet` không?  
-**Có.** TreeSet dựa trên comparator để xác định phần tử cùng thứ tự; phải xác định consistency with equals nếu dùng cấu trúc sorted set/map.
+**Question 17.** Can a Comparator returning 0 for two different keys affect `TreeSet`?  
+**Yes.** `TreeSet` relies on the comparator to identify equal-order elements; consistency with `equals` must be evaluated when using sorted sets/maps.
 
-**Câu 18.** Nếu chỉ tìm một nhân viên điểm cao nhất, có nhất thiết sort toàn bộ?  
-**Không.** Dùng `max(Comparator.comparingInt(Employee::getScore))` và xử lý `Optional`.
+**Question 18.** If you only need the single highest-scoring employee, must you sort everything?  
+**No.** Use `max(Comparator.comparingInt(Employee::getScore))` and handle `Optional`.
 
-## 17. Checklist áp dụng trong dự án
+## 17. Project Application Checklist
 
-- [ ] Dữ liệu có **natural ordering** đáng tin không, hay cần Comparator?
-- [ ] Có giá trị null ở **phần tử** hoặc **key** không? Chính sách null là gì?
-- [ ] Thứ tự mỗi tiêu chí là tăng hay giảm? `reversed()` đã đặt **đúng cấp** chưa?
-- [ ] Nếu comparator có kết quả bằng nhau, cần giữ encounter order hay thêm tie-breaker?
-- [ ] Source có encounter order không? Có dùng `unordered()` hoặc parallel `forEach` không?
-- [ ] Comparator có tuân thủ **antisymmetry, transitivity, consistency**, không có side effects và không sửa source không?
-- [ ] Có phép trừ `int/long` trong comparator dễ overflow không?
-- [ ] Có yêu cầu sorting theo locale chứ không phải String natural order không?
-- [ ] Stream hữu hạn chưa? `limit` đứng trước/sau sorted có đúng ý định không?
-- [ ] Đã đánh giá chi phí sort/buffering nếu dữ liệu lớn chưa?
-- [ ] Có đang kỳ vọng sorted tự sửa List hoặc tự xóa duplicate không?
-- [ ] Nếu target Java 8, có dùng API chỉ xuất hiện từ Java 16+ như `Stream.toList()` không?
-- [ ] Có unit test cho null, tie-breaker, dữ liệu trùng, cực trị số và ordered/parallel khi phù hợp không?
+- [ ] Does the data have reliable **natural ordering**, or is a `Comparator` needed?
+- [ ] Can `null` occur in **elements** or **keys**? What is the null policy?
+- [ ] Is each criterion ascending or descending? Is `reversed()` placed at the **right level**?
+- [ ] If a comparator returns ties, should encounter order be preserved or a tie-breaker added?
+- [ ] Does the source have encounter order? Is `unordered()` or parallel `forEach` used?
+- [ ] Does the Comparator satisfy **antisymmetry, transitivity, consistency**, remain side-effect-free, and avoid mutating the source?
+- [ ] Is there any `int`/`long` subtraction inside a comparator that could overflow?
+- [ ] Is locale-aware sorting required instead of String natural order?
+- [ ] Is the Stream finite? Is `limit` placed before/after `sorted` as intended?
+- [ ] Have sort/buffering costs been evaluated if data is large?
+- [ ] Does anything mistakenly expect `sorted` to mutate the List or drop duplicates?
+- [ ] If targeting Java 8, are Java 16+ APIs like `Stream.toList()` avoided?
+- [ ] Are there unit tests for null, tie-breakers, duplicates, numeric extremes, and ordered/parallel execution where appropriate?
 
-## 18. Tổng kết và nguồn chính thức
+## 18. Summary and Official Sources
 
-**`Stream.sorted()`** sắp xếp theo **thứ tự tự nhiên** từ `Comparable`; **`Stream.sorted(Comparator)`** áp dụng thứ tự do ứng dụng định nghĩa. Các factory như `Comparator.comparing`, `comparingInt`, `thenComparing`, `reversed`, `nullsFirst`, `nullsLast` giúp xây comparator rõ ràng mà vẫn bảo toàn ý nghĩa nhiều tiêu chí.
+**`Stream.sorted()`** sorts by **natural ordering** from `Comparable`; **`Stream.sorted(Comparator)`** applies an application-defined order. Factories like `Comparator.comparing`, `comparingInt`, `thenComparing`, `reversed`, `nullsFirst`, and `nullsLast` help build readable comparators while preserving multi-criteria intent.
 
-`sorted` là một **stateful intermediate operation** và có thể cần buffer toàn bộ nguồn hữu hạn. Với **ordered streams**, sắp xếp ổn định; với unordered streams không có bảo đảm stability. Stream.sorted không sửa List nguồn, không khử trùng, không tự điều khiển thứ tự side effects của parallel `forEach`.
+`sorted` is a **stateful intermediate operation** and may need to buffer an entire finite source. On **ordered streams**, sorting is stable; on unordered streams, there is no stability guarantee. `Stream.sorted` does not modify the source `List`, does not deduplicate, and does not control side-effect order in parallel `forEach`.
 
-**Kiến thức trong bài vẫn đang áp dụng trong Java hiện đại.** Khi chọn giải pháp, ưu tiên đúng semantics, tính ổn định, chi phí và khả năng đọc code hơn việc cố dùng Stream ở mọi nơi.
+**The knowledge in this lesson still applies in modern Java.** When choosing a solution, prioritize semantic correctness, stability, cost, and readability over forcing Streams everywhere.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Oracle Java SE — Stream.sorted() và sorted(Comparator)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#sorted()).
-- [Oracle Java SE — Comparator API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
-- [Oracle Java SE — Comparable API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Comparable.html).
-- [Oracle Java SE — java.util.stream package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html).
-- [Oracle Java SE — List.sort](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#sort(java.util.Comparator)).
-- [Oracle Java SE — IntStream.sorted](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html#sorted()).
+- [Oracle Java SE — `Stream.sorted()` and `sorted(Comparator)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#sorted()).
+- [Oracle Java SE — `Comparator` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
+- [Oracle Java SE — `Comparable` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Comparable.html).
+- [Oracle Java SE — `java.util.stream` package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html).
+- [Oracle Java SE — `List.sort`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#sort(java.util.Comparator)).
+- [Oracle Java SE — `IntStream.sorted`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html#sorted()).

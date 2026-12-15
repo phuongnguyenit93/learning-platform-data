@@ -1,56 +1,56 @@
-# Đồng thời (concurrency) và song song (parallelism) trong Java 8
+# Concurrency and Parallelism in Java 8
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể phân biệt **đồng thời** với **song song**, nhận ra mối liên hệ giữa chúng với luồng, tác vụ, bất đồng bộ và tính an toàn dữ liệu; giải thích vì sao hai tác vụ có thể cùng tiến triển trên một nhân CPU nhưng không thực sự chạy cùng một thời điểm; và lựa chọn công cụ Java phù hợp theo đặc điểm công việc.
+After this lesson, you will be able to distinguish **concurrency** from **parallelism**, recognize how they relate to threads, tasks, asynchrony, and data safety, explain why two tasks can both make progress on a single CPU core without actually running at the same instant, and choose the right Java tool based on workload characteristics.
 
-## 1. Hai khái niệm khác nhau ở điều gì?
+## 1. How Do the Two Concepts Differ?
 
-**Đồng thời (concurrency)** là khả năng một hệ thống quản lý nhiều công việc có khoảng thời gian tồn tại hoặc tiến triển chồng lấn nhau. Hệ thống có thể tạm dừng việc A, chuyển sang B rồi quay lại A, miễn là mỗi việc có cơ hội tiến triển. Đồng thời tập trung vào **cách tổ chức và phối hợp công việc**.
+**Concurrency** is the ability of a system to manage multiple tasks whose lifetimes or progress overlap. The system can pause task A, switch to B, and return to A, as long as each task has an opportunity to advance. Concurrency focuses on **how work is structured and coordinated**.
 
-**Song song (parallelism)** là việc hai hay nhiều công việc thực sự được thực thi **cùng một thời điểm**, thường trên các nhân CPU khác nhau hoặc tài nguyên xử lý độc lập. Song song tập trung vào **khả năng thực thi đồng thời về mặt vật lý**, thường nhằm giảm thời gian xử lý tác vụ có thể chia nhỏ.
+**Parallelism** is the actual execution of two or more tasks **at the exact same moment**, typically on different CPU cores or independent processing resources. Parallelism focuses on **physical simultaneous execution**, usually to reduce runtime for work that can be split.
 
-Một hệ thống có thể có đồng thời mà không có song song. Chẳng hạn, một luồng xử lý lần lượt từng bước ngắn của hai yêu cầu: A1, B1, A2, B2. Cả hai yêu cầu đều đang tiến triển trong cùng một khoảng thời gian nhưng tại từng thời điểm chỉ một bước được thực thi. Ngược lại, khi hai nhân CPU chạy bước A và bước B tại cùng một thời điểm, hệ thống có song song và cũng có đồng thời.
+A system can have concurrency without parallelism. For example, a single thread processes short steps of two requests alternately: A1, B1, A2, B2. Both requests make progress within the same time window, yet at any single instant only one step executes. Conversely, when two CPU cores execute step A and step B at the exact same time, the system exhibits both parallelism and concurrency.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Góc nhìn | Đồng thời | Song song |
+| Perspective | Concurrency | Parallelism |
 | --- | --- | --- |
-| Câu hỏi chính | Làm sao nhiều công việc cùng tiến triển và phối hợp? | Làm sao nhiều phép xử lý cùng diễn ra để tăng năng lực tính toán? |
-| Cần nhiều nhân CPU? | Không. Một nhân vẫn có thể chuyển qua lại giữa các công việc. | Thực thi CPU thật sự đồng thời cần tài nguyên xử lý độc lập. |
-| Cần nhiều luồng Java? | Không nhất thiết; một vòng lặp sự kiện cũng có thể xen kẽ nhiều công việc. | Thường dùng nhiều luồng/worker cho công việc CPU độc lập trong Java. |
-| Thách thức điển hình | Lập lịch, chờ, phối hợp, chia sẻ trạng thái, phản hồi. | Chia việc, cân bằng tải, chi phí phối hợp, tranh chấp tài nguyên. |
-| Kết quả mặc định | Có thể tăng khả năng đáp ứng hoặc phục vụ nhiều yêu cầu. | Có thể giảm thời gian chạy của một khối lượng tính toán chia được. |
-| Điều không được bảo đảm | Không bảo đảm chạy trên nhiều nhân. | Không bảo đảm nhanh hơn, nhất là khi công việc quá nhỏ hoặc phụ thuộc nhau. |
+| Primary question | How can multiple tasks make progress and coordinate together? | How can multiple computations run together to increase compute throughput? |
+| Requires multiple CPU cores? | No. A single core can switch back and forth between tasks. | True simultaneous CPU execution requires independent processing resources. |
+| Requires multiple Java threads? | Not necessarily; an event loop can also interleave multiple tasks. | Usually uses multiple threads/workers for independent CPU work in Java. |
+| Typical challenges | Scheduling, waiting, coordination, shared state, responsiveness. | Work partitioning, load balancing, coordination overhead, resource contention. |
+| Typical outcome | Can improve responsiveness or serve multiple requests. | Can reduce runtime for a divisible compute workload. |
+| What is not guaranteed | Does not guarantee execution across multiple cores. | Does not guarantee faster execution, especially when tasks are tiny or interdependent. |
 
-Hình dung dòng thời gian (mỗi ô là một khoảng thời gian; sơ đồ chỉ mô tả ý tưởng):
+Timeline visualization (each cell represents a time slice; diagram is conceptual):
 
 ~~~text
-Một worker:      | A1 | B1 | A2 | B2 |          (xen kẽ, không chạy cùng lúc)
-Worker 1:        | A1 | A2 | A3 |                 (có thể chạy song song)
+One worker:      | A1 | B1 | A2 | B2 |          (interleaved, not simultaneous)
+Worker 1:        | A1 | A2 | A3 |                 (can run in parallel)
 Worker 2:        | B1 | B2 | B3 |
-                   thời gian  ──────────>
+                   time  ──────────>
 ~~~
 
-Ở hàng đầu tiên, mỗi công việc phải được chia thành những bước có thể chuyển giao. Nếu một bước giữ CPU quá lâu và không nhường quyền xử lý, một worker vẫn có thể làm công việc kia bị chờ. Ở hai hàng cuối, có hai worker đủ điều kiện chạy trên các nhân khác nhau; hệ điều hành và tài nguyên thực tế quyết định chúng có thực sự chạy song song hay không.
+In the first row, each job must be broken into handoff-ready steps. If one step hogs the CPU for too long without yielding, a single worker can still starve the other job. In the last two rows, two workers are eligible to run on different cores; the OS and actual hardware resources determine whether they truly execute in parallel.
 
-## 2. Phân biệt với đa luồng, bất đồng bộ và không chặn
+## 2. Distinguishing from Multithreading, Asynchrony, and Non-Blocking
 
-Các từ này liên quan nhau nhưng không thay thế cho nhau:
+These terms are related but not interchangeable:
 
-- **Tác vụ (task):** đơn vị công việc cần hoàn thành, ví dụ xử lý một yêu cầu hoặc tính tổng một dãy số.
-- **Luồng (thread):** đơn vị thực thi mà hệ điều hành/JVM có thể lập lịch. Nhiều luồng Java tạo điều kiện cho đồng thời và có thể tạo ra song song trên máy nhiều nhân; số luồng không bằng số nhân CPU.
-- **Bất đồng bộ (asynchronous):** người gọi khởi động công việc và có thể tiếp tục việc khác trước khi lấy kết quả. Bất đồng bộ mô tả cách phối hợp **thời điểm nhận kết quả**, không tự khẳng định công việc chạy song song.
-- **Không chặn (non-blocking):** lời gọi hoặc cơ chế có thể tiếp tục mà không phải đợi bằng cách chiếm giữ luồng ở điểm chờ. Không phải mọi API bất đồng bộ đều không chặn; ví dụ một tác vụ chạy bất đồng bộ vẫn có thể gọi I/O chặn bên trong worker.
-- **Đa luồng (multithreading):** dùng nhiều luồng. Một chương trình đa luồng vẫn có thể chỉ được phân thời gian trên một nhân hoặc bị khóa làm các đoạn việc chạy tuần tự.
+- **Task:** a unit of work to complete, such as handling a request or summing a sequence of numbers.
+- **Thread:** an execution unit schedulable by the OS/JVM. Multiple Java threads enable concurrency and can achieve parallelism on multi-core machines; thread count does not equal CPU core count.
+- **Asynchronous:** the caller initiates work and can move on to other things before obtaining the result. Asynchrony describes how **result delivery timing** is coordinated, and does not by itself claim parallel execution.
+- **Non-blocking:** a call or mechanism that can proceed without waiting by occupying a thread at a wait point. Not every asynchronous API is non-blocking; for instance, an asynchronously launched task might still perform blocking I/O inside a worker.
+- **Multithreading:** using multiple threads. A multithreaded program may still be time-sliced on one core or serialized by locks.
 
-Ví dụ: CompletableFuture.supplyAsync(...) trong Java 8 có thể lên lịch một tác vụ để người gọi tiếp tục; việc tác vụ đó chạy song song với tác vụ khác còn phụ thuộc executor, số worker, CPU và mức tải. CompletableFuture không phải lời hứa về tốc độ. Future.get() và CompletableFuture.join() đều là các điểm có thể phải chờ kết quả.
+Example: `CompletableFuture.supplyAsync(...)` in Java 8 can schedule a task so the caller can continue; whether that task runs in parallel with another depends on the executor, worker count, CPUs, and load. `CompletableFuture` is not a speed guarantee. Both `Future.get()` and `CompletableFuture.join()` are points where a thread may have to wait for the result.
 
-Tương tự, hai yêu cầu HTTP được phục vụ xen kẽ là câu chuyện đồng thời; hai phép tính độc lập được chia cho hai nhân là cơ hội song song. Một dịch vụ thực tế thường cần **cả hai**: tổ chức nhiều yêu cầu đang hoạt động và dùng song song có kiểm soát ở những công đoạn phù hợp.
+Likewise, serving two HTTP requests interleaved is concurrency; splitting two independent calculations across two cores is an opportunity for parallelism. A real-world service typically needs **both**: managing many active requests concurrently while applying controlled parallelism to suitable stages.
 
-## 3. Java 8: đồng thời trên một worker bằng chia bước
+## 3. Java 8: Concurrency on One Worker by Splitting Steps
 
-Đoạn sau minh họa cách hai công việc logic cùng tiến triển khi chỉ có một worker. Mỗi bước được đưa vào hàng đợi như một tác vụ riêng; không có hai bước chạy cùng thời điểm. Đây là mô hình đơn giản để nhìn rõ sự xen kẽ, không phải bộ lập lịch có thể tự tạm dừng một phương thức đang chạy.
+The snippet below illustrates how two logical jobs make progress together when only one worker exists. Each step is queued as a separate task; no two steps run simultaneously. This is a simple model to make interleaving visible, not a scheduler preempting a running method on its own.
 
 ~~~java
 import java.util.Arrays;
@@ -65,14 +65,14 @@ public class InterleavingDemo {
 
         try {
             List<Future<?>> steps = Arrays.asList(
-                worker.submit(() -> System.out.println("A: bước 1")),
-                worker.submit(() -> System.out.println("B: bước 1")),
-                worker.submit(() -> System.out.println("A: bước 2")),
-                worker.submit(() -> System.out.println("B: bước 2"))
+                worker.submit(() -> System.out.println("A: step 1")),
+                worker.submit(() -> System.out.println("B: step 1")),
+                worker.submit(() -> System.out.println("A: step 2")),
+                worker.submit(() -> System.out.println("B: step 2"))
             );
 
             for (Future<?> step : steps) {
-                step.get(); // Chờ từng bước hoàn thành và nhận lỗi nếu có.
+                step.get(); // Wait for each step to complete and surface any errors.
             }
         } finally {
             worker.shutdown();
@@ -81,29 +81,29 @@ public class InterleavingDemo {
 }
 ~~~
 
-Lưu thành InterleavingDemo.java rồi chạy:
+Save as `InterleavingDemo.java` and run:
 
 ~~~bash
 javac -encoding UTF-8 InterleavingDemo.java
 java InterleavingDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-A: bước 1
-B: bước 1
-A: bước 2
-B: bước 2
+A: step 1
+B: step 1
+A: step 2
+B: step 2
 ~~~
 
-Với newSingleThreadExecutor(), tác vụ đã được chấp nhận sẽ chạy tuần tự theo thứ tự xếp hàng. Hai công việc A/B xen kẽ **vì người lập trình chủ động chia chúng thành bước**. Nếu A được gửi thành một tác vụ dài duy nhất, B sẽ đợi A; việc chỉ tạo ExecutorService không tự biến đoạn mã đồng bộ dài thành quy trình có thể chuyển bước.
+With `newSingleThreadExecutor()`, accepted tasks run sequentially in queued order. Jobs A and B interleave **because the developer explicitly split them into steps**. If A were submitted as a single long task, B would wait for A; merely creating an `ExecutorService` does not turn a long synchronous block into a yieldable workflow.
 
-Bài học quan trọng: đồng thời là một đặc điểm của **tổ chức tiến độ công việc**, không phải cuộc đua tạo càng nhiều luồng càng tốt.
+Key takeaway: concurrency is a property of **structuring work progress**, not a race to spawn as many threads as possible.
 
-## 4. Java 8: tạo cơ hội song song cho công việc CPU độc lập
+## 4. Java 8: Creating Parallelism Opportunities for Independent CPU Work
 
-Khi công việc có thể chia thành các phần độc lập, hai worker cho phép thực hiện các phần đó trên những nhân khác nhau. Ví dụ tính tổng bình phương từ 1 đến 100.000, chia làm hai nửa:
+When work can be divided into independent parts, two workers allow those parts to run on different cores. For example, summing squares from 1 to 100,000 split into two halves:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -132,7 +132,7 @@ public class ParallelWorkDemo {
             long combined = left.get() + right.get();
             long sequential = sumSquares(1L, n);
 
-            System.out.println("Kết quả bằng nhau: " + (combined == sequential));
+            System.out.println("Results match: " + (combined == sequential));
         } finally {
             workers.shutdown();
         }
@@ -140,28 +140,28 @@ public class ParallelWorkDemo {
 }
 ~~~
 
-Lưu thành ParallelWorkDemo.java rồi chạy:
+Save as `ParallelWorkDemo.java` and run:
 
 ~~~bash
 javac -encoding UTF-8 ParallelWorkDemo.java
 java ParallelWorkDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Kết quả bằng nhau: true
+Results match: true
 ~~~
 
-Hai lệnh submit gửi hai phần việc độc lập đến executor có tối đa hai worker; Future.get() chờ mỗi phần trả về hoặc báo lỗi. Chỉ luồng gọi mới cộng hai kết quả, vì vậy không có biến tổng dùng chung để các worker cùng sửa. Ví dụ chứng minh **tính đúng của việc chia và ghép**, không chứng minh đã chạy nhanh hơn: phần việc rất nhỏ có thể tốn nhiều chi phí lập lịch hơn lợi ích thu được, và số nhân/mức tải ảnh hưởng đến tốc độ thực tế. Muốn so sánh hiệu năng, cần đo có làm nóng JVM, nhiều lần chạy, cùng dữ liệu, và nên dùng công cụ như JMH cho phép đo vi mô.
+The two `submit` calls send two independent pieces of work to an executor with up to two workers; `Future.get()` waits for each half to return or fail. Only the calling thread adds the two results, so there is no shared sum variable mutated by workers. This example proves **correctness of splitting and combining**, not that it ran faster: tiny workloads can incur more scheduling overhead than benefit, and core count/system load affects actual speed. To compare performance, measure with JVM warmup, multiple iterations, identical datasets, and preferably a microbenchmarking tool like JMH.
 
-Một phép thử dùng Thread.sleep(...) chỉ đo khả năng các khoảng chờ chồng lấn, **không phải** bằng chứng rằng CPU xử lý phép tính nhanh gấp đôi.
+A test using `Thread.sleep(...)` measures only overlapping wait times, **not** proof that the CPU computes twice as fast.
 
-## 5. Đúng kết quả trước, rồi mới tối ưu
+## 5. Correctness First, Optimization Second
 
-Khi nhiều luồng cùng truy cập dữ liệu, đồng thời có thể dẫn tới **race condition**: kết quả phụ thuộc thứ tự các thao tác. Chẳng hạn biểu thức counter++ gồm đọc, cộng, ghi; hai luồng có thể cùng đọc một giá trị và làm mất lượt tăng. Khai báo volatile giúp vấn đề nhìn thấy cập nhật trong những tình huống phù hợp, nhưng **không biến counter++ thành thao tác nguyên tử**.
+When multiple threads access shared data, concurrency can introduce a **race condition**: results depend on operation ordering. For example, `counter++` involves reading, incrementing, and writing; two threads can read the same value and lose an increment. Declaring `volatile` ensures update visibility in appropriate situations, but **does not make `counter++` atomic**.
 
-Ví dụ dùng AtomicInteger để đếm an toàn:
+Example using `AtomicInteger` for safe counting:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -185,7 +185,7 @@ public class SafeCounterDemo {
             Future<?> second = workers.submit(increment);
             first.get();
             second.get();
-            System.out.println("Tổng lượt tăng: " + counter.get());
+            System.out.println("Total increments: " + counter.get());
         } finally {
             workers.shutdown();
         }
@@ -193,61 +193,61 @@ public class SafeCounterDemo {
 }
 ~~~
 
-Lưu thành SafeCounterDemo.java rồi chạy:
+Save as `SafeCounterDemo.java` and run:
 
 ~~~bash
 javac -encoding UTF-8 SafeCounterDemo.java
 java SafeCounterDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Tổng lượt tăng: 200000
+Total increments: 200000
 ~~~
 
-Cả hai worker cùng dùng counter, nhưng incrementAndGet() cập nhật nguyên tử. Future.get() vừa báo lỗi của tác vụ (nếu có) vừa tạo quan hệ đảm bảo nhìn thấy kết quả đã hoàn thành theo quy tắc bộ nhớ của java.util.concurrent. Ngược lại, thay incrementAndGet() bằng thao tác đọc rồi ghi thông thường có thể làm mất lượt tăng; không nên viết bài kiểm tra kỳ vọng một con số sai cụ thể vì lịch chạy thay đổi.
+Both workers share `counter`, and `incrementAndGet()` updates it atomically. `Future.get()` both surfaces task exceptions (if any) and establishes a happens-before relationship ensuring visibility of completed work under `java.util.concurrent` memory rules. Conversely, replacing `incrementAndGet()` with a regular read-then-write can lose increments; do not write tests expecting a specific wrong number because scheduling varies.
 
-Khi thiết kế, ưu tiên **không chia sẻ trạng thái có thể thay đổi**: chia dữ liệu đầu vào, mỗi worker tạo kết quả riêng rồi ghép ở một điểm xác định. Nếu cần chia sẻ, dùng cấu trúc phù hợp như AtomicInteger, ConcurrentHashMap, synchronized hoặc Lock theo đúng thao tác cần bảo vệ. Các công cụ này bảo đảm tính đúng khi dùng đúng cách nhưng bản thân chúng không làm ứng dụng nhanh hơn.
+When designing, prefer **not sharing mutable state**: partition input data, let each worker produce its own result, and combine at a well-defined point. When sharing is necessary, use appropriate constructs like `AtomicInteger`, `ConcurrentHashMap`, `synchronized`, or `Lock` scoped to the exact operations needing protection. These tools ensure correctness when used properly, though by themselves they do not make an application faster.
 
-Một số rủi ro còn lại: hai tác vụ giữ khóa theo thứ tự ngược nhau có thể gây deadlock; quá nhiều worker tranh CPU làm tăng chuyển ngữ cảnh; nhiều tác vụ chờ I/O trên pool nhỏ có thể gây nghẽn; và phụ thuộc dữ liệu giữa các phần có thể khiến song song khó đem lại lợi ích.
+Remaining risks: two tasks acquiring locks in opposite order can cause deadlock; too many CPU-bound workers increase context switching; many I/O-blocking tasks on a small pool cause starvation; and data dependencies between parts can prevent parallelism from paying off.
 
-## 6. Chọn công cụ theo loại công việc
+## 6. Choosing Tools by Workload Type
 
-**Công việc thiên về CPU** (nén, tính toán, xử lý dữ liệu độc lập): xem có thể tách khối dữ liệu thành nhiều phần không; dùng một số worker phù hợp năng lực CPU, hạn chế chia sẻ dữ liệu và đo tốc độ sau khi xác minh kết quả. ExecutorService, ForkJoinPool và các phép toán song song trên stream là những công cụ khả dụng trong Java 8. Không nên mặc định rằng parallelStream() luôn tốt hơn stream(): với dữ liệu ít, thao tác nhẹ, nguồn khó tách hoặc phép xử lý có trạng thái chia sẻ, chi phí phối hợp có thể cao hơn lợi ích.
+**CPU-bound work** (compression, computation, independent data processing): check whether the dataset can be partitioned; use a worker count suited to CPU capacity, minimize shared data, and benchmark speed only after verifying correctness. `ExecutorService`, `ForkJoinPool`, and parallel stream operations are available in Java 8. Never assume `parallelStream()` always beats `stream()`: for small data, lightweight operations, poorly splittable sources, or stateful processing, coordination costs can outweigh gains.
 
-**Công việc thiên về I/O** (gọi mạng, đọc dữ liệu, chờ dịch vụ khác): trọng tâm thường là phục vụ thêm các yêu cầu trong lúc một số yêu cầu đang chờ. Java 8 có ExecutorService, CompletableFuture và các API I/O bất đồng bộ theo từng trường hợp. Dùng pool có giới hạn, timeout, cơ chế giới hạn lượng công việc chờ và xử lý lỗi rõ ràng; mở thật nhiều luồng không tự giải quyết nghẽn ở cơ sở dữ liệu hoặc dịch vụ bên ngoài.
+**I/O-bound work** (network calls, reading data, waiting on external services): the goal is usually serving more requests while others are waiting. Java 8 provides `ExecutorService`, `CompletableFuture`, and case-specific async I/O APIs. Use bounded pools, timeouts, backpressure/queue limits, and explicit error handling; spawning huge numbers of threads will not fix bottlenecks in a database or downstream service.
 
-**Chuỗi tác vụ phụ thuộc nhau**: nếu B cần kết quả của A, phần phụ thuộc đó phải chờ; thêm worker không khiến B có dữ liệu sớm hơn. Với CompletableFuture, các phép như thenApply nối bước xử lý kết quả; thenCombine kết hợp các kết quả độc lập. Cần phân biệt biến thể *Async với biến thể không có Async, và chú ý executor đang được sử dụng. Đừng gọi get()/join() quá sớm rồi vô tình chặn luồng gọi ở ngay điểm vừa tạo tác vụ.
+**Dependent task chains**: if B needs A's result, that dependency must wait; adding workers will not produce B's input sooner. With `CompletableFuture`, methods like `thenApply` chain result processing; `thenCombine` merges independent results. Distinguish `*Async` variants from non-Async ones, and pay attention to which executor is used. Do not call `get()`/`join()` prematurely and accidentally block the caller right where the task was created.
 
-**Lưu ý về môi trường Java hiện nay:** Java 8 là bối cảnh của ví dụ, còn các nguyên lý trên vẫn áp dụng cho JDK mới. Virtual threads trên Java 21+ là một lựa chọn hiện đại cho nhiều tác vụ chờ I/O, nhưng không tự tạo thêm nhân CPU và không biến tác vụ CPU thành nhanh hơn; chúng không phải API của Java 8. Khi làm việc trên phiên bản JVM mới, đánh giá công cụ phù hợp với phiên bản đang triển khai, thay vì mặc định mọi bài toán phải dùng thread pool truyền thống.
+**Note on modern Java environments:** Java 8 is the context of these examples, while the principles still apply to newer JDKs. Virtual threads in Java 21+ offer a modern option for high-concurrency I/O-waiting tasks, yet they do not create extra CPU cores or speed up CPU-bound code; nor are they a Java 8 API. On newer JVMs, evaluate tools suited to your deployment version instead of assuming every problem needs a traditional thread pool.
 
-## 7. Những ngộ nhận cần tránh
+## 7. Misconceptions to Avoid
 
-1. **“Có hai thread nghĩa là có song song.”** Không chắc: máy có thể chỉ cho chúng xen kẽ, hoặc một luồng đang đợi khóa/I/O.
-2. **“Đồng thời nghĩa là cùng một thời điểm.”** Trong lập trình, các khoảng tiến triển có thể chồng lấn mà các bước thực thi vẫn lần lượt.
-3. **“Bất đồng bộ nghĩa là không chặn và chạy trên nhân khác.”** Đây là những tính chất độc lập; phải kiểm tra API và executor cụ thể.
-4. **“Càng nhiều thread càng nhanh.”** Nhiều luồng làm tăng chi phí, tranh chấp và áp lực bộ nhớ; số worker phù hợp phụ thuộc CPU, I/O và giới hạn hệ thống.
-5. **“Dùng parallelStream() sẽ an toàn với mọi thao tác.”** Side effect lên ArrayList, HashMap hoặc biến tích lũy dùng chung có thể không an toàn; ưu tiên phép biến đổi không trạng thái và collector phù hợp.
-6. **“volatile giải quyết mọi race condition.”** volatile không làm chuỗi đọc–sửa–ghi thành nguyên tử.
-7. **“Chạy nhanh một lần là đủ chứng minh.”** Kết quả phụ thuộc JIT, GC, cỡ dữ liệu, máy và tác vụ nền; phải xác nhận kết quả đúng trước khi đo.
-8. **“Future.get() chỉ lấy giá trị.”** Lời gọi có thể chặn, ném ngoại lệ và là điểm đồng bộ hóa; vị trí gọi ảnh hưởng khả năng các tác vụ chồng lấn.
+1. **"Two threads mean parallelism."** Not necessarily: the machine may interleave them, or one thread may be waiting on a lock or I/O.
+2. **"Concurrent means simultaneous."** In programming, progress windows can overlap while execution steps remain sequential.
+3. **"Asynchronous means non-blocking and running on another core."** These are independent properties; inspect the specific API and executor.
+4. **"More threads mean faster execution."** Extra threads increase overhead, contention, and memory pressure; proper worker sizing depends on CPU, I/O, and system limits.
+5. **"`parallelStream()` is safe for any operation."** Side effects on `ArrayList`, `HashMap`, or shared accumulators can be unsafe; prefer stateless transformations and proper collectors.
+6. **"`volatile` solves all race conditions."** `volatile` does not make read–modify–write sequences atomic.
+7. **"One fast run proves speedup."** Measurements depend on JIT, GC, data size, hardware, and background tasks; verify correctness before benchmarking.
+8. **"`Future.get()` just retrieves a value."** The call can block, throw exceptions, and act as a synchronization barrier; where you call it affects task overlap.
 
-## 8. Tình huống thực hành và tự kiểm tra
+## 8. Practice Scenarios and Self-Check
 
-**Tình huống A.** Một ứng dụng trên một nhân CPU nhận hai yêu cầu. Khi yêu cầu thứ nhất chờ mạng, ứng dụng xử lý yêu cầu thứ hai. Đây là biểu hiện của **đồng thời**; không đủ bằng chứng để khẳng định hai đoạn CPU chạy song song.
+**Scenario A.** An application on a single CPU core receives two requests. While the first waits on the network, the application processes the second. This demonstrates **concurrency**; there is not enough evidence to claim two CPU segments run in parallel.
 
-**Tình huống B.** Một phép tính chia được thành hai nửa hoàn toàn độc lập, chạy trên hai nhân CPU, kết quả ghép lại giống cách tính tuần tự. Đây là ứng dụng **song song**; mức tăng tốc thực tế còn phụ thuộc tỷ lệ công việc không thể chia và chi phí phối hợp.
+**Scenario B.** A calculation splits into two completely independent halves, runs on two CPU cores, and combines into the exact sequential result. This applies **parallelism**; actual speedup still depends on the non-divisible fraction and coordination overhead.
 
-**Tình huống C.** Một tác vụ thêm phần tử vào ArrayList trong lúc tác vụ khác đọc hoặc sửa chính danh sách ấy mà không phối hợp. Dù hệ thống có nhiều nhân hay một nhân, vẫn có nguy cơ sai kết quả do chia sẻ trạng thái.
+**Scenario C.** One task appends elements to an `ArrayList` while another reads or modifies the same list without coordination. Whether the system has one core or many, incorrect results can occur due to unsynchronized shared state.
 
-**Tự thực hành:**
-1. Trong InterleavingDemo, thay thứ tự gửi các bước thành A1, A2, B1, B2. Quan sát việc đổi lịch xen kẽ mà số worker không đổi. Sau đó thử gom A1 và A2 thành một tác vụ và giải thích vì sao worker không tự chuyển sang B giữa hai lệnh.
-2. Trong ParallelWorkDemo, thay n bằng một giá trị lớn hơn nhưng vẫn không làm tổng bình phương vượt phạm vi long. So sánh cách chia 1, 2 và nhiều phần; bảo đảm kết quả bằng phiên bản tuần tự rồi mới đo.
-3. Trong SafeCounterDemo, giải thích vì sao hai lần gọi get() trước khi đọc counter giúp kiểm tra tổng hoàn tất, và vì sao AtomicInteger cần thiết khi cùng cập nhật một biến.
+**Hands-on practice:**
+1. In `InterleavingDemo`, change the submission order to A1, A2, B1, B2. Observe how interleaving changes with the same single worker. Then try combining A1 and A2 into one task and explain why the worker does not switch to B between the two statements.
+2. In `ParallelWorkDemo`, increase `n` to a larger value that still keeps the sum of squares within `long` range. Compare splitting into 1, 2, and more parts; verify results match the sequential version before measuring.
+3. In `SafeCounterDemo`, explain why calling `get()` on both futures before reading `counter` verifies completion of the total, and why `AtomicInteger` is required when updating one variable concurrently.
 
-**Câu hỏi ôn tập:** Một hệ thống một nhân CPU có thể đồng thời không? **Có**, bằng cách chia thời gian hoặc xen kẽ các bước. Hai Future đang chờ có chứng minh hai CPU xử lý song song không? **Không**. Tăng số luồng có làm một truy vấn cơ sở dữ liệu đơn lẻ nhanh hơn không? **Không mặc nhiên**; nút thắt có thể nằm tại truy vấn hoặc máy chủ cơ sở dữ liệu.
+**Review questions:** Can a single-core CPU system be concurrent? **Yes**, by time-slicing or interleaving steps. Do two pending `Future`s prove two CPUs are running in parallel? **No**. Does increasing thread count make a single database query faster? **Not by default**; the bottleneck may be the query or the database server.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Đồng thời = quản lý nhiều công việc đang tiến triển. Song song = thực thi nhiều phần việc thực sự cùng lúc.** Đồng thời giúp tổ chức và đáp ứng; song song có thể tăng năng lực tính toán. Trong Java, hãy xác định công việc phụ thuộc hay độc lập, thiên CPU hay I/O, có chia sẻ dữ liệu hay không, rồi chọn executor/công cụ phù hợp và kiểm tra tính đúng trước khi đo hiệu năng.
+**Concurrency = managing multiple tasks in progress. Parallelism = executing multiple tasks genuinely at the same time.** Concurrency aids organization and responsiveness; parallelism can increase compute throughput. In Java, identify whether work is dependent or independent, CPU-bound or I/O-bound, and whether state is shared—then pick the appropriate executor/tool and verify correctness before benchmarking performance.

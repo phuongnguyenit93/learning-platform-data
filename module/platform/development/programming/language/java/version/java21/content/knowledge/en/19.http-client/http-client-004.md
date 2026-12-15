@@ -1,38 +1,38 @@
-# shutdown, shutdownNow, awaitTermination và isTerminated
+# `shutdown`, `shutdownNow`, `awaitTermination`, and `isTerminated`
 
-Từ Java 21, `java.net.http.HttpClient` có các phương thức quản lý vòng đời gồm `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)`, `isTerminated()` và `close()`. Các API này cho phép ứng dụng chủ động ngừng nhận request mới, chờ những exchange đã gửi hoàn tất hoặc yêu cầu dừng sớm khi cần kết thúc ứng dụng.
+Starting in Java 21, `java.net.http.HttpClient` provides lifecycle management methods including `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)`, `isTerminated()`, and `close()`. These APIs let an application actively stop accepting new requests, wait for already-submitted exchanges to complete, or request an early stop when the application needs to terminate.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), cần quản lý vòng đời `HttpClient` ở cấp thành phần hoặc ứng dụng. Một client thường được tái sử dụng cho nhiều request để chia sẻ cấu hình và kết nối. Vì vậy, không gọi shutdown sau mỗi request; chỉ đóng client khi thành phần sở hữu nó kết thúc hoạt động.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), manage the `HttpClient` lifecycle at the component or application level. A single client is typically reused across many requests to share configuration and connections. Therefore, do not call shutdown after every request; only close the client when the component that owns it stops operating.
 
-## Vì sao HttpClient cần lifecycle API?
+## Why Does HttpClient Need a Lifecycle API?
 
-`HttpClient` có thể quản lý tài nguyên và công việc nền để thực hiện HTTP exchange, bao gồm xử lý request bất đồng bộ, quản lý kết nối và các tác vụ nội bộ. Trước Java 21, API công khai tập trung vào cấu hình client và gửi request; Java 21 bổ sung các thao tác vòng đời để ứng dụng có thể chủ động kết thúc việc sử dụng client.
+`HttpClient` can manage resources and background work to perform HTTP exchanges, including asynchronous request handling, connection management, and internal tasks. Before Java 21, the public API focused on configuring the client and sending requests; Java 21 added lifecycle operations so applications can proactively end their use of a client.
 
-Các trường hợp thường cần shutdown client:
+Common scenarios requiring client shutdown:
 
-- Ứng dụng đang tắt và không muốn nhận thêm request mới.
-- Một service hoặc component bị tháo khỏi hệ thống, cần chờ các HTTP exchange đã bắt đầu hoàn tất.
-- Một tác vụ triển khai hoặc bảo trì cần giới hạn thời gian chờ client dừng.
-- Ứng dụng cần yêu cầu dừng sớm các exchange còn hoạt động khi đã hết thời gian graceful shutdown.
+- The application is shutting down and does not want to accept any more new requests.
+- A service or component is being taken out of service and needs to wait for already-started HTTP exchanges to complete.
+- A deployment or maintenance task needs to bound how long it waits for the client to stop.
+- The application needs to request an early stop for active exchanges when the graceful shutdown period has expired.
 
-`HttpClient` được thiết kế để dùng lại cho nhiều request. Tạo một client mới cho từng request làm mất lợi ích tái sử dụng cấu hình và kết nối, đồng thời khiến ứng dụng phải quản lý nhiều vòng đời client hơn mức cần thiết.
+`HttpClient` is designed to be reused across multiple requests. Creating a new client for every request forfeits configuration and connection reuse, and forces the application to manage more client lifecycles than necessary.
 
-## Phân biệt bốn phương thức chính
+## Distinguishing the Four Main Methods
 
-| Phương thức | Ý nghĩa | Có chờ đến khi kết thúc không? |
+| Method | Meaning | Does it wait until completion? |
 | --- | --- | --- |
-| `shutdown()` | Bắt đầu shutdown có trật tự; request đã được gửi có cơ hội hoàn tất, request mới không được chấp nhận | Không; phương thức khởi tạo quá trình shutdown |
-| `shutdownNow()` | Yêu cầu dừng ngay việc xử lý, gồm cố gắng dừng exchange đang hoạt động và ngừng xử lý công việc đang chờ | Không bảo đảm mọi exchange đang chạy dừng ngay |
-| `awaitTermination(Duration)` | Chờ tối đa thời lượng chỉ định để client kết thúc sau khi đã shutdown | Có, trong giới hạn thời gian |
-| `isTerminated()` | Kiểm tra client đã hoàn tất shutdown và mọi hoạt động liên quan đã kết thúc hay chưa | Không; chỉ kiểm tra trạng thái hiện tại |
+| `shutdown()` | Begins an orderly shutdown; already-submitted requests have a chance to complete, new requests are not accepted | No; the method initiates the shutdown process |
+| `shutdownNow()` | Requests an immediate stop of processing, including trying to stop active exchanges and ceasing to process pending work | Does not guarantee all running exchanges stop immediately |
+| `awaitTermination(Duration)` | Waits up to the specified duration for the client to terminate after shutdown | Yes, within the time limit |
+| `isTerminated()` | Checks whether the client has completed shutdown and all associated operations have finished | No; only checks current state |
 
-`shutdown()` phù hợp cho đường tắt ứng dụng bình thường. `shutdownNow()` là biện pháp mạnh hơn khi cần kết thúc nhanh, nhưng vẫn là yêu cầu best-effort đối với các hoạt động đang thực thi. `awaitTermination()` dùng để chờ có giới hạn; `isTerminated()` dùng để quan sát trạng thái.
+`shutdown()` is appropriate for normal application shutdown paths. `shutdownNow()` is a stronger measure when a fast exit is required, though it remains a best-effort request for executing operations. `awaitTermination()` is used for bounded waiting; `isTerminated()` is used to observe status.
 
-## shutdown: ngừng nhận request mới và cho request đã gửi hoàn tất
+## `shutdown`: Stop Accepting New Requests and Let Submitted Requests Complete
 
-`shutdown()` bắt đầu quá trình shutdown có trật tự. Những request đã được gửi tới client trước khi shutdown được phép hoàn tất, còn request mới sẽ không được chấp nhận. Phương thức này không chờ tất cả exchange kết thúc; ứng dụng có thể tiếp tục bằng `awaitTermination()`.
+`shutdown()` starts the orderly shutdown process. Requests already submitted to the client before shutdown are allowed to finish, while new requests are not accepted. This method does not wait for all exchanges to end; the application can follow up with `awaitTermination()`.
 
-Ví dụ, một thành phần gửi request bất đồng bộ và sau đó bắt đầu đóng client:
+For example, a component sends an asynchronous request and then begins closing the client:
 
 ```java
 import java.net.URI;
@@ -64,27 +64,27 @@ public class GracefulHttpShutdown {
             }
         });
 
-        // Không gửi request mới sau điểm này.
+        // Do not send new requests after this point.
         client.shutdown();
 
         if (client.awaitTermination(Duration.ofSeconds(10))) {
-            System.out.println("HTTP client đã kết thúc");
+            System.out.println("HTTP client has terminated");
         } else {
-            System.out.println("Client vẫn còn hoạt động sau thời hạn chờ");
+            System.out.println("Client still has active operations after wait timeout");
         }
     }
 }
 ```
 
-Request được gửi trước `shutdown()`, vì vậy nó thuộc nhóm hoạt động đã được submit và được phép hoàn tất. `awaitTermination()` chờ client kết thúc trong tối đa 10 giây. Ví dụ minh họa vòng đời; trong ứng dụng thật, nên đăng ký xử lý kết quả của `CompletableFuture` ngay khi gửi request, đồng thời xử lý lỗi hoặc cancellation thay vì phụ thuộc vào một callback được đăng ký sau khi client đã kết thúc.
+The request was submitted before `shutdown()`, so it belongs to the set of already-submitted operations and is allowed to complete. `awaitTermination()` waits up to 10 seconds for the client to terminate. This example illustrates the lifecycle; in a real application, register `CompletableFuture` result handling as soon as the request is submitted, and handle errors or cancellation rather than relying on a callback registered after the client has terminated.
 
-Sau khi shutdown bắt đầu, không dùng client để gửi request mới. Hãy đảm bảo tầng nhận request của ứng dụng đã ngừng tạo công việc mới trước khi gọi shutdown, tránh cuộc đua giữa request mới và quá trình đóng client.
+Once shutdown starts, do not use the client to send new requests. Ensure the application's request-receiving layer has stopped generating new work before calling shutdown, avoiding races between new requests and client closing.
 
-## shutdownNow: yêu cầu dừng sớm
+## `shutdownNow`: Requesting an Early Stop
 
-`shutdownNow()` yêu cầu client dừng việc xử lý ngay khi có thể. Client cố gắng dừng các exchange đang hoạt động và ngừng xử lý các exchange đang chờ. Đây là yêu cầu best-effort; phương thức không đảm bảo mọi thao tác mạng hoặc xử lý ở phía server bị chấm dứt tức thời.
+`shutdownNow()` asks the client to stop processing as soon as possible. The client attempts to stop active exchanges and stops processing pending exchanges. This is a best-effort request; the method does not guarantee that every network operation or server-side processing ends immediately.
 
-Ví dụ, ứng dụng đã hết thời gian graceful shutdown và cần yêu cầu dừng sớm:
+For example, the application's graceful shutdown time has expired and it needs to request an early stop:
 
 ```java
 client.shutdown();
@@ -94,19 +94,19 @@ if (!client.awaitTermination(Duration.ofSeconds(10))) {
 }
 ```
 
-Không nên gọi `shutdownNow()` ngay khi bắt đầu đóng ứng dụng nếu vẫn còn request cần hoàn tất, chẳng hạn thao tác ghi dữ liệu hoặc gửi callback cuối cùng. Hãy xác định request nào có thể bị hủy, request nào cần hoàn tất và hậu quả nghiệp vụ nếu client dừng giữa chừng.
+Do not call `shutdownNow()` immediately at the start of application shutdown if there are still requests that need to finish, such as writing data or sending a final callback. Identify which requests can be canceled, which must complete, and the business consequences if the client stops mid-flight.
 
-`shutdownNow()` cũng không thể thu hồi một request mà server đã nhận và thực hiện xong. Việc client hủy exchange ở phía local không đồng nghĩa server rollback side effect. Với request có tác động như thanh toán hoặc tạo đơn hàng, cần thiết kế idempotency key, trạng thái xử lý và cơ chế đối soát phù hợp.
+`shutdownNow()` also cannot retract a request that the server has already received and finished executing. Canceling an exchange locally on the client does not mean the server rolls back side effects. For requests with side effects such as payments or order creation, design appropriate idempotency keys, processing states, and reconciliation mechanisms.
 
-## awaitTermination(Duration): chờ với thời hạn rõ ràng
+## `awaitTermination(Duration)`: Waiting with an Explicit Deadline
 
-`awaitTermination(Duration)` chặn thread gọi cho đến khi một trong các điều kiện xảy ra:
+`awaitTermination(Duration)` blocks the calling thread until one of the following conditions occurs:
 
-- Client đã kết thúc sau yêu cầu shutdown.
-- Hết thời lượng chờ được truyền vào.
-- Thread đang chờ bị interrupt.
+- The client has terminated after a shutdown request.
+- The supplied wait duration elapses.
+- The waiting thread is interrupted.
 
-Phương thức trả về `true` nếu client đã terminated, `false` nếu hết thời gian chờ trước khi client kết thúc và ném `InterruptedException` nếu thread gọi bị interrupt.
+The method returns `true` if the client has terminated, `false` if the wait timed out before the client finished, and throws `InterruptedException` if the calling thread is interrupted.
 
 ```java
 import java.net.http.HttpClient;
@@ -122,13 +122,13 @@ static boolean waitForClient(HttpClient client) {
 }
 ```
 
-Đoạn code trên giả định `shutdown()` hoặc `shutdownNow()` đã được gọi trước đó. Nếu thread chờ bị interrupt, khôi phục interrupt status để tầng gọi cao hơn vẫn nhận biết yêu cầu dừng. Tùy chính sách ứng dụng, tầng gọi có thể tiếp tục yêu cầu `shutdownNow()` hoặc ghi nhận quá trình shutdown bị gián đoạn.
+The code above assumes `shutdown()` or `shutdownNow()` was called earlier. If the waiting thread is interrupted, restore the interrupt status so higher calling layers still recognize the stop request. Depending on application policy, the caller can then request `shutdownNow()` or record that shutdown was interrupted.
 
-Thời hạn chờ nên phù hợp với ngân sách tắt ứng dụng. Không dùng một thời gian chờ vô hạn trong hook shutdown hoặc luồng điều phối nếu nền tảng triển khai yêu cầu tiến trình phải dừng trong một khoảng thời gian xác định.
+The wait duration should fit the application's shutdown budget. Do not use an unbounded wait inside a shutdown hook or orchestration flow if the deployment platform requires the process to exit within a fixed time window.
 
-## isTerminated: kiểm tra client đã kết thúc hoàn toàn
+## `isTerminated`: Checking Whether the Client Has Completely Terminated
 
-`isTerminated()` trả về `true` khi client đã được shutdown và tất cả hoạt động liên quan đã kết thúc. Phương thức không chờ và không khởi tạo shutdown.
+`isTerminated()` returns `true` when the client has been shut down and all related operations have finished. This method does not wait and does not initiate shutdown.
 
 ```java
 import java.net.http.HttpClient;
@@ -139,30 +139,30 @@ static void waitUntilTerminated(HttpClient client) throws InterruptedException {
 
     while (!client.isTerminated()) {
         if (!client.awaitTermination(Duration.ofSeconds(1))) {
-            System.out.println("Đang chờ các HTTP exchange hoàn tất...");
+            System.out.println("Waiting for HTTP exchanges to complete...");
         }
     }
 
-    System.out.println("Client đã terminated");
+    System.out.println("Client has terminated");
 }
 ```
 
-Trong ứng dụng thực tế, thường nên dùng một lần `awaitTermination()` với deadline tổng thể thay vì lặp vô hạn. `isTerminated()` phù hợp để kiểm tra trạng thái trong health/diagnostic hoặc sau khi đã chờ.
+In real applications, it is usually better to make a single `awaitTermination()` call with an overall deadline rather than looping indefinitely. `isTerminated()` is suitable for checking status in health/diagnostic endpoints or after waiting has finished.
 
-`isTerminated()` chỉ có ý nghĩa kết thúc sau một yêu cầu shutdown. Một client đang hoạt động bình thường không được xem là terminated chỉ vì tạm thời không có request nào.
+`isTerminated()` indicates completion only after a shutdown request. A normally running client is not considered terminated simply because it temporarily has no requests.
 
-## Quy trình graceful shutdown có deadline
+## Graceful Shutdown Procedure with a Deadline
 
-Một trình tự thường dùng khi ứng dụng dừng:
+A commonly used sequence during application shutdown:
 
-1. Ngừng nhận công việc mới ở tầng server hoặc component gọi HTTP.
-2. Gọi `client.shutdown()` để ngừng nhận request mới và cho exchange đã gửi cơ hội hoàn tất.
-3. Gọi `awaitTermination(gracePeriod)` để chờ trong thời hạn graceful shutdown.
-4. Nếu hết thời hạn mà client chưa terminated, gọi `client.shutdownNow()` để yêu cầu dừng sớm.
-5. Có thể chờ thêm một khoảng ngắn bằng `awaitTermination(forcePeriod)` và ghi nhận nếu client vẫn chưa kết thúc.
-6. Kiểm tra `isTerminated()` để xác nhận trạng thái cuối cùng.
+1. Stop accepting new work at the server or HTTP-calling component layer.
+2. Call `client.shutdown()` to stop accepting new requests and give already-submitted exchanges a chance to complete.
+3. Call `awaitTermination(gracePeriod)` to wait within the graceful shutdown deadline.
+4. If the deadline expires and the client has not terminated, call `client.shutdownNow()` to request an early stop.
+5. Optionally wait a short additional period with `awaitTermination(forcePeriod)` and log if the client still has not finished.
+6. Check `isTerminated()` to confirm the final status.
 
-Ví dụ đóng client với hai khoảng thời gian:
+Example closing a client with two time windows:
 
 ```java
 import java.net.http.HttpClient;
@@ -176,7 +176,7 @@ static void stopClient(HttpClient client) {
             client.shutdownNow();
 
             if (!client.awaitTermination(Duration.ofSeconds(5))) {
-                System.err.println("HttpClient chưa terminated sau shutdownNow");
+                System.err.println("HttpClient has not terminated after shutdownNow");
             }
         }
     } catch (InterruptedException e) {
@@ -185,16 +185,16 @@ static void stopClient(HttpClient client) {
     }
 
     if (client.isTerminated()) {
-        System.out.println("HttpClient đã dừng hoàn toàn");
+        System.out.println("HttpClient has stopped completely");
     }
 }
 ```
 
-Hàm này minh họa chính sách: chờ 20 giây để hoàn tất bình thường, sau đó yêu cầu dừng ngay và chờ thêm tối đa 5 giây. Nếu thread điều phối bị interrupt, nó yêu cầu `shutdownNow()` và khôi phục interrupt status. Ứng dụng cần quyết định cách báo lỗi hoặc tiếp tục shutdown nếu client vẫn chưa terminated sau thời hạn cuối.
+This function illustrates the policy: wait 20 seconds for normal completion, then request an immediate stop and wait up to 5 more seconds. If the coordinating thread is interrupted, it requests `shutdownNow()` and restores the interrupt status. The application needs to decide how to report an error or proceed with shutdown if the client has still not terminated after the final deadline.
 
-## close và try-with-resources
+## `close` and try-with-resources
 
-Trong Java 21, `HttpClient` triển khai `AutoCloseable`. Có thể dùng `close()` hoặc try-with-resources khi phạm vi sở hữu client có ranh giới rõ ràng. `close()` thực hiện shutdown có trật tự và chờ các hoạt động hoàn tất; do đó, việc đóng client có thể chặn thread gọi.
+In Java 21, `HttpClient` implements `AutoCloseable`. You can use `close()` or try-with-resources when the client ownership scope has clear boundaries. `close()` performs an orderly shutdown and waits for operations to complete; therefore, closing the client can block the calling thread.
 
 ```java
 import java.net.URI;
@@ -219,38 +219,38 @@ public class ShortLivedClient {
 }
 ```
 
-Ví dụ này phù hợp khi client chỉ được dùng trong phạm vi tác vụ và request hoàn tất trước khi thoát block. Với client dùng chung trong toàn ứng dụng, không đặt nó trong try-with-resources của từng request; hãy để thành phần sở hữu client đóng nó khi thành phần đó dừng.
+This example fits when the client is used only within the scope of a task and the request completes before exiting the block. For a client shared across the whole application, do not place it in a per-request try-with-resources block; let the component owning the client close it when that component stops.
 
-Nếu cần kiểm soát deadline shutdown rõ ràng hoặc muốn xử lý riêng trường hợp graceful shutdown không hoàn tất, gọi `shutdown()`, `awaitTermination()` và `shutdownNow()` tường minh sẽ phù hợp hơn việc chỉ dựa vào `close()`.
+If you need explicit shutdown deadline control or want to handle the case where graceful shutdown does not finish separately, calling `shutdown()`, `awaitTermination()`, and `shutdownNow()` explicitly is more appropriate than relying solely on `close()`.
 
-## Phân biệt HttpClient lifecycle với ExecutorService lifecycle
+## Distinguishing `HttpClient` Lifecycle from `ExecutorService` Lifecycle
 
-Tên các phương thức của `HttpClient` khá giống `ExecutorService`, nhưng hai API quản lý hai loại tài nguyên khác nhau:
+`HttpClient`'s method names closely resemble `ExecutorService`'s, but the two APIs manage two different kinds of resources:
 
-| Nội dung | `HttpClient` | `ExecutorService` |
+| Aspect | `HttpClient` | `ExecutorService` |
 | --- | --- | --- |
-| Đối tượng được quản lý | HTTP client và các exchange do client quản lý | Executor và các task được submit |
-| `shutdown()` | Ngừng nhận request mới, cho request đã gửi cơ hội hoàn tất | Ngừng nhận task mới, cho task đã submit tiếp tục |
-| `shutdownNow()` | Yêu cầu dừng exchange đang chạy và ngừng xử lý exchange đang chờ | Cố gắng interrupt task đang chạy và trả về task chưa bắt đầu |
-| `awaitTermination()` | Chờ client kết thúc | Chờ executor kết thúc |
-| `isTerminated()` | Kiểm tra toàn bộ hoạt động của client đã kết thúc | Kiểm tra executor và các task đã kết thúc |
+| Managed object | HTTP client and client-managed exchanges | Executor and submitted tasks |
+| `shutdown()` | Stops accepting new requests, lets submitted requests finish | Stops accepting new tasks, lets submitted tasks continue |
+| `shutdownNow()` | Requests stopping running exchanges and stops processing pending exchanges | Attempts to interrupt running tasks and returns unstarted tasks |
+| `awaitTermination()` | Waits for the client to terminate | Waits for the executor to terminate |
+| `isTerminated()` | Checks whether all client operations have finished | Checks whether the executor and all tasks have finished |
 
-Không áp dụng giả định về kiểu trả về hoặc danh sách task của `ExecutorService.shutdownNow()` cho `HttpClient.shutdownNow()`. Hãy đọc đúng API của đối tượng đang quản lý. `HttpClient.shutdownNow()` là phương thức vòng đời của client, không phải cách lấy danh sách các `Runnable` đang chờ trong executor.
+Do not apply assumptions about the return type or task list of `ExecutorService.shutdownNow()` to `HttpClient.shutdownNow()`. Read the API of the object actually being managed. `HttpClient.shutdownNow()` is a client lifecycle method, not a way to retrieve a list of pending `Runnable`s in an executor.
 
-Nếu tạo `HttpClient` bằng builder và cung cấp một executor do ứng dụng sở hữu, hãy quản lý vòng đời executor đó theo hợp đồng sở hữu riêng của ứng dụng. Không giả định shutdown `HttpClient` đồng nghĩa với việc ứng dụng đã đóng mọi executor hoặc tài nguyên khác do ứng dụng tự cung cấp.
+If creating `HttpClient` with a builder and supplying an application-owned executor, manage that executor's lifecycle under the application's own ownership contract. Do not assume shutting down `HttpClient` means the application has closed any executor or other resources provided by the application itself.
 
-## Xử lý request bất đồng bộ trong quá trình shutdown
+## Handling Asynchronous Requests During Shutdown
 
-`sendAsync()` trả về `CompletableFuture` đại diện cho kết quả của một exchange. Future này và trạng thái lifecycle của client có liên quan nhưng không đồng nhất:
+`sendAsync()` returns a `CompletableFuture` representing the result of an exchange. This future and the client's lifecycle state are related but not identical:
 
-- `CompletableFuture` cho biết kết quả của một request cụ thể.
-- `HttpClient.awaitTermination()` chờ toàn bộ hoạt động do client quản lý kết thúc.
-- `shutdown()` không tự động có nghĩa mọi future đã hoàn tất ngay tại thời điểm gọi.
-- `shutdownNow()` có thể khiến exchange đang chạy bị dừng hoặc future hoàn tất bất thường; ứng dụng phải xử lý `CompletionException`, cancellation hoặc lỗi tương ứng.
+- `CompletableFuture` reports the outcome of a single specific request.
+- `HttpClient.awaitTermination()` waits for all operations managed by the client to finish.
+- `shutdown()` does not automatically mean every future has completed at the moment of the call.
+- `shutdownNow()` may cause a running exchange to stop or a future to complete exceptionally; the application must handle `CompletionException`, cancellation, or corresponding errors.
 
-Nên đăng ký xử lý kết quả ngay sau khi gọi `sendAsync()`:
+Register result handling right after calling `sendAsync()`:
 
-Trong ví dụ dưới đây, `logger` là logger do ứng dụng cung cấp.
+In the example below, `logger` is an application-provided logger.
 
 ```java
 CompletableFuture<HttpResponse<String>> future = client.sendAsync(
@@ -258,7 +258,7 @@ CompletableFuture<HttpResponse<String>> future = client.sendAsync(
 
 future.whenComplete((response, error) -> {
     if (error != null) {
-        logger.warn("HTTP exchange không hoàn tất bình thường", error);
+        logger.warn("HTTP exchange did not complete normally", error);
         return;
     }
 
@@ -266,28 +266,28 @@ future.whenComplete((response, error) -> {
 });
 ```
 
-Khi ứng dụng bắt đầu shutdown, các callback vẫn cần xử lý lỗi và cancellation an toàn. Không giả định callback luôn chạy thành công hoặc server đã hoàn tác request nếu client exchange bị hủy.
+When the application begins shutting down, callbacks still need to handle errors and cancellation safely. Do not assume callbacks always succeed or that the server rolled back a request if the client exchange was canceled.
 
-## Những lỗi thiết kế cần tránh
+## Design Mistakes to Avoid
 
-- **Shutdown client sau từng request:** làm mất khả năng tái sử dụng client và khiến các request tiếp theo không thể dùng client đó.
-- **Gọi shutdownNow ngay lập tức:** có thể cắt ngang exchange quan trọng, gây trạng thái nghiệp vụ không rõ ràng.
-- **Không đặt deadline cho awaitTermination:** có thể làm tiến trình dừng kéo dài ngoài ngân sách triển khai.
-- **Nhầm isTerminated với không có request đang chạy:** client chưa shutdown vẫn chưa terminated.
-- **Nhầm HttpClient với ExecutorService:** lifecycle API tương tự tên nhưng quản lý các đối tượng khác nhau.
-- **Bỏ qua interruption:** nếu thread đang chờ awaitTermination bị interrupt, cần xử lý và khôi phục trạng thái theo chính sách của ứng dụng.
-- **Cho rằng hủy HTTP exchange sẽ rollback phía server:** cancellation ở client không đảo ngược side effect đã xảy ra ở hệ thống từ xa.
+- **Shutting down the client after every request:** loses client reuse and prevents subsequent requests from using that client.
+- **Calling `shutdownNow` immediately:** can cut off important exchanges, leaving business state unclear.
+- **Not setting a deadline for `awaitTermination`:** can cause the shutdown process to drag beyond the deployment budget.
+- **Confusing `isTerminated` with having no running requests:** a client that has not been shut down is not terminated.
+- **Confusing `HttpClient` with `ExecutorService`:** the lifecycle APIs have similar names but manage different objects.
+- **Ignoring interruption:** if the thread waiting on `awaitTermination` is interrupted, handle and restore the status according to application policy.
+- **Assuming canceling an HTTP exchange rolls back the server side:** client-side cancellation does not reverse side effects that already occurred on a remote system.
 
-## Quy trình áp dụng trong dự án Java 21
+## Adoption Workflow in a Java 21 Project
 
-1. **Xác định chủ sở hữu HttpClient.** Client thuộc về toàn ứng dụng, một service hay một tác vụ có phạm vi ngắn?
-2. **Tái sử dụng client trong suốt vòng đời sở hữu.** Không tạo và shutdown client cho từng request nếu có thể chia sẻ một client đã cấu hình.
-3. **Ngừng phát sinh request mới.** Đóng cổng tiếp nhận hoặc dừng component gửi request trước khi gọi shutdown.
-4. **Bắt đầu graceful shutdown.** Gọi `shutdown()` để request đã gửi có cơ hội hoàn tất.
-5. **Chờ trong thời hạn.** Dùng `awaitTermination(Duration)` theo ngân sách shutdown của ứng dụng.
-6. **Yêu cầu dừng sớm nếu cần.** Gọi `shutdownNow()` khi hết thời hạn graceful và chấp nhận rủi ro hủy exchange.
-7. **Xác nhận trạng thái.** Dùng `isTerminated()` và log nếu client chưa kết thúc sau thời hạn cuối.
-8. **Xử lý interruption và request async.** Khôi phục interrupt status khi phù hợp, đồng thời xử lý lỗi/cancellation của các `CompletableFuture`.
-9. **Đóng theo vòng đời component.** Dùng `close()`/try-with-resources khi phạm vi sở hữu phù hợp; tránh đóng client dùng chung sau mỗi request.
+1. **Identify the `HttpClient` owner.** Does the client belong to the entire application, a service, or a short-scoped task?
+2. **Reuse the client throughout its ownership lifecycle.** Do not create and shut down a client per request when a configured client can be shared.
+3. **Stop generating new requests.** Close incoming traffic gates or stop request-sending components before calling shutdown.
+4. **Initiate graceful shutdown.** Call `shutdown()` so already-submitted requests have a chance to finish.
+5. **Wait within a deadline.** Use `awaitTermination(Duration)` according to the application's shutdown budget.
+6. **Request an early stop if needed.** Call `shutdownNow()` when the graceful deadline expires and the risk of canceling exchanges is acceptable.
+7. **Confirm status.** Use `isTerminated()` and log if the client has not finished after the final deadline.
+8. **Handle interruption and async requests.** Restore interrupt status when appropriate, and handle errors/cancellation on `CompletableFuture`s.
+9. **Close according to component lifecycle.** Use `close()`/try-with-resources when the ownership scope fits; avoid closing a shared client after every request.
 
-Các lifecycle API của `HttpClient` trong Java 21 giúp ứng dụng kết thúc HTTP client có trật tự và có deadline. `shutdown()` cho request đã gửi cơ hội hoàn tất; `shutdownNow()` yêu cầu dừng sớm; `awaitTermination()` chờ trong thời gian xác định; `isTerminated()` xác nhận trạng thái cuối. Hãy gắn việc shutdown với vòng đời của component sở hữu client và xác định rõ cách xử lý request còn hoạt động khi ứng dụng dừng.
+The `HttpClient` lifecycle APIs in Java 21 help applications terminate HTTP clients in an orderly and bounded manner. `shutdown()` gives submitted requests a chance to complete; `shutdownNow()` requests an early stop; `awaitTermination()` waits for a bounded period; `isTerminated()` confirms the final state. Tie shutdown to the lifecycle of the component owning the client and clearly define how in-flight requests are handled when the application stops.

@@ -1,40 +1,40 @@
-# Kiểm thử quyền truy cập và hỗ trợ của hệ điều hành khi làm việc với liên kết tệp
+# Testing Permissions and OS Support When Working with File Links
 
-**Chủ đề:** Java 7 — Liên kết tệp  
-**Bài học:** Kiểm thử quyền truy cập và hỗ trợ của hệ điều hành  
-**Nền tảng:** Java 17+ và NIO.2 (`java.nio.file`). Những API `Files.createSymbolicLink`, `Files.createLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.isSameFile`, `FileStore` và `LinkOption.NOFOLLOW_LINKS` vẫn là kiến thức áp dụng với Java hiện đại.
+**Topic:** Java 7 — File Links  
+**Lesson:** Testing permissions and OS support  
+**Platform:** Java 17+ and NIO.2 (`java.nio.file`). The APIs `Files.createSymbolicLink`, `Files.createLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.isSameFile`, `FileStore`, and `LinkOption.NOFOLLOW_LINKS` remain applicable in modern Java.
 
-## 1. Vấn đề: API Java tồn tại không có nghĩa OS cho phép thao tác
+## 1. Problem: Having a Java API Does Not Mean the OS Permits the Operation
 
-Ứng dụng có thể viết Java đúng cú pháp và biên dịch sạch nhưng vẫn thất bại khi tạo symbolic link hoặc hard link. Nguyên nhân có thể đến từ **filesystem**, **file provider**, **quyền của tài khoản**, **chính sách của hệ điều hành**, **container/mount**, trạng thái **file đang dùng** hoặc chính dữ liệu đầu vào.
+An application can be written with valid Java syntax and compile cleanly yet still fail when creating a symbolic link or hard link. The cause can stem from the **filesystem**, **file provider**, **account privileges**, **OS policy**, **container/mount**, **in-use file** status, or the input data itself.
 
-Phải tách ít nhất ba câu hỏi:
+At least three questions must be separated:
 
-1. **Tính năng có được provider/filesystem hỗ trợ không?** Ví dụ filesystem trong một ZIP provider có thể không hỗ trợ symbolic link, dù `Path` và `Files` vẫn tồn tại.
-2. **Tiến trình hiện tại có được phép thực hiện operation không?** Trên một số cấu hình Windows, tạo symbolic link có thể bị từ chối do quyền/chính sách; điều đó không chứng minh mọi Windows machine đều không hỗ trợ symlink.
-3. **Thao tác cụ thể có thành công lúc này không?** Ngay cả khi quyền và tính năng phù hợp, source có thể đã biến mất, entry đích đã có tên, path nằm trên file store khác hoặc I/O phát sinh lỗi.
+1. **Is the feature supported by the provider/filesystem?** For example, a filesystem inside a ZIP provider may not support symbolic links, even though `Path` and `Files` exist.
+2. **Is the current process permitted to perform the operation?** On some Windows configurations, creating symbolic links may be denied due to privileges/policy; that does not prove no Windows machine supports symlinks.
+3. **Does the specific operation succeed right now?** Even when permissions and features match, the source may have disappeared, the destination entry name may already exist, paths may reside on different file stores, or an I/O error may occur.
 
-**Nguyên tắc kiểm thử:** tạo môi trường tạm **trên chính filesystem mục tiêu**, chạy thao tác thật, quan sát **exception class/cause**, verify trạng thái đã tạo và dọn đúng ownership. Không kết luận support dựa duy nhất vào tên OS, và không sửa quyền của toàn hệ thống chỉ để ép một bài test xanh.
+**Testing principle:** create a temporary environment **on the target filesystem itself**, run the real operation, observe the **exception class/cause**, verify the created state, and clean up with proper ownership. Never infer support solely from OS name, and never alter system-wide permissions just to force a test green.
 
-### 1.1. Bản đồ câu hỏi và API
+### 1.1. Map of Questions and APIs
 
-| Điều cần kiểm tra | API có ích | Điều KHÔNG được suy ra |
+| What to verify | Useful API | What NOT to infer |
 | --- | --- | --- |
-| Có thể tạo symbolic link ở thư mục này? | `Files.createSymbolicLink(link,target)` trong test cô lập | Không thể kết luận chỉ từ `os.name` |
-| Có thể tạo hard link đến tệp này? | `Files.createLink(alias,existing)` | Không giống quyền tạo symbolic link |
-| Entry có là symlink? | `Files.isSymbolicLink(path)`; `readAttributes(..., NOFOLLOW_LINKS)` | Không chứng minh target cuối tồn tại |
-| Target được lưu là gì? | `Files.readSymbolicLink(link)` | Không tự trả real path hoặc chứng minh target an toàn |
-| Hai đường dẫn trỏ cùng một file? | `Files.isSameFile(a,b)` | Không phải luôn kiểm tra I/O nếu hai `Path` đã bằng nhau |
-| File có vẻ đọc/ghi/thực thi được? | `Files.isReadable`, `isWritable`, `isExecutable` | Không bảo đảm thao tác tiếp theo thành công |
-| Provider hỗ trợ metadata POSIX/ACL? | `Files.getFileAttributeView`, `FileStore.supportsFileAttributeView` | Không chứng minh tạo symlink/hard link được |
-| File thật có đọc/ghi được bây giờ? | `Files.newInputStream`, `readString`, `writeString` | Không khóa trạng thái quyền mãi mãi |
-| Link có bị đứt target? | `Files.exists(link)` và `exists(link,NOFOLLOW_LINKS)` | `false` không luôn là chứng minh “entry chưa tồn tại” |
+| Can a symbolic link be created in this directory? | `Files.createSymbolicLink(link,target)` in an isolated test | Cannot conclude solely from `os.name` |
+| Can a hard link be created to this file? | `Files.createLink(alias,existing)` | Not identical to symlink creation permissions |
+| Is the entry a symlink? | `Files.isSymbolicLink(path)`; `readAttributes(..., NOFOLLOW_LINKS)` | Does not prove the final target exists |
+| What is the stored target? | `Files.readSymbolicLink(link)` | Does not return real path or prove target is safe |
+| Do two paths point to the same file? | `Files.isSameFile(a,b)` | Does not always perform I/O if both `Path`s are already equal |
+| Does the file appear readable/writable/executable? | `Files.isReadable`, `isWritable`, `isExecutable` | Does not guarantee the subsequent operation succeeds |
+| Does the provider support POSIX/ACL metadata? | `Files.getFileAttributeView`, `FileStore.supportsFileAttributeView` | Does not prove symlink/hard-link creation works |
+| Can the real file be read/written right now? | `Files.newInputStream`, `readString`, `writeString` | Does not lock permission state forever |
+| Has the link's target broken? | `Files.exists(link)` and `exists(link,NOFOLLOW_LINKS)` | `false` is not always proof "entry does not exist" |
 
-Một chương trình kiểm thử tốt báo **PASS**, **SKIPPED / NOT AVAILABLE IN THIS ENVIRONMENT** hoặc **FAIL**, theo contract cụ thể. Không nên biến mọi `IOException` thành “không hỗ trợ”.
+A good test program reports **PASS**, **SKIPPED / NOT AVAILABLE IN THIS ENVIRONMENT**, or **FAIL** according to an explicit contract. Do not turn every `IOException` into "unsupported."
 
-## 2. Phân biệt symbolic link và hard link trước khi kiểm thử
+## 2. Distinguish Symbolic Links and Hard Links Before Testing
 
-**Symbolic link** lưu một target pathname; target có thể tương đối hoặc tuyệt đối, có thể không tồn tại tại thời điểm tạo. Khi mở qua liên kết, filesystem diễn giải target theo quy tắc provider.
+A **symbolic link** stores a target pathname; the target can be relative or absolute and may not exist at creation time. When opened through the link, the filesystem interprets the target per provider rules.
 
 ```java
 Path link = dir.resolve("alias.txt");
@@ -42,9 +42,9 @@ Path targetStored = Path.of("real.txt");
 Files.createSymbolicLink(link, targetStored);
 ```
 
-Đây là **snippet**, cần import `Path`/`Files` và xử lý `IOException`. Target tương đối `real.txt` được diễn giải từ **parent của link**, không phải từ working directory của JVM.
+This is a **snippet**, requiring `Path`/`Files` imports and `IOException` handling. Relative target `real.txt` is interpreted from **the link's parent**, not from the JVM working directory.
 
-**Hard link** là directory entry khác tham chiếu **cùng file** trên filesystem có hỗ trợ; nó không lưu một target string như symlink.
+A **hard link** is another directory entry referencing the **same file** on a supporting filesystem; it does not store a target string like a symlink.
 
 ```java
 Path existing = dir.resolve("real.txt");
@@ -52,84 +52,84 @@ Path alias = dir.resolve("hard-alias.txt");
 Files.createLink(alias, existing);
 ```
 
-Đây cũng là snippet. `existing` phải là file phù hợp đã tồn tại; các hạn chế của file store/provider áp dụng. Hard link nói chung cần cùng filesystem, và việc tạo hard link tới directory thường bị giới hạn hoặc không được hỗ trợ.
+This is also a snippet. `existing` must be a suitable existing file; file store/provider restrictions apply. Hard links generally require the same filesystem, and creating hard links to directories is typically restricted or unsupported.
 
-**Đừng trộn hai nhóm kiểm thử**: một runtime có thể hỗ trợ hard links mà không cho tài khoản hiện tại tạo symbolic links; hoặc ngược lại tùy provider/chính sách. Nếu test symlink bị từ chối, điều đó không xác định kết quả hard-link test.
+**Do not mix the two test groups**: a runtime may support hard links while disallowing the current account from creating symbolic links, or vice versa depending on provider/policy. If the symlink test is denied, that does not determine the hard-link test result.
 
-### 2.1. Bảng so sánh dùng khi viết integration tests
+### 2.1. Comparison Table When Writing Integration Tests
 
-| Tình huống | Symlink | Hard link |
+| Situation | Symlink | Hard link |
 | --- | --- | --- |
-| Tên đích khi tạo | Có thể là relative/absolute pathname | Là `Path existing` của file có thật |
-| Có thể target chưa tồn tại? | Có thể trên provider hỗ trợ | Không phải mô hình hard link |
-| Hai alias trỏ cùng đối tượng file? | Khi target được resolve và còn tồn tại | Có, ở thời điểm đang tham chiếu cùng file |
-| Target bị xóa khỏi thư mục ban đầu | Link có thể dangling | Alias khác vẫn có thể truy cập dữ liệu |
-| Đổi parent của alias | Có thể đổi ý nghĩa relative symlink | Không đổi target theo relative pathname |
-| Quyền tạo | Có thể có yêu cầu/quy định đặc biệt của OS | Có thể chịu quota/ACL/volume/same-file-store policy |
-| `Files.readSymbolicLink` | Dùng để đọc target string | Không dùng cho hard link |
-| `Files.isSameFile` | Khi link còn dẫn tới file tồn tại | Có thể xác minh cùng file |
-| Xóa alias | Xóa entry link, không tự xóa target file | Xóa một directory entry; dữ liệu có thể còn qua entry khác |
+| Target name at creation | Can be relative/absolute pathname | `Path existing` of a real file |
+| Can target be absent yet? | Possible on supporting providers | Not the hard-link model |
+| Two aliases point to same file object? | When target resolves and still exists | Yes, while referencing the same file |
+| Target deleted from original directory | Link can become dangling | Other alias can still access data |
+| Changing alias's parent | Can change relative symlink meaning | Does not alter target by relative pathname |
+| Creation permissions | May have special OS requirements/rules | Subject to quota/ACL/volume/same-file-store policy |
+| `Files.readSymbolicLink` | Used to read target string | Not used for hard links |
+| `Files.isSameFile` | When link still leads to an existing file | Can verify same file |
+| Deleting alias | Deletes link entry; does not delete target file | Deletes a directory entry; data can remain via other entry |
 
-Đừng dùng `Files.copy` làm phép thay thế tương đương cho `Files.createLink`: copy dữ liệu có thể tạo **hai file riêng**, không có semantics chia sẻ cùng đối tượng file.
+Do not use `Files.copy` as an equivalent substitute for `Files.createLink`: copying data creates **two separate files**, without shared-file-object semantics.
 
-## 3. Thiết kế ma trận kiểm thử theo hệ điều hành và provider
+## 3. Designing a Test Matrix by OS and Provider
 
-Một ma trận kết quả nên có ít nhất:
+An outcome matrix should have at least:
 
-- **PASS:** operation tạo link thành công, và assertions về hành vi link đều đúng.
-- **SKIPPED_CREATE_UNAVAILABLE:** thử tạo link trong test tự chứa nhưng không thực hiện được do giới hạn môi trường đã ghi nhận; các assertions yêu cầu link thật **không được chạy**.
-- **FAIL:** tạo được link nhưng dữ liệu/định danh không đúng, hoặc một lỗi phát sinh trong quá trình verify, cleanup, hoặc ngoài nhánh được phép skip.
-- **CONFLICT:** pathname đích đã tồn tại, là một lỗi setup hay vấn đề concurrency, **không phải** bằng chứng “filesystem không hỗ trợ link”.
-- **ENVIRONMENT_ERROR:** thiếu quyền, mount không sẵn sàng, đường dẫn không hợp lệ hoặc lỗi thiết lập tệp tạm; cần phân loại cụ thể theo log/cause.
+- **PASS:** link creation succeeded, and assertions on link behavior all passed.
+- **SKIPPED_CREATE_UNAVAILABLE:** attempted link creation in a self-contained test yet failed due to recorded environment limits; assertions requiring a real link **must not run**.
+- **FAIL:** link creation succeeded yet data/identity was wrong, or an error occurred during verification, cleanup, or outside permitted skip branches.
+- **CONFLICT:** destination pathname already existed — a setup error or concurrency issue, **not** proof that "the filesystem does not support links."
+- **ENVIRONMENT_ERROR:** insufficient permissions, unavailable mount, invalid path, or temporary-file setup failure; classify specifically by logs/cause.
 
-Trong bài học tự chạy này, ví dụ dùng `symlink=UNAVAILABLE_CREATE` hoặc `hardlink=UNAVAILABLE_CREATE` chỉ để thông báo **chưa kiểm thử được đường thành công trong runtime hiện tại**. Không nên tự khẳng định nguyên nhân duy nhất là thiếu feature; `IOException` có thể là một lỗi môi trường khác. Trong CI production, hãy phân biệt các exception và ràng buộc chính sách nghiêm ngặt hơn.
+In this self-runnable lesson, examples use `symlink=UNAVAILABLE_CREATE` or `hardlink=UNAVAILABLE_CREATE` merely to report **the success path was not tested in the current runtime**. Do not assume the sole cause is missing feature support; an `IOException` can be another environment error. In production CI, distinguish exceptions and enforce stricter policy constraints.
 
-### 3.1. Ma trận tối thiểu cho CI
+### 3.1. Minimal CI Matrix
 
-| Hệ thống cần hỗ trợ | Test | Kỳ vọng hợp lý |
+| System to support | Test | Reasonable expectation |
 | --- | --- | --- |
-| Linux/POSIX trên filesystem hỗ trợ link | Tạo/read/delete symlink + relative target | PASS; lỗi là tín hiệu cần điều tra |
-| Windows có cấu hình cho phép symlink | Tạo/read/delete symlink | PASS, kiểm thử loại target file/directory |
-| Windows thiếu quyền/chính sách symlink | Tạo symlink | Nếu tính năng tùy chọn: SKIP có lý do; nếu bắt buộc: FAIL setup |
-| Filesystem hỗ trợ hard link | `Files.createLink`, `Files.isSameFile` | PASS; không dựa vào symlink test |
-| Provider không hỗ trợ link | Tạo symlink/hard link | Optional test skip, mandatory feature fail |
-| Volume/cloud/network mount đặc thù | Kiểm tra các operation thật tại mount đó | Không suy từ kết quả test trên ổ hệ thống |
-| Vùng dữ liệu không đáng tin | Symlink traversal và path boundary | Kiểm tra thêm security, TOCTOU và root policy |
+| Linux/POSIX on link-supporting filesystem | Create/read/delete symlink + relative target | PASS; failure is a signal to investigate |
+| Windows configured to allow symlinks | Create/read/delete symlink | PASS; test file/directory target types |
+| Windows lacking symlink privileges/policy | Create symlink | If feature optional: SKIP with reason; if mandatory: FAIL setup |
+| Filesystem supporting hard links | `Files.createLink`, `Files.isSameFile` | PASS; do not rely on symlink test |
+| Provider not supporting links | Create symlink/hard link | Optional test skips, mandatory feature fails |
+| Special volume/cloud/network mount | Test actual operations on that mount | Do not infer from system-drive test results |
+| Untrusted data area | Symlink traversal and path boundary | Add security, TOCTOU, and root policy tests |
 
-**Một test được skip không phải chứng cứ tính năng đã được xác minh.** Dashboard CI cần thể hiện số test skipped và lý do; nếu symlink là tính năng bắt buộc nhưng cả pipeline chỉ chạy các nhánh skip, đừng xuất bản trạng thái “đã test symlink đầy đủ”.
+**A skipped test is not proof the feature was verified.** CI dashboards must show skipped test counts and reasons; if symlinks are a mandatory feature yet the entire pipeline runs only skip branches, never publish "symlinks fully tested."
 
-## 4. Thư mục tạm nên tạo ở đâu?
+## 4. Where Should Temporary Directories Be Created?
 
-`Files.createTempDirectory("link-test-")` tạo directory độc lập trong vùng temp của default filesystem. Phù hợp cho bài học và unit/integration test cơ bản vì không đụng tới thư mục ứng dụng thật.
+`Files.createTempDirectory("link-test-")` creates an independent directory in the default filesystem's temp area. Suitable for lessons and basic unit/integration tests because it avoids touching real application directories.
 
-Tuy nhiên, **support có thể khác theo volume và mount**. Nếu sản phẩm cần thao tác trong một directory do application quản lý, hãy tạo thư mục tạm **bên dưới parent được phép** trên chính filesystem đó, sau khi đã xác minh root đáng tin.
+However, **support can differ across volumes and mounts**. If a product must operate inside an application-managed directory, create the temp directory **under an approved parent** on that exact filesystem, after verifying the root is trusted.
 
 ```java
 Path root = Path.of("approved", "workspace");
 Path sandbox = Files.createTempDirectory(root, "link-test-");
 ```
 
-Đây là snippet; `root` phải tồn tại, quyền tạo directory phải hợp lệ. Nó không mặc nhiên tạo `approved/workspace`. Dữ liệu test chỉ được dọn trong sandbox riêng và phải tránh race/hậu quả nếu root bị kẻ khác thay đổi.
+This is a snippet; `root` must exist and directory creation permissions must be valid. It does not automatically create `approved/workspace`. Test data must be cleaned up only inside the private sandbox, avoiding races/side effects if `root` is modified by others.
 
-### 4.1. Khi cleanup, chỉ xóa những gì test đã tạo
+### 4.1. During Cleanup, Delete Only What the Test Created
 
-Với symbolic link: `Files.deleteIfExists(link)` xóa **entry link**, không xóa file target qua link. Với hard link, xóa alias cũng chỉ xóa directory entry đó; nếu entry gốc còn tồn tại thì nội dung vẫn có thể truy cập.
+For symbolic links: `Files.deleteIfExists(link)` deletes the **link entry**, not the target file through the link. For hard links, deleting an alias also deletes only that directory entry; if the original entry remains, data stays accessible.
 
-**Thứ tự cleanup đề nghị:**
+**Recommended cleanup order:**
 
-1. Đóng streams/file handles do test mở.
-2. Xóa symlink/hard-link aliases trong test.
-3. Xóa source/target test files do test sở hữu.
-4. Xóa các thư mục con rồi đến thư mục sandbox.
-5. Không chạy thao tác recursive delete trên một `Path` từ client hoặc symlink traversal không đáng tin.
+1. Close streams/file handles opened by the test.
+2. Delete symlink/hard-link aliases in the test.
+3. Delete test source/target files owned by the test.
+4. Delete subdirectories and then the sandbox directory.
+5. Do not run recursive delete operations on a client-supplied `Path` or untrusted symlink traversal.
 
-Không để catch trong phần kiểm thử tạo link **ăn luôn lỗi cleanup** rồi báo PASS. Trong các ví dụ, chỉ catch quanh `Files.createSymbolicLink` hoặc `Files.createLink` khi quyết định skip; một lỗi xảy ra **sau khi đã tạo link** vẫn được xem là lỗi test.
+Never let a `catch` block around link-creation testing **swallow cleanup errors** and report PASS. In the examples, only catch around `Files.createSymbolicLink` or `Files.createLink` when deciding to skip; any error occurring **after link creation** is still treated as a test failure.
 
-## 5. Kiểm tra attribute views và file store: giới hạn của feature detection
+## 5. Checking Attribute Views and File Stores: Limits of Feature Detection
 
-`FileStore` cho phép hỏi một file store có hỗ trợ **attribute view** như basic, POSIX hoặc ACL hay không. `Files.getFileAttributeView` lấy view gắn với một `Path`.
+`FileStore` lets you query whether a file store supports an **attribute view** such as basic, POSIX, or ACL. `Files.getFileAttributeView` retrieves a view bound to a `Path`.
 
-Ví dụ:
+Example:
 
 ```java
 FileStore store = Files.getFileStore(path);
@@ -141,25 +141,25 @@ PosixFileAttributeView posix =
             path, PosixFileAttributeView.class);
 ```
 
-Đây là snippet với các import và `path` đã có. Nó giúp xác định **khả năng quản lý metadata**, không phải khả năng tạo link.
+This is a snippet assuming imports and an existing `path`. It determines **metadata management capabilities**, not link-creation capability.
 
-**Sai lầm lớn:** `posixView == true` không suy ra `Files.createSymbolicLink` chắc chắn thành công; `aclView == true` không suy ra hard link được hỗ trợ. Ngay trong cùng filesystem, quyền tạo entry phụ thuộc directory, identity hiện tại và chính sách OS.
+**Major mistake:** `posixView == true` does not imply `Files.createSymbolicLink` is guaranteed to succeed; `aclView == true` does not imply hard links are supported. Even on the same filesystem, entry creation permission depends on the directory, current identity, and OS policy.
 
-Các view thường gặp:
+Common views:
 
-| View | Phạm vi |
+| View | Scope |
 | --- | --- |
-| `BasicFileAttributeView` | Loại file, size, timestamps và basic attributes; khả dụng theo contract NIO.2 |
-| `PosixFileAttributeView` | Owner/group và chín bit quyền POSIX |
-| `AclFileAttributeView` | Entries trong access control list, hữu ích trên provider ACL |
-| `DosFileAttributeView` | DOS attributes như readonly/hidden, tùy provider |
-| `FileOwnerAttributeView` | Owner theo cơ chế provider |
+| `BasicFileAttributeView` | File type, size, timestamps, and basic attributes; available per NIO.2 contract |
+| `PosixFileAttributeView` | Owner/group and nine POSIX permission bits |
+| `AclFileAttributeView` | Entries in an access control list, useful on ACL providers |
+| `DosFileAttributeView` | DOS attributes such as readonly/hidden, provider-dependent |
+| `FileOwnerAttributeView` | Owner per provider mechanism |
 
-Không tự map ACL của Windows sang một chuỗi `rwxrwxrwx` đầy đủ rồi dùng để quyết định quyền thực tế: mô hình ACL có named principals, inheritance và access rules phong phú hơn chín bit.
+Do not map a Windows ACL into a flat `rwxrwxrwx` string and use it to decide actual permissions: the ACL model has named principals, inheritance, and access rules far richer than nine bits.
 
-### 5.1. Ví dụ runnable: nhận diện view mà không suy đoán symlink support
+### 5.1. Runnable Example: Probing Views Without Guessing Symlink Support
 
-Tạo `LinkEnvironmentProbeDemo.java`:
+Create `LinkEnvironmentProbeDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -190,7 +190,7 @@ public class LinkEnvironmentProbeDemo {
                     Files.getFileAttributeView(
                         file, AclFileAttributeView.class);
 
-            // Chỉ probe capability metadata; không đoán khả năng tạo link.
+            // Probe metadata capabilities only; do not guess link creation ability.
             boolean probeComplete = store != null
                     && basic != null
                     && (posix == null
@@ -221,25 +221,25 @@ attribute-probe-complete=true
 temporary-file-exists=true
 ```
 
-Program chạy cả khi `posix` hoặc `acl` không có trên provider hiện tại: kết quả **không in một giá trị support cố định** phụ thuộc OS. Việc `BasicFileAttributeView` khả dụng không đồng nghĩa filesystem hỗ trợ symbolic link, nhưng xác nhận cách truy vấn metadata chuẩn.
+The program runs even when `posix` or `acl` is absent on the current provider: the output **does not print a hardcoded OS-dependent support value**. Having `BasicFileAttributeView` available does not mean the filesystem supports symbolic links, yet confirms standard metadata querying.
 
-Trong production, có thể log `store.type()`, `store.name()` và `store.supportsFileAttributeView(...)` khi troubleshooting, nhưng cần xem đó là **thông tin hỗ trợ chẩn đoán**, không phải cơ sở duy nhất để authorize thao tác.
+In production, you can log `store.type()`, `store.name()`, and `store.supportsFileAttributeView(...)` during troubleshooting, treating them as **diagnostic supporting information**, not the sole basis to authorize operations.
 
-## 6. Integration test: thử tạo symbolic link thật
+## 6. Integration Test: Attempting Real Symbolic Link Creation
 
-`Files.createSymbolicLink(link, storedTarget)` là phép thử trực tiếp. Một test chỉ kiểm tra `Files.isSymbolicLink` trên một pathname chưa được tạo **không xác minh rằng process hiện tại có thể tạo link**.
+`Files.createSymbolicLink(link, storedTarget)` is the direct test. A test that only checks `Files.isSymbolicLink` on an uncreated pathname **does not verify that the current process can create links**.
 
-Nên tạo source và link trong một sandbox mới, sử dụng **relative stored target** để tránh phụ thuộc absolute temp path. Sau khi tạo thành công, kiểm tra:
+Create source and link inside a fresh sandbox, using a **relative stored target** to avoid depending on absolute temp paths. After creation succeeds, verify:
 
-1. `Files.isSymbolicLink(link)` trả true.
-2. `Files.readSymbolicLink(link)` trả target được lưu.
-3. `Files.isSameFile(link,source)` true khi target còn tồn tại.
-4. `Files.readString(link)` đọc được nội dung file thật.
-5. Xóa link không làm source biến mất.
+1. `Files.isSymbolicLink(link)` returns `true`.
+2. `Files.readSymbolicLink(link)` returns the stored target.
+3. `Files.isSameFile(link,source)` is `true` while the target exists.
+4. `Files.readString(link)` reads the real file's content.
+5. Deleting the link does not make the source disappear.
 
-### 6.1. Ví dụ runnable: tạo, xác minh và dọn symlink
+### 6.1. Runnable Example: Create, Verify, and Clean Up a Symlink
 
-Tạo `SymbolicLinkCapabilityDemo.java`:
+Create `SymbolicLinkCapabilityDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -264,7 +264,7 @@ public class SymbolicLinkCapabilityDemo {
             } catch (IOException
                     | UnsupportedOperationException
                     | SecurityException ex) {
-                // Chỉ nhánh tạo link là optional trong ví dụ.
+                // Only the link creation branch is optional in the example.
                 System.out.println(
                         "symlink=UNAVAILABLE_CREATE");
                 return;
@@ -298,7 +298,7 @@ javac -encoding UTF-8 -Xlint:all SymbolicLinkCapabilityDemo.java
 java SymbolicLinkCapabilityDemo
 ```
 
-**stdout nếu tạo symlink được:**
+**stdout if symlink creation succeeds:**
 
 ```text
 symlink=SUPPORTED
@@ -308,27 +308,27 @@ same-file=true
 read-through=ONE
 ```
 
-**stdout khi lần tạo link bị từ chối/không khả dụng:**
+**stdout when link creation is denied/unavailable:**
 
 ```text
 symlink=UNAVAILABLE_CREATE
 ```
 
-**Quan trọng:** dòng `UNAVAILABLE_CREATE` không có nghĩa Java đã xác định nguyên nhân chính xác là “provider không hỗ trợ”. Exception có thể cho thấy quyền/chính sách, tên file xung đột hay lỗi I/O khác. Ví dụ chỉ có nhánh skip để học sinh chạy được trên các máy không có quyền symlink; một CI kiểm thử tính năng **bắt buộc** phải phân loại exception theo phần 11 và FAIL thay vì skip.
+**Important:** `UNAVAILABLE_CREATE` does not mean Java determined the exact cause is "provider unsupported." The exception could indicate permissions/policy, filename conflict, or another I/O error. The example includes a skip branch only so learners can run it on machines without symlink privileges; CI testing a **mandatory** feature must classify exceptions per Section 11 and FAIL rather than skip.
 
-Các lệnh kiểm thử **không yêu cầu** bật chế độ quản trị Windows, chạy `mklink` hay sửa ACL toàn hệ thống. Nếu muốn test nhánh thành công, hãy chạy trên một filesystem/environment mà tổ chức đã cho phép tạo symlink.
+These test commands **do not require** enabling Windows Administrator mode, running `mklink`, or modifying system-wide ACLs. To test the success branch, run on a filesystem/environment where your organization permits symlink creation.
 
-## 7. Integration test: hard link là tính năng riêng
+## 7. Integration Test: Hard Links Are a Separate Feature
 
-`Files.createLink(alias,existing)` tạo hard link đến file có thật khi provider/FS/quyền cho phép. Không nên suy rằng kết quả của `createSymbolicLink` quyết định kết quả của `createLink`.
+`Files.createLink(alias,existing)` creates a hard link to an existing file when provider/FS/permissions permit. Never assume the result of `createSymbolicLink` determines the result of `createLink`.
 
-Một test hard link tốt nên xác minh **identity** qua `Files.isSameFile`, thay vì chỉ so nội dung bytes. Hai file copy độc lập vẫn có nội dung bằng nhau nhưng **không phải** hard links.
+A good hard-link test verifies **identity** via `Files.isSameFile` rather than merely comparing byte contents. Two independently copied files also have identical content yet are **not** hard links.
 
-Sau khi tạo hard link, ghi nội dung qua một alias và đọc qua alias khác chứng minh hai entry dùng cùng file data trong ca kiểm thử. Xóa một alias không xóa file nếu còn entry kia.
+After creating a hard link, writing content through one alias and reading through the other demonstrates that both entries share the same file data in the test case. Deleting one alias does not delete the file if the other entry remains.
 
-### 7.1. Ví dụ runnable: identity và chia sẻ nội dung
+### 7.1. Runnable Example: Identity and Shared Content
 
-Tạo `HardLinkCapabilityDemo.java`:
+Create `HardLinkCapabilityDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -390,7 +390,7 @@ javac -encoding UTF-8 -Xlint:all HardLinkCapabilityDemo.java
 java HardLinkCapabilityDemo
 ```
 
-**stdout khi tạo hard link được:**
+**stdout when hard link creation succeeds:**
 
 ```text
 hardlink=SUPPORTED
@@ -399,43 +399,43 @@ shared-content=true
 source-survived=true
 ```
 
-**stdout khi không tạo được trong môi trường này:**
+**stdout when creation fails in this environment:**
 
 ```text
 hardlink=UNAVAILABLE_CREATE
 ```
 
-**Khác biệt với `Files.copy`:** nếu bạn chỉ `Files.copy(existing,alias)`, sau đó ghi vào `alias` thì `existing` không mặc nhiên cập nhật theo. Dùng `Files.isSameFile` là cách rõ hơn để xác minh identity.
+**Difference from `Files.copy`:** if you only call `Files.copy(existing,alias)` and then write to `alias`, `existing` does not automatically update alongside it. Using `Files.isSameFile` is a clearer way to verify identity.
 
-Cần chú ý `Files.isSameFile(a,a)` có thể trả `true` ngay khi hai `Path` equals **mà không cần truy cập filesystem**. Vì vậy dùng **hai pathname khác nhau thực sự** trong test để tránh một phép xác minh rỗng.
+Note that `Files.isSameFile(a,a)` can return `true` immediately when two `Path`s are equal **without accessing the filesystem**. Therefore use **two genuinely different pathnames** in tests to avoid a vacuous verification.
 
-### 7.2. Khi test hard link cần lưu ý
+### 7.2. Things to Watch When Testing Hard Links
 
-- Hard link thường không thể trỏ xuyên hai file stores; test trên volume thực.
-- Một số provider cấm hard link tới directory hoặc các loại file đặc biệt.
-- File phải tồn tại trước khi tạo hard-link alias.
-- Source/alias có thể chia sẻ metadata theo filesystem semantics, nhưng đừng hard-code mọi thuộc tính timestamp/fileKey giống nhau trên tất cả provider.
-- Xóa một alias không có nghĩa mọi alias khác bị xóa.
-- Trên storage đồng bộ/backup có thể tồn tại quy tắc copy-on-write hoặc behavior provider-specific; kiểm tra trên môi trường deploy thực tế.
-- Một exception khi tạo hard link không đủ để xác định đó là thiếu quyền, khác file store hay không hỗ trợ; cần giữ diagnostics.
+- Hard links usually cannot span two file stores; test on a real volume.
+- Some providers forbid hard links to directories or special file types.
+- The file must exist before creating a hard-link alias.
+- Source/alias may share metadata per filesystem semantics, yet do not hardcode identical timestamp/`fileKey` behavior across every provider.
+- Deleting one alias does not mean every other alias is deleted.
+- On synced/backup storage, copy-on-write rules or provider-specific behavior may exist; verify on the real deployment environment.
+- An exception when creating a hard link is not enough to identify whether it was missing permissions, different file stores, or lack of support; preserve diagnostics.
 
-## 8. Dangling symlink: kiểm tra “link tồn tại” khác “target tồn tại”
+## 8. Dangling Symlinks: Checking "Link Exists" Differs from "Target Exists"
 
-Một symbolic link có thể lưu pathname đến target **chưa tồn tại** (nếu provider cho phép). Gọi là *dangling* hoặc *broken symbolic link*.
+A symbolic link can store a pathname to a target **that does not yet exist** (if allowed by the provider). This is called a *dangling* or *broken symbolic link*.
 
-Quan sát khác nhau:
+Different observations:
 
-- `Files.exists(link)` mặc định **theo link**; nếu target không tồn tại, nó thường trả `false`.
-- `Files.exists(link, LinkOption.NOFOLLOW_LINKS)` kiểm tra **entry link** và có thể trả `true`.
-- `Files.isSymbolicLink(link)` giúp xác định entry đó là link.
-- `Files.readSymbolicLink(link)` vẫn đọc target pathname đã lưu, không bắt buộc target tồn tại.
-- `Files.readString(link)` khi target thiếu thường ném `NoSuchFileException` hoặc loại `IOException` thích hợp.
+- `Files.exists(link)` **follows the link** by default; if the target does not exist, it usually returns `false`.
+- `Files.exists(link, LinkOption.NOFOLLOW_LINKS)` inspects the **link entry** and can return `true`.
+- `Files.isSymbolicLink(link)` determines whether the entry is a link.
+- `Files.readSymbolicLink(link)` still reads the stored target pathname without requiring the target to exist.
+- `Files.readString(link)` when the target is missing typically throws `NoSuchFileException` or a suitable `IOException`.
 
-**Không dùng `if (!Files.exists(link)) { Files.createSymbolicLink(...); }` như bằng chứng tên còn trống.** Một dangling symlink vẫn có thể chiếm entry, và trạng thái có thể đổi giữa check và create (TOCTOU).
+**Do not use `if (!Files.exists(link)) { Files.createSymbolicLink(...); }` as proof the name is free.** A dangling symlink can still occupy the entry, and state can change between check and create (TOCTOU).
 
-### 8.1. Ví dụ runnable: test entry với NOFOLLOW_LINKS
+### 8.1. Runnable Example: Testing the Entry with `NOFOLLOW_LINKS`
 
-Tạo `DanglingLinkAccessDemo.java`:
+Create `DanglingLinkAccessDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -485,7 +485,7 @@ javac -encoding UTF-8 -Xlint:all DanglingLinkAccessDemo.java
 java DanglingLinkAccessDemo
 ```
 
-**stdout nếu có thể tạo dangling symlink:**
+**stdout if a dangling symlink can be created:**
 
 ```text
 dangling=SUPPORTED
@@ -495,17 +495,17 @@ target-exists=false
 stored=missing.txt
 ```
 
-**stdout khi không thể tạo link:**
+**stdout when link creation fails:**
 
 ```text
 dangling=UNAVAILABLE_CREATE
 ```
 
-Ví dụ có một directory tạm mới và **không tạo `missing.txt`**, nên trên provider hỗ trợ symlink đích không tồn tại trong setup. Trường hợp I/O không xác định được trạng thái có thể khiến `Files.exists` trả false vì lý do khác; đối với kiểm kê cần phân biệt tình trạng, hãy dùng `Files.readAttributes` với `NOFOLLOW_LINKS` và xử lý `IOException` thay vì chỉ dùng boolean.
+The example has a fresh temp directory and **does not create `missing.txt`**, so on a symlink-supporting provider the target does not exist in setup. Cases where I/O cannot determine status can make `Files.exists` return `false` for other reasons; for inventories needing clear state distinction, use `Files.readAttributes` with `NOFOLLOW_LINKS` and handle `IOException` instead of relying only on booleans.
 
-## 9. File access checks: observation khác enforcement
+## 9. File Access Checks: Observation Differs from Enforcement
 
-Java có các phương thức tiện lợi:
+Java offers convenience methods:
 
 ```java
 boolean canRead = Files.isReadable(path);
@@ -513,26 +513,26 @@ boolean canWrite = Files.isWritable(path);
 boolean canExecute = Files.isExecutable(path);
 ```
 
-**Ý nghĩa:** chúng kiểm tra khả năng truy cập theo quyền mà JVM/provider quan sát tại thời điểm gọi. Giá trị `false` có thể nghĩa là không có quyền, file không tồn tại, hoặc không xác định được.
+**Meaning:** they check accessibility per permissions observed by the JVM/provider at call time. A `false` value can mean lack of permission, non-existent file, or inability to determine.
 
-Chúng **không phải security gate nguyên tử**. Sau khi `isWritable(path)` trả `true`:
+They are **not an atomic security gate**. After `isWritable(path)` returns `true`:
 
-- File có thể bị xóa hoặc đổi thành symlink.
-- Quyền ACL/mode có thể được sửa bởi actor khác.
-- Mount có thể chuyển read-only, quota hết hoặc disk full.
-- Path có thể trỏ đến một đối tượng khác ngay trước khi ghi.
+- The file can be deleted or swapped for a symlink.
+- ACL/mode permissions can be changed by another actor.
+- The mount can turn read-only, quota can run out, or the disk can fill up.
+- The path can point to a different object right before writing.
 
-**Đối với thao tác quan trọng, hãy thực hiện chính I/O dự kiến và xử lý `IOException`**. Pre-check đôi khi có ích cho UX/diagnostics, không thay thế authorization, filesystem permissions và error handling.
+**For critical operations, perform the intended I/O itself and handle `IOException`**. Pre-checks are sometimes useful for UX/diagnostics, never replacing authorization, filesystem permissions, and error handling.
 
-### 9.1. Quyền execute có nghĩa khác với directory
+### 9.1. Execute Permission Means Something Different for Directories
 
-Trên Unix-like systems, `Files.isExecutable(directory)` liên quan khả năng **traverse/search directory**; với regular file nó liên quan khả năng execute theo OS. Nhưng cả hai đều không chứng minh chương trình có thể chạy thành công (định dạng, interpreter và mount policy còn ảnh hưởng).
+On Unix-like systems, `Files.isExecutable(directory)` relates to **traversing/searching the directory**; for regular files it relates to OS execution permission. Yet neither proves a program can run successfully (format, interpreter, and mount policies also matter).
 
-Đừng dùng `Files.isExecutable(file)` để kết luận file đó là chương trình an toàn hoặc được phép chạy trong ứng dụng. Việc chạy subprocess nên theo allowlist, quyền tối thiểu và input policy riêng.
+Do not use `Files.isExecutable(file)` to conclude a file is safe or authorized to execute in an application. Subprocess execution should follow its own allowlist, least privilege, and input policy.
 
-### 9.2. Ví dụ runnable: quan sát prechecks, xác minh bằng I/O thật
+### 9.2. Runnable Example: Observing Pre-Checks, Verifying with Real I/O
 
-Tạo `FileAccessProbeDemo.java`:
+Create `FileAccessProbeDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -592,25 +592,25 @@ actual-io-ok=true
 source-is-file=true
 ```
 
-Kết quả không in `Files.isReadable`/`isWritable`/`isExecutable` dưới dạng true/false cố định vì chúng phụ thuộc provider và quyền. Nhưng chương trình **có thu thập đủ ba observation** và sau đó thật sự thực hiện I/O đọc/ghi trong thư mục do nó tạo.
+The output does not print `Files.isReadable`/`isWritable`/`isExecutable` as fixed `true`/`false` values because they depend on the provider and permissions. However, the program **collects all three observations** and then performs actual read/write I/O inside the directory it created.
 
-Nếu bạn chạy trong filesystem được mount read-only hoặc nơi temp directory không writable, chương trình có thể thất bại **trước** khi đến đoạn log. Đó là lỗi môi trường cần được báo, không phải bằng chứng mọi Java runtime đều cho I/O thất bại.
+If you run in a filesystem mounted read-only or where the temp directory is not writable, the program may fail **before** reaching the log section. That is an environment error to report, not proof every Java runtime fails I/O.
 
-## 10. Test NOFOLLOW_LINKS: phân biệt link entry và target
+## 10. Testing `NOFOLLOW_LINKS`: Distinguishing the Link Entry from the Target
 
-Khi kiểm tra loại entry của path:
+When checking the entry type of a path:
 
-- `Files.isSymbolicLink(link)` hỏi link entry có phải symlink.
-- `Files.readAttributes(link, BasicFileAttributes.class)` mặc định **theo symlink**, nên thường trả attributes của target.
-- `Files.readAttributes(link, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)` yêu cầu attributes của **chính link entry**.
-- `Files.isRegularFile(link)` mặc định theo link.
-- `Files.isRegularFile(link, NOFOLLOW_LINKS)` sẽ không xem symlink entry là regular target file.
+- `Files.isSymbolicLink(link)` asks whether the link entry is a symlink.
+- `Files.readAttributes(link, BasicFileAttributes.class)` **follows the symlink** by default, thus usually returning target attributes.
+- `Files.readAttributes(link, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)` requests attributes of **the link entry itself**.
+- `Files.isRegularFile(link)` follows the link by default.
+- `Files.isRegularFile(link, NOFOLLOW_LINKS)` will not treat a symlink entry as a regular target file.
 
-**Đừng dùng `NOFOLLOW_LINKS` như cơ chế sandbox toàn diện**: tùy API, option này chủ yếu kiểm soát entry cuối, không tự chứng minh các **thư mục cha** không chứa symlinks hoặc junctions; và một actor khác có thể thay path giữa check và operation.
+**Do not use `NOFOLLOW_LINKS` as a comprehensive sandbox mechanism**: depending on the API, this option mainly controls the final entry, without proving **parent directories** contain no symlinks or junctions; and another actor can swap the path between check and operation.
 
-### 10.1. Ví dụ runnable: loại file được quan sát khác khi follow
+### 10.1. Runnable Example: Observed File Type Differs When Following
 
-Tạo `NoFollowLinkBehaviorDemo.java`:
+Create `NoFollowLinkBehaviorDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -675,7 +675,7 @@ javac -encoding UTF-8 -Xlint:all NoFollowLinkBehaviorDemo.java
 java NoFollowLinkBehaviorDemo
 ```
 
-**stdout nếu symbolic links dùng được:**
+**stdout if symbolic links work:**
 
 ```text
 nofollow=SUPPORTED
@@ -684,35 +684,35 @@ target-attributes-regular=true
 nofollow-regular=false
 ```
 
-**stdout nếu lần tạo symlink không khả dụng:**
+**stdout if symlink creation is unavailable:**
 
 ```text
 nofollow=UNAVAILABLE_CREATE
 ```
 
-Bài test không cố đọc private metadata hay thay quyền bất kỳ file thật nào. Nó chỉ quan sát các path trong sandbox. Nếu việc đọc attributes thất bại sau khi tạo link, chương trình ném `IOException` để test **FAIL**; không được đánh dấu SKIP khi xác minh không đạt.
+The test does not attempt to read private metadata or change permissions of any real file. It only observes paths inside the sandbox. If reading attributes fails after creating the link, the program throws `IOException` so the test **FAILS**; never mark SKIP when verification fails.
 
-## 11. Phân loại failure thay vì gộp thành unsupported
+## 11. Classifying Failures Instead of Lumping Everything as Unsupported
 
-Một vài exception quan trọng ở boundary tạo link:
+Several important exceptions at the link-creation boundary:
 
-| Ngoại lệ | Ý nghĩa nên điều tra |
+| Exception | Meaning to investigate |
 | --- | --- |
-| `UnsupportedOperationException` | Implementation/provider không hỗ trợ operation (theo contract) |
-| `FileAlreadyExistsException` | Tên entry `link` đã tồn tại; thường là lỗi setup hoặc concurrent writer |
-| `AccessDeniedException` | OS/provider từ chối quyền truy cập; không tự chứng minh thiếu feature |
-| `SecurityException` | Một chính sách bảo mật/tầng kiểm tra quyền từ chối thao tác |
-| `FileSystemException` | Lỗi filesystem với lý do provider/OS; cần xem `getReason()` |
-| `NoSuchFileException` | Một path cần thiết thiếu; với hard link có thể là file đích chưa tồn tại |
-| `IOException` khác | Có thể quota, readonly, lock, mount, I/O; không gộp là unsupported |
+| `UnsupportedOperationException` | Implementation/provider does not support the operation (per contract) |
+| `FileAlreadyExistsException` | Entry name `link` already exists; usually a setup error or concurrent writer |
+| `AccessDeniedException` | OS/provider denied access permission; does not by itself prove missing feature |
+| `SecurityException` | A security policy/permission-check layer rejected the operation |
+| `FileSystemException` | Filesystem error with provider/OS reason; inspect `getReason()` |
+| `NoSuchFileException` | A required path is missing; for hard links, target file may not exist |
+| Other `IOException` | Could be quota, readonly, lock, mount, I/O; do not lump into unsupported |
 
-`FileSystemException` có thể chứa `getFile()`, `getOtherFile()` và `getReason()`. Các thông tin này hữu ích cho diagnostics nhưng có thể chứa path nhạy cảm; hạn chế log theo policy.
+`FileSystemException` can contain `getFile()`, `getOtherFile()`, and `getReason()`. This information is useful for diagnostics yet may hold sensitive paths; restrict logging per policy.
 
-**Không phân loại chỉ từ chuỗi message tự do** như “privilege not held” thành quy tắc portable: message có thể thay đổi theo OS locale, provider, JVM và cấu hình hệ thống.
+**Do not classify purely from free-form message strings** like `"privilege not held"` as a portable rule: messages can change by OS locale, provider, JVM, and system configuration.
 
-### 11.1. Ví dụ runnable: phân loại exception mô phỏng
+### 11.1. Runnable Example: Simulated Exception Classification
 
-Tạo `LinkFailureClassificationDemo.java`:
+Create `LinkFailureClassificationDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -781,15 +781,15 @@ filesystem=FILESYSTEM_ERROR
 io=OTHER_IO
 ```
 
-Đây là **unit test giả lập các loại exception**, không phải kiểm thử thực tế rằng OS đã tạo link. Phân loại đúng giúp CI/service không đánh dấu `FileAlreadyExistsException` thành “symlink unsupported” hoặc nuốt mất lỗi I/O.
+This is a **unit test simulating exception types**, not a real test that the OS created a link. Proper classification prevents CI/services from marking `FileAlreadyExistsException` as "symlink unsupported" or swallowing I/O errors.
 
-Một `FileSystemException` cụ thể có thể diễn tả chính sách không hỗ trợ **hoặc** thiếu quyền tùy provider; cần xem mã lỗi và môi trường triển khai. Không suy “NOT_SUPPORTED” tự động chỉ vì nó là subclass của `IOException`.
+A specific `FileSystemException` may express an unsupported policy **or** insufficient permissions depending on the provider; inspect error codes and deployment environments. Do not automatically infer `NOT_SUPPORTED` just because it is an `IOException` subclass.
 
-### 11.2. Chính sách production nên khác bài demo
+### 11.2. Production Policy Should Differ from Demo Lessons
 
-Một test **tùy chọn** có thể dùng `SKIP` khi biết môi trường CI đã được quản lý và loại operation không thể thực thi. Một tính năng **bắt buộc** phải fail với message và context đủ để sửa cấu hình. Khi bất kỳ loại exception nào phát sinh trong **verification sau create**, mặc định báo FAIL, không skip.
+An **optional** test can use `SKIP` when it is known the CI environment is managed and that operation type cannot execute. A **mandatory** feature must fail with a message and context sufficient to fix configuration. When any exception occurs during **post-creation verification**, report FAIL by default, not skip.
 
-Một cách thiết kế report:
+One way to design a report:
 
 ```text
 TEST_NAME           ENVIRONMENT        RESULT                   REASON
@@ -799,17 +799,17 @@ relative-target     Java Path only     PASS                     Lexical semantic
 nofollow-attributes POSIX temp FS      PASS                     Link attributes verified
 ```
 
-Đây chỉ là **bảng mẫu minh họa**, không phải kết quả khẳng định cho mọi máy Windows hoặc CI. Thực tế phải điền từ output của môi trường cụ thể.
+This is only an **illustrative sample table**, not an assertion for every Windows machine or CI setup. Actual values must be populated from the specific environment's output.
 
-## 12. Di chuyển link giữa hai thư mục: kiểm thử portability của relative target
+## 12. Moving a Link Between Two Directories: Testing Relative Target Portability
 
-Một symlink có stored target **tương đối** như `data.txt` được diễn giải từ parent hiện tại của link. Khi di chuyển entry symlink sang directory khác, target được resolve có thể thay đổi dù `Files.readSymbolicLink` vẫn trả `data.txt`.
+A symlink with a **relative** stored target such as `data.txt` is interpreted from the link's current parent. When moving the symlink entry to another directory, the resolved target can change even though `Files.readSymbolicLink` still returns `data.txt`.
 
-Bài test này hữu ích khi packaging artifact, staging release hoặc restore backup: bạn cần xác định công cụ đang **di chuyển link entry** hay copy **nội dung target**.
+This test is useful when packaging artifacts, staging releases, or restoring backups: you must clarify whether the tool is **moving the link entry** or copying **target content**.
 
-### 12.1. Ví dụ runnable: move link đổi file cuối
+### 12.1. Runnable Example: Moving a Link Changes the Final File
 
-Tạo `LinkMoveSemanticsDemo.java`:
+Create `LinkMoveSemanticsDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -881,7 +881,7 @@ javac -encoding UTF-8 -Xlint:all LinkMoveSemanticsDemo.java
 java LinkMoveSemanticsDemo
 ```
 
-**stdout khi symlink được tạo và move thành công:**
+**stdout when symlink is created and moved successfully:**
 
 ```text
 move-link=SUPPORTED
@@ -890,27 +890,27 @@ after=TO
 stored-same=true
 ```
 
-**stdout khi không thể tạo link:**
+**stdout when link cannot be created:**
 
 ```text
 move-link=UNAVAILABLE_CREATE
 ```
 
-**Đây không phải tính năng “update relative target” của `Files.move`.** Stored target vẫn là `data.txt`. Vị trí chứa link đổi từ `from` sang `to`, nên target được giải nghĩa theo parent mới. Nếu ứng dụng cần link luôn trỏ tới cùng file cuối, phải tính và tạo lại link phù hợp hoặc thay đổi layout, không trông chờ `move` tự sửa target.
+**This is not an "update relative target" feature of `Files.move`.** The stored target stays `data.txt`. The link's containing location changed from `from` to `to`, so the target is interpreted relative to the new parent. If an application needs the link to always point to the same final file, it must compute and recreate an appropriate link or adjust the layout rather than expecting `move` to fix targets automatically.
 
-## 13. Policy đường dẫn: kiểm thử lexical không thay thế permission
+## 13. Path Policy: Lexical Tests Do Not Replace Permissions
 
-Nếu cho người dùng chỉ định tên link/target, cần bảo vệ root boundary. Cần phân biệt:
+If users are allowed to specify link/target names, root boundaries must be protected. Distinguish:
 
-- **Kiểm tra cú pháp (lexical):** path không absolute, normalize và startsWith(root) theo components.
-- **Kiểm tra filesystem thật:** các thành phần đường dẫn có thể là symlinks/mounts; kết quả truy cập phụ thuộc permissions/ACL và race.
-- **Kiểm tra quyền ứng dụng:** caller/tenant được phép tạo link tới tài nguyên nào.
+- **Syntactic (lexical) check:** non-absolute path, normalize, and `startsWith(root)` by components.
+- **Real filesystem check:** path components may be symlinks/mounts; access outcome depends on permissions/ACLs and races.
+- **Application authorization check:** which resources a caller/tenant is permitted to link to.
 
-Một kiểm tra lexical đơn giản có thể loại bỏ target `../../secrets.txt` thoát khỏi root, nhưng nó **không** bảo đảm chống symlink parent, TOCTOU, mount aliases hay ACL.
+A simple lexical check can reject targets like `../../secrets.txt` escaping root, yet it **does not** guard against parent symlinks, TOCTOU, mount aliases, or ACLs.
 
-### 13.1. Ví dụ runnable: bảo vệ ranh giới theo cú pháp
+### 13.1. Runnable Example: Lexical Boundary Guard
 
-Tạo `LinkPathBoundaryDemo.java`:
+Create `LinkPathBoundaryDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -971,50 +971,50 @@ escape=false
 absolute=false
 ```
 
-**Lưu ý bắt buộc:** đoạn code trên chỉ xác minh quan hệ **lexical**. Kết quả `inside=true` không chứng minh target thực nằm trong root nếu có symbolic link ở các thư mục cha, hoặc một actor khác đổi entry giữa check và open. Khi cần bảo đảm security thực tế, cần root do server quản lý, quyền tối thiểu và primitive filesystem/provider phù hợp (xem `SecureDirectoryStream` khi được hỗ trợ).
+**Mandatory caveat:** the code above only verifies **lexical** relationships. `inside=true` does not prove the real target sits inside root if parent directories contain symbolic links, or another actor swaps an entry between check and open. When real security guarantees are required, use a server-managed root, least privilege, and appropriate filesystem/provider primitives (see `SecureDirectoryStream` when supported).
 
-## 14. Không nên thay đổi quyền hệ thống để tạo test “permission denied”
+## 14. Do Not Alter System Permissions to Manufacture "Permission Denied" Tests
 
-Một cách kiểm thử thiếu ổn định là đổi permission của một directory (ví dụ `chmod 000`) rồi đoán rằng mọi lần tạo symlink/hard link sẽ thất bại.
+An unstable testing technique is changing permissions on a directory (e.g. `chmod 000`) and guessing every symlink/hard-link creation will fail.
 
-Lý do:
+Reasons:
 
-- Windows thường có mô hình ACL và quyền tạo symlink khác POSIX.
-- Trên Linux, process chạy với `root` hoặc capabilities nhất định có thể vượt qua một số permission checks.
-- NFS/SMB, container volumes và file stores khác có thể có semantics riêng.
-- `FileStore` hỗ trợ POSIX view không chứng minh chmod đem lại đúng kết quả với mọi user.
-- CI có thể chạy dưới tài khoản khác tài khoản dev.
-- Thao tác thay quyền vào thư mục chung của repo có thể phá workflow của người khác hoặc cleanup.
+- Windows normally has an ACL model and symlink creation privileges different from POSIX.
+- On Linux, processes running as `root` or holding certain capabilities can bypass some permission checks.
+- NFS/SMB, container volumes, and other file stores can have their own semantics.
+- A `FileStore` supporting the POSIX view does not prove `chmod` yields the exact same outcome for every user.
+- CI may run under a different account than the developer account.
+- Modifying permissions on shared repo directories can break other people's workflows or cleanup.
 
-**Giải pháp kiểm thử sạch:**
+**Clean testing solutions:**
 
-1. Với **unit test**, dùng exception giả lập để kiểm tra logic phân loại và mapping error (như `LinkFailureClassificationDemo`).
-2. Với **integration test**, tạo sandbox riêng, thực hiện `Files.createSymbolicLink`/`createLink` thật, xác nhận outcome.
-3. Với **permission test bắt buộc**, chạy trong sandbox/container/OS account được cấu hình trước để mô phỏng quyền, không sửa quyền thư mục production.
-4. Với **CI cross-platform**, lập ma trận môi trường và đánh dấu rõ test nào bắt buộc PASS, test nào được skip khi capability không có.
-5. Với lỗi I/O/permission thật, giữ exception cause, không log quá nhiều path/tên file nhạy cảm.
+1. For **unit tests**, use simulated exceptions to test classification logic and error mapping (like `LinkFailureClassificationDemo`).
+2. For **integration tests**, create a private sandbox, perform real `Files.createSymbolicLink`/`createLink`, and verify outcomes.
+3. For **mandatory permission tests**, run inside a pre-configured sandbox/container/OS account simulating privileges rather than changing production directory permissions.
+4. For **cross-platform CI**, build an environment matrix clearly marking which tests must PASS and which may SKIP when capability is absent.
+5. For real I/O/permission errors, preserve the exception cause without over-logging sensitive paths/filenames.
 
-### 14.1. POSIX permissions không phải Windows ACL
+### 14.1. POSIX Permissions Are Not Windows ACLs
 
-Trên POSIX filesystem, có thể đọc `PosixFileAttributes`/`PosixFilePermissions` để hiểu owner/group/others. Windows/NTFS thường có ACL làm mô hình quyền trọng tâm, và một ứng dụng muốn chỉnh quyền cần chọn API provider tương ứng.
+On POSIX filesystems, you can read `PosixFileAttributes`/`PosixFilePermissions` to inspect owner/group/others. Windows/NTFS typically uses ACLs as its primary permission model, and applications needing to edit permissions must choose the matching provider API.
 
-**Không tạo file mới chứa secret với quyền rộng rồi coi việc gọi `isWritable` là bảo vệ**. Phải có policy tạo file/dir an toàn ngay từ đầu, giới hạn root, kiểm soát ownership, và xử lý trường hợp provider không hỗ trợ chính sách đặt attributes.
+**Do not create a new file containing secrets with broad permissions and rely on `isWritable` as protection**. Enforce safe file/dir creation policies from the start, restrict root, control ownership, and handle cases where the provider does not support setting attributes.
 
-### 14.2. Environment isolation và test containers
+### 14.2. Environment Isolation and Test Containers
 
-Một container có thể chạy trên Linux kernel nhưng mount storage từ host hoặc volume có policy khác. Bài test trong container trên directory nội bộ có thể PASS trong khi tạo link trên shared volume lại bị từ chối.
+A container may run on a Linux kernel yet mount storage from the host or a volume with a different policy. A test inside the container on an internal directory can PASS while creating links on a shared volume gets denied.
 
-Test đúng nơi sản phẩm sử dụng storage:
+Test directly where the product uses storage:
 
-- Chọn một **test directory được cấp phép** trên file store thực.
-- Xác minh root không phải dữ liệu người dùng khác.
-- Tạo tệp nhỏ, làm test link, readback và cleanup.
-- Không cần thay đổi hostname, PATH, ACL hay security settings của host.
-- Lưu OS/container/volume metadata để hỗ trợ phân tích, nhưng **đừng dùng những tên đó để kết luận thay cho thao tác thật**.
+- Choose a **permitted test directory** on the real file store.
+- Verify the root contains no other user's data.
+- Create small files, run link tests, read back, and clean up.
+- No need to modify hostnames, `PATH`, ACLs, or host security settings.
+- Record OS/container/volume metadata for analysis, yet **do not use those names to draw conclusions in place of real operations**.
 
-## 15. JUnit 5: cơ chế skip có điều kiện trong test framework
+## 15. JUnit 5: Conditional Skip Mechanism in a Test Framework
 
-Nếu dự án đã dùng **JUnit Jupiter**, có thể diễn đạt test tùy chọn:
+If a project already uses **JUnit Jupiter**, optional tests can be expressed as:
 
 ```java
 @org.junit.jupiter.api.Test
@@ -1039,111 +1039,111 @@ void symbolicLinkWhenAvailable(
 }
 ```
 
-**Đây là snippet trong class test** cần import `java.nio.file.Files`, `Path`, `java.io.IOException` và dependency **JUnit 5**; nó không phải chương trình Java chạy bằng `java ClassName` và không được liệt kê trong bộ demo `javac` thuần JDK.
+**This is a snippet inside a test class** requiring imports for `java.nio.file.Files`, `Path`, `java.io.IOException`, and the **JUnit 5** dependency; it is not a standalone Java program runnable with `java ClassName` and is not listed among the pure-JDK `javac` demos.
 
-Ví dụ chỉ abort khi `UnsupportedOperationException` được ném trực tiếp. Với `AccessDeniedException` hoặc `FileSystemException`, cần chính sách CI xác định rõ có cho skip trong môi trường đã biết không; **không catch mọi IOException rồi luôn abort** vì có thể che regression.
+The example aborts only when `UnsupportedOperationException` is thrown directly. For `AccessDeniedException` or `FileSystemException`, CI policy must explicitly specify whether skipping is allowed in known environments; **do not catch every `IOException` and always abort**, as that can mask regressions.
 
-**Điểm thiết kế:** dùng `@TempDir` để tạo sandbox và framework quản lý cleanup. Cũng cần định nghĩa test tier: nếu symlink là yêu cầu bắt buộc của sản phẩm, một `Assumption` skip vô điều kiện không đủ để xác nhận pipeline.
+**Design point:** use `@TempDir` to create the sandbox and let the framework manage cleanup. Also define test tiers: if symlinks are a mandatory product requirement, an unconditional `Assumption` skip is insufficient to validate the pipeline.
 
-## 16. Những anti-pattern phổ biến
+## 16. Common Anti-Patterns
 
-| Lỗi | Tại sao sai | Cách đúng |
+| Error | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| `if (osName.contains("Windows")) return;` | Windows có nhiều cấu hình quyền/file stores | Thử operation thật trong sandbox, ghi outcome |
-| `FileStore.supportsFileAttributeView("posix")` là symlink feature check | POSIX metadata khác support link creation | Không suy trực tiếp, dùng `createSymbolicLink` |
-| Symlink fail nên hard link cũng fail | Hai operations và yêu cầu quyền khác nhau | Test độc lập `createLink` |
-| Hard link content giống source nên kết luận cùng file | Bản copy có thể cũng giống bytes | `Files.isSameFile` trên hai path khác nhau |
-| Coi `Files.isReadable(path)` là authorization vĩnh viễn | Check có thể lỗi thời/không xác định | Thực hiện I/O, xử lý exception |
-| `Files.exists(link)==false` nghĩa pathname chưa có | Dangling symlink vẫn có entry | `NOFOLLOW_LINKS` và xử lý create conflict |
-| Bắt mọi `IOException` và gán NOT_SUPPORTED | Có thể permission, name conflict, quota, disk I/O | Phân loại theo exception và context |
-| Catch lỗi verification rồi coi là SKIPPED | Che lỗi khi feature đã được tạo thành công | Skip chỉ ở nhánh creation được cho phép; verify failure = FAIL |
-| Thao tác thẳng trong thư mục production | Nguy cơ ghi/xóa dữ liệu thật | Sandbox temp riêng trên store cần test |
-| Xóa source trước alias trong test và nghĩ alias mất | Hard link vẫn giữ dữ liệu nếu alias còn | Cleanup đúng ownership và kiểm chứng semantics |
-| Tạo symlink rồi quên `Files.deleteIfExists(link)` | Rò rỉ entry, test sau conflict | `finally`/framework temp cleanup |
-| Test bằng cách sửa ACL toàn máy | Không an toàn, khó phục hồi | Dùng account/container/volume dành riêng |
-| Bật `777` hoặc Administrator chỉ để “test xanh” | Mở rộng quyền không cần thiết | Có CI environment được quản trị phù hợp |
-| Dùng `Path.toRealPath` như kiểm tra bất biến | Target có thể bị thay đổi sau check | Kiểm soát TOCTOU và permissions |
-| Dựa vào `normalize().startsWith(root)` như sandbox đủ | Symlink parent/junction có thể thoát root | Defense-in-depth, root/handle-relative nơi phù hợp |
-| Nghĩ JUnit `@TempDir` đảm bảo file store production | Temp có thể khác volume deploy | Đặt temp dưới target root khi được phép |
-| Bắt `SecurityException` rồi log tất cả path | Có thể lộ dữ liệu tên file | Log theo policy bảo mật |
-| Link creation skip nhưng báo “FULL PASS” | Không test nhánh chức năng thực | Report SKIPPED và coverage rõ |
-| Một test hard link trên default FS đại diện mọi provider | File stores khác nhau có policy khác | Tái chạy trên từng target store |
+| `if (osName.contains("Windows")) return;` | Windows has many permission/file-store configs | Try real operation in sandbox, record outcome |
+| `FileStore.supportsFileAttributeView("posix")` as a symlink feature check | POSIX metadata differs from link-creation support | Do not infer directly; use `createSymbolicLink` |
+| Symlink fails so hard link must fail too | Two separate operations and permission requirements | Test `createLink` independently |
+| Hard-link content matches source, so concluding same file | A copy can also match bytes | `Files.isSameFile` on two distinct paths |
+| Treating `Files.isReadable(path)` as permanent authorization | Check can be stale/undetermined | Perform I/O and handle exceptions |
+| `Files.exists(link)==false` means pathname is absent | Dangling symlink still has an entry | `NOFOLLOW_LINKS` and handle create conflicts |
+| Catching all `IOException`s and labeling `NOT_SUPPORTED` | Could be permissions, name conflict, quota, disk I/O | Classify by exception and context |
+| Catching verification errors and treating as `SKIPPED` | Masks bugs when the feature actually succeeded | Skip only on permitted creation branches; verification failure = FAIL |
+| Operating directly in production directories | Risk of overwriting/deleting real data | Private temp sandbox on target store |
+| Deleting source before alias in test thinking alias disappears | Hard link retains data while alias exists | Clean up with proper ownership and verify semantics |
+| Creating symlink and forgetting `Files.deleteIfExists(link)` | Entry leak; subsequent test conflicts | `finally`/framework temp cleanup |
+| Testing by modifying machine-wide ACLs | Unsafe, hard to revert | Use dedicated account/container/volume |
+| Enabling `777` or Administrator just to "make tests pass" | Unnecessary privilege escalation | Use a properly managed CI environment |
+| Using `Path.toRealPath` as an immutable check | Target can be modified after check | Control TOCTOU and permissions |
+| Relying on `normalize().startsWith(root)` as a sufficient sandbox | Parent symlinks/junctions can escape root | Defense-in-depth, root/handle-relative where suitable |
+| Thinking JUnit `@TempDir` guarantees the production file store | Temp may be on a different volume than deploy | Place temp under target root when permitted |
+| Catching `SecurityException` and logging all paths | Can leak filename data | Log per security policy |
+| Link creation skipped yet reporting "FULL PASS" | Functional branch was never tested | Report `SKIPPED` and explicit coverage |
+| One hard-link test on default FS representing every provider | Different file stores have different policies | Re-run on each target store |
 
-## 17. Checklist trước khi merge PR
+## 17. Pre-PR-Merge Checklist
 
-1. Có xác định requirement **symbolic link** hay **hard link** hoặc cả hai?
-2. Có test thực tế trên filesystem mục tiêu, không chỉ hỏi `os.name`?
-3. Test nào **bắt buộc PASS**, test nào **được SKIP** khi không có quyền?
-4. Test uses temp sandbox riêng, không chạm dữ liệu production hay người khác?
-5. Có tạo source có thật khi test hard link?
-6. Có tách `createSymbolicLink` và `createLink` thành hai phép thử độc lập?
-7. Với symlink, có kiểm tra `readSymbolicLink`, `isSymbolicLink`, `isSameFile`/nội dung?
-8. Với hard link, có xác minh **identity** chứ không chỉ checksum?
-9. Có kiểm tra broken symlink bằng `exists(...,NOFOLLOW_LINKS)` khi cần?
-10. Có phân biệt `UnsupportedOperationException`, `AccessDeniedException`, `FileAlreadyExistsException`, `FileSystemException`?
-11. Có tránh skip trên mọi `IOException` trong CI bắt buộc?
-12. Có xử lý permissions POSIX/ACL theo provider, thay vì dùng chín bit làm universal model?
-13. Có hiểu `Files.isReadable/isWritable` là pre-check, không phải hành động I/O cuối?
-14. Có test parent directory và quyền tạo entry, không chỉ quyền của source file?
-15. Có kiểm tra source và alias có cùng file store với hard link test?
-16. Có thử symlink tới file/directory nếu sản phẩm yêu cầu cả hai?
-17. Có test relative symlink khi di chuyển parent và kiểm tra stored target?
-18. Có chính sách cho symlink loops, traversal, dangling target, race và TOCTOU?
-19. Có xác định security root và tránh path do client điều khiển đi ra ngoài?
-20. Có cleanup cả nhánh success và nhánh creation failed, đóng streams trước?
-21. Có tránh đánh giá false positive khi hai input của `isSameFile` bằng nhau?
-22. Có kiểm tra behavior nếu file bị xóa/đổi tên giữa check và use?
-23. Có ghi test report theo tên OS/provider/file store mà không lộ dữ liệu nhạy cảm?
-24. Có xác định behavior khi chạy trong container hoặc mounted network filesystem?
-25. Có liên kết tài liệu API/exception và sử dụng Java 17+ hiện hành?
+1. Have you identified whether the requirement is **symbolic link**, **hard link**, or both?
+2. Are there real tests on the target filesystem instead of checking `os.name`?
+3. Which tests **must PASS**, and which **may SKIP** when permissions are absent?
+4. Do tests use an isolated temp sandbox without touching production or others' data?
+5. Is a real source created when testing hard links?
+6. Are `createSymbolicLink` and `createLink` separated into two independent tests?
+7. For symlinks, are `readSymbolicLink`, `isSymbolicLink`, `isSameFile`/content verified?
+8. For hard links, is **identity** verified rather than only checksums?
+9. Are broken symlinks checked via `exists(...,NOFOLLOW_LINKS)` when needed?
+10. Are `UnsupportedOperationException`, `AccessDeniedException`, `FileAlreadyExistsException`, and `FileSystemException` distinguished?
+11. Do you avoid skipping on every `IOException` in mandatory CI?
+12. Are POSIX/ACL permissions handled per provider rather than treating nine bits as a universal model?
+13. Is it understood that `Files.isReadable/isWritable` are pre-checks, not the final I/O action?
+14. Are parent directory permissions and entry creation permissions tested, not just source file permissions?
+15. Are source and alias verified to be on the same file store in hard-link tests?
+16. Are symlinks to files and directories both tested if the product requires both?
+17. Are relative symlinks tested when moving their parent, checking the stored target?
+18. Are policies defined for symlink loops, traversal, dangling targets, races, and TOCTOU?
+19. Are security roots established to prevent client-controlled paths from escaping?
+20. Is cleanup executed on both success and creation-failure branches, closing streams first?
+21. Are false positives avoided when two `isSameFile` inputs are equal?
+22. Is behavior tested when files are deleted/renamed between check and use?
+23. Are test reports recorded by OS/provider/file store without leaking sensitive data?
+24. Is behavior verified when running inside containers or mounted network filesystems?
+25. Are API/exception docs linked and current Java 17+ used?
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Capability probe.** Chạy `LinkEnvironmentProbeDemo`. Thêm logging an toàn cho tên FileStore và các attribute views được hỗ trợ; giải thích vì sao kết quả POSIX/ACL không quyết định khả năng tạo symbolic link.
+**Exercise 1 — Capability probe.** Run `LinkEnvironmentProbeDemo`. Add safe logging for the `FileStore` name and supported attribute views; explain why POSIX/ACL results do not determine symbolic link creation capability.
 
-**Bài 2 — Symbolic link.** Chạy `SymbolicLinkCapabilityDemo`. Nếu output `UNAVAILABLE_CREATE`, ghi loại exception trong một phiên bản test riêng. Nếu bắt buộc support symlink, điều chỉnh test thành FAIL thay vì SKIP.
+**Exercise 2 — Symbolic link.** Run `SymbolicLinkCapabilityDemo`. If it outputs `UNAVAILABLE_CREATE`, log the exception type in a separate test version. If symlink support is mandatory, adjust the test to FAIL instead of SKIP.
 
-**Bài 3 — Hard link.** Chạy `HardLinkCapabilityDemo`. So sánh `Files.createLink` với `Files.copy`: tạo hai đường dẫn, sửa nội dung alias và dùng `Files.isSameFile` để kiểm chứng identity.
+**Exercise 3 — Hard link.** Run `HardLinkCapabilityDemo`. Compare `Files.createLink` with `Files.copy`: create two paths, edit the alias content, and use `Files.isSameFile` to verify identity.
 
-**Bài 4 — Dangling link.** Chạy `DanglingLinkAccessDemo`. Vì sao `Files.exists(link)` và `Files.exists(link,NOFOLLOW_LINKS)` có thể khác nhau? Tạo target `missing.txt` rồi chạy lại checks.
+**Exercise 4 — Dangling link.** Run `DanglingLinkAccessDemo`. Why can `Files.exists(link)` and `Files.exists(link,NOFOLLOW_LINKS)` differ? Create target `missing.txt` and re-run the checks.
 
-**Bài 5 — Access observations.** Chạy `FileAccessProbeDemo` và log riêng `isReadable/isWritable/isExecutable` (không hard-code stdout). Giải thích ba lý do khiến pre-check đúng nhưng operation tiếp theo thất bại.
+**Exercise 5 — Access observations.** Run `FileAccessProbeDemo` and log `isReadable/isWritable/isExecutable` separately (do not hardcode stdout). Explain three reasons a pre-check can return `true` while the subsequent operation fails.
 
-**Bài 6 — NOFOLLOW_LINKS.** Chạy `NoFollowLinkBehaviorDemo`. Dùng `Files.readAttributes` với và không có `NOFOLLOW_LINKS` để so sánh loại entry; giải thích giới hạn với symlink ở parent.
+**Exercise 6 — `NOFOLLOW_LINKS`.** Run `NoFollowLinkBehaviorDemo`. Use `Files.readAttributes` with and without `NOFOLLOW_LINKS` to compare entry types; explain the limitation regarding symlinks in parents.
 
-**Bài 7 — Failure taxonomy.** Chạy `LinkFailureClassificationDemo`. Bổ sung `SecurityException` và một `FileSystemException` có `reason`; chỉ phân loại theo type và context thay vì suy cause bằng substring.
+**Exercise 7 — Failure taxonomy.** Run `LinkFailureClassificationDemo`. Add `SecurityException` and a `FileSystemException` with `reason`; classify purely by type and context instead of inferring cause by substring.
 
-**Bài 8 — Move semantics.** Chạy `LinkMoveSemanticsDemo`. Nếu move alias sang parent khác, cùng stored target có thể trỏ tới nội dung nào? Thử move cả directory tree và phân tích điểm khác.
+**Exercise 8 — Move semantics.** Run `LinkMoveSemanticsDemo`. If moving the alias to another parent, what content can the same stored target point to? Try moving the entire directory tree and analyze the difference.
 
-**Bài 9 — Path boundary.** Chạy `LinkPathBoundaryDemo` với `../../secrets.txt` và một absolute path; nêu những rủi ro chưa được lexical check giải quyết.
+**Exercise 9 — Path boundary.** Run `LinkPathBoundaryDemo` with `../../secrets.txt` and an absolute path; list risks not solved by the lexical check.
 
-**Bài 10 — Policy CI.** Lập ma trận Windows (có và không có quyền symlink), Linux và một volume mounted. Tách test bắt buộc/tùy chọn và report PASS/SKIPPED/FAIL.
+**Exercise 10 — CI policy.** Build a matrix for Windows (with and without symlink privileges), Linux, and a mounted volume. Separate mandatory/optional tests and report PASS/SKIPPED/FAIL.
 
-**Bài 11 — Security review.** Một service cho user tự truyền target tương đối để tạo symlink. Xác định privilege model, parent permissions, root boundary, symlink traversal và TOCTOU trước khi triển khai.
+**Exercise 11 — Security review.** A service allows users to pass a relative target to create symlinks. Define the privilege model, parent permissions, root boundary, symlink traversal, and TOCTOU before implementing.
 
-**Bài 12 — Restore/backup.** Thiết kế kiểm thử backup giữ được hard-link identity và symbolic-link stored target; giải thích vì sao copy bytes không bảo đảm phục hồi topology.
+**Exercise 12 — Restore/backup.** Design backup tests preserving hard-link identity and symbolic-link stored targets; explain why copying bytes does not guarantee restoring topology.
 
-**Bài 13 — Test isolation.** Chạy các chương trình trong sandbox riêng của project thay vì temp mặc định, nhưng chỉ nếu directory được cấp phép. Kiểm tra kết quả trên đúng file store mà production dùng.
+**Exercise 13 — Test isolation.** Run the programs inside a project-specific sandbox instead of default temp, only if that directory is authorized. Verify results on the exact file store production uses.
 
-## 19. Tổng kết
+## 19. Summary
 
-- **Tính năng, quyền và kết quả I/O là ba khái niệm khác nhau.** Không suy ra support symlink/hard link chỉ từ API tồn tại hoặc tên hệ điều hành.
-- **`Files.createSymbolicLink` và `Files.createLink` phải được kiểm thử riêng**. Symlink có thể bị chặn bởi OS policy trong khi hard link vẫn dùng được.
-- **Attribute views** như POSIX/ACL giúp làm việc với metadata, không thay thế test thao tác tạo link thật.
-- **`Files.isReadable/isWritable/isExecutable` là quan sát tại thời điểm gọi**; thao tác thực tế mới quyết định success/failure, và ngay cả check thành công cũng không loại bỏ race.
-- **`Files.isSameFile`** hữu ích để verify identity, nhưng cần hai pathname khác nhau để tránh trường hợp equals shortcut.
-- **`NOFOLLOW_LINKS`** cần để phân biệt entry symlink với target, đặc biệt khi target dangling, nhưng không phải sandbox đầy đủ.
-- **Phân loại exception đúng:** unsupported, access denied, name conflict, missing path và filesystem I/O là các trạng thái khác nhau.
-- **Test có giới hạn môi trường phải báo SKIP rõ**; nếu chức năng bắt buộc mà không test được thì không coi là full pass.
-- **Cleanup an toàn và security boundary** quan trọng ngang assertion: chỉ thao tác file test sở hữu, tránh sửa quyền hệ thống, chống symlink traversal/TOCTOU.
-- Những kỹ thuật trên sử dụng **Java NIO.2 và Java 17+ hiện hành**, không cần dựa vào API legacy.
+- **Feature support, permissions, and I/O outcome are three separate concepts.** Do not infer symlink/hard-link support solely from API existence or OS name.
+- **`Files.createSymbolicLink` and `Files.createLink` must be tested separately**. Symlinks may be blocked by OS policy while hard links remain usable.
+- **Attribute views** like POSIX/ACL help work with metadata; they do not replace real link-creation tests.
+- **`Files.isReadable/isWritable/isExecutable` are point-in-time observations**; the actual operation decides success/failure, and even a passing check does not eliminate races.
+- **`Files.isSameFile`** is useful for verifying identity, yet requires two distinct pathnames to avoid the equals shortcut.
+- **`NOFOLLOW_LINKS`** is needed to distinguish symlink entries from targets, especially when targets are dangling, yet is not a full sandbox.
+- **Classify exceptions properly:** unsupported, access denied, name conflict, missing path, and filesystem I/O are distinct states.
+- **Tests with environment limitations must report SKIP clearly**; if a mandatory feature cannot be tested, do not treat it as a full pass.
+- **Safe cleanup and security boundaries** matter as much as assertions: touch only test-owned files, avoid altering system permissions, and guard against symlink traversal/TOCTOU.
+- These techniques use **current Java NIO.2 and Java 17+**, without needing to rely on legacy APIs.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Files — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): `createSymbolicLink`, `createLink`, `readSymbolicLink`, `isSameFile`, `isReadable`, `isWritable`, `isExecutable`, `exists`, `readAttributes`.
-- [Path — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize`, `normalize`, `toRealPath` và filesystem providers.
+- [Path — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize`, `normalize`, `toRealPath`, and filesystem providers.
 - [LinkOption — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
-- [FileStore — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileStore.html): `supportsFileAttributeView` và metadata khả năng file store.
-- [BasicFileAttributes — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): loại file và `isSymbolicLink()`.
-- [PosixFileAttributeView — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): owner/group/permissions khi provider hỗ trợ.
-- [AclFileAttributeView — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): access control lists theo filesystem provider.
+- [FileStore — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileStore.html): `supportsFileAttributeView` and file store capability metadata.
+- [BasicFileAttributes — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): file type and `isSymbolicLink()`.
+- [PosixFileAttributeView — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): owner/group/permissions when supported by the provider.
+- [AclFileAttributeView — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): access control lists per filesystem provider.

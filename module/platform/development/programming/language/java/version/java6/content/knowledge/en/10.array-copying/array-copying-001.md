@@ -1,69 +1,69 @@
-# Arrays.copyOf và thay đổi độ dài mảng
+# Arrays.copyOf and Resizing Arrays
 
-## 1. “Đổi độ dài” thực chất là thay mảng
+## 1. "Resizing" Actually Means Replacing the Array
 
-Mảng Java có độ dài cố định sau khi được tạo. `Arrays.copyOf` không kéo giãn hay thu nhỏ chính đối tượng mảng đang có; nó tạo **một mảng mới**, sao chép phần dữ liệu phù hợp và trả về tham chiếu đến mảng mới.
+A Java array has a fixed length once created. `Arrays.copyOf` does not stretch or shrink the existing array object itself; it creates **a new array**, copies the appropriate portion of the data, and returns a reference to the new array.
 
-Đây là công cụ hữu ích khi cần:
+This is a useful tool when you need to:
 
-- Giữ một bản sao độc lập về các ô phần tử của mảng.
-- Tạo mảng dài hơn để có thêm chỗ chứa.
-- Lấy phần đầu của mảng bằng cách tạo bản sao ngắn hơn.
-- Cắt bộ đệm xuống đúng số phần tử đã sử dụng trước khi trả kết quả.
+- Keep an independent copy of the array's element slots.
+- Create a longer array to have extra room.
+- Take the leading portion of an array by creating a shorter copy.
+- Trim a buffer down to the exact number of elements used before returning the result.
 
-Độ dài cố định là thuộc tính của đối tượng mảng, còn biến mảng chỉ giữ tham chiếu đến đối tượng đó. Phân biệt này được mô tả trong [JLS chương 10 về mảng](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html).
+Fixed length is a property of the array object, while an array variable only holds a reference to that object. This distinction is described in [JLS Chapter 10 on Arrays](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html).
 
-Các phương thức `Arrays.copyOf` có từ Java 6 và vẫn được sử dụng trong Java hiện đại. Các ví dụ dưới đây chạy bằng Java 17+.
+The `Arrays.copyOf` methods have existed since Java 6 and are still used in modern Java. The examples below run on Java 17+.
 
-## 2. Cú pháp và ba kết quả chính
+## 2. Syntax and the Three Main Outcomes
 
-Với mảng số nguyên:
+For an integer array:
 
 ```java
 int[] copied = Arrays.copyOf(original, newLength);
 ```
 
-Đây là đoạn cú pháp minh họa; trong chương trình cần `import java.util.Arrays;`, có mảng `original` và độ dài `newLength` hợp lệ.
+This is an illustrative syntax snippet; in a program, you need `import java.util.Arrays;`, an `original` array, and a valid `newLength`.
 
-`newLength` là **độ dài của mảng kết quả**, không phải số phần tử muốn thêm và cũng không phải chỉ số cuối.
+`newLength` is the **length of the resulting array**, not the number of elements to add and not the last index.
 
-Giả sử mảng nguồn là `[10, 20, 30]`:
+Suppose the source array is `[10, 20, 30]`:
 
-| Lời gọi | Mảng kết quả | Điều xảy ra |
+| Call | Resulting array | What happens |
 | --- | --- | --- |
-| `Arrays.copyOf(source, 3)` | `[10, 20, 30]` | Tạo mảng mới cùng độ dài |
-| `Arrays.copyOf(source, 5)` | `[10, 20, 30, 0, 0]` | Giữ phần đầu, bổ sung giá trị mặc định |
-| `Arrays.copyOf(source, 2)` | `[10, 20]` | Giữ hai phần tử đầu, bỏ phần đuôi khỏi bản sao |
-| `Arrays.copyOf(source, 0)` | `[]` | Tạo mảng rỗng hợp lệ |
+| `Arrays.copyOf(source, 3)` | `[10, 20, 30]` | Creates a new array of the same length |
+| `Arrays.copyOf(source, 5)` | `[10, 20, 30, 0, 0]` | Keeps the leading elements, pads with default values |
+| `Arrays.copyOf(source, 2)` | `[10, 20]` | Keeps the first two elements, drops the tail from the copy |
+| `Arrays.copyOf(source, 0)` | `[]` | Creates a valid empty array |
 
-Quy tắc có thể diễn đạt theo chỉ số:
+The rule can be expressed in terms of indices:
 
-- Mảng kết quả có đúng `newLength` phần tử.
-- Các chỉ số từ `0` đến trước `min(source.length, newLength)` nhận giá trị tương ứng từ nguồn.
-- Nếu kết quả dài hơn nguồn, các ô còn lại nhận giá trị mặc định.
-- Mảng nguồn không bị thay đổi bởi chính thao tác sao chép.
+- The resulting array has exactly `newLength` elements.
+- Indices from `0` up to before `min(source.length, newLength)` receive the corresponding values from the source.
+- If the result is longer than the source, the remaining slots receive the default value.
+- The source array is not modified by the copy operation itself.
 
-Hợp đồng các biến thể cho kiểu nguyên thủy và kiểu tham chiếu được quy định trong [tài liệu Arrays.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOf(int%5B%5D,int)).
+The contract of the overloads for primitive and reference types is specified in the [Arrays.copyOf documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOf(int%5B%5D,int)).
 
-### Phần tăng thêm chứa gì?
+### What Do the Extra Slots Contain?
 
-| Kiểu phần tử | Giá trị ở các ô mới |
+| Element type | Value in new slots |
 | --- | --- |
 | `byte`, `short`, `int` | `0` |
 | `long` | `0L` |
 | `float` | `0.0f` |
 | `double` | `0.0d` |
-| `char` | Ký tự có mã 0, viết là `'\u0000'` |
+| `char` | Character with code 0, written as `'\u0000'` |
 | `boolean` | `false` |
-| Kiểu tham chiếu như `String`, `Student`, `int[]` | `null` |
+| Reference types such as `String`, `Student`, `int[]` | `null` |
 
-Đây là các giá trị mặc định của phần tử mảng Java, theo [JLS §4.12.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.5). Ký tự mã 0 không phải ký tự chữ số `'0'`, cũng không phải dấu cách.
+These are the default values of Java array elements, according to [JLS §4.12.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.5). The character with code 0 is neither the digit character `'0'` nor a space.
 
-Tăng độ dài `Student[]` không tự tạo thêm các đối tượng `Student`. Các ô mới chỉ có giá trị `null`; muốn sử dụng đối tượng phải khởi tạo chúng riêng.
+Increasing the length of a `Student[]` does not automatically create new `Student` objects. The new slots only hold `null`; if you want objects in them, you must instantiate them separately.
 
-## 3. Ví dụ chạy đầy đủ: giữ nguyên, tăng, giảm và gán lại
+## 3. Complete Runnable Example: Same Length, Longer, Shorter, and Reassignment
 
-Lưu thành `CopyOfLengthDemo.java`:
+Save as `CopyOfLengthDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -108,7 +108,7 @@ public class CopyOfLengthDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac CopyOfLengthDemo.java
@@ -133,32 +133,32 @@ names: [An, null, null]
 flags: [true, false, false]
 ```
 
-Các điểm cần quan sát:
+Points to observe:
 
-1. Sao chép cùng độ dài vẫn trả về một mảng mới. `source == sameLength` là `false`.
-2. Đối với `int[]`, sửa một ô của bản sao không sửa ô tương ứng của nguồn.
-3. Câu lệnh `source = Arrays.copyOf(source, 4)` đổi tham chiếu trong biến `source`.
-4. Biến `alias` vẫn giữ mảng cũ dài 3; nó không tự chuyển sang mảng mới.
-5. Mảng cũ còn được tham chiếu nên vẫn tồn tại và vẫn sửa được qua `alias`.
+1. Copying with the same length still returns a new array. `source == sameLength` is `false`.
+2. For `int[]`, modifying a slot of the copy does not modify the corresponding slot of the source.
+3. The statement `source = Arrays.copyOf(source, 4)` changes the reference stored in the `source` variable.
+4. The `alias` variable still holds the old array of length 3; it does not automatically switch to the new array.
+5. Because the old array is still referenced, it continues to exist and can still be modified through `alias`.
 
-Có thể hình dung lần gán lại như sau:
+You can visualize the reassignment like this:
 
 ```text
-Trước khi gán lại:
+Before reassignment:
 source ----+
-           +----> mảng cũ [10, 20, 30]
+           +----> old array [10, 20, 30]
 alias -----+
 
-Sau source = Arrays.copyOf(source, 4):
-source ---------> mảng mới [10, 20, 30, 0]
-alias ----------> mảng cũ  [10, 20, 30]
+After source = Arrays.copyOf(source, 4):
+source ---------> new array [10, 20, 30, 0]
+alias ----------> old array [10, 20, 30]
 ```
 
-Nếu chỉ gọi `Arrays.copyOf(source, 4);` rồi bỏ qua giá trị trả về, biến `source` vẫn trỏ tới mảng cũ. Phương thức không tự gán lại biến của bên gọi.
+If you only call `Arrays.copyOf(source, 4);` and discard the return value, the `source` variable still points to the old array. The method does not automatically reassign the caller's variable.
 
-## 4. Giảm độ dài là cắt phần đuôi, không phải lưu rồi khôi phục
+## 4. Shortening Truncates the Tail, Rather Than Saving and Restoring
 
-Với đoạn minh họa:
+Consider this illustrative snippet:
 
 ```java
 int[] original = {10, 20, 30};
@@ -166,7 +166,7 @@ int[] shortened = Arrays.copyOf(original, 2);
 int[] expandedAgain = Arrays.copyOf(shortened, 3);
 ```
 
-Kết quả:
+Result:
 
 ```text
 original      = [10, 20, 30]
@@ -174,19 +174,19 @@ shortened     = [10, 20]
 expandedAgain = [10, 20, 0]
 ```
 
-Giá trị `30` không nằm trong `shortened`, nên mở rộng chính bản đó không thể lấy lại `30`. Phần mới được điền `0`.
+The value `30` is not in `shortened`, so expanding that shortened copy cannot bring `30` back. The new slot is filled with `0`.
 
-Điều này không có nghĩa lời gọi đầu đã xóa `30` khỏi `original`. Mảng nguồn vẫn giữ dữ liệu. Nhưng nếu ứng dụng chỉ giữ lại bản đã cắt và không còn nguồn dữ liệu nào khác, phần bị bỏ không được `copyOf` lưu hộ.
+This does not mean the first call erased `30` from `original`. The source array still retains its data. However, if the application keeps only the truncated copy and has no other data source, `copyOf` does not save the dropped portion for you.
 
-Nếu muốn lấy một đoạn ở giữa, chẳng hạn từ chỉ số 1 đến trước chỉ số 3, `copyOf` không phải API thể hiện trực tiếp yêu cầu đó: nó luôn sao chép từ đầu. Khi ấy xem `Arrays.copyOfRange`.
+If you want to extract a middle slice, such as from index 1 up to before index 3, `copyOf` is not the API that directly expresses that intent: it always copies from the beginning. In that case, look at `Arrays.copyOfRange`.
 
-## 5. Mảng tham chiếu: mảng mới, đối tượng bên trong có thể vẫn dùng chung
+## 5. Reference Arrays: New Array, Underlying Objects May Still Be Shared
 
-Với `int[]`, giá trị được sao chép là các số nguyên. Với `StringBuilder[]` hoặc `Student[]`, giá trị trong từng ô là **tham chiếu đến đối tượng**. `Arrays.copyOf` sao chép các tham chiếu này; nó không tự tạo bản sao của từng đối tượng.
+With `int[]`, the copied values are integers. With `StringBuilder[]` or `Student[]`, the value in each slot is **a reference to an object**. `Arrays.copyOf` copies these references; it does not automatically create copies of individual objects.
 
-Đây là **sao chép nông (shallow copy)**.
+This is a **shallow copy**.
 
-Lưu thành `CopyOfReferenceDemo.java`:
+Save as `CopyOfReferenceDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -228,7 +228,7 @@ public class CopyOfReferenceDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac CopyOfReferenceDemo.java
@@ -250,16 +250,16 @@ explicit Object array: true
 object contents: [An, 7]
 ```
 
-Phân biệt hai kiểu sửa:
+Distinguish two kinds of modifications:
 
-- `copied[0].append("B")` sửa đối tượng đang được hai mảng cùng tham chiếu, nên đọc qua `source[0]` cũng thấy `AB`.
-- `copied[0] = new StringBuilder("C")` thay giá trị tham chiếu trong một ô của mảng mới. Ô `source[0]` không bị gán lại.
+- `copied[0].append("B")` mutates the object currently referenced by both arrays, so reading through `source[0]` also sees `AB`.
+- `copied[0] = new StringBuilder("C")` replaces the reference value in one slot of the new array. The slot `source[0]` is not reassigned.
 
-Với `String[]`, các chuỗi là đối tượng bất biến, nên không có thao tác sửa nội dung chuỗi tại chỗ như `StringBuilder.append`. Tuy vậy, cơ chế sao chép vẫn là sao chép tham chiếu.
+With `String[]`, strings are immutable objects, so there is no operation to mutate a string's contents in place like `StringBuilder.append`. Even so, the copying mechanism is still reference copying.
 
-### Mảng nhiều chiều cũng cần phân biệt lớp ngoài và lớp trong
+### Multidimensional Arrays Also Require Distinguishing Outer and Inner Layers
 
-Đoạn minh họa sau dùng `int[][]`:
+The following illustrative snippet uses `int[][]`:
 
 ```java
 int[][] matrix = {{1, 2}, {3, 4}};
@@ -268,51 +268,51 @@ int[][] copied = Arrays.copyOf(matrix, 3);
 copied[0][0] = 99;
 ```
 
-Sau đoạn này:
+After this snippet:
 
-- `copied` là một mảng ngoài mới, dài 3.
-- `matrix[0]` và `copied[0]` vẫn cùng trỏ đến một mảng `int[]`, nên `matrix[0][0]` cũng là `99`.
-- `copied[2]` là `null`, không phải một hàng mới chứa các số 0.
+- `copied` is a new outer array of length 3.
+- `matrix[0]` and `copied[0]` still point to the same `int[]` array, so `matrix[0][0]` is also `99`.
+- `copied[2]` is `null`, not a new row filled with zeros.
 
-Nếu cần tách từng hàng, phải sao chép riêng các mảng hàng. Nếu hàng còn chứa các đối tượng có thể thay đổi, còn phải quyết định có sao chép những đối tượng đó hay không. `copyOf` không tự chọn một chính sách sao chép sâu cho nghiệp vụ.
+If you need to isolate each row, you must copy the row arrays separately. If the rows also contain mutable objects, you must further decide whether to copy those objects as well. `copyOf` does not choose a deep-copy policy for your domain logic on its own.
 
-## 6. Kiểu mảng lúc chạy và biến thể ba tham số
+## 6. Runtime Array Type and the Three-Parameter Overload
 
-Phần cuối chương trình `CopyOfReferenceDemo` cho thấy kiểu của biến và kiểu thật của đối tượng mảng có thể khác nhau.
+The final part of `CopyOfReferenceDemo` shows that a variable's type and the array object's actual type can differ.
 
-Với biến thể hai tham số cho mảng tham chiếu:
+With the two-parameter overload for reference arrays:
 
 ```java
 String[] names = {"An"};
 Object[] copied = Arrays.copyOf(names, 2);
 ```
 
-Biến `copied` có kiểu khai báo `Object[]`, nhưng đối tượng được tạo vẫn là `String[]`. Vì vậy, gán một `Integer` vào mảng này sẽ bị kiểm tra và từ chối lúc chạy bằng `ArrayStoreException`.
+The `copied` variable has the declared type `Object[]`, but the created object is still a `String[]`. Therefore, storing an `Integer` into this array is checked and rejected at runtime with an `ArrayStoreException`.
 
-Nếu chủ đích cần mảng `Object[]`, có thể chỉ rõ kiểu mảng kết quả:
+If you intentionally need an `Object[]` array, you can explicitly specify the resulting array type:
 
 ```java
 Object[] copied = Arrays.copyOf(names, 2, Object[].class);
 ```
 
-Tham số thứ ba là **kiểu mảng**, chẳng hạn `Object[].class` hoặc `String[].class`, không phải `Object.class` hay `String.class`.
+The third parameter is an **array type**, such as `Object[].class` or `String[].class`, not `Object.class` or `String.class`.
 
-Biến thể này không chuyển đổi giá trị của từng phần tử. Ví dụ:
+This overload does not convert the values of individual elements. For example:
 
 ```java
 Number[] values = {Integer.valueOf(1), Double.valueOf(2.5)};
 Integer[] integers = Arrays.copyOf(values, 2, Integer[].class);
 ```
 
-Đoạn minh họa này ném `ArrayStoreException`: `Double` được sao chép không tương thích với ô `Integer`. Nó không tự đổi `2.5` thành `2`. Chỉ các phần tử thực sự cần sao chép mới phải lưu được trong kiểu mảng đích.
+This illustrative snippet throws `ArrayStoreException`: the copied `Double` is incompatible with an `Integer` slot. It does not automatically convert `2.5` to `2`. Only the elements that actually need to be copied must be storable in the target array type.
 
-Tương tự, `Arrays.copyOf(intArray, length)` vẫn trả về `int[]`; phương thức không phải công cụ tự chuyển `int[]` thành `long[]` hay tự đóng hộp thành `Integer[]`.
+Similarly, `Arrays.copyOf(intArray, length)` still returns `int[]`; the method is not a tool for automatically converting `int[]` to `long[]` or boxing it into `Integer[]`.
 
-## 7. Dùng để cắt bộ đệm theo số phần tử thực tế
+## 7. Using It to Trim a Buffer to the Actual Element Count
 
-Trong xử lý dữ liệu, độ dài mảng có thể biểu diễn **sức chứa**, còn một biến khác biểu diễn **số phần tử đã dùng**.
+In data processing, an array's length may represent **capacity**, while another variable represents the **number of elements used**.
 
-Đoạn minh họa:
+Illustrative snippet:
 
 ```java
 int[] buffer = new int[8];
@@ -325,63 +325,63 @@ buffer[size++] = 17;
 int[] result = Arrays.copyOf(buffer, size);
 ```
 
-`buffer.length` là 8, nhưng `size` là 3. Mảng `result` là `[42, 0, 17]`, dài đúng 3.
+`buffer.length` is 8, but `size` is 3. The `result` array is `[42, 0, 17]`, with an exact length of 3.
 
-Không suy ra số phần tử đã dùng bằng cách đếm các giá trị khác 0. Trong ví dụ, số 0 là dữ liệu thật. `Arrays.copyOf` cũng không tự biết ý nghĩa của `size`; bên gọi phải truyền đúng độ dài cần giữ.
+Do not infer the number of used elements by counting nonzero values. In the example, `0` is real data. Nor does `Arrays.copyOf` automatically know the meaning of `size`; the caller must pass the exact length to keep.
 
-Nếu truyền `buffer.length` thay vì `size`, kết quả giữ cả phần sức chứa chưa sử dụng. Với dữ liệu tham chiếu, lỗi tương tự có thể đưa thêm nhiều `null` vào kết quả.
+If you pass `buffer.length` instead of `size`, the result retains the unused capacity as well. With reference data, the same mistake can introduce extra `null` values into the result.
 
-### Khi thêm nhiều phần tử
+### When Adding Many Elements
 
-Có thể dùng `copyOf` để mở rộng mảng khi hết sức chứa. Nhưng nếu cứ thêm một phần tử lại tạo bản sao dài hơn đúng 1 ô, để xây dựng n phần tử sẽ phải sao chép tổng cộng:
+You can use `copyOf` to expand an array when capacity runs out. However, if every time you add one element you create a copy that is only 1 slot longer, building n elements requires copying a total of:
 
 ```text
 0 + 1 + 2 + ... + (n - 1)
 ```
 
-Lượng sao chép tăng theo bậc hai, O(n²). Đây là hệ quả của cách sử dụng, không phải điều bắt buộc khi dùng `copyOf`.
+The amount of copying grows quadratically, O(n²). This is a consequence of how it is used, not something inherent to using `copyOf`.
 
-Khi dữ liệu tăng nhiều lần, nên dùng cấu trúc quản lý sức chứa phù hợp, chẳng hạn `ArrayList` cho phần tử tham chiếu, hoặc một chiến lược mở rộng sức chứa theo từng đợt cho mảng nguyên thủy. Vẫn có thể dùng `copyOf` một lần ở cuối để cắt về kích thước thực tế.
+When data grows many times, use an appropriate capacity-managing structure, such as `ArrayList` for reference elements, or a batch capacity-growth strategy for primitive arrays. You can still use `copyOf` once at the end to trim to the actual size.
 
-Mỗi lần sao chép cần có mảng mới. Trong lúc chuyển từ mảng cũ sang mảng mới, cả hai có thể cùng tồn tại; chi phí bộ nhớ không chỉ là phần chênh lệch độ dài.
+Each copy requires a new array. During the transition from the old array to the new array, both may coexist; the memory cost is not merely the difference in length.
 
-## 8. Ngoại lệ và lỗi sử dụng thường gặp
+## 8. Exceptions and Common Usage Mistakes
 
-| Trường hợp | Điều cần hiểu |
+| Case | What to understand |
 | --- | --- |
-| `newLength < 0` | Ném `NegativeArraySizeException` |
-| Mảng nguồn là `null` | Ném `NullPointerException`, kể cả khi muốn độ dài 0 |
-| `newLength == 0`, nguồn hợp lệ | Tạo mảng rỗng hợp lệ |
-| `newLength > source.length` | Hợp lệ; không phải lỗi vượt chỉ số, phần dư được điền mặc định |
-| Kiểu đích ba tham số không chứa được phần tử cần sao chép | Ném `ArrayStoreException` |
-| Độ dài quá lớn hoặc không đủ bộ nhớ cấp phát | Không bảo đảm tạo được mảng; có thể gặp `OutOfMemoryError` |
+| `newLength < 0` | Throws `NegativeArraySizeException` |
+| Source array is `null` | Throws `NullPointerException`, even when requesting length 0 |
+| `newLength == 0`, valid source | Creates a valid empty array |
+| `newLength > source.length` | Valid; not an out-of-bounds error, extra slots are default-filled |
+| Three-parameter target type cannot hold a copied element | Throws `ArrayStoreException` |
+| Length is too large or memory is insufficient to allocate | Array creation is not guaranteed; may encounter `OutOfMemoryError` |
 
-Một số lỗi khác:
+Other mistakes:
 
-- **Nhầm độ dài mới với phần tăng thêm.** Muốn từ 3 lên 5 thì truyền `5`, không phải `2`.
-- **Bỏ qua kết quả trả về.** Mảng nguồn không tự đổi độ dài.
-- **Gán lại tham số bên trong phương thức rồi mong biến bên gọi đổi theo.** Java truyền giá trị tham chiếu; nếu phương thức tạo mảng mới thì nên trả mảng đó về và để bên gọi nhận lại.
-- **Cho rằng sao chép nông đã tách mọi dữ liệu.** Phải xét các đối tượng và mảng con vẫn được dùng chung.
-- **Dùng `==` để kiểm tra nội dung.** `==` kiểm tra hai tham chiếu có trỏ cùng đối tượng mảng không. Với mảng một chiều, dùng `Arrays.equals` khi muốn so sánh các giá trị phần tử.
-- **In trực tiếp mảng rồi khó đọc nội dung.** Dùng `Arrays.toString` cho mảng một chiều; với mảng lồng, có thể dùng `Arrays.deepToString`.
+- **Confusing the new length with the increment.** To grow from 3 to 5, pass `5`, not `2`.
+- **Ignoring the return value.** The source array does not resize itself.
+- **Reassigning a parameter inside a method and expecting the caller's variable to change.** Java passes references by value; if a method creates a new array, it should return that array and let the caller receive it.
+- **Assuming a shallow copy isolates all data.** You must account for nested objects and subarrays that remain shared.
+- **Using `==` to check contents.** `==` checks whether two references point to the same array object. For one-dimensional arrays, use `Arrays.equals` when you want to compare element values.
+- **Printing an array directly and struggling to read its contents.** Use `Arrays.toString` for one-dimensional arrays; for nested arrays, you can use `Arrays.deepToString`.
 
-## 9. Chọn đúng thao tác sao chép
+## 9. Choosing the Right Copy Operation
 
-| Nhu cầu | Công cụ thường phù hợp |
+| Need | Usually appropriate tool |
 | --- | --- |
-| Mảng mới từ phần đầu nguồn, có thể đổi độ dài | `Arrays.copyOf` |
-| Mảng mới từ một đoạn bắt đầu ở vị trí khác 0 | `Arrays.copyOfRange` |
-| Bản sao mới cùng độ dài, cùng kiểu mảng | `clone()` hoặc `Arrays.copyOf(source, source.length)` |
-| Sao chép vào mảng đích đã tồn tại, có vị trí nguồn/đích cụ thể | `System.arraycopy` |
-| Tạo bản sao các đối tượng có thể thay đổi bên trong | Tự định nghĩa cách sao chép đối tượng; một lần sao chép mảng ngoài chưa đủ |
+| New array from the beginning of the source, possibly resized | `Arrays.copyOf` |
+| New array from a range starting at a non-zero position | `Arrays.copyOfRange` |
+| New copy of the same length and same array type | `clone()` or `Arrays.copyOf(source, source.length)` |
+| Copy into an existing target array with specific source/target positions | `System.arraycopy` |
+| Creating copies of mutable inner objects | Define object-copying logic yourself; copying the outer array once is not enough |
 
-Các công cụ trên có phạm vi và cách xử lý chỉ số khác nhau. Với bài toán đơn giản “giữ phần đầu và tạo mảng dài N”, `Arrays.copyOf` thể hiện ý định trực tiếp.
+These tools differ in scope and how they handle indices. For the simple task of "keep the leading portion and create an array of length N", `Arrays.copyOf` expresses the intent directly.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. `Arrays.copyOf(new int[] {4, 5}, 4)` cho gì? **`[4, 5, 0, 0]`.**
-2. `Arrays.copyOf(new String[] {"A", "B"}, 3)` có tạo chuỗi rỗng ở ô cuối không? **Không; ô cuối là `null`.**
-3. Sao chép cùng độ dài có trả về chính mảng nguồn không? **Không; đó là một mảng mới.**
-4. Cắt `[4, 5, 6]` xuống độ dài 1 rồi mở rộng bản đã cắt lên 3 cho gì? **`[4, 0, 0]`; hai giá trị đã bị bỏ không tự khôi phục.**
-5. Sao chép `Student[]` có tự tạo các `Student` mới không? **Không; các ô tương ứng ban đầu giữ cùng tham chiếu đối tượng.**
-6. Gán mảng sao chép từ `String[]` vào biến `Object[]` có mặc nhiên cho phép thêm mọi đối tượng không? **Không; với biến thể hai tham số, kiểu mảng lúc chạy vẫn là `String[]`.**
+1. What does `Arrays.copyOf(new int[] {4, 5}, 4)` produce? **`[4, 5, 0, 0]`.**
+2. Does `Arrays.copyOf(new String[] {"A", "B"}, 3)` create an empty string in the last slot? **No; the last slot is `null`.**
+3. Does copying with the same length return the source array itself? **No; it is a new array.**
+4. What does trimming `[4, 5, 6]` down to length 1 and then expanding that trimmed copy to 3 produce? **`[4, 0, 0]`; the two dropped values are not automatically restored.**
+5. Does copying a `Student[]` automatically create new `Student` instances? **No; corresponding slots initially hold the same object references.**
+6. Does assigning a copied array from `String[]` to an `Object[]` variable automatically allow adding arbitrary objects? **No; with the two-parameter overload, the runtime array type is still `String[]`.**

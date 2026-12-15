@@ -1,46 +1,46 @@
-# javac: -processor, -processorpath, -proc và -A trong annotation processing
+# javac: -processor, -processorpath, -proc, and -A in Annotation Processing
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-**Annotation processing (JSR 269)** cho phép Java compiler chạy những **annotation processors** tại thời điểm biên dịch để kiểm tra source code, phát chẩn đoán và sinh thêm source/class/resource files. Các tùy chọn `javac` được nêu trong tiêu đề quyết định **processor nào được chạy, tìm processor ở đâu, có thực hiện processing hay không, và truyền cấu hình gì cho processor**.
+**Annotation processing (JSR 269)** enables the Java compiler to run **annotation processors** at compile time to inspect source code, emit diagnostics, and generate additional source, class, or resource files. The `javac` options in the title determine **which processors run, where processors are loaded from, whether processing or compilation runs, and what custom settings are passed to processors**.
 
-Bốn nhóm lựa chọn cần phân biệt:
+Four option groups to distinguish:
 
-| Tùy chọn | Câu hỏi nó giải quyết | Ví dụ |
+| Option | Question It Answers | Example |
 | --- | --- | --- |
-| `-processor` | **Chạy processor nào?** | `-processor demo.GenProcessor` |
-| `-processorpath` hoặc `--processor-path` | **Tải implementation processor và dependency ở đâu?** | `-processorpath build/proc` |
-| `-proc:none` / `-proc:only` / `-proc:full` | **Có xử lý annotation hay biên dịch tiếp không?** | `-proc:only` |
-| `-Akey[=value]` | **Truyền thông số riêng gì cho processor?** | `-Ademo.prefix=Hola` |
+| `-processor` | **Which processor(s) should run?** | `-processor demo.GenProcessor` |
+| `-processorpath` or `--processor-path` | **Where are processor implementations and dependencies loaded from?** | `-processorpath build/proc` |
+| `-proc:none` / `-proc:only` / `-proc:full` | **Should annotation processing and/or compilation run?** | `-proc:only` |
+| `-Akey[=value]` | **What custom options are passed to processors?** | `-Ademo.prefix=Hola` |
 
-Kết quả học tập: sau bài này, bạn có thể cấu hình annotation processing tường minh trên **JDK 23+**, xây/lắp một processor JSR 269 theo API hiện hành, xác minh tác động của từng `-proc`, đọc `-A` qua `ProcessingEnvironment.getOptions()` và gỡ lỗi khi processor không chạy hoặc chạy sai.
+Learning outcomes: after this lesson, you will be able to configure annotation processing explicitly on **JDK 23+**, build and wire a JSR 269 processor using current APIs, verify the effect of each `-proc` mode, read `-A` values via `ProcessingEnvironment.getOptions()`, and debug cases where a processor fails to run or misbehaves.
 
-Bài sử dụng **JDK 17+** cho mã Java (build với `--release 17`) và có kiểm thử thực tế bằng `javac 24`. Dùng đúng API chuẩn thuộc `javax.annotation.processing`, `javax.lang.model` và `javax.tools`; dù có tiền tố `javax`, chúng **vẫn là API Java SE hiện hành**, không đổi sang `jakarta.annotation.processing`.
+This lesson uses **JDK 17+** for Java code (built with `--release 17`) and was verified in practice with `javac 24`. It uses standard APIs in `javax.annotation.processing`, `javax.lang.model`, and `javax.tools`; despite the `javax` prefix, these **remain current Java SE APIs**, not migrated to `jakarta.annotation.processing`.
 
-### Thay đổi quan trọng từ JDK 23
+### Important Change Starting in JDK 23
 
-**Từ JDK 23, `javac` không tự chạy annotation processor chỉ do nó tình cờ có trên classpath mà không có cấu hình processor.** Cần yêu cầu hoặc cấu hình annotation processing một cách rõ ràng, ví dụ bằng `-processor`, `--processor-path`, `--processor-module-path`, `-proc:only` hoặc `-proc:full`.
+**Starting in JDK 23, `javac` does not automatically run an annotation processor merely because it happens to sit on the classpath without explicit processor configuration.** You must explicitly request or configure annotation processing—for instance, using `-processor`, `--processor-path`, `--processor-module-path`, `-proc:only`, or `-proc:full`.
 
-Do đó, một build từng tình cờ chạy processor trên các JDK cũ có thể không còn sinh mã khi chuyển sang JDK 23+. Đây là hành vi an toàn có chủ đích, không phải bug của `@interface`.
+Consequently, a build that happened to execute processors implicitly on older JDKs may stop generating code when moved to JDK 23+. This is an intentional safety behavior, not a bug in `@interface`.
 
-> Kiến thức còn hiệu lực: `-processorpath` vẫn là alias được tài liệu `javac` hỗ trợ; `--processor-path` là cách viết dài và rõ hơn. `-proc:full` có trên JDK hiện đại và đã được bổ sung vào các bản cập nhật bảo trì tương ứng của một số nhánh JDK cũ. Ví dụ chính không phụ thuộc vào tính năng mới hơn Java 17 vì dùng `-processor` tường minh.
+> Currently valid note: `-processorpath` remains a supported alias in `javac` documentation; `--processor-path` is the longer, more explicit form. `-proc:full` is present in modern JDKs and was backported to corresponding maintenance updates of some older JDK lines. The main example does not rely on features newer than Java 17 because it specifies `-processor` explicitly.
 
-## 2. Một processor được khởi động như thế nào?
+## 2. How Is a Processor Launched?
 
 ```text
                       javac [options] input.java
                                   |
                   +---------------+----------------+
                   |                                |
-            Classpath của app                Processor path
+            App classpath                    Processor path
            (-cp / --class-path)     (-processorpath / --processor-path)
                   |                                |
-         annotation API, dependency       Processor + dependency build-time
+         annotation API, dependencies     Processor + build-time deps
                   |                                |
                   +---------------+----------------+
                                   |
-                  Chọn processor / bật xử lý
-                     -processor hoặc discovery
+                  Select processor / enable processing
+                     -processor or discovery
                      -proc:{none,only,full}
                                   |
                                   v
@@ -52,7 +52,7 @@ Do đó, một build từng tình cờ chạy processor trên các JDK cũ có t
                                   v
                       Processor.process(...)
                          /              \
-                Messager ERROR         Filer sinh Java source
+                Messager ERROR         Filer generates Java source
                          \              /
                           compilation task
                                   |
@@ -60,89 +60,89 @@ Do đó, một build từng tình cờ chạy processor trên các JDK cũ có t
                          -d compiled-classes
 ```
 
-**Bốn vai trò độc lập:**
+**Four independent roles:**
 
-1. `-cp` / `--class-path` làm **mã ứng dụng đang compile** nhìn thấy API annotation hoặc thư viện được import.
-2. `-processorpath` / `--processor-path` làm **javac** tìm và tải **processor implementation** cùng dependencies của nó. Đó là build-time execution path.
-3. `-processor` chỉ đích danh processor class, bỏ qua bước tìm processors bằng service discovery mặc định.
-4. `-A` đưa dữ liệu cấu hình vào `processingEnv.getOptions()` để chính processor đọc và quyết định hành vi.
+1. `-cp` / `--class-path` makes the annotation API or imported libraries visible to **application code being compiled**.
+2. `-processorpath` / `--processor-path` lets **`javac`** locate and load **processor implementations** and their dependencies. It is a build-time execution path.
+3. `-processor` names exact processor classes, bypassing default service discovery.
+4. `-A` feeds configuration entries into `processingEnv.getOptions()` for the processor to read and act upon.
 
-Thực tế thường cần **cả classpath lẫn processor path**. Nếu app import `demo.Gen` mà `demo.Gen` chỉ hiện diện ở processor path, mã ứng dụng vẫn có thể gặp lỗi “package does not exist”. Ngược lại, nếu processor chỉ có trên application classpath nhưng không bật processing theo chính sách hiện hành, nó không nhất thiết được chạy.
+In practice, you normally need **both the classpath and the processor path**. If the application imports `demo.Gen` while `demo.Gen` is only on the processor path, application code will still fail with "package does not exist". Conversely, if a processor only sits on the application classpath without enabling processing under current policy, it will not necessarily run.
 
-## 3. `-processor`: chọn processor chạy
+## 3. `-processor`: Selecting Which Processor Runs
 
-Cú pháp:
+Syntax:
 
 ```text
 -processor class1[,class2,class3...]
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 -processor demo.GenProcessor
 ```
 
-`demo.GenProcessor` là **tên lớp Java fully qualified** triển khai `javax.annotation.processing.Processor` (thường kế thừa `AbstractProcessor`). Nếu muốn chạy nhiều processor, viết danh sách tên bằng dấu phẩy, ví dụ `-processor com.acme.Checker,com.acme.Generator`; không thêm khoảng trắng tùy tiện vào danh sách.
+`demo.GenProcessor` is the **fully qualified Java class name** implementing `javax.annotation.processing.Processor` (typically extending `AbstractProcessor`). To run multiple processors, pass a comma-separated list such as `-processor com.acme.Checker,com.acme.Generator` without arbitrary spaces inside the list.
 
-Khi `-processor` được khai báo:
+When `-processor` is specified:
 
-- `javac` sử dụng **danh sách tên được chỉ định**, thay vì chỉ dựa vào việc quét `META-INF/services` để khám phá các processor.
-- Mỗi processor vẫn phải là class có thể được compiler **load** cùng dependencies của nó từ path phù hợp.
-- Processor quyết định annotation nào mình hỗ trợ qua `@SupportedAnnotationTypes` hoặc `getSupportedAnnotationTypes()`.
-- `-processor` không tạo ra implementation từ source chưa biên dịch; **build processor trước** rồi mới dùng nó compile dự án ứng dụng.
-- Nếu tên processor sai, implementation không có trên search path hoặc không thể load, compiler báo lỗi thay vì lặng lẽ bỏ qua.
+- `javac` uses the **specified list of names** rather than relying on scanning `META-INF/services` to discover processors.
+- Each processor must still be a compiled class that the compiler can **load** along with its dependencies from an appropriate path.
+- Each processor declares which annotations it handles via `@SupportedAnnotationTypes` or `getSupportedAnnotationTypes()`.
+- `-processor` does not compile an implementation from uncompiled source on the fly; **build the processor first** before using it to compile an application project.
+- If the processor name is misspelled, missing from the search path, or fails to load, the compiler emits an error rather than silently ignoring it.
 
-`-processor` đặc biệt phù hợp khi cần **build có thể tái lập và kiểm soát processor nào được quyền chạy**. Để discovery tự động, phải có service provider registration hoặc JPMS provider phù hợp, và annotation processing cũng phải được bật.
+`-processor` is especially suitable when you need **reproducible builds and strict control over which processors are allowed to run**. Automatic discovery requires service provider registration or a JPMS provider declaration, plus enabled annotation processing.
 
-### Khi cần nhiều processor
+### When Multiple Processors Are Needed
 
-`-processor p.A,p.B` cho biết processors cần chạy; tuy nhiên đừng dựa vào **thứ tự gọi `process(...)`** như một hợp đồng nghiệp vụ. Annotation processing có nhiều rounds và các processors có thể claim annotation types. Nếu các processor cùng xử lý một annotation, cần hiểu việc `process(...)` trả `true`/`false` và ownership của generated files.
+`-processor p.A,p.B` tells the compiler which processors to run; however, never treat the **invocation order of `process(...)`** as a business contract. Annotation processing spans multiple rounds, and processors can claim annotation types. When multiple processors inspect an annotation, understand `process(...)`'s `true`/`false` claiming return value and generated-file ownership.
 
-## 4. `-processorpath` và `--processor-path`: tìm implementation
+## 4. `-processorpath` and `--processor-path`: Locating Implementations
 
-Cú pháp tương đương theo tài liệu `javac` hiện hành:
+Equivalent syntax per current `javac` documentation:
 
 ```text
 -processorpath path
 --processor-path path
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 -processorpath build/proc
 ```
 
-Trong đó `path` là danh sách directories/JAR chứa **class processor** và thư viện nó cần. Dấu phân cách nhiều phần tử tuân theo nền tảng:
+Here `path` is a list of directories/JARs containing **processor classes** and libraries they require. The separator for multiple entries depends on the platform:
 
-| Nền tảng | Path separator | Ví dụ |
+| Platform | Path Separator | Example |
 | --- | --- | --- |
 | Linux/macOS | `:` | `--processor-path "build/proc:libs/helper.jar"` |
 | Windows | `;` | `--processor-path "build/proc;libs/helper.jar"` |
 
-Trên Windows PowerShell cần quote nếu chuỗi có dấu cách hoặc semicolon để tránh shell hiểu nhầm. Hãy sử dụng path chính xác, kiểm tra file/JAR thực sự tồn tại và có các dependencies của processor.
+On Windows PowerShell, quote the string if it contains spaces or semicolons so the shell does not misinterpret it. Ensure paths are accurate and that files/JARs and processor dependencies actually exist.
 
-**Khi không đặt processor path**, tài liệu `javac` nói **user classpath** được dùng làm nơi tìm processor. Tuy nhiên đó chỉ là **nơi tìm**, không đồng nghĩa tự bật processing theo mặc định mới của JDK 23+.
+**When no processor path is set**, `javac` documentation states the **user classpath** is searched for processors. However, that only defines **where to look**—it does not enable processing automatically under JDK 23+'s default policy.
 
-**Khi đặt processor path riêng**, đừng mặc định các thư viện chỉ xuất hiện trên `-cp` cũng có sẵn cho processor; cần đưa dependencies mà processor load vào processor path. Đây là cách giảm việc một compile-time plugin phụ thuộc tình cờ vào thư viện của ứng dụng.
+**When a dedicated processor path is set**, do not assume libraries appearing only on `-cp` are visible to the processor; place dependencies loaded by the processor onto the processor path as well. This keeps compile-time plugins from accidentally coupling to application libraries.
 
-### Khác với `-cp`
+### Difference from `-cp`
 
 ```bash
 -cp build/proc
 -processorpath build/proc
 ```
 
-Hai cờ có cùng chuỗi directory trong ví dụ học tập nhưng **khác trách nhiệm**: `-cp` cho source ứng dụng biết `demo.Gen`; `-processorpath` giúp javac biết `demo.GenProcessor`. Trong ứng dụng lớn, chúng có thể là các artifact khác nhau: `annotations-api.jar` trên application compile classpath và `annotation-processor.jar` cùng dependencies trên processor path.
+Both flags share the same directory string in this learning example, yet serve **different responsibilities**: `-cp` exposes `demo.Gen` to application sources; `-processorpath` exposes `demo.GenProcessor` to `javac`. In larger projects, they are separate artifacts: `annotations-api.jar` on the application compile classpath and `annotation-processor.jar` plus its dependencies on the processor path.
 
-### Với processor dạng Java module (JPMS)
+### Processors as Java Modules (JPMS)
 
-Nếu processor được đóng gói thành **named module**, dùng `--processor-module-path` và cấu hình service provider bằng `provides javax.annotation.processing.Processor with ...` trong `module-info.java` của processor module. Đừng nhầm processor module path với `--module-path` của ứng dụng đang biên dịch.
+If a processor is packaged as a **named module**, use `--processor-module-path` and declare the service provider using `provides javax.annotation.processing.Processor with ...` in the processor module's `module-info.java`. Do not confuse the processor module path with the application's `--module-path`.
 
-## 5. `-proc:none`, `-proc:only`, `-proc:full`: chế độ xử lý
+## 5. `-proc:none`, `-proc:only`, `-proc:full`: Processing Modes
 
-Cú pháp:
+Syntax:
 
 ```text
 -proc:none
@@ -150,55 +150,55 @@ Cú pháp:
 -proc:full
 ```
 
-| Chế độ | Annotation processor có chạy? | Compiler có làm bước biên dịch class thông thường tiếp theo? | Tình huống |
+| Mode | Do annotation processors run? | Does the compiler run normal class compilation afterward? | Use Case |
 | --- | --- | --- | --- |
-| `-proc:none` | **Không** | **Có** | Muốn compile mã không dùng processor; điều tra vấn đề processing hoặc giảm bề mặt thực thi. |
-| `-proc:only` | **Có**, nếu được chọn/tìm thấy | **Không** | Chạy validator hoặc xem generated source mà không làm bước biên dịch class thông thường. |
-| `-proc:full` | **Có**, nếu được chọn/tìm thấy | **Có** | Annotation processing rồi biên dịch trọn vẹn nguồn gốc và nguồn được sinh. |
+| `-proc:none` | **No** | **Yes** | Compile code without processors; investigate processing issues or reduce execution surface. |
+| `-proc:only` | **Yes**, if selected/found | **No** | Run validators or inspect generated sources without normal class compilation. |
+| `-proc:full` | **Yes**, if selected/found | **Yes** | Run annotation processing and fully compile original and generated sources. |
 
-**Quan trọng:** `-proc:only` không có nghĩa **không một processor nào có thể tạo file .class**. Một processor có thể tự tạo class file qua `Filer.createClassFile(...)`. Nó có nghĩa compiler không thực hiện **bước biên dịch class thông thường sau annotation processing**. Trong ví dụ phần 7, processor chỉ sinh Java source nên `-proc:only` không cho ra compiled `GreeterGenerated.class`.
+**Important:** `-proc:only` does not mean **no processor can emit a `.class` file**. A processor can still emit class files directly via `Filer.createClassFile(...)`. It means the compiler skips the **normal class compilation step after annotation processing**. In Section 7's example, the processor emits only Java source, so `-proc:only` produces no compiled `GreeterGenerated.class`.
 
-`-proc:none` không xóa annotation khỏi mã. `@Gen` vẫn được compiler phân tích như annotation type thông thường; chỉ có **processor không được chạy**, nên `GreeterGenerated` không được sinh. Nếu chương trình có source `Main` tham chiếu `GreeterGenerated`, build `-proc:none` sẽ lỗi “cannot find symbol” trừ khi class này đã tồn tại sẵn trên compile classpath hoặc source input.
+`-proc:none` does not strip annotations from source code. `@Gen` is still parsed as a normal annotation type; only **processor execution is skipped**, so `GreeterGenerated` is not created. If `Main` references `GreeterGenerated`, a `-proc:none` build fails with "cannot find symbol" unless that class already exists on the compile classpath or in input sources.
 
-### Khi không ghi `-proc`
+### When `-proc` Is Omitted
 
-Trên JDK 23+ hiện hành, nếu người dùng đã **cấu hình xử lý tường minh** bằng tùy chọn như `-processor` hoặc `--processor-path`, `javac` có thể thực hiện processing và biên dịch đầy đủ dù không ghi `-proc:full`. Nếu không có cấu hình processing, mặc định processing sẽ không tự chạy chỉ dựa vào processor tình cờ xuất hiện trên classpath.
+On current JDK 23+ releases, if you have **explicitly configured processing** via `-processor` or `--processor-path`, `javac` performs processing and full compilation even without `-proc:full`. Without any processing configuration, processing does not run automatically merely because a processor sits on the classpath.
 
-Lưu ý rằng `-Akey=value` chỉ cung cấp option cho processor; **không nên xem `-A` một mình là lệnh chắc chắn bật processing**. Khi build có processor bắt buộc, luôn cấu hình `-processor` hoặc processor path/discovery và policy rõ ràng.
+Note that `-Akey=value` only passes options to processors; **do not treat `-A` alone as a reliable switch to enable processing**. When a build requires a processor, always specify `-processor` or processor path/discovery and explicit policy.
 
-### `-proc:full` và tính tương thích
+### `-proc:full` and Compatibility
 
-`-proc:full` được giới thiệu trên các nhánh JDK hiện đại và đã được backport sang các bản cập nhật bảo trì như OpenJDK/Oracle JDK **17.0.11**. Nếu dùng JDK 17 rất cũ không có option này, hãy cập nhật JDK hoặc dùng `-processor` tường minh như demo chính. Không cần quay về workflow discovery ngầm cũ.
+`-proc:full` was introduced in modern JDK branches and backported to maintenance updates such as OpenJDK/Oracle JDK **17.0.11**. On very old JDK 17 builds lacking this option, upgrade the JDK or specify `-processor` explicitly as in the main demo. There is no need to fall back to legacy implicit discovery workflows.
 
-## 6. `-Akey[=value]`: truyền tham số riêng cho processor
+## 6. `-Akey[=value]`: Passing Custom Options to Processors
 
-Cú pháp:
+Syntax:
 
 ```text
 -Akey
 -Akey=value
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 -Ademo.prefix=Hola
 ```
 
-`javac` **không diễn giải giá trị nghiệp vụ** của `demo.prefix`; nó đưa option này tới `ProcessingEnvironment.getOptions()`:
+`javac` **does not interpret the domain meaning** of `demo.prefix`; it passes the option into `ProcessingEnvironment.getOptions()`:
 
 ```java
 Map<String, String> opts = processingEnv.getOptions();
-String prefix = opts.get("demo.prefix"); // Ví dụ: "Hola"
+String prefix = opts.get("demo.prefix"); // e.g., "Hola"
 ```
 
-Đây là đoạn nằm trong processor, chưa phải chương trình độc lập. Với `-Ademo.prefix=Hola`, map chứa entry `"demo.prefix" -> "Hola"`. Với `-Ademo.prefix` **không có dấu bằng/giá trị**, API nói giá trị trong map là **`null`**. Nếu key không có mặt, `opts.containsKey("demo.prefix")` trả `false`; cần phân biệt “key không được truyền” với “key có mặt nhưng giá trị null”.
+This snippet belongs inside a processor, not a standalone program. With `-Ademo.prefix=Hola`, the map contains `"demo.prefix" -> "Hola"`. With `-Ademo.prefix` **without `=value`**, the API states the mapped value is **`null`**. If the key was omitted, `opts.containsKey("demo.prefix")` returns `false`; distinguish "key omitted" from "key present with `null` value".
 
-`key` phải có dạng hợp lệ: **một hoặc nhiều Java identifier phân tách bằng dấu chấm**. Thực hành nên dùng tên có namespace như `demo.prefix` hoặc `org.example.generateMode` để giảm va chạm. Không đặt khoảng trắng giữa `-A`, key và `=value` theo cú pháp.
+`key` must follow the valid format: **one or more dot-separated Java identifiers**. Best practice is to use namespaced keys like `demo.prefix` or `org.example.generateMode` to avoid collisions. Do not insert spaces between `-A`, the key, and `=value`.
 
-### Công bố option được hỗ trợ
+### Declaring Supported Options
 
-Kế thừa `AbstractProcessor` và khai báo:
+Extend `AbstractProcessor` and annotate:
 
 ```java
 @SupportedOptions("demo.prefix")
@@ -207,33 +207,33 @@ public final class GenProcessor extends AbstractProcessor {
 }
 ```
 
-Hoặc override `getSupportedOptions()` nếu cần danh sách động. `javac` có thể cảnh báo về option `-A` không được processor nào công bố hỗ trợ; hãy coi cảnh báo này là tín hiệu kiểm tra lỗi đánh máy hoặc cấu hình sai.
+Or override `getSupportedOptions()` when a dynamic list is needed. `javac` may warn about `-A` options not claimed by any processor; treat that warning as a signal to check for typos or misconfiguration.
 
-`@SupportedOptions` **không tự validate nội dung value**. Processor phải tự kiểm tra `prefix` có hợp lệ với mục tiêu tạo mã hay không. Ví dụ phần 7 chỉ cho phép chữ ASCII để sinh Java string literal mà không cần encoder ký tự phức tạp; nếu người dùng truyền số hoặc dấu nháy, processor gửi `Diagnostic.Kind.ERROR`.
+`@SupportedOptions` **does not validate option values automatically**. The processor must validate whether `prefix` is safe for code generation. Section 7's example allows only ASCII letters so it can embed a valid Java string literal without a complex character escaper; if digits or quotes are passed, the processor emits `Diagnostic.Kind.ERROR`.
 
-### Windows PowerShell 5.1: nhớ quote `-A`
+### Windows PowerShell 5.1: Remember to Quote `-A`
 
-Trong lệnh PowerShell, nên dùng:
+In PowerShell commands, write:
 
 ```powershell
 javac ... '-Ademo.prefix=Hola' ...
 ```
 
-Dấu nháy đơn ở đây được shell bỏ đi trước khi chuyển đối số nguyên vẹn cho javac. Nếu viết `-Ademo.prefix=Hola` không quote trong một số ngữ cảnh PowerShell 5.1, shell có thể phân tách đối số sai thành một flag không hợp lệ. Với Bash/Zsh, `-Ademo.prefix=Hola` dùng bình thường khi value không có ký tự shell đặc biệt.
+The single quotes are stripped by the shell before passing the intact argument to `javac`. Writing `-Ademo.prefix=Hola` unquoted in certain PowerShell 5.1 contexts can cause the shell to split the argument into an invalid flag. In Bash/Zsh, `-Ademo.prefix=Hola` works directly when the value contains no special shell characters.
 
-Với giá trị có khoảng trắng hoặc ký tự cần escape, phải quote theo **shell đang dùng**. Ví dụ giá trị `Hello World`:
+For values containing spaces or characters needing escaping, quote according to **your shell**. For example, for value `Hello World`:
 
 ```bash
 javac '-Ademo.prefix=Hello World' ...
 ```
 
-Đây là minh họa **cú pháp truyền option**, không phải input hợp lệ cho processor ví dụ ở phần 7 (processor đó cố ý chỉ chấp nhận chữ ASCII không có khoảng trắng). Cũng không chèn secrets vào `-A` vì command lines và logs có thể lộ giá trị.
+This illustrates **option-passing syntax**, not a valid input for Section 7's example processor (which deliberately permits only spaceless ASCII letters). Also never pass secrets via `-A`, since command lines and build logs expose them.
 
-## 7. Demo độc lập: chạy đủ `-processor`, `-processorpath`, `-proc` và `-A`
+## 7. Standalone Demo: Exercising `-processor`, `-processorpath`, `-proc`, and `-A`
 
-Demo tạo annotation `@Gen`, processor `GenProcessor` và ứng dụng `Greeter`. Processor nhận `-Ademo.prefix=Hola`, sinh source `demo.GreeterGenerated` trả chuỗi `"Hola Greeter"`. Nó từ chối `-Ademo.prefix=123` bằng compiler error.
+The demo creates annotation `@Gen`, processor `GenProcessor`, and application `Greeter`. The processor reads `-Ademo.prefix=Hola` and generates `demo.GreeterGenerated`, returning `"Hola Greeter"`. It rejects `-Ademo.prefix=123` with a compiler error.
 
-### 7.1. Cấu trúc file
+### 7.1. File Layout
 
 ```text
 processor-options-demo/
@@ -245,13 +245,13 @@ processor-options-demo/
 │   └── demo/
 │       ├── Greeter.java
 │       └── Main.java
-└── build/                   # Sinh khi làm các bài test
-    ├── proc/                # annotation API và processor classes
+└── build/                   # Created while running the tests
+    ├── proc/                # annotation API and processor classes
     ├── full/                # compiled application classes
-    ├── gen/                 # source do processor sinh
-    ├── only/                # class output của chế độ -proc:only
-    ├── onlygen/             # source do -proc:only sinh
-    └── none/                # compiled classes của -proc:none
+    ├── gen/                 # sources generated by processor
+    ├── only/                # class output for -proc:only
+    ├── onlygen/             # sources generated by -proc:only
+    └── none/                # compiled classes for -proc:none
 ```
 
 ### 7.2. `src/demo/Gen.java`
@@ -269,7 +269,7 @@ import java.lang.annotation.Target;
 public @interface Gen {}
 ```
 
-`RetentionPolicy.SOURCE` đủ để compiler tìm annotation; processor không cần annotation tồn tại trong bytecode sau compile. Tên `Gen` là API metadata, không tự tạo `GreeterGenerated`.
+`RetentionPolicy.SOURCE` is sufficient for the compiler to see the annotation; the processor does not need the annotation retained in compiled bytecode. `Gen` is metadata API; it does not generate `GreeterGenerated` on its own.
 
 ### 7.3. `src/demo/GenProcessor.java`
 
@@ -310,7 +310,7 @@ public final class GenProcessor extends AbstractProcessor {
         for (Element element :
                 round.getElementsAnnotatedWith(Gen.class)) {
 
-            // Giới hạn demo để source sinh ra luôn có Java literal hợp lệ.
+            // Demo constraint so generated source always has a valid Java literal.
             if (!prefix.matches("[A-Za-z]+")) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
@@ -347,18 +347,18 @@ public final class GenProcessor extends AbstractProcessor {
 }
 ```
 
-**Các lựa chọn thiết kế:**
+**Design choices:**
 
-- `@SupportedAnnotationTypes("demo.Gen")` khai báo annotation cần xử lý.
-- `@SupportedSourceVersion(SourceVersion.RELEASE_17)` phù hợp với `--release 17` trong các lệnh.
-- `@SupportedOptions("demo.prefix")` giúp công bố option `-Ademo.prefix=...`.
-- `processingEnv.getOptions()` đọc cấu hình từ compiler, không đọc environment variable hoặc command line trong processor.
-- `@SupportedOptions` không thay thế kiểm tra value. `matches("[A-Za-z]+")` từ chối `123`, giá trị rỗng, dấu nháy hoặc khoảng trắng để phép nối chuỗi tạo **Java code hợp lệ** trong demo.
-- `Filer.createSourceFile` tạo file source mới, truyền `element` làm originating element.
-- `try-with-resources` đóng writer để compiler xử lý generated file ở những round tiếp theo.
-- `return true` claim annotation types, không có nghĩa compile thành công nếu đã phát diagnostic ERROR.
+- `@SupportedAnnotationTypes("demo.Gen")` declares the handled annotation.
+- `@SupportedSourceVersion(SourceVersion.RELEASE_17)` matches `--release 17` in the commands.
+- `@SupportedOptions("demo.prefix")` publishes support for `-Ademo.prefix=...`.
+- `processingEnv.getOptions()` reads compiler-passed options rather than reading environment variables or command lines inside the processor.
+- `@SupportedOptions` does not replace value validation. `matches("[A-Za-z]+")` rejects `123`, empty strings, quotes, or whitespace so string concatenation produces **valid Java code** in the demo.
+- `Filer.createSourceFile` creates the new source file, passing `element` as the originating element.
+- `try-with-resources` closes the writer so the compiler processes the generated file in subsequent rounds.
+- Returning `true` claims the annotation types; it does not mean compilation succeeded if an `ERROR` diagnostic was emitted.
 
-**Giới hạn ví dụ:** giả định annotated class trong package `demo`, tên class không va chạm với generated classes khác và tiền tố chỉ là chữ cái Latin ASCII. Trong code generator thực tế, cần tính package qua `Elements.getPackageOf`, quy tắc tránh trùng binary name và encoder Java literal đầy đủ cho input bất kỳ. Ví dụ này tập trung vào **chính sách các tùy chọn `javac`**, không triển khai một framework code generation tổng quát.
+**Example limitations:** assumes annotated classes live in package `demo`, simple class names do not collide with other generated classes, and prefixes are ASCII Latin letters. Real code generators should resolve packages via `Elements.getPackageOf`, enforce collision-free binary naming, and use a full Java string literal encoder for arbitrary inputs. This example focuses on **`javac` option policy**, not building a general code-generation framework.
 
 ### 7.4. `app/demo/Greeter.java`
 
@@ -381,9 +381,9 @@ public final class Main {
 }
 ```
 
-Lúc đầu **không có** `GreeterGenerated.java` trong cây app. Nó chỉ xuất hiện khi processor thực sự được chạy.
+Initially there is **no** `GreeterGenerated.java` in the application tree. It appears only when the processor actually executes.
 
-### 7.6. Lệnh xây processor trước
+### 7.6. Command to Build the Processor First
 
 **Linux/macOS:**
 
@@ -400,7 +400,7 @@ New-Item -ItemType Directory -Force build/proc,build/full,build/gen,build/only,b
 javac --release 17 -d build/proc src/demo/Gen.java src/demo/GenProcessor.java
 ```
 
-Processor phải **được biên dịch trước** vì javac cần load class `demo.GenProcessor` để xử lý annotation trong bước kế tiếp. `build/proc` ở đây chứa cả `Gen.class` và `GenProcessor.class`; trong dự án lớn nên phân tách annotation API JAR và processor JAR cho sạch dependencies.
+The processor must **be compiled first** because `javac` needs to load `demo.GenProcessor` to process annotations in the next step. Here `build/proc` holds both `Gen.class` and `GenProcessor.class`; larger projects should separate the annotation API JAR from the processor JAR for clean dependencies.
 
 ### 7.7. Test 1 — `-processor` + `-processorpath` + `-A`
 
@@ -425,22 +425,22 @@ javac --release 17 -cp build/proc -processorpath build/proc -processor demo.GenP
 java -cp build/full demo.Main
 ```
 
-**Stdout chính xác của ứng dụng:**
+**Exact application stdout:**
 
 ```text
 Hola Greeter
 ```
 
-Sau khi chạy thành công, hai file tiêu biểu tồn tại:
+After a successful run, two representative files exist:
 
 ```text
 build/gen/demo/GreeterGenerated.java
 build/full/demo/GreeterGenerated.class
 ```
 
-Dòng `-A` quyết định prefix, `-processor` chọn implementation, `-processorpath` làm compiler tìm được implementation; `-s` là generated source output, `-d` là compiled class output. Không cần viết thêm `-proc:full` ở test này vì `-processor` đã yêu cầu processing tường minh.
+`-A` sets the prefix, `-processor` selects the implementation, `-processorpath` tells the compiler where to find the implementation, `-s` sets generated source output, and `-d` sets compiled class output. `-proc:full` is unnecessary in this test because `-processor` already requests processing explicitly.
 
-### 7.8. Test 2 — `-proc:only`: sinh source nhưng không biên dịch class thường
+### 7.8. Test 2 — `-proc:only`: Generate Source Without Normal Class Compilation
 
 **Linux/macOS:**
 
@@ -461,18 +461,18 @@ javac --release 17 \
 javac --release 17 -cp build/proc --processor-path build/proc -processor demo.GenProcessor -proc:only '-Ademo.prefix=Only' -s build/onlygen -d build/only app/demo/Greeter.java
 ```
 
-**Quan sát trong fixture này:**
+**Observed in this fixture:**
 
-| Đường dẫn | Kết quả |
+| Path | Result |
 | --- | --- |
-| `build/onlygen/demo/GreeterGenerated.java` | **Có**: processor vẫn sinh source. |
-| `build/only/demo/GreeterGenerated.class` | **Không**: javac không thực hiện bước compile class sau processing. |
+| `build/onlygen/demo/GreeterGenerated.java` | **Present**: processor still generates source. |
+| `build/only/demo/GreeterGenerated.class` | **Absent**: `javac` skips the normal class compilation step after processing. |
 
-Điều này kiểm chứng sự khác nhau giữa **processor tạo source file** và **compiler chuyển source thành class**. Lệnh `--processor-path` là alias tương đương `-processorpath`, không phải một cơ chế khác.
+This confirms the distinction between **a processor creating a source file** and **the compiler translating sources into classes**. `--processor-path` is an equivalent alias of `-processorpath`, not a different mechanism.
 
-Nếu chỉ muốn kiểm tra quy tắc annotation hoặc xuất mã sinh mà không build class cuối, `-proc:only` là chế độ phù hợp. Không dùng nó rồi kỳ vọng `java -cp build/only demo.Main` hoạt động khi class chưa được biên dịch.
+When you only want to run annotation checks or emit generated sources without producing final classes, `-proc:only` is the appropriate mode. Do not use it and expect `java -cp build/only demo.Main` to work when classes were never compiled.
 
-### 7.9. Test 3 — `-proc:none`: compile nguồn gốc, không sinh class phụ
+### 7.9. Test 3 — `-proc:none`: Compile Original Sources Without Generating Helper Classes
 
 **Linux/macOS:**
 
@@ -487,16 +487,16 @@ javac --release 17 -cp build/proc -proc:none \
 javac --release 17 -cp build/proc -proc:none -d build/none app/demo/Greeter.java
 ```
 
-**Quan sát:**
+**Observation:**
 
-| Đường dẫn | Kết quả |
+| Path | Result |
 | --- | --- |
-| `build/none/demo/Greeter.class` | **Có**: mã nguồn gốc được biên dịch. |
-| `build/none/demo/GreeterGenerated.class` | **Không**: processor không chạy. |
+| `build/none/demo/Greeter.class` | **Present**: original source is compiled. |
+| `build/none/demo/GreeterGenerated.class` | **Absent**: processor does not run. |
 
-Chỉ biên dịch `Greeter.java` ở đây. Nếu đưa `Main.java` vào cùng lệnh `-proc:none`, nó sẽ tham chiếu `GreeterGenerated` chưa được sinh, nên compilation có thể thất bại do thiếu symbol. Đây là hậu quả bình thường của việc tắt processor, **không phải `-proc:none` làm hỏng annotation type**.
+Only `Greeter.java` is compiled here. Including `Main.java` in this `-proc:none` command would reference the ungenerated `GreeterGenerated`, causing compilation to fail due to a missing symbol. That is the normal consequence of disabling the processor, **not `-proc:none` breaking the annotation type**.
 
-### 7.10. Test 4 — `-A` sai: processor phát ERROR và build fail
+### 7.10. Test 4 — Invalid `-A`: Processor Emits ERROR and Build Fails
 
 **Linux/macOS:**
 
@@ -517,31 +517,31 @@ javac --release 17 -cp build/proc -processorpath build/proc -processor demo.GenP
 $LASTEXITCODE
 ```
 
-**Kết quả mong đợi:** javac exit code khác 0, có diagnostic:
+**Expected outcome:** `javac` exits non-zero, emitting a diagnostic containing:
 
 ```text
 error: demo.prefix must contain only ASCII letters
 ```
 
-Fixture trên OpenJDK 24 báo `1 error`, exit code `1`. Dòng/đường dẫn in trong stderr sẽ khác tùy nơi đặt project và phiên bản compiler; test tốt nên kiểm tra có lỗi và build thất bại, không so khớp nguyên văn toàn bộ đường dẫn.
+The fixture on OpenJDK 24 reported `1 error` and exit code `1`. Printed paths and lines in stderr vary by project location and compiler version; good tests assert the error and build failure rather than matching full path strings verbatim.
 
-**Suy luận đúng:** compiler **đã chạy** processor và **đã truyền** `-A` thành công; lỗi đến từ điều kiện nghiệp vụ trong processor, không phải `javac` tự hiểu rằng `123` là sai.
+**Correct deduction:** the compiler **did invoke** the processor and **did pass** `-A` successfully; the failure came from the processor's domain rule, not from `javac` inherently thinking `123` is invalid.
 
-## 8. `-proc:full` và discovery bằng `META-INF/services`
+## 8. `-proc:full` and Discovery via `META-INF/services`
 
-Lệnh trên chọn class processor bằng `-processor` nên không yêu cầu service registration. Nếu muốn một thư viện processor được **khám phá tự động qua ServiceLoader**, package resource:
+The commands above select the processor via `-processor` and therefore need no service registration. To allow a processor library to be **discovered via `ServiceLoader`**, package the resource:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-Nội dung:
+Contents:
 
 ```text
 demo.GenProcessor
 ```
 
-Đặt resource này vào JAR hoặc thư mục nằm trên **processor path**, cùng với bytecode implementation. Khi đó có thể chạy kiểu sau (đoạn minh họa giả định registration đã được tạo và processor/dependencies thực sự nhìn thấy được):
+Place this resource in the JAR or directory on the **processor path** alongside the implementation bytecode. Then you can invoke it like this (illustrative snippet assuming registration is present and the processor/dependencies are visible):
 
 ```bash
 javac --release 17 -cp build/proc \
@@ -552,15 +552,15 @@ javac --release 17 -cp build/proc \
   app/demo/Greeter.java app/demo/Main.java
 ```
 
-`-proc:full` yêu cầu processing và compilation. `--processor-path` chỉ định nơi khám phá, `META-INF/services` cung cấp class name cho discovery. Nếu không có resource đăng ký và không có `-processor`, việc processor class nằm trong folder **không đủ** để javac biết nó là processor cần chạy.
+`-proc:full` requests processing and compilation. `--processor-path` specifies where to search, while `META-INF/services` supplies class names for discovery. Without a registration resource and without `-processor`, having the processor class in a directory is **not enough** for `javac` to know it is a processor to run.
 
-Nếu dùng processor module JPMS, service có thể được khai báo trong `module-info.java` và đường tìm qua `--processor-module-path`. Không lẫn với application classpath/module path.
+For JPMS processor modules, services can be declared in `module-info.java` and searched via `--processor-module-path`. Do not mix them up with application classpath/module paths.
 
-**Lưu ý về việc bật processor:** riêng việc đưa JAR vào classpath của ứng dụng **không đủ** dưới chính sách JDK 23+ nếu không có một option bật/cấu hình annotation processing. Khi có `--processor-path`, `-processor`, `-proc:full` hoặc `-proc:only`, javac biết ý định processing rõ ràng.
+**Note on enabling processors:** putting a JAR on the application classpath alone is **insufficient** under JDK 23+ policy without an explicit processing configuration/enabling option. Specifying `--processor-path`, `-processor`, `-proc:full`, or `-proc:only` communicates explicit processing intent to `javac`.
 
-## 9. Kết nối với JavaCompiler API thay vì gọi lệnh ngoài
+## 9. Connecting via the JavaCompiler API Instead of External Commands
 
-Trong ứng dụng Java gọi `javax.tools.JavaCompiler` trực tiếp, các compiler options cũng có thể được đưa vào `JavaCompiler.getTask(...)`:
+In a Java application invoking `javax.tools.JavaCompiler` directly, compiler options can be passed to `JavaCompiler.getTask(...)`:
 
 ```java
 List<String> options = List.of(
@@ -579,130 +579,130 @@ JavaCompiler.CompilationTask task = compiler.getTask(
 boolean ok = Boolean.TRUE.equals(task.call());
 ```
 
-Đây là **đoạn minh họa**, không độc lập; `compiler`, `manager`, `diagnostics` và `compilationUnits` phải được khởi tạo qua Compiler API. Một số chương trình lựa chọn cấu hình processor trực tiếp qua `task.setProcessors(...)` thay vì `-processor`, nhưng không nên tùy tiện trộn cả hai cơ chế trong cùng task nếu không hiểu ownership.
+This is an **illustrative snippet**, not standalone; `compiler`, `manager`, `diagnostics`, and `compilationUnits` must be initialized via the Compiler API. Some programs configure processors directly via `task.setProcessors(...)` instead of `-processor`, though you should not mix both mechanisms arbitrarily on one task without understanding ownership.
 
-Trong Java code, truyền option `"-Ademo.prefix=Hola"` như một phần tử String; không cần thêm dấu nháy kiểu PowerShell. Đừng nối tất cả thành một String có dấu cách rồi đưa như **một** phần tử `List`: Compiler API nhận **danh sách các token option**.
+In Java code, pass `"-Ademo.prefix=Hola"` as a single `String` element; PowerShell-style quoting is not needed. Never join all flags into a space-delimited `String` and pass it as **one** `List` element: the Compiler API expects a **list of option tokens**.
 
-Nếu ứng dụng dùng `StandardJavaFileManager` để thiết lập classpath và output locations, tránh đặt options xung đột cho cùng một location. Hãy coi lựa chọn processor và path là một phần cấu hình build có thể truy vết.
+If using `StandardJavaFileManager` to configure classpaths and output locations, avoid setting conflicting options for the same location. Treat processor selection and paths as traceable build configuration.
 
-## 10. Khác biệt cần ghi nhớ khi vận hành thực tế
+## 10. Operational Distinctions to Remember
 
-### 10.1. `-processor` khác với `-processorpath`
+### 10.1. `-processor` vs. `-processorpath`
 
-- `-processor demo.GenProcessor`: **tên implementation** được chạy.
-- `-processorpath build/proc`: **nơi javac tìm implementation**.
-- `-cp build/proc`: **nơi mã ứng dụng nhìn thấy annotation API**.
+- `-processor demo.GenProcessor`: **name of the implementation** to execute.
+- `-processorpath build/proc`: **where `javac` looks for the implementation**.
+- `-cp build/proc`: **where application code sees the annotation API**.
 
-Viết một tên class mà không có bytecode tương ứng trên path phù hợp sẽ thất bại. Ngược lại, bytecode có trên path nhưng không được chọn/khám phá đúng cách cũng không tự tạo generated source.
+Specifying a class name without matching bytecode on an appropriate path fails. Conversely, having bytecode on the path without proper selection or discovery will not generate source either.
 
-### 10.2. `-A` khác với `-D`, `-J` và environment variables
+### 10.2. `-A` vs. `-D`, `-J`, and Environment Variables
 
-`-Akey=value` dành riêng cho **annotation processors** trong `ProcessingEnvironment.getOptions()`.
+`-Akey=value` is dedicated to **annotation processors** via `ProcessingEnvironment.getOptions()`.
 
-`-J-Dprop=value` là cấu hình JVM thực thi javac, có semantics khác, **không tự biến thành `-A`**. Environment variables cũng không được JSR 269 đưa vào `getOptions()` theo mặc định.
+`-J-Dprop=value` configures the JVM running `javac`, has different semantics, and **does not turn into `-A`**. Environment variables are likewise not placed into `getOptions()` by JSR 269 by default.
 
-Nếu processor cần tùy chọn về package, prefix, output strategy hay validation mode, xác định khóa `-A` công khai và document nó. Tránh tự đọc JVM system properties hoặc env vars cho settings quan trọng khi mục tiêu là build reproducible.
+If a processor needs options for package, prefix, output strategy, or validation mode, define public `-A` keys and document them. Avoid reading JVM system properties or environment variables for critical settings when reproducible builds are the goal.
 
-### 10.3. Option không khai báo hỗ trợ
+### 10.3. Undeclared Supported Options
 
-Nếu truyền `-Ademo.praefix=Hola` nhưng processor chỉ `@SupportedOptions("demo.prefix")`, javac có thể cảnh báo option chưa được processor nào nhận diện. Đây là một **đầu mối chẩn đoán**, không phải lỗi syntax của Java source.
+If `-Ademo.praefix=Hola` is passed when the processor only declares `@SupportedOptions("demo.prefix")`, `javac` may warn about an option unclaimed by any processor. That is a **diagnostic clue**, not a Java syntax error.
 
-Processor nên kiểm tra giá trị bắt buộc và cung cấp error message hữu ích. Khi áp dụng `-Werror`, các warning cũng có thể khiến build thất bại; cần quyết định chính sách warning có chủ đích.
+Processors should validate required values and give helpful error messages. When `-Werror` is active, warnings can also fail the build; establish an intentional warning policy.
 
-### 10.4. `-Akey`, `-Akey=` và key không có
+### 10.4. `-Akey`, `-Akey=`, and Absent Keys
 
-`processingEnv.getOptions()` trả map:
+`processingEnv.getOptions()` returns a map:
 
-- Key **không được truyền**: `containsKey(key) == false`.
-- `-Akey` **không có giá trị**: theo `ProcessingEnvironment`, map có key với **value `null`**.
-- `-Akey=value`: map có key với value tương ứng.
+- Key **omitted**: `containsKey(key) == false`.
+- `-Akey` **without a value**: per `ProcessingEnvironment`, the map holds the key mapped to **`null`**.
+- `-Akey=value`: the map holds the key with the corresponding value.
 
-Đừng dùng `getOrDefault(key, default)` rồi giả định nó trả default khi key **tồn tại với value null**. Nếu muốn hỗ trợ flag không có value, dùng `containsKey`; nếu muốn value bắt buộc, kiểm tra `value == null || value.isBlank()` và báo diagnostic.
+Do not call `getOrDefault(key, default)` assuming it returns `default` when the key is **present with a `null` value**. To support valueless flags, use `containsKey`; if a non-empty value is required, check `value == null || value.isBlank()` and emit a diagnostic.
 
-Processor demo dùng `getOrDefault("demo.prefix", "Hi")` vì muốn default khi key **không xuất hiện**, còn value null sẽ bị validation từ chối; đây là hành vi có chủ đích.
+The demo processor uses `getOrDefault("demo.prefix", "Hi")` because it wants a default when the key **is absent**, while a `null` value is rejected by validation; this is intentional.
 
-### 10.5. Không chuyển generated source thành class
+### 10.5. Generated Source Not Compiled to Class
 
-Có thể là do `-proc:only`; hoặc processor không chạy; hoặc processor sinh source sai; hoặc compilation thất bại sau processing. Để chẩn đoán:
+Possible causes: `-proc:only`; the processor did not run; the processor emitted invalid source; or compilation failed after processing. To diagnose:
 
-1. Kiểm tra `-processor` hoặc `META-INF/services` và processor path.
-2. Kiểm tra có đang dùng `-proc:none` / `-proc:only` hay không.
-3. Kiểm tra `-s` và `-d`; đó là **hai thư mục output khác nhau**.
-4. Kiểm tra diagnostics và return code của javac.
-5. Có thể bật `-XprintProcessorInfo` và `-XprintRounds` để xem processors/rounds trên javac đang dùng.
+1. Check `-processor` or `META-INF/services` and the processor path.
+2. Check whether `-proc:none` or `-proc:only` is active.
+3. Check `-s` and `-d`; they are **two separate output directories**.
+4. Inspect `javac` diagnostics and exit code.
+5. Enable `-XprintProcessorInfo` and `-XprintRounds` to inspect processors and rounds in your `javac`.
 
-Không dùng “file `.java` được tạo” làm bằng chứng **cả compilation đã thành công**; output có thể được tạo trước khi lỗi khác làm compile fail.
+Never treat "a `.java` file was created" as proof that **the whole compilation succeeded**; outputs can be written before another error fails compilation.
 
-### 10.6. Processor là code chạy trong build
+### 10.6. Processors Are Code Running During the Build
 
-Một processor là Java class được javac load và thực thi, không phải annotation metadata vô hại. Nó có thể dùng tài nguyên theo quyền của quá trình build. Trên CI cần pin dependency versions, kiểm soát processor path, tránh processor không tin cậy và cân nhắc isolation phù hợp. `-proc:none` giúp tắt processor, nhưng nếu build cần generated classes thì phải chuẩn bị bước build thay thế hoặc bật đúng processor.
+A processor is a Java class loaded and executed by `javac`, not harmless annotation metadata. It can access resources according to the build process's privileges. In CI, pin dependency versions, control the processor path, avoid untrusted processors, and apply appropriate isolation. `-proc:none` disables processors, though if the build needs generated classes you must supply an alternative build step or enable trusted processors properly.
 
-## 11. Bảng chọn cấu hình theo mục tiêu
+## 11. Configuration Reference Table by Goal
 
-| Mục tiêu | Cấu hình chính | Lưu ý |
+| Goal | Primary Configuration | Notes |
 | --- | --- | --- |
-| Muốn chạy đúng một processor | `-processor p.MyProcessor` và path phù hợp | Không cần service registration. |
-| Muốn javac tìm processor từ một JAR | `--processor-path processor.jar` và service registration | Trên JDK 23+ vẫn phải có cấu hình/bật processing tường minh. |
-| Muốn dùng module processor | `--processor-module-path modules` | JPMS provider registration khác classpath SPI. |
-| Muốn chỉ kiểm tra/generate source | `-proc:only` cùng processor selection/discovery | Không thực hiện bước biên dịch class thông thường. |
-| Muốn compile không chạy processor | `-proc:none` | Nguồn phụ thuộc generated class sẽ cần artifact có sẵn. |
-| Muốn xử lý và compile trọn vẹn | `-proc:full` hoặc cấu hình processor tường minh theo javac hiện hành | Khác với tự động discovery ngầm của JDK trước 23. |
-| Muốn truyền parameter cho processor | `-Akey=value`, `@SupportedOptions` và `getOptions()` | Processor phải tự validate value. |
-| Muốn đổi output generated Java | `-s directory` | Khác `-d` cho class files. |
-| Muốn target Java 17 | `--release 17` | Kiểm tra processor hỗ trợ source version tương ứng. |
+| Run one specific processor | `-processor p.MyProcessor` and matching path | No service registration needed. |
+| Let `javac` find processors in a JAR | `--processor-path processor.jar` and service registration | On JDK 23+, still requires explicit processing configuration/activation. |
+| Use a modular processor | `--processor-module-path modules` | JPMS provider registration differs from classpath SPI. |
+| Validate or generate source only | `-proc:only` with processor selection/discovery | Skips normal class compilation step. |
+| Compile without running processors | `-proc:none` | Sources depending on generated classes will need prebuilt artifacts. |
+| Run full processing and compilation | `-proc:full` or explicit processor configuration per current `javac` | Differs from implicit discovery prior to JDK 23. |
+| Pass parameters to a processor | `-Akey=value`, `@SupportedOptions`, and `getOptions()` | Processor must validate values itself. |
+| Change generated Java output directory | `-s directory` | Separate from `-d` for class files. |
+| Target Java 17 | `--release 17` | Verify the processor supports the corresponding source version. |
 
-## 12. Checklist QA khi thêm annotation processor vào dự án
+## 12. QA Checklist When Adding an Annotation Processor to a Project
 
-1. **Processor artifact:** implementation đã được biên dịch, load được, có dependencies, thuộc đúng namespace `javax.annotation.processing`.
-2. **Annotation API:** source ứng dụng import được annotation trên classpath/module path của mình.
-3. **Registration:** nếu dùng `-processor` thì tên class đúng; nếu dùng discovery thì service file hoặc JPMS provider đúng.
-4. **Activation:** trên JDK 23+ đã chọn processor path, `-processor` hoặc `-proc:full`/`only` thích hợp; không chỉ dựa vào classpath ngầm.
-5. **Mode:** không vô tình dùng `-proc:none` hay `-proc:only` khi cần compiled generated classes.
-6. **Custom options:** mọi `-A` có key hợp lệ, được processor công bố hỗ trợ, được validate, có default/required behavior rõ ràng.
-7. **Filesystem:** `-s` và `-d` trỏ đến vùng build được quyền ghi và có cơ chế dọn generated files cũ.
-8. **Target:** `--release` tương ứng với API/cú pháp mà processor sinh ra; supported source version phù hợp.
-9. **Diagnostics:** xem ERROR/WARNING và exit code, không chỉ quan sát log; negative case phải fail như yêu cầu.
-10. **Repeatability:** chạy build trong workspace sạch, pin dependencies, kiểm tra file generated và output thực sự.
+1. **Processor artifact:** implementation is compiled, loadable, has its dependencies, and uses the `javax.annotation.processing` namespace.
+2. **Annotation API:** application sources can import annotations on their classpath/module path.
+3. **Registration:** if using `-processor`, exact class name; if using discovery, valid service file or JPMS provider.
+4. **Activation:** on JDK 23+, processor path, `-processor`, or `-proc:full`/`only` is explicitly configured; do not rely solely on implicit classpath scanning.
+5. **Mode:** not accidentally passing `-proc:none` or `-proc:only` when compiled generated classes are needed.
+6. **Custom options:** all `-A` keys are valid, declared as supported by the processor, validated, with clear default/required behavior.
+7. **Filesystem:** `-s` and `-d` point to writable build locations with cleanup for stale generated files.
+8. **Target:** `--release` matches the API/syntax emitted by the processor; supported source version aligns.
+9. **Diagnostics:** assert `ERROR`/`WARNING` and exit codes rather than only eyeballing logs; negative cases must fail as designed.
+10. **Repeatability:** build in a clean workspace, pin dependencies, and inspect generated files and actual outputs.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Có `-processorpath build/proc` nhưng processor thiếu service registration và không chỉ định `-processor`, javac có biết chạy class nào không?**  
-Không thể mặc định như vậy. Path chỉ cung cấp nơi tìm; với discovery, cần đăng ký implementation đúng dạng. Có thể chỉ định `-processor demo.GenProcessor` để bỏ qua discovery.
+**1. With `-processorpath build/proc`, if the processor lacks service registration and `-processor` is omitted, does `javac` know which class to run?**  
+No, not by default. The path only specifies where to search; discovery requires proper provider registration. You can pass `-processor demo.GenProcessor` to bypass discovery.
 
-**2. `-proc:none` có xóa annotation trong source không?**  
-Không. Nó chỉ tắt annotation processing; trình biên dịch vẫn có thể biên dịch source chứa annotation type hợp lệ.
+**2. Does `-proc:none` strip annotations from source code?**  
+No. It only disables annotation processing; the compiler still compiles valid sources containing annotation types.
 
-**3. `-proc:only` có luôn cho ra `.class` không?**  
-Không có bước biên dịch class thông thường sau processing; processor có thể tự tạo file class qua Filer, nhưng với ví dụ chỉ sinh source, không tạo `GreeterGenerated.class`.
+**3. Does `-proc:only` always produce `.class` files?**  
+There is no normal class compilation step after processing; a processor can create class files itself via `Filer`, but in an example that only generates sources, `GreeterGenerated.class` is not created.
 
-**4. Có phải truyền `-proc:full` cùng `-processor` để bật processor trên JDK 23+?**  
-Không bắt buộc: `-processor` đã là cấu hình processing tường minh; `-proc:full` là lựa chọn nêu rõ chế độ processing + compilation.
+**4. Must `-proc:full` be passed alongside `-processor` to enable a processor on JDK 23+?**  
+Not required: `-processor` already counts as explicit processing configuration; `-proc:full` explicitly names processing + compilation mode.
 
-**5. `-Ademo.prefix=Hola` do javac hiểu như option Java source hay do processor hiểu?**  
-Javac truyền key/value vào `ProcessingEnvironment.getOptions()`; processor mới quyết định `Hola` có hợp lệ hay không.
+**5. Is `-Ademo.prefix=Hola` interpreted by `javac` as a Java source option or by the processor?**  
+`javac` passes the key/value into `ProcessingEnvironment.getOptions()`; the processor decides whether `Hola` is valid.
 
-**6. Vì sao nên dùng `@SupportedOptions("demo.prefix")`?**  
-Để công bố option mà processor hỗ trợ; giúp công cụ chẩn đoán những options không được công nhận.
+**6. Why should you use `@SupportedOptions("demo.prefix")`?**  
+To declare the option supported by the processor; helps tools diagnose unrecognized options.
 
-**7. Trên Windows, nhiều processor JAR trong `-processorpath` được phân tách ra sao?**  
-Bằng `;`, nên quote toàn bộ path string trong PowerShell. Linux/macOS dùng `:`.
+**7. On Windows, how are multiple processor JARs in `-processorpath` separated?**  
+By `;`, so quote the full path string in PowerShell. Linux/macOS use `:`.
 
-**8. Nếu `-Aflag` không có dấu bằng, `getOptions().get("flag")` trả gì?**  
-`null` theo `ProcessingEnvironment`; muốn phân biệt key vắng mặt, dùng `containsKey`.
+**8. If `-Aflag` has no equals sign, what does `getOptions().get("flag")` return?**  
+`null` per `ProcessingEnvironment`; to distinguish a missing key, use `containsKey`.
 
-**9. `-cp` và `-processorpath` cùng dùng `build/proc` trong demo có nghĩa hai cờ tương đương không?**  
-Không. `-cp` cho application source biết annotation type; processor path giúp javac load implementation processor.
+**9. Does using `build/proc` for both `-cp` and `-processorpath` in the demo mean the two flags are equivalent?**  
+No. `-cp` exposes annotation types to application sources; the processor path lets `javac` load the processor implementation.
 
-**10. Processor báo ERROR nhưng `process(...)` trả `true` thì build vẫn thành công?**  
-Không. `true` chỉ claim annotation types; `Messager.ERROR` khiến compilation thất bại.
+**10. If a processor emits `ERROR` yet `process(...)` returns `true`, does the build still succeed?**  
+No. Returning `true` only claims annotation types; `Messager.ERROR` fails compilation.
 
-## Tài liệu chính thức đang được duy trì
+## Maintained Official Documentation
 
-- [Oracle Java SE 26 — `javac` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): cú pháp hiện hành của `-processor`, `--processor-path`/`-processorpath`, `-proc`, `-A`, `-s`, `-d` và `--release`.
-- [Oracle Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getOptions()`, trường hợp value `null`, `Filer`, `Messager`.
-- [Oracle Java SE 26 — `Processor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Processor.html) và [`AbstractProcessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): khai báo options và hợp đồng xử lý.
-- [Oracle Java SE 26 — `SupportedOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedOptions.html): metadata các tên processor-specific options.
-- [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): thay đổi chính sách annotation processing mặc định từ JDK 23.
-- [Inside Java/OpenJDK — JDK 23 annotation processing policy](https://inside.java/2024/06/18/quality-heads-up/): ý nghĩa `-proc:full` và backport tương thích trên nhánh JDK bảo trì.
+- [Oracle Java SE 26 — `javac` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): current syntax for `-processor`, `--processor-path`/`-processorpath`, `-proc`, `-A`, `-s`, `-d`, and `--release`.
+- [Oracle Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getOptions()`, `null`-value behavior, `Filer`, `Messager`.
+- [Oracle Java SE 26 — `Processor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Processor.html) and [`AbstractProcessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): declaring options and processing contract.
+- [Oracle Java SE 26 — `SupportedOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedOptions.html): metadata for processor-specific option names.
+- [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): default annotation processing policy change starting in JDK 23.
+- [Inside Java/OpenJDK — JDK 23 annotation processing policy](https://inside.java/2024/06/18/quality-heads-up/): meaning of `-proc:full` and compatibility backports in maintenance JDK releases.
 
-**Kết luận:** `-processor` chọn **ai chạy**, `-processorpath`/`--processor-path` cho biết **tìm ở đâu**, `-proc` điều khiển **có processing và có compilation sau processing không**, còn `-A` cung cấp **dữ liệu cho processor**. Hiểu rõ bốn vai trò, cùng yêu cầu bật xử lý tường minh từ JDK 23, sẽ giúp hệ thống code generation và compile-time validation ổn định, dễ debug và an toàn hơn.
+**Conclusion:** `-processor` chooses **what runs**, `-processorpath`/`--processor-path` specifies **where to find it**, `-proc` controls **whether processing and subsequent compilation occur**, and `-A` supplies **data to the processor**. Understanding these four roles alongside JDK 23's explicit-processing policy makes compile-time code generation and validation systems more reliable, debuggable, and secure.

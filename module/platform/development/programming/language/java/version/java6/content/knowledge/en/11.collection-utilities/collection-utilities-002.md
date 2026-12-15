@@ -1,79 +1,79 @@
-# Điều kiện map ban đầu phải rỗng khi dùng Collections.newSetFromMap
+# The Precondition That the Initial Map Must Be Empty When Using Collections.newSetFromMap
 
-## 1. Map rỗng là điều kiện tại thời điểm tạo set
+## 1. An Empty Map Is a Precondition at Set Creation Time
 
-`Collections.newSetFromMap(map)` tạo một `Set` sử dụng map được truyền vào làm vùng lưu trữ nền (backing map).
+`Collections.newSetFromMap(map)` creates a `Set` using the passed-in map as its backing storage (backing map).
 
-Điều kiện quan trọng: **map phải không chứa bất kỳ cặp khóa–giá trị nào tại thời điểm gọi phương thức**. Nếu map đã có dù chỉ một ánh xạ, phương thức ném `IllegalArgumentException`.
+Crucial condition: **the map must contain no key–value pairs at the time the method is called**. If the map already has even a single mapping, the method throws `IllegalArgumentException`.
 
 ```java
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Set;
 
-// Đoạn minh họa.
+// Illustrative snippet.
 Set<String> names = Collections.newSetFromMap(
         new HashMap<String, Boolean>());
 ```
 
-Sau khi tạo thành công, có thể thêm phần tử qua `names.add(...)`. Map nền lúc đó có dữ liệu là bình thường. Yêu cầu “ban đầu rỗng” không có nghĩa set phải luôn luôn rỗng.
+After creation succeeds, elements can be added via `names.add(...)`. The backing map having data at that point is normal. The “initially empty” requirement does not mean the set must always remain empty.
 
-Quy tắc này là hợp đồng hiện hành của API, không phải mẹo riêng cho một phiên bản triển khai. Xem [Collections.newSetFromMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#newSetFromMap(java.util.Map)). Phương thức có từ Java 6 và vẫn dùng được trong Java hiện nay; ví dụ trong bài chạy với Java 17 trở lên.
+This rule is the current API contract, not a quirk specific to one implementation version. See [Collections.newSetFromMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#newSetFromMap(java.util.Map)). The method has existed since Java 6 and remains usable in modern Java; the examples in this article run on Java 17 or later.
 
-## 2. Set và map nền liên hệ như thế nào?
+## 2. How Are the Set and Backing Map Related?
 
-Một set biểu diễn việc phần tử có thuộc tập hợp hay không. Một map biểu diễn ánh xạ từ khóa sang giá trị. Với set tạo từ map, phần tử set được biểu diễn bằng các khóa của map:
+A set represents whether elements belong to the collection. A map represents mappings from keys to values. For a set created from a map, set elements are represented by the map's keys:
 
 ```text
-set ở phía ứng dụng       vùng lưu trữ map ở phía trong
-       "An"       ─────→       khóa "An"
-       "Binh"     ─────→       khóa "Binh"
+application-side set      internal map storage
+       "An"       ─────→       key "An"
+       "Binh"     ─────→       key "Binh"
 ```
 
-Tham số có dạng `Map<E, Boolean>`: kiểu khóa cũng là kiểu phần tử set, còn giá trị Boolean phục vụ cách biểu diễn của bộ thích nghi. Ứng dụng thao tác qua giao diện set, không dùng giá trị Boolean như trạng thái nghiệp vụ riêng.
+The parameter has type `Map<E, Boolean>`: the key type is also the set element type, while the Boolean value serves the adapter's internal representation. The application interacts through the set interface, not by using the Boolean value as a separate business status.
 
-Chữ ký:
+Signature:
 
 ```java
 public static <E> Set<E> newSetFromMap(Map<E, Boolean> map)
 ```
 
-Đây là chữ ký API để đọc, không phải một hàm cần khai báo lại.
+This is an API signature for reference, not a method to redeclare.
 
-Điều kiện rỗng giúp bắt đầu với một vùng lưu trữ dành riêng cho set, chưa có dữ liệu map tồn tại từ mục đích khác. Cần hiểu đây là quy tắc sử dụng API; không được suy luận rằng có thể tự bỏ qua chỉ vì các khóa hiện có “có vẻ dùng được làm phần tử set”.
+The emptiness condition ensures starting with dedicated storage for the set, free of pre-existing map data from another purpose. Treat this as an API usage rule; do not infer that you can bypass it merely because the existing keys “look usable as set elements.”
 
-### Boolean.TRUE cũng không tạo ngoại lệ cho quy tắc
+### Boolean.TRUE Creates No Exception to the Rule
 
-Các map sau đều không rỗng:
+None of the following maps are empty:
 
 ```text
 {"An" → true}
 {"An" → false}
-{"An" → null}   nếu loại map cho phép giá trị null
+{"An" → null}   if the map type permits null values
 ```
 
-Cả ba đều không thỏa điều kiện khởi tạo. Rỗng nghĩa là không có ánh xạ, không phải “mọi giá trị đều false”, “mọi giá trị đều true” hay “mọi giá trị đều null”.
+All three fail the initialization precondition. Empty means zero mappings, not “all values are false,” “all values are true,” or “all values are null.”
 
-Ngay cả việc dữ liệu sẵn có đã dùng `Boolean.TRUE` cũng không biến phương thức thành API bọc một map đang có dữ liệu.
+Even existing data that already uses `Boolean.TRUE` does not turn the method into an API for wrapping a map that already holds data.
 
-## 3. Những khái niệm không được nhầm với rỗng
+## 3. Concepts Not to Confuse with Empty
 
-| Tình trạng | Có thỏa điều kiện map rỗng không? |
+| Condition | Satisfies the empty-map precondition? |
 | --- | --- |
-| `new HashMap<>()` vừa tạo, chưa thêm gì | Có |
-| `new HashMap<>(64)` vừa tạo, chưa thêm gì | Có; dung lượng dự kiến không phải số phần tử |
-| Map từng có dữ liệu nhưng hiện đã xóa hết | Có tại thời điểm gọi, nếu thật sự không còn ánh xạ |
-| Map có một khóa ánh xạ tới false | Không |
-| Map có một khóa ánh xạ tới null | Không |
-| Map là null | Không phải map rỗng; gây `NullPointerException` |
+| Newly created `new HashMap<>()`, nothing added yet | Yes |
+| Newly created `new HashMap<>(64)`, nothing added yet | Yes; initial capacity is not the number of elements |
+| A map that previously held data but has now been completely cleared | Yes at call time, if it truly has no mappings left |
+| A map with one key mapped to false | No |
+| A map with one key mapped to null | No |
+| Map is null | Not an empty map; throws `NullPointerException` |
 
-Điều kiện xét trạng thái hiện tại, không xét lịch sử map. Dù vậy, cách dễ quản lý nhất thường là tạo một map mới ngay tại lời gọi, thay vì tận dụng lại một map từng được nhiều thành phần sử dụng.
+The condition checks current state, not map history. Even so, the easiest approach to manage is usually creating a fresh map inline at the call site rather than reusing a map previously shared by multiple components.
 
-Không xóa dữ liệu của một map đang dùng chỉ để ép điều kiện thành đúng. `clear()` là hành động làm mất mọi ánh xạ; nó không phải thao tác chuyển đổi an toàn dữ liệu map thành set.
+Do not clear data from a map currently in use just to force the condition to pass. `clear()` discards all mappings; it is not an operation for safely converting map data into a set.
 
-## 4. Chương trình đầy đủ: điều kiện hợp lệ và các trường hợp bị từ chối
+## 4. Complete Program: Valid Condition and Rejected Cases
 
-Lưu tệp **EmptyBackingMapDemo.java**:
+Save the file **`EmptyBackingMapDemo.java`**:
 
 ```java
 import java.util.Collections;
@@ -129,7 +129,7 @@ public class EmptyBackingMapDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac EmptyBackingMapDemo.java
@@ -152,70 +152,70 @@ null map: rejected
 empty but unmodifiable: cannot add
 ```
 
-### Những điều ví dụ chứng minh
+### What the Example Demonstrates
 
-Map mới có dung lượng dự kiến 64 vẫn không có phần tử, nên hợp lệ. Sau khi tạo, mọi thay đổi đều đi qua set.
+A new map with an initial capacity of 64 still has zero elements, so it is valid. After creation, all modifications go through the set.
 
-`add("An")` lần đầu thành công; lần thứ hai không làm tăng số phần tử. Việc set trở thành không rỗng sau lần thêm đầu tiên không vi phạm điều kiện đã kiểm tra lúc khởi tạo.
+The first `add("An")` succeeds; the second does not increase the element count. The set becoming non-empty after the first addition does not violate the precondition checked at initialization.
 
-Ba map trong `rejectNonEmpty` đều bị từ chối bất kể giá trị Boolean. Chương trình không sử dụng lại chúng làm map nền của một set đã tạo thành công.
+All three maps in `rejectNonEmpty` are rejected regardless of their Boolean value. The program does not reuse them as the backing map of any successfully created set.
 
-Đoạn cuối minh họa một giới hạn khác: **rỗng chưa đủ để bảo đảm mọi thao tác sửa set đều được hỗ trợ**. `Map.of()` tạo map không thể sửa, nên set dùng nó làm nền không thêm được phần tử. Đây là vấn đề về khả năng sửa, khác với điều kiện rỗng. Xem [đặc tính Map.of](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#of()).
+The final section illustrates another limitation: **being empty is not enough to guarantee all set mutation operations are supported**. `Map.of()` creates an unmodifiable map, so a set backed by it cannot add elements. This is a mutability issue, distinct from the emptiness condition. See [Map.of characteristics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#of()).
 
-## 5. Sau khi tạo thành công, không tiếp tục dùng map trực tiếp
+## 5. After Creation Succeeds, Do Not Continue Using the Map Directly
 
-Hợp đồng của `newSetFromMap` còn yêu cầu tránh truy cập trực tiếp map sau khi phương thức trả về. Cách dùng rõ ràng nhất là:
+The contract of `newSetFromMap` also requires avoiding direct access to the map after the method returns. The clearest usage pattern is:
 
 ```java
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
-// Phương thức thành viên minh họa.
+// Illustrative member method.
 static <E> Set<E> newIdentitySet() {
     return Collections.newSetFromMap(
             new IdentityHashMap<E, Boolean>());
 }
 ```
 
-Ở đây map:
+Here the map:
 
-1. Được tạo mới trong trạng thái rỗng.
-2. Được truyền ngay vào phương thức tạo set.
-3. Không để lại một tham chiếu map cho phần còn lại của ứng dụng.
-4. Chỉ được sử dụng thông qua set trả về.
+1. Is created fresh in an empty state.
+2. Is passed immediately into the set-creation method.
+3. Leaves no map reference for the rest of the application.
+4. Is used exclusively through the returned set.
 
-Sau đó thêm dữ liệu:
+Then populate data:
 
 ```java
-// Đoạn minh họa; initialElements là tập dữ liệu nguồn.
+// Illustrative snippet; initialElements is the source dataset.
 Set<String> names = newIdentitySet();
 names.addAll(initialElements);
 ```
 
-Không làm theo kiểu “tạo set xong rồi nạp dữ liệu bằng `map.putAll`”. Cũng không giữ cả set và map như hai giao diện nghiệp vụ để tùy ý đọc, ghi qua lại.
+Do not do “create the set first, then load data using `map.putAll`.” Likewise, do not keep both the set and the map as two business interfaces to read and write back and forth at will.
 
-Đây không chỉ là vấn đề đa luồng. Ngay cả chương trình một luồng cũng cần tôn trọng quyền quản lý vùng lưu trữ đã bàn giao cho set. Không có ngoại lệ trong hợp đồng cho việc truy cập map trực tiếp chỉ vì ứng dụng đang chạy một luồng.
+This is not only a multithreading issue. Even a single-threaded program must respect the storage ownership handed over to the set. There is no exception in the contract for accessing the map directly just because the application runs on a single thread.
 
-### Kiểm tra isEmpty trước chưa giải quyết quyền sở hữu
+### Checking isEmpty Beforehand Does Not Solve Ownership
 
-Tự kiểm tra `map.isEmpty()` trước lời gọi không thay thế việc tạo và bàn giao map đúng cách. Nếu map đang chia sẻ, một thành phần khác có thể thêm dữ liệu giữa lần kiểm tra và lần tạo set, hoặc tiếp tục sử dụng nó sau đó.
+Checking `map.isEmpty()` yourself before calling the method does not replace creating and handing over the map properly. If the map is shared, another component could add data between the check and set creation, or continue using it afterward.
 
-Map hỗ trợ đồng thời cũng không làm trình tự này tự trở thành một thao tác khởi tạo nguyên tử. Hãy hoàn tất cấu trúc set trước khi chia sẻ set; không chia sẻ map nền ra ngoài.
+A concurrent map also does not make that sequence an atomic initialization operation. Finish constructing the set before sharing the set; do not expose the backing map externally.
 
-## 6. Tại sao dùng map có hành vi đặc biệt?
+## 6. Why Use a Map with Special Behavior?
 
-Nếu chỉ cần set dựa trên băm thông thường, dùng `HashSet` thường diễn tả trực tiếp hơn việc tự tạo `HashMap` rồi gọi `newSetFromMap`.
+If you only need an ordinary hash-based set, using `HashSet` is usually more direct than creating a `HashMap` yourself and calling `newSetFromMap`.
 
-Tiện ích này hữu ích khi muốn set có đặc tính tương ứng với một kiểu map, ví dụ set phân biệt đối tượng theo danh tính với `IdentityHashMap`.
+This utility is useful when you want a set with the characteristics of a specific map type, such as a set distinguishing objects by identity with `IdentityHashMap`.
 
-`IdentityHashMap` so sánh khóa theo `==`, vì vậy hai đối tượng khác nhau dù `equals` trả true vẫn là hai phần tử khác nhau. Đây là ngữ nghĩa đặc biệt, chỉ dùng khi bài toán thật sự cần nhận diện từng đối tượng; không xem nó là set thông thường dựa trên `equals`. Tham khảo [IdentityHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IdentityHashMap.html).
+`IdentityHashMap` compares keys using `==`, so two distinct objects remain two distinct elements even if `equals` returns true. This is specialized semantics, used only when the problem truly requires identifying individual object instances; do not treat it as a regular `equals`-based set. See [IdentityHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IdentityHashMap.html).
 
-Điều kiện map rỗng vẫn giữ nguyên với loại map đặc biệt. Cách đúng để khởi tạo có dữ liệu là tạo set từ map mới rỗng, rồi thêm các phần tử **qua set**, theo ngữ nghĩa của set đó.
+The empty-map condition still holds for specialized map types. The right way to initialize with data is to create the set from a fresh empty map, then add elements **through the set**, under that set's semantics.
 
-### Ví dụ chạy: nạp dữ liệu sau khi tạo identity set
+### Runnable Example: Populating Data After Creating an Identity Set
 
-Lưu tệp **InitializeIdentitySetDemo.java**:
+Save the file **`InitializeIdentitySetDemo.java`**:
 
 ```java
 import java.util.Collections;
@@ -241,7 +241,7 @@ public class InitializeIdentitySetDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```shell
 javac InitializeIdentitySetDemo.java
@@ -257,76 +257,76 @@ identity set size: 2
 add same reference again: false
 ```
 
-`new String` trong ví dụ được dùng có chủ ý để tạo hai đối tượng khác nhau cho việc quan sát danh tính, không phải khuyến nghị tạo chuỗi dư thừa trong mã ứng dụng.
+`new String` in the example is used intentionally to create two distinct objects for observing identity, not as a recommendation to create redundant strings in application code.
 
-Điểm chính là thứ tự khởi tạo: map rỗng → tạo set → thêm dữ liệu qua set. Không nạp `first` và `second` vào map rồi mới gọi phương thức tạo set.
+The key point is initialization order: empty map → create set → add data via set. Do not load `first` and `second` into the map and then call the set-creation method.
 
-## 7. Nếu đã có một map chứa dữ liệu
+## 7. If You Already Have a Map Containing Data
 
-Trước tiên phân biệt nhu cầu thật:
+First distinguish the real requirement:
 
-| Nhu cầu | Cách diễn đạt phù hợp |
+| Requirement | Appropriate expression |
 | --- | --- |
-| Chỉ muốn xem tập các khóa đang có và phản ánh thay đổi của map | `existing.keySet()` |
-| Muốn một set độc lập về vùng chứa, lấy khóa hiện tại theo ngữ nghĩa thông thường | `new HashSet<>(existing.keySet())` |
-| Muốn set có ngữ nghĩa đặc biệt của một map nền | Tạo map nền mới rỗng, tạo set, rồi thêm dữ liệu qua set |
-| Chỉ cần set thông thường mới | `new HashSet<>()` |
+| Only want to view the existing keys and reflect map changes | `existing.keySet()` |
+| Want an independent set container holding current keys under normal semantics | `new HashSet<>(existing.keySet())` |
+| Want a set with a backing map's special semantics | Create a new empty backing map, create the set, then add data via the set |
+| Only need a new ordinary set | `new HashSet<>()` |
 
-`keySet()` là khung nhìn, không phải một set độc lập. Việc xóa khóa qua khung nhìn có thể làm mất ánh xạ trong map tương ứng; giao diện `Map.keySet()` không hỗ trợ thêm khóa bằng `add` hoặc `addAll` vì không có giá trị map tương ứng để thêm. Xem [Map.keySet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#keySet()).
+`keySet()` is a view, not an independent set. Removing keys through the view can remove mappings from the corresponding map; the `Map.keySet()` interface does not support adding keys with `add` or `addAll` because there is no corresponding map value to insert. See [Map.keySet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#keySet()).
 
-Nếu tạo `HashSet` từ khóa, set mới có ngữ nghĩa `equals/hashCode` của `HashSet`. Khi nguồn có ngữ nghĩa khóa đặc biệt như `IdentityHashMap`, việc đổi sang `HashSet` có thể gộp các đối tượng mà nguồn coi là khác nhau. Hãy chọn trước ngữ nghĩa mong muốn, không chỉ chọn cách làm hết ngoại lệ.
+If you create a `HashSet` from the keys, the new set uses `HashSet`'s `equals/hashCode` semantics. When the source has special key semantics like `IdentityHashMap`, switching to `HashSet` can collapse objects the source considered distinct. Choose the desired semantics first, rather than merely choosing a way to avoid exceptions.
 
-Mẫu nạp từ nguồn có sẵn:
+Pattern for loading from an existing source:
 
 ```java
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
-// Đoạn minh họa; existing là nguồn dữ liệu, không phải map nền.
+// Illustrative snippet; existing is the data source, not the backing map.
 Set<Object> result = Collections.newSetFromMap(
         new IdentityHashMap<Object, Boolean>());
 result.addAll(existing.keySet());
 ```
 
-Map mới bên trong phục vụ riêng set. `existing` vẫn là nguồn dữ liệu riêng, không bị `clear()` và không được bàn giao làm vùng lưu trữ của set.
+The new internal map serves only the set. `existing` remains a separate data source, is not `clear()`-ed, and is not handed over as the set's storage.
 
-Bản sao set chỉ tách vùng chứa: đối tượng khóa vẫn là những đối tượng được tham chiếu từ nguồn. Nếu chúng có thể thay đổi, cần hiểu tác động của việc thay đổi đó đối với ngữ nghĩa tập hợp được chọn.
+The copied set only separates the container: the key objects themselves are still references from the source. If they are mutable, you must understand the impact of mutating them on the chosen set semantics.
 
-## 8. Liên hệ với set dùng đồng thời
+## 8. Relationship to Concurrent Sets
 
-Nếu mục tiêu hiện tại chỉ là set dùng đồng thời dựa trên băm, Java hiện đại có cách trực tiếp:
+If the current goal is simply a hash-based concurrent set, modern Java has a direct way:
 
 ```java
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-// Đoạn minh họa.
+// Illustrative snippet.
 Set<String> visited = ConcurrentHashMap.newKeySet();
 ```
 
-Cách này tránh để ứng dụng tự quản lý tham chiếu map nền. Nó không đòi hỏi bạn nạp sẵn dữ liệu vào một map rồi chuyển đổi. Khi cần dữ liệu ban đầu, thêm qua set sau khi tạo.
+This avoids having the application manage a backing map reference itself. It does not require preloading data into a map and converting. When initial data is needed, add it via the set after creation.
 
-`ConcurrentHashMap.newKeySet()` là API hiện hành có từ Java 8; xem [tài liệu newKeySet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#newKeySet()). Đây là lựa chọn theo mục đích sử dụng, không làm thay đổi tiền điều kiện của `Collections.newSetFromMap` khi bạn chọn dùng phương thức đó.
+`ConcurrentHashMap.newKeySet()` is a current API available since Java 8; see [newKeySet documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#newKeySet()). This is an option depending on the use case and does not alter the precondition of `Collections.newSetFromMap` when you choose to use that method.
 
-Không suy ra rằng một map rỗng bất kỳ sẽ tạo set an toàn giữa nhiều luồng. Đặc tính của vùng lưu trữ nền vẫn quan trọng; việc tuân thủ điều kiện rỗng không tự thêm cơ chế đồng bộ.
+Do not infer that any empty map will create a thread-safe set across multiple threads. The characteristics of the backing storage still matter; obeying the emptiness precondition does not automatically add synchronization mechanisms.
 
-## 9. Những lỗi phổ biến và cách sửa đúng ý định
+## 9. Common Mistakes and Fixes Matching Intent
 
-- **Nạp map trước vì muốn set có phần tử ngay:** tạo set trước, sau đó `addAll` qua set.
-- **Cho rằng giá trị true thì hợp lệ:** mọi ánh xạ đều làm map không rỗng; đổi giá trị không giải quyết điều kiện.
-- **Xem map null là rỗng:** cần một đối tượng map thực sự.
-- **Dùng Map.of() vì nó rỗng, rồi mong thêm được:** chọn map hỗ trợ sửa nếu set cần thay đổi.
-- **Gọi clear() trên map đang giữ dữ liệu nghiệp vụ:** không dùng xóa dữ liệu làm bước chuyển đổi; tạo vùng lưu trữ mới.
-- **Giữ map để kiểm tra hoặc cập nhật sau khi tạo set:** chỉ công bố set, không công bố map nền.
-- **Dùng HashSet thay identity set mà không xem xét ngữ nghĩa:** có thể gộp nhầm các đối tượng khác danh tính.
+- **Populating the map first to make the set have elements immediately:** create the set first, then `addAll` via the set.
+- **Assuming `true` values are valid:** any mapping makes the map non-empty; changing the value does not satisfy the condition.
+- **Treating a `null` map as empty:** an actual map instance is required.
+- **Using `Map.of()` because it is empty, then expecting adds to work:** choose a modifiable map if the set needs mutations.
+- **Calling `clear()` on a map holding business data:** do not use data deletion as a conversion step; create new storage.
+- **Keeping the map to inspect or update after creating the set:** publish only the set, not the backing map.
+- **Using `HashSet` instead of an identity set without reviewing semantics:** this can accidentally merge objects with distinct identities.
 
-## 10. Tự thực hành
+## 10. Hands-on Practice
 
-1. Một `HashMap` có dung lượng dự kiến 100 nhưng chưa thêm khóa nào có dùng được không? Giải thích dựa trên số ánh xạ, không dựa trên cấu hình dung lượng.
-2. Map có duy nhất một khóa mang giá trị `Boolean.FALSE` có thỏa điều kiện không? Đổi sang `Boolean.TRUE` có giúp không?
-3. Viết một hàm tạo set theo danh tính có dữ liệu ban đầu, bảo đảm không giữ tham chiếu map nền và chỉ nạp dữ liệu qua set.
-4. Nếu muốn tập khóa của một map đang có dữ liệu tiếp tục phản ánh map, so sánh `keySet()` với một `HashSet` mới từ khóa.
-5. Tìm trong một thiết kế giả định xem ai đang giữ map sau khi nó được bàn giao cho `newSetFromMap`. Sửa quyền sở hữu thay vì chỉ thêm một lần gọi `isEmpty()`.
+1. Can a `HashMap` with an initial capacity of 100 but zero keys added be used? Explain based on mapping count, not capacity configuration.
+2. Does a map with a single key mapped to `Boolean.FALSE` satisfy the condition? Does changing it to `Boolean.TRUE` help?
+3. Write a function that creates an identity set with initial data, ensuring no backing map reference is retained and data is loaded only through the set.
+4. If you want the key set of an existing populated map to continue reflecting the map, compare `keySet()` with a new `HashSet` built from the keys.
+5. Inspect a hypothetical design to find who still holds the map after handing it to `newSetFromMap`. Fix ownership rather than merely adding an `isEmpty()` check.
 
-Điều cần bảo đảm là đúng thứ tự và đúng quyền sở hữu: tạo map rỗng dành riêng cho set, tạo set, rồi thực hiện các thao tác dữ liệu thông qua set.
+What must be ensured is the right order and ownership: create an empty map dedicated to the set, create the set, then perform data operations through the set.

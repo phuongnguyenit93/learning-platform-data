@@ -1,63 +1,63 @@
-# Handle immutable và việc chia sẻ giữa nhiều luồng không làm receiver hoặc dữ liệu tự an toàn
+# Immutable Handles and Multi-Thread Sharing Do Not Automatically Make Receivers or Data Safe
 
-## 1. Vấn đề: cùng một MethodHandle được gọi bởi nhiều thread
+## 1. The Problem: Calling the Same MethodHandle from Multiple Threads
 
-`java.lang.invoke.MethodHandle` là một tham chiếu có kiểu đến method, constructor, field hoặc một phép biến đổi lời gọi. Trong các thư viện serialization, routing, DI, mapper hoặc xử lý sự kiện, một handle có thể được tạo một lần rồi dùng lại trên nhiều thread nhằm tránh lặp công việc lookup.
+`java.lang.invoke.MethodHandle` is a typed reference to a method, constructor, field, or invocation transformation. In serialization, routing, DI, mapping, or event-processing libraries, a handle may be created once and reused across multiple threads to avoid repeating lookups.
 
-Javadoc Java SE hiện hành nêu rõ: **method handles là immutable và không có visible state**. Với Java Memory Model (JMM), các trường nội bộ của handle có hành vi như các trường `final`, nên một handle được công bố đến ứng dụng luôn là đối tượng đã được tạo hoàn chỉnh, ngay cả khi tham chiếu handle được trao đổi qua một shared variable có data race.
+Current Java SE Javadoc states clearly: **method handles are immutable and have no visible state**. Under the Java Memory Model (JMM), a handle's internal fields behave like `final` fields, so a handle published to an application is always a fully constructed object—even if the handle reference is exchanged through a shared variable with a data race.
 
-Nhưng phát biểu trên chỉ áp dụng cho **cấu trúc của handle**. Một handle có thể trỏ đến method cập nhật biến instance, có thể gắn chặt một receiver bằng `bindTo`, hoặc giữ một tham chiếu đến mảng, collection, object có thể thay đổi. Không có điều khoản nào khiến các object đó tự động thread-safe.
+However, that statement applies only to the **handle's own structure**. A handle can point to a method that mutates instance fields, can bind a receiver via `bindTo`, or can hold a reference to a mutable array, collection, or object. Nothing makes those referenced objects automatically thread-safe.
 
 ```text
 Thread A                               Thread B
    |                                      |
-   +----- cùng tham chiếu MethodHandle ---+
+   +----- same MethodHandle reference ----+
                        |
                        v
-              Handle immutable
+               Immutable Handle
                        |
                        v
-             receiver / dữ liệu
+               receiver / data
                        |
             +----------+----------+
             |                     |
-      có đồng bộ            không đồng bộ
+      synchronized           unsynchronized
             |                     |
-     kết quả theo hợp đồng   có thể có data race
+   contractual result      possible data race
 ```
 
-Bài này tập trung vào ranh giới đó, để sử dụng `MethodHandle` đúng trong JDK hiện đại và tránh suy luận rằng handle an toàn tức là logic được gọi cũng an toàn.
+This lesson focuses on that boundary so you use `MethodHandle` properly on modern JDKs and avoid assuming that a safe handle implies the invoked logic is also safe.
 
-## 2. Ba đối tượng khác nhau: handle, receiver và trạng thái nghiệp vụ
+## 2. Three Distinct Entities: Handle, Receiver, and Business State
 
-| Thành phần | Ví dụ | Điều được bảo đảm |
+| Component | Example | What Is Guaranteed |
 | --- | --- | --- |
-| `MethodHandle` | Handle tới `Counter.increment()` | Bản thân cấu trúc handle không thay đổi sau khi tạo |
-| Receiver | Một `Counter` được truyền vào hoặc gắn bằng `bindTo` | Có thể mutable; thread safety phụ thuộc cách thiết kế `Counter` |
-| Dữ liệu phụ thuộc | `int[]`, `List`, `Map`, các object trong receiver | Không tự được khóa, copy hay làm immutable bởi handle |
+| `MethodHandle` | Handle to `Counter.increment()` | The handle's own structure never changes after creation |
+| Receiver | A `Counter` passed in or bound via `bindTo` | May be mutable; thread safety depends on `Counter`'s design |
+| Dependent data | `int[]`, `List`, `Map`, objects inside receiver | Not automatically locked, copied, or made immutable by the handle |
 
-Một handle có thể được dùng cùng lúc để gọi method trên **nhiều receiver độc lập**. Trường hợp đó khác với việc **nhiều thread cùng gọi trên một receiver duy nhất**.
+One handle can be used concurrently to invoke a method on **multiple independent receivers**. That differs from **multiple threads invoking concurrently on a single shared receiver**.
 
-Ví dụ:
+Example:
 
 ```text
-Một MethodHandle: Counter.increment()
+One MethodHandle: Counter.increment()
 
 Thread A -> counterA.increment()  (receiver A)
 Thread B -> counterB.increment()  (receiver B)
 
-So với:
+Versus:
 
 Thread A ----+
              +--> counterShared.increment()
 Thread B ----+
 ```
 
-Trường hợp thứ hai cần kiểm tra tính nguyên tử, khả năng quan sát cập nhật và các invariant của `counterShared`. Điều này không thay đổi chỉ vì lời gọi sử dụng `MethodHandle.invokeExact` thay cho `counterShared.increment()`.
+The second scenario requires verifying atomicity, update visibility, and invariants of `counterShared`. None of this changes simply because the call goes through `MethodHandle.invokeExact` instead of `counterShared.increment()`.
 
-## 3. Ví dụ cơ bản: một handle duy nhất, receiver vẫn mutable
+## 3. Basic Example: A Single Handle, Receiver Remains Mutable
 
-Code sau dùng `findVirtual` để tạo handle đến method instance `increment`. Chú ý receiver xuất hiện như tham số **đầu tiên** trong `MethodType` của virtual method handle.
+The code below uses `findVirtual` to create a handle to instance method `increment`. Notice the receiver appears as the **first** parameter in the virtual method handle's `MethodType`.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -86,7 +86,7 @@ public class HandleBasics {
         Counter first = new Counter();
         Counter second = new Counter();
 
-        // Type của virtual handle: (Counter)int.
+        // Type of virtual handle: (Counter)int.
         System.out.println(increment.type());
 
         int a = (int) increment.invokeExact(first);
@@ -98,20 +98,20 @@ public class HandleBasics {
 }
 ```
 
-`increment` là handle immutable, nhưng method đích thực hiện `++count`. Đoạn mã trên tuần tự, nên hai receiver riêng biệt đều có giá trị 1.
+`increment` is an immutable handle, yet the target method executes `++count`. The snippet above is sequential, so both separate receivers end up with value 1.
 
-**Không suy ra** rằng có thể dùng một `Counter` với `++count` đồng thời từ nhiều thread. `++count` gồm nhiều hành động đọc, tính và ghi; nó không trở thành atomic khi đi qua một method handle.
+**Do not infer** that a single `Counter` using `++count` can be invoked concurrently from multiple threads. `++count` consists of multiple read, compute, and write actions; it does not become atomic by passing through a method handle.
 
-## 4. Immutability của MethodHandle thực sự có nghĩa gì?
+## 4. What Does MethodHandle Immutability Actually Mean?
 
-Một `MethodHandle` chứa thông tin kiểu (`MethodType`), thao tác nền và có thể chứa các adapter hoặc giá trị đã bind. Khi tạo xong, không có phương thức công khai để đổi đích hoặc chữ ký **ngay trong cùng instance handle**.
+A `MethodHandle` holds type information (`MethodType`), an underlying operation, and optionally adapters or bound values. Once created, there is no public method to change its target or signature **in place on the same handle instance**.
 
-Các thao tác như sau tạo một adapter hoặc trả về handle phù hợp mà không sửa handle gốc:
+Operations such as these produce an adapter or return an appropriate handle without mutating the original handle:
 
-- `asType(MethodType)` chuyển đổi kiểu lời gọi trong giới hạn hợp lệ.
-- `bindTo(Object)` gắn giá trị vào tham số reference đầu tiên.
-- `MethodHandles.insertArguments(...)` gắn các tham số ở vị trí chỉ định.
-- `filterArguments`, `filterReturnValue`, `guardWithTest` và nhiều combinator khác tạo cấu trúc lời gọi mới.
+- `asType(MethodType)` adapts invocation types within valid limits.
+- `bindTo(Object)` binds a value to the first reference parameter.
+- `MethodHandles.insertArguments(...)` binds parameters at specified positions.
+- `filterArguments`, `filterReturnValue`, `guardWithTest`, and other combinators construct new invocation pipelines.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -126,17 +126,17 @@ System.out.println(identity.type()); // (String)String
 System.out.println(adapted.type());  // (Object)Object
 ```
 
-`identity` không bị sửa thành `(Object)Object`. Nếu kiểu adapter yêu cầu trùng sẵn với kiểu cũ, API có thể trả lại chính handle gốc. Immutability không có nghĩa mọi lần dùng combinator đều phân bổ một object khác.
+`identity` is not mutated into `(Object)Object`. If the requested adapter type already equals the existing type, the API may return the original handle itself. Immutability does not mean every combinator call allocates a distinct object.
 
-### 4.1. An toàn cấu trúc không phải deep immutability
+### 4.1. Structural safety is not deep immutability
 
-Một handle được bind với `String` không có vấn đề thay đổi nội dung `String`. Nhưng một handle được bind với `StringBuilder`, `ArrayList`, `int[]` hoặc một receiver mutable chỉ giữ **tham chiếu** tới object đó. Nó không biến object thành immutable, cũng không sao chép sâu trạng thái.
+A handle bound to a `String` has no risk of `String` contents changing. Yet a handle bound to a `StringBuilder`, `ArrayList`, `int[]`, or mutable receiver only holds a **reference** to that object. It neither makes the object immutable nor deep-copies its state.
 
-Vì vậy, hãy đánh giá object graph mà handle có thể chạm đến, không chỉ đánh giá kiểu `MethodHandle`.
+Therefore, evaluate the entire object graph reachable by the handle, not just the `MethodHandle` type.
 
-## 5. invokeExact và invoke không tạo synchronization
+## 5. invokeExact and invoke Do Not Create Synchronization
 
-`MethodHandle.invokeExact` đòi hỏi kiểu tại call site khớp đúng `MethodType` của handle. `invoke` có thể thực hiện một số chuyển đổi kiểu tương đương với adapter `asType`. Cả hai thực hiện thao tác đích, chứ không mang ý nghĩa khóa hoặc đồng bộ hóa.
+`MethodHandle.invokeExact` requires the call-site type to match `handle.type()` exactly. `invoke` can perform certain type conversions equivalent to `asType` adapters. Both execute the target operation without introducing locks or synchronization.
 
 ```java
 MethodHandle increment = MethodHandles.lookup().findVirtual(
@@ -149,20 +149,20 @@ HandleBasics.Counter counter = new HandleBasics.Counter();
 int result = (int) increment.invokeExact(counter);
 ```
 
-Nếu kiểu call site không khớp, có thể nhận `WrongMethodTypeException`. Lỗi kiểu này **độc lập** với việc receiver có thread-safe hay không.
+If the call-site type mismatches, `WrongMethodTypeException` occurs. This type error is **independent** of whether the receiver is thread-safe.
 
-Các lưu ý:
+Key notes:
 
-- `invokeExact` không tự tạo monitor lock.
-- `invoke` không tự biến các field mà target sử dụng thành `volatile`.
-- Adapter `asType` không tự bảo vệ một collection được truyền vào.
-- Method đích chạy với những thuộc tính concurrency vốn có của method và object được gọi.
+- `invokeExact` does not acquire a monitor lock.
+- `invoke` does not make fields used by the target `volatile`.
+- An `asType` adapter does not protect a passed-in collection.
+- The target method executes with whatever concurrency properties the method and target object already have.
 
-Một `synchronized` method vẫn có cơ chế monitor như bình thường khi gọi qua handle. Một method chỉ làm `++value` trên trường thường thì vẫn có vấn đề lost update khi nhiều thread gọi.
+A `synchronized` method still acquires its monitor normally when called through a handle. A method doing `++value` on an ordinary field still suffers lost updates under concurrent calls.
 
-## 6. bindTo: gắn receiver không làm receiver bất biến
+## 6. bindTo: Binding a Receiver Does Not Make the Receiver Immutable
 
-`bindTo(receiver)` tạo handle có tham số reference đầu tiên được gắn với object `receiver`.
+`bindTo(receiver)` creates a handle whose first reference parameter is fixed to `receiver`.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -185,30 +185,30 @@ int value = (int) bound.invokeExact();
 System.out.println(value); // 1
 ```
 
-`bound` không chứa bản sao của `counter`. Nó tham chiếu đến đúng instance đã bind. Nếu thread A và B cùng gọi `bound.invokeExact()` thì cả hai thao tác cùng cập nhật `counter.count`.
+`bound` does not hold a copy of `counter`. It references the exact bound instance. If threads A and B both call `bound.invokeExact()`, both invocations mutate `counter.count`.
 
 ```text
              MethodHandle bound (()int)
                        |
                    bindTo(counter)
                        |
-              một Counter duy nhất
+              one shared Counter
                    count: int
                /               \
            Thread A           Thread B
 ```
 
-Bản thân `bound` là immutable và có thể chia sẻ. **Trạng thái `counter.count` không tự trở thành an toàn.**
+`bound` itself is immutable and safely shareable. **The state `counter.count` does not automatically become safe.**
 
-### 6.1. bindTo không có nghĩa đóng băng một snapshot
+### 6.1. bindTo does not freeze a snapshot
 
-Khi bind receiver, handle giữ lại danh tính object. Những lần gọi sau sẽ nhìn thấy hành vi của object ở thời điểm thực thi, tùy theo quy tắc visibility và synchronization của chính object đó.
+When binding a receiver, the handle retains object identity. Subsequent invocations see the object's state at execution time, governed by the object's own visibility and synchronization rules.
 
-Nếu cần một snapshot bất biến, tạo dữ liệu snapshot trước, ví dụ record chỉ chứa các giá trị immutable đã sao chép. Bind tới một receiver mutable không phải là snapshot.
+If you need an immutable snapshot, construct the snapshot data first—for instance, a record containing only copied immutable values. Binding to a mutable receiver is not a snapshot.
 
-## 7. Data race: ví dụ mất cập nhật
+## 7. Data Race: Lost Update Example
 
-Giả sử `Counter.increment()` là:
+Suppose `Counter.increment()` is:
 
 ```java
 private int count;
@@ -218,10 +218,10 @@ public int increment() {
 }
 ```
 
-Ở mức khái niệm, hai thread có thể xen nhau như sau:
+Conceptually, two threads can interleave as follows:
 
 ```text
-Giá trị ban đầu count = 0
+Initial value count = 0
 
 Thread A              Thread B
 read count -> 0
@@ -231,59 +231,59 @@ compute 0 + 1
 write count = 1
                       write count = 1
 
-Hai lần gọi increment nhưng kết quả cuối là 1.
+Two increment calls yet final result is 1.
 ```
 
-Đây là vấn đề *lost update*. Nếu việc đọc và ghi biến dùng chung không được bảo vệ bởi quan hệ happens-before phù hợp, chương trình có data race theo JMM. Cùng một method handle được chia sẻ hoàn toàn không thay đổi chuỗi thao tác này.
+This is the *lost update* problem. If reads and writes to the shared variable are not ordered by an appropriate happens-before relationship, the program has a JMM data race. Sharing the same method handle does nothing to change this sequence.
 
-Không nên viết test kiểu:
+Avoid writing tests like:
 
 ```java
-// Sai mục tiêu: race không bắt buộc lộ ra trong mỗi lần chạy.
+// Wrong goal: a race is not guaranteed to manifest on every run.
 assertTrue(counter.value() < numberOfCalls);
 ```
 
-Có lần chạy mất cập nhật, cũng có lần chạy tình cờ nhận đủ số lần tăng. Stress test chỉ có thể giúp phát hiện vấn đề, không chứng minh một chương trình không có data race.
+One run loses updates; another run happens to see all increments. Stress tests can help expose bugs, never prove a program is free of data races.
 
-## 8. Java Memory Model: tách việc công bố handle và chia sẻ state
+## 8. Java Memory Model: Separating Handle Publication from State Sharing
 
-Javadoc `MethodHandle` bảo đảm các trường nội bộ của handle có hiệu ứng như `final`. Vì vậy, một handle mà ứng dụng nhìn thấy luôn có cấu trúc hoàn chỉnh, ngay cả khi biến dùng để trao tham chiếu handle bị data race.
+The `MethodHandle` Javadoc guarantees that a handle's internal fields carry `final`-field semantics. Thus a handle observed by an application always has a fully initialized structure, even if the handle reference itself is exchanged across threads with a data race.
 
-Điều này **không** có nghĩa:
+This does **not** mean:
 
-- Việc gán lại một biến thường chứa handle sẽ lập tức được các thread khác nhìn thấy.
-- Những lần ghi vào field mutable của receiver có `happens-before` với lần đọc của thread khác.
-- Các thao tác trên mảng/collection đã bind sẽ được thực hiện nguyên tử.
-- Một luồng công bố handle đồng thời công bố mọi cập nhật tương lai của tất cả object mà handle tham chiếu.
+- Reassigning a plain variable holding a handle becomes immediately visible to other threads.
+- Writes to a receiver's mutable fields have a `happens-before` edge to another thread's reads.
+- Operations on bound arrays/collections execute atomically.
+- A thread publishing a handle simultaneously publishes all future updates of objects referenced by that handle.
 
-JLS §17.4.5 định nghĩa quan hệ **happens-before** để xác định thứ tự và khả năng quan sát giữa các hành động truy cập bộ nhớ. Các cơ chế phổ biến:
+JLS §17.4.5 defines the **happens-before** relation governing ordering and visibility among memory actions. Common mechanisms:
 
-| Cơ chế | Ý nghĩa chính |
+| Mechanism | Main Semantics |
 | --- | --- |
-| `synchronized` | Unlock trên monitor happens-before lock tiếp theo trên cùng monitor |
-| `volatile` | Write happens-before read tiếp theo trên cùng biến volatile |
-| `Thread.start()` | Các hành động trước start happens-before hành động của thread được start |
-| `Thread.join()` | Hoạt động của thread kết thúc happens-before thread join thành công |
-| `Future.get()` | Hoạt động của task happens-before việc quan sát kết quả sau `get()` |
-| `AtomicInteger`, `AtomicReference` | Có thao tác atomic và quy tắc memory consistency của atomic API |
+| `synchronized` | Unlock on a monitor happens-before subsequent lock on the same monitor |
+| `volatile` | Write happens-before subsequent read of the same volatile variable |
+| `Thread.start()` | Actions prior to start happen-before actions in the started thread |
+| `Thread.join()` | Actions of the terminating thread happen-before successful join |
+| `Future.get()` | Task execution happens-before observing the result after `get()` |
+| `AtomicInteger`, `AtomicReference` | Provides atomic operations and atomic API memory consistency rules |
 
-Việc gọi qua `MethodHandle` không tạo một hàng mới trong bảng. Hãy chọn cơ chế đồng bộ dựa trên dữ liệu và invariant của method đích.
+Invoking through `MethodHandle` does not add a new row to this table. Choose synchronization mechanisms based on the target method's data and invariants.
 
-### 8.1. Kiểu an toàn khác với visibility
+### 8.1. Type safety differs from visibility
 
-`MethodHandle` giữ kiểu lời gọi và access capability đã được xác lập khi tạo. Điều đó không bảo đảm các giá trị mutable được nhìn thấy nhất quán giữa thread.
+`MethodHandle` preserves the call signature and access capability established at creation time. That does not guarantee mutable values are observed consistently across threads.
 
-Đừng nhầm ba khái niệm:
+Do not confuse three concepts:
 
-- **Type safety:** lời gọi và tham số tương thích với `MethodType`.
-- **Visibility:** thread đọc thấy những write nào.
-- **Atomicity:** một thao tác nghiệp vụ có thể bị xen giữa bởi thread khác hay không.
+- **Type safety:** call and arguments match `MethodType`.
+- **Visibility:** which writes a thread can observe.
+- **Atomicity:** whether a logical operation can be interleaved by another thread.
 
-Một chương trình có thể đúng về type, thấy dữ liệu cập nhật, nhưng vẫn lost update vì `count++` không atomic.
+A program can be type-safe, observe updated values, and still lose updates because `count++` is non-atomic.
 
-## 9. Cách sửa 1: receiver dùng AtomicInteger
+## 9. Fix 1: Receiver Using AtomicInteger
 
-Khi invariant chỉ là một bộ đếm số nguyên, `AtomicInteger` là giải pháp rõ ràng. Thay receiver của ví dụ thành:
+When the invariant is simply an integer counter, `AtomicInteger` is a clean solution. Replace the example's receiver with:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -301,7 +301,7 @@ public final class AtomicCounter {
 }
 ```
 
-Handle và receiver:
+Handle and receiver:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -317,17 +317,17 @@ MethodHandle increment = MethodHandles.lookup().findVirtual(
 
 MethodHandle bound = increment.bindTo(counter);
 
-// Bound handle có MethodType: ()int.
+// Bound handle has MethodType: ()int.
 int n = (int) bound.invokeExact();
 ```
 
-Tính atomic đến từ `AtomicInteger.incrementAndGet()`, không phải từ `bindTo()` hoặc `invokeExact()`.
+Atomicity comes from `AtomicInteger.incrementAndGet()`, not from `bindTo()` or `invokeExact()`.
 
-Khi nhiều thread cùng gọi handle bound trên một `AtomicCounter`, mỗi lần tăng được thực hiện theo hợp đồng atomic của counter. Bộ đếm có thể dùng lại an toàn, miễn là các invariant khác (nếu có) cũng được xử lý đúng.
+When multiple threads invoke the bound handle on one `AtomicCounter`, each increment executes under the counter's atomic contract. The counter can be shared safely, provided any other invariants (if present) are handled properly too.
 
-## 10. Kiểm thử JUnit: chia sẻ một handle với receiver an toàn
+## 10. JUnit Test: Sharing a Handle with a Thread-Safe Receiver
 
-Đây là kiểm thử **điều được bảo đảm**: sau nhiều task đồng thời, bộ đếm atomic có đúng tổng số lần tăng.
+This tests **what is guaranteed**: after many concurrent tasks, the atomic counter holds the exact total increment count.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -392,15 +392,15 @@ class SharedMethodHandleTest {
 }
 ```
 
-Một `MethodHandle` được dùng từ nhiều thread nhưng bộ đếm đúng vì receiver dùng atomic update. `Future.get` với timeout giúp caller quan sát task đã hoàn tất trước khi kiểm tra kết quả và không treo vô hạn nếu task bị kẹt. `shutdownNow()` trong `finally` tránh bỏ lại executor khi assertion hoặc task gặp lỗi; trong hệ thống thực tế, có thể bổ sung `awaitTermination` để quan sát dọn thread hoàn chỉnh.
+One `MethodHandle` is shared across threads, yet the counter is accurate because the receiver performs atomic updates. `Future.get` with a timeout lets the caller wait for tasks to finish before asserting, without hanging forever if a task stalls. `shutdownNow()` in `finally` avoids leaking executor threads when assertions or tasks fail; in production systems, you can add `awaitTermination` to confirm full thread cleanup.
 
-Không nên lấy việc stress test chạy pass làm chứng minh tổng quát về JMM. Ở đây, tính đúng đến từ hợp đồng `AtomicInteger`; test chỉ kiểm tra tích hợp và bắt lỗi triển khai.
+Do not treat a passing stress test as a general proof of JMM correctness. Here correctness stems from `AtomicInteger`'s contract; the test verifies integration and catches wiring bugs.
 
-## 11. Cách sửa 2: synchronized bảo vệ invariant nhiều trường
+## 11. Fix 2: synchronized Protecting Multi-Field Invariants
 
-Khi object phải cập nhật đồng thời nhiều field có quan hệ ràng buộc, `AtomicInteger` cho từng field riêng lẻ không đủ để bảo vệ **toàn bộ invariant**.
+When an object must update multiple constrained fields together, separate `AtomicInteger`s per field are insufficient to protect the **overall invariant**.
 
-Ví dụ một tài khoản có số dư:
+For example, an account with a balance:
 
 ```java
 public final class Account {
@@ -434,7 +434,7 @@ public final class Account {
 }
 ```
 
-Nếu cache handle tới `deposit`, nhiều thread vẫn có thể gọi qua một handle chung:
+If you cache a handle to `deposit`, multiple threads can still invoke it through the shared handle:
 
 ```java
 MethodHandle deposit = MethodHandles.lookup().findVirtual(
@@ -445,39 +445,39 @@ Account account = new Account(100);
 deposit.invokeExact(account, 20L);
 ```
 
-Chính monitor của `Account` trong `synchronized` method bảo vệ cập nhật `balance`. Method handle không thay đổi cơ chế đó.
+`Account`'s monitor on the `synchronized` method protects updates to `balance`. The method handle does not alter that mechanism.
 
-Với nghiệp vụ chuyển tiền giữa hai tài khoản, cần thiết kế lock ordering hoặc transaction riêng để giữ invariant tổng thể và tránh deadlock. `synchronized` trên từng method không mặc nhiên làm mọi thao tác liên quan nhiều object thành atomic.
+For transfers between two accounts, design explicit lock ordering or transactions to preserve cross-object invariants and avoid deadlocks. `synchronized` on individual methods does not automatically make multi-object operations atomic.
 
-## 12. volatile tạo visibility nhưng không biến count++ thành atomic
+## 12. volatile Provides Visibility, Yet Does Not Make count++ Atomic
 
-Một cách sửa chưa đủ là đổi field thành `volatile int count` rồi giữ method `++count`:
+An insufficient fix is changing the field to `volatile int count` while keeping `++count`:
 
 ```java
 public final class VolatileCounter {
     private volatile int count;
 
     public int increment() {
-        return ++count; // Vẫn không atomic.
+        return ++count; // Still non-atomic.
     }
 }
 ```
 
-`volatile` giúp các lần đọc/ghi thuộc quy tắc visibility và ordering của biến volatile. Nhưng `++count` vẫn là thao tác đọc–tính–ghi, nên nhiều thread có thể mất cập nhật.
+`volatile` gives reads and writes volatile visibility and ordering rules. Yet `++count` remains a read–compute–write sequence, so concurrent threads can still lose updates.
 
-| Mục tiêu | Biện pháp thông dụng |
+| Goal | Common Mechanism |
 | --- | --- |
-| Một cờ trạng thái được cập nhật và đọc giữa thread | `volatile boolean`, `AtomicBoolean` |
-| Bộ đếm cần tăng atomic | `AtomicInteger.incrementAndGet()` |
-| Đọc-sửa-ghi một giá trị theo điều kiện | `AtomicReference.compareAndSet()` hoặc lock |
-| Invariant gồm nhiều field | `synchronized`, lock hoặc thiết kế immutable/transaction |
-| Dữ liệu chỉ đọc sau khi xây dựng | Immutable object và công bố an toàn |
+| Status flag updated and read across threads | `volatile boolean`, `AtomicBoolean` |
+| Counter needing atomic increments | `AtomicInteger.incrementAndGet()` |
+| Conditional read-modify-write on one value | `AtomicReference.compareAndSet()` or lock |
+| Multi-field invariant | `synchronized`, lock, or immutable/transactional design |
+| Read-only data after construction | Immutable object and safe publication |
 
-Đừng dùng `volatile` chỉ để làm chương trình “trông thread-safe”; phải xác định chính xác thao tác cần atomic và dữ liệu nào cần quan sát cùng nhau.
+Never slap on `volatile` just to make code "look thread-safe"; identify precisely which operations require atomicity and which data must be observed together.
 
-## 13. Cách sửa 3: VarHandle cho field với access mode rõ ràng
+## 13. Fix 3: VarHandle for Fields with Explicit Access Modes
 
-`VarHandle` là API khác trong `java.lang.invoke`, cung cấp những access mode như `getVolatile`, `setVolatile`, `compareAndSet` và `getAndAdd` khi kiểu field hỗ trợ.
+`VarHandle` is another API in `java.lang.invoke`, offering access modes such as `getVolatile`, `setVolatile`, `compareAndSet`, and `getAndAdd` when supported by the field type.
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -508,13 +508,13 @@ public final class VarCounter {
 }
 ```
 
-`getAndAdd` thực hiện phép cập nhật atomic theo access mode của VarHandle. Nếu tạo một `MethodHandle` gọi `VarCounter.increment()`, thread safety đến từ `VarHandle.getAndAdd`, không phải từ việc wrapper là một method handle immutable.
+`getAndAdd` performs an atomic update per `VarHandle`'s access mode. If you build a `MethodHandle` invoking `VarCounter.increment()`, thread safety comes from `VarHandle.getAndAdd`, not from wrapping it in an immutable method handle.
 
-Không trộn các truy cập plain vào field với atomic/volatile accesses một cách tùy tiện. Chính sách đọc/ghi field phải nhất quán với JMM và các invariant của ứng dụng.
+Do not mix plain field accesses with atomic/volatile accesses arbitrarily. Field read/write policies must align consistently with the JMM and application invariants.
 
-## 14. insertArguments cũng có thể giữ dữ liệu mutable
+## 14. insertArguments Can Also Hold Mutable Data
 
-Không chỉ `bindTo` mới giữ tham chiếu đến mutable object. `MethodHandles.insertArguments` có thể gắn tham số, gồm reference tới mảng hoặc collection.
+`bindTo` is not the only way to retain a reference to a mutable object. `MethodHandles.insertArguments` can bind parameters, including references to arrays or collections.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -548,11 +548,11 @@ public class BoundArrayDemo {
 }
 ```
 
-Lời gọi `(Object) values` ở đây bảo đảm mảng `int[]` được truyền như **một giá trị tham số** của varargs `Object...`, thay vì giả định API có thể tự đóng băng nội dung mảng.
+The `(Object) values` cast here ensures the `int[]` array is passed as **one parameter value** to the `Object...` varargs, rather than assuming the API freezes array contents.
 
-Handle `bound` không đổi, nhưng kết quả thay đổi vì dữ liệu `values` được sửa. Nếu cùng lúc nhiều thread ghi/đọc mảng này mà thiếu đồng bộ, có thể có data race hoặc snapshot không nhất quán.
+The `bound` handle does not change, yet its results change because `values` was mutated. If multiple threads read/write that array simultaneously without synchronization, data races or inconsistent snapshots occur.
 
-Nếu dữ liệu phải cố định theo thời điểm tạo handle, hãy sao chép trước rồi không để mã khác sửa bản sao:
+If data must be fixed at handle-creation time, copy it first and prevent other code from mutating the copy:
 
 ```java
 int[] snapshot = values.clone();
@@ -560,11 +560,11 @@ MethodHandle boundToSnapshot = MethodHandles.insertArguments(
         read, 0, (Object) snapshot);
 ```
 
-`clone()` ở đây tạo bản sao mảng primitive. Không để lộ `snapshot` cho code có thể sửa nó. Đối với object graph có cấu trúc phức tạp, `clone` nông hoặc `List.copyOf` chưa chắc tạo ra deep immutability.
+Here `clone()` duplicates the primitive array. Do not expose `snapshot` to code that could mutate it. For complex object graphs, shallow `clone` or `List.copyOf` may not provide deep immutability.
 
-## 15. MethodHandle gọi collection không bảo vệ collection
+## 15. A MethodHandle Calling a Collection Does Not Protect the Collection
 
-Ví dụ một handle tới `List.add(Object)` có thể được chia sẻ, nhưng `ArrayList` không an toàn cho các thao tác cấu trúc đồng thời:
+For instance, a handle to `List.add(Object)` can be shared, yet `ArrayList` is not safe for concurrent structural modifications:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -583,15 +583,15 @@ MethodHandle boundAdd = add.bindTo(list);
 boolean accepted = (boolean) boundAdd.invokeExact((Object) "A");
 ```
 
-Không có gì trong `boundAdd` bảo vệ array backing, `size` hoặc cơ chế thay đổi cấu trúc của `ArrayList`.
+Nothing in `boundAdd` protects `ArrayList`'s backing array, `size`, or structural modification invariants.
 
-Nếu cần nhiều thread thêm phần tử, chọn cấu trúc và hợp đồng phù hợp, ví dụ `ConcurrentLinkedQueue`, `CopyOnWriteArrayList` cho workload nhiều đọc/ít ghi, hoặc collection có khóa. Nếu dùng `Collections.synchronizedList`, thao tác lặp qua iterator vẫn cần tuân thủ hướng dẫn đồng bộ bên ngoài khi phù hợp.
+When multiple threads must add elements, pick an appropriate data structure and contract—such as `ConcurrentLinkedQueue`, `CopyOnWriteArrayList` for read-heavy/rare-write workloads, or a locked collection. With `Collections.synchronizedList`, iteration still requires external synchronization as documented.
 
-Thay data structure hoặc cách truy cập là giải pháp cho concurrency; thay `invokeExact` bằng `invoke` thì không.
+Changing the data structure or access synchronization solves concurrency; swapping `invokeExact` for `invoke` does not.
 
-## 16. Dữ liệu immutable giúp dùng chung handle dễ hơn
+## 16. Immutable Data Makes Sharing Handles Easier
 
-Một hướng khác là tránh thay đổi trạng thái sau khi tạo. Ví dụ record dùng thành phần immutable:
+Another approach is avoiding state mutation after construction. For example, a record with immutable components:
 
 ```java
 public record Price(String currency, long minorUnits) {
@@ -607,9 +607,9 @@ public record Price(String currency, long minorUnits) {
 }
 ```
 
-`Price` có các thành phần `String` và `long`, không có collection mutable. Nhiều thread có thể đọc cùng một `Price` đã được tạo đúng cách mà không cần đồng bộ hóa cho việc đọc trạng thái immutable.
+`Price` holds `String` and `long` components with no mutable collections. Multiple threads can read the same properly constructed `Price` without synchronization for reading immutable state.
 
-Có thể tạo một handle đến method:
+We can build a handle to the method:
 
 ```java
 MethodHandle calculate = MethodHandles.lookup().findVirtual(
@@ -622,15 +622,15 @@ MethodHandle bound = calculate.bindTo(price);
 long result = (long) bound.invokeExact(10_000L);
 ```
 
-Ở đây method không sửa receiver. Khi dùng nhiều thread, sự đơn giản đến từ **thiết kế bất biến của dữ liệu và phép tính**, không phải vì handle đã tự thay đổi tính chất method.
+Here the method does not mutate the receiver. Across threads, simplicity comes from the **immutable design of the data and computation**, not because the handle changed the method's properties.
 
-Một `record` chứa `List` hoặc mảng vẫn có thể bị thay đổi thông qua tham chiếu tới thành phần đó. Record mặc định không deep-copy các object mutable; nếu cần immutable thực sự, hãy copy và đóng đường sửa ở biên construction.
+A `record` containing a `List` or array can still be mutated through references to that component. Records do not deep-copy mutable components by default; if true immutability is needed, copy and seal off mutation at construction boundaries.
 
-## 17. Chia sẻ một handle qua static final, volatile hoặc AtomicReference
+## 17. Sharing a Handle via static final, volatile, or AtomicReference
 
-### 17.1. Một handle cố định
+### 17.1. A fixed handle
 
-Đối với một handle không thay đổi trong suốt vòng đời chương trình, `static final` là cách đơn giản:
+For a handle that never changes during the program's lifetime, `static final` is straightforward:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -644,11 +644,11 @@ public final class IntOperations {
 }
 ```
 
-Trường `static final` được khởi tạo theo cơ chế class initialization của JVM. Đây là cách công bố handle rõ ràng, nhưng receiver và dữ liệu truyền vào khi gọi vẫn phải có chiến lược concurrency riêng.
+A `static final` field is initialized under JVM class-initialization guarantees. This publishes the handle cleanly, though receivers and arguments passed at invocation still need their own concurrency strategy.
 
-### 17.2. Thay handle đang dùng ở runtime
+### 17.2. Swapping the active handle at runtime
 
-Bản thân mỗi handle immutable, nhưng một biến có thể được cập nhật để trỏ sang handle khác. Nếu thay đổi từ thread A và đọc từ thread B, hãy công bố việc đổi tham chiếu bằng `volatile` hoặc atomic reference:
+Each handle itself is immutable, yet a variable can be updated to point to a different handle. When thread A updates it and thread B reads it, publish the reference change using `volatile` or an atomic reference:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -680,7 +680,7 @@ public final class SwappableIntFunction {
 }
 ```
 
-Có thể tạo hai đích hợp lệ:
+We can create two valid targets:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -695,13 +695,13 @@ function.update(always42);
 int second = function.apply(7); // 42
 ```
 
-`volatile` bảo đảm các thread có thể quan sát việc thay **tham chiếu handle** theo JMM. Nó không tự bảo vệ bất kỳ receiver mutable nào được handle mới tham chiếu tới.
+`volatile` ensures threads observe updates to the **handle reference** under the JMM. It does not automatically protect any mutable receiver referenced by the new handle.
 
-Lấy `snapshot = current` một lần cho mỗi lời gọi giúp lần gọi đó sử dụng một handle xác định. Nó không ngăn một thread khác thay handle giữa hai lần gọi khác nhau.
+Reading `snapshot = current` once per call ensures that invocation uses a consistent handle. It does not prevent another thread from swapping the handle between two separate calls.
 
-### 17.3. Nếu cần thay đổi có điều kiện
+### 17.3. When conditional updates are needed
 
-`AtomicReference<MethodHandle>` hỗ trợ compare-and-set để cập nhật có điều kiện:
+`AtomicReference<MethodHandle>` supports compare-and-set for conditional swaps:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -711,19 +711,19 @@ AtomicReference<MethodHandle> active = new AtomicReference<>(identity);
 boolean updated = active.compareAndSet(identity, always42);
 ```
 
-Một lần nữa: atomic update cho **tham chiếu** không có nghĩa các thao tác được thực hiện bởi handle là atomic.
+Once again: an atomic update to the **reference** does not mean operations executed by the handle are atomic.
 
-## 18. Phân biệt MethodHandle với MutableCallSite và VolatileCallSite
+## 18. Distinguishing MethodHandle from MutableCallSite and VolatileCallSite
 
-`MethodHandle` là immutable, nhưng JDK còn có các đối tượng `CallSite` chứa **target handle** có thể được đổi theo quy tắc riêng.
+`MethodHandle` is immutable, yet the JDK also provides `CallSite` objects holding a **target handle** that can be replaced under specific rules.
 
-| Loại | Target có đổi được? | Visibility của thay đổi |
+| Type | Target Replaceable? | Visibility of Changes |
 | --- | --- | --- |
-| `ConstantCallSite` | Không sau khi được tạo hoàn chỉnh | Target cố định |
-| `MutableCallSite` | Có, qua `setTarget` | Đọc/ghi như field thường; cần `syncAll` hoặc đồng bộ thích hợp |
-| `VolatileCallSite` | Có, qua `setTarget` | Target có semantics như field `volatile` |
+| `ConstantCallSite` | No, once fully constructed | Fixed target |
+| `MutableCallSite` | Yes, via `setTarget` | Reads/writes like an ordinary field; requires `syncAll` or proper synchronization |
+| `VolatileCallSite` | Yes, via `setTarget` | Target has `volatile` field semantics |
 
-Ví dụ cập nhật đích có tính visibility kiểu volatile:
+Example updating a target with volatile visibility semantics:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -741,30 +741,30 @@ callSite.setTarget(bye);
 String after = (String) invoker.invokeExact();
 ```
 
-`invoker` là một method handle với cấu trúc không đổi, nhưng khi gọi nó, đích mà `VolatileCallSite` trỏ tới có thể đã được cập nhật. Điều này **không mâu thuẫn** với immutability của `MethodHandle`: thay đổi nằm trong object `CallSite`.
+`invoker` is a method handle with an unchanging structure, yet when invoked, the target referenced by `VolatileCallSite` may have been updated. This **does not contradict** `MethodHandle` immutability: the mutation lives inside the `CallSite` object.
 
-Với `MutableCallSite`, `setTarget` không buộc các thread khác nhìn thấy target mới ngay. `MutableCallSite.syncAll(...)` là cơ chế để các thread nhận cập nhật theo hợp đồng của API, và có thể tốn chi phí. `VolatileCallSite` có visibility thường xuyên hơn nhưng có thể đánh đổi hiệu năng.
+With `MutableCallSite`, `setTarget` does not force other threads to observe the new target immediately. `MutableCallSite.syncAll(...)` is the mechanism for threads to observe updates per the API contract and can incur synchronization cost. `VolatileCallSite` provides more direct visibility at potential performance trade-offs.
 
-Không nhầm visibility của target call site với thread safety của dữ liệu mà target xử lý. Một `VolatileCallSite` trỏ đến `UnsafeCounter.increment()` vẫn có nguy cơ lost update nếu nhiều thread dùng chung receiver không đồng bộ.
+Do not confuse visibility of a call site's target with thread safety of the data processed by that target. A `VolatileCallSite` pointing to `UnsafeCounter.increment()` still risks lost updates if threads share an unsynchronized receiver.
 
 ### 18.1. In-flight invocation
 
-Nếu thread đã bắt đầu gọi target cũ trước khi call site được cập nhật, thay đổi target không hoàn tác lần gọi đang thực hiện. Thiết kế cần chấp nhận rằng các request đang chạy có thể được xử lý bởi phiên bản cũ trong lúc cập nhật.
+If a thread already started invoking the old target before the call site updated, changing the target does not roll back the in-progress call. Designs must tolerate in-flight requests finishing on the previous version during a swap.
 
-Nếu yêu cầu thay đổi atomic cho cả một nghiệp vụ gồm nhiều bước, cần protocol chuyển phiên bản, barrier hoặc locking thích hợp ở tầng ứng dụng.
+If atomic switching is required across a multi-step business operation, implement versioning protocols, barriers, or appropriate locking at the application layer.
 
-## 19. MethodHandle có thể giữ mạnh receiver hoặc class loader
+## 19. A MethodHandle Can Strongly Retain Receivers or Class Loaders
 
-Một handle đã bind giữ reference đến receiver. Nếu đặt handle đó trong static cache sống lâu, receiver, class của receiver và defining class loader cũng có thể bị giữ lại lâu hơn vòng đời mong muốn.
+A bound handle holds a strong reference to its receiver. Placing it in a long-lived static cache can retain the receiver, its class, and its defining class loader longer than intended.
 
 ```text
-Static registry của framework
+Framework static registry
           |
           v
    bound MethodHandle
           |
           v
-    receiver plugin
+    plugin receiver
           |
           v
       plugin class
@@ -773,115 +773,114 @@ Static registry của framework
   defining ClassLoader
 ```
 
-Do đó:
+Therefore:
 
-- Không cache một bound handle gắn với object plugin trong global static map nếu plugin cần unload.
-- Với metadata dùng chung theo class, cân nhắc cache **unbound handle** để truyền receiver khi invoke.
-- Có thể sử dụng `ClassValue` cho metadata per-class khi phù hợp với vòng đời class loader.
-- Khi plugin dừng, xóa listener, task, thread context class loader và registry còn giữ handle/receiver.
-- Không cho rằng immutable handle có nghĩa không giữ reference hoặc không gây class-loader leak.
+- Do not cache a bound handle tied to a plugin object in a global static map if plugins must unload.
+- For shared per-class metadata, consider caching an **unbound handle** and passing the receiver at invocation time.
+- Use `ClassValue` for per-class metadata when aligned with class loader lifecycles.
+- When stopping a plugin, clean up listeners, tasks, thread context class loaders, and registries holding handles or receivers.
+- Never assume an immutable handle holds no strong references or cannot cause class-loader leaks.
 
-Đây là vấn đề lifecycle độc lập với data race. Một hệ thống có thể hoàn toàn thread-safe nhưng vẫn leak class loader nếu giữ các handle bound trong registry toàn cục.
+This is a lifecycle issue independent of data races. A system can be completely thread-safe and still leak class loaders by holding bound handles in a global registry.
 
-## 20. Phân biệt handle công khai và capability truy cập private member
+## 20. Distinguishing Public Handles from Private-Member Access Capabilities
 
-Một method handle chứa quyền truy cập đã được kiểm tra khi tạo bằng `MethodHandles.Lookup`. Nếu lookup đủ quyền để tạo handle tới một member non-public, người nhận handle có thể sử dụng capability đó theo hợp đồng method handles.
+A method handle encapsulates access permissions verified when created via `MethodHandles.Lookup`. If a lookup had permission to create a handle to a non-public member, anyone receiving that handle can exercise that capability under method-handle rules.
 
-Không công bố handle tới private method hoặc private field cho code không đáng tin chỉ vì `MethodHandle` là immutable. Immutability bảo đảm cấu trúc handle, **không giới hạn** người có tham chiếu được dùng capability.
+Do not expose handles to private methods or private fields to untrusted code merely because `MethodHandle` is immutable. Immutability protects the handle's structure; it **does not restrict** who can invoke the capability once holding the reference.
 
-Đồng thời, access permission không liên quan đến synchronization. Một handle hợp lệ để gọi private method vẫn không tự biến phương thức đó thành thread-safe.
+Likewise, access permission has nothing to do with synchronization. A valid handle to a private method does not make that method thread-safe.
 
-Trong named modules, hãy tuân thủ `exports`, `opens`, `privateLookupIn` và các quy tắc lookup phù hợp thay vì dùng reflection để cố phá encapsulation.
+In named modules, follow `exports`, `opens`, `privateLookupIn`, and appropriate lookup rules rather than using reflection tricks to break encapsulation.
 
-## 21. Context Java 18: JEP 416 không đổi luật concurrency của receiver
+## 21. Java 18 Context: JEP 416 Does Not Change Receiver Concurrency Rules
 
-JEP 416 từ Java 18 triển khai lại core reflection (`Method`, `Constructor`, `Field`) trên nền method handles. Mục tiêu chính là đơn giản hóa và thống nhất phần triển khai reflection, không phải thay đổi Java Memory Model hay bảo đảm phương thức đích an toàn đồng thời.
+JEP 416 from Java 18 reimplemented core reflection (`Method`, `Constructor`, `Field`) on top of method handles. Its primary goal was simplifying and unifying reflection internals, not changing the Java Memory Model or making target methods thread-safe.
 
-Điểm cần giữ đúng:
+Points to keep straight:
 
-- `Method.invoke` và `MethodHandle.invokeExact` cuối cùng đều thực thi logic đích.
-- Khi logic đích đọc/ghi state mutable không đồng bộ, vấn đề concurrency vẫn tồn tại.
-- Thay API gọi không tự khắc phục data race.
-- Hiệu năng phụ thuộc call site, JIT, cách handle được giữ và workload; đừng khẳng định một cách gọi luôn nhanh hơn cách khác.
-- Nếu cache handle, lưu ý receiver binding, class-loader lifecycle và quyền truy cập.
+- `Method.invoke` and `MethodHandle.invokeExact` both ultimately execute the target logic.
+- When target logic reads/writes mutable state without synchronization, concurrency bugs remain.
+- Switching invocation APIs does not fix data races.
+- Performance depends on call sites, JIT, how handles are stored, and workloads; never claim one invocation style is universally faster than another.
+- When caching handles, consider receiver binding, class-loader lifecycles, and access privileges.
 
-Một thư viện tốt phải làm rõ ba hợp đồng riêng: **khả năng truy cập**, **hiệu năng**, và **concurrency**.
+A sound library separates three distinct contracts: **accessibility**, **performance**, and **concurrency**.
 
-## 22. Kiểm thử concurrency theo hợp đồng, không dựa vào kết quả ngẫu nhiên
+## 22. Testing Concurrency by Contract, Not Random Timing
 
-Một ma trận kiểm thử hữu ích:
+A useful test matrix:
 
-| Kịch bản | Điều cần assert |
+| Scenario | What to Assert |
 | --- | --- |
-| Một handle, receiver immutable | Các thread nhận kết quả đúng theo input |
-| Một handle, mỗi thread một receiver | State của từng receiver được giữ riêng |
-| Một handle, một `AtomicCounter` chung | Tổng lần tăng bằng số lời gọi đã hoàn tất |
-| Một handle, receiver có `synchronized` method | Invariant được bảo vệ |
-| Một handle, một `UnsafeCounter` chung | Không viết assertion phụ thuộc việc race phải xuất hiện |
-| `bindTo` mảng mutable | Thay mảng có thể làm kết quả handle khác đi |
-| Thay handle qua `volatile` | Caller đọc snapshot phù hợp với phiên bản đã được công bố |
-| `VolatileCallSite` thay target | Các lời gọi sau quan sát target theo volatile semantics |
-| `MutableCallSite` thay target | Kiểm tra hợp đồng `syncAll`, không giả định setTarget đủ |
-| Bound handle bị giữ trong registry | Kiểm tra cleanup và class-loader lifetime |
+| One handle, immutable receiver | Threads receive correct results per input |
+| One handle, one receiver per thread | Each receiver's state stays isolated |
+| One handle, shared `AtomicCounter` | Total increments equal completed call count |
+| One handle, receiver with `synchronized` methods | Invariants are preserved |
+| One handle, shared `UnsafeCounter` | Do not write assertions assuming a race must manifest |
+| `bindTo` mutable array | Mutating the array changes handle output |
+| Swapping handle via `volatile` | Callers read a snapshot consistent with published version |
+| `VolatileCallSite` target swap | Subsequent calls observe target per volatile semantics |
+| `MutableCallSite` target swap | Verify `syncAll` contract; do not assume `setTarget` alone suffices |
+| Bound handle held in registry | Verify cleanup and class-loader lifetime |
 
-### 22.1. Dùng CountDownLatch để tạo tranh chấp có kiểm soát
+### 22.1. Using CountDownLatch for controlled contention
 
-`CountDownLatch` giúp nhiều worker bắt đầu cùng một thời điểm gần nhau. Nó hữu ích để tăng khả năng lộ lỗi và kiểm tra race, nhưng không tạo ra bằng chứng rằng code không có data race.
+`CountDownLatch` helps multiple workers start near the same moment. It helps expose bugs and test contention, yet never constitutes proof that code is race-free.
 
-`Future.get()` hoặc `Thread.join()` giúp test quan sát công việc đã kết thúc. Nếu không chờ task hoàn tất mà kiểm tra counter ngay, test có thể fail đơn giản vì còn task đang chạy, không phải do handle hoặc receiver sai.
+`Future.get()` or `Thread.join()` lets the test wait for work completion. Checking counters without awaiting task completion can cause failures simply because tasks are still running, not because the handle or receiver failed.
 
-### 22.2. Kiểm thử cả trạng thái và khả năng nhìn thấy
+### 22.2. Testing both state and visibility
 
-Nếu test liên tục đọc một field từ thread khác, cần thiết lập happens-before hoặc dùng access mode rõ ràng cho dữ liệu được kỳ vọng. Một vòng lặp bận chờ trên field thường có thể bị JIT tối ưu theo cách khiến test không có tiến triển như mong đợi.
+If a test polls a field from another thread, establish happens-before edges or use explicit access modes for expected data. A busy-wait loop on a plain field may be optimized by the JIT in ways that stall progress.
 
-Không chẩn đoán một vòng lặp bận chờ bằng cách đổi `invokeExact` thành `invoke`. Phải sửa dữ liệu chia sẻ: volatile, atomic, lock, queue hoặc message passing.
+Never diagnose a stalled busy-wait loop by switching `invokeExact` to `invoke`. Fix the shared state: volatile, atomics, locks, queues, or message passing.
 
-### 22.3. Kiểm thử vòng đời của bound receiver
+### 22.3. Testing bound receiver lifecycles
 
-Nếu framework hỗ trợ plugin, thêm test hoặc soak test tạo receiver, bind handle, dùng handle rồi gỡ registration. Không assert GC bắt buộc unload class tại một thời điểm cố định. Theo dõi weak references và strong reference paths trong heap dump để chẩn đoán leak, đồng thời kiểm tra logic dọn registry.
+If a framework supports plugins, add tests or soak tests that create receivers, bind handles, invoke them, and unregister. Do not assert that GC must unload a class at a deterministic instant. Track weak references and strong reference chains in heap dumps to diagnose leaks, and verify registry cleanup logic.
 
-## 23. Checklist cho code review
+## 23. Code Review Checklist
 
-- [ ] Phân biệt `MethodHandle` immutable với receiver/data mutable.
-- [ ] Kiểm tra từng target method có thread-safe theo hợp đồng hay không.
-- [ ] Xác định handle unbound được chia sẻ với receiver nào.
-- [ ] Xác định `bindTo`/`insertArguments` có giữ tham chiếu mutable không.
-- [ ] Không gọi `count++` trên receiver chung mà chưa có đồng bộ.
-- [ ] Không nghĩ `volatile` tự làm read-modify-write trở thành atomic.
-- [ ] Dùng `AtomicInteger`, VarHandle atomic access hoặc lock theo invariant.
-- [ ] Dùng dữ liệu immutable thực sự; không coi record hoặc `List.copyOf` là deep-copy mặc định.
-- [ ] Việc cập nhật biến chứa handle có `volatile`/atomic/lock nếu các thread cần thấy phiên bản mới.
-- [ ] Phân biệt `MethodHandle`, `MutableCallSite` và `VolatileCallSite`.
-- [ ] Không dùng `MutableCallSite.setTarget` một mình như một bảo đảm thấy cập nhật giữa các thread.
-- [ ] Kiểm tra callback hoặc handle bound trong static registry có giữ plugin loader không.
-- [ ] Không xuất private-access handle cho code không đáng tin.
-- [ ] Kiểm tra `MethodType` và xử lý `WrongMethodTypeException` theo đúng chữ ký.
-- [ ] Test concurrency dựa trên invariant được bảo đảm, không dựa vào race xuất hiện ngẫu nhiên.
-- [ ] Không suy hiệu năng hoặc thread safety từ riêng JEP 416.
+- [ ] Distinguished immutable `MethodHandle` from mutable receivers/data.
+- [ ] Verified whether each target method is thread-safe by contract.
+- [ ] Identified which receivers share an unbound handle.
+- [ ] Checked whether `bindTo`/`insertArguments` retain mutable references.
+- [ ] Avoided `count++` on shared receivers without synchronization.
+- [ ] Did not assume `volatile` makes read-modify-write atomic.
+- [ ] Used `AtomicInteger`, VarHandle atomic modes, or locks matching invariants.
+- [ ] Used truly immutable data; did not treat records or `List.copyOf` as automatic deep copies.
+- [ ] Protected handle-variable updates with `volatile`/atomics/locks if threads must see new versions.
+- [ ] Distinguished `MethodHandle`, `MutableCallSite`, and `VolatileCallSite`.
+- [ ] Did not rely on `MutableCallSite.setTarget` alone to guarantee cross-thread visibility.
+- [ ] Checked whether callbacks or bound handles in static registries retain plugin loaders.
+- [ ] Avoided leaking private-access handles to untrusted code.
+- [ ] Checked `MethodType` and handled `WrongMethodTypeException` per exact signature rules.
+- [ ] Based concurrency tests on guaranteed invariants rather than accidental race occurrences.
+- [ ] Did not infer performance or thread safety from JEP 416 alone.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common Misconceptions
 
-- **“MethodHandle immutable nên mọi method gọi qua nó đều thread-safe.”** Sai. Handle immutable, method đích vẫn có thể thao tác state mutable.
-- **“Gọi chung một handle có nghĩa mỗi thread có bản sao receiver.”** Sai. `bindTo` giữ đúng receiver đã gắn; nếu cùng một object, state cũng được chia sẻ.
-- **“bindTo tạo snapshot của object.”** Sai. Nó bind tham chiếu, không deep-copy.
-- **“insertArguments chỉ gắn giá trị immutable.”** Sai. Có thể gắn mảng hoặc object mutable.
-- **“invokeExact tự đồng bộ để bảo đảm tốc độ và tính đúng.”** Sai. Nó kiểm tra kiểu chính xác tại call site, không khóa state của target.
-- **“Adapter asType đổi method gốc hoặc sửa handle gốc.”** Sai. Nó tạo hoặc trả về một handle thích hợp mà không mutate handle gốc.
-- **“Data race lúc công bố handle làm cấu trúc handle không hoàn chỉnh.”** Javadoc nói các trường nội bộ handle có semantics như final; tuy nhiên đây không phải giấy phép tạo data race cho receiver hoặc các biến được cập nhật.
-- **“volatile int đủ cho ++.”** Sai. Visibility không làm thao tác đọc–tính–ghi thành atomic.
-- **“Dùng VolatileCallSite thì target method sẽ thread-safe.”** Sai. Volatile semantics áp dụng cho target reference của call site.
-- **“MutableCallSite.setTarget luôn được thấy ngay.”** Sai. API quy định cần synchronization như `syncAll` khi muốn các thread chấp nhận cập nhật.
-- **“Bất cứ handle immutable nào cũng có thể giữ mãi trong static cache.”** Sai. Bound handle có thể giữ receiver và class loader.
-- **“JEP 416 khiến reflection tự xử lý concurrency.”** Sai. Thay đổi implementation không thay JMM của method đích.
+- **"MethodHandle is immutable, so every method called through it is thread-safe."** False. The handle is immutable; the target method can still manipulate mutable state.
+- **"Sharing one handle means each thread gets its own copy of the receiver."** False. `bindTo` retains the exact bound receiver; if it is the same object, state is shared.
+- **"bindTo takes a snapshot of the object."** False. It binds a reference, without deep-copying.
+- **"insertArguments binds only immutable values."** False. It can bind mutable arrays or objects.
+- **"invokeExact automatically synchronizes for speed and correctness."** False. It enforces exact call-site typing, without locking target state.
+- **"An asType adapter changes the original method or mutates the original handle."** False. It creates or returns an adapted handle without mutating the original.
+- **"A data race publishing a handle leaves the handle structurally incomplete."** Javadoc states internal handle fields have final-field semantics; however, this is no license for data races on receivers or mutated variables.
+- **"volatile int suffices for ++."** False. Visibility does not make read–compute–write atomic.
+- **"Using VolatileCallSite makes the target method thread-safe."** False. Volatile semantics apply to the call site's target reference.
+- **"MutableCallSite.setTarget is always immediately visible."** False. The API specifies synchronization such as `syncAll` when threads must observe updates.
+- **"Any immutable handle can live forever in a static cache."** False. A bound handle can retain its receiver and class loader.
+- **"JEP 416 makes reflection handle concurrency automatically."** False. Changing implementation internals does not change the target method's JMM semantics.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-- [MethodHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): immutability, final-field semantics, typed invocation, `bindTo`, `asType` và access capability.
-- [MethodHandles — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): lookup, adapter, `insertArguments` và combinators.
-- [MutableCallSite — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MutableCallSite.html): `setTarget`, `syncAll` và quy tắc visibility.
+- [MethodHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): immutability, final-field semantics, typed invocation, `bindTo`, `asType`, and access capabilities.
+- [MethodHandles — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): lookup, adapters, `insertArguments`, and combinators.
+- [MutableCallSite — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MutableCallSite.html): `setTarget`, `syncAll`, and visibility rules.
 - [VolatileCallSite — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VolatileCallSite.html): volatile target semantics.
-- [VarHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html): access modes, `getAndAdd`, compare-and-set và memory ordering.
-- [java.util.concurrent — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/package-summary.html): memory consistency properties của executor, Future, locks và atomic classes.
-- [JLS §17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): happens-before, data race, `synchronized`, `volatile` và các quy tắc JMM.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh từ Java 18 và giới hạn thay đổi của core reflection.
-
+- [VarHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html): access modes, `getAndAdd`, compare-and-set, and memory ordering.
+- [java.util.concurrent — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/package-summary.html): memory consistency properties of executors, Futures, locks, and atomic classes.
+- [JLS §17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): happens-before, data races, `synchronized`, `volatile`, and JMM rules.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): context since Java 18 and scope of core reflection changes.

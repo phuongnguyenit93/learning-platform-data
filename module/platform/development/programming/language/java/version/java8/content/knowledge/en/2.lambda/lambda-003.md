@@ -1,48 +1,48 @@
-# Lambda không tham số, một tham số và nhiều tham số trong Java
+# Zero-Parameter, Single-Parameter, and Multi-Parameter Lambdas in Java
 
-## Mục tiêu
+## Objectives
 
-Trong Java 8, biểu thức lambda giúp viết ngắn gọn phần triển khai của **giao diện hàm (functional interface)**. Sau bài này, bạn có thể đọc, viết và lựa chọn đúng dạng lambda có **0, 1 hoặc nhiều tham số**; biết khi nào được bỏ dấu ngoặc tròn, khi nào cần khai báo kiểu; sử dụng lambda trong các API Java thông dụng; và tránh những lỗi biên dịch liên quan đến kiểu, số lượng tham số, khối lệnh và biến được truy cập từ bên ngoài lambda.
+In Java 8, lambda expressions provide a concise way to write implementations of **functional interfaces**. After this lesson, you will be able to read, write, and choose the right form of lambdas with **0, 1, or multiple parameters**; know when parentheses can be omitted and when explicit types are needed; use lambdas in common Java APIs; and avoid compilation errors related to types, parameter count, blocks, and variables accessed from outside the lambda.
 
-Các cú pháp chính trong bài vẫn được dùng trên các phiên bản Java hiện đại. Những ví dụ hoàn chỉnh bên dưới chỉ dùng API và cú pháp có từ Java 8, vì vậy có thể chạy bằng JDK 8 trở lên, kể cả JDK 17 và 21.
+The core syntaxes in this lesson continue to be used in modern Java versions. The complete examples below only use APIs and syntax available since Java 8, so they can run on JDK 8 and later, including JDK 17 and 21.
 
-## 1. Lambda diễn tả điều gì?
+## 1. What Does a Lambda Express?
 
-Lambda diễn tả **hành vi** mà ta truyền cho một chỗ đang cần giao diện hàm. Một giao diện hàm có đúng **một phương thức trừu tượng** cần triển khai (single abstract method, viết tắt SAM). Lambda cung cấp phần thân cho phương thức ấy. Giao diện vẫn có thể có phương thức default hoặc static; chúng không làm tăng số phương thức trừu tượng cần triển khai.
+A lambda expresses **behavior** passed to a site that expects a functional interface. A functional interface has exactly **one abstract method** to implement (single abstract method, abbreviated SAM). The lambda provides the body for that method. The interface may still have default or static methods; they do not increase the number of abstract methods to implement.
 
-Hai dạng tổng quát:
+Two general forms:
 
 ~~~java
-(thamSo) -> bieuThuc
+(param) -> expression
 
-(thamSo) -> {
-    // Các câu lệnh
+(param) -> {
+    // Statements
 }
 ~~~
 
-Đoạn trên là **sơ đồ cú pháp**, không phải chương trình chạy độc lập. Phía trái dấu **->** xác định danh sách tham số; phía phải là biểu thức hoặc khối lệnh sẽ chạy khi phương thức chức năng được gọi. Nếu kết quả cần được trả về, dạng biểu thức thường trả về giá trị ngầm định; dạng khối cần dùng lệnh **return** phù hợp.
+The snippet above is a **syntax template**, not a standalone runnable program. The left side of **->** defines the parameter list; the right side is the expression or block that runs when the functional method is invoked. If a result must be returned, the expression form returns the value implicitly; the block form requires appropriate **return** statements.
 
-Ví dụ, giao diện **Function<String, Integer>** có phương thức trừu tượng **Integer apply(String value)**; vì vậy lambda **text -> text.length()** nhận một chuỗi và trả về độ dài. Lambda không mang một kiểu hàm độc lập: **kiểu đích (target type)** như Function, Runnable hoặc BiFunction quyết định kiểu tham số và kiểu kết quả.
+For example, the **Function<String, Integer>** interface has the abstract method **Integer apply(String value)**; therefore the lambda **text -> text.length()** takes a string and returns its length. A lambda does not carry an independent function type: the **target type** such as Function, Runnable, or BiFunction determines the parameter types and return type.
 
-Điều kiện quan trọng: lambda phải được đặt trong ngữ cảnh có thể suy ra một giao diện hàm, chẳng hạn gán cho biến kiểu giao diện hàm, truyền cho phương thức nhận giao diện hàm hoặc ép kiểu rõ ràng đến giao diện hàm.
+Important condition: a lambda must appear in a context where a functional interface can be inferred, such as assigning to a functional-interface variable, passing to a method expecting a functional interface, or explicitly casting to a functional interface.
 
-## 2. Lambda không tham số: dấu ngoặc rỗng ()
+## 2. Zero-Parameter Lambdas: Empty Parentheses ()
 
-Khi phương thức trừu tượng không nhận đối số, phải viết **()** trước mũi tên:
+When the abstract method takes no arguments, you must write **()** before the arrow:
 
 ~~~java
 Runnable task = () -> System.out.println("Đang chạy");
 Supplier<String> message = () -> "Sẵn sàng";
 ~~~
 
-Hai dòng trên là các đoạn minh họa sử dụng Runnable và java.util.function.Supplier; để biên dịch riêng cần import Supplier và đặt trong một phương thức/lớp phù hợp.
+The two lines above are illustrative snippets using Runnable and java.util.function.Supplier; to compile separately, import Supplier and place them in a suitable method/class.
 
-- **Runnable.run()** không nhận tham số và trả về **void**. Biểu thức bên phải ở ví dụ là một lời gọi in ra màn hình.
-- **Supplier<T>.get()** không nhận tham số nhưng trả về một giá trị kiểu T. Ví dụ trả về chuỗi "Sẵn sàng".
-- Cả hai đều **không tự chạy khi khởi tạo lambda**. Phần thân chỉ chạy khi gọi **task.run()** hoặc **message.get()**, hoặc khi một API gọi hộ chúng.
-- Không thể thay **() ->** bằng **->** vì Java yêu cầu biểu diễn danh sách tham số rỗng bằng cặp ngoặc tròn.
+- **Runnable.run()** takes no parameters and returns **void**. The right-hand expression in the example is a print call.
+- **Supplier<T>.get()** takes no parameters and returns a value of type T. The example returns the string "Sẵn sàng".
+- Neither **runs automatically when the lambda is created**. The body only runs when **task.run()** or **message.get()** is called, or when an API calls them on your behalf.
+- You cannot replace **() ->** with **->** because Java requires representing an empty parameter list with parentheses.
 
-Có thể sử dụng khối lệnh khi có nhiều câu lệnh:
+A block body can be used when there are multiple statements:
 
 ~~~java
 Supplier<String> greeting = () -> {
@@ -51,7 +51,7 @@ Supplier<String> greeting = () -> {
 };
 ~~~
 
-Dạng khối của Supplier phải trả về String trên mọi đường đi hợp lệ. Với Runnable, phần thân thường chỉ thực hiện hành động:
+The block form for Supplier must return a String along every valid completion path. For Runnable, the body typically just performs actions:
 
 ~~~java
 Runnable log = () -> {
@@ -60,63 +60,63 @@ Runnable log = () -> {
 };
 ~~~
 
-Phân biệt **không có tham số** với **không có kết quả**: đó là hai đặc điểm độc lập. Runnable và Supplier cùng không nhận tham số nhưng khác kiểu trả về.
+Distinguish **having no parameters** from **having no return value**: those are two independent characteristics. Runnable and Supplier both take no parameters, yet differ in return type.
 
-## 3. Lambda một tham số: có thể bỏ ngoặc tròn
+## 3. Single-Parameter Lambdas: Parentheses May Be Omitted
 
-Với đúng **một tham số** và để Java tự suy luận kiểu, có hai cách viết tương đương:
+With exactly **one parameter** and letting Java infer its type, there are two equivalent forms:
 
 ~~~java
 Function<String, Integer> first = text -> text.length();
 Function<String, Integer> second = (text) -> text.length();
 ~~~
 
-Đây là các đoạn minh họa, cần **import java.util.function.Function** khi sử dụng riêng.
+These are illustrative snippets; **import java.util.function.Function** is needed when used separately.
 
-Nếu muốn ghi rõ kiểu tham số, phải đặt cả kiểu và tên trong ngoặc:
+If you want to specify the parameter type explicitly, both the type and name must be placed inside parentheses:
 
 ~~~java
 Function<String, Integer> third = (String text) -> text.length();
 ~~~
 
-**Không hợp lệ:** dạng **String text -> text.length()**, vì khi khai báo kiểu tường minh, cặp ngoặc tròn là bắt buộc.
+**Invalid:** the form **String text -> text.length()**, because when a parameter type is explicitly declared, parentheses are required.
 
-Một số giao diện chuẩn thường gặp có đúng một tham số:
+Several common standard interfaces with a single parameter:
 
-| Giao diện | Phương thức chức năng | Ý nghĩa thường dùng | Ví dụ lambda |
+| Interface | Functional method | Common meaning | Lambda example |
 | --- | --- | --- | --- |
-| Consumer<T> | void accept(T value) | Nhận giá trị để thực hiện hành động | name -> System.out.println(name) |
-| Function<T,R> | R apply(T value) | Chuyển giá trị T thành R | text -> text.length() |
-| Predicate<T> | boolean test(T value) | Kiểm tra điều kiện | n -> n > 0 |
-| UnaryOperator<T> | T apply(T value) | Biến đổi giá trị nhưng giữ nguyên kiểu | text -> text.trim() |
+| Consumer<T> | void accept(T value) | Accepts a value to perform an action | name -> System.out.println(name) |
+| Function<T,R> | R apply(T value) | Transforms T into R | text -> text.length() |
+| Predicate<T> | boolean test(T value) | Evaluates a condition | n -> n > 0 |
+| UnaryOperator<T> | T apply(T value) | Transforms a value keeping the same type | text -> text.trim() |
 
-Tên tham số là do người viết chọn; không bắt buộc đặt là x hoặc value. Nên đặt tên thể hiện vai trò, ví dụ **name**, **order** hoặc **request**.
+Parameter names are chosen by the author; you do not have to name them x or value. Choose names that reflect their role, such as **name**, **order**, or **request**.
 
-Java suy luận kiểu tham số từ kiểu đích. Nếu khai báo **Predicate<Integer> isPositive = n -> n > 0**, tham số n có kiểu Integer; khi viết phép so sánh **n > 0**, Java thực hiện mở hộp giá trị cần thiết. Nếu làm việc nhiều với dữ liệu nguyên thủy, những giao diện như **IntPredicate** hoặc **IntUnaryOperator** có thể tránh boxing không cần thiết.
+Java infers the parameter type from the target type. If you declare **Predicate<Integer> isPositive = n -> n > 0**, parameter n has type Integer; when writing the comparison **n > 0**, Java performs the necessary unboxing. When working heavily with primitives, interfaces like **IntPredicate** or **IntUnaryOperator** can avoid unnecessary boxing.
 
-## 4. Lambda nhiều tham số: bắt buộc ngoặc tròn
+## 4. Multi-Parameter Lambdas: Parentheses Are Mandatory
 
-Khi có từ hai tham số trở lên, **phải** bao danh sách trong ngoặc tròn và ngăn cách các tham số bằng dấu phẩy:
+When there are two or more parameters, you **must** enclose the list in parentheses and separate parameters with commas:
 
 ~~~java
 BiFunction<Integer, Integer, Integer> add = (a, b) -> a + b;
 BiPredicate<String, String> same = (a, b) -> a.equals(b);
 ~~~
 
-Đây là các đoạn minh họa; các giao diện BiFunction và BiPredicate nằm trong **java.util.function**. Không được viết **a, b -> a + b**.
+These are illustrative snippets; BiFunction and BiPredicate are in **java.util.function**. You must not write **a, b -> a + b**.
 
-Có thể ghi rõ kiểu cho **tất cả** tham số:
+You can specify types for **all** parameters:
 
 ~~~java
 BiFunction<Integer, Integer, Integer> add =
     (Integer a, Integer b) -> a + b;
 ~~~
 
-Không được trộn một tham số có kiểu tường minh với một tham số suy luận kiểu trong cùng danh sách, ví dụ **(Integer a, b) -> a + b** là không hợp lệ. Quy tắc này giúp cách khai báo nhất quán. Nếu khai báo kiểu tham số tường minh thì tất cả tham số cần khai báo kiểu; nếu suy luận thì tất cả đều dùng dạng tên.
+You must not mix an explicitly typed parameter with an inferred parameter in the same list; for instance, **(Integer a, b) -> a + b** is invalid. This rule keeps declarations consistent. If types are declared explicitly, all parameters must declare types; if inferred, all use bare names.
 
-Java cung cấp sẵn các giao diện hai tham số như **BiFunction<T,U,R>**, **BiConsumer<T,U>**, **BiPredicate<T,U>** và **BinaryOperator<T>**. Với phép toán nguyên thủy, **IntBinaryOperator** dùng hai đối số int và trả về int, tránh boxing.
+Java provides built-in two-parameter interfaces such as **BiFunction<T,U,R>**, **BiConsumer<T,U>**, **BiPredicate<T,U>**, and **BinaryOperator<T>**. For primitive operations, **IntBinaryOperator** takes two int arguments and returns int, avoiding boxing.
 
-Đối với **ba hoặc nhiều hơn ba tham số**, Java không có sẵn một họ giao diện chuẩn kiểu TriFunction trong java.util.function. Ta có thể tự khai báo giao diện hàm phù hợp:
+For **three or more parameters**, Java does not provide a standard family like TriFunction in java.util.function. You can declare a suitable functional interface yourself:
 
 ~~~java
 @FunctionalInterface
@@ -125,22 +125,22 @@ interface TriFunction<A, B, C, R> {
 }
 ~~~
 
-Đây là phần khai báo kiểu; cần đặt ở phạm vi cho phép khai báo interface. Khi có kiểu đích này, lambda ba tham số hợp lệ:
+This is a type declaration; it must be placed in a scope where interface declarations are allowed. Given this target type, a three-parameter lambda is valid:
 
 ~~~java
 TriFunction<Integer, Integer, Integer, Integer> sumThree =
     (a, b, c) -> a + b + c;
 ~~~
 
-Vì tên phương thức trừu tượng do giao diện quyết định, cần gọi **sumThree.apply(1, 2, 3)**, không gọi trực tiếp **sumThree(1, 2, 3)**.
+Because the abstract method name is defined by the interface, you must call **sumThree.apply(1, 2, 3)**, not **sumThree(1, 2, 3)** directly.
 
-**Số tham số của lambda phải bằng số tham số của phương thức trừu tượng trong giao diện đích.** Một giao diện có một tham số không thể nhận lambda hai tham số chỉ vì hai giá trị có cùng kiểu dữ liệu.
+**The parameter count of a lambda must equal the parameter count of the target interface's abstract method.** A single-parameter interface cannot accept a two-parameter lambda just because two values share the same data type.
 
-## 5. Ví dụ Java hoàn chỉnh cho cả ba dạng
+## 5. Complete Java Example for All Three Forms
 
-Chương trình sau sử dụng từ 0 đến 3 tham số và minh họa cả dạng biểu thức lẫn khối lệnh. Các kết quả đều xác định, không phụ thuộc thứ tự chạy đa luồng.
+The following program uses from 0 to 3 parameters and demonstrates both expression and block bodies. All outputs are deterministic and do not depend on multithreaded execution order.
 
-Tạo tệp **LambdaParametersDemo.java**:
+Create the file **LambdaParametersDemo.java**:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -157,28 +157,28 @@ public class LambdaParametersDemo {
     }
 
     public static void main(String[] args) {
-        // 0 tham số, không trả về kết quả
+        // 0 parameters, returns no result
         Runnable task = () -> System.out.println("Tác vụ đã chạy");
 
-        // 0 tham số, có trả về kết quả
+        // 0 parameters, returns a result
         Supplier<String> message = () -> "Sẵn sàng";
 
-        // 1 tham số, chỉ thực hiện hành động
+        // 1 parameter, performs an action only
         Consumer<String> welcome =
             name -> System.out.println("Chào " + name);
 
-        // 1 tham số, khai báo tường minh kiểu String
+        // 1 parameter, explicit String type
         Function<String, Integer> length =
             (String text) -> text.length();
 
-        // 1 tham số, trả về boolean
+        // 1 parameter, returns boolean
         Predicate<Integer> isEven = n -> n % 2 == 0;
 
-        // 2 tham số, trả về tổng
+        // 2 parameters, returns sum
         BiFunction<Integer, Integer, Integer> add =
             (a, b) -> a + b;
 
-        // 3 tham số, dùng khối lệnh và return
+        // 3 parameters, uses a block body and return
         TriFunction<Integer, Integer, Integer, Integer> addThree =
             (a, b, c) -> {
                 int result = a + b + c;
@@ -196,14 +196,14 @@ public class LambdaParametersDemo {
 }
 ~~~
 
-Biên dịch và chạy (JDK 8+):
+Compile and run (JDK 8+):
 
 ~~~bash
 javac -encoding UTF-8 LambdaParametersDemo.java
 java LambdaParametersDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 Tác vụ đã chạy
@@ -215,9 +215,9 @@ Chào An
 2 + 3 + 4 = 9
 ~~~
 
-Hãy quan sát cách gọi tương ứng:
+Observe the corresponding invocation methods:
 
-| Lambda | Giao diện đích | Cách kích hoạt |
+| Lambda | Target interface | How it is invoked |
 | --- | --- | --- |
 | () -> ... | Runnable | task.run() |
 | () -> "Sẵn sàng" | Supplier<String> | message.get() |
@@ -225,13 +225,13 @@ Hãy quan sát cách gọi tương ứng:
 | (String text) -> ... | Function<String,Integer> | length.apply("Java") |
 | n -> ... | Predicate<Integer> | isEven.test(6) |
 | (a,b) -> ... | BiFunction<Integer,Integer,Integer> | add.apply(2,3) |
-| (a,b,c) -> {...} | TriFunction tự định nghĩa | addThree.apply(2,3,4) |
+| (a,b,c) -> {...} | Custom TriFunction | addThree.apply(2,3,4) |
 
-Ở mỗi trường hợp, **kiểu đích** quy định số lượng đối số và kiểu trả về. Java kiểm tra tính tương thích khi biên dịch; không dựa vào số tên biến xuất hiện trong phần thân.
+In every case, the **target type** specifies the argument count and return type. Java checks compatibility at compile time; it does not rely on how many variable names appear inside the body.
 
-## 6. Phần thân biểu thức và phần thân khối lệnh
+## 6. Expression Body and Block Body
 
-Dù lambda có bao nhiêu tham số, có thể chọn một biểu thức ngắn hoặc khối nhiều câu lệnh. Cần phân biệt cách trả về kết quả:
+Regardless of how many parameters a lambda has, you can choose a short expression or a multi-statement block. Be careful about how values are returned:
 
 ~~~java
 Function<Integer, Integer> square = n -> n * n;
@@ -242,9 +242,9 @@ Function<Integer, Integer> squareBlock = n -> {
 };
 ~~~
 
-Hai lambda trên tương đương về kết quả. Với phần thân là **biểu thức** trả về giá trị, không viết thêm từ khóa return ở phía trước. Với phần thân là **khối**, phải dùng return để trả về giá trị khi SAM yêu cầu.
+The two lambdas above produce equivalent results. With an **expression** body returning a value, do not write the return keyword before it. With a **block** body, you must use return to return a value when the SAM requires one.
 
-Ví dụ dạng void:
+Void form example:
 
 ~~~java
 Consumer<String> print = text -> System.out.println(text);
@@ -254,15 +254,15 @@ Consumer<String> printBlock = text -> {
 };
 ~~~
 
-Biểu thức lời gọi phương thức cũng có thể tương thích với kết quả void khi đáp ứng quy tắc biểu thức câu lệnh của Java. Không nên kết luận mọi biểu thức trả về giá trị đều tự động dùng được ở vị trí void; hãy dựa vào chữ ký SAM và quy tắc tương thích của trình biên dịch.
+A method invocation expression can also be compatible with a void return when it satisfies Java's statement expression rules. Do not conclude that every value-producing expression works automatically in a void position; rely on the SAM signature and the compiler's compatibility rules.
 
-**Dấu chấm phẩy:** khi gán lambda cho một biến, toàn bộ câu lệnh gán kết thúc bằng dấu **;**. Các câu lệnh bên trong khối cũng dùng dấu chấm phẩy theo quy tắc Java. Không đặt dấu chấm phẩy sau dấu ngoặc đóng của danh sách tham số.
+**Semicolons:** when assigning a lambda to a variable, the entire assignment statement ends with **;**. Statements inside a block also use semicolons according to Java rules. Do not place a semicolon after the closing parenthesis of the parameter list.
 
-## 7. Truy cập biến bên ngoài lambda
+## 7. Accessing Variables Outside the Lambda
 
-Lambda có thể đọc biến cục bộ bên ngoài nếu biến đó là **final** hoặc **effectively final** (được gán một lần, không bị thay đổi sau đó). Quy tắc này vẫn có hiệu lực trong Java hiện đại và giúp tránh các tình huống nhập nhằng khi giữ lại biến cục bộ sau khi phạm vi ban đầu kết thúc.
+A lambda can read an outer local variable if that variable is **final** or **effectively final** (assigned once and never modified afterward). This rule remains in effect in modern Java and helps avoid ambiguity when retaining local variables after the original scope ends.
 
-Chương trình độc lập **LambdaCaptureDemo.java**:
+Standalone program **LambdaCaptureDemo.java**:
 
 ~~~java
 import java.util.function.Function;
@@ -285,36 +285,36 @@ public class LambdaCaptureDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 LambdaCaptureDemo.java
 java LambdaCaptureDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Mã: A1
 10
 ~~~
 
-Ở đây **prefix** và **offset** không được khai báo final nhưng không bị gán lại, nên là effectively final. Nếu thêm lệnh **offset++** trong cùng phương thức, việc lambda tham chiếu đến offset sẽ không còn hợp lệ và trình biên dịch sẽ báo lỗi.
+Here **prefix** and **offset** are not declared final, yet are never reassigned, making them effectively final. If you add **offset++** in the same method, referencing offset inside the lambda becomes invalid and the compiler reports an error.
 
-**Điểm cần phân biệt:** final/effectively final ràng buộc **biến cục bộ được bắt giữ** chứ không đóng băng mọi đối tượng mà biến ấy trỏ tới. Nếu lambda truy cập một đối tượng có thể thay đổi, đối tượng đó vẫn có thể bị chỉnh sửa qua tham chiếu khác; khi dùng với nhiều luồng vẫn cần cân nhắc tính an toàn dữ liệu.
+**Key distinction:** final/effectively final constrains the **captured local variable**, not freezing every object the variable points to. If a lambda accesses a mutable object, that object can still be modified through another reference; when used with multiple threads, data safety must still be considered.
 
-Lambda cũng có phạm vi tên gần với vị trí khai báo: không thể khai báo tham số lambda trùng tên với một biến cục bộ đã tồn tại trong phạm vi bao quanh. Từ khóa **this** bên trong lambda chỉ đối tượng bao quanh theo ngữ cảnh lớp; lambda không tạo một đối tượng this riêng theo cách lớp ẩn danh vẫn làm.
+A lambda also shares a naming scope close to its declaration site: you cannot declare a lambda parameter with the same name as an existing local variable in the enclosing scope. The **this** keyword inside a lambda refers to the enclosing class object; a lambda does not create its own separate this object the way an anonymous class does.
 
-## 8. Lambda được dùng ở đâu trong mã ứng dụng?
+## 8. Where Are Lambdas Used in Application Code?
 
-Các phương thức thư viện thường nhận một giao diện hàm như tham số, nên cú pháp 0/1/nhiều tham số xuất hiện tự nhiên:
+Library methods frequently accept a functional interface as a parameter, so 0/1/multi-parameter syntax appears naturally:
 
-- **0 tham số:** truyền một nhiệm vụ vào Executor thông qua Runnable hoặc cung cấp giá trị trì hoãn bằng Supplier.
-- **1 tham số:** List.forEach nhận Consumer; Collection.removeIf nhận Predicate; Stream.map nhận Function; Optional.orElseGet nhận Supplier không tham số.
-- **2 tham số:** List.sort nhận Comparator<T> có phương thức compare(T a, T b); Map.forEach nhận BiConsumer<K,V>; Stream.reduce có một số dạng nhận BinaryOperator<T>.
-- **3 tham số trở lên:** dùng giao diện hàm tự định nghĩa khi API thực sự cần nhiều đối số, hoặc gom những dữ liệu liên quan vào một kiểu dữ liệu có ý nghĩa để làm rõ mô hình.
+- **0 parameters:** passing a task to an Executor via Runnable or supplying a deferred value via Supplier.
+- **1 parameter:** List.forEach takes Consumer; Collection.removeIf takes Predicate; Stream.map takes Function; Optional.orElseGet takes a zero-parameter Supplier.
+- **2 parameters:** List.sort takes Comparator<T> with compare(T a, T b); Map.forEach takes BiConsumer<K,V>; certain overloads of Stream.reduce take BinaryOperator<T>.
+- **3 or more parameters:** use a custom functional interface when an API genuinely requires multiple arguments, or group related data into a meaningful data type to clarify the model.
 
-Ví dụ minh họa (các biến **names** và **scores** phải được khai báo trong ngữ cảnh thích hợp):
+Illustrative snippet (variables **names** and **scores** must be declared in an appropriate context):
 
 ~~~java
 names.forEach(name -> System.out.println(name));
@@ -324,71 +324,71 @@ scores.forEach((name, score) ->
     System.out.println(name + ": " + score));
 ~~~
 
-Ba lệnh đầu minh họa lambda một tham số rồi hai tham số khi dùng List; lệnh cuối minh họa hai tham số của Map.forEach. Đây là các **đoạn sử dụng API**, không phải chương trình độc lập; không nên chạy riêng khi chưa có kiểu và dữ liệu của names/scores.
+The first three statements illustrate one-parameter and then two-parameter lambdas with List; the last illustrates two parameters with Map.forEach. These are **API usage snippets**, not a standalone program; do not run them on their own without types and data for names/scores.
 
-**Phương thức tham chiếu (method reference)** như **System.out::println** là cách viết gọn khác khi đã có một phương thức phù hợp, nhưng không phải lúc nào cũng thay được lambda. Với bài học này, hiểu cách khớp **danh sách tham số của SAM** mới là nền tảng quan trọng nhất.
+**Method references** like **System.out::println** are another concise syntax when a matching method already exists, though they cannot always replace a lambda. For this lesson, understanding how to match the **SAM parameter list** is the most important foundation.
 
-**Lambda không tự tạo luồng mới hoặc tự chạy bất đồng bộ.** Ví dụ **names.forEach(...)** trên một List thông thường chạy đồng bộ theo lời gọi của người dùng. Khả năng song song hay bất đồng bộ chỉ xuất hiện khi API và cách tổ chức thực thi thực sự hỗ trợ, không đến từ ký hiệu **->**.
+**Lambdas do not automatically spawn threads or run asynchronously.** For example, **names.forEach(...)** on a regular List runs synchronously on the caller's call. Parallelism or asynchrony only occurs when the API and execution structure genuinely support it, not from the **->** symbol.
 
-## 9. Các lỗi cú pháp và kiểu thường gặp
+## 9. Common Syntax and Type Errors
 
-| Viết sai hoặc hiểu sai | Vì sao sai | Cách đúng |
+| Mistake or Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| -> System.out.println("Hi") | Lambda không tham số thiếu ngoặc rỗng | () -> System.out.println("Hi") |
-| String s -> s.length() | Khai báo kiểu một tham số phải đặt trong ngoặc | (String s) -> s.length() |
-| a, b -> a + b | Từ hai tham số trở lên phải có ngoặc | (a, b) -> a + b |
-| (Integer a, b) -> a + b | Trộn kiểu tường minh và kiểu suy luận | (Integer a, Integer b) -> a + b hoặc (a, b) -> a + b |
-| (a, b) -> a + b gán cho Function<Integer,Integer> | SAM của Function nhận đúng một tham số | Dùng BiFunction<Integer,Integer,Integer> |
-| () -> "Hi" gán cho Runnable | Runnable.run() không nhận đối số và không trả kết quả; biểu thức chuỗi không phù hợp thân void | Dùng Supplier<String> |
-| () -> { "Hi"; } | Chuỗi literal đứng riêng không phải câu lệnh hợp lệ và Supplier cần trả kết quả | () -> { return "Hi"; } |
-| (a, b) -> { a + b; } gán cho BiFunction | BiFunction cần kết quả; phép cộng trần không phải câu lệnh hợp lệ | (a, b) -> { return a + b; } |
-| Cho rằng gọi mới một lambda sẽ chạy phần thân | Khởi tạo lambda chỉ tạo giá trị có thể được gọi | Gọi đúng phương thức SAM hoặc truyền cho API sẽ gọi |
-| Tự định nghĩa TriFunction rồi cho rằng đó là lớp có sẵn trong JDK | java.util.function không có TriFunction chuẩn | Tự khai báo @FunctionalInterface khi thực sự cần |
+| -> System.out.println("Hi") | Zero-parameter lambda is missing empty parentheses | () -> System.out.println("Hi") |
+| String s -> s.length() | Explicit type on one parameter must be inside parentheses | (String s) -> s.length() |
+| a, b -> a + b | Two or more parameters require parentheses | (a, b) -> a + b |
+| (Integer a, b) -> a + b | Mixing explicit type and inferred type | (Integer a, Integer b) -> a + b or (a, b) -> a + b |
+| (a, b) -> a + b assigned to Function<Integer,Integer> | Function's SAM takes exactly one parameter | Use BiFunction<Integer,Integer,Integer> |
+| () -> "Hi" assigned to Runnable | Runnable.run() takes no arguments and returns nothing; string literal does not fit a void body | Use Supplier<String> |
+| () -> { "Hi"; } | Bare string literal is not a valid statement and Supplier needs a return value | () -> { return "Hi"; } |
+| (a, b) -> { a + b; } assigned to BiFunction | BiFunction needs a result; bare addition is not a valid statement | (a, b) -> { return a + b; } |
+| Assuming creating a lambda executes its body | Creating a lambda only produces a callable value | Call the SAM method or pass it to an API that calls it |
+| Defining TriFunction and thinking it is built into the JDK | java.util.function has no standard TriFunction | Declare @FunctionalInterface yourself when actually needed |
 
-Một lỗi khác là **không đủ thông tin kiểu**. Ví dụ Java không chấp nhận gán lambda trực tiếp cho biến kiểu **Object** như một giá trị không có kiểu đích giao diện hàm; nên khai báo một giao diện hàm cụ thể như Runnable, Function hoặc giao diện tự định nghĩa. Khi một phương thức có nhiều overload nhận các giao diện hàm khác nhau, lambda đôi khi cũng gây mơ hồ; có thể làm rõ bằng kiểu biến trung gian hoặc ép kiểu đúng giao diện.
+Another error is **insufficient type information**. For example, Java rejects assigning a lambda directly to an **Object** variable without a functional interface target type; declare a specific functional interface such as Runnable, Function, or a custom interface. When a method has multiple overloads accepting different functional interfaces, a lambda can also be ambiguous; clarify it with an intermediate typed variable or a cast to the intended interface.
 
-## 10. Bài tập thực hành và đáp án gợi ý
+## 10. Practice Exercises and Suggested Solutions
 
-**Bài 1 — Không tham số.** Viết một lambda trả về số 42 mà không nhận đối số. Chọn giao diện **Supplier<Integer>** và gọi phương thức get() để lấy kết quả.
+**Exercise 1 — Zero parameters.** Write a lambda that returns 42 without taking arguments. Choose **Supplier<Integer>** and call get() to obtain the result.
 
-Gợi ý:
+Hint:
 
 ~~~java
 Supplier<Integer> answer = () -> 42;
 System.out.println(answer.get());
 ~~~
 
-Đây là đoạn minh họa; cần import Supplier và đặt trong phương thức thích hợp. Kết quả được in là **42**.
+This is an illustrative snippet; import Supplier and place it in a suitable method. The printed result is **42**.
 
-**Bài 2 — Một tham số.** Viết một lambda kiểm tra độ dài chuỗi lớn hơn 3. Chọn **Predicate<String>**, đặt tên tham số **text** và gọi test().
+**Exercise 2 — One parameter.** Write a lambda checking if a string's length is greater than 3. Choose **Predicate<String>**, name the parameter **text**, and call test().
 
 ~~~java
 Predicate<String> longerThanThree = text -> text.length() > 3;
 System.out.println(longerThanThree.test("Java"));
 ~~~
 
-Kết quả **true**; ví dụ giả định **text** không null và cần import Predicate.
+Result is **true**; the example assumes **text** is non-null and requires importing Predicate.
 
-**Bài 3 — Hai tham số.** Viết hàm nhận hai số nguyên và trả về số lớn hơn bằng **BinaryOperator<Integer>** hoặc **IntBinaryOperator**. Tránh gọi song song hoặc thay đổi biến dùng chung vì bài chỉ kiểm tra cú pháp lambda.
+**Exercise 3 — Two parameters.** Write a function taking two integers and returning the larger one using **BinaryOperator<Integer>** or **IntBinaryOperator**. Avoid parallel calls or mutating shared variables because this exercise only tests lambda syntax.
 
 ~~~java
 IntBinaryOperator max = (a, b) -> Math.max(a, b);
 System.out.println(max.applyAsInt(7, 4));
 ~~~
 
-Kết quả **7**, cần import IntBinaryOperator.
+Result is **7**; requires importing IntBinaryOperator.
 
-**Bài 4 — Ba tham số.** Từ TriFunction trong chương trình hoàn chỉnh, thay phần thân lambda **(a, b, c) -> a + b + c** bằng dạng khối có biến trung gian. Gọi apply(2, 3, 4), xác nhận kết quả **9**. Giải thích vì sao Function và BiFunction không có cùng số lượng tham số với giao diện bạn đang dùng.
+**Exercise 4 — Three parameters.** Using TriFunction from the complete program, replace **(a, b, c) -> a + b + c** with a block body using an intermediate variable. Call apply(2, 3, 4) and verify the result **9**. Explain why Function and BiFunction do not match the parameter count of the interface you are using.
 
-**Bài 5 — Nhận diện lỗi.** Với **Function<String,Integer> f**, lựa chọn biểu thức phù hợp trong ba mẫu: **s -> s.length()**, **() -> 1**, **(a,b) -> 1**. Chỉ mẫu đầu có đúng một tham số tương thích với phương thức apply(String), và trả về Integer thông qua boxing từ int.
+**Exercise 5 — Spotting errors.** Given **Function<String,Integer> f**, choose the valid expression among the three samples: **s -> s.length()**, **() -> 1**, **(a,b) -> 1**. Only the first sample has exactly one parameter compatible with apply(String), returning Integer via boxing from int.
 
-## Ghi nhớ
+## Takeaways
 
-- **0 tham số:** **() -> ...**; không thể bỏ cặp ngoặc rỗng.
-- **1 tham số:** **x -> ...** hoặc **(x) -> ...** nếu suy luận kiểu; ghi kiểu tường minh thì viết **(Type x) -> ...**.
-- **Từ 2 tham số trở lên:** **(x, y) -> ...**; luôn cần ngoặc tròn; khi khai báo kiểu tường minh thì khai báo đầy đủ cho mọi tham số.
-- **Số tham số và kiểu kết quả** phải phù hợp với phương thức trừu tượng của giao diện hàm đích.
-- **Biểu thức** có thể trả giá trị ngầm định; **khối lệnh** cần return khi phương thức chức năng yêu cầu giá trị.
-- Lambda có thể tham chiếu biến cục bộ final/effectively final và vẫn tuân theo các quy tắc kiểu, phạm vi tên và an toàn dữ liệu của Java.
+- **0 parameters:** **() -> ...**; empty parentheses cannot be omitted.
+- **1 parameter:** **x -> ...** or **(x) -> ...** when type-inferred; with explicit types, write **(Type x) -> ...**.
+- **2 or more parameters:** **(x, y) -> ...**; parentheses are always required; when declaring explicit types, declare them for every parameter.
+- **Parameter count and return type** must match the abstract method of the target functional interface.
+- **Expressions** can return a value implicitly; **blocks** require return when the functional method expects a value.
+- Lambdas can reference final/effectively final local variables and still obey Java's type, naming scope, and data-safety rules.
 
-Khi đọc một lambda, hãy xác định **giao diện đích**, xem **phương thức trừu tượng nhận bao nhiêu đối số và trả về gì**, rồi đối chiếu với hai phía dấu **->**. Cách đọc này áp dụng nhất quán cho Java 8 và các JDK được dùng hiện nay.
+When reading a lambda, identify the **target interface**, check **how many arguments the abstract method accepts and what it returns**, and match both sides of **->**. This approach applies consistently across Java 8 and modern JDKs in use today.

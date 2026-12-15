@@ -1,110 +1,110 @@
-# Alpine Linux port từ Java 16 và khác biệt musl với glibc
+# Alpine Linux Port from Java 16 and Differences Between musl and glibc
 
-Java 16 đưa hỗ trợ Alpine Linux vào OpenJDK thông qua JEP 386. Điểm kỹ thuật quan trọng của thay đổi này là HotSpot có thể chạy trên hệ thống dùng `musl libc`, thư viện C mặc định của Alpine, bên cạnh các bản dựng Linux quen thuộc dùng `glibc`.
+Java 16 brought Alpine Linux support into OpenJDK through JEP 386. The key technical point of this change is that HotSpot can run on systems using `musl libc`, Alpine's default C library, alongside the familiar Linux builds using `glibc`.
 
-Đây là một thay đổi ở nền tảng triển khai của JDK, không phải cú pháp Java mới. Mã Java thuần vẫn chạy trên JVM tương thích, nhưng JVM và các thư viện native phải phù hợp với hệ điều hành, kiến trúc CPU và C library của môi trường chạy. Khác biệt này vẫn rất quan trọng khi đóng gói ứng dụng Java vào container hiện đại.
+This is a change to the JDK's deployment platform, not new Java syntax. Pure Java code still runs on a compatible JVM, but the JVM and native libraries must match the operating system, CPU architecture, and C library of the runtime environment. This difference remains very important when packaging Java applications into modern containers.
 
-## 1. JEP 386 đã thay đổi điều gì?
+## 1. What did JEP 386 change?
 
-Trước thay đổi này, nhiều bản dựng OpenJDK cho Linux được xây dựng để sử dụng `glibc`. Alpine Linux dùng `musl libc`, nên một binary JDK phụ thuộc `glibc` không thể mặc nhiên chạy như trên Ubuntu hoặc Debian. Các image Alpine trước đây thường phải thêm lớp tương thích hoặc dùng một bản dựng JDK riêng phù hợp với musl.
+Before this change, many OpenJDK builds for Linux were built to use `glibc`. Alpine Linux uses `musl libc`, so a JDK binary that depends on `glibc` cannot run out of the box as it does on Ubuntu or Debian. Previous Alpine images often had to add a compatibility layer or use a separate JDK build suited for musl.
 
-JEP 386 đưa port Alpine Linux vào OpenJDK 16, với mục tiêu hỗ trợ HotSpot trên Alpine và các môi trường Linux dùng musl. Port ban đầu tập trung vào kiến trúc x64 và AArch64. Nhờ vậy, nhà cung cấp JDK có thể phát hành binary và container image được xây dựng cho musl.
+JEP 386 integrated the Alpine Linux port into OpenJDK 16, aiming to support HotSpot on Alpine and Linux environments using musl. The initial port focused on the x64 and AArch64 architectures. As a result, JDK vendors can publish binaries and container images built for musl.
 
-Ý nghĩa thực tế:
+Practical implications:
 
-- Có thể chạy JVM được xây dựng cho musl trực tiếp trên Alpine mà không phải giả định rằng môi trường đã có glibc.
-- Container Java có thể dùng Alpine làm base image khi toàn bộ thành phần native tương thích.
-- Ứng dụng Java vẫn cần kiểm tra các thư viện native, JNI/JNA và công cụ hệ thống đi kèm.
+- A JVM built for musl can run directly on Alpine without assuming that glibc is present in the environment.
+- Java containers can use Alpine as a base image when all native components are compatible.
+- Java applications still need to check bundled native libraries, JNI/JNA, and system tools.
 
-JEP 386 không biến một JDK glibc thành JDK musl. Cần chọn đúng bản dựng JDK dành cho C library của image đích.
+JEP 386 does not turn a glibc JDK into a musl JDK. You must select the right JDK build for the C library of the target image.
 
-## 2. musl libc và glibc là gì?
+## 2. What are musl libc and glibc?
 
-`libc` là thư viện C cung cấp các dịch vụ nền tảng mà chương trình native thường sử dụng, chẳng hạn cấp phát bộ nhớ, xử lý chuỗi, luồng, file, thời gian và giao tiếp với hệ điều hành.
+`libc` is the C library that provides foundational services commonly used by native programs, such as memory allocation, string processing, threading, files, time, and communication with the operating system.
 
-- **glibc** là GNU C Library, được dùng phổ biến trên nhiều bản phân phối Linux như Debian, Ubuntu và Red Hat Enterprise Linux.
-- **musl libc** là một implementation khác của giao diện C library, được Alpine Linux chọn làm thư viện mặc định. musl có thiết kế gọn nhẹ và hướng đến tính tuân thủ các tiêu chuẩn liên quan.
+- **glibc** is the GNU C Library, commonly used on many Linux distributions such as Debian, Ubuntu, and Red Hat Enterprise Linux.
+- **musl libc** is another implementation of the C library interface, chosen by Alpine Linux as its default library. musl has a lightweight design and aims for compliance with relevant standards.
 
-Cả hai đều cung cấp các chức năng C library, nhưng không có nghĩa binary liên kết với thư viện này sẽ tương thích nhị phân hoàn toàn với thư viện kia.
+Both provide C library functions, but that does not mean binaries linked against one library are completely binary-compatible with the other.
 
-| Tiêu chí | glibc | musl libc |
+| Criterion | glibc | musl libc |
 |---|---|---|
-| Môi trường thường gặp | Debian, Ubuntu, RHEL và nhiều distro Linux khác | Alpine Linux và một số hệ thống Linux khác |
-| Mục tiêu thiết kế | Thư viện C GNU với hệ sinh thái và mức tương thích rộng | Thư viện C gọn nhẹ, đơn giản và hướng đến tiêu chuẩn |
-| Binary native | Thường liên kết với loader, symbol và ABI của glibc | Liên kết với loader và ABI của musl |
-| Thư viện native bên thứ ba | Nhiều nhà cung cấp phát hành binary glibc | Cần binary musl hoặc bản dựng tương thích đã được kiểm chứng |
-| Lựa chọn triển khai | Phù hợp khi phụ thuộc native chủ yếu nhắm đến glibc | Phù hợp khi cần Alpine và toàn bộ native stack hỗ trợ musl |
+| Common environments | Debian, Ubuntu, RHEL, and many other Linux distros | Alpine Linux and some other Linux systems |
+| Design goals | GNU C library with a broad ecosystem and compatibility | Lightweight, simple, and standards-oriented C library |
+| Native binaries | Usually linked against glibc's loader, symbols, and ABI | Linked against musl's loader and ABI |
+| Third-party native libraries | Many vendors publish glibc binaries | Require musl binaries or verified compatible builds |
+| Deployment choice | Suitable when native dependencies primarily target glibc | Suitable when Alpine is needed and the entire native stack supports musl |
 
-Sự khác biệt nằm ở userspace và ABI của C library, không phải ở ngôn ngữ Java hay ở việc Alpine dùng một loại kernel Linux khác.
+The difference lies in userspace and the C library ABI, not in the Java language or in Alpine using a different kind of Linux kernel.
 
-## 3. Vì sao JVM cần bản dựng phù hợp với musl?
+## 3. Why does the JVM need a musl-compatible build?
 
-JVM không chỉ là bytecode Java. HotSpot là chương trình native, được biên dịch thành binary cho hệ điều hành và kiến trúc CPU cụ thể. Khi khởi động, JVM cần dynamic loader và các thư viện hệ thống mà binary của nó liên kết đến.
+The JVM is not just Java bytecode. HotSpot is a native program compiled into a binary for a specific operating system and CPU architecture. At startup, the JVM needs the dynamic loader and the system libraries that its binary links against.
 
-Một JDK được xây dựng cho glibc có thể yêu cầu loader hoặc symbol của glibc. Alpine mặc định cung cấp musl, nên việc chỉ sao chép thư mục JDK glibc vào image Alpine không đảm bảo JVM khởi động được. Có thể gặp lỗi thiếu loader, thiếu shared library hoặc symbol không được hỗ trợ.
+A JDK built for glibc may require glibc's loader or symbols. Alpine provides musl by default, so merely copying a glibc JDK directory into an Alpine image does not guarantee the JVM can start. You may encounter errors about a missing loader, missing shared libraries, or unsupported symbols.
 
-Vì vậy, khi chọn JDK cho container, phải khớp ít nhất các yếu tố:
+Therefore, when choosing a JDK for a container, at least the following factors must match:
 
-1. Hệ điều hành và phiên bản base image.
-2. Kiến trúc CPU, ví dụ `amd64` hoặc `arm64`.
-3. C library mà bản dựng JDK yêu cầu, ví dụ glibc hoặc musl.
-4. Phiên bản JDK và chính sách hỗ trợ của nhà cung cấp.
+1. Operating system and base image version.
+2. CPU architecture, for example `amd64` or `arm64`.
+3. The C library required by the JDK build, for example glibc or musl.
+4. JDK version and vendor support policy.
 
-Không nên xem các lớp tương thích như `gcompat` là giải pháp bảo đảm cho mọi ứng dụng glibc. Chúng có thể giúp một số chương trình hoạt động, nhưng không thay thế việc chọn binary native đúng ABI và kiểm thử các phụ thuộc thực tế.
+Compatibility layers such as `gcompat` should not be treated as a guaranteed solution for every glibc application. They may help some programs work, but they do not replace selecting native binaries with the right ABI and testing actual dependencies.
 
-## 4. Ảnh hưởng đến ứng dụng Java và thư viện native
+## 4. Impact on Java applications and native libraries
 
-Bytecode Java trong file `.class` hoặc JAR không được biên dịch trực tiếp theo glibc hay musl. Nếu ứng dụng chỉ dùng Java API thuần và JDK tương thích, cùng một JAR thường có thể chạy trên cả hai loại image.
+Java bytecode in `.class` files or JARs is not compiled directly for glibc or musl. If an application uses only pure Java APIs and a compatible JDK, the same JAR can usually run on both types of images.
 
-Rủi ro xuất hiện khi JVM hoặc ứng dụng nạp mã native. Các thành phần thường cần kiểm tra gồm:
+Risk arises when the JVM or application loads native code. Components that typically need checking include:
 
-- Thư viện JNI do dự án tự viết hoặc do thư viện bên thứ ba cung cấp.
-- Thư viện JNA và các gói có binary native đóng sẵn.
-- Native transport, thư viện nén, xử lý ảnh, cơ sở dữ liệu nhúng hoặc thư viện mật mã.
-- Java agent, profiler, APM agent và công cụ giám sát có thành phần native.
-- Executable phụ trợ được gọi bằng `ProcessBuilder`.
+- JNI libraries written by the project or provided by third-party libraries.
+- JNA libraries and packages with bundled native binaries.
+- Native transports, compression libraries, image processing, embedded databases, or cryptography libraries.
+- Java agents, profilers, APM agents, and monitoring tools with native components.
+- Helper executables invoked with `ProcessBuilder`.
 
-Ví dụ, một JAR có thể chạy tốt trên Alpine cho đến khi gọi `System.loadLibrary("imagecodec")`. Nếu file `libimagecodec.so` được build cho glibc, JVM musl có thể không nạp được thư viện đó. Cần tìm binary musl do nhà cung cấp phát hành hoặc build lại từ source bằng toolchain phù hợp.
+For example, a JAR might run fine on Alpine until it calls `System.loadLibrary("imagecodec")`. If `libimagecodec.so` was built for glibc, a musl JVM may fail to load that library. You need to find a musl binary published by the vendor or rebuild it from source using the appropriate toolchain.
 
-### JNI và thư viện native
+### JNI and native libraries
 
-JNI xác định cách Java gọi mã native, nhưng không làm cho binary native trở nên độc lập với nền tảng. Thư viện `.so` vẫn phải khớp hệ điều hành, kiến trúc, ABI và các thư viện phụ thuộc.
+JNI defines how Java calls native code, but it does not make native binaries platform-independent. The `.so` library must still match the operating system, architecture, ABI, and dependent libraries.
 
-Khi build JNI cho Alpine:
+When building JNI for Alpine:
 
-- Build trên môi trường musl tương ứng hoặc dùng toolchain cross-compile đã cấu hình rõ target musl.
-- Kiểm tra toàn bộ dependency của `.so`, không chỉ file thư viện chính.
-- Đóng gói các runtime package cần thiết vào image cuối.
-- Kiểm thử bằng chính image production và kiến trúc CPU đích.
+- Build in the corresponding musl environment or use a cross-compile toolchain explicitly configured for the musl target.
+- Inspect all dependencies of the `.so`, not just the main library file.
+- Package the required runtime packages into the final image.
+- Test using the actual production image and target CPU architecture.
 
-Build một thư viện native trên Ubuntu rồi chép sang Alpine ở bước cuối không tự chuyển binary đó từ glibc sang musl. Multi-stage Docker build cũng không thay đổi ABI của file đã biên dịch.
+Building a native library on Ubuntu and copying it to Alpine in the final step does not automatically convert that binary from glibc to musl. A multi-stage Docker build does not change the ABI of an already compiled file either.
 
-## 5. Chọn Alpine hay image dùng glibc?
+## 5. Choosing Alpine or a glibc-based image?
 
-Alpine thường có base image nhỏ, hữu ích khi kích thước image là một mục tiêu quan trọng. Tuy nhiên, kích thước base image nhỏ không tự động làm ứng dụng khởi động nhanh hơn, an toàn hơn hoặc tổng image cuối cùng nhỏ hơn. Nếu cần thêm nhiều gói tương thích và công cụ debug, lợi thế kích thước có thể giảm.
+Alpine usually has a small base image, which is useful when image size is an important goal. However, a small base image size does not automatically make an application start faster, be more secure, or produce a smaller total final image. If many compatibility packages and debugging tools need to be added, the size advantage may diminish.
 
-| Tình huống | Hướng lựa chọn |
+| Scenario | Recommended choice |
 |---|---|
-| Ứng dụng chủ yếu dùng Java API thuần, JDK có bản musl được hỗ trợ | Có thể chọn Alpine sau khi kiểm thử runtime |
-| Tất cả JNI/JNA và native agent đều có bản musl tương thích | Alpine là lựa chọn khả thi |
-| Một thư viện native quan trọng chỉ phát hành binary glibc | Chọn image glibc hoặc thay thế thư viện bằng bản hỗ trợ musl |
-| Cần tương thích rộng với phần mềm native phổ biến | Ưu tiên image glibc như Ubuntu hoặc UBI |
-| Đội vận hành cần công cụ chẩn đoán quen thuộc và hỗ trợ từ nhà cung cấp | Chọn base image nằm trong ma trận hỗ trợ của nhà cung cấp |
+| Application mainly uses pure Java APIs, and the JDK has a supported musl build | Can choose Alpine after runtime testing |
+| All JNI/JNA and native agents have compatible musl builds | Alpine is a viable option |
+| A critical native library only publishes glibc binaries | Choose a glibc image or replace the library with one supporting musl |
+| Broad compatibility with common native software is needed | Prefer glibc images such as Ubuntu or UBI |
+| Operations team needs familiar diagnostic tools and vendor support | Choose a base image within the vendor's support matrix |
 
-Tài liệu image Gradle hiện hành cũng mô tả Alpine là biến thể nhỏ nhất nhưng dùng musl, nên một số native library cần xử lý bổ sung; Ubuntu được chọn làm base mặc định với mức tương thích rộng hơn. Đây là tiêu chí thực tế khi cân nhắc chi phí vận hành cùng kích thước image.
+Current Gradle image documentation also describes Alpine as the smallest variant that uses musl, meaning some native libraries require extra handling; Ubuntu is chosen as the default base for broader compatibility. This is a practical criterion when weighing operational cost alongside image size.
 
-## 6. Ví dụ dùng JDK musl trong Docker
+## 6. Example of using a musl JDK in Docker
 
-Ví dụ dưới đây dùng các tag Eclipse Temurin Alpine hiện hành để minh họa build và runtime cùng dựa trên Alpine 3.24. Tag cụ thể cần được kiểm tra lại trong danh sách image của nhà cung cấp khi cập nhật phiên bản.
+The example below uses current Eclipse Temurin Alpine tags to illustrate build and runtime both based on Alpine 3.24. Specific tags should be rechecked in the vendor's image list when updating versions.
 
 ```dockerfile
-# Build ứng dụng bằng JDK được xây dựng cho Alpine/musl.
+# Build the application using a JDK built for Alpine/musl.
 FROM eclipse-temurin:25-jdk-alpine-3.24 AS build
 WORKDIR /workspace
 COPY . .
 RUN ./mvnw -B -DskipTests package
 
-# Chạy ứng dụng bằng runtime JRE cũng dành cho Alpine/musl.
+# Run the application using a runtime JRE also built for Alpine/musl.
 FROM eclipse-temurin:25-jre-alpine-3.24 AS runtime
 WORKDIR /app
 COPY --from=build /workspace/target/app.jar /app/app.jar
@@ -112,20 +112,20 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Trong ví dụ:
+In this example:
 
-- Build stage và runtime stage dùng cùng họ image Alpine và cùng phiên bản Alpine.
-- JDK và JRE đều là bản dựng dành cho musl.
-- Artifact JAR được chuyển từ build stage sang runtime stage.
-- Nếu dự án tạo JNI hoặc executable native, các artifact đó phải được build cho musl và kiến trúc runtime.
+- The build stage and runtime stage use the same Alpine image family and the same Alpine version.
+- Both the JDK and JRE are builds targeting musl.
+- The JAR artifact is copied from the build stage to the runtime stage.
+- If the project produces JNI or native executables, those artifacts must be built for musl and the runtime architecture.
 
-Nếu dùng `jlink` để tạo runtime riêng, hãy tạo runtime bằng JDK dành cho đúng target platform và đưa runtime đó vào image tương thích. `jlink` chỉ chọn module và tạo runtime image; nó không chuyển một runtime glibc thành musl hoặc ngược lại.
+If using `jlink` to create a custom runtime, create the runtime using a JDK for the exact target platform and place that runtime into a compatible image. `jlink` only selects modules and creates a runtime image; it does not convert a glibc runtime into musl or vice versa.
 
-Không cần giữ JDK trong production image nếu ứng dụng chỉ cần runtime. Dùng JRE image hoặc runtime tùy chỉnh giúp tránh mang theo compiler và công cụ phát triển không cần thiết.
+There is no need to keep a JDK in a production image if the application only needs a runtime. Using a JRE image or custom runtime avoids carrying along unnecessary compilers and development tools.
 
-## 7. Kiểm tra libc và thư viện trong container
+## 7. Checking libc and libraries inside a container
 
-Khi chẩn đoán môi trường, có thể kiểm tra hệ điều hành, kiến trúc, libc và JDK ngay trong container:
+When diagnosing the environment, you can inspect the operating system, architecture, libc, and JDK directly inside the container:
 
 ```sh
 cat /etc/os-release
@@ -135,53 +135,53 @@ apk info musl
 java -version
 ```
 
-Trên Alpine, `ldd --version` thường hiển thị thông tin của musl. `apk info musl` xác nhận package musl được cài đặt. Những lệnh này giúp xác định môi trường, nhưng chưa đủ để kết luận mọi thư viện native của ứng dụng tương thích.
+On Alpine, `ldd --version` usually displays musl information. `apk info musl` confirms that the musl package is installed. These commands help identify the environment, though they are not sufficient to conclude that every native library of the application is compatible.
 
-Nếu cần kiểm tra một executable hoặc shared library, có thể dùng `file` và `readelf` từ gói công cụ phù hợp trong môi trường debug:
+If you need to inspect an executable or shared library, you can use `file` and `readelf` from the appropriate tooling package in a debug environment:
 
 ```sh
 file /app/native/libimagecodec.so
 readelf -d /app/native/libimagecodec.so | grep NEEDED
 ```
 
-`readelf -d` hiển thị các thư viện động mà file yêu cầu. Với executable, `readelf -l` có thể cho biết dynamic loader được khai báo trong ELF interpreter. Không nên chỉ dựa vào tên file `.so`; hãy kiểm tra kiến trúc và dependency thực tế.
+`readelf -d` displays the dynamic libraries required by the file. For an executable, `readelf -l` can show the dynamic loader declared in the ELF interpreter. Do not rely solely on the `.so` filename; check the actual architecture and dependencies.
 
-## 8. Kiểm thử trước khi đưa lên production
+## 8. Testing before deploying to production
 
-Kiểm thử trên máy phát triển dùng glibc không đủ để xác nhận ứng dụng sẽ chạy trên Alpine. Cần chạy integration test trong đúng image, đúng kiến trúc và đúng runtime mà production sử dụng.
+Testing on a development machine using glibc is not enough to confirm an application will run on Alpine. You need to run integration tests in the exact image, architecture, and runtime used in production.
 
-Checklist kiểm thử:
+Testing checklist:
 
-- JVM khởi động và báo đúng phiên bản JDK.
-- Tất cả JNI/JNA, agent và thư viện native được nạp thành công.
-- Các executable gọi qua `ProcessBuilder` chạy được trên Alpine.
-- DNS, kết nối mạng, TLS, chứng chỉ CA và timezone hoạt động đúng trong môi trường triển khai.
-- Các chức năng dùng locale, font, xử lý ảnh hoặc nén được kiểm tra nếu ứng dụng có sử dụng.
-- Health check, log, metrics, profiling và thao tác shutdown hoạt động đúng.
-- Image được build cho từng kiến trúc mục tiêu, đặc biệt khi triển khai cả `amd64` và `arm64`.
+- The JVM starts and reports the expected JDK version.
+- All JNI/JNA, agents, and native libraries load successfully.
+- Executables invoked via `ProcessBuilder` run on Alpine.
+- DNS, networking, TLS, CA certificates, and timezones work properly in the deployment environment.
+- Features using locales, fonts, image processing, or compression are tested if used by the application.
+- Health checks, logs, metrics, profiling, and shutdown operations work properly.
+- Images are built for each target architecture, especially when deploying to both `amd64` and `arm64`.
 
-Không cần kiểm tra mọi khác biệt libc nếu ứng dụng không dùng chức năng liên quan, nhưng phải kiểm thử các đường chạy thực tế có gọi native code hoặc tiện ích hệ thống.
+It is not necessary to test every libc difference if the application does not use the related features, but you must test actual execution paths that call native code or system utilities.
 
-## 9. Lưu ý về phiên bản JDK và hỗ trợ hiện nay
+## 9. Notes on JDK versions and current support
 
-JEP 386 được giới thiệu trong Java 16, nhưng Java 16 là feature release không thuộc nhóm LTS và đã qua thời gian hỗ trợ thông thường. Không nên chọn JDK 16 cho triển khai production mới chỉ vì bài học này nói về port Alpine.
+JEP 386 was introduced in Java 16, but Java 16 is a non-LTS feature release and has passed its regular support period. Do not choose JDK 16 for new production deployments simply because this lesson discusses the Alpine port.
 
-Hãy dùng một phiên bản JDK LTS còn được nhà cung cấp hỗ trợ và chọn đúng biến thể Alpine/musl của phiên bản đó. Ví dụ, danh sách Docker Official Images của Eclipse Temurin hiện công bố các tag Alpine cho JDK 21 và JDK 25, cùng các tag JRE tương ứng. Không phải mọi nhà cung cấp hoặc mọi phiên bản JDK đều có đủ mọi tổ hợp hệ điều hành và kiến trúc; hãy xác nhận ma trận hỗ trợ trước khi ghim tag hoặc digest.
+Use an LTS JDK version still supported by the vendor and select the appropriate Alpine/musl variant of that version. For example, the Eclipse Temurin Docker Official Images list currently publishes Alpine tags for JDK 21 and JDK 25, along with corresponding JRE tags. Not every vendor or every JDK version provides every combination of OS and architecture; verify the support matrix before pinning tags or digests.
 
-Khi cập nhật image, cần cập nhật cả bản vá bảo mật của JDK lẫn base Alpine. Nên ghim phiên bản cụ thể hoặc digest cho bản dựng có thể tái lập, đồng thời có quy trình định kỳ nâng bản vá.
+When updating images, update both the JDK security patches and the Alpine base. Pin specific versions or digests for reproducible builds, while maintaining a regular patch upgrade process.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- JEP 386 đưa port Alpine/musl vào OpenJDK từ Java 16; đây là thay đổi nền tảng của JVM, không phải thay đổi cú pháp Java.
-- Alpine dùng musl libc, trong khi nhiều Linux image phổ biến dùng glibc.
-- Bytecode Java thường có thể dùng chung, nhưng JVM và native library phải khớp libc, kiến trúc và ABI.
-- Không sao chép JDK hoặc `.so` glibc vào Alpine rồi giả định chúng sẽ chạy.
-- Alpine có thể giảm kích thước image, nhưng cần đánh giá khả năng tương thích native và chi phí vận hành.
-- Dùng JDK LTS hiện được hỗ trợ, chọn đúng bản dựng musl và kiểm thử trong image production.
+- JEP 386 brought the Alpine/musl port into OpenJDK starting in Java 16; this is a JVM platform change, not a Java syntax change.
+- Alpine uses musl libc, while many common Linux images use glibc.
+- Java bytecode can generally be shared, but the JVM and native libraries must match libc, architecture, and ABI.
+- Do not copy a glibc JDK or `.so` into Alpine and assume it will run.
+- Alpine can reduce image size, but native compatibility and operational costs must be evaluated.
+- Use a currently supported LTS JDK, choose the right musl build, and test in the production image.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 386: Alpine Linux Port](https://openjdk.org/jeps/386) — mục tiêu và phạm vi port Alpine trong OpenJDK.
-- [Eclipse Temurin Official Images](https://github.com/docker-library/docs/blob/master/eclipse-temurin/README.md) — tag JDK/JRE Alpine, lưu ý musl và cách tạo runtime bằng `jlink`.
-- [Gradle Docker Images](https://docs.gradle.org/current/userguide/docker.html) — so sánh base image Alpine với Ubuntu và lưu ý về native libraries.
-- [AdoptOpenJDK 16 Available](https://blog.adoptopenjdk.net/2021/03/adoptopenjdk-16-available/) — bối cảnh JEP 386 khi Java 16 được phát hành.
+- [JEP 386: Alpine Linux Port](https://openjdk.org/jeps/386) — goals and scope of the Alpine port in OpenJDK.
+- [Eclipse Temurin Official Images](https://github.com/docker-library/docs/blob/master/eclipse-temurin/README.md) — Alpine JDK/JRE tags, musl notes, and creating runtimes with `jlink`.
+- [Gradle Docker Images](https://docs.gradle.org/current/userguide/docker.html) — comparing Alpine and Ubuntu base images and notes on native libraries.
+- [AdoptOpenJDK 16 Available](https://blog.adoptopenjdk.net/2021/03/adoptopenjdk-16-available/) — context of JEP 386 when Java 16 was released.

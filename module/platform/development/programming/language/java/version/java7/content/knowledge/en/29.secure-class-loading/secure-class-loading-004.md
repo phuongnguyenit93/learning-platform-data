@@ -1,8 +1,8 @@
-# Nạp lớp an toàn trong Java: Thiết kế quyền sở hữu loader trong cơ chế plugin
+# Secure Class Loading in Java: Designing Loader Ownership in Plugin Mechanisms
 
-## 1. Bài toán: plugin nào sở hữu lớp, loader và tài nguyên?
+## 1. The Problem: Which Plugin Owns Classes, Loaders, and Resources?
 
-Một ứng dụng Java có thể mở rộng bằng plugin: host tải các file JAR chứa tính năng mới, tìm class triển khai một interface và gọi chúng. Một bản thiết kế ban đầu có vẻ đơn giản:
+A Java application can be extended with plugins: the host loads JAR files containing new features, finds classes implementing an interface, and invokes them. An initial design looks simple:
 
 ```text
 Host.jar + api.jar + plugin-a.jar + plugin-b.jar
@@ -11,60 +11,60 @@ Host.jar + api.jar + plugin-a.jar + plugin-b.jar
         Class.forName(...) / ServiceLoader
                   |
                   v
-              Plugin chạy
+             Plugin runs
 ```
 
-Khi chỉ có một plugin, mọi thứ có thể hoạt động. Sau vài lần nâng cấp hoặc thêm nhiều plugin, hệ thống gặp các lỗi khó hiểu:
+With only one plugin, everything may work. After a few upgrades or adding more plugins, the system encounters baffling errors:
 
-- Plugin A và B cần **hai phiên bản khác nhau của một thư viện**, nhưng cả hai bị ép dùng cùng bản.
-- `ClassCastException` xuất hiện dù log in tên class ở hai phía **giống hệt nhau**.
-- Host nạp lại file JAR đã cập nhật nhưng vẫn gọi code cũ hoặc giữ file JAR bị khóa trên Windows.
-- Sau khi disable plugin, class loader cũ vẫn không được garbage collector thu hồi vì thread, `ThreadLocal` hoặc registry tiếp tục giữ reference.
-- Một thư viện dùng **thread context class loader (TCCL)** để phát hiện service provider nhưng không thấy plugin vừa cài.
-- Plugin tự đóng một resource thuộc host làm những plugin khác ngừng hoạt động.
-- Người vận hành tưởng một class loader riêng đồng nghĩa **sandbox bảo mật**, trong khi plugin vẫn chạy trong cùng JVM với quyền truy cập tương ứng.
+- Plugins A and B need **two different versions of a library**, yet both are forced to use the same copy.
+- `ClassCastException` appears even though logs print class names on both sides that look **identical**.
+- The host reloads an updated JAR file yet still invokes old code or keeps the JAR file locked on Windows.
+- After disabling a plugin, the old class loader is still not reclaimed by the garbage collector because a thread, `ThreadLocal`, or registry continues holding a reference.
+- A library uses the **thread context class loader (TCCL)** to discover a service provider yet cannot see the newly installed plugin.
+- A plugin closes a host-owned resource itself, causing other plugins to stop working.
+- Operators assume a separate class loader equals a **security sandbox**, while the plugin still runs inside the same JVM with the corresponding privileges.
 
-Gốc của những lỗi trên là **quyền sở hữu không rõ ràng**: ai sở hữu API dùng chung, ai sở hữu implementation, ai tạo và đóng loader, ai quản lý nhiệm vụ/tài nguyên của plugin, và đối tượng nào được phép tồn tại sau khi plugin ngừng?
+The root of these errors is **unclear ownership**: who owns the shared API, who owns the implementation, who creates and closes the loader, who manages the plugin's tasks/resources, and which objects are allowed to survive after the plugin stops?
 
-**Quy tắc thiết kế trọng tâm:** **Host sở hữu hợp đồng chung và vòng đời của các plugin loader; mỗi phiên bản/phiên hoạt động của một plugin có loader riêng sở hữu implementation và dependency riêng; plugin sở hữu tài nguyên runtime do chính nó tạo và phải dừng sạch trước khi host đóng loader.**
+**Core design rule:** **The host owns the shared contract and the lifecycle of plugin loaders; each version/active session of a plugin has its own loader owning its implementation and private dependencies; the plugin owns runtime resources it creates itself and must stop cleanly before the host closes the loader.**
 
-Bài thuộc chủ đề **Nạp lớp an toàn** của module Java 7. `ClassLoader`, `URLClassLoader` với `close()`, `ServiceLoader` và vòng đời resource vẫn dùng trong Java hiện đại; ví dụ được kiểm thử với **JDK 17**. Bài cũng nhắc các lựa chọn mới hơn như `ModuleLayer` (Java 9+) và nhấn mạnh **không sử dụng SecurityManager làm sandbox**: nó đã bị vô hiệu hóa vĩnh viễn kể từ JDK 24.
+This lesson belongs to the **Secure Class Loading** topic of the Java 7 module. `ClassLoader`, `URLClassLoader` with `close()`, `ServiceLoader`, and resource lifecycles are still used in modern Java; examples are tested with **JDK 17**. The lesson also mentions newer options like `ModuleLayer` (Java 9+) and emphasizes **not using SecurityManager as a sandbox**: it has been permanently disabled since JDK 24.
 
-### Bạn sẽ học được
+### What You Will Learn
 
-1. Xác định chủ sở hữu cho **host API, plugin implementation, dependencies, resources và loader**.
-2. Giải thích **class identity = binary name + defining class loader**, không chỉ tên đầy đủ của class.
-3. Dùng parent-first delegation của `URLClassLoader` để host và plugin cùng nhìn thấy một interface thực sự giống nhau.
-4. Thiết kế một loader **mỗi plugin hoặc mỗi phiên bản plugin**, tránh các class collisions và duy trì phạm vi phụ thuộc.
-5. Sử dụng `ServiceLoader.load(service, loader)` một cách tường minh; biết ảnh hưởng của TCCL.
-6. Hiểu `URLClassLoader.close()` đóng file handles, **không hủy ngay classes đã được định nghĩa và không bảo đảm unloading**.
-7. Định nghĩa vòng đời start/stop/quiesce/reload và chặn tài nguyên rò rỉ.
-8. Biết giới hạn bảo mật, kiểm tra artifact và chọn process isolation cho code không tin cậy.
-9. Phân biệt classpath plugins với **JPMS ModuleLayer** khi cần strong encapsulation.
-10. Kiểm thử loader isolation, service discovery, ownership và cleanup bằng một chương trình Java 17 chạy được.
+1. Determine owners for **host API, plugin implementation, dependencies, resources, and loader**.
+2. Explain **class identity = binary name + defining class loader**, not just the full class name.
+3. Use parent-first delegation of `URLClassLoader` so host and plugin see the exact same interface.
+4. Design one loader **per plugin or per plugin version**, avoiding class collisions and maintaining dependency scoping.
+5. Use `ServiceLoader.load(service, loader)` explicitly; understand the effects of TCCL.
+6. Understand `URLClassLoader.close()` closes file handles, **does not immediately destroy defined classes, and does not guarantee unloading**.
+7. Define a start/stop/quiesce/reload lifecycle and prevent resource leaks.
+8. Know security limits, artifact verification, and choosing process isolation for untrusted code.
+9. Distinguish classpath plugins from **JPMS ModuleLayer** when strong encapsulation is needed.
+10. Test loader isolation, service discovery, ownership, and cleanup with a runnable Java 17 program.
 
-## 2. Những khái niệm không được đánh đồng
+## 2. Concepts That Must Not Be Equated
 
-| Khái niệm | Nghĩa | Ai nên chịu trách nhiệm |
+| Concept | Meaning | Who Should Be Responsible |
 | --- | --- | --- |
-| **Host** | Ứng dụng điều phối plugin và quản lý lifecycle | Quyết định cài, bật/tắt, cập nhật, loại bỏ |
-| **Plugin API/SPI** | Interface, DTO, events, capability contracts được chia sẻ | **Host hoặc shared API module** do host quản trị |
-| **Plugin implementation** | Code triển khai một plugin cụ thể | Loader của plugin đó định nghĩa |
-| **Plugin private dependencies** | Các library chỉ plugin cần | Loader của plugin nếu cấu trúc dependency cho phép |
-| **Parent ClassLoader** | Loader thấy API và phần dùng chung | Host xác định; không bị plugin đóng |
-| **Plugin ClassLoader** | Loader đại diện một version/instance plugin | **Host plugin manager tạo, giữ, đóng** |
-| **TCCL** | Context loader được gắn cho thread | Caller của scope tạm thời quản lý và restore |
-| **ServiceLoader** | Cơ chế tìm provider của interface | Host tạo cho một phạm vi plugin, quản lý cache và lifetime |
-| **Plugin instance** | Object triển khai API sau khi được nạp | Host giữ reference, plugin phải cung cấp stop/close theo contract |
-| **Plugin resources** | Threads, executors, scheduled tasks, file handles, sockets, listeners, caches | Owner tạo resource phải dừng, hủy đăng ký hoặc close |
-| **Registry** | Danh sách plugin, providers, callbacks | Host sở hữu; xóa references khi unload |
-| **ModuleLayer** | Container module runtime theo JPMS | Host quản lý nếu ứng dụng chọn plugin dạng named modules |
+| **Host** | Application orchestrating plugins and managing lifecycle | Decides install, enable/disable, update, removal |
+| **Plugin API/SPI** | Shared interfaces, DTOs, events, capability contracts | **Host or shared API module** governed by host |
+| **Plugin implementation** | Code implementing a specific plugin | Defined by that plugin's loader |
+| **Plugin private dependencies** | Libraries only the plugin needs | Plugin's loader if dependency structure allows |
+| **Parent ClassLoader** | Loader seeing the API and shared parts | Determined by host; not closed by plugin |
+| **Plugin ClassLoader** | Loader representing one plugin version/instance | **Created, held, and closed by host plugin manager** |
+| **TCCL** | Context loader attached to a thread | Managed and restored by the caller of the temporary scope |
+| **ServiceLoader** | Mechanism to locate interface providers | Created by host for a plugin scope, managing cache and lifetime |
+| **Plugin instance** | Object implementing the API after loading | Host holds reference; plugin must provide stop/close per contract |
+| **Plugin resources** | Threads, executors, scheduled tasks, file handles, sockets, listeners, caches | Owner that created the resource must stop, unregister, or close it |
+| **Registry** | List of plugins, providers, callbacks | Owned by host; clear references when unloading |
+| **ModuleLayer** | Runtime module container per JPMS | Managed by host if app chooses named-module plugins |
 
-**Hai chiều sở hữu khác nhau:** plugin loader **định nghĩa** classes bên trong plugin; nhưng **host** mới là thành phần **sở hữu vòng đời** và đóng loader đó. Không trao quyền đóng loader trực tiếp cho một plugin đang hoạt động; plugin không được đóng các resources thuộc host hoặc plugin khác.
+**Two distinct directions of ownership:** the plugin loader **defines** classes inside the plugin; however, the **host** is the component that **owns the lifecycle** and closes that loader. Do not grant direct permission to close the loader to a running plugin; a plugin must not close resources belonging to the host or other plugins.
 
-### 2.1. Host API là biên giới của plugin
+### 2.1. Host API Is the Plugin Boundary
 
-Nên đặt interface contract trong một JAR/module chung do host tải trước:
+Place the contract interface in a shared JAR/module loaded beforehand by the host:
 
 ```java
 package app.api;
@@ -76,21 +76,21 @@ public interface Plugin extends AutoCloseable {
 }
 ```
 
-Đây là **đoạn thiết kế API minh họa, không phải một file độc lập**: `PluginContext` cần được định nghĩa trong shared API. Trong hệ thống thật, contract nên chỉ chứa những type đã được host sở hữu và phiên bản hóa.
+This is an **illustrative API design snippet, not a standalone file**: `PluginContext` must be defined in the shared API. In real systems, the contract should only contain types owned and versioned by the host.
 
-Quan trọng: nếu plugin đóng gói **một bản sao** của `app.api.Plugin` trong JAR và một child-first loader định nghĩa bản sao đó, `pluginInstance instanceof app.api.Plugin` ở host có thể là `false` dù **tên binary giống nhau**. Biên giới contract phải được xác định bằng **cùng một class identity**.
+Important: if a plugin packages **a copy** of `app.api.Plugin` in its JAR and a child-first loader defines that copy, `pluginInstance instanceof app.api.Plugin` on the host can be `false` despite **identical binary names**. The contract boundary must be established using **the same class identity**.
 
-### 2.2. DTO và exception cũng là một phần ABI
+### 2.2. DTOs and Exceptions Are Also Part of the ABI
 
-Không chỉ interface: các kiểu xuất hiện trong **tham số, return types, generic API, annotations, exceptions, callbacks** cũng phải được chia sẻ và tương thích.
+Not just interfaces: types appearing in **parameters, return types, generic APIs, annotations, exceptions, and callbacks** must also be shared and compatible.
 
-Ví dụ: interface host trả `app.api.JobResult`; nếu plugin tải bản riêng của `JobResult` cùng tên, việc cast/serialization hoặc method linkage có thể thất bại. Do đó host API nên có một tập type biên giới nhỏ, ổn định, không tham chiếu thẳng tới model nội bộ của plugin.
+For example, the host interface returns `app.api.JobResult`; if the plugin loads its own copy of `JobResult` with the same name, casting/serialization or method linkage can fail. Thus the host API should have a small, stable set of boundary types that do not directly reference internal plugin models.
 
-Sử dụng các kiểu dữ liệu ổn định như immutable record/DTO, Java primitives, `String`, collection với payload có schema rõ; tránh để những instance thuộc implementation plugin sống mãi trong global caches của host.
+Use stable data types such as immutable records/DTOs, Java primitives, `String`, and collections with clear schemas; avoid letting plugin-implementation instances live forever in host global caches.
 
-## 3. Class identity: cùng tên chưa chắc cùng class
+## 3. Class Identity: Same Name Does Not Mean Same Class
 
-Ở Java, một type runtime được nhận diện bởi **binary name và defining class loader**.
+In Java, a runtime type is identified by **binary name and defining class loader**.
 
 ```text
 Loader A defines  plugins.GreeterPlugin  -> Class A
@@ -101,13 +101,13 @@ Class A == Class B                           = false
 Class A.isAssignableFrom(Class B)            = false
 ```
 
-Nếu hai loader riêng cùng định nghĩa một class `plugins.GreeterPlugin` từ cùng một `.class`, Java vẫn tạo **hai Class objects khác nhau**. Instance của A không phải instance của B dù bytecode tương tự. Tĩnh (`static fields`) của class cũng gắn với class identity đó, không là một singleton chung cho cả hai loaders.
+If two separate loaders define a class `plugins.GreeterPlugin` from the same `.class`, Java still creates **two distinct Class objects**. An instance of A is not an instance of B despite similar bytecode. `static fields` of the class are also tied to that class identity, rather than being a shared singleton across both loaders.
 
-### 3.1. Tại sao có ClassCastException “cùng tên”?
+### 3.1. Why Does a “Same-Name” ClassCastException Occur?
 
-Khi một plugin trả ra object mà host cố ép thành một class có cùng tên nhưng được định nghĩa ở loader khác, runtime type test không khớp. Log chỉ in `getName()` sẽ che mất phần quan trọng.
+When a plugin returns an object that the host attempts to cast to a class with the same name defined in another loader, the runtime type test fails to match. Logs printing only `getName()` hide the crucial part.
 
-Thông tin chẩn đoán nên ghi:
+Diagnostic info should record:
 
 ```java
 Class<?> actual = value.getClass();
@@ -116,43 +116,43 @@ System.out.println(actual.getClassLoader());
 System.out.println(expectedType.getClassLoader());
 ```
 
-Đây là đoạn minh họa với `value` và `expectedType` đã có trong scope. Trong production log cả plugin ID, version, origin JAR, loader identity và API version, không chỉ tên class.
+This is an illustrative snippet with `value` and `expectedType` already in scope. In production, log plugin ID, version, origin JAR, loader identity, and API version, not just the class name.
 
-### 3.2. Không nhầm requesting loader và defining loader
+### 3.2. Do Not Confuse Requesting Loader and Defining Loader
 
-Gọi `child.loadClass("java.lang.String")` thường trả Class được định nghĩa bởi bootstrap loader; **không phải** mọi class mà child có thể nhìn thấy đều do child định nghĩa.
+Calling `child.loadClass("java.lang.String")` normally returns the Class defined by the bootstrap loader; **not** every class visible to the child is defined by the child.
 
-Với parent-first:
+With parent-first:
 
 ```text
 PluginLoader.loadClass("app.api.Plugin")
       |
       v
-  Parent thấy app.api.Plugin
+  Parent finds app.api.Plugin
       |
       v
-   Trả host-owned Class
+   Returns host-owned Class
 ```
 
-Đây là mô hình đúng cho contract chung. `PluginLoader.loadClass("plugins.GreeterPlugin")` không có ở parent thì child tự tìm class trong plugin JAR.
+This is the right model for shared contracts. For `PluginLoader.loadClass("plugins.GreeterPlugin")` absent from the parent, the child finds the class in the plugin JAR itself.
 
-### 3.3. Sibling loaders không tự thấy classes của nhau
+### 3.3. Sibling Loaders Do Not Automatically See Each Other's Classes
 
-`pluginAClassLoader` và `pluginBClassLoader` đều có parent là host loader. Chúng là **anh em**, không phải parent/child. Một plugin không được mặc nhiên nhìn thấy implementation classes của plugin kia.
+`pluginAClassLoader` and `pluginBClassLoader` both have the host loader as parent. They are **siblings**, not parent/child. One plugin must not by default see the implementation classes of another plugin.
 
-Nếu A cần gọi dịch vụ của B, host nên điều phối qua **shared service interface, host registry, DTO và plugin ID** thay vì cho A nhập class private của B bằng reflection.
+If A needs to call B's service, the host should coordinate via **shared service interfaces, host registry, DTOs, and plugin ID** instead of letting A import B's private classes via reflection.
 
-Điều này làm giảm coupling, giúp reload phiên bản B mà không phải recompile toàn bộ hệ thống. Nó không tự đảm bảo runtime compatibility: host vẫn phải version và validate contract.
+This reduces coupling, allowing version B to be reloaded without recompiling the whole system. It does not by itself guarantee runtime compatibility: the host must still version and validate contracts.
 
-## 4. Parent-first delegation: quy tắc mặc định
+## 4. Parent-First Delegation: The Default Rule
 
-`ClassLoader.loadClass` theo mặc định:
+`ClassLoader.loadClass` by default:
 
-1. Xem class đã được loader hiện tại nạp hay chưa.
-2. Nhờ parent tìm class.
-3. Nếu parent không tìm thấy, loader hiện tại tự tìm (`findClass`).
+1. Checks whether the class has already been loaded by the current loader.
+2. Asks the parent to find the class.
+3. If the parent does not find it, the current loader searches itself (`findClass`).
 
-`URLClassLoader(URL[], ClassLoader parent)` dùng cơ chế tìm từ parent trước cho class và resources. Đây là điểm bắt đầu đơn giản, đáng tin cậy cho **classpath-based plugin**.
+`URLClassLoader(URL[], ClassLoader parent)` uses parent-first lookup for classes and resources. This is a simple, reliable starting point for **classpath-based plugins**.
 
 ```java
 ClassLoader hostLoader = MyHost.class.getClassLoader();
@@ -163,45 +163,45 @@ try (java.net.URLClassLoader pluginLoader =
                  hostLoader)) {
     Class<?> implementation =
             Class.forName("plugins.Example", true, pluginLoader);
-    // Sử dụng implementation theo contract đã kiểm soát.
+    // Use implementation according to controlled contract.
 }
 ```
 
-**Đoạn minh họa** nằm trong method có `MyHost`, `pluginJar` đã khai báo và `throws Exception` phù hợp. Không copy trần vào một file thiếu class/cấu hình.
+**Illustrative snippet** placed inside a method with `MyHost`, `pluginJar` declared, and appropriate `throws Exception`. Do not copy raw into a file lacking classes/configuration.
 
-### 4.1. Parent-first phù hợp khi nào?
+### 4.1. When Is Parent-First Appropriate?
 
-- Host API phải **duy nhất**, không có bản sao trong plugin loader.
-- Dữ liệu chuyển qua boundary thuộc các types của parent/host.
-- Không có yêu cầu plugin override những class chung của parent.
-- Cần loader dễ hiểu và ít nguy cơ shadow implementation nội bộ.
+- The host API must be **unique**, with no duplicate in the plugin loader.
+- Data crossing the boundary belongs to parent/host types.
+- There is no requirement for plugins to override shared parent classes.
+- A straightforward loader with low risk of shadowing internal implementations is needed.
 
-**Nhược điểm:** nếu parent đã có thư viện `com.example.json` phiên bản cũ, plugin muốn private dependency phiên bản khác nhưng **cùng binary name**, parent-first có thể ưu tiên phiên bản của parent. Đây là vấn đề **dependency namespace** cần giải quyết, không chỉ thay ngẫu nhiên thứ tự tìm class.
+**Drawback:** if the parent already has an older version of library `com.example.json`, and a plugin wants a different private dependency version with the **same binary name**, parent-first may prefer the parent's version. This is a **dependency namespace** problem to solve, not something to fix by randomly changing class lookup order.
 
-### 4.2. Child-first có nên dùng?
+### 4.2. Should Child-First Be Used?
 
-Một loader tự viết có thể ưu tiên tìm implementation/private dependencies từ plugin trước parent để cô lập nhiều phiên bản. Nhưng nếu áp dụng child-first **cho toàn bộ package**, plugin sẽ nạp bản riêng của host API hoặc thư viện được kỳ vọng phải shared — tạo `ClassCastException`, `LinkageError`, hoặc sai class identity.
+A custom loader can prefer finding implementations/private dependencies from the plugin before the parent to isolate multiple versions. However, applying child-first **to all packages** causes the plugin to load its own copy of the host API or libraries expected to be shared — creating `ClassCastException`, `LinkageError`, or wrong class identity.
 
-Thiết kế thận trọng hơn:
+More cautious design:
 
-- **Parent-first cố định** cho `java.*` và các API packages thuộc host.
-- Chỉ ưu tiên plugin-private packages đã được xác định trong một allowlist rõ.
-- Không cho plugin đóng gói và định nghĩa bản sao shared API packages.
-- Kiểm tra package sealing, signer consistency, dependencies và lỗi split-package.
-- Test với hai plugin cần phiên bản dependency khác nhau.
-- Không tự viết child-first loader nếu cấu hình classpath/module layer hoặc namespace relocation đã giải quyết đủ.
+- **Fixed parent-first** for `java.*` and host-owned API packages.
+- Prefer only plugin-private packages identified in an explicit allowlist.
+- Do not allow plugins to package and define copies of shared API packages.
+- Check package sealing, signer consistency, dependencies, and split-package errors.
+- Test with two plugins requiring different dependency versions.
+- Do not write a custom child-first loader if classpath/module layer configuration or namespace relocation suffices.
 
-**Quan trọng:** JDK chuẩn `URLClassLoader` với parent mặc định không phải một child-first loader. Những đặc tính child-first tùy biến cần code/khung runtime riêng, không được suy từ constructor.
+**Important:** standard JDK `URLClassLoader` with default parent behavior is not a child-first loader. Custom child-first characteristics require dedicated code/runtime frameworks and cannot be inferred from the constructor.
 
-### 4.3. Không chọn null parent để “sandbox”
+### 4.3. Do Not Pick a Null Parent to “Sandbox”
 
-`new URLClassLoader(urls, null)` không đồng nghĩa môi trường bị cô lập an toàn. Parent `null` mang ý nghĩa delegation tới bootstrap, có thể còn **thiếu các Java platform APIs** ngoài `java.base` và không nhìn thấy shared host contracts.
+`new URLClassLoader(urls, null)` does not mean a safely isolated environment. A `null` parent means delegating to bootstrap, which can even **lack Java platform APIs** outside `java.base` and cannot see shared host contracts.
 
-Nếu code plugin cần các API có thể cho phép, chọn host API loader làm parent. **Class loader isolation không phải security boundary**; nội dung về bảo mật sẽ được phân tích ở phần sau.
+If plugin code needs permitted APIs, choose the host API loader as parent. **Class loader isolation is not a security boundary**; security will be analyzed in a later section.
 
-## 5. Quy tắc quyền sở hữu cụ thể
+## 5. Concrete Ownership Rules
 
-Một plugin manager nên có sơ đồ ownership rõ:
+A plugin manager should have a clear ownership diagram:
 
 ```text
 Process/JVM (HOST)
@@ -215,50 +215,50 @@ Process/JVM (HOST)
         |
         +-- Plugin Session A@v1
         |     +-- URLClassLoader A1
-        |     +-- ServiceLoader/Providers của A1
+        |     +-- A1's ServiceLoader/Providers
         |     +-- plugin instance A1
         |     +-- callback registrations / jobs / tasks / data
         |
         +-- Plugin Session B@v3
               +-- URLClassLoader B3
-              +-- ServiceLoader/Providers của B3
+              +-- B3's ServiceLoader/Providers
               +-- plugin instance B3
               +-- callback registrations / jobs / tasks / data
 ```
 
-**Một session/generation**, không phải chỉ plugin ID, là đơn vị cần quản lý. Khi nâng cấp A từ v1 sang v2, host có thể tạm thời giữ đồng thời **A@v1** và **A@v2** để chuyển traffic hoặc quiesce A@v1 — nhưng phải kết thúc A@v1 và thả reference sau khi chuyển.
+**A session/generation**, not merely a plugin ID, is the unit to manage. When upgrading A from v1 to v2, the host can temporarily hold both **A@v1** and **A@v2** concurrently to shift traffic or quiesce A@v1 — but must terminate A@v1 and drop references after switching.
 
-### 5.1. Bảng ownership theo sự kiện
+### 5.1. Ownership Table by Event
 
-| Thành phần | Tạo | Dùng | Dừng/đóng |
+| Component | Created By | Used By | Stopped/Closed By |
 | --- | --- | --- | --- |
-| Shared `Plugin` API | Host build/deployment | Host + plugin | Theo lifecycle host, không phải khi stop một plugin |
-| `URLClassLoader` của A | Host plugin manager | Host discovery/threads của A | Host sau khi A quiesce và không còn load mới |
-| `ServiceLoader` của A | Host discovery | Host chọn providers | Host ngừng dùng, bỏ caches/references |
-| `Plugin` instance A | ServiceLoader hoặc host factory | Host qua API | Host gọi `close/stop` theo contract của A |
-| Executor do plugin A tạo | Plugin A | Tasks A | Plugin A shutdown/await, host giám sát |
-| Executor chung của host | Host | Nhiều plugins | Host quản lý, plugin không tự shutdown |
-| Listener A đăng ký trên host event bus | Plugin A + host registry | Host events | A hủy registration trước khi unload |
-| `ThreadLocal` do A dùng | A hoặc host thread | Threads xử lý A | Cleanup trên chính threads áp dụng, cân nhắc pool boundaries |
-| File/socket do A mở | A | A | A đóng đúng scope; host kiểm tra leak |
-| Configuration của A | Host cung cấp / A đọc | A | Host quản lý persistence/version; A không xóa tùy tiện |
-| Native library/JNI | Thiết kế riêng | Plugin | Unload phức tạp, cần process isolation khi cần |
+| Shared `Plugin` API | Host build/deployment | Host + plugin | Follows host lifecycle, not stopping one plugin |
+| A's `URLClassLoader` | Host plugin manager | Host discovery/A's threads | Host after A quiesces and no new loads occur |
+| A's `ServiceLoader` | Host discovery | Host selects providers | Host stops using, clears caches/references |
+| `Plugin` instance A | ServiceLoader or host factory | Host via API | Host calls A's `close/stop` per contract |
+| Executor created by plugin A | Plugin A | A's tasks | Plugin A shuts down/awaits, host monitors |
+| Shared host executor | Host | Multiple plugins | Host manages; plugin does not shut it down itself |
+| Listener A registered on host event bus | Plugin A + host registry | Host events | A cancels registration before unload |
+| `ThreadLocal` used by A | A or host thread | Threads handling A | Clean up on exact applied threads, considering pool boundaries |
+| Files/sockets opened by A | A | A | A closes in right scope; host checks leaks |
+| A's configuration | Host provides / A reads | A | Host manages persistence/version; A does not delete arbitrarily |
+| Native library/JNI | Dedicated design | Plugin | Complex unload; needs process isolation when required |
 
-Nếu một callback của A đang chạy trên executor của host, chỉ gọi `A.close()` là **chưa đủ**: phải ngăn callback mới, chờ callback đang chạy (hoặc cancel đúng contract), hủy đăng ký và bỏ reference.
+If a callback of A is running on a host executor, merely calling `A.close()` is **insufficient**: new callbacks must be blocked, running callbacks awaited (or cancelled per contract), unregistered, and references dropped.
 
-### 5.2. Không để plugin sở hữu loader riêng mà host không biết
+### 5.2. Do Not Let Plugins Own Hidden Loaders Unknown to the Host
 
-Nếu plugin tùy ý tạo `URLClassLoader` bên trong, rồi giữ reference trong static field hoặc thread, host khó phát hiện và đóng chúng khi disable plugin. Nếu thực sự cho phép plugin tự quản loader con, contract phải yêu cầu plugin báo cáo/đóng loader con và những resource của nó. Mặc định nên để **host lifecycle owner** kiểm soát loader thuộc plugin session.
+If a plugin arbitrarily creates an internal `URLClassLoader` and holds its reference in a static field or thread, the host has difficulty detecting and closing it when disabling the plugin. If a plugin is genuinely permitted to manage child loaders, the contract must require the plugin to report/close child loaders and their resources. By default, let the **host lifecycle owner** control loaders belonging to the plugin session.
 
-### 5.3. Plugin không được tự quản quyền truy cập ngoài phạm vi
+### 5.3. Plugins Must Not Manage Out-of-Scope Access Privileges Themselves
 
-Việc plugin **định nghĩa classes trong loader riêng** không cấp quyền tự động đọc secrets của host, hoặc được phép đăng ký service tùy ý. PluginContext nên chỉ cung cấp các **capabilities** cần thiết; host vẫn phải thực thi authorization và validate inputs.
+That a plugin **defines classes in its own loader** does not grant automatic permission to read host secrets or register arbitrary services. `PluginContext` should supply only necessary **capabilities**; the host must still enforce authorization and validate inputs.
 
-**Đừng nhầm API visibility với authorization**: một plugin nhìn thấy interface `SecretStore` không có nghĩa mọi plugin phải được cấp instance chứa credentials của host.
+**Do not confuse API visibility with authorization**: a plugin seeing the `SecretStore` interface does not mean every plugin should be handed an instance containing host credentials.
 
-## 6. ServiceLoader: ranh giới discovery theo loader
+## 6. ServiceLoader: Discovery Boundary by Loader
 
-`java.util.ServiceLoader<S>` là facility tiêu chuẩn để tìm implementations của một interface/service. Với classpath-based plugin, một JAR có thể chứa:
+`java.util.ServiceLoader<S>` is the standard facility for finding implementations of an interface/service. For a classpath-based plugin, a JAR might contain:
 
 ```text
 plugin-a.jar
@@ -268,50 +268,50 @@ plugin-a.jar
   config/plugin.properties
 ```
 
-File `META-INF/services/app.api.Greeting` chứa binary name của provider:
+File `META-INF/services/app.api.Greeting` contains the provider's binary name:
 
 ```text
 plugins.GreeterPlugin
 ```
 
-Provider trên classpath thường là public class triển khai service và có public no-args constructor. File service-configuration dùng **UTF-8**, tên file là **binary name** của service. Với nested interface, binary name có ký tự `$`; đừng tự thay bằng dấu chấm của canonical nested name.
+A provider on the classpath is typically a public class implementing the service with a public no-args constructor. The service-configuration file uses **UTF-8**, and the filename is the **binary name** of the service. For nested interfaces, the binary name has a `$` character; do not replace it with the dot of a canonical nested name.
 
-### 6.1. Chọn loader rõ ràng
+### 6.1. Choosing the Loader Explicitly
 
 ```java
 ServiceLoader<Greeting> providers =
         ServiceLoader.load(Greeting.class, pluginLoader);
 ```
 
-**Đoạn minh họa** giả định `Greeting` thuộc host API và `pluginLoader` được tạo bởi host. `ServiceLoader.load(Class, ClassLoader)` tìm provider theo loader chỉ định, tránh phụ thuộc vào TCCL ngẫu nhiên của thread hiện tại.
+**Illustrative snippet** assuming `Greeting` belongs to the host API and `pluginLoader` was created by the host. `ServiceLoader.load(Class, ClassLoader)` finds providers using the specified loader, avoiding reliance on the current thread's arbitrary TCCL.
 
-Nếu dùng:
+If you use:
 
 ```java
 ServiceLoader<Greeting> providers =
         ServiceLoader.load(Greeting.class);
 ```
 
-thì overload này lấy **context class loader của current thread**. Trong server thread pool hoặc plugin invocation, context loader có thể không phải loader bạn định dùng; kết quả có thể thiếu provider, lấy provider không mong muốn hoặc giữ loader cũ.
+that overload uses the **current thread's context class loader**. In a server thread pool or plugin invocation, the context loader might not be the loader you intended; the result can be missing providers, picking up an unwanted provider, or pinning an old loader.
 
-### 6.2. ServiceLoader cũng có vòng đời và cache
+### 6.2. ServiceLoader Also Has a Lifecycle and Cache
 
-`ServiceLoader` nạp providers **lazily** và lưu cache các providers đã được tìm/khởi tạo. `reload()` xóa provider cache để một lần duyệt mới phát hiện lại providers, nhưng:
+`ServiceLoader` loads providers **lazily** and caches discovered/instantiated providers. `reload()` clears the provider cache so a new iteration rediscovers providers, yet:
 
-- `reload()` **không phải** thao tác đóng plugin.
-- Không tự đóng `URLClassLoader`.
-- Không chấm dứt executors/callbacks.
-- Không chứng minh classes đã được unloaded.
-- Không bảo đảm ứng dụng đang dùng các provider objects cũ đã thả reference.
-- `ServiceLoader` instance **không thread-safe** để dùng chung không đồng bộ giữa nhiều concurrent callers.
+- `reload()` **is not** a plugin-closing operation.
+- It does not automatically close `URLClassLoader`.
+- It does not terminate executors/callbacks.
+- It does not prove classes have been unloaded.
+- It does not guarantee application code using old provider objects has dropped references.
+- A `ServiceLoader` instance **is not thread-safe** for unsynchronized sharing among concurrent callers.
 
-Để nâng cấp plugin, thiết kế thông thường là **session mới + loader mới**, chứ không chỉ gọi `reload` trên ServiceLoader cũ rồi hy vọng JVM thay thế class definition đã nạp.
+To upgrade a plugin, the usual design is **new session + new loader**, rather than just calling `reload` on the old ServiceLoader and hoping the JVM replaces already-loaded class definitions.
 
-### 6.3. Discovery lỗi có thể phá quá trình nạp
+### 6.3. Discovery Errors Can Break Loading
 
-Nếu file `META-INF/services` sai tên, provider không implements API host-owned, thiếu constructor, constructor ném exception hoặc dependencies không phù hợp, `ServiceLoader` có thể ném `ServiceConfigurationError` lúc iteration.
+If the `META-INF/services` file is misnamed, a provider does not implement the host-owned API, lacks a constructor, its constructor throws, or dependencies are incompatible, `ServiceLoader` can throw `ServiceConfigurationError` during iteration.
 
-Vì vậy discovery phải nằm trong lifecycle `LOADING` có rollback/cleanup:
+Therefore, discovery must sit inside the `LOADING` lifecycle with rollback/cleanup:
 
 ```text
 CREATE_LOADER
@@ -328,59 +328,59 @@ VALIDATE_METADATA + API_VERSION
 START_PLUGIN
 ```
 
-Không bắt mọi lỗi rồi tiếp tục xem plugin như đã sẵn sàng.
+Do not catch all errors and proceed to treat the plugin as ready.
 
-### 6.4. ServiceLoader có thể phát hiện providers từ parent
+### 6.4. ServiceLoader Can Discover Providers from the Parent
 
-`ServiceLoader.load(S, pluginLoader)` không có nghĩa “chỉ plugin JAR và tuyệt đối không parent”. Resource/class lookup qua loader có delegation; nếu host classpath cũng công bố cùng service, provider từ parent có thể được tìm thấy. Nếu yêu cầu chỉ chọn provider thuộc A, hãy kiểm tra **plugin ID, artifact provenance, `provider.type().getClassLoader()`**, tên class, metadata và chính sách discovery; không dựa mù quáng vào loader đối số.
+`ServiceLoader.load(S, pluginLoader)` does not mean “only the plugin JAR and strictly no parent.” Resource/class lookup through the loader has delegation; if the host classpath also advertises the same service, a provider from the parent can be found. If required to select only providers belonging to A, check **plugin ID, artifact provenance, `provider.type().getClassLoader()`**, class name, metadata, and discovery policy; do not rely blindly on the loader argument.
 
-## 7. Thread context class loader (TCCL)
+## 7. Thread Context Class Loader (TCCL)
 
-Một số thư viện sử dụng:
+Some libraries use:
 
 ```java
 Thread.currentThread().getContextClassLoader()
 ```
 
-để tìm service, resources hoặc implementation classes. Host có thể cần **tạm đặt TCCL** bằng plugin loader trong phạm vi gọi plugin để các thư viện đó tìm đúng provider.
+to find services, resources, or implementation classes. The host may need to **temporarily set TCCL** to the plugin loader during a plugin call scope so those libraries locate the right provider.
 
-Mẫu an toàn:
+Safe pattern:
 
 ```java
 Thread thread = Thread.currentThread();
 ClassLoader old = thread.getContextClassLoader();
 try {
     thread.setContextClassLoader(pluginLoader);
-    // Gọi code plugin hoặc thư viện dùng TCCL.
+    // Call plugin code or library using TCCL.
     invokePlugin();
 } finally {
     thread.setContextClassLoader(old);
 }
 ```
 
-Đây là **mã minh họa không độc lập**, với `pluginLoader` và `invokePlugin` do ứng dụng định nghĩa. Điều thiết yếu là `finally` khôi phục **giá trị chính xác trước đó**, không mặc định đặt về system loader.
+This is a **non-standalone illustrative snippet**, with `pluginLoader` and `invokePlugin` defined by the application. What is essential is that `finally` restores **the exact previous value**, rather than defaulting to the system loader.
 
-### 7.1. Tại sao việc quên restore TCCL nguy hiểm?
+### 7.1. Why Is Forgetting to Restore TCCL Dangerous?
 
-Thread pool tái sử dụng workers. Nếu một invocation của A đặt TCCL thành loader A mà không restore, task kế tiếp của B hoặc host có thể:
+Thread pools reuse workers. If an invocation of A sets TCCL to loader A without restoring it, a subsequent task of B or the host can:
 
-- Discovery sai provider.
-- Resolve resources từ A.
-- Vô tình giữ reference tới loader A sau khi A đã disable.
-- Tạo threads mới kế thừa một context loader không đúng trong các trường hợp có kế thừa TCCL.
-- Khó unload A vì worker còn sống và giữ A trong context loader.
+- Discover the wrong provider.
+- Resolve resources from A.
+- Accidentally retain a reference to loader A after A is disabled.
+- Spawn new threads inheriting an incorrect context loader in cases where TCCL is inherited.
+- Fail to unload A because the worker stays alive and holds A in its context loader.
 
-**TCCL là thread state, không phải một biến global dùng an toàn cho mọi request.**
+**TCCL is thread state, not a global variable safe for every request.**
 
-### 7.2. Thread mới do plugin tạo
+### 7.2. New Threads Created by the Plugin
 
-Nếu plugin tự tạo threads, nó phải quản lý lifecycle. Một `Thread` mới có thể kế thừa context class loader của thread tạo nó; vì thế thread đó có thể giữ plugin loader dù code plugin đã “stop”.
+If a plugin creates threads itself, it must manage their lifecycle. A new `Thread` can inherit the context class loader of the creating thread; hence that thread can retain the plugin loader even after plugin code has “stopped.”
 
-Cần có thread factory và executor policy, đặt tên threads, ghi nhận những tasks còn sống, chặn tạo tasks mới khi stopping và khôi phục/đặt context đúng. Khi shutdown, đảm bảo threads thực sự kết thúc hoặc cancellation được xử lý.
+A thread factory and executor policy are required, naming threads, tracking live tasks, blocking new task creation while stopping, and restoring/setting context properly. On shutdown, ensure threads actually terminate or cancellation is handled.
 
-### 7.3. Async invocation cần ownership riêng
+### 7.3. Async Invocation Needs Its Own Ownership
 
-Nếu host submit một `Runnable` từ plugin A vào executor chung, **việc restore TCCL của thread submit không tự thay đổi TCCL của worker lúc thực thi**. Host cần wrapper chạy trên worker:
+If the host submits a `Runnable` from plugin A into a shared executor, **restoring TCCL on the submitting thread does not change the worker's TCCL at execution time**. The host needs a wrapper running on the worker:
 
 ```java
 Runnable wrapped = () -> {
@@ -395,63 +395,63 @@ Runnable wrapped = () -> {
 };
 ```
 
-Đây là đoạn minh họa, với `pluginLoader` và `pluginTask` đã khai báo. Wrapper nên kết hợp một **in-flight counter/lease**, kiểm tra session còn ACTIVE và xử lý exception/cancellation. Nếu chỉ thay TCCL mà không quản lý scope, host vẫn có thể đóng loader trong khi worker chưa kết thúc.
+This is an illustrative snippet with `pluginLoader` and `pluginTask` already declared. The wrapper should combine an **in-flight counter/lease**, check that the session is still ACTIVE, and handle exceptions/cancellation. Merely changing TCCL without scope management still lets the host close the loader before the worker finishes.
 
-## 8. ClassLoader.close(): đóng nguồn tài nguyên, không unload class ngay
+## 8. ClassLoader.close(): Closing Resource Sources, Not Immediately Unloading Classes
 
-`URLClassLoader` triển khai `Closeable` và có `close()` (API từ Java 7).
+`URLClassLoader` implements `Closeable` and has `close()` (API since Java 7).
 
-Khi gọi `close()`:
+When `close()` is called:
 
-- Loader không còn dùng được để tìm/định nghĩa **classes hoặc resources mới** từ các nguồn mà loader sở hữu.
-- Những files/JAR handles do loader mở được đóng theo quy tắc API.
-- Classes/resources của **parent** vẫn có thể tìm được qua delegation.
-- **Classes đã được nạp** có thể tiếp tục dùng bình thường.
-- `close()` **không dừng threads**, không gọi `Plugin.close()` hộ bạn.
-- `close()` **không bảo đảm class unloading/GC** ngay lập tức.
-- Nếu thread khác đang nạp class **trong lúc close**, kết quả không được định nghĩa chặt; phải quiesce trước.
+- The loader can no longer be used to find/define **new classes or resources** from sources owned by the loader.
+- Files/JAR handles opened by the loader are closed per API rules.
+- Classes/resources of the **parent** can still be found via delegation.
+- **Already-loaded classes** can continue to be used normally.
+- `close()` **does not stop threads**, nor call `Plugin.close()` on your behalf.
+- `close()` **does not guarantee immediate class unloading/GC**.
+- If another thread is loading a class **during close**, the result is not strictly defined; quiesce first.
 
-Do vậy chỉ gọi:
+Thus simply calling:
 
 ```java
 pluginLoader.close();
 ```
 
-**không đủ** cho việc unload một plugin đang chạy.
+**is insufficient** to unload a running plugin.
 
-### 8.1. Điều kiện để loader có cơ hội được GC
+### 8.1. Conditions Giving the Loader a Chance to Be GC'd
 
-Để plugin loader cũ trở thành **eligible for garbage collection**, cần loại bỏ các strong references đang giữ nó hoặc những Class/instances thuộc nó. Các nguồn giữ rất phổ biến:
+For an old plugin loader to become **eligible for garbage collection**, strong references holding it or its Classes/instances must be removed. Very common holding sources:
 
-- Host static registry giữ `Plugin` instance cũ.
-- Callback/listener trên host event bus tham chiếu lambda class thuộc plugin.
-- `ServiceLoader` cache giữ providers.
-- `Thread`/executor/scheduled task vẫn chạy code plugin.
-- `Thread.contextClassLoader` của worker vẫn trỏ tới plugin loader.
-- `ThreadLocal` của host worker giữ plugin object/class.
-- Java reflection `Method`, `Constructor`, `Class<?>` hoặc `MethodHandle` được cache từ plugin.
-- Global cache/logging/metrics/JDBC driver registry có reference đến plugin-specific object.
-- Plugin resources chưa được đóng, native libraries/JNI giữ state.
-- Future/completion callbacks, queues, timers, reactive subscriptions giữ plugin closure.
-- Một `ModuleLayer`/service provider list đang được giữ bởi host.
+- Host static registry keeping the old `Plugin` instance.
+- Callback/listener on the host event bus referencing a plugin-owned lambda class.
+- `ServiceLoader` cache retaining providers.
+- `Thread`/executor/scheduled task still executing plugin code.
+- Worker `Thread.contextClassLoader` still pointing to the plugin loader.
+- Host worker `ThreadLocal` retaining a plugin object/class.
+- Cached Java reflection `Method`, `Constructor`, `Class<?>`, or `MethodHandle` from the plugin.
+- Global cache/logging/metrics/JDBC driver registry holding a reference to a plugin-specific object.
+- Unclosed plugin resources, native libraries/JNI retaining state.
+- Futures/completion callbacks, queues, timers, reactive subscriptions holding plugin closures.
+- A `ModuleLayer`/service provider list held by the host.
 
-Không được khẳng định `System.gc()` chắc chắn unload plugin. GC và class unloading là những quyết định runtime; test nên xem **giảm live sessions/resources** và dùng profiling/heap dump khi cần, thay vì assert GC ngay lập tức.
+Do not claim `System.gc()` guarantees unloading a plugin. GC and class unloading are runtime decisions; tests should observe **reduction in live sessions/resources** and use profiling/heap dumps when needed, instead of asserting immediate GC.
 
-### 8.2. Tại sao thử dùng class sau khi loader đã close lại có thể thành công?
+### 8.2. Why Can Using a Class Succeed After the Loader Closed?
 
-Một class đã được định nghĩa trước `close` vẫn là một `Class<?>` hợp lệ và method đã nạp có thể tiếp tục thực thi. Vì thế ví dụ hoàn chỉnh cố tình **gọi một instance còn sống sau khi hai loader đã đóng** và xác minh nó vẫn trả kết quả.
+A class defined before `close` remains a valid `Class<?>` and loaded methods can continue executing. Therefore, the complete example intentionally **invokes a live instance after both loaders have closed** and verifies it still returns a result.
 
-Điều này không mâu thuẫn với Javadoc: `close` ngừng tìm kiếm classes/resources mới từ loader, **không thu hồi mã đang hiện hữu**. Chính plugin lifecycle mới phải chặn lời gọi mới vào một instance đã stop.
+This does not contradict the Javadoc: `close` stops looking up new classes/resources from the loader; it **does not revoke existing code**. It is the plugin lifecycle itself that must block new calls to a stopped instance.
 
-### 8.3. Đừng đóng loader của một plugin khác
+### 8.3. Do Not Close Another Plugin's Loader
 
-Một `URLClassLoader` do host sở hữu có thể là nguồn classes cho nhiều providers trong **cùng một plugin session**. Plugin instance A không được tự đóng loader nếu provider A2 còn dùng nó. Host quản lý scope chứa tất cả providers.
+A host-owned `URLClassLoader` can be the class source for multiple providers within **the same plugin session**. Plugin instance A must not close the loader itself if provider A2 still uses it. The host manages the scope containing all providers.
 
-Không tạo một loader mỗi provider nếu bạn thực sự cần các provider trong **một plugin artifact** chia sẻ static state và private types. Đơn vị phân tách thích hợp là **plugin session/generation**, không phải tùy ý một class.
+Do not create one loader per provider if providers in **one plugin artifact** genuinely need to share static state and private types. The appropriate unit of separation is the **plugin session/generation**, not an arbitrary individual class.
 
-## 9. Vòng đời plugin có thể kiểm chứng
+## 9. Verifiable Plugin Lifecycle
 
-Một state machine mẫu:
+A sample state machine:
 
 ```text
 DISCOVERED
@@ -475,63 +475,63 @@ STOPPED    -- plugin closes its resources, listeners unregistered
 CLOSED     -- host closes loader, clears registries/caches
 ```
 
-Nếu một giai đoạn `VALIDATED` hoặc `LOADING` thất bại, host phải đưa session vào `FAILED`, dọn những resource đã tạo được và không công bố plugin là ACTIVE.
+If a `VALIDATED` or `LOADING` phase fails, the host must move the session to `FAILED`, clean up created resources, and not publish the plugin as ACTIVE.
 
-### 9.1. Phân biệt “stop” và “loader close”
+### 9.1. Distinguishing “Stop” and “Loader Close”
 
-- **stop plugin:** thông báo plugin không nhận việc mới, hủy listeners, dừng threads, đóng sockets/files của nó, drain những job đang có theo policy.
-- **close loader:** host giải phóng những files/URLs của loader sau khi code không cần load thêm.
-- **unload classes:** JVM quyết định khi loader và tất cả các class/instances liên quan không còn reachable; không phải một method trong plugin manager.
+- **stop plugin:** notify the plugin not to accept new work, cancel listeners, stop threads, close its sockets/files, drain existing jobs per policy.
+- **close loader:** host releases loader files/URLs once code needs no further loading.
+- **unload classes:** JVM decides when the loader and all associated classes/instances are no longer reachable; not a method in the plugin manager.
 
-Đặt tên state/metrics rõ để không xem `loader.close()==success` đồng nghĩa plugin đã sạch hoàn toàn.
+Name states/metrics clearly so `loader.close()==success` is not mistaken for the plugin being completely clean.
 
-### 9.2. Trình tự dừng an toàn
+### 9.2. Safe Stop Sequence
 
-Một quy trình hợp lý:
+A reasonable procedure:
 
-1. Atomically chuyển session từ `ACTIVE` sang `QUIESCING`; chặn lời gọi/plugin task mới.
-2. Gỡ plugin khỏi registry phục vụ traffic mới; giữ session object đủ lâu để dọn dẹp.
-3. Dừng timer/job scheduler; hủy registrations và callbacks ở host event bus.
-4. Signal cancel/stop, đợi in-flight invocations và background tasks với **deadline**.
-5. Gọi API `plugin.stop()/close()` theo contract; plugin giải phóng resources do nó sở hữu.
-6. Hủy registration ở libraries dùng context loader, đóng streams và tài nguyên còn mở.
-7. Restore TCCL trên những scope workers mà host điều phối; không để TCCL plugin vĩnh viễn trên pool.
-8. Đóng ServiceLoader scope, xóa strong references/caches (ServiceLoader không phải Closeable).
-9. Đóng `URLClassLoader` bằng TWR hoặc host-managed `close()`, ghi nhận IOException nếu có.
-10. Đưa session ra khỏi map/registry active và phát hành trạng thái CLOSED; theo dõi resources để phát hiện leak.
+1. Atomically transition the session from `ACTIVE` to `QUIESCING`; block new calls/plugin tasks.
+2. Remove the plugin from the registry serving new traffic; retain the session object long enough to clean up.
+3. Stop timers/job schedulers; cancel registrations and callbacks on the host event bus.
+4. Signal cancel/stop, await in-flight invocations and background tasks with a **deadline**.
+5. Call `plugin.stop()/close()` per contract; the plugin releases resources it owns.
+6. Deregister from libraries using the context loader, close remaining open streams and resources.
+7. Restore TCCL on worker scopes orchestrated by the host; do not leave plugin TCCL permanently on the pool.
+8. Close ServiceLoader scope, clear strong references/caches (ServiceLoader is not Closeable).
+9. Close `URLClassLoader` via TWR or host-managed `close()`, recording IOException if any.
+10. Remove the session from the active map/registry and publish the CLOSED state; monitor resources to detect leaks.
 
-Không nhất thiết mọi hệ thống có đúng các bước theo cùng thứ tự, nhưng bất biến cần giữ là **không còn hoạt động cần loader mới, không có worker đang load class, không để references giữ plugin không cần thiết** trước khi xem việc dừng đã hoàn tất.
+Not every system must have the exact steps in the exact order, yet the invariant to preserve is **no remaining activity needing the loader anew, no worker loading classes, and no unnecessary references retaining the plugin** before considering stopping complete.
 
-### 9.3. Stop không nên giữ lock global khi chạy plugin code
+### 9.3. Stop Should Not Hold a Global Lock While Running Plugin Code
 
-Plugin `stop()` có thể chậm hoặc callback ngược vào host. Nếu host giữ lock của **toàn bộ plugin registry** trong lúc gọi `stop`, dễ gây deadlock hoặc làm mọi plugin khác đứng chờ.
+Plugin `stop()` can be slow or call back into the host. If the host holds the lock of the **entire plugin registry** while calling `stop`, it easily causes deadlock or stalls all other plugins.
 
-Nên chuyển trạng thái/gate một cách thread-safe, rồi gọi lifecycle callbacks ngoài critical section và dùng timeout/cancellation. Nếu stop thất bại, báo trạng thái rõ (ví dụ `STOP_FAILED`/`LEAK_SUSPECTED`) thay vì giả vờ CLOSED an toàn.
+Transition states/gates thread-safely, then invoke lifecycle callbacks outside critical sections using timeouts/cancellation. If stop fails, report a clear state (e.g., `STOP_FAILED`/`LEAK_SUSPECTED`) rather than pretending it is safely CLOSED.
 
-### 9.4. Một plugin có thể chứa nhiều provider
+### 9.4. One Plugin Can Contain Multiple Providers
 
-Nếu artifact của A đăng ký ba service providers, host phải quyết định liệu chúng cùng chia sẻ lifecycle hay có từng provider owner riêng. Với một loader thuộc một plugin generation, host thường chịu trách nhiệm dừng **toàn bộ providers** trước khi đóng loader. Không dùng thành công của một provider.close để kết luận mọi provider đã được dọn.
+If A's artifact registers three service providers, the host must decide whether they share a lifecycle or have separate provider owners. With one loader belonging to one plugin generation, the host is usually responsible for stopping **all providers** before closing the loader. Do not use the success of one provider's close to conclude all providers have been cleaned up.
 
-## 10. Bài demo Java 17: hai loaders, một API, cùng tên plugin
+## 10. Java 17 Demo: Two Loaders, One API, Same Plugin Name
 
-Chương trình hoàn chỉnh **`demo.host.PluginLoaderOwnershipDemo`** minh họa:
+The complete program **`demo.host.PluginLoaderOwnershipDemo`** illustrates:
 
-1. Host định nghĩa interface `Greeting` **một lần** dưới loader ứng dụng.
-2. Host dùng `JavaCompiler` (API tiêu chuẩn JDK) để biên dịch source plugin **trong một thư mục tạm do người chạy truyền vào**.
+1. The host defines the `Greeting` interface **once** under the application loader.
+2. The host uses `JavaCompiler` (standard JDK API) to compile plugin source **in a temporary directory passed by the runner**.
 3. Plugin implementation `plugins.GreeterPlugin` implements **host-owned** `Greeting`.
-4. Host tạo **hai `URLClassLoader` khác nhau** (A và B), cùng parent là host loader.
-5. Hai loader đều trả **chính một `Greeting.class`**, nhưng `plugins.GreeterPlugin` của A và B có **Class identity khác nhau**.
-6. Host loader không nhìn thấy plugin implementation (vì implementation không đặt trên host classpath).
-7. `ServiceLoader.load(Greeting.class, loaderA/loaderB)` tìm đúng provider theo từng loader.
-8. Host tạm dùng TCCL A để gọi overload `ServiceLoader.load(Greeting.class)`, rồi restore TCCL.
-9. Loader A đọc resource nằm riêng trong plugin root.
-10. Host gọi `close()` của plugin instance A; plugin từ chối lời gọi `greet` mới.
-11. Khi các URLClassLoader đã đóng, instance B đã nạp vẫn có thể chạy — chứng minh **close loader không tự stop code đã nạp**.
-12. Biên dịch cả host lẫn provider bằng `--release 17 -Xlint:all -Werror`, không cần thư viện ngoài hay database.
+4. The host creates **two different `URLClassLoader`s** (A and B), sharing the host loader as parent.
+5. Both loaders return **the exact same `Greeting.class`**, while `plugins.GreeterPlugin` of A and B have **distinct Class identities**.
+6. The host loader does not see the plugin implementation (because the implementation is not on the host classpath).
+7. `ServiceLoader.load(Greeting.class, loaderA/loaderB)` finds the right provider per loader.
+8. The host temporarily uses TCCL A to call the `ServiceLoader.load(Greeting.class)` overload, then restores TCCL.
+9. Loader A reads a resource residing solely inside the plugin root.
+10. The host calls `close()` on plugin instance A; the plugin rejects new `greet` calls.
+11. Once the URLClassLoaders have closed, the already-loaded instance B can still run — proving **closing the loader does not automatically stop loaded code**.
+12. Compiles both host and provider with `--release 17 -Xlint:all -Werror`, needing no external libraries or database.
 
-### 10.1. Cấu trúc thư mục được tạo
+### 10.1. Created Directory Structure
 
-Host file thuộc package `demo.host`:
+Host file belongs to package `demo.host`:
 
 ```text
 temporary-directory/
@@ -546,9 +546,9 @@ temporary-directory/
     config/plugin.txt
 ```
 
-File `META-INF/services/...$Greeting` được tạo từ `Greeting.class.getName()` nên binary name chính xác. **Đây là ví dụ classpath-based**, không dùng `module-info.java`; phần JPMS sẽ được giải thích riêng.
+File `META-INF/services/...$Greeting` is generated from `Greeting.class.getName()`, so the binary name is exact. **This is a classpath-based example**, without `module-info.java`; JPMS will be explained separately.
 
-### 10.2. Full code: demo/host/PluginLoaderOwnershipDemo.java
+### 10.2. Full Code: demo/host/PluginLoaderOwnershipDemo.java
 
 ```java
 package demo.host;
@@ -721,20 +721,20 @@ public final class PluginLoaderOwnershipDemo {
 }
 ```
 
-### 10.3. Lệnh biên dịch và chạy
+### 10.3. Compile and Run Commands
 
-Chương trình cần **full JDK 17+** vì sử dụng `ToolProvider.getSystemJavaCompiler()`. Nếu chỉ có runtime image thiếu compiler, nên biên dịch plugin trước như một bước build/deployment, không dynamic compile ở runtime.
+The program requires **full JDK 17+** because it uses `ToolProvider.getSystemJavaCompiler()`. If only a runtime image missing the compiler is available, pre-compile plugins as a build/deployment step rather than dynamic compiling at runtime.
 
-Ví dụ với terminal trong thư mục tạm đang dành riêng cho demo:
+Example in a terminal inside a temporary directory dedicated to the demo:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 -d . demo/host/PluginLoaderOwnershipDemo.java
 java -cp . demo.host.PluginLoaderOwnershipDemo plugin-content
 ```
 
-Trên Windows/PowerShell, các lệnh `javac` và `java` tương tự; hãy chạy trong thư mục tạm không chứa plugin-content trên **host classpath**. Lệnh `-d .` tạo package directories tương ứng, và chương trình tự biên dịch file plugin vào `plugin-content`.
+On Windows/PowerShell, the `javac` and `java` commands are similar; run inside a temporary directory without `plugin-content` on the **host classpath**. `-d .` creates the corresponding package directories, and the program compiles the plugin file into `plugin-content` itself.
 
-**Stdout chính xác của lượt chạy thực tế bằng Java 17:**
+**Exact stdout of an actual run with Java 17:**
 
 ```text
 plugin compiled = true
@@ -749,69 +749,69 @@ closing loader does not stop loaded code = true
 checks = PASS
 ```
 
-**Đã thử với** `javac --release 17 -Xlint:all -Werror` cho host và provider; không còn warning, toàn bộ assertions PASS. Chương trình tự ghi source và class của plugin trong thư mục được chỉ định. Để dọn demo, đóng chương trình rồi xóa **chỉ thư mục tạm bạn đã tạo**; không xóa project hoặc thư mục chứa dữ liệu thật.
+**Tested with** `javac --release 17 -Xlint:all -Werror` for both host and provider; zero warnings, all assertions PASS. The program writes plugin source and class inside the specified directory. To clean up the demo, exit the program and delete **only the temporary directory you created**; do not delete your project or directories holding real data.
 
-### 10.4. Vì sao service API dùng nested interface?
+### 10.4. Why Does the Service API Use a Nested Interface?
 
-`Greeting` là một public nested interface của host class. Host và cả hai plugin loaders cùng dùng chính `Greeting.class` nhờ parent delegation.
+`Greeting` is a public nested interface of the host class. The host and both plugin loaders share the exact same `Greeting.class` via parent delegation.
 
-Javadoc `ServiceLoader` yêu cầu file cấu hình classpath đặt tên theo **binary name** của service. Nested interface có binary name dạng:
+`ServiceLoader` Javadoc requires the classpath configuration file to be named after the service's **binary name**. A nested interface has a binary name of the form:
 
 ```text
 demo.host.PluginLoaderOwnershipDemo$Greeting
 ```
 
-Dùng `Greeting.class.getName()` tránh nhầm với canonical name có dấu chấm giữa class ngoài và class trong. Không có gì đặc biệt cản việc một plugin implementation class implements nested interface public.
+Using `Greeting.class.getName()` avoids confusing it with the canonical name that has a dot between outer and inner classes. Nothing special prevents a plugin implementation class from implementing a public nested interface.
 
-Trong sản phẩm lớn, nên tách `Greeting` thành `app.api.Greeting` trong một API artifact rõ ràng thay vì nested interface trong main class.
+In a larger product, extract `Greeting` into `app.api.Greeting` in an explicit API artifact rather than a nested interface inside the main class.
 
-### 10.5. Vì sao hai loader cùng classpath nhưng khác Class identity?
+### 10.5. Why Do Two Loaders with the Same Classpath Have Different Class Identities?
 
-Chúng có **hai instances URLClassLoader**. Mỗi loader tự định nghĩa `plugins.GreeterPlugin` từ `plugin-content`; `Class.forName(...,true,a)` và `Class.forName(...,true,b)` trả hai `Class<?>` khác nhau dù binary name giống nhau.
+They are **two URLClassLoader instances**. Each loader defines `plugins.GreeterPlugin` from `plugin-content` itself; `Class.forName(...,true,a)` and `Class.forName(...,true,b)` return two different `Class<?>` objects despite the identical binary name.
 
-Đó là minh họa trực tiếp cho việc cùng một plugin artifact có thể có **hai generations độc lập**, nhưng chúng vẫn chia sẻ host API.
+This directly demonstrates how the same plugin artifact can have **two independent generations**, while both still share the host API.
 
-### 10.6. Vì sao plugin instance B còn gọi được sau loader.close?
+### 10.6. Why Can Plugin Instance B Still Be Called After loader.close?
 
-Vì loader close **không unload class đã được JVM định nghĩa**. Đây là behavior quan trọng cần nhận thức để thiết kế lifecycle.
+Because closing a loader **does not unload classes already defined by the JVM**. This is important behavior to recognize for lifecycle design.
 
-Trong demo, B còn reference ở biến `loadedBeforeClose` nên class/instance vẫn sống; đó là **chủ đích để chứng minh giới hạn**. Production muốn unload A/B phải **ngừng chấp nhận lời gọi mới, stop instances, bỏ references**, không chỉ close URLClassLoader.
+In the demo, B still has a reference in `loadedBeforeClose` so the class/instance stays alive; that is **intentional to prove the limitation**. Production needing to unload A/B must **stop accepting new calls, stop instances, and drop references**, not just close `URLClassLoader`.
 
-### 10.7. Vì sao plugin provider phải có public constructor?
+### 10.7. Why Must the Plugin Provider Have a Public Constructor?
 
-Ở classpath service configuration, một provider phải có public no-args constructor và implements shared service. Class `GreeterPlugin` trong demo đáp ứng điều đó. `ServiceLoader` instantiates lazily, không chạy constructor ngay khi host chỉ tạo một URLClassLoader.
+In classpath service configuration, a provider must have a public no-args constructor and implement the shared service. `GreeterPlugin` in the demo meets this requirement. `ServiceLoader` instantiates lazily and does not run the constructor when the host merely creates a `URLClassLoader`.
 
-Không tự nhận mọi plugin JAR đều an toàn chỉ vì ServiceLoader tìm ra một provider đúng type: constructor/static initializer cũng là **arbitrary executable code**, phải nằm trong trust model phù hợp.
+Do not assume every plugin JAR is safe just because ServiceLoader found a provider of the right type: constructors/static initializers are also **arbitrary executable code** and must fall within a proper trust model.
 
-### 10.8. Vì sao try-with-resources chỉ cho URLClassLoader?
+### 10.8. Why Is try-with-resources Only for URLClassLoader?
 
-`URLClassLoader` có `close()`, nên host dùng TWR. `ServiceLoader` **không phải AutoCloseable**; nó giữ cache providers và cần **thả references**, không tự gọi `close()` lên ServiceLoader.
+`URLClassLoader` has `close()`, so the host uses TWR. `ServiceLoader` **is not AutoCloseable**; it retains a provider cache and requires **dropping references**, not calling `close()` on ServiceLoader.
 
-Trong bài, provider có `Greeting extends AutoCloseable` và host gọi `ga.close()`/`loadedBeforeClose.close()` riêng. Đây là hai lifecycle distinct: plugin instance stop trước, loader close giải phóng JAR handles.
+In the lesson, the provider has `Greeting extends AutoCloseable` and the host calls `ga.close()`/`loadedBeforeClose.close()` separately. These are two distinct lifecycles: the plugin instance stops first, and closing the loader releases JAR handles.
 
-### 10.9. Độ tin cậy của stdout
+### 10.9. Reliability of Stdout
 
-Chương trình dùng các invariant không phụ thuộc thời gian hoặc scheduling:
+The program uses invariants independent of timing or scheduling:
 
-- Cùng parent nghĩa cùng API class.
-- Hai defining loaders riêng tạo class identities khác nhau.
-- ServiceLoader được truyền loader tường minh.
-- TCCL được đặt rồi restore trong finally.
-- Resource và plugin instance có lifecycle rõ.
-- Việc close loader không tự hủy object đã nạp.
+- Same parent means same API class.
+- Two separate defining loaders create distinct class identities.
+- ServiceLoader is passed an explicit loader.
+- TCCL is set and then restored in finally.
+- Resources and plugin instances have clear lifecycles.
+- Closing the loader does not automatically destroy already-loaded objects.
 
-Không có việc giả định class unloading hoàn thành hoặc `System.gc()` đồng bộ với code. Demo còn **cố ý** không sử dụng API quản lý security cũ.
+There is no assumption that class unloading completed or that `System.gc()` is synchronous with the code. The demo also **intentionally** avoids using legacy security management APIs.
 
-## 11. Hot reload và nâng cấp plugin không ảnh hưởng các plugin khác
+## 11. Hot Reload and Upgrading a Plugin Without Affecting Other Plugins
 
-Để cập nhật plugin A từ v1 lên v2, cần xem mỗi bản là một **generation/session mới**.
+To update plugin A from v1 to v2, each release must be treated as a **new generation/session**.
 
-Một chiến lược an toàn:
+A safe strategy:
 
 ```text
 ACTIVE(A@v1)
        |
-       +-- tải A@v2 bằng loader mới
+       +-- load A@v2 with a new loader
        |     |
        |     +-- validate artifact, ABI, dependencies
        |     +-- create loader A2, discover, start
@@ -826,91 +826,91 @@ ACTIVE(A@v1)
        +-- drop strong references to A1
 ```
 
-Không ghi đè `plugin-a.jar` đang được loader A1 sử dụng rồi kỳ vọng JVM thay thế class definition trong loader đó. Class đã được định nghĩa không tự động biến thành implementation mới khi file nguồn thay đổi.
+Do not overwrite `plugin-a.jar` currently used by loader A1 and expect the JVM to replace class definitions in that loader. Already-defined classes do not automatically turn into the new implementation when the source file changes.
 
-### 11.1. Hot reload cần quản lý chuyển trạng thái nguyên tử
+### 11.1. Hot Reload Needs Atomic State Transition Management
 
-Nếu thread T1 vừa lấy provider A1 khỏi registry, còn host T2 đã thay routing sang A2 và bắt đầu đóng loader A1, T1 vẫn có thể sắp gọi A1. Vì vậy **chỉ thay map entry không đủ**.
+If thread T1 just fetched provider A1 from the registry while host T2 already switched routing to A2 and began closing loader A1, T1 may still be about to call A1. Hence **merely swapping a map entry is not enough**.
 
-Dùng cơ chế session **lease/in-flight counter**, reference-holding scope hoặc synchronized state gate:
+Use a session **lease/in-flight counter**, reference-holding scope, or synchronized state gate:
 
-- Caller lấy **lease** khi session còn ACTIVE.
-- Switch routing khiến caller mới chỉ lấy A2.
-- Host chờ A1 có **in-flight == 0** trước khi đóng.
-- Timeout dẫn đến policy cancel/force stop rõ, không âm thầm tiếp tục.
+- Caller acquires a **lease** while the session is ACTIVE.
+- Switching routing ensures new callers only get A2.
+- The host waits for A1 to reach **in-flight == 0** before closing.
+- Timeout leads to an explicit cancel/force-stop policy, rather than silently continuing.
 
-### 11.2. ABI versioning
+### 11.2. ABI Versioning
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Plugin khai báo hỗ trợ API host version nào?
-- Host giữ compatibility ra sao khi thêm method vào interface?
-- DTO/schema có giữ backward compatibility không?
-- Plugin có thể yêu cầu minimum Java version nào?
-- Dependency graph của plugin có trùng package với host API không?
-- Metadata/plugin ID và code signatures có được xác minh không?
+- Which host API version does the plugin declare it supports?
+- How does the host preserve compatibility when adding methods to interfaces?
+- Do DTOs/schemas preserve backward compatibility?
+- What minimum Java version might the plugin require?
+- Does the plugin's dependency graph overlap packages with the host API?
+- Are metadata/plugin IDs and code signatures verified?
 
-Một `NoSuchMethodError` hoặc `AbstractMethodError` khi nạp plugin có thể chỉ ra mismatch ABI giữa plugin và host. Không coi đó là lỗi nghiệp vụ bình thường có thể retry vô hạn.
+A `NoSuchMethodError` or `AbstractMethodError` when loading a plugin can indicate an ABI mismatch between plugin and host. Do not treat it as an ordinary business error that can be retried indefinitely.
 
-### 11.3. Không cho version mới thay đổi state chung không có protocol
+### 11.3. Do Not Let a New Version Mutate Shared State Without a Protocol
 
-Một plugin v2 có thể cần migration data riêng. Loader ownership không tạo transaction giữa plugin state v1/v2. Hãy version config/state storage, có bước migration và rollback deployment nếu không tương thích.
+A v2 plugin may need its own data migration. Loader ownership does not create transactions between v1/v2 plugin state. Version config/state storage, provide a migration step, and support deployment rollback if incompatible.
 
-Nếu đang có jobs chưa xử lý ở v1, chính sách phải quy định drain, cancel, requeue hay chuyển trạng thái. Không đóng loader v1 trong khi những jobs đó vẫn mang reference tới class/private DTO v1.
+If unprocessed v1 jobs exist, policy must dictate whether to drain, cancel, requeue, or migrate state. Do not close the v1 loader while those jobs still carry references to v1 classes/private DTOs.
 
-## 12. Class loader leaks: những điểm cần điều tra
+## 12. Class Loader Leaks: Points to Investigate
 
-Một plugin có thể đã đóng URLClassLoader mà vẫn rò bộ nhớ nếu những references còn tồn tại. Ma trận:
+A plugin may have closed its URLClassLoader and still leak memory if references persist. Matrix:
 
-| Đường giữ reference | Vì sao giữ loader | Cleanup cần làm |
+| Reference-Holding Path | Why It Pins the Loader | Required Cleanup |
 | --- | --- | --- |
-| Host map `pluginId -> instance` | Instance class định nghĩa bởi loader plugin | Xóa entry sau quiesce |
-| `ServiceLoader` cache | Cache provider instances | Thả ServiceLoader và providers cũ |
-| Event bus listener | Listener lambda/class của plugin | Unregister listener |
-| `ScheduledExecutorService` | Scheduled tasks giữ Runnable plugin | Cancel futures, shutdown/await executor |
-| Host worker TCCL | Thread giữ ClassLoader reference | Restore sau mọi plugin call |
-| `ThreadLocal` | Worker sống lâu giữ plugin object | Remove trên đúng execution context |
-| Static cache host | Class/Method/MethodHandle/annotation plugin cached | Xóa cache theo plugin generation |
-| Plugin-created thread | Stack/execution object giữ plugin classes | Signal stop, join với deadline |
-| JDBC driver registry | Driver/plugin instance có thể bị host/global registry giữ | Deregister theo provider contract/ownership |
-| Logging/metrics registry | Appenders, gauges, filters, callbacks giữ class plugin | Unregister/close |
-| Java NIO WatchService / file channels | Native/file resource còn mở | Close resources do plugin tạo |
-| Native/JNI libraries | State may be process-scoped | Cẩn trọng: có thể cần process per plugin |
+| Host map `pluginId -> instance` | Instance class defined by plugin loader | Remove entry after quiesce |
+| `ServiceLoader` cache | Caches provider instances | Drop old ServiceLoader and providers |
+| Event bus listener | Plugin's listener lambda/class | Unregister listener |
+| `ScheduledExecutorService` | Scheduled tasks hold plugin Runnable | Cancel futures, shutdown/await executor |
+| Host worker TCCL | Thread retains ClassLoader reference | Restore after every plugin call |
+| `ThreadLocal` | Long-lived worker retains plugin object | Remove on the exact execution context |
+| Host static cache | Cached plugin Class/Method/MethodHandle/annotation | Clear cache per plugin generation |
+| Plugin-created thread | Stack/execution object holds plugin classes | Signal stop, join with deadline |
+| JDBC driver registry | Driver/plugin instance may be held by host/global registry | Deregister per provider contract/ownership |
+| Logging/metrics registry | Appenders, gauges, filters, callbacks hold plugin class | Unregister/close |
+| Java NIO WatchService / file channels | Open native/file resource | Close resources created by plugin |
+| Native/JNI libraries | State may be process-scoped | Caution: may need process per plugin |
 | Reactive subscription | Captured callback/observer | Cancel/unsubscribe |
-| Loaded Class/Method reflection refs | Host giữ `Class<?>`/`Method` | Không cache ngoài session lifetime |
-| ModuleLayer/plugin provider registry | Layer/caches giữ modules và classes | Xóa session-specific refs |
+| Loaded Class/Method reflection refs | Host retains `Class<?>`/`Method` | Do not cache beyond session lifetime |
+| ModuleLayer/plugin provider registry | Layer/caches hold modules and classes | Clear session-specific refs |
 
-### 12.1. Cách kiểm thử leak đúng
+### 12.1. How to Test Leaks Properly
 
-Một test nên:
+A test should:
 
-1. Nạp plugin N lần qua N loaders/generations.
-2. Với mỗi phiên, thực hiện `start → stop → close`.
-3. Assert không còn active jobs/listeners/registrations và file handles không bị giữ.
-4. Theo dõi heap/classloader statistics **sau quiescence**, dùng profiler hoặc Java Flight Recorder/heap dump nếu cần.
-5. Không assert `System.gc()` chắc chắn chạy và unload ngay.
-6. Bảo đảm chính **test harness** không giữ plugin instance/Class/ServiceLoader strong references quá lâu.
+1. Load the plugin N times across N loaders/generations.
+2. For each session, perform `start → stop → close`.
+3. Assert no active jobs/listeners/registrations remain and no file handles are held.
+4. Monitor heap/classloader statistics **after quiescence**, using a profiler or Java Flight Recorder/heap dump if needed.
+5. Do not assert `System.gc()` definitely runs and unloads immediately.
+6. Ensure the **test harness** itself does not hold strong references to plugin instances/Classes/ServiceLoaders too long.
 
-`WeakReference<ClassLoader>` có thể dùng làm **tín hiệu hỗ trợ chẩn đoán**, nhưng không nên biến thời gian GC thành hợp đồng deterministic của production.
+`WeakReference<ClassLoader>` can serve as a **diagnostic aid**, but GC timing must not be turned into a deterministic production contract.
 
-### 12.2. Memory leak không chỉ là heap size
+### 12.2. Memory Leaks Are Not Only Heap Size
 
-Plugin thread bị kẹt còn có thể giữ network sockets, file descriptors hoặc CPU; URLClassLoader.close giải phóng một số JAR file handles **không thay thế đóng** mọi resource plugin mở. Test cần theo dõi thread count, scheduled jobs, opened files, registry size và provider references.
+A stuck plugin thread can also hold network sockets, file descriptors, or CPU; `URLClassLoader.close` releases some JAR file handles **and does not replace closing** every resource the plugin opened. Tests must monitor thread count, scheduled jobs, open files, registry size, and provider references.
 
-## 13. JPMS ModuleLayer: lựa chọn hiện đại khác với classpath loader
+## 13. JPMS ModuleLayer: A Modern Alternative to Classpath Loaders
 
-Từ **Java 9**, JPMS hỗ trợ named modules và `ModuleLayer`. Nếu plugin được triển khai như **named modules**, host có thể tạo layer riêng và tìm service providers theo module configuration.
+Since **Java 9**, JPMS supports named modules and `ModuleLayer`. If plugins are deployed as **named modules**, the host can create a separate layer and discover service providers per module configuration.
 
-API liên quan:
+Relevant APIs:
 
-- `ModuleFinder.of(paths...)` tìm module descriptors.
-- `Configuration.resolve(...)` giải graph dependency.
-- `ModuleLayer.defineModulesWithOneLoader(...)` tạo loader chung cho modules trong layer.
-- `ModuleLayer.defineModulesWithManyLoaders(...)` tạo loader riêng cho mỗi module trong layer.
-- `ServiceLoader.load(layer, ServiceType.class)` tìm providers trong một layer/ancestors.
-- `module-info.java` dùng `exports`, `requires`, `uses`, `provides ... with ...`.
+- `ModuleFinder.of(paths...)` locates module descriptors.
+- `Configuration.resolve(...)` resolves the dependency graph.
+- `ModuleLayer.defineModulesWithOneLoader(...)` creates a shared loader for modules in the layer.
+- `ModuleLayer.defineModulesWithManyLoaders(...)` creates a separate loader per module in the layer.
+- `ServiceLoader.load(layer, ServiceType.class)` discovers providers in a layer/ancestors.
+- `module-info.java` uses `exports`, `requires`, `uses`, `provides ... with ...`.
 
-Ví dụ sơ đồ module concept:
+Conceptual module diagram example:
 
 ```text
 host.api module
@@ -925,397 +925,397 @@ host runtime
     discovers providers via ModuleLayer
 ```
 
-Đây là **sơ đồ**, không phải một module-info.java hoàn chỉnh có thể biên dịch một mình.
+This is a **diagram**, not a complete compilable `module-info.java` on its own.
 
-### 13.1. Vì sao cân nhắc ModuleLayer?
+### 13.1. Why Consider ModuleLayer?
 
-- Graph dependencies được resolve theo named modules.
-- Exports/opens làm rõ module encapsulation.
-- `uses/provides` là cách khai báo service provider trong named modules.
-- Host có thể xây layer và loader topology theo các modules liên quan.
-- Có thể phù hợp với hệ thống plugin có graph/module boundaries rõ và cần hỗ trợ nhiều modules.
+- Dependency graphs are resolved by named modules.
+- Exports/opens make module encapsulation explicit.
+- `uses/provides` is the standard way to declare service providers in named modules.
+- The host can construct layers and loader topologies around involved modules.
+- Well-suited for plugin systems with clear graph/module boundaries needing multi-module support.
 
-Nhưng JPMS **không tự trở thành sandbox cho untrusted code**. Module boundaries chủ yếu về visibility/encapsulation, không thay OS process isolation hoặc authorization.
+However, JPMS **does not become a sandbox for untrusted code**. Module boundaries are primarily about visibility/encapsulation, not replacing OS process isolation or authorization.
 
-### 13.2. Không trộn công thức classpath và module path
+### 13.2. Do Not Mix Classpath and Module Path Recipes
 
-Với classpath plugin, `META-INF/services/<binaryName>` là cơ chế chuẩn. Với named module provider, service declaration chính nằm ở `module-info.java`; discovery theo `ServiceLoader.load(layer,service)` và module graph.
+For classpath plugins, `META-INF/services/<binaryName>` is standard. For named-module providers, the primary service declaration is in `module-info.java`; discovery follows `ServiceLoader.load(layer,service)` and the module graph.
 
-Tài nguyên trong named module còn chịu các quy tắc `exports/opens` và resource lookup. Không giả định mọi `ClassLoader.getResource` trong JPMS có cùng visibility với classpath JAR.
+Resources in named modules are also subject to `exports/opens` and resource lookup rules. Do not assume every `ClassLoader.getResource` in JPMS has the same visibility as a classpath JAR.
 
-### 13.3. ModuleLayer không có close() cho toàn layer
+### 13.3. ModuleLayer Has No close() for the Entire Layer
 
-`ModuleLayer` không phải `AutoCloseable` theo nghĩa một URLClassLoader của classpath. Nếu cần unload/reload, vẫn phải quản lý sessions, strong references, tasks và resource ownership. Phải tách **module graph lifetime**, loader instances và plugin instances — không tìm một phép `layer.close()` tự xử lý mọi thứ.
+`ModuleLayer` is not `AutoCloseable` in the way a classpath `URLClassLoader` is. If unloading/reloading is required, you must still manage sessions, strong references, tasks, and resource ownership. Separate **module graph lifetime**, loader instances, and plugin instances — do not look for a `layer.close()` call that handles everything automatically.
 
-## 14. Bảo mật: loader riêng không phải sandbox
+## 14. Security: A Separate Loader Is Not a Sandbox
 
-Đây là cảnh báo quan trọng về **nạp lớp an toàn**.
+This is a critical warning regarding **secure class loading**.
 
-Một `URLClassLoader` riêng chủ yếu phân tách **class namespace và visibility theo delegation**. Nó **không tự ngăn** plugin thực hiện filesystem I/O, network requests, reflection trong phạm vi được phép hay tạo threads khi code đó chạy trong JVM host.
+A separate `URLClassLoader` primarily separates **class namespaces and visibility via delegation**. It **does not by itself prevent** a plugin from performing filesystem I/O, network requests, permitted reflection, or spawning threads when running inside the host JVM.
 
-Đặc biệt, **Security Manager đã bị vô hiệu hóa vĩnh viễn từ JDK 24**; không nên thiết kế plugin sandbox mới phụ thuộc vào `SecurityManager`, policy files, `System.setSecurityManager` hoặc `AccessController.doPrivileged` theo những mẫu legacy. Không hứa plugin sẽ bị hạn chế quyền chỉ vì dùng `URLClassLoader` hay `ModuleLayer`.
+In particular, **the Security Manager has been permanently disabled since JDK 24**; do not design new plugin sandboxes depending on `SecurityManager`, policy files, `System.setSecurityManager`, or `AccessController.doPrivileged` per legacy patterns. Do not promise a plugin will be restricted in privileges merely because it uses `URLClassLoader` or `ModuleLayer`.
 
-### 14.1. Với plugin tin cậy
+### 14.1. For Trusted Plugins
 
-Nếu plugin được phát hành bởi chính nhóm phát triển hoặc nhà cung cấp đáng tin, chạy in-process có thể hợp lý:
+If a plugin is published by the development team itself or a trusted vendor, running in-process can be reasonable:
 
-- Chỉ chấp nhận artifact đã được ký/đối chiếu checksum đáng tin.
-- Có allowlist publisher, plugin ID, phiên bản API.
-- Kiểm tra dependency provenance, SBOM và vulnerability policies.
-- Chỉ cấp capability host cần thiết.
-- Quản lý lifecycle, timeouts và resource budgets.
-- Có rollback plugin version và audit trail.
+- Accept only artifacts signed/verified against trusted checksums.
+- Maintain an allowlist of publishers, plugin IDs, and API versions.
+- Inspect dependency provenance, SBOMs, and vulnerability policies.
+- Grant only necessary host capabilities.
+- Manage lifecycles, timeouts, and resource budgets.
+- Maintain plugin version rollback and audit trails.
 
-Những biện pháp này **giảm rủi ro** chứ không biến plugin thành sandbox hoàn toàn.
+These measures **reduce risk** rather than turning the plugin into a complete sandbox.
 
-### 14.2. Với plugin chưa tin cậy
+### 14.2. For Untrusted Plugins
 
-Nếu người dùng bất kỳ có thể tải code JVM lên và host cần chống file/network access hoặc memory/CPU abuse, **không chạy trực tiếp trong host JVM chỉ dựa vào ClassLoader**.
+If arbitrary users can upload JVM code and the host must prevent file/network access or memory/CPU abuse, **do not run directly inside the host JVM relying solely on ClassLoader**.
 
-Thay vào đó cân nhắc:
+Instead consider:
 
-- **Process riêng** cho plugin với account/permissions tối thiểu.
-- Container/OS sandbox có filesystem/network/resource isolation phù hợp.
-- IPC/API contract rõ (gRPC/HTTP/queues), validate input và output.
-- CPU/memory/time limits, cancellation và kill process policy.
-- Secrets không xuất hiện trong process của plugin nếu không cần.
-- Theo dõi crash isolation; plugin process chết không kéo host JVM chết.
+- A **separate process** for the plugin with a least-privilege account/permissions.
+- Container/OS sandboxing with proper filesystem/network/resource isolation.
+- Explicit IPC/API contracts (gRPC/HTTP/queues), validating inputs and outputs.
+- CPU/memory/time limits, cancellation, and process kill policies.
+- Keeping secrets out of the plugin process when unnecessary.
+- Crash isolation monitoring; a crashing plugin process should not bring down the host JVM.
 
-Một plugin có thể khiến JVM chết qua `System.exit`/native code hoặc chiếm resources; tách process là một biên giới mạnh hơn so với child class loader.
+A plugin can kill the JVM via `System.exit`/native code or exhaust resources; process separation is a stronger boundary than a child class loader.
 
-### 14.3. Artifact validation xảy ra trước class initialization
+### 14.3. Artifact Validation Happens Before Class Initialization
 
-`Class.forName(name,true,loader)` có thể kích hoạt class initialization. `ServiceLoader` có thể chạy provider constructor khi iterate. Do đó **validate artifact/trust/API metadata trước khi kích hoạt code**; đừng xem tìm thấy tên class là một bước hoàn toàn không có side effects.
+`Class.forName(name,true,loader)` can trigger class initialization. `ServiceLoader` can run provider constructors while iterating. Hence **validate artifact/trust/API metadata before activating code**; do not treat finding a class name as a completely side-effect-free step.
 
-Trong demo, `Class.forName(..., true, a)` cố ý initialize provider, nhưng demo chỉ dùng nguồn plugin tự tạo và chạy trong thư mục tạm do host kiểm soát. Không biến mã này thành công cụ nạp plugin không tin cậy trực tiếp.
+In the demo, `Class.forName(..., true, a)` intentionally initializes the provider, yet the demo only uses self-generated plugin sources and runs inside a host-controlled temporary directory. Do not turn this code directly into a loader for untrusted plugins.
 
-## 15. Testing plan cho một plugin manager production
+## 15. Testing Plan for a Production Plugin Manager
 
-| Nhóm kiểm thử | Thiết lập | Assertion |
+| Test Group | Setup | Assertion |
 | --- | --- | --- |
-| API identity | Một shared API, hai plugin loaders | `child.loadClass(API)==API.class` |
-| Implementation identity | Hai loaders cùng nạp một binary name | `ClassA != ClassB` |
-| Sibling isolation | Plugin A/B classes ở roots riêng | B không tự resolve private class A |
-| Provider discovery | `META-INF/services` hợp lệ | `ServiceLoader.load(API,loaderA)` thấy provider A |
-| Malformed service file | Sai provider name/constructor | `ServiceConfigurationError` và cleanup |
-| Resource lookup | Resource riêng của A | A đọc đúng resource, B không lấy nhầm nếu policy cần isolation |
-| TCCL restore | Scoped invocation bị lỗi hoặc thành công | Worker TCCL trở về giá trị trước |
-| Thread pool reuse | Chạy A rồi B trên một worker | B không còn context loader A |
-| Close lifecycle | Stop rồi loader close | Không nhận new work, files/streams giải phóng |
-| Already-loaded code | Giữ instance sau loader close | Có thể chạy; không xem close là stop |
-| Hot reload | Nạp v1 và v2 bằng loaders khác nhau | Traffic switch, in-flight drained, version đúng |
-| Shared dependencies | API/DTO parent-owned | Không ClassCast/LinkageError do duplicate ABI |
-| Conflicting private libs | A/B cần versions khác | Thiết kế class lookup không vô tình dùng một version |
-| Cache cleanup | Listener, service cache, method handle registry | Không còn references tới generation cũ |
-| Module compatibility | Named modules + ModuleLayer | Dependency graph exports/uses/provides đúng |
-| Trust boundary | Plugin artifact không tin cậy | Process isolation hoặc policy phù hợp, không ClassLoader sandbox |
-| Java version mismatch | Plugin compile JDK mới hơn runtime | Báo `UnsupportedClassVersionError` rõ, không retry |
-| Permission/code errors | Plugin static initializer/constructor ném | Không publish plugin ACTIVE |
-| Concurrent unload | Invocation đang chạy | Quiesce + lease/deadline trước close |
-| Runtime metrics | Nạp và stop nhiều lần | Thread/job/registration counts quay về baseline |
+| API identity | One shared API, two plugin loaders | `child.loadClass(API)==API.class` |
+| Implementation identity | Two loaders loading the same binary name | `ClassA != ClassB` |
+| Sibling isolation | Plugin A/B classes in separate roots | B cannot resolve A's private classes directly |
+| Provider discovery | Valid `META-INF/services` | `ServiceLoader.load(API,loaderA)` finds provider A |
+| Malformed service file | Wrong provider name/constructor | `ServiceConfigurationError` and cleanup |
+| Resource lookup | A's own resource | A reads right resource; B does not get it if policy needs isolation |
+| TCCL restore | Scoped invocation fails or succeeds | Worker TCCL returns to previous value |
+| Thread pool reuse | Run A then B on one worker | B no longer has loader A as context |
+| Close lifecycle | Stop then loader close | Accepts no new work, files/streams released |
+| Already-loaded code | Keep instance after loader close | Can run; do not treat close as stop |
+| Hot reload | Load v1 and v2 with different loaders | Traffic switches, in-flight drained, version correct |
+| Shared dependencies | Parent-owned API/DTO | No ClassCast/LinkageError from duplicate ABI |
+| Conflicting private libs | A/B need different versions | Class lookup design does not accidentally use one version |
+| Cache cleanup | Listener, service cache, method handle registry | No references remaining to old generation |
+| Module compatibility | Named modules + ModuleLayer | Dependency graph exports/uses/provides correct |
+| Trust boundary | Untrusted plugin artifact | Process isolation or proper policy, not ClassLoader sandbox |
+| Java version mismatch | Plugin compiled for newer JDK than runtime | Clear `UnsupportedClassVersionError`, no retry |
+| Permission/code errors | Plugin static initializer/constructor throws | Do not publish plugin as ACTIVE |
+| Concurrent unload | Invocation running | Quiesce + lease/deadline before close |
+| Runtime metrics | Load and stop multiple times | Thread/job/registration counts return to baseline |
 
-### 15.1. Unit test và integration test khác nhau
+### 15.1. Unit Tests and Integration Tests Differ
 
-**Unit test** có thể dùng một `URLClassLoader` chứa class files nhỏ và test `Class` identity, SPI providers, TCCL, state machine.
+**Unit tests** can use a `URLClassLoader` containing small class files to test `Class` identity, SPI providers, TCCL, and the state machine.
 
-**Integration test** phải dùng plugin JAR thật trong môi trường giống production với:
+**Integration tests** must use real plugin JARs in a production-like environment with:
 
-- Dependencies và Class-Path manifest thực tế.
-- Mở/đóng file JAR trên Windows/Linux.
-- Logging framework, scheduled jobs, JDBC drivers nếu plugin dùng.
+- Real dependencies and `Class-Path` manifests.
+- Opening/closing JAR files on Windows/Linux.
+- Logging frameworks, scheduled jobs, and JDBC drivers if plugins use them.
 - Runtime module access/JDK versions.
-- Concurrency giữa load/unload và traffic.
-- Memory profiling sau nhiều generations.
-- Phân loại errors cho vận hành: `ClassNotFoundException`, `NoClassDefFoundError`, `ServiceConfigurationError`, `LinkageError`, `UnsupportedClassVersionError`, `IllegalAccessError`, `ExceptionInInitializerError`.
+- Concurrency between load/unload and traffic.
+- Memory profiling across multiple generations.
+- Operational error classification: `ClassNotFoundException`, `NoClassDefFoundError`, `ServiceConfigurationError`, `LinkageError`, `UnsupportedClassVersionError`, `IllegalAccessError`, `ExceptionInInitializerError`.
 
-Không cố viết một unit test luôn PASS rồi kết luận mọi dependency version có thể isolate đúng; lỗi integration classpath/module graph cần được test riêng.
+Do not write a unit test that always PASSes and conclude every dependency version can be isolated properly; classpath/module graph integration bugs must be tested separately.
 
-### 15.2. Những assertion nên tránh
+### 15.2. Assertions to Avoid
 
-- “Sau `close()`, mọi instance đã nạp phải ném lỗi.” **Sai.**
-- “Sau `System.gc()`, class loader chắc chắn biến mất ngay.” **Sai.**
-- “Hai class cùng binary name thì cast được.” **Sai nếu defining loaders khác nhau.**
-- “Một ServiceLoader reload đủ để hot swap code đã nạp.” **Sai.**
-- “Một ClassLoader riêng ngăn plugin truy cập dữ liệu nhạy cảm.” **Không phải sandbox.**
-- “TCCL là thuộc tính của request nên tự restore.” **Sai; đây là state của thread.**
-- “`ClassLoader.close` luôn được gọi tự động khi provider.close.” **Không có quan hệ đó.**
-- “Parent-first đảm bảo mọi private dependency plugin độc lập.” **Không khi parent đã định nghĩa cùng binary name.**
-- “Named module luôn unload cùng ModuleLayer object.” **Không có cam kết như vậy.**
+- “After `close()`, every already-loaded instance must throw.” **False.**
+- “After `System.gc()`, the class loader definitely disappears immediately.” **False.**
+- “Two classes with the same binary name can be cast.” **False if defining loaders differ.**
+- “A `ServiceLoader.reload()` suffices to hot swap loaded code.” **False.**
+- “A separate ClassLoader prevents a plugin from accessing sensitive data.” **Not a sandbox.**
+- “TCCL is a request property so it auto-restores.” **False; it is thread state.**
+- “`ClassLoader.close` is always called automatically upon provider.close.” **No such relationship exists.**
+- “Parent-first guarantees all plugin private dependencies are independent.” **Not when the parent has already defined the same binary name.**
+- “Named modules always unload alongside the ModuleLayer object.” **No such commitment exists.**
 
-## 16. Các lỗi thường gặp và cách sửa
+## 16. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa host API vào cả host và child-first plugin | Duplicate class identity, `ClassCastException` | Shared API parent-owned |
-| Một loader toàn cục nạp tất cả plugins | Dependency collisions, khó unload riêng | Một loader/session hoặc layer theo nhu cầu |
-| Mỗi provider một loader dù cùng plugin cần share state | Class identity và static state bị tách không mong muốn | Dùng một plugin generation loader hợp lý |
-| Xem `URLClassLoader.close` là unload tức thời | Threads/classes vẫn hoạt động | Lifecycle stop + drop refs |
-| Để plugin tự đóng parent loader | Hỏng host và plugins khác | Host sở hữu loader lifetime |
-| Không gọi plugin.stop khi đóng loader | Tasks/callbacks tiếp tục chạy | Quiesce và stop trước close |
-| Quên unregister event listener | Host registry giữ plugin class | Unregister bằng token/handle |
-| Quên restore TCCL | Plugin loader bị giữ bởi thread pool | try/finally quanh invocation |
-| Dùng `ServiceLoader.load(S)` trên worker bất kỳ | Discovery phụ thuộc TCCL ngẫu nhiên | `load(S,explicitLoader)` khi biết loader |
-| Dùng ServiceLoader như thread-safe registry | Races/caches bất ngờ | Chỉ dùng theo contract và bảo vệ concurrency |
-| Tưởng `ServiceLoader.reload` đóng providers | Provider/loader refs còn sống | Stop/close/drop refs riêng |
-| Đưa plugin type vào global cache host | Class loader memory leak | Cache per-generation và cleanup |
-| Giữ static singleton ở parent trỏ plugin | Loader cũ không collectible | Release references |
-| Chọn parent null để sandbox | Không bảo đảm API visibility/security | Chọn parent API + process security |
-| Dùng child-first không giới hạn | Duplicate API/JDK libs, linkage errors | Parent-first với allowlist rõ |
-| Không kiểm soát plugin ID/version | Hot reload dùng nhầm generation | Session key gắn version/generation |
-| Đóng loader khi thread khác đang load | Undefined load result | Quiesce + in-flight wait |
-| Chỉ đo heap, không đo threads/files | Leak ngoài heap | Track all resources |
-| `System.gc` trong test bắt buộc | Test flaky, noncontractual | Leak profiling, resource invariants |
-| Chạy arbitrary plugin trong JVM và tin loader cách ly | Security exposure | Process/container sandbox |
-| Dùng SecurityManager làm sandbox mới | API bị vô hiệu hóa JDK 24+ | OS/process isolation |
-| Thả loader nhưng giữ ServiceLoader providers | Provider cache vẫn giữ refs | Clear registries/strong refs |
-| Nạp plugin từ URL không kiểm tra | Supply-chain/network risk | Validate artifact/signature/hash |
-| Nhầm module encapsulation với sandbox | Không giới hạn mọi I/O/quyền process | Authorization và OS isolation |
-| Dùng private classes plugin trong DTO host | ABI coupling, reload khó | Shared DTO hoặc neutral serialization |
-| Không test hai phiên bản cùng lúc | Version collisions không được phát hiện | Multi-generation tests |
-| Không rollback khi ServiceLoader lỗi | Half-loaded session | Fail-load cleanup |
-| Không hủy futures khi stop | Callback giữ loader | Cancel/drain futures |
-| Không giới hạn plugin constructor/start | Load hang, startup blocked | Timeouts/policy; untrusted needs process isolation |
+| Putting host API in both host and child-first plugin | Duplicate class identity, `ClassCastException` | Parent-owned shared API |
+| One global loader loading all plugins | Dependency collisions, hard to unload individually | One loader/session or layer per need |
+| One loader per provider when same plugin must share state | Unwanted split of class identity and static state | Use a sensible plugin generation loader |
+| Treating `URLClassLoader.close` as instant unload | Threads/classes remain active | Lifecycle stop + drop refs |
+| Letting plugin close parent loader | Breaks host and other plugins | Host owns loader lifetime |
+| Not calling plugin.stop when closing loader | Tasks/callbacks keep running | Quiesce and stop before close |
+| Forgetting to unregister event listener | Host registry pins plugin class | Unregister via token/handle |
+| Forgetting to restore TCCL | Plugin loader retained by thread pool | try/finally around invocation |
+| Calling `ServiceLoader.load(S)` on arbitrary worker | Discovery depends on random TCCL | `load(S,explicitLoader)` when loader is known |
+| Using ServiceLoader as a thread-safe registry | Races/unexpected caches | Use per contract and guard concurrency |
+| Thinking `ServiceLoader.reload` closes providers | Provider/loader refs stay alive | Stop/close/drop refs separately |
+| Putting plugin types in host global cache | Class loader memory leak | Per-generation cache and cleanup |
+| Keeping static singleton in parent pointing to plugin | Old loader not collectible | Release references |
+| Choosing null parent for sandbox | Fails to guarantee API visibility/security | Choose API parent + process security |
+| Unbounded child-first | Duplicate API/JDK libs, linkage errors | Parent-first with explicit allowlist |
+| Not tracking plugin ID/version | Hot reload uses wrong generation | Session key tied to version/generation |
+| Closing loader while another thread loads | Undefined load result | Quiesce + in-flight wait |
+| Measuring only heap, not threads/files | Non-heap leaks | Track all resources |
+| Requiring `System.gc` in tests | Flaky, non-contractual tests | Leak profiling, resource invariants |
+| Running arbitrary plugin in JVM trusting loader isolation | Security exposure | Process/container sandbox |
+| Using SecurityManager as a new sandbox | API disabled in JDK 24+ | OS/process isolation |
+| Dropping loader while retaining ServiceLoader providers | Provider cache still holds refs | Clear registries/strong refs |
+| Loading plugin from unchecked URL | Supply-chain/network risk | Validate artifact/signature/hash |
+| Confusing module encapsulation with a sandbox | Does not restrict all I/O/process privileges | Authorization and OS isolation |
+| Using plugin private classes in host DTOs | ABI coupling, hard to reload | Shared DTO or neutral serialization |
+| Not testing two versions concurrently | Undetected version collisions | Multi-generation tests |
+| Not rolling back on ServiceLoader error | Half-loaded session | Fail-load cleanup |
+| Not cancelling futures on stop | Callbacks retain loader | Cancel/drain futures |
+| Not bounding plugin constructor/start | Load hangs, startup blocked | Timeouts/policy; untrusted needs process isolation |
 
-## 17. Bài tập tự luyện có đáp án
+## 17. Self-Practice Exercises with Answers
 
-### Bài 1 — Ai sở hữu Plugin API?
+### Exercise 1 — Who Owns the Plugin API?
 
-Một plugin implements `app.api.Plugin`. Interface này nên được nạp bởi host loader hay loader của từng plugin?
+A plugin implements `app.api.Plugin`. Should this interface be loaded by the host loader or each plugin's loader?
 
-**Đáp án:** Nên là **host/shared API loader**. Nếu mỗi plugin tự định nghĩa bản copy API, host và plugin có thể có hai class identities khác nhau.
+**Answer:** It should be the **host/shared API loader**. If each plugin defines its own copy of the API, host and plugin can end up with two different class identities.
 
-### Bài 2 — Class identity
+### Exercise 2 — Class Identity
 
-Hai loader A và B đều nạp `plugins.X` từ cùng file JAR. `A.loadClass("plugins.X")==B.loadClass("plugins.X")` có nhất thiết true?
+Two loaders A and B both load `plugins.X` from the same JAR file. Is `A.loadClass("plugins.X")==B.loadClass("plugins.X")` necessarily true?
 
-**Đáp án:** Không. Nếu A và B tự định nghĩa class đó, chúng là các `Class<?>` khác nhau dù binary name giống nhau.
+**Answer:** No. If A and B both define that class themselves, they are distinct `Class<?>` objects despite having the same binary name.
 
-### Bài 3 — Cùng API
+### Exercise 3 — Same API
 
-Vì sao instance từ loader A và B vẫn có thể cast thành `app.api.Plugin` của host?
+Why can instances from loaders A and B still be cast to the host's `app.api.Plugin`?
 
-**Đáp án:** Vì cả hai loader **delegate host API** về cùng parent `Class<?>`, nên cùng implements đúng runtime interface identity.
+**Answer:** Because both loaders **delegate the host API** to the same parent `Class<?>`, so both implement the exact same runtime interface identity.
 
-### Bài 4 — Parent-first
+### Exercise 4 — Parent-First
 
-Với `new URLClassLoader(urls,hostLoader)`, khi parent đã có class cần nạp, class nào được ưu tiên?
+With `new URLClassLoader(urls,hostLoader)`, when the parent already has the requested class, which class takes precedence?
 
-**Đáp án:** Parent-first theo mặc định. Child chỉ tự tìm khi parent không giải quyết được request.
+**Answer:** Parent-first by default. The child only searches itself when the parent cannot resolve the request.
 
-### Bài 5 — Parent null
+### Exercise 5 — Null Parent
 
-`URLClassLoader(urls,null)` có phải sandbox giới hạn I/O an toàn không?
+Is `URLClassLoader(urls,null)` a safe I/O-restricting sandbox?
 
-**Đáp án:** Không. Nó thay topology delegation và có thể làm mất visibility của platform/host API, không tạo OS security boundary.
+**Answer:** No. It changes the delegation topology and can lose visibility of platform/host APIs, without creating an OS security boundary.
 
-### Bài 6 — Private dependencies
+### Exercise 6 — Private Dependencies
 
-Plugin A và B cần hai phiên bản khác nhau của cùng dependency. Dùng một loader chung cho cả hai có tốt không?
+Plugins A and B need two different versions of the same dependency. Is sharing one loader for both a good idea?
 
-**Đáp án:** Thường không. Dùng generation-scoped loaders và kiểm soát dependency lookup, hoặc module/classpath design phù hợp.
+**Answer:** Usually not. Use generation-scoped loaders and control dependency lookup, or an appropriate module/classpath design.
 
-### Bài 7 — Child-first
+### Exercise 7 — Child-First
 
-Vì sao không nên child-first mọi package?
+Why should you not use child-first for all packages?
 
-**Đáp án:** Plugin có thể định nghĩa duplicate shared API và dependencies của host, gây incompatible class identities và linkage errors. Parent-first cho host API, child-first có chọn lọc khi thật cần.
+**Answer:** A plugin can define duplicate shared APIs and host dependencies, causing incompatible class identities and linkage errors. Parent-first for host APIs, selective child-first only when genuinely needed.
 
-### Bài 8 — ServiceLoader
+### Exercise 8 — ServiceLoader
 
-Host có plugin loader A. Nên dùng `ServiceLoader.load(Api.class,A)` hay overload không loader nếu cần discovery chắc chắn từ A?
+The host has plugin loader A. Should it use `ServiceLoader.load(Api.class,A)` or the no-loader overload if discovery specifically from A is desired?
 
-**Đáp án:** Ưu tiên overload truyền **explicit loader**. Overload một tham số dùng TCCL của thread đang chạy.
+**Answer:** Prefer the overload passing an **explicit loader**. The single-argument overload uses the running thread's TCCL.
 
-### Bài 9 — Service file
+### Exercise 9 — Service File
 
-Với nested interface `com.example.Host$Plugin`, tên resource SPI trên classpath phải theo canonical name hay binary name?
+For nested interface `com.example.Host$Plugin`, should the SPI resource name on the classpath use the canonical name or the binary name?
 
-**Đáp án:** Binary name: `META-INF/services/com.example.Host$Plugin`.
+**Answer:** Binary name: `META-INF/services/com.example.Host$Plugin`.
 
-### Bài 10 — reload
+### Exercise 10 — reload
 
-Gọi `ServiceLoader.reload()` có unload classes/đóng instance/URLClassLoader cũ không?
+Does calling `ServiceLoader.reload()` unload classes or close old instances/`URLClassLoader`s?
 
-**Đáp án:** Không. Nó xóa provider cache của ServiceLoader, không làm lifecycle cleanup.
+**Answer:** No. It clears the ServiceLoader's provider cache; it does not perform lifecycle cleanup.
 
-### Bài 11 — TCCL
+### Exercise 11 — TCCL
 
-Vì sao phải restore TCCL trong `finally`?
+Why must TCCL be restored in `finally`?
 
-**Đáp án:** Worker threads được tái sử dụng; nếu không restore, task khác có thể dùng provider/loader sai và giữ plugin loader cũ sống lâu.
+**Answer:** Worker threads are reused; if not restored, another task could use the wrong provider/loader and keep the old plugin loader alive.
 
-### Bài 12 — Plugin threads
+### Exercise 12 — Plugin Threads
 
-Một plugin tạo executor và không shutdown khi stop. Hậu quả?
+A plugin creates an executor and does not shut it down on stop. What is the consequence?
 
-**Đáp án:** Threads/tasks có thể tiếp tục chạy, giữ references tới plugin classes/loader và tiêu thụ resources. Plugin owner phải shutdown/cancel/await theo deadline.
+**Answer:** Threads/tasks can continue running, holding references to plugin classes/loader and consuming resources. The plugin owner must shutdown/cancel/await with a deadline.
 
-### Bài 13 — Loader close
+### Exercise 13 — Loader Close
 
-`URLClassLoader.close()` có tự ngăn các method của class đã loaded tiếp tục chạy không?
+Does `URLClassLoader.close()` automatically stop methods of already-loaded classes from continuing to run?
 
-**Đáp án:** Không. Class/instance đã nạp vẫn có thể dùng được.
+**Answer:** No. Already-loaded classes/instances can still be used.
 
-### Bài 14 — GC
+### Exercise 14 — GC
 
-Host đóng loader và gọi `System.gc()`. Có bảo đảm class đã unloaded?
+The host closes the loader and calls `System.gc()`. Is the class guaranteed to be unloaded?
 
-**Đáp án:** Không. Cần hết reachable references và GC class unloading phụ thuộc runtime; không có guarantee synchronous.
+**Answer:** No. Reachable references must be gone and GC class unloading depends on the runtime; there is no synchronous guarantee.
 
-### Bài 15 — Resource stream
+### Exercise 15 — Resource Stream
 
-Plugin loader mở resource từ JAR. Ai nên đảm bảo stream đã đọc xong được close?
+A plugin loader opens a resource from a JAR. Who should ensure the read stream is closed?
 
-**Đáp án:** Code mở stream phải dùng TWR/close đúng scope. Host còn phải đóng loader khi plugin session kết thúc.
+**Answer:** The code opening the stream must use TWR/close in the right scope. The host must also close the loader when the plugin session ends.
 
-### Bài 16 — Event bus
+### Exercise 16 — Event Bus
 
-Plugin A đăng ký listener lên host bus, sau đó host đóng loader A nhưng không unregister listener. Điều gì xảy ra?
+Plugin A registers a listener on the host bus; later the host closes loader A without unregistering the listener. What happens?
 
-**Đáp án:** Registry còn giữ listener/object class của A, có thể leak loader và tiếp tục gọi plugin đã disable. Cần unregister.
+**Answer:** The registry still holds A's listener/class object, which can leak the loader and continue invoking the disabled plugin. It must be unregistered.
 
-### Bài 17 — MethodHandle cache
+### Exercise 17 — MethodHandle Cache
 
-Host cache `MethodHandle` tới một plugin method ở static field. Có thể làm loader cũ không collectible không?
+The host caches a `MethodHandle` to a plugin method in a static field. Can it prevent the old loader from being collectible?
 
-**Đáp án:** Có. MethodHandle có thể giữ target classes/objects. Cần cache per-generation và xóa khi session ngừng.
+**Answer:** Yes. MethodHandles can retain target classes/objects. Cache per generation and clear when the session stops.
 
-### Bài 18 — Reload
+### Exercise 18 — Reload
 
-Host vừa thay routing A@v1 sang A@v2. Được close A@v1 ngay dù có invocation đang chạy không?
+The host just switched routing from A@v1 to A@v2. Can A@v1 be closed immediately while an invocation is still running?
 
-**Đáp án:** Không an toàn. Cần in-flight tracking/lease, quiesce, stop rồi close theo protocol.
+**Answer:** Not safe. In-flight tracking/leases, quiesce, stop, then close per protocol are required.
 
-### Bài 19 — ServiceLoader errors
+### Exercise 19 — ServiceLoader Errors
 
-Provider class không implements shared API hoặc constructor ném lỗi. Cơ chế discovery có thể phát sinh lỗi gì?
+A provider class does not implement the shared API or its constructor throws an error. What error can discovery throw?
 
-**Đáp án:** `ServiceConfigurationError`. Loader session phải đánh dấu FAILED và cleanup.
+**Answer:** `ServiceConfigurationError`. The loader session must be marked FAILED and cleaned up.
 
-### Bài 20 — Security
+### Exercise 20 — Security
 
-Nếu plugin là code do người dùng bất kỳ upload, chỉ dùng loader riêng có đủ để ngăn file/network access không?
+If a plugin is code uploaded by an arbitrary user, is using a separate loader enough to block file/network access?
 
-**Đáp án:** Không. Phải thiết kế process/OS/container isolation và giới hạn capabilities.
+**Answer:** No. Process/OS/container isolation and capability restrictions must be designed.
 
-### Bài 21 — JDK hiện đại
+### Exercise 21 — Modern JDK
 
-Có nên thiết kế sandbox plugin mới dựa trên `SecurityManager` cho JDK 24+ không?
+Should a new plugin sandbox be designed around `SecurityManager` for JDK 24+?
 
-**Đáp án:** Không. Nó đã bị vô hiệu hóa vĩnh viễn. Cần cơ chế cách ly ngoài JVM.
+**Answer:** No. It has been permanently disabled. Isolation outside the JVM is needed.
 
-### Bài 22 — ModuleLayer
+### Exercise 22 — ModuleLayer
 
-`ModuleLayer` có thể dùng trong plugin system từ phiên bản Java nào?
+Since which Java version can `ModuleLayer` be used in plugin systems?
 
-**Đáp án:** Java 9+; dùng module graph, `ModuleFinder`, `Configuration`, `ServiceLoader.load(layer,service)` tùy kiến trúc.
+**Answer:** Java 9+; using module graphs, `ModuleFinder`, `Configuration`, and `ServiceLoader.load(layer,service)` depending on architecture.
 
-### Bài 23 — Named module provider
+### Exercise 23 — Named Module Provider
 
-Service provider của named module nên khai báo bằng gì?
+How should a service provider of a named module be declared?
 
-**Đáp án:** `provides ... with ...` trong `module-info.java`, và consumer thường có `uses ...`. Không đơn giản áp dụng nguyên classpath discovery trong mọi tình huống.
+**Answer:** `provides ... with ...` in `module-info.java`, and the consumer typically has `uses ...`. Classpath discovery cannot simply be applied directly in all scenarios.
 
-### Bài 24 — Ownership của Connection
+### Exercise 24 — Connection Ownership
 
-Plugin mượn connection từ host-owned pool. Plugin có được shutdown cả pool khi stop không?
+A plugin borrows a connection from a host-owned pool. Can the plugin shut down the whole pool on stop?
 
-**Đáp án:** Không. Nó phải trả/đóng **logical connection nó mượn** theo contract, không đóng tài nguyên quản lý chung do host sở hữu.
+**Answer:** No. It must return/close **the logical connection it borrowed** per contract, not close shared resources owned by the host.
 
-### Bài 25 — API DTO
+### Exercise 25 — API DTO
 
-Vì sao không trả thẳng `plugins.PrivateCustomer` ra host API?
+Why should `plugins.PrivateCustomer` not be returned directly across the host API?
 
-**Đáp án:** Host sẽ phụ thuộc vào type do plugin loader định nghĩa, làm reload/ABI khó và giữ loader. Chuyển qua shared DTO/neutral representation.
+**Answer:** The host becomes coupled to a type defined by the plugin loader, complicating reload/ABI and pinning the loader. Convert through a shared DTO/neutral representation.
 
-### Bài 26 — TCCL và async
+### Exercise 26 — TCCL and Async
 
-Host đặt TCCL trong thread submit rồi submit runnable vào pool. Có bảo đảm task trên worker tự có TCCL đúng không?
+The host sets TCCL on the submitting thread and submits a runnable to a pool. Is the task on the worker guaranteed to have the right TCCL?
 
-**Đáp án:** Không. Worker có TCCL riêng; nếu cần đặt context, wrap execution trên worker và restore trong finally.
+**Answer:** No. The worker has its own TCCL; if context must be set, wrap execution on the worker and restore in finally.
 
-### Bài 27 — ServiceLoader cache
+### Exercise 27 — ServiceLoader Cache
 
-Host giữ `ServiceLoader` instance ở static field sau khi unload plugin. Có ảnh hưởng gì?
+The host keeps a `ServiceLoader` instance in a static field after unloading a plugin. What is the impact?
 
-**Đáp án:** Cache có thể giữ providers và class loader references; phải quản lý lifetime của ServiceLoader theo session.
+**Answer:** The cache can retain providers and class loader references; the ServiceLoader's lifetime must be managed per session.
 
-### Bài 28 — Duplicate dependency class
+### Exercise 28 — Duplicate Dependency Class
 
-Parent loader đã có `lib.Json` v1, plugin có `lib.Json` v2. Với parent-first, plugin dùng bản nào nếu parent resolve được `lib.Json`?
+The parent loader already has `lib.Json` v1, and the plugin has `lib.Json` v2. With parent-first, which copy does the plugin use if the parent can resolve `lib.Json`?
 
-**Đáp án:** Bản parent. Nếu plugin cần v2, phải điều chỉnh topology/namespace theo thiết kế, không tự tin rằng URLClassLoader đã isolate mọi dependency.
+**Answer:** The parent's copy. If the plugin needs v2, topology/namespaces must be adjusted by design rather than assuming URLClassLoader isolates every dependency.
 
-### Bài 29 — Load failure cleanup
+### Exercise 29 — Load Failure Cleanup
 
-`ServiceLoader` ném lỗi trong LOADING sau khi một resource mở thành công. Có nên công bố plugin ACTIVE rồi hy vọng lỗi biến mất?
+`ServiceLoader` throws during LOADING after a resource was successfully opened. Should the plugin be published ACTIVE hoping the error goes away?
 
-**Đáp án:** Không. Đưa vào trạng thái FAILED, đóng tài nguyên/loader đã tạo và báo lỗi rõ.
+**Answer:** No. Transition to FAILED, close created resources/loaders, and report the error clearly.
 
-### Bài 30 — Tên class để debug
+### Exercise 30 — Class Name for Debugging
 
-Chỉ log `type.getName()` có đủ để phân biệt hai class cùng tên dưới A và B không?
+Is logging only `type.getName()` enough to distinguish two classes with the same name under A and B?
 
-**Đáp án:** Không. Log defining `ClassLoader`, origin/generation/plugin ID và class identity.
+**Answer:** No. Log defining `ClassLoader`, origin/generation/plugin ID, and class identity.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Đã xác định **host** là owner của plugin manager và loader lifecycle.
-- [ ] Đã tách rõ shared API/SPI thành artifact/module do host quản trị.
-- [ ] Các kiểu DTO/exception/event qua biên giới thuộc shared contract.
-- [ ] Không đóng gói bản copy host API trong plugin-private loader.
-- [ ] Đã có plugin ID, version và generation/session identity.
-- [ ] Quyết định một loader/layer cho đơn vị plugin thích hợp.
-- [ ] Mặc định parent-first cho host API, tránh child-first toàn cục.
-- [ ] Có chính sách dependency versions/collision và test nhiều plugins.
-- [ ] Hiểu class identity gồm binary name **và defining loader**.
-- [ ] Không nhầm requesting loader với defining loader.
-- [ ] Dùng `ServiceLoader.load(service, explicitLoader)` khi biết scope.
-- [ ] Nếu dùng SPI classpath, tạo `META-INF/services/<binaryName>` UTF-8 đúng.
-- [ ] Không dựa vào `ServiceLoader.reload` như lifecycle stop/unload.
-- [ ] Không dùng một ServiceLoader instance đa thread không đồng bộ.
-- [ ] Quản lý discovery error `ServiceConfigurationError`, rollback LOADING.
-- [ ] TCCL được đặt theo scope và **restore trong finally**.
-- [ ] Async callback/worker có wrapper context và lease nếu cần.
-- [ ] Plugin stop chặn jobs mới, drain/cancel in-flight với deadline.
-- [ ] Gọi plugin `stop/close` trước khi host đóng loader.
-- [ ] Unregister listeners, callbacks, metrics, subscriptions và caches.
-- [ ] Shutdown executors/threads đúng quyền sở hữu.
-- [ ] Cleanup ThreadLocal và các reference giữ class/plugin instance.
-- [ ] Host đóng `URLClassLoader` sau khi quiesce.
-- [ ] Không xem `close` là class unloading/GC bảo đảm.
-- [ ] Không đợi `System.gc()` như synchronization mechanism.
-- [ ] Chỉ công bố session CLOSED khi lifecycle/cleanup đã được kiểm chứng.
-- [ ] Thiết kế hot reload bằng **new generation loader**, không ghi đè bytecode đã nạp.
-- [ ] Không trộn private plugin types với global host caches.
-- [ ] Có API version compatibility check và metadata/provenance.
-- [ ] Nếu dùng JPMS, phân biệt classpath ServiceLoader với named module providers.
-- [ ] Không coi ClassLoader/ModuleLayer là sandbox bảo mật.
-- [ ] Không dùng SecurityManager làm giải pháp sandbox JDK 24+.
-- [ ] Với plugin chưa tin cậy, có OS/process/container isolation.
-- [ ] Giới hạn quyền và capabilities plugin nhận từ host.
-- [ ] Test class identity, ServiceLoader, TCCL, stop, close và reload.
-- [ ] Test leak resources, threads, file handles và registry references.
-- [ ] Dùng JDK 17+ để compile/test ví dụ chính, không dùng API deprecated.
+- [ ] Identified the **host** as owner of the plugin manager and loader lifecycle.
+- [ ] Clearly separated shared API/SPI into a host-governed artifact/module.
+- [ ] Boundary DTOs/exceptions/events belong to the shared contract.
+- [ ] Host API copies are not packaged inside plugin-private loaders.
+- [ ] Established plugin ID, version, and generation/session identity.
+- [ ] Decided on one loader/layer for the appropriate plugin unit.
+- [ ] Defaulted to parent-first for host APIs, avoiding global child-first.
+- [ ] Established a dependency version/collision policy and multi-plugin tests.
+- [ ] Understood class identity consists of binary name **and defining loader**.
+- [ ] Distinguished requesting loader from defining loader.
+- [ ] Used `ServiceLoader.load(service, explicitLoader)` when scope is known.
+- [ ] If using classpath SPI, created proper UTF-8 `META-INF/services/<binaryName>`.
+- [ ] Did not rely on `ServiceLoader.reload` as lifecycle stop/unload.
+- [ ] Did not use one ServiceLoader instance across multiple threads unsynchronized.
+- [ ] Handled `ServiceConfigurationError` discovery errors and rolled back LOADING.
+- [ ] TCCL is set per scope and **restored in finally**.
+- [ ] Async callbacks/workers have context wrappers and leases if needed.
+- [ ] Plugin stop blocks new jobs and drains/cancels in-flight work with a deadline.
+- [ ] Called plugin `stop/close` before the host closes the loader.
+- [ ] Unregistered listeners, callbacks, metrics, subscriptions, and caches.
+- [ ] Shut down executors/threads per proper ownership.
+- [ ] Cleaned up ThreadLocals and references retaining classes/plugin instances.
+- [ ] Host closes `URLClassLoader` after quiescing.
+- [ ] Did not treat `close` as guaranteed class unloading/GC.
+- [ ] Did not wait on `System.gc()` as a synchronization mechanism.
+- [ ] Published session CLOSED only once lifecycle/cleanup was verified.
+- [ ] Designed hot reload via **new generation loader**, without overwriting loaded bytecode.
+- [ ] Did not mix private plugin types into global host caches.
+- [ ] Added API version compatibility checks and metadata/provenance verification.
+- [ ] If using JPMS, distinguished classpath ServiceLoader from named-module providers.
+- [ ] Did not treat ClassLoader/ModuleLayer as a security sandbox.
+- [ ] Did not use SecurityManager as a JDK 24+ sandbox solution.
+- [ ] For untrusted plugins, added OS/process/container isolation.
+- [ ] Restricted privileges and capabilities the plugin receives from the host.
+- [ ] Tested class identity, ServiceLoader, TCCL, stop, close, and reload.
+- [ ] Tested leaks of resources, threads, file handles, and registry references.
+- [ ] Used JDK 17+ to compile/test main examples without deprecated APIs.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, class/resource resolution, `getParent()` và các custom loaders.
-- [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): parent-first constructor, `close()`, tài nguyên, behavior với classes đã nạp.
-- [Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): classpath `META-INF/services`, providers, TCCL overload, explicit loader, cache, `reload()` và errors.
+- [Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, class/resource resolution, `getParent()`, and custom loaders.
+- [Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): parent-first constructor, `close()`, resources, behavior with already-loaded classes.
+- [Java SE 25 — ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): classpath `META-INF/services`, providers, TCCL overload, explicit loader, cache, `reload()`, and errors.
 - [Java SE 25 — Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): `getContextClassLoader()`, `setContextClassLoader()`.
-- [Java SE 25 — ModuleLayer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): named modules, loader topology và module layers.
-- [Java SE 25 — ModuleFinder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleFinder.html): tìm named module artifacts.
-- [Oracle JDK 24 — Security Manager permanently disabled](https://docs.oracle.com/en/java/javase/24/security/security-manager-is-permanently-disabled.html): lý do không dựa vào SecurityManager cho kiến trúc plugin mới.
-- [Java SE 17 — JavaCompiler](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html): compiler API tiêu chuẩn được dùng trong demo.
-- [Java SE 17 — Method Class](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): `getClassLoader()` và runtime class identity.
+- [Java SE 25 — ModuleLayer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): named modules, loader topology, and module layers.
+- [Java SE 25 — ModuleFinder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleFinder.html): locating named module artifacts.
+- [Oracle JDK 24 — Security Manager permanently disabled](https://docs.oracle.com/en/java/javase/24/security/security-manager-is-permanently-disabled.html): reasons not to rely on SecurityManager for new plugin architectures.
+- [Java SE 17 — JavaCompiler](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html): standard compiler API used in the demo.
+- [Java SE 17 — Method Class](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): `getClassLoader()` and runtime class identity.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Quyền sở hữu loader là yếu tố trung tâm của một kiến trúc plugin có thể mở rộng và nâng cấp an toàn.
+Loader ownership is central to a plugin architecture that can scale and upgrade safely.
 
-**Host nên sở hữu shared API và quyết định vòng đời loader; mỗi plugin generation có một loader/layer rõ ràng sở hữu implementation và dependencies cần cô lập; plugin instance chịu trách nhiệm giải phóng resources do nó tạo.** Parent-first delegation giữ class identity của contract chung, còn các triển khai plugin có thể riêng biệt dù trùng binary name.
+**The host should own the shared API and decide loader lifecycles; each plugin generation has an explicit loader/layer owning its implementation and isolated dependencies; the plugin instance is responsible for releasing resources it creates.** Parent-first delegation preserves the class identity of the shared contract, while plugin implementations can remain separate even with identical binary names.
 
-`ServiceLoader` và TCCL giúp discovery, nhưng cũng là những nguồn reference cần dọn sau unload. `URLClassLoader.close()` đóng nguồn file và chặn nạp mới từ loader, **không hủy classes đã nạp, không stop threads và không bảo đảm class unloading**. Muốn hot reload đúng, phải tạo generation mới, quiesce generation cũ, hủy registrations và tasks, đóng resources, đóng loader rồi bỏ strong references.
+`ServiceLoader` and TCCL aid discovery, yet are also sources of references requiring cleanup after unloading. `URLClassLoader.close()` closes file sources and blocks new loads from the loader, **does not destroy loaded classes, does not stop threads, and does not guarantee class unloading**. To hot reload properly, create a new generation, quiesce the old generation, cancel registrations and tasks, close resources, close the loader, and drop strong references.
 
-Cuối cùng, **namespace isolation không phải sandbox**. Với plugin chưa tin cậy, cần process/OS isolation và capability/security model phù hợp; không sử dụng SecurityManager vì đã vô hiệu hóa trên Java hiện đại. Những nguyên tắc này giúp hệ thống plugin Java giữ đúng **class identity, resource ownership, lifecycle và khả năng bảo trì**, từ Java 7 đến các JDK mới.
+Finally, **namespace isolation is not a sandbox**. For untrusted plugins, process/OS isolation and an appropriate capability/security model are needed; do not use SecurityManager because it is disabled on modern Java. These principles keep Java plugin systems preserving **class identity, resource ownership, lifecycle, and maintainability**, from Java 7 to modern JDKs.

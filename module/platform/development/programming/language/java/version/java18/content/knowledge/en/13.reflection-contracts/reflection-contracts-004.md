@@ -1,180 +1,180 @@
-# Tra cứu method overload bằng kiểu tham số chính xác thay vì kiểu runtime của giá trị đối số
+# Looking Up Overloaded Methods by Exact Parameter Types Instead of Argument Runtime Types
 
-## 1. Mục tiêu: xác định chữ ký trước khi tra cứu reflection
+## 1. Objective: identify the signature before reflection lookup
 
-Trong module **JAVA_VERSION_JAVA18**, chủ đề **Hợp đồng reflection** tập trung vào cách kiểm chứng những hợp đồng Java vẫn áp dụng trên JDK hiện đại. Java 18 không thay đổi nguyên tắc cốt lõi này: khi dùng `Class.getMethod(String, Class<?>...)` hay `Class.getDeclaredMethod(String, Class<?>...)`, Java **tra cứu theo tên phương thức và danh sách kiểu tham số khai báo chính xác**, không tự chạy lại thuật toán chọn overload của compiler dựa trên giá trị đối số.
+In the **JAVA_VERSION_JAVA18** module, the **Reflection Contracts** topic focuses on how to verify Java contracts that still apply on modern JDKs. Java 18 does not change this core principle: when using `Class.getMethod(String, Class<?>...)` or `Class.getDeclaredMethod(String, Class<?>...)`, Java **looks up by method name and exact declared parameter type list**, without re-running the compiler's overload selection algorithm based on argument values.
 
-Giả sử một API công khai có:
+Suppose a public API has:
 
 ```java
 public String describe(Number value);
 public String describe(Object value);
 ```
 
-Giá trị `Integer.valueOf(42)` có kiểu runtime là `Integer.class`; nó có thể được truyền vào một tham số `Number` hoặc `Object`. Nhưng cả hai overload ở trên **đều không có tham số khai báo `Integer`**:
+The value `Integer.valueOf(42)` has runtime type `Integer.class`; it can be passed to a `Number` or `Object` parameter. However, neither overload above **has a declared `Integer` parameter**:
 
 ```java
 Class<?> runtimeType = Integer.valueOf(42).getClass(); // Integer.class
 // getMethod("describe", runtimeType) -> NoSuchMethodException
 ```
 
-Đó không phải lỗi của `Integer` hay reflection. Lỗi xuất phát từ việc dùng **kiểu runtime của giá trị** thay cho **kiểu tham số trong chữ ký API**.
+That is not a bug in `Integer` or reflection. The error comes from using the **runtime type of the value** instead of the **parameter type in the API signature**.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Chọn chính xác một overload qua `Class<?>` của từng tham số khai báo.
-2. Phân biệt `getMethod` và `getDeclaredMethod`, tra cứu và gọi phương thức.
-3. Xử lý đúng subtype/interface, primitive và wrapper, `null`, mảng/varargs.
-4. Nhận diện tác động của generic type erasure, bridge method và quyền truy cập.
-5. Viết các test chứng minh lựa chọn overload là **cố định**, có thể lặp lại trên JDK hiện đại.
+1. Select an exact overload via the `Class<?>` of each declared parameter.
+2. Distinguish `getMethod` and `getDeclaredMethod`, look up, and invoke methods.
+3. Correctly handle subtypes/interfaces, primitives and wrappers, `null`, and arrays/varargs.
+4. Recognize the impact of generic type erasure, bridge methods, and access permissions.
+5. Write tests proving overload selection is **fixed** and repeatable on modern JDKs.
 
-## 2. Hai cơ chế khác nhau: compiler chọn overload, reflection tra cứu chữ ký
+## 2. Two different mechanisms: the compiler selects overloads, reflection looks up signatures
 
-### 2.1. Overload ở lời gọi Java thông thường
+### 2.1. Overloading in a normal Java call
 
-Khi viết:
+When writing:
 
 ```java
 Number number = Integer.valueOf(42);
 service.describe(number);
 ```
 
-Compiler dùng **kiểu tĩnh** của biểu thức `number` là `Number` để chọn overload `describe(Number)`. Nếu thay bằng biến kiểu tĩnh `Integer` và có overload `describe(Integer)`, compiler có thể chọn overload cụ thể hơn. Đây là quá trình xác định overload lúc biên dịch theo quy tắc ngôn ngữ Java (kể cả các chuyển đổi được phép và varargs).
+The compiler uses the **static type** of the expression `number`, which is `Number`, to select the `describe(Number)` overload. If replaced with a variable of static type `Integer` and an overload `describe(Integer)` exists, the compiler can pick the more specific overload. This is compile-time overload resolution according to Java language rules (including allowed conversions and varargs).
 
-Sau khi chọn chữ ký, **overriding** của instance method vẫn có thể dispatch đến implementation ở subclass lúc chạy. Overloading và overriding là hai cơ chế khác nhau: một bên chọn chữ ký; bên kia chọn phần triển khai của chữ ký đã chọn.
+After choosing the signature, instance method **overriding** can still dispatch to a subclass implementation at runtime. Overloading and overriding are two different mechanisms: one selects the signature; the other selects the implementation of the chosen signature.
 
-### 2.2. Reflection không tự chọn overload bằng đối số
+### 2.2. Reflection does not select overloads from arguments
 
-Với reflection, bạn chỉ rõ chữ ký cần lấy:
+With reflection, you specify the exact signature to retrieve:
 
 ```java
 Method selected = Service.class.getMethod("describe", Number.class);
 Object result = selected.invoke(service, Integer.valueOf(42));
 ```
 
-Phần `getMethod` chỉ so khớp chữ ký (`describe(Number)`). Phần `invoke` chỉ gọi `selected` với giá trị `Integer`, vì `Integer` là subtype của `Number` nên có thể truyền vào tham số `Number`.
+The `getMethod` step only matches the signature (`describe(Number)`). The `invoke` step simply calls `selected` with the `Integer` value, because `Integer` is a subtype of `Number` and can be passed to a `Number` parameter.
 
-**Không có bước nào** trong `invoke` gọi lại `getMethod` hoặc tự chọn overload `describe(Integer)`, `describe(Object)`, v.v. Một lời gọi reflection có thể đưa đối số tương thích với nhiều overload, nhưng `Method` đại diện cho **chính xác một chữ ký đã tra cứu**.
+**No step** inside `invoke` calls `getMethod` again or re-selects `describe(Integer)`, `describe(Object)`, etc. A reflection call may pass arguments compatible with multiple overloads, yet `Method` represents **the exact single signature that was looked up**.
 
-### 2.3. Bảng so sánh nhanh
+### 2.3. Quick comparison table
 
-| Hành động | Dựa trên dữ liệu nào? | Có tự chọn overload gần nhất không? |
+| Action | Based on what data? | Automatically chooses closest overload? |
 | --- | --- | --- |
-| Lời gọi `service.describe(value)` trong mã Java | Kiểu tĩnh và quy tắc overload của compiler | Có, tại compile time |
-| `type.getMethod("describe", Number.class)` | Tên và đúng `Class<?>` của tham số khai báo | Không |
-| `type.getDeclaredMethod("describe", Number.class)` | Cùng chữ ký, nhưng chỉ trong lớp đang xét | Không |
-| `method.invoke(receiver, value)` | `Method` đã chọn và khả năng truyền đối số | Không |
-| `value.getClass()` | Kiểu runtime của object không-null | Không phải chữ ký mà API công bố |
+| Call `service.describe(value)` in Java code | Static type and compiler overload rules | Yes, at compile time |
+| `type.getMethod("describe", Number.class)` | Name and exact `Class<?>` of declared parameter | No |
+| `type.getDeclaredMethod("describe", Number.class)` | Same signature, but only within the inspected class | No |
+| `method.invoke(receiver, value)` | Selected `Method` and argument passability | No |
+| `value.getClass()` | Runtime type of a non-null object | Not the signature published by the API |
 
-Quy tắc thực hành: **tra cứu bằng hợp đồng khai báo; gọi bằng giá trị**.
+Practical rule: **look up by declared contract; invoke with values**.
 
-## 3. `getMethod` và `getDeclaredMethod` khác nhau ở phạm vi
+## 3. `getMethod` and `getDeclaredMethod` differ in scope
 
 ### 3.1. `getMethod(String, Class<?>...)`
 
-`getMethod` tìm **phương thức public** với tên và danh sách kiểu tham số chính xác, tính cả public method được kế thừa từ superclass hoặc interface. Nếu không có chữ ký phù hợp, ném `NoSuchMethodException`.
+`getMethod` searches for a **public method** with the exact name and parameter type list, including public methods inherited from a superclass or interface. If no matching signature exists, it throws `NoSuchMethodException`.
 
 ```java
 Method m = Example.class.getMethod(
         "process", CharSequence.class, int.class);
 ```
 
-Hai `Class<?>` sau tên phương thức là **kiểu tham số khai báo theo đúng thứ tự**; không phải kiểu của các object mà bạn định gửi trong `invoke`.
+The two `Class<?>` arguments after the method name are the **declared parameter types in exact order**; they are not the types of the objects you intend to pass in `invoke`.
 
 ### 3.2. `getDeclaredMethod(String, Class<?>...)`
 
-`getDeclaredMethod` chỉ tìm phương thức **được khai báo trong đúng lớp này**, kể cả `private`, `protected`, package-private và `public`, nhưng **không tìm phương thức chỉ được kế thừa**.
+`getDeclaredMethod` only searches for a method **declared in that exact class**, including `private`, `protected`, package-private, and `public`, but **does not search methods that are only inherited**.
 
 ```java
 Method internal = Example.class.getDeclaredMethod(
         "internal", String.class);
 ```
 
-Tìm thấy method không có nghĩa được phép gọi nó. Việc `Method.invoke` thành công còn phụ thuộc kiểm tra quyền truy cập, quan hệ module và receiver thích hợp. Với các JDK hiện đại, strong encapsulation của module khiến `setAccessible(true)` không phải một lối đi phổ quát để gọi private method của mọi module.
+Finding a method does not mean being permitted to call it. Whether `Method.invoke` succeeds still depends on access-control checks, module relationships, and an appropriate receiver. On modern JDKs, module strong encapsulation means `setAccessible(true)` is not a universal path to call private methods in any module.
 
-### 3.3. Tham số trả về không nằm trong danh sách tra cứu
+### 3.3. Return type is not part of the lookup list
 
-`getMethod` không nhận tham số mô tả return type; hãy lấy phương thức bằng tên + parameter types rồi kiểm tra `getReturnType()` nếu hợp đồng cần xác minh kết quả. Có thể xuất hiện bridge method hoặc trường hợp covariant return từ compiler; đừng dùng một giá trị return giả lập làm “đối số” cho `getMethod`.
+`getMethod` does not accept a parameter describing the return type; retrieve the method by name + parameter types and then inspect `getReturnType()` if the contract needs to verify the result. Bridge methods or covariant return cases from the compiler may appear; do not pass a dummy return value as an "argument" to `getMethod`.
 
-## 4. Các ca dễ nhầm: subtype, interface, primitive, null và varargs
+## 4. Common pitfalls: subtypes, interfaces, primitives, null, and varargs
 
-### 4.1. Kiểu runtime subtype không thay thế kiểu tham số cha
+### 4.1. Runtime subtype does not substitute for parent parameter type
 
 ```java
 public String process(Number value) { return "number"; }
 
 Number value = Integer.valueOf(7);
 
-// Đúng: chữ ký có Number.
+// Right: signature has Number.
 Method found = Target.class.getMethod("process", Number.class);
 
-// Sai: Target không công bố process(Integer).
+// Wrong: Target does not expose process(Integer).
 Target.class.getMethod("process", value.getClass());
 ```
 
-Ở bước gọi, `found.invoke(target, value)` vẫn hợp lệ vì `Integer` có thể được gán cho `Number`. Lookup và invocation phải được đánh giá riêng.
+At the invocation step, `found.invoke(target, value)` is still valid because `Integer` is assignable to `Number`. Lookup and invocation must be evaluated separately.
 
-### 4.2. Interface càng cho thấy `getClass()` không phải chữ ký
+### 4.2. Interfaces further show `getClass()` is not the signature
 
 ```java
 public String render(CharSequence value) {
     return value.toString();
 }
 
-String text = "xin chào";
+String text = "hello";
 
-// Đúng: method được khai báo bằng interface CharSequence.
+// Right: method is declared with interface CharSequence.
 Method m = Target.class.getMethod("render", CharSequence.class);
 String result = (String) m.invoke(target, text);
 
-// Sai: text.getClass() là String.class, không phải CharSequence.class.
+// Wrong: text.getClass() is String.class, not CharSequence.class.
 Target.class.getMethod("render", text.getClass());
 ```
 
-Tình huống này đặc biệt thường gặp với `List`, `Map`, `Runnable`, proxy hoặc implementation được tạo bởi framework: kiểu triển khai có thể thay đổi, nhưng chữ ký interface của API vẫn ổn định.
+This situation is especially common with `List`, `Map`, `Runnable`, proxies, or framework-generated implementations: the implementation class may change, while the API's interface signature stays stable.
 
-### 4.3. Primitive `int.class` không phải wrapper `Integer.class`
+### 4.3. Primitive `int.class` is not wrapper `Integer.class`
 
 ```java
 public String count(int n) { return "count=" + n; }
 
-// Đúng khi tra cứu:
+// Right during lookup:
 Method m = Target.class.getMethod("count", int.class);
 
-// Sai dù đối số thực tế sau này là Integer.
+// Wrong even if the actual argument later is Integer.
 Target.class.getMethod("count", Integer.class);
 
-// Đúng khi gọi: Method.invoke có thể unbox Integer thành int.
+// Right during invocation: Method.invoke can unbox Integer to int.
 String result = (String) m.invoke(target, Integer.valueOf(5));
 ```
 
-`int.class` và `Integer.class` là hai đối tượng `Class` khác nhau. **Autoboxing/unboxing có thể tham gia ở bước gọi**, nhưng không khiến `getMethod("count", Integer.class)` tìm được chữ ký `count(int)`.
+`int.class` and `Integer.class` are two distinct `Class` objects. **Autoboxing/unboxing can participate at the invocation step**, but it does not cause `getMethod("count", Integer.class)` to find the `count(int)` signature.
 
-Ở `Method.invoke`, các phép chuyển đổi hợp lệ gồm unboxing và widening primitive trong phạm vi được reflection hỗ trợ; không có phép ép hẹp tùy tiện hay chuyển String sang số chỉ vì nội dung có dạng số.
+In `Method.invoke`, valid conversions include unboxing and primitive widening within the scope supported by reflection; there is no arbitrary narrowing or converting a `String` to a number just because its content looks numeric.
 
-### 4.4. `null` không có kiểu runtime để gọi `getClass()`
+### 4.4. `null` has no runtime type to call `getClass()` on
 
 ```java
 Object value = null;
 
-// value.getClass() ném NullPointerException.
-// Hãy chọn chữ ký cụ thể từ hợp đồng:
+// value.getClass() throws NullPointerException.
+// Choose the specific signature from the contract:
 Method m = Target.class.getMethod("render", CharSequence.class);
 Object result = m.invoke(target, new Object[] { null });
 ```
 
-Nếu API có `process(String)` và `process(Object)`, một giá trị `null` có thể phù hợp với cả hai. Reflection không suy luận overload “tốt nhất” từ `null`; chính caller phải chọn `String.class` hoặc `Object.class`.
+If an API has `process(String)` and `process(Object)`, a `null` value can match both. Reflection does not infer the "best" overload from `null`; the caller itself must choose `String.class` or `Object.class`.
 
-Cẩn trọng: `Method.invoke` là phương thức varargs. `new Object[] { null }` thể hiện rõ rằng bạn đang truyền **một đối số có giá trị null**, thay vì một mảng đối số `null` hoặc không truyền đối số nào.
+Caution: `Method.invoke` is a varargs method. `new Object[] { null }` makes explicit that you are passing **one argument whose value is null**, rather than a `null` argument array or zero arguments.
 
-### 4.5. Varargs trong khai báo là tham số mảng của chữ ký
+### 4.5. Varargs in a declaration is an array parameter in the signature
 
 ```java
 public String join(String prefix, String... parts) {
     return prefix + ":" + String.join("|", parts);
 }
 
-// Chữ ký phản chiếu là (String, String[]), không phải (String, String).
+// Reflective signature is (String, String[]), not (String, String).
 Method m = Target.class.getMethod(
         "join", String.class, String[].class);
 
@@ -182,15 +182,15 @@ Object result = m.invoke(target,
         new Object[] { "P", new String[] { "a", "b" } });
 ```
 
-`Method.invoke` không chạy lại phép biến đổi varargs của lời gọi Java thông thường để gom `"a"` và `"b"` thành `String[]` cho phương thức đích. Hãy chủ động tạo mảng ở đúng vị trí tham số khai báo; mảng `Object[]` ngoài cùng là danh sách các đối số cho `Method.invoke`.
+`Method.invoke` does not re-run the varargs transformation of normal Java calls to pack `"a"` and `"b"` into a `String[]` for the target method. Explicitly construct the array at the declared parameter position; the outer `Object[]` is the argument list for `Method.invoke`.
 
-### 4.6. Thứ tự và số lượng tham số là một phần của chữ ký
+### 4.6. Parameter order and count are part of the signature
 
-`getMethod("put", String.class, Integer.class)` khác `getMethod("put", Integer.class, String.class)`. Chữ ký có hai tham số không giống chữ ký một tham số ngay cả khi giá trị ở runtime có thể được gói trong một array/list. Reflection **không tự đổi thứ tự, thêm tham số mặc định hoặc chuyển đổi object tuỳ ý**.
+`getMethod("put", String.class, Integer.class)` differs from `getMethod("put", Integer.class, String.class)`. A two-parameter signature is not the same as a one-parameter signature even if runtime values could be wrapped in an array/list. Reflection **does not reorder parameters, add default arguments, or arbitrarily convert objects**.
 
-## 5. Chương trình kiểm chứng overload bằng chữ ký chính xác
+## 5. Program to verify overload lookup by exact signature
 
-Lưu ví dụ thành `ExactOverloadLookupDemo.java` và chạy trên JDK 18+. Chương trình cố ý chứa các phép tìm **không có method tương ứng** để chứng minh lookup không làm overload resolution dựa vào đối số runtime.
+Save the example as `ExactOverloadLookupDemo.java` and run on JDK 18+. The program intentionally includes lookups **with no matching method** to prove lookup does not perform overload resolution based on runtime arguments.
 
 ```java
 import java.lang.reflect.Method;
@@ -236,7 +236,7 @@ public final class ExactOverloadLookupDemo {
         Target receiver = new Target();
         Class<?> type = Target.class;
 
-        // Integer có thể truyền cho Number/Object; không có overload Integer.
+        // Integer can be passed to Number/Object; there is no Integer overload.
         Integer value = Integer.valueOf(42);
         expectMissing(type, "process", value.getClass());
         Method number = type.getMethod("process", Number.class);
@@ -244,20 +244,20 @@ public final class ExactOverloadLookupDemo {
         assertResult("NUMBER:42", number.invoke(receiver, value));
         assertResult("OBJECT:42", object.invoke(receiver, value));
 
-        // String là implementation của interface CharSequence.
+        // String is an implementation of interface CharSequence.
         String text = "hello";
         expectMissing(type, "render", text.getClass());
         Method render = type.getMethod("render", CharSequence.class);
         assertResult("TEXT:hello", render.invoke(receiver, text));
 
-        // Tra cứu primitive, còn invoke có thể unbox và widen.
+        // Primitive lookup, while invoke can unbox and widen.
         expectMissing(type, "count", Integer.class);
         Method count = type.getMethod("count", int.class);
         assertResult("COUNT:5", count.invoke(receiver, Integer.valueOf(5)));
         Method widen = type.getMethod("widen", long.class);
         assertResult("LONG:5", widen.invoke(receiver, Integer.valueOf(5)));
 
-        // Null không có runtime type: caller chọn chữ ký.
+        // Null has no runtime type: caller selects the signature.
         Method chooseString = type.getMethod("choose", String.class);
         Method chooseObject = type.getMethod("choose", Object.class);
         assertResult("STRING",
@@ -265,7 +265,7 @@ public final class ExactOverloadLookupDemo {
         assertResult("OBJECT",
                 chooseObject.invoke(receiver, new Object[] { null }));
 
-        // Chữ ký varargs vẫn có một tham số mảng String[].
+        // Varargs signature still has a String[] array parameter.
         Method join = type.getMethod("join", String.class, String[].class);
         if (!join.isVarArgs()) {
             throw new AssertionError("Expected varargs method");
@@ -274,13 +274,13 @@ public final class ExactOverloadLookupDemo {
         assertResult("P:a|b", join.invoke(receiver,
                 new Object[] { "P", new String[] { "a", "b" } }));
 
-        // List<String> bị erasure thành List.class trong chữ ký.
+        // List<String> is erased to List.class in the signature.
         List<String> values = List.of("a", "b");
         expectMissing(type, "accept", values.getClass());
         Method accept = type.getMethod("accept", List.class);
         assertResult("LIST:2", accept.invoke(receiver, values));
 
-        // getDeclaredMethod thấy private; getMethod chỉ tìm public.
+        // getDeclaredMethod sees private; getMethod only finds public.
         Method secret = type.getDeclaredMethod("secret", String.class);
         if (!Modifier.isPrivate(secret.getModifiers())) {
             throw new AssertionError("Unexpected access modifier");
@@ -310,18 +310,18 @@ public final class ExactOverloadLookupDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ExactOverloadLookupDemo.java
 java ExactOverloadLookupDemo
 ```
 
-Kết quả cuối phải chứa `EXACT_SIGNATURE_TESTS=PASS`. Các dòng `EXPECTED_NO_SUCH_METHOD=...` là phép thử **âm tính thành công**: nếu `getMethod` tự suy ra `process(Number)` từ `Integer.class` hay `render(CharSequence)` từ `String.class`, phép thử sẽ thất bại.
+The final output must contain `EXACT_SIGNATURE_TESTS=PASS`. The `EXPECTED_NO_SUCH_METHOD=...` lines are **passing negative tests**: if `getMethod` inferred `process(Number)` from `Integer.class` or `render(CharSequence)` from `String.class`, the test would fail.
 
-Chương trình không dùng `setAccessible(true)` để gọi method private. Nó chỉ cho thấy `getDeclaredMethod` và `getMethod` có phạm vi tìm kiếm khác nhau.
+The program does not use `setAccessible(true)` to invoke the private method. It only demonstrates that `getDeclaredMethod` and `getMethod` have different search scopes.
 
-### 5.1. Vì sao cùng Integer nhưng gọi được hai overload?
+### 5.1. Why can the same `Integer` invoke two overloads?
 
 ```java
 Method asNumber = Target.class.getMethod("process", Number.class);
@@ -331,9 +331,9 @@ asNumber.invoke(receiver, Integer.valueOf(42)); // process(Number)
 asObject.invoke(receiver, Integer.valueOf(42)); // process(Object)
 ```
 
-Cùng một đối số runtime có thể gọi hai implementation khác nhau vì **Method được chọn trước**. Nếu mục tiêu là mô phỏng overload resolution của compiler, bạn phải tự xây thuật toán xét convertibility, specificity, varargs, ambiguity và trường hợp `null`. Đừng tự làm việc này nếu hợp đồng API đã công bố rõ chữ ký.
+The same runtime argument can invoke two different implementations because **the `Method` is chosen beforehand**. If the goal is to emulate compiler overload resolution, you must build an algorithm checking convertibility, specificity, varargs, ambiguity, and `null` cases yourself. Do not do this manually if the API contract already explicitly publishes the signature.
 
-### 5.2. Method public được kế thừa
+### 5.2. Inherited public methods
 
 ```java
 class Parent {
@@ -343,36 +343,36 @@ class Parent {
 }
 class Child extends Parent {}
 
-// Đúng: getMethod tìm public inherited method.
+// Right: getMethod finds public inherited method.
 Method inherited = Child.class.getMethod("show", CharSequence.class);
 
-// Không thấy method chưa được Child tự khai báo.
-Child.class.getDeclaredMethod("show", CharSequence.class); // lỗi lookup
+// Does not find methods not directly declared by Child.
+Child.class.getDeclaredMethod("show", CharSequence.class); // lookup error
 ```
 
-Với kết quả đầu, `inherited.getDeclaringClass()` là `Parent.class`. Đây là một khác biệt riêng giữa phạm vi của `getMethod` và `getDeclaredMethod`, không liên quan đến kiểu runtime của đối số truyền vào.
+In the first result, `inherited.getDeclaringClass()` is `Parent.class`. This is a distinct difference between the scope of `getMethod` and `getDeclaredMethod`, unrelated to the runtime type of passed arguments.
 
-## 6. Kiểu generic, erasure và bridge method
+## 6. Generic types, erasure, and bridge methods
 
-### 6.1. Generic parameter không tạo `List<String>.class`
+### 6.1. Generic parameters do not create `List<String>.class`
 
 ```java
 public void save(List<String> entries) { /* ... */ }
 
-// Chữ ký runtime sau erasure chứa java.util.List.
+// Runtime signature after erasure contains java.util.List.
 Method m = Service.class.getMethod("save", List.class);
 
 Class<?>[] erased = m.getParameterTypes();
 java.lang.reflect.Type[] generic = m.getGenericParameterTypes();
 ```
 
-`getParameterTypes()` trả `Class<?>[]` đại diện cho kiểu sau erasure (`List.class`). `getGenericParameterTypes()` có thể cho biết `List<String>` từ thông tin khai báo, nhưng `getMethod` vẫn nhận `List.class`. Trong Java, hai overload chỉ khác `List<String>` và `List<Integer>` không được khai báo cùng lớp vì có cùng erasure.
+`getParameterTypes()` returns `Class<?>[]` representing types after erasure (`List.class`). `getGenericParameterTypes()` can show `List<String>` from declaration metadata, yet `getMethod` still takes `List.class`. In Java, two overloads differing only in `List<String>` and `List<Integer>` cannot be declared in the same class because they have the same erasure.
 
-`values.getClass()` đối với `List.of(...)` thường là một class implementation nội bộ, không phải `List.class`, vì vậy không thể dùng thay chữ ký `save(List)`.
+`values.getClass()` for `List.of(...)` is usually an internal implementation class, not `List.class`, so it cannot replace the `save(List)` signature.
 
-### 6.2. Bridge method do compiler sinh
+### 6.2. Bridge methods generated by the compiler
 
-Với generic interface hoặc covariant return, compiler có thể sinh bridge method để giữ tương thích bytecode:
+With generic interfaces or covariant returns, the compiler may generate bridge methods to preserve bytecode compatibility:
 
 ```java
 interface Converter<T> {
@@ -386,55 +386,55 @@ final class StringConverter implements Converter<String> {
 }
 ```
 
-Khi duyệt `getDeclaredMethods()`, bạn có thể gặp `convert(String)` cùng một method bridge `convert(Object)`. Kiểm tra `method.isBridge()` và `method.isSynthetic()` nếu đang xây danh sách phương thức nghiệp vụ:
+When iterating `getDeclaredMethods()`, you may encounter `convert(String)` alongside a bridge method `convert(Object)`. Check `method.isBridge()` and `method.isSynthetic()` when building a list of business methods:
 
 ```java
 for (Method method : StringConverter.class.getDeclaredMethods()) {
     if (method.isBridge() || method.isSynthetic()) continue;
-    // Chỉ xét các method của API chủ ý công bố.
+    // Consider only methods intentionally exposed by the API.
 }
 ```
 
-Không nên suy rằng method bridge được sinh ra chính là overload nghiệp vụ được khai báo trong mã nguồn. Lookup theo `Object.class` đôi khi tìm thấy bridge, nhưng đó không thay thế cho việc chọn chữ ký API dự kiến.
+Do not assume a generated bridge method is a business overload declared in source code. Looking up by `Object.class` may find the bridge, but that is no substitute for selecting the intended API signature.
 
-### 6.3. Class loader cũng là một phần của danh tính kiểu
+### 6.3. The class loader is also part of type identity
 
-Hai class có cùng tên đầy đủ nhưng được định nghĩa bởi **class loader khác nhau** là hai `Class<?>` khác nhau. `getMethod` so khớp danh tính kiểu, không so chuỗi tên kiểu. Điều này quan trọng trong plugin framework và môi trường module:
+Two classes with the same fully qualified name defined by **different class loaders** are two distinct `Class<?>` objects. `getMethod` matches type identity, not type name strings. This matters in plugin frameworks and module environments:
 
 ```java
-// Chỉ có ý nghĩa nếu Class<?> được load bằng loader của API.
+// Meaningful only if Class<?> is loaded by the API's loader.
 Class<?> parameter = Class.forName(typeName);
 Method found = apiType.getMethod(methodName, parameter);
 ```
 
-Nếu `typeName` được phân giải qua loader không đúng, lookup có thể thất bại dù tên hiển thị giống nhau. Hãy lấy `Class<?>` từ hợp đồng API hoặc class loader phù hợp, không tùy tiện đoán chữ ký bằng runtime type của giá trị.
+If `typeName` is resolved through the wrong loader, lookup can fail even though the displayed name matches. Obtain `Class<?>` from the API contract or the appropriate class loader; do not arbitrarily guess the signature from a value's runtime type.
 
-## 7. Tìm được Method chưa có nghĩa gọi được Method
+## 7. Finding a `Method` does not mean you can invoke it
 
-Hai bước có loại lỗi khác nhau và không nên gom vào một thông báo chung.
+The two steps have different failure categories and should not be collapsed into one generic message.
 
-### 7.1. Bước tra cứu
+### 7.1. Lookup step
 
 ```java
 Method m = Target.class.getMethod("count", int.class);
 ```
 
-Nếu không tìm thấy **tên + số lượng + thứ tự + loại tham số**, `getMethod` ném `NoSuchMethodException`. Đổi `int.class` thành `Integer.class` là đổi chữ ký; không có chuyển đổi primitive/wrapper trong lúc lookup.
+If **name + count + order + parameter types** is not found, `getMethod` throws `NoSuchMethodException`. Changing `int.class` to `Integer.class` changes the signature; there is no primitive/wrapper conversion during lookup.
 
-### 7.2. Bước gọi
+### 7.2. Invocation step
 
 ```java
 Object answer = m.invoke(target, Integer.valueOf(5));
 ```
 
-Khi đã có `Method`, `invoke` kiểm tra receiver, quyền truy cập, số lượng đối số và khả năng chuyển đổi đối số sang kiểu khai báo. Một số lỗi điển hình:
+Once a `Method` is obtained, `invoke` checks the receiver, access permission, argument count, and convertibility of arguments to declared types. Typical errors:
 
-- `IllegalArgumentException`: sai số lượng đối số; không thể chuyển kiểu; hoặc receiver không phải instance thích hợp của declaring class.
-- `IllegalAccessException`: caller không có quyền gọi method tương ứng theo kiểm tra truy cập.
-- `InvocationTargetException`: **chính phương thức đích đã ném exception**; dùng `getCause()` để xem lỗi gốc, không gán nhầm là lỗi tra cứu.
-- `NullPointerException`: khi gọi instance method với receiver `null`; hoặc xuất hiện sớm hơn nếu bạn tự gọi `value.getClass()` trên `null`.
+- `IllegalArgumentException`: wrong argument count; unconvertible types; or receiver is not an instance of the declaring class.
+- `IllegalAccessException`: caller lacks permission to invoke the corresponding method under access checks.
+- `InvocationTargetException`: **the target method itself threw an exception**; use `getCause()` to see the root error, and do not mistake it for a lookup error.
+- `NullPointerException`: when invoking an instance method with a `null` receiver; or earlier if you call `value.getClass()` on `null`.
 
-Ví dụ tách lỗi đích khỏi lỗi reflection:
+Example separating target errors from reflection errors:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -445,26 +445,26 @@ try {
     Object result = m.invoke(target, Integer.valueOf(42));
     System.out.println(result);
 } catch (InvocationTargetException wrapped) {
-    // Method đã được gọi, nhưng code bên trong method ném lỗi.
+    // The method was called, but code inside the method threw an error.
     Throwable cause = wrapped.getCause();
     System.err.println("Target threw: " + cause);
 }
 ```
 
-Nếu `process` bị ném exception từ bên trong, `invoke` bọc nó trong `InvocationTargetException`. Điều đó hoàn toàn khác `NoSuchMethodException`, vốn xuất hiện **trước khi có Method để gọi**.
+If `process` throws an exception internally, `invoke` wraps it in `InvocationTargetException`. That is completely different from `NoSuchMethodException`, which occurs **before there is any `Method` to call**.
 
-### 7.3. Module boundary trên JDK hiện đại
+### 7.3. Module boundaries on modern JDKs
 
-`getDeclaredMethod` cho phép *tìm* method không public, nhưng quyền *gọi* không tự có. `method.trySetAccessible()` có thể trả `false` khi module không mở package thích hợp; `setAccessible(true)` có thể ném `InaccessibleObjectException` trong môi trường đóng gói mạnh.
+`getDeclaredMethod` lets you *find* non-public methods, but permission to *invoke* is not automatic. `method.trySetAccessible()` can return `false` when a module does not open the appropriate package; `setAccessible(true)` can throw `InaccessibleObjectException` in strongly encapsulated environments.
 
-Đối với code ứng dụng, ưu tiên API public đã được module export, hoặc thiết kế một adapter/interface rõ ràng. Đừng dựa vào workaround mở toàn bộ module trong production chỉ để gọi private overload. Bài này tập trung vào lựa chọn **public contract**; vấn đề truy cập module là một bước kiểm tra độc lập.
+For application code, prefer public APIs exported by modules, or design an explicit adapter/interface. Do not rely on workarounds opening entire modules in production just to invoke a private overload. This lesson focuses on choosing the **public contract**; module accessibility is an independent check.
 
-## 8. Quy trình lookup có thể tái sử dụng
+## 8. A reusable lookup workflow
 
-Để tránh lỗi, tách phần xác định chữ ký ra khỏi phần lấy giá trị runtime:
+To avoid errors, separate determining the signature from obtaining runtime values:
 
 ```text
-Hợp đồng API mô tả:
+API contract description:
   methodName = "render"
   parameterTypes = [CharSequence.class]
                 |
@@ -472,21 +472,21 @@ Hợp đồng API mô tả:
 type.getMethod(name, parameterTypes)
                 |
                 v
-Method cố định: render(CharSequence)
+Fixed Method: render(CharSequence)
                 |
                 v
-Lấy giá trị từ runtime: "hello" (String)
+Obtain runtime value: "hello" (String)
                 |
                 v
-method.invoke(target, giá trị)
+method.invoke(target, value)
                 |
                 v
-Kiểm tra kết quả hoặc lỗi invoke
+Check result or invoke error
 ```
 
-Nếu một framework dùng cấu hình mô tả chữ ký, nên lưu **kiểu tham số khai báo** (hoặc metadata cho phép giải ra những `Class<?>` đó), không chỉ lưu tên method rồi suy chữ ký từ `arg.getClass()`.
+If a framework uses configuration to describe signatures, it should store **declared parameter types** (or metadata allowing resolution to those `Class<?>` objects), rather than storing only a method name and inferring the signature from `arg.getClass()`.
 
-### 8.1. Helper lookup theo hợp đồng
+### 8.1. Contract-based lookup helper
 
 ```java
 import java.lang.reflect.Method;
@@ -497,14 +497,14 @@ static Method requirePublicMethod(
     return owner.getMethod(name, formalTypes);
 }
 
-// Một lần resolve rõ ràng, có thể cache Method nếu phù hợp vòng đời loader.
+// Explicit single resolution; the Method can be cached if loader lifecycle allows.
 Method formatNumber = requirePublicMethod(
         Target.class, "process", Number.class);
 ```
 
-Trong hệ thống plugin/hot reload, nếu cache `Method`, phải tính tới vòng đời class loader; giữ `Method` lâu hơn cần thiết có thể giữ cả class loader cũ trong bộ nhớ.
+In plugin/hot-reload systems, if caching `Method`, account for class loader lifecycle; retaining a `Method` longer than necessary can pin an old class loader in memory.
 
-### 8.2. Khi không biết chữ ký, kiểm tra metadata
+### 8.2. When the signature is unknown, inspect metadata
 
 ```java
 for (Method method : Target.class.getMethods()) {
@@ -515,66 +515,66 @@ for (Method method : Target.class.getMethods()) {
 }
 ```
 
-`toGenericString()` hữu ích cho log chẩn đoán; không nên parse lại chuỗi log để ra quyết định ứng dụng. Nếu cần kiểm tra, dùng chính `getParameterTypes()`, `getDeclaringClass()`, `isVarArgs()`, `isBridge()` và `isSynthetic()`. Khi dùng `getMethods()`, đừng giả định thứ tự phần tử là ổn định hoặc phản ánh thứ tự khai báo trong mã nguồn.
+`toGenericString()` is useful for diagnostic logs; do not parse log strings back to make application decisions. If inspection is needed, use `getParameterTypes()`, `getDeclaringClass()`, `isVarArgs()`, `isBridge()`, and `isSynthetic()` directly. When using `getMethods()`, do not assume element order is stable or reflects source declaration order.
 
-### 8.3. Nếu có nhiều overload tương thích
+### 8.3. When multiple overloads are compatible
 
-Ví dụ `process(Number)` và `process(Object)` đều có thể nhận `Integer`, nhưng không có overload `process(Integer)`. Nếu metadata chỉ cho biết giá trị runtime là `Integer`, **chưa đủ để chọn duy nhất** một method theo yêu cầu nghiệp vụ.
+For example, `process(Number)` and `process(Object)` can both accept `Integer`, yet there is no `process(Integer)` overload. If metadata only tells you the runtime value is `Integer`, that is **not enough to uniquely select** a method per business requirements.
 
-Lựa chọn an toàn là yêu cầu cấu hình khai rõ `process(Number)` hay `process(Object)`. Chỉ tự giải overload nếu bài toán thực sự đòi mô phỏng ngôn ngữ Java, có đặc tả và bộ test đầy đủ cho widening, boxing, varargs, null và ambiguity.
+The safe choice is requiring configuration to state explicitly whether `process(Number)` or `process(Object)` is meant. Only implement overload resolution yourself if the problem genuinely requires emulating the Java language, with a full specification and test suite for widening, boxing, varargs, null, and ambiguity.
 
-## 9. Bảng chẩn đoán và kiểm thử hợp đồng
+## 9. Diagnostic and contract testing table
 
-| Quan sát | Nguyên nhân thường gặp | Cách sửa đúng |
+| Observation | Common cause | Correct fix |
 | --- | --- | --- |
-| `NoSuchMethodException` với tham số `Integer.class` | Method khai báo `int` hoặc `Number`, không phải `Integer` | Truyền `int.class` hoặc `Number.class` theo chữ ký |
-| `NoSuchMethodException` với `String.class` | Method khai báo `CharSequence` hoặc interface khác | Truyền chính xác `CharSequence.class` |
-| `NoSuchMethodException` với class của `List.of(...)` | Method khai báo `List`; runtime class là implementation | Truyền `List.class` |
-| `NullPointerException` khi lấy kiểu đối số | Giá trị đối số là `null` | Lấy formal type từ hợp đồng, không gọi `null.getClass()` |
-| Không tìm được `join(String, String)` | Formal parameter thứ hai là `String[]` do varargs | Tra cứu `String.class, String[].class` |
-| `IllegalArgumentException` khi `invoke` | Sai số lượng hoặc không chuyển đổi được kiểu đối số | Tạo `Object[]` đúng số lượng, kiểu tương thích |
-| `getDeclaredMethod` không thấy public method kế thừa | Chỉ tra cứu phương thức khai báo tại lớp đó | Dùng `getMethod` hoặc tra cứu superclass phù hợp |
-| `getMethod` không thấy private method | Chỉ tìm public method | Dùng `getDeclaredMethod` để kiểm tra metadata; xem xét quyền truy cập riêng |
-| `InvocationTargetException` | Method đích đã chạy và ném exception | Xem `getCause()` và xử lý lỗi nghiệp vụ |
-| Có method lạ sau khi liệt kê | Bridge hoặc synthetic method do compiler tạo | Kiểm tra `isBridge()`/`isSynthetic()` |
-| Tên class giống nhau nhưng lookup vẫn sai | `Class<?>` lấy từ class loader khác | Resolve kiểu bằng đúng class loader sở hữu API |
+| `NoSuchMethodException` with `Integer.class` | Method declares `int` or `Number`, not `Integer` | Pass `int.class` or `Number.class` per signature |
+| `NoSuchMethodException` with `String.class` | Method declares `CharSequence` or another interface | Pass exact `CharSequence.class` |
+| `NoSuchMethodException` with class of `List.of(...)` | Method declares `List`; runtime class is an implementation | Pass `List.class` |
+| `NullPointerException` when getting argument type | Argument value is `null` | Get formal type from contract; do not call `null.getClass()` |
+| Cannot find `join(String, String)` | Second formal parameter is `String[]` due to varargs | Look up `String.class, String[].class` |
+| `IllegalArgumentException` on `invoke` | Wrong argument count or unconvertible argument type | Build `Object[]` with exact count and compatible types |
+| `getDeclaredMethod` misses inherited public method | Searches only methods declared on that class | Use `getMethod` or look up on appropriate superclass |
+| `getMethod` misses private method | Searches only public methods | Use `getDeclaredMethod` for metadata; check access separately |
+| `InvocationTargetException` | Target method ran and threw an exception | Inspect `getCause()` and handle business error |
+| Unexpected method after listing | Compiler-generated bridge or synthetic method | Check `isBridge()`/`isSynthetic()` |
+| Same class name yet lookup still fails | `Class<?>` came from a different class loader | Resolve types using the class loader owning the API |
 
-### 9.1. Bộ ca kiểm chứng tối thiểu
+### 9.1. Minimal verification test suite
 
-Hãy có cả ca dương tính và âm tính:
+Include both positive and negative cases:
 
-1. **Subtype:** `Integer` gọi được `process(Number)` khi lookup bằng `Number.class`; lookup bằng `Integer.class` phải thất bại nếu không có overload đó.
-2. **Interface:** `String` gọi được `render(CharSequence)` nhưng lookup bằng `String.class` phải thất bại nếu không có `render(String)`.
-3. **Primitive:** `count(int)` tra cứu bằng `int.class`, gọi bằng `Integer` sau unboxing; tra cứu bằng `Integer.class` phải thất bại.
-4. **Widening ở invocation:** `widen(long)` có thể gọi với `Integer` nhờ unboxing + widening; lookup vẫn phải dùng `long.class`.
-5. **Null:** chọn rõ `choose(String)` hoặc `choose(Object)` rồi gọi với một đối số null; không suy kiểu từ giá trị.
-6. **Varargs:** tra cứu `join(String, String[])` và truyền `String[]`; kiểm tra `isVarArgs()`.
-7. **Generics:** `accept(List<String>)` lookup bằng `List.class`, không bằng kiểu implementation của `List.of(...)`.
-8. **Access:** `getDeclaredMethod` nhìn thấy private method; `getMethod` không tìm nó.
-9. **Inheritance:** `getMethod` tìm public inherited method; `getDeclaredMethod` trên child không tìm method chỉ thuộc parent.
+1. **Subtype:** `Integer` invokes `process(Number)` when looked up with `Number.class`; lookup with `Integer.class` must fail if no such overload exists.
+2. **Interface:** `String` invokes `render(CharSequence)`, while lookup with `String.class` must fail if `render(String)` does not exist.
+3. **Primitive:** `count(int)` is looked up with `int.class` and invoked with `Integer` after unboxing; lookup with `Integer.class` must fail.
+4. **Widening on invocation:** `widen(long)` can be invoked with `Integer` via unboxing + widening; lookup still must use `long.class`.
+5. **Null:** explicitly choose `choose(String)` or `choose(Object)` and invoke with one null argument; do not infer type from value.
+6. **Varargs:** look up `join(String, String[])` and pass `String[]`; verify `isVarArgs()`.
+7. **Generics:** `accept(List<String>)` is looked up with `List.class`, not the implementation class of `List.of(...)`.
+8. **Access:** `getDeclaredMethod` sees a private method; `getMethod` does not find it.
+9. **Inheritance:** `getMethod` finds an inherited public method; `getDeclaredMethod` on the child does not find a method belonging only to the parent.
 
-**Tiêu chí hoàn thành:** mọi ca dương tính gọi đúng method và mọi ca âm tính thất bại bằng lỗi **dự kiến**, không phụ thuộc thứ tự liệt kê method hay tên runtime của implementation class.
+**Completion criterion:** every positive case invokes the right method and every negative case fails with the **expected** error, independent of method listing order or runtime names of implementation classes.
 
-## 10. Nguyên tắc thiết kế và kết luận
+## 10. Design principles and conclusion
 
-Trong ứng dụng thật, reflection phù hợp khi cần làm việc với lớp hoặc method chỉ biết lúc chạy, ví dụ framework mapping, plugin hay adapter. Tuy nhiên, khi mã Java đã biết rõ kiểu API, lời gọi có kiểu tĩnh hoặc interface thường dễ đọc, dễ được compiler kiểm tra và dễ bảo trì hơn reflection.
+In real applications, reflection fits cases where classes or methods are only known at runtime, such as mapping frameworks, plugins, or adapters. However, when Java code already knows the API type, statically typed calls or interfaces are usually easier to read, compiler-checked, and easier to maintain than reflection.
 
-Khi bắt buộc dùng reflection, hãy giữ các nguyên tắc sau:
+When reflection is required, keep these principles:
 
-- **Chữ ký là hợp đồng:** lấy `Class<?>` từ kiểu tham số khai báo của API.
-- **Giá trị là input:** kiểm tra nó có tương thích với chữ ký đã chọn, nhưng không dùng `arg.getClass()` để thay thế chữ ký.
-- **Tách lookup và invocation:** `NoSuchMethodException` khác `IllegalArgumentException` hoặc `InvocationTargetException`.
-- **Primitive, varargs và generic có biểu diễn riêng:** `int.class` khác `Integer.class`; varargs là array; generic bị erasure.
-- **Không phụ thuộc chi tiết compiler:** chú ý bridge/synthetic method và class loader trong hệ thống mở rộng.
-- **Tôn trọng module boundary:** lookup được không đồng nghĩa với quyền gọi.
-- **Viết test xác minh:** đặc biệt khi hỗ trợ nhiều JDK, nhiều provider hoặc implementation của cùng interface.
+- **The signature is the contract:** take `Class<?>` from the API's declared parameter types.
+- **Values are inputs:** verify compatibility with the selected signature, but do not use `arg.getClass()` to substitute for the signature.
+- **Separate lookup and invocation:** `NoSuchMethodException` differs from `IllegalArgumentException` or `InvocationTargetException`.
+- **Primitives, varargs, and generics have distinct representations:** `int.class` differs from `Integer.class`; varargs are arrays; generics undergo erasure.
+- **Do not rely on compiler details:** watch out for bridge/synthetic methods and class loaders in extensible systems.
+- **Respect module boundaries:** being able to look up does not imply permission to invoke.
+- **Write verification tests:** especially when supporting multiple JDKs, providers, or implementations of the same interface.
 
-Đây là hợp đồng reflection đã tồn tại lâu trong Java và **tiếp tục áp dụng trên JDK hiện đại**. Nó giúp tránh lỗi khó phát hiện khi giá trị runtime hợp lệ để gọi một phương thức nhưng không thể dùng để xác định đúng overload mà API công bố.
+This is a longstanding reflection contract in Java that **continues to apply on modern JDKs**. It prevents subtle bugs where a runtime value is valid for invoking a method yet cannot be used to identify the exact overload published by the API.
 
-### Tài liệu tham khảo
+### References
 
-- [Class.getMethod / Class.getDeclaredMethod — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): tra cứu public và declared method bằng tên, danh sách parameter types.
-- [Method.invoke — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): điều kiện gọi, conversion, exception và `isBridge()`/`isVarArgs()`.
-- [AccessibleObject — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): kiểm tra khả năng truy cập trên hệ thống module.
-- [Java Language Specification — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): overload resolution ở lời gọi Java.
-- [Java Language Specification — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): erasure của generic type.
+- [Class.getMethod / Class.getDeclaredMethod — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): looking up public and declared methods by name and parameter type list.
+- [Method.invoke — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): invocation preconditions, conversions, exceptions, and `isBridge()`/`isVarArgs()`.
+- [AccessibleObject — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): checking accessibility across the module system.
+- [Java Language Specification — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): overload resolution in Java calls.
+- [Java Language Specification — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): erasure of generic types.

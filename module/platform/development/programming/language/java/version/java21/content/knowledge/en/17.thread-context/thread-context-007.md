@@ -1,75 +1,75 @@
-# Truyền MDC, tracing và security context qua executor phù hợp
+# Propagating MDC, Tracing, and Security Context Through Appropriate Executors
 
-Khi một request được xử lý bất đồng bộ, công việc có thể chuyển từ thread nhận request sang worker của một `ExecutorService`. Các dữ liệu gắn với thread hiện tại như MDC, tracing context hoặc security context không tự động xuất hiện ở worker. Nếu không truyền đúng cách, log mất request ID, trace bị đứt đoạn hoặc tác vụ chạy với danh tính bảo mật không như mong đợi.
+When a request is processed asynchronously, work can move from the request-receiving thread to a worker of an `ExecutorService`. Data bound to the current thread—such as MDC, tracing context, or security context—does not automatically appear on the worker. Without proper propagation, logs lose request IDs, traces break apart, or tasks run under an unexpected security identity.
 
-Giải pháp là xác định context nào cần đi theo tác vụ, chụp context tại thời điểm submit, cài context trong lúc task chạy và khôi phục trạng thái worker sau khi task kết thúc. Java 21 vẫn sử dụng các API executor tiêu chuẩn; thư viện logging, tracing và security cung cấp wrapper phù hợp cho từng loại context.
+The solution is to identify which contexts must follow the task, capture them at submission time, install them while the task runs, and restore the worker's prior state once the task completes. Java 21 still uses the standard executor APIs; logging, tracing, and security libraries provide wrappers tailored to each context type.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `ThreadLocal` không tự truyền context qua executor.
-- Truyền MDC của SLF4J qua `Executor` và tránh rò rỉ context giữa các task.
-- Truyền OpenTelemetry `Context` để giữ liên kết trace và span qua tác vụ bất đồng bộ.
-- Dùng `DelegatingSecurityContextExecutor` để truyền security context trong Spring Security.
-- Chọn Micrometer Context Propagation hoặc cơ chế do framework quản lý khi cần nhiều loại context.
-- Xử lý context ở `CompletableFuture`, virtual thread và các ranh giới async lồng nhau.
-- Giới hạn dữ liệu bảo mật được truyền và kiểm thử việc khôi phục context.
+- Explain why `ThreadLocal` does not automatically propagate context across executors.
+- Propagate SLF4J MDC across an `Executor` and avoid context leakage between tasks.
+- Propagate OpenTelemetry `Context` to preserve trace and span links across asynchronous tasks.
+- Use `DelegatingSecurityContextExecutor` to propagate security context in Spring Security.
+- Choose Micrometer Context Propagation or framework-managed mechanisms when multiple context types are involved.
+- Handle context across `CompletableFuture`, virtual threads, and nested async boundaries.
+- Restrict propagated security data and test context restoration.
 
-## 1. Vì sao context bị mất khi chuyển executor?
+## 1. Why Is Context Lost When Switching Executors?
 
-`ThreadLocal` lưu giá trị theo từng đối tượng `Thread`. Khi một request thread đặt request ID vào MDC hoặc `SecurityContextHolder`, giá trị đó thuộc về request thread. Khi gửi một `Runnable` sang thread pool, worker có thể là một Java thread khác và không tự nhận các giá trị này.
+`ThreadLocal` stores values per `Thread` object. When a request thread puts a request ID into MDC or `SecurityContextHolder`, that value belongs to the request thread. When submitting a `Runnable` to a thread pool, the worker may be a different Java thread and does not automatically receive those values.
 
 ```java
 MDC.put("requestId", "req-42");
 SecurityContextHolder.getContext().setAuthentication(authentication);
 
 executor.execute(() -> {
-    logger.info("Đang xử lý tác vụ nền");
-    // Không thể giả định MDC hoặc SecurityContext của request có mặt ở đây.
+    logger.info("Processing background task");
+    // Cannot assume the request's MDC or SecurityContext is present here.
 });
 ```
 
-Worker trong pool còn được tái sử dụng. Nếu một task tự đặt `ThreadLocal` rồi không xóa, task tiếp theo có thể đọc nhầm dữ liệu của task trước. Vì vậy, propagation cần hai phần: đưa context của task vào worker và khôi phục context mà worker đã có trước đó.
+Workers in a pool are also reused. If one task sets a `ThreadLocal` and fails to clear it, the next task can mistakenly read the previous task's data. Therefore, propagation requires two parts: installing the task's context onto the worker and restoring whatever context the worker held beforehand.
 
 ```mermaid
 sequenceDiagram
     participant R as Request thread
     participant E as Context-aware Executor
     participant W as Worker thread
-    R->>R: Capture context khi submit
-    R->>E: Submit task đã wrap
-    E->>W: Chuyển task tới worker
-    W->>W: Lưu context hiện tại của worker
-    W->>W: Cài context của request
-    W->>W: Chạy task
-    W->>W: Khôi phục context ban đầu
+    R->>R: Capture context on submit
+    R->>E: Submit wrapped task
+    E->>W: Dispatch task to worker
+    W->>W: Save worker's current context
+    W->>W: Install request context
+    W->>W: Run task
+    W->>W: Restore original context
 ```
 
-Một executor Java thông thường không định nghĩa chính sách truyền MDC, tracing hoặc security context. Cần dùng wrapper hoặc integration do thư viện/framework cung cấp.
+A standard Java executor defines no policy for propagating MDC, tracing, or security context. You must use wrappers or integrations provided by libraries or frameworks.
 
-## 2. Quy tắc chung: capture, install, restore
+## 2. General Rule: Capture, Install, Restore
 
-Một cơ chế truyền context an toàn thường tuân theo trình tự:
+A safe context-propagation mechanism typically follows this sequence:
 
-1. **Capture:** chụp các giá trị cần truyền tại thời điểm submit task.
-2. **Install:** trước khi chạy task, cài các giá trị đó vào context mechanism của worker.
-3. **Execute:** chạy phần việc nghiệp vụ.
-4. **Restore:** trong `finally`, khôi phục context worker trước đó hoặc xóa context nếu trước đó không có.
+1. **Capture:** snapshot the values to propagate at task submission time.
+2. **Install:** before running the task, install those values into the worker's context mechanism.
+3. **Execute:** run the business work.
+4. **Restore:** in `finally`, restore the worker's previous context or clear the context if none existed before.
 
-Thời điểm capture rất quan trọng. Nếu chụp context khi task bắt đầu chạy trên worker, lúc đó context request có thể đã không còn hiện diện. Context phải được chụp ở thread đang gửi task.
+Capture timing is critical. If you capture context when the task starts running on the worker, the request context may no longer be present. Context must be captured on the thread submitting the task.
 
-Chỉ truyền dữ liệu mà task thực sự cần. Request ID, tenant ID hoặc trace context thường phù hợp để truyền; không nên mặc định truyền mọi `ThreadLocal`, object request lớn hoặc toàn bộ trạng thái bảo mật sang mọi tác vụ nền.
+Propagate only the data the task genuinely needs. Request IDs, tenant IDs, or trace context are usually appropriate to propagate; avoid blindly propagating every `ThreadLocal`, large request objects, or full security state to every background task.
 
-## 3. Truyền MDC của SLF4J
+## 3. Propagating SLF4J MDC
 
-MDC (Mapped Diagnostic Context) lưu các cặp key/value dùng để bổ sung thông tin vào log, chẳng hạn `requestId`, `tenantId` hoặc `jobId`. API `org.slf4j.MDC` cung cấp `getCopyOfContextMap()`, `setContextMap()` và `clear()` để đọc, cài và xóa map hiện tại.
+MDC (Mapped Diagnostic Context) stores key/value pairs used to enrich logs, such as `requestId`, `tenantId`, or `jobId`. The `org.slf4j.MDC` API provides `getCopyOfContextMap()`, `setContextMap()`, and `clear()` to read, set, and clear the current map.
 
-MDC thường được backing bởi logging implementation. Hãy xác nhận backend đang dùng hỗ trợ MDC; API SLF4J có thể hoạt động như no-op với một số provider không có MDC.
+MDC is typically backed by the logging implementation. Verify that your logging backend supports MDC; the SLF4J API may act as a no-op with certain providers lacking MDC support.
 
-### 3.1. Wrap một Runnable thủ công
+### 3.1. Manually Wrapping a Runnable
 
-Ví dụ dưới đây chụp MDC ở thread submit, cài nó khi task chạy và khôi phục MDC của worker trong `finally`:
+The example below captures MDC on the submitting thread, installs it when the task runs, and restores the worker's MDC in `finally`:
 
 ```java
 import org.slf4j.MDC;
@@ -100,13 +100,13 @@ static Runnable withMdc(Runnable task) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 MDC.put("requestId", requestId);
 try {
     executor.execute(withMdc(() -> {
-        logger.info("Bắt đầu xử lý đơn hàng");
+        logger.info("Starting order processing");
         processOrder(orderId);
     }));
 } finally {
@@ -114,11 +114,11 @@ try {
 }
 ```
 
-`getCopyOfContextMap()` trả về bản sao của MDC map hiện tại và có thể trả `null` nếu không có context. `setContextMap()` thay map hiện tại bằng map được truyền vào. Việc khôi phục map trước đó giúp wrapper hoạt động đúng cả khi worker đã có context riêng hoặc task được thực thi lồng nhau.
+`getCopyOfContextMap()` returns a copy of the current MDC map and may return `null` if no context exists. `setContextMap()` replaces the current map with the supplied map. Restoring the previous map lets the wrapper behave correctly even when the worker already had its own context or tasks run nested.
 
-### 3.2. Wrap Executor để mọi task đều được truyền MDC
+### 3.2. Wrapping an Executor So Every Task Propagates MDC
 
-Nếu nhiều thành phần cùng gửi task, có thể tạo một `Executor` decorator:
+If multiple components submit tasks, you can create an `Executor` decorator:
 
 ```java
 import java.util.concurrent.Executor;
@@ -132,23 +132,23 @@ Executor mdcExecutor = mdcPropagating(delegateExecutor);
 mdcExecutor.execute(() -> processOrder(orderId));
 ```
 
-Wrapper chụp MDC mỗi lần gọi `execute()`, vì vậy mỗi task nhận context của nơi gửi chính nó. Nếu dùng `ExecutorService.submit()` hoặc các overload nhận `Callable`, cần wrapper tương ứng cho `Callable`; decorator chỉ triển khai `Executor` ở ví dụ trên không tự bao phủ toàn bộ API `ExecutorService`.
+The wrapper captures MDC on each `execute()` call, so every task receives the context of its submission site. If you use `ExecutorService.submit()` or overloads accepting `Callable`, you need a corresponding wrapper for `Callable`; a decorator implementing only `Executor` as above does not automatically cover the full `ExecutorService` API.
 
-### 3.3. MDC không đồng nghĩa với tracing context
+### 3.3. MDC Is Not Tracing Context
 
-MDC là dữ liệu chẩn đoán dạng key/value để logging backend in vào log. Trace ID và span ID có thể được đưa vào MDC bởi OpenTelemetry instrumentation hoặc logging integration, nhưng bản thân MDC không quản lý quan hệ cha/con của span.
+MDC is key/value diagnostic data printed into logs by the logging backend. Trace IDs and span IDs may be populated into MDC by OpenTelemetry instrumentation or a logging integration, but MDC itself does not manage parent/child span relationships.
 
-Nếu instrumentation đã tự thêm trace/span ID vào MDC, không cần tự ghi đè cùng key bằng một cơ chế thứ hai. Khi cần giữ quan hệ tracing, hãy truyền OpenTelemetry `Context`; MDC có thể được đồng bộ với context đó bởi integration phù hợp.
+If instrumentation already populates trace/span IDs into MDC, do not overwrite the same keys with a second mechanism. When tracing relationships must be preserved, propagate OpenTelemetry `Context`; MDC can be synchronized with that context by the appropriate integration.
 
-Ví dụ trên chụp MDC map. Nếu ứng dụng sử dụng MDC deque qua `pushByKey()`/`popByKey()`, cần xác định và truyền cả stack context tương ứng; map snapshot không tự bao gồm các deque này.
+The example above snapshots the MDC map. If the application uses the MDC deque via `pushByKey()`/`popByKey()`, ensure the corresponding stack context is also identified and propagated; map snapshots do not automatically include these deques.
 
-## 4. Truyền OpenTelemetry Context
+## 4. Propagating OpenTelemetry Context
 
-OpenTelemetry lưu span hiện tại, baggage và các dữ liệu liên quan trong `io.opentelemetry.context.Context`. Context được gắn vào phạm vi thực thi bằng `makeCurrent()` và được khôi phục khi đóng `Scope`.
+OpenTelemetry stores the current span, baggage, and related data in `io.opentelemetry.context.Context`. A context is attached to the execution scope via `makeCurrent()` and restored when closing the `Scope`.
 
-Khi chuyển tác vụ sang executor khác, dùng `Context.wrap()` hoặc `Context.taskWrapping()` để truyền context hiện tại.
+When offloading work to another executor, use `Context.wrap()` or `Context.taskWrapping()` to propagate the current context.
 
-### 4.1. Wrap từng task
+### 4.1. Wrapping Individual Tasks
 
 ```java
 import io.opentelemetry.context.Context;
@@ -159,11 +159,11 @@ executor.execute(captured.wrap(() -> {
 }));
 ```
 
-`captured.wrap()` tạo một `Runnable` sẽ đặt context đó thành current trong lúc chạy. Khi task hoàn tất, scope được đóng và context trước đó trên worker được khôi phục, kể cả khi task ném exception.
+`captured.wrap()` returns a `Runnable` that makes that context current during execution. When the task completes, the scope is closed and the worker's previous context is restored, even if the task throws an exception.
 
-### 4.2. Wrap toàn bộ ExecutorService
+### 4.2. Wrapping an Entire ExecutorService
 
-Nếu muốn context hiện tại được chụp cho mỗi lần submit hoặc execute, có thể bọc executor:
+If you want the current context captured on every submit or execute call, you can wrap the executor:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -173,9 +173,9 @@ ExecutorService tracedExecutor = Context.taskWrapping(delegateExecutor);
 tracedExecutor.submit(() -> processOrder(orderId));
 ```
 
-`Context.taskWrapping(ExecutorService)` trả về một `ExecutorService` ủy quyền cho executor gốc và wrap các lời gọi thực thi task bằng context hiện tại tại thời điểm gọi. Nếu dùng wrapper này làm đối tượng sở hữu trong try-with-resources, việc đóng wrapper sẽ đóng executor được ủy quyền; không đóng hai lần cả wrapper và delegate.
+`Context.taskWrapping(ExecutorService)` returns an `ExecutorService` that delegates to the underlying executor and wraps task execution calls with the context current at call time. If you use this wrapper as the owning resource in try-with-resources, closing the wrapper closes the delegated executor; do not close both the wrapper and delegate twice.
 
-Ví dụ với executor có vòng đời ngắn:
+Example with a short-lived executor:
 
 ```java
 try (ExecutorService tracedExecutor = Context.taskWrapping(
@@ -184,11 +184,11 @@ try (ExecutorService tracedExecutor = Context.taskWrapping(
 }
 ```
 
-Với executor sống lâu của ứng dụng, hãy quản lý shutdown theo lifecycle của executor gốc và wrapper theo đúng ownership. Không tạo một executor mới cho mỗi request chỉ để truyền context.
+For long-lived application executors, manage shutdown according to the lifecycle of the underlying executor and wrapper based on proper ownership. Do not create a new executor per request solely to propagate context.
 
-### 4.3. Giữ context qua CompletableFuture
+### 4.3. Preserving Context Across CompletableFuture
 
-Mỗi ranh giới async cần dùng executor có propagation hoặc wrap task tương ứng:
+Each async boundary needs a propagating executor or corresponding task wrapping:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -200,15 +200,15 @@ CompletableFuture.supplyAsync(
     .thenAcceptAsync(this::publishOrder, tracedExecutor);
 ```
 
-Không giả định mọi callback của `CompletableFuture` đều chạy trên cùng thread. Callback không có hậu tố `Async` có thể chạy trên thread hoàn tất stage trước đó hoặc thread đăng ký callback, tùy thời điểm hoàn tất. Khi cần executor và context rõ ràng, chỉ định executor cho các stage async và dùng wrapper propagation.
+Do not assume every `CompletableFuture` callback runs on the same thread. Callbacks without the `Async` suffix may run on the thread that completed the previous stage or the thread registering the callback, depending on completion timing. When explicit executor and context control are needed, specify the executor on async stages and use a propagating wrapper.
 
-OpenTelemetry instrumentation có thể đã tự truyền context qua một số executor hoặc framework được hỗ trợ. Trước khi bọc thủ công, kiểm tra integration hiện có để tránh capture lặp, tạo span không mong muốn hoặc ghi log trùng.
+OpenTelemetry instrumentation may already propagate context automatically across certain supported executors or frameworks. Before wrapping manually, check existing integrations to avoid double capturing, unintended spans, or duplicate logging.
 
-## 5. Truyền Spring Security SecurityContext
+## 5. Propagating Spring Security SecurityContext
 
-Trong Spring Security, `SecurityContextHolder` thường lưu `SecurityContext` theo thread. Khi task chạy trên worker khác, context của request không tự xuất hiện. Spring Security cung cấp các wrapper concurrency để truyền context và dọn nó sau khi task kết thúc.
+In Spring Security, `SecurityContextHolder` typically stores `SecurityContext` per thread. When a task runs on a different worker, the request's context does not appear automatically. Spring Security provides concurrency wrappers to propagate context and clear it after the task finishes.
 
-### 5.1. Dùng DelegatingSecurityContextExecutor
+### 5.1. Using DelegatingSecurityContextExecutor
 
 ```java
 import org.springframework.security.concurrent.DelegatingSecurityContextExecutor;
@@ -220,9 +220,9 @@ securedExecutor.execute(() -> {
 });
 ```
 
-Constructor chỉ nhận delegate sẽ dùng `SecurityContext` hiện tại từ `SecurityContextHolder` tại thời điểm task được submit. Wrapper chạy task với context đó và dọn `SecurityContextHolder` sau khi hoàn tất, giúp worker được tái sử dụng không mang context của task trước sang task sau.
+The constructor taking only a delegate uses the current `SecurityContext` from `SecurityContextHolder` at task submission time. The wrapper runs the task with that context and clears `SecurityContextHolder` upon completion, ensuring reused workers do not carry one task's context into the next.
 
-Nếu cần chạy task với một security context cố định, có thể truyền context rõ ràng:
+If you need to run tasks under a fixed security context, you can pass the context explicitly:
 
 ```java
 SecurityContext systemContext = createBackgroundJobSecurityContext();
@@ -233,35 +233,35 @@ Executor systemExecutor = new DelegatingSecurityContextExecutor(
 );
 ```
 
-Đây là lựa chọn phù hợp cho một nhóm tác vụ nền được thiết kế để chạy dưới một danh tính hệ thống cụ thể. Cần tạo context theo chính sách bảo mật của ứng dụng và giới hạn quyền ở mức tối thiểu.
+This is a suitable option for a group of background tasks designed to run under a specific system identity. Build the context in accordance with application security policy and restrict permissions to least privilege.
 
-### 5.2. Không truyền danh tính người dùng theo mặc định
+### 5.2. Do Not Propagate User Identity by Default
 
-Truyền security context có nghĩa là task có thể thực thi dưới quyền của người dùng đã gửi nó. Trước khi truyền, hãy xác định:
+Propagating security context means the task can execute with the permissions of the submitting user. Before propagating, determine:
 
-- Tác vụ có thực sự cần quyền của người dùng ban đầu không?
-- Tác vụ chạy ngay hay được lưu vào hàng đợi để thực thi sau khi request kết thúc?
-- Quyền của người dùng có thể bị thu hồi trước lúc task chạy không?
-- Tác vụ nền nên chạy bằng user context, service account hay một authorization decision đã được ghi nhận?
-- Có cần kiểm tra tenant, ownership hoặc quyền truy cập lại ngay trước thao tác nhạy cảm không?
+- Does the task genuinely need the original user's permissions?
+- Does the task run immediately, or is it queued for execution after the request finishes?
+- Could the user's permissions be revoked before the task runs?
+- Should the background task run with a user context, a service account, or a previously recorded authorization decision?
+- Should tenant, ownership, or access permissions be re-verified right before sensitive operations?
 
-Đối với tác vụ chạy lâu hoặc được lưu bền vững để xử lý sau, không nên serialize toàn bộ `SecurityContext` của request rồi sử dụng vô thời hạn. Hãy lưu danh tính/tenant và metadata nghiệp vụ cần thiết, sau đó xác thực hoặc ủy quyền theo chính sách tại thời điểm thực thi.
+For long-running tasks or tasks persisted for later processing, do not serialize the request's entire `SecurityContext` and reuse it indefinitely. Store the required identity/tenant and business metadata, then authenticate or authorize per policy at execution time.
 
-Không bật `MODE_INHERITABLETHREADLOCAL` như một cách truyền security context chung cho thread pool. Worker có thể được tạo trước request, được tái sử dụng cho nhiều người dùng và làm phát sinh rò rỉ quyền nếu vòng đời context không được quản lý đúng. Dùng wrapper Spring Security hoặc cơ chế context propagation được framework hỗ trợ.
+Do not enable `MODE_INHERITABLETHREADLOCAL` as a general mechanism for propagating security context across thread pools. Workers may be created before requests, reused across multiple users, and cause privilege leakage if context lifetimes are not properly managed. Use Spring Security wrappers or framework-supported context propagation.
 
-## 6. Dùng Micrometer Context Propagation khi có nhiều loại context
+## 6. Using Micrometer Context Propagation for Multiple Context Types
 
-Một ứng dụng có thể cần truyền nhiều loại dữ liệu cùng lúc: MDC, observation, tracing hoặc một số `ThreadLocal` của framework. Tự viết một wrapper riêng cho từng loại dễ dẫn đến nhiều lớp lồng nhau và thiếu bước cleanup.
+An application may need to propagate multiple kinds of data simultaneously: MDC, observation, tracing, or framework `ThreadLocal`s. Writing a separate custom wrapper for each type easily leads to deeply nested layers and missed cleanup steps.
 
-Micrometer Context Propagation cung cấp các abstraction:
+Micrometer Context Propagation provides these abstractions:
 
-- `ThreadLocalAccessor`: mô tả cách đọc, cài và reset một loại `ThreadLocal`.
-- `ContextAccessor`: đọc/ghi context từ các cấu trúc dạng map hoặc context của framework.
-- `ContextRegistry`: đăng ký các accessor được phép tham gia propagation.
-- `ContextSnapshot`: giữ snapshot các context đã capture và có thể wrap task.
-- `ContextSnapshotFactory`: tạo snapshot theo registry và chính sách capture đã cấu hình.
+- `ThreadLocalAccessor`: describes how to read, set, and reset a specific `ThreadLocal` type.
+- `ContextAccessor`: reads/writes context from map-like structures or framework contexts.
+- `ContextRegistry`: registers the accessors permitted to participate in propagation.
+- `ContextSnapshot`: holds a snapshot of captured contexts and can wrap tasks.
+- `ContextSnapshotFactory`: creates snapshots according to the configured registry and capture policies.
 
-Ví dụ tổng quát:
+General example:
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -274,27 +274,27 @@ ContextSnapshot snapshot = snapshotFactory.captureAll();
 executor.execute(snapshot.wrap(() -> processOrder(orderId)));
 ```
 
-Snapshot được capture tại thread gửi task. Khi task chạy, `snapshot.wrap()` khôi phục các context có accessor đã đăng ký và dùng scope để phục hồi trạng thái worker sau khi task kết thúc.
+The snapshot is captured on the submitting thread. When the task runs, `snapshot.wrap()` restores the contexts whose accessors are registered and uses a scope to restore the worker's state after the task finishes.
 
-Micrometer không tự biết mọi `ThreadLocal` trong ứng dụng. Chỉ những context có accessor được đăng ký và được factory cho phép capture mới được truyền. Hãy cấu hình registry rõ ràng và kiểm tra integration của logging, tracing, security hoặc Reactor mà ứng dụng đang dùng.
+Micrometer does not automatically know about every `ThreadLocal` in the application. Only contexts with registered accessors that the factory is allowed to capture are propagated. Configure the registry explicitly and check integrations for logging, tracing, security, or Reactor used by your application.
 
-Nếu framework như Spring đã cấu hình context propagation cho executor hoặc task decorator, ưu tiên dùng cấu hình đó. Tránh áp dụng cả wrapper thủ công và wrapper tự động lên cùng một context nếu chưa xác định thứ tự và ngữ nghĩa.
+If a framework such as Spring already configures context propagation for executors or task decorators, prefer that configuration. Avoid stacking both manual and automatic wrappers on the same context without understanding their ordering and semantics.
 
-## 7. Chọn cơ chế phù hợp cho từng loại context
+## 7. Choosing the Right Mechanism per Context Type
 
-| Context | Cơ chế nên ưu tiên | Điều cần chú ý |
+| Context | Preferred Mechanism | Things to Watch Out For |
 |---|---|---|
-| MDC/log correlation | SLF4J MDC wrapper hoặc integration của logging framework | Capture map khi submit; restore map worker; kiểm tra MDC deque nếu có dùng |
-| Trace/span/baggage | OpenTelemetry `Context.wrap()` hoặc `Context.taskWrapping()` | Scope phải được đóng; không tạo trace mới chỉ để chuyển context |
-| Spring Security | `DelegatingSecurityContextExecutor` hoặc integration do Spring quản lý | Chỉ truyền quyền cần thiết; context được dọn sau task |
-| Nhiều ThreadLocal/framework context | Micrometer Context Propagation hoặc context propagation của runtime | Đăng ký accessor và xác định chính sách propagated/cleared |
-| Context nghiệp vụ riêng | Truyền value object bất biến qua tham số | Rõ dependency, dễ kiểm thử và không phụ thuộc thread hiện tại |
+| MDC/log correlation | SLF4J MDC wrapper or logging framework integration | Capture map on submit; restore worker map; check MDC deques if used |
+| Trace/span/baggage | OpenTelemetry `Context.wrap()` or `Context.taskWrapping()` | Scope must be closed; do not start a new trace just to transfer context |
+| Spring Security | `DelegatingSecurityContextExecutor` or Spring-managed integration | Propagate only needed permissions; clear context after task |
+| Multiple ThreadLocals/framework contexts | Micrometer Context Propagation or runtime context propagation | Register accessors and define propagated/cleared policies |
+| Custom business context | Pass an immutable value object as a parameter | Clear dependencies, easy to test, independent of current thread |
 
-Không có một wrapper duy nhất tự động giải quyết mọi context. Có thể kết hợp nhiều wrapper nếu ứng dụng cần, nhưng nên ưu tiên integration thống nhất của framework để tránh nhiều lớp propagation chồng lấp.
+No single wrapper automatically solves every context. Multiple wrappers can be combined if needed, but prefer unified framework integration to avoid overlapping propagation layers.
 
-## 8. Kết hợp context wrappers đúng thứ tự
+## 8. Composing Context Wrappers in the Right Order
 
-Nếu ứng dụng phải tự kết hợp nhiều cơ chế, mỗi wrapper nên chịu trách nhiệm đúng loại context của nó. Ví dụ, có thể bọc executor gốc bằng MDC decorator và sau đó dùng OpenTelemetry hoặc Spring Security wrapper ở lớp ngoài.
+If the application must compose multiple mechanisms manually, each wrapper should own its specific context type. For instance, you can wrap the underlying executor with an MDC decorator and then apply OpenTelemetry or Spring Security wrappers on the outside.
 
 ```java
 Executor mdcExecutor = mdcPropagating(delegateExecutor);
@@ -304,17 +304,17 @@ Executor securedExecutor = new DelegatingSecurityContextExecutor(tracedExecutor)
 securedExecutor.execute(() -> processSensitiveOrder(orderId));
 ```
 
-Ở ví dụ này, `securedExecutor` chụp security context khi submit; `tracedExecutor` chụp OpenTelemetry context khi delegate được gọi; `mdcExecutor` chụp MDC ở cùng ranh giới submit. Khi chạy, mỗi wrapper cài context của nó và khôi phục trạng thái trước đó trong `finally` hoặc scope tương ứng.
+In this example, `securedExecutor` captures the security context on submission; `tracedExecutor` captures the OpenTelemetry context when its delegate is invoked; `mdcExecutor` captures MDC at that same submission boundary. At runtime, each wrapper installs its context and restores the previous state in `finally` or its corresponding scope.
 
-Thứ tự thực tế cần được kiểm tra với framework và instrumentation đang dùng. Một integration có thể đã truyền MDC từ trace context hoặc đã truyền security context thông qua task decorator. Nếu có propagation tự động, không thêm wrapper thứ hai một cách máy móc.
+Actual ordering must be verified against the framework and instrumentation in use. An integration may already populate MDC from trace context or propagate security context via a task decorator. When automatic propagation is present, do not mechanically add a second wrapper.
 
-Với executor sống lâu, giữ một wrapper đã cấu hình và tái sử dụng nó. Quản lý shutdown qua executor gốc theo ownership của ứng dụng; wrapper `Executor` không nhất thiết cung cấp API quản lý vòng đời.
+For long-lived executors, keep one configured wrapper and reuse it. Manage shutdown through the underlying executor according to application ownership; `Executor` wrappers do not necessarily expose lifecycle-management APIs.
 
-## 9. Virtual thread và context propagation
+## 9. Virtual Threads and Context Propagation
 
-Virtual thread là một Java `Thread` riêng, vì vậy `ThreadLocal` và các context gắn với Java thread có thể được dùng trong phạm vi virtual thread. Tuy nhiên, context không tự truyền sang một task khác chỉ vì task đó cũng chạy bằng virtual thread.
+A virtual thread is its own Java `Thread`, so `ThreadLocal` and Java-thread-bound contexts can be used within a virtual thread's scope. However, context does not automatically propagate to another task merely because that task also runs on a virtual thread.
 
-Ví dụ:
+Example:
 
 ```java
 try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -322,15 +322,15 @@ try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Đoạn mã trên không tự sao chép MDC, OpenTelemetry context hoặc Spring Security context từ thread gửi task. Hãy wrap task hoặc dùng executor có context propagation như với platform thread pool.
+The snippet above does not automatically copy MDC, OpenTelemetry context, or Spring Security context from the submitting thread. Wrap tasks or use a context-propagating executor just as with platform thread pools.
 
-Không dùng `InheritableThreadLocal` như cơ chế propagation tổng quát. Kế thừa diễn ra khi tạo thread, không phải theo một chính sách capture/restore cho mỗi tác vụ. Với executor thread-per-task, việc kế thừa có thể xuất hiện tùy builder và cấu hình; với pool tái sử dụng, context không tương ứng với từng lần submit. Truyền tường minh hoặc dùng framework wrapper giúp ngữ nghĩa rõ hơn.
+Do not use `InheritableThreadLocal` as a general propagation mechanism. Inheritance occurs at thread creation time rather than following a per-task capture/restore policy. With a thread-per-task executor, inheritance may happen depending on the builder and configuration; with a pooling executor, context does not match individual submissions. Explicit passing or framework wrappers provide clearer semantics.
 
-Virtual thread per task có thể tạo số lượng thread lớn. Không nên gắn các object lớn, connection, request body hoặc tài nguyên đắt tiền vào `ThreadLocal` chỉ để tiện truy cập. Chỉ truyền các giá trị cần thiết và giới hạn vòng đời của chúng.
+Virtual threads per task can create large numbers of threads. Avoid attaching large objects, connections, request bodies, or expensive resources to `ThreadLocal` merely for convenient access. Propagate only necessary values and bound their lifetimes.
 
-## 10. CompletableFuture và các ranh giới async lồng nhau
+## 10. CompletableFuture and Nested Async Boundaries
 
-`CompletableFuture` có thể chạy các stage trên nhiều executor. Context cần được truyền ở mỗi ranh giới mà task chuyển sang executor khác.
+`CompletableFuture` can run stages across multiple executors. Context must be propagated at every boundary where a task moves to another executor.
 
 ```java
 Executor contextAware = Context.taskWrapping(delegateExecutor);
@@ -341,79 +341,79 @@ CompletableFuture.supplyAsync(this::loadOrder, contextAware)
     .thenAcceptAsync(this::saveOrder, contextAware);
 ```
 
-Các stage async dùng executor đã wrap để context hiện tại tại thời điểm submit được cài trong lúc callback chạy. Nếu một stage lại submit công việc sang một executor không được wrap, context có thể mất ở ranh giới tiếp theo.
+Async stages use the wrapped executor so the context current at submission time is installed while callbacks run. If a stage submits further work to an unwrapped executor, context can be lost at that subsequent boundary.
 
-Đối với stage không có `Async`, callback có thể chạy ngay trên thread hoàn tất stage trước hoặc thread đăng ký callback. Không dựa vào việc callback luôn chạy trên request thread. Nếu callback cần context xác định hoặc có thể blocking, chỉ định executor rõ ràng và dùng wrapper tương ứng.
+For non-`Async` stages, the callback may execute directly on the thread completing the preceding stage or the thread registering the callback. Do not rely on callbacks always running on the request thread. When a callback needs a deterministic context or may block, specify an explicit executor and use an appropriate wrapper.
 
-Với tracing, cần giữ parent span còn hiệu lực cho tới khi các tác vụ con hoàn tất theo mô hình span của ứng dụng. Không kết thúc span cha ngay sau khi submit task nếu task con vẫn cần nằm trong trace đó. Dùng instrumentation hoặc API span lifecycle để xác định thời điểm kết thúc chính xác.
+With tracing, keep the parent span active until child tasks complete according to your application's span model. Do not end the parent span right after submitting tasks if child tasks still belong under that trace. Use instrumentation or span lifecycle APIs to determine the exact end time.
 
-## 11. Tránh rò rỉ context và quyền truy cập
+## 11. Preventing Context and Access Leakage
 
-Rò rỉ context thường xảy ra khi worker được tái sử dụng và task không khôi phục trạng thái trước đó. Các biện pháp quan trọng:
+Context leakage typically happens when workers are reused and a task fails to restore prior state. Key safeguards:
 
-- Capture context từ thread submit, không đọc context request sau khi task đã chuyển sang worker.
-- Cài context ngay trước khi gọi task.
-- Dùng `finally` hoặc `Scope.close()` để khôi phục trạng thái kể cả khi có exception.
-- Không chỉ `clear()` một cách vô điều kiện nếu worker có thể đang sở hữu context lồng nhau hợp lệ; ưu tiên restore snapshot trước đó.
-- Không truyền security context nếu tác vụ không cần quyền của người dùng.
-- Không lưu credential, token bí mật hoặc dữ liệu nhạy cảm trong MDC.
-- Không truyền context request hết hạn cho job chạy nền dài hạn.
-- Không dùng `InheritableThreadLocal` để thay thế executor wrapper.
-- Không áp dụng nhiều cơ chế propagation cho cùng một context khi chưa hiểu cách chúng tương tác.
+- Capture context from the submitting thread, not by reading request context after the task has moved to a worker.
+- Install context immediately before invoking the task.
+- Use `finally` or `Scope.close()` to restore state even when exceptions occur.
+- Do not blindly `clear()` if the worker may hold a valid nested context; prefer restoring the previous snapshot.
+- Do not propagate security context if the task does not need user privileges.
+- Do not store credentials, secret tokens, or sensitive data in MDC.
+- Do not pass expired request contexts to long-running background jobs.
+- Do not use `InheritableThreadLocal` as a substitute for executor wrappers.
+- Do not apply multiple propagation mechanisms to the same context without understanding how they interact.
 
-MDC thường chỉ nên chứa dữ liệu tương quan an toàn như request ID hoặc tenant ID đã được chuẩn hóa. Security context phải được xử lý như dữ liệu quyền hạn; logging context không phải nơi lưu thông tin xác thực.
+MDC should generally contain only safe correlation data such as normalized request IDs or tenant IDs. Security context must be treated as authorization data; logging context is not the place to store authentication secrets.
 
-## 12. Kiểm thử context propagation
+## 12. Testing Context Propagation
 
-Kiểm thử không chỉ xác nhận task nhìn thấy context đúng; cần xác nhận worker không giữ lại context sau khi task kết thúc.
+Tests should not only verify that the task sees the right context; they must also verify that the worker does not retain the context after the task finishes.
 
-Một bài test nên kiểm tra:
+A test suite should check:
 
-1. Task được submit dưới request A nhìn thấy MDC, trace và security context của A.
-2. Task được submit dưới request B nhìn thấy context của B, không phải A.
-3. Worker không có context trước task thì sau task cũng không còn context của task vừa chạy.
-4. Worker có context nền trước task thì context nền được khôi phục sau task.
-5. Nếu task ném exception, context vẫn được restore.
-6. Các stage `CompletableFuture` dùng executor khác nhau đều nhận context theo thiết kế.
-7. Tác vụ nền không vô tình chạy dưới quyền của người dùng request khi chỉ cần service identity.
-8. Virtual-thread-per-task và platform-thread-pool có kết quả propagation như nhau theo hợp đồng đã chọn.
+1. A task submitted under request A sees A's MDC, trace, and security context.
+2. A task submitted under request B sees B's context, not A's.
+3. If a worker had no context before the task, it retains no context from the completed task afterward.
+4. If a worker had a background context before the task, that background context is restored afterward.
+5. If the task throws an exception, the context is still restored.
+6. `CompletableFuture` stages using different executors receive context as designed.
+7. Background tasks do not inadvertently run under a request user's privileges when only a service identity is needed.
+8. Virtual-thread-per-task and platform-thread-pool behave consistently under the chosen propagation contract.
 
-Nên dùng một executor một worker trong một số test để buộc nhiều task dùng lại cùng worker; cách này dễ phát hiện lỗi context còn sót. Có thể dùng latch hoặc barrier để kiểm soát thứ tự chạy thay vì dựa vào `sleep()`.
+Use a single-worker executor in some tests to force multiple tasks to reuse the same worker; this makes leftover context bugs easy to catch. Use latches or barriers to control execution ordering instead of relying on `sleep()`.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- Xác định rõ dữ liệu nào là logging context, tracing context, security context và dữ liệu nghiệp vụ.
-- Capture context tại thời điểm submit task.
-- Chọn wrapper tương ứng: MDC, OpenTelemetry, Spring Security hoặc Micrometer.
-- Bảo đảm wrapper restore trạng thái trong `finally`/scope.
-- Kiểm tra mọi ranh giới async và executor lồng nhau.
-- Kiểm tra integration tự động để tránh propagation trùng.
-- Không dựa vào `InheritableThreadLocal` cho worker pool.
-- Chỉ truyền security identity khi nghiệp vụ cần và quyền được giới hạn.
-- Không để credential hoặc dữ liệu nhạy cảm trong MDC.
-- Kiểm thử exception, worker reuse, CompletableFuture và virtual thread.
-- Quản lý lifecycle executor và shutdown theo đúng ownership.
+- Clearly classify which data is logging context, tracing context, security context, and business data.
+- Capture context at task submission time.
+- Select the matching wrapper: MDC, OpenTelemetry, Spring Security, or Micrometer.
+- Ensure wrappers restore state in `finally`/scope.
+- Audit all async boundaries and nested executors.
+- Check automatic integrations to avoid duplicate propagation.
+- Do not rely on `InheritableThreadLocal` for worker pools.
+- Propagate security identity only when business logic requires it and permissions are bounded.
+- Never place credentials or sensitive data in MDC.
+- Test exceptions, worker reuse, CompletableFuture, and virtual threads.
+- Manage executor lifecycle and shutdown according to ownership.
 
-## 14. Nguyên tắc thiết kế
+## 14. Design Principles
 
-- Xem context là dữ liệu của tác vụ cần được capture và restore có chủ đích.
-- Dùng SLF4J MDC cho dữ liệu log; dùng OpenTelemetry Context cho trace/span/baggage.
-- Dùng `DelegatingSecurityContextExecutor` hoặc integration Spring Security để truyền security context.
-- Dùng Micrometer Context Propagation khi cần phối hợp nhiều context mechanism đã đăng ký accessor.
-- Ưu tiên truyền value object bất biến tường minh cho dữ liệu nghiệp vụ.
-- Không giả định `ExecutorService`, `CompletableFuture` hoặc virtual thread tự truyền mọi `ThreadLocal`.
-- Luôn dọn hoặc khôi phục context để worker không rò rỉ dữ liệu giữa các task.
-- Chỉ truyền security context trong phạm vi quyền hạn và thời gian mà tác vụ cần.
+- Treat context as task data that must be deliberately captured and restored.
+- Use SLF4J MDC for log data; use OpenTelemetry Context for trace/span/baggage.
+- Use `DelegatingSecurityContextExecutor` or Spring Security integration to propagate security context.
+- Use Micrometer Context Propagation when coordinating multiple context mechanisms with registered accessors.
+- Prefer passing explicit immutable value objects for business data.
+- Never assume `ExecutorService`, `CompletableFuture`, or virtual threads propagate all `ThreadLocal`s automatically.
+- Always clean up or restore context so workers do not leak data between tasks.
+- Propagate security context only within the privilege scope and duration the task requires.
 
-Truyền context qua executor là một phần của thiết kế bất đồng bộ. Khi mỗi loại dữ liệu dùng đúng cơ chế, được capture tại thời điểm submit và được restore sau khi task kết thúc, log giữ được thông tin tương quan, trace không bị đứt đoạn và tác vụ chạy với security context được kiểm soát.
+Propagating context across executors is part of asynchronous design. When each data type uses the right mechanism, is captured at submission time, and is restored after task completion, logs retain correlation metadata, traces stay intact, and tasks execute under controlled security contexts.
 
-## Tài liệu tham khảo
+## References
 
-- [SLF4J API — `MDC`](https://www.slf4j.org/apidocs/org/slf4j/MDC.html): đọc, sao chép, cài đặt và xóa MDC context map.
-- [OpenTelemetry Java API — Context propagation](https://opentelemetry.io/docs/languages/java/api/): `Context.current`, `makeCurrent`, `wrap` và truyền context qua executor.
-- [OpenTelemetry Java — `Context`](https://javadoc.io/doc/io.opentelemetry/opentelemetry-context/latest/io/opentelemetry/context/Context.html): API wrap task và executor.
-- [Spring Security — Concurrency Support](https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html): `DelegatingSecurityContextRunnable` và `DelegatingSecurityContextExecutor`.
-- [Micrometer Context Propagation — Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): ThreadLocalAccessor, ContextSnapshot và propagation giữa imperative/reactive context.
-- [Micrometer Context Propagation — Reference](https://docs.micrometer.io/context-propagation/reference/index.html): registry, snapshot và tích hợp context propagation.
-- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): thực thi tác vụ và vòng đời executor.
-- [Java SE 21 API — `ThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html): giá trị gắn với từng Java thread.
+- [SLF4J API — `MDC`](https://www.slf4j.org/apidocs/org/slf4j/MDC.html): reading, copying, setting, and clearing the MDC context map.
+- [OpenTelemetry Java API — Context propagation](https://opentelemetry.io/docs/languages/java/api/): `Context.current`, `makeCurrent`, `wrap`, and propagating context across executors.
+- [OpenTelemetry Java — `Context`](https://javadoc.io/doc/io.opentelemetry/opentelemetry-context/latest/io/opentelemetry/context/Context.html): task and executor wrapping APIs.
+- [Spring Security — Concurrency Support](https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html): `DelegatingSecurityContextRunnable` and `DelegatingSecurityContextExecutor`.
+- [Micrometer Context Propagation — Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): ThreadLocalAccessor, ContextSnapshot, and propagation between imperative/reactive contexts.
+- [Micrometer Context Propagation — Reference](https://docs.micrometer.io/context-propagation/reference/index.html): registry, snapshots, and context propagation integrations.
+- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): task execution and executor lifecycle.
+- [Java SE 21 API — `ThreadLocal`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html): values bound to individual Java threads.

@@ -1,74 +1,74 @@
-# Đọc repository JFR được chỉ định theo đường dẫn bằng EventStream
+# Reading a Path-Specified JFR Repository with EventStream
 
-## 1. Giới thiệu và mục tiêu
+## 1. Introduction and Objectives
 
-`jdk.jfr.consumer.EventStream` cho phép Java đọc sự kiện được ghi bởi **JDK Flight Recorder (JFR)**. Khi đã biết một **disk repository** nằm ở đâu, ta sử dụng overload:
+`jdk.jfr.consumer.EventStream` allows Java to read events recorded by **JDK Flight Recorder (JFR)**. When you already know where a **disk repository** is located, you use the overload:
 
 ```java
 EventStream.openRepository(Path directory)
 ```
 
-Đây là lời gọi **mở luồng sự kiện từ một thư mục repository trên đĩa**, không phải lời gọi bật JFR trong JVM, tạo recording mới hay mở một file `.jfr` đã được xuất. Bài học nằm trong chủ đề **EventStream**, tập trung vào cách dùng đường dẫn chính xác và các vấn đề thực tế khi dữ liệu JFR được producer ghi bất đồng bộ.
+This call **opens an event stream from a repository directory on disk**—it is not a call to enable JFR in a JVM, create a new recording, or open an already exported `.jfr` file. This lesson falls under the **EventStream** topic, focusing on using the exact path correctly and handling practical issues when JFR data is written asynchronously by a producer.
 
-Kết thúc bài, bạn sẽ:
+By the end of this lesson, you will:
 
-- Phân biệt disk repository, chunk file và file recording `.jfr`.
-- Biết khi nào chọn `EventStream.openRepository(Path)`, `openRepository()`, `openFile(Path)` hoặc `RecordingStream`.
-- Dùng `java.nio.file.Path`, đăng ký `onEvent`, gọi `startAsync`, giới hạn thời gian đọc và tự động `close`.
-- Hiểu tại sao một stream có thể không nhận event nào mà không hề gặp lỗi lập trình.
-- Điều chỉnh thời điểm bắt đầu bằng `setStartTime` để đọc các sự kiện còn được lưu.
-- Viết và kiểm tra một chương trình Java độc lập nhận repository path từ command line.
-- Áp dụng các biện pháp an toàn về quyền đọc, tài nguyên, event payload và thread.
+- Distinguish between a disk repository, chunk files, and a `.jfr` recording file.
+- Know when to choose `EventStream.openRepository(Path)`, `openRepository()`, `openFile(Path)`, or `RecordingStream`.
+- Use `java.nio.file.Path`, register `onEvent`, call `startAsync`, bound the reading duration, and automatically `close`.
+- Understand why a stream may receive zero events without any programming error.
+- Adjust the start timestamp using `setStartTime` to read retained events.
+- Write and test a standalone Java program that accepts a repository path from the command line.
+- Apply safety practices for read permissions, resources, event payloads, and threads.
 
-**Tính hiện hành:** JFR Event Streaming API được đưa vào Java 14 (JEP 349), đã là API chính thức và vẫn có trong Java hiện đại. Mọi chương trình thực hành trong bài sử dụng **JDK 17 trở lên**, không cần bật preview và không dùng phương thức legacy.
+**Currency:** The JFR Event Streaming API was introduced in Java 14 (JEP 349), is an official API, and remains present in modern Java. All hands-on programs in this lesson use **JDK 17 or newer**, require no preview flags, and use no legacy methods.
 
-## 2. Disk repository không phải file .jfr
+## 2. A Disk Repository Is Not a .jfr File
 
-JFR có thể ghi sự kiện ra đĩa thành các **chunk**, được quản lý trong một **disk repository**. JVM nguồn ghi và flush những chunk đó; một chương trình khác hoặc một thành phần khác có quyền filesystem có thể đọc thông tin từ repository qua `EventStream`.
+JFR can write events to disk as **chunks**, managed inside a **disk repository**. The source JVM writes and flushes those chunks; another program or component with filesystem permissions can read information from the repository via `EventStream`.
 
 ```text
-JVM nguồn
+Source JVM
   |
-  | JFR recording: event được bật và phát sinh
+  | JFR recording: events enabled and emitted
   v
 Disk repository (JFR chunks)
   |
   | EventStream.openRepository(Path)
   v
-Luồng các RecordedEvent
+Stream of RecordedEvents
   |
   | onEvent(...) / onFlush(...) / onError(...)
   v
-Ứng dụng phân tích, thống kê hoặc chẩn đoán
+Analysis, statistics, or diagnostics application
 ```
 
-Cần nhớ:
+Keep in mind:
 
-- **Repository** là một thư mục dữ liệu JFR được quản lý, có thể thay đổi trong khi JVM nguồn hoạt động.
-- **Chunk** là phần dữ liệu của recording. Chunks có thể được hoàn tất, loại bỏ hoặc hết thời gian giữ tùy chính sách JFR.
-- **Tệp `.jfr`** là recording được lưu/dump thành file. Đó là loại nguồn khác: không truyền một file `.jfr` vào API vốn nhận repository directory.
-- **Thời điểm callback** không nhất thiết trùng với thời điểm event được ghi; JFR có buffering và flush.
+- A **repository** is a managed JFR data directory that can change while the source JVM is running.
+- A **chunk** is a segment of recording data. Chunks can be completed, removed, or expired depending on JFR retention policies.
+- A **`.jfr` file** is a recording saved/dumped to a file. That is a different source type: do not pass a `.jfr` file into an API that expects a repository directory.
+- **Callback timing** does not necessarily match the time an event was recorded; JFR uses buffering and flushing.
 
-Ví dụ `Path.of("/srv/jfr/recording.jfr")` mô tả một **file**; còn `Path.of("/srv/jfr/active-repository")` dự kiến là một **directory**. Tên đường dẫn không chứng minh loại nguồn thực tế: phải kiểm tra filesystem và cấu hình JFR.
+For example, `Path.of("/srv/jfr/recording.jfr")` describes a **file**; whereas `Path.of("/srv/jfr/active-repository")` is expected to be a **directory**. A path name alone does not prove the actual source type: you must verify the filesystem and JFR configuration.
 
-## 3. So sánh các API đọc sự kiện JFR
+## 3. Comparing JFR Event-Reading APIs
 
-| API | Nguồn dữ liệu | Cách sử dụng |
+| API | Data Source | Usage |
 | --- | --- | --- |
-| `EventStream.openRepository()` | Repository của **JVM hiện tại** | Không truyền Path |
-| `EventStream.openRepository(Path)` | **Disk repository được chỉ định** | Truyền Path của thư mục repository |
-| `EventStream.openFile(Path)` | **Một file recording `.jfr`** | Truyền Path của file |
-| `RecordingFile` | Recording file `.jfr` | Phân tích offline theo file |
-| `RecordingStream` | Recording/stream của **JVM hiện tại** | Có API `enable` để cấu hình event được ghi |
-| `Recording` | Một phiên ghi JFR | Điều khiển việc ghi, dừng và dump |
+| `EventStream.openRepository()` | Repository of the **current JVM** | No Path passed |
+| `EventStream.openRepository(Path)` | **Specified disk repository** | Pass the Path of the repository directory |
+| `EventStream.openFile(Path)` | **A `.jfr` recording file** | Pass the Path of the file |
+| `RecordingFile` | `.jfr` recording file | Offline file-based analysis |
+| `RecordingStream` | Recording/stream of the **current JVM** | Has `enable` APIs to configure recorded events |
+| `Recording` | A JFR recording session | Controls recording, stopping, and dumping |
 
-**Khác biệt quan trọng:** `EventStream` là **interface nhận sự kiện**, **không có phương thức `enable(...)`**. Nếu nguồn JVM chưa bật `jdk.CPULoad` thì viết một callback đọc `jdk.CPULoad` không thể khiến event tự được tạo. Việc bật/sinh event là trách nhiệm **producer JVM** qua cấu hình recording hoặc các API phù hợp.
+**Important distinction:** `EventStream` is an **event-receiving interface** and **does not have an `enable(...)` method**. If the source JVM has not enabled `jdk.CPULoad`, writing a callback to read `jdk.CPULoad` will not cause the event to be generated. Enabling and emitting events is the responsibility of the **producer JVM** via recording configuration or appropriate APIs.
 
-`EventStream.openRepository(Path)` cũng **không** kết nối tự động tới một JVM theo PID, không thiết lập JMX connection, không tải file từ máy khác. Nó đọc những chunk JFR thông qua đường dẫn mà **tiến trình consumer** có thể truy cập.
+`EventStream.openRepository(Path)` also **does not** automatically connect to a JVM by PID, establish a JMX connection, or download files from another machine. It reads JFR chunks through a path accessible to the **consumer process**.
 
-## 4. Khởi tạo EventStream theo đúng đường dẫn
+## 4. Initializing EventStream with the Right Path
 
-Import:
+Imports:
 
 ```java
 import java.io.IOException;
@@ -76,7 +76,7 @@ import java.nio.file.Path;
 import jdk.jfr.consumer.EventStream;
 ```
 
-Ví dụ trong một method (chưa phải chương trình độc lập):
+Example inside a method (not yet a standalone program):
 
 ```java
 Path repository = Path.of("/absolute/path/to/jfr-repository");
@@ -95,91 +95,91 @@ try (EventStream stream =
 }
 ```
 
-`start()` dùng **thread đang gọi** để xử lý callback. Nếu repository còn đang được ghi, việc gọi này có thể chặn cho tới khi stream kết thúc hoặc được đóng. Để ứng dụng có thể tiếp tục xử lý công việc khác, thường dùng `startAsync()` và quản lý thời hạn quan sát.
+`start()` uses the **calling thread** to process callbacks. If the repository is still being written to, this call can block until the stream ends or is closed. So that the application can continue doing other work, `startAsync()` is typically used along with a bounded observation window.
 
-Javadoc chính thức quy định `EventStream.openRepository(Path directory)`:
+The official Javadoc specifies for `EventStream.openRepository(Path directory)`:
 
-- Nhận một `Path` trỏ tới **disk repository**, không phải `null`.
-- Tạo `EventStream` khác `null` khi thành công.
-- Có thể ném `IOException` khi không thể mở stream hoặc không đọc được repository.
-- **Chỉ nên mở repository đáng tin cậy**, vì dữ liệu JFR không phải nội dung vô hại được xác minh cho mọi nguồn.
-- **Mặc định bắt đầu với sự kiện tiếp theo được JFR flush**, chứ không mặc định phát lại mọi event cũ.
+- Accepts a `Path` pointing to a **disk repository**, non-`null`.
+- Produces a non-`null` `EventStream` upon success.
+- May throw `IOException` if the stream cannot be opened or the repository cannot be read.
+- **Should only open trusted repositories**, because JFR data is not guaranteed harmless content from arbitrary sources.
+- **Starts by default with the next event flushed by JFR**, rather than replaying all older events by default.
 
-`Path.of(...)` chỉ biểu diễn một đường dẫn; nó không tự tạo directory hay recording, không xác nhận quyền và không khẳng định dữ liệu chunk là hợp lệ.
+`Path.of(...)` merely represents a path; it does not create a directory or recording, does not verify permissions, and does not assert that chunk data is valid.
 
-## 5. Cách xác định thư mục repository thực
+## 5. How to Identify the Actual Repository Directory
 
-Trên JVM nguồn, JDK có lệnh chẩn đoán để cấu hình recording, ví dụ:
+On the source JVM, the JDK provides diagnostic commands to configure a recording, for example:
 
 ```bash
 jcmd <PID> JFR.configure repositorypath=/srv/jfr/repository-base
 jcmd <PID> JFR.start settings=default disk=true
 ```
 
-Thay `<PID>` bằng PID thật và chọn đường dẫn có quyền ghi. Đây chỉ là **lệnh minh họa khi vận hành JVM nguồn**: việc thay đổi cài đặt có thể bị giới hạn nếu JFR đã được khởi tạo. Nếu triển khai hệ thống thật, nên chuẩn bị cấu hình sớm và kiểm tra trạng thái recording.
+Replace `<PID>` with the real PID and choose a writable path. These are **illustrative commands when operating the source JVM**: changing settings may be restricted if JFR is already initialized. In a real production deployment, prepare configuration early and verify recording status.
 
-Có thể chọn cách khởi động JVM với JVM options:
+Alternatively, you can launch the JVM with JVM options:
 
 ```bash
 java -XX:FlightRecorderOptions=repository=/srv/jfr/repository-base -XX:StartFlightRecording=settings=default,disk=true -cp app MyApplication
 ```
 
-Hai cách này là phương án thay thế, không yêu cầu chạy đồng thời.
+These two approaches are alternatives; they do not need to be run simultaneously.
 
-**Đặc biệt quan trọng:** Tham số cấu hình `repositorypath` có thể chỉ định **địa điểm gốc**, còn JFR có thể tạo **thư mục repository thực tế riêng cho tiến trình** bên trong. Đường dẫn đưa vào `EventStream.openRepository(Path)` phải là **directory chứa các JFR chunks thật sự cần đọc**, không phải bất kỳ thư mục cha có tên gợi nhớ đến JFR.
+**Especially important:** The `repositorypath` configuration parameter may specify a **base location**, while JFR may create a **per-process repository directory** inside it. The path passed to `EventStream.openRepository(Path)` must be the **directory containing the actual JFR chunks to read**, not just any parent folder whose name mentions JFR.
 
-Nếu producer đang ở JVM khác hoặc máy khác, việc consumer nhìn thấy các chunk qua filesystem cần được cấu hình riêng và giới hạn quyền. `openRepository(Path)` không phải API truy cập JVM qua mạng.
+If the producer is in another JVM or on another machine, exposing the chunks to the consumer over the filesystem must be configured separately with restricted permissions. `openRepository(Path)` is not a networked JVM access API.
 
-## 6. Tại sao stream mặc định không đọc toàn bộ lịch sử?
+## 6. Why Doesn't the Stream Read the Full History by Default?
 
-Theo Javadoc của cả Java 17 lẫn Java hiện đại, repository stream **mặc định bắt đầu với event tiếp theo được Flight Recorder flush**. Vì vậy mở một directory đã chứa nhiều chunk không đồng nghĩa tự phát lại mọi event trong những chunk đó.
+According to both Java 17 and modern Java Javadoc, a repository stream **starts by default with the next event flushed by Flight Recorder**. Therefore, opening a directory that already contains many chunks does not mean automatically replaying every event in those chunks.
 
-Khi muốn bắt đầu từ một mốc thời gian cũ hơn, hãy gọi **trước khi start**:
+When you want to start from an earlier timestamp, call **before starting**:
 
 ```java
 stream.setStartTime(
         java.time.Instant.now().minusSeconds(60));
 
 stream.onEvent(event -> {
-    // Xử lý các event còn được lưu từ mốc đã chọn.
+    // Process retained events from the chosen timestamp onward.
 });
 
 stream.startAsync();
 ```
 
-Đoạn này giả định `stream` đã được khởi tạo ở scope xung quanh.
+This snippet assumes `stream` has already been initialized in an enclosing scope.
 
-Cần hiểu giới hạn:
+Understand the limits:
 
-1. `setStartTime` chỉ thay đổi **mốc thời gian đọc**, không tạo thêm event mới.
-2. Chunk đã bị producer/JFR xóa sẽ không thể khôi phục bằng cách đặt mốc `Instant.EPOCH`.
-3. Nếu producer không bật loại event hoặc chưa flush dữ liệu, callback có thể không nhận gì.
-4. Đặt mốc rất xa như `Instant.EPOCH` trên repository lớn có thể tạo nhiều I/O/CPU; nên giới hạn cửa sổ theo nhu cầu.
-5. `setEndTime(Instant)` cũng phải được gọi trước `start`; nó giới hạn thời điểm kết thúc event stream, nhưng không thay thế mọi cơ chế timeout, cleanup hoặc xử lý lỗi I/O.
+1. `setStartTime` only changes the **reading start timestamp**; it does not create new events.
+2. Chunks already deleted by the producer/JFR cannot be recovered by setting `Instant.EPOCH`.
+3. If the producer did not enable an event type or has not flushed data yet, callbacks may receive nothing.
+4. Setting a very distant timestamp like `Instant.EPOCH` on a large repository can cause heavy I/O and CPU usage; bound the window according to actual needs.
+5. `setEndTime(Instant)` must also be called before `start`; it bounds the end time of the event stream, but does not replace timeouts, cleanup, or I/O error handling.
 
-## 7. Các phương thức vận hành cần nhớ
+## 7. Operational Methods to Remember
 
-| Phương thức | Hành vi | Ghi chú |
+| Method | Behavior | Notes |
 | --- | --- | --- |
-| `onEvent(Consumer)` | Callback cho mọi event được giao | Có thể nhận rất nhiều event |
-| `onEvent(String, Consumer)` | Callback theo đúng tên event | Cần biết JFR event name |
-| `onFlush(Runnable)` | Callback khi batch hoàn thành | Phù hợp tổng hợp dữ liệu |
-| `onError(Consumer<Throwable>)` | Nhận lỗi xử lý | Không mặc nhiên ném lên main thread |
-| `onClose(Runnable)` | Thông báo stream đóng | Dùng cho cleanup/trạng thái |
-| `start()` | Xử lý trên thread hiện tại | Có thể chặn |
-| `startAsync()` | Xử lý trên thread riêng | Main thread đi tiếp |
-| `awaitTermination(Duration)` | Chờ stream kết thúc/đóng hoặc timeout | Timeout không tự `close` |
-| `setStartTime(Instant)` | Chọn mốc bắt đầu đọc | Trước `start` |
-| `setEndTime(Instant)` | Chọn mốc kết thúc | Trước `start` |
-| `setOrdered(boolean)` | Điều khiển sắp xếp event theo thời gian | Không tạo thứ tự toàn cục tuyệt đối |
-| `setReuse(boolean)` | Điều khiển tái sử dụng `RecordedEvent` | Tránh lưu reference ngoài callback nếu reuse |
-| `close()` | Đóng stream/giải phóng tài nguyên | Không bảo đảm mọi callback đã hoàn tất |
+| `onEvent(Consumer)` | Callback for every delivered event | May receive a very large volume of events |
+| `onEvent(String, Consumer)` | Callback for an exact event name | Requires knowing the JFR event name |
+| `onFlush(Runnable)` | Callback when a batch completes | Suitable for aggregating data |
+| `onError(Consumer<Throwable>)` | Receives processing errors | Does not throw onto the main thread by default |
+| `onClose(Runnable)` | Notification that the stream closed | Used for cleanup/status |
+| `start()` | Processes on the current thread | May block |
+| `startAsync()` | Processes on a separate thread | Main thread continues |
+| `awaitTermination(Duration)` | Waits for stream completion/close or timeout | Timeout does not automatically `close` |
+| `setStartTime(Instant)` | Sets the reading start timestamp | Before `start` |
+| `setEndTime(Instant)` | Sets the end timestamp | Before `start` |
+| `setOrdered(boolean)` | Controls chronological event sorting | Does not guarantee strict global order |
+| `setReuse(boolean)` | Controls `RecordedEvent` reuse | Avoid retaining references outside callbacks when reuse is enabled |
+| `close()` | Closes the stream and releases resources | Does not guarantee all callbacks have finished |
 
-**Trình tự an toàn:** mở nguồn → chọn mốc thời gian → đăng ký callback và handler lỗi → start → quan sát/chờ → close. Với `startAsync`, không đóng ngay ở câu lệnh kế tiếp nếu mục tiêu là thu nhận event.
+**Safe sequence:** open source → set timestamps → register callbacks and error handler → start → observe/wait → close. With `startAsync`, do not close immediately on the very next statement if the goal is to receive events.
 
-## 8. Chương trình Java 17+ chạy được: RepositoryEventStreamDemo.java
+## 8. Runnable Java 17+ Program: RepositoryEventStreamDemo.java
 
-Ví dụ này yêu cầu **một đường dẫn** từ command line. Nó đọc mọi event được stream giao, đếm số lượng và ghi lại tên event đầu tiên, không phụ thuộc event type nào chắc chắn tồn tại trong repository.
+This example requires **one path** from the command line. It reads every event delivered by the stream, counts them, and records the name of the first event, without depending on any specific event type guaranteed to exist in the repository.
 
 ```java
 import java.io.IOException;
@@ -260,20 +260,20 @@ public final class RepositoryEventStreamDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Dùng **JDK 17+**:
+Use **JDK 17+**:
 
 ```bash
 javac --release 17 RepositoryEventStreamDemo.java
 java RepositoryEventStreamDemo "/absolute/path/to/jfr-repository"
 ```
 
-Đường dẫn trong câu lệnh là **giá trị minh họa**, phải thay bằng repository thật và tin cậy trong hệ thống. Trên Windows, có thể dùng một đường dẫn thực như `"C:\jfr\active-repository"`. Không truyền một file `capture.jfr` vào tham số này.
+The path in the command is an **illustrative value** and must be replaced with a real, trusted repository on the system. On Windows, you can use a real path such as `"C:\jfr\active-repository"`. Do not pass a `capture.jfr` file as this argument.
 
-### Stdout nào là đáng tin?
+### Which Stdout Is Reliable?
 
-Khi directory mở được, không có exception được handler ghi nhận và **không có event được giao**, một output hợp lệ là:
+When the directory opens successfully, no exception is recorded by the handler, and **no events are delivered**, one valid output is:
 
 ```text
 repositoryOpened=true
@@ -281,26 +281,26 @@ eventsObserved=0
 firstEventType=none
 ```
 
-Đây là **một trường hợp ví dụ, không phải stdout cố định của mọi lần chạy**. Khi có event, hai dòng cuối phụ thuộc repository. Ví dụ có thể nhận `eventsObserved=12` và `firstEventType=jdk.CPULoad`; cả số `12` lẫn tên event đều chỉ mang tính minh họa.
+This is **one example case, not fixed stdout across every run**. When events are present, the last two lines depend on the repository. For instance, you might see `eventsObserved=12` and `firstEventType=jdk.CPULoad`; both the number `12` and the event name are purely illustrative.
 
-Nếu directory sai hoặc không đọc được, ví dụ ném exception tương ứng; không in một báo cáo thành công giả. Nếu hết năm giây mà chưa có event thì `eventsObserved=0` là kết quả quan sát trung thực, không đủ để kết luận bản thân API sai.
+If the directory is wrong or unreadable, the example throws the corresponding exception; it does not print a fake success report. If five seconds pass with no events yet, `eventsObserved=0` is an honest observation result and is not sufficient to conclude the API itself is broken.
 
-### Phân tích chương trình
+### Program Breakdown
 
-1. `args.length` buộc caller truyền đúng **một Path**. Với dịch vụ thật, cần giới hạn nguồn được phép mở; không chấp nhận path người lạ tùy ý.
-2. `toAbsolutePath().normalize()` chuẩn hóa biểu diễn path theo cú pháp. **Không** xem nó là biện pháp chống truy cập trái phép, kiểm tra symbolic link hay xác nhận repository đáng tin.
-3. `Files.isDirectory` và `Files.isReadable` xác nhận điều kiện sơ bộ, **không** khẳng định thư mục có chunk hợp lệ và không loại trừ thay đổi quyền sau thời điểm kiểm tra.
-4. `EventStream.openRepository(directory)` đọc disk repository được chỉ định. Nó không sử dụng repository của chính consumer trừ khi Path thật sự trỏ tới nơi đó.
-5. `setStartTime(Instant.now().minusSeconds(60))` giúp tìm các event gần đây **còn lưu**; xóa dòng này thì trở về mốc mặc định từ next flushed event.
-6. `onEvent` tăng `AtomicLong` và lưu tên event đầu tiên trong `AtomicReference`, vì callback chạy ở thread khác khi dùng `startAsync`.
-7. `onError` lưu một lỗi xử lý được thông báo. Main thread kiểm tra giá trị ấy khi cửa sổ quan sát kết thúc.
-8. `startAsync` không chặn; `Thread.sleep(5_000)` giữ stream sống năm giây. Đây là **giới hạn thời gian demo**, không bảo đảm JFR flush và phân phối mọi sự kiện trong khoảng đó.
-9. `try-with-resources` gọi `close()` cả khi có exception. Javadoc nói rõ việc đóng không bảo đảm mọi callback đã chạy xong trước khi method đóng trả về, nên số đếm chỉ là **ảnh chụp giá trị đã nhận**, không phải tổng event từng tồn tại.
-10. Vì event source, timing và retention thay đổi theo môi trường, chương trình không có stdout hoàn toàn cố định về số lượng. Điều được kiểm chứng là **đường dữ liệu và cách xử lý được triển khai đúng API**.
+1. `args.length` requires the caller to pass exactly **one Path**. In a real service, restrict allowed sources; do not accept arbitrary user-supplied paths.
+2. `toAbsolutePath().normalize()` normalizes the path representation syntactically. **Do not** treat it as a safeguard against unauthorized access, symbolic link checks, or repository trustworthiness verification.
+3. `Files.isDirectory` and `Files.isReadable` verify preliminary conditions; they **do not** prove the directory contains valid chunks and do not rule out permission changes after the check.
+4. `EventStream.openRepository(directory)` reads the specified disk repository. It does not use the consumer's own repository unless the Path actually points there.
+5. `setStartTime(Instant.now().minusSeconds(60))` looks for recent **retained** events; removing this line reverts to the default starting at the next flushed event.
+6. `onEvent` increments `AtomicLong` and stores the first event name in `AtomicReference`, because callbacks run on another thread when using `startAsync`.
+7. `onError` records a reported processing error. The main thread checks that value after the observation window ends.
+8. `startAsync` is non-blocking; `Thread.sleep(5_000)` keeps the stream alive for five seconds. This is a **demo time limit**, not a guarantee that JFR will flush and deliver every event within that window.
+9. `try-with-resources` calls `close()` even on exceptions. Javadoc explicitly states that closing does not guarantee all callbacks have finished before the close method returns, so the count is only a **snapshot of received values**, not the total events that ever existed.
+10. Because event sources, timing, and retention vary across environments, the program has no strictly fixed count in stdout. What is verified is that **the data path and handling are implemented with the correct API**.
 
-## 9. Lọc event theo tên
+## 9. Filtering Events by Name
 
-Khi chỉ muốn quan sát một loại như `jdk.CPULoad`, thay callback nhận mọi event bằng:
+When you only want to observe one type such as `jdk.CPULoad`, replace the catch-all callback with:
 
 ```java
 stream.onEvent("jdk.CPULoad", event -> {
@@ -310,82 +310,82 @@ stream.onEvent("jdk.CPULoad", event -> {
 });
 ```
 
-Đây là **đoạn code minh họa trong scope có biến `stream`**, không phải chương trình độc lập. `jdk.CPULoad` phải được **producer JVM bật và ghi**; consumer không có `enable`. Nếu không có callback trong một cửa sổ ngắn, hãy kiểm tra loại event, cấu hình recording, mốc thời gian và trạng thái flush trước khi kết luận thư mục hỏng.
+This is an **illustrative code snippet within a scope that has a `stream` variable**, not a standalone program. `jdk.CPULoad` must be **enabled and recorded by the producer JVM**; the consumer has no `enable`. If no callbacks arrive during a short window, check the event type, recording configuration, start timestamp, and flush status before concluding the directory is broken.
 
-Với custom event, tên trong `onEvent("my.company.EventName", ...)` phải tương ứng `@Name(...)` hoặc metadata do producer phát ra. `event.getEventType().getName()` và `event.hasField(...)` giúp tìm hiểu field có thật trước khi gọi getter kiểu dữ liệu cụ thể.
+For custom events, the name in `onEvent("my.company.EventName", ...)` must match `@Name(...)` or metadata emitted by the producer. `event.getEventType().getName()` and `event.hasField(...)` help inspect whether a field actually exists before calling typed getters.
 
-## 10. Batch, thứ tự và chính sách reuse
+## 10. Batches, Ordering, and Reuse Policy
 
-Javadoc `EventStream` nêu rằng events được phân phối theo các **batch**. Các event trong cùng một batch được sắp xếp theo thời gian kết thúc khi ordering được bật; không được suy ra rằng **toàn bộ các batch liên tiếp** có thứ tự tuyệt đối như một file log tuyến tính.
+The `EventStream` Javadoc states that events are delivered in **batches**. Events within the same batch are sorted by end time when ordering is enabled; do not infer that **all consecutive batches** have strict absolute order like a linear log file.
 
-Nếu thứ tự không quan trọng, `setOrdered(false)` có thể bỏ sắp xếp. `onFlush(Runnable)` giúp chốt thống kê khi một batch được xử lý xong, nhưng không làm thay đổi loại event producer ghi.
+If order is not important, `setOrdered(false)` can skip sorting. `onFlush(Runnable)` helps finalize statistics when a batch finishes processing, but does not change which event types the producer records.
 
-**RecordedEvent có thể được tái sử dụng.** Nếu callback cần lưu kết quả lâu dài, nên **sao chép các giá trị cần thiết** (tên loại, timestamp, dữ liệu đã kiểm tra) vào object của ứng dụng, thay vì giữ nguyên reference `RecordedEvent` sau khi callback kết thúc. Có thể dùng `setReuse(false)` khi thực sự cần các object riêng, nhưng điều đó phát sinh chi phí cấp phát.
+**`RecordedEvent` instances may be reused.** If a callback needs to retain results long-term, **copy the needed values** (type name, timestamp, checked fields) into an application object rather than keeping the `RecordedEvent` reference after the callback finishes. You can call `setReuse(false)` when you genuinely need distinct objects, though that incurs allocation overhead.
 
-Callback nhanh giúp stream xử lý tốt hơn. Không tải dữ liệu vô hạn vào RAM hoặc gọi dịch vụ mạng chậm trong từng callback nếu ứng dụng có lưu lượng event lớn.
+Fast callbacks help the stream keep up. Do not load unbounded data into RAM or call slow network services inside every callback if the application has high event throughput.
 
-## 11. Các vấn đề bảo mật và tài nguyên
+## 11. Security and Resource Considerations
 
-- **Repository đáng tin:** chỉ mở từ nguồn đã xác minh; không nhận một đường dẫn từ người dùng bất kỳ rồi cho dịch vụ có quyền cao đọc nội dung.
-- **Dữ liệu nhạy cảm:** JFR event có thể chứa đường dẫn, địa chỉ mạng, tên phương thức hoặc custom payload. Không log toàn bộ `RecordedEvent` nếu chưa có chính sách quyền riêng tư.
-- **Quyền filesystem:** producer cần quyền ghi, consumer cần quyền đọc; quyền và vị trí chunks có thể thay đổi trong lúc stream chạy.
-- **Giới hạn tài nguyên:** với stream lâu dài, tránh giữ mọi event trong list; chọn bộ đếm, thống kê theo loại hoặc bounded queue với chính sách bỏ/tạm dừng phù hợp.
-- **Lifecycle:** `close()` phải được gọi khi dừng; với stream async, cần một điều kiện kết thúc, không phụ thuộc vào chương trình được phép chạy mãi.
-- **Không dùng như event bus nghiệp vụ đảm bảo giao đủ:** JFR phục vụ quan sát/chẩn đoán và có các điều kiện về ghi/flush/retention; không mặc định nó thay thế một messaging system có contract giao hàng chính xác.
+- **Trusted repositories:** open only from verified sources; do not accept a path from an arbitrary user and have a privileged service read its contents.
+- **Sensitive data:** JFR events can contain paths, network addresses, method names, or custom payloads. Do not log entire `RecordedEvent`s without a privacy policy.
+- **Filesystem permissions:** the producer needs write access and the consumer needs read access; permissions and chunk locations may change while the stream is running.
+- **Resource bounds:** for long-running streams, avoid keeping every event in a list; prefer counters, per-type statistics, or bounded queues with appropriate drop/pause policies.
+- **Lifecycle:** `close()` must be called when stopping; with async streams, ensure a termination condition rather than relying on the program running forever.
+- **Do not use as a guaranteed-delivery business event bus:** JFR is meant for observation and diagnostics and has recording/flush/retention constraints; do not assume it replaces a messaging system with strict delivery contracts.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Vì sao sai? | Cách xử lý |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Truyền `capture.jfr` vào `openRepository` | Path trỏ file, không phải repository directory | Dùng `openFile(Path)` |
-| Truyền thư mục cha `repository-base` | JFR có thể tạo repository thực trong thư mục con | Xác minh đường dẫn chứa chunks |
-| Quên start sau khi đăng ký onEvent | Callback chưa được xử lý | `start` hoặc `startAsync` |
-| Dùng `stream.enable(...)` | `EventStream` không có API enable | Bật event ở JVM producer |
-| Đóng ngay sau `startAsync` | Chưa đủ thời gian nhận event | Chờ hữu hạn hoặc tín hiệu phù hợp |
-| Mong toàn bộ lịch sử theo mặc định | Stream bắt đầu từ next flushed event | `setStartTime` trước start |
-| Không nhận event và suy ra bug | Có thể không có nguồn, chưa flush hoặc đã bị lọc | Kiểm tra producer/settings/retention |
-| Dùng `start()` trong main mà cần đi tiếp | `start` có thể chặn thread | Dùng async và quản lý vòng đời |
-| Chỉ test một stdout event count | Số event phụ thuộc thời gian và môi trường | Test hành vi, xử lý ca 0 |
-| Không xử lý IOException | Repository có thể không mở/đọc được | Báo lỗi I/O riêng, không giả vờ thành công |
-| Giữ mọi RecordedEvent vô hạn | Tăng memory không kiểm soát | Tổng hợp/queue có giới hạn |
-| Giữ reference khi reuse mặc định | Nội dung event object có thể đổi sau callback | Sao chép field hoặc `setReuse(false)` |
+| Passing `capture.jfr` to `openRepository` | Path points to a file, not a repository directory | Use `openFile(Path)` |
+| Passing parent directory `repository-base` | JFR may create the actual repository in a subdirectory | Verify the path containing chunks |
+| Forgetting to start after registering `onEvent` | Callbacks are never processed | Call `start` or `startAsync` |
+| Calling `stream.enable(...)` | `EventStream` has no `enable` API | Enable events on the producer JVM |
+| Closing immediately after `startAsync` | Not enough time to receive events | Wait for a bounded time or proper signal |
+| Expecting full history by default | Stream starts from the next flushed event | Call `setStartTime` before start |
+| Receiving no events and assuming a bug | May have no source, not flushed yet, or filtered out | Check producer/settings/retention |
+| Using `start()` on main when main must continue | `start` can block the thread | Use async and manage lifecycle |
+| Testing only for a hardcoded stdout event count | Event count depends on timing and environment | Test behavior and handle the 0 case |
+| Not handling `IOException` | Repository may fail to open or read | Report I/O error explicitly; do not fake success |
+| Retaining all `RecordedEvent`s unboundedly | Uncontrolled memory growth | Aggregate or use bounded queues |
+| Retaining references under default reuse | Event object contents may change after callback | Copy fields or call `setReuse(false)` |
 
-## 13. Checklist vận hành
+## 13. Operational Checklist
 
-1. Xác minh **JVM producer** có recording ghi xuống disk và loại event quan tâm được bật.
-2. Xác định **thư mục repository thực** có chứa JFR chunks, không đoán từ tên folder.
-3. Chỉ mở nguồn **đáng tin** và có quyền đọc.
-4. Chọn `EventStream.openRepository(Path)` thay vì `openRepository()` khi muốn **một đường dẫn cụ thể**.
-5. Đặt `setStartTime` nếu cần đọc những event còn lưu từ trước.
-6. Đăng ký `onEvent`/`onError` trước khi start.
-7. Chọn `startAsync` nếu main thread còn việc phải làm; giữ stream sống đủ lâu.
-8. Ghi nhận **số event nhận được thật**, kể cả 0, và phân biệt số 0 với `IOException`.
-9. Không phụ thuộc vào thứ tự toàn cục hoặc callback tức thời.
-10. Luôn đóng stream và giới hạn tài nguyên thu thập.
+1. Verify the **producer JVM** has a disk-based recording and the target event types are enabled.
+2. Identify the **actual repository directory** containing JFR chunks, rather than guessing from folder names.
+3. Open only **trusted** and readable sources.
+4. Choose `EventStream.openRepository(Path)` instead of `openRepository()` when targeting a **specific path**.
+5. Set `setStartTime` if you need to read previously retained events.
+6. Register `onEvent`/`onError` before starting.
+7. Choose `startAsync` if the main thread has other work; keep the stream alive long enough.
+8. Record the **actual number of events received**, including 0, and distinguish 0 from `IOException`.
+9. Do not rely on global ordering or instantaneous callbacks.
+10. Always close the stream and bound collected resources.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-**Bài 1:** Dùng đoạn chương trình hoàn chỉnh, truyền một disk repository thực, chạy và ghi nhận số event. Lần lượt thử một file `capture.jfr` và một directory không tồn tại; phân biệt lỗi input với trường hợp không có event.
+**Exercise 1:** Using the complete program, pass a real disk repository, run it, and record the event count. Then try a `capture.jfr` file and a nonexistent directory; distinguish input errors from the zero-event case.
 
-**Bài 2:** Đổi thành `onEvent("jdk.CPULoad", ...)`. Xác minh producer bật loại event này; giải thích vì sao 10 giây có thể nhận 0 event và vì sao không được gán số lượng kỳ vọng cố định.
+**Exercise 2:** Change to `onEvent("jdk.CPULoad", ...)`. Verify the producer enables this event type; explain why 10 seconds might yield 0 events and why you must not hardcode an expected count.
 
-**Bài 3:** So sánh chạy có và không có `setStartTime(Instant.now().minusSeconds(60))` trên cùng repository. Giải thích sự khác biệt khi có các event cũ vẫn còn giữ.
+**Exercise 3:** Compare running with and without `setStartTime(Instant.now().minusSeconds(60))` on the same repository. Explain the difference when older events are still retained.
 
-**Bài 4:** Viết phiên bản đóng ngay sau `startAsync()`; so sánh với phiên bản giữ stream trong năm giây. Nêu rủi ro flush delay và thread scheduling.
+**Exercise 4:** Write a version that closes immediately after `startAsync()`; compare it with the version that keeps the stream alive for five seconds. Explain flush delay and thread scheduling risks.
 
-**Bài 5:** Thay bộ đếm tổng bằng `ConcurrentHashMap<String, LongAdder>` để thống kê từng event type. Tránh lưu toàn bộ event object vào collection không giới hạn.
+**Exercise 5:** Replace the total counter with `ConcurrentHashMap<String, LongAdder>` to count per event type. Avoid storing all event objects in an unbounded collection.
 
-**Bài 6:** Đặt `setEndTime(...)` trước `start`, có timeout chờ và cleanup. Giải thích vì sao `awaitTermination(Duration)` hết thời gian **không phải lệnh đóng stream**.
+**Exercise 6:** Set `setEndTime(...)` before `start`, with a wait timeout and cleanup. Explain why `awaitTermination(Duration)` timing out is **not a command to close the stream**.
 
-**Tiêu chí đạt:** Bạn xác định được repository path chính xác, dùng `openRepository(Path)` thay vì API đọc file, nhận hoặc giải thích đúng khi không có event, xử lý lỗi và đóng stream an toàn.
+**Passing criteria:** You can identify the exact repository path, use `openRepository(Path)` instead of the file-reading API, properly receive or explain zero-event outcomes, handle errors, and close the stream safely.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-- [Oracle Java SE 17 — EventStream API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openRepository(Path)`, mốc thời gian, callback, lifecycle.
-- [Oracle Java SE 26 — EventStream API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): xác nhận API còn được hỗ trợ, khuyến cáo chỉ đọc trusted disk repositories.
-- [Oracle Java SE 17 — jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): cấu hình `JFR.configure repositorypath` và start recording.
-- [Oracle Java SE 17 — java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `FlightRecorderOptions` và `StartFlightRecording`.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): API đã có từ Java 14.
-- [dev.java — Configuring JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): cấu hình repository, event và retention.
+- [Oracle Java SE 17 — EventStream API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openRepository(Path)`, timestamps, callbacks, lifecycle.
+- [Oracle Java SE 26 — EventStream API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): confirms API support and recommendation to read only trusted disk repositories.
+- [Oracle Java SE 17 — jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): configuring `JFR.configure repositorypath` and starting recordings.
+- [Oracle Java SE 17 — java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `FlightRecorderOptions` and `StartFlightRecording`.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): API available since Java 14.
+- [dev.java — Configuring JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): configuring repositories, events, and retention.
 
-**Ghi nhớ:** `EventStream.openRepository(Path)` **đọc disk repository có thật tại đường dẫn được chỉ định**, không mở file `.jfr`, không tự bật event ở nguồn và không đảm bảo nhận event tức thời. Muốn có kết quả đáng tin, hãy chọn đúng directory, xác định thời gian đọc, quản lý callback và đóng stream đúng vòng đời.
+**Key takeaway:** `EventStream.openRepository(Path)` **reads a real disk repository at the specified path**; it does not open `.jfr` files, does not enable events at the source, and does not guarantee immediate event delivery. For reliable results, pick the right directory, configure the reading window, manage callbacks, and close the stream with the proper lifecycle.

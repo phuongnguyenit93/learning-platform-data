@@ -1,67 +1,67 @@
-# Lớp, cấu hình, thư viện native và lệnh trong JMOD
+# Classes, Configuration, Native Libraries, and Commands in JMOD
 
-## Mục tiêu
+## Objectives
 
-JMOD là định dạng archive dành cho module của Java Platform Module System (JPMS). Ngoài bytecode và resource của module, JMOD còn có thể đóng gói cấu hình, header native, thư viện native, lệnh native, legal notices và trang hướng dẫn. Nhờ các section này, công cụ `jlink` có thể tạo runtime image chứa cả thành phần Java lẫn thành phần native mà một module cần.
+JMOD is an archive format for Java Platform Module System (JPMS) modules. In addition to module bytecode and resources, JMOD can package configuration, native headers, native libraries, native commands, legal notices, and manual pages. Thanks to these sections, the `jlink` tool can create a runtime image containing both the Java and native components that a module requires.
 
-Bài này giải thích cấu trúc JMOD, vai trò từng section, cách tạo và kiểm tra một file JMOD, rồi liên kết module đó vào runtime image.
+This lesson explains the JMOD structure, the role of each section, how to create and inspect a JMOD file, and how to link that module into a runtime image.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JMOD với modular JAR và runtime image.
-- Nhận diện các section `classes`, `conf`, `include`, `legal`, `lib`, `bin` và `man`.
-- Đóng gói module đã biên dịch cùng cấu hình, native library và native command.
-- Dùng `jmod create`, `list`, `describe`, `extract` và hiểu mục đích của `hash`.
-- Dùng `jlink` để tạo runtime image từ JMOD.
-- Kiểm tra đúng đường dẫn đầu vào, target platform và các lỗi đóng gói thường gặp.
+- Distinguish JMOD from modular JARs and runtime images.
+- Identify the `classes`, `conf`, `include`, `legal`, `lib`, `bin`, and `man` sections.
+- Package a compiled module along with configuration, native libraries, and native commands.
+- Use `jmod create`, `list`, `describe`, `extract`, and understand the purpose of `hash`.
+- Use `jlink` to create a runtime image from a JMOD.
+- Verify proper input paths, target platforms, and common packaging errors.
 
-Ví dụ Java được biên dịch bằng `javac --release 17` và kiểm tra bằng JDK 24.0.2.
+The Java examples are compiled with `javac --release 17` and tested with JDK 24.0.2.
 
-## 1. JMOD là gì?
+## 1. What is JMOD?
 
-JMOD là định dạng đóng gói một module. Nó lưu module descriptor cùng class files và có thể lưu thêm những thành phần cần thiết khi liên kết hoặc phân phối runtime.
+JMOD is a module packaging format. It stores the module descriptor along with class files and can store additional components required when linking or distributing a runtime.
 
-Một JMOD thường được tạo từ một module đã biên dịch. Công cụ `jmod` cung cấp các thao tác tạo, trích xuất, liệt kê, mô tả và ghi module hashes.
+A JMOD is typically created from a compiled module. The `jmod` tool provides operations to create, extract, list, describe, and record module hashes.
 
-JMOD đặc biệt hữu ích khi module cần mang theo những thành phần ngoài bytecode, ví dụ:
+JMOD is particularly useful when a module needs to carry components beyond bytecode, such as:
 
-- File cấu hình mà người vận hành có thể chỉnh sửa.
-- Header C/C++ để biên dịch native code tích hợp với Java.
-- Thư viện native theo hệ điều hành và kiến trúc.
-- Lệnh native đi kèm module.
-- Legal notices và manual pages.
+- Configuration files that operators can edit.
+- C/C++ headers for compiling native code integrated with Java.
+- OS- and architecture-specific native libraries.
+- Native commands accompanying the module.
+- Legal notices and manual pages.
 
-JMOD thường được dùng làm đầu vào cho quá trình liên kết bằng `jlink`. Nó không phải một cách thay thế trực tiếp cho modular JAR khi chạy ứng dụng.
+JMOD is primarily used as an input for linking with `jlink`. It is not a direct replacement for a modular JAR when running an application.
 
-## 2. Phân biệt JMOD, modular JAR và runtime image
+## 2. Distinguishing JMOD, Modular JAR, and Runtime Image
 
-| Artifact | Chứa gì? | Vai trò chính |
+| Artifact | What Does It Contain? | Primary Role |
 |---|---|---|
-| Modular JAR | `module-info.class`, class files và resource | Phân phối module để compile hoặc chạy ứng dụng |
-| JMOD | Module classes cùng các section bổ sung như config, headers, native libraries, commands, legal và man pages | Đóng gói module để xử lý và liên kết runtime |
-| Runtime image | Runtime Java đã được liên kết với các module cần thiết | Chạy ứng dụng trên môi trường triển khai |
+| Modular JAR | `module-info.class`, class files, and resources | Distributing a module for compiling or running an application |
+| JMOD | Module classes along with additional sections such as config, headers, native libraries, commands, legal, and man pages | Packaging a module for processing and runtime linking |
+| Runtime image | A Java runtime linked with the required modules | Running the application in the deployment environment |
 
-JMOD được thiết kế cho compile/link time, đặc biệt là quá trình tạo runtime image. Java launcher không dùng file JMOD như một modular JAR thông thường trên runtime module path. Nếu cần chạy ứng dụng từ module path, hãy dùng modular JAR hoặc dùng runtime image do `jlink` tạo.
+JMOD is designed for compile/link time, especially the runtime image creation process. The Java launcher does not use a JMOD file like a regular modular JAR on the runtime module path. If you need to run an application from the module path, use a modular JAR or use a runtime image created by `jlink`.
 
-Cũng không nên xem JMOD như một file JAR đổi đuôi. JMOD có định dạng riêng và các section riêng; dùng lệnh `jmod` để kiểm tra, không thao tác như thể đó là một JAR thông thường.
+Nor should you treat a JMOD as a renamed JAR file. JMOD has its own format and sections; use the `jmod` command to inspect it, rather than manipulating it as if it were a regular JAR.
 
-## 3. Cấu trúc các section trong JMOD
+## 3. Section Structure in JMOD
 
-Các section chính được đặt tên theo mục đích:
+The main sections are named according to their purpose:
 
-| Section trong JMOD | Dữ liệu | Tùy chọn tạo |
+| Section in JMOD | Data | Creation Option |
 |---|---|---|
-| `classes/` | `module-info.class`, class files và resource của module | `--class-path` |
-| `conf/` | File cấu hình có thể chỉnh sửa sau khi cài đặt | `--config` |
-| `include/` | Header native, thường là C/C++ hoặc JNI headers | `--header-files` |
-| `legal/` | License, copyright và legal notices | `--legal-notices` |
-| `lib/` | Native libraries như DLL, SO hoặc dylib | `--libs` |
-| `bin/` | Native commands đi kèm module | `--cmds` |
-| `man/` | Manual pages cho lệnh hoặc thành phần module | `--man-pages` |
+| `classes/` | `module-info.class`, class files, and module resources | `--class-path` |
+| `conf/` | Configuration files editable after installation | `--config` |
+| `include/` | Native headers, typically C/C++ or JNI headers | `--header-files` |
+| `legal/` | Licenses, copyright, and legal notices | `--legal-notices` |
+| `lib/` | Native libraries such as DLL, SO, or dylib | `--libs` |
+| `bin/` | Native commands accompanying the module | `--cmds` |
+| `man/` | Manual pages for commands or module components | `--man-pages` |
 
-Các section bổ sung là tùy chọn. Một module Java thuần có thể chỉ có `classes/`; module có tích hợp native hoặc cung cấp công cụ cho hệ điều hành có thể dùng thêm các section còn lại.
+Additional sections are optional. A pure Java module may only have `classes/`; a module with native integration or OS-level tools can use the remaining sections.
 
-Ví dụ kết quả của `jmod list`:
+Example output of `jmod list`:
 
 ~~~text
 classes/module-info.class
@@ -74,23 +74,23 @@ bin/demo-helper.exe
 lib/demo-native.dll
 ~~~
 
-### 3.1. classes — module descriptor, bytecode và resource
+### 3.1. classes — Module Descriptor, Bytecode, and Resources
 
-Đây là section quan trọng nhất. Nó chứa:
+This is the most important section. It contains:
 
-- `module-info.class`: descriptor đã biên dịch, mô tả tên module, `requires`, `exports`, `opens`, `uses`, `provides` và các thuộc tính module liên quan.
-- Các class đã biên dịch.
-- Resource mà module cần khi chạy.
+- `module-info.class`: the compiled descriptor specifying the module name, `requires`, `exports`, `opens`, `uses`, `provides`, and related module attributes.
+- Compiled classes.
+- Resources needed by the module at runtime.
 
-Khi tạo JMOD từ thư mục output của `javac`, thư mục truyền vào `--class-path` phải là thư mục chứa trực tiếp `module-info.class` của module đó.
+When creating a JMOD from the `javac` output directory, the directory passed to `--class-path` must be the directory directly containing that module's `module-info.class`.
 
-Ví dụ với lệnh:
+For example, with the command:
 
 ~~~bash
 javac --release 17 -d out --module-source-path src -m com.example.jmoddemo
 ~~~
 
-Compiler tạo cấu trúc:
+The compiler creates the structure:
 
 ~~~text
 out/
@@ -99,146 +99,146 @@ out/
     └── com/example/jmoddemo/Main.class
 ~~~
 
-Do đó, đường dẫn đúng cho `--class-path` là `out/com.example.jmoddemo`, không phải thư mục cha `out`. Nếu truyền nhầm thư mục cha, `jmod create` có thể báo không tìm thấy `module-info.class`.
+Therefore, the correct path for `--class-path` is `out/com.example.jmoddemo`, not the parent directory `out`. If you mistakenly pass the parent directory, `jmod create` may report that `module-info.class` was not found.
 
-### 3.2. conf — cấu hình có thể chỉnh sửa
+### 3.2. conf — Editable Configuration
 
-Section `conf/` chứa file cấu hình người vận hành có thể chỉnh sửa sau khi runtime image được cài đặt.
+The `conf/` section contains configuration files that operators can edit after the runtime image is installed.
 
-Ví dụ:
+Example:
 
 ~~~text
 conf/demo.properties
 ~~~
 
-Nội dung mẫu:
+Sample contents:
 
 ~~~properties
 mode=production
 cache-size=256
 ~~~
 
-Khi tạo JMOD, truyền thư mục cấu hình bằng `--config`. Khi liên kết module bằng `jlink`, các file cấu hình có thể được đưa vào thư mục `conf` của runtime image.
+When creating a JMOD, pass the configuration directory using `--config`. When linking the module with `jlink`, configuration files can be placed into the `conf` directory of the runtime image.
 
-Không đặt bytecode Java vào `conf`. Class files và resource của module thuộc `classes/`; cấu hình có thể chỉnh sửa thuộc `conf/`.
+Do not place Java bytecode in `conf`. Class files and module resources belong in `classes/`; editable configuration belongs in `conf/`.
 
-### 3.3. include — header native
+### 3.3. include — Native Headers
 
-Section `include/` chứa header files cần cho native development hoặc tích hợp native code.
+The `include/` section contains header files needed for native development or native code integration.
 
-Ví dụ:
+Example:
 
 ~~~text
 include/demo.h
 include/demo_jni.h
 ~~~
 
-Header có thể công bố cấu trúc dữ liệu, macro hoặc function prototype để native code tương tác với module. Với JNI, header được tạo từ Java native declarations có thể được đưa vào section này nếu module phân phối cần cung cấp chúng.
+Headers can declare data structures, macros, or function prototypes so native code can interact with the module. With JNI, headers generated from Java native declarations can be placed in this section if the distributed module needs to provide them.
 
-Tùy chọn tương ứng là `--header-files`.
+The corresponding option is `--header-files`.
 
-Header file không phải thư viện đã biên dịch. Nó cung cấp khai báo để compiler native sử dụng; binary native đã biên dịch được đặt trong `lib/` hoặc `bin/` tùy loại.
+A header file is not a compiled library. It provides declarations for a native compiler to use; compiled native binaries belong in `lib/` or `bin/` depending on their type.
 
-### 3.4. legal — legal notices
+### 3.4. legal — Legal Notices
 
-Section `legal/` chứa các thông báo bản quyền, giấy phép và thông tin pháp lý cần đi kèm module.
+The `legal/` section contains copyright notices, licenses, and legal information that must accompany the module.
 
-Ví dụ:
+Example:
 
 ~~~text
 legal/LICENSE.txt
 legal/THIRD-PARTY-NOTICES.txt
 ~~~
 
-Đóng gói legal notices giúp runtime image phân phối các thông tin pháp lý cùng thành phần đã liên kết. Tùy chọn tạo section này là `--legal-notices`.
+Packaging legal notices enables the runtime image to distribute legal information alongside the linked components. The option to create this section is `--legal-notices`.
 
-Chỉ đưa các notice thực sự áp dụng cho module và các thành phần được phân phối cùng nó.
+Only include notices that actually apply to the module and the components distributed with it.
 
-### 3.5. lib — thư viện native
+### 3.5. lib — Native Libraries
 
-Section `lib/` chứa thư viện native mà module cần, ví dụ:
+The `lib/` section contains native libraries required by the module, for example:
 
 - Windows: `.dll`.
 - Linux: `.so`.
 - macOS: `.dylib`.
 
-Ví dụ:
+Example:
 
 ~~~text
 lib/demo-native.dll
 ~~~
 
-Tùy chọn tạo là `--libs`.
+The creation option is `--libs`.
 
-Thư viện native phải được biên dịch cho hệ điều hành, kiến trúc CPU và ABI tương thích với runtime image mục tiêu. Việc chép một file DLL vào JMOD không biến file đó thành thư viện hợp lệ; JMOD chỉ đóng gói file, còn tính tương thích và khả năng nạp phụ thuộc vào binary thực tế cùng các dependency native của nó.
+Native libraries must be compiled for an OS, CPU architecture, and ABI compatible with the target runtime image. Copying a DLL file into a JMOD does not turn it into a valid library; JMOD merely packages the file, while compatibility and loadability depend on the actual binary and its native dependencies.
 
-Nếu module dùng JNI hoặc FFM để gọi native code, cần kiểm tra cả tên thư viện, đường dẫn tìm kiếm, kiến trúc và dependency native khi chạy trên môi trường triển khai.
+If the module uses JNI or FFM to call native code, verify the library name, search path, architecture, and native dependencies when running in the deployment environment.
 
-### 3.6. bin — native commands
+### 3.6. bin — Native Commands
 
-Section `bin/` chứa các native command đi kèm module. Ví dụ trên Windows là file thực thi `.exe`; trên Linux/macOS có thể là executable phù hợp với nền tảng.
+The `bin/` section contains native commands accompanying the module. For example, on Windows these are `.exe` executables; on Linux/macOS they can be platform-appropriate executables.
 
-Ví dụ:
+Example:
 
 ~~~text
 bin/demo-helper.exe
 ~~~
 
-Tùy chọn tạo là `--cmds`.
+The creation option is `--cmds`.
 
-Đây là chương trình native đi kèm module, không phải class Java có phương thức `main`. Nếu cần cung cấp Java application entry point, hãy đóng gói class Java trong `classes/` và có thể khai báo main class cho module.
+These are native programs accompanying the module, not Java classes with a `main` method. If you need to provide a Java application entry point, package the Java class in `classes/` and optionally declare a main class for the module.
 
-### 3.7. man — manual pages
+### 3.7. man — Manual Pages
 
-Section `man/` chứa trang hướng dẫn cho native command hoặc công cụ mà module cung cấp.
+The `man/` section contains manual pages for native commands or tools provided by the module.
 
-Ví dụ:
+Example:
 
 ~~~text
 man/demo-helper.1
 ~~~
 
-Tùy chọn tạo là `--man-pages`. Manual pages có thể được đưa vào runtime image để người vận hành tra cứu lệnh và tham số của module.
+The creation option is `--man-pages`. Manual pages can be included in the runtime image so operators can look up the module's commands and options.
 
-## 4. Các tùy chọn quan trọng của jmod
+## 4. Key jmod Options
 
-Công cụ có năm operation mode:
+The tool has five operation modes:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `jmod create` | Tạo file JMOD mới |
-| `jmod list` | Liệt kê entry trong JMOD |
-| `jmod describe` | Hiển thị thông tin module |
-| `jmod extract` | Trích xuất các section ra thư mục |
-| `jmod hash` | Ghi module hashes để ràng buộc các module liên quan |
+| `jmod create` | Create a new JMOD file |
+| `jmod list` | List entries in a JMOD |
+| `jmod describe` | Display module information |
+| `jmod extract` | Extract sections to a directory |
+| `jmod hash` | Record module hashes to bind related modules |
 
-Một số tùy chọn tạo thường dùng:
+Some commonly used creation options:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `--class-path` | JAR hoặc thư mục chứa module classes |
-| `--config` | Thư mục cấu hình |
-| `--header-files` | Thư mục header native |
-| `--legal-notices` | Thư mục legal notices |
-| `--libs` | Thư mục native libraries |
-| `--cmds` | Thư mục native commands |
-| `--man-pages` | Thư mục manual pages |
-| `--module-version` | Ghi module version |
-| `--main-class` | Khai báo main class |
-| `--target-platform` | Ghi target platform cho module |
-| `--compress` | Chọn mức nén archive |
-| `--date` | Đặt timestamp entry |
-| `--exclude` | Loại bỏ các file khớp pattern |
+| `--class-path` | JAR or directory containing module classes |
+| `--config` | Configuration directory |
+| `--header-files` | Native headers directory |
+| `--legal-notices` | Legal notices directory |
+| `--libs` | Native libraries directory |
+| `--cmds` | Native commands directory |
+| `--man-pages` | Manual pages directory |
+| `--module-version` | Record the module version |
+| `--main-class` | Declare the main class |
+| `--target-platform` | Record the target platform for the module |
+| `--compress` | Select archive compression level |
+| `--date` | Set entry timestamps |
+| `--exclude` | Exclude files matching a pattern |
 
-Mức nén có dạng `zip-0` đến `zip-9`; `zip-0` không nén, `zip-9` nén mạnh nhất và mặc định là `zip-6`. Với build cần tái lập, `--date` giúp cố định timestamp entry thay vì để thời điểm build làm thay đổi archive.
+Compression levels range from `zip-0` to `zip-9`; `zip-0` applies no compression, `zip-9` compresses the most, and the default is `zip-6`. For reproducible builds, `--date` helps fix entry timestamps instead of letting the build time alter the archive.
 
-`--target-platform` hữu ích khi JMOD chứa native binaries. Hãy ghi đúng nền tảng mà các binary hướng tới, ví dụ `windows-amd64` hoặc `linux-amd64`, theo quy ước target platform của môi trường build. Không dùng cùng một JMOD chứa native binary của nền tảng này cho runtime image của nền tảng khác.
+`--target-platform` is useful when a JMOD contains native binaries. Specify the exact platform the binaries target, such as `windows-amd64` or `linux-amd64`, following the build environment's target platform convention. Do not use the same JMOD containing native binaries for one platform to build a runtime image for another platform.
 
-## 5. Tạo JMOD từ một module Java
+## 5. Creating a JMOD from a Java Module
 
-Ví dụ tạo module nhỏ tên `com.example.jmoddemo`.
+Example creating a small module named `com.example.jmoddemo`.
 
-### 5.1. Cấu trúc source
+### 5.1. Source Structure
 
 ~~~text
 jmod-demo/
@@ -277,19 +277,19 @@ public final class Main {
 }
 ~~~
 
-### 5.2. Biên dịch module
+### 5.2. Compiling the Module
 
-Chạy từ thư mục `jmod-demo`:
+Run from the `jmod-demo` directory:
 
 ~~~bash
 javac --release 17 -d out --module-source-path src -m com.example.jmoddemo
 ~~~
 
-Sau khi biên dịch, kiểm tra rằng `out/com.example.jmoddemo/module-info.class` tồn tại.
+After compilation, verify that `out/com.example.jmoddemo/module-info.class` exists.
 
-### 5.3. Chuẩn bị các section bổ sung
+### 5.3. Preparing Additional Sections
 
-Ví dụ cây dữ liệu đầu vào:
+Example input directory tree:
 
 ~~~text
 jmod-input/
@@ -307,11 +307,11 @@ jmod-input/
     └── demo-helper.1
 ~~~
 
-Các file `demo-native.dll` và `demo-helper.exe` trong ví dụ là tên minh họa. Khi phân phối thực tế, thay chúng bằng native library và native command đã biên dịch đúng cho target platform. JMOD không biên dịch C/C++ và không tự tạo executable native.
+The files `demo-native.dll` and `demo-helper.exe` in this example are illustrative names. For actual distribution, replace them with a native library and native command compiled properly for the target platform. JMOD does not compile C/C++ and does not automatically generate native executables.
 
-### 5.4. Tạo JMOD
+### 5.4. Creating the JMOD
 
-Lệnh đóng gói đầy đủ:
+Full packaging command:
 
 ~~~bat
 jmod create ^
@@ -328,25 +328,25 @@ jmod create ^
   jmods/com.example.jmoddemo.jmod
 ~~~
 
-Trên PowerShell có thể viết thành một dòng hoặc dùng dấu backtick để nối dòng. Dấu `^` trong ví dụ là cách nối dòng của Windows Command Prompt.
+In PowerShell, you can write this as a single line or use the backtick character for line continuation. The `^` character in the example is Windows Command Prompt line continuation.
 
-Nếu JMOD có native binary, có thể thêm `--target-platform` với giá trị phù hợp, ví dụ:
+If the JMOD contains native binaries, you can add `--target-platform` with the appropriate value, for example:
 
 ~~~bat
 --target-platform windows-amd64
 ~~~
 
-Nếu module không có native library hoặc native command, bỏ các tùy chọn section tương ứng. Một JMOD chỉ chứa module classes vẫn hợp lệ.
+If the module does not have native libraries or native commands, omit the corresponding section options. A JMOD containing only module classes is still valid.
 
-## 6. Kiểm tra JMOD sau khi tạo
+## 6. Inspecting a JMOD After Creation
 
-### 6.1. Liệt kê entry bằng jmod list
+### 6.1. Listing Entries with jmod list
 
 ~~~bash
 jmod list jmods/com.example.jmoddemo.jmod
 ~~~
 
-Output có thể bao gồm:
+The output may include:
 
 ~~~text
 classes/module-info.class
@@ -359,15 +359,15 @@ bin/demo-helper.exe
 lib/demo-native.dll
 ~~~
 
-Dùng lệnh này để xác nhận file đã vào đúng section. Nếu thiếu file, kiểm tra đường dẫn đầu vào của tùy chọn tương ứng và cấu trúc thư mục.
+Use this command to confirm that files landed in the right sections. If a file is missing, check the input path of the corresponding option and the directory structure.
 
-### 6.2. Xem module descriptor bằng jmod describe
+### 6.2. Viewing the Module Descriptor with jmod describe
 
 ~~~bash
 jmod describe jmods/com.example.jmoddemo.jmod
 ~~~
 
-Với module mẫu, output trên JDK 24.0.2:
+For the sample module, output on JDK 24.0.2:
 
 ~~~text
 com.example.jmoddemo@1.2.3
@@ -376,15 +376,15 @@ requires java.base mandated
 main-class com.example.jmoddemo.Main
 ~~~
 
-Lệnh này mô tả module name, version, exports, requires và main class. Nó giúp kiểm tra descriptor đã được đóng gói đúng.
+This command describes the module name, version, exports, requires, and main class. It helps verify that the descriptor was packaged properly.
 
-### 6.3. Trích xuất bằng jmod extract
+### 6.3. Extracting with jmod extract
 
 ~~~bash
 jmod extract --dir extracted jmods/com.example.jmoddemo.jmod
 ~~~
 
-Các section được trích xuất vào thư mục `extracted`:
+The sections are extracted into the `extracted` directory:
 
 ~~~text
 extracted/
@@ -397,27 +397,27 @@ extracted/
 └── man/
 ~~~
 
-Có thể kiểm tra từng file sau khi extract. Đây là cách xác nhận nội dung archive mà không cần dùng công cụ xử lý JAR thông thường.
+You can inspect individual files after extraction. This is how to verify archive contents without using standard JAR tools.
 
-## 7. Liên kết JMOD thành runtime image bằng jlink
+## 7. Linking a JMOD into a Runtime Image with jlink
 
-JMOD phát huy vai trò chính trong bước liên kết. `jlink` đọc module từ JMOD và các module của JDK, phân giải dependency rồi tạo runtime image chứa các module cần thiết.
+JMOD plays its primary role in the linking step. `jlink` reads modules from JMODs and JDK modules, resolves dependencies, and then creates a runtime image containing the required modules.
 
-Lệnh:
+Command:
 
 ~~~bash
 jlink --module-path jmods --add-modules com.example.jmoddemo --output runtime-image
 ~~~
 
-Chạy ứng dụng bằng runtime image vừa tạo.
+Run the application using the newly created runtime image.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 runtime-image/bin/java --module com.example.jmoddemo/com.example.jmoddemo.Main
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\runtime-image\bin\java.exe --module com.example.jmoddemo/com.example.jmoddemo.Main
@@ -429,114 +429,114 @@ Stdout:
 JMOD demo
 ~~~
 
-Khi JMOD chứa native library hoặc native command hợp lệ, `jlink` có thể đưa các file đó vào runtime image. Trong thử nghiệm đóng gói, file native được kiểm tra ở section `lib/` và `bin/`, được extract thành công và xuất hiện trong image sau khi liên kết. Việc gọi hoặc chạy native binary cần binary thật, đúng nền tảng và dependency native tương ứng.
+When a JMOD contains valid native libraries or native commands, `jlink` can include those files in the runtime image. In packaging tests, native files were verified in the `lib/` and `bin/` sections, extracted successfully, and appeared in the image after linking. Invoking or running native binaries requires real binaries matching the platform and their corresponding native dependencies.
 
-Có thể dùng `--strip-debug`, `--no-header-files`, `--no-man-pages` hoặc các plugin `jlink` khác khi muốn điều chỉnh kích thước và nội dung runtime image. Chỉ loại bỏ header, man pages hoặc dữ liệu debug khi runtime image không cần các thành phần đó.
+You can use `--strip-debug`, `--no-header-files`, `--no-man-pages`, or other `jlink` plugins when you want to adjust the size and contents of the runtime image. Only strip headers, man pages, or debug data when the runtime image does not need those components.
 
-## 8. Vì sao không chạy JMOD trực tiếp bằng java?
+## 8. Why Not Run a JMOD Directly with java?
 
-JMOD là đầu vào đóng gói/liên kết, không phải artifact runtime module path thông thường. Ví dụ, không chạy:
+JMOD is a packaging/linking input, not a standard runtime module path artifact. For example, do not run:
 
 ~~~bash
 java --module-path jmods --module com.example.jmoddemo
 ~~~
 
-để thay thế cho bước liên kết. Thay vào đó:
+as a substitute for the linking step. Instead:
 
-- Dùng modular JAR nếu muốn chạy module trực tiếp từ module path.
-- Dùng JMOD cùng `jlink` nếu muốn tạo runtime image chuyên biệt.
-- Dùng launcher trong runtime image để chạy ứng dụng sau khi liên kết.
+- Use a modular JAR if you want to run a module directly from the module path.
+- Use a JMOD with `jlink` if you want to create a dedicated runtime image.
+- Use the launcher inside the runtime image to run the application after linking.
 
-Điều này cũng giải thích vì sao JMOD có thể chứa header, legal notices, man pages và native commands: các section đó phục vụ quá trình đóng gói và tạo môi trường triển khai, không chỉ phục vụ class loader.
+This also explains why JMOD can contain headers, legal notices, man pages, and native commands: those sections serve packaging and creating the deployment environment, not just the class loader.
 
-## 9. jmod hash và module hashes
+## 9. jmod hash and Module Hashes
 
-Operation `jmod hash` dùng để tính và ghi module hashes nhằm ràng buộc một module với các module khác có quan hệ phụ thuộc. Nó không phải lệnh tạo SHA-256 checksum chung để kiểm tra file JMOD có bị thay đổi hay không.
+The `jmod hash` operation computes and records module hashes to bind a module to other modules that have a dependency relationship with it. It is not a command to generate a general SHA-256 checksum to check whether a JMOD file has been modified.
 
-Một dạng lệnh:
+One form of the command:
 
 ~~~bash
 jmod hash --module-path module-path --hash-modules "com.example.*" module.jmod
 ~~~
 
-`--hash-modules` nhận regular expression để chọn các module cần ghi hash. Các hash được ghi vào JMOD hoặc modular JAR liên quan theo quy tắc tied modules của JPMS.
+`--hash-modules` accepts a regular expression to select the modules whose hashes should be recorded. The hashes are written into the JMOD or related modular JARs according to JPMS tied module rules.
 
-Đây là tính năng dành cho quy trình phân phối module có ràng buộc hash. Với ứng dụng thông thường chỉ cần tạo JMOD và liên kết bằng jlink, không cần thêm bước hash nếu module descriptor và quy trình phát hành không yêu cầu.
+This is a feature for module distribution workflows that require hash binding. For ordinary applications that just need to create a JMOD and link with jlink, there is no need to add a hashing step unless required by the module descriptor and release workflow.
 
-## 10. Các lưu ý về native libraries và target platform
+## 10. Notes on Native Libraries and Target Platform
 
-Native binary tạo ra nhiều ràng buộc hơn class Java:
+Native binaries impose more constraints than Java classes:
 
-- File phải đúng hệ điều hành: DLL, SO hoặc dylib.
-- Kiến trúc CPU phải tương thích, ví dụ x64 hoặc ARM64.
-- ABI và runtime native cần thiết phải có trên môi trường đích.
-- Các thư viện native phụ thuộc cũng phải được phân phối hoặc có sẵn trên hệ điều hành.
-- Tên file và cơ chế tìm kiếm thư viện phải khớp với cách ứng dụng nạp native library.
-- Nếu JMOD ghi target platform, metadata phải phản ánh đúng binary được đóng gói.
+- Files must match the operating system: DLL, SO, or dylib.
+- CPU architecture must be compatible, e.g., x64 or ARM64.
+- Required ABI and native runtime must be present in the target environment.
+- Dependent native libraries must also be distributed or available on the operating system.
+- Filenames and library lookup mechanisms must match how the application loads native libraries.
+- If the JMOD records a target platform, the metadata must accurately reflect the packaged binaries.
 
-Không đặt một file placeholder hoặc binary sai nền tảng vào JMOD rồi coi như native integration đã hoàn thành. Có thể kiểm tra rằng file được đóng gói và liên kết, nhưng cần integration test riêng để chứng minh native library load được và native command chạy được trên hệ điều hành mục tiêu.
+Do not put a placeholder file or a wrong-platform binary into a JMOD and consider native integration complete. You can verify that the file is packaged and linked, but separate integration tests are required to prove that the native library loads and the native command executes on the target operating system.
 
-Header native trong `include/` cũng cần tương thích với phiên bản binary và API mà module cung cấp. Khi thay đổi ABI, cần cập nhật header, native library và tài liệu đi kèm đồng bộ.
+Native headers in `include/` also need to be compatible with the binary version and API provided by the module. When changing the ABI, update the headers, native libraries, and accompanying documentation in sync.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Fix Them
 
-### jmod create báo không tìm thấy module-info.class
+### jmod create reports module-info.class not found
 
-Nguyên nhân thường là `--class-path` trỏ vào thư mục cha chứa nhiều module thay vì thư mục module đã biên dịch.
+The cause is usually `--class-path` pointing to a parent directory containing multiple modules instead of the compiled module directory.
 
-Cách sửa: trỏ thẳng vào thư mục có `module-info.class`, ví dụ `out/com.example.jmoddemo`.
+Fix: point directly to the directory containing `module-info.class`, e.g., `out/com.example.jmoddemo`.
 
-### JMOD list thiếu một section
+### jmod list is missing a section
 
-Kiểm tra tùy chọn đã dùng và thư mục đầu vào. Ví dụ native libraries phải truyền qua `--libs`; native commands phải truyền qua `--cmds`; headers phải truyền qua `--header-files`.
+Check the options used and the input directories. For example, native libraries must be passed via `--libs`; native commands via `--cmds`; headers via `--header-files`.
 
-### jmod describe không hiện module version hoặc main class
+### jmod describe does not show module version or main class
 
-Kiểm tra đã truyền `--module-version` và `--main-class` khi tạo chưa. Main class cũng phải tồn tại trong classes section và có entry point hợp lệ.
+Check whether `--module-version` and `--main-class` were passed during creation. The main class must also exist in the classes section and have a valid entry point.
 
-### jlink không tìm thấy module
+### jlink cannot find the module
 
-Kiểm tra module name trong `module-info.class`, tên file JMOD, module path và các dependency của module. Dùng `jmod describe` để xác nhận module name và `jmod list` để kiểm tra nội dung.
+Check the module name in `module-info.class`, the JMOD filename, the module path, and the module's dependencies. Use `jmod describe` to confirm the module name and `jmod list` to inspect contents.
 
-### Dùng JMOD như modular JAR
+### Using a JMOD like a modular JAR
 
-Java launcher không dùng JMOD theo cách dùng modular JAR. Dùng `jlink` để tạo runtime image hoặc phân phối modular JAR nếu cần chạy trực tiếp từ module path.
+The Java launcher does not use JMOD the way it uses modular JARs. Use `jlink` to create a runtime image or distribute a modular JAR if you need to run directly from the module path.
 
-### Native library không nạp được sau khi liên kết
+### Native library fails to load after linking
 
-Kiểm tra target platform, kiến trúc, ABI, dependency native, tên file và đường dẫn tìm kiếm của native loader. Việc file có mặt trong JMOD hoặc runtime image chưa chứng minh nó có thể được nạp.
+Check the target platform, architecture, ABI, native dependencies, filename, and native loader search path. The mere presence of the file in the JMOD or runtime image does not prove it can be loaded.
 
-### Native command không chạy được
+### Native command fails to run
 
-Kiểm tra executable bit trên Unix, định dạng binary, target platform và các dependency cần thiết. JMOD chỉ đóng gói file; nó không chuyển đổi một script hoặc file sai định dạng thành native executable.
+Check the executable bit on Unix, binary format, target platform, and required dependencies. JMOD only packages files; it does not convert a script or malformed file into a native executable.
 
-### Dùng jar để kiểm tra JMOD
+### Using jar to inspect a JMOD
 
-Dùng `jmod list`, `jmod describe` và `jmod extract` cho file JMOD. Dùng `jar` cho JAR archive.
+Use `jmod list`, `jmod describe`, and `jmod extract` for JMOD files. Use `jar` for JAR archives.
 
-## 12. Checklist trước khi phát hành JMOD
+## 12. Pre-Release Checklist for JMOD
 
-- [ ] Module đã biên dịch và có `module-info.class`.
-- [ ] `--class-path` trỏ đến đúng thư mục module, không phải thư mục cha.
-- [ ] Class files và resource cần thiết nằm trong `classes/`.
-- [ ] Cấu hình người vận hành chỉnh sửa được đã nằm trong `conf/`.
-- [ ] Header native cần phân phối đã nằm trong `include/`.
-- [ ] Legal notices và license đã nằm trong `legal/`.
-- [ ] Native libraries đã nằm trong `lib/` và đúng target platform.
-- [ ] Native commands đã nằm trong `bin/` và đúng định dạng.
-- [ ] Manual pages đã nằm trong `man/` nếu module cung cấp lệnh cần tài liệu.
-- [ ] Module version và main class đã được khai báo đúng khi cần.
-- [ ] `jmod list` cho thấy đủ section và file.
-- [ ] `jmod describe` hiển thị đúng module descriptor.
-- [ ] `jmod extract` xác nhận nội dung có thể trích xuất.
-- [ ] `jlink` liên kết được module và runtime image chạy thành công.
-- [ ] Native library và command đã được kiểm thử trên hệ điều hành/kiến trúc mục tiêu.
+- [ ] Module is compiled and contains `module-info.class`.
+- [ ] `--class-path` points to the exact module directory, not the parent directory.
+- [ ] Necessary class files and resources are in `classes/`.
+- [ ] Operator-editable configuration is in `conf/`.
+- [ ] Native headers to be distributed are in `include/`.
+- [ ] Legal notices and licenses are in `legal/`.
+- [ ] Native libraries are in `lib/` and match the target platform.
+- [ ] Native commands are in `bin/` and in the proper format.
+- [ ] Manual pages are in `man/` if the module provides commands requiring documentation.
+- [ ] Module version and main class are properly declared when needed.
+- [ ] `jmod list` shows all expected sections and files.
+- [ ] `jmod describe` displays the accurate module descriptor.
+- [ ] `jmod extract` confirms the contents can be extracted.
+- [ ] `jlink` links the module and the runtime image runs successfully.
+- [ ] Native libraries and commands have been tested on the target OS/architecture.
 
-## Tóm tắt
+## Summary
 
-JMOD đóng gói module Java trong section `classes/` và có thể mang thêm cấu hình `conf/`, header native `include/`, legal notices `legal/`, thư viện native `lib/`, native commands `bin/` và manual pages `man/`. Dùng `jmod create` để tạo archive, `list` để kiểm tra entry, `describe` để xem module descriptor và `extract` để trích xuất. JMOD chủ yếu phục vụ compile/link time; `jlink` đọc JMOD để tạo runtime image. Native binary phải đúng target platform và cần được kiểm thử riêng; chỉ đóng gói thành công chưa chứng minh binary chạy được.
+JMOD packages a Java module in the `classes/` section and can additionally carry configuration `conf/`, native headers `include/`, legal notices `legal/`, native libraries `lib/`, native commands `bin/`, and manual pages `man/`. Use `jmod create` to create the archive, `list` to check entries, `describe` to view the module descriptor, and `extract` to unpack contents. JMOD mainly serves compile/link time; `jlink` reads JMODs to build runtime images. Native binaries must match the target platform and be tested separately; packaging success alone does not prove a binary works.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [The jmod Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jmod.html)
 - [The jlink Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html)

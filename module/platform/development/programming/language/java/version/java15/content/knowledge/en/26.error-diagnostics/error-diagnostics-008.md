@@ -1,28 +1,28 @@
-# Giảm ví dụ lỗi thành trường hợp tái lập được (Java 15 và Java hiện đại)
+# Reducing a Failing Example into a Minimal Reproducible Case (Java 15 and Modern Java)
 
-> **Mục tiêu:** Biến một lỗi xuất hiện trong hệ thống Java lớn thành **trường hợp tái lập tối thiểu** (*minimal reproducible example*, MRE; còn gọi là *minimal complete verifiable example*, MCVE) mà người khác có thể biên dịch, chạy, nhìn thấy **đúng failure signature** và kiểm tra bản sửa. Bài thuộc nhóm **Chẩn đoán lỗi** của Java 15. Nội dung ưu tiên quy trình và các Java/JDK APIs **vẫn còn áp dụng trên Java hiện đại**; các ví dụ chạy độc lập với **JDK 17+**, không cần external dependencies hoặc framework test cụ thể. Các chương trình đã được biên dịch bằng `javac --release 17 -encoding UTF-8` và chạy trên OpenJDK 24.
+> **Goal:** Turn a bug occurring in a large Java system into a **minimal reproducible example** (MRE; also known as a *minimal complete verifiable example*, MCVE) that others can compile, run, observe the **exact same failure signature**, and verify a fix against. This article belongs to Java 15 **Error Diagnostics**. It emphasizes workflows and Java/JDK APIs **still applicable in modern Java**; examples run standalone on **JDK 17+** with no external dependencies or specific test frameworks. Programs were compiled with `javac --release 17 -encoding UTF-8` and run on OpenJDK 24.
 
-## 1. “Lỗi có thật” chưa chắc đã là một trường hợp tái lập tốt
+## 1. A "Real Bug" Is Not Yet a Good Reproducible Case
 
-Một báo cáo sự cố như sau thường chưa đủ:
+An incident report like the following is usually insufficient:
 
-> “Service xử lý đơn hàng thỉnh thoảng trả HTTP 500. Lỗi xảy ra khi chạy trên máy A; tôi đã gửi cả repository và hàng nghìn dòng log. Có vẻ do Stream API.”
+> "The order service occasionally returns HTTP 500. It failed on machine A; I attached the entire repository and thousands of log lines. Looks like the Stream API."
 
-Vấn đề: người đọc chưa biết **đầu vào chính xác**, **đường chạy gây lỗi**, **phiên bản JDK**, **điều kiện môi trường**, **thực tế quan sát**, **kết quả kỳ vọng** và **cách kiểm tra lỗi vẫn tồn tại khi bỏ bớt thành phần**.
+The problem: readers still do not know the **exact input**, **failing code path**, **JDK version**, **environment conditions**, **actual observation**, **expected outcome**, and **how to verify the bug remains after removing unrelated components**.
 
-Một MRE tốt trả lời được:
+A good MRE answers:
 
-1. **Minimal:** Còn **ít code, input và phụ thuộc nhất có thể**, nhưng vẫn tạo ra **cùng lỗi cần nghiên cứu**. “Tối thiểu” không chỉ là ít dòng: giữ mọi thứ **cần thiết để tái lập đúng vấn đề**.
-2. **Reproducible:** Có **các bước rõ ràng** để người khác chạy lại và nhận failure tương tự trong cùng điều kiện.
-3. **Complete:** Có đủ source, imports, dữ liệu test, version/dependencies và commands; không để người đọc đoán về class, database hoặc bí mật nội bộ.
-4. **Verifiable:** Đo được khác biệt **expected vs actual** và xác nhận **đúng kiểu lỗi/đường code**, không phải một exception khác do bỏ mất cấu hình khi rút gọn.
-5. **Safe to share:** Không chứa access tokens, mật khẩu, PII, production connection strings, dữ liệu khách hàng hoặc internal-only artifacts.
+1. **Minimal:** Contains as **little code, input, and dependencies as possible**, yet still reproduces the **exact same bug under study**. "Minimal" does not merely mean fewest lines: keep everything **required to reproduce the exact issue**.
+2. **Reproducible:** Provides **clear steps** so others can re-run and observe the same failure under identical conditions.
+3. **Complete:** Includes sufficient source, imports, test data, versions/dependencies, and commands; never forces readers to guess classes, databases, or internal secrets.
+4. **Verifiable:** Measures **expected vs. actual** and confirms the **exact error type/code path**, not a different exception caused by stripping needed setup.
+5. **Safe to share:** Contains no access tokens, passwords, PII, production connection strings, customer data, or internal-only artifacts.
 
-MRE là **phương tiện chẩn đoán**. Nó giúp tách nguyên nhân khỏi những noise của UI, HTTP gateway, database, logs và deployment. Nó không có nghĩa cần viết lại sản phẩm thành một app mới, và không phải mọi lỗi đều có thể tái lập chỉ với một file: đôi lúc điều kiện JVM/OS/thread scheduling/network thật **chính là phần bắt buộc của MRE**.
+An MRE is a **diagnostic instrument**. It strips away noise from UI, HTTP gateways, databases, logs, and deployments. It does not mean rewriting the product from scratch, nor can every bug be squeezed into a single file: sometimes real JVM/OS/thread-scheduling/network conditions **are an essential part of the MRE**.
 
-## 2. Từ một service lớn xuống một ví dụ Java: minh họa
+## 2. From a Large Service Down to One Java Example: Illustration
 
-Giả định một pipeline nhận dữ liệu:
+Assume a data pipeline:
 
 ~~~text
 HTTP POST /orders
@@ -42,7 +42,7 @@ response serialization
 HTTP 500
 ~~~
 
-Log gốc cho biết:
+The original log shows:
 
 ~~~text
 java.lang.IllegalStateException: Duplicate key SKU-7
@@ -50,97 +50,97 @@ java.lang.IllegalStateException: Duplicate key SKU-7
     at ...OrderService.calculate...
 ~~~
 
-Điều cần tìm không nhất thiết nằm ở HTTP, JSON parser, database hay token. Nếu stack trace và input cho thấy cùng `sku` xuất hiện hai lần, hãy đặt câu hỏi:
+The root cause does not necessarily live in HTTP, the JSON parser, the database, or tokens. If stack traces and inputs show the same `sku` appearing twice, ask:
 
-> “Lệnh `Collectors.toMap(Line::sku, Line::quantity)` trên hai bản ghi trùng key có tạo lại **chính IllegalStateException này** khi bỏ hoàn toàn HTTP/database không?”
+> "Does calling `Collectors.toMap(Line::sku, Line::quantity)` on two duplicate-key records reproduce **this exact `IllegalStateException`** when HTTP and the database are removed completely?"
 
-Nếu **có**, một ví dụ hai phần tử trong `List.of(...)` có thể là MRE tốt hơn một bộ dữ liệu vài nghìn đơn hàng. Nếu **không**, đừng khẳng định đã giải thích lỗi; có thể parser, normalization, concurrency hoặc ordering mới là điều kiện gây sự cố.
+If **yes**, a two-element example in `List.of(...)` is a far better MRE than a dataset of thousands of orders. If **no**, do not claim you have explained the bug; parsing, normalization, concurrency, or ordering may be the real trigger.
 
-**Nguyên tắc:** Giảm sự phức tạp **mỗi lần một yếu tố**, nhưng luôn chạy lại **failure predicate** sau mỗi bước. Bản rút gọn chỉ được chấp nhận nếu **vẫn có cùng lỗi**.
+**Rule:** Reduce complexity **one factor at a time**, always re-running the **failure predicate** after each step. Keep a reduction step only if **the exact same failure still occurs**.
 
-## 3. Định nghĩa failure predicate trước khi xóa code
+## 3. Define the Failure Predicate Before Deleting Code
 
-Trước khi cắt bớt, viết một **tiêu chí tái lập** rõ ràng. Ví dụ:
+Before trimming, write an explicit **reproduction criterion**. Example:
 
-| Thành phần | Giá trị cần giữ |
+| Component | Value to Preserve |
 | --- | --- |
-| Trigger | Hai dòng có cùng `sku="SKU-7"` |
-| API lỗi | `Collectors.toMap(Line::sku, Line::quantity)` loại **không có merge function** |
-| Thực tế | `IllegalStateException` khi collect |
-| Kỳ vọng nghiệp vụ | Tổng số lượng hai dòng phải là 3 nếu chính sách cho phép gộp |
-| Positive control | Một dòng `SKU-7` không gây exception |
-| Negative/regression | Sau khi dùng merge policy phù hợp, hai dòng không còn exception |
+| Trigger | Two lines sharing `sku="SKU-7"` |
+| Failing API | Two-argument `Collectors.toMap(Line::sku, Line::quantity)` **without a merge function** |
+| Actual | `IllegalStateException` during collection |
+| Business expectation | Total quantity across the two lines should be 3 if policy permits merging |
+| Positive control | One `SKU-7` line throws no exception |
+| Negative/regression | With an appropriate merge policy, two lines no longer throw |
 
-**Đừng chỉ dùng “process exit code khác 0” làm điều kiện duy nhất**. Một MRE thiếu thư viện có thể lỗi `NoClassDefFoundError`, hoặc parse thất bại có thể lỗi `NumberFormatException`, vẫn exit code khác 0 nhưng **không phải lỗi gốc**.
+**Never use "nonzero process exit code" as your sole criterion.** An MRE missing a library can fail with `NoClassDefFoundError`, or broken parsing can throw `NumberFormatException`—both exit nonzero, yet **neither is the original bug**.
 
-Failure signature có thể gồm:
+A failure signature can consist of:
 
-- Exception class và **root cause**; ví dụ `IllegalStateException`, `NullPointerException`, `ClassCastException`.
-- Phương thức/đường code liên quan, không nhất thiết **line number** (line numbers dễ thay đổi khi rút gọn).
-- Thông điệp exception **chỉ khi đó là hợp đồng ổn định**; nhiều thông điệp là implementation detail và đổi theo phiên bản.
-- Dữ liệu đầu vào hoặc trạng thái quan trọng, ví dụ duplicate key, timezone, locale, encoding.
-- Nếu là lỗi logic thay vì exception: một assertion **expected != actual**, ví dụ expected 2 nhưng actual 1.
-- Nếu là lỗi đồng thời: một **interleaving cụ thể** có thể dẫn đến trạng thái sai, không chỉ “chạy 1000 lần đôi khi fail”.
+- Exception class and **root cause**; e.g., `IllegalStateException`, `NullPointerException`, `ClassCastException`.
+- Relevant method/code path, not necessarily exact **line numbers** (line numbers shift during reduction).
+- Exception message **only when it is a stable contract**; many messages are implementation details and change across releases.
+- Crucial input data or state, e.g., duplicate keys, timezone, locale, encoding.
+- For logic bugs without exceptions: an **expected != actual** assertion, e.g., expected 2 but actual 1.
+- For concurrency bugs: a **specific interleaving** producing wrong state, not merely "runs 1,000 times and occasionally fails".
 
-**Failure predicate** càng cụ thể, thuật toán thu nhỏ input càng ít có nguy cơ giữ lại **lỗi khác tình cờ xuất hiện**.
+The sharper your **failure predicate**, the less likely minimization will accidentally latch onto **an unrelated failure**.
 
-## 4. Quy trình giảm lỗi có thể áp dụng cho Java backend
+## 4. A Reduction Workflow for Java Backends
 
-<escape>1.</escape> **Chụp hiện tượng:** ghi một failure cụ thể (stack trace, request class, input shape, module, timestamp, JVM flags, Java vendor/version). Không trích dữ liệu nhạy cảm vào bug report.
+<escape>1.</escape> **Capture the symptom:** record a concrete failure (stack trace, request shape, input structure, module, timestamp, JVM flags, Java vendor/version). Exclude sensitive data from bug reports.
 
-<escape>2.</escape> **Xác định đường tái lập:** chạy một command/test hiện tại tạo lỗi; lưu expected/actual và exit code. Nếu lỗi intermittent, đo tỉ lệ và điều kiện nó xảy ra trước khi sửa code.
+<escape>2.</escape> **Establish a baseline reproducer:** run an existing command or test that reproduces the failure; save expected/actual and exit code. If intermittent, measure failure rate and conditions before editing code.
 
-<escape>3.</escape> **Khóa biến môi trường quan trọng:** chọn JDK, locale, timezone, charset, seed random, thread count, payload order, dependency versions. Chỉ khóa những yếu tố **được nghi ngờ**, không giả định mọi máy đều giống nhau.
+<escape>3.</escape> **Pin key environmental variables:** JDK, locale, timezone, charset, random seed, thread count, payload order, dependency versions. Pin **suspected** factors without assuming every machine matches yours.
 
-<escape>4.</escape> **Cô lập điểm lỗi:** gọi trực tiếp method liên quan thay vì chạy toàn HTTP server, scheduler hoặc database nếu chúng **không cần thiết để giữ lỗi**.
+<escape>4.</escape> **Isolate the failing entry point:** call the relevant method directly rather than booting the whole HTTP server, scheduler, or database if they are **not needed to preserve the bug**.
 
-<escape>5.</escape> **Thay phụ thuộc không liên quan:** thay repository bằng `List.of(...)`, thay network response bằng byte array/fixture, thay clock bằng input cố định, thay nguồn random bằng seed rõ ràng — **nhưng phải chạy lại lỗi** sau mỗi thay thế.
+<escape>5.</escape> **Replace unrelated dependencies:** swap a repository for `List.of(...)`, network responses for byte arrays/fixtures, clocks for fixed inputs, and randomness for explicit seeds—**re-running the failure check** after each replacement.
 
-<escape>6.</escape> **Giảm dữ liệu trước:** thử bỏ batch/record/field/property. Với bài duplicate key, giữ **hai dòng trùng key**; một dòng là positive control.
+<escape>6.</escape> **Reduce data first:** try dropping batches, records, fields, or properties. For duplicate keys, keep **two matching-key rows**; keep one row as a positive control.
 
-<escape>7.</escape> **Giảm code:** xóa logging, framework wiring, phương thức không liên quan, class trung gian, annotation và dependencies không cần. Tránh xóa chính logic, synchronization hoặc state gây lỗi.
+<escape>7.</escape> **Reduce code:** remove logging, framework wiring, unrelated methods, wrapper classes, annotations, and unused dependencies. Avoid removing the logic, synchronization, or state causing the bug.
 
-<escape>8.</escape> **Xác minh lại failure signature:** cùng exception/root cause hoặc cùng violation. Nếu symptom khác, hoàn tác bước vừa giảm hoặc tìm yếu tố bị mất.
+<escape>8.</escape> **Re-verify the failure signature:** same exception/root cause or same invariant violation. If the symptom changes, undo the last step or restore the missing factor.
 
-<escape>9.</escape> **Thêm control và kiểm thử hồi quy:** trường hợp không lỗi phải pass; trường hợp tối thiểu phải fail trước fix và pass sau fix. Không sửa code khi chưa chứng minh MRE giữ được lỗi gốc.
+<escape>9.</escape> **Add controls and regression tests:** the valid case must pass; the minimal failing case must fail before the fix and pass after. Never apply a fix before proving the MRE preserves the original bug.
 
-<escape>10.</escape> **Đóng gói để người khác chạy:** tên file, Java version, lệnh compile/run, output chính, input, expected/actual, platform constraints và chính xác phần nào đã được loại khỏi hệ thống gốc.
+<escape>10.</escape> **Package for others to run:** file names, Java version, compile/run commands, key output, inputs, expected/actual, platform constraints, and exactly what was stripped from the original system.
 
-### Sơ đồ quyết định ngắn
+### Short Decision Diagram
 
 ~~~text
-Bắt đầu với lỗi đã quan sát
+Start with an observed failure
           |
           v
-     Định nghĩa failure predicate
+  Define the failure predicate
           |
           v
-     Bỏ một thành phần / giảm input
+  Remove one component / shrink input
           |
           v
-     Chạy lại đúng failure predicate
+  Re-run the exact failure predicate
           |
      +----+-----------------+
      |                      |
-  Còn đúng lỗi?           Mất/đổi lỗi?
+Same failure?         Lost / changed?
      |                      |
-    Có                    Không
+    Yes                     No
      |                      |
- Giữ bước giảm        Khôi phục phần cần thiết
+ Keep reduction       Restore needed piece
      |                      |
-     +----> Tiếp tục đến khi không giảm thêm hữu ích
+     +----> Repeat until no useful reduction remains
                          |
                          v
-       MRE + control + môi trường + lệnh + output
+       MRE + control + environment + commands + output
 ~~~
 
-**Không biến việc minimization thành quá trình “xóa theo trực giác” mà không có test.** Một bước xóa nhỏ có thể thay thứ tự xử lý, giải phóng một lock, loại bỏ dữ liệu trùng, hoặc khiến JIT/compiler tối ưu khác; các thay đổi này có thể làm lỗi biến mất.
+**Do not turn minimization into "gut-feel deletion" without tests.** A tiny deletion can alter processing order, drop a lock, remove duplicate data, or change JIT optimizations, making the bug vanish.
 
-## 5. Ví dụ chạy độc lập thứ nhất: Collectors.toMap gặp duplicate key
+## 5. First Standalone Example: `Collectors.toMap` Hitting a Duplicate Key
 
-Đây là lỗi thuần dữ liệu, **tái lập deterministic**, không cần database, mạng, thread hay random.
+This is a pure data-driven bug—**deterministically reproducible** without databases, networking, threads, or randomness.
 
-Tạo file **DuplicateKeyRepro.java**:
+Create **`DuplicateKeyRepro.java`**:
 
 ~~~java
 import java.util.List;
@@ -167,56 +167,56 @@ public class DuplicateKeyRepro {
 }
 ~~~
 
-**Biên dịch Java 17+:**
+**Compile on Java 17+:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 DuplicateKeyRepro.java
 ~~~
 
-**Positive control — một dòng:**
+**Positive control — one line:**
 
 ~~~bash
 java DuplicateKeyRepro good
 ~~~
 
-Stdout đã chạy thực tế:
+Actual observed stdout:
 
 ~~~text
 entries=1
 SKU-7=1
 ~~~
 
-**Negative/failing case — hai dòng trùng key:**
+**Negative/failing case — two duplicate-key lines:**
 
 ~~~bash
 java DuplicateKeyRepro bad
 ~~~
 
-Kết quả đã kiểm chứng:
+Verified result:
 
-- Process kết thúc với **exit code 1** trên JVM thử nghiệm.
-- Lỗi gốc là **`java.lang.IllegalStateException`**.
-- Dòng thông điệp cốt lõi trong stack trace:
+- Process exits with **exit code 1** on the tested JVM.
+- Root error is **`java.lang.IllegalStateException`**.
+- Core message line in the stack trace:
 
 ~~~text
 Exception in thread "main" java.lang.IllegalStateException: Duplicate key SKU-7 (attempted merging values 1 and 2)
 ~~~
 
-**Không sao chép nguyên stack frame/line numbers của một bản compile khác để so tuyệt đối.** Số dòng nguồn, JDK implementation và wrapper của shell có thể khác, nhưng **contract `Collectors.toMap(keyMapper,valueMapper)` ném IllegalStateException với duplicate keys** còn áp dụng trong JDK hiện đại. Trên PowerShell, ngoại lệ có thể có thêm tiền tố dạng `java.exe :` của shell khi redirect stderr; đó **không phải** message do `Collectors` tạo.
+**Do not copy exact stack frames/line numbers from another compile for brittle exact-string comparisons.** Line numbers, JDK internals, and shell wrappers can differ, yet the **contract that `Collectors.toMap(keyMapper, valueMapper)` throws `IllegalStateException` on duplicate keys** remains true in modern JDKs. In PowerShell, stderr redirection may prepend `java.exe :`; that prefix is **not** generated by `Collectors`.
 
-### Tại sao chỉ hai bản ghi vẫn giữ nguyên bug?
+### Why Do Just Two Records Preserve the Bug?
 
-- Mapped key của hai records đều là `"SKU-7"`.
-- `Collectors.toMap` overload hai tham số **không quy định merge function**; nếu keys bằng nhau theo `Object.equals`, collector ném `IllegalStateException`.
-- Việc có 2.000 đơn hàng trong database không quan trọng **nếu** chỉ cần 2 phần tử cùng key để gây lỗi.
-- Nếu 1 record, không có collision → pass.
-- Nếu 2 records khác key, collector cũng không gặp duplicate key → pass.
+- Both records map to the key `"SKU-7"`.
+- The two-argument `Collectors.toMap` overload **specifies no merge function**; when keys match per `Object.equals`, the collector throws `IllegalStateException`.
+- Having 2,000 orders in a database does not matter **when** only 2 duplicate-key elements trigger the failure.
+- With 1 record, there is no collision → passes.
+- With 2 records having distinct keys, the collector sees no duplicate key → passes.
 
-**Điểm đặc biệt:** Đây không phải lỗi do `HashMap` “không cho duplicate” theo nghĩa chung. Map có **một giá trị cho mỗi key**; chính overload `Collectors.toMap` đã chọn **throwing merge behavior** khi gặp key trùng. Có những overload `toMap` cho phép truyền merge function để xử lý va chạm có chủ đích.
+**Key distinction:** This is not a general claim that `HashMap` "forbids duplicates." A `Map` holds **one value per key**; it is specifically that overload of `Collectors.toMap` that chooses **throwing merge behavior** on collision. Other `toMap` overloads accept a merge function to handle collisions explicitly.
 
-## 6. Kiểm tra bản sửa mà không che giấu lỗi gốc
+## 6. Verifying a Fix Without Masking the Original Bug
 
-Nếu nghiệp vụ thực sự muốn **gộp số lượng** các dòng cùng `sku`, sử dụng merge function. Tạo file **DuplicateKeyFixed.java**:
+If the business requirement is genuinely to **sum quantities** across rows sharing `sku`, supply a merge function. Create **`DuplicateKeyFixed.java`**:
 
 ~~~java
 import java.util.List;
@@ -245,71 +245,71 @@ public class DuplicateKeyFixed {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 DuplicateKeyFixed.java
 java DuplicateKeyFixed
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 entries=1
 SKU-7=3
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `Integer::sum` là **merge function theo policy ví dụ**; khi cùng key, cộng 1 và 2.
-- `TreeMap::new` xác định kiểu Map để thứ tự khi duyệt keys được sắp xếp theo comparator mặc định. Nó không bắt buộc để sửa duplicate key; được đưa vào để cho thấy việc chọn Map type là một quyết định riêng.
-- Bản sửa chỉ đúng nếu hợp đồng nghiệp vụ **cho phép cộng số lượng**. Nếu duplicate key biểu thị dữ liệu sai, cách sửa thích hợp có thể là **validate và trả lỗi nghiệp vụ**, không được âm thầm gộp.
-- Positive control và failing MRE cũ phải được giữ làm **regression test**. Không xóa test chỉ vì code đã sửa.
+- `Integer::sum` is an **example policy merge function**; on duplicate keys, it adds 1 and 2.
+- `TreeMap::new` selects a `Map` implementation so keys iterate in natural sorted order. It is not required to fix duplicate keys; it shows that choosing a `Map` type is an orthogonal decision.
+- This fix is right only if the business contract **permits summing quantities**. If duplicate keys indicate invalid data, the proper fix may be **validating and returning a domain error**, never silently merging.
+- Both the positive control and the old failing MRE should be retained as **regression tests**. Never delete a test just because the code was fixed.
 
-**Trình tự an toàn:** trước fix → reproducer đỏ vì **đúng lỗi** → sửa nguyên nhân → reproducer xanh cho policy mới → chạy regression test rộng hơn. Nếu bỏ qua bước kiểm chứng trước fix, bạn có thể “sửa” một hiện tượng tình cờ không liên quan.
+**Safe sequence:** before fix → reproducer fails with **exact target error** → fix root cause → reproducer passes under the new policy → run broader regression suite. Skipping pre-fix verification risks "fixing" an unrelated symptom by coincidence.
 
-## 7. Tối thiểu không phải tối giản sai ngữ nghĩa
+## 7. Minimal Does Not Mean Semantically Oversimplified
 
-Có ba mức giảm:
+There are three levels of reduction:
 
-| Mức | Ví dụ | Đánh giá |
+| Level | Example | Assessment |
 | --- | --- | --- |
-| **Quá lớn** | HTTP server + database + JSON + vài nghìn rows + security filters | Có thể tái lập, nhưng nhiều noise, khó bàn giao |
-| **Đúng MRE** | `List.of(Line("SKU-7",1), Line("SKU-7",2))` → `Collectors.toMap` | Giữ điều kiện gây lỗi, đủ để chứng minh |
-| **Quá nhỏ** | Chỉ `throw new IllegalStateException("Duplicate key")` | Sai: tái tạo **message** chứ không tái tạo bug của collector |
+| **Too big** | HTTP server + database + JSON + thousands of rows + security filters | Reproducible, yet noisy and hard to hand off |
+| **Proper MRE** | `List.of(Line("SKU-7", 1), Line("SKU-7", 2))` → `Collectors.toMap` | Preserves trigger condition, sufficient to prove |
+| **Too small** | Just `throw new IllegalStateException("Duplicate key")` | Wrong: mimics the **message** instead of the collector bug |
 
-Thêm một ví dụ **rút gọn sai**:
+Another **wrong reduction** example:
 
 ~~~java
-// Sai mục đích: tự tạo exception giống lỗi thay vì giữ nguyên hành vi cần nghiên cứu.
+// Wrong goal: throwing an exception resembling the error instead of preserving behavior.
 throw new IllegalStateException("Duplicate key SKU-7");
 ~~~
 
-Đoạn này có thể tạo stack trace, nhưng **không còn dùng `Collectors.toMap`, không có duplicate-key mapping**. Nó không chứng minh lỗi gốc và không thể kiểm tra bản sửa merge policy.
+This produces a stack trace, yet **no longer uses `Collectors.toMap` or duplicate-key mapping**. It neither proves the original bug nor validates a merge-policy fix.
 
-**MRE không nhất thiết chỉ có 5 dòng.** Nếu bug cần 2 threads, JVM argument, một entrypoint, một fixture file hoặc một dependency version cụ thể, giữ chúng lại là đúng. Mục tiêu là **phần nhỏ nhất vẫn mang cùng quan hệ nhân quả**, không phải số dòng ngắn nhất bằng mọi giá.
+**An MRE does not have to be 5 lines long.** If a bug requires 2 threads, a JVM flag, an entry point, a fixture file, or a specific dependency version, keeping them is correct. The goal is the **smallest artifact preserving the causal chain**, not shortest line count at any cost.
 
-## 8. Input minimization: giảm phần tử một cách có kiểm soát
+## 8. Input Minimization: Controlled Element Reduction
 
-Một trường hợp dữ liệu lớn có thể có hàng nghìn records. Cách đơn giản:
+A large failing dataset may hold thousands of records. A simple strategy:
 
-1. Xác định hàm `sameFailure(input)` trả true chỉ khi lỗi cần tìm còn xảy ra.
-2. Xóa một record, chạy lại predicate.
-3. Nếu vẫn true, **giữ bản đã xóa**.
-4. Nếu false, **khôi phục record**.
-5. Lặp tới khi không thể xóa **một** record nào nữa mà vẫn giữ lỗi.
+1. Define `sameFailure(input)` returning `true` only when the target bug still occurs.
+2. Delete one record and re-run the predicate.
+3. If still `true`, **keep the deletion**.
+4. If `false`, **restore the record**.
+5. Repeat until **no single record** can be deleted while keeping the failure.
 
-Đây là **greedy single-element deletion**. Kết quả được gọi là **1-minimal** theo phép xóa một đơn vị: bỏ bất kỳ một phần tử nào trong kết quả cuối cũng mất lỗi. **1-minimal không có nghĩa global minimum**, vì đôi khi phải xóa **nhiều phần tử cùng lúc** để đến một trường hợp ngắn hơn.
+This is **greedy single-element deletion**. The result is **1-minimal** under single-element removal: removing any single element from the final list loses the failure. **1-minimal does not guarantee a global minimum**, because sometimes **multiple elements must be deleted together** to reach an even smaller failing case.
 
-### Failure predicate phải đủ chính xác
+### The Failure Predicate Must Be Tight Enough
 
-Trong bản demo sau, chỉ có **một thao tác trong test có thể ném IllegalStateException từ duplicate key**, nên bắt đúng class đó phù hợp để minh họa thuật toán. Trong dự án thật, **không bắt `Throwable` rồi trả true cho mọi lỗi**: khi xóa dữ liệu, một `NullPointerException` mới có thể xuất hiện do fixture hỏng, và thuật toán minimizer nhầm rằng vẫn giữ “cùng lỗi”.
+In the demo below, only **one operation can throw `IllegalStateException` from a duplicate key**, so catching that class suits illustrating the algorithm. In real projects, **never catch `Throwable` and return `true` for any error**: deleting data can cause a brand-new `NullPointerException` from a broken fixture, tricking the minimizer into thinking it preserved "the same bug".
 
-Hãy quan sát **root cause, top application frame và đặc điểm trigger**, đồng thời không phụ thuộc line number hoặc wording không ổn định của exception message.
+Inspect the **root cause, top application frame, and trigger signature**, while avoiding brittle dependence on line numbers or unstable exception message wording.
 
-## 9. Chương trình chạy độc lập thứ hai: tự rút gọn input về 2 record
+## 9. Second Standalone Program: Automatically Minimizing Input to 2 Records
 
-Tạo file **InputMinimizer.java**:
+Create **`InputMinimizer.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -379,14 +379,14 @@ public class InputMinimizer {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 InputMinimizer.java
 java InputMinimizer
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 initialSize=6
@@ -398,53 +398,53 @@ SKU-7:1
 SKU-7:2
 ~~~
 
-### Vì sao kết quả là 2?
+### Why Is the Result Size 2?
 
-Bốn records `noise-*` không gây duplicate key, nên mỗi bản đều **có thể bỏ** mà lỗi vẫn xảy ra. Hai records `SKU-7` là điều kiện tối thiểu của lỗi được xét: chỉ giữ một trong hai thì không còn duplicate key.
+The four `noise-*` records cause no duplicate key, so each can be **deleted** while the failure persists. The two `SKU-7` records are the minimal condition for this bug: keeping only one eliminates the duplicate key.
 
-**Cần hiểu giới hạn của thuật toán:**
+**Understand the algorithm's limits:**
 
-- Nó chỉ thử **xóa một record**, chưa thử **rút gọn từng field** hoặc **giá trị chuỗi/number**.
-- Nó không tối ưu về số lần gọi test trên tập dữ liệu rất lớn; với dữ liệu lớn, dùng **delta debugging (ddmin)** chia thành chunks và test các subsets/complements để giảm số lần chạy.
-- Với input có thứ tự quan trọng, một thao tác “remove” phải **giữ thứ tự các phần tử còn lại**, như `ArrayList.remove(i)`. Không tự sort input rồi tuyên bố vẫn cùng bug.
-- Nếu predicate chậm hoặc có side effects, nên **isolate mỗi test run** và cleanup trạng thái; tránh test thứ n ảnh hưởng test thứ n+1.
-- Nếu predicate chỉ kiểm tra mọi exception là “fail”, có thể dẫn tới **false minimization**: một input rất ngắn gây lỗi mới chứ không phải lỗi cần tìm.
-- `oneMinimal=true` chỉ chứng minh **không xóa thêm được một record** trong kết quả, không chứng minh không tồn tại một input 1-record hoặc 2-record khác gây một loại lỗi khác.
+- It tries only **deleting one record**, not **shrinking individual fields** or **string/number values**.
+- It is not optimal in test-invocation count on very large inputs; for big inputs, use **delta debugging (`ddmin`)** to split into chunks and test subsets/complements for fewer runs.
+- For order-sensitive inputs, removal must **preserve the relative order of remaining elements**, as `ArrayList.remove(i)` does. Never sort the input and claim it is the same bug.
+- If the predicate is slow or stateful, **isolate every test run** and clean up state so run $n$ does not taint run $n+1$.
+- If the predicate treats any exception as "fail", it can produce **false minimization**: a tiny malformed input triggering an unrelated failure.
+- `oneMinimal=true` proves only that **no single record can be removed** from the result; it does not prove no other 1- or 2-record input triggers a different error.
 
-## 10. Delta debugging với test nhiều lần: làm sao biết đang giảm đúng?
+## 10. Delta Debugging with Repeated Runs: How Do You Know Reduction Is Valid?
 
-Ý tưởng **ddmin**: chia input thành nhiều phần, thử **mỗi phần hoặc phần bù**, chỉ giữ giảm kích thước khi **cùng failure predicate** còn true. Tăng/giảm granularity khi không thể loại bỏ chunks hiện tại.
+Idea behind **`ddmin`**: partition input into chunks, test **each chunk or its complement**, and keep shrinking only when **the exact failure predicate** remains true. Increase or decrease granularity when current chunks cannot be removed.
 
-Ví dụ trước khi giảm:
+Example reduction trace:
 
 ~~~text
 [A, B, C, D, E, F, G, H]
           |
-          | test [A,B,C,D] và [E,F,G,H], rồi complements
+          | test [A,B,C,D] and [E,F,G,H], then complements
           v
-[A,B,D,H]       (nếu vẫn đúng failure)
+[A,B,D,H]       (if same failure still holds)
           |
-          | tiếp tục test chunks nhỏ hơn
+          | continue testing smaller chunks
           v
-[B,H]           (nếu đây là hai điều kiện cần)
+[B,H]           (if these are the two required conditions)
 ~~~
 
-**Đây là sơ đồ thuật toán minh họa**, không phải output của `InputMinimizer` ở mục 9. Với dữ liệu thật, input chunks có thể chứa dependencies; loại bỏ một chunk phải **giữ input hợp lệ và giữ cùng môi trường**.
+**This is an illustrative algorithm diagram**, not output from Section 9's `InputMinimizer`. On real data, chunks may carry internal dependencies; dropping a chunk must **keep the input valid and the environment identical**.
 
-### Tiêu chí dừng hữu ích
+### Useful Stopping Criteria
 
-- Với records: không bỏ thêm record nào mà vẫn giữ lỗi (1-minimal).
-- Với chuỗi: không bỏ thêm substring/character cần thiết, nhưng phải **không phá encode/grammar** nếu bug yêu cầu dữ liệu hợp lệ.
-- Với AST/JSON: không bỏ thêm field/node/predicate hợp lệ mà vẫn giữ lỗi.
-- Với concurrency: không thể bỏ một thread/op/synchronization primitive bắt buộc mà vẫn thấy cùng interleaving gây lỗi.
-- Với dependencies: không bỏ thêm library/module nào khỏi classpath mà vẫn có đúng failure.
-- Với môi trường: xác định option/JDK behavior **gây sự khác biệt**, không làm mọi thành phần đổi cùng lúc.
+- For records: no further record can be dropped without losing the failure (1-minimal).
+- For strings: no further substring/character can be dropped, while **not breaking encoding/grammar** if the bug requires valid syntax.
+- For AST/JSON: no valid field/node/predicate can be dropped while preserving the failure.
+- For concurrency: no required thread, operation, or synchronization primitive can be dropped while preserving the failing interleaving.
+- For dependencies: no library/module can be removed from the classpath while preserving the exact failure.
+- For environment: pin down the option/JDK behavior **making the difference**, without changing multiple variables at once.
 
-**Không phải bài nào cũng nên tối thiểu hóa tự động**: nếu thời gian startup test đắt đỏ, có side effects lên dữ liệu thật, hoặc số trạng thái rất lớn, bắt đầu bằng thủ công và một predicate rõ ràng; chỉ chạy giảm dữ liệu trên **fixtures test/sandbox** đã cô lập.
+**Not every problem suits automated minimization**: if startup is costly, tests have real-world side effects, or state space is huge, start manually with a crisp predicate and run automated reduction strictly on isolated **test fixtures/sandboxes**.
 
-## 11. Lỗi đồng thời: “thỉnh thoảng lỗi” cần một lịch thực thi có kiểm soát
+## 11. Concurrency Bugs: "Fails Occasionally" Needs a Controlled Execution Schedule
 
-Một bug đọc–sửa–ghi có thể rất hiếm khi chỉ chạy bình thường:
+A read–modify–write race can fail very rarely during normal runs:
 
 ~~~java
 int snapshot = counter.value;  // read
@@ -452,27 +452,27 @@ int updated = snapshot + 1;    // calculate
 counter.value = updated;       // write
 ~~~
 
-Hai threads cùng thực hiện ba bước trên **không tạo thành một increment nguyên tử**. Ngay cả nếu `value` là `volatile`, chỉ có visibility/ordering tương ứng; thao tác **read-modify-write** vẫn không được atomic hóa thành một khối.
+Two threads executing those three steps **do not form an atomic increment**. Even if `value` is `volatile`, that provides only visibility/ordering; the **read–modify–write** sequence is still non-atomic.
 
-Lịch gây lost update:
+Lost-update schedule:
 
 ~~~text
-Ban đầu: counter.value = 0
+Initially: counter.value = 0
 
 Thread A: read value -> 0
 Thread B: read value -> 0
 Thread A: write 0 + 1 -> 1
 Thread B: write 0 + 1 -> 1
 
-Kỳ vọng hai increments: 2
-Thực tế:              1
+Expected after two increments: 2
+Actual:                        1
 ~~~
 
-Một cách kiểm thử tệ là thêm `Thread.sleep(100)` rồi hy vọng hai threads đủ gần nhau. **Sleep không cam kết thread nào đã chạy tới đúng điểm**; CI nhanh/chậm có thể tạo kết quả khác. Hãy dùng **CyclicBarrier, CountDownLatch, Phaser hoặc hook test** để buộc interleaving quan trọng xảy ra.
+A poor testing technique is adding `Thread.sleep(100)` hoping both threads align. **`sleep` never guarantees threads reach the exact point together**; fast or slow CI runners behave differently. Use **`CyclicBarrier`, `CountDownLatch`, `Phaser`, or test hooks** to force the critical interleaving.
 
-## 12. Chương trình chạy độc lập thứ ba: tái lập lost update bằng CyclicBarrier
+## 12. Third Standalone Program: Reproducing Lost Update with `CyclicBarrier`
 
-Tạo file **LostUpdateRepro.java**:
+Create **`LostUpdateRepro.java`**:
 
 ~~~java
 import java.util.concurrent.CyclicBarrier;
@@ -526,14 +526,14 @@ public class LostUpdateRepro {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 LostUpdateRepro.java
 java LostUpdateRepro
 ~~~
 
-Stdout đã được xác minh:
+Verified stdout:
 
 ~~~text
 expected=2
@@ -542,48 +542,48 @@ lostUpdateReproduced=true
 fixedActual=2
 ~~~
 
-### Vì sao lịch này deterministic?
+### Why Is This Schedule Deterministic?
 
-1. `Thread A` và `Thread B` mỗi người **đọc `broken.value` trước `afterRead.await(...)`**.
-2. `CyclicBarrier(2)` chỉ cho phép cả hai rời barrier **sau khi cả hai đã đến**, nên cả hai đã lấy snapshot **0** trước khi một trong hai ghi kết quả.
-3. Sau barrier, mỗi thread ghi **`snapshot+1`**, tức **1**, dù ai chạy trước.
-4. `join()` giúp main thread chờ cả hai hoàn thành trước khi đọc/in kết quả.
-5. `AtomicInteger.incrementAndGet()` cung cấp **atomic increment**, nên bản sửa in **2**.
+1. `Thread A` and `Thread B` each **read `broken.value` before `afterRead.await(...)`**.
+2. `CyclicBarrier(2)` releases both threads **only after both arrive**, so both have captured snapshot **0** before either writes.
+3. After the barrier, each thread writes **`snapshot + 1`**, which is **1**, regardless of which runs first.
+4. `join()` waits for both threads to finish before reading and printing the result.
+5. `AtomicInteger.incrementAndGet()` provides an **atomic increment**, so the fixed version prints **2**.
 
-Đây là **MRE đã ép một interleaving cụ thể**, không phải bằng chứng rằng mọi lịch thực thi của code gốc đều cho kết quả 1. Mục đích là chứng minh **có một lịch hợp lệ làm thất thoát increment**. Nếu lỗi production có thêm điều kiện, phải bảo đảm harness không loại bỏ nguyên nhân thật.
+This is an **MRE forcing a specific interleaving**, not a claim that every schedule of the original code outputs 1. Its purpose is proving **a valid schedule exists that loses an increment**. If the production bug involves extra conditions, ensure the harness does not strip out the real cause.
 
-**Một chi tiết an toàn trong demo:** `await(5, TimeUnit.SECONDS)` tránh đợi vô hạn nếu một thread không tới barrier. Timeout/barrier bị hỏng ném exception và kết quả không được xem là pass. Trong CI thật, cần thu exceptions từ worker threads để báo đúng nguyên nhân thay vì chỉ dựa vào stdout. Cũng nên giới hạn `join`/timeout cả test khi không tin scheduler.
+**Safety detail in the demo:** `await(5, TimeUnit.SECONDS)` prevents hanging forever if one thread fails to reach the barrier. Timeouts or broken barriers throw exceptions so the run is not falsely counted as passing. In real CI, capture exceptions from worker threads to report root causes rather than checking stdout alone, and bound `join` timeouts too.
 
-### Đừng dùng “thêm volatile” như sửa lỗi nguyên tử
+### Do Not Treat "Adding `volatile`" as an Atomicity Fix
 
-`volatile` giúp visibility/ordering, **không** biến ba thao tác `read + add + write` thành atomic. Với counter, `AtomicInteger` hoặc critical section `synchronized`/`Lock` đúng cách thường phù hợp hơn. Việc dùng `CyclicBarrier` trong reproducer là **công cụ ép lịch test**, không phải fix nghiệp vụ.
+`volatile` provides visibility/ordering, **not** atomicity for `read + add + write`. For counters, `AtomicInteger` or a proper `synchronized`/`Lock` critical section is appropriate. Using `CyclicBarrier` in the reproducer is a **test-scheduling harness tool**, not a production business fix.
 
-## 13. Một lỗi chỉ xuất hiện trên một máy: hãy làm môi trường trở thành input
+## 13. Machine-Specific Bugs: Make the Environment an Explicit Input
 
-Không phải mọi lỗi đều thu nhỏ được chỉ bằng `List.of(...)`. Nhiều lỗi phụ thuộc **environmental inputs** mà code không nêu rõ:
+Not every bug shrinks to `List.of(...)`. Many depend on **environmental inputs** unstated in code:
 
-| Biến môi trường | Triệu chứng thường thấy | Cách khóa khi tái lập |
+| Environmental Factor | Common Symptom | How to Pin When Reproducing |
 | --- | --- | --- |
-| **JDK version/vendor** | API khác, behavior provider/JIT/GC khác | Ghi `java -version`, `javac -version` và runtime flags |
-| **Locale** | Lowercasing/sorting/formatting khác | `Locale.ROOT` cho machine keys hoặc truyền `Locale` rõ |
-| **Timezone** | Ngày/giờ serialize hoặc parse khác | Truyền `ZoneId`/`Clock`, ghi zone khi test |
-| **Charset** | Bytes khác, ký tự mojibake | `StandardCharsets.UTF_8`, `javac -encoding UTF-8` |
-| **File separator/case sensitivity** | Đường dẫn hoạt động trên OS này nhưng fail OS kia | Dùng `Path`/`Files`, kiểm thử filesystem thật khi cần |
-| **Classpath/module path** | `NoClassDefFoundError`, `ServiceLoader` khác | Khóa dependencies, build command và module names |
-| **Order of records/hash iteration** | Kết quả không ổn định hoặc phụ thuộc order | Đưa input order cố định; không giả định `HashMap` iteration order |
-| **Random seed** | Lỗi hiếm không quay lại | Seed rõ ràng trong test; ghi seed của lần fail |
-| **Thread scheduling** | Lost update, races, deadlocks | Barrier/latch/harness tái tạo interleaving |
-| **Network/database** | Timeout, transaction isolation, collation | Fake deterministic khi thay thế được; giữ service/container nếu nó là nguyên nhân |
-| **Heap/GC/JIT flags** | Lỗi chỉ xảy ra khi tối ưu/pressure | Ghi flags thật, thay từng tham số theo test |
-| **State/cache** | Chỉ fail sau chuỗi requests | Giữ sequence tối thiểu, reset state giữa runs |
+| **JDK version/vendor** | Different APIs, provider behavior, JIT/GC | Record `java -version`, `javac -version`, and runtime flags |
+| **Locale** | Different lowercasing, sorting, formatting | `Locale.ROOT` for machine keys or pass `Locale` explicitly |
+| **Timezone** | Different date/time serialization or parsing | Pass `ZoneId`/`Clock`, record zone in tests |
+| **Charset** | Different bytes, mojibake text | `StandardCharsets.UTF_8`, `javac -encoding UTF-8` |
+| **File separator / case sensitivity** | Path works on one OS, fails on another | Use `Path`/`Files`, test real filesystems when needed |
+| **Classpath / module path** | `NoClassDefFoundError`, different `ServiceLoader` | Pin dependencies, build commands, and module names |
+| **Record / hash iteration order** | Unstable or order-dependent output | Fix input order; never assume `HashMap` iteration order |
+| **Random seed** | Rare bug does not recur | Use explicit seed in tests; log failing seed |
+| **Thread scheduling** | Lost updates, races, deadlocks | Barrier/latch/harness reproducing interleaving |
+| **Network / database** | Timeouts, transaction isolation, collation | Deterministic fakes when valid; keep service/container if causal |
+| **Heap / GC / JIT flags** | Fails only under optimization or pressure | Record real flags; test toggling one parameter at a time |
+| **State / cache** | Fails only after a request sequence | Keep minimal sequence; reset state between runs |
 
-**Tránh hứa tính tái lập tuyệt đối:** Phải ghi rõ phạm vi tái lập, ví dụ “reproduces trên JDK 17/21 với locale `tr-TR`”, hoặc “cần PostgreSQL collation X”. Nếu environment là nguyên nhân, xóa nó để thành one-file Java thuần có thể làm **mất chính lỗi cần chẩn đoán**.
+**Avoid promising universal reproducibility:** state the exact scope, e.g., "reproduces on JDK 17/21 with locale `tr-TR`", or "requires PostgreSQL collation X". When the environment is causal, forcing it into a single pure Java file can **destroy the very bug under diagnosis**.
 
-## 14. Chương trình chạy độc lập thứ tư: lỗi do default Locale
+## 14. Fourth Standalone Program: Bug Caused by Default `Locale`
 
-Ví dụ nhiều sản phẩm dùng chuỗi như `"TITLE"` để tạo machine keys. `String.toLowerCase()` không tham số sử dụng **default Locale**; kết quả với chữ `I` trong tiếng Thổ Nhĩ Kỳ có thể khác en-US.
+Many products use strings like `"TITLE"` to build machine keys. Zero-arg `String.toLowerCase()` uses the **default `Locale`**; the result for capital `I` in Turkish differs from en-US.
 
-Tạo file **LocaleRepro.java**:
+Create **`LocaleRepro.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -606,7 +606,7 @@ public class LocaleRepro {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 LocaleRepro.java
@@ -618,7 +618,7 @@ javac --release 17 -encoding UTF-8 LocaleRepro.java
 java '-Duser.language=en' '-Duser.country=US' LocaleRepro
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 defaultLocale=en-US
@@ -633,7 +633,7 @@ rootEqualsTitle=true
 java '-Duser.language=tr' '-Duser.country=TR' LocaleRepro
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 defaultLocale=tr-TR
@@ -642,93 +642,93 @@ containsDotlessI=true
 rootEqualsTitle=true
 ~~~
 
-### Đây có phải lỗi Java không?
+### Is This a Java Bug?
 
-**Không.** Đây là hành vi **đúng hợp đồng locale-sensitive lowercasing**. Lỗi nằm ở ứng dụng nếu nó **dùng output phụ thuộc default locale cho một machine key được yêu cầu bất biến**.
+**No.** This is **correct locale-sensitive lowercasing per contract**. The bug is in an application that **uses default-locale-dependent output for an invariant machine key**.
 
-**Bản sửa theo hợp đồng ứng dụng:** Nếu identifier/canonical key cần independent với locale người dùng, sử dụng `toLowerCase(Locale.ROOT)`. Nếu đây là text hiển thị theo ngôn ngữ tự nhiên, có thể **cần** locale cụ thể của người dùng; không dùng `Locale.ROOT` vô điều kiện cho mọi quy tắc ngôn ngữ.
+**Fix per application contract:** If an identifier or canonical key must be locale-independent, use `toLowerCase(Locale.ROOT)`. For natural-language display text, a user-specific locale may be **desired**; do not apply `Locale.ROOT` blindly to all human-language rules.
 
-**Bài học về rút gọn:** Từ một bug “chỉ máy ở quốc gia X bị lỗi”, giữ lại **chuỗi input, default Locale và phép biến đổi**, bỏ database/HTTP/scheduler. Sau đó chạy hai môi trường đối chứng. Chỉ kết luận về nguyên nhân khi thay một yếu tố **Locale** làm kết quả đổi và MRE giữ đúng phenomenon.
+**Reduction lesson:** From a bug reported as "only fails on servers in country X", retain **the input string, default `Locale`, and transformation**, stripping database/HTTP/schedulers. Then run two contrasting environments. Conclude causation only when changing **Locale** flips the outcome and the MRE preserves the exact phenomenon.
 
-### Lưu ý JVM flags và shell
+### JVM Flags and Shell Notes
 
-- Các tham số `-Duser.language`/`-Duser.country` phải đứng **trước tên class** khi gọi `java`.
-- Ví dụ đã quote các tham số như `'-Duser.language=tr'` để xử lý an toàn qua **PowerShell** (PowerShell có parsing đặc biệt với một số dạng arguments chứa dấu chấm và `=`); lệnh cũng dùng được trên shells thông thường.
-- Nếu bug liên quan default locale được thay đổi **trong process** hoặc nhiều threads có cache locale, hãy thử **process mới** cho mỗi case để không mang state từ run trước.
+- `-Duser.language`/`-Duser.country` options must appear **before the class name** in `java` invocations.
+- Examples quote arguments such as `'-Duser.language=tr'` for safe handling in **PowerShell** (PowerShell parses dots and `=` specially in some arguments); these commands also work in standard shells.
+- If a bug involves mutating the default locale **in-process** or multi-thread locale caching, run each case in a **fresh process** so prior runs do not leak state.
 
-## 15. Rút gọn theo tầng: dữ liệu, code, dependencies rồi môi trường
+## 15. Layered Reduction: Data, Code, Dependencies, Then Environment
 
-Một trình tự hiệu quả cho service backend Java:
+An effective order for Java backend services:
 
-| Tầng | Bản phức tạp | Bản nhỏ hơn cần thử | Điều không được làm mất |
+| Layer | Complex Form | Smaller Form to Try | What Must Not Be Lost |
 | --- | --- | --- | --- |
-| **UI/request** | Frontend, HTTP, auth gateway | Gọi trực tiếp service method | Input/headers/identity nếu ảnh hưởng bug |
-| **Serialization** | JSON/XML/Protobuf payload dài | Fixture nhỏ hoặc object Java | Charset, normalization, field order cần thiết |
-| **Business logic** | Nhiều classes, branching | Một method với parameters | Branch gây bug |
-| **Persistence** | DB repository/transactions | In-memory list hoặc DB test | Isolation/collation/constraint nếu là nguyên nhân |
-| **Concurrency** | Scheduled workers/pool đa luồng | Hai threads và barrier | Interleaving/happens-before quan trọng |
-| **Runtime** | Nhiều JVM flags/modules | Chỉ các flags ảnh hưởng | Version, GC/JIT mode khi lỗi phụ thuộc chúng |
-| **Deployment** | Kubernetes/multiple services | Một process, rồi container nếu cần | OS/network/permissions/timezone nếu thiết yếu |
+| **UI/request** | Frontend, HTTP, auth gateway | Call service method directly | Inputs/headers/identity if relevant to the bug |
+| **Serialization** | Large JSON/XML/Protobuf payload | Small fixture or Java object | Needed charset, normalization, field ordering |
+| **Business logic** | Many classes, branching | One method with parameters | Failing branch |
+| **Persistence** | DB repository/transactions | In-memory list or test DB | Isolation/collation/constraints if causal |
+| **Concurrency** | Scheduled workers / thread pools | Two threads and a barrier | Critical interleaving / happens-before |
+| **Runtime** | Many JVM flags/modules | Only impactful flags | Version, GC/JIT mode when bug depends on them |
+| **Deployment** | Kubernetes / multiple services | Single process, then container if needed | OS/network/permissions/timezone if essential |
 
-**Không tự biến môi trường sai thành môi trường đúng khi giản lược.** Ví dụ bug có nguyên nhân từ **database transaction isolation** thì thay DB bằng `List.of(...)` có thể làm bug biến mất; MRE tối thiểu có thể cần **DB container + schema + hai transactions**, không phải một file Java.
+**Do not accidentally replace a broken environment with a working one while simplifying.** For instance, if a bug stems from **database transaction isolation**, replacing the DB with `List.of(...)` makes the bug vanish; the minimal MRE may require a **DB container + schema + two transactions**, not a single Java file.
 
-### Quy tắc thay mocks/fakes
+### Rules for Substituting Mocks/Fakes
 
-Mocks/fakes phù hợp khi:
+Mocks/fakes are appropriate when:
 
-- Chúng tái tạo **giá trị trả về giống hệt** mà code cần.
-- Lỗi phát sinh ở logic **sau** dependency, không phụ thuộc timing/transaction semantics của dependency.
-- Kết quả tái lập vẫn khớp failure predicate.
+- They reproduce **identical return values** needed by the code.
+- The bug occurs in logic **after** the dependency and does not rely on the dependency's timing or transaction semantics.
+- The reproduction still matches the failure predicate.
 
-Mocks/fakes nguy hiểm khi:
+Mocks/fakes are dangerous when:
 
-- Mock trả thứ tự records khác DB thật.
-- Mock response không phản ánh null, charset hoặc parser quirk.
-- Timing stub xóa race condition cần điều tra.
-- In-memory DB có isolation/collation khác RDBMS production.
+- The mock returns records in a different order than the real DB.
+- The mock response hides nulls, charsets, or parser quirks.
+- Timing stubs eliminate the race condition under investigation.
+- An in-memory DB has different isolation or collation from production RDBMS.
 
-**Thực dụng:** Nếu một dependency không thể loại bỏ, giữ nó lại trong một **container/service fixture nhỏ đã pin version**. MRE “complete” ưu tiên **đúng nguyên nhân** hơn “không có dependency”.
+**Pragmatism:** When a dependency cannot be removed, keep it in a **small version-pinned container/service fixture**. A "complete" MRE prioritizes **preserving the true cause** over "zero dependencies".
 
-## 16. Lỗi không deterministic: thay xác suất bằng kiểm soát
+## 16. Non-Deterministic Bugs: Replace Chance with Control
 
-Nếu chạy một test 1.000 lần thì fail 1 lần, có hai bài toán riêng:
+If a test fails 1 in 1,000 runs, there are two separate tasks:
 
-1. **Cơ chế sai là gì?** Chẳng hạn lost update vì shared read-modify-write không atomic.
-2. **Làm sao kích hoạt cơ chế ấy chủ động?** Chẳng hạn hai threads cùng đọc snapshot trước barrier, rồi cùng ghi.
+1. **What is the faulty mechanism?** For example, a lost update from a non-atomic shared read–modify–write.
+2. **How do we trigger that mechanism deliberately?** For example, two threads both reading the snapshot before a barrier, then both writing.
 
-**Chiến thuật theo loại lỗi:**
+**Tactics by failure kind:**
 
-| Loại | Cách tăng tính tái lập có lý do |
+| Kind | Reasoned Way to Increase Reproducibility |
 | --- | --- |
-| Thread race | `CyclicBarrier`/`CountDownLatch`/`Phaser` hoặc test hook để ép thứ tự; không dựa vào `sleep` |
-| Random input | Ghi seed; truyền `new Random(seed)` vào code cần test nếu API cho phép |
-| Clock-sensitive | Truyền `Clock.fixed(...)`/`Clock.offset(...)`; tránh `Instant.now()` rải rác |
-| Timezone | Truyền `ZoneId.of(...)`, không dùng ngầm default zone |
-| Locale | `Locale.ROOT` hoặc `Locale.forLanguageTag(...)` theo contract |
-| Filesystem | Test với temp directories và file names cụ thể, cleanup đúng owner |
-| Network delay | Mô phỏng timeout khi logic thuộc application; dùng local test server/containers khi behavior mạng quan trọng |
-| Classpath/class loading | Pin versions, làm sạch output build, chỉ định module/classpath rõ |
-| GC/JIT | Giữ chính xác `java -version`/VM flags, test bản runtime liên quan |
-| Trình tự request | Tạo một sequence nhỏ chính xác, reset process/state trước mỗi run |
+| Thread race | `CyclicBarrier`/`CountDownLatch`/`Phaser` or test hooks to enforce ordering; do not rely on `sleep` |
+| Random input | Log seed; pass `new Random(seed)` into code under test if API allows |
+| Clock-sensitive | Inject `Clock.fixed(...)`/`Clock.offset(...)`; avoid scattered `Instant.now()` calls |
+| Timezone | Pass `ZoneId.of(...)`, never rely implicitly on default zone |
+| Locale | `Locale.ROOT` or `Locale.forLanguageTag(...)` per contract |
+| Filesystem | Test with temp directories and explicit file names; clean up properly |
+| Network delay | Simulate timeouts when logic is app-side; use local test servers/containers when network semantics matter |
+| Classpath / class loading | Pin versions, clean build outputs, specify explicit module/classpath |
+| GC/JIT | Keep exact `java -version`/VM flags; test on target runtime |
+| Request sequence | Build a minimal exact sequence; reset process/state before each run |
 
-**Đừng khiến test “deterministic” bằng cách thay thuật toán bị lỗi** trước khi tái lập. Test harness có thể đồng bộ lịch trong **đoạn harness**, nhưng code nghiệp vụ vẫn cần giữ thao tác read–modify–write sai thì mới chứng minh được nguyên nhân.
+**Do not make a test "deterministic" by altering the buggy algorithm** before reproducing it. The test harness may synchronize execution in **harness hooks**, while business code retains the faulty read–modify–write until the cause is proven.
 
-**Đừng dùng stress test thay thế MRE hoàn toàn.** Stress tests giúp tìm rủi ro khi chạy dài/nhiều threads; MRE deterministic giúp debug một **interleaving** cụ thể. Hai loại test **bổ sung cho nhau**.
+**Do not use stress tests as a complete substitute for an MRE.** Stress tests uncover risks under long runs/concurrency; a deterministic MRE debugs a specific **interleaving**. Both **complement each other**.
 
-## 17. Kiểm thử dương, âm và “mutation control”
+## 17. Positive, Negative, and "Mutation Control" Tests
 
-Mỗi MRE nên có ít nhất:
+Every MRE should include at least:
 
-- **Positive control:** Input hợp lệ, hành vi kỳ vọng pass. Ví dụ một `SKU-7` → `entries=1`.
-- **Failing input:** Input tối thiểu tạo lỗi cũ. Ví dụ hai `SKU-7` → `IllegalStateException`.
-- **One-change test:** Đổi đúng **một thuộc tính** trong failing input; ví dụ sửa key thứ hai thành `SKU-8`. Nếu lỗi biến mất, đó là bằng chứng duplicate key là yếu tố quan trọng.
-- **Regression test sau fix:** Với chính failing input, code xử lý theo hợp đồng mới (gộp quantities, hoặc trả domain error rõ ràng).
-- **Environment control:** Chạy cùng source dưới hai environments khác nhau nếu nghi ngờ locale/JDK/timezone.
-- **Failure signature control:** Khi minimizer thấy fail, kiểm tra **đúng exception/cause**, không coi mọi non-zero exit là cùng bug.
+- **Positive control:** Valid input, expected to pass. E.g., one `SKU-7` → `entries=1`.
+- **Failing input:** Minimal input reproducing the original bug. E.g., two `SKU-7` → `IllegalStateException`.
+- **One-change test:** Flip exactly **one property** in the failing input; e.g., change the second key to `SKU-8`. If the failure disappears, that proves duplicate keys are the causal trigger.
+- **Post-fix regression test:** On the exact failing input, code follows the new contract (merges quantities or returns an explicit domain error).
+- **Environment control:** Run identical source under two contrasting environments if locale/JDK/timezone is suspected.
+- **Failure signature control:** When a minimizer detects a failure, assert the **exact exception/cause**, rather than treating any nonzero exit as the same bug.
 
-### Ví dụ thêm một assert không dùng JUnit
+### Example Adding an Assertion Without JUnit
 
-Đoạn code sau là **minh họa trong method**, sử dụng `DuplicateKeyRepro` đã có trong cùng package/classpath:
+This snippet is an **illustration inside a method**, using `DuplicateKeyRepro` on the same package/classpath:
 
 ~~~java
 var two = java.util.List.of(
@@ -739,17 +739,17 @@ try {
     DuplicateKeyRepro.totals(two);
     throw new AssertionError("Expected duplicate-key failure");
 } catch (IllegalStateException expected) {
-    // Đúng kiểu exception do Collectors.toMap không có merge function.
+    // Expected exception type from Collectors.toMap without a merge function.
 }
 ~~~
 
-**Không catch `AssertionError`** ở đoạn này. Nếu production code không còn ném đúng exception trước khi áp fix mà test cũ đang dùng để chứng minh bug, nó phải **báo lỗi kiểm thử**, không âm thầm pass.
+**Do not catch `AssertionError` here.** If production code stops throwing the expected exception before a fix is applied while this test proves the bug, it must **fail the test**, not pass silently.
 
-**Sau fix** thì thay kỳ vọng `throws` bằng assertions với business result, ví dụ sum là 3. Nếu chính policy nghiệp vụ là “không cho duplicate”, test cần assert lỗi validation thuộc domain thay vì chỉ ném exception implementation của Stream API.
+**After fixing**, replace the `throws` expectation with assertions on the business result, such as sum 3. If the business policy is "forbid duplicates", the test should assert the domain validation error rather than an implementation exception from the Stream API.
 
-## 18. Thiết kế lệnh compile/run để người khác không phải đoán
+## 18. Designing Compile/Run Commands So Others Do Not Guess
 
-**Bộ nguồn trong bài đều là file độc lập ở default package:**
+**All sources in this lesson are standalone files in the default package:**
 
 ~~~text
 repro/
@@ -760,15 +760,15 @@ repro/
   LocaleRepro.java
 ~~~
 
-Chúng dùng **Java SE APIs**, không cần Maven/Gradle, Docker hoặc dependency bên ngoài cho các trường hợp này.
+They use **Java SE APIs** and require no Maven/Gradle, Docker, or external dependencies for these cases.
 
-**Biên dịch cả bộ:**
+**Compile the whole set:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 DuplicateKeyRepro.java DuplicateKeyFixed.java InputMinimizer.java LostUpdateRepro.java LocaleRepro.java
 ~~~
 
-**Chạy:**
+**Run:**
 
 ~~~bash
 java DuplicateKeyRepro good
@@ -780,20 +780,20 @@ java '-Duser.language=en' '-Duser.country=US' LocaleRepro
 java '-Duser.language=tr' '-Duser.country=TR' LocaleRepro
 ~~~
 
-**Chú ý:** `java DuplicateKeyRepro bad` **cố ý ném exception và trả exit code khác 0**. Nếu dùng script có `set -e` hay PowerShell ErrorActionPreference nghiêm ngặt, cần ghi rõ **đây là failure được mong đợi**, hoặc dùng test harness bắt exception thay vì để pipeline ngừng trước khi chạy test sau.
+**Note:** `java DuplicateKeyRepro bad` **intentionally throws an exception and exits nonzero**. In scripts with `set -e` or strict PowerShell `ErrorActionPreference`, document clearly that **this failure is expected**, or wrap it in a test harness catching the exception rather than aborting subsequent tests.
 
-**Không yêu cầu JUnit trong ví dụ** để tránh ràng buộc người học phải cấu hình thêm build tool/runner. Trong dự án thật có JUnit Jupiter hoặc thư viện test đã được duy trì, có thể viết `assertThrows(IllegalStateException.class, ...)` và các assertions khác tương ứng, nhưng phải có dependency/version phù hợp; đừng đưa mã JUnit giả định chạy được bằng `javac` thuần.
+**JUnit is omitted in these examples** to avoid forcing learners to configure extra build tools or runners. In real projects using JUnit Jupiter or a maintained test library, write `assertThrows(IllegalStateException.class, ...)` and matching assertions with proper dependency versions; do not present JUnit code claiming it compiles with plain `javac`.
 
-### Biến Java version ảnh hưởng những gì?
+### What Does the Java Version Change?
 
-- `record` trong `DuplicateKeyRepro`/`InputMinimizer` là cú pháp **ổn định từ Java 16**, nên bộ source của bài đặt target **Java 17+**.
-- `Stream`, `Collectors.toMap`, `CyclicBarrier`, `AtomicInteger`, `Locale.ROOT` đều là API ổn định vẫn dùng trên Java hiện đại.
-- Chủ đề gắn với **Java 15** vì đây là module học tập, không có nghĩa `record` đang là final syntax trong Java 15. Muốn chạy đúng Java 15, thay `record` bằng class thường với constructor/getters; không cần cơ chế đã bị legacy.
-- `javac --release 17` bảo đảm source/API/bytecode target Java 17, còn runtime có thể là Java 17 hoặc mới hơn, miễn tương thích.
+- `record` in `DuplicateKeyRepro`/`InputMinimizer` became **standard syntax in Java 16**, so the lesson's sources target **Java 17+**.
+- `Stream`, `Collectors.toMap`, `CyclicBarrier`, `AtomicInteger`, and `Locale.ROOT` are all stable APIs still used in modern Java.
+- The topic sits under **Java 15** as part of the learning module; that does not mean `record` was final syntax in Java 15. To run strictly on Java 15, replace `record` with a regular class with constructor/getters; no legacy mechanism is needed.
+- `javac --release 17` guarantees Java 17 source/API/bytecode compatibility, while runtime can be Java 17 or newer when compatible.
 
-## 19. Gói bug report/MRE để người khác review nhanh
+## 19. Packaging a Bug Report / MRE for Quick Review
 
-Một bản bàn giao tốt nên có dạng:
+A solid handoff format:
 
 ~~~text
 Title: Collectors.toMap duplicate key fails on two rows
@@ -834,194 +834,194 @@ Security:
   Uses synthetic SKU and quantities, no production data.
 ~~~
 
-Đây là **mẫu báo cáo dành cho case đã thử**, không phải file đính kèm có sẵn ở một repository. Nếu lỗi có security/sensitive scope, hãy sử dụng channels triage thích hợp; tuyệt đối không copy tokens, private keys hoặc toàn bộ production payload vào issue công khai.
+This is an **illustrative report template for the tested case**, not a file already committed in a repository. If a bug has security/sensitive scope, use appropriate triage channels; never paste tokens, private keys, or full production payloads into public issues.
 
-### Đính kèm gì, bỏ gì?
+### What to Include, What to Omit
 
-**Nên đưa:** source MRE, input fixtures synthetic, 3–10 dòng exception/stack trace liên quan, Java version/build, commands, observed outputs, test controls và dependency manifest nếu cần.
+**Include:** MRE source, synthetic input fixtures, 3–10 relevant exception/stack-trace lines, Java version/build, commands, observed outputs, test controls, and dependency manifests if needed.
 
-**Không nên đưa:** toàn repository khi có thể tránh, stack trace 20.000 dòng không lọc, private env vars, customer data, tokens/cookies, keys, các assumptions (“chắc chắn lỗi JVM”) chưa được chứng minh hoặc một screenshot không thể copy commands.
+**Omit:** the entire repository when avoidable, 20,000-line unfiltered stack traces, private env vars, customer data, tokens/cookies, keys, unproven claims ("definitely a JVM bug"), or screenshots from which commands cannot be copied.
 
-**Đủ tái lập quan trọng hơn đẹp:** một README ngắn, copy-paste được với source code, input và command thường hữu ích hơn video dài mà không thấy code đầy đủ.
+**Reproducibility beats polish:** a short copy-pasteable README with source, input, and commands is far more useful than a long video lacking full code.
 
-## 20. Khi nào không thể “bỏ hết framework và database”?
+## 20. When Can You Not "Strip Out All Frameworks and Databases"?
 
-Một số bug cần một môi trường tối thiểu **nhiều thành phần**:
+Some bugs require a **multi-component** minimal environment:
 
-### Transaction isolation / database collation
+### Transaction Isolation / Database Collation
 
-Nếu cùng SQL query trả thứ tự khác vì collation hoặc bug chỉ xảy ra khi hai transactions interleave, mock `List.of(...)` **có thể khiến lỗi biến mất**. Giữ DB với version/schema tối thiểu, một seed fixture, transaction boundary và query thực.
+If the same SQL query returns rows in a different order due to collation, or a bug occurs only when two transactions interleave, mocking with `List.of(...)` **can make the bug vanish**. Keep a DB with minimal version/schema, one seed fixture, transaction boundaries, and the real query.
 
-### Serialization/encoding
+### Serialization / Encoding
 
-Nếu bug liên quan UTF-8, Unicode normalization hoặc serializer, giữ **raw bytes** và encode/decode path gây lỗi. Chuyển sang String object quá sớm có thể mất byte-level trigger.
+If a bug involves UTF-8, Unicode normalization, or a serializer, preserve the **raw bytes** and the failing encode/decode path. Converting into a `String` object too early can erase the byte-level trigger.
 
-### Classpath/ServiceLoader
+### Classpath / `ServiceLoader`
 
-Nếu lỗi phát sinh do provider discovery hoặc phiên bản dependency, giữ dependency artifact và lệnh classpath/module path tối thiểu. `NoSuchMethodError` thường cần đúng **binary version mismatch**, không thể luôn thu nhỏ thành Java source thuần mà vẫn là cùng lỗi.
+If a failure comes from provider discovery or dependency versions, keep minimal dependency artifacts and classpath/module-path commands. `NoSuchMethodError` often requires the exact **binary version mismatch** and cannot always be reduced to pure Java source while keeping the same error.
 
-### Native/JVM GC/JIT
+### Native / JVM GC / JIT
 
-Nếu behavior phụ thuộc JDK/OS/architecture/VM options, **đừng bỏ các flags quan trọng**. Nhưng cũng không đưa 100 JVM flags từ production khi chỉ 1–2 flags có liên quan: giảm bằng A/B có kiểm chứng.
+If behavior depends on JDK/OS/architecture/VM options, **do not drop critical flags**. Yet do not include 100 production JVM flags when only 1–2 matter: reduce via controlled A/B testing.
 
-### Distributed protocol/race
+### Distributed Protocol / Race
 
-Nếu bug chỉ xảy ra do hai services gửi messages theo một thứ tự cụ thể, cần giữ **hai endpoints và thứ tự events tối thiểu**, có thể dùng fake network hoặc Docker Compose fixture. Không loại bỏ phân tán rồi thay bằng một method trực tiếp nếu điều đó thay đổi consistency/timeouts.
+If a bug occurs only when two services exchange messages in a specific sequence, keep **two endpoints and the minimal event order**, using a fake network or small Docker Compose fixture if needed. Do not replace distribution with a direct method call if doing so removes consistency/timeout conditions.
 
-**Định nghĩa MRE linh hoạt:** ít phụ thuộc nhất **mà vẫn tái lập cùng lỗi**, không nhất thiết “một file Java” trong mọi trường hợp.
+**Flexible MRE definition:** the fewest dependencies **that still reproduce the exact same failure**, not necessarily "a single Java file" in every case.
 
-## 21. Triage lỗi: thông tin nào có giá trị chẩn đoán cao nhất?
+## 21. Bug Triage: Which Data Has the Highest Diagnostic Value?
 
-| Dữ liệu | Vì sao hữu ích |
+| Data | Why It Helps |
 | --- | --- |
-| Exception class/root cause | Tách lỗi Java API, data, logic, IO, runtime |
-| Application stack frame gần nguồn | Khoanh method/branch khả nghi |
-| Exactly failing input | Giảm biến không liên quan |
-| Expected vs actual | Phân biệt bug với hành vi đúng của thư viện |
-| Java/JDK vendor/build | Phân biệt hỗ trợ API, exception messages, runtime behavior |
-| Dependency versions | Lỗi binary compatibility / code path khác |
-| Locale/timezone/charset | Bắt input ẩn có thể đổi kết quả |
-| Thread schedule / synchronization | Tái lập intermittent race |
-| JVM options/OS restrictions | Cần với GC/JIT/native/FS/network bugs |
-| Repro frequency | Chỉ số chất lượng reproducer, không chỉ pass một lần |
-| Control input passes? | Chứng minh trigger không phải do môi trường test hỏng |
-| Run command + working directory | Người khác tái lập mà không đoán |
-| Fix mutation passes? | Regression proof, không chỉ tự nhận “đã sửa” |
+| Exception class / root cause | Separates Java API, data, logic, I/O, and runtime errors |
+| Nearest application stack frame | Narrows down suspect method/branch |
+| Exact failing input | Eliminates unrelated variables |
+| Expected vs. actual | Distinguishes a bug from intended library behavior |
+| Java/JDK vendor/build | Distinguishes API support, messages, and runtime behavior |
+| Dependency versions | Binary compatibility or different code paths |
+| Locale / timezone / charset | Catches hidden inputs that alter outcomes |
+| Thread schedule / synchronization | Reproduces intermittent races |
+| JVM options / OS restrictions | Required for GC/JIT/native/FS/network bugs |
+| Repro frequency | Measures reproducer reliability beyond a single lucky pass |
+| Does the control input pass? | Proves the trigger is not a broken test harness |
+| Run command + working directory | Lets others reproduce without guessing |
+| Does the fix mutation pass? | Proves the fix rather than merely asserting "fixed" |
 
-### Nếu có nhiều exception trong log
+### When Multiple Exceptions Appear in Logs
 
-Lỗi đầu tiên nhìn thấy trong log chưa chắc là **root cause**. Ví dụ HTTP 500 có thể là wrapper exception, còn `Caused by` bên dưới là `IllegalStateException` của Stream. Khi rút gọn, nên giữ **root cause cùng call path** thay vì chỉ ép một wrapper exception xuất hiện.
+The first exception visible in a log is not necessarily the **root cause**. For instance, an HTTP 500 may wrap an underlying `Caused by` `IllegalStateException` from Streams. When reducing, preserve the **root cause and call path** rather than forcing only the outer wrapper to appear.
 
-Tuy nhiên, không tự bỏ wrapper nếu **chính wrapper behavior** là bug (ví dụ retry policy bắt nhầm exception type). MRE phải phản ánh **câu hỏi đang chẩn đoán**, không phải một quy tắc xóa wrapper cố định.
+However, do not strip the wrapper when **the wrapper's own behavior** is the bug (e.g., a retry policy catching the wrong exception type). An MRE must reflect the **question under diagnosis**, not a rigid rule of always deleting wrappers.
 
-## 22. Những lỗi phổ biến khi thu nhỏ reproducer
+## 22. Common Mistakes When Shrinking a Reproducer
 
-1. **Đã nhìn thấy symptom nhưng chưa có command chạy lại.** Người khác không xác định được khi nào “pass/fail”.
-2. **Chỉ đếm exit code khác 0.** Mọi lỗi compile hoặc thiếu dependency cũng bị xem là “cùng bug”.
-3. **Bắt `Throwable` rồi return true trong minimizer.** Có thể giữ một exception mới hoàn toàn không liên quan.
-4. **Chỉ assert nguyên văn exception message.** Wording implementation có thể thay đổi giữa các Java releases.
-5. **Xóa record trùng trước khi test.** Bug biến mất nhưng người viết vẫn kết luận “đã giảm thành công”.
-6. **Thay `Collectors.toMap` bằng `throw new IllegalStateException(...)`.** Chỉ nhái message, không giữ bug.
-7. **Giảm code và data cùng lúc.** Không biết thao tác nào làm lỗi biến mất.
-8. **Mock dependency làm thay đổi ordering/transactions.** Đánh mất điều kiện cần của lỗi.
-9. **Sửa bug trong lúc viết MRE.** Không có baseline đỏ để chứng minh.
-10. **Bỏ positive control.** Một reproducer luôn fail dù input nào cũng có thể chỉ là harness hỏng.
-11. **Dùng `Thread.sleep` làm “đồng bộ” hai threads.** Kết quả phụ thuộc scheduler, dễ flaky.
-12. **Cho rằng `volatile` làm ++ thành atomic.** Read–modify–write vẫn có lost update.
-13. **Không giới hạn waits/timeouts ở test concurrency.** Một failure có thể treo CI vô thời hạn.
-14. **Không kiểm tra lỗi trong worker threads.** Main thread có thể in “pass” dù worker đã crash.
-15. **Ép chạy loop nhiều lần mà không ghi rate.** Một failure 1/10.000 runs chưa phải MRE đáng tin nếu chưa điều khiển được trigger.
-16. **Tái lập lỗi locale nhưng không ghi default locale.** Người khác chạy ngôn ngữ khác và không thấy bug.
-17. **Dùng `String.toLowerCase()` mặc định cho identifier bất biến.** Phụ thuộc ngôn ngữ người dùng.
-18. **Đọc text từ bytes bằng default charset.** Lỗi phụ thuộc runtime/OS, không giữ được input nguyên bản.
-19. **Tin vào iteration order của `HashMap`.** Không có contract ordering cho mục đích đó.
-20. **Rút gọn input nhưng thay đổi thứ tự phần tử.** Có thể mất lỗi dựa trên encounter order.
-21. **Xóa tất cả logs/stack trace.** Mất dữ liệu để đối chiếu đúng failure signature.
-22. **Thử trên JDK khác mà không ghi version.** Có thể đổi code path hoặc thông điệp lỗi.
-23. **Mang dữ liệu production thật vào issue công khai.** Vi phạm bảo mật; nên tạo fixture synthetic cùng cấu trúc.
-24. **Chỉ giữ một exception mà thiếu expected behavior.** Chưa xác định đó là bug hay contract đúng.
-25. **Cố tối ưu số dòng bằng mọi giá.** Bỏ luôn điều kiện cần của lỗi; MRE vô nghĩa.
-26. **Tự coi 1-minimal là toàn cục tối ưu.** Greedy minimizer không đảm bảo global minimum.
-27. **Không reset state giữa các lần thử.** Mỗi phép thử phụ thuộc side effects của lần trước.
-28. **Đoán “Java bug” ngay khi thấy IllegalStateException.** Phải đọc API contract và tối thiểu hóa trigger trước.
-29. **Chỉ xem fix chạy trên một positive input.** Failing input cũ phải được dùng làm regression test.
-30. **Tổng kết kết quả mà không đưa source/lệnh.** Người khác không thể xác minh độc lập.
+1. **Observing a symptom without a repeatable command.** Others cannot verify when a run passes or fails.
+2. **Checking only nonzero exit codes.** Compilation or missing-dependency errors also look like "same bug".
+3. **Catching `Throwable` and returning `true` in a minimizer.** Can latch onto a totally unrelated new exception.
+4. **Asserting exact verbatim exception messages.** Wording is often an implementation detail across Java releases.
+5. **Deleting duplicate records while testing.** The bug vanishes yet the author declares "reduced successfully".
+6. **Replacing `Collectors.toMap` with `throw new IllegalStateException(...)`.** Mimics the message without keeping the bug.
+7. **Reducing code and data simultaneously.** You lose track of which edit made the bug disappear.
+8. **Mocking a dependency in a way that alters ordering/transactions.** Drops the bug's necessary condition.
+9. **Fixing the bug while writing the MRE.** Leaves no failing baseline to prove reproduction.
+10. **Omitting a positive control.** A reproducer that fails for every input may just have a broken harness.
+11. **Using `Thread.sleep` to "synchronize" two threads.** Outcomes depend on scheduler timing and stay flaky.
+12. **Assuming `volatile` makes `++` atomic.** Read–modify–write still loses updates.
+13. **Omitting wait timeouts in concurrency tests.** A failure can hang CI indefinitely.
+14. **Ignoring exceptions in worker threads.** `main` may print "pass" even though a worker crashed.
+15. **Looping thousands of times without recording failure rate.** A 1-in-10,000 failure is not a reliable MRE without controlling the trigger.
+16. **Reproducing a locale bug without recording default locale.** Others run under another language and never see it.
+17. **Using default `String.toLowerCase()` for invariant identifiers.** Depends on user locale.
+18. **Decoding bytes with the default charset.** Behavior varies by runtime/OS and corrupts raw inputs.
+19. **Relying on `HashMap` iteration order.** No ordering contract exists there.
+20. **Shrinking input while changing element order.** Can lose encounter-order-dependent bugs.
+21. **Deleting all logs/stack traces.** Loses evidence needed to verify the exact failure signature.
+22. **Testing on a different JDK without recording version.** May alter code paths or error messages.
+23. **Pasting real production data into public issues.** Security breach; build a structurally equivalent synthetic fixture.
+24. **Showing only an exception with no expected behavior.** Unclear whether it is a bug or intended contract.
+25. **Minimizing line count at all costs.** Strips essential bug conditions; yields a useless MRE.
+26. **Assuming 1-minimal is globally optimal.** Greedy minimizers do not guarantee a global minimum.
+27. **Failing to reset state between trials.** Each trial gets polluted by prior runs' side effects.
+28. **Jumping to "Java bug" upon seeing `IllegalStateException`.** Read the API contract and minimize the trigger first.
+29. **Verifying a fix only on a positive input.** The prior failing input must become a regression test.
+30. **Summarizing results without providing source/commands.** Others cannot verify independently.
 
-## 23. Kiểm tra tính tái lập trên CI và giữa các JDK
+## 23. Checking Reproducibility in CI and Across JDKs
 
-Khi đã có MRE:
+Once you have an MRE:
 
-1. **Cold start:** chạy một JVM process mới, không dựa vào static state từ test trước.
-2. **Build clean:** compile nguồn theo commands rõ; xóa output classes cũ trong **sandbox/test directory của bạn** nếu cần.
-3. **Run controls:** positive input phải thành công; failing input phải tạo đúng failure.
-4. **Test different JDKs:** nếu yêu cầu hỗ trợ 17/21/25, chạy trên mỗi JDK production target, ghi version/vendor. Không lấy output một bản làm cam kết cho mọi bản.
-5. **Pin dependencies:** với Gradle/Maven dự án thật, sử dụng version/lock files; MRE của bài chỉ Java SE nên không cần.
-6. **Repeat flaky tests:** ghi số lần runs và failure rate. Nếu có thể, chuyển sang deterministic event/barrier.
-7. **Regression after fix:** chạy test fail cũ cùng với broader suite để tránh bỏ sót lỗi logic mới.
-8. **Avoid destructive tests:** nếu MRE cần DB/files/network, chạy với fixture, temp directory, account/test service và cleanup.
-9. **Keep artifacts concise:** source, commands, logs cốt lõi, seed, môi trường, expected/actual; không làm mất thông tin quan trọng.
-10. **Document known limitations:** ví dụ thread interleaving nhân tạo chứng minh khả năng lost update, **không chứng minh service production luôn lỗi ở lịch đó**.
+1. **Cold start:** run in a fresh JVM process without relying on static state from earlier tests.
+2. **Clean build:** compile sources with explicit commands; clear stale `.class` outputs in **your sandbox/test directory** if needed.
+3. **Run controls:** positive input must pass; failing input must reproduce the exact failure.
+4. **Test target JDKs:** if supporting 17/21/25, run on each target JDK and log version/vendor. Never treat one build's output as a guarantee for all builds.
+5. **Pin dependencies:** in real Gradle/Maven projects, use version/lock files; the pure Java SE MREs here need none.
+6. **Repeat flaky tests:** record run count and failure rate. Whenever possible, convert to deterministic events/barriers.
+7. **Post-fix regression:** run the old failing test alongside the broader suite to catch new logic errors.
+8. **Avoid destructive tests:** if the MRE touches DB/files/network, use test fixtures, temp directories, test accounts, and cleanup.
+9. **Keep artifacts concise:** source, commands, core logs, seeds, environment, expected/actual—without discarding vital context.
+10. **Document known limitations:** e.g., artificial thread interleaving proves lost-update possibility, **not that production always hits that exact schedule**.
 
-### Đếm tái lập bằng một bộ test không phụ thuộc framework
+### Counting Reproducibility Without a Test Framework
 
-Với `DuplicateKeyRepro`, chạy positive case và failing case trong hai process độc lập. Trên Bash/PowerShell, ghi lại exit code của từng lần theo đúng shell bạn dùng và assert failure signature. **Đừng dùng một regex chỉ kiểm tra từ `Exception` trong stderr**; cần xác nhận loại/đường code liên quan.
+With `DuplicateKeyRepro`, run the positive and failing cases in separate processes. In Bash or PowerShell, check each invocation's exit code according to your shell and assert the failure signature. **Do not rely on a regex matching only the word `Exception` in stderr**; verify the exact exception type and relevant code path.
 
-Khi đã chuyển sang JUnit (hoặc test runner hiện đại tương đương), ưu tiên assertions trực tiếp trên exception class, message contract nếu ổn định, state/output và dataset. Tránh kết hợp test “must fail” với một shell command làm CI tự kết luận pipeline thất bại mà không phân biệt đây là **expected negative test**.
+When migrating into JUnit (or an equivalent modern test runner), use direct assertions on exception class, stable message contracts, state/output, and datasets. Avoid mixing a "must fail" command into a shell pipeline that mistakes an **expected negative test** for an accidental build failure.
 
-## 24. Bài luyện tập theo cấp độ
+## 24. Tiered Practice Exercises
 
-**Bài 1 — Bóc lớp ứng dụng.** Một HTTP 500 có root cause `Collectors.toMap` duplicate key. **Đạt** khi bỏ được HTTP/database khỏi reproducer mà vẫn ném `IllegalStateException` trong collector.
+**Exercise 1 — Strip application layers.** An HTTP 500 has root cause `Collectors.toMap` duplicate key. **Pass** when HTTP and the database are removed from the reproducer while the collector still throws `IllegalStateException`.
 
-**Bài 2 — Positive control.** Từ hai records trùng `SKU-7`, thử xóa một record. **Đạt** khi case một record pass và hiểu rằng **sự trùng khóa** là điều kiện kích hoạt.
+**Exercise 2 — Positive control.** From two duplicate `SKU-7` records, remove one record. **Pass** when the single-record case passes and you confirm **key collision** is the trigger.
 
-**Bài 3 — Phân biệt nguyên nhân với symptom.** Dùng `throw new IllegalStateException(...)` thay `Collectors.toMap`. **Đạt** khi chỉ ra nó **không phải cùng reproducer** dù message giống.
+**Exercise 3 — Cause vs. symptom.** Replace `Collectors.toMap` with `throw new IllegalStateException(...)`. **Pass** when you explain why it is **not the same reproducer** despite a similar message.
 
-**Bài 4 — Regression chính sách gộp.** Sử dụng `Collectors.toMap(...,Integer::sum)`. **Đạt** khi hai quantities 1 và 2 cho 3; nêu trường hợp policy cần **reject duplicates** thay vì gộp.
+**Exercise 4 — Merge-policy regression.** Use `Collectors.toMap(..., Integer::sum)`. **Pass** when quantities 1 and 2 yield 3, and you identify when business policy must **reject duplicates** instead of merging.
 
-**Bài 5 — Thu nhỏ dữ liệu tự động.** Chạy `InputMinimizer` và thêm 10 noise records. **Đạt** khi kết quả còn hai `SKU-7` và `oneMinimal=true`.
+**Exercise 5 — Automated input reduction.** Run `InputMinimizer` after adding 10 noise records. **Pass** when only the two `SKU-7` records remain and `oneMinimal=true`.
 
-**Bài 6 — 1-minimal vs global.** Giải thích vì sao greedy deletion không đảm bảo input ngắn nhất toàn cục. **Đạt** khi nêu được trường hợp phải xóa **cả nhóm phần tử** để tạo reduction mới.
+**Exercise 6 — 1-minimal vs. global.** Explain why greedy deletion does not guarantee the globally shortest input. **Pass** when you give an example requiring **removing a group of elements together** to shrink further.
 
-**Bài 7 — Failure predicate an toàn.** Thêm một `NumberFormatException` vào bước parse giả định. **Đạt** khi minimizer không coi exception mới là cùng lỗi duplicate key.
+**Exercise 7 — Safe failure predicate.** Inject a `NumberFormatException` in a hypothetical parse step. **Pass** when the minimizer refuses to treat the new exception as the duplicate-key bug.
 
-**Bài 8 — Race deterministic.** Chạy `LostUpdateRepro`. **Đạt** khi thấy `actual=1` dù có hai threads, giải thích `CyclicBarrier` giữ hai snapshots cùng 0.
+**Exercise 8 — Deterministic race.** Run `LostUpdateRepro`. **Pass** when `actual=1` despite two threads, and you explain how `CyclicBarrier` holds both snapshots at 0.
 
-**Bài 9 — Sửa race.** Thay read–modify–write bằng `AtomicInteger.incrementAndGet()` hoặc một critical section phù hợp. **Đạt** khi expected=2/actual=2 ở bản sửa, không cho rằng `volatile` là đủ.
+**Exercise 9 — Fix the race.** Replace read–modify–write with `AtomicInteger.incrementAndGet()` or a proper critical section. **Pass** when `expected=2`/`actual=2` in the fix, without assuming `volatile` suffices.
 
-**Bài 10 — Locale bug.** Chạy `LocaleRepro` với `en-US` và `tr-TR`. **Đạt** khi biết `toLowerCase()` mặc định phụ thuộc locale, còn `toLowerCase(Locale.ROOT)` ổn định cho machine identifiers theo policy này.
+**Exercise 10 — Locale bug.** Run `LocaleRepro` with `en-US` and `tr-TR`. **Pass** when you see default `toLowerCase()` depends on locale while `toLowerCase(Locale.ROOT)` stays stable for machine identifiers under this policy.
 
-**Bài 11 — Timezone.** Một bug parse ngày chỉ xuất hiện tại một timezone. **Đạt** khi tạo test với `ZoneId`/`Clock` tường minh, không dựa vào ngày giờ local của máy kiểm thử.
+**Exercise 11 — Timezone.** A date-parsing bug appears only in one timezone. **Pass** when tests inject `ZoneId`/`Clock` explicitly instead of relying on the test machine's local timezone.
 
-**Bài 12 — Charset.** Một chuỗi tiếng Việt bị lỗi khi gửi/nhận qua bytes. **Đạt** khi rút gọn thành `byte[]` + encode/decode với `StandardCharsets.UTF_8` và mô tả khác biệt input bytes.
+**Exercise 12 — Charset.** A Vietnamese string corrupts across byte I/O. **Pass** when reduced to `byte[]` + encode/decode with `StandardCharsets.UTF_8` showing the byte discrepancy.
 
-**Bài 13 — Giữ DB khi cần.** Một lỗi transaction chỉ xảy ra do concurrent updates trong RDBMS. **Đạt** khi biết không được thay DB bằng `List.of(...)` nếu điều đó làm mất transaction isolation condition.
+**Exercise 13 — Keep the DB when needed.** A transaction bug happens only under concurrent RDBMS updates. **Pass** when you recognize replacing the DB with `List.of(...)` destroys the transaction-isolation trigger.
 
-**Bài 14 — Bộ hồ sơ bàn giao.** Viết một bug report dưới 1 trang gồm Java version, files, commands, expected/actual, controls và failure signature. **Đạt** khi người khác clone/copy fixture và tái lập mà không hỏi thêm những điều kiện thiết yếu.
+**Exercise 14 — Handoff package.** Write a bug report under 1 page with Java version, files, commands, expected/actual, controls, and failure signature. **Pass** when someone else copies the fixture and reproduces without asking for missing essentials.
 
-**Bài 15 — CI test chắc chắn.** Dùng negative test `DuplicateKeyRepro bad`. **Đạt** khi runner hiểu “exception này được mong đợi”, không đánh đồng với compile failure hoặc NoClassDefFoundError.
+**Exercise 15 — Reliable CI negative test.** Use `DuplicateKeyRepro bad` as a negative test. **Pass** when the runner expects that exact exception rather than confusing it with compile failure or `NoClassDefFoundError`.
 
-**Bài 16 — Input privacy.** Một payload production có emails, tokens, addresses. **Đạt** khi tạo synthetic fixture giữ cấu trúc/độ dài/encoding liên quan nhưng loại PII/secrets, rồi xác minh vẫn có cùng bug.
+**Exercise 16 — Input privacy.** A production payload holds emails, tokens, and addresses. **Pass** when a synthetic fixture preserves relevant structure/lengths/encodings while scrubbing PII/secrets and still reproducing the bug.
 
-**Bài 17 — Khi cắt quá tay.** Bỏ một JVM option và bug biến mất. **Đạt** khi hoàn tác bước giảm, thêm option đó vào MRE và chứng minh quan hệ nhân quả bằng đối chứng.
+**Exercise 17 — Over-trimming.** Dropping a JVM flag makes the bug vanish. **Pass** when you restore that flag in the MRE and prove causation via A/B runs.
 
-**Bài 18 — Nâng cấp JDK.** Lỗi chỉ xuất hiện ở một bản Java vendor/build. **Đạt** khi test same code/data trên 2 versions, ghi precise environment thay vì quy mọi khác biệt là “lỗi ngẫu nhiên”.
+**Exercise 18 — JDK upgrade.** A failure occurs on only one Java vendor/build. **Pass** when you test identical code/data across both versions and record the exact environment instead of calling it "random".
 
-## 25. Checklist cuối cùng trước khi nộp MRE
+## 25. Final Checklist Before Submitting an MRE
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Đã có failure cụ thể chưa? | Exception/logic mismatch kèm expected vs actual |
-| Có chính xác câu lệnh chạy? | `javac`/`java` hoặc build tool commands đầy đủ |
-| Source complete chưa? | Class, imports, main method/test và dữ liệu cần thiết |
-| Dùng API đang hỗ trợ? | Java SE stable, JDK target hợp lệ, không internal/legacy hacks |
-| Có Java version/vendor? | `java -version`, `javac -version` |
-| Có positive control? | Case không lỗi phải pass |
-| Có failing case? | Phải giữ **cùng bug** và kiểm được bằng test |
-| Failure signature đủ chặt? | Không chỉ nonzero exit / broad Throwable |
-| Có rút gọn đầu vào? | Không thể xóa thêm phần quan trọng mà vẫn giữ trigger |
-| Có giữ thứ tự/state quan trọng? | Có, nếu bug phụ thuộc chúng |
-| Có khóa locale/timezone/seed? | Có khi chúng ảnh hưởng behavior |
-| Nếu concurrency? | Có interleaving/happens-before được điều khiển |
-| Nếu cần DB/network? | Fixture/container tối thiểu và version pinned |
-| Có dọn dữ liệu nhạy cảm? | Không PII/secrets/internal tokens |
-| Có output được kiểm chứng? | Stdout chính xác, stacktrace core và exit code |
-| Có regression test sau fix? | Failing input cũ phải qua contract mới |
-| Có ghi hạn chế? | Không claim deterministic tuyệt đối/hoàn toàn portable nếu chưa xác nhận |
+| Is the failure concrete? | Exception/logic mismatch with expected vs. actual |
+| Are exact run commands included? | Complete `javac`/`java` or build-tool commands |
+| Is source complete? | Class, imports, main/test method, and needed data |
+| Uses supported APIs? | Stable Java SE, valid JDK target, no internal/legacy hacks |
+| Java version/vendor listed? | `java -version`, `javac -version` |
+| Positive control included? | Non-failing case passes |
+| Failing case included? | Preserves **same bug** and is test-verified |
+| Failure signature tight enough? | Not merely nonzero exit or broad `Throwable` |
+| Input minimized? | No essential piece removable without losing the trigger |
+| Important order/state preserved? | Yes, if the bug depends on it |
+| Locale/timezone/seed pinned? | Yes, when they affect behavior |
+| If concurrent? | Controlled interleaving / happens-before |
+| If DB/network required? | Minimal fixture/container with pinned versions |
+| Sensitive data scrubbed? | No PII/secrets/internal tokens |
+| Output verified? | Exact stdout, core stack trace, and exit code |
+| Regression test after fix? | Old failing input obeys the new contract |
+| Limitations documented? | Never claims total determinism or portability unverified |
 
-## 26. Nguồn chính thức và tiếp tục học
+## 26. Official Sources and Further Study
 
-- [Oracle Java SE 25 — Collectors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toMap` overload hai tham số ném `IllegalStateException` nếu mapped keys trùng; overload ba tham số cho phép merge policy.
-- [Oracle Java SE 25 — CyclicBarrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): cho phép các threads chờ nhau tại một barrier, hỗ trợ timed waits và memory-consistency effects.
-- [Oracle Java SE 25 — AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): `incrementAndGet()` là thao tác tăng nguyên tử.
-- [Oracle Java SE 25 — java.util.concurrent package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html): `happens-before` và các synchronization utilities.
-- [Java Language Specification SE 25, Chapter 17](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): threads, locks, volatile, data races, memory model.
-- [Oracle Java SE 25 — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `toLowerCase()` và `toLowerCase(Locale)`, ví dụ trường hợp locale-sensitive.
-- [Oracle Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): default Locale và `Locale.ROOT`.
-- [Oracle Java SE 25 — javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` và `-encoding`.
-- [Oracle Java SE 25 — java command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): JVM system properties, version, diagnostics và runtime options.
-- [Oracle Java SE 25 — Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): `start()`, `join()` và luồng thực thi.
-- [Oracle Java SE 25 — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): `record` là ngôn ngữ ổn định từ Java 16; bài dùng target Java 17+.
-- [Oracle Java SE 25 — StandardCharsets](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): chỉ rõ UTF-8 thay vì phụ thuộc default encoding.
-- [JUnit User Guide](https://docs.junit.org/current/user-guide/): `assertThrows`, parameterized tests, test execution; chỉ dùng khi dự án đã cấu hình dependency phù hợp, không phải yêu cầu của các chương trình Java SE thuần ở bài này.
+- [Oracle Java SE 25 — Collectors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): two-arg `toMap` throws `IllegalStateException` on duplicate keys; three-arg overload accepts a merge policy.
+- [Oracle Java SE 25 — CyclicBarrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): lets threads await each other at a barrier, with timed waits and memory-consistency effects.
+- [Oracle Java SE 25 — AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): `incrementAndGet()` performs an atomic increment.
+- [Oracle Java SE 25 — java.util.concurrent package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html): `happens-before` and synchronization utilities.
+- [Java Language Specification SE 25, Chapter 17](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): threads, locks, volatile, data races, and memory model.
+- [Oracle Java SE 25 — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `toLowerCase()` and `toLowerCase(Locale)`, including locale-sensitive examples.
+- [Oracle Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): default `Locale` and `Locale.ROOT`.
+- [Oracle Java SE 25 — javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` and `-encoding`.
+- [Oracle Java SE 25 — java command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): JVM system properties, version, diagnostics, and runtime options.
+- [Oracle Java SE 25 — Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): `start()`, `join()`, and threads of execution.
+- [Oracle Java SE 25 — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): `record` is stable syntax since Java 16; article targets Java 17+.
+- [Oracle Java SE 25 — StandardCharsets](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): specifying UTF-8 explicitly instead of relying on default encoding.
+- [JUnit User Guide](https://docs.junit.org/current/user-guide/): `assertThrows`, parameterized tests, and test execution; use only when your project configures the dependency, not required by the plain Java SE programs here.
 
-**Ghi nhớ:** Rút gọn lỗi không phải “xóa code cho thật ít”, mà là giữ được **cùng failure predicate** sau mỗi lần bỏ bớt input/code/dependency/môi trường. Một MRE tốt có **failing case tối thiểu, positive control, commands chạy lại, Java/environment versions và output đáng tin**. Với lỗi đồng thời, kiểm soát **interleaving**; với lỗi chỉ có trên một máy, đưa **locale/timezone/charset/JDK flags** trở thành input tường minh. Chỉ sửa bug sau khi đã có một trường hợp tái lập được, rồi **biến chính trường hợp ấy thành regression test**.
+**Remember:** Reducing a bug is not "deleting code until tiny", but preserving the **same failure predicate** after every removal of input, code, dependencies, or environment. A solid MRE includes a **minimal failing case, positive control, repeatable commands, Java/environment versions, and reliable output**. For concurrency bugs, control **interleaving**; for single-machine bugs, make **locale/timezone/charset/JDK flags** explicit inputs. Fix a bug only after building a reproducer, then **turn that exact reproducer into a regression test**.

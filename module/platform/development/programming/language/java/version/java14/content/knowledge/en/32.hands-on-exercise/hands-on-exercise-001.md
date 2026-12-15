@@ -1,24 +1,24 @@
-# Thực hành tổng hợp: xây phép phân loại trả giá trị bằng switch expression trong Java
+# Hands-On Practice: Building a Value-Returning Classifier with Switch Expressions in Java
 
-## 1. Bài toán và kết quả mong đợi
+## 1. Problem Statement and Expected Result
 
-Giả sử một hệ thống tiếp nhận các phiếu hỗ trợ khách hàng. Mỗi phiếu có **loại sự kiện** như sự cố dịch vụ, cảnh báo bảo mật, lỗi thanh toán, câu hỏi sử dụng hoặc góp ý tính năng. Hệ thống cần **phân loại** mỗi loại sang một tuyến xử lý (đội phụ trách) và thời hạn phản hồi dự kiến.
+Suppose a system receives customer support tickets. Each ticket has an **event type** such as a service outage, security alert, payment error, usage question, or feature request. The system needs to **classify** each type into a routing target (the responsible team) and an expected response deadline.
 
-Ta muốn viết một hàm có giao diện rõ ràng:
+We want to write a function with a clear interface:
 
 ~~~text
-Loại sự kiện đầu vào
+Input event type
           |
           v
-Phép phân loại bằng switch expression
+Classification with switch expression
           |
           v
-Một kết quả: đội phụ trách + thời hạn phản hồi
+A single result: responsible team + response deadline
 ~~~
 
-Ví dụ:
+Example:
 
-| Loại phiếu | Đội phụ trách | Mục tiêu phản hồi (phút) |
+| Ticket type | Responsible team | Response target (minutes) |
 | --- | --- | ---: |
 | SERVICE_OUTAGE | incident | 15 |
 | SECURITY_ALERT | security | 10 |
@@ -26,17 +26,17 @@ Ví dụ:
 | USAGE_QUESTION | support | 240 |
 | FEATURE_REQUEST | product | 1440 |
 
-**Các giá trị thời gian trong bảng là quy tắc giả định của bài thực hành, không phải cam kết SLA thực tế của một sản phẩm.**
+**The time values in this table are hypothetical rules for this hands-on exercise, not an actual product SLA commitment.**
 
-Thay vì viết nhiều câu lệnh `if/else` hoặc một `switch` statement gán cùng biến qua nhiều nhánh, ta sử dụng **`switch expression`**: một biểu thức chọn nhánh và **trả về một giá trị** có kiểu được kiểm tra khi biên dịch.
+Instead of writing many `if/else` statements or a `switch` statement that assigns the same variable across multiple branches, we use a **`switch expression`**: an expression that selects a branch and **returns a value** whose type is checked at compile time.
 
-Đây là tính năng **đã chính thức hóa từ Java 14** theo **JEP 361** và vẫn được hỗ trợ trong JDK hiện đại. Tài liệu dùng các ví dụ chạy trên **Java 17+**; một ví dụ sử dụng `record`, là tính năng đã ổn định từ Java 16. Phần cú pháp cốt lõi `switch expression` không cần bật preview.
+This feature has been **standardized since Java 14** under **JEP 361** and remains supported in modern JDKs. This document uses examples that run on **Java 17+**; one example uses `record`, which has been stable since Java 16. The core `switch expression` syntax does not require enabling preview features.
 
-## 2. Nhìn rõ sự khác biệt giữa switch expression và switch statement
+## 2. Clearly Seeing the Difference Between a Switch Expression and a Switch Statement
 
-Cả hai đều dùng từ khóa `switch` nhưng có **vai trò khác nhau**.
+Both use the `switch` keyword, but they serve **different roles**.
 
-### Switch statement: thực hiện các câu lệnh
+### Switch statement: executes statements
 
 ~~~java
 String category;
@@ -47,9 +47,9 @@ switch (code) {
 }
 ~~~
 
-Đây là đoạn minh họa đặt trong một phương thức có biến `code`. Nó là **statement**: chương trình thực thi một trong các lệnh gán vào `category`. Dùng dấu mũi tên `->` không tự làm switch trở thành expression.
+This is an illustrative snippet placed inside a method that has a `code` variable. It is a **statement**: the program executes one of the assignments to `category`. Using the arrow `->` does not automatically make a switch an expression.
 
-### Switch expression: trực tiếp tạo ra giá trị
+### Switch expression: directly produces a value
 
 ~~~java
 String category = switch (code) {
@@ -59,21 +59,21 @@ String category = switch (code) {
 };
 ~~~
 
-Dấu hiệu quan trọng:
+Key indicators:
 
-- Toàn bộ phần `switch (...) { ... }` nằm **bên phải phép gán**, vì vậy nó là một **expression**.
-- Mỗi nhánh tạo ra một **giá trị** có kiểu phù hợp với `String`.
-- Dấu **`;` sau ngoặc đóng** kết thúc câu lệnh khai báo/gán chứa biểu thức.
-- Không cần tạo biến tạm và không cần gán biến ấy trong từng case.
-- Compiler kiểm tra **tính bao phủ (exhaustiveness)** của switch expression.
+- The entire `switch (...) { ... }` construct is on **the right-hand side of an assignment**, so it is an **expression**.
+- Each branch produces a **value** whose type is compatible with `String`.
+- The **`;` after the closing brace** terminates the declaration/assignment statement containing the expression.
+- There is no need to create a temporary variable or assign that variable in every case.
+- The compiler checks the **exhaustiveness** of the switch expression.
 
-Switch statement vẫn hoàn toàn hợp lệ trong Java mới; không phải API bị loại bỏ. Hãy chọn statement khi mục tiêu chủ yếu là **thực hiện hành động**, và expression khi mục tiêu là **tính một kết quả**.
+A switch statement is still completely valid in modern Java; it is not a deprecated API. Choose a statement when the primary goal is to **perform an action**, and an expression when the goal is to **compute a result**.
 
-Một phép phân loại thuần túy (cùng đầu vào, cùng đầu ra) thường dễ đọc và dễ kiểm thử hơn khi được biểu diễn bằng switch expression.
+A pure classification (same input, same output) is usually easier to read and test when expressed as a switch expression.
 
-## 3. Cú pháp cần nhớ trước khi thực hành
+## 3. Syntax to Remember Before Practicing
 
-Mẫu phổ biến nhất:
+The most common pattern:
 
 ~~~java
 Result value = switch (selector) {
@@ -83,18 +83,18 @@ Result value = switch (selector) {
 };
 ~~~
 
-Trong đó:
+Where:
 
-- `selector` là giá trị được xét, ví dụ `int`, `String` hoặc `enum` trong Java 17.
-- Mỗi nhãn `case` chọn một nhánh.
-- `case B, C` cho phép **nhiều nhãn dùng chung một kết quả**.
-- `-> expression` trả về giá trị của expression đó.
-- `default` xử lý các giá trị không khớp nhãn, khi thích hợp.
-- Mọi đường thực thi bình thường của switch expression phải **có giá trị kết quả**; một nhánh có thể kết thúc đột ngột bằng `throw`.
+- `selector` is the value being evaluated, such as `int`, `String`, or `enum` in Java 17.
+- Each `case` label selects a branch.
+- `case B, C` allows **multiple labels to share a single result**.
+- `-> expression` returns the value of that expression.
+- `default` handles values that do not match any label, when appropriate.
+- Every normal execution path of a switch expression must **produce a result value**; a branch may terminate abruptly with `throw`.
 
-### Nhánh cần nhiều câu lệnh: dùng `yield`
+### Branches requiring multiple statements: use `yield`
 
-Nếu cần tính toán, chuẩn hóa hoặc ghi log hợp lệ trước khi tạo kết quả, dùng **block**:
+If you need to compute, normalize, or perform valid logging before producing a result, use a **block**:
 
 ~~~java
 int answer = switch (code) {
@@ -107,15 +107,15 @@ int answer = switch (code) {
 };
 ~~~
 
-**`yield` đưa giá trị ra khỏi switch expression.** Nó **không giống**:
+**`yield` produces a value out of the switch expression.** It is **not the same as**:
 
-- `break`: thoát vòng lặp hoặc switch statement, không cung cấp giá trị cho switch expression.
-- `return`: kết thúc phương thức; **không được dùng để return ra khỏi switch expression như ví dụ `yield`**.
-- `continue`: chuyển vòng lặp; không phải cách cấp kết quả cho biểu thức.
+- `break`: exits a loop or switch statement; it does not provide a value for a switch expression.
+- `return`: exits the enclosing method; **it cannot be used to return out of a switch expression as in the `yield` example**.
+- `continue`: advances a loop iteration; it is not a way to supply a result to an expression.
 
-Với nhánh ngắn, ưu tiên `case X -> expression;`. Với nhánh cần nhiều câu lệnh, dùng `case X -> { ... yield value; }`. Đừng thêm block không có lý do chỉ để mọi nhánh trông giống nhau.
+For short branches, prefer `case X -> expression;`. For branches requiring multiple statements, use `case X -> { ... yield value; }`. Do not add unnecessary blocks just to make every branch look identical.
 
-### Có thể ném exception ngay trong nhánh
+### You can throw an exception directly inside a branch
 
 ~~~java
 int minutes = switch (code) {
@@ -125,26 +125,26 @@ int minutes = switch (code) {
 };
 ~~~
 
-Một nhánh `throw` là hợp lệ vì nó **không hoàn tất bình thường**, không cần tạo một giá trị giả. Cách này hữu ích khi dữ liệu đầu vào không hợp lệ cần bị từ chối, thay vì lặng lẽ phân loại thành “khác”.
+A `throw` branch is valid because it **does not complete normally**, so it does not need to produce a dummy value. This approach is useful when invalid input data should be rejected rather than silently classified as "other".
 
-## 4. Thiết kế hợp đồng phân loại trước khi viết code
+## 4. Designing the Classification Contract Before Writing Code
 
-Để một bộ phân loại đáng tin cậy, nên xác định:
+For a classifier to be reliable, you should define:
 
-1. **Miền đầu vào:** một tập loại phiếu do `enum` định nghĩa, hay chuỗi từ API/JSON, hay một mã số?
-2. **Miền đầu ra:** một `String`, `enum`, một số phút, hoặc object gom nhiều thuộc tính?
-3. **Nhánh nào tương đương:** những loại đầu vào nào được nhóm chung và vì sao?
-4. **Đầu vào không hợp lệ:** với chuỗi lạ, có trả trạng thái UNKNOWN hợp lệ hay phải ném exception?
-5. **`null`:** có được chấp nhận hay phải bị từ chối? Nếu từ chối, lỗi cần rõ ràng.
-6. **Tính đầy đủ:** khi thêm một giá trị `enum` mới, có muốn compiler buộc cập nhật bộ phân loại không?
-7. **Tác dụng phụ:** có cần cập nhật database, gửi email trong nhánh, hay nên giữ hàm phân loại thuần túy và xử lý tác dụng phụ bên ngoài?
-8. **Kiểm thử:** có thể viết test cho **toàn bộ nhánh**, các đầu vào biên và dữ liệu lỗi hay không?
+1. **Input domain:** a set of ticket types defined by an `enum`, strings from an API/JSON, or numeric codes?
+2. **Output domain:** a `String`, `enum`, a number of minutes, or an object grouping multiple attributes?
+3. **Which branches are equivalent:** which input types are grouped together and why?
+4. **Invalid inputs:** for an unknown string, should it return a valid UNKNOWN state or throw an exception?
+5. **`null`:** is it accepted or must it be rejected? If rejected, the error must be clear.
+6. **Completeness:** when adding a new `enum` value, do you want the compiler to force updating the classifier?
+7. **Side effects:** do you need to update a database or send emails inside a branch, or should the classification function remain pure and handle side effects externally?
+8. **Testing:** can you write tests for **all branches**, boundary inputs, and invalid data?
 
-Trong bài này, kết quả gồm **hai thuộc tính**, nên một `record Route` là kiểu giá trị gọn, có các accessor `team()` và `targetMinutes()`. `record` ổn định từ Java 16; ví dụ được compile với `--release 17`. Nếu dự án chỉ nhắm Java 14, có thể thay record bằng class thông thường hoặc trả về một `enum`/`String`; cú pháp `switch expression` vẫn áp dụng.
+In this exercise, the result consists of **two attributes**, so a `record Route` is a concise value type with accessors `team()` and `targetMinutes()`. `record` has been stable since Java 16; the example is compiled with `--release 17`. If a project targets only Java 14, you can replace the record with a regular class or return an `enum`/`String`; the `switch expression` syntax still applies.
 
-## 5. Ví dụ Java 17+ số 1: phân loại phiếu bằng enum và trả về record
+## 5. Java 17+ Example 1: Classifying Tickets with an Enum and Returning a Record
 
-Tạo file tên **`TicketRoutingDemo.java`**:
+Create a file named **`TicketRoutingDemo.java`**:
 
 ~~~java
 import java.util.Objects;
@@ -201,14 +201,14 @@ public class TicketRoutingDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 TicketRoutingDemo.java
 java TicketRoutingDemo
 ~~~
 
-**Stdout đã được kiểm thử trên JDK hiện đại với target Java 17:**
+**Stdout verified on a modern JDK targeting Java 17:**
 
 ~~~text
 allEnumCasesVerified=5
@@ -218,43 +218,43 @@ feedback=Route[team=product, targetMinutes=1440]
 nullRejected=true
 ~~~
 
-### Phân tích từng phần
+### Part-by-Part Breakdown
 
-**1. Đầu vào kiểu enum**
+**1. Enum input**
 
-`TicketType` chỉ có năm giá trị được mô tả. Việc sử dụng `enum` thay cho chuỗi tùy ý ngăn mã nghiệp vụ vô tình truyền `"security-alert"`, `"SECURITY"` và `"alert"` như ba loại không đồng nhất. Nếu đầu vào đến từ HTTP/JSON, hãy **parse/validate ở lớp biên** rồi truyền enum đã được xác nhận vào hàm phân loại.
+`TicketType` has only the five described values. Using an `enum` instead of arbitrary strings prevents business logic from accidentally passing `"security-alert"`, `"SECURITY"`, and `"alert"` as three inconsistent types. If input comes from HTTP/JSON, **parse/validate it at the boundary layer** and then pass the validated enum into the classification function.
 
-**2. Kết quả kiểu record**
+**2. Record output**
 
-`Route(team, targetMinutes)` là một giá trị bất biến ở mức các thành phần kiểu `String` và `int`. Record tự sinh accessor, `equals`, `hashCode` và `toString` phù hợp. Đầu ra có nhiều thuộc tính nhưng vẫn chỉ là **một giá trị** của switch expression. Đừng hiểu “switch trả một giá trị” thành “bắt buộc chỉ trả primitive hoặc String”.
+`Route(team, targetMinutes)` is an immutable value at the level of its `String` and `int` components. The record automatically generates appropriate accessors, `equals`, `hashCode`, and `toString`. The output has multiple attributes, yet it is still **a single value** returned by the switch expression. Do not interpret "a switch returns a single value" as "it must return only a primitive or String".
 
-**3. Cách trả kết quả trực tiếp**
+**3. Returning the result directly**
 
-`return switch (type) { ... };` là hợp lệ vì switch là một **expression** xuất hiện tại vị trí sau `return`. Chúng ta không cần tạo một biến `Route route;` bên ngoài và gán trong từng nhánh.
+`return switch (type) { ... };` is valid because switch is an **expression** appearing in the position after `return`. We do not need to declare an external `Route route;` variable and assign it in each branch.
 
-**4. Nhánh có block và `yield`**
+**4. Branch with a block and `yield`**
 
-Ở `SECURITY_ALERT`, code tính `team` và `targetMinutes` trong block rồi `yield new Route(...)`. Những biến cục bộ đó có scope trong block. `yield` trả **record** về switch expression, và `return` bên ngoài trả record từ phương thức `classify`.
+In `SECURITY_ALERT`, the code computes `team` and `targetMinutes` inside a block and then runs `yield new Route(...)`. Those local variables are scoped to the block. `yield` returns the **record** to the switch expression, and the outer `return` returns the record from the `classify` method.
 
-**5. Enum không cần `default` nếu mọi hằng số đã được bao phủ**
+**5. An enum does not need `default` if all constants are covered**
 
-Vì đã liệt kê tất cả năm hằng số của `TicketType`, switch expression là **exhaustive**. Không có `default` là chủ ý thiết kế để compiler cảnh báo khi sau này thêm hằng số mới nhưng chưa bổ sung nhánh phân loại.
+Because all five constants of `TicketType` are listed, the switch expression is **exhaustive**. Omitting `default` is an intentional design choice so that the compiler warns you if a new constant is added later without adding its classification branch.
 
-**6. Kiểm tra `null` tường minh**
+**6. Explicit `null` check**
 
-`Objects.requireNonNull(type, "type")` từ chối null trước switch với `NullPointerException` và một thông điệp định hướng. Unit test trong `main` xác nhận trường hợp null bị từ chối; bài không dựa trên chuỗi lỗi do JVM tự tạo cho một null switch.
+`Objects.requireNonNull(type, "type")` rejects null before the switch with a `NullPointerException` and a targeted message. The unit check in `main` confirms that the null case is rejected; this exercise does not rely on the JVM-generated error string for a null switch.
 
-**7. Kiểm tra kết quả bằng assertion chủ động**
+**7. Checking results with active assertions**
 
-`assertRoute` ném `AssertionError` khi kết quả không khớp. Điều này **không giống câu lệnh `assert` của Java**, vốn có thể bị tắt nếu không bật `-ea`. Dùng method kiểm tra chủ động giúp bản demo có kết quả rõ ràng trong mọi lần chạy.
+`assertRoute` throws `AssertionError` when the result does not match. This is **different from Java's `assert` statement**, which can be disabled unless `-ea` is enabled. Using an active check method ensures the demo produces clear verification on every run.
 
-**8. Không có `fall-through` giữa các nhánh mũi tên**
+**8. No `fall-through` between arrow branches**
 
-Sau khi chọn `SERVICE_OUTAGE`, chương trình trả một `Route("incident",15)`; nó không đi tiếp sang nhánh `SECURITY_ALERT`. Đây là lợi ích quan trọng khi viết bộ phân loại: không cần thêm `break;` sau từng nhánh `->`.
+After selecting `SERVICE_OUTAGE`, the program returns a `Route("incident",15)`; it does not fall through to the `SECURITY_ALERT` branch. This is a major benefit when writing classifiers: there is no need to add `break;` after each `->` branch.
 
-## 6. Tại sao kiểm tra tính bao phủ enum lại rất hữu ích?
+## 6. Why Is Enum Exhaustiveness Checking So Useful?
 
-Giả sử có người thêm:
+Suppose someone adds:
 
 ~~~java
 enum TicketType {
@@ -263,22 +263,22 @@ enum TicketType {
 }
 ~~~
 
-Nhưng phương thức `classify` **chưa có nhánh `DATA_LOSS`** và không có `default`.
+However, the `classify` method **does not yet have a `DATA_LOSS` branch** and has no `default`.
 
-Khi biên dịch lại source tương ứng, `javac` sẽ từ chối switch expression không exhaustive. Việc thiếu nhánh được phát hiện **trước khi deploy**, thay vì âm thầm trả về một tuyến xử lý mặc định không đúng.
+When recompiling the corresponding source, `javac` will reject the non-exhaustive switch expression. The missing branch is caught **before deployment**, instead of silently returning an incorrect default route.
 
-Trong thực tế, cần hỏi: khi thêm enum mới, muốn gì?
+In practice, you must ask: when a new enum constant is added, what behavior do you want?
 
-- Nếu mỗi hằng số cần quy tắc riêng, hãy **liệt kê tất cả case và không đặt `default` che lấp phần thiếu**.
-- Nếu chính sách thực sự có một kết quả mặc định hợp lệ cho nhiều giá trị, `default -> ...` là đúng về mặt nghiệp vụ; nhưng phải hiểu compiler sẽ không nhắc cập nhật nhánh khi thêm enum.
-- Khi enum đến từ một thư viện khác được cập nhật riêng, cũng cần **biên dịch lại các phụ thuộc và chạy integration tests**; khả năng toàn vẹn mã byte ở runtime không thể chỉ dựa vào compile-time exhaustiveness của một module chưa được rebuild.
-- Các ngoại lệ xảy ra khi enum runtime thay đổi khác với enum ở thời điểm compile có thể khác nhau theo phiên bản JDK và dạng switch; không viết test phụ thuộc chặt vào một câu chữ thông báo lỗi.
+- If each constant requires its own rule, **list every case and do not place a `default` that masks missing ones**.
+- If policy genuinely has a valid default outcome for multiple values, `default -> ...` is correct from a business standpoint; however, understand that the compiler will not remind you to update branches when adding enum constants.
+- When an enum comes from a separate library that is updated independently, you also need to **recompile dependent modules and run integration tests**; runtime bytecode integrity cannot rely solely on compile-time exhaustiveness of an un-rebuilt module.
+- Exceptions thrown when a runtime enum differs from the compile-time enum can vary by JDK version and switch form; do not write tests that depend tightly on exact error message wording.
 
-**Bài học:** exhaustiveness là một hợp đồng có giá trị, đặc biệt với các trạng thái domain hữu hạn. Nhưng nó **không** thay thế version management, unit tests hoặc xác thực dữ liệu đầu vào.
+**Lesson:** exhaustiveness is a valuable contract, especially for finite domain states. However, it **does not** replace version management, unit tests, or input data validation.
 
-## 7. Ví dụ Java 14 thuần: switch expression không cần record
+## 7. Pure Java 14 Example: Switch Expression Without Records
 
-Để tách phần cốt lõi ra khỏi tính năng record mới hơn, ví dụ sau sử dụng **chỉ cú pháp switch expression đã stable từ Java 14**:
+To separate the core feature from the newer `record` feature, the following example uses **only switch expression syntax that has been stable since Java 14**:
 
 ~~~java
 public class Java14SwitchValueDemo {
@@ -299,14 +299,14 @@ public class Java14SwitchValueDemo {
 }
 ~~~
 
-Tên file: **`Java14SwitchValueDemo.java`**. Trên JDK hỗ trợ cross-compilation cho Java 14:
+Filename: **`Java14SwitchValueDemo.java`**. On a JDK that supports cross-compilation for Java 14:
 
 ~~~bash
 javac --release 14 -encoding UTF-8 Java14SwitchValueDemo.java
 java Java14SwitchValueDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 NONE
@@ -314,13 +314,13 @@ NORMAL
 IMPORTANT
 ~~~
 
-Đây là một **ví dụ cú pháp Java 14 stable**, không có record, text block hay pattern matching từ các bản mới. Lệnh có thể chạy bằng JDK mới có hỗ trợ `--release 14`, nhưng chỉ được thực thi nếu đúng JDK và toolchain hỗ trợ; các bài test thực tế phía trên đã chạy với `--release 17`. Hãy coi hai mục tiêu riêng: **khả năng biên dịch source theo Java 14** và **chạy sản phẩm trên runtime mục tiêu**.
+This is a **stable Java 14 syntax example**, with no records, text blocks, or pattern matching from newer versions. The command can run on a newer JDK supporting `--release 14`, but should only be executed if the exact JDK and toolchain support it; the actual tests above were run with `--release 17`. Treat these as two separate goals: **compiling source for Java 14 compatibility** and **running the product on the target runtime**.
 
-Một chi tiết hữu ích: `case 1, 2 -> "NORMAL";` cho thấy nhiều giá trị đầu vào có cùng kết quả nhưng vẫn không có fall-through.
+One useful detail: `case 1, 2 -> "NORMAL";` shows multiple input values sharing the same result while still having no fall-through.
 
-## 8. Dữ liệu đầu vào String: phải làm rõ chuẩn hóa và chính sách lỗi
+## 8. String Inputs: Clarifying Normalization and Error Policy
 
-Trong nhiều hệ thống, dữ liệu ban đầu là mã từ HTTP, database hoặc message queue, chẳng hạn:
+In many systems, raw data arrives as codes from HTTP, a database, or a message queue, such as:
 
 ~~~text
 sev0
@@ -330,24 +330,24 @@ info
 SEV9
 ~~~
 
-Lúc này, có thể sử dụng **String switch expression**, nhưng không nên giả định:
+In this case, you can use a **String switch expression**, but you should not assume:
 
-- `"sev0"` tự bằng `"SEV0"`: String switch **phân biệt chữ hoa/thường**.
-- Dữ liệu có khoảng trắng tự được trim: không có hành vi chuẩn hóa ngầm.
-- Bất kỳ mã lạ nào cũng nên được gắn vào nhóm “thấp nhất”: điều đó có thể che dữ liệu sai.
-- `null` tự được đưa vào nhánh `default` trong Java 17: điều này **không đúng**.
-- Một nhánh `case` có thể dùng phép so sánh tùy ý như `case code.startsWith("SEV")`: trong String switch expression thông thường của Java 17, nhãn case là **hằng chuỗi**, không phải điều kiện boolean tùy ý.
+- `"sev0"` automatically equals `"SEV0"`: String switch is **case-sensitive**.
+- Inputs with whitespace are automatically trimmed: there is no implicit normalization behavior.
+- Any unknown code should be placed in the "lowest" tier: that can hide invalid data.
+- `null` automatically enters the `default` branch in Java 17: this is **false**.
+- A `case` branch can use an arbitrary comparison like `case code.startsWith("SEV")`: in standard Java 17 String switch expressions, case labels are **string constants**, not arbitrary boolean conditions.
 
-Thiết kế nên đi theo hai bước:
+The design should follow two steps:
 
-1. **Validate và normalize** dữ liệu đầu vào một lần, ví dụ `Objects.requireNonNull(rawCode)`, `strip()`, `toUpperCase(Locale.ROOT)`.
-2. **Phân loại** mã đã chuẩn hóa bằng switch expression.
+1. **Validate and normalize** input data once, e.g., `Objects.requireNonNull(rawCode)`, `strip()`, `toUpperCase(Locale.ROOT)`.
+2. **Classify** the normalized code with a switch expression.
 
-Sử dụng `Locale.ROOT` thay cho default locale giúp quy tắc mã máy/mã sự kiện ổn định hơn giữa môi trường. Nó không phải giải pháp quốc tế hóa văn bản tự nhiên: nếu đang phân loại tên riêng hoặc ngôn ngữ người dùng, cần đặc tả dữ liệu riêng.
+Using `Locale.ROOT` instead of the default locale makes machine/event code rules consistent across environments. It is not a natural-language internationalization solution: if you are classifying proper nouns or user-language text, define a separate data specification.
 
-## 9. Ví dụ Java 17+ số 2: String switch, nhóm nhãn, yield và lỗi chủ động
+## 9. Java 17+ Example 2: String Switch, Grouped Labels, Yield, and Explicit Errors
 
-Tạo file **`CodeClassificationDemo.java`**:
+Create **`CodeClassificationDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -415,14 +415,14 @@ public class CodeClassificationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 CodeClassificationDemo.java
 java CodeClassificationDemo
 ~~~
 
-**Stdout đã được kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 sev0=5
@@ -442,27 +442,27 @@ grade100=A
 invalidScoreRejected=true
 ~~~
 
-### Phân tích ý nghĩa bài thực hành
+### Analyzing the Practical Meaning
 
-**Nhóm hằng chuỗi trong một case:** `case "SEV0", "OUTAGE" -> 5;` là hai mã hợp lệ cùng nhận SLA minh họa 5 phút. Không cần viết hai khối if/else hoặc trùng return statement.
+**Grouping string constants in one case:** `case "SEV0", "OUTAGE" -> 5;` represents two valid codes sharing the illustrative 5-minute SLA. There is no need for two `if/else` blocks or duplicate return statements.
 
-**Sử dụng yield khi cần tính:** `case "SEV1" -> { ... yield baseline + safetyMargin; }` tính 15 + 5 = 20. Block vẫn **sinh một giá trị int** cho toàn bộ switch expression.
+**Using yield when computation is needed:** `case "SEV1" -> { ... yield baseline + safetyMargin; }` computes 15 + 5 = 20. The block still **produces an `int` value** for the entire switch expression.
 
-**Xử lý mã không biết:** `default -> throw new IllegalArgumentException(...)` từ chối `SEV9`. Chỉ nên áp dụng chính sách này nếu các mã chưa biết thực sự phải lỗi; với yêu cầu sản phẩm cần “OTHER”, có thể trả một enum `UNKNOWN` thay cho exception. Điểm cốt lõi là **quyết định có chủ đích**.
+**Handling unknown codes:** `default -> throw new IllegalArgumentException(...)` rejects `SEV9`. Apply this policy only if unknown codes must truly fail; for product requirements expecting "OTHER", you can return an `UNKNOWN` enum instead of an exception. The key is making an **intentional decision**.
 
-**Chuẩn hóa trước switch:** `" sev0 "` được `strip()` và `toUpperCase(Locale.ROOT)` thành `"SEV0"`, nên cùng nhóm với `"OUTAGE"`. Cách xử lý không phụ thuộc locale mặc định của server.
+**Normalizing before switching:** `" sev0 "` is passed through `strip()` and `toUpperCase(Locale.ROOT)` to become `"SEV0"`, matching the same group as `"OUTAGE"`. This behavior does not depend on the server's default locale.
 
-**Phân loại điểm theo khoảng:** Java 17 switch trên `int` không tự hỗ trợ nhãn như `case 70..89`. Thay vào đó, code kiểm tra miền [0,100] rồi ánh xạ `score / 10` thành các **band rời rạc**. Mỗi band (số nguyên) được switch xử lý.
+**Classifying scores by range:** A Java 17 switch on `int` does not natively support labels like `case 70..89`. Instead, the code validates the range [0,100] and maps `score / 10` into **discrete bands**. Each integer band is handled by the switch.
 
-**Kiểm tra biên:** các điểm 49/50, 69/70, 89/90 xác nhận ranh giới giữa các nhóm; 0 và 100 xác nhận hai đầu miền. `grade(101)` bị từ chối **trước khi lấy band**, tránh việc ngoài miền bị phân loại sai.
+**Boundary testing:** scores 49/50, 69/70, and 89/90 verify the boundaries between groups; 0 and 100 verify both ends of the domain. `grade(101)` is rejected **before computing the band**, preventing out-of-range values from being misclassified.
 
-**Không giả định số thập phân cũng chia 10 như int:** `score` có kiểu `int`, nên `/10` là chia số nguyên. Nếu yêu cầu phân loại điểm có phần thập phân hoặc khoảng với ranh giới không đều, có thể dùng `if/else`, hàm tìm band hoặc một bảng rules thay vì cố gò vào switch.
+**Do not assume decimals also divide by 10 like `int`:** `score` is of type `int`, so `/10` is integer division. If requirements demand classifying fractional scores or ranges with uneven boundaries, use `if/else`, a band-lookup function, or a rule table instead of forcing it into a switch.
 
-## 10. Ranh giới dữ liệu và exception: xử lý null đúng theo phiên bản Java
+## 10. Data Boundaries and Exceptions: Handling Null Properly by Java Version
 
-### Java 14–17 với switch expression cổ điển
+### Java 14–17 with classic switch expressions
 
-Đối với `switch` trên `String` hoặc `enum`:
+For `switch` on `String` or `enum`:
 
 ~~~java
 String value = null;
@@ -472,9 +472,9 @@ String result = switch (value) {
 };
 ~~~
 
-Đây là **đoạn minh họa lỗi runtime** ở Java 17, không phải cách xử lý null. **`default` không bắt null** trong dạng switch cổ điển này. Selector null gây **`NullPointerException`** trước khi một nhánh default thông thường có thể được chọn.
+This is an **illustrative runtime error snippet** in Java 17, not a way to handle null. **`default` does not catch null** in this classic switch form. A null selector throws a **`NullPointerException`** before a regular default branch can be selected.
 
-Vì vậy hãy xác định hợp đồng rõ:
+Therefore, define an explicit contract:
 
 ~~~java
 Objects.requireNonNull(value, "value");
@@ -484,7 +484,7 @@ String result = switch (value) {
 };
 ~~~
 
-Hoặc, nếu null có ý nghĩa hợp lệ, xử lý **trước switch**:
+Or, if null has a valid meaning, handle it **before the switch**:
 
 ~~~java
 String result = value == null
@@ -495,11 +495,11 @@ String result = value == null
         };
 ~~~
 
-Cả hai đoạn trên là **mã minh họa trong phương thức** có import `Objects` nếu cần. Đừng bắt `NullPointerException` chung quanh mọi phép phân loại rồi trả “other”, vì như vậy có thể che lỗi lập trình xảy ra **bên trong** các nhánh.
+Both snippets are **illustrative code inside a method** with `Objects` imported if needed. Do not catch `NullPointerException` around an entire classification call and return "other", because doing so can mask programming bugs occurring **inside** the branches.
 
-### Java 21+ có mở rộng mới, nhưng phải dùng đúng language level
+### Java 21+ adds new extensions, but you must use the right language level
 
-Từ **Java 21**, **pattern matching for switch** (JEP 441) được chính thức hóa, cho phép có nhãn `case null` trong những trường hợp phù hợp. Ví dụ một đoạn Java 21+:
+Since **Java 21**, **pattern matching for switch** (JEP 441) has been standardized, allowing a `case null` label in appropriate contexts. Example Java 21+ snippet:
 
 ~~~java
 String answer = switch (value) {
@@ -509,15 +509,15 @@ String answer = switch (value) {
 };
 ~~~
 
-**Đây là ví dụ dành cho Java 21 trở lên**, không được sao chép vào file compile `--release 17` rồi kết luận switch expression Java 17 bị lỗi. Để biên dịch với Java 17 và không dùng preview, hãy giữ giải pháp kiểm tra null bên ngoài switch như phía trên.
+**This example is for Java 21 and later**; do not copy it into a file compiled with `--release 17` and conclude that Java 17 switch expressions are broken. To compile for Java 17 without preview flags, keep the external null-checking approach shown above.
 
-Khi migrate sang Java mới, không phải mọi hành vi về null đều tự động biến mất: nếu một switch không có nhãn xử lý null thích hợp, việc truyền null vẫn có thể gây `NullPointerException`. Không nên coi `default` là catch-all cho null nếu đặc tả language version không cho phép.
+When migrating to newer Java versions, not all null behaviors vanish automatically: if a switch lacks an appropriate null-handling label, passing null can still cause a `NullPointerException`. Do not treat `default` as a catch-all for null unless the language version specification allows it.
 
-## 11. Exhaustiveness: ý nghĩa, giới hạn và hai cách chứng minh
+## 11. Exhaustiveness: Meaning, Limits, and Two Ways to Prove It
 
-**Exhaustive** nghĩa là với mọi giá trị đầu vào mà language rules yêu cầu xét, switch expression có một nhánh cho ra kết quả hoặc ném exception. Compiler kiểm tra nó tại **compile time**.
+**Exhaustive** means that for every input value required by the language rules, the switch expression has a branch that yields a result or throws an exception. The compiler verifies this at **compile time**.
 
-### Với int, String: thường cần default
+### With `int`, `String`: `default` is typically required
 
 ~~~java
 String label = switch (number) {
@@ -527,9 +527,9 @@ String label = switch (number) {
 };
 ~~~
 
-Vì `int` có nhiều giá trị ngoài 1 và 2, nhánh `default` làm switch expression exhaustive.
+Because `int` has many values beyond 1 and 2, the `default` branch makes the switch expression exhaustive.
 
-### Với enum: có thể bao phủ hết hằng số không cần default
+### With `enum`: all constants can be covered without `default`
 
 ~~~java
 enum Flag { ON, OFF }
@@ -542,11 +542,11 @@ static int number(Flag flag) {
 }
 ~~~
 
-Nếu sau này thêm `UNKNOWN` vào enum và **biên dịch lại source này**, compiler có thể yêu cầu bổ sung nhánh mới. Đây là một công cụ giúp quản lý phát triển domain model.
+If `UNKNOWN` is added to the enum later and **this source is recompiled**, the compiler can require adding the new branch. This is a tool that helps manage domain model evolution.
 
-### Không phải mọi kết quả đều cần literal value
+### Not every result needs a literal value
 
-Một nhánh có thể `throw`:
+A branch can `throw`:
 
 ~~~java
 int result = switch (number) {
@@ -555,17 +555,17 @@ int result = switch (number) {
 };
 ~~~
 
-Switch vẫn exhaustive về control flow vì mọi giá trị ngoài 0 đều được xử lý bằng exception, không âm thầm bỏ qua.
+The switch remains exhaustive in terms of control flow because every value other than 0 is handled by an exception rather than silently ignored.
 
-### Khi một switch exhaustive nhưng dữ liệu thay đổi ở runtime
+### When a switch is exhaustive at compile time but data changes at runtime
 
-Nếu enum hoặc thư viện được nâng cấp độc lập khiến giá trị mới xuất hiện **mà client chứa switch chưa được rebuild**, compile-time coverage không đảm bảo không có lỗi runtime. Các bản JDK có thể dùng exception khác nhau trong những trường hợp hiếm như thế. Thiết kế release nên kiểm tra **dependency versions**, chạy integration tests và rebuild phù hợp.
+If an enum or library is upgraded independently so that a new value appears **while the client containing the switch has not been rebuilt**, compile-time coverage does not guarantee no runtime error will occur. Different JDK versions may throw different exceptions in such rare cases. Release engineering should check **dependency versions**, run integration tests, and rebuild appropriately.
 
-## 12. Ba lỗi biên dịch có chủ đích: dùng để học chính xác luật
+## 12. Three Intentional Compilation Errors: Learning the Exact Rules
 
-Để phân biệt lỗi thiết kế switch expression với lỗi dữ liệu runtime, hãy thử những đoạn **cố tình sai**.
+To distinguish switch expression design errors from runtime data errors, try these **intentionally invalid** snippets.
 
-### Lỗi A: switch không bao phủ hết miền int
+### Error A: switch does not cover the entire `int` domain
 
 ~~~java
 class IncompleteSwitch {
@@ -577,17 +577,17 @@ class IncompleteSwitch {
 }
 ~~~
 
-Chưa có nhánh cho các `int` khác 1. Với `javac --release 17`, source này **không biên dịch**, vì expression chưa exhaustive.
+There are no branches for `int` values other than 1. With `javac --release 17`, this source **fails to compile** because the expression is not exhaustive.
 
-Trên JDK được kiểm thử, compiler báo:
+On the tested JDK, the compiler reports:
 
 ~~~text
 error: the switch expression does not cover all possible input values
 ~~~
 
-Cách sửa: thêm `default -> ...` hoặc thiết kế lại miền selector (ví dụ enum hữu hạn) và bao phủ hết giá trị.
+Fix: add `default -> ...` or redesign the selector domain (such as a finite enum) and cover all values.
 
-### Lỗi B: dùng return bên trong nhánh block
+### Error B: using `return` inside a block branch
 
 ~~~java
 class InvalidYield {
@@ -600,13 +600,13 @@ class InvalidYield {
 }
 ~~~
 
-Đây cũng là **mã cố ý sai**. Compiler Java 17 được kiểm thử báo:
+This is also **intentionally invalid code**. The tested Java 17 compiler reports:
 
 ~~~text
 error: attempt to return out of a switch expression
 ~~~
 
-Cách sửa:
+Fix:
 
 ~~~java
 case 1 -> {
@@ -614,9 +614,9 @@ case 1 -> {
 }
 ~~~
 
-Ở đây `yield` trả giá trị cho **switch expression**, còn `return` bên ngoài là cách phương thức trả kết quả. Hai tác vụ không tương đương.
+Here, `yield` returns a value to the **switch expression**, whereas the outer `return` is how the method returns its result. The two operations are not equivalent.
 
-### Lỗi C: case null trong language level 17
+### Error C: `case null` at language level 17
 
 ~~~java
 class NullCaseVersion {
@@ -629,21 +629,21 @@ class NullCaseVersion {
 }
 ~~~
 
-Với `--release 17` **không bật preview**, đoạn này bị từ chối vì nhãn `case null` chưa là cú pháp stable ở Java 17. Máy kiểm thử báo:
+With `--release 17` and **no preview enabled**, this is rejected because the `case null` label is not stable syntax in Java 17. The test machine reports:
 
 ~~~text
 error: null in switch cases is not supported in -source 17
 ~~~
 
-Cách sửa cho dự án Java 17: kiểm tra null ở ngoài switch. Nếu dự án đã áp dụng Java 21+, cú pháp `case null` được hỗ trợ theo JEP 441.
+Fix for Java 17 projects: check null outside the switch. If the project already uses Java 21+, `case null` syntax is supported under JEP 441.
 
-**Phạm vi kết quả:** ba bài test âm đã được chạy trên JDK hiện đại với `javac --release 17`; trạng thái thất bại đúng như dự kiến. Thông điệp lỗi cụ thể có thể khác nhau giữa vendor, phiên bản và locale, vì vậy CI nên kiểm tra **exit code** và nhóm lỗi, không chụp nguyên văn stderr làm hợp đồng tuyệt đối.
+**Scope of results:** all three negative tests were run on a modern JDK with `javac --release 17`; they failed as expected. Exact error messages may differ across vendors, versions, and locales, so CI should check the **exit code** and error category rather than hardcoding verbatim stderr text as an absolute contract.
 
-## 13. Quy tắc về kiểu kết quả: tất cả nhánh phải tương thích
+## 13. Result Type Rules: All Branches Must Be Compatible
 
-Một switch expression có **kiểu** được compiler xác định. Khi đặt trong ngữ cảnh gán hoặc return, kiểu mục tiêu giúp kiểm tra kết quả.
+A switch expression has a **type** determined by the compiler. When placed in an assignment or return context, the target type helps validate the result.
 
-Hợp lệ:
+Valid:
 
 ~~~java
 String label = switch (code) {
@@ -653,7 +653,7 @@ String label = switch (code) {
 };
 ~~~
 
-Cũng hợp lệ khi trả một kiểu domain:
+Also valid when returning a domain type:
 
 ~~~java
 Route route = switch (type) {
@@ -663,22 +663,22 @@ Route route = switch (type) {
 };
 ~~~
 
-Hai đoạn là **minh họa trong scope đã khai báo `code`, `type` và `Route`**, không phải file Java độc lập.
+Both snippets are **illustrations inside a scope where `code`, `type`, and `Route` are declared**, not standalone Java files.
 
-Điều cần tránh: nhánh A trả `String`, nhánh B trả `int`, trong khi bạn mong kết quả là `String`. Compiler không thể chuyển mọi kết quả thành String chỉ vì chúng đều có phương thức `toString()`. Hãy chọn **một kiểu đầu ra rõ ràng** (ví dụ `enum` hoặc record) và giữ cùng hợp đồng ở mọi nhánh.
+What to avoid: branch A returning `String` and branch B returning `int` when you expect a `String` result. The compiler cannot convert every result into a String merely because every type has a `toString()` method. Choose **one clear output type** (such as an `enum` or record) and maintain the same contract across all branches.
 
-Với `var result = switch (...)`, compiler suy ra kiểu chung từ các nhánh theo quy tắc của ngôn ngữ (có thể sử dụng boxing hoặc least upper bound). Không nên lạm dụng `var` nếu tập kết quả có nhiều kiểu khác nhau khiến kiểu suy ra khó đọc; khai báo kiểu domain tường minh giúp người dùng API và reviewer hiểu rõ.
+With `var result = switch (...)`, the compiler infers a common type from the branches according to language rules (potentially using boxing or least upper bound). Do not overuse `var` if the branches have diverse types that make the inferred type hard to read; declaring an explicit domain type helps API consumers and reviewers understand the contract.
 
-Nếu một nhánh có `throw`, nó không cần một giá trị kết quả để thỏa tương thích kiểu, bởi nhánh đó không hoàn tất bình thường.
+If a branch has `throw`, it does not need a result value to satisfy type compatibility because that branch does not complete normally.
 
-## 14. Không có fall-through với nhánh mũi tên, nhưng phải hiểu hai dạng cú pháp
+## 14. No Fall-Through with Arrow Branches, Yet Both Syntax Forms Must Be Understood
 
-Trong Java 14+, switch expression có thể dùng:
+In Java 14+, a switch expression can use:
 
-1. **Switch rules** với `case L -> ...`, thường được khuyến nghị khi phân loại.
-2. **Switch-labeled statement groups** với `case L: ...` và `yield`, có khả năng fall-through theo quy tắc cũ của dạng colon.
+1. **Switch rules** with `case L -> ...`, generally recommended for classification.
+2. **Switch-labeled statement groups** with `case L: ...` and `yield`, which can fall through following the traditional colon-form rules.
 
-Ví dụ cách viết colon hợp lệ:
+Example of valid colon syntax:
 
 ~~~java
 int minutes = switch (code) {
@@ -691,69 +691,69 @@ int minutes = switch (code) {
 };
 ~~~
 
-Dạng này vẫn **hợp lệ**, không phải cú pháp đã bị loại. Tuy nhiên với bộ phân loại đơn giản, mũi tên thường dễ đọc hơn và giảm rủi ro fall-through không mong đợi.
+This form is still **valid**, not removed syntax. However, for simple classifiers, the arrow form is usually easier to read and reduces the risk of unintended fall-through.
 
-Không nên **trộn** nhóm nhãn colon và switch rules arrow trong **cùng một switch block**. Compiler sẽ từ chối các kiểu trộn không hợp lệ. Một file có thể có **nhiều switch khác nhau** dùng hai cách viết, nhưng mỗi switch block cần theo grammar tương ứng.
+Do not **mix** colon label groups and arrow switch rules within **the same switch block**. The compiler will reject invalid mixed styles. One file may contain **different switches** using the two styles, but each individual switch block must follow its corresponding grammar.
 
-Nhớ thêm: `yield` **không dùng thay `break` trong switch statement thông thường** để mô phỏng việc trả về một biến. Nó là cú pháp dành cho việc đưa giá trị ra khỏi switch expression. Với switch statement, một `return` hợp lệ có thể trả từ phương thức hoặc `break` thoát statement, tùy thiết kế.
+Also remember: `yield` is **not a replacement for `break` in a regular switch statement** to simulate returning a variable. It is syntax specifically for producing a value from a switch expression. In a switch statement, a valid `return` can exit the method or `break` can exit the statement, depending on the design.
 
-## 15. Một quy trình phát triển classifier dễ bảo trì
+## 15. A Maintainable Classifier Development Workflow
 
-### Bước 1 — liệt kê input và expected output
+### Step 1 — List inputs and expected outputs
 
-Trước khi viết code, tạo bảng mapping như phần 1. Một hàng mô tả **một quy tắc nghiệp vụ**, không tự thêm hằng số “thử nghiệm” vào enum mà không xác định kết quả mong muốn.
+Before writing code, build a mapping table like in Section 1. Each row describes **one business rule**; do not add "experimental" constants to an enum without defining their expected results.
 
-### Bước 2 — chọn kiểu input
+### Step 2 — Choose the input type
 
-Nếu tập giá trị được quản lý trong code, dùng `enum`. Nếu input là chuỗi từ hệ thống ngoài, validate + normalize tại boundary rồi **chuyển về domain enum** khi phù hợp.
+If the value set is managed in code, use an `enum`. If the input is a string from an external system, validate + normalize at the boundary and **convert to a domain enum** when appropriate.
 
-### Bước 3 — chọn kiểu output
+### Step 3 — Choose the output type
 
-Nếu chỉ một nhãn, trả `String` hoặc enum. Nếu nhiều thuộc tính, trả một object bất biến phù hợp như `record` (Java 16+) hoặc class có final fields. Không tạo side effect chỉ để mang kết quả qua biến toàn cục.
+If it is a single label, return `String` or an enum. If there are multiple attributes, return an appropriate immutable object such as a `record` (Java 16+) or a class with final fields. Do not introduce side effects just to pass results out through global variables.
 
-### Bước 4 — viết switch expression
+### Step 4 — Write the switch expression
 
-Dùng `return switch (...) { ... };` trong method tính kết quả. Với từng case, ưu tiên `-> expression`. Nếu cần nhiều câu lệnh, dùng block + `yield`.
+Use `return switch (...) { ... };` in a method that computes the result. For each case, prefer `-> expression`. If multiple statements are needed, use a block + `yield`.
 
-### Bước 5 — quyết định default
+### Step 5 — Decide on `default`
 
-Với enum đã bao phủ toàn bộ, thường **không cần default** nếu muốn compiler bắt buộc cập nhật khi thêm giá trị. Với String/int có miền rộng, chọn default có ý nghĩa nghiệp vụ hoặc ném lỗi rõ ràng.
+For fully covered enums, usually **omit `default`** if you want the compiler to enforce updates when new values are added. For wide-domain `String`/`int` inputs, choose a business-meaningful default or throw an explicit error.
 
-### Bước 6 — validate null và input ngoài miền
+### Step 6 — Validate null and out-of-domain inputs
 
-Không để null hoặc mã không hợp lệ lặng lẽ trở thành kết quả bình thường nếu domain không chấp nhận. Với numeric ranges, kiểm tra biên trước khi lấy bucket.
+Do not let null or invalid codes silently become normal results if the domain forbids them. For numeric ranges, validate bounds before computing the bucket.
 
-### Bước 7 — kiểm thử tất cả nhánh
+### Step 7 — Test all branches
 
-Dùng các phép kiểm tra trả về expected values. Với enum, có thể thêm test duyệt `values()` và xác nhận mỗi hằng số có đường đi hợp lệ.
+Use checks that assert expected values. For enums, you can add a test iterating over `values()` and verifying every constant has a valid path.
 
-### Bước 8 — bổ sung test cho thay đổi domain
+### Step 8 — Add tests for domain evolution
 
-Thử thêm tạm một giá trị enum trong branch phát triển để xem compiler có phát hiện nhánh thiếu không. Không nhất thiết commit test cố ý làm build fail; có thể giữ dưới dạng negative test riêng.
+Temporarily add an enum value on a development branch to see if the compiler catches the missing branch. You do not necessarily commit a test that intentionally breaks the build; you can keep it as a separate negative test.
 
-### Bước 9 — tách phần phân loại và phần thực thi
+### Step 9 — Separate classification from execution
 
-Hàm phân loại nên **tính route**, còn tầng khác thực hiện gửi thông báo, cập nhật database hay lập lịch. Như vậy test classifier nhanh và không phụ thuộc tài nguyên ngoài.
+The classifier function should **compute the route**, while another layer handles sending notifications, updating the database, or scheduling. This keeps classifier tests fast and free of external dependencies.
 
-### Bước 10 — chốt hợp đồng
+### Step 10 — Lock down the contract
 
-Ghi rõ semantics của từng loại phiếu, chính sách invalid/null, cách xử lý khi enum tăng và mục tiêu tương thích JDK. Không phụ thuộc vào thông báo exception của một implementation cụ thể làm contract kiểm thử.
+Document the semantics of each ticket type, the invalid/null policy, how enum additions are handled, and the target JDK compatibility. Do not rely on the exception message of a specific implementation as a test contract.
 
-## 16. Thiết kế kiểm thử có giá trị hơn việc nhìn stdout
+## 16. Designing Tests That Are Better Than Inspecting Stdout
 
-Hai chương trình ở phần 5 và 9 đã dùng các kiểm tra chủ động. Trong dự án thực, có thể tách thành unit tests theo một khuôn như sau:
+The two programs in Sections 5 and 9 used active checks. In a real project, they can be organized into unit tests following a structure like this:
 
-| Nhóm kiểm thử | Input | Expected |
+| Test group | Input | Expected |
 | --- | --- | --- |
 | Route enum | SERVICE_OUTAGE | incident, 15 |
 | Route enum | SECURITY_ALERT | security, 10 |
 | Route enum | PAYMENT_ERROR | billing, 60 |
 | Route enum | USAGE_QUESTION | support, 240 |
 | Route enum | FEATURE_REQUEST | product, 1440 |
-| Null contract | null | NullPointerException hoặc lỗi domain đã đặc tả |
-| Normalize | `" sev0 "` | 5 phút |
-| Group labels | `"OUTAGE"` | 5 phút |
-| Yield branch | `"sev1"` | 20 phút |
+| Null contract | null | NullPointerException or documented domain error |
+| Normalize | `" sev0 "` | 5 minutes |
+| Group labels | `"OUTAGE"` | 5 minutes |
+| Yield branch | `"sev1"` | 20 minutes |
 | Unknown string | `"SEV9"` | IllegalArgumentException |
 | Grade lower bound | 0 | D |
 | Grade boundary | 49 / 50 | D / C |
@@ -762,11 +762,11 @@ Hai chương trình ở phần 5 và 9 đã dùng các kiểm tra chủ động.
 | Grade upper bound | 100 | A |
 | Invalid score | -1 / 101 | IllegalArgumentException |
 
-**Lưu ý:** bảng này chỉ là **bảng ca kiểm thử**, không phải một API JUnit đã chạy trong bài. Hai file Java chạy được có sẵn assertions chủ động để chứng minh những nhánh thiết yếu.
+**Note:** this table is only a **test case matrix**, not a JUnit API run in this article. The two runnable Java files already contain active assertions proving the essential branches.
 
-### Nếu dùng JUnit Jupiter
+### When using JUnit Jupiter
 
-Ví dụ phương thức test có thể viết trong class test thích hợp:
+Example test methods you can write in an appropriate test class:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -790,13 +790,13 @@ class RoutingTests {
 }
 ~~~
 
-**Đây là mã minh họa dùng JUnit Jupiter**, không phải ví dụ chạy chỉ với JDK. Dự án cần thêm **JUnit Jupiter dependency**, cấu hình test runner và giữ `TicketRoutingDemo` trong package/visibility cho phép test truy cập. Trong `TicketRoutingDemo` của bài, class và các thành phần demo ở cùng default package; trong dự án thật hãy dùng package rõ ràng, tách production/test sources và thiết kế public API phù hợp.
+**This is illustrative code using JUnit Jupiter**, not a JDK-only runnable example. The project needs the **JUnit Jupiter dependency**, a configured test runner, and `TicketRoutingDemo` kept in a package/visibility accessible to tests. In this article's `TicketRoutingDemo`, the class and demo components reside in the default package; in a real project, use clear packages, separate production/test sources, and design an appropriate public API.
 
-**Không kiểm thử bằng cách so đúng mọi ký tự thông điệp `NullPointerException` của JVM.** Trong ví dụ này ta chủ động gọi `Objects.requireNonNull(type,"type")`; điều quan trọng với test hợp đồng là **loại exception** và, nếu nghiệp vụ cần, một mã lỗi/kiểu lỗi có cấu trúc.
+**Do not test by matching every character of the JVM's `NullPointerException` message.** In this example we explicitly call `Objects.requireNonNull(type,"type")`; what matters for the contract test is the **exception type** and, if required by business logic, a structured error code/type.
 
-### Kiểm thử side effects
+### Testing side effects
 
-Một classifier thuần không nên gửi email hoặc thay đổi database khi chỉ cần trả Route. Nếu các nhánh có side effects, test phải ghi nhận **số lần thực thi**, tránh lỗi một nhánh được gọi nhiều lần hoặc ngoại lệ khiến tác vụ đã diễn ra một phần. Cách đơn giản là tách:
+A pure classifier should not send emails or modify the database when only a `Route` is needed. If branches have side effects, tests must record the **execution count**, preventing bugs where a branch is invoked multiple times or an exception leaves an action partially executed. A simple approach is to separate:
 
 ~~~text
 type -> classify(type) -> Route
@@ -805,211 +805,211 @@ type -> classify(type) -> Route
                    process(Route)
 ~~~
 
-Khi `classify` chỉ trả giá trị, unit tests có thể tập trung vào đúng mapping; integration tests xử lý `process` độc lập.
+When `classify` only returns a value, unit tests can focus on the mapping correctness; integration tests handle `process` independently.
 
-## 17. Những lỗi thường gặp và cách khắc phục
+## 17. Common Mistakes and How to Fix Them
 
-**Lỗi 1 — Quên rằng switch expression phải exhaustive.**  
-Với int/String, thường cần `default`. Với enum, có thể liệt kê mọi hằng số. Hãy để compiler kiểm tra thay vì giả định.
+**Mistake 1 — Forgetting that a switch expression must be exhaustive.**  
+For `int`/`String`, `default` is usually required. For `enum`, you can list every constant. Let the compiler check rather than assuming.
 
-**Lỗi 2 — Gọi một switch có mũi tên là expression dù không dùng kết quả.**  
-Không hẳn. `switch (...) { case X -> doSomething(); }` có thể là statement; expression phải xuất hiện ở ngữ cảnh dùng giá trị.
+**Mistake 2 — Calling a switch with arrows an expression even when the result is unused.**  
+Not necessarily. `switch (...) { case X -> doSomething(); }` can be a statement; an expression must appear in a context that consumes a value.
 
-**Lỗi 3 — Dùng `return` bên trong block khi cần `yield`.**  
-Không hợp lệ trong switch expression. Dùng `yield result;` để đưa kết quả ra switch, rồi `return switch(...) ...;` ở phương thức.
+**Mistake 3 — Using `return` inside a block when `yield` is needed.**  
+Invalid in a switch expression. Use `yield result;` to pass the value out of the switch, and `return switch(...) ...;` in the enclosing method.
 
-**Lỗi 4 — Nghĩ nhánh `->` cần thêm `break;`.**  
-Không cần. Arrow rules không có fall-through sang case sau.
+**Mistake 4 — Thinking `->` branches need `break;`.**  
+Unnecessary. Arrow rules do not fall through to the next case.
 
-**Lỗi 5 — Dùng `case 70..89` trong switch int Java 17.**  
-Không phải cú pháp phạm vi hợp lệ của Java 17. Hãy validate rồi quy đổi sang band hoặc dùng if/else khi ranh giới không đều.
+**Mistake 5 — Using `case 70..89` in a Java 17 `int` switch.**  
+Not valid range syntax in Java 17. Validate and map to bands, or use `if/else` when boundaries are irregular.
 
-**Lỗi 6 — Cho rằng `default` nhận null trong switch cổ điển.**  
-Sai ở Java 17; selector null gây NPE. Xử lý null trước switch, hoặc dùng cú pháp null phù hợp Java 21+ khi target ngôn ngữ hỗ trợ.
+**Mistake 6 — Assuming `default` catches null in a classic switch.**  
+False in Java 17; a null selector throws NPE. Handle null before the switch, or use appropriate Java 21+ null syntax when the target language version supports it.
 
-**Lỗi 7 — Lẫn tính năng Java 14 với preview/Java 21.**  
-Switch expression stable Java 14, nhưng `case null` trong switch với pattern matching stable Java 21. Đừng copy mã khác language level và coi tất cả thuộc Java 14.
+**Mistake 7 — Confusing Java 14 features with preview/Java 21 features.**  
+Switch expressions are stable in Java 14, whereas `case null` in switch with pattern matching is stable in Java 21. Do not copy code from another language level and treat it all as Java 14.
 
-**Lỗi 8 — Đưa cả tên mã chuỗi chưa chuẩn hóa vào case.**  
-String switch phân biệt chữ hoa/thường. Nên normalize input theo hợp đồng nếu người dùng có thể gửi mã dưới nhiều dạng.
+**Mistake 8 — Passing unnormalized string codes directly into cases.**  
+String switches are case-sensitive. Normalize input according to the contract if callers may send codes in multiple formats.
 
-**Lỗi 9 — Nuốt mọi mã lạ vào nhánh “mức thấp”.**  
-Có thể khiến sự cố thật bị phân tuyến sai. Với domain không chấp nhận mã lạ, dùng `default -> throw ...`.
+**Mistake 9 — Swallowing all unknown codes into a "low priority" branch.**  
+This can cause real incidents to be misrouted. For domains that reject unknown codes, use `default -> throw ...`.
 
-**Lỗi 10 — Thêm `default` vào enum chỉ vì thói quen.**  
-Nếu yêu cầu phải xử lý mọi enum constant riêng, default có thể che cảnh báo khi thêm hằng số. Quyết định có default theo hợp đồng.
+**Mistake 10 — Adding `default` to an enum switch out of habit.**  
+If requirements demand handling every enum constant explicitly, `default` can hide compiler warnings when constants are added. Decide on `default` based on the contract.
 
-**Lỗi 11 — Nhánh trả các kiểu không tương thích.**  
-Chọn một kiểu output rõ ràng. Đừng trộn int, String và object rồi hy vọng compiler tự biến thành String theo `toString()`.
+**Mistake 11 — Branches returning incompatible types.**  
+Choose one clear output type. Do not mix `int`, `String`, and objects hoping the compiler will turn them into `String` via `toString()`.
 
-**Lỗi 12 — Kết quả phụ thuộc vào biến ngoài bị sửa ở mỗi case.**  
-Chỉ là một cách viết có thể có nhưng làm classifier khó kiểm thử. Trả về giá trị trực tiếp thường rõ hơn.
+**Mistake 12 — Letting the result depend on an outer variable mutated in each case.**  
+It is a possible style, but makes the classifier harder to test. Returning the value directly is usually clearer.
 
-**Lỗi 13 — Đặt `yield` bên ngoài switch expression.**  
-`yield` có vai trò ngữ pháp riêng; dùng nó ở ngoài ngữ cảnh được phép sẽ lỗi compile.
+**Mistake 13 — Placing `yield` outside a switch expression.**  
+`yield` has a specific grammatical role; using it outside an allowed context causes a compile error.
 
-**Lỗi 14 — Dùng `break value;` làm cú pháp chính thức hiện nay.**  
-Trong Java hiện đại, đưa giá trị ra switch expression dùng **`yield value;`**. Không sao chép cú pháp preview cũ dùng break-with-value.
+**Mistake 14 — Using `break value;` as modern standard syntax.**  
+In modern Java, producing a value from a switch expression uses **`yield value;`**. Do not copy old preview syntax using break-with-value.
 
-**Lỗi 15 — Dùng `switch` với selector bất kỳ trong Java 17.**  
-Không phải mọi kiểu đều switch được ở Java 17. Cú pháp pattern switch mở rộng miền selector đã stable từ Java 21. Với Java 17, ví dụ tập trung int, String và enum.
+**Mistake 15 — Switching on arbitrary selector types in Java 17.**  
+Not every type can be switched on in Java 17. Pattern switch syntax expanding selector types became stable in Java 21. For Java 17, examples focus on `int`, `String`, and `enum`.
 
-**Lỗi 16 — Không kiểm thử biên numeric ranges.**  
-Nếu dùng `score / 10`, cần kiểm tra 49/50, 69/70, 89/90 và giá trị ngoài miền, không chỉ 75 và 95.
+**Mistake 16 — Failing to test numeric range boundaries.**  
+If using `score / 10`, test 49/50, 69/70, 89/90, and out-of-range values, not just 75 and 95.
 
-**Lỗi 17 — Tin `assert` luôn chạy trong production.**  
-Java assertions có thể bị tắt theo mặc định. Dùng unit-test framework hoặc chủ động ném `AssertionError` trong demo khi cần kiểm chứng.
+**Mistake 17 — Assuming `assert` always runs in production.**  
+Java assertions can be disabled by default. Use a unit-test framework or throw `AssertionError` explicitly in demos when verification is required.
 
-**Lỗi 18 — Suy rằng không có default sẽ luôn tránh mọi lỗi runtime.**  
-Compiler xác minh source đang biên dịch. Nếu phiên bản enum/phụ thuộc thay đổi độc lập, vẫn cần kiểm thử compatibility khi triển khai.
+**Mistake 18 — Inferring that omitting `default` always prevents all runtime errors.**  
+The compiler verifies the source currently being compiled. If an enum/dependency version changes independently, compatibility testing at deployment time is still required.
 
-**Lỗi 19 — Gắn chính sách nghiệp vụ cứng vào demo mà không ghi chú.**  
-SLA ở đây là ví dụ. Với code thật, quy tắc có thể cần cấu hình, versioning, audit và test phù hợp quy trình sản phẩm.
+**Mistake 19 — Hardcoding business policy in demos without documenting it.**  
+The SLAs here are illustrative. In production code, rules may need configuration, versioning, auditing, and tests aligned with product workflows.
 
-**Lỗi 20 — So chuỗi `toString()` của record làm hợp đồng lâu dài.**  
-`Route.toString()` hữu ích để quan sát demo nhưng API nghiệp vụ nên kiểm tra `team()` và `targetMinutes()`, tránh gắn hợp đồng ngoại vi vào định dạng hiển thị debug.
+**Mistake 20 — Comparing a record's `toString()` string as a long-term contract.**  
+`Route.toString()` is useful for observing demos, but business APIs should inspect `team()` and `targetMinutes()`, avoiding coupling external contracts to debug display formatting.
 
-## 18. Bài tập mở rộng theo thứ tự tăng độ khó
+## 18. Extension Exercises in Increasing Order of Difficulty
 
-### Bài tập A — thêm trạng thái enum
+### Exercise A — Add an enum state
 
-Thêm `DATA_LOSS` vào `TicketType`. Không thêm case ngay, hãy compile lại và xem compiler báo gì. Sau đó quyết định `Route("incident", 5)` hoặc chính sách thực tế phù hợp, bổ sung case và test.
+Add `DATA_LOSS` to `TicketType`. Without adding a case immediately, recompile and observe what the compiler reports. Then decide on `Route("incident", 5)` or an appropriate realistic policy, add the case, and test it.
 
-**Điểm cần chứng minh:** compiler giúp tìm chỗ thiếu và test xác nhận mapping mới.
+**Point to prove:** the compiler helps find missing cases and tests confirm the new mapping.
 
-### Bài tập B — nhóm các loại tương đương
+### Exercise B — Group equivalent types
 
-Thêm loại `DOCUMENTATION_QUESTION` và cho nó cùng Route với `USAGE_QUESTION`. Dùng một nhãn:
+Add `DOCUMENTATION_QUESTION` and give it the same `Route` as `USAGE_QUESTION`. Use a single label:
 
 ~~~java
 case USAGE_QUESTION, DOCUMENTATION_QUESTION ->
         new Route("support", 240);
 ~~~
 
-Đây là **đoạn minh họa** yêu cầu enum đã khai báo hằng số mới. Chỉ gộp nếu hai trường hợp thực sự có cùng policy.
+This is an **illustrative snippet** requiring that the enum already declares the new constant. Group them only if both cases genuinely share the same policy.
 
-### Bài tập C — phân loại mã HTTP status
+### Exercise C — Classify HTTP status codes
 
-Thiết kế hàm:
+Design a function:
 
 ~~~text
 200–299 -> SUCCESS
 400–499 -> CLIENT_ERROR
 500–599 -> SERVER_ERROR
-còn lại -> OTHER
+others  -> OTHER
 ~~~
 
-Thực hiện bằng `if/else` hoặc chuẩn hóa thành status family rồi dùng switch expression. Không viết `case 200..299` như thể Java 17 có range pattern.
+Implement it using `if/else` or by normalizing into a status family and then using a switch expression. Do not write `case 200..299` as if Java 17 has range patterns.
 
-### Bài tập D — trả một object nhiều thuộc tính
+### Exercise D — Return an object with multiple attributes
 
-Thêm thuộc tính `notifyOnCall` kiểu boolean vào `Route`. Cập nhật tất cả constructor calls và tests. Một switch expression có phải trả ba giá trị riêng biệt không?
+Add a boolean `notifyOnCall` attribute to `Route`. Update all constructor calls and tests. Does a switch expression have to return three separate values?
 
-*Gợi ý:* vẫn trả **một object** chứa ba thuộc tính; kiểu output duy nhất giúp thiết kế rõ.
+*Hint:* still return **a single object** containing three attributes; a single output type keeps the design clean.
 
-### Bài tập E — phân loại null theo ngôn ngữ mục tiêu
+### Exercise E — Classify null according to the target language level
 
-Giữ nguyên Java 17 và xử lý null trước String switch. Sau đó nếu có môi trường Java 21+, thử phiên bản dùng `case null`. Hãy đảm bảo test null có cùng hợp đồng nghiệp vụ.
+Keep Java 17 and handle null before the String switch. Then, if you have a Java 21+ environment, try a version using `case null`. Ensure the null test enforces the same business contract.
 
-### Bài tập F — bỏ nhánh default của String
+### Exercise F — Remove the `default` branch for String
 
-Cố tình xóa `default` khỏi `responseMinutes(String)` và biên dịch. Compiler phản ứng thế nào? Vì sao String có miền giá trị quá lớn để liệt kê hết nhãn?
+Intentionally delete `default` from `responseMinutes(String)` and compile. How does the compiler react? Why is the String value domain too large to enumerate every label?
 
-### Bài tập G — thiết kế test ở boundary
+### Exercise G — Design boundary tests
 
-Bổ sung test `grade(-1)`, `grade(101)`, `grade(49)`, `grade(50)`, `grade(69)` và `grade(70)`. Thử thay quy tắc chia band để kiểm tra test có bắt được hồi quy.
+Add tests for `grade(-1)`, `grade(101)`, `grade(49)`, `grade(50)`, `grade(69)`, and `grade(70)`. Try altering the band division rule to verify whether the tests catch the regression.
 
-### Bài tập H — tách nghiệp vụ khỏi side effect
+### Exercise H — Separate business logic from side effects
 
-Thay vì để `classify` vừa tính route vừa gửi notification, thiết kế service:
+Instead of having `classify` both compute the route and send notifications, design the service:
 
 ~~~text
 Ticket -> Route = classifier.classify(ticket.type)
        -> DeliveryService.dispatch(Route, Ticket)
 ~~~
 
-Viết unit tests cho classifier và mock/fake service cho dispatch. Khi đổi SLA, các test routing không cần kết nối mạng.
+Write unit tests for the classifier and a mock/fake service for dispatch. When SLAs change, routing tests require no network connection.
 
-## 19. Checklist hoàn thành một bộ phân loại switch expression
+## 19. Checklist for Completing a Switch Expression Classifier
 
-- [ ] Xác định chính xác input domain, output type và expected mapping.
-- [ ] Chọn Java target release phù hợp; switch expression stable từ Java 14.
-- [ ] Nếu dùng record thì source cần Java 16+; hai demo chính target Java 17.
-- [ ] Phân biệt expression với statement, không dựa riêng vào dấu `->`.
-- [ ] Dùng `case X -> expression;` cho nhánh ngắn.
-- [ ] Dùng block + `yield` khi cần nhiều câu lệnh trước khi tạo kết quả.
-- [ ] Không dùng `return` thay `yield` trong nhánh block.
-- [ ] Nếu enum được liệt kê hết, cân nhắc bỏ default để compiler giúp phát hiện giá trị mới.
-- [ ] Nếu String/int có giá trị ngoài miền, đưa ra default hợp lý hoặc ném lỗi.
-- [ ] Validate null theo đúng release; Java 17 không có stable `case null`.
-- [ ] Chuẩn hóa mã String trước phân loại nếu domain yêu cầu.
-- [ ] Nếu phân loại theo khoảng số, validate miền và kiểm thử các ranh giới.
-- [ ] Mọi case tạo kết quả có kiểu tương thích với kiểu đích.
-- [ ] Tách side effects ra khỏi hàm tính route khi có thể.
-- [ ] Biên dịch bằng `javac --release` tương ứng và chạy trên runtime được hỗ trợ.
-- [ ] Kiểm thử mọi enum case, mọi group, lỗi invalid/null và các thay đổi domain.
-- [ ] Không phụ thuộc vào chuỗi exception message để làm contract.
-- [ ] Đối chiếu tài liệu Java Language Specification và JEP khi dùng tính năng mới hơn.
+- [ ] Accurately define the input domain, output type, and expected mapping.
+- [ ] Choose the right Java target release; switch expressions are stable since Java 14.
+- [ ] If using `record`, source requires Java 16+; the two main demos target Java 17.
+- [ ] Distinguish expressions from statements; do not rely solely on the `->` arrow.
+- [ ] Use `case X -> expression;` for short branches.
+- [ ] Use a block + `yield` when multiple statements are needed before producing a result.
+- [ ] Do not use `return` instead of `yield` inside a block branch.
+- [ ] If an enum is exhaustively listed, consider omitting `default` so the compiler helps detect new values.
+- [ ] If `String`/`int` can have out-of-domain values, provide a sensible default or throw an error.
+- [ ] Validate null according to the release; Java 17 does not have stable `case null`.
+- [ ] Normalize String codes before classification if the domain requires it.
+- [ ] If classifying by numeric ranges, validate the domain and test the boundaries.
+- [ ] Every case produces a result type compatible with the target type.
+- [ ] Separate side effects from the route-computing function whenever possible.
+- [ ] Compile with the appropriate `javac --release` and run on a supported runtime.
+- [ ] Test every enum case, every group, invalid/null errors, and domain changes.
+- [ ] Do not rely on exact exception message strings as a contract.
+- [ ] Consult the Java Language Specification and JEPs when adopting newer features.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Switch expression ổn định từ Java nào?  
-**Đáp án:** Java 14, theo JEP 361.
+**Question 1.** Since which Java version have switch expressions been stable?  
+**Answer:** Java 14, under JEP 361.
 
-**Câu 2.** `switch (...) { case A -> ... }` có tự động là expression không?  
-**Đáp án:** Không; phải xem switch đang được dùng để **tạo giá trị** hay chỉ thực thi statement.
+**Question 2.** Is `switch (...) { case A -> ... }` automatically an expression?  
+**Answer:** No; you must check whether the switch is being used to **produce a value** or only to execute statements.
 
-**Câu 3.** Nhánh `case 1 -> { int x = 2; yield x * 3; }` tạo giá trị nào?  
-**Đáp án:** 6.
+**Question 3.** What value does `case 1 -> { int x = 2; yield x * 3; }` produce?  
+**Answer:** 6.
 
-**Câu 4.** Vì sao không dùng `return value;` thay `yield value;` trong block của switch expression?  
-**Đáp án:** `return` không được dùng để return ra khỏi switch expression; `yield` mới là cú pháp cấp giá trị cho expression đó.
+**Question 4.** Why can't `return value;` be used instead of `yield value;` inside a switch expression block?  
+**Answer:** `return` cannot be used to return out of a switch expression; `yield` is the syntax that supplies a value to that expression.
 
-**Câu 5.** `case "A", "B" -> 10;` có ý nghĩa gì?  
-**Đáp án:** Cả mã A và B đều tạo kết quả 10, không có fall-through.
+**Question 5.** What does `case "A", "B" -> 10;` mean?  
+**Answer:** Both codes A and B produce the result 10, with no fall-through.
 
-**Câu 6.** Enum có ba hằng số đều được liệt kê bằng case thì cần default không?  
-**Đáp án:** Không bắt buộc; compiler xác minh exhaustiveness.
+**Question 6.** If an enum has three constants and all are listed in cases, is `default` needed?  
+**Answer:** Not required; the compiler verifies exhaustiveness.
 
-**Câu 7.** Nếu thêm hằng số enum mới nhưng không cập nhật switch expression không có default và compile lại thì sao?  
-**Đáp án:** Compiler phát hiện switch expression không exhaustive.
+**Question 7.** What happens if a new enum constant is added, a switch expression without `default` is not updated, and the code is recompiled?  
+**Answer:** The compiler detects that the switch expression is not exhaustive.
 
-**Câu 8.** Có thể dùng String switch với null ở Java 17 mà default trả “other” không?  
-**Đáp án:** Không; switch cổ điển trên null ném NullPointerException. Kiểm tra null trước switch.
+**Question 8.** Can you use a String switch with null in Java 17 and have `default` return "other"?  
+**Answer:** No; a classic switch on null throws `NullPointerException`. Check null before the switch.
 
-**Câu 9.** `case null` trở thành cú pháp stable trong bối cảnh pattern matching for switch ở Java nào?  
-**Đáp án:** Java 21.
+**Question 9.** In which Java version did `case null` become stable syntax in the context of pattern matching for switch?  
+**Answer:** Java 21.
 
-**Câu 10.** `default -> throw new IllegalArgumentException(...)` có hợp lệ trong switch expression trả `int` không?  
-**Đáp án:** Có. Nhánh throw không hoàn tất bình thường, nên không phải tạo một giá trị int.
+**Question 10.** Is `default -> throw new IllegalArgumentException(...)` valid in a switch expression returning `int`?  
+**Answer:** Yes. The `throw` branch does not complete normally, so it does not have to produce an `int` value.
 
-**Câu 11.** Vì sao `grade(101)` phải bị từ chối trước khi chạy switch trên band?  
-**Đáp án:** Nó nằm ngoài miền [0,100]; nếu chỉ chia 10 rồi switch, có thể được phân loại sai như điểm hợp lệ.
+**Question 11.** Why must `grade(101)` be rejected before running the switch on `band`?  
+**Answer:** It is outside the domain [0,100]; if you simply divide by 10 and switch, it could be misclassified as a valid grade.
 
-**Câu 12.** Sự khác nhau giữa `Route route = switch(...)` và `return switch(...)` là gì?  
-**Đáp án:** Cả hai dùng switch expression trả giá trị; một lưu vào biến, một trả trực tiếp từ phương thức.
+**Question 12.** What is the difference between `Route route = switch(...)` and `return switch(...)`?  
+**Answer:** Both use a value-returning switch expression; one stores the value in a variable, while the other returns it directly from the method.
 
-**Câu 13.** Có nên dùng một default “bình thường” cho mã sự cố chưa biết trong hệ thống yêu cầu dữ liệu phải hợp lệ không?  
-**Đáp án:** Không nhất thiết; có thể che dữ liệu lỗi. Khi mã không hợp lệ phải bị từ chối, nên dùng exception hoặc error result có cấu trúc.
+**Question 13.** Should you use a "normal" default for unknown incident codes in a system that requires valid data?  
+**Answer:** Not necessarily; it can mask bad data. When invalid codes must be rejected, use an exception or a structured error result.
 
-**Câu 14.** Tại sao `case 70..89` không dùng được để phân loại điểm trong Java 17?  
-**Đáp án:** Java 17 switch expression không có cú pháp range case đó; dùng bucket, if/else hoặc bảng rules.
+**Question 14.** Why can't `case 70..89` be used to classify grades in Java 17?  
+**Answer:** Java 17 switch expressions do not have that range case syntax; use buckets, `if/else`, or a rule table.
 
-**Câu 15.** Các giá trị record như `Route("incident", 15)` có làm switch expression trả hai giá trị không?  
-**Đáp án:** Không. Nó trả một object `Route` chứa hai thành phần.
+**Question 15.** Do record values like `Route("incident", 15)` make a switch expression return two values?  
+**Answer:** No. It returns a single `Route` object containing two components.
 
-**Câu 16.** Tại sao nên tránh side effects bên trong classifier?  
-**Đáp án:** Để phân loại dễ kiểm thử, không lặp tác dụng phụ khi retry, và tách quyết định khỏi hành động.
+**Question 16.** Why should side effects be avoided inside a classifier?  
+**Answer:** To keep classification easy to test, avoid repeating side effects on retries, and separate decisions from actions.
 
-## Tài liệu Java chính thức
+## Official Java Documentation
 
-- **OpenJDK JEP 361 — Switch Expressions:** switch expressions được chuẩn hóa trong Java 14, mũi tên `->`, `yield` và yêu cầu exhaustiveness: https://openjdk.org/jeps/361
-- **Oracle Java SE 17 — JLS §15.28 Switch Expressions:** quy tắc type của switch expression, switch rules, `yield`, kết quả của expression và kiểm tra exhaustiveness: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28
-- **Oracle Java SE 17 — JLS §14.11 Switch Statements:** phân biệt switch statement với expression và dạng nhãn `case`: https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.11
-- **dev.java — Branching with Switch Expressions:** ví dụ hiện hành về switch expressions, colon labels, exhaustiveness và xử lý null: https://dev.java/learn/branching-with-switch-expressions/
-- **OpenJDK JEP 441 — Pattern Matching for switch:** sự phát triển đến Java 21, trong đó có xử lý `case null`: https://openjdk.org/jeps/441
-- **Oracle JDK 21 — Java Language Changes:** xác nhận pattern matching for switch stable ở Java 21, phân biệt với Java 17 preview: https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html
-- **OpenJDK JEP 395 — Records:** record đã chính thức hóa từ Java 16; được dùng trong ví dụ Java 17 để trả kết quả có cấu trúc: https://openjdk.org/jeps/395
-- **Oracle Java SE 17 — `Objects.requireNonNull`:** kiểm tra đầu vào null rõ ràng: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html
-- **Oracle Java SE 17 — `String.strip()`:** loại bỏ whitespace ở đầu/cuối mã trước khi phân loại: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html
-- **Oracle Java SE 17 — `Locale.ROOT`:** chuẩn hóa mã không phụ thuộc default locale: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html
+- **OpenJDK JEP 361 — Switch Expressions:** switch expressions standardized in Java 14, `->` arrows, `yield`, and exhaustiveness requirements: https://openjdk.org/jeps/361
+- **Oracle Java SE 17 — JLS §15.28 Switch Expressions:** switch expression type rules, switch rules, `yield`, expression results, and exhaustiveness checks: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28
+- **Oracle Java SE 17 — JLS §14.11 Switch Statements:** distinguishing switch statements from expressions and `case` label forms: https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.11
+- **dev.java — Branching with Switch Expressions:** modern examples of switch expressions, colon labels, exhaustiveness, and null handling: https://dev.java/learn/branching-with-switch-expressions/
+- **OpenJDK JEP 441 — Pattern Matching for switch:** evolution through Java 21, including `case null` handling: https://openjdk.org/jeps/441
+- **Oracle JDK 21 — Java Language Changes:** confirms pattern matching for switch is stable in Java 21, distinguished from Java 17 preview: https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html
+- **OpenJDK JEP 395 — Records:** records standardized since Java 16; used in the Java 17 example to return structured results: https://openjdk.org/jeps/395
+- **Oracle Java SE 17 — `Objects.requireNonNull`:** explicit null input validation: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html
+- **Oracle Java SE 17 — `String.strip()`:** removing leading/trailing whitespace before classification: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html
+- **Oracle Java SE 17 — `Locale.ROOT`:** locale-independent code normalization: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html

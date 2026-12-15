@@ -1,19 +1,19 @@
-# Tích hợp HTTP client, file I/O và dịch vụ bên ngoài
+# Integrating HTTP client, file I/O, and external services
 
-Một quy trình backend thường phải đọc file, gửi dữ liệu tới dịch vụ HTTP bên ngoài, nhận kết quả rồi lưu file hoặc metadata về máy chủ. Java 21 cho phép viết luồng này theo phong cách tuần tự bằng các API blocking quen thuộc: `HttpClient.send`, `Files`, `InputStream` và `OutputStream`. Khi request chạy trên virtual thread, lời gọi mạng blocking có thể tạm dừng virtual thread để carrier phục vụ tác vụ khác.
+A backend workflow often needs to read a file, send data to an external HTTP service, receive a response, and then store a file or metadata on the server. Java 21 allows writing this flow in a sequential style using familiar blocking APIs: `HttpClient.send`, `Files`, `InputStream`, and `OutputStream`. When a request runs on a virtual thread, blocking network calls can suspend the virtual thread so the carrier can serve other tasks.
 
-Điều đó không có nghĩa mọi loại I/O đều có cùng cách lập lịch. Trong Java 21, nhiều thao tác file system có thể giữ carrier trong lúc chờ; runtime có thể bù bằng cách mở rộng số carrier thread. Vì vậy, cần thiết kế vòng đời tài nguyên, giới hạn tải, timeout và cách ghi file cẩn thận.
+That does not mean every type of I/O is scheduled the same way. In Java 21, many filesystem operations can hold the carrier while waiting; the runtime may compensate by expanding the number of carrier threads. Therefore, resource lifecycles, load limits, timeouts, and file-writing practices must be designed carefully.
 
-## 1. Luồng tích hợp thường gặp
+## 1. Common integration flow
 
-Một request có thể thực hiện các bước sau:
+A request may execute the following steps:
 
-1. Xác thực request và kiểm tra quyền truy cập file.
-2. Đọc file nhỏ hoặc mở stream cho file lớn.
-3. Gửi file hoặc metadata đến một dịch vụ HTTP.
-4. Kiểm tra HTTP status và nội dung response.
-5. Lưu response vào file tạm, kiểm tra kết quả rồi chuyển sang vị trí đích.
-6. Ghi nhận trạng thái hoàn tất và trả response cho caller.
+1. Validate the request and check file access permissions.
+2. Read a small file or open a stream for a large file.
+3. Send the file or metadata to an HTTP service.
+4. Check the HTTP status and response content.
+5. Save the response to a temporary file, validate the result, and move it to the target location.
+6. Record completion status and return a response to the caller.
 
 ~~~text
 Client request
@@ -40,15 +40,15 @@ Validate and move to destination
 Return result
 ~~~
 
-Các bước phụ thuộc nhau vẫn được viết tuần tự. Khi request được xử lý trên virtual thread, thao tác mạng blocking có thể unmount virtual thread khỏi carrier. Những request khác tiếp tục chạy trong lúc request hiện tại chờ.
+Dependent steps remain written sequentially. When the request is processed on a virtual thread, blocking network operations can unmount the virtual thread from the carrier. Other requests continue running while the current request waits.
 
-Virtual thread không tự biến các bước tuần tự thành song song. Nếu nhiều lời gọi độc lập cần chạy đồng thời, hãy thiết kế concurrency riêng và kiểm soát số lời gọi tới dịch vụ downstream.
+Virtual threads do not automatically turn sequential steps into parallel ones. If multiple independent calls need to run concurrently, design concurrency explicitly and control the number of calls to downstream services.
 
-## 2. Dùng lại HttpClient cho nhiều request
+## 2. Reusing HttpClient across requests
 
-`HttpClient` trong Java 21 là immutable sau khi được tạo và có thể gửi nhiều request. Mỗi client thường quản lý connection pool riêng; tạo một client mới cho mỗi request sẽ làm giảm khả năng tái sử dụng connection.
+`HttpClient` in Java 21 is immutable once built and can send multiple requests. Each client typically manages its own connection pool; creating a new client per request reduces connection reuse.
 
-Tạo client ở phạm vi ứng dụng hoặc service:
+Create the client at the application or service scope:
 
 ~~~java
 static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
@@ -57,7 +57,7 @@ static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
     .build();
 ~~~
 
-`connectTimeout` giới hạn thời gian thiết lập một kết nối mới. Nếu client tái sử dụng kết nối đã có, connect timeout không áp dụng cho request đó. Timeout cho từng request được đặt trên `HttpRequest.Builder`:
+`connectTimeout` limits the time to establish a new connection. If the client reuses an existing connection, the connect timeout does not apply to that request. Per-request timeouts are set on `HttpRequest.Builder`:
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder()
@@ -73,25 +73,25 @@ HttpResponse<String> response = HTTP_CLIENT.send(
 );
 ~~~
 
-`send` là lời gọi đồng bộ: nó chờ request được gửi và response được nhận. Nếu bị interrupt, phương thức ném `InterruptedException`. Nếu lỗi truyền tải xảy ra, nó có thể ném `IOException`.
+`send` is a synchronous call: it waits for the request to be sent and the response to be received. If interrupted, it throws `InterruptedException`. If a transport error occurs, it may throw `IOException`.
 
-Cần nhớ rằng HTTP status 4xx hoặc 5xx không tự động trở thành exception. Sau khi nhận response, ứng dụng phải kiểm tra `statusCode()` và quyết định cách xử lý.
+Remember that HTTP 4xx or 5xx statuses do not automatically become exceptions. After receiving the response, the application must check `statusCode()` and decide how to handle it.
 
-## 3. Chọn BodyHandler theo kích thước response
+## 3. Choosing a BodyHandler based on response size
 
-Response handler quyết định cách body được tiêu thụ. Chọn kiểu phù hợp giúp tránh giữ dữ liệu lớn trong heap.
+The response handler determines how the body is consumed. Choosing the right handler helps avoid holding large payloads in the heap.
 
-| BodyHandler | Cách nhận body | Phù hợp khi |
+| BodyHandler | How the body is received | Suitable when |
 |---|---|---|
-| `ofString()` | Đọc toàn bộ body thành String | JSON nhỏ, thông báo hoặc response văn bản ngắn |
-| `ofByteArray()` | Đọc toàn bộ body thành byte array | Payload nhị phân nhỏ và có giới hạn kích thước |
-| `ofInputStream()` | Trả InputStream khi đã nhận headers; body được đọc dần | Muốn tự kiểm tra status rồi stream/copy |
-| `ofFile(path)` | Ghi body trực tiếp vào file | Download file, tránh giữ toàn bộ body trong heap |
-| `ofLines()` | Cung cấp Stream các dòng | Response dạng text theo dòng; phải đóng stream |
+| `ofString()` | Reads the entire body into a String | Small JSON, messages, or short text responses |
+| `ofByteArray()` | Reads the entire body into a byte array | Small binary payloads with bounded size |
+| `ofInputStream()` | Returns an InputStream once headers are received; body is read incrementally | You want to inspect status first, then stream/copy |
+| `ofFile(path)` | Writes the body directly to a file | Downloading files, avoiding holding the entire body in heap |
+| `ofLines()` | Provides a Stream of lines | Line-oriented text responses; stream must be closed |
 
-Không nên dùng `ofString()` hoặc `ofByteArray()` cho file lớn nếu không có giới hạn dung lượng rõ ràng. Khi dùng `ofInputStream()`, phải đọc tới EOF hoặc đóng stream để giải phóng tài nguyên của HTTP exchange.
+Do not use `ofString()` or `ofByteArray()` for large files without clear size bounds. When using `ofInputStream()`, read until EOF or close the stream to release HTTP exchange resources.
 
-Ví dụ nhận response dạng stream:
+Example receiving a response as a stream:
 
 ~~~java
 HttpResponse<InputStream> response = HTTP_CLIENT.send(
@@ -102,7 +102,7 @@ HttpResponse<InputStream> response = HTTP_CLIENT.send(
 try (InputStream body = response.body()) {
     if (response.statusCode() / 100 != 2) {
         throw new IOException(
-            "Dịch vụ trả HTTP " + response.statusCode()
+            "Service returned HTTP " + response.statusCode()
         );
     }
 
@@ -110,11 +110,11 @@ try (InputStream body = response.body()) {
 }
 ~~~
 
-Trong ví dụ này, body được đóng dù copy thành công hay ném exception. Với dữ liệu lớn, có thể copy sang file tạm rồi chuyển sang file đích sau khi hoàn tất, để file đích không xuất hiện dưới dạng nội dung tải dở.
+In this example, the body is closed whether copying succeeds or throws an exception. For large data, copy to a temporary file first and move to the destination upon completion so the target file never appears partially downloaded.
 
-## 4. Upload file bằng BodyPublishers.ofFile
+## 4. Uploading files with BodyPublishers.ofFile
 
-`HttpRequest.BodyPublishers.ofFile(path)` tạo request body từ nội dung file. Cách này phù hợp khi cần gửi file lên dịch vụ ngoài mà không cần đọc toàn bộ file thành một byte array trước.
+`HttpRequest.BodyPublishers.ofFile(path)` creates a request body from a file's contents. This approach is appropriate when sending a file to an external service without first reading the entire file into a byte array.
 
 ~~~java
 static HttpResponse<String> uploadFile(
@@ -123,7 +123,7 @@ static HttpResponse<String> uploadFile(
         throws IOException, InterruptedException {
 
     if (!Files.isRegularFile(source) || !Files.isReadable(source)) {
-        throw new IOException("File nguồn không tồn tại hoặc không đọc được");
+        throw new IOException("Source file does not exist or is unreadable");
     }
 
     HttpRequest request = HttpRequest.newBuilder(endpoint)
@@ -140,7 +140,7 @@ static HttpResponse<String> uploadFile(
 
     if (response.statusCode() / 100 != 2) {
         throw new IOException(
-            "Upload thất bại, HTTP " + response.statusCode()
+            "Upload failed, HTTP " + response.statusCode()
         );
     }
 
@@ -148,15 +148,15 @@ static HttpResponse<String> uploadFile(
 }
 ~~~
 
-Ví dụ dùng PUT vì endpoint được giả định hỗ trợ thay thế hoặc lưu tài nguyên theo semantics của PUT. Nếu API yêu cầu POST hoặc multipart form, hãy chọn method và body publisher đúng theo hợp đồng của dịch vụ.
+This example uses PUT because the endpoint is assumed to support replacing or storing resources with PUT semantics. If an API requires POST or multipart form data, choose the method and body publisher matching the service contract.
 
-Trước khi upload, cần kiểm tra quyền truy cập file, kích thước tối đa và loại nội dung. Giữ file nguồn ổn định và không xóa hoặc sửa nó cho tới khi `send` hoàn tất. Không nên tin MIME type do client tự khai báo; nếu dịch vụ yêu cầu kiểm tra nội dung, hãy xác minh bằng quy tắc của hệ thống.
+Before uploading, validate file access permissions, maximum size, and content type. Keep the source file stable and do not delete or modify it until `send` completes. Do not trust client-declared MIME types; if the service requires content validation, verify it using system rules.
 
-## 5. Download trực tiếp vào file
+## 5. Downloading directly to a file
 
-Với response lớn, `BodyHandlers.ofFile` ghi body vào file thay vì tạo một String hoặc byte array lớn trong heap. Body hoàn tất trước khi `send` trả về response.
+For large responses, `BodyHandlers.ofFile` writes the body to disk rather than creating a large String or byte array in the heap. The body finishes writing before `send` returns the response.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 Path directory = Path.of("downloads");
@@ -178,18 +178,18 @@ HttpResponse<Path> response = HTTP_CLIENT.send(
 if (response.statusCode() / 100 != 2) {
     Files.deleteIfExists(downloaded);
     throw new IOException(
-        "Download thất bại, HTTP " + response.statusCode()
+        "Download failed, HTTP " + response.statusCode()
     );
 }
 ~~~
 
-Ví dụ này tạo một tên file mới để body lỗi không ghi đè một bản report đã tồn tại. Trong ứng dụng thực tế, cần xóa file tạm nếu lời gọi `send` hoặc ghi body ném exception; mục tiếp theo minh họa đầy đủ vòng đời đó.
+This example creates a fresh filename so an error body does not overwrite an existing report. In real applications, delete the temporary file if `send` or writing the body throws an exception; the next section illustrates that full lifecycle.
 
-BodyHandler ghi body trước khi ứng dụng kiểm tra status, vì vậy response lỗi cũng có thể đã được ghi vào file. Nếu cần giữ file đích cũ nguyên vẹn cho đến khi download thành công, hãy ghi vào file tạm rồi chuyển file đó sau khi kiểm tra status.
+BodyHandler writes the body before the application checks the status, so an error response may already be written to the file. If you need to keep an existing destination file intact until download succeeds, write to a temporary file and move it after checking the status.
 
-## 6. Ghi file tạm trước khi thay thế file đích
+## 6. Writing to a temporary file before replacing the destination
 
-Một quy trình an toàn hơn là ghi response vào file tạm trong cùng thư mục với file đích. Sau khi nhận response thành công, chuyển file tạm sang tên đích. Nếu request hoặc ghi file thất bại, file đích hiện có không bị ghi dở bởi body tải về.
+A safer workflow writes the response to a temporary file in the same directory as the destination file. Once a successful response is received, move the temporary file to the target name. If the request or file write fails, the existing destination file is not partially overwritten by the downloaded body.
 
 ~~~java
 static Path downloadToFile(
@@ -228,7 +228,7 @@ static Path downloadToFile(
 
         if (response.statusCode() / 100 != 2) {
             throw new IOException(
-                "Download thất bại, HTTP " + response.statusCode()
+                "Download failed, HTTP " + response.statusCode()
             );
         }
 
@@ -248,13 +248,13 @@ static Path downloadToFile(
 }
 ~~~
 
-File tạm nằm trong cùng thư mục với file đích để thường ở cùng file store. `Files.move` với `REPLACE_EXISTING` thay file đích khi provider hỗ trợ. Nếu cần bảo đảm chuyển file nguyên tử, có thể yêu cầu `ATOMIC_MOVE`; thao tác này có thể không được file system hỗ trợ, và hành vi khi file đích đã tồn tại phụ thuộc implementation. Không được giả định mọi file system đều hỗ trợ atomic replacement.
+The temporary file resides in the same directory as the destination file so they are typically on the same file store. `Files.move` with `REPLACE_EXISTING` replaces the destination file when supported by the provider. If atomic file replacement is required, `ATOMIC_MOVE` can be requested; this option might not be supported by the filesystem, and behavior when the destination already exists is implementation-dependent. Never assume every filesystem supports atomic replacement.
 
-Trong môi trường nhiều request, cần tránh hai request cùng ghi vào một tên đích mà không có quy tắc phối hợp. Có thể dùng tên file theo request ID, version hoặc cơ chế khóa ở tầng nghiệp vụ.
+In multi-request environments, avoid having two requests write to the same target name without coordination rules. Use filenames keyed by request ID, version, or an application-level locking mechanism.
 
-## 7. Đọc và ghi file bằng Files
+## 7. Reading and writing files with Files
 
-Với file văn bản nhỏ, `Files.readString` và `Files.writeString` là cách ngắn gọn:
+For small text files, `Files.readString` and `Files.writeString` are concise:
 
 ~~~java
 String metadata = Files.readString(
@@ -272,9 +272,9 @@ Files.writeString(
 );
 ~~~
 
-`Files.readString(path)` mặc định dùng UTF-8. API này đọc toàn bộ nội dung vào một String và được thiết kế cho trường hợp đơn giản; tài liệu Java SE 21 không khuyến nghị dùng nó cho file rất lớn.
+`Files.readString(path)` defaults to UTF-8. This API reads the entire contents into a String and is intended for simple cases; Java SE 21 documentation advises against using it for very large files.
 
-Với file lớn, đọc theo luồng:
+For large files, stream line by line:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(
@@ -288,7 +288,7 @@ try (BufferedReader reader = Files.newBufferedReader(
 }
 ~~~
 
-Ghi dữ liệu theo luồng:
+Writing data as a stream:
 
 ~~~java
 try (BufferedWriter writer = Files.newBufferedWriter(
@@ -298,74 +298,74 @@ try (BufferedWriter writer = Files.newBufferedWriter(
         StandardOpenOption.TRUNCATE_EXISTING,
         StandardOpenOption.WRITE)) {
 
-    writer.write("Đã xử lý");
+    writer.write("Processed");
     writer.newLine();
 }
 ~~~
 
-Đóng reader/writer bằng try-with-resources để flush và giải phóng tài nguyên đúng lúc. Nếu dùng `Files.lines(path)`, hãy đóng Stream bằng try-with-resources vì stream này giữ file mở trong lúc duyệt.
+Close readers/writers using try-with-resources to flush and release resources promptly. If using `Files.lines(path)`, close the Stream with try-with-resources because the stream keeps the file open while iterating.
 
-## 8. File I/O và virtual thread trên Java 21
+## 8. File I/O and virtual threads on Java 21
 
-HTTP socket I/O của JDK thường cho phép virtual thread unmount khỏi carrier trong khi chờ mạng. File system I/O có đặc tính khác trên Java 21.
+JDK HTTP socket I/O generally allows virtual threads to unmount from carriers while waiting on the network. Filesystem I/O has different characteristics on Java 21.
 
-Nhiều thao tác file I/O trong JDK 21 có thể chặn carrier thread thay vì unmount virtual thread. Scheduler có thể bù bằng cách tạm thời tạo thêm carrier thread để giữ khả năng thực thi các virtual thread khác. Đây là cơ chế bù của runtime, không có nghĩa file I/O trở thành non-blocking hoặc không giới hạn tài nguyên.
+Many file I/O operations in JDK 21 can block the carrier thread instead of unmounting the virtual thread. The scheduler can compensate by temporarily creating extra carrier threads to maintain execution capacity for other virtual threads. This is a runtime compensation mechanism; it does not mean file I/O has become non-blocking or resource-unlimited.
 
-Vì vậy:
+Therefore:
 
-- Không suy luận rằng mọi lời gọi blocking đều giải phóng carrier.
-- Đo workload có nhiều thao tác đọc/ghi file, nhất là trên filesystem mạng hoặc storage chậm.
-- Giữ thời gian mở file và thời gian giữ buffer ở mức cần thiết.
-- Với file I/O khối lượng lớn, cân nhắc executor riêng có giới hạn concurrency để bảo vệ scheduler và storage.
-- Không tạo thêm một platform thread cho mỗi thao tác file; nếu cần giới hạn, dùng một executor có số worker và hàng đợi được kiểm soát.
+- Do not deduce that every blocking call releases its carrier.
+- Measure workloads heavy on file reads/writes, especially on network filesystems or slow storage.
+- Keep file open durations and buffer retention limited to what is necessary.
+- For high-volume file I/O, consider a separate executor with bounded concurrency to protect the scheduler and storage.
+- Do not spawn an extra platform thread per file operation; if bounding is needed, use an executor with controlled workers and queuing.
 
-Virtual thread vẫn hữu ích để tổ chức request có nhiều bước I/O. Nhưng năng lực đọc/ghi file phụ thuộc filesystem, thiết bị lưu trữ, dung lượng buffer và cơ chế triển khai của JDK.
+Virtual threads remain useful for organizing multi-step I/O requests. However, file read/write throughput depends on the filesystem, storage hardware, buffer sizing, and JDK implementation details.
 
-## 9. Quản lý timeout và deadline
+## 9. Managing timeouts and deadlines
 
-Một quy trình tích hợp có nhiều điểm có thể chờ: mở kết nối, upload, chờ dịch vụ xử lý, download response và ghi file. Cần đặt timeout theo từng ranh giới.
+An integration workflow has several potential waiting points: connection opening, upload, waiting for service processing, downloading the response, and writing files. Configure timeouts at each boundary.
 
-| Ranh giới | Cấu hình |
+| Boundary | Configuration |
 |---|---|
-| Thiết lập kết nối HTTP mới | `HttpClient.Builder.connectTimeout` |
-| Toàn bộ HTTP request | `HttpRequest.Builder.timeout` |
-| Đọc response dạng stream | Đọc body có kiểm soát, đóng stream khi hủy hoặc không dùng nữa |
-| Đọc/ghi file | Kiểm soát dung lượng, thời gian xử lý và cancellation theo khả năng API/file system |
-| Toàn bộ nghiệp vụ | Deadline tổng thể do ứng dụng/server quản lý |
+| Establishing a new HTTP connection | `HttpClient.Builder.connectTimeout` |
+| Entire HTTP request | `HttpRequest.Builder.timeout` |
+| Reading streamed response | Read body in a controlled manner, close stream on cancel or disuse |
+| File read/write | Control size, processing duration, and cancellation per API/filesystem capabilities |
+| Entire business operation | Overall deadline managed by the application/server |
 
-Connect timeout chỉ có tác dụng khi cần tạo kết nối mới. Request timeout áp dụng cho request cụ thể. Một deadline nghiệp vụ tổng thể cần tính cả thời gian xếp hàng, file I/O, HTTP và xử lý kết quả; không nên cộng các timeout riêng thành một thời gian chờ vô hạn.
+Connect timeout only applies when a new connection must be created. Request timeout applies to the specific request. An overall business deadline must account for queuing, file I/O, HTTP, and result processing; do not sum individual timeouts into an unbounded wait.
 
-Nếu request bị hủy hoặc thread bị interrupt, hãy truyền tín hiệu hủy lên tầng gọi khi có thể. Đóng stream và channel đang mở để giải phóng tài nguyên. Không giả định mọi driver, filesystem hoặc thao tác native đều dừng tức thời chỉ vì virtual thread bị interrupt.
+If a request is canceled or a thread is interrupted, propagate the cancellation signal up to callers where possible. Close open streams and channels to release resources. Do not assume every driver, filesystem, or native operation stops instantaneously just because a virtual thread was interrupted.
 
-## 10. Xử lý status, retry và lỗi từ dịch vụ ngoài
+## 10. Handling status codes, retries, and external service errors
 
-`HttpClient.send` trả về response cho cả status thành công lẫn status lỗi HTTP. Ứng dụng cần kiểm tra status code trước khi xem body là kết quả nghiệp vụ hợp lệ.
+`HttpClient.send` returns a response for both successful and HTTP error statuses. Applications must inspect the status code before treating the body as a valid business result.
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- Với 2xx, xác minh body, content type, kích thước và checksum nếu nghiệp vụ yêu cầu.
-- Với 4xx, thường xử lý như lỗi request hoặc quyền truy cập; không retry tự động một cách mù quáng.
-- Với 429 hoặc 503, xem xét header `Retry-After` và chính sách retry có giới hạn.
-- Với timeout hoặc lỗi kết nối, chỉ retry khi request có thể lặp an toàn.
-- Với POST tạo tài nguyên hoặc thanh toán, dùng idempotency key theo hợp đồng API để tránh tạo tác dụng phụ trùng lặp.
-- Dùng backoff có giới hạn và jitter; tránh retry liên tục khiến dịch vụ đang lỗi chịu thêm tải.
-- Không ghi token, cookie, thông tin xác thực hoặc dữ liệu nhạy cảm vào log.
+- For 2xx, verify body, content type, size, and checksum if required by business logic.
+- For 4xx, typically treat as a request or authorization error; do not blindly retry automatically.
+- For 429 or 503, inspect the `Retry-After` header and apply a bounded retry policy.
+- For timeouts or connection errors, retry only when the request is safe to repeat.
+- For POST requests creating resources or payments, use an idempotency key per the API contract to avoid duplicate side effects.
+- Use bounded backoff with jitter; avoid continuous retries that overload a struggling service.
+- Do not log tokens, cookies, credentials, or sensitive data.
 
-Nếu dịch vụ trả lỗi, file tạm phải được đóng và xóa. Không chuyển file lỗi thành file kết quả chính thức.
+If the service returns an error, temporary files must be closed and deleted. Never promote an error response file to an official output file.
 
-## 11. Kiểm tra đường dẫn và nội dung file
+## 11. Validating paths and file contents
 
-Tên file hoặc đường dẫn đến từ request hay header của dịch vụ ngoài phải được xem là dữ liệu không đáng tin cậy.
+Filenames or paths coming from requests or external service headers must be treated as untrusted input.
 
-- Không nối trực tiếp chuỗi do người dùng gửi vào thư mục lưu trữ.
-- Chuẩn hóa đường dẫn và kiểm tra nó vẫn nằm trong thư mục gốc được phép.
-- Không dùng nguyên filename trong `Content-Disposition` làm đường dẫn đích mà chưa xác thực.
-- Đặt giới hạn kích thước upload/download và dung lượng lưu trữ.
-- Kiểm tra content type, phần mở rộng và nội dung thực tế theo yêu cầu của ứng dụng.
-- Dùng thư mục có quyền truy cập phù hợp; tránh để file tạm hoặc file upload nhạy cảm có thể được phục vụ công khai.
-- Xóa file tạm khi thất bại và có cơ chế dọn file tạm còn sót sau sự cố process.
+- Do not directly concatenate user-supplied strings onto storage directories.
+- Normalize paths and verify they remain inside the permitted root directory.
+- Do not use raw filenames from `Content-Disposition` as destination paths without validation.
+- Enforce upload/download size limits and storage quotas.
+- Validate content types, extensions, and actual content per application requirements.
+- Use directories with appropriate access permissions; avoid exposing temporary or sensitive uploaded files publicly.
+- Delete temporary files on failure and provide cleanup for orphaned temp files after process crashes.
 
-Ví dụ kiểm tra một tên file đơn giản trước khi tạo đường dẫn:
+Example validating a simple filename before building a path:
 
 ~~~java
 static Path resolveInside(Path root, String fileName)
@@ -375,45 +375,45 @@ static Path resolveInside(Path root, String fileName)
     Path target = base.resolve(fileName).normalize();
 
     if (!target.startsWith(base)) {
-        throw new SecurityException("Đường dẫn nằm ngoài thư mục cho phép");
+        throw new SecurityException("Path escapes allowed directory");
     }
 
     return target;
 }
 ~~~
 
-Trong hệ thống có thể có symbolic link hoặc thay đổi đường dẫn đồng thời, chỉ kiểm tra normalize/startsWith có thể chưa đủ để ngăn mọi tình huống race hoặc traversal qua link. Với dữ liệu không tin cậy, nên dùng tên file do server tạo và kiểm soát thư mục lưu trữ.
+In systems where symbolic links or concurrent path modifications may exist, simply checking normalize/startsWith may not prevent every race condition or link traversal scenario. For untrusted inputs, prefer server-generated filenames and strict control over the storage directory.
 
-## 12. Lựa chọn API theo kích thước và mục tiêu
+## 12. Choosing APIs by size and goal
 
-| Nhu cầu | API gợi ý |
+| Requirement | Recommended API |
 |---|---|
-| Gọi API ngoài và nhận JSON nhỏ | `HttpClient.send` + `BodyHandlers.ofString` |
-| Gửi file lên dịch vụ | `BodyPublishers.ofFile` |
-| Tải file lớn về đĩa | `BodyHandlers.ofFile` |
-| Kiểm tra status trước khi tự copy body | `BodyHandlers.ofInputStream` + try-with-resources |
-| Đọc file văn bản nhỏ | `Files.readString` |
-| Đọc file lớn theo dòng | `Files.newBufferedReader` hoặc `Files.lines` có đóng stream |
-| Ghi file văn bản nhỏ | `Files.writeString` |
-| Ghi file lớn theo luồng | `Files.newBufferedWriter` hoặc stream/channel |
-| Tránh file đích chứa dữ liệu tải dở | Tải vào file tạm rồi move sau khi xác thực |
+| Call external API and receive small JSON | `HttpClient.send` + `BodyHandlers.ofString` |
+| Send file to a service | `BodyPublishers.ofFile` |
+| Download large file to disk | `BodyHandlers.ofFile` |
+| Check status before manually copying body | `BodyHandlers.ofInputStream` + try-with-resources |
+| Read small text file | `Files.readString` |
+| Read large file line by line | `Files.newBufferedReader` or `Files.lines` with closed stream |
+| Write small text file | `Files.writeString` |
+| Stream-write large file | `Files.newBufferedWriter` or stream/channel |
+| Prevent target file from holding partial downloads | Download to temp file then move after validation |
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Dùng một HttpClient dùng chung cho nhiều request.
-- [ ] Đặt connect timeout và request timeout.
-- [ ] Chọn BodyHandler theo kích thước response; tránh giữ file lớn trong heap.
-- [ ] Đóng InputStream, reader, writer và channel bằng try-with-resources.
-- [ ] Dùng BodyPublishers.ofFile cho upload file phù hợp.
-- [ ] Download vào file tạm và chỉ chuyển sang file đích sau khi status hợp lệ.
-- [ ] Kiểm tra HTTP status; không xem mọi response là thành công.
-- [ ] Retry có giới hạn và chỉ khi request có thể lặp an toàn.
-- [ ] Kiểm soát filename, đường dẫn, kích thước và content type từ nguồn không tin cậy.
-- [ ] Đo tác động file I/O lên carrier, storage và heap khi chạy Java 21.
-- [ ] Dùng admission control hoặc executor giới hạn khi khối lượng file I/O có thể vượt năng lực storage.
-- [ ] Có cơ chế xóa file tạm và xử lý request bị hủy.
+- [ ] Reuse a shared HttpClient across requests.
+- [ ] Configure connect timeout and request timeout.
+- [ ] Choose BodyHandler by response size; avoid holding large files in the heap.
+- [ ] Close InputStream, reader, writer, and channel with try-with-resources.
+- [ ] Use BodyPublishers.ofFile for appropriate file uploads.
+- [ ] Download to a temporary file and move to destination only after status validation.
+- [ ] Check HTTP status codes; do not treat every response as successful.
+- [ ] Retry with bounds and only when requests are safe to repeat.
+- [ ] Validate filenames, paths, sizes, and content types from untrusted sources.
+- [ ] Measure file I/O impact on carriers, storage, and heap on Java 21.
+- [ ] Use admission control or bounded executors when file I/O volume could exceed storage capacity.
+- [ ] Implement temp file cleanup and handling for canceled requests.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Java SE 21 API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java SE 21 API — HttpClient.Builder](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html)
@@ -425,4 +425,3 @@ Trong hệ thống có thể có symbolic link hoặc thay đổi đường dẫ
 - [JEP 444: Virtual Threads](https://openjdk.org/jeps/444)
 - [Oracle Java 21 Core Libraries — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Dev.java — Virtual Threads and Pinning](https://dev.java/learn/new-features/virtual-threads/)
-

@@ -1,240 +1,240 @@
-# Theo dõi GC và nạp lớp bằng tag phù hợp
+# Monitoring GC and Class Loading with the Right Tags
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Bật Unified JVM Logging bằng tùy chọn `-Xlog`.
-- Chọn đúng tag để theo dõi Garbage Collection (GC), class loading, class unloading và class initialization.
-- Phân biệt tag, tag set, wildcard và log level.
-- Chọn output, decorator và log rotation phù hợp cho môi trường chạy thật.
-- Bật hoặc thay đổi cấu hình log khi JVM đang chạy bằng `jcmd VM.log`.
-- Đọc log để điều tra pause GC, thay đổi heap và vấn đề class loader.
-- Dùng cú pháp hiện hành trên JDK mới và nhận biết các cờ GC logging cũ cần thay thế.
+- Enable Unified JVM Logging using the `-Xlog` option.
+- Choose the right tags to monitor Garbage Collection (GC), class loading, class unloading, and class initialization.
+- Distinguish tags, tag sets, wildcards, and log levels.
+- Choose suitable outputs, decorators, and log rotation for real runtime environments.
+- Enable or modify logging configuration while the JVM is running using `jcmd VM.log`.
+- Read logs to investigate GC pauses, heap changes, and class loader issues.
+- Use current syntax on modern JDKs and identify legacy GC logging flags that need replacement.
 
-## 1. Unified JVM Logging là gì?
+## 1. What Is Unified JVM Logging?
 
-Unified JVM Logging là hệ thống ghi log chung của HotSpot JVM. Trước Java 9, nhiều thành phần JVM dùng các cờ logging riêng. Java 9 đưa vào Unified Logging qua JEP 158; JEP 271 chuyển GC logging sang cùng hệ thống này.
+Unified JVM Logging is the common logging system of the HotSpot JVM. Before Java 9, many JVM components used separate logging flags. Java 9 introduced Unified Logging via JEP 158; JEP 271 migrated GC logging onto this same system.
 
-Cấu hình chính dùng tùy chọn dòng lệnh:
+Primary configuration uses the command-line option:
 
 ~~~bash
 java -Xlog:gc*=info,class+load=info -jar app.jar
 ~~~
 
-Ví dụ trên yêu cầu JVM ghi:
+The example above instructs the JVM to log:
 
-- Các sự kiện có tag set chứa tag `gc`, ở mức `info` trở lên.
-- Các sự kiện có tag set chính xác gồm `class` và `load`, ở mức `info` trở lên.
+- Events whose tag set contains the `gc` tag, at level `info` or higher.
+- Events whose tag set consists strictly of `class` and `load`, at level `info` or higher.
 
-Unified logging vẫn được dùng trong JDK hiện hành. Tên tag và tổ hợp tag có thể thay đổi theo phiên bản, nhà cung cấp và loại VM. Hãy kiểm tra chính JVM triển khai bằng `java -Xlog:help` trước khi đưa cấu hình vào production.
+Unified logging continues to be used in current JDKs. Tag names and tag combinations may vary by version, vendor, and VM type. Verify against the exact deployed JVM using `java -Xlog:help` before placing a configuration into production.
 
-**Phạm vi:** `-Xlog` là tùy chọn của HotSpot/OpenJDK VM. Các JVM khác có thể cung cấp cơ chế logging riêng.
+**Scope:** `-Xlog` is a HotSpot/OpenJDK VM option. Other JVMs may provide their own logging mechanisms.
 
-## 2. Cấu trúc của tùy chọn -Xlog
+## 2. Structure of the -Xlog Option
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 -Xlog[:[tag-selection][:[output][:[decorators][:output-options]]]]
 ~~~
 
-Một cấu hình gồm bốn phần:
+A configuration consists of four parts:
 
-| Phần | Vai trò | Ví dụ |
+| Part | Role | Example |
 |---|---|---|
-| Tag selection | Chọn sự kiện và mức chi tiết | `gc*=info` |
-| Output | Chọn nơi ghi log | `file=logs/gc.log` |
-| Decorators | Thêm thông tin trước nội dung log | `uptime,level,tags` |
-| Output options | Cấu hình ghi file và rotation | `filecount=5,filesize=10M` |
+| Tag selection | Selects events and verbosity level | `gc*=info` |
+| Output | Selects where logs are written | `file=logs/gc.log` |
+| Decorators | Prepends metadata before log content | `uptime,level,tags` |
+| Output options | Configures file writing and rotation | `filecount=5,filesize=10M` |
 
-Ví dụ đầy đủ:
+Complete example:
 
 ~~~bash
 -Xlog:gc*=info:file=logs/gc.log:uptime,level,tags:filecount=5,filesize=10M
 ~~~
 
-Đọc từ trái sang phải:
+Reading from left to right:
 
-1. Chọn mọi tag set có chứa `gc`.
-2. Ghi ra file `logs/gc.log`.
-3. Thêm uptime, level và tag set vào mỗi dòng.
-4. Xoay file theo ngưỡng khoảng 10 MB và giữ 5 file đã xoay.
+1. Select all tag sets containing `gc`.
+2. Write to file `logs/gc.log`.
+3. Add uptime, level, and tag set to each line.
+4. Rotate files at a threshold of roughly 10 MB and keep 5 rotated files.
 
-Nếu bỏ output, log mặc định đi ra `stdout`. Nếu bỏ decorator, JVM mặc định dùng `uptime`, `level` và `tags`.
+If output is omitted, logs default to `stdout`. If decorators are omitted, the JVM defaults to `uptime`, `level`, and `tags`.
 
-## 3. Hiểu tag, tag set và level
+## 3. Understanding Tags, Tag Sets, and Levels
 
-Mỗi log message của JVM có một level và một tag set.
+Every JVM log message has a level and a tag set.
 
-### 3.1. Tag và tag set
+### 3.1. Tags and tag sets
 
-Tag cho biết log liên quan đến thành phần hoặc loại sự kiện nào. Ví dụ:
+Tags indicate which component or event type the log relates to. Examples:
 
 - `gc`: Garbage Collection.
-- `class`: hoạt động liên quan đến class.
-- `load`: sự kiện nạp class.
-- `unload`: sự kiện gỡ class.
-- `init`: khởi tạo class.
-- `heap`: thông tin heap.
-- `phases`: các pha xử lý.
-- `ref`: xử lý reference.
+- `class`: class-related activity.
+- `load`: class loading events.
+- `unload`: class unloading events.
+- `init`: class initialization.
+- `heap`: heap information.
+- `phases`: processing phases.
+- `ref`: reference processing.
 
-Một tag set có thể chứa nhiều tag. Dấu `+` chọn các tag phải xuất hiện cùng nhau:
+A tag set can contain multiple tags. The `+` sign selects tags that must appear together:
 
 ~~~bash
 -Xlog:gc+ref=debug
 ~~~
 
-Cấu hình này chọn tag set có cả `gc` và `ref`. Log chỉ có tag `gc` hoặc chỉ có tag `ref` không khớp.
+This configuration selects tag sets containing both `gc` and `ref`. Logs tagged only `gc` or only `ref` do not match.
 
-Dấu phẩy phân tách nhiều selector độc lập:
+A comma separates multiple independent selectors:
 
 ~~~bash
 -Xlog:gc,class+load=info
 ~~~
 
-Cấu hình này chọn log có tag `gc` hoặc tag set `class+load`. Dấu phẩy không có nghĩa là một tag set chứa cả hai nhóm.
+This configuration selects logs with tag `gc` or tag set `class+load`. The comma does not mean a single tag set containing both groups.
 
 ### 3.2. Wildcard
 
-Không có wildcard, selector khớp tag set chính xác. Dấu `*` mở rộng selector để khớp các tag set có chứa những tag đã nêu.
+Without a wildcard, a selector matches the exact tag set. The `*` sign expands the selector to match tag sets containing the stated tags.
 
 ~~~bash
 -Xlog:gc=info
 ~~~
 
-Chỉ chọn tag set chính xác là `gc`.
+Selects only the exact `gc` tag set.
 
 ~~~bash
 -Xlog:gc*=info
 ~~~
 
-Chọn tag set có chứa `gc`, chẳng hạn `gc`, `gc,heap` hoặc `gc,phases`, nếu JVM hiện tại phát ra các tag set đó.
+Selects tag sets containing `gc`, such as `gc`, `gc,heap`, or `gc,phases`, if emitted by the current JVM.
 
-Wildcard hữu ích khi điều tra tổng quan GC vì nhiều log chi tiết sử dụng thêm tag phụ.
+Wildcards are useful for an overall GC investigation because many detailed logs include additional sub-tags.
 
-### 3.3. Log level
+### 3.3. Log levels
 
-Các level hiện hành:
+Current levels:
 
-| Level | Mức chi tiết |
+| Level | Verbosity |
 |---|---|
-| `off` | Tắt log khớp selector |
-| `trace` | Rất chi tiết |
-| `debug` | Chi tiết phục vụ điều tra |
-| `info` | Thông tin vận hành thường dùng |
-| `warning` | Cảnh báo |
-| `error` | Lỗi |
+| `off` | Disables logs matching the selector |
+| `trace` | Very detailed |
+| `debug` | Detailed for investigation |
+| `info` | Commonly used operational info |
+| `warning` | Warnings |
+| `error` | Errors |
 
-Một selector đặt ở `info` nhận log ở mức `info` và các mức nghiêm trọng hơn như `warning` và `error`. Chỉ tăng lên `debug` hoặc `trace` khi cần điều tra cụ thể, vì lượng log có thể tăng đáng kể.
+A selector set to `info` receives logs at `info` and more severe levels such as `warning` and `error`. Raise to `debug` or `trace` only when investigating specific details, as log volume can grow considerably.
 
-## 4. Chọn tag để theo dõi Garbage Collection
+## 4. Choosing Tags to Monitor Garbage Collection
 
-GC logging giúp trả lời các câu hỏi:
+GC logging helps answer questions such as:
 
-- GC xảy ra khi nào và do nguyên nhân gì?
-- Có bao nhiêu lần collection và thời gian pause là bao lâu?
-- Heap trước và sau GC thay đổi thế nào?
-- Pha nào đang chiếm nhiều thời gian?
-- Có dấu hiệu allocation pressure hoặc heap không thu hồi được như kỳ vọng không?
+- When did GC occur and what triggered it?
+- How many collections occurred and how long were the pauses?
+- How did heap usage change before and after GC?
+- Which phase is consuming the most time?
+- Are there signs of allocation pressure or heap not being reclaimed as expected?
 
-### 4.1. Bắt đầu bằng tag gc
+### 4.1. Starting with the gc tag
 
 ~~~bash
 java -Xlog:gc=info -jar app.jar
 ~~~
 
-Đây là cấu hình gọn để xem các sự kiện GC chính. Log thường thể hiện loại collection, nguyên nhân, thời gian và thông tin dung lượng liên quan.
+This is a compact configuration to view major GC events. Logs typically show collection type, cause, duration, and related capacity figures.
 
-### 4.2. Theo dõi các tag set chứa gc
+### 4.2. Monitoring tag sets containing gc
 
 ~~~bash
 java -Xlog:gc*=info -jar app.jar
 ~~~
 
-Dùng khi cần bức tranh rộng hơn. Tùy collector và phiên bản JVM, log có thể có các nhóm chi tiết về heap, phases, reference, region, metaspace hoặc quyết định của collector.
+Use when a broader picture is needed. Depending on the collector and JVM version, logs may include detailed groups for heap, phases, references, regions, metaspace, or collector ergonomics decisions.
 
-### 4.3. Chọn chi tiết theo vấn đề
+### 4.3. Choosing detail by issue
 
-Một số selector hữu ích trên các HotSpot JVM hiện hành:
+Useful selectors on current HotSpot JVMs:
 
-| Selector | Mục đích |
+| Selector | Purpose |
 |---|---|
-| `gc+heap=debug` | Theo dõi thông tin heap quanh các sự kiện GC |
-| `gc+phases=debug` | Xem thời gian và hoạt động của các pha GC |
-| `gc+ref=debug` | Điều tra xử lý reference |
-| `gc+ergo*=debug` | Xem quyết định và heuristic của GC |
-| `gc+age*=debug` | Điều tra thông tin tuổi object khi collector phát ra tag này |
+| `gc+heap=debug` | Track heap information around GC events |
+| `gc+phases=debug` | View timing and activity of GC phases |
+| `gc+ref=debug` | Investigate reference processing |
+| `gc+ergo*=debug` | View GC decisions and heuristics |
+| `gc+age*=debug` | Investigate object age info when emitted by the collector |
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~bash
 -Xlog:gc=info,gc+heap=debug,gc+phases=debug
 ~~~
 
-Không nên bật tất cả tag ở `trace` trong thời gian dài. Hãy bắt đầu với `gc=info`, xác định khu vực cần tìm hiểu rồi tăng level cho đúng tag.
+Do not enable all tags at `trace` for long periods. Start with `gc=info`, identify the area needing investigation, and raise the level for the specific tag.
 
-Các tag con và log site phụ thuộc collector. Kiểm tra `-Xlog:help` và thử trên đúng JDK/collector đang chạy trước khi phụ thuộc vào một selector cụ thể.
+Sub-tags and log sites depend on the collector. Check `-Xlog:help` and test on the exact running JDK/collector before relying on a particular selector.
 
-## 5. Theo dõi class loading bằng tag phù hợp
+## 5. Monitoring Class Loading with the Right Tags
 
-Class loading là quá trình JVM nạp định nghĩa class vào runtime. Nó có thể đến từ classpath/module path, JAR, class loader tùy chỉnh, generated class hoặc các cơ chế runtime khác.
+Class loading is the process where the JVM loads class definitions into the runtime. They can come from the classpath/module path, JARs, custom class loaders, generated classes, or other runtime mechanisms.
 
-### 5.1. Theo dõi class được nạp
+### 5.1. Monitoring loaded classes
 
 ~~~bash
 java -Xlog:class+load=info -jar app.jar
 ~~~
 
-Tag set `class+load` tập trung vào sự kiện nạp class. Log thường chứa tên class, class loader và nguồn class khi JVM cung cấp thông tin đó.
+The `class+load` tag set focuses on class loading events. Logs usually include the class name, class loader, and class source when provided by the JVM.
 
-Dùng khi điều tra:
+Use when investigating:
 
-- Một class đến từ JAR hoặc vị trí nào.
-- Vì sao class loader tùy chỉnh nạp class.
-- Vì sao cùng tên class xuất hiện trong nhiều class loader.
-- Vì sao startup nạp nhiều class hoặc class ngoài dự kiến.
+- Which JAR or location a class came from.
+- Why a custom class loader is loading classes.
+- Why the same class name appears in multiple class loaders.
+- Why startup loads many classes or unexpected classes.
 
-Nếu cần thêm chi tiết, có thể thử:
+If more detail is needed, try:
 
 ~~~bash
 -Xlog:class+load=debug
 ~~~
 
-### 5.2. Phân biệt load, unload và init
+### 5.2. Distinguishing load, unload, and init
 
-Ba hoạt động này liên quan nhưng không giống nhau:
+These three activities are related but not identical:
 
-| Tag set | Ý nghĩa |
+| Tag set | Meaning |
 |---|---|
-| `class+load` | JVM nạp định nghĩa class |
-| `class+unload` | JVM gỡ định nghĩa class khi đủ điều kiện |
-| `class+init` | JVM khởi tạo class, ví dụ chạy static initializer |
+| `class+load` | The JVM loads the class definition |
+| `class+unload` | The JVM unloads the class definition when eligible |
+| `class+init` | The JVM initializes the class, e.g., running static initializers |
 
-Ví dụ theo dõi cả nạp và gỡ class:
+Example monitoring both class loading and unloading:
 
 ~~~bash
 -Xlog:class+load=info,class+unload=info
 ~~~
 
-Nếu nghi ngờ thời gian hoặc thứ tự khởi tạo static, bổ sung:
+If static initialization timing or order is suspected, add:
 
 ~~~bash
 -Xlog:class+init=info
 ~~~
 
-Một class được nạp không nhất thiết được khởi tạo ngay. Một class cũng không được unload ngay khi ứng dụng ngừng sử dụng nó; class loader phải trở nên không còn reachable và JVM phải thực hiện quá trình thu hồi phù hợp.
+A loaded class is not necessarily initialized immediately. Nor is a class unloaded immediately when the application stops using it; the class loader must become unreachable and the JVM must perform an appropriate collection cycle.
 
-## 6. Kết hợp GC và class loading trong cùng cấu hình
+## 6. Combining GC and Class Loading in One Configuration
 
-Để theo dõi cả hai loại sự kiện:
+To monitor both types of events:
 
 ~~~bash
 java -Xlog:gc*=info,class+load=info -jar app.jar
 ~~~
 
-Nếu cần tách log để dễ phân tích và lưu trữ:
+If logs need to be separated for easier analysis and retention:
 
 ~~~bash
 java \
@@ -243,123 +243,123 @@ java \
   -jar app.jar
 ~~~
 
-Hai output riêng giúp:
+Two separate outputs help:
 
-- Phân tích GC mà không phải lọc các dòng class loading.
-- Giữ chính sách rotation riêng cho từng file.
-- Dễ chuyển từng file sang hệ thống thu thập log.
-- Giảm nhiễu khi so sánh timeline.
+- Analyze GC without filtering out class loading lines.
+- Keep separate rotation policies per file.
+- Easily ship each file to a log collection system.
+- Reduce noise when comparing timelines.
 
-Nếu dùng nhiều `-Xlog` directive cho cùng một output, cấu hình sau có thể thay thế cấu hình trước theo thứ tự xuất hiện. Hãy kiểm tra output cuối cùng bằng `-Xlog:help` và log khởi động để tránh vô tình ghi đè selector.
+If multiple `-Xlog` directives target the same output, a later configuration may replace an earlier one in appearance order. Check the final output with `-Xlog:help` and startup logs to avoid accidentally overwriting selectors.
 
-## 7. Chọn output, decorator và rotation
+## 7. Choosing Output, Decorators, and Rotation
 
 ### 7.1. Output
 
-Các output cơ bản:
+Basic outputs:
 
-- `stdout`: ghi ra standard output.
-- `stderr`: ghi ra standard error.
-- `file=filename`: ghi ra file.
+- `stdout`: writes to standard output.
+- `stderr`: writes to standard error.
+- `file=filename`: writes to a file.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 -Xlog:gc*=info:stderr
 ~~~
 
-Ghi GC log ra standard error.
+Writes GC logs to standard error.
 
 ~~~bash
 -Xlog:gc*=info:file=logs/gc.log
 ~~~
 
-Ghi GC log ra file. Đảm bảo thư mục tồn tại và process có quyền ghi.
+Writes GC logs to a file. Ensure the directory exists and the process has write permissions.
 
 ### 7.2. Decorators
 
-Decorator thêm ngữ cảnh vào đầu dòng log:
+Decorators add context to the beginning of each log line:
 
-| Decorator | Ý nghĩa |
+| Decorator | Meaning |
 |---|---|
-| `time` | Thời gian theo ngày giờ |
-| `utctime` | Thời gian UTC |
-| `uptime` | Thời gian từ lúc JVM khởi động |
+| `time` | Date and time |
+| `utctime` | UTC time |
+| `uptime` | Time since JVM startup |
 | `pid` | Process ID |
 | `tid` | Thread ID |
 | `level` | Log level |
 | `tags` | Tag set |
 
-Ví dụ:
+Example:
 
 ~~~bash
 -Xlog:gc*=info:stdout:time,uptime,pid,level,tags
 ~~~
 
-Một dòng log minh họa:
+An illustrative log line:
 
 ~~~text
 [2026-11-07T10:15:21.120+0000][12.345s][1234][info][gc] GC(7) Pause Young ...
 ~~~
 
-Đây là định dạng minh họa; timestamp, PID, GC ID và nội dung thực tế phụ thuộc lần chạy.
+This illustrates the format; actual timestamps, PID, GC ID, and content depend on the run.
 
 ### 7.3. File rotation
 
-Ví dụ:
+Example:
 
 ~~~bash
 -Xlog:gc*=info:file=logs/gc.log:uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-- `filesize=20M`: kích thước mục tiêu trước khi xoay file.
-- `filecount=5`: giữ tối đa 5 file đã xoay, ngoài file đang hoạt động.
-- Kích thước thực tế có thể xấp xỉ, không phải ranh giới tuyệt đối.
+- `filesize=20M`: target size before rotating the file.
+- `filecount=5`: keeps up to 5 rotated files, in addition to the active file.
+- Actual size may be approximate rather than an exact boundary.
 
-Rotation giúp giới hạn dung lượng log trên đĩa. Hãy đặt retention theo dung lượng ổ đĩa, tần suất GC và yêu cầu điều tra sự cố.
+Rotation bounds log disk usage. Set retention according to disk capacity, GC frequency, and incident investigation requirements.
 
-## 8. Thay đổi logging khi JVM đang chạy bằng jcmd
+## 8. Changing Logging While the JVM Is Running with jcmd
 
-Không phải lúc nào cũng có thể khởi động lại ứng dụng để thêm cờ JVM. Diagnostic command `VM.log` cho phép xem và thay đổi cấu hình Unified Logging khi process đang chạy.
+It is not always possible to restart an application to add JVM flags. The `VM.log` diagnostic command lets you inspect and change Unified Logging configuration while the process is running.
 
-Liệt kê JVM:
+List JVMs:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Xem cấu hình log hiện tại:
+View current log configuration:
 
 ~~~bash
 jcmd <pid> VM.log list
 ~~~
 
-Bật GC và class-load logging trên output stdout:
+Enable GC and class-load logging on stdout:
 
 ~~~bash
 jcmd <pid> VM.log output=stdout what="gc*=info,class+load=info" decorators="uptime,level,tags"
 ~~~
 
-Trong đó:
+Where:
 
-- `<pid>` là process ID của JVM mục tiêu.
-- `output` xác định output cần cấu hình.
-- `what` chọn tag set và level.
-- `decorators` chọn thông tin được thêm vào dòng log.
+- `<pid>` is the process ID of the target JVM.
+- `output` specifies the output to configure.
+- `what` selects tag sets and levels.
+- `decorators` selects metadata prepended to log lines.
 
-`jcmd` cần chạy trên cùng máy với JVM mục tiêu và dưới cùng effective user/group ID đã khởi chạy JVM. Một số môi trường container hoặc quyền hệ điều hành có thể giới hạn khả năng attach.
+`jcmd` must run on the same machine as the target JVM and under the same effective user/group ID that started the JVM. Some container environments or OS permissions may restrict attach capability.
 
-Sau khi thay đổi, chạy lại:
+After making changes, run again:
 
 ~~~bash
 jcmd <pid> VM.log list
 ~~~
 
-để xác nhận cấu hình thực tế.
+to verify the actual configuration.
 
-## 9. Ví dụ hoàn chỉnh: tạo class loading và GC event
+## 9. Complete Example: Triggering Class Loading and GC Events
 
-Tạo file **JvmUnifiedLoggingDemo.java**:
+Create **JvmUnifiedLoggingDemo.java**:
 
 ~~~java
 public final class JvmUnifiedLoggingDemo {
@@ -367,20 +367,20 @@ public final class JvmUnifiedLoggingDemo {
     private static volatile Object allocationSink;
 
     public static void main(String[] args) throws Exception {
-        // Yêu cầu JVM nạp một số class khi ứng dụng chạy.
+        // Ask the JVM to load several classes at runtime.
         Class<?> zipClass =
                 Class.forName("java.util.zip.GZIPInputStream");
         Class<?> instantClass =
                 Class.forName("java.time.Instant");
 
-        // Tạo object để minh họa áp lực cấp phát.
-        // Gán vào volatile field để các allocation có thể quan sát được.
+        // Allocate objects to demonstrate allocation pressure.
+        // Assign to a volatile field so allocations remain observable.
         for (int i = 0; i < 32; i++) {
             allocationSink = new byte[512 * 1024];
         }
         allocationSink = null;
 
-        // Yêu cầu GC; JVM có thể bỏ qua nếu explicit GC bị vô hiệu hóa.
+        // Request GC; the JVM may ignore this if explicit GC is disabled.
         System.gc();
 
         System.out.println("loaded = " + zipClass.getName());
@@ -390,15 +390,15 @@ public final class JvmUnifiedLoggingDemo {
 }
 ~~~
 
-Tạo thư mục output, biên dịch bằng JDK 17:
+Create the output directory and compile with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out JvmUnifiedLoggingDemo.java
 ~~~
 
-Trước khi chạy, tạo thư mục log. Trên Linux/macOS dùng lệnh mkdir -p logs; trong Windows PowerShell dùng New-Item -ItemType Directory -Force logs.
+Before running, create the log directory. On Linux/macOS run `mkdir -p logs`; in Windows PowerShell run `New-Item -ItemType Directory -Force logs`.
 
-Chạy với cả hai nhóm tag trong một file:
+Run with both tag groups writing to a single file:
 
 ~~~bash
 java \
@@ -406,7 +406,7 @@ java \
   -cp out JvmUnifiedLoggingDemo
 ~~~
 
-Stdout của chương trình:
+Program stdout:
 
 ~~~text
 loaded = java.util.zip.GZIPInputStream
@@ -414,7 +414,7 @@ loaded = java.time.Instant
 explicit GC requested
 ~~~
 
-File `logs/jvm.log` có thể chứa các dòng tương tự:
+The file `logs/jvm.log` may contain lines similar to:
 
 ~~~text
 [0.0xxs][info][class,load  ] JvmUnifiedLoggingDemo source: file:/...
@@ -423,152 +423,152 @@ File `logs/jvm.log` có thể chứa các dòng tương tự:
 [0.3xxs][info][gc     ] GC(0) Pause Full ...
 ~~~
 
-Các dòng trên chỉ minh họa hình thức và tag set. Tên collector, số GC, thời gian, thứ tự class loading và nội dung log thực tế phụ thuộc JDK, collector, heap và môi trường chạy.
+The lines above only illustrate format and tag sets. Actual collector name, GC numbers, timings, class loading order, and log contents depend on the JDK, collector, heap, and execution environment.
 
-Kiểm tra nhanh file log trên Windows PowerShell:
+Quickly inspect the log file in Windows PowerShell:
 
 ~~~powershell
 Select-String -Path logs/jvm.log -Pattern '\[gc'
 Select-String -Path logs/jvm.log -Pattern '\[class,load'
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 grep '\[gc' logs/jvm.log
 grep '\[class,load' logs/jvm.log
 ~~~
 
-`System.gc()` chỉ là yêu cầu. Nó có thể không tạo collection nếu explicit GC bị vô hiệu hóa hoặc runtime quyết định không thực hiện. Không dùng lệnh này để ép GC trong production hoặc suy luận rằng mọi lần gọi đều tạo một full collection.
+`System.gc()` is only a hint. It may not trigger a collection if explicit GC is disabled or the runtime decides not to perform one. Do not use it to force GC in production or assume every call causes a full collection.
 
-Ví dụ dùng API và cú pháp tương thích Java 9. Có thể kiểm tra compile với:
+The example uses Java 9-compatible APIs and syntax. You can verify compilation with:
 
 ~~~bash
 javac --release 9 -Xlint:all -d out9 JvmUnifiedLoggingDemo.java
 ~~~
 
-Tùy chọn `-Xlog` cũng có từ Java 9 và vẫn hiện diện trong các JDK mới.
+The `-Xlog` option has also existed since Java 9 and remains present in modern JDKs.
 
-## 10. Đọc log để tìm nguyên nhân
+## 10. Reading Logs to Find Root Causes
 
-### 10.1. Khi pause GC tăng
+### 10.1. When GC pauses increase
 
-Bắt đầu từ `gc=info` hoặc `gc*=info`, rồi đối chiếu:
+Start from `gc=info` or `gc*=info`, then examine:
 
-- Tần suất collection có tăng đột ngột không?
-- Pause time tăng ở loại collection nào?
-- Dung lượng heap sau GC có giảm như kỳ vọng không?
-- Có nhiều collection liên tiếp trong thời gian ngắn không?
-- Có thay đổi tải, allocation rate hoặc cấu hình heap cùng thời điểm không?
+- Has collection frequency spiked suddenly?
+- In which collection type did pause time increase?
+- Does heap usage after GC drop as expected?
+- Are there multiple back-to-back collections in a short span?
+- Did traffic, allocation rate, or heap configuration change around the same time?
 
-Nếu cần hiểu pha nào tốn thời gian, bổ sung `gc+phases=debug`. Nếu cần heap occupancy, thử `gc+heap=debug`.
+If you need to understand which phase takes time, add `gc+phases=debug`. If heap occupancy is needed, try `gc+heap=debug`.
 
-Một log riêng lẻ không đủ để kết luận memory leak. Hãy đối chiếu với heap usage, allocation rate, GC metrics, tải ứng dụng và dữ liệu qua nhiều chu kỳ.
+A single log entry is not enough to conclude a memory leak. Correlate with heap usage, allocation rate, GC metrics, application load, and data across multiple cycles.
 
-### 10.2. Khi startup chậm hoặc nạp class bất thường
+### 10.2. When startup is slow or class loading looks abnormal
 
-Dùng `class+load=info` để xem class nào được nạp và nguồn của chúng. Tìm:
+Use `class+load=info` to see which classes are loaded and their sources. Look for:
 
-- Class đến từ JAR hoặc module không mong muốn.
-- Cùng tên class xuất hiện từ các loader khác nhau.
-- Nhiều class được tạo động hoặc nạp lặp trong quá trình startup.
-- Thời điểm nạp class tương ứng với giai đoạn khởi động chậm.
+- Classes coming from unexpected JARs or modules.
+- The same class name appearing from different loaders.
+- Many classes generated dynamically or loaded repeatedly during startup.
+- Class loading timestamps matching slow startup phases.
 
-Nếu nghi ngờ static initializer tốn thời gian, bật thêm `class+init=info`. Class loading và class initialization là hai hoạt động khác nhau; log một tag không thay thế log tag còn lại.
+If slow static initializers are suspected, also enable `class+init=info`. Class loading and class initialization are two distinct activities; logging one tag does not replace the other.
 
-### 10.3. Khi class unloading không xảy ra
+### 10.3. When class unloading is not happening
 
-Dùng:
+Use:
 
 ~~~bash
 -Xlog:class+unload=info,gc*=info
 ~~~
 
-Class unloading phụ thuộc khả năng thu hồi class loader và quyết định của GC. Không thấy dòng unload trong một khoảng thời gian ngắn không tự động chứng minh có memory leak.
+Class unloading depends on class loader reachability and GC decisions. Seeing no unload lines over a short interval does not automatically prove a memory leak.
 
-## 11. Chi phí và giới hạn khi bật log
+## 11. Costs and Limits When Enabling Logs
 
-- `info` thường phù hợp để bắt đầu điều tra vận hành.
-- `debug` và `trace` có thể tạo nhiều log hơn, tăng I/O và ảnh hưởng hiệu năng.
-- `gc*=info` bao quát hơn `gc=info`, nên file có thể tăng nhanh.
-- `class+load=info` có thể tạo nhiều dòng khi ứng dụng nạp nhiều class.
-- Log file có thể chứa đường dẫn nội bộ, tên class, tên JAR và thông tin môi trường. Hãy áp dụng quyền truy cập và retention phù hợp.
-- Log format có thể khác giữa các phiên bản JDK và collector. Parser cũ dựa vào format GC trước Java 9 có thể cần cập nhật.
-- Tag set không giống nhau ở mọi HotSpot build. Luôn xác minh bằng `-Xlog:help`.
+- `info` is usually suitable for starting operational investigations.
+- `debug` and `trace` can generate much more data, increasing I/O and affecting performance.
+- `gc*=info` is broader than `gc=info`, so files can grow rapidly.
+- `class+load=info` can produce many lines when applications load large numbers of classes.
+- Log files may contain internal paths, class names, JAR names, and environment details. Apply appropriate access permissions and retention policies.
+- Log formats may differ across JDK versions and collectors. Legacy parsers built for pre-Java 9 GC formats may need updates.
+- Tag sets are not identical across all HotSpot builds. Always verify with `-Xlog:help`.
 
-Có thể bật asynchronous logging bằng:
+Asynchronous logging can be enabled with:
 
 ~~~bash
 -Xlog:async
 ~~~
 
-Async logging dùng buffer trung gian có giới hạn. Khi buffer đầy, chế độ drop có thể bỏ log; chế độ stall có thể làm thread ghi log chờ. Cân nhắc trade-off giữa độ đầy đủ log và tác động lên ứng dụng trước khi bật.
+Async logging uses a bounded intermediate buffer. When the buffer fills up, drop mode may discard logs; stall mode may make logging threads wait. Weigh the trade-off between log completeness and application impact before enabling it.
 
-## 12. Các cờ cũ cần thay thế
+## 12. Legacy Flags to Replace
 
-GC logging đã được chuyển sang Unified Logging từ Java 9. Với JVM hiện hành, dùng `-Xlog` thay cho các cờ GC logging cũ.
+GC logging was migrated to Unified Logging in Java 9. On modern JVMs, use `-Xlog` instead of legacy GC logging flags.
 
-| Cờ cũ | Cách cấu hình hiện hành |
+| Legacy flag | Current configuration |
 |---|---|
 | `-XX:+PrintGC` | `-Xlog:gc` |
 | `-XX:+PrintGCDetails` | `-Xlog:gc*` |
 | `-Xloggc:gc.log` | `-Xlog:gc:file=gc.log` |
 | `-verbose:class` | `-Xlog:class+load=info,class+unload=info` |
 
-Các cờ cũ như `-XX:+PrintGC` và `-XX:+PrintGCDetails` đã bị deprecated trong quá trình chuyển đổi. `-Xloggc` cũng là tùy chọn deprecated trên JDK hiện hành. Không nên xây dựng cấu hình mới dựa trên chúng.
+Legacy flags like `-XX:+PrintGC` and `-XX:+PrintGCDetails` were deprecated during the transition. `-Xloggc` is also a deprecated option on modern JDKs. Do not build new configurations based on them.
 
-Định dạng log GC mới có thể khác log cũ. Nếu hệ thống đang dùng script hoặc parser đọc GC log theo format cũ, hãy kiểm tra và cập nhật parser trước khi chuyển runtime.
+The new GC log format may differ from legacy logs. If systems rely on scripts or parsers expecting pre-Java 9 GC formats, test and update parsers before upgrading the runtime.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-### Dùng dấu phẩy thay cho dấu cộng
+### Using a comma instead of a plus sign
 
-`gc,class+load` chọn hai selector độc lập. `gc+class+load` yêu cầu cả ba tag trong cùng tag set. Chọn đúng theo mục đích.
+`gc,class+load` selects two independent selectors. `gc+class+load` requires all three tags in the same tag set. Choose carefully according to intent.
 
-### Nghĩ gc=info đã bao gồm toàn bộ GC detail
+### Thinking gc=info covers all GC details
 
-`gc=info` chọn tag set chính xác là `gc`. Muốn lấy tag set chứa thêm `heap`, `phases` hoặc tag phụ khác, cân nhắc wildcard `gc*=info`.
+`gc=info` selects strictly the `gc` tag set. To include tag sets containing `heap`, `phases`, or other sub-tags, consider the wildcard `gc*=info`.
 
-### Nhầm class loading với class initialization
+### Confusing class loading with class initialization
 
-`class+load` ghi sự kiện nạp class; `class+init` theo dõi khởi tạo class. Khi điều tra startup, có thể cần cả hai.
+`class+load` logs class loading events; `class+init` tracks class initialization. When investigating startup, both may be needed.
 
-### Bật debug hoặc trace trên mọi tag quá lâu
+### Leaving debug or trace enabled across all tags for too long
 
-Log volume và chi phí I/O có thể tăng mạnh. Hãy giới hạn tag, level và thời gian bật.
+Log volume and I/O overhead can spike sharply. Bound tags, levels, and duration.
 
-### Ghi log ra file không có rotation
+### Logging to a file without rotation
 
-Log có thể làm đầy ổ đĩa. Cấu hình `filesize` và `filecount`, sau đó theo dõi dung lượng thực tế.
+Logs can fill the disk. Configure `filesize` and `filecount`, then monitor actual disk usage.
 
-### Giả định mọi JVM đều có cùng tag
+### Assuming all JVMs share the exact same tags
 
-Tag set phụ thuộc VM và phiên bản. Chạy `java -Xlog:help` trên đúng runtime để xác nhận.
+Tag sets depend on VM and version. Run `java -Xlog:help` on the exact runtime to confirm.
 
-### Coi một dòng GC là bằng chứng memory leak
+### Treating a single GC line as proof of a memory leak
 
-GC log chỉ là một nguồn quan sát. Phân tích xu hướng heap sau GC, allocation, tải và thời gian trên nhiều chu kỳ trước khi kết luận.
+GC logs are only one observation source. Analyze post-GC heap trends, allocations, load, and time across multiple cycles before concluding.
 
-### Dùng cờ GC logging trước Java 9 trên cấu hình mới
+### Using pre-Java 9 GC logging flags on new setups
 
-Dùng `-Xlog` và kiểm tra parser theo định dạng hiện hành.
+Use `-Xlog` and verify parsers against current formats.
 
 ## 14. Checklist
 
-- [ ] Đã xác định đúng JVM/HotSpot version đang chạy.
-- [ ] Đã kiểm tra tag và level bằng `java -Xlog:help`.
-- [ ] Đã dùng `gc=info` hoặc `gc*=info` theo mức độ cần quan sát.
-- [ ] Đã dùng `class+load=info` để theo dõi class loading.
-- [ ] Đã phân biệt `class+load`, `class+unload` và `class+init`.
-- [ ] Đã chọn output và decorators phù hợp.
-- [ ] Đã cấu hình file rotation nếu ghi log ra đĩa.
-- [ ] Đã biết cách xem và thay đổi cấu hình bằng `jcmd VM.log`.
-- [ ] Đã cân nhắc chi phí khi bật `debug`, `trace` hoặc wildcard rộng.
-- [ ] Đã cập nhật parser nếu format GC log cũ không còn tương thích.
-- [ ] Đã tránh các cờ logging legacy/deprecated trong cấu hình mới.
-- [ ] Đã xác minh log trên đúng JDK và collector sẽ triển khai.
+- [ ] Identified the exact JVM/HotSpot version running.
+- [ ] Checked tags and levels using `java -Xlog:help`.
+- [ ] Used `gc=info` or `gc*=info` according to required visibility.
+- [ ] Used `class+load=info` to monitor class loading.
+- [ ] Distinguished `class+load`, `class+unload`, and `class+init`.
+- [ ] Selected appropriate output and decorators.
+- [ ] Configured file rotation if writing logs to disk.
+- [ ] Know how to view and change configuration via `jcmd VM.log`.
+- [ ] Considered overhead before enabling `debug`, `trace`, or broad wildcards.
+- [ ] Updated parsers if legacy GC log formats are no longer compatible.
+- [ ] Avoided legacy/deprecated logging flags in new configurations.
+- [ ] Verified logs on the exact JDK and collector being deployed.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Java SE 25: The java Command – Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 - [Java SE 25: The jcmd Command – VM.log](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html)
@@ -576,4 +576,3 @@ Dùng `-Xlog` và kiểm tra parser theo định dạng hiện hành.
 - [JEP 271: Unified GC Logging](https://openjdk.org/jeps/271)
 - [Oracle JDK 9: What's New for JVM Tuning](https://docs.oracle.com/javase/9/whatsnew/)
 - [Oracle Migration Guide: Changes to GC Log Output](https://docs.oracle.com/en/java/javase/17/migrate/migrating-jdk-8-later-jdk-releases.html)
-

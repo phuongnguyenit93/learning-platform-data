@@ -1,10 +1,10 @@
-# map và chuyển đổi giá trị trong Java Stream
+# `map` and Value Transformation in Java Streams
 
-## 1. Bài toán: mỗi phần tử đầu vào thành một giá trị đầu ra
+## 1. Problem: Mapping Each Input Element to One Output Value
 
-Trong Java Stream API, `map` là thao tác trung gian dùng để **biến đổi giá trị** của các phần tử. Chẳng hạn, từ danh sách tên tạo danh sách độ dài, từ đơn hàng tạo DTO hiển thị, từ chuỗi thô tạo chuỗi chuẩn hóa, hoặc từ đối tượng nghiệp vụ chỉ lấy một trường cần thiết.
+In the Java Stream API, `map` is an intermediate operation used to **transform the values** of elements. For example, turning a list of names into a list of lengths, orders into display DTOs, raw strings into normalized strings, or extracting a single required field from a business object.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Arrays;
@@ -20,68 +20,68 @@ List<Integer> lengths = words.stream()
 System.out.println(lengths); // [4, 2, 6]
 ```
 
-Mỗi `String` đầu vào được ánh xạ qua `String::length` thành một `Integer` đầu ra. Không cần tự tạo vòng lặp rồi `add` từng phần tử vào List mới; pipeline diễn đạt trực tiếp phép biến đổi.
+Each input `String` is mapped via `String::length` to an output `Integer`. There is no need to write a loop manually and `add` each item to a new List; the pipeline expresses the transformation directly.
 
-Định nghĩa quan trọng:
+Key definition:
 
-> `Stream.map` trả một Stream gồm những kết quả của việc áp dụng hàm ánh xạ lên các phần tử đầu vào. Đây là **intermediate operation** và được thực thi **lazy**.
+> `Stream.map` returns a Stream consisting of the results of applying the mapping function to the input elements. It is an **intermediate operation** and is evaluated **lazily**.
 
-“Ánh xạ mỗi phần tử” mô tả **ngữ nghĩa dữ liệu**: mỗi phần tử thực sự được truyền qua `map` đóng góp một kết quả, không tự thêm hoặc bỏ phần tử. Nó **không** có nghĩa callback nhất thiết chạy trên mọi phần tử nguồn khi pipeline bị short-circuit hoặc khi implementation tối ưu hợp lệ không cần thực thi stage đó.
+"Mapping each element" describes **data semantics**: every element that actually passes through `map` contributes one result, without automatically adding or dropping elements. It does **not** mean the callback necessarily runs on every source element when a pipeline short-circuits or when a valid implementation optimization skips executing that stage.
 
-Mục tiêu sau bài:
+Goals after this lesson:
 
-- Hiểu chữ ký generic `map(Function<? super T, ? extends R>)` và cách suy luận kiểu.
-- Phân biệt `map` với `filter`, `flatMap`, `peek` và `forEach`.
-- Biến đổi String, đối tượng nghiệp vụ, DTO và giá trị số đúng cách.
-- Sử dụng `mapToInt`, `mapToLong`, `mapToDouble` để làm việc với primitive streams khi phù hợp.
-- Giải quyết các vấn đề `null`, parse lỗi, checked exception, state chia sẻ và parallel stream.
-- Hiểu tính lazy, thứ tự kết quả, vòng đời Stream và những lỗi thường gặp khi thiết kế mapper.
-- Viết một chương trình Java hoàn chỉnh có kết quả ổn định trên JDK hiện đại.
+- Understand the generic signature `map(Function<? super T, ? extends R>)` and type inference.
+- Distinguish `map` from `filter`, `flatMap`, `peek`, and `forEach`.
+- Transform Strings, business objects, DTOs, and numeric values properly.
+- Use `mapToInt`, `mapToLong`, and `mapToDouble` to work with primitive streams when appropriate.
+- Handle `null`, parse failures, checked exceptions, shared state, and parallel streams.
+- Understand laziness, result ordering, Stream lifecycle, and common pitfalls when designing mappers.
+- Write a complete Java program with deterministic output on modern JDKs.
 
-Các API cốt lõi của bài tồn tại từ **Java 8** và vẫn được hỗ trợ. Những API bổ sung ở các phiên bản sau sẽ được gắn nhãn phiên bản rõ ràng, không trộn vào ví dụ chạy bằng Java 8.
+The core APIs in this lesson have existed since **Java 8** and remain supported. APIs added in later versions are explicitly labeled with their version and are not mixed into Java 8 runnable examples.
 
-## 2. Chữ ký của `Stream.map`
+## 2. Signature of `Stream.map`
 
-Trong `java.util.stream.Stream<T>`:
+In `java.util.stream.Stream<T>`:
 
 ```java
 <R> Stream<R> map(
         Function<? super T, ? extends R> mapper)
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `T` | Kiểu phần tử của Stream hiện tại |
-| `R` | Kiểu phần tử kết quả sau ánh xạ |
-| `Function<? super T, ? extends R>` | Một hàm có thể nhận phần tử `T` và trả kết quả tương thích `R` |
-| `mapper` | Lambda hoặc method reference thực hiện ánh xạ |
-| `Stream<R>` | Stream mới có kiểu phần tử `R` |
-| `map` | Intermediate operation; không tạo List hay xử lý toàn bộ phần tử ngay |
+| `T` | Element type of the current Stream |
+| `R` | Resulting element type after mapping |
+| `Function<? super T, ? extends R>` | A function accepting an element of type `T` and returning a result compatible with `R` |
+| `mapper` | Lambda or method reference performing the mapping |
+| `Stream<R>` | New Stream with element type `R` |
+| `map` | Intermediate operation; does not create a List or process all elements immediately |
 
-Ví dụ `Stream<String>` sang `Stream<Integer>`:
+Example from `Stream<String>` to `Stream<Integer>`:
 
 ```java
 Stream<String> source = Stream.of("abc", "de");
 
 Stream<Integer> mapped = source.map(s -> s.length());
 
-// mapped có kiểu Stream<Integer>.
+// mapped has type Stream<Integer>.
 ```
 
-Đoạn cần import `java.util.stream.Stream`. Bạn có thể viết ngắn hơn:
+This snippet requires importing `java.util.stream.Stream`. You can write it more concisely:
 
 ```java
 Stream<Integer> mapped = Stream.of("abc", "de")
         .map(String::length);
 ```
 
-Compiler suy luận `R` là `Integer`. `String.length()` trả `int`, và khi cần đặt trong `Stream<Integer>`, primitive `int` được boxing thành `Integer`.
+The compiler infers `R` as `Integer`. `String.length()` returns `int`, and when placed into `Stream<Integer>`, the primitive `int` is boxed into `Integer`.
 
-### 2.1. Tại sao có `? super T` ở đầu vào?
+### 2.1. Why `? super T` on Input?
 
-`Function<? super T, ? extends R>` cho phép mapper có thể nhận **kiểu cha** của `T`, không nhất thiết đúng một kiểu `T`.
+`Function<? super T, ? extends R>` allows the mapper to accept a **supertype** of `T`, not strictly only `T`.
 
 ```java
 java.util.function.Function<Object, String> describe =
@@ -94,11 +94,11 @@ List<String> result = Stream.of(1, 2, 3)
 // [value=1, value=2, value=3]
 ```
 
-Nguồn là `Stream<Integer>`. Vì `Integer` là một `Object`, `Function<Object,String>` có thể xử lý mọi phần tử. Đây là tính linh hoạt của kiểu đối số `? super T`.
+The source is `Stream<Integer>`. Because `Integer` is an `Object`, `Function<Object, String>` can process every element. This is the flexibility provided by the `? super T` parameter bound.
 
-### 2.2. Tại sao có `? extends R` ở đầu ra?
+### 2.2. Why `? extends R` on Output?
 
-Hàm ánh xạ có thể trả kiểu con của kiểu kết quả mà caller muốn sử dụng:
+The mapping function can return a subtype of the result type the caller wants to use:
 
 ```java
 java.util.function.Function<String, Integer> parse =
@@ -108,11 +108,11 @@ Stream<Number> numbers = Stream.<String>of("1", "2")
         .<Number>map(parse);
 ```
 
-Mapper trả `Integer`, là subtype của `Number`; vì vậy kết quả có thể được đặt trong `Stream<Number>` với type witness `<Number>` ở lời gọi `map`. `map` không “biến” instance `Integer` thành class `Number` khác; đây là quan hệ subtype và kiểu khai báo.
+The mapper returns `Integer`, which is a subtype of `Number`; therefore the result can be typed as `Stream<Number>` using the type witness `<Number>` on the `map` call. `map` does not "convert" an `Integer` instance into another `Number` class; this is a subtype relationship and declared typing.
 
-### 2.3. `map` không thay đổi kiểu của nguồn gốc
+### 2.3. `map` Does Not Change the Original Source Type
 
-`Stream<String>.map(String::length)` tạo Stream mới có kiểu `Integer`; nó **không** thay các phần tử trong `List<String>` ban đầu. Source collection không bị sửa bởi chính `map`, miễn mapper không có tác dụng phụ can thiệp nguồn.
+`Stream<String>.map(String::length)` creates a new Stream of type `Integer`; it **does not** replace elements in the original `List<String>`. The source collection is not modified by `map` itself, provided the mapper has no side effects mutating the source.
 
 ```java
 List<String> source = Arrays.asList("Java", "Go");
@@ -125,11 +125,11 @@ System.out.println(source);  // [Java, Go]
 System.out.println(lengths); // [4, 2]
 ```
 
-Đây là một sự **biến đổi dữ liệu thông qua pipeline**, không phải `List.replaceAll`. Nếu muốn cập nhật chính List, đó là bài toán mutation và có API/hợp đồng riêng.
+This is a **data transformation through a pipeline**, not `List.replaceAll`. If you want to update the List itself, that is a mutation problem with its own API and contract.
 
-## 3. Lambda và method reference cho mapper
+## 3. Lambdas and Method References for Mappers
 
-`Function<T,R>` là một **functional interface** với SAM `R apply(T t)`. Vì thế, Java chấp nhận lambda:
+`Function<T,R>` is a **functional interface** with SAM `R apply(T t)`. Therefore, Java accepts a lambda:
 
 ```java
 List<Integer> lengths = Stream.of("Java", "Go")
@@ -137,7 +137,7 @@ List<Integer> lengths = Stream.of("Java", "Go")
         .collect(Collectors.toList());
 ```
 
-Hoặc method reference tương đương:
+Or an equivalent method reference:
 
 ```java
 List<Integer> lengths = Stream.of("Java", "Go")
@@ -145,21 +145,21 @@ List<Integer> lengths = Stream.of("Java", "Go")
         .collect(Collectors.toList());
 ```
 
-Các lựa chọn:
+Options:
 
-| Mapper | Ý nghĩa | Khi phù hợp |
+| Mapper | Meaning | When Appropriate |
 | --- | --- | --- |
-| `s -> s.trim()` | Xóa khoảng trắng đầu/cuối theo `trim` | Biến đổi chuỗi đơn giản |
-| `String::trim` | Method reference đến instance method | Hành vi đã có sẵn một method |
-| `String::length` | Trả độ dài `String` | Lấy thuộc tính tính toán |
-| `Integer::parseInt` | Parse `String` thành `int`, boxing khi dùng `map` | Biết đầu vào là số hợp lệ |
-| `Order::getId` | Trích một trường từ object | Projection |
-| `OrderDto::new` | Gọi constructor theo SAM phù hợp | Tạo DTO hoặc value object |
-| `Function.identity()` | Trả chính phần tử đầu vào | Chỉ khi thật sự cần mapper identity |
+| `s -> s.trim()` | Removes leading/trailing whitespace via `trim` | Simple string transformation |
+| `String::trim` | Method reference to an instance method | Behavior already exists as a single method |
+| `String::length` | Returns `String` length | Extracting a computed property |
+| `Integer::parseInt` | Parses `String` to `int`, boxed when used with `map` | Input is known to be valid numbers |
+| `Order::getId` | Extracts a field from an object | Projection |
+| `OrderDto::new` | Invokes a constructor matching the SAM | Creating a DTO or value object |
+| `Function.identity()` | Returns the input element itself | Only when an identity mapper is truly needed |
 
-Không bắt buộc chuyển mọi lambda sang method reference. Một lambda rõ nghĩa thường dễ đọc hơn khi có điều kiện, nhiều bước, xử lý null hoặc truyền nhiều tham số vào constructor.
+You do not have to convert every lambda into a method reference. A clear lambda is often easier to read when there are conditions, multiple steps, null handling, or multiple constructor arguments.
 
-### 3.1. Mapper có thể là method reference static
+### 3.1. A Mapper Can Be a Static Method Reference
 
 ```java
 List<Integer> values = Stream.of("10", "20", "30")
@@ -169,9 +169,9 @@ List<Integer> values = Stream.of("10", "20", "30")
 // [10, 20, 30]
 ```
 
-`Integer.valueOf(String)` có thể tạo `Integer` từ String. Nếu bất kỳ String nào không hợp lệ, mapper sẽ ném `NumberFormatException` lúc phần tử đó được thực sự đánh giá.
+`Integer.valueOf(String)` can produce an `Integer` from a String. If any String is invalid, the mapper will throw `NumberFormatException` when that element is actually evaluated.
 
-### 3.2. Mapper có thể đóng gói trong hàm riêng
+### 3.2. A Mapper Can Be Encapsulated in a Dedicated Method
 
 ```java
 static String normalize(String raw) {
@@ -183,11 +183,11 @@ List<String> normalized = Stream.of(" java ", " go ")
         .collect(Collectors.toList());
 ```
 
-Đây là ví dụ cần đặt `normalize` trong class `YourClass`, không phải file độc lập. Tách mapper thành method riêng hữu ích khi có quy tắc nghiệp vụ dài và cần unit test trực tiếp, đồng thời giảm phức tạp của pipeline.
+This example requires placing `normalize` inside `YourClass`, not as a standalone file. Extracting a mapper into its own method is useful when business rules are long and need direct unit testing, while also reducing pipeline complexity.
 
-### 3.3. Mapper có thể là constructor reference
+### 3.3. A Mapper Can Be a Constructor Reference
 
-Giả sử DTO có constructor nhận một String:
+Suppose a DTO has a constructor taking one String:
 
 ```java
 class Label {
@@ -199,7 +199,7 @@ class Label {
 }
 ```
 
-Bạn có thể tạo object từ từng chuỗi:
+You can construct an object from each string:
 
 ```java
 List<Label> labels = Stream.of("A", "B")
@@ -207,17 +207,17 @@ List<Label> labels = Stream.of("A", "B")
         .collect(Collectors.toList());
 ```
 
-Kiểu `R` lúc này là `Label`. Mapper tạo **object mới cho mỗi phần tử được xử lý** theo ngữ nghĩa constructor. Nếu object cần hai hay nhiều giá trị đầu vào, lambda thường dễ sử dụng hơn:
+Here type `R` is `Label`. The mapper creates a **new object for each processed element** according to constructor semantics. If the object needs two or more input values, a lambda is usually easier to use:
 
 ```java
 .map(order -> new OrderDto(order.getId(), order.getTotal()))
 ```
 
-Dòng cuối là phần pipeline minh họa, với `Order` và `OrderDto` là domain classes giả định.
+The last line is an illustrative pipeline fragment, assuming domain classes `Order` and `OrderDto`.
 
-## 4. Lazy evaluation: gọi `map` chưa thực thi mapper
+## 4. Lazy Evaluation: Calling `map` Does Not Execute the Mapper Yet
 
-`map` là intermediate operation lazy. Nó mô tả **sẽ làm gì khi cần phần tử**, không lập tức duyệt toàn bộ nguồn.
+`map` is a lazy intermediate operation. It describes **what to do when elements are needed**, rather than traversing the entire source immediately.
 
 ```java
 System.out.println("build");
@@ -234,7 +234,7 @@ List<Integer> result = lengths.collect(Collectors.toList());
 System.out.println("result " + result);
 ```
 
-Trong pipeline **sequential, ordered** minh họa này, stdout là:
+In this illustrative **sequential, ordered** pipeline, stdout is:
 
 ```text
 build
@@ -244,16 +244,16 @@ mapping d
 result [3, 1]
 ```
 
-Không có dòng `mapping` nào xuất hiện trước `before terminal`. Lúc `collect` yêu cầu giá trị thực tế, mapper mới hoạt động.
+No `mapping` line appears before `before terminal`. Only when `collect` requests actual values does the mapper run.
 
-Điểm cần phân biệt:
+Distinction to note:
 
-- **Đánh giá biểu thức tạo lambda/mapper:** xảy ra khi xây pipeline theo các quy tắc Java; nếu lời gọi tạo mapper có side effect thì tác dụng đó có thể xảy ra ngay.
-- **Gọi `Function.apply` trên phần tử:** thông thường xảy ra khi terminal operation yêu cầu phần tử kết quả, không phải khi đăng ký stage `map`.
+- **Evaluating the expression that creates the lambda/mapper:** occurs when building the pipeline according to Java rules; if a call creating the mapper has a side effect, that side effect can happen immediately.
+- **Invoking `Function.apply` on elements:** normally happens when the terminal operation requests output elements, not when registering the `map` stage.
 
-### 4.1. Terminal không luôn gọi mapper cho mọi phần tử
+### 4.1. Terminals Do Not Always Call the Mapper for Every Element
 
-Với `limit` hoặc `findFirst`, chỉ một phần nguồn có thể được xử lý:
+With `limit` or `findFirst`, only part of the source may be processed:
 
 ```java
 List<String> firstTwo = Stream.of("a", "b", "c", "d")
@@ -264,11 +264,11 @@ List<String> firstTwo = Stream.of("a", "b", "c", "d")
 // [A, B]
 ```
 
-Trong sequential ordered pipeline, chỉ cần phần tử `a` và `b` để tạo kết quả. Các phần tử `c` và `d` không cần được ánh xạ.
+In a sequential ordered pipeline, only elements `a` and `b` are needed to produce the result. Elements `c` and `d` do not need to be mapped.
 
-### 4.2. `count()` có thể bỏ mapper
+### 4.2. `count()` Can Skip the Mapper
 
-Một tối ưu quan trọng được Javadoc cho phép:
+An important optimization permitted by the Javadoc:
 
 ```java
 long count = Arrays.asList("one", "two", "three")
@@ -282,15 +282,15 @@ long count = Arrays.asList("one", "two", "three")
 System.out.println(count); // 3
 ```
 
-`map` **không thay đổi số lượng phần tử**. Với nguồn Collection có kích thước đã biết, `count()` có thể tính được kết quả trực tiếp mà **không gọi mapper**.
+`map` **does not change the element count**. With a Collection source of known size, `count()` can compute the result directly **without calling the mapper**.
 
-Vì vậy, **không được cam kết** các dòng `mapper one`, `mapper two`, `mapper three` sẽ được in. Bỏ những callback không ảnh hưởng kết quả là hành vi hợp lệ, không phải lỗi của Stream API.
+Therefore, **never rely on** `mapper one`, `mapper two`, and `mapper three` being printed. Omitting callbacks that do not affect the result is valid behavior, not a Stream API bug.
 
-Nếu muốn thay đổi dữ liệu để dùng, hãy dùng terminal yêu cầu các giá trị ấy, ví dụ `collect`, `reduce` hay `forEach` phù hợp. Không dùng `map` để gửi email, ghi log bắt buộc hoặc cập nhật counter khi đầu ra bị bỏ qua.
+If you want to transform data for use, use a terminal that consumes those values, such as `collect`, `reduce`, or an appropriate `forEach`. Do not use `map` to send emails, write mandatory logs, or update counters while discarding the output.
 
-## 5. Một phần tử đi vào, một giá trị đi ra
+## 5. One Element In, One Value Out
 
-Với một phần tử được ánh xạ, `map` cho **một kết quả** (có thể `null` nếu mapper trả `null` cho object Stream). Thao tác này **không có nhiệm vụ loại bỏ hoặc mở rộng số phần tử**.
+For each element mapped, `map` produces **one result** (which may be `null` if the mapper returns `null` for an object Stream). This operation is **not meant to drop or expand element counts**.
 
 ```java
 List<String> source = Arrays.asList("a", "bb", "ccc");
@@ -299,16 +299,16 @@ List<Integer> mapped = source.stream()
         .map(String::length)
         .collect(Collectors.toList());
 
-// [1, 2, 3] — ba phần tử đầu vào -> ba giá trị kết quả.
+// [1, 2, 3] — three input elements -> three output values.
 ```
 
-Không được nhầm “một kết quả” với “một kết quả khác null”. `Stream.map` chấp nhận một reference result là `null` trong các bối cảnh thông thường, và nó vẫn được xem là phần tử của stream.
+Do not confuse "one result" with "one non-null result." `Stream.map` accepts a `null` reference result in normal contexts, and it is still treated as an element of the stream.
 
-Nếu cần **bỏ** một số phần tử, kết hợp `filter`. Nếu cần một phần tử đầu vào sinh ra **nhiều** phần tử đầu ra, cân nhắc `flatMap` hoặc một số API Java mới hơn như `mapMulti` (Java 16+).
+If you need to **drop** some elements, combine with `filter`. If one input element needs to produce **multiple** output elements, consider `flatMap` or newer Java APIs like `mapMulti` (Java 16+).
 
-### 5.1. `map` không giống `filter`
+### 5.1. `map` Is Not `filter`
 
-`filter` nhận `Predicate<T>` và giữ hoặc loại phần tử:
+`filter` accepts a `Predicate<T>` and keeps or drops elements:
 
 ```java
 List<String> selected = Stream.of("a", "bbb", "cc")
@@ -318,7 +318,7 @@ List<String> selected = Stream.of("a", "bbb", "cc")
 // [bbb, cc]
 ```
 
-`map` nhận `Function<T,R>` để biến đổi:
+`map` accepts a `Function<T,R>` to transform:
 
 ```java
 List<Integer> lengths = Stream.of("a", "bbb", "cc")
@@ -328,11 +328,11 @@ List<Integer> lengths = Stream.of("a", "bbb", "cc")
 // [1, 3, 2]
 ```
 
-Nếu bạn viết một mapper trả `null` để “loại” phần tử, bạn **chưa loại nó**. Phần tử `null` vẫn nằm trong stream trừ khi downstream stage lọc nó hoặc terminal có hợp đồng khác.
+If you write a mapper returning `null` to "remove" an element, you **have not removed it**. The `null` element remains in the stream unless a downstream stage filters it or a terminal has a different contract.
 
-### 5.2. `map` khác `flatMap`
+### 5.2. `map` Differs From `flatMap`
 
-`map` giữ kết quả một-nhánh cho từng phần tử. Nếu mapper trả Collection hoặc Stream, bạn nhận phần tử kiểu Collection/Stream, không tự làm phẳng.
+`map` keeps a one-branch result per element. If the mapper returns a Collection or Stream, you get elements of type Collection/Stream, not automatically flattened.
 
 ```java
 List<List<String>> groups = Arrays.asList(
@@ -344,10 +344,10 @@ List<Stream<String>> nested = groups.stream()
         .map(List::stream)
         .collect(Collectors.toList());
 
-// nested chứa hai đối tượng Stream, không phải List<String>.
+// nested contains two Stream objects, not List<String>.
 ```
 
-Nếu cần mọi chuỗi:
+If you need all the strings:
 
 ```java
 List<String> flat = groups.stream()
@@ -357,29 +357,29 @@ List<String> flat = groups.stream()
 // [a, b, c]
 ```
 
-`flatMap` trả phần tử từ các Stream con theo cơ chế flatten; số phần tử đầu ra có thể bằng 0, 1 hoặc nhiều hơn trên mỗi input. Đây là khác biệt trọng tâm.
+`flatMap` emits elements from the sub-Streams via flattening; the output element count can be 0, 1, or more per input. That is the core difference.
 
-### 5.3. `map` không giống `peek`
+### 5.3. `map` Is Not `peek`
 
-`peek(Consumer<? super T>)` thường dùng quan sát phần tử, nhưng trả lại **chính giá trị** trên Stream và không thay đổi kiểu phần tử:
+`peek(Consumer<? super T>)` is typically used to observe elements, but passes along the **exact same value** on the Stream without changing the element type:
 
 ```java
 Stream<String> a = Stream.of("a").peek(System.out::println);
-// a vẫn là Stream<String>.
+// a is still Stream<String>.
 ```
 
-`map(Function<T,R>)` trả một Stream có giá trị là **kết quả mapper**, có thể đổi kiểu:
+`map(Function<T,R>)` returns a Stream whose values are the **mapper results**, which may change type:
 
 ```java
 Stream<Integer> b = Stream.of("a").map(String::length);
-// b là Stream<Integer>.
+// b is Stream<Integer>.
 ```
 
-Đừng sử dụng `peek` thay cho `map` để sửa object theo side effect. Cách đó khó reason, dễ xung đột khi parallel, và callback có thể bị tối ưu bỏ qua khi không ảnh hưởng terminal result.
+Do not use `peek` instead of `map` to mutate objects via side effects. That is hard to reason about, prone to conflicts in parallel, and callbacks can be optimized away when they do not affect the terminal result.
 
-### 5.4. `map` khác `forEach`
+### 5.4. `map` Differs From `forEach`
 
-`forEach(Consumer<T>)` là terminal operation: không trả một Stream để nối tiếp. Nó phục vụ action trên phần tử, không biểu đạt phép biến đổi dữ liệu có giá trị trả về.
+`forEach(Consumer<T>)` is a terminal operation: it does not return a Stream for chaining. It performs an action on elements rather than expressing a value-returning data transformation.
 
 ```java
 Stream.of("a", "b")
@@ -387,11 +387,11 @@ Stream.of("a", "b")
         .forEach(System.out::println);
 ```
 
-Ở đây `map` tạo giá trị mới; `forEach` tiêu thụ chúng và in ra. Với parallel streams, thứ tự in không được bảo đảm trừ khi dùng `forEachOrdered` trên ordered stream.
+Here `map` produces new values; `forEach` consumes and prints them. With parallel streams, print order is not guaranteed unless `forEachOrdered` is used on an ordered stream.
 
-## 6. Chuỗi phép `map`: pipeline có thể biến đổi qua nhiều kiểu
+## 6. Chaining `map`: Pipelines Can Transform Across Multiple Types
 
-Một pipeline có thể chứa nhiều stage `map`, mỗi stage lấy kết quả của stage trước làm đầu vào:
+A pipeline can contain multiple `map` stages, each taking the previous stage's output as input:
 
 ```java
 List<Integer> lengths = Stream.of(" java ", " kotlin ")
@@ -403,17 +403,17 @@ List<Integer> lengths = Stream.of(" java ", " kotlin ")
 // [4, 6]
 ```
 
-Các bước:
+Steps:
 
-1. `Stream<String>` ban đầu có hai chuỗi chứa khoảng trắng.
-2. `map(String::trim)` vẫn trả `Stream<String>`, nhưng nội dung đã được chuẩn hóa.
-3. `map(String::toUpperCase)` (thể hiện qua lambda có Locale) tiếp tục trả `Stream<String>`.
-4. `map(String::length)` trả `Stream<Integer>`.
-5. `collect` lấy dữ liệu thực tế thành `List<Integer>`.
+1. The initial `Stream<String>` has two strings containing spaces.
+2. `map(String::trim)` still returns `Stream<String>`, with normalized contents.
+3. `map(String::toUpperCase)` (expressed via a Locale-aware lambda) continues returning `Stream<String>`.
+4. `map(String::length)` returns `Stream<Integer>`.
+5. `collect` gathers the actual data into `List<Integer>`.
 
-Các stage stateless có thể được **fuse** trong quá trình duyệt; không cần tạo ba List trung gian riêng. Tuy nhiên, khi có những stage stateful/short-circuit, implementation có các ràng buộc và tối ưu riêng.
+Stateless stages can be **fused** during traversal; there is no need to allocate three separate intermediate Lists. However, when stateful or short-circuiting stages are present, implementations have specific constraints and optimizations.
 
-### 6.1. Biến đổi trước hay sau lọc?
+### 6.1. Transform Before or After Filtering?
 
 ```java
 List<String> result = Stream.of(" a ", "  ", " bb ")
@@ -424,9 +424,9 @@ List<String> result = Stream.of(" a ", "  ", " bb ")
 // [a, bb]
 ```
 
-Ở đây cần `map(String::trim)` **trước** `filter`, vì nghiệp vụ muốn loại những chuỗi rỗng **sau khi đã trim**.
+Here `map(String::trim)` is needed **before** `filter`, because business logic wants to drop strings that are empty **after trimming**.
 
-Một pipeline khác:
+A different pipeline:
 
 ```java
 List<String> result = Stream.of(" a ", "  ", " bb ")
@@ -437,17 +437,17 @@ List<String> result = Stream.of(" a ", "  ", " bb ")
 // [a, "", bb]
 ```
 
-Vì `"  ".isEmpty()` là false, chuỗi chứa khoảng trắng vượt qua `filter`, rồi mới bị trim thành chuỗi rỗng. **Thứ tự stage có thể thay đổi kết quả**, nên không hoán đổi `filter` và `map` chỉ theo cảm giác tối ưu.
+Because `"  ".isEmpty()` is false, the whitespace-only string passes `filter`, and only then gets trimmed to an empty string. **Stage order can change results**, so never swap `filter` and `map` purely on an optimization hunch.
 
-### 6.2. Tối ưu không vượt qua thay đổi nghĩa nghiệp vụ
+### 6.2. Optimizations Must Not Alter Business Meaning
 
-Đặt `filter` trước `map` có thể giảm lượng ánh xạ nếu filter có thể được áp dụng trên dữ liệu gốc mà vẫn giữ đúng ý nghĩa. Nhưng nếu filter cần kết quả đã chuẩn hóa, đổi thứ tự sẽ sai. Hãy định nghĩa đúng ý nghĩa dữ liệu trước khi tối ưu.
+Placing `filter` before `map` can reduce mapping work if the filter can be applied to original data while preserving meaning. But if the filter needs normalized results, swapping order is wrong. Define data semantics accurately before optimizing.
 
-## 7. Trích trường, tạo DTO và giảm dữ liệu không cần thiết
+## 7. Extracting Fields, Building DTOs, and Reducing Unnecessary Data
 
-Trong hệ thống ứng dụng, mapper thường chuyển một **domain object** thành một DTO dành cho API hoặc giao diện người dùng.
+In application systems, a mapper often converts a **domain object** into a DTO for an API or user interface.
 
-Giả sử có lớp:
+Suppose we have the class:
 
 ```java
 final class Product {
@@ -467,7 +467,7 @@ final class Product {
 }
 ```
 
-Mapper có thể chỉ lấy tên:
+A mapper can extract only the name:
 
 ```java
 List<String> names = products.stream()
@@ -475,9 +475,9 @@ List<String> names = products.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là một đoạn pipeline minh họa, với biến `products` có kiểu `List<Product>` phù hợp. Kết quả là danh sách tên thay vì danh sách toàn bộ object.
+This is an illustrative pipeline fragment, assuming variable `products` of type `List<Product>`. The result is a list of names rather than a list of full objects.
 
-Hoặc tạo DTO:
+Or build a DTO:
 
 ```java
 List<ProductDto> output = products.stream()
@@ -486,30 +486,30 @@ List<ProductDto> output = products.stream()
         .collect(Collectors.toList());
 ```
 
-`ProductDto` là lớp DTO của ứng dụng, không phải kiểu có sẵn trong JDK. Hãy xác định rõ field và constructor trong code thực tế; chương trình độc lập ở mục 18 sẽ cung cấp một DTO hoàn chỉnh.
+`ProductDto` is an application DTO class, not a built-in JDK type. Define its fields and constructor explicitly in real code; the standalone program in Section 18 provides a complete DTO.
 
-### 7.1. DTO là phép projection, không tự động là deep copy
+### 7.1. A DTO Is a Projection, Not Automatically a Deep Copy
 
-Mapper tạo DTO có thể sao chép các **giá trị hoặc tham chiếu** từ entity nguồn. Nếu DTO chứa tham chiếu tới một List mutable của entity, việc tạo DTO không tự làm List đó bất biến. Cần defensive copy khi contract yêu cầu tách biệt trạng thái.
+A mapper creating a DTO may copy **values or references** from the source entity. If the DTO holds a reference to a mutable List from the entity, creating the DTO does not automatically make that List immutable. Use defensive copies when the contract requires state isolation.
 
-### 7.2. Không đưa thông tin nhạy cảm vào mapper một cách vô tình
+### 7.2. Do Not Accidentally Expose Sensitive Information in a Mapper
 
-Khi tạo payload API, xác định whitelist field được phép xuất hiện. Thay vì ánh xạ mọi field nội bộ sang JSON rồi cố ẩn ở bước sau, hãy có DTO rõ ràng chứa chính xác dữ liệu cần xuất. `map` chỉ là công cụ biến đổi; kiểm soát dữ liệu vẫn là trách nhiệm của thiết kế ứng dụng.
+When building API payloads, define a whitelist of allowed fields. Instead of mapping all internal fields toward JSON and trying to hide them later, design an explicit DTO containing only the data meant to be exported. `map` is only a transformation tool; data governance remains the responsibility of application design.
 
-### 7.3. Cần transform có kiểm soát lỗi
+### 7.3. Transformations With Error Control
 
-Nếu mapper có thể thất bại do dữ liệu nghiệp vụ, bạn có thể:
+If a mapper can fail due to business data, you can:
 
-- Trả một kiểu kết quả có trạng thái thành công/thất bại.
-- Parse/validate trước rồi chỉ ánh xạ dữ liệu hợp lệ.
-- Ném exception có ngữ cảnh và xử lý ở tầng gọi.
-- Đưa bản ghi lỗi vào một luồng xử lý riêng.
+- Return a result type carrying success/failure status.
+- Parse/validate first and map only valid data.
+- Throw a contextual exception and handle it in the calling layer.
+- Route failed records to a separate handling path.
 
-Đừng tùy tiện bắt mọi exception rồi trả một giá trị giả, vì điều đó có thể làm hỏng báo cáo mà không ai biết bản ghi nào bị bỏ.
+Do not arbitrarily catch every exception and return a dummy value, as that can corrupt reports without anyone knowing which records were dropped.
 
-## 8. Primitive streams: `map`, `mapToInt`, `mapToLong`, `mapToDouble`
+## 8. Primitive Streams: `map`, `mapToInt`, `mapToLong`, `mapToDouble`
 
-`Stream<T>.map` trả **object Stream**. Nếu hàm trả `int`, kết quả nằm trong `Stream<Integer>` và có thể chịu boxing/unboxing. Với pipeline số học, Java cung cấp các primitive specializations.
+`Stream<T>.map` returns an **object Stream**. If the function returns `int`, the result sits in `Stream<Integer>` and may incur boxing/unboxing. For numeric pipelines, Java provides primitive specializations.
 
 ### 8.1. `mapToInt`
 
@@ -521,9 +521,9 @@ int totalLength = Stream.of("Java", "Go", "Kotlin")
 // 4 + 2 + 6 = 12
 ```
 
-`mapToInt(ToIntFunction<? super T>)` trả `IntStream`. Bạn có thể gọi `sum`, `average`, `min`, `max`, `summaryStatistics` và nhiều phép toán số học khác mà không phải tự tạo `List<Integer>`.
+`mapToInt(ToIntFunction<? super T>)` returns `IntStream`. You can call `sum`, `average`, `min`, `max`, `summaryStatistics`, and many other numeric operations without creating a `List<Integer>`.
 
-So sánh:
+Compare:
 
 ```java
 List<Integer> lengths = Stream.of("Java", "Go")
@@ -533,7 +533,7 @@ List<Integer> lengths = Stream.of("Java", "Go")
 // [4, 2], object Stream<Integer>.
 ```
 
-Với bài toán chỉ lấy tổng/đếm/average, primitive stream thường diễn đạt ý định rõ và có thể giảm boxing.
+When only computing sum/count/average, a primitive stream usually expresses intent clearly and can reduce boxing.
 
 ### 8.2. `mapToLong`
 
@@ -543,7 +543,7 @@ long totalCents = orders.stream()
         .sum();
 ```
 
-Đoạn minh họa cần biến `orders` và method `Order.getPriceCents()` trả `long`. Dùng `long` giúp tránh một số rủi ro overflow trung gian của `int`, nhưng **long vẫn có thể overflow** với dữ liệu đủ lớn. Với tiền tệ, chọn đơn vị, kiểu số và chính sách overflow/rounding theo nghiệp vụ; Java Stream không tự đảm bảo an toàn tài chính.
+This illustrative snippet requires `orders` and `Order.getPriceCents()` returning `long`. Using `long` avoids some intermediate `int` overflow risks, though **`long` can still overflow** with sufficiently large data. For money, choose units, numeric types, and overflow/rounding policies according to business rules; Java Streams do not guarantee financial safety automatically.
 
 ### 8.3. `mapToDouble`
 
@@ -556,25 +556,25 @@ double average = Stream.of("1.5", "2.5", "3.5")
 // average = 2.5
 ```
 
-`average()` trên `DoubleStream` trả `OptionalDouble` vì nguồn có thể rỗng. Ví dụ dùng `orElse(Double.NaN)` như một chính sách minh họa, **không phải lựa chọn mặc định phù hợp cho mọi nghiệp vụ**.
+`average()` on `DoubleStream` returns `OptionalDouble` because the source may be empty. The example uses `orElse(Double.NaN)` as an illustrative policy, **not a default suitable for every business domain**.
 
-Nếu dữ liệu là tiền hoặc số thập phân đòi hỏi độ chính xác tuyệt đối theo scale, `BigDecimal` và phép tổng hợp phù hợp thường an toàn hơn `double`.
+If the data is currency or decimals requiring exact scale precision, `BigDecimal` and appropriate aggregations are usually safer than `double`.
 
-### 8.4. Bảng phân biệt
+### 8.4. Comparison Table
 
-| Operation | Hàm mapper | Kết quả | Tình huống |
+| Operation | Mapper Function | Result | Scenario |
 | --- | --- | --- | --- |
-| `map` | `Function<? super T,? extends R>` | `Stream<R>` | Đổi sang object/DTO/String/Integer |
-| `mapToInt` | `ToIntFunction<? super T>` | `IntStream` | Tính tổng/average trên `int` |
-| `mapToLong` | `ToLongFunction<? super T>` | `LongStream` | Đếm/sum số lớn từ object |
-| `mapToDouble` | `ToDoubleFunction<? super T>` | `DoubleStream` | Tính toán số thực |
-| `IntStream.map` | `IntUnaryOperator` | `IntStream` | Biến đổi mỗi số `int` thành một `int` |
-| `IntStream.mapToObj` | `IntFunction<? extends U>` | `Stream<U>` | Từ primitive `int` sang object |
-| `IntStream.boxed` | Không nhận mapper | `Stream<Integer>` | Boxing `int` thành `Integer` |
+| `map` | `Function<? super T,? extends R>` | `Stream<R>` | Convert to object/DTO/String/Integer |
+| `mapToInt` | `ToIntFunction<? super T>` | `IntStream` | Sum/average over `int` |
+| `mapToLong` | `ToLongFunction<? super T>` | `LongStream` | Count/sum large integers from objects |
+| `mapToDouble` | `ToDoubleFunction<? super T>` | `DoubleStream` | Floating-point calculations |
+| `IntStream.map` | `IntUnaryOperator` | `IntStream` | Transform each `int` into an `int` |
+| `IntStream.mapToObj` | `IntFunction<? extends U>` | `Stream<U>` | From primitive `int` to object |
+| `IntStream.boxed` | Takes no mapper | `Stream<Integer>` | Box `int` to `Integer` |
 
-Những overload tương tự có trong `LongStream` và `DoubleStream`. Không cần boxing dữ liệu thành wrapper object để rồi unboxing ngay khi sum nếu có sẵn primitive pipeline.
+Similar overloads exist on `LongStream` and `DoubleStream`. There is no need to box data into wrapper objects only to unbox them immediately for `sum` when a primitive pipeline is available.
 
-### 8.5. Từ primitive quay về object
+### 8.5. Converting From Primitive Back to Object
 
 ```java
 List<String> labels = java.util.stream.IntStream.rangeClosed(1, 3)
@@ -584,11 +584,11 @@ List<String> labels = java.util.stream.IntStream.rangeClosed(1, 3)
 // [item-1, item-2, item-3]
 ```
 
-`mapToObj` là hướng từ primitive stream sang object stream. Không nhầm với `Stream<T>.map`, vốn bắt đầu từ object stream.
+`mapToObj` goes from a primitive stream to an object stream. Do not confuse it with `Stream<T>.map`, which starts from an object stream.
 
-## 9. `null`: mapper có thể trả null, nhưng downstream phải biết xử lý
+## 9. `null`: A Mapper Can Return Null, but Downstream Must Handle It
 
-Trong một object `Stream<T>`, `null` có thể là một **phần tử**. `map` không tự bỏ phần tử null.
+In an object `Stream<T>`, `null` can be an **element**. `map` does not remove null elements on its own.
 
 ```java
 List<String> result = Stream.of("A", null, "B")
@@ -598,45 +598,45 @@ List<String> result = Stream.of("A", null, "B")
 // [a, (missing), b]
 ```
 
-Ở đây mapper chủ động xử lý `null`. Ngược lại:
+Here the mapper proactively handles `null`. Conversely:
 
 ```java
-// Có thể ném NullPointerException lúc phần tử null được đánh giá:
+// May throw NullPointerException when the null element is evaluated:
 // Stream.of("A", null, "B")
 //       .map(String::toLowerCase)
 //       .collect(Collectors.toList());
 ```
 
-`String::toLowerCase` không gọi được trên receiver `null`.
+`String::toLowerCase` cannot be invoked on a `null` receiver.
 
-### 9.1. Có thể giữ null trong output
+### 9.1. Null Can Remain in the Output
 
 ```java
 List<String> result = Stream.of("A", "B")
         .map(s -> "B".equals(s) ? null : s)
         .collect(Collectors.toList());
 
-// Theo collector toList() Java 8, result có phần tử null.
+// Under Java 8 Collectors.toList(), result contains a null element.
 ```
 
-`Collectors.toList()` không bảo đảm một loại List cụ thể hoặc tính mutable, nhưng danh sách được tạo trong ví dụ hỗ trợ phần tử null theo hợp đồng collector thông thường. Dù vậy, các terminal khác có thể có ràng buộc riêng về null.
+`Collectors.toList()` does not guarantee a specific `List` implementation or mutability, though the created list in the example supports null elements under the standard collector contract. Even so, other terminals may impose their own restrictions on null.
 
-### 9.2. `findFirst` và `findAny` không trả Optional chứa null
+### 9.2. `findFirst` and `findAny` Do Not Return an Optional Containing Null
 
-`Optional.ofNullable(null)` cho `Optional.empty()`, nhưng điều đó **không** có nghĩa `Stream.findFirst()` tự biến một phần tử null thành Optional rỗng.
+`Optional.ofNullable(null)` gives `Optional.empty()`, but that does **not** mean `Stream.findFirst()` automatically turns a null element into an empty Optional.
 
 ```java
-// Khi phần tử đầu thực sự là null, findFirst ném NPE:
+// When the first element is actually null, findFirst throws NPE:
 // Stream.of("A")
 //       .map(s -> (String) null)
 //       .findFirst();
 ```
 
-Javadoc quy định `findFirst` có thể ném `NullPointerException` nếu phần tử được chọn là `null`. Khi pipeline có thể tạo null, hãy xác định rõ chính sách lọc hoặc thay thế trước khi gọi những terminal không chấp nhận null.
+The Javadoc specifies that `findFirst` may throw `NullPointerException` if the selected element is `null`. When a pipeline can produce null, define a clear filtering or replacement policy before calling terminals that reject null.
 
-### 9.3. Lọc null trước hoặc sau mapper?
+### 9.3. Filter Null Before or After the Mapper?
 
-Nếu mapper không chấp nhận null đầu vào:
+If the mapper does not accept null inputs:
 
 ```java
 List<Integer> lengths = Stream.of("A", null, "BC")
@@ -647,7 +647,7 @@ List<Integer> lengths = Stream.of("A", null, "BC")
 // [1, 2]
 ```
 
-Nếu mapper hợp lệ nhưng có thể **trả null**, lọc sau:
+If the mapper handles input safely yet can **return null**, filter afterward:
 
 ```java
 List<String> kept = Stream.of("A", "B", "C")
@@ -658,15 +658,15 @@ List<String> kept = Stream.of("A", "B", "C")
 // [A, C]
 ```
 
-Vị trí filter quyết định cái gì bị loại và tránh lỗi ở đâu. Hãy chọn đúng theo hợp đồng đầu vào và đầu ra, không áp dụng máy móc “luôn filter null trước map”.
+The position of `filter` determines what gets dropped and where errors are prevented. Choose according to the input and output contracts rather than mechanically "always filtering null before map."
 
-### 9.4. `mapToInt` và null
+### 9.4. `mapToInt` and Null
 
-`ToIntFunction<T>` trả primitive `int`, nên không có kết quả null. Nhưng đầu vào object vẫn có thể null; mapper như `Integer::intValue` sẽ ném NPE nếu nhận null. Nếu muốn biểu diễn thiếu số, hãy xử lý `OptionalInt` hoặc một kiểu dữ liệu thay thế rõ ràng; không thể dùng null làm một phần tử `IntStream`.
+`ToIntFunction<T>` returns primitive `int`, so there cannot be a null result. However, the object input can still be null; a mapper like `Integer::intValue` throws NPE if it receives null. If you need to represent missing numbers, use `OptionalInt` or an explicit alternative type; null cannot be an `IntStream` element.
 
-## 10. Parse chuỗi và xử lý dữ liệu không hợp lệ
+## 10. Parsing Strings and Handling Invalid Data
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 List<Integer> numbers = Stream.of("1", "2", "3")
@@ -676,25 +676,25 @@ List<Integer> numbers = Stream.of("1", "2", "3")
 // [1, 2, 3]
 ```
 
-Nếu dữ liệu là `"oops"`, `Integer.valueOf("oops")` ném `NumberFormatException`. Vì `map` lazy, lỗi xảy ra **khi phần tử đó được đánh giá**, thường trong terminal operation, không nhất thiết khi đăng ký mapper.
+If an item is `"oops"`, `Integer.valueOf("oops")` throws `NumberFormatException`. Because `map` is lazy, the error occurs **when that element is evaluated**, usually inside the terminal operation, not necessarily when registering the mapper.
 
-### 10.1. Không coi lỗi parse như một giá trị 0 nếu 0 có ý nghĩa
+### 10.1. Do Not Treat a Parse Error as `0` if `0` Is Meaningful
 
-Cách xử lý ngắn nhưng nguy hiểm:
+A short but dangerous approach:
 
 ```java
-// KHÔNG NÊN nếu số 0 là dữ liệu hợp lệ:
+// AVOID if 0 is valid data:
 // map(s -> {
 //     try { return Integer.parseInt(s); }
 //     catch (NumberFormatException e) { return 0; }
 // })
 ```
 
-Cách đó trộn lỗi parse với số 0 thật. Nếu 0 có nghĩa nghiệp vụ, kết quả sẽ bị sai mà không có thông tin bản ghi lỗi.
+That mixes parse errors with real zeros. If 0 has business meaning, the result will be wrong with no record of which entry failed.
 
-### 10.2. Biểu diễn “parse thành công hoặc không” bằng Optional
+### 10.2. Representing "Parse Succeeded or Failed" With Optional
 
-Bạn có thể viết helper:
+You can write a helper:
 
 ```java
 static java.util.Optional<Integer> tryParse(String raw) {
@@ -710,7 +710,7 @@ static java.util.Optional<Integer> tryParse(String raw) {
 }
 ```
 
-Nếu cần bỏ các input không hợp lệ một cách có chủ đích:
+If invalid inputs should be intentionally skipped:
 
 ```java
 List<Integer> parsed = Stream.of(" 7 ", "bad", "12")
@@ -722,21 +722,21 @@ List<Integer> parsed = Stream.of(" 7 ", "bad", "12")
 // [7, 12]
 ```
 
-Đây là đoạn minh họa cần helper `tryParse` ở class `YourClass`. `Optional::get` ở đây an toàn do đã lọc `isPresent` ngay trước đó, nhưng nếu tách pipeline hoặc refactor, cần bảo toàn điều kiện này.
+This illustrative snippet requires the `tryParse` helper on `YourClass`. `Optional::get` is safe here because `isPresent` was filtered immediately before, though if refactoring or splitting the pipeline, that invariant must be preserved.
 
-Trong Java 9+ có `Optional.stream()`, cho phép viết gọn:
+Java 9+ provides `Optional.stream()`, allowing a concise form:
 
 ```java
-// Java 9+ (không dùng trong file minh họa Java 8):
+// Java 9+ (not used in Java 8 example files):
 List<Integer> parsed = Stream.of("7", "bad", "12")
         .map(YourClass::tryParse)
         .flatMap(java.util.Optional::stream)
         .collect(Collectors.toList());
 ```
 
-Với hệ thống cần ghi nhận lỗi cụ thể, trả một kiểu kết quả có cả input ban đầu và thông tin lỗi sẽ tốt hơn là bỏ dữ liệu không hợp lệ im lặng.
+For systems that need to record specific errors, returning a result type carrying both the original input and error details is better than silently discarding invalid data.
 
-### 10.3. Parse trong `mapToInt`
+### 10.3. Parsing Inside `mapToInt`
 
 ```java
 int total = Stream.of("10", "20", "30")
@@ -744,26 +744,26 @@ int total = Stream.of("10", "20", "30")
         .sum(); // 60
 ```
 
-Cách này phù hợp khi dữ liệu đã được xác thực. Nếu có giá trị sai, `NumberFormatException` sẽ phát sinh trong khi duyệt pipeline. Đừng dùng `mapToInt` như cơ chế tự validate số; nó không tự bắt lỗi.
+This works well when data is already validated. If an invalid value appears, `NumberFormatException` is thrown during pipeline traversal. Do not treat `mapToInt` as an automatic number validator; it does not catch errors.
 
-## 11. Checked exception trong mapper
+## 11. Checked Exceptions Inside a Mapper
 
-`Function<T,R>.apply` không khai báo checked exception. Vì vậy lambda truyền vào `Stream.map` **không thể tự ý để một checked exception thoát ra** nếu interface đích không khai báo nó.
+`Function<T,R>.apply` does not declare any checked exceptions. Therefore, a lambda passed to `Stream.map` **cannot directly let a checked exception escape** if the target functional interface does not declare it.
 
-Ví dụ không biên dịch:
+Example that does not compile:
 
 ```java
-// KHÔNG BIÊN DỊCH vì Files.readString có checked IOException:
+// DOES NOT COMPILE because Files.readString declares checked IOException:
 // List<String> texts = paths.stream()
 //         .map(path -> java.nio.file.Files.readString(path))
 //         .collect(Collectors.toList());
 ```
 
-`Files.readString` là API từ Java 11; ví dụ trên chỉ để minh họa checked exception trong mapper, không dùng trong chương trình Java 8 độc lập. Trên Java 8, tương tự với `Files.readAllBytes(path)` (cũng khai báo `IOException`).
+`Files.readString` is a Java 11+ API; the example above only illustrates checked exceptions in a mapper and is not used in standalone Java 8 programs. On Java 8, the same applies to `Files.readAllBytes(path)` (which also declares `IOException`).
 
-### 11.1. Xử lý ngoại lệ trong mapper khi hợp đồng cho phép
+### 11.1. Handling Exceptions in a Mapper When the Contract Allows
 
-Một ví dụ Java 8-compatible đọc text từ file:
+A Java 8-compatible example reading text from a file:
 
 ```java
 static String loadUtf8(java.nio.file.Path path) {
@@ -778,7 +778,7 @@ static String loadUtf8(java.nio.file.Path path) {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 List<String> texts = paths.stream()
@@ -786,17 +786,17 @@ List<String> texts = paths.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là đoạn minh họa trong class có method `loadUtf8` và biến `paths` thích hợp. `UncheckedIOException` ghi lại nguyên nhân gốc nhưng đưa lỗi vào unchecked exception; đó là **lựa chọn hợp đồng API** phải được caller hiểu và xử lý, không phải cách “bỏ qua lỗi”.
+This illustrative snippet sits inside a class providing `loadUtf8` and an appropriate `paths` variable. `UncheckedIOException` preserves the root cause while converting it to an unchecked exception; that is an **API contract choice** that callers must understand and handle, not a way to "ignore errors."
 
-### 11.2. Chọn đúng API khi dữ liệu gắn với I/O
+### 11.2. Choosing the Right API When Data Involves I/O
 
-Nếu xử lý nhiều file lớn, ánh xạ bằng `Files.readAllBytes` có thể tạo áp lực bộ nhớ. Đôi khi tốt hơn là dùng streaming I/O có tài nguyên được quản lý đúng scope hoặc đọc từng file theo một đơn vị công việc rõ. Đừng để `map` che khuất việc mở/đóng tài nguyên.
+If processing many large files, mapping with `Files.readAllBytes` can create memory pressure. It is often better to use streaming I/O with properly scoped resource management or process each file as an explicit unit of work. Do not let `map` obscure resource opening and closing.
 
-## 12. Non-interference và stateless: mapper tốt cần những gì?
+## 12. Non-Interference and Statelessness: What Makes a Good Mapper?
 
-Oracle Stream package documentation yêu cầu callback truyền vào Stream phải **non-interfering** (không sửa nguồn) và trong đa số trường hợp **stateless** (không phụ thuộc state mutable đang đổi trong quá trình thực thi).
+The Oracle Stream package documentation requires callbacks passed to a Stream to be **non-interfering** (not modifying the source) and in most cases **stateless** (not depending on mutable state changing during execution).
 
-### 12.1. Mapper thuần, dễ kiểm thử
+### 12.1. Pure, Testable Mappers
 
 ```java
 List<String> result = Stream.of(" java ", " go ")
@@ -807,48 +807,48 @@ List<String> result = Stream.of(" java ", " go ")
 // [JAVA, GO]
 ```
 
-Đầu ra chỉ phụ thuộc input. Không có shared state.
+The output depends solely on the input. There is no shared state.
 
-### 12.2. Mapper gây side effect: anti-pattern
+### 12.2. Side-Effecting Mappers: An Anti-Pattern
 
 ```java
 List<String> original = new java.util.ArrayList<>(
         Arrays.asList("a", "b", "c"));
 
-// KHÔNG NÊN:
+// AVOID:
 // original.stream()
 //         .map(s -> {
-//             original.remove(s); // can thiệp Collection đang duyệt
+//             original.remove(s); // interfering with the traversed Collection
 //             return s.toUpperCase();
 //         })
 //         .collect(Collectors.toList());
 ```
 
-Sửa source trong callback có thể gây `ConcurrentModificationException` hoặc kết quả sai/không được bảo đảm, kể cả sequential. Với parallel, nguy cơ race và interference còn phức tạp hơn.
+Mutating the source inside a callback can trigger `ConcurrentModificationException` or incorrect/undefined results, even sequentially. With parallel streams, race and interference risks are even more complex.
 
-### 12.3. Counter dùng chung không an toàn
+### 12.3. Unsafe Shared Counters
 
 ```java
 int[] counter = {0};
 
-// KHÔNG NÊN:
+// AVOID:
 // source.parallelStream().map(s -> {
 //     counter[0]++;
 //     return s.toUpperCase();
 // }).collect(Collectors.toList());
 ```
 
-`counter[0]++` không atomic khi nhiều worker truy cập. Hơn nữa, nếu terminal không cần kết quả mapper, callback có thể bị bỏ theo tối ưuization hợp lệ. Đừng ghi số lượt xử lý thực tế bằng side effect đặt trong `map`.
+`counter[0]++` is not atomic when multiple workers access it. Furthermore, if the terminal does not need the mapper's result, the callback may be skipped via valid optimization. Do not track actual processing counts via side effects inside `map`.
 
-Nếu muốn **đếm**, dùng `count()`. Nếu muốn **tổng hợp**, dùng `reduce`, `collect` hoặc primitive `sum` thích hợp.
+If you want to **count**, use `count()`. If you want to **aggregate**, use `reduce`, `collect`, or primitive `sum` as appropriate.
 
-### 12.4. Stateless không đồng nghĩa “không bao giờ gọi thư viện”
+### 12.4. Stateless Does Not Mean "Never Call Any Library"
 
-Mapper có thể gọi helper/library để tính một kết quả, miễn hợp đồng tương thích. Nhưng mapper thực hiện network I/O, cập nhật database, sinh identifier bằng shared mutable state hoặc đọc thời gian hệ thống có thể làm output không xác định. Cần cân nhắc đúng tính tái lập, lỗi, retry, cancellation và mức concurrency.
+A mapper can call helpers or libraries to compute a result, as long as the contract aligns. However, a mapper performing network I/O, updating a database, generating identifiers from shared mutable state, or reading system time can make output non-deterministic. Carefully weigh reproducibility, failures, retries, cancellation, and concurrency levels.
 
-## 13. Map trên sequential và parallel Streams
+## 13. `map` on Sequential and Parallel Streams
 
-`map` dùng được với cả hai chế độ:
+`map` works in both modes:
 
 ```java
 List<String> source = Arrays.asList("a", "b", "c");
@@ -861,14 +861,14 @@ List<String> parallel = source.parallelStream()
         .map(String::toUpperCase)
         .collect(Collectors.toList());
 
-// sequential và parallel đều [A, B, C].
+// Both sequential and parallel yield [A, B, C].
 ```
 
-Trên ordered `List`, phép `map` giữ encounter order của phần tử ở kết quả logic, và `Collectors.toList()` tôn trọng thứ tự của ordered stream.
+On an ordered `List`, `map` preserves element encounter order in the logical result, and `Collectors.toList()` respects the ordering of an ordered stream.
 
-Nhưng **thứ tự mapper thực thi không nhất thiết giống encounter order** khi parallel. Đừng phụ thuộc vào việc `map` của phần tử đầu phải chạy xong trước phần tử thứ hai.
+However, **mapper execution order does not necessarily match encounter order** when parallel. Never depend on `map` for the first element finishing before the second element.
 
-### 13.1. Nếu cần thứ tự side effect
+### 13.1. If Ordered Side Effects Are Needed
 
 ```java
 source.parallelStream()
@@ -876,21 +876,21 @@ source.parallelStream()
         .forEachOrdered(System.out::println);
 ```
 
-`forEachOrdered` giữ encounter order cho **hành động terminal** trên ordered stream; nó không hứa tất cả phép `map` trước đó chạy trên một thread hoặc theo đúng thứ tự.
+`forEachOrdered` preserves encounter order for the **terminal action** on an ordered stream; it does not promise all preceding `map` calls ran on one thread or in exact order.
 
-### 13.2. Parallel map không tự nhanh hơn
+### 13.2. Parallel `map` Is Not Automatically Faster
 
-`parallelStream()` chỉ chọn parallel execution mode. Chi phí chia task, phối hợp, tạo object, memory bandwidth và stateful stages có thể lớn hơn lợi ích nếu mapper rẻ hoặc nguồn nhỏ.
+`parallelStream()` merely selects parallel execution mode. Task-splitting overhead, coordination, object allocation, memory bandwidth, and stateful stages can outweigh benefits if the mapper is cheap or the source is small.
 
-Cân nhắc parallel khi phép tính đủ nặng, mapper độc lập, nguồn chia được, terminal hỗ trợ ghép kết quả tốt và benchmark thực tế chứng minh có lợi. Không dùng `parallelStream` để che việc mapper làm blocking I/O hoặc chia sẻ mutable state không an toàn.
+Consider parallel when the computation is sufficiently heavy, the mapper is independent, the source splits well, the terminal combines results efficiently, and real benchmarks prove a benefit. Do not use `parallelStream` to mask mappers performing blocking I/O or unsafely sharing mutable state.
 
-### 13.3. Xử lý exception trong parallel map
+### 13.3. Exception Handling in Parallel `map`
 
-Nếu nhiều mapper có thể ném exception ở các phần tử khác nhau, thứ tự exception lộ ra có thể không tương ứng với thứ tự phần tử nguồn. Đừng xây logic phụ thuộc “lỗi đầu tiên” theo thứ tự của callback parallel. Nếu cần thu thập tất cả lỗi theo thứ tự dữ liệu, biểu diễn kết quả thành một kiểu thành công/thất bại rồi collect theo encounter order.
+If multiple mappers can throw exceptions on different elements, which exception surfaces first may not correspond to source element order. Do not build logic depending on the "first error" according to parallel callback order. If you need to collect all errors in data order, represent results as a success/failure type and collect in encounter order.
 
-## 14. Encounter order, `sorted` và `distinct` sau ánh xạ
+## 14. Encounter Order, `sorted`, and `distinct` After Mapping
 
-`map` không tự sắp xếp phần tử và không tự loại trùng.
+`map` neither sorts elements nor removes duplicates on its own.
 
 ```java
 List<Integer> sizes = Stream.of("a", "bb", "c", "ddd")
@@ -900,7 +900,7 @@ List<Integer> sizes = Stream.of("a", "bb", "c", "ddd")
 // [1, 2, 1, 3]
 ```
 
-Nếu cần unique lengths:
+If unique lengths are needed:
 
 ```java
 List<Integer> unique = Stream.of("a", "bb", "c", "ddd")
@@ -911,9 +911,9 @@ List<Integer> unique = Stream.of("a", "bb", "c", "ddd")
 // [1, 2, 3]
 ```
 
-Vì stream đầu vào ordered, `distinct` giữ phần tử đầu trong mỗi nhóm trùng theo equality.
+Because the input stream is ordered, `distinct` keeps the first element in each equality group.
 
-Nếu cần sắp xếp kết quả:
+If sorted results are needed:
 
 ```java
 List<Integer> sorted = Stream.of("a", "bb", "c", "ddd")
@@ -924,35 +924,35 @@ List<Integer> sorted = Stream.of("a", "bb", "c", "ddd")
 // [1, 1, 2, 3]
 ```
 
-`sorted` và `distinct` là các intermediate operations **stateful** trong nhiều tình huống, nên có thể cần buffer/tracking. `map` là một stateless intermediate operation theo hợp đồng. Tùy chọn stage ảnh hưởng hiệu năng, đặc biệt ở parallel pipeline.
+`sorted` and `distinct` are **stateful** intermediate operations in many scenarios, so they may require buffering or tracking. `map` is a stateless intermediate operation by contract. Stage choices affect performance, especially in parallel pipelines.
 
-### 14.1. Chọn chỗ `distinct` theo ý nghĩa nghiệp vụ
+### 14.1. Place `distinct` According to Business Meaning
 
-`distinct().map(...)` loại trùng **trước khi biến đổi**; `map(...).distinct()` loại trùng **theo kết quả biến đổi**.
+`distinct().map(...)` deduplicates **before transformation**; `map(...).distinct()` deduplicates **by the transformed result**.
 
 ```java
 List<Integer> a = Stream.of("ab", "cd", "ab")
         .distinct()
         .map(String::length)
         .collect(Collectors.toList());
-// a = [2, 2], vì ab và cd khác nhau.
+// a = [2, 2], because "ab" and "cd" are distinct.
 
 List<Integer> b = Stream.of("ab", "cd", "ab")
         .map(String::length)
         .distinct()
         .collect(Collectors.toList());
-// b = [2], vì cả ba độ dài đều bằng nhau.
+// b = [2], because all three lengths are equal.
 ```
 
-Không tùy ý đẩy `distinct` lên trước mapper chỉ vì muốn “lọc sớm hơn”.
+Do not arbitrarily push `distinct` ahead of a mapper just to "filter earlier."
 
-### 14.2. Map có thể thay đổi đặc tính sorted/distinct của stream
+### 14.2. `map` Can Change `SORTED` / `DISTINCT` Characteristics of a Stream
 
-Một mapper không nhất thiết giữ thứ tự sắp xếp theo comparator hoặc tính distinct của giá trị. Ví dụ từ các phần tử phân biệt nhau, map chúng thành cùng số 0 thì output không còn distinct. Stream implementation quản lý các đặc tính nội bộ theo hợp đồng; người dùng không nên suy luận `map` bảo toàn `SORTED` hoặc `DISTINCT` chỉ vì source có các đặc tính ấy.
+A mapper does not necessarily preserve comparator sorting order or distinctness of values. For example, starting from distinct elements and mapping all of them to `0` means the output is no longer distinct. Stream implementations manage internal characteristics according to contract; users should not assume `map` preserves `SORTED` or `DISTINCT` merely because the source had those characteristics.
 
-## 15. Mapping sang kiểu immutable và Java hiện đại
+## 15. Mapping to Immutable Types and Modern Java
 
-Bắt đầu từ Java 16, **record** là một cách khai báo dữ liệu bất biến mức cấu trúc tương đối gọn, thích hợp cho một số DTO/value objects. Ví dụ Java 17+:
+Starting in Java 16, **record** provides a relatively concise way to declare structurally immutable data, fitting some DTOs and value objects. Java 17+ example:
 
 ```java
 record UserSummary(String id, String displayName) {}
@@ -963,13 +963,13 @@ List<UserSummary> summaries = users.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là đoạn minh họa với biến `users` và các getter cần được định nghĩa. Record ở đây không thay đổi quy tắc `map`: vẫn nhận một input và tạo một output value.
+This is an illustrative snippet requiring `users` and the appropriate getters to be defined. Using a record here does not change `map` rules: it still takes one input and produces one output value.
 
-**Phiên bản:** `record` là tính năng ổn định từ Java 16; **không biên dịch trên Java 8**. Với codebase Java 8, dùng một class bất biến có constructor và getter rõ ràng. Chương trình độc lập bên dưới dùng class để tương thích Java 8.
+**Version note:** `record` is a finalized feature from Java 16; **it does not compile on Java 8**. For Java 8 codebases, use an immutable class with explicit constructor and getters. The standalone program below uses classes for Java 8 compatibility.
 
-### 15.1. `Stream.toList()` không phải API Java 8
+### 15.1. `Stream.toList()` Is Not a Java 8 API
 
-`Stream.toList()` có từ Java 16 và trả List không thể sửa theo hợp đồng. Đừng sao chép ví dụ:
+`Stream.toList()` was added in Java 16 and returns an unmodifiable List by contract. Do not copy an example like:
 
 ```java
 // Java 16+:
@@ -978,7 +978,7 @@ List<Integer> sizes = Stream.of("A", "BB")
         .toList();
 ```
 
-vào dự án compile với `--release 8`. Với Java 8, dùng:
+into a project compiled with `--release 8`. For Java 8, use:
 
 ```java
 List<Integer> sizes = Stream.of("A", "BB")
@@ -986,22 +986,22 @@ List<Integer> sizes = Stream.of("A", "BB")
         .collect(Collectors.toList());
 ```
 
-`Collectors.toList()` không hứa một implementation `List` cụ thể hoặc khả năng chỉnh sửa trong API contract. Nếu cần một `ArrayList` cụ thể, chọn `Collectors.toCollection(ArrayList::new)`.
+`Collectors.toList()` does not promise a specific `List` implementation or mutability in the API contract. If a concrete `ArrayList` is needed, choose `Collectors.toCollection(ArrayList::new)`.
 
-### 15.2. `mapMulti` là một API khác
+### 15.2. `mapMulti` Is a Different API
 
-`Stream.mapMulti` có từ Java 16, cho phép một mapper phát **0 hoặc nhiều** phần tử qua consumer được cung cấp, thay vì tạo Stream con như `flatMap`. Nó không phải tên mới của `map` và không nên dùng lẫn trên dự án chỉ hỗ trợ Java 8.
+`Stream.mapMulti`, added in Java 16, allows a mapper to push **0 or more** elements to a supplied consumer instead of creating a sub-Stream like `flatMap`. It is not a new name for `map` and should not be mixed into projects supporting only Java 8.
 
-Nếu bài toán của bạn thực sự là một-đến-một, `map` vẫn là lựa chọn trực tiếp, dễ đọc nhất.
+If your problem is genuinely one-to-one, `map` remains the most direct and readable choice.
 
-## 16. `map` của Stream khác `Map` của java.util
+## 16. Stream `map` vs. `java.util.Map`
 
-Hai khái niệm trùng chữ nhưng khác vai trò:
+Two identically named concepts with different roles:
 
-- `Stream.map(...)`: một **intermediate operation** ánh xạ các phần tử trong Stream.
-- `java.util.Map<K,V>`: một **data structure** lưu trữ ánh xạ key → value.
+- `Stream.map(...)`: an **intermediate operation** transforming elements in a Stream.
+- `java.util.Map<K,V>`: a **data structure** storing key → value associations.
 
-Ví dụ Map cấu trúc dữ liệu:
+Example of the `Map` data structure:
 
 ```java
 java.util.Map<String, Integer> scores =
@@ -1011,7 +1011,7 @@ scores.put("A", 10);
 scores.put("B", 20);
 ```
 
-Nếu cần Stream từ Map, chọn view:
+To obtain a Stream from a `Map`, choose a view:
 
 ```java
 List<String> labels = scores.entrySet().stream()
@@ -1022,35 +1022,35 @@ List<String> labels = scores.entrySet().stream()
 // [A:10, B:20]
 ```
 
-`Map` không trực tiếp kế thừa `Collection`, vì thế `scores.stream()` không tồn tại trong Java Map API. Phải dùng `entrySet().stream()`, `keySet().stream()` hoặc `values().stream()` tùy dữ liệu cần ánh xạ.
+`Map` does not directly extend `Collection`, so `scores.stream()` does not exist in the Java Map API. You must use `entrySet().stream()`, `keySet().stream()`, or `values().stream()` depending on what data you want to map.
 
-## 17. Tối ưu và bảo trì: khi nào `map` là lựa chọn tốt?
+## 17. Optimization and Maintainability: When Is `map` a Good Choice?
 
-`map` phù hợp khi bạn có một quy tắc **mỗi đầu vào → một đầu ra** có thể diễn đạt rõ ràng bằng hàm thuần.
+`map` fits when you have a **each input → one output** rule expressible cleanly as a pure function.
 
-Các trường hợp điển hình:
+Typical use cases:
 
 1. **Projection:** `orders.stream().map(Order::getId)`.
-2. **Định dạng:** `names.stream().map(String::trim)`.
-3. **Đổi đơn vị:** `measurements.stream().map(v -> convert(v))`.
-4. **Tạo DTO:** `entities.stream().map(EntityDto::from)`.
-5. **Parse dữ liệu đã xác thực:** `texts.stream().map(Integer::valueOf)`.
-6. **Tạo biểu diễn chỉ đọc:** `users.stream().map(UserSummary::new)`, khi constructor phù hợp.
-7. **Trích số cho aggregate:** `orders.stream().mapToLong(Order::getTotalCents).sum()`.
+2. **Formatting:** `names.stream().map(String::trim)`.
+3. **Unit conversion:** `measurements.stream().map(v -> convert(v))`.
+4. **DTO construction:** `entities.stream().map(EntityDto::from)`.
+5. **Parsing validated data:** `texts.stream().map(Integer::valueOf)`.
+6. **Creating read-only views:** `users.stream().map(UserSummary::new)`, when a suitable constructor exists.
+7. **Extracting numbers for aggregation:** `orders.stream().mapToLong(Order::getTotalCents).sum()`.
 
-### 17.1. Khi nào không nên dùng `map`?
+### 17.1. When Should You Not Use `map`?
 
-- Cần **loại phần tử**: dùng `filter`.
-- Cần **0..N kết quả trên một đầu vào**: dùng `flatMap` hoặc API thích hợp.
-- Cần một **side effect** nhưng bỏ qua giá trị trả về: cân nhắc terminal phù hợp hoặc quy trình rõ ràng, không ép `map` làm action.
-- Cần **join hai danh sách theo key**: map đơn thuần không giải bài toán join.
-- Cần **cập nhật nguồn tại chỗ**: `map` không phải mutation API của Collection.
-- Cần **kết quả duy nhất theo key**: phải có chính sách identity/merge, không tự nghĩ `map` làm mất trùng.
-- Cần xử lý lỗi nhiều bước và trạng thái phức tạp: đôi khi vòng lặp tường minh hoặc helper trả kiểu kết quả rõ ràng dễ hiểu hơn.
+- Need to **drop elements**: use `filter`.
+- Need **0..N results per input**: use `flatMap` or an appropriate API.
+- Need a **side effect** while ignoring the return value: consider an appropriate terminal or explicit workflow rather than forcing `map` to act as an action.
+- Need to **join two lists by key**: `map` alone does not solve a join problem.
+- Need to **update a source in place**: `map` is not a Collection mutation API.
+- Need **unique results by key**: you need an explicit identity/merge policy rather than assuming `map` deduplicates.
+- Need multi-step error handling and complex state: sometimes an explicit loop or a helper returning a clear result type is easier to understand.
 
-### 17.2. Ưu tiên code dễ đọc hơn một chuỗi lambda dài
+### 17.2. Prefer Readable Code Over a Long Lambda Chain
 
-Nếu biến đổi cần nhiều phép kiểm tra và tạo DTO, có thể viết:
+If transformation requires multiple checks and DTO assembly, you can write:
 
 ```java
 List<InvoiceDto> dtos = invoices.stream()
@@ -1058,38 +1058,38 @@ List<InvoiceDto> dtos = invoices.stream()
         .collect(Collectors.toList());
 ```
 
-`InvoiceMapper::toDto` là một method ứng dụng phải được định nghĩa. Đây là một cách giữ pipeline ngắn, đưa validation và mapping chi tiết vào method dễ unit test.
+`InvoiceMapper::toDto` is an application method that must be defined. This keeps the pipeline short and moves validation and detailed mapping into an easily unit-testable method.
 
-Không nên tạo một lambda vài chục dòng với nhiều nhánh và side effect chỉ để tránh khai báo một method/helper riêng.
+Do not create a multi-dozen-line lambda full of branches and side effects just to avoid declaring a separate helper method.
 
-### 17.3. Chú ý chi phí boxing, phân bổ object và bộ nhớ
+### 17.3. Mind Boxing, Object Allocation, and Memory Costs
 
-- `map(String::length)` tạo object Stream với `Integer` khi cần.
-- `mapToInt(String::length)` giữ primitive `int` để tính toán.
-- `map(user -> new UserDto(...))` có thể phân bổ object cho từng phần tử mà terminal thực sự cần.
-- `collect(toList())` materialize toàn bộ kết quả được duyệt vào List.
-- `limit`/`findFirst` có thể giảm số object phải tạo khi chỉ cần prefix/đầu tiên.
-- `count()` có thể bỏ mapper khi chỉ cần cardinality và kích thước đã biết.
+- `map(String::length)` creates an object Stream with `Integer` when needed.
+- `mapToInt(String::length)` keeps primitive `int` for calculations.
+- `map(user -> new UserDto(...))` may allocate an object for each element actually needed by the terminal.
+- `collect(toList())` materializes all traversed results into a List.
+- `limit`/`findFirst` can reduce the number of objects allocated when only a prefix or first item is needed.
+- `count()` may skip the mapper when only cardinality is needed and the size is already known.
 
-Dùng primitive streams và các terminal phù hợp khi chúng làm ý định rõ ràng hơn; không tối ưu bằng phỏng đoán. Khi hiệu năng quan trọng, benchmark trên dữ liệu và môi trường thực tế.
+Use primitive streams and appropriate terminals when they clarify intent; do not optimize by guesswork. When performance matters, benchmark on real data and environments.
 
-## 18. Chương trình Java hoàn chỉnh: String, DTO, số, null và parse lỗi
+## 18. Complete Java Program: Strings, DTOs, Numbers, Null, and Parse Errors
 
-Chương trình sau dùng **chỉ API Java 8** nhưng biên dịch/chạy trên JDK 17+. Nó trình bày `map` từ nhiều góc độ:
+The following program uses **only Java 8 APIs** yet compiles/runs on JDK 17+. It demonstrates `map` from multiple angles:
 
-1. Lấy nhãn đơn hàng.
-2. Ánh xạ domain object sang DTO.
-3. Tính tổng với `mapToLong`.
-4. Lọc rồi tính tổng với `mapToInt`.
-5. Dùng method reference để chuyển String thành độ dài.
-6. Chạy nhiều phép `map` để chuẩn hóa.
-7. Lọc kết quả sau khi trim.
-8. Xử lý null thành giá trị hiển thị rõ ràng.
-9. Parse an toàn bằng `Optional`.
-10. So sánh kết quả `parallelStream().map` trên List ordered.
-11. Dùng `findFirst` trên Stream đã được map.
+1. Creating order labels.
+2. Mapping domain objects to DTOs.
+3. Summing with `mapToLong`.
+4. Filtering then summing with `mapToInt`.
+5. Using a method reference to convert Strings to lengths.
+6. Chaining multiple `map` calls for normalization.
+7. Filtering results after trimming.
+8. Handling null into an explicit display value.
+9. Safe parsing with `Optional`.
+10. Comparing `parallelStream().map` output on an ordered List.
+11. Using `findFirst` on a mapped Stream.
 
-Tạo file **`MapValuesDemo.java`**:
+Create the file **`MapValuesDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -1217,14 +1217,14 @@ public class MapValuesDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac MapValuesDemo.java
 java MapValuesDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 Labels: [A=1200, B=2500, C=900]
@@ -1240,103 +1240,103 @@ Parallel IDs: [A, B, C]
 First length: 2
 ```
 
-### 18.1. Đọc kết quả
+### 18.1. Reading the Results
 
-**Labels:** `map(o -> o.id + "=" + o.cents)` nhận `Order` và tạo `String` theo mẫu `id=cents`. Đây là phép projection/formatting; không sửa đơn hàng.
+**Labels:** `map(o -> o.id + "=" + o.cents)` takes `Order` and produces a `String` formatted as `id=cents`. This is projection/formatting; it does not modify the orders.
 
-**Summaries:** mapper tạo một `OrderSummary` mới từ id và số tiền tính bằng cents. `toString()` của DTO được định nghĩa rõ, nên cách in List ổn định, không phụ thuộc địa chỉ object.
+**Summaries:** the mapper creates a new `OrderSummary` from id and amount in cents. The DTO's `toString()` is explicitly defined, so printing the List is deterministic rather than showing object addresses.
 
-**Total cents:** `mapToLong` chuyển số `int` của đơn hàng thành giá trị `long` và `sum` tính `1200 + 2500 + 900 = 4600`.
+**Total cents:** `mapToLong` converts each order's `int` into a `long` value and `sum` computes `1200 + 2500 + 900 = 4600`.
 
-**Paid cents:** `filter` giữ hai đơn hàng có status `paid`, rồi `mapToInt` lấy cents và `sum` tính `2500 + 900 = 3400`.
+**Paid cents:** `filter` keeps the two orders with status `paid`, then `mapToInt` extracts cents and `sum` computes `2500 + 900 = 3400`.
 
-**Lengths:** `String::length` biến ba từ thành ba số 4, 2, 6; đây là một-đến-một.
+**Lengths:** `String::length` turns three words into three numbers 4, 2, 6; this is one-to-one.
 
-**Normalized:** hai `map` nối nhau xóa khoảng trắng và chuẩn hóa chữ hoa theo `Locale.ROOT`. `trim` là quy tắc ví dụ; nếu hệ thống cần xử lý Unicode whitespace đầy đủ, phải xem đặc tả đầu vào và cân nhắc API như `String.strip()` từ Java 11.
+**Normalized:** two chained `map` steps strip whitespace and uppercase using `Locale.ROOT`. `trim` is an example rule; if the system needs full Unicode whitespace handling, check the input specification and consider APIs such as `String.strip()` from Java 11.
 
-**Nonblank:** `map(String::trim)` diễn ra trước `filter`, nên chuỗi toàn khoảng trắng trở thành chuỗi rỗng rồi bị loại.
+**Nonblank:** `map(String::trim)` runs before `filter`, so a whitespace-only string becomes empty and gets filtered out.
 
-**Null-safe:** mapper dùng biểu thức điều kiện để không gọi method trên null và thay nó bằng nhãn `(missing)`.
+**Null-safe:** the mapper uses a conditional expression to avoid invoking methods on null and replaces it with the label `(missing)`.
 
-**Parsed:** helper `tryParseInteger` trả `Optional.empty()` cho input không hợp lệ. Pipeline lọc các Optional rỗng và lấy giá trị từ các Optional còn lại; kết quả `[7,12]`. Đây là chính sách “loại giá trị không parse được” đã được chọn rõ, không phải behavior tự động của `map`.
+**Parsed:** the helper `tryParseInteger` returns `Optional.empty()` for invalid input. The pipeline filters out empty Optionals and extracts values from the remaining ones; result `[7,12]`. This is an explicitly chosen policy to "drop unparseable values," not automatic `map` behavior.
 
-**Parallel IDs:** `parallelStream` có thể thực thi mapper trên nhiều thread, nhưng `orders` là ordered List và collector giữ encounter order; đầu ra logic vẫn là `[A,B,C]`. Chương trình không in thứ tự callback hoặc thread name.
+**Parallel IDs:** `parallelStream` may run the mapper across multiple threads, yet `orders` is an ordered List and the collector preserves encounter order; logical output remains `[A,B,C]`. The program does not print callback order or thread names.
 
-**First length:** `findFirst` nhận phần tử đầu tiên của ordered Stream đã ánh xạ, cho `Optional<Integer>` chứa 2. Đoạn không tạo exception hoặc side effect để đoán số lần gọi mapper.
+**First length:** `findFirst` takes the first element of the mapped ordered Stream, yielding `Optional<Integer>` containing 2. The code produces no exceptions or side effects trying to guess mapper invocation counts.
 
-## 19. Lỗi phổ biến và cách sửa
+## 19. Common Mistakes and Fixes
 
-### Lỗi 1. Gọi `map` rồi nghĩ đã có List kết quả
+### Mistake 1. Calling `map` and Thinking You Already Have a Result List
 
-`stream.map(f)` trả **một Stream mới**, không trả `List`. Nếu muốn List trong Java 8, dùng `collect(Collectors.toList())`.
+`stream.map(f)` returns **a new Stream**, not a `List`. To obtain a List in Java 8, use `collect(Collectors.toList())`.
 
-### Lỗi 2. Quên terminal operation
+### Mistake 2. Forgetting the Terminal Operation
 
-Chỉ viết `source.stream().map(f);` không yêu cầu kết quả được thực thi. Stream có thể bị bỏ mà không có phần tử nào được ánh xạ. Hãy quyết định terminal phù hợp với bài toán.
+Writing only `source.stream().map(f);` does not request execution. The Stream may be discarded with no elements mapped. Choose an appropriate terminal for the problem.
 
-### Lỗi 3. Dùng `map` để loại phần tử
+### Mistake 3. Using `map` to Drop Elements
 
-`map(s -> valid(s) ? s : null)` chỉ tạo phần tử null; nó không loại phần tử. Dùng `filter` trước/sau map hoặc `flatMap` khi cần 0..N kết quả.
+`map(s -> valid(s) ? s : null)` only produces a null element; it does not remove elements. Use `filter` before/after `map`, or `flatMap` when 0..N results are needed.
 
-### Lỗi 4. Dùng `map` để tạo nhiều giá trị rồi mong tự flatten
+### Mistake 4. Using `map` to Produce Multiple Values and Expecting Automatic Flattening
 
-`map(List::stream)` tạo `Stream<Stream<T>>`. Dùng `flatMap(List::stream)` nếu cần một `Stream<T>` phẳng.
+`map(List::stream)` creates `Stream<Stream<T>>`. Use `flatMap(List::stream)` if you need a flat `Stream<T>`.
 
-### Lỗi 5. Cho rằng `map` sửa List nguồn
+### Mistake 5. Assuming `map` Mutates the Source List
 
-Stream API là mô hình tính toán, không phải API cập nhật tại chỗ. Muốn đổi List nguồn, dùng một cách cập nhật có hợp đồng rõ ràng, không sửa source trong callback của stream đang duyệt.
+The Stream API is a computation model, not an in-place update API. To update the source List, use an update mechanism with an explicit contract, never mutating the source inside a stream callback during traversal.
 
-### Lỗi 6. Không quan tâm null
+### Mistake 6. Ignoring Null
 
-`map(String::trim)` trên phần tử null ném NPE khi phần tử được xử lý. Xử lý null theo chính sách dữ liệu hoặc dùng `filter(Objects::nonNull)` thích hợp.
+`map(String::trim)` on a null element throws NPE when the element is processed. Handle null according to your data policy or use `filter(Objects::nonNull)` appropriately.
 
-### Lỗi 7. Dùng `Optional.map` với ý nghĩa giống `Stream.map`
+### Mistake 7. Treating `Optional.map` as Having Identical Semantics to `Stream.map`
 
-`Optional.map` ánh xạ một giá trị tùy chọn và tạo `Optional`; nếu mapper trả null, kết quả thường là Optional rỗng. `Stream.map` ánh xạ các phần tử Stream và có thể giữ null như một phần tử. Hai API cùng tên nhưng khác hợp đồng.
+`Optional.map` maps an optional value and returns an `Optional`; if the mapper returns null, the result is an empty Optional. `Stream.map` maps Stream elements and can retain null as an element. Two APIs share a name yet differ in contract.
 
-### Lỗi 8. Dùng `map` với phương thức checked exception chưa được xử lý
+### Mistake 8. Using `map` With a Method Throwing an Unhandled Checked Exception
 
-`Function.apply` không khai báo checked exception. Cần xử lý trong mapper, bọc lỗi phù hợp hoặc thiết kế API khác; cast sang `Function` không làm lỗi biến mất.
+`Function.apply` does not declare checked exceptions. Handle it inside the mapper, wrap it appropriately, or design a different API; casting to `Function` does not make the error disappear.
 
-### Lỗi 9. Dùng `map` với tác dụng phụ rồi chỉ gọi `count`
+### Mistake 9. Using `map` With Side Effects and Only Calling `count`
 
-JDK được phép tối ưu để không gọi mapper khi số phần tử được xác định từ metadata. Logic nghiệp vụ không được dựa vào tác dụng phụ của mapper.
+The JDK is permitted to optimize away mapper invocations when element count can be determined from metadata. Business logic must not rely on mapper side effects.
 
-### Lỗi 10. Đưa shared mutable state vào parallel mapper
+### Mistake 10. Introducing Shared Mutable State Into a Parallel Mapper
 
-Sửa `ArrayList` hay counter ngoài từ nhiều callback gây data race. Trả giá trị qua `map` và dùng collector/reduction an toàn.
+Mutating an external `ArrayList` or counter from multiple callbacks causes data races. Return values via `map` and use safe collectors or reductions.
 
-### Lỗi 11. Dùng `map(String::length)` cho mọi phép tính primitive
+### Mistake 11. Using `map(String::length)` for All Primitive Calculations
 
-Với `sum`/`average` trên số nguyên, `mapToInt` thường diễn đạt rõ và tránh boxing không cần thiết. Tuy nhiên, nếu cần List số nguyên, `map` vẫn phù hợp.
+For `sum`/`average` on integers, `mapToInt` usually expresses intent clearly and avoids unnecessary boxing. However, if a List of integers is needed, `map` remains suitable.
 
-### Lỗi 12. Nghĩ mapper luôn được gọi đúng một lần cho mọi phần tử nguồn
+### Mistake 12. Assuming a Mapper Is Always Called Exactly Once per Source Element
 
-Pipeline có thể short-circuit, tối ưu bỏ stage hoặc dừng do exception. Java không hứa mọi callback sẽ được gọi trong mọi terminal. Đừng dùng mapper để đếm request hoặc ghi audit bắt buộc.
+Pipelines can short-circuit, optimize away stages, or abort due to exceptions. Java does not promise every callback runs under every terminal. Do not use mappers to count requests or write mandatory audits.
 
-### Lỗi 13. Nghĩ song song giữ thứ tự callback
+### Mistake 13. Assuming Parallel Preserves Callback Execution Order
 
-Với parallel Stream, thứ tự thực thi mapper không được bảo đảm; chỉ encounter order của **kết quả** được giữ khi nguồn/terminal bảo đảm điều đó.
+With a parallel Stream, mapper execution order is not guaranteed; only **result** encounter order is preserved when the source and terminal guarantee it.
 
-### Lỗi 14. Tự ép kiểu generic để tránh compiler báo lỗi
+### Mistake 14. Using Generic Casts to Avoid Compiler Errors
 
-`Stream<Order>` không thể được cast an toàn thành `Stream<String>` chỉ để lấy tên. Dùng `map(Order::getName)` để chuyển dữ liệu thực sự, không dùng unchecked cast.
+`Stream<Order>` cannot be safely cast to `Stream<String>` just to get names. Use `map(Order::getName)` to actually transform the data instead of an unchecked cast.
 
-### Lỗi 15. Không xem lại thứ tự giữa `map`, `filter`, `distinct`
+### Mistake 15. Failing to Review Order Among `map`, `filter`, and `distinct`
 
-`map(...).distinct()` khác `distinct().map(...)`; `map(String::trim).filter(notEmpty)` khác `filter(notEmpty).map(String::trim)`. Thứ tự thay đổi nghĩa nghiệp vụ.
+`map(...).distinct()` differs from `distinct().map(...)`; `map(String::trim).filter(notEmpty)` differs from `filter(notEmpty).map(String::trim)`. Ordering changes business meaning.
 
-### Lỗi 16. Dùng `Collectors.toList()` rồi mặc định luôn là ArrayList mutable
+### Mistake 16. Using `Collectors.toList()` and Assuming It Is Always a Mutable ArrayList
 
-Javadoc không bảo đảm loại List cụ thể. Nếu yêu cầu `ArrayList`, dùng `Collectors.toCollection(ArrayList::new)`. Nếu cần danh sách không thể sửa trên Java 16+, xem `Stream.toList()` theo hợp đồng phiên bản.
+The Javadoc does not guarantee a specific List type. If an `ArrayList` is required, use `Collectors.toCollection(ArrayList::new)`. If an unmodifiable list is needed on Java 16+, check `Stream.toList()` per version contract.
 
-### Lỗi 17. Tưởng `map` tự chuyển đổi schema JSON hoặc join bảng
+### Mistake 17. Thinking `map` Automatically Converts JSON Schemas or Joins Tables
 
-`map` chỉ gọi hàm ánh xạ. Nếu dữ liệu cần parse JSON, validate schema hoặc join theo khóa, phải chọn logic/library tương ứng và xử lý lỗi riêng.
+`map` only invokes a mapping function. If data requires JSON parsing, schema validation, or key-based joins, choose appropriate logic/libraries and handle errors separately.
 
-### Lỗi 18. Bỏ qua bản chất single-use của Stream
+### Mistake 18. Ignoring the Single-Use Nature of Streams
 
-`Stream` không được tái sử dụng sau khi đã bị tiêu thụ. Tạo Stream mới từ Collection nếu cần một lần tính toán mới:
+A `Stream` cannot be reused after it has been consumed. Create a fresh Stream from the Collection if a new computation is needed:
 
 ```java
 List<String> words = Arrays.asList("A", "BB");
@@ -1347,76 +1347,76 @@ List<Integer> lengths = words.stream()
         .collect(Collectors.toList());
 ```
 
-Hai phép tính dùng **hai Stream mới**, không phải cùng Stream đã bị duyệt hai lần.
+The two computations use **two fresh Streams**, not the same Stream traversed twice.
 
-## 20. Bảng chọn thao tác biến đổi đúng
+## 20. Table for Choosing the Right Transformation Operation
 
-| Nhu cầu | Operation phù hợp | Ví dụ |
+| Need | Suitable Operation | Example |
 | --- | --- | --- |
-| Lấy tên từ mỗi user | `map` | `users.stream().map(User::getName)` |
-| Chuyển String thành độ dài | `map` | `words.stream().map(String::length)` |
-| Chuẩn hóa mỗi chuỗi | `map` | `words.stream().map(String::trim)` |
-| Tạo DTO từ mỗi entity | `map` | `entities.stream().map(EntityDto::from)` |
-| Lấy tổng số nguyên không cần boxing | `mapToInt` | `words.stream().mapToInt(String::length).sum()` |
-| Lấy tổng số long từ object | `mapToLong` | `orders.stream().mapToLong(Order::amount).sum()` |
-| Lấy giá trị double | `mapToDouble` | `texts.stream().mapToDouble(Double::parseDouble)` |
-| Loại phần tử không đạt điều kiện | `filter` | `words.stream().filter(s -> !s.isEmpty())` |
-| Một input thành nhiều kết quả | `flatMap` | `groups.stream().flatMap(List::stream)` |
-| Từ primitive sang String | `mapToObj` | `IntStream.range(1,3).mapToObj(String::valueOf)` |
-| Chỉ lấy phần tử đầu sau map | `findFirst` | `stream.map(f).findFirst()` |
-| Chuyển kết quả thành List | `collect(toList())` | `stream.map(f).collect(toList())` |
-| Cập nhật Collection tại chỗ | Không dùng `Stream.map` như mutation API | Chọn API Collection thích hợp |
-| Ghi side effect theo từng phần tử | Terminal rõ nghĩa, ví dụ `forEach` | Không dựa vào `map` mà bỏ kết quả |
+| Get name from each user | `map` | `users.stream().map(User::getName)` |
+| Convert String to length | `map` | `words.stream().map(String::length)` |
+| Normalize each string | `map` | `words.stream().map(String::trim)` |
+| Build DTO from each entity | `map` | `entities.stream().map(EntityDto::from)` |
+| Get int sum without boxing | `mapToInt` | `words.stream().mapToInt(String::length).sum()` |
+| Get long sum from objects | `mapToLong` | `orders.stream().mapToLong(Order::amount).sum()` |
+| Get double values | `mapToDouble` | `texts.stream().mapToDouble(Double::parseDouble)` |
+| Drop elements not meeting condition | `filter` | `words.stream().filter(s -> !s.isEmpty())` |
+| One input to many outputs | `flatMap` | `groups.stream().flatMap(List::stream)` |
+| From primitive to String | `mapToObj` | `IntStream.range(1,3).mapToObj(String::valueOf)` |
+| Take only first element after map | `findFirst` | `stream.map(f).findFirst()` |
+| Convert results to List | `collect(toList())` | `stream.map(f).collect(toList())` |
+| Update Collection in place | Do not use `Stream.map` as mutation API | Choose an appropriate Collection API |
+| Record side effect per element | Explicit terminal, e.g., `forEach` | Do not rely on `map` while discarding output |
 
-Các class `User`, `Order`, `EntityDto` và biến `stream` trong bảng là **tên minh họa**; chúng không phải API built-in của JDK. Mục tiêu bảng là cách chọn operation, không phải tạo chương trình độc lập.
+The classes `User`, `Order`, `EntityDto` and variable `stream` in the table are **illustrative names**; they are not built-in JDK APIs. The goal of the table is operation selection, not forming a standalone program.
 
-## 21. Checklist trước khi hoàn thành một pipeline `map`
+## 21. Checklist Before Completing a `map` Pipeline
 
-1. **Một input có tạo đúng một output không?** Nếu không, xem `filter`/`flatMap`.
-2. **Kiểu `T` và `R` là gì?** Compiler đã suy luận đúng chưa?
-3. **Mapper có được phép trả null không?** Nếu có, downstream biết xử lý chưa?
-4. **Mapper có nhận null được không?** Nếu không, lọc/validate trước khi gọi.
-5. **Có checked exception không?** Nếu có, cần hợp đồng xử lý rõ.
-6. **Mapper có sửa Collection nguồn không?** Không được để interference phá traversal.
-7. **Mapper có phụ thuộc biến mutable ngoài không?** Nếu có, cân nhắc thiết kế lại để stateless.
-8. **Có đang dùng `map` thay cho log/audit/count side effect không?** Đưa công việc đó vào nơi có contract rõ.
-9. **Có cần `mapToInt`/`mapToLong`/`mapToDouble` không?** Tránh boxing không cần thiết.
-10. **Có cần giữ encounter order không?** Kiểm tra source và terminal, nhất là khi parallel.
-11. **Stage map đặt trước/sau filter/distinct đúng nghiệp vụ chưa?**
-12. **Có dùng terminal phù hợp không?** `collect`, `sum`, `reduce`, `findFirst`, v.v.
-13. **Có thể short-circuit không?** Đừng giả định mọi mapper chạy.
-14. **Code có cần tương thích Java 8 không?** Đừng dùng `record`/`Stream.toList`/`Optional.stream`/`mapMulti` nếu source level chưa hỗ trợ.
-15. **Nếu tạo DTO, có quản lý field được phép xuất và defensive copies khi cần không?**
-16. **Nếu parse dữ liệu lỗi, có ghi nhận policy rõ ràng thay vì âm thầm làm mất dữ liệu không?**
-17. **Đã test dữ liệu rỗng, null, sai định dạng, Unicode, giá trị lớn và thứ tự nguồn chưa?**
-18. **Đã test riêng helper mapper khi logic phức tạp chưa?** Điều này thường dễ hơn debug một lambda dài trong pipeline.
-19. **Có đang dùng lại Stream đã bị tiêu thụ không?** Tạo Stream mới khi cần.
-20. **Nếu cần tối ưu hiệu năng, đã đo trên workload thật chưa?** Đừng đoán rằng parallel hoặc boxing luôn là nút thắt.
+1. **Does one input produce exactly one output?** If not, consider `filter`/`flatMap`.
+2. **What are types `T` and `R`?** Did the compiler infer them properly?
+3. **Is the mapper allowed to return null?** If so, does downstream handle it?
+4. **Can the mapper accept null?** If not, filter/validate before calling it.
+5. **Are there checked exceptions?** If so, define a clear handling contract.
+6. **Does the mapper mutate the source Collection?** Never let interference break traversal.
+7. **Does the mapper depend on external mutable variables?** If so, consider redesigning to be stateless.
+8. **Is `map` being misused for logging/auditing/counting side effects?** Move that work somewhere with a clear contract.
+9. **Are `mapToInt`/`mapToLong`/`mapToDouble` needed?** Avoid unnecessary boxing.
+10. **Does encounter order need to be preserved?** Check source and terminal, especially in parallel.
+11. **Is the `map` stage placed before/after `filter`/`distinct` according to business logic?**
+12. **Is an appropriate terminal used?** `collect`, `sum`, `reduce`, `findFirst`, etc.
+13. **Can short-circuiting occur?** Do not assume every mapper runs.
+14. **Must the code stay Java 8-compatible?** Do not use `record`/`Stream.toList`/`Optional.stream`/`mapMulti` if the source level does not support them.
+15. **When building DTOs, are allowed fields controlled and defensive copies made where needed?**
+16. **When parsing data fails, is an explicit error policy recorded rather than silently losing data?**
+17. **Have empty inputs, nulls, malformed inputs, Unicode, large values, and source ordering been tested?**
+18. **Have complex mapper helpers been unit tested separately?** This is usually easier than debugging a long lambda inside a pipeline.
+19. **Is an already-consumed Stream being reused?** Create a new Stream when needed.
+20. **If performance optimization is needed, has it been measured on real workloads?** Do not guess that parallelism or boxing is always the bottleneck.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-1. `Stream.map` trả một `List` hay một `Stream`?
-2. Trong `Stream<String>.map(String::length)`, `T` và `R` là gì?
-3. Vì sao `map` là lazy và một terminal như `count` đôi khi không gọi mapper?
-4. `map` khác `filter` ở việc thay đổi số phần tử như thế nào?
-5. Khi dùng `groups.stream().map(List::stream)`, kết quả là `Stream<T>` hay `Stream<Stream<T>>`?
-6. Khi nào nên chọn `mapToInt` thay cho `map`?
-7. `map(String::trim).filter(notEmpty)` có giống `filter(notEmpty).map(String::trim)` không?
-8. `Stream.map` có tự loại kết quả null không? `findFirst` sẽ làm gì nếu phần tử được chọn null?
-9. `map(Integer::valueOf)` gặp input `"bad"` thì điều gì xảy ra và vào lúc nào?
-10. Vì sao `Function.apply` không cho checked exception tự thoát ra?
-11. Nếu `parallelStream` cho một List ordered, mapper chạy theo thứ tự nguồn hay kết quả List mới giữ encounter order theo collector?
-12. Vì sao không nên dùng shared `ArrayList.add` bên trong mapper parallel?
-13. `map(...).distinct()` khác `distinct().map(...)` ở tiêu chí duplicate thế nào?
-14. `Optional.map` có coi null giống với `Stream.map` không?
-15. `Stream.toList()` và `Optional.stream()` có chạy trên Java 8 không?
-16. Khi nào tách mapper phức tạp thành một method riêng sẽ tốt hơn một lambda dài?
-17. `Stream.map` và `java.util.Map<K,V>` khác nhau ở vai trò nào?
-18. Nếu cần tạo object DTO mà các trường chứa mutable collection, bản copy có thật sự độc lập không?
+1. Does `Stream.map` return a `List` or a `Stream`?
+2. In `Stream<String>.map(String::length)`, what are `T` and `R`?
+3. Why is `map` lazy and why does a terminal like `count` sometimes skip calling the mapper?
+4. How does `map` differ from `filter` in changing the number of elements?
+5. When calling `groups.stream().map(List::stream)`, is the result `Stream<T>` or `Stream<Stream<T>>`?
+6. When should you choose `mapToInt` instead of `map`?
+7. Is `map(String::trim).filter(notEmpty)` the same as `filter(notEmpty).map(String::trim)`?
+8. Does `Stream.map` automatically drop null results? What will `findFirst` do if the selected element is null?
+9. What happens when `map(Integer::valueOf)` encounters `"bad"` and when does it happen?
+10. Why doesn't `Function.apply` allow checked exceptions to escape directly?
+11. With `parallelStream` on an ordered List, does the mapper run in source order or does the resulting List preserve encounter order via the collector?
+12. Why should you not use a shared `ArrayList.add` inside a parallel mapper?
+13. How does `map(...).distinct()` differ from `distinct().map(...)` in duplicate criteria?
+14. Does `Optional.map` treat null the same way as `Stream.map`?
+15. Do `Stream.toList()` and `Optional.stream()` run on Java 8?
+16. When is extracting a complex mapper into a separate method better than a long lambda?
+17. In what roles do `Stream.map` and `java.util.Map<K,V>` differ?
+18. If you create a DTO whose fields hold mutable collections, is the copy truly independent?
 
-**Kết luận:** `Stream.map` là công cụ chuẩn để diễn đạt phép biến đổi **một phần tử thành một giá trị** trong pipeline. Nó giúp code rõ ràng, có thể chuyển kiểu `T -> R`, kết hợp tốt với `filter`, `distinct` và terminal operations. Nhưng `map` **lazy**, không sửa nguồn, không tự loại phần tử, không tự xử lý lỗi hoặc null, và không được dùng như một lệnh side effect bắt buộc. Khi xử lý số học, chọn primitive mappers nếu phù hợp; khi một input sinh 0..N kết quả, dùng `flatMap`. Một mapper thuần, stateless, non-interfering và có policy lỗi rõ ràng là nền tảng cho pipeline đúng trên cả sequential lẫn parallel Stream.
+**Conclusion:** `Stream.map` is the standard tool for expressing a **one-element-to-one-value** transformation in a pipeline. It keeps code clear, can change types `T -> R`, and composes cleanly with `filter`, `distinct`, and terminal operations. However, `map` is **lazy**, does not mutate the source, does not drop elements on its own, does not handle errors or null automatically, and must not be used as a mandatory side-effect command. When working with arithmetic, choose primitive mappers where appropriate; when one input produces 0..N results, use `flatMap`. Pure, stateless, non-interfering mappers with explicit error policies are the foundation for correct pipelines on both sequential and parallel Streams.
 
-## Tài liệu tham khảo chuẩn
+## Official Reference Documentation
 
 - Java SE 25 API, **`Stream.map`**, `mapToInt`, `mapToLong`, `mapToDouble`, `flatMap`, `count`, `findFirst`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
 - Java SE 25, **`java.util.stream` package summary** — laziness, stateless/non-interfering mappers, source, terminal, optimization: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html

@@ -1,44 +1,44 @@
-# `iterator()`, `spliterator()` và điều khiển duyệt thủ công trong Java Stream
+# `iterator()`, `spliterator()`, and Manual Traversal Control in Java Stream
 
-**Phạm vi:** Java 8 trở lên; các API dưới đây vẫn được hỗ trợ trên các JDK hiện đại. Ví dụ chính viết theo Java 17+. Bài này thuộc nhóm **kết thúc Stream (terminal operations)**, tập trung vào hai cách lấy quyền điều khiển việc tiêu thụ phần tử từ pipeline. Khi chỉ cần lọc, tìm kiếm, thống kê hoặc gom kết quả thông thường, nên ưu tiên terminal operation ở mức cao hơn.
+**Scope:** Java 8 and later; the APIs below remain supported on modern JDKs. Main examples are written in Java 17+. This lesson belongs to the **Stream terminal operations** group, focusing on two ways to take direct control over consuming elements from a pipeline. When you only need ordinary filtering, searching, statistics, or collecting, prefer higher-level terminal operations.
 
-## 1. Vì sao `iterator()` và `spliterator()` là terminal operations?
+## 1. Why Are `iterator()` and `spliterator()` Terminal Operations?
 
-Một pipeline thường có dạng:
+A pipeline typically looks like:
 
 ```text
-Nguồn dữ liệu -> filter/map/... (intermediate, lazy) -> terminal operation
+Data source -> filter/map/... (intermediate, lazy) -> terminal operation
                                                      |
-                               iterator()/spliterator(): trả bộ duyệt
+                               iterator()/spliterator(): returns traverser
                                                      |
-                                           mã của bạn gọi bước tiếp theo
+                                           your code pulls the next step
 ```
 
-- `stream.iterator()` trả `Iterator<T>`; `stream.spliterator()` trả `Spliterator<T>` (với `IntStream`, `LongStream`, `DoubleStream` có biến thể chuyên biệt). **Cả hai đều là terminal operations**, dù phần lớn phần tử chưa được duyệt ngay khi gọi.
-- Chúng là hai “cửa thoát” khỏi mô hình duyệt nội bộ của Stream: mã gọi tự quyết định **khi nào lấy phần tử tiếp**, **dừng ở đâu** và, với `Spliterator`, **chia nguồn thành các phần**.
-- Khác `count()`, `collect()` hoặc `forEach()`, hai phương thức này không nhất thiết duyệt hết nguồn trước khi trả về. `filter`, `map` và các bước lazy thường chạy khi bộ duyệt được yêu cầu lấy dữ liệu. Có thể có thao tác **đọc trước (look-ahead)**, nên một lần `hasNext()` không đồng nghĩa chính xác một lần xử lý phần tử nguồn.
-- Sau khi lấy `Iterator` hoặc `Spliterator`, coi pipeline gốc **đã được tiêu thụ**: không gọi terminal/intermediate operation khác trên cùng đối tượng stream; tạo stream mới từ nguồn nếu cần một lượt mới. Thực thi lại một stream đã tiêu thụ là không hợp lệ.
-- Đừng nhầm với `Collection.iterator()` / `Collection.spliterator()`: chúng duyệt trực tiếp collection. `stream.filter(...).iterator()` và `stream.map(...).spliterator()` duyệt **kết quả của pipeline**, không chỉ nguồn ban đầu.
+- `stream.iterator()` returns an `Iterator<T>`; `stream.spliterator()` returns a `Spliterator<T>` (`IntStream`, `LongStream`, and `DoubleStream` provide specialized variants). **Both are terminal operations**, even though most elements have not been traversed yet when they are called.
+- They are two "escape hatches" from the Stream's internal iteration model: caller code decides **when to pull the next element**, **where to stop**, and, with `Spliterator`, **how to split the source into parts**.
+- Unlike `count()`, `collect()`, or `forEach()`, these two methods do not necessarily traverse the entire source before returning. `filter`, `map`, and other lazy stages typically run when the traverser is asked for data. **Look-ahead** buffering may occur, so a single `hasNext()` call does not equate to processing exactly one source element.
+- Once you obtain an `Iterator` or `Spliterator`, consider the original pipeline **consumed**: do not call other terminal or intermediate operations on the same stream object; create a new stream from the source if another pass is needed. Re-executing a consumed stream is invalid.
+- Do not confuse them with `Collection.iterator()` / `Collection.spliterator()`: those iterate the collection directly. `stream.filter(...).iterator()` and `stream.map(...).spliterator()` traverse **the output of the pipeline**, not merely the original source.
 
-| Công cụ | Điều khiển thủ công | Khả năng chia | Khi phù hợp |
+| Tool | Manual control | Splittability | When appropriate |
 | --- | --- | --- | --- |
-| `Iterator<T>` | `hasNext()`, `next()`, vòng `while`; dừng bằng `break` | Không | Tiêu thụ tuần tự theo nhu cầu, tích hợp API nhận iterator |
-| `Spliterator<T>` | `tryAdvance()`, `forEachRemaining()` | `trySplit()` nếu hỗ trợ | Bộ xử lý mức thấp, chia công việc, tích hợp `StreamSupport` |
-| `forEach()/forEachOrdered()` | Callback trên phần tử, không có `break` thông thường | Stream quyết định | Xử lý toàn bộ phần tử |
-| `findFirst()/anyMatch()/limit()/takeWhile()` | Diễn đạt điều kiện ở pipeline | Do Stream điều phối | Tìm, dừng theo điều kiện hoặc giới hạn kết quả |
+| `Iterator<T>` | `hasNext()`, `next()`, `while` loop; exit with `break` | No | Sequential on-demand consumption, integrating APIs expecting an iterator |
+| `Spliterator<T>` | `tryAdvance()`, `forEachRemaining()` | `trySplit()` if supported | Low-level processors, work splitting, `StreamSupport` integration |
+| `forEach()/forEachOrdered()` | Per-element callback, no normal `break` | Stream decides | Processing all elements |
+| `findFirst()/anyMatch()/limit()/takeWhile()` | Express conditions inside the pipeline | Stream coordinates | Searching, conditional stopping, or bounding results |
 
-## 2. Duyệt bằng `Iterator<T>`
+## 2. Traversing with `Iterator<T>`
 
-Giao diện `Iterator<T>` có các thao tác chính:
+The `Iterator<T>` interface has these primary operations:
 
-- `hasNext()`: kiểm tra còn phần tử hay không; có thể kích hoạt xử lý upstream.
-- `next()`: lấy phần tử tiếp theo; ném `NoSuchElementException` khi đã hết. Dùng cùng `hasNext()` hoặc có quy trình kiểm soát rõ ràng.
-- `forEachRemaining(action)`: xử lý toàn bộ phần còn lại, nhưng không có cách `break` trực tiếp trong callback.
-- `remove()` là thao tác *tùy chọn* của `Iterator`; không giả định iterator từ stream hỗ trợ xóa. Nếu mục tiêu là sửa collection, thao tác trực tiếp lên collection bằng API phù hợp, chẳng hạn `removeIf`.
+- `hasNext()`: checks whether another element remains; may trigger upstream processing.
+- `next()`: retrieves the next element; throws `NoSuchElementException` when exhausted. Pair with `hasNext()` or clear control logic.
+- `forEachRemaining(action)`: processes all remaining elements, with no direct way to `break` from inside the callback.
+- `remove()` is an *optional* `Iterator` operation; do not assume a stream's iterator supports removal. If the goal is to modify a collection, operate directly on the collection with an appropriate API such as `removeIf`.
 
-### Ví dụ chạy được: dừng khi gặp phần tử mong muốn
+### Runnable Example: Stopping When a Desired Element Is Encountered
 
-Lưu dưới tên **`ManualTraversalDemo.java`**:
+Save as **`ManualTraversalDemo.java`**:
 
 ```java
 import java.util.Iterator;
@@ -84,14 +84,14 @@ public class ManualTraversalDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 ManualTraversalDemo.java
 java ManualTraversalDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Lan
@@ -99,23 +99,23 @@ Minh
 10 20 30 40 50 60
 ```
 
-Trong `iteratorExample`, `map(String::trim)` và `filter` vẫn được áp dụng; vòng lặp chỉ **in** đến `Minh` rồi dừng. Đừng kết luận rằng phần tử `An` chắc chắn chưa được chạm tới: cách triển khai có thể đọc trước khi kiểm tra `hasNext()`. Nếu điều kiện dừng chỉ phụ thuộc giá trị, `findFirst`, `anyMatch` hoặc `takeWhile` thường diễn đạt ý định rõ hơn.
+In `iteratorExample`, `map(String::trim)` and `filter` are still applied; the loop simply **prints** up to `Minh` and breaks. Do not conclude that element `An` was definitely never touched: an implementation may read ahead while checking `hasNext()`. If the stopping condition depends purely on element values, `findFirst`, `anyMatch`, or `takeWhile` usually expresses the intent more clearly.
 
-### Khi nào cần vòng lặp bên ngoài Stream?
+### When Is a Loop Outside the Stream Needed?
 
-Ví dụ: giao một phần tử mỗi lần cho giao thức yêu cầu–đáp ứng; tạm dừng giữa các bước; kết hợp một iterator vào thư viện chỉ chấp nhận `Iterator`; hoặc kết thúc khi tín hiệu bên ngoài thay đổi. Nếu logic thuần túy là “lấy 10 phần tử đầu”, sử dụng `limit(10)` sẽ đơn giản hơn và dễ tối ưu hơn.
+Examples include: handing over one element at a time to a request–response protocol; pausing between steps; passing an iterator into a library that only accepts `Iterator`; or terminating when an external signal changes. If the logic is purely "take the first 10 elements", using `limit(10)` is simpler and easier to optimize.
 
-## 3. Duyệt bằng `Spliterator<T>`
+## 3. Traversing with `Spliterator<T>`
 
-`Spliterator` là bộ duyệt có thể **traverse** và **partition**; nó không tự tạo thread. Một số thao tác quan trọng:
+A `Spliterator` is a traverser that can **traverse** and **partition**; it does not spawn threads itself. Key operations:
 
-- `boolean tryAdvance(Consumer<? super T>)`: nếu còn phần tử, chuyển **tối đa một** phần tử cho callback và trả `true`; nếu không còn thì trả `false` mà không gọi callback.
-- `void forEachRemaining(Consumer<? super T>)`: lần lượt chuyển tất cả phần tử còn lại cho callback trong thread gọi; không dùng khi cần dừng chủ động giữa chừng.
-- `Spliterator<T> trySplit()`: thử tách một phần công việc thành spliterator **mới**, hoặc trả `null` nếu không chia được. Phần được tách **không còn nằm trong** spliterator ban đầu. Với spliterator mang cờ `ORDERED`, phần mới là **tiền tố** theo encounter order. Kích thước mỗi nhánh không được cố định.
-- `estimateSize()`: số phần tử **ước lượng còn lại**; có thể là `Long.MAX_VALUE` khi không biết hoặc quá tốn để tính. `getExactSizeIfKnown()` trả số chính xác khi có cờ `SIZED`, còn không trả `-1`.
-- `characteristics()` và `hasCharacteristics(flags)`: kiểm tra các đặc tính mà **chính spliterator đó công bố**, thay vì suy đoán từ kiểu nguồn.
+- `boolean tryAdvance(Consumer<? super T>)`: if an element remains, passes **at most one** element to the callback and returns `true`; otherwise returns `false` without invoking the callback.
+- `void forEachRemaining(Consumer<? super T>)`: passes all remaining elements sequentially to the callback on the calling thread; do not use when you need to stop early mid-way.
+- `Spliterator<T> trySplit()`: attempts to split off part of the work into a **new** spliterator, or returns `null` if unsplittable. The split-off portion is **no longer covered by** the original spliterator. For an `ORDERED` spliterator, the new piece is a **prefix** in encounter order. Branch sizes are not fixed.
+- `estimateSize()`: **estimated** number of remaining elements; may be `Long.MAX_VALUE` if unknown or too expensive to compute. `getExactSizeIfKnown()` returns the exact count when `SIZED` is present, otherwise `-1`.
+- `characteristics()` and `hasCharacteristics(flags)`: inspect the characteristics **declared by that spliterator itself**, rather than guessing from the source type.
 
-### Ví dụ điều khiển từng bước với `tryAdvance`
+### Step-by-Step Control Example with `tryAdvance`
 
 ```java
 import java.util.Spliterator;
@@ -136,29 +136,29 @@ public class AdvanceDemo {
 }
 ```
 
-Chạy `javac --release 17 AdvanceDemo.java` rồi `java AdvanceDemo`, kết quả:
+Run `javac --release 17 AdvanceDemo.java` then `java AdvanceDemo`; output:
 
 ```text
 12
 24
 ```
 
-Phần tử `36` chưa được giao cho callback và có thể được duyệt tiếp bằng chính `cursor`, miễn không phát sinh lỗi hoặc vi phạm điều kiện sử dụng nguồn. Trong ví dụ `ManualTraversalDemo`, nếu `trySplit()` trả một tiền tố, chương trình xử lý **tiền tố trước, phần còn lại sau**, nhờ vậy thứ tự in là xác định. Không được dự đoán số phần tử trong tiền tố hoặc giả định lần nào `trySplit()` cũng thành công.
+Element `36` has not yet been passed to the callback and can continue to be traversed using `cursor`, provided no error occurs or source usage rules are violated. In `ManualTraversalDemo`, if `trySplit()` returns a prefix, the program processes **the prefix first and the remainder second**, keeping the printed order deterministic. Do not predict the number of elements in the prefix or assume `trySplit()` always succeeds.
 
-### Cách hiểu tám đặc tính thường gặp
+### Understanding the Eight Common Characteristics
 
-| Cờ `Spliterator` | Ý nghĩa thực tế |
+| `Spliterator` flag | Practical meaning |
 | --- | --- |
-| `ORDERED` | Có encounter order; `tryAdvance` tuân theo thứ tự, `trySplit` tách tiền tố. |
-| `DISTINCT` | Không có hai phần tử bằng nhau theo `equals` trong tập phần tử được duyệt. |
-| `SORTED` | Phần tử theo thứ tự sắp xếp; `getComparator()` chỉ hợp lệ khi có `SORTED`. |
-| `SIZED` | Ước lượng kích thước là chính xác theo điều kiện của hợp đồng API. |
-| `SUBSIZED` | Các nhánh tạo từ `trySplit` cũng có `SIZED` và `SUBSIZED`; cờ này hàm ý `SIZED`. |
-| `NONNULL` | Bảo đảm không có phần tử `null`. |
-| `IMMUTABLE` | Nguồn được bảo đảm không bị thay đổi cấu trúc trong khi duyệt theo hợp đồng của spliterator. |
-| `CONCURRENT` | Nguồn có chính sách cho phép sửa đổi đồng thời khi duyệt; **không** biến callback hay bộ tích lũy thành thread-safe. |
+| `ORDERED` | Has an encounter order; `tryAdvance` follows order, `trySplit` splits off a prefix. |
+| `DISTINCT` | No two elements are equal by `equals` among the traversed elements. |
+| `SORTED` | Elements follow a sort order; `getComparator()` is valid only when `SORTED` is set. |
+| `SIZED` | Size estimate is exact under the API contract conditions. |
+| `SUBSIZED` | Child spliterators created by `trySplit` are also `SIZED` and `SUBSIZED`; implies `SIZED`. |
+| `NONNULL` | Guarantees no `null` elements. |
+| `IMMUTABLE` | Source is guaranteed not to be structurally modified during traversal per the spliterator contract. |
+| `CONCURRENT` | Source permits concurrent modification during traversal; **does not** make callbacks or accumulators thread-safe. |
 
-Ví dụ kiểm tra cờ, không phụ thuộc vào một tập cờ cụ thể:
+Example inspecting flags without assuming a specific flag set:
 
 ```java
 import java.util.List;
@@ -177,43 +177,43 @@ public class CharacteristicsDemo {
 }
 ```
 
-Với `List.of("A", "B", "C")` trên JDK 17+, stdout:
+With `List.of("A", "B", "C")` on JDK 17+, stdout:
 
 ```text
 Có thứ tự duyệt
 Kích thước chính xác nếu biết: 3
 ```
 
-Một nguồn có kích thước xác định **không có nghĩa mọi pipeline từ nguồn đó vẫn mang `SIZED`**: ví dụ `filter` khiến số phần tử cuối cùng có thể không xác định trước. Cờ chỉ là bảo đảm khi được công bố; sự **vắng mặt** của cờ không chứng minh dữ liệu chắc chắn thiếu tính chất ấy.
+Having a known-sized source **does not mean every pipeline built from it still carries `SIZED`**: for instance, `filter` makes the final count unknown in advance. A flag is a guarantee only when reported; the **absence** of a flag does not prove the data necessarily lacks that property.
 
-## 4. `trySplit()` và xử lý song song: điều gì được bảo đảm?
+## 4. `trySplit()` and Parallel Processing: What Is Guaranteed?
 
-Giả sử dữ liệu có thứ tự `[10, 20, 30, 40, 50, 60]`. Khi gọi `trySplit()` trên một spliterator `ORDERED`, nhánh được trả về phải phủ **một tiền tố** và nhánh cũ phủ phần còn lại. Tuy nhiên, có thể tách 1–5 phần tử hoặc không tách được; kích thước phụ thuộc loại nguồn, trạng thái duyệt và triển khai.
+Suppose ordered data is `[10, 20, 30, 40, 50, 60]`. Calling `trySplit()` on an `ORDERED` spliterator requires the returned split to cover **a strict prefix** and the original to cover the remainder. However, it might split 1–5 elements or return null; split sizes depend on source type, traversal state, and implementation.
 
-- Gọi `trySplit()` **trước khi bắt đầu duyệt**, rồi giao mỗi nhánh cho một tác vụ độc lập, là chiến lược điển hình. Chia quá nhỏ tăng overhead; chia quá lệch làm giảm khả năng cân tải.
-- Không cho hai thread đồng thời gọi `tryAdvance`/`trySplit` trên **cùng một instance** nếu không có phối hợp đồng bộ thích hợp; đa số spliterator không được thiết kế cho cách dùng đó.
-- Nếu các nhánh ghi vào cùng `ArrayList`/`StringBuilder` hoặc biến đếm không đồng bộ thì vẫn có data race. Giải pháp phải có phân vùng kết quả, cơ chế kết hợp hoặc cấu trúc dữ liệu an toàn.
-- `stream.parallel().iterator()` hay `stream.parallel().spliterator()` **không tự biến vòng lặp bên ngoài thành nhiều thread**. Việc lặp/chia và điều phối sau khi trả bộ duyệt là trách nhiệm của mã gọi; với nghiệp vụ song song thông thường, hãy để Stream xử lý bằng `parallelStream()`/`parallel()` và terminal operation thích hợp, sau khi đo đạc hiệu năng.
-- Không sửa collection nguồn trong khi duyệt pipeline, trừ khi loại nguồn và hợp đồng API cho phép rõ ràng. Kể cả với nguồn concurrent, hành vi nhìn thấy các thay đổi phải dựa vào bảo đảm cụ thể của collection.
+- Calling `trySplit()` **before starting traversal**, then handing each split to an independent task, is the typical strategy. Splitting too finely increases overhead; uneven splits hurt load balancing.
+- Do not let two threads concurrently call `tryAdvance`/`trySplit` on **the same instance** without proper synchronization; most spliterators are not designed for that.
+- If branches write to the same `ArrayList`/`StringBuilder` or an unsynchronized counter, a data race still occurs. You need result partitioning, a combining mechanism, or a thread-safe data structure.
+- `stream.parallel().iterator()` or `stream.parallel().spliterator()` **does not automatically turn an external loop into multi-threaded execution**. Iterating/splitting and scheduling after obtaining the traverser is the caller's responsibility; for ordinary parallel tasks, let Stream handle it via `parallelStream()`/`parallel()` and an appropriate terminal operation after benchmarking.
+- Do not modify the source collection while traversing the pipeline, unless the source type and API contract explicitly allow it. Even with concurrent sources, visibility of updates depends on the specific collection's guarantees.
 
-Trong các thuật toán cần encounter order, kết quả của các nhánh song song phải được **ghép đúng thứ tự**; việc cùng in ra console từ nhiều thread không bảo đảm thứ tự in.
+In algorithms requiring encounter order, results from parallel branches must be **merged in the right order**; printing directly to the console from multiple threads does not guarantee output order.
 
-## 5. So sánh với các terminal operation và intermediate operation phù hợp hơn
+## 5. Comparing with More Suitable Terminal and Intermediate Operations
 
-Khi mục tiêu là dừng theo dữ liệu, thường không cần thao tác con trỏ bằng tay:
+When the goal is data-driven termination, manual cursor manipulation is usually unnecessary:
 
-| Mục tiêu | Diễn đạt bằng Stream | Ghi chú |
+| Goal | Express with Stream | Notes |
 | --- | --- | --- |
-| Lấy phần tử đầu thỏa điều kiện | `filter(...).findFirst()` | Trả `Optional`; với nguồn có thứ tự, giữ semantics phần tử đầu. |
-| Kiểm tra tồn tại | `anyMatch(...)` | Short-circuit, có thể dừng khi tìm thấy. |
-| Giới hạn N kết quả | `limit(n)` | Intermediate operation, đi kèm terminal operation. |
-| Lấy tới trước phần tử không đạt điều kiện | `takeWhile(predicate)` | Có từ **Java 9**; trên stream có thứ tự, lấy tiền tố liên tiếp thỏa điều kiện. |
-| Bỏ một tiền tố thỏa điều kiện | `dropWhile(predicate)` | Có từ **Java 9**. |
-| Duyệt toàn bộ với side effect | `forEach(...)` hoặc `forEachOrdered(...)` | Trong parallel stream, `forEach` không hứa giữ thứ tự; `forEachOrdered` bảo đảm encounter order khi có. |
-| Tạo danh sách | `toList()` | Có từ **Java 16**, danh sách trả về không sửa được; khi cần list mutable, chọn collector hoặc tự tạo loại list phù hợp. |
-| Tìm/tổng hợp số liệu | `count()`, `reduce()`, `sum()`, `collect()` | Để Stream quản lý vòng duyệt. |
+| Get first matching element | `filter(...).findFirst()` | Returns `Optional`; on ordered sources, preserves first-element semantics. |
+| Check existence | `anyMatch(...)` | Short-circuits, can stop once found. |
+| Cap at N results | `limit(n)` | Intermediate operation, paired with a terminal operation. |
+| Take until condition fails | `takeWhile(predicate)` | Available since **Java 9**; on ordered streams, takes longest contiguous matching prefix. |
+| Drop matching prefix | `dropWhile(predicate)` | Available since **Java 9**. |
+| Visit all elements with side effect | `forEach(...)` or `forEachOrdered(...)` | In parallel streams, `forEach` makes no order promise; `forEachOrdered` preserves encounter order when present. |
+| Build a list | `toList()` | Available since **Java 16**, returns unmodifiable list; when a mutable list is needed, choose a collector or instantiate the desired list type. |
+| Search / aggregate metrics | `count()`, `reduce()`, `sum()`, `collect()` | Lets Stream manage the traversal loop. |
 
-Ví dụ thay vòng lặp tìm phần tử:
+Example replacing a search loop:
 
 ```java
 import java.util.Optional;
@@ -229,19 +229,19 @@ public class FindDemo {
 }
 ```
 
-Stdout khi chạy với Java 17+:
+Stdout when run on Java 17+:
 
 ```text
 Minh
 ```
 
-`findFirst()` diễn đạt việc tìm kết quả; `iterator()` phù hợp hơn nếu chương trình cần phản hồi hoặc tạm dừng **sau từng phần tử** theo trạng thái bên ngoài. Với `Stream` có nguồn vô hạn, tránh `forEachRemaining()` nếu không có điều kiện dừng hữu hạn; có thể dùng `limit()` hoặc kiểm soát bằng `tryAdvance()`.
+`findFirst()` expresses finding a result; `iterator()` is better suited if the program must react or pause **after each element** based on external state. On a `Stream` with an infinite source, avoid `forEachRemaining()` without a finite stopping condition; you can use `limit()` or control traversal via `tryAdvance()`.
 
-## 6. Quản lý tài nguyên khi duyệt chưa hết
+## 6. Resource Management When Stopping Early
 
-Phần lớn stream từ collection không sở hữu tài nguyên cần đóng. Stream tạo từ file hoặc I/O thì **có thể sở hữu tài nguyên**; ví dụ `Files.lines(...)` mở tài nguyên đọc file. Việc thoát vòng lặp, hết iterator hay trả về từ `tryAdvance` **không tự bảo đảm stream được đóng**. Luôn đặt stream I/O trong `try-with-resources`.
+Most collection-backed streams own no closeable resources. File- or I/O-backed streams **can own resources**; for example, `Files.lines(...)` opens a file-reading resource. Breaking out of a loop, exhausting an iterator, or returning from `tryAdvance` **does not automatically close the stream**. Always wrap I/O streams in `try-with-resources`.
 
-Mẫu sau là **đoạn trích trong một phương thức**, cần có file thật để chạy:
+The template below is a **snippet inside a method** and requires a real file to run:
 
 ```java
 Path path = Path.of("app.log");
@@ -255,14 +255,14 @@ try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
         System.out.println(errors.next());
         shown++;
     }
-} // close() được gọi cả khi dừng sau 3 dòng hoặc có ngoại lệ
+} // close() is called whether stopping after 3 lines or on exception
 ```
 
-Các import tương ứng: `java.nio.file.Path`, `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, `java.util.Iterator`, `java.util.stream.Stream`; phương thức cần xử lý/khai báo `IOException`. Cần phân biệt `Stream.close()` với `Iterator`: iterator thường không có `close()`. Một số lỗi I/O phát sinh khi duyệt có thể được bọc trong `UncheckedIOException`.
+Corresponding imports: `java.nio.file.Path`, `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, `java.util.Iterator`, `java.util.stream.Stream`; the enclosing method must handle or declare `IOException`. Distinguish `Stream.close()` from `Iterator`: an iterator normally has no `close()`. Certain I/O errors occurring during traversal may be wrapped in `UncheckedIOException`.
 
-## 7. Chuyển đổi giữa Iterator, Spliterator và Stream
+## 7. Converting Between Iterator, Spliterator, and Stream
 
-`StreamSupport` giúp xây stream từ spliterator khi phải nối với API cấp thấp:
+`StreamSupport` helps construct a stream from a spliterator when bridging low-level APIs:
 
 ```java
 import java.util.Iterator;
@@ -283,40 +283,40 @@ public class AdapterDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 12
 ```
 
-`spliteratorUnknownSize` báo không biết kích thước từ trước, nên đừng khai `SIZED`/`SUBSIZED` khi không thể bảo đảm. Tham số thứ hai của `StreamSupport.stream(cursor, false)` là lựa chọn **sequential**; truyền `true` chỉ bật chế độ stream parallel, không bảo đảm ứng dụng nhanh hơn. Đây là kỹ thuật tích hợp API, còn trường hợp sẵn `Collection` thì gọi `collection.stream()` đơn giản hơn.
+`spliteratorUnknownSize` declares an unknown size upfront, so do not advertise `SIZED`/`SUBSIZED` when you cannot guarantee them. The second parameter of `StreamSupport.stream(cursor, false)` selects **sequential** mode; passing `true` only enables parallel stream mode and does not guarantee faster execution. This is an API-integration technique; when you already have a `Collection`, calling `collection.stream()` is simpler.
 
-## 8. Các lỗi thực tế và cách tránh
+## 8. Practical Pitfalls and How to Avoid Them
 
-1. **Tái dùng cùng stream:** `Stream<T> s = ...; s.iterator(); s.count();` là không hợp lệ. Tạo stream mới từ nguồn khi cần lượt thứ hai.
-2. **Cho rằng `iterator()` duyệt hết ngay:** việc tính toán các bước lazy phần lớn diễn ra khi bộ duyệt được yêu cầu phần tử. Không dựa vào số lần `peek`/`map` được gọi như một công cụ đếm side effect.
-3. **Giả định `hasNext()` không có side effect:** một số pipeline phải tìm trước phần tử hợp lệ; vì vậy side effect trong `filter`/`map` là thiết kế dễ gây bất ngờ.
-4. **Gọi `next()` khi hết:** kiểm tra `hasNext()`; hiểu `NoSuchElementException`.
-5. **Nhầm `trySplit()` với tạo luồng:** tách dữ liệu không tự tạo thread; hai nhánh cũng không được phép trùng phần tử theo hợp đồng.
-6. **Tưởng `SIZED`/`ORDERED` luôn tồn tại:** kiểm tra `hasCharacteristics`, nhất là sau các thao tác trung gian và với nguồn không có encounter order.
-7. **Dùng `forEachRemaining` khi cần dừng giữa chừng:** chọn vòng `while` hoặc `tryAdvance`. Không dùng ngoại lệ như một lệnh `break`; nếu callback ném ngoại lệ, trạng thái spliterator về sau có thể không được xác định.
-8. **Không đóng stream đọc file khi break:** giữ đối tượng `Stream` trong phạm vi `try-with-resources`.
-9. **Sửa nguồn hoặc chia sẻ bộ duyệt bừa bãi giữa thread:** có thể gây kết quả khó dự đoán, `ConcurrentModificationException` hoặc data race tùy nguồn/triển khai. Không dựa vào fail-fast như cơ chế đồng bộ.
-10. **Tự viết cơ chế chia song song cho việc thường ngày:** tăng độ phức tạp, tốn chi phí lập lịch và khó giữ thứ tự. Chỉ dùng ở mức thấp khi có yêu cầu điều phối thực sự và có benchmark.
+1. **Reusing the same stream:** `Stream<T> s = ...; s.iterator(); s.count();` is invalid. Create a fresh stream from the source when a second pass is needed.
+2. **Assuming `iterator()` immediately traverses everything:** lazy evaluation of intermediate steps happens largely as elements are pulled from the traverser. Never rely on `peek`/`map` invocation counts as a side-effect counter.
+3. **Assuming `hasNext()` has no side effects:** some pipelines must look ahead for a valid element; therefore, side effects inside `filter`/`map` are error-prone design.
+4. **Calling `next()` when exhausted:** check `hasNext()`; understand `NoSuchElementException`.
+5. **Confusing `trySplit()` with spawning a thread:** splitting data does not create threads; moreover, the two resulting halves must not overlap by contract.
+6. **Assuming `SIZED`/`ORDERED` always remain:** check `hasCharacteristics`, especially after intermediate operations and on sources without encounter order.
+7. **Using `forEachRemaining` when mid-way exit is needed:** choose a `while` loop or `tryAdvance`. Never use exceptions as a `break`; if a callback throws an exception, the spliterator's subsequent state may be undefined.
+8. **Forgetting to close a file stream on break:** keep the `Stream` inside a `try-with-resources` block.
+9. **Mutating the source or sharing a traverser carelessly across threads:** can lead to unpredictable results, `ConcurrentModificationException`, or data races depending on source/implementation. Do not rely on fail-fast checks as synchronization.
+10. **Writing custom parallel splitting for everyday tasks:** adds complexity, scheduling overhead, and difficulty preserving order. Use low-level splitting only when genuine coordination needs exist and benchmarks justify it.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Self-Check
 
-- Khi gọi `Stream.of(1, 2, 3).filter(n -> n > 1).iterator()`, lời gọi nào bắt đầu yêu cầu các phần tử đi qua pipeline? Vì sao `hasNext()` có thể làm nhiều việc hơn một lần kiểm tra?
-- Một `Spliterator` `ORDERED` tách thành hai nhánh: thứ tự nào bảo đảm khi xử lý nhánh tách trước rồi nhánh còn lại? Có thể đoán chính xác tỷ lệ chia không?
-- Tại sao `Files.lines` kết hợp `iterator()` và `break` vẫn cần `try-with-resources`?
-- Nếu chỉ cần tìm phần tử đầu tiên thỏa điều kiện, sẽ chọn `findFirst` hay vòng `Iterator`? Khi nào yêu cầu tương tác từng bước khiến lựa chọn thay đổi?
+- When calling `Stream.of(1, 2, 3).filter(n -> n > 1).iterator()`, which call begins pulling elements through the pipeline? Why might `hasNext()` do more work than a single check?
+- An `ORDERED` `Spliterator` splits into two halves: what order is guaranteed when processing the split prefix first and the remainder second? Can you predict the exact split ratio?
+- Why does `Files.lines` combined with `iterator()` and `break` still require `try-with-resources`?
+- If you only need the first matching element, would you choose `findFirst` or an `Iterator` loop? When does step-by-step interaction change that choice?
 
-**Ghi nhớ:** `iterator()` và `spliterator()` kết thúc **quyền xây pipeline** nhưng mở ra **quyền điều khiển cách duyệt** cho caller. `Iterator` phục vụ duyệt tuần tự có điểm dừng; `Spliterator` thêm điều khiển từng bước, thông tin đặc tính và khả năng chia. Hãy để Stream thực hiện terminal operation cấp cao khi không thực sự cần quyền điều khiển này.
+**Key takeaway:** `iterator()` and `spliterator()` end **pipeline construction** while handing **traversal control** over to the caller. `Iterator` serves sequential traversal with stopping; `Spliterator` adds step-by-step control, characteristic metadata, and splitting capability. Let Stream execute high-level terminal operations whenever you do not truly need this manual control.
 
-## Tham khảo API chính thức
+## Official API References
 
-- Stream và hành vi terminal/lazy: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
-- `BaseStream.iterator()` và `BaseStream.spliterator()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html
+- Stream and terminal/lazy behavior: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
+- `BaseStream.iterator()` and `BaseStream.spliterator()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html
 - `Iterator`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html
 - `Spliterator` (traverse, split, characteristics): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html
 - `StreamSupport`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/StreamSupport.html

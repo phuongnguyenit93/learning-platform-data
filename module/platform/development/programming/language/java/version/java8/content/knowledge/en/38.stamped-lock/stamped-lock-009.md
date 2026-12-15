@@ -1,15 +1,15 @@
-# StampedLock: View ReadWriteLock và hợp đồng khóa
+# StampedLock: `ReadWriteLock` Views and Lock Contracts
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Objective and use cases
 
-`java.util.concurrent.locks.StampedLock` là bộ khóa có **read mode**, **write mode** và **optimistic read mode**, có từ Java 8 và vẫn được hỗ trợ trong JDK hiện đại. API gốc của nó hoạt động bằng một **stamp kiểu `long`**: `readLock()` và `writeLock()` cấp stamp; `unlockRead(stamp)` và `unlockWrite(stamp)` dùng stamp để giải phóng quyền truy cập.
+`java.util.concurrent.locks.StampedLock` is a lock with **read mode**, **write mode**, and **optimistic read mode**, introduced in Java 8 and still supported in modern JDKs. Its native API operates with a **`long` stamp**: `readLock()` and `writeLock()` issue stamps; `unlockRead(stamp)` and `unlockWrite(stamp)` use stamps to release access.
 
-Nhưng nhiều thư viện, framework hoặc lớp domain được thiết kế theo hai giao diện chuẩn:
+However, many libraries, frameworks, or domain classes are designed around two standard interfaces:
 
-- `java.util.concurrent.locks.Lock`: cung cấp `lock()`, `unlock()`, `tryLock()`, `lockInterruptibly()`…
-- `java.util.concurrent.locks.ReadWriteLock`: cung cấp **một `Lock` cho người đọc** và **một `Lock` cho người ghi** qua `readLock()` và `writeLock()`.
+- `java.util.concurrent.locks.Lock`: provides `lock()`, `unlock()`, `tryLock()`, `lockInterruptibly()`, etc.
+- `java.util.concurrent.locks.ReadWriteLock`: provides **a `Lock` for readers** and **a `Lock` for writers** via `readLock()` and `writeLock()`.
 
-Khi muốn giữ cơ chế StampedLock nhưng API tiêu thụ chỉ biết hai giao diện chuẩn, bạn có thể tạo **view (adapter)**:
+When you want to keep the `StampedLock` mechanism while consuming APIs only understand those two standard interfaces, you can create **views (adapters)**:
 
 ```java
 StampedLock stamped = new StampedLock();
@@ -19,24 +19,24 @@ Lock read = view.readLock();
 Lock write = view.writeLock();
 ```
 
-Kể từ đây, caller có thể dùng `read.lock()` và `read.unlock()` mà **không trực tiếp quản lý một `long stamp`**. Tương tự, `write.lock()` và `write.unlock()` bao bọc chức năng write mode.
+From here on, callers can use `read.lock()` and `read.unlock()` without **directly managing a `long stamp`**. Likewise, `write.lock()` and `write.unlock()` wrap write-mode functionality.
 
-Tuy nhiên, một interface giống nhau **không làm mọi implementation có cùng tính chất**. ReadWriteLock view này vẫn dựa vào **chính StampedLock ban đầu** và giữ các giới hạn quan trọng:
+Yet sharing the same interface **does not give every implementation the same properties**. This `ReadWriteLock` view still relies on **the underlying `StampedLock`** and retains key limitations:
 
-- **Không reentrant**: không được hiểu như một `ReentrantReadWriteLock`.
-- **Không hỗ trợ `Condition`** cho cả read view và write view.
-- **Không có quyền sở hữu theo thread** như đa số implementation lock reentrant.
-- **Không có cam kết fairness/FIFO** cho reader/writer.
-- Không cung cấp **optimistic read** hay **chuyển mode bằng stamp** thông qua interface `ReadWriteLock`.
-- Phải bảo đảm **`unlock()` trong `finally`** và chỉ unlock sau khi lock đã lấy thành công.
+- **Non-reentrant**: must not be understood as a `ReentrantReadWriteLock`.
+- **No `Condition` support** on either the read view or the write view.
+- **No per-thread ownership** like most reentrant lock implementations.
+- **No fairness/FIFO guarantee** for readers/writers.
+- Provides no **optimistic read** or **stamp-based mode conversion** through the `ReadWriteLock` interface.
+- Must still ensure **`unlock()` in `finally`** and unlock only after the lock was successfully acquired.
 
-Đây chính là chủ đề **“View ReadWriteLock và hợp đồng khóa”** của mục **“StampedLock”**: hiểu công dụng adapter, các lời hứa thực sự của interface và những khác biệt phải nắm trước khi sử dụng trong code production.
+This is the exact topic of **"`ReadWriteLock` Views and Lock Contracts"** under the **"`StampedLock`"** module: understanding what the adapters do, what the interfaces actually promise, and what differences must be understood before using them in production code.
 
-Sau bài này, bạn sẽ thực hành được chương trình Java 17+ kiểm tra hai reader đồng thời, writer độc quyền, timed/interruptible acquisition, Condition không hỗ trợ, state chia sẻ giữa raw StampedLock với các view và việc mở khóa an toàn.
+After this lesson, you will be able to write and verify a Java 17+ program testing two concurrent readers, an exclusive writer, timed/interruptible acquisitions, unsupported `Condition`, shared state between raw `StampedLock` and its views, and safe unlocking.
 
-## 2. Ba phương thức tạo view chính thức
+## 2. Three official view-creation methods
 
-Các phương thức public được StampedLock cung cấp:
+The public methods provided by `StampedLock`:
 
 ```java
 Lock asReadLock();
@@ -44,15 +44,15 @@ Lock asWriteLock();
 ReadWriteLock asReadWriteLock();
 ```
 
-Diễn giải:
+Explanation:
 
-| Phương thức trên StampedLock | Kiểu trả về | Chức năng |
+| Method on `StampedLock` | Return type | Function |
 | --- | --- | --- |
-| `asReadLock()` | `Lock` | View ở **read mode**, `Lock.lock()` tương ứng với `StampedLock.readLock()` |
-| `asWriteLock()` | `Lock` | View ở **write mode**, `Lock.lock()` tương ứng với `StampedLock.writeLock()` |
-| `asReadWriteLock()` | `ReadWriteLock` | View có hai nửa; `readLock()` ánh xạ đến read view, `writeLock()` ánh xạ đến write view |
+| `asReadLock()` | `Lock` | View in **read mode**; `Lock.lock()` corresponds to `StampedLock.readLock()` |
+| `asWriteLock()` | `Lock` | View in **write mode**; `Lock.lock()` corresponds to `StampedLock.writeLock()` |
+| `asReadWriteLock()` | `ReadWriteLock` | Paired view; `readLock()` maps to read view, `writeLock()` maps to write view |
 
-Cách dùng đơn giản:
+Simple usage:
 
 ```java
 StampedLock core = new StampedLock();
@@ -65,46 +65,46 @@ Lock pairRead = pair.readLock();
 Lock pairWrite = pair.writeLock();
 ```
 
-**Tất cả các view lấy từ `core` đều phối hợp qua cùng một trạng thái của StampedLock `core`.** Chúng **không** tạo thêm bốn khóa độc lập. Nếu `pairWrite` đang giữ write lock, lời gọi `directRead.tryLock()` cũng không được cấp read lock.
+**All views derived from `core` coordinate through the exact same state of `StampedLock core`.** They **do not** create four independent locks. If `pairWrite` holds the write lock, calling `directRead.tryLock()` will not be granted a read lock either.
 
-Điều này tạo điều kiện tích hợp: một module có thể dùng `ReadWriteLock` view, trong khi code sở hữu StampedLock còn biết các phương thức gốc. Nhưng **không nên trộn kiểu quản lý khóa trong cùng một critical section** chỉ để tận dụng tiện ích.
+This facilitates integration: one module can use the `ReadWriteLock` view while code owning the `StampedLock` still knows the native methods. However, **you should not mix lock-management styles inside the same critical section** just for convenience.
 
-### 2.1. “View” nghĩa là adapter, không phải bản sao
+### 2.1. "View" means adapter, not copy
 
-Sơ đồ:
+Diagram:
 
 ```text
-                       Một StampedLock core
-                        /        |        \
-                       /         |         \
-                asReadLock   asWriteLock   asReadWriteLock
-                    |            |            /       \
-                   Lock         Lock        Lock       Lock
-                 read view    write view   read view  write view
-                       \         |          /          /
-                        \________|_________/__________/
-                                     |
-                          CÙNG trạng thái khóa của core
+                        One StampedLock core
+                         /        |        \
+                        /         |         \
+                 asReadLock   asWriteLock   asReadWriteLock
+                     |            |            /       \
+                    Lock         Lock        Lock       Lock
+                  read view    write view   read view  write view
+                        \         |          /          /
+                         \________|_________/__________/
+                                      |
+                           SAME lock state of core
 ```
 
-Nếu bạn tạo hai **StampedLock mới** bằng `new StampedLock()`, đó mới là hai khóa độc lập. Nhưng nhiều view cùng bắt nguồn từ **cùng một StampedLock** vẫn điều khiển cùng tài nguyên.
+Only when you create two **new `StampedLock` instances** with `new StampedLock()` do you get two independent locks. Multiple views derived from **the same `StampedLock`** still govern the same resource.
 
-### 2.2. Không dựa vào identity của object view
+### 2.2. Do not rely on view object identity
 
-Contract đảm bảo **hành vi ánh xạ** và việc gắn với StampedLock, không cần code phụ thuộc `core.asReadLock() == core.asReadWriteLock().readLock()` hay số lượng đối tượng adapter được cache. Dù một JVM hiện tại có trả cùng object, chi tiết identity không nên dùng làm điều kiện nghiệp vụ.
+The contract guarantees **mapped behavior** and binding to the `StampedLock`, not that code should depend on `core.asReadLock() == core.asReadWriteLock().readLock()` or how many adapter instances are cached. Even if a current JVM returns the same object, identity details must never be used as business conditions.
 
-Giữ view trong field cuối cùng khi cần:
+Store views in final fields when needed:
 
 ```java
 private final StampedLock stamped = new StampedLock();
 private final ReadWriteLock view = stamped.asReadWriteLock();
 ```
 
-Sau đó truy cập `view.readLock()` và `view.writeLock()` trong methods. Đừng nhầm **identity của Java object adapter** với **trạng thái khóa mà nó bảo vệ**.
+Then access `view.readLock()` and `view.writeLock()` inside methods. Never confuse **the identity of a Java adapter object** with **the lock state it guards**.
 
-## 3. Hợp đồng của ReadWriteLock: một reader-side Lock và một writer-side Lock
+## 3. Contract of `ReadWriteLock`: a reader-side `Lock` and a writer-side `Lock`
 
-`ReadWriteLock` là **interface**, không phải một implementation có mặc định fairness hoặc reentrancy. Nó định nghĩa:
+`ReadWriteLock` is an **interface**, not an implementation with default fairness or reentrancy. It defines:
 
 ```java
 public interface ReadWriteLock {
@@ -113,81 +113,81 @@ public interface ReadWriteLock {
 }
 ```
 
-Đây là hình thức rút gọn để hình dung giao diện; không cần triển khai lại interface trong ứng dụng.
+This is a condensed form for visualizing the interface; there is no need to re-implement it in your application.
 
-Theo hợp đồng:
+Per the contract:
 
-- **Read lock có thể được giữ đồng thời bởi nhiều reader** miễn không có writer giữ write lock xung đột.
-- **Write lock là độc quyền** đối với các luồng sử dụng cùng cặp khóa.
-- Sau khi một writer giải phóng write lock, reader thành công lấy read lock tiếp theo phải thấy các cập nhật trước đó theo bảo đảm memory synchronization của interface.
+- **The read lock can be held concurrently by multiple readers** provided no writer holds a conflicting write lock.
+- **The write lock is exclusive** with respect to threads using the same lock pair.
+- After a writer releases the write lock, a subsequent reader successfully acquiring the read lock must observe prior updates per the interface's memory synchronization guarantees.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Reader A: [ ---- read ---- ]
 Reader B:    [ ---- read -------- ]
-Writer C:             (chờ)        [ ----- write ----- ]
-Reader D:                                    (chờ)       [read]
+Writer C:             (waiting)    [ ----- write ----- ]
+Reader D:                                    (waiting)   [read]
 ```
 
-Đây là **mô hình về tương thích mode**, không phải lời hứa tất cả các thread luôn được xếp lịch theo đúng thứ tự trong hình.
+This is a **mode-compatibility model**, not a promise that threads are always scheduled in the exact order shown.
 
-### 3.1. Thứ tự memory synchronization
+### 3.1. Memory synchronization ordering
 
-`ReadWriteLock` yêu cầu memory effects của write lock/release phải có ý nghĩa đối với read lock liên quan. Nói cách khác, sau khi writer cập nhật state dưới write view và giải phóng, reader lấy read view phù hợp có thể thấy những thay đổi đã được công bố theo protocol.
+`ReadWriteLock` requires the memory effects of write lock/release to be meaningful for the corresponding read lock. In other words, once a writer updates state under the write view and releases, a reader acquiring the matching read view sees changes published under the protocol.
 
-Nhưng bảo đảm này chỉ hữu ích khi **mọi đường đọc và ghi liên quan thực sự sử dụng cùng một lock**. Một phương thức khác sửa field trực tiếp ngoài khóa có thể vẫn tạo data race.
+Yet this guarantee helps only when **all relevant read and write paths actually use the same lock**. Another method mutating a field directly outside the lock can still create a data race.
 
-### 3.2. Interface không quyết định fairness và reentrancy
+### 3.2. The interface does not dictate fairness or reentrancy
 
-`ReadWriteLock` không bắt tất cả implementations phải reentrant; `StampedLock.asReadWriteLock()` **không reentrant**. `ReentrantReadWriteLock` là một implementation khác có reentrant semantics. Hai object cùng implement/trả interface `ReadWriteLock` **không thể thay thế hoàn toàn** nếu code dựa vào các tính chất bổ sung như reentrancy, ownership, fairness hoặc Condition.
+`ReadWriteLock` does not require every implementation to be reentrant; `StampedLock.asReadWriteLock()` is **not reentrant**. `ReentrantReadWriteLock` is a different implementation with reentrant semantics. Two objects implementing/returning `ReadWriteLock` **are not fully interchangeable** if code depends on extra properties such as reentrancy, ownership, fairness, or `Condition`.
 
-Nếu một thư viện nhận `ReadWriteLock` nhưng **ngầm đòi khóa reentrant**, bạn phải kiểm tra hợp đồng của thư viện ấy trước khi đưa StampedLock view vào.
+If a library accepts `ReadWriteLock` yet **implicitly requires a reentrant lock**, verify the library's contract before passing a `StampedLock` view.
 
-## 4. Hợp đồng của Lock: thao tác chuẩn và kiểu trả về
+## 4. Contract of `Lock`: standard operations and return types
 
-Một `Lock` có các API chính:
+A `Lock` provides these primary APIs:
 
-| API của `Lock` | Kiểu trả về | Ý nghĩa khi là StampedLock view |
+| `Lock` API | Return type | Meaning when it is a `StampedLock` view |
 | --- | --- | --- |
-| `lock()` | `void` | Chờ rồi lấy read/write mode tương ứng |
-| `unlock()` | `void` | Giải phóng một lần giữ read/write mode tương ứng; **không truyền stamp** |
-| `tryLock()` | `boolean` | Thử không chờ, `true` nếu lấy được; `false` nếu không |
-| `tryLock(time,unit)` | `boolean` | Thử trong thời hạn, `true` nếu lấy được, `false` nếu hết thời hạn |
-| `lockInterruptibly()` | `void` | Chờ lấy khóa nhưng cho phép bị ngắt bằng `InterruptedException` |
-| `newCondition()` | `Condition` | **Không được hỗ trợ**; ném `UnsupportedOperationException` |
+| `lock()` | `void` | Waits then acquires the corresponding read/write mode |
+| `unlock()` | `void` | Releases one hold of the corresponding read/write mode; **takes no stamp** |
+| `tryLock()` | `boolean` | Non-blocking attempt; `true` if acquired, `false` otherwise |
+| `tryLock(time,unit)` | `boolean` | Timed attempt; `true` if acquired, `false` if deadline expires |
+| `lockInterruptibly()` | `void` | Waits to acquire the lock while allowing interruption via `InterruptedException` |
+| `newCondition()` | `Condition` | **Unsupported**; throws `UnsupportedOperationException` |
 
-So sánh direct API:
+Comparison with direct API:
 
 ```text
-StampedLock raw:
+Raw StampedLock:
   long stamp = stamped.readLock();
   stamped.unlockRead(stamp);
 
-View Lock:
+Lock view:
   Lock read = stamped.asReadLock();
   read.lock();
   read.unlock();
 ```
 
-Khác biệt quan trọng:
+Key differences:
 
-- Với **raw StampedLock**, `readLock()` trả `long stamp`; `tryReadLock()` trả **0L nếu thất bại**.
-- Với **view Lock**, `lock()` không trả stamp; `tryLock()` trả **boolean**, không phải long.
-- Với **raw StampedLock**, caller quản lý token; với **view**, caller phải giữ đúng cặp `lock()/unlock()` và mode nhưng **không thấy stamp**.
-- **Không có phương thức `validate(stamp)` trên `Lock`**, vì optimistic read không thuộc contract của Lock/ReadWriteLock.
+- With **raw `StampedLock`**, `readLock()` returns `long stamp`; `tryReadLock()` returns **0L on failure**.
+- With a **Lock view**, `lock()` returns no stamp; `tryLock()` returns **boolean**, not `long`.
+- With **raw `StampedLock`**, the caller manages tokens; with a **view**, the caller must pair `lock()/unlock()` and mode properly but **never sees a stamp**.
+- **There is no `validate(stamp)` method on `Lock`**, because optimistic reads are not part of the `Lock`/`ReadWriteLock` contract.
 
-Không trộn hai kiểu return trong một ví dụ:
+Do not mix the two return types in an example:
 
 ```java
-// Sai kiểu: tryLock trên Lock trả boolean, không trả stamp.
+// Type error: tryLock on Lock returns boolean, not a stamp.
 Lock view = new StampedLock().asReadLock();
-// long stamp = view.tryLock();  // Lỗi biên dịch.
+// long stamp = view.tryLock();  // Compile error.
 ```
 
-## 5. Mẫu đúng: Lock view cho một read-only operation
+## 5. Correct pattern: `Lock` view for a read-only operation
 
-Trong một class giữ state:
+Inside a class holding state:
 
 ```java
 private final StampedLock stamped = new StampedLock();
@@ -206,29 +206,29 @@ Snapshot snapshot() {
 }
 ```
 
-Đây là **đoạn trong class**, giả định `record Snapshot(int left, int right) {}` được khai báo. Chương trình hoàn chỉnh ở mục 16 có mọi khai báo cần thiết.
+This is a **snippet inside a class**, assuming `record Snapshot(int left, int right) {}` is declared. The complete program in Section 16 contains all necessary declarations.
 
-Cấu trúc:
+Structure:
 
-1. Lấy reference `Lock read` từ view, không phải tạo `new StampedLock`.
-2. Gọi `read.lock()` **trước `try`**; khi trả về bình thường nghĩa là đã lấy khóa.
-3. Đọc toàn bộ state cần đảm bảo nhất quán **bên trong try**.
-4. `finally` gọi `read.unlock()` đúng một lần.
-5. Trả một snapshot immutable thay vì phơi reference mutable đang được bảo vệ.
+1. Obtain the `Lock read` reference from the view rather than creating a `new StampedLock`.
+2. Call `read.lock()` **before `try`**; returning normally means the lock was acquired.
+3. Read all state requiring consistency **inside `try`**.
+4. `finally` calls `read.unlock()` exactly once.
+5. Return an immutable snapshot rather than exposing a protected mutable reference.
 
-### 5.1. Vì sao finally vẫn bắt buộc dù không có stamp?
+### 5.1. Why is `finally` still mandatory even without a stamp?
 
-Không quản lý `long stamp` **không làm khóa tự giải phóng**. Đoạn code:
+Not managing a `long stamp` **does not make the lock release itself**. Code like:
 
 ```java
 read.lock();
 return new Snapshot(left, right);
-// read.unlock() không được thực hiện.
+// read.unlock() never executes.
 ```
 
-là anti-pattern: nó giữ read lock vô hạn nếu không có cơ chế giải phóng khác, làm write lock có thể chờ mãi.
+is an anti-pattern: it holds the read lock indefinitely unless released elsewhere, potentially causing write locks to wait forever.
 
-`finally` chạy ngay cả khi có `return` trong `try` hoặc khi body ném exception. Mẫu khóa đúng của interface vẫn giống nguyên tắc Lock truyền thống:
+`finally` runs even on `return` inside `try` or when the body throws an exception. The proper locking template for the interface remains the traditional `Lock` pattern:
 
 ```java
 lock.lock();
@@ -239,13 +239,13 @@ try {
 }
 ```
 
-`protectedWork()` là hàm minh họa và đoạn này cần một `Lock lock` đã được cấp trong ngữ cảnh. **Không** gọi `unlock()` ở bên ngoài `finally` như một cleanup best-effort dễ bị bỏ qua.
+`protectedWork()` is an illustrative method and this snippet needs a `Lock lock` available in scope. **Never** place `unlock()` outside `finally` as best-effort cleanup that can easily be skipped.
 
-### 5.2. Đừng viết trong read critical section
+### 5.2. Do not write inside a read critical section
 
-Read lock cho phép các reader đồng thời. Nếu bạn đặt `left++` trong read section, hai reader có thể cùng sửa field và phá invariant. Nếu method thay đổi state chia sẻ, dùng write view hoặc cơ chế nguyên tử phù hợp.
+Read locks permit concurrent readers. If you put `left++` inside a read section, two readers can mutate the field together and break invariants. When a method modifies shared state, use the write view or an appropriate atomic mechanism.
 
-## 6. Mẫu đúng: Lock view cho một write operation
+## 6. Correct pattern: `Lock` view for a write operation
 
 ```java
 void addBoth(int delta) {
@@ -260,39 +260,39 @@ void addBoth(int delta) {
 }
 ```
 
-Khi tất cả methods đều dùng cùng StampedLock:
+When all methods use the same `StampedLock`:
 
-- Writer cập nhật hai field trong một exclusive critical section.
-- Reader lấy read view không thấy writer đang sửa dở.
-- Hai writers không thể đồng thời giữ exclusive mode.
-- `finally` vẫn giải phóng khóa nếu body ném exception.
+- Writers update both fields inside an exclusive critical section.
+- Readers acquiring the read view never see a writer halfway through updating.
+- Two writers cannot simultaneously hold exclusive mode.
+- `finally` still releases the lock if the body throws an exception.
 
-### 6.1. Finally không phải transaction/rollback
+### 6.1. `finally` is not transaction/rollback
 
-Giả sử:
+Suppose:
 
 ```java
 write.lock();
 try {
     left += 1;
-    riskyOperation(); // Có thể ném exception.
+    riskyOperation(); // May throw an exception.
     right += 1;
 } finally {
     write.unlock();
 }
 ```
 
-Đây là anti-pattern nếu yêu cầu `left == right` và `riskyOperation` có thể throw ở giữa. `finally` **chỉ đảm bảo unlock**, không khôi phục `left` đã bị tăng.
+This is an anti-pattern if `left == right` is required and `riskyOperation` can throw mid-way. `finally` **only ensures unlocking**, without restoring the already-incremented `left`.
 
-Hãy thiết kế **validation trước mutate**, hoặc chuẩn bị một immutable state mới rồi commit dưới write lock; nếu cần transaction đa tài nguyên, dùng protocol riêng. Đúng vòng đời khóa là **điều kiện cần**, không đủ cho mọi invariant dữ liệu.
+Design **validation before mutation**, or prepare a new immutable state and commit under the write lock; for multi-resource transactions, use an explicit protocol. Proper lock lifecycle is a **necessary condition**, not sufficient on its own for every data invariant.
 
-### 6.2. Đóng gói quyền truy cập
+### 6.2. Encapsulate access rights
 
-Không trao reference tới các mutable fields cho code ngoài rồi chỉ khóa bên trong các method khác. Các đường truy cập có thể bỏ qua view sẽ phá bảo đảm đồng bộ. Giữ state `private`, expose methods như `snapshot()`/`addBoth()` và có quy ước rõ về dữ liệu trả về.
+Never hand out references to mutable fields to external code while only locking inside other methods. Access paths that can bypass the view break synchronization guarantees. Keep state `private`, expose methods like `snapshot()`/`addBoth()`, and maintain clear conventions on returned data.
 
-## 7. Hai cách lấy view khác nhau nhưng cùng một khóa
+## 7. Two different ways to obtain views, yet one single lock
 
-`asReadLock()`/`asWriteLock()` và `asReadWriteLock()` tạo các cách nhìn vào **cùng StampedLock**.
+`asReadLock()`/`asWriteLock()` and `asReadWriteLock()` produce views over **the same `StampedLock`**.
 
 ```java
 StampedLock stamped = new StampedLock();
@@ -304,35 +304,35 @@ Lock directRead = stamped.asReadLock();
 Lock directWrite = stamped.asWriteLock();
 ```
 
-Nếu `pairRead.lock()` đang giữ read mode, thì:
+If `pairRead.lock()` holds read mode, then:
 
 ```java
 pairRead.lock();
 try {
     boolean canWrite = directWrite.tryLock();
-    // false: write mode bị read mode đang giữ cản.
+    // false: write mode is blocked by the currently held read mode.
 } finally {
     pairRead.unlock();
 }
 ```
 
-Nếu `pairWrite.lock()` đang giữ write mode, thì:
+If `pairWrite.lock()` holds write mode, then:
 
 ```java
 pairWrite.lock();
 try {
     boolean canRead = directRead.tryLock();
-    // false: read mode không thể được cấp khi write mode còn giữ.
+    // false: read mode cannot be granted while write mode is held.
 } finally {
     pairWrite.unlock();
 }
 ```
 
-Hai snippet này **đã là những phép thử deterministic trong cùng luồng**; vì `StampedLock` non-reentrant, không có quyền "cùng thread thì được vào lại" như một số implementation khác.
+Both snippets **are deterministic single-thread probes**; because `StampedLock` is non-reentrant, there is no "same thread may re-enter" allowance as in some other implementations.
 
-### 7.1. Khóa raw vẫn nhìn cùng state
+### 7.1. Raw lock still sees the exact same state
 
-Trong lúc read view giữ khóa:
+While the read view holds the lock:
 
 ```java
 Lock read = stamped.asReadLock();
@@ -345,17 +345,17 @@ try {
 }
 ```
 
-Điều đó chứng minh view chỉ là adapter. Nhưng không nên lấy bằng view rồi cố giải phóng bằng raw `unlockRead(stamp)` vì bạn **không có stamp của lần acquisition qua view**. Đối với code dùng view, giữ đúng cặp Lock `lock()/unlock()`.
+This proves views are just adapters. Still, never acquire via a view and attempt to release via raw `unlockRead(stamp)` because you **do not possess a stamp from the view acquisition**. For code using views, stick consistently to the `Lock` `lock()/unlock()` pair.
 
-### 7.2. Cùng StampedLock, không phải các vùng bảo vệ độc lập
+### 7.2. Same `StampedLock`, not independent protection zones
 
-Nếu một method dùng `asReadLock` để đọc field A và method khác dùng `asWriteLock` để sửa field B, chúng vẫn đồng bộ trên cùng lock. Để được bảo vệ đúng, mọi field dùng chung phải được khai báo rõ ràng về cùng protocol; nếu nhiều tập state thực sự độc lập và contention cao, có thể chọn những lock riêng có biên bảo vệ rõ.
+If one method uses `asReadLock` to read field A and another uses `asWriteLock` to modify field B, they still synchronize on the same lock. To protect correctly, all shared fields must be clearly documented under the same protocol; if distinct state sets are truly independent under high contention, separate locks with clear protection boundaries can be chosen.
 
-## 8. Non-reentrant: rủi ro nghiêm trọng nhất khi đổi implementation
+## 8. Non-reentrant: the most serious risk when swapping implementations
 
-`StampedLock` **không reentrant**. Một thread đang giữ write view **không có quyền ưu tiên đặc biệt** để lấy write view lần nữa. Điều này khác rõ với `ReentrantReadWriteLock`.
+`StampedLock` is **not reentrant**. A thread holding the write view **has no special privilege** to acquire the write view a second time. This differs sharply from `ReentrantReadWriteLock`.
 
-Ví dụ:
+Example:
 
 ```java
 Lock write = stamped.asReadWriteLock().writeLock();
@@ -363,37 +363,37 @@ Lock write = stamped.asReadWriteLock().writeLock();
 write.lock();
 try {
     boolean acquiredAgain = write.tryLock();
-    // false trong trạng thái hiện tại, không có reentrant hold count.
+    // false in current state; no reentrant hold count.
 } finally {
     write.unlock();
 }
 ```
 
-Đoạn test dùng `tryLock()` **không chờ**, tránh tự deadlock. Nếu thay `tryLock()` thành `lock()` khi đã giữ write lock, thread có thể tự block vô hạn.
+The test snippet uses non-blocking `tryLock()` to avoid self-deadlock. Replacing `tryLock()` with `lock()` while holding the write lock can cause the thread to block on itself forever.
 
-### 8.1. Nested method làm tự kẹt
+### 8.1. Nested methods cause self-blocking
 
-Tình huống thường gặp:
+Common scenario:
 
 ```java
 void outerUpdate() {
     Lock write = view.writeLock();
     write.lock();
     try {
-        innerUpdate(); // innerUpdate cũng write.lock()!
+        innerUpdate(); // innerUpdate also calls write.lock()!
     } finally {
         write.unlock();
     }
 }
 ```
 
-Nếu `innerUpdate` cố lấy cùng write view, caller đang giữ exclusive lock lại đợi một acquisition mới mà StampedLock không reentrant. Chương trình có thể deadlock mà không có thread nào khác.
+If `innerUpdate` tries to acquire the same write view, the caller holding the exclusive lock waits for a new acquisition that non-reentrant `StampedLock` will not grant. The program can deadlock with no other thread involved.
 
-**Cách sửa:** tách method công khai có acquisition và method nội bộ **không tự lấy lại khóa**, ví dụ `updateUnderWriteLock`. Caller chỉ gọi method nội bộ khi đã nắm write lock.
+**Fix:** split into public acquiring methods and internal **non-locking** helpers, such as `updateUnderWriteLock`. Callers invoke internal helpers only when already holding the write lock.
 
-### 8.2. Read lock dưới write lock cũng không an toàn
+### 8.2. Acquiring a read lock under a write lock is also unsafe
 
-Trong `ReentrantReadWriteLock`, writer có thể lấy read lock theo một số quy tắc downgrading. **Đừng đưa kỳ vọng đó sang StampedLock view**.
+In `ReentrantReadWriteLock`, a writer can acquire a read lock under certain downgrading rules. **Never carry that expectation over to `StampedLock` views**.
 
 ```java
 Lock write = view.writeLock();
@@ -402,17 +402,17 @@ Lock read = view.readLock();
 write.lock();
 try {
     boolean acquiredRead = read.tryLock();
-    // false khi write view còn giữ.
+    // false while the write view is still held.
 } finally {
     write.unlock();
 }
 ```
 
-Không gọi `read.lock()` trong đoạn này vì có thể chờ chính write lock do thread hiện tại nắm giữ.
+Never call `read.lock()` here, as it may wait on the write lock held by the current thread itself.
 
-### 8.3. Read → write upgrade không được tự động hỗ trợ
+### 8.3. Read → write upgrade is not automatically supported
 
-Nếu đang giữ read view rồi gọi write view:
+If holding the read view and calling the write view:
 
 ```java
 Lock read = view.readLock();
@@ -421,34 +421,34 @@ Lock write = view.writeLock();
 read.lock();
 try {
     boolean upgraded = write.tryLock();
-    // false khi read lock vẫn được giữ.
+    // false while the read lock is still held.
 } finally {
     read.unlock();
 }
 ```
 
-`tryLock` ở đây không phải phép **nâng cấp mode**; nó là thử lấy write lock mới. Nếu dùng `write.lock()` dạng chờ, có thể tự chặn lâu. Qua interface `ReadWriteLock`, **không có API để lấy lại stamp nhằm gọi `tryConvertToWriteLock`**.
+`tryLock` here is not a **mode upgrade**; it is an attempt to acquire a new write lock. Using blocking `write.lock()` risks blocking for a long time (or forever). Through the `ReadWriteLock` interface, **there is no API to retrieve a stamp to call `tryConvertToWriteLock`**.
 
-Nếu yêu cầu nghiệp vụ cần upgrade, hãy thiết kế lại protocol:
+If business logic requires an upgrade, redesign the protocol:
 
-1. Release read view.
-2. Acquire write view.
-3. **Kiểm tra lại điều kiện nghiệp vụ** sau khi đã có write lock, vì state có thể thay đổi trong khoảng giữa.
-4. Hoặc dùng raw stamped API và conversion trong **một flow riêng** được thiết kế nhất quán, không mix token với view.
+1. Release the read view.
+2. Acquire the write view.
+3. **Re-check the business condition** after acquiring the write lock, as state may have changed in between.
+4. Or use the raw stamped API with conversion in a **separate consistently designed flow**, without mixing tokens and views.
 
-### 8.4. Non-reentrant không đồng nghĩa mọi lần đọc lồng đều lập tức block
+### 8.4. Non-reentrant does not mean every nested read immediately blocks
 
-Không nên đơn giản hóa thành “cùng thread có hai read lock luôn thất bại”: read mode cho phép nhiều readers, và behavior có thể còn phụ thuộc trạng thái writer đang chờ. Điều cần nhớ là **không có bảo đảm reentrant**, không dựa vào nested acquisitions để xây flow. Giữ critical section ngắn, không gọi method bất kỳ có khả năng re-acquire cùng StampedLock.
+Do not oversimplify to "two read locks on the same thread always fail": read mode permits multiple readers, and behavior can also depend on waiting writers. What matters is **there is no reentrancy guarantee**, so never build flows relying on nested acquisitions. Keep critical sections short and never invoke arbitrary methods capable of re-acquiring the same `StampedLock`.
 
-## 9. Condition không được hỗ trợ
+## 9. `Condition` is not supported
 
-`Lock.newCondition()` có trong interface, nhưng **cả read view và write view** của StampedLock đều không hỗ trợ một `Condition`. Khi gọi, nó ném:
+`Lock.newCondition()` exists on the interface, yet **neither the read view nor the write view** of `StampedLock` supports a `Condition`. Calling it throws:
 
 ```java
 UnsupportedOperationException
 ```
 
-Ví dụ có thể tự chạy trong method:
+Self-contained snippet inside a method:
 
 ```java
 ReadWriteLock rw = new StampedLock().asReadWriteLock();
@@ -460,31 +460,31 @@ try {
 }
 ```
 
-Trong `ReentrantReadWriteLock`, **write lock** có thể hỗ trợ Condition, còn read lock không. Đây là một khác biệt khả năng rất quan trọng khi migrate code. Một thư viện chỉ thấy `ReadWriteLock` có thể tưởng write `newCondition()` được hỗ trợ do trước đó dùng `ReentrantReadWriteLock`; thay bằng StampedLock view sẽ lỗi runtime nếu nó gọi API này.
+In `ReentrantReadWriteLock`, **the write lock** supports `Condition`, whereas the read lock does not. This is a critical capability difference when migrating code. A library accepting only `ReadWriteLock` may assume write `newCondition()` is supported because it previously used `ReentrantReadWriteLock`; substituting a `StampedLock` view will fail at runtime if it calls this API.
 
-### 9.1. Dùng gì thay Condition?
+### 9.1. What to use instead of `Condition`?
 
-- Nếu cần hàng đợi chờ dữ liệu, cân nhắc `BlockingQueue`.
-- Nếu cần một cờ/phase hoàn tất, cân nhắc `CountDownLatch`, `Phaser` hoặc `CompletableFuture` tùy workflow.
-- Nếu cần condition gắn sát với một reentrant lock, cân nhắc `ReentrantLock` hoặc `ReentrantReadWriteLock.WriteLock` nếu đáp ứng yêu cầu.
-- Nếu chỉ cần read/write state với scope ngắn, có thể không cần Condition.
+- If a waiting data queue is needed, consider `BlockingQueue`.
+- If a completion flag/phase is needed, consider `CountDownLatch`, `Phaser`, or `CompletableFuture` depending on the workflow.
+- If a condition tightly bound to a reentrant lock is needed, consider `ReentrantLock` or `ReentrantReadWriteLock.WriteLock` if suitable.
+- If only short-scoped state reads/writes are needed, `Condition` may be unnecessary.
 
-Không dùng `Object.wait()`/`notify()` trực tiếp với StampedLock view như thể nó là monitor của `synchronized`. `Lock` và `Condition` có hợp đồng riêng, và không thể “tạo Condition bằng cast” từ adapter không hỗ trợ.
+Never use `Object.wait()`/`notify()` directly on a `StampedLock` view as if it were a `synchronized` monitor. `Lock` and `Condition` have their own contracts, and you cannot "cast a `Condition` into existence" from an unsupported adapter.
 
-### 9.2. Kiểm tra khả năng theo implementation, không theo tên interface
+### 9.2. Check capabilities by implementation, not by interface name
 
-Java cho phép một `Lock` implementation không hỗ trợ `newCondition`; phương thức đó được phép ném `UnsupportedOperationException`. Vì vậy khi thư viện nhận một Lock/ReadWriteLock từ ngoài, phải xác định **yêu cầu về khả năng**: chỉ cần lock/unlock, cần timeout, cần interruption, hay cần Condition?
+Java permits a `Lock` implementation not to support `newCondition`; that method is allowed to throw `UnsupportedOperationException`. Therefore, when a library accepts an external `Lock`/`ReadWriteLock`, determine **the capability requirements**: only `lock`/`unlock`, timeouts, interruption, or `Condition`?
 
-Một interface chung giúp liên thông cú pháp, không bảo đảm mọi optional behavior giống nhau.
+A shared interface enables syntactic interoperability, not identical optional behaviors.
 
-## 10. tryLock: kiểu boolean và đường đi thất bại phải rõ
+## 10. `tryLock`: boolean type and explicit failure paths
 
-`Lock.tryLock()` trả:
+`Lock.tryLock()` returns:
 
-- `true`: acquisition thành công; **caller có trách nhiệm unlock**.
-- `false`: không lấy được khóa ngay; **không được unlock**.
+- `true`: acquisition succeeded; **the caller is responsible for calling `unlock`**.
+- `false`: lock could not be acquired immediately; **must not unlock**.
 
-Mẫu đúng:
+Correct pattern:
 
 ```java
 Lock read = view.readLock();
@@ -499,59 +499,59 @@ try {
 }
 ```
 
-Đây là đoạn trong một method trả `Optional<Snapshot>`, có fields và record cần thiết. `return` khi không lấy được khóa nằm **ngoài** `try/finally`. Với view, không có khái niệm **stamp=0L** trong caller; biến điều khiển là boolean.
+This snippet sits inside a method returning `Optional<Snapshot>`, with required fields and record. The `return` on failure is **outside** `try/finally`. With views, there is no **`stamp=0L` concept** exposed to the caller; the control variable is `boolean`.
 
-Sai:
+Wrong:
 
 ```java
 Lock read = view.readLock();
 boolean acquired = read.tryLock();
 try {
-    return inspectState(); // Có thể đọc khi chưa có khóa.
+    return inspectState(); // May read without holding a lock.
 } finally {
-    read.unlock();         // Có thể unlock dù acquired=false.
+    read.unlock();         // May unlock even when acquired=false.
 }
 ```
 
-Đây là **anti-pattern**. Nếu `tryLock` thất bại, code vẫn truy cập protected state và gọi `unlock` không tương ứng. Đừng bỏ qua boolean return.
+This is an **anti-pattern**. If `tryLock` fails, the code still accesses protected state and calls an unmatched `unlock`. Never ignore the boolean return.
 
-### 10.1. Không dùng tryLock làm cơ chế fairness
+### 10.1. Do not treat `tryLock` as a fairness mechanism
 
-`StampedLock` không cam kết reader/writer FIFO; các try-method best effort. Một lần `tryLock` trả false không chứng minh hệ thống bị deadlock, cũng không xác nhận số threads đang chờ. Nó chỉ nói lần acquisition hiện tại không thành công theo điều kiện/implementation.
+`StampedLock` promises no reader/writer FIFO; `try` methods are best effort. A `tryLock` returning `false` does not prove the system is deadlocked, nor does it confirm how many threads are waiting. It only states the current acquisition attempt failed under current conditions/implementation.
 
-Nếu không lấy được khóa, bạn cần định nghĩa policy rõ: trả “busy”, retry có giới hạn, dùng timed tryLock, ghi metrics hoặc chuyển sang luồng xử lý khác. Không spin vô hạn với `while(!tryLock()) {}` vì gây hao CPU và có thể làm tình trạng contention tệ hơn.
+If acquisition fails, define an explicit policy: return "busy", bounded retry, timed `tryLock`, record metrics, or take another path. Never spin infinitely with `while(!tryLock()) {}`, which wastes CPU and can worsen contention.
 
-### 10.2. Khi thử lấy khóa, tránh phát sinh hai lần unlock
+### 10.2. Avoid unlocking twice when trying to acquire
 
-Sai:
+Wrong:
 
 ```java
 if (write.tryLock()) {
     try {
         mutate();
-        write.unlock(); // Sai: đã unlock trong thân.
+        write.unlock(); // Wrong: already unlocked in body.
     } finally {
-        write.unlock(); // Unlock lần hai.
+        write.unlock(); // Second unlock.
     }
 }
 ```
 
-Mẫu đúng là **chỉ một lần unlock trong finally**, ngay cả khi body có nhiều nhánh return/catch.
+The correct pattern is **unlocking exactly once inside `finally`**, even when the body has multiple return/catch branches.
 
-## 11. tryLock(timeout, unit) và interruption
+## 11. `tryLock(timeout, unit)` and interruption
 
-Dạng timed API của `Lock`:
+Timed API form on `Lock`:
 
 ```java
 boolean acquired = read.tryLock(200, TimeUnit.MILLISECONDS);
 ```
 
-- Có thể **chờ tối đa** thời hạn theo API.
-- Trả `true` nếu lấy được, `false` nếu không lấy được trước thời hạn.
-- Có thể ném `InterruptedException` khi thread bị interrupt trong lúc chờ (và tùy trạng thái khi gọi).
-- Chỉ được làm protected work và `unlock()` nếu `acquired==true`.
+- Can **wait up to** the deadline per API.
+- Returns `true` if acquired, `false` if not acquired before the deadline.
+- Can throw `InterruptedException` if the thread is interrupted while waiting (and depending on state at call time).
+- Protected work and `unlock()` are allowed only if `acquired == true`.
 
-Mẫu:
+Pattern:
 
 ```java
 boolean acquired = write.tryLock(200, TimeUnit.MILLISECONDS);
@@ -566,23 +566,23 @@ try {
 }
 ```
 
-Snippet này ở trong method `throws InterruptedException` và có `write`/`updateState` đã khai báo.
+This snippet sits inside a method declaring `throws InterruptedException` with `write` and `updateState` already defined.
 
-### 11.1. Nếu bị interrupt trước acquisition
+### 11.1. If interrupted before acquisition
 
-Nếu `tryLock(time,unit)` hoặc `lockInterruptibly()` ném `InterruptedException` **trước khi lấy khóa**, caller **không được unlock** như thể đã có acquisition. Thông thường nên propagate interrupt lên tầng điều phối. Nếu bắt và không rethrow, thường cần `Thread.currentThread().interrupt()` theo policy ứng dụng.
+If `tryLock(time,unit)` or `lockInterruptibly()` throws `InterruptedException` **before acquiring the lock**, the caller **must not unlock** as if acquisition occurred. Normally, propagate the interrupt up to the coordinating layer. If caught without rethrowing, typically call `Thread.currentThread().interrupt()` per application policy.
 
-Đừng catch `InterruptedException` rồi tự tạo trạng thái “khóa đã lấy thành công”. Đây là lỗi quyền truy cập rất khó truy vết.
+Never catch `InterruptedException` and fabricate a "lock acquired successfully" state. That causes subtle access-protection bugs that are very hard to trace.
 
-### 11.2. Timed acquisition không phải timeout cho cả critical section
+### 11.2. Timed acquisition is not a timeout on the whole critical section
 
-Một thread có thể lấy được khóa trong 50 ms nhưng giữ khóa thêm 10 giây để chạy logic. `tryLock(200ms)` chỉ giới hạn **thời gian chờ acquisition**, không tự dừng code sau khi khóa đã được cấp.
+A thread can acquire the lock in 50 ms yet hold it for 10 seconds executing logic. `tryLock(200ms)` limits only **acquisition wait time**, without automatically stopping code once the lock is granted.
 
-Nếu operation có deadline tổng, phải tự thiết kế thời gian xử lý, tránh gọi IO/network blocking chậm khi giữ write view.
+If an operation has an overall deadline, budget processing duration explicitly and avoid slow blocking I/O/network calls while holding the write view.
 
-## 12. lockInterruptibly: cho phép hủy việc chờ
+## 12. `lockInterruptibly`: allowing cancellation of waiting
 
-`Lock.lockInterruptibly()` cố lấy khóa và phản ứng với interrupt:
+`Lock.lockInterruptibly()` attempts to acquire the lock while responding to interrupts:
 
 ```java
 Lock read = view.readLock();
@@ -595,145 +595,145 @@ try {
 }
 ```
 
-Đây là snippet trong một method `throws InterruptedException`, và `readProtectedData` được định nghĩa trong class.
+This is a snippet inside a method declaring `throws InterruptedException`, with `readProtectedData` defined in the class.
 
-Điểm quan trọng:
+Key points:
 
-- Nếu acquisition thành công, body được chạy và finally unlock.
-- Nếu bị interrupt **trong lúc chờ**, method có thể ném InterruptedException; vì nó nằm trước try, không unlock khi chưa có khóa.
-- Nếu thread bị interrupt **sau khi đã có khóa**, việc giải phóng vẫn là trách nhiệm của finally; Java không tự đóng Lock view khi thread bị interrupt.
+- If acquisition succeeds, the body runs and `finally` unlocks.
+- If interrupted **while waiting**, the method can throw `InterruptedException`; because it is outside `try`, it does not unlock an unacquired lock.
+- If the thread is interrupted **after acquiring the lock**, releasing remains `finally`'s responsibility; Java does not auto-close a `Lock` view when a thread is interrupted.
 
-### 12.1. Test không cần sleep
+### 12.1. Testing without `sleep`
 
-Để kiểm tra interrupt một reader đang chờ:
+To test interrupting a waiting reader:
 
-1. Thread chính lấy write view trước.
-2. Spawn thread phụ, thread này gọi `read.lockInterruptibly()`.
-3. Dùng `CountDownLatch` để biết thread phụ đã bắt đầu thử.
-4. Interrupt thread phụ trước khi thread chính thả write.
-5. `join` thread phụ có timeout.
-6. Assert thread phụ bị interrupt và **chưa acquire read lock**.
-7. Thread chính unlock write trong finally.
+1. `main` thread acquires the write view first.
+2. Spawn a secondary thread that calls `read.lockInterruptibly()`.
+3. Use `CountDownLatch` to know the secondary thread has started its attempt.
+4. Interrupt the secondary thread before `main` releases write.
+5. `join` the secondary thread with a timeout.
+6. Assert the secondary thread was interrupted and **never acquired the read lock**.
+7. `main` unlocks write in `finally`.
 
-Chương trình đầy đủ ở mục 16 thực hiện đúng test này. Không dùng `Thread.sleep(100)` để suy đoán reader có đang chờ hay chưa; nó dễ flaky trên CI.
+The complete program in Section 16 implements this exact test. Never use `Thread.sleep(100)` to guess whether the reader is waiting; that easily flakes on CI.
 
-### 12.2. Khác với lock() không interruptible
+### 12.2. Difference from non-interruptible `lock()`
 
-`Lock.lock()` không có cùng hợp đồng phản ứng với interrupt như `lockInterruptibly()`. Nếu workflow đòi dễ hủy, dùng đúng phương thức interruptible hoặc timed. Cẩn thận: interrupt của Java là tín hiệu hợp tác, không có nghĩa một task IO bên ngoài đã được hủy hoàn toàn.
+`Lock.lock()` does not share `lockInterruptibly()`'s interrupt-response contract. When workflows need clean cancellation, use the interruptible or timed methods. Be aware: Java interruption is a cooperative signal and does not guarantee external I/O operations abort instantly.
 
-## 13. Không có notion of ownership theo thread
+## 13. No per-thread notion of ownership
 
-Javadoc `StampedLock` nêu rõ **không theo dõi owner thread** theo cách nhiều implementation khóa thông thường thực hiện: khóa lấy trong một thread **có thể được giải phóng hoặc convert từ thread khác**, miễn protocol/stamp hợp lệ. Đặc tính này vẫn cần được tính đến khi dùng view.
+`StampedLock` Javadoc states it **does not track an owner thread** the way many standard lock implementations do: a lock acquired in one thread **can be released or converted from another thread**, provided the protocol/stamp is valid. This property must still be kept in mind when using views.
 
-Nói khác đi, `ReadWriteLock` view **không đột nhiên trở thành ReentrantReadWriteLock có per-thread hold count**. Không suy luận:
+Put differently, the `ReadWriteLock` view **does not suddenly become a `ReentrantReadWriteLock` with per-thread hold counts**. Never assume:
 
-- “Java interface `Lock` bảo đảm chỉ thread đã lock mới được unlock.”
-- “Thread hiện tại đã giữ write view thì gọi write view lock lần nữa chắc chắn thành công.”
-- “Nếu thread hiện tại chưa từng lấy read view, `unlock()` chắc chắn được kiểm tra theo owner thread như ReentrantLock.”
+- "Java's `Lock` interface guarantees only the locking thread can unlock."
+- "The current thread already holds the write view, so locking the write view again will definitely succeed."
+- "If the current thread never acquired the read view, `unlock()` will definitely fail an owner-thread check like `ReentrantLock`."
 
-**Khuyến nghị production:** Dù StampedLock có thể hỗ trợ chuyển quyền giữa threads, hãy giữ **một acquisition và release trong cùng lexical scope và cùng luồng** khi không có yêu cầu đặc biệt. Điều này dễ review, test, debug và tránh vô tình giải phóng quyền truy cập của người khác.
+**Production recommendation:** even though `StampedLock` supports cross-thread release, keep **acquisition and release within the same lexical scope and the same thread** unless a special requirement dictates otherwise. This makes code easy to review, test, and debug, and prevents accidentally releasing another caller's access.
 
-### 13.1. Không dùng lack of ownership để “cứu” một lỗi lifecycle
+### 13.1. Do not use lack of ownership to "rescue" a lifecycle bug
 
-Không nên viết một thread watchdog gọi `view.writeLock().unlock()` khi thấy hệ thống chậm để cố giải phóng khóa của một tác vụ khác. Nó không biết tác vụ sở hữu đã cập nhật state xong chưa và có thể phá bất biến.
+Never write a watchdog thread calling `view.writeLock().unlock()` when the system looks slow to forcibly release another task's lock. It does not know whether the owning task finished updating state and can corrupt invariants.
 
-Nếu một task có thể treo lâu, thiết kế cancellable operation và critical section ngắn ngay từ đầu; không dùng “unlock từ thread khác” như một cơ chế timeout tổng quát.
+If a task might hang long, design cancellable operations and short critical sections from the start; never use "unlocking from another thread" as a generic timeout mechanism.
 
-### 13.2. Không trả Lock view cho code bên ngoài thiếu kiểm soát
+### 13.2. Do not expose `Lock` views to uncontrolled external code
 
-Nếu class domain trả `ReadWriteLock` để plugin ngoài tự gọi lock/unlock, nó mở rộng quyền thao tác đồng bộ ra ngoài component. Một caller có lỗi có thể giữ khóa lâu, unlock sai hoặc phá protocol.
+If a domain class returns `ReadWriteLock` for external plugins to call `lock`/`unlock` themselves, it extends synchronization control outside the component. A buggy caller can hold the lock too long, unlock wrongly, or violate the protocol.
 
-Ưu tiên API đóng gói `snapshot()`, `update(...)`, `withReadLock(...)`/`withWriteLock(...)` với giới hạn quyền và scope rõ nếu thực sự cần callback. Với callback từ bên ngoài, vẫn cân nhắc rủi ro reentrancy và exception.
+Prefer encapsulated behavioral APIs like `snapshot()`, `update(...)`, or `withReadLock(...)`/`withWriteLock(...)` with strict scope limits if callbacks are truly needed. For external callbacks, still consider reentrancy and exception risks.
 
-## 14. Khác biệt quan trọng so với ReentrantReadWriteLock
+## 14. Key differences from `ReentrantReadWriteLock`
 
-`ReentrantReadWriteLock` và StampedLock view đều cung cấp kiểu `ReadWriteLock`, nhưng hành vi khác ở nhiều điểm:
+`ReentrantReadWriteLock` and `StampedLock` views both implement `ReadWriteLock`, yet their behavior differs in several respects:
 
-| Thuộc tính | `new ReentrantReadWriteLock()` | `new StampedLock().asReadWriteLock()` |
+| Property | `new ReentrantReadWriteLock()` | `new StampedLock().asReadWriteLock()` |
 | --- | --- | --- |
-| Kiểu dùng ngoài | `ReadWriteLock` | `ReadWriteLock` |
-| Nhiều reader đồng thời | Có | Có |
-| Một writer độc quyền | Có | Có |
-| Reentrant write | **Có** | **Không** |
-| Reentrant read | Có theo quy tắc implementation | **Không bảo đảm reentrancy** |
-| Writer đang giữ write rồi acquire read | Có thể cho phép downgrading theo quy tắc | **Không** theo kiểu reentrant |
-| Condition trên write lock | **Có** | **Không** |
-| Condition trên read lock | Không | Không |
-| Fairness tùy chọn | Có constructor fairness | Không có fairness guarantee tương đương |
-| Track ownership theo thread | Có | Không theo StampedLock |
-| Có direct optimistic read API | Không | StampedLock gốc có, nhưng **view không phơi ra** |
-| Có raw stamp để convert | Không | StampedLock gốc có, nhưng **view không trả stamp** |
-| Timeouts/interruptible Lock methods | Có | Có |
+| External type | `ReadWriteLock` | `ReadWriteLock` |
+| Multiple concurrent readers | Yes | Yes |
+| Single exclusive writer | Yes | Yes |
+| Reentrant write | **Yes** | **No** |
+| Reentrant read | Yes per implementation rules | **No reentrancy guarantee** |
+| Writer holding write then acquiring read | Can allow downgrading per rules | **No** reentrant-style acquisition |
+| `Condition` on write lock | **Yes** | **No** |
+| `Condition` on read lock | No | No |
+| Optional fairness | Fairness constructor available | No equivalent fairness guarantee |
+| Per-thread ownership tracking | Yes | No per `StampedLock` |
+| Direct optimistic read API | No | Native `StampedLock` has it, but **view does not expose it** |
+| Raw stamps for conversion | No | Native `StampedLock` has them, but **view returns no stamps** |
+| Timed/interruptible `Lock` methods | Yes | Yes |
 
-### 14.1. Khi nào có thể thay ReentrantReadWriteLock bằng view?
+### 14.1. When can `ReentrantReadWriteLock` be replaced with a view?
 
-Có thể cân nhắc nếu code:
+You can consider it if the code:
 
-- Chỉ sử dụng `readLock().lock()/unlock()`, `writeLock().lock()/unlock()`.
-- Không nested acquisition dựa vào reentrancy.
-- Không cần `newCondition()`.
-- Không dựa vào per-thread ownership/hold counts.
-- Không đòi fairness cụ thể.
-- Có benchmark cho workload thực tế và lợi ích đủ bù chi phí hiểu đặc tính mới.
+- Uses only `readLock().lock()/unlock()` and `writeLock().lock()/unlock()`.
+- Has no nested acquisitions relying on reentrancy.
+- Never calls `newCondition()`.
+- Does not rely on per-thread ownership/hold counts.
+- Does not require specific fairness guarantees.
+- Has been benchmarked on real workloads where gains outweigh understanding the new characteristics.
 
-**Không thay máy móc** chỉ vì cùng interface. Đặc biệt, một method outer giữ write rồi gọi inner tự lấy read/write có thể đang hợp lệ với ReentrantReadWriteLock nhưng tự deadlock với StampedLock view.
+**Do not swap mechanically** just because the interface matches. In particular, an outer method holding write and calling an inner method that acquires read/write can work under `ReentrantReadWriteLock` yet self-deadlock with a `StampedLock` view.
 
-### 14.2. Tại sao docs của ReentrantReadWriteLock nhắc StampedLock?
+### 14.2. Why does `ReentrantReadWriteLock`'s Javadoc mention `StampedLock`?
 
-Javadoc `ReentrantReadWriteLock` gợi ý `StampedLock.asReadWriteLock()` có thể mang lợi ích hiệu năng trong trường hợp **không phụ thuộc reentrancy**. Đây không phải cam kết view luôn nhanh hơn; concurrency benchmark phải phản ánh tỷ lệ read/write, thời gian giữ khóa và contention thật.
+`ReentrantReadWriteLock` Javadoc suggests `StampedLock.asReadWriteLock()` can offer performance benefits when **reentrancy is not relied upon**. This is not a promise that views are always faster; concurrency benchmarks must reflect actual read/write ratios, hold times, and contention.
 
-### 14.3. Nếu cần Condition hoặc sở hữu theo thread
+### 14.3. If `Condition` or per-thread ownership is needed
 
-Hãy chọn implementation đáp ứng nhu cầu ấy. `ReentrantLock` hoặc `ReentrantReadWriteLock` có thể thích hợp hơn nếu code cần các cơ chế đó. Đổi lock phải đi kèm xem lại các assumptions về fairness, interruption, reentrancy, upgrade/downgrade và trạng thái mutable.
+Choose an implementation that fulfills those needs. `ReentrantLock` or `ReentrantReadWriteLock` may fit better if code needs those features. Changing locks must accompany reviewing assumptions about fairness, interruption, reentrancy, upgrade/downgrade, and mutable state.
 
-## 15. Test contract: tập trung vào thuộc tính được hứa
+## 15. Testing the contract: focus on promised properties
 
-Bài toán concurrency dễ có test flaky nếu dựa vào thứ tự scheduler hoặc thời gian ngủ. Với view ReadWriteLock, nên kiểm tra:
+Concurrency tests easily become flaky when relying on scheduler order or sleep durations. For `ReadWriteLock` views, test:
 
-| Tình huống | Setup | Kỳ vọng |
+| Scenario | Setup | Expectation |
 | --- | --- | --- |
-| Writer cập nhật | `write.lock()`, sửa hai field | Snapshot sau đó có hai field mới |
-| Reader đọc nhất quán | `read.lock()`, đọc cặp state | Không thấy writer xen giữa khi cùng protocol |
-| Hai reader đồng thời | Hai tasks giữ read view bằng latch | Hai readers cùng giữ lock được |
-| Writer khi có readers | Khi hai readers chưa thả | `write.tryLock()==false` |
-| Raw StampedLock khi view read | `stamped.tryWriteLock()` | `0L` — cùng underlying state |
-| Reader khi view write giữ | `read.tryLock()` | false |
-| Direct read view khi combined write giữ | `stamped.asReadLock().tryLock()` | false |
-| Timed tryLock khi write giữ | `read.tryLock(time,unit)` | false khi hết hạn |
-| Interruptible acquisition | Thread đang chờ read, bị interrupt | `InterruptedException`, không acquire |
-| `newCondition()` của read view | Gọi trực tiếp | `UnsupportedOperationException` |
-| `newCondition()` của write view | Gọi trực tiếp | `UnsupportedOperationException` |
-| Lấy write hai lần | Giữ write rồi `write.tryLock()` | false, không reentrant |
-| Read khi giữ write | Giữ write rồi `read.tryLock()` | false |
-| Double unlock write | Lock → unlock → unlock tiếp | Bị từ chối bằng exception |
-| Release sau readers | Readers thả, write lại | Writer lấy được |
-| Shutdown executor | Các task hoàn tất | Pool dừng, không còn reader treo |
+| Writer updates | `write.lock()`, update two fields | Subsequent snapshot contains both new fields |
+| Reader reads consistently | `read.lock()`, read state pair | Sees no writer interleaving under the same protocol |
+| Two concurrent readers | Two tasks holding read view via latch | Both readers hold lock simultaneously |
+| Writer while readers active | While two readers have not released | `write.tryLock() == false` |
+| Raw `StampedLock` while view holds read | `stamped.tryWriteLock()` | `0L` — same underlying state |
+| Reader while view holds write | `read.tryLock()` | `false` |
+| Direct read view while combined write held | `stamped.asReadLock().tryLock()` | `false` |
+| Timed `tryLock` while write held | `read.tryLock(time,unit)` | `false` when expired |
+| Interruptible acquisition | Thread waiting on read, interrupted | `InterruptedException`, never acquired |
+| `newCondition()` on read view | Direct call | `UnsupportedOperationException` |
+| `newCondition()` on write view | Direct call | `UnsupportedOperationException` |
+| Acquiring write twice | Hold write then `write.tryLock()` | `false`, non-reentrant |
+| Read while holding write | Hold write then `read.tryLock()` | `false` |
+| Double unlock write | Lock → unlock → unlock again | Rejected via exception |
+| Release after readers | Readers release, write retries | Writer acquires lock |
+| Shutdown executor | Tasks complete | Pool stops, no hung readers |
 
-### 15.1. Dùng latch thay vì sleep
+### 15.1. Use latches instead of `sleep`
 
-`CountDownLatch` giúp test kiểm soát đúng mốc “reader đã acquire”. Thread reader gọi `ready.countDown()` **sau khi read.lock() thành công**, chứ không phải ngay khi tạo task.
+`CountDownLatch` lets the test verify the exact moment "reader has acquired". Reader threads call `ready.countDown()` **after `read.lock()` succeeds**, not immediately when the task starts.
 
-Thread main đợi `ready.await()` rồi thử `write.tryLock()`. Nó không phải “có xác suất reader kịp chạy trong 50 ms”, mà là **đã có bảo đảm xác nhận hai acquisition trước khi thử writer**.
+The `main` thread waits on `ready.await()` and then tries `write.tryLock()`. Instead of "probabilistically hoping readers ran within 50 ms", it is **guaranteed that both acquisitions occurred before probing the writer**.
 
-### 15.2. Không assert thứ tự hai reader
+### 15.2. Do not assert ordering between two readers
 
-Cả hai read tasks có thể được scheduler chạy theo thứ tự bất kỳ. Test không cần assert reader A đến trước B; chỉ assert **cả hai cùng có thể giữ read lock** và write tryLock thất bại khi cả hai chưa release.
+Both read tasks may be scheduled in any order. The test need not assert Reader A arrived before B; only assert **both can hold the read lock concurrently** and write `tryLock` fails while neither has released.
 
-### 15.3. Condition và double unlock test phải bắt đúng loại lỗi
+### 15.3. `Condition` and double-unlock tests must catch exact exception types
 
-Không so sánh chuỗi exception message vì chúng có thể khác theo phiên bản/JVM. Test kiểm tra:
+Never compare exception message strings because they can vary across versions/JVMs. Tests should verify:
 
-- `UnsupportedOperationException` cho `newCondition()`.
-- `IllegalMonitorStateException` cho unlock không phù hợp trong fixture.
-- `InterruptedException` cho lockInterruptibly bị hủy trong lúc chờ.
+- `UnsupportedOperationException` for `newCondition()`.
+- `IllegalMonitorStateException` for invalid unlock in the fixture.
+- `InterruptedException` for `lockInterruptibly` cancelled while waiting.
 
-Đừng nuốt mọi `Exception` rồi coi đó là pass; một NullPointerException hoặc AssertionError không liên quan không phải kết quả kỳ vọng.
+Never swallow broad `Exception` and treat it as a pass; an unrelated `NullPointerException` or `AssertionError` is not an expected result.
 
-## 16. Ví dụ Java 17+ hoàn chỉnh: ReadWriteLock view và hợp đồng khóa
+## 16. Complete Java 17+ example: `ReadWriteLock` views and lock contracts
 
-Chương trình sau dùng **một StampedLock duy nhất**, expose một `ReadWriteLock` view và minh họa các behavior cần nhớ. Nó không tạo file bên ngoài hay gọi network; output được quyết định bởi việc kiểm soát thứ tự bằng latch, không phụ thuộc thread nào chạy trước.
+The following program uses **a single `StampedLock`**, exposes a `ReadWriteLock` view, and demonstrates the behaviors to remember. It creates no external files and makes no network calls; output is deterministic by controlling ordering with latches, independent of which thread runs first.
 
-Tạo file **`ReadWriteLockViewDemo.java`**:
+Create the file **`ReadWriteLockViewDemo.java`**:
 
 ```java
 import java.util.concurrent.*;
@@ -807,7 +807,7 @@ public class ReadWriteLockViewDemo {
         Lock read = ledger.view.readLock();
         Lock write = ledger.view.writeLock();
 
-        // Condition không được hỗ trợ trên CẢ HAI view.
+        // Condition is NOT supported on EITHER view.
         boolean readConditionUnsupported = false;
         boolean writeConditionUnsupported = false;
         try {
@@ -827,7 +827,7 @@ public class ReadWriteLockViewDemo {
         System.out.println("writeConditionUnsupported="
                 + writeConditionUnsupported);
 
-        // Hai read view được giữ trên hai threads cùng lúc.
+        // Two read views held across two threads simultaneously.
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch release = new CountDownLatch(1);
@@ -866,7 +866,7 @@ public class ReadWriteLockViewDemo {
         ledger.add(2);
         System.out.println("afterReaders=" + ledger.snapshot());
 
-        // View write đang giữ; các nested acquisition bị từ chối.
+        // Write view held; nested acquisitions are rejected.
         write.lock();
         try {
             boolean nestedWriteRejected = !write.tryLock();
@@ -891,7 +891,7 @@ public class ReadWriteLockViewDemo {
             System.out.println("timedReadTryRejected="
                     + timedReadRejected);
 
-            // Thread phụ chờ read lock rồi bị interrupt.
+            // Secondary thread waits for read lock then gets interrupted.
             CountDownLatch started = new CountDownLatch(1);
             AtomicBoolean interrupted = new AtomicBoolean(false);
             AtomicBoolean acquired = new AtomicBoolean(false);
@@ -904,7 +904,7 @@ public class ReadWriteLockViewDemo {
                     read.lockInterruptibly();
                     acquired.set(true);
                     try {
-                        // Giả sử đọc dữ liệu được bảo vệ.
+                        // Assume reading protected data.
                     } finally {
                         read.unlock();
                     }
@@ -934,7 +934,7 @@ public class ReadWriteLockViewDemo {
             write.unlock();
         }
 
-        // Direct view và combined view dùng cùng underlying lock.
+        // Direct view and combined view share the same underlying lock.
         read.lock();
         try {
             boolean directWriteRejected =
@@ -957,7 +957,7 @@ public class ReadWriteLockViewDemo {
             ledger.stamped.asWriteLock().unlock();
         }
 
-        // Không thể unlock một write view khi không còn khóa.
+        // Cannot unlock a write view when no longer locked.
         write.lock();
         write.unlock();
         boolean doubleUnlockRejected = false;
@@ -976,14 +976,14 @@ public class ReadWriteLockViewDemo {
 }
 ```
 
-Chạy bằng JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ```bash
 javac ReadWriteLockViewDemo.java
 java ReadWriteLockViewDemo
 ```
 
-**Stdout chính xác khi kiểm thử với JDK hiện đại:**
+**Exact stdout verified on a modern JDK:**
 
 ```text
 initial=Snapshot[left=3, right=3]
@@ -1007,47 +1007,47 @@ final=Snapshot[left=5, right=5]
 ALL CHECKS PASSED
 ```
 
-### 16.1. Giải thích phần dữ liệu
+### 16.1. Explaining the data output
 
-`ledger.add(3)` lấy write view để tăng cả hai field thành 3. `snapshot()` lấy read view và trả immutable record. Cả hai method dùng **cùng một StampedLock**, nên cặp dữ liệu được bảo vệ phù hợp.
+`ledger.add(3)` acquires the write view to increment both fields to 3. `snapshot()` acquires the read view and returns an immutable record. Both methods use **the exact same `StampedLock`**, so the pair is protected consistently.
 
-Sau khi hai read tasks hoàn tất, `ledger.add(2)` cập nhật thành 5. Các output `initial` và `afterReaders`/`final` phản ánh trạng thái đã ổn định ở những điểm không còn writer xen vào.
+After both read tasks complete, `ledger.add(2)` updates to 5. The `initial` and `afterReaders`/`final` outputs reflect steady states at points with no intervening writers.
 
-### 16.2. Giải thích phần Condition
+### 16.2. Explaining the `Condition` checks
 
-`read.newCondition()` và `write.newCondition()` đều ném `UnsupportedOperationException`. Test kiểm tra riêng từng ngoại lệ, không dùng `catch(Exception)` bao trùm.
+`read.newCondition()` and `write.newCondition()` both throw `UnsupportedOperationException`. The test checks each exception individually rather than using a blanket `catch(Exception)`.
 
-Không hiểu nhầm “write lock” trong interface có nghĩa nó hỗ trợ Condition như ReentrantReadWriteLock.WriteLock.
+Do not misunderstand "write lock" on the interface as supporting `Condition` like `ReentrantReadWriteLock.WriteLock`.
 
-### 16.3. Giải thích phần hai reader đồng thời
+### 16.3. Explaining two concurrent readers
 
-Hai thread đều gọi `read.lock()` và báo `ready.countDown()` sau khi acquire. Thread chính chỉ tiếp tục khi cả hai đã acquire, nên `getReadLockCount()==2` trong fixture. Khi ấy `write.tryLock()` trả false và raw `stamped.tryWriteLock()` trả 0, cho thấy các view chia sẻ underlying state.
+Both threads call `read.lock()` and signal `ready.countDown()` after acquiring. `main` continues only after both have acquired, so `getReadLockCount() == 2` in the fixture. Then `write.tryLock()` returns false and raw `stamped.tryWriteLock()` returns 0, showing the views share underlying state.
 
-`getReadLockCount` chỉ được dùng làm quan sát trong test, không làm điều kiện production để quyết định quyền truy cập khóa.
+`getReadLockCount` is used only as an observation in the test, not as a production condition to decide lock access.
 
-### 16.4. Giải thích phần exclusive writer và non-reentrancy
+### 16.4. Explaining exclusive writer and non-reentrancy
 
-Trong lúc view write đang giữ, việc thử write lần nữa, thử read view, thử direct read view và timed try read đều thất bại. Đây là đặc tính **non-reentrant**, không phải một writer có quyền tự động đọc/ghi lại.
+While the write view is held, trying write again, trying the read view, trying the direct read view, and timed `try` read all fail. This reflects **non-reentrancy**, not a writer privileged to re-read or re-write automatically.
 
-Test dùng `tryLock` để trả về nhanh thay vì gọi `lock()` có nguy cơ tự chặn.
+The test uses `tryLock` to return immediately instead of calling `lock()`, which would risk self-blocking.
 
-### 16.5. Giải thích phần interruptible
+### 16.5. Explaining interruptible reads
 
-Thread phụ gọi `read.lockInterruptibly()` khi main vẫn giữ write view. Main gửi interrupt; thread phụ nhận `InterruptedException` và không từng lấy read lock. Nó không gọi `read.unlock()` trên acquisition thất bại.
+The secondary thread calls `read.lockInterruptibly()` while `main` still holds the write view. `main` sends an interrupt; the secondary thread receives `InterruptedException` and never acquired the read lock. It does not call `read.unlock()` on a failed acquisition.
 
-Ngay cả khi thread phụ bị interrupt, main vẫn phải `write.unlock()` trong finally để không giữ write view mãi.
+Even when the secondary thread is interrupted, `main` must still call `write.unlock()` in `finally` so the write view is not held forever.
 
-### 16.6. Giải thích các view chia sẻ state
+### 16.6. Explaining shared state across views
 
-Khi combined read view giữ read lock, `stamped.asWriteLock().tryLock()` cũng thất bại. Sau release, direct write view lấy khóa được. Đây là ví dụ từ hai API bề ngoài khác nhau nhưng cùng StampedLock.
+While the combined read view holds the read lock, `stamped.asWriteLock().tryLock()` also fails. After release, the direct write view acquires the lock. This illustrates two superficially different APIs sharing one `StampedLock`.
 
-### 16.7. Giải thích double unlock
+### 16.7. Explaining double unlock
 
-Sau `write.lock(); write.unlock();`, một `write.unlock()` nữa khi không còn write hold hợp lệ bị từ chối bằng `IllegalMonitorStateException`. Không dùng exception message để assert.
+After `write.lock(); write.unlock();`, a subsequent `write.unlock()` with no active write hold is rejected with `IllegalMonitorStateException`. Never assert on the exception message.
 
-## 17. Nếu một thư viện đòi ReadWriteLock, hãy kiểm tra những giả định ẩn
+## 17. If a library requires `ReadWriteLock`, inspect hidden assumptions
 
-Giả sử bạn có interface repository nhận khóa từ caller:
+Suppose you have a repository interface accepting a lock from the caller:
 
 ```java
 final class Repository {
@@ -1061,7 +1061,7 @@ final class Repository {
         Lock write = lock.writeLock();
         write.lock();
         try {
-            // Thay đổi state đã được khai báo ở class.
+            // Modify state declared in the class.
         } finally {
             write.unlock();
         }
@@ -1069,20 +1069,20 @@ final class Repository {
 }
 ```
 
-Đây là snippet minh họa trong một class, với `import java.util.Objects;` và `java.util.concurrent.locks.*;`. Nó dùng những thao tác phổ biến trên interface, nhưng để thật sự **cắm StampedLock view**, hãy tự hỏi:
+This is an illustrative snippet inside a class with `import java.util.Objects;` and `java.util.concurrent.locks.*;`. It uses standard interface operations, yet to genuinely **plug in a `StampedLock` view**, ask yourself:
 
-- Có method nào gọi `update()` khi một outer method đã giữ write lock không?
-- Có callback/observer nào được gọi dưới lock và lại gọi method của Repository không?
-- Có method nào tạo `Condition` từ `lock.writeLock()`?
-- Có code giả định `lock.writeLock()` hỗ trợ reentrant hold count hoặc owner-thread debugging không?
-- Có được phép thay implementation nếu yêu cầu fairness chưa được nói rõ?
-- Có cần đổi read → write mà không thả read mode không?
+- Does any method call `update()` while an outer method already holds the write lock?
+- Is any callback/observer invoked under the lock that calls back into a `Repository` method?
+- Does any method create a `Condition` from `lock.writeLock()`?
+- Does any code assume `lock.writeLock()` supports reentrant hold counts or owner-thread debugging?
+- Is swapping implementations allowed if fairness requirements are unspecified?
+- Is read → write conversion needed without releasing read mode?
 
-Nếu bất kỳ câu trả lời nào dựa vào **reentrant, Condition hoặc ownership**, cần xem xét lại trước khi thay.
+If any answer depends on **reentrancy, `Condition`, or ownership**, reconsider before substituting.
 
-### 17.1. Không đẩy nguyên ReadWriteLock ra ngoài nếu chỉ cần vài thao tác
+### 17.1. Do not expose the entire `ReadWriteLock` if only a few operations are needed
 
-Một class exposing:
+A class exposing:
 
 ```java
 public ReadWriteLock getLock() {
@@ -1090,327 +1090,327 @@ public ReadWriteLock getLock() {
 }
 ```
 
-trao cho caller khả năng tự acquire/release. Điều này có thể hữu ích trong một internal API đã được kiểm soát chặt, nhưng thường tăng coupling và rủi ro caller giữ lock quá lâu hoặc unlock sai.
+grants callers the ability to acquire/release themselves. While useful in tightly controlled internal APIs, it usually increases coupling and risks callers holding locks too long or unlocking wrongly.
 
-Với domain state cần bảo vệ, thường an toàn hơn khi expose **hành vi**:
+For domain state needing protection, it is usually safer to expose **behavior**:
 
 ```java
 Snapshot snapshot();
 void update(Command command);
 ```
 
-Đoạn này là chữ ký minh họa, cần `Snapshot` và `Command` do domain định nghĩa. Class giữ quyền quản lý lock lifecycle bên trong.
+These are illustrative signatures requiring domain-defined `Snapshot` and `Command`. The class retains control over lock lifecycle management internally.
 
-## 18. Các tình huống timeout, contention và hiệu năng
+## 18. Timeouts, contention, and performance scenarios
 
-### 18.1. Tránh IO chậm khi đang giữ write view
+### 18.1. Avoid slow I/O while holding the write view
 
-Không làm:
+Do not do:
 
 ```java
 write.lock();
 try {
-    callRemoteApi(); // Có thể chặn nhiều giây.
+    callRemoteApi(); // May block for many seconds.
     updateState();
 } finally {
     write.unlock();
 }
 ```
 
-Nếu remote call chậm, mọi reader/writer dùng cùng StampedLock có thể phải đợi. Nếu callback từ remote API lại cần lock, còn có nguy cơ deadlock.
+If the remote call is slow, all readers and writers sharing the same `StampedLock` may have to wait. If a callback from the remote API needs the lock, deadlock is also possible.
 
-Thay vào đó:
+Instead:
 
-1. Chuẩn bị input ngoài lock.
-2. Gọi IO ngoài lock khi phù hợp.
-3. Acquire write view.
-4. **Recheck** điều kiện/state/version, vì dữ liệu có thể đổi từ lúc bắt đầu IO.
-5. Commit ngắn trong protected region, finally unlock.
+1. Prepare inputs outside the lock.
+2. Invoke I/O outside the lock when appropriate.
+3. Acquire the write view.
+4. **Re-check** conditions/state/versions, as data may have changed since I/O started.
+5. Perform a short commit inside the protected region, unlocking in `finally`.
 
-Không phải mọi tác vụ đều có thể tách IO như vậy; cần xác định đúng invariants và transaction boundaries.
+Not every operation can separate I/O this way; define invariants and transaction boundaries properly.
 
-### 18.2. Không spin vô hạn với tryLock
+### 18.2. Do not spin infinitely with `tryLock`
 
-Một vòng:
+A loop:
 
 ```java
 while (!write.tryLock()) {
-    // Busy spin vô hạn.
+    // Infinite busy spin.
 }
 ```
 
-có thể tiêu tốn CPU dưới contention và làm khó dự đoán độ trễ. Dùng `lock()` khi có thể chờ theo cơ chế khóa; dùng `lockInterruptibly` hoặc timed `tryLock` khi cần hủy/deadline. Nếu retry, thêm giới hạn và policy rõ, không dựa vào yield/sleep như bảo đảm fairness.
+can burn CPU under contention and make latency unpredictable. Use `lock()` when lock-based waiting is acceptable; use `lockInterruptibly` or timed `tryLock` when cancellation/deadlines are needed. If retrying, add bounds and a clear policy rather than relying on `yield`/`sleep` as fairness guarantees.
 
-### 18.3. Benchmark trước khi chọn view vì tốc độ
+### 18.3. Benchmark before choosing views for speed
 
-Chi phí StampedLock phụ thuộc tỷ lệ read/write, độ dài critical sections, số thread, phân phối dữ liệu và JVM. Chỉ vì `StampedLock` có optimistic mode không có nghĩa **view ReadWriteLock** tự tận dụng optimistic reads: view chỉ exposes **khóa đọc/ghi thông thường**.
+`StampedLock`'s overhead depends on read/write ratios, critical-section lengths, thread counts, data layout, and the JVM. Just because `StampedLock` has an optimistic mode does not mean **the `ReadWriteLock` view** automatically uses optimistic reads: views only expose **standard read/write locking**.
 
-Nếu cần test throughput:
+If throughput testing is needed:
 
-- Dùng JMH thay vì đo thủ công một vòng lặp nhỏ.
-- Mô phỏng contention, tỷ lệ đọc/ghi và workloads thực.
-- Kiểm tra correctness trước latency.
-- So sánh với `synchronized` và `ReentrantReadWriteLock` bằng điều kiện cùng cơ sở.
-- Xem chi phí maintainability; một API dễ dùng sai có thể đắt hơn lợi ích nhỏ về performance.
+- Use JMH instead of manually timing a small loop.
+- Simulate realistic contention, read/write ratios, and workloads.
+- Verify correctness before latency.
+- Compare against `synchronized` and `ReentrantReadWriteLock` under identical conditions.
+- Factor in maintainability cost; an error-prone API can cost more than a small performance gain.
 
-### 18.4. Fairness và starvation
+### 18.4. Fairness and starvation
 
-StampedLock **không cam kết ưu tiên nhất quán reader hay writer**. Một cuộc đua trong test có thể “thường writer thắng” trên một JVM nhưng đó không phải contract.
+`StampedLock` **promises no consistent priority for readers or writers**. A race in a test might "usually let writers win" on one JVM, yet that is not a contract.
 
-Nếu hệ thống cần fairness/FIFO hoặc có SLA chặt về starvation, lựa chọn lock phải dựa vào hợp đồng chính thức, không dựa vào quan sát từ một máy.
+If a system requires fairness/FIFO or has strict starvation SLAs, base lock selection on the official contract, not single-machine observations.
 
-## 19. Các lỗi phổ biến và cách sửa
+## 19. Common mistakes and fixes
 
-### Lỗi 1. Nghĩ ReadWriteLock view biến StampedLock thành ReentrantReadWriteLock
+### Mistake 1. Thinking a `ReadWriteLock` view turns `StampedLock` into `ReentrantReadWriteLock`
 
-**Sai:** cùng interface nhưng khác reentrancy, ownership, fairness và Condition. **Sửa:** đọc contract implementation và rà soát nested acquisitions.
+**Wrong:** same interface, yet different reentrancy, ownership, fairness, and `Condition`. **Fix:** read the implementation contract and audit nested acquisitions.
 
-### Lỗi 2. Nghĩ asReadWriteLock tạo một lock mới độc lập
+### Mistake 2. Thinking `asReadWriteLock` creates a new independent lock
 
-**Sai:** view phối hợp qua cùng StampedLock gốc. **Sửa:** kiểm thử xung đột giữa direct views, combined views và raw operations khi cần tích hợp.
+**Wrong:** views coordinate through the exact same underlying `StampedLock`. **Fix:** test conflicts across direct views, combined views, and raw operations when integrating.
 
-### Lỗi 3. Gọi `write.lock()` hai lần vì cùng thread
+### Mistake 3. Calling `write.lock()` twice because it is the same thread
 
-**Sai:** non-reentrant, có thể tự deadlock. **Sửa:** giữ critical section một tầng, tách method under-lock không acquire lại.
+**Wrong:** non-reentrant; can self-deadlock. **Fix:** keep critical sections single-layered and extract non-locking under-lock helpers.
 
-### Lỗi 4. Gọi `read.lock()` khi đang giữ write view để làm downgrade
+### Mistake 4. Calling `read.lock()` while holding the write view to downgrade
 
-**Sai:** không có writer-to-read reentrancy như ReentrantReadWriteLock. **Sửa:** thiết kế raw conversion riêng hoặc release/reacquire và recheck.
+**Wrong:** no writer-to-read reentrancy like `ReentrantReadWriteLock`. **Fix:** design separate raw conversion or release/reacquire and recheck.
 
-### Lỗi 5. Đọc dưới read view rồi gọi write view khi chưa unlock
+### Mistake 5. Reading under the read view then calling the write view without unlocking
 
-**Sai:** không tự nâng read → write qua interface. **Sửa:** thả read, lấy write, xác thực lại state; hoặc dùng raw stamp conversion trong flow riêng.
+**Wrong:** no automatic read → write upgrade via the interface. **Fix:** release read, acquire write, re-validate state; or use raw stamp conversion in a separate flow.
 
-### Lỗi 6. Gọi `write.newCondition()` vì có phương thức đó trên Lock
+### Mistake 6. Calling `write.newCondition()` because the method exists on `Lock`
 
-**Sai:** StampedLock views không hỗ trợ Condition. **Sửa:** dùng implementation hỗ trợ Condition hoặc chọn primitive phối hợp phù hợp.
+**Wrong:** `StampedLock` views do not support `Condition`. **Fix:** use an implementation supporting `Condition` or choose another coordination primitive.
 
-### Lỗi 7. Tưởng `Lock` luôn track thread sở hữu
+### Mistake 7. Assuming `Lock` always tracks the owning thread
 
-**Sai:** Lock interface không bắt mọi implementation có cùng ownership semantics; StampedLock không theo dõi owner thread. **Sửa:** không dựa vào per-thread hold count hoặc caller ownership của ReentrantLock.
+**Wrong:** the `Lock` interface does not require identical ownership semantics across implementations; `StampedLock` tracks no owner thread. **Fix:** never rely on `ReentrantLock`-style per-thread hold counts or caller ownership.
 
-### Lỗi 8. Quên `unlock()` khi body ném exception
+### Mistake 8. Forgetting `unlock()` when the body throws an exception
 
-**Sai:** gây rò rỉ khóa/đợi vô hạn. **Sửa:** acquisition trước `try`, một lần unlock trong `finally`.
+**Wrong:** causes lock leaks and infinite waiting. **Fix:** acquire before `try`, unlock once inside `finally`.
 
-### Lỗi 9. `tryLock()` trả false nhưng code vẫn đọc/ghi protected state
+### Mistake 9. `tryLock()` returns `false` yet code still reads/writes protected state
 
-**Sai:** không lấy được khóa. **Sửa:** chỉ vào critical section khi boolean true; không gọi unlock nếu false.
+**Wrong:** lock was not acquired. **Fix:** enter the critical section only when boolean is `true`; never call `unlock` on `false`.
 
-### Lỗi 10. Gọi unlock hai lần
+### Mistake 10. Calling `unlock` twice
 
-**Sai:** không có acquisition tương ứng cho lần thứ hai. **Sửa:** chỉ unlock tại finally, không unlock thêm trong thân try.
+**Wrong:** there is no acquisition matching the second unlock. **Fix:** unlock only in `finally`, never additionally inside `try`.
 
-### Lỗi 11. Dùng raw `unlockRead(stamp)` sau khi acquire bằng view
+### Mistake 11. Calling raw `unlockRead(stamp)` after acquiring via a view
 
-**Sai:** view không trả stamp của acquisition. **Sửa:** giữ cùng abstraction trong một critical section: view `lock()/unlock()` hoặc raw stamp acquire/unlock riêng.
+**Wrong:** views return no acquisition stamp. **Fix:** keep the same abstraction within a critical section: view `lock()/unlock()` or separate raw stamp acquire/unlock.
 
-### Lỗi 12. Dùng `validate(stamp)` như khả năng của ReadWriteLock
+### Mistake 12. Expecting `validate(stamp)` as a capability of `ReadWriteLock`
 
-**Sai:** interface không có optimistic mode/stamp. **Sửa:** nếu cần optimistic read, làm việc với StampedLock gốc trong một flow được kiểm soát.
+**Wrong:** the interface has no optimistic mode or stamps. **Fix:** if optimistic read is needed, work directly with the underlying `StampedLock` in a controlled flow.
 
-### Lỗi 13. Nuốt InterruptedException rồi tiếp tục như đã lấy được lock
+### Mistake 13. Swallowing `InterruptedException` and continuing as if locked
 
-**Sai:** code có thể truy cập state không bảo vệ. **Sửa:** kiểm soát acquisition result, propagate/restore interruption theo policy.
+**Wrong:** code may access unprotected state. **Fix:** check acquisition results and propagate/restore interruption per policy.
 
-### Lỗi 14. Timed tryLock thất bại nhưng finally vẫn unlock
+### Mistake 14. Timed `tryLock` fails yet `finally` still unlocks
 
-**Sai:** false nghĩa là không có hold hợp lệ. **Sửa:** chỉ unlock khi acquired==true.
+**Wrong:** `false` means no valid hold exists. **Fix:** unlock only when `acquired == true`.
 
-### Lỗi 15. Cho rằng timeout acquisition là timeout cả operation
+### Mistake 15. Treating acquisition timeout as a timeout on the whole operation
 
-**Sai:** callback trong critical section có thể chạy vô hạn sau khi đã lấy khóa. **Sửa:** tách IO/logic chậm và quản lý deadline tổng.
+**Wrong:** callbacks inside the critical section can run indefinitely after acquiring the lock. **Fix:** extract slow I/O/logic and manage overall deadlines.
 
-### Lỗi 16. Bọc read-only work trong write view
+### Mistake 16. Wrapping read-only work in the write view
 
-Không nhất thiết sai về mutual exclusion nhưng giảm concurrency, khiến nhiều reader phải chờ nhau. **Sửa:** dùng read view cho các phần đọc side-effect-free khi invariant cho phép.
+Not necessarily wrong for mutual exclusion, yet hurts concurrency by making readers wait on each other. **Fix:** use the read view for side-effect-free reads when invariants allow.
 
-### Lỗi 17. Sửa state trong read view
+### Mistake 17. Mutating state inside the read view
 
-**Sai:** nhiều reader có thể cùng cập nhật, gây race. **Sửa:** dùng write view cho mutation.
+**Wrong:** multiple readers can update concurrently, causing data races. **Fix:** use the write view for mutations.
 
-### Lỗi 18. Đưa reference mutable ra ngoài sau khi unlock read
+### Mistake 18. Returning a mutable reference after unlocking read
 
-**Sai:** caller có thể truy cập dữ liệu đã đổi không được bảo vệ. **Sửa:** immutable snapshot/defensive copy trong vùng bảo vệ.
+**Wrong:** callers can access mutated data without protection. **Fix:** immutable snapshots or defensive copies inside the protected region.
 
-### Lỗi 19. Lock đúng nhưng writer khác bỏ qua lock
+### Mistake 19. Locking properly while another writer bypasses the lock
 
-**Sai:** không còn shared protocol. **Sửa:** encapsulate state, review mọi write path và direct/raw access.
+**Wrong:** no longer a shared protocol. **Fix:** encapsulate state and audit every write path and direct/raw access.
 
-### Lỗi 20. Phụ thuộc thứ tự reader/writer được xếp lịch
+### Mistake 20. Depending on reader/writer scheduling order
 
-**Sai:** StampedLock không cam kết fairness nhất quán. **Sửa:** dùng latch để test các điều kiện chắc chắn, tránh suy luận FIFO từ một kết quả chạy.
+**Wrong:** `StampedLock` promises no consistent fairness. **Fix:** use latches to test deterministic conditions rather than inferring FIFO from one run.
 
-### Lỗi 21. Sử dụng `isWriteLocked` hoặc `getReadLockCount` như điều kiện điều khiển truy cập
+### Mistake 21. Using `isWriteLocked` or `getReadLockCount` as access-control conditions
 
-**Sai:** chúng là dữ liệu quan sát có thể thay đổi ngay sau khi đọc. **Sửa:** dựa vào các thao tác `lock/tryLock` thực sự để bảo vệ state.
+**Wrong:** these are observational values that can change right after being read. **Fix:** rely on real `lock`/`tryLock` operations to guard state.
 
-### Lỗi 22. Dùng view để giải quyết transaction nhiều field mà không kiểm soát exception giữa mutation
+### Mistake 22. Using views for multi-field transactions without guarding mid-mutation exceptions
 
-`finally` chỉ release, không rollback. **Sửa:** validate trước commit hoặc có protocol rollback.
+`finally` only releases; it does not roll back. **Fix:** validate before committing or implement a rollback protocol.
 
-### Lỗi 23. Cố “cứu” task bị treo bằng unlock từ thread khác
+### Mistake 23. Trying to "rescue" a hung task by unlocking from another thread
 
-StampedLock thiếu ownership theo thread không đồng nghĩa unlock hộ là phương pháp an toàn. **Sửa:** design timeout, critical-section boundaries và cancellation rõ.
+`StampedLock` lacking per-thread ownership does not make unlocking on someone else's behalf safe. **Fix:** design timeouts, clear critical-section boundaries, and cancellation.
 
-### Lỗi 24. Dùng StampedLock view cho mọi workload vì nghĩ luôn nhanh hơn
+### Mistake 24. Using `StampedLock` views for every workload assuming they are always faster
 
-Không có đảm bảo hiệu năng tổng quát. **Sửa:** benchmark và so sánh semantics trước khi quyết định.
+There is no universal performance guarantee. **Fix:** benchmark and compare semantics before deciding.
 
-### Lỗi 25. Tạo hai StampedLock riêng cho cùng một invariant
+### Mistake 25. Creating two separate `StampedLock` instances for the same invariant
 
-Hai views từ **hai StampedLock khác nhau** không phối hợp được với nhau. **Sửa:** xác định ownership của shared state và dùng một lock/protocol nhất quán cho các đường truy cập cần bảo vệ chung.
+Views from **two different `StampedLock` instances** do not coordinate with each other. **Fix:** establish shared-state ownership and use one consistent lock/protocol across jointly guarded paths.
 
-## 20. Bài tập thực hành và đáp án
+## 20. Practice exercises and answers
 
-**Bài 1.** `StampedLock.asReadWriteLock()` trả kiểu gì?
+**Exercise 1.** What type does `StampedLock.asReadWriteLock()` return?
 
-**Đáp án:** Trả `ReadWriteLock`, có hai `Lock` lấy qua `readLock()` và `writeLock()`, cùng dựa trên một StampedLock gốc.
+**Answer:** Returns `ReadWriteLock`, exposing two `Lock` instances via `readLock()` and `writeLock()`, both backed by the single underlying `StampedLock`.
 
-**Bài 2.** `StampedLock.asReadLock()` trả kiểu gì, khác với `StampedLock.readLock()` ra sao?
+**Exercise 2.** What type does `StampedLock.asReadLock()` return, and how does it differ from `StampedLock.readLock()`?
 
-**Đáp án:** `asReadLock()` trả `Lock` adapter; `readLock()` trên StampedLock gốc trả `long stamp` cho một acquisition. Hai API có cách mở khóa khác nhau.
+**Answer:** `asReadLock()` returns a `Lock` adapter; `readLock()` on the native `StampedLock` returns a `long stamp` for an acquisition. The two APIs have different unlocking mechanisms.
 
-**Bài 3.** `Lock.tryLock()` trả gì?
+**Exercise 3.** What does `Lock.tryLock()` return?
 
-**Đáp án:** `boolean`: true nếu lấy được, false nếu không. Khác với raw `StampedLock.tryReadLock()` trả stamp hoặc 0L.
+**Answer:** `boolean`: `true` if acquired, `false` if not. Unlike raw `StampedLock.tryReadLock()`, which returns a stamp or `0L`.
 
-**Bài 4.** Hai reader giữ `rw.readLock()` có được cùng tồn tại không?
+**Exercise 4.** Can two readers holding `rw.readLock()` coexist?
 
-**Đáp án:** Có, read mode non-exclusive, miễn không có writer đang giữ exclusive mode và scheduling cho phép.
+**Answer:** Yes, read mode is non-exclusive, as long as no writer holds exclusive mode and scheduling permits.
 
-**Bài 5.** Nếu một reader giữ read view, `stamped.tryWriteLock()` có thể trả gì?
+**Exercise 5.** If a reader holds the read view, what can `stamped.tryWriteLock()` return?
 
-**Đáp án:** `0L` vì raw StampedLock và view dùng cùng state; writer không thể được cấp khi read mode đang được giữ.
+**Answer:** `0L` because raw `StampedLock` and the view share the same state; a writer cannot be granted access while read mode is held.
 
-**Bài 6.** Một thread đã giữ write view rồi gọi lại `write.lock()` có chắc thành công không?
+**Exercise 6.** If a thread holds the write view and calls `write.lock()` again, is it guaranteed to succeed?
 
-**Đáp án:** Không. StampedLock không reentrant và việc reacquire có thể tự block. Đừng áp suy luận từ ReentrantReadWriteLock.
+**Answer:** No. `StampedLock` is non-reentrant and re-acquiring can self-block. Never apply `ReentrantReadWriteLock` assumptions.
 
-**Bài 7.** Khi giữ write view, gọi `rw.readLock().tryLock()` có thể thành công chỉ vì cùng thread không?
+**Exercise 7.** While holding the write view, can `rw.readLock().tryLock()` succeed just because it is the same thread?
 
-**Đáp án:** Không. Write mode độc quyền của StampedLock không cho read acquisition mới chỉ vì caller là cùng thread.
+**Answer:** No. `StampedLock`'s exclusive write mode does not permit new read acquisitions just because the caller is the same thread.
 
-**Bài 8.** Dùng ReadWriteLock view có lấy được optimistic stamp để validate không?
+**Exercise 8.** Using the `ReadWriteLock` view, can you obtain an optimistic stamp to validate?
 
-**Đáp án:** Không. `ReadWriteLock` chỉ expose read/write Lock. Nếu cần optimistic read, dùng StampedLock gốc theo flow raw stamp riêng.
+**Answer:** No. `ReadWriteLock` exposes only read/write `Lock` instances. If optimistic reads are needed, use the native `StampedLock` in a separate raw-stamp flow.
 
-**Bài 9.** Cả read view và write view có tạo Condition được không?
+**Exercise 9.** Can either the read view or write view create a `Condition`?
 
-**Đáp án:** Không. `newCondition()` trên các views này ném `UnsupportedOperationException`.
+**Answer:** No. `newCondition()` on these views throws `UnsupportedOperationException`.
 
-**Bài 10.** Một thư viện trước đây dùng `ReentrantReadWriteLock.WriteLock.newCondition()`. Thay bằng StampedLock view có an toàn không?
+**Exercise 10.** A library previously used `ReentrantReadWriteLock.WriteLock.newCondition()`. Is swapping in a `StampedLock` view safe?
 
-**Đáp án:** Không nếu thư viện thực sự cần Condition. Phải giữ implementation có hỗ trợ hoặc đổi design phối hợp.
+**Answer:** No, if the library actually uses `Condition`. You must keep an implementation that supports it or change the coordination design.
 
-**Bài 11.** Vì sao `unlock()` cần đặt trong finally?
+**Exercise 11.** Why must `unlock()` be placed inside `finally`?
 
-**Đáp án:** Để giải phóng khóa khi body return hoặc throw. Khác với monitor của `synchronized`, `Lock` cần release tường minh.
+**Answer:** To release the lock whether the body returns or throws. Unlike `synchronized` monitors, `Lock` requires explicit release.
 
-**Bài 12.** `read.tryLock()` trả false. Có nên `read.unlock()` trong finally không?
+**Exercise 12.** `read.tryLock()` returns `false`. Should `read.unlock()` run in `finally`?
 
-**Đáp án:** Không, vì chưa có acquisition thành công. Chỉ vào try/finally khi đã lấy khóa.
+**Answer:** No, because no acquisition succeeded. Enter `try/finally` only once the lock has been acquired.
 
-**Bài 13.** `read.tryLock(20,MILLISECONDS)` trả false nghĩa là gì?
+**Exercise 13.** What does `read.tryLock(20,MILLISECONDS)` returning `false` mean?
 
-**Đáp án:** Không lấy được khóa trước khi hết thời hạn theo operation đó; không cho phép đọc protected state hoặc gọi unlock cho lần thử thất bại.
+**Answer:** The lock could not be acquired before the deadline expired on that operation; you may neither read protected state nor call `unlock` for the failed attempt.
 
-**Bài 14.** `read.lockInterruptibly()` ném InterruptedException trước khi acquire; cuối cùng có nên unlock không?
+**Exercise 14.** `read.lockInterruptibly()` throws `InterruptedException` before acquiring; should `unlock` run afterward?
 
-**Đáp án:** Không. Cần propagate/handle interruption, không mở khóa một acquisition chưa thành công.
+**Answer:** No. Propagate/handle the interruption without unlocking an acquisition that never succeeded.
 
-**Bài 15.** `Lock` interface có bắt mọi implementation phải reentrant và track owner-thread không?
+**Exercise 15.** Does the `Lock` interface require every implementation to be reentrant and track owner threads?
 
-**Đáp án:** Không. Những thuộc tính đó phải xét ở implementation; StampedLock view không có reentrancy và StampedLock không theo dõi owner thread.
+**Answer:** No. Those properties depend on the implementation; `StampedLock` views lack reentrancy and `StampedLock` does not track owner threads.
 
-**Bài 16.** `asReadWriteLock` có làm StampedLock trở thành fair lock không?
+**Exercise 16.** Does `asReadWriteLock` make `StampedLock` a fair lock?
 
-**Đáp án:** Không. Adapter không thêm chính sách FIFO/fairness không có trong StampedLock.
+**Answer:** No. Adapters do not add FIFO/fairness policies absent from `StampedLock`.
 
-**Bài 17.** Một method write đang giữ khóa gọi method read cũng lấy read view, đây là pattern an toàn không?
+**Exercise 17.** A write method holding the lock calls a read method that also acquires the read view; is this a safe pattern?
 
-**Đáp án:** Không. StampedLock view không reentrant; nested acquisition có nguy cơ tự chặn. Tách method nội bộ thực thi dưới lock đã được giữ.
+**Answer:** No. `StampedLock` views are non-reentrant; nested acquisition risks self-blocking. Extract internal methods executing under the already-held lock.
 
-**Bài 18.** Có thể giải phóng read view rồi lấy write view để upgrade không?
+**Exercise 18.** Can you release the read view and then acquire the write view to upgrade?
 
-**Đáp án:** Có thể thực hiện hai bước nhưng **không atomic**. Sau khi lấy write, phải **kiểm tra lại điều kiện** vì thread khác có thể thay state trong khoảng trống.
+**Answer:** Two steps can be performed, **but not atomically**. After acquiring write, you must **re-check the condition** because another thread may have changed state in the gap.
 
-**Bài 19.** Một task đọc dưới view rồi trả reference MutableList nội bộ. Caller có được bảo vệ sau khi method return không?
+**Exercise 19.** A task reads under a view and returns a reference to an internal `MutableList`. Is the caller protected after the method returns?
 
-**Đáp án:** Không. Lock đã được release; dùng immutable snapshot hoặc defensive copy.
+**Answer:** No. The lock has been released; use an immutable snapshot or defensive copy.
 
-**Bài 20.** Có thể dùng `getReadLockCount()` để quyết định writer có thể ghi mà không gọi `write.lock()` không?
+**Exercise 20.** Can `getReadLockCount()` be used to decide a writer may write without calling `write.lock()`?
 
-**Đáp án:** Không. Count có thể thay đổi và không phải một check-and-acquire atomic. Dùng acquire/tryLock theo contract.
+**Answer:** No. Counts can change and do not form an atomic check-and-acquire. Use `acquire`/`tryLock` per contract.
 
-**Bài 21.** Khi cần migration từ `ReentrantReadWriteLock` sang view, cần rà soát gì?
+**Exercise 21.** When migrating from `ReentrantReadWriteLock` to a view, what must be audited?
 
-**Đáp án:** Reentrancy/nested calls, Condition, per-thread ownership/hold counts, fairness, upgrade/downgrade, interruption, timeout, cách release và mọi đường truy cập protected state.
+**Answer:** Reentrancy/nested calls, `Condition`, per-thread ownership/hold counts, fairness, upgrade/downgrade, interruption, timeouts, release patterns, and all access paths to protected state.
 
-**Bài 22.** Cùng một StampedLock cho hai direct views và một ReadWriteLock view có nghĩa mỗi view có trạng thái riêng không?
+**Exercise 22.** Does obtaining two direct views and one `ReadWriteLock` view from the same `StampedLock` give each view its own state?
 
-**Đáp án:** Không. Chúng là adapters vào cùng underlying state. Hai StampedLock instance khác nhau mới có trạng thái khóa độc lập.
+**Answer:** No. They are adapters over the exact same underlying state. Only separate `StampedLock` instances have independent lock states.
 
-## 21. Quy trình chọn và tích hợp adapter trong production
+## 21. Workflow for choosing and integrating adapters in production
 
-**Bước 1 — Xác định hợp đồng của dependency.** Thư viện nhận `ReadWriteLock`, `Lock` hay một loại `ReentrantReadWriteLock` cụ thể? Nó có thực sự cần Condition, reentrancy hoặc ownership không?
+**Step 1 — Identify the dependency's contract.** Does the library accept `ReadWriteLock`, `Lock`, or a concrete `ReentrantReadWriteLock`? Does it actually require `Condition`, reentrancy, or ownership?
 
-**Bước 2 — Chọn nguồn khóa duy nhất cho state.** Tạo `StampedLock stamped = new StampedLock()` trong object sở hữu dữ liệu. Giữ `ReadWriteLock view = stamped.asReadWriteLock()`, không tạo nhiều StampedLock cho cùng một invariant cần phối hợp.
+**Step 2 — Establish a single lock source for the state.** Create `StampedLock stamped = new StampedLock()` inside the data-owning object. Keep `ReadWriteLock view = stamped.asReadWriteLock()`, never creating multiple `StampedLock` instances for the same coordinated invariant.
 
-**Bước 3 — Viết contract read/write rõ.** Các phương thức chỉ đọc dùng read view; mutation dùng write view. Tránh side effects/IO dài trong critical section khi có thể thiết kế an toàn hơn.
+**Step 3 — Write clear read/write contracts.** Read-only methods use the read view; mutations use the write view. Avoid long side effects/I/O inside critical sections whenever safer designs are possible.
 
-**Bước 4 — Bảo đảm một acquisition một release.** Dùng `lock(); try {...} finally { unlock(); }`. Với tryLock, chỉ vào protected region khi true. Với interruptible/timed, chỉ unlock sau acquisition thành công.
+**Step 4 — Guarantee one release per acquisition.** Use `lock(); try {...} finally { unlock(); }`. For `tryLock`, enter the protected region only when `true`. For interruptible/timed methods, unlock only after successful acquisition.
 
-**Bước 5 — Kiểm tra nested call graph.** Không gọi method có khả năng lấy lại cùng StampedLock từ trong critical section. Đặc biệt tránh write → read, write → write và read → write kiểu reentrant.
+**Step 5 — Inspect the nested call graph.** Never invoke methods capable of re-acquiring the same `StampedLock` from within a critical section. Especially avoid reentrant-style write → read, write → write, and read → write.
 
-**Bước 6 — Xác nhận không cần Condition.** Nếu cần `await/signal`, chọn một primitive khác có semantics đúng hoặc implementation lock có hỗ trợ.
+**Step 6 — Confirm `Condition` is unnecessary.** If `await`/`signal` is needed, pick another primitive with the right semantics or a lock implementation that supports it.
 
-**Bước 7 — Quy định nguồn interrupt/timeout.** Nếu cần phản ứng hủy, dùng `lockInterruptibly` hoặc timed `tryLock`; không giả định `lock()` đáp ứng deadline.
+**Step 7 — Define interrupt/timeout sources.** If cancellation response is needed, use `lockInterruptibly` or timed `tryLock`; never assume `lock()` obeys deadlines.
 
-**Bước 8 — Không trộn raw stamp và view release.** Một protected region nên đi trọn flow view hoặc raw. Nếu cần optimistic read hoặc conversion, thiết kế flow riêng với StampedLock gốc và stamp được lưu đúng.
+**Step 8 — Never mix raw stamps and view releases.** A protected region should follow either the view flow or the raw flow completely. If optimistic reads or conversions are needed, design a separate flow with the native `StampedLock` and properly stored stamps.
 
-**Bước 9 — Kiểm thử theo contract chứ không theo lịch thread.** Dùng latch xác nhận reader đã acquire, test writer bị chặn, test Condition UnsupportedOperationException, test interruption và double unlock có kiểm soát.
+**Step 9 — Test by contract, not by thread schedule.** Use latches to confirm readers acquired, test writer exclusion, test `Condition` `UnsupportedOperationException`, test interruption, and test controlled double unlock.
 
-**Bước 10 — Đo thực tế và tài liệu hóa giới hạn.** Thử hiệu năng dưới workload thực; ghi rõ non-reentrant/no Condition/no fairness/per-thread ownership để tránh regression khi code được bàn giao cho team khác.
+**Step 10 — Measure in practice and document limits.** Benchmark under realistic workloads; clearly document non-reentrancy, no `Condition`, no fairness, and no per-thread ownership to prevent regressions when handing code off to another team.
 
-## 22. Checklist production
+## 22. Production checklist
 
-- [ ] `asReadWriteLock()` chỉ là **view** của StampedLock, không tạo khóa độc lập.
-- [ ] `asReadLock()` và `asWriteLock()` cũng sử dụng cùng underlying state.
-- [ ] Biết `ReadWriteLock.readLock()/writeLock()` trả `Lock`, không trả `long stamp`.
-- [ ] Mọi `Lock.lock()` thành công đi kèm đúng một `unlock()` trong `finally`.
-- [ ] `tryLock() == false` đồng nghĩa **không có lock để unlock**.
-- [ ] Với timed tryLock, chỉ unlock khi giá trị boolean true.
-- [ ] Với `lockInterruptibly()`, không unlock nếu InterruptedException xảy ra trước acquisition.
-- [ ] Đã kiểm tra không có nested acquisition dựa vào reentrancy.
-- [ ] Không tự upgrade read → write bằng cách gọi write.lock() khi còn giữ read.
-- [ ] Không tự downgrade write → read bằng cách acquire read view trong write section.
-- [ ] Không gọi `newCondition()` trên StampedLock views; cả read và write view đều không hỗ trợ.
-- [ ] Không giả định một `Lock` interface luôn có owner-thread hold count.
-- [ ] Không dựa vào fairness/FIFO của StampedLock.
-- [ ] Không dùng raw unlockRead(stamp) cho acquisition tạo bởi view.
-- [ ] Nếu cần optimistic read/conversion, dùng raw stamped API theo protocol riêng.
-- [ ] Tất cả read/write paths đến shared state đều tuân thủ cùng khóa.
-- [ ] Snapshot trả khỏi read critical section là immutable/defensively copied khi cần.
-- [ ] `finally` giải phóng khóa, nhưng exception trong mutation còn cần chiến lược giữ invariant/rollback.
-- [ ] Không dùng `getReadLockCount/isWriteLocked` làm điều kiện truy cập thay cho acquire.
-- [ ] Không giữ write view qua network/DB IO lâu không cần thiết.
-- [ ] Có timeout/cancellation policy nếu ứng dụng không thể chờ lock vô hạn.
-- [ ] Tests dùng CountDownLatch/barrier, không dựa vào Thread.sleep.
-- [ ] Đã kiểm tra hai readers đồng thời, writer exclusion, Condition unsupported, timed/interruptible acquisition, double unlock.
-- [ ] ExecutorService/threads do ứng dụng sở hữu được shutdown/terminated rõ ràng.
-- [ ] Đã xem xét ReentrantReadWriteLock khi code cần reentrancy, Condition hoặc fairness tùy chọn.
-- [ ] Các API được dùng vẫn còn được hỗ trợ trong JDK hiện đại, không dựa vào chi tiết implementation riêng.
+- [ ] `asReadWriteLock()` is only a **view** of `StampedLock`, not an independent lock.
+- [ ] `asReadLock()` and `asWriteLock()` also share the exact same underlying state.
+- [ ] Understand that `ReadWriteLock.readLock()/writeLock()` return `Lock`, not `long stamp`.
+- [ ] Every successful `Lock.lock()` has exactly one matching `unlock()` in `finally`.
+- [ ] `tryLock() == false` means **no lock to unlock**.
+- [ ] For timed `tryLock`, unlock only when the boolean return is `true`.
+- [ ] For `lockInterruptibly()`, never unlock if `InterruptedException` occurred before acquisition.
+- [ ] Verified no nested acquisitions rely on reentrancy.
+- [ ] Never upgrade read → write by calling `write.lock()` while holding read.
+- [ ] Never downgrade write → read by acquiring the read view inside a write section.
+- [ ] Never call `newCondition()` on `StampedLock` views; neither read nor write views support it.
+- [ ] Never assume a `Lock` interface always tracks an owner-thread hold count.
+- [ ] Never rely on fairness/FIFO in `StampedLock`.
+- [ ] Never call raw `unlockRead(stamp)` for an acquisition made via a view.
+- [ ] If optimistic reads/conversions are needed, use the native stamped API under a separate protocol.
+- [ ] All read/write paths to shared state obey the same lock.
+- [ ] Snapshots returned from read critical sections are immutable or defensively copied when required.
+- [ ] `finally` releases the lock, while mid-mutation exceptions still require an invariant/rollback strategy.
+- [ ] Never use `getReadLockCount`/`isWriteLocked` as access conditions in place of acquiring.
+- [ ] Never hold the write view across slow network/DB I/O unnecessarily.
+- [ ] Have timeout/cancellation policies if the application cannot wait for locks indefinitely.
+- [ ] Tests use `CountDownLatch`/barriers rather than `Thread.sleep`.
+- [ ] Verified two concurrent readers, writer exclusion, unsupported `Condition`, timed/interruptible acquisition, and double unlock.
+- [ ] Application-owned `ExecutorService`/threads are explicitly shut down and terminated.
+- [ ] Evaluated `ReentrantReadWriteLock` when code requires reentrancy, `Condition`, or optional fairness.
+- [ ] Used APIs remain supported in modern JDKs without relying on private implementation details.
 
-## 23. Tài liệu chính thức còn áp dụng
+## 23. Official documentation still applicable
 
-1. [Oracle Java SE 26 — StampedLock: asReadWriteLock, asReadLock, asWriteLock, non-reentrancy, lack of ownership, lock mode và memory effects](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/StampedLock.html)
-2. [Oracle Java SE 26 — ReadWriteLock: interface readLock/writeLock và memory synchronization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReadWriteLock.html)
-3. [Oracle Java SE 26 — Lock: lock, unlock, tryLock, timed tryLock, lockInterruptibly và newCondition](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/Lock.html)
-4. [Oracle Java SE 26 — ReentrantReadWriteLock: reentrancy, fairness, Condition và gợi ý StampedLock view khi không cần reentrancy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html)
-5. [Oracle Java SE 26 — CountDownLatch: phối hợp tasks trong test concurrency](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
-6. [Oracle Java SE 26 — CompletableFuture: runAsync, allOf và join trong ví dụ](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-7. [Oracle Java SE 26 — ExecutorService: shutdown và awaitTermination](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
-8. [OpenJDK — StampedLock.java: nguồn tham khảo implementation; không dựa vào field nội bộ như API contract](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/concurrent/locks/StampedLock.java)
+1. [Oracle Java SE 26 — StampedLock: `asReadWriteLock`, `asReadLock`, `asWriteLock`, non-reentrancy, lack of ownership, lock modes, and memory effects](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/StampedLock.html)
+2. [Oracle Java SE 26 — ReadWriteLock: `readLock`/`writeLock` interface and memory synchronization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReadWriteLock.html)
+3. [Oracle Java SE 26 — Lock: `lock`, `unlock`, `tryLock`, timed `tryLock`, `lockInterruptibly`, and `newCondition`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/Lock.html)
+4. [Oracle Java SE 26 — ReentrantReadWriteLock: reentrancy, fairness, `Condition`, and suggesting `StampedLock` views when reentrancy is unneeded](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html)
+5. [Oracle Java SE 26 — CountDownLatch: coordinating tasks in concurrency tests](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
+6. [Oracle Java SE 26 — CompletableFuture: `runAsync`, `allOf`, and `join` in the example](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+7. [Oracle Java SE 26 — ExecutorService: `shutdown` and `awaitTermination`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+8. [OpenJDK — StampedLock.java: implementation reference source; do not rely on internal fields as API contract](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/concurrent/locks/StampedLock.java)
 
-**Ghi nhớ cuối cùng:** `StampedLock.asReadWriteLock()` đưa **cùng một StampedLock** vào hình thức giao diện `ReadWriteLock` để code có thể gọi `readLock().lock()/unlock()` và `writeLock().lock()/unlock()`. Nó giúp tích hợp API nhưng **không thêm reentrancy, Condition, ownership theo thread hay fairness**. Cách viết an toàn là **acquire → try → finally unlock**, không tự re-acquire, không trộn raw stamp và view release, và chỉ dùng những tính chất được Javadoc bảo đảm.
+**Final takeaway:** `StampedLock.asReadWriteLock()` presents **the exact same `StampedLock`** behind the `ReadWriteLock` interface so code can call `readLock().lock()/unlock()` and `writeLock().lock()/unlock()`. It aids API integration yet **adds no reentrancy, `Condition`, per-thread ownership, or fairness**. The safe pattern is **acquire → `try` → `finally` unlock**, without re-acquiring, without mixing raw stamps and view releases, and relying solely on properties guaranteed by the Javadoc.

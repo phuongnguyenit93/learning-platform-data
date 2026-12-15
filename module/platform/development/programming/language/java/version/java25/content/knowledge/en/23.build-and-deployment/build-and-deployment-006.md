@@ -1,67 +1,67 @@
-# Chạy kiểm thử chức năng, đồng thời, tích hợp và thư viện bên thứ ba
+# Running Functional, Concurrency, Integration, and Third-Party Library Tests
 
-> **Chương:** Build và triển khai  
-> **Phạm vi module:** `JAVA_VERSION_JAVA25` — xây dựng, kiểm thử và triển khai ứng dụng Java hiện đại bằng JDK 25, công cụ build, test framework và thư viện tích hợp.  
-> **Mục tiêu:** Thiết kế bộ kiểm thử bao phủ hành vi nghiệp vụ, xử lý đồng thời, tích hợp hạ tầng thật và tương thích thư viện bên thứ ba; tổ chức test vào build pipeline; kiểm tra artifact/runtime trước và sau triển khai.  
-> **Mốc cập nhật:** Ví dụ dùng JUnit 6.1.3 (GA, yêu cầu Java 17 trở lên), Maven Surefire/Failsafe 3.6.1, Maven Compiler Plugin 3.16.0 và Testcontainers 2.0.5. Các cấu hình tập trung vào API ổn định trên JDK 25; không dùng JUnit 4 hoặc runner/provider cũ. Với Testcontainers 2.x, artifact module đã đổi tên và extension JUnit Jupiter chỉ được dự án xác nhận chạy tuần tự.
+> **Chapter:** Build and Deployment  
+> **Module scope:** `JAVA_VERSION_JAVA25` — building, testing, and deploying modern Java applications using JDK 25, build tools, test frameworks, and integration libraries.  
+> **Goal:** Design a test suite covering business behavior, concurrency, real infrastructure integration, and third-party library compatibility; organize tests into the build pipeline; verify artifacts/runtimes before and after deployment.  
+> **Update milestone:** Examples use JUnit 6.1.3 (GA, requires Java 17 or newer), Maven Surefire/Failsafe 3.6.1, Maven Compiler Plugin 3.16.0, and Testcontainers 2.0.5. Configurations focus on stable APIs on JDK 25; do not use JUnit 4 or legacy runners/providers. With Testcontainers 2.x, artifact modules have been renamed and the JUnit Jupiter extension is only project-verified for sequential execution.
 
-Một build thành công chưa chứng minh ứng dụng hoạt động đúng khi chạy thật. Unit test có thể xác nhận phép tính và quy tắc nghiệp vụ, nhưng không phát hiện hết lỗi transaction, SQL, serialization, timeout, race condition, cấu hình TLS hoặc khác biệt giữa môi trường build và production.
+A successful build does not prove an application works properly when run for real. Unit tests can validate calculations and business rules, yet fail to catch transaction, SQL, serialization, timeout, race condition, TLS configuration errors, or differences between build and production environments.
 
-Một bộ kiểm thử tốt cần trả lời bốn câu hỏi:
+A good test suite must answer four questions:
 
-1. **Chức năng có đúng không?** Với dữ liệu đầu vào và trạng thái cụ thể, hệ thống trả kết quả đúng theo hợp đồng nghiệp vụ không?
-2. **Đồng thời có an toàn không?** Nhiều request cùng cập nhật dữ liệu, hủy tác vụ hoặc tranh chấp tài nguyên có tạo race condition, deadlock hay mất dữ liệu không?
-3. **Tích hợp có đúng không?** Ứng dụng có giao tiếp đúng với database, broker, HTTP service, filesystem và runtime thực tế không?
-4. **Thư viện bên thứ ba có tương thích không?** Phiên bản thư viện, dependency bắc cầu, provider, driver và runtime JDK có phối hợp đúng không?
+1. **Is functionality correct?** Given specific input data and state, does the system return the right result according to the business contract?
+2. **Is concurrency safe?** Can multiple requests updating data simultaneously, canceling tasks, or contending for resources cause race conditions, deadlocks, or data loss?
+3. **Is integration correct?** Does the application communicate properly with the real database, broker, HTTP services, filesystem, and runtime?
+4. **Are third-party libraries compatible?** Do library versions, transitive dependencies, providers, drivers, and the JDK runtime work together properly?
 
-Bốn câu hỏi này nên được kiểm tra ở các lớp khác nhau, sau đó ghép lại thành pipeline build và triển khai. Không phải test nào cũng cần chạy ở mọi lần commit; cần chọn độ sâu phù hợp với chi phí và rủi ro.
+These four questions should be verified at different layers, then assembled into the build and deployment pipeline. Not every test needs to run on every commit; choose test depth based on cost and risk.
 
-## 1. Phân lớp kiểm thử và mục tiêu của từng lớp
+## 1. Test layering and goals of each layer
 
-| Lớp kiểm thử | Phạm vi | Tốc độ tương đối | Phát hiện tốt |
+| Test layer | Scope | Relative speed | Best at detecting |
 |---|---|---:|---|
-| Unit / functional test | Một class hoặc một quy tắc nghiệp vụ, dependency được thay bằng fake/mock khi hợp lý | Rất nhanh | Sai logic, biên dữ liệu, trạng thái và exception |
-| Component test | Một module/service cùng các adapter chính | Nhanh đến trung bình | Lỗi wiring, mapping, validation, transaction boundary |
-| Concurrent test | Nhiều thread/task cùng thao tác lên component | Trung bình | Race condition, visibility, ordering, cancellation và deadlock |
-| Integration test | Nhiều thành phần thật như ứng dụng + PostgreSQL + broker | Trung bình đến chậm | SQL, transaction, protocol, serialization, migration và cấu hình |
-| Contract / compatibility test | Tương tác với API hoặc thư viện bên ngoài theo hợp đồng | Trung bình | Thay đổi schema, API, version và hành vi provider |
-| System / end-to-end test | Ứng dụng được đóng gói, chạy như môi trường triển khai | Chậm | Cấu hình, startup, routing, authentication và luồng nghiệp vụ xuyên hệ thống |
-| Load / stress test | Workload gần thực tế ở quy mô lớn | Chậm, tốn tài nguyên | Throughput, latency, saturation, giới hạn và suy giảm dưới tải |
+| Unit / functional test | A single class or business rule, with dependencies replaced by fakes/mocks where appropriate | Very fast | Logic bugs, data boundaries, state, and exceptions |
+| Component test | A module/service along with its main adapters | Fast to medium | Wiring, mapping, validation, and transaction boundary errors |
+| Concurrent test | Multiple threads/tasks operating on a component concurrently | Medium | Race conditions, visibility, ordering, cancellation, and deadlocks |
+| Integration test | Multiple real components such as application + PostgreSQL + broker | Medium to slow | SQL, transactions, protocols, serialization, migrations, and configuration |
+| Contract / compatibility test | Interactions with external APIs or libraries per contract | Medium | Schema, API, version, and provider behavior changes |
+| System / end-to-end test | Packaged application running like the deployment environment | Slow | Configuration, startup, routing, authentication, and cross-system business flows |
+| Load / stress test | Production-like workload at large scale | Slow, resource-intensive | Throughput, latency, saturation, limits, and degradation under load |
 
-Không dùng một lớp test để thay thế mọi lớp còn lại. Unit test nên chiếm số lượng lớn vì chạy nhanh và định vị lỗi dễ. Integration test ít hơn nhưng phải xác minh những ranh giới mà mock không thể mô phỏng đáng tin cậy. End-to-end test nên tập trung vào các luồng quan trọng nhất.
+Do not use one test layer to replace all others. Unit tests should make up the majority because they run quickly and localize failures easily. Integration tests are fewer, yet must verify boundaries that mocks cannot reliably simulate. End-to-end tests should focus on the most critical flows.
 
 ```mermaid
 flowchart TD
-    A["Source + dependency lock"] --> B["Compile với JDK 25 / --release 25"]
+    A["Source + dependency lock"] --> B["Compile with JDK 25 / --release 25"]
     B --> C["Unit & functional tests"]
     C --> D["Concurrent tests"]
     D --> E["Component & contract tests"]
-    E --> F["Integration tests với dịch vụ thật"]
+    E --> F["Integration tests with real services"]
     F --> G["Package JAR / runtime image / container"]
-    G --> H["Smoke test artifact đã đóng gói"]
+    G --> H["Smoke test packaged artifact"]
     H --> I["Deploy staging / canary"]
-    I --> J["Readiness, metrics, logs và rollback gate"]
+    I --> J["Readiness, metrics, logs, and rollback gate"]
 ```
 
-Mỗi lớp nên tạo bằng chứng có thể truy vết: test report, log, artifact checksum, dependency report và kết quả smoke test. Khi một bước thất bại, pipeline phải giữ lại thông tin đủ để xác định lỗi ở source, dependency, build configuration hay runtime.
+Each layer should produce traceable evidence: test reports, logs, artifact checksums, dependency reports, and smoke test results. When a step fails, the pipeline must retain enough information to pinpoint whether the error lies in source code, dependencies, build configuration, or runtime.
 
-## 2. Thiết lập JDK và test framework cho Java 25
+## 2. Setting up JDK and test frameworks for Java 25
 
-JDK dùng để chạy Maven/Gradle, JDK dùng để compile và JDK dùng để chạy test có thể khác nhau. Cần khai báo rõ để máy phát triển, CI và môi trường phát hành không vô tình dùng các cấu hình khác nhau.
+The JDK used to run Maven/Gradle, the JDK used to compile, and the JDK used to run tests may differ. Declare them explicitly so developer machines, CI, and release environments do not accidentally use different configurations.
 
-Với dự án đặt Java 25 làm baseline:
+For projects setting Java 25 as the baseline:
 
-- Dùng JDK 25 làm toolchain compile và test.
-- Dùng `--release 25` để giới hạn source language, bytecode target và Java SE API có sẵn ở release 25.
-- Ghim phiên bản Maven/Gradle Wrapper và plugin build.
-- Chỉ bật preview flags nếu source thực sự dùng preview API của JDK 25; không bật preview toàn cục chỉ vì dự án chạy JDK 25.
-- Nếu production chạy trên một JDK khác, thêm runtime đó vào ma trận kiểm thử.
+- Use JDK 25 as the compile and test toolchain.
+- Use `--release 25` to restrict source language, bytecode target, and Java SE APIs available in release 25.
+- Pin Maven/Gradle Wrapper and build plugin versions.
+- Only enable preview flags if source genuinely uses JDK 25 preview APIs; do not enable preview globally just because the project runs JDK 25.
+- If production runs on another JDK, add that runtime to the test matrix.
 
-### 2.1. JUnit 6 là lựa chọn hiện hành
+### 2.1. JUnit 6 is the current choice
 
-JUnit 6.1.3 là bản GA tại mốc cập nhật và yêu cầu Java 17 trở lên khi chạy. Vì thế nó có thể chạy test suite trên JDK 25. JUnit Jupiter vẫn là programming/extension model của JUnit 6; các package quen thuộc như `org.junit.jupiter.api` tiếp tục được sử dụng.
+JUnit 6.1.3 is the GA release at the update milestone and requires Java 17 or newer to run. Thus it can run test suites on JDK 25. JUnit Jupiter remains JUnit 6's programming/extension model; familiar packages like `org.junit.jupiter.api` continue to be used.
 
-Ví dụ test chức năng:
+Functional test example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -100,13 +100,13 @@ class PriceCalculatorTest {
 }
 ```
 
-Bài test thể hiện hợp đồng nghiệp vụ, không kiểm tra implementation detail như số lần gọi một private method. Khi thuật toán bên trong được refactor nhưng kết quả theo hợp đồng không đổi, test vẫn nên tiếp tục pass.
+Tests express the business contract, not implementation details like how many times a private method was called. When internal algorithms are refactored while the contract output remains unchanged, tests should continue to pass.
 
-### 2.2. Maven: cấu hình compiler và Surefire/Failsafe
+### 2.2. Maven: configuring compiler and Surefire/Failsafe
 
-Maven Surefire chạy unit test trong phase `test`. Maven Failsafe chạy integration test trong các phase `integration-test` và `verify`. Failsafe có cả `post-integration-test` để dọn môi trường sau khi test thất bại, rồi mới xác nhận build ở `verify`. Vì vậy, lệnh đầy đủ thường dùng cho CI là `mvn verify`, không chỉ `mvn test`.
+Maven Surefire runs unit tests in the `test` phase. Maven Failsafe runs integration tests in the `integration-test` and `verify` phases. Failsafe also includes `post-integration-test` to clean up the environment after test failures before verifying the build in `verify`. Therefore, the full command typically used in CI is `mvn verify`, not just `mvn test`.
 
-Ví dụ phần cấu hình trọng yếu trong `pom.xml`:
+Example key configuration in `pom.xml`:
 
 ```xml
 <properties>
@@ -162,32 +162,32 @@ Ví dụ phần cấu hình trọng yếu trong `pom.xml`:
 </build>
 ```
 
-Với cấu hình này, các class như `OrderServiceTest` được Surefire phát hiện theo quy ước test thông thường; class có hậu tố `IT` được Failsafe chọn cho integration test. Nếu dự án có naming convention khác, cấu hình include/exclude một cách tường minh.
+With this configuration, classes like `OrderServiceTest` are discovered by Surefire under standard test conventions; classes with the `IT` suffix are picked up by Failsafe for integration tests. If the project uses another naming convention, configure includes/excludes explicitly.
 
-Các lệnh thường dùng:
+Common commands:
 
 ```bash
-# Chỉ chạy unit/functional tests
+# Run unit/functional tests only
 mvn test
 
-# Chạy unit tests và đóng gói; chưa chạy Failsafe integration tests
+# Run unit tests and package; does not run Failsafe integration tests yet
 mvn package
 
-# Chạy unit + integration tests và kiểm tra kết quả cuối lifecycle
+# Run unit + integration tests and check final lifecycle results
 mvn verify
 
-# Chạy một test class
+# Run a single test class
 mvn -Dtest=PriceCalculatorTest test
 
-# Chạy một integration test class theo Failsafe
+# Run a single integration test class via Failsafe
 mvn -Dit.test=OrderRepositoryIT verify
 ```
 
-Không dùng `-DskipTests` hoặc `-Dmaven.test.skip=true` như cấu hình mặc định của CI. Nếu cần tạo artifact tạm thời không test, phải có một job kiểm thử đầy đủ trước khi phát hành.
+Do not use `-DskipTests` or `-Dmaven.test.skip=true` as the default CI configuration. If creating a temporary artifact without tests is needed, there must be a full test job before release.
 
-### 2.3. Gradle: toolchain và JUnit Platform
+### 2.3. Gradle: toolchain and JUnit Platform
 
-Gradle toolchain giúp chỉ định JDK dùng để compile và chạy test, không phụ thuộc vào JDK khởi chạy Gradle daemon:
+Gradle toolchains specify the JDK used to compile and run tests, independent of the JDK launching the Gradle daemon:
 
 ```kotlin
 plugins {
@@ -213,28 +213,28 @@ tasks.test {
 }
 ```
 
-Gradle chạy test trong JVM process riêng và tạo HTML/XML reports. Khi cần tách integration tests, dùng JVM Test Suite plugin hoặc tạo source set và `Test` task riêng; nối task đó vào lifecycle `check` để CI không bỏ quên.
+Gradle runs tests in a separate JVM process and generates HTML/XML reports. When separating integration tests, use the JVM Test Suite plugin or create a dedicated source set and `Test` task; wire that task into the `check` lifecycle so CI does not omit it.
 
-Ví dụ lệnh:
+Example commands:
 
 ```bash
-# Unit và functional tests
+# Unit and functional tests
 ./gradlew test
 
-# Toàn bộ verification tasks đã nối vào check
+# All verification tasks wired into check
 ./gradlew check
 
-# Build sạch và kiểm tra
+# Clean build and check
 ./gradlew clean check
 ```
 
-Ghim Gradle Wrapper và commit file checksum của distribution nếu tổ chức yêu cầu. Không dựa vào Gradle cài sẵn trên máy developer để quyết định build đang chạy bằng phiên bản nào.
+Pin Gradle Wrapper and commit distribution checksum files if required by organizational policy. Do not rely on Gradle pre-installed on a developer machine to decide which version runs the build.
 
-## 3. Viết functional test theo hợp đồng nghiệp vụ
+## 3. Writing functional tests against business contracts
 
-Functional test xác nhận đầu vào, đầu ra, trạng thái và side effect mà người dùng hoặc module khác quan sát được. Một test tốt mô tả hành vi trong tên test và giữ phần arrange/act/assert ngắn gọn.
+Functional tests verify inputs, outputs, state, and side effects observable by users or other modules. A good test describes behavior in its test name and keeps arrange/act/assert concise.
 
-Ví dụ một quy tắc đặt hàng:
+Example of an ordering rule:
 
 ```java
 @Test
@@ -253,57 +253,57 @@ void rejectsOrderWhenAvailableStockIsInsufficient() {
 }
 ```
 
-Bài test xác nhận cả exception lẫn invariant: khi không đủ hàng, số lượng tồn kho không bị giảm. Chỉ assert exception có thể bỏ sót bug khi service đã thay đổi dữ liệu trước lúc ném lỗi.
+The test verifies both the exception and the invariant: when stock is insufficient, inventory quantity is not decremented. Asserting only the exception can miss bugs where the service mutates data before throwing.
 
-### 3.1. Bao phủ trường hợp biên
+### 3.1. Covering boundary cases
 
-Với mỗi use case, kiểm tra ít nhất:
+For each use case, test at least:
 
-- Dữ liệu hợp lệ thông thường.
-- Dữ liệu rỗng, null hoặc thiếu trường bắt buộc.
-- Giá trị nhỏ nhất/lớn nhất và vượt giới hạn.
-- Trạng thái nghiệp vụ không cho phép chuyển tiếp.
-- Người dùng không đủ quyền.
-- Dependency trả về rỗng, lỗi hoặc dữ liệu sai định dạng.
-- Retry có tạo side effect trùng lặp hay không.
-- Thời gian, timezone, locale và rounding nếu nghiệp vụ có sử dụng.
+- Typical valid data.
+- Empty, null, or missing required fields.
+- Minimum/maximum values and out-of-bounds values.
+- Business states where transitions are disallowed.
+- Unauthorized users.
+- Dependencies returning empty results, errors, or malformed data.
+- Whether retries create duplicate side effects.
+- Time, timezone, locale, and rounding if used by the business logic.
 
-Đừng viết test cho mọi tổ hợp input một cách máy móc. Chọn các phân vùng tương đương và ranh giới có ý nghĩa với quy tắc nghiệp vụ.
+Do not mechanically write tests for every input combination. Choose equivalence partitions and boundaries meaningful to the business rules.
 
-### 3.2. Dùng fake/mock đúng chỗ
+### 3.2. Using fakes/mocks in the right places
 
-Mock hữu ích khi kiểm tra một adapter gọi dependency theo hợp đồng, nhưng không nên mock mọi thứ trong một bài test. Nếu mock repository, transaction manager, mapper và domain service cùng lúc, test có thể chỉ xác nhận các mock được gọi theo kịch bản đã viết.
+Mocks are useful when testing that an adapter invokes a dependency according to contract, but you should not mock everything in a single test. Mocking the repository, transaction manager, mapper, and domain service simultaneously may only verify that mocks were called according to a scripted scenario.
 
-Quy tắc thực tế:
+Practical rules:
 
-| Thành phần | Nên dùng |
+| Component | Recommended approach |
 |---|---|
-| Quy tắc tính toán thuần | Object thật, dữ liệu trực tiếp |
-| Clock hoặc random | Clock/Random được inject để test xác định |
-| HTTP client adapter | Mock ở unit test; HTTP stub hoặc service thật ở integration test |
-| Database repository | Database thật trong integration test quan trọng |
-| Message broker | Broker thật trong container cho serialization, ack, retry và ordering |
-| Hệ thống thanh toán bên ngoài | Sandbox/contract test; mock cho unit test |
-| Filesystem | Temporary directory riêng cho từng test |
+| Pure calculation rules | Real objects, direct data |
+| Clock or random | Injected Clock/Random for deterministic tests |
+| HTTP client adapter | Mock in unit tests; HTTP stub or real service in integration tests |
+| Database repository | Real database in critical integration tests |
+| Message broker | Real broker in a container for serialization, ack, retry, and ordering |
+| External payment system | Sandbox/contract tests; mocks for unit tests |
+| Filesystem | Dedicated temporary directory per test |
 
-Tránh mock static/global API khi có thể inject collaborator rõ ràng. Một dependency có thể thay thế bằng interface hoặc function thường làm code dễ kiểm thử và dễ bảo trì hơn.
+Avoid mocking static/global APIs when collaborators can be explicitly injected. Dependencies replaceable via interfaces or functions generally make code easier to test and maintain.
 
-## 4. Kiểm thử code đồng thời một cách xác định
+## 4. Testing concurrent code deterministically
 
-Test đồng thời phải điều khiển được thời điểm các thread bắt đầu, chờ nhau và kết thúc. Nếu dùng `Thread.sleep` để hy vọng race condition xảy ra, bài test phụ thuộc vào tốc độ CPU, scheduler và tải của máy CI.
+Concurrency tests must control when threads start, wait for each other, and finish. Using `Thread.sleep` to hope a race condition occurs makes tests dependent on CPU speed, the scheduler, and CI machine load.
 
-Các công cụ đồng bộ hữu ích trong JDK:
+Useful synchronization utilities in the JDK:
 
-- `CountDownLatch`: chờ một hoặc nhiều thread tới điểm đồng bộ.
-- `CyclicBarrier`: buộc một nhóm thread cùng tới barrier trước khi tiếp tục.
-- `Phaser`: điều phối nhiều phase với số participant thay đổi.
-- `Semaphore`: giới hạn số tác vụ đồng thời.
-- `Future.get(timeout, unit)`: chờ kết quả có giới hạn thời gian.
-- `ExecutorService`: quản lý lifecycle nhóm task; từ Java 19 có thể dùng trong try-with-resources.
+- `CountDownLatch`: wait for one or more threads to reach a synchronization point.
+- `CyclicBarrier`: force a group of threads to arrive at a barrier together before proceeding.
+- `Phaser`: coordinate multiple phases with dynamic participant counts.
+- `Semaphore`: limit the number of concurrent tasks.
+- `Future.get(timeout, unit)`: wait for a result with a time bound.
+- `ExecutorService`: manage task group lifecycle; usable in try-with-resources since Java 19.
 
-### 4.1. Ví dụ kiểm tra nhiều cập nhật đồng thời
+### 4.1. Example testing multiple concurrent updates
 
-Giả sử `Counter` phải tăng chính xác khi nhiều worker cùng gọi `increment()`. Test dùng hai latch: một latch xác nhận mọi worker đã sẵn sàng, latch còn lại mở cổng bắt đầu:
+Suppose `Counter` must increment accurately when multiple workers call `increment()` concurrently. The test uses two latches: one confirms all workers are ready, and the other opens the starting gate:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -363,25 +363,25 @@ class CounterConcurrencyTest {
 }
 ```
 
-Test có deadline ở cả lớp JUnit và từng Future. Nếu task deadlock hoặc không phản hồi, test thất bại thay vì treo vô hạn. `ThreadSafeCounter` ở đây là class đang được kiểm tra; nếu thay bằng `int` không đồng bộ, test có thể phát hiện mất cập nhật khi chạy lặp đủ nhiều.
+The test sets deadlines at both the JUnit level and per Future. If a task deadlocks or stops responding, the test fails rather than hanging indefinitely. `ThreadSafeCounter` here is the class under test; if replaced with an unsynchronized `int`, the test can catch lost updates when repeated often enough.
 
-Không xem một lần pass là bằng chứng tuyệt đối rằng không có race. Chạy test nhiều lần trong một job stress riêng, đồng thời dùng phân tích code và công cụ phù hợp với mức độ quan trọng của component.
+Do not treat a single pass as absolute proof that no race exists. Repeat tests multiple times in a dedicated stress job, and use code inspection and tooling suited to the component's criticality.
 
-### 4.2. Kiểm tra ordering và visibility
+### 4.2. Testing ordering and visibility
 
-Một số lỗi không nằm ở phép cộng mà nằm ở thứ tự quan sát:
+Some bugs lie not in addition, but in observation ordering:
 
-- Thread B đọc flag `ready = true` nhưng dữ liệu liên quan vẫn chưa nhìn thấy.
-- Hai request cùng kiểm tra tồn kho rồi cùng trừ hàng.
-- Một task đã bị cancel nhưng vẫn tiếp tục ghi vào database.
-- Listener nhận message trước khi transaction ghi dữ liệu được commit.
-- Cache trả object đang được sửa bởi thread khác.
+- Thread B reads flag `ready = true` while related data is not yet visible.
+- Two requests both check stock and then both deduct inventory.
+- A canceled task keeps writing to the database.
+- A listener receives a message before the transaction writing data commits.
+- A cache returns an object currently being mutated by another thread.
 
-Dùng barrier/latch để ép các thread đi vào đúng vùng cạnh tranh. Assert invariant cuối cùng và cả side effect. Nếu cần xác minh happens-before, kiểm tra cách dùng `volatile`, lock, atomic và concurrent collection theo Java Memory Model.
+Use barriers/latches to force threads into the exact contention region. Assert final invariants as well as side effects. When verifying happens-before, inspect usage of `volatile`, locks, atomics, and concurrent collections under the Java Memory Model.
 
-### 4.3. Kiểm thử timeout, interrupt và cancellation
+### 4.3. Testing timeout, interrupt, and cancellation
 
-Một test cancellation cần xác nhận task nhận interrupt, dừng công việc và giải phóng tài nguyên. Không chỉ assert rằng API `cancel(true)` trả về `true`.
+A cancellation test needs to confirm that the task receives the interrupt, stops work, and releases resources. Do not merely assert that `cancel(true)` returns `true`.
 
 ```java
 @Test
@@ -409,23 +409,23 @@ void cancelledTaskStopsCooperatively() throws Exception {
 }
 ```
 
-Ví dụ kiểm tra task phản ứng với interrupt. Trong ứng dụng thật, nên bổ sung assertion rằng transaction, socket, file hoặc resource đã được đóng/rollback theo hợp đồng.
+The example verifies that the task responds to interrupts. In a real application, add assertions that transactions, sockets, files, or resources are closed/rolled back according to contract.
 
-### 4.4. Không dùng timeout làm cơ chế đồng bộ
+### 4.4. Do not use timeout as a synchronization mechanism
 
-`@Timeout` là hàng rào phát hiện test bị treo hoặc quá chậm. Nó không bảo đảm một thread đã chạy tới điểm cần kiểm tra. Dùng latch/barrier để đồng bộ, rồi dùng timeout để giới hạn thời gian chờ.
+`@Timeout` is a guardrail to detect hung or overly slow tests. It does not guarantee a thread has reached the point being checked. Use latches/barriers to synchronize, then use timeouts to bound wait times.
 
-Không dựa vào:
+Do not rely on:
 
-- `Thread.sleep(100)` để hy vọng worker đã chạy.
-- Thứ tự thực thi thread theo thứ tự submit.
-- Số CPU core của máy developer.
-- Một test pass một lần sau khi chạy thủ công.
-- Việc thread bị interrupt đồng nghĩa với tác vụ bên ngoài đã rollback.
+- `Thread.sleep(100)` hoping a worker has run.
+- Thread execution order matching submission order.
+- The developer machine's CPU core count.
+- A single passing manual test run.
+- Assuming thread interruption equates to external operation rollback.
 
-### 4.5. Test JUnit chạy song song và test code đồng thời là hai việc khác nhau
+### 4.5. Parallel JUnit tests and testing concurrent code are two different things
 
-JUnit 6 mặc định chạy Jupiter tests tuần tự. Có thể bật parallel execution bằng file `junit-platform.properties`:
+JUnit 6 runs Jupiter tests sequentially by default. Parallel execution can be enabled via `junit-platform.properties`:
 
 ```properties
 junit.jupiter.execution.parallel.enabled = true
@@ -434,35 +434,35 @@ junit.jupiter.execution.parallel.config.strategy = fixed
 junit.jupiter.execution.parallel.config.fixed.parallelism = 4
 ```
 
-Bật chế độ này khiến nhiều test case chạy cùng lúc. Nó **không tự kiểm tra thread safety của ứng dụng**; mỗi test vẫn phải có dữ liệu và tài nguyên riêng.
+Enabling this mode runs multiple test cases at the same time. It **does not automatically test application thread safety**; each test must still keep its own data and resources isolated.
 
-Dùng `@ResourceLock` khi nhiều test cần truy cập tài nguyên JVM dùng chung như system properties, locale, timezone hoặc file chung. Dùng `@Isolated` cho class cần chạy riêng, không đồng thời với test khác. Với test database, ưu tiên schema/database riêng theo test thay vì khóa toàn bộ suite.
+Use `@ResourceLock` when multiple tests access shared JVM resources such as system properties, locale, timezone, or shared files. Use `@Isolated` for classes that must run alone, never concurrently with other tests. For test databases, prefer per-test schemas/databases instead of locking the entire suite.
 
-Chỉ bật parallel execution sau khi bộ test chạy ổn định tuần tự. Sau đó tăng concurrency có kiểm soát và xử lý các test dùng chung tài nguyên.
+Only enable parallel execution after the test suite runs stably sequentially. Then increase concurrency gradually and address tests sharing resources.
 
-### 4.6. Kiểm thử memory-model và benchmark
+### 4.6. Testing memory-model behavior and benchmarks
 
-JUnit phù hợp để kiểm tra hành vi ứng dụng và invariant. Với thuật toán concurrent cấp thấp, memory visibility hoặc các biến thể interleaving khó tái hiện, dùng [OpenJDK jcstress](https://openjdk.org/projects/code-tools/jcstress/) như một công cụ stress test chuyên biệt. Với đo throughput/latency, dùng benchmark harness như JMH; không dùng thời gian chạy của unit test để kết luận hiệu năng.
+JUnit is well suited to checking application behavior and invariants. For low-level concurrent algorithms, memory visibility, or hard-to-reproduce interleaving variants, use [OpenJDK jcstress](https://openjdk.org/projects/code-tools/jcstress/) as a specialized stress-testing tool. For throughput/latency measurements, use a benchmark harness like JMH; never use unit test durations to draw performance conclusions.
 
-## 5. Integration test với database, broker và HTTP service
+## 5. Integration testing with databases, brokers, and HTTP services
 
-Mock có thể xác nhận application gọi repository, nhưng không chứng minh SQL chạy đúng trên database thực. Integration test nên dùng phiên bản dịch vụ tương thích với production, dữ liệu độc lập và lifecycle rõ ràng.
+Mocks can confirm the application invokes a repository, but do not prove SQL executes properly against a real database. Integration tests should use service versions compatible with production, independent data, and clear lifecycles.
 
-Các trường hợp nên có integration test:
+Cases that warrant integration tests:
 
-- SQL query, index, constraint và transaction rollback.
-- Migration từ schema hiện tại lên schema mới.
-- Serialization/deserialization của message.
-- Ack, retry, dead-letter và ordering của broker.
-- HTTP timeout, TLS, authentication và error mapping.
-- Cache eviction, TTL và serialization.
-- File permission, path và atomic move nếu ứng dụng làm việc với file.
+- SQL queries, indexes, constraints, and transaction rollbacks.
+- Migrations from the current schema to the new schema.
+- Message serialization/deserialization.
+- Broker ack, retry, dead-letter, and ordering behavior.
+- HTTP timeouts, TLS, authentication, and error mapping.
+- Cache eviction, TTL, and serialization.
+- File permissions, paths, and atomic moves if the application handles files.
 
-### 5.1. Testcontainers 2.x cho PostgreSQL
+### 5.1. Testcontainers 2.x for PostgreSQL
 
-Testcontainers cung cấp container tạm thời cho database, broker và các dịch vụ có thể chạy trong container. Trong Testcontainers 2.x, các module được đổi tên với prefix `testcontainers-`; ví dụ `testcontainers-junit-jupiter` và `testcontainers-postgresql`.
+Testcontainers provides ephemeral containers for databases, brokers, and services runnable in containers. In Testcontainers 2.x, modules were renamed with the `testcontainers-` prefix; for example, `testcontainers-junit-jupiter` and `testcontainers-postgresql`.
 
-Ví dụ dependency Maven với BOM:
+Example Maven dependencies with BOM:
 
 ```xml
 <dependencyManagement>
@@ -496,9 +496,9 @@ Ví dụ dependency Maven với BOM:
 </dependencies>
 ```
 
-Ví dụ test repository:
+Example repository test:
 
-Trong Testcontainers 2.x, `PostgreSQLContainer` đã chuyển sang package `org.testcontainers.postgresql` và không còn là generic class. Dùng kiểu `PostgreSQLContainer` trực tiếp; cú pháp `PostgreSQLContainer<?>` và import `org.testcontainers.containers.PostgreSQLContainer` thuộc API 1.x cũ.
+In Testcontainers 2.x, `PostgreSQLContainer` moved to package `org.testcontainers.postgresql` and is no longer a generic class. Use the `PostgreSQLContainer` type directly; `PostgreSQLContainer<?>` syntax and `org.testcontainers.containers.PostgreSQLContainer` imports belong to the legacy 1.x API.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -551,105 +551,105 @@ class CustomerRepositoryIT {
 }
 ```
 
-Ví dụ tập trung vào database thật và JDBC protocol. Trong dự án thực tế, gọi repository/DAO của ứng dụng để kiểm tra mapping, transaction và migration; không chỉ chạy SQL trực tiếp từ test.
+The example focuses on a real database and JDBC protocol. In a real project, invoke the application's repository/DAO to verify mapping, transactions, and migrations; do not only execute raw SQL directly from tests.
 
-Image tag ở ví dụ là minh họa. Với CI/release, pin image version đã được phê duyệt, tốt hơn nữa pin digest; cập nhật image có kiểm soát và chạy lại integration suite.
+The image tag in the example is illustrative. For CI/release, pin an approved image version, or better yet pin its digest; update images in a controlled manner and re-run the integration suite.
 
-### 5.2. Lưu ý quan trọng về Testcontainers và parallel tests
+### 5.2. Important note on Testcontainers and parallel tests
 
-Testcontainers JUnit Jupiter extension quản lý vòng đời field có `@Container`: field static dùng chung trong các test method của class; field instance được khởi động/dừng cho mỗi test method. Tuy nhiên, tài liệu Testcontainers ghi rõ extension này chỉ được kiểm thử với test execution tuần tự; chạy song song không được hỗ trợ và có thể tạo side effect.
+The Testcontainers JUnit Jupiter extension manages the lifecycle of fields annotated with `@Container`: static fields are shared across test methods in the class; instance fields are started/stopped for each test method. However, Testcontainers documentation states explicitly that this extension is only tested with sequential test execution; parallel execution is unsupported and may cause side effects.
 
-Vì vậy:
+Therefore:
 
-- Không đặt test class dùng extension này vào execution mode `CONCURRENT`.
-- Không bật global JUnit parallel execution rồi giả định extension tự cô lập container.
-- Nếu cần test đồng thời nhiều request tới cùng database, giữ lifecycle container tuần tự ở cấp test class và tạo concurrency bên trong **một test method** với dữ liệu riêng.
-- Nếu cần nhiều integration test chạy song song, tự quản lý container lifecycle hoặc môi trường độc lập; tạo database/schema/queue/topic và resource name riêng cho mỗi test worker.
-- Không dùng reusable containers làm mặc định cho CI; tính năng đó còn experimental và tài liệu dự án không khuyến nghị cho CI.
+- Do not place test classes using this extension in `CONCURRENT` execution mode.
+- Do not enable global JUnit parallel execution assuming the extension automatically isolates containers.
+- If testing concurrent requests against the same database, keep the container lifecycle sequential at the test class level and create concurrency inside **a single test method** with isolated data.
+- If running multiple integration tests in parallel, manage container lifecycles or independent environments yourself; create distinct databases/schemas/queues/topics and resource names per test worker.
+- Do not use reusable containers as the CI default; that feature remains experimental and project documentation advises against it for CI.
 
-### 5.3. Cô lập dữ liệu và dọn dẹp
+### 5.3. Isolating data and cleaning up
 
-Một integration test cần xác định rõ ai sở hữu dữ liệu và khi nào dữ liệu được xóa:
+An integration test must clarify who owns data and when data is deleted:
 
-- Tạo database/schema riêng hoặc dùng tenant ID duy nhất.
-- Dùng transaction rollback khi toàn bộ test nằm trong một transaction và ứng dụng không commit sang connection khác.
-- Với message broker, dùng topic/queue riêng hoặc xóa message sau test.
-- Với object storage, dùng bucket/prefix riêng.
-- Với filesystem, dùng temporary directory và dọn trong `@AfterEach`/`@TempDir`.
-- Không dùng chung account hoặc dữ liệu production.
-- Không dựa vào thứ tự test để chuẩn bị dữ liệu cho test tiếp theo.
+- Create a separate database/schema or use a unique tenant ID.
+- Use transaction rollback when the entire test runs inside a single transaction and the application does not commit on another connection.
+- For message brokers, use separate topics/queues or purge messages after tests.
+- For object storage, use separate buckets/prefixes.
+- For filesystems, use temporary directories and clean up in `@AfterEach`/`@TempDir`.
+- Never share production accounts or production data.
+- Never rely on test execution order to prepare data for subsequent tests.
 
-Test chạy lại nhiều lần phải có cùng kết quả. Nếu test chỉ pass khi chạy sau một test khác, dữ liệu test đang bị phụ thuộc.
+Running a test repeatedly must yield the same result. If a test only passes when run after another test, test data is coupled.
 
-## 6. Kiểm thử HTTP integration và hợp đồng API
+## 6. Testing HTTP integration and API contracts
 
-Khi ứng dụng gọi third-party HTTP API, cần xác minh:
+When an application calls third-party HTTP APIs, verify:
 
-- Request path, method, headers và content type.
-- Authentication token được gửi đúng nơi và không xuất hiện trong log.
-- Request/response JSON mapping và schema evolution.
-- Timeout, retry, backoff và idempotency.
-- HTTP status 4xx/5xx được ánh xạ thành lỗi nghiệp vụ đúng.
-- TLS certificate validation và hostname verification.
-- Hành vi khi response rỗng, malformed hoặc quá lớn.
+- Request path, method, headers, and content type.
+- Authentication tokens sent in the right place and absent from logs.
+- Request/response JSON mapping and schema evolution.
+- Timeouts, retries, backoff, and idempotency.
+- HTTP 4xx/5xx statuses mapped accurately to business errors.
+- TLS certificate validation and hostname verification.
+- Behavior on empty, malformed, or oversized responses.
 
-### 6.1. Tách test adapter và contract
+### 6.1. Separating adapter tests and contract tests
 
-Unit test adapter có thể dùng stub/mock để kiểm tra request construction và error mapping. Contract test xác nhận schema/API mà service phụ thuộc. Integration test dùng sandbox hoặc service container nếu có thể tái tạo hành vi thật.
+Adapter unit tests can use stubs/mocks to verify request construction and error mapping. Contract tests confirm the schema/API the service relies on. Integration tests use a sandbox or service container if real behavior can be reproduced.
 
-Không để unit test gọi internet công cộng. Một endpoint bên ngoài có thể đổi dữ liệu, rate-limit, chậm hoặc ngừng hoạt động; khi đó test sẽ không còn xác định.
+Do not let unit tests call the public internet. An external endpoint can change data, rate-limit, slow down, or go offline; tests then become non-deterministic.
 
-### 6.2. Kiểm thử retry đúng cách
+### 6.2. Testing retries properly
 
-Retry có thể biến một lỗi tạm thời thành thành công, nhưng cũng có thể nhân đôi side effect. Cần test các tình huống:
+Retries can turn a transient failure into success, yet can also duplicate side effects. Test these scenarios:
 
-1. Lần đầu trả 503, lần sau thành công.
-2. Hết retry budget thì trả lỗi có thể quan sát.
-3. Timeout sau khi server đã xử lý request nhưng client chưa nhận response.
-4. Retry một thao tác ghi có idempotency key.
-5. Không retry lỗi xác thực hoặc lỗi dữ liệu không thể khắc phục.
-6. Backoff không vượt deadline của request cha.
+1. First attempt returns 503, subsequent attempt succeeds.
+2. Exhausting the retry budget returns an observable error.
+3. Timeout after the server processed the request but before the client received the response.
+4. Retrying a write operation with an idempotency key.
+5. Not retrying authentication errors or unrecoverable data errors.
+6. Backoff not exceeding the parent request deadline.
 
-Test retry nên điều khiển response bằng fake clock hoặc stub server; không chờ thật nhiều giây chỉ để kiểm tra backoff.
+Retry tests should control responses via a fake clock or stub server; do not actually sleep for many seconds just to test backoff.
 
-## 7. Kiểm thử thư viện bên thứ ba
+## 7. Testing third-party libraries
 
-Thư viện bên thứ ba có thể thay đổi API, default behavior, transitive dependencies, provider hoặc yêu cầu runtime. Khi nâng phiên bản, không chỉ kiểm tra source có compile hay không.
+Third-party libraries can change APIs, default behavior, transitive dependencies, providers, or runtime requirements. When upgrading versions, do not merely check whether source compiles.
 
-### 7.1. Kiểm tra tại ranh giới adapter
+### 7.1. Testing at adapter boundaries
 
-Tạo adapter nội bộ bao quanh thư viện có ảnh hưởng lớn, ví dụ:
+Build internal adapters around high-impact libraries, such as:
 
-- HTTP SDK của nhà cung cấp.
-- JDBC driver.
-- JSON/XML serializer.
-- Cryptographic provider.
-- Cloud storage client.
-- Messaging client.
-- ORM hoặc migration framework.
+- Vendor HTTP SDKs.
+- JDBC drivers.
+- JSON/XML serializers.
+- Cryptographic providers.
+- Cloud storage clients.
+- Messaging clients.
+- ORM or migration frameworks.
 
-Unit test xác nhận adapter chuyển đổi dữ liệu và exception đúng. Integration/contract test xác nhận adapter tương tác đúng với dịch vụ hoặc provider tương thích.
+Unit tests confirm the adapter transforms data and exceptions accurately. Integration/contract tests confirm the adapter interacts properly with compatible services or providers.
 
-Không viết test phụ thuộc vào private class, internal package hoặc cấu trúc object của thư viện. Hãy test API công khai mà ứng dụng thực sự sử dụng.
+Do not write tests depending on private classes, internal packages, or internal object structures of a library. Test the public APIs the application actually uses.
 
-### 7.2. Ma trận tương thích
+### 7.2. Compatibility matrix
 
-| Trục kiểm thử | Cần xác nhận |
+| Test axis | Must confirm |
 |---|---|
-| JDK | Compile và chạy trên JDK 25; kiểm tra runtime JDK production hỗ trợ |
-| Thư viện trực tiếp | API, default behavior và exception không đổi ngoài dự kiến |
-| Dependency bắc cầu | Không có version conflict hoặc dependency bị thay thế ngoài ý muốn |
-| Provider/driver | Phiên bản provider tương thích với thuật toán, database hoặc protocol |
-| JPMS/classpath | Module name, reflective access và service loading hoạt động |
-| Hệ điều hành/architecture | Native library có binary cho OS/CPU đích |
-| TLS/security | Cipher, trust store, certificate và security policy tương thích |
-| Serialization | Dữ liệu cũ và mới có thể đọc theo compatibility contract |
-| License | License của dependency phù hợp với chính sách phân phối |
-| Vulnerability | CVE và advisory được đánh giá trước khi phát hành |
+| JDK | Compiles and runs on JDK 25; test production-supported runtime JDKs |
+| Direct libraries | APIs, default behaviors, and exceptions do not change unexpectedly |
+| Transitive dependencies | No version conflicts or unexpected dependency substitutions |
+| Providers/drivers | Provider versions are compatible with algorithms, databases, or protocols |
+| JPMS/classpath | Module names, reflective access, and service loading work |
+| OS/architecture | Native libraries have binaries for target OS/CPU |
+| TLS/security | Ciphers, trust store, certificates, and security policies are compatible |
+| Serialization | Old and new data can be read per compatibility contract |
+| License | Dependency licenses comply with distribution policy |
+| Vulnerability | CVEs and advisories are evaluated prior to release |
 
-Nếu thư viện hỗ trợ nhiều phiên bản server/protocol, chạy compatibility test trên những phiên bản thực sự được tổ chức cam kết hỗ trợ. Không cần test mọi version có thể tồn tại; cần test version thấp nhất, version đang chạy và version dự kiến nâng cấp.
+If a library supports multiple server/protocol versions, run compatibility tests against the versions the organization actually commits to supporting. You do not need to test every possible version in existence; test the minimum supported version, current version, and planned upgrade version.
 
-### 7.3. Kiểm tra dependency graph
+### 7.3. Inspecting the dependency graph
 
 Maven:
 
@@ -665,95 +665,95 @@ Gradle:
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Tìm các tình huống:
+Look for these situations:
 
-- Hai phiên bản khác nhau của cùng một thư viện.
-- Dependency bị exclude nhưng runtime vẫn cần.
-- Dependency compile-time bị thiếu ở runtime.
-- Provider được nạp theo thứ tự classpath không mong đợi.
-- ServiceLoader không tìm thấy implementation.
-- Thư viện kéo theo API cũ đã bị loại khỏi JDK.
-- Reflection truy cập JDK internals cần `--add-opens` hoặc `--add-exports` không còn được hỗ trợ.
+- Two different versions of the same library.
+- Dependencies excluded that are still needed at runtime.
+- Compile-time dependencies missing at runtime.
+- Providers loaded in an unexpected classpath order.
+- `ServiceLoader` failing to locate an implementation.
+- Libraries pulling in old APIs removed from the JDK.
+- Reflection accessing JDK internals requiring `--add-opens` or `--add-exports` that are no longer supported.
 
-Không thêm hàng loạt `--add-opens` chỉ để làm test pass. Xác định thư viện nào đang phụ thuộc internal API, cập nhật hoặc thay thế nó.
+Do not blindly add `--add-opens` just to make tests pass. Identify which library depends on internal APIs, then update or replace it.
 
-### 7.4. Ghim version và quản lý thay đổi
+### 7.4. Pinning versions and managing changes
 
-- Dùng Maven BOM hoặc Gradle version catalog/platform để quản lý version đồng nhất.
-- Bật dependency locking nếu dự án cần kết quả resolve ổn định.
-- Bật Gradle dependency verification để xác minh checksum/signature của artifact theo policy.
-- Với Maven, dùng Enforcer rules phù hợp để phát hiện version conflict, JDK tối thiểu và dependency không được phép.
-- Review release notes và security advisory trước khi nâng dependency.
-- Không tự động nâng mọi dependency trong production mà không có test matrix.
+- Use Maven BOMs or Gradle version catalogs/platforms to align versions uniformly.
+- Enable dependency locking if the project needs deterministic resolution results.
+- Enable Gradle dependency verification to verify artifact checksums/signatures per policy.
+- With Maven, use appropriate Enforcer rules to detect version conflicts, minimum JDK, and banned dependencies.
+- Review release notes and security advisories before upgrading dependencies.
+- Do not automatically upgrade all dependencies in production without a test matrix.
 
-Mục tiêu là biết chính xác build đang dùng artifact nào, lấy từ repository nào và đã được xác minh theo chính sách nào.
+The goal is knowing exactly which artifacts the build uses, which repositories they came from, and which policies verified them.
 
-## 8. Kiểm tra lỗ hổng, license và SBOM
+## 8. Checking vulnerabilities, licenses, and SBOMs
 
-Kiểm thử thư viện bên thứ ba còn bao gồm supply-chain risk. Một ứng dụng có test pass vẫn có thể chứa dependency có CVE nghiêm trọng hoặc license không phù hợp.
+Third-party library testing also encompasses supply-chain risk. An application with passing tests may still include dependencies with critical CVEs or incompatible licenses.
 
-Các hoạt động cần có:
+Required activities:
 
-1. Quét dependency trực tiếp và bắc cầu để tìm CVE/advisory.
-2. Xem xét khả năng khai thác và việc ứng dụng có thực sự sử dụng code bị ảnh hưởng.
-3. Kiểm tra license và nghĩa vụ phân phối.
-4. Tạo SBOM để biết chính xác thành phần có trong artifact.
-5. Lưu kết quả quét theo artifact/version.
-6. Đặt policy rõ cho CVSS, exploitability, exception và thời hạn khắc phục.
+1. Scan direct and transitive dependencies for CVEs/advisories.
+2. Assess exploitability and whether the application actually exercises affected code.
+3. Verify licenses and distribution obligations.
+4. Generate an SBOM to know the exact components contained in the artifact.
+5. Store scan results tied to the artifact/version.
+6. Establish clear policies for CVSS, exploitability, exceptions, and remediation SLAs.
 
-CycloneDX có plugin cho Maven và Gradle để tạo Software Bill of Materials. Có thể kết hợp OWASP Dependency-Check hoặc OWASP dep-scan để phân tích vulnerability. Scanner không thay thế review; kết quả cần được phân loại và xử lý false positive theo quy trình có lưu vết.
+CycloneDX provides plugins for Maven and Gradle to generate a Software Bill of Materials. This can be paired with OWASP Dependency-Check or OWASP dep-scan for vulnerability analysis. Scanners do not replace human review; findings must be triaged and false positives handled through a documented process.
 
-### Ví dụ tạo SBOM với CycloneDX Maven Plugin
+### Example generating an SBOM with CycloneDX Maven Plugin
 
-Plugin version cần được ghim và cập nhật theo release đã được kiểm tra. Ví dụ gọi goal:
+Plugin versions must be pinned and updated according to tested releases. Example invoking the goal:
 
 ```bash
 mvn org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom
 ```
 
-Kết quả thường là file BOM JSON/XML trong thư mục build. Giữ SBOM gắn với artifact được phát hành để có thể trả lời: bản production đang chạy chứa dependency nào, phiên bản nào và có advisory mới nào ảnh hưởng.
+The output is typically a JSON/XML BOM file in the build directory. Keep the SBOM attached to the released artifact so you can answer: which dependencies and versions does production currently run, and do any new advisories affect it?
 
-### Không xem scanner là cổng duy nhất
+### Do not treat scanners as the sole gate
 
-Một pipeline an toàn kết hợp:
+A secure pipeline combines:
 
-- Dependency graph và lock/verification.
-- Vulnerability scan.
+- Dependency graph and locking/verification.
+- Vulnerability scanning.
 - License policy.
 - SBOM.
-- Review release notes.
-- Integration test trên runtime thực tế.
-- Kiểm tra image/container sau khi đóng gói.
+- Release notes review.
+- Integration tests on the real runtime.
+- Image/container checks after packaging.
 
-## 9. Chạy kiểm thử song song mà không làm test flaky
+## 9. Running tests in parallel without flakiness
 
-Chạy test song song có thể rút ngắn pipeline nhưng chỉ hiệu quả khi test độc lập. Tài nguyên chia sẻ thường gây lỗi khó tái hiện:
+Running tests in parallel can shorten pipelines, but only works safely when tests are independent. Shared resources often cause hard-to-reproduce failures:
 
-- Một test đổi system property, test khác đọc cùng lúc.
-- Hai test ghi cùng file.
-- Hai test dùng cùng database row.
-- Hai test cùng xóa queue/topic.
-- Một test đổi default timezone/locale.
-- Test dùng static mutable singleton.
-- Testcontainers extension quản lý container theo lifecycle không hỗ trợ parallel.
+- One test modifies a system property while another reads it concurrently.
+- Two tests write to the same file.
+- Two tests use the same database row.
+- Two tests purge the same queue/topic.
+- One test changes the default timezone/locale.
+- Tests share a static mutable singleton.
+- Testcontainers extension manages containers in a lifecycle that does not support parallelism.
 
-Trước khi bật parallel:
+Before enabling parallel execution:
 
-1. Chạy từng test độc lập.
-2. Chạy toàn suite tuần tự nhiều lần.
-3. Bật parallel cho nhóm test thuần trước.
-4. Cô lập file, port, database schema, topic và resource name.
-5. Dùng `@ResourceLock`/`@Isolated` khi tài nguyên JVM thực sự cần chia sẻ.
-6. Tăng mức parallel dần và theo dõi failure rate.
-7. Khi test fail, lưu seed, log và thread dump nếu có.
+1. Run each test independently.
+2. Run the entire suite sequentially multiple times.
+3. Enable parallelism for pure unit tests first.
+4. Isolate files, ports, database schemas, topics, and resource names.
+5. Use `@ResourceLock`/`@Isolated` when JVM resources genuinely must be shared.
+6. Increase parallelism gradually and monitor failure rates.
+7. When a test fails, preserve the seed, logs, and thread dumps if available.
 
-Không dùng cơ chế rerun flaky test để che giấu race condition. Rerun có thể hữu ích để thu thập bằng chứng, nhưng test flaky cần được phân tích và sửa.
+Do not use flaky test reruns to hide race conditions. Reruns can be helpful for collecting evidence, yet flaky tests must be analyzed and fixed.
 
-## 10. Kiểm tra cấu hình build và chạy trên JDK 25
+## 10. Verifying build configuration and execution on JDK 25
 
-Một dự án có thể compile trên JDK mới nhưng chạy trên runtime thiếu module, provider hoặc native library. Kiểm tra cả build JDK lẫn runtime image.
+A project may compile on a new JDK yet run on a runtime lacking modules, providers, or native libraries. Verify both the build JDK and runtime image.
 
-### 10.1. Kiểm tra release target
+### 10.1. Verifying the release target
 
 ```bash
 java --version
@@ -762,230 +762,230 @@ mvn --version
 ./gradlew --version
 ```
 
-Khi dùng Maven Compiler Plugin, `<release>25</release>` giúp compiler giới hạn API theo Java SE 25. Khác với chỉ đặt source/target, `--release` cũng kiểm soát tập API platform có thể tham chiếu.
+With Maven Compiler Plugin, `<release>25</release>` instructs the compiler to restrict APIs to Java SE 25. Unlike setting source/target alone, `--release` also controls the set of platform APIs that can be referenced.
 
-### 10.2. Test preview features có chủ đích
+### 10.2. Testing preview features intentionally
 
-Nếu dự án sử dụng preview API của JDK 25:
+If the project uses JDK 25 preview APIs:
 
-- Compile với `--enable-preview --release 25`.
-- Test JVM cũng phải có `--enable-preview`.
-- Production runtime phải là JDK 25 đúng feature set và bật preview khi chạy.
-- Không phát hành class dùng preview API như artifact portable cho JDK khác.
-- Tách profile preview khỏi build ổn định nếu preview chỉ dùng trong thử nghiệm.
+- Compile with `--enable-preview --release 25`.
+- The test JVM must also include `--enable-preview`.
+- The production runtime must be JDK 25 matching that feature set and enable preview when running.
+- Do not distribute classes using preview APIs as portable artifacts for other JDKs.
+- Separate preview profiles from stable builds if preview is only used experimentally.
 
-Nếu source không dùng preview API, không thêm preview flag vào tất cả test và launch script.
+If source does not use preview APIs, do not add preview flags to all tests and launch scripts.
 
-### 10.3. Test trên các runtime được hỗ trợ
+### 10.3. Testing on supported runtimes
 
-Ma trận tối thiểu nên có:
+A minimum matrix should include:
 
-| Job | JDK | Mục đích |
+| Job | JDK | Purpose |
 |---|---|---|
-| Build baseline | JDK 25 | Compile với `--release 25`, chạy test chính |
-| Runtime production | JDK đúng với production | Kiểm tra behavior, startup và provider |
-| Compatibility | JDK khác nếu tổ chức cam kết hỗ trợ | Phát hiện khác biệt runtime |
-| Container image | Runtime image sẽ phát hành | Kiểm tra module, native libs, permissions và config |
+| Build baseline | JDK 25 | Compile with `--release 25`, run primary tests |
+| Production runtime | Exact production JDK | Verify behavior, startup, and providers |
+| Compatibility | Other JDKs if organization commits to supporting them | Detect runtime differences |
+| Container image | Runtime image to be released | Verify modules, native libs, permissions, and config |
 
-Không chỉ chạy test trong IDE. CI phải dùng Wrapper/toolchain và runtime đã khai báo để tái tạo kết quả.
+Do not run tests only inside the IDE. CI must use Wrappers/toolchains and declared runtimes to reproduce results.
 
-## 11. Kiểm thử artifact sau khi đóng gói
+## 11. Testing the artifact after packaging
 
-Sau khi test source pass, build artifact và kiểm tra chính artifact đó. Test trên classpath phát triển không đảm bảo JAR/container đã đóng gói có đúng dependency hoặc resource.
+After source tests pass, build the artifact and test the artifact itself. Tests on the development classpath do not guarantee the packaged JAR/container has the right dependencies or resources.
 
-Các kiểm tra hữu ích:
+Useful checks:
 
-- Manifest, main class và version metadata.
-- Resource files, migration scripts và service descriptors có trong JAR.
-- Dependency được đóng gói hoặc resolve đúng.
-- Không chứa test-only dependency hoặc secret.
-- Native library có đúng architecture.
-- Logging/configuration có thể override bằng môi trường.
-- TLS trust store và timezone data có mặt nếu ứng dụng cần.
-- Startup và shutdown hoạt động trong container.
+- Manifest, main class, and version metadata.
+- Resource files, migration scripts, and service descriptors present in the JAR.
+- Dependencies packaged or resolved properly.
+- No test-only dependencies or secrets included.
+- Native libraries match the target architecture.
+- Logging/configuration overridable via environment.
+- TLS trust store and timezone data present if needed by the application.
+- Startup and shutdown work inside the container.
 
-### 11.1. Test executable JAR
+### 11.1. Testing an executable JAR
 
 ```bash
 mvn clean verify
 java -jar target/application.jar --help
 ```
 
-Lệnh `--help` chỉ là smoke test minh họa nếu ứng dụng hỗ trợ option đó. Với service web, chạy artifact trong môi trường test và kiểm tra readiness endpoint, một luồng request quan trọng và graceful shutdown.
+`--help` is only an illustrative smoke test if the application supports that option. For web services, run the artifact in a test environment and verify the readiness endpoint, a critical request flow, and graceful shutdown.
 
-### 11.2. jlink và jpackage
+### 11.2. jlink and jpackage
 
-Nếu đóng gói runtime image riêng:
+If packaging a custom runtime image:
 
-- Dùng `jdeps` để phân tích module dependency.
-- Tạo runtime bằng `jlink` với các module ứng dụng thực sự cần.
-- Chạy integration/smoke test trên runtime image mới tạo.
-- Dùng `jpackage` nếu cần installer/package native theo OS.
-- Test cài đặt, upgrade, uninstall, file permission và service startup trên môi trường sạch.
+- Use `jdeps` to analyze module dependencies.
+- Build the runtime with `jlink` containing the modules the application truly needs.
+- Run integration/smoke tests on the newly created runtime image.
+- Use `jpackage` if OS-native installers/packages are needed.
+- Test installation, upgrade, uninstall, file permissions, and service startup on a clean environment.
 
-Không suy ra runtime image đúng chỉ vì `jlink` tạo thành công. Một module được nạp qua reflection hoặc ServiceLoader có thể không được phát hiện đầy đủ bằng phân tích tĩnh; cần bổ sung module có chủ đích và test đường chạy thật.
+Do not conclude a runtime image is valid just because `jlink` succeeded. Modules loaded via reflection or `ServiceLoader` may not be fully detected by static analysis; add modules intentionally and test real execution paths.
 
-## 12. Smoke test và verification sau triển khai
+## 12. Post-deployment smoke tests and verification
 
-Smoke test xác nhận ứng dụng vừa triển khai có thể khởi động và thực hiện một số hành vi trọng yếu. Nó không thay thế integration suite, nhưng phát hiện lỗi cấu hình và đóng gói mà test trước deploy không thấy.
+Smoke tests confirm the newly deployed application can start and perform essential behaviors. They do not replace the integration suite, yet catch configuration and packaging defects missed by pre-deploy tests.
 
-Checklist sau deploy:
+Post-deployment checklist:
 
-1. Process/container khởi động thành công.
-2. Readiness endpoint chỉ trả healthy sau khi dependency bắt buộc sẵn sàng.
-3. Liveness endpoint phản ánh trạng thái process, không phụ thuộc mọi dịch vụ bên ngoài.
-4. Database connection và migration ở trạng thái đúng.
-5. Broker consumer/producer kết nối và hoạt động.
-6. Authentication/TLS/certificate hợp lệ.
-7. Một request đọc và một request ghi thử trong namespace test an toàn.
-8. Log, metrics và tracing được phát ra.
-9. Graceful shutdown không bỏ sót transaction/message đang xử lý.
-10. Canary/rollout không làm error rate hoặc latency vượt ngưỡng.
+1. Process/container starts successfully.
+2. Readiness endpoint returns healthy only after mandatory dependencies are ready.
+3. Liveness endpoint reflects process health without depending on all external services.
+4. Database connections and migrations are in the expected state.
+5. Broker consumers/producers connect and operate.
+6. Authentication/TLS/certificates are valid.
+7. A test read request and test write request succeed in a safe test namespace.
+8. Logs, metrics, and tracing are emitted.
+9. Graceful shutdown does not drop in-flight transactions/messages.
+10. Canary/rollout does not push error rates or latency over thresholds.
 
-Không chạy smoke test ghi dữ liệu thật vào tenant production nếu không có cơ chế cleanup và idempotency. Dùng synthetic identity, test resource hoặc endpoint health được thiết kế cho mục đích đó.
+Do not run smoke tests that write real data into production tenants unless cleanup and idempotency mechanisms exist. Use synthetic identities, test resources, or health endpoints designed for that purpose.
 
-### Rollback và migration
+### Rollback and migrations
 
-Nếu release có database migration, rollback ứng dụng không tự động rollback schema. Thiết kế migration theo hướng backward-compatible khi có thể: thêm cột nullable, deploy code đọc/ghi tương thích, backfill, rồi mới loại bỏ cấu trúc cũ ở release sau. Test upgrade từ schema hiện hành và kiểm tra dữ liệu sau migration.
+If a release includes database migrations, rolling back the application does not automatically roll back the schema. Design migrations to be backward-compatible whenever possible: add nullable columns, deploy compatible read/write code, backfill, and only remove legacy structures in a subsequent release. Test upgrading from the current schema and verify data after migration.
 
-## 13. Tổ chức CI pipeline theo chi phí và rủi ro
+## 13. Organizing the CI pipeline by cost and risk
 
-Không phải mọi test cần chạy sau mỗi thay đổi tài liệu hoặc mỗi commit. Một pipeline có thể chia thành các lớp:
+Not every test needs to run after every documentation edit or every commit. A pipeline can be tiered:
 
-| Thời điểm | Bước | Mục tiêu |
+| Stage | Step | Goal |
 |---|---|---|
-| Pull request | Compile, unit/functional tests, static analysis | Feedback nhanh |
-| Pull request | Concurrent tests trọng yếu, component tests | Phát hiện race và lỗi module |
-| Pull request hoặc merge gate | Integration tests với Testcontainers | Kiểm tra database/protocol |
-| Nightly | Stress, compatibility matrix, full integration | Phát hiện lỗi hiếm và regression |
-| Release candidate | Dependency/license scan, SBOM, package smoke tests | Xác minh artifact |
-| Staging | Deploy smoke, migration, canary validation | Kiểm tra runtime |
-| Production | Health/metrics/error-rate monitoring | Xác nhận rollout an toàn |
+| Pull request | Compile, unit/functional tests, static analysis | Fast feedback |
+| Pull request | Critical concurrent tests, component tests | Catch races and module defects |
+| Pull request or merge gate | Integration tests with Testcontainers | Verify database/protocol |
+| Nightly | Stress, compatibility matrix, full integration | Catch rare bugs and regressions |
+| Release candidate | Dependency/license scan, SBOM, package smoke tests | Verify artifact |
+| Staging | Deploy smoke, migration, canary validation | Verify runtime |
+| Production | Health/metrics/error-rate monitoring | Confirm safe rollout |
 
-Giữ test reports, logs, thread dumps, container logs và artifact checksum làm CI artifacts. Khi integration test thất bại, cần biết container image, JDK, plugin version, test seed và dependency lock đã dùng.
+Retain test reports, logs, thread dumps, container logs, and artifact checksums as CI artifacts. When an integration test fails, you need to know the container image, JDK, plugin versions, test seed, and dependency lock used.
 
-### Gate phát hành
+### Release gates
 
-Một release có thể yêu cầu:
+A release may require:
 
-- Không còn test chức năng trọng yếu thất bại.
-- Không có concurrent regression đã xác nhận.
-- Integration tests bắt buộc pass.
-- Không có CVE/license blocker chưa được chấp thuận.
-- SBOM được tạo và gắn với artifact.
-- Artifact smoke test pass.
-- Staging readiness/latency/error-rate nằm trong ngưỡng.
-- Có kế hoạch rollback và người chịu trách nhiệm.
+- Zero failing critical functional tests.
+- Zero confirmed concurrent regressions.
+- Mandatory integration tests passing.
+- Zero unapproved CVE/license blockers.
+- SBOM generated and attached to the artifact.
+- Artifact smoke tests passing.
+- Staging readiness/latency/error-rate within thresholds.
+- Rollback plan and responsible owner identified.
 
-Các ngoại lệ cần ghi rõ lý do, phạm vi, người phê duyệt và thời hạn; không biến việc bỏ qua test thành một tùy chọn vô danh trong pipeline.
+Exceptions must record justification, scope, approver, and expiration; do not turn test skipping into an anonymous toggle in the pipeline.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common issues and troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Test pass local, fail CI | JDK/toolchain hoặc timezone khác nhau | Ghim toolchain, locale, timezone và runtime |
-| Integration test không được chạy | Naming pattern hoặc Failsafe execution sai | Kiểm tra `*IT` và chạy `mvn verify` |
-| Maven báo không tìm thấy JUnit tests | Engine/launcher thiếu hoặc plugin cũ | Dùng JUnit Platform và Surefire tương thích |
-| Gradle không phát hiện test | Sai source set/test task classpath | Kiểm tra source set, `testClassesDirs` và `classpath` |
-| Concurrent test fail ngẫu nhiên | Shared mutable state hoặc đồng bộ bằng sleep | Dùng latch/barrier và cô lập tài nguyên |
-| Testcontainers bị race khi chạy song song | JUnit extension không hỗ trợ parallel | Chạy tuần tự hoặc tự quản lý container/resource |
-| Integration test dùng dữ liệu test trước | Database/schema/queue dùng chung | Tạo resource riêng và cleanup |
-| Test timeout | Deadlock, I/O không timeout hoặc worker bỏ qua interrupt | Lấy thread dump, giới hạn I/O và xử lý cancellation |
-| Test mock pass nhưng production lỗi | Mock không mô phỏng protocol/SQL/provider thật | Thêm integration/contract test |
-| Nâng dependency gây `NoSuchMethodError` | Dependency bắc cầu không đồng bộ | Xem dependency tree, BOM và lock |
-| `ServiceLoader` không tìm thấy provider | Descriptor/module declaration thiếu | Test trên runtime image và module path |
-| JDK mới báo access error | Thư viện dùng JDK internals | Cập nhật/thay thư viện, không phụ thuộc `--add-opens` lâu dài |
-| Container chạy local nhưng fail CI | Docker daemon, port hoặc image khác | Kiểm tra runtime Docker và pin image |
-| SBOM thiếu dependency | Scanner không đọc đúng artifact/lock/configuration | Chạy trên đúng module và build configuration |
-| Artifact pass test nhưng không startup | Resource, module hoặc config không được đóng gói | Smoke test artifact/container thật |
+| Tests pass locally, fail in CI | Different JDK/toolchain or timezone | Pin toolchain, locale, timezone, and runtime |
+| Integration tests do not run | Wrong naming pattern or Failsafe execution | Check `*IT` and run `mvn verify` |
+| Maven reports no JUnit tests found | Missing engine/launcher or outdated plugin | Use JUnit Platform and compatible Surefire |
+| Gradle does not discover tests | Wrong source set/test task classpath | Check source sets, `testClassesDirs`, and `classpath` |
+| Concurrent tests fail randomly | Shared mutable state or sleep-based synchronization | Use latches/barriers and isolate resources |
+| Testcontainers hits races in parallel runs | JUnit extension does not support parallelism | Run sequentially or manage containers/resources manually |
+| Integration test sees data from prior test | Shared database/schema/queue | Create isolated resources and clean up |
+| Test timeout | Deadlock, I/O without timeout, or worker ignores interrupts | Capture thread dumps, bound I/O, and handle cancellation |
+| Mock tests pass yet production fails | Mocks do not simulate real protocols/SQL/providers | Add integration/contract tests |
+| Upgrading dependency causes `NoSuchMethodError` | Out-of-sync transitive dependencies | Check dependency tree, BOM, and lockfiles |
+| `ServiceLoader` cannot find provider | Missing descriptor/module declaration | Test on runtime image and module path |
+| New JDK reports access errors | Library uses JDK internals | Update/replace library rather than relying long-term on `--add-opens` |
+| Container runs locally yet fails in CI | Different Docker daemon, ports, or images | Check Docker runtime and pin images |
+| SBOM misses dependencies | Scanner did not read the right artifact/lock/configuration | Run against the exact module and build configuration |
+| Artifact passes tests yet fails startup | Resources, modules, or config not packaged | Smoke test the real packaged artifact/container |
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-### Bài A — Functional tests cho service đơn hàng
+### Exercise A — Functional tests for an order service
 
-1. Viết test cho tạo đơn hàng hợp lệ.
-2. Test thiếu SKU, số lượng âm và số lượng bằng 0.
-3. Test tồn kho không đủ và xác nhận inventory không bị giảm.
-4. Test discount ở các ranh giới.
-5. Test retry không tạo hai đơn hàng.
-6. Dùng parameterized tests cho các phân vùng input.
+1. Write tests for valid order creation.
+2. Test missing SKU, negative quantity, and zero quantity.
+3. Test insufficient stock and confirm inventory is not decremented.
+4. Test discounts at boundaries.
+5. Test retries without creating duplicate orders.
+6. Use parameterized tests for input partitions.
 
-### Bài B — Concurrent tests cho tồn kho
+### Exercise B — Concurrent tests for inventory
 
-1. Tạo một `ThreadSafeInventory` có số lượng hữu hạn.
-2. Dùng nhiều worker cùng đặt hàng.
-3. Dùng `CountDownLatch` để bắt đầu các worker đồng thời.
-4. Xác nhận tổng số hàng bán không vượt tồn kho.
-5. Xác nhận không có đơn hàng âm hoặc duplicate.
-6. Lặp test trong stress job và thu log khi có lỗi.
+1. Create a `ThreadSafeInventory` with finite stock.
+2. Use multiple workers placing orders simultaneously.
+3. Use `CountDownLatch` to start workers concurrently.
+4. Assert total units sold do not exceed initial stock.
+5. Assert zero negative or duplicate orders.
+6. Repeat the test in a stress job and collect logs on failure.
 
-### Bài C — Integration tests với PostgreSQL
+### Exercise C — Integration tests with PostgreSQL
 
-1. Dùng Testcontainers 2.x để chạy PostgreSQL.
-2. Chạy schema migration từ trạng thái trống.
-3. Lưu và đọc một đơn hàng qua repository thật.
-4. Test unique constraint và transaction rollback.
-5. Chạy hai transaction cạnh tranh cập nhật tồn kho.
-6. Xác nhận test độc lập và cleanup đúng.
+1. Use Testcontainers 2.x to run PostgreSQL.
+2. Run schema migrations from an empty state.
+3. Persist and read an order via the real repository.
+4. Test unique constraints and transaction rollbacks.
+5. Run two competing transactions updating inventory.
+6. Verify test independence and proper cleanup.
 
-### Bài D — Third-party HTTP client
+### Exercise D — Third-party HTTP client
 
-1. Viết adapter cho API nhà cung cấp.
-2. Test request mapping và authentication bằng stub.
-3. Test 4xx, 5xx, timeout và response malformed.
-4. Test retry với idempotency key.
-5. Chạy contract test trên schema API được hỗ trợ.
-6. Nâng version SDK và chạy lại compatibility suite.
+1. Write an adapter for a provider API.
+2. Test request mapping and authentication using a stub.
+3. Test 4xx, 5xx, timeouts, and malformed responses.
+4. Test retries with idempotency keys.
+5. Run contract tests against supported API schemas.
+6. Upgrade SDK version and re-run the compatibility suite.
 
-### Bài E — Build và deployment
+### Exercise E — Build and deployment
 
-1. Cấu hình JDK 25 toolchain và `--release 25`.
-2. Chạy `mvn verify` hoặc `./gradlew check`.
-3. Tạo SBOM và quét dependency/license.
-4. Đóng gói executable JAR hoặc container.
-5. Chạy smoke test trên artifact đã đóng gói.
-6. Deploy staging, xác nhận readiness và migration.
-7. Thử graceful shutdown và rollback theo runbook.
+1. Configure JDK 25 toolchain and `--release 25`.
+2. Run `mvn verify` or `./gradlew check`.
+3. Generate an SBOM and scan dependencies/licenses.
+4. Package an executable JAR or container.
+5. Run smoke tests on the packaged artifact.
+6. Deploy to staging, verify readiness and migrations.
+7. Test graceful shutdown and rollback per the runbook.
 
-**Tiêu chí hoàn thành:** người học xây dựng được test suite phân lớp; kiểm tra được race condition bằng synchronization primitive; dùng database/container thật cho integration test; đánh giá được compatibility và rủi ro dependency; tạo artifact có SBOM; và xác minh artifact trong môi trường triển khai.
+**Completion criteria:** learners build a layered test suite; verify race conditions using synchronization primitives; use real databases/containers for integration tests; assess library compatibility and dependency risk; produce artifacts with SBOMs; and verify artifacts in the deployment environment.
 
-## 16. Checklist review trước khi phát hành
+## 16. Pre-release review checklist
 
-- [ ] JDK toolchain, compiler release và runtime target được khai báo rõ.
-- [ ] Unit/functional tests bao phủ quy tắc nghiệp vụ và trường hợp biên.
-- [ ] Concurrent tests dùng latch/barrier hoặc primitive phù hợp, không dựa vào `Thread.sleep`.
-- [ ] Timeout test giới hạn thời gian chờ nhưng không thay thế đồng bộ.
-- [ ] Cancellation/interrupt và cleanup được kiểm tra.
-- [ ] Integration tests dùng database/broker/protocol tương thích production.
-- [ ] Test data và external resources được cô lập.
-- [ ] Testcontainers JUnit extension không chạy song song ngoài phạm vi hỗ trợ.
-- [ ] Third-party adapter có contract/compatibility tests.
-- [ ] Dependency graph, lock và version alignment được review.
-- [ ] License và vulnerability scan có kết quả.
-- [ ] SBOM được tạo cho đúng artifact.
-- [ ] JAR/runtime image/container được smoke test.
-- [ ] Readiness, migration, logs, metrics và graceful shutdown được xác minh.
-- [ ] Có rollout/rollback plan và release evidence.
+- [ ] JDK toolchain, compiler release, and runtime target explicitly declared.
+- [ ] Unit/functional tests cover business rules and boundary cases.
+- [ ] Concurrent tests use latches/barriers or appropriate primitives, not `Thread.sleep`.
+- [ ] Test timeouts bound wait duration without replacing synchronization.
+- [ ] Cancellation/interrupts and cleanup are verified.
+- [ ] Integration tests use production-compatible databases/brokers/protocols.
+- [ ] Test data and external resources are isolated.
+- [ ] Testcontainers JUnit extension does not run in parallel outside supported scope.
+- [ ] Third-party adapters have contract/compatibility tests.
+- [ ] Dependency graph, locks, and version alignment reviewed.
+- [ ] License and vulnerability scans have results.
+- [ ] SBOM generated for the exact artifact.
+- [ ] JAR/runtime image/container smoke-tested.
+- [ ] Readiness, migrations, logs, metrics, and graceful shutdown verified.
+- [ ] Rollout/rollback plan and release evidence exist.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
-1. [JUnit 6.1.3 User Guide](https://docs.junit.org/6.1.3/overview.html): phiên bản JUnit hiện hành, yêu cầu Java 17+ và mô hình Jupiter/Platform.
-2. [JUnit 6.1.3 — Parallel Execution](https://docs.junit.org/6.1.3/writing-tests/parallel-execution.html): execution mode, parallel configuration, `@ResourceLock` và `@Isolated`.
-3. [JUnit 6.1.3 — Timeouts](https://docs.junit.org/6.1.3/writing-tests/timeouts.html): giới hạn thời gian cho test và lifecycle.
-4. [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html): cấu hình JUnit Platform trong Maven và Gradle.
-5. [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): unit test lifecycle và báo cáo.
-6. [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration-test, post-integration-test và verify lifecycle.
-7. [Maven Compiler Plugin — `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): compile theo API và language release cụ thể.
-8. [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): chọn JDK compile/test độc lập với JVM chạy Gradle.
-9. [Gradle Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Test task, reports, test suites, fork và parallel execution.
-10. [Testcontainers — JUnit Jupiter Integration](https://java.testcontainers.org/test_framework_integration/junit_5/): lifecycle của container và giới hạn chạy tuần tự của extension.
-11. [Testcontainers — Release Notes](https://github.com/testcontainers/testcontainers-java/releases): thay đổi artifact/module naming và package ở nhánh 2.x.
-12. [Testcontainers 2.0.5 — PostgreSQLContainer API](https://javadoc.io/static/org.testcontainers/testcontainers-postgresql/2.0.5/org/testcontainers/postgresql/PostgreSQLContainer.html): package, constructor và kiểu class của PostgreSQL container trong 2.x.
-13. [Testcontainers 2.x — JUnit Jupiter Artifact](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-junit-jupiter/2.0.5): tọa độ artifact extension.
-14. [Testcontainers 2.x — PostgreSQL Artifact](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-postgresql/2.0.5): module PostgreSQL.
-15. [OpenJDK jcstress](https://openjdk.org/projects/code-tools/jcstress/): công cụ stress test cho hành vi concurrency và Java Memory Model.
-16. [CycloneDX Tool Center](https://cyclonedx.org/tool-center/): công cụ tạo SBOM cho Maven và Gradle.
-17. [OWASP Dependency-Check](https://owasp.org/www-project-dependency-check/): phân tích dependency có vulnerability đã công bố.
-18. [OWASP dep-scan](https://owasp.github.io/www-project-dep-scan/): quét dependency/container và tạo SBOM/VDR.
+1. [JUnit 6.1.3 User Guide](https://docs.junit.org/6.1.3/overview.html): current JUnit version, Java 17+ requirement, and Jupiter/Platform model.
+2. [JUnit 6.1.3 — Parallel Execution](https://docs.junit.org/6.1.3/writing-tests/parallel-execution.html): execution modes, parallel configuration, `@ResourceLock`, and `@Isolated`.
+3. [JUnit 6.1.3 — Timeouts](https://docs.junit.org/6.1.3/writing-tests/timeouts.html): time limits for tests and lifecycle methods.
+4. [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html): configuring JUnit Platform in Maven and Gradle.
+5. [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): unit test lifecycle and reporting.
+6. [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration-test, post-integration-test, and verify lifecycle.
+7. [Maven Compiler Plugin — `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): compiling against specific API and language releases.
+8. [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): selecting compile/test JDKs independently from the JVM running Gradle.
+9. [Gradle Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Test task, reports, test suites, forks, and parallel execution.
+10. [Testcontainers — JUnit Jupiter Integration](https://java.testcontainers.org/test_framework_integration/junit_5/): container lifecycle and the extension's sequential execution limit.
+11. [Testcontainers — Release Notes](https://github.com/testcontainers/testcontainers-java/releases): artifact/module naming and package changes in the 2.x branch.
+12. [Testcontainers 2.0.5 — PostgreSQLContainer API](https://javadoc.io/static/org.testcontainers/testcontainers-postgresql/2.0.5/org/testcontainers/postgresql/PostgreSQLContainer.html): package, constructors, and class type of PostgreSQL container in 2.x.
+13. [Testcontainers 2.x — JUnit Jupiter Artifact](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-junit-jupiter/2.0.5): extension artifact coordinates.
+14. [Testcontainers 2.x — PostgreSQL Artifact](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-postgresql/2.0.5): PostgreSQL module.
+15. [OpenJDK jcstress](https://openjdk.org/projects/code-tools/jcstress/): stress-testing tool for concurrency behavior and the Java Memory Model.
+16. [CycloneDX Tool Center](https://cyclonedx.org/tool-center/): SBOM generation tools for Maven and Gradle.
+17. [OWASP Dependency-Check](https://owasp.org/www-project-dependency-check/): analyzing dependencies with known vulnerabilities.
+18. [OWASP dep-scan](https://owasp.github.io/www-project-dep-scan/): dependency/container scanning and SBOM/VDR generation.
 
-**Điểm mấu chốt:** Functional test xác nhận hợp đồng nghiệp vụ; concurrent test điều khiển interleaving bằng synchronization primitive; integration test dùng dependency thật ở ranh giới quan trọng; compatibility test kiểm tra thư viện và dependency graph; smoke test xác minh artifact sau đóng gói. Trên Java 25, ghim toolchain và plugin, dùng JUnit 6 hiện hành, quản lý Testcontainers 2.x đúng artifact/lifecycle, tạo SBOM và giữ bằng chứng kiểm thử gắn với bản phát hành.
+**Key takeaway:** Functional tests verify business contracts; concurrent tests control interleaving with synchronization primitives; integration tests use real dependencies at critical boundaries; compatibility tests verify libraries and dependency graphs; smoke tests verify artifacts after packaging. On Java 25, pin toolchains and plugins, use current JUnit 6, manage Testcontainers 2.x artifacts/lifecycles properly, generate SBOMs, and keep test evidence tied to the release.

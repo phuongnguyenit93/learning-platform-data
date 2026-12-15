@@ -1,17 +1,17 @@
-# Kiểm tra bất biến và bảo vệ component có thể thay đổi trong Java 27
+# Checking Invariants and Protecting Mutable Components in Java 27
 
-Trong chương **Records và hệ phân cấp sealed**, `record` thường được dùng để biểu diễn một giá trị có cấu trúc: địa chỉ, khoảng thời gian, kết quả xử lý, dữ liệu cấu hình hoặc một biến thể của mô hình domain. Cú pháp ngắn gọn dễ tạo ấn tượng rằng record luôn bất biến. Thực tế, Java bảo đảm các **component field** của record là `private final`, nhưng không tự làm bất biến những đối tượng mà các field tham chiếu đến.
+In the chapter **Records and Sealed Hierarchies**, `record` is frequently used to represent a structured value: an address, a time interval, a processing outcome, configuration data, or a variant of a domain model. Its concise syntax can create the impression that a record is always immutable. In reality, Java guarantees that a record's **component fields** are `private final`, but it does not automatically make the objects referenced by those fields immutable.
 
-Để record luôn hợp lệ và không bị sửa từ bên ngoài, cần giải quyết **hai vấn đề riêng biệt**:
+To keep a record valid and prevent external mutation, **two distinct problems** must be solved:
 
-1. **Kiểm tra bất biến (invariant)**: mọi instance được tạo hợp lệ phải thỏa mãn những quy tắc nghiệp vụ, ví dụ `start < end`, danh sách không rỗng hoặc số lượng không âm.
-2. **Bảo vệ component có thể thay đổi (mutable component)**: sau khi xây dựng record, mã bên ngoài không được thay đổi trạng thái quan sát được của record thông qua tham chiếu đầu vào hoặc giá trị trả về từ accessor.
+1. **Invariant checking**: every validly created instance must satisfy business rules, such as `start < end`, a non-empty list, or a non-negative quantity.
+2. **Protecting mutable components**: after constructing a record, external code must not be able to alter the observable state of the record through input references or values returned by accessors.
 
-Bài học áp dụng cho Java 27, tập trung vào **canonical/compact constructor**, `List.copyOf`, `Map.copyOf`, mảng, sao chép phòng vệ (*defensive copying*), `equals`/`hashCode` và cách kết hợp record với sealed hierarchy. Không cần thư viện ngoài hoặc API đã lỗi thời.
+This lesson applies to Java 27, focusing on **canonical/compact constructors**, `List.copyOf`, `Map.copyOf`, arrays, *defensive copying*, `equals`/`hashCode`, and combining records with sealed hierarchies. No external libraries or deprecated APIs are required.
 
-## 1. Record bất biến đến mức nào?
+## 1. How immutable is a record?
 
-Xem record đơn giản:
+Consider a simple record:
 
 ```java
 record Point(int x, int y) { }
@@ -21,9 +21,9 @@ System.out.println(point.x()); // 10
 System.out.println(point.y()); // 20
 ```
 
-Trình biên dịch cung cấp canonical constructor, accessor `x()`/`y()`, `equals`, `hashCode` và `toString` nếu không khai báo phiên bản riêng. Hai component `int` là giá trị nguyên thủy, không có đối tượng mutable nằm phía sau. Vì vậy, đây là một ví dụ rất thuận lợi cho mô hình giá trị bất biến.
+The compiler provides the canonical constructor, `x()`/`y()` accessors, `equals`, `hashCode`, and `toString` unless custom versions are declared. Both `int` components are primitive values with no mutable objects behind them. Thus, this is a straightforward example of an immutable value model.
 
-Ngược lại:
+By contrast:
 
 ```java
 import java.util.ArrayList;
@@ -41,27 +41,27 @@ order.items().add("Bag");
 System.out.println(cart); // [Book, Pen, Bag]
 ```
 
-`items` là một `final` reference đến cùng đối tượng `ArrayList` mà `cart` đang tham chiếu. Field `items` không thể được gán sang list khác sau khi khởi tạo, nhưng list được tham chiếu vẫn có thể sửa. Accessor mặc định `items()` cũng trả về chính tham chiếu đó.
+`items` is a `final` reference to the same `ArrayList` instance that `cart` references. The `items` field cannot be reassigned to another list after initialization, yet the referenced list can still be mutated. The default `items()` accessor also returns that same reference.
 
-Do đó, **record là shallowly immutable (bất biến nông)** theo hợp đồng Java API, không mặc nhiên deep immutable. Muốn tạo kiểu giá trị ổn định, hãy phân tích khả năng thay đổi của từng component.
+Therefore, **records are shallowly immutable** per the Java API contract, not deeply immutable by default. To build a stable value type, analyze the mutability of each component.
 
-### 1.1. Phân loại component theo rủi ro
+### 1.1. Classifying components by risk
 
-| Component | Có rủi ro thay đổi trạng thái? | Hướng xử lý |
+| Component | Risk of state mutation? | Approach |
 | --- | --- | --- |
-| `int`, `long`, `boolean`, `double` | Không có tham chiếu mutable | Kiểm tra miền giá trị và quan hệ giữa component |
-| `String`, `UUID`, `Instant`, `LocalDate`, `BigDecimal` | Những kiểu này bất biến | Kiểm tra null và ràng buộc nghiệp vụ |
-| `List<String>` | Bản thân list có thể mutable | Tạo snapshot không thể sửa bằng `List.copyOf` |
-| `Set<String>`, `Map<String, Integer>` | Cấu trúc có thể mutable | Dùng `Set.copyOf`, `Map.copyOf` nếu quy tắc null/thứ tự phù hợp |
-| `int[]`, `byte[]`, `String[]` | Có thể sửa phần tử | Sao chép khi nhận **và** khi trả ra; xem thêm quy tắc equality |
-| `List<StringBuilder>`, `List<MutableItem>` | Cả cấu trúc và phần tử có thể mutable | Chuyển phần tử sang kiểu bất biến hoặc sao chép từng phần tử |
-| `Date`, `Calendar` hoặc một bean mutable | Đối tượng thành phần có thể sửa | Ưu tiên kiểu `java.time` bất biến hoặc sao chép theo hợp đồng domain |
+| `int`, `long`, `boolean`, `double` | No mutable reference | Validate value ranges and cross-component relationships |
+| `String`, `UUID`, `Instant`, `LocalDate`, `BigDecimal` | These types are immutable | Check for null and business constraints |
+| `List<String>` | The list itself may be mutable | Create an unmodifiable snapshot using `List.copyOf` |
+| `Set<String>`, `Map<String, Integer>` | The structure may be mutable | Use `Set.copyOf`, `Map.copyOf` if null/ordering rules fit |
+| `int[]`, `byte[]`, `String[]` | Elements can be mutated | Copy on input **and** on output; also check equality rules |
+| `List<StringBuilder>`, `List<MutableItem>` | Both structure and elements may be mutable | Convert elements to immutable types or copy each element |
+| `Date`, `Calendar`, or a mutable bean | Component object can be mutated | Prefer immutable `java.time` types or copy per domain contract |
 
-`final` chỉ bảo vệ **phép gán lại field**, không bảo vệ toàn bộ đồ thị đối tượng ở phía sau tham chiếu.
+`final` only protects **field reassignment**, not the entire object graph behind the reference.
 
-## 2. Invariant là gì và nên kiểm tra ở đâu?
+## 2. What is an invariant and where should it be checked?
 
-Invariant là điều kiện phải đúng đối với mọi instance hợp lệ trong suốt vòng đời đối tượng. Ví dụ, một khoảng thời gian phải có điểm đầu trước điểm cuối:
+An invariant is a condition that must hold true for every valid instance throughout the object's lifetime. For example, a time window must have its start before its end:
 
 ```java
 import java.time.Instant;
@@ -79,7 +79,7 @@ record TimeWindow(Instant start, Instant end) {
 }
 ```
 
-`TimeWindow { ... }` là **compact canonical constructor** của record. Hai tham số `start`, `end` được khai báo ngầm từ record header. Nếu kiểm tra thành công, Java tự gán chúng vào các component field tương ứng **sau khi thân constructor hoàn tất bình thường**.
+`TimeWindow { ... }` is the record's **compact canonical constructor**. Both parameters `start` and `end` are implicitly declared from the record header. If validation succeeds, Java automatically assigns them to the corresponding component fields **after the constructor body completes normally**.
 
 ```java
 TimeWindow ok = new TimeWindow(
@@ -87,32 +87,32 @@ TimeWindow ok = new TimeWindow(
     Instant.parse("2026-11-27T10:00:00Z")
 );
 
-// Ném IllegalArgumentException: start không trước end.
+// Throws IllegalArgumentException: start is not before end.
 TimeWindow invalid = new TimeWindow(
     Instant.parse("2026-11-27T10:00:00Z"),
     Instant.parse("2026-11-27T09:00:00Z")
 );
 ```
 
-Các đối tượng `Instant` bất biến. Sau khi constructor hợp lệ, không có cách sửa `start` hay `end` từ bên ngoài nên invariant được bảo vệ bởi thiết kế này.
+`Instant` objects are immutable. Once the constructor succeeds, there is no way to mutate `start` or `end` externally, so the invariant is preserved by this design.
 
-### 2.1. Các nhóm invariant phổ biến
+### 2.1. Common invariant categories
 
-| Nhóm quy tắc | Ví dụ | Cách xác thực |
+| Rule category | Example | Validation approach |
 | --- | --- | --- |
-| Không null | `id`, `start`, `items` bắt buộc | `Objects.requireNonNull(...)` |
-| Miền số | `quantity >= 0`, `price > 0` | So sánh, ném `IllegalArgumentException` |
-| Chuỗi | `id` không rỗng, chiều dài giới hạn | Chuẩn hóa rồi kiểm tra `isBlank`, `length` |
-| Quan hệ giữa component | `start < end`, `min <= max` | Kiểm tra chéo trong canonical constructor |
-| Collection | Không có phần tử null, không rỗng, số lượng tối đa | Snapshot trước; kiểm tra trên snapshot |
-| Tính duy nhất | Các mã thành phần không trùng | Kiểm tra duplicate trên một bản snapshot |
-| Trạng thái của từng phần tử | Mỗi item phải hợp lệ | Kiểm tra từng phần tử hoặc dùng kiểu item bất biến có invariant riêng |
+| Non-null | `id`, `start`, `items` required | `Objects.requireNonNull(...)` |
+| Numeric range | `quantity >= 0`, `price > 0` | Compare and throw `IllegalArgumentException` |
+| Strings | `id` non-empty, length limit | Normalize then check `isBlank`, `length` |
+| Cross-component relationship | `start < end`, `min <= max` | Cross-check inside canonical constructor |
+| Collections | No null elements, non-empty, max size | Snapshot first; validate the snapshot |
+| Uniqueness | Component codes are unique | Check duplicates on a snapshot |
+| Per-element state | Each item must be valid | Validate each element or use an immutable item type with its own invariants |
 
-Không nên nhầm invariant của một **giá trị** với chính sách thay đổi theo thời gian. Ví dụ "giá hiện tại không vượt ngưỡng khuyến mãi" phụ thuộc cấu hình bên ngoài, không nhất thiết là invariant cố hữu của `Price` record. Chọn ràng buộc thích hợp với trách nhiệm của kiểu.
+Do not confuse an invariant of a **value** with a policy that varies over time. For instance, "current price does not exceed promotional threshold" depends on external configuration and is not necessarily an intrinsic invariant of a `Price` record. Choose constraints appropriate to the type's responsibility.
 
-## 3. Compact constructor: xác thực và chuẩn hóa trước khi gán field
+## 3. Compact constructors: validating and normalizing before field assignment
 
-Compact constructor thường là lựa chọn rõ ràng nhất khi muốn kiểm tra hoặc chuẩn hóa component:
+A compact constructor is usually the clearest choice when you want to validate or normalize components:
 
 ```java
 import java.util.Objects;
@@ -134,32 +134,32 @@ UserId id = new UserId("  u-42  ");
 System.out.println(id.value()); // u-42
 ```
 
-Trong constructor, `value` là **tham số ngầm định**, nên gán `value = value.strip()` là hợp lệ. Khi thân constructor hoàn tất, compiler mới gán kết quả cuối cùng của tham số vào field `this.value`.
+Inside the constructor, `value` is the **implicit parameter**, so assigning `value = value.strip()` is valid. Once the constructor body finishes, the compiler assigns the final parameter value to the field `this.value`.
 
-### 3.1. Quy tắc cần nhớ về compact constructor
+### 3.1. Rules to remember for compact constructors
 
-- Không viết `this.value = ...` để tự gán component field trong compact constructor; đó là lỗi biên dịch.
-- Không đặt `return` hay lời gọi constructor tường minh `this(...)`/`super(...)` trong thân compact constructor.
-- Được kiểm tra, chuẩn hóa và gán lại **tham số** `value`, `items`, ... trước khi field được gán ngầm.
-- Nếu constructor ném exception, quá trình tạo record dừng; đối tượng không được trả về cho người gọi như một instance hợp lệ.
-- Canonical constructor được khai báo tường minh phải có phạm vi truy cập ít nhất bằng phạm vi truy cập của record. Ví dụ `public record ...` có compact constructor `public RecordName { ... }`.
+- Do not write `this.value = ...` to manually assign a component field in a compact constructor; that is a compilation error.
+- Do not place `return` or explicit constructor calls `this(...)`/`super(...)` inside a compact constructor body.
+- You may validate, normalize, and reassign the **parameters** `value`, `items`, etc., before fields are implicitly assigned.
+- If the constructor throws an exception, record creation stops; no object is returned to the caller as a valid instance.
+- An explicitly declared canonical constructor must have access at least as permissive as the record's access level. For example, a `public record ...` has a compact constructor `public RecordName { ... }`.
 
-Ví dụ sau **không hợp lệ**:
+The following example is **invalid**:
 
 ```java
 record InvalidId(String value) {
     InvalidId {
-        // this.value = value.strip(); // Lỗi: gán component field trực tiếp
-        // return;                     // Lỗi: compact constructor không có return
+        // this.value = value.strip(); // Error: direct component field assignment
+        // return;                     // Error: compact constructor cannot have return
     }
 }
 ```
 
-Nếu không cần logic phức tạp, hãy ưu tiên compact constructor thay vì lặp lại toàn bộ danh sách tham số.
+Unless complex logic requires otherwise, prefer a compact constructor over repeating the full parameter list.
 
-### 3.2. Normal canonical constructor
+### 3.2. Normal canonical constructors
 
-Record cũng có thể khai báo canonical constructor ở dạng đầy đủ. Khi đó, **chính constructor phải gán tất cả component field**:
+A record can also declare a canonical constructor in its full form. In that case, **the constructor itself must assign all component fields**:
 
 ```java
 record Range(int min, int max) {
@@ -174,11 +174,11 @@ record Range(int min, int max) {
 }
 ```
 
-Không được vừa khai báo compact canonical constructor vừa khai báo normal canonical constructor cho cùng record. Chỉ một canonical constructor xử lý việc khởi tạo từng instance.
+You cannot declare both a compact canonical constructor and a normal canonical constructor for the same record. Only one canonical constructor handles per-instance initialization.
 
-### 3.3. Constructor bổ sung phải ủy quyền về canonical constructor
+### 3.3. Additional constructors must delegate to the canonical constructor
 
-Một record được phép có constructor tiện ích, nhưng constructor đó phải gọi một constructor khác của cùng record thông qua `this(...)` để cuối cùng đi đến canonical constructor. Nhờ đó, đường khởi tạo thông thường vẫn áp dụng một nơi kiểm tra invariant.
+A record may have convenience constructors, provided they call another constructor of the same record via `this(...)` so that execution ultimately reaches the canonical constructor. This ensures normal initialization still applies a single invariant-checking point.
 
 ```java
 record PageSize(int value) {
@@ -194,11 +194,11 @@ record PageSize(int value) {
 }
 ```
 
-`new PageSize()` gọi `this(25)`, rồi `PageSize(int value)` được kiểm tra. Với record bất biến, cách này tránh tạo nhiều nhánh khởi tạo không nhất quán.
+`new PageSize()` calls `this(25)`, and then `PageSize(int value)` is validated. For immutable records, this avoids creating inconsistent initialization paths.
 
-## 4. Bảo vệ `List` bằng `List.copyOf`
+## 4. Protecting `List` with `List.copyOf`
 
-Nếu component là danh sách các giá trị **đã bất biến**, một snapshot không thể sửa thường đủ để bảo vệ record:
+If a component is a list of **already immutable** values, an unmodifiable snapshot is usually sufficient to protect the record:
 
 ```java
 import java.util.List;
@@ -222,14 +222,14 @@ record Course(String name, List<String> topics) {
 }
 ```
 
-Tại thời điểm constructor kết thúc:
+When the constructor completes:
 
-- Danh sách lưu trong `Course` không phản ánh các thao tác thêm, xóa hoặc thay phần tử trên danh sách nguồn.
-- Accessor mặc định `topics()` có thể trả về list đó vì list là **unmodifiable**; gọi `add`, `remove`, `set` trên list này sẽ ném `UnsupportedOperationException`.
-- `List.copyOf` từ chối tham số `null` và phần tử `null` bằng `NullPointerException`.
-- `String` bất biến, nên việc chia sẻ các phần tử giữa list nguồn và snapshot không làm lộ trạng thái mutable của `Course`.
+- The list stored in `Course` does not reflect additions, removals, or element replacements on the source list.
+- The default `topics()` accessor can return that list because it is **unmodifiable**; calling `add`, `remove`, or `set` on it throws `UnsupportedOperationException`.
+- `List.copyOf` rejects a `null` argument and `null` elements with `NullPointerException`.
+- `String` is immutable, so sharing elements between the source list and the snapshot does not expose mutable state of `Course`.
 
-Ví dụ quan sát:
+Observable example:
 
 ```java
 import java.util.ArrayList;
@@ -241,15 +241,15 @@ input.add("Sealed types");
 System.out.println(course.name());   // Java 27
 System.out.println(course.topics()); // [Records]
 
-// Ném UnsupportedOperationException:
+// Throws UnsupportedOperationException:
 // course.topics().add("Unexpected topic");
 ```
 
-**Không cần sao chép lại ở accessor** khi đã lưu một list unmodifiable chỉ chứa những phần tử thực sự bất biến; trả về cùng snapshot là đủ. Tự tạo một bản copy trên mỗi lần gọi chỉ tăng chi phí nếu không làm tăng độ an toàn.
+**No need to copy again in the accessor** when an unmodifiable list containing truly immutable elements is already stored; returning the same snapshot is sufficient. Creating a copy on every call only adds overhead without increasing safety.
 
-### 4.1. Copy trước, kiểm tra trên bản copy
+### 4.1. Copy first, validate the copy
 
-Một thói quen tốt là tạo snapshot trước rồi kiểm tra chính snapshot đó:
+A good habit is to create the snapshot first and then validate that snapshot:
 
 ```java
 topics = List.copyOf(Objects.requireNonNull(topics));
@@ -258,11 +258,11 @@ if (topics.size() > 100) {
 }
 ```
 
-Nếu validate một collection mutable đầu vào rồi mới sao chép, dữ liệu có thể bị bên khác sửa giữa hai thao tác. Snapshot trước giúp giữ phép kiểm tra nhất quán với dữ liệu dự định lưu. **Tuy nhiên, `List.copyOf` không làm an toàn việc đọc nguồn đang bị thread khác sửa đồng thời**: người gọi vẫn phải bảo đảm không có ghi đồng thời không được đồng bộ trong quá trình sao chép, hoặc dùng một cơ chế snapshot có đồng bộ phù hợp.
+If you validate a mutable input collection and copy afterward, the data could be modified by someone else between the two operations. Snapshotting first keeps validation consistent with the data intended for storage. **However, `List.copyOf` does not make reading a source concurrently mutated by another thread safe**: the caller must still ensure there are no unsynchronized concurrent writes during copying, or use an appropriately synchronized snapshot mechanism.
 
-### 4.2. `Set.copyOf` và `Map.copyOf`
+### 4.2. `Set.copyOf` and `Map.copyOf`
 
-Các factory của JDK cũng giúp tạo những collection không thể sửa:
+JDK factories also create unmodifiable collections:
 
 ```java
 import java.util.Map;
@@ -283,13 +283,13 @@ record AccessRules(Set<String> roles, Map<String, Integer> limits) {
 }
 ```
 
-`Set.copyOf` và `Map.copyOf` từ chối collection/map null, phần tử null, key null hoặc value null theo từng API. `Map.copyOf` không bảo đảm thứ tự duyệt theo thứ tự nguồn. Nếu thứ tự là một phần của hợp đồng nghiệp vụ, hãy chọn cấu trúc và chiến lược snapshot bảo toàn thứ tự thay vì giả định `Map.copyOf` giữ nguyên.
+`Set.copyOf` and `Map.copyOf` reject null collections/maps, null elements, null keys, or null values per each API's rules. `Map.copyOf` does not guarantee iteration order matching the source order. If ordering is part of the business contract, choose a structure and snapshot strategy that preserves order instead of assuming `Map.copyOf` retains it.
 
-Nếu cần giữ cả giá trị null như một trạng thái nghiệp vụ, `List.copyOf`/`Map.copyOf` không phù hợp trực tiếp; hãy mô hình hóa trạng thái đó rõ ràng, ví dụ bằng một kiểu kết quả có tên hoặc cấu trúc được thiết kế chuyên biệt. Không âm thầm biến null thành giá trị mặc định nếu điều đó làm đổi ý nghĩa dữ liệu.
+If you need to preserve null values as a business state, `List.copyOf`/`Map.copyOf` are not directly suitable; model that state explicitly, for instance with a named result type or purpose-built structure. Do not silently convert null to a default value if that alters the meaning of the data.
 
-## 5. Unmodifiable collection chưa chắc là immutable
+## 5. An unmodifiable collection is not necessarily immutable
 
-`List.copyOf` tạo snapshot **cấu trúc danh sách**, nhưng **không sao chép sâu từng phần tử**. Nếu danh sách chứa đối tượng mutable, trạng thái của record vẫn có thể thay đổi thông qua chính đối tượng phần tử đó.
+`List.copyOf` snapshots **the list structure**, but **does not deep-copy individual elements**. If the list holds mutable objects, the record's state can still change through those element objects themselves.
 
 ```java
 import java.util.ArrayList;
@@ -311,11 +311,11 @@ mutableLabel.append(" - After");
 System.out.println(labels.labels().get(0)); // Before - After
 ```
 
-Danh sách trong `UnsafeLabels` không thêm/xóa được, nhưng phần tử `StringBuilder` có thể bị sửa. Vì thế, gọi record là “bất biến sâu” là sai.
+The list inside `UnsafeLabels` cannot have elements added or removed, but the `StringBuilder` element can be mutated. Therefore, calling such a record "deeply immutable" is wrong.
 
-### 5.1. Chuyển phần tử mutable thành giá trị bất biến
+### 5.1. Converting mutable elements to immutable values
 
-Nếu nghiệp vụ chỉ cần văn bản, một lựa chọn tốt là chuyển `StringBuilder` thành `String` trước khi lưu:
+If the business domain only needs text, a good option is converting `StringBuilder` to `String` before storing:
 
 ```java
 import java.util.List;
@@ -338,7 +338,7 @@ record Labels(List<String> values) {
 }
 ```
 
-Đối với object domain mutable, có thể chuyển mỗi phần tử thành một record/giá trị immutable độc lập hoặc copy dữ liệu cần thiết:
+For mutable domain objects, you can convert each element into an independent immutable record/value or copy the necessary data:
 
 ```java
 record ImmutableItem(String sku, int quantity) {
@@ -353,11 +353,11 @@ record ImmutableItem(String sku, int quantity) {
 }
 ```
 
-Nếu `ImmutableItem` chỉ chứa các thành phần bất biến thì `List<ImmutableItem>` được bảo vệ bởi `List.copyOf` sẽ là một mô hình giá trị ổn định. Không có một API deep-copy tổng quát nào của Java tự bảo đảm đúng mọi cấu trúc đối tượng tùy ý; chính mô hình domain phải quyết định thế nào là một bản sao độc lập.
+If `ImmutableItem` contains only immutable components, then `List<ImmutableItem>` protected by `List.copyOf` is a stable value model. There is no generic Java deep-copy API that automatically handles every arbitrary object graph correctly; the domain model itself must define what constitutes an independent copy.
 
-### 5.2. Snapshot cho cấu trúc lồng nhau
+### 5.2. Snapshots for nested structures
 
-`Map.copyOf` ở lớp ngoài cũng chưa đủ với `Map<String, List<String>>` nếu các list bên trong còn mutable:
+`Map.copyOf` on the outer layer is also insufficient for `Map<String, List<String>>` if the inner lists remain mutable:
 
 ```java
 import java.util.HashMap;
@@ -390,13 +390,13 @@ record FeatureMatrix(Map<String, List<String>> permissions) {
 }
 ```
 
-Ở đây, cả `Map` ngoài và từng `List` bên trong đều được snapshot thành collection không thể sửa; key và các phần tử đều là `String` bất biến. Điều này đủ cho mô hình trên, dù về kỹ thuật vẫn là các bản sao theo từng tầng cấu trúc. Nếu thay `String` bằng một object mutable, phải xử lý thêm ở tầng phần tử.
+Here, both the outer `Map` and each inner `List` are snapshotted into unmodifiable collections; keys and elements are all immutable `String` values. This is sufficient for the model above, even though technically it consists of layer-by-layer structural copies. If `String` were replaced with a mutable object, additional handling at the element layer would be required.
 
-## 6. Mảng: sao chép hai chiều và vấn đề equality
+## 6. Arrays: two-way copying and the equality problem
 
-Mảng là đối tượng có phần tử thay đổi được. Record chứa mảng cần đặc biệt cẩn trọng vì **accessor mặc định trả về mảng gốc** và **`equals` mặc định so sánh tham chiếu của mảng** (không so sánh từng phần tử).
+Arrays are objects with mutable elements. A record containing an array requires special care because **the default accessor returns the original array** and **the default `equals` compares array references** (not element by element).
 
-Ví dụ dễ mắc lỗi:
+Error-prone example:
 
 ```java
 record UnsafeSamples(int[] values) { }
@@ -408,7 +408,7 @@ input[0] = 99;
 System.out.println(samples.values()[0]); // 99
 ```
 
-Kể cả khi chỉ sao chép tại constructor, accessor vẫn có thể làm lộ mảng nội bộ:
+Even when copied only in the constructor, the accessor can still expose the internal array:
 
 ```java
 record HalfProtected(int[] values) {
@@ -418,12 +418,12 @@ record HalfProtected(int[] values) {
 }
 
 HalfProtected data = new HalfProtected(new int[] {1, 2, 3});
-data.values()[0] = 99; // Vẫn sửa được mảng nội bộ!
+data.values()[0] = 99; // Still mutates the internal array!
 ```
 
-### 6.1. Bảo vệ mảng ở đầu vào và đầu ra
+### 6.1. Protecting arrays on both input and output
 
-Một kiểu giữ `int[]` có thể clone khi nhận và khi trả ra:
+A type holding `int[]` can clone on input and on output:
 
 ```java
 import java.util.Arrays;
@@ -459,11 +459,11 @@ record Samples(int[] values) {
 }
 ```
 
-Có **ba lựa chọn chủ đích** trong ví dụ:
+There are **three deliberate choices** in this example:
 
-1. Compact constructor clone mảng trước khi kiểm tra; dữ liệu lưu trong record không alias với mảng nguồn.
-2. Accessor `values()` trả clone; người gọi không thể lấy mảng nội bộ rồi sửa trực tiếp.
-3. `equals`/`hashCode` được định nghĩa theo **nội dung** mảng để mô hình có ngữ nghĩa giá trị nhất quán. `toString` cũng được điều chỉnh để hiển thị nội dung.
+1. The compact constructor clones the array before validation; data stored in the record does not alias the source array.
+2. The `values()` accessor returns a clone; callers cannot obtain the internal array and mutate it directly.
+3. `equals`/`hashCode` are defined based on array **content** so the model has consistent value semantics. `toString` is also adjusted to display contents.
 
 ```java
 int[] input = {1, 2, 3};
@@ -476,9 +476,9 @@ System.out.println(Arrays.toString(first.values())); // [1, 2, 3]
 System.out.println(first.equals(new Samples(new int[] {1, 2, 3}))); // true
 ```
 
-### 6.2. Vì sao chỉ clone mảng có thể phá hợp đồng record?
+### 6.2. Why cloning arrays alone can break the record contract
 
-Với record có component là array, `equals` mặc định của record so sánh array bằng `Objects.equals`-like semantics, tức **danh tính mảng**, không phải `Arrays.equals`. Hai mảng khác nhau có nội dung bằng nhau vẫn không được xem là cùng component theo `equals` mặc định.
+For a record with an array component, the record's default `equals` compares the array using `Objects.equals`-like semantics—meaning **array identity**, not `Arrays.equals`. Two different arrays with identical contents are still not considered the same component under default `equals`.
 
 ```java
 record RawSamples(int[] values) { }
@@ -486,19 +486,19 @@ record RawSamples(int[] values) { }
 RawSamples a = new RawSamples(new int[] {1, 2});
 RawSamples b = new RawSamples(new int[] {1, 2});
 
-System.out.println(a.equals(b)); // false: hai mảng khác tham chiếu
+System.out.println(a.equals(b)); // false: two different array references
 System.out.println(Arrays.equals(a.values(), b.values())); // true
 ```
 
-Tài liệu `java.lang.Record` quy định **copy invariant**: với `r` của record `R`, việc tạo `new R(r.c1(), r.c2(), ...)` từ các accessor phải cho giá trị bằng `r` theo `equals`. Nếu accessor trả clone mảng và constructor cũng clone mảng nhưng giữ `equals` mặc định, bản sao sẽ chứa một array object khác nên `r.equals(copy)` thành `false`. Đó là lý do cần **customize `equals`/`hashCode` nhất quán** nếu vẫn chọn array component và muốn phòng vệ hai chiều.
+The `java.lang.Record` documentation specifies the **copy invariant**: for an instance `r` of record `R`, constructing `new R(r.c1(), r.c2(), ...)` from its accessors must yield a value equal to `r` under `equals`. If the accessor returns a cloned array and the constructor also clones the array while keeping default `equals`, the copy will hold a different array object, making `r.equals(copy)` evaluate to `false`. That is why you must **customize `equals`/`hashCode` consistently** if you still choose an array component and want two-way defensive protection.
 
-Với dữ liệu có thể dùng `List<Integer>`, chuyển sang unmodifiable list có thể đơn giản hóa việc bảo vệ và so sánh theo giá trị, đổi lại chi phí boxing và bộ nhớ. Với dữ liệu nhị phân lớn, `byte[]` cộng defensive copy và custom equality có thể hợp lý; lựa chọn phụ thuộc yêu cầu API và hiệu năng thực tế.
+For data where `List<Integer>` works, switching to an unmodifiable list simplifies both protection and value-based comparison, at the trade-off of boxing and memory overhead. For large binary payloads, `byte[]` with defensive copying and custom equality may be reasonable; the choice depends on API requirements and actual performance needs.
 
-> Lưu ý: `values.clone()` chỉ đủ sâu cho mảng nguyên thủy một chiều như `int[]`. Với `Widget[]`, clone tạo array mới nhưng vẫn chia sẻ các `Widget` có thể mutable. Với mảng nhiều chiều, phải xử lý từng mảng con hoặc chuyển sang cấu trúc giá trị phù hợp.
+> Note: `values.clone()` is only deep enough for a one-dimensional primitive array like `int[]`. For `Widget[]`, cloning creates a new array while still sharing potentially mutable `Widget` references. For multidimensional arrays, each sub-array must be handled or replaced with a suitable value structure.
 
-## 7. Bảo vệ invariant khi component thay đổi theo thời gian
+## 7. Preserving invariants when components change over time
 
-Một record có thể hợp lệ lúc tạo nhưng **trở nên không hợp lệ** nếu cấu trúc con được phép thay đổi.
+A record can be valid at creation time yet **become invalid** if a substructure is allowed to mutate.
 
 ```java
 record UnsafeCart(List<String> items) {
@@ -513,12 +513,12 @@ List<String> items = new java.util.ArrayList<>(List.of("Book"));
 UnsafeCart cart = new UnsafeCart(items);
 items.clear();
 
-System.out.println(cart.items().isEmpty()); // true: invariant đã bị phá!
+System.out.println(cart.items().isEmpty()); // true: invariant was broken!
 ```
 
-Constructor đã kiểm tra `!items.isEmpty()` nhưng **không tạo snapshot**, vì vậy tác động từ bên ngoài phá vỡ điều kiện sau khi khởi tạo.
+The constructor checked `!items.isEmpty()` but **did not create a snapshot**, so external mutation broke the condition after construction.
 
-Giải pháp là kiểm tra trên dữ liệu sẽ được giữ trong record:
+The solution is to validate the data that will actually be retained in the record:
 
 ```java
 record Cart(List<String> items) {
@@ -531,11 +531,11 @@ record Cart(List<String> items) {
 }
 ```
 
-Khi component là list chỉ chứa `String`, invariant không rỗng được duy trì sau khi tạo. Còn nếu list chứa `MutableProduct`, bảo vệ cấu trúc list vẫn chưa bảo vệ invariant của từng product. Phải bảo đảm cả object phần tử và các quan hệ liên quan đều giữ trạng thái hợp lệ.
+When the component is a list containing only `String`, the non-empty invariant holds after creation. However, if the list contains `MutableProduct`, protecting the list structure still does not protect each product's invariants. You must ensure both element objects and their related constraints remain valid.
 
-### 7.1. Invariant có liên quan nhiều component
+### 7.1. Invariants involving multiple components
 
-Đôi khi từng component riêng lẻ hợp lệ nhưng tổ hợp của chúng không hợp lệ:
+Sometimes each individual component is valid on its own, yet their combination is invalid:
 
 ```java
 record PriceRange(int min, int max, int defaultPrice) {
@@ -550,13 +550,13 @@ record PriceRange(int min, int max, int defaultPrice) {
 }
 ```
 
-Mọi giá trị cần dùng để kiểm tra đã là primitive bất biến; constructor duy nhất đủ để giữ quan hệ giữa các component. Với component mutable, phải snapshot trước rồi xác thực **tổ hợp trên snapshot**, không chỉ xác thực từng input nguyên bản.
+All values used for validation are immutable primitives; a single constructor suffices to enforce the relationship between components. With mutable components, snapshot first and then validate **combinations on the snapshots**, not merely on the raw inputs.
 
-### 7.2. Không dùng getter để trả trạng thái mutable riêng
+### 7.2. Do not expose private mutable state via getters
 
-Một accessor được viết thủ công cần tuân theo cùng hợp đồng quan sát như constructor. Ví dụ, đừng clone array trong constructor rồi lại trả trực tiếp field ở accessor. Cũng đừng trả một `Collection.unmodifiableList` view của list mutable nội bộ nếu có nơi khác vẫn giữ khả năng sửa list nền.
+A manually written accessor must follow the same observability contract as the constructor. For example, do not clone an array in the constructor only to return the field directly in the accessor. Likewise, do not return a `Collections.unmodifiableList` view of an internal mutable list if anything else still retains the ability to mutate the backing list.
 
-Nếu cần làm việc với một tập giá trị mới, nên tạo record mới thay vì sửa bên trong:
+If you need to work with a new set of values, create a new record instead of mutating internally:
 
 ```java
 record Tags(List<String> values) {
@@ -573,13 +573,13 @@ record Tags(List<String> values) {
 }
 ```
 
-Phương thức `withAdded` giữ instance cũ không đổi và trả instance mới đã đi qua cùng invariant constructor. Đây là cách thiết kế phù hợp với value object, miễn là kích thước dữ liệu và tần suất cập nhật cho phép sao chép.
+The `withAdded` method leaves the old instance unchanged and returns a new instance that passes through the same constructor invariant checks. This design suits value objects, provided data size and update frequency allow copying.
 
-## 8. Đưa invariant vào từng biến thể của sealed hierarchy
+## 8. Putting invariants into each variant of a sealed hierarchy
 
-`sealed interface` hoặc `sealed class` giới hạn các kiểu được phép kế thừa/triển khai trực tiếp. Nó **không tự bảo đảm bất biến dữ liệu**. Khi các biến thể là record, mỗi record cần xác thực các component của chính nó.
+A `sealed interface` or `sealed class` restricts the types allowed to directly extend or implement it. It **does not automatically guarantee data immutability**. When variants are records, each record must validate its own components.
 
-Giả sử hệ thống xử lý một kết quả đặt hàng có đúng hai biến thể: thành công và thất bại.
+Suppose a system handles a checkout result with exactly two variants: accepted and rejected.
 
 ```java
 import java.util.List;
@@ -621,24 +621,24 @@ class CheckoutPrinter {
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- `CheckoutResult` giới hạn các biến thể trực tiếp đã biết (`Accepted` và `Rejected`). Hai record là `final` ngầm định, nên không mở thêm nhánh kế thừa bên dưới chúng.
-- `Accepted` tự kiểm tra mã đơn hàng và snapshot danh sách item ID; `Rejected` tự kiểm tra lý do từ chối.
-- `switch` trên sealed type có thể được compiler kiểm tra tính đầy đủ của các nhánh khi không có subclass tùy ý mở rộng.
-- `switch (result)` với `result == null` không được xử lý bởi hai case ở trên; nó ném `NullPointerException` theo ngữ nghĩa switch hiện hành. Nếu null hợp lệ, cần thiết kế case null hoặc xác thực trước.
+- `CheckoutResult` restricts the known direct variants (`Accepted` and `Rejected`). Both records are implicitly `final`, so no further inheritance branches can appear beneath them.
+- `Accepted` validates the order ID and snapshots the list of item IDs; `Rejected` validates the rejection reason.
+- A `switch` over the sealed type can be checked by the compiler for exhaustiveness when no arbitrary subclasses can extend it.
+- `switch (result)` with `result == null` is not handled by the two cases above; it throws `NullPointerException` under current switch semantics. If null is valid, design a `null` case or validate upfront.
 
-**Giới hạn kiểu (sealed)** và **giới hạn trạng thái (invariant + defensive copy)** là hai tầng bảo vệ độc lập. Sealed không khiến component tự động immutable, và record không khiến một hierarchy tự động sealed.
+**Type restriction (`sealed`)** and **state restriction (invariants + defensive copying)** are two independent layers of protection. `sealed` does not automatically make components immutable, and `record` does not automatically make a hierarchy sealed.
 
-### 8.1. Không áp đặt invariant sai vào superclass hoặc interface
+### 8.1. Do not force misplaced invariants onto a superclass or interface
 
-Invariant chung thật sự thuộc về contract chung của hierarchy; invariant riêng nên nằm ở biến thể. Ví dụ `Accepted` bắt buộc có ít nhất một item nhưng `Rejected` không có danh sách item. Không nên ép cả hai biến thể phải mang cùng dữ liệu chỉ để dùng một record chung với các field nullable không liên quan.
+Shared invariants genuinely belong to the common contract of the hierarchy; variant-specific invariants belong in each variant. For example, `Accepted` requires at least one item whereas `Rejected` has no item list. Do not force both variants to carry the same data just to use a single shared record with unrelated nullable fields.
 
-Nếu sau này thêm một biến thể mới vào sealed hierarchy, phải xác thực invariant của biến thể đó và xử lý các biểu thức `switch` bị ảnh hưởng. Đây là lợi ích của việc mô hình hóa trạng thái rõ ràng ngay từ đầu.
+If a new variant is added to the sealed hierarchy later, you must validate that variant's invariants and handle affected `switch` expressions. This is a benefit of modeling state explicitly from the start.
 
-## 9. `equals`, `hashCode` và trạng thái mutable
+## 9. `equals`, `hashCode`, and mutable state
 
-`equals`, `hashCode`, `toString` do compiler sinh cho record dựa vào các component. Nếu một component được trỏ tới là object mutable, hành vi quan sát của các phương thức đó **có thể thay đổi theo thời gian**.
+The `equals`, `hashCode`, and `toString` generated by the compiler for a record depend on its components. If a referenced component is a mutable object, the observable behavior of those methods **can change over time**.
 
 ```java
 import java.util.ArrayList;
@@ -653,10 +653,10 @@ int oldHash = key.hashCode();
 source.add("B");
 int newHash = key.hashCode();
 
-System.out.println(oldHash == newHash); // Không nên dựa vào điều này
+System.out.println(oldHash == newHash); // Do not rely on this
 ```
 
-Nếu dùng `UnsafeKey` làm key trong `HashMap` rồi sửa list phía sau, việc tra cứu có thể sai vì mã hash của key đã thay đổi sau khi đưa vào map. Một object được dùng làm hash key cần có equality/hash ổn định trong thời gian nó nằm trong cấu trúc dữ liệu.
+If `UnsafeKey` is used as a key in a `HashMap` and the underlying list is mutated afterward, lookups may fail because the key's hash code changed after insertion into the map. An object used as a hash key needs stable equality and hash semantics for as long as it resides in the data structure.
 
 ```java
 record StableKey(List<String> parts) {
@@ -666,34 +666,34 @@ record StableKey(List<String> parts) {
 }
 ```
 
-Với `List<String>` bất biến về cấu trúc và phần tử, `StableKey` có ngữ nghĩa equality ổn định. Nếu component chứa object mutable với `equals`/`hashCode` phụ thuộc trạng thái, `List.copyOf` một mình vẫn chưa đủ.
+With a `List<String>` that is immutable in both structure and elements, `StableKey` has stable equality semantics. If a component contains mutable objects whose `equals`/`hashCode` depend on mutable state, `List.copyOf` alone is still insufficient.
 
-### 9.1. Tránh sửa `equals` mà quên `hashCode`
+### 9.1. Avoid customizing `equals` without updating `hashCode`
 
-Khi thiết kế custom equality (chẳng hạn record chứa array), phải tùy chỉnh cả `hashCode` cho nhất quán: hai object `equals == true` **phải** có cùng hash code. Đồng thời, record phải giữ hợp đồng copy invariant trong Java API: bản sao tạo từ các accessor và canonical constructor phải `equals` với bản gốc.
+When designing custom equality (such as a record holding an array), you must customize `hashCode` consistently as well: two objects where `equals == true` **must** have the same hash code. At the same time, the record must maintain the Java API's copy invariant: a copy created from accessors and the canonical constructor must be `equals` to the original.
 
-Nếu yêu cầu equality khác nhau quá xa ý nghĩa "giá trị được định nghĩa bằng record components", cân nhắc dùng một class thường với API chủ động thiết kế thay vì ép record làm một mô hình không còn minh bạch.
+If equality requirements diverge too far from the meaning of "a value defined by its record components", consider using a regular class with a purposefully designed API instead of forcing a record into a model that is no longer transparent.
 
-## 10. Kiểm thử invariant và defensive copy
+## 10. Testing invariants and defensive copying
 
-Không đủ để kiểm tra rằng constructor từ chối vài giá trị sai. Cần kiểm thử **trước, trong và sau** thời điểm tạo object, đặc biệt khi đầu vào chứa mutable component.
+It is not enough to test that a constructor rejects a few invalid values. You must test **before, during, and after** object creation, especially when inputs contain mutable components.
 
-### 10.1. Bảng ca kiểm thử đề xuất
+### 10.1. Recommended test-case table
 
-| Nhóm | Ca kiểm thử | Kỳ vọng |
+| Category | Test case | Expected outcome |
 | --- | --- | --- |
-| Dữ liệu hợp lệ | Record nhận component đúng miền | Instance được tạo; giá trị đọc ra đúng |
-| Null | Truyền null vào component bắt buộc | NPE có thông điệp rõ ràng nếu dùng `requireNonNull` |
-| Miền số | Truyền số âm, ranh giới min/max | Giá trị ngoài miền bị từ chối |
-| Quan hệ chéo | `start >= end`, `min > max` | Constructor từ chối |
-| Chuẩn hóa | Chuỗi có khoảng trắng ngoài | Record lưu dạng đã chuẩn hóa |
-| Sửa nguồn | Sửa list/array sau khi tạo | Record không thay đổi |
-| Sửa kết quả accessor | Thử `add`, `set` hoặc sửa array trả ra | Không thay đổi trạng thái nội bộ |
-| Cấu trúc sâu | Sửa object phần tử bên ngoài | Không lộ thay đổi nếu contract yêu cầu immutable sâu |
-| Equality | Tạo bản sao từ accessor | `equals` và `hashCode` đúng hợp đồng |
-| Hash key | Dùng làm key trong map rồi tác động đến input nguồn | Tra cứu vẫn ổn định |
+| Valid data | Record receives in-domain components | Instance is created; accessor values match |
+| Null | Passing null to a required component | NPE with clear message when using `requireNonNull` |
+| Numeric range | Passing negative values, min/max boundaries | Out-of-range values are rejected |
+| Cross-component | `start >= end`, `min > max` | Constructor rejects |
+| Normalization | Strings with outer whitespace | Record stores normalized form |
+| Mutating source | Mutating list/array after creation | Record does not change |
+| Mutating accessor output | Attempting `add`, `set`, or modifying returned array | Internal state does not change |
+| Deep structure | Mutating element objects externally | Changes do not leak if contract requires deep immutability |
+| Equality | Reconstructing a copy from accessors | `equals` and `hashCode` obey the contract |
+| Hash key | Using as map key then mutating source input | Lookup remains stable |
 
-### 10.2. Ví dụ tự kiểm tra không cần thư viện ngoài
+### 10.2. Self-check example without external libraries
 
 ```java
 import java.util.ArrayList;
@@ -722,7 +722,7 @@ public class RecordSafetyDemo {
             first.products().add("Bag");
             throw new AssertionError("Accessor must not expose mutable list");
         } catch (UnsupportedOperationException expected) {
-            // Danh sách không thể sửa: đúng thiết kế.
+            // Unmodifiable list: as designed.
         }
 
         SafeCart reconstructed = new SafeCart(first.products());
@@ -735,7 +735,7 @@ public class RecordSafetyDemo {
             new SafeCart(List.of());
             throw new AssertionError("Empty cart must be rejected");
         } catch (IllegalArgumentException expected) {
-            // Invariant được áp dụng.
+            // Invariant enforced.
         }
 
         System.out.println("All checks passed");
@@ -743,67 +743,67 @@ public class RecordSafetyDemo {
 }
 ```
 
-Đoạn minh họa này kiểm tra snapshot, accessor không thể sửa, invariant danh sách không rỗng và equality sau khi dựng lại record. Trong dự án thực tế, nên chuyển chúng thành test có tên, dữ liệu biên và kiểm tra hành vi cho tất cả biến thể sealed.
+This demonstration checks snapshotting, unmodifiable accessors, the non-empty list invariant, and equality after reconstructing the record. In real projects, turn these into named tests covering boundary data and behavior across all sealed variants.
 
-## 11. Giới hạn quan trọng của việc bảo vệ bằng record
+## 11. Important limitations of record-level protection
 
-### 11.1. Không có "deep immutable" tự động
+### 11.1. No automatic "deep immutability"
 
-Một component có thể là list không thể sửa nhưng chứa những object mutable, map của list, array nhiều chiều hoặc object có API ghi trạng thái. Muốn bảo đảm bất biến sâu, mọi đường dẫn có thể sửa dữ liệu cần được giải quyết bởi thiết kế immutable hoặc sao chép độc lập phù hợp.
+A component may be an unmodifiable list that contains mutable objects, a map of lists, a multidimensional array, or objects with state-mutating APIs. To guarantee deep immutability, every path that can mutate data must be addressed through immutable designs or appropriate independent copying.
 
-### 11.2. Snapshot không thay cho đồng bộ đa luồng
+### 11.2. Snapshots do not replace multithreaded synchronization
 
-Sao chép từ một cấu trúc được thread khác sửa đồng thời có thể gặp dữ liệu không nhất quán hoặc lỗi tại thời điểm copy. Record không tự mang thread safety cho toàn bộ quá trình thu thập dữ liệu; người gọi phải cung cấp dữ liệu ổn định khi tạo, hoặc phải dùng một giao thức đồng bộ/snapshot riêng.
+Copying from a structure concurrently modified by another thread can observe inconsistent data or fail during the copy. Records do not automatically provide thread safety for the entire data-gathering process; callers must supply stable data at construction time, or use a dedicated synchronization/snapshot protocol.
 
-### 11.3. Phòng vệ có chi phí
+### 11.3. Defensive copying has a cost
 
-Copy collection/mảng là công việc tỷ lệ với lượng dữ liệu được sao chép. Trả clone mảng trên mỗi accessor có thể tốn bộ nhớ và CPU nếu gọi nhiều lần. Khi tải lớn, hãy đo trên workload thật, lựa chọn value object có cấu trúc phù hợp hoặc thiết kế API đọc dữ liệu theo cách không làm lộ mutable reference. Không nên bỏ defensive copy để tối ưu trước khi đã xác định rõ hợp đồng sở hữu dữ liệu.
+Copying collections or arrays is work proportional to the amount of data copied. Returning a cloned array on every accessor call can consume memory and CPU if invoked frequently. Under heavy load, measure on realistic workloads, choose value objects with suitable structures, or design read APIs that do not expose mutable references. Do not skip defensive copying as a premature optimization before clearly establishing the data ownership contract.
 
-### 11.4. Không nhầm bất biến với xác thực bên ngoài
+### 11.4. Do not confuse immutability with external validation
 
-Record có thể đảm bảo các điều kiện nội tại khi tạo instance hợp lệ, nhưng điều kiện phụ thuộc hệ thống bên ngoài vẫn phải được kiểm tra tại ranh giới thích hợp. Ví dụ ID không rỗng là invariant nội tại; ID đã tồn tại trong cơ sở dữ liệu hay chưa là một vấn đề khác và có thể thay đổi theo thời gian.
+A record can enforce internal conditions when creating a valid instance, while conditions depending on external systems must still be checked at appropriate boundaries. For example, a non-empty ID is an internal invariant; whether that ID already exists in a database is a separate concern that can change over time.
 
-## 12. Những lỗi thường gặp và cách khắc phục
+## 12. Common mistakes and fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho rằng field `final` làm list bất biến | Mã gọi thêm/xóa phần tử qua tham chiếu | `List.copyOf`/`Map.copyOf` hoặc snapshot phù hợp |
-| Chỉ validate list mà không copy | Đối tượng thay đổi thành trạng thái không hợp lệ sau construction | Copy trước rồi validate snapshot |
-| Chỉ clone array trong constructor | Accessor mặc định trả lại array nội bộ | Override accessor để trả clone |
-| Chỉ clone array trong accessor | Mã gọi vẫn sửa được array đầu vào đã lưu | Clone tại constructor và accessor |
-| Clone array hai chiều nhưng dùng default `equals` | Không giữ copy invariant theo giá trị | Custom `equals`/`hashCode` hoặc dùng kiểu collection phù hợp |
-| `List.copyOf` cho list chứa mutable element | Các element vẫn có thể thay đổi | Chuyển sang immutable element hoặc copy từng element |
-| `Map.copyOf` cho map chứa list mutable | Thay đổi list lồng bên trong còn được quan sát | Snapshot từng tầng chứa mutable reference |
-| Dùng `Collections.unmodifiableList` trên list đang chia sẻ | View vẫn thấy thay đổi ở collection nền | Tạo bản sao độc lập, sau đó bọc hoặc `List.copyOf` |
-| Viết `this.component = ...` trong compact constructor | Lỗi biên dịch | Gán lại tham số component; để compiler tự gán field |
-| Tùy chỉnh `equals` mà không tùy chỉnh `hashCode` | Vi phạm hợp đồng equality/hash | Cập nhật đồng bộ hai phương thức |
-| Dùng record có hash biến đổi làm key của `HashMap` | Tra cứu không ổn định | Đảm bảo toàn bộ component tham gia equality/hash bất biến |
-| Nghĩ sealed interface làm các record con immutable | Các component mutable vẫn có thể lộ trạng thái | Xác thực và defensive copy ở từng biến thể |
+| Assuming `final` fields make a list immutable | Caller adds/removes elements through reference | Use `List.copyOf`/`Map.copyOf` or an appropriate snapshot |
+| Validating a list without copying it | Object transitions to invalid state after construction | Copy first, then validate the snapshot |
+| Cloning an array only in the constructor | Default accessor returns internal array | Override the accessor to return a clone |
+| Cloning an array only in the accessor | Caller can still mutate the stored input array | Clone in both constructor and accessor |
+| Two-way array cloning with default `equals` | Fails to preserve value-based copy invariant | Customize `equals`/`hashCode` or use a suitable collection type |
+| `List.copyOf` on a list of mutable elements | Elements can still mutate | Switch to immutable elements or copy each element |
+| `Map.copyOf` on a map of mutable lists | Mutations to nested lists remain observable | Snapshot every layer containing mutable references |
+| Using `Collections.unmodifiableList` on a shared list | View still reflects mutations in backing list | Create an independent copy, then wrap or use `List.copyOf` |
+| Writing `this.component = ...` in compact constructor | Compilation error | Reassign the component parameter; let the compiler assign the field |
+| Customizing `equals` without customizing `hashCode` | Violates equality/hash contract | Update both methods consistently |
+| Using a record with mutable hash as a `HashMap` key | Unstable lookups | Ensure all components participating in equality/hash are immutable |
+| Thinking `sealed interface` makes child records immutable | Mutable components can still leak state | Validate and defensively copy in each variant |
 
-## 13. Checklist thiết kế record an toàn
+## 13. Safe record design checklist
 
-Trước khi công khai một record trong API, nên trả lời các câu hỏi sau:
+Before publishing a record in an API, answer the following questions:
 
-1. Invariant của record là gì? Ràng buộc của từng component và quan hệ giữa chúng đã được diễn đạt rõ chưa?
-2. Mọi đường khởi tạo có đi qua canonical constructor đã kiểm tra dữ liệu không?
-3. Có component nào tham chiếu đến object mutable không? Nếu có, đã chặn alias từ đầu vào chưa?
-4. Accessor có trả reference có thể sửa trạng thái nội bộ không?
-5. Nếu component là collection, các **phần tử** bên trong có bất biến không?
-6. Nếu component là array, `equals`/`hashCode`/`toString` có đúng ngữ nghĩa dữ liệu và record copy invariant không?
-7. Khi snapshot collection lồng nhau, đã snapshot đầy đủ những tầng mutable cần bảo vệ chưa?
-8. Code có phụ thuộc vào thứ tự của `Map.copyOf` hoặc cho phép null trái quy tắc API không?
-9. Mọi invariant có còn đúng sau khi caller sửa dữ liệu nguồn hoặc cố sửa dữ liệu từ accessor không?
-10. Nếu record là biến thể của sealed hierarchy, invariant có đúng cho từng biến thể và switch có xử lý đủ trạng thái hợp lệ không?
+1. What are the record's invariants? Are per-component constraints and cross-component relationships clearly expressed?
+2. Do all initialization paths go through a canonical constructor that validates the data?
+3. Do any components reference mutable objects? If so, has input aliasing been blocked?
+4. Do any accessors return references capable of mutating internal state?
+5. If a component is a collection, are the **elements** inside it immutable?
+6. If a component is an array, do `equals`/`hashCode`/`toString` match value semantics and the record copy invariant?
+7. When snapshotting nested collections, have all mutable layers needing protection been snapshotted?
+8. Does code rely on iteration order of `Map.copyOf` or permit nulls contrary to the API rules?
+9. Do all invariants continue to hold after callers modify source data or attempt to mutate accessor outputs?
+10. If the record is a variant of a sealed hierarchy, are invariants enforced per variant and do `switch` statements handle all valid states?
 
-**Nguyên tắc cốt lõi:** *Validate the snapshot you store, and never expose mutable state that can break the invariant.* Record giúp khai báo mô hình dữ liệu ngắn gọn, nhưng trách nhiệm bảo vệ sự nhất quán của dữ liệu vẫn thuộc về thiết kế API.
+**Core principle:** *Validate the snapshot you store, and never expose mutable state that can break the invariant.* Records make defining data models concise, yet the responsibility for safeguarding data consistency remains with API design.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Java SE 27 API — java.lang.Record](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): record shallow immutability, canonical constructor, equality và copy invariant.
-- [Java Language Specification 27 — §8.10 Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): thành phần, thành viên, constructor của record.
-- [Java Language Specification 27 — §8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10.4.2): tham số ngầm định, chuẩn hóa và gán field sau constructor.
-- [Java SE 27 API — List.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): snapshot list không thể sửa, quy tắc null và shallow elements.
-- [Java SE 27 API — Map.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): snapshot map, quy tắc null và iteration order.
-- [Java SE 27 API — Set.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): snapshot set, quy tắc phần tử null và trùng lặp.
-- [Java SE 27 API — Arrays](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Arrays.html): so sánh, hash và thao tác với array.
-- [Java Language Specification 27 — sealed và permitted direct subclasses](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.6): giới hạn các biến thể kế thừa trực tiếp.
+- [Java SE 27 API — java.lang.Record](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): record shallow immutability, canonical constructors, equality, and copy invariant.
+- [Java Language Specification 27 — §8.10 Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): record components, members, and constructors.
+- [Java Language Specification 27 — §8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10.4.2): implicit parameters, normalization, and post-constructor field assignment.
+- [Java SE 27 API — List.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable list snapshots, null rules, and shallow elements.
+- [Java SE 27 API — Map.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): map snapshots, null rules, and iteration order.
+- [Java SE 27 API — Set.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): set snapshots, null element rules, and duplicates.
+- [Java SE 27 API — Arrays](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Arrays.html): comparing, hashing, and working with arrays.
+- [Java Language Specification 27 — sealed and permitted direct subclasses](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.6): restricting direct inheritance variants.

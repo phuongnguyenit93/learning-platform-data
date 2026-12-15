@@ -1,79 +1,79 @@
-# Vì sao phải build gói trên hệ điều hành đích
+# Why Packages Must Be Built on the Target Operating System
 
-Ứng dụng Java có thể được biên dịch thành JAR trên một hệ điều hành rồi chạy trên nhiều nền tảng nếu ứng dụng và các thư viện phụ thuộc chỉ dùng Java API đa nền tảng. Tuy nhiên, khi đóng gói ứng dụng thành native installer bằng `jpackage`, đầu ra còn chứa launcher, runtime image và cấu trúc cài đặt gắn với hệ điều hành, kiến trúc CPU và công cụ đóng gói của nền tảng.
+A Java application can be compiled into a JAR on one operating system and run across multiple platforms if the application and its dependencies use only cross-platform Java APIs. However, when packaging an application as a native installer with `jpackage`, the output also includes a native launcher, a runtime image, and an installation layout tied to the operating system, CPU architecture, and platform packaging tools.
 
-Vì vậy, JAR có thể được dùng chung, nhưng bộ cài EXE/MSI, DEB/RPM, DMG/PKG cần được tạo trong môi trường tương ứng với nền tảng đích. Một lệnh `jpackage` chạy trên Windows không tạo ra bộ cài macOS hoặc Linux chỉ bằng cách đổi `--type`. Tương tự, runtime image tạo trên một nền tảng không thể tùy tiện đưa vào bộ cài cho nền tảng khác.
+Therefore, a JAR can be shared, but EXE/MSI, DEB/RPM, and DMG/PKG installers must be built in an environment matching the target platform. A `jpackage` command running on Windows does not produce a macOS or Linux installer simply by changing `--type`. Likewise, a runtime image created on one platform cannot be arbitrarily placed into an installer for another platform.
 
-Trong module Java 16, `jpackage` là công cụ đóng gói ứng dụng đã được hoàn thiện và có thể dùng trong quy trình phát hành hiện đại. Bài này giải thích vì sao native package phụ thuộc môi trường build, cách tổ chức CI cho nhiều hệ điều hành, yêu cầu về kiến trúc và thư viện native, cùng cách kiểm thử artifact. Nội dung tập trung vào các quy trình còn áp dụng, không dựa vào tính năng preview hay công cụ phân phối đã lỗi thời.
+In the Java 16 module, `jpackage` is a finalized packaging tool that can be used in modern release workflows. This lesson explains why native packages depend on the build environment, how to organize CI for multiple operating systems, architecture and native library requirements, and how to test artifacts. The content focuses on workflows that remain applicable today, without relying on preview features or obsolete distribution tools.
 
-## 1. JAR đa nền tảng và native installer khác nhau
+## 1. Cross-Platform JARs vs. Native Installers
 
-Một file JAR chứa bytecode Java và tài nguyên ứng dụng. Nếu không phụ thuộc thư viện native hoặc hành vi riêng của hệ điều hành, cùng một JAR có thể chạy trên các nền tảng có runtime Java tương thích.
+A JAR file contains Java bytecode and application resources. If it does not depend on native libraries or OS-specific behavior, the same JAR can run on platforms that have a compatible Java runtime.
 
-Native installer cần thêm nhiều thành phần phụ thuộc nền tảng:
+A native installer requires several additional platform-dependent components:
 
-- **Launcher native:** chương trình khởi chạy ứng dụng được tạo cho hệ điều hành và kiến trúc CPU cụ thể.
-- **Runtime image:** nếu đóng gói Java runtime, image chứa các binary và thư viện của hệ điều hành/kiến trúc đã tạo ra nó.
-- **Cấu trúc ứng dụng:** thư mục, bundle, shortcut, icon, metadata và vị trí cài đặt tuân theo quy ước từng hệ điều hành.
-- **Package format:** EXE/MSI, DEB/RPM, DMG/PKG được tạo và xử lý bằng toolchain riêng của nền tảng.
-- **Chữ ký và niềm tin:** quy trình ký số, xác minh nhà phát hành và phân phối khác nhau giữa Windows, macOS và Linux.
+- **Native launcher:** the program that launches the application, built for a specific operating system and CPU architecture.
+- **Runtime image:** when bundling a Java runtime, the image contains binaries and libraries for the operating system and architecture on which it was created.
+- **Application structure:** directories, bundles, shortcuts, icons, metadata, and installation paths follow each operating system's conventions.
+- **Package format:** EXE/MSI, DEB/RPM, and DMG/PKG are built and processed using each platform's own toolchain.
+- **Signing and trust:** code signing workflows, publisher verification, and distribution mechanisms differ across Windows, macOS, and Linux.
 
-Do đó, việc biên dịch được JAR trên một máy không có nghĩa máy đó có thể tạo mọi loại native installer.
+Consequently, being able to compile a JAR on a machine does not mean that machine can build every type of native installer.
 
-| Thành phần | Có thể dùng chung giữa hệ điều hành? | Lý do |
+| Component | Shareable Across Operating Systems? | Reason |
 |---|---|---|
-| Source code Java thuần | Thường có | Java language và Java API chuẩn hỗ trợ nhiều nền tảng. |
-| JAR không chứa native library | Thường có | Bytecode được runtime tương thích thực thi. |
-| JAR chứa thư viện JNI/JNA native | Không mặc nhiên | Thư viện native phụ thuộc OS, CPU và ABI. |
-| Runtime image từ `jlink` | Không mặc nhiên | Image chứa binary runtime theo nền tảng và kiến trúc. |
-| Launcher từ `jpackage` | Không | Launcher là chương trình native. |
-| EXE/MSI, DEB/RPM, DMG/PKG | Không | Mỗi định dạng thuộc hệ điều hành và toolchain riêng. |
+| Pure Java source code | Usually yes | The Java language and standard Java APIs support multiple platforms. |
+| JAR without native libraries | Usually yes | Bytecode is executed by a compatible runtime. |
+| JAR containing JNI/JNA native libraries | Not by default | Native libraries depend on OS, CPU, and ABI. |
+| Runtime image from `jlink` | Not by default | The image contains platform- and architecture-specific runtime binaries. |
+| Launcher from `jpackage` | No | The launcher is a native executable. |
+| EXE/MSI, DEB/RPM, DMG/PKG | No | Each format belongs to its own operating system and toolchain. |
 
-## 2. `jpackage` tạo gói theo nền tảng đang chạy
+## 2. `jpackage` Builds Packages for the Running Platform
 
-`jpackage` sử dụng JDK và các công cụ native có trên máy build để tạo application image hoặc installer. Các loại gói thông dụng được chia theo hệ điều hành:
+`jpackage` uses the JDK and native tools available on the build machine to create an application image or installer. Common package types are divided by operating system:
 
-| Máy build | Đầu ra phù hợp |
+| Build Machine | Suitable Output |
 |---|---|
-| Windows | EXE, MSI hoặc `app-image` cho Windows |
-| Linux | DEB, RPM hoặc `app-image` cho Linux |
-| macOS | DMG, PKG hoặc `app-image` cho macOS |
+| Windows | EXE, MSI, or `app-image` for Windows |
+| Linux | DEB, RPM, or `app-image` for Linux |
+| macOS | DMG, PKG, or `app-image` for macOS |
 
-`--type` chọn loại đầu ra mà nền tảng hiện tại hỗ trợ. Thay `--type msi` bằng `--type dmg` trong cùng một lệnh không biến máy Windows thành môi trường build macOS. Cần chạy quy trình đóng gói trên máy hoặc runner tương ứng với nền tảng đích.
+`--type` selects an output type supported by the current platform. Replacing `--type msi` with `--type dmg` in the same command does not turn a Windows machine into a macOS build environment. You must run the packaging process on a machine or runner matching the target platform.
 
-Một số loại installer còn cần công cụ đóng gói của hệ điều hành. Ví dụ, tạo DEB cần công cụ tạo gói Debian; tạo RPM cần công cụ đóng gói RPM; các loại installer Windows cần toolchain Windows mà phiên bản JDK đang dùng hỗ trợ. Trước khi cấu hình CI, kiểm tra tài liệu `jpackage` của đúng JDK và cài các công cụ phụ thuộc trên runner.
+Some installer types also require operating system packaging tools. For example, creating a DEB requires Debian packaging tools; creating an RPM requires RPM packaging tools; Windows installer types require the Windows toolchain supported by the JDK version in use. Before configuring CI, check the `jpackage` documentation for your exact JDK and install the required dependencies on the runner.
 
-## 3. Vì sao không thể chỉ đổi phần mở rộng file?
+## 3. Why You Cannot Just Rename the File Extension
 
-Các định dạng native không chỉ là cách nén cùng một thư mục. Chúng có cấu trúc và metadata riêng:
+Native formats are not just different ways of compressing the same folder. They have distinct structures and metadata:
 
-- MSI chứa thông tin theo Windows Installer, phục vụ cài đặt, sửa chữa và gỡ cài đặt theo cơ chế của Windows.
-- DEB khai báo metadata và dependency theo hệ Debian.
-- RPM khai báo metadata, dependency và thông tin package theo hệ RPM.
-- DMG là disk image để phân phối nội dung ứng dụng trên macOS.
-- PKG là package dành cho macOS Installer.
-- EXE là chương trình thực thi, có thể là trình cài đặt được tạo theo toolchain Windows.
+- MSI contains Windows Installer data used for installation, repair, and uninstallation via Windows mechanisms.
+- DEB declares metadata and dependencies according to the Debian system.
+- RPM declares metadata, dependencies, and package information according to the RPM system.
+- DMG is a disk image for distributing application contents on macOS.
+- PKG is a package intended for macOS Installer.
+- EXE is an executable program, which can be an installer created with the Windows toolchain.
 
-Đổi tên một file JAR hoặc ZIP thành `.msi`, `.deb` hay `.dmg` không tạo ra package hợp lệ. `jpackage` phải tạo launcher, cấu trúc thư mục, metadata và installer theo quy tắc của định dạng đích.
+Renaming a JAR or ZIP file to `.msi`, `.deb`, or `.dmg` does not produce a valid package. `jpackage` must generate the launcher, directory layout, metadata, and installer according to the rules of the target format.
 
-## 4. Phân biệt compile Java với build native package
+## 4. Distinguishing Java Compilation from Native Package Building
 
-Có thể biên dịch source code với `javac --release 16` trên một máy để kiểm tra ngôn ngữ và API Java 16. Tùy nội dung dự án, file JAR thuần Java sau đó có thể được tái sử dụng trong các job đóng gói của nhiều nền tảng.
+You can compile source code with `javac --release 16` on one machine to check Java 16 language and API usage. Depending on the project's contents, a pure Java JAR can then be reused in packaging jobs across multiple platforms.
 
-Tuy nhiên, `--release 16` không phải tùy chọn cross-compile native installer. Nó không tạo launcher Windows khi chạy trên Linux, không chuyển runtime image Linux thành macOS và không tạo metadata DEB/RPM.
+However, `--release 16` is not an option to cross-compile native installers. It does not generate a Windows launcher when run on Linux, does not convert a Linux runtime image into a macOS one, and does not generate DEB/RPM metadata.
 
-Quy trình thường có hai phần:
+The workflow typically has two parts:
 
-1. **Build ứng dụng:** biên dịch source và tạo JAR cùng tài nguyên cần thiết. Nếu ứng dụng thuần Java, artifact này có thể dùng chung cho nhiều nền tảng.
-2. **Package theo nền tảng:** trên từng runner, dùng JDK và toolchain của runner để tạo runtime image, launcher và installer tương ứng.
+1. **Application build:** compile sources and create the JAR along with required resources. If the application is pure Java, this artifact can be shared across platforms.
+2. **Platform packaging:** on each runner, use that runner's JDK and toolchain to build the corresponding runtime image, launcher, and installer.
 
-Nếu ứng dụng có JNI, JNA, JavaFX native components hoặc thư viện phụ thuộc binary theo hệ điều hành, phần build ứng dụng cũng có thể cần tạo artifact riêng cho từng nền tảng. Không nên giả định mọi dependency nằm trong JAR đều là đa nền tảng.
+If the application includes JNI, JNA, JavaFX native components, or OS-specific binary dependencies, the application build step may also need to produce separate artifacts per platform. Do not assume every dependency inside a JAR is cross-platform.
 
-## 5. Runtime image phải phù hợp với nền tảng đích
+## 5. The Runtime Image Must Match the Target Platform
 
-`jlink` tạo runtime image từ các module JDK. Image chứa các thành phần runtime native của nền tảng dùng để tạo nó. Ví dụ, runtime image được tạo trên Windows x64 là image dành cho môi trường Windows x64 tương ứng; không dùng nguyên image đó làm runtime của gói macOS hoặc Linux.
+`jlink` creates a runtime image from JDK modules. The image contains native runtime components of the platform used to create it. For example, a runtime image created on Windows x64 is an image for the corresponding Windows x64 environment; do not use that exact image as the runtime for a macOS or Linux package.
 
-Ví dụ tạo runtime image trên từng runner:
+Example of creating a runtime image on each runner:
 
 ```bash
 jlink \
@@ -84,9 +84,9 @@ jlink \
   --output build/runtime
 ```
 
-Danh sách module trên chỉ minh họa. Cần xác định các module mà ứng dụng và thư viện thực sự sử dụng. Chạy lệnh trong runner tương ứng với hệ điều hành và kiến trúc cần phát hành.
+The module list above is illustrative only. Identify the modules actually used by the application and its libraries. Run the command on the runner matching the operating system and architecture to be released.
 
-Sau đó truyền image vừa tạo cho `jpackage` trên cùng runner:
+Then pass the generated image to `jpackage` on the same runner:
 
 ```bash
 jpackage \
@@ -99,85 +99,85 @@ jpackage \
   --dest dist
 ```
 
-Lệnh trên minh họa một job Linux tạo DEB. Job Windows sẽ chọn EXE hoặc MSI; job macOS sẽ chọn DMG hoặc PKG. Mỗi job tạo runtime image phù hợp với nền tảng của chính nó trước khi đóng gói.
+The command above illustrates a Linux job creating a DEB. A Windows job would choose EXE or MSI; a macOS job would choose DMG or PKG. Each job creates a runtime image matching its own platform before packaging.
 
-Nếu không cung cấp `--runtime-image`, `jpackage` có thể tạo runtime image trong quá trình đóng gói bằng công cụ `jlink` từ JDK. Dù chọn cách nào, runtime được tạo vẫn gắn với nền tảng build hiện tại.
+If `--runtime-image` is not provided, `jpackage` can create a runtime image during packaging using the `jlink` tool from the JDK. Either way, the generated runtime remains tied to the current build platform.
 
-## 6. Hệ điều hành và kiến trúc CPU đều quan trọng
+## 6. Both Operating System and CPU Architecture Matter
 
-Chỉ chọn đúng hệ điều hành vẫn chưa đủ. Windows x64 và Windows ARM64, Linux x64 và Linux ARM64, macOS trên Apple silicon và Mac Intel có thể cần binary hoặc runtime khác nhau.
+Choosing the right operating system alone is not enough. Windows x64 and Windows ARM64, Linux x64 and Linux ARM64, and macOS on Apple silicon and Intel Macs may require different binaries or runtimes.
 
-Khi lập ma trận build, xác định rõ:
+When planning a build matrix, clearly specify:
 
-- Hệ điều hành đích và phiên bản tối thiểu được hỗ trợ.
-- Kiến trúc CPU của máy build, JDK, runtime image và máy người dùng.
-- Thư viện native mà ứng dụng hoặc dependency sử dụng.
-- ABI và thư viện hệ thống mà binary phụ thuộc.
-- Khả năng chạy trên các phiên bản OS cũ hơn trong phạm vi hỗ trợ.
+- Target operating systems and minimum supported versions.
+- CPU architectures of the build machine, JDK, runtime image, and user machines.
+- Native libraries used by the application or its dependencies.
+- ABI and system libraries that binaries depend on.
+- Ability to run on older OS versions within the supported range.
 
-Thông thường, hãy tạo artifact riêng cho từng cặp hệ điều hành/kiến trúc được hỗ trợ, trừ khi đã thiết kế và kiểm thử một artifact đa kiến trúc cụ thể. Không suy luận rằng một gói tạo trên máy x64 sẽ chạy trên ARM64 chỉ vì cùng hệ điều hành.
+Generally, produce separate artifacts for each supported operating system/architecture pair unless a specific multi-architecture artifact has been designed and tested. Do not infer that a package built on x64 will run on ARM64 just because it is the same operating system.
 
-## 7. Lưu ý riêng khi build trên Linux
+## 7. Specific Considerations for Building on Linux
 
-Linux có nhiều bản phân phối, phiên bản thư viện và hệ thống package. Build DEB trên một hệ Debian không tự động chứng minh package chạy trên mọi phiên bản Debian hoặc Ubuntu. Tương tự, RPM build trên Fedora không mặc nhiên tương thích với mọi phiên bản RHEL hoặc SUSE.
+Linux has many distributions, library versions, and package systems. Building a DEB on one Debian system does not automatically prove the package runs on every Debian or Ubuntu version. Similarly, an RPM built on Fedora is not inherently compatible with every RHEL or SUSE version.
 
-Một số yếu tố cần kiểm tra:
+Factors to verify include:
 
-- **glibc và ABI:** binary native được liên kết với phiên bản thư viện hệ thống. Nếu build trên môi trường quá mới, binary có thể cần symbol hoặc ABI không có trên hệ thống cũ hơn.
-- **Dependency package:** metadata DEB/RPM cần phản ánh các thư viện hệ thống mà ứng dụng thực sự cần.
-- **Kiến trúc:** package và runtime phải khớp với kiến trúc được công bố.
-- **Toolchain:** runner cần công cụ đóng gói tương ứng, chẳng hạn công cụ tạo DEB hoặc RPM.
-- **Baseline hỗ trợ:** nên build trên môi trường tương thích với phiên bản Linux cũ nhất mà sản phẩm cam kết hỗ trợ, hoặc dùng môi trường build được kiểm soát có ABI tương thích.
+- **glibc and ABI:** native binaries are linked against system library versions. Building in an environment that is too new can produce binaries requiring symbols or an ABI absent on older systems.
+- **Package dependencies:** DEB/RPM metadata must reflect the system libraries the application actually needs.
+- **Architecture:** the package and runtime must match the announced architecture.
+- **Toolchain:** the runner needs the corresponding packaging tools, such as DEB or RPM build tools.
+- **Support baseline:** build on an environment compatible with the oldest Linux version the product commits to supporting, or use a controlled build environment with a compatible ABI.
 
-Kiểm thử package trên một bản phân phối mới nhất không thay thế việc kiểm thử trên baseline cũ nhất được hỗ trợ. Nếu phát hành cho nhiều họ Linux, hãy kiểm thử trên đại diện của từng họ và công bố rõ phạm vi tương thích.
+Testing a package on the latest distribution does not replace testing on the oldest supported baseline. If releasing for multiple Linux families, test on representatives of each family and state the compatibility scope clearly.
 
-## 8. Lưu ý riêng khi build trên Windows
+## 8. Specific Considerations for Building on Windows
 
-EXE và MSI cần môi trường Windows cùng toolchain installer phù hợp với JDK. Build trên Windows giúp `jpackage` tạo launcher, cấu trúc thư mục và metadata theo quy ước Windows.
+EXE and MSI require a Windows environment and an installer toolchain compatible with the JDK. Building on Windows enables `jpackage` to create the launcher, directory structure, and metadata according to Windows conventions.
 
-Kiểm tra:
+Verify:
 
-- Phiên bản Windows tối thiểu và kiến trúc CPU được hỗ trợ.
-- Toolchain đóng gói mà phiên bản JDK yêu cầu cho EXE/MSI.
-- Quyền cài đặt per-user hay per-machine theo thiết kế sản phẩm.
-- Shortcut, menu ứng dụng, icon, file association nếu có.
-- Chữ ký số và trạng thái xác minh nhà phát hành sau khi tạo artifact.
-- Nâng cấp từ phiên bản trước, gỡ cài đặt và xử lý dữ liệu người dùng.
+- Minimum Windows version and supported CPU architectures.
+- Packaging toolchain required by the JDK version for EXE/MSI.
+- Per-user or per-machine installation scope according to product design.
+- Shortcuts, application menu entries, icons, and file associations if applicable.
+- Digital signature and publisher verification status after artifact creation.
+- Upgrades from previous versions, uninstallation, and user data handling.
 
-Không dùng một MSI hoặc EXE được build trên một kiến trúc để tuyên bố hỗ trợ kiến trúc khác nếu launcher và runtime bên trong chưa được tạo, kiểm thử cho kiến trúc đó.
+Do not use an MSI or EXE built on one architecture to claim support for another architecture if the internal launcher and runtime were not built and tested for that architecture.
 
-## 9. Lưu ý riêng khi build trên macOS
+## 9. Specific Considerations for Building on macOS
 
-DMG và PKG được tạo bằng công cụ native của macOS. Ứng dụng desktop còn có bundle structure, metadata, icon, launcher và yêu cầu bảo mật riêng của nền tảng.
+DMG and PKG are created using native macOS tools. Desktop applications also have platform-specific bundle structures, metadata, icons, launchers, and security requirements.
 
-Kiểm tra:
+Verify:
 
-- JDK và runtime image khớp kiến trúc đích, ví dụ Apple silicon hoặc Intel.
-- Bundle có đúng tên, identifier, icon và metadata cần thiết.
-- Ứng dụng được code sign theo danh tính phát hành phù hợp.
-- Quy trình notarization và Gatekeeper đáp ứng yêu cầu của kênh phân phối.
-- DMG mở và cài đặt đúng; PKG chạy qua macOS Installer đúng như dự kiến.
-- Ứng dụng chạy được trên phiên bản macOS tối thiểu đã công bố.
+- The JDK and runtime image match the target architecture, such as Apple silicon or Intel.
+- The bundle has the correct name, identifier, icon, and required metadata.
+- The application is code-signed with the appropriate release identity.
+- Notarization and Gatekeeper processes meet distribution channel requirements.
+- DMG opens and installs properly; PKG runs through macOS Installer as expected.
+- The application runs on the declared minimum macOS version.
 
-Ký số và notarization gắn với danh tính nhà phát hành và artifact thực tế. Vì vậy, không thể lấy một bộ cài chưa ký trên nền tảng khác rồi chỉ đổi phần mở rộng để có package macOS hợp lệ.
+Code signing and notarization are tied to the publisher identity and actual artifact. Therefore, you cannot take an unsigned installer from another platform and simply rename its extension to obtain a valid macOS package.
 
-## 10. Tổ chức CI cho nhiều nền tảng
+## 10. Organizing CI for Multiple Platforms
 
-Với sản phẩm hỗ trợ nhiều hệ điều hành, CI nên có một job đóng gói cho từng nền tảng và kiến trúc. JAR thuần Java có thể được tạo một lần rồi chuyển cho các job nếu dependency thực sự đa nền tảng. Mỗi job cần dùng runner tương ứng để tạo runtime image và installer native.
+For products supporting multiple operating systems, CI should have a packaging job for each platform and architecture. A pure Java JAR can be built once and passed to jobs if dependencies are truly cross-platform. Each job must use its corresponding runner to build the runtime image and native installer.
 
-Ví dụ ma trận phát hành:
+Example release matrix:
 
-| Job CI | Runner | Artifact |
+| CI Job | Runner | Artifact |
 |---|---|---|
-| `windows-x64` | Windows x64 | EXE hoặc MSI x64 |
-| `linux-x64-deb` | Linux x64 có toolchain Debian | DEB x64 |
-| `linux-x64-rpm` | Linux x64 có toolchain RPM | RPM x64 |
-| `macos-arm64` | macOS ARM64 | DMG hoặc PKG ARM64 |
-| `macos-x64` | macOS x64 | DMG hoặc PKG x64 |
+| `windows-x64` | Windows x64 | EXE or MSI x64 |
+| `linux-x64-deb` | Linux x64 with Debian toolchain | DEB x64 |
+| `linux-x64-rpm` | Linux x64 with RPM toolchain | RPM x64 |
+| `macos-arm64` | macOS ARM64 | DMG or PKG ARM64 |
+| `macos-x64` | macOS x64 | DMG or PKG x64 |
 
-Ma trận trên chỉ là ví dụ. Chọn các job thực sự cần thiết theo nền tảng khách hàng và năng lực build của tổ chức. Có thể gộp tạo DEB/RPM trong một runner Linux phù hợp nếu toolchain và môi trường build được cấu hình đầy đủ, nhưng phải kiểm tra kết quả trên từng hệ đích.
+The matrix above is only an example. Choose the jobs actually needed based on customer platforms and organizational build capacity. You can combine DEB/RPM creation in a suitable Linux runner if the toolchain and build environment are fully configured, but you must verify the results on each target system.
 
-Luồng CI tham khảo:
+Reference CI flow:
 
 ```mermaid
 flowchart TD
@@ -195,66 +195,66 @@ flowchart TD
     J --> K[Publish release artifacts]
 ```
 
-Mỗi job nên lưu artifact riêng với tên thể hiện nền tảng, kiến trúc, phiên bản ứng dụng và định dạng package. Tránh ghi đè các artifact cùng tên từ nhiều job.
+Each job should store separate artifacts with names indicating platform, architecture, application version, and package format. Avoid overwriting artifacts with identical names from multiple jobs.
 
-## 11. Có thể dùng container hoặc máy ảo không?
+## 11. Can Containers or Virtual Machines Be Used?
 
-Máy build không nhất thiết phải là máy vật lý dành riêng. Có thể dùng runner CI, máy ảo hoặc container khi môi trường đó cung cấp đúng hệ điều hành, kiến trúc và toolchain cần thiết.
+A build machine does not have to be a dedicated physical machine. You can use CI runners, virtual machines, or containers when the environment provides the exact required operating system, architecture, and toolchain.
 
-- **Container Linux:** hữu ích để cố định phiên bản distribution, toolchain và thư viện build. Container vẫn dùng kernel của host; cần kiểm tra các giới hạn khi tạo hoặc chạy binary native và package.
-- **Máy ảo:** phù hợp khi cần môi trường Windows, macOS hoặc Linux tách biệt, có thể tái tạo và kiểm thử.
-- **Hosted CI runner:** tiện để chạy ma trận nền tảng mà không phải tự duy trì mọi máy build.
-- **Self-hosted runner:** phù hợp khi cần chứng thư ký số, phần cứng đặc thù hoặc môi trường nội bộ; phải quản lý quyền truy cập và secret an toàn.
+- **Linux containers:** useful for pinning distribution versions, toolchains, and build libraries. Containers still share the host kernel; verify limitations when building or running native binaries and packages.
+- **Virtual machines:** suitable when isolated, reproducible, and testable Windows, macOS, or Linux environments are needed.
+- **Hosted CI runners:** convenient for running a platform matrix without maintaining every build machine yourself.
+- **Self-hosted runners:** suitable when signing certificates, specialized hardware, or internal environments are required; access and secrets must be managed securely.
 
-Container Linux không thay thế runner Windows hoặc macOS để tạo installer của hai hệ đó. Hãy dùng môi trường đúng nền tảng và tuân thủ điều khoản cấp phép của hệ điều hành cũng như dịch vụ CI, đặc biệt với macOS.
+Linux containers do not replace Windows or macOS runners for building installers for those two operating systems. Use an environment for the right platform and comply with operating system and CI service licensing terms, especially for macOS.
 
-## 12. Ký số sau khi tạo package
+## 12. Signing After Package Creation
 
-Ký số là bước phát hành gắn với nền tảng và artifact. Quy trình có thể khác nhau:
+Code signing is a release step tied to the platform and artifact. Workflows can vary:
 
-- **Windows:** ký EXE/MSI bằng chứng thư code signing phù hợp và kiểm tra chữ ký trên artifact cuối cùng.
-- **macOS:** code sign bundle và thực hiện notarization theo yêu cầu của Apple và kênh phân phối.
-- **Linux:** ký package RPM nếu chính sách yêu cầu; khi phân phối qua repository, ký metadata repository và quản lý khóa xác minh theo quy trình của hệ thống.
+- **Windows:** sign EXE/MSI with an appropriate code signing certificate and verify the signature on the final artifact.
+- **macOS:** code-sign the bundle and perform notarization according to Apple and distribution channel requirements.
+- **Linux:** sign RPM packages if policy requires; when distributing through a repository, sign repository metadata and manage verification keys according to system processes.
 
-Khóa riêng và chứng thư phải được lưu trong secret store hoặc hệ thống ký số được kiểm soát. Không đặt private key trong repository hoặc nhúng trực tiếp vào lệnh build được lưu dưới dạng log công khai.
+Private keys and certificates must be stored in a secret store or controlled signing system. Do not place private keys in repositories or embed them directly into build commands logged publicly.
 
-Việc ký artifact trên đúng nền tảng giúp kiểm tra đúng cấu trúc và công cụ xác minh của nền tảng đó. Sau ký, không chỉnh sửa binary hoặc package theo cách làm mất hiệu lực chữ ký; nếu cần thay đổi artifact, phải chạy lại quy trình đóng gói và ký.
+Signing artifacts on the right platform ensures proper checking of that platform's structure and verification tools. After signing, do not modify binaries or packages in a way that invalidates the signature; if changes are needed, re-run packaging and signing.
 
-## 13. Quy trình kiểm thử cho từng artifact
+## 13. Testing Workflow for Each Artifact
 
-Sau khi mỗi job tạo xong package, kiểm tra trên hệ điều hành và kiến trúc đích:
+After each job produces a package, verify on the target operating system and architecture:
 
-1. Xác nhận định dạng, tên, phiên bản và kiến trúc của artifact.
-2. Kiểm tra chữ ký và metadata package nếu có.
-3. Cài mới trên máy sạch hoặc máy ảo đúng baseline hỗ trợ.
-4. Khởi chạy launcher và xác nhận runtime image được tìm thấy.
-5. Kiểm tra thư viện native, tài nguyên, file cấu hình và kết nối hệ thống.
-6. Nâng cấp từ phiên bản cũ để xác nhận dữ liệu người dùng và cấu hình được giữ đúng.
-7. Gỡ cài đặt và xác nhận file ứng dụng cùng dữ liệu được xử lý theo chính sách.
-8. Chạy kiểm thử chức năng quan trọng trên từng nền tảng được hỗ trợ.
+1. Confirm the artifact's format, name, version, and architecture.
+2. Verify signatures and package metadata if applicable.
+3. Perform a fresh install on a clean machine or VM matching the supported baseline.
+4. Launch the launcher and confirm the runtime image is found.
+5. Verify native libraries, resources, configuration files, and system integration.
+6. Upgrade from a previous version to confirm user data and configuration are preserved properly.
+7. Uninstall and confirm application files and data are handled according to policy.
+8. Run critical functional tests on each supported platform.
 
-`jpackage --type app-image` có thể được dùng để kiểm tra launcher và runtime trước khi tạo installer. Tuy nhiên, app-image không kiểm tra đầy đủ hành vi cài đặt, nâng cấp, gỡ cài đặt và xác minh package của hệ điều hành.
+`jpackage --type app-image` can be used to verify the launcher and runtime before creating an installer. However, app-image does not fully test installation, upgrade, uninstallation, and operating system package verification behavior.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Chạy `jpackage --type dmg` trên Windows không tạo được DMG | Định dạng macOS cần môi trường và công cụ macOS | Chạy job trên macOS runner. |
-| Runtime image không khởi chạy trên máy đích | Image không khớp OS/CPU hoặc thiếu module/thư viện cần thiết | Tạo runtime trên runner đúng nền tảng và kiểm thử trên máy đích. |
-| DEB cài được nhưng ứng dụng lỗi trên bản Linux cũ | ABI hoặc dependency vượt baseline của hệ thống cũ | Build trên baseline tương thích và kiểm thử trên phiên bản tối thiểu. |
-| Package ARM64 không chạy trên máy x64 | Artifact chứa binary/runtime cho kiến trúc khác | Tạo artifact riêng cho từng kiến trúc. |
-| MSI/PKG tạo được nhưng bị cảnh báo bảo mật | Artifact chưa được ký hoặc chưa hoàn tất quy trình tin cậy | Thực hiện code signing/notarization theo nền tảng. |
-| Cài mới thành công nhưng nâng cấp lỗi | Identifier, version, dữ liệu hoặc chính sách uninstall chưa phù hợp | Kiểm thử nâng cấp và gỡ cài đặt từ phiên bản trước. |
+| Running `jpackage --type dmg` on Windows fails to build DMG | macOS format requires a macOS environment and tools | Run the job on a macOS runner. |
+| Runtime image fails to launch on target machine | Image mismatches OS/CPU or lacks required modules/libraries | Create the runtime on a runner for the target platform and test on the target machine. |
+| DEB installs but app fails on older Linux | ABI or dependencies exceed the older system's baseline | Build on a compatible baseline and test on the minimum supported version. |
+| ARM64 package fails to run on x64 machine | Artifact contains binaries/runtime for another architecture | Create separate artifacts per architecture. |
+| MSI/PKG builds successfully but triggers security warnings | Artifact is unsigned or trust workflow is incomplete | Perform code signing/notarization according to platform requirements. |
+| Fresh install works but upgrade fails | Identifier, version, data, or uninstall policy is misaligned | Test upgrading and uninstalling from the previous version. |
 
-## 15. Cách áp dụng trong quy trình phát hành Java hiện đại
+## 15. Applying This in Modern Java Release Workflows
 
-- Phân biệt artifact Java thuần với launcher, runtime và installer native.
-- Tạo JAR dùng chung nếu source và dependency không chứa thành phần phụ thuộc nền tảng.
-- Dùng runner đúng hệ điều hành và kiến trúc để chạy `jpackage`.
-- Tạo runtime image bằng `jlink` trên runner đích hoặc để `jpackage` tạo runtime phù hợp.
-- Với Linux, kiểm soát baseline distribution, glibc, ABI và dependency package.
-- Với Windows và macOS, chuẩn bị toolchain native và quy trình ký số tương ứng.
-- Dùng CI matrix để tạo artifact riêng cho từng hệ điều hành/kiến trúc được hỗ trợ.
-- Cài thử trên máy sạch, kiểm tra nâng cấp, gỡ cài đặt và hành vi runtime trước khi phát hành.
+- Distinguish pure Java artifacts from native launchers, runtimes, and installers.
+- Produce a shared JAR if source code and dependencies contain no platform-dependent components.
+- Use runners matching the target operating system and architecture to run `jpackage`.
+- Create a runtime image with `jlink` on the target runner or let `jpackage` build an appropriate runtime.
+- On Linux, control distribution baseline, glibc, ABI, and package dependencies.
+- On Windows and macOS, prepare native toolchains and corresponding code signing workflows.
+- Use a CI matrix to generate separate artifacts for each supported operating system/architecture.
+- Test installation on a clean machine, checking upgrades, uninstallation, and runtime behavior before release.
 
-Build native installer trên hệ điều hành đích là yêu cầu kỹ thuật xuất phát từ launcher, runtime image, package format và cơ chế bảo mật gắn với nền tảng. Có thể tái sử dụng JAR thuần Java giữa các job, nhưng cần tạo và kiểm thử riêng artifact native cho từng hệ điều hành và kiến trúc. Tổ chức CI theo ma trận nền tảng giúp quy trình phát hành có thể lặp lại, kiểm soát được toolchain và giảm lỗi chỉ xuất hiện trên máy người dùng.
+Building native installers on the target operating system is a technical requirement driven by platform-bound launchers, runtime images, package formats, and security mechanisms. Pure Java JARs can be reused across jobs, but native artifacts must be built and tested separately for each operating system and architecture. Organizing CI as a platform matrix makes releases repeatable, keeps toolchains controlled, and reduces bugs that only appear on user machines.

@@ -1,28 +1,28 @@
-# Giới hạn tin cậy khi đầu vào biên dịch do bên ngoài cung cấp — Java Compiler API
+# Trust Boundaries When Compilation Inputs Come from External Sources — Java Compiler API
 
-## 1. Vấn đề: biên dịch mã không đồng nghĩa xử lý dữ liệu thông thường
+## 1. The Problem: Compiling Code Is Not Ordinary Data Processing
 
-Ứng dụng Java có thể nhận mã nguồn từ biểu mẫu trực tuyến, plugin, hệ thống chấm bài, tác vụ do khách hàng gửi hoặc repository bên ngoài, rồi gọi `javax.tools.JavaCompiler` để kiểm tra hoặc tạo file `.class`. Khi nguồn được bên ngoài cung cấp, ứng dụng đang xử lý một **đầu vào không tin cậy**. Ranh giới tin cậy bao gồm nhiều thứ hơn chuỗi Java source:
+A Java application may receive source code from an online form, plugin, grading platform, user-submitted job, or external repository, and then invoke `javax.tools.JavaCompiler` to validate or produce `.class` files. When inputs come from outside, the application is handling **untrusted input**. The trust boundary encompasses more than just the Java source string:
 
-- **Source code:** cú pháp, số lượng file, kích thước, độ phức tạp, đường dẫn/tên lớp; có thể gây quá tải compiler hoặc khai thác lỗi compiler.
-- **Compiler options:** `-proc:...`, `-processor`, `-Xplugin:...`, `--class-path`, `--module-path`, `-d`, `-s` và những lựa chọn khác làm thay đổi nơi compiler đọc/ghi hoặc code mở rộng nào được gọi.
-- **Dependencies và build extensions:** JAR/processor/plugin bên thứ ba có thể chứa bytecode thực thi trong **quá trình build**, không cần chờ chạy class mới biên dịch.
-- **File manager, diagnostic listener và những callback tự viết:** thành phần ứng dụng gọi từ compiler phải được thiết kế và kiểm tra như code có quyền của process.
-- **Output và log:** file `.class` là bytecode có thể thực thi về sau; diagnostic/file name/message có thể mang văn bản do bên ngoài kiểm soát.
+- **Source code:** syntax, file count, size, complexity, path/class names; can overload the compiler or exploit compiler bugs.
+- **Compiler options:** `-proc:...`, `-processor`, `-Xplugin:...`, `--class-path`, `--module-path`, `-d`, `-s`, and other flags that alter where the compiler reads/writes or which extension code is invoked.
+- **Dependencies and build extensions:** third-party JARs/processors/plugins can contain bytecode that executes **during the build process**, without waiting to run the newly compiled classes.
+- **File manager, diagnostic listener, and custom callbacks:** application components invoked by the compiler must be designed and audited as code running with the process's privileges.
+- **Outputs and logs:** `.class` files are bytecode executable later; diagnostics/file names/messages may carry externally controlled text.
 
-Đây là bài học về **ranh giới tin cậy**, không phải cách biến `JavaCompiler` thành sandbox. API của Java không cam kết cô lập source do bên ngoài gửi khỏi quyền của tiến trình biên dịch.
+This lesson is about **trust boundaries**, not how to turn `JavaCompiler` into a sandbox. The Java API does not promise to isolate externally submitted sources from the compiler process's privileges.
 
-Phân biệt ba hành vi:
+Distinguish three behaviors:
 
-1. **Phân tích/biên dịch source thông thường:** compiler đọc và phân tích văn bản Java, phát sinh bytecode. Chỉ có code `static { ... }` trong source **không làm initializer đó chạy ngay khi javac biên dịch**.
-2. **Thực thi code khi build:** annotation processor hoặc plugin của compiler, nếu được bật và tải từ classpath/module path, có thể **chạy code Java ngay trong tiến trình compiler**. Đây là rủi ro cần chặn tại ranh giới.
-3. **Thực thi artifact về sau:** khi ứng dụng nạp/khởi tạo/chạy class đã tạo, **code của người gửi thực thi**. Việc `CompilationTask.call()` trả `true` không làm bytecode trở nên an toàn.
+1. **Normal source parsing/compilation:** the compiler reads and analyzes Java text and emits bytecode. Merely having `static { ... }` code inside the source **does not cause that initializer to run while `javac` compiles it**.
+2. **Code execution during build:** annotation processors or compiler plugins, if enabled and loaded from the classpath/module path, can **execute Java code inside the compiler process**. This is a risk that must be blocked at the boundary.
+3. **Executing the artifact later:** when the application loads/initializes/runs the generated class, **the submitter's code executes**. `CompilationTask.call()` returning `true` does not make bytecode safe.
 
-Cách bảo vệ thích hợp tùy mức tin cậy: code từ repository đã kiểm duyệt khác với code do người dùng Internet gửi. Với đối tượng không tin cậy thực sự, việc giới hạn options vẫn chưa thay thế **cách ly ở mức hệ điều hành**.
+Appropriate protections depend on trust level: code from a vetted repository differs from code submitted by anonymous Internet users. For genuinely untrusted parties, restricting options alone does not replace **operating-system-level isolation**.
 
-## 2. Biên dịch trong tiến trình: lợi ích và giới hạn
+## 2. In-Process Compilation: Benefits and Limits
 
-Luồng gọi thường thấy:
+Typical invocation flow:
 
 ~~~java
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
@@ -31,60 +31,60 @@ JavaCompiler.CompilationTask task =
 Boolean success = task.call();
 ~~~
 
-Đây là **đoạn ghép vào chương trình đã khai báo các biến**; không chạy độc lập. `ToolProvider` thuộc `javax.tools`.
+This is a **snippet fitting into a program where those variables are already declared**; it does not run standalone. `ToolProvider` belongs to `javax.tools`.
 
-`getTask(...)` tạo tác vụ; `call()` bắt đầu biên dịch và trả về `Boolean` thể hiện **không có lỗi biên dịch**. Khi dùng system compiler qua `JavaCompiler` trong ứng dụng, công việc compiler chạy trong **cùng JVM/process với ứng dụng gọi API**. API không cấp thêm một vùng bảo mật hay mức quyền thấp hơn cho `task.call()`.
+`getTask(...)` creates the task; `call()` starts compilation and returns a `Boolean` indicating **no compilation errors**. When using the system compiler via `JavaCompiler` inside an application, compilation runs in **the same JVM/process as the calling application**. The API does not grant a separate security zone or lower privilege level to `task.call()`.
 
-Hệ quả của in-process compilation:
+Consequences of in-process compilation:
 
-- Compiler tiêu thụ **CPU, heap, metaspace và tài nguyên của process**. Source lớn hoặc có cấu trúc phức tạp có thể gây tiêu tốn tài nguyên, kể cả khi không có processor.
-- Một lỗi nghiêm trọng trong compiler hoặc library/compiler extension có thể ảnh hưởng ứng dụng đang phục vụ các request khác.
-- Nếu ứng dụng cho phép gắn annotation processor, javac plugin hoặc callback tùy biến đến từ nguồn không tin cậy, code đó có thể thực thi với quyền process.
-- `Future.cancel(true)` hoặc `Thread.interrupt()` không phải cơ chế đáng tin để dừng mọi công việc compiler/extension đã chạy. Không thiết kế timeout như thể nó có thể buộc dừng an toàn một compilation bị treo trong cùng JVM.
-- `StandardJavaFileManager` phải được đóng sau khi dùng; không đưa đường dẫn của file manager hoặc output từ request của user vào thẳng cấu hình mà không kiểm soát.
+- The compiler consumes **the process's CPU, heap, metaspace, and resources**. Large or complexly structured sources can exhaust resources even without processors.
+- A severe failure in the compiler or a library/compiler extension can impact the application serving other requests.
+- If the application allows attaching annotation processors, `javac` plugins, or custom callbacks from untrusted sources, that code can execute with the process's privileges.
+- `Future.cancel(true)` or `Thread.interrupt()` is not a reliable mechanism to stop all running compiler/extension work. Do not design timeouts as if they can safely force-stop a hung compilation in the same JVM.
+- `StandardJavaFileManager` must be closed after use; do not feed file manager or output paths from user requests directly into configuration without validation.
 
-**Nguyên tắc:** Nếu nguồn đến từ bên ngoài nhưng đã qua một quy trình xét duyệt tin cậy, in-process compilation có thể là lựa chọn hiệu quả. Nếu hệ thống phải nhận **source tùy ý từ người không tin cậy**, hãy xem compiler như một workload cần cách ly; chạy trong một worker/process riêng có giới hạn hệ điều hành, không nhúng trực tiếp vào JVM chứa dữ liệu/credential quan trọng.
+**Principle:** If sources come from outside yet have passed a trusted review process, in-process compilation can be an efficient choice. If the system must accept **arbitrary sources from untrusted parties**, treat the compiler as a workload requiring isolation; run it in a separate worker/process with OS-level limits, never embedded directly inside a JVM holding sensitive data/credentials.
 
-### Không thể dựa vào `SecurityManager`
+### Cannot Rely on `SecurityManager`
 
-Trên **JDK 24+**, Java Security Manager đã bị **vô hiệu hóa vĩnh viễn** (JEP 486). Không dùng `SecurityManager` hoặc `java.policy` như giải pháp sandbox cho compiler. Trên Java hiện đại, ranh giới thực thi cần dựa vào **OS/container/VM isolation, quyền process, file/network permissions, resource limits**. Một class loader riêng hoặc JPMS module boundaries cũng **không tự tạo sandbox quyền hệ điều hành**.
+On **JDK 24+**, the Java Security Manager is **permanently disabled** (JEP 486). Do not use `SecurityManager` or `java.policy` as a sandboxing solution for the compiler. In modern Java, execution boundaries must rely on **OS/container/VM isolation, process privileges, file/network permissions, and resource limits**. A separate class loader or JPMS module boundaries **do not create an OS privilege sandbox** either.
 
-## 3. Những đầu vào nào được phép đi qua biên?
+## 3. Which Inputs Are Allowed Across the Boundary?
 
-| Dữ liệu từ request | Rủi ro nếu chuyển thẳng | Cách kiểm soát có hiệu quả |
+| Data from request | Risk if passed directly | Effective control |
 | --- | --- | --- |
-| Source text | Source rất lớn/phức tạp, compiler bị quá tải; có thể dùng API tùy ý nếu class được thực thi về sau | Giới hạn byte/ký tự, file count, timeout thực thi ở process riêng; không nạp/chạy artifact tùy tiện |
-| Tên file, package, class | Path traversal, trùng tệp, ghi nhầm vị trí hoặc diagnostic chứa đường dẫn nhạy cảm | Tên được ứng dụng xác định/kiểm tra; ghép với thư mục job riêng; không tin đường dẫn tuyệt đối của request |
-| Danh sách `javac` options | Bật processor/plugin; đổi classpath/output; truy cập file ngoài phạm vi | **Ứng dụng tạo options cố định từ allowlist**, người dùng không truyền một chuỗi command hoặc list options bất kỳ |
-| Classpath/module path | Tải dependency, processor hoặc plugin khác dự kiến | Chỉ dùng artifact trusted/pinned; tạo đường dẫn/địa điểm tìm class riêng cho job; không ghép classpath server tùy tiện |
-| Annotation processors | Có thể chạy code khi compile, sinh source và file tùy ý với quyền JVM | Tắt với `-proc:none` nếu không cần; nếu bắt buộc dùng processor, chỉ chạy processor trusted trong worker cách ly |
-| Javac plugin `-Xplugin:...` | Plugin có thể chạy code ở compiler | Không nhận option từ user; không đăng ký plugin không tin cậy |
-| Output `.class` / JAR | Bytecode không an toàn khi load/chạy; có thể chứa logic ngoài mong đợi | Lưu vùng tạm riêng, giới hạn dung lượng; chỉ phát hành sau các bước kiểm tra; chạy test/bytecode trong môi trường cách ly |
-| Diagnostic/error text | Lộ đường dẫn, log injection, XSS khi render trực tiếp, output quá lớn | Giới hạn số dòng/độ dài, mã hóa khi hiển thị HTML, tránh trả absolute path/secret, không dùng diagnostic như nội dung tin cậy |
+| Source text | Huge/complex source overloads compiler; can invoke arbitrary APIs if class is later executed | Limit bytes/chars, file count, execution timeout in a separate process; do not load/run artifacts arbitrarily |
+| File, package, class names | Path traversal, file collisions, writing to wrong locations, or diagnostics leaking sensitive paths | Names determined/validated by the application; joined with a dedicated job directory; never trust absolute paths from requests |
+| List of `javac` options | Enables processors/plugins; alters classpath/output; accesses out-of-scope files | **Application builds fixed options from an allowlist**; users never pass a raw command string or arbitrary options list |
+| Classpath/module path | Loads unexpected dependencies, processors, or plugins | Use only trusted/pinned artifacts; create dedicated per-job class lookup locations; never append the server classpath arbitrarily |
+| Annotation processors | Can run code at compile time, generate arbitrary sources and files with JVM privileges | Disable with `-proc:none` if unneeded; if processors are required, run only trusted processors inside an isolated worker |
+| Javac plugin `-Xplugin:...` | Plugins can execute code inside the compiler | Do not accept options from users; do not register untrusted plugins |
+| Output `.class` / JAR | Unsafe bytecode when loaded/run; may contain unexpected logic | Store in dedicated temp area, cap size; publish only after checks; run tests/bytecode in an isolated environment |
+| Diagnostic/error text | Path disclosure, log injection, XSS when rendered raw, oversized output | Limit line count/length, escape when rendering HTML, avoid returning absolute paths/secrets, never treat diagnostics as trusted content |
 
-### Cẩn trọng với `-proc:none` và sự thay đổi mặc định của JDK
+### Watch Out for `-proc:none` and JDK Default Changes
 
-`-proc:none` **tắt annotation processing** trong javac. Điều này cần thiết cho pipeline không chủ ý chạy processor do dependency cung cấp. Từ **JDK 23**, javac cũng thay đổi hành vi mặc định: annotation processing cần được yêu cầu/cấu hình rõ ràng; nhưng một bộ option khác hoặc công cụ tích hợp có thể bật lại. Vì thế dùng `-proc:none` tường minh giúp ý định dễ kiểm tra khi hỗ trợ nhiều JDK.
+`-proc:none` **disables annotation processing** in `javac`. This is essential for pipelines that do not intend to run processors bundled in dependencies. Starting in **JDK 23**, `javac` also changed its default behavior: annotation processing must be explicitly requested/configured; however, other options or integrated tools can re-enable it. Using `-proc:none` explicitly therefore makes intent easy to verify across multiple JDKs.
 
-`-proc:none` **không phải cờ bật sandbox**: nó không giới hạn CPU, RAM, network, file read/write của compiler, không kiểm soát plugin nếu bạn vẫn cho phép `-Xplugin`, và không bảo đảm class sau biên dịch an toàn khi chạy.
+`-proc:none` **is not a sandbox flag**: it does not limit compiler CPU, RAM, network, or file read/write, does not restrict plugins if you still allow `-Xplugin`, and does not guarantee compiled classes are safe to run.
 
-### `--release` cũng không phải sandbox
+### `--release` Is Also Not a Sandbox
 
-`--release 17` khiến javac dùng quy tắc ngôn ngữ, bytecode và API công khai tương ứng Java 17. Nó giúp kiểm soát compatibility, **không loại bỏ các API Java tiêu chuẩn có khả năng đọc file, mở network hoặc tạo process khi chương trình được chạy sau này**. Không dùng `--release` như cơ chế ngăn code độc hại.
+`--release 17` instructs `javac` to use Java 17 language rules, bytecode, and public APIs. It enforces compatibility, **not removal of standard Java APIs capable of reading files, opening network connections, or spawning processes when the program runs later**. Never use `--release` as a mechanism to block malicious code.
 
-## 4. Ví dụ Java 17+: giới hạn options, file output và không chạy artifact
+## 4. Java 17+ Example: Constraining Options, Output Files, and Not Running Artifacts
 
-Ví dụ dưới đây minh họa **một lớp phòng vệ ở API boundary**, phù hợp để học và thử. Nó thực hiện:
+The example below demonstrates **an API-boundary defense layer**, suitable for study and testing. It performs the following:
 
-1. Ứng dụng nhận **duy nhất nội dung source**, không nhận đường dẫn, classpath hay compiler options do bên ngoài cung cấp.
-2. Hạn chế kích thước source; đặt tên class và `JavaFileObject` do chương trình xác định.
-3. Tạo thư mục job riêng, output riêng và classpath rỗng để giảm việc nhìn thấy dependency ứng dụng; đồng thời tắt annotation processing bằng `-proc:none`.
-4. Thu thập `Diagnostic` để biết có lỗi; chỉ in **trạng thái và số lượng lỗi**, không echo raw source hay đường dẫn nhạy cảm.
-5. **Không load/execute** output `.class`; dọn thư mục tạm.
+1. The application accepts **only source text**, never externally supplied paths, classpaths, or compiler options.
+2. Caps source size; class name and `JavaFileObject` are determined by the program.
+3. Creates an isolated job directory, isolated output, and an empty classpath to reduce visibility into application dependencies; also disables annotation processing via `-proc:none`.
+4. Collects `Diagnostic` objects to detect errors; prints only **status and error count**, without echoing raw source or sensitive paths.
+5. **Does not load/execute** the `.class` output; cleans up the temporary directory.
 
-**Đây vẫn không phải sandbox:** `JavaCompiler` thực thi trong JVM hiện tại. Với source không tin cậy từ Internet, phải đưa công việc thực tế vào worker có cách ly OS và resource limits như phần 6.
+**This is still not a sandbox:** `JavaCompiler` executes in the current JVM. For untrusted Internet sources, real work must run in a worker with OS isolation and resource limits as in section 6.
 
-Tạo tệp **`CompileBoundaryDemo.java`**:
+Create the file **`CompileBoundaryDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -108,7 +108,7 @@ import javax.tools.ToolProvider;
 public final class CompileBoundaryDemo {
     private static final int MAX_CHARS = 10_000;
 
-    // JavaFileObject do ứng dụng tạo: không đọc path do user truyền.
+    // Application-created JavaFileObject: does not read user-supplied paths.
     static final class Source extends SimpleJavaFileObject {
         private final String content;
 
@@ -171,7 +171,7 @@ public final class CompileBoundaryDemo {
 
         Path root = Files.createTempDirectory("compile-boundary-");
         try {
-            // Nếu class này chỉ được compile, static initializer không chạy.
+            // If this class is only compiled, the static initializer does not run.
             String valid = "public class Example {"
                     + " static { System.out.println(\"INITIALIZED\"); }"
                     + " public static int answer() { return 42; }"
@@ -206,14 +206,14 @@ public final class CompileBoundaryDemo {
 }
 ~~~
 
-Chạy với **JDK 17+ có compiler** trong thư mục chứa tệp:
+Run with **JDK 17+ including the compiler** in the directory containing the file:
 
 ~~~bash
 javac CompileBoundaryDemo.java
 java CompileBoundaryDemo
 ~~~
 
-Stdout dự kiến chính xác khi dùng JDK thông thường và ví dụ nguyên bản:
+Exact expected stdout on a standard JDK with the unmodified example:
 
 ~~~text
 good compiled: true
@@ -224,110 +224,110 @@ bad has errors: true
 artifact executed: no
 ~~~
 
-Bạn **không** thấy dòng `INITIALIZED` vì chương trình chỉ biên dịch `Example` chứ không nạp/khởi tạo class đó. Biên dịch thành công không tạo bảo đảm an toàn để chạy code này.
+You do **not** see `INITIALIZED` because the program only compiled `Example` without loading or initializing that class. Compilation success provides no safety guarantee for running this code.
 
-### Giải thích vì sao từng biện pháp có giới hạn
+### Explaining Why Each Measure Has Limits
 
-- `new Source(source)` tạo unit từ chuỗi, tránh cho user kiểm soát trực tiếp path của source file. Nhưng source vẫn đi vào bộ phân tích cú pháp/kiểu của compiler.
-- `MAX_CHARS` giới hạn kích thước đầu vào trong ví dụ, không giới hạn toàn bộ tài nguyên có thể dùng. Trong dịch vụ thật cần thêm giới hạn tổng số file, bytes, số tác vụ đồng thời, memory, CPU, disk và thời gian.
-- `empty-cp` và `--class-path` cố định giúp không tự động lấy classpath ứng dụng làm nơi giải dependency. Đây là giới hạn **dependency visibility**, không phải chính sách quyền truy cập OS.
-- `-proc:none` bảo đảm tác vụ mẫu không chạy annotation processor. Code mẫu không nhận `-Xplugin` hoặc option tùy ý từ client.
-- `-d` và thư mục riêng giúp tránh trộn output giữa các job. Thư mục tạm không ngăn một compiler/process có quyền khác đọc file bên ngoài, nên không xem đây là filesystem sandbox.
-- `DiagnosticCollector` tiện cho demo, nhưng nó **có thể tăng bộ nhớ theo số diagnostic**. Với dịch vụ nhận đầu vào không tin cậy, cần thiết kế cơ chế giới hạn diagnostic/output từ xa thay vì giữ mọi diagnostic vô hạn.
-- `Files.walk` xóa output cuối thử nghiệm. Nếu một job bị kill đột ngột, cần cơ chế quét và xóa job directory còn sót; code cleanup trong `finally` chưa đủ cho mọi sự cố.
-- Một `.class` tồn tại chỉ là artifact. Ứng dụng không tự nạp class đó, không gọi `Class.forName`, không tạo object hay invoke `main`.
+- `new Source(source)` creates a unit from a string, preventing the user from directly controlling the source file's path. However, the source still enters the compiler's parser/type checker.
+- `MAX_CHARS` caps input size in the example, not total resources consumable. In a real service, also limit total file count, bytes, concurrent tasks, memory, CPU, disk, and wall time.
+- `empty-cp` and fixed `--class-path` avoid automatically using the application's classpath to resolve dependencies. This is a **dependency visibility** limit, not an OS access-permission policy.
+- `-proc:none` ensures the sample task does not run annotation processors. The sample code does not accept `-Xplugin` or arbitrary client options.
+- `-d` and separate directories prevent mixing outputs across jobs. Temporary directories do not stop a compiler/process with broader privileges from reading external files, so do not treat this as a filesystem sandbox.
+- `DiagnosticCollector` is convenient for demos, yet it **can grow memory with diagnostic count**. For services accepting untrusted input, design mechanisms to cap diagnostics/output rather than buffering all diagnostics unboundedly.
+- `Files.walk` deletes outputs at the end of the test. If a job is killed abruptly, you need a sweep mechanism to clean up leftover job directories; cleanup code in `finally` is not enough for all failures.
+- An existing `.class` is merely an artifact. The application never loads that class, calls `Class.forName`, instantiates objects, or invokes `main`.
 
-## 5. Khi nào compiler có thể chạy code trong quá trình build?
+## 5. When Can the Compiler Execute Code During Build?
 
-### Annotation processor
+### Annotation Processors
 
-Annotation processor là class thực thi, triển khai `javax.annotation.processing.Processor` và có thể đọc/generate source, sinh file hoặc thực hiện side effect tùy quyền process. Nếu processor từ dependency không tin cậy được bật, việc **compile source** có thể kích hoạt code ấy, ngay cả khi bạn không chạy bytecode vừa sinh.
+An annotation processor is executable class code implementing `javax.annotation.processing.Processor` that can read/generate sources, write files, or perform side effects up to the process's permissions. If a processor from an untrusted dependency is enabled, **compiling source** can trigger that code even if you never run the generated bytecode.
 
-Các cách kích hoạt processor phụ thuộc javac options và toolchain, ví dụ `-processor`, `--processor-path`, `--processor-module-path`, `-proc:full`. Vì vậy **không** nhận các option này từ request một cách tự do. Nếu ứng dụng có nhu cầu annotation processing hợp lệ (Lombok, MapStruct, code generator nội bộ, v.v.), hãy đưa processor vào nhóm dependency đã xét duyệt và chạy trong worker được cô lập theo độ tin cậy của nó.
+Ways to enable processors depend on `javac` options and toolchain, such as `-processor`, `--processor-path`, `--processor-module-path`, and `-proc:full`. Therefore **do not** accept these options freely from requests. If the application has legitimate annotation processing needs (Lombok, MapStruct, internal code generators, etc.), place processors in a vetted dependency set and run them inside a worker isolated according to their trust level.
 
-### Javac plugin, dependency và callback
+### Javac Plugins, Dependencies, and Callbacks
 
-`-Xplugin:Name` cho phép cài javac plugin; plugin là code chạy cùng compiler. Classpath/module path có thể ảnh hưởng công cụ tìm thấy class/processor/plugin nào. Custom `JavaFileManager`, `DiagnosticListener` và `JavaFileObject` cũng là code được compiler gọi: nếu thành phần này thực thi thao tác phức tạp với dữ liệu do người ngoài gửi, chính chúng có thể trở thành lỗ hổng.
+`-Xplugin:Name` installs a `javac` plugin; plugins are code running alongside the compiler. Classpath/module path can influence which classes/processors/plugins the tool discovers. Custom `JavaFileManager`, `DiagnosticListener`, and `JavaFileObject` implementations are also code invoked by the compiler: if those components perform complex operations on externally supplied data, they themselves can become vulnerabilities.
 
-**Điểm phân biệt:** Java source thông thường không tự chạy các constructor, method hay static initializer của nó trong quá trình biên dịch. Rủi ro thực thi khi build đến từ **công cụ/extension mà compiler sử dụng**, cùng với lỗi triển khai và những tài nguyên mà chúng được phép truy cập.
+**Key distinction:** ordinary Java source does not execute its constructors, methods, or static initializers during compilation. Build-time execution risks come from **tools/extensions invoked by the compiler**, along with implementation bugs and the resources they are permitted to access.
 
-### Biên dịch xong: không tự động chuyển thành code đáng tin
+### After Compilation: Never Auto-Promote to Trusted Code
 
-Không dùng một kết quả `call() == true` để quyết định `ClassLoader#defineClass` hoặc chạy `main` ngay trong JVM chứa dữ liệu nhạy cảm. Nếu sản phẩm cần chạy code do user gửi, đó là **một ranh giới thực thi thứ hai**, yêu cầu worker/VM/container được cô lập, quyền hạn hạn chế, kiểm soát syscall/file/network và giới hạn tài nguyên riêng; công đoạn compile an toàn hơn không tự cung cấp an toàn cho runtime.
+Do not use `call() == true` to decide to `ClassLoader#defineClass` or run `main` directly inside a JVM holding sensitive data. If the product must execute user-submitted code, that is **a second execution boundary**, requiring an isolated worker/VM/container, restricted privileges, syscall/file/network controls, and dedicated resource limits; a safer compile stage does not automatically make runtime execution safe.
 
-## 6. Kiến trúc khuyến nghị cho hệ thống chấp nhận source tùy ý
+## 6. Recommended Architecture for Systems Accepting Arbitrary Sources
 
 ~~~mermaid
 flowchart TD
-    A[Request chứa source không tin cậy] --> B[Kiểm tra size, quota, schema, auth]
-    B --> C[Hàng đợi tác vụ và thư mục riêng]
-    C --> D[Worker cô lập bằng OS/container/VM]
+    A[Request with untrusted source] --> B[Validate size, quota, schema, auth]
+    B --> C[Task queue and dedicated directory]
+    C --> D[Worker isolated via OS/container/VM]
     D --> E[Fixed compiler options + trusted JDK/dependencies]
-    E --> F{CompilationTask.call thành công?}
-    F -->|Không| G[Trả diagnostics đã giới hạn và mã hóa]
-    F -->|Có| H[Kiểm tra artifact, chính sách phân phối]
-    H --> I{Có cần chạy code?}
-    I -->|Không| J[Lưu output theo quyền/quota cho phép]
-    I -->|Có| K[Worker runtime cô lập riêng]
-    G --> L[Cleanup, ghi audit và giải phóng quota]
+    E --> F{CompilationTask.call succeeds?}
+    F -->|No| G[Return bounded and escaped diagnostics]
+    F -->|Yes| H[Inspect artifacts, publication policy]
+    H --> I{Need to execute code?}
+    I -->|No| J[Store output within allowed permissions/quota]
+    I -->|Yes| K[Separate isolated runtime worker]
+    G --> L[Cleanup, audit log, and release quota]
     J --> L
     K --> L
 ~~~
 
-Trong sơ đồ trên, **worker cô lập** mới là ranh giới chính với nguồn không tin cậy. Một JVM con riêng nhưng chạy cùng user, có toàn quyền đọc filesystem/network và không có giới hạn tài nguyên **chưa phải isolation đủ mạnh**.
+In the diagram above, the **isolated worker** is the primary boundary against untrusted inputs. A separate child JVM running as the same user, with full filesystem/network access and no resource limits, is **not strong enough isolation**.
 
-Một thiết kế thực tế cần những lớp kiểm soát sau (tùy mức rủi ro):
+A practical design requires the following control layers (scaled to risk):
 
-1. **Admission:** xác thực/ủy quyền, quota theo user, giới hạn số job đồng thời, size/encoding/loại source, tổng file và dependency.
-2. **Trusted toolchain:** JDK được quản lý cập nhật, compiler options từ code ứng dụng, dependency/JAR trusted, pin version/checksum khi phù hợp, mặc định tắt processor/plugin không cần thiết; không cho caller ghi đè classpath, processor path hoặc output path.
-3. **Execution isolation:** chạy compiler trên process/VM/container ngắn hạn với user ít quyền, filesystem riêng tối thiểu, giới hạn network egress, CPU/memory/process/file descriptor/disk và hard timeout do supervisor **bên ngoài** worker thực thi.
-4. **Artifact isolation:** phân biệt thư mục source, classpath, output, cache; không trộn tenant. Khi fail, không phát hành output dù có vài class đã được tạo. Kiểm soát việc copy artifact ra môi trường khác.
-5. **Observability và cleanup:** giới hạn log/diagnostics; mã hóa khi hiện HTML; che các đường dẫn nội bộ, không in source chứa bí mật; audit job id, người gửi, kết quả, resource usage; kill/cleanup cả khi timeout.
-6. **Runtime isolation riêng:** nếu chạy code, thiết lập ranh giới thực thi độc lập; kiểm soát network, file, tài nguyên và thời gian. Không chạy artifact của user trong process ứng dụng chỉ vì biên dịch thành công.
+1. **Admission:** authentication/authorization, per-user quotas, limits on concurrent jobs, source size/encoding/kind, total file count, and dependencies.
+2. **Trusted toolchain:** managed and patched JDK, compiler options controlled by application code, trusted dependencies/JARs, version/checksum pinning where appropriate, processors/plugins disabled by default; never let callers override classpath, processor path, or output path.
+3. **Execution isolation:** run the compiler in an ephemeral process/VM/container with a low-privilege user, minimal private filesystem, restricted network egress, CPU/memory/process/file-descriptor/disk limits, and hard timeouts enforced by a supervisor **outside** the worker.
+4. **Artifact isolation:** separate source, classpath, output, and cache directories; never mix tenants. On failure, do not publish outputs even if some classes were already emitted. Control copying artifacts to other environments.
+5. **Observability and cleanup:** cap logs/diagnostics; escape when rendering HTML; mask internal paths and avoid printing secret-bearing sources; audit job ID, submitter, outcome, and resource usage; kill/clean up even on timeouts.
+6. **Separate runtime isolation:** if running code, establish an independent execution boundary; control network, file access, resources, and wall time. Never run user artifacts inside the application process simply because compilation succeeded.
 
-Không thể chứng minh an toàn bằng một denylist từ khóa kiểu “cấm `Runtime`, `java.io`, `java.net`” hoặc bằng việc bắt riêng `SecurityException`. Java có reflection, nhiều API đồng nghĩa và các bề mặt mở rộng; phân tích source để enforce quyền truy cập không thay thế sandbox OS. Compiler option allowlist và policy nghiệp vụ vẫn hữu ích nhưng chỉ là các lớp phòng vệ bổ sung.
+Safety cannot be proven with a keyword denylist like "ban `Runtime`, `java.io`, `java.net`" or by catching `SecurityException`. Java has reflection, multiple equivalent APIs, and extensible surfaces; source analysis to enforce access permissions does not replace an OS sandbox. Compiler option allowlists and business policies remain useful, yet only as supplemental defense layers.
 
-## 7. Xử lý lỗi, diagnostics và dữ liệu rò rỉ
+## 7. Error Handling, Diagnostics, and Data Leaks
 
-`DiagnosticCollector` nhận danh sách `Diagnostic<? extends JavaFileObject>` để ứng dụng xem `Kind.ERROR`/`WARNING`, dòng, cột và message. Với source không tin cậy cần:
+`DiagnosticCollector` receives a list of `Diagnostic<? extends JavaFileObject>` so the application can inspect `Kind.ERROR`/`WARNING`, line, column, and message. For untrusted sources:
 
-- **Tách lỗi biên dịch và lỗi infrastructure.** `CompilationTask.call()` trả `false` khi có lỗi biên dịch bình thường; nhưng timeout, OOM, worker chết, lỗi file manager, lỗi IO hay cấu hình option sai phải được báo thành trạng thái khác. Không biến mọi exception thành “source invalid”.
-- **Giới hạn output.** Một source có thể sinh rất nhiều lỗi. Bọc listener, cắt số lượng diagnostic được lưu/trả, giới hạn bytes stderr/stdout và ngừng job quá quota. `DiagnosticCollector` trong demo giữ toàn bộ để dễ hiểu, nên không áp dụng nguyên xi cho multi-tenant production.
-- **Không tin message.** Tên class/file, source snippet và một số thông điệp có thể chứa chuỗi do user kiểm soát. Escape khi hiển thị HTML/Markdown, tránh log injection và path disclosure. `Diagnostic.getSource()` có thể `null`; dòng/cột có thể là `Diagnostic.NOPOS`; message cụ thể phụ thuộc locale và compiler version.
-- **Không trả toàn bộ file nội bộ.** Diagnostic có thể nhắc đến đường dẫn classpath/JDK/workspace. Khi mở API công khai, chuẩn hóa thông tin tối thiểu cần thiết, không để lộ đường dẫn của ứng dụng/tenant khác.
-- **Tạo đối tượng task mới cho lần biên dịch mới.** `CompilationTask` là tác vụ dùng một lần. `reload` hay `call()` lần hai không phải cách compile lại. Một job mới cần scope/temp directory/diagnostic riêng.
+- **Separate compilation errors from infrastructure errors.** `CompilationTask.call()` returns `false` for normal compilation errors; however, timeouts, OOM, worker crashes, file manager failures, IO errors, or invalid option configuration must be reported as distinct statuses. Do not turn every exception into "source invalid".
+- **Cap output.** A single source can generate massive numbers of errors. Wrap the listener, truncate the number of stored/returned diagnostics, cap stdout/stderr bytes, and terminate jobs exceeding quota. `DiagnosticCollector` in the demo buffers everything for clarity, so do not copy it as-is into multi-tenant production.
+- **Distrust messages.** Class/file names, source snippets, and some messages may include user-controlled strings. Escape when rendering HTML/Markdown, and prevent log injection and path disclosure. `Diagnostic.getSource()` may be `null`; line/column may be `Diagnostic.NOPOS`; exact messages depend on locale and compiler version.
+- **Do not return full internal paths.** Diagnostics may mention classpath/JDK/workspace paths. When exposing public APIs, normalize to the minimal information needed without leaking application or other tenants' paths.
+- **Create a new task object for each new compilation.** `CompilationTask` is a single-use task. `reload` or calling `call()` a second time is not how you recompile. A new job requires its own scope/temp directory/diagnostics.
 
-## 8. Các hiểu lầm thường dẫn đến lỗ hổng
+## 8. Misconceptions That Often Lead to Vulnerabilities
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Chỉ gọi `getTask`/`call` nên không chạy code lạ.” | Processor/plugin hoặc callback được compiler kích hoạt có thể chạy code; code sau khi compile cũng không đáng tin để nạp |
-| “`-proc:none` đã tạo sandbox.” | Nó chỉ tắt annotation processing; còn quyền OS và resource của compiler |
-| “`--release 17` cấm API nguy hiểm.” | Nó kiểm soát tương thích ngôn ngữ/API, không kiểm soát quyền lúc chạy |
-| “ClassLoader/ModuleLayer riêng tự giới hạn filesystem.” | Class/module boundary không phải OS sandbox |
-| “Mã compile thành công là mã an toàn.” | `true` chỉ biểu thị không có lỗi biên dịch |
-| “Bọc `task.call()` trong thread timeout là đủ.” | Interrupt không bảo đảm dừng compiler; phải có supervisor có thể dừng worker process |
-| “Output ở thư mục tạm là không thể đọc ngoài đó.” | Compiler có quyền process trừ khi OS sandbox thực sự chặn |
-| “Diagnostics là text đáng tin để render trực tiếp.” | Nó có thể chứa dữ liệu do user kiểm soát và cần escape/limit |
-| “Security Manager có thể khóa quyền của compiler.” | JDK 24+ vô hiệu hóa vĩnh viễn Security Manager; dùng isolation của OS/container/VM |
-| “Bắt hết `Exception` và trả lỗi syntax là đủ.” | Phải phân biệt code invalid, policy denied, compiler crash, quota, timeout và infrastructure failure |
+| "Just calling `getTask`/`call` never runs foreign code." | Compiler-triggered processors/plugins or callbacks can run code; compiled code is also untrusted to load |
+| "`-proc:none` creates a sandbox." | It only disables annotation processing; OS privileges and compiler resource usage remain |
+| "`--release 17` blocks dangerous APIs." | It controls language/API compatibility, not runtime permissions |
+| "A separate `ClassLoader`/`ModuleLayer` restricts filesystem access." | Class/module boundaries are not an OS sandbox |
+| "Code that compiles cleanly is safe code." | `true` only means no compilation errors occurred |
+| "Wrapping `task.call()` in a thread timeout is enough." | Interruption is not guaranteed to stop the compiler; a supervisor able to kill a worker process is required |
+| "Output in a temp directory cannot access files outside it." | The compiler has the process's privileges unless an OS sandbox actually blocks it |
+| "Diagnostics are trusted text safe to render directly." | They can contain user-controlled data and must be escaped/bounded |
+| "`SecurityManager` can lock down compiler permissions." | JDK 24+ permanently disabled Security Manager; use OS/container/VM isolation |
+| "Catching all `Exception`s and returning a syntax error is enough." | Must distinguish invalid code, policy denial, compiler crash, quota, timeout, and infrastructure failure |
 
-## 9. Tình huống tự kiểm tra
+## 9. Self-Check Scenarios
 
-1. **API nhận source do khách hàng gửi và chạy `CompilationTask.call()` trực tiếp trong JVM web server. Nêu nguy cơ.** CPU/heap của server bị ảnh hưởng; compiler/parser hoặc callback có thể lỗi; thiếu hard timeout; nếu processor/plugin được bật có thể thực thi code trong JVM có quyền nhạy cảm. Hướng xử lý là job worker cô lập.
-2. **Từ request người dùng, backend nhận `List<String> options` và chuyển thẳng tới `getTask`. Vì sao nguy hiểm?** Người gửi có thể cấu hình processor/plugin, classpath/module path hoặc đường dẫn ghi output. Ứng dụng phải xây option allowlist theo chính sách.
-3. **Dùng `-proc:none` và source có `static { System.out.println("hello"); }`. Khi gọi compiler có xuất hiện “hello” không?** Với compile source Java thông thường và không có code khác kích hoạt class, static initializer của class đó không chạy. Nhưng điều này **không** chứng minh an toàn của pipeline.
-4. **Compile trả `true`, người dùng có được chạy class trong server không?** Không. Chạy bytecode là ranh giới thực thi mới, cần kiểm soát riêng.
-5. **Một build `false` nhưng thư mục có vài file `.class`, có phát hành không?** Không; phải xem toàn bộ job thất bại và loại bỏ output chưa được xác nhận.
-6. **Vì sao không dùng `SecurityManager` trong một hệ thống Java mới?** Nó đã bị vô hiệu hóa vĩnh viễn từ JDK 24; dùng isolation hệ điều hành thay thế.
+1. **An API accepts customer-submitted source and runs `CompilationTask.call()` directly in the web server JVM. State the risks.** Server CPU/heap can be impacted; compiler/parser or callbacks can fail; lacks a hard timeout; if processors/plugins are enabled, code can run inside a JVM holding sensitive privileges. The fix is an isolated job worker.
+2. **From a user request, the backend receives `List<String> options` and passes it straight to `getTask`. Why is this dangerous?** The submitter can configure processors/plugins, classpath/module path, or output write paths. The application must build options from a policy allowlist.
+3. **Using `-proc:none`, a source has `static { System.out.println("hello"); }`. When calling the compiler, does "hello" appear?** With normal Java source compilation and no other code triggering the class, that class's static initializer does not run. However, this **does not** prove the pipeline is secure.
+4. **Compile returns `true`; may the user's class now run inside the server?** No. Running bytecode is a new execution boundary requiring separate controls.
+5. **A build returns `false` yet the directory contains several `.class` files—should they be published?** No; treat the entire job as failed and discard unverified outputs.
+6. **Why not use `SecurityManager` in a new Java system?** It was permanently disabled starting in JDK 24; use OS isolation instead.
 
-## 10. Tài liệu tham khảo đang có hiệu lực
+## 10. Current References
 
-- [Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, file manager và compiler API.
-- [Java SE 25 — JavaCompiler.CompilationTask](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.CompilationTask.html): `call()` và vòng đời task.
-- [Java SE 25 — Diagnostic](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html): loại diagnostic, nguồn, vị trí, message.
-- [Java SE 26 — javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-proc:none`, `--release`, processor options và `-Xplugin`.
-- [JDK 23 release notes — annotation processing defaults](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): thay đổi mặc định của annotation processing.
-- [Java SE 25 Security Guide — Security Manager permanently disabled](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html): hành vi JDK 24+ và hướng thay thế.
+- [Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, file manager, and compiler API.
+- [Java SE 25 — JavaCompiler.CompilationTask](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.CompilationTask.html): `call()` and task lifecycle.
+- [Java SE 25 — Diagnostic](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html): diagnostic kind, source, position, message.
+- [Java SE 26 — javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-proc:none`, `--release`, processor options, and `-Xplugin`.
+- [JDK 23 release notes — annotation processing defaults](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): changes to annotation processing defaults.
+- [Java SE 25 Security Guide — Security Manager permanently disabled](https://docs.oracle.com/en/java/javase/25/security/security-manager-is-permanently-disabled.html): JDK 24+ behavior and alternatives.
 
-**Ý chính:** `JavaCompiler` phục vụ biên dịch và báo lỗi, không được thiết kế làm vùng chạy an toàn cho source không tin cậy. Kiểm soát inputs/options và processor là cần thiết; để chịu được source tùy ý từ bên ngoài, **ranh giới có thể thực thi và dừng cưỡng bức ở mức OS** mới quyết định khả năng cô lập.
+**Key takeaway:** `JavaCompiler` is built for compiling and reporting errors, not as a safe execution sandbox for untrusted sources. Controlling inputs/options and processors is necessary; to withstand arbitrary external sources, **an OS-level boundary capable of enforcing privileges and forcibly terminating execution** determines isolation strength.

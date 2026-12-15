@@ -1,60 +1,60 @@
-# Giới hạn kích thước, tài nguyên và tốc độ phát Request Body (Java 11+)
+# Bounding Size, Resources, and Emission Rate for Request Bodies (Java 11+)
 
-## Mục tiêu
+## Objective
 
-Khi gửi một HTTP request có body lớn (upload ảnh, tài liệu, bản sao lưu, dữ liệu được sinh liên tục), ứng dụng cần kiểm soát **ba giới hạn khác nhau**:
+When sending an HTTP request with a large body (uploading images, documents, backups, or continuously generated data), an application needs to control **three distinct budgets**:
 
-1. **Kích thước:** một request không được gửi quá số byte được phép.
-2. **Tài nguyên:** không giữ toàn bộ body trong heap, không mở vô hạn file/stream/kết nối, không tạo quá nhiều upload đồng thời.
-3. **Tốc độ phát:** giới hạn lượng dữ liệu nguồn được cung cấp theo thời gian, tránh làm quá tải mạng hoặc phía nhận.
+1. **Size:** a single request must not send more bytes than permitted.
+2. **Resources:** do not hold the whole body on the heap, do not open unbounded files/streams/connections, and do not launch too many concurrent uploads.
+3. **Emission rate:** limit how much source data is supplied over time, avoiding overloading the network or receiver.
 
-Trong **Java 11**, `java.net.http.HttpRequest.BodyPublisher` cho phép ứng dụng phát nội dung request qua cơ chế `Flow.Publisher<ByteBuffer>`. Các publisher chuẩn như `ofFile(...)`, `ofInputStream(...)` và `fromPublisher(...)` tiếp tục được hỗ trợ trong JDK hiện đại. Tuy nhiên, **không có một lời gọi `HttpRequest.Builder.maxBodyBytes(...)` chuẩn tự động giải quyết cả ba ngân sách trên**: bạn phải lựa chọn publisher, kiểm tra giới hạn và điều tiết ở đúng tầng.
+In **Java 11**, `java.net.http.HttpRequest.BodyPublisher` lets applications emit request content via the `Flow.Publisher<ByteBuffer>` mechanism. Standard publishers like `ofFile(...)`, `ofInputStream(...)`, and `fromPublisher(...)` continue to be supported in modern JDKs. However, **there is no built-in `HttpRequest.Builder.maxBodyBytes(...)` call that automatically enforces all three budgets**: you must select the right publisher, check limits, and throttle at the appropriate layer.
 
-Sau bài này, bạn có thể chọn API theo kích thước dữ liệu, phân biệt backpressure với bandwidth throttling, viết chương trình Java 11 chạy được để upload từ file với giới hạn byte và pacing, đồng thời thiết kế biện pháp bảo vệ cho client và server.
+After this lesson, you will be able to choose APIs by data size, distinguish backpressure from bandwidth throttling, write a runnable Java 11 program to upload from a file with byte limits and pacing, and design protections for both client and server.
 
-## 1. BodyPublisher làm việc ở đâu trong HTTP Client?
+## 1. Where Does `BodyPublisher` Operate in the HTTP Client?
 
-Luồng dữ liệu điển hình:
+Typical data flow:
 
 ```text
-File / InputStream / dữ liệu phát sinh
+File / InputStream / generated data
        |
-       | đọc từng phần, kiểm tra quota, điều tiết nguồn
+       | read incrementally, check quota, pace source
        v
 HttpRequest.BodyPublisher
        |  Flow.Publisher<ByteBuffer>
        |  onSubscribe / request(n) / onNext / onComplete
        v
-HttpClient (HTTP/1.1 hoặc HTTP/2, TLS, socket)
+HttpClient (HTTP/1.1 or HTTP/2, TLS, socket)
        |
        v
-Server: xác thực, giới hạn body, lưu/tiêu thụ nội dung
+Server: authenticate, bound body, store/consume content
        |
        v
 HttpResponse: status + headers + response body
 ```
 
-Các tầng này **không đồng nhất**:
+These layers **are not the same**:
 
-- **`BodyPublisher`** cung cấp byte cho phía gửi; nó không tự đảm bảo byte đó đã được server lưu thành công.
-- **`HttpClient`** quản lý gửi dữ liệu, protocol, kết nối và lỗi. Một client có thể gửi nhiều request; không cần tạo client mới chỉ để upload một file khác.
-- **Server** bắt buộc tự kiểm tra request body thực nhận. Giới hạn phía client là một lớp bảo vệ, **không phải cơ chế an toàn đủ cho server**.
-- **`HttpResponse.BodyHandler`** xử lý chiều **response**; đừng nhầm `BodyPublishers.ofFile(...)` để **upload** với `BodyHandlers.ofFile(...)` để **download**.
+- **`BodyPublisher`** supplies outbound bytes; it does not guarantee those bytes were successfully saved by the server.
+- **`HttpClient`** manages sending data, protocols, connections, and errors. One client can send many requests; there is no need to create a new client just to upload another file.
+- **The server** must validate the actual received request body itself. Client-side limits are a safeguard, **not sufficient security for the server**.
+- **`HttpResponse.BodyHandler`** handles the **response** direction; do not confuse `BodyPublishers.ofFile(...)` for **uploads** with `BodyHandlers.ofFile(...)` for **downloads**.
 
-Theo Javadoc, `HttpRequest.BodyPublisher` là một `Flow.Publisher<ByteBuffer>`. Khi gửi request, `HttpClient` subscribe để nhận dữ liệu. Nếu cần gửi lại request vì một lý do hợp lệ, publisher có thể được **subscribe lại**; nguồn dữ liệu phải có chiến lược phát lại hoặc báo lỗi rõ ràng.
+Per Javadoc, `HttpRequest.BodyPublisher` is a `Flow.Publisher<ByteBuffer>`. When sending a request, `HttpClient` subscribes to receive data. If a request needs to be re-sent for a valid reason, the publisher may be **subscribed to again**; the data source must have a clear replay or failure strategy.
 
-## 2. Chọn publisher theo kích thước và dạng dữ liệu
+## 2. Choosing a Publisher by Data Size and Form
 
-| Publisher Java 11+ | Nguồn | Chi phí và giới hạn cần lưu ý | Khi phù hợp |
+| Java 11+ Publisher | Source | Costs and limits to note | When suitable |
 | --- | --- | --- | --- |
-| `BodyPublishers.ofString(text)` | `String` đã có | Chuỗi đã ở trong RAM; encoding tạo bytes | JSON/text nhỏ |
-| `BodyPublishers.ofByteArray(bytes)` | Mảng `byte[]` | Toàn mảng đã có trong heap | Payload nhỏ, đã được tính trước |
-| `BodyPublishers.ofFile(path)` | Tệp trên đĩa | Có thể đọc file khi gửi, không cần dựng toàn bộ `byte[]` | Upload file, biết đường dẫn |
-| `BodyPublishers.ofInputStream(supplier)` | `InputStream` mở theo yêu cầu | Streaming; độ dài thường không biết trước | Nguồn động hoặc muốn bọc stream để kiểm soát |
-| `BodyPublishers.fromPublisher(flowPublisher)` | Publisher `ByteBuffer` tùy chỉnh | Phải tự giữ đúng hợp đồng `Flow` | Pipeline async/reactive chuyên biệt |
-| `BodyPublishers.fromPublisher(flowPublisher, length)` | Publisher custom + độ dài biết trước | `length` là **số byte chính xác** phải phát, không phải “số byte tối đa” | Giao thức yêu cầu length chính xác |
+| `BodyPublishers.ofString(text)` | Existing `String` | String is already in RAM; encoding creates bytes | Small JSON/text |
+| `BodyPublishers.ofByteArray(bytes)` | `byte[]` array | Whole array is already on the heap | Small, precomputed payloads |
+| `BodyPublishers.ofFile(path)` | File on disk | Can read file while sending without building a full `byte[]` | File uploads with a known path |
+| `BodyPublishers.ofInputStream(supplier)` | `InputStream` opened on demand | Streaming; length usually unknown upfront | Dynamic sources or when wrapping stream for control |
+| `BodyPublishers.fromPublisher(flowPublisher)` | Custom `ByteBuffer` publisher | Must strictly maintain `Flow` contract | Specialized async/reactive pipelines |
+| `BodyPublishers.fromPublisher(flowPublisher, length)` | Custom publisher + known length | `length` is the **exact byte count** to emit, not a "maximum byte count" | Protocols requiring exact length |
 
-Đoạn mẫu cho tệp đã có và được kiểm tra kích thước trước:
+Sample snippet for an existing file whose size is checked beforehand:
 
 ```java
 long bytes = Files.size(file);
@@ -65,58 +65,58 @@ HttpRequest.BodyPublisher publisher =
         HttpRequest.BodyPublishers.ofFile(file);
 ```
 
-**Đây là đoạn minh họa**, không phải chương trình độc lập: cần `Path file`, `long maxBytes` cùng import `Files`, `IOException` và `HttpRequest`. Đọc toàn bộ file bằng `Files.readAllBytes(file)` trước khi gửi là **không cần thiết** nếu mục tiêu chỉ là upload nội dung tệp.
+**This is an illustrative snippet**, not a standalone program: it requires `Path file`, `long maxBytes`, and imports for `Files`, `IOException`, and `HttpRequest`. Reading the whole file via `Files.readAllBytes(file)` before sending is **unnecessary** if the goal is simply uploading the file's contents.
 
-**Không tự kết luận `ofFile` luôn giữ bộ nhớ tuyệt đối cố định**: client, TLS, body publisher, response và các request song song vẫn có buffer/cấp phát. Lợi ích là tránh việc **ứng dụng tự giữ cả file** dưới dạng một mảng hoặc chuỗi.
+**Do not assume `ofFile` guarantees strictly constant memory**: the client, TLS, body publisher, response, and concurrent requests still allocate buffers. The benefit is avoiding **the application itself holding the entire file** as a single array or string.
 
-### Content length của publisher
+### Publisher Content Length
 
-`publisher.contentLength()` trả về:
+`publisher.contentLength()` returns:
 
-- `0`: body rỗng.
-- Số dương: số **byte chính xác** được khai báo.
-- Số âm, thường `-1`: **chưa biết** độ dài trước khi phát.
+- `0`: empty body.
+- Positive number: **exact byte count** declared.
+- Negative number, typically `-1`: length **unknown** before emission.
 
-Không dùng `contentLength() == -1` để hiểu “body không giới hạn”. Nó chỉ có nghĩa publisher **không công bố trước** kích thước. Ví dụ `ofInputStream(...)` có thể báo `-1` dù nguồn thực sự chỉ có 8 KiB. Điều này khác với quy tắc nghiệp vụ “không được gửi quá 16 KiB”.
+Do not read `contentLength() == -1` as "unlimited body". It merely means the publisher **does not announce the size beforehand**. For example, `ofInputStream(...)` can report `-1` even when the source is only 8 KiB. That is separate from a business rule like "do not send more than 16 KiB".
 
-Với `fromPublisher(publisher, length)`, giá trị `length` dương phải **đúng bằng số byte sẽ phát**, không được đưa `MAX_UPLOAD_BYTES` vào đó để mong client tự ngắt tại quota. Nếu publisher phát thiếu hoặc thừa so với length khai báo, quá trình truyền có thể thất bại hoặc làm sai framing theo hợp đồng HTTP.
+With `fromPublisher(publisher, length)`, the positive `length` must **equal the exact number of bytes to emit**; never pass `MAX_UPLOAD_BYTES` expecting the client to truncate at the quota. If the publisher emits fewer or more bytes than the declared length, transmission may fail or corrupt HTTP framing per contract.
 
-## 3. Giới hạn kích thước: kiểm tra trước và ràng buộc khi đọc
+## 3. Bounding Size: Pre-Checks and Read-Time Enforcement
 
-Nếu bạn có đường dẫn tệp, bước đầu hợp lý là kiểm tra:
+If you have a file path, a sensible first step is checking:
 
 ```java
-long size = Files.size(file); // byte trên đĩa
+long size = Files.size(file); // bytes on disk
 if (size > MAX_BYTES) {
     throw new IOException("File exceeds upload budget");
 }
 ```
 
-Đây là **đoạn minh họa** trong một phương thức có xử lý `IOException` và biến `Path file`; `MAX_BYTES` là chính sách do ứng dụng định nghĩa.
+This is an **illustrative snippet** inside a method handling `IOException` with variable `Path file`; `MAX_BYTES` is an application-defined policy.
 
-Ưu điểm là **từ chối sớm**, không cần mở kết nối và gửi dữ liệu nếu file quá lớn. Nhưng kiểm tra này **không đủ trong mọi tình huống**:
+The advantage is **early rejection**, avoiding opening connections and sending data if the file is too big. Yet this check **is not enough in every situation**:
 
-- Tệp có thể thay đổi giữa thời điểm `Files.size(file)` và lúc publisher đọc nó (**time-of-check/time-of-use**, TOCTOU).
-- Nguồn có thể không có kích thước trước: stream từ cảm biến, dữ liệu sinh theo thời gian, dữ liệu giải nén.
-- Nội dung đã biến đổi (mã hóa, nén, multipart encoding) có thể có **độ dài trên wire khác độ dài file nguồn**.
-- Nếu giới hạn là dung lượng **phần request body gửi đi**, phải đo bytes **sau các phép biến đổi tạo body**, không đo nhầm độ dài ký tự Java hay số dòng.
+- The file may change between `Files.size(file)` and when the publisher reads it (**time-of-check/time-of-use**, TOCTOU).
+- The source may have no upfront size: sensor streams, on-the-fly generated data, or decompressed data.
+- Transformed content (encoding, compression, multipart framing) may have a **wire length different from the source file length**.
+- If the limit applies to the **outbound request body**, measure bytes **after body-forming transformations**, not Java character length or line count.
 
-Vì vậy đối với dữ liệu không hoàn toàn đáng tin, nên có **bộ đếm byte trên luồng phát thực tế**. Khi sắp vượt hạn mức, nên **báo lỗi thay vì trả EOF giả**. EOF giả có thể khiến server tiếp nhận một file bị cắt nhưng vẫn coi request là hoàn tất.
+Therefore, for data that is not completely trusted, place a **byte counter on the actual emission stream**. When about to exceed the quota, **fail with an error rather than returning a fake EOF**. A fake EOF could cause the server to receive a truncated file and treat the request as complete.
 
-Một luồng giới hạn byte có thể bọc `InputStream` bên trong `BodyPublishers.ofInputStream(...)`. Ví dụ đầy đủ ở phần 6 thực hiện cả preflight và kiểm tra trong khi đọc.
+A byte-limiting stream can wrap an `InputStream` inside `BodyPublishers.ofInputStream(...)`. The complete example in Section 6 performs both preflight and read-time checks.
 
-### Cẩn trọng với đơn vị đo
+### Be Careful with Units
 
-- `Files.size(path)`, `BodyPublisher.contentLength()` và HTTP `Content-Length` tính theo **byte**.
-- `String.length()` tính theo **đơn vị UTF-16**, không phải byte UTF-8.
-- Với payload JSON hoặc Unicode, phải đo **bytes đã được encode**, không lấy số ký tự làm giới hạn upload.
-- Một file 1 MiB = **1.048.576 byte**; 1 MB theo hệ thập phân = **1.000.000 byte**. Ghi rõ đơn vị trong cấu hình và API.
+- `Files.size(path)`, `BodyPublisher.contentLength()`, and HTTP `Content-Length` are measured in **bytes**.
+- `String.length()` is measured in **UTF-16 units**, not UTF-8 bytes.
+- For JSON or Unicode payloads, measure **encoded bytes**, not character counts as the upload limit.
+- One MiB = **1,048,576 bytes**; one decimal MB = **1,000,000 bytes**. Document units explicitly in configs and APIs.
 
-## 4. Giới hạn tài nguyên: bộ nhớ, file handle và số upload đồng thời
+## 4. Bounding Resources: Memory, File Handles, and Concurrent Uploads
 
-### Tránh nạp body lớn vào RAM
+### Avoid Loading Large Bodies into RAM
 
-**Không nên dùng cho file tùy ý rất lớn:**
+**Avoid for arbitrarily large files:**
 
 ```java
 byte[] entireFile = Files.readAllBytes(file);
@@ -124,75 +124,75 @@ HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofByteArray(entireFile);
 ```
 
-Đây là mã minh họa. Nó tạo mảng kích thước theo toàn bộ file, dễ tăng áp lực heap và garbage collection. Nếu file đã nằm trên đĩa, `BodyPublishers.ofFile(file)` thường là lựa chọn đơn giản. Nếu cần đọc có bộ đếm/rate limiter, bọc `InputStream` và dùng `ofInputStream(Supplier)`.
+This is an illustrative snippet. It allocates an array matching the entire file size, increasing heap and GC pressure. If the file is already on disk, `BodyPublishers.ofFile(file)` is usually the simpler choice. If you need counting/rate-limiting while reading, wrap an `InputStream` and use `ofInputStream(Supplier)`.
 
-### Giới hạn số lần upload đồng thời
+### Limiting Concurrent Uploads
 
-Ngay cả khi **mỗi** upload có buffer nhỏ, **hàng nghìn upload đồng thời** vẫn có thể giữ quá nhiều socket, TLS state, future, file descriptor và băng thông. Cần giới hạn **concurrency**, độc lập với kích thước body.
+Even when **each** upload uses a small buffer, **thousands of concurrent uploads** can still tie up too many sockets, TLS states, futures, file descriptors, and bandwidth. Bound **concurrency**, independently of body size.
 
-Ví dụ **đoạn minh họa đồng bộ** có thể dùng `Semaphore`:
+**Synchronous illustrative snippet** can use a `Semaphore`:
 
 ```java
 Semaphore slots = new Semaphore(3);
 
-slots.acquire(); // Có thể ném InterruptedException
+slots.acquire(); // Can throw InterruptedException
 try {
     HttpResponse<String> response = client.send(
             request,
             HttpResponse.BodyHandlers.ofString());
-    // Xử lý status/response.
+    // Handle status/response.
 } finally {
     slots.release();
 }
 ```
 
-Đoạn code này cần các biến `client`/`request` đã tạo và import `java.util.concurrent.Semaphore`, `java.net.http.HttpResponse`; `send` có thể ném `IOException` và `InterruptedException`. Để có tác dụng trên **nhiều request**, các request đó phải dùng **chung Semaphore**, không tạo một semaphore mới cho mỗi lần gửi. `3` chỉ là giá trị minh họa, không phải khuyến nghị cố định.
+This snippet requires pre-built `client`/`request` variables and imports for `java.util.concurrent.Semaphore` and `java.net.http.HttpResponse`; `send` can throw `IOException` and `InterruptedException`. To take effect across **multiple requests**, those requests must **share the same `Semaphore`**, not create a fresh semaphore per send. `3` is only an illustrative number, not a fixed recommendation.
 
-Với `sendAsync()`, phải giữ permit **cho đến khi request kết thúc** (ví dụ release trong `whenComplete`), không release ngay sau khi `sendAsync` trả về future. Cũng cần release permit khi thao tác khởi tạo request thất bại.
+With `sendAsync()`, hold the permit **until the request finishes** (for example, releasing inside `whenComplete`), not right after `sendAsync` returns the future. Also release the permit if building or initiating the request fails.
 
-### Đóng và hủy tài nguyên đúng cách
+### Closing and Canceling Resources Properly
 
-- `ofInputStream(supplier)` mở stream theo yêu cầu; mỗi lần subscription nên có stream **mới, đọc được từ đầu**, và phải được đóng khi hoàn thành hoặc ngừng.
-- Nếu ứng dụng tự xây `BodyPublisher`, phải xử lý `cancel()`, `onError`, `onComplete` và đóng file/channel/queue ở thời điểm thích hợp; không để publisher giữ tài nguyên vô hạn.
-- Không tạo mới `HttpClient` cho mọi upload chỉ vì các request khác file. Tái dùng client theo nhóm cấu hình và ranh giới bảo mật giúp có cơ hội dùng chung kết nối.
-- Với Java 11, `HttpClient` **không có** `close()` public; từ Java 21 mới có các API vòng đời như `close()/shutdown()`. Đừng chép đoạn `try (HttpClient client = ...)` Java 21 vào chương trình bắt buộc biên dịch với `--release 11`.
-- Một body đã tiêu thụ và response đã đóng không có nghĩa server đã lưu file thành công. Kiểm tra status cuối cùng và hợp đồng nghiệp vụ.
+- `ofInputStream(supplier)` opens a stream on demand; each subscription should receive a **fresh stream readable from the start**, and it must be closed on completion or abort.
+- If building a custom `BodyPublisher`, handle `cancel()`, `onError`, and `onComplete`, closing files/channels/queues at the right time; never leave the publisher holding resources indefinitely.
+- Do not create a new `HttpClient` for every upload just because requests target different files. Reusing a client across compatible config and security boundaries enables connection reuse.
+- In Java 11, `HttpClient` **has no** public `close()`; lifecycle APIs such as `close()/shutdown()` were introduced in Java 21. Do not copy Java 21 `try (HttpClient client = ...)` blocks into programs required to compile with `--release 11`.
+- Consuming the body and closing the response does not mean the server successfully saved the file. Check the final status and business contract.
 
-## 5. “Backpressure” khác “giới hạn byte mỗi giây”
+## 5. "Backpressure" Is Different from "Bytes-Per-Second Rate Limiting"
 
-`BodyPublisher` tuân theo Reactive Streams API của Java `Flow`. Subscriber của HTTP client có thể gọi:
+`BodyPublisher` follows Java's `Flow` Reactive Streams API. The HTTP client subscriber may call:
 
 ```java
 subscription.request(n);
 ```
 
-Ở đây `n` là số **phần tử `ByteBuffer`** được yêu cầu, **không phải số byte**, không phải “n request HTTP”, và không phải số byte/giây.
+Here `n` is the number of **`ByteBuffer` items** requested, **not bytes**, not "n HTTP requests", and not bytes/second.
 
-Nếu publisher nhận được demand cho 2 buffer:
+If the publisher receives demand for 2 buffers:
 
-- Có thể phát tối đa 2 lần `onNext(buffer)` trong phạm vi demand đó.
-- Một buffer có thể chứa 512 B; buffer khác có thể chứa 64 KiB. Demand 2 **không** có nghĩa chỉ được phát 2 byte.
-- Publisher không nên phát vượt demand; phải hỗ trợ cancellation và giao các tín hiệu đúng trình tự.
-- Nếu làm publisher custom, **không sửa hoặc tái sử dụng `ByteBuffer` sau khi đã phát nó cho client**; Javadoc yêu cầu nội dung buffer không bị can thiệp sau khi publish.
+- It may emit at most 2 `onNext(buffer)` signals within that demand.
+- One buffer might hold 512 B; another might hold 64 KiB. Demand of 2 **does not** mean only 2 bytes may be sent.
+- The publisher must not emit past demand; it must support cancellation and deliver signals in proper order.
+- If writing a custom publisher, **never mutate or reuse a `ByteBuffer` after emitting it to the client**; the Javadoc forbids touching buffer contents after publishing.
 
-**Backpressure điều tiết tốc độ tiêu thụ tương đối giữa producer và subscriber**, nhưng không cam kết một giới hạn băng thông vật lý, chẳng hạn 100 KiB/s. HTTP/2 flow control cũng là cơ chế khác với quota ứng dụng.
+**Backpressure regulates relative consumption pace between producer and subscriber**, yet it does not guarantee a physical bandwidth cap such as 100 KiB/s. HTTP/2 flow control is also a different mechanism from application quotas.
 
-Muốn giới hạn **tốc độ phát dữ liệu**, bạn cần cơ chế riêng:
+To bound **data emission rate**, you need a dedicated mechanism:
 
-- **Pacing bằng thời gian** khi đọc nguồn (như ví dụ): trì hoãn cung cấp byte mới cho publisher.
-- **Token bucket/leaky bucket** theo byte để cho phép burst có giới hạn và tốc độ trung bình cấu hình được.
-- **Scheduler + `Flow.Publisher<ByteBuffer>` tuân thủ demand** cho hệ thống reactive quy mô lớn, tránh block nhiều thread đọc.
-- **Giới hạn tổng lưu lượng của nhiều upload** bằng rate limiter chung, không chỉ đặt rate trên từng request.
+- **Time-based pacing** while reading the source (as in the example): delays supplying new bytes to the publisher.
+- **Token bucket / leaky bucket** by byte count to permit bounded bursts and a configurable average rate.
+- **Scheduler + demand-compliant `Flow.Publisher<ByteBuffer>`** for large-scale reactive systems, avoiding blocking multiple reader threads.
+- **Bounding aggregate throughput across uploads** using a shared rate limiter, rather than only per-request limits.
 
-**Bộ giới hạn tốc độ đặt tại nguồn chỉ điều tiết tốc độ cấp byte từ ứng dụng**; transport còn có buffer và có thể phát bytes lên socket theo những cụm khác nhau. Do đó nó không phải cam kết chính xác rằng Wi-Fi/TCP sẽ luôn truyền không quá X byte trong mọi cửa sổ thời gian.
+**A rate limiter at the source only throttles how fast the application feeds bytes**; the transport still has buffers and may send bytes onto the socket in varying bursts. Thus it is not an exact guarantee that Wi-Fi/TCP will never transmit more than X bytes in every tiny time window.
 
-## 6. Chương trình chạy được: body có byte budget và pacing
+## 6. Runnable Program: Body with Byte Budget and Pacing
 
-Ví dụ sau tự tạo file **8 KiB** và HTTP server loopback; cho phép **tối đa 16 KiB**; dùng một `InputStream` bọc kiểm tra byte đã đọc và tạo nhịp cấp dữ liệu theo tốc độ danh nghĩa **128 KiB/s**. Server cũng tự giới hạn số byte thực nhận và trả `413 Content Too Large` nếu vượt.
+The following example creates an **8 KiB** file and a loopback HTTP server; enforces a **maximum of 16 KiB**; and uses a wrapper `InputStream` that tracks bytes read and paces feeding data at a nominal rate of **128 KiB/s**. The server also bounds actual received bytes and returns `413 Content Too Large` if exceeded.
 
-Đây là bài học minh họa cơ chế, **không phải rate limiter production**: việc dùng `sleep(...)` trong `InputStream.read(...)` có thể block thread của HTTP client. Ở hệ thống có hàng trăm upload đồng thời, hãy dùng rate limiter có kiểm soát, async scheduling, queue hữu hạn, giám sát và giới hạn concurrency.
+This is a pedagogical demonstration of the mechanism, **not a production rate limiter**: calling `sleep(...)` inside `InputStream.read(...)` can block HTTP client threads. In systems with hundreds of concurrent uploads, use a controlled rate limiter, async scheduling, bounded queues, monitoring, and concurrency limits.
 
-**Tệp: `UploadBudgetDemo.java`** (Java 11+).
+**File: `UploadBudgetDemo.java`** (Java 11+).
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -384,23 +384,23 @@ public class UploadBudgetDemo {
 }
 ```
 
-### Lệnh chạy
+### Run Commands
 
-Lưu đúng tên `UploadBudgetDemo.java`, từ thư mục chứa tệp:
+Save with the exact name `UploadBudgetDemo.java`, from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 UploadBudgetDemo.java
 java UploadBudgetDemo
 ```
 
-Hoặc kiểm tra tương thích Java 11 trên JDK mới hơn:
+Or check Java 11 compatibility on a newer JDK:
 
 ```bash
 javac --release 11 -encoding UTF-8 UploadBudgetDemo.java
 java UploadBudgetDemo
 ```
 
-**Stdout chính xác trong phép chạy đã kiểm tra:**
+**Exact stdout from a verified run:**
 
 ```text
 fileBytes=8192
@@ -409,82 +409,82 @@ status=200
 body=received=8192
 ```
 
-Ví dụ đã được **biên dịch bằng `javac --release 11`** và chạy thực tế. Không có thông tin thời gian upload trong stdout vì thời gian đo phụ thuộc hệ điều hành, tải CPU và scheduling, không phải giá trị cố định.
+The example was **compiled with `javac --release 11`** and actually executed. There is no upload timing printed in stdout because measured duration depends on the OS, CPU load, and scheduling, rather than being a fixed value.
 
-`HttpServer` thuộc module JDK `jdk.httpserver`. Đây là server nội bộ dùng để tái tạo kết quả mà không cần Internet, không phải một upload server production. Trong cấu hình module hạn chế, phải có module `jdk.httpserver` để chạy ví dụ.
+`HttpServer` belongs to the JDK `jdk.httpserver` module. This is a local server used to reproduce results without Internet access, not a production upload server. In restricted module configurations, the `jdk.httpserver` module must be included to run the example.
 
-### Giải thích chi tiết
+### Detailed Explanation
 
-**Một: bộ nhớ.** Tệp 8 KiB được tạo từ một `byte[1024]` ghi lặp 8 lần. Khi upload, `ofInputStream` mở `Files.newInputStream(file)` theo yêu cầu, không gọi `Files.readAllBytes(file)`.
+**One: memory.** The 8 KiB file is built from a `byte[1024]` written 8 times. When uploading, `ofInputStream` opens `Files.newInputStream(file)` on demand, never calling `Files.readAllBytes(file)`.
 
-**Hai: giới hạn trước khi gửi.** `Files.size(file)` được so với `MAX_BYTES = 16 * 1024`. Tệp lớn hơn 16 KiB bị từ chối trước khi tạo và thực thi HTTP request trong ví dụ.
+**Two: pre-send check.** `Files.size(file)` is compared against `MAX_BYTES = 16 * 1024`. Files larger than 16 KiB are rejected before building and executing the HTTP request in the example.
 
-**Ba: giới hạn khi phát.** `BudgetedPacedInputStream` chỉ cho đọc tối đa 1.024 byte mỗi lần, cộng `sent`. Khi chạm ngân sách mà nguồn **còn byte**, nó ném `IOException` thay vì âm thầm cắt body. Điều này bảo vệ khỏi trường hợp dữ liệu nguồn tăng sau bước kiểm tra size hoặc nguồn không biết trước kích thước. Ngân sách này áp dụng **cho mỗi instance InputStream/subscription**, không tự đặt giới hạn tổng bytes gửi trong mọi lần retry.
+**Three: read-time limit.** `BudgetedPacedInputStream` reads at most 1,024 bytes per call and accumulates `sent`. Upon reaching the budget while the source **still has bytes**, it throws `IOException` instead of silently truncating the body. This guards against the source growing after the size check or sources with unknown initial size. This budget applies **per `InputStream`/subscription instance**, and does not automatically cap total bytes transmitted across all retries.
 
-**Bốn: điều tiết gần đúng.** Sau mỗi chunk, stream tính số nano-giây lẽ ra đã trôi qua theo số byte `sent` và `BYTES_PER_SECOND`, rồi sleep phần thời gian còn thiếu. Nó ước lượng **nhịp cung cấp dữ liệu từ nguồn**, không kiểm soát chính xác thời điểm packet rời socket; nếu lịch trình bị chậm, những lần đọc sau cũng có thể diễn ra nhanh hơn để “bắt kịp” mức trung bình từ lúc bắt đầu.
+**Four: approximate pacing.** After each chunk, the stream calculates how many nanoseconds should have elapsed for `sent` bytes at `BYTES_PER_SECOND`, and sleeps for the remaining deficit. It regulates **data feeding pace from the source**, not exact packet departure timing from the socket; if scheduling falls behind, subsequent reads may proceed faster to "catch up" to the average rate from start.
 
-**Năm: source replay.** Supplier tạo **stream mới cho mỗi lần gọi**. Đó là yêu cầu thiết kế tốt khi HTTP client cần phát lại body do redirect/authentication/retry trong những điều kiện cho phép. File phải giữ nguyên và đọc được đến khi request thực sự kết thúc.
+**Five: source replay.** The supplier creates a **fresh stream per invocation**. That is a sound design when the HTTP client needs to replay the body due to redirects/authentication/retries under allowed conditions. The file must stay intact and readable until the request truly finishes.
 
-**Sáu: server tự kiểm tra.** Server đếm **byte thực nhận** và có nhánh trả `413` khi vượt quota. Dù client đã có quota, server vẫn phải tự bảo vệ. Với request quá lớn, việc server đóng request stream và phản hồi sớm có thể khiến phía client nhận response `413` hoặc gặp lỗi truyền/đóng kết nối tùy thời điểm; đừng viết test phụ thuộc một kết quả duy nhất trong tình huống race đó.
+**Six: independent server check.** The server counts **actual received bytes** and has a branch returning `413` when exceeding quota. Even with client-side quotas, the server must protect itself. On oversized requests, the server closing the request stream and responding early can cause the client to observe `413` or a transmission/connection-closed error depending on timing; do not write tests expecting only one single outcome in that race condition.
 
-**Bảy: kết quả.** `publisherLength=-1` nghĩa là publisher **không công bố trước content length**. Đó không phải bằng chứng rằng payload vô hạn. `received=8192` là số byte server đo được, trong khi `200` chỉ là HTTP status trả về theo logic server demo.
+**Seven: results.** `publisherLength=-1` means the publisher **does not pre-announce content length**. It is not evidence that the payload is infinite. `received=8192` is the byte count measured by the server, while `200` is the HTTP status returned by the demo server logic.
 
-**Tám: quản lý tài nguyên.** `try-with-resources` được dùng cho các stream đọc/ghi, `finally` dừng server và xóa tệp tạm. Với Java 11, chưa có `HttpClient.close()` như Java 21+; client của ví dụ ngắn được phép kết thúc cùng tiến trình.
+**Eight: resource management.** `try-with-resources` is used for read/write streams, and `finally` stops the server and deletes the temp file. In Java 11, there is no `HttpClient.close()` as in Java 21+; the short example's client exits with the process.
 
-## 7. Điều tiết tốc độ cho nhiều request: tránh giới hạn “mỗi request” bị nhân lên
+## 7. Rate Limiting Across Multiple Requests: Avoiding Per-Request Limits Multiplying
 
-Giả sử mỗi request được cấu hình **128 KiB/s**, nhưng ứng dụng khởi chạy 50 request đồng thời. Tổng thông lượng cấp byte có thể tiến tới **50 × 128 KiB/s** trong điều kiện thuận lợi. **Giới hạn trên mỗi request không phải giới hạn tổng toàn dịch vụ.**
+Suppose each request is configured at **128 KiB/s**, yet the application launches 50 concurrent requests. Total byte feeding throughput can approach **50 × 128 KiB/s** under favorable conditions. **A per-request cap is not a service-wide cap.**
 
-Nếu tổ chức chỉ được dùng một ngân sách tải lên toàn cục:
+If the organization has only one global upload budget:
 
-1. Tạo **một rate limiter chia sẻ** giữa các upload, theo byte (không chỉ theo số request).
-2. Kết hợp với **concurrency limiter** để số file/sockets/futures đang hoạt động không tăng vô hạn.
-3. Phân biệt **burst allowance** với **sustained rate**. Token bucket có thể cho phép một burst ngắn rồi điều tiết theo tốc độ trung bình.
-4. Đặt giới hạn dung lượng/tenant, công bằng hàng đợi và timeout khi upload chờ token quá lâu.
-5. Đo số byte đã phát, thời gian chờ token, số upload đang hoạt động, số lần bị server từ chối và trạng thái hoàn tất.
+1. Create **a single shared rate limiter** across uploads, metered in bytes (not just request count).
+2. Combine with a **concurrency limiter** so active files/sockets/futures cannot grow without bound.
+3. Distinguish **burst allowance** from **sustained rate**. A token bucket can allow a brief burst and then throttle to the average rate.
+4. Set per-tenant/capacity limits, queue fairness, and timeouts when an upload waits too long for tokens.
+5. Measure bytes emitted, token wait time, active uploads, server rejections, and completion states.
 
-Đừng dùng `Thread.sleep()` không giới hạn trên hàng trăm worker thread để tạo rate limit toàn cục. Với ứng dụng async/reactive lớn, dùng publisher có scheduling không chặn, bộ đếm token và buffer hữu hạn, **đồng thời tuân thủ `Flow.Subscription.request(n)` và `cancel()`**.
+Do not use unbounded `Thread.sleep()` across hundreds of worker threads to build a global rate limit. For large async/reactive applications, use a publisher with non-blocking scheduling, token counters, and bounded buffers, **while still obeying `Flow.Subscription.request(n)` and `cancel()`**.
 
-### Lưu ý về `Flow.Publisher<ByteBuffer>` tự viết
+### Notes on Custom `Flow.Publisher<ByteBuffer>` Implementations
 
-Một publisher custom cần đảm bảo:
+A custom publisher must ensure:
 
-- `onSubscribe(subscription)` đúng hợp đồng.
-- Chỉ phát `onNext(buffer)` khi có demand còn lại; `request(n)` với `n <= 0` là yêu cầu không hợp lệ.
-- `onComplete()` hoặc `onError(...)` đúng lúc và không phát thêm dữ liệu sau terminal signal.
-- `cancel()` dừng công việc theo khả năng triển khai, đóng file, ngừng đọc và giải phóng queue.
-- Không giữ các `ByteBuffer` vô hạn trong memory queue; buffer chỉ được phát khi có nhu cầu và ngân sách bộ nhớ.
-- Không thay đổi `ByteBuffer` sau khi giao cho HTTP client.
-- Cung cấp cùng dữ liệu nếu có subscription lại để retry hợp lệ; không tự phát lại dữ liệu có side effect mà chưa có chính sách idempotency.
+- `onSubscribe(subscription)` obeys the contract.
+- Emits `onNext(buffer)` only while demand remains; `request(n)` with `n <= 0` is an invalid request.
+- Emits `onComplete()` or `onError(...)` at the right time and emits nothing after a terminal signal.
+- `cancel()` stops work as soon as possible, closes files, stops reading, and frees queues.
+- Does not keep unbounded `ByteBuffer`s in memory queues; buffers are emitted only when demand and memory budgets permit.
+- Never modifies a `ByteBuffer` after handing it to the HTTP client.
+- Supplies identical data if re-subscribed for valid retries; never auto-replays operations with side effects without an idempotency policy.
 
-Sử dụng `BodyPublishers.fromPublisher(custom)` cho độ dài chưa biết hoặc overload có `contentLength` chính xác khi phù hợp. Với nghiệp vụ thông thường, **ưu tiên các publisher có sẵn**; viết reactive publisher từ đầu dễ tạo bug về concurrency, cancellation và memory hơn lợi ích nó mang lại.
+Use `BodyPublishers.fromPublisher(custom)` for unknown length or the overload with exact `contentLength` when appropriate. For normal business use cases, **prefer the built-in publishers**; writing a reactive publisher from scratch introduces concurrency, cancellation, and memory bugs far more easily than its benefits justify.
 
-## 8. Client và server phải có hai lớp bảo vệ độc lập
+## 8. Client and Server Must Have Two Independent Layers of Defense
 
-Không chỉ client, **server** nhận upload cũng cần quy tắc về kích thước, thời gian và số tài nguyên:
+Not only the client, but the **server** receiving uploads also needs rules for size, time, and resource counts:
 
-| Rủi ro | Client nên làm | Server nên làm |
+| Risk | What the client should do | What the server should do |
 | --- | --- | --- |
-| Body vượt dung lượng | Kiểm tra size nguồn + byte counter khi phát | Giới hạn từ headers **và** byte thực nhận; trả `413` khi phù hợp |
-| Nguồn không biết trước length | Stream với quota; không coi `-1` là unlimited | Áp đặt ngân sách bằng byte count, kể cả khi HTTP dùng chunked |
-| Upload quá chậm / treo | Timeout, deadline, cancel, giới hạn chờ và concurrency | Read timeout/idle timeout, giới hạn tốc độ tối thiểu nếu thích hợp, chống slow upload |
-| Quá nhiều upload | Semaphore, bounded queue, global rate limiter | Quota theo user/IP/tenant, admission control, `429` khi phù hợp |
-| File/heap/disk bị đầy | Không nạp toàn file, đóng stream, giới hạn file nguồn | Giới hạn dung lượng lưu, streaming sang vùng tạm có quota, dọn file lỗi |
-| Retry sau timeout | Idempotency key/upload session và xác minh trạng thái | Tạo contract chống trùng và upload resume nếu cần |
-| Nội dung độc hại | Không dựa vào tên file; bảo vệ token | Xác thực, kiểm tra định dạng thực, MIME, tên/đường dẫn, quyền và bảo vệ storage |
+| Oversized body | Check source size + byte counter while emitting | Check headers **and** actual received bytes; return `413` when appropriate |
+| Unknown-length source | Stream with quota; do not treat `-1` as unlimited | Enforce byte-count budgets even when HTTP uses chunked |
+| Slow / stalled upload | Timeouts, deadlines, cancel, wait & concurrency bounds | Read/idle timeouts, minimum throughput limits if appropriate, slow-upload protection |
+| Too many uploads | Semaphore, bounded queues, global rate limiter | Per-user/IP/tenant quotas, admission control, `429` when appropriate |
+| Heap/file/disk exhaustion | Avoid loading whole files, close streams, bound sources | Limit storage usage, stream to quota-bounded temp areas, clean failed files |
+| Retry after timeout | Idempotency keys/upload sessions and status checks | Implement deduplication contracts and upload resume if needed |
+| Malicious content | Do not trust filenames; protect tokens | Authenticate, validate actual formats, MIME, paths/names, permissions, and storage isolation |
 
-**HTTP `413 Content Too Large`** là phản hồi server từ chối vì **request content lớn hơn giới hạn**, theo RFC 9110. Đừng dùng nó để mô tả bất kỳ lỗi quota/concurrency nào; ví dụ quá nhiều request thường cần chính sách và status khác như `429 Too Many Requests` khi phù hợp.
+**HTTP `413 Content Too Large`** is the server response rejecting a request because **the request content exceeds the limit**, per RFC 9110. Do not use it to represent every quota/concurrency error; for instance, too many requests normally calls for another policy and status such as `429 Too Many Requests` when appropriate.
 
-### HTTP transfer framing không tự giải quyết quota
+### HTTP Transfer Framing Does Not Enforce Quotas Automatically
 
-- Nếu content length đã biết, HTTP client có thể gửi độ dài chính xác theo phiên bản giao thức.
-- Khi độ dài chưa biết trên HTTP/1.1, transport có thể dùng `Transfer-Encoding: chunked`; HTTP/2 dùng DATA frames/flow control của giao thức.
-- **Chunked transfer encoding không phải upload theo phần có thể resume** và không áp đặt giới hạn nội dung.
-- `Content-Length` nếu xuất hiện cũng **không được server tin tuyệt đối**. Server phải đếm byte thực đọc, bảo vệ quota và kiểm tra tính hợp lệ theo protocol.
+- If content length is known, the HTTP client can send the exact length per protocol version.
+- When length is unknown on HTTP/1.1, transport may use `Transfer-Encoding: chunked`; HTTP/2 uses protocol DATA frames/flow control.
+- **Chunked transfer encoding is not a resumable multi-part upload** and imposes no content limits.
+- `Content-Length`, even if present, **must never be blindly trusted by the server**. The server must count actual bytes read, enforce quotas, and validate protocol conformance.
 
-## 9. Timeout, cancellation và retry không đồng nghĩa “upload chưa xảy ra”
+## 9. Timeouts, Cancellation, and Retries Do Not Mean "The Upload Never Happened"
 
-Có thể đặt timeout khi xây request:
+You can set a timeout when building the request:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -493,21 +493,21 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là đoạn minh họa với `URI uri`, `BodyPublisher publisher` đã có và import `HttpRequest`, `Duration`.
+This is an illustrative snippet with existing `URI uri`, `BodyPublisher publisher`, and imports for `HttpRequest`, `Duration`.
 
-Nhưng:
+However:
 
-- **Timeout** không đặt giới hạn byte hoặc byte/giây. `connectTimeout` liên quan kết nối mới; request timeout không thay quota.
-- Khi `send()` ném `IOException`, server **có thể đã nhận một phần hoặc toàn bộ body**. Không tự retry vô điều kiện, nhất là POST có side effects.
-- Khi `sendAsync()` kết thúc bất thường hoặc bị `cancel()`, cancellation thường là **best effort**; không tự suy server chưa xử lý.
-- Publisher có thể nhận **subscription mới** nếu request cần phát lại. Bọc stream mới đúng cách, nhưng quota per subscription **không** thay quota tổng mọi retry.
-- Nếu cần retry/resume cho file lớn, dùng upload session, ID, offset/checksum và API có hợp đồng rõ ràng; việc cắt body thành các chunk HTTP không tự mang lại tính năng resume.
+- **Timeouts** do not enforce byte or byte/second limits. `connectTimeout` covers new connections; request timeout does not replace quotas.
+- When `send()` throws `IOException`, the server **may already have received part or all of the body**. Do not retry unconditionally, especially POSTs with side effects.
+- When `sendAsync()` finishes abnormally or is canceled via `cancel()`, cancellation is normally **best effort**; do not assume the server never processed it.
+- A publisher may receive a **new subscription** if the request needs to replay. Wrap fresh streams properly, yet per-subscription quotas **do not** replace a total cap across all retries.
+- If large-file retry/resume is required, use upload sessions, IDs, offsets/checksums, and an explicit API contract; HTTP body chunking does not automatically provide resumability.
 
-Một thực hành an toàn là duy trì **idempotency key** khi API hỗ trợ, xác minh upload ID/trạng thái server trước retry, giới hạn số lần retry và backoff. File nguồn phải ổn định giữa các lần phát nếu server mong nội dung giống nhau.
+A safe practice is maintaining an **idempotency key** when supported by the API, checking upload ID/server status before retrying, and bounding retry attempts and backoff. The source file must remain stable across attempts if the server expects identical contents.
 
-## 10. Khi nào dùng `expectContinue(true)`?
+## 10. When to Use `expectContinue(true)`?
 
-`HttpRequest.Builder.expectContinue(true)` (Java 11+) đề nghị server có phản hồi đầu tiên, thường **`100 Continue`** hoặc lỗi sớm, trước khi client bắt đầu phát body. Với file rất lớn, nó có thể giúp tránh gửi body nếu server từ chối ngay qua headers.
+`HttpRequest.Builder.expectContinue(true)` (Java 11+) asks the server for an initial response—usually **`100 Continue`** or an early rejection—before the client starts emitting the body. For very large files, it can help avoid sending the body if the server rejects immediately based on headers.
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -516,67 +516,67 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây chỉ là đoạn minh họa; không phải server nào cũng xử lý nhanh hoặc giống nhau, và bước chờ có thể tăng latency. Không dùng `expectContinue` thay cho quota/streaming, kiểm tra size hay chứng thực. Đặc biệt `100 Continue` là phản hồi **trung gian**, còn ứng dụng vẫn cần kiểm tra phản hồi **cuối cùng**.
+This is only an illustrative snippet; not every server handles it quickly or uniformly, and the wait step can add latency. Do not use `expectContinue` in place of quotas/streaming, size checks, or authentication. In particular, `100 Continue` is an **interim** response; the application still needs to check the **final** response.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đọc file vài GB bằng `readAllBytes` rồi `ofByteArray` | Bộ nhớ heap tăng theo file | Dùng `ofFile` hoặc `ofInputStream` |
-| Chỉ dùng `Files.size` để quyết định | File có thể thay đổi, nguồn không biết size | Thêm byte counter trong khi đọc |
-| Trả `-1` như EOF khi vừa chạm byte quota dù nguồn còn dữ liệu | Server có thể coi file bị cắt là hoàn tất | Phát lỗi rõ ràng, không cắt dữ liệu âm thầm |
-| Gọi `fromPublisher(pub, MAX_BYTES)` như thể `MAX_BYTES` là quota | `length` là số byte **chính xác**, không phải max | Quota xử lý riêng; chỉ công bố exact length |
-| Tự đặt `Content-Length` sai | Lỗi framing/protocol hoặc bị client từ chối | Dựa vào publisher và hợp đồng body |
-| Coi `Flow.request(5)` là yêu cầu 5 byte | Demand tính **số buffer/onNext**, không phải byte | Tách backpressure với byte-based limiter |
-| Publisher phát vượt demand hoặc không đóng khi cancel | Lỗi Flow, treo, rò bộ nhớ/file descriptor | Tuân thủ subscription và quản lý tài nguyên |
-| Chỉ giới hạn 100 KiB/s **mỗi request** nhưng chạy 100 request | Tổng lưu lượng có thể quá cao | Limiter tổng + concurrency limit |
-| Gọi `Thread.sleep` trên quá nhiều thread I/O để throttle | Nghẽn thread và tăng latency | Async scheduler/rate limiter phù hợp production |
-| Chỉ kiểm tra Content-Length phía server | Nguồn/chunked có thể không khai báo độ dài | Đếm byte thực nhận và xử lý quá giới hạn |
-| Nhầm Content-Length với kích thước ký tự `String` | Sai trên Unicode và body biến đổi | Đếm byte ở tầng gửi |
-| Dùng một InputStream đã đọc cho các lần subscribe sau | Retry/redirect có thể gửi body rỗng hoặc lỗi | Supplier trả stream mới với nội dung ổn định |
-| Xem timeout là bằng chứng server chưa lưu dữ liệu | Tạo upload trùng khi retry | Idempotency key và kiểm tra trạng thái |
-| Kết luận demo pacing có bảo đảm chính xác băng thông mạng | Socket/TLS/OS có buffering, scheduling thay đổi | Đo wire-level throughput và đặt global policy |
-| Quên giới hạn kích thước request ở server | Client ngoài có thể bỏ qua mọi quota phía client | Server luôn kiểm tra riêng và báo `413` phù hợp |
+| Reading multi-GB files with `readAllBytes` then `ofByteArray` | Heap memory grows with file size | Use `ofFile` or `ofInputStream` |
+| Relying solely on `Files.size` to decide | File can change, or source size unknown | Add a byte counter while reading |
+| Returning `-1` as EOF upon hitting byte quota while source still has data | Server may treat a truncated file as complete | Throw an explicit error; never silently truncate |
+| Calling `fromPublisher(pub, MAX_BYTES)` thinking `MAX_BYTES` is a quota | `length` is the **exact** byte count, not a max | Enforce quotas separately; only declare exact length |
+| Setting a wrong `Content-Length` manually | Framing/protocol error or rejected by client | Rely on the publisher and body contract |
+| Treating `Flow.request(5)` as asking for 5 bytes | Demand counts **buffers/`onNext` calls**, not bytes | Separate backpressure from byte-based limiters |
+| Publisher emitting past demand or failing to close on cancel | Flow errors, hangs, memory/file-descriptor leaks | Obey subscription and manage resources |
+| Limiting only 100 KiB/s **per request** while running 100 requests | Total throughput can get too high | Global limiter + concurrency limit |
+| Calling `Thread.sleep` on too many I/O threads to throttle | Thread starvation and higher latency | Production-grade async scheduler/rate limiter |
+| Checking only `Content-Length` on the server | Sources/chunked may omit length | Count actual received bytes and reject overages |
+| Confusing `Content-Length` with `String` character size | Wrong on Unicode and transformed bodies | Count bytes at the sending layer |
+| Reusing an already-read `InputStream` on subsequent subscribes | Retries/redirects send empty body or fail | Supplier returns a fresh stream with stable content |
+| Treating timeout as proof the server did not save data | Creates duplicate uploads on retry | Idempotency keys and status checks |
+| Concluding demo pacing guarantees exact network bandwidth | Socket/TLS/OS buffering and scheduling vary | Measure wire-level throughput and enforce global policies |
+| Forgetting server-side request size limits | External clients can bypass all client quotas | Server always checks independently and returns `413` |
 
-## 12. Bài tập và câu hỏi kiểm tra
+## 12. Exercises and Review Questions
 
-**Bài 1 — Tính ngân sách.** File dài 20 KiB, ngân sách tối đa 16 KiB. Chương trình nên gửi gì? **Đáp án:** không gửi; kiểm tra từ trước và báo lỗi. Nếu file lớn thêm sau preflight, stream wrapper phát lỗi khi chạm quota và thấy nguồn vẫn còn byte.
+**Exercise 1 — Computing the budget.** A file is 20 KiB and the maximum budget is 16 KiB. What should the program send? **Answer:** nothing; reject upfront and report an error. If the file grows after preflight, the stream wrapper throws an error upon reaching the quota while seeing remaining source bytes.
 
-**Bài 2 — Content length.** `BodyPublishers.ofInputStream(supplier).contentLength()` có thể là `-1`. Điều đó có nghĩa body được phép lớn vô hạn? **Không**; chỉ là chưa biết length tại thời điểm thiết kế publisher. Ứng dụng và server vẫn phải áp quota.
+**Exercise 2 — Content length.** `BodyPublishers.ofInputStream(supplier).contentLength()` can be `-1`. Does that mean the body is allowed to be infinitely large? **No**; it only means length is unknown when constructing the publisher. Both application and server must still enforce quotas.
 
-**Bài 3 — Flow demand.** Subscriber gọi `request(2)`, publisher gửi hai buffer lần lượt chứa 1 KiB và 8 KiB. Số phần tử `Flow` đã giao là bao nhiêu? **2**, tổng payload **9 KiB**; đây không phải rate 2 B/s hay limit 2 bytes.
+**Exercise 3 — Flow demand.** The subscriber calls `request(2)`, and the publisher sends two buffers containing 1 KiB and 8 KiB respectively. How many `Flow` items were delivered? **2**, totaling **9 KiB** of payload; this is neither a 2 B/s rate nor a 2-byte limit.
 
-**Bài 4 — Thay đổi chính sách.** Trong ví dụ, đổi `MAX_BYTES` thành 4 KiB khi file vẫn 8 KiB. Dự đoán kết quả. **Đáp án:** bước `Files.size(file)` sẽ ném `IOException` trước khi upload; vì demo không bắt riêng exception đó, sẽ không có bốn dòng stdout thành công như trước.
+**Exercise 4 — Changing policy.** In the example, change `MAX_BYTES` to 4 KiB while the file remains 8 KiB. Predict the outcome. **Answer:** the `Files.size(file)` step will throw `IOException` before uploading; because the demo does not catch that exception separately, the four success stdout lines will not print.
 
-**Bài 5 — Pacing.** Đổi `BYTES_PER_SECOND` thành 32 KiB/s, chạy lại và đo thời gian. Tại sao stdout vẫn cho `received=8192` nhưng thời gian có thể khác? Vì pacing làm chậm **đọc nguồn**, còn thời gian thực còn phụ thuộc scheduler, network stack, máy chủ và hệ điều hành.
+**Exercise 5 — Pacing.** Change `BYTES_PER_SECOND` to 32 KiB/s, rerun, and measure elapsed time. Why does stdout still show `received=8192` while elapsed time may vary? Because pacing slows **reading the source**, whereas actual wall-clock duration also depends on the scheduler, network stack, host, and OS.
 
-**Bài 6 — Tổng tài nguyên.** Có 20 uploads, mỗi upload 128 KiB/s. Tổng lưu lượng tiềm năng là bao nhiêu? **2.560 KiB/s** nếu tất cả liên tục hoạt động đủ tốc độ. Muốn giới hạn toàn hệ thống chỉ 512 KiB/s, cần **rate limiter chia sẻ**, không chỉ giới hạn cho mỗi request.
+**Exercise 6 — Total resources.** With 20 uploads at 128 KiB/s each, what is the potential aggregate throughput? **2,560 KiB/s** if all run continuously at full rate. To cap the whole system at 512 KiB/s, you need a **shared rate limiter**, not just per-request limits.
 
-**Bài 7 — Server bảo vệ độc lập.** Viết test cho server nhận request với length không biết trước và hơn 16 KiB. Giải thích vì sao server vẫn phải đếm byte thực nhận và có thể trả HTTP 413, dù một client chính thống đã giới hạn quota.
+**Exercise 7 — Independent server protection.** Write a test where the server receives an unknown-length request exceeding 16 KiB. Explain why the server must still count actual received bytes and can return HTTP 413, even when a well-behaved client enforces quotas.
 
-**Bài 8 — Retry.** Một POST upload lớn bị timeout sau khi truyền gần xong. Có được tự động gửi lại ngay không? **Không** nếu chưa biết server có lưu bản trước hay không. Thiết kế idempotency hoặc upload session/resume.
+**Exercise 8 — Retries.** A large POST upload times out near completion. Can it automatically resend right away? **No**, unless you know whether the server saved the earlier attempt. Design idempotency or upload session/resume.
 
-### Checklist trước khi đưa vào production
+### Pre-Production Checklist
 
-1. Dung lượng tối đa **tính theo byte gửi đi**, có kiểm tra trước và trong lúc phát nếu nguồn có thể thay đổi?
-2. Nguồn file/stream có được mở, đọc dần, đóng/cancel và có khả năng phát lại khi cần?
-3. Có tránh giữ một body lớn dưới dạng `String`/`byte[]` trong RAM?
-4. Có giới hạn **concurrency**, queue, thread, file descriptor, timeout và per-request/global bandwidth?
-5. Publisher custom có tuân thủ `Flow`, demand, cancellation, terminal signals, quyền sở hữu `ByteBuffer`?
-6. Có tách **backpressure** khỏi **rate limiting bằng byte/giây**?
-7. Server có tự áp quota/timeout và kiểm tra byte thực nhận dù client khai báo Content-Length?
-8. Có xử lý status cuối, HTTP 413, retry/idempotency và upload resume nếu cần?
-9. Có đo memory, bytes thực gửi, latency, tốc độ thực, concurrency và cancellation thay vì đoán từ cấu hình?
-10. Kiểm tra code theo JDK tối thiểu cần hỗ trợ, tránh vô tình dùng API mới không có trong Java 11?
+1. Is maximum size **measured in transmitted bytes**, checked both upfront and during emission if the source can change?
+2. Are file/stream sources opened, read incrementally, closed/canceled, and replayable when needed?
+3. Do we avoid holding large bodies as `String`/`byte[]` in RAM?
+4. Are **concurrency**, queues, threads, file descriptors, timeouts, and per-request/global bandwidth bounded?
+5. Do custom publishers obey `Flow`, demand, cancellation, terminal signals, and `ByteBuffer` ownership?
+6. Is **backpressure** kept distinct from **bytes-per-second rate limiting**?
+7. Does the server enforce its own quotas/timeouts and count actual received bytes regardless of client `Content-Length`?
+8. Are final statuses, HTTP 413, retries/idempotency, and upload resume handled as needed?
+9. Are memory, actual bytes sent, latency, actual throughput, concurrency, and cancellation measured rather than guessed from config?
+10. Is the code verified against the minimum supported JDK to avoid accidentally using newer APIs missing from Java 11?
 
-## Tài liệu chính thức
+## Official References
 
-- [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofFile`, `ofInputStream`, `ofByteArray`, `fromPublisher` và chiều dài biết/không biết trước.
-- [Oracle Java SE 25 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): `Flow.Publisher<ByteBuffer>`, subscription lại, lifecycle và `contentLength()`.
-- [Oracle Java SE 11 — Flow.Subscription](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html): `request(n)` tính số phần tử, `cancel()` và demand hợp lệ.
-- [Oracle Java SE 25 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout, POST và `expectContinue`.
-- [Oracle Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): API gửi đồng bộ/bất đồng bộ và quản lý tài nguyên.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): status `413 Content Too Large`, `Content-Length` và ý nghĩa HTTP.
-- [OpenJDK JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): Java HTTP Client chuẩn từ Java 11.
+- [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofFile`, `ofInputStream`, `ofByteArray`, `fromPublisher`, and known/unknown length.
+- [Oracle Java SE 25 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): `Flow.Publisher<ByteBuffer>`, re-subscription, lifecycle, and `contentLength()`.
+- [Oracle Java SE 11 — Flow.Subscription](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html): `request(n)` counting items, `cancel()`, and valid demand.
+- [Oracle Java SE 25 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout, POST, and `expectContinue`.
+- [Oracle Java SE 25 — HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): sync/async send APIs and resource management.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): `413 Content Too Large` status, `Content-Length`, and HTTP semantics.
+- [OpenJDK JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): standard Java HTTP Client introduced in Java 11.
 
-**Kết luận:** body lớn phải được kiểm soát bằng **ba ngân sách tách biệt — byte, tài nguyên và tốc độ**. Publisher dạng streaming giảm nhu cầu giữ toàn bộ dữ liệu trong RAM; byte counter bảo vệ dung lượng; limiter theo thời gian và concurrency kiểm soát tốc độ/tải. Các cơ chế `Flow` và HTTP giúp điều phối truyền dữ liệu nhưng **không tự thay thế chính sách quota của ứng dụng hoặc server**.
+**Conclusion:** large bodies must be controlled via **three separate budgets — bytes, resources, and rate**. Streaming publishers reduce the need to hold the entire payload in RAM; byte counters enforce size budgets; time-based limiters and concurrency caps control rate and load. `Flow` and HTTP mechanisms coordinate transmission yet **do not automatically replace application or server quota policies**.

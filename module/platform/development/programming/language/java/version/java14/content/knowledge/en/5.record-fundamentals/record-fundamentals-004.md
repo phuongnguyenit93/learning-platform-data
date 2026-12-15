@@ -1,48 +1,48 @@
-# Trường `private final` và accessor tương ứng trong Java `record`
+# `private final` Fields and Corresponding Accessors in Java `record`
 
-## 1. Mục tiêu và quy tắc cốt lõi
+## 1. Objectives and Core Rules
 
-Một `record` khai báo dữ liệu cốt lõi ngay trên **record header** (danh sách *record components*). Với **mỗi component**, Java bảo đảm có hai thành viên tương ứng:
+A `record` declares its core data directly in the **record header** (the list of *record components*). For **each component**, Java guarantees two corresponding members:
 
-1. **Một trường (component field) kiểu `private final`**, cùng **tên** và **kiểu** với component, lưu dữ liệu của đối tượng.
-2. **Một phương thức accessor kiểu `public`**, cùng **tên** với component, **không có tham số**, và có **kiểu trả về đúng bằng kiểu component**. Nếu không tự khai báo, trình biên dịch tạo accessor trả về giá trị của trường tương ứng.
+1. **A `private final` field (component field)** with the same **name** and **type** as the component, storing the object's data.
+2. **A `public` accessor method** with the same **name** as the component, **no parameters**, and a **return type identical to the component type**. If not explicitly declared, the compiler generates an accessor returning the value of the corresponding field.
 
-Ví dụ:
+Example:
 
 ```java
 public record Person(String name, int age) {}
 ```
 
-Record có hai component `name` và `age`. Ở mức khái niệm, chúng tương ứng với:
+The record has two components, `name` and `age`. Conceptually, they correspond to:
 
-| Component trong header | Trường lưu dữ liệu | Accessor công khai |
+| Component in Header | Data Storage Field | Public Accessor |
 | --- | --- | --- |
 | `String name` | `private final String name;` | `public String name()` |
 | `int age` | `private final int age;` | `public int age()` |
 
-**Lưu ý:** Bảng thể hiện các thành viên Java tự cung cấp; **không chép thêm các khai báo trường này vào thân record**. Chúng đã tồn tại một cách ngầm định, và record không cho phép khai báo thêm trường instance riêng.
+**Note:** The table illustrates the members Java automatically provides; **do not copy these field declarations into the record body**. They already exist implicitly, and records forbid declaring additional instance fields of your own.
 
-`record` đã là tính năng ngôn ngữ chính thức từ **Java 16**. Các quy tắc về trường `private final` và accessor ở đây vẫn áp dụng cho **Java 17, 21 và Java hiện đại**. Ví dụ chạy trong bài dùng `javac --release 17`, không cần chế độ preview hoặc cú pháp thử nghiệm.
+`record` has been a permanent language feature since **Java 16**. The rules for `private final` fields and accessors here still apply to **Java 17, 21, and modern Java**. The runnable examples in this lesson use `javac --release 17`, requiring no preview mode or experimental syntax.
 
-## 2. Record header tạo những gì?
+## 2. What Does the Record Header Generate?
 
-Xét record đơn giản:
+Consider a simple record:
 
 ```java
 public record OrderLine(String productCode, int quantity) {}
 ```
 
-Trình biên dịch bảo đảm record này có:
+The compiler guarantees this record has:
 
-- Trường instance `private final String productCode` và `private final int quantity`.
-- Phương thức `public String productCode()` và `public int quantity()`; **không tự sinh** `getProductCode()`, `getQuantity()`.
-- **Canonical constructor** nhận `(String productCode, int quantity)` và khởi tạo hai trường; nếu không khai báo constructor riêng, trình biên dịch cung cấp constructor này.
-- Các triển khai `equals(Object)`, `hashCode()`, `toString()` dựa trên các component, trừ khi khai báo lại phù hợp.
+- `private final String productCode` and `private final int quantity` instance fields.
+- `public String productCode()` and `public int quantity()` methods; `getProductCode()` and `getQuantity()` are **not automatically generated**.
+- A **canonical constructor** taking `(String productCode, int quantity)` and initializing both fields; if you do not declare a constructor yourself, the compiler provides it.
+- Implementations of `equals(Object)`, `hashCode()`, and `toString()` based on the components, unless appropriately redeclared.
 
-Đây là đoạn **minh họa ý nghĩa** hai trường và hai accessor, không phải mã phải chép vào thân record:
+Below is a **conceptual illustration** of the two fields and two accessors, not code to copy into the record body:
 
 ```java
-// Minh họa cơ chế của OrderLine, KHÔNG chép vào thân record:
+// Conceptual illustration of OrderLine's mechanism, DO NOT copy into the record body:
 private final String productCode;
 private final int quantity;
 
@@ -55,9 +55,9 @@ public int quantity() {
 }
 ```
 
-Hai trường đã do record cung cấp; lập trình viên bình thường chỉ cần viết record header. Record cũng là lớp **ngầm định final**, không thể có lớp con kế thừa record đó; kế thừa trực tiếp từ `java.lang.Record` được ngôn ngữ quản lý.
+Both fields are already provided by the record; a programmer normally only writes the record header. A record is also an **implicitly final** class and cannot have subclasses extending it; direct inheritance from `java.lang.Record` is managed by the language.
 
-Ví dụ sử dụng (đoạn mã trong một phương thức):
+Usage example (snippet inside a method):
 
 ```java
 OrderLine item = new OrderLine("BOOK-01", 3);
@@ -65,39 +65,39 @@ System.out.println(item.productCode()); // BOOK-01
 System.out.println(item.quantity());    // 3
 ```
 
-## 3. Ý nghĩa chính xác của `private` và `final`
+## 3. Exact Meaning of `private` and `final`
 
-### 3.1. `private`: thành viên lưu dữ liệu được đóng gói
+### 3.1. `private`: Encapsulated Data Storage Member
 
-**Component field** là `private`, không trở thành trường `public` chỉ vì tên component được viết trong header. Mã ở bên ngoài không có quyền truy cập trực tiếp trường instance của record như một thành viên công khai.
+The **component field** is `private`; it does not become a `public` field merely because the component name appears in the header. External code does not have direct access to the record's instance field as a public member.
 
 ```java
 // File OrderLine.java
 public record OrderLine(String productCode, int quantity) {}
 
-// Đoạn mã ở một lớp độc lập:
+// Code in an independent class:
 OrderLine item = new OrderLine("BOOK-01", 3);
 
-String code = item.productCode(); // ĐÚNG: accessor public
-// String wrong = item.productCode; // SAI ở lớp độc lập: field private
+String code = item.productCode(); // CORRECT: public accessor
+// String wrong = item.productCode; // WRONG in an independent class: private field
 ```
 
-Bên trong chính record, các phương thức có thể đọc trường bằng `productCode` hoặc `this.productCode`. Trường `private` vẫn tuân theo quy tắc truy cập thành viên của Java, bao gồm các quy tắc truy cập giữa các lớp cùng một *nest*; cách dùng từ API bên ngoài vẫn là accessor.
+Inside the record itself, methods can read the field using `productCode` or `this.productCode`. The `private` field still obeys Java's member access rules, including nest-based access rules among classes in the same *nest*; from external APIs, the intended access mechanism remains the accessor.
 
-### 3.2. `final`: không được gán lại trường sau khi khởi tạo
+### 3.2. `final`: Fields Cannot Be Reassigned After Initialization
 
-Sau khi canonical constructor hoàn tất, một component field không thể được gán một giá trị mới:
+Once the canonical constructor completes, a component field cannot be assigned a new value:
 
 ```java
 public record Score(int points) {
-    // Minh họa lỗi: không viết phương thức sau trong record
+    // Error illustration: do not write such a method in a record
     // public void setPoints(int value) {
-    //     this.points = value; // LỖI: không được gán lại final field
+    //     this.points = value; // ERROR: cannot reassign final field
     // }
 }
 ```
 
-Java không sinh setter cho các component. Nếu cần “thay đổi” một giá trị, có thể tạo **bản record mới**:
+Java generates no setters for components. If you need to “change” a value, create a **new record instance**:
 
 ```java
 Score oldScore = new Score(10);
@@ -106,9 +106,9 @@ System.out.println(oldScore.points()); // 10
 System.out.println(newScore.points()); // 20
 ```
 
-### 3.3. `final` không đồng nghĩa bất biến sâu
+### 3.3. `final` Does Not Mean Deep Immutability
 
-Khi component là kiểu tham chiếu, `final` cố định **tham chiếu của trường**, không nhất thiết cố định dữ liệu bên trong đối tượng được tham chiếu.
+When a component is a reference type, `final` locks the **field's reference**, not necessarily the data inside the referenced object.
 
 ```java
 record Tags(java.util.List<String> values) {}
@@ -120,88 +120,88 @@ mutable.add("record");
 System.out.println(tags.values()); // [java, record]
 ```
 
-Trường `values` vẫn là `private final`; kết quả thay đổi vì **cùng một `ArrayList` có thể sửa nội dung**. Accessor ngầm định mặc định trả đúng tham chiếu component, không tự tạo bản sao.
+The `values` field is still `private final`; the output changed because **the same `ArrayList` can have its contents mutated**. The implicit default accessor returns the component reference directly without making a copy.
 
-Với dữ liệu cần bất biến ổn định, **phải chủ động phòng vệ** ở constructor và/hoặc accessor tùy kiểu dữ liệu; phần 5 minh họa với `List.copyOf` và mảng `byte[]`. Record thường được mô tả là *shallowly immutable* (bất biến nông), không mặc định bất biến sâu.
+For data needing reliable immutability, you **must actively defend it** in the constructor and/or accessor depending on the data type; Section 5 demonstrates this with `List.copyOf` and a `byte[]` array. Records are commonly described as *shallowly immutable*, not deeply immutable by default.
 
-## 4. Quy tắc của accessor tương ứng
+## 4. Rules for Corresponding Accessors
 
-Với `record Product(String sku, int quantity)`, chữ ký accessor tương ứng phải là:
+For `record Product(String sku, int quantity)`, the corresponding accessor signatures must be:
 
 ```java
 public String sku()
 public int quantity()
 ```
 
-Các thuộc tính bắt buộc của accessor record:
+Mandatory properties of a record accessor:
 
-| Thuộc tính | Quy tắc |
+| Property | Rule |
 | --- | --- |
-| Tên | **Đúng bằng tên component**, ví dụ `sku()` |
-| Tham số | **Không có tham số** |
-| Kiểu trả về | **Đúng bằng kiểu component**, không thay tùy ý bằng kiểu khác |
-| Quyền truy cập | Phải `public` |
-| Loại phương thức | Phương thức instance, **không `static`** |
-| Generic | Không tự khai báo tham số kiểu generic trên chính accessor |
-| `throws` | **Không được có mệnh đề `throws`** trong khai báo accessor |
-| Mặc định | Nếu không tự khai báo, Java sinh method trả về trường tương ứng |
+| Name | **Exact match to component name**, e.g., `sku()` |
+| Parameters | **No parameters** |
+| Return type | **Exact match to component type**, cannot arbitrarily substitute another type |
+| Accessibility | Must be `public` |
+| Method kind | Instance method, **not `static`** |
+| Generics | Cannot declare generic type parameters on the accessor itself |
+| `throws` | **Cannot have a `throws` clause** in the accessor declaration |
+| Default | If not explicitly declared, Java generates a method returning the corresponding field |
 
-**Đừng nhầm accessor với JavaBeans getter:** `product.sku()` là accessor chuẩn của record; `product.getSku()` **không được tự động sinh**. Có thể tự viết phương thức `getSku()` bổ sung nếu thực sự cần, nhưng đó là một phương thức bình thường và **không thay thế** accessor bắt buộc `sku()`.
+**Do not confuse accessors with JavaBeans getters:** `product.sku()` is the standard record accessor; `product.getSku()` **is not automatically generated**. You can write an extra `getSku()` method if truly required, but it is just an ordinary method and **does not replace** the mandatory `sku()` accessor.
 
-### 4.1. Khai báo accessor tường minh
+### 4.1. Declaring an Explicit Accessor
 
-Có thể viết accessor trực tiếp trong thân record, ví dụ:
+You can write an accessor directly inside the record body, for example:
 
 ```java
 public record Product(String sku, int quantity) {
     @Override
     public String sku() {
-        return sku; // Trả giá trị của private final field
+        return sku; // Returns value of the private final field
     }
 }
 ```
 
-Ví dụ này hợp lệ, nhưng với `String` bất biến nó **không thêm lợi ích thực tế** so với accessor ngầm định. Nên để trình biên dịch tạo accessor trừ khi có nhu cầu rõ ràng như tạo bản sao phòng vệ.
+This example is valid, though for an immutable `String` it **adds no practical benefit** over the implicit accessor. Let the compiler generate accessors unless there is a clear need, such as returning a defensive copy.
 
-Không được đổi kiểu, quyền truy cập hoặc thêm `throws`:
+You cannot change the type, visibility, or add `throws`:
 
 ```java
-// CỐ Ý SAI: minh họa, không phải lớp chạy được
+// INTENTIONALLY WRONG: illustrative only, not a runnable class
 record BadAccessor(String name) {
     // private String name() { return name; }
-    // LỖI: accessor phải public
+    // ERROR: accessor must be public
 
     // public Object name() { return name; }
-    // LỖI: phải trả đúng String, không thay bằng Object
+    // ERROR: must return exact String, cannot substitute Object
 
     // public String name() throws java.io.IOException { return name; }
-    // LỖI: accessor không được có throws clause
+    // ERROR: accessor cannot have a throws clause
 }
 ```
 
-Các dòng sai đã được chú thích để đoạn minh họa không tự gây lỗi; nếu bỏ chú thích từng dòng, trình biên dịch sẽ từ chối. Một accessor tường minh phải bảo toàn ý nghĩa component; tránh tự ý biến `sku()` thành kết quả không phản ánh đúng trạng thái thành viên lưu trữ.
+The invalid lines are commented out so the snippet itself doesn't cause errors; uncommenting any of them causes the compiler to reject it. An explicit accessor must preserve the component's meaning; avoid arbitrarily transforming `sku()` into a result that no longer reflects the stored member state.
 
-### 4.2. Trường hợp cần thêm phương thức khác
+### 4.2. When You Need Additional Methods
 
-Record vẫn có thể khai báo phương thức instance riêng (không phải accessor), phương thức `static` và trường `static`:
+A record can still declare custom instance methods (non-accessors), `static` methods, and `static` fields:
 
 ```java
 public record Rectangle(double width, double height) {
-    public static final String UNIT = "cm"; // HỢP LỆ: static field
+    public static final String UNIT = "cm"; // VALID: static field
 
     public double area() {
-        return width * height; // Đọc private final component fields
+        return width * height; // Reads private final component fields
     }
 }
 ```
 
-Nhưng không thể thêm trường instance như `private int cachedArea;`. Nếu cần thêm trạng thái là một phần dữ liệu của đối tượng, cân nhắc đưa vào header như component (nếu đúng mô hình dữ liệu), tính từ component khi cần, hoặc sử dụng một lớp thường.
+However, you cannot add an instance field such as `private int cachedArea;`. If additional state is part of the object's data, consider placing it in the header as a component (if it fits the data model), computing it from components on demand, or using a regular class.
 
-## 5. Constructor khởi tạo component field như thế nào?
+## 5. How Do Constructors Initialize Component Fields?
 
-Mỗi record có **canonical constructor** với danh sách tham số tương ứng danh sách component. Nếu không viết constructor, Java cấp constructor phù hợp và gán các tham số vào trường `private final` tương ứng.
+Every record has a **canonical constructor** with a parameter list matching the component list. If you write no constructor, Java provides an appropriate one and assigns parameters to their corresponding `private final` fields.
 
-Khi cần kiểm tra hoặc chuẩn hóa dữ liệu, có thể dùng **compact constructor**. Ví dụ:
+When you need to validate or normalize data, you can use a **compact constructor**. Example:
 
 ```java
 public record Person(String name, int age) {
@@ -218,18 +218,18 @@ public record Person(String name, int age) {
 }
 ```
 
-Trong compact constructor:
+Inside a compact constructor:
 
-1. Các tên `name`, `age` trong thân constructor là **tham số ngầm định**, vì vậy có thể gán lại `name = name.trim();` để chuẩn hóa **tham số**.
-2. Sau khi thân compact constructor hoàn thành bình thường, Java **tự gán** giá trị các tham số đã chuẩn hóa vào component fields tương ứng.
-3. Không tự gán `this.name = name;` hoặc `this.age = age;` trong compact constructor; điều đó không hợp lệ vì việc khởi tạo trường do ngôn ngữ bảo đảm ở cuối compact constructor.
-4. Khi object đã tạo xong, các trường `private final` đã có giá trị và không thể gán lại.
+1. The names `name` and `age` in the constructor body refer to **implicit parameters**, so you can reassign `name = name.trim();` to normalize the **parameter**.
+2. Once the compact constructor body finishes normally, Java **automatically assigns** the normalized parameter values to the corresponding component fields.
+3. Do not write `this.name = name;` or `this.age = age;` in a compact constructor; that is illegal because field initialization is handled by the language at the end of the compact constructor.
+4. Once the object is constructed, the `private final` fields hold their values and cannot be reassigned.
 
-Do vậy, `name = name.trim()` trong constructor **không mâu thuẫn** với `private final String name`: phép gán tác động lên **tham số trước khi field được khởi tạo**, không sửa field của object đã khởi tạo.
+Thus, `name = name.trim()` in the constructor **does not conflict** with `private final String name`: the assignment modifies the **parameter before the field is initialized**, not a field of an already constructed object.
 
-## 6. Chương trình Java 17+ độc lập, đã kiểm tra biên dịch và kết quả
+## 6. Standalone Java 17+ Program, Verified Compilation and Output
 
-Lưu tệp với tên chính xác **`RecordMembersDemo.java`**:
+Save the file with the exact name **`RecordMembersDemo.java`**:
 
 ```java
 import java.lang.reflect.Field;
@@ -312,14 +312,14 @@ public class RecordMembersDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp (JDK 17 trở lên):
+Compile and run from the directory containing the file (JDK 17 or later):
 
 ```bash
 javac --release 17 RecordMembersDemo.java
 java RecordMembersDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 An / 23
@@ -332,62 +332,62 @@ List is unmodifiable
 true
 ```
 
-### Giải thích kết quả
+### Explaining the Output
 
-**Các dòng 1–2:** `Person` chuẩn hóa tên trong compact constructor; `person.name()` và `person.age()` là accessor. `toString()` mặc định liệt kê tên và giá trị các component.
+**Lines 1–2:** `Person` normalizes the name in its compact constructor; `person.name()` and `person.age()` are accessors. The default `toString()` lists component names and values.
 
-**Dòng 3:** Reflection qua `Person.class.getDeclaredField("name")` cho thấy component field `name` thực sự có modifier `private` và `final`. Đây là minh chứng runtime về hợp đồng ngôn ngữ, không phải lý do để truy cập trực tiếp dữ liệu từ ứng dụng thay vì accessor.
+**Line 3:** Reflection via `Person.class.getDeclaredField("name")` shows that the `name` component field truly has `private` and `final` modifiers. This is a runtime demonstration of the language contract, not a reason for application code to access data directly instead of via accessors.
 
-**Dòng 4:** `Person.class.getRecordComponents()[0]` lấy component đầu tiên. `getAccessor().getName()` cho `name`, xác nhận accessor có cùng tên component và được gọi dạng `name()`.
+**Line 4:** `Person.class.getRecordComponents()[0]` retrieves the first component. `getAccessor().getName()` yields `name`, confirming that the accessor shares the component's exact name and is invoked as `name()`.
 
-**Dòng 5:** `Course` dùng `List.copyOf(topics)` trong compact constructor. Việc thêm `"changed"` vào `input` ban đầu không thay đổi danh sách mà record giữ. Cơ chế này tạo **danh sách không sửa được**, phù hợp khi `String` bên trong cũng bất biến.
+**Line 5:** `Course` uses `List.copyOf(topics)` in its compact constructor. Appending `"changed"` to the original `input` does not alter the list held by the record. This creates an **unmodifiable list**, which works well since `String` inside is also immutable.
 
-**Dòng 6:** Accessor ngầm định của `Course` trả danh sách đã không cho sửa; gọi `add` qua accessor ném `UnsupportedOperationException`. `List.copyOf` chỉ sao chép **nông**: nếu phần tử của list là object có thể thay đổi, vẫn cần cân nhắc phòng vệ ở cấp phần tử.
+**Line 6:** `Course`'s implicit accessor returns the already unmodifiable list; calling `add` via the accessor throws `UnsupportedOperationException`. `List.copyOf` only performs a **shallow** copy: if list elements are mutable objects, element-level defense still needs attention.
 
-**Dòng 7:** `BinaryData` có component `byte[]`. Constructor tạo bản sao lúc nhận dữ liệu; accessor tường minh `bytes()` trả **bản sao mới** mỗi lần gọi, nên sửa mảng đầu vào hay mảng nhận về đều không sửa dữ liệu nội bộ.
+**Line 7:** `BinaryData` has a `byte[]` component. The constructor clones incoming data; the explicit `bytes()` accessor returns a **fresh copy** on every call, so mutating either the input array or the returned array cannot alter internal data.
 
-**Dòng 8:** `equals` tường minh so sánh **nội dung mảng** bằng `Arrays.equals`, còn `hashCode` dùng `Arrays.hashCode` tương ứng. Điều này cần thiết vì record có component kiểu mảng sẽ mặc định so sánh các tham chiếu mảng khi dùng `equals` sinh tự động, chứ không tự so sánh từng phần tử. Các phương thức phải bảo toàn hợp đồng `equals`/`hashCode` và bất biến bản sao của record.
+**Line 8:** Explicit `equals` compares **array contents** via `Arrays.equals`, and `hashCode` uses `Arrays.hashCode` to match. This is necessary because records with array components default to comparing array references in auto-generated `equals`, rather than comparing elements. These methods must preserve the `equals`/`hashCode` contract and record copy immutability.
 
-Phần này đồng thời minh họa ba trường hợp: accessor ngầm định cho immutable component, accessor ngầm định sau khi chuẩn hóa/copy component, và accessor tường minh để phòng vệ kiểu mutable.
+This section simultaneously illustrates three cases: implicit accessors for immutable components, implicit accessors after component normalization/copying, and explicit accessors for defending mutable types.
 
-## 7. Các lỗi thường gặp về trường và accessor
+## 7. Common Mistakes Regarding Fields and Accessors
 
-### Lỗi 1 — Khai báo lại component field trong thân record
+### Mistake 1 — Redeclaring a Component Field in the Record Body
 
 ```java
-// CỐ Ý SAI — mã này sẽ không biên dịch:
+// INTENTIONALLY WRONG — this code will not compile:
 record BadFields(int value) {
     private final int value = 0;
 }
 ```
 
-Record đã có trường `private final int value` ngầm định. Khai báo thêm trường instance trong thân record là lỗi, dù trùng tên hay dùng tên khác:
+The record already has an implicit `private final int value` field. Declaring an instance field in the record body is an error, whether it has the same name or a different name:
 
 ```java
-// CỐ Ý SAI — mã này cũng không biên dịch:
+// INTENTIONALLY WRONG — this code also will not compile:
 record BadFields2(int value) {
     private final int extra = 1;
 }
 ```
 
-Cách sửa: bỏ các khai báo trường instance. Nếu cần dữ liệu dẫn xuất, dùng phương thức tính từ component hoặc cân nhắc loại lớp phù hợp.
+Fix: remove the instance field declarations. If derived data is needed, use a method computed from components or choose an appropriate class type.
 
-### Lỗi 2 — Tưởng accessor có tên `getName()`
+### Mistake 2 — Assuming Accessors Are Named `getName()`
 
 ```java
 record User(String name) {}
 
 User user = new User("Lan");
-System.out.println(user.name()); // ĐÚNG
-// System.out.println(user.getName()); // LỖI nếu không tự khai báo getName()
+System.out.println(user.name()); // CORRECT
+// System.out.println(user.getName()); // ERROR unless getName() is manually declared
 ```
 
-Accessor sinh tự động có **chính xác tên component**; Java không tự thêm tiền tố `get`/`is` theo quy ước JavaBeans. Nếu tích hợp một framework cần quy ước getter cũ, hãy xem hỗ trợ record của framework hoặc khai báo phương thức bổ sung phù hợp thay vì giả định method tồn tại.
+Auto-generated accessors have the **exact component name**; Java does not prepend `get`/`is` following JavaBeans conventions. If integrating with a framework expecting legacy getter conventions, check the framework's record support or declare an additional method appropriately rather than assuming the method exists.
 
-### Lỗi 3 — Viết accessor không đúng chữ ký
+### Mistake 3 — Writing an Accessor with an Invalid Signature
 
 ```java
-// CỐ Ý SAI — mỗi trường hợp minh họa một kiểu lỗi:
+// INTENTIONALLY WRONG — each case illustrates a type of error:
 record BadAccessor(String name) {
     public String name() throws java.io.IOException {
         return name;
@@ -395,20 +395,20 @@ record BadAccessor(String name) {
 }
 ```
 
-Java từ chối mệnh đề `throws` của accessor; compiler có thể báo `invalid accessor method in record` và `throws clause not allowed for accessor method`. Các biến thể `private String name()`, `public Object name()` hoặc `public static String name()` cũng không hợp lệ khi dùng làm accessor của component `String name`.
+Java rejects a `throws` clause on an accessor; the compiler may report `invalid accessor method in record` and `throws clause not allowed for accessor method`. Variants like `private String name()`, `public Object name()`, or `public static String name()` are also invalid as the accessor for component `String name`.
 
-Cách sửa: giữ `public String name()`, không tham số, không `throws`, không `static`, hoặc bỏ hẳn accessor tường minh để Java tự sinh.
+Fix: keep `public String name()`, parameterless, no `throws`, non-`static`, or omit the explicit accessor so Java generates it automatically.
 
-### Lỗi 4 — Gán lại trường `final` trong setter
+### Mistake 4 — Reassigning a `final` Field in a Setter
 
 ```java
-// CỐ Ý SAI — không viết phương thức này trong record:
+// INTENTIONALLY WRONG — do not write this method in a record:
 public void rename(String newName) {
-    this.name = newName; // LỖI: final component field
+    this.name = newName; // ERROR: final component field
 }
 ```
 
-Thay vào đó, tạo record mới khi muốn thay đổi component:
+Instead, create a new record when you want to change a component:
 
 ```java
 record User(String name) {}
@@ -417,60 +417,60 @@ User original = new User("Lan");
 User renamed = new User("Minh");
 ```
 
-### Lỗi 5 — Xem `final` là bất biến sâu
+### Mistake 5 — Treating `final` as Deep Immutability
 
-Ví dụ `record Bytes(byte[] bytes) {}` không tự chặn mã bên ngoài sửa mảng đầu vào hoặc mảng trả từ `bytes()`. Accessor ngầm định trả về **cùng tham chiếu mảng**. Chỉ `private final` không đủ bảo vệ nội dung.
+For instance, `record Bytes(byte[] bytes) {}` does not automatically block external code from mutating the input array or the array returned by `bytes()`. The implicit accessor returns the **exact same array reference**. `private final` alone is insufficient to protect contents.
 
-Cách sửa: dùng kiểu component bất biến thực sự (nếu phù hợp), hoặc bảo vệ ở **cả hai hướng**: sao chép dữ liệu đầu vào trong constructor và sao chép dữ liệu khi accessor trả về. Với component mảng, nếu mong muốn so sánh giá trị, cần xem xét tự triển khai `equals`/`hashCode` theo nội dung (như ví dụ `BinaryData`).
+Fix: use genuinely immutable component types (where appropriate), or defend on **both sides**: copy incoming data in the constructor and copy data when returned by the accessor. With array components, if value equality is desired, consider implementing content-based `equals`/`hashCode` (as in the `BinaryData` example).
 
-### Lỗi 6 — Viết accessor gọi chính nó
+### Mistake 6 — Writing a Self-Calling Accessor
 
 ```java
-// CỐ Ý SAI VỀ LOGIC — có thể gây StackOverflowError khi gọi:
+// INTENTIONALLY LOGICALLY WRONG — can cause StackOverflowError when called:
 record Person(String name) {
     @Override
     public String name() {
-        return name(); // Đệ quy vô hạn; không đọc trường
+        return name(); // Infinite recursion; does not read field
     }
 }
 ```
 
-Cách sửa: `return name;` hoặc `return this.name;` để đọc **trường**; hoặc bỏ định nghĩa accessor tường minh. Dấu ngoặc `()` phân biệt gọi method với đọc trường.
+Fix: use `return name;` or `return this.name;` to read the **field**; or remove the explicit accessor definition. Parentheses `()` distinguish a method call from a field read.
 
-## 8. Thực hành và câu hỏi tự kiểm tra
+## 8. Practice and Self-Check Questions
 
-**Câu 1:** Với `record Point(int x, int y) {}`, những thành viên nào được bảo đảm?
+**Question 1:** Given `record Point(int x, int y) {}`, which members are guaranteed?
 
-**Trả lời:** Hai component fields `private final int x`, `private final int y`; hai accessors `public int x()`, `public int y()`; canonical constructor nhận `(int, int)` và các phương thức tiêu chuẩn khác của record. Không tự sinh `getX()`/`getY()`.
+**Answer:** Two `private final` component fields `private final int x` and `private final int y`; two accessors `public int x()` and `public int y()`; a canonical constructor taking `(int, int)`, and the other standard record methods. `getX()`/`getY()` are not auto-generated.
 
-**Câu 2:** Từ bên ngoài record, viết `p.x = 4;` có sửa được object không?
+**Question 2:** From outside the record, can writing `p.x = 4;` modify the object?
 
-**Trả lời:** Không. Component field là `private final`; cách tạo “giá trị mới” là tạo đối tượng record mới, ví dụ `new Point(4, p.y())`.
+**Answer:** No. Component fields are `private final`; the way to get a “new value” is to create a new record object, e.g., `new Point(4, p.y())`.
 
-**Câu 3:** `public record Config(java.util.List<String> flags) {}` đã an toàn trước việc người gọi thay đổi một `ArrayList` truyền vào chưa?
+**Question 3:** Is `public record Config(java.util.List<String> flags) {}` already safe against a caller mutating a passed-in `ArrayList`?
 
-**Trả lời:** Chưa. `private final` bảo vệ tham chiếu, không bảo vệ nội dung danh sách. Nếu muốn bảo vệ cấu trúc list, có thể dùng compact constructor `public Config { flags = java.util.List.copyOf(flags); }`. Với list chứa phần tử mutable, còn phải xem xét các phần tử.
+**Answer:** Not yet. `private final` protects the reference, not the list contents. To protect list structure, you can use a compact constructor `public Config { flags = java.util.List.copyOf(flags); }`. For lists containing mutable elements, the elements themselves must also be considered.
 
-**Câu 4:** Khi nào nên tự định nghĩa `public byte[] bytes()`?
+**Question 4:** When should you explicitly define `public byte[] bytes()`?
 
-**Trả lời:** Khi record lưu `byte[]` nhưng muốn tránh lộ mảng nội bộ; accessor có thể trả `bytes.clone()`. Constructor cũng phải phòng vệ đầu vào; việc so sánh/hashing mảng cần được thiết kế tương thích.
+**Answer:** When a record stores a `byte[]` and wants to avoid exposing the internal array; the accessor can return `bytes.clone()`. The constructor must also defensively copy the input, and array equality/hashing must be designed consistently.
 
-**Câu 5:** `record Employee(String name) { public String getName() { return name; } }` có hợp lệ không, và accessor chuẩn tên gì?
+**Question 5:** Is `record Employee(String name) { public String getName() { return name; } }` valid, and what is the standard accessor name?
 
-**Trả lời:** Hợp lệ vì `getName()` là một phương thức instance bổ sung. Accessor chuẩn vẫn là `name()`, được compiler cung cấp ngầm định nếu không khai báo trực tiếp.
+**Answer:** Valid, because `getName()` is simply an additional instance method. The standard accessor is still `name()`, provided implicitly by the compiler if not declared directly.
 
-## 9. Checklist áp dụng trong dự án
+## 9. Project Application Checklist
 
-- [ ] Mọi component xuất hiện trong record header đều có **field `private final`** và accessor `public` cùng tên, không tham số.
-- [ ] API phía gọi sử dụng `component()`; không tự giả định có `getComponent()`.
-- [ ] Không thêm trường instance hoặc setter gán lại component field trong thân record.
-- [ ] Dùng compact/canonical constructor để kiểm tra, chuẩn hóa hoặc copy dữ liệu đầu vào khi cần.
-- [ ] Với thành phần mutable, hiểu accessor mặc định trả tham chiếu; cân nhắc sao chép phòng vệ, bất biến sâu và quy ước `equals`/`hashCode`.
-- [ ] Tự khai báo accessor chỉ khi cần và giữ đúng quy tắc `public`, cùng kiểu trả về, không tham số, không `throws`.
-- [ ] Kiểm tra ví dụ bằng JDK hỗ trợ record chính thức, như `javac --release 17`.
+- [ ] Every component listed in the record header has a **`private final` field** and a parameterless `public` accessor with the same name.
+- [ ] Calling APIs use `component()`; do not assume `getComponent()` exists.
+- [ ] No extra instance fields or setters reassigning component fields are added inside the record body.
+- [ ] Compact/canonical constructors are used to validate, normalize, or copy input data when needed.
+- [ ] For mutable components, understand that default accessors return references; consider defensive copying, deep immutability, and `equals`/`hashCode` contracts.
+- [ ] Explicitly declare accessors only when needed and preserve `public`, exact return type, no parameters, and no `throws`.
+- [ ] Verify examples with a JDK supporting finalized records, such as `javac --release 17`.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-1. [Java Language Specification — Java SE 26, `8.10 Record Classes và `8.10.3 Record Members](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10.3) — quy định chính thức về component field `private final` và accessor tương ứng.
-2. [Oracle — Record Classes (Java 17)](https://docs.oracle.com/en/java/javase/17/language/records.html) — hướng dẫn constructor, accessor, các method sinh sẵn và giới hạn của record.
-3. [Java SE 26 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html) — mô tả record như bộ mang dữ liệu bất biến nông và hợp đồng sao chép/`equals`.
+1. [Java Language Specification — Java SE 26, `8.10 Record Classes` and `8.10.3 Record Members`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10.3) — authoritative rules on `private final` component fields and corresponding accessors.
+2. [Oracle — Record Classes (Java 17)](https://docs.oracle.com/en/java/javase/17/language/records.html) — guide to constructors, accessors, generated methods, and record restrictions.
+3. [Java SE 26 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html) — describes records as shallowly immutable data carriers and their copy/`equals` contracts.

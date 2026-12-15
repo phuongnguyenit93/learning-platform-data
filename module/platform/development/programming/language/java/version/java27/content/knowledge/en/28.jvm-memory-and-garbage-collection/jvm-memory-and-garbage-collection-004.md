@@ -1,61 +1,61 @@
-# Heap, stack, metaspace và bộ nhớ native trong JVM của Java 27
+# Heap, stack, metaspace, and native memory in the Java 27 JVM
 
-Một ứng dụng có thể báo `OutOfMemoryError: Java heap space` dù máy vẫn còn RAM. Một tiến trình Java có thể bị hệ điều hành kết thúc vì vượt giới hạn bộ nhớ container trong khi heap chưa chạm `-Xmx`. Một hệ thống tạo nhiều class động có thể hết **metaspace**, còn một ứng dụng mở quá nhiều luồng platform hoặc cấp phát nhiều direct buffer có thể thiếu **native memory** dù đồ thị heap trông bình thường.
+An application can report `OutOfMemoryError: Java heap space` even when the machine still has free RAM. A Java process can be killed by the operating system for exceeding a container memory limit while the heap has not touched `-Xmx`. A system that dynamically generates many classes can exhaust **metaspace**, while an application opening too many platform threads or allocating too many direct buffers can run out of **native memory** even though heap graphs look normal.
 
-Những hiện tượng này không mâu thuẫn: **bộ nhớ của tiến trình JVM không chỉ có Java heap**. Để thiết kế và vận hành Java 27 đúng, phải biết dữ liệu và trạng thái thực thi nằm ở đâu, phần nào được GC quản lý, phần nào phụ thuộc hệ điều hành, và mỗi công cụ quan sát thực sự đo điều gì.
+These phenomena are not contradictory: **the memory of a JVM process is not just the Java heap**. To design and operate Java 27 properly, you must know where data and execution state live, which parts are managed by GC, which depend on the operating system, and what each observability tool actually measures.
 
-Bài học thuộc chương **JVM, bộ nhớ và thu gom rác**, trong phạm vi **Java 27 và kiến thức vẫn áp dụng hiện nay**. Các ví dụ và công cụ dựa trên Java SE 27 và HotSpot JVM; khi mô tả chi tiết HotSpot cụ thể, bài sẽ phân biệt với hợp đồng chung của ngôn ngữ Java hoặc đặc tả JVM. Không dùng những mô hình bộ nhớ đã lỗi thời như coi **PermGen** vẫn là nơi chứa metadata class trong HotSpot hiện đại.
+This lesson belongs to the **JVM, memory, and garbage collection** chapter, within the scope of **Java 27 and currently applicable knowledge**. Examples and tools are based on Java SE 27 and the HotSpot JVM; when describing HotSpot-specific details, the text distinguishes them from general contracts of the Java language or JVM specification. Outdated memory models such as treating **PermGen** as the place for class metadata in modern HotSpot are not used.
 
-## 1. Bức tranh tổng thể: Java heap không phải toàn bộ RAM của JVM
+## 1. The big picture: the Java heap is not all of the JVM's RAM
 
-Một tiến trình Java tiêu thụ nhiều loại bộ nhớ. Sơ đồ bên dưới thể hiện **các nhóm khái niệm**, không phải sơ đồ địa chỉ vật lý cố định:
+A Java process consumes multiple categories of memory. The diagram below illustrates **conceptual groupings**, not a fixed physical address map:
 
 ~~~~text
-Hệ điều hành / container
+Operating system / container
 ┌───────────────────────────────────────────────────────────────────┐
-│ Tiến trình JVM (RAM và virtual address space)                     │
+│ JVM process (RAM and virtual address space)                       │
 │                                                                   │
 │  ┌───────────────────────────┐    ┌───────────────────────────┐   │
-│  │ Java heap                 │    │ Native / non-heap          │   │
+│  │ Java heap                 │    │ Native / non-heap         │   │
 │  │                           │    │                           │   │
-│  │ Object instances, arrays │    │ Metaspace: class metadata │   │
-│  │ Strings, collections     │    │ Code cache: JIT code      │   │
-│  │ Objects mà app còn giữ   │    │ GC/runtime internal data  │   │
-│  │ Stack chunks của một số  │    │ Direct/mapped buffers     │   │
-│  │ virtual threads          │    │ JNI/foreign/native malloc │   │
+│  │ Object instances, arrays  │    │ Metaspace: class metadata │   │
+│  │ Strings, collections      │    │ Code cache: JIT code      │   │
+│  │ App-retained objects      │    │ GC/runtime internal data  │   │
+│  │ Stack chunks for certain  │    │ Direct/mapped buffers     │   │
+│  │ virtual threads           │    │ JNI/foreign/native malloc │   │
 │  └───────────────────────────┘    └───────────────────────────┘   │
 │                                                                   │
 │  ┌───────────────────────────┐    ┌───────────────────────────┐   │
-│  │ Platform thread stacks    │    │ Thành phần khác           │   │
-│  │ Java call frames và dữ   │    │ JVM structures, shared    │   │
-│  │ liệu frame đang chạy     │    │ libraries, page mappings  │   │
+│  │ Platform thread stacks    │    │ Other components          │   │
+│  │ Java call frames and      │    │ JVM structures, shared    │   │
+│  │ active frame data         │    │ libraries, page mappings  │   │
 │  └───────────────────────────┘    └───────────────────────────┘   │
 │                                                                   │
 └───────────────────────────────────────────────────────────────────┘
 ~~~~
 
-**Không cộng máy móc tất cả hình chữ nhật thành một con số RAM chính xác.** Một số vùng có thể được *reserve* trong không gian địa chỉ ảo nhưng chưa *commit*; một số có thể là trang ánh xạ tệp, trang dùng chung hoặc do hệ điều hành quản lý. Công cụ đo trên Java, HotSpot NMT và hệ điều hành có **phạm vi khác nhau**.
+**Do not mechanically add all boxes together into an exact RAM figure.** Some regions may be *reserved* in virtual address space without being *committed*; some may be file-mapped pages, shared pages, or OS-managed memory. Java monitoring tools, HotSpot NMT, and OS metrics have **different scopes**.
 
-### 1.1. Bảng phân loại nhanh
+### 1.1. Quick classification table
 
-| Vùng/nhóm | Thường chứa gì? | Quản lý vòng đời chủ yếu | Quan sát/điều chỉnh |
+| Region/group | What it typically holds | Primary lifecycle management | Observation/tuning |
 | --- | --- | --- | --- |
-| **Java heap** | Đối tượng, mảng Java, một số cấu trúc stack chunk của virtual thread | Garbage collector dựa trên reachability | `-Xms`, `-Xmx`, `MemoryMXBean`, GC logs/heap dump |
-| **Stack của platform thread** | Các frame lời gọi, trạng thái thực thi, biến local theo frame | Runtime và OS thread; thu hồi khi thread kết thúc | `-Xss`, thread dump, NMT nhóm Thread |
-| **Metaspace** | Metadata của class/interface và cấu trúc class loader ở HotSpot | JVM class loading/unloading, native allocation | `-XX:MaxMetaspaceSize`, `jcmd VM.metaspace`, NMT |
-| **Code cache** | Machine code được JIT biên dịch và một số stub của JVM | JVM/JIT | JFR, MemoryPoolMXBean, VM code commands |
-| **Direct buffer** | Dữ liệu I/O phía ngoài Java heap, có object wrapper trên heap | JVM/JDK quản lý buffer và bộ nhớ native; thời điểm thu hồi phụ thuộc cơ chế | `BufferPoolMXBean`, `-XX:MaxDirectMemorySize` (HotSpot) |
-| **Foreign memory** | Native `MemorySegment` và vùng cấp phát qua `Arena` | Scope/arena đã lựa chọn; có thể đóng tường minh | API `java.lang.foreign`, native tools |
-| **JNI/native libraries** | malloc/mmap riêng của mã native, thư viện hệ thống | Chính thư viện và OS | Native profiler, OS metrics, không mặc định thấy đủ ở NMT |
-| **GC/runtime internals** | Metadata GC, remembered sets, compiler, runtime bookkeeping | HotSpot | NMT, GC/JFR diagnostics |
+| **Java heap** | Objects, Java arrays, certain virtual thread stack chunks | Garbage collector based on reachability | `-Xms`, `-Xmx`, `MemoryMXBean`, GC logs/heap dump |
+| **Platform thread stacks** | Call frames, execution state, per-frame locals | Runtime and OS threads; reclaimed when thread exits | `-Xss`, thread dumps, NMT Thread category |
+| **Metaspace** | Class/interface metadata and class loader structures in HotSpot | JVM class loading/unloading, native allocation | `-XX:MaxMetaspaceSize`, `jcmd VM.metaspace`, NMT |
+| **Code cache** | JIT-compiled machine code and some JVM stubs | JVM/JIT | JFR, MemoryPoolMXBean, VM code commands |
+| **Direct buffers** | I/O data outside the Java heap, with heap wrapper objects | JVM/JDK manages buffers and native memory; reclamation timing depends on mechanism | `BufferPoolMXBean`, `-XX:MaxDirectMemorySize` (HotSpot) |
+| **Foreign memory** | Native `MemorySegment` and regions allocated via `Arena` | Chosen scope/arena; can be explicitly closed | `java.lang.foreign` API, native tools |
+| **JNI/native libraries** | Native `malloc`/`mmap` from native code and system libraries | The library itself and the OS | Native profilers, OS metrics; not fully visible in NMT by default |
+| **GC/runtime internals** | GC metadata, remembered sets, compiler, runtime bookkeeping | HotSpot | NMT, GC/JFR diagnostics |
 
-**Cần phân biệt:** “non-heap” trong `MemoryMXBean.getNonHeapMemoryUsage()` là khái niệm theo các **memory pool được JVM công bố**, **không có nghĩa mọi bộ nhớ ngoài heap hoặc toàn bộ RSS**. Direct buffer, thread stack, native library và memory-mapped pages không mặc nhiên nằm trong con số non-heap MXBean ấy.
+**Important distinction:** "non-heap" in `MemoryMXBean.getNonHeapMemoryUsage()` refers to the **memory pools exposed by the JVM**; it **does not mean all off-heap memory or total RSS**. Direct buffers, thread stacks, native libraries, and memory-mapped pages are not automatically included in that MXBean's non-heap figure.
 
-## 2. Java heap: nơi dữ liệu đối tượng tồn tại
+## 2. Java heap: where object data lives
 
-### 2.1. Đối tượng và mảng Java
+### 2.1. Objects and Java arrays
 
-Với chương trình:
+Given the code:
 
 ~~~~java
 import java.util.ArrayList;
@@ -69,29 +69,29 @@ List<Customer> customers = new ArrayList<>();
 customers.add(customer);
 ~~~~
 
-Mô hình tư duy thông thường:
+Standard mental model:
 
-- Instance `Customer`, `ArrayList`, cấu trúc mảng backing của list và `String` là **đối tượng Java**, thường được cấp phát trên heap.
-- Biến `customer` và `customers` là **các tham chiếu** đến object; bản thân biến nằm ở đâu tùy bối cảnh (local frame, field hoặc một cấu trúc khác).
-- Một biến local mang tham chiếu không có nghĩa **toàn bộ object** được chứa trong call stack.
-- Hai biến có thể cùng tham chiếu một object; đặt một biến bằng `null` không nhất thiết làm object không còn reachable nếu còn tham chiếu khác.
+- The `Customer` instance, `ArrayList`, the list's backing array, and `String` are **Java objects**, normally allocated on the heap.
+- Variables `customer` and `customers` are **references** to objects; where a variable itself resides depends on context (local frame, field, or another structure).
+- A local variable holding a reference does not mean **the entire object** is stored on the call stack.
+- Two variables can reference the same object; setting one variable to `null` does not necessarily make the object unreachable if another reference remains.
 
-Trong tối ưu hóa của HotSpot, compiler có thể **loại bỏ cấp phát (scalar replacement), inline hoặc tối ưu vòng đời object** khi chứng minh được điều đó không thay đổi hành vi quan sát được. Vì vậy, “mỗi câu `new` chắc chắn tạo một khối vật lý trên heap” chỉ là **mô hình sư phạm đơn giản**, không phải cam kết tối ưu hóa ở runtime.
+Under HotSpot optimizations, the compiler can **eliminate allocations (scalar replacement), inline, or optimize object lifetimes** when it proves observable behavior does not change. Thus, "every `new` statement definitely creates a physical block on the heap" is a **simplified pedagogical model**, not a runtime optimization guarantee.
 
-### 2.2. Mảng lớn và mảng đối tượng khác nhau
+### 2.2. Primitive arrays and object arrays differ
 
 ~~~~java
 int[] numbers = new int[1_000_000];
 String[] names = new String[1_000_000];
 ~~~~
 
-`numbers` biểu diễn một mảng các giá trị `int`, còn `names` biểu diễn một mảng **tham chiếu đến String**. Việc tạo mảng `names` chỉ tạo cấu trúc mảng, không tự tạo một triệu đối tượng String mới.
+`numbers` represents an array of `int` values, whereas `names` represents an array of **references to Strings**. Creating the `names` array allocates only the array structure; it does not automatically create one million new String objects.
 
-Object có thêm overhead như header, alignment và padding, thay đổi theo JVM, kiến trúc, cấu hình và các tối ưu hóa hiện hành. Không tính cứng “mỗi object luôn có 12 byte header” hoặc “mọi reference luôn 8 byte”. Java 27 có các tối ưu và tùy chọn HotSpot làm các giá trị này **không cố định cho mọi process**.
+Objects also carry overhead such as headers, alignment, and padding, which vary by JVM, architecture, configuration, and active optimizations. Do not hardcode rules like "every object always has a 12-byte header" or "every reference is always 8 bytes." Java 27 includes HotSpot optimizations and options that keep these sizes **non-fixed across processes**.
 
-### 2.3. GC quan tâm đến khả năng tới được đối tượng (*reachability*)
+### 2.3. GC cares about object *reachability*
 
-Ví dụ:
+Example:
 
 ~~~~java
 import java.util.ArrayList;
@@ -100,78 +100,78 @@ import java.util.List;
 List<byte[]> retained = new ArrayList<>();
 retained.add(new byte[1024 * 1024]);
 
-// Mảng còn reachable thông qua retained.
+// The array is still reachable through retained.
 retained.clear();
 
-// Nếu không còn tham chiếu khác, mảng có thể trở thành
-// đối tượng đủ điều kiện được GC thu hồi.
+// If no other reference remains, the array may become
+// eligible for GC reclamation.
 ~~~~
 
-**GC không bắt buộc thu hồi ngay** sau `clear()`, sau khi method return hay sau khi một biến được gán null. “Đủ điều kiện thu hồi” khác với “bộ nhớ đã giảm trên biểu đồ tại giây tiếp theo”. Ngoài ra, JVM có thể giữ các vùng heap đã commit để **tái sử dụng** thay vì trả ngay cho OS.
+**GC is not required to reclaim immediately** after `clear()`, after a method returns, or after a variable is assigned null. "Eligible for reclamation" differs from "memory dropped on the chart in the next second." Moreover, the JVM may keep committed heap regions to **reuse** rather than immediately returning them to the OS.
 
-Vì vậy:
+Therefore:
 
-- **Heap used** có thể giảm sau GC.
-- **Heap committed** có thể không giảm ngay.
-- **RSS của tiến trình** có thể duy trì cao dù nhiều object đã được thu hồi.
+- **Heap used** may drop after GC.
+- **Heap committed** may not drop right away.
+- **Process RSS** may stay high even after many objects are reclaimed.
 
-Không kết luận “memory leak” chỉ vì RSS không giảm sau một lần `System.gc()`.
+Do not conclude "memory leak" solely because RSS does not drop after a `System.gc()` call.
 
-### 2.4. Những gì giữ object sống lâu bất ngờ?
+### 2.4. What keeps objects alive unexpectedly?
 
-| Nguồn giữ reference | Ví dụ | Rủi ro |
+| Reference holder | Example | Risk |
 | --- | --- | --- |
-| Collection sống lâu | `static Map`, cache không giới hạn | Object tiếp tục reachable |
-| `ThreadLocal` | Cache lớn gắn với thread sống lâu | Dữ liệu không được giải phóng theo vòng đời request |
-| Listener/callback | Đã đăng ký nhưng không unregister | Đối tượng được giữ bởi publisher |
-| Queue | Message đến nhanh hơn tốc độ tiêu thụ | Payload tích lũy |
-| Future/task | Callback hoặc lambda capture dữ liệu lớn | Dữ liệu sống đến khi task/continuation không còn reachable |
-| Class loader | Class loader giữ class, resource hoặc object graph | Class metadata và object liên quan có thể tồn tại lâu |
-| Reference chain | Một object nhỏ tham chiếu object graph rất lớn | Retained size lớn hơn shallow size |
+| Long-lived collection | `static Map`, unbounded cache | Objects remain reachable |
+| `ThreadLocal` | Large cache bound to long-lived threads | Data not released with request lifecycle |
+| Listener/callback | Registered without unregistering | Object retained by publisher |
+| Queue | Messages arrive faster than consumed | Payloads accumulate |
+| Future/task | Callback or lambda capturing large data | Data lives until task/continuation is unreachable |
+| Class loader | Class loader retains classes, resources, or object graphs | Class metadata and related objects may persist |
+| Reference chain | Small object referencing a huge object graph | Retained size far larger than shallow size |
 
-Một **memory leak trong Java** thường không phải “địa chỉ bị mất và không giải phóng được” theo cách native, mà là **những object vẫn reachable dù không còn cần cho nghiệp vụ**.
+A **memory leak in Java** is usually not a "lost address that cannot be freed" as in native code, but **objects that remain reachable even though business logic no longer needs them**.
 
-## 3. Cách tổ chức heap và ranh giới của garbage collector
+## 3. Heap organization and garbage collector boundaries
 
-Heap là không gian object do JVM quản lý; chi tiết chia vùng phụ thuộc **garbage collector** và cấu hình. Không nên áp đặt sơ đồ **Young/Eden/Survivor/Old** cho mọi collector trong Java 27:
+The heap is JVM-managed object space; region layout details depend on the **garbage collector** and configuration. Do not force a **Young/Eden/Survivor/Old** diagram onto every collector in Java 27:
 
-- Một số collector có thiết kế **generational**, phân biệt object mới và object sống lâu, với các chính sách thu gom tương ứng.
-- Một số collector tổ chức heap theo **regions** hoặc những cấu trúc nội bộ khác; tên pool được JMX công bố có thể khác.
-- Một số collector tối ưu **độ trễ pause**, số khác ưu tiên **throughput**, footprint hoặc chi phí CPU.
+- Some collectors are **generational**, distinguishing newly allocated objects from long-lived objects with corresponding collection policies.
+- Some collectors organize the heap by **regions** or other internal structures; JMX-reported pool names may differ.
+- Some collectors optimize for **pause latency**, while others prioritize **throughput**, footprint, or CPU cost.
 
-Các loại GC như G1, ZGC, Parallel GC hoặc Shenandoah có chi tiết hoạt động và tùy chọn khác nhau. Bài học này tập trung **mô hình bộ nhớ**; việc chọn collector cần dựa trên bản JDK/HotSpot cụ thể, workload, pause SLO và đo đạc thực tế, không dựa vào một sơ đồ heap cố định.
+Collectors such as G1, ZGC, Parallel GC, and Shenandoah differ in operational details and options. This lesson focuses on the **memory model**; choosing a collector should be based on the specific JDK/HotSpot build, workload, pause SLO, and empirical measurement rather than a fixed heap diagram.
 
-### 3.1. `-Xms` và `-Xmx`
+### 3.1. `-Xms` and `-Xmx`
 
 ~~~~text
 java -Xms256m -Xmx1g -jar app.jar
 ~~~~
 
-- `-Xms` xác định **kích thước heap ban đầu** theo cấu hình HotSpot.
-- `-Xmx` đặt **giới hạn tối đa của Java heap**.
-- `-Xmx1g` **không** đặt giới hạn cho toàn bộ RAM tiến trình JVM.
-- Kích thước tối đa heap có thể còn bị ảnh hưởng bởi khả năng cấp phát thực tế của OS/container, kiến trúc và cấu hình khác.
+- `-Xms` sets the **initial heap size** per HotSpot configuration.
+- `-Xmx` sets the **maximum limit of the Java heap**.
+- `-Xmx1g` does **not** limit the total RAM of the JVM process.
+- Actual maximum heap size can also be affected by OS/container allocation limits, architecture, and other flags.
 
-Ví dụ `-Xmx1g` không có nghĩa tiến trình chỉ chiếm 1 GiB RAM. Ngoài heap còn stack, metaspace, code cache, buffer, native library, GC internals và những thành phần khác.
+For example, `-Xmx1g` does not mean the process will use at most 1 GiB of RAM. Beyond the heap, there are stacks, metaspace, code cache, buffers, native libraries, GC internals, and other components.
 
-### 3.2. Dòng đời object và tần suất GC
+### 3.2. Object lifetimes and GC frequency
 
-Một ứng dụng tạo nhiều object ngắn hạn có thể chạy tốt nếu GC thu hồi chúng hiệu quả. Ngược lại, một ứng dụng tạo ít object nhưng giữ lại một graph lớn trong cache có thể làm **live set** cao và khó thu hồi.
+An app creating many short-lived objects can run smoothly if GC reclaims them efficiently. Conversely, an app creating fewer objects while retaining a large graph in cache can keep the **live set** high and hard to reclaim.
 
-Khi phân tích:
+When analyzing:
 
-1. Kiểm tra **live data sau GC** chứ không chỉ đỉnh heap used trước GC.
-2. Xem tốc độ cấp phát (**allocation rate**) và đối tượng nào tạo nhiều rác.
-3. Xem tập object sống lâu và **retained references**.
-4. Đối chiếu tần suất/pause GC với thời gian phản hồi và CPU của ứng dụng.
+1. Check **post-GC live data**, not only peak heap used before GC.
+2. Check **allocation rate** and which objects produce the most garbage.
+3. Check long-lived object sets and **retained references**.
+4. Correlate GC frequency/pauses with application response times and CPU.
 
-Tăng `-Xmx` có thể giúp tạm thời nếu workload thật cần nhiều live data, nhưng **không sửa được một collection tăng không giới hạn**. Cũng không giải quyết một rò rỉ ở native memory.
+Increasing `-Xmx` can help temporarily if the real workload genuinely requires a larger live set, but it **will not fix an unbounded collection**. Nor will it fix a native memory leak.
 
-## 4. Stack và call frames: bộ nhớ cho lời gọi phương thức
+## 4. Stack and call frames: memory for method invocations
 
-### 4.1. Mỗi thread có ngữ cảnh thực thi riêng
+### 4.1. Each thread has its own execution context
 
-Một **stack frame** đại diện cho việc thực thi một lần gọi method; nó chứa các cấu trúc như local variables, operand stack và thông tin cần thiết để method thực thi theo mô hình JVM.
+A **stack frame** represents one method invocation's execution; it holds structures such as local variables, operand stack, and control information needed for execution per the JVM model.
 
 ~~~~java
 static int doubleValue(int value) {
@@ -185,13 +185,13 @@ static int calculate() {
 }
 ~~~~
 
-Khi `calculate()` gọi `doubleValue()`, có một chuỗi frame cho lời gọi. Khi method return, frame của nó kết thúc. **Bộ nhớ chứa frame** và cách tối ưu hóa frame thuộc implementation; JVM không bắt buộc mọi local variable phải được đặt vật lý vào một khối native stack theo đúng sơ đồ.
+When `calculate()` calls `doubleValue()`, there is a frame chain for the calls. When a method returns, its frame ends. **Where frames reside** and how frames are optimized are implementation details; the JVM is not required to place every local variable physically on a native stack block matching the diagram.
 
-Một local variable kiểu tham chiếu có thể giữ địa chỉ logic của object trên heap; nó **không chứa nguyên object** chỉ vì nằm trong frame.
+A reference-typed local variable can hold the logical address of a heap object; it **does not contain the whole object** simply because it sits in a frame.
 
 ### 4.2. Stack overflow
 
-Đệ quy không có điều kiện dừng có thể khiến stack không còn chỗ cho frame mới:
+Recursion without a termination condition can leave the stack with no room for a new frame:
 
 ~~~~java
 public class RecursionDemo {
@@ -200,31 +200,31 @@ public class RecursionDemo {
     }
 
     public static void main(String[] args) {
-        // Chỉ minh họa; không gọi trong ứng dụng thật.
-        // recurse(); // Có thể ném StackOverflowError.
+        // Illustrative only; do not invoke in a real application.
+        // recurse(); // May throw StackOverflowError.
     }
 }
 ~~~~
 
-`StackOverflowError` thường gắn với độ sâu stack vượt khả năng dành cho thread. Không nhất thiết là Java heap đã hết. Nguyên nhân thường là đệ quy vô hạn, đệ quy quá sâu hoặc call chain bất thường.
+`StackOverflowError` typically reflects call depth exceeding the space available to the thread. It does not mean the Java heap is full. Common causes are infinite recursion, overly deep recursion, or abnormal call chains.
 
-Phương án xử lý ưu tiên **sửa thuật toán**, đặt điều kiện dừng hoặc chuyển sang duyệt bằng cấu trúc lặp thích hợp. Tăng stack size có thể thay đổi ngưỡng thất bại nhưng không chữa một vòng đệ quy vô hạn.
+Prefer **fixing the algorithm**, adding base cases, or converting to an iterative traversal. Increasing stack size shifts the failure threshold without curing infinite recursion.
 
-### 4.3. `-Xss` và giới hạn platform thread
+### 4.3. `-Xss` and platform thread limits
 
 ~~~~text
 java -Xss1m -jar app.jar
 ~~~~
 
-Trên HotSpot, `-Xss` đặt **kích thước stack của thread Java theo cấu hình**; tác động cụ thể phụ thuộc OS/kiến trúc và cách JVM triển khai thread. Không hiểu nó là tổng bộ nhớ cấp cho một thread. Thread còn có cấu trúc JVM/OS, TLS, native library state và tài nguyên khác.
+On HotSpot, `-Xss` configures the **Java thread stack size**; exact effect depends on OS/architecture and how the JVM implements threads. Do not treat it as the total memory allocated per thread. A thread also has JVM/OS structures, TLS, native library state, and other resources.
 
-Với nhiều **platform threads**, chi phí stack và tài nguyên OS có thể trở thành đáng kể. Nếu quá nhiều thread được tạo hoặc OS từ chối cấp phát stack/thread, JVM có thể gặp `OutOfMemoryError: unable to create native thread` (thông điệp cụ thể có thể khác).
+With many **platform threads**, stack costs and OS resources can become significant. If too many threads are created or the OS refuses stack/thread allocation, the JVM may encounter `OutOfMemoryError: unable to create native thread` (exact message may vary).
 
-**Đừng nhân máy móc** số thread với `-Xss` rồi coi là RSS chính xác. Một thread stack có thể reserve không gian địa chỉ lớn nhưng chỉ commit một phần; OS có guard pages, chính sách overcommit và những phần memory khác.
+**Do not mechanically multiply** thread count by `-Xss` and call it exact RSS. A thread stack may reserve a large address range while committing only part of it; the OS also has guard pages, overcommit policies, and other memory areas.
 
-### 4.4. Virtual threads trong Java 27
+### 4.4. Virtual threads in Java 27
 
-Virtual threads là tính năng **ổn định từ Java 21**, có trong Java 27. Chúng không có một **OS thread native riêng được giữ suốt vòng đời** như platform threads. Stack của virtual thread có thể được JVM biểu diễn bằng **stack chunks được quản lý trong Java heap**, đặc biệt khi virtual thread bị tạm dừng; khi chạy, nó được gắn với carrier platform thread.
+Virtual threads became a **permanent feature in Java 21** and are present in Java 27. They do not hold a dedicated **native OS thread for their entire lifetime** like platform threads do. A virtual thread's stack can be represented by the JVM as **stack chunks managed on the Java heap**, especially when parked; while running, it mounts onto a carrier platform thread.
 
 ~~~~java
 public class VirtualThreadExample {
@@ -232,75 +232,75 @@ public class VirtualThreadExample {
         Thread task = Thread.ofVirtual().start(() ->
                 System.out.println(Thread.currentThread().isVirtual()));
 
-        task.join(); // true đã được in trước khi main kết thúc.
+        task.join(); // true is printed before main finishes.
     }
 }
 ~~~~
 
-Điểm quan trọng:
+Key points:
 
-- Không dành một **native OS stack độc lập cố định** cho mỗi virtual thread như một platform thread.
-- Stack chunks của virtual thread vẫn **tiêu thụ bộ nhớ**, thường trên heap, và vẫn có giới hạn.
-- Tạo hàng triệu virtual threads cùng giữ object graph lớn hoặc `ThreadLocal` lớn vẫn có thể cạn tài nguyên.
-- Virtual threads giúp tăng khả năng xử lý nhiều tác vụ **chờ I/O**, không làm phép tính CPU nặng chạy nhanh hơn.
+- A dedicated **fixed native OS stack** is not reserved per virtual thread as it is for a platform thread.
+- Virtual thread stack chunks still **consume memory**, typically on the heap, and are still finite.
+- Creating millions of virtual threads that each retain large object graphs or large `ThreadLocal`s can still exhaust resources.
+- Virtual threads improve scalability for **I/O-bound waiting tasks**; they do not make CPU-heavy calculations run faster.
 
-Đừng dùng `-Xss` như công cụ trực tiếp để ước lượng “mỗi virtual thread mất 1 MiB native stack”; mô hình stack của virtual threads khác platform threads. Cần quan sát workload và JVM thực tế.
+Do not use `-Xss` to estimate "each virtual thread takes 1 MiB of native stack"; virtual thread stacks differ fundamentally from platform thread stacks. Observe your actual workload and JVM.
 
-## 5. Metaspace: metadata của class trong HotSpot
+## 5. Metaspace: class metadata in HotSpot
 
-Khi JVM nạp và liên kết class, nó cần lưu những cấu trúc để biểu diễn **kiểu dữ liệu và thông tin runtime của class**: mô tả method, field, constant pool đã được xử lý và những metadata VM liên quan. Trong HotSpot hiện đại, phần lớn metadata class này được quản lý trong **metaspace**, dùng bộ nhớ native, **không phải Java heap**.
+When the JVM loads and links classes, it stores structures representing **type definitions and class runtime metadata**: method and field descriptors, processed constant pools, and related VM metadata. In modern HotSpot, most of this class metadata is managed in **metaspace**, using native memory **rather than the Java heap**.
 
-### 5.1. Metaspace khác với object `Class<?>`
+### 5.1. Metaspace differs from `Class<?>` objects
 
 ~~~~java
 Class<?> type = String.class;
 System.out.println(type.getName()); // java.lang.String
 ~~~~
 
-`String.class` là một đối tượng `java.lang.Class` nhìn thấy được từ Java, và **đối tượng Java** này có mô hình quản lý object tương ứng. Nhưng **metadata nội bộ của class** mà HotSpot cần để thực thi lại là chuyện khác, được lưu trong những vùng bộ nhớ VM như metaspace.
+`String.class` is a `java.lang.Class` object visible from Java, and this **Java object** follows corresponding object management rules. However, the **internal class metadata** HotSpot needs for execution is separate and resides in VM memory areas such as metaspace.
 
-Không đồng nhất:
+Do not equate these statements:
 
-- “Mỗi `Class<?>` object trên heap chính là toàn bộ class metadata.”
-- “Tất cả thông tin liên quan class đều nằm ngoài heap.”
-- “Metaspace là nơi mọi object của một class được tạo ra.”
+- "Every `Class<?>` object on the heap is the entirety of class metadata."
+- "All class-related information lives off-heap."
+- "Metaspace is where every instance of a class is created."
 
-Những câu này đều sai hoặc gây hiểu nhầm. **Object instance** thông thường thuộc heap; **class metadata HotSpot** thuộc metaspace; nhiều cấu trúc khác của JVM có vị trí và vòng đời riêng.
+All three are wrong or misleading. Ordinary **object instances** belong to the heap; **HotSpot class metadata** belongs to metaspace; various other JVM structures have their own locations and lifecycles.
 
-### 5.2. Metaspace có giới hạn không?
+### 5.2. Is metaspace bounded?
 
-HotSpot sử dụng native memory để quản lý metaspace. Không có nghĩa “metaspace lớn vô hạn”: nó vẫn chịu giới hạn địa chỉ ảo, RAM, container, OS và có thể đặt trần rõ ràng:
+HotSpot uses native memory to manage metaspace. That does not mean "infinite metaspace": it remains constrained by virtual address space, RAM, container, OS, and can be explicitly capped:
 
 ~~~~text
 java -XX:MaxMetaspaceSize=256m -jar app.jar
 ~~~~
 
-`-XX:MaxMetaspaceSize` đặt mức tối đa metaspace theo HotSpot. Giá trị **256 MiB chỉ là ví dụ**, không phải khuyến nghị mặc định cho mọi ứng dụng. Nếu trần quá nhỏ cho framework có nhiều class, ứng dụng có thể gặp `OutOfMemoryError: Metaspace`.
+`-XX:MaxMetaspaceSize` sets HotSpot's maximum metaspace cap. **256 MiB is only an example**, not a universal default recommendation. If capped too low for class-heavy frameworks, the application may throw `OutOfMemoryError: Metaspace`.
 
-Một số cấu hình HotSpot còn có vùng **Compressed Class Space** dùng cho metadata liên quan compressed class pointers khi chế độ đó được bật. Vùng này có flag tương ứng như `-XX:CompressedClassSpaceSize`. **Không cộng nhầm không gian địa chỉ đã reserve của Compressed Class Space thành lượng RAM đã dùng thực tế.**
+Some HotSpot configurations also use **Compressed Class Space** for metadata associated with compressed class pointers when enabled, controlled by flags such as `-XX:CompressedClassSpaceSize`. **Do not mistake the reserved virtual address space of Compressed Class Space for actual RAM consumed.**
 
-### 5.3. Class loading và unloading
+### 5.3. Class loading and unloading
 
-Một class có thể được nạp qua một `ClassLoader` và các class loader khác nhau có thể tạo ra những lớp phân biệt dù cùng tên nhị phân. JVM có thể **unload class** khi các điều kiện về reachability và hành vi runtime được thỏa mãn; trong nhiều trường hợp cần class loader và class graph tương ứng không còn được giữ sống.
+A class can be loaded via a `ClassLoader`, and different class loaders can create distinct classes with the same binary name. The JVM can **unload classes** when reachability conditions and runtime rules are met; in many cases, the class loader and corresponding class graph must no longer be kept alive.
 
-Điều này không diễn ra ngay khi một object instance cuối cùng của class biến mất. Nếu application còn giữ tham chiếu đến `ClassLoader`, `Class<?>`, các instance, thread/callback hoặc những cấu trúc khác, class metadata có thể vẫn phải được giữ.
+This does not happen the instant the last instance of a class disappears. If the application retains references to the `ClassLoader`, `Class<?>`, instances, threads/callbacks, or other structures, the class metadata must remain retained.
 
-**Các nguồn tăng metaspace thường gặp:**
+**Common sources of metaspace growth:**
 
-- Framework sinh class động, bytecode instrumentation hoặc proxy generation.
-- Tạo **ClassLoader mới** liên tục theo request/tenant/task và không giải phóng.
-- Redeploy plugin/module nhưng class loader cũ bị giữ bởi cache, thread, listener hoặc tài nguyên native.
-- Classpath/module lớn và số lượng class thực sự tăng theo chức năng.
+- Frameworks generating dynamic classes, bytecode instrumentation, or proxies.
+- Repeatedly creating new **ClassLoaders** per request/tenant/task without releasing them.
+- Plugin/module redeploys where the old class loader is retained by caches, threads, listeners, or native resources.
+- Large classpaths/modules where total loaded classes grow with functionality.
 
-### 5.4. Ví dụ class loader được giữ ngoài ý muốn
+### 5.4. Example of an unintentionally retained class loader
 
 ~~~~java
 import java.util.ArrayList;
 import java.util.List;
 
 final class LoaderRegistry {
-    // Nếu không có chính sách loại bỏ, mọi loader được thêm
-    // sẽ tiếp tục reachable qua collection tĩnh này.
+    // Without an eviction policy, every added loader
+    // remains reachable via this static collection.
     private static final List<ClassLoader> LOADERS = new ArrayList<>();
 
     static void register(ClassLoader loader) {
@@ -309,33 +309,33 @@ final class LoaderRegistry {
 }
 ~~~~
 
-Đây chỉ là ví dụ **mô hình giữ tham chiếu**; không tạo class loader thực hay tải class trong bài học. Nếu registry không xóa loader cũ, JVM không thể coi class loader ấy là unreachable. Nhưng một loader còn sống **chưa chắc đã chứng minh metaspace đang leak**: cần kiểm tra số class được nạp, class loader, footprint và trạng thái sử dụng qua thời gian.
+This illustrates only the **reference retention pattern**; it does not create real class loaders or load classes. If the registry never removes old loaders, the JVM cannot treat those class loaders as unreachable. Yet a live loader **does not by itself prove a metaspace leak**: check loaded class counts, loader counts, footprint, and usage trends over time.
 
-### 5.5. `PermGen` là kiến thức lịch sử, không phải cấu hình hiện hành
+### 5.5. `PermGen` is historical knowledge, not current configuration
 
-Các tài liệu Java rất cũ có thể nói về `PermGen` hoặc `-XX:MaxPermSize`. Trong **HotSpot Java 27**, những hướng dẫn đó **không phải cách quản lý class metadata hiện đại**. Dùng metaspace, các công cụ chẩn đoán class loading và flag phù hợp thay vì cố “tăng PermGen”.
+Very old Java documentation mentions `PermGen` or `-XX:MaxPermSize`. In **HotSpot Java 27**, those instructions are **not the modern way class metadata is managed**. Use metaspace, class-loading diagnostic tools, and current flags instead of trying to "increase PermGen."
 
-## 6. Native memory: phần ngoài Java heap
+## 6. Native memory: memory outside the Java heap
 
-**Native memory** là một tên gọi rộng. Nó gồm nhiều vùng bộ nhớ được OS/HotSpot/thư viện cấp phát ở ngoài Java heap, nhưng **không phải mọi vùng đều có cùng API quản lý hoặc cùng thời điểm giải phóng**.
+**Native memory** is a broad term covering memory regions allocated by the OS/HotSpot/libraries outside the Java heap, yet **not every region shares the same management API or release timing**.
 
-### 6.1. Các nhóm native thường gặp
+### 6.1. Common native memory categories
 
-| Nhóm | Ví dụ | Điều cần quan sát |
+| Category | Examples | What to observe |
 | --- | --- | --- |
-| JVM runtime | GC bookkeeping, compiler data, symbols, module structures | NMT / JFR / công cụ JVM |
-| Class metadata | Metaspace và phần class space | Class loaders, VM.metaspace, NMT |
-| Thread-related | Native stacks và cấu trúc OS threads | Số platform threads, NMT Thread, OS |
-| Code cache | Machine code do JIT tạo | Code cache pools, JIT diagnostics |
-| NIO buffers | `ByteBuffer.allocateDirect` | `BufferPoolMXBean`, giới hạn direct memory |
-| Memory mapped files | `FileChannel.map` / file mapping | OS mappings, BufferPoolMXBean nếu phù hợp |
-| Foreign memory | `Arena.allocate` | Scope/arena lifecycle và kích thước |
-| JNI/thư viện native | `malloc`, cấu trúc của C/C++ library | Native allocation profiler / OS |
-| Shared libraries/mappings | Loaded library code và mapped pages | OS memory maps / RSS/PSS |
+| JVM runtime | GC bookkeeping, compiler data, symbols, module structures | NMT / JFR / JVM tools |
+| Class metadata | Metaspace and class space | Class loaders, VM.metaspace, NMT |
+| Thread-related | Native stacks and OS thread structures | Platform thread count, NMT Thread, OS |
+| Code cache | JIT-generated machine code | Code cache pools, JIT diagnostics |
+| NIO buffers | `ByteBuffer.allocateDirect` | `BufferPoolMXBean`, direct memory limits |
+| Memory-mapped files | `FileChannel.map` / file mappings | OS mappings, BufferPoolMXBean where applicable |
+| Foreign memory | `Arena.allocate` | Scope/arena lifecycle and sizes |
+| JNI/native libraries | `malloc`, C/C++ library structures | Native allocation profilers / OS |
+| Shared libraries/mappings | Loaded library code and mapped pages | OS memory maps / RSS/PSS |
 
-Không có một metric JDK duy nhất luôn cộng **đúng tất cả** những nhóm này. Một vùng có thể được tính trong nhiều cách báo cáo, hoặc không được NMT theo dõi nếu nó nằm ngoài cấp phát nội bộ HotSpot.
+No single JDK metric automatically sums **every one** of these groups cleanly. A region may be counted differently across reporters or omitted by NMT if allocated outside HotSpot's internal tracking.
 
-### 6.2. On-heap `ByteBuffer` và direct `ByteBuffer`
+### 6.2. On-heap `ByteBuffer` vs. direct `ByteBuffer`
 
 ~~~~java
 import java.nio.ByteBuffer;
@@ -350,41 +350,41 @@ direct.putInt(0, 2026);
 System.out.println(direct.getInt(0));  // 2026
 ~~~~
 
-`ByteBuffer.allocate` dùng một vùng dữ liệu **trên Java heap**, còn `allocateDirect` tạo một direct buffer mà backing storage thường nằm trong **native memory** ngoài heap. Object wrapper `ByteBuffer` vẫn là object Java, được GC quản lý về reachability.
+`ByteBuffer.allocate` uses a backing array **on the Java heap**, while `allocateDirect` creates a direct buffer whose backing storage usually resides in **native memory** off-heap. The `ByteBuffer` wrapper object itself remains a Java object whose reachability is managed by GC.
 
-Một direct buffer có thể thuận lợi cho I/O native hoặc giảm một số thao tác copy tùy driver, channel và workload, nhưng **không mặc định nhanh hơn** trong mọi phép xử lý. Cấp phát direct buffer có thể tốn chi phí hơn, và việc thu hồi vùng backing memory có cơ chế/vòng đời riêng.
+A direct buffer can benefit native I/O or avoid extra copies depending on driver, channel, and workload, yet it is **not automatically faster** for every operation. Allocating direct buffers can be more expensive, and reclaiming the backing memory follows its own mechanism/lifecycle.
 
-### 6.3. `-XX:MaxDirectMemorySize` không phải trần mọi native allocation
+### 6.3. `-XX:MaxDirectMemorySize` does not cap all native allocations
 
 ~~~~text
 java -XX:MaxDirectMemorySize=256m -jar app.jar
 ~~~~
 
-Đây là flag HotSpot dùng để **giới hạn trực tiếp một nhóm cấp phát direct buffer memory** của JDK. Không dùng nó như cơ chế giới hạn tổng bộ nhớ native của:
+This HotSpot flag **caps a specific group of JDK direct-buffer memory allocations**. Do not rely on it as a total native memory limit for:
 
 - Metaspace.
 - Native thread stacks.
-- Code cache hoặc bộ nhớ nội bộ GC.
-- Mọi thư viện JNI/C/C++.
-- Mọi vùng Foreign Memory API hoặc mapped memory theo mọi đường cấp phát.
+- Code cache or GC internal memory.
+- Arbitrary JNI/C/C++ libraries.
+- Foreign Memory API segments or mapped memory across all allocation paths.
 
-Khi một ứng dụng báo lỗi về direct buffer memory, hãy kiểm tra **vòng đời buffer, số lượng buffer sống đồng thời, kích thước buffer, cache hoặc pooling**. Tăng trần mà không hiểu pattern giữ reference có thể chỉ trì hoãn sự cố.
+When an app errors on direct buffer memory, inspect **buffer lifecycles, concurrent live buffer counts, buffer sizes, caches, or pooling**. Raising the limit without understanding retention patterns may only delay the crash.
 
-### 6.4. Memory-mapped file
+### 6.4. Memory-mapped files
 
-Các API mapping tệp đưa một vùng nội dung file vào **không gian địa chỉ của tiến trình**. Điều này không có nghĩa toàn bộ file đã được nạp thường trú trong RAM ngay lập tức; OS có thể xử lý trang theo nhu cầu.
+File-mapping APIs map file contents into the **process's address space**. This does not mean the entire file is immediately resident in RAM; the OS faults pages in on demand.
 
-`FileChannel.map` và các API mapping hiện hành có ngữ nghĩa riêng về lifecycle, thay đổi file, quyền truy cập, sync/flush và giới hạn OS. Không cộng toàn bộ kích thước file mapped vào “heap used”, cũng không giả định nó bằng RSS tại mọi thời điểm.
+`FileChannel.map` and current mapping APIs have specific semantics for lifecycle, file modifications, access permissions, sync/flush, and OS limits. Do not add mapped file sizes into "heap used," and do not assume mapped size equals RSS at all times.
 
-Khi chẩn đoán một process có **nhiều mappings**, cần kết hợp metric Java với sơ đồ vùng nhớ của OS.
+When diagnosing a process with **many mappings**, combine Java metrics with OS memory maps.
 
-## 7. Foreign Function & Memory API: cấp phát native có vòng đời rõ ràng
+## 7. Foreign Function & Memory API: native allocation with explicit lifecycles
 
-Java 27 có **Foreign Function & Memory API (FFM)** chính thức trong package `java.lang.foreign`. API này được hoàn thiện từ JDK 22 và cho phép biểu diễn vùng nhớ bằng `MemorySegment`, cấp phát/quản lý vòng đời bằng `Arena`. Ví dụ dưới đây chỉ dùng **memory access**, không gọi hàm native từ thư viện bên ngoài.
+Java 27 includes the standard **Foreign Function & Memory API (FFM)** in package `java.lang.foreign`. Finalized in JDK 22, it models memory regions with `MemorySegment` and manages allocation/lifecycles via `Arena`. The example below covers **memory access** only, without calling functions from external native libraries.
 
-### 7.1. Một `Arena` có thể đóng
+### 7.1. A closeable `Arena`
 
-Chương trình tự chứa, lưu dưới tên `ForeignMemoryDemo.java`:
+Self-contained program, saved as `ForeignMemoryDemo.java`:
 
 ~~~~java
 import java.lang.foreign.Arena;
@@ -402,30 +402,30 @@ public class ForeignMemoryDemo {
             System.out.println(value); // 2026
             System.out.println(data.byteSize()); // 8
         }
-        // Các vùng native được arena quản lý được giải phóng khi
-        // arena.ofConfined đóng thành công.
+        // Native regions managed by the arena are freed when
+        // arena.ofConfined closes successfully.
     }
 }
 ~~~~
 
-**Lợi ích:** vùng native có vòng đời **gắn với scope/arena**, không chỉ phụ thuộc việc một object wrapper nào đó được GC thu hồi vào thời điểm không xác định. Trong `try-with-resources`, `Arena.close()` được gọi khi ra khỏi khối.
+**Benefit:** native regions have lifecycles **tied to a scope/arena**, rather than waiting for a wrapper object to be reclaimed by GC at an unspecified time. Inside `try-with-resources`, `Arena.close()` runs upon exiting the block.
 
-Các truy cập sau khi scope của segment bị đóng sẽ không hợp lệ (thường nhận `IllegalStateException` theo hợp đồng API). `MemorySegment` còn có kiểm tra giới hạn vùng nhớ và điều kiện truy cập giúp giảm nhiều lỗi native memory thường gặp.
+Accessing a segment after its scope closes is invalid (typically throwing `IllegalStateException` per API contract). `MemorySegment` also performs bounds checks and access checks, eliminating many common native memory errors.
 
-### 7.2. Bốn kiểu arena thường dùng
+### 7.2. Four common arena types
 
-| Arena | Vòng đời | Đóng thủ công? | Truy cập qua nhiều thread? |
+| Arena | Lifecycle | Manual close? | Multi-thread access? |
 | --- | --- | --- | --- |
-| `Arena.ofConfined()` | Đến khi đóng; gắn với thread sở hữu | Có | Không, chỉ thread sở hữu được truy cập |
-| `Arena.ofShared()` | Đến khi đóng | Có | Có, theo hợp đồng shared scope |
-| `Arena.ofAuto()` | Thu hồi tự động sau khi unreachable, thời điểm không cố định | Không | Có |
-| `Arena.global()` | Không giới hạn; không được đóng thủ công | Không | Có |
+| `Arena.ofConfined()` | Until closed; bound to owning thread | Yes | No, only the owning thread may access |
+| `Arena.ofShared()` | Until closed | Yes | Yes, per shared scope contract |
+| `Arena.ofAuto()` | Automatically reclaimed after unreachable, unspecified timing | No | Yes |
+| `Arena.global()` | Unbounded; cannot be manually closed | No | Yes |
 
-Không dùng `Arena.global()` cho mỗi request lớn rồi kỳ vọng native region được thu hồi khi request kết thúc: theo tài liệu API, vùng cấp phát bằng global arena **không được giải phóng qua vòng đời ứng dụng**. Với vùng dữ liệu cần xử lý trong một phạm vi rõ, ưu tiên một arena closeable như confined hoặc shared tùy quyền truy cập.
+Do not use `Arena.global()` per large request expecting native regions to be reclaimed when the request completes: per API docs, memory allocated from the global arena **is never freed during the application's lifetime**. For data scoped to a defined task, prefer a closeable arena such as confined or shared depending on thread access.
 
-### 7.3. `MemorySegment` không đồng nghĩa với native
+### 7.3. `MemorySegment` does not automatically mean native
 
-`MemorySegment` có thể biểu diễn **heap segment** dựa trên mảng Java, hoặc **native segment** cấp phát qua arena. Ví dụ:
+A `MemorySegment` can represent a **heap segment** backed by a Java array, or a **native segment** allocated via an arena. Example:
 
 ~~~~java
 import java.lang.foreign.MemorySegment;
@@ -436,60 +436,60 @@ MemorySegment heapSegment = MemorySegment.ofArray(values);
 System.out.println(heapSegment.byteSize()); // 12
 ~~~~
 
-`MemorySegment.ofArray(int[])` là **heap-backed**: không tự chuyển mảng `int[]` sang native memory. Để biết vùng dữ liệu ở đâu, xem nguồn tạo segment và những thuộc tính/vòng đời của nó, không chỉ kiểm tra class name.
+`MemorySegment.ofArray(int[])` is **heap-backed**: it does not move the `int[]` array into native memory. To know where data resides, inspect how the segment was created and its properties/lifecycle, not just its class name.
 
-### 7.4. Native allocation vẫn cần giới hạn
+### 7.4. Native allocations still need bounds
 
-FFM cung cấp quyền kiểm soát vòng đời và bounds checks; nó **không biến native RAM thành vô hạn** và không tự giải quyết tải do ứng dụng cấp phát quá nhiều vùng cùng lúc. Hãy:
+FFM provides lifecycle control and bounds checks; it **does not make native RAM infinite** or prevent exhaustion if an application allocates too many concurrent regions. Always:
 
-- Hạn chế số byte được cấp phát từ input không tin cậy.
-- Gắn closeable arena vào vòng đời request/task đúng cách.
-- Không chia sẻ confined arena sang thread khác.
-- Với shared arena, đồng bộ việc đọc/ghi dữ liệu chung nếu có mutation.
-- Kiểm soát các segment còn reachable và số vùng native còn mở.
-- Khi cần gọi native function, đánh giá riêng quyền truy cập, ABI và vòng đời thư viện.
+- Bound byte counts allocated from untrusted input.
+- Tie closeable arenas cleanly to request/task lifecycles.
+- Never share a confined arena across threads.
+- With shared arenas, synchronize concurrent reads/writes if mutating shared data.
+- Track reachable segments and open native regions.
+- When calling native functions, evaluate access permissions, ABI, and library lifecycles separately.
 
-## 8. Code cache, class space và các cấu trúc JVM khác
+## 8. Code cache, class space, and other JVM structures
 
-Ngoài heap/stack/metaspace/direct memory, HotSpot cần các vùng phục vụ compiler, GC và runtime.
+Beyond heap/stack/metaspace/direct memory, HotSpot requires regions for the compiler, GC, and runtime.
 
 ### 8.1. Code cache
 
-HotSpot JIT có thể biên dịch các phương thức được sử dụng nhiều thành **machine code**. Machine code ấy và các cấu trúc thực thi liên quan được giữ trong **code cache**, không phải Java heap thông thường.
+HotSpot's JIT compiles hot methods into **machine code**. That machine code and associated execution structures reside in the **code cache**, not the ordinary Java heap.
 
-Một process có `heap used` ổn định nhưng code cache tăng khi ứng dụng warm up là hiện tượng có thể bình thường. Nếu code cache gặp giới hạn, hiệu năng biên dịch/tối ưu có thể bị ảnh hưởng; cần quan sát JIT và code cache thay vì tự quy nó là lỗi heap.
+A process with stable `heap used` whose code cache grows during warm-up is normal. If the code cache hits its limit, compilation/optimization performance can suffer; inspect JIT and code cache metrics rather than blaming the heap.
 
-Một số tùy chọn HotSpot có thể kiểm soát code cache, nhưng việc đặt trần mặc định không nên dựa trên một con số chung cho mọi workload. JVM có chính sách ergonomics theo JDK/architecture và cấu hình; hãy đo trên môi trường thật.
+HotSpot flags can adjust code cache limits, but default caps should not be copied blindly across workloads. The JVM applies ergonomics per JDK/architecture and configuration; measure in your real environment.
 
-### 8.2. Bộ nhớ phục vụ GC và compiler
+### 8.2. Memory for GC and compiler
 
-Garbage collector cần những cấu trúc để quản lý heap, ví dụ card tables, remembered sets và metadata phục vụ tracing; JIT/compiler cũng cần bộ nhớ làm việc. Những vùng này thường góp vào **native memory footprint của JVM** nhưng không phải tất cả đều hiển thị thành “non-heap used” của JMX.
+Garbage collectors need internal structures to manage the heap, such as card tables, remembered sets, and tracing metadata; the JIT compiler also needs working memory. These regions contribute to the **JVM's native memory footprint**, yet not all of them appear under JMX "non-heap used."
 
-Khi tổng RSS vượt xa heap committed, cần xem **cả GC internals, compiler, thread stacks và các thư viện native**, không chỉ tăng/giảm `-Xmx`.
+When total RSS far exceeds committed heap, inspect **GC internals, compiler, thread stacks, and native libraries**, rather than only raising/lowering `-Xmx`.
 
-### 8.3. JNI và thư viện ngoài
+### 8.3. JNI and external libraries
 
-Thư viện native có thể gọi `malloc`, ánh xạ tệp, tạo thread hoặc quản lý cache C/C++. Một phần cấp phát ấy nằm **ngoài phạm vi theo dõi của HotSpot Native Memory Tracking**. Vì vậy, một bản NMT “ổn định” không chứng minh rằng không có native memory leak nếu ứng dụng dùng JNI, FFM hoặc thư viện native khác.
+Native libraries can call `malloc`, map files, spawn threads, or maintain C/C++ caches. Much of this allocation sits **outside HotSpot Native Memory Tracking**. Thus, a "flat" NMT report does not prove there is no native memory leak if the app uses JNI, FFM, or other native libraries.
 
-Trong trường hợp đó cần xem thêm **OS memory metrics**, memory maps và native profiler thích hợp. Không thay thế phân tích native bằng một heap dump Java nếu triệu chứng rõ ràng nằm ngoài heap.
+In such cases, inspect **OS memory metrics**, memory maps, and appropriate native profilers. Do not substitute a Java heap dump when symptoms clearly lie off-heap.
 
-## 9. Used, committed, reserved, max và RSS: năm con số khác nhau
+## 9. Used, committed, reserved, max, and RSS: five distinct numbers
 
-Đọc sai các con số này là nguồn gốc của nhiều kết luận nhầm lẫn trong vận hành JVM.
+Misreading these five numbers causes many false diagnoses in JVM operations.
 
-| Thuật ngữ | Ý nghĩa gần đúng | Điều **không** nên suy ra |
+| Term | Approximate meaning | What **not** to infer |
 | --- | --- | --- |
-| **Used** | Lượng bộ nhớ đang được đối tượng/cấu trúc sử dụng theo phép đo cụ thể | Không phải mọi byte đều là dữ liệu sống cần giữ |
-| **Committed** | Dung lượng JVM/OS đã cam kết để sử dụng theo cơ chế của vùng nhớ | Không đồng nghĩa toàn bộ đã được đưa vào RAM vật lý |
-| **Reserved** | Không gian địa chỉ ảo đã được giữ để có thể dùng sau | Không đồng nghĩa lượng RSS hoặc memory quota đã tiêu thụ |
-| **Max** | Giới hạn tối đa theo một vùng/cấu hình, có thể không được xác định | Không phải trần toàn bộ process |
-| **RSS** | *Resident Set Size*: trang của process đang cư trú trong RAM, theo OS | Không bằng heap used, cũng không nhất thiết bằng tổng NMT committed |
+| **Used** | Memory currently occupied by objects/structures under a given metric | Not every byte is business-required live data |
+| **Committed** | Capacity the JVM/OS has committed for use by that region | Does not mean all pages are resident in physical RAM |
+| **Reserved** | Virtual address space set aside for potential future use | Does not mean RSS or memory quota has been consumed |
+| **Max** | Configured/ergonomic ceiling for a region; may be undefined | Not a cap for the entire process |
+| **RSS** | *Resident Set Size*: process pages resident in RAM according to the OS | Neither equal to heap used nor necessarily equal to total NMT committed |
 
-Một số công cụ còn dùng **PSS** (*Proportional Set Size*) để chia phần bộ nhớ dùng chung theo tỷ lệ. Với container, còn phải quan tâm bộ nhớ tính trong **cgroup**: một số metric tính cả page cache hoặc vùng shared, tùy định nghĩa và hệ điều hành.
+Some tools also report **PSS** (*Proportional Set Size*) to apportion shared memory. In containers, **cgroup** memory accounting matters too: metrics may include page cache or shared pages depending on definitions and OS.
 
-### 9.1. Ví dụ diễn giải heap memory usage
+### 9.1. Example interpreting heap memory usage
 
-Giả sử JMX báo:
+Suppose JMX reports:
 
 ~~~~text
 Heap:
@@ -501,104 +501,104 @@ OS:
   RSS       = 1.3 GiB
 ~~~~
 
-Diễn giải đúng:
+Correct interpretation:
 
-- JVM đang tính khoảng **420 MiB heap used** tại thời điểm đo.
-- Heap có khoảng **768 MiB committed** để sẵn sàng phục vụ cấp phát.
-- Giới hạn heap tối đa khoảng **1 GiB**.
-- Tiến trình đang có khoảng **1.3 GiB trang cư trú** theo định nghĩa RSS của OS.
-- Phần chênh lệch **không thể** được kết luận trực tiếp là metaspace hoặc leak: còn nhiều vùng khác, shared mappings và những sai khác trong phép đo.
+- The JVM measures roughly **420 MiB heap used** at sampling time.
+- The heap has roughly **768 MiB committed** ready for allocations.
+- Maximum heap limit is roughly **1 GiB**.
+- The process has roughly **1.3 GiB of resident pages** per the OS RSS definition.
+- The difference **cannot** immediately be blamed on metaspace or a leak: other regions, shared mappings, and measurement differences contribute.
 
-**Không làm phép tính “RSS - heap used = native leak”** rồi đóng sự cố. Hãy lấy NMT, metrics OS, buffer pools, class loader và thread statistics để phân rã thêm.
+**Do not calculate "RSS - heap used = native leak"** and close the ticket. Collect NMT, OS metrics, buffer pools, class loader, and thread stats to break it down further.
 
-### 9.2. NMT `reserved` vs `committed`
+### 9.2. NMT `reserved` vs. `committed`
 
-Ví dụ HotSpot có thể **reserve** một khoảng địa chỉ ảo lớn cho Java heap nhưng chỉ **commit** phần nhỏ hơn để sử dụng ngay. Trong report NMT, các cột reserved/committed thể hiện hai trạng thái khác nhau. Một reserved mapping nhiều GiB **không có nghĩa đã dùng hết nhiều GiB RAM vật lý**.
+HotSpot can **reserve** a large virtual address range for the Java heap while **committing** only a smaller fraction for immediate use. In NMT reports, reserved and committed represent two distinct states. A multi-GiB reserved mapping **does not mean multi-GiB physical RAM is consumed**.
 
-Tương tự, một số vùng class space reserve lớn để tiện tổ chức địa chỉ, trong khi committed nhỏ hơn nhiều. Cần xem từng category và xu hướng thay đổi, không chỉ tổng reserved.
+Similarly, class space may reserve a large range for address layout convenience while committed usage remains small. Inspect per-category committed values and growth trends rather than total reserved alone.
 
-### 9.3. Lập ngân sách bộ nhớ cho container
+### 9.3. Memory budgeting for containers
 
-Giả sử container có giới hạn **2 GiB**. Một cách suy nghĩ minh họa là:
+Suppose a container has a **2 GiB** limit. An illustrative mental breakdown is:
 
 ~~~~text
-Giới hạn process / container
+Process / container limit
     |
-    +-- Heap tối đa, ví dụ 1 GiB
-    +-- Metaspace/class metadata
+    +-- Max heap, e.g. 1 GiB
+    +-- Metaspace / class metadata
     +-- Platform thread stacks
-    +-- Code cache và JIT
+    +-- Code cache and JIT
     +-- GC internals
     +-- Direct buffers, mapped memory
     +-- Native libraries / Foreign Memory
-    +-- Overhead hệ điều hành và headroom
+    +-- OS overhead and headroom
 ~~~~
 
-Không nên mặc định đặt `-Xmx2g` cho container có hạn mức 2 GiB rồi mong các vùng còn lại không tốn bộ nhớ. Cũng không có công thức cố định như “heap luôn bằng 70% container” cho mọi ứng dụng. Hãy đo tải đại diện, peak memory, số platform threads, class loading và direct memory để dự trù headroom.
+Never set `-Xmx2g` in a 2 GiB container expecting everything else to cost zero memory. Nor is there a universal formula like "heap is always 70% of container" for every app. Measure representative load, peak memory, platform thread count, class loading, and direct memory to leave adequate headroom.
 
-Trên HotSpot hiện đại, các tùy chọn container-aware ergonomics có thể chọn kích thước heap dựa trên giới hạn môi trường; nhưng nếu đặt `-Xmx` tường minh, bạn đang đưa ra một quyết định cần kiểm chứng bằng metric thực.
+On modern HotSpot, container-aware ergonomics can size the heap from environment limits; if you set `-Xmx` explicitly, validate that choice with real metrics.
 
-## 10. Những lỗi bộ nhớ thường gặp và vùng cần điều tra
+## 10. Common memory errors and areas to investigate
 
-### 10.1. `OutOfMemoryError` không chỉ có một dạng
+### 10.1. `OutOfMemoryError` has more than one form
 
-Thông báo lỗi khác nhau giúp định hướng vùng có vấn đề. Không nên dựa duy nhất vào một chuỗi thông báo vì nội dung có thể khác theo JDK, GC, OS và hoàn cảnh lỗi.
+Different error messages point to different areas. Never rely solely on an exact message string, as wording can vary by JDK, GC, OS, and failure context.
 
-| Triệu chứng / thông báo thường gặp | Hướng điều tra ưu tiên |
+| Common symptom / message | Priority investigation path |
 | --- | --- |
-| `OutOfMemoryError: Java heap space` | Heap used/live set, giữ object qua collection/cache, allocation rate, `-Xmx` |
-| `OutOfMemoryError: GC overhead limit exceeded` | GC dành quá nhiều công sức, không thu hồi đủ heap; tùy collector và cơ chế bật |
-| `OutOfMemoryError: Requested array size exceeds VM limit` | Kích thước mảng yêu cầu vượt giới hạn thực thi, không chỉ thiếu RAM |
+| `OutOfMemoryError: Java heap space` | Heap used/live set, retention via collections/caches, allocation rate, `-Xmx` |
+| `OutOfMemoryError: GC overhead limit exceeded` | GC spending excessive effort reclaiming too little heap; depends on collector/flags |
+| `OutOfMemoryError: Requested array size exceeds VM limit` | Requested array size exceeds VM execution limit, not just missing RAM |
 | `OutOfMemoryError: Metaspace` | Class metadata, class loaders, dynamic class generation, metaspace cap |
-| `OutOfMemoryError: Compressed class space` | Vùng class space cho compressed pointers nếu cơ chế tương ứng đang dùng |
-| `OutOfMemoryError: Cannot reserve... / native allocation failed` | Virtual address space, RAM/container/OS constraints, native malloc/mmap |
+| `OutOfMemoryError: Compressed class space` | Class space for compressed pointers if enabled |
+| `OutOfMemoryError: Cannot reserve... / native allocation failed` | Virtual address space, RAM/container/OS limits, native malloc/mmap |
 | `OutOfMemoryError: unable to create native thread` | Platform threads/OS resource limits, stack memory, process/thread quotas |
-| `OutOfMemoryError: Cannot reserve ... direct buffer memory` | Số lượng và kích thước direct buffers, direct memory cap, lifecycle |
-| `StackOverflowError` | Độ sâu gọi method/đệ quy, stack size, không mặc định do heap |
-| Process bị OS/container kill, không có Java OOME | Cgroup/RSS/OS OOM event, tổng footprint, kernel logs và native memory |
+| `OutOfMemoryError: Cannot reserve ... direct buffer memory` | Direct buffer count and sizes, direct memory cap, lifecycle |
+| `StackOverflowError` | Method call/recursion depth, stack size; not inherently heap exhaustion |
+| Process killed by OS/container without Java OOME | Cgroup/RSS/OS OOM event, total footprint, kernel logs, native memory |
 
-**Lưu ý:** `OutOfMemoryError` là một loại `Error` thường cho biết JVM không còn đủ tài nguyên để tiếp tục bình thường. Đừng viết một `catch (OutOfMemoryError)` rộng rồi “tạo thêm object để ghi log” hoặc tiếp tục giao dịch nghiệp vụ như chưa có gì xảy ra; khả năng phục hồi phụ thuộc trạng thái thực và hạ tầng.
+**Note:** `OutOfMemoryError` is an `Error` typically indicating the JVM lacks resources to continue normally. Avoid writing a broad `catch (OutOfMemoryError)` that "allocates more objects to log" or continues business transactions as if nothing happened; recoverability depends on real state and infrastructure.
 
-### 10.2. Trường hợp 1: Heap used tăng không hồi
+### 10.2. Case 1: Heap used grows without recovering
 
-Gợi ý kiểm tra:
+Investigation steps:
 
-1. Quan sát heap used sau các kỳ GC, không chỉ cực đại giữa hai lần GC.
-2. Ghi nhận allocation rate và đỉnh traffic.
-3. Xem histogram/heap dump ở môi trường được phép.
-4. Tìm **GC roots** và các đường giữ object sống.
-5. Tập trung vào **retained size** của object graph, không chỉ shallow size của từng instance.
+1. Observe post-GC heap used across cycles, not just peaks between GCs.
+2. Record allocation rate and traffic peaks.
+3. Inspect class histograms/heap dumps in an authorized environment.
+4. Trace **GC roots** and retention paths.
+5. Focus on **retained size** of object graphs, not only shallow size of individual instances.
 
-Ví dụ một `HashMap` vài KB có thể giữ hàng triệu object chứa dữ liệu lớn. Histogram cho thấy loại object chiếm nhiều chỗ, nhưng muốn biết **ai giữ chúng sống** phải xem đường tham chiếu trong heap dump.
+For instance, a few-KB `HashMap` can retain millions of large objects. A histogram shows which types occupy space, while tracing reference paths in a heap dump reveals **what keeps them alive**.
 
-### 10.3. Trường hợp 2: Heap ổn định, RSS tăng
+### 10.3. Case 2: Heap stable, RSS growing
 
-Các hướng kiểm tra:
+Areas to check:
 
-- Direct/mapped buffer pools và native allocations.
-- Số platform threads và bộ nhớ stack.
-- Class loading/metaspace và code cache.
+- Direct/mapped buffer pools and native allocations.
+- Platform thread count and stack memory.
+- Class loading/metaspace and code cache.
 - Native library/FFM allocations.
-- File mapping, page cache, shared mappings và hành vi memory allocator của OS.
-- NMT committed tăng hay ổn định.
+- File mappings, page cache, shared mappings, and OS allocator behavior.
+- Whether NMT committed is rising or flat.
 
-Nếu NMT không cho thấy mức tăng tương xứng, vẫn phải điều tra **cấp phát ngoài phạm vi NMT** và metric của OS. `-Xmx` thấp hơn RSS không đủ để xác định nguyên nhân.
+If NMT shows no matching growth, investigate **allocations outside NMT's scope** and OS metrics. Knowing `-Xmx` is below RSS is not enough to identify the culprit.
 
-### 10.4. Trường hợp 3: Metaspace tăng sau mỗi lần redeploy
+### 10.4. Case 3: Metaspace grows after every redeploy
 
-Cần kiểm tra:
+Check:
 
-- Số class loader mới và cũ.
-- Class unloading có xảy ra không.
-- Threads, listeners, executors hoặc cache tĩnh còn giữ class loader cũ.
-- `ServiceLoader`, plugin registry, framework proxy hoặc bytecode generation có tạo class liên tục không.
-- Tình trạng metaspace **sau khi các class loader không còn reachable**, không chỉ trong giai đoạn warm-up.
+- Counts of new and old class loaders.
+- Whether class unloading occurs.
+- Threads, listeners, executors, or static caches retaining old class loaders.
+- Whether `ServiceLoader`, plugin registries, framework proxies, or bytecode generators continuously create classes.
+- Metaspace state **after class loaders become unreachable**, not merely during warm-up.
 
-Không mặc định tăng `MaxMetaspaceSize` là sửa được một classloader leak: nó có thể chỉ làm tiến trình chạy lâu hơn trước khi gặp cùng vấn đề.
+Do not assume raising `MaxMetaspaceSize` fixes a classloader leak: it may simply let the process run longer before hitting the same failure.
 
-## 11. Quan sát bộ nhớ bằng các API Java Management
+## 11. Observing memory with Java Management APIs
 
-`java.lang.management` có các MXBean tiêu chuẩn giúp đọc số liệu trực tiếp từ **chính JVM đang chạy**. Những phép đo này phù hợp để tạo metric nền tảng, nhưng không phải một trình native profiler đầy đủ.
+`java.lang.management` provides standard MXBeans to read metrics directly from **the running JVM itself**. These measurements work well for baseline telemetry, though they are not a full native profiler.
 
 ### 11.1. `MemoryMXBean`
 
@@ -618,18 +618,18 @@ System.out.println("Heap max bytes: " + heap.getMax());
 System.out.println("Non-heap used bytes: " + nonHeap.getUsed());
 ~~~~
 
-`MemoryUsage` có các thuộc tính:
+`MemoryUsage` properties:
 
-| Getter | Ý nghĩa |
+| Getter | Meaning |
 | --- | --- |
-| `getInit()` | Bộ nhớ ban đầu được yêu cầu, có thể không xác định |
-| `getUsed()` | Lượng đang dùng theo nghĩa của memory pool |
-| `getCommitted()` | Lượng cam kết sẵn cho JVM sử dụng |
-| `getMax()` | Giới hạn tối đa, có thể trả **`-1`** nếu không xác định |
+| `getInit()` | Initial memory requested; may be undefined |
+| `getUsed()` | Current amount used per the memory pool definition |
+| `getCommitted()` | Amount committed for JVM use |
+| `getMax()` | Maximum limit; may return **`-1`** if undefined |
 
-**Không vẽ biểu đồ max = -1 byte** rồi coi nó là số âm thực tế. `-1` thường là ký hiệu “không xác định” trong các API quản lý bộ nhớ.
+**Do not graph max = -1 bytes** as an actual negative byte count. `-1` denotes "undefined" in memory management APIs.
 
-### 11.2. `MemoryPoolMXBean`: các pool riêng của JVM
+### 11.2. `MemoryPoolMXBean`: individual JVM pools
 
 ~~~~java
 import java.lang.management.ManagementFactory;
@@ -649,9 +649,9 @@ for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
 }
 ~~~~
 
-Tên pool như “G1 Eden Space”, “Metaspace” hoặc “CodeHeap ...” **không phải hợp đồng portable** áp dụng cho tất cả JVM/collector. Muốn thu thập metric, hãy kiểm tra loại pool, tên do runtime công bố và cấu hình môi trường; đừng hardcode một tập tên pool cho mọi Java process.
+Pool names like "G1 Eden Space," "Metaspace," or "CodeHeap ..." **are not a portable contract** across all JVMs/collectors. To collect metrics, inspect pool types, runtime-exposed names, and environment config; avoid hardcoding pool names across arbitrary Java processes.
 
-### 11.3. `BufferPoolMXBean`: direct và mapped buffers
+### 11.3. `BufferPoolMXBean`: direct and mapped buffers
 
 ~~~~java
 import java.lang.management.BufferPoolMXBean;
@@ -669,11 +669,11 @@ for (BufferPoolMXBean pool :
 }
 ~~~~
 
-`BufferPoolMXBean` có thể công bố các pool `direct` hoặc `mapped`. `getMemoryUsed` là **ước lượng**, có thể khác `getTotalCapacity` do alignment, allocator hoặc đặc điểm implementation, và có thể trả `-1` nếu không có ước lượng.
+`BufferPoolMXBean` can expose `direct` or `mapped` pools. `getMemoryUsed` is an **estimate**, may differ from `getTotalCapacity` due to alignment, allocators, or implementation traits, and can return `-1` if unavailable.
 
-**Không** hiểu tổng `getMemoryUsed` của các buffer pools là toàn bộ off-heap native usage. Nó không phải phép đo tổng mọi cấp phát từ FFM/JNI, metaspace, stack và code cache.
+Do **not** interpret the sum of `getMemoryUsed` across buffer pools as total off-heap native usage. It does not sum FFM/JNI allocations, metaspace, stacks, and code cache.
 
-### 11.4. `ThreadMXBean` và số luồng
+### 11.4. `ThreadMXBean` and thread counts
 
 ~~~~java
 import java.lang.management.ManagementFactory;
@@ -684,11 +684,11 @@ System.out.println("Live monitored threads: " +
         threads.getThreadCount());
 ~~~~
 
-Các metric `ThreadMXBean` truyền thống không bảo đảm thể hiện **toàn bộ virtual threads** theo cách bạn mong đợi. Với virtual-thread-heavy workload, dùng thêm các công cụ và event dành riêng cho virtual threads như `jcmd Thread.dump_to_file`, JFR hoặc các interface quản lý virtual-thread scheduler khi phù hợp.
+Traditional `ThreadMXBean` metrics are not guaranteed to reflect **all virtual threads** as you might expect. For virtual-thread-heavy workloads, add virtual-thread-aware tools and events such as `jcmd Thread.dump_to_file`, JFR, or scheduler management interfaces when appropriate.
 
-## 12. Chương trình quan sát bộ nhớ tự chứa
+## 12. Self-contained memory inspection program
 
-Ví dụ sau chỉ đọc số liệu, không cưỡng bức GC hoặc cấp phát mảng khổng lồ. Lưu thành `JvmMemoryOverview.java`:
+The example below only reads metrics without forcing GC or allocating giant arrays. Save as `JvmMemoryOverview.java`:
 
 ~~~~java
 import java.lang.management.BufferPoolMXBean;
@@ -752,39 +752,39 @@ public class JvmMemoryOverview {
 }
 ~~~~
 
-Chạy ví dụ (cần JDK 27 được cài và nằm trên PATH):
+Run the example (requires JDK 27 installed and on `PATH`):
 
 ~~~~text
 javac JvmMemoryOverview.java
 java -Xms128m -Xmx512m JvmMemoryOverview
 ~~~~
 
-**Đừng ngạc nhiên** nếu các pool/giá trị dùng khác nhau giữa máy, lần chạy hoặc collector. Ngay cả `-Xmx512m` cũng không bảo đảm `getMax()` hoặc tổng các pool chính xác bằng một con số hiển thị duy nhất theo đơn vị MiB sau mọi ràng buộc và làm tròn.
+**Do not be surprised** if pool names/values differ across machines, runs, or collectors. Even `-Xmx512m` does not guarantee `getMax()` or the sum of pools equals one exact MiB figure after rounding and internal constraints.
 
-### 12.1. Vì sao không dùng `System.gc()` để “kiểm tra cho chính xác”?
+### 12.1. Why not call `System.gc()` to "measure accurately"?
 
-`System.gc()` là **yêu cầu** JVM thực hiện GC, không phải cam kết rằng heap sẽ đạt trạng thái mong muốn ngay sau lời gọi. JVM/collector/flag có thể quyết định khác, và lệnh GC chủ động có thể tác động latency của production.
+`System.gc()` is a **request** to the JVM to perform GC, not a guarantee that the heap will reach a desired state immediately upon return. The JVM/collector/flags may decide otherwise, and explicit GC calls can hurt production latency.
 
-Khi lấy metric để điều tra, ưu tiên **chuỗi thời gian** và GC logs/JFR thay vì lặp đi lặp lại `System.gc()` rồi kết luận bộ nhớ có leak hay không.
+When gathering metrics for investigation, prefer **time series**, GC logs, and JFR rather than calling `System.gc()` repeatedly to decide whether a memory leak exists.
 
-## 13. Theo dõi HotSpot bằng `jcmd`, NMT, GC logs và JFR
+## 13. Monitoring HotSpot with `jcmd`, NMT, GC logs, and JFR
 
-Java 27 có nhiều công cụ chẩn đoán chính thức. Hãy chọn đúng công cụ theo câu hỏi:
+Java 27 provides official diagnostic tools. Pick the right tool for the question:
 
-| Câu hỏi | Công cụ phù hợp |
+| Question | Appropriate tool |
 | --- | --- |
-| Heap hiện đang có kích thước và mức dùng ra sao? | `jcmd <pid> GC.heap_info`, MXBeans |
-| Loại object nào đang chiếm nhiều heap? | `GC.class_histogram` hoặc heap dump có kiểm soát |
-| Tại sao object vẫn sống? | Heap dump + công cụ phân tích GC roots/retained paths |
-| Metaspace tăng ở class loader nào? | `VM.metaspace`, `VM.classloader_stats` |
-| Native memory nội bộ HotSpot tăng ở subsystem nào? | NMT `summary` / `summary.diff` |
-| Có nhiều platform/virtual threads? | `Thread.dump_to_file`, JFR, OS metrics |
-| GC pause và allocation rate ra sao? | Unified GC logging, JFR |
-| RSS tăng nhưng NMT không giải thích? | OS/process memory maps, native profiler |
+| What are the current heap size and usage? | `jcmd <pid> GC.heap_info`, MXBeans |
+| Which object types occupy the most heap? | `GC.class_histogram` or controlled heap dump |
+| Why are objects still alive? | Heap dump + GC roots/retained paths analyzer |
+| Which class loader is growing metaspace? | `VM.metaspace`, `VM.classloader_stats` |
+| Which subsystem is growing HotSpot native memory? | NMT `summary` / `summary.diff` |
+| Are there many platform/virtual threads? | `Thread.dump_to_file`, JFR, OS metrics |
+| What are GC pauses and allocation rates? | Unified GC logging, JFR |
+| RSS grows while NMT does not explain it? | OS/process memory maps, native profiler |
 
-Các lệnh `jcmd` cần quyền phù hợp và thông thường phải chạy trên **cùng máy/container context** hoặc môi trường hỗ trợ attach vào JVM đích. Cú pháp thực tế có thể được kiểm tra bằng `jcmd <pid> help` và `jcmd <pid> help <command>`.
+`jcmd` commands require appropriate permissions and normally must run in the **same host/container context** or an environment allowed to attach to the target JVM. Exact syntax can be checked via `jcmd <pid> help` and `jcmd <pid> help <command>`.
 
-### 13.1. Xác định PID và xem heap
+### 13.1. Finding the PID and checking the heap
 
 ~~~~text
 jcmd -l
@@ -792,68 +792,68 @@ jcmd <pid> VM.flags
 jcmd <pid> GC.heap_info
 ~~~~
 
-`<pid>` trong tài liệu là placeholder, cần thay bằng **PID thật**. Không sao chép ký tự `<` và `>` nguyên văn vào terminal khi dùng lệnh. Trong container, PID hiển thị ngoài host và PID trong namespace container có thể khác nhau.
+`<pid>` in the docs is a placeholder to replace with the **real PID**. Do not paste `<` and `>` literally into the terminal. In containers, the host PID and container-namespace PID may differ.
 
-Một số lệnh chẩn đoán có mức impact **Medium hoặc High**, nên cân nhắc trên production và không chạy hàng loạt không có giới hạn.
+Some diagnostic commands carry **Medium or High** impact, so evaluate carefully in production and never run them in unconstrained loops.
 
-### 13.2. Xem metaspace và class loaders
+### 13.2. Inspecting metaspace and class loaders
 
 ~~~~text
 jcmd <pid> VM.metaspace basic
 jcmd <pid> VM.classloader_stats
 ~~~~
 
-`VM.metaspace basic` báo thống kê metaspace ở mức cơ bản. Muốn xem sâu hơn, có tùy chọn như `show-loaders`; hãy đọc `jcmd <pid> help VM.metaspace` để chọn chính xác và đánh giá chi phí của lệnh.
+`VM.metaspace basic` reports basic metaspace stats. For deeper inspection, options like `show-loaders` exist; read `jcmd <pid> help VM.metaspace` to select precisely and evaluate command cost.
 
 ~~~~text
 jcmd <pid> VM.metaspace show-loaders
 ~~~~
 
-Chú ý “có nhiều class loaders” không tự đủ để kết luận leak. Cần so sánh nhiều thời điểm và xem loader nào được dự kiến sống theo vòng đời ứng dụng. Class loaders của framework, module, proxy, application server có thể là hoàn toàn hợp lệ.
+Note that "having many class loaders" does not automatically prove a leak. Compare across multiple timestamps and check which loaders are expected to stay alive over the application lifecycle. Framework, module, proxy, and application-server class loaders can be completely normal.
 
 ### 13.3. Native Memory Tracking (NMT)
 
-**NMT** là tính năng của **HotSpot VM** để theo dõi các cấp phát nội bộ JVM. Phải bật khi khởi động JVM:
+**NMT** is a **HotSpot VM** feature for tracking JVM internal allocations. It must be enabled at JVM startup:
 
 ~~~~text
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ~~~~
 
-Hoặc thu thập mức chi tiết hơn:
+Or with finer detail:
 
 ~~~~text
 java -XX:NativeMemoryTracking=detail -jar app.jar
 ~~~~
 
-NMT mặc định **tắt**. Sau khi JVM chạy, có thể xem:
+NMT is **off** by default. While running, inspect with:
 
 ~~~~text
 jcmd <pid> VM.native_memory summary scale=MB
 ~~~~
 
-Lấy baseline và so sánh sau một khoảng tải:
+Take a baseline and compare after a load interval:
 
 ~~~~text
 jcmd <pid> VM.native_memory baseline
 
-# Thực hiện workload có kiểm soát trong môi trường được phép.
+# Run controlled workload in an authorized environment.
 
 jcmd <pid> VM.native_memory summary.diff scale=MB
 ~~~~
 
-**Giới hạn quan trọng của NMT:**
+**Important NMT limitations:**
 
-- Theo dõi nội bộ **HotSpot/JVM**, không bao phủ tất cả native allocation của mã bên ngoài JVM, ví dụ nhiều thư viện JNI và native allocations của JDK class libraries.
-- Không thay thế metric RSS/PSS hoặc memory maps do OS cung cấp.
-- Không báo chính xác từng byte của một Java object graph; heap dump và heap profiler phù hợp hơn cho câu hỏi đó.
-- Có overhead. Tài liệu Oracle lưu ý NMT có thể tăng chi phí khoảng **5–10%** tùy môi trường; dùng thận trọng trên production.
-- Có thể **tắt** NMT qua công cụ, nhưng không thể bật lại từ trạng thái tắt bằng `jcmd` cho một process đã khởi động mà không bật tính năng này từ đầu.
+- Tracks **HotSpot/JVM** internals; does not cover all native allocations from code outside the JVM, such as many JNI libraries and native allocations in JDK class libraries.
+- Does not replace OS-provided RSS/PSS metrics or memory maps.
+- Does not report exact byte counts of a Java object graph; heap dumps and heap profilers suit that question better.
+- Adds overhead. Oracle notes NMT can add roughly **5–10%** overhead depending on environment; use cautiously in production.
+- Can be **turned off** via tooling, but cannot be enabled from an off state via `jcmd` on a process started without it.
 
-`summary` cho phép thấy các nhóm như Java Heap, Class, Thread, Code, GC, Compiler và nội bộ. `detail` thêm thông tin call sites/vùng nhớ nhưng tốn chi phí lớn hơn.
+`summary` breaks down categories like Java Heap, Class, Thread, Code, GC, Compiler, and Internal. `detail` adds call sites/regions at higher cost.
 
-### 13.4. Đọc một báo cáo NMT đúng cách
+### 13.4. Reading an NMT report properly
 
-Ví dụ **minh họa, không phải output chuẩn của mọi JVM**:
+**Illustrative example, not standard output from every JVM:**
 
 ~~~~text
 Total: reserved=5000MB, committed=1000MB
@@ -865,83 +865,83 @@ Total: reserved=5000MB, committed=1000MB
   ...
 ~~~~
 
-Ý nghĩa:
+Interpretation:
 
-- “Java Heap reserved 3 GiB” **không có nghĩa heap dùng 3 GiB RAM**.
-- “Class reserved 1 GiB” có thể bao gồm class space reserve; cần xem committed và phần chia theo loader.
-- “Thread reserved 350 MiB” không có nghĩa đang dùng 350 MiB vật lý cho stack.
-- “Total committed 1 GiB” **không phải** một phiên bản chính xác của RSS.
+- "Java Heap reserved 3 GiB" **does not mean the heap uses 3 GiB of RAM**.
+- "Class reserved 1 GiB" may include reserved class space; check committed and per-loader breakdown.
+- "Thread reserved 350 MiB" does not mean 350 MiB of physical RAM is used for stacks.
+- "Total committed 1 GiB" **is not** an exact equivalent of RSS.
 
-Hãy ưu tiên **mức tăng theo thời gian của từng category** và đối chiếu sự kiện workload. Nếu tăng nhanh ở Class, đi điều tra class loaders; nếu tăng ở Thread, kiểm tra thread lifecycle; nếu NMT không tăng nhưng RSS tăng, mở rộng điều tra đến cấp phát ngoài NMT/OS.
+Focus on **growth over time per category** correlated with workload events. Rapid growth in Class points to class loaders; growth in Thread points to thread lifecycles; flat NMT alongside rising RSS calls for investigating allocations outside NMT/OS mappings.
 
 ### 13.5. Java Flight Recorder (JFR)
 
-**JFR** là công cụ profiling/diagnostics của JDK, giúp thu các event như GC, allocation pressure, class loading, thread activity và một số hoạt động runtime khác với overhead phụ thuộc cấu hình.
+**JFR** is a JDK profiling/diagnostics tool that captures events such as GC, allocation pressure, class loading, thread activity, and runtime behavior with configuration-dependent overhead.
 
-Ví dụ chạy ghi nhận có giới hạn (chỉ thực hiện trên JVM được phép):
+Example bounded recording (run only on authorized JVMs):
 
 ~~~~text
 jcmd <pid> JFR.start name=memory-check settings=profile duration=60s filename=memory-check.jfr
 ~~~~
 
-Có thể mở file trong công cụ phân tích hỗ trợ JFR như **JDK Mission Control** hoặc ứng dụng có khả năng đọc JFR. Các event cụ thể phụ thuộc cấu hình recording, JVM và phiên bản JDK; không mặc định mọi loại event được ghi ở mức chi tiết giống nhau.
+Open the file in a JFR-capable analyzer such as **JDK Mission Control** or compatible readers. Specific events depend on recording configuration, JVM, and JDK build; do not assume every event type is recorded at the same granularity.
 
-**File JFR có thể chứa dữ liệu nhạy cảm**: tên class, stack trace, đường dẫn và metadata ứng dụng. Áp dụng quy định lưu trữ, phân quyền và xóa file phù hợp.
+**JFR files can contain sensitive data**: class names, stack traces, file paths, and application metadata. Apply appropriate retention, access controls, and cleanup.
 
 ### 13.6. Unified GC logging
 
-HotSpot hỗ trợ logging theo tag/level. Một cấu hình minh họa để quan sát GC:
+HotSpot supports tag/level-based logging. Example configuration for GC observation:
 
 ~~~~text
 java -Xlog:gc*=info:file=gc.log:time,uptime,level,tags -jar app.jar
 ~~~~
 
-Đây là ví dụ cấu hình, không phải thiết lập tối ưu chung. Khối lượng log phụ thuộc tag và level; mức quá chi tiết có thể tạo lượng file/chi phí I/O lớn. Với process dài hạn, cần cấu hình rotation và retention theo yêu cầu vận hành.
+This is a sample configuration, not a universal optimum. Log volume depends on tags and levels; overly verbose logging can create heavy file/I/O overhead. For long-running processes, configure rotation and retention per operational needs.
 
-GC log giúp trả lời:
+GC logs help answer:
 
-- GC xảy ra thường xuyên không?
-- Heap trước và sau GC có xu hướng thế nào?
-- Có pause lớn hoặc allocation pressure không?
-- Live data sau GC có tăng qua nhiều chu kỳ cùng tải không?
+- Does GC happen frequently?
+- How do pre-GC and post-GC heap sizes trend?
+- Are there long pauses or allocation pressure?
+- Does post-GC live data climb across cycles under constant load?
 
-GC log **không tự chỉ ra đường tham chiếu** khiến một object sống lâu; cần heap dump/heap profiler khi điều tra retained objects.
+GC logs **do not show reference chains** keeping objects alive; use heap dumps/heap profilers when investigating retained objects.
 
-### 13.7. Histogram và heap dump
+### 13.7. Histograms and heap dumps
 
 ~~~~text
 jcmd <pid> GC.class_histogram
 jcmd <pid> GC.heap_dump /secure-diagnostics/app-heap.hprof
 ~~~~
 
-**Cảnh báo vận hành:**
+**Operational warnings:**
 
-- `GC.class_histogram` có mức impact cao, có thể cần phối hợp với GC tùy tùy chọn/implementation.
-- `GC.heap_dump` có impact **High**; theo tài liệu Java 27, theo mặc định nó có thể yêu cầu full GC trước khi tạo dump nếu không dùng tùy chọn `-all`. Hãy cân nhắc latency và disk space.
-- Heap dump có thể rất lớn và chứa **toàn bộ thông tin object**: dữ liệu cá nhân, token, mật khẩu, payload và những bí mật còn trong heap. Chỉ ghi vào nơi an toàn.
-- Không dùng heap dump như một “backup ứng dụng” để khôi phục trạng thái nghiệp vụ.
+- `GC.class_histogram` has high impact and may coordinate with GC depending on options/implementation.
+- `GC.heap_dump` has **High** impact; per Java 27 documentation, by default it may trigger a full GC before writing the dump unless `-all` is used. Consider latency and disk space.
+- Heap dumps can be huge and contain **all object contents**: personal data, tokens, passwords, payloads, and secrets in the heap. Write only to secure locations.
+- Never treat a heap dump as an "application backup" for restoring business state.
 
-Nếu JVM vừa bị OS kill mà không tạo kịp heap dump, cần kiểm tra thêm event OOM của container và metric OS. Việc bật các tùy chọn chẩn đoán khi lỗi phải phù hợp quyền vận hành, disk quota và chính sách dữ liệu.
+If the JVM was killed by the OS before producing a heap dump, also inspect container OOM events and OS metrics. Enabling failure diagnostics must align with operational permissions, disk quotas, and data policies.
 
-### 13.8. Quan sát virtual threads
+### 13.8. Inspecting virtual threads
 
-`jcmd` Java 27 có thể xuất thread dump gồm cả virtual threads:
+Java 27 `jcmd` can emit thread dumps including virtual threads:
 
 ~~~~text
 jcmd <pid> Thread.dump_to_file -format=plain threads.txt
 ~~~~
 
-Đối với JVM cần JSON:
+For JSON output:
 
 ~~~~text
 jcmd <pid> Thread.dump_to_file -format=json threads.json
 ~~~~
 
-`Thread.print` thiên về platform threads và các virtual threads đang mounted, còn `Thread.dump_to_file` cung cấp danh sách phù hợp hơn cho phân tích lượng lớn virtual threads. Với lượng thread rất lớn, file output cũng có thể lớn và chứa tên/stack trace nhạy cảm.
+`Thread.print` emphasizes platform threads and mounted virtual threads, whereas `Thread.dump_to_file` provides a listing better suited for analyzing large numbers of virtual threads. With huge thread counts, output files can also be large and contain sensitive names/stack traces.
 
-## 14. Ví dụ quan sát cách giữ dữ liệu làm heap tăng
+## 14. Example: observing how retaining data grows the heap
 
-Chương trình nhỏ dưới đây minh họa **retention** ở mức Java. Nó cố ý cấp phát một lượng dữ liệu có **giới hạn**, sau đó bỏ các tham chiếu:
+The small program below illustrates **retention** at the Java level. It intentionally allocates a **bounded** amount of data and then drops the references:
 
 ~~~~java
 import java.lang.management.ManagementFactory;
@@ -973,74 +973,74 @@ public class HeapRetentionDemo {
 }
 ~~~~
 
-Chạy trong môi trường test:
+Run in a test environment:
 
 ~~~~text
 javac HeapRetentionDemo.java
 java -Xmx128m HeapRetentionDemo
 ~~~~
 
-**Không đòi hỏi** ba số heap used phải tăng/giảm chính xác 8 MiB. JVM còn các object khác, và thời điểm GC là không xác định. Điểm của bài tập:
+**Do not expect** the three heap used values to rise/drop by exactly 8 MiB. The JVM holds other objects, and GC timing is non-deterministic. Key points of the exercise:
 
-- Khi `CACHE` giữ các mảng, chúng vẫn reachable.
-- Sau `CACHE.clear()`, nếu không có alias khác, chúng có thể đủ điều kiện được GC thu hồi.
-- Việc chưa thấy used/RSS giảm ngay không chứng minh chúng còn reachable.
-- Nếu ứng dụng **tiếp tục thêm** vào một cache tĩnh không giới hạn, live set có thể tăng liên tục.
+- While `CACHE` holds the arrays, they remain reachable.
+- After `CACHE.clear()`, if no aliases remain, they become eligible for GC reclamation.
+- Not seeing used/RSS drop immediately does not prove they are still reachable.
+- If the application **keeps appending** to an unbounded static cache, the live set can grow continuously.
 
-Không dùng `System.gc()` trong vòng lặp production để cưỡng bức giảm heap sau mỗi request. Hãy thiết kế cache có **giới hạn kích thước, thời gian tồn tại và chính sách eviction**, thay vì dùng GC để quản lý logic nghiệp vụ.
+Do not call `System.gc()` in a production loop to force heap reduction after each request. Design caches with **size bounds, lifetimes, and eviction policies**, rather than relying on GC to manage business logic.
 
-## 15. Một quy trình chẩn đoán thực tế, từng bước
+## 15. A practical step-by-step diagnostic workflow
 
-Giả sử cảnh báo cho biết “container memory gần đạt 95%”, nhưng biểu đồ heap mới khoảng 60% `-Xmx`.
+Suppose an alert reports "container memory near 95%," while the heap chart sits around 60% of `-Xmx`.
 
-### Bước 1 — Phân loại tín hiệu
+### Step 1 — Classify the signals
 
-Ghi lại:
+Record:
 
-- JDK và JVM implementation/version thực tế.
-- Giới hạn memory của container/VM, RSS, page cache, cgroup events.
+- Actual JDK and JVM implementation/version.
+- Container/VM memory limit, RSS, page cache, cgroup events.
 - `-Xms`, `-Xmx`, `-Xss`, metaspace/direct-memory flags.
-- Số platform threads, virtual threads (nếu quan sát được), class loaders.
-- Heap used/committed sau GC và tình trạng GC.
+- Platform thread count, virtual threads (if observable), class loaders.
+- Post-GC heap used/committed and GC behavior.
 
-**Không** tăng `-Xmx` ngay khi cảnh báo là tổng RSS/cgroup memory; tăng heap có thể khiến process bị kill sớm hơn.
+**Do not** raise `-Xmx` immediately when the alert is about total RSS/cgroup memory; growing the heap can get the process killed sooner.
 
-### Bước 2 — Xem có đang chạm giới hạn heap không
+### Step 2 — Check if heap limits are being hit
 
-Nếu heap sau GC gần trần và live set tăng, ưu tiên heap dump/histogram và object reachability. Nếu heap used/committed ổn định, đừng dừng ở phân tích heap.
+If post-GC heap approaches the ceiling and the live set grows, prioritize heap dumps/histograms and object reachability. If heap used/committed is flat, do not stop at heap analysis.
 
-### Bước 3 — Xem NMT và native metrics
+### Step 3 — Inspect NMT and native metrics
 
-Nếu NMT đã bật, lấy `summary` và `summary.diff`. So sánh Class/Thread/Code/GC cùng các thành phần khác, đối chiếu với `BufferPoolMXBean` và OS metrics. Nếu NMT tắt, ghi nhận giới hạn này; lập kế hoạch bật NMT trong lần restart có kiểm soát nếu cần.
+If NMT is enabled, collect `summary` and `summary.diff`. Compare Class/Thread/Code/GC and other categories against `BufferPoolMXBean` and OS metrics. If NMT is off, note this limitation and plan a controlled restart with NMT enabled if needed.
 
-### Bước 4 — Thu hẹp theo subsystem
+### Step 4 — Narrow down by subsystem
 
-- Tăng **Class** → class loaders, proxy/dynamic code, metaspace.
-- Tăng **Thread** → platform thread creation, executor lifecycle và stack.
-- Tăng **direct buffer** → I/O buffers, pooling, giữ reference và cap.
-- Tăng **heap live set** → object graph và GC roots.
-- NMT không giải thích hết RSS → JNI, FFM, native library, OS mappings/allocator.
+- Growing **Class** → class loaders, proxies/dynamic code, metaspace.
+- Growing **Thread** → platform thread creation, executor lifecycles, and stacks.
+- Growing **direct buffers** → I/O buffers, pooling, retained references, and caps.
+- Growing **heap live set** → object graphs and GC roots.
+- NMT does not explain RSS → JNI, FFM, native libraries, OS mappings/allocators.
 
-### Bước 5 — Tạo giả thuyết kiểm chứng được
+### Step 5 — Form a testable hypothesis
 
-Ví dụ: “Trong khoảng 30 phút, số platform threads tăng từ 100 lên 2.000 cùng với NMT Thread committed tăng”. Đây là một giả thuyết có thể kiểm tra bằng thread dump, executor lifecycle và tải mô phỏng.
+For example: "Over 30 minutes, platform thread count rises from 100 to 2,000 alongside rising NMT Thread committed." That is testable via thread dumps, executor lifecycles, and simulated load.
 
-Tránh giả thuyết mơ hồ như “Java GC không hoạt động tốt” nếu chưa có metric chứng minh.
+Avoid vague hypotheses like "Java GC isn't working well" without supporting metrics.
 
-### Bước 6 — Thử thay đổi trong môi trường đại diện
+### Step 6 — Test a change in a representative environment
 
-Sửa nguồn retention, đóng native resources, giới hạn concurrency hoặc điều chỉnh đúng vùng bộ nhớ, rồi chạy test tải tương tự. So sánh:
+Fix retention sources, close native resources, bound concurrency, or tune the right memory area, then rerun a comparable load test. Compare:
 
-- Memory footprint lúc ổn định và lúc peak.
-- Latency/pause, CPU và throughput.
-- Live set và NMT/RSS trend.
-- Số resource còn mở sau khi tải dừng.
+- Steady-state and peak memory footprint.
+- Latency/pauses, CPU, and throughput.
+- Live set and NMT/RSS trends.
+- Open resource counts after load stops.
 
-**Mục tiêu không phải ép mọi biểu đồ memory trở về 0**, mà là chứng minh bộ nhớ và tài nguyên **được giới hạn theo tải**, không tăng vô hạn và vận hành trong ngân sách/container.
+**The goal is not to force every memory chart back to 0**, but to verify memory and resources remain **bounded under load**, do not grow unboundedly, and stay within container budgets.
 
-## 16. Hiểu đúng các mối liên hệ giữa heap, stack và metaspace
+## 16. Getting the relationships between heap, stack, and metaspace right
 
-### 16.1. Ví dụ object, local variable, static field
+### 16.1. Object, local variable, and static field example
 
 ~~~~java
 import java.util.List;
@@ -1059,29 +1059,29 @@ public class ReferenceModel {
 }
 ~~~~
 
-**Giải thích theo mô hình thông thường:**
+**Explanation under the standard model:**
 
-- `ReferenceModel` được JVM nạp; HotSpot lưu **class metadata** trong những cấu trúc như metaspace.
-- `catalog` là **static field** thuộc trạng thái của class; giá trị của nó tham chiếu một object `List`. Không kết luận “static field và toàn bộ List đều nằm trong metaspace”.
-- `process()` tạo một local reference `value`. Object `String` thuộc mô hình object Java; runtime có thể tối ưu cấp phát nếu hợp lệ.
-- `printValue(text)` nhận một tham chiếu; không tự động clone `String` trước khi in.
-- Khi frame kết thúc, local reference của frame không còn sống qua frame ấy, nhưng object có thể còn được giữ bởi **tham chiếu khác**.
+- `ReferenceModel` is loaded by the JVM; HotSpot stores **class metadata** in structures such as metaspace.
+- `catalog` is a **static field** belonging to the class's state; its value references a `List` object. Do not conclude "static fields and the entire List live inside metaspace."
+- `process()` creates a local reference `value`. The `String` object follows Java's object model; the runtime may optimize allocation when valid.
+- `printValue(text)` receives a reference; it does not automatically clone the `String` before printing.
+- When the frame exits, the frame's local reference no longer persists across that frame, yet the object may still be retained by **another reference**.
 
-Trong mô hình JIT đã tối ưu, compiler có thể loại bỏ hoặc biến đổi những cấp phát/frame không quan sát được, nên đừng suy vị trí vật lý từng byte từ cú pháp Java.
+Under JIT optimization, the compiler can eliminate or transform unobservable allocations/frames, so do not infer exact physical byte placement from Java syntax.
 
-### 16.2. Static field có thể gây heap leak **và** gián tiếp giữ metaspace
+### 16.2. Static fields can cause both a heap leak **and** indirect metaspace retention
 
-Nếu một `static List<ClassLoader>` lưu mọi loader từng nạp, nó có thể:
+If a `static List<ClassLoader>` retains every loaded loader, it can:
 
-1. Chiếm **heap** cho collection và các object tham chiếu.
-2. Giữ class loaders còn reachable.
-3. Khiến class metadata tương ứng **không đủ điều kiện unload**, làm metaspace tiếp tục được giữ.
+1. Consume **heap** for the collection and referenced objects.
+2. Keep class loaders reachable.
+3. Prevent corresponding class metadata from becoming **eligible for unloading**, keeping metaspace occupied.
 
-Vì vậy, lỗi tăng heap và tăng metaspace có thể có **cùng một nguyên nhân gốc**: vòng đời class loader không được quản lý. Phải điều tra root references thay vì coi hai vùng hoàn toàn không liên quan.
+Thus, rising heap and rising metaspace can share **the same root cause**: unmanaged class loader lifecycles. Trace root references rather than treating both areas as completely unrelated.
 
-### 16.3. Stack không phải “nơi chứa mọi primitive”
+### 16.3. The stack is not "where all primitives live"
 
-Đôi khi tài liệu đơn giản nói “primitive ở stack, object ở heap”. Mệnh đề đó **không chính xác**:
+Simplified explanations sometimes say "primitives live on the stack, objects on the heap." That statement is **inaccurate**:
 
 ~~~~java
 record Sample(int count, long total) {
@@ -1091,114 +1091,114 @@ Sample value = new Sample(3, 10L);
 int[] counts = new int[] {1, 2, 3};
 ~~~~
 
-Các trường `int` và `long` nằm trong cấu trúc dữ liệu của object `Sample` theo mô hình object, còn các phần tử `int` của mảng nằm trong **mảng Java**. Chúng không phải tự di chuyển sang platform stack chỉ vì là primitive.
+The `int` and `long` fields reside inside the `Sample` object's data structure per the object model, while the array's `int` elements reside inside the **Java array**. They do not move onto the platform stack simply because they are primitives.
 
-Stack frame giữ **giá trị local/operand** theo thực thi method, có thể gồm primitive hoặc reference. Nơi storage thực tế của một biến có thể được tối ưu vào register hoặc cấu trúc khác tùy JIT.
+Stack frames hold **local/operand values** for method execution, which may be primitives or references. Actual storage for a variable may be optimized into registers or other structures by the JIT.
 
-## 17. Kiểm thử và quan sát các trường hợp biên
+## 17. Testing and observing edge cases
 
-### 17.1. Bảng kịch bản
+### 17.1. Scenario table
 
-| Kịch bản | Nên quan sát | Kết luận hợp lệ |
+| Scenario | What to observe | Valid conclusion |
 | --- | --- | --- |
-| Tạo nhiều object ngắn hạn rồi bỏ | Heap allocation, GC logs | Allocation rate cao chưa chắc leak |
-| `static List` giữ mảng ngày càng lớn | Heap after GC, retained size | Có nguy cơ leak do giữ tham chiếu |
-| Tăng `-Xmx` nhưng RSS vẫn vượt quota | OS/cgroup, NMT, pools | Quota quá thấp hoặc native usage cần phân tích |
-| Tạo nhiều platform threads | Thread count, NMT Thread, OS quota | Có thể thiếu OS threads/native stack |
-| Tạo nhiều virtual threads chờ I/O | Heap, số virtual threads, ThreadLocal objects | Virtual threads rẻ hơn nhưng không miễn phí |
-| Tạo nhiều ClassLoader rồi giữ reference | Metaspace, classloader stats | Metadata có thể không unload |
-| Tạo nhiều direct buffers và giữ reference | BufferPoolMXBean, direct memory pressure | Heap dùng cho wrapper không phản ánh backing size |
-| Cấp phát nhiều Arena.ofConfined rồi quên close | Native allocation trend | Cần quản lý lifecycle và close |
-| Arena.global cấp phát liên tục | Native memory và process RSS | Không có cơ chế close tường minh để trả vùng đó |
-| Heap used giảm sau GC nhưng RSS không giảm | Heap committed, OS metrics | Không chứng minh có leak |
-| NMT ổn định nhưng RSS tăng | OS maps, third-party JNI, mapped memory | NMT không bao trùm mọi nguồn native |
-| Java process bị container kill mà không có Java exception | cgroup OOM event, kernel logs | Có thể là OS-level kill, không phải Java heap OOME |
+| Create many short-lived objects and discard | Heap allocation, GC logs | High allocation rate is not necessarily a leak |
+| `static List` retains growing arrays | Post-GC heap, retained size | Leak risk from retained references |
+| Increase `-Xmx` yet RSS still exceeds quota | OS/cgroup, NMT, pools | Quota too low or native usage needs analysis |
+| Spawn many platform threads | Thread count, NMT Thread, OS quota | May exhaust OS threads/native stacks |
+| Spawn many I/O-waiting virtual threads | Heap, virtual thread count, ThreadLocal objects | Virtual threads are cheaper, not free |
+| Create many ClassLoaders and retain references | Metaspace, classloader stats | Metadata cannot unload |
+| Allocate many direct buffers and retain references | BufferPoolMXBean, direct memory pressure | Heap wrapper size does not reflect backing size |
+| Allocate many Arena.ofConfined and forget close | Native allocation trend | Must manage lifecycle and close |
+| Allocate continuously with Arena.global | Native memory and process RSS | No explicit close mechanism to free those regions |
+| Heap used drops after GC yet RSS stays flat | Heap committed, OS metrics | Does not prove a leak |
+| NMT flat yet RSS grows | OS maps, third-party JNI, mapped memory | NMT does not cover all native sources |
+| Java process killed by container with no Java exception | cgroup OOM event, kernel logs | Likely OS-level kill, not Java heap OOME |
 
-### 17.2. Không tạo OOME như một bài tập production
+### 17.2. Do not trigger OOME as a production exercise
 
-Để hiểu OOME, **không cần** chạy vòng lặp `while (true) { list.add(new byte[...]); }` trên hệ thống thật. Bài học nên ưu tiên **mô hình và công cụ chẩn đoán**. Nếu cần mô phỏng trong lớp học, hãy sử dụng sandbox riêng với quota nhỏ, đo đạc và cơ chế tự dừng rõ ràng, không chạy trên máy production hoặc máy có dữ liệu quan trọng.
+To understand OOME, **there is no need** to run `while (true) { list.add(new byte[...]); }` on a real system. Lessons should prioritize **models and diagnostic tools**. If simulating in a classroom setting, use an isolated sandbox with small quotas, telemetry, and clear termination safeguards—never on production or critical machines.
 
-### 17.3. Quan sát file dump có rủi ro bảo mật
+### 17.3. Dump files carry security risks
 
-Heap dump, core dump, JFR và một số thread dump có thể chứa thông tin hệ thống hoặc dữ liệu cá nhân. Trước khi tạo:
+Heap dumps, core dumps, JFR files, and some thread dumps can contain system details or personal data. Before creating one:
 
-- Xác định đường dẫn có đủ dung lượng và quyền chỉ người vận hành được xem.
-- Hạn chế các token, khóa bí mật hoặc nội dung user xuất hiện trong artifact nếu có thể.
-- Không gửi dump thô vào kênh chat công khai, bug tracker không kiểm soát hoặc kho mã nguồn.
-- Đặt retention, cleanup và cơ chế truyền file an toàn.
+- Choose a path with sufficient space and permissions restricted to operators.
+- Minimize tokens, secret keys, or user contents appearing in artifacts where possible.
+- Never post raw dumps in public chat channels, unrestricted bug trackers, or source repositories.
+- Establish retention, cleanup, and secure transfer procedures.
 
-Nếu dump tác động lớn đến latency, phải cân nhắc cửa sổ vận hành và ngân sách hiệu năng. Không tự chạy lệnh có impact High lên production chỉ vì thấy chúng xuất hiện trong ví dụ.
+If a dump significantly impacts latency, weigh maintenance windows and performance budgets. Never run High-impact commands blindly in production merely because they appear in examples.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| `-Xmx` là tổng RAM JVM được phép dùng | JVM còn stack, metaspace, code cache, native memory | Cần ngân sách toàn process/container |
-| Mọi primitive đều nằm trên stack | Primitive có thể là field/array element trên heap | Phân biệt giá trị local với data structure |
-| Mọi `new` bắt buộc tạo object vật lý trên heap | JIT có thể tối ưu cấp phát | Dùng mô hình ngữ nghĩa, đo runtime |
-| Local reference bị gán null là object được giải phóng tức thì | Còn alias khác hoặc GC chưa chạy | Xem reachability và vòng đời GC |
-| Heap used giảm thì RSS cũng phải giảm | JVM/OS có thể giữ committed pages | Phân biệt used, committed, RSS |
-| Compressed Class Space reserved 1 GiB nghĩa là dùng 1 GiB RAM | Reserved là không gian địa chỉ ảo | Xem committed/used |
-| Non-heap MXBean bằng toàn bộ native memory | Không bao gồm mọi cấp phát ngoài JVM memory pools | Kết hợp NMT và OS metrics |
-| NMT đo đủ JNI và mọi thư viện native | NMT chủ yếu theo dõi HotSpot internals | Dùng native profiler và memory maps nếu cần |
-| Metaspace chính là nơi chứa mọi static object | Static field có thể tham chiếu object trên heap | Tách class metadata khỏi object graph |
-| Java 27 vẫn cần `MaxPermSize` | PermGen là khái niệm HotSpot cũ | Dùng metaspace hiện hành |
-| Có nhiều class là chắc chắn leak | Có thể là khởi tạo bình thường | Quan sát xu hướng và class loader lifecycle |
-| Virtual thread không tốn stack | Stack được quản lý khác platform thread nhưng vẫn tốn memory | Theo dõi stack chunks và object giữ bởi task |
-| `-Xss1m` nghĩa mỗi virtual thread tốn 1 MiB native RAM | Virtual thread không giữ OS stack riêng suốt vòng đời | Không ước lượng kiểu platform thread |
-| DirectByteBuffer có wrapper trên heap nên toàn bộ data cũng trên heap | Backing có thể là native memory | Xem BufferPoolMXBean và native usage |
-| `MaxDirectMemorySize` giới hạn tất cả native memory | Chỉ chi phối một số direct buffer allocations | Theo dõi riêng FFM/JNI/stacks/metaspace |
-| `Arena.global()` tự động giải phóng khi method kết thúc | Global arena có vòng đời không giới hạn | Dùng arena có scope phù hợp |
-| `System.gc()` là cách sửa memory leak | Không sửa nguyên nhân giữ object | Tìm GC roots/retained paths |
-| Heap dump luôn rẻ và vô hại | Có thể pause, tạo file lớn và chứa dữ liệu nhạy cảm | Đánh giá impact và quyền truy cập |
-| Tăng memory limit luôn chữa được OOME | Leak và giới hạn khác vẫn tồn tại | Chọn đúng vùng và sửa root cause |
+| `-Xmx` is total RAM the JVM can use | The JVM also uses stacks, metaspace, code cache, native memory | Budget for the entire process/container |
+| Every primitive lives on the stack | Primitives can be fields/array elements on the heap | Distinguish local values from data structures |
+| Every `new` must allocate a physical object on the heap | The JIT can optimize allocations away | Use the semantic model; measure at runtime |
+| Setting a local reference to null frees the object instantly | Other aliases may exist or GC has not run | Consider reachability and GC lifecycles |
+| When heap used drops, RSS must drop too | JVM/OS may retain committed pages | Distinguish used, committed, RSS |
+| Compressed Class Space reserved 1 GiB means 1 GiB RAM used | Reserved is virtual address space | Inspect committed/used |
+| Non-heap MXBean equals all native memory | Excludes allocations outside JVM memory pools | Combine NMT and OS metrics |
+| NMT measures all JNI and native libraries | NMT tracks mainly HotSpot internals | Use native profilers and memory maps if needed |
+| Metaspace holds all static objects | Static fields can reference objects on the heap | Separate class metadata from object graphs |
+| Java 27 still needs `MaxPermSize` | PermGen is an obsolete HotSpot concept | Use modern metaspace |
+| Many classes means a definite leak | Could be normal initialization | Watch trends and class loader lifecycles |
+| Virtual threads use no stack memory | Stacks are managed differently from platform threads, not free | Track stack chunks and task-retained objects |
+| `-Xss1m` means each virtual thread uses 1 MiB native RAM | Virtual threads do not hold dedicated OS stacks permanently | Do not estimate like platform threads |
+| DirectByteBuffer has a heap wrapper so all data is on heap | Backing storage can be in native memory | Check BufferPoolMXBean and native usage |
+| `MaxDirectMemorySize` limits all native memory | Governs only certain direct buffer allocations | Track FFM/JNI/stacks/metaspace separately |
+| `Arena.global()` frees automatically when the method exits | Global arena has an unbounded lifetime | Use an appropriately scoped arena |
+| `System.gc()` fixes memory leaks | Does not fix whatever retains the objects | Trace GC roots/retained paths |
+| Heap dumps are always cheap and harmless | Can pause the app, produce huge files, and expose secrets | Assess impact and access controls |
+| Raising memory limits always cures OOME | Leaks and other limits persist | Identify the right region and fix root cause |
 
-## 19. Hướng dẫn lựa chọn bước chẩn đoán
+## 19. Guide to selecting diagnostic steps
 
-| Triệu chứng chính | Bước ưu tiên |
+| Primary symptom | Priority steps |
 | --- | --- |
-| `Java heap space` | GC logs → histogram/heap dump → GC roots và cache lifecycle |
-| `Metaspace` | `VM.metaspace` → `VM.classloader_stats` → phân tích classloader retention |
-| Native thread creation failure | Thread count/dumps → executor lifecycle → OS/thread quota |
+| `Java heap space` | GC logs → histogram/heap dump → GC roots and cache lifecycle |
+| `Metaspace` | `VM.metaspace` → `VM.classloader_stats` → classloader retention analysis |
+| Native thread creation failure | Thread counts/dumps → executor lifecycle → OS/thread quotas |
 | Direct buffer pressure | `BufferPoolMXBean` → I/O buffer lifecycle → direct memory cap |
-| RSS cao, heap ổn định | NMT + OS metrics → stacks, code, FFM/JNI, memory maps |
-| GC pause cao | JFR/GC logs → allocation/live set → collector/workload tuning |
+| High RSS, stable heap | NMT + OS metrics → stacks, code, FFM/JNI, memory maps |
+| High GC pauses | JFR/GC logs → allocation/live set → collector/workload tuning |
 | Cgroup OOM kill | Container events + RSS + peak workload → process memory budget |
-| Mapped memory nghi ngờ tăng | Buffer pool + OS maps → file channel/mapping lifecycle |
-| Virtual threads nhiều | Thread dump/JFR → task lifecycle, ThreadLocal, request fan-out |
+| Suspected mapped memory growth | Buffer pools + OS maps → file channel/mapping lifecycle |
+| Many virtual threads | Thread dump/JFR → task lifecycle, ThreadLocal, request fan-out |
 
-### Checklist vận hành bộ nhớ Java 27
+### Java 27 memory operations checklist
 
-- [ ] Biết chính xác JVM implementation và JDK version đang chạy.
-- [ ] Đã phân biệt heap, native stack, metaspace, code cache, direct/foreign memory.
-- [ ] `-Xms` và `-Xmx` được cấu hình theo ngân sách process/container, không phải theo cảm tính.
-- [ ] Có giới hạn hợp lý cho platform threads, connection pools, queues và buffer caches.
-- [ ] Biết dùng JMX `MemoryMXBean`, `MemoryPoolMXBean` và `BufferPoolMXBean`.
-- [ ] Không xem `non-heap used` như tổng native RAM.
-- [ ] Đã phân biệt used/committed/reserved/max/RSS và kiểm tra xu hướng qua thời gian.
-- [ ] Có GC logging/JFR phù hợp cho môi trường vận hành.
-- [ ] Nếu cần NMT, đã **bật khi khởi động** và chấp nhận overhead.
-- [ ] Dùng `VM.metaspace` và classloader diagnostics khi class metadata tăng.
-- [ ] Xem số platform threads và giới hạn OS khi gặp native thread failure.
-- [ ] Với virtual threads, không giả định mỗi task có stack native cố định hoặc hoàn toàn miễn phí.
-- [ ] Với direct buffers và FFM arenas, có chính sách lifecycle và giới hạn cấp phát.
-- [ ] Với thư viện native, biết NMT có thể không theo dõi đầy đủ.
-- [ ] Không dựa vào `System.gc()` để giải phóng resource nghiệp vụ.
-- [ ] Chỉ tạo dump trên process được phép và giữ file theo chính sách bảo mật.
-- [ ] Mọi kết luận leak dựa trên **dữ liệu theo thời gian và đường giữ tham chiếu**, không chỉ một snapshot.
+- [ ] Know the exact JVM implementation and JDK version running.
+- [ ] Distinguish heap, native stacks, metaspace, code cache, and direct/foreign memory.
+- [ ] Configure `-Xms` and `-Xmx` from process/container budgets, not guesswork.
+- [ ] Set sensible bounds on platform threads, connection pools, queues, and buffer caches.
+- [ ] Know how to read JMX `MemoryMXBean`, `MemoryPoolMXBean`, and `BufferPoolMXBean`.
+- [ ] Do not treat `non-heap used` as total native RAM.
+- [ ] Distinguish used/committed/reserved/max/RSS and track trends over time.
+- [ ] Configure appropriate GC logging/JFR for the operating environment.
+- [ ] When NMT is needed, **enable it at startup** and account for its overhead.
+- [ ] Use `VM.metaspace` and classloader diagnostics when class metadata grows.
+- [ ] Check platform thread counts and OS limits on native thread creation failures.
+- [ ] For virtual threads, never assume fixed native stacks or zero memory cost.
+- [ ] For direct buffers and FFM arenas, enforce lifecycle policies and allocation bounds.
+- [ ] For native libraries, remember NMT may not capture all allocations.
+- [ ] Do not rely on `System.gc()` to release business resources.
+- [ ] Take dumps only on authorized processes and handle files under security policies.
+- [ ] Base leak conclusions on **time-series data and retaining reference paths**, not one snapshot.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official references
 
-- [Java SE 27 — Java Virtual Machine / Troubleshooting Memory Leaks](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshooting-memory-leaks.html): các dạng lỗi bộ nhớ, heap/metaspace và hướng điều tra.
-- [Java SE 27 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/27/vm/native-memory-tracking.html): phạm vi NMT, reserved/committed, `summary`, `detail`, `baseline` và giới hạn theo dõi.
-- [Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xms`, `-Xmx`, `-Xss`, metaspace/direct-memory flags và unified logging.
-- [Java SE 27 — The jcmd Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `GC.heap_info`, `GC.heap_dump`, `GC.class_histogram`, `VM.metaspace`, `VM.native_memory`, `Thread.dump_to_file` và JFR.
-- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): platform vs virtual threads, carrier, diagnostics và lifecycle.
-- [Java SE 27 — MemoryMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryMXBean.html) và [MemoryUsage](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryUsage.html): heap/non-heap management metrics.
-- [Java SE 27 — MemoryPoolMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html): các memory pools do JVM công bố.
-- [Java SE 27 — BufferPoolMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): thống kê direct/mapped buffer pools.
-- [Java SE 27 — ByteBuffer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/ByteBuffer.html): `allocate`, `allocateDirect` và direct buffers.
-- [Java SE 27 — Arena](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): quản lý scope/lifecycle của memory segments.
+- [Java SE 27 — Java Virtual Machine / Troubleshooting Memory Leaks](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshooting-memory-leaks.html): memory error types, heap/metaspace, and investigation guides.
+- [Java SE 27 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/27/vm/native-memory-tracking.html): NMT scope, reserved/committed, `summary`, `detail`, `baseline`, and tracking limits.
+- [Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xms`, `-Xmx`, `-Xss`, metaspace/direct-memory flags, and unified logging.
+- [Java SE 27 — The jcmd Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `GC.heap_info`, `GC.heap_dump`, `GC.class_histogram`, `VM.metaspace`, `VM.native_memory`, `Thread.dump_to_file`, and JFR.
+- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): platform vs. virtual threads, carriers, diagnostics, and lifecycles.
+- [Java SE 27 — MemoryMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryMXBean.html) and [MemoryUsage](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryUsage.html): heap/non-heap management metrics.
+- [Java SE 27 — MemoryPoolMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html): JVM-exposed memory pools.
+- [Java SE 27 — BufferPoolMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): direct/mapped buffer pool statistics.
+- [Java SE 27 — ByteBuffer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/ByteBuffer.html): `allocate`, `allocateDirect`, and direct buffers.
+- [Java SE 27 — Arena](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): managing scope/lifecycle of memory segments.
 - [Java SE 27 — MemorySegment](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): heap/native segments, bounds/lifetime checks.
 
-**Kết luận:** Khi phân tích JVM của **Java 27**, hãy bắt đầu bằng việc **phân loại vùng bộ nhớ** trước khi chỉnh flag. **Heap** lưu phần lớn dữ liệu đối tượng; **stack** gắn với thực thi method và có mô hình khác nhau giữa platform/virtual threads; **metaspace** lưu class metadata của HotSpot; còn **native memory** gồm buffer, code cache, GC/runtime structures, native stacks và nhiều cấp phát ngoài heap khác. Các con số **used, committed, reserved, RSS** không hoán đổi được. Muốn xử lý sự cố đúng, phải kết hợp GC/JMX/JFR, NMT, `jcmd` và metric của OS, rồi sửa **nguyên nhân giữ dữ liệu hoặc cấp phát quá mức**, thay vì chỉ tăng `-Xmx`.
+**Conclusion:** When analyzing the **Java 27** JVM, begin by **classifying memory regions** before adjusting flags. The **heap** holds most object data; the **stack** is tied to method execution and modeled differently between platform and virtual threads; **metaspace** stores HotSpot class metadata; and **native memory** covers buffers, code cache, GC/runtime structures, native stacks, and other off-heap allocations. The figures **used, committed, reserved, and RSS** are not interchangeable. Troubleshooting effectively requires combining GC/JMX/JFR, NMT, `jcmd`, and OS metrics, then fixing the **source of retention or excessive allocation** instead of merely raising `-Xmx`.

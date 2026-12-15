@@ -1,21 +1,21 @@
-# Tạo thread chưa chạy bằng `unstarted()` và khởi chạy bằng `start()`
+# Creating Unstarted Threads with `unstarted()` and Starting Them with `start()`
 
-## Mục tiêu
+## Objectives
 
-Trong Java 21, `Thread.Builder` cho phép cấu hình thread rồi tạo một đối tượng thread chưa bắt đầu chạy bằng `unstarted(Runnable)`. Khi muốn tác vụ thực sự được thực thi, chương trình gọi `start()` trên đối tượng `Thread` đó.
+In Java 21, `Thread.Builder` lets you configure a thread and create an unstarted thread object using `unstarted(Runnable)`. When you want the task to actually execute, the program calls `start()` on that `Thread` object.
 
-Tách bước tạo và bước khởi chạy giúp ứng dụng chuẩn bị tên thread, loại thread và các thiết lập cần thiết trước khi cho tác vụ chạy. Cách làm này áp dụng cho cả platform thread và virtual thread. Bài học trình bày vòng đời của thread, sự khác nhau giữa `unstarted()`, `start()` và `run()`, cũng như các quy tắc cần tuân thủ khi khởi chạy.
+Separating creation from startup lets an application prepare the thread name, thread type, and required settings before allowing the task to run. This approach applies to both platform threads and virtual threads. This lesson covers the thread lifecycle, the differences among `unstarted()`, `start()`, and `run()`, and the rules to follow when starting threads.
 
-## 1. Hai bước: tạo thread và khởi chạy thread
+## 1. Two Steps: Creating a Thread and Starting a Thread
 
-Một thread được tạo bằng `Thread.Builder.unstarted(task)` ở trạng thái `NEW`. Ở thời điểm này, task đã được gắn với thread nhưng chưa được thực thi.
+A thread created with `Thread.Builder.unstarted(task)` is in the `NEW` state. At this point, the task is attached to the thread but has not yet executed.
 
 ```java
 class UnstartedThreadExample {
     public static void main(String[] args) throws InterruptedException {
         Thread worker = Thread.ofPlatform()
                 .name("report-worker")
-                .unstarted(() -> System.out.println("Đang tạo báo cáo"));
+                .unstarted(() -> System.out.println("Generating report"));
 
         System.out.println(worker.getState()); // NEW
 
@@ -25,25 +25,25 @@ class UnstartedThreadExample {
 }
 ```
 
-Các bước trong ví dụ:
+Steps in the example:
 
-1. `Thread.ofPlatform()` lấy một builder để tạo platform thread.
-2. `name("report-worker")` cấu hình tên cho thread.
-3. `unstarted(...)` tạo đối tượng `Thread` và gắn task, nhưng chưa khởi chạy.
-4. `getState()` trả về `NEW` vì `start()` chưa được gọi.
-5. `start()` yêu cầu JVM khởi chạy thread mới để thực thi task.
-6. `join()` đợi thread hoàn tất trước khi method `main` tiếp tục.
+1. `Thread.ofPlatform()` obtains a builder for creating a platform thread.
+2. `name("report-worker")` configures the thread's name.
+3. `unstarted(...)` creates the `Thread` object and binds the task without starting it.
+4. `getState()` returns `NEW` because `start()` has not been called yet.
+5. `start()` asks the JVM to start the new thread to execute the task.
+6. `join()` waits for the thread to finish before the `main` method continues.
 
-Điểm cần nhớ: `unstarted()` không thực thi task ngay. Task chỉ bắt đầu khi chương trình gọi `start()` trên thread được trả về.
+Key takeaway: `unstarted()` does not execute the task immediately. The task only begins when the program calls `start()` on the returned thread.
 
-## 2. Sử dụng `Thread.Builder.unstarted()`
+## 2. Using `Thread.Builder.unstarted()`
 
-`Thread.Builder` là API cấu hình việc tạo thread. Java 21 cung cấp hai builder chính:
+`Thread.Builder` is the API for configuring thread creation. Java 21 provides two primary builders:
 
-- `Thread.ofPlatform()` trả về `Thread.Builder.OfPlatform` để tạo platform thread.
-- `Thread.ofVirtual()` trả về `Thread.Builder.OfVirtual` để tạo virtual thread.
+- `Thread.ofPlatform()` returns `Thread.Builder.OfPlatform` for creating platform threads.
+- `Thread.ofVirtual()` returns `Thread.Builder.OfVirtual` for creating virtual threads.
 
-Cả hai builder đều cung cấp `unstarted(Runnable task)`, trả về một đối tượng `Thread` chưa chạy. Có thể cấu hình builder trước khi gọi phương thức này, ví dụ đặt tên hoặc cấu hình `UncaughtExceptionHandler`.
+Both builders provide `unstarted(Runnable task)`, which returns an unstarted `Thread` object. You can configure the builder before calling this method, such as setting a name or configuring an `UncaughtExceptionHandler`.
 
 ```java
 class ConfigureBeforeStartExample {
@@ -54,7 +54,7 @@ class ConfigureBeforeStartExample {
                         System.err.println(thread.getName() + ": " + error))
                 .unstarted(() -> processInvoice());
 
-        // Thread chưa chạy; có thể thực hiện các bước chuẩn bị khác ở đây.
+        // The thread is not running yet; other preparation steps can run here.
         System.out.println(worker.getName());  // invoice-worker
         System.out.println(worker.getState()); // NEW
 
@@ -63,59 +63,59 @@ class ConfigureBeforeStartExample {
     }
 
     private static void processInvoice() {
-        System.out.println("Đang xử lý hóa đơn");
+        System.out.println("Processing invoice");
     }
 }
 ```
 
-Builder mô tả cách thread sẽ được tạo. Khi đã gọi `unstarted()`, chương trình nhận được đối tượng `Thread` cụ thể và có thể quyết định thời điểm bắt đầu bằng `start()`.
+The builder describes how the thread will be created. Once `unstarted()` is called, the program receives a concrete `Thread` object and can decide when to start it with `start()`.
 
-## 3. Khởi chạy bằng `Thread.start()`
+## 3. Starting with `Thread.start()`
 
-`start()` là phương thức trên đối tượng `Thread`. Khi được gọi, nó làm cho thread chuyển từ trạng thái chưa khởi chạy sang vòng đời thực thi. JVM sẽ lập lịch cho thread và gọi phương thức `run()` của nó trên thread mới.
+`start()` is a method on the `Thread` object. When called, it transitions the thread from the unstarted state into its execution lifecycle. The JVM schedules the thread and invokes its `run()` method on the new thread.
 
 ```java
 class StartThreadExample {
     public static void main(String[] args) throws InterruptedException {
         Thread worker = Thread.ofPlatform().unstarted(() -> {
-            System.out.println("Task chạy trên: "
+            System.out.println("Task running on: "
                     + Thread.currentThread().getName());
         });
 
         worker.start();
-        System.out.println("main tiếp tục thực hiện công việc");
+        System.out.println("main continues working");
 
         worker.join();
-        System.out.println("worker đã hoàn tất");
+        System.out.println("worker has finished");
     }
 }
 ```
 
-`start()` không đợi task hoàn tất. Sau khi gọi `start()`, thread gọi có thể tiếp tục chạy trong khi worker được JVM lập lịch độc lập. Thứ tự giữa dòng `main tiếp tục...` và dòng được in từ worker không được bảo đảm; kết quả phụ thuộc vào lịch thực thi.
+`start()` does not wait for the task to complete. After calling `start()`, the calling thread can continue running while the worker is scheduled independently by the JVM. The order between the `main continues...` line and the line printed by the worker is not guaranteed; the output depends on execution scheduling.
 
-Nếu cần đợi task hoàn tất trước khi tiếp tục, gọi `join()`. `join()` là thao tác chờ, còn `start()` là thao tác khởi chạy; hai phương thức giải quyết hai nhu cầu khác nhau.
+If you need to wait for the task to complete before proceeding, call `join()`. `join()` is a waiting operation, whereas `start()` is a startup operation; the two methods serve different needs.
 
-## 4. Phân biệt `unstarted()`, `start()` và `run()`
+## 4. Distinguishing `unstarted()`, `start()`, and `run()`
 
-Ba phương thức có vai trò khác nhau:
+The three methods have distinct roles:
 
-| Phương thức | Được gọi trên | Hành vi |
+| Method | Called on | Behavior |
 |---|---|---|
-| `unstarted(task)` | `Thread.Builder` | Tạo đối tượng thread ở trạng thái `NEW`, gắn task nhưng chưa chạy |
-| `start()` | Đối tượng `Thread` | Khởi chạy thread mới; JVM thực thi `run()` trên thread đó |
-| `run()` | Đối tượng `Thread` | Gọi trực tiếp phương thức `run()` trên thread hiện tại, không tạo thread mới |
+| `unstarted(task)` | `Thread.Builder` | Creates a thread object in the `NEW` state with the task attached, without running it |
+| `start()` | `Thread` object | Starts a new thread; the JVM executes `run()` on that thread |
+| `run()` | `Thread` object | Calls the `run()` method directly on the current thread without creating a new thread |
 
-Ví dụ sau minh họa khác biệt giữa `run()` và `start()`:
+The following example illustrates the difference between `run()` and `start()`:
 
 ```java
 class RunVersusStartExample {
     public static void main(String[] args) throws InterruptedException {
         Thread worker = Thread.ofPlatform().unstarted(() ->
-                System.out.println("Đang chạy trên "
+                System.out.println("Running on "
                         + Thread.currentThread().getName()));
 
         worker.run();
-        System.out.println(worker.getState()); // Vẫn là NEW
+        System.out.println(worker.getState()); // Still NEW
 
         worker.start();
         worker.join();
@@ -123,52 +123,52 @@ class RunVersusStartExample {
 }
 ```
 
-Lần gọi `worker.run()` đầu tiên thực thi task ngay trên thread đang gọi, thường là `main`; nó không thay đổi trạng thái của đối tượng `worker` thành đã khởi chạy. Sau đó, `worker.start()` vẫn khởi chạy thread mới và task được thực thi thêm một lần trên thread đó.
+The first `worker.run()` call executes the task immediately on the calling thread, usually `main`; it does not change the `worker` object's state to started. Afterward, `worker.start()` still launches a new thread, and the task executes once more on that thread.
 
-Vì vậy, khi mục tiêu là chạy đồng thời trên một thread riêng, phải gọi `start()`. Gọi `run()` trực tiếp không phải cách thay thế cho `start()`.
+Therefore, when the goal is to run concurrently on a separate thread, you must call `start()`. Calling `run()` directly is not a substitute for `start()`.
 
-## 5. Vòng đời và trạng thái của thread
+## 5. Thread Lifecycle and States
 
-Một đối tượng thread có các trạng thái được biểu diễn bởi `Thread.State`:
+A thread object has states represented by `Thread.State`:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `NEW` | Đã tạo nhưng chưa gọi `start()` |
-| `RUNNABLE` | Đang thực thi trong JVM hoặc sẵn sàng được hệ điều hành cấp CPU |
-| `BLOCKED` | Đang chờ lấy monitor lock để vào hoặc tiếp tục một vùng `synchronized` |
-| `WAITING` | Đang chờ vô thời hạn một hành động của thread khác |
-| `TIMED_WAITING` | Đang chờ trong một khoảng thời gian giới hạn |
-| `TERMINATED` | Đã kết thúc thực thi |
+| `NEW` | Created, but `start()` has not yet been called |
+| `RUNNABLE` | Executing in the JVM or ready to be scheduled CPU time by the operating system |
+| `BLOCKED` | Waiting to acquire a monitor lock to enter or re-enter a `synchronized` block |
+| `WAITING` | Waiting indefinitely for another thread to perform an action |
+| `TIMED_WAITING` | Waiting for a bounded period of time |
+| `TERMINATED` | Has finished executing |
 
-Luồng đơn giản của một thread thường là:
+The simplified flow of a thread is typically:
 
 ```mermaid
 stateDiagram-v2
     [*] --> NEW: unstarted(task)
     NEW --> RUNNABLE: start()
-    RUNNABLE --> WAITING: chờ không thời hạn
-    RUNNABLE --> TIMED_WAITING: sleep hoặc chờ có thời hạn
-    RUNNABLE --> BLOCKED: chờ monitor lock
-    WAITING --> RUNNABLE: được đánh thức
-    TIMED_WAITING --> RUNNABLE: hết thời gian hoặc được đánh thức
-    BLOCKED --> RUNNABLE: lấy được monitor lock
-    RUNNABLE --> TERMINATED: run() kết thúc
+    RUNNABLE --> WAITING: wait indefinitely
+    RUNNABLE --> TIMED_WAITING: sleep or timed wait
+    RUNNABLE --> BLOCKED: wait for monitor lock
+    WAITING --> RUNNABLE: woken up
+    TIMED_WAITING --> RUNNABLE: timeout elapsed or woken up
+    BLOCKED --> RUNNABLE: monitor lock acquired
+    RUNNABLE --> TERMINATED: run() ends
     TERMINATED --> [*]
 ```
 
-Sơ đồ chỉ mô tả một số chuyển trạng thái thường gặp. Thread có thể chuyển qua lại giữa `RUNNABLE`, `BLOCKED`, `WAITING` và `TIMED_WAITING` trong quá trình chạy. Khi task kết thúc, thread chuyển sang `TERMINATED` và không thể khởi chạy lại.
+The diagram only illustrates a subset of common state transitions. A thread can move back and forth among `RUNNABLE`, `BLOCKED`, `WAITING`, and `TIMED_WAITING` during execution. When the task finishes, the thread transitions to `TERMINATED` and cannot be started again.
 
-Không nên dựa vào việc đọc `getState()` ngay sau `start()` để kết luận task đã chạy đến đâu. Thread có thể chưa được lập lịch, đang chạy hoặc đã kết thúc trước khi thread gọi kịp quan sát trạng thái.
+Do not rely on reading `getState()` immediately after `start()` to determine how far the task has progressed. The thread may not yet be scheduled, may be running, or may have already terminated before the calling thread observes its state.
 
-## 6. Một thread chỉ được `start()` một lần
+## 6. A Thread Can Only Be Started (`start()`) Once
 
-Một đối tượng `Thread` chỉ có thể được khởi chạy một lần. Nếu gọi `start()` lần thứ hai trên cùng đối tượng, Java ném `IllegalThreadStateException`.
+A `Thread` object can only be started once. Calling `start()` a second time on the same object causes Java to throw `IllegalThreadStateException`.
 
 ```java
 class StartOnlyOnceExample {
     public static void main(String[] args) throws InterruptedException {
         Thread worker = Thread.ofPlatform().unstarted(
-                () -> System.out.println("Đang chạy"));
+                () -> System.out.println("Running"));
 
         worker.start();
         worker.join();
@@ -178,7 +178,7 @@ class StartOnlyOnceExample {
 }
 ```
 
-Quy tắc này vẫn đúng sau khi thread đã ở trạng thái `TERMINATED`. Không thể dùng lại cùng một đối tượng `Thread` để chạy task lần nữa. Nếu cần thực hiện công việc một lần nữa, hãy tạo một đối tượng thread mới:
+This rule still holds after the thread has reached the `TERMINATED` state. You cannot reuse the same `Thread` object to run the task again. If you need to perform the work again, create a new thread object:
 
 ```java
 class CreateNewThreadForRetry {
@@ -187,22 +187,22 @@ class CreateNewThreadForRetry {
     }
 
     public static void main(String[] args) throws InterruptedException {
-        Thread first = newWorker(() -> System.out.println("Lần chạy thứ nhất"));
+        Thread first = newWorker(() -> System.out.println("First run"));
         first.start();
         first.join();
 
-        Thread second = newWorker(() -> System.out.println("Lần chạy thứ hai"));
+        Thread second = newWorker(() -> System.out.println("Second run"));
         second.start();
         second.join();
     }
 }
 ```
 
-Mỗi lần chạy dùng một đối tượng `Thread` mới. Với ứng dụng cần thực thi nhiều task theo vòng đời quản lý tập trung, `ExecutorService` thường phù hợp hơn việc tự tạo và quản lý từng thread.
+Each run uses a new `Thread` object. For applications that need to execute many tasks under a centralized lifecycle, `ExecutorService` is usually more suitable than creating and managing individual threads manually.
 
-## 7. Tạo virtual thread chưa chạy rồi mới khởi chạy
+## 7. Creating an Unstarted Virtual Thread Before Starting It
 
-`unstarted()` cũng dùng được với virtual thread. Cách này hữu ích khi muốn chuẩn bị tác vụ trước rồi quyết định thời điểm cho nó bắt đầu:
+`unstarted()` also works with virtual threads. This is useful when you want to prepare a task first and decide later when it should begin:
 
 ```java
 class UnstartedVirtualThreadExample {
@@ -223,27 +223,27 @@ class UnstartedVirtualThreadExample {
 }
 ```
 
-Virtual thread vẫn là một đối tượng `Thread` và cũng cần `start()` để bắt đầu thực thi nếu được tạo bằng `unstarted()`. Khác biệt nằm ở cách JVM lập lịch: virtual thread được chạy trên carrier platform thread do JVM quản lý. Virtual thread luôn là daemon thread và không thể đặt priority như platform thread.
+A virtual thread is still a `Thread` object and likewise requires `start()` to begin executing if created with `unstarted()`. The difference lies in how the JVM schedules it: a virtual thread runs on a carrier platform thread managed by the JVM. Virtual threads are always daemon threads and cannot have a custom priority set like platform threads.
 
-Nếu không cần trì hoãn thời điểm khởi chạy, có thể dùng `Thread.ofVirtual().start(task)` để tạo và bắt đầu virtual thread trong một bước. Bài học này dùng `unstarted()` để thể hiện rõ ranh giới giữa chuẩn bị và thực thi.
+If you do not need to delay the start time, you can use `Thread.ofVirtual().start(task)` to create and start a virtual thread in a single step. This lesson uses `unstarted()` to clearly demonstrate the boundary between preparation and execution.
 
-## 8. `Thread.Builder.start(task)` và `Thread.start()` khác nhau thế nào?
+## 8. How Do `Thread.Builder.start(task)` and `Thread.start()` Differ?
 
-`Thread.Builder` cũng có phương thức `start(Runnable task)`. Phương thức này tạo thread từ builder và khởi chạy ngay, trả về đối tượng `Thread` đã bắt đầu. Còn `unstarted(task)` chỉ tạo thread; chương trình phải gọi `Thread.start()` sau đó.
+`Thread.Builder` also has a `start(Runnable task)` method. This method creates a thread from the builder and starts it immediately, returning the started `Thread` object. By contrast, `unstarted(task)` only creates the thread; the program must call `Thread.start()` afterward.
 
 ```java
 class BuilderStartComparison {
     public static void main(String[] args) throws InterruptedException {
         Thread createdOnly = Thread.ofPlatform()
                 .name("delayed-worker")
-                .unstarted(() -> System.out.println("Chạy sau khi gọi start()"));
+                .unstarted(() -> System.out.println("Runs after calling start()"));
 
-        // Có thể chuẩn bị hoặc quyết định thời điểm chạy ở đây.
+        // Preparation or start-time decision can happen here.
         createdOnly.start();
 
         Thread createdAndStarted = Thread.ofPlatform()
                 .name("immediate-worker")
-                .start(() -> System.out.println("Builder đã khởi chạy task"));
+                .start(() -> System.out.println("Builder started the task"));
 
         createdOnly.join();
         createdAndStarted.join();
@@ -251,23 +251,23 @@ class BuilderStartComparison {
 }
 ```
 
-| Cách gọi | Thời điểm task bắt đầu |
+| Call | When the task starts |
 |---|---|
-| `builder.unstarted(task)` rồi `thread.start()` | Do chương trình quyết định sau khi tạo thread |
-| `builder.start(task)` | Bắt đầu ngay trong lời gọi builder |
+| `builder.unstarted(task)` then `thread.start()` | Decided by the program after creating the thread |
+| `builder.start(task)` | Starts immediately within the builder call |
 
-Chọn `unstarted()` khi cần trì hoãn, lưu hoặc chuyển giao đối tượng thread trước khi khởi chạy. Chọn `builder.start(task)` khi không cần khoảng chuẩn bị riêng và muốn tạo rồi chạy ngay.
+Choose `unstarted()` when you need to delay, store, or hand off the thread object before starting it. Choose `builder.start(task)` when no separate preparation window is needed and you want to create and run immediately.
 
-## 9. Quan hệ hiển thị bộ nhớ khi gọi `start()`
+## 9. Memory Visibility Relationship When Calling `start()`
 
-Java Memory Model quy định rằng mọi hành động xảy ra trước lời gọi `Thread.start()` có quan hệ *happens-before* với các hành động trong thread mới. Điều này bảo đảm dữ liệu được chuẩn bị trước khi khởi chạy có thể được thread mới nhìn thấy theo quy tắc bộ nhớ của Java.
+The Java Memory Model specifies that every action occurring prior to a `Thread.start()` call has a *happens-before* relationship with actions in the new thread. This guarantees that data prepared before starting is visible to the new thread under Java's memory rules.
 
 ```java
 class StartVisibilityExample {
     private static String message;
 
     public static void main(String[] args) throws InterruptedException {
-        message = "Dữ liệu đã chuẩn bị";
+        message = "Prepared data";
 
         Thread worker = Thread.ofPlatform().unstarted(() ->
                 System.out.println(message));
@@ -278,13 +278,13 @@ class StartVisibilityExample {
 }
 ```
 
-Gán `message` xảy ra trước `start()`, nên hành động đó happens-before các hành động trong worker. Trong ví dụ, worker nhìn thấy giá trị đã được gán trước khi bắt đầu.
+Assigning `message` occurs before `start()`, so that action happens-before actions in the worker. In the example, the worker sees the value assigned before it started.
 
-`start()` không tự bảo vệ các lần đọc/ghi đồng thời xảy ra sau khi thread đã chạy. Nếu nhiều thread cùng truy cập và cập nhật mutable state, vẫn cần dùng `synchronized`, `volatile`, lock, atomic variable hoặc cơ chế đồng bộ phù hợp.
+`start()` does not automatically protect concurrent reads/writes that occur after the thread is already running. If multiple threads access and update mutable state together, you still need `synchronized`, `volatile`, locks, atomic variables, or an appropriate synchronization mechanism.
 
-## 10. Xử lý interrupt và lỗi trong task
+## 10. Handling Interrupts and Errors in Tasks
 
-`start()` không truyền kết quả hoặc exception của task về thread gọi. Nếu task bị interrupt trong lúc chờ, code chạy trên worker cần quyết định cách xử lý. Với các method có thể ném `InterruptedException`, không nên nuốt tín hiệu interrupt:
+`start()` does not propagate task results or exceptions back to the calling thread. If a task is interrupted while waiting, code running on the worker must decide how to handle it. For methods that can throw `InterruptedException`, do not swallow the interrupt signal:
 
 ```java
 class InterruptAwareWorker {
@@ -294,7 +294,7 @@ class InterruptAwareWorker {
                 performWork();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                System.out.println("Worker nhận yêu cầu dừng");
+                System.out.println("Worker received stop request");
             }
         });
 
@@ -308,21 +308,21 @@ class InterruptAwareWorker {
 }
 ```
 
-Nếu task ném exception không được xử lý, thread đó kết thúc và JVM gọi `UncaughtExceptionHandler` nếu đã cấu hình. Exception không tự động được ném lại trên thread đã gọi `start()`. Với tác vụ cần thu kết quả và lỗi có cấu trúc, hãy cân nhắc `Future` và `ExecutorService` thay vì tự truyền kết quả giữa các thread.
+If a task throws an unhandled exception, that thread terminates and the JVM invokes the `UncaughtExceptionHandler` if one is configured. The exception is not automatically rethrown on the thread that called `start()`. For tasks requiring structured collection of results and errors, consider `Future` and `ExecutorService` instead of manually passing results between threads.
 
-## 11. Checklist khi dùng `unstarted()` và `start()`
+## 11. Checklist When Using `unstarted()` and `start()`
 
-Trước khi khởi chạy thread, hãy kiểm tra:
+Before starting a thread, check:
 
-1. Đã chọn đúng loại thread: platform hay virtual?
-2. Đã cấu hình tên và exception handler cần thiết trên builder chưa?
-3. Task đã sẵn sàng và dữ liệu cần thiết đã được chuẩn bị trước `start()` chưa?
-4. Có đúng một nơi chịu trách nhiệm gọi `start()` cho đối tượng thread đó không?
-5. Nếu cần chờ hoàn tất, đã dùng `join()` hoặc cơ chế quản lý task phù hợp chưa?
-6. Task có xử lý interrupt và exception theo hợp đồng của ứng dụng không?
-7. Có đang nhầm gọi `run()` trực tiếp với việc khởi chạy thread mới không?
-8. Có đang cố khởi chạy lại một đối tượng thread đã bắt đầu hoặc đã kết thúc không?
+1. Did you choose the right thread type: platform or virtual?
+2. Did you configure the required name and exception handler on the builder?
+3. Is the task ready and is the required data prepared before `start()`?
+4. Is there a single place responsible for calling `start()` on that thread object?
+5. If waiting for completion is required, are you using `join()` or an appropriate task management mechanism?
+6. Does the task handle interrupts and exceptions according to the application's contract?
+7. Are you confusing calling `run()` directly with starting a new thread?
+8. Are you attempting to restart a thread object that has already been started or has terminated?
 
-## Kết luận
+## Conclusion
 
-`Thread.Builder.unstarted(task)` tạo một đối tượng thread ở trạng thái `NEW` mà chưa thực thi task. Khi cần bắt đầu, gọi `Thread.start()`; JVM sẽ lập lịch cho thread mới chạy độc lập. Quy tắc này áp dụng cho cả platform thread và virtual thread trong Java 21. Hãy phân biệt `Thread.start()` với `Thread.run()` và `Thread.Builder.start(task)`, nhớ rằng một đối tượng thread chỉ được khởi chạy một lần, và dùng `join()` khi cần đợi task hoàn tất.
+`Thread.Builder.unstarted(task)` creates a thread object in the `NEW` state without executing the task. When ready to begin, call `Thread.start()`; the JVM schedules the new thread to run independently. This rule applies to both platform threads and virtual threads in Java 21. Distinguish `Thread.start()` from `Thread.run()` and `Thread.Builder.start(task)`, remember that a thread object can only be started once, and use `join()` when you need to wait for the task to finish.

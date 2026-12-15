@@ -1,8 +1,8 @@
-# Annotation lặp ở khai báo hoặc vị trí sử dụng kiểu trong Java
+# Repeatable Annotations on Declarations or Type-Use Locations in Java
 
-Từ **Java 8**, Java hỗ trợ hai tính năng phối hợp chặt chẽ: **repeatable annotations** (`@Repeatable` — cho phép xuất hiện nhiều annotation cùng kiểu ở một vị trí) và **type annotations** (`@Target(ElementType.TYPE_USE)` — cho phép gắn annotation vào một kiểu được sử dụng trong mã). Điều dễ nhầm là annotation có thể mô tả **một khai báo** (*declaration*) hoặc mô tả **kiểu dữ liệu tại chỗ được sử dụng** (*type use*). Một kiểu annotation có thể hỗ trợ **cả hai**, nhưng đó không phải hai vị trí metadata đồng nhất.
+Since **Java 8**, Java has supported two closely coordinated features: **repeatable annotations** (`@Repeatable` — allowing multiple annotations of the same type at one location) and **type annotations** (`@Target(ElementType.TYPE_USE)` — allowing annotations to attach to a type where it is used in code). What is easy to confuse is that an annotation can describe **a declaration** or describe **a data type at its point of use** (*type use*). An annotation type can support **both**, yet those are not identical metadata locations.
 
-Ví dụ hai trường hợp khác nhau:
+Two different cases:
 
 ```java
 @Audit("reviewed")
@@ -12,7 +12,7 @@ public String title() {
 }
 ```
 
-Ở ví dụ này, giả sử `@Audit` có `@Target(ElementType.METHOD)`. Hai annotation đánh dấu **khai báo method** `title()`.
+In this example, assume `@Audit` has `@Target(ElementType.METHOD)`. Both annotations mark the **method declaration** `title()`.
 
 ```java
 public @TypeMark("non-null") @TypeMark("display") String title() {
@@ -20,37 +20,37 @@ public @TypeMark("non-null") @TypeMark("display") String title() {
 }
 ```
 
-Ở đây, giả sử `@TypeMark` có `@Target(ElementType.TYPE_USE)`. Hai annotation gắn vào **kiểu trả về `String`**, không phải bản thân method declaration theo mục tiêu `METHOD`.
+Here, assume `@TypeMark` has `@Target(ElementType.TYPE_USE)`. Both annotations attach to the **return type `String`**, not the method declaration itself under the `METHOD` target.
 
-Cùng là hai annotation lặp, nhưng công cụ đọc metadata phải hỏi **đúng vị trí**:
+Both have two repeated annotations, yet metadata-reading tools must query the **right location**:
 
-- Khai báo method: `Method.getDeclaredAnnotationsByType(Audit.class)`.
-- Kiểu trả về method: `Method.getAnnotatedReturnType().getAnnotationsByType(TypeMark.class)`.
+- Method declaration: `Method.getDeclaredAnnotationsByType(Audit.class)`.
+- Method return type: `Method.getAnnotatedReturnType().getAnnotationsByType(TypeMark.class)`.
 
-Nội dung này giải thích cú pháp, ranh giới giữa hai nhóm ngữ cảnh, quy tắc `@Target` của annotation lặp và container, cách đọc reflection, tương tác với field/parameter/generic/array, những lỗi thường gặp và một chương trình chạy được bằng JDK 17+.
+This lesson explains the syntax, the boundary between the two context groups, `@Target` rules for repeatable annotations and containers, how to read via reflection, interactions with fields/parameters/generics/arrays, common pitfalls, and a runnable program for JDK 17+.
 
-> **Phạm vi hiện hành:** các cơ chế `@Repeatable`, `TYPE_USE`, `AnnotatedType` và các API reflection `...AnnotationsByType` được giới thiệu từ Java 8, vẫn là thành phần của Java SE hiện đại. Không cần framework hoặc API legacy để sử dụng chúng. Annotation chỉ mang metadata; cơ chế kiểm tra hoặc xử lý nghiệp vụ phụ thuộc vào công cụ dùng metadata ấy.
+> **Current scope:** `@Repeatable`, `TYPE_USE`, `AnnotatedType`, and the `...AnnotationsByType` reflection APIs were introduced in Java 8 and remain part of modern Java SE. No legacy frameworks or APIs are needed to use them. Annotations only carry metadata; enforcement or business processing depends on the tool consuming that metadata.
 
-## 1. Hai ngữ cảnh annotation cần phân biệt
+## 1. Two annotation contexts to distinguish
 
-### 1.1. Declaration annotation: mô tả thực thể được khai báo
+### 1.1. Declaration annotation: describing a declared entity
 
-Một **declaration annotation** nói về một phần tử được khai báo trong chương trình. Những target phổ biến:
+A **declaration annotation** speaks about an element declared in the program. Common targets:
 
-| `ElementType` | Vị trí khai báo điển hình | Ví dụ ý nghĩa metadata |
+| `ElementType` | Typical declaration location | Example metadata meaning |
 | --- | --- | --- |
-| `TYPE` | Khai báo class, interface, enum, record | Nhãn trạng thái của một kiểu |
-| `METHOD` | Khai báo phương thức | Nhật ký, route, quy ước xử lý method |
-| `FIELD` | Khai báo field | Cấu hình, mapping một thuộc tính |
-| `PARAMETER` | Khai báo formal parameter | Quy tắc validate một tham số |
-| `CONSTRUCTOR` | Khai báo constructor | Metadata về khởi tạo |
-| `TYPE_PARAMETER` | Khai báo type parameter generic | Metadata dành cho tham số kiểu |
-| `ANNOTATION_TYPE` | Khai báo annotation type | Metadata cho một annotation |
-| `LOCAL_VARIABLE` | Khai báo biến cục bộ | Metadata sử dụng tại mức mã nguồn/công cụ |
+| `TYPE` | Class, interface, enum, record declaration | Status label of a type |
+| `METHOD` | Method declaration | Logging, routing, method processing convention |
+| `FIELD` | Field declaration | Configuration, mapping of a property |
+| `PARAMETER` | Formal parameter declaration | Validation rule for a parameter |
+| `CONSTRUCTOR` | Constructor declaration | Initialization metadata |
+| `TYPE_PARAMETER` | Generic type parameter declaration | Metadata for a type parameter |
+| `ANNOTATION_TYPE` | Annotation type declaration | Metadata for an annotation |
+| `LOCAL_VARIABLE` | Local variable declaration | Metadata used at source/tool level |
 
-Những hằng `ElementType` này có thể được kết hợp trong một `@Target({...})`. Không phải mọi annotation đều nên hỗ trợ mọi vị trí: target càng rộng, người sử dụng càng dễ gắn annotation vào nơi mà công cụ xử lý không mong đợi.
+These `ElementType` constants can be combined in a single `@Target({...})`. Not every annotation should support every location: the broader the target, the easier it is for users to place an annotation where processing tools do not expect it.
 
-Ví dụ một annotation lặp trên method declaration:
+Example of a repeatable annotation on a method declaration:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -67,20 +67,20 @@ Ví dụ một annotation lặp trên method declaration:
 }
 ```
 
-Các khai báo này cần các import `java.lang.annotation.*` tương ứng. Khi lặp hai `@Audit` trên một method, chúng là metadata của method declaration.
+These declarations require corresponding `java.lang.annotation.*` imports. When repeating two `@Audit` annotations on a method, they belong to the method declaration's metadata.
 
-### 1.2. Type-use annotation: mô tả một kiểu tại vị trí được sử dụng
+### 1.2. Type-use annotation: describing a type at its point of use
 
-`ElementType.TYPE_USE` áp dụng cho các **type contexts** theo Java Language Specification, ví dụ:
+`ElementType.TYPE_USE` applies to **type contexts** per the Java Language Specification, such as:
 
-- Kiểu của field, local variable hoặc formal parameter.
-- Kiểu trả về của method, bao gồm các thành phần kiểu được annotation hợp lệ.
-- Kiểu của một type argument trong generic: `List<@Mark String>`.
-- Các thành phần kiểu mảng: `String @Mark []`.
-- Kiểu receiver của instance method: `void work(@Mark Worker this)`.
-- Kiểu dùng trong cast, `new`, `extends`, `implements` và các vị trí khác mà JLS xác định.
+- The type of a field, local variable, or formal parameter.
+- The return type of a method, including valid annotated type components.
+- The type of a type argument in generics: `List<@Mark String>`.
+- Array type components: `String @Mark []`.
+- The receiver type of an instance method: `void work(@Mark Worker this)`.
+- Types used in casts, `new`, `extends`, `implements`, and other locations defined by the JLS.
 
-Ví dụ annotation lặp trên type use:
+Example of a repeatable annotation on a type use:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -97,38 +97,38 @@ Ví dụ annotation lặp trên type use:
 }
 ```
 
-Sau đó, ở ngữ cảnh hợp lệ:
+Then, in a valid context:
 
 ```java
 List<@TypeMark("normalized")
      @TypeMark("validated") String> names;
 ```
 
-Hai `@TypeMark` mô tả **type argument `String`** trong `List<String>`, không phải bản thân field declaration hoặc kiểu `List` bên ngoài. Để lấy chúng bằng reflection, phải đi từ `Field.getAnnotatedType()` đến **type argument** tương ứng.
+Both `@TypeMark` annotations describe the **type argument `String`** inside `List<String>`, not the field declaration itself or the outer `List` type. To retrieve them via reflection, you must traverse from `Field.getAnnotatedType()` to the corresponding **type argument**.
 
-**Lưu ý:** bản thân hằng `TYPE_USE` không có nghĩa Java sẽ tự kiểm tra điều kiện “normalized” hoặc “validated”. Đây chỉ là tên metadata mà bạn hoặc một tool có thể diễn giải.
+**Note:** the `TYPE_USE` constant itself does not mean Java automatically checks "normalized" or "validated" conditions. These are simply metadata names that you or a tool can interpret.
 
-### 1.3. Một vị trí cú pháp có thể thuộc cả hai nhóm
+### 1.3. A single syntactic position can belong to both groups
 
-Ví dụ khai báo field:
+Consider a field declaration:
 
 ```java
 @Mark String code;
 ```
 
-Theo `@Target` của `Mark`, annotation ở vị trí này có thể được hiểu là:
+Depending on `Mark`'s `@Target`, an annotation at this position can be interpreted as:
 
-1. Chỉ áp dụng cho **field declaration** khi `Mark` có target `FIELD` nhưng không `TYPE_USE`.
-2. Chỉ áp dụng cho **type use của `String`** khi `Mark` có target `TYPE_USE` nhưng không `FIELD`.
-3. Áp dụng **đồng thời** cho field declaration và type use khi `Mark` hỗ trợ cả `FIELD` lẫn `TYPE_USE` và ngữ cảnh thỏa luật JLS.
+1. Applying only to the **field declaration** when `Mark` has target `FIELD` but not `TYPE_USE`.
+2. Applying only to the **type use of `String`** when `Mark` has target `TYPE_USE` but not `FIELD`.
+3. Applying **simultaneously** to both the field declaration and the type use when `Mark` supports both `FIELD` and `TYPE_USE` and the context satisfies JLS rules.
 
-Cơ chế thứ ba quan trọng: cú pháp chỉ hiển thị một `@Mark` trước field nhưng có thể đóng góp metadata tới **hai nơi khác nhau** trong mô hình reflection/class file. Không được kết luận “annotation nằm trước field nên chắc chắn chỉ là declaration annotation”.
+The third mechanism is important: syntax shows just one `@Mark` before the field, yet it can contribute metadata to **two different places** in the reflection/class-file model. Never conclude "the annotation sits before the field, so it must only be a declaration annotation".
 
-JLS cũng có các quy tắc đặc biệt cho annotation trên **class/interface/type parameter declaration** khi kiểu annotation chỉ khai báo `TYPE_USE`. Vì vậy, cách đọc chính xác luôn dựa trên **ngữ cảnh ngôn ngữ + `@Target`**, không chỉ dựa vào vị trí ký tự `@`.
+The JLS also has special rules for annotations on **class/interface/type parameter declarations** when an annotation type declares only `TYPE_USE`. Therefore, accurate interpretation always relies on **language context + `@Target`**, not solely on where the `@` character appears.
 
-## 2. `@Repeatable` là gì và container hoạt động ra sao?
+## 2. What is `@Repeatable` and how does the container work?
 
-Một repeatable annotation type cần chỉ ra **containing annotation type** bằng `@Repeatable(Container.class)`.
+A repeatable annotation type must indicate its **containing annotation type** via `@Repeatable(Container.class)`.
 
 ```java
 @Repeatable(Labels.class)
@@ -141,7 +141,7 @@ Một repeatable annotation type cần chỉ ra **containing annotation type** b
 }
 ```
 
-Trong một vị trí mà cả `Label` và `Labels` đều được phép dùng, Java cho phép:
+In a location where both `Label` and `Labels` are permitted, Java allows:
 
 ```java
 @Label("one")
@@ -150,9 +150,9 @@ class Example {
 }
 ```
 
-Compiler biểu diễn nhiều `@Label` thông qua một **container annotation ngầm** có mảng `Labels.value()` chứa hai base annotation theo thứ tự xuất hiện.
+The compiler represents multiple `@Label` annotations through an **implicit container annotation** whose `Labels.value()` array holds the two base annotations in order of appearance.
 
-Cú pháp tương đương về cấu trúc:
+Structurally equivalent syntax:
 
 ```java
 @Labels({@Label("one"), @Label("two")})
@@ -160,24 +160,24 @@ class Example {
 }
 ```
 
-Hai ví dụ trên là **hai cách trình bày riêng**, không đặt cạnh nhau trên cùng một class declaration. Khi người dùng có nhu cầu thao tác container trực tiếp, họ có thể viết `@Labels` tường minh.
+These two examples are **two separate ways of writing**, not placed side by side on the same class declaration. When users need to manipulate the container directly, they can write `@Labels` explicitly.
 
-### 2.1. Điều kiện để container hợp lệ
+### 2.1. Conditions for a valid container
 
-Với `@Repeatable(Labels.class)` trên `Label`:
+Given `@Repeatable(Labels.class)` on `Label`:
 
-- Container `Labels` phải có **`Label[] value();`** — đúng tên `value` và đúng kiểu mảng.
-- Nếu container có các annotation elements khác `value`, chúng phải có **default value**.
-- Retention của container **không được ngắn hơn** retention của base annotation.
-- `@Target` của container phải đáp ứng quy tắc tương thích với target của base annotation.
-- Nếu base annotation có `@Documented`, container cũng phải có.
-- Nếu base annotation có `@Inherited`, container cũng phải có.
+- Container `Labels` must have **`Label[] value();`** — exact name `value` and exact array type.
+- If the container has annotation elements other than `value`, they must have **default values**.
+- The container's retention **must not be shorter** than the base annotation's retention.
+- The container's `@Target` must satisfy compatibility rules with the base annotation's target.
+- If the base annotation has `@Documented`, the container must also have it.
+- If the base annotation has `@Inherited`, the container must also have it.
 
-Các điều kiện này được compiler kiểm tra. Một kiểu chỉ ghi `@Repeatable(X.class)` mà `X` không có `value()` phù hợp **không đủ** để làm annotation lặp hợp lệ.
+These conditions are checked by the compiler. A type merely writing `@Repeatable(X.class)` where `X` lacks a proper `value()` is **not sufficient** to be a valid repeatable annotation.
 
-### 2.2. Mối liên hệ giữa `@Target` của base và container
+### 2.2. Relationship between base and container `@Target`
 
-Khi bạn muốn lặp trên **method declarations**, cả base và container cần áp dụng được vào method declaration context. Cách viết dễ hiểu:
+When you want repetition on **method declarations**, both base and container must be applicable in method declaration contexts. Easy-to-read form:
 
 ```java
 @Target(ElementType.METHOD)
@@ -188,7 +188,7 @@ Khi bạn muốn lặp trên **method declarations**, cả base và container c�
 @interface Audits { Audit[] value(); }
 ```
 
-Khi bạn muốn lặp trên **type uses**, cả base và container cần áp dụng được vào type context:
+When you want repetition on **type uses**, both base and container must be applicable in type contexts:
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -199,21 +199,21 @@ Khi bạn muốn lặp trên **type uses**, cả base và container cần áp d�
 @interface TypeMarks { TypeMark[] value(); }
 ```
 
-Đừng viết `@Target(METHOD)` chỉ trên container rồi mong lặp `@TypeMark` bên trong generic `List<...>`: target `METHOD` không thích hợp cho type argument.
+Do not put `@Target(METHOD)` only on the container and expect to repeat `@TypeMark` inside generic `List<...>`: target `METHOD` is inappropriate for a type argument.
 
-**Nuance của JLS:** target của base và container **không nhất thiết giống hệt nhau**. Container có thể áp dụng ở một tập vị trí hẹp hơn khi thỏa quan hệ `@Target` theo `9.6.3`; điều này cũng có thể làm **một số vị trí cho phép annotation đơn lẻ nhưng không cho phép nhiều annotation lặp**. Cách an toàn khi thiết kế API thông thường là cho hai kiểu cùng danh sách target phù hợp với nhu cầu thật.
+**JLS nuance:** base and container targets **do not have to be identical**. The container can apply to a narrower set of locations when satisfying `@Target` relationships under `9.6.3`; this can also cause **some locations to permit a single annotation while disallowing multiple repeated annotations**. The safe approach in typical API design is to give both types the same target list matching real needs.
 
-### 2.3. Container của declaration và type use không “tự đổi chỗ”
+### 2.3. Declaration and type-use containers do not "swap places"
 
-Một container được tạo từ nhiều `@Audit` ở method declaration vẫn thuộc **declaration context**. Nó không biến thành annotation trên kiểu trả về chỉ vì method có return type.
+A container synthesized from multiple `@Audit` annotations on a method declaration still belongs to the **declaration context**. It does not become an annotation on the return type merely because the method has a return type.
 
-Tương tự, nhiều `@TypeMark` nằm trước `String` của return type tạo metadata cho **type-use context**, không tự trở thành method declaration annotation.
+Similarly, multiple `@TypeMark` annotations before `String` of a return type produce metadata for the **type-use context**, not becoming a method declaration annotation automatically.
 
-Khi annotation type có `@Target({METHOD,TYPE_USE})`, cùng một chú thích ở vị trí trước return type có thể có hiệu lực ở cả hai ngữ cảnh theo JLS. Khi không muốn điều đó, hãy tách annotation types theo mục đích hoặc đặt annotation vào một vị trí không nhập nhằng.
+When an annotation type has `@Target({METHOD,TYPE_USE})`, the same annotation placed before the return type can take effect in both contexts per the JLS. When you do not want that, separate the annotation types by purpose or place the annotation in an unambiguous position.
 
-## 3. Ví dụ declaration: annotation lặp trên class, method, field, parameter
+## 3. Declaration examples: repeating annotations on class, method, field, parameter
 
-### 3.1. Trên method declaration
+### 3.1. On a method declaration
 
 ```java
 @Audit("security-review")
@@ -223,7 +223,7 @@ public String perform(String input) {
 }
 ```
 
-Khai báo `Audit` có target `METHOD`, nên hai annotation thuộc method. Nếu có runtime retention:
+`Audit` declares target `METHOD`, so both annotations belong to the method. With runtime retention:
 
 ```java
 Method method = Service.class.getDeclaredMethod(
@@ -233,11 +233,11 @@ Audit[] reviews =
         method.getDeclaredAnnotationsByType(Audit.class);
 ```
 
-`reviews.length == 2`, giữ thứ tự `security-review` rồi `performance-review`. Đoạn reflection giả định `Service` và `Audit` được khai báo hợp lệ cùng ngữ cảnh, và `Method` là `java.lang.reflect.Method`.
+`reviews.length == 2`, preserving the order `security-review` then `performance-review`. This reflection snippet assumes `Service` and `Audit` are validly declared in the same context, and `Method` is `java.lang.reflect.Method`.
 
-### 3.2. Trên class declaration
+### 3.2. On a class declaration
 
-Với kiểu riêng:
+With a dedicated type:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -259,11 +259,11 @@ class Catalog {
 }
 ```
 
-`Catalog.class.getDeclaredAnnotationsByType(Owner.class)` trả hai annotation theo đúng thứ tự. `TYPE` ở đây là target của **khai báo class/interface**, không nên nhầm với `TYPE_USE` của type argument `List<String>`.
+`Catalog.class.getDeclaredAnnotationsByType(Owner.class)` returns both annotations in exact order. Here `TYPE` is the target for **class/interface declarations**, not to be confused with `TYPE_USE` of a type argument `List<String>`.
 
-### 3.3. Trên field declaration
+### 3.3. On a field declaration
 
-Để gắn nhiều metadata lên chính field:
+To attach multiple metadata items to the field itself:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -286,9 +286,9 @@ class RowData {
 }
 ```
 
-Lúc reflection, hỏi `Field.getDeclaredAnnotationsByType(Column.class)`. Vì `Column` chỉ có `FIELD`, không phải `TYPE_USE`, nó không mô tả riêng kiểu `String`.
+At reflection time, query `Field.getDeclaredAnnotationsByType(Column.class)`. Because `Column` only has `FIELD`, not `TYPE_USE`, it does not separately describe the `String` type.
 
-### 3.4. Trên formal parameter declaration
+### 3.4. On a formal parameter declaration
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -311,13 +311,13 @@ class Form {
 }
 ```
 
-Ở đây annotation lặp thuộc **declaration của tham số `name`**. Có thể dùng `Method.getParameters()[0].getDeclaredAnnotationsByType(Check.class)` hoặc những API parameter declaration tương ứng. `Check` không tự gắn lên parameter type nếu target chỉ là `PARAMETER`.
+Here the repeated annotations belong to the **declaration of parameter `name`**. You can use `Method.getParameters()[0].getDeclaredAnnotationsByType(Check.class)` or corresponding parameter-declaration APIs. `Check` does not automatically attach to the parameter type when the target is only `PARAMETER`.
 
-**Ghi nhớ:** `PARAMETER` và `TYPE_USE` có thể cùng xuất hiện trước một kiểu tham số, nhưng là hai ý nghĩa khác nhau, và có thể cần hai đường reflection khác nhau.
+**Remember:** `PARAMETER` and `TYPE_USE` can appear together before a parameter type, yet they carry two different meanings and can require two different reflection paths.
 
-## 4. Ví dụ type-use: kiểu trả về, tham số, generic và mảng
+## 4. Type-use examples: return type, parameter, generic, and array
 
-### 4.1. Kiểu trả về của phương thức
+### 4.1. Method return type
 
 ```java
 class Sanitizer {
@@ -328,7 +328,7 @@ class Sanitizer {
 }
 ```
 
-Hai annotation nằm **trước kiểu `String` trả về**, với `TypeMark` chỉ có `TYPE_USE`. Chúng gắn vào type use của return type. Reflection:
+Both annotations sit **before the returned `String` type**, with `TypeMark` having only `TYPE_USE`. They attach to the type use of the return type. Reflection:
 
 ```java
 Method method = Sanitizer.class.getDeclaredMethod(
@@ -338,9 +338,9 @@ TypeMark[] marks = method.getAnnotatedReturnType()
         .getAnnotationsByType(TypeMark.class);
 ```
 
-`marks.length == 2`. Truy vấn `method.getDeclaredAnnotationsByType(TypeMark.class)` không thay thế được; nó hỏi method **declaration**, không hỏi kiểu trả về.
+`marks.length == 2`. Querying `method.getDeclaredAnnotationsByType(TypeMark.class)` cannot substitute for this; it queries the method **declaration**, not the return type.
 
-### 4.2. Kiểu của formal parameter
+### 4.2. Formal parameter type
 
 ```java
 class Sanitizer {
@@ -350,7 +350,7 @@ class Sanitizer {
 }
 ```
 
-Với `TypeMark` chỉ có `TYPE_USE`, dùng:
+With `TypeMark` having only `TYPE_USE`, use:
 
 ```java
 Method method = Sanitizer.class.getDeclaredMethod(
@@ -361,9 +361,9 @@ TypeMark[] marks =
               .getAnnotationsByType(TypeMark.class);
 ```
 
-Không nên dùng `method.getParameterAnnotations()` để thay thế hoàn toàn, vì đó là declaration annotations của parameter; khi cần type annotations, `getAnnotatedParameterTypes()` mới phản ánh đúng lớp metadata.
+Do not use `method.getParameterAnnotations()` as a full substitute, because that returns parameter declaration annotations; when type annotations are needed, `getAnnotatedParameterTypes()` reflects the right metadata layer.
 
-### 4.3. Type argument trong generic
+### 4.3. Type arguments in generics
 
 ```java
 class Catalog {
@@ -372,7 +372,7 @@ class Catalog {
 }
 ```
 
-Các annotation này thuộc **type argument `String`**, nằm **bên trong** kiểu `List<String>`. Để đọc:
+These annotations belong to the **type argument `String`**, sitting **inside** the `List<String>` type. To read:
 
 ```java
 Field field = Catalog.class.getDeclaredField("names");
@@ -387,11 +387,11 @@ TypeMark[] marks =
         elementType.getAnnotationsByType(TypeMark.class);
 ```
 
-`marks.length == 2` nếu annotation có `RUNTIME` retention. Việc hỏi `field.getAnnotatedType().getAnnotationsByType(...)` ở **tầng ngoài** có thể trả rỗng, vì annotation gắn vào **type argument**, không phải `List`.
+`marks.length == 2` if the annotation has `RUNTIME` retention. Querying `field.getAnnotatedType().getAnnotationsByType(...)` at the **outer level** can return empty because the annotations attach to the **type argument**, not `List`.
 
-Đây là một lỗi reflection thường gặp: *đọc đúng cây kiểu nhưng sai node*. `AnnotatedParameterizedType` cho phép đi vào các thành phần generic. Với kiểu lồng nhau như `Map<String,List<@TypeMark String>>`, cần đi qua nhiều cấp `AnnotatedType` tương ứng.
+This is a common reflection mistake: *reading the right type tree, but at the wrong node*. `AnnotatedParameterizedType` lets you descend into generic components. For nested types like `Map<String,List<@TypeMark String>>`, you must traverse multiple `AnnotatedType` levels accordingly.
 
-### 4.4. Mảng: annotate đúng cấp dimension
+### 4.4. Arrays: annotating the right dimension level
 
 ```java
 class Data {
@@ -400,22 +400,22 @@ class Data {
 }
 ```
 
-Trong cú pháp `String @TypeMark(...) []`, annotation gắn ở **cấp kiểu mảng** tương ứng, không phải declaration annotation của field.
+In the syntax `String @TypeMark(...) []`, annotations attach at the **corresponding array type level**, not as declaration annotations of the field.
 
-`AnnotatedArrayType` đại diện cho kiểu mảng đã được annotate. Bạn có thể đọc `getAnnotationsByType` trên node mảng hoặc đi vào `getAnnotatedGenericComponentType()` khi muốn xem annotation trên kiểu phần tử. Với mảng nhiều chiều, mỗi nhóm `[]` có thể mang annotation của một dimension khác nhau; cần kiểm tra chính xác vị trí trong source và cây kiểu.
+`AnnotatedArrayType` represents an annotated array type. You can call `getAnnotationsByType` on the array node or descend into `getAnnotatedGenericComponentType()` to inspect annotations on the element type. For multidimensional arrays, each `[]` group can carry annotations for a different dimension; inspect the exact position in source and in the type tree.
 
-Không nhầm:
+Do not confuse:
 
 ```java
 @TypeMark("element") String[] names;
 String @TypeMark("array") [] values;
 ```
 
-Trong trường hợp đầu, `@TypeMark` trước `String` gắn vào **kiểu phần tử** theo quy tắc Java về các mức mảng; trong trường hợp sau, nó gắn vào cấp **array type**. Với annotation chỉ `TYPE_USE`, hai trường hợp không đồng nghĩa.
+In the first case, `@TypeMark` before `String` attaches to the **element type** per Java rules on array levels; in the second case, it attaches to the **array type** level. For a `TYPE_USE`-only annotation, the two cases are not synonymous.
 
-### 4.5. Type-use annotations trong cast, `new`, wildcard và receiver
+### 4.5. Type-use annotations in casts, `new`, wildcards, and receivers
 
-Cú pháp minh họa (được đặt trong ngữ cảnh có các khai báo kiểu thích hợp):
+Illustrative syntax (placed in a context with appropriate type declarations):
 
 ```java
 Object obj = "x";
@@ -429,9 +429,9 @@ List<? extends @TypeMark("upper")
                    @TypeMark("bound") Number> numbers;
 ```
 
-Java cho phép type annotations xuất hiện ở nhiều type context, kể cả cast type, type arguments và wildcard bounds theo luật JLS. Nhưng **không phải mọi vị trí type use đều có API core reflection để truy vấn như một `Field`**. Ví dụ cast expression bên trong thân method không có một `Method.getAnnotatedCastTypes()` phổ thông; công cụ có thể phải phân tích source hoặc bytecode.
+Java allows type annotations in many type contexts, including cast types, type arguments, and wildcard bounds per JLS rules. However, **not every type-use location has a core reflection API to query like a `Field`**. For example, a cast expression inside a method body has no universal `Method.getAnnotatedCastTypes()`; tools may need to analyze source or bytecode.
 
-Receiver parameter (Java 8) cũng là type-use context có ý nghĩa:
+The receiver parameter (Java 8) is also a meaningful type-use context:
 
 ```java
 class Processor {
@@ -441,11 +441,11 @@ class Processor {
 }
 ```
 
-Với annotation có retention runtime, có thể đọc từ `Method.getAnnotatedReceiverType().getAnnotationsByType(TypeMark.class)`. Receiver parameter **không phải formal parameter**, nên không làm tăng `Method.getParameterCount()`.
+With runtime retention, this can be read from `Method.getAnnotatedReceiverType().getAnnotationsByType(TypeMark.class)`. The receiver parameter **is not a formal parameter**, so it does not increase `Method.getParameterCount()`.
 
-## 5. Vị trí “cả declaration lẫn type use”: một annotation lặp được nhìn ở hai nơi
+## 5. Positions that are "both declaration and type use": a repeated annotation seen in two places
 
-Giả sử bạn định nghĩa một annotation lặp có **hai target**:
+Suppose you define a repeatable annotation with **two targets**:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -462,7 +462,7 @@ Giả sử bạn định nghĩa một annotation lặp có **hai target**:
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 class Account {
@@ -472,9 +472,9 @@ class Account {
 }
 ```
 
-Theo quy tắc Java, annotation ở vị trí trước field có thể vừa là **field declaration annotation** vừa là **annotation trên field type use**, vì `DualMark` và container `DualMarks` hỗ trợ cả `FIELD` lẫn `TYPE_USE`.
+Under Java rules, annotations placed before the field can be both **field declaration annotations** and **annotations on the field's type use**, because `DualMark` and container `DualMarks` support both `FIELD` and `TYPE_USE`.
 
-Lúc reflection, hai cách hỏi là **hai câu hỏi khác nhau**:
+During reflection, the two queries are **two distinct questions**:
 
 ```java
 Field field = Account.class.getDeclaredField("id");
@@ -487,24 +487,24 @@ DualMark[] typeMarks =
              .getAnnotationsByType(DualMark.class);
 ```
 
-Trong ví dụ này, hai mảng đều mô tả cùng hai nhãn ở hai ngữ cảnh tương ứng.
+In this example, both arrays describe the same two labels in their respective contexts.
 
-**Không suy ra rằng một lời khai báo khác có hai target sẽ luôn được công cụ đọc giống hệt ở mọi vị trí.** Các vị trí cú pháp và quy tắc “closest type” của JLS quyết định annotation áp dụng vào declaration, type use hay cả hai. Ví dụ khi viết `@TypeMark` trước kiểu generic, mục tiêu phải được xem trên đúng node generic hoặc đúng mức array.
+**Do not infer that another declaration with two targets will always be read identically by tools at every position.** Syntactic positions and JLS "closest type" rules determine whether an annotation applies to a declaration, a type use, or both. For instance, when writing `@TypeMark` before a generic type, the target must be checked on the right generic node or array level.
 
-### 5.1. Có nên thiết kế một annotation hỗ trợ cả hai target?
+### 5.1. Should you design an annotation supporting both targets?
 
-**Có**, nếu công cụ của bạn thực sự muốn cho phép hai cách hiểu nhất quán. Ví dụ một annotation dùng để ghi nhận chính field và type use của field.
+**Yes**, if your tool genuinely wants to allow both consistent interpretations—for example, an annotation recording metadata for both the field itself and the field's type use.
 
-**Nên tách hai annotation types** nếu hai ý nghĩa khác nhau:
+**Separate into two annotation types** if the meanings differ:
 
-- `@Persisted` trên field declaration: mô tả chiến lược lưu trữ field.
-- `@Validated` trên kiểu `String`: mô tả tiêu chuẩn đầu vào của dữ liệu kiểu đó.
+- `@Persisted` on field declaration: describes field storage strategy.
+- `@Validated` on `String` type: describes input criteria for values of that type.
 
-Khi tách, API đọc metadata rõ ràng và ít nhầm hơn. Một annotation “vừa lưu trữ vừa kiểm tra type” có thể khiến code xử lý phải phối hợp hai quy tắc không cùng bản chất.
+When separated, metadata-reading APIs are clearer and less error-prone. A single annotation meaning "both persistence and type validation" can force processing code to coordinate two unrelated sets of rules.
 
-## 6. Cơ chế compiler: container ở đúng ngữ cảnh
+## 6. Compiler mechanism: container in the right context
 
-Trong một declaration context hợp lệ:
+In a valid declaration context:
 
 ```java
 @Audit("first")
@@ -512,53 +512,53 @@ Trong một declaration context hợp lệ:
 void process() {}
 ```
 
-Compiler coi các lần lặp như một annotation `@Audits` chứa mảng `Audit[]` theo thứ tự nguồn.
+The compiler treats the repetitions as an `@Audits` annotation containing an `Audit[]` array in source order.
 
-Trong một type context hợp lệ:
+In a valid type context:
 
 ```java
 @TypeMark("A") @TypeMark("B") String value;
 ```
 
-Nếu `TypeMark` chỉ có `TYPE_USE`, compiler biểu diễn container ở **type-annotation location** thích hợp, khác với declaration-annotation location.
+If `TypeMark` only has `TYPE_USE`, the compiler represents the container at the appropriate **type-annotation location**, distinct from declaration-annotation locations.
 
-Ở mức class file, Java dùng các thuộc tính metadata phân biệt:
+At the class-file level, Java uses separate metadata attributes:
 
-- `RuntimeVisibleAnnotations` / `RuntimeInvisibleAnnotations` cho declaration annotations tương ứng.
-- `RuntimeVisibleTypeAnnotations` / `RuntimeInvisibleTypeAnnotations` cho type annotations tương ứng.
+- `RuntimeVisibleAnnotations` / `RuntimeInvisibleAnnotations` for declaration annotations.
+- `RuntimeVisibleTypeAnnotations` / `RuntimeInvisibleTypeAnnotations` for type annotations.
 
-Chi tiết này lý giải tại sao một tool chỉ đọc declaration annotations có thể **không nhìn thấy** type-use metadata dù source code trông như annotation đứng trước field.
+This detail explains why a tool that only reads declaration annotations can **miss** type-use metadata even when the source code appears to place the annotation right before a field.
 
-### 6.1. Retention quyết định mức độ có thể quan sát
+### 6.1. Retention determines observability
 
-| Retention | Ý nghĩa | Core reflection khi chạy |
+| Retention | Meaning | Core reflection at runtime |
 | --- | --- | --- |
-| `SOURCE` | Dùng tại nguồn; không yêu cầu lưu vào class file | Không thấy |
-| `CLASS` | Lưu trong class file theo quy tắc annotation | Không phản chiếu trực tiếp như `RUNTIME` |
-| `RUNTIME` | Dữ liệu được giữ để runtime API đọc ở những vị trí được hỗ trợ | Có, khi API hỏi đúng vị trí |
+| `SOURCE` | Used at source; not required to be stored in class file | Not visible |
+| `CLASS` | Stored in class file per annotation rules | Not directly reflected like `RUNTIME` |
+| `RUNTIME` | Data retained for runtime APIs at supported locations | Yes, when the API queries the right location |
 
-Để chương trình bên dưới quan sát được các annotation từ `Method`, `Field` và `AnnotatedType`, cả base annotation lẫn container được khai báo `@Retention(RUNTIME)`.
+For the program below to observe annotations from `Method`, `Field`, and `AnnotatedType`, both the base annotation and container are declared `@Retention(RUNTIME)`.
 
-Một annotation có `@Target(TYPE_USE)` nhưng chỉ `@Retention(CLASS)` **không tự xuất hiện** khi bạn gọi `getAnnotatedReturnType().getAnnotationsByType(...)` ở runtime.
+An annotation with `@Target(TYPE_USE)` but only `@Retention(CLASS)` **does not automatically appear** when calling `getAnnotatedReturnType().getAnnotationsByType(...)` at runtime.
 
-### 6.2. Không coi annotation là cơ chế kiểm tra bắt buộc
+### 6.2. Do not treat annotations as automatic enforcement mechanisms
 
-Gắn:
+Attaching:
 
 ```java
 List<@TypeMark("non-null")
      @TypeMark("trusted") String> values;
 ```
 
-không làm Java tự cấm `null`, tự xác minh nguồn dữ liệu hoặc tự tẩy nội dung. `"non-null"`/`"trusted"` chỉ là giá trị String của annotation do người viết đặt. Một type-checker hoặc framework có thể định nghĩa ngữ nghĩa riêng, nhưng cần kiểm tra cụ thể khả năng hỗ trợ của công cụ đó.
+does not make Java forbid `null`, verify data sources, or sanitize content automatically. `"non-null"`/`"trusted"` are merely String values written by the author. A type-checker or framework may define custom semantics, but you must verify that specific tool's support.
 
-Repeatable annotation chỉ làm một **kiểu metadata xuất hiện nhiều lần ở cùng một ngữ cảnh**, không kết hợp các quy tắc theo “AND” hay “OR” nếu bạn không tự định nghĩa.
+Repeatable annotations only allow **one metadata type to appear multiple times in the same context**; they do not combine rules with "AND" or "OR" unless you define that yourself.
 
-## 7. Reflection: các điểm vào khác nhau
+## 7. Reflection: different entry points
 
-### 7.1. Annotation trên declaration
+### 7.1. Annotations on declarations
 
-Các API như:
+APIs such as:
 
 ```java
 Class.getDeclaredAnnotationsByType(...)
@@ -567,11 +567,11 @@ Field.getDeclaredAnnotationsByType(...)
 Parameter.getDeclaredAnnotationsByType(...)
 ```
 
-đọc theo đối tượng **declaration** tương ứng. Tùy `@Inherited` và `getAnnotationsByType` so với `getDeclaredAnnotationsByType`, phạm vi tìm kiếm ở class có thể khác nhau. Với method và field, không giả định metadata từ superclass tự chuyển sang method/field override.
+read from the corresponding **declaration** object. Depending on `@Inherited` and `getAnnotationsByType` vs. `getDeclaredAnnotationsByType`, search scope on classes can differ. For methods and fields, do not assume metadata from a superclass transfers automatically to overriding methods or shadowed fields.
 
-### 7.2. Annotation trên một kiểu
+### 7.2. Annotations on a type
 
-Các API tiêu biểu:
+Representative APIs:
 
 ```java
 Method.getAnnotatedReturnType()
@@ -581,40 +581,40 @@ Field.getAnnotatedType()
 Constructor.getAnnotatedParameterTypes()
 ```
 
-chuyển bạn đến một `AnnotatedType`. Từ đó, hỏi:
+bring you to an `AnnotatedType`. From there, query:
 
 ```java
 annotatedType.getAnnotationsByType(TypeMark.class)
 ```
 
-để thu các annotation cùng repeatable type ở **đúng node type** đó.
+to collect annotations of the same repeatable type at **that exact type node**.
 
-Khi type phức tạp hơn:
+When types are more complex:
 
-- `AnnotatedParameterizedType` cho các type arguments: `getAnnotatedActualTypeArguments()`.
-- `AnnotatedArrayType` cho thành phần của mảng: `getAnnotatedGenericComponentType()`.
-- `AnnotatedWildcardType` cho các bounds: `getAnnotatedUpperBounds()` hoặc `getAnnotatedLowerBounds()`.
-- `AnnotatedTypeVariable` cho bounds của type variable.
+- `AnnotatedParameterizedType` for type arguments: `getAnnotatedActualTypeArguments()`.
+- `AnnotatedArrayType` for array components: `getAnnotatedGenericComponentType()`.
+- `AnnotatedWildcardType` for bounds: `getAnnotatedUpperBounds()` or `getAnnotatedLowerBounds()`.
+- `AnnotatedTypeVariable` for bounds of a type variable.
 
-### 7.3. Đừng dùng sai API rồi kết luận annotation bị mất
+### 7.3. Do not use the wrong API and conclude annotations were lost
 
-Ví dụ field:
+Field example:
 
 ```java
 List<@TypeMark("element")
      @TypeMark("checked") String> names;
 ```
 
-Các lệnh sau không tương đương:
+The following calls are not equivalent:
 
 ```java
 Field field = Sample.class.getDeclaredField("names");
 
-// Hỏi declaration của field:
+// Query the field declaration:
 TypeMark[] onField =
         field.getDeclaredAnnotationsByType(TypeMark.class);
 
-// Hỏi type argument thứ nhất của generic List<String>:
+// Query the first type argument of generic List<String>:
 AnnotatedParameterizedType type =
         (AnnotatedParameterizedType) field.getAnnotatedType();
 
@@ -623,36 +623,36 @@ TypeMark[] onElement =
             .getAnnotationsByType(TypeMark.class);
 ```
 
-Với `TypeMark` chỉ có `TYPE_USE`, `onField` rỗng, còn `onElement` có hai phần tử. Vì `AnnotatedType` là một **cây kiểu**, chọn nhầm cấp vẫn có thể khiến kết quả rỗng mà dữ liệu thực tế không mất.
+With `TypeMark` having only `TYPE_USE`, `onField` is empty while `onElement` has two elements. Because `AnnotatedType` is a **type tree**, picking the wrong level still yields an empty result without the data actually being lost.
 
-### 7.4. `getAnnotation` khác `getAnnotationsByType`
+### 7.4. `getAnnotation` differs from `getAnnotationsByType`
 
-Một repeatable annotation type có hai dạng hiện diện:
+A repeatable annotation type has two presence forms:
 
-- Một annotation đơn lẻ có thể directly present.
-- Nhiều annotation lặp thường được biểu diễn gián tiếp trong **container**.
+- A single annotation can be directly present.
+- Multiple repeated annotations are typically represented indirectly in a **container**.
 
-Với nhiều annotation được chứa gián tiếp, `getAnnotation(Base.class)` không nhất thiết nhìn xuyên container. `getAnnotationsByType(Base.class)` và `getDeclaredAnnotationsByType(Base.class)` được thiết kế để nhận cả các annotation được chứa theo đúng quy tắc.
+With multiple indirectly contained annotations, `getAnnotation(Base.class)` does not necessarily look through the container. `getAnnotationsByType(Base.class)` and `getDeclaredAnnotationsByType(Base.class)` are designed to retrieve contained annotations according to the rules.
 
-Đừng chỉ đếm số `getAnnotations()` trên declaration rồi suy ra số base annotations; bạn có thể nhận một container thay vì nhiều base annotations.
+Do not simply count `getAnnotations()` on a declaration to infer the number of base annotations; you may receive one container instead of multiple base annotations.
 
-### 7.5. Trường hợp được phép nhưng dễ nhầm: một base và một container
+### 7.5. Allowed yet confusing case: one base and one container
 
-JLS `9.7.5` **không cấm mọi cách đặt một base annotation cạnh một container annotation**. Nó cấm **nhiều base annotations** đồng thời có container trên cùng ngữ cảnh, đồng thời có những ràng buộc khi một base đi với nhiều container.
+JLS `9.7.5` **does not prohibit every way of placing one base annotation alongside a container annotation**. It prohibits **multiple base annotations** simultaneously with a container in the same context, and imposes constraints when one base appears with multiple containers.
 
-Do đó, thay vì ghi nhớ khẩu hiệu “không bao giờ được có `@Tag` cùng `@Tags`”, hãy hiểu rằng cách viết trộn có quy tắc chi tiết và **không nên sử dụng trong API thông thường vì dễ gây hiểu nhầm khi reflection**. Thực hành rõ ràng nhất là chọn **nhiều base annotations** hoặc **một container tường minh**, không trộn hai kiểu biểu diễn khi không thật sự cần.
+Therefore, instead of memorizing a slogan like "never have `@Tag` together with `@Tags`", understand that mixed syntax has detailed rules and **should be avoided in ordinary APIs because it easily causes confusion during reflection**. The clearest practice is to choose either **multiple base annotations** or **one explicit container**, without mixing both styles when unnecessary.
 
-## 8. Chương trình Java hoàn chỉnh: phân biệt declaration, type use và cả hai
+## 8. Complete Java program: distinguishing declaration, type use, and both
 
-Tạo tệp **`RepeatableContextsDemo.java`** dưới đây. Chương trình dùng API Java 8+, biên dịch/chạy trên JDK 17+ và không phụ thuộc thư viện bên ngoài.
+Create the file **`RepeatableContextsDemo.java`** below. The program uses Java 8+ APIs, compiles/runs on JDK 17+, and has no external library dependencies.
 
-Chương trình định nghĩa ba cặp annotation:
+The program defines three annotation pairs:
 
-1. `Audit` / `Audits`: chỉ `METHOD` — metadata trên **declaration**.
-2. `TypeMark` / `TypeMarks`: chỉ `TYPE_USE` — metadata trên **type use**.
-3. `DualMark` / `DualMarks`: có cả `FIELD` và `TYPE_USE` — một vị trí có thể là **cả hai**.
+1. `Audit` / `Audits`: `METHOD` only — metadata on **declaration**.
+2. `TypeMark` / `TypeMarks`: `TYPE_USE` only — metadata on **type use**.
+3. `DualMark` / `DualMarks`: both `FIELD` and `TYPE_USE` — one position can be **both**.
 
-Nó dùng reflection để đọc mỗi annotation từ đúng nơi:
+It uses reflection to read each annotation from the right place:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -781,14 +781,14 @@ public class RepeatableContextsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac RepeatableContextsDemo.java
 java RepeatableContextsDemo
 ```
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ```text
 Call: Java
@@ -804,21 +804,21 @@ Dual field type marks: 2
 Generic element marks: 2
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `format(" Java ")` trả `"Java"` do `trim()`; các annotation không làm thay đổi kết quả của method.
-2. `format.getDeclaredAnnotationsByType(Audit.class)` trả hai annotation vì `Audit` có target `METHOD`. Thứ tự được giữ là `checked` rồi `logged`.
-3. `format.getDeclaredAnnotationsByType(TypeMark.class)` trả rỗng vì `TypeMark` chỉ gắn vào type use ở ví dụ này.
-4. `format.getAnnotatedReturnType()` chứa hai `TypeMark` của `String` trả về: `trimmed` và `displayed`.
-5. `format.getAnnotatedParameterTypes()[0]` chứa hai `TypeMark` của kiểu formal parameter `String raw`. Nhưng `Parameter.getDeclaredAnnotationsByType(TypeMark.class)` không phải vị trí chứa type-use metadata này.
-6. Field `id` có hai `DualMark`. Vì `DualMark` hỗ trợ cả `FIELD` và `TYPE_USE`, ta đọc được hai annotation trên **field declaration** và hai annotation trên **field type**.
-7. Field `names` có kiểu ngoài là `List<...>`. Đi vào `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]` mới thấy hai annotation trên **type argument `String`**.
+1. `format(" Java ")` returns `"Java"` due to `trim()`; the annotations do not alter the method's result.
+2. `format.getDeclaredAnnotationsByType(Audit.class)` returns two annotations because `Audit` targets `METHOD`. Order is preserved as `checked` then `logged`.
+3. `format.getDeclaredAnnotationsByType(TypeMark.class)` returns empty because `TypeMark` attaches only to type uses in this example.
+4. `format.getAnnotatedReturnType()` contains the two `TypeMark` annotations of the returned `String`: `trimmed` and `displayed`.
+5. `format.getAnnotatedParameterTypes()[0]` contains the two `TypeMark` annotations of the formal parameter type `String raw`. However, `Parameter.getDeclaredAnnotationsByType(TypeMark.class)` is not where this type-use metadata lives.
+6. Field `id` has two `DualMark` annotations. Because `DualMark` supports both `FIELD` and `TYPE_USE`, we read two annotations on the **field declaration** and two annotations on the **field type**.
+7. Field `names` has outer type `List<...>`. Descending into `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]` reveals the two annotations on the **type argument `String`**.
 
-Đoạn chương trình này minh họa về metadata, không hề định nghĩa cách thực thi logic kiểm tra `trimmed`, `displayed`, `stored` hay `validated`. Nếu muốn chúng có hiệu lực nghiệp vụ, một tool hoặc framework cần diễn giải riêng những nhãn ấy.
+This program illustrates metadata and does not define any enforcement logic to check `trimmed`, `displayed`, `stored`, or `validated`. For those labels to have business effect, a tool or framework must interpret them separately.
 
-## 9. Những trường hợp dễ sai khi biên dịch
+## 9. Cases that easily go wrong at compile time
 
-### 9.1. Repeatable có `TYPE_USE` nhưng container thiếu
+### 9.1. Repeatable has `TYPE_USE`, but container lacks it
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -827,126 +827,126 @@ Generic element marks: 2
     String value();
 }
 
-// KHÔNG HỢP LỆ nếu container chỉ có target METHOD:
+// INVALID if container only has target METHOD:
 @Target(ElementType.METHOD)
 @interface TypeMarks {
     TypeMark[] value();
 }
 ```
 
-Cặp khai báo này không đáp ứng điều kiện container tương thích với base theo quy tắc JLS. Muốn lặp trong `List<@TypeMark ... String>`, container cần hỗ trợ type-use context thích hợp.
+This declaration pair does not satisfy container-to-base compatibility under JLS rules. To repeat inside `List<@TypeMark ... String>`, the container must support appropriate type-use contexts.
 
-### 9.2. Type annotation được dùng trên method declaration với target không hợp lệ
+### 9.2. Declaration annotation used with an invalid target
 
-Nếu annotation chỉ có target `METHOD`, không dùng nó như type argument:
+If an annotation only targets `METHOD`, do not use it on a type argument:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // List<@Audit("wrong-target") String> labels;
 ```
 
-`Audit` là declaration annotation dành cho method, không phải type-use annotation. Muốn gắn vào type argument, định nghĩa annotation riêng có `TYPE_USE` và container tương thích.
+`Audit` is a declaration annotation for methods, not a type-use annotation. To annotate a type argument, define a separate annotation with `TYPE_USE` and a compatible container.
 
-### 9.3. Khai báo generic mà đọc reflection ở sai node
+### 9.3. Generic declaration queried on the wrong reflection node
 
 ```java
 List<@TypeMark("a")
      @TypeMark("b") String> names;
 ```
 
-Khi hỏi `Field.getDeclaredAnnotationsByType(TypeMark.class)`, kết quả rỗng; việc này **không có nghĩa compiler đã bỏ annotation**. Chúng nằm trên **type argument**. Hãy dùng `AnnotatedParameterizedType` và đi vào node `String`.
+Calling `Field.getDeclaredAnnotationsByType(TypeMark.class)` returns empty; this **does not mean the compiler dropped the annotations**. They sit on the **type argument**. Use `AnnotatedParameterizedType` and navigate to the `String` node.
 
-### 9.4. Nhầm `TYPE_PARAMETER` với `TYPE_USE`
+### 9.4. Confusing `TYPE_PARAMETER` with `TYPE_USE`
 
-`TYPE_PARAMETER` dùng ở **khai báo biến kiểu generic**, ví dụ `class Box<@Mark T>` khi `Mark` phù hợp. `TYPE_USE` dùng ở các vị trí sử dụng kiểu, chẳng hạn `List<@Mark String>`. Một annotation type chỉ có `TYPE_PARAMETER` không vì thế mà được gắn tùy ý lên mọi type argument trong mọi đoạn code.
+`TYPE_PARAMETER` is used on **generic type parameter declarations**, e.g., `class Box<@Mark T>` when `Mark` is appropriate. `TYPE_USE` is used at type-use locations, such as `List<@Mark String>`. An annotation type having only `TYPE_PARAMETER` cannot therefore be attached arbitrarily to every type argument in code.
 
-### 9.5. Dùng sai retention rồi đòi hỏi reflection thấy metadata
+### 9.5. Using the wrong retention and expecting reflection to see metadata
 
-Một annotation `SOURCE` hoặc `CLASS` không thể được kỳ vọng xuất hiện trực tiếp qua `getAnnotationsByType` của Reflection API theo cách `RUNTIME` hoạt động. Nếu mục tiêu là runtime reflection, khai báo retention `RUNTIME` nhất quán cho cả base và container.
+A `SOURCE` or `CLASS` annotation cannot be expected to appear directly through the Reflection API's `getAnnotationsByType` the way `RUNTIME` works. If the goal is runtime reflection, declare `RUNTIME` retention consistently on both base and container.
 
-### 9.6. Mất nhiều annotation do dùng API singular
+### 9.6. Missing multiple annotations by calling a singular API
 
-`getAnnotation(TypeMark.class)` không có nhiệm vụ mở mọi container ngầm. Khi có nhiều annotation cùng kiểu, dùng `getAnnotationsByType(TypeMark.class)` hoặc `getDeclaredAnnotationsByType(TypeMark.class)` trên **đúng AnnotatedElement**.
+`getAnnotation(TypeMark.class)` is not responsible for unwrapping every implicit container. When there are multiple annotations of the same type, use `getAnnotationsByType(TypeMark.class)` or `getDeclaredAnnotationsByType(TypeMark.class)` on the **right AnnotatedElement**.
 
-### 9.7. Lẫn method declaration với method return type
+### 9.7. Confusing method declaration with method return type
 
-`Method.getAnnotationsByType(Audit.class)` trả annotation trên method; `Method.getAnnotatedReturnType().getAnnotationsByType(TypeMark.class)` trả annotation trên return type. Không dùng hai phép đọc thay thế cho nhau.
+`Method.getAnnotationsByType(Audit.class)` returns annotations on the method; `Method.getAnnotatedReturnType().getAnnotationsByType(TypeMark.class)` returns annotations on the return type. Do not treat these two calls as interchangeable.
 
-### 9.8. Lạm dụng `@Target({METHOD, TYPE_USE})`
+### 9.8. Overusing `@Target({METHOD, TYPE_USE})`
 
-Khi cùng một annotation có thể áp dụng ở cả declaration và type use, metadata đôi khi xuất hiện ở cả hai chỗ. Nếu hai ý nghĩa nghiệp vụ tách biệt, nên tách hai annotation khác nhau để người đọc và công cụ reflection có giao diện rõ ràng.
+When the same annotation can apply to both declarations and type uses, metadata sometimes appears in both places. If the two business meanings are distinct, split them into two separate annotations so readers and reflection tools have a clear interface.
 
-### 9.9. Cho rằng type-use metadata được kiểm tra ở JVM theo tên nhãn
+### 9.9. Assuming type-use metadata is checked by the JVM based on label names
 
-`@TypeMark("non-null")` không có nghĩa JVM tự từ chối `null`. Type-use annotation là dữ liệu mô tả. Muốn kiểm tra, cần công cụ có biết ý nghĩa annotation và tích hợp nó vào chu trình build hoặc runtime.
+`@TypeMark("non-null")` does not make the JVM reject `null` automatically. Type-use annotations are descriptive data. Enforcement requires a tool that understands the annotation's semantics and integrates into the build or runtime lifecycle.
 
-### 9.10. Cho rằng mọi type use đều có đối tượng reflection
+### 9.10. Assuming every type use has a reflection object
 
-Runtime reflection có khả năng đọc type annotations ở các phần tử class/method/field và nhiều thành phần kiểu được biểu diễn. Nhưng type uses của **local variable, cast, new expression** không có API core reflection một-một tương tự `Field.getAnnotatedType()`. Muốn phân tích chúng, thường cần source processing hoặc class-file processing thích hợp.
+Runtime reflection can read type annotations on class/method/field elements and many represented type components. However, type uses on **local variables, casts, and `new` expressions** have no 1-to-1 core reflection API akin to `Field.getAnnotatedType()`. Analyzing them typically requires appropriate source processing or class-file processing.
 
-### 9.11. Trộn base với container và nghĩ luôn được phép hoặc luôn bị cấm
+### 9.11. Mixing base with container and thinking it is always allowed or always banned
 
-JLS `9.7.5` có các giới hạn chính xác. **Nhiều base annotations cùng kiểu cộng với container** ở cùng một context là lỗi. Nhưng **một** base và **một** container không tự bị cấm chỉ bởi quan hệ này. Dù được luật cho phép, tránh thiết kế nhập nhằng khiến trình đọc metadata có thể xử lý bất ngờ.
+JLS `9.7.5` has exact limits. **Multiple base annotations of the same type plus a container** in the same context is an error. However, **one** base and **one** container are not automatically forbidden by this relationship alone. Even when permitted by the rules, avoid ambiguous designs that can cause metadata readers to behave unexpectedly.
 
-## 10. Khi nào chọn declaration annotation, khi nào chọn type-use annotation?
+## 10. When to choose declaration annotations vs. type-use annotations?
 
-| Câu hỏi nghiệp vụ | Lựa chọn thường phù hợp | Vị trí Reflection |
+| Business question | Typically appropriate choice | Reflection location |
 | --- | --- | --- |
-| “Method này được audit ở hai bước” | Repeatable `@Target(METHOD)` | `Method.getAnnotationsByType` |
-| “Field này được map tới hai nhãn cấu hình” | Repeatable `@Target(FIELD)` | `Field.getAnnotationsByType` |
-| “Kiểu kết quả của method mang hai điều kiện dữ liệu” | Repeatable `@Target(TYPE_USE)` trên return type | `Method.getAnnotatedReturnType()` |
-| “Type argument `String` trong `List` có hai nhãn” | Repeatable `@Target(TYPE_USE)` trên type argument | `AnnotatedParameterizedType` |
-| “Formal parameter có hai nhãn validate ở mức declaration” | Repeatable `@Target(PARAMETER)` | `Parameter.getAnnotationsByType` |
-| “Kiểu của parameter được gắn hai nhãn” | Repeatable `@Target(TYPE_USE)` | `Method.getAnnotatedParameterTypes()` |
-| “Một field cần cả hai nghĩa declaration và type” | `@Target({FIELD, TYPE_USE})` nếu có lý do | `Field` và `Field.getAnnotatedType()` |
-| “Receiver của instance method mang hai nhãn kiểu” | `TYPE_USE` trên `TypeName this` | `Method.getAnnotatedReceiverType()` |
-| “Type use ở cast trong method body” | `TYPE_USE`, công cụ phân tích mã | Không có core reflection API trực tiếp cho cast expression |
+| "This method is audited in two steps" | Repeatable `@Target(METHOD)` | `Method.getAnnotationsByType` |
+| "This field maps to two config labels" | Repeatable `@Target(FIELD)` | `Field.getAnnotationsByType` |
+| "The method's result type carries two data conditions" | Repeatable `@Target(TYPE_USE)` on return type | `Method.getAnnotatedReturnType()` |
+| "Type argument `String` in `List` has two labels" | Repeatable `@Target(TYPE_USE)` on type argument | `AnnotatedParameterizedType` |
+| "Formal parameter has two declaration-level validation labels" | Repeatable `@Target(PARAMETER)` | `Parameter.getAnnotationsByType` |
+| "The parameter's type is annotated with two labels" | Repeatable `@Target(TYPE_USE)` | `Method.getAnnotatedParameterTypes()` |
+| "A field needs both declaration and type meanings" | `@Target({FIELD, TYPE_USE})` if justified | `Field` and `Field.getAnnotatedType()` |
+| "Instance method receiver carries two type labels" | `TYPE_USE` on `TypeName this` | `Method.getAnnotatedReceiverType()` |
+| "Type use on cast inside method body" | `TYPE_USE`, code analysis tool | No direct core reflection API for cast expressions |
 
-### 10.1. Tại sao phân biệt vị trí rất quan trọng?
+### 10.1. Why is distinguishing locations so important?
 
-Giả sử một framework dùng `@Tag` cho cả field mapping lẫn type constraints. Nếu nó chỉ đọc `Field.getAnnotations()`, nó có thể bỏ sót annotations đặt trên type argument hoặc array component. Ngược lại, nếu nó chỉ đọc `Field.getAnnotatedType()`, nó có thể bỏ sót các metadata declaration-only. Điều này có thể gây lỗi ở validation, serialization, schema generation hoặc các công cụ phân tích tĩnh.
+Suppose a framework uses `@Tag` for both field mapping and type constraints. If it only reads `Field.getAnnotations()`, it may miss annotations placed on type arguments or array components. Conversely, if it only reads `Field.getAnnotatedType()`, it may miss declaration-only metadata. This can cause bugs in validation, serialization, schema generation, or static analysis tools.
 
-Một triển khai đúng phải định nghĩa **vị trí annotation mà framework hỗ trợ** rồi dùng đúng đường đọc metadata. Không nên coi danh sách annotation của Java là một “túi metadata” phẳng cho mọi ngữ cảnh.
+A proper implementation must define **which annotation locations the framework supports** and use the right metadata-reading path. Do not treat Java's annotation list as a flat "bag of metadata" for every context.
 
-## 11. Checklist thiết kế và review
+## 11. Design and review checklist
 
-1. **Mục tiêu là declaration hay type use?** Viết rõ định nghĩa nghiệp vụ của annotation.
-2. **`@Target` đã đúng chưa?** Dùng `METHOD/FIELD/PARAMETER` cho declaration tương ứng; `TYPE_USE` cho các vị trí dùng kiểu.
-3. **Có thực sự cần repeatable không?** Nếu chỉ cần một metadata, không thêm `@Repeatable` vô ích.
-4. **Base annotation chỉ đúng container chưa?** `@Repeatable(Container.class)`.
-5. **Container có đúng `Base[] value()` không?** Kiểu trả về bắt buộc là mảng của base annotation.
-6. **Các element phụ container có default chưa?** Compiler cần tạo container ngầm khi lặp.
-7. **Target của container tương thích với base và vị trí định lặp chưa?** Không mặc định hai target phải giống hệt; kiểm tra JLS.
-8. **Retention đủ dài chưa?** Nếu cần runtime reflection, cả base và container nên có `RUNTIME`.
-9. **`@Documented` và `@Inherited` đã thỏa ràng buộc chưa?** Khi base có, container cần có tương ứng.
-10. **Khi đọc declaration, có dùng đúng `Method/Field/Parameter` chưa?** Không lấy `AnnotatedType` thay cho mọi declaration.
-11. **Khi đọc type use, có đi đúng `AnnotatedType` node chưa?** Return type, parameter type, generic argument, array dimension và receiver là các vị trí riêng.
-12. **Có dùng `...AnnotationsByType` để lấy đủ annotation lặp không?** Đừng chỉ dùng singular `getAnnotation`.
-13. **Khi một vị trí có thể là cả declaration và type use, công cụ có xử lý cả hai không?** Xác định chính sách tránh đọc trùng hay bỏ sót.
-14. **Metadata có tự áp đặt hành vi không?** Không; cần checker/framework cụ thể.
-15. **Đã viết test cho một annotation, hai annotation, container tường minh và sai target chưa?** Test cả cách lưu trữ và cách đọc.
-16. **Đã xác nhận source level và API chưa?** Java 8+ hỗ trợ repeatable/type annotations; code ở bài dùng cú pháp cũ vẫn còn hợp lệ trong JDK mới.
+1. **Is the target a declaration or a type use?** Write out the annotation's business definition clearly.
+2. **Is `@Target` accurate?** Use `METHOD/FIELD/PARAMETER` for respective declarations; `TYPE_USE` for type-use locations.
+3. **Is repeatable truly needed?** If only one metadata entry is needed, do not add `@Repeatable` unnecessarily.
+4. **Does the base annotation point to the right container?** `@Repeatable(Container.class)`.
+5. **Does the container have exact `Base[] value()`?** The return type must be an array of the base annotation.
+6. **Do extra container elements have defaults?** The compiler needs to synthesize an implicit container when repeated.
+7. **Is the container's target compatible with the base and intended repetition sites?** Do not assume both targets must be identical; check the JLS.
+8. **Is retention long enough?** If runtime reflection is needed, both base and container should have `RUNTIME`.
+9. **Are `@Documented` and `@Inherited` constraints satisfied?** When the base has them, the container needs them accordingly.
+10. **When reading declarations, are you using `Method/Field/Parameter` properly?** Do not use `AnnotatedType` in place of every declaration.
+11. **When reading type uses, are you navigating to the right `AnnotatedType` node?** Return type, parameter type, generic argument, array dimension, and receiver are separate locations.
+12. **Are you using `...AnnotationsByType` to retrieve all repeated annotations?** Do not rely only on singular `getAnnotation`.
+13. **When a position can be both declaration and type use, does tooling handle both?** Define policies to avoid double reading or omissions.
+14. **Does metadata enforce behavior on its own?** No; a specific checker/framework is needed.
+15. **Have you written tests for one annotation, two annotations, explicit containers, and invalid targets?** Test both storage and reading.
+16. **Have you verified source level and APIs?** Java 8+ supports repeatable/type annotations; code in this lesson using older syntax remains valid in newer JDKs.
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-1. `@Target(METHOD)` và `@Target(TYPE_USE)` khác nhau thế nào khi annotation xuất hiện trước return type của method?
-2. Hai `@TypeMark` đặt trong `List<@TypeMark String>` nên đọc qua `Field.getAnnotationsByType` hay qua `AnnotatedParameterizedType`?
-3. Tại sao container cho `@Repeatable(TypeMarks.class)` cần đúng `TypeMark[] value()`?
-4. Nếu base có `RUNTIME` nhưng container có `CLASS` thì có vấn đề gì?
-5. Với `@Target({FIELD,TYPE_USE})`, vì sao một annotation trước field có thể được quan sát ở cả field declaration và field type?
-6. Vì sao `getAnnotation(Base.class)` có thể trả null trong khi `getAnnotationsByType(Base.class)` lại trả hai annotation?
-7. Nếu một annotation mang tên `"non-null"` nằm trên type use, Java có tự kiểm tra null không?
-8. Vì sao annotation trên cast trong thân method có thể cần class-file/source tooling thay vì core reflection?
-9. Có phải mọi cách trộn một base annotation với container của nó đều bị JLS cấm không?
-10. Nếu muốn annotation trên generic parameter declaration, hằng `TYPE_PARAMETER` tương ứng với ngữ cảnh nào?
+1. How do `@Target(METHOD)` and `@Target(TYPE_USE)` differ when an annotation appears before a method's return type?
+2. Should two `@TypeMark` annotations placed inside `List<@TypeMark String>` be read via `Field.getAnnotationsByType` or via `AnnotatedParameterizedType`?
+3. Why does the container for `@Repeatable(TypeMarks.class)` require exact `TypeMark[] value()`?
+4. If the base has `RUNTIME` while the container has `CLASS`, what is the problem?
+5. With `@Target({FIELD,TYPE_USE})`, why can an annotation before a field be observed on both the field declaration and the field type?
+6. Why can `getAnnotation(Base.class)` return null while `getAnnotationsByType(Base.class)` returns two annotations?
+7. If an annotation named `"non-null"` sits on a type use, does Java perform null checks automatically?
+8. Why might annotations on casts inside a method body require class-file/source tooling instead of core reflection?
+9. Is every way of mixing a base annotation with its container prohibited by the JLS?
+10. If you want an annotation on a generic parameter declaration, which context does the `TYPE_PARAMETER` constant correspond to?
 
-**Kết luận:** `@Repeatable` trả lời **“được viết bao nhiêu annotation cùng kiểu ở một vị trí?”**, còn `@Target` và ngữ cảnh JLS trả lời **“vị trí ấy là declaration hay type use?”**. Một container hợp lệ cho phép lặp, nhưng metadata phải được đọc từ **đúng loại phần tử và đúng node kiểu**. Hãy thiết kế mục tiêu áp dụng tường minh, giữ retention phù hợp và dùng `getAnnotationsByType` trên `Method/Field/Parameter` hoặc `AnnotatedType` theo đúng ý nghĩa annotation.
+**Conclusion:** `@Repeatable` answers **"how many annotations of the same type may be written at one location?"**, whereas `@Target` and JLS contexts answer **"is that location a declaration or a type use?"**. A valid container enables repetition, yet metadata must be read from **the right element kind and the right type node**. Design applicability targets explicitly, keep appropriate retention, and use `getAnnotationsByType` on `Method/Field/Parameter` or `AnnotatedType` according to the annotation's exact meaning.
 
-## Tài liệu tham khảo chuẩn
+## Official references
 
-- Java Language Specification (Java SE 26), **`9.7.4 — Where Annotations May Appear**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.7.4
-- Java Language Specification (Java SE 26), **`9.7.5 — Multiple Annotations of the Same Interface**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.7.5
-- Java Language Specification (Java SE 26), **`9.6.3 — Repeatable Annotation Interfaces**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.3
+- Java Language Specification (Java SE 26), **`9.7.4 — Where Annotations May Appear`**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.7.4
+- Java Language Specification (Java SE 26), **`9.7.5 — Multiple Annotations of the Same Interface`**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.7.5
+- Java Language Specification (Java SE 26), **`9.6.3 — Repeatable Annotation Interfaces`**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.3
 - Java SE 25 API, **`java.lang.annotation.ElementType`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html
 - Java SE 25 API, **`java.lang.reflect.AnnotatedType`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html
 - Java SE 25 API, **`java.lang.reflect.AnnotatedParameterizedType`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedParameterizedType.html

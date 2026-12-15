@@ -1,27 +1,27 @@
-# Kiểm chứng reversed view và các hợp đồng bất biến
+# Verifying Reversed Views and Immutability Contracts
 
-Lab này giúp bạn kiểm chứng các hợp đồng của Sequenced Collections trong Java 21: `reversed()` trả về một view có thứ tự encounter đảo ngược; với collection có thể thay đổi, thao tác qua view và thay đổi trên collection gốc được phản ánh qua lại. Lab cũng phân biệt unmodifiable collection, unmodifiable view, fixed-size list và snapshot để tránh kết luận sai rằng mọi collection không hỗ trợ `add()` đều bất biến hoàn toàn.
+This lab helps you verify the contracts of Sequenced Collections in Java 21: `reversed()` returns a view with reversed encounter order; for mutable collections, operations through the view and changes on the original collection are reflected in both directions. The lab also distinguishes unmodifiable collections, unmodifiable views, fixed-size lists, and snapshots to avoid mistakenly concluding that every collection rejecting `add()` is completely immutable.
 
-Bạn sẽ dùng JUnit Jupiter để kiểm tra `List`, `LinkedHashSet` và `LinkedHashMap`, sau đó kiểm tra các trường hợp `List.of()`, `Collections.unmodifiableList()`, `Arrays.asList()` và `List.copyOf()`. Tất cả ví dụ dùng API Java SE 21, không cần preview feature.
+You will use JUnit Jupiter to test `List`, `LinkedHashSet`, and `LinkedHashMap`, then verify `List.of()`, `Collections.unmodifiableList()`, `Arrays.asList()`, and `List.copyOf()`. All examples use Java SE 21 APIs and require no preview features.
 
-## 1. Mục tiêu và chuẩn bị
+## 1. Objectives and Preparation
 
-Sau lab, bạn cần có khả năng:
+After this lab, you should be able to:
 
-- Xác nhận thứ tự của `reversed()` mà không phụ thuộc implementation class.
-- Chứng minh reversed view được backing bởi collection gốc.
-- Hiểu cách `addFirst`, `addLast`, `putFirst` và `putLast` tác động lên thứ tự của collection gốc khi thao tác qua reversed view.
-- Xác minh reversed view vẫn tuân theo giới hạn mutation của collection gốc.
-- Phân biệt live unmodifiable view, fixed-size list và snapshot từ `copyOf()`.
-- Viết test không phụ thuộc object identity hoặc iteration order không được API bảo đảm.
+- Verify the ordering of `reversed()` without relying on implementation classes.
+- Prove that a reversed view is backed by the original collection.
+- Understand how `addFirst`, `addLast`, `putFirst`, and `putLast` affect the original collection's order when called through the reversed view.
+- Verify that a reversed view still respects the mutation limits of the original collection.
+- Distinguish a live unmodifiable view, a fixed-size list, and a snapshot from `copyOf()`.
+- Write tests that do not depend on object identity or iteration orders not guaranteed by the API.
 
-Yêu cầu môi trường:
+Environment requirements:
 
 - JDK 21.
-- JUnit Jupiter (JUnit 5) trong test scope của dự án.
-- Một project Java có source/test folder theo build tool bạn đang dùng.
+- JUnit Jupiter (JUnit 5) in the project's test scope.
+- A Java project with source/test folders structured according to your build tool.
 
-Ví dụ Maven dependency tối thiểu cho JUnit Jupiter nếu project chưa có:
+Minimal Maven dependency example for JUnit Jupiter if the project does not already include it:
 
 ```xml
 <dependency>
@@ -32,32 +32,32 @@ Ví dụ Maven dependency tối thiểu cho JUnit Jupiter nếu project chưa c�
 </dependency>
 ```
 
-Giữ cấu hình Surefire/JUnit Platform tương thích với phiên bản Maven và JDK của dự án. Lab không yêu cầu thay đổi cấu hình build nếu JUnit Jupiter đã chạy được.
+Keep your Surefire/JUnit Platform configuration compatible with your project's Maven and JDK versions. The lab does not require build configuration changes if JUnit Jupiter already runs.
 
-## 2. Ôn lại các hợp đồng cần kiểm chứng
+## 2. Reviewing the Contracts to Verify
 
-`SequencedCollection`, `SequencedSet` và `SequencedMap` được bổ sung trong Java 21 để biểu diễn collection/map có thứ tự encounter xác định và thao tác ở hai đầu. `reversed()` trả về view có thứ tự encounter ngược với collection/map gốc.
+`SequencedCollection`, `SequencedSet`, and `SequencedMap` were added in Java 21 to represent collections/maps with a well-defined encounter order and double-ended operations. `reversed()` returns a view whose encounter order is the reverse of the original collection/map.
 
-| Kiểu dữ liệu | View đảo ngược | Cách kiểm tra thứ tự |
+| Data Type | Reversed View | How to Verify Order |
 | --- | --- | --- |
-| `List<E>` | `List<E> reversed()` | Duyệt list hoặc so sánh với list kỳ vọng. |
-| `SequencedSet<E>` | `SequencedSet<E> reversed()` | Chuyển encounter order thành `List` để assert; `Set.equals()` không kiểm tra thứ tự. |
-| `SequencedMap<K,V>` | `SequencedMap<K,V> reversed()` | Dùng `sequencedKeySet()` hoặc `sequencedEntrySet()` để kiểm tra encounter order. |
+| `List<E>` | `List<E> reversed()` | Iterate the list or compare against an expected list. |
+| `SequencedSet<E>` | `SequencedSet<E> reversed()` | Convert encounter order to a `List` to assert; `Set.equals()` does not check order. |
+| `SequencedMap<K,V>` | `SequencedMap<K,V> reversed()` | Use `sequencedKeySet()` or `sequencedEntrySet()` to verify encounter order. |
 
-Reversed view không phải bản sao độc lập. Nếu collection gốc hỗ trợ mutation, thay đổi qua view sẽ tác động lên collection gốc và thay đổi trực tiếp trên collection gốc sẽ xuất hiện trong view. Nếu collection gốc không hỗ trợ một mutation, reversed view cũng không được dùng để vượt qua giới hạn đó.
+A reversed view is not an independent copy. If the original collection supports mutation, changes through the view affect the original collection and direct changes on the original collection appear in the view. If the original collection does not support a given mutation, the reversed view cannot be used to bypass that restriction.
 
-Các hợp đồng cần phân biệt:
+Contracts to distinguish:
 
-| Loại | Đặc tính | Ví dụ |
+| Kind | Characteristics | Examples |
 | --- | --- | --- |
-| Mutable | Có thể thêm, xóa hoặc thay phần tử tùy API. | `ArrayList`, `LinkedHashSet`, `LinkedHashMap`. |
-| Unmodifiable collection | Không cho thay đổi qua chính collection đó. | `List.of`, `Set.of`, `Map.of`, `List.copyOf`. |
-| Unmodifiable view | Chặn mutation qua view nhưng vẫn phản ánh thay đổi từ backing collection. | `Collections.unmodifiableList(backing)`. |
-| Fixed-size list | Không đổi kích thước, nhưng vẫn có thể thay phần tử. | `Arrays.asList(array)`. |
+| Mutable | Allows adding, removing, or replacing elements depending on API. | `ArrayList`, `LinkedHashSet`, `LinkedHashMap`. |
+| Unmodifiable collection | Disallows modification through that collection itself. | `List.of`, `Set.of`, `Map.of`, `List.copyOf`. |
+| Unmodifiable view | Blocks mutation through the view while still reflecting changes from the backing collection. | `Collections.unmodifiableList(backing)`. |
+| Fixed-size list | Cannot change size, but still allows replacing elements. | `Arrays.asList(array)`. |
 
-## 3. Bài 1 — Kiểm chứng `List.reversed()` là view có backing
+## 3. Exercise 1 — Verifying `List.reversed()` Is a Backed View
 
-Tạo list gốc `[A, B, C]`, lấy `reversed()` rồi kiểm tra thứ tự `[C, B, A]`. Sau đó sửa phần tử qua reversed view và sửa cấu trúc qua list gốc để xác nhận cả hai phía nhìn thấy cùng dữ liệu.
+Create an original list `[A, B, C]`, obtain `reversed()`, and check the order `[C, B, A]`. Then modify an element through the reversed view and perform a structural change on the original list to confirm both sides observe the same data.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -74,22 +74,22 @@ class ReversedListLabTest {
 
         assertEquals(List.of("C", "B", "A"), reversed);
 
-        // Index 0 của view là phần tử cuối của list gốc.
+        // Index 0 of the view is the last element of the original list.
         reversed.set(0, "C*");
         assertEquals(List.of("A", "B", "C*"), original);
 
-        // Thay đổi trực tiếp trên list gốc xuất hiện trong view.
+        // A direct change on the original list appears in the view.
         original.add("D");
         assertEquals(List.of("D", "C*", "B", "A"), reversed);
     }
 }
 ```
 
-**Kết quả cần đạt:** test pass. `reversed.get(0)` tương ứng với phần tử cuối của list gốc; `set(0, ...)` trên view cập nhật phần tử cuối của list gốc. Khi thêm `D` vào cuối list gốc, `D` xuất hiện ở đầu reversed view.
+**Expected result:** test passes. `reversed.get(0)` corresponds to the last element of the original list; `set(0, ...)` on the view updates the last element of the original list. When `D` is added to the end of the original list, `D` appears at the front of the reversed view.
 
-### Thử thao tác hai đầu
+### Trying Double-Ended Operations
 
-Mở rộng test để kiểm tra ánh xạ của `addFirst()` và `addLast()`:
+Extend the test to check how `addFirst()` and `addLast()` map:
 
 ```java
 @Test
@@ -107,20 +107,20 @@ void firstAndLastOperationsOnViewMapToOppositeEnds() {
 }
 ```
 
-`addFirst()` trên reversed view thêm vào cuối list gốc; `addLast()` trên reversed view thêm vào đầu list gốc. Đây là hệ quả của thứ tự encounter bị đảo, không phải một bản sao được cập nhật thủ công.
+`addFirst()` on the reversed view appends to the end of the original list; `addLast()` on the reversed view prepends to the start of the original list. This is a consequence of reversed encounter order, not a manually synchronized copy.
 
-Bạn cũng có thể kiểm tra đảo hai lần:
+You can also test reversing twice:
 
 ```java
 List<String> twiceReversed = original.reversed().reversed();
 assertEquals(original, twiceReversed);
 ```
 
-Chỉ assert thứ tự và nội dung. Không assert `twiceReversed == original`; API không yêu cầu hai biểu thức phải trả cùng object identity.
+Assert only order and content. Do not assert `twiceReversed == original`; the API does not require the two expressions to return the same object identity.
 
-## 4. Bài 2 — Kiểm chứng `SequencedSet.reversed()`
+## 4. Exercise 2 — Verifying `SequencedSet.reversed()`
 
-`LinkedHashSet` giữ encounter order và triển khai `SequencedSet` trong Java 21. Vì `Set.equals()` chỉ so sánh membership, không so sánh thứ tự, hãy chuyển view thành `List` khi cần assert thứ tự.
+`LinkedHashSet` preserves encounter order and implements `SequencedSet` in Java 21. Because `Set.equals()` compares membership rather than order, convert the view to a `List` when asserting order.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -149,11 +149,11 @@ class ReversedSetLabTest {
 }
 ```
 
-**Kết quả cần đạt:** test pass và encounter order thay đổi đúng ở cả hai phía. Không dùng `assertEquals(Set.of(...), original)` để xác minh thứ tự vì Set equality không có ý nghĩa thứ tự.
+**Expected result:** test passes and encounter order changes accurately on both sides. Do not use `assertEquals(Set.of(...), original)` to verify order because Set equality carries no ordering semantics.
 
-## 5. Bài 3 — Kiểm chứng `SequencedMap.reversed()`
+## 5. Exercise 3 — Verifying `SequencedMap.reversed()`
 
-`LinkedHashMap` triển khai `SequencedMap` và giữ encounter order của các mapping. Dùng `sequencedKeySet()` để assert thứ tự khóa thay vì giả định `Map.equals()` so sánh thứ tự.
+`LinkedHashMap` implements `SequencedMap` and preserves the encounter order of mappings. Use `sequencedKeySet()` to assert key order instead of assuming `Map.equals()` compares order.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -189,11 +189,11 @@ class ReversedMapLabTest {
 }
 ```
 
-**Kết quả cần đạt:** test pass. `putFirst()` trên reversed map đặt mapping ở cuối map gốc; `putLast()` trên reversed map đặt mapping ở đầu map gốc. Dữ liệu key/value vẫn thuộc cùng một map được backing.
+**Expected result:** test passes. `putFirst()` on the reversed map places the mapping at the end of the original map; `putLast()` on the reversed map places the mapping at the start of the original map. The key/value data still belongs to the same backed map.
 
-## 6. Bài 4 — Reversed view không vượt qua giới hạn unmodifiable
+## 6. Exercise 4 — Reversed Views Do Not Bypass Unmodifiable Limits
 
-Collection unmodifiable không cho thay đổi qua reversed view. Kiểm tra các thao tác thay phần tử và thay đổi cấu trúc:
+Unmodifiable collections disallow modification through their reversed views. Test both element replacement and structural modification operations:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -219,7 +219,7 @@ class UnmodifiableReversedListLabTest {
 }
 ```
 
-Với `SequencedSet` và `SequencedMap`, Java 21 cung cấp wrapper tương ứng:
+For `SequencedSet` and `SequencedMap`, Java 21 provides corresponding wrappers:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -263,11 +263,11 @@ class UnmodifiableSequencedViewLabTest {
 }
 ```
 
-Các wrapper trên chặn mutation qua reversed view. Nếu backing collection vẫn được giữ ở nơi khác, thay đổi trực tiếp qua backing vẫn có thể xuất hiện trong read-only view; đây là hợp đồng của view, không phải deep immutable snapshot.
+These wrappers block mutation through the reversed view. If the backing collection is still retained elsewhere, direct changes via the backing collection can still appear in the read-only view; this is the contract of a view, not a deep immutable snapshot.
 
-## 7. Bài 5 — Phân biệt live unmodifiable view và snapshot
+## 7. Exercise 5 — Distinguishing Live Unmodifiable Views from Snapshots
 
-`Collections.unmodifiableList(backing)` là một live view: nó phản ánh thay đổi từ backing list nhưng không cho caller thay đổi qua wrapper. Ngược lại, `List.copyOf(mutableSource)` tạo một collection unmodifiable độc lập về cấu trúc với nguồn mutable tại thời điểm gọi.
+`Collections.unmodifiableList(backing)` is a live view: it reflects changes from the backing list while preventing callers from mutating through the wrapper. By contrast, `List.copyOf(mutableSource)` creates an unmodifiable collection that is structurally independent of the mutable source at the time of the call.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -307,9 +307,9 @@ class ViewAndSnapshotLabTest {
 }
 ```
 
-Không kiểm tra `snapshot == source` hoặc `snapshot != source`; identity không phải hợp đồng. Ví dụ dùng `ArrayList` mutable làm nguồn để kiểm tra snapshot độc lập về cấu trúc. Không suy rộng rằng `copyOf()` luôn tạo object mới khi nguồn vốn đã unmodifiable.
+Do not check `snapshot == source` or `snapshot != source`; identity is not part of the contract. The example uses a mutable `ArrayList` as the source to verify that the snapshot is structurally independent. Do not generalize that `copyOf()` always creates a new object when the source is already unmodifiable.
 
-`copyOf()` là shallow copy: nếu phần tử là object mutable, trạng thái bên trong phần tử vẫn có thể thay đổi:
+`copyOf()` is a shallow copy: if elements are mutable objects, the internal state of those elements can still change:
 
 ```java
 StringBuilder element = new StringBuilder("A");
@@ -319,11 +319,11 @@ element.append("B");
 assertEquals("AB", snapshot.getFirst().toString());
 ```
 
-Collection không cho thay đổi cấu trúc qua API của nó, nhưng không tự làm immutable các object phần tử.
+The collection prevents structural modification through its API, but does not automatically make its element objects immutable.
 
-## 8. Bài 6 — Kiểm tra fixed-size list từ `Arrays.asList()`
+## 8. Exercise 6 — Testing Fixed-Size Lists from `Arrays.asList()`
 
-`Arrays.asList(array)` cho phép thay phần tử bằng `set()`, nhưng không hỗ trợ tăng hoặc giảm kích thước. Reversed view phải giữ đúng hợp đồng này:
+`Arrays.asList(array)` allows replacing elements via `set()`, but does not support growing or shrinking in size. Its reversed view must preserve this exact contract:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -352,11 +352,11 @@ class FixedSizeReversedListLabTest {
 }
 ```
 
-Test này chứng minh “không hỗ trợ `add/remove`” không đồng nghĩa “không hỗ trợ mọi mutation”. `set()` vẫn hợp lệ và cập nhật cả mảng backing.
+This test proves that "not supporting `add/remove`" does not mean "not supporting any mutation." `set()` remains valid and updates the backing array as well.
 
-## 9. Bài 7 — Kiểm tra null, duplicate và thứ tự không được bảo đảm
+## 9. Exercise 7 — Testing Null, Duplicates, and Unspecified Ordering
 
-Các factory collection bất biến có những hợp đồng đầu vào riêng:
+Immutable collection factories have their own input contracts:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -395,51 +395,51 @@ class ImmutableFactoryContractLabTest {
 }
 ```
 
-Không dùng `Set.of()` hoặc `Map.of()` để kiểm tra reversed order vì các kiểu trả về của factory này không cung cấp contract encounter order như `SequencedSet`/`SequencedMap`. Dùng `LinkedHashSet` và `LinkedHashMap` khi bài test cần thứ tự có thể dự đoán.
+Do not use `Set.of()` or `Map.of()` to test reversed order because the types returned by these factories do not provide an encounter order contract like `SequencedSet`/`SequencedMap`. Use `LinkedHashSet` and `LinkedHashMap` when a test requires predictable ordering.
 
-## 10. Tổng hợp các assertion nên và không nên dùng
+## 10. Summary of Assertions to Use and Avoid
 
-| Mục tiêu | Assertion phù hợp | Tránh |
+| Goal | Appropriate Assertion | Avoid |
 | --- | --- | --- |
-| Kiểm tra thứ tự list reversed | `assertEquals(expectedList, reversed)` | So sánh implementation class. |
-| Kiểm tra thứ tự set reversed | `assertEquals(expectedList, new ArrayList<>(reversed))` | `Set.equals()` để kiểm tra order. |
-| Kiểm tra thứ tự map reversed | Assert `sequencedKeySet()` hoặc `sequencedEntrySet()` theo encounter order. | `Map.equals()` để kiểm tra order. |
-| Kiểm tra view có backing | Sửa qua view rồi đọc collection gốc; sửa gốc rồi đọc view. | Chỉ kiểm tra `==` hoặc `equals()` một lần. |
-| Kiểm tra unmodifiable | Thử mutation có thay đổi thực sự và assert UOE. | Assert exception message hoặc mọi method đều ném UOE trong mọi tình huống. |
-| Kiểm tra snapshot | Thay đổi nguồn mutable sau `copyOf()` rồi kiểm tra cấu trúc kết quả. | Assert object identity. |
-| Kiểm tra fixed-size | Assert `set()` thành công và `add/remove` ném UOE. | Gọi fixed-size list là immutable hoàn toàn. |
-| Kiểm tra factory input | Assert NPE/IAE theo null và duplicate contract. | Phụ thuộc thông điệp exception. |
+| Verify reversed list order | `assertEquals(expectedList, reversed)` | Comparing implementation classes. |
+| Verify reversed set order | `assertEquals(expectedList, new ArrayList<>(reversed))` | Using `Set.equals()` to check order. |
+| Verify reversed map order | Assert `sequencedKeySet()` or `sequencedEntrySet()` by encounter order. | Using `Map.equals()` to check order. |
+| Verify view is backed | Modify through view then read original; modify original then read view. | Checking only `==` or `equals()` once. |
+| Verify unmodifiable | Attempt a mutation that would actually change data and assert UOE. | Asserting exception messages or assuming every method throws UOE in every case. |
+| Verify snapshot | Mutate mutable source after `copyOf()` and check resulting structure. | Asserting object identity. |
+| Verify fixed-size | Assert `set()` succeeds and `add/remove` throw UOE. | Calling a fixed-size list completely immutable. |
+| Verify factory inputs | Assert NPE/IAE per null and duplicate contracts. | Depending on exception message text. |
 
-## 11. Bài tập mở rộng
+## 11. Extension Exercises
 
-1. Viết test `removeFirst()` và `removeLast()` qua reversed list, xác nhận đúng đầu bị xóa ở list gốc.
-2. Viết test cho `LinkedHashSet.reversed()` khi xóa phần tử đầu/cuối qua view và kiểm tra encounter order của set gốc.
-3. Viết test cho `SequencedMap.pollFirstEntry()` trên mutable reversed map và xác nhận mapping bị loại ở cuối map gốc.
-4. Bọc một `LinkedHashMap` bằng `Collections.unmodifiableSequencedMap()`, sau đó xác minh cả `putFirst`, `putLast`, `pollFirstEntry` và `pollLastEntry` đều không cho thay đổi.
-5. Tạo một API trả về reversed view của collection nội bộ; đánh giá liệu caller có thể quan sát thay đổi từ code khác hay không và chọn view hoặc snapshot phù hợp.
-6. Thêm một test với phần tử mutable để chứng minh unmodifiable collection không đồng nghĩa deep immutability.
+1. Write tests for `removeFirst()` and `removeLast()` through a reversed list, verifying the correct end is removed in the original list.
+2. Write tests for `LinkedHashSet.reversed()` when removing front/back elements through the view and verify the original set's encounter order.
+3. Write tests for `SequencedMap.pollFirstEntry()` on a mutable reversed map and verify the mapping is removed from the end of the original map.
+4. Wrap a `LinkedHashMap` with `Collections.unmodifiableSequencedMap()`, then verify that `putFirst`, `putLast`, `pollFirstEntry`, and `pollLastEntry` all disallow mutation.
+5. Create an API returning a reversed view of an internal collection; evaluate whether callers can observe changes from other code and choose the appropriate view or snapshot.
+6. Add a test with a mutable element to demonstrate that an unmodifiable collection does not imply deep immutability.
 
-## 12. Tiêu chí hoàn thành lab
+## 12. Lab Completion Criteria
 
-- [ ] Test xác nhận `List.reversed()` đảo encounter order.
-- [ ] Thay đổi qua list reversed được phản ánh trên list gốc.
-- [ ] Thay đổi list gốc được phản ánh trong reversed view.
-- [ ] `addFirst`/`addLast` qua reversed view tác động đúng đầu của list gốc.
-- [ ] `LinkedHashSet` và `LinkedHashMap` có test thứ tự reversed bằng sequenced views.
-- [ ] Reversed view của unmodifiable collection từ chối mutation.
-- [ ] Unmodifiable wrapper được phân biệt với snapshot từ nguồn mutable.
-- [ ] `Arrays.asList()` được kiểm tra như fixed-size list.
-- [ ] Null và duplicate factory contracts được kiểm thử.
-- [ ] Không có assertion phụ thuộc implementation class, object identity hoặc iteration order không được bảo đảm.
+- [ ] Tests verify `List.reversed()` reverses encounter order.
+- [ ] Changes through the reversed list are reflected on the original list.
+- [ ] Changes on the original list are reflected in the reversed view.
+- [ ] `addFirst`/`addLast` through the reversed view affect the opposite ends of the original list.
+- [ ] `LinkedHashSet` and `LinkedHashMap` have reversed order tests using sequenced views.
+- [ ] Reversed views of unmodifiable collections reject mutations.
+- [ ] Unmodifiable wrappers are distinguished from snapshots of mutable sources.
+- [ ] `Arrays.asList()` is tested as a fixed-size list.
+- [ ] Null and duplicate factory contracts are tested.
+- [ ] No assertions rely on implementation classes, object identity, or unguaranteed iteration orders.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): `reversed`, thao tác first/last và reverse-ordered view.
-- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): sequenced set và reversed view.
-- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): `reversed`, sequenced key/value/entry views và thao tác hai đầu.
-- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): `reversed`, `of` và `copyOf`.
-- [Java SE 21 API — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashSet.html): encounter order và sequenced operations.
-- [Java SE 21 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): encounter order và sequenced map operations.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): `reversed`, first/last operations, and reverse-ordered views.
+- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): sequenced sets and reversed views.
+- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): `reversed`, sequenced key/value/entry views, and double-ended operations.
+- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): `reversed`, `of`, and `copyOf`.
+- [Java SE 21 API — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashSet.html): encounter order and sequenced operations.
+- [Java SE 21 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): encounter order and sequenced map operations.
 - [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): unmodifiable sequenced wrappers.
-- [Java SE 21 API — `Arrays.asList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)): fixed-size list backed by array.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter tests và assertions.
+- [Java SE 21 API — `Arrays.asList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)): fixed-size list backed by an array.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter tests and assertions.

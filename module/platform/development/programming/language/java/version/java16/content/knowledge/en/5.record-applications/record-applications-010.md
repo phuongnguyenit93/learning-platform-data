@@ -1,34 +1,34 @@
-# Binding qua constructor và khác biệt giữa accessor record với JavaBeans getter
+# Constructor Binding and Differences Between Record Accessors and JavaBeans Getters
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record được chuẩn hóa từ Java 16 và tiếp tục hữu ích trong Java hiện đại để biểu diễn dữ liệu bất biến theo giá trị. Khi framework binding dữ liệu vào record, framework phải tạo instance qua canonical constructor. Cách này khác với JavaBeans property binding truyền thống vốn thường tìm getter/setter theo quy ước tên. Bài học giải thích hai hợp đồng này, cách kiểm tra introspection và cách chọn adapter khi tích hợp với framework.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records were standardized in Java 16 and remain useful in modern Java for representing immutable value-based data. When a framework binds data into a record, it must instantiate it through the canonical constructor. This differs from traditional JavaBeans property binding, which usually looks for getters and setters by naming convention. This lesson explains both contracts, how to inspect introspection behavior, and how to choose adapters when integrating with frameworks.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt accessor của record với getter theo quy ước JavaBeans.
-- Giải thích constructor binding và vì sao record không cần constructor không tham số hoặc setter.
-- Dùng record component metadata để kiểm tra tên, kiểu và accessor bằng reflection.
-- Kiểm tra hành vi của JavaBeans `Introspector` và `PropertyDescriptor`.
-- Nhận biết framework nào cần hỗ trợ record-aware binding và framework nào chỉ hiểu JavaBeans.
-- Thiết kế adapter hoặc DTO chuyển tiếp khi tích hợp với API cũ.
-- Xác định chính sách cho field thiếu, null, giá trị mặc định và validation tại thời điểm binding.
+- Distinguish record accessors from JavaBeans-convention getters.
+- Explain constructor binding and why records need neither no-arg constructors nor setters.
+- Use record component metadata to inspect names, types, and accessors via reflection.
+- Inspect the behavior of JavaBeans `Introspector` and `PropertyDescriptor`.
+- Identify which frameworks require record-aware binding and which understand only JavaBeans.
+- Design adapters or boundary DTOs when integrating with legacy APIs.
+- Define policies for missing fields, nulls, defaults, and validation at binding time.
 
-## 1. Hai cách framework đọc và tạo object
+## 1. Two Ways Frameworks Read and Instantiate Objects
 
-Khi framework nhận dữ liệu từ JSON, form, cấu hình hoặc request, nó phải chuyển các giá trị đầu vào thành một object Java. Có hai mô hình thường gặp.
+When a framework receives data from JSON, forms, configuration, or requests, it must convert those input values into a Java object. Two patterns are common.
 
-**Constructor binding** thu thập giá trị cho các tham số constructor rồi tạo object trong một lần gọi. Record phù hợp với mô hình này vì canonical constructor nhận toàn bộ component.
+**Constructor binding** gathers values for constructor parameters and creates the object in a single call. Records fit this pattern because the canonical constructor accepts all components.
 
-**JavaBeans property binding** thường tạo object trước, sau đó đọc hoặc ghi property qua getter và setter. Mô hình này phù hợp với class có constructor không tham số và setter công khai.
+**JavaBeans property binding** typically instantiates the object first, then reads or writes properties via getters and setters. This pattern fits classes with a no-argument constructor and public setters.
 
-Hai mô hình có thể cùng tồn tại trong một ứng dụng. Điều quan trọng là framework phải hỗ trợ đúng kiểu object mà nó đang binding.
+Both models can coexist in one application. What matters is that the framework supports the object model it is binding into.
 
-Quy ước JavaBeans vẫn được dùng trong nhiều API introspection, công cụ giao diện và framework. Đây không phải một cơ chế đã bị loại bỏ; nó là một hợp đồng property riêng, khác với metadata của record.
+JavaBeans conventions are still widely used across introspection APIs, UI tools, and frameworks. They are not deprecated; rather, they constitute a distinct property contract separate from record metadata.
 
-### 1.1. Record được tạo qua canonical constructor
+### 1.1. Records Are Instantiated via the Canonical Constructor
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -54,13 +54,13 @@ public record AccountSettings(
 }
 ```
 
-Canonical constructor nhận các tham số theo đúng thứ tự và kiểu component đã khai báo. Java tự sinh constructor này nếu ta không khai báo constructor tường minh. Framework record-aware đọc tên và kiểu component, lấy các giá trị tương ứng rồi gọi constructor để tạo instance.
+The canonical constructor accepts parameters in the exact order and types of the declared components. Java generates this constructor automatically if no explicit constructor is written. A record-aware framework reads component names and types, resolves the corresponding values, and invokes the constructor to create the instance.
 
-Không cần setter để gán từng component sau khi object được tạo. Khi constructor kết thúc, các component đã có giá trị và không thể được gán lại.
+No setters are needed to populate components after construction. Once the constructor completes, components already hold their values and cannot be reassigned.
 
-### 1.2. JavaBeans thường dùng constructor và setter
+### 1.2. JavaBeans Typically Use a No-Arg Constructor and Setters
 
-Một JavaBean truyền thống có thể được viết:
+A traditional JavaBean might be written as:
 
 ```java
 public class AccountSettingsBean {
@@ -96,13 +96,13 @@ public class AccountSettingsBean {
 }
 ```
 
-Framework hỗ trợ JavaBeans có thể tạo instance bằng constructor không tham số rồi gọi setter cho từng property. Object có thể tồn tại ở trạng thái chưa được điền đủ dữ liệu trong quá trình binding.
+A JavaBeans-supporting framework can instantiate the object via its no-arg constructor and then invoke setters for each property. The object may exist in a partially populated state during binding.
 
-Record không được thiết kế theo quy trình đó. Nếu một thư viện chỉ tìm constructor không tham số và setter, nó có thể không bind được record dù record có accessor công khai.
+Records are not designed for that workflow. If a library only searches for a no-arg constructor and setters, it may fail to bind a record despite its public accessors.
 
-## 2. Accessor của record không phải JavaBeans getter
+## 2. Record Accessors Are Not JavaBeans Getters
 
-Khai báo:
+The declaration:
 
 ```java
 public record UserProfile(
@@ -111,26 +111,26 @@ public record UserProfile(
 ) {}
 ```
 
-tạo ra hai accessor:
+generates two accessors:
 
-- `displayName()` trả về giá trị component `displayName`.
-- `active()` trả về giá trị component `active`.
+- `displayName()` returns the `displayName` component's value.
+- `active()` returns the `active` component's value.
 
-Các phương thức này không có tiền tố `get` hoặc `is`. Record không tự sinh `getDisplayName()` hay `isActive()`.
+These methods have no `get` or `is` prefix. A record does not automatically generate `getDisplayName()` or `isActive()`.
 
-Theo quy ước JavaBeans phổ biến:
+Under standard JavaBeans conventions:
 
-| Loại property | Getter JavaBeans | Setter JavaBeans |
+| Property type | JavaBeans getter | JavaBeans setter |
 |---|---|---|
 | `String displayName` | `getDisplayName()` | `setDisplayName(String)` |
 | `boolean active` | `isActive()` | `setActive(boolean)` |
 | `int retryLimit` | `getRetryLimit()` | `setRetryLimit(int)` |
 
-Với record, accessor luôn mang đúng tên component và không có tiền tố. Component kiểu boolean cũng dùng `active()`, không tự đổi thành `isActive()`.
+For records, accessors always match the exact component name without prefixes. A `boolean` component also uses `active()`, never `isActive()`.
 
-### 2.1. Gọi accessor trực tiếp
+### 2.1. Calling Accessors Directly
 
-Khi dùng code Java thông thường:
+In regular Java code:
 
 ```java
 UserProfile profile = new UserProfile("An", true);
@@ -139,7 +139,7 @@ String name = profile.displayName();
 boolean active = profile.active();
 ```
 
-Đây là cách truy cập chuẩn của record. Method reference cũng dùng tên accessor:
+This is the standard way to access a record. Method references use the accessor name too:
 
 ```java
 import java.util.List;
@@ -154,11 +154,11 @@ List<String> names = profiles.stream()
         .toList();
 ```
 
-Không viết `UserProfile::getDisplayName` nếu record không tự khai báo phương thức đó. Đây là khác biệt về tên phương thức và hợp đồng introspection, không phải khác biệt về khả năng đọc component.
+Do not write `UserProfile::getDisplayName` unless the record explicitly declares that method. This is a difference in method naming and introspection contracts, not in whether components can be read.
 
-### 2.2. Có thể tự khai báo getter theo JavaBeans không?
+### 2.2. Can You Manually Declare JavaBeans Getters on a Record?
 
-Record có thể khai báo thêm phương thức thông thường nếu không vi phạm quy tắc của record:
+A record can declare ordinary additional methods as long as they do not violate record rules:
 
 ```java
 public record UserProfile(String displayName, boolean active) {
@@ -172,23 +172,23 @@ public record UserProfile(String displayName, boolean active) {
 }
 ```
 
-Sau khi thêm các phương thức này, code JavaBeans có thể nhận diện property tương ứng qua getter. Tuy nhiên, các phương thức đó là API do ta tự viết; Java không tự sinh chúng.
+Once these methods are added, JavaBeans-based code can discover the corresponding properties via getters. However, these methods are custom API written by you; Java does not generate them automatically.
 
-Chỉ thêm getter tương thích khi có một tích hợp cụ thể yêu cầu. Không nên thêm hàng loạt getter chỉ để biến mọi record thành JavaBean, vì điều đó tạo hai cách truy cập cho cùng dữ liệu và có thể gây nhầm lẫn trong code.
+Add compatibility getters only when a specific integration requires them. Do not add getters wholesale to turn every record into a JavaBean, as doing so creates two ways to read the same data and can confuse readers.
 
-## 3. JavaBeans Introspector nhìn thấy gì?
+## 3. What Does JavaBeans `Introspector` See?
 
-JDK cung cấp `java.beans.Introspector` để khám phá property theo quy ước JavaBeans. Công cụ này tìm các phương thức getter/setter theo tên, ví dụ `getName()`, `isEnabled()` và `setName(...)`.
+The JDK provides `java.beans.Introspector` to discover properties following JavaBeans conventions. It looks for getter/setter methods by name, such as `getName()`, `isEnabled()`, and `setName(...)`.
 
-Nó không tự xem mọi phương thức không tham số là getter. Vì vậy, accessor `name()` của record không tự động trở thành JavaBeans property `name`.
+It does not automatically treat every zero-argument method as a getter. Consequently, a record's `name()` accessor does not automatically become a JavaBeans property `name`.
 
-Ví dụ record:
+Example record:
 
 ```java
 record UserRecord(String name, boolean enabled) {}
 ```
 
-Kiểm tra property descriptor:
+Inspecting property descriptors:
 
 ```java
 import java.beans.BeanInfo;
@@ -205,9 +205,9 @@ String[] properties = Arrays.stream(info.getPropertyDescriptors())
 System.out.println(Arrays.toString(properties));
 ```
 
-Với record không khai báo getter theo JavaBeans, danh sách không có `name` hoặc `enabled`. Tham số `Object.class` yêu cầu Introspector dừng trước lớp `Object`, tránh property `class` được kế thừa từ `getClass()`.
+For a record that does not declare JavaBeans-style getters, the list does not contain `name` or `enabled`. Passing `Object.class` tells `Introspector` to stop before `Object`, avoiding the `class` property inherited from `getClass()`.
 
-So sánh với JavaBean:
+Compare with a JavaBean:
 
 ```java
 import java.beans.BeanInfo;
@@ -222,11 +222,11 @@ Arrays.stream(info.getPropertyDescriptors())
         .forEach(System.out::println);
 ```
 
-Với class có `getUsername()`, `isEnabled()` và `getRetryLimit()`, Introspector nhận diện các property tương ứng. Nó có thể nhận diện property chỉ đọc nếu có getter mà không có setter; setter cho phép ghi property.
+For a class with `getUsername()`, `isEnabled()`, and `getRetryLimit()`, `Introspector` discovers those corresponding properties. It can recognize a read-only property when a getter exists without a setter; setters enable property writes.
 
-### 3.1. PropertyDescriptor mô tả getter và setter
+### 3.1. `PropertyDescriptor` Describes Getters and Setters
 
-`PropertyDescriptor` giữ metadata về tên property, phương thức đọc và phương thức ghi. Có thể kiểm tra:
+`PropertyDescriptor` holds metadata about property names, read methods, and write methods. You can inspect:
 
 ```java
 for (PropertyDescriptor descriptor : info.getPropertyDescriptors()) {
@@ -236,15 +236,15 @@ for (PropertyDescriptor descriptor : info.getPropertyDescriptors()) {
 }
 ```
 
-Với JavaBean mutable, property có thể có cả read method và write method. Với record thuần, JavaBeans Introspector không tự tạo descriptor cho accessor record theo tên component, vì accessor không tuân theo quy ước `getX()`/`isX()`.
+For a mutable JavaBean, a property can have both a read method and a write method. For a plain record, JavaBeans `Introspector` does not automatically create descriptors for record accessors by component name, because those accessors do not follow the `getX()`/`isX()` convention.
 
-Điều này không có nghĩa record thiếu metadata. Record có một mô hình metadata riêng dành cho record component, được trình bày ở phần tiếp theo.
+This does not mean records lack metadata. Records have their own metadata model dedicated to record components, covered next.
 
-## 4. Record component có metadata riêng trong Java
+## 4. Record Components Have Dedicated Metadata in Java
 
-Từ Java 16, reflection API cung cấp `Class.isRecord()` và `Class.getRecordComponents()` để kiểm tra record và đọc danh sách component.
+Since Java 16, the reflection API provides `Class.isRecord()` and `Class.getRecordComponents()` to detect records and read their component list.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -260,28 +260,28 @@ if (type.isRecord()) {
 }
 ```
 
-Với `UserRecord(String name, boolean enabled)`, metadata cho biết:
+For `UserRecord(String name, boolean enabled)`, metadata reports:
 
-| Component | Kiểu | Accessor |
+| Component | Type | Accessor |
 |---|---|---|
 | `name` | `String` | `name()` |
 | `enabled` | `boolean` | `enabled()` |
 
-Framework record-aware có thể dùng metadata này để liên kết tên property đầu vào với component, sau đó gọi canonical constructor. Nó không cần suy ra property từ quy tắc getter JavaBeans.
+A record-aware framework uses this metadata to match incoming property names to components, then invokes the canonical constructor. It does not need to infer properties from JavaBeans getter conventions.
 
-### 4.1. Tên và thứ tự component là một phần cấu trúc record
+### 4.1. Component Names and Order Are Part of Record Structure
 
-Record component có thứ tự khai báo xác định. Canonical constructor nhận tham số theo thứ tự đó. Khi viết binder thủ công, phải truyền đúng thứ tự và đúng kiểu:
+Record components have a fixed declaration order. The canonical constructor accepts parameters in that exact order. When writing a manual binder, pass arguments in the exact order and types:
 
 ```java
 UserRecord user = new UserRecord("An", true);
 ```
 
-Không nên tự viết binder tổng quát bằng cách dựa vào thứ tự của một `Map`, vì thứ tự entry của map có thể không phải thứ tự component mà constructor yêu cầu. Hãy ánh xạ theo tên component hoặc tạo lời gọi constructor rõ ràng.
+Do not build a generic binder by relying on the iteration order of a `Map`, since map entry order might not match the component order expected by the constructor. Match by component name or make explicit constructor calls.
 
-### 4.2. Kiểm tra canonical constructor bằng reflection
+### 4.2. Looking Up the Canonical Constructor via Reflection
 
-Có thể lấy danh sách kiểu component rồi tìm constructor tương ứng:
+You can obtain the component type list and locate the matching constructor:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -298,13 +298,13 @@ Constructor<UserRecord> canonical =
         UserRecord.class.getDeclaredConstructor(parameterTypes);
 ```
 
-Đoạn code minh họa cách xác định canonical constructor. Trong ứng dụng thông thường, hãy để framework hỗ trợ record thực hiện việc binding; không cần tự xây một reflection binder nếu không có yêu cầu cụ thể.
+This snippet illustrates how to locate the canonical constructor. In normal application code, let a record-supporting framework perform binding; there is no need to write a custom reflection binder unless you have a specific requirement.
 
-## 5. Constructor binding bảo vệ invariant như thế nào?
+## 5. How Does Constructor Binding Protect Invariants?
 
-Record có thể xác thực dữ liệu ngay trong compact constructor. Mọi đường tạo instance đều phải đi qua constructor, bao gồm code ứng dụng và framework binding record-aware.
+A record can validate data immediately inside its compact constructor. Every instantiation path passes through the constructor, including application code and record-aware binding frameworks.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -331,13 +331,13 @@ public record ServerSettings(
 }
 ```
 
-Khi binder thu thập giá trị và gọi canonical constructor, các điều kiện trên được thực thi. Không có giai đoạn setter nào cho phép object tồn tại lâu dài với `port` không hợp lệ rồi mới được sửa sau.
+When the binder gathers values and invokes the canonical constructor, these constraints are enforced. There is no setter phase during which an object can linger with an invalid `port` waiting to be fixed later.
 
-Đây là lợi ích quan trọng của constructor binding: binder quyết định giá trị cho từng component (từ dữ liệu, giá trị mặc định hoặc quy tắc binding), sau đó object chỉ được tạo nếu constructor chấp nhận các giá trị đó.
+This is a key advantage of constructor binding: the binder resolves values for each component (from input, defaults, or binding rules), and the object is instantiated only if the constructor accepts those values.
 
-### 5.1. Binding từ cấu hình bằng constructor
+### 5.1. Binding Configuration via Constructor
 
-Ví dụ chuyển dữ liệu cấu hình đã đọc thành record:
+Example converting parsed configuration values into a record:
 
 ```java
 import java.time.Duration;
@@ -360,7 +360,7 @@ public record ClientSettings(
 }
 ```
 
-Binder tường minh:
+Explicit binder:
 
 ```java
 import java.time.Duration;
@@ -381,54 +381,54 @@ public final class ClientSettingsBinder {
 }
 ```
 
-Đây là binder tường minh để minh họa luồng dữ liệu: đọc các giá trị, chuyển kiểu và gọi constructor. Binder thực tế của framework có thể hỗ trợ nested property, placeholder, converter, annotation và thông báo lỗi chi tiết hơn.
+This explicit binder illustrates the data flow: read values, convert types, and invoke the constructor. Real framework binders may support nested properties, placeholders, converters, annotations, and richer error reporting.
 
-Trong ứng dụng thực tế, `ClientSettings` nên có compact constructor để kiểm tra `endpoint`, `timeout` và `maxAttempts`. Ví dụ tập trung vào cách tạo record từ dữ liệu đã được chuyển đổi.
+In real applications, `ClientSettings` should keep a compact constructor checking `endpoint`, `timeout`, and `maxAttempts`. The example focuses on constructing the record from converted values.
 
-### 5.2. Field thiếu, null và giá trị mặc định
+### 5.2. Missing Fields, Nulls, and Default Values
 
-Constructor binding không tự quy định một chính sách duy nhất cho field thiếu hoặc null. Hành vi phụ thuộc binder và kiểu component:
+Constructor binding does not dictate a single universal policy for missing or null fields. Behavior depends on the binder and component type:
 
-- Component tham chiếu có thể nhận null nếu binder cho phép.
-- Component primitive có thể nhận giá trị mặc định như `0` hoặc `false` nếu binder không phân biệt trạng thái thiếu.
-- Một số binder yêu cầu property bắt buộc hoặc cung cấp giá trị mặc định theo cấu hình.
-- Constructor có thể từ chối dữ liệu thiếu hoặc null bằng validation.
+- Reference components may receive `null` if the binder permits it.
+- Primitive components may receive defaults such as `0` or `false` if the binder does not distinguish missing state.
+- Some binders require properties or supply configured default values.
+- The constructor can reject missing or null inputs via validation.
 
-Nếu cần phân biệt “không được cung cấp” với “được cung cấp nhưng rỗng”, kiểu wrapper như `Integer` hoặc `Boolean` có thể giữ thêm thông tin so với primitive. Với API patch, cần thiết kế rõ ý nghĩa của missing, null và giá trị cụ thể.
+When you need to distinguish "not provided" from "provided as empty", wrapper types like `Integer` or `Boolean` preserve more information than primitives. For patch APIs, clearly design the semantics of missing, null, and concrete values.
 
-Đừng giả định mọi framework có cùng quy tắc. Hãy kiểm tra tài liệu và viết test cho binder đang dùng.
+Do not assume every framework shares the same rules. Check documentation and write tests for your actual binder.
 
-## 6. Framework phải hỗ trợ record-aware binding
+## 6. Frameworks Must Support Record-Aware Binding
 
-Một framework có thể hỗ trợ constructor binding cho một số loại class nhưng không tự động hiểu record component. Khi đánh giá framework hoặc thư viện, hãy kiểm tra:
+A framework may support constructor binding for some classes without automatically understanding record components. When evaluating a framework or library, check:
 
-1. Framework có nhận diện `Class.isRecord()` hoặc record component metadata không?
-2. Framework có chọn canonical constructor làm constructor tạo object không?
-3. Framework ánh xạ tên property vào đúng component như thế nào?
-4. Có hỗ trợ annotation trên record component hoặc constructor parameter không?
-5. Converter có xử lý được kiểu component như `LocalDate`, enum, nested record và collection không?
-6. Validation có chạy sau hoặc trong quá trình binding không?
-7. Missing/null/default được xử lý theo hợp đồng nào?
+1. Does the framework recognize `Class.isRecord()` or record component metadata?
+2. Does it select the canonical constructor as the instantiation constructor?
+3. How does it map incoming property names to components?
+4. Does it support annotations on record components or constructor parameters?
+5. Do converters handle component types like `LocalDate`, enums, nested records, and collections?
+6. Does validation run after or during binding?
+7. What contract applies to missing, null, and default values?
 
-Với thư viện JSON, khả năng record support phụ thuộc phiên bản thư viện thực tế được chạy. Với framework cấu hình hoặc web binding, hỗ trợ có thể phụ thuộc module và phiên bản framework. Không suy luận rằng framework hiểu record chỉ vì nó hỗ trợ JavaBean.
+For JSON libraries, record support depends on the version actually loaded at runtime. For configuration or web binding frameworks, support can depend on modules and framework versions. Never assume a framework understands records merely because it supports JavaBeans.
 
-### 6.1. Binding qua constructor không đồng nghĩa framework dùng JavaBeans getter
+### 6.1. Constructor Binding Does Not Mean the Framework Uses JavaBeans Getters
 
-Một framework có thể tạo record qua canonical constructor nhưng vẫn gọi accessor `name()` khi serialize hoặc khi đọc giá trị sau đó. Đây là hai hoạt động khác nhau:
+A framework may instantiate a record via its canonical constructor while still calling the `name()` accessor during serialization or subsequent reads. These are separate operations:
 
-- **Deserialization/binding:** lấy dữ liệu đầu vào và tạo object qua constructor.
-- **Serialization/read access:** đọc component qua accessor.
-- **JavaBeans introspection:** tìm property qua quy ước getter/setter.
+- **Deserialization/binding:** takes input data and creates the object via constructor.
+- **Serialization/read access:** reads components via accessors.
+- **JavaBeans introspection:** discovers properties via getter/setter conventions.
 
-Một thư viện record-aware có thể hỗ trợ hai hoạt động đầu mà không dùng JavaBeans introspector. Vì vậy, đừng dùng kết quả `Introspector` để kết luận mọi thư viện đều không thể bind record.
+A record-aware library can support the first two operations without using JavaBeans `Introspector`. Therefore, do not use `Introspector` results to conclude that no library can bind records.
 
-## 7. Khi cần tích hợp với JavaBeans API
+## 7. When Integrating with JavaBeans APIs
 
-Nếu một thư viện chỉ nhận JavaBeans property, có một số lựa chọn phù hợp.
+If a library only accepts JavaBeans properties, several options work well.
 
-### 7.1. Dùng adapter JavaBean ở ranh giới
+### 7.1. Use a JavaBean Adapter at the Boundary
 
-Giữ record làm dữ liệu nội bộ và tạo adapter có getter/setter cho thư viện yêu cầu JavaBeans:
+Keep the record for internal data and create an adapter with getters/setters for the JavaBeans-only library:
 
 ```java
 public final class AccountSettingsBeanAdapter {
@@ -459,93 +459,93 @@ public final class AccountSettingsBeanAdapter {
 }
 ```
 
-Ví dụ trên giả định `AccountSettings` là record đã khai báo ở phần đầu. Adapter là kiểu mutable để tương thích với API yêu cầu JavaBeans; record vẫn giữ hợp đồng bất biến của nó. Khi chuyển đổi, constructor của record kiểm tra invariant nếu đã được định nghĩa.
+This example assumes `AccountSettings` is the record declared earlier. The adapter is mutable to satisfy the JavaBeans API, while the record preserves its immutable contract. During conversion, the record's constructor enforces invariants if defined.
 
-Không để adapter mutable lan sâu vào mô hình miền nếu chỉ một thư viện tích hợp cần nó.
+Do not let mutable adapters leak deep into the domain model when only one integration library requires them.
 
-### 7.2. Dùng DTO class riêng cho giao thức cũ
+### 7.2. Use a Dedicated DTO Class for Legacy Protocols
 
-Nếu framework yêu cầu no-args constructor, setter, annotation hoặc lifecycle riêng, một DTO class có thể là lựa chọn phù hợp. Chuyển DTO sang record hoặc domain value object ngay tại ranh giới ứng dụng.
+If a framework requires a no-args constructor, setters, annotations, or a custom lifecycle, a DTO class can be an appropriate choice. Convert the DTO to a record or domain value object right at the application boundary.
 
-Mẫu luồng:
+Flow pattern:
 
 ```text
-Dữ liệu bên ngoài
+External data
     -> JavaBeans DTO / adapter
-    -> kiểm tra và chuyển đổi
-    -> record hoặc domain value object
-    -> xử lý nghiệp vụ
+    -> validate and convert
+    -> record or domain value object
+    -> business processing
 ```
 
-Không bắt buộc mọi lớp trong ứng dụng đều phải là record. Chọn kiểu dữ liệu theo hợp đồng mà từng ranh giới cần.
+Not every class in an application has to be a record. Choose the data type matching the contract each boundary requires.
 
-### 7.3. Tự khai báo getter trên record
+### 7.3. Manually Declare Getters on the Record
 
-Nếu tích hợp chỉ cần getter để đọc dữ liệu và không cần setter, record có thể tự khai báo phương thức như `getUsername()` hoặc `isEnabled()`. Đây là cách nhỏ gọn nhưng không giải quyết yêu cầu framework cần constructor không tham số hoặc setter để ghi property.
+If an integration only needs getters to read data and requires no setters, the record can declare methods such as `getUsername()` or `isEnabled()`. This is compact, though it does not satisfy frameworks requiring a no-args constructor or setters to write properties.
 
-Hãy xác định framework cần đọc hay cần cả ghi. Thêm getter chỉ xử lý được yêu cầu đọc theo JavaBeans; nó không biến record thành JavaBean mutable đầy đủ.
+Determine whether the framework needs read-only access or both read and write. Adding getters only satisfies JavaBeans reading; it does not turn a record into a full mutable JavaBean.
 
-## 8. Validation và lỗi binding
+## 8. Validation and Binding Errors
 
-Lỗi binding có thể xảy ra trước khi constructor được gọi hoặc trong lúc constructor kiểm tra invariant:
+Binding errors can occur before the constructor runs or during constructor invariant checks:
 
-| Loại lỗi | Ví dụ | Nơi nên xử lý |
+| Error type | Example | Where to handle |
 |---|---|---|
-| Không tìm thấy component/property | Tên đầu vào sai hoặc binder không hiểu record | Cấu hình mapping/framework |
-| Không chuyển đổi được kiểu | Chuỗi `"abc"` cho component `int` | Converter/binder |
-| Field bắt buộc bị thiếu | Không có `host` | Chính sách required/default |
-| Giá trị null không hợp lệ | `host == null` | Constructor hoặc validator |
-| Vi phạm invariant | `port` ngoài khoảng cho phép | Canonical constructor |
-| Property không biết | Client gửi field ngoài DTO | Chính sách unknown property |
+| Component/property not found | Wrong input name or binder lacks record support | Mapping/framework configuration |
+| Type conversion failure | String `"abc"` for an `int` component | Converter/binder |
+| Missing required field | No `host` | Required/default policy |
+| Invalid null value | `host == null` | Constructor or validator |
+| Invariant violation | `port` out of allowed range | Canonical constructor |
+| Unknown property | Client sends extra field outside DTO | Unknown-property policy |
 
-Không nên nuốt tất cả lỗi rồi tạo record với giá trị mặc định tùy tiện. Thông báo lỗi nên chỉ ra property nào không hợp lệ, nhưng tránh đưa dữ liệu nhạy cảm hoặc nội dung request đầy đủ vào log.
+Avoid swallowing all errors and constructing records with arbitrary defaults. Error messages should identify which property was invalid, while avoiding logging sensitive data or entire raw request payloads.
 
-### 8.1. Validation annotation cần được gọi bởi framework
+### 8.1. Validation Annotations Must Be Invoked by the Framework
 
-Annotation như `@NotNull`, `@NotBlank`, `@Min` có thể mô tả ràng buộc trên record component nếu Bean Validation provider hỗ trợ target tương ứng. Tuy nhiên, việc framework đọc annotation và thực thi validator là một bước riêng với constructor binding.
+Annotations like `@NotNull`, `@NotBlank`, and `@Min` can express constraints on record components if the Bean Validation provider supports the relevant targets. However, having the framework read annotations and run a validator is a separate step from constructor binding.
 
-Hãy kiểm tra rằng framework thực sự kích hoạt validation ở ranh giới phù hợp. Canonical constructor vẫn hữu ích để bảo vệ invariant cốt lõi ngay cả khi validator bên ngoài chưa được gọi.
+Verify that the framework actually triggers validation at the right boundary. The canonical constructor remains valuable for protecting core invariants even when no external validator has run.
 
-## 9. Những hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu lầm | Thực tế | Cách xử lý |
+| Misconception | Reality | Fix |
 |---|---|---|
-| Accessor `name()` là getter JavaBeans `getName()` | Hai tên thuộc hai quy ước khác nhau | Dùng accessor record hoặc adapter |
-| Record có setter tự động | Record không sinh setter | Tạo instance mới khi cần thay đổi |
-| Framework hỗ trợ JavaBean thì chắc chắn hỗ trợ record | Binding có thể phụ thuộc getter/setter hoặc no-args constructor | Kiểm tra record-aware constructor binding |
-| Introspector không thấy property nghĩa là record không có metadata | Record có `RecordComponent` metadata riêng | Dùng `getRecordComponents()` |
-| Constructor binding luôn tự validate annotation | Validation là bước riêng của framework | Kiểm tra cấu hình validator |
-| Field thiếu luôn giống null | Hành vi tùy binder và kiểu component | Test missing, null, default riêng |
-| Thêm getter là đủ cho mọi framework | Framework có thể còn yêu cầu setter/no-args constructor | Dùng DTO/adapter phù hợp |
-| Thứ tự Map đầu vào luôn là thứ tự constructor | Map có thể không bảo đảm thứ tự | Ánh xạ theo tên component |
+| Accessor `name()` is a JavaBeans getter `getName()` | The two names follow different conventions | Use record accessors or an adapter |
+| Records have automatic setters | Records generate no setters | Create a new instance when changes are needed |
+| A framework supporting JavaBeans automatically supports records | Binding may rely on getters/setters or a no-args constructor | Verify record-aware constructor binding |
+| `Introspector` finding no properties means records lack metadata | Records have dedicated `RecordComponent` metadata | Use `getRecordComponents()` |
+| Constructor binding always auto-validates annotations | Validation is a separate framework step | Check validator configuration |
+| Missing fields always behave like null | Behavior varies by binder and component type | Test missing, null, and defaults separately |
+| Adding getters is enough for every framework | Frameworks may also require setters or no-args constructors | Use an appropriate DTO/adapter |
+| Input Map order always matches constructor order | Maps may not guarantee order | Match by component name |
 
-## 10. Checklist tích hợp
+## 10. Integration Checklist
 
-Trước khi dùng record trong một hệ thống binding, hãy kiểm tra:
+Before using records in a binding system, verify:
 
-1. Framework đang dùng constructor binding hay JavaBeans property binding?
-2. Framework có hỗ trợ record component metadata không?
-3. Canonical constructor nào sẽ được gọi?
-4. Accessor record có bị nhầm với getter JavaBeans không?
-5. Tên property đầu vào có khớp tên component hoặc annotation không?
-6. Field thiếu, null, primitive default và giá trị mặc định được xử lý thế nào?
-7. Constructor có kiểm tra invariant quan trọng không?
-8. Validation annotation có thực sự được thực thi không?
-9. Có cần adapter hoặc DTO JavaBeans ở ranh giới không?
-10. Có test cho cả binding thành công và lỗi mapping không?
+1. Does the framework use constructor binding or JavaBeans property binding?
+2. Does the framework support record component metadata?
+3. Which canonical constructor will be invoked?
+4. Are record accessors being confused with JavaBeans getters?
+5. Do input property names match component names or annotations?
+6. How are missing fields, nulls, primitive defaults, and default values handled?
+7. Does the constructor validate critical invariants?
+8. Are validation annotations actually executed?
+9. Is an adapter or JavaBeans DTO needed at the boundary?
+10. Are there tests for both successful binding and mapping failures?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — So sánh introspection:** Tạo `UserRecord(String name, boolean active)` và một JavaBean có `getName()`/`isActive()`. Dùng `Introspector.getBeanInfo` để liệt kê property descriptor của cả hai. Giải thích vì sao kết quả khác nhau.
+**Exercise 1 — Comparing introspection:** Create `UserRecord(String name, boolean active)` and a JavaBean with `getName()`/`isActive()`. Use `Introspector.getBeanInfo` to list property descriptors for both. Explain why the results differ.
 
-**Bài 2 — Record component metadata:** Dùng `Class.isRecord()` và `getRecordComponents()` để in tên, kiểu và accessor của từng component. Từ metadata, tìm canonical constructor tương ứng.
+**Exercise 2 — Record component metadata:** Use `Class.isRecord()` and `getRecordComponents()` to print each component's name, type, and accessor. From the metadata, look up the matching canonical constructor.
 
-**Bài 3 — Constructor binding:** Tạo `ServerSettings(host, port, connectionLimit)` với compact constructor xác thực dữ liệu. Viết binder tường minh từ `Map<String, String>` và kiểm tra trường thiếu, null, sai kiểu.
+**Exercise 3 — Constructor binding:** Create `ServerSettings(host, port, connectionLimit)` with a compact constructor validating inputs. Write an explicit binder from `Map<String, String>` and test missing fields, nulls, and type mismatches.
 
-**Bài 4 — Adapter JavaBeans:** Tạo adapter có getter/setter cho một thư viện giả định chỉ hiểu JavaBeans. Viết phương thức chuyển adapter thành record và chứng minh invariant vẫn được kiểm tra ở constructor record.
+**Exercise 4 — JavaBeans adapter:** Create an adapter with getters/setters for a hypothetical JavaBeans-only library. Write a method converting the adapter into a record and show that invariants are still enforced in the record constructor.
 
-**Bài 5 — Kiểm tra framework:** Chọn một binder đang dùng trong ứng dụng. Xác minh nó có nhận diện record component và gọi canonical constructor không. Viết test cho nested component, property thiếu và giá trị null.
+**Exercise 5 — Checking your framework:** Pick a binder used in your application. Verify whether it recognizes record components and calls the canonical constructor. Write tests for nested components, missing properties, and null values.
 
 ---
 
-**Ghi nhớ:** Record dùng accessor theo tên component và được tạo qua canonical constructor. JavaBeans dùng quy ước getter/setter như `getName()`, `isActive()` và `setName(...)`. Hai mô hình đều còn hữu ích nhưng có hợp đồng khác nhau. Hãy dùng record-aware constructor binding khi framework hỗ trợ; nếu một API chỉ hiểu JavaBeans, đặt adapter hoặc DTO tương thích ở ranh giới và chuyển đổi sang record sau khi kiểm tra dữ liệu.
+**Remember:** Records use component-named accessors and are instantiated through canonical constructors. JavaBeans use getter/setter conventions such as `getName()`, `isActive()`, and `setName(...)`. Both models remain useful, yet follow different contracts. Use record-aware constructor binding where supported; when an API only understands JavaBeans, place an adapter or compatible DTO at the boundary and convert to a record after validation.

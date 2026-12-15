@@ -1,8 +1,8 @@
-# Local record trong phương thức và giới hạn truy cập biến bên ngoài
+# Local Records in Methods and Restrictions on Accessing External Variables
 
-## 1. Local record là gì?
+## 1. What Is a Local Record?
 
-Java cho phép khai báo một record ngay bên trong một block, thường là trong thân phương thức hoặc constructor. Kiểu này được gọi là *local record*. Nó hữu ích khi một thuật toán cần một kiểu dữ liệu nhỏ để gom nhóm các giá trị trung gian, nhưng kiểu đó chỉ có ý nghĩa trong phạm vi xử lý hiện tại.
+Java allows declaring a record directly inside a block, typically within a method or constructor body. This type is called a *local record*. It is useful when an algorithm needs a small data type to group intermediate values, yet that type only makes sense within the current processing scope.
 
 ~~~java
 import java.util.List;
@@ -21,31 +21,31 @@ class CsvParser {
 }
 ~~~
 
-`Row` chỉ được khai báo bên trong phương thức `parse()`. Code bên ngoài phương thức không thể dùng tên `Row` để khai báo biến hoặc tham số. Mỗi record instance vẫn là một object Java bình thường, có constructor, accessor và các phương thức giá trị của record.
+`Row` is declared only inside the `parse()` method. Code outside the method cannot use the name `Row` to declare variables or parameters. Each record instance is still a normal Java object, with a constructor, accessors, and record value methods.
 
-Local record là tính năng ổn định của Java, có thể sử dụng từ Java 16. Nó đặc biệt hữu ích khi cần một kiểu dữ liệu có tên, có cấu trúc và có equality theo component cho một bước xử lý cục bộ.
+Local records are a stable Java feature available since Java 16. They are especially useful when a named, structured data type with component-based equality is needed for a local processing step.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Khai báo và sử dụng local record trong method, constructor hoặc block.
-- Hiểu phạm vi tên của local record.
-- Hiểu vì sao local record ngầm định là static.
-- Phân biệt việc truyền dữ liệu vào component với việc capture biến bên ngoài.
-- Nhận biết local record không có enclosing instance và không truy cập trực tiếp instance member của outer object.
-- So sánh local record với local class và lambda.
-- Chọn giữa local record, member record và top-level record.
+- Declare and use local records inside methods, constructors, or blocks.
+- Understand the name scope of a local record.
+- Understand why local records are implicitly static.
+- Distinguish passing data into components from capturing external variables.
+- Recognize that local records have no enclosing instance and cannot directly access instance members of the outer object.
+- Compare local records with local classes and lambdas.
+- Choose among local records, member records, and top-level records.
 
-## 2. Cú pháp và phạm vi của local record
+## 2. Syntax and Scope of Local Records
 
-Cú pháp khai báo giống record thông thường:
+Declaration syntax matches regular records:
 
 ~~~java
 record LocalName(Type component1, Type component2) {
-    // Constructor và phương thức nếu cần
+    // Constructors and methods if needed
 }
 ~~~
 
-Điểm khác biệt là vị trí khai báo. Local record phải nằm trong một block, chẳng hạn thân method hoặc constructor:
+The difference is declaration placement. A local record must sit inside a block, such as a method or constructor body:
 
 ~~~java
 class ReportBuilder {
@@ -62,7 +62,7 @@ class ReportBuilder {
 }
 ~~~
 
-Tên `Summary` chỉ có phạm vi trong block nơi nó được khai báo và các phần còn lại của block đó. Không thể dùng tên local record ở một method khác:
+The name `Summary` is only in scope within the block where it is declared and the remainder of that block. You cannot use a local record's name in another method:
 
 ~~~java
 class ReportBuilder {
@@ -72,13 +72,13 @@ class ReportBuilder {
     }
 
     void export() {
-        // Không hợp lệ: Summary không nằm trong scope của export().
+        // Invalid: Summary is not in scope in export().
         // Summary summary = new Summary("Report", 12);
     }
 }
 ~~~
 
-Local record cũng có thể được khai báo trong constructor:
+Local records can also be declared inside constructors:
 
 ~~~java
 class ImportJob {
@@ -91,7 +91,7 @@ class ImportJob {
 }
 ~~~
 
-Có thể đặt local record trong một block lồng, khi chỉ cần kiểu đó trong một đoạn nhỏ hơn:
+You can place a local record inside a nested block when the type is only needed in a smaller section:
 
 ~~~java
 import java.util.List;
@@ -109,11 +109,11 @@ class Analyzer {
 }
 ~~~
 
-Khi ra khỏi block khai báo, tên local record không còn khả dụng. Điều này giúp giới hạn phạm vi kiểu và tránh tạo thêm kiểu top-level hoặc member type không cần thiết.
+Once execution leaves the declaring block, the local record name is no longer available. This limits the type's scope and avoids creating unnecessary top-level or member types.
 
-## 3. Local record ngầm định là static
+## 3. Local Records Are Implicitly Static
 
-Local record ngầm định là static. Nó không được gắn với một instance của class bao ngoài và không có tham chiếu enclosing instance.
+A local record is implicitly static. It is not bound to an instance of the enclosing class and has no enclosing instance reference.
 
 ~~~java
 class ReportService {
@@ -122,16 +122,16 @@ class ReportService {
     void create() {
         record Report(String title, String region) {}
 
-        // Method bên ngoài có thể đọc field của object hiện tại.
+        // The outer method can read fields of the current object.
         Report report = new Report("Sales", this.region);
         System.out.println(report);
     }
 }
 ~~~
 
-Trong ví dụ, method `create()` đọc `this.region` rồi truyền giá trị đó vào constructor của `Report`. Sau khi được tạo, `Report` chỉ biết component `title` và `region` của chính nó.
+In this example, `create()` reads `this.region` and passes that value to `Report`'s constructor. Once created, `Report` knows only its own `title` and `region` components.
 
-Không thể truy cập trực tiếp `ReportService.this` hoặc field instance `region` từ bên trong local record:
+You cannot directly access `ReportService.this` or the `region` instance field from inside the local record:
 
 ~~~java
 class ReportService {
@@ -140,7 +140,7 @@ class ReportService {
     void create() {
         record Report(String title) {
             String fullTitle() {
-                // Không hợp lệ: local record không có enclosing instance.
+                // Invalid: local record has no enclosing instance.
                 // return ReportService.this.region + " - " + title;
                 return title;
             }
@@ -149,20 +149,20 @@ class ReportService {
 }
 ~~~
 
-`Report` chỉ biết những gì được khai báo trong component, tham số phương thức hoặc những thành viên static có thể truy cập. Đây là hệ quả của tính static ngầm định.
+`Report` knows only what is declared in its components, method parameters, or accessible static members. This is a consequence of implicit static semantics.
 
-## 4. Local record không capture local variable hoặc tham số của method
+## 4. Local Records Do Not Capture Local Variables or Method Parameters
 
-Đây là điểm quan trọng nhất cần nhớ. Local class thông thường và lambda có thể capture local variable final hoặc effectively final trong phạm vi cho phép. Local record thì không capture biến cục bộ của method bao quanh.
+This is the most important point to remember. Regular local classes and lambdas can capture `final` or effectively final local variables within allowed scope. Local records do not capture local variables of the enclosing method.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ~~~java
 class LabelBuilder {
     void build(String prefix, String value) {
         record Label(String value) {
             String text() {
-                // Không hợp lệ: prefix là biến của method bên ngoài.
+                // Invalid: prefix is a variable from the outer method.
                 // return prefix + value;
                 return value;
             }
@@ -171,13 +171,13 @@ class LabelBuilder {
 }
 ~~~
 
-Dù `prefix` không bị thay đổi sau khi khởi tạo, local record vẫn không capture nó. Tính effectively final không làm thay đổi quy tắc này.
+Even if `prefix` is not modified after initialization, the local record still does not capture it. Being effectively final does not change this rule.
 
-Có hai cách phổ biến để cung cấp dữ liệu cần thiết.
+There are two common ways to supply the needed data.
 
-### Cách 1: Truyền biến vào component
+### Approach 1: Pass the Variable as a Component
 
-Nếu giá trị cần trở thành một phần của dữ liệu record, hãy khai báo component tương ứng:
+If the value should become part of the record's data, declare a corresponding component:
 
 ~~~java
 class LabelBuilder {
@@ -194,11 +194,11 @@ class LabelBuilder {
 }
 ~~~
 
-`prefix` và `value` ở đây là component của `Label`. Chúng được truyền qua constructor, không phải được capture từ method.
+`prefix` and `value` here are components of `Label`. They are passed through the constructor, not captured from the method.
 
-### Cách 2: Truyền biến vào phương thức
+### Approach 2: Pass the Variable as a Method Parameter
 
-Nếu giá trị chỉ cần dùng trong một phép tính và không cần lưu vào record, hãy truyền nó thành tham số method:
+If the value is only needed in one computation and does not need to be stored in the record, pass it as a method parameter:
 
 ~~~java
 class LabelBuilder {
@@ -215,13 +215,13 @@ class LabelBuilder {
 }
 ~~~
 
-Cách này giữ record chỉ chứa dữ liệu riêng của nó. `prefix` chỉ được sử dụng trong lần gọi `textWith()`.
+This keeps the record holding only its own data. `prefix` is only used during the `textWith()` call.
 
-Chọn component khi giá trị thuộc về trạng thái của record; chọn tham số method khi giá trị chỉ là ngữ cảnh tạm thời cho một thao tác.
+Choose a component when the value belongs to the record's state; choose a method parameter when the value is only temporary context for one operation.
 
-## 5. Local record không capture enclosing instance
+## 5. Local Records Do Not Capture the Enclosing Instance
 
-Ngay cả khi local record được khai báo trong instance method, nó cũng không có `this` của outer object. Phương thức bên ngoài có thể đọc field instance, sau đó truyền giá trị vào record:
+Even when a local record is declared inside an instance method, it does not have the outer object's `this`. The outer method can read instance fields and then pass values into the record:
 
 ~~~java
 import java.util.List;
@@ -244,13 +244,13 @@ class CsvImporter {
 }
 ~~~
 
-`sourceName` được đọc trong ngữ cảnh của `CsvImporter`. Local record `ImportedRow` không tự giữ tham chiếu đến object `CsvImporter`. Nó chỉ giữ một giá trị String được truyền vào component `source`.
+`sourceName` is read in the context of `CsvImporter`. The local record `ImportedRow` does not automatically hold a reference to the `CsvImporter` object. It only holds a `String` value passed into the `source` component.
 
-Nếu chỉ truyền một component cần thiết như `sourceName`, record có cấu trúc rõ ràng và không phụ thuộc vòng đời của outer object. Nếu truyền cả outer object làm component, record sẽ giữ tham chiếu đó như dữ liệu tường minh; cần cân nhắc khả năng object bao ngoài mutable và vòng đời của nó.
+If you only pass a needed component such as `sourceName`, the record has a clear structure and does not depend on the outer object's lifecycle. If you pass the entire outer object as a component, the record retains that reference as explicit data; consider whether the enclosing object is mutable and its lifecycle.
 
-## 6. Local record có thể khai báo phương thức và triển khai interface
+## 6. Local Records Can Declare Methods and Implement Interfaces
 
-Local record không chỉ chứa component. Nó có thể khai báo constructor, accessor tùy chỉnh, phương thức instance và triển khai interface như các record khác.
+A local record does not only hold components. It can declare constructors, custom accessors, instance methods, and implement interfaces just like other records.
 
 ~~~java
 interface NamedRow {
@@ -279,9 +279,9 @@ class UserImporter {
 }
 ~~~
 
-`UserRow` được giới hạn trong method `importUser()`, nhưng vẫn có thể triển khai interface `NamedRow` được khai báo ở phạm vi bên ngoài. Compact canonical constructor chuẩn hóa component; phương thức `displayName()` tính giá trị từ các component.
+`UserRow` is scoped to the `importUser()` method, yet it can still implement the `NamedRow` interface declared in an outer scope. The compact canonical constructor normalizes components; `displayName()` computes a value from the components.
 
-Local record cũng có thể dùng generic type parameter riêng:
+Local records can also use their own generic type parameters:
 
 ~~~java
 class PairProcessor {
@@ -294,23 +294,23 @@ class PairProcessor {
 }
 ~~~
 
-Các type parameter `L` và `R` thuộc chính local record. Nếu cần một kiểu tổng quát, hãy khai báo type parameter ngay trên record thay vì phụ thuộc vào biến hoặc instance bên ngoài.
+The type parameters `L` and `R` belong to the local record itself. If a generic type is needed, declare type parameters directly on the record rather than depending on external variables or instances.
 
-## 7. So sánh local record với local class và lambda
+## 7. Comparing Local Records with Local Classes and Lambdas
 
-Local record, local class và lambda đều có thể xuất hiện trong một method, nhưng phục vụ mục đích khác nhau.
+Local records, local classes, and lambdas can all appear inside a method, yet serve different purposes.
 
-| Đặc điểm | Local record | Local class | Lambda |
+| Characteristic | Local Record | Local Class | Lambda |
 | --- | --- | --- | --- |
-| Mục đích chính | Gom nhóm dữ liệu có cấu trúc và semantics giá trị. | Định nghĩa một kiểu cục bộ có hành vi và có thể giữ trạng thái riêng. | Cung cấp implementation ngắn cho functional interface. |
-| Có tên kiểu riêng | Có | Có | Không khai báo class name tường minh. |
-| Có component/accessor tự sinh | Có | Không | Không |
-| Có thể capture local variable effectively final | Không | Có | Có |
-| Có enclosing instance của outer class | Không | Có nếu là local inner class trong instance context | Lambda không tạo enclosing instance mới; `this` tham chiếu enclosing instance. |
-| Equality theo dữ liệu | Có mặc định theo component | Không tự có; mặc định theo identity | Không nên dựa vào equality của lambda. |
-| Dùng làm kiểu dữ liệu trung gian | Rất phù hợp | Có thể, nếu cần trạng thái/hành vi riêng | Không phù hợp để thay thế data carrier. |
+| Primary purpose | Grouping structured data with value semantics. | Defining a local type with behavior that can hold custom state. | Providing a concise implementation of a functional interface. |
+| Has its own type name | Yes | Yes | No explicit class name declared. |
+| Auto-generated components/accessors | Yes | No | No |
+| Can capture effectively final local variables | No | Yes | Yes |
+| Has enclosing instance of outer class | No | Yes if a local inner class in an instance context | Lambdas do not create a new enclosing instance; `this` refers to the enclosing instance. |
+| Data-based equality | Yes by default based on components | Not automatic; identity-based by default | Do not rely on lambda equality. |
+| Use as intermediate data type | Very suitable | Possible, if custom state/behavior is needed | Unsuitable as a data-carrier replacement. |
 
-Ví dụ local class có thể capture biến:
+Example of a local class able to capture a variable:
 
 ~~~java
 class Formatter {
@@ -327,7 +327,7 @@ class Formatter {
 }
 ~~~
 
-Lambda cũng có thể capture biến effectively final:
+A lambda can also capture effectively final variables:
 
 ~~~java
 class Formatter {
@@ -340,13 +340,13 @@ class Formatter {
 }
 ~~~
 
-Local record không dùng cơ chế capture này. Nó phù hợp khi cần biểu diễn dữ liệu có tên, còn local class hoặc lambda có thể phù hợp hơn khi cần hành vi đóng trên biến cục bộ.
+Local records do not use this capture mechanism. They fit when named data representation is needed, while local classes or lambdas may fit better when behavior must close over local variables.
 
-## 8. Dùng local record trong xử lý collection và stream
+## 8. Using Local Records in Collection and Stream Processing
 
-Local record hữu ích khi một method cần nhóm nhiều giá trị thành một phần tử có cấu trúc, ví dụ kết quả phân tích, nhóm dữ liệu hoặc thống kê trung gian.
+Local records are useful when a method needs to group multiple values into a structured element, such as parsing results, grouped data, or intermediate statistics.
 
-Ví dụ gom tên và độ dài:
+Example grouping names and lengths:
 
 ~~~java
 import java.util.List;
@@ -364,9 +364,9 @@ class NameAnalyzer {
 }
 ~~~
 
-`NameInfo` giúp mỗi phần tử có tên component rõ nghĩa thay vì dùng một cặp giá trị không có cấu trúc. `Stream.toList()` có từ Java 16 và trả về danh sách không sửa đổi.
+`NameInfo` gives each element meaningful component names instead of using an unstructured value pair. `Stream.toList()` has been available since Java 16 and returns an unmodifiable list.
 
-Ví dụ nhóm dữ liệu theo khóa:
+Example grouping data by key:
 
 ~~~java
 import java.util.List;
@@ -394,11 +394,11 @@ class SalesAnalyzer {
 }
 ~~~
 
-Trong ví dụ, `KeyTotal` chỉ cần cho bước tạo báo cáo trong method `summarize()`. Nếu nhiều method hoặc nhiều class cần dùng kiểu này, nên cân nhắc chuyển nó thành member record hoặc top-level record.
+In this example, `KeyTotal` is only needed for the report generation step in `summarize()`. If multiple methods or classes need this type, consider promoting it to a member record or top-level record.
 
-## 9. Local record có thể được trả ra ngoài qua interface
+## 9. Local Records Can Be Returned Externally via Interfaces
 
-Vì tên local record chỉ có scope trong method, method khác không thể khai báo kiểu trả về trực tiếp là local record đó. Nếu cần trả kết quả ra ngoài method, có thể dùng interface hoặc kiểu công khai khác làm hợp đồng.
+Because a local record's name is scoped solely to the method, other methods cannot declare the return type directly as that local record. If results must be returned outside the method, use an interface or another public type as the contract.
 
 ~~~java
 import java.util.List;
@@ -420,7 +420,7 @@ class Parser {
 }
 ~~~
 
-Caller có thể nhận kết quả qua interface:
+Callers can receive results via the interface:
 
 ~~~java
 List<ParsedRow> rows = new Parser().parse();
@@ -430,27 +430,27 @@ for (ParsedRow row : rows) {
 }
 ~~~
 
-Caller không cần biết tên local record `Row`. Nó chỉ phụ thuộc vào hợp đồng `ParsedRow`.
+Callers do not need to know the local record name `Row`. They depend solely on the `ParsedRow` contract.
 
-Nếu caller cần dùng constructor, pattern matching theo kiểu cụ thể, reflection theo một kiểu có tên ổn định hoặc lưu kiểu đó trong API công khai, hãy khai báo record ở phạm vi member hoặc top-level thay vì local.
+If callers need to use constructors, pattern matching by concrete type, reflection on a stably named type, or expose the type in a public API, declare the record at member or top-level scope instead of locally.
 
-## 10. Khi nào nên dùng local record, member record hoặc top-level record?
+## 10. When Should You Use Local, Member, or Top-Level Records?
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Appropriate Choice |
 | --- | --- |
-| Kiểu chỉ phục vụ một method hoặc một block | Local record. |
-| Nhiều method trong cùng class cần dùng kiểu đó | Member nested record. |
-| Kiểu thuộc về một interface hoặc domain type cụ thể | Nested record trong interface/class/record. |
-| Kiểu được nhiều package hoặc module sử dụng | Top-level record. |
-| Cần capture biến cục bộ effectively final | Cân nhắc local class hoặc lambda; local record không capture. |
-| Cần giữ trạng thái instance mutable riêng hoặc field bổ sung | Class thông thường có thể phù hợp hơn. |
-| Cần dữ liệu trung gian có component và equality theo giá trị | Local record. |
+| Type serves only one method or block | Local record. |
+| Multiple methods in the same class need that type | Member nested record. |
+| Type belongs to a specific interface or domain type | Nested record in interface/class/record. |
+| Type is used across multiple packages or modules | Top-level record. |
+| Need to capture effectively final local variables | Consider a local class or lambda; local records do not capture. |
+| Need to hold separate mutable instance state or extra fields | A regular class may be more suitable. |
+| Need intermediate data with components and value equality | Local record. |
 
-Không nên chọn local record chỉ vì muốn giảm số file. Lợi ích chính là giới hạn scope của kiểu khi nó thực sự chỉ có ý nghĩa trong một thao tác. Khi kiểu trở thành một phần hợp đồng giữa nhiều thành phần, hãy nâng nó lên phạm vi rộng hơn.
+Do not choose a local record merely to reduce file count. The main benefit is limiting the type's scope when it genuinely only makes sense within a single operation. Once a type becomes part of a contract between multiple components, promote it to a broader scope.
 
-## 11. Ví dụ hoàn chỉnh: phân tích dòng dữ liệu trong một method
+## 11. Complete Example: Parsing Data Lines Inside a Method
 
-Ví dụ sau dùng local record để biểu diễn dòng dữ liệu đã phân tích. Kiểu `ParsedLine` chỉ tồn tại trong method `parseLines()`:
+The following example uses a local record to represent parsed data lines. The `ParsedLine` type exists only inside `parseLines()`:
 
 ~~~java
 import java.util.ArrayList;
@@ -482,7 +482,7 @@ public class Demo {
         List<ParsedLine> parsed = new ArrayList<>();
 
         for (int i = 0; i < input.size(); i++) {
-            // Method bên ngoài đọc this.source rồi truyền vào component.
+            // Outer method reads this.source and passes it into the component.
             parsed.add(new ParsedLine(source, i + 1, input.get(i)));
         }
 
@@ -504,51 +504,51 @@ public class Demo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 16 trở lên:
+Compile and run with JDK 16 or later:
 
 ~~~bash
 javac --release 16 Demo.java
 java Demo
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-1. `ParsedLine` chỉ được khai báo trong method `parseLines()`.
-2. Local record không capture `this` hoặc field `source` của `Demo`.
-3. Method bên ngoài đọc `source` rồi truyền giá trị đó qua component cùng tên.
-4. Compact canonical constructor xác thực và chuẩn hóa dữ liệu.
-5. Instance method `display()` hoạt động trên các component của local record.
-6. Sau khi chuyển thành `List<String>`, method trả về kiểu công khai mà caller có thể sử dụng mà không cần biết local type.
+1. `ParsedLine` is declared only inside the `parseLines()` method.
+2. The local record does not capture `this` or `Demo`'s `source` field.
+3. The outer method reads `source` and passes that value through a component of the same name.
+4. The compact canonical constructor validates and normalizes data.
+5. The instance method `display()` operates on the local record's components.
+6. After transforming to `List<String>`, the method returns a public type that callers can use without knowing the local type.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-1. **Cho rằng local record capture biến effectively final:** không đúng; truyền biến thành component hoặc tham số method.
-2. **Truy cập `Outer.this` trong local record:** local record không có enclosing instance; đọc giá trị trong method bên ngoài rồi truyền vào.
-3. **Dùng tên local record ở method khác:** tên chỉ có scope trong block khai báo; nâng kiểu thành member hoặc top-level nếu cần chia sẻ.
-4. **Nghĩ local record chỉ được khai báo trong instance method:** có thể khai báo trong method, constructor hoặc block phù hợp.
-5. **Dùng local record để thay lambda:** record biểu diễn dữ liệu; lambda biểu diễn hành vi của functional interface.
-6. **Nhầm component với biến capture:** component là dữ liệu được truyền vào constructor; biến capture là biến bên ngoài được giữ ngầm bởi local class/lambda.
-7. **Cố dùng type parameter của outer generic class như thể local record có outer instance:** local record có tính static ngầm định; khai báo type parameter riêng hoặc truyền giá trị theo kiểu phù hợp.
-8. **Đưa local record vào API công khai:** caller không thể tham chiếu tên local type; dùng interface hoặc chuyển record lên member/top-level scope.
+1. **Assuming local records capture effectively final variables:** incorrect; pass variables as components or method parameters.
+2. **Accessing `Outer.this` inside a local record:** local records have no enclosing instance; read the value in the outer method and pass it in.
+3. **Using a local record's name in another method:** the name is only in scope within its declaring block; promote the type to member or top-level if sharing is needed.
+4. **Thinking local records can only be declared in instance methods:** they can be declared in methods, constructors, or appropriate blocks.
+5. **Using a local record to replace a lambda:** records represent data; lambdas represent functional interface behavior.
+6. **Confusing components with captured variables:** components are data passed into constructors; captured variables are external variables implicitly held by local classes/lambdas.
+7. **Trying to use an outer generic class's type parameter as if the local record had an outer instance:** local records have implicit static semantics; declare separate type parameters or pass suitably typed values.
+8. **Exposing a local record in a public API:** callers cannot reference the local type's name; use an interface or move the record to member/top-level scope.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Viết method `parse()` có local record `Token(String text, int position)`. Tạo một danh sách token từ chuỗi đầu vào.
-2. Viết local record `Summary(String prefix, String value)` và truyền tham số method `prefix` vào constructor. Giải thích vì sao đây không phải capture.
-3. Thử tham chiếu biến local effectively final từ bên trong local record. Giải thích vì sao compiler từ chối.
-4. Khai báo local record trong constructor và dùng nó để xác thực dữ liệu đầu vào.
-5. So sánh local record và local class khi cả hai cần dùng một biến `prefix` của method.
-6. Viết interface `RowView`, sau đó khai báo local record triển khai interface và trả kết quả qua `List<RowView>`.
-7. Dùng local record trong Stream pipeline để nhóm tên và độ dài, sau đó chuyển kết quả thành danh sách.
-8. Xác định khi nào local record nên được chuyển thành member nested record hoặc top-level record.
+1. Write a `parse()` method with a local record `Token(String text, int position)`. Create a list of tokens from an input string.
+2. Write a local record `Summary(String prefix, String value)` and pass the method parameter `prefix` to its constructor. Explain why this is not variable capture.
+3. Try referencing an effectively final local variable from inside a local record. Explain why the compiler rejects it.
+4. Declare a local record inside a constructor and use it to validate input data.
+5. Compare a local record and a local class when both need to use a method's `prefix` variable.
+6. Write a `RowView` interface, then declare a local record implementing the interface and return the result via `List<RowView>`.
+7. Use a local record in a Stream pipeline to group names and lengths, then collect the result into a list.
+8. Identify when a local record should be moved to a member nested record or a top-level record.
 
-## Ghi nhớ
+## Key Takeaways
 
-Local record là record được khai báo trong một block, thường là method hoặc constructor, và tên của nó chỉ có scope trong block đó. Local record ngầm định là static, nên không capture local variable hoặc tham số method, không giữ enclosing instance và không thể truy cập trực tiếp `Outer.this` hay field instance của outer object. Muốn dùng dữ liệu bên ngoài, hãy đọc dữ liệu trong method bao quanh rồi truyền vào constructor như component, hoặc truyền vào tham số của phương thức local record. So với local class và lambda, local record phù hợp để gom nhóm dữ liệu có tên, accessor và equality theo component; local class và lambda có thể capture biến effectively final. Khi kiểu cần xuất hiện trong chữ ký API hoặc được dùng ở nhiều method, hãy chuyển nó thành member record hoặc top-level record. Đây là quy tắc ổn định của Java record từ Java 16, vẫn áp dụng trong Java hiện đại.
+A local record is a record declared inside a block, usually a method or constructor, and its name is only in scope within that block. Local records are implicitly static, so they do not capture local variables or method parameters, hold no enclosing instance, and cannot directly access `Outer.this` or instance fields of the outer object. To use external data, read it in the enclosing method and pass it into the constructor as a component, or pass it as a parameter to the local record's method. Compared with local classes and lambdas, local records fit grouping data with names, accessors, and component-based equality; local classes and lambdas can capture effectively final variables. When a type must appear in API signatures or be used across multiple methods, move it to a member record or top-level record. These are stable Java record rules since Java 16, continuing to apply in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395)
-- [Java Language Specification – Local Class and Interface Declarations, mục 14.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.3)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
-- [Java Language Specification – Inner Classes and Enclosing Instances, mục 8.1.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.3)
+- [Java Language Specification – Local Class and Interface Declarations, Section 14.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.3)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Inner Classes and Enclosing Instances, Section 8.1.3](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.3)

@@ -1,63 +1,63 @@
-# Phân biệt ghi byte nguyên dạng với in ký tự trong Java 14+ (`PrintStream.writeBytes`)
+# Distinguishing Raw Byte Writing from Character Printing in Java 14+ (`PrintStream.writeBytes`)
 
-## 1. Vấn đề: cùng là “ghi ra luồng”, nhưng dữ liệu có thể khác hoàn toàn
+## 1. Problem: Both "Write to a Stream," Yet the Data Can Be Completely Different
 
-Trong Java, một luồng đầu ra có thể nhận **byte đã có sẵn** hoặc nhận **ký tự/giá trị** cần chuyển thành biểu diễn văn bản. Hai nhu cầu này thường bị nhầm khi dùng `System.out` hoặc một `PrintStream`:
+In Java, an output stream can receive **pre-existing bytes** or receive **characters/values** that need to be converted into a text representation. These two needs are often confused when using `System.out` or a `PrintStream`:
 
-- **Ghi byte nguyên dạng:** ứng dụng đã có một mảng `byte[]` và muốn các giá trị byte ấy đi tới luồng đầu ra **không qua bước mã hóa lại thành ký tự**. Chọn `PrintStream.writeBytes(byte[])` hoặc phương thức ghi byte tương ứng của `OutputStream`.
-- **In ký tự hoặc giá trị:** ứng dụng có `String`, `char`, `int`, `boolean`, v.v. và muốn **dạng văn bản dễ đọc**. Chọn `print(...)`, `println(...)` hoặc API dành cho text; `PrintStream` sẽ chuyển các ký tự thành byte bằng **charset** của nó.
-- **Chuyển văn bản thành byte theo định dạng được chỉ định:** ứng dụng phải chủ động chọn một charset như UTF-8, ví dụ `text.getBytes(StandardCharsets.UTF_8)`, rồi mới ghi các byte đã mã hóa nếu giao thức/file yêu cầu.
+- **Writing raw bytes:** the application already has a `byte[]` array and wants those byte values sent to the output stream **without being re-encoded as characters**. Choose `PrintStream.writeBytes(byte[])` or the corresponding byte-writing method of `OutputStream`.
+- **Printing characters or values:** the application has a `String`, `char`, `int`, `boolean`, etc., and wants a **human-readable text form**. Choose `print(...)`, `println(...)`, or a text-oriented API; `PrintStream` converts the characters to bytes using its **charset**.
+- **Converting text to bytes in a specified format:** the application must proactively choose a charset such as UTF-8, e.g., `text.getBytes(StandardCharsets.UTF_8)`, before writing the encoded bytes if required by the protocol/file.
 
-Mọi dữ liệu được đưa tới hệ thống dưới dạng byte cuối cùng đều là **byte**, nhưng *điểm chuyển từ ký tự sang byte* và *nội dung byte được tạo ra* là khác nhau. Vì vậy hai đoạn lệnh sau **không có nghĩa giống nhau**:
+All data delivered to the system at the lowest level ultimately consists of **bytes**, but *the point of conversion from characters to bytes* and *the resulting byte content* are different. Therefore, the following two statements **do not mean the same thing**:
 
 ```java
-out.writeBytes(payload);   // Gửi chính các byte đang có trong payload.
-out.print(payload);        // In biểu diễn Object của mảng byte, KHÔNG ghi từng byte.
+out.writeBytes(payload);   // Sends the exact bytes currently in payload.
+out.print(payload);        // Prints the Object representation of the byte array, NOT each byte.
 ```
 
-Trong ví dụ, `out` là `PrintStream` và `payload` là `byte[]`. `print(payload)` chọn overload in một đối tượng và thường tạo chuỗi kiểu `[B@...`, không phải nội dung nhị phân. Đây là một lỗi rất phổ biến khi chuyển từ làm việc với chuỗi sang file hoặc giao thức nhị phân.
+In the example, `out` is a `PrintStream` and `payload` is a `byte[]`. `print(payload)` selects the overload that prints an object and typically produces a string like `[B@...`, not the binary contents. This is a very common bug when moving from working with strings to binary files or protocols.
 
-**Liên hệ Java 14:** `java.io.PrintStream.writeBytes(byte[])` được bổ sung từ **Java 14** và hiện vẫn thuộc API Java SE. Bài sử dụng kiến thức còn áp dụng trên Java 17/21+; không dùng cơ chế preview hay API đã bị loại bỏ.
+**Java 14 relevance:** `java.io.PrintStream.writeBytes(byte[])` was added in **Java 14** and remains part of the Java SE API. This lesson uses knowledge still applicable in Java 17/21+; no preview mechanisms or removed APIs are used.
 
-## 2. Ba tầng dữ liệu: ký tự, byte và cách hiển thị
+## 2. Three Data Layers: Characters, Bytes, and Display
 
-Một **ký tự Unicode** không đồng nghĩa một byte. Ví dụ ký tự `é`:
+A **Unicode character** is not synonymous with a single byte. For example, the character `é`:
 
 ```text
-Văn bản:              "é"
+Text:                 "é"
 UTF-8 bytes:          C3 A9
 UTF-16 code unit:     00E9
-Một byte riêng E9:    KHÔNG phải biểu diễn UTF-8 hợp lệ của "é"
+Single byte E9:       NOT a valid UTF-8 representation of "é"
 ```
 
-Cần phân biệt:
+You must distinguish:
 
-1. **String/char ở Java:** biểu diễn nội dung văn bản; `String` là chuỗi đơn vị mã UTF-16, không phải mảng byte UTF-8 tự nhiên.
-2. **Charset encoder:** chuyển văn bản thành chuỗi byte theo quy tắc, ví dụ UTF-8.
-3. **OutputStream/PrintStream:** chuyển các byte ra nơi nhận như file, socket, memory buffer hoặc stdout. Với `print`, bước mã hóa nằm **bên trong** `PrintStream`; với `writeBytes`, ứng dụng phải đã có byte cần ghi.
+1. **`String`/`char` in Java:** represents textual content; `String` is a sequence of UTF-16 code units, not natively a UTF-8 byte array.
+2. **Charset encoder:** converts text into a byte sequence according to rules, such as UTF-8.
+3. **`OutputStream`/`PrintStream`:** transfers bytes to a destination such as a file, socket, memory buffer, or stdout. With `print`, the encoding step lives **inside** `PrintStream`; with `writeBytes`, the application must already hold the bytes to write.
 
-Một dãy byte bất kỳ có thể là **dữ liệu nhị phân**, không nhất thiết là văn bản hợp lệ. Mảng chứa `00 FF 41` chẳng hạn có byte `FF` không hợp lệ khi đứng một mình trong UTF-8. Nếu ta cố **decode nó như text**, có thể thấy ký tự thay thế hoặc ký tự điều khiển; điều đó không có nghĩa `writeBytes` đã sửa các byte.
+An arbitrary sequence of bytes may be **binary data**, not necessarily valid text. An array containing `00 FF 41`, for instance, has the byte `FF`, which is invalid on its own in UTF-8. If we try to **decode it as text**, we may see a replacement character or control characters; that does not mean `writeBytes` altered the bytes.
 
-**Nguyên tắc:** muốn kiểm tra ghi byte nguyên dạng, so sánh **byte[] hoặc biểu diễn hex**, không dựa vào chữ xuất hiện trên màn hình terminal.
+**Rule of thumb:** to verify raw byte writing, compare **`byte[]` or hex representations**, rather than relying on characters appearing on a terminal screen.
 
-## 3. API chính: `PrintStream.writeBytes(byte[])`
+## 3. Core API: `PrintStream.writeBytes(byte[])`
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 public void writeBytes(byte[] buf)
 ```
 
-Đây là phương thức instance của `java.io.PrintStream`. Nó:
+This is an instance method of `java.io.PrintStream`. It:
 
-- Ghi **toàn bộ số byte** trong `buf`, theo thứ tự, không tự thêm BOM, newline, dấu cách, delimiter hay metadata.
-- Gửi byte **nguyên dạng** xuống luồng đích; nó **không** gọi `toString()` trên mảng, không thực hiện UTF-8 encoding và không in giá trị thập phân của từng byte.
-- Tương đương về thao tác ghi với `this.write(buf, 0, buf.length)`.
-- Nếu `PrintStream` được tạo với `autoFlush = true`, thao tác viết cả mảng byte kích hoạt flush theo hợp đồng `PrintStream`.
-- Không khai báo `throws IOException`, vì `PrintStream` ghi nhận lỗi I/O trong trạng thái nội bộ để người gọi có thể kiểm tra qua `checkError()`.
-- Không biến chương trình thành transaction bền vững trên đĩa và cũng không tự kiểm soát giao thức nhiều người gửi.
+- Writes **all bytes** in `buf`, in order, without automatically adding a BOM, newline, space, delimiter, or metadata.
+- Sends bytes **as-is** to the destination stream; it **does not** call `toString()` on the array, does not perform UTF-8 encoding, and does not print the decimal value of each byte.
+- Is equivalent in write behavior to `this.write(buf, 0, buf.length)`.
+- If the `PrintStream` was created with `autoFlush = true`, writing the entire byte array triggers a flush per the `PrintStream` contract.
+- Does not declare `throws IOException`, because `PrintStream` records I/O errors in internal state for callers to inspect via `checkError()`.
+- Does not turn the program into a durable on-disk transaction, nor does it coordinate multi-sender protocols.
 
-Ví dụ một `PrintStream` ghi vào memory buffer:
+Example of a `PrintStream` writing to a memory buffer:
 
 ```java
 byte[] payload = {0x00, (byte) 0xFF, 0x41};
@@ -70,38 +70,38 @@ try (java.io.PrintStream out = new java.io.PrintStream(
 }
 
 byte[] result = sink.toByteArray();
-// result chứa đúng 3 byte: 00 FF 41.
+// result contains the exact 3 bytes: 00 FF 41.
 ```
 
-Đây là đoạn code **trong một phương thức**; các tên lớp đã được viết đầy đủ để dễ nhận diện. Dù tạo `PrintStream` với charset UTF-8, **`writeBytes` không mã hóa lại mảng `payload`**. Charset chỉ ảnh hưởng đến các thao tác **in ký tự**.
+This is a code snippet **inside a method**; class names are fully qualified for easy identification. Even though the `PrintStream` is created with the UTF-8 charset, **`writeBytes` does not re-encode the `payload` array**. The charset only affects **character-printing** operations.
 
-### Vì sao cast `(byte) 0xFF`?
+### Why Cast `(byte) 0xFF`?
 
-Trong Java, `byte` có dấu và miền giá trị từ `-128` đến `127`. Một giá trị byte có các bit `11111111` có thể được biểu diễn trong code là `(byte) 0xFF`, và khi đọc qua `byte` nó có giá trị số học `-1`.
+In Java, `byte` is signed and has a range from `-128` to `127`. A byte value with bits `11111111` can be written in code as `(byte) 0xFF`, and when read as a `byte` it has the numeric value `-1`.
 
-**Bit được ghi** vẫn là `FF`. Nếu muốn hiển thị byte theo miền unsigned `0..255`, dùng `b & 0xFF` hoặc `Byte.toUnsignedInt(b)`. Đừng vì thấy giá trị Java `-1` mà nghĩ luồng sẽ tự tạo dấu trừ và chữ số `1`.
+**The bits written** are still `FF`. If you want to display the byte in the unsigned range `0..255`, use `b & 0xFF` or `Byte.toUnsignedInt(b)`. Do not assume that seeing the Java value `-1` means the stream will automatically produce a minus sign and the digit `1`.
 
-## 4. `print` và `println`: chuyển giá trị thành văn bản
+## 4. `print` and `println`: Converting Values to Text
 
-`PrintStream` có nhiều overload của `print` và `println` để tạo **biểu diễn ký tự** của các giá trị:
+`PrintStream` has many overloads of `print` and `println` to produce **character representations** of values:
 
 ```java
-out.print("Aé");     // In ký tự theo charset của PrintStream.
-out.print(255);      // In ba chữ số '2', '5', '5'.
-out.print('A');      // In ký tự 'A' được mã hóa.
-out.println("OK");   // In "OK" rồi thêm line separator.
+out.print("Aé");     // Prints characters using the PrintStream's charset.
+out.print(255);      // Prints the three digits '2', '5', '5'.
+out.print('A');      // Prints the encoded character 'A'.
+out.println("OK");   // Prints "OK" and then appends the line separator.
 ```
 
-Đây là các lời gọi minh họa; `out` phải là `PrintStream` đã mở. Khi `out` dùng UTF-8:
+These are illustrative calls; `out` must be an open `PrintStream`. When `out` uses UTF-8:
 
-- `print("Aé")` tạo ba byte `41 C3 A9`: `A` chiếm một byte, `é` chiếm hai byte.
-- `print(255)` tạo ba byte ASCII/UTF-8 `32 35 35` của văn bản `255`.
-- `print('A')` tạo byte `41`.
-- `println("OK")` tạo byte của `OK` rồi **line separator của môi trường**, thường `0A` trên Unix-like hoặc `0D 0A` trên Windows. Không giả định `println` luôn chỉ thêm đúng một byte `0A`.
+- `print("Aé")` produces three bytes `41 C3 A9`: `A` takes one byte, `é` takes two bytes.
+- `print(255)` produces the three ASCII/UTF-8 bytes `32 35 35` for the text `255`.
+- `print('A')` produces the byte `41`.
+- `println("OK")` produces the bytes for `OK` followed by the **environment's line separator**, typically `0A` on Unix-like systems or `0D 0A` on Windows. Do not assume `println` always appends only a single `0A` byte.
 
-**Charset ảnh hưởng:** nếu không chỉ định charset khi khởi tạo, `PrintStream` sử dụng charset mặc định/thích hợp theo constructor/runtime. Charset mặc định của Java có lịch sử cấu hình phụ thuộc phiên bản và môi trường; để kết quả file/giao thức nhất quán, **chỉ định `StandardCharsets.UTF_8` hoặc charset do giao thức yêu cầu**.
+**Charset impact:** if no charset is specified at construction, `PrintStream` uses the default/appropriate charset based on the constructor/runtime. Java's default charset has a history of depending on version and environment configuration; for consistent file/protocol results, **specify `StandardCharsets.UTF_8` or the charset required by the protocol**.
 
-Một cách rõ ràng:
+An explicit approach:
 
 ```java
 PrintStream out = new PrintStream(
@@ -109,83 +109,83 @@ PrintStream out = new PrintStream(
 out.print("Hà Nội");
 ```
 
-Trong ví dụ `outputStream` phải là `OutputStream` và hai tên lớp được import. Không dùng `Charset.defaultCharset()` để suy luận byte file giao thức nếu tiêu chuẩn đích đã quy định UTF-8.
+In the example, `outputStream` must be an `OutputStream` and both class names imported. Do not use `Charset.defaultCharset()` to infer protocol file bytes if the target specification mandates UTF-8.
 
-## 5. Bảng so sánh các phương thức quan trọng
+## 5. Comparison Table of Key Methods
 
-| Lời gọi với `PrintStream out` | Đầu vào | Dữ liệu ra | Có chuyển nội dung thành văn bản không? |
+| Call on `PrintStream out` | Input | Output Data | Converts Content to Text? |
 | --- | --- | --- | --- |
-| `out.writeBytes(bytes)` | `byte[]` | Chính các byte của mảng | **Không** |
-| `out.write(bytes, off, len)` | Một vùng `byte[]` | Chính các byte thuộc vùng | **Không** |
-| `out.write(bytes)` | `byte[]` | Chính các byte của mảng | **Không**; khai báo checked `IOException` trong chữ ký |
-| `out.write(intValue)` | Một `int` | **Tám bit thấp** của `intValue` thành **một byte** | **Không** |
-| `out.print("text")` | `String` | Byte mã hóa text theo charset | **Có** |
-| `out.print('é')` | `char` | Byte mã hóa ký tự theo charset | **Có** |
-| `out.print(255)` | `int` | Các ký tự của số thập phân `255`, rồi encode | **Có** |
-| `out.print(bytes)` | `byte[]` | Biểu diễn object của mảng như `[B@...` | **Có**, nhưng **không** phải nội dung byte |
-| `out.println("text")` | `String` | Byte mã hóa text và line separator | **Có**, thêm kết thúc dòng |
-| `out.printf(...)` | Format string và đối số | Văn bản đã format và encode | **Có** |
+| `out.writeBytes(bytes)` | `byte[]` | The exact bytes of the array | **No** |
+| `out.write(bytes, off, len)` | A range of `byte[]` | The exact bytes in that range | **No** |
+| `out.write(bytes)` | `byte[]` | The exact bytes of the array | **No**; declares checked `IOException` in signature |
+| `out.write(intValue)` | An `int` | **Low eight bits** of `intValue` as **one byte** | **No** |
+| `out.print("text")` | `String` | Text-encoded bytes per charset | **Yes** |
+| `out.print('é')` | `char` | Character-encoded bytes per charset | **Yes** |
+| `out.print(255)` | `int` | Characters of decimal `255`, then encoded | **Yes** |
+| `out.print(bytes)` | `byte[]` | Object representation of array like `[B@...` | **Yes**, but **not** byte contents |
+| `out.println("text")` | `String` | Text-encoded bytes and line separator | **Yes**, plus line terminator |
+| `out.printf(...)` | Format string and arguments | Formatted and encoded text | **Yes** |
 
-**Chú ý về `write(byte[])`:** từ Java 14, `PrintStream` có override ghi cả mảng byte nhưng chữ ký vẫn khai báo `throws IOException`. Trên một biến kiểu `PrintStream`, nếu gọi `out.write(bytes)`, tại vị trí biên dịch Java có thể phải xử lý checked exception; `out.writeBytes(bytes)` là lựa chọn tiện hơn khi muốn **viết cả mảng không khai báo checked IOException**. Hành vi lỗi thực tế của `PrintStream` được báo qua `checkError()`.
+**Note on `write(byte[])`:** starting in Java 14, `PrintStream` has an override that writes the whole byte array, yet its signature still declares `throws IOException`. On a variable typed as `PrintStream`, calling `out.write(bytes)` may require handling the checked exception at the compile site; `out.writeBytes(bytes)` is a more convenient choice when you want to **write the entire array without declaring checked `IOException`**. Actual error behavior of `PrintStream` is reported via `checkError()`.
 
-Không nhầm `PrintStream.writeBytes(byte[])` với `DataOutputStream.writeBytes(String)`: phương thức của `DataOutputStream` nhận **`String`**, ghi các **byte thấp** của từng ký tự, không phải bộ mã hóa UTF-8 chuẩn. Hai API có tên giống nhau nhưng ý nghĩa khác nhau; đừng dùng chúng thay thế nhau để lưu text Unicode.
+Do not confuse `PrintStream.writeBytes(byte[])` with `DataOutputStream.writeBytes(String)`: the `DataOutputStream` method accepts a **`String`** and writes the **low byte** of each character, not a standard UTF-8 encoding. The two APIs share a similar name but have different meanings; never use them interchangeably to store Unicode text.
 
-## 6. Trường hợp rất dễ nhầm: `print(255)` khác `write(255)`
+## 6. An Easily Confused Case: `print(255)` vs. `write(255)`
 
 ```java
-out.print(255); // Ghi văn bản "255".
-out.write(255); // Ghi đúng một byte 0xFF.
+out.print(255); // Writes the text "255".
+out.write(255); // Writes a single byte 0xFF.
 ```
 
-Nếu biểu diễn theo hex trên một `PrintStream` UTF-8:
+Represented in hex on a UTF-8 `PrintStream`:
 
 ```text
 print(255) => 32 35 35
 write(255) => FF
 ```
 
-Giá trị số học `255` xuất hiện ở cả hai dòng mã, nhưng mục đích hoàn toàn khác nhau. Với `write(int)`, Java lấy **tám bit thấp** của số nguyên đầu vào. Vì vậy:
+The numeric value `255` appears in both lines of code, but the intent is completely different. With `write(int)`, Java takes the **low eight bits** of the input integer. Therefore:
 
 ```java
 out.write(0xFF);   // FF
-out.write(0x1FF);  // FF: tám bit thấp cũng là FF
+out.write(0x1FF);  // FF: the low eight bits are also FF
 ```
 
-Đây là hai **lần ghi** riêng, mỗi lần ghi một byte. `write(int)` không ném overflow khi nhận giá trị lớn hơn `255`; nếu giao thức yêu cầu byte 0..255, ứng dụng nên kiểm tra miền trước, thay vì âm thầm cắt mất các bit cao.
+These are two separate **writes**, each writing one byte. `write(int)` does not throw an overflow error when given values larger than `255`; if a protocol requires bytes `0..255`, the application should validate the range beforehand rather than silently truncating upper bits.
 
-Nếu muốn tạo **bốn byte của một số nguyên**, không dùng `print(int)` và cũng không dùng một lần `write(int)`. Hãy chọn định dạng nhị phân (ví dụ big-endian/little-endian) và các API như `DataOutputStream.writeInt` hoặc `ByteBuffer.putInt`, rồi mô tả rõ định dạng cho bên nhận.
+If you want to produce **four bytes of an integer**, do not use `print(int)` and do not use a single `write(int)`. Choose a binary format (such as big-endian/little-endian) and APIs like `DataOutputStream.writeInt` or `ByteBuffer.putInt`, and clearly document the format for the receiver.
 
-## 7. Unicode cho thấy khác biệt giữa raw bytes và text
+## 7. Unicode Shows the Difference Between Raw Bytes and Text
 
-Xét chuỗi:
+Consider the string:
 
 ```java
 String text = "Aé";
 byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
 ```
 
-Khi dùng `PrintStream` đã cấu hình UTF-8:
+When using a `PrintStream` configured with UTF-8:
 
 ```java
 out.print(text);
 ```
 
-và:
+and:
 
 ```java
 out.writeBytes(utf8);
 ```
 
-**có thể tạo cùng dãy byte** `41 C3 A9`. Nhưng điểm khác biệt vẫn quan trọng:
+**can produce the same byte sequence** `41 C3 A9`. Yet the distinction remains important:
 
-- Với `print(text)`, **`PrintStream` thực hiện mã hóa text** thành byte bằng charset của nó.
-- Với `writeBytes(utf8)`, **ứng dụng đã thực hiện mã hóa** thông qua `getBytes(UTF_8)`; stream chỉ ghi các byte đó.
-- Hai cách chỉ cho kết quả bằng nhau khi **charset và cách mã hóa** đồng nhất. Nếu text được encode UTF-8 trước nhưng `PrintStream` được cấu hình UTF-16 hoặc một charset khác, chúng không tạo cùng dãy byte.
-- Nếu input đã là **binary payload**, không nên decode sang `String` rồi encode lại chỉ để gọi `print`. Các byte không hợp lệ với charset có thể bị thay thế, dẫn đến **mất dữ liệu**.
+- With `print(text)`, **`PrintStream` performs the text encoding** into bytes using its charset.
+- With `writeBytes(utf8)`, **the application already performed the encoding** via `getBytes(UTF_8)`; the stream just writes those bytes.
+- The two approaches match only when **the charset and encoding** align. If text is pre-encoded in UTF-8 while `PrintStream` is configured for UTF-16 or another charset, they do not produce the same byte sequence.
+- If the input is already a **binary payload**, do not decode it to a `String` and re-encode it just to call `print`. Bytes invalid for the charset may be replaced, causing **data loss**.
 
-Ví dụ một byte `FF` trong dữ liệu nhị phân không phải văn bản UTF-8 hợp lệ. Chuyển nó qua `new String(..., UTF_8)` rồi `getBytes(UTF_8)` có thể tạo byte khác do ký tự thay thế. Vì vậy **dữ liệu nhị phân nên đi từ `byte[]` tới output stream**, không đi vòng qua `String`.
+For example, a byte `FF` in binary data is not valid UTF-8 text. Passing it through `new String(..., UTF_8)` and then `getBytes(UTF_8)` can produce different bytes due to the replacement character. Therefore, **binary data should flow from `byte[]` to the output stream**, without detouring through `String`.
 
-### Độ dài ký tự khác độ dài byte
+### Character Length Differs from Byte Length
 
 ```java
 String text = "é";
@@ -193,15 +193,15 @@ System.out.println(text.length()); // 1
 System.out.println(text.getBytes(StandardCharsets.UTF_8).length); // 2
 ```
 
-Đây là đoạn đặt trong một phương thức. `String.length()` đếm **UTF-16 code units**, không đếm UTF-8 bytes; với một số ký tự Unicode nằm ngoài Basic Multilingual Plane, số code units cũng khác số Unicode code points.
+This is a snippet placed inside a method. `String.length()` counts **UTF-16 code units**, not UTF-8 bytes; for some Unicode characters outside the Basic Multilingual Plane, the number of code units also differs from the number of Unicode code points.
 
-Với giao thức nhị phân có trường độ dài **theo byte**, dùng `encoded.length` sau khi mã hóa, không dùng `text.length()` để lập độ dài payload.
+For binary protocols with a length field **in bytes**, use `encoded.length` after encoding, not `text.length()`, to compute the payload length.
 
-## 8. Chương trình Java hoàn chỉnh: xem sự khác biệt qua hex
+## 8. Complete Java Program: Observing Differences via Hex
 
-Để tránh phụ thuộc terminal, ví dụ ghi mọi biến thể vào `ByteArrayOutputStream` rồi đổi kết quả thành **hex**. Các kết quả vì vậy độc lập với font terminal và không gửi byte nhị phân lạ trực tiếp ra `System.out`.
+To avoid terminal dependencies, the example writes all variants into `ByteArrayOutputStream` and converts the results to **hex**. The results are therefore independent of terminal fonts and avoid sending unusual binary bytes directly to `System.out`.
 
-Lưu toàn bộ code vào **`Main.java`**:
+Save the entire code in **`Main.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -284,14 +284,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
 java Main
 ```
 
-**Stdout chính xác đã được kiểm chứng:**
+**Exact verified stdout:**
 
 ```text
 RAW_HEX=00FF41
@@ -307,84 +307,84 @@ RANGE_EQUALS_WRITE_BYTES=true
 CHECK_ERROR_ON_FAILURE=true
 ```
 
-**Kiểm tra phiên bản:** chương trình cũng đã biên dịch thành công bằng `javac --release 14`, vì các API nó sử dụng, kể cả `PrintStream.writeBytes(byte[])`, đều có trong Java 14. Mã dùng phong cách Java cơ bản phù hợp Java 17+ hiện tại, không cần preview.
+**Version check:** the program also compiled successfully with `javac --release 14`, because all APIs it uses, including `PrintStream.writeBytes(byte[])`, exist in Java 14. The code uses standard Java style suitable for current Java 17+, without needing preview features.
 
-## 9. Phân tích từng dòng kết quả
+## 9. Line-by-Line Result Analysis
 
-1. **`RAW_HEX=00FF41`:** `writeBytes(payload)` giữ chính ba byte gốc, kể cả byte `00` và `FF` không phù hợp để coi là văn bản thông thường.
-2. **`RAW_LENGTH=3`:** không thêm newline, separator, header hay encoding.
-3. **`TEXT_UTF8_HEX=41C3A9`:** `print("Aé")` mã hóa ký tự theo UTF-8, với `A` một byte và `é` hai byte.
-4. **`ENCODED_EQUALS_PRINT=true`:** với cùng UTF-8, mã hóa trước bằng `getBytes` rồi `writeBytes` cho cùng byte như để `print` mã hóa; điều này **không** biến `writeBytes` thành một hàm mã hóa text.
-5. **`PRINT_255_HEX=323535`:** `print(255)` in ba ký tự số thập phân.
-6. **`WRITE_255_HEX=FF`:** `write(255)` ghi một byte có các bit bằng `FF`.
-7. **`WRITE_LOW8_BITS=true`:** `write(0x1FF)` và `write(0xFF)` cho cùng byte thấp `FF`, vì `write(int)` không in dạng số.
-8. **`PRINT_ARRAY_OBJECT=true`:** truyền `byte[]` cho `print` không ghi nội dung; mã kiểm tra tiền tố biểu diễn object `[B@` thay vì so sánh toàn bộ chuỗi có hash có thể khác giữa các lần chạy.
-9. **`PRINTLN_SEPARATOR_MATCHES=true`:** `println("A")` thêm line separator đúng theo `System.lineSeparator()`; kiểm tra hoạt động trên cả Windows và Linux/macOS thay vì cố định `\n`.
-10. **`RANGE_EQUALS_WRITE_BYTES=true`:** `write(bytes, 0, bytes.length)` và `writeBytes(bytes)` ghi cùng nội dung.
-11. **`CHECK_ERROR_ON_FAILURE=true`:** một `OutputStream` cố tình ném `IOException` đã làm `PrintStream` đánh dấu trạng thái lỗi; người gọi kiểm tra bằng `checkError()`.
+1. **`RAW_HEX=00FF41`:** `writeBytes(payload)` preserves the exact three original bytes, including `00` and `FF`, which are not suitable to treat as ordinary text.
+2. **`RAW_LENGTH=3`:** no newline, separator, header, or encoding is added.
+3. **`TEXT_UTF8_HEX=41C3A9`:** `print("Aé")` encodes the characters in UTF-8, with `A` as one byte and `é` as two bytes.
+4. **`ENCODED_EQUALS_PRINT=true`:** with the same UTF-8 charset, pre-encoding with `getBytes` and calling `writeBytes` produces the same bytes as letting `print` encode; this **does not** turn `writeBytes` into a text-encoding method.
+5. **`PRINT_255_HEX=323535`:** `print(255)` prints three decimal digit characters.
+6. **`WRITE_255_HEX=FF`:** `write(255)` writes one byte with bits `FF`.
+7. **`WRITE_LOW8_BITS=true`:** `write(0x1FF)` and `write(0xFF)` produce the same low byte `FF`, because `write(int)` does not print numerically.
+8. **`PRINT_ARRAY_OBJECT=true`:** passing a `byte[]` to `print` does not write its contents; the code checks the object representation prefix `[B@` instead of comparing the entire string whose hash can vary across runs.
+9. **`PRINTLN_SEPARATOR_MATCHES=true`:** `println("A")` appends the line separator matching `System.lineSeparator()`; the check works on both Windows and Linux/macOS rather than hardcoding `\n`.
+10. **`RANGE_EQUALS_WRITE_BYTES=true`:** `write(bytes, 0, bytes.length)` and `writeBytes(bytes)` write the same contents.
+11. **`CHECK_ERROR_ON_FAILURE=true`:** an `OutputStream` that intentionally throws `IOException` causes `PrintStream` to set its error state; the caller inspects it with `checkError()`.
 
-Bài test cố ý **không in dãy byte raw ra terminal**, tránh để ký tự điều khiển hoặc byte ngoài encoding làm méo đầu ra. Đây là phương pháp kiểm chứng phù hợp hơn cho file nhị phân và protocol payload.
+The test intentionally **does not print raw byte sequences to the terminal**, preventing control characters or out-of-encoding bytes from garbling output. This is a more reliable verification approach for binary files and protocol payloads.
 
-## 10. Vì sao `print(byte[])` không phải `writeBytes(byte[])`?
+## 10. Why Isn't `print(byte[])` the Same as `writeBytes(byte[])`?
 
-Java chọn overload của `print` theo kiểu tham số ở thời điểm biên dịch. Có các overload dành cho `String`, `char[]`, `Object`, v.v., nhưng **không có overload `print(byte[])` chuyên để in nội dung byte**.
+Java selects the overload of `print` based on the parameter type at compile time. There are overloads for `String`, `char[]`, `Object`, etc., but **there is no `print(byte[])` overload dedicated to printing byte contents**.
 
-Vì `byte[]` là một đối tượng Java và không phù hợp `char[]`, lời gọi:
+Because `byte[]` is a Java object and does not match `char[]`, the call:
 
 ```java
 byte[] bytes = {65, 66};
 out.print(bytes);
 ```
 
-được xử lý theo overload in `Object`. Nó áp dụng `String.valueOf(...)`/`toString()` và tạo một chuỗi kiểu:
+is resolved to the `Object` overload. It applies `String.valueOf(...)`/`toString()` and produces a string such as:
 
 ```text
 [B@1a2b3c4d
 ```
 
-**Dòng trên chỉ minh họa dạng chuỗi**; phần địa chỉ/hash không có giá trị ổn định và **không được kiểm thử bằng so sánh nguyên văn**. Nó **không** in `AB` và cũng không tạo `41 42`.
+**The line above only illustrates the string format**; the address/hash portion has no stable value and **must not be tested with exact string equality**. It **does not** print `AB`, nor does it produce `41 42`.
 
-Nếu mục tiêu là **xem các giá trị byte** khi debug:
+If the goal is to **inspect byte values** while debugging:
 
 ```java
 System.out.println(java.util.Arrays.toString(bytes)); // [65, 66]
 ```
 
-Nếu mục tiêu là **chuyển byte đã được biết là văn bản hợp lệ** sang text:
+If the goal is to **convert bytes already known to be valid text** into text output:
 
 ```java
 String decoded = new String(bytes, StandardCharsets.UTF_8);
 out.print(decoded);
 ```
 
-Nếu mục tiêu là **gửi đúng hai byte 0x41, 0x42**:
+If the goal is to **send the exact two bytes `0x41`, `0x42`**:
 
 ```java
 out.writeBytes(bytes);
 ```
 
-Đó là ba yêu cầu khác nhau; đừng chọn `print(byte[])` chỉ vì từ “print” nghe như “ghi ra màn hình”.
+Those are three different requirements; do not choose `print(byte[])` just because the word "print" sounds like "output to screen".
 
-## 11. `writeBytes`, `write` và vấn đề checked `IOException`
+## 11. `writeBytes`, `write`, and the Checked `IOException` Issue
 
-Java 14 có hai cách thuận tiện trên `PrintStream` khi muốn ghi **toàn bộ mảng byte**:
+Java 14 has two convenient ways on `PrintStream` when you want to write **an entire byte array**:
 
 ```java
 out.writeBytes(bytes);
 out.write(bytes, 0, bytes.length);
 ```
 
-Hai cách trên không bắt người gọi khai báo checked `IOException`, và theo hợp đồng tạo cùng byte output. Trong khi đó chữ ký:
+Both approaches do not force the caller to declare checked `IOException`, and by contract they produce the same byte output. Meanwhile, the signature:
 
 ```java
 out.write(bytes);
 ```
 
-trên `PrintStream` **vẫn khai báo `throws IOException`**. Java kiểm tra checked exceptions theo **chữ ký API** tại compile time, dù tài liệu nêu rằng triển khai `PrintStream` không thực sự ném `IOException` từ thao tác này mà dùng **error flag**. Đây là lý do `writeBytes` hữu ích khi muốn ghi cả mảng mà không phải viết `try/catch` chỉ vì chữ ký method.
+on `PrintStream` **still declares `throws IOException`**. Java checks checked exceptions by the **API signature** at compile time, even though the documentation notes that the `PrintStream` implementation does not actually throw `IOException` from this operation and instead uses an **error flag**. This is why `writeBytes` is useful when you want to write the whole array without writing `try/catch` solely for the method signature.
 
-### Đừng nhầm “không ném checked IOException” với “không thể ghi lỗi”
+### Do Not Confuse "Does Not Throw Checked `IOException`" with "Cannot Fail to Write"
 
-`PrintStream` theo thiết kế thường **không ném `IOException` khi đang ghi**: lỗi ghi vào luồng đích làm thay đổi **trạng thái lỗi** để đọc qua:
+By design, `PrintStream` typically **does not throw `IOException` while writing**: a write error on the destination stream alters the **error state**, read via:
 
 ```java
 out.writeBytes(bytes);
@@ -393,34 +393,34 @@ if (out.checkError()) {
 }
 ```
 
-Đoạn này **không bắt mọi lỗi có thể xảy ra**. Ví dụ, đối số `null` hoặc thao tác bất hợp lệ vẫn có thể ném unchecked exception; lỗi khi **tạo/mở** stream cũng có thể khác với lỗi khi ghi.
+This snippet **does not catch every error that can happen**. For example, a `null` argument or invalid operation can still throw an unchecked exception; errors when **creating/opening** the stream can also differ from write errors.
 
-Nếu yêu cầu ứng dụng là xử lý **checked IOException rõ ràng** để báo lỗi ghi file/socket, cân nhắc sử dụng `OutputStream` hoặc `Files` trực tiếp thay vì dùng `PrintStream`. `PrintStream` rất tiện cho văn bản/log nhưng error-flag semantics không luôn thích hợp cho dữ liệu nhị phân quan trọng.
+If an application requires handling **explicit checked `IOException`** to report file/socket write failures, consider using `OutputStream` or `Files` directly rather than `PrintStream`. `PrintStream` is very convenient for text/logging, but error-flag semantics are not always suitable for critical binary data.
 
-## 12. `autoFlush` không phải commit dữ liệu bền vững
+## 12. `autoFlush` Is Not a Durable Data Commit
 
-Một `PrintStream` có thể được tạo:
+A `PrintStream` can be constructed as:
 
 ```java
 new PrintStream(outputStream, true, StandardCharsets.UTF_8)
 ```
 
-Giá trị `true` kích hoạt `autoFlush` theo các điều kiện được tài liệu quy định, bao gồm khi **ghi byte array** bằng `writeBytes` và khi `println` kết thúc dòng. Điều này có thể giúp đẩy dữ liệu **qua buffer của stream**, nhưng:
+Passing `true` enables `autoFlush` under the documented conditions, including when **writing a byte array** with `writeBytes` and when `println` ends a line. This can help push data **through the stream's buffer**, but:
 
-- Không có nghĩa mọi byte đã được xử lý bởi phía nhận socket.
-- Không tạo một transaction gồm nhiều lời gọi ghi.
-- Không thay thế các cơ chế sync/durability đặc thù của file system/storage khi cần chống mất điện.
-- Không nhất thiết buộc một lần `print("text")` chưa có newline phải flush theo đúng thời điểm bạn đoán.
+- It does not mean all bytes have been processed by the socket receiver.
+- It does not create a transaction spanning multiple write calls.
+- It does not replace filesystem/storage-specific sync/durability mechanisms needed to protect against power loss.
+- It does not necessarily force a `print("text")` call without a newline to flush at the exact moment you expect.
 
-`out.flush()` và `out.checkError()` có vai trò riêng. `checkError()` cũng thực hiện flush khi phù hợp rồi trả trạng thái lỗi. Khi đóng `PrintStream`, luồng đích cũng được đóng theo vòng đời của nó.
+`out.flush()` and `out.checkError()` each have their own role. `checkError()` also flushes when appropriate and then returns the error state. When closing a `PrintStream`, the destination stream is also closed as part of its lifecycle.
 
-**Lưu ý:** Không tự đóng `System.out` trong thư viện hay một hàm tiện ích chung; `System.out` là luồng dùng chung của tiến trình. Hãy đóng những `PrintStream` do ứng dụng **tự tạo và sở hữu**.
+**Note:** do not arbitrarily close `System.out` in a library or shared utility function; `System.out` is a process-wide shared stream. Close only those `PrintStream` instances that the application **created and owns**.
 
-## 13. Dữ liệu nhị phân nên dùng API nào?
+## 13. Which API Should You Use for Binary Data?
 
-`PrintStream.writeBytes` là tiện ích hợp lệ, nhưng nếu mục đích chính là **lưu byte của file hoặc giao thức**, các API byte-oriented có hợp đồng lỗi rõ hơn thường phù hợp hơn.
+`PrintStream.writeBytes` is a valid utility, but if the primary goal is **storing bytes for a file or protocol**, byte-oriented APIs with clearer error contracts are often a better fit.
 
-### Lưu file nhị phân
+### Saving a Binary File
 
 ```java
 import java.nio.file.Files;
@@ -434,9 +434,9 @@ byte[] restored = Files.readAllBytes(path);
 System.out.println(java.util.Arrays.equals(payload, restored)); // true
 ```
 
-Đây là đoạn **trong một phương thức có `throws IOException` hoặc xử lý IOException**. Nó ghi file ở working directory hiện tại; trong ứng dụng thực tế nên chọn đường dẫn dữ liệu thích hợp và kiểm soát quyền ghi. `Files.write` ở đây không tự tạo transaction chống mất điện hoặc bảo đảm cập nhật file nguyên tử.
+This is a snippet **inside a method that declares `throws IOException` or handles `IOException`**. It writes the file in the current working directory; in real applications, choose an appropriate data path and check write permissions. `Files.write` here does not create a power-loss-safe transaction or guarantee atomic file updates.
 
-### Ghi vào một OutputStream
+### Writing to an `OutputStream`
 
 ```java
 try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(path)) {
@@ -444,9 +444,9 @@ try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(path)) {
 }
 ```
 
-Đây là code đặt trong phương thức có `path` và `payload` đã khai báo. `OutputStream.write(byte[])` gửi byte nguyên dạng nhưng thường khai báo `IOException`, thuận tiện khi cần phản ứng trực tiếp với lỗi ghi. Không cần bọc thêm `PrintStream` nếu không hề có nhu cầu in văn bản.
+This is code placed in a method where `path` and `payload` are already declared. `OutputStream.write(byte[])` sends bytes as-is and typically declares `IOException`, which is convenient when you need to react directly to write failures. There is no need to wrap it in `PrintStream` if there is no text-printing requirement at all.
 
-### Lưu văn bản với charset rõ ràng
+### Saving Text with an Explicit Charset
 
 ```java
 java.nio.file.Files.writeString(
@@ -455,9 +455,9 @@ java.nio.file.Files.writeString(
         java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Đoạn này dùng `Files.writeString` để ghi **văn bản**. Đây là lựa chọn rõ ràng khi mục đích là file text UTF-8, không phải gửi một mảng byte giao thức đã được chuẩn bị.
+This snippet uses `Files.writeString` to write **text**. It is the clear choice when the goal is a UTF-8 text file rather than sending a prepared protocol byte array.
 
-### Mã hóa thủ công rồi gửi byte
+### Encoding Manually and Then Sending Bytes
 
 ```java
 String message = "Xin chào";
@@ -465,20 +465,20 @@ byte[] utf8 = message.getBytes(StandardCharsets.UTF_8);
 out.writeBytes(utf8);
 ```
 
-Đây cũng là cách hợp lệ **nếu `out` là `PrintStream`** và bạn cố ý quyết định bộ mã hóa bên ngoài. Đừng thực hiện mã hóa **hai lần** hoặc chuyển dãy byte nhị phân sang text không rõ charset chỉ để dùng `print`.
+This is also valid **if `out` is a `PrintStream`** and you deliberately control the encoder externally. Do not encode **twice** or convert a binary byte sequence into text with an unclear charset just to use `print`.
 
-## 14. Giao thức pha text và binary: phải quy định ranh giới
+## 14. Protocols Mixing Text and Binary: Define Boundaries Explicitly
 
-Một giao thức truyền file có thể gồm header văn bản và payload nhị phân. Trong trường hợp đó, không thể chỉ gọi `println(header)` rồi `writeBytes(data)` một cách tùy tiện mà không định nghĩa:
+A file-transfer protocol might have a text header and a binary payload. In that case, you cannot simply call `println(header)` followed by `writeBytes(data)` arbitrarily without defining:
 
-- **Charset** của header (ví dụ ASCII hoặc UTF-8).
-- **Line separator** trên giao thức (ví dụ bắt buộc CRLF, không dùng mặc định OS).
-- **Độ dài payload** tính theo **byte**, không theo số ký tự.
-- Cách phân biệt kết thúc header với bắt đầu payload.
-- Cách phía nhận kiểm tra đủ byte và xử lý lỗi/đứt kết nối.
-- Quy tắc đồng bộ nếu nhiều thread cùng ghi vào một luồng.
+- **Charset** of the header (e.g., ASCII or UTF-8).
+- **Line separator** on the protocol (e.g., mandatory CRLF, not the OS default).
+- **Payload length** measured in **bytes**, not in character count.
+- How to distinguish the end of the header from the start of the payload.
+- How the receiver verifies all bytes arrived and handles errors/disconnects.
+- Synchronization rules if multiple threads write to the same stream.
 
-Ví dụ một header UTF-8 có nội dung `"length=3\n"` phải được **quy định cụ thể** trong protocol. Nếu protocol yêu cầu LF, đừng dùng `println` với line separator phụ thuộc OS rồi giả định luôn là LF. Có thể tạo bytes rõ ràng:
+For example, a UTF-8 header containing `"length=3\n"` must be **explicitly specified** in the protocol. If the protocol requires LF, do not use `println` with an OS-dependent line separator and assume it is always LF. You can build the bytes explicitly:
 
 ```java
 byte[] header = "length=3\n".getBytes(StandardCharsets.UTF_8);
@@ -488,53 +488,53 @@ out.writeBytes(header);
 out.writeBytes(body);
 ```
 
-Đây là ví dụ tối giản về **framing**, không phải một protocol production đầy đủ. Người nhận phải biết trước quy ước ký tự của header, cách đọc đúng ba byte payload và xử lý lỗi. Việc dùng hai lần `writeBytes` **không** làm hai lần ghi trở thành atomic delivery.
+This is a minimal example of **framing**, not a full production protocol. The receiver must know in advance the header's character convention, how to read the exact three payload bytes, and how to handle errors. Making two `writeBytes` calls **does not** turn two writes into atomic delivery.
 
-**Tách trách nhiệm:** codec quyết định cách biến text/số thành bytes; transport quyết định cách gửi bytes; application protocol quyết định cấu trúc message. `writeBytes` chỉ thực hiện phần **gửi các bytes được cấp**.
+**Separation of concerns:** the codec decides how to turn text/numbers into bytes; the transport decides how to send bytes; the application protocol defines message structure. `writeBytes` only performs the part of **sending the supplied bytes**.
 
-## 15. Không dùng console để kiểm tra độ đúng của binary payload
+## 15. Do Not Use the Console to Verify Binary Payload Correctness
 
-Nếu ghi:
+If you write:
 
 ```java
 System.out.writeBytes(new byte[] {0, (byte) 0xFF, 65});
 ```
 
-hệ thống nhận **ba byte nguyên dạng**; nhưng terminal có thể ẩn `00`, hiển thị ký tự thay thế cho `FF` hoặc xử lý các byte điều khiển đặc biệt. Không thể nhìn màn hình rồi suy ra có bao nhiêu byte thực sự được xuất.
+the system receives **the three bytes as-is**; however, the terminal may hide `00`, display a replacement character for `FF`, or interpret special control bytes. You cannot look at the screen and deduce how many bytes were actually output.
 
-**Cách kiểm chứng tốt hơn:**
+**Better verification practices:**
 
-1. Ghi vào `ByteArrayOutputStream` hoặc file test.
-2. So sánh bằng `Arrays.equals(expected, actual)`.
-3. Nếu cần log, hiển thị hex hoặc một biểu diễn có escape phù hợp; không log chuỗi nhị phân như thể luôn UTF-8 hợp lệ.
-4. Test cả byte `0x00`, `0x7F`, `0x80`, `0xFF`; test dữ liệu dài và mảng rỗng nếu ứng dụng có thể gửi.
-5. Test đường lỗi bằng một `OutputStream` giả lập lỗi như `FailingOutputStream` trong chương trình chạy.
-6. Nếu dữ liệu là text, test charset cố định và sự khác nhau giữa `print`, `println` và `writeBytes(text.getBytes(charset))`.
+1. Write to a `ByteArrayOutputStream` or a test file.
+2. Compare using `Arrays.equals(expected, actual)`.
+3. If logging is needed, display hex or a properly escaped representation; do not log binary strings as if they were always valid UTF-8.
+4. Test bytes `0x00`, `0x7F`, `0x80`, `0xFF`; test long inputs and empty arrays if the application can send them.
+5. Test error paths with a mock failing `OutputStream` like `FailingOutputStream` in the runnable program.
+6. If the data is text, test a fixed charset and the difference between `print`, `println`, and `writeBytes(text.getBytes(charset))`.
 
-Một kết quả bằng nhau khi chỉ dùng ký tự ASCII như `"ABC"` **chưa đủ** để phát hiện nhầm lẫn encoding, bởi ASCII trùng byte trong nhiều charset phổ biến. Hãy thêm ký tự đa byte như `é`, `ắ` hoặc emoji khi kiểm thử văn bản Unicode.
+A matching result using only ASCII characters like `"ABC"` is **not enough** to catch encoding mix-ups, because ASCII shares identical bytes across many common charsets. Include multi-byte characters like `é`, `ắ`, or emoji when testing Unicode text.
 
-## 16. Lỗi và nhầm lẫn thường gặp
+## 16. Common Mistakes and Misconceptions
 
-| Lỗi/nhận định sai | Vì sao sai | Cách sửa |
+| Mistake / Misconception | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| “`print(byte[])` ghi nội dung byte” | In `Object.toString()` của mảng | `writeBytes(byte[])` hoặc `OutputStream.write(byte[])` |
-| “`writeBytes` chuyển String sang UTF-8” | Nó nhận **byte[]** và không encode | `text.getBytes(UTF_8)` trước khi ghi |
-| “`print(255)` và `write(255)` giống nhau” | Một bên in chữ số `255`; một bên ghi byte `FF` | Chọn theo định dạng cần xuất |
-| “Byte `FF` là một ký tự UTF-8” | Byte đơn `FF` không hợp lệ trong UTF-8 | Đừng decode dữ liệu nhị phân tùy tiện |
-| “`write(0x1FF)` ghi hai byte” | `write(int)` chỉ ghi tám bit thấp | Dùng API ghi nhiều byte với encoding và byte order rõ ràng |
-| “`println` luôn thêm `\n` một byte” | Dùng line separator theo nền tảng | Theo protocol dùng newline bytes cụ thể |
-| “`byte[]` có dấu nên không thể biểu diễn `FF`” | `(byte)0xFF` giữ đúng tám bit `FF` | Đổi sang unsigned khi hiển thị bằng `& 0xFF` |
-| “Đã có UTF-8 ở mảng rồi thì `print(mảng)` vẫn giữ UTF-8” | `print(byte[])` không hiểu mảng là text | `writeBytes` hoặc decode rõ ràng nếu mục tiêu là text |
-| “`autoFlush` nghĩa là dữ liệu đã ghi bền trên đĩa” | Flush stream không phải transaction/storage sync | Dùng cơ chế phù hợp với storage |
-| “`PrintStream` không ném IOException nên luôn ghi thành công” | Lỗi có thể được lưu ở error flag | `checkError()`; cân nhắc OutputStream cho binary |
-| “`String.length()` bằng số byte UTF-8” | String đếm UTF-16 units | Dùng `getBytes(UTF_8).length` |
-| “`DataOutputStream.writeBytes(String)` giống `PrintStream.writeBytes(byte[])`” | Một API nhận String và lấy byte thấp từng char; một API nhận byte[] nguyên dạng | Phân biệt class, signature và định dạng |
-| “Ghi binary ra console rồi nhìn thấy đúng là đã test xong” | Terminal có thể diễn giải/hide/control byte | So sánh mảng byte hoặc file bằng hex |
-| “Ghi text và binary liên tiếp sẽ tự có ranh giới” | Luồng chỉ là chuỗi bytes | Định nghĩa framing, charset và length rõ ràng |
+| "`print(byte[])` writes the byte contents" | Prints `Object.toString()` of the array | `writeBytes(byte[])` or `OutputStream.write(byte[])` |
+| "`writeBytes` converts a `String` to UTF-8" | It accepts **`byte[]`** and does not encode | `text.getBytes(UTF_8)` before writing |
+| "`print(255)` and `write(255)` are the same" | One prints the digits `255`; the other writes byte `FF` | Choose according to the required output format |
+| "Byte `FF` is a UTF-8 character" | A standalone `FF` byte is invalid in UTF-8 | Do not decode arbitrary binary data as text |
+| "`write(0x1FF)` writes two bytes" | `write(int)` writes only the low eight bits | Use a multi-byte write API with explicit encoding and byte order |
+| "`println` always appends a single `\n` byte" | Uses the platform's line separator | Use explicit newline bytes per the protocol |
+| "`byte[]` is signed so it cannot represent `FF`" | `(byte)0xFF` holds the exact eight bits `FF` | Convert to unsigned for display using `& 0xFF` |
+| "If the array already has UTF-8, `print(array)` preserves UTF-8" | `print(byte[])` does not treat the array as text | `writeBytes`, or decode explicitly if text output is intended |
+| "`autoFlush` means data is durably written to disk" | Flushing a stream is not a transaction/storage sync | Use an appropriate storage mechanism |
+| "`PrintStream` doesn't throw `IOException`, so writes always succeed" | Errors may be stored in the error flag | `checkError()`; consider `OutputStream` for binary |
+| "`String.length()` equals the UTF-8 byte count" | `String` counts UTF-16 units | Use `getBytes(UTF_8).length` |
+| "`DataOutputStream.writeBytes(String)` is like `PrintStream.writeBytes(byte[])`" | One accepts `String` and takes the low byte of each `char`; the other takes `byte[]` as-is | Distinguish class, signature, and format |
+| "Writing binary to the console and seeing it look right finishes testing" | Terminals may interpret/hide/control bytes | Compare byte arrays or files in hex |
+| "Writing text and binary back-to-back automatically keeps boundaries" | A stream is just a sequence of bytes | Define framing, charset, and length explicitly |
 
-## 17. Tự kiểm tra nhanh
+## 17. Quick Self-Check
 
-**Câu 1.** Hai lời gọi nào sau đây ghi cùng một bộ ba byte `00 FF 41`?
+**Q1.** Which two calls below write the exact three-byte sequence `00 FF 41`?
 
 ```java
 byte[] payload = {0x00, (byte) 0xFF, 0x41};
@@ -543,39 +543,39 @@ byte[] payload = {0x00, (byte) 0xFF, 0x41};
 // C: out.print(payload);
 ```
 
-**Đáp án:** A và B. C in biểu diễn `Object` của mảng.
+**Answer:** A and B. C prints the `Object` representation of the array.
 
-**Câu 2.** Với `PrintStream` UTF-8, `print("é")` tạo byte gì? `write(0xE9)` có giống không?
+**Q2.** With a UTF-8 `PrintStream`, what bytes does `print("é")` produce? Is `write(0xE9)` the same?
 
-**Đáp án:** `print("é")` tạo **`C3 A9`**, còn `write(0xE9)` tạo **một byte `E9`**. Chúng không giống nhau.
+**Answer:** `print("é")` produces **`C3 A9`**, whereas `write(0xE9)` produces **a single byte `E9`**. They are not the same.
 
-**Câu 3.** Khi cần gửi đúng một byte có giá trị unsigned 255, dùng `print(255)` có đúng không?
+**Q3.** When you need to send a single byte with unsigned value 255, is `print(255)` correct?
 
-**Đáp án:** Không. `print(255)` in chuỗi chữ số `255`. Dùng `write(255)` hoặc `writeBytes(new byte[]{(byte)0xFF})` tùy cấu trúc code.
+**Answer:** No. `print(255)` prints the digit string `255`. Use `write(255)` or `writeBytes(new byte[]{(byte)0xFF})` depending on your code structure.
 
-**Câu 4.** Hai lần `println("OK")` chạy trên Windows và Linux có bảo đảm cùng bytes không?
+**Q4.** Are two `println("OK")` calls running on Windows and Linux guaranteed to produce the same bytes?
 
-**Đáp án:** Không. Line separator có thể khác. Nếu giao thức yêu cầu bytes chính xác, tự encode terminator theo giao thức.
+**Answer:** No. The line separator may differ. If the protocol requires exact bytes, encode the terminator yourself according to the protocol.
 
-**Câu 5.** Đã gọi `PrintStream.writeBytes` và không thấy ngoại lệ checked `IOException`. Có chắc ghi thành công không?
+**Q5.** You called `PrintStream.writeBytes` and saw no checked `IOException`. Are you sure the write succeeded?
 
-**Đáp án:** Không. `PrintStream` thường lưu lỗi I/O vào trạng thái nội bộ; kiểm tra `checkError()` hoặc dùng `OutputStream` phù hợp với hợp đồng lỗi ứng dụng.
+**Answer:** No. `PrintStream` typically stores I/O errors in internal state; inspect `checkError()` or use an `OutputStream` suited to the application's error contract.
 
-**Câu 6.** Vì sao `"é".length() == 1` nhưng `"é".getBytes(UTF_8).length == 2`?
+**Q6.** Why is `"é".length() == 1` while `"é".getBytes(UTF_8).length == 2`?
 
-**Đáp án:** `String.length()` đếm UTF-16 units; UTF-8 dùng hai byte để mã hóa ký tự `é`.
+**Answer:** `String.length()` counts UTF-16 units; UTF-8 uses two bytes to encode the character `é`.
 
-**Câu 7.** Nếu một protocol yêu cầu payload có độ dài chính xác, nên tính độ dài trước hay sau khi chuyển text sang byte?
+**Q7.** If a protocol requires an exact payload length, should you compute the length before or after converting text to bytes?
 
-**Đáp án:** **Sau khi mã hóa** theo charset protocol, rồi truyền `byte[].length`; không dùng số ký tự làm byte length.
+**Answer:** **After encoding** using the protocol's charset, and then pass `byte[].length`; do not use character count as the byte length.
 
-**Ghi nhớ:** `PrintStream.writeBytes(byte[])` được thêm trong Java 14 để **ghi nguyên một mảng byte** tiện lợi, không cần catch checked `IOException` theo chữ ký API. `print` và `println` lại biến **ký tự/giá trị thành văn bản**, rồi mã hóa bằng charset của stream. Chọn thao tác dựa trên **thứ mà hệ thống nhận cần: dãy byte chính xác hay dạng chữ có thể đọc**. Dữ liệu nhị phân cần kiểm bằng byte/hex; dữ liệu text cần charset rõ ràng.
+**Takeaway:** `PrintStream.writeBytes(byte[])` was added in Java 14 to **conveniently write a whole byte array** without catching checked `IOException` per the API signature. `print` and `println`, by contrast, turn **characters/values into text** and encode them with the stream's charset. Choose the operation based on **what the receiving system needs: an exact byte sequence or readable text form**. Binary data should be verified via bytes/hex; text data needs an explicit charset.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Oracle Java SE 14 — PrintStream, `writeBytes(byte[])` (Since: 14)](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/io/PrintStream.html).
-- [Oracle Java SE 21 — PrintStream (writeBytes, print, println, write, checkError)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintStream.html).
+- [Oracle Java SE 21 — PrintStream (`writeBytes`, `print`, `println`, `write`, `checkError`)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintStream.html).
 - [Oracle Java SE 21 — OutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/OutputStream.html).
-- [Oracle Java SE 21 — Files.write / writeString](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html).
+- [Oracle Java SE 21 — `Files.write` / `writeString`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html).
 - [Oracle Java SE 21 — StandardCharsets](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/StandardCharsets.html).
 - [Oracle Java SE 21 — ByteArrayOutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/ByteArrayOutputStream.html).

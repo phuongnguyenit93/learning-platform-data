@@ -1,35 +1,35 @@
-# StAX cơ bản: next, nextTag, getElementText và điều kiện hợp lệ
+# StAX Basics: `next`, `nextTag`, `getElementText`, and Valid Preconditions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**StAX (Streaming API for XML)** là API phân tích XML theo luồng trong **javax.xml.stream**, thuộc module chuẩn **java.xml**. Với **XMLStreamReader**, ứng dụng chủ động điều khiển một **con trỏ chỉ tiến về phía trước** qua các sự kiện của XML, thay vì tạo toàn bộ cây DOM trong heap.
+**StAX (Streaming API for XML)** is the streaming XML parsing API in **`javax.xml.stream`**, part of the standard **`java.xml`** module. With **`XMLStreamReader`**, the application actively advances a **forward-only cursor** across XML events instead of building an entire DOM tree in the heap.
 
-Ba phương thức quan trọng nhất để điều khiển con trỏ là:
+The three most important methods for driving the cursor are:
 
-- **next()**: tiến tới **sự kiện kế tiếp**, không tự lọc text, comment hoặc processing instruction.
-- **nextTag()**: tiến đến **START_ELEMENT hoặc END_ELEMENT** tiếp theo, chỉ bỏ qua các sự kiện **whitespace, COMMENT và PROCESSING_INSTRUCTION** phù hợp; **ném XMLStreamException** khi gặp character data không phải whitespace hoặc loại sự kiện không được phép.
-- **getElementText()**: khi con trỏ **đang ở START_ELEMENT của phần tử chỉ chứa text**, đọc toàn bộ nội dung văn bản của phần tử đó, kết hợp các đoạn text cần thiết, và đưa con trỏ tới **END_ELEMENT tương ứng**. Nếu có phần tử con, hoặc con trỏ không ở START_ELEMENT, phương thức **ném XMLStreamException**.
+- **`next()`**: advances to the **next event** without automatically filtering text, comments, or processing instructions.
+- **`nextTag()`**: advances to the next **`START_ELEMENT` or `END_ELEMENT`**, skipping only eligible **whitespace, `COMMENT`, and `PROCESSING_INSTRUCTION`** events; **throws `XMLStreamException`** if it encounters non-whitespace character data or a disallowed event type.
+- **`getElementText()`**: when the cursor **is at `START_ELEMENT` of a text-only element**, reads the element's full text content, combines text segments as needed, and positions the cursor at the **matching `END_ELEMENT`**. If there is a child element, or the cursor is not at `START_ELEMENT`, the method **throws `XMLStreamException`**.
 
-Điều cần nhớ là các phương thức này **không chỉ trả dữ liệu**: chúng thay đổi **trạng thái con trỏ**. Nếu gọi đúng method nhưng ở sai event, chương trình vẫn sai. Sau bài, bạn có thể:
+Keep in mind that these methods **do not merely return data**: they mutate **cursor state**. Calling the right method on the wrong event still breaks your program. After this lesson, you will be able to:
 
-1. Hiểu sự khác nhau giữa **XMLStreamReader**, **XMLEventReader** và DOM ở mức cần thiết cho bài.
-2. Đọc **getEventType()**, **hasNext()**, **START_DOCUMENT**, **START_ELEMENT**, **CHARACTERS**, **CDATA**, **END_ELEMENT**, **END_DOCUMENT**.
-3. Chọn **next()** khi cần xử lý sự kiện chi tiết và text/mixed content.
-4. Dùng **nextTag()** cho **element-only content** có whitespace/comment/processing instruction xen kẽ.
-5. Dùng **getElementText()** cho **leaf element chỉ chứa text**, biết chính xác precondition/postcondition.
-6. Hiểu XML empty element như **<empty/>** tạo cặp START_ELEMENT rồi END_ELEMENT.
-7. Biết kiểm tra **require(...)**, **isStartElement()**, **getLocalName()**, **getText()** đúng event.
-8. Xử lý XML với namespace, thuộc tính và Unicode một cách an toàn.
-9. Tạo **XMLInputFactory** với DTD/external-entity access bị khóa khi xử lý XML không đáng tin.
-10. Đóng **XMLStreamReader và underlying InputStream/Reader** đúng ownership.
-11. Biên dịch/chạy ví dụ **Java 17+ độc lập**, kiểm tra **19 dòng stdout xác định**, cả các tình huống thành công và bị từ chối.
-12. Tránh những anti-pattern gây skip dữ liệu, đọc sai cursor hoặc cạn heap vì `getElementText()` trên một trường XML lớn.
+1. Understand the differences among **`XMLStreamReader`**, **`XMLEventReader`**, and DOM at the level needed here.
+2. Read **`getEventType()`**, **`hasNext()`**, **`START_DOCUMENT`**, **`START_ELEMENT`**, **`CHARACTERS`**, **`CDATA`**, **`END_ELEMENT`**, and **`END_DOCUMENT`**.
+3. Choose **`next()`** when detailed event handling and text/mixed content are needed.
+4. Use **`nextTag()`** for **element-only content** separated by whitespace/comments/processing instructions.
+5. Use **`getElementText()`** for **text-only leaf elements**, knowing its exact precondition and postcondition.
+6. Understand that an XML empty element like **`<empty/>`** produces a `START_ELEMENT` followed by `END_ELEMENT` pair.
+7. Check **`require(...)`**, **`isStartElement()`**, **`getLocalName()`**, and **`getText()`** on the proper events.
+8. Handle XML with namespaces, attributes, and Unicode safely.
+9. Construct **`XMLInputFactory`** with DTD/external-entity access locked down for untrusted XML.
+10. Close **`XMLStreamReader` and the underlying `InputStream`/`Reader`** with proper ownership.
+11. Compile and run a **standalone Java 17+ example**, verifying **19 deterministic stdout lines**, including both valid and rejected cases.
+12. Avoid anti-patterns that skip data, misread cursor position, or exhaust heap via `getElementText()` on huge XML fields.
 
-**Phạm vi hiện hành:** `XMLStreamReader`, `XMLInputFactory` và các hằng `XMLStreamConstants` vẫn được hỗ trợ ở Java SE 17 và Java SE 26. Ví dụ được kiểm thử trên **OpenJDK 24.0.2** với `javac --release 17`; không dùng cách làm đã lỗi thời/legacy.
+**Current scope:** `XMLStreamReader`, `XMLInputFactory`, and `XMLStreamConstants` remain supported in Java SE 17 and Java SE 26. The example was tested on **OpenJDK 24.0.2** with `javac --release 17`; no obsolete/legacy practices are used.
 
-## 1. Mô hình StAX cursor
+## 1. The StAX Cursor Model
 
-Giả sử một XML:
+Consider an XML document:
 
 ~~~xml
 <catalog>
@@ -38,7 +38,7 @@ Giả sử một XML:
 </catalog>
 ~~~
 
-Khi tạo `XMLStreamReader`, event hiện tại ban đầu thường là **START_DOCUMENT** theo giao diện. Mỗi lời gọi `next()` đưa con trỏ sang một event tiếp theo:
+When creating an `XMLStreamReader`, the initial current event per interface contract is normally **`START_DOCUMENT`**. Each `next()` call moves the cursor to the subsequent event:
 
 ~~~text
 START_DOCUMENT
@@ -71,36 +71,36 @@ END_ELEMENT catalog
 END_DOCUMENT
 ~~~
 
-**Có thể xuất hiện thêm COMMENT, PROCESSING_INSTRUCTION, SPACE hoặc nhiều CHARACTERS events** tùy input, cách parser xử lý whitespace/CDATA và cấu hình coalescing. Trình tự trên diễn giải một XML cụ thể, **không phải cam kết mọi parser chia text giống nhau**.
+**Additional `COMMENT`, `PROCESSING_INSTRUCTION`, `SPACE`, or multiple `CHARACTERS` events may appear** depending on input, how the parser handles whitespace/CDATA, and coalescing settings. The sequence above illustrates one specific XML document, **not a promise that every parser splits text identically**.
 
-Sự kiện hiện tại không đồng nghĩa “thẻ hiện tại đã đọc xong”:
+The current event does not mean "the current tag has finished being read":
 
-- Tại **START_ELEMENT item**, bạn đang ở **thẻ mở** của item.
-- Tại **CHARACTERS**, bạn đang ở text bên trong item.
-- Tại **END_ELEMENT item**, bạn đã đi qua **thẻ đóng** của item.
-- Tại **END_DOCUMENT**, `hasNext()` trả false; không gọi `next()` thêm.
+- At **`START_ELEMENT` item**, you are on the **opening tag** of `item`.
+- At **`CHARACTERS`**, you are at text inside `item`.
+- At **`END_ELEMENT` item**, you have reached the **closing tag** of `item`.
+- At **`END_DOCUMENT`**, `hasNext()` returns false; do not call `next()` again.
 
-### 1.1. Các event thường gặp
+### 1.1. Common Events
 
-| Event | Hằng số | Nội dung |
+| Event | Constant | Content |
 | --- | --- | --- |
-| Bắt đầu document | `XMLStreamConstants.START_DOCUMENT` | Điểm bắt đầu cursor |
-| Thẻ mở | `START_ELEMENT` | Tên, namespace, attributes của phần tử |
-| Văn bản | `CHARACTERS` | Text nội dung hoặc whitespace |
-| CDATA | `CDATA` hoặc `CHARACTERS` theo parser/config | Text nằm trong CDATA |
-| Whitespace phân loại riêng | `SPACE` | Whitespace event do parser phân loại |
-| Comment | `COMMENT` | Nội dung comment |
+| Document start | `XMLStreamConstants.START_DOCUMENT` | Cursor starting point |
+| Opening tag | `START_ELEMENT` | Element name, namespace, attributes |
+| Text | `CHARACTERS` | Content text or whitespace |
+| CDATA | `CDATA` or `CHARACTERS` per parser/config | Text inside CDATA |
+| Separately classified whitespace | `SPACE` | Whitespace event classified by parser |
+| Comment | `COMMENT` | Comment content |
 | Processing instruction | `PROCESSING_INSTRUCTION` | Processing instruction |
-| Thẻ đóng | `END_ELEMENT` | Kết thúc phần tử |
-| DTD | `DTD` | DTD event nếu parser báo và cấu hình cho phép |
-| Kết thúc document | `END_DOCUMENT` | Không còn event kế tiếp |
+| Closing tag | `END_ELEMENT` | End of element |
+| DTD | `DTD` | DTD event if reported by parser and allowed by config |
+| Document end | `END_DOCUMENT` | No further events |
 
-**Namespace declarations và attributes không nhất thiết xuất hiện như một event tuần tự riêng** khi bạn đọc XML bình thường bằng XMLStreamReader. Thông thường, bạn lấy chúng **ngay tại START_ELEMENT** qua `getAttributeCount()`, `getAttributeValue(...)`, `getNamespaceCount()` và methods liên quan.
+**Namespace declarations and attributes do not necessarily appear as separate sequential events** when reading ordinary XML via `XMLStreamReader`. Normally, you read them **immediately at `START_ELEMENT`** via `getAttributeCount()`, `getAttributeValue(...)`, `getNamespaceCount()`, and related methods.
 
-### 1.2. Những API cần phối hợp
+### 1.2. APIs That Work Together
 
 ~~~java
-// Mảnh minh họa; biến reader là XMLStreamReader đã được tạo.
+// Illustrative snippet; reader is an already-created XMLStreamReader.
 int current = reader.getEventType();
 boolean more = reader.hasNext();
 int nextEvent = reader.next();
@@ -114,22 +114,22 @@ if (reader.isCharacters()) {
 }
 ~~~
 
-`getEventType()` **không tiến con trỏ**. `next()` và `nextTag()` thì có. `getElementText()` tự tiến qua nhiều sự kiện cho đến thẻ đóng tương ứng.
+`getEventType()` **does not advance the cursor**. `next()` and `nextTag()` do. `getElementText()` advances across multiple events through the matching closing tag.
 
-## 2. next(): đọc mọi sự kiện kế tiếp
+## 2. `next()`: Reading Every Next Event
 
-Chữ ký:
+Signature:
 
 ~~~java
 int next() throws XMLStreamException;
 ~~~
 
-`next()` **di chuyển con trỏ** tới sự kiện kế tiếp và trả về số nguyên mã hóa event type. Mã này khớp các hằng trong **XMLStreamConstants**.
+`next()` **moves the cursor** to the next event and returns an integer encoding the event type. This code matches the constants in **`XMLStreamConstants`**.
 
-Mẫu cơ bản:
+Basic pattern:
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 while (reader.hasNext()) {
     int event = reader.next();
     if (event == XMLStreamConstants.START_ELEMENT) {
@@ -142,17 +142,17 @@ while (reader.hasNext()) {
 }
 ~~~
 
-Lý do dùng `hasNext()` là `next()` khi không còn event sẽ ném **NoSuchElementException**, còn lỗi XML parsing phát sinh **XMLStreamException**. Sau **END_DOCUMENT**, `hasNext()` phải false theo contract.
+The reason for checking `hasNext()` is that calling `next()` with no remaining events throws **`NoSuchElementException`**, while XML parsing errors throw **`XMLStreamException`**. After **`END_DOCUMENT`**, `hasNext()` must be `false` per contract.
 
-### 2.1. next() không tự bỏ qua comment hoặc text
+### 2.1. `next()` Does Not Automatically Skip Comments or Text
 
-Với:
+With:
 
 ~~~xml
 <a>hi<!-- comment --><b/>!</a>
 ~~~
 
-Các sự kiện có thể gồm:
+Events may include:
 
 ~~~text
 START_ELEMENT a
@@ -165,167 +165,167 @@ END_ELEMENT a
 END_DOCUMENT
 ~~~
 
-Nếu chỉ kiểm tra `START_ELEMENT` mà không xử lý text, bạn có thể **bỏ sót nội dung cần dùng**. Khi parser có cấu hình coalescing, các đoạn ký tự liền kề có thể được hợp nhất; khi không, có thể xuất hiện nhiều CHARACTERS events.
+If you only check `START_ELEMENT` and ignore text, you can **miss needed content**. When coalescing is configured, adjacent character segments may merge; otherwise, multiple `CHARACTERS` events may appear.
 
-**Không viết logic đòi một phần tử có đúng một CHARACTERS event**, kể cả phần tử chỉ có một text node theo cách nhìn của DOM.
+**Never write logic demanding an element have exactly one `CHARACTERS` event**, even for an element with a single text node from a DOM perspective.
 
-### 2.2. XML empty element có hai sự kiện
+### 2.2. Empty XML Elements Have Two Events
 
 ~~~xml
 <empty/>
 ~~~
 
-Về event model, empty element tương đương:
+In the event model, an empty element is equivalent to:
 
 ~~~xml
 <empty></empty>
 ~~~
 
-Nó tạo **START_ELEMENT empty** rồi **END_ELEMENT empty**; có thể **không có CHARACTERS event** ở giữa vì không có text.
+It produces **`START_ELEMENT` empty** followed by **`END_ELEMENT` empty**; there may be **no `CHARACTERS` event** in between since there is no text.
 
-Nếu code chỉ chờ CHARACTERS để kết thúc phần tử, nó sẽ không xử lý được empty element. Dùng event START/END hoặc `getElementText()` nếu phần tử đúng kiểu chỉ chứa text.
+If code expects a `CHARACTERS` event to terminate an element, it will fail on empty elements. Use `START`/`END` events or `getElementText()` if the element is strictly text-only.
 
-### 2.3. Dữ liệu text có thể được chia nhiều chunks
+### 2.3. Text Data May Be Split Across Multiple Chunks
 
-Với:
+With:
 
 ~~~xml
 <message>Xin <![CDATA[chào]]> &amp; Việt Nam</message>
 ~~~
 
-Một parser có thể chia nội dung theo text/CDATAs/entity boundaries thành nhiều events, hoặc kết hợp các đoạn tùy cấu hình `XMLInputFactory.IS_COALESCING`. Nếu bạn cần giữ text theo chunks, dùng `next()` và append/copy từng event text.
+A parser may divide content along text/CDATA/entity boundaries into multiple events, or merge segments depending on `XMLInputFactory.IS_COALESCING`. To handle text chunk by chunk, use `next()` and append/copy each text event.
 
-**Nếu chỉ cần String đầy đủ của một phần tử nhỏ không chứa element con**, `getElementText()` thường gọn hơn. Nếu text rất lớn, `getElementText()` materialize một String và có thể tốn bộ nhớ; cân nhắc xử lý từng text event với `next()`.
+**If you only need the full `String` of a small element with no child elements**, `getElementText()` is usually cleaner. If text is very large, `getElementText()` materializes a `String` and can consume excessive memory; consider processing each text event with `next()`.
 
-### 2.4. getText() chỉ đúng khi event hợp lệ
+### 2.4. `getText()` Is Valid Only on Appropriate Events
 
-`getText()` dành cho các **text-like events**, ví dụ `CHARACTERS`, `CDATA`, `SPACE`, `COMMENT` và các trạng thái được API cho phép. Không gọi `getText()` tại **START_ELEMENT** rồi mong nhận nội dung của cả phần tử.
+`getText()` is intended for **text-like events**, such as `CHARACTERS`, `CDATA`, `SPACE`, `COMMENT`, and other states allowed by the API. Never call `getText()` at **`START_ELEMENT`** expecting the entire element's content.
 
-Tương tự, `getLocalName()` chỉ hợp lệ khi event có tên phù hợp, thường là START_ELEMENT hoặc END_ELEMENT. Nếu gọi getter không hợp lệ theo event-state, **IllegalStateException** có thể phát sinh theo contract.
+Likewise, `getLocalName()` is valid only on named events, typically `START_ELEMENT` or `END_ELEMENT`. Calling a getter that is invalid for the current event state may throw **`IllegalStateException`** per contract.
 
-## 3. nextTag(): chỉ tiến qua phần element-only content
+## 3. `nextTag()`: Advancing Only Over Element-Only Content
 
-Chữ ký:
+Signature:
 
 ~~~java
 int nextTag() throws XMLStreamException;
 ~~~
 
-`nextTag()` được thiết kế để đọc XML có **các phần tử con được ngăn cách bởi whitespace, comments hoặc processing instructions**. Nó gọi `next()` nội bộ và bỏ qua những sự kiện không mang text thực theo quy tắc rõ ràng.
+`nextTag()` is designed for reading XML whose **child elements are separated by whitespace, comments, or processing instructions**. Internally it calls `next()` and skips non-substantive events according to explicit rules.
 
-### 3.1. Những sự kiện nextTag được phép bỏ qua
+### 3.1. Events `nextTag` Is Permitted to Skip
 
-- `CHARACTERS` nếu **isWhiteSpace() == true**.
-- `CDATA` nếu nó chỉ là whitespace.
+- `CHARACTERS` if **`isWhiteSpace() == true`**.
+- `CDATA` if it contains only whitespace.
 - `SPACE`.
 - `COMMENT`.
 - `PROCESSING_INSTRUCTION`.
 
-Khi gặp **START_ELEMENT hoặc END_ELEMENT**, phương thức **dừng và trả chính event đó**.
+Upon reaching **`START_ELEMENT` or `END_ELEMENT`**, the method **stops and returns that event**.
 
-Đối với **CHARACTERS chứa nội dung không phải whitespace**, hoặc một event khác không được phép bỏ qua, nó ném **XMLStreamException**. Nó không phải “skip mọi thứ cho đến tag”. Chính điều kiện này giúp tránh âm thầm bỏ text.
+On **`CHARACTERS` containing non-whitespace content**, or another disallowed event, it throws **`XMLStreamException`**. It is not "skip everything until a tag." That strict check prevents silently dropping text.
 
-### 3.2. Ví dụ đúng
+### 3.2. Valid Example
 
 ~~~xml
 <catalog>
-  <!-- nội dung phân loại theo phần tử -->
+  <!-- content structured by elements -->
   <?stage test?>
   <item/>
   <item/>
 </catalog>
 ~~~
 
-Nếu con trỏ đang ở START_ELEMENT catalog:
+If the cursor is at `START_ELEMENT catalog`:
 
 ~~~java
-// Mảnh minh họa.
-int e1 = reader.nextTag(); // START_ELEMENT item thứ nhất.
-int e2 = reader.nextTag(); // END_ELEMENT item thứ nhất, do <item/>.
-int e3 = reader.nextTag(); // START_ELEMENT item thứ hai.
+// Illustrative snippet.
+int e1 = reader.nextTag(); // First START_ELEMENT item.
+int e2 = reader.nextTag(); // First END_ELEMENT item, from <item/>.
+int e3 = reader.nextTag(); // Second START_ELEMENT item.
 ~~~
 
-Lệnh thứ hai không tự nhảy đến item tiếp theo, vì `nextTag()` có quyền trả cả **END_ELEMENT**. Muốn duyệt cây đúng, phải xét `START_ELEMENT` và `END_ELEMENT`, không chỉ assume mỗi lần gọi trả một thẻ mở.
+The second call does not jump straight to the next item, because `nextTag()` can return **`END_ELEMENT`** as well. To walk a tree accurately, handle both `START_ELEMENT` and `END_ELEMENT` rather than assuming every call returns an opening tag.
 
-### 3.3. Ví dụ sai: mixed content
+### 3.3. Invalid Example: Mixed Content
 
 ~~~xml
 <p>Hello <em>world</em>!</p>
 ~~~
 
-Nếu con trỏ ở START_ELEMENT p và gọi `nextTag()`, nó gặp **CHARACTERS "Hello "**, không phải whitespace-only, nên **ném XMLStreamException**. Điều đó là đúng theo contract: `nextTag()` không dành cho **mixed content**.
+If the cursor is at `START_ELEMENT p` and you call `nextTag()`, it encounters **`CHARACTERS "Hello "`**, which is not whitespace-only, so it **throws `XMLStreamException`**. This is correct per contract: `nextTag()` is not meant for **mixed content**.
 
-Với mixed content, hãy dùng **next()** để xử lý cả text và nested elements.
+For mixed content, use **`next()`** to handle both text and nested elements.
 
-**Không sửa lỗi bằng cách catch rồi tiếp tục nextTag vô hạn**: khi parser đã báo lỗi cấu trúc/event, vị trí sau exception không nên được giả định là một mốc phục hồi đáng tin cậy. Tốt hơn hãy coi document không phù hợp với parser contract hoặc tạo một luồng xử lý mixed content riêng.
+**Do not "fix" the error by catching and looping `nextTag` endlessly**: once the parser reports a structural/event error, the position after the exception cannot be assumed to be a reliable recovery point. Instead, reject the document as violating the parser contract or build a dedicated mixed-content pass.
 
-### 3.4. Không gọi nextTag() ở cuối tài liệu
+### 3.4. Do Not Call `nextTag()` at the End of the Document
 
-`nextTag()` di chuyển bằng các events nội bộ. Nếu không còn sự kiện, nó có thể ném **NoSuchElementException**; nếu gặp `END_DOCUMENT` trong lúc tìm tag, nó có thể báo **XMLStreamException** vì event này không phải START_ELEMENT/END_ELEMENT.
+`nextTag()` advances across internal events. If no events remain, it may throw **`NoSuchElementException`**; if it hits `END_DOCUMENT` while looking for a tag, it may throw **`XMLStreamException`** because `END_DOCUMENT` is neither `START_ELEMENT` nor `END_ELEMENT`.
 
-Đừng viết:
+Never write:
 
 ~~~java
-// SAI: gọi vô hạn đến khi exception.
+// WRONG: loop indefinitely until exception.
 while (true) {
     reader.nextTag();
 }
 ~~~
 
-Thay vào đó, quản lý **độ sâu và thẻ đóng của phần tử đang xử lý**, hoặc kiểm tra `hasNext()` và loại event, không dùng exception làm điều kiện dừng bình thường.
+Instead, track **the depth and closing tag of the element being processed**, or check `hasNext()` and event types rather than using exceptions as normal loop termination.
 
-## 4. getElementText(): lấy text từ leaf element
+## 4. `getElementText()`: Reading Text from a Leaf Element
 
-Chữ ký:
+Signature:
 
 ~~~java
 String getElementText() throws XMLStreamException;
 ~~~
 
-Đây là phương thức tiện dụng nhưng có **precondition rất chặt**:
+This convenience method has a **very strict precondition**:
 
-**Trước khi gọi:** con trỏ phải ở **START_ELEMENT** của phần tử mà bên trong **chỉ chứa text-like content, comment hoặc processing instruction**, **không chứa phần tử con**.
+**Before calling:** the cursor must be at **`START_ELEMENT`** of an element that **contains only text-like content, comments, or processing instructions**, with **no child elements**.
 
-**Sau khi gọi thành công:** con trỏ ở **END_ELEMENT tương ứng** với phần tử vừa đọc. `getElementText()` không để con trỏ ở CHARACTERS, không tự di chuyển tới START_ELEMENT sibling.
+**After a successful call:** the cursor rests at the **matching `END_ELEMENT`** of the element just read. `getElementText()` neither leaves the cursor on `CHARACTERS` nor advances it to a sibling `START_ELEMENT`.
 
-### 4.1. Ví dụ hợp lệ: text, CDATA và entity XML chuẩn
+### 4.1. Valid Example: Text, CDATA, and Standard XML Entity
 
 ~~~xml
 <item id="7">Xin <![CDATA[chào]]> &amp; Việt Nam</item>
 ~~~
 
-Khi con trỏ đang ở START_ELEMENT item:
+When the cursor is at `START_ELEMENT item`:
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 String value = reader.getElementText();
 // value: "Xin chào & Việt Nam"
 // reader.getEventType(): END_ELEMENT
 // reader.getLocalName(): "item"
 ~~~
 
-Theo Javadoc, `getElementText()` trả nội dung đã **coalesced**, **bất kể cấu hình XMLInputFactory.IS_COALESCING**. Các text, CDATA, SPACE và entity-reference values được xử lý theo semantics XML; comments và processing instructions được bỏ qua.
+Per Javadoc, `getElementText()` returns **coalesced** content **regardless of `XMLInputFactory.IS_COALESCING`**. Text, CDATA, `SPACE`, and entity-reference values are processed per XML semantics; comments and processing instructions are skipped.
 
-Nếu XML chứa **&amp;**, parser trả ký tự **&** chứ không trả nguyên chuỗi "&amp;". Điều này không có nghĩa mọi entity tùy ý đều được phép: với XML không đáng tin, cần chặn DTD/external entities theo security policy.
+If the XML contains **`&amp;`**, the parser returns the **`&`** character rather than the literal string `"&amp;"`. That does not mean arbitrary entities are permitted: for untrusted XML, block DTDs and external entities per security policy.
 
-### 4.2. Ví dụ hợp lệ: phần tử rỗng
+### 4.2. Valid Example: Empty Element
 
 ~~~xml
 <empty/>
 ~~~
 
-Nếu con trỏ đang ở START_ELEMENT empty, `getElementText()` trả **chuỗi rỗng ""** và để con trỏ ở **END_ELEMENT empty**.
+If the cursor is at `START_ELEMENT empty`, `getElementText()` returns the **empty string `""`** and leaves the cursor at **`END_ELEMENT empty`**.
 
-Phân biệt:
+Distinctions:
 
-- **Không có text:** `""` hợp lệ.
-- **Chỉ có whitespace:** kết quả có thể chứa whitespace, không tự trim.
-- **Có text:** trả text đã kết hợp.
-- **Có phần tử con:** ném XMLStreamException.
+- **No text:** valid `""`.
+- **Whitespace only:** result may contain whitespace, not auto-trimmed.
+- **Text present:** returns combined text.
+- **Child element present:** throws `XMLStreamException`.
 
-Nếu nghiệp vụ muốn trim whitespace, hãy thực hiện **sau khi đọc** và hiểu xem whitespace có ý nghĩa trong schema không.
+If business logic requires trimming whitespace, do so **after reading** and verify whether whitespace is meaningful in the schema.
 
-### 4.3. Ví dụ không hợp lệ: nested element
+### 4.3. Invalid Example: Nested Element
 
 ~~~xml
 <person>
@@ -333,98 +333,98 @@ Nếu nghiệp vụ muốn trim whitespace, hãy thực hiện **sau khi đọc*
 </person>
 ~~~
 
-Khi con trỏ ở **START_ELEMENT person**, gọi `getElementText()` là sai: bên trong person có một **START_ELEMENT name**. Phương thức ném **XMLStreamException** vì person **không phải text-only leaf element**.
+When the cursor is at **`START_ELEMENT person`**, calling `getElementText()` is wrong: inside `person` lies **`START_ELEMENT name`**. The method throws **`XMLStreamException`** because `person` **is not a text-only leaf element**.
 
-Cách đúng là dùng `nextTag()` đến START_ELEMENT name, sau đó gọi `getElementText()` cho name nếu name thực sự chỉ chứa text.
+The right approach is advancing with `nextTag()` to `START_ELEMENT name`, then calling `getElementText()` on `name` if `name` is genuinely text-only.
 
 ~~~java
-// Mảnh minh họa, reader đang ở START_ELEMENT person.
+// Illustrative snippet; reader is at START_ELEMENT person.
 reader.nextTag();            // START_ELEMENT name.
-String name = reader.getElementText(); // "Lan", dừng ở END_ELEMENT name.
-reader.nextTag();            // END_ELEMENT person, bỏ qua whitespace.
+String name = reader.getElementText(); // "Lan", stops at END_ELEMENT name.
+reader.nextTag();            // END_ELEMENT person, skips whitespace.
 ~~~
 
-Không gọi `getElementText()` trên một container có nhiều children rồi mong nhận toàn bộ text của những descendants.
+Never call `getElementText()` on a container holding child elements expecting to collect all descendant text.
 
-### 4.4. Ví dụ không hợp lệ: sai vị trí con trỏ
+### 4.4. Invalid Example: Wrong Cursor Position
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 reader.nextTag();   // START_ELEMENT a.
-reader.next();      // CHARACTERS bên trong a.
-reader.getElementText(); // XMLStreamException: không ở START_ELEMENT.
+reader.next();      // CHARACTERS inside a.
+reader.getElementText(); // XMLStreamException: not at START_ELEMENT.
 ~~~
 
-Ngay cả khi văn bản còn lại trong a là text-only, gọi ở CHARACTERS vẫn sai vì **precondition bắt buộc START_ELEMENT**.
+Even if the remaining content inside `a` is text-only, calling it at `CHARACTERS` fails because **the precondition mandates `START_ELEMENT`**.
 
-Sau khi đã gọi `getElementText()` thành công, không gọi nó lần thứ hai ngay vì event hiện tại là **END_ELEMENT**.
+After `getElementText()` succeeds, do not call it a second time immediately, because the current event is **`END_ELEMENT`**.
 
-### 4.5. Lưu ý tài nguyên
+### 4.5. Resource Considerations
 
-`getElementText()` tạo một **String chứa toàn bộ text của phần tử**. Với phần tử nhỏ hoặc trung bình, rất tiện. Nếu nội dung có thể dài hàng trăm MB, việc trả String có thể làm tăng heap và gây OutOfMemoryError. Dùng `next()` và xử lý các text events từng phần nếu không cần giữ tất cả trong RAM.
+`getElementText()` constructs a **`String` containing the element's entire text**. For small or medium elements, this is very convenient. If the content could be hundreds of megabytes long, returning a `String` can spike heap usage and cause `OutOfMemoryError`. Use `next()` and handle text events incrementally if you do not need everything in RAM.
 
-StAX là streaming API, nhưng **không phải mọi phương thức của StAX đều O(1) bộ nhớ**.
+StAX is a streaming API, yet **not every StAX method uses O(1) memory**.
 
-## 5. So sánh next, nextTag và getElementText
+## 5. Comparing `next`, `nextTag`, and `getElementText`
 
-| Khía cạnh | next() | nextTag() | getElementText() |
+| Aspect | `next()` | `nextTag()` | `getElementText()` |
 | --- | --- | --- | --- |
-| Trả về | `int` event type | `int`: START_ELEMENT hoặc END_ELEMENT | `String` |
-| Di chuyển con trỏ | 1 event | 1 hoặc nhiều events đến tag | Qua toàn bộ phần text-only |
-| Được dùng khi | Cần xử lý chi tiết event/mixed content | Element-only content, khoảng trắng xen giữa | Một leaf element có text |
-| Bỏ qua comment/PI | Không, caller phải xử lý | Có | Có, trong phần tử text-only |
-| Text không phải whitespace | Trả CHARACTERS | **XMLStreamException** | Được lấy vào String |
-| Phần tử con | Trả START_ELEMENT và caller xử lý | Có thể trả START_ELEMENT của child | **XMLStreamException** |
-| Vị trí sau thành công | Event vừa chuyển đến | START_ELEMENT/END_ELEMENT | END_ELEMENT tương ứng |
-| Có thể tạo String lớn | Không tự tạo String toàn phần tử | Không | **Có** |
-| Cần điều kiện event cụ thể | `hasNext()` trước khi gọi | XML phải phù hợp element-only | **Hiện tại phải là START_ELEMENT** |
+| Returns | `int` event type | `int`: `START_ELEMENT` or `END_ELEMENT` | `String` |
+| Advances cursor | 1 event | 1 or more events to a tag | Across entire text-only content |
+| Used when | Detailed event/mixed-content handling needed | Element-only content with whitespace between tags | A text-bearing leaf element |
+| Skips comments/PI | No, caller must handle | Yes | Yes, within text-only element |
+| Non-whitespace text | Returns `CHARACTERS` | **`XMLStreamException`** | Collected into `String` |
+| Child element | Returns `START_ELEMENT` for caller to handle | May return child's `START_ELEMENT` | **`XMLStreamException`** |
+| Position after success | Event moved to | `START_ELEMENT`/`END_ELEMENT` | Matching `END_ELEMENT` |
+| Can allocate huge `String` | Does not automatically allocate a full-element `String` | No | **Yes** |
+| Specific event precondition | `hasNext()` before calling | XML must fit element-only | **Current event must be `START_ELEMENT`** |
 
-**Quy tắc chọn nhanh:**
+**Quick selection rule:**
 
-- Nếu cần đọc **nội dung pha trộn text + nested tags** → dùng **next()**.
-- Nếu đang đi qua **cấu trúc các thẻ con cách nhau bằng whitespace** → dùng **nextTag()**.
-- Nếu đã xác nhận **thẻ hiện tại là leaf chỉ chứa text** → dùng **getElementText()**.
-- Nếu không rõ schema có cho nested elements không, **đừng dùng getElementText một cách mù quáng**.
+- If reading **mixed text + nested tags** → use **`next()`**.
+- If stepping through **child tags separated by whitespace** → use **`nextTag()`**.
+- If confirmed **current tag is a text-only leaf** → use **`getElementText()`**.
+- If unsure whether the schema permits nested elements, **do not blindly call `getElementText`**.
 
-## 6. Điều kiện hợp lệ của các getter khác
+## 6. Valid Preconditions for Other Getters
 
-Các methods của XMLStreamReader phụ thuộc trạng thái con trỏ:
+`XMLStreamReader` methods depend on cursor state:
 
-| Method | Trạng thái hợp lệ hoặc điều kiện |
+| Method | Valid State or Precondition |
 | --- | --- |
-| `getEventType()` | Dùng để biết event hiện tại, không di chuyển |
-| `hasNext()` | Kiểm tra còn events, có thể ném XMLStreamException |
-| `next()` | Khi còn event; thường bao bằng `hasNext()` |
-| `nextTag()` | Duyệt element-only content như contract |
-| `getElementText()` | **START_ELEMENT**, text-only element |
-| `getLocalName()` | Event có tên như START_ELEMENT/END_ELEMENT; không gọi tại text |
-| `getText()` | Các text-like event như CHARACTERS/CDATA/SPACE/COMMENT |
-| `getAttributeValue(...)` | **START_ELEMENT** |
-| `getAttributeCount()` | **START_ELEMENT** (hoặc ATTRIBUTE theo API state table) |
-| `getNamespaceURI()` | Phải hiểu namespace context/current named element |
-| `isStartElement()`/`isEndElement()` | Có thể dùng để guard trước getter yêu cầu element |
-| `isCharacters()` | Dùng để kiểm tra text event |
-| `require(type, namespace, name)` | So sánh event/name hiện tại, không tiến cursor |
-| `getLocation()` | Vị trí parser hiện tại để diagnostics, có thể không chính xác tuyệt đối với mọi source |
+| `getEventType()` | Inspects current event without moving cursor |
+| `hasNext()` | Checks remaining events; may throw `XMLStreamException` |
+| `next()` | When events remain; typically guarded by `hasNext()` |
+| `nextTag()` | Traverses element-only content per contract |
+| `getElementText()` | **`START_ELEMENT`**, text-only element |
+| `getLocalName()` | Named events such as `START_ELEMENT`/`END_ELEMENT`; not valid on text |
+| `getText()` | Text-like events such as `CHARACTERS`/`CDATA`/`SPACE`/`COMMENT` |
+| `getAttributeValue(...)` | **`START_ELEMENT`** |
+| `getAttributeCount()` | **`START_ELEMENT`** (or `ATTRIBUTE` per API state table) |
+| `getNamespaceURI()` | Requires understanding namespace context/current named element |
+| `isStartElement()`/`isEndElement()` | Can guard before element-requiring getters |
+| `isCharacters()` | Checks for text event |
+| `require(type, namespace, name)` | Asserts current event/name without moving cursor |
+| `getLocation()` | Current parser position for diagnostics; may not be exact on every source |
 
-Theo bảng trạng thái của Java SE 26 XMLStreamReader, nếu gọi một getter không hợp lệ ở event hiện tại, nó có thể ném **IllegalStateException**. Riêng `getElementText()` sai precondition được tài liệu hóa là **XMLStreamException**. Phân biệt exception của **API misuse** với exception do XML input không hợp lệ.
+Per the Java SE 26 `XMLStreamReader` state table, calling a getter that is invalid on the current event may throw **`IllegalStateException`**. By contrast, violating `getElementText()`'s precondition is documented to throw **`XMLStreamException`**. Distinguish **API misuse** exceptions from exceptions caused by invalid XML input.
 
-### 6.1. require(...) để kiểm tra contract rõ ràng
+### 6.1. `require(...)` for Explicit Contract Checks
 
 ~~~java
-// Mảnh minh họa, reader đang ở START_ELEMENT person.
+// Illustrative snippet; reader is at START_ELEMENT person.
 reader.require(XMLStreamConstants.START_ELEMENT, null, "person");
 ~~~
 
-`require(eventType, namespaceURI, localName)` **không di chuyển con trỏ**, chỉ xác minh current event phù hợp.
+`require(eventType, namespaceURI, localName)` **does not advance the cursor**; it only verifies that the current event matches.
 
-- Tham số `namespaceURI == null`: **bỏ qua kiểm tra namespace URI**, không phải luôn yêu cầu namespace rỗng.
-- Tham số `localName == null`: **bỏ qua kiểm tra local name**.
-- Nếu event, namespace hoặc local name không khớp, ném **XMLStreamException**.
+- Parameter `namespaceURI == null`: **skips namespace URI check**, does not enforce an empty namespace.
+- Parameter `localName == null`: **skips local name check**.
+- If event, namespace, or local name mismatches, throws **`XMLStreamException`**.
 
-Không dùng `require(...)` như một phương thức tìm thẻ; nó không gọi `next()` giúp bạn.
+Never use `require(...)` as a search method; it will not call `next()` for you.
 
-### 6.2. Namespace và prefix
+### 6.2. Namespaces and Prefixes
 
 ~~~xml
 <r:root xmlns:r="urn:demo">
@@ -432,20 +432,20 @@ Không dùng `require(...)` như một phương thức tìm thẻ; nó không g�
 </r:root>
 ~~~
 
-Để kiểm tra message, nên dựa trên **namespace URI + local name** thay vì so sánh raw prefix `r`. Prefix có thể thay đổi nhưng namespace URI giữ semantics.
+To verify `message`, match on **namespace URI + local name** instead of comparing raw prefix `r`. Prefixes can change while the namespace URI preserves semantics.
 
 ~~~java
-// Mảnh minh họa khi cursor ở START_ELEMENT message.
+// Illustrative snippet when cursor is at START_ELEMENT message.
 reader.require(XMLStreamConstants.START_ELEMENT, "urn:demo", "message");
 String lang = reader.getAttributeValue(null, "lang");
 String text = reader.getElementText();
 ~~~
 
-`getAttributeValue(null, "lang")` tra attribute không có namespace trong ví dụ. **Default namespace của element không tự áp cho unprefixed attributes**, nên phải hiểu XML namespace rules khi lấy attributes.
+`getAttributeValue(null, "lang")` looks up the unnamespaced attribute in this example. **An element's default namespace does not automatically apply to unprefixed attributes**, so understand XML namespace rules when reading attributes.
 
-## 7. Công thức đọc một cấu trúc đơn giản
+## 7. Recipe for Reading a Simple Structure
 
-Ví dụ XML:
+XML example:
 
 ~~~xml
 <user>
@@ -454,10 +454,10 @@ Ví dụ XML:
 </user>
 ~~~
 
-Khi cursor bắt đầu START_DOCUMENT:
+Starting from `START_DOCUMENT`:
 
 ~~~java
-// Mảnh minh họa; cần reader từ XMLInputFactory đã cấu hình an toàn.
+// Illustrative snippet; requires reader from a securely configured XMLInputFactory.
 reader.nextTag();  // START_ELEMENT user.
 reader.require(XMLStreamConstants.START_ELEMENT, null, "user");
 
@@ -473,41 +473,41 @@ reader.nextTag();  // END_ELEMENT user.
 reader.require(XMLStreamConstants.END_ELEMENT, null, "user");
 ~~~
 
-**Điều kiện để pattern này đúng:**
+**Conditions for this pattern to hold:**
 
-1. `user` chỉ chứa các phần tử con và whitespace/comment/PI giữa chúng.
-2. `id` và `name` chỉ chứa text (không có nested element).
-3. Cấu trúc là đúng thứ tự yêu cầu.
-4. Namespaces được kiểm tra nếu schema có namespace URI.
-5. Parser không cho XML không đáng tin truy cập DTD/external entities.
-6. Không đọc thêm `nextTag()` sau END_ELEMENT user nếu đã đạt scope đích.
-7. XML malformed phải được xử lý như lỗi input, không silently skip.
+1. `user` contains only child elements and whitespace/comments/PIs between them.
+2. `id` and `name` contain only text (no nested elements).
+3. Structure follows the exact expected order.
+4. Namespaces are checked if the schema defines a namespace URI.
+5. The parser blocks untrusted XML from accessing DTD/external entities.
+6. Do not call an extra `nextTag()` after `END_ELEMENT user` once the target scope finishes.
+7. Malformed XML must be treated as an input error, never silently skipped.
 
-Đây là code minh họa có assumptions; với schema phức tạp, viết state machine hoặc parser rõ depth và element names, thay vì ép mọi XML vào chuỗi nextTag cố định.
+This illustrative code carries assumptions; for complex schemas, write a state machine or parser tracking depth and element names rather than forcing every XML into a rigid sequence of `nextTag` calls.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: kiểm thử trạng thái con trỏ
+## 8. Complete Java 17+ Example: Testing Cursor Rules
 
-Để kiểm chứng chính xác các điều kiện, ví dụ độc lập **StaxCursorRulesDemo.java** dùng **XMLInputFactory** chuẩn của JDK, **XMLStreamReader** và chuỗi XML tự tạo trong memory. Không cần Maven, Gradle, database, internet hay thư viện bên thứ ba.
+To verify every rule accurately, the standalone example **`StaxCursorRulesDemo.java`** uses the standard JDK **`XMLInputFactory`**, **`XMLStreamReader`**, and in-memory XML strings. No Maven, Gradle, database, internet, or third-party libraries are required.
 
-Chương trình kiểm thử:
+The program tests:
 
-1. Ban đầu là START_DOCUMENT.
-2. nextTag bỏ whitespace/comment để tới catalog/item.
-3. Đọc `id=7` đúng START_ELEMENT.
-4. `getElementText()` kết hợp text, CDATA và XML entity **&amp;**, giữ tiếng Việt.
-5. Sau getElementText, event là END_ELEMENT của item.
-6. `<empty/>` trả text dài 0 và có cả START_ELEMENT/END_ELEMENT.
-7. `next()` duyệt được chuỗi chi tiết START/TEXT/END.
-8. `hasNext()` false sau END_DOCUMENT.
-9. nextTag từ nonwhitespace CHARACTERS ném XMLStreamException.
-10. getElementText khi gặp child element ném XMLStreamException.
-11. getElementText khi ở CHARACTERS thay vì START_ELEMENT ném XMLStreamException.
-12. `require(...)` kiểm tra đúng/sai localName.
-13. XML có DOCTYPE/external entity bị parser-security path từ chối trong JDK được kiểm thử.
+1. Initial state is `START_DOCUMENT`.
+2. `nextTag` skips whitespace/comments to reach `catalog`/`item`.
+3. Reads `id=7` at the right `START_ELEMENT`.
+4. `getElementText()` merges text, CDATA, and XML entity **`&amp;`**, preserving Vietnamese text.
+5. After `getElementText`, the current event is `END_ELEMENT` of `item`.
+6. `<empty/>` returns text of length 0 and emits both `START_ELEMENT` and `END_ELEMENT`.
+7. `next()` traverses the detailed `START`/`TEXT`/`END` sequence.
+8. `hasNext()` is `false` after `END_DOCUMENT`.
+9. `nextTag` from non-whitespace `CHARACTERS` throws `XMLStreamException`.
+10. `getElementText` encountering a child element throws `XMLStreamException`.
+11. `getElementText` at `CHARACTERS` instead of `START_ELEMENT` throws `XMLStreamException`.
+12. `require(...)` verifies matching and mismatching `localName`.
+13. XML containing `DOCTYPE`/external entity is rejected by the parser-security path on the tested JDK.
 
-**Giới hạn:** Ví dụ được chạy trên **OpenJDK 24.0.2**. Với provider StAX khác, cơ chế báo DTD hoặc cách chia CHARACTERS có thể khác; security rules phải được integration test theo factory implementation. 19 dòng stdout được xác minh cho input và runtime test, không phải cam kết toàn bộ provider có mọi chi tiết giống nhau.
+**Limitations:** The example ran on **OpenJDK 24.0.2**. On other StAX providers, DTD reporting or `CHARACTERS` chunking may differ; security rules must be integration-tested against your factory implementation. The 19 stdout lines are verified for these inputs and runtime test, not a guarantee that every provider matches every detail.
 
-### 8.1. File StaxCursorRulesDemo.java
+### 8.1. File `StaxCursorRulesDemo.java`
 
 ~~~java
 import java.io.StringReader;
@@ -679,18 +679,18 @@ public final class StaxCursorRulesDemo {
 }
 ~~~
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compile and Run
 
-Lưu file đúng tên **StaxCursorRulesDemo.java**, tại thư mục chứa file và với **JDK 17 trở lên**:
+Save the file with exact name **`StaxCursorRulesDemo.java`**, in its directory and with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 StaxCursorRulesDemo.java
 java StaxCursorRulesDemo
 ~~~
 
-Hai lệnh trên cũng hoạt động trong Windows PowerShell. Không cần dependency bên ngoài JDK; StAX thuộc module chuẩn **java.xml**.
+Both commands also work in Windows PowerShell. No dependencies outside the JDK are needed; StAX belongs to the standard **`java.xml`** module.
 
-### 8.3. Stdout chính xác sau kiểm thử
+### 8.3. Exact Verified Stdout
 
 ~~~text
 initial=true
@@ -714,43 +714,43 @@ requireWrongNameRejected=true
 dtdRejected=true
 ~~~
 
-**Đã chạy và kiểm tra chính xác 19 dòng stdout bằng OpenJDK 24.0.2** với `--release 17`. Dòng **dtdRejected=true** thể hiện parser-security path trên JDK đã thử nghiệm, không có nghĩa mọi StAX provider đều báo cùng một sự kiện DTD trong mọi cấu hình.
+**Ran and verified all 19 stdout lines on OpenJDK 24.0.2** with `--release 17`. The line **`dtdRejected=true`** reflects the parser-security path on the tested JDK, which does not imply every StAX provider emits the same DTD event under every configuration.
 
-### 8.4. Ý nghĩa những dòng quan trọng
+### 8.4. Meaning of Key Lines
 
-- **initial=true**: XMLStreamReader bắt đầu ở START_DOCUMENT.
-- **root/item**: `nextTag()` có thể bỏ qua whitespace và COMMENT để tìm START_ELEMENT tiếp theo.
-- **itemId=7**: thuộc tính được lấy khi con trỏ ở START_ELEMENT item.
-- **itemText**: `getElementText()` đã kết hợp **Xin**, CDATA **chào**, entity **&amp;** và chữ Việt.
-- **afterText=END:item**: postcondition bắt buộc sau `getElementText()` thành công.
-- **emptyStart/emptyEnd**: XML empty element có cả START/END; text dài 0.
-- **rootEnd=END:catalog**: `nextTag()` **có thể trả END_ELEMENT**, không phải chỉ START.
-- **endDocument=true** và **hasNextAfterEnd=false**: dừng đúng end-of-document.
-- **nextEvents=...**: `next()` không bỏ text của mixed-content `<a>hi<b/>!</a>`.
-- **nextTagTextRejected=true**: nonwhitespace text không hợp lệ cho `nextTag()`.
-- **elementTextChildRejected=true**: nested element không hợp lệ với `getElementText()`.
-- **elementTextWrongStateRejected=true**: `getElementText()` chỉ được gọi ở START_ELEMENT.
-- **requireMatched=true**, **requireWrongNameRejected=true**: kiểm tra contract hiện tại, không di chuyển con trỏ.
-- **dtdRejected=true**: XML có DOCTYPE/external entity bị từ chối trong test JDK.
+- **`initial=true`**: `XMLStreamReader` starts at `START_DOCUMENT`.
+- **`root`/`item`**: `nextTag()` skips whitespace and `COMMENT` to reach the next `START_ELEMENT`.
+- **`itemId=7`**: attribute retrieved while cursor is at `START_ELEMENT item`.
+- **`itemText`**: `getElementText()` combined **Xin**, CDATA **chào**, entity **`&amp;`**, and Vietnamese text.
+- **`afterText=END:item`**: required postcondition after `getElementText()` succeeds.
+- **`emptyStart`/`emptyEnd`**: XML empty element has both `START`/`END`; text length is 0.
+- **`rootEnd=END:catalog`**: `nextTag()` **can return `END_ELEMENT`**, not solely `START`.
+- **`endDocument=true`** and **`hasNextAfterEnd=false`**: stops cleanly at end-of-document.
+- **`nextEvents=...`**: `next()` does not drop text in mixed-content `<a>hi<b/>!</a>`.
+- **`nextTagTextRejected=true`**: non-whitespace text is invalid for `nextTag()`.
+- **`elementTextChildRejected=true`**: nested elements are invalid for `getElementText()`.
+- **`elementTextWrongStateRejected=true`**: `getElementText()` may only be called at `START_ELEMENT`.
+- **`requireMatched=true`**, **`requireWrongNameRejected=true`**: verifies current contract without moving the cursor.
+- **`dtdRejected=true`**: XML containing `DOCTYPE`/external entity is rejected in the JDK test.
 
-## 9. Security: không dùng StAX mặc định cho XML không đáng tin
+## 9. Security: Never Use Default StAX for Untrusted XML
 
-XML có thể chứa **DTD, external entity references, entity expansion** hoặc cấu trúc lớn gây tiêu tốn memory. StAX không tự bảo vệ đầy đủ chỉ bởi vì nó là streaming parser.
+XML may contain **DTDs, external entity references, entity expansion**, or oversized structures causing memory exhaustion. StAX does not automatically provide complete protection merely because it is a streaming parser.
 
-Với XML từ upload/API/partner hoặc các nguồn chưa được kiểm soát:
+For XML from uploads, APIs, partners, or untrusted sources:
 
-1. **Tắt DTD support** khi business không cần.
-2. **Không hỗ trợ external entities**.
-3. **Chặn external DTD access** bằng `XMLConstants.ACCESS_EXTERNAL_DTD`.
-4. Cấu hình **XMLResolver từ chối network/file access**.
-5. Nếu parser có trả **DTD event** khi đầu vào có DOCTYPE, **chủ động từ chối** theo policy.
-6. Kiểm soát **size, depth, number of elements, attributes và tổng text**.
-7. Bắt **XMLStreamException** và không cố nuốt lỗi để tiếp tục phần còn lại.
-8. Không bỏ qua **IllegalArgumentException** khi factory không chấp nhận security property; fail closed hoặc dùng provider đã kiểm chứng.
-9. Không mặc định `getElementText()` an toàn với phần tử có text nhiều GB: nó vẫn phải tạo String.
-10. Kiểm thử cấu hình trên **StAX provider và JDK runtime** mà ứng dụng thật sự sử dụng.
+1. **Disable DTD support** when business logic does not require it.
+2. **Disable external entities**.
+3. **Block external DTD access** using `XMLConstants.ACCESS_EXTERNAL_DTD`.
+4. Configure an **`XMLResolver` rejecting network/file access**.
+5. If the parser emits a **DTD event** when input has `DOCTYPE`, **actively reject it** per policy.
+6. Enforce limits on **size, depth, number of elements, attributes, and total text**.
+7. Catch **`XMLStreamException`** and never swallow the error to continue parsing the remainder.
+8. Do not ignore **`IllegalArgumentException`** if the factory rejects a security property; fail closed or switch to a verified provider.
+9. Never assume `getElementText()` is safe on elements with multi-GB text: it still allocates a `String`.
+10. Test the configuration against the **actual StAX provider and JDK runtime** your application runs in production.
 
-### 9.1. Mẫu factory
+### 9.1. Factory Pattern
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -762,24 +762,24 @@ factory.setXMLResolver((publicId, systemId, base, namespace) -> {
 });
 ~~~
 
-Đây là mảnh minh họa với các imports từ ví dụ đầy đủ. **Không bắt rồi bỏ qua lỗi setProperty** nếu provider không hỗ trợ một thiết lập bảo mật cần thiết.
+This is an illustrative snippet using imports from the complete example. **Do not catch and ignore `setProperty` errors** when the provider does not support a required security setting.
 
-Lưu ý: `XMLConstants.FEATURE_SECURE_PROCESSING` thường được dùng ở các JAXP parser/transformer factories khác, nhưng **StAX dùng cơ chế external-access restrictions và properties riêng**. Không đơn giản copy cách cấu hình DOM/SAX rồi giả định đã khóa StAX.
+Note: `XMLConstants.FEATURE_SECURE_PROCESSING` is commonly used on other JAXP parser/transformer factories, whereas **StAX uses its own external-access restrictions and properties**. Do not blindly copy DOM/SAX configuration and assume StAX is locked down.
 
-### 9.2. Không chỉ dựa vào một kiểm tra DTD event
+### 9.2. Do Not Rely on a Single DTD Event Check Alone
 
-Tắt DTD support và external entities là lớp phòng thủ nền tảng. Việc ứng dụng chủ động từ chối `XMLStreamConstants.DTD` khi parser thông báo là lớp bổ sung. Một provider khác có thể **ném lỗi trước khi trả DTD**, hoặc có cách báo khác. Phải test fail-closed behavior cho **DOCTYPE, internal entities, external files/URLs và entity expansion** trên chính runtime/provider.
+Disabling DTD support and external entities is the foundational defense. Actively rejecting `XMLStreamConstants.DTD` when emitted by the parser is an extra layer. Another provider might **throw an error before emitting DTD**, or report it differently. Test fail-closed behavior for **`DOCTYPE`, internal entities, external files/URLs, and entity expansion** on your exact runtime/provider.
 
-**Đừng đưa một XML nguy hiểm có đường dẫn thật tới tài nguyên riêng tư vào test production**. Dùng đường dẫn giả, sandbox và input được kiểm soát.
+**Never put dangerous XML pointing to real private resources into production tests.** Use dummy paths, sandboxes, and controlled inputs.
 
-## 10. Quản lý tài nguyên
+## 10. Resource Management
 
-`XMLStreamReader.close()` giải phóng tài nguyên gắn với parser, nhưng **không đóng underlying input source** theo Javadoc. Với file/network stream, ứng dụng phải sở hữu và đóng cả hai.
+`XMLStreamReader.close()` releases parser-associated resources, yet **does not close the underlying input source** per Javadoc. For file/network streams, the application must own and close both.
 
-### 10.1. Ví dụ xử lý file UTF-8
+### 10.1. Example Handling a UTF-8 File
 
 ~~~java
-// Mảnh minh họa với Path inputFile do ứng dụng xác thực.
+// Illustrative snippet with an application-validated Path inputFile.
 try (java.io.Reader input =
         java.nio.file.Files.newBufferedReader(
                 inputFile, java.nio.charset.StandardCharsets.UTF_8)) {
@@ -790,7 +790,7 @@ try (java.io.Reader input =
             if (event == XMLStreamConstants.DTD) {
                 throw new XMLStreamException("DOCTYPE forbidden");
             }
-            // Xử lý event theo schema và giới hạn an toàn.
+            // Process event per schema and safety limits.
         }
     } finally {
         reader.close();
@@ -798,138 +798,138 @@ try (java.io.Reader input =
 }
 ~~~
 
-Đây là mảnh minh họa dùng helper `secureFactory()` ở ví dụ đầy đủ. Input file phải có nguồn gốc và kích thước được phép; không nhận tùy ý một path không kiểm soát từ client.
+This is an illustrative snippet using the `secureFactory()` helper from the complete example. The input file must come from an authorized source and size; never accept an unchecked client-supplied path arbitrarily.
 
-**Trong Java 17, XMLStreamReader không implement AutoCloseable**, nên gọi `close()` trong `finally` như trên. Underlying `Reader` là AutoCloseable, do đó dùng try-with-resources. Nếu parser.close cũng ném XMLStreamException sau khi parse đã lỗi, cần chính sách giữ primary failure/suppressed thay vì che lỗi quan trọng.
+**In Java 17, `XMLStreamReader` does not implement `AutoCloseable`**, so call `close()` in `finally` as above. The underlying `Reader` is `AutoCloseable`, so use try-with-resources. If `parser.close()` also throws `XMLStreamException` after parsing already failed, use a policy preserving the primary failure and suppressed error rather than masking the main error.
 
-### 10.2. Không giữ mảng text nội bộ sau next
+### 10.2. Do Not Retain the Internal Text Array After `next`
 
-`XMLStreamReader.getTextCharacters()` có thể trả một **mảng nội bộ tạm thời, read-only**, chỉ có hiệu lực đến khi con trỏ chuyển sang event kế tiếp. Không sửa mảng đó và không cache reference sau `next()`.
+`XMLStreamReader.getTextCharacters()` may return a **temporary, read-only internal array**, valid only until the cursor moves to the next event. Never modify that array and never cache a reference across `next()`.
 
-Nếu cần giữ text, **copy** phần liên quan sang buffer do ứng dụng sở hữu. Với XML rất lớn, ưu tiên xử lý incremental và quota thay vì gom tất cả text.
+To keep text, **copy** the relevant slice into an application-owned buffer. For huge XML, prefer incremental processing and quotas over accumulating all text.
 
-### 10.3. Không chia sẻ một XMLStreamReader giữa nhiều threads
+### 10.3. Do Not Share One `XMLStreamReader` Across Multiple Threads
 
-XMLStreamReader có **cursor mutable**. Nếu hai threads cùng gọi `next()`/`nextTag()`/`getElementText()`, chúng sẽ làm thay đổi vị trí của nhau và dễ gây invalid-state errors. Mỗi parser scope nên có một owner rõ ràng; không giả định thread-safety khi provider không bảo đảm.
+`XMLStreamReader` holds a **mutable cursor**. If two threads concurrently call `next()`/`nextTag()`/`getElementText()`, they corrupt each other's position and easily trigger invalid-state errors. Each parser scope should have a clear single owner; never assume thread safety unless guaranteed by the provider.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `nextTag()` ném XMLStreamException | XML có text không phải whitespace giữa các tags | Dùng next() cho mixed content |
-| `getElementText()` ném trên container | Có nested START_ELEMENT | Chỉ dùng cho leaf text-only, duyệt child bằng nextTag |
-| `getElementText()` ném tại CHARACTERS | Cursor không ở START_ELEMENT | Kiểm tra getEventType()/isStartElement() |
-| Gọi nextTag và bỏ mất END_ELEMENT | Giả định nextTag chỉ trả START | Xử lý cả START và END |
-| Gọi next() sau END_DOCUMENT | Hết events | Kiểm tra hasNext(), quản lý scope |
-| Đọc `<empty/>` không nhận text event | Empty element không cần CHARACTERS | Xử lý START/END hoặc getElementText() trả "" |
-| Text bị thiếu một phần | Parser chia text thành nhiều CHARACTERS events | Append/copy mọi text events thuộc phạm vi |
-| `getText()` ném IllegalStateException | Gọi sai event | Kiểm tra event hiện tại trước getter |
-| `getLocalName()` ở text event | Text không có element name | Chỉ lấy name tại START/END |
-| `getAttributeValue` sai vị trí | Không ở START_ELEMENT | Lấy attribute trước khi advance |
-| Đọc nhầm namespace | So prefix thay vì URI/local name | Dùng require/namespaceURI/localName |
-| `getElementText()` trả whitespace | XML có whitespace text thực | Trim chỉ khi schema cho phép |
-| XML entity &amp; trở thành & | Parser decode entity chuẩn | Đúng semantics; không double-escape |
-| DTD/external entity bị xử lý | Parser cấu hình mặc định không đủ an toàn | Disable DTD/entities, block external access |
-| parser.close nhưng file còn mở | close không đóng underlying source | Đóng Reader/InputStream riêng |
-| XML lớn gây heap pressure | Gom text bằng StringBuilder/getElementText | Stream incremental với limit |
-| Parser lỗi nhưng code tiếp tục | Swallow XMLStreamException | Dừng, trả input error, đóng resources |
-| `require` báo mismatch | Event/name/namespace không như expected | Kiểm tra schema, không bỏ qua |
-| Test trên JDK pass, provider khác sai | Khác về coalescing/security behavior | Integration tests trên provider thật |
+| `nextTag()` throws `XMLStreamException` | XML has non-whitespace text between tags | Use `next()` for mixed content |
+| `getElementText()` throws on container | Nested `START_ELEMENT` present | Use only on text-only leaves; advance to children with `nextTag` |
+| `getElementText()` throws at `CHARACTERS` | Cursor not at `START_ELEMENT` | Check `getEventType()`/`isStartElement()` |
+| Calling `nextTag` and missing `END_ELEMENT` | Assuming `nextTag` only returns `START` | Handle both `START` and `END` |
+| Calling `next()` after `END_DOCUMENT` | No events remaining | Check `hasNext()` and manage scope |
+| Reading `<empty/>` receives no text event | Empty element needs no `CHARACTERS` | Handle `START`/`END` or `getElementText()` returning `""` |
+| Partial text missing | Parser splits text into multiple `CHARACTERS` events | Append/copy all text events in scope |
+| `getText()` throws `IllegalStateException` | Called on wrong event | Check current event before getter |
+| `getLocalName()` on text event | Text has no element name | Query name only at `START`/`END` |
+| `getAttributeValue` at wrong state | Not at `START_ELEMENT` | Read attributes before advancing |
+| Misreading namespace | Comparing prefixes instead of URI/local name | Use `require`/`namespaceURI`/`localName` |
+| `getElementText()` returns whitespace | XML contains actual whitespace text | Trim only when schema allows |
+| XML entity `&amp;` becomes `&` | Parser decodes standard entities | Correct semantics; do not double-escape |
+| DTD/external entities processed | Default parser configuration is unsafe | Disable DTD/entities, block external access |
+| `parser.close()` leaves file open | `close` does not close underlying source | Close `Reader`/`InputStream` separately |
+| Large XML causes heap pressure | Accumulating text with `StringBuilder`/`getElementText` | Stream incrementally with limits |
+| Parser fails yet code continues | Swallowing `XMLStreamException` | Stop, return input error, close resources |
+| `require` reports mismatch | Event/name/namespace differs from expected | Check schema; do not ignore |
+| Tests pass on JDK, fail on another provider | Differences in coalescing/security behavior | Run integration tests on real provider |
 
-### 11.1. Phân biệt lỗi input và lỗi dùng API
+### 11.1. Distinguishing Input Errors from API Misuse Errors
 
-- **XMLStreamException** có thể do XML malformed, thiếu thẻ đóng, DTD bị cấm hoặc gọi nextTag/getElementText sai contract.
-- **IllegalStateException** thường liên quan đọc getter ở event state không hợp lệ.
-- **NoSuchElementException** có thể xảy ra khi `next()`/`nextTag()` được gọi sau khi hết events.
-- **IllegalArgumentException** có thể xảy ra nếu factory không hỗ trợ một property value.
-- **IOException** thuộc underlying InputStream/Reader khi đọc file hoặc network; tùy parser nó có thể được bọc trong XMLStreamException.
+- **`XMLStreamException`** can stem from malformed XML, missing closing tags, forbidden DTDs, or calling `nextTag`/`getElementText` violating contract.
+- **`IllegalStateException`** typically involves calling a getter in an invalid event state.
+- **`NoSuchElementException`** can occur when calling `next()`/`nextTag()` after events are exhausted.
+- **`IllegalArgumentException`** can occur if a factory rejects a property value.
+- **`IOException`** comes from the underlying `InputStream`/`Reader` when reading files or networks; depending on the parser it may be wrapped in `XMLStreamException`.
 
-Không tự chuyển tất cả thành “XML invalid” nếu lỗi thực tế là code đang gọi sai API state. Logging nội bộ cần phân biệt input lỗi với parser misuse/implementation limitation.
+Do not turn everything into "XML invalid" when the actual bug is code calling the API in the wrong state. Internal logging should distinguish invalid input from parser misuse or implementation limits.
 
-## 12. Thiết kế test cho các điều kiện hợp lệ
+## 12. Designing Tests for Valid Conditions
 
-| Test | Kỳ vọng |
+| Test | Expected Behavior |
 | --- | --- |
 | Initial parser | `getEventType() == START_DOCUMENT` |
-| `next()` mixed content | Không bỏ text và các thẻ con |
-| `next()` + `hasNext()` | Dừng ở END_DOCUMENT |
-| `nextTag()` có whitespace | Bỏ whitespace đến START/END |
-| `nextTag()` có comment và PI | Bỏ qua đúng event types |
-| `nextTag()` gặp nonwhitespace text | XMLStreamException |
-| `nextTag()` đi qua empty element | START_ELEMENT rồi END_ELEMENT |
-| `getElementText()` tại text-only leaf | Trả text |
-| `getElementText()` với CDATA/escaped ampersand | Hợp nhất theo XML semantics |
-| `getElementText()` tại empty leaf | Trả chuỗi rỗng |
-| `getElementText()` có child element | XMLStreamException |
-| `getElementText()` tại CHARACTERS | XMLStreamException |
-| `require(...)` đúng type/name | Không đổi cursor |
-| `require(...)` sai type/name | XMLStreamException |
-| `getAttributeValue` tại START_ELEMENT | Trả value chính xác |
-| Unicode tiếng Việt | Giữ nguyên dấu và text |
-| Namespace URI | Dùng expanded name thay prefix |
-| DTD/external entity | Không đọc filesystem/network; từ chối theo policy |
-| Parser close | Không rò resource, input stream tự đóng |
-| XML lớn | Giới hạn bytes, depth, elements, memory |
-| Multiple StAX providers | Security properties và event handling được xác minh |
+| `next()` mixed content | Preserves text and child tags |
+| `next()` + `hasNext()` | Stops at `END_DOCUMENT` |
+| `nextTag()` with whitespace | Skips whitespace to `START`/`END` |
+| `nextTag()` with comments and PI | Skips eligible event types |
+| `nextTag()` hitting non-whitespace text | `XMLStreamException` |
+| `nextTag()` stepping over empty element | `START_ELEMENT` then `END_ELEMENT` |
+| `getElementText()` at text-only leaf | Returns text |
+| `getElementText()` with CDATA/escaped ampersand | Combines per XML semantics |
+| `getElementText()` at empty leaf | Returns empty string |
+| `getElementText()` with child element | `XMLStreamException` |
+| `getElementText()` at `CHARACTERS` | `XMLStreamException` |
+| `require(...)` matching type/name | Does not move cursor |
+| `require(...)` mismatching type/name | `XMLStreamException` |
+| `getAttributeValue` at `START_ELEMENT` | Returns exact value |
+| Vietnamese Unicode | Preserves diacritics and text |
+| Namespace URI | Uses expanded name instead of prefix |
+| DTD/external entity | Does not read filesystem/network; rejected per policy |
+| Parser close | No resource leaks; input stream closed by caller |
+| Large XML | Bounded bytes, depth, elements, memory |
+| Multiple StAX providers | Security properties and event behavior verified |
 
-Test cụ thể của ví dụ đã kiểm tra nhiều mục trong bảng. Các trường hợp namespace phức tạp, file/network size và provider-specific behavior cần integration tests riêng.
+The example's concrete tests already verify many items in the table. Complex namespaces, file/network size limits, and provider-specific behaviors require dedicated integration tests.
 
-## 13. Bài tập tự luyện
+## 13. Practice Exercises
 
-1. Chạy ví dụ và giải thích vì sao `itemText` có ký tự `&` chứ không có chuỗi `&amp;`.
-2. Thay `nextTag()` bằng `next()` tại bước tìm item, quan sát whitespace/COMMENT events và tự kiểm tra event type.
-3. Đổi `<item>` thành `<item><strong>Xin</strong> chào</item>`, giải thích vì sao getElementText() phải throw.
-4. Tại START_ELEMENT item, gọi `getElementText()` hai lần liên tiếp, dự đoán exception của lần thứ hai.
-5. Thử `<empty/>` và `<empty></empty>`, so sánh START/END events.
-6. Thử `<item>   </item>`, phân biệt whitespace String với empty String.
-7. Bỏ comment trong catalog rồi thêm processing instruction, test nextTag bỏ qua.
-8. Thêm nonwhitespace text giữa hai item, xem nextTag ném XMLStreamException đúng chỗ.
-9. Thêm CDATA chứa text, so sánh next() events khi IS_COALESCING true/false.
-10. Dùng getEventType() trước/sau getElementText(), ghi lại trạng thái chính xác.
-11. Dùng require START_ELEMENT với local name sai để chủ động báo lỗi cấu trúc.
-12. Đổi XML sang namespace `urn:example`, kiểm tra URI/local name và unprefixed attribute.
-13. Viết phương thức đọc một document có nhiều `<item>` với nextTag(), xử lý đúng END_ELEMENT của root.
-14. Viết parser mixed-content `<p>Hello <em>world</em>!</p>` bằng next() mà không bỏ text.
-15. Dùng next() và StringBuilder có giới hạn để đọc text nhiều events, không gọi getElementText() cho XML quá lớn.
-16. Giả lập XML có DOCTYPE và external entity; kiểm tra factory từ chối, không thực sự đọc file bí mật.
-17. Bỏ ACCESS_EXTERNAL_DTD rồi xem vì sao không được tin kết quả production chỉ dựa trên một máy.
-18. Tạo file UTF-8 có tiếng Việt; đóng Reader lẫn XMLStreamReader theo ownership.
-19. Kiểm tra hasNext() sau END_DOCUMENT; không dùng exception làm điểm dừng vòng lặp.
-20. So sánh lỗi XMLStreamException do malformed XML với IllegalStateException do gọi sai getter.
+1. Run the example and explain why `itemText` contains `&` rather than `"&amp;"`.
+2. Replace `nextTag()` with `next()` when searching for `item`, observe whitespace/`COMMENT` events, and inspect event types manually.
+3. Change `<item>` to `<item><strong>Xin</strong> chào</item>` and explain why `getElementText()` must throw.
+4. At `START_ELEMENT item`, call `getElementText()` twice in a row and predict the exception on the second call.
+5. Test `<empty/>` and `<empty></empty>`, comparing `START`/`END` events.
+6. Test `<item>   </item>`, distinguishing a whitespace `String` from an empty `String`.
+7. Remove the comment in `catalog`, add a processing instruction, and verify `nextTag` skips it.
+8. Add non-whitespace text between two items and observe `nextTag` throwing `XMLStreamException` at that spot.
+9. Add a CDATA section with text and compare `next()` events with `IS_COALESCING` `true`/`false`.
+10. Call `getEventType()` before/after `getElementText()` and record the exact states.
+11. Use `require` `START_ELEMENT` with a wrong local name to actively flag structural errors.
+12. Switch XML to namespace `urn:example`, checking URI/local name and unprefixed attributes.
+13. Write a method reading a document with multiple `<item>` elements via `nextTag()`, handling root `END_ELEMENT` properly.
+14. Write a mixed-content parser for `<p>Hello <em>world</em>!</p>` using `next()` without dropping text.
+15. Use `next()` and a bounded `StringBuilder` to read multi-event text without calling `getElementText()` on huge XML.
+16. Simulate XML with `DOCTYPE` and an external entity; verify the factory rejects it without actually reading a secret file.
+17. Remove `ACCESS_EXTERNAL_DTD` and explain why production results cannot be trusted based on a single machine alone.
+18. Create a UTF-8 file with Vietnamese text; close both `Reader` and `XMLStreamReader` according to ownership.
+19. Check `hasNext()` after `END_DOCUMENT`; avoid using exceptions as loop termination.
+20. Contrast `XMLStreamException` from malformed XML against `IllegalStateException` from calling a getter improperly.
 
-## 14. Checklist trước production
+## 14. Pre-Production Checklist
 
-- [ ] Dùng XMLStreamReader cho streaming pull parsing, không giả định mọi API đều tiết kiệm RAM.
-- [ ] Biết cursor bắt đầu START_DOCUMENT và `next()` di chuyển tới một event.
-- [ ] Kiểm tra hasNext trước next, xử lý END_DOCUMENT đúng scope.
-- [ ] Không giả định text là đúng một CHARACTERS event.
-- [ ] Không bỏ CHARACTERS/CDATA cần thiết khi XML mixed-content.
-- [ ] `nextTag()` chỉ dành cho element-only content có whitespace/comment/PI phù hợp.
-- [ ] Khi dùng nextTag, xử lý cả START_ELEMENT lẫn END_ELEMENT.
-- [ ] `getElementText()` chỉ được gọi ở START_ELEMENT của text-only leaf.
-- [ ] Sau getElementText, cursor đang ở END_ELEMENT tương ứng.
-- [ ] Không gọi getElementText cho container có nested elements.
-- [ ] Không gọi getText/getLocalName/getAttributeValue ở event state không hợp lệ.
-- [ ] Nếu cần, dùng require(event, namespaceURI, localName) để xác minh contract.
-- [ ] Không suy namespace theo raw prefix, dùng URI/local name.
-- [ ] Với XML không đáng tin, khóa DTD, external entities và external DTD access.
-- [ ] XMLInputFactory security property không được hỗ trợ → fail closed.
-- [ ] Có quota độ dài XML, độ sâu, elements, attributes và xử lý timeout/cancellation.
-- [ ] Parser.close và underlying input đều được đóng đúng ownership.
-- [ ] Không cache mảng getTextCharacters() sau khi cursor tiến.
-- [ ] Không share một XMLStreamReader giữa threads không có contract phù hợp.
-- [ ] Test Unicode, empty element, comments, whitespace, mixed text và nested elements.
-- [ ] Test trên StAX provider/runtime thực tế, đặc biệt security và event behavior.
+- [ ] Using `XMLStreamReader` for streaming pull parsing without assuming every API saves RAM.
+- [ ] Aware that the cursor starts at `START_DOCUMENT` and `next()` advances one event.
+- [ ] Checking `hasNext` before `next`, handling `END_DOCUMENT` within proper scope.
+- [ ] Not assuming text is always a single `CHARACTERS` event.
+- [ ] Not dropping required `CHARACTERS`/`CDATA` in mixed-content XML.
+- [ ] Using `nextTag()` only for element-only content with eligible whitespace/comment/PI.
+- [ ] Handling both `START_ELEMENT` and `END_ELEMENT` when using `nextTag`.
+- [ ] Calling `getElementText()` only at `START_ELEMENT` of a text-only leaf.
+- [ ] Remembering that after `getElementText`, the cursor rests at the matching `END_ELEMENT`.
+- [ ] Never calling `getElementText` on a container with nested elements.
+- [ ] Never calling `getText`/`getLocalName`/`getAttributeValue` in an invalid event state.
+- [ ] Using `require(event, namespaceURI, localName)` when explicit contract verification is needed.
+- [ ] Never inferring namespaces from raw prefixes; using URI/local name.
+- [ ] Locking down DTD, external entities, and external DTD access for untrusted XML.
+- [ ] Failing closed if an `XMLInputFactory` security property is unsupported.
+- [ ] Enforcing quotas for XML length, depth, elements, attributes, and handling timeouts/cancellation.
+- [ ] Closing both `parser.close()` and the underlying input per ownership.
+- [ ] Never caching the `getTextCharacters()` array after advancing the cursor.
+- [ ] Never sharing an `XMLStreamReader` across threads without an appropriate contract.
+- [ ] Testing Unicode, empty elements, comments, whitespace, mixed text, and nested elements.
+- [ ] Testing on the actual StAX provider/runtime, especially security and event behavior.
 
-## Kết luận
+## Conclusion
 
-**next()** đọc **từng event** và là lựa chọn tổng quát nhất khi cần xử lý text, comments hoặc mixed content. **nextTag()** là thao tác tiện lợi nhưng có điều kiện: chỉ bỏ qua whitespace/comment/processing instruction để tìm START_ELEMENT hoặc END_ELEMENT, và **không bỏ qua text có ý nghĩa**. **getElementText()** chỉ hợp lệ ở **START_ELEMENT của phần tử chứa text-only content**, trả một String đã kết hợp và **để cursor tại END_ELEMENT tương ứng**.
+**`next()`** reads **one event at a time** and is the most general choice when handling text, comments, or mixed content. **`nextTag()`** is a conditional convenience: it skips only whitespace/comments/processing instructions to find `START_ELEMENT` or `END_ELEMENT`, and **does not skip meaningful text**. **`getElementText()`** is valid only at **`START_ELEMENT` of an element with text-only content**, returns a combined `String`, and **leaves the cursor at the matching `END_ELEMENT`**.
 
-Muốn sử dụng StAX đúng, hãy thiết kế theo **cursor state**, không chỉ theo tên thẻ. Đồng thời, với XML không đáng tin, **khóa DTD/external entities, quản lý giới hạn và đóng tài nguyên**. Toàn bộ nội dung dùng API StAX còn được hỗ trợ hiện nay và ví dụ Java 17+ đã được kiểm thử thực tế.
+To use StAX effectively, design around **cursor state** rather than tag names alone. At the same time, for untrusted XML, **lock down DTD/external entities, enforce limits, and close resources**. Everything uses currently supported StAX APIs, and the Java 17+ example has been empirically verified.
 
-**Tài liệu chính thức còn áp dụng:**
+**Current official documentation:**
 
-- [XMLStreamReader — Java SE 26 (next, nextTag, getElementText, state table)](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html)
+- [XMLStreamReader — Java SE 26 (`next`, `nextTag`, `getElementText`, state table)](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html)
 - [XMLStreamReader — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html)
 - [XMLInputFactory — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html)
 - [XMLInputFactory — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html)

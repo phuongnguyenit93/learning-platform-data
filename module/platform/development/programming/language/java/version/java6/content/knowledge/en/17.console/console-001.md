@@ -1,170 +1,170 @@
-# System.console và truy cập thiết bị nhập xuất tương tác
+# System.console and Accessing Interactive I/O Devices
 
-## 1. Console trong Java là gì?
+## 1. What is Console in Java?
 
-Khi viết chương trình chạy từ terminal, ứng dụng thường cần hỏi tên người dùng, nhận một dòng lệnh, xác nhận lựa chọn hoặc nhập dữ liệu bí mật. Java hỗ trợ hai cơ chế gần nhau nhưng **khác mục đích**:
+When writing a program that runs from a terminal, the application often needs to ask for a user's name, read a command line, confirm a choice, or accept secret data. Java supports two closely related mechanisms with **different purposes**:
 
-- `System.in`, `System.out` và `System.err` là các **standard streams**. Chúng có thể nối với terminal, nhưng cũng có thể được chuyển hướng sang file hoặc pipeline. Nhờ đó chương trình phù hợp với cả thao tác trực tiếp và tự động hóa.
-- `System.console()` trả về đối tượng `java.io.Console` gắn với **console của JVM hiện tại, nếu có**. `Console` cung cấp các thao tác theo dòng như `readLine(...)`, in prompt dạng format và `readPassword(...)` để nhập dữ liệu mà không echo ký tự ra màn hình.
+- `System.in`, `System.out`, and `System.err` are the **standard streams**. They can be connected to a terminal, but they can also be redirected to a file or pipeline. Because of this, programs are suited for both direct interaction and automation.
+- `System.console()` returns the `java.io.Console` object attached to **the current JVM's console, if any**. `Console` provides line-oriented operations such as `readLine(...)`, formatted prompt printing, and `readPassword(...)` to read input without echoing characters to the screen.
 
-Điểm quan trọng nhất của chủ đề **“System.console và truy cập thiết bị nhập xuất tương tác”**: **`System.console()` có thể trả về `null`**. Chương trình không được giả định môi trường thực thi luôn có một thiết bị tương tác.
+The most important point of the topic **"System.console and Accessing Interactive I/O Devices"**: **`System.console()` can return `null`**. A program must never assume the execution environment always has an interactive device.
 
 ~~~text
-Chương trình Java
+Java Program
        |
        +--> System.in / System.out / System.err
        |         |
-       |         +--> terminal, file hoặc pipeline
+       |         +--> terminal, file, or pipeline
        |
        +--> System.console()
                  |
-                 +--> Console hiện hữu: readLine, readPassword, writer, flush...
+                 +--> Console present: readLine, readPassword, writer, flush...
                  |
-                 +--> null: IDE, service, không có terminal phù hợp,
-                             hoặc chuyển hướng standard streams
+                 +--> null: IDE, service, no suitable terminal,
+                            or redirected standard streams
 ~~~
 
-`System.console()` và `java.io.Console` là **API chính thức vẫn được hỗ trợ trong Java hiện đại**. Nội dung thực hành dưới đây dùng **Java 17+**, đồng thời phân biệt một số API bổ sung ở JDK mới, không sử dụng cách làm đã lỗi thời.
+`System.console()` and `java.io.Console` are **official APIs still supported in modern Java**. The practical examples below use **Java 17+**, while also distinguishing several APIs added in newer JDKs, without using deprecated approaches.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định khi nào ứng dụng có một `Console` tương tác và xử lý khi không có.
-2. Đọc một dòng văn bản bằng `Console.readLine(...)` và hiểu kết quả `null` tại end-of-input.
-3. Đọc dữ liệu nhạy cảm qua `Console.readPassword(...)`, không hiển thị hoặc ghi log bí mật, và xóa `char[]` trong `finally`.
-4. Phân biệt console với standard input/output để thiết kế cả lệnh tương tác và chương trình dùng pipeline.
-5. Kiểm thử logic CLI mà **không cần nhập mật khẩu thật** hoặc buộc CI phải có terminal.
+1. Determine when an application has an interactive `Console` and handle the case when it does not.
+2. Read a line of text with `Console.readLine(...)` and understand a `null` result at end-of-input.
+3. Read sensitive data via `Console.readPassword(...)`, without displaying or logging secrets, and clear `char[]` in `finally`.
+4. Distinguish console from standard input/output to design both interactive commands and pipeline-friendly programs.
+5. Test CLI logic **without entering real passwords** or requiring CI to have a terminal.
 
-## 2. Khi nào System.console() có giá trị và khi nào trả null?
+## 2. When does System.console() have a value and when does it return null?
 
-`System.console()` trả về đối tượng `Console` duy nhất gắn với JVM nếu môi trường cung cấp; nếu không sẽ trả `null`. Khả năng có console phụ thuộc hệ điều hành, terminal, cách JVM được khởi động và việc chuyển hướng standard streams.
+`System.console()` returns the unique `Console` object associated with the JVM if the environment provides one; otherwise it returns `null`. Console availability depends on the operating system, terminal, how the JVM was launched, and whether standard streams are redirected.
 
-| Môi trường chạy | Điều cần dự kiến |
+| Runtime Environment | What to Expect |
 | --- | --- |
-| Mở một terminal tương tác rồi chạy `java ConsoleDemo` trực tiếp | Thường có console; có thể hiển thị prompt và nhận input trực tiếp |
-| Chạy qua IDE Run/Debug console | Có thể `null`; màn hình output trong IDE không nhất thiết là terminal thực của JVM |
-| Chạy trong CI, job scheduler hoặc tiến trình nền | Thường không có console tương tác |
-| Chuyển `stdin` từ file/pipe hoặc chuyển `stdout` sang file/pipe | Không nên kỳ vọng có `Console`; Java SE 26 mô tả trường hợp chuyển hướng là không có console |
-| Shell/terminal giả lập, container hoặc remote terminal | Phụ thuộc cách cấp phát terminal và gắn các luồng; cần kiểm tra trong môi trường thực |
-| Chạy test dùng fake input | Không cần console thật; nên tách logic đối thoại ra khỏi adapter `Console` |
+| Opening an interactive terminal and running `java ConsoleDemo` directly | Usually has a console; can display prompts and receive direct input |
+| Running via an IDE Run/Debug console | May be `null`; the output pane in an IDE is not necessarily a real JVM terminal |
+| Running in CI, a job scheduler, or a background process | Usually no interactive console |
+| Redirecting `stdin` from a file/pipe or redirecting `stdout` to a file/pipe | Should not expect a `Console`; Java SE 26 describes redirected streams as having no console |
+| Emulated shell/terminal, container, or remote terminal | Depends on how the terminal is allocated and streams are attached; must be verified in the target environment |
+| Running tests with fake input | No real console needed; dialog logic should be decoupled from the `Console` adapter |
 
-**Không suy ra `System.console() != null` chỉ vì `System.in` đọc được dữ liệu.** Một pipeline có thể cung cấp dữ liệu cho `System.in` dù không có console tương tác.
+**Do not infer `System.console() != null` just because `System.in` can be read.** A pipeline can supply data to `System.in` even without an interactive console.
 
-Cũng không nên xem `System.console() == null` là lỗi Java hoặc bằng chứng phiên bản JDK không hỗ trợ Console. Nó là một kết quả hợp lệ của API, thường phản ánh môi trường chạy.
+Nor should you treat `System.console() == null` as a Java bug or proof that a JDK version does not support Console. It is a valid API result, usually reflecting the runtime environment.
 
-### 2.1. Probe nhỏ để hiểu môi trường của mình
+### 2.1. A small probe to understand your environment
 
-Chỉ cần hai dòng Java sau trong một `main` đang chạy:
+You only need the following two lines of Java in a running `main`:
 
 ~~~java
 Console console = System.console();
 System.out.println("console-present=" + (console != null));
 ~~~
 
-Đây là **đoạn minh họa**, cần `import java.io.Console;` và một phương thức `main`; chương trình hoàn chỉnh nằm ở mục 5.
+This is an **illustrative snippet**, requiring `import java.io.Console;` and a `main` method; the complete program is in section 5.
 
-Hai dạng kết quả đều đúng tùy môi trường:
+Both outputs are valid depending on the environment:
 
 ~~~text
 console-present=true
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 console-present=false
 ~~~
 
-Không chọn `true` hay `false` làm assertion cố định cho mọi IDE, hệ điều hành và runner. Trong lần kiểm thử trực tiếp trên terminal công cụ của OpenJDK 24, probe trả `true`; kết quả này không có nghĩa mọi tiến trình Java đều có Console.
+Do not pick `true` or `false` as a fixed assertion across all IDEs, operating systems, and runners. In direct testing on the OpenJDK 24 tool terminal, the probe returned `true`; that result does not mean every Java process has a Console.
 
-### 2.2. Console không phải một đối tượng bạn tự khởi tạo
+### 2.2. Console is not an object you instantiate yourself
 
-`Console` do nền tảng JVM quản lý, lấy qua `System.console()`. Chương trình không tự `new Console()` để biến một pipe thành terminal. Nếu cần test logic tương tác, cách thích hợp là tạo **interface của ứng dụng** rồi cung cấp implementation adapter và fake input; không giả lập bằng cách cố subclass `java.io.Console`.
+`Console` is managed by the JVM platform and obtained via `System.console()`. A program does not call `new Console()` to turn a pipe into a terminal. If you need to test interactive logic, the proper approach is to create an **application interface** and provide an adapter implementation and fake input; do not mock it by trying to subclass `java.io.Console`.
 
-Trên Java SE 26, `Console` được khai báo dưới dạng **sealed class**. Dù dùng Java 17, chiến lược test thông qua interface của riêng ứng dụng vẫn phù hợp và không lệ thuộc chi tiết triển khai của JVM.
+In Java SE 26, `Console` is declared as a **sealed class**. Even when using Java 17, the strategy of testing through your own application interface remains appropriate and does not depend on JVM implementation details.
 
-## 3. Những API cần biết của java.io.Console
+## 3. Essential java.io.Console APIs
 
-| API | Công dụng và chú ý |
+| API | Purpose and Notes |
 | --- | --- |
-| `System.console()` | Lấy console hiện tại hoặc `null` |
-| `console.readLine()` | Đọc một dòng văn bản, không kèm ký tự xuống dòng; trả `null` tại EOF |
-| `console.readLine(String format, Object... args)` | In prompt theo cú pháp format rồi đọc một dòng |
-| `console.readPassword()` | Đọc một dòng bí mật, cố tình tắt echo; trả `char[]` hoặc `null` |
-| `console.readPassword(String format, Object... args)` | Hiển thị prompt rồi đọc input bí mật không echo |
-| `console.printf(String format, Object... args)` | In thông báo dạng format |
-| `console.format(String format, Object... args)` | Tương tự `printf`, trả lại `Console` để có thể nối các lời gọi |
-| `console.writer()` | Lấy `PrintWriter` của console |
-| `console.reader()` | Lấy `Reader` của console |
-| `console.flush()` | Flush output buffer |
-| `console.charset()` | Từ Java 17: trả `Charset` mà Console dùng cho thao tác ghi output |
-| `console.isTerminal()` | Từ Java 22: kiểm tra console instance là terminal; **không dùng trong code target Java 17** |
+| `System.console()` | Gets the current console or `null` |
+| `console.readLine()` | Reads a line of text, without line-termination characters; returns `null` at EOF |
+| `console.readLine(String format, Object... args)` | Prints a formatted prompt and then reads a line |
+| `console.readPassword()` | Reads a secret line, intentionally disabling echo; returns `char[]` or `null` |
+| `console.readPassword(String format, Object... args)` | Displays a prompt and then reads secret input without echo |
+| `console.printf(String format, Object... args)` | Prints a formatted message |
+| `console.format(String format, Object... args)` | Similar to `printf`, returning `Console` so calls can be chained |
+| `console.writer()` | Gets the console's `PrintWriter` |
+| `console.reader()` | Gets the console's `Reader` |
+| `console.flush()` | Flushes the output buffer |
+| `console.charset()` | Since Java 17: returns the `Charset` that Console uses for output write operations |
+| `console.isTerminal()` | Since Java 22: checks whether the console instance is a terminal; **do not use in code targeting Java 17** |
 
-Các overload có `Locale` cho `format`, `printf`, `readLine` và `readPassword` được hỗ trợ trên JDK mới (ví dụ Java SE 26), nhưng **không bắt buộc** trong ví dụ Java 17. Khi target Java 17, chỉ dùng các overload có sẵn ở release đó.
+Overloads taking `Locale` for `format`, `printf`, `readLine`, and `readPassword` are supported on newer JDKs (for example Java SE 26), but are **not required** in Java 17 examples. When targeting Java 17, use only the overloads available in that release.
 
-### 3.1. Prompt được format, không phải in nguyên văn
+### 3.1. Prompts are formatted, not printed verbatim
 
-`console.readLine("Tên: ")` là một lời gọi hợp lệ, vì format không có specifier. Tuy nhiên nếu prompt xây từ dữ liệu tùy ý, nó có thể chứa dấu `%` và vô tình bị diễn giải là format string.
+`console.readLine("Name: ")` is a valid call, because the format string has no specifiers. However, if a prompt is built from arbitrary data, it might contain a `%` character and accidentally be interpreted as a format string.
 
-Hãy để format string cố định và truyền nội dung prompt thành đối số:
+Keep the format string fixed and pass the prompt content as an argument:
 
 ~~~java
-String label = "Nhập mã 100% hợp lệ: ";
+String label = "Enter a 100% valid code: ";
 String answer = console.readLine("%s", label);
 ~~~
 
-Đây là **đoạn minh họa** trong ngữ cảnh đã có biến `Console console` khác `null`. Cách làm này tránh nhầm `%` trong `label` với cú pháp `Formatter`.
+This is an **illustrative snippet** in a context that already has a non-`null` `Console console` variable. This approach avoids mistaking `%` in `label` for `Formatter` syntax.
 
-Ngược lại, `console.readLine("Số lượng %d: ", 3)` dùng format có chủ đích. Với format sai hoặc thiếu đối số, các phương thức định dạng có thể ném `IllegalFormatException`. Bài lab chính dùng `"%s"` và `"%s%n"` để in chuỗi an toàn theo đúng vai trò format.
+Conversely, `console.readLine("Quantity %d: ", 3)` uses formatting intentionally. With an invalid format or missing arguments, formatting methods can throw `IllegalFormatException`. The main lab uses `"%s"` and `"%s%n"` to print strings safely according to the format role.
 
-### 3.2. readLine: EOF khác chuỗi rỗng
+### 3.2. readLine: EOF is different from an empty string
 
-`readLine(...)` có thể trả về:
+`readLine(...)` can return:
 
-- Một chuỗi không rỗng, ví dụ `"Linh"`.
-- Chuỗi rỗng `""` khi người dùng chỉ nhấn Enter.
-- `null` khi đã đến end-of-input (EOF), chẳng hạn gửi tín hiệu kết thúc input trên terminal.
+- A non-empty string, for example `"Linh"`.
+- An empty string `""` when the user simply presses Enter.
+- `null` when end-of-input (EOF) has been reached, such as sending an end-of-input signal on the terminal.
 
-Không viết `console.readLine(...).strip()` ngay nếu chưa kiểm tra `null`. Một input rỗng là **dữ liệu đầu vào**, còn `null` là **điều kiện kết thúc dòng nhập**. Quyết định xử lý nên rõ: yêu cầu nhập lại, báo lỗi, hoặc kết thúc chương trình.
+Do not immediately write `console.readLine(...).strip()` without checking for `null`. Empty input is **input data**, whereas `null` is an **end-of-input-stream condition**. The handling decision should be explicit: prompt again, report an error, or exit the program.
 
-### 3.3. readPassword: char[] và không echo
+### 3.3. readPassword: char[] and no echo
 
-`readPassword(...)` trả về một mảng `char[]`, thay vì `String`. Đó là thiết kế giúp ứng dụng có thể **chủ động ghi đè bộ nhớ của chính mảng ấy** khi không còn cần dữ liệu bí mật.
+`readPassword(...)` returns a `char[]` array instead of a `String`. That design allows the application to **actively overwrite the memory of that array itself** when the secret data is no longer needed.
 
 ~~~java
-char[] password = console.readPassword("%s", "Mật khẩu: ");
+char[] password = console.readPassword("%s", "Password: ");
 if (password == null) {
-    // End-of-input: không có mật khẩu để xử lý.
+    // End-of-input: no password to process.
     return;
 }
 try {
-    // Xử lý thông tin bí mật tại đây, không log hoặc in password.
+    // Process sensitive data here; do not log or print password.
 } finally {
     java.util.Arrays.fill(password, '\0');
 }
 ~~~
 
-Đây là **đoạn trích minh họa**, không phải chương trình độc lập. `readPassword` không echo ký tự khi người dùng gõ trong console phù hợp; khi xong, `Arrays.fill(password, '\0')` xóa nội dung của **mảng do phương thức trả về**.
+This is an **illustrative excerpt**, not a standalone program. `readPassword` does not echo characters as the user types in a supported console; when done, `Arrays.fill(password, '\0')` clears the contents of **the array returned by the method**.
 
-Lưu ý bảo mật:
+Security notes:
 
-- **Không** `System.out.println(password)` hoặc `new String(password)` để tiện debug. Việc tạo `String` gây thêm bản sao bất biến không thể xóa chủ động một cách đáng tin cậy.
-- **Không** tự động chuyển sang `Scanner(System.in).nextLine()` để nhận mật khẩu khi `System.console() == null`; cách đó có thể echo input và làm lộ dữ liệu trong terminal/log/pipeline.
-- `char[]` và `Arrays.fill` giảm thời gian dữ liệu còn trong một mảng, **không bảo đảm toàn bộ các bản sao trong OS/JVM/terminal đều đã bị xóa**. Với xác thực thật phải chọn cơ chế xử lý credential và kênh truyền phù hợp.
-- `readPassword() == null` là EOF, còn mảng ký tự độ dài 0 nghĩa là người dùng đã nhập dòng rỗng. Hai trường hợp có thể cần xử lý khác nhau.
-- Không đưa bí mật vào command-line arguments, environment, lịch sử shell hoặc URL chỉ để tránh lời gọi `readPassword`.
+- **Do not** call `System.out.println(password)` or `new String(password)` for debugging convenience. Creating a `String` produces an additional immutable copy that cannot be reliably cleared on demand.
+- **Do not** automatically fall back to `Scanner(System.in).nextLine()` to read a password when `System.console() == null`; that approach can echo input and expose data in terminals, logs, or pipelines.
+- `char[]` and `Arrays.fill` reduce the time data remains in a single array, **without guaranteeing that all copies in the OS/JVM/terminal have been erased**. Real authentication must use an appropriate credential-handling mechanism and transport channel.
+- `readPassword() == null` is EOF, whereas a zero-length character array means the user entered an empty line. The two cases may require different handling.
+- Never pass secrets in command-line arguments, environment variables, shell history, or URLs just to avoid calling `readPassword`.
 
-## 4. Thiết kế chương trình tương tác có thể kiểm thử
+## 4. Designing Testable Interactive Programs
 
-Một lỗi phổ biến là viết toàn bộ logic CLI trong `main`, gọi trực tiếp `System.console().readLine(...)` rồi rất khó thử nghiệm trong CI, IDE hay terminal không tương tác.
+A common mistake is writing all CLI logic inside `main`, calling `System.console().readLine(...)` directly, which becomes very hard to test in CI, IDEs, or non-interactive terminals.
 
-Thiết kế tốt hơn là tách:
+A better design separates concerns:
 
 ~~~text
-                 +----------------------+
-Terminal thật --->| SystemTextConsole    |
-                  | adapter dùng Console |
+                  +----------------------+
+Real terminal --->| SystemTextConsole    |
+                  | Console-based adapter|
                   +----------+-----------+
                              |
                              v
@@ -175,23 +175,23 @@ Terminal thật --->| SystemTextConsole    |
                              ^
                              |
                   +----------+-----------+
-Unit tests ------>| FakeConsole           |
-                  | input xác định sẵn    |
+Unit tests ------>| FakeConsole          |
+                  | predefined input     |
                   +----------------------+
 ~~~
 
-`TextConsole` là interface của **ứng dụng**, không phải interface có sẵn trong Java SE. Mục tiêu là kiểm thử **quy tắc xử lý input**, thông báo đầu ra và việc xóa password buffer **mà không phụ thuộc console thật**.
+`TextConsole` is an **application-defined** interface, not a built-in Java SE interface. The goal is to test **input-handling rules**, output messages, and clearing the password buffer **without depending on a real console**.
 
-Như vậy có hai loại kiểm thử:
+Thus there are two types of testing:
 
-1. **Unit test**: gọi `conversation(...)` với `FakeConsole`, hoàn toàn không cần TTY.
-2. **Integration/manual test**: chạy `java ConsoleDemo` trong terminal thật để kiểm tra prompting, khả năng tắt echo, charset và hành vi EOF của hệ điều hành.
+1. **Unit tests**: invoke `conversation(...)` with `FakeConsole`, requiring no TTY at all.
+2. **Integration/manual tests**: run `java ConsoleDemo` in a real terminal to verify prompting, echo suppression, charset, and OS EOF behavior.
 
-Không dùng unit test giả lập như bằng chứng rằng tất cả terminal Windows/Linux/macOS sẽ hiển thị prompt giống hệt nhau; đó là trách nhiệm của integration/manual test.
+Do not treat mocked unit tests as proof that all Windows/Linux/macOS terminals display prompts identically; that is the responsibility of integration/manual testing.
 
-## 5. Chương trình Java 17+ chạy được: ConsoleDemo.java
+## 5. Runnable Java 17+ Program: ConsoleDemo.java
 
-Tạo tệp `ConsoleDemo.java`:
+Create the file `ConsoleDemo.java`:
 
 ~~~java
 import java.io.Console;
@@ -229,25 +229,25 @@ public final class ConsoleDemo {
     }
 
     static void conversation(TextConsole io) {
-        String name = io.ask("Tên của bạn: ");
+        String name = io.ask("Your name: ");
         if (name == null) {
-            io.say("Đã kết thúc nhập.");
+            io.say("Input ended.");
             return;
         }
         name = name.strip();
         if (name.isEmpty()) {
-            io.say("Tên không được rỗng.");
+            io.say("Name cannot be empty.");
             return;
         }
 
-        char[] password = io.askSecret("Mật khẩu: ");
+        char[] password = io.askSecret("Password: ");
         if (password == null) {
-            io.say("Đã kết thúc nhập.");
+            io.say("Input ended.");
             return;
         }
         try {
-            io.say("Xin chào, " + name + ".");
-            io.say("Đã nhận dữ liệu bí mật.");
+            io.say("Hello, " + name + ".");
+            io.say("Secret data received.");
         } finally {
             Arrays.fill(password, '\0');
         }
@@ -260,7 +260,7 @@ public final class ConsoleDemo {
         }
         Console console = System.console();
         if (console == null) {
-            System.err.println("Không có console tương tác; hãy chạy trong terminal không chuyển hướng stdin/stdout.");
+            System.err.println("No interactive console available; run in a terminal without redirecting stdin/stdout.");
             return;
         }
         conversation(new SystemTextConsole(console));
@@ -268,29 +268,29 @@ public final class ConsoleDemo {
 }
 ~~~
 
-### 5.1. Phân tích đường chạy
+### 5.1. Execution Path Analysis
 
-- Chương trình không gọi `readLine` hay `readPassword` trước khi kiểm tra `System.console() != null`.
-- `--check` là chế độ **không yêu cầu nhập input**, dùng để kiểm tra khả năng có console của môi trường.
-- `SystemTextConsole` chỉ là adapter: `ask` gọi `readLine("%s", prompt)`, `askSecret` gọi `readPassword("%s", prompt)`, `say` dùng `printf` và `flush`.
-- `conversation` chỉ biết `TextConsole`, không biết hệ điều hành đang dùng terminal thật, IDE hay fake. Phần này vì thế có thể test tự động.
-- `name == null` dẫn tới kết thúc nhẹ nhàng do EOF; `name.strip()` bỏ khoảng trắng biên; tên rỗng bị từ chối.
-- Mật khẩu `null` cũng được xử lý như EOF.
-- `Arrays.fill(password, '\0')` nằm trong `finally` để vẫn chạy nếu có lỗi trong phần xử lý sau khi đã nhận mảng.
+- The program does not call `readLine` or `readPassword` before checking `System.console() != null`.
+- `--check` is a **no-input-required** mode used to inspect the environment's console availability.
+- `SystemTextConsole` is purely an adapter: `ask` calls `readLine("%s", prompt)`, `askSecret` calls `readPassword("%s", prompt)`, and `say` uses `printf` and `flush`.
+- `conversation` only knows about `TextConsole`; it does not know whether the OS is using a real terminal, an IDE, or a fake. This part can therefore be tested automatically.
+- `name == null` results in a graceful exit due to EOF; `name.strip()` trims leading/trailing whitespace; an empty name is rejected.
+- A `null` password is also handled as EOF.
+- `Arrays.fill(password, '\0')` is inside `finally` so it still runs if an error occurs during processing after the array has been received.
 
-**Giới hạn demo:** chương trình chỉ minh họa **thu nhận dữ liệu** và bảo vệ việc nhập bí mật khỏi echo/log; nó **không phải hệ thống xác thực mật khẩu**. Thông báo “Đã nhận dữ liệu bí mật” không đồng nghĩa mật khẩu hợp lệ. Nếu ứng dụng thật yêu cầu mật khẩu không rỗng, hãy kiểm tra `password.length == 0` ở bên trong `try` và báo lỗi mà không in password.
+**Demo limitation:** this program only illustrates **data acquisition** and protecting secret input from echo/logs; it is **not a password authentication system**. The message "Secret data received." does not mean the password is valid. If a real application requires a non-empty password, check `password.length == 0` inside `try` and report an error without printing the password.
 
-### 5.2. Vì sao không ghi trực tiếp readPassword trong main?
+### 5.2. Why not call readPassword directly in main?
 
-Có thể viết một chương trình đơn giản với `Console c = System.console();` rồi gọi `c.readPassword(...)` ngay sau khi kiểm tra null. Nhưng việc tách `TextConsole` đem lại ba lợi ích thực tế:
+You could write a simple program with `Console c = System.console();` and call `c.readPassword(...)` right after the null check. However, extracting `TextConsole` provides three practical benefits:
 
-1. CI có thể tự động cung cấp input giả, không phụ thuộc TTY.
-2. Test có thể kiểm tra `Arrays.fill` đã xóa đúng mảng secret.
-3. Khi muốn đổi UI hoặc chạy trong môi trường không có terminal, bạn thay **adapter** thay vì sửa logic nghiệp vụ; tuy nhiên không được tự ý hạ cấp bảo mật khi cần nhập bí mật.
+1. CI can automatically supply fake input without depending on a TTY.
+2. Tests can verify that `Arrays.fill` properly cleared the secret array.
+3. When you want to change the UI or run in a terminal-less environment, you swap the **adapter** rather than modifying business logic; however, you must never silently downgrade security when reading secrets.
 
-## 6. Unit test độc lập, không nhập mật khẩu thật
+## 6. Standalone Unit Tests Without Entering Real Passwords
 
-Tạo tệp `ConsoleDemoTest.java` **cùng thư mục** với `ConsoleDemo.java`:
+Create `ConsoleDemoTest.java` **in the same directory** as `ConsoleDemo.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -326,54 +326,54 @@ public final class ConsoleDemoTest {
         FakeConsole normal = new FakeConsole(" Linh ", dummy);
         ConsoleDemo.conversation(normal);
         require(normal.messages.equals(List.of(
-                "Xin chào, Linh.", "Đã nhận dữ liệu bí mật.")), "normal messages");
+                "Hello, Linh.", "Secret data received.")), "normal messages");
         require(Arrays.equals(dummy, new char[4]), "secret not cleared");
         System.out.println("normal=PASS");
 
         FakeConsole eofName = new FakeConsole(null, null);
         ConsoleDemo.conversation(eofName);
-        require(eofName.messages.equals(List.of("Đã kết thúc nhập.")), "name EOF");
+        require(eofName.messages.equals(List.of("Input ended.")), "name EOF");
         require(eofName.secretReads == 0, "read secret after name EOF");
         System.out.println("name-eof=PASS");
 
         FakeConsole blank = new FakeConsole("   ", null);
         ConsoleDemo.conversation(blank);
-        require(blank.messages.equals(List.of("Tên không được rỗng.")), "blank name");
+        require(blank.messages.equals(List.of("Name cannot be empty.")), "blank name");
         require(blank.secretReads == 0, "read secret after blank name");
         System.out.println("blank-name=PASS");
 
         FakeConsole eofSecret = new FakeConsole("An", null);
         ConsoleDemo.conversation(eofSecret);
-        require(eofSecret.messages.equals(List.of("Đã kết thúc nhập.")), "secret EOF");
+        require(eofSecret.messages.equals(List.of("Input ended.")), "secret EOF");
         require(eofSecret.secretReads == 1, "missing secret read");
         System.out.println("password-eof=PASS");
     }
 }
 ~~~
 
-**Các assert kiểm tra gì?**
+**What do the assertions verify?**
 
-| Test | Điều kiện đầu vào | Điều kiện cần chứng minh |
+| Test | Input Condition | Condition Proven |
 | --- | --- | --- |
-| `normal` | `" Linh "` và mảng ký tự giả | Tên được trim bằng `strip()`, thông báo đúng, mảng `char[]` được ghi đè thành `'\0'` |
-| `name-eof` | `name == null` | Kết thúc, không gọi `askSecret(...)` |
-| `blank-name` | Chỉ chứa khoảng trắng | Báo tên rỗng, không gọi `askSecret(...)` |
-| `password-eof` | Tên hợp lệ nhưng `secret == null` | Có gọi thao tác đọc secret, xử lý EOF thay vì dùng mảng null |
+| `normal` | `" Linh "` and dummy char array | Name is trimmed with `strip()`, messages match, `char[]` is overwritten with `'\0'` |
+| `name-eof` | `name == null` | Exits cleanly, `askSecret(...)` is not called |
+| `blank-name` | Whitespace only | Reports empty name, `askSecret(...)` is not called |
+| `password-eof` | Valid name but `secret == null` | Secret read operation is invoked, EOF handled instead of using a null array |
 
-`FakeConsole` **không ghi mật khẩu ra stdout**, chỉ cung cấp một mảng ký tự giả `{'d','e','m','o'}`. Test đầu tiên giữ tham chiếu mảng đó và assert bằng `Arrays.equals(dummy, new char[4])` để xác nhận toàn bộ vị trí đã được ghi đè bằng ký tự NUL sau xử lý.
+`FakeConsole` **does not print the password to stdout**; it only provides a dummy char array `{'d','e','m','o'}`. The first test keeps a reference to that array and asserts with `Arrays.equals(dummy, new char[4])` to confirm every position was overwritten with the NUL character after processing.
 
-Test không khẳng định rằng FakeConsole thực sự tắt echo: đó là hành vi phải kiểm thử với `Console.readPassword` trên một terminal thật. Nó chỉ bảo đảm logic ứng dụng **gọi đúng API của abstraction** và không vô tình in/lưu giá trị giả.
+The test does not claim that `FakeConsole` actually disables echo: that behavior must be tested with `Console.readPassword` on a real terminal. It only ensures the application logic **calls the abstraction API correctly** and does not accidentally print or retain the dummy value.
 
-## 7. Lệnh build và stdout đã kiểm chứng
+## 7. Build Commands and Verified Stdout
 
-Trong thư mục chứa hai tệp Java:
+In the directory containing the two Java files:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ConsoleDemo.java ConsoleDemoTest.java
 java ConsoleDemoTest
 ~~~
 
-**Kết quả chuẩn từ chương trình kiểm thử**:
+**Expected output from the test program**:
 
 ~~~text
 normal=PASS
@@ -382,63 +382,63 @@ blank-name=PASS
 password-eof=PASS
 ~~~
 
-Bốn trường hợp đã được biên dịch/chạy với **OpenJDK 24**, mục tiêu `--release 17`, và tất cả assertions đạt. Chương trình test hoàn toàn không cần một `Console` thật.
+All four cases were compiled and run with **OpenJDK 24**, targeting `--release 17`, and all assertions passed. The test program requires no real `Console` whatsoever.
 
-Để kiểm tra sự hiện diện của console, chạy:
+To check console presence, run:
 
 ~~~bash
 java ConsoleDemo --check
 ~~~
 
-Kết quả là **một trong hai giá trị**, tùy môi trường, không phải stdout cố định của mọi máy:
+The output is **one of two values**, depending on the environment, not a fixed stdout across every machine:
 
 ~~~text
 console-present=true
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 console-present=false
 ~~~
 
-Khi chạy probe trên môi trường kiểm thử thực tế nói trên, kết quả là `console-present=true`. Nếu chạy từ IDE hoặc một tiến trình không có terminal tương tác, bạn có thể nhận `false`. **Đừng biến kết quả probe thành assertion bắt buộc** trong unit test.
+When running the probe in the actual test environment mentioned above, the result was `console-present=true`. If run from an IDE or a process without an interactive terminal, you may receive `false`. **Do not turn the probe result into a mandatory assertion** in unit tests.
 
-### 7.1. Thử thao tác tương tác thật
+### 7.1. Trying Real Interactive Execution
 
-Mở một terminal tương tác thông thường (không chuyển hướng stdin/stdout), chạy:
+Open a normal interactive terminal (without redirecting stdin/stdout) and run:
 
 ~~~bash
 java ConsoleDemo
 ~~~
 
-Ví dụ minh họa một phiên tương tác, giả định người dùng gõ tên `Linh` và một mật khẩu giả:
+An illustrative example of an interactive session, assuming the user types the name `Linh` and a dummy password:
 
 ~~~text
-Tên của bạn: Linh
-Mật khẩu:
-Xin chào, Linh.
-Đã nhận dữ liệu bí mật.
+Your name: Linh
+Password:
+Hello, Linh.
+Secret data received.
 ~~~
 
-Đây là **transcript mô tả**, không phải stdout cố định của một test tự động. Người dùng nhập tên sẽ thấy ký tự được echo ở dòng `Tên của bạn`; khi nhập mật khẩu, `readPassword` không echo các ký tự đã gõ. Nếu Console không tồn tại, chương trình in thông báo lỗi vào `System.err` rồi dừng thay vì tiếp tục đọc bằng một API không bảo đảm ẩn mật khẩu.
+This is an **illustrative transcript**, not a fixed stdout of an automated test. When entering the name, the user sees characters echoed on the `Your name` line; when entering the password, `readPassword` does not echo typed characters. If Console does not exist, the program prints an error message to `System.err` and exits instead of falling back to an API that does not guarantee hidden password input.
 
-Nếu người dùng gửi EOF khi được hỏi tên hoặc mật khẩu, chương trình in `Đã kết thúc nhập.`. Nếu tên chỉ có dấu cách, chương trình in `Tên không được rỗng.`. Không phải tình huống nào cũng đi đến hai dòng `Xin chào...` và `Đã nhận dữ liệu bí mật.`.
+If the user sends EOF when prompted for the name or password, the program prints `Input ended.`. If the name contains only spaces, the program prints `Name cannot be empty.`. Not every scenario reaches the two lines `Hello...` and `Secret data received.`.
 
-## 8. Console và standard input: dùng đúng loại luồng
+## 8. Console vs. Standard Input: Using the Right Stream Type
 
-Có một khác biệt kiến trúc quan trọng:
+There is an important architectural distinction:
 
-- **Console** là API dành cho tương tác qua terminal. Nó cung cấp việc hiển thị prompt và đọc password không echo.
-- **`System.in`** là luồng byte nhập tiêu chuẩn; nó có thể nhận dữ liệu từ bàn phím, file hay pipeline. Chúng ta có thể giải mã thành text với `InputStreamReader` và `BufferedReader` hoặc sử dụng `Scanner`.
-- **`System.out`** là luồng byte xuất tiêu chuẩn, phù hợp với output của chương trình trong automation.
-- **`System.err`** là luồng lỗi, thường dùng thông báo chẩn đoán ngay cả khi output chính được chuyển hướng.
+- **Console** is an API for terminal interaction. It provides prompt display and non-echoing password reading.
+- **`System.in`** is the standard input byte stream; it can receive data from a keyboard, file, or pipeline. We can decode it into text with `InputStreamReader` and `BufferedReader`, or use `Scanner`.
+- **`System.out`** is the standard output byte stream, suited for program output in automation.
+- **`System.err`** is the error stream, commonly used for diagnostic messages even when primary output is redirected.
 
-Điểm đáng lưu ý: `System.console().reader()` và `System.in` đều có thể cuối cùng liên quan đến thiết bị đầu vào, nhưng **không nên trộn các bộ đệm/reader cùng đọc thiết bị đó một cách tùy tiện**. Dùng một cơ chế đọc nhất quán cho mỗi luồng input.
+A noteworthy point: `System.console().reader()` and `System.in` may both ultimately relate to the input device, but **you should not arbitrarily mix buffers/readers reading from that same device**. Use one consistent reading mechanism per input stream.
 
-### 8.1. Ví dụ đúng cho đầu vào từ file hoặc pipeline
+### 8.1. Correct Example for Input from a File or Pipeline
 
-Tạo `PipeText.java`:
+Create `PipeText.java`:
 
 ~~~java
 import java.io.BufferedReader;
@@ -455,214 +455,214 @@ public final class PipeText {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 PipeText.java
 ~~~
 
-Ví dụ Linux/macOS Bash:
+Linux/macOS Bash example:
 
 ~~~bash
 printf 'hello\n' | java PipeText
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 input=hello
 ~~~
 
-Trên Windows `cmd.exe`, có thể ghi file văn bản UTF-8 (không có BOM) chứa `hello` và dùng redirect:
+On Windows `cmd.exe`, you can write a UTF-8 text file (without BOM) containing `hello` and use redirection:
 
 ~~~bat
 java PipeText < input.txt
 ~~~
 
-Đoạn `PipeText` đã được kiểm tra với OpenJDK 24 bằng input file UTF-8 không BOM, và in `input=hello`.
+`PipeText` was tested with OpenJDK 24 using a UTF-8 input file without BOM, and printed `input=hello`.
 
-**Vì sao không dùng Console cho việc này?** Trong pipeline hoặc khi redirect input, chương trình có thể không có `Console`, nhưng `System.in` vẫn nhận dữ liệu rất tốt. Với input dùng trong CI, batch job hoặc command-line pipeline, dùng standard streams thường phù hợp hơn.
+**Why not use Console for this?** In a pipeline or with redirected input, the program may have no `Console`, yet `System.in` still receives data cleanly. For input used in CI, batch jobs, or command-line pipelines, standard streams are generally more appropriate.
 
-**Lưu ý về encoding:** `InputStreamReader(System.in, StandardCharsets.UTF_8)` yêu cầu bên gửi dữ liệu cung cấp **UTF-8**. Những môi trường shell cũ có thể phát sinh BOM hoặc dùng encoding khác; nếu chuyển dữ liệu từ Windows PowerShell 5.1 bằng pipeline sang native process, cần kiểm tra encoding thực tế thay vì giả định mọi byte đều là UTF-8 không BOM. Không khuyến khích tự loại bỏ mọi ký tự U+FEFF một cách tùy tiện khi dữ liệu đầu vào có thể chứa ký tự ấy với ý nghĩa hợp lệ.
+**Encoding note:** `InputStreamReader(System.in, StandardCharsets.UTF_8)` requires the sender to supply **UTF-8**. Older shell environments can emit a BOM or use a different encoding; when piping data from Windows PowerShell 5.1 to a native process, verify the actual encoding rather than assuming all bytes are UTF-8 without BOM. Arbitrarily stripping every U+FEFF character is discouraged when input data could legitimately contain that character.
 
-### 8.2. Có nên fallback từ Console sang Scanner?
+### 8.2. Should you fall back from Console to Scanner?
 
-Tùy mục đích:
+It depends on the purpose:
 
-| Dữ liệu cần đọc | Khi `System.console() == null` |
+| Data to Read | When `System.console() == null` |
 | --- | --- |
-| Tên, ID công khai hoặc dòng text cho automation | Có thể thiết kế fallback riêng đọc `System.in`/`BufferedReader`, với charset và EOF rõ ràng |
-| Mật khẩu, token hoặc dữ liệu bí mật cần **không echo** | **Không** tự động chuyển sang `Scanner(System.in)` như thể có cùng bảo vệ; từ chối hoặc dùng cơ chế bí mật đã được thiết kế phù hợp |
-| Chương trình CLI phải có tương tác và xác nhận của người dùng | Thông báo “yêu cầu terminal tương tác”, không silently chọn mặc định |
-| Lệnh chuyên dùng trong pipeline | Ưu tiên standard input/output; không phụ thuộc `Console` ngay từ đầu |
+| Public name, ID, or text line for automation | You can design an explicit fallback reading `System.in`/`BufferedReader`, with clear charset and EOF handling |
+| Password, token, or secret requiring **no echo** | **Do not** automatically switch to `Scanner(System.in)` as if it provided the same protection; reject or use an appropriately designed secret mechanism |
+| CLI program requiring user interaction and confirmation | Report "interactive terminal required", do not silently pick a default |
+| Command dedicated to pipelines | Prefer standard input/output; do not depend on `Console` from the start |
 
-Việc đọc mật khẩu qua `System.in` có thể là một lựa chọn trong **giao thức tự động hóa được thiết kế riêng**, nhưng nó không có đảm bảo tắt echo như `readPassword` và cần quản lý nơi cung cấp input, quyền truy cập, logs và secret storage. Không được gọi nó là “fallback tương đương về bảo mật”.
+Reading a password via `System.in` can be an option in a **purpose-built automation protocol**, but it lacks the echo-suppression guarantee of `readPassword` and requires managing input provisioning, access permissions, logs, and secret storage. Do not call it a "security-equivalent fallback".
 
-## 9. Reader, Writer, flush và charset
+## 9. Reader, Writer, flush, and charset
 
-### 9.1. Console.reader() và Console.writer()
+### 9.1. Console.reader() and Console.writer()
 
-`console.reader()` trả một `Reader` của console; `console.writer()` trả một `PrintWriter` để ghi ra console. Có thể dùng khi cần làm việc ở mức stream thay vì một dòng `readLine`.
+`console.reader()` returns a `Reader` for the console; `console.writer()` returns a `PrintWriter` for writing to the console. They can be used when working at the stream level rather than a single `readLine`.
 
-Ví dụ **đoạn trích**, chỉ chạy khi đã có `Console console`:
+Illustrative **excerpt**, run only when `Console console` is already available:
 
 ~~~java
-console.writer().println("Bắt đầu phiên tương tác.");
+console.writer().println("Starting interactive session.");
 console.flush();
-String answer = console.readLine("%s", "Tiếp tục? ");
+String answer = console.readLine("%s", "Continue? ");
 ~~~
 
-`flush()` giúp đẩy output còn trong buffer ra thiết bị. Nếu ghi output không có newline và muốn người dùng nhìn thấy prompt ngay, nên bảo đảm flush ở nơi phù hợp. Các thao tác `Console.readLine(prompt)` hoặc `readPassword(prompt)` đã được thiết kế cho việc đưa prompt trước khi đọc.
+`flush()` pushes buffered output to the device. If writing output without a newline and you want the user to see the prompt immediately, ensure flushing at the appropriate point. `Console.readLine(prompt)` and `readPassword(prompt)` are already designed to output the prompt before reading.
 
-Đừng đóng `System.in` hoặc `System.out` tùy tiện trong một thư viện tái sử dụng: chúng là các luồng chia sẻ cấp JVM. Theo API hiện hành, đóng reader/writer lấy từ `Console` không đóng underlying streams, nhưng code ứng dụng vẫn nên coi đây là tài nguyên **do JVM quản lý**, không sở hữu để tùy ý thay thế.
+Do not arbitrarily close `System.in` or `System.out` in a reusable library: they are JVM-wide shared streams. Under the current API, closing the reader/writer obtained from `Console` does not close the underlying streams, but application code should still treat them as **JVM-managed** resources rather than owning and replacing them at will.
 
-### 9.2. Console.charset() và sự khác nhau giữa input/output encoding
+### 9.2. Console.charset() and differences between input/output encoding
 
-`console.charset()` được hỗ trợ từ **Java 17**. Trên Java SE 26, API mô tả đây là `Charset` dùng cho **thao tác ghi** của Console, và nó không nhất thiết bằng `Charset.defaultCharset()`. Tài liệu hiện hành cũng mô tả `stdin.encoding` và `stdout.encoding` ảnh hưởng đến việc đọc/ghi.
+`console.charset()` has been supported since **Java 17**. In Java SE 26, the API describes this as the `Charset` used for Console **write operations**, and it is not necessarily equal to `Charset.defaultCharset()`. Current documentation also describes how `stdin.encoding` and `stdout.encoding` affect reading and writing.
 
-Đừng ngầm giả định:
+Do not implicitly assume:
 
 ~~~java
-// Suy luận không đáng tin: console charset luôn giống default charset.
+// Unreliable assumption: console charset is always the same as the default charset.
 boolean alwaysSame =
         console.charset().equals(java.nio.charset.Charset.defaultCharset());
 ~~~
 
-Đây là **đoạn minh họa**, biến `alwaysSame` có thể `true` hoặc `false` tùy runtime. Khi thiết kế pipeline, hãy chọn encoding rõ ràng cho `System.in` và file; không dùng charset của Console để diễn giải mọi nguồn dữ liệu ngoài terminal.
+This is an **illustrative snippet**; the variable `alwaysSame` can be `true` or `false` depending on the runtime. When designing pipelines, choose an explicit encoding for `System.in` and files; do not use the Console's charset to interpret all data sources outside the terminal.
 
-### 9.3. Console.isTerminal(): API mới hơn, không có trong Java 17
+### 9.3. Console.isTerminal(): a newer API unavailable in Java 17
 
-`console.isTerminal()` được bổ sung từ **Java 22**. Nếu source code được biên dịch với `--release 17`, không thể gọi phương thức này.
+`console.isTerminal()` was added in **Java 22**. If source code is compiled with `--release 17`, this method cannot be called.
 
-Trên **Java SE 26**, tài liệu `Console.isTerminal()` nói nó luôn trả `true` khi đã có `Console`, vì `System.console()` chỉ cung cấp console khi cả standard input lẫn output không bị chuyển hướng và đang chạy với terminal tương tác. Đừng dùng kết luận đó để suy đoán hành vi mọi triển khai/JDK cũ hoặc đưa lệnh `isTerminal()` vào ví dụ Java 17.
+In **Java SE 26**, the `Console.isTerminal()` documentation states it always returns `true` when a `Console` exists, because `System.console()` only provides a console when neither standard input nor output is redirected and it is running with an interactive terminal. Do not use that conclusion to infer the behavior of all older JDKs/implementations or put `isTerminal()` calls into Java 17 examples.
 
-Đối với ứng dụng Java 17+ trong bài, cách tương thích nhất để biết có Console dùng được hay không là **kiểm tra null của `System.console()`** và xử lý rõ các môi trường không có.
+For Java 17+ applications in this lesson, the most compatible way to know whether a usable Console exists is **checking `System.console()` for null** and explicitly handling environments without one.
 
-## 10. EOF, lỗi I/O và trường hợp người dùng hủy
+## 10. EOF, I/O Errors, and User Cancellation
 
-Phần xử lý lỗi đầu vào không nên trộn lẫn:
+Input error handling should not be conflated:
 
-| Trường hợp | Dấu hiệu | Xử lý khuyến nghị |
+| Case | Symptom | Recommended Handling |
 | --- | --- | --- |
-| Không có console gắn với JVM | `System.console() == null` | Báo môi trường thiếu terminal; không gọi `Console` |
-| Người dùng gửi EOF | `readLine(...) == null` hoặc `readPassword(...) == null` | Kết thúc hoặc hủy phiên một cách rõ ràng |
-| Người dùng nhấn Enter không nhập gì | `""` hoặc `char[0]` | Xử lý như input rỗng, **không** nhầm là EOF |
-| Nhập format prompt không hợp lệ | `IllegalFormatException` | Sửa format string hoặc bỏ dữ liệu người dùng ra khỏi format |
-| Lỗi khi đọc/ghi console | `IOError` | Ghi nhận ở ranh giới CLI; xử lý/thoát theo chính sách ứng dụng |
-| Có console nhưng terminal không hiển thị như mong đợi | Khác OS, terminal settings, remote environment | Kiểm tra thủ công trên terminal đích và đường kết nối |
+| No console attached to JVM | `System.console() == null` | Report that the environment lacks a terminal; do not call `Console` |
+| User sends EOF | `readLine(...) == null` or `readPassword(...) == null` | End or cancel the session explicitly |
+| User presses Enter without typing | `""` or `char[0]` | Treat as empty input, **not** confused with EOF |
+| Invalid prompt format | `IllegalFormatException` | Fix the format string or keep user data out of the format string |
+| Error reading/writing console | `IOError` | Catch at the CLI boundary; handle or exit per application policy |
+| Console exists but terminal renders unexpectedly | OS differences, terminal settings, remote environment | Test manually on the target terminal and connection path |
 
-`Console.readLine(...)` và `Console.readPassword(...)` có thể ném `java.io.IOError` khi gặp lỗi I/O. Đây là một `Error`, **không phải `IOException` checked exception**. Đừng nghĩ một `catch (IOException e)` quanh `readLine` sẽ tự bắt được mọi lỗi console.
+`Console.readLine(...)` and `Console.readPassword(...)` can throw `java.io.IOError` when an I/O error occurs. This is an `Error`, **not an `IOException` checked exception**. Do not assume a `catch (IOException e)` around `readLine` will automatically catch all console errors.
 
-Các hàm đọc có thể **block chờ input**. Việc gọi trong request handler/server thread là một lựa chọn thiết kế nguy hiểm nếu không có người dùng tương tác. Đừng biến một ứng dụng server/CI thành chương trình chờ bàn phím vô hạn chỉ vì gọi `System.console()` mà không kiểm tra bối cảnh.
+Reading methods can **block waiting for input**. Calling them inside a request handler or server thread is a dangerous design choice if no interactive user is present. Never turn a server or CI application into a program waiting indefinitely for a keyboard just by calling `System.console()` without checking the context.
 
-### 10.1. Prompt có thể chia sẻ quyền truy cập giữa các thread
+### 10.1. Prompts can share access across threads
 
-Theo API hiện hành, các thao tác đọc/ghi của `Console` được đồng bộ hóa để bảo đảm các thao tác quan trọng hoàn tất theo tính nguyên tử. Vì vậy nhiều thread cùng gọi `readLine`, `readPassword`, `printf` hoặc thao tác trên reader/writer có thể **chờ nhau**.
+According to the current API, `Console` read/write operations are synchronized to ensure critical operations complete atomically. Therefore multiple threads simultaneously calling `readLine`, `readPassword`, `printf`, or operating on its reader/writer may **wait on one another**.
 
-Tính đồng bộ của từng thao tác **không** tự biến toàn bộ hội thoại gồm “hỏi tên → hỏi mật khẩu → in thông báo” thành transaction bất khả phân. Nếu nhiều thread cùng hỏi người dùng, hãy dùng một cơ chế điều phối phiên tương tác (ví dụ một luồng CLI chuyên trách) để prompt không xen kẽ, thay vì hy vọng console tự phối hợp mọi bước.
+Per-operation synchronization does **not** automatically turn an entire dialog of "ask name -> ask password -> print message" into an atomic transaction. If multiple threads prompt the user, use an interactive session coordinator (such as a dedicated CLI thread) so prompts do not interleave, rather than hoping the console coordinates every step on its own.
 
-## 11. Bảo mật khi tương tác với dữ liệu bí mật
+## 11. Security When Interacting with Secret Data
 
-Có ba lớp cần phân biệt:
+Three layers must be distinguished:
 
-1. **Hiển thị trên terminal**: `readPassword` giúp nhập mà không echo ký tự, tránh lộ mắt nhìn hoặc terminal transcript theo cách nhập text thông thường.
-2. **Bộ nhớ ứng dụng**: mảng `char[]` có thể được chủ động xóa bằng `Arrays.fill` ngay sau xử lý. Không tạo thêm bản sao không cần thiết, nhất là `String`.
-3. **Hệ thống và quy trình**: đường truyền remote terminal, secret store, logging, crash reports, tiến trình và quyền hệ điều hành cần được quản lý riêng. `readPassword` **không phải** cơ chế mã hóa hay xác thực hoàn chỉnh.
+1. **Terminal display**: `readPassword` lets the user type without echoing characters, preventing casual shoulder-surfing or terminal transcripts from capturing plain text input.
+2. **Application memory**: the `char[]` array can be actively cleared with `Arrays.fill` right after processing. Do not create unnecessary extra copies, especially `String`.
+3. **System and process**: remote terminal transport, secret stores, logging, crash reports, processes, and OS permissions must be managed separately. `readPassword` is **not** a complete encryption or authentication mechanism.
 
-Ví dụ ở mục 5 chỉ kiểm tra thao tác nhập và việc dọn buffer, không thực hiện xác thực. Một chương trình production nên chuyển `char[]` tới API xác thực phù hợp trong `try`, tránh giữ tham chiếu lâu hoặc in thông tin nhạy cảm ra exception/log.
+The example in section 5 only tests input acquisition and buffer clearing; it does not perform authentication. A production program should pass `char[]` to an appropriate authentication API inside `try`, avoiding long-lived references or printing sensitive data in exceptions/logs.
 
-Cách kiểm thử không cần bí mật thật: dùng các ký tự giả cố định hoặc mảng `char[]` do test tạo. Một test có ích phải xác nhận không ai vô tình gọi `new String(password)` để in/debug và phải kiểm tra mảng được xóa trong `finally`.
+How to test without real secrets: use fixed dummy characters or test-created `char[]` arrays. A useful test should verify that no one accidentally calls `new String(password)` for printing/debugging and must verify the array is cleared in `finally`.
 
-### 11.1. Không cố “giả lập TTY bảo mật” bằng việc đổi standard streams
+### 11.1. Do not try to "fake a secure TTY" by swapping standard streams
 
-`System.setIn(...)` và `System.setOut(...)` thay các stream của JVM. Chúng **không** bảo đảm `System.console()` xuất hiện, không cấp phát terminal và không làm `Scanner` tự tắt echo.
+`System.setIn(...)` and `System.setOut(...)` replace the JVM streams. They do **not** guarantee `System.console()` appears, do not allocate a terminal, and do not make `Scanner` disable echo.
 
-Trong unit test, đừng phải thay global streams chỉ để test một chức năng hỏi tên/mật khẩu. Interface `TextConsole` và fake trong ví dụ giúp giữ test độc lập, không làm ảnh hưởng test khác đang chạy cùng JVM.
+In unit tests, avoid mutating global streams just to test asking for a name/password. The `TextConsole` interface and fake in the example keep tests isolated without affecting other tests running in the same JVM.
 
-### 11.2. Không đặt bí mật vào format string
+### 11.2. Do not put secrets in format strings
 
-`console.readPassword("%s", "Mật khẩu: ")` dùng prompt công khai. Không xây prompt chứa sẵn token/password hoặc những giá trị nhạy cảm rồi in ra terminal. Cũng không dùng `console.printf("%s", secret)` cho dữ liệu cần giữ bí mật. Các thao tác output và input secret phải có mục đích khác nhau.
+`console.readPassword("%s", "Password: ")` uses a public prompt. Do not build prompts containing tokens/passwords or sensitive values and print them to the terminal. Nor should you use `console.printf("%s", secret)` for data that must remain confidential. Output operations and secret input operations serve different purposes.
 
-## 12. Kiểm thử thực tế trên CI và terminal
+## 12. Practical Testing in CI and Terminals
 
-| Trường hợp test | Cách kiểm tra | Điều cần xác nhận |
+| Test Scenario | How to Test | What to Verify |
 | --- | --- | --- |
-| Unit test bình thường | `java ConsoleDemoTest` | Có tên, mảng secret được xóa, output đúng |
-| EOF khi đọc tên | `FakeConsole` trả `null` từ `ask` | Không hỏi secret, thông báo kết thúc |
-| Tên rỗng | `FakeConsole` trả chuỗi khoảng trắng | Không hỏi secret, báo lỗi |
-| EOF khi đọc secret | `FakeConsole` trả `null` từ `askSecret` | Không dereference null, thông báo kết thúc |
-| Console sẵn có? | `java ConsoleDemo --check` trong từng môi trường | Ghi nhận true/false; không cố định giá trị mọi máy |
-| Prompt/echo trên terminal thật | Chạy `java ConsoleDemo` không chuyển hướng | Tên echo đúng, mật khẩu **không** echo, chương trình kết thúc |
-| Chạy từ IDE không có terminal | Thực thi ứng dụng trong IDE | Nếu `null`, thông báo rõ chứ không NPE |
-| Piped input | `PipeText` với stdin UTF-8 | Đọc text công khai và xử lý EOF được |
-| Lỗi format prompt | Test riêng format string không hợp lệ | Có xử lý/nhận diện `IllegalFormatException` |
-| Tương tác đa luồng | Test tích hợp theo terminal/framework đích | Prompt không xen kẽ gây nhầm đầu vào |
+| Normal unit test | `java ConsoleDemoTest` | Name present, secret array cleared, output matches |
+| EOF when reading name | `FakeConsole` returns `null` from `ask` | Secret not requested, termination message shown |
+| Empty name | `FakeConsole` returns whitespace string | Secret not requested, error message shown |
+| EOF when reading secret | `FakeConsole` returns `null` from `askSecret` | No null dereference, termination message shown |
+| Console available? | `java ConsoleDemo --check` per environment | Record true/false; do not hardcode across machines |
+| Prompt/echo on real terminal | Run `java ConsoleDemo` without redirection | Name echoes properly, password does **not** echo, program exits |
+| Running from IDE without terminal | Execute app in IDE | If `null`, clear message rather than NPE |
+| Piped input | `PipeText` with UTF-8 stdin | Reads public text and handles EOF |
+| Prompt format error | Separate test with invalid format string | `IllegalFormatException` handled/detected |
+| Multi-threaded interaction | Integration test for target terminal/framework | Prompts do not interleave and confuse input |
 
-Trên CI, **không nên bắt unit test phải có terminal thật**. Chỉ chạy các bài test console tích hợp trong môi trường được cấp phát TTY phù hợp. Kết quả của `--check` giúp phân loại môi trường, nhưng nó không đo thay mức an toàn của transport hoặc secret management.
+On CI, **unit tests should not require a real terminal**. Only run console integration tests in environments provisioned with an appropriate TTY. The `--check` output helps classify an environment, but it does not measure transport security or secret management.
 
-## 13. Các lỗi phổ biến cần tránh
+## 13. Common Mistakes to Avoid
 
-| Lỗi | Vì sao sai? | Cách đúng |
+| Mistake | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| `System.console().readLine(...)` mà không kiểm tra null | IDE/CI/pipeline có thể không có Console | Lấy `Console` một lần rồi kiểm tra `null` |
-| Dùng `Scanner(System.in)` thay `readPassword` không phân biệt | Input có thể bị echo hoặc đi qua log/pipeline | Với bí mật cần non-echo, yêu cầu Console hoặc cơ chế secret riêng |
-| Coi `readLine() == null` như chuỗi rỗng | EOF không đồng nghĩa người dùng nhấn Enter | Xử lý EOF riêng |
-| Chuyển `char[]` mật khẩu thành `String` | Có bản sao bất biến khó xóa | Hạn chế copy, xóa mảng sau dùng |
-| Không xóa secret trong nhánh exception | Bí mật còn trong mảng lâu hơn cần thiết | `try/finally` + `Arrays.fill` |
-| Dùng `readLine(userInputPrompt)` với dấu `%` ngẫu nhiên | Có thể bị hiểu là format string | `readLine("%s", userInputPrompt)` |
-| Nhầm `Console` với `System.in` | Console không được bảo đảm khi stdin từ file | Dùng standard streams cho pipeline |
-| Dùng `isTerminal()` trong code Java 17 | API chỉ có từ Java 22 | Kiểm tra `System.console() != null` |
-| Cho CI tự chạy flow nhập mật khẩu thật | Có thể block hoặc rò rỉ secrets | Fake adapter trong unit test; manual TTY test riêng |
-| Đóng hoặc thay global input để test | Ảnh hưởng các phần khác của JVM | Inject abstraction thay vì sửa streams toàn cục |
-| Giả định một kết quả `--check` cố định trên mọi máy | TTY phụ thuộc cách JVM khởi động | Test giá trị cục bộ, không hardcode toàn cục |
-| Dùng `console.charset()` như UTF-8 của mọi file | Console output charset khác encoding của file/pipe | Chọn charset rõ ràng cho file/pipeline |
+| `System.console().readLine(...)` without null check | IDE/CI/pipelines may have no Console | Obtain `Console` once and check for `null` |
+| Indiscriminately using `Scanner(System.in)` instead of `readPassword` | Input may echo or pass through logs/pipelines | For secrets needing non-echo, require Console or a dedicated secret mechanism |
+| Treating `readLine() == null` like an empty string | EOF is not the same as pressing Enter | Handle EOF separately |
+| Converting password `char[]` to `String` | Creates an immutable copy hard to erase | Minimize copies, clear array after use |
+| Not clearing secret on exception path | Secret remains in array longer than needed | `try/finally` + `Arrays.fill` |
+| Using `readLine(userInputPrompt)` with accidental `%` | May be parsed as a format string | `readLine("%s", userInputPrompt)` |
+| Confusing `Console` with `System.in` | Console is not guaranteed when stdin is from a file | Use standard streams for pipelines |
+| Using `isTerminal()` in Java 17 code | API only available since Java 22 | Check `System.console() != null` |
+| Having CI run a real password prompt flow | May block or leak secrets | Fake adapter in unit tests; separate manual TTY tests |
+| Closing or replacing global input for tests | Affects other parts of the JVM | Inject an abstraction instead of mutating global streams |
+| Assuming a fixed `--check` result across all machines | TTY depends on how the JVM is started | Test value locally, do not hardcode globally |
+| Using `console.charset()` as UTF-8 for every file | Console output charset differs from file/pipe encoding | Choose an explicit charset for files/pipelines |
 
-## 14. Bài tập tự luyện và lời giải định hướng
+## 14. Practice Exercises and Guided Solutions
 
-**Câu 1.** Chạy cùng một chương trình trên terminal thật và trong IDE nhưng `System.console()` lúc thì khác `null`, lúc thì `null`. Có phải Java chạy sai không?
+**Question 1.** Running the same program in a real terminal and in an IDE yields `System.console()` non-`null` sometimes and `null` other times. Is Java malfunctioning?
 
-**Đáp án:** Không. `System.console()` phản ánh việc JVM có được gắn console tương tác thích hợp hay không. IDE output panel hoặc một pipeline không phải lúc nào cũng là thiết bị console thật. Phải kiểm tra null và thiết kế đường chạy thay thế có chủ đích.
+**Answer:** No. `System.console()` reflects whether the JVM is attached to a suitable interactive console. An IDE output panel or a pipeline is not always a real console device. Always check for null and design deliberate alternative paths.
 
-**Câu 2.** Vì sao `readPassword` trả `char[]` thay vì `String`?
+**Question 2.** Why does `readPassword` return `char[]` instead of `String`?
 
-**Đáp án:** `char[]` cho phép ứng dụng ghi đè các phần tử sau khi xử lý. `String` là bất biến, không thể xóa nội dung theo cùng cách đáng tin. Nhưng xóa mảng chỉ giảm thời gian tồn tại của dữ liệu trong mảng ấy, không chứng minh toàn bộ bản sao đã biến mất.
+**Answer:** `char[]` lets the application overwrite elements after processing. `String` is immutable and its contents cannot be erased in the same reliable way. However, clearing the array only shortens how long data stays in that array; it does not prove all copies have vanished.
 
-**Câu 3.** Người dùng nhấn Enter ở prompt tên, `readLine` trả `null` hay `""`?
+**Question 3.** The user presses Enter at the name prompt; does `readLine` return `null` or `""`?
 
-**Đáp án:** Thường là chuỗi rỗng `""` (không có ký tự trước dấu xuống dòng). `null` dùng cho end-of-input, chẳng hạn người dùng gửi EOF.
+**Answer:** Typically the empty string `""` (no characters before the newline). `null` is used for end-of-input, such as when the user sends EOF.
 
-**Câu 4.** Tại sao phải test `ConsoleDemo.conversation(...)` qua fake thay vì bắt CI nhập mật khẩu?
+**Question 4.** Why test `ConsoleDemo.conversation(...)` through a fake instead of making CI type a password?
 
-**Đáp án:** Fake cung cấp input xác định và đo được output/đường điều khiển, bao gồm nhánh EOF, tên rỗng và dọn `char[]`. Nó không cần TTY, không cần secret thật và không khiến build block chờ bàn phím.
+**Answer:** A fake provides deterministic input and measurable output/control flow, including EOF branches, blank names, and `char[]` cleanup. It needs no TTY, no real secrets, and prevents the build from blocking on keyboard input.
 
-**Câu 5.** Một chương trình nhận `stdin` từ file có thể dùng `System.console()` để đọc dòng trong file không?
+**Question 5.** Can a program receiving `stdin` from a file use `System.console()` to read lines from the file?
 
-**Đáp án:** Không nên thiết kế như vậy. `Console` dành cho terminal tương tác và có thể `null` khi redirect. `System.in`/`BufferedReader` là đường phù hợp cho file và pipe, với encoding rõ ràng.
+**Answer:** You should not design it that way. `Console` is meant for interactive terminals and can be `null` when redirected. `System.in`/`BufferedReader` is the proper path for files and pipes, with an explicit encoding.
 
-**Câu 6.** `Console.charset()` có phải lúc nào cũng là `StandardCharsets.UTF_8` không?
+**Question 6.** Is `Console.charset()` always `StandardCharsets.UTF_8`?
 
-**Đáp án:** Không. Nó phản ánh charset mà Console dùng cho output theo môi trường; không bảo đảm luôn là UTF-8 hay trùng `Charset.defaultCharset()`.
+**Answer:** No. It reflects the charset Console uses for output according to the environment; it is not guaranteed to always be UTF-8 or match `Charset.defaultCharset()`.
 
-**Câu 7.** `Console.isTerminal()` có dùng được khi compile bằng `javac --release 17` không?
+**Question 7.** Can `Console.isTerminal()` be used when compiling with `javac --release 17`?
 
-**Đáp án:** Không. Phương thức được bổ sung từ Java 22; trên source target Java 17 hãy dùng `System.console() != null` để xử lý sự hiện diện của Console.
+**Answer:** No. The method was added in Java 22; on sources targeting Java 17, use `System.console() != null` to handle Console presence.
 
-**Bài tập thực hành:**
+**Hands-on Exercises:**
 
-1. Mở rộng `conversation`: nếu tên rỗng, hỏi tối đa ba lần, nhưng luôn cho phép hủy khi EOF.
-2. Bổ sung nhánh mật khẩu rỗng: báo lỗi mà không echo nội dung; bảo đảm `Arrays.fill` vẫn được gọi trong mọi nhánh sau khi đã nhận `char[]`.
-3. Viết thêm `FakeConsole` chứa danh sách nhiều tên để kiểm thử vòng lặp, không cần terminal.
-4. Thêm chế độ `--name-from-stdin` chỉ dành cho **tên công khai**, sử dụng UTF-8 và thông báo rõ nếu EOF; không dùng fallback này cho mật khẩu.
-5. Chạy `java ConsoleDemo --check` trong terminal thật, IDE và một tác vụ không tương tác; so sánh môi trường, **không suy ra quy luật từ một lần chạy đơn lẻ**.
+1. Extend `conversation`: if the name is empty, prompt up to three times, while always allowing cancellation on EOF.
+2. Add an empty-password branch: report an error without echoing contents; ensure `Arrays.fill` is still called on every branch after receiving `char[]`.
+3. Write an additional `FakeConsole` holding a list of multiple names to test the loop without needing a terminal.
+4. Add a `--name-from-stdin` mode solely for **public names**, using UTF-8 and reporting clearly on EOF; do not use this fallback for passwords.
+5. Run `java ConsoleDemo --check` in a real terminal, an IDE, and a non-interactive task; compare the environments, **without generalizing a rule from a single run**.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Applicable Official Documentation
 
-- [Java SE 26 — System.console()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#console()): contract trả `Console` hoặc `null`.
-- [Java SE 26 — java.io.Console](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Console.html): sự tồn tại của console, `readLine`, `readPassword`, `reader`, `writer`, `flush`, `charset` và `isTerminal`.
-- [Java SE 17 — java.io.Console](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html): các phương thức tương thích với bài lab Java 17.
-- [Java SE 26 — java.lang.System](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): `System.in/out/err` và điều kiện `System.console`.
-- [Java SE 26 — InputStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStreamReader.html): giải mã byte của `System.in` sang ký tự.
-- [Java SE 26 — BufferedReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html): đọc dòng text từ `Reader`.
-- [Microsoft Learn — Windows PowerShell 5.1 character encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1): lưu ý BOM/encoding khi chuyển dữ liệu vào native process qua pipeline trên PowerShell cũ.
+- [Java SE 26 — System.console()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#console()): contract returning `Console` or `null`.
+- [Java SE 26 — java.io.Console](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Console.html): console availability, `readLine`, `readPassword`, `reader`, `writer`, `flush`, `charset`, and `isTerminal`.
+- [Java SE 17 — java.io.Console](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html): methods compatible with the Java 17 lab.
+- [Java SE 26 — java.lang.System](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): `System.in/out/err` and `System.console` conditions.
+- [Java SE 26 — InputStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStreamReader.html): decoding `System.in` bytes into characters.
+- [Java SE 26 — BufferedReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html): reading lines of text from a `Reader`.
+- [Microsoft Learn — Windows PowerShell 5.1 character encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1): BOM/encoding notes when piping data into native processes in legacy PowerShell.
 
-**Ghi nhớ:** `System.console()` là lối vào **thiết bị nhập xuất tương tác nếu có**, không phải một bảo đảm rằng mọi chương trình Java đều có terminal. Kiểm tra `null`, dùng `readLine` cho text và `readPassword` cho dữ liệu bí mật, xử lý EOF/format/I/O rõ ràng, xóa `char[]` ngay sau dùng và tách logic CLI ra khỏi Console để test tự động an toàn.
+**Takeaway:** `System.console()` is the entry point to **an interactive I/O device if available**, not a guarantee that every Java program has a terminal. Check for `null`, use `readLine` for text and `readPassword` for secret data, handle EOF/format/I/O explicitly, clear `char[]` immediately after use, and decouple CLI logic from `Console` for safe automated testing.

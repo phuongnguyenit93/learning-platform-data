@@ -1,59 +1,59 @@
-# Timeout, thời hạn xử lý và đóng scope khi tác vụ con chưa kết thúc
+# Timeouts, Processing Deadlines, and Closing Scopes When Subtasks Are Still Running
 
-## 1. Mục tiêu và mốc API sử dụng
+## 1. Goals and API Milestone Used
 
-Khi một yêu cầu chia thành nhiều tác vụ con, timeout phải được hiểu cùng với vòng đời của các tác vụ đó. Một yêu cầu đã hết thời gian hữu ích vẫn có thể cần chờ tác vụ con phản hồi hủy và giải phóng tài nguyên.
+When a request splits into multiple subtasks, timeouts must be understood alongside the lifecycle of those tasks. A request whose useful time budget has expired may still need to wait for subtasks to respond to cancellation and release resources.
 
-Bài này thuộc chương **Đồng thời có cấu trúc** trong module Java 22, tập trung vào những nguyên lý tiếp tục áp dụng trong Java hiện đại. **Các ví dụ dùng đúng API JDK 27; `StructuredTaskScope` vẫn là preview trong phiên bản này.** Cần bật preview ở cả bước biên dịch và chạy. Xem [API StructuredTaskScope của JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+This article belongs to the **Structured Concurrency** chapter of the Java 22 module, focusing on principles that continue to apply in modern Java. **The examples use the exact JDK 27 API; `StructuredTaskScope` is still preview in this version.** Preview must be enabled at both compilation and execution. See [JDK 27 StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-Mục tiêu của bài:
+Goals of this article:
 
-- Phân biệt timeout tương đối, deadline và thời gian đóng scope.
-- Đặt ngân sách chung cho các tác vụ con.
-- Xử lý đúng timeout, lỗi tác vụ và việc owner thread bị interrupt.
-- Giải thích vì sao hết timeout chưa đồng nghĩa phương thức đã trả về.
-- Thiết kế tác vụ có thể hủy và truyền ngân sách còn lại qua các tầng xử lý.
+- Distinguish relative timeouts, deadlines, and scope-closing duration.
+- Set a shared budget for subtasks.
+- Properly handle timeouts, task failures, and owner-thread interruption.
+- Explain why timeout expiration does not mean the method has returned yet.
+- Design cancellable tasks and propagate remaining budget across processing layers.
 
-Các ví dụ không sử dụng API preview cũ của Java 22. Khi chạy bài thực hành, chọn JDK 27 cho cả `javac` và `java`; không giả định mã dùng preview của một phiên bản sẽ dùng nguyên trạng trên phiên bản khác.
+The examples do not use the older Java 22 preview API. When running the exercises, select JDK 27 for both `javac` and `java`; do not assume code using one version's preview features can be used unmodified on another version.
 
-## 2. Ba khái niệm cần tách biệt
+## 2. Three Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi nó trả lời | Biểu diễn thường dùng |
+| Concept | Question It Answers | Common Representation |
 | --- | --- | --- |
-| Timeout tương đối | Từ lúc bắt đầu, được dành bao lâu? | `Duration.ofMillis(250)` |
-| Deadline | Kết quả cần sẵn sàng trước thời điểm nào? | `Instant` |
-| Hoàn tất đóng scope | Khi nào mọi luồng tác vụ con trong scope đã kết thúc? | `close()` hoàn tất |
+| Relative timeout | From the start, how long is allocated? | `Duration.ofMillis(250)` |
+| Deadline | By what instant must the result be ready? | `Instant` |
+| Scope close completion | When have all subtask threads in the scope terminated? | `close()` completes |
 
-Giả sử một màn hình cần đồng thời lấy hồ sơ người dùng và tồn kho. Nếu tồn kho trả về sau năm giây trong khi màn hình chỉ còn ngân sách 250 ms, kết quả đó đã quá muộn để đáp ứng yêu cầu ban đầu.
+Suppose a screen needs to fetch a user profile and inventory concurrently. If inventory returns after five seconds while the screen only had a 250 ms budget, that result arrived too late to satisfy the original request.
 
-Tuy vậy, ngừng cần kết quả và kết thúc tác vụ là hai mốc khác nhau. Tác vụ có thể đang:
+Nevertheless, no longer needing a result and a task terminating are two different milestones. A task might currently be:
 
-- Chờ một thao tác I/O phản hồi.
-- Đang xử lý một khối dữ liệu dài.
-- Thoát khỏi vòng lặp sau khi nhận tín hiệu hủy.
-- Chạy `finally` để giải phóng tài nguyên.
+- Waiting for an I/O operation to respond.
+- Processing a large chunk of data.
+- Exiting a loop after receiving a cancellation signal.
+- Running `finally` to release resources.
 
-Bạn cần tính cả phần việc này khi thiết kế độ trễ của yêu cầu.
+You must account for this work when designing request latency.
 
-### Timeout của scope bắt đầu từ lúc nào?
+### When Does a Scope's Timeout Start?
 
-Trong API đang dùng, timeout được cấu hình bằng `Configuration.withTimeout(Duration)` và bắt đầu khi scope được mở, không phải khi gọi `join()`. Vì thế, thời gian chuẩn bị và fork bên trong scope cũng tiêu thụ ngân sách. Khi hết hạn trước hoặc trong lúc chờ, scope bị hủy. Xem [cấu hình và mở scope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#open(java.util.function.UnaryOperator)).
+In the API in use, a timeout is configured via `Configuration.withTimeout(Duration)` and starts when the scope is opened, not when `join()` is called. Therefore, preparation and forking inside the scope also consume the budget. When time expires before or during waiting, the scope is cancelled. See [configuring and opening a scope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#open(java.util.function.UnaryOperator)).
 
-Ví dụ dự kiến:
+Expected illustration:
 
 ```text
 0 ms                  90 ms                            250 ms
-| mở scope            | gọi join                       | hết timeout
-|------ chuẩn bị -----|---------- tiếp tục chờ ----------|
+| open scope          | call join                      | timeout expires
+|---- preparation ----|-------- continue waiting ------|
 ```
 
-Tại mốc 90 ms, ngân sách còn khoảng 160 ms, không phải một khoảng 250 ms mới.
+At the 90 ms mark, roughly 160 ms of budget remains, not a fresh 250 ms interval.
 
-Để đối chiếu, `Future.get(timeout, unit)` giới hạn thời gian của lần chờ đó; bản thân việc chờ hết hạn không phải lời gọi hủy tác vụ. Xem [Future.get có timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html#get(long,java.util.concurrent.TimeUnit)).
+For comparison, `Future.get(timeout, unit)` bounds the duration of that single wait call; the expiration of the wait itself is not a call to cancel the task. See [Future.get with timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html#get(long,java.util.concurrent.TimeUnit)).
 
-## 3. Ví dụ hoàn chỉnh: đặt timeout cho hai tác vụ
+## 3. Complete Example: Setting a Timeout for Two Tasks
 
-Lưu chương trình sau thành `TimeoutScopeDemo.java`:
+Save the following program as `TimeoutScopeDemo.java`:
 
 ```java
 import java.time.Duration;
@@ -121,7 +121,7 @@ public class TimeoutScopeDemo {
 }
 ```
 
-Trong thư mục chứa tệp, dùng JDK 27:
+In the directory containing the file, run with JDK 27:
 
 ```powershell
 javac --enable-preview --release 27 -encoding UTF-8 TimeoutScopeDemo.java
@@ -131,50 +131,50 @@ if ($LASTEXITCODE -ne 0) {
 java --enable-preview TimeoutScopeDemo
 ```
 
-Cờ biên dịch và chạy được mô tả trong tài liệu [javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) và [java launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Compile and run flags are documented in [javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) and [java launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-### Đọc ví dụ theo luồng điều khiển
+### Reading the Example by Control Flow
 
-1. `loadDashboard` mở một scope có ngân sách 250 ms.
-2. Hai tác vụ được fork; một tác vụ mô phỏng đọc hồ sơ nhanh, tác vụ kia mô phỏng đọc tồn kho chậm.
-3. Owner gọi `join()` để lấy kết quả của chính sách phối hợp.
-4. Khi timeout xảy ra, tác vụ tồn kho đang ngủ có thể nhận interrupt và đi qua `finally`.
-5. `loadDashboard` chỉ thoát hẳn sau bước đóng scope tự động.
-6. `main` xử lý ngoại lệ rồi ghi nhận tổng thời gian quan sát.
+1. `loadDashboard` opens a scope with a 250 ms budget.
+2. Two tasks are forked; one simulates fast profile reading, the other simulates slow inventory reading.
+3. The owner calls `join()` to get the outcome under the coordination policy.
+4. When timeout occurs, the sleeping inventory task can receive an interrupt and execute `finally`.
+5. `loadDashboard` only exits completely after automatic scope closure.
+6. `main` handles the exception and records the total observed duration.
 
-Với chính sách mặc định của `open(configOperator)` trong JDK 27, lỗi tác vụ hoặc timeout được báo qua `ExecutionException`. Marker cho trường hợp scope bị hủy do timeout là `StructuredTaskScope.CancelledByTimeoutException` trong `getCause()`. Xem [định nghĩa marker timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html).
+Under the default policy of `open(configOperator)` in JDK 27, task failures or timeouts are reported via `ExecutionException`. The marker for a scope cancelled by timeout is `StructuredTaskScope.CancelledByTimeoutException` in `getCause()`. See [timeout marker definition](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html).
 
-Đầu ra của một lượt chạy có thể có dạng:
+Output from a run can look like:
 
 ```text
 stock: đã đi qua finally
 Hết thời gian xử lý; scope đã đóng.
-Thời gian quan sát: <một giá trị đo được> ms
+Thời gian quan sát: <a measured value> ms
 ```
 
-Không đặt điều kiện rằng số đo phải đúng 250 ms. Việc lập lịch, nhận interrupt, chạy cleanup và ghi log đều ảnh hưởng đến số đo. Trên một hệ thống quá bận, ngay cả thời điểm tác vụ con bắt đầu cũng có thể khác dự kiến.
+Do not assert that the measurement must equal exactly 250 ms. Scheduling, receiving interrupts, running cleanup, and logging all affect the measurement. On a heavily loaded system, even the start time of subtasks can differ from expectations.
 
-## 4. Vì sao join báo timeout nhưng close vẫn chờ?
+## 4. Why Does `join` Report Timeout While `close` Still Waits?
 
-Vòng đời cần hiểu là:
+The lifecycle to understand is:
 
 ```text
-Mở scope
-    -> Fork tác vụ
-    -> Chờ kết quả phối hợp
-    -> Hết ngân sách: yêu cầu hủy các tác vụ chưa xong
-    -> join báo outcome
-    -> close chờ các luồng tác vụ kết thúc
-    -> Phương thức chứa scope mới có thể thoát hẳn
+Open scope
+    -> Fork tasks
+    -> Wait for coordinated result
+    -> Budget expires: request cancellation of unfinished tasks
+    -> join reports outcome
+    -> close waits for task threads to finish
+    -> Only then can the enclosing method exit
 ```
 
-`close()` hủy scope nếu cần, rồi chờ tất cả luồng tác vụ trong scope kết thúc. Nếu owner bị interrupt trong lúc đóng, nó vẫn tiếp tục chờ và hoàn tất với trạng thái interrupt được đặt. Xem [hợp đồng close của JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
+`close()` cancels the scope if needed, then waits for all task threads in the scope to finish. If the owner is interrupted while closing, it still continues waiting and completes with the interrupt status set. See [JDK 27 close contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
 
-Đó là lý do chương trình không để các tác vụ con còn chạy vượt ra ngoài thời gian sống của scope. Đổi lại, một tác vụ không phản hồi hủy có thể kéo dài thời gian thoát scope.
+That is why the program does not let subtasks continue running beyond the scope's lifetime. In return, a task that ignores cancellation can prolong exiting the scope.
 
-`close()` không thay thế `join()`. Sau khi đã fork tác vụ, owner cần thử gọi `join()` để lấy outcome. Nếu bỏ qua bước này, `close()` vẫn đợi đóng rồi báo `IllegalStateException`; khi đang có một ngoại lệ khác truyền ra, lỗi đóng có thể xuất hiện trong danh sách suppressed. Các thao tác fork, join và close phải do owner thực hiện.
+`close()` does not replace `join()`. Once tasks have been forked, the owner must attempt to call `join()` to obtain the outcome. If this step is skipped, `close()` still waits to close and then throws `IllegalStateException`; when another exception is already propagating out, the closing error may appear in the suppressed list. Fork, join, and close operations must be performed by the owner.
 
-### Vị trí catch quyết định bạn đang quan sát mốc nào
+### `catch` Placement Determines Which Milestone You Observe
 
 ```java
 try (var scope = StructuredTaskScope.<Object>open(
@@ -184,26 +184,26 @@ try (var scope = StructuredTaskScope.<Object>open(
     try {
         scope.join();
     } catch (ExecutionException exception) {
-        // Đã có outcome từ join, nhưng scope vẫn đang mở.
+        // Outcome received from join, but the scope is still open.
         System.out.println("join đã báo lỗi");
         throw exception;
     }
 } catch (ExecutionException exception) {
-    // Bước close tự động đã chạy trước khi đến đây.
+    // Automatic close has already run before reaching here.
     System.out.println("đã ra khỏi scope");
     throw exception;
 }
 ```
 
-Đoạn này minh họa vị trí đặt `catch` trong một phương thức có khai báo các ngoại lệ tương ứng; nó không thay thế toàn bộ chương trình ở phần 3.
+This snippet illustrates where to place `catch` inside a method declaring the corresponding exceptions; it does not replace the full program in section 3.
 
-Với `try`-with-resources, các `catch` gắn với câu lệnh nằm ngoài bước đóng tài nguyên tự động. Nếu cần phân tích ngoại lệ phát sinh thêm khi đóng, xem cả `getSuppressed()` thay vì chỉ ghi chuỗi thông báo. Quy tắc này được mô tả trong [JLS 14.20.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3).
+With `try`-with-resources, `catch` clauses attached to the statement sit outside automatic resource closing. If you need to inspect additional exceptions thrown while closing, examine `getSuppressed()` as well rather than only logging the message string. This rule is described in [JLS 14.20.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3).
 
-Một lệnh `return` bên trong khối `try` cũng phải đi qua bước đóng tài nguyên trước khi kết quả được chuyển cho bên gọi. Vì vậy, trả fallback từ trong scope không tạo ra đường thoát tức thì nếu tác vụ con vẫn chưa kết thúc.
+A `return` statement inside the `try` block must also pass through resource closing before the result is delivered to the caller. Therefore, returning a fallback from inside the scope does not create an immediate exit if subtasks have not finished yet.
 
-### Quan sát cleanup chậm
+### Observing Slow Cleanup
 
-Để thực hành, thay `readStock` trong chương trình bằng phương thức dưới đây:
+To practice, replace `readStock` in the program with the following method:
 
 ```java
 private static int readStock() throws InterruptedException {
@@ -218,34 +218,34 @@ private static int readStock() throws InterruptedException {
 }
 ```
 
-Lần `sleep` đầu có thể bị interrupt khi scope hết timeout. `InterruptedException` từ thao tác đó xóa trạng thái interrupt; trong lượt chạy chỉ có lần hủy này, phần mô phỏng cleanup vẫn có thể ngủ thêm khoảng 400 ms. Xem [cơ chế interrupt của Thread](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interrupt()).
+The first `sleep` can be interrupted when the scope times out. `InterruptedException` from that call clears the interrupt status; in a run with only this single cancellation, the simulated cleanup can still sleep for about 400 ms. See [Thread interrupt mechanism](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interrupt()).
 
-Nếu tác vụ đã bắt đầu đúng như dự kiến, tổng thời gian quan sát thường gồm cả thời gian đến timeout và thời gian cleanup. Một interrupt khác hoặc điều kiện lập lịch khác có thể làm diễn biến thay đổi.
+If the task started as expected, total observed duration typically includes both the time until timeout and the cleanup duration. Another interrupt or different scheduling conditions can alter the sequence.
 
-Đây là mô phỏng để quan sát thời gian đóng scope. Trong mã ứng dụng, cleanup cần làm phần việc giải phóng tài nguyên cần thiết và kết thúc sớm; tránh thêm công việc chậm không phục vụ việc đóng tài nguyên.
+This is a simulation to observe scope closing duration. In application code, cleanup should do the necessary resource release and exit quickly; avoid adding slow work that does not serve closing resources.
 
-## 5. Chuyển deadline thành ngân sách còn lại
+## 5. Converting a Deadline into Remaining Budget
 
-Timeout tương đối phù hợp ở một tầng xử lý. Khi yêu cầu đi qua nhiều tầng, deadline giúp diễn đạt cùng một mốc kết thúc mong muốn.
+A relative timeout suits a single processing layer. When a request traverses multiple layers, a deadline expresses a single desired completion timestamp.
 
-Giả sử tổng ngân sách yêu cầu là 800 ms:
+Suppose the total request budget is 800 ms:
 
 ```text
-Nhận yêu cầu        Xác thực xong       Gọi các dịch vụ
-0 ms                120 ms              còn khoảng 680 ms
-|----- 120 ms ------|---------------------------> deadline 800 ms
+Receive request     Auth complete       Call services
+0 ms                120 ms              ~680 ms left
+|----- 120 ms ------|---------------------------> 800 ms deadline
 ```
 
-Nếu mỗi tầng đều tạo timeout 800 ms mới, tổng thời gian được cho phép sẽ tăng ngoài dự định. Tầng sau cần dùng phần ngân sách còn lại.
+If each layer created a fresh 800 ms timeout, total allowed time would grow beyond intent. Downstream layers need to use the remaining budget.
 
-Thêm hai import sau vào ví dụ ở phần 3:
+Add the following two imports to the example in section 3:
 
 ```java
 import java.time.Instant;
 import java.util.concurrent.TimeoutException;
 ```
 
-Sau đó thêm phương thức vào `TimeoutScopeDemo`:
+Then add the method to `TimeoutScopeDemo`:
 
 ```java
 static Dashboard loadBefore(Instant deadline)
@@ -261,24 +261,24 @@ static Dashboard loadBefore(Instant deadline)
 }
 ```
 
-Cách chuyển `Instant` thành `Duration` để cấu hình scope được nêu trong [Configuration.withTimeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html#withTimeout(java.time.Duration)).
+Converting `Instant` to `Duration` to configure a scope is described in [`Configuration.withTimeout`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html#withTimeout(java.time.Duration)).
 
-Ở đây có hai nguồn báo quá hạn khác nhau:
+Here there are two different expiration-reporting sources:
 
-| Thời điểm phát hiện | Cách báo trong ví dụ |
+| Detection Point | How Reported in the Example |
 | --- | --- |
-| Deadline đã qua trước khi mở scope | Mã ứng dụng chủ động ném `java.util.concurrent.TimeoutException` |
-| Scope đang thực thi thì hết ngân sách | `join()` theo chính sách mặc định ném `ExecutionException` có cause là `CancelledByTimeoutException` |
+| Deadline already passed before opening scope | Application code proactively throws `java.util.concurrent.TimeoutException` |
+| Scope expires while executing | `join()` under default policy throws `ExecutionException` with cause `CancelledByTimeoutException` |
 
-Ngoại lệ `TimeoutException` trong `loadBefore` do chính mã ứng dụng tạo ra. Nó không phải ngoại lệ timeout trực tiếp mà `join()` của ví dụ JDK 27 đang ném.
+The `TimeoutException` in `loadBefore` is created by application code itself. It is not a direct timeout exception thrown by `join()` in the JDK 27 example.
 
-Hãy tính thời gian còn lại sát lúc bắt đầu công việc cần giới hạn. Nếu có thêm một giai đoạn chờ dài giữa việc tính `remaining` và mở scope, giá trị đó đã không còn phản ánh đúng ngân sách còn lại.
+Compute remaining time right before starting the bounded work. If there is another long wait between computing `remaining` and opening the scope, that value no longer reflects the actual remaining budget.
 
-## 6. Dùng đồng hồ đơn điệu cho ngân sách trong cùng JVM
+## 6. Using a Monotonic Clock for Budgets Within the Same JVM
 
-`Instant` thuận tiện khi trao đổi một mốc thời gian. Với việc đo khoảng thời gian đã trôi qua bên trong cùng JVM, `System.nanoTime()` phù hợp hơn đồng hồ lịch. Giá trị tuyệt đối của nó không có ý nghĩa như một thời điểm UTC và không được truyền sang JVM khác để so sánh. Xem [System.nanoTime](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime()).
+`Instant` is convenient when exchanging a wall-clock timestamp. For measuring elapsed durations within the same JVM, `System.nanoTime()` is more suitable than a wall clock. Its absolute value has no meaning as a UTC timestamp and must not be sent to another JVM for comparison. See [`System.nanoTime`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime()).
 
-Một lớp ngân sách nhỏ có thể được thêm dưới dạng lớp lồng trong `TimeoutScopeDemo`:
+A small budget class can be added as a nested class in `TimeoutScopeDemo`:
 
 ```java
 static final class RequestBudget {
@@ -307,33 +307,33 @@ static final class RequestBudget {
 }
 ```
 
-Lớp này phục vụ ngân sách yêu cầu ngắn, chẳng hạn vài trăm mili giây hoặc vài giây. Mỗi lần cần bắt đầu một giai đoạn, gọi lại `remaining()` thay vì lưu và dùng lại một `Duration` đã tính từ lâu.
+This class serves short request budgets, such as a few hundred milliseconds or a few seconds. Each time a new stage is about to start, call `remaining()` again instead of storing and reusing an old computed `Duration`.
 
-Ví dụ trong một phương thức xử lý có khai báo các ngoại lệ tương ứng:
+Example in a handler method declaring the corresponding exceptions:
 
 ```java
 var budget = new RequestBudget(Duration.ofMillis(800));
 
-// Những giai đoạn thực hiện sau thời điểm này cùng tiêu thụ ngân sách.
+// Subsequent stages after this point share the budget consumption.
 Dashboard dashboard = loadDashboard(budget.remaining());
 ```
 
-Nếu còn một tầng gọi dịch vụ khác, truyền cùng đối tượng `budget` cho tầng đó để nó tự lấy thời gian còn lại lúc sắp bắt đầu thao tác. Nếu giới hạn riêng của dịch vụ là 200 ms và ngân sách yêu cầu còn 130 ms, chỉ cấp tối đa 130 ms cho lần gọi.
+If another service-call layer exists, pass the same `budget` object to that layer so it fetches remaining time right before starting its operation. If the service's own cap is 200 ms and the request budget has 130 ms left, grant at most 130 ms for that call.
 
-Hai nguyên tắc thiết kế:
+Two design principles:
 
-- Đối với cùng một yêu cầu, các tầng dùng chung một ngân sách gốc.
-- Ngân sách của một thao tác không vượt phần thời gian còn lại của yêu cầu.
+- For the same request, layers share one root budget.
+- An operation's budget never exceeds the request's remaining time.
 
-Đây vẫn là cơ chế quản lý ngân sách mang tính phối hợp. Giữa phép đo và lúc bắt đầu thao tác luôn có một khoảng chuyển tiếp; nó không tạo ra bảo đảm thời gian thực cứng.
+This remains a cooperative budgeting mechanism. Between measurement and operation start there is always a small transition gap; it does not provide hard real-time guarantees.
 
-## 7. Tác vụ con phải phản hồi việc hủy
+## 7. Subtasks Must Respond to Cancellation
 
-Scope có thể phát tín hiệu interrupt, nhưng mã tác vụ quyết định nó có thoát sớm hay không.
+The scope can send an interrupt signal, but task code decides whether it exits early.
 
-Với tác vụ đang gọi một phương thức interruptible như `Thread.sleep`, hãy cho `InterruptedException` truyền ra khi không có lý do xử lý tại chỗ. Các phương thức `readProfile` và `readStock` ở ví dụ đã chọn cách này.
+For a task calling an interruptible method like `Thread.sleep`, let `InterruptedException` propagate when there is no reason to handle it locally. The `readProfile` and `readStock` methods in the example chose this approach.
 
-Với đoạn tính toán kéo dài, có thể đặt điểm kiểm tra giữa các đơn vị công việc:
+For long computational sections, place check points between units of work:
 
 ```java
 static long sumValues(int[] values) throws InterruptedException {
@@ -351,35 +351,35 @@ static long sumValues(int[] values) throws InterruptedException {
 }
 ```
 
-Trong mẫu này, `Thread.interrupted()` vừa kiểm tra vừa xóa cờ để phương thức báo việc gián đoạn bằng `InterruptedException`. Nếu chỉ cần quan sát trạng thái mà không xóa cờ, dùng `Thread.currentThread().isInterrupted()`. Xem [Thread.interrupted](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interrupted()).
+In this pattern, `Thread.interrupted()` both checks and clears the flag so the method signals interruption via `InterruptedException`. If you only want to observe status without clearing the flag, use `Thread.currentThread().isInterrupted()`. See [`Thread.interrupted`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interrupted()).
 
-Tránh bắt `InterruptedException` rồi tiếp tục một thao tác dài như chưa có yêu cầu hủy. Nếu biên API không thể khai báo ngoại lệ này, cần kết thúc công việc theo hợp đồng của biên đó và khôi phục trạng thái interrupt khi thích hợp.
+Avoid catching `InterruptedException` and continuing a long operation as if no cancellation request occurred. If an API boundary cannot declare this exception, end the work according to that boundary's contract and restore the interrupt status when appropriate.
 
-### Phần việc của owner cũng phải ngắn
+### Owner Work Must Also Be Short
 
-Timeout không phải một cơ chế cưỡng bức ngắt toàn bộ mã Java của owner. Nếu owner thực hiện một bước tính toán dài giữa các lần fork và `join()`, bước đó vẫn có thể làm yêu cầu chậm.
+A timeout is not a mechanism that forcibly aborts arbitrary Java code in the owner. If the owner runs a long computation between forks and `join()`, that step can still slow down the request.
 
-Trong vòng lặp tạo nhiều tác vụ, có thể kiểm tra `scope.isCancelled()` để tránh chuẩn bị thêm công việc sau khi scope đã bị hủy. Kiểm tra này chỉ cho biết trạng thái hủy; nó không chứng minh các luồng con đã kết thúc.
+In a loop creating many tasks, you can check `scope.isCancelled()` to avoid preparing extra work after the scope has already been cancelled. This check only reports cancellation status; it does not prove child threads have finished.
 
-Hãy giữ giai đoạn fork ngắn và luôn đi đến điểm phối hợp kết quả theo cấu trúc dự kiến. Với scope lồng nhau, mỗi tầng cần đóng scope do mình mở trước khi tầng bên ngoài kết thúc.
+Keep the forking phase short and always proceed to the result-coordination point per the intended structure. With nested scopes, each layer must close the scope it opened before the outer layer finishes.
 
-### Khi việc đóng scope kéo dài
+### When Scope Closing Takes Long
 
-Có ba nhóm nguyên nhân cần phân biệt:
+There are three categories of causes to distinguish:
 
-| Nhóm nguyên nhân | Hướng thiết kế |
+| Cause Category | Design Direction |
 | --- | --- |
-| Tác vụ không kiểm tra hủy trong đoạn tính toán dài | Chia công việc thành phần đủ nhỏ và đặt điểm kiểm tra |
-| Thư viện đang chờ thao tác không phản hồi interrupt | Dùng timeout/cơ chế hủy mà chính thư viện hỗ trợ |
-| Cleanup làm quá nhiều việc hoặc chờ không giới hạn | Thu hẹp cleanup và kiểm soát các thao tác chờ bên trong |
+| Task does not check cancellation in long computation | Split work into small enough chunks and add checkpoints |
+| Library waits on an operation unresponsive to interrupts | Use the library's own supported timeout/cancellation mechanism |
+| Cleanup does too much work or waits unboundedly | Narrow cleanup and bound any waiting calls inside it |
 
-Dành riêng một phần ngân sách dự kiến cho cleanup có thể giúp đạt mục tiêu độ trễ. Tuy nhiên, `withTimeout` không đặt một giới hạn riêng cho `close()`. Nếu cần ranh giới cưỡng bức cho công việc không thể hủy hợp tác, phải thiết kế ranh giới thực thi khác, chẳng hạn tiến trình được quản lý riêng.
+Reserving a portion of expected budget for cleanup can help meet latency targets. However, `withTimeout` does not place a separate bound on `close()`. If you need a hard boundary for work that cannot be cancelled cooperatively, design a separate execution boundary, such as a separately managed process.
 
-## 8. Phối hợp timeout của scope với timeout I/O
+## 8. Coordinating Scope Timeouts with I/O Timeouts
 
-Một ngân sách cho toàn bộ nhóm tác vụ và timeout của thao tác I/O giải quyết hai lớp vấn đề liên quan. Ví dụ, khi tác vụ con gửi HTTP request, có thể đặt timeout riêng cho request dựa trên ngân sách còn lại.
+A budget for the whole task group and a timeout on an I/O operation solve two related layers of problems. For example, when a subtask sends an HTTP request, you can set a per-request timeout based on remaining budget.
 
-Thêm các import:
+Add imports:
 
 ```java
 import java.io.IOException;
@@ -390,7 +390,7 @@ import java.net.http.HttpResponse;
 import java.util.concurrent.TimeoutException;
 ```
 
-Phương thức sau có thể đặt trong `TimeoutScopeDemo` cùng lớp `RequestBudget`:
+The following method can be placed in `TimeoutScopeDemo` alongside `RequestBudget`:
 
 ```java
 static String fetchText(
@@ -420,63 +420,63 @@ static String fetchText(
 }
 ```
 
-Bên gọi cung cấp `HttpClient` và URI phù hợp. Phương thức này minh họa cách giới hạn thời gian, chưa đặt chính sách xử lý HTTP status cho nghiệp vụ cụ thể.
+The caller supplies an appropriate `HttpClient` and URI. This method illustrates time bounding and does not yet set business policy for HTTP status codes.
 
-`HttpRequest.Builder.timeout` có hợp đồng timeout riêng và có thể dẫn đến `HttpTimeoutException`. Xem [timeout của HTTP request](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration)).
+`HttpRequest.Builder.timeout` has its own timeout contract and can lead to `HttpTimeoutException`. See [HTTP request timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration)).
 
-Nếu `fetchText` được fork trong scope mặc định:
+If `fetchText` is forked in the default scope:
 
-- Lỗi HTTP timeout xảy ra trước có thể làm tác vụ thất bại; cause của `ExecutionException` sẽ phản ánh lỗi tác vụ.
-- Timeout chung của scope được báo bằng marker `CancelledByTimeoutException` như phần 3.
-- Việc owner bị interrupt khi chờ là một đường điều khiển riêng.
+- An HTTP timeout occurring first can fail the task; the cause of `ExecutionException` will reflect the task failure.
+- Overall scope timeout is reported via the `CancelledByTimeoutException` marker as in section 3.
+- The owner being interrupted while waiting is a separate control path.
 
-Không gom cả ba thành một nhãn “request chậm”. Việc phân biệt giúp xác định đúng tầng đang tiêu thụ ngân sách.
+Do not lump all three under a single “slow request” label. Distinguishing them identifies which layer is consuming the budget.
 
-Với HTTP, hủy phía client cũng không bảo đảm hệ thống ở xa chưa xử lý yêu cầu. Hợp đồng `HttpClient.send` nêu rõ việc thử hủy trao đổi khi bị interrupt có thể diễn ra sau khi request đã được gửi. Vì vậy, nếu một thao tác làm thay đổi dữ liệu cần thử lại, thiết kế nghiệp vụ phải tính đến khả năng lần trước đã có hiệu lực. Xem [HttpClient.send](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html#send(java.net.http.HttpRequest,java.net.http.HttpResponse.BodyHandler)).
+With HTTP, client-side cancellation also does not guarantee the remote system has not processed the request. The `HttpClient.send` contract states that attempts to cancel an exchange upon interruption may happen after the request was already sent. Therefore, if a data-mutating operation is retried, business design must account for the possibility that the prior attempt took effect. See [`HttpClient.send`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html#send(java.net.http.HttpRequest,java.net.http.HttpResponse.BodyHandler)).
 
-## 9. Phân loại outcome và quyết định xử lý
+## 9. Classifying Outcomes and Deciding Handling
 
-Bảng sau áp dụng cho scope được mở bằng `open(configOperator)` như ví dụ, dùng chính sách mặc định của JDK 27:
+The following table applies to a scope opened with `open(configOperator)` as in the example, using JDK 27's default policy:
 
-| Tình huống | Dấu hiệu ở điểm phối hợp | Hướng xử lý |
+| Situation | Signal at Coordination Point | Handling Direction |
 | --- | --- | --- |
-| Tất cả tác vụ cần thiết thành công | `join()` hoàn tất bình thường | Đọc kết quả rồi tạo phản hồi |
-| Một tác vụ thất bại | `ExecutionException` mang lỗi tác vụ trong cause | Phân loại lỗi nghiệp vụ hoặc lỗi phụ thuộc |
-| Scope bị hủy bởi timeout | `ExecutionException` có cause là `CancelledByTimeoutException` | Áp dụng chính sách quá hạn của yêu cầu |
-| Owner bị interrupt trước hoặc trong lúc chờ | `InterruptedException` | Cho phép yêu cầu hủy truyền ra, thực hiện cleanup |
-| Cleanup còn chạy | Chưa ra khỏi bước đóng scope | Chờ đóng và quan sát nguyên nhân dừng chậm |
+| All required tasks succeed | `join()` completes normally | Read results and build response |
+| One task fails | `ExecutionException` carrying task error in cause | Classify business or dependency failure |
+| Scope cancelled by timeout | `ExecutionException` with cause `CancelledByTimeoutException` | Apply request expiration policy |
+| Owner interrupted before or during wait | `InterruptedException` | Allow cancellation to propagate, perform cleanup |
+| Cleanup still running | Not yet past scope closing | Wait for close and investigate slow shutdown cause |
 
-Nếu thay bằng một `Joiner` riêng, hãy đọc hợp đồng outcome của joiner đó. JDK 27 cho phép policy và kiểu ngoại lệ khác nhau; một joiner riêng còn có thể tạo kết quả cho trường hợp timeout. Xem [StructuredTaskScope.Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
+If replaced with a custom `Joiner`, read that joiner's outcome contract. JDK 27 permits different policies and exception types; a custom joiner can even produce a result for timeout cases. See [`StructuredTaskScope.Joiner`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
 
-Chính sách fallback cũng cần được quyết định rõ: dữ liệu nào bắt buộc, dữ liệu nào có thể dùng bản cache, và kết quả quá hạn còn giá trị hay không. Đặt quyết định đó ở tầng hiểu yêu cầu nghiệp vụ. Dù đã chọn fallback, bước đóng scope vẫn cần hoàn tất.
+Fallback policy must also be defined explicitly: which data is mandatory, which can use cached values, and whether expired results retain value. Place that decision in the layer that understands business requirements. Even when a fallback is chosen, scope closing still must complete.
 
-Khi timeout và một lỗi phụ thuộc xảy ra gần nhau, hãy xử lý outcome thực tế quan sát được. Không dùng thứ tự các dòng log từ nhiều luồng làm bằng chứng duy nhất cho nguyên nhân.
+When a timeout and a dependency failure happen close together, handle the actual observed outcome. Do not use the order of log lines from multiple threads as sole proof of root cause.
 
-## 10. Quan sát và thực hành
+## 10. Observing and Practicing
 
-Để phân biệt thời gian chờ kết quả với thời gian thu hồi công việc, có thể ghi nhận ba mốc:
+To distinguish waiting for results from reclaiming work, record three milestones:
 
 ```text
 scope_opened      join_outcome                 scope_closed
      |-----------------|----------------------------|
-       pha thực thi        pha đóng và thoát scope
+       execution phase      closing and exit phase
 ```
 
-Trong ví dụ có `catch` ngay quanh `join()`, mốc `join_outcome` được ghi ở catch bên trong; mốc `scope_closed` được ghi sau câu lệnh `try`-with-resources hoặc ở catch bên ngoài. Dùng `System.nanoTime()` cho chênh lệch trong cùng JVM.
+In the example with a `catch` directly around `join()`, `join_outcome` is recorded in the inner catch; `scope_closed` is recorded after the `try`-with-resources statement or in the outer catch. Use `System.nanoTime()` for deltas within the same JVM.
 
-Khi đọc log, cần biết scope thuộc yêu cầu nào, outcome là gì, tác vụ nào đang dừng và thời gian đóng kéo dài bao lâu. Tên `dashboard` trong ví dụ giúp nhận diện phạm vi công việc; mã ứng dụng thực tế có thể gắn thêm định danh yêu cầu trong hệ thống quan sát.
+When reading logs, you need to know which request the scope belongs to, what the outcome was, which tasks were stopping, and how long closing took. The name `dashboard` in the example helps identify the work boundary; real application code can attach a request identifier in the observability system.
 
-Thử các kịch bản sau với chương trình ở phần 3:
+Try the following scenarios with the program from section 3:
 
-| Thay đổi | Điều cần quan sát |
+| Change | What to Observe |
 | --- | --- |
-| Giảm thời gian ngủ của cả hai tác vụ xuống dưới ngân sách | Kết quả `Dashboard` được tạo sau `join` thành công |
-| Giữ một tác vụ chậm và cleanup ngắn | Marker timeout và thời điểm thoát scope |
-| Dùng bản `readStock` có cleanup mô phỏng 400 ms | Khoảng cách giữa `join_outcome` và `scope_closed` |
-| Làm một tác vụ ném lỗi trước timeout | Cause là lỗi tác vụ thay vì marker timeout chung |
-| Truyền deadline đã qua vào `loadBefore` | Mã ứng dụng từ chối trước khi mở scope |
-| Tiêu thụ một phần `RequestBudget` rồi gọi dịch vụ | Ngân sách được cấp là phần còn lại |
+| Lower sleep times of both tasks below budget | `Dashboard` result built after `join` succeeds |
+| Keep one task slow and cleanup short | Timeout marker and scope exit timing |
+| Use the `readStock` version with 400 ms simulated cleanup | Gap between `join_outcome` and `scope_closed` |
+| Have a task throw before timeout | Cause is the task failure instead of the general timeout marker |
+| Pass an already-elapsed deadline to `loadBefore` | Application code rejects before opening the scope |
+| Consume part of `RequestBudget` then call service | Granted budget is the remaining portion |
 
-Khi viết kiểm thử cho những kịch bản đồng thời, nên dùng cơ chế đồng bộ như latch để điều khiển lúc tác vụ bắt đầu và lúc cleanup được phép kết thúc. Tránh kiểm thử chỉ dựa vào việc tổng thời gian phải bằng chính xác một con số mili giây.
+When writing tests for concurrent scenarios, use synchronization primitives like latches to control when tasks start and when cleanup is allowed to finish. Avoid tests that rely solely on total duration equaling an exact millisecond number.
 
-Trước khi áp dụng mẫu vào một yêu cầu thực tế, hãy xác định được: ngân sách bắt đầu ở đâu, ai truyền thời gian còn lại, tác vụ phản hồi interrupt bằng cách nào, và tài nguyên nào cần được đóng trước khi scope có thể kết thúc.
+Before applying this pattern to a real request, determine: where the budget starts, who passes remaining time, how tasks respond to interrupts, and which resources must close before the scope can end.

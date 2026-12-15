@@ -1,76 +1,76 @@
-# Pipeline với nguồn rỗng, null, trùng lặp và dữ liệu biên
+# Pipelines with Empty Sources, Nulls, Duplicates, and Boundary Data
 
-## 1. Vì sao phải thiết kế pipeline cho dữ liệu bất thường?
+## 1. Why design pipelines for anomalous data?
 
-Một pipeline xử lý dữ liệu thường nhận đầu vào từ API, file, database, message broker hoặc một bước xử lý trước đó. Dữ liệu thực tế có thể chứa:
+A data processing pipeline typically receives input from an API, file, database, message broker, or an upstream processing step. Real-world data can contain:
 
-- Nguồn không có bản ghi nào.
-- Tham chiếu nguồn bị null hoặc không được khởi tạo.
-- Một phần tử null nằm giữa danh sách.
-- Bản ghi tồn tại nhưng một hoặc nhiều field bị null.
-- Chuỗi rỗng, chuỗi chỉ có khoảng trắng hoặc ID sai định dạng.
-- Hai bản ghi có cùng khóa nghiệp vụ.
-- Số ở sát giới hạn kiểu dữ liệu, phép cộng bị overflow.
-- Timestamp ở ranh giới ngày, tháng, năm hoặc daylight-saving transition.
-- Dữ liệu Unicode, precision/scale khác nhau hoặc giá trị vượt miền cho phép.
+- A source with no records at all.
+- A null or uninitialized source reference.
+- A null element in the middle of a list.
+- A record that exists, but has one or more null fields.
+- Empty strings, whitespace-only strings, or malformed IDs.
+- Two records sharing the same business key.
+- Numbers near data-type limits where addition overflows.
+- Timestamps on day, month, year boundaries, or daylight-saving transitions.
+- Unicode data, differing precision/scale, or out-of-range values.
 
-Nếu pipeline chỉ được kiểm thử với danh sách nhỏ, đầy đủ và sạch, các lỗi này thường xuất hiện muộn ở production. Một pipeline đáng tin cậy phải **xác định rõ hợp đồng dữ liệu**, phân biệt các trường hợp bất thường, có chính sách xử lý nhất quán và có test chứng minh hành vi tại biên.
+If a pipeline is only tested with small, complete, clean lists, these bugs often surface late in production. A reliable pipeline must **clearly define its data contract**, distinguish anomalous cases, enforce a consistent handling policy, and have tests proving boundary behavior.
 
-Bài thuộc chủ đề cha **“Kiểm thử và tối ưu”**, đề bài trực tiếp **“Pipeline với nguồn rỗng, null, trùng lặp và dữ liệu biên”**. Nội dung sử dụng Java 17+ và các API Java hiện hành; ví dụ chạy độc lập không cần database hay thư viện ngoài. Trọng tâm là cách kiểm thử và tối ưu pipeline theo đúng semantics của dữ liệu, không che lỗi bằng các giá trị mặc định.
+This article belongs to the parent topic **"Testing and Optimization"**, covering **"Pipelines with Empty Sources, Nulls, Duplicates, and Boundary Data"**. The content uses Java 17+ and current Java APIs; the examples run standalone without a database or external libraries. The focus is on how to test and optimize pipelines according to data semantics rather than masking errors with default values.
 
-### Mục tiêu học tập
+### Learning objectives
 
-1. Phân biệt null source, empty source, null row và null field.
-2. Đặt hợp đồng rõ ràng cho dữ liệu hợp lệ, dữ liệu bị từ chối và lỗi cấp nguồn.
-3. Chọn duplicate key và quy tắc xử lý duplicate có tính xác định.
-4. Xử lý ranh giới số nguyên, overflow, decimal precision và dữ liệu thời gian.
-5. Giữ thứ tự và tính ổn định của kết quả.
-6. Viết pipeline một lượt với độ phức tạp phù hợp.
-7. Kiểm thử bằng boundary cases, invariants và các biến thể đầu vào.
-8. Tách lỗi của một record khỏi lỗi khiến toàn bộ batch không thể xử lý.
-9. Biết giới hạn của parallel processing và deduplication phân tán.
-10. Đo hiệu năng bằng dữ liệu đại diện trước khi tối ưu.
-11. Tạo báo cáo accepted/rejected để có thể quan sát chất lượng nguồn dữ liệu.
-12. Xây dựng một chương trình Java 17+ có test chạy được ngay.
+1. Distinguish between a null source, empty source, null row, and null field.
+2. Establish clear contracts for valid data, rejected data, and source-level errors.
+3. Choose deterministic duplicate keys and duplicate-handling rules.
+4. Handle integer boundaries, overflow, decimal precision, and temporal data.
+5. Preserve result order and determinism.
+6. Write a single-pass pipeline with appropriate complexity.
+7. Test using boundary cases, invariants, and input variants.
+8. Isolate single-record errors from errors that fail the entire batch.
+9. Understand the limits of parallel processing and distributed deduplication.
+10. Measure performance using representative data before optimizing.
+11. Produce accepted/rejected reports to observe data source quality.
+12. Build a runnable Java 17+ program with tests.
 
-## 2. Trước tiên: phân biệt các trạng thái nguồn
+## 2. First: distinguish source states
 
-Không nên gộp tất cả trường hợp “không có dữ liệu” thành một trạng thái.
+Do not lump all "no data" cases into a single state.
 
-| Trạng thái | Ví dụ | Ý nghĩa | Hợp đồng nên xác định |
+| State | Example | Meaning | Contract to define |
 | --- | --- | --- | --- |
-| Null source | `source == null` | Không có collection để xử lý | Thường là lỗi hợp đồng, ném exception |
-| Empty source | `source.isEmpty()` | Nguồn hợp lệ nhưng không có bản ghi | Trả kết quả rỗng |
-| Null row | Danh sách chứa phần tử null | Một record không tồn tại | Reject/skip có lý do |
-| Null field | `row.id() == null` | Record tồn tại nhưng thiếu field bắt buộc | Validate và reject hoặc áp dụng business rule |
-| Blank field | `""` hoặc chuỗi toàn whitespace | Có string nhưng không có nội dung hữu ích | Reject nếu field bắt buộc |
-| Duplicate row | Hai record cùng business key | Nhiều bản ghi đại diện cùng một định danh | Áp dụng duplicate policy |
-| Boundary value | `Long.MAX_VALUE` | Giá trị hợp lệ ở biên kiểu dữ liệu | Chấp nhận hoặc reject theo domain range |
+| Null source | `source == null` | No collection to process | Usually a contract violation; throw an exception |
+| Empty source | `source.isEmpty()` | Valid source with zero records | Return an empty result |
+| Null row | List contains a null element | A record does not exist | Reject/skip with a reason |
+| Null field | `row.id() == null` | Record exists but lacks a required field | Validate and reject, or apply a business rule |
+| Blank field | `""` or whitespace-only string | String exists but has no meaningful content | Reject if field is required |
+| Duplicate row | Two records with the same business key | Multiple records represent the same identifier | Apply the duplicate policy |
+| Boundary value | `Long.MAX_VALUE` | Valid value at the data-type limit | Accept or reject per domain range |
 
-**Null source và empty source không tương đương.** Một API nhận `List<T>` có thể quy định null là caller đã vi phạm hợp đồng, còn empty list là kết quả hợp lệ khi query không có row. Nếu tự động đổi null thành empty list, pipeline có thể che lỗi cấu hình, lỗi mapping hoặc thiếu dữ liệu upstream.
+**A null source and an empty source are not equivalent.** An API accepting `List<T>` may specify that null is a caller contract violation, whereas an empty list is a valid query result with zero rows. Silently converting null into an empty list can mask configuration bugs, mapping errors, or missing upstream data.
 
-### 2.1. Quy ước cho ví dụ trong bài
+### 2.1. Conventions for the examples in this article
 
-Chương trình minh họa xử lý một danh sách measurement:
+The demonstration program processes a list of measurements:
 
-- Null source: ném `NullPointerException` với thông điệp rõ ràng.
-- Empty source: trả kết quả rỗng, tổng bằng 0, min/max không có.
-- Null record: reject với `NULL_RECORD`.
-- Null ID: reject với `NULL_ID`.
-- ID rỗng/whitespace: reject với `BLANK_ID`.
-- Null value: reject với `NULL_VALUE`.
-- Duplicate ID: reject với `DUPLICATE_ID`.
-- ID được trim bằng `String.strip()`; phân biệt chữ hoa/chữ thường.
-- Với duplicate hợp lệ, **bản ghi hợp lệ đầu tiên thắng**.
-- Một bản ghi invalid không chiếm ID; bản ghi hợp lệ phía sau vẫn được nhận.
-- Giá trị kiểu long được chấp nhận toàn miền; tổng dùng `BigInteger` để không overflow.
-- Kết quả giữ thứ tự input và trả các list không thể sửa đổi.
+- Null source: throw `NullPointerException` with a clear message.
+- Empty source: return an empty result, sum of 0, and absent min/max.
+- Null record: reject with `NULL_RECORD`.
+- Null ID: reject with `NULL_ID`.
+- Empty/whitespace ID: reject with `BLANK_ID`.
+- Null value: reject with `NULL_VALUE`.
+- Duplicate ID: reject with `DUPLICATE_ID`.
+- IDs are trimmed with `String.strip()`; comparison is case-sensitive.
+- For valid duplicates, **the first valid record wins**.
+- An invalid record does not claim an ID; a subsequent valid record is still accepted.
+- `long` values are accepted across the full range; the sum uses `BigInteger` to avoid overflow.
+- Results preserve input order and return unmodifiable lists.
 
-Đây là một **policy mẫu có chủ đích**, không phải quy tắc chung cho mọi domain. Pipeline sản phẩm phải chọn policy phù hợp với ý nghĩa dữ liệu của mình.
+This is an **intentional sample policy**, not a universal rule for every domain. Production pipelines must choose policies that match their data semantics.
 
-## 3. Thiết kế hợp đồng dữ liệu trước khi viết code
+## 3. Design the data contract before writing code
 
-Một pipeline nên mô tả được đầu vào, các bước biến đổi và đầu ra.
+A pipeline should clearly describe its inputs, transformation steps, and outputs.
 
 ```text
 Raw source
@@ -96,21 +96,21 @@ Accepted records -----> Aggregate / transform
 Immutable result / next stage
 ```
 
-Thứ tự các bước rất quan trọng. Ví dụ, nếu một record có ID hợp lệ nhưng value null, pipeline có nên đánh dấu ID đó đã xuất hiện hay không? Trong policy mẫu, **validation xảy ra trước duplicate detection**. Vì thế record invalid không làm một record valid phía sau bị coi là duplicate.
+Step ordering matters greatly. For instance, if a record has a valid ID but a null value, should the pipeline mark that ID as already seen? In the sample policy, **validation happens before duplicate detection**. Thus, an invalid record does not cause a later valid record to be treated as a duplicate.
 
-### 3.1. Lỗi cấp nguồn và lỗi cấp record
+### 3.1. Source-level errors vs. record-level errors
 
-Có hai phạm vi lỗi khác nhau:
+There are two distinct error scopes:
 
-**Lỗi cấp nguồn/batch** làm pipeline không thể tiếp tục theo hợp đồng, ví dụ source null, source không đọc được, schema không đúng hoặc transaction đã thất bại. Các lỗi này thường cần throw exception hoặc fail batch.
+**Source/batch-level errors** prevent the pipeline from continuing per contract, such as a null source, unreadable source, invalid schema, or failed transaction. These errors typically throw an exception or fail the batch.
 
-**Lỗi cấp record** chỉ ảnh hưởng một phần tử, ví dụ null row, thiếu ID, value null hoặc duplicate key. Nếu business cho phép partial acceptance, có thể đưa record vào danh sách rejected và tiếp tục xử lý record khác.
+**Record-level errors** affect only a single element, such as a null row, missing ID, null value, or duplicate key. If the business allows partial acceptance, the record can be placed in a rejected list while processing continues for other records.
 
-Không tự động biến mọi exception thành rejected row. Ví dụ lỗi database connection, lỗi deserialize do schema mismatch hoặc lỗi lập trình không nên bị bỏ qua như một record không hợp lệ bình thường.
+Do not automatically turn every exception into a rejected row. Database connection failures, deserialization errors caused by schema mismatches, or programming bugs should not be swallowed like ordinary invalid records.
 
-### 3.2. Reject có lý do, không chỉ lọc bỏ
+### 3.2. Reject with a reason, do not just filter out
 
-Cách dễ viết nhưng khó vận hành:
+Easy to write, hard to operate:
 
 ```java
 List<Record> accepted = source.stream()
@@ -119,43 +119,43 @@ List<Record> accepted = source.stream()
         .toList();
 ```
 
-Code này âm thầm loại record null và record thiếu ID. Sau khi chạy, hệ thống không biết đã loại bao nhiêu record, vì sao bị loại và dữ liệu nào cần sửa.
+This code silently drops null records and records missing an ID. After running, the system has no idea how many records were dropped, why they were dropped, or which data needs fixing.
 
-Một pipeline kiểm thử/production tốt hơn trả cả:
+A better testable/production pipeline returns all of:
 
-- Danh sách record hợp lệ.
-- Danh sách record bị từ chối.
-- Vị trí nguồn của record.
-- Lý do reject dạng enum/code ổn định.
-- Các chỉ số tổng hợp cần thiết.
+- The list of valid records.
+- The list of rejected records.
+- The record's source position.
+- A stable enum/code rejection reason.
+- Needed aggregate metrics.
 
-Không log nguyên record nếu có PII/secrets; có thể ghi source index, reason, correlation ID và một identifier đã được bảo vệ theo policy.
+Do not log raw records if they contain PII or secrets; you can record the source index, reason, correlation ID, and an identifier protected according to policy.
 
-### 3.3. Partial acceptance hay all-or-nothing?
+### 3.3. Partial acceptance or all-or-nothing?
 
-Hai chính sách đều có thể đúng:
+Both policies can be valid:
 
-| Policy | Hành vi | Dùng khi |
+| Policy | Behavior | When to use |
 | --- | --- | --- |
-| Partial acceptance | Nhận record hợp lệ, reject record lỗi, trả report | Batch import có thể xử lý từng dòng độc lập |
-| All-or-nothing | Chỉ commit nếu mọi record đều hợp lệ | Giao dịch nghiệp vụ cần tính nguyên tử |
-| Quarantine | Tách record lỗi sang vùng xử lý riêng | Cần sửa/replay dữ liệu sau khi điều tra |
-| Fail-fast | Gặp lỗi hợp đồng nghiêm trọng thì dừng | Schema/config/source không đáng tin |
+| Partial acceptance | Accept valid records, reject invalid ones, return report | Batch imports where lines can be processed independently |
+| All-or-nothing | Commit only if every record is valid | Business transactions requiring atomicity |
+| Quarantine | Route invalid records to a separate area | Data needs inspection/fixing/replay |
+| Fail-fast | Stop immediately on severe contract violation | Untrusted schema/config/source |
 
-Nếu batch là một giao dịch tài chính phải nguyên tử, không được lấy ví dụ partial acceptance trong bài rồi áp dụng trực tiếp mà không có business approval. Việc chọn policy là một phần của contract, không chỉ là lựa chọn kỹ thuật.
+If a batch is a financial transaction that must be atomic, do not take the partial-acceptance example from this article and apply it directly without business approval. Choosing the policy is part of the contract, not just a technical detail.
 
-## 4. Null: kiểm thử từng tầng riêng biệt
+## 4. Nulls: test each layer separately
 
 ### 4.1. Null source
 
 ```java
 List<Measurement> source = null;
-process(source); // Hợp đồng ví dụ: ném NullPointerException
+process(source); // Example contract: throws NullPointerException
 ```
 
-Nên fail sớm ở boundary bằng `Objects.requireNonNull(source, "...")`. Không chờ đến `source.size()` hoặc iterator để nhận một NPE khó hiểu.
+Fail fast at the boundary with `Objects.requireNonNull(source, "...")`. Do not wait until `source.size()` or an iterator triggers a cryptic NPE.
 
-Nếu API muốn chấp nhận null như empty, hãy ghi rõ trong Javadoc và test riêng. Đừng để mỗi caller tự đoán.
+If the API is intended to treat null as empty, document it clearly in Javadoc and test it separately. Do not leave callers guessing.
 
 ### 4.2. Empty source
 
@@ -169,7 +169,7 @@ assert result.min().isEmpty();
 assert result.max().isEmpty();
 ```
 
-Empty source là một kết quả hợp lệ. Khi không có accepted record, min/max phải thể hiện “không có giá trị”, ví dụ `OptionalLong.empty()`. Không trả 0 cho min/max vì 0 có thể là một giá trị thực.
+An empty source is a valid outcome. When there are no accepted records, min/max must express "no value", such as `OptionalLong.empty()`. Do not return 0 for min/max because 0 can be an actual data value.
 
 ### 4.3. Null row
 
@@ -181,40 +181,40 @@ List<RawMeasurement> rows = Arrays.asList(
 );
 ```
 
-`List.of(...)` không chấp nhận phần tử null; dùng `Arrays.asList` hoặc một collection có thể chứa null khi tạo test fixture như trên.
+`List.of(...)` does not accept null elements; use `Arrays.asList` or a collection capable of holding nulls when building test fixtures like this.
 
-Null row không giống null field. Trong report, phân biệt `NULL_RECORD` và `NULL_ID` để upstream có thể sửa đúng tầng.
+A null row is not the same as a null field. In the report, distinguish `NULL_RECORD` from `NULL_ID` so upstream teams can fix the right layer.
 
-### 4.4. Null field và blank field
+### 4.4. Null fields and blank fields
 
 ```java
 new RawMeasurement(null, 10L);  // null ID
 new RawMeasurement("   ", 10L); // blank ID
 new RawMeasurement("A", null);  // null value
-new RawMeasurement("A", 0L);    // zero là một giá trị hợp lệ trong demo
+new RawMeasurement("A", 0L);    // zero is a valid value in the demo
 ```
 
-Không dùng `Objects.toString(value, "0")` hoặc `Optional.ofNullable(value).orElse(0L)` để tự động đổi null thành 0 nếu domain không quy định như vậy. Null có thể có nghĩa thiếu dữ liệu, chưa tính, không áp dụng hoặc lỗi upstream; các ý nghĩa này khác nhau.
+Do not use `Objects.toString(value, "0")` or `Optional.ofNullable(value).orElse(0L)` to silently turn null into 0 unless the domain specifies it. Null can mean missing data, not yet computed, not applicable, or an upstream bug; these meanings are distinct.
 
-### 4.5. Phân biệt null, empty và whitespace trong String
+### 4.5. Distinguishing null, empty, and whitespace in Strings
 
-- `null`: không có object String.
-- `""`: String có độ dài 0.
-- `" "`: có một ký tự space.
-- `"\t\n"`: có ký tự whitespace.
-- `" A "`: có dữ liệu nhưng bao quanh bởi whitespace.
+- `null`: no String object.
+- `""`: String of length 0.
+- `" "`: contains a space character.
+- `"\t\n"`: contains whitespace characters.
+- `" A "`: has content surrounded by whitespace.
 
-`String.isBlank()` kiểm tra chuỗi rỗng hoặc chỉ chứa whitespace. `String.strip()` loại bỏ whitespace ở đầu/cuối theo định nghĩa Unicode của Java. Các API này có từ Java 11.
+`String.isBlank()` checks whether a string is empty or contains only whitespace. `String.strip()` removes leading and trailing whitespace according to Java's Unicode definition. These APIs have been available since Java 11.
 
-Trong demo, dùng `strip()` rồi kiểm tra `isEmpty()`. Không trim tất cả field text một cách máy móc: khoảng trắng có thể có ý nghĩa trong mật khẩu, mã định danh opaque, nội dung người dùng hoặc protocol payload.
+In the demo, `strip()` is applied and then `isEmpty()` is checked. Do not mechanically trim every text field: whitespace can be significant in passwords, opaque identifiers, user content, or protocol payloads.
 
-## 5. Duplicate: xác định identity và policy rõ ràng
+## 5. Duplicates: define identity and policy clearly
 
-Deduplication không đơn giản là gọi `distinct()`. Trước tiên cần trả lời: **hai record được coi là cùng một record theo tiêu chí nào?**
+Deduplication is not as simple as calling `distinct()`. First, you must answer: **by what criteria are two records considered the same record?**
 
-### 5.1. Chọn duplicate key
+### 5.1. Choosing the duplicate key
 
-Ví dụ:
+Example:
 
 ```java
 record CustomerEvent(
@@ -224,63 +224,63 @@ record CustomerEvent(
         String payload) {}
 ```
 
-Nếu `eventId` là unique event identity, dedupe theo eventId. Nếu dedupe theo `customerId`, pipeline có thể vô tình loại các sự kiện khác nhau của cùng customer. Không dùng toàn bộ record equality nếu business identity chỉ là một field.
+If `eventId` is the unique event identity, deduplicate by `eventId`. Deduplicating by `customerId` could accidentally drop distinct events for the same customer. Do not rely on full-record equality if business identity is defined by a single field.
 
-### 5.2. Chuẩn hóa key trước khi so sánh
+### 5.2. Normalize keys before comparing
 
-Trong demo, `" A "` và `"A"` cùng được chuẩn hóa thành `"A"`, nên là duplicate. `"a"` vẫn là key khác vì policy phân biệt hoa/thường.
+In the demo, `" A "` and `"A"` both normalize to `"A"`, so they are duplicates. `"a"` remains a distinct key because the policy is case-sensitive.
 
-Nếu nghiệp vụ không phân biệt case, hãy quy định rõ và dùng locale-independent normalization, ví dụ `toUpperCase(Locale.ROOT)` hoặc `toLowerCase(Locale.ROOT)`. Không dùng default locale của máy chủ để tạo khóa, vì kết quả có thể khác giữa môi trường.
+If the business requires case-insensitivity, define it explicitly and use locale-independent normalization, such as `toUpperCase(Locale.ROOT)` or `toLowerCase(Locale.ROOT)`. Do not use the server's default locale to build keys, as results may vary across environments.
 
-Với ID Unicode, có thể cần Unicode normalization (ví dụ NFC) nếu hai chuỗi có thể biểu diễn cùng ký tự bằng các code-point sequence khác nhau. Chỉ áp dụng khi contract của identifier yêu cầu; không normalize mọi payload.
+For Unicode IDs, Unicode normalization (e.g., NFC) may be needed if two strings can represent the same characters with different code-point sequences. Apply this only when the identifier contract requires it; do not normalize arbitrary payloads.
 
-### 5.3. Các policy duplicate thường gặp
+### 5.3. Common duplicate policies
 
-| Policy | Kết quả | Câu hỏi cần quyết định |
+| Policy | Outcome | Question to decide |
 | --- | --- | --- |
-| First valid wins | Giữ record hợp lệ đầu tiên | Thứ tự nguồn có đáng tin không? |
-| Last valid wins | Giữ record hợp lệ cuối cùng | Có cần giữ vị trí ban đầu hay vị trí cuối? |
-| Reject all duplicates | Nếu key lặp, loại cả nhóm | Có cần xử lý cả record đầu tiên sau khi phát hiện lặp? |
-| Aggregate | Gộp các record cùng key | Phép gộp có associative/commutative không? |
-| Conflict | Duplicate có payload khác nhau là lỗi | Cần đối chiếu source/version nào? |
+| First valid wins | Keep the first valid record | Is source ordering reliable? |
+| Last valid wins | Keep the last valid record | Should the original or last position be preserved? |
+| Reject all duplicates | If a key repeats, drop the whole group | Does the first record also need rejecting once a repeat is detected? |
+| Aggregate | Merge records with the same key | Is the merge operation associative/commutative? |
+| Conflict | Duplicates with differing payloads are errors | Which source/version needs reconciliation? |
 
-Không có policy đúng cho mọi dữ liệu. Ví dụ trong event ingestion, first-wins có thể phù hợp nếu nguồn được sắp theo thứ tự đáng tin; với snapshot import, last-wins có thể đúng nếu có version/time ordering rõ.
+No single policy fits all data. For event ingestion, first-wins may fit if the source has a reliable ordering; for snapshot imports, last-wins may be right if there is clear version/time ordering.
 
-### 5.4. Duplicate phải được kiểm tra sau validation
+### 5.4. Duplicate checks must happen after validation
 
-Giả sử đầu vào:
+Suppose the input is:
 
 ```text
 index 0: ID=A, value=null
 index 1: ID=A, value=10
 ```
 
-Nếu duplicate detection chạy trước validation và đánh dấu ID A ngay ở index 0, record hợp lệ ở index 1 sẽ bị loại. Trong ví dụ này, record invalid không chiếm key; record valid ở index 1 được nhận.
+If duplicate detection runs before validation and marks ID `A` at index 0, the valid record at index 1 will be rejected. In this example, an invalid record does not claim a key; the valid record at index 1 is accepted.
 
-Nếu nghiệp vụ yêu cầu mọi lần xuất hiện của một key đều làm cả nhóm bị loại, cần thiết kế policy khác, có thể cần hai lượt hoặc group-by. Không thể đạt policy đó bằng first-valid-wins một lượt mà không thay đổi logic.
+If the business requires any occurrence of a repeated key to reject the entire group, a different design is needed, possibly requiring two passes or grouping. That policy cannot be achieved with single-pass first-valid-wins without changing the logic.
 
-### 5.5. Vì sao stream distinct có thể không đủ?
+### 5.5. Why stream distinct may not be enough
 
 ```java
 source.stream().distinct().toList();
 ```
 
-`distinct()` dựa trên `equals/hashCode` của object. Nó không tự biết business key cần dedupe là gì. Nếu record chứa field khác nhau nhưng cùng ID, chúng vẫn có thể không được loại. Nếu `equals` được override theo ID, thay đổi domain equality chỉ để phục vụ một pipeline cũng có thể gây side effects ở nơi khác.
+`distinct()` relies on the object's `equals/hashCode`. It does not inherently know which business key to deduplicate on. Records with different fields but the same ID might not be eliminated. Overriding `equals` solely by ID to serve one pipeline can also cause unwanted side effects elsewhere in the domain.
 
-Dùng một `Set` theo business key thường thể hiện policy rõ hơn.
+Using a `Set` keyed by the business key usually expresses the policy more clearly.
 
-## 6. Dữ liệu biên: giá trị hợp lệ ở ranh giới và giá trị vượt ranh giới
+## 6. Boundary data: valid values at limits and out-of-bounds values
 
-### 6.1. Integer và Long
+### 6.1. Integer and Long
 
-Các giá trị cần test:
+Values to test:
 
-| Kiểu | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type | Minimum value | Maximum value |
 | --- | ---: | ---: |
 | `int` | `Integer.MIN_VALUE` | `Integer.MAX_VALUE` |
 | `long` | `Long.MIN_VALUE` | `Long.MAX_VALUE` |
 
-Đừng chỉ test 0, 1 và -1. Bug overflow thường chỉ xuất hiện gần giới hạn.
+Do not test only 0, 1, and -1. Overflow bugs often surface only near the limits.
 
 ```java
 long max = Long.MAX_VALUE;
@@ -288,24 +288,24 @@ long overflow = max + 1;
 System.out.println(overflow);
 ```
 
-Phép cộng primitive long **wrap around** theo two's complement; nó không tự ném exception khi overflow. Nếu overflow phải là lỗi:
+Primitive `long` addition **wraps around** in two's complement; it does not throw an exception on overflow. If overflow must be an error:
 
 ```java
 long total = Math.addExact(a, b);
 ```
 
-Nếu tổng có thể vượt miền long nhưng vẫn là kết quả hợp lệ, dùng `BigInteger`:
+If the sum can exceed `long` range while remaining a valid result, use `BigInteger`:
 
 ```java
 BigInteger total = BigInteger.valueOf(a)
         .add(BigInteger.valueOf(b));
 ```
 
-Demo chọn `BigInteger` để có tổng chính xác mà không phải reject batch chỉ vì aggregate vượt long.
+The demo chooses `BigInteger` for an exact sum without having to reject a batch merely because the aggregate exceeds `long`.
 
-### 6.2. Decimal và tiền tệ
+### 6.2. Decimals and currency
 
-Với dữ liệu cần số thập phân chính xác, test `BigDecimal` theo cả giá trị và scale:
+For data requiring exact decimal numbers, test `BigDecimal` for both value and scale:
 
 ```java
 BigDecimal a = new BigDecimal("10.20");
@@ -315,102 +315,102 @@ System.out.println(a.compareTo(b) == 0); // true
 System.out.println(a.equals(b));         // false
 ```
 
-`compareTo` so sánh giá trị số; `equals` còn xét scale. Nếu scale là một phần contract (ví dụ tiền tệ 2 chữ số thập phân), hãy test đúng scale. Tránh dùng `new BigDecimal(0.1)` vì double đã mang biểu diễn nhị phân gần đúng; dùng string hoặc integer minor units theo domain.
+`compareTo` compares numerical value; `equals` also considers scale. If scale is part of the contract (e.g., 2 decimal places for currency), test exact scale. Avoid `new BigDecimal(0.1)` because `double` already holds an approximate binary representation; use strings or integer minor units per domain rules.
 
-Kiểm tra:
-- Giá trị 0 và -0 nếu format nguồn phân biệt.
-- Giá trị âm/dương sát giới hạn precision.
-- Scale nhỏ hơn, bằng và lớn hơn scale cho phép.
-- Làm tròn/truncate theo business policy.
-- Chuỗi decimal sai định dạng, exponent hoặc locale-specific decimal separator.
-- Giá trị vượt precision của database column.
+Check:
+- Values 0 and -0 if the source format distinguishes them.
+- Negative/positive values near precision limits.
+- Scales smaller than, equal to, and larger than the allowed scale.
+- Rounding/truncation per business policy.
+- Malformed decimal strings, exponents, or locale-specific decimal separators.
+- Values exceeding database column precision.
 
-### 6.3. Ngày giờ
+### 6.3. Dates and times
 
-Các boundary hữu ích:
+Useful boundaries:
 
-- Ngày cuối tháng và ngày đầu tháng kế tiếp.
-- Năm nhuận: 29/02 và năm không nhuận.
-- Cuối năm/đầu năm.
-- Midnight và cuối ngày.
-- Timestamp có fractional seconds sát precision của storage.
-- Time zone transition và DST gap/overlap khi domain có zone.
-- Giá trị ngoài miền mà database hoặc protocol hỗ trợ.
+- Last day of a month and first day of the next month.
+- Leap years: Feb 29 and non-leap years.
+- End of year / start of year.
+- Midnight and end of day.
+- Timestamps with fractional seconds near storage precision.
+- Time zone transitions and DST gaps/overlaps when the domain is zone-aware.
+- Values outside the range supported by the database or protocol.
 
-Dùng `LocalDate` cho ngày lịch, `Instant` cho thời điểm tuyệt đối, `OffsetDateTime` khi cần offset và `ZonedDateTime` khi cần quy tắc vùng. Không tự đổi LocalDateTime thành Instant mà không có zone policy.
+Use `LocalDate` for calendar dates, `Instant` for absolute points in time, `OffsetDateTime` when an offset is needed, and `ZonedDateTime` when zone rules are needed. Do not convert `LocalDateTime` into `Instant` without a zone policy.
 
-### 6.4. String, Unicode và giới hạn kích thước
+### 6.4. Strings, Unicode, and size limits
 
-Test các trường hợp:
-- Empty string, whitespace-only, leading/trailing spaces.
-- Chuỗi dài đúng giới hạn và vượt giới hạn một ký tự.
-- Ký tự tiếng Việt có dấu.
-- Ký tự supplementary Unicode dùng surrogate pair.
-- Hai cách mã hóa Unicode tương đương về mặt hiển thị.
-- Control characters và ký tự không được phép theo protocol.
+Test these cases:
+- Empty strings, whitespace-only, leading/trailing spaces.
+- Strings at the exact length limit and one character over.
+- Vietnamese characters with diacritics.
+- Supplementary Unicode characters using surrogate pairs.
+- Two visually equivalent Unicode encodings.
+- Control characters and characters disallowed by the protocol.
 
-Không cắt chuỗi theo byte count nếu giới hạn là Unicode code points hoặc UTF-16 units. Xác định đơn vị giới hạn trước khi validate.
+Do not truncate strings by byte count if the limit is defined in Unicode code points or UTF-16 units. Identify the limit unit before validating.
 
-### 6.5. Parsing ngoài miền
+### 6.5. Out-of-range parsing
 
-Nếu nhận numeric string:
+When receiving numeric strings:
 
 ```java
 long value = Long.parseLong(input);
 ```
 
-`Long.parseLong` ném `NumberFormatException` nếu input null, rỗng, sai định dạng hoặc vượt miền long. Hãy phân loại parse failure rõ ràng. Đừng bắt exception rồi tự gán 0.
+`Long.parseLong` throws `NumberFormatException` if the input is null, empty, malformed, or outside `long` range. Categorize parse failures clearly. Do not catch the exception and default to 0.
 
-Nếu input là JSON, phân biệt field vắng mặt với field có giá trị null và field có giá trị 0. Tầng deserialization phải giữ được khác biệt này nếu business cần.
+If input is JSON, distinguish an absent field from a field with value `null` and a field with value `0`. The deserialization layer must preserve this distinction if the business requires it.
 
-## 7. Pipeline một lượt: validation, normalization, dedup và aggregate
+## 7. Single-pass pipeline: validation, normalization, dedup, and aggregation
 
-Một cách triển khai hiệu quả cho danh sách vừa/nhỏ:
+An efficient implementation for small/medium lists:
 
-1. Kiểm tra source không null.
-2. Duyệt mỗi phần tử đúng một lần.
-3. Validate record và field bắt buộc.
-4. Normalize business key theo contract.
-5. Kiểm tra duplicate key bằng Set.
-6. Nếu hợp lệ và chưa thấy key, thêm vào accepted.
-7. Cập nhật aggregate trong cùng lượt.
-8. Nếu invalid/duplicate, thêm một rejection với reason.
-9. Trả result bất biến.
+1. Verify source is non-null.
+2. Iterate over each element once.
+3. Validate the record and required fields.
+4. Normalize the business key per contract.
+5. Check for duplicate keys using a `Set`.
+6. If valid and unseen, add to accepted.
+7. Update aggregates in the same pass.
+8. If invalid/duplicate, append a rejection with its reason.
+9. Return an immutable result.
 
-Độ phức tạp kỳ vọng:
-- Thời gian: `O(n)` với HashSet có hash distribution phù hợp.
-- Bộ nhớ: `O(u + r)`, với `u` là số accepted unique keys và `r` là số rejected rows.
+Expected complexity:
+- Time: `O(n)` with a `HashSet` having proper hash distribution.
+- Space: `O(u + r)`, where `u` is the number of accepted unique keys and `r` is the number of rejected rows.
 
-Danh sách accepted giữ thứ tự nguồn vì code append theo thứ tự input; HashSet chỉ dùng để tra cứu, không dùng để xuất kết quả.
+The accepted list preserves source order because the code appends in input order; `HashSet` is used only for lookup, not to produce output.
 
-### 7.1. Vì sao không dùng indexed get trên mọi List?
+### 7.1. Why not use indexed get on any List?
 
-`ArrayList.get(index)` có chi phí truy cập gần như hằng số, nhưng `LinkedList.get(index)` phải đi qua node. Một vòng lặp `for (int i=0; i<list.size(); i++) list.get(i)` trên LinkedList có thể thành `O(n²)`.
+`ArrayList.get(index)` has near-constant access cost, whereas `LinkedList.get(index)` must traverse nodes. A loop `for (int i=0; i<list.size(); i++) list.get(i)` on a `LinkedList` can degrade to `O(n²)`.
 
-Dùng enhanced-for/iterator như ví dụ sẽ duyệt tuyến tính cho cả ArrayList và LinkedList.
+Using enhanced-for/iterator as in the example provides linear traversal for both `ArrayList` and `LinkedList`.
 
-### 7.2. Đừng tạo nhiều intermediate collections không cần thiết
+### 7.2. Avoid creating unnecessary intermediate collections
 
-Một chuỗi `filter().map().distinct().sorted().collect()` có thể tạo thêm object/collection và nhiều lần duyệt. Stream API vẫn rất hữu ích khi pipeline biểu đạt rõ và có profiling xác nhận hiệu quả; nhưng khi cần stateful dedup, rejection diagnostics và aggregate trong một lượt, loop rõ ràng có thể đơn giản và hiệu quả hơn.
+A chain like `filter().map().distinct().sorted().collect()` can allocate extra objects/collections and perform multiple passes. The Stream API remains very useful when a pipeline is clear and profiling confirms efficiency; however, when stateful deduplication, rejection diagnostics, and aggregation are needed in one pass, an explicit loop can be simpler and more efficient.
 
-Không tối ưu chỉ dựa trên số dòng code. Đo trên dataset đại diện.
+Do not optimize based solely on line count. Measure on a representative dataset.
 
-## 8. Chương trình Java 17+ hoàn chỉnh
+## 8. Complete Java 17+ program
 
-Ví dụ dùng một measurement pipeline. Policy đã chọn:
+The example uses a measurement pipeline. Chosen policies:
 
-- Null source là lỗi hợp đồng.
-- Empty source là kết quả hợp lệ.
-- Null row/field và blank ID bị reject.
-- ID được strip, phân biệt hoa/thường.
-- Duplicate hợp lệ đầu tiên thắng.
-- Invalid row không chiếm duplicate key.
-- Long.MIN_VALUE và Long.MAX_VALUE được chấp nhận.
-- Tổng dùng BigInteger.
-- Accepted/rejected lists là immutable.
-- Source index là zero-based.
+- Null source is a contract violation.
+- Empty source is a valid outcome.
+- Null rows/fields and blank IDs are rejected.
+- IDs are stripped and case-sensitive.
+- First valid duplicate wins.
+- Invalid rows do not claim duplicate keys.
+- `Long.MIN_VALUE` and `Long.MAX_VALUE` are accepted.
+- Sum uses `BigInteger`.
+- Accepted/rejected lists are immutable.
+- Source index is zero-based.
 
-Tạo file **`DataPipelineDemo.java`**:
+Create **`DataPipelineDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -669,14 +669,14 @@ public class DataPipelineDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac DataPipelineDemo.java
 java DataPipelineDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 nullSourceRejected=true
@@ -693,68 +693,68 @@ immutableResults=true
 ALL CHECKS PASSED
 ```
 
-### 8.1. Giải thích thiết kế
+### 8.1. Design explanation
 
-`RawMeasurement` giữ ID và giá trị nullable. Dùng `Long` thay vì primitive `long` để biểu diễn được null từ source.
+`RawMeasurement` holds a nullable ID and value. Using `Long` instead of primitive `long` allows representing null from the source.
 
-`Measurement` là record hợp lệ sau khi normalize ID. `sourceIndex` giúp truy ngược vị trí trong batch đầu vào.
+`Measurement` is a valid record after normalizing the ID. `sourceIndex` allows tracing back to the position in the input batch.
 
-`RejectReason` là enum để downstream có thể thống kê hoặc xử lý theo mã ổn định. Không nên chỉ lưu message exception tùy ý làm reason code.
+`RejectReason` is an enum so downstream code can aggregate statistics or handle rejections by stable codes. Avoid storing arbitrary exception messages as reason codes.
 
-`HashSet` lưu các ID đã nhận. `seenIds.add(id)` trả true ở lần đầu và false khi ID đã xuất hiện. HashSet chỉ phục vụ lookup; accepted list được append theo input order.
+`HashSet` stores seen IDs. `seenIds.add(id)` returns `true` on the first occurrence and `false` if the ID has already appeared. `HashSet` is used solely for lookup; the accepted list is appended in input order.
 
-`BigInteger` cộng chính xác toàn miền long. `OptionalLong` thể hiện min/max không có giá trị khi accepted list rỗng.
+`BigInteger` adds accurately across the full `long` range. `OptionalLong` represents absent min/max when the accepted list is empty.
 
-`List.copyOf` tạo các list không thể sửa đổi từ bên ngoài. Các phần tử trong ví dụ là record bất biến với field kiểu immutable.
+`List.copyOf` creates lists that cannot be modified externally. The elements in the example are immutable records with immutable fields.
 
-### 8.2. Vì sao loop dùng enhanced-for?
+### 8.2. Why does the loop use enhanced-for?
 
-Enhanced-for sử dụng iterator. Với List như LinkedList, nó tránh gọi `get(index)` lặp đi lặp lại có thể làm độ phức tạp tăng lên O(n²). Biến index chỉ dùng lưu source position, không dùng truy cập list theo vị trí.
+Enhanced-for uses an iterator. For a `List` like `LinkedList`, it avoids repeated `get(index)` calls that could increase complexity to `O(n²)`. The `index` variable is used only to record the source position, not for indexed list access.
 
-### 8.3. Vì sao không parallelStream?
+### 8.3. Why not parallelStream?
 
-Policy first-valid-wins phụ thuộc thứ tự nguồn. Dùng một HashSet chia sẻ trong parallel stream không an toàn; dùng concurrent set lại có thể làm record thắng phụ thuộc vào thread timing. Nếu cần parallel, phải thiết kế partitioning và merge policy sao cho kết quả vẫn deterministic.
+The first-valid-wins policy depends on source order. Sharing a `HashSet` in a parallel stream is unsafe; using a concurrent set can make the winning record depend on thread timing. If parallelism is needed, partitioning and merge policies must be designed so the outcome remains deterministic.
 
-## 9. Ma trận test cho nguồn rỗng, null, duplicate và boundary
+## 9. Test matrix for empty sources, nulls, duplicates, and boundaries
 
-Một test matrix nên ghi input, expected behavior và lý do. Ví dụ:
+A test matrix should record the input, expected behavior, and rationale. Example:
 
-| Nhóm | Input | Kết quả mong đợi |
+| Category | Input | Expected outcome |
 | --- | --- | --- |
-| Null source | source = null | Ném exception theo contract |
-| Empty source | empty list | accepted/rejected rỗng, sum 0, min/max empty |
-| Null row | phần tử null | Reject NULL_RECORD |
-| Null ID | record.id null | Reject NULL_ID |
-| Blank ID | `""`, `" "`, `"\t"` | Reject BLANK_ID |
-| Null value | value null | Reject NULL_VALUE |
-| Zero | value = 0 | Chấp nhận nếu domain cho phép |
-| Negative | value < 0 | Chấp nhận/reject theo domain range |
-| Duplicate exact | cùng ID hai lần | Theo duplicate policy |
-| Duplicate normalized | `" A "` và `"A"` | Duplicate trong demo |
-| Case variant | `"A"` và `"a"` | Khác nhau trong demo |
-| Invalid then valid | ID X/null value, sau đó X/10 | Record hợp lệ được nhận |
-| Long lower bound | `Long.MIN_VALUE` | Không overflow khi đọc |
-| Long upper bound | `Long.MAX_VALUE` | Không overflow khi đọc |
-| Aggregate overflow | Long.MAX_VALUE + 1 | BigInteger giữ chính xác |
-| No accepted rows | mọi row bị reject | min/max empty, sum 0 |
-| Result immutability | sửa accepted/rejected | UnsupportedOperationException |
+| Null source | source = null | Throws exception per contract |
+| Empty source | empty list | accepted/rejected empty, sum 0, min/max empty |
+| Null row | null element | Reject `NULL_RECORD` |
+| Null ID | record.id null | Reject `NULL_ID` |
+| Blank ID | `""`, `" "`, `"\t"` | Reject `BLANK_ID` |
+| Null value | value null | Reject `NULL_VALUE` |
+| Zero | value = 0 | Accept if domain allows |
+| Negative | value < 0 | Accept/reject per domain range |
+| Duplicate exact | same ID twice | Per duplicate policy |
+| Duplicate normalized | `" A "` and `"A"` | Duplicate in demo |
+| Case variant | `"A"` and `"a"` | Distinct in demo |
+| Invalid then valid | ID X/null value, then X/10 | Valid record accepted |
+| Long lower bound | `Long.MIN_VALUE` | No overflow on read |
+| Long upper bound | `Long.MAX_VALUE` | No overflow on read |
+| Aggregate overflow | `Long.MAX_VALUE + 1` | `BigInteger` preserves exact value |
+| No accepted rows | all rows rejected | min/max empty, sum 0 |
+| Result immutability | modify accepted/rejected | `UnsupportedOperationException` |
 
-Không chỉ kiểm tra tổng số accepted/rejected. Nên xác nhận **record nào** được nhận, **record nào** bị reject và reason/index tương ứng.
+Do not check only accepted/rejected counts. Verify **which records** were accepted, **which records** were rejected, and their corresponding reasons and indices.
 
-### 9.1. Test duplicate phải xác định thứ tự
+### 9.1. Duplicate tests must verify ordering
 
-Với first-valid-wins:
+With first-valid-wins:
 
 ```text
-[A:10, A:20] -> giữ A:10
-[A:20, A:10] -> giữ A:20
+[A:10, A:20] -> keeps A:10
+[A:20, A:10] -> keeps A:20
 ```
 
-Hai input có cùng tập record nhưng thứ tự khác nhau có thể tạo kết quả khác. Đây là semantics của policy, cần test rõ. Nếu muốn kết quả không phụ thuộc input order, cần một tie-breaker deterministic như version hoặc event timestamp, không nên để thread scheduling quyết định.
+Two inputs with the same set of records in different orders can produce different results. This is the policy's semantics and must be tested explicitly. If results must be independent of input order, use a deterministic tie-breaker like version or event timestamp rather than letting thread scheduling decide.
 
-### 9.2. Test boundary của aggregate
+### 9.2. Testing aggregate boundaries
 
-Với primitive long:
+With primitive `long`:
 
 ```java
 long a = Long.MAX_VALUE;
@@ -762,19 +762,19 @@ long b = 1L;
 long total = Math.addExact(a, b); // ArithmeticException
 ```
 
-Nếu dùng `Math.addExact`, test phải xác nhận overflow được báo lỗi đúng như contract. Nếu dùng BigInteger như demo, test xác nhận tổng lớn hơn Long.MAX_VALUE được giữ nguyên.
+If using `Math.addExact`, tests must verify that overflow is reported per contract. If using `BigInteger` as in the demo, tests must verify sums larger than `Long.MAX_VALUE` are preserved intact.
 
-### 9.3. Test empty và null riêng biệt
+### 9.3. Testing empty and null separately
 
-Đừng viết một test duy nhất “no data” rồi truyền cả null và empty. Hai trạng thái có thể mang ý nghĩa vận hành khác nhau. Test riêng để bảo đảm không có thay đổi contract âm thầm.
+Do not write a single "no data" test and pass both null and empty. The two states may carry different operational meanings. Test them separately to prevent silent contract changes.
 
-## 10. Property-based và invariant testing
+## 10. Property-based and invariant testing
 
-Ngoài các ví dụ cố định, pipeline có thể kiểm tra những invariant luôn phải đúng với mọi input.
+Beyond fixed examples, a pipeline can check invariants that must always hold for any input.
 
 ### 10.1. Unique accepted IDs
 
-Sau khi normalize:
+After normalization:
 
 ```java
 Set<String> ids = new HashSet<>();
@@ -783,17 +783,17 @@ for (Measurement row : result.accepted()) {
 }
 ```
 
-### 10.2. Accepted/rejected phải giải thích toàn bộ input
+### 10.2. Accepted/rejected must account for all input
 
-Nếu policy phân loại mỗi source position đúng một lần:
+If the policy classifies every source position exactly once:
 
 ```text
 acceptedCount + rejectedCount == sourceCount
 ```
 
-Không có record nào biến mất khỏi report. Nếu pipeline có thêm trạng thái ignored/deferred, hãy đưa chúng vào accounting riêng để tổng vẫn khớp.
+No record disappears from the report. If the pipeline has additional states like ignored or deferred, include them in separate accounting so the total still matches.
 
-### 10.3. Aggregate phải khớp accepted rows
+### 10.3. Aggregate must match accepted rows
 
 ```java
 BigInteger expected = result.accepted().stream()
@@ -803,36 +803,36 @@ BigInteger expected = result.accepted().stream()
 check(expected.equals(result.sum()), "aggregate invariant");
 ```
 
-Đây là test độc lập để so sánh aggregate của pipeline với cách tính tham chiếu. Dù implementation chính dùng loop, test có thể dùng một cách biểu đạt khác để giảm nguy cơ lặp lại cùng bug.
+This is an independent check comparing the pipeline's aggregate against a reference calculation. Even if the main implementation uses a loop, the test can use a different expression to reduce the risk of repeating the same bug.
 
-### 10.4. Tính ổn định và deterministic
+### 10.4. Stability and determinism
 
-Với cùng input và cùng policy, kết quả phải giống nhau:
+Given the same input and policy, results must remain identical:
 - accepted IDs/order.
-- rejected indexes/reasons.
+- rejected indices/reasons.
 - aggregate.
 - min/max.
 - normalized keys.
 
-Nếu kết quả thay đổi giữa các lần chạy, kiểm tra HashMap iteration order, parallel processing, current time, default locale, random values hoặc external state.
+If results vary between runs, inspect `HashMap` iteration order, parallel processing, current time, default locale, random values, or external state.
 
 ### 10.5. Metamorphic tests
 
-Có thể kiểm tra các quan hệ khi biến đổi input:
+You can verify relations when transforming inputs:
 
-- Thêm một null row vào cuối: accepted không đổi, rejected tăng một với NULL_RECORD.
-- Thêm một duplicate hợp lệ ở cuối: accepted không đổi, rejected tăng một với DUPLICATE_ID.
-- Thêm một record hợp lệ có ID mới: accepted tăng một và aggregate đổi đúng value.
-- Thêm một record invalid có ID trùng với record hợp lệ: theo policy demo, nó bị reject do validation và không thay record hợp lệ.
-- Đảo thứ tự hai duplicate: first-wins chọn record xuất hiện trước theo thứ tự mới.
+- Appending a null row: accepted stays unchanged, rejected increases by one with `NULL_RECORD`.
+- Appending a valid duplicate at the end: accepted stays unchanged, rejected increases by one with `DUPLICATE_ID`.
+- Appending a valid record with a new ID: accepted increases by one and aggregate changes by that exact value.
+- Appending an invalid record with an ID matching a valid record: per demo policy, it is rejected by validation and does not replace the valid record.
+- Swapping the order of two duplicates: first-wins picks the record appearing earlier in the new order.
 
-Những invariant này thường phát hiện lỗi mà vài test example không thấy.
+These invariants often uncover bugs missed by a handful of example tests.
 
-## 11. Tích hợp vào test framework
+## 11. Integrating with a test framework
 
-Chương trình demo dùng assertion tự viết để chạy bằng JDK 17+ không cần dependency. Trong project thực tế, có thể chuyển từng case thành unit tests bằng test framework đang được dự án duy trì và tương thích JDK mục tiêu.
+The demo program uses custom assertions so it runs on JDK 17+ without dependencies. In real projects, each case can be turned into unit tests using the project's maintained test framework compatible with the target JDK.
 
-Nên chia test theo trách nhiệm:
+Split tests by responsibility:
 - `process_nullSource_throws`.
 - `process_emptySource_returnsEmptyResult`.
 - `process_nullRow_recordsRejectReason`.
@@ -840,83 +840,83 @@ Nên chia test theo trách nhiệm:
 - `process_longBoundaries_usesExactAggregate`.
 - `process_resultLists_areImmutable`.
 
-Một test nên kiểm tra một hành vi chính. Khi failure xảy ra, tên test và assertion phải chỉ ra policy nào bị phá vỡ.
+Each test should verify one primary behavior. When a failure occurs, the test name and assertion should pinpoint which policy was violated.
 
-### 11.1. Unit test không thay integration test
+### 11.1. Unit tests do not replace integration tests
 
-Unit tests kiểm tra logic pipeline với input đã kiểm soát. Integration tests cần kiểm tra boundary thật:
-- Database trả null, duplicate hoặc numeric boundary ra sao.
-- JSON/CSV parser phân biệt missing/null/empty thế nào.
-- Message broker redelivery có tạo duplicate không.
-- Transaction commit/rollback khi batch partial fail.
-- Encoding, timezone và decimal scale của external source.
+Unit tests verify pipeline logic with controlled inputs. Integration tests must verify real boundaries:
+- How the database returns nulls, duplicates, or numeric boundaries.
+- How the JSON/CSV parser distinguishes missing/null/empty.
+- Whether message broker redelivery produces duplicates.
+- Transaction commit/rollback when a batch partially fails.
+- Encoding, timezone, and decimal scale of external sources.
 
-Nếu nguồn là database, test query/order phải deterministic. Nếu source không đảm bảo order, first-wins có thể không deterministic giữa các lần query; cần tie-breaker như sequence/version.
+If the source is a database, test queries and ordering must be deterministic. If the source does not guarantee order, first-wins may be non-deterministic across queries; a tie-breaker such as sequence/version is needed.
 
-### 11.2. Fixture phải cho phép tạo null
+### 11.2. Fixtures must allow nulls
 
-`List.of` không cho phép null elements. Với test cần null row, dùng `Arrays.asList` hoặc mutable list phù hợp. Đây là chi tiết nhỏ nhưng thường khiến test không tạo được trường hợp cần kiểm tra.
+`List.of` does not permit null elements. For tests needing null rows, use `Arrays.asList` or an appropriate mutable list. This small detail often prevents tests from constructing the intended case.
 
-### 11.3. Không dựa vào Java assert để test mặc định
+### 11.3. Do not rely on Java assert for default testing
 
-Từ khóa `assert` trong Java chỉ được thực thi khi JVM bật assertions bằng `-ea`. Demo dùng helper `check` ném AssertionError để mọi test luôn chạy khi gọi `java DataPipelineDemo`. Trong JUnit hoặc test framework tương tự, dùng assertion APIs của framework.
+The Java `assert` keyword only executes when the JVM enables assertions with `-ea`. The demo uses a `check` helper throwing `AssertionError` so all tests always run when invoking `java DataPipelineDemo`. In JUnit or a similar test framework, use the framework's assertion APIs.
 
-## 12. Tối ưu pipeline đúng cách
+## 12. Optimizing pipelines properly
 
-### 12.1. Một lượt duyệt
+### 12.1. Single-pass traversal
 
-Khi có thể, validate, normalize, dedupe và aggregate trong cùng một vòng lặp. Tránh:
-1. Duyệt để lọc.
-2. Duyệt lần nữa để normalize.
-3. Duyệt lần nữa để distinct.
-4. Duyệt lần nữa để aggregate.
-5. Duyệt lần nữa để thống kê.
+When possible, validate, normalize, deduplicate, and aggregate within the same loop. Avoid:
+1. Iterating to filter.
+2. Iterating again to normalize.
+3. Iterating again to distinct.
+4. Iterating again to aggregate.
+5. Iterating again to compute statistics.
 
-Nhiều lượt không luôn sai — đôi khi cần thiết cho all-or-nothing hoặc sort/group policy — nhưng phải có lý do.
+Multiple passes are not always wrong—sometimes they are required for all-or-nothing or sort/group policies—but there should be a reason.
 
-### 12.2. Chọn cấu trúc dữ liệu theo semantics
+### 12.2. Choose data structures based on semantics
 
-| Nhu cầu | Cấu trúc phù hợp |
+| Need | Suitable structure |
 | --- | --- |
-| Kiểm tra key đã xuất hiện | HashSet |
-| Map key → record thắng | HashMap/LinkedHashMap tùy thứ tự cần giữ |
-| Giữ accepted theo input order | ArrayList append theo lượt duyệt |
-| Queue có backpressure | BlockingQueue hoặc cơ chế reactive phù hợp |
-| Tổng số nguyên lớn | BigInteger |
-| Số thập phân chính xác | BigDecimal |
-| Min/max có thể không tồn tại | OptionalLong hoặc Optional<T> |
+| Check if key was seen | `HashSet` |
+| Map key → winning record | `HashMap`/`LinkedHashMap` depending on order requirements |
+| Keep accepted in input order | `ArrayList` appended during traversal |
+| Queue with backpressure | `BlockingQueue` or appropriate reactive mechanism |
+| Large integer sum | `BigInteger` |
+| Exact decimal numbers | `BigDecimal` |
+| Potentially absent min/max | `OptionalLong` or `Optional<T>` |
 
-Không dùng TreeSet chỉ để dedupe nếu không cần sorting; thao tác thường là O(log n) thay vì expected O(1) của HashSet. Nhưng nếu thứ tự sorted là yêu cầu thật, TreeSet hoặc sort có thể phù hợp hơn.
+Do not use `TreeSet` solely for deduplication if sorting is not required; operations are typically `O(log n)` rather than `HashSet`'s expected `O(1)`. However, if sorted order is a real requirement, `TreeSet` or sorting may be more appropriate.
 
-### 12.3. Pre-size chỉ khi có ước lượng đáng tin
+### 12.3. Pre-size only with a reliable estimate
 
-Nếu source có kích thước đã biết và hợp lý, có thể tạo ArrayList/HashSet với capacity phù hợp để giảm resize. Không cấp một array cực lớn chỉ vì metadata báo batch có thể lớn; việc pre-size quá tay làm tăng memory pressure.
+If the source has a known, reasonable size, `ArrayList`/`HashSet` can be initialized with an appropriate capacity to reduce resizing. Do not allocate a huge array just because metadata reports a potentially large batch; over-pre-sizing increases memory pressure.
 
-Tối ưu capacity cần cân nhắc load factor, số unique keys thực tế và heap budget. Nếu không có số liệu, dùng defaults trước rồi đo.
+Capacity optimization should account for load factor, actual unique key count, and heap budget. Without metrics, start with defaults and measure.
 
-### 12.4. Không tạo object thừa
+### 12.4. Avoid unnecessary object creation
 
-Các object rejection/measurement giúp diagnostics rõ, nhưng với throughput rất cao có thể tăng allocation. Trước khi bỏ chúng:
-- Đo allocation rate bằng profiler/JFR.
-- Xác định report cần giữ record-level hay chỉ reason counts.
-- Nếu chỉ cần counts, có thể cấu hình chế độ metrics-only.
-- Nếu cần quarantine/replay, phải giữ đủ thông tin record theo policy.
+Rejection/measurement objects clarify diagnostics, though at very high throughput they can increase allocation. Before removing them:
+- Measure allocation rate with a profiler/JFR.
+- Determine whether the report needs record-level details or just reason counts.
+- If only counts are needed, consider a metrics-only mode.
+- If quarantine/replay is needed, retain sufficient record information per policy.
 
-Không hy sinh khả năng điều tra dữ liệu chỉ để giảm vài object mà chưa đo.
+Do not sacrifice data diagnosability just to save a few objects without measuring first.
 
-### 12.5. Dùng primitive specialization khi có bằng chứng
+### 12.5. Use primitive specialization when backed by evidence
 
-Primitive collections hoặc specialized libraries có thể giảm boxing, nhưng chỉ thêm dependency nếu bottleneck đã được đo. Trong demo, `Long` là wrapper vì cần biểu diễn null. Nếu schema guarantee không null, model có thể dùng long primitive ở tầng đã validate.
+Primitive collections or specialized libraries can reduce boxing, but only add dependencies if a bottleneck has been measured. In the demo, `Long` is a wrapper because it must represent null. If the schema guarantees non-null, a validated layer can use primitive `long`.
 
-### 12.6. Tránh sort nếu không cần
+### 12.6. Avoid sorting if unnecessary
 
-Nếu mục tiêu chỉ giữ record đầu tiên theo input order, một HashSet + append list là đủ. Sort toàn bộ input trước khi dedupe làm tăng thời gian và memory, đồng thời có thể thay đổi semantics. Chỉ sort khi domain yêu cầu thứ tự cụ thể.
+If the goal is merely keeping the first record in input order, a `HashSet` + append list suffices. Sorting the entire input before deduplication increases time and memory, and can alter semantics. Sort only when the domain requires a specific order.
 
-## 13. Parallel và distributed pipeline
+## 13. Parallel and distributed pipelines
 
-### 13.1. Stateful dedupe không tự parallel-safe
+### 13.1. Stateful deduplication is not automatically parallel-safe
 
-Mẫu này không an toàn khi dùng một Set mutable chung trong parallel stream:
+This pattern is unsafe when sharing a mutable `Set` in a parallel stream:
 
 ```java
 Set<String> seen = new HashSet<>();
@@ -926,309 +926,309 @@ source.parallelStream()
         .toList();
 ```
 
-`HashSet` không thread-safe. Ngay cả khi đổi sang concurrent set, record thắng có thể phụ thuộc thread scheduling và không còn first-wins theo input order.
+`HashSet` is not thread-safe. Even if replaced with a concurrent set, the winning record can depend on thread scheduling and no longer follow first-wins in input order.
 
-### 13.2. Khi cần parallel, tách partition và merge deterministic
+### 13.2. When parallelism is needed, partition and merge deterministically
 
-Một hướng tổng quát:
+A general approach:
 
-1. Normalize và validate theo từng partition.
-2. Tính duplicate key cùng source sequence/index.
-3. Group theo key.
-4. Chọn winner bằng comparator deterministic, ví dụ sequence nhỏ nhất hoặc version mới nhất.
-5. Merge kết quả và sort theo output order yêu cầu.
-6. Tính aggregate bằng phép gộp có tính associative và không overflow.
+1. Normalize and validate within each partition.
+2. Compute the duplicate key along with the source sequence/index.
+3. Group by key.
+4. Select the winner using a deterministic comparator, such as lowest sequence or latest version.
+5. Merge results and sort in the required output order.
+6. Compute aggregates using associative, overflow-safe operations.
 
-Cần xem xét memory/shuffle cost; parallel không mặc định nhanh hơn một vòng lặp tuyến tính.
+Account for memory and shuffle costs; parallel is not faster than a linear loop by default.
 
-### 13.3. Dedup qua nhiều batch
+### 13.3. Deduplicating across multiple batches
 
-HashSet trong một lần gọi process chỉ dedupe trong batch đó. Nếu cùng event ID xuất hiện ở batch kế tiếp, pipeline mới sẽ không biết.
+A `HashSet` inside a single `process` call only deduplicates within that batch. If the same event ID arrives in the next batch, a new pipeline run will not know about it.
 
-Các cách xử lý:
-- Persistent unique constraint trong database.
-- Idempotency key được lưu theo thời hạn nghiệp vụ.
-- Durable dedupe store.
-- Windowed dedup nếu domain chỉ yêu cầu uniqueness trong một khoảng thời gian.
-- Partition key + sequence nếu nguồn có thứ tự và contract rõ.
+Ways to handle this:
+- Persistent unique constraint in the database.
+- Idempotency keys stored for the business retention period.
+- A durable deduplication store.
+- Windowed deduplication if the domain only requires uniqueness within a time window.
+- Partition key + sequence if the source is ordered and has a clear contract.
 
-Đừng tuyên bố “đã dedupe” nếu thực tế chỉ dedupe trong một batch.
+Do not claim "deduplicated" if deduplication actually happens only within a single batch.
 
-### 13.4. Idempotency và duplicate là hai vấn đề liên quan nhưng khác nhau
+### 13.4. Idempotency and duplicates are related but distinct issues
 
-Duplicate detection phát hiện cùng identity xuất hiện nhiều lần. Idempotency bảo đảm chạy lại cùng operation không gây side effect lặp. Một pipeline có thể dedupe input nhưng vẫn tạo duplicate output nếu retry ghi database sau timeout. Dùng idempotency key/unique constraint/transaction phù hợp ở boundary side effect.
+Duplicate detection spots the same identity appearing multiple times. Idempotency ensures re-running the same operation does not produce repeated side effects. A pipeline can deduplicate input and still create duplicate output if a database write is retried after a timeout. Use appropriate idempotency keys, unique constraints, or transactions at the side-effect boundary.
 
-### 13.5. Backpressure và bounded memory
+### 13.5. Backpressure and bounded memory
 
-Nếu nguồn lớn hơn RAM:
-- Đọc theo page/batch hoặc stream có backpressure.
-- Không materialize toàn bộ source nếu không cần.
-- Giữ dedupe state đúng phạm vi nghiệp vụ; nếu global, state cũng có thể rất lớn.
-- Ghi accepted/rejected theo batch với transaction/retry rõ.
-- Đảm bảo batch retry không ghi lặp side effects.
-- Theo dõi queue depth và processing lag.
+If the source exceeds RAM:
+- Read in pages/batches or stream with backpressure.
+- Do not materialize the entire source unnecessarily.
+- Keep deduplication state scoped to business needs; if global, that state can also grow very large.
+- Write accepted/rejected batches with clear transactions and retries.
+- Ensure batch retries do not duplicate side effects.
+- Monitor queue depth and processing lag.
 
-Chunking làm giảm memory cho records, nhưng không tự giải quyết dedupe toàn cục nếu Set vẫn phải giữ mọi key đã thấy.
+Chunking reduces memory for records, but does not by itself solve global deduplication if a `Set` still has to hold every seen key.
 
-## 14. Các lỗi phổ biến và cách tránh
+## 14. Common mistakes and how to avoid them
 
-### Lỗi 1. Coi null source và empty source là một
+### Mistake 1. Treating a null source and an empty source as identical
 
-Có thể che lỗi upstream. **Sửa:** xác định null là exception hay empty theo API contract và test riêng.
+Can mask upstream errors. **Fix:** define null as an exception or empty per API contract and test separately.
 
-### Lỗi 2. Dùng List.of để tạo fixture có null
+### Mistake 2. Using List.of to build fixtures containing null
 
-List.of ném NullPointerException ngay khi tạo fixture. **Sửa:** dùng Arrays.asList hoặc collection phù hợp.
+`List.of` throws `NullPointerException` immediately when creating the fixture. **Fix:** use `Arrays.asList` or an appropriate collection.
 
-### Lỗi 3. Filter null row mà không ghi nhận
+### Mistake 3. Filtering null rows without recording them
 
-Record biến mất khỏi report. **Sửa:** reject với reason và source index.
+Records vanish from the report. **Fix:** reject with a reason and source index.
 
-### Lỗi 4. Gộp null field thành giá trị mặc định
+### Mistake 4. Coercing null fields to default values
 
-Null có thể mang nghĩa thiếu dữ liệu. **Sửa:** validate hoặc áp dụng default chỉ khi business rule cho phép.
+Null can signify missing data. **Fix:** validate, or apply defaults only when allowed by business rules.
 
-### Lỗi 5. Dùng isEmpty thay cho isBlank
+### Mistake 5. Using isEmpty instead of isBlank
 
-Chuỗi chỉ chứa spaces/tabs vẫn qua kiểm tra. **Sửa:** dùng strip/isBlank khi contract yêu cầu whitespace-only là blank.
+Strings containing only spaces/tabs pass the check. **Fix:** use `strip`/`isBlank` when the contract treats whitespace-only as blank.
 
-### Lỗi 6. Trim mọi String
+### Mistake 6. Trimming every String
 
-Có thể thay đổi payload, password hoặc opaque identifiers. **Sửa:** chỉ normalize field nào có quy tắc rõ.
+Can alter payloads, passwords, or opaque identifiers. **Fix:** normalize only fields with explicit rules.
 
-### Lỗi 7. Dùng default locale để lowercase ID
+### Mistake 7. Using the default locale to lowercase IDs
 
-Kết quả có thể khác giữa môi trường. **Sửa:** Locale.ROOT nếu policy thực sự case-insensitive.
+Results can differ across environments. **Fix:** use `Locale.ROOT` if the policy is truly case-insensitive.
 
-### Lỗi 8. Dedupe theo toàn bộ record equality
+### Mistake 8. Deduplicating by full-record equality
 
-Các record cùng business ID nhưng field khác vẫn có thể không bị coi là duplicate. **Sửa:** dùng business key riêng.
+Records with the same business ID but different fields may fail to be treated as duplicates. **Fix:** use an explicit business key.
 
-### Lỗi 9. Dedupe trước validation
+### Mistake 9. Deduplicating before validation
 
-Record invalid có thể chiếm key và làm record hợp lệ sau đó bị loại. **Sửa:** xác định thứ tự stage theo policy; demo validate trước.
+An invalid record can claim a key and cause a later valid record to be dropped. **Fix:** define stage ordering per policy; the demo validates first.
 
-### Lỗi 10. Không định nghĩa first-wins/last-wins
+### Mistake 10. Not defining first-wins/last-wins
 
-Kết quả phụ thuộc implementation hoặc thứ tự đầu vào ngoài dự kiến. **Sửa:** ghi policy và test cả khi đảo input order.
+Results depend on implementation or unexpected input order. **Fix:** document the policy and test with reversed input order.
 
-### Lỗi 11. Dùng HashSet iteration để tạo output
+### Mistake 11. Using HashSet iteration to produce output
 
-HashSet không cam kết thứ tự output theo input. **Sửa:** giữ accepted trong list hoặc collection có order contract.
+`HashSet` makes no guarantee about input-order output. **Fix:** keep accepted records in a list or ordered collection per contract.
 
-### Lỗi 12. Dùng parallelStream với HashSet mutable
+### Mistake 12. Using parallelStream with a mutable HashSet
 
-Data race và nondeterministic winner. **Sửa:** dùng sequential pipeline hoặc thiết kế partition/merge deterministic.
+Data races and nondeterministic winners. **Fix:** use a sequential pipeline or design deterministic partitioning and merging.
 
-### Lỗi 13. Dùng get(i) trên LinkedList
+### Mistake 13. Using get(i) on a LinkedList
 
-Có thể biến vòng lặp thành O(n²). **Sửa:** dùng iterator/enhanced-for.
+Can turn the loop into `O(n²)`. **Fix:** use an iterator or enhanced-for.
 
-### Lỗi 14. Cộng long mà không kiểm tra overflow
+### Mistake 14. Adding longs without overflow checks
 
-Primitive overflow không tự throw. **Sửa:** Math.addExact hoặc BigInteger.
+Primitive overflow does not throw automatically. **Fix:** `Math.addExact` or `BigInteger`.
 
-### Lỗi 15. Dùng double cho tiền tệ
+### Mistake 15. Using double for currency
 
-Binary floating point không biểu diễn chính xác nhiều decimal fractions. **Sửa:** BigDecimal hoặc integer minor units.
+Binary floating point cannot accurately represent many decimal fractions. **Fix:** `BigDecimal` or integer minor units.
 
-### Lỗi 16. Trả min/max = 0 khi không có record
+### Mistake 16. Returning min/max = 0 when there are no records
 
-0 có thể là dữ liệu thật. **Sửa:** OptionalLong.empty hoặc Optional.empty.
+0 can be real data. **Fix:** `OptionalLong.empty` or `Optional.empty`.
 
-### Lỗi 17. Không giữ source index
+### Mistake 17. Not keeping source indices
 
-Khó truy ngược dữ liệu lỗi trong file/batch. **Sửa:** lưu index/line number/offset hoặc source correlation ID.
+Makes it hard to trace bad data in files or batches. **Fix:** store index, line number, offset, or source correlation ID.
 
-### Lỗi 18. Catch mọi exception và tiếp tục
+### Mistake 18. Catching every exception and continuing
 
-Có thể che bug, mất kết nối hoặc lỗi hạ tầng. **Sửa:** chỉ chuyển lỗi record-level đã phân loại thành rejection; propagate lỗi batch/system.
+Can mask bugs, lost connections, or infrastructure failures. **Fix:** only convert classified record-level errors into rejections; propagate batch/system errors.
 
-### Lỗi 19. Chỉ test số lượng accepted
+### Mistake 19. Testing only the accepted count
 
-Có thể giữ nhầm record nhưng count vẫn đúng. **Sửa:** assert identity, value, source index, rejection reason và order.
+The wrong records might be kept while the count still matches. **Fix:** assert identity, value, source index, rejection reason, and order.
 
-### Lỗi 20. Chỉ test một duplicate order
+### Mistake 20. Testing only one duplicate order
 
-First-wins và last-wins có thể trùng kết quả trong một case. **Sửa:** test đảo thứ tự và test invalid-before-valid.
+First-wins and last-wins can produce the same result in one case. **Fix:** test reversed order and test invalid-before-valid.
 
-### Lỗi 21. Dedupe chỉ trong một batch nhưng nghĩ là global
+### Mistake 21. Deduplicating within one batch while assuming it is global
 
-Duplicate ở batch sau vẫn lọt. **Sửa:** persistent idempotency/dedupe state theo scope.
+Duplicates in subsequent batches slip through. **Fix:** persistent idempotency/deduplication state matching the scope.
 
-### Lỗi 22. Chunking nhưng reset seen set mỗi chunk
+### Mistake 22. Chunking while resetting the seen set per chunk
 
-Duplicate giữa hai chunk không được phát hiện. **Sửa:** giữ state đúng window/global scope hoặc dùng storage bền vững.
+Duplicates across two chunks go undetected. **Fix:** maintain state across the proper window/global scope or use durable storage.
 
-### Lỗi 23. Dùng timestamp làm tie-breaker mà không xử lý bằng nhau
+### Mistake 23. Using timestamp as a tie-breaker without handling ties
 
-Hai event có cùng timestamp vẫn không có thứ tự deterministic. **Sửa:** thêm sequence hoặc stable secondary key.
+Two events with the same timestamp still have no deterministic order. **Fix:** add a sequence number or stable secondary key.
 
-### Lỗi 24. Benchmark bằng một lần System.nanoTime
+### Mistake 24. Benchmarking with a single System.nanoTime
 
-JIT warmup, GC và máy chạy khác có thể làm số đo sai. **Sửa:** dùng benchmark framework như JMH, nhiều forks/warmups và dataset đại diện.
+JIT warmup, GC, and other host processes can skew measurements. **Fix:** use a benchmark framework like JMH with multiple forks/warmups and representative datasets.
 
-### Lỗi 25. Tối ưu trước khi có profile
+### Mistake 25. Optimizing before profiling
 
-Có thể tối ưu phần không phải bottleneck. **Sửa:** đo CPU, allocation, GC, I/O và latency trước.
+May optimize something that is not the bottleneck. **Fix:** measure CPU, allocation, GC, I/O, and latency first.
 
-## 15. Đo hiệu năng và xác nhận tối ưu
+## 15. Measuring performance and verifying optimizations
 
-Pipeline cần đánh giá cả correctness lẫn performance. Một benchmark có ý nghĩa nên thay đổi các đặc tính dữ liệu:
+A pipeline needs evaluation for both correctness and performance. A meaningful benchmark should vary data characteristics:
 
-- Batch nhỏ/vừa/lớn.
-- Tỷ lệ null row và null field.
-- Tỷ lệ duplicate thấp/cao.
-- ID ngắn/dài, phân bố hash khác nhau.
-- Nhiều record hợp lệ và nhiều record bị reject.
-- Giá trị numeric thường và boundary.
-- ArrayList và LinkedList nếu API chấp nhận cả hai.
-- Cold start và steady state.
+- Small/medium/large batches.
+- Rates of null rows and null fields.
+- Low/high duplicate rates.
+- Short/long IDs and varying hash distributions.
+- Mostly valid records vs. mostly rejected records.
+- Normal and boundary numeric values.
+- `ArrayList` and `LinkedList` if the API accepts both.
+- Cold start and steady state.
 
-### 15.1. Chỉ số nên theo dõi
+### 15.1. Metrics to track
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Input rows/sec | Tốc độ đọc/xử lý |
-| Accepted rows/sec | Throughput record hợp lệ |
-| Rejected rows by reason | Chất lượng dữ liệu và lỗi upstream |
-| Duplicate rate | Tỷ lệ event/record lặp |
-| p50/p95/p99 latency | Độ trễ theo phân vị |
-| Allocation rate | Số byte/object được cấp phát |
-| GC pause/time | Chi phí garbage collection |
-| Heap/retained set size | Bộ nhớ bị giữ bởi dedupe state và output |
-| Queue depth/lag | Backpressure và độ trễ pipeline |
+| Input rows/sec | Read/processing rate |
+| Accepted rows/sec | Valid record throughput |
+| Rejected rows by reason | Data quality and upstream issues |
+| Duplicate rate | Rate of repeated events/records |
+| p50/p95/p99 latency | Percentile latency |
+| Allocation rate | Bytes/objects allocated |
+| GC pause/time | Garbage collection overhead |
+| Heap/retained set size | Memory held by deduplication state and output |
+| Queue depth/lag | Backpressure and pipeline delay |
 
-Không chỉ nhìn tổng thời gian trung bình. p99 có thể xấu do batch có duplicate state lớn hoặc input chứa chuỗi dài.
+Do not look solely at average total time. p99 can suffer due to batches with large duplicate state or inputs with long strings.
 
-### 15.2. JMH và profiling
+### 15.2. JMH and profiling
 
-Dùng JMH để microbenchmark những lựa chọn như loop vs stream, HashSet sizing, normalization hoặc cách aggregate. Benchmark nên có warmup, measurement iterations và forks; không tự viết một vòng lặp nanoTime rồi kết luận cho production.
+Use JMH to microbenchmark choices like loops vs. streams, `HashSet` sizing, normalization, or aggregation strategies. Benchmarks should include warmup, measurement iterations, and forks; do not write a single `nanoTime` loop and draw production conclusions.
 
-Dùng Java Flight Recorder (JFR) hoặc profiler phù hợp để tìm allocation, CPU hot spots, lock contention và GC. Benchmark micro không thay integration/performance tests trên môi trường deployment.
+Use Java Flight Recorder (JFR) or an appropriate profiler to locate allocations, CPU hot spots, lock contention, and GC. Microbenchmarks do not replace integration/performance tests in the deployment environment.
 
-### 15.3. Tối ưu phải giữ nguyên contract
+### 15.3. Optimizations must preserve the contract
 
-Sau khi đổi implementation, chạy lại:
-- Test null/empty.
-- Test duplicate policy.
-- Test boundary/overflow.
-- Test ordering/determinism.
-- Test rejection accounting.
-- Test immutability.
-- Test idempotency nếu có side effects.
+After changing an implementation, re-run:
+- Null/empty tests.
+- Duplicate policy tests.
+- Boundary/overflow tests.
+- Ordering/determinism tests.
+- Rejection accounting tests.
+- Immutability tests.
+- Idempotency tests if side effects exist.
 
-Nếu tối ưu làm thay đổi winner hoặc bỏ qua rejection, đó là thay đổi behavior chứ không phải tối ưu tương đương.
+If an optimization changes the winner or drops a rejection, that is a behavior change rather than an equivalent optimization.
 
-## 16. Bài tập thực hành và đáp án
+## 16. Practice exercises and answers
 
-**Bài 1.** Null source và empty source khác nhau thế nào?  
-**Đáp án:** Null source không có collection, thường vi phạm contract; empty source là collection hợp lệ không có phần tử.
+**Exercise 1.** How do a null source and an empty source differ?  
+**Answer:** A null source has no collection and usually violates the contract; an empty source is a valid collection with zero elements.
 
-**Bài 2.** Vì sao List.of(null) không dùng được để tạo test fixture?  
-**Đáp án:** List.of không cho phép null elements và ném NullPointerException ngay khi tạo list.
+**Exercise 2.** Why can `List.of(null)` not be used to create a test fixture?  
+**Answer:** `List.of` does not allow null elements and throws `NullPointerException` immediately upon list creation.
 
-**Bài 3.** Null row khác null field thế nào?  
-**Đáp án:** Null row là phần tử không tồn tại; null field là record có tồn tại nhưng thiếu một giá trị.
+**Exercise 3.** How does a null row differ from a null field?  
+**Answer:** A null row is a non-existent element; a null field is an existing record missing a value.
 
-**Bài 4.** Vì sao nên có RejectReason enum?  
-**Đáp án:** Reason code ổn định giúp thống kê, test và xử lý upstream mà không phải parse exception messages.
+**Exercise 4.** Why should there be a `RejectReason` enum?  
+**Answer:** Stable reason codes aid reporting, testing, and upstream handling without parsing exception messages.
 
-**Bài 5.** Nếu ID được strip, " A " và "A" có duplicate không?  
-**Đáp án:** Có trong policy demo, vì cả hai normalize thành A.
+**Exercise 5.** If IDs are stripped, are `" A "` and `"A"` duplicates?  
+**Answer:** Yes, under the demo policy, because both normalize to `A`.
 
-**Bài 6.** "A" và "a" có duplicate trong demo không?  
-**Đáp án:** Không; policy phân biệt hoa/thường.
+**Exercise 6.** Are `"A"` and `"a"` duplicates in the demo?  
+**Answer:** No; the policy is case-sensitive.
 
-**Bài 7.** Một record ID=X nhưng value null xuất hiện trước record ID=X value=10. Record nào được nhận?  
-**Đáp án:** Record thứ hai, vì validation xảy ra trước dedupe và invalid record không chiếm ID.
+**Exercise 7.** A record with ID=`X` and null value appears before a record with ID=`X` and value=`10`. Which record is accepted?  
+**Answer:** The second record, because validation occurs before deduplication and invalid records do not claim IDs.
 
-**Bài 8.** first-valid-wins có phụ thuộc thứ tự input không?  
-**Đáp án:** Có. Nếu đổi thứ tự các duplicate hợp lệ, record thắng có thể đổi.
+**Exercise 8.** Does first-valid-wins depend on input order?  
+**Answer:** Yes. Reordering valid duplicates can change which record wins.
 
-**Bài 9.** HashSet có giữ thứ tự input không?  
-**Đáp án:** Không có order contract; demo chỉ dùng Set để lookup và giữ output trong ArrayList.
+**Exercise 9.** Does `HashSet` preserve input order?  
+**Answer:** It has no ordering contract; the demo uses the `Set` only for lookup and keeps output in an `ArrayList`.
 
-**Bài 10.** Vì sao enhanced-for tốt hơn indexed get trên LinkedList?  
-**Đáp án:** Iterator duyệt tuyến tính; gọi get(index) liên tục có thể tạo O(n²).
+**Exercise 10.** Why is enhanced-for better than indexed `get` on a `LinkedList`?  
+**Answer:** An iterator traverses linearly; calling `get(index)` repeatedly can produce `O(n²)`.
 
-**Bài 11.** Primitive long overflow có tự ném exception không?  
-**Đáp án:** Không; có thể wrap around. Dùng Math.addExact hoặc BigInteger.
+**Exercise 11.** Does primitive `long` overflow throw an exception automatically?  
+**Answer:** No; it can wrap around. Use `Math.addExact` or `BigInteger`.
 
-**Bài 12.** Khi nào BigInteger phù hợp cho aggregate?  
-**Đáp án:** Khi tổng có thể vượt miền long nhưng vẫn cần kết quả chính xác.
+**Exercise 12.** When is `BigInteger` suitable for an aggregate?  
+**Answer:** When the sum may exceed `long` range while still requiring an exact result.
 
-**Bài 13.** Vì sao BigDecimal("10.20").equals(BigDecimal("10.2")) là false?  
-**Đáp án:** equals xét cả scale; compareTo so sánh giá trị số học.
+**Exercise 13.** Why is `BigDecimal("10.20").equals(BigDecimal("10.2"))` false?  
+**Answer:** `equals` checks scale as well; `compareTo` compares numerical value.
 
-**Bài 14.** Min/max của empty result nên là gì?  
-**Đáp án:** OptionalLong.empty, vì không có giá trị min/max thực.
+**Exercise 14.** What should min/max of an empty result be?  
+**Answer:** `OptionalLong.empty`, because there is no actual min/max value.
 
-**Bài 15.** Có nên thay null amount bằng 0 mặc định?  
-**Đáp án:** Chỉ khi business contract định nghĩa null tương đương 0; nếu không sẽ che thiếu dữ liệu.
+**Exercise 15.** Should a null amount be replaced with 0 by default?  
+**Answer:** Only when the business contract defines null as equivalent to 0; otherwise it hides missing data.
 
-**Bài 16.** Dedupe theo toàn bộ record có luôn đúng không?  
-**Đáp án:** Không. Phải dùng business key phù hợp với identity của dữ liệu.
+**Exercise 16.** Is deduplicating by the entire record always right?  
+**Answer:** No. You must use the business key matching the data's identity.
 
-**Bài 17.** ParallelStream với HashSet mutable có an toàn không?  
-**Đáp án:** Không. HashSet không thread-safe; concurrent set cũng chưa đảm bảo first-wins deterministic.
+**Exercise 17.** Is `parallelStream` with a mutable `HashSet` safe?  
+**Answer:** No. `HashSet` is not thread-safe; even a concurrent set does not guarantee deterministic first-wins.
 
-**Bài 18.** Dedupe trong một batch có đảm bảo dedupe giữa nhiều batch không?  
-**Đáp án:** Không. Cần persistent state/unique constraint/idempotency key hoặc window policy.
+**Exercise 18.** Does deduplicating within a single batch guarantee deduplication across multiple batches?  
+**Answer:** No. Persistent state, unique constraints, idempotency keys, or a window policy is needed.
 
-**Bài 19.** Thêm null row vào cuối input nên ảnh hưởng thế nào trong demo?  
-**Đáp án:** Accepted không đổi, rejected tăng một với reason NULL_RECORD.
+**Exercise 19.** How should appending a null row to the end of input affect the demo?  
+**Answer:** Accepted remains unchanged, rejected increases by one with reason `NULL_RECORD`.
 
-**Bài 20.** Vì sao cần kiểm tra output immutability?  
-**Đáp án:** Để caller không thể sửa kết quả đã được tính và làm sai invariant downstream.
+**Exercise 20.** Why verify output immutability?  
+**Answer:** So callers cannot mutate computed results and break downstream invariants.
 
-**Bài 21.** Có nên catch mọi RuntimeException rồi biến thành rejected row?  
-**Đáp án:** Không. Có thể che lỗi lập trình hoặc lỗi hệ thống; chỉ phân loại lỗi record-level đã định nghĩa.
+**Exercise 21.** Should every `RuntimeException` be caught and turned into a rejected row?  
+**Answer:** No. That can mask programming or system bugs; classify only defined record-level errors.
 
-**Bài 22.** Benchmark pipeline nên dùng dữ liệu nào?  
-**Đáp án:** Dataset đại diện về kích thước, tỷ lệ null/duplicate, key distribution, độ dài chuỗi và boundary values.
+**Exercise 22.** What data should be used to benchmark a pipeline?  
+**Answer:** Representative datasets in terms of size, null/duplicate rates, key distribution, string lengths, and boundary values.
 
-**Bài 23.** Chunking có tự giải quyết global duplicate không?  
-**Đáp án:** Không. Nếu reset seen set theo chunk, duplicate giữa các chunk vẫn lọt.
+**Exercise 23.** Does chunking automatically solve global duplicates?  
+**Answer:** No. If the seen set is reset per chunk, duplicates across chunks slip through.
 
-**Bài 24.** Nếu input order không ổn định, first-wins có phù hợp không?  
-**Đáp án:** Chưa chắc. Cần sequence/version hoặc tie-breaker deterministic theo business.
+**Exercise 24.** If input order is unstable, is first-wins appropriate?  
+**Answer:** Not necessarily. A sequence/version or business-defined deterministic tie-breaker is needed.
 
-## 17. Checklist production
+## 17. Production checklist
 
-- [ ] Xác định null source là exception hay empty theo contract.
-- [ ] Xác định empty source trả kết quả gì.
-- [ ] Phân biệt null row, null field, blank string và zero.
-- [ ] Có reason code cho từng loại record bị reject.
-- [ ] Quy định partial acceptance hay all-or-nothing.
-- [ ] Xác định duplicate business key.
-- [ ] Xác định normalization của key: whitespace, case và Unicode.
-- [ ] Ghi rõ first-wins, last-wins, reject-all hoặc aggregate.
-- [ ] Validation/normalization/dedup stage có thứ tự rõ ràng.
-- [ ] Invalid record không chiếm key nếu policy yêu cầu như vậy.
-- [ ] Giữ source index/correlation ID để truy ngược.
-- [ ] Test null/empty/duplicate và boundary riêng.
-- [ ] Test Long.MIN_VALUE, Long.MAX_VALUE và aggregate overflow.
-- [ ] Dùng Math.addExact hoặc BigInteger theo contract.
-- [ ] Với decimal, xác định precision, scale và rounding.
-- [ ] Với time, xác định timezone, precision và boundary transitions.
-- [ ] Giữ output order deterministic nếu downstream cần.
-- [ ] Trả immutable result hoặc ownership contract rõ.
-- [ ] Đảm bảo accepted + rejected accounting khớp input.
-- [ ] Không dùng null-to-default để che thiếu dữ liệu.
-- [ ] Không dùng parallel dedupe nếu chưa thiết kế deterministic partition/merge.
-- [ ] Xác định duplicate scope trong một batch, nhiều batch hay toàn hệ thống.
-- [ ] Có idempotency strategy cho side effects và retry.
-- [ ] Với nguồn lớn, dùng bounded batches/backpressure và giữ dedupe state đúng scope.
-- [ ] Benchmark bằng dữ liệu thực tế; dùng JMH/profiler khi cần.
-- [ ] Đo throughput, tail latency, allocation, GC và reject rates.
-- [ ] Chạy lại correctness suite sau mọi tối ưu.
+- [ ] Define whether a null source throws an exception or counts as empty per contract.
+- [ ] Define what an empty source returns.
+- [ ] Distinguish null row, null field, blank string, and zero.
+- [ ] Provide reason codes for each type of rejected record.
+- [ ] Specify partial acceptance or all-or-nothing.
+- [ ] Define the duplicate business key.
+- [ ] Define key normalization: whitespace, case, and Unicode.
+- [ ] Explicitly document first-wins, last-wins, reject-all, or aggregate.
+- [ ] Keep validation/normalization/deduplication stages in a clear order.
+- [ ] Ensure invalid records do not claim keys if required by policy.
+- [ ] Preserve source index/correlation ID for traceability.
+- [ ] Test null/empty/duplicate and boundary cases separately.
+- [ ] Test `Long.MIN_VALUE`, `Long.MAX_VALUE`, and aggregate overflow.
+- [ ] Use `Math.addExact` or `BigInteger` per contract.
+- [ ] For decimals, define precision, scale, and rounding.
+- [ ] For time, define timezone, precision, and boundary transitions.
+- [ ] Keep output order deterministic if downstream needs it.
+- [ ] Return immutable results or a clear ownership contract.
+- [ ] Ensure `accepted + rejected` accounting matches input.
+- [ ] Do not use null-to-default coercion to hide missing data.
+- [ ] Do not use parallel deduplication without designing deterministic partitioning/merging.
+- [ ] Define duplicate scope: single batch, multi-batch, or system-wide.
+- [ ] Have an idempotency strategy for side effects and retries.
+- [ ] For large sources, use bounded batches/backpressure and properly scoped deduplication state.
+- [ ] Benchmark with realistic data; use JMH/profiler when needed.
+- [ ] Measure throughput, tail latency, allocation, GC, and reject rates.
+- [ ] Re-run the correctness suite after every optimization.
 
-## 18. Tài liệu chính thức và nguồn tham khảo hiện hành
+## 18. Current official documentation and references
 
 1. [Oracle Java SE 26 — List: size, iteration, immutable factory/copy APIs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html)
-2. [Oracle Java SE 26 — String: isBlank, strip và Unicode whitespace](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html)
-3. [Oracle Java SE 26 — Objects: requireNonNull và null checks](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)
+2. [Oracle Java SE 26 — String: isBlank, strip, and Unicode whitespace](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html)
+3. [Oracle Java SE 26 — Objects: requireNonNull and null checks](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)
 4. [Oracle Java SE 26 — HashSet: uniqueness and hash-based lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/HashSet.html)
 5. [Oracle Java SE 26 — BigInteger: arbitrary-precision integer arithmetic](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html)
 6. [Oracle Java SE 26 — BigDecimal: decimal arithmetic, scale and comparison](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html)
@@ -1238,4 +1238,4 @@ Nếu tối ưu làm thay đổi winner hoặc bỏ qua rejection, đó là thay
 10. [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh)
 11. [Oracle Java SE 26 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/module-summary.html)
 
-**Ghi nhớ:** Pipeline tốt phải phân biệt **nguồn null**, **nguồn rỗng**, **record null**, **field null**, **duplicate** và **giá trị ở biên**. Chọn policy rõ ràng, ghi nhận record bị reject, giữ duplicate handling deterministic và kiểm tra overflow/precision. Tối ưu bằng một lượt duyệt và cấu trúc dữ liệu phù hợp khi semantics cho phép; với dữ liệu lớn hoặc chạy phân tán, cần tính cả memory, backpressure, dedupe scope và idempotency. Hãy đo bằng dữ liệu đại diện và chạy lại toàn bộ invariant tests sau mỗi thay đổi.
+**Takeaway:** A good pipeline distinguishes **null sources**, **empty sources**, **null records**, **null fields**, **duplicates**, and **boundary values**. Choose clear policies, record rejected items, keep duplicate handling deterministic, and check overflow/precision. Optimize with a single pass and suitable data structures when semantics allow; for large datasets or distributed runs, account for memory, backpressure, deduplication scope, and idempotency. Measure with representative data and re-run all invariant tests after each change.

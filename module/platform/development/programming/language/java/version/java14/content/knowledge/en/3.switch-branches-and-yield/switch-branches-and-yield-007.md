@@ -1,159 +1,159 @@
-# Quy tắc mọi đường đi bình thường phải tạo kết quả trong `switch` expression (Java 14)
+# The Rule That Every Normal Path Must Produce a Result in a `switch` Expression (Java 14)
 
-## 1. Mô hình cần nắm
+## 1. The Model to Understand
 
-Khi sử dụng `switch` dưới dạng **biểu thức** (switch expression), Java cần một giá trị để hoàn tất phép gán, biểu thức `return` hoặc đối số gọi phương thức. Ví dụ:
+When using `switch` as an **expression** (a switch expression), Java needs a value to complete an assignment, a `return` expression, or a method call argument. For example:
 
 ```java
 int day = 2;
 String label = switch (day) {
-    case 1 -> "Thứ hai";
-    case 2 -> "Thứ ba";
-    default -> "Ngày khác";
+    case 1 -> "Monday";
+    case 2 -> "Tuesday";
+    default -> "Another day";
 };
 ```
 
-Đây là tính năng được chuẩn hóa ở Java 14 và **tiếp tục được sử dụng trong các phiên bản Java hiện đại**. Quy tắc trung tâm là: **khi đánh giá `switch` expression kết thúc bình thường, nó phải có giá trị**. Một nhánh được chọn không thể chạy tới cuối khối rồi ra ngoài mà không tạo giá trị.
+This feature was standardized in Java 14 and **continues to be used in modern Java versions**. The central rule is: **when evaluation of a `switch` expression completes normally, it must have a value**. A selected branch cannot run to the end of its block and exit without producing a value.
 
-Có hai cách rời nhánh hợp lệ:
+There are two valid ways to leave a branch:
 
-- **Trả kết quả cho biểu thức `switch`:** biểu thức trực tiếp sau `->` hoặc câu lệnh `yield value;` trong khối.
-- **Ném ngoại lệ:** `throw` kết thúc đột ngột; lần đánh giá đó không có giá trị để trả về.
+- **Return a result to the `switch` expression:** a direct expression after `->` or a `yield value;` statement inside a block.
+- **Throw an exception:** `throw` completes abruptly; that evaluation has no value to return.
 
-Trong ngôn ngữ đặc tả, `case ... -> { ... }` là **switch rule block**. Khối loại này **không được có khả năng kết thúc bình thường** (cannot complete normally). Đây là cách Java phát hiện một đường đi bỏ sót `yield` trước khi chương trình chạy.
+In specification terminology, `case ... -> { ... }` is a **switch rule block**. This kind of block **must not be able to complete normally** (cannot complete normally). That is how Java detects a path missing `yield` before the program runs.
 
-## 2. “Kết thúc bình thường” nghĩa là gì?
+## 2. What Does "Complete Normally" Mean?
 
-Theo Java Language Specification (JLS):
+According to the Java Language Specification (JLS):
 
-- **Normal completion (kết thúc bình thường):** một lệnh/khối thực hiện hết các bước và kết thúc mà không chuyển điều khiển. Chẳng hạn `{ System.out.println("done"); }` có thể chạy đến dấu `}` và kết thúc bình thường.
-- **Abrupt completion (kết thúc đột ngột):** điều khiển bị chuyển bởi `throw`, `yield`, `return` hoặc lệnh điều khiển luồng khác tùy vị trí.
-- **`yield` có điểm đặc biệt:** bản thân câu lệnh `yield value;` kết thúc đột ngột vì chuyển điều khiển ra khỏi nhánh. Nhưng `switch` expression bao quanh nó **kết thúc bình thường với chính giá trị đó**. Hai cách diễn đạt này không mâu thuẫn.
+- **Normal completion:** a statement or block finishes all its steps and ends without transferring control. For instance, `{ System.out.println("done"); }` can reach the closing `}` and complete normally.
+- **Abrupt completion:** control is transferred by `throw`, `yield`, `return`, or another control-flow statement depending on position.
+- **`yield` has a special nuance:** the `yield value;` statement itself completes abruptly because it transfers control out of the branch. Yet the `switch` expression enclosing it **completes normally with that exact value**. These two descriptions do not contradict each other.
 
-Các dạng nhánh được dùng trong một `switch` expression:
+Branch forms used in a `switch` expression:
 
-| Cú pháp nhánh | Cơ chế tạo kết quả | Cần `yield`? |
+| Branch syntax | Result-producing mechanism | Needs `yield`? |
 | --- | --- | --- |
-| `case 1 -> "một";` | Biểu thức `"một"` là giá trị trả về | Không |
-| `case 2 -> { yield "hai"; }` | `yield` chuyển giá trị ra ngoài khối | Có |
-| `default -> throw new IllegalArgumentException();` | Ném ngoại lệ; không có kết quả ở lần đánh giá đó | Không |
+| `case 1 -> "one";` | The expression `"one"` is the returned value | No |
+| `case 2 -> { yield "two"; }` | `yield` delivers the value out of the block | Yes |
+| `default -> throw new IllegalArgumentException();` | Throws an exception; no result for that evaluation | No |
 
-Nếu trong khối chỉ có lệnh in, gán biến, ghi log hoặc gọi phương thức `void`, các thao tác đó **không tự trở thành giá trị** của `switch` expression. Đó là lý do Java báo lỗi khi khối có thể chạm dấu `}` mà chưa `yield` hoặc `throw`.
+If a block only prints, assigns variables, logs, or calls `void` methods, those actions **do not automatically become the value** of the `switch` expression. That is why Java reports an error whenever a block can reach `}` without executing `yield` or `throw`.
 
-## 3. Quy tắc kiểm tra mọi đường đi của khối nhánh
+## 3. Rules for Checking Every Path Through a Branch Block
 
-### 3.1. Sai: chỉ một nhánh của `if` có `yield`
+### 3.1. Invalid: only one branch of an `if` has `yield`
 
-Đây là **đoạn minh họa lỗi biên dịch**, không phải chương trình độc lập:
+This is an **illustrative compile-error snippet**, not a standalone program:
 
 ```java
 int n = -4;
 String result = switch (n) {
-    case 0 -> "không";
+    case 0 -> "zero";
     default -> {
         if (n > 0) {
-            yield "dương";
+            yield "positive";
         }
-        // Khi n âm, khối kết thúc mà không có giá trị.
+        // When n is negative, the block ends without a value.
     }
 };
 ```
 
-Nhánh `default` có một `yield`, nhưng điều đó **chưa đủ**. Khi điều kiện `n > 0` sai, chương trình có thể đi tới hết khối. Trình biên dịch phát hiện đường đi này trước khi chạy.
+The `default` branch has a `yield`, but that is **not enough**. When `n > 0` is false, execution can reach the end of the block. The compiler catches this path before runtime.
 
-### 3.2. Đúng: `if/else` bao phủ cả hai lối ra
+### 3.2. Valid: `if/else` covers both exits
 
 ```java
 String result = switch (n) {
-    case 0 -> "không";
+    case 0 -> "zero";
     default -> {
         if (n > 0) {
-            yield "dương";
+            yield "positive";
         } else {
-            yield "âm";
+            yield "negative";
         }
     }
 };
 ```
 
-Nếu điều kiện đúng, nhánh đầu tiên `yield`; nếu sai, nhánh thứ hai `yield`. Không còn đường đi nào ra khỏi khối mà thiếu kết quả.
+If the condition is true, the first branch `yield`s; if false, the second branch `yield`s. No path remains that exits the block without a result.
 
-### 3.3. Đúng: chuẩn bị dữ liệu ở các nhánh, `yield` một lần
+### 3.3. Valid: prepare data in branches, `yield` once
 
 ```java
 String result = switch (n) {
-    case 0 -> "không";
+    case 0 -> "zero";
     default -> {
         String text;
         if (n > 0) {
-            text = "dương";
+            text = "positive";
         } else {
-            text = "âm";
+            text = "negative";
         }
         yield text;
     }
 };
 ```
 
-Mọi đường đi đều gặp `yield text;`. Java còn kiểm tra riêng rằng `text` đã được gán chắc chắn (definite assignment) khi sử dụng.
+Every path reaches `yield text;`. Java also checks separately that `text` is definitely assigned when used.
 
-### 3.4. Đúng: đường đi không trả kết quả được phép `throw`
+### 3.4. Valid: a non-returning path may `throw`
 
 ```java
 String result = switch (n) {
-    case 0 -> "không";
+    case 0 -> "zero";
     default -> {
         if (n < 0) {
-            throw new IllegalArgumentException("n phải >= 0");
+            throw new IllegalArgumentException("n must be >= 0");
         }
-        yield "dương";
+        yield "positive";
     }
 };
 ```
 
-Với `n < 0`, chương trình ném ngoại lệ. Với `n > 0`, chương trình sinh kết quả. Không có đường đi nào âm thầm rời khỏi khối.
+For `n < 0`, the program throws an exception. For `n > 0`, the program produces a result. No path silently falls off the end of the block.
 
-### 3.5. Sai: chỉ thực hiện tác vụ
+### 3.5. Invalid: only performing side effects
 
 ```java
 String result = switch (n) {
-    case 0 -> "không";
+    case 0 -> "zero";
     default -> {
-        System.out.println("Đã xử lý n");
-        // Không có yield hay throw.
+        System.out.println("Processed n");
+        // Neither yield nor throw.
     }
 };
 ```
 
-`println` chỉ tạo hiệu ứng phụ; `switch` expression vẫn thiếu giá trị. Nếu cần tạo giá trị, thêm `yield "đã xử lý";`; nếu chỉ cần thực hiện thao tác, dùng `switch` statement phù hợp hơn.
+`println` only causes a side effect; the `switch` expression still lacks a value. To produce a value, add `yield "processed";`; if only actions are needed, use a `switch` statement instead.
 
-**Cách đọc mã:** với mỗi khối nhánh, thử lần theo mọi lựa chọn `if/else`. Đường nào có thể đến `}` cuối cùng mà không bị `yield`/`throw` chặn lại thì có lỗi.
+**How to read code:** for every branch block, trace all `if/else` choices. Any path that can reach the final `}` without being stopped by `yield`/`throw` is an error.
 
-## 4. Ví dụ Java chạy được: nhánh trực tiếp, `yield` và `throw`
+## 4. Runnable Java Example: Direct Branches, `yield`, and `throw`
 
-Lưu toàn bộ chương trình sau dưới tên **`SwitchYieldPaths.java`**:
+Save the entire program below as **`SwitchYieldPaths.java`**:
 
 ```java
 public class SwitchYieldPaths {
 
     static String classify(int score) {
         return switch (score) {
-            case 0 -> "không";
+            case 0 -> "zero";
 
             case 1, 2 -> {
                 if (score == 1) {
-                    yield "một";
+                    yield "one";
                 }
-                yield "hai";
+                yield "two";
             }
 
             default -> {
                 if (score < 0) {
                     throw new IllegalArgumentException(
-                        "giá trị âm: " + score
+                        "negative value: " + score
                     );
                 }
-                yield "lớn hơn hai";
+                yield "greater than two";
             }
         };
     }
@@ -167,100 +167,100 @@ public class SwitchYieldPaths {
         try {
             System.out.println(classify(-2));
         } catch (IllegalArgumentException exception) {
-            System.out.println("Lỗi: " + exception.getMessage());
+            System.out.println("Error: " + exception.getMessage());
         }
     }
 }
 ```
 
-Biên dịch bằng JDK 17+ có hỗ trợ `--release 14` rồi chạy:
+Compile with JDK 17+ supporting `--release 14` and run:
 
 ```bash
 javac --release 14 SwitchYieldPaths.java
 java SwitchYieldPaths
 ```
 
-Kết quả:
+Output:
 
 ```text
-không
-một
-hai
-lớn hơn hai
-Lỗi: giá trị âm: -2
+zero
+one
+two
+greater than two
+Error: negative value: -2
 ```
 
-Phân tích từng đường đi:
+Path-by-path analysis:
 
-1. `score = 0`: `case 0 -> "không"` trả kết quả của biểu thức trực tiếp.
-2. `score = 1`: đi vào `case 1, 2`, điều kiện đúng nên `yield "một"`.
-3. `score = 2`: điều kiện sai, đi tiếp tới `yield "hai"`.
-4. `score = 7`: vào `default`, điều kiện ném lỗi sai, đi tới `yield "lớn hơn hai"`.
-5. `score = -2`: vào `default`, `throw` được thực hiện, phương thức `classify` không trả về chuỗi; khối `catch` bên ngoài in thông báo lỗi.
+1. `score = 0`: `case 0 -> "zero"` returns the result of the direct expression.
+2. `score = 1`: enters `case 1, 2`; condition is true, so `yield "one"`.
+3. `score = 2`: condition is false; continues to `yield "two"`.
+4. `score = 7`: enters `default`; throw condition is false; reaches `yield "greater than two"`.
+5. `score = -2`: enters `default`; `throw` executes, `classify` does not return a string; the outer `catch` block prints the error message.
 
-Mỗi đường đi đều có điểm kết thúc rõ ràng: nhận giá trị hoặc ném ngoại lệ. Cấu trúc này tương thích Java 14, không cần tính năng preview hay thư viện bổ sung.
+Every path has a clear endpoint: receiving a value or throwing an exception. This construct is Java 14-compatible and requires no preview flags or extra libraries.
 
-## 5. Đường đi hợp lệ khác với khả năng bao phủ mọi giá trị
+## 5. Valid Paths Differ From Value Exhaustiveness
 
-Hai quy tắc độc lập phải được thỏa mãn:
+Two independent rules must both be satisfied:
 
-**Quy tắc A — Exhaustiveness (bao phủ giá trị):** mỗi giá trị có thể có của selector phải tương ứng với ít nhất một nhãn `case`/`default`. Với `int` hoặc `String` trong Java 14, `switch` expression cần `default`. Với `enum`, nếu liệt kê đủ tất cả hằng enum thì không bắt buộc có `default`. Các bản Java hiện đại mở rộng nhãn và kiểu selector, nhưng vẫn bắt buộc `switch` expression phải bao phủ đầy đủ.
+**Rule A — Exhaustiveness (value coverage):** every possible value of the selector must correspond to at least one `case`/`default` label. For `int` or `String` in Java 14, a `switch` expression requires `default`. For an `enum`, listing all enum constants makes `default` optional. Modern Java versions expand labels and selector types, yet still require a `switch` expression to be exhaustive.
 
-**Quy tắc B — Không rời khối nhánh khi thiếu kết quả:** khi đã chọn nhánh, khối nhánh không được có đường đi kết thúc bình thường mà không `yield` hoặc `throw`.
+**Rule B — Never leave a branch block without a result:** once a branch is chosen, its block must not have a path that completes normally without `yield` or `throw`.
 
-Ví dụ sau **đã có `default` nên bao phủ `int`**, nhưng vẫn lỗi vì một đường đi của `default` thiếu kết quả:
+The following example **has `default` so it covers `int`**, yet still fails because one path in `default` lacks a result:
 
 ```java
 int number = 5;
 String description = switch (number) {
-    case 0 -> "không";
+    case 0 -> "zero";
     default -> {
         if (number > 10) {
-            yield "lớn";
+            yield "large";
         }
-        // number <= 10: có thể hết khối.
+        // number <= 10: can reach the end of the block.
     }
 };
 ```
 
-Ngược lại, viết đủ `yield` trong các nhánh có sẵn cũng không sửa được lỗi khi thiếu nhãn để bao phủ một kiểu selector.
+Conversely, writing `yield` in all existing branches does not fix a missing label needed to cover a selector type.
 
-Có thêm một quy tắc đặc tả cần biết: một `switch` expression phải có **ít nhất một biểu thức kết quả** (result expression). Nếu tất cả nhánh chỉ `throw` và không có nhánh biểu thức hoặc `yield` nào thì biểu thức đó không đáp ứng yêu cầu này của Java 14. Nếu chỉ cần ném lỗi, hãy sắp xếp lại mã điều khiển luồng để không buộc nó phải là biểu thức tạo giá trị.
+There is an additional specification rule to know: a `switch` expression must have **at least one result expression**. If every branch only `throw`s and there is no expression branch or `yield` anywhere, the expression does not satisfy this Java 14 requirement. If you only need to throw errors, restructure the control flow so it does not have to be a value-producing expression.
 
-## 6. Phân biệt `yield`, `return`, `break`, `throw`
+## 6. Distinguishing `yield`, `return`, `break`, and `throw`
 
-| Câu lệnh | Ý nghĩa | Có phải cách trả giá trị cho `switch` expression? |
+| Statement | Meaning | Is it a way to return a value for a `switch` expression? |
 | --- | --- | --- |
-| `yield value;` | Kết thúc nhánh và chuyển `value` cho `switch` expression gần nhất bao quanh | **Có** |
-| `return value;` | Trả về từ phương thức bao ngoài | **Không**, không dùng để nhảy qua `switch` expression |
-| `break;` | Kết thúc vòng lặp hoặc `switch` statement theo ngữ cảnh | **Không**, không thay được `yield` |
-| `throw exception;` | Ném ngoại lệ, kết thúc đột ngột | Hợp lệ nhưng không sinh giá trị |
-| `System.out.println(...);` | Thực hiện tác vụ, sau đó tiếp tục | Không |
+| `yield value;` | Terminates the branch and delivers `value` to the innermost enclosing `switch` expression | **Yes** |
+| `return value;` | Returns from the enclosing method | **No**; cannot jump out across a `switch` expression |
+| `break;` | Exits a loop or `switch` statement depending on context | **No**; cannot replace `yield` |
+| `throw exception;` | Throws an exception, completing abruptly | Valid, but produces no value |
+| `System.out.println(...);` | Performs a side effect, then continues | No |
 
-Không dùng `return` thay cho `yield` bên trong khối `case -> { ... }` của `switch` expression. Java không cho một lệnh chuyển điều khiển nhảy xuyên qua biểu thức `switch` như vậy. Tương tự, không dùng `break` để “kết thúc nhánh và trả giá trị”.
+Do not use `return` instead of `yield` inside a `case -> { ... }` block of a `switch` expression. Java does not allow a control-transfer statement to jump across a `switch` expression like that. Likewise, do not use `break` to "exit a branch and return a value".
 
-`yield` bắt buộc có biểu thức mang **giá trị**: `yield;` là sai và `yield aVoidMethod();` cũng sai vì biểu thức có kiểu `void`. Nếu viết `String value = switch (...) { ... };`, các biểu thức kết quả phải tương thích với `String`. Kiểm tra kiểu dữ liệu này độc lập với kiểm tra đường đi.
+`yield` requires a **value-bearing** expression: `yield;` is invalid and `yield aVoidMethod();` is also invalid because the expression has type `void`. If you write `String value = switch (...) { ... };`, the result expressions must be compatible with `String`. This type check is separate from path checking.
 
-Một `yield` hướng đến `switch` expression bao quanh gần nhất. Nó không được nhảy ra khỏi một lambda, phương thức hoặc constructor lồng vào trong để tác động đến `switch` khác ở bên ngoài.
+A `yield` targets the innermost enclosing `switch` expression. It cannot jump out of a nested lambda, method, or constructor to affect an outer `switch`.
 
-## 7. Những sai sót thực tế
+## 7. Practical Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Nhánh có `if (condition) yield value;` nhưng không có `else` | Nếu điều kiện sai, khối có thể kết thúc bình thường | Thêm `else`, `yield` ở cuối hoặc `throw` nếu trường hợp đó không hợp lệ |
-| Nhánh gọi `println`, gọi hàm `void` rồi hết khối | Tác vụ không sinh giá trị cho `switch` expression | Thêm `yield` hoặc chọn `switch` statement |
-| Có `default` nhưng vẫn không biên dịch | Bao phủ selector không đồng nghĩa mọi đường đi tạo kết quả | Kiểm tra riêng từng đường qua khối nhánh |
-| Viết `yield result;` rồi đặt lệnh khác ngay sau trong cùng đường đi | Phần sau không thể thực thi | Đưa tác vụ lên trước `yield` |
-| Dùng `return` trong khối nhánh để “trả kết quả” | Chuyển điều khiển sai đích | Thay bằng `yield` |
-| Trộn kết quả `String` và kết quả không tương thích kiểu đích | Kiểu biểu thức kết quả không nhất quán với ngữ cảnh | Chọn kiểu kết quả phù hợp hoặc chuyển đổi có chủ ý |
-| Không xét nhánh ném ngoại lệ | Nhầm rằng mọi trường hợp đều buộc `yield` | `throw` là lối ra hợp lệ, không tạo giá trị |
-| Khối có nhiều điều kiện và vòng lặp phức tạp | Khó chứng minh mọi đường đi đã kết thúc đúng | Tách logic thành phương thức hoặc làm rõ các lối ra `yield`/`throw` |
+| Branch has `if (condition) yield value;` with no `else` | When condition is false, the block can complete normally | Add `else`, a trailing `yield`, or `throw` if invalid |
+| Branch calls `println` or a `void` method and ends | Side effects produce no value for the `switch` expression | Add `yield` or use a `switch` statement |
+| Has `default` but still fails to compile | Covering the selector does not mean every path yields a value | Check each path through the branch block individually |
+| Writing `yield result;` followed by more statements on the same path | Subsequent code is unreachable | Move actions before `yield` |
+| Using `return` inside a branch block to "return the result" | Control transfer targets the wrong construct | Replace with `yield` |
+| Mixing `String` results with results incompatible with the target type | Result expression types are inconsistent with context | Choose a consistent result type or convert intentionally |
+| Ignoring throwing branches | Mistakenly assuming every branch must `yield` | `throw` is a valid exit without producing a value |
+| Block has complex conditionals and loops | Hard to prove every path ends properly | Extract logic into a method or clarify `yield`/`throw` exits |
 
-Khi dùng `try/catch` trong một nhánh, vẫn phải xét mọi lối đi có thể thực hiện, bao gồm cả trường hợp ngoại lệ được bắt và khối `catch` tiếp tục bình thường. Không giả định rằng vì một chỗ có `throw` thì cả nhánh chắc chắn không thể đi tới cuối khối.
+When using `try/catch` inside a branch, still trace every reachable path, including when an exception is caught and the `catch` block continues normally. Do not assume that having `throw` somewhere guarantees the branch cannot reach the end of the block.
 
-## 8. Tự kiểm tra có đáp án
+## 8. Self-Check With Answers
 
-**Câu 1.** Đoạn sau có hợp lệ khi `n` là `int` không?
+**Question 1.** Is the following valid when `n` is an `int`?
 
 ```java
 String answer = switch (n) {
@@ -274,9 +274,9 @@ String answer = switch (n) {
 };
 ```
 
-**Đáp án:** Có. `n == 0` trả `"zero"`; `n > 0` trả `"positive"`; `n < 0` ném ngoại lệ. Không còn đường đi thiếu kết quả.
+**Answer:** Yes. `n == 0` returns `"zero"`; `n > 0` returns `"positive"`; `n < 0` throws an exception. No path lacks a result.
 
-**Câu 2.** Nếu thay nhánh `default` ở trên bằng khối sau thì sao?
+**Question 2.** What if `default` above is replaced with this block?
 
 ```java
 default -> {
@@ -287,21 +287,21 @@ default -> {
 }
 ```
 
-**Đáp án:** Không hợp lệ. Khi `n < 0`, lệnh in hoàn tất rồi toàn khối kết thúc bình thường mà không trả giá trị. Có thể thay lệnh in bằng `yield "negative";` hoặc `throw` tùy yêu cầu.
+**Answer:** Invalid. When `n < 0`, the print statement finishes and the block completes normally without returning a value. Replace the print with `yield "negative";` or `throw` depending on requirements.
 
-**Câu 3.** `case 0 -> "zero";` có cần `yield` không? **Không.** Giá trị của biểu thức bên phải `->` đã là kết quả của nhánh.
+**Question 3.** Does `case 0 -> "zero";` need `yield`? **No.** The value of the expression to the right of `->` is already the branch result.
 
-**Câu 4.** Có phải tất cả nhánh đều buộc có `yield`? **Không.** Nhánh trả biểu thức trực tiếp và nhánh `throw` đều hợp lệ. Quy tắc chính xác là không có **khối nhánh nào có thể kết thúc bình thường mà chưa sinh kết quả**.
+**Question 4.** Must every branch contain `yield`? **No.** Direct-expression branches and `throw` branches are both valid. The exact rule is that **no branch block may be able to complete normally without producing a result**.
 
-## 9. Ghi nhớ và nguồn tham khảo
+## 9. Summary and References
 
-- `switch` expression kết thúc bình thường **phải có giá trị**; một trường hợp ném ngoại lệ không cần có giá trị.
-- Khối `case ... -> { ... }` không được có đường đi chạy hết khối mà thiếu `yield` hoặc `throw`.
-- `yield` chuyển giá trị cho **biểu thức `switch`**, `return` là dành cho **phương thức**.
-- **Bao phủ selector** và **mọi đường đi tạo kết quả** là hai điều kiện riêng.
-- Đây là quy tắc Java 14 đã chuẩn hóa và vẫn cần thiết khi lập trình Java hiện tại.
+- A normally completing `switch` expression **must have a value**; a case that throws an exception does not need a value.
+- A `case ... -> { ... }` block must not have a path that reaches the end of the block without `yield` or `throw`.
+- `yield` delivers a value to the **`switch` expression**, while `return` is for the **method**.
+- **Selector exhaustiveness** and **every path producing a result** are two separate requirements.
+- These rules were standardized in Java 14 and remain essential in modern Java programming.
 
-Tài liệu chính thức:
+Official documentation:
 
 - [JLS Java SE 14 `15.28.1 — The Switch Block of a switch Expression](https://docs.oracle.com/javase/specs/jls/se14/html/jls-15.html#jls-15.28.1).
 - [JLS Java SE 14 `14.21 — The yield Statement](https://docs.oracle.com/javase/specs/jls/se14/html/jls-14.html#jls-14.21).

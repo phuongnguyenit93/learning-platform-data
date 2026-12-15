@@ -1,40 +1,40 @@
-# Đóng publisher và executor theo quyền sở hữu trong Flow
+# Closing Publishers and Executors by Ownership in Flow
 
-## Mục tiêu
+## Objectives
 
-Flow API của Java 9 cho phép một `Publisher` phát dữ liệu bất đồng bộ đến các `Subscriber`. Khi dùng `SubmissionPublisher`, ứng dụng thường truyền vào một `Executor` để thực thi các callback như `onNext`, `onError` và `onComplete`.
+Java 9's Flow API allows a `Publisher` to emit data asynchronously to `Subscriber` instances. When using `SubmissionPublisher`, an application often supplies an `Executor` to execute callbacks such as `onNext`, `onError`, and `onComplete`.
 
-Hai đối tượng này có vòng đời khác nhau:
+These two objects have distinct lifecycles:
 
-- **Publisher** quản lý luồng dữ liệu và các Subscription đang đăng ký.
-- **Executor** quản lý thread và các tác vụ được gửi để phân phối dữ liệu.
+- **Publisher** manages the data stream and active Subscriptions.
+- **Executor** manages threads and tasks submitted to deliver data.
 
-Đóng publisher không đồng nghĩa với tắt executor. Ngược lại, tắt executor quá sớm có thể khiến callback của subscriber chưa được thực thi. Cần đóng từng tài nguyên theo đúng quyền sở hữu và đúng thứ tự.
+Closing a publisher does not mean shutting down the executor. Conversely, shutting down an executor too early can prevent subscriber callbacks from running. Each resource must be closed according to ownership and in the proper order.
 
-## 1. Phân biệt publisher, subscription và executor
+## 1. Distinguishing Publisher, Subscription, and Executor
 
-| Thành phần | Trách nhiệm | Cách kết thúc |
+| Component | Responsibility | How to Terminate |
 |---|---|---|
-| `SubmissionPublisher<T>` | Phát dữ liệu, đệm phần tử và gửi tín hiệu đến subscriber | `close()` hoặc `closeExceptionally(error)` |
-| `Flow.Subscription` | Quản lý nhu cầu và việc nhận dữ liệu của một subscriber | `cancel()` |
-| `ExecutorService` | Chạy các tác vụ phân phối và callback bất đồng bộ | `shutdown()`, chờ `awaitTermination()`, khi cần thì `shutdownNow()` |
+| `SubmissionPublisher<T>` | Emits data, buffers items, and sends signals to subscribers | `close()` or `closeExceptionally(error)` |
+| `Flow.Subscription` | Manages demand and data delivery for a single subscriber | `cancel()` |
+| `ExecutorService` | Runs delivery tasks and asynchronous callbacks | `shutdown()`, await `awaitTermination()`, and `shutdownNow()` if needed |
 
-`Flow.Publisher` chỉ định nghĩa giao thức đăng ký và phát dữ liệu; interface này không có phương thức `close()`. `SubmissionPublisher` là một implementation cụ thể có hỗ trợ đóng publisher và triển khai `AutoCloseable`.
+`Flow.Publisher` only defines the subscription and emission protocol; the interface has no `close()` method. `SubmissionPublisher` is a concrete implementation that supports closing the publisher and implements `AutoCloseable`.
 
-Một Subscription thuộc về một subscriber cụ thể. Gọi `cancel()` dừng việc nhận dữ liệu của subscription đó; thao tác này không đóng toàn bộ publisher và cũng không tắt executor.
+A Subscription belongs to a specific subscriber. Calling `cancel()` stops data delivery for that subscription; it neither closes the entire publisher nor shuts down the executor.
 
-## 2. Quyền sở hữu quyết định ai được đóng executor
+## 2. Ownership Determines Who May Shut Down the Executor
 
-Nguyên tắc quan trọng là thành phần tạo và sở hữu một tài nguyên chịu trách nhiệm kết thúc tài nguyên đó.
+A key principle is that the component that creates and owns a resource is responsible for terminating that resource.
 
-| Trường hợp | Thành phần có quyền đóng | Hành động |
+| Case | Component Authorized to Close | Action |
 |---|---|---|
-| Ứng dụng tự tạo ExecutorService và truyền cho SubmissionPublisher | Ứng dụng tạo executor | Đóng publisher, sau đó shutdown executor |
-| SubmissionPublisher dùng executor được inject từ service dùng chung | Service sở hữu executor | Publisher chỉ đóng publisher; service quản lý executor |
-| Nhiều publisher cùng dùng một executor | Thành phần quản lý executor chung | Mỗi publisher đóng phần publisher của mình; không publisher nào tự tắt executor chung |
-| Dùng executor dùng chung của runtime, chẳng hạn common pool | Runtime | Không tự shutdown hoặc shutdownNow executor dùng chung |
+| Application creates an ExecutorService and passes it to SubmissionPublisher | Application that created the executor | Close the publisher, then shut down the executor |
+| SubmissionPublisher uses an executor injected from a shared service | Service owning the executor | Publisher only closes itself; the service manages the executor |
+| Multiple publishers share one executor | Shared executor manager | Each publisher closes its own publisher instance; no publisher shuts down the shared executor |
+| Using a runtime-shared executor such as the common pool | Runtime | Do not call `shutdown` or `shutdownNow` on the shared executor |
 
-Ví dụ một publisher nhận executor được quản lý ở cấp ứng dụng:
+Example of a publisher receiving an application-managed executor:
 
 ~~~java
 ExecutorService sharedExecutor =
@@ -44,33 +44,33 @@ SubmissionPublisher<Integer> publisher =
         new SubmissionPublisher<>(sharedExecutor, 64);
 ~~~
 
-Khi publisher không còn phát dữ liệu, có thể gọi `publisher.close()`. Không gọi `sharedExecutor.shutdown()` nếu các thành phần khác vẫn cần executor đó.
+When the publisher no longer emits data, you can call `publisher.close()`. Do not call `sharedExecutor.shutdown()` if other components still need that executor.
 
-`SubmissionPublisher` sử dụng executor được truyền vào để phân phối dữ liệu, nhưng không nhận quyền sở hữu vòng đời của executor. Vì vậy, đóng publisher không tự động tắt executor do ứng dụng cung cấp.
+`SubmissionPublisher` uses the passed-in executor to deliver data, but does not take ownership of the executor's lifecycle. Therefore, closing the publisher does not automatically shut down an application-supplied executor.
 
-## 3. Đóng publisher bình thường bằng close()
+## 3. Closing the Publisher Normally with close()
 
-Khi producer đã gửi xong dữ liệu và không còn phần tử nào cần submit, gọi:
+When the producer has finished submitting items and has no more items to submit, call:
 
 ~~~java
 publisher.close();
 ~~~
 
-`close()` đánh dấu publisher đã đóng bình thường. Các subscriber hiện tại sẽ nhận các phần tử đã được submit theo demand, sau đó nhận tín hiệu `onComplete()`.
+`close()` marks the publisher as normally closed. Current subscribers receive any already submitted items according to demand, followed by the `onComplete()` signal.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Gọi close khi producer đã hoàn tất việc submit dữ liệu.
-- Sau khi publisher đóng, không submit thêm phần tử mới; thao tác submit tiếp theo sẽ thất bại.
-- close không có nghĩa mọi callback đã chạy xong ngay khi phương thức trả về.
-- Nếu subscriber chưa yêu cầu đủ phần tử đang được đệm, việc chuyển đến tín hiệu kết thúc có thể còn phải chờ subscriber tiêu thụ dữ liệu.
-- `isClosed()` kiểm tra trạng thái đóng của publisher, không chứng minh rằng mọi callback đã hoàn tất.
+- Call close once the producer has finished submitting items.
+- After the publisher is closed, do not submit new items; subsequent submit attempts will fail.
+- close does not mean all callbacks have finished running as soon as the method returns.
+- If a subscriber has not yet requested enough buffered items, delivering the terminal signal may still wait for the subscriber to consume the data.
+- `isClosed()` checks the publisher's closed state, not proof that every callback has completed.
 
-Nếu ứng dụng cần biết subscriber đã xử lý xong tín hiệu kết thúc, hãy phối hợp bằng latch, future hoặc cơ chế xác nhận riêng trong `onComplete()`.
+If the application needs to know when subscribers have finished processing the terminal signal, coordinate via a latch, future, or dedicated acknowledgment inside `onComplete()`.
 
-## 4. Kết thúc bất thường bằng closeExceptionally()
+## 4. Terminating Abnormally with closeExceptionally()
 
-Nếu producer không thể tiếp tục vì lỗi, có thể đóng publisher bất thường:
+If the producer cannot continue due to an error, you can close the publisher exceptionally:
 
 ~~~java
 try {
@@ -80,30 +80,30 @@ try {
 }
 ~~~
 
-Publisher sẽ kết thúc bất thường và thông báo lỗi cho các subscriber qua `onError(error)` theo giao thức của implementation.
+The publisher terminates exceptionally and notifies subscribers via `onError(error)` per the implementation's protocol.
 
-Phân biệt:
+Distinction:
 
-| Phương thức | Ý nghĩa | Tín hiệu kết thúc |
+| Method | Meaning | Terminal Signal |
 |---|---|---|
-| `close()` | Kết thúc luồng bình thường | `onComplete()` |
-| `closeExceptionally(error)` | Kết thúc luồng do lỗi | `onError(error)` |
-| `Subscription.cancel()` | Một subscriber không muốn nhận thêm dữ liệu | Không yêu cầu publisher phát `onComplete()` cho subscriber đó |
+| `close()` | Normal stream termination | `onComplete()` |
+| `closeExceptionally(error)` | Error stream termination | `onError(error)` |
+| `Subscription.cancel()` | A single subscriber wants no more data | Does not require the publisher to emit `onComplete()` to that subscriber |
 
-Không dùng `cancel()` để báo rằng producer đã phát xong dữ liệu cho tất cả subscriber. Cũng không dùng `closeExceptionally()` cho một lần kết thúc bình thường.
+Do not use `cancel()` to signal that the producer has finished emitting data to all subscribers. Nor should you use `closeExceptionally()` for a normal termination.
 
-## 5. Đóng ExecutorService theo thứ tự an toàn
+## 5. Shutting Down ExecutorService in Safe Order
 
-Với executor do ứng dụng sở hữu, trình tự thường dùng là:
+For an executor owned by the application, the typical sequence is:
 
-1. Dừng producer để không còn công việc mới gửi vào publisher.
-2. Gọi `publisher.close()` hoặc `closeExceptionally(error)`.
-3. Nếu cần xác nhận subscriber đã nhận tín hiệu cuối, chờ `onComplete()` hoặc `onError()`.
-4. Gọi `executor.shutdown()` để từ chối tác vụ mới nhưng cho các tác vụ đã nhận tiếp tục chạy.
-5. Gọi `awaitTermination(timeout, unit)` để chờ executor kết thúc.
-6. Nếu hết thời gian, gọi `shutdownNow()` để yêu cầu dừng khẩn cấp và interrupt các tác vụ đang chạy trong khả năng của executor.
+1. Stop producers so no new work is submitted to the publisher.
+2. Call `publisher.close()` or `closeExceptionally(error)`.
+3. If confirmation that subscribers received the terminal signal is needed, wait for `onComplete()` or `onError()`.
+4. Call `executor.shutdown()` to reject new tasks while letting already accepted tasks continue running.
+5. Call `awaitTermination(timeout, unit)` to wait for the executor to finish.
+6. If the timeout expires, call `shutdownNow()` to request urgent termination and interrupt running tasks as supported by the executor.
 
-Ví dụ helper:
+Helper example:
 
 ~~~java
 static void shutdownAndAwait(ExecutorService executor) {
@@ -124,33 +124,33 @@ static void shutdownAndAwait(ExecutorService executor) {
 }
 ~~~
 
-Các phương thức có ý nghĩa khác nhau:
+These methods have distinct meanings:
 
-- `shutdown()` bắt đầu orderly shutdown; tác vụ đã gửi được phép hoàn tất.
-- `awaitTermination()` chờ executor kết thúc sau khi shutdown.
-- `shutdownNow()` cố gắng dừng tác vụ đang chạy bằng interrupt và trả về các tác vụ đang chờ chưa bắt đầu.
+- `shutdown()` initiates an orderly shutdown; already submitted tasks are allowed to complete.
+- `awaitTermination()` waits for the executor to finish after shutdown.
+- `shutdownNow()` attempts to stop actively executing tasks via interruption and returns queued tasks that had not started.
 
-`shutdownNow()` chỉ là yêu cầu dừng best-effort. Tác vụ không phản hồi interrupt vẫn có thể tiếp tục chạy. Vì vậy, code xử lý I/O hoặc vòng lặp dài nên có cơ chế hủy hợp tác và kiểm tra trạng thái interrupt.
+`shutdownNow()` is only a best-effort stop request. Tasks that do not respond to interruption can keep running. Therefore, code doing I/O or long loops should support cooperative cancellation and check interrupt status.
 
-Nếu thread bị interrupt trong lúc chờ, hãy dọn dẹp executor và khôi phục cờ interrupt bằng `Thread.currentThread().interrupt()`; không âm thầm nuốt InterruptedException.
+If the thread is interrupted while waiting, clean up the executor and restore the interrupt flag with `Thread.currentThread().interrupt()`; never silently swallow InterruptedException.
 
-## 6. Vì sao phải đóng publisher trước khi shutdown executor?
+## 6. Why Close the Publisher Before Shutting Down the Executor?
 
-SubmissionPublisher dùng executor để gửi callback đến subscriber. Nếu executor bị shutdown trước khi publisher hoàn thành việc phân phối, các tác vụ callback có thể bị từ chối hoặc không được thực thi theo kế hoạch.
+SubmissionPublisher uses the executor to deliver callbacks to subscribers. If the executor is shut down before the publisher finishes delivery, callback tasks may be rejected or fail to execute as intended.
 
-Trình tự an toàn khi ứng dụng sở hữu cả hai tài nguyên:
+Safe sequence when the application owns both resources:
 
 ~~~text
-Producer hoàn tất submit
+Producer finishes submitting
         |
         v
 publisher.close()
         |
         v
-Subscriber xử lý dữ liệu còn lại
+Subscribers process remaining items
         |
         v
-Subscriber nhận onComplete / onError
+Subscribers receive onComplete / onError
         |
         v
 executor.shutdown()
@@ -158,18 +158,18 @@ executor.shutdown()
         v
 executor.awaitTermination(timeout)
         |
-        +----> Hoàn tất: tài nguyên đã dừng
+        +----> Completed: resources stopped
         |
-        +----> Hết hạn: executor.shutdownNow()
+        +----> Timed out: executor.shutdownNow()
 ~~~
 
-Không nhất thiết phải chờ callback terminal trong mọi kiến trúc, nhưng nếu ứng dụng cần bảo đảm subscriber đã xử lý xong trước khi kết thúc service, hãy chờ một tín hiệu hoàn tất rõ ràng.
+Waiting for terminal callbacks is not required in every architecture, but if the application must ensure subscribers have finished processing before stopping a service, wait on an explicit completion signal.
 
-Một executor đã shutdown vẫn có thể hoàn tất các tác vụ đã được chấp nhận trước đó. Tuy nhiên, chờ terminal callback trước khi shutdown làm cho thứ tự vòng đời dễ kiểm soát và dễ kiểm thử hơn.
+An already shut-down executor can still finish tasks accepted prior to shutdown. However, awaiting terminal callbacks before shutting down makes lifecycle ordering easier to control and test.
 
-## 7. Theo dõi tín hiệu kết thúc của Subscriber
+## 7. Tracking a Subscriber's Terminal Signal
 
-Subscriber có thể dùng `CountDownLatch` để thông báo rằng callback terminal đã chạy:
+A Subscriber can use a `CountDownLatch` to signal that its terminal callback has run:
 
 ~~~java
 CountDownLatch terminal = new CountDownLatch(1);
@@ -205,7 +205,7 @@ Flow.Subscriber<Integer> subscriber = new Flow.Subscriber<>() {
 };
 ~~~
 
-Sau khi gọi `publisher.close()`, thread quản lý có thể chờ:
+After calling `publisher.close()`, the managing thread can wait:
 
 ~~~java
 if (!terminal.await(5, TimeUnit.SECONDS)) {
@@ -213,13 +213,13 @@ if (!terminal.await(5, TimeUnit.SECONDS)) {
 }
 ~~~
 
-Trong ví dụ này Subscriber yêu cầu `Long.MAX_VALUE` nên có demand để nhận các phần tử đang được đệm. Nếu Subscriber chỉ request một phần tử rồi dừng, publisher có thể chưa thể gửi `onComplete()` cho đến khi phần tử còn lại được tiêu thụ hoặc subscription bị hủy.
+In this example the Subscriber requests `Long.MAX_VALUE`, so it has demand to receive buffered items. If the Subscriber requested only one item and stopped, the publisher might be unable to send `onComplete()` until remaining items are consumed or the subscription is cancelled.
 
-Không chờ terminal callback nếu Subscriber đã bị cancel và giao thức của luồng không còn gửi callback đó. Với nhiều subscriber, cần theo dõi tín hiệu kết thúc của từng subscriber nếu ứng dụng yêu cầu tất cả đều xử lý xong.
+Do not await a terminal callback if the Subscriber was cancelled and the stream protocol will no longer deliver that callback. With multiple subscribers, track each subscriber's terminal signal if the application requires all of them to finish.
 
-## 8. Ví dụ hoàn chỉnh: đóng publisher rồi đóng executor do ứng dụng sở hữu
+## 8. Complete Example: Closing the Publisher Then an Application-Owned Executor
 
-Tệp `FlowResourceLifecycleDemo.java`:
+File `FlowResourceLifecycleDemo.java`:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -266,7 +266,7 @@ public class FlowResourceLifecycleDemo {
             publisher.submit(10);
             publisher.submit(20);
 
-            // Producer đã gửi xong dữ liệu.
+            // Producer has finished submitting items.
             publisher.close();
 
             if (!terminal.await(5, TimeUnit.SECONDS)) {
@@ -292,7 +292,7 @@ public class FlowResourceLifecycleDemo {
                 publisher.close();
             }
 
-            // Executor được main tạo nên main chịu trách nhiệm shutdown.
+            // Executor was created by main, so main is responsible for shutting it down.
             shutdownAndAwait(executor);
         }
 
@@ -318,14 +318,14 @@ public class FlowResourceLifecycleDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~bash
 javac --release 9 -Xlint:all FlowResourceLifecycleDemo.java
 java FlowResourceLifecycleDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 item: 10
@@ -336,37 +336,37 @@ executor shut down by publisher: false
 executor terminated: true
 ~~~
 
-Kết quả cho thấy publisher đã đóng và subscriber nhận `onComplete()`, nhưng executor vẫn chưa shutdown ngay sau khi publisher đóng. Sau đó main gọi helper để shutdown executor do chính main sở hữu và chờ executor kết thúc.
+The output shows that the publisher closed and the subscriber received `onComplete()`, yet the executor had not been shut down immediately after the publisher closed. Afterward, `main` calls the helper to shut down the executor it owns and waits for the executor to terminate.
 
-## 9. Lỗi thường gặp
+## 9. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| Nghĩ `publisher.close()` tự shutdown executor | Publisher và executor có vòng đời độc lập | Chủ sở hữu executor tự shutdown |
-| Shutdown executor trước khi publisher đóng | Callback phân phối có thể chưa được gửi hoặc thực thi xong | Đóng publisher trước, rồi mới kết thúc executor |
-| Gọi `shutdown()` rồi giả định thread đã dừng | shutdown chỉ bắt đầu quá trình kết thúc | Chờ bằng awaitTermination |
-| Chỉ gọi awaitTermination mà chưa shutdown | Executor vẫn nhận công việc mới | Gọi shutdown trước khi chờ |
-| Gọi shutdownNow ngay trong đường chạy bình thường | Có thể ngắt callback hoặc tác vụ đang xử lý | Ưu tiên orderly shutdown và chỉ force khi timeout |
-| Đóng executor dùng chung từ một publisher | Các publisher hoặc service khác mất executor | Chỉ chủ sở hữu executor chung được shutdown |
-| Chỉ gọi `Subscription.cancel()` và nghĩ publisher đã đóng | Cancel chỉ áp dụng cho một đăng ký | Chủ sở hữu publisher gọi close hoặc closeExceptionally |
-| Chờ onComplete sau khi subscription đã cancel | Cancel không yêu cầu gửi terminal callback như close bình thường | Quản lý trạng thái cancel riêng |
-| Nghĩ isClosed() nghĩa là callback đã hoàn tất | isClosed chỉ phản ánh trạng thái publisher | Chờ latch/future từ callback terminal |
-| Bỏ qua InterruptedException khi chờ executor | Mất tín hiệu yêu cầu dừng thread | Shutdown khẩn cấp và khôi phục interrupt flag |
-| Để producer tiếp tục submit sau close | Publisher đã ngừng nhận phần tử mới | Dừng producer và phối hợp trước khi close |
+| Thinking `publisher.close()` automatically shuts down the executor | Publisher and executor have independent lifecycles | The executor's owner shuts it down |
+| Shutting down the executor before closing the publisher | Delivery callbacks may not have been submitted or finished executing | Close the publisher first, then terminate the executor |
+| Calling `shutdown()` and assuming threads have stopped | `shutdown` only initiates termination | Wait using `awaitTermination` |
+| Calling `awaitTermination` without calling `shutdown` | The executor keeps accepting new work | Call `shutdown` before waiting |
+| Calling `shutdownNow` on the normal path | Can interrupt callbacks or in-flight tasks | Prefer orderly shutdown and force only upon timeout |
+| Closing a shared executor from one publisher | Other publishers or services lose their executor | Only the owner of the shared executor may shut it down |
+| Calling only `Subscription.cancel()` and thinking the publisher closed | Cancel applies to a single subscription | The publisher's owner calls `close` or `closeExceptionally` |
+| Waiting for `onComplete` after a subscription was cancelled | Cancel does not require sending terminal callbacks like normal close | Manage cancellation state separately |
+| Thinking `isClosed()` means callbacks have finished | `isClosed` only reflects publisher state | Wait on a latch/future from the terminal callback |
+| Ignoring `InterruptedException` while awaiting the executor | Loses the thread stop request signal | Perform urgent shutdown and restore the interrupt flag |
+| Letting producers continue submitting after `close` | The publisher stopped accepting new items | Stop producers and coordinate before calling `close` |
 
-## 10. Checklist quản lý vòng đời
+## 10. Lifecycle Management Checklist
 
-- Xác định ai tạo và sở hữu publisher.
-- Xác định executor là riêng hay dùng chung/inject từ service.
-- Chỉ chủ sở hữu mới shutdown executor.
-- Dừng producer trước khi đóng publisher.
-- Dùng `close()` cho kết thúc bình thường và `closeExceptionally()` khi có lỗi.
-- Theo dõi `onComplete()` hoặc `onError()` nếu cần xác nhận subscriber đã kết thúc.
-- Đóng publisher trước khi shutdown executor dùng riêng.
-- Gọi shutdown rồi awaitTermination; chỉ dùng shutdownNow khi hết thời hạn hoặc cần dừng khẩn cấp.
-- Khôi phục interrupt flag khi xử lý InterruptedException.
-- Không shutdown common pool hoặc executor do thành phần khác quản lý.
-- Dùng cancel cho một Subscription; dùng close cho vòng đời publisher.
-- Không coi isClosed() là bằng chứng mọi callback đã hoàn tất.
+- Identify who creates and owns the publisher.
+- Identify whether the executor is dedicated or shared/injected from a service.
+- Only the owner shuts down the executor.
+- Stop producers before closing the publisher.
+- Use `close()` for normal completion and `closeExceptionally()` on errors.
+- Track `onComplete()` or `onError()` if confirmation that subscribers finished is required.
+- Close the publisher before shutting down a dedicated executor.
+- Call `shutdown` followed by `awaitTermination`; use `shutdownNow` only on timeout or urgent stop.
+- Restore the interrupt flag when handling `InterruptedException`.
+- Never shut down the common pool or an executor managed by another component.
+- Use `cancel` for a single Subscription; use `close` for the publisher lifecycle.
+- Never treat `isClosed()` as proof that all callbacks have completed.
 
-Flow yêu cầu quản lý riêng vòng đời của publisher, subscription và executor. Khi đóng publisher trước, chờ các subscriber hoàn tất nếu cần, rồi shutdown executor đúng chủ sở hữu, ứng dụng có thể kết thúc luồng dữ liệu mà không làm mất callback hoặc tắt nhầm tài nguyên dùng chung.
+Flow requires managing the lifecycles of publishers, subscriptions, and executors separately. By closing the publisher first, awaiting subscribers when needed, and shutting down executors according to ownership, an application can terminate data streams cleanly without dropping callbacks or prematurely stopping shared resources.

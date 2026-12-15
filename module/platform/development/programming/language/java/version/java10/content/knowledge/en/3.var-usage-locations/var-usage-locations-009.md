@@ -1,41 +1,41 @@
-# Giới hạn nhiều biến trong cùng một khai báo `var` (Java 10+)
+# Restriction on Multiple Variables in a Single `var` Declaration (Java 10+)
 
-## 1. Quy tắc cốt lõi
+## 1. Core Rule
 
-Trong Java, khi dùng `var` để **suy luận kiểu của biến cục bộ từ biểu thức khởi tạo**, mỗi **khai báo** chỉ được giới thiệu **một biến**. Không được dùng dấu phẩy để khai báo nhiều biến trong cùng một câu lệnh `var`, ngay cả khi tất cả có cùng kiểu giá trị.
+In Java, when using `var` to **infer the type of a local variable from an initializer expression**, each **declaration** may introduce only **one variable**. You cannot use commas to declare multiple variables in the same `var` statement, even if all of them have the same value type.
 
 ~~~java
-var first = 1;                 // Hợp lệ: một biến và có giá trị khởi tạo
-var second = 2;                // Hợp lệ: một khai báo riêng
+var first = 1;                 // Valid: one variable with an initializer
+var second = 2;                // Valid: a separate declaration
 
-// KHÔNG hợp lệ: các ví dụ dưới đây không biên dịch.
+// INVALID: the examples below do not compile.
 // var a = 1, b = 2;
 // var name = "Java", year = 10;
 // final var min = 1, max = 5;
 ~~~
 
-Ở đây **khai báo (declaration)** là một cấu trúc khai báo biến, còn **biểu thức khởi tạo (initializer)** là giá trị bên phải dấu `=`. Ví dụ `var a = 1, b = 2;` có hai *variable declarators* (`a = 1` và `b = 2`), nên không hợp lệ. Việc hai giá trị đều là `int` **không** tạo ra ngoại lệ.
+Here a **declaration** is a variable declaration construct, while the **initializer expression** is the value on the right-hand side of `=`. For example, `var a = 1, b = 2;` has two *variable declarators* (`a = 1` and `b = 2`), so it is invalid. Having both values be `int` does **not** create an exception.
 
-Quy tắc này bắt đầu từ Java 10 và **vẫn được Java Language Specification duy trì trong các phiên bản Java hiện đại**. Đây là lỗi biên dịch, không phải lỗi lúc chạy; thông báo thường gặp là:
+This rule began in Java 10 and **remains enforced by the Java Language Specification in modern Java versions**. It is a compile-time error, not a runtime error; the typical compiler message is:
 
 ~~~text
 'var' is not allowed in a compound declaration
 ~~~
 
-Hạn chế nằm ở **số biến trong cùng một khai báo dùng `var`**, không phải tổng số biến được phép tạo trong phương thức, trong một khối lệnh, hay trong một dòng văn bản. Viết hai khai báo tách bằng dấu `;` là hợp lệ, dù có đặt chúng trên cùng dòng (không khuyến khích vì khó đọc).
+The restriction applies to **the number of variables in a single `var` declaration**, not the total number of variables allowed in a method, a block, or a line of text. Writing two declarations separated by `;` is valid, even if placed on the same line (discouraged for readability).
 
-## 2. So sánh với khai báo kiểu tường minh
+## 2. Comparison with Explicit Type Declarations
 
-Khai báo bằng **kiểu tường minh** vẫn có thể dùng dấu phẩy để khai báo nhiều biến cùng kiểu:
+Declarations using an **explicit type** can still use commas to declare multiple variables of the same type:
 
 ~~~java
-int left = 1, right = 2;           // Hợp lệ: cùng kiểu int
-String firstName = "An", lastName = "Nguyen"; // Hợp lệ: cùng kiểu String
+int left = 1, right = 2;           // Valid: same int type
+String firstName = "An", lastName = "Nguyen"; // Valid: same String type
 ~~~
 
-Ở dạng này, kiểu viết ở đầu khai báo áp dụng cho tất cả biến được khai báo. Ví dụ `int a = 1, b = 2;` thì cả `a` lẫn `b` đều là `int`.
+In this form, the type written at the beginning applies to all declared variables. For instance, in `int a = 1, b = 2;`, both `a` and `b` are `int`.
 
-Nếu muốn dùng `var`, phải **tách từng khai báo**:
+If you want to use `var`, you must **separate each declaration**:
 
 ~~~java
 var left = 1;       // int
@@ -45,29 +45,29 @@ var firstName = "An";      // String
 var attemptCount = 10;     // int
 ~~~
 
-Cách tách này còn cho phép từng biến có kiểu suy luận khác nhau. `var` không phải kiểu động: sau khi suy luận, biến vẫn có kiểu tĩnh và được trình biên dịch kiểm tra như một khai báo thông thường.
+Separating them also allows each variable to have a different inferred type. `var` is not dynamic typing: after inference, each variable retains a static type checked by the compiler like an ordinary declaration.
 
-| Mong muốn | Dạng hợp lệ | Dạng không hợp lệ |
+| Intent | Valid Form | Invalid Form |
 | --- | --- | --- |
-| Hai biến cùng kiểu `int` trong một khai báo | `int a = 1, b = 2;` | `var a = 1, b = 2;` |
-| Hai biến suy luận kiểu độc lập | `var a = 1; var b = 2;` | `var a = 1, b = 2;` |
-| Hai biến khác kiểu | `var a = 1; var b = "hi";` | `var a = 1, b = "hi";` |
-| Hai biến `final` cục bộ | `final var a = 1; final var b = 2;` | `final var a = 1, b = 2;` |
+| Two `int` variables in one declaration | `int a = 1, b = 2;` | `var a = 1, b = 2;` |
+| Two independently inferred variables | `var a = 1; var b = 2;` | `var a = 1, b = 2;` |
+| Two variables of different types | `var a = 1; var b = "hi";` | `var a = 1, b = "hi";` |
+| Two local `final` variables | `final var a = 1; final var b = 2;` | `final var a = 1, b = 2;` |
 
-`final` giới hạn việc **gán lại biến**, nhưng không gỡ bỏ quy tắc “một biến trong mỗi khai báo `var`”.
+`final` restricts **reassigning a variable**, yet it does not lift the "one variable per `var` declaration" rule.
 
-## 3. Trong vòng lặp `for` truyền thống
+## 3. Inside Traditional `for` Loops
 
-Phần khởi tạo của vòng `for` có thể chứa một khai báo biến cục bộ. Vì thế, hạn chế của `var` cũng áp dụng tại đây.
+The initialization part of a `for` loop can contain a local variable declaration. Consequently, `var`'s restriction applies there as well.
 
 ~~~java
-// KHÔNG biên dịch: một khai báo var chứa hai biến.
+// DOES NOT COMPILE: one var declaration contains two variables.
 // for (var i = 0, j = 5; i < j; i++, j--) {
 //     System.out.println(i + ":" + j);
 // }
 ~~~
 
-Nếu hai biến có cùng kiểu, chọn kiểu tường minh:
+If both variables share the same type, use an explicit type:
 
 ~~~java
 for (int i = 0, j = 5; i < j; i++, j--) {
@@ -75,7 +75,7 @@ for (int i = 0, j = 5; i < j; i++, j--) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 0:5
@@ -83,9 +83,9 @@ Kết quả:
 2:3
 ~~~
 
-Phần `int i = 0, j = 5` hợp lệ vì dùng kiểu tường minh `int`. Phần `i++, j--` **vẫn hợp lệ**: dấu phẩy ở đó phân tách **biểu thức cập nhật**, không tạo thêm biến trong khai báo `var`. Đây là hai vị trí cú pháp khác nhau.
+The part `int i = 0, j = 5` is valid because it uses the explicit type `int`. The part `i++, j--` **remains valid**: the comma there separates **update expressions**, rather than introducing extra variables in a `var` declaration. These are two different syntactic positions.
 
-Nếu muốn suy luận kiểu cho cả hai, khai báo riêng trước vòng lặp:
+If you want type inference for both, declare them separately before the loop:
 
 ~~~java
 var i = 0;
@@ -95,9 +95,9 @@ for (; i < j; i++, j--) {
 }
 ~~~
 
-Lưu ý khác biệt phạm vi: khi khai báo `int i, j` ngay trong `for`, hai biến chỉ thuộc phạm vi vòng lặp; khi khai báo `var i` và `var j` ở ngoài, chúng còn tồn tại trong phạm vi khối bao quanh sau khi vòng lặp kết thúc.
+Note the scope difference: declaring `int i, j` directly inside `for` limits both variables to the loop's scope; declaring `var i` and `var j` outside keeps them alive in the enclosing block's scope after the loop ends.
 
-Ở vòng `for-each`, mỗi khai báo biến lặp cũng có một biến; cú pháp này hợp lệ:
+In `for-each` loops, each loop variable declaration also has a single variable; this syntax is valid:
 
 ~~~java
 for (var value : java.util.List.of(2, 4, 6)) {
@@ -105,32 +105,32 @@ for (var value : java.util.List.of(2, 4, 6)) {
 }
 ~~~
 
-Không có cú pháp `for (var key, value : entries)` để khai báo cùng lúc hai biến lặp. Nếu cần cả khóa lẫn giá trị của một `Map`, có thể lặp từng `Map.Entry<K, V>` rồi lấy `entry.getKey()` và `entry.getValue()`.
+There is no `for (var key, value : entries)` syntax to declare two loop variables simultaneously. If you need both keys and values from a `Map`, you can iterate over each `Map.Entry<K, V>` and call `entry.getKey()` and `entry.getValue()`.
 
-## 4. Phân biệt dấu phẩy trong khai báo với dấu phẩy trong biểu thức
+## 4. Distinguishing Commas in Declarations from Commas in Expressions
 
-**Không phải mọi dấu phẩy nằm bên phải `var` đều bị cấm.** Java chỉ cấm nhiều *declarators* trong **cùng một khai báo** có kiểu `var`.
+**Not every comma to the right of `var` is prohibited.** Java only forbids multiple *declarators* within the **same declaration** typed with `var`.
 
 ~~~java
-var numbers = java.util.List.of(1, 2, 3);     // Hợp lệ: một biến numbers
-var point = new int[] {10, 20};               // Hợp lệ: một biến point
-var pair = java.util.Map.entry("code", 200);   // Hợp lệ: một biến pair
+var numbers = java.util.List.of(1, 2, 3);     // Valid: one variable numbers
+var point = new int[] {10, 20};               // Valid: one variable point
+var pair = java.util.Map.entry("code", 200);   // Valid: one variable pair
 ~~~
 
-Trong các ví dụ này, các dấu phẩy phân tách **đối số phương thức** hoặc **phần tử mảng** trong biểu thức khởi tạo. Chúng không khai báo thêm biến.
+In these examples, the commas separate **method arguments** or **array elements** inside the initializer expression. They do not declare additional variables.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-// KHÔNG biên dịch vì dấu phẩy phân tách hai biến.
+// DOES NOT COMPILE because the comma separates two variables.
 // var numbers = java.util.List.of(1, 2), other = java.util.List.of(3, 4);
 ~~~
 
-Điểm cần kiểm tra khi đọc mã là: *Sau dấu phẩy, Java đang bắt đầu khai báo một tên biến thứ hai, hay chỉ tiếp tục biểu thức khởi tạo của cùng một biến?*
+The question to check when reading code is: *After the comma, is Java starting a second variable declaration, or simply continuing the initializer expression of the same variable?*
 
-## 5. Chương trình chạy đầy đủ
+## 5. Complete Runnable Program
 
-Lưu thành tệp **`VarDeclarationLimitDemo.java`**:
+Save as **`VarDeclarationLimitDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -144,12 +144,12 @@ public class VarDeclarationLimitDemo {
         System.out.println("sum=" + (first + second));
         System.out.println("words=" + words);
 
-        // Hai biến trong một khai báo dùng kiểu tường minh.
+        // Two variables in one declaration using an explicit type.
         for (int i = 0, j = 3; i < j; i++, j--) {
             System.out.println("pair=" + i + "," + j);
         }
 
-        // Một biến lặp được suy luận kiểu.
+        // One inferred loop variable.
         for (var word : words) {
             System.out.println("word=" + word);
         }
@@ -157,14 +157,14 @@ public class VarDeclarationLimitDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+ (chương trình cũng dùng được từ Java 10):
+Compile and run with JDK 17+ (the program also works from Java 10 onward):
 
 ~~~bash
 javac VarDeclarationLimitDemo.java
 java VarDeclarationLimitDemo
 ~~~
 
-`stdout` chính xác:
+Exact `stdout`:
 
 ~~~text
 sum=3
@@ -175,38 +175,38 @@ word=Java
 word=10
 ~~~
 
-Tại sao không lỗi? `first`, `second` và `words` là ba khai báo `var` **riêng biệt**; `i` và `j` có kiểu tường minh `int` trong một khai báo `for`; `word` là một biến lặp đơn lẻ.
+Why are there no errors? `first`, `second`, and `words` are three **separate** `var` declarations; `i` and `j` use the explicit type `int` in one `for` declaration; and `word` is a single loop variable.
 
-## 6. Sửa lỗi khi trình biên dịch báo khai báo `var` dạng ghép
+## 6. Fixing Compiler Errors About Compound `var` Declarations
 
-Nếu gặp lỗi `'var' is not allowed in a compound declaration`, tìm câu lệnh đang khai báo nhiều tên biến dưới cùng một `var`. Chọn một trong hai cách sửa:
+If you encounter `'var' is not allowed in a compound declaration`, locate the statement declaring multiple variable names under one `var`. Choose one of two fixes:
 
-**Cách A — Giữ `var`, tách khai báo:** phù hợp khi mỗi biến cần suy luận kiểu độc lập.
+**Option A — Keep `var`, split the declarations:** suitable when each variable needs independent type inference.
 
 ~~~java
-// Thay cho: var min = 1, max = 10;
+// Instead of: var min = 1, max = 10;
 var min = 1;
 var max = 10;
 ~~~
 
-**Cách B — Dùng kiểu tường minh, giữ khai báo ghép:** phù hợp khi các biến thực sự cùng kiểu và cách viết ghép vẫn dễ hiểu.
+**Option B — Use an explicit type, keep the compound declaration:** suitable when the variables genuinely share a type and the compound form stays clear.
 
 ~~~java
 int min = 1, max = 10;
 ~~~
 
-Nếu cần ràng buộc không gán lại, có thể chọn `final var min = 1; final var max = 10;` hoặc `final int min = 1, max = 10;`. Cả hai tuân thủ quy tắc khai báo.
+If reassignment must be prevented, choose `final var min = 1; final var max = 10;` or `final int min = 1, max = 10;`. Both obey the declaration rules.
 
-**Lỗi tư duy thường gặp:**
+**Common thinking errors:**
 
-- “Hai biểu thức đều trả về `int` nên `var a = 1, b = 2;` phải chạy được.” Sai: giới hạn kiểm tra **số biến**, không kiểm tra chúng có cùng kiểu hay không.
-- “Dấu phẩy nào cũng bị cấm khi dùng `var`.” Sai: `var list = List.of("a", "b");` hoàn toàn hợp lệ vì chỉ khai báo một biến.
-- “Có thể đặt `var` ở mọi vị trí khai báo giống `int`.” Sai: `var` chủ yếu dành cho suy luận kiểu biến cục bộ tại những vị trí Java cho phép, ví dụ trong khối lệnh, phần khai báo `for` hoặc `for-each`.
-- “`final var` là ngoại lệ cho phép nhiều biến.” Sai: `final` không thay đổi quy tắc này.
+- "Both expressions return `int`, so `var a = 1, b = 2;` should work." False: the restriction checks the **number of variables**, not whether they share a type.
+- "All commas are forbidden when using `var`." False: `var list = List.of("a", "b");` is completely valid because it declares only one variable.
+- "You can put `var` in any declaration position just like `int`." False: `var` is mainly for local variable type inference in Java-permitted locations, such as blocks, `for` headers, or `for-each`.
+- "`final var` is an exception allowing multiple variables." False: `final` does not alter this rule.
 
-## 7. Câu hỏi tự kiểm tra
+## 7. Self-Check Questions
 
-Xác định dòng nào hợp lệ và vì sao (mỗi dòng xét độc lập):
+Identify which lines are valid and why (evaluate each line independently):
 
 ~~~java
 // A
@@ -225,10 +225,10 @@ final var x = 1, y = 2;
 var x = 1; var y = 2;
 ~~~
 
-**Đáp án:** A sai (hai biến trong một khai báo `var`); B đúng (`int` được khai báo ghép); C đúng nếu có `import java.util.List;` (chỉ có một biến, dấu phẩy thuộc danh sách đối số); D sai (thêm `final` không thay đổi giới hạn); E đúng (hai khai báo `var` tách bằng dấu `;`, dù nên xuống dòng để dễ đọc).
+**Answer:** A is invalid (two variables in one `var` declaration); B is valid (`int` allows compound declarations); C is valid assuming `import java.util.List;` (only one variable; the comma belongs to the argument list); D is invalid (adding `final` does not change the restriction); E is valid (two `var` declarations separated by `;`, though putting them on separate lines improves readability).
 
-**Ghi nhớ:** Với `var`, **một khai báo = một biến có biểu thức khởi tạo**. Muốn khai báo nhiều biến, hãy tách thành nhiều câu lệnh `var` hoặc ghi kiểu tường minh nếu phù hợp.
+**Remember:** With `var`, **one declaration = one variable with an initializer expression**. To declare multiple variables, split them into multiple `var` statements or write an explicit type when appropriate.
 
-### Tham khảo chính thức
+### Official Reference
 
-- [Java Language Specification, `14.4 — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.4): quy định rõ lỗi biên dịch khi khai báo `var` có nhiều hơn một *VariableDeclarator*.
+- [Java Language Specification, §14.4 — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.4): explicitly specifies a compile-time error when a `var` declaration has more than one *VariableDeclarator*.

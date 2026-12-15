@@ -1,23 +1,23 @@
-# Xử lý collection lồng nhau và nhu cầu sao chép sâu
+# Handling Nested Collections and the Need for Deep Copying
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong Java, một collection có thể chứa một collection khác, hoặc chứa những object có trạng thái thay đổi được. Ví dụ:
+In Java, one collection can contain another collection, or contain objects with mutable state. Example:
 
 ~~~java
-// Trong một phương thức, đã import java.util.List và java.util.ArrayList.
+// Inside a method, with java.util.List and java.util.ArrayList imported.
 var row = new ArrayList<>(List.of("A", "B"));
 var table = new ArrayList<List<String>>();
 table.add(row);
 ~~~
 
-Kiểu `table` là `ArrayList<List<String>>`: collection bên ngoài chứa những `List<String>` bên trong. Nếu muốn trả bảng dữ liệu **chỉ đọc**, nhiều người lập tức viết:
+`table` has type `ArrayList<List<String>>`: an outer collection holding inner `List<String>` instances. To return a **read-only** table, many developers immediately write:
 
 ~~~java
 List<List<String>> result = List.copyOf(table);
 ~~~
 
-Câu lệnh hợp lệ trên **Java 10+**, nhưng **chỉ bảo vệ cấu trúc của list bên ngoài**. List bên trong `row` vẫn là `ArrayList` có thể sửa, và `result.get(0)` vẫn trỏ đến chính list đó. Vì thế:
+The statement is valid on **Java 10+**, yet it **only protects the structure of the outer list**. The inner list `row` is still a mutable `ArrayList`, and `result.get(0)` still points to that exact list. Consequently:
 
 ~~~java
 row.add("C");
@@ -25,34 +25,34 @@ row.add("C");
 System.out.println(result); // [[A, B, C]]
 ~~~
 
-**Điểm cốt lõi:** `List.copyOf(table)` không tự đệ quy gọi `List.copyOf` cho từng phần tử. Nó tạo một list ngoài không sửa được, nhưng **không sao chép sâu** các object phần tử. Các lớp collection trong `java.util` không có một phép `deepCopy()` tổng quát biết cách sao chép mọi object tùy ý.
+**Core point:** `List.copyOf(table)` does not recursively invoke `List.copyOf` on each element. It creates an unmodifiable outer list, yet **does not deep-copy** element objects. Collection classes in `java.util` have no universal `deepCopy()` operation that knows how to clone arbitrary objects.
 
-Đây là chủ đề **thiết kế dữ liệu chỉ đọc**: trước khi công bố một collection ra ngoài phương thức/lớp, phải xác định **tầng nào cần ngăn sửa** và **trạng thái nào phải không đổi sau khi trả kết quả**.
+This belongs to **read-only data design**: before publishing a collection outside a method or class, you must determine **which layer needs mutation prevented** and **which state must remain unchanged after returning the result**.
 
-Bài sử dụng những API còn được hỗ trợ trên JDK hiện đại, đặc biệt `List.copyOf` và `Map.copyOf` (Java 10), `Collections.unmodifiable...`, record (Java 16+) và `Stream.toList()` (Java 16+). Chương trình hoàn chỉnh bên dưới nhắm tới **Java 17+**.
+This lesson uses APIs still supported on modern JDKs, especially `List.copyOf` and `Map.copyOf` (Java 10), `Collections.unmodifiable...`, records (Java 16+), and `Stream.toList()` (Java 16+). The complete program below targets **Java 17+**.
 
-## 2. Phân biệt bốn cấp độ bảo vệ
+## 2. Distinguishing Four Protection Levels
 
-| Cấp độ | Ví dụ | Tác động khi sửa nguồn/đối tượng |
+| Level | Example | Effect When Mutating Source/Objects |
 | --- | --- | --- |
-| **Live view chỉ đọc** | `Collections.unmodifiableList(table)` | Không cho sửa qua view, nhưng view phản ánh thay đổi collection `table` và các phần tử bên trong |
-| **Snapshot nông của list ngoài** | `List.copyOf(table)` | Thêm/xóa list con khỏi `table` sau lúc copy không đổi số list con trong bản sao; sửa một list con được tham chiếu vẫn nhìn thấy |
-| **Snapshot từng tầng collection** | `table.stream().map(List::copyOf).toList()` | Cả list ngoài lẫn các list con đều không sửa được; sửa cấu trúc các list nguồn về sau không đổi snapshot |
-| **Snapshot sâu đến dữ liệu phần tử** | Tạo value object bất biến mới cho từng object mutable rồi thu vào những list không sửa được | Không chia sẻ trạng thái mutable mà bên ngoài còn có thể sửa, trong phạm vi đồ thị object đã sao chép đúng |
+| **Read-only live view** | `Collections.unmodifiableList(table)` | Disallows mutation through the view, yet the view reflects changes to `table` and inner elements |
+| **Shallow snapshot of outer list** | `List.copyOf(table)` | Adding/removing inner lists from `table` after copying does not change the inner-list count in the copy; mutating a referenced inner list is still visible |
+| **Layer-by-layer collection snapshot** | `table.stream().map(List::copyOf).toList()` | Both outer list and inner lists are unmodifiable; subsequent structural edits to source lists do not alter the snapshot |
+| **Snapshot deep down to element data** | Creating new immutable value objects for each mutable object and collecting into unmodifiable lists | Shares no mutable state that external code can still alter, within the scope of the properly copied object graph |
 
-**Không đánh đồng các thuật ngữ:**
+**Do not conflate the terms:**
 
-- *Unmodifiable* có nghĩa các mutator của **collection nhận được** bị từ chối; không khẳng định các object bên trong cũng bất biến.
-- *Shallow copy* là sao chép **container và các tham chiếu** tới phần tử, không tự sao chép trạng thái của phần tử.
-- *Defensive copy* là sao chép ở ranh giới nhận/trả dữ liệu để tránh mã khác sửa dữ liệu của mình ngoài ý muốn.
-- *Deep copy* theo nghĩa đầy đủ là sao chép **toàn bộ trạng thái có thể thay đổi** trong phạm vi đồ thị object cần độc lập. Điều này phụ thuộc mô hình dữ liệu; không có một lệnh Java collections tự suy luận cách clone mọi class.
-- *Immutable data* yêu cầu tất cả những phần trạng thái có thể quan sát từ object đều ổn định; record hoặc tham chiếu `final` tự nó không đủ nếu bên trong còn giữ object mutable.
+- *Unmodifiable* means mutators on the **received collection** are rejected; it does not assert that objects inside are also immutable.
+- *Shallow copy* copies the **container and references** to elements, without automatically copying element state.
+- *Defensive copy* is copying at the data ingress/egress boundary to prevent other code from unintentionally mutating your data.
+- *Deep copy* in the full sense means copying **all mutable state** within the object graph scope that needs to be independent. This depends on the data model; no single Java collections call infers how to clone every class.
+- *Immutable data* requires all observable state of an object to stay stable; a `record` or `final` reference by itself is not enough if it holds mutable objects inside.
 
-Nếu phần tử sâu nhất là `String` (bất biến), snapshot từng tầng list thường đã đủ. Nếu phần tử là `Customer` có setter, chụp lại chỉ các list vẫn chưa đủ.
+If the innermost elements are `String` (immutable), a layer-by-layer list snapshot is usually sufficient. If elements are `Customer` objects with setters, snapshotting only the lists is not enough.
 
-## 3. Ví dụ sai thường gặp: chặn sửa bên ngoài nhưng lộ list con
+## 3. Common Mistake: Blocking Outer Edits While Exposing Inner Lists
 
-Xét dữ liệu hai tầng:
+Consider two-level data:
 
 ~~~java
 var firstRow = new ArrayList<>(List.of("A", "B"));
@@ -62,30 +62,30 @@ source.add(firstRow);
 var outerCopy = List.copyOf(source);
 ~~~
 
-Sau khi `outerCopy` được tạo:
+After `outerCopy` is created:
 
 ~~~java
-// Lỗi runtime: list ngoài không sửa được.
+// Runtime error: outer list cannot be modified.
 // outerCopy.add(List.of("X"));
 
-// VẪN HỢP LỆ: list con là ArrayList còn sửa được.
+// STILL VALID: inner list is an ArrayList and remains mutable.
 outerCopy.get(0).add("C");
 
 System.out.println(outerCopy); // [[A, B, C]]
 ~~~
 
-Lệnh `outerCopy.get(0).add("C")` không phải sửa **list ngoài**. Nó lấy tham chiếu tới list con rồi gọi `add` trên chính list con mutable. `List.copyOf` không chặn thao tác này.
+`outerCopy.get(0).add("C")` does not modify the **outer list**. It retrieves the reference to the inner list and calls `add` on that mutable inner list itself. `List.copyOf` does not block this operation.
 
-Mã khác cũng có thể giữ tham chiếu `firstRow` để sửa:
+Other code can also keep the `firstRow` reference to mutate it:
 
 ~~~java
 firstRow.set(0, "X");
 System.out.println(outerCopy); // [[X, B, C]]
 ~~~
 
-Giờ cả hai phép sửa qua `outerCopy.get(0)` và qua `firstRow` đều tác động cùng object. Vấn đề không nằm ở cú pháp Java 10; vấn đề nằm ở **aliasing**: nhiều tham chiếu chia sẻ cùng một đối tượng mutable.
+Now both mutations—via `outerCopy.get(0)` and via `firstRow`—affect the same object. The issue is not Java 10 syntax; the issue is **aliasing**: multiple references sharing the same mutable object.
 
-### `Collections.unmodifiableList(source)` còn là live view
+### `Collections.unmodifiableList(source)` Is Also a Live View
 
 ~~~java
 var source = new ArrayList<List<String>>();
@@ -102,34 +102,34 @@ System.out.println(view);      // [[A, C], [B]]
 System.out.println(outerCopy); // [[A, C]]
 ~~~
 
-- `view` phản ánh thao tác **thêm list con mới vào source** vì đây là unmodifiable view của backing list `source`.
-- `outerCopy` không phản ánh list con mới, vì đã ghi nhận cấu trúc ngoài lúc copy.
-- **Cả hai** vẫn nhìn thấy `row.add("C")`, do cùng tham chiếu tới list con mutable.
+- `view` reflects **adding a new inner list to `source`** because it is an unmodifiable view over the backing list `source`.
+- `outerCopy` does not reflect the new inner list because it captured the outer structure at copy time.
+- **Both** still see `row.add("C")` because both hold references to the mutable inner list.
 
-Không nên gọi `outerCopy` là deep copy chỉ vì nó không nhận list con mới sau khi `source.add(...)`.
+Do not call `outerCopy` a deep copy just because it does not pick up a new inner list after `source.add(...)`.
 
-## 4. Cách sao chép đúng cho `List<List<String>>`
+## 4. How to Copy `List<List<String>>` Properly
 
-Khi phần tử cuối cùng là `String` hoặc một kiểu bất biến, ta cần sao chép **mỗi list con**, rồi tạo một list ngoài không sửa được:
+When the innermost elements are `String` or an immutable type, you need to copy **each inner list**, then build an unmodifiable outer list:
 
 ~~~java
-// Giả sử input có kiểu List<List<String>> và không có null.
+// Assumes input has type List<List<String>> and contains no nulls.
 List<List<String>> snapshot = input.stream()
         .map(List::copyOf)
         .toList();
 ~~~
 
-Giải thích từng bước:
+Step-by-step explanation:
 
-1. `input.stream()` duyệt các list con theo encounter order của `List` ngoài.
-2. `map(List::copyOf)` tạo một **list không sửa được** từ nội dung từng list con. Những thay đổi về phần tử/thứ tự trên list con **nguồn** sau đó không phản ánh vào list con đã chụp.
-3. `toList()` của `Stream` (Java 16+) tạo **list ngoài không sửa được** và giữ encounter order nếu có.
-4. Bởi các phần tử cuối là `String` bất biến, không còn một object mutable là nội dung sâu nhất bị chia sẻ để sửa.
+1. `input.stream()` traverses the inner lists in the encounter order of the outer `List`.
+2. `map(List::copyOf)` creates an **unmodifiable list** from the contents of each inner list. Subsequent element/order edits on **source** inner lists are not reflected in the captured inner lists.
+3. `Stream.toList()` (Java 16+) creates an **unmodifiable outer list** and preserves encounter order if present.
+4. Because the innermost elements are immutable `String`s, no innermost mutable object remains shared for mutation.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Trong phương thức, Java 17+.
+// Inside a method, Java 17+.
 var row = new ArrayList<>(List.of("A"));
 var source = new ArrayList<List<String>>();
 source.add(row);
@@ -145,9 +145,9 @@ System.out.println(source);   // [[A, B], [C]]
 System.out.println(snapshot); // [[A]]
 ~~~
 
-Kết quả `snapshot` giữ cả số lượng hàng, thứ tự hàng và nội dung từng hàng tại thời điểm lấy snapshot. Mã ngoài không thể gọi `snapshot.add(...)` hay `snapshot.get(0).add(...)` để sửa cấu trúc ở hai cấp.
+`snapshot` preserves the row count, row order, and contents of each row at the time the snapshot was taken. External code cannot call `snapshot.add(...)` or `snapshot.get(0).add(...)` to alter structure at either level.
 
-**Thay thế tương đương từ Java 10** (không dùng `Stream.toList()` của Java 16):
+**Java 10 equivalent** (without Java 16's `Stream.toList()`):
 
 ~~~java
 List<List<String>> snapshot = List.copyOf(
@@ -157,12 +157,12 @@ List<List<String>> snapshot = List.copyOf(
 );
 ~~~
 
-`Collectors.toList()` tự nó không cam kết list kết quả có thể sửa hay không, nhưng `List.copyOf(...)` ở lớp ngoài bảo đảm snapshot ngoài không sửa được. `List.copyOf` ở mapper bảo đảm từng list con không sửa được. Cách đầu ngắn hơn nếu dự án chạy Java 17+.
+`Collectors.toList()` by itself makes no promise about whether the returned list is modifiable, but `List.copyOf(...)` on the outside ensures the outer snapshot is unmodifiable. `List.copyOf` in the mapper ensures each inner list is unmodifiable. The first form is shorter if the project runs Java 17+.
 
-### Dùng phương thức có tên để rõ hợp đồng
+### Use a Named Method for a Clear Contract
 
 ~~~java
-// Đặt trong một class; Java 17+.
+// Placed inside a class; Java 17+.
 static List<List<String>> copyTable(List<? extends List<String>> source) {
     return source.stream()
             .map(List::copyOf)
@@ -170,11 +170,11 @@ static List<List<String>> copyTable(List<? extends List<String>> source) {
 }
 ~~~
 
-Chữ ký `List<? extends List<String>>` cho phép tiếp nhận những subtype phù hợp của list con; giá trị trả về là `List<List<String>>`. Tên `copyTable` chỉ thể hiện thao tác ở **hai tầng list**, không nên hứa nó deep-copy một object tùy ý nếu sau này kiểu phần tử đổi từ `String` sang một class mutable.
+The signature `List<? extends List<String>>` allows accepting suitable subtypes of inner lists; the return type is `List<List<String>>`. The name `copyTable` only expresses an operation over **two list levels**; it should not promise to deep-copy arbitrary objects if the element type later changes from `String` to a mutable class.
 
-## 5. Map chứa List: phải sao chép cả value
+## 5. Maps Containing Lists: Values Must Also Be Copied
 
-Trường hợp thực tế rất phổ biến:
+A very common real-world case:
 
 ~~~java
 var names = new ArrayList<>(List.of("Mai"));
@@ -182,13 +182,13 @@ var source = new HashMap<String, List<String>>();
 source.put("team", names);
 ~~~
 
-Chỉ viết:
+Writing only:
 
 ~~~java
 var outerMapCopy = Map.copyOf(source);
 ~~~
 
-sẽ tạo một Map **không sửa được** và độc lập với thao tác thêm/xóa entry ở Map nguồn. Tuy nhiên, **value vẫn là cùng list `names`**:
+produces an **unmodifiable** Map independent of adding/removing entries in the source Map. However, **the value is still the same `names` list**:
 
 ~~~java
 names.add("Lan");
@@ -196,12 +196,12 @@ names.add("Lan");
 System.out.println(outerMapCopy.get("team")); // [Mai, Lan]
 ~~~
 
-Bạn không thể `outerMapCopy.put("other", ...)`, nhưng có thể gọi `outerMapCopy.get("team").add("X")` nếu value đó là `ArrayList`. Đây là lỗ hổng thường gặp ở API kiểu `Map<String,List<String>>`.
+You cannot call `outerMapCopy.put("other", ...)`, yet you can call `outerMapCopy.get("team").add("X")` if that value is an `ArrayList`. This is a frequent flaw in APIs of type `Map<String,List<String>>`.
 
-### Chụp cấu trúc cả Map và các List value
+### Snapshotting Both the Map and Value Lists
 
 ~~~java
-// Đặt bên trong một class; Java 17+.
+// Placed inside a class; Java 17+.
 static Map<String, List<String>> copyMapOfLists(
         Map<String, ? extends List<String>> source
 ) {
@@ -211,16 +211,16 @@ static Map<String, List<String>> copyMapOfLists(
 }
 ~~~
 
-- `List.copyOf(values)` chụp từng list value.
-- `HashMap` trung gian chỉ dùng để xây các ánh xạ mới.
-- `Map.copyOf(copied)` tạo Map kết quả không sửa được.
-- Những thay đổi của `source.put(...)` hoặc `values.add(...)` **sau đó** không thay đổi cấu trúc snapshot.
-- Không có cam kết về **thứ tự duyệt Map** từ `Map.copyOf`. Nếu kết quả cần thứ tự key xác định, dùng một chiến lược có thứ tự riêng (mục 9).
+- `List.copyOf(values)` snapshots each value list.
+- The intermediate `HashMap` is used only to build the new mappings.
+- `Map.copyOf(copied)` creates an unmodifiable result Map.
+- **Subsequent** changes via `source.put(...)` or `values.add(...)` do not alter the snapshot's structure.
+- There is no guarantee on **Map iteration order** from `Map.copyOf`. If the result requires deterministic key order, use a separate ordered strategy (section 9).
 
-Cách viết bằng stream nếu phù hợp dự án:
+Stream-based version if appropriate for the project:
 
 ~~~java
-// Đoạn minh họa trong một class, import java.util.stream.Collectors.
+// Illustrative snippet inside a class, importing java.util.stream.Collectors.
 static Map<String, List<String>> copyMapOfListsStream(
         Map<String, ? extends List<String>> source
 ) {
@@ -232,16 +232,16 @@ static Map<String, List<String>> copyMapOfListsStream(
 }
 ~~~
 
-`Collectors.toUnmodifiableMap` có từ Java 10. Map nguồn đã bảo đảm mỗi key là duy nhất, vì thế overload hai mapper phù hợp trong trường hợp này. Nó không cho phép null key/value và cũng không bảo đảm thứ tự duyệt; `List.copyOf` ở value mapper từ chối list con null hoặc phần tử null.
+`Collectors.toUnmodifiableMap` has existed since Java 10. The source map already guarantees each key is unique, so the two-mapper overload fits here. It disallows null keys/values and also does not guarantee iteration order; `List.copyOf` in the value mapper rejects null inner lists or null elements.
 
-Nếu cần **mọi value** cho mỗi key, giữ các list như trên, không dùng một merger chọn một value và làm mất thông tin khi tập hợp dữ liệu từ stream có key trùng. Nếu phải tổng hợp từ các bản ghi riêng, hãy xác định chính sách grouping trước rồi chụp các list kết quả.
+If you need **all values** for each key, keep the lists as shown rather than using a merger that picks one value and loses information when aggregating from a stream with duplicate keys. If aggregating from individual records, define the grouping policy first and then snapshot the resulting lists.
 
-## 6. Set chứa object mutable và object dùng làm key
+## 6. Sets Containing Mutable Objects and Objects Used as Keys
 
-Một `Set.copyOf` từ Java 10 tạo set không sửa được, nhưng chỉ bảo vệ cấu trúc tập phần tử. Nếu element là object mutable, nó vẫn có thể bị sửa.
+A `Set.copyOf` from Java 10 creates an unmodifiable set, yet only protects the element-set structure. If an element is a mutable object, it can still be modified.
 
 ~~~java
-// Class minh họa, có thể đặt trong class chứa main.
+// Illustrative class, can be placed inside the class containing main.
 static final class MutableProduct {
     String code;
 
@@ -252,27 +252,27 @@ static final class MutableProduct {
 ~~~
 
 ~~~java
-// Trong phương thức.
+// Inside a method.
 var item = new MutableProduct("A");
 var source = new HashSet<MutableProduct>();
 source.add(item);
 var copy = Set.copyOf(source);
 
-item.code = "B"; // Object vẫn mutable.
+item.code = "B"; // The object is still mutable.
 ~~~
 
-Trong ví dụ này class `MutableProduct` **không override `equals/hashCode`**, nên việc đổi `code` không làm thay đổi định nghĩa identity-based equality mặc định. Nhưng nếu class thật dùng `code` để tính `equals/hashCode`, sửa trường đó khi object đã nằm trong một `HashSet`/`Map` có thể làm tra cứu `contains`/`get` hoạt động không như mong muốn.
+In this example, `MutableProduct` **does not override `equals/hashCode`**, so changing `code` does not alter the default identity-based equality. However, if a real class uses `code` to compute `equals/hashCode`, modifying that field while the object is already inside a `HashSet`/`Map` can make `contains`/`get` lookups behave unexpectedly.
 
-**Khuyến nghị:** các phần tử Set và key Map nên có equality/hash code ổn định trong suốt thời gian được dùng làm key/element. Với snapshot cần dữ liệu bất biến, cân nhắc chuyển chúng sang **value object bất biến** thay vì chỉ chụp Set/Map bên ngoài.
+**Recommendation:** Set elements and Map keys should have stable equality/hash codes throughout their lifetime as keys/elements. For snapshots needing immutable data, consider converting them into **immutable value objects** instead of only snapshotting the outer Set/Map.
 
-Một lưu ý khác: `Set.copyOf` **không cam kết iteration order**, ngay cả khi đầu vào là `LinkedHashSet` hoặc `TreeSet`. Nó cũng có quy tắc loại duplicate theo `equals`. Vì vậy, “sao chép sâu” ở đây phải tách bạch khỏi **sắp xếp** và **chính sách trùng phần tử**.
+Another note: `Set.copyOf` **does not guarantee iteration order**, even if the input is a `LinkedHashSet` or `TreeSet`. It also applies deduplication rules by `equals`. Therefore, “deep copying” here must be kept distinct from **ordering** and **duplicate-element policies**.
 
-## 7. Nếu object bên trong mutable: phải sao chép trạng thái đến tầng đó
+## 7. If Inner Objects Are Mutable: State Must Be Copied Down to That Level
 
-Giả sử kiểu phần tử không phải `String` mà là một class có setter:
+Suppose the element type is not `String` but a class with setters:
 
 ~~~java
-// Đoạn thành viên class.
+// Class member snippet.
 static final class MutableItem {
     private String label;
 
@@ -290,7 +290,7 @@ static final class MutableItem {
 }
 ~~~
 
-Viết:
+Writing:
 
 ~~~java
 var snapshot = source.stream()
@@ -298,21 +298,21 @@ var snapshot = source.stream()
         .toList();
 ~~~
 
-với `source` kiểu `List<List<MutableItem>>` **vẫn chỉ chụp hai tầng collection**, không tạo thêm bản sao của mỗi `MutableItem`. Nếu mã gốc còn giữ tham chiếu tới `MutableItem` và gọi `rename`, nhãn đọc từ snapshot sẽ thay đổi.
+with `source` of type `List<List<MutableItem>>` **still only snapshots two collection levels**, creating no new copy of each `MutableItem`. If original code still holds a reference to `MutableItem` and calls `rename`, the label read from `snapshot` will change.
 
-### Chuyển sang immutable value object
+### Converting to Immutable Value Objects
 
-Với Java 17, có thể dùng một `record` đơn giản:
+With Java 17, you can use a simple `record`:
 
 ~~~java
-// Record minh họa ở cấp class/file, không đặt nguyên dòng vào main.
+// Illustrative record at class/file level; do not place the raw declaration inside main.
 record ItemView(String label) {}
 ~~~
 
-`String` là immutable, nên `ItemView` như trên không chứa tham chiếu tới trạng thái mutable khác (với điều kiện không có thêm cơ chế bên ngoài làm biến đổi nội dung). Ta có thể chụp cả trạng thái phần tử:
+`String` is immutable, so `ItemView` above holds no reference to other mutable state (assuming no external mechanism alters contents). We can snapshot the element state too:
 
 ~~~java
-// Trong phương thức, giả sử source có kiểu List<List<MutableItem>>.
+// Inside a method, assuming source has type List<List<MutableItem>>.
 List<List<ItemView>> snapshot = source.stream()
         .map(group -> group.stream()
                 .map(item -> new ItemView(item.label()))
@@ -320,40 +320,40 @@ List<List<ItemView>> snapshot = source.stream()
         .toList();
 ~~~
 
-Các lớp được bảo vệ:
+Layers protected:
 
-1. **Object phần tử:** `new ItemView(item.label())` ghi nhận giá trị `label` hiện tại trong object mới.
-2. **List con:** `group.stream()...toList()` tạo danh sách không sửa được chứa các `ItemView` mới.
-3. **List ngoài:** `source.stream()...toList()` tạo danh sách ngoài không sửa được.
+1. **Element object:** `new ItemView(item.label())` captures the current `label` value in a new object.
+2. **Inner list:** `group.stream()...toList()` creates an unmodifiable list holding the new `ItemView` instances.
+3. **Outer list:** `source.stream()...toList()` creates an unmodifiable outer list.
 
 ~~~java
-// Giả sử item là MutableItem ban đầu.
-item.rename("Sau khi chụp");
+// Assuming item is the original MutableItem.
+item.rename("After snapshot");
 
-// Mọi ItemView đã tạo vẫn lưu label cũ.
+// Every created ItemView still stores the old label.
 ~~~
 
-Với đồ thị object phức tạp có liên kết vòng, nhiều object dùng chung, trường con mutable hoặc tài nguyên không thể sao chép, “deep copy” cần **thiết kế riêng**: quyết định giữ hay tách alias, xử lý cycle, tài nguyên bên ngoài, performance và điều kiện đồng bộ. Không có phương thức `List.copyOf` nào tự làm điều đó.
+For complex object graphs with circular references, shared objects, mutable subfields, or non-copyable resources, “deep copy” requires **custom design**: deciding whether to preserve or break aliases, handling cycles, external resources, performance, and synchronization conditions. No `List.copyOf` method does that automatically.
 
-### Record không mặc nhiên bất biến sâu
+### Records Are Not Automatically Deeply Immutable
 
 ~~~java
-// Đây là record minh họa nhưng CHƯA thực hiện defensive copy.
+// Illustrative record that has NOT yet implemented defensive copying.
 record UnsafeRows(List<String> values) {}
 ~~~
 
-Trường `values` trong record là `final`, nhưng object `List` được giữ trong đó có thể vẫn là một `ArrayList` mutable. Ai còn tham chiếu list đầu vào có thể gọi `add`; accessor `values()` cũng trả tham chiếu list đó. `record` không tự tạo bản sao và không làm element mutable bất biến.
+The `values` field in the record is `final`, yet the `List` object stored in it can still be a mutable `ArrayList`. Anyone holding a reference to the input list can call `add`; the `values()` accessor also returns that list reference. `record` does not automatically create copies and does not make mutable elements immutable.
 
-Khi dùng record làm DTO/state đọc, cần làm rõ chiến lược phòng vệ ở constructor và (khi cần) accessor.
+When using a record as a read DTO/state, clarify the defensive strategy in its constructor and (when needed) accessor.
 
-## 8. Defensive copy ngay ở ranh giới class hoặc record
+## 8. Defensive Copying Right at the Class or Record Boundary
 
-Khi một class muốn nhận dữ liệu lồng nhau rồi bảo vệ invariant, nên **chụp các tầng mutable ngay trong constructor** thay vì chỉ làm việc đó ở nơi gọi.
+When a class accepts nested data and needs to protect invariants, **snapshot mutable layers right inside the constructor** rather than doing it only at call sites.
 
-### Record sao chép list hai tầng
+### Record Copying a Two-Level List
 
 ~~~java
-// Record minh họa ở cấp class/file, chạy được trên Java 17+.
+// Illustrative record at class/file level, runnable on Java 17+.
 record Catalog(List<List<String>> groups) {
     Catalog {
         groups = groups.stream()
@@ -363,10 +363,10 @@ record Catalog(List<List<String>> groups) {
 }
 ~~~
 
-Trong **compact canonical constructor** của record, biến tham số `groups` có thể được gán lại bằng snapshot; Java sẽ dùng giá trị tham số cuối để khởi tạo component field. Vì hai tầng list đã không sửa được và `String` bất biến, accessor `groups()` có thể trả về cấu trúc đó mà không làm rò rỉ list mutable.
+In a record's **compact canonical constructor**, the `groups` parameter can be reassigned to the snapshot; Java uses the final parameter value to initialize the component field. Because both list levels are now unmodifiable and `String` is immutable, the `groups()` accessor can return that structure without leaking mutable lists.
 
 ~~~java
-// Trong phương thức, Java 17+.
+// Inside a method, Java 17+.
 var row = new ArrayList<>(List.of("A"));
 var input = new ArrayList<List<String>>();
 input.add(row);
@@ -379,14 +379,14 @@ input.clear();
 System.out.println(catalog.groups()); // [[A]]
 ~~~
 
-**Tại sao chỉ copy ở constructor là đủ trong ví dụ này?** Vì tất cả tầng lưu trạng thái đều đã được làm không sửa được, và thành phần cuối cùng là `String` bất biến. Nếu record chứa `byte[]` hoặc `List<MutableItem>`, chỉ chụp list chưa làm phần tử bất biến; cần chụp trạng thái sâu hơn và có thể phải bảo vệ accessor.
+**Why is copying only in the constructor enough in this example?** Because every state-storing layer has been made unmodifiable, and the final elements are immutable `String`s. If the record held `byte[]` or `List<MutableItem>`, snapshotting only the list would not make elements immutable; deeper state capture and possibly accessor protection would be needed.
 
-### Constructor và accessor khi còn phần tử mutable
+### Constructor and Accessor When Elements Remain Mutable
 
-Nếu component của record là một mảng `byte[]`, mảng đó vẫn mutable dù field là `final`. Một cách phòng vệ là **clone cả lúc nhận lẫn lúc trả**:
+If a record component is a `byte[]` array, that array remains mutable even though the field is `final`. One defensive approach is to **clone both on receipt and on return**:
 
 ~~~java
-// Record minh họa ở cấp class, Java 17+.
+// Illustrative record at class level, Java 17+.
 record BinaryPayload(byte[] bytes) {
     BinaryPayload {
         bytes = bytes.clone();
@@ -399,17 +399,17 @@ record BinaryPayload(byte[] bytes) {
 }
 ~~~
 
-- Constructor clone mảng đầu vào, nên người gọi sửa mảng gốc về sau không làm payload đổi.
-- Accessor clone khi trả về, nên người gọi không thể sửa mảng nội bộ qua mảng nhận được.
-- Nếu mảng chứa các object mutable (không phải `byte` nguyên thủy), `clone()` chỉ tạo bản sao **mảng ngoài**, vẫn cần xử lý object bên trong nếu muốn bất biến sâu.
+- The constructor clones the input array, so subsequent caller edits to the original array do not alter the payload.
+- The accessor clones on return, so callers cannot mutate the internal array through the array they receive.
+- If the array holds mutable objects (not primitive `byte`), `clone()` only copies **the outer array**, so inner objects still need handling if deep immutability is desired.
 
-Đây là ví dụ rõ ràng về lý do phải đánh giá **từng tầng** chứ không “thấy record nên mặc định an toàn”.
+This is a clear example of why **every layer** must be evaluated rather than assuming “it's a record, so it's safe by default.”
 
-## 9. Chương trình hoàn chỉnh Java 17+ và stdout chính xác
+## 9. Complete Java 17+ Program and Exact Stdout
 
-Chương trình minh họa bốn trường hợp: live view, shallow copy, snapshot hai tầng List, snapshot Map có List value và snapshot sâu đến object phần tử. Nó còn kiểm tra record defensive copy và khả năng chống sửa ở cả hai tầng.
+The program demonstrates four cases: live view, shallow copy, two-level List snapshot, Map with List values snapshot, and deep snapshot down to element objects. It also verifies record defensive copying and resistance to mutation at both levels.
 
-Lưu file **`NestedReadOnlyDemo.java`**:
+Save the file **`NestedReadOnlyDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -554,14 +554,14 @@ public class NestedReadOnlyDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK hỗ trợ Java 17:
+Compile and run with a JDK supporting Java 17:
 
 ~~~bash
 javac --release 17 NestedReadOnlyDemo.java
 java NestedReadOnlyDemo
 ~~~
 
-**Stdout chính xác** (không dựa vào thứ tự duyệt HashMap):
+**Exact stdout** (independent of HashMap iteration order):
 
 ~~~text
 source=[[A, B, C], [Z]]
@@ -581,32 +581,32 @@ outerMutationBlocked=true
 nullGroupRejected=true
 ~~~
 
-### Giải thích kết quả
+### Explanation of Results
 
-1. `liveView` là view trên chính `source`: sau khi thêm list con `[Z]`, view thấy thêm hàng; thay nội dung `row` làm view thấy `C`.
-2. `outerOnly` là `List.copyOf(source)` tạo **trước** khi sửa nguồn, vì thế chỉ có một hàng, nhưng hàng đó vẫn là object `row` cũ và đã trở thành `[A,B,C]`.
-3. `twoLevels` sao chép từng list con rồi chụp list ngoài. Nó giữ `[[A,B]]` và không chia sẻ tham chiếu list con mutable (`twoLevelsSameInner=false`).
-4. `mapOuterOnly` là `Map.copyOf(grouped)` nên có cùng list value `names` và thấy `"Lan"`. `mapTwoLevels` đã sao chép value bằng `List.copyOf` nên vẫn là `[Mai]`. Thêm key `new` vào nguồn không phản ánh vào Map snapshot.
-5. `copiedContainers` chỉ sao chép container của `MutableItem`, nên nhìn thấy label mới `new`. `valueSnapshot` tạo `ItemView` mới lưu chuỗi `old`, vì thế không thay đổi khi `item.rename(...)`.
-6. `Catalog` chụp hai tầng trong compact constructor. Dù sửa list con và xóa list ngoài đầu vào sau đó, `catalog.groups()` vẫn là `[[v1]]`.
-7. Hai lời gọi `add` qua `twoLevels` và list con của nó bị từ chối bằng `UnsupportedOperationException`.
-8. `List.copyOf(null)` khi mapper gặp **một list con null** làm thao tác tạo snapshot ném `NullPointerException`, được bắt để in `nullGroupRejected=true`.
+1. `liveView` is a view over `source` itself: after adding inner list `[Z]`, the view sees the new row; editing `row` makes the view show `C`.
+2. `outerOnly` is `List.copyOf(source)` created **before** source modifications, so it has only one row, yet that row is still the old `row` object and has become `[A,B,C]`.
+3. `twoLevels` copies each inner list and then snapshots the outer list. It stays `[[A,B]]` and does not share the mutable inner list reference (`twoLevelsSameInner=false`).
+4. `mapOuterOnly` is `Map.copyOf(grouped)`, so it holds the same `names` value list and sees `"Lan"`. `mapTwoLevels` copied the value with `List.copyOf`, so it remains `[Mai]`. Adding key `new` to the source is not reflected in the Map snapshot.
+5. `copiedContainers` only copied the containers of `MutableItem`, so it sees the new label `new`. `valueSnapshot` created a new `ItemView` storing `"old"`, so it does not change upon `item.rename(...)`.
+6. `Catalog` captures two levels in its compact constructor. Even though the inner list is edited and the outer input list is cleared afterward, `catalog.groups()` remains `[[v1]]`.
+7. Both `add` calls on `twoLevels` and its inner list are rejected with `UnsupportedOperationException`.
+8. `List.copyOf(null)` when the mapper encounters **a null inner list** causes snapshot creation to throw `NullPointerException`, which is caught to print `nullGroupRejected=true`.
 
-Chương trình không tạo deep copy tổng quát cho mọi đồ thị object; nó chỉ minh họa **sao chép đủ sâu so với loại dữ liệu cụ thể**. Phần value object chỉ chứa `String` nên có trạng thái không đổi sau khi chụp.
+The program does not create a universal deep copy for arbitrary object graphs; it only illustrates **copying deeply enough for a specific data type**. The value objects hold only `String`, so their state remains unchanged after snapshotting.
 
-## 10. Null, duplicate, thứ tự và các trường hợp đặc biệt
+## 10. Nulls, Duplicates, Ordering, and Special Cases
 
-### Null ở nhiều cấp
+### Nulls at Multiple Levels
 
-`List.copyOf` từ chối nguồn `null` và từng phần tử `null`. Khi dùng với `List<List<String>>`:
+`List.copyOf` rejects a `null` source and `null` elements. When used with `List<List<String>>`:
 
-- Nếu **list ngoài là null**, `source.stream()` tự gây `NullPointerException`.
-- Nếu **một list con là null**, `map(List::copyOf)` gây `NullPointerException` khi gọi `List.copyOf(null)`.
-- Nếu **một phần tử trong list con là null**, `List.copyOf(listCon)` gây `NullPointerException`.
-- `Map.copyOf` cũng từ chối Map nguồn null, key null và value null.
+- If **the outer list is null**, `source.stream()` itself causes `NullPointerException`.
+- If **an inner list is null**, `map(List::copyOf)` causes `NullPointerException` when calling `List.copyOf(null)`.
+- If **an element inside an inner list is null**, `List.copyOf(innerList)` causes `NullPointerException`.
+- `Map.copyOf` also rejects a null source Map, null keys, and null values.
 
 ~~~java
-// Đoạn minh họa lỗi runtime, không đặt nối tiếp trong chương trình chạy.
+// Snippet illustrating runtime error; do not place inline in a running program.
 var inner = new ArrayList<String>();
 inner.add("A");
 inner.add(null);
@@ -614,136 +614,136 @@ inner.add(null);
 var source = new ArrayList<List<String>>();
 source.add(inner);
 
-// Gây NullPointerException vì một list con chứa null:
+// Throws NullPointerException because an inner list contains null:
 var snapshot = source.stream().map(List::copyOf).toList();
 ~~~
 
-Nếu null có ý nghĩa nghiệp vụ bắt buộc giữ, phải thiết kế snapshot khác. Ví dụ `Collections.unmodifiableList(new ArrayList<>(source))` cho phép giữ null trong source nếu ArrayList hỗ trợ, nhưng chỉ tạo **snapshot cấu trúc một tầng**; cần sao chép từng tầng tương ứng và hiểu giới hạn shallow copy.
+If null carries business meaning that must be preserved, a different snapshot design is required. For instance, `Collections.unmodifiableList(new ArrayList<>(source))` allows keeping nulls in the source when `ArrayList` supports them, yet only creates a **single-level structural snapshot**; each layer must be copied accordingly and shallow-copy limits understood.
 
-Không nên âm thầm loại null trong quá trình snapshot nếu người gọi kỳ vọng lưu được trạng thái “chưa biết/chưa nhập”. Đầu tiên cần chọn chính sách null, sau đó chọn API.
+Do not silently strip out nulls during snapshotting if callers expect to retain an “unknown/not entered” state. First choose the null policy, then choose the API.
 
-### Duplicate
+### Duplicates
 
-`List.copyOf` giữ mọi phần tử trùng và thứ tự iterator. Nếu danh sách lồng nhau có cùng list con xuất hiện hai lần, copy từng tầng vẫn tạo **hai vị trí**, không tự xóa duplicate. Tuy nhiên nó có thể tạo hai list con không sửa được nhưng bằng nhau theo `equals`. Nếu chương trình cần duy trì **quan hệ alias** (“hai vị trí phải trỏ tới cùng một object”) trong deep copy, cần thiết kế cách dùng bảng ghi nhớ object đã copy; cách `map(List::copyOf)` đơn giản không cam kết giữ identity graph như vậy.
+`List.copyOf` preserves all duplicate elements and iterator order. If a nested list has the same inner list appearing twice, layer-by-layer copying still creates **two positions** without removing duplicates. However, it may create two separate unmodifiable inner lists that are equal via `equals`. If the program must preserve **aliasing relationships** (“two positions must point to the exact same object”) in a deep copy, a memoization table of already-copied objects is needed; a simple `map(List::copyOf)` does not promise preserving such an identity graph.
 
-`Set.copyOf` lại loại duplicate theo hợp đồng Set và không cam kết thứ tự iterator. Chỉ dùng Set khi ý nghĩa dữ liệu là membership, không phải thứ tự hoặc số lần xuất hiện.
+`Set.copyOf`, on the other hand, removes duplicates under the Set contract and does not guarantee iterator order. Only use `Set` when the data semantics represent membership, not order or multiplicity.
 
-### Thứ tự
+### Ordering
 
-`List.copyOf` giữ iteration order của collection nguồn khi tạo list. Với list ngoài và list con, cách copy từng tầng ở trên giữ thứ tự các hàng/cột nếu cả hai nguồn có order đáng tin. Nhưng `Map.copyOf` và `Set.copyOf` không cam kết giữ thứ tự chèn của `LinkedHashMap`/`LinkedHashSet`.
+`List.copyOf` preserves the iteration order of the source collection when creating the list. For outer and inner lists, the layer-by-layer copy above preserves row/column order if both sources have reliable ordering. However, `Map.copyOf` and `Set.copyOf` do not guarantee preserving insertion order of `LinkedHashMap`/`LinkedHashSet`.
 
-Nếu cần xuất JSON/CSV theo thứ tự cố định, nên dùng list có thứ tự, Map có backing `LinkedHashMap` được copy rồi bọc unmodifiable view, hoặc sort theo comparator trước khi xuất; không dựa vào `toString()` của Map/Set copy.
+If fixed-order JSON/CSV export is required, use ordered lists, a Map backed by a copied `LinkedHashMap` wrapped in an unmodifiable view, or sort with a comparator before exporting; do not rely on `toString()` of copied Maps/Sets.
 
-### Identity và việc có thực sự cấp phát mới hay không
+### Identity and Whether New Allocation Actually Occurs
 
-`List.copyOf`/`Map.copyOf` có thể tái sử dụng một nguồn vốn đã unmodifiable phù hợp; không đặt điều kiện nghiệp vụ vào `source != snapshot` hay `source == snapshot`. Các factory collection này có hợp đồng value-based. Trong ví dụ với nguồn **mutable ArrayList**, `List.copyOf(row)` tạo nội dung độc lập về cấu trúc, nhưng không có lý do kiểm tra class nội bộ của list copy.
+`List.copyOf`/`Map.copyOf` may reuse a source that is already suitably unmodifiable; do not base business conditions on `source != snapshot` or `source == snapshot`. These collection factories have value-based contracts. In the example with a **mutable `ArrayList` source**, `List.copyOf(row)` creates structurally independent contents, yet there is no reason to check the internal class of the copied list.
 
-### Dữ liệu chia sẻ qua nhiều nhánh và vòng tham chiếu
+### Data Shared Across Multiple Branches and Reference Cycles
 
-Với object graph phức tạp, các vòng tham chiếu có thể làm thuật toán đệ quy sao chép ngây thơ lặp vô hạn. Nếu một object được tham chiếu từ nhiều nhánh, tạo bản sao riêng cho mỗi nhánh có thể vô tình làm thay đổi quan hệ “dùng chung object”. Một deep-copy có chủ đích cần xác định phạm vi, xử lý cycle/alias, dùng cấu trúc theo dõi các object đã sao chép nếu cần, và đặc biệt không copy tài nguyên như socket/file handle một cách máy móc.
+In complex object graphs, reference cycles can cause naive recursive copy algorithms to loop infinitely. If an object is referenced from multiple branches, creating separate copies per branch can unintentionally break an intended “shared object” relationship. An intentional deep copy must define scope, handle cycles/aliases, track already-copied objects if needed, and especially avoid mechanically copying resources such as sockets or file handles.
 
-**Không** nên xem Java serialization hay `Cloneable` là “phương pháp deep copy chuẩn cho mọi object”. Việc implement `clone()` có thể vẫn chỉ là shallow copy; serialization đòi điều kiện/thiết kế riêng và có thể kéo theo vấn đề bảo mật, tương thích. Khi cần object immutable, xây dữ liệu thành value object rõ ràng thường dễ kiểm soát hơn.
+**Do not** treat Java serialization or `Cloneable` as “the standard deep-copy mechanism for every object.” Implementing `clone()` may still produce a shallow copy; serialization requires specific conditions/design and can introduce security and compatibility issues. When immutable objects are needed, constructing data as explicit value objects is usually easier to control.
 
-## 11. Luồng đồng thời và tính nhất quán của snapshot
+## 11. Concurrency and Snapshot Consistency
 
-Một snapshot unmodifiable **không tự bảo đảm** rằng toàn bộ dữ liệu nguồn được chụp ở **một thời điểm nguyên tử** nếu các thread khác đang sửa nguồn trong quá trình copy.
+An unmodifiable snapshot **does not automatically guarantee** that the entire source data was captured at **one atomic instant** if other threads are modifying the source during copying.
 
-Ví dụ nguy cơ:
+Risky example:
 
 ~~~java
-// Không dùng mẫu thiếu đồng bộ này để chụp một cấu trúc nguồn
-// đang bị thread khác sửa cùng lúc:
+// Do not use this unsynchronized pattern to snapshot a source structure
+// being modified concurrently by another thread:
 var snapshot = mutableRows.stream()
         .map(List::copyOf)
         .toList();
 ~~~
 
-Nếu có thay đổi xảy ra giữa lúc sao chép các hàng, một số hàng có thể phản ánh trạng thái mới, các hàng khác vẫn là trạng thái cũ; thậm chí stream/iterator có thể phát sinh lỗi tùy implementation. Tính unmodifiable của kết quả **sau khi tạo** không khắc phục được tính không nhất quán **trong lúc tạo**.
+If modifications happen between copying rows, some rows may reflect the new state while others show the old state; streams/iterators may even throw errors depending on the implementation. Unmodifiability of the result **after creation** does not fix inconsistency **during creation**.
 
-Giải pháp tùy mô hình ứng dụng:
+Solutions depending on application model:
 
-- Bảo đảm nguồn không bị sửa trong suốt lúc tạo snapshot, bằng khóa/synchronization được bên ghi và bên đọc cùng tuân thủ.
-- Dùng dữ liệu bất biến theo phiên bản (immutable state) và thay toàn bộ tham chiếu tới phiên bản mới, để người đọc chụp một phiên bản ổn định.
-- Với luồng xử lý dữ liệu lớn, xác định giới hạn transaction/snapshot và consistency trước khi chọn cấu trúc.
-- Nếu element mutable được chia sẻ và tiếp tục bị đổi, phải sao chép **trạng thái element** dưới cơ chế nhất quán phù hợp, chứ không chỉ khóa collection ngoài.
+- Ensure the source is not modified while creating the snapshot, using locks/synchronization respected by both writers and readers.
+- Use versioned immutable data (`immutable state`) and swap the entire reference to the new version, so readers observe a stable version.
+- For large data pipelines, define transaction/snapshot boundaries and consistency before picking data structures.
+- If mutable elements are shared and continue to be mutated, **element state** must be copied under an appropriate consistency mechanism, not merely locking the outer collection.
 
-Không nên suy ra rằng `Collections.synchronizedList` trên một tầng tự giải quyết mọi thay đổi vào các list con. Việc đồng bộ cần bảo vệ toàn bộ trạng thái có liên quan.
+Do not assume that `Collections.synchronizedList` on one level automatically solves mutations on inner lists. Synchronization must cover all relevant state.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Lỗi/giả định | Vì sao có vấn đề? | Hướng xử lý |
+| Mistake/Assumption | Why Is It a Problem? | How to Address |
 | --- | --- | --- |
-| `List.copyOf(listOfLists)` là deep copy | Chỉ list ngoài không sửa được; list con vẫn chia sẻ tham chiếu | Copy từng list con: `stream().map(List::copyOf).toList()` |
-| `Collections.unmodifiableList(list)` tạo snapshot | Đây là live view trên backing list | Tạo container mới trước khi bọc, hoặc dùng `List.copyOf` |
-| `Map.copyOf(mapOfLists)` làm các list value không sửa được | Value là object, copy Map không copy value | `List.copyOf` từng value trước khi `Map.copyOf` |
-| `record` là bất biến sâu dù chứa `ArrayList` hoặc `byte[]` | Field final không làm object được tham chiếu bất biến | Defensive copy ở constructor; bảo vệ accessor nếu còn object mutable |
-| `source.stream().map(List::copyOf).toList()` xử lý được `MutableItem` | Chỉ copy list, chưa copy object Item | Sao chép/biến đổi từng item thành immutable value object |
-| Sao chép Set nghĩa là giữ insertion order | `Set.copyOf` không cam kết order | Giữ ordered list hoặc tạo snapshot dựa trên LinkedHashSet/TreeSet phù hợp |
-| Copy xong vẫn gọi `snapshot.get(0).add(...)` được | Nếu list con chưa copy thì được; nếu đã copy thì bị từ chối | Test cả mutator ngoài lẫn mutator trong |
-| Bản sao bắt buộc có identity khác nguồn | Factory có thể tái sử dụng nguồn unmodifiable | Dựa trên contract nội dung, không dựa identity |
-| Null ở list con được giữ tự động | `List.copyOf` từ chối null ở mọi lần gọi | Chính sách null riêng, chọn chiến lược sao chép phù hợp |
-| Snapshot unmodifiable tự an toàn đa luồng | Quá trình chụp có thể tranh chấp với thread ghi | Thiết kế đồng bộ/snapshot nhất quán |
-| Deep copy luôn là lựa chọn tốt nhất | Có chi phí CPU/bộ nhớ và có thể phá alias/cycle hữu ích | Sao chép đủ sâu theo nhu cầu và ranh giới sở hữu |
-| Dùng `==` để kiểm tra hai danh sách có dữ liệu giống nhau | Identity khác bình đẳng giá trị | Dùng `equals` khi cần so nội dung, quản lý alias riêng khi cần |
+| `List.copyOf(listOfLists)` is a deep copy | Only the outer list is unmodifiable; inner lists still share references | Copy each inner list: `stream().map(List::copyOf).toList()` |
+| `Collections.unmodifiableList(list)` creates a snapshot | It is a live view over the backing list | Create a new container before wrapping, or use `List.copyOf` |
+| `Map.copyOf(mapOfLists)` makes value lists unmodifiable | Values are objects; copying the Map does not copy values | `List.copyOf` each value before `Map.copyOf` |
+| A `record` is deeply immutable even if it holds `ArrayList` or `byte[]` | Final fields do not make referenced objects immutable | Defensive copy in constructor; protect accessor if mutable objects remain |
+| `source.stream().map(List::copyOf).toList()` handles `MutableItem` | Only copies lists, does not copy `Item` objects | Copy/transform each item into an immutable value object |
+| Copying a `Set` preserves insertion order | `Set.copyOf` does not guarantee order | Keep an ordered list or build a snapshot based on a suitable LinkedHashSet/TreeSet |
+| `snapshot.get(0).add(...)` still works after copying | Works if inner list wasn't copied; rejected if it was copied | Test both outer mutators and inner mutators |
+| A copy must have a different identity from the source | Factory may reuse an unmodifiable source | Rely on content contract, not identity |
+| Nulls in inner lists are preserved automatically | `List.copyOf` rejects null on every call | Define an explicit null policy and pick a matching copy strategy |
+| Unmodifiable snapshots are automatically thread-safe | Capturing may race with writer threads | Design consistent synchronization/snapshotting |
+| Deep copy is always the best choice | Carries CPU/memory cost and can break useful aliases/cycles | Copy deeply enough for requirements and ownership boundaries |
+| Use `==` to check whether two lists have the same data | Identity differs from value equality | Use `equals` to compare contents; manage aliases separately when needed |
 
-## 13. Checklist thiết kế và bài tập
+## 13. Design Checklist and Exercises
 
-### Checklist trước khi công bố dữ liệu chỉ đọc
+### Checklist Before Publishing Read-Only Data
 
-1. **Vẽ cấu trúc lồng nhau:** là `List<List<String>>`, `Map<K,List<V>>`, `List<MutableItem>`, array trong record, hay một đồ thị object có cycle?
-2. **Đánh dấu mọi tầng mutable:** list ngoài, list con, map value, phần tử và tham chiếu tới chúng được giữ ở nơi khác.
-3. **Xác định hợp đồng cần có:** chỉ chặn sửa qua API, snapshot không đổi về cấu trúc, hay bất biến cả giá trị?
-4. **Dùng copy đúng tầng:** `List.copyOf`/`Map.copyOf` cho container; lặp qua từng nested collection để copy tiếp; tạo value object mới nếu element mutable cần đóng băng trạng thái.
-5. **Không đánh mất dữ liệu:** cân nhắc `null`, duplicate, iteration order, comparator và quan hệ alias theo nhu cầu thật.
-6. **Đặt defensive copy ở ranh giới:** constructor, factory hoặc hàm trả dữ liệu nên bảo vệ invariant; tránh đẩy nghĩa vụ phòng vệ cho mọi caller.
-7. **Test đường sửa từ hai phía:** sửa nguồn ngoài, sửa list con, sửa object element; đồng thời thử mutator trên snapshot ngoài và trong.
-8. **Thận trọng với concurrency:** chọn điểm chụp dữ liệu nhất quán. Một lần copy không phải transaction.
-9. **Cân nhắc hiệu năng:** với dữ liệu sâu/lớn, định lượng lượng sao chép thực sự cần thiết; dữ liệu đã bất biến có thể chia sẻ an toàn trong phạm vi hợp đồng.
-10. **Kiểm tra JDK mục tiêu:** `List.copyOf`/`Map.copyOf` từ Java 10; record và `Stream.toList()` sử dụng trong chương trình từ Java 16 nên ví dụ yêu cầu Java 17+.
+1. **Map out the nested structure:** is it `List<List<String>>`, `Map<K,List<V>>`, `List<MutableItem>`, an array in a record, or an object graph with cycles?
+2. **Mark every mutable layer:** outer list, inner lists, map values, elements, and references to them held elsewhere.
+3. **Define the required contract:** only block modification through the API, structural snapshot isolation, or value immutability too?
+4. **Copy at the right layers:** `List.copyOf`/`Map.copyOf` for containers; iterate nested collections to copy further; create new value objects if mutable elements need frozen state.
+5. **Do not lose data semantics:** consider `null`, duplicates, iteration order, comparators, and alias relationships per actual needs.
+6. **Place defensive copies at boundaries:** constructors, factories, or data-returning methods should protect invariants; avoid pushing defensive obligations onto every caller.
+7. **Test mutation paths from both sides:** mutate outer source, inner lists, and element objects; also test mutators on outer and inner snapshots.
+8. **Be careful with concurrency:** choose a consistent capture point. One copy call is not a transaction.
+9. **Consider performance:** for deep/large data, quantify how much copying is actually needed; already-immutable data can be shared safely within the contract.
+10. **Check target JDK:** `List.copyOf`/`Map.copyOf` are from Java 10; records and `Stream.toList()` used in the program are from Java 16, so the example requires Java 17+.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**Câu 1.** `var nested = List.copyOf(listOfMutableLists);` có ngăn `nested.get(0).add("A")` không?
+**Question 1.** Does `var nested = List.copyOf(listOfMutableLists);` prevent `nested.get(0).add("A")`?
 
-**Đáp án:** Không chắc, vì list con có thể vẫn là mutable list được giữ từ nguồn. `List.copyOf` chỉ làm list ngoài unmodifiable.
+**Answer:** Not necessarily, because the inner list may still be a mutable list retained from the source. `List.copyOf` only makes the outer list unmodifiable.
 
-**Câu 2.** Khi cả hai tầng list đã được sao chép bằng `source.stream().map(List::copyOf).toList()`, có sửa được `snapshot.get(0).add(...)` không?
+**Question 2.** Once both list levels are copied via `source.stream().map(List::copyOf).toList()`, can `snapshot.get(0).add(...)` mutate it?
 
-**Đáp án:** Không. `List.copyOf` ở từng list con từ chối mutator, và `Stream.toList()` ở list ngoài cũng trả list không sửa được.
+**Answer:** No. `List.copyOf` on each inner list rejects mutators, and `Stream.toList()` on the outer list also returns an unmodifiable list.
 
-**Câu 3.** Sao chép hai tầng `List<List<MutableItem>>` đã làm object `MutableItem` bất biến chưa?
+**Question 3.** Does copying two levels of `List<List<MutableItem>>` make `MutableItem` objects immutable?
 
-**Đáp án:** Chưa. Hai tầng list không sửa được nhưng object phần tử vẫn có thể bị thay đổi qua tham chiếu khác.
+**Answer:** Not yet. Both list levels are unmodifiable, yet element objects can still be mutated through another reference.
 
-**Câu 4.** `Map.copyOf(mapOfLists)` có giữ nguyên nội dung list value khi người khác gọi `listValue.add(...)` không?
+**Question 4.** Does `Map.copyOf(mapOfLists)` keep value-list contents unchanged when someone calls `listValue.add(...)`?
 
-**Đáp án:** Không. Map copy giữ value tham chiếu cùng object list, nên có thể nhìn thấy thay đổi nội dung list đó.
+**Answer:** No. The copied Map keeps values referencing the same list objects, so changes to those lists' contents remain visible.
 
-**Câu 5.** Với `record Catalog(List<List<String>> groups)`, chỉ định nghĩa record mà không copy có an toàn không?
+**Question 5.** For `record Catalog(List<List<String>> groups)`, is simply defining the record without copying safe?
 
-**Đáp án:** Không nếu đầu vào có mutable list ngoài/list con. Cần chụp hai tầng trong constructor hoặc dùng mô hình chia sẻ bất biến có hợp đồng rõ ràng.
+**Answer:** Not if inputs contain mutable outer/inner lists. Both levels must be captured in the constructor, or an immutable sharing model with a clear contract must be used.
 
-**Câu 6.** Vì sao `byte[]` trong record cần xử lý cả constructor lẫn accessor?
+**Question 6.** Why does `byte[]` inside a record require handling in both the constructor and the accessor?
 
-**Đáp án:** Mảng mutable; nếu chỉ clone đầu vào mà accessor trả lại mảng nội bộ, người gọi vẫn có thể sửa mảng ấy. Clone khi nhận và khi trả làm giảm rò rỉ trạng thái.
+**Answer:** Arrays are mutable; if only the input is cloned while the accessor returns the internal array, callers can still mutate that array. Cloning on receipt and on return reduces state leaks.
 
-**Câu 7.** Nếu nguồn lồng nhau được cập nhật từ nhiều luồng, `map(List::copyOf)` có tự cho ảnh chụp đồng thời nhất quán không?
+**Question 7.** If a nested source is updated from multiple threads, does `map(List::copyOf)` automatically produce a consistent concurrent snapshot?
 
-**Đáp án:** Không. Cần cơ chế đồng bộ hoặc mô hình dữ liệu bất biến theo phiên bản để lấy snapshot nhất quán.
+**Answer:** No. A synchronization mechanism or versioned immutable data model is needed to obtain a consistent snapshot.
 
-**Câu 8.** Có nên deep-copy toàn bộ object graph bất kể yêu cầu?
+**Question 8.** Should you deep-copy an entire object graph regardless of requirements?
 
-**Đáp án:** Không. Sao chép sâu có chi phí và có thể thay đổi alias identity/cycle; hãy xác định ranh giới dữ liệu mutable cần cô lập, rồi chọn cơ chế sao chép phù hợp.
+**Answer:** No. Deep copying has cost and can alter alias identity/cycles; identify the mutable data boundaries requiring isolation, then choose an appropriate copying strategy.
 
-## 14. Tài liệu chính thức đang áp dụng
+## 14. Current Official Documentation
 
-- [Oracle Java SE 25 — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): snapshot list không sửa được, thứ tự đầu vào, null và giới hạn khi phần tử mutable.
-- [Oracle Java SE 26 — `Map.copyOf`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): Map không sửa được, độc lập về entry với thay đổi nguồn, nhưng key/value mutable có thể thay đổi trạng thái.
-- [Oracle Java SE 25 — `Collection`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): quy tắc unmodifiable collection và việc unmodifiable không đồng nghĩa immutable nếu phần tử mutable.
-- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/using-record-to-model-immutable-data/): defensive copy trong constructor/accessor khi record có thành phần mutable.
-- [Oracle Java SE 17 — `Stream.toList`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html#toList()): thu stream thành list không sửa được theo encounter order; có từ Java 16.
-- [Oracle Java SE 17 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): live view trên list gốc; phân biệt với snapshot.
-- [Oracle Java SE 17 — `Collectors.toUnmodifiableMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableMap(java.util.function.Function,java.util.function.Function)): collector tạo Map không sửa được khi chuyển entry stream.
-- [Oracle Java SE 17 — `Set.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): membership không trùng và iteration order không cam kết.
+- [Oracle Java SE 25 — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable list snapshot, input order, null, and limits with mutable elements.
+- [Oracle Java SE 26 — `Map.copyOf`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): unmodifiable Map, entry independence from source mutations, yet mutable keys/values can change state.
+- [Oracle Java SE 25 — `Collection`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): rules for unmodifiable collections and why unmodifiable does not mean immutable if elements are mutable.
+- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/using-record-to-model-immutable-data/): defensive copying in constructors/accessors when a record has mutable components.
+- [Oracle Java SE 17 — `Stream.toList`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html#toList()): collects stream into an unmodifiable list in encounter order; available since Java 16.
+- [Oracle Java SE 17 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): live view over the original list; distinguish from snapshots.
+- [Oracle Java SE 17 — `Collectors.toUnmodifiableMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableMap(java.util.function.Function,java.util.function.Function)): collector creating an unmodifiable Map when transforming an entry stream.
+- [Oracle Java SE 17 — `Set.copyOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): deduplicated membership and unguaranteed iteration order.
 
-**Kết luận:** collection chỉ đọc **không mặc nhiên là deep copy**. Với `List<List<String>>`, hãy chụp **từng List** nếu cần snapshot ổn định ở hai tầng; với `Map<K,List<V>>`, hãy chụp cả Map và list value; với object mutable ở tầng sâu hơn, hãy tạo trạng thái/value object bất biến hoặc defensive copy tương ứng. Bảo vệ dữ liệu phải phù hợp với **toàn bộ những tham chiếu mutable còn có thể bị sửa từ bên ngoài**, không chỉ phương thức `add` của container ngoài.
+**Conclusion:** read-only collections **are not deep copies by default**. With `List<List<String>>`, capture **each `List`** if a two-level stable snapshot is needed; with `Map<K,List<V>>`, capture both the Map and the value lists; with mutable objects at deeper levels, create immutable states/value objects or corresponding defensive copies. Data protection must cover **all mutable references that could still be modified from outside**, not merely the outer container's `add` method.

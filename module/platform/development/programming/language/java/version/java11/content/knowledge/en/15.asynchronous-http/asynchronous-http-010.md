@@ -1,77 +1,77 @@
-# Giới hạn số yêu cầu đang xử lý đồng thời với HttpClient bất đồng bộ trong Java 11
+# Limiting Concurrent In-Flight Requests with Asynchronous HttpClient in Java 11
 
-**Chủ đề cha:** HTTP bất đồng bộ  
-**Bài học:** Giới hạn số yêu cầu đang xử lý đồng thời  
-**Phạm vi:** `java.net.http.HttpClient.sendAsync`, `CompletableFuture`, luồng điều phối, `Semaphore`, hàng đợi có sức chứa giới hạn và kiểm soát số HTTP request đang in-flight. Tất cả API chính trong bài có trên Java 11 và tiếp tục phù hợp với Java hiện đại.
+**Parent topic:** Asynchronous HTTP  
+**Lesson:** Limiting concurrent in-flight requests  
+**Scope:** `java.net.http.HttpClient.sendAsync`, `CompletableFuture`, coordinator threads, `Semaphore`, bounded queues, and controlling the number of in-flight HTTP requests. All core APIs in this lesson exist in Java 11 and remain applicable in modern Java.
 
-`HttpClient.sendAsync` giúp gửi HTTP request mà không phải chặn luồng gọi để chờ phản hồi. Nhưng nếu liên tục gọi `sendAsync` cho hàng chục nghìn URL, ứng dụng vẫn có thể tạo ra hàng chục nghìn request, future, buffer, tác vụ callback và áp lực tới server downstream. **“Bất đồng bộ” không đồng nghĩa “không tốn tài nguyên”**. Cần giới hạn số yêu cầu **đã gửi nhưng chưa hoàn thành theo định nghĩa nghiệp vụ**, đồng thời quyết định làm gì với yêu cầu đến khi đã hết chỗ: **chờ có kiểm soát, xếp hàng với giới hạn, hoặc từ chối sớm**.
+`HttpClient.sendAsync` lets you send HTTP requests without blocking the calling thread waiting for responses. Yet calling `sendAsync` in a loop over tens of thousands of URLs can still spawn tens of thousands of requests, futures, buffers, callbacks, and load against downstream servers. **"Asynchronous" does not mean "zero resource cost"**. You must cap the number of requests **already dispatched but not yet completed per business definition**, while deciding what happens to arrivals when capacity is full: **wait under control, queue with a bound, or reject early**.
 
-Java 11 không cung cấp một tham số đơn giản tên `maxInFlightRequests` trên `HttpClient.Builder`. Đặt số thread cho một `Executor` hoặc tạo một `Semaphore` mà không dùng nó ở đường gửi thực tế **không tự động giới hạn số request**. Giới hạn phải nằm trong logic điều phối **trước khi gọi `sendAsync`**, và mỗi slot/permit chỉ được trả lại ở mốc hoàn tất đã chọn.
+Java 11 does not offer a simple `maxInFlightRequests` knob on `HttpClient.Builder`. Configuring a thread count on an `Executor` or creating a `Semaphore` without gating the actual dispatch path **does not automatically limit request concurrency**. Enforcement must sit in the orchestration logic **before calling `sendAsync`**, and each slot/permit must be returned strictly at the chosen completion milestone.
 
-## 1. Học xong cần làm được gì?
+## 1. Learning Outcomes
 
-1. Phân biệt **concurrency (số request in-flight)**, **throughput (request/giây)**, **rate limit**, **số luồng** và **số TCP connection**.
-2. Lập bất biến: tại mọi thời điểm, số request đã được chấp nhận nhưng chưa kết thúc không lớn hơn `MAX_IN_FLIGHT`.
-3. Dùng một luồng điều phối cùng hàng đợi completion có giới hạn để luôn giữ tối đa `N` request HTTP bất đồng bộ đang chờ xử lý kết quả.
-4. Dùng `Semaphore.tryAcquire()` cho chính sách **fail fast** khi vượt mức, hoặc dùng một hàng đợi chờ được giới hạn khi muốn backpressure.
-5. Hoàn trả permit trên **cả thành công, HTTP lỗi, timeout, I/O exception và nhánh thất bại đồng bộ khi tạo/gửi**, nhưng không hoàn trả hai lần.
-6. Hiểu vì sao `BodyHandlers.ofString`, `ofFile` và `ofInputStream` có **thời điểm “future hoàn tất” khác nhau**; với streaming phải giữ slot đến khi body đã được tiêu thụ/đóng theo hợp đồng.
-7. Kiểm thử bằng server local có latch để xác minh peak concurrency, không dựa vào `Thread.sleep()` để đoán lịch thực thi.
-8. Chọn limit và đo lường queue, số request đang hoạt động, thời gian chờ, timeout, HTTP 429/503 và lỗi downstream để điều chỉnh chính sách.
+1. Distinguish **concurrency (in-flight requests)**, **throughput (requests/second)**, **rate limit**, **thread count**, and **TCP connection count**.
+2. Establish the invariant: at any moment, accepted-but-unfinished requests never exceed `MAX_IN_FLIGHT`.
+3. Use a coordinator thread with a bounded completion queue to keep at most `N` asynchronous HTTP requests awaiting results.
+4. Use `Semaphore.tryAcquire()` for a **fail-fast** policy when over limit, or a bounded wait queue when backpressure is desired.
+5. Release permits across **success, HTTP errors, timeouts, I/O exceptions, and synchronous send/build failures**, without double-releasing.
+6. Understand why `BodyHandlers.ofString`, `ofFile`, and `ofInputStream` have **different "future completed" milestones**; for streaming, hold the slot until the body is consumed/closed per contract.
+7. Test using a local server with latches to prove peak concurrency, rather than relying on `Thread.sleep()` to guess execution timing.
+8. Choose limits and measure queues, active requests, wait times, timeouts, HTTP 429/503, and downstream errors to tune policy.
 
-## 2. Định nghĩa chính xác số request “đang xử lý”
+## 2. Defining Exactly What "In-Flight" Means
 
-Trước khi viết limiter, quyết định **vòng đời của một request**:
+Before writing a limiter, decide **a request's lifecycle**:
 
 ```text
-[Được đề xuất / nhận từ upstream]
+[Proposed / received from upstream]
           |
           v
-[Đợi slot hoặc bị từ chối]  <-- chưa gọi sendAsync
+[Wait for slot or rejected]  <-- sendAsync not yet called
           |
           v
-[Giữ slot / permit]
+[Holding slot / permit]
           |
           v
-[HttpClient.sendAsync được gọi]
+[HttpClient.sendAsync called]
           |
           v
-[HTTP request / response diễn ra]
+[HTTP request / response executes]
           |
           v
-[Response body được xử lý xong HOẶC thất bại]
+[Response body finished OR failed]
           |
           v
-[Trả slot, ghi nhận kết quả, cho yêu cầu tiếp theo vào]
+[Release slot, record outcome, admit next request]
 ```
 
-Trong một batch dùng `BodyHandlers.ofString(StandardCharsets.UTF_8)`, future hoàn tất thành công **sau khi body đã được nhận và tạo thành `String`**, nên có thể dùng completion làm mốc trả slot. Với `BodyHandlers.discarding()`, subscriber đọc và loại bỏ body trước khi hoàn tất. Với `BodyHandlers.ofFile(path)`, response hoàn tất khi body đã ghi xong vào file.
+In a batch using `BodyHandlers.ofString(StandardCharsets.UTF_8)`, the future completes normally **after the body is received and decoded into a `String`**, so completion serves as the slot-release point. With `BodyHandlers.discarding()`, the subscriber reads and discards the body before completing. With `BodyHandlers.ofFile(path)`, the response completes once writing the body to disk finishes.
 
-**Ngoại lệ rất quan trọng:** `BodyHandlers.ofInputStream()` có thể trả `HttpResponse<InputStream>` ngay sau khi headers đã đến, **trước khi body nhận đủ**. Nếu chỉ gắn `.whenComplete((response,error) -> semaphore.release())` vào future `sendAsync(...ofInputStream())`, permit có thể được trả quá sớm; số phiên đang đọc body thực tế sẽ vượt giới hạn mong muốn. `ofLines()` và `ofPublisher()` cũng có bản chất streaming. Với chúng, hãy giữ slot đến khi stream/Flow subscriber kết thúc/đóng và được xử lý đúng chính sách. Ví dụ cụ thể ở mục 7.
+**Critical exception:** `BodyHandlers.ofInputStream()` can return `HttpResponse<InputStream>` right after headers arrive, **before the body is fully received**. If you merely attach `.whenComplete((response, error) -> semaphore.release())` to `sendAsync(...ofInputStream())`, permits can be released too early; active body-reading sessions will exceed your intended cap. `ofLines()` and `ofPublisher()` are likewise streaming in nature. For those, retain the slot until the stream/Flow subscriber finishes or closes per policy. Section 7 gives a concrete example.
 
-### Các đại lượng không được nhầm lẫn
+### Quantities That Must Not Be Confused
 
-| Đại lượng | Định nghĩa | Ví dụ |
+| Metric | Definition | Example |
 |---|---|---|
-| `maxInFlight` | Trần số request đã chấp nhận, chưa được đánh dấu hoàn tất | Tối đa 3 request |
-| `requestsPerSecond` | Số request bắt đầu hoặc được xử lý trong mỗi giây | 60 req/s |
-| `pendingQueueSize` | Số yêu cầu đang chờ slot, **chưa gửi** | Tối đa 100 |
-| `executorThreads` | Số worker thread xử lý callback/công việc | 4 thread |
-| `tcpConnections` | Số kết nối TCP vật lý | Không nhất thiết bằng số request |
-| `http2Streams` | Số stream HTTP/2 đang được multiplex qua kết nối | Có thể nhiều request trên một connection |
-| `connectionTimeout` | Giới hạn thời gian thiết lập kết nối | 5 giây |
-| `requestTimeout` | Giới hạn thời gian request theo `HttpRequest.Builder.timeout` | 10 giây |
+| `maxInFlight` | Ceiling on accepted requests not yet marked complete | Max 3 requests |
+| `requestsPerSecond` | Requests started or completed per second | 60 req/s |
+| `pendingQueueSize` | Requests waiting for a slot, **not yet sent** | Max 100 |
+| `executorThreads` | Worker threads executing callbacks/work | 4 threads |
+| `tcpConnections` | Physical TCP connections | Need not equal request count |
+| `http2Streams` | HTTP/2 streams multiplexed over a connection | Multiple requests possible per connection |
+| `connectionTimeout` | Time limit to establish a connection | 5 seconds |
+| `requestTimeout` | Time limit per `HttpRequest.Builder.timeout` | 10 seconds |
 
-Một `HttpClient` có thể dùng HTTP/1.1 hoặc HTTP/2 và tái sử dụng kết nối. Một giới hạn theo **request** không tự trở thành giới hạn theo **socket**, và giới hạn 3 request không tự đảm bảo 3 request/giây. Nếu request rất nhanh, 3 slot có thể phục vụ nhiều lượt mỗi giây; nếu downstream chậm, 3 slot có thể chỉ xử lý được ít request.
+An `HttpClient` can use HTTP/1.1 or HTTP/2 and reuse connections. A cap on **requests** does not automatically become a cap on **sockets**, and a cap of 3 requests does not guarantee 3 requests/second. If requests are very fast, 3 slots can serve hundreds per second; if downstream is slow, 3 slots may finish only a few requests.
 
-**Giới hạn local hay toàn hệ thống?** Một `Semaphore(3)` trong một instance Java chỉ giới hạn những request đi qua **đúng instance và đúng semaphore đó**. Nếu deploy 10 instance, tổng hoạt động có thể tới khoảng 30 request. Nếu cần ngân sách concurrency toàn cụm hoặc theo từng tài khoản/host, phải có chiến lược phối hợp tương ứng, không giả định local limiter tự có hiệu lực toàn hệ thống.
+**Local vs system-wide limit?** One `Semaphore(3)` inside one Java instance caps only requests passing through **that exact instance and that exact semaphore**. Deploying 10 instances can reach roughly 30 concurrent requests total. If you require cluster-wide or per-account/host concurrency budgets, you need a corresponding distributed coordination strategy rather than assuming a local limiter enforces a global ceiling.
 
-## 3. Vì sao các cách viết tưởng đơn giản lại không giới hạn concurrency?
+## 3. Why Seemingly Simple Approaches Fail to Cap Concurrency
 
-### 3.1 Tạo hết future rồi mới `allOf`: sai mục tiêu giới hạn
+### 3.1 Creating All Futures First and Then Calling `allOf`: Wrong Limiting Goal
 
 ```java
-// Ví dụ anti-pattern: KHÔNG giới hạn số request in-flight.
+// Anti-pattern example: DOES NOT limit in-flight requests.
 List<CompletableFuture<HttpResponse<String>>> futures =
         urls.stream()
             .map(url -> client.sendAsync(
@@ -83,60 +83,60 @@ CompletableFuture.allOf(
         futures.toArray(new CompletableFuture<?>[0])).join();
 ```
 
-Đây là **trích đoạn minh họa lỗi**, thiếu imports và các biến `urls`, `client`. Nếu `urls` chứa 10000 địa chỉ, 10000 lời gọi `sendAsync` đã xảy ra **trước khi `allOf` bắt đầu chờ**. `allOf` chỉ tổng hợp kết quả, **không cấp slot, không giới hạn số request đồng thời**.
+This is an **erroneous illustrative excerpt**, missing imports and `urls`/`client` variables. If `urls` contains 10,000 entries, all 10,000 `sendAsync` calls have already fired **before `allOf` begins waiting**. `allOf` only aggregates outcomes; it **does not allocate slots or cap concurrent requests**.
 
-### 3.2 Dùng thread pool nhỏ không nhất thiết đủ
+### 3.2 A Small Thread Pool Is Not Necessarily Enough
 
-`HttpClient.sendAsync` nhanh chóng trả `CompletableFuture`. Một task trên fixed thread pool có thể gọi `sendAsync` rồi kết thúc ngay; thread đó được tái sử dụng để gọi request tiếp theo. Vì vậy “executor có 4 thread” **không có nghĩa** tại mọi thời điểm chỉ có 4 request HTTP in-flight.
+`HttpClient.sendAsync` returns a `CompletableFuture` rapidly. A task on a fixed thread pool can invoke `sendAsync` and return immediately, freeing that thread to dispatch the next request. Therefore, "an executor with 4 threads" **does not mean** at most 4 HTTP requests are in-flight at any moment.
 
-`HttpClient.Builder.executor(...)` cũng không phải một API khai báo trần số request. Việc cấu hình executor có ảnh hưởng scheduling và tài nguyên, nhưng không thay thế việc cấp phát/hoàn trả permit ở vòng đời request.
+Nor is `HttpClient.Builder.executor(...)` an API declaring a request concurrency cap. Configuring the executor influences scheduling and resources, but does not substitute for acquiring and releasing permits over the request lifecycle.
 
-### 3.3 Blocking ở luồng callback không phải backpressure tốt
+### 3.3 Blocking Inside Callback Threads Is Bad Backpressure
 
-Không gọi `semaphore.acquire()` chặn vô hạn bên trong callback nhận response hoặc những luồng mà hệ thống cần để **hoàn thành các request đang giữ permit**. Làm vậy có thể gây nghẽn worker, starvation hoặc deadlock. Nếu dùng semaphore blocking, hãy để **một luồng điều phối riêng** đợi với timeout; hoặc dùng `tryAcquire` để quyết định ngay, hoặc xây một async waiter queue có giới hạn rõ.
+Never call blocking `semaphore.acquire()` unboundedly inside response callbacks or threads the system needs **to finish the very requests holding permits**. Doing so risks worker starvation or deadlock. When using blocking semaphore waits, keep them on a **dedicated coordinator thread** with a timeout; alternatively use `tryAcquire` for immediate decisions, or build an explicitly bounded async waiter queue.
 
-Không chuyển việc blocking sang `CompletableFuture.supplyAsync(() -> semaphore.acquire())` trên common pool rồi nghĩ đã giải quyết backpressure: nó chỉ di chuyển các tác vụ đang chờ sang thread pool và có thể làm pool bão hòa.
+Do not offload blocking onto `CompletableFuture.supplyAsync(() -> semaphore.acquire())` on the common pool and imagine backpressure is solved: that merely moves waiting tasks into a thread pool and can saturate it.
 
-## 4. Ba chính sách được dùng trong thực tế
+## 4. Three Policies Used in Practice
 
-### 4.1 Chính sách A — backpressure tại producer/coordinator
+### 4.1 Policy A — Backpressure at Producer/Coordinator
 
-Producer có danh sách/cursor dữ liệu công việc, chỉ gửi khi số outstanding nhỏ hơn `N`. Khi đã có `N`, nó **chờ một completion**, thu hồi slot rồi gửi tiếp. Request chưa gửi **không** nằm trong hàng đợi I/O của HttpClient.
+The producer walks a work list/cursor, dispatching only while outstanding count is below `N`. Once at `N`, it **waits for one completion**, reclaims the slot, and dispatches the next. Unsent requests **do not** enter `HttpClient`'s I/O queues.
 
-Ưu điểm: giới hạn rõ và dễ chứng minh; không có hàng đợi request vô hạn trong chính limiter. Nhược điểm: luồng điều phối có thể chờ; không nên dùng trực tiếp trên event loop của HTTP server hoặc UI thread. Cách này đặc biệt phù hợp **batch, crawler có danh sách đầu vào, job nền hoặc producer có thể pause**.
+Pros: clear, provable cap; no unbounded request queue inside the limiter itself. Cons: the coordinator thread can wait; avoid running directly on HTTP server event loops or UI threads. Especially well suited for **batches, bounded-list crawlers, background jobs, or pausable producers**.
 
-### 4.2 Chính sách B — fail fast bằng Semaphore
+### 4.2 Policy B — Fail Fast with Semaphore
 
-Khi request được đề xuất, dùng `semaphore.tryAcquire()`:
+When a request is proposed, call `semaphore.tryAcquire()`:
 
-- `true`: đã giành được một slot; gọi `sendAsync`.
-- `false`: hiện không còn slot; trả kết quả **overloaded/rejected** cho caller, hoặc yêu cầu caller thử lại theo hợp đồng.
-- Khi request kết thúc thành công hoặc lỗi: `semaphore.release()` **đúng một lần**.
+- `true`: acquired a slot; invoke `sendAsync`.
+- `false`: no slots available; return **overloaded/rejected** immediately to the caller, or instruct the caller to retry per contract.
+- When the request finishes normally or exceptionally: `semaphore.release()` **exactly once**.
 
-Ưu điểm: latency xác định, không giữ vô hạn request chờ; phù hợp API inbound cần bảo vệ downstream. Nhược điểm: người gọi phải hiểu lỗi quá tải; retry thiếu kiểm soát dễ tạo bão retry. `Semaphore(true)` có thể cấp phát công bằng cho những lời gọi blocking `acquire`, nhưng `tryAcquire()` không bảo đảm FIFO ngay cả khi fairness bật.
+Pros: predictable latency, never holds unbounded waiting requests; fits inbound APIs protecting downstream services. Cons: callers must understand overload errors; uncontrolled caller retries can trigger retry storms. `Semaphore(true)` provides approximate fairness for blocking `acquire` calls, yet `tryAcquire()` does **not** honor fairness even when fairness is enabled.
 
-### 4.3 Chính sách C — pending queue có giới hạn
+### 4.3 Policy C — Bounded Pending Queue
 
-Nếu không thể từ chối ngay, có thể lưu tối đa `Q` yêu cầu đang chờ, đồng thời chỉ gửi tối đa `N`. Khi cả `N` slot và `Q` vị trí queue đều đầy, phải có quy tắc rõ: từ chối, trả `429`/`503` theo API, chuyển sang retry sau, hoặc phát backpressure ngược lên upstream.
+If immediate rejection is undesirable, buffer up to `Q` pending requests while keeping at most `N` in-flight. When both all `N` slots and all `Q` queue positions are full, enforce a clear rule: reject, return `429`/`503` per API, schedule a delayed retry, or exert backpressure upstream.
 
-**Đừng chuyển từ “vô hạn request in-flight” thành “vô hạn request đang chờ”**. Queue không giới hạn có thể giữ payload, lambda, context tracing, deadline và reference tới dữ liệu lớn, dẫn đến OOM hoặc tăng thời gian chờ. Khi dequeue, hãy kiểm tra request đã hết deadline/hủy chưa để khỏi lãng phí slot.
+**Do not trade "unbounded in-flight requests" for "unbounded pending requests"**. An unbounded queue retains payloads, lambdas, tracing contexts, deadlines, and references to large objects, causing OOM or ballooning wait latencies. On dequeue, check whether the request has already passed its deadline or been cancelled to avoid wasting a slot.
 
-| Chính sách | Khi hết N slot | Ai phải chịu backpressure? | Rủi ro cần quản lý |
+| Policy | When N slots are full | Who bears backpressure? | Risks to manage |
 |---|---|---|---|
-| Coordinator | Producer chờ completion | Luồng điều phối/cursor | Producer bị block nếu dùng nhầm trên event loop |
-| Semaphore fail fast | Không nhận thêm | Caller | Retry storm, cần overload response rõ |
-| Queue giới hạn | Chờ tới khi slot trống | Hàng đợi đến tối đa Q | Trễ queue, deadline, ordering, queue full |
-| Batch theo từng cửa sổ N | Chờ toàn bộ nhóm N rồi nhóm sau | Batch runner | Head-of-line blocking, tận dụng chưa tối đa |
+| Coordinator | Producer waits for a completion | Coordinator thread/cursor | Producer blocks if mistakenly run on an event loop |
+| Fail-fast Semaphore | Rejects new arrivals | Caller | Retry storms; requires clear overload responses |
+| Bounded Queue | Waits until a slot frees | Queue up to capacity Q | Queueing delay, deadlines, ordering, queue-full handling |
+| Windowed N-sized batches | Waits for entire N group before next | Batch runner | Head-of-line blocking, sub-optimal utilization |
 
-## 5. Chương trình Java 11 hoàn chỉnh: tối đa 3 request đang chờ kết quả
+## 5. Complete Java 11 Program: At Most 3 Requests Awaiting Results
 
-Đây là mẫu **producer có backpressure**. Một `HttpServer` local trả chuỗi `"ok"`; ba request đầu được giữ bằng `CountDownLatch` đến khi cả ba đã tới server để chứng minh có thể có **đúng 3 request song song**. Client điều phối 9 request, nhưng **không gửi request thứ tư khi còn ba request chưa được xử lý completion**.
+This demonstrates the **producer-backpressure** pattern. A local `HttpServer` returns `"ok"`; the first three requests are held at a `CountDownLatch` until all three reach the server to prove **exactly 3 concurrent requests** are achieved. The client coordinates 9 requests, **never sending the fourth while three still await completion**.
 
-Mỗi `sendAsync(...ofString())` hoàn thành khi response body đã nhận đủ. Callback `whenComplete` chỉ đẩy một object `Outcome` vào `ArrayBlockingQueue`. Luồng main lấy result qua `poll`; nó chờ completion khi đã hết slot, và xử lý HTTP status riêng với lỗi bất đồng bộ.
+Each `sendAsync(...ofString())` completes once the response body arrives. The `whenComplete` callback merely pushes an `Outcome` onto an `ArrayBlockingQueue`. The main thread drains completions via `poll`; it awaits a completion whenever slots are full, and checks HTTP status separately from async failures.
 
-**Điểm quan trọng:** `ArrayBlockingQueue<Outcome>` trong chương trình là **completion queue**, không phải pending-request queue. Dung lượng `LIMIT` đủ vì chỉ có tối đa `LIMIT` request chưa được thu hồi; callback dùng `offer` không blocking. Trong sản phẩm thật, cần ghi log/cảnh báo khi invariant của queue bị vi phạm và không làm callback thực hiện công việc nặng.
+**Important point:** `ArrayBlockingQueue<Outcome>` in this program is a **completion queue**, not a pending-request queue. Capacity `LIMIT` suffices because at most `LIMIT` requests await reclamation; the callback uses non-blocking `offer`. In production, alert/log if queue invariants are ever violated and keep callbacks lightweight.
 
-Lưu thành **`BoundedHttpDemo.java`**:
+Save as **`BoundedHttpDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -300,14 +300,14 @@ public class BoundedHttpDemo {
 }
 ```
 
-Biên dịch/chạy (module `jdk.httpserver` chỉ phục vụ mô phỏng server; client là API chuẩn `java.net.http`):
+Compile/run (`jdk.httpserver` is only for server simulation; the client uses standard `java.net.http`):
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 BoundedHttpDemo.java
 java --add-modules jdk.httpserver BoundedHttpDemo
 ```
 
-**Stdout đã chạy kiểm chứng:**
+**Verified stdout:**
 
 ```text
 total=9
@@ -318,23 +318,23 @@ success=9
 failed=0
 ```
 
-### Vì sao limit luôn đúng?
+### Why the Limit Always Holds
 
-1. `outstanding` chỉ được tăng khi coordinator đã giữ một slot cho một lời gọi `sendAsync`. Đó là **số request đã submit nhưng result chưa được coordinator thu hồi**; kể cả một request mạng vừa hoàn thành nhưng chưa được lấy kết quả, slot vẫn bị giữ, nên giới hạn luôn **bảo thủ**.
-2. Trước mỗi lần submit, nếu `outstanding == LIMIT`, coordinator đợi một `Outcome`, giảm `outstanding` rồi mới được gửi tiếp. Bất biến `0 <= outstanding <= LIMIT` được giữ cho mỗi bước.
-3. Callback `whenComplete` được gọi cho cả response bình thường lẫn completion lỗi. Nó chuyển `response/error` sang queue; việc xử lý kết quả được dồn về coordinator, nên không cần chia sẻ mutable `successful`/`failed` giữa nhiều luồng.
-4. Khi gửi xong danh sách, vòng `while (outstanding > 0)` tiếp tục thu hồi những kết quả cuối cùng; không bỏ sót future còn treo. `poll(10, TimeUnit.SECONDS)` giới hạn **thời gian chờ completion của coordinator**, khác với timeout 8 giây đặt trên mỗi HTTP request.
-5. Server kiểm tra song song thực tế bằng `AtomicInteger activeServer` và latch. Ba request đầu không trả xong trước khi cả ba tới, nên peak server trong demo là 3. Con số này phụ thuộc cơ chế test, **không** được suy thành quy tắc cho mọi server/HTTP version.
+1. `outstanding` increments only when the coordinator allocates a slot for one `sendAsync` call. It tracks **requests submitted whose results have not yet been reclaimed by the coordinator**; even after a network request finishes, its slot remains held until reclaimed, making the limit **conservative**.
+2. Before each submission, if `outstanding == LIMIT`, the coordinator awaits one `Outcome`, decrements `outstanding`, and only then dispatches the next. The invariant `0 <= outstanding <= LIMIT` holds at every step.
+3. The `whenComplete` callback runs for both normal responses and exceptional completions. It forwards `response/error` to the queue; result accounting stays centralized on the coordinator, avoiding multi-threaded mutation of `successful`/`failed`.
+4. After submitting the entire list, `while (outstanding > 0)` drains the remaining results; no pending futures are abandoned. `poll(10, TimeUnit.SECONDS)` bounds **how long the coordinator waits for a completion**, distinct from the 8-second timeout on each HTTP request.
+5. The server checks true concurrency via `AtomicInteger activeServer` and the latch. Because the first three requests wait until all three arrive, peak active server count is 3. That number comes from the test mechanism and **must not** be generalized as a rule for arbitrary servers or HTTP versions.
 
-Trong demo, request body chỉ hai byte và dùng `ofString` vì nội dung nhỏ. Với response lớn, dùng `ofFile` hoặc xử lý stream có giới hạn bộ nhớ và điều chỉnh đúng mốc trả slot. Cũng không nên coi `sendAsync` và `CompletableFuture` luôn có kết quả thành công; mã ví dụ chủ động giữ cả `response` và `error`.
+In the demo, the response body is two bytes and uses `ofString` for simplicity. For large responses, use `ofFile` or bounded streaming and adjust the slot-release milestone accordingly. Also never assume `sendAsync` and `CompletableFuture` always succeed; the sample explicitly tracks both `response` and `error`.
 
-**Lưu ý về kiểu thành công:** HTTP status khác 200 được tính là thất bại nghiệp vụ trong demo, dù future HTTP **có thể vẫn hoàn tất bình thường**. Phân biệt failure do HTTP status với `IOException` hoặc timeout từ future.
+**Note on success definition:** HTTP statuses other than 200 count as business failures in the demo, even though the HTTP future **still completes normally**. Distinguish HTTP-status failures from `IOException` or future timeouts.
 
-## 6. Chương trình thứ hai: fail fast với Semaphore
+## 6. Second Program: Fail Fast with Semaphore
 
-Khi phía gọi không thể hoặc không nên đợi, sử dụng `tryAcquire`. Ví dụ cho **2 request đồng thời** trong số 5 yêu cầu được đề xuất. Server giữ hai request đầu bằng latch cho tới khi main đã tính xong số accepted/rejected, nên kết quả không phụ thuộc vào tốc độ máy.
+When the caller cannot or should not wait, use `tryAcquire`. This example allows **2 concurrent requests** out of 5 candidates. The server holds the first two requests at a latch until `main` finishes counting accepted/rejected requests, so the output does not depend on machine speed.
 
-Lưu thành **`FailFastLimiterDemo.java`**:
+Save as **`FailFastLimiterDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -463,37 +463,37 @@ all-success=true
 permits-after=2
 ```
 
-### Giải thích điểm đặt `tryAcquire` và `release`
+### Explaining `tryAcquire` and `release` Placement
 
-- Mỗi request phải lấy permit **trước** `sendAsync`. Nếu không lấy được, request **không** được gửi, số `rejected` tăng.
-- Khi đã lấy permit, callback `whenComplete` trả lại permit khi future tương ứng hoàn tất, dù kết quả thành công hay thất bại bất đồng bộ. Nếu `sendAsync` ném lỗi **đồng bộ** trước khi trả future, nhánh `catch` cũng trả permit.
-- Callback hoàn trả permit trước khi dependent future do `whenComplete` tạo ra hoàn tất, vì vậy `allOf` trên các stage này bảo đảm permit đã được trả trong demo.
-- `allOf` ở đây **chỉ chờ những request đã được nhận vào hệ thống**, không quyết định limit. **Chính `tryAcquire` trước lời gọi HTTP** mới bảo đảm không gửi vượt số permit.
-- `permits-after=2` xác nhận permit không bị quên hoặc nhân đôi trong đường chạy thành công. Khi đưa vào dự án, nên có metric `availablePermits` và test các nhánh lỗi/timeout để phát hiện permit leak.
+- Each request must acquire a permit **before** `sendAsync`. If acquisition fails, the request is **not** dispatched and `rejected` increments.
+- Once a permit is acquired, `whenComplete` returns the permit when the corresponding future completes, whether normally or exceptionally. If `sendAsync` throws **synchronously** before returning a future, the `catch` block also releases the permit.
+- The callback releases the permit before the dependent future created by `whenComplete` completes, so `allOf` over these stages guarantees permits are released in the demo.
+- `allOf` here **waits only on requests that were admitted**, without enforcing the limit itself. **Calling `tryAcquire` before the HTTP call** is what ensures the permit limit is never exceeded.
+- `permits-after=2` confirms permits were neither leaked nor double-released on the success path. In real projects, export `availablePermits` metrics and test error/timeout branches to catch permit leaks.
 
-**Chính sách khi bị từ chối:** Ở demo, request bị từ chối chỉ được đếm; không tự retry. Trong REST API thật, caller có thể được trả lỗi overload kèm thông tin `Retry-After` khi phù hợp với hợp đồng; worker có thể tái xếp lịch với backoff và giới hạn tổng số lần thử. Không để mỗi lần bị từ chối lập tức tạo thêm hàng loạt request mới.
+**Policy on rejection:** In the demo, rejected requests are merely counted without retrying. In real REST APIs, callers can receive an overload response with `Retry-After` when compatible with the contract; workers can reschedule with backoff and a bounded retry count. Never let every rejection immediately spawn a burst of new requests.
 
-**Nếu muốn chờ thay vì từ chối:** Có thể dùng `semaphore.acquire()` hoặc `tryAcquire(timeout, TimeUnit)` từ **luồng điều phối phù hợp**; nhưng bản thân các lệnh này **chặn thread**. Không chạy chúng trên HTTP callback/event loop đang cần hoàn tất những request giữ permit. Nếu lựa chọn một queue bất đồng bộ, đặt sức chứa Q và deadline rõ ràng.
+**If waiting instead of rejecting is needed:** you can call `semaphore.acquire()` or `tryAcquire(timeout, TimeUnit)` from an **appropriate coordinator thread**, though these calls **block the thread**. Never call them on HTTP callbacks or event loops needed to complete requests holding permits. If choosing an asynchronous queue, enforce bounded capacity Q and explicit deadlines.
 
-## 7. Vì sao mốc trả permit phụ thuộc BodyHandler?
+## 7. Why Permit Release Timing Depends on `BodyHandler`
 
-Trên Java 11, ý nghĩa hoàn tất của `HttpClient.sendAsync(request, handler)` phụ thuộc vào `BodySubscriber` bên trong handler:
+In Java 11, the completion meaning of `HttpClient.sendAsync(request, handler)` depends on the handler's underlying `BodySubscriber`:
 
-| Handler | Khi future `HttpResponse<T>` hoàn tất thành công | Khi có thể trả permit nếu limit tính đến full body? |
+| Handler | When `HttpResponse<T>` future completes normally | When can permit be released if limit covers full body? |
 |---|---|---|
-| `BodyHandlers.ofString()` | Body đã tích lũy và giải mã | Khi future hoàn tất |
-| `BodyHandlers.ofByteArray()` | Body đã thu đủ thành mảng | Khi future hoàn tất |
-| `BodyHandlers.discarding()` | Body đã được tiêu thụ/loại bỏ | Khi future hoàn tất |
-| `BodyHandlers.ofFile(path)` | Body đã được ghi xong vào file | Khi future hoàn tất và cleanup/validation theo hợp đồng |
-| `BodyHandlers.ofInputStream()` | Headers đã có; body **có thể chưa nhận hết** | **Sau khi đọc/đóng** stream và xử lý kết quả |
-| `BodyHandlers.ofLines()` | Cấp một `Stream<String>` có thể còn đang nhận dữ liệu | Sau khi duyệt/đóng stream |
-| `BodyHandlers.ofPublisher()` | Cấp publisher; body có thể chưa được tiêu thụ | Khi subscriber đã hoàn thành/được xử lý lỗi hoặc hủy đúng cách |
+| `BodyHandlers.ofString()` | Body accumulated and decoded | Upon future completion |
+| `BodyHandlers.ofByteArray()` | Body collected into byte array | Upon future completion |
+| `BodyHandlers.discarding()` | Body consumed/discarded | Upon future completion |
+| `BodyHandlers.ofFile(path)` | Body written to file | Upon future completion and contract cleanup/validation |
+| `BodyHandlers.ofInputStream()` | Headers arrived; body **may be incomplete** | **After reading/closing** the stream and processing result |
+| `BodyHandlers.ofLines()` | Supplies a `Stream<String>` that may still be receiving data | After consuming/closing the stream |
+| `BodyHandlers.ofPublisher()` | Supplies a publisher; body may remain unconsumed | Once subscriber completes/handles error or cancels properly |
 
-### Ví dụ thứ ba — không trả slot khi chỉ vừa nhận headers
+### Third Example — Do Not Release Slot Merely Upon Receiving Headers
 
-Demo cho server trả hai byte `A` và `B` nhưng giữ `B` lại. Client gọi `sendAsync(...ofInputStream())`, nhận `HttpResponse<InputStream>` **khi byte cuối chưa gửi**. Permit vẫn phải được giữ cho đến khi client đọc tới hết body và đóng stream.
+This demo makes the server send two bytes `A` and `B`, holding `B` back. The client calls `sendAsync(...ofInputStream())`, receiving `HttpResponse<InputStream>` **before the last byte is sent**. The permit must remain held until the client finishes reading the whole body and closes the stream.
 
-Lưu thành **`StreamingPermitDemo.java`**:
+Save as **`StreamingPermitDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -590,208 +590,208 @@ complete-body=AB
 permits-after-body=1
 ```
 
-**Diễn giải:** `response-status=200` không chứng minh body đã đầy đủ; `tail-sent-when-response-returned=false` xác nhận server chưa phát byte cuối, trong khi đã có response. `permits-before-consuming=0` cho thấy slot vẫn giữ. Chỉ sau khi đọc được `AB`, đóng stream và rời khối `finally` thì permit được trả; nếu bỏ phép giữ permit đến mốc này, giới hạn số body đang streaming sẽ không được bảo toàn.
+**Interpretation:** `response-status=200` does not prove the full body arrived; `tail-sent-when-response-returned=false` confirms the server had not yet emitted the last byte when the response arrived. `permits-before-consuming=0` shows the slot stays held. Only after reading `AB`, closing the stream, and exiting `finally` is the permit released; releasing before this milestone would fail to enforce the concurrency cap on active streaming bodies.
 
-Đây là demo **một request**, nên gọi `slots.acquire()` trên main là được. Với dịch vụ async có nhiều request, cần điều phối không blocking. Nếu xử lý streaming cần thread đọc blocking, nên dùng **executor riêng có giới hạn**, và chỉ trả permit trong `finally` của thao tác đọc/đóng đầy đủ. Không chuyển một loạt công việc đọc stream blocking lên `ForkJoinPool.commonPool` mà không giới hạn, vì số callback/thread có thể trở thành nút thắt.
+This is a **single-request** demo, so calling `slots.acquire()` on `main` is fine. For multi-request async services, use non-blocking orchestration. If stream reading needs blocking threads, use a **dedicated bounded executor**, releasing the permit only in `finally` after full read/close. Do not dump large batches of blocking stream reads onto `ForkJoinPool.commonPool` unboundedly, as callback/thread exhaustion can bottleneck the whole process.
 
-Nếu client hủy một response body stream sớm, phải **đóng stream** và quyết định kết quả là hủy/chưa đầy đủ; việc hoàn trả permit sau close bảo đảm không giữ slot vô hạn. Cần lưu ý hủy future không đảm bảo các byte đã gửi trên mạng được thu hồi ngay hoặc server ngừng xử lý tức thì.
+If the client cancels a response stream early, it must **close the stream** and classify the result as cancelled/incomplete; releasing the permit after close ensures slots do not leak forever. Remember that cancelling a future does not guarantee sent network bytes are recalled or that the server stops instantly.
 
-## 8. Phân biệt concurrency limit, rate limit và connection limit
+## 8. Distinguishing Concurrency Limit, Rate Limit, and Connection Limit
 
-Giả sử `MAX_IN_FLIGHT = 10`.
+Suppose `MAX_IN_FLIGHT = 10`.
 
-- Khi mỗi request mất khoảng **1 giây**, tốc độ hoàn tất ổn định có thể xấp xỉ **10 request/giây** nếu luôn có việc và không có bottleneck khác.
-- Khi mỗi request chỉ mất **0,01 giây**, cùng 10 slot đó có thể đáp ứng hàng trăm request/giây.
-- Khi server chậm còn **5 giây**, 10 slot có thể chỉ hoàn tất khoảng **2 request/giây**.
+- When each request takes about **1 second**, steady-state completion rate is roughly **10 requests/second** given continuous work and no other bottleneck.
+- When each request takes only **0.01 seconds**, those same 10 slots can serve hundreds of requests/second.
+- When the server slows to **5 seconds**, 10 slots may complete only around **2 requests/second**.
 
-Đây là ví dụ trực quan, **không phải cam kết throughput**. Với workload đủ ổn định, quan hệ gần đúng là `concurrency ≈ throughput × average latency`. Dùng latency quan sát được để ước lượng một mức khởi điểm, rồi benchmark và điều chỉnh theo CPU, bộ nhớ, connection pool, timeout, hạn mức của downstream và lỗi thực tế.
+This is an intuitive illustration, **not a throughput guarantee**. In steady workloads, Little's Law approximates `concurrency ≈ throughput × average latency`. Use observed latency to pick a starting point, then benchmark and tune against CPU, memory, connection pools, timeouts, downstream limits, and actual errors.
 
-Nếu API đối tác quy định **100 request/giây**, chỉ đặt `Semaphore(10)` chưa đảm bảo tuân thủ hạn mức này. Cần **rate limiter** (ví dụ token bucket) riêng. Ngược lại, rate limiter 100 req/s không tự đảm bảo số request in-flight khi một request mất rất nhiều giây. Hệ thống có thể cần **cả hai**.
+If a partner API enforces **100 requests/second**, setting `Semaphore(10)` alone does not guarantee compliance. You need a dedicated **rate limiter** (such as a token bucket). Conversely, a 100 req/s rate limiter does not cap in-flight requests when requests take many seconds. Systems often need **both**.
 
-Nếu yêu cầu “tối đa 5 connection đến host X”, đó là **connection pool/network policy**, khác với “tối đa 5 HTTP request đồng thời”. Trong HTTP/2, một TCP connection có thể mang nhiều HTTP stream. Không coi số thread, connection, request và body subscriber là cùng một biến.
+If the requirement is "at most 5 connections to host X", that is a **connection pool/network policy**, distinct from "at most 5 concurrent HTTP requests". In HTTP/2, one TCP connection can carry many HTTP streams. Never treat thread counts, connections, requests, and body subscribers as the same variable.
 
-### Limit theo host, endpoint, tenant hay toàn ứng dụng?
+### Limiting per Host, Endpoint, Tenant, or Entire Application?
 
-| Phạm vi | Công dụng | Điều cần cân nhắc |
+| Scope | Purpose | Considerations |
 |---|---|---|
-| Global trong JVM | Bảo vệ tổng tài nguyên local | Mọi host chia chung ngân sách |
-| Per host | Tránh gây quá tải một downstream | Cần ánh xạ host chính xác và dọn limiter ít dùng |
-| Per endpoint | Endpoint chậm/nặng có ngân sách riêng | Một host có thể có nhiều route với chi phí khác nhau |
-| Per tenant/customer | Công bằng đa khách hàng | Tránh khách hàng lớn chiếm hết slot |
-| Cluster-wide | Giới hạn tổng nhiều service instances | Cần giải pháp phân tán/điều phối, không phải Semaphore local |
+| Global in JVM | Protects total local resources | All hosts share one budget |
+| Per host | Avoids overloading one downstream | Needs accurate host mapping and eviction for idle limiters |
+| Per endpoint | Slow/heavy endpoints get dedicated budgets | One host can have routes with vastly different costs |
+| Per tenant/customer | Multi-tenant fairness | Prevents heavy tenants from starving others |
+| Cluster-wide | Caps total across multiple service instances | Requires distributed coordination, not a local Semaphore |
 
-**Không tạo một Semaphore mới cho từng request** — mỗi request sẽ có riêng N permit và trần concurrency thực tế bị vô hiệu hóa. Semaphore phải **được chia sẻ** đúng phạm vi mà giới hạn có hiệu lực.
+**Never create a new Semaphore per request** — every request would get its own N permits, completely nullifying the concurrency cap. The Semaphore must be **shared** across the exact scope where the limit applies.
 
-## 9. Queue, backpressure và sự công bằng
+## 9. Queues, Backpressure, and Fairness
 
-Khi số request vào nhanh hơn số request hoàn tất, ứng dụng phải chọn nơi đọng lại công việc. Một thiết kế bảo vệ tài nguyên nên có ít nhất:
+When incoming requests arrive faster than requests complete, the application must choose where work accumulates. A resource-protecting design needs at least:
 
-- `maxInFlight`: số request đã gửi hoặc body đang xử lý.
-- `maxPending`: số yêu cầu chưa được gửi và đang chờ slot.
-- `maxQueueWait` hoặc deadline: thời gian tối đa chờ trước khi coi yêu cầu quá hạn.
-- Chính sách queue full: từ chối, giảm tốc producer, hoặc đặt lịch thử lại.
-- Chính sách sắp xếp: FIFO, ưu tiên, deadline, per-tenant fairness khi nghiệp vụ yêu cầu.
+- `maxInFlight`: dispatched requests or actively processing bodies.
+- `maxPending`: unsent requests waiting for a slot.
+- `maxQueueWait` or deadline: maximum wait before treating a queued request as expired.
+- Queue-full policy: reject, slow down producer, or schedule retry later.
+- Ordering policy: FIFO, priority, deadline, or per-tenant fairness as required by business rules.
 
-`ArrayBlockingQueue` chứa task chờ có giới hạn rõ; `offer` trả `false` khi đầy, `put` chặn luồng gọi, `poll(timeout)` chờ có giới hạn. Dùng API theo loại luồng: event-loop không nên bị chặn bởi `put`.
+`ArrayBlockingQueue` provides a bounded waiting queue; `offer` returns `false` when full, `put` blocks the caller, and `poll(timeout)` waits with a bound. Match the API to the thread type: event loops must never block on `put`.
 
-Với completion queue, chỉ đẩy vào những kết quả đã xong; giới hạn queue có thể nhỏ bằng max outstanding nếu mỗi request sinh **chính xác một completion**. Với pending queue, mỗi phần tử có thể là dữ liệu/payload chưa gửi; không được giả định pending queue đã giới hạn body memory, vì task chứa tham chiếu đến buffer lớn cũng chiếm tài nguyên.
+For completion queues, push only finished results; capacity can equal max outstanding if every request emits **exactly one completion**. For pending queues, each entry holds unsent payloads/data; never assume a bounded pending-queue count bounds body memory, because queued tasks retaining large buffers still consume heap.
 
-**Fairness:** `new Semaphore(limit, true)` giúp những lời gọi blocking `acquire` được chọn gần FIFO ở điểm quy định của API, nhưng `tryAcquire()` không tuân thủ fairness theo cùng cách. Nếu SLA yêu cầu ưu tiên tenant hoặc tránh starvation, hãy xây scheduler theo policy thay vì kỳ vọng semaphore fairness tự giải quyết mọi vấn đề.
+**Fairness:** `new Semaphore(limit, true)` selects blocking `acquire` callers approximately FIFO per the API specification, but `tryAcquire()` does not honor fairness in the same way. If SLAs require tenant priority or starvation prevention, build a policy-driven scheduler rather than expecting semaphore fairness to solve everything.
 
-### Khi các request có thời gian chạy không đều
+### When Requests Have Uneven Durations
 
-Một cách đơn giản là chia danh sách thành từng **nhóm N** rồi `allOf` từng nhóm. Nó đúng giới hạn concurrency nếu không có nguồn gửi khác qua mặt limiter, nhưng có hiện tượng **head-of-line blocking**: cả nhóm phải chờ request chậm nhất trước khi nhóm sau bắt đầu. Với queue completion như ví dụ 1, cứ **một request hoàn tất** là slot được tái sử dụng cho request tiếp theo, tận dụng tài nguyên tốt hơn khi latency biến động.
+A simple pattern splits a list into **batches of size N** and calls `allOf` per batch. That enforces concurrency as long as no other sender bypasses the limiter, yet suffers **head-of-line blocking**: the whole batch waits on its slowest request before the next batch begins. With a completion queue as in Example 1, as soon as **any one request completes**, its slot is immediately reused for the next request, yielding better utilization when latencies vary.
 
-Nếu request có thời gian rất dài, một vài request chậm có thể giữ slot và giảm throughput. Đặt deadline/timeout thực tế, quan sát tail latency và tránh cấu hình quá mức khiến downstream quá tải hơn.
+If some requests run very long, a few slow ones can occupy slots and reduce throughput. Set realistic deadlines/timeouts, watch tail latency, and avoid over-provisioning limits in ways that overload downstream further.
 
-## 10. Xử lý ngoại lệ, timeout, retry và cancellation
+## 10. Exceptions, Timeouts, Retries, and Cancellation
 
-### 10.1 Permit phải được trả đúng một lần
+### 10.1 Permits Must Be Released Exactly Once
 
-Một invariant quan trọng:
+An important invariant:
 
 ```text
 permit acquired
-    ├─ sendAsync ném lỗi đồng bộ
-    │      └─ release đúng một lần
-    └─ sendAsync trả CompletableFuture
-           ├─ HTTP response hoàn thành thành công
-           │      └─ release đúng một lần
-           └─ Future hoàn thành ngoại lệ
-                  └─ release đúng một lần
+    ├─ sendAsync throws synchronously
+    │      └─ release exactly once
+    └─ sendAsync returns CompletableFuture
+           ├─ HTTP response completes normally
+           │      └─ release exactly once
+           └─ Future completes exceptionally
+                  └─ release exactly once
 ```
 
-Với handler nhận body đầy đủ, callback `whenComplete` là nơi phù hợp vì nó chạy trên **cả nhánh success và error**. `thenApply` chỉ xử lý success, dễ gây mất permit khi future thất bại. Nhớ rằng `sendAsync` cũng có thể ném lỗi đồng bộ khi request không hợp lệ. Nếu đã nhận permit mà chưa gắn được callback, phải trả trong catch.
+For handlers reading the full body, `whenComplete` is appropriate because it runs on **both success and error branches**. `thenApply` handles only success, easily leaking permits on future failure. Remember `sendAsync` can also throw synchronously on invalid requests. Once a permit is acquired, if callback registration fails, release inside `catch`.
 
-**Cảnh báo:** Đừng vừa `release` trong callback `whenComplete` vừa `release` lần nữa trong `finally` bao quanh code tạo future khi sendAsync đã thành công; sẽ làm số permit lớn hơn limit và phá bất biến.
+**Warning:** Do not both `release` inside `whenComplete` and also unconditionally `release` in an enclosing `finally` after creating the future when `sendAsync` succeeded; that increments permits beyond the limit and breaks the invariant.
 
-### 10.2 HTTP status lỗi không nhất thiết làm future exceptional
+### 10.2 Error HTTP Statuses Do Not Automatically Make Futures Exceptional
 
-HTTP `400`, `404`, `429`, `503` hay `500` thường vẫn trả `HttpResponse<T>` bình thường; đó là trạng thái nghiệp vụ/giao thức. Khi giới hạn concurrency, **vẫn phải trả permit** sau khi body error response được đọc/xử lý đến mốc đã quy định. Ghi số lượng response 2xx, 4xx, 5xx riêng với timeout, `IOException`, DNS/TLS và cancellation.
+HTTP `400`, `404`, `429`, `503`, or `500` still normally return an `HttpResponse<T>`; they represent business/protocol states. When limiting concurrency, you **must still release the permit** after reading/handling the error body to the defined milestone. Track 2xx, 4xx, and 5xx counts separately from timeouts, `IOException`, DNS/TLS failures, and cancellations.
 
-### 10.3 Timeout ở nhiều tầng
+### 10.3 Timeouts at Multiple Layers
 
-- `HttpClient.Builder.connectTimeout(Duration)`: timeout thiết lập kết nối.
-- `HttpRequest.Builder.timeout(Duration)`: thời gian yêu cầu theo hợp đồng HTTP client.
-- `completionQueue.poll(timeout)`: giới hạn **luồng điều phối** chờ completion, không tự cancel request đang chạy.
-- `maxQueueWait`: thời hạn một task được phép đợi trước khi gọi `sendAsync`; không đồng nhất với request timeout vốn bắt đầu khi gửi.
-- `Flow`/streaming: thời gian nhận **toàn bộ body** có thể khác thời gian response object xuất hiện. Cần deadline và cleanup theo hợp đồng.
+- `HttpClient.Builder.connectTimeout(Duration)`: connection-establishment timeout.
+- `HttpRequest.Builder.timeout(Duration)`: request timeout per HTTP client contract.
+- `completionQueue.poll(timeout)`: bounds how long the **coordinator thread** awaits a completion; does not automatically cancel running requests.
+- `maxQueueWait`: how long a task may wait before `sendAsync` is called; distinct from request timeout, which starts at dispatch.
+- `Flow`/streaming: receiving the **entire body** can take longer than receiving the response object. Enforce deadlines and cleanup per contract.
 
-Nếu coordinator `poll` timeout, **không** được giảm `outstanding` như thể request đã hoàn tất khi chưa có kết quả, vì request HTTP có thể vẫn đang chạy. Ví dụ 1 ném lỗi chẩn đoán và đi vào cleanup thay vì lặng lẽ tạo thêm slot. Trong sản phẩm, thiết kế timeout phải đi kèm cancel/close, tracking outstanding và xử lý completion đến muộn.
+If coordinator `poll` times out, **do not** decrement `outstanding` as though the request completed without an outcome, because the HTTP request may still be running. Example 1 throws a diagnostic error and cleans up instead of silently minting extra slots. In production, pair timeouts with cancel/close, outstanding tracking, and late-completion handling.
 
-### 10.4 Retry cũng cần đi qua limiter
+### 10.4 Retries Must Also Go Through the Limiter
 
-Nếu một request lỗi và cần retry, lần thử lại là **một request mới**; phải lấy slot trong cùng limiter. Không đặt `retry` trong callback mà bypass quyền cấp slot, vì nhiều lỗi cùng lúc có thể làm bùng nổ request. Dùng retry giới hạn số lần, exponential backoff kèm jitter khi phù hợp, xác định lỗi nào có thể thử lại, và xét idempotency của GET/PUT/POST theo API.
+If a request fails and must be retried, the retry is **a new request**; it must acquire a slot from the same limiter. Never trigger `retry` inside callbacks bypassing slot admission, because simultaneous failures can cause request bursts. Use bounded retry counts, exponential backoff with jitter when appropriate, explicit retryable error rules, and API idempotency rules for GET/PUT/POST.
 
-Khi server trả HTTP `429 Too Many Requests`, ngoài max concurrency còn có thể tồn tại hạn mức tốc độ; tôn trọng `Retry-After` và policy của provider. Khi `503 Service Unavailable`, cân nhắc circuit breaker, retry có giới hạn và trạng thái downstream. Đừng “chữa” overload bằng cách tăng limit vô hạn.
+When servers return HTTP `429 Too Many Requests`, rate limits likely exist alongside concurrency limits; respect `Retry-After` and provider policy. On `503 Service Unavailable`, consider circuit breakers, bounded retries, and downstream health. Never "fix" overload by raising limits unboundedly.
 
-### 10.5 Cancellation và shutdown
+### 10.5 Cancellation and Shutdown
 
-`CompletableFuture.cancel(...)` đánh dấu completion ở phía future theo API, nhưng không đảm bảo mọi tác vụ hệ thống/mạng hoặc server dừng ngay lập tức. Trong Java 11, không nên giả định hủy đã giải phóng mọi byte/body stream. Với streaming, phải đóng response body đúng nghĩa. Khi shutdown service, dừng nhận yêu cầu mới, đợi/cancel công việc theo deadline, drain completions, đóng resource và kiểm soát các callback đến muộn.
+`CompletableFuture.cancel(...)` marks completion at the future level per API, without guaranteeing OS/network tasks or servers halt immediately. In Java 11, do not assume cancellation freed every byte or body stream. For streaming, explicitly close response bodies. On service shutdown, stop accepting new requests, await/cancel work within a deadline, drain completions, close resources, and guard against late callbacks.
 
-`HttpClient` trong Java 11 không cung cấp hợp đồng `AutoCloseable` như một số API đời sau; đừng viết ví dụ `try (HttpClient client = ...)` rồi yêu cầu biên dịch với `--release 11`. Tái sử dụng một `HttpClient` cho nhiều request thường hợp lý hơn tạo client mới mỗi lần.
+`HttpClient` in Java 11 does not provide an `AutoCloseable` contract as newer APIs do; do not write `try (HttpClient client = ...)` expecting compilation with `--release 11`. Reusing one `HttpClient` across requests is usually preferable to creating a new client every time.
 
-## 11. Theo dõi hiệu năng và chọn limit
+## 11. Monitoring Performance and Choosing Limits
 
-Số limit tối ưu phụ thuộc mục tiêu latency, khả năng downstream và tài nguyên. Những metric cần có:
+Optimal limits depend on latency goals, downstream capacity, and resources. Essential metrics:
 
-| Metric | Ý nghĩa | Điều cần để ý |
+| Metric | Meaning | What to watch |
 |---|---|---|
-| `in_flight` | Request đã gửi/chưa hoàn thành | Có vượt cap không? |
-| `pending_queue_size` | Số task đợi slot | Có tăng liên tục không? |
-| `queue_wait_ms` | Thời gian chờ từ lúc được đề xuất tới lúc gửi | Phần lớn deadline bị tiêu trong queue? |
-| `request_latency_ms` | Thời gian từ gửi tới mốc hoàn thành | Độ trễ p50/p95/p99, timeout |
-| `active_permits` hoặc `availablePermits()` | Ngân sách slot đang dùng/còn trống | Có leak permit không? |
-| `rejected_total` | Số request bị từ chối vì hết slot/queue | Caller có chính sách backoff không? |
-| `http_status_total` | Số response theo nhóm 2xx, 4xx, 429, 5xx | Downstream có đang quá tải? |
-| `transport_error_total` | DNS, TLS, IOException, timeout | Phân biệt với HTTP errors |
-| `bytes_received` | Lượng body đã nhận | Streaming giữ slot bao lâu? |
+| `in_flight` | Dispatched/unfinished requests | Does it ever exceed cap? |
+| `pending_queue_size` | Tasks waiting for a slot | Is it growing monotonically? |
+| `queue_wait_ms` | Wait time from proposal to dispatch | Is most of the deadline spent waiting in queue? |
+| `request_latency_ms` | Duration from dispatch to completion milestone | p50/p95/p99 latency, timeouts |
+| `active_permits` or `availablePermits()` | Slots in use / remaining | Any permit leaks? |
+| `rejected_total` | Requests rejected because slots/queue full | Do callers back off properly? |
+| `http_status_total` | Responses grouped by 2xx, 4xx, 429, 5xx | Is downstream overloaded? |
+| `transport_error_total` | DNS, TLS, IOException, timeouts | Separate from HTTP errors |
+| `bytes_received` | Body volume received | How long does streaming hold slots? |
 
-Một limit quá nhỏ có thể giảm throughput và làm queue tăng; limit quá lớn có thể tăng lỗi/latency và khiến downstream **chậm hơn**. Kiểm thử tải với profile dữ liệu thật, giữ các giới hạn về số instance/host/endpoint và tài nguyên trong container. Khi tăng limit, đo thay đổi p95/p99, lỗi 429/503 và CPU/bộ nhớ thay vì chỉ nhìn tổng số request đã gửi.
+Too small a limit hurts throughput and grows queues; too large a limit raises error rates/latency and makes downstream **even slower**. Load-test with realistic data profiles, tracking per-instance/host/endpoint limits and container resources. When raising limits, monitor shifts in p95/p99, 429/503 errors, and CPU/memory rather than looking solely at request counts.
 
-**An toàn khi đo:** “peak outstanding” của ví dụ 1 đếm slot đã cấp nhưng result chưa được coordinator xử lý, nên có thể cao hơn số HTTP exchange đang dùng network đúng tại một thời điểm. Đây là một **giới hạn bảo thủ** và vẫn bảo đảm không có hơn N request network đang được bắt đầu qua coordinator; đừng gán nhãn metric này thành số TCP connections.
+**Measurement accuracy:** "peak outstanding" in Example 1 counts slots granted whose results have not yet been processed by the coordinator, so it can exceed the number of HTTP exchanges actively using the network at one instant. It is a **conservative upper bound** guaranteeing no more than N network requests are active via the coordinator; do not mislabel this metric as TCP connection count.
 
-## 12. Ma trận kiểm thử và QA concurrency
+## 12. Concurrency Test and QA Matrix
 
-| Tình huống | Thiết lập | Kết quả cần xác minh |
+| Scenario | Setup | Verification |
 |---|---|---|
-| Đúng limit | 9 request, N=3 | Peak request chưa thu hồi <=3 |
-| Có song song thật | Server giữ ba request đầu bằng latch | Server peak đạt 3, không vượt 3 |
-| Fail fast | 5 request, 2 permit, hai request đầu đang giữ | 2 được gửi, 3 bị từ chối |
-| Permit hoàn trả | Hai request hoàn tất | `availablePermits() == 2` |
-| Request bị HTTP 500 | Server trả status 500 với body hoàn chỉnh | Slot được trả, status lỗi được ghi nhận |
-| Future exceptional | Server đóng/ngắt, client timeout | Slot vẫn được trả, lỗi không bị nuốt |
-| sendAsync lỗi đồng bộ | Request bị từ chối trước khi tạo future | Nhánh catch trả slot |
-| Body streaming | Server mới gửi header/A, chưa gửi B | `ofInputStream` future có thể xong, slot vẫn bị giữ |
-| Body streaming đọc tới EOF | Server gửi nốt B | Sau đọc/đóng stream, slot mới trả |
-| Queue full | N slot đang bận, Q pending đã đầy | Request mới theo chính sách reject/backpressure |
-| Coordinator timeout | Không có completion trong deadline | Không tự ý tạo slot ảo; cleanup |
-| Retry hàng loạt | Nhiều request gặp 503 cùng lúc | Retry cũng qua limiter, có backoff |
-| Shutdown | Có request đang chạy và task đang chờ | Không nhận task mới, không rò permits |
-| Nhiều caller | Cùng sử dụng chung limiter | Tổng in-flight vẫn không vượt N |
-| Nhiều service instances | Mỗi instance có N permit | Nhận thức đây **không** là global limit |
+| Respects limit | 9 requests, N=3 | Peak unreclaimed requests <= 3 |
+| True concurrency | Server holds first three requests with latch | Server peak reaches 3, never exceeds 3 |
+| Fail fast | 5 requests, 2 permits, first two held | 2 dispatched, 3 rejected |
+| Permit release | Two requests complete | `availablePermits() == 2` |
+| HTTP 500 request | Server returns 500 with complete body | Slot released, error status recorded |
+| Exceptional future | Server drops/resets, client times out | Slot still released, error not swallowed |
+| Synchronous `sendAsync` error | Request rejected before creating future | Catch block releases slot |
+| Streaming body | Server sends header/A only, holds B | `ofInputStream` future may complete, slot stays held |
+| Streaming body reads to EOF | Server sends remaining B | Only after reading/closing stream is slot released |
+| Queue full | N slots busy, Q pending slots full | New requests follow reject/backpressure policy |
+| Coordinator timeout | No completion within deadline | Do not invent virtual slots; clean up |
+| Burst of retries | Many requests hit 503 simultaneously | Retries go through limiter with backoff |
+| Shutdown | Active requests and queued tasks | Rejects new tasks, zero leaked permits |
+| Multiple callers | Sharing the same limiter | Combined in-flight still <= N |
+| Multiple service instances | Each instance has N permits | Recognize this is **not** a global limit |
 
-Để tránh test flaky, dùng `CountDownLatch` hoặc tín hiệu từ server, không dùng `Thread.sleep(100)` làm điều kiện xác minh. Các test về lỗi mạng nên có timeout và phân biệt lỗi mong đợi với lỗi setup. Có thể dùng MockWebServer/test HTTP server tương thích dự án, nhưng ba ví dụ trên chỉ dùng API JDK 11.
+To avoid flaky tests, use `CountDownLatch` or server signals instead of `Thread.sleep(100)` as verification conditions. Network fault tests need overall timeouts and separation of expected errors from setup bugs. You can use MockWebServer or any project-compatible test server, though the three demos above rely solely on JDK 11 APIs.
 
-## 13. Sai lầm phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Tạo 10.000 `sendAsync` rồi `allOf` | 10.000 request đã được gửi trước khi chờ | Giới hạn **trước sendAsync** |
-| Dùng fixed thread pool nhỏ thay limiter | Thread hoàn tất việc submit nhanh, request vẫn in-flight | Permit/queue theo vòng đời HTTP |
-| Tạo `Semaphore(N)` mới mỗi request | Không có ngân sách chung | Chia sẻ limiter đúng phạm vi |
-| Dùng `acquire()` blocking trong callback | Có thể nghẽn pool hoặc deadlock | Coordinator riêng, `tryAcquire` hoặc async queue |
-| `thenApply(...release...)` chỉ trên success | Lỗi future làm leak permit | `whenComplete` và nhánh lỗi đồng bộ |
-| `release` cả callback và `finally` vô điều kiện | Permit tăng vượt N | Quy định chính xác một nhánh sở hữu release |
-| Xem HTTP 429 là exception của sendAsync | Không ghi trạng thái đúng | Kiểm tra `statusCode()` và body |
-| Giải phóng slot ngay khi `ofInputStream` future xong | Body vẫn có thể truyền | Giữ tới EOF/close/validation |
-| Dùng queue pending không giới hạn | RAM và latency tăng không giới hạn | Bound Q và deadline, reject rõ |
-| Xem `CompletableFuture.allOf` là bộ giới hạn | Không có cơ chế cấp slot | Gắn permit trước từng lời gọi |
-| Gọi `cancel` rồi cho rằng server đã ngừng ngay | Resource mạng có thể còn dùng | Theo dõi cleanup và completion muộn |
-| Retry không qua limiter | Retry storm làm vượt N | Mỗi attempt chiếm slot riêng |
-| Coi N slot tương đương N req/s | Request có latency khác nhau | Rate limit riêng |
-| Coi N slot tương đương N connection | HTTP/2 và pooling khác | Dùng metric/limit đúng đối tượng |
-| Chỉ nhìn `getNumberOfDependents()` làm số request | Đây không phải in-flight HTTP counter | Dùng counter/limiter do app quản lý |
-| Không đo queue wait và tail latency | Limit có thể đẩy chậm xuống queue | Đo `queue_wait` + `request_latency` |
+| Calling 10,000 `sendAsync` then `allOf` | 10,000 requests fired before waiting | Limit **before `sendAsync`** |
+| Using a small fixed thread pool as a limiter | Threads finish submitting fast; requests stay in-flight | Enforce permits/queues over HTTP lifecycle |
+| Creating a new `Semaphore(N)` per request | No shared budget | Share limiter across the right scope |
+| Calling blocking `acquire()` inside callbacks | Risks pool exhaustion or deadlock | Dedicated coordinator, `tryAcquire`, or async queue |
+| `thenApply(...release...)` on success only | Future errors leak permits | `whenComplete` plus synchronous error catch |
+| Unconditionally releasing in both callback and `finally` | Permits inflate past N | Assign release ownership to exactly one path |
+| Treating HTTP 429 as a `sendAsync` exception | Fails to record proper status | Inspect `statusCode()` and body |
+| Releasing slot right when `ofInputStream` future finishes | Body may still be transferring | Hold until EOF/close/validation |
+| Using unbounded pending queues | RAM and latency grow without bound | Bound Q and deadlines; reject explicitly |
+| Treating `CompletableFuture.allOf` as a limiter | No slot allocation mechanism | Acquire permit before each call |
+| Calling `cancel` and assuming server stopped immediately | Network resources may still be active | Track cleanup and late completions |
+| Retrying outside the limiter | Retry storms break N cap | Every attempt acquires its own slot |
+| Equating N slots with N req/s | Request latencies vary | Separate rate limiting |
+| Equating N slots with N connections | HTTP/2 and pooling behave differently | Track/limit the right resource |
+| Using `getNumberOfDependents()` as active request count | Not an in-flight HTTP counter | Maintain application-managed counters/limiters |
+| Ignoring queue wait and tail latency | Limits may merely move slowness into queues | Measure `queue_wait` + `request_latency` |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**Bài 1 — eager scheduling.** Có 500 URL. Gọi `sendAsync` cho tất cả rồi `allOf(...).join()`. Có phải chỉ 1 request đồng thời vì thread main đang chờ?  
-**Đáp án:** không. Tất cả 500 lời gọi `sendAsync` đã được thực hiện trước khi `allOf` chờ. Thread main blocking không phải giới hạn in-flight.
+**Exercise 1 — Eager scheduling.** There are 500 URLs. You call `sendAsync` for all of them and then `allOf(...).join()`. Does only 1 request run concurrently because the main thread blocks?  
+**Answer:** No. All 500 `sendAsync` calls were dispatched before `allOf` began waiting. Main-thread blocking is not an in-flight limiter.
 
-**Bài 2 — Semaphore.** Một limiter có 4 permit. Bốn request đã lấy hết permit, yêu cầu thứ năm gọi `tryAcquire()`. Điều gì xảy ra?  
-**Đáp án:** trả `false` ngay; request thứ năm **chưa được gửi**. Caller áp dụng chính sách quá tải.
+**Exercise 2 — Semaphore.** A limiter has 4 permits. Four requests hold all permits, and a fifth calls `tryAcquire()`. What happens?  
+**Answer:** It returns `false` immediately; the fifth request is **not dispatched**. The caller applies its overload policy.
 
-**Bài 3 — exception.** Request thứ hai timeout nhưng vẫn trả permit hay giữ mãi?  
-**Đáp án:** phải trả permit sau khi future hoàn tất lỗi và tài nguyên đã được xử lý theo vòng đời chọn. `whenComplete` cần xử lý cả lỗi, đồng thời phải có timeout/cleanup tránh giữ slot vô hạn.
+**Exercise 3 — Exception.** The second request times out: should it release its permit or hold it forever?  
+**Answer:** It must release its permit once the future completes exceptionally and resources are handled per lifecycle. `whenComplete` must handle errors, paired with timeouts/cleanup to prevent holding slots forever.
 
-**Bài 4 — streaming.** `sendAsync(...ofInputStream())` đã hoàn tất, nhưng server chưa gửi byte cuối. Có nên release permit ngay?  
-**Đáp án:** không nếu limit định nghĩa tới khi body hoàn tất. Giữ slot tới sau đọc/đóng stream; demo mục 7 chứng minh.
+**Exercise 4 — Streaming.** `sendAsync(...ofInputStream())` completed, yet the server has not sent the final bytes. Should the permit be released right away?  
+**Answer:** No, if the limit covers until body completion. Hold the slot until after reading/closing the stream, as demonstrated in section 7.
 
-**Bài 5 — số thread.** Đặt `Executors.newFixedThreadPool(2)` để chạy code mỗi task chỉ gọi `sendAsync` rồi trả. Có chắc chỉ 2 HTTP request đang chạy?  
-**Đáp án:** không. Hai thread có thể submit rất nhiều request trong một thời gian ngắn rồi quay lại lấy task mới.
+**Exercise 5 — Thread count.** You configure `Executors.newFixedThreadPool(2)` to run tasks that each call `sendAsync` and return. Is it guaranteed only 2 HTTP requests run at once?  
+**Answer:** No. Two threads can submit huge numbers of requests quickly and return to pick up more tasks.
 
-**Bài 6 — rate và concurrency.** Một hệ thống có limit 5 in-flight nhưng upstream chỉ cho 20 request/giây. Có thể chỉ dùng semaphore không?  
-**Đáp án:** không. Concurrency phụ thuộc thời gian thực thi; cần thêm rate limiter cho hạn mức tốc độ.
+**Exercise 6 — Rate vs concurrency.** A system caps in-flight requests at 5, while upstream permits only 20 requests/second. Is a semaphore alone enough?  
+**Answer:** No. Concurrency throughput depends on latency; add a rate limiter for request-rate ceilings.
 
-**Bài 7 — nhiều instance.** Một service có 4 instance, mỗi instance `Semaphore(3)`. Có bảo đảm toàn hệ thống <=3 request tới downstream không?  
-**Đáp án:** không. Tổng có thể tới khoảng 12 request; cần điều phối ngân sách toàn cụm nếu API downstream yêu cầu.
+**Exercise 7 — Multiple instances.** A service runs 4 instances, each with `Semaphore(3)`. Does that guarantee the whole system sends <= 3 requests downstream?  
+**Answer:** No. Combined concurrency can reach roughly 12 requests; distributed budget coordination is needed if downstream requires a global limit.
 
-**Bài 8 — queue và deadline.** Trong một queue dài, request đợi 30 giây dù deadline từ upstream là 5 giây. Có nên gửi tiếp khi có slot?  
-**Đáp án:** không. Kiểm tra deadline/cancellation lúc dequeue, loại bỏ task đã hết hạn và cập nhật metric rejected/expired.
+**Exercise 8 — Queue and deadline.** Inside a long queue, a request waited 30 seconds despite an upstream deadline of 5 seconds. Should it still be dispatched when a slot opens?  
+**Answer:** No. Check deadlines/cancellation upon dequeueing, drop expired tasks, and update rejected/expired metrics.
 
-**Bài 9 — công bằng.** Vì sao `new Semaphore(3,true)` không có nghĩa mọi lời gọi `tryAcquire()` được xử lý FIFO?  
-**Đáp án:** Javadoc nêu `tryAcquire` không tuân theo fairness; muốn chính sách ưu tiên/FIFO thực sự, cần scheduler/queue tương ứng.
+**Exercise 9 — Fairness.** Why does `new Semaphore(3, true)` not mean every `tryAcquire()` call is served FIFO?  
+**Answer:** The Javadoc notes that `tryAcquire` does not honor fairness settings; true FIFO or priority policies require an explicit scheduler/queue.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `sendAsync`, `send`, kiểu `BodyHandler`, cách nhận `CompletableFuture`, executor/connection.
-- [Java SE 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): builder và request timeout.
-- [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): mốc hoàn tất của handler tích lũy và streaming.
-- [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `whenComplete`, `allOf`, `anyOf`, `cancel`, completion exceptional.
-- [Java SE 11 — Semaphore](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Semaphore.html): `tryAcquire`, `acquire`, `release`, fairness và memory consistency.
-- [Java SE 11 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): `offer`, `poll` và queue có sức chứa cố định.
-- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): server local phục vụ kiểm thử.
-- [Java SE 11 — Flow](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.html): publisher/subscriber demand và completion trong trường hợp streaming.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `sendAsync`, `send`, `BodyHandler`, receiving `CompletableFuture`, executor/connections.
+- [Java SE 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): builder and request timeouts.
+- [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): completion milestones for accumulating vs streaming handlers.
+- [Java SE 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `whenComplete`, `allOf`, `anyOf`, `cancel`, exceptional completion.
+- [Java SE 11 — Semaphore](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Semaphore.html): `tryAcquire`, `acquire`, `release`, fairness, and memory consistency.
+- [Java SE 11 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): `offer`, `poll`, and fixed-capacity queues.
+- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): local server for testing.
+- [Java SE 11 — Flow](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.html): publisher/subscriber demand and completion in streaming cases.
 
-**Nguyên tắc cuối:** giới hạn concurrency **trước khi gửi request** và giữ slot đến đúng mốc hoàn tất theo `BodyHandler`. Chọn chính sách backpressure rõ ràng, giới hạn cả số pending task, bảo đảm cleanup/hoàn permit trên mọi nhánh lỗi và đo lường thực tế. `sendAsync` cho khả năng đồng thời; chính ứng dụng phải quyết định **được phép đồng thời bao nhiêu**.
+**Final rule:** cap concurrency **before dispatching requests** and hold slots until the right completion milestone for the `BodyHandler`. Choose an explicit backpressure policy, bound pending tasks as well, guarantee permit cleanup/release on all failure paths, and measure real behavior. `sendAsync` grants concurrency potential; the application itself must decide **how much concurrency is permitted**.

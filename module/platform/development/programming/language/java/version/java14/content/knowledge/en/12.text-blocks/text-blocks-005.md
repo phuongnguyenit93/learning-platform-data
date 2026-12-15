@@ -1,10 +1,10 @@
-# Vị trí dấu đóng và dòng mới cuối chuỗi của Java text block
+# Closing Delimiter Position and Trailing Newline in a Java Text Block
 
-## 1. Ý nghĩa của vị trí `"""` đóng
+## 1. Meaning of the Closing `"""` Position
 
-**Text block** là một cách viết literal kiểu `String` có thể trải trên nhiều dòng, giúp biểu diễn SQL, JSON, HTML, văn bản mẫu và các chuỗi nhiều dòng mà không cần nối nhiều string literal. Vị trí của **dấu đóng ba dấu nháy kép** (`"""`) ảnh hưởng trực tiếp tới nội dung `String` được tạo ra.
+A **text block** is a `String` literal form that can span multiple lines, making it easier to express SQL, JSON, HTML, template text, and multiline strings without concatenating many string literals. The position of the **closing triple double quotes** (`"""`) directly affects the `String` content produced.
 
-Ví dụ thường gặp:
+Typical example:
 
 ~~~java
 String lines = """
@@ -14,15 +14,15 @@ String lines = """
     """;
 ~~~
 
-Nội dung của `lines` tương đương:
+The content of `lines` is equivalent to:
 
 ~~~java
 String lines = "red\ngreen\nblue\n";
 ~~~
 
-Có **một ký tự xuống dòng cuối chuỗi** ngay sau `blue`. Nó không phải là xuống dòng do `System.out.println` tạo ra, mà đã nằm **trong giá trị String**.
+There is **a trailing newline character at the end of the string** right after `blue`. It is not a newline added by `System.out.println`; it is already **inside the String value**.
 
-Đặt dấu đóng ở cuối dòng cuối cùng của nội dung:
+Placing the closing delimiter at the end of the last content line:
 
 ~~~java
 String lines = """
@@ -31,19 +31,19 @@ String lines = """
     blue""";
 ~~~
 
-thì chuỗi tương đương:
+makes the string equivalent to:
 
 ~~~java
 String lines = "red\ngreen\nblue";
 ~~~
 
-**Không còn `\n` ở cuối.** Hai cách viết đều hợp lệ trên Java hiện đại nhưng **không cho cùng một giá trị String**.
+**There is no longer a trailing `\n`.** Both forms are valid in modern Java, yet they **do not produce the same String value**.
 
-Text blocks trở thành tính năng chính thức từ **Java 15 (JEP 378)**. Vì vậy, dù bài nằm trong lộ trình Java 14, kiến thức và ví dụ ở đây dùng ngữ nghĩa đã ổn định của **Java 17+**, không sử dụng cách bật preview cũ.
+Text blocks became an official feature in **Java 15 (JEP 378)**. Thus, although this lesson sits in the Java 14 track, the concepts and examples use the stabilized semantics of **Java 17+**, without using the old preview flags.
 
-## 2. Quy tắc cú pháp: dấu mở bắt buộc có xuống dòng, dấu đóng thì linh hoạt
+## 2. Syntax Rules: Mandatory Newline on Opening, Flexible Closing
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~java
 String message = """
@@ -52,30 +52,30 @@ String message = """
     """;
 ~~~
 
-- **Dấu mở `"""`:** phải đi kèm ký tự kết thúc dòng sau dấu mở (có thể có khoảng trắng được cho phép trước xuống dòng). Dấu xuống dòng ngay sau dấu mở **không được đưa vào phần đầu của chuỗi**.
-- **Nội dung:** bắt đầu ngay **sau** dấu xuống dòng của opening delimiter và kết thúc **ngay trước** dấu nháy đầu tiên của closing delimiter.
-- **Dấu đóng `"""`:** có thể nằm **trên dòng riêng** hoặc ở **cuối dòng chứa ký tự nội dung**. Dấu đóng không phải là ba ký tự được thêm vào String.
-- **Dấu `;` sau dấu đóng:** kết thúc câu lệnh gán/return; nó không nằm trong nội dung String.
+- **Opening `"""`:** must be followed by a line terminator after the opening delimiter (permitted whitespace may appear before the line break). The newline immediately after the opening delimiter **is not included at the beginning of the string**.
+- **Content:** starts immediately **after** the opening delimiter's newline and ends **immediately before** the first quote of the closing delimiter.
+- **Closing `"""`:** can sit **on its own line** or at the **end of a line containing content characters**. The closing delimiter is not three characters added to the String.
+- **`;` after the closing delimiter:** terminates the assignment/return statement; it is not part of the String content.
 
-Mã cố ý **không biên dịch**:
+Intentionally **non-compilable** code:
 
 ~~~java
-// Sai: không có xuống dòng bắt buộc sau dấu mở.
+// Wrong: missing the mandatory newline after the opening delimiter.
 String invalid = """hello""";
 ~~~
 
-Mã hợp lệ dù giá trị chỉ chứa một dòng:
+Valid code even when the value contains only one line:
 
 ~~~java
 String valid = """
     hello""";
 ~~~
 
-Giá trị của `valid` là `"hello"` (không có `\n` cuối). Tuy nhiên, nếu nội dung chỉ dài một dòng thì literal thường `"hello"` có thể đơn giản và dễ đọc hơn.
+The value of `valid` is `"hello"` (without a trailing `\n`). However, if the content is only a single line, a regular `"hello"` literal can be simpler and easier to read.
 
-### Dòng đầu tiên không bắt đầu bằng một `\\n` tự động
+### The First Line Does Not Start with an Automatic `\n`
 
-Mã:
+The code:
 
 ~~~java
 String title = """
@@ -83,9 +83,9 @@ String title = """
     """;
 ~~~
 
-cho `"Welcome\n"`, **không phải** `"\nWelcome\n"`. Dấu xuống dòng đầu tiên đóng vai trò **phân cách opening delimiter với nội dung**, nên không trở thành ký tự đầu của giá trị.
+produces `"Welcome\n"`, **not** `"\nWelcome\n"`. The first newline serves to **separate the opening delimiter from content**, so it does not become the first character of the value.
 
-Nếu muốn có một dòng trống ở đầu, hãy chủ động thêm **một dòng trống nội dung**:
+If you want a blank line at the start, explicitly add **a blank content line**:
 
 ~~~java
 String title = """
@@ -94,11 +94,11 @@ String title = """
     """;
 ~~~
 
-Kết quả là `"\nWelcome\n"`. Điều này hữu ích khi kiểm thử số dòng: phân biệt **dấu xuống dòng cú pháp** và **dấu xuống dòng thuộc nội dung**.
+The result is `"\nWelcome\n"`. This is helpful when testing line counts: distinguish between a **syntactic newline** and a **content newline**.
 
-## 3. So sánh hai vị trí dấu đóng
+## 3. Comparing the Two Closing Delimiter Positions
 
-Đặt các chuỗi cạnh nhau (các ví dụ độc lập có thể dùng trong phương thức):
+Placing the strings side by side (standalone examples usable inside a method):
 
 ~~~java
 String keepFinalLf = """
@@ -111,30 +111,30 @@ String omitFinalLf = """
     beta""";
 ~~~
 
-| Thuộc tính | Dấu đóng trên dòng riêng | Dấu đóng ngay sau chữ cuối |
+| Property | Closing Delimiter on Its Own Line | Closing Delimiter Right After Last Word |
 | --- | --- | --- |
-| Hình thức dòng cuối | `beta` rồi xuống dòng, sau đó `"""` | `beta"""` cùng một dòng |
-| Giá trị String | `"alpha\nbeta\n"` | `"alpha\nbeta"` |
+| Form of final line | `beta` then newline, then `"""` | `beta"""` on the same line |
+| String value | `"alpha\nbeta\n"` | `"alpha\nbeta"` |
 | `endsWith("\n")` | `true` | `false` |
 | `length()` | `11` | `10` |
-| Dùng khi | Muốn nội dung kết thúc bằng LF | Muốn dòng cuối kết thúc ngay tại chữ cuối |
+| Use when | Content should end with LF | Final line should end right at the last character |
 
-Tính độ dài: `"alpha"` = 5 ký tự, `\n` = 1, `"beta"` = 4. Chuỗi không có `\n` cuối có `5 + 1 + 4 = 10` ký tự; chuỗi còn `\n` cuối có **11**.
+Length calculation: `"alpha"` = 5 characters, `\n` = 1, `"beta"` = 4. The string without a trailing `\n` has `5 + 1 + 4 = 10` characters; the string with a trailing `\n` has **11**.
 
-Đây là khác biệt **dữ liệu thực**:
+This is an **actual data** difference:
 
 ~~~java
 System.out.println(keepFinalLf.equals(omitFinalLf)); // false
 System.out.println(keepFinalLf.length() - omitFinalLf.length()); // 1
 ~~~
 
-Nếu chuỗi được dùng làm đầu vào cho chữ ký số, so sánh snapshot chính xác, xuất tệp hay giao thức kiểm tra byte, `\n` thừa/thiếu có thể làm kết quả khác hẳn.
+If the string is fed into a digital signature, exact snapshot comparison, file export, or byte-checking protocol, an extra or missing `\n` can produce a completely different result.
 
-## 4. Ví dụ Java 17+ đầy đủ và đầu ra kiểm chứng
+## 4. Complete Java 17+ Example and Verified Output
 
-Chương trình dưới đây tập trung vào **dấu xuống dòng cuối**, **vị trí dấu đóng**, **dòng trống thật** và **lề thụt đầu dòng**.
+The program below focuses on **trailing newlines**, **closing delimiter placement**, **actual blank lines**, and **indentation margins**.
 
-Lưu với tên **`TextBlockClosingDemo.java`**, mã hóa UTF-8:
+Save as **`TextBlockClosingDemo.java`**, UTF-8 encoded:
 
 ~~~java
 public class TextBlockClosingDemo {
@@ -191,14 +191,14 @@ public class TextBlockClosingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 TextBlockClosingDemo.java
 java TextBlockClosingDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 keep=[red\ngreen\nblue\n]
@@ -213,21 +213,21 @@ inline-equals-continued=true
 length-difference=1
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-1. `keep`: dấu đóng ở dòng riêng, dòng `blue` có dấu xuống dòng trước dấu đóng; LF cuối **được giữ**.
-2. `inline`: dấu đóng đặt ngay sau `blue`, nên không tồn tại line terminator giữa chữ cuối và dấu đóng; **không có LF cuối**.
-3. `continued`: dấu đóng vẫn trên dòng riêng, nhưng ký tự escape **backslash ngay trước line terminator** (`` ở cuối dòng `blue`) làm LF đó **không được đưa vào String**. Kết quả bằng `inline`.
-4. `blank`: thêm một dòng trống **thực sự** trước dấu đóng dẫn đến **hai LF cuối**: một sau `red`, một sau dòng trống.
-5. `margin`: dấu đóng được đưa sang trái 4 cột so với các dòng nội dung, nên quy tắc tước khoảng trắng ngẫu nhiên (incidental indentation) **giữ lại 4 dấu cách ở đầu mỗi dòng**.
-6. `visible` biến mỗi LF thành hai ký tự dễ nhìn `` và `n`. Vì bản thân các giá trị của ví dụ không chứa dấu backslash thực, output hiển thị không mơ hồ.
-7. `System.out.println(...)` **luôn tự tạo xuống dòng sau phần nó in**. Dùng `visible`, `equals`, `endsWith` hoặc `length` để kiểm tra nội dung String, tránh dựa vào số khoảng trống nhìn được trong console.
+1. `keep`: closing delimiter is on its own line, the `blue` line has a newline before the closing delimiter; the trailing LF **is kept**.
+2. `inline`: closing delimiter is placed directly after `blue`, so no line terminator exists between the final word and the closing delimiter; **no trailing LF**.
+3. `continued`: closing delimiter stays on its own line, yet the **backslash immediately before the line terminator** escape (`\` at the end of the `blue` line) keeps that LF **out of the String**. The result equals `inline`.
+4. `blank`: adding an **actual** blank line before the closing delimiter produces **two trailing LFs**: one after `red`, one after the blank line.
+5. `margin`: the closing delimiter is shifted 4 columns left relative to the content lines, so the incidental indentation removal rule **keeps 4 spaces at the start of each line**.
+6. `visible` turns each LF into two clearly visible characters `\` and `n`. Because the example values themselves contain no literal backslash, the displayed output is unambiguous.
+7. `System.out.println(...)` **always appends a newline after what it prints**. Use `visible`, `equals`, `endsWith`, or `length` to inspect String contents rather than relying on apparent spacing in the console.
 
-Các dòng được đặt theo đúng số cột thụt đầu dòng trong đoạn Java mẫu; nếu thay đổi **vị trí thụt của dấu đóng** hoặc thụt nội dung không nhất quán, giá trị `margin` cũng có thể thay đổi theo quy tắc xử lý indentation.
+The lines are indented to the exact columns shown in the Java sample; changing **the closing delimiter's indentation** or using inconsistent content indentation can also alter `margin` under the indentation-processing rules.
 
-## 5. Dấu đóng trên dòng riêng: điều gì quyết định LF cuối?
+## 5. Closing Delimiter on Its Own Line: What Determines the Trailing LF?
 
-Với cách viết điển hình:
+With the typical style:
 
 ~~~java
 String message = """
@@ -236,19 +236,19 @@ String message = """
     """;
 ~~~
 
-văn bản mã nguồn có dấu xuống dòng **sau chữ `two` và trước dấu đóng**. Dấu xuống dòng đó thuộc **content** của text block, vì nội dung được tính tới ngay trước dấu đóng. Sau chuẩn hóa, nó trở thành `\n` ở cuối String.
+the source text has a newline **after `two` and before the closing delimiter**. That newline belongs to the **content** of the text block, because content is measured up to immediately before the closing delimiter. After normalization, it becomes `\n` at the end of the String.
 
-Nhưng **không** phải mọi trường hợp có dấu đóng nằm trên dòng riêng đều tự động tạo thêm một LF. Hãy xét rõ các ngoại lệ:
+However, **not** every case with the closing delimiter on its own line automatically adds a trailing LF. Examine the exceptions clearly:
 
-- Nếu dòng nội dung trước dấu đóng kết thúc bằng escape nối dòng ``, line terminator bị lược đi theo quy tắc escape.
-- Nếu text block không có ký tự nội dung nào trước closing delimiter thì không nên suy ra có LF cuối chỉ từ việc dấu đóng xuất hiện trên một dòng riêng.
-- Một dòng **trống** có chủ đích trước dấu đóng thêm một line terminator nữa, không phải chỉ đổi vị trí dấu đóng.
+- If the content line before the closing delimiter ends with the line-continuation escape `\`, that line terminator is removed per the escape rule.
+- If the text block has no content characters before the closing delimiter, do not infer a trailing LF merely because the closing delimiter appears on a separate line.
+- An intentional **blank** line before the closing delimiter adds an additional line terminator rather than merely changing the closing delimiter's placement.
 
-**Cách nói chính xác:** giá trị String chứa LF cuối khi **nội dung sau xử lý** còn một LF ngay trước vị trí closing delimiter. Trong trường hợp thông thường, đặt dấu đóng ở dòng riêng giữ LF của dòng nội dung cuối; đặt dấu đóng ngay sau ký tự cuối loại bỏ LF đó.
+**Accurate phrasing:** a String value contains a trailing LF when **the processed content** still has an LF right before the closing delimiter position. In the common case, placing the closing delimiter on its own line preserves the last content line's LF; placing the closing delimiter directly after the final character omits that LF.
 
-## 6. Một cách khác để bỏ LF cuối: escape backslash + line terminator
+## 6. Another Way to Omit the Trailing LF: Backslash + Line Terminator Escape
 
-Nếu muốn các dấu đóng của nhiều text blocks nhất quán trên **dòng riêng** nhưng không muốn ký tự LF cuối, có thể viết:
+If you want the closing delimiters of multiple text blocks aligned consistently on **their own lines** without keeping a trailing LF character, you can write:
 
 ~~~java
 String noLastLf = """
@@ -257,11 +257,11 @@ String noLastLf = """
     """;
 ~~~
 
-Giá trị là `"first\nsecond"`.
+The value is `"first\nsecond"`.
 
-Đây là **line-continuation escape**: một dấu `` được đặt **ngay trước line terminator trong mã nguồn**. Khi escape được xử lý, dấu `` cùng line terminator đó không còn trong giá trị String.
+This is the **line-continuation escape**: a `\` placed **immediately before a line terminator in source code**. When escapes are processed, that `\` together with the line terminator are omitted from the String value.
 
-Cần phân biệt:
+Contrast with:
 
 ~~~java
 String explicitLf = """
@@ -269,26 +269,26 @@ String explicitLf = """
     second\n""";
 ~~~
 
-Giá trị ở đây là `"first\nsecond\n"`, vì `\n` là **escape tạo LF** ngay trước dấu đóng trên cùng dòng.
+The value here is `"first\nsecond\n"`, because `\n` is an **escape producing LF** right before the closing delimiter on the same line.
 
-| Trường hợp | Vị trí/cú pháp | Giá trị |
+| Case | Placement / Syntax | Value |
 | --- | --- | --- |
-| LF tự nhiên cuối dòng | `second` rồi xuống dòng, đóng riêng | `"first\nsecond\n"` |
-| Không có LF cuối | `second"""` | `"first\nsecond"` |
-| Nối dòng, bỏ LF cuối | `second` rồi xuống dòng, đóng riêng | `"first\nsecond"` |
-| LF tường minh | `second\n"""` | `"first\nsecond\n"` |
+| Natural end-of-line LF | `second` then newline, closed on its own line | `"first\nsecond\n"` |
+| No trailing LF | `second"""` | `"first\nsecond"` |
+| Line continuation, omitting trailing LF | `second\` then newline, closed on its own line | `"first\nsecond"` |
+| Explicit LF | `second\n"""` | `"first\nsecond\n"` |
 
-**Tránh lỗi khó nhận ra:** dấu backslash để nối dòng phải ở **ngay trước** line terminator; thêm dấu cách sau `` hoặc thêm ký tự khác sẽ thay đổi cú pháp và có thể khiến source không biên dịch. Khi review, nên bật hiển thị trailing spaces của editor nếu dùng kiểu viết này.
+**Avoid subtle errors:** the line-continuation backslash must appear **immediately before** the line terminator; adding a space after `\` or another character changes the syntax and may prevent the source from compiling. During review, enable visible trailing whitespace in your editor if using this style.
 
-Line continuation cũng có thể được dùng ở các dòng giữa text block. Khi nối các dòng, hãy nhớ rằng ký tự xuống dòng của source bị bỏ đi, nên hai đoạn chữ có thể dính sát nếu không có dấu cách có chủ đích.
+Line continuation can also be used on intermediate lines inside a text block. When joining lines, remember that the source newline is stripped, so two segments of text may run together unless an intentional space is present.
 
-## 7. Vị trí dấu đóng còn ảnh hưởng indentation
+## 7. Closing Delimiter Position Also Affects Indentation
 
-Ngoài LF cuối, vị trí **ngang** của closing delimiter trên một dòng riêng có thể quyết định **khoảng trắng đầu dòng nào được giữ lại**.
+Beyond the trailing LF, the **horizontal** position of the closing delimiter on its own line can determine **which leading spaces are preserved**.
 
-Text block có bước loại bỏ **incidental white space** để source code có thể thụt vào theo cấu trúc class/method mà không đưa toàn bộ khoảng trắng thụt đó vào dữ liệu. Trình biên dịch sử dụng mức thụt chung dựa trên các dòng nội dung không trống và, khi dấu đóng ở dòng riêng, cả lề của dòng dấu đóng.
+Text blocks have an **incidental white space** removal step so source code can be indented along with classes/methods without pulling all that indentation into the data. The compiler computes common indentation based on non-blank content lines and, when the closing delimiter is on its own line, the margin of the closing delimiter line as well.
 
-Ví dụ:
+Example:
 
 ~~~java
 String aligned = """
@@ -297,9 +297,9 @@ String aligned = """
         """;
 ~~~
 
-Kết quả là `"A\n  B\n"`, trong đó dòng `B` còn **hai khoảng trắng có ý nghĩa** so với dòng `A`. Dấu đóng cùng lề với `A` nên phần lề chung được tước bỏ.
+The result is `"A\n  B\n"`, where line `B` keeps **two meaningful spaces** relative to line `A`. The closing delimiter shares the same margin as `A`, so the common margin is stripped.
 
-Dời dấu đóng sang trái 4 cột:
+Moving the closing delimiter 4 columns to the left:
 
 ~~~java
 String preserved = """
@@ -308,11 +308,11 @@ String preserved = """
     """;
 ~~~
 
-Kết quả là `"    A\n      B\n"`: mỗi dòng giữ thêm 4 khoảng trắng. Điều này khác với việc đặt dấu đóng ở **cuối dòng `B`**, vì khi đó **không có dòng closing-delimiter riêng** để tham gia xác định lề thụt chung.
+The result is `"    A\n      B\n"`: each line keeps 4 extra spaces. This differs from placing the closing delimiter at the **end of line `B`**, because in that case **there is no separate closing-delimiter line** participating in determining the common indentation margin.
 
-### Minh họa lề với dấu phân cách
+### Visualizing Indentation with Markers
 
-Nếu chỉ dùng `println(aligned)` thì khó quan sát khoảng trắng đầu dòng. Có thể thay mỗi khoảng trắng bằng `·` khi kiểm thử:
+Using `println(aligned)` alone makes leading spaces hard to inspect. You can replace each space with `·` when testing:
 
 ~~~java
 System.out.println(aligned.replace(" ", "·")
@@ -321,40 +321,40 @@ System.out.println(preserved.replace(" ", "·")
                             .replace("\n", "\\n"));
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 A\n··B\n
 ····A\n······B\n
 ~~~
 
-**Lưu ý:** trong đoạn này ký tự `·` chỉ là ký hiệu **hiển thị** khoảng trắng; nội dung thật của chuỗi vẫn chứa các dấu cách thông thường. Đừng thay khoảng trắng bằng dấu chấm khi tạo payload thực.
+**Note:** in this snippet the `·` character is only a **display** marker for spaces; the real string still contains normal space characters. Do not replace spaces with dots when creating real payloads.
 
-### Quy tắc thực hành cho dấu đóng và lề
+### Practical Rules for the Closing Delimiter and Margins
 
-- Nếu muốn lề của nội dung được tước sạch và **giữ LF cuối**, đặt dấu đóng trên dòng riêng cùng lề với nội dung ít thụt nhất.
-- Nếu muốn giữ một phần khoảng trắng **đầu dòng** như dữ liệu, đặt dấu đóng trên dòng riêng **ít thụt hơn** nội dung theo số cột muốn giữ, hoặc thiết kế chuỗi/bước biến đổi có chủ đích.
-- Nếu đóng ngay sau ký tự cuối của dòng cuối, đoạn cuối đó không có line terminator tự nhiên; theo hướng dẫn của Oracle, kỹ thuật dùng dòng dấu đóng để điều khiển mức thụt **không áp dụng theo cùng cách** khi dòng cuối không kết thúc bằng newline. Khi thật sự cần lề cố định không có LF cuối, cân nhắc `String.indent(...)` sau khi tạo text block hoặc bố trí nội dung khác cho dễ kiểm soát.
-- Tốt nhất giữ thụt lề bằng **spaces nhất quán** và tránh trộn tabs với spaces ở các dòng nguồn; editor có thể làm chúng hiển thị tương đương nhưng thuật toán whitespace của Java xử lý ký tự thật.
+- If you want content margins stripped cleanly while **keeping the trailing LF**, put the closing delimiter on its own line aligned with the least-indented content.
+- If you want to preserve some **leading** spaces as data, put the closing delimiter on its own line **less indented** than the content by the number of columns to keep, or design an explicit string transformation.
+- If you close immediately after the last character of the last line, that last segment has no natural line terminator; per Oracle's guide, using the closing delimiter line to control indentation **does not apply in the same way** when the last line does not end with a newline. When a fixed margin without a trailing LF is truly needed, consider `String.indent(...)` after creating the text block or arrange the content differently for predictability.
+- Preferably indent consistently with **spaces** and avoid mixing tabs and spaces across source lines; editors may display them identically while Java's whitespace algorithm processes raw characters.
 
-Từng dòng có thể giữ **khoảng trắng tương đối** theo ý đồ, như phần thân HTML hoặc cây dữ liệu. Text blocks không tự căn lại cấu trúc HTML/JSON/SQL; chúng chỉ xử lý whitespace theo quy tắc literal.
+Each line can retain **relative whitespace** as intended, such as HTML bodies or data trees. Text blocks do not reformat HTML/JSON/SQL structure; they simply process whitespace according to literal rules.
 
-## 8. Thứ tự xử lý line terminator, whitespace và escape
+## 8. Processing Order of Line Terminators, Whitespace, and Escapes
 
-Java xử lý nội dung text block theo ba giai đoạn có ảnh hưởng trực tiếp tới chủ đề này:
+Java processes text block content in three phases that directly impact this topic:
 
-1. **Chuẩn hóa line terminators**: các kiểu kết thúc dòng của mã nguồn (LF, CR, CRLF) trong text block được chuẩn hóa thành **LF `\n`**.
-2. **Loại bỏ incidental white space**: phần indentation chung và trailing spaces ngẫu nhiên được xử lý theo quy tắc text block.
-3. **Dịch escape sequences**: chẳng hạn `\n` tạo một LF, `\s` biểu diễn dấu cách và `` ngay trước line terminator nối dòng.
+1. **Normalize line terminators**: source line endings (LF, CR, CRLF) in the text block are normalized to **LF `\n`**.
+2. **Strip incidental white space**: common indentation and incidental trailing spaces are handled according to text block rules.
+3. **Translate escape sequences**: for instance, `\n` produces an LF, `\s` produces a space, and `\` immediately before a line terminator joins lines.
 
-Bởi vậy:
+Therefore:
 
-- Text block mã nguồn đang dùng CRLF trên Windows **không đồng nghĩa** String kết thúc bằng CRLF; mặc định line terminators của text block được chuẩn hóa thành `\n`.
-- `\n` được viết rõ trong source là một escape tạo LF ở bước cuối, khác với LF thực tế tách hai dòng nguồn nhưng cho cùng ký tự LF trong String.
-- `` ngay trước line terminator **bỏ** line terminator tương ứng trong String, do xử lý escape sau giai đoạn chuẩn hóa.
-- Muốn giữ dấu cách cuối dòng có ý nghĩa, không nên dựa vào trailing spaces vô hình của source. Có thể dùng escape `\s` (được xử lý sau bước xóa trailing whitespace), hoặc cách tạo dữ liệu khác.
+- A text block in CRLF source on Windows **does not mean** the String ends with CRLF; by default, text block line terminators are normalized to `\n`.
+- `\n` explicitly written in source is an escape producing an LF in the final step, distinct from an actual LF separating two source lines yet yielding the same LF character in the String.
+- `\` right before a line terminator **removes** the corresponding line terminator from the String, because escapes are translated after normalization.
+- To preserve meaningful trailing spaces on a line, do not rely on invisible trailing spaces in source. Use the `\s` escape (processed after trailing-whitespace removal), or construct the data differently.
 
-Ví dụ riêng cho một dấu cách cuối dòng:
+Standalone example for a trailing space:
 
 ~~~java
 String line = """
@@ -362,13 +362,13 @@ String line = """
     """;
 ~~~
 
-Giá trị là `"hello \n"`: có một dấu cách sau chữ `hello` rồi tới LF. Nếu ký tự space nằm trực tiếp ở cuối dòng nguồn trước line terminator mà không được bảo vệ, nó có thể bị tước đi theo quy tắc incidental trailing whitespace.
+The value is `"hello \n"`: one space after `hello` followed by LF. If a literal space sits unprotected at the end of a source line before the line terminator, it may be stripped under the incidental trailing whitespace rule.
 
-**Điểm quan trọng:** `\s` giúp bảo toàn một dấu cách có chủ đích, không phải công cụ để bỏ LF cuối. Bỏ LF cuối cần đóng inline, dùng line-continuation escape, hoặc xử lý String sau khi tạo.
+**Key point:** `\s` preserves an intentional space; it is not a tool for removing a trailing LF. Removing a trailing LF requires closing inline, using the line-continuation escape, or processing the String afterward.
 
-## 9. Thực hành kiểm tra LF cuối đáng tin cậy
+## 9. Reliable Practices for Checking the Trailing LF
 
-Dấu xuống dòng là ký tự điều khiển nên khó nhìn trực tiếp. Dùng các phép kiểm tra có mục tiêu:
+Newlines are control characters and hard to see directly. Use targeted checks:
 
 ~~~java
 String payload = """
@@ -380,9 +380,9 @@ System.out.println(payload.equals("{\"ok\":true}\n")); // true
 System.out.println(payload.length());        // 12
 ~~~
 
-Tính độ dài: `{"ok":true}` có **11** ký tự gồm dấu ngoặc và dấu nháy; thêm `\n` cuối thành **12**. Đừng nhầm dấu nháy bên trong JSON là dấu đóng text block: chỉ **ba dấu nháy kép liên tiếp** có thể là closing delimiter, các dấu `"` đơn trong JSON dùng bình thường.
+Length count: `{"ok":true}` has **11** characters including braces and quotes; adding the trailing `\n` makes **12**. Do not mistake quotes inside JSON for the text block closing delimiter: only **three consecutive double quotes** can be a closing delimiter; individual `"` inside JSON work normally.
 
-Để in ký tự đặc biệt theo dạng nhìn được:
+To print special characters in visible form:
 
 ~~~java
 static String showLf(String text) {
@@ -392,9 +392,9 @@ static String showLf(String text) {
 }
 ~~~
 
-Đây là mảnh phương thức dùng để hỗ trợ debug. Nó hiển thị `\n` bằng hai ký tự `` và `n`, phân biệt với dấu backslash thật và `\r`. Khác với `println(payload)`, phương thức này cho thấy LF thuộc nội dung.
+This is a helper method snippet for debugging. It displays `\n` as the two characters `\` and `n`, distinct from literal backslashes and `\r`. Unlike `println(payload)`, this method reveals LFs belonging to the content.
 
-### Không dùng riêng `println` để phán đoán
+### Do Not Judge Solely by `println`
 
 ~~~java
 String value = """
@@ -404,15 +404,15 @@ String value = """
 System.out.println(value);
 ~~~
 
-Có **LF trong `value`**, rồi `println` bổ sung một **line separator của hệ thống**. Có thể thấy một dòng trống trên terminal, nhưng điều đó không có nghĩa String chứa hai LF cuối. Kiểm tra `value.endsWith("\n")` hoặc so sánh trực tiếp là cách chắc chắn hơn.
+There is an **LF inside `value`**, and then `println` appends a **system line separator**. You may see a blank line in the terminal, which does not mean the String holds two trailing LFs. Checking `value.endsWith("\n")` or comparing directly is far more reliable.
 
-### `lines()` không phải phép thử LF cuối
+### `lines()` Is Not a Trailing-LF Test
 
-`String.lines()` tách chuỗi thành các dòng theo cách không nhất thiết tạo phần tử rỗng riêng cho **chỉ một line terminator cuối**. Do vậy, dựa vào `lines().count()` không đủ để xác định chắc chắn text block có `\n` cuối hay không. Để kiểm tra LF cuối, dùng `endsWith("\n")`, hoặc xét ký tự cuối nếu String không rỗng.
+`String.lines()` splits a string into lines in a way that does not necessarily emit a separate empty element for **a single trailing line terminator**. Therefore, relying on `lines().count()` is not enough to determine whether a text block has a trailing `\n`. To test for a trailing LF, use `endsWith("\n")`, or inspect the last character if the String is non-empty.
 
-### Test snapshot/golden file
+### Snapshot / Golden File Tests
 
-Khi test dữ liệu text block, hãy khẳng định **giá trị String mong muốn**, không chỉ số dòng:
+When testing text block data, assert the **expected String value**, not just the line count:
 
 ~~~java
 String expected = "red\ngreen\nblue\n";
@@ -427,56 +427,56 @@ if (!expected.equals(actual)) {
 }
 ~~~
 
-Trong thực tế, nếu hệ thống chuẩn hóa whitespace khi so sánh thì cần quyết định chính sách đó **một cách tường minh**. Đừng tự `strip()` hoặc `trim()` trong phép thử nếu hợp đồng yêu cầu bảo toàn dấu xuống dòng cuối.
+In practice, if a system normalizes whitespace during comparison, decide that policy **explicitly**. Do not blindly call `strip()` or `trim()` in tests if the contract requires preserving the trailing newline.
 
-## 10. Chọn vị trí dấu đóng theo mục đích dữ liệu
+## 10. Choosing Closing Delimiter Placement by Data Purpose
 
-| Tình huống | Lựa chọn thường hợp lý | Lý do |
+| Scenario | Typically Reasonable Choice | Reason |
 | --- | --- | --- |
-| HTML/SQL/template nhiều dòng và yêu cầu chuỗi kết thúc LF | Dấu đóng trên dòng riêng, cùng lề với nội dung | Dễ đọc, LF cuối rõ ràng |
-| JSON payload phải khớp byte-for-byte với mẫu không có LF cuối | Dấu đóng inline ở cuối ký tự cuối | Không thêm ký tự LF vào giá trị |
-| Muốn đặt tất cả dấu đóng riêng nhưng bỏ LF cuối | `` cuối dòng nội dung trước dấu đóng | Giữ layout source thống nhất, cần thận trọng trailing spaces |
-| Cần bảo toàn 4 dấu cách đầu mỗi dòng nội dung | Đặt closing delimiter trên dòng riêng ít thụt hơn 4 cột | Biểu đạt lề theo quy tắc incidental whitespace |
-| Cần một dòng trống thực sự ở cuối | Thêm một dòng trống nội dung trước dấu đóng | Có thêm một LF trong String |
-| Đầu ra file yêu cầu CRLF | Tạo String có quy tắc line ending rõ và chuyển đổi khi xuất | Text block tự chuẩn hóa line terminator nguồn thành LF |
-| Chuỗi chỉ có một dòng ngắn | Dùng literal thường `"text"` | Gọn và ít rủi ro vị trí dấu đóng |
+| Multiline HTML/SQL/templates requiring LF-terminated strings | Closing delimiter on its own line, aligned with content margin | Readable, clear trailing LF |
+| JSON payload that must match byte-for-byte with a fixture having no trailing LF | Inline closing delimiter after the final character | Avoids adding an LF character to the value |
+| Keeping all closing delimiters on their own lines while omitting trailing LF | `\` at the end of the content line before closing delimiter | Keeps source layout uniform; requires care with trailing spaces |
+| Preserving 4 leading spaces on each content line | Place closing delimiter on its own line 4 columns less indented | Expresses margin via incidental whitespace rules |
+| Requiring an actual blank line at the end | Add a blank content line before closing delimiter | Adds one more LF in the String |
+| File output requiring CRLF | Build String with clear line-ending rules and convert on output | Text blocks normalize source line terminators to LF |
+| Short single-line string | Use regular `"text"` literal | Concise and avoids closing-delimiter pitfalls |
 
-**Quy tắc thiết kế:** thứ tự ưu tiên là **giá trị String cần tạo** → **cách đặt closing delimiter** → **kiểm thử chính xác**. Đừng chọn vị trí dấu đóng chỉ để code trông đẹp mà không kiểm tra hợp đồng dữ liệu.
+**Design rule:** priority order is **desired String value** → **closing delimiter placement** → **exact testing**. Do not choose a closing delimiter position solely to make code look tidy without checking the data contract.
 
-Với SQL và JSON, parser thường bỏ qua một số whitespace ngoài nội dung cú pháp, nhưng điều đó không có nghĩa mọi hệ thống đều không quan tâm LF: hash, chữ ký số, checksum, cache key, snapshot test và body của HTTP vẫn có thể phân biệt hai chuỗi.
+With SQL and JSON, parsers typically ignore some whitespace outside syntactic tokens, yet that does not mean every system ignores LF: hashes, digital signatures, checksums, cache keys, snapshot tests, and HTTP bodies can still distinguish the two strings.
 
-## 11. Những lỗi phổ biến
+## 11. Common Mistakes
 
-| Hiểu nhầm | Thực tế và cách xử lý |
+| Misconception | Reality and How to Handle |
 | --- | --- |
-| “Text block tự thêm newline ở cuối.” | Không phải lúc nào cũng có: nó phụ thuộc nội dung trước closing delimiter và escape. |
-| “Dấu đóng trên dòng riêng không ảnh hưởng dữ liệu.” | Thông thường nó giữ lại LF của dòng cuối; còn có thể ảnh hưởng incidental indentation. |
-| “Dấu mở tạo LF ở đầu String.” | Line terminator sau opening delimiter là bắt buộc về cú pháp nhưng không nằm ở đầu nội dung. |
-| “Thụt dấu đóng sâu hay nông chỉ thay format source.” | Trên dòng riêng, nó có thể thay đổi số khoảng trắng đầu mỗi dòng trong giá trị String. |
-| “CRLF trong file nguồn thì String chắc chắn là CRLF.” | Text block chuẩn hóa line terminator nguồn về LF. |
-| “`println` cho thấy chính xác số LF cuối trong String.” | `println` tự thêm line separator. Dùng `endsWith` hoặc hiển thị escape. |
-| “`\s` bỏ ký tự LF cuối.” | `\s` tạo khoảng trắng, không bỏ LF. |
-| “`\n` và dấu `` cuối dòng giống nhau.” | `\n` tạo LF; `` + line terminator nguồn loại bỏ line terminator. |
-| “Chỉ đổi vị trí `"""` mà giá trị vẫn nguyên.” | Có thể đổi LF cuối, thụt lề hoặc cả hai; phải test. |
-| “`String.lines().count()` chứng minh có LF cuối.” | Không phải phép thử xác định LF cuối; dùng `endsWith("\n")`. |
-| “`strip()`/`trim()` luôn là cách xử lý tốt.” | Chúng có thể bỏ whitespace hợp lệ; chỉ dùng khi hợp đồng cho phép chuẩn hóa. |
+| "Text blocks automatically add a newline at the end." | Not always: it depends on the content before the closing delimiter and escapes. |
+| "Putting the closing delimiter on its own line doesn't affect data." | Normally it retains the final line's LF; it can also affect incidental indentation. |
+| "The opening delimiter adds an LF at the start of the String." | The line terminator after the opening delimiter is syntactically required, not placed at the start of content. |
+| "Indenting the closing delimiter deeper or shallower only changes source formatting." | On its own line, it can alter the number of leading spaces kept in the String value. |
+| "CRLF in the source file guarantees the String uses CRLF." | Text blocks normalize source line terminators to LF. |
+| "`println` shows the exact number of trailing LFs in the String." | `println` appends its own line separator. Use `endsWith` or escape visualization. |
+| "`\s` removes the trailing LF." | `\s` produces a space, not LF removal. |
+| "`\n` and a line-ending `\` are the same." | `\n` inserts an LF; `\` + source line terminator removes the line terminator. |
+| "Changing only the `"""` position leaves the value untouched." | It can change the trailing LF, indentation, or both; always test. |
+| "`String.lines().count()` proves there is a trailing LF." | Not a valid test for trailing LF; use `endsWith("\n")`. |
+| "`strip()`/`trim()` is always good practice." | They can strip valid whitespace; only use when the contract permits normalization. |
 
-## 12. Checklist review text block
+## 12. Text Block Review Checklist
 
-1. Dấu mở `"""` có line terminator bắt buộc phía sau chưa? Có vô tình viết text block trên một dòng không?
-2. Giá trị cần **có hay không có `\n` cuối**? Dấu đóng đang ở dòng riêng hay cùng dòng ký tự cuối?
-3. Có `` ngay trước line terminator hoặc `\n` tường minh nào làm thay đổi kết quả mong muốn không?
-4. Có dòng trống có chủ đích ngay trước dấu đóng khiến chuỗi có **nhiều LF cuối** không?
-5. Dấu đóng trên dòng riêng đặt ở cột nào? Mức thụt đó có làm thay đổi nội dung mong muốn không?
-6. Source có trộn tabs/spaces hoặc trailing spaces khiến kết quả khó dự đoán không?
-7. Có khác biệt line ending giữa hệ điều hành hay yêu cầu xuất file không?
-8. Đã kiểm tra `equals`, `endsWith("\n")` và độ dài ở những chỗ byte/character quan trọng chưa?
-9. Có vô tình tin vào kết quả trực quan của `println` hoặc whitespace normalization của parser không?
-10. Nếu chỉ là một chuỗi một dòng đơn giản, liệu dùng literal `"..."` có phù hợp hơn?
+1. Does the opening `"""` have the mandatory line terminator after it? Was a text block accidentally written on one line?
+2. Should the value **have or omit a trailing `\n`**? Is the closing delimiter on its own line or on the last content line?
+3. Is there any `\` immediately before a line terminator or explicit `\n` that changes the intended result?
+4. Is there an intentional blank line right before the closing delimiter causing **multiple trailing LFs**?
+5. Which column is the own-line closing delimiter placed in? Does that indentation change the desired content?
+6. Does the source mix tabs/spaces or have trailing spaces that make results unpredictable?
+7. Are there OS line-ending differences or file-export requirements?
+8. Have `equals`, `endsWith("\n")`, and length been checked where byte/character exactness matters?
+9. Is anything accidentally relying on visual `println` output or parser whitespace normalization?
+10. If it is just a simple single-line string, would a regular `"..."` literal be more appropriate?
 
-## 13. Bài tập có đáp án
+## 13. Exercises with Answers
 
-### Bài 1 — Dự đoán hai kết quả
+### Exercise 1 — Predict Both Results
 
 ~~~java
 String a = """
@@ -489,11 +489,11 @@ String b = """
     B""";
 ~~~
 
-**Câu hỏi:** `a.equals(b)` bằng bao nhiêu, và `a.length() - b.length()` bằng bao nhiêu?
+**Question:** What is `a.equals(b)`, and what is `a.length() - b.length()`?
 
-**Đáp án:** `false` và `1`. Hai chuỗi khác đúng một LF cuối: `a` là `"A\nB\n"`, `b` là `"A\nB"`.
+**Answer:** `false` and `1`. The two strings differ by exactly one trailing LF: `a` is `"A\nB\n"`, `b` is `"A\nB"`.
 
-### Bài 2 — Có một hay hai LF cuối?
+### Exercise 2 — One or Two Trailing LFs?
 
 ~~~java
 String a = """
@@ -506,9 +506,9 @@ String b = """
     """;
 ~~~
 
-**Đáp án:** `a` = `"x\n"`; `b` = `"x\n\n"`. Dòng trống nội dung ngay trước dấu đóng là một dòng thực sự, không phải ký tự trang trí.
+**Answer:** `a` = `"x\n"`; `b` = `"x\n\n"`. The blank content line right before the closing delimiter is a real line, not decorative spacing.
 
-### Bài 3 — So sánh inline và nối dòng
+### Exercise 3 — Comparing Inline and Line Continuation
 
 ~~~java
 String inline = """
@@ -519,9 +519,9 @@ String continuation = """
     """;
 ~~~
 
-**Đáp án:** cả hai đều là `"hello"`; `inline.equals(continuation)` bằng `true`. Chúng khác cách viết source nhưng giống kết quả sau xử lý.
+**Answer:** both equal `"hello"`; `inline.equals(continuation)` is `true`. They differ in source formatting but produce the same result after processing.
 
-### Bài 4 — Lề giữ lại
+### Exercise 4 — Preserved Margin
 
 ~~~java
 String value = """
@@ -530,13 +530,13 @@ String value = """
     """;
 ~~~
 
-**Câu hỏi:** `value` có còn dấu cách ở đầu các dòng không?
+**Question:** Does `value` keep leading spaces on its lines?
 
-**Đáp án:** có. Dấu đóng ít thụt hơn dòng nội dung 4 spaces, nên giá trị là `"    one\n      two\n"`. Cách kiểm tra: `value.replace(" ", "·").replace("\n", "\\n")`.
+**Answer:** yes. The closing delimiter is indented 4 spaces less than the content lines, so the value is `"    one\n      two\n"`. Verification: `value.replace(" ", "·").replace("\n", "\\n")`.
 
-### Bài 5 — Tại sao test sai?
+### Exercise 5 — Why Did the Test Fail?
 
-Một người viết:
+Someone wrote:
 
 ~~~java
 String expected = "{\"ok\":true}";
@@ -546,17 +546,17 @@ String actual = """
 System.out.println(expected.equals(actual));
 ~~~
 
-**Đáp án:** in `false` vì `actual` là `"{\"ok\":true}\n"` còn `expected` không có LF cuối. Có thể sửa bằng cách đưa dấu đóng lên cùng dòng với dấu `}` cuối, hoặc sửa expected nếu LF cuối là một phần hợp đồng. Không nên tự `trim()` chỉ để ép test pass khi cần so sánh chính xác.
+**Answer:** it prints `false` because `actual` is `"{\"ok\":true}\n"` whereas `expected` has no trailing LF. Fix it by moving the closing delimiter onto the same line as the closing `}`, or update expected if a trailing LF is part of the contract. Do not blindly call `trim()` just to force the test to pass when exact comparison is required.
 
-### Bài 6 — Kết quả khác nhau trên Windows?
+### Exercise 6 — Different Output on Windows?
 
-Text block trong mã nguồn dùng CRLF, nhưng test mong đợi `"a\nb\n"`. Đây có nhất thiết là lỗi không?
+A text block in source code uses CRLF, yet the test expects `"a\nb\n"`. Is this necessarily a bug?
 
-**Đáp án:** không. Compiler chuẩn hóa line terminator trong text block thành LF. Nếu output file phải có CRLF, chuyển đổi ở biên ghi file theo chính sách định dạng; không phụ thuộc line terminators trong editor.
+**Answer:** no. The compiler normalizes line terminators in text blocks to LF. If the output file must use CRLF, convert at the file-writing boundary according to formatting policy; do not depend on editor line terminators.
 
-## 14. Tài liệu chính thức còn áp dụng
+## 14. Official and Current References
 
-- [Oracle — Text Blocks (Java 26)](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html): cú pháp, vị trí dấu đóng, “That Final New Line”, incidental whitespace, normalize line terminators và escape.
-- [Oracle — Programmer's Guide to Text Blocks (Java 17)](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): hướng dẫn sử dụng text block và các ví dụ thực tế.
-- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): đặc tả thiết kế tính năng chính thức từ Java 15, gồm cách xử lý newline và indentation.
-- [Java Language Specification, §3.10.6 — Text Blocks (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): phạm vi nội dung giữa opening/closing delimiter và các quy tắc lexical của text block.
+- [Oracle — Text Blocks (Java 26)](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html): syntax, closing delimiter placement, "That Final New Line", incidental whitespace, line terminator normalization, and escapes.
+- [Oracle — Programmer's Guide to Text Blocks (Java 17)](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): guide to using text blocks and practical examples.
+- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): design specification for the feature finalized in Java 15, including newline and indentation handling.
+- [Java Language Specification, §3.10.6 — Text Blocks (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): exact content boundaries between opening/closing delimiters and lexical rules of text blocks.

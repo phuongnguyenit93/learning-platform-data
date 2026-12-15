@@ -1,22 +1,22 @@
-# Stream.generate và iterate — tạo nguồn Stream theo yêu cầu, hữu hạn hoặc vô hạn
+# Stream.generate and iterate — Creating On-Demand, Finite or Infinite Stream Sources
 
-## 1. Vấn đề cần hiểu
+## 1. The Problem to Understand
 
-Stream API của Java, ra mắt trong Java 8 và **vẫn là công cụ chủ đạo được hỗ trợ trên các JDK hiện đại**, có thể lấy dữ liệu từ collection/array/file hoặc tạo các phần tử **theo nhu cầu** (*on demand*). Hai factory methods đặc biệt quan trọng nằm trong `java.util.stream.Stream`:
+Java's Stream API, introduced in Java 8 and **still the primary tool supported on modern JDKs**, can pull data from collections/arrays/files or produce elements **on demand**. Two especially important factory methods live in `java.util.stream.Stream`:
 
-- `Stream.generate(Supplier<? extends T> supplier)`: gọi một nhà cung cấp giá trị để tạo các phần tử; trả một **sequential, unordered, conceptually infinite Stream**.
-- `Stream.iterate(T seed, UnaryOperator<T> next)`: bắt đầu từ `seed`, sinh phần tử kế bằng cách áp dụng `next` lên phần tử trước; trả một **sequential, ordered, conceptually infinite Stream**.
-- `Stream.iterate(T seed, Predicate<? super T> hasNext, UnaryOperator<T> next)`: overload **từ Java 9**, chỉ phát phần tử khi `hasNext` còn đúng; là **sequential, ordered Stream** và có thể kết thúc hữu hạn nếu điều kiện cuối cùng trở thành false.
+- `Stream.generate(Supplier<? extends T> supplier)`: invokes a value supplier to produce elements; returns a **sequential, unordered, conceptually infinite Stream**.
+- `Stream.iterate(T seed, UnaryOperator<T> next)`: starts from `seed` and produces the next element by applying `next` to the previous element; returns a **sequential, ordered, conceptually infinite Stream**.
+- `Stream.iterate(T seed, Predicate<? super T> hasNext, UnaryOperator<T> next)`: an overload **since Java 9** that emits elements only while `hasNext` remains true; it is a **sequential, ordered Stream** and can terminate finitely if the condition eventually becomes false.
 
-Hai cách tạo stream đều **lười** (*lazy*): bản thân lời gọi factory không materialize một danh sách vô hạn. Không được nhầm “không tạo tất cả ngay lập tức” với “tự động an toàn”: một terminal operation như `collect(toList())` có thể cố kéo mãi các phần tử, gây treo, tăng CPU hoặc hết bộ nhớ nếu nguồn không có điều kiện dừng.
+Both ways of creating streams are **lazy**: the factory call itself does not materialize an infinite list. Do not confuse "does not create everything immediately" with "automatically safe": a terminal operation like `collect(toList())` can try to pull elements forever, causing hangs, CPU spikes, or out-of-memory errors if the source lacks a termination condition.
 
-**Mục tiêu:** Phân biệt quy tắc tạo giá trị, thứ tự (*encounter order*), cách dừng, áp dụng `limit` và các terminal short-circuit, lựa chọn đúng cho dữ liệu có phụ thuộc trạng thái trước đó, xử lý parallel/null/overflow, và tự kiểm thử bằng chương trình Java 17+ có output xác định.
+**Objectives:** Distinguish value-generation rules, ordering (*encounter order*), termination mechanisms, applying `limit` and short-circuiting terminals, making the right choice for data dependent on prior state, handling parallel/null/overflow, and verifying behavior with a Java 17+ program that has deterministic output.
 
-Nội dung chỉ sử dụng **kiến thức Java vẫn còn hiệu lực**, phân biệt rõ phiên bản Java 8 và Java 9+. Không cần sử dụng các API nội bộ, không dựa trên kỹ thuật stream cũ đã lỗi thời.
+The content uses only **still-valid Java knowledge**, clearly distinguishing Java 8 and Java 9+ versions. It does not rely on internal APIs or obsolete stream techniques.
 
-## 2. Nguồn Stream, pipeline và lazy evaluation
+## 2. Stream Sources, Pipelines, and Lazy Evaluation
 
-Một pipeline gồm:
+A pipeline consists of:
 
 ~~~text
 Stream source
@@ -34,9 +34,9 @@ terminal operation: collect / findFirst / anyMatch / reduce / ...
 result
 ~~~
 
-`generate` và `iterate` là **source factories**, không phải intermediate operations trên một stream đã tồn tại. Stream chúng tạo ra có thể được xử lý bằng các phép toán tương tự stream từ `List`.
+`generate` and `iterate` are **source factories**, not intermediate operations on an existing stream. The streams they create can be processed using the same operations as streams from a `List`.
 
-Ví dụ nguồn được tạo từ một hằng số:
+Example source created from a constant:
 
 ~~~java
 java.util.List<String> names =
@@ -46,26 +46,26 @@ java.util.List<String> names =
 // [A, A, A]
 ~~~
 
-Cơ chế:
+Mechanism:
 
-1. `() -> "A"` là `Supplier<String>`: mỗi lần được yêu cầu trả một `"A"`.
-2. `Stream.generate` thiết lập một nguồn có khả năng cung cấp các phần tử tiếp tục.
-3. `limit(3)` là intermediate short-circuiting: chỉ để tối đa ba phần tử chảy qua.
-4. `collect` mới kích hoạt pipeline và xây danh sách.
+1. `() -> "A"` is a `Supplier<String>`: returns `"A"` each time requested.
+2. `Stream.generate` sets up a source capable of supplying elements continuously.
+3. `limit(3)` is a short-circuiting intermediate operation: allows at most three elements through.
+4. `collect` triggers the pipeline and builds the list.
 
-**Lưu ý bản chất:** Một stream có thể được xem như một mô tả cách duyệt/tạo phần tử, chứ không mặc định là container lưu sẵn toàn bộ phần tử. Một đối tượng stream được **tiêu thụ một lần**; sau terminal phải tạo stream mới nếu muốn chạy phép tính khác.
+**Fundamental note:** A stream can be viewed as a description of how to traverse/produce elements, rather than a container storing all elements upfront by default. A stream object is **consumed once**; after a terminal operation, a fresh stream must be created if you want to run another computation.
 
-## 3. `Stream.generate(Supplier)` — mỗi phần tử từ một Supplier
+## 3. `Stream.generate(Supplier)` — Each Element from a Supplier
 
-Chữ ký:
+Signature:
 
 ~~~java
 static <T> Stream<T> generate(Supplier<? extends T> s)
 ~~~
 
-`Supplier<T>` là functional interface với một phương thức chính `T get()`, không nhận đối số. `Stream.generate` yêu cầu `Supplier` không null; vì không nhận một giá trị trước đó làm tham số, nó phù hợp với nguồn **độc lập giữa các lần tạo giá trị**: cùng hằng số, một nhà sản xuất giá trị, hoặc dữ liệu pseudo-random với các yêu cầu thích hợp.
+`Supplier<T>` is a functional interface with a single primary method `T get()`, taking no arguments. `Stream.generate` requires a non-null `Supplier`; because it does not receive a previous value as a parameter, it fits sources that are **independent across invocations**: constants, value producers, or pseudo-random data with appropriate requirements.
 
-### 3.1. Tạo giá trị hằng
+### 3.1. Generating Constant Values
 
 ~~~java
 java.util.List<String> events = java.util.stream.Stream
@@ -75,13 +75,13 @@ java.util.List<String> events = java.util.stream.Stream
 // [READY, READY, READY, READY]
 ~~~
 
-Đầu vào vẫn **không** phải một collection có bốn phần tử. Hằng `"READY"` chỉ được cung cấp khi pipeline cần một phần tử. Đây là cách viết đơn giản và có kết quả xác định để test.
+The input is still **not** a four-element collection. The constant `"READY"` is supplied only when the pipeline requests an element. This is a simple way to write tests with deterministic results.
 
-### 3.2. Tại sao `generate` được định nghĩa là unordered?
+### 3.2. Why Is `generate` Defined as Unordered?
 
-Javadoc nói `generate` trả một *infinite sequential unordered stream*. **Unordered** là đặc tính **không có encounter order được API bảo đảm**, không phải “mỗi lần chạy Java sẽ xáo trộn phần tử” và cũng không có nghĩa stream ngay lập tức parallel.
+The Javadoc states `generate` returns an *infinite sequential unordered stream*. **Unordered** means **the API guarantees no encounter order**, not "Java will shuffle elements on every run" nor that the stream immediately becomes parallel.
 
-Một `Supplier` trả các phần tử giống nhau vẫn làm kết quả nhìn thấy có thứ tự đồng nhất, nhưng đó không phải chứng cứ về encounter order. Nếu bạn viết Supplier tăng một counter để gán sequence number, rồi dựa vào `limit` hoặc `findFirst` ở parallel pipeline để chọn “đúng n số đầu”, đó là thiết kế dễ sai.
+A `Supplier` returning identical elements can still make observed results appear uniformly ordered, but that is not evidence of an encounter order. If you write a Supplier that increments a counter to assign sequence numbers and rely on `limit` or `findFirst` in a parallel pipeline to pick "exactly the first n numbers," that design is error-prone.
 
 ~~~java
 java.util.concurrent.atomic.AtomicInteger counter =
@@ -91,9 +91,9 @@ java.util.stream.Stream<Integer> sequence =
     java.util.stream.Stream.generate(counter::incrementAndGet);
 ~~~
 
-Đoạn này **hợp lệ về cú pháp** và có thể minh họa supplier có state, nhưng **không được khuyến khích** để mô tả dãy số có thứ tự trong production. Khi pipeline parallel, các lần gọi có thể xảy ra từ nhiều luồng; kết quả và thời điểm Supplier được gọi không tạo hợp đồng encounter order. Nếu nghiệp vụ thực sự cần dãy số theo bước trước, dùng `iterate` (hoặc range stream cho khoảng hữu hạn) thay vì phụ thuộc counter dùng chung.
+This snippet is **syntactically valid** and can illustrate a stateful supplier, but it is **discouraged** for representing an ordered number sequence in production. When a pipeline is parallel, calls may occur from multiple threads; the values and the timing of Supplier calls do not establish an encounter-order contract. If the business logic actually needs a sequence based on prior steps, use `iterate` (or a range stream for finite intervals) instead of relying on a shared counter.
 
-### 3.3. Random data với `generate`
+### 3.3. Random Data with `generate`
 
 ~~~java
 java.util.Random random = new java.util.Random(123);
@@ -104,33 +104,33 @@ java.util.List<Integer> samples =
         .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Đây là **mảnh code minh họa** cho việc gọi API; không ấn định stdout vì mục đích là cơ chế nguồn, không phải cam kết chuỗi giá trị cho mọi thiết kế/concurrency. `Random` là nguồn trạng thái, nên khi cần parallel/splitting đúng cách hoặc xử lý khối lượng lớn, hãy cân nhắc các API primitive stream chuyên dụng như `Random.ints(...)` và chiến lược random generator phù hợp runtime đang hỗ trợ.
+This is an **illustrative code fragment** showing the API call; no fixed stdout is prescribed because the point is the source mechanism, not promising a value sequence across arbitrary designs/concurrency. `Random` is stateful, so when proper parallel splitting or high volume is needed, consider specialized primitive stream APIs like `Random.ints(...)` and random generator strategies supported by your runtime.
 
-**Bảo mật:** `Random` và các generator giả ngẫu nhiên thông thường không được dùng làm secret/session token. Với dữ liệu đòi hỏi ngẫu nhiên mật mã, dùng API có thiết kế bảo mật như `SecureRandom`, đồng thời hiểu yêu cầu throughput và cách tạo lượng hữu hạn. Stream factory không làm một Supplier trở nên cryptographically secure.
+**Security:** `Random` and ordinary pseudo-random generators must not be used for secrets or session tokens. For data requiring cryptographic randomness, use a security-designed API such as `SecureRandom`, while understanding throughput requirements and finite generation. A Stream factory does not make a Supplier cryptographically secure.
 
-### 3.4. Supplier có thể trả null?
+### 3.4. Can a Supplier Return null?
 
-Một stream đối tượng có thể chứa tham chiếu `null` trong những tình huống hợp lệ của Java; kiểu `T` trong generics **không tự đặt hợp đồng non-null**. Nếu Supplier có thể trả null, các thao tác phía sau có thể ném exception:
+An object stream can contain `null` references in valid Java scenarios; generic type `T` **does not automatically establish a non-null contract**. If a Supplier can return null, downstream operations may throw an exception:
 
 ~~~java
-// Fragment để phân tích; không phải mẫu nên dùng:
+// Fragment for analysis; not a recommended pattern:
 // Stream.generate(() -> (String) null)
 //       .limit(1)
 //       .map(String::length)
-//       .collect(Collectors.toList()); // Có thể NPE khi map.
+//       .collect(Collectors.toList()); // Can NPE during map.
 ~~~
 
-Đặc biệt, những terminal operations trả `Optional` như `findFirst`/`findAny` không thể tạo một `Optional` chứa null; việc chọn null có thể dẫn đến `NullPointerException`. Nếu dữ liệu thật có thể thiếu, hãy dùng mô hình `Optional`/giá trị hợp lệ hoặc lọc `Objects::nonNull` theo hợp đồng của ứng dụng, không lặng lẽ đẩy null qua mọi operation.
+In particular, `Optional`-returning terminal operations such as `findFirst`/`findAny` cannot construct an `Optional` holding null; selecting null can result in a `NullPointerException`. If real data can be absent, use an `Optional`/valid-value model or filter with `Objects::nonNull` per the application's contract rather than silently passing null through every operation.
 
-## 4. `Stream.iterate(seed, next)` — phần tử tiếp theo phụ thuộc phần tử trước
+## 4. `Stream.iterate(seed, next)` — Next Element Depends on Previous Element
 
-Chữ ký có từ Java 8:
+Signature available since Java 8:
 
 ~~~java
 static <T> Stream<T> iterate(T seed, UnaryOperator<T> f)
 ~~~
 
-Nguồn lần lượt sinh:
+The source sequentially produces:
 
 ~~~text
 seed
@@ -140,9 +140,9 @@ f(f(f(seed)))
 ...
 ~~~
 
-Khác với `generate`, `iterate` có **seed** và quy tắc **chuyển trạng thái từ giá trị trước sang giá trị sau**. Kết quả là một **ordered sequential stream**, nên có encounter order xác định bởi thứ tự kế tiếp của các phần tử.
+Unlike `generate`, `iterate` has a **seed** and a **state-transition rule from the previous value to the next**. The result is an **ordered sequential stream**, so it has an encounter order determined by the successive order of elements.
 
-### 4.1. Dãy số tự nhiên
+### 4.1. Natural Number Sequence
 
 ~~~java
 java.util.List<Integer> numbers =
@@ -152,12 +152,12 @@ java.util.List<Integer> numbers =
 // [0, 1, 2, 3, 4, 5]
 ~~~
 
-- `seed = 0`: phần tử **đầu tiên** là 0, không phải 1.
-- `next = n -> n + 1`: tạo phần tử tiếp theo.
-- `limit(6)`: chỉ lấy sáu phần tử để kết thúc pipeline.
-- Không có `limit`, factory này về mặt mô hình **tiếp tục sinh** phần tử, chứ không tự dừng vì vượt một giá trị nào đó.
+- `seed = 0`: the **first** element is 0, not 1.
+- `next = n -> n + 1`: creates the next element.
+- `limit(6)`: takes only six elements to terminate the pipeline.
+- Without `limit`, this factory conceptually **continues generating** elements rather than stopping automatically upon exceeding some value.
 
-### 4.2. Lũy thừa của hai
+### 4.2. Powers of Two
 
 ~~~java
 java.util.List<Integer> powers =
@@ -167,9 +167,9 @@ java.util.List<Integer> powers =
 // [1, 2, 4, 8, 16]
 ~~~
 
-`iterate` diễn đạt đúng quy tắc “giá trị tiếp theo phụ thuộc vào giá trị hiện tại”; không cần mutable counter ngoài pipeline. Nhưng với `int`, dãy có thể **overflow** nếu tiếp tục đủ lâu. Việc overflow trong số nguyên Java là hành vi được định nghĩa, không tự ném exception. Muốn giữ giới hạn số học, dùng predicate có biên, kiểm số trước khi cập nhật, hoặc cấu trúc dữ liệu khác như `BigInteger` tùy bài toán.
+`iterate` directly expresses "the next value depends on the current value," without needing an external mutable counter. However, with `int`, the sequence can **overflow** if continued long enough. Integer overflow in Java has well-defined wrap-around behavior and does not throw an exception automatically. To enforce numeric bounds, use a bounded predicate, check values before updating, or use another structure like `BigInteger` depending on the problem.
 
-### 4.3. Dãy ký tự và trạng thái bất biến
+### 4.3. String Sequences and Immutable State
 
 ~~~java
 java.util.List<String> steps =
@@ -179,13 +179,13 @@ java.util.List<String> steps =
 // [A, AA, AAA, AAAA]
 ~~~
 
-`String` bất biến nên mỗi bước tạo giá trị mới; logic không cần sửa một danh sách bên ngoài. Tuy nhiên, các thao tác nối chuỗi liên tiếp có thể tốn thời gian/bộ nhớ khi dãy lớn. Dùng toán học hoặc mô hình dữ liệu phù hợp thay vì tạo chuỗi kích thước tăng vô hạn.
+`String` is immutable so each step produces a new value; the logic does not need to mutate an external list. However, repeated string concatenation can become costly in time/memory for large sequences. Use math or an appropriate data model instead of generating strings of unboundedly growing size.
 
-**Đặc tính ordered:** `iterate` có thứ tự tự nhiên của chuỗi; nhưng nếu bạn cố tình thêm `unordered()` ở sau hoặc dùng terminal không tôn trọng encounter order, ví dụ `findAny()` trong parallel, một phần ordering guarantees ở pipeline cuối có thể thay đổi theo API.
+**Ordered characteristic:** `iterate` has the natural order of the sequence; however, if you deliberately append `unordered()` downstream or use a terminal that ignores encounter order, such as `findAny()` in parallel, some ordering guarantees at the end of the pipeline can change per API rules.
 
-## 5. `Stream.iterate(seed, hasNext, next)` — overload Java 9+
+## 5. `Stream.iterate(seed, hasNext, next)` — Java 9+ Overload
 
-Từ **Java 9**, Java bổ sung overload có điều kiện:
+Starting in **Java 9**, Java added a conditional overload:
 
 ~~~java
 static <T> Stream<T> iterate(
@@ -195,24 +195,24 @@ static <T> Stream<T> iterate(
 )
 ~~~
 
-Cách hoạt động giống một vòng `for`:
+Its behavior mirrors a `for` loop:
 
 ~~~java
 for (T value = seed;
      hasNext.test(value);
      value = next.apply(value)) {
-    // sử dụng value
+    // use value
 }
 ~~~
 
-**Quy tắc quan trọng:**
+**Important rules:**
 
-1. `hasNext` được kiểm với **seed trước khi seed được phát**. Nếu false ngay, stream rỗng.
-2. Khi true, giá trị hiện tại được phát ra, sau đó có thể áp dụng `next` để chuẩn bị ứng viên kế tiếp khi traversal yêu cầu.
-3. Nếu `hasNext` false cho ứng viên, ứng viên đó **không** thuộc stream.
-4. Điều kiện chỉ bảo đảm stream hữu hạn khi trên dãy thực tế, **cuối cùng nó trở thành false**. Viết predicate luôn true vẫn tạo stream có khả năng vô hạn.
+1. `hasNext` is tested against **seed before seed is emitted**. If immediately false, the stream is empty.
+2. When true, the current value is emitted, and then `next` can be applied to prepare the next candidate when traversal requests it.
+3. If `hasNext` is false for a candidate, that candidate is **not** part of the stream.
+4. The condition guarantees a finite stream only if on the actual sequence it **eventually becomes false**. Writing a predicate that is always true still creates a potentially infinite stream.
 
-### 5.1. Dãy hữu hạn có ranh giới
+### 5.1. Bounded Finite Sequence
 
 ~~~java
 java.util.List<Integer> values =
@@ -221,19 +221,19 @@ java.util.List<Integer> values =
 // [1, 4, 7, 10]
 ~~~
 
-Diễn giải:
+Trace:
 
 ~~~text
 current=1   hasNext? true   -> emit 1    -> next=4
 current=4   hasNext? true   -> emit 4    -> next=7
 current=7   hasNext? true   -> emit 7    -> next=10
 current=10  hasNext? true   -> emit 10   -> next=13
-current=13  hasNext? false  -> STOP (13 không được emit)
+current=13  hasNext? false  -> STOP (13 is not emitted)
 ~~~
 
-Không cần `limit` vì predicate có điểm dừng rõ và không overflow trong phạm vi này.
+No `limit` is needed because the predicate has a clear stopping point and does not overflow within this range.
 
-### 5.2. Seed không thỏa điều kiện
+### 5.2. Seed Fails the Condition
 
 ~~~java
 java.util.List<Integer> empty =
@@ -242,9 +242,9 @@ java.util.List<Integer> empty =
 // []
 ~~~
 
-Vì `hasNext.test(11) == false`, stream rỗng. Đừng vô tình cho rằng `seed` **luôn** là phần tử đầu tiên của overload ba tham số: điều đó đúng với overload hai tham số nhưng không đúng khi predicate đầu tiên false.
+Because `hasNext.test(11) == false`, the stream is empty. Do not accidentally assume `seed` is **always** the first element of the three-argument overload: that holds for the two-argument overload, not when the predicate initially evaluates to false.
 
-### 5.3. “Cho đến khi” khác “bao gồm giá trị dừng”
+### 5.3. "Until" Differs from "Including the Stop Value"
 
 ~~~java
 java.util.List<Integer> belowFive =
@@ -253,11 +253,11 @@ java.util.List<Integer> belowFive =
 // [0, 2, 4]
 ~~~
 
-Giá trị 6 không xuất hiện vì kiểm predicate trước khi phát. Đây là dạng duyệt với **end-exclusive condition**, tương tự vòng `for (int i = 0; i < 5; i += 2)`.
+Value 6 does not appear because the predicate is checked before emission. This is traversal with an **end-exclusive condition**, similar to `for (int i = 0; i < 5; i += 2)`.
 
-Đừng nhầm `iterate(seed, hasNext, next)` với `Stream.iterate(seed, next).filter(hasNext)`: `filter` chỉ bỏ các phần tử không thỏa, **không khiến nguồn tự dừng**. Với một nguồn vô hạn, collect sau filter vẫn có thể không kết thúc.
+Do not confuse `iterate(seed, hasNext, next)` with `Stream.iterate(seed, next).filter(hasNext)`: `filter` only discards non-matching elements and **does not cause the source to stop**. With an infinite source, collecting after filter can still run forever.
 
-### 5.4. Có thể dùng `BigInteger` khi tránh integer overflow
+### 5.4. Using `BigInteger` to Avoid Integer Overflow
 
 ~~~java
 java.math.BigInteger maximum = new java.math.BigInteger("1000");
@@ -271,29 +271,29 @@ java.util.List<java.math.BigInteger> values =
 // [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]
 ~~~
 
-`BigInteger` tăng độ an toàn số học cho dãy lớn hơn phạm vi kiểu primitive, dù vẫn phải giới hạn số bước và bộ nhớ. Ví dụ kết thúc khi giá trị tiếp theo vượt 1000.
+`BigInteger` improves numeric safety for sequences exceeding primitive ranges, though you must still bound step counts and memory. The example stops once the next value exceeds 1000.
 
-**Tương thích phiên bản:** Code overload ba đối số **không biên dịch với `--release 8`**. Nếu muốn hỗ trợ môi trường Java 8 về mặt source/binary, dùng bản hai đối số kết hợp `limit` khi số bước biết trước, hoặc một thiết kế source phù hợp; đừng gán nhãn API này là tính năng Java 8.
+**Version compatibility:** Code using the three-argument overload **does not compile with `--release 8`**. If you need source/binary support for Java 8 environments, use the two-argument overload combined with `limit` when step count is known upfront, or another suitable source design; do not mislabel this API as a Java 8 feature.
 
-## 6. So sánh ngắn gọn: chọn nguồn nào?
+## 6. Brief Comparison: Which Source to Choose?
 
-| Tiêu chí | `generate(supplier)` | `iterate(seed, next)` | `iterate(seed, hasNext, next)` |
+| Criterion | `generate(supplier)` | `iterate(seed, next)` | `iterate(seed, hasNext, next)` |
 | --- | --- | --- | --- |
-| Xuất hiện từ Java | 8 | 8 | **9** |
-| Đầu vào chính | `Supplier<T>` | `seed` + `UnaryOperator<T>` | `seed` + `Predicate<T>` + `UnaryOperator<T>` |
-| Quy tắc tạo giá trị | Gọi `get()` khi cần | Từ phần tử trước tính phần tử tiếp | Như iterate nhưng kiểm điều kiện trước khi phát |
-| Encounter order của source | **Unordered** | **Ordered** | **Ordered** |
-| Execution mode ban đầu | Sequential | Sequential | Sequential |
-| Độ dài mặc định | Có khả năng vô hạn | Có khả năng vô hạn | Có thể hữu hạn nếu predicate dừng |
-| Khi cần giới hạn | `limit(n)` hoặc terminal có điều kiện | `limit(n)` hoặc terminal có điều kiện | Predicate dừng, hoặc thêm `limit(n)` bảo vệ |
-| Dùng tốt cho | Giá trị độc lập, hằng, supplier dữ liệu | Dãy truy hồi theo bước trước | Dãy truy hồi có điều kiện kết thúc |
-| Rủi ro thường gặp | Shared-state Supplier, unordered parallel | Overflow, truy hồi mãi | Predicate không dừng, overflow, predicate/next có side effects |
+| Available since Java | 8 | 8 | **9** |
+| Primary inputs | `Supplier<T>` | `seed` + `UnaryOperator<T>` | `seed` + `Predicate<T>` + `UnaryOperator<T>` |
+| Value generation rule | Calls `get()` when needed | Computes next from previous element | Like iterate, but checks condition before emitting |
+| Source encounter order | **Unordered** | **Ordered** | **Ordered** |
+| Initial execution mode | Sequential | Sequential | Sequential |
+| Default length | Potentially infinite | Potentially infinite | Finite if predicate terminates |
+| When bounding is needed | `limit(n)` or conditional terminal | `limit(n)` or conditional terminal | Terminating predicate, or add protective `limit(n)` |
+| Best suited for | Independent values, constants, data suppliers | Recurrence sequences based on prior step | Recurrence sequences with a stop condition |
+| Common risks | Shared-state Supplier, unordered parallel | Overflow, unbounded recursion | Non-terminating predicate, overflow, side effects in predicate/next |
 
-**Cần nhấn mạnh:** Cả ba factories đều trả **sequential stream ban đầu**, nhưng điều đó không có nghĩa phép xử lý sẽ không bao giờ chạy parallel: một pipeline sau đó có thể gọi `parallel()`. Trong ứng dụng đòi output có thể dự đoán, hãy chủ động thiết kế encounter order, độ dài và đặc tính purity của behavioral parameters.
+**Worth emphasizing:** All three factories return an **initially sequential stream**, which does not mean processing will never run in parallel: a downstream pipeline can call `parallel()`. In applications requiring predictable output, proactively design encounter order, length, and the purity of behavioral parameters.
 
-## 7. Cắt nguồn vô hạn: `limit` và terminal short-circuit
+## 7. Truncating Infinite Sources: `limit` and Short-Circuiting Terminals
 
-### 7.1. Cắt số lượng bằng `limit(n)`
+### 7.1. Limiting Count with `limit(n)`
 
 ~~~java
 java.util.List<Integer> firstFour =
@@ -303,9 +303,9 @@ java.util.List<Integer> firstFour =
 // [100, 110, 120, 130]
 ~~~
 
-`limit(maxSize)` là intermediate operation **stateful + short-circuiting**, chỉ cho tối đa số phần tử đã chỉ định. `limit(0)` trả stream rỗng, `limit(-1)` ném `IllegalArgumentException`. Với nguồn hữu hạn có ít hơn `n` phần tử, kết quả chỉ chứa số phần tử thực có. `limit` không khiến mọi nguồn trước đó có thể dừng: một stage như `sorted()` đặt **trước limit** trên nguồn không giới hạn có thể cần hết toàn bộ dữ liệu trước khi phát một phần tử.
+`limit(maxSize)` is a **stateful + short-circuiting** intermediate operation allowing at most the specified number of elements through. `limit(0)` returns an empty stream, and `limit(-1)` throws `IllegalArgumentException`. For a finite source with fewer than `n` elements, the result contains only the elements actually present. `limit` does not enable every upstream source to terminate: a stage like `sorted()` placed **before limit** on an unbounded source may require all input before emitting a single element.
 
-### 7.2. Terminal short-circuit
+### 7.2. Short-Circuiting Terminals
 
 ~~~java
 boolean hasTen =
@@ -314,7 +314,7 @@ boolean hasTen =
 // true
 ~~~
 
-`anyMatch` có khả năng dừng sau khi gặp phần tử 10. Nhưng nếu điều kiện **không bao giờ** thỏa trên nguồn vô hạn, như `n < 0` với một dãy không âm được sinh theo cách không overflow ở phạm vi thực tế, terminal vẫn có thể không kết thúc. Vì vậy “có anyMatch” chỉ có nghĩa **có thể** dừng, không phải một cam kết luôn hữu hạn.
+`anyMatch` can stop after encountering element 10. However, if the condition is **never** satisfied on an infinite source — such as `n < 0` on a non-negative sequence generated without overflowing in a practical timeframe — the terminal can still fail to terminate. Thus "having `anyMatch`" only means **capable** of stopping, not a guarantee of always being finite.
 
 ~~~java
 java.util.Optional<String> first =
@@ -323,12 +323,12 @@ java.util.Optional<String> first =
 // Optional[ready]
 ~~~
 
-`findAny` là terminal có thể ngừng khi có một phần tử; vì generate là unordered, **không** có lời hứa “phần tử đầu tiên theo sequence nghiệp vụ” khi các lần gọi Supplier tạo các giá trị khác nhau.
+`findAny` is a terminal that can stop once an element is available; because `generate` is unordered, there is **no** promise of "the first element by business sequence" when Supplier calls produce varying values.
 
-### 7.3. Thứ tự stage quyết định có kết thúc không
+### 7.3. Stage Order Determines Termination
 
 ~~~java
-// Có thể hoàn tất, vì lấy năm giá trị trước rồi sắp xếp:
+// Can complete, because it takes five values first then sorts:
 java.util.List<Integer> ok =
     java.util.stream.Stream.iterate(0, n -> n + 1)
         .limit(5)
@@ -338,28 +338,28 @@ java.util.List<Integer> ok =
 ~~~
 
 ~~~java
-// KHÔNG CHẠY với nguồn vô hạn:
+// DO NOT RUN with an infinite source:
 // Stream.iterate(0, n -> n + 1)
 //     .sorted()
 //     .limit(5)
 //     .collect(Collectors.toList());
 ~~~
 
-Trong ví dụ thứ hai, `sorted()` phải có đủ nguồn để sắp xếp toàn bộ, không thể hoàn tất trên một dãy không giới hạn. `limit(5)` đứng ở sau không thể cứu được stage đã bị chặn.
+In the second example, `sorted()` requires the entire source to sort everything and cannot complete on an unbounded sequence. `limit(5)` placed afterward cannot rescue an already blocked stage.
 
-### 7.4. Stream vô hạn + `count`
+### 7.4. Infinite Stream + `count`
 
 ~~~java
-// KHÔNG CHẠY:
+// DO NOT RUN:
 // Stream.generate(() -> 1).count();
 // Stream.iterate(0, n -> n + 1).collect(Collectors.toList());
 ~~~
 
-`count()` hay `collect(toList())` trên nguồn không giới hạn mà không có thao tác bảo đảm hữu hạn có thể tiêu thụ vô hạn thời gian/tài nguyên. `Stream.generate` hoặc `iterate` **không tự cấp cơ chế timeout hoặc cancellation**. Nếu chạy trong hệ thống server, áp dụng giới hạn số lượng/thời gian ở lớp điều phối thích hợp và kiểm cancellation/resource cleanup.
+`count()` or `collect(toList())` on an unbounded source without an operation ensuring finiteness can consume unbounded time/resources. `Stream.generate` or `iterate` **does not provide built-in timeouts or cancellation**. When running in server systems, enforce count/time limits at an appropriate orchestration layer and verify cancellation/resource cleanup.
 
-## 8. Nguồn `generate` không giống vòng lặp stateful được đồng bộ
+## 8. A `generate` Source Is Not a Synchronized Stateful Loop
 
-Một `Supplier` có side effect dễ khiến người học lầm tưởng stream luôn gọi chính xác theo thứ tự:
+A `Supplier` with side effects easily misleads learners into thinking the stream always calls it in exact order:
 
 ~~~java
 java.util.concurrent.atomic.AtomicInteger counter =
@@ -371,9 +371,9 @@ java.util.List<Integer> sample =
         .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Với traversal **tuần tự** như snippet, kết quả thường là `[1, 2, 3]`. Nhưng đây chỉ là **minh họa để thấy Supplier được gọi theo nhu cầu**, không nên chọn cách này làm contract nghiệp vụ trong pipeline parallel. `AtomicInteger` đảm bảo atomicity của counter, **không** tự tạo encounter order cho `generate` hoặc bảo đảm số lần Supplier được gọi trong mọi pipeline.
+With **sequential** traversal like this snippet, the result is typically `[1, 2, 3]`. However, this is only an **illustration to show that Supplier is called on demand**, not a pattern to pick as a business contract in parallel pipelines. `AtomicInteger` guarantees counter atomicity; it **does not** create encounter order for `generate` or guarantee how many times Supplier is invoked across every pipeline.
 
-Để tạo 1,2,3 với thứ tự rõ ràng:
+To produce 1,2,3 with clear ordering:
 
 ~~~java
 java.util.List<Integer> safer =
@@ -383,7 +383,7 @@ java.util.List<Integer> safer =
 // [1, 2, 3]
 ~~~
 
-Với dãy số hữu hạn thông thường, **`IntStream.range(1, 4)` còn phù hợp hơn**:
+For ordinary finite number sequences, **`IntStream.range(1, 4)` is even better**:
 
 ~~~java
 java.util.List<Integer> range =
@@ -393,32 +393,32 @@ java.util.List<Integer> range =
 // [1, 2, 3]
 ~~~
 
-`range` truyền trực tiếp semantics khoảng start-inclusive/end-exclusive, tránh boxing khi không cần object stream và phù hợp splitting/parallel processing hơn việc dùng `iterate` để giả lập một for-loop đơn giản.
+`range` directly conveys start-inclusive/end-exclusive interval semantics, avoids boxing when an object stream is unnecessary, and suits splitting/parallel processing better than using `iterate` to mimic a simple for-loop.
 
-### Có nên dùng mutable state trong `next`?
+### Should You Use Mutable State Inside `next`?
 
 ~~~java
-// Đừng triển khai dãy phụ thuộc state từ biến mutable bên ngoài:
+// Do not implement a sequence relying on state from an external mutable variable:
 // int[] shared = {0};
 // Stream.iterate(0, previous -> ++shared[0]);
 ~~~
 
-`iterate` đã cung cấp giá trị previous, vì vậy hãy diễn đạt phép chuyển trạng thái bằng **đầu vào của lambda**:
+`iterate` already supplies the `previous` value, so express the state transition using **the lambda's input**:
 
 ~~~java
 java.util.stream.Stream.iterate(0, previous -> previous + 1)
 ~~~
 
-Nếu trạng thái gồm nhiều trường, dùng một object immutable (record ở Java mới, class immutable ở Java 8+) làm seed/next; tránh mutate seed được share ở nhiều nơi.
+If state has multiple fields, use an immutable object (a record in modern Java, an immutable class in Java 8+) for seed/next; avoid mutating a seed shared across multiple places.
 
-## 9. Primitive streams: `IntStream.iterate` và `IntStream.generate`
+## 9. Primitive Streams: `IntStream.iterate` and `IntStream.generate`
 
-Khi xử lý số lượng lớn số primitive, `Stream<Integer>` tạo object wrapper trong nhiều trường hợp. Java còn cung cấp:
+When processing large numbers of primitives, `Stream<Integer>` creates wrapper objects in many cases. Java also provides:
 
 - `IntStream.generate(IntSupplier)`;
 - `IntStream.iterate(int seed, IntUnaryOperator next)`;
-- `IntStream.iterate(int seed, IntPredicate hasNext, IntUnaryOperator next)` từ Java 9+;
-- Các phiên bản tương tự của `LongStream` và `DoubleStream`.
+- `IntStream.iterate(int seed, IntPredicate hasNext, IntUnaryOperator next)` since Java 9+;
+- Analogous versions for `LongStream` and `DoubleStream`.
 
 ~~~java
 int sum =
@@ -429,27 +429,27 @@ int sum =
 ~~~
 
 ~~~java
-// Java 9+ (cùng kết quả, không cần limit):
+// Java 9+ (same result, no limit needed):
 int sum =
     java.util.stream.IntStream.iterate(1, n -> n <= 5, n -> n + 1)
         .sum();
 // 15
 ~~~
 
-Các snippet trên độc lập với nhau, **không** đặt cả hai khai báo `int sum` cùng scope. Chọn primitive streams khi cần giảm boxing/unboxing và có các terminal như `sum`, `average`, `summaryStatistics`; không có nghĩa primitive stream tự an toàn trước overflow. Với `int sum` vượt `Integer.MAX_VALUE`, vẫn phải có thiết kế số học phù hợp.
+These snippets are independent; **do not** place both `int sum` declarations in the same scope. Choose primitive streams when reducing boxing/unboxing and using terminals like `sum`, `average`, `summaryStatistics`; this does not mean primitive streams are automatically safe from overflow. For `int sum` exceeding `Integer.MAX_VALUE`, appropriate numeric design is still required.
 
-`IntStream.range` hoặc `rangeClosed` thường rõ và hiệu quả hơn `iterate` cho **khoảng số nguyên hữu hạn đều bước 1**:
+`IntStream.range` or `rangeClosed` is usually clearer and more efficient than `iterate` for **finite step-1 integer intervals**:
 
 ~~~java
 int sum = java.util.stream.IntStream.rangeClosed(1, 5).sum();
 // 15
 ~~~
 
-Đừng ép mọi dãy sang generate/iterate nếu một factory đơn giản hơn thể hiện đúng contract.
+Do not force every sequence into generate/iterate when a simpler factory expresses the exact contract.
 
-## 10. Ví dụ Java 17+ hoàn chỉnh: cả generate và hai dạng iterate
+## 10. Complete Java 17+ Example: Both generate and the Two Forms of iterate
 
-Tạo file **`StreamFactoriesDemo.java`** UTF-8. Dùng JDK 17 trở lên đang được dự án hỗ trợ; không cần dependency ngoài. Chương trình có một phần minh họa side effect bằng `AtomicInteger` **chỉ để quan sát lazy evaluation trong pipeline tuần tự**, không gợi ý dùng counter làm trạng thái nghiệp vụ.
+Create UTF-8 file **`StreamFactoriesDemo.java`**. Use a project-supported JDK 17 or newer; no external dependencies are required. The program includes one part illustrating side effects with `AtomicInteger` **solely to observe lazy evaluation in a sequential pipeline**, not as a suggestion to use a counter as business state.
 
 ~~~java
 import java.util.List;
@@ -503,14 +503,14 @@ public final class StreamFactoriesDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~text
 javac --release 17 -encoding UTF-8 StreamFactoriesDemo.java
 java StreamFactoriesDemo
 ~~~
 
-**Stdout chính xác — 9 dòng:**
+**Exact stdout — 9 lines:**
 
 ~~~text
 generate: [ping, ping, ping]
@@ -524,19 +524,19 @@ primitive-sum: 15
 anyMatch: true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `generate` được cắt bằng `limit(3)` nên tạo danh sách ba chuỗi `"ping"`.
-2. `iterate(seed, next)` bao gồm seed 1 rồi nhân đôi liên tiếp, `limit(5)` giữ năm số.
-3. Overload ba tham số kiểm `n <= 10` trước mỗi lần phát nên dãy gồm 1,4,7,10, không chứa 13.
-4. Seed 11 không thỏa điều kiện nên stream rỗng.
-5. Trước terminal, chưa cần gọi supplier, `calls` vẫn 0; sau `collect` trên nguồn `generate` tuần tự với hai giá trị 7, supplier được gọi hai lần trong pipeline cụ thể.
-6. `IntStream.iterate` hữu hạn bằng predicate cho tổng 1+2+3+4+5 = 15.
-7. `anyMatch` tìm thấy 4 trên ordered iterate, có thể kết thúc mà không tiêu thụ nguồn vô hạn.
+1. `generate` is bounded by `limit(3)` so it creates a list of three `"ping"` strings.
+2. `iterate(seed, next)` includes seed 1 and doubles successively; `limit(5)` keeps five numbers.
+3. The three-argument overload checks `n <= 10` before each emission, so the sequence contains 1,4,7,10 and excludes 13.
+4. Seed 11 fails the condition, yielding an empty stream.
+5. Before the terminal operation, the supplier has not needed to run, so `calls` remains 0; after `collect` on this sequential `generate` source for two values of 7, the supplier was called twice in this specific pipeline.
+6. Finite `IntStream.iterate` with a predicate yields the sum 1+2+3+4+5 = 15.
+7. `anyMatch` finds 4 on the ordered iterate stream and can terminate without consuming an infinite source.
 
-### Chạy được trên Java 8 như thế nào?
+### How to Run on Java 8?
 
-Mẫu chính dùng API overload **ba tham số từ Java 9**, nên không tương thích `javac --release 8` nếu giữ nguyên. Nếu cần một ví dụ Java 8 độc lập, tạo file riêng:
+The main sample uses the **three-argument overload added in Java 9**, so it is incompatible with `javac --release 8` as written. If you need a standalone Java 8 example, create a separate file:
 
 ~~~java
 import java.util.List;
@@ -571,23 +571,23 @@ Output:
 [ready, ready]
 ~~~
 
-**So sánh quan trọng:** `limit(4)` nói “lấy bốn phần tử”, còn predicate `n <= 10` nói “tiếp tục trong khi giá trị thỏa điều kiện”. Hai cách cho cùng output trong ví dụ nhỏ nhưng **không đồng nghĩa cho mọi dữ liệu**. Chọn theo yêu cầu thực, đừng thay predicate bằng một giới hạn giả định nếu số bước không biết trước.
+**Important comparison:** `limit(4)` says "take four elements," whereas the predicate `n <= 10` says "continue while the value satisfies the condition." Both give the same output in this small example, but **they are not equivalent for all inputs**. Choose according to the real requirement; do not replace a predicate with an assumed limit if the step count is not known upfront.
 
-## 11. Source ordering, parallel execution và những bảo đảm không nên suy luận
+## 11. Source Ordering, Parallel Execution, and Guarantees You Should Not Infer
 
-### 11.1. Sequential ban đầu không có nghĩa ordered
+### 11.1. Initially Sequential Does Not Mean Ordered
 
-`generate` được mô tả là **sequential unordered**; `iterate` là **sequential ordered**. Hai tính từ mô tả **hai trục khác nhau**:
+`generate` is specified as **sequential unordered**; `iterate` is **sequential ordered**. The two adjectives describe **two orthogonal axes**:
 
-- *Sequential/parallel* nói về execution mode và cách pipeline có thể xử lý.
-- *Ordered/unordered* nói về encounter order mà pipeline có nghĩa vụ giữ.
+- *Sequential/parallel* refers to execution mode and how the pipeline can process work.
+- *Ordered/unordered* refers to encounter order that the pipeline is obligated to respect.
 
-Một stream unordered vẫn có thể được duyệt tuần tự. Một stream ordered có thể được xử lý parallel; khi đó một số terminal như `forEach` không bảo đảm thứ tự action, còn `forEachOrdered` tôn trọng order nếu stream có encounter order.
+An unordered stream can still be traversed sequentially. An ordered stream can be processed in parallel; in that case, terminals like `forEach` do not guarantee action order, while `forEachOrdered` respects order if the stream has an encounter order.
 
-### 11.2. `parallel()` không làm Supplier thành thread-safe
+### 11.2. `parallel()` Does Not Make a Supplier Thread-Safe
 
 ~~~java
-// Không dùng để sinh dãy tăng có thứ tự trong production:
+// Do not use to generate an ordered increasing sequence in production:
 // AtomicInteger counter = new AtomicInteger();
 // Stream.generate(counter::incrementAndGet)
 //       .parallel()
@@ -595,35 +595,35 @@ Một stream unordered vẫn có thể được duyệt tuần tự. Một strea
 //       .collect(Collectors.toList());
 ~~~
 
-`AtomicInteger` bảo vệ phép tăng, nhưng thứ tự giá trị nào được giữ khi pipeline parallel/unordered và số lần Supplier được gọi không nên dùng làm API contract. Nếu cần một range có thứ tự, `IntStream.range` thường phù hợp; nếu cần một chuỗi phụ thuộc phần tử trước, `iterate` thể hiện nghĩa đúng nhưng **không tự cam kết parallel sẽ nhanh**.
+`AtomicInteger` protects the increment itself, but which values are kept when the pipeline is parallel/unordered and how many times the Supplier is invoked should not be treated as an API contract. If an ordered range is needed, `IntStream.range` is usually suitable; if a sequence depends on the previous element, `iterate` expresses the right meaning though **it does not guarantee parallel execution will be fast**.
 
-### 11.3. `iterate` có dependency chain
+### 11.3. `iterate` Has a Dependency Chain
 
-Trong `iterate(seed, next)`, phần tử `n+1` phụ thuộc phần tử `n`, nên không thể tùy tiện tính phần tử xa bất kỳ mà không xét phép chuyển trạng thái. Điều này có thể hạn chế parallel splitting. Javadoc quy định các quan hệ *happens-before* liên quan giữa lần áp dụng function/predicate cho các bước liên tiếp; việc thực hiện có thể ở thread khác. Vì vậy, **không** dựa vào stateful side effects trong `next` để đồng bộ nghiệp vụ.
+In `iterate(seed, next)`, element `n+1` depends on element `n`, so arbitrary distant elements cannot be computed independently without stepping through the state transition. This can limit parallel splitting. The Javadoc specifies relevant *happens-before* relationships between successive applications of the function/predicate; execution may still occur on different threads. Therefore, **do not** rely on stateful side effects inside `next` for business synchronization.
 
-Bộ dữ liệu hữu hạn dạng khoảng số nguyên thường có factory tốt hơn cho parallelization, như `IntStream.range`, `LongStream.range` hoặc một `Spliterator` được thiết kế rõ đặc tính, thay vì ép `iterate` làm mọi việc.
+Finite datasets representing integer intervals usually have better factories for parallelization, such as `IntStream.range`, `LongStream.range`, or a `Spliterator` designed with explicit characteristics, rather than forcing `iterate` to do everything.
 
-### 11.4. `findFirst`, `findAny` và nguồn generate
+### 11.4. `findFirst`, `findAny`, and `generate` Sources
 
-Với source iterate có encounter order, `findFirst` trả phần tử đầu nếu có; với source generate **unordered**, “first theo sequence nghiệp vụ” không có nghĩa được API xác nhận. `findAny` có thể lấy bất kỳ phần tử nào và hữu ích cho parallel processing khi nghiệp vụ không cần order.
+With an ordered `iterate` source, `findFirst` returns the first element if present; with an **unordered** `generate` source, "first by business sequence" is not confirmed by the API. `findAny` can take any matching element and is useful for parallel processing when business logic does not require order.
 
-Không viết unit test mà kỳ vọng một stream generated bằng shared mutable supplier luôn trả số 1 ở `findFirst` hoặc `findAny` trong mọi execution mode. Hãy test bằng supplier **pure/deterministic** hoặc yêu cầu dữ liệu riêng khi cần tính đúng.
+Do not write unit tests expecting a stream generated by a shared mutable supplier to always return 1 from `findFirst` or `findAny` in every execution mode. Test with a **pure/deterministic** supplier or dedicated data assertions when correctness matters.
 
-## 12. Dừng stream, cancellation và tài nguyên ngoài
+## 12. Stopping Streams, Cancellation, and External Resources
 
-### 12.1. Vì sao “infinite” chỉ có nghĩa nguồn không có điểm dừng tự nhiên?
+### 12.1. Why Does "Infinite" Only Mean the Source Has No Natural End?
 
-`Stream.generate` và `Stream.iterate(seed,next)` được mô tả là *infinite* ở mức mô hình: có thể tiếp tục yêu cầu phần tử. Tuy nhiên, quá trình thực có thể dừng vì:
+`Stream.generate` and `Stream.iterate(seed,next)` are modeled as *infinite*: they can keep supplying elements on demand. However, actual execution can stop due to:
 
-- Short-circuiting operation;
-- Exception do Supplier/UnaryOperator;
-- Thread cancellation/quy tắc hệ thống;
+- A short-circuiting operation;
+- An exception thrown by Supplier/UnaryOperator;
+- Thread cancellation/system policy;
 - Resource exhaustion;
 - Process termination.
 
-Các tình huống lỗi **không biến source thành finite stream có hợp đồng kết thúc**. Nếu đưa vào server, không dùng “mong exception tự ngắt” thay cho thiết kế giới hạn rõ ràng.
+Error conditions **do not turn a source into a finite stream with a clean termination contract**. In a server, do not rely on "hoping an exception stops it" in place of explicit bounds design.
 
-### 12.2. `limit` giới hạn số phần tử nhưng không phải timeout
+### 12.2. `limit` Bounds Element Count, Not Timeout
 
 ~~~java
 java.util.List<String> result = java.util.stream.Stream
@@ -632,127 +632,127 @@ java.util.List<String> result = java.util.stream.Stream
     .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Đây là **fragment minh họa**, không phải runnable độc lập vì `slowExternalCall()` chưa được định nghĩa. `limit(10)` không bảo đảm thời gian thực thi: nếu Supplier bị treo ở lần đầu hoặc chậm, pipeline vẫn có thể chờ rất lâu.
+This is an **illustrative fragment**, not standalone runnable code because `slowExternalCall()` is undefined. `limit(10)` does not guarantee execution time: if the Supplier hangs on the first call or runs slowly, the pipeline can still wait for a very long time.
 
-Khi Supplier đọc tài nguyên ngoài như file, network hoặc database, nên ưu tiên API streaming có khả năng quản lý lifecycle và cancellation rõ; nếu tự tạo nguồn, phải đóng tài nguyên trong `try-with-resources`/`onClose` hoặc logic lifecycle phù hợp. **Không mặc định** short-circuit hoặc terminal tự đóng mọi resource bên ngoài. `Stream.onClose` chỉ đăng ký close handler; ứng dụng vẫn phải thực sự gọi `close()` khi cần.
+When a Supplier reads external resources such as files, network, or databases, prefer streaming APIs with explicit lifecycle and cancellation management; if building a custom source, close resources in `try-with-resources`/`onClose` or appropriate lifecycle logic. **Do not assume** short-circuiting or terminal operations automatically close external resources. `Stream.onClose` only registers a close handler; the application must still actually call `close()` when needed.
 
-### 12.3. Tránh materialize dữ liệu vô hạn
+### 12.3. Avoid Materializing Unbounded Data
 
 ~~~java
-// KHÔNG CHẠY:
+// DO NOT RUN:
 java.util.stream.Stream.generate(() -> "X")
     .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Không có giới hạn output. Dù mỗi chuỗi chỉ một ký tự, list không thể là hữu hạn theo contract, có nguy cơ tràn bộ nhớ. Nếu mục đích thực là ghi từng dòng một cách liên tục, cần một hệ xử lý có backpressure/cancellation/lifecycle thay vì collect vào `List` không giới hạn.
+There is no output bound. Even if each string is one character, the list cannot be contractually finite and risks running out of memory. If the true goal is writing lines continuously, use a processing system with backpressure/cancellation/lifecycle rather than collecting into an unbounded `List`.
 
-### 12.4. Overflow trong condition
+### 12.4. Overflow in Conditions
 
 ~~~java
-// Sai nếu muốn chắc chắn dừng tại giá trị cực lớn:
+// Wrong if you want to reliably stop at a very large value:
 // Stream.iterate(1, n -> n > 0, n -> n * 2)
 ~~~
 
-Với `Integer`, tăng gấp đôi cuối cùng có thể overflow thành số âm/0 rồi predicate có thể dừng, nhưng đó **không phải** giới hạn số học bạn muốn dùng làm contract. Ngược lại, nhiều hàm next có thể quay vòng trạng thái khiến predicate **không bao giờ false**. Hãy phân tích mối quan hệ giữa state, transition và termination bằng input lớn nhất/biên.
+With `Integer`, repeated doubling can eventually overflow into negative/0 and cause the predicate to stop, but that **is not** a numeric bound you should rely on as a contract. Conversely, many `next` functions can cycle through states so the predicate **never becomes false**. Analyze the relationship between state, transition, and termination using maximal/boundary inputs.
 
-### 12.5. Null từ seed/next
+### 12.5. Null from seed/next
 
-`iterate` sử dụng kiểu tham chiếu `T` và có thể gặp null nếu seed/next trả null; đó không phải giá trị báo “kết thúc” được phương thức hai đối số tự diễn giải. Overload có predicate có thể dùng logic dừng tương ứng, nhưng vẫn phải quản lý việc đánh giá null và exception hợp lệ.
+`iterate` uses reference type `T` and can encounter null if seed/next returns null; that is not an implicit "end of stream" signal interpreted by the two-argument method. The predicate overload can implement corresponding stop logic, but you must still manage null evaluation and valid exceptions.
 
-Nếu dữ liệu có sentinel hoặc giá trị nullable, hãy viết một state holder/`Optional` contract rõ ràng hoặc dùng iterator/spliterator thích hợp, thay vì mong `Stream.iterate` dừng khi next trả null. Một terminal như `findFirst` trên null có thể ném `NullPointerException`, nên việc nhận null phải là quyết định có test.
+If data uses sentinels or nullable values, write an explicit state holder/`Optional` contract or an appropriate iterator/spliterator rather than expecting `Stream.iterate` to stop when next returns null. A terminal like `findFirst` on null can throw `NullPointerException`, so accepting nulls must be a tested decision.
 
-## 13. Lựa chọn giải pháp theo nhu cầu thật
+## 13. Choosing Solutions Based on Real Needs
 
-| Nhu cầu | Nguồn gợi ý | Lý do |
+| Need | Suggested source | Reason |
 | --- | --- | --- |
-| Lặp một hằng số hữu hạn N lần | `Stream.generate(() -> constant).limit(N)` | Ngắn, đúng, dễ test |
-| Dãy phụ thuộc phần tử trước | `Stream.iterate(seed, next)` với giới hạn | Mô hình đệ quy theo bước rõ |
-| Dãy có điều kiện dừng theo giá trị | `Stream.iterate(seed, hasNext, next)` Java 9+ | Predicate thể hiện biên dừng |
-| Khoảng `int` hữu hạn | `IntStream.range`/`rangeClosed` | Không cần boxing, semantics khoảng rõ |
-| Dãy số random hữu hạn | Các factory `Random.ints(...)`/random generator được hỗ trợ | Đã có API số phần tử và phân phối |
-| Dữ liệu trong `List` | `list.stream()` | Giữ semantics collection/order |
-| Dữ liệu từ file | `Files.lines` với `try-with-resources` | Quản lý nguồn I/O rõ |
-| Truy hồi state phức hợp | `iterate` với state immutable nếu phù hợp | Tránh mutable shared state, dễ kiểm termination |
-| Phần tử từ network liên tục | API reactive/streaming có backpressure và lifecycle phù hợp | Stream factory không tự mang backpressure/cancellation |
-| Chỉ cần một phần tử thỏa điều kiện | `anyMatch`/`findFirst` trên nguồn được kiểm soát | Short-circuit nếu điều kiện thỏa; có thể vẫn cần giới hạn bảo vệ |
+| Repeat a constant finitely N times | `Stream.generate(() -> constant).limit(N)` | Short, accurate, easy to test |
+| Sequence depending on previous element | `Stream.iterate(seed, next)` with bound | Clear step-by-step recurrence model |
+| Sequence with a value-based stop condition | `Stream.iterate(seed, hasNext, next)` Java 9+ | Predicate expresses stopping bound |
+| Finite `int` interval | `IntStream.range`/`rangeClosed` | No boxing, clear interval semantics |
+| Finite random number sequence | `Random.ints(...)`/supported random generator factories | Built-in count and range APIs |
+| Data in a `List` | `list.stream()` | Preserves collection/order semantics |
+| Data from a file | `Files.lines` with `try-with-resources` | Clear I/O resource management |
+| Complex state recurrence | `iterate` with immutable state if suitable | Avoids shared mutable state, easy to verify termination |
+| Continuous network items | Reactive/streaming API with backpressure and lifecycle | Stream factories do not provide backpressure/cancellation |
+| Need only one matching element | `anyMatch`/`findFirst` on a controlled source | Short-circuits if satisfied; protective bound may still be needed |
 
-Không nên xây một abstraction phức tạp chỉ để thay thế vòng lặp đơn giản. `for`/`while` vẫn là lựa chọn rõ ràng khi logic cần mutation/early break/resource control đặc thù, hoặc khi phụ thuộc chi tiết thứ tự side effects mà Stream API không cam kết.
+Do not build a complex abstraction just to replace a simple loop. `for`/`while` remains a clear choice when logic requires mutation, early break, specific resource control, or depends on side-effect ordering details that the Stream API does not commit to.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### 14.1. “`generate` tự có thứ tự giống `iterate`”
+### 14.1. "`generate` automatically has ordering like `iterate`"
 
-**Sai.** `generate` được công bố là **unordered**, `iterate` được công bố là **ordered**. Kết quả đầu vào của Supplier có thể trông như dãy theo thứ tự ở chế độ tuần tự, nhưng **không lấy điều đó làm hợp đồng encounter order**.
+**False.** `generate` is specified as **unordered**, whereas `iterate` is specified as **ordered**. Supplier output may look sequential in sequential mode, but **do not treat that as an encounter-order contract**.
 
-### 14.2. “`generate` và `iterate` đều sinh tất cả ngay lúc gọi”
+### 14.2. "`generate` and `iterate` compute everything immediately upon invocation"
 
-**Sai.** Các factories tạo mô tả nguồn lazy. Tuy nhiên một terminal không có điểm dừng có thể cố kéo toàn bộ nguồn vô hạn sau đó.
+**False.** The factories create lazy source descriptions. However, an unbounded terminal operation can subsequently try to pull the entire infinite source.
 
-### 14.3. “Có `limit` ở đâu trong pipeline thì luôn an toàn”
+### 14.3. "Having `limit` anywhere in the pipeline is always safe"
 
-**Sai.** Một stateful stage như `sorted` đặt trước `limit` vẫn có thể cần toàn bộ nguồn. Cần phân tích đúng **thứ tự operations**.
+**False.** A stateful stage such as `sorted` placed before `limit` may still require the entire source. You must analyze **operation order** carefully.
 
-### 14.4. “`filter(n -> n <= 10)` tương đương iterate có hasNext”
+### 14.4. "`filter(n -> n <= 10)` is equivalent to iterate with hasNext"
 
-**Sai.** `filter` không yêu cầu dừng nguồn khi điều kiện trở thành false; nó chỉ bỏ phần tử không phù hợp. `iterate(seed, hasNext, next)` **ngừng nguồn** ngay khi predicate false đối với ứng viên tiếp theo. Với stream vô hạn không có phần tử thoát filter, collect sau đó có thể chạy mãi.
+**False.** `filter` does not tell the source to stop when the condition becomes false; it merely drops non-matching elements. `iterate(seed, hasNext, next)` **stops the source** as soon as the predicate is false for the next candidate. On an infinite stream where no more elements pass the filter, a downstream collect can run forever.
 
-### 14.5. “Seed luôn được phát ra”
+### 14.5. "Seed is always emitted"
 
-Overload hai đối số sẽ bắt đầu từ seed; overload **ba đối số** có thể rỗng nếu `hasNext(seed) == false`. Dùng test empty-seed.
+The two-argument overload starts with seed; the **three-argument** overload can be empty if `hasNext(seed) == false`. Always write an empty-seed test.
 
-### 14.6. “Java 8 có overload ba tham số”
+### 14.6. "Java 8 has the three-argument overload"
 
-**Sai.** `Stream.iterate(seed, hasNext, next)` có **từ Java 9**. Mã nhắm `--release 8` phải dùng bản hai tham số hoặc thiết kế khác; để học API mới, compile với `--release 17` hoặc release được dự án hỗ trợ.
+**False.** `Stream.iterate(seed, hasNext, next)` exists **since Java 9**. Code targeting `--release 8` must use the two-argument overload or another design; to learn the newer API, compile with `--release 17` or a project-supported release.
 
-### 14.7. “Stream.generate(counter::incrementAndGet) tương đương dãy iterate”
+### 14.7. "Stream.generate(counter::incrementAndGet) is equivalent to an iterate sequence"
 
-Counter là mutable state bên ngoài Supplier; `generate` không có encounter order. `iterate` phụ thuộc phần tử trước và tạo ordered source. Parallel hóa counter không tự bảo đảm sequence semantics.
+Counter is mutable state external to the Supplier; `generate` has no encounter order. `iterate` depends on the previous element and creates an ordered source. Parallelizing a counter does not guarantee sequence semantics.
 
-### 14.8. “`count()` luôn gọi Supplier chính xác n lần”
+### 14.8. "`count()` always calls Supplier exactly n times"
 
-`count` là terminal, nhưng optimizer có thể bỏ một số stage khi kết quả có thể biết từ source metadata; không dùng số lần side effect trong `peek`/mapper làm contract chung. Với nguồn generate không giới hạn và không cắt, `count` không thể có một giá trị hữu hạn đúng, đừng chạy nó.
+`count` is a terminal operation, but the optimizer may elide stages when the result can be derived from source metadata; do not treat side-effect invocation counts in `peek`/mapper as a general contract. With an unbounded, un-truncated generate source, `count` cannot have a valid finite result — do not run it.
 
-### 14.9. “Parallel luôn tăng tốc trên iterate”
+### 14.9. "Parallel always speeds up iterate"
 
-Không chắc. `iterate` có dependency giữa các phần tử, nên splitting/parallel execution có thể kém hiệu quả; luôn benchmark workload thật và kiểm ràng buộc thứ tự.
+Uncertain. `iterate` has dependencies between elements, so splitting/parallel execution can be inefficient; always benchmark real workloads and check ordering constraints.
 
-### 14.10. “Supplier trả null tức là kết thúc”
+### 14.10. "A Supplier returning null means termination"
 
-Không có quy tắc đó. `null` là một giá trị tham chiếu có thể gây lỗi downstream, không phải termination signal mặc định của `Stream.generate` hoặc `Stream.iterate(seed,next)`.
+No such rule exists. `null` is a reference value that can cause downstream errors, not a default termination signal of `Stream.generate` or `Stream.iterate(seed,next)`.
 
-### 14.11. “Cứ dùng `collect(toList())` trên nguồn không giới hạn”
+### 14.11. "Just use `collect(toList())` on an unbounded source"
 
-Có thể dẫn đến không kết thúc và hết bộ nhớ. Cần tính toán **giới hạn output và vòng đời** trước khi materialize.
+This can lead to non-termination and out-of-memory errors. Compute **output bounds and lifecycle** before materializing.
 
-### 14.12. “Cứ mở stream xong mặc nhiên được đóng khi short-circuit”
+### 14.12. "An opened stream automatically closes on short-circuit"
 
-Không đúng với nguồn có resource ngoài. Dùng try-with-resources khi API/nguồn yêu cầu đóng, và kiểm close/cancellation trong test.
+Not true for sources holding external resources. Use try-with-resources when the API/source requires closing, and verify close/cancellation in tests.
 
-## 15. Kiểm thử: điều gì phải có bằng chứng?
+## 15. Testing: What Must Have Evidence?
 
-Bộ test nên xác nhận **kết quả** và **điều kiện dừng** mà không dựa vào thread scheduler hay side effects không được bảo đảm.
+Your test suite should verify **results** and **termination conditions** without relying on the thread scheduler or unguaranteed side effects.
 
-| Test case | Expression | Kỳ vọng |
+| Test case | Expression | Expectation |
 | --- | --- | --- |
-| Generate hằng | `generate(() -> "X").limit(3)` | `[X, X, X]` |
-| Iterate tuần tự | `iterate(1, n -> n*2).limit(4)` | `[1, 2, 4, 8]` |
-| Iterate bounded | `iterate(1, n -> n <= 10, n -> n+3)` | `[1, 4, 7, 10]` |
-| Seed không hợp lệ | `iterate(11, n -> n <= 10, n -> n+3)` | `[]` |
-| Giới hạn zero | `generate(() -> "X").limit(0)` | Empty result |
-| Giới hạn âm | `generate(() -> "X").limit(-1)` | `IllegalArgumentException` |
-| Find trên generate hằng | `generate(() -> "X").findAny()` | Một kết quả `"X"` |
-| Any match hữu hạn | `iterate(0,n -> n+1).anyMatch(n -> n==4)` | true |
-| Phiên bản Java | Compile bounded iterate với `--release 8` | Không hỗ trợ method 3 đối số |
-| No duplicate consumption | Gọi terminal hai lần trên cùng stream | Không hợp lệ; thường `IllegalStateException` |
+| Constant generate | `generate(() -> "X").limit(3)` | `[X, X, X]` |
+| Sequential iterate | `iterate(1, n -> n*2).limit(4)` | `[1, 2, 4, 8]` |
+| Bounded iterate | `iterate(1, n -> n <= 10, n -> n+3)` | `[1, 4, 7, 10]` |
+| Invalid seed | `iterate(11, n -> n <= 10, n -> n+3)` | `[]` |
+| Zero limit | `generate(() -> "X").limit(0)` | Empty result |
+| Negative limit | `generate(() -> "X").limit(-1)` | `IllegalArgumentException` |
+| Find on constant generate | `generate(() -> "X").findAny()` | A result `"X"` |
+| Finite anyMatch | `iterate(0,n -> n+1).anyMatch(n -> n==4)` | true |
+| Java version | Compile bounded iterate with `--release 8` | 3-arg method not supported |
+| No duplicate consumption | Call terminal twice on same stream | Invalid; typically `IllegalStateException` |
 | Primitive iterate | `IntStream.iterate(1,n -> n <= 5,n -> n+1).sum()` | 15 |
-| Stateful supplier in parallel | Sinh với counter và kỳ vọng thứ tự | **Không** đặt expectation sequence không được contract bảo đảm |
+| Stateful supplier in parallel | Generate with counter and expect order | **Do not** assert sequence expectations not guaranteed by contract |
 
-**Test cho trường hợp vô hạn:** Không đưa pipeline không có termination vào CI rồi chờ nó tự thoát. Viết test cho pipeline đã có `limit` hoặc điều kiện dừng, dùng timeout trong test harness cho những tình huống có thể treo để bảo vệ runner, và **không** coi timeout là một cách tạo kết quả đúng.
+**Testing infinite cases:** Do not put an unbounded pipeline into CI and wait for it to exit on its own. Write tests for pipelines that already have `limit` or a stop condition, use timeouts in the test harness for cases that might hang to protect the runner, and **do not** treat a timeout as a way to produce a passing result.
 
-### Ví dụ JUnit-oriented test (fragment)
+### JUnit-Oriented Test Example (Fragment)
 
 ~~~java
-// Trong một @Test method khi dự án đã cấu hình JUnit:
+// Inside a @Test method when the project has JUnit configured:
 java.util.List<Integer> actual =
     java.util.stream.Stream.iterate(2, n -> n * 2)
         .limit(4)
@@ -762,57 +762,57 @@ org.junit.jupiter.api.Assertions.assertEquals(
     java.util.Arrays.asList(2, 4, 8, 16), actual);
 ~~~
 
-Đây **không phải chương trình Java standalone**, và JUnit là dependency của hệ thống test, không có sẵn trong Java SE. Dùng version JUnit đang được duy trì/tương thích với toolchain dự án; không ép công cụ test lỗi thời vào ứng dụng mới.
+This is **not a standalone Java program**, and JUnit is a test-framework dependency, not included in Java SE. Use a JUnit version maintained and compatible with your project's toolchain; do not force outdated test tools into new applications.
 
-### Kiểm theo bảng quyết định
+### Checking Against the Decision Table
 
-- Nếu cần **tính theo phần tử trước và đúng thứ tự**, chọn `iterate`.
-- Nếu cần **Supplier độc lập**, chọn `generate`.
-- Nếu cần **điều kiện dừng dựa trên trạng thái**, chọn iterate **3 đối số Java 9+**.
-- Nếu chỉ cần **n phần tử đầu**, dùng `limit(n)` đúng vị trí.
-- Nếu chỉ cần **range primitive**, cân nhắc `IntStream.range`.
-- Nếu muốn **parallel** hoặc **random**, kiểm semantics/order/thread safety riêng trước khi tối ưu.
+- Need **computation from the previous element in order**, choose `iterate`.
+- Need an **independent Supplier**, choose `generate`.
+- Need a **state-based stop condition**, choose **Java 9+ 3-argument** iterate.
+- Need only the **first n elements**, place `limit(n)` in the right position.
+- Need a **primitive range**, consider `IntStream.range`.
+- Want **parallel** or **random**, check semantics/order/thread safety separately before optimizing.
 
-## 16. Bài tập thực hành có đáp án định hướng
+## 16. Practice Exercises with Guided Answers
 
-**Bài 1 — Sinh hằng:** Viết `Stream.generate(() -> "OK").limit(4)`. Đáp án khi collect: `[OK, OK, OK, OK]`. Giải thích vì sao không cần tạo List bốn phần tử trước.
+**Exercise 1 — Generating constants:** Write `Stream.generate(() -> "OK").limit(4)`. Answer when collected: `[OK, OK, OK, OK]`. Explain why a four-element List does not need to be created beforehand.
 
-**Bài 2 — Dãy số chẵn:** Dùng `Stream.iterate(0, n -> n+2).limit(5)`. Đáp án `[0, 2, 4, 6, 8]`; seed được phát đầu tiên.
+**Exercise 2 — Even numbers:** Use `Stream.iterate(0, n -> n+2).limit(5)`. Answer `[0, 2, 4, 6, 8]`; seed is emitted first.
 
-**Bài 3 — Số nhân ba:** `Stream.iterate(1, n -> n*3).limit(4)` trả gì? Đáp án `[1, 3, 9, 27]`; giải thích nguy cơ overflow nếu không giới hạn.
+**Exercise 3 — Multiples of three:** What does `Stream.iterate(1, n -> n*3).limit(4)` return? Answer `[1, 3, 9, 27]`; explain the overflow risk if unbounded.
 
-**Bài 4 — Dãy bounded Java 9+:** `Stream.iterate(0, n -> n < 10, n -> n+3)` trả `[0,3,6,9]`. Giá trị 12 không được emit.
+**Exercise 4 — Java 9+ bounded sequence:** `Stream.iterate(0, n -> n < 10, n -> n+3)` returns `[0,3,6,9]`. Value 12 is not emitted.
 
-**Bài 5 — Seed rỗng:** `Stream.iterate(10, n -> n < 10, n -> n+1)` trả gì? Đáp án stream rỗng vì predicate false tại seed.
+**Exercise 5 — Empty seed:** What does `Stream.iterate(10, n -> n < 10, n -> n+1)` return? Answer: empty stream because the predicate is false at seed.
 
-**Bài 6 — So sánh semantics:** Thử `iterate(0,n->n+1).filter(n->n<5).limit(3)` và `iterate(0,n->n<5,n->n+1).limit(3)` trên Java 9+. Cả hai có thể cho `[0,1,2]` nhưng chỉ bản thứ hai có điều kiện tự dừng nguồn; `filter` không tạo tính hữu hạn của toàn bộ stream.
+**Exercise 6 — Comparing semantics:** Try `iterate(0,n->n+1).filter(n->n<5).limit(3)` and `iterate(0,n->n<5,n->n+1).limit(3)` on Java 9+. Both can give `[0,1,2]`, yet only the second has a source-stopping condition; `filter` does not make the whole stream finite.
 
-**Bài 7 — Không dừng:** Giải thích lý do `generate(() -> 1).collect(toList())` không nên chạy. Đáp án: output không có giới hạn, có thể hết bộ nhớ.
+**Exercise 7 — Non-terminating:** Explain why `generate(() -> 1).collect(toList())` should not be run. Answer: unbounded output can exhaust memory.
 
-**Bài 8 — Sort và limit:** Vì sao `iterate(0,n->n+1).sorted().limit(5)` không thể kết thúc như mong đợi trên nguồn vô hạn? Đáp án: `sorted` chặn trước khi limit được nhận dữ liệu; đổi `limit(5).sorted()` nếu cần sắp xếp năm giá trị đầu.
+**Exercise 8 — Sort and limit:** Why can't `iterate(0,n->n+1).sorted().limit(5)` terminate as expected on an infinite source? Answer: `sorted` blocks before limit receives anything; switch to `limit(5).sorted()` if you want to sort the first five values.
 
-**Bài 9 — Encounter order:** Viết hai câu mô tả `generate` và `iterate`. Đáp án: generate là **unordered**, iterate là **ordered** dù cả hai trả sequential stream ban đầu.
+**Exercise 9 — Encounter order:** Write two sentences describing `generate` and `iterate`. Answer: generate is **unordered**, iterate is **ordered**, even though both initially return sequential streams.
 
-**Bài 10 — Primitive:** Dùng `IntStream.range(1,6).sum()` và `IntStream.iterate(1,n -> n <= 5,n -> n+1).sum()` để nhận 15. Giải thích trường hợp range đơn giản hơn.
+**Exercise 10 — Primitive:** Use `IntStream.range(1,6).sum()` and `IntStream.iterate(1,n -> n <= 5,n -> n+1).sum()` to get 15. Explain when range is simpler.
 
-**Bài 11 — Parallel mutation:** Tại sao `Stream.generate(counter::incrementAndGet).parallel().limit(10)` không nên làm API cho “10 số đầu có thứ tự”? Đáp án: unordered semantics và counter side effects; atomic chỉ bảo vệ cập nhật, không bảo đảm encounter order.
+**Exercise 11 — Parallel mutation:** Why shouldn't `Stream.generate(counter::incrementAndGet).parallel().limit(10)` be an API for "the first 10 ordered numbers"? Answer: unordered semantics and counter side effects; atomic only protects updates, not encounter order.
 
-**Bài 12 — Dữ liệu null:** Nếu Supplier trả null, vì sao `findFirst`/`map(String::length)` có thể lỗi? Đáp án: null không phải sentinel tự ngừng; các operations có contract không chấp nhận null ở những vị trí đó.
+**Exercise 12 — Null data:** If Supplier returns null, why can `findFirst`/`map(String::length)` fail? Answer: null is not an automatic stop sentinel; those operations have contracts disallowing null in those positions.
 
-**Bài 13 — Phiên bản:** Viết chương trình dùng bounded iterate rồi compile với `--release 8`; ghi nhận không có overload tương ứng. Compile với Java 17+ được hỗ trợ để chạy đúng. Không gán nhầm chức năng Java 9 cho Java 8.
+**Exercise 13 — Versions:** Write a program using bounded iterate and compile with `--release 8`; note that no matching overload exists. Compile with a supported Java 17+ to run properly. Do not misattribute Java 9 features to Java 8.
 
-**Bài 14 — API thiết kế:** Chọn source cho ba bài toán: (a) 10 giá trị cố định, (b) dãy Fibonacci, (c) khoảng 1..10. Đáp án gợi ý: generate+limit cho (a), iterate với **state immutable** và termination hợp lý cho (b), IntStream.rangeClosed cho (c).
+**Exercise 14 — API design:** Choose sources for three problems: (a) 10 fixed values, (b) Fibonacci sequence, (c) interval 1..10. Suggested answers: generate+limit for (a), iterate with **immutable state** and proper termination for (b), IntStream.rangeClosed for (c).
 
-**Bài 15 — An toàn tài nguyên:** Phân biệt một Supplier pure trong bộ nhớ và Supplier gọi database/network. Với trường hợp thứ hai, cần kiểm cancellation, timeout, close và số yêu cầu tối đa; `limit` không thay thế lifecycle.
+**Exercise 15 — Resource safety:** Distinguish a pure in-memory Supplier from a Supplier calling a database/network. For the second case, check cancellation, timeout, close, and max requests; `limit` does not replace lifecycle management.
 
-**Tiêu chí đạt:** Bạn dự đoán đúng output Java ở mục 10, phân biệt ordered/unordered với sequential/parallel, giải thích được seed/next/predicate, dùng `limit` đúng vị trí, không materialize nguồn vô hạn, và chọn factory phù hợp khi cần dãy hữu hạn.
+**Success criteria:** You accurately predict the Java output in Section 10, distinguish ordered/unordered from sequential/parallel, explain seed/next/predicate, place `limit` correctly, avoid materializing unbounded sources, and pick appropriate factories for finite sequences.
 
-## 17. Tài liệu chính thức đang còn áp dụng
+## 17. Still-Applicable Official Documentation
 
-- **Java SE 26, `java.util.stream.Stream`:** Javadoc chính thức cho `generate(Supplier)`, `iterate(seed,next)`, `iterate(seed,hasNext,next)`, `limit`, `findAny`, `anyMatch`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
-- **Java SE 26, `java.util.stream.IntStream`:** overload primitive iterate/generate/range: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html
+- **Java SE 26, `java.util.stream.Stream`:** Official Javadoc for `generate(Supplier)`, `iterate(seed,next)`, `iterate(seed,hasNext,next)`, `limit`, `findAny`, `anyMatch`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
+- **Java SE 26, `java.util.stream.IntStream`:** primitive iterate/generate/range overloads: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html
 - **Java SE 26, package `java.util.stream`:** lazy pipeline, encounter order, side effects, non-interference, statelessness: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
 - **Dev.java — Creating Streams:** https://dev.java/learn/api/streams/creating/
-- **Java SE 9 Stream API (lịch sử ra đời overload ba đối số):** https://docs.oracle.com/javase/9/docs/api/java/util/stream/Stream.html
+- **Java SE 9 Stream API (historical introduction of the three-argument overload):** https://docs.oracle.com/javase/9/docs/api/java/util/stream/Stream.html
 
-**Tóm tắt:** `generate` tạo các phần tử từ `Supplier` và **không bảo đảm encounter order**; `iterate(seed,next)` tạo một chuỗi ordered theo quan hệ với phần tử trước; `iterate(seed,hasNext,next)` (Java 9+) còn có điều kiện kết thúc. Cả ba đều lazy và đều cần quản lý giới hạn tài nguyên. Hãy chọn cách tạo stream theo **ngữ nghĩa thực của dữ liệu**, rồi đặt điều kiện dừng và terminal phù hợp trước khi áp dụng vào môi trường production.
+**Summary:** `generate` produces elements from a `Supplier` and **does not guarantee encounter order**; `iterate(seed,next)` creates an ordered sequence related to the prior element; `iterate(seed,hasNext,next)` (Java 9+) adds a stop condition. All three are lazy and all require resource-bound management. Choose stream creation based on **the real semantics of the data**, then set appropriate stop conditions and terminals before deploying to production.

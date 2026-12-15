@@ -1,68 +1,68 @@
-# Không có provider và provider khởi tạo lỗi: phân biệt dùng resolver tích hợp với lỗi được truyền ra
+# No Provider vs. Provider Initialization Failure: Built-in Resolver Fallback vs. Propagated Errors
 
-**Chương:** Resolver SPI  
-**Phạm vi:** Java 18 giới thiệu Internet-Address Resolution SPI (JEP 418); hợp đồng của `java.net.spi.InetAddressResolverProvider` và `java.net.spi.InetAddressResolver` vẫn được hỗ trợ trên các JDK hiện đại.
+**Chapter:** Resolver SPI  
+**Scope:** Java 18 introduced the Internet-Address Resolution SPI (JEP 418); the contract of `java.net.spi.InetAddressResolverProvider` and `java.net.spi.InetAddressResolver` remains supported on modern JDKs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khi nào `InetAddress` sử dụng resolver tích hợp và khi nào thử cài đặt resolver do provider cung cấp.
-- Phân biệt ba nhóm kết quả: **không tìm thấy provider**, **tìm thấy provider nhưng khởi tạo thất bại**, và **resolver đã hoạt động nhưng tra cứu tên máy thất bại**.
-- Tự dựng thí nghiệm độc lập để quan sát việc ngoại lệ từ `get(Configuration)` đi ngược ra lời gọi `InetAddress.getByName(...)`.
-- Chẩn đoán lỗi cấu hình `ServiceLoader` mà không nhầm chúng với việc không có provider.
+- Explain when `InetAddress` uses the built-in resolver and when it attempts to install a provider-supplied resolver.
+- Distinguish three outcome groups: **no provider found**, **provider found but initialization failed**, and **resolver active yet hostname lookup failed**.
+- Build a standalone experiment to observe an exception from `get(Configuration)` propagating out of `InetAddress.getByName(...)`.
+- Diagnose `ServiceLoader` configuration errors without confusing them with the absence of a provider.
 
-## 1. Hợp đồng chọn resolver của `InetAddress`
+## 1. `InetAddress`'s Resolver Selection Contract
 
-Kể từ Java 18, `InetAddress` hỗ trợ SPI để ứng dụng cung cấp cơ chế phân giải tên máy và địa chỉ IP. `InetAddressResolverProvider` là **factory** tạo `InetAddressResolver`, còn resolver thực hiện tra cứu xuôi (hostname → IP) và ngược (IP → hostname).
+Since Java 18, `InetAddress` supports an SPI allowing applications to supply how hostnames and IP addresses are resolved. `InetAddressResolverProvider` is the **factory** that creates an `InetAddressResolver`, while the resolver performs forward (hostname → IP) and reverse (IP → hostname) lookups.
 
-Trong một lần chạy JVM, sau khi máy ảo đã hoàn tất khởi động và có lời gọi `InetAddress` đầu tiên cần thực hiện tra cứu, quá trình thiết lập resolver hệ thống diễn ra theo hợp đồng sau:
+During a JVM run, once the VM has completed initialization and the first `InetAddress` call requires a lookup, setting up the system resolver follows this contract:
 
-1. Dùng `ServiceLoader` với **system class loader** để tìm `InetAddressResolverProvider`.
-2. **Không tìm thấy provider nào:** thiết lập resolver tích hợp của JDK làm resolver toàn hệ thống.
-3. **Tìm thấy provider:** khởi tạo provider được chọn và gọi `provider.get(configuration)` để lấy resolver. Nếu thành công, resolver trả về được cài đặt cho các lần tra cứu tiếp theo.
-4. **Việc khởi tạo resolver từ provider đã tìm thấy phát sinh lỗi hoặc ngoại lệ:** resolver hệ thống **không được thiết lập** ở lần thử đó; lỗi/ngoại lệ được truyền tới bên gọi thao tác `InetAddress` đã kích hoạt quá trình tra cứu.
+1. Use `ServiceLoader` with the **system class loader** to locate `InetAddressResolverProvider`.
+2. **No provider found:** install the JDK's built-in resolver as the system-wide resolver.
+3. **Provider found:** instantiate the selected provider and call `provider.get(configuration)` to obtain the resolver. If successful, the returned resolver is installed for subsequent lookups.
+4. **Creating the resolver from the found provider throws an error or exception:** the system resolver is **not set** on that attempt; the error/exception propagates to the caller of the `InetAddress` operation that triggered the lookup.
 
-Nếu có nhiều provider, thứ tự tìm thấy là chi tiết phụ thuộc implementation; không được giả định thứ tự hoặc kỳ vọng tự chuyển sang provider kế tiếp khi provider đã chọn hỏng.
+If multiple providers exist, discovery order is an implementation detail; do not assume an ordering or expect automatic failover to the next provider if the chosen provider breaks.
 
-`InetAddress` có thể sử dụng resolver tích hợp cho các thao tác tra cứu diễn ra **trước khi JVM khởi động hoàn chỉnh**. Đây là chi tiết khởi động được tài liệu API nêu riêng, không phải quy tắc khôi phục khi khởi tạo provider lỗi.
+`InetAddress` may use the built-in resolver for lookups occurring **before JVM initialization completes**. This is a startup detail documented separately in the API specification, not a recovery rule when provider initialization fails.
 
-`ServiceLoader` tìm dịch vụ theo cơ chế đăng ký provider: ứng dụng dùng classpath thường đặt tệp `META-INF/services/java.net.spi.InetAddressResolverProvider` trong JAR/thư mục tài nguyên; ứng dụng có module tường minh dùng khai báo `provides ... with ...` phù hợp.
+`ServiceLoader` finds services via the provider registration mechanism: classpath applications typically place `META-INF/services/java.net.spi.InetAddressResolverProvider` in a JAR/resource directory; explicit module applications use the appropriate `provides ... with ...` declaration.
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ```mermaid
 flowchart TD
-    A["Lần tra cứu cần resolver sau khi JVM khởi động"] --> B["ServiceLoader tìm InetAddressResolverProvider"]
-    B --> C{"Có provider được tìm thấy?"}
-    C -- "Không" --> D["Chọn resolver tích hợp"]
-    C -- "Có" --> E["Khởi tạo provider và gọi get(Configuration)"]
-    E --> F{"Khởi tạo resolver thành công?"}
-    F -- "Có" --> G["Cài đặt resolver do provider trả về"]
-    F -- "Lỗi / ngoại lệ" --> H["Chưa cài đặt resolver; truyền lỗi ra caller"]
-    D --> I["Thực hiện tra cứu"]
+    A["Lookup needing a resolver after JVM startup"] --> B["ServiceLoader searches InetAddressResolverProvider"]
+    B --> C{"Provider found?"}
+    C -- "No" --> D["Select built-in resolver"]
+    C -- "Yes" --> E["Instantiate provider and call get(Configuration)"]
+    E --> F{"Resolver creation succeeded?"}
+    F -- "Yes" --> G["Install resolver returned by provider"]
+    F -- "Error / exception" --> H["Resolver not installed; propagate error to caller"]
+    D --> I["Perform lookup"]
     G --> I
 ```
 
-Điểm mấu chốt là điều kiện fallback: **không tìm thấy provider** khác với **tìm thấy provider nhưng khởi tạo lỗi**. Nhánh thứ hai báo lỗi để người gọi/đơn vị vận hành phát hiện cấu hình hoặc mã provider hỏng.
+The crucial point is the fallback condition: **no provider found** is different from **provider found but initialization failed**. The second branch surfaces the error so callers/operators detect broken configuration or provider code.
 
-## 2. So sánh các trường hợp cần phân biệt
+## 2. Comparing Cases to Distinguish
 
-| Trạng thái | Hành vi đúng theo API | Tín hiệu khi chẩn đoán |
+| State | Correct Behavior per API | Diagnostic Signal |
 | --- | --- | --- |
-| Không phát hiện provider nào | Chọn resolver tích hợp của JDK | Tra cứu theo cấu hình phân giải tên của máy; có thể thành công hoặc phát sinh `UnknownHostException` tùy hostname |
-| Provider được phát hiện, khởi tạo đối tượng provider thất bại | Không tự động chuyển sang resolver tích hợp như nhánh “không có provider” | `ServiceLoader` có thể báo `ServiceConfigurationError`; kiểm tra nguyên nhân gốc |
-| Đối tượng provider được tạo, nhưng `get(Configuration)` ném `RuntimeException` hoặc `Error` | Không thiết lập resolver hệ thống tại lần khởi tạo đó; truyền lỗi về caller đã kích hoạt tra cứu | Stack trace đi qua bước thiết lập resolver và chứa nguyên nhân từ `get` |
-| Provider khởi tạo thành công và trả về resolver | Dùng resolver đó cho các lần tra cứu sau | Kết quả theo implementation của resolver |
-| Resolver đã được cài đặt nhưng không tìm thấy hostname | Lỗi **tra cứu** theo hợp đồng `lookupByName`, không phải lỗi **khởi tạo** | Thường là `UnknownHostException` |
+| No provider discovered | Selects the JDK built-in resolver | Lookups follow the machine's name resolution config; may succeed or throw `UnknownHostException` depending on hostname |
+| Provider discovered, provider object instantiation fails | Does not silently switch to the built-in resolver as in the "no provider" branch | `ServiceLoader` may throw `ServiceConfigurationError`; inspect root cause |
+| Provider object created, yet `get(Configuration)` throws `RuntimeException` or `Error` | Does not set the system resolver on that attempt; propagates error to the caller that triggered lookup | Stack trace passes through resolver setup and includes the cause from `get` |
+| Provider initializes successfully and returns resolver | Uses that resolver for subsequent lookups | Results follow the resolver implementation |
+| Resolver is installed, yet hostname is not found | **Lookup** error per `lookupByName` contract, not an **initialization** error | Typically `UnknownHostException` |
 
-**Lưu ý:** Một tệp dịch vụ có nội dung sai, lớp provider không tìm thấy, hoặc constructor hỏng **không tương đương** việc không đăng ký provider nào. Đây có thể là lỗi cấu hình dịch vụ, cần được điều tra thay vì mặc định coi như không có provider.
+**Note:** A service file with invalid content, a missing provider class, or a broken constructor is **not equivalent** to having no provider registered. That can be a service configuration error that must be investigated rather than assumed to mean no provider exists.
 
-## 3. Thí nghiệm tối thiểu: hai cấu hình, hai JVM
+## 3. Minimal Experiment: Two Configurations, Two JVMs
 
-Ví dụ dùng một chương trình tra cứu và một provider cố tình ném lỗi từ `get(Configuration)`. Không cần viết implementation `InetAddressResolver` vì bài này chỉ kiểm tra nhánh khởi tạo thất bại.
+This example uses a lookup program and a provider that intentionally throws an error from `get(Configuration)`. No `InetAddressResolver` implementation is needed since this lesson only tests the failed-initialization branch.
 
-Cấu trúc thư mục ví dụ:
+Example directory layout:
 
 ```text
 resolver-demo/
@@ -103,7 +103,7 @@ import java.net.spi.InetAddressResolverProvider;
 
 public final class BrokenProvider extends InetAddressResolverProvider {
     public BrokenProvider() {
-        // Constructor đơn giản để cô lập lỗi tại get(...).
+        // Simple constructor to isolate the failure at get(...).
     }
 
     @Override
@@ -125,25 +125,25 @@ public final class BrokenProvider extends InetAddressResolverProvider {
 demo.BrokenProvider
 ```
 
-Tệp đăng ký chứa **tên lớp đầy đủ**, ghi bằng UTF-8; không thêm phần mở rộng `.class` hoặc `.java`. Tệp nằm dưới `broken` để ta chủ động thêm/bỏ đăng ký provider qua classpath.
+The registration file contains the **fully qualified class name**, saved as UTF-8; do not append `.class` or `.java`. It sits under `broken` so we can explicitly add or omit provider registration via the classpath.
 
-### Bước 1 — Biên dịch một lần
+### Step 1 — Compile Once
 
-Tại thư mục `resolver-demo`, chạy trên JDK hỗ trợ SPI này (Java 18 trở lên):
+In `resolver-demo`, run on a JDK supporting this SPI (Java 18 or later):
 
 ```shell
 javac -d out src/demo/Lookup.java src/demo/BrokenProvider.java
 ```
 
-Sau khi biên dịch, `out` chỉ chứa lớp `.class`. Việc lớp `BrokenProvider` có trên classpath **không tự đăng ký** nó thành dịch vụ: `ServiceLoader` vẫn cần metadata đăng ký tương ứng.
+After compiling, `out` contains only `.class` files. Having `BrokenProvider` on the classpath **does not automatically register** it as a service: `ServiceLoader` still needs the corresponding registration metadata.
 
-### Bước 2 — Không có provider: resolver tích hợp
+### Step 2 — No Provider: Built-in Resolver
 
 ```shell
 java -cp out demo.Lookup
 ```
 
-Do không có tệp đăng ký dịch vụ trong classpath của lượt chạy này, `ServiceLoader` không phát hiện `BrokenProvider`. Lời gọi tra cứu được thực hiện bằng resolver tích hợp. Ví dụ đầu ra thường gặp:
+Because there is no service registration file on the classpath in this run, `ServiceLoader` does not discover `BrokenProvider`. The lookup executes via the built-in resolver. Typical sample output:
 
 ```text
 BEFORE_LOOKUP
@@ -151,25 +151,25 @@ RESOLVED=127.0.0.1
 AFTER_LOOKUP
 ```
 
-`localhost` có thể trả về `::1` hay địa chỉ khác tùy cấu hình máy và ưu tiên IPv4/IPv6. Giá trị IP cụ thể không phải tiêu chí kiểm tra; điều cần kiểm chứng là chương trình **không in** `PROVIDER_GET_CALLED`, và việc phân giải đi theo cấu hình của resolver tích hợp.
+`localhost` may return `::1` or another address depending on machine configuration and IPv4/IPv6 preference. The exact IP value is not the test criterion; what to verify is that the program **does not print** `PROVIDER_GET_CALLED`, and resolution follows the built-in resolver's configuration.
 
-### Bước 3 — Có provider, nhưng khởi tạo resolver lỗi
+### Step 3 — Provider Present, Yet Resolver Initialization Fails
 
-Chạy trong **một tiến trình JVM mới**, lần này thêm thư mục `broken` vào classpath:
+Run in a **fresh JVM process**, this time adding the `broken` directory to the classpath:
 
-**Windows (dấu chấm phẩy phân tách classpath):**
+**Windows (semicolon classpath separator):**
 
 ```shell
 java -cp "out;broken" demo.Lookup
 ```
 
-**Linux/macOS (dấu hai chấm phân tách classpath):**
+**Linux/macOS (colon classpath separator):**
 
 ```shell
 java -cp "out:broken" demo.Lookup
 ```
 
-Kết quả kỳ vọng có dạng (lược bớt stack trace):
+Expected output looks like (stack trace abbreviated):
 
 ```text
 BEFORE_LOOKUP
@@ -178,13 +178,13 @@ Exception in thread "main" java.lang.IllegalStateException: DEMO_RESOLVER_INIT_F
     ...
 ```
 
-`AFTER_LOOKUP` không được in vì `get(Configuration)` đã ném ngoại lệ. Thông báo `DEMO_RESOLVER_INIT_FAILED` do chính provider tạo ra, cho thấy quá trình khởi tạo resolver đã chạy và lỗi truyền đến bên gọi `InetAddress.getByName`. JDK **không tự âm thầm dùng resolver tích hợp để thực hiện lại lần tra cứu này**.
+`AFTER_LOOKUP` is not printed because `get(Configuration)` threw an exception. The message `DEMO_RESOLVER_INIT_FAILED` originates from the provider itself, proving resolver initialization ran and the error propagated to the caller of `InetAddress.getByName`. The JDK **does not silently fall back to the built-in resolver to retry this lookup**.
 
-Cần chạy từng tình huống ở **JVM riêng**: resolver dùng bởi `InetAddress` là resolver toàn hệ thống của tiến trình và thông thường được chọn một lần khi cần tra cứu đầu tiên sau bootstrap. Chỉ đổi classpath hay tài nguyên đăng ký trong khi tiến trình đang chạy không tạo lại một thí nghiệm sạch.
+Each case must run in a **separate JVM**: the resolver used by `InetAddress` is process-wide and is normally selected once when the first post-bootstrap lookup is needed. Merely changing the classpath or registration resources while a process is running does not recreate a clean experiment.
 
-## 4. Khi constructor lỗi, ngoại lệ có thể được bọc
+## 4. When the Constructor Fails, the Exception May Be Wrapped
 
-Hãy thay constructor của `BrokenProvider` trong thí nghiệm bằng:
+Replace `BrokenProvider`'s constructor in the experiment with:
 
 ```java
 public BrokenProvider() {
@@ -192,19 +192,19 @@ public BrokenProvider() {
 }
 ```
 
-Biên dịch lại và chạy với classpath chứa thư mục `broken`. Khi `ServiceLoader` không thể tạo instance của provider, lỗi thường được báo dưới dạng `java.util.ServiceConfigurationError`, với nguyên nhân bên trong liên quan tới `DEMO_PROVIDER_CTOR_FAILED`; `get(Configuration)` không được gọi.
+Recompile and run with the classpath containing `broken`. When `ServiceLoader` cannot instantiate the provider, the error is typically reported as `java.util.ServiceConfigurationError`, with an inner cause pointing to `DEMO_PROVIDER_CTOR_FAILED`; `get(Configuration)` is not called.
 
-Điểm phân biệt với ví dụ trước:
+Distinction from the previous example:
 
-- **Lỗi tại constructor / tải lớp / cấu hình dịch vụ:** quá trình phát hiện hoặc tạo provider gặp lỗi; `ServiceLoader` có thể bọc nguyên nhân bằng `ServiceConfigurationError`.
-- **Lỗi ném từ `get(Configuration)`:** tài liệu `InetAddressResolverProvider` quy định lỗi hoặc ngoại lệ đó được truyền về caller kích hoạt tra cứu.
-- Cả hai là **đường lỗi của provider đã được chọn**, không thuộc trường hợp “không có provider nào”.
+- **Failure in constructor / class loading / service config:** provider discovery or instantiation failed; `ServiceLoader` may wrap the cause in `ServiceConfigurationError`.
+- **Failure thrown from `get(Configuration)`:** the `InetAddressResolverProvider` documentation specifies that the error or exception propagates to the caller that triggered the lookup.
+- Both belong to the **error path of a selected provider**, not the "no provider found" case.
 
-Vì vậy khi xử lý sự cố, đọc **toàn bộ chuỗi nguyên nhân** (`getCause()`) và stack trace thay vì chỉ suy luận từ tên exception ngoài cùng.
+Therefore, when troubleshooting, inspect the **entire cause chain** (`getCause()`) and stack trace instead of guessing solely from the outermost exception name.
 
-## 5. Delegation chủ động khác với fallback tự động
+## 5. Intentional Delegation vs. Automatic Fallback
 
-API `InetAddressResolverProvider.Configuration` cung cấp phương thức `builtinResolver()`. Provider có thể **chủ động** trả về hoặc ủy quyền cho resolver tích hợp:
+The `InetAddressResolverProvider.Configuration` API provides `builtinResolver()`. A provider can **intentionally** return or delegate to the built-in resolver:
 
 ```java
 @Override
@@ -213,35 +213,35 @@ public InetAddressResolver get(Configuration configuration) {
 }
 ```
 
-Trong trường hợp này **provider có được tìm thấy và `get` đã chạy thành công**; chính provider lựa chọn dùng resolver tích hợp. Đây là hành vi ứng dụng lập trình rõ ràng, khác hẳn với việc runtime tự bỏ qua provider đang khởi tạo lỗi. Nếu muốn fallback cho một số hostname, provider có thể thiết kế resolver tùy biến ủy quyền từng lookup cho `builtinResolver()` theo quy tắc riêng của mình.
+In this case **a provider was found and `get` ran successfully**; the provider itself chose to use the built-in resolver. This is explicit application-programmed behavior, completely different from the runtime silently skipping a failing provider during initialization. To fall back for specific hostnames, a provider can build a custom resolver that delegates individual lookups to `builtinResolver()` according to its own rules.
 
-Không nên che mọi exception trong `get` bằng một `catch` trả về resolver tích hợp: làm vậy khiến lỗi cấu hình thực sự bị giấu. Chỉ dùng delegation khi đó là chính sách đã xác định, có log/giám sát phù hợp.
+Do not swallow all exceptions in `get` with a `catch` block returning the built-in resolver: doing so hides real configuration bugs. Only use delegation when it is an intentional policy with proper logging and monitoring.
 
-## 6. Quy trình chẩn đoán một ca thực tế
+## 6. Diagnostic Procedure for a Real Incident
 
-1. **Xác định giai đoạn lỗi.** Nếu thấy `UnknownHostException` khi phân giải một hostname, hãy kiểm tra DNS, hosts file, chính sách resolver và tên truy vấn. Nếu stack trace dừng ở `ServiceLoader`, constructor provider hoặc `get(Configuration)`, ưu tiên chẩn đoán lỗi triển khai/khởi tạo provider.
-2. **Kiểm tra đường đăng ký.** Với classpath, xác nhận có `META-INF/services/java.net.spi.InetAddressResolverProvider` tại đúng root tài nguyên và lớp khai báo tồn tại. Với module tường minh, kiểm tra `provides java.net.spi.InetAddressResolverProvider with ...;` và module hiện diện khi chạy.
-3. **Cô lập provider.** Trong bản chạy thử, chỉ để một provider để tránh thứ tự lựa chọn phụ thuộc JVM/triển khai. Kiểm tra dấu vết tại constructor và `get`.
-4. **Tạo JVM mới cho mỗi tình huống.** So sánh cấu hình không đăng ký provider, cấu hình có provider khỏe mạnh, và cấu hình có provider cố tình ném lỗi; không dựa vào việc thay đổi tệp dịch vụ trong cùng tiến trình.
-5. **Giữ phần khởi tạo đơn giản.** Tránh thực hiện tra cứu `InetAddress` phức tạp ngay trong constructor hay bước khởi tạo provider vì có nguy cơ vòng lặp tải lớp hoặc deadlock. Dùng test và log để phát hiện lỗi sớm.
+1. **Identify the failure phase.** If you see `UnknownHostException` while resolving a hostname, check DNS, hosts file, resolver policy, and queried name. If the stack trace stops at `ServiceLoader`, provider constructor, or `get(Configuration)`, prioritize diagnosing provider deployment/initialization errors.
+2. **Verify registration path.** For classpath, confirm `META-INF/services/java.net.spi.InetAddressResolverProvider` sits at the resource root and the declared class exists. For explicit modules, check `provides java.net.spi.InetAddressResolverProvider with ...;` and confirm the module is present at runtime.
+3. **Isolate the provider.** In a test run, leave only one provider to avoid JVM/implementation-dependent selection order. Check traces in the constructor and `get`.
+4. **Spawn a fresh JVM for each scenario.** Compare a setup without provider registration, a setup with a healthy provider, and a setup with a provider intentionally throwing an error; do not rely on swapping service files within the same process.
+5. **Keep initialization simple.** Avoid performing complex `InetAddress` lookups right inside the constructor or provider initialization due to class-loading cycle or deadlock risks. Use tests and logs to catch errors early.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Không có provider nào trên đường tải dịch vụ, nhưng truy vấn hostname thất bại. Đây có phải lỗi khởi tạo SPI không?**  
-Không. Resolver tích hợp có thể đã được chọn thành công; lỗi tra cứu hostname là vấn đề khác và có thể biểu hiện bằng `UnknownHostException`.
+**1. No provider is on the service-loading path, yet a hostname query fails. Is this an SPI initialization error?**  
+No. The built-in resolver may have been selected successfully; hostname lookup failure is a separate issue and may manifest as `UnknownHostException`.
 
-**2. Provider có metadata đăng ký hợp lệ, nhưng `get` ném `IllegalStateException`. JVM có nghĩa vụ dùng resolver tích hợp để thử lại không?**  
-Không. Hợp đồng SPI quy định lỗi/ngoại lệ khởi tạo được truyền về caller đã kích hoạt lookup và resolver hệ thống chưa được thiết lập bởi lần thử thất bại đó.
+**2. A provider has valid registration metadata, yet `get` throws `IllegalStateException`. Is the JVM obligated to retry with the built-in resolver?**  
+No. The SPI contract specifies that initialization errors/exceptions propagate to the caller that triggered the lookup and the system resolver is not set by that failed attempt.
 
-**3. Provider trả về `configuration.builtinResolver()` có đồng nghĩa “không phát hiện provider”?**  
-Không. Provider đã được phát hiện và lựa chọn; nó chủ động cung cấp resolver tích hợp.
+**3. Does a provider returning `configuration.builtinResolver()` mean "no provider discovered"?**  
+No. The provider was discovered and selected; it intentionally supplies the built-in resolver.
 
-**4. Vì sao nhìn thấy `ServiceConfigurationError` chưa đủ để kết luận DNS hỏng?**  
-Vì exception này có thể phát sinh khi `ServiceLoader` không thể đọc metadata, tải lớp hoặc tạo instance của provider, trước khi một tra cứu DNS thông thường được thực hiện.
+**4. Why is seeing `ServiceConfigurationError` insufficient to conclude DNS is broken?**  
+Because this exception can occur when `ServiceLoader` fails to read metadata, load the class, or instantiate the provider—before any ordinary DNS lookup is ever performed.
 
-## Tài liệu tham khảo
+## References
 
-- [JDK 27 — `InetAddressResolverProvider`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): quy tắc chọn provider, chọn resolver tích hợp và truyền lỗi từ bước khởi tạo.
-- [JDK 27 — `InetAddressResolverProvider.Configuration`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `builtinResolver()` và ủy quyền có chủ đích.
-- [JDK 27 — `InetAddressResolver`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng tra cứu `lookupByName`/`lookupByAddress` và `UnknownHostException`.
-- [JDK 27 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ServiceLoader.html): cơ chế đăng ký service provider và lỗi tải dịch vụ.
+- [JDK 27 — `InetAddressResolverProvider`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider selection rules, built-in resolver selection, and error propagation from initialization.
+- [JDK 27 — `InetAddressResolverProvider.Configuration`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `builtinResolver()` and intentional delegation.
+- [JDK 27 — `InetAddressResolver`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): `lookupByName`/`lookupByAddress` lookup contracts and `UnknownHostException`.
+- [JDK 27 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ServiceLoader.html): service provider registration mechanism and service loading errors.

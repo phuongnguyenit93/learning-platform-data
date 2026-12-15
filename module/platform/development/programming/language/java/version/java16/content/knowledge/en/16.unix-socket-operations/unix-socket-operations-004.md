@@ -1,59 +1,59 @@
-# Thiết kế timeout ở tầng ứng dụng cho kết nối không phản hồi
+# Designing Application-Layer Timeouts for Unresponsive Connections
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Vận hành socket  
-**Áp dụng:** Java 16 trở lên; ví dụ dùng Unix-domain `SocketChannel`, `Selector` và API thời gian chuẩn.
+**Chapter:** Socket Operations  
+**Applies to:** Java 16 and later; examples use Unix-domain `SocketChannel`, `Selector`, and standard time APIs.
 
-Unix-domain socket giao tiếp qua filesystem trên cùng máy, nhưng một kết nối đã mở vẫn có thể không phản hồi: server bận, request không được xử lý, client chờ response sai định dạng hoặc một phía ngừng đọc/ghi. Nếu ứng dụng dùng I/O blocking mà không có giới hạn thời gian, thread có thể chờ vô hạn và giữ tài nguyên.
+Unix-domain sockets communicate via the filesystem on the same machine, yet an open connection can still become unresponsive: the server is busy, a request is not processed, a client awaits a malformed response, or one side stops reading/writing. If an application uses blocking I/O without a time limit, a thread can wait indefinitely and hold onto resources.
 
-Unix-domain socket trong Java dùng các API NIO như `SocketChannel`, `ServerSocketChannel` và `Selector`. Không nên thiết kế timeout dựa trên giả định rằng socket này có đầy đủ các tùy chọn timeout của TCP `Socket`. Cách kiểm soát rõ ràng là đặt deadline ở tầng ứng dụng, dùng non-blocking channel và chờ readiness qua `Selector`.
+Unix-domain sockets in Java use NIO APIs such as `SocketChannel`, `ServerSocketChannel`, and `Selector`. You should not design timeouts assuming this socket has the full set of timeout options of a TCP `Socket`. A clear way to stay in control is to set deadlines at the application layer, use non-blocking channels, and wait for readiness via `Selector`.
 
-Một thiết kế timeout tốt cần phân biệt:
+A good timeout design distinguishes:
 
-- **Connect timeout:** thời gian tối đa để hoàn tất kết nối.
-- **Write timeout:** thời gian tối đa để gửi đủ request.
-- **Read timeout:** thời gian tối đa để nhận dữ liệu cần thiết.
-- **Request deadline:** tổng thời gian cho cả kết nối, gửi request và nhận response.
-- **Idle timeout:** thời gian một connection không có hoạt động hợp lệ trước khi server đóng nó.
+- **Connect timeout:** maximum time to complete the connection.
+- **Write timeout:** maximum time to send the entire request.
+- **Read timeout:** maximum time to receive the required data.
+- **Request deadline:** total time for connecting, sending the request, and receiving the response.
+- **Idle timeout:** time a connection has no valid activity before the server closes it.
 
-Các giới hạn này có thể dùng chung một deadline tổng hoặc có ngân sách riêng tùy giao thức. Với request/response đơn giản, deadline tổng thường dễ hiểu và tránh việc mỗi giai đoạn được phép kéo dài vô hạn.
+These limits can share an overall deadline or have separate budgets depending on the protocol. For simple request/response interactions, an overall deadline is usually easier to reason about and prevents each phase from stretching indefinitely.
 
-## 1. Vì sao kết nối cục bộ vẫn cần timeout?
+## 1. Why do local connections still need timeouts?
 
-Unix-domain socket tránh một số chi phí và vấn đề của mạng IP, nhưng không bảo đảm peer luôn phản hồi:
+Unix-domain sockets avoid some of the overhead and pitfalls of IP networking, but they do not guarantee the peer will always respond:
 
-- Server đã accept connection nhưng thread xử lý bị treo hoặc chờ dependency khác.
-- Server nhận request nhưng không gửi response.
-- Client gửi request lớn trong khi server không đọc, khiến buffer ghi đầy.
-- Client đọc chậm hoặc ngừng đọc, khiến server không thể gửi hết dữ liệu.
-- Một phía vẫn sống nhưng không còn xử lý giao thức đúng cách.
-- Connection được mở nhưng ứng dụng không có giới hạn cho thời gian chờ từng frame.
+- The server accepted the connection, but the handler thread is hung or waiting on another dependency.
+- The server received the request but never sends a response.
+- The client sends a large request while the server is not reading, causing the write buffer to fill up.
+- The client reads slowly or stops reading, preventing the server from sending all data.
+- One side is still alive but no longer processes the protocol properly.
+- A connection is open, but the application has no limit on how long to wait for each frame.
 
-Nếu không đặt timeout, mỗi connection không phản hồi có thể giữ một thread, buffer, channel và trạng thái request trong thời gian dài. Nhiều connection như vậy có thể làm cạn thread pool hoặc tài nguyên của service.
+Without timeouts, each unresponsive connection can hold a thread, buffers, a channel, and request state for a long time. Many such connections can exhaust the service's thread pool or resources.
 
-Timeout không làm peer hoạt động trở lại. Nó đặt giới hạn cho thời gian ứng dụng sẵn sàng chờ, sau đó giải phóng tài nguyên và trả lỗi phù hợp.
+Timeouts do not make the peer responsive again. They place a bound on how long the application is willing to wait, then release resources and return an appropriate error.
 
-## 2. Phân biệt timeout kết nối và timeout request
+## 2. Distinguish connect timeouts from request timeouts
 
-Không gộp mọi loại timeout thành một con số mà không xác định nó đo giai đoạn nào:
+Do not lump all timeout types into one number without defining which phase it measures:
 
-| Loại timeout | Bắt đầu tính khi nào? | Kết thúc khi nào? |
+| Timeout type | When does it start? | When does it end? |
 | --- | --- | --- |
-| Connect timeout | Bắt đầu mở/kết nối tới pathname | Connection hoàn tất hoặc thất bại |
-| Write timeout | Bắt đầu gửi request | Toàn bộ request được ghi vào channel |
-| Read timeout | Bắt đầu chờ response/frame | Đủ dữ liệu cần thiết đã được đọc |
-| Request deadline | Bắt đầu xử lý một request | Request hoàn tất hoặc deadline hết |
-| Idle timeout | Từ lần hoạt động hợp lệ gần nhất | Có hoạt động mới hoặc connection bị đóng |
+| Connect timeout | When starting to open/connect to the pathname | Connection completes or fails |
+| Write timeout | When starting to send the request | Entire request is written to the channel |
+| Read timeout | When starting to wait for response/frame | Required data has been read |
+| Request deadline | When starting to process a request | Request completes or deadline expires |
+| Idle timeout | From the most recent valid activity | New activity occurs or connection is closed |
 
-Ví dụ một request có deadline 2 giây. Nếu connect mất 300 ms, write mất 200 ms, thời gian còn lại để đọc response chỉ còn khoảng 1,5 giây. Cách này giới hạn tổng thời gian end-to-end.
+For example, suppose a request has a 2-second deadline. If connect takes 300 ms and write takes 200 ms, only about 1.5 seconds remain to read the response. This approach bounds the total end-to-end time.
 
-Nếu dùng timeout 2 giây riêng cho connect, write và read, tổng thời gian thực tế có thể gần 6 giây. Đây có thể là chủ đích, nhưng cần ghi rõ trong hợp đồng của ứng dụng.
+If you use separate 2-second timeouts for connect, write, and read, the actual total time can be nearly 6 seconds. That may be intentional, but it must be documented explicitly in the application's contract.
 
-## 3. Dùng non-blocking SocketChannel và Selector
+## 3. Use non-blocking SocketChannel and Selector
 
-`SocketChannel` có thể hoạt động ở chế độ blocking hoặc non-blocking. Trong chế độ non-blocking, thao tác `connect`, `read` và `write` có thể hoàn tất một phần hoặc chưa sẵn sàng; `Selector` giúp chờ các sự kiện `OP_CONNECT`, `OP_READ` và `OP_WRITE`.
+`SocketChannel` can operate in blocking or non-blocking mode. In non-blocking mode, `connect`, `read`, and `write` operations may complete partially or not be ready yet; `Selector` lets you wait for `OP_CONNECT`, `OP_READ`, and `OP_WRITE` events.
 
-Với Unix-domain socket từ Java 16:
+With Unix-domain sockets from Java 16:
 
 ```java
 SocketChannel channel =
@@ -69,20 +69,20 @@ boolean connected = channel.connect(
 
 if (!connected) {
     key.interestOps(SelectionKey.OP_CONNECT);
-    // Chờ OP_CONNECT trong giới hạn deadline.
-    // Sau đó gọi channel.finishConnect().
+    // Wait for OP_CONNECT within the deadline.
+    // Then call channel.finishConnect().
 }
 ```
 
-`Selector` có thể theo dõi readiness của Unix-domain `SocketChannel`. Khi một thao tác non-blocking trả về `0`, điều đó thường có nghĩa là hiện chưa có tiến triển; ứng dụng chờ readiness tương ứng rồi thử lại.
+`Selector` can monitor the readiness of a Unix-domain `SocketChannel`. When a non-blocking operation returns `0`, it typically means no progress can be made right now; the application waits for the corresponding readiness and retries.
 
-Không dùng `Thread.sleep()` trong vòng lặp để thăm dò channel. Cách đó vừa gây trễ không cần thiết vừa tiêu thụ CPU. Dùng selector với thời gian chờ còn lại của deadline.
+Do not use `Thread.sleep()` in a loop to poll the channel. That introduces unnecessary latency and consumes CPU. Use a selector with the remaining time of the deadline.
 
-## 4. Dùng đồng hồ monotonic để tính deadline
+## 4. Use a monotonic clock to compute deadlines
 
-Đo thời gian chờ bằng `System.nanoTime()`, không dùng `System.currentTimeMillis()`. Đồng hồ wall-clock có thể thay đổi do đồng bộ thời gian hoặc điều chỉnh hệ thống; `nanoTime()` được thiết kế để đo khoảng thời gian trôi qua.
+Measure wait durations using `System.nanoTime()`, not `System.currentTimeMillis()`. The wall-clock can jump due to time synchronization or system adjustments; `nanoTime()` is designed for measuring elapsed time.
 
-Tính thời gian còn lại:
+Compute remaining time:
 
 ```java
 long startedAt = System.nanoTime();
@@ -96,11 +96,11 @@ if (remainingNanos <= 0) {
 }
 ```
 
-Khi truyền thời gian chờ cho `Selector.select(long)`, cần chú ý đơn vị là millisecond. Nếu đổi từ nanosecond sang millisecond bằng phép làm tròn xuống, một khoảng còn lại nhỏ hơn 1 ms sẽ thành `0`; `select(0)` có nghĩa chờ vô hạn. Vì vậy hãy dùng ít nhất 1 ms sau khi đã xác nhận deadline chưa hết, rồi kiểm tra deadline lại sau khi selector trả về.
+When passing a timeout to `Selector.select(long)`, pay attention to the unit being milliseconds. If you convert nanoseconds to milliseconds by rounding down, a remaining duration under 1 ms becomes `0`; `select(0)` means wait indefinitely. Therefore, use at least 1 ms after confirming the deadline has not expired, then re-check the deadline after the selector returns.
 
-## 5. Ví dụ hoàn chỉnh: connect, write và read trong một deadline
+## 5. Complete example: connect, write, and read within one deadline
 
-Ví dụ sau dùng giao thức minh họa có request `PING\n` và response cố định 5 byte `PONG\n`. Trong giao thức thực tế, hãy dùng framing rõ ràng như length-prefix hoặc delimiter và giới hạn kích thước frame.
+The following example uses an illustrative protocol with a `PING\n` request and a fixed 5-byte `PONG\n` response. In a real protocol, use explicit framing such as length-prefix or delimiter and enforce frame size limits.
 
 ```java
 import java.io.EOFException;
@@ -298,137 +298,137 @@ public final class UnixSocketClient {
 }
 ```
 
-Điểm chính của ví dụ:
+Key points of the example:
 
-- Channel được cấu hình non-blocking trước khi đăng ký với selector.
-- `connect()` có thể hoàn tất ngay hoặc cần chờ `OP_CONNECT` và gọi `finishConnect()`.
-- `writeFully()` xử lý trường hợp chỉ ghi được một phần request.
-- `readFully()` xử lý trường hợp response đến thành nhiều lần đọc; `-1` được xem là peer đóng sớm.
-- Mọi giai đoạn dùng chung `startedAt` và `timeoutNanos`, nên tổng thời gian không vượt quá ngân sách request (ngoại trừ độ trễ nhỏ do scheduler/OS đánh thức thread).
-- Khi hết hạn, `SocketTimeoutException` được ném; try-with-resources đóng channel và selector.
+- The channel is configured as non-blocking before registering with the selector.
+- `connect()` may complete immediately or require waiting for `OP_CONNECT` and calling `finishConnect()`.
+- `writeFully()` handles cases where only part of the request can be written.
+- `readFully()` handles cases where the response arrives across multiple reads; `-1` is treated as premature peer close.
+- All phases share `startedAt` and `timeoutNanos`, so total elapsed time does not exceed the request budget (aside from minor scheduling/OS thread-wakeup jitter).
+- Upon expiration, `SocketTimeoutException` is thrown; `try-with-resources` closes the channel and selector.
 
-Ví dụ đọc response có độ dài cố định để làm rõ partial read. Giao thức production nên có header độ dài, kiểm tra độ dài không vượt giới hạn trước khi cấp phát buffer, và xử lý nhiều frame trên cùng connection theo trạng thái parser riêng.
+The example reads a fixed-length response to highlight partial reads. Production protocols should have a length header, validate that the length does not exceed limits before allocating buffers, and handle multiple frames on the same connection via separate parser state.
 
-## 6. Không dùng một timeout tổng cho mọi loại request
+## 6. Do not use one total timeout for every request type
 
-Một deadline tổng phù hợp với request/response có SLA rõ. Nhưng connection sống lâu có thể cần chính sách riêng:
+An overall deadline works well for request/response calls with clear SLAs. However, long-lived connections may need separate policies:
 
-| Kiểu kết nối | Chính sách thường phù hợp |
+| Connection pattern | Commonly suitable policy |
 | --- | --- |
-| RPC ngắn | Một deadline end-to-end cho connect, write và read |
-| Stream dữ liệu liên tục | Read/write idle timeout và giới hạn thời gian từng frame |
-| Client tương tác lâu dài | Idle timeout, heartbeat theo giao thức và deadline cho từng request |
-| Upload/download lớn | Deadline hoặc tốc độ tối thiểu theo từng giai đoạn, giới hạn kích thước và backpressure |
-| Health check | Deadline ngắn, độc lập với timeout nghiệp vụ thông thường |
+| Short RPC | One end-to-end deadline for connect, write, and read |
+| Continuous data stream | Read/write idle timeouts and per-frame time limits |
+| Long-lived interactive client | Idle timeout, protocol-level heartbeats, and per-request deadlines |
+| Large upload/download | Per-stage deadlines or minimum throughput rate, size limits, and backpressure |
+| Health check | Short deadline, independent of normal business timeouts |
 
-Không đặt một timeout cực ngắn cho toàn bộ connection streaming nếu ứng dụng hợp lệ có thể không gửi dữ liệu trong một khoảng dài. Thay vào đó, đo khoảng thời gian từ hoạt động hợp lệ gần nhất và đặt idle timeout phù hợp.
+Do not set a very short timeout for an entire streaming connection if legitimate applications might send no data for an extended interval. Instead, measure the time since the most recent valid activity and set an appropriate idle timeout.
 
-## 7. Timeout phía server: không để client giữ tài nguyên vô hạn
+## 7. Server-side timeouts: do not let clients hold resources indefinitely
 
-Timeout chỉ ở client bảo vệ client khỏi chờ lâu. Nó không tự giải phóng connection hoặc worker ở server nếu server vẫn đang chờ request.
+Client-only timeouts protect the client from waiting too long. They do not automatically free connections or workers on the server if the server is still waiting for a request.
 
-Server cũng cần chính sách:
+The server also needs policies:
 
-- Giới hạn thời gian chờ request đầu tiên sau khi accept.
-- Giới hạn thời gian nhận đủ header và body.
-- Giới hạn idle time giữa các frame nếu protocol cho phép nhiều request trên một connection.
-- Giới hạn thời gian xử lý request và chờ dependency bên ngoài.
-- Đóng connection khi client gửi frame quá lớn, sai định dạng hoặc vượt deadline.
+- Limit the wait time for the first request after accepting.
+- Limit the time to receive the complete header and body.
+- Limit idle time between frames if the protocol allows multiple requests on one connection.
+- Limit the time to process a request and wait on external dependencies.
+- Close the connection when a client sends an oversized frame, malformed data, or exceeds a deadline.
 
-Với non-blocking server, có thể đăng ký accepted `SocketChannel` với selector và lưu deadline/last-activity cho từng connection. Mỗi lần selector thức dậy, server xử lý readiness và kiểm tra những deadline đã hết. Không cần tạo một thread riêng chỉ để `sleep()` chờ timeout cho từng connection.
+With a non-blocking server, you can register accepted `SocketChannel` instances with a selector and store a deadline/last-activity timestamp per connection. Each time the selector wakes up, the server handles readiness and checks expired deadlines. There is no need to spawn a dedicated thread per connection just to `sleep()` waiting for timeouts.
 
-Với blocking server, dùng executor có giới hạn và quản lý channel theo connection. Khi deadline hết, đóng channel để giải phóng thao tác I/O đang chờ; chỉ hủy `Future` mà không đóng channel có thể khiến thao tác I/O vẫn còn chạy.
+With a blocking server, use a bounded executor and manage channels per connection. When a deadline expires, close the channel to unblock the pending I/O operation; canceling a `Future` alone without closing the channel can leave the I/O operation running.
 
-## 8. Heartbeat và ping không thay thế deadline
+## 8. Heartbeats and pings do not replace deadlines
 
-Heartbeat có thể giúp phát hiện peer không còn phản hồi trong một protocol kết nối dài hạn. Tuy nhiên, heartbeat phải có deadline riêng:
+Heartbeats can help detect an unresponsive peer on a long-lived connection protocol. However, heartbeats must have their own deadlines:
 
-1. Gửi ping với sequence hoặc correlation ID.
-2. Chờ pong tương ứng trong một khoảng thời gian hữu hạn.
-3. Bỏ qua hoặc xử lý đúng pong trễ/không khớp.
-4. Sau số lần thất bại theo chính sách, đánh dấu peer không khỏe và đóng/reconnect.
+1. Send a ping with a sequence or correlation ID.
+2. Wait for the matching pong within a finite duration.
+3. Ignore or properly handle late/mismatched pongs.
+4. After a policy-defined number of failures, mark the peer unhealthy and close/reconnect.
 
-Không gửi heartbeat liên tục chỉ vì một response bị chậm; cần tránh tạo tải bổ sung lên server đang quá tải. Với RPC ngắn, request deadline thường đủ và không cần heartbeat riêng.
+Do not send continuous heartbeats simply because one response is slow; avoid adding extra load onto an overloaded server. For short RPCs, a request deadline is usually sufficient and no separate heartbeat is needed.
 
-## 9. Nếu phải giữ blocking I/O, hãy đóng channel khi timeout
+## 9. If you must keep blocking I/O, close the channel on timeout
 
-Trong hệ thống cũ hoặc API xử lý theo blocking mode, có thể chạy I/O trong executor có giới hạn và chờ kết quả bằng `Future.get(timeout, unit)`. Khi timeout:
+In legacy systems or blocking-mode APIs, you can run I/O on a bounded executor and await the result with `Future.get(timeout, unit)`. On timeout:
 
-- Đóng `SocketChannel` liên quan để buộc thao tác I/O đang chờ kết thúc.
-- Hủy task để báo cho executor rằng công việc không còn cần thiết.
-- Xử lý `AsynchronousCloseException` hoặc lỗi I/O tương ứng trong worker.
-- Không trả channel đã timeout về pool hoặc tái sử dụng nó.
+- Close the associated `SocketChannel` to force the pending I/O operation to terminate.
+- Cancel the task to inform the executor that the work is no longer needed.
+- Handle `AsynchronousCloseException` or the corresponding I/O error in the worker.
+- Do not return a timed-out channel to a pool or reuse it.
 
-`Future.cancel(true)` hoặc `CompletableFuture.orTimeout()` chỉ điều khiển trạng thái task/future; không nên giả định chúng luôn tự đóng channel hoặc hủy mọi I/O đang chờ. Ứng dụng phải sở hữu channel và chủ động đóng khi deadline hết.
+`Future.cancel(true)` or `CompletableFuture.orTimeout()` only control task/future state; do not assume they always close channels or cancel all pending I/O automatically. The application must own the channel and proactively close it when the deadline expires.
 
-Không tạo một thread không giới hạn cho mỗi connection. Dùng executor có queue và concurrency limit rõ ràng; nếu workload cần nhiều connection đồng thời, non-blocking selector thường phù hợp hơn.
+Do not create an unbounded thread per connection. Use an executor with an explicit queue and concurrency limit; if the workload requires many concurrent connections, a non-blocking selector is usually more suitable.
 
-## 10. Phân biệt timeout với EOF, lỗi kết nối và lỗi giao thức
+## 10. Distinguish timeouts from EOF, connection errors, and protocol errors
 
-Không gom mọi lỗi thành “timeout”:
+Do not collapse every error into "timeout":
 
-| Kết quả | Ý nghĩa | Cách xử lý |
+| Outcome | Meaning | How to handle |
 | --- | --- | --- |
-| `SocketTimeoutException` | Deadline hết trước khi thao tác hoàn tất | Ghi nhận phase, đóng connection, trả lỗi timeout |
-| `EOFException` hoặc `read() == -1` | Peer đóng trước khi đủ response | Xem là response không hoàn chỉnh/protocol failure |
-| `ConnectException` | Không thể kết nối tới endpoint | Kiểm tra server, pathname, quyền và trạng thái listener |
-| `AccessDeniedException` hoặc lỗi permission | OS từ chối truy cập socket path | Kiểm tra owner/group/mode/ACL |
-| Protocol error | Dữ liệu nhận được sai format hoặc vượt giới hạn | Đóng connection hoặc trả lỗi giao thức |
-| Cancel/interruption | Caller không còn cần kết quả hoặc task bị dừng | Đóng channel và bảo toàn trạng thái interrupt phù hợp |
+| `SocketTimeoutException` | Deadline expired before the operation completed | Record the phase, close the connection, return a timeout error |
+| `EOFException` or `read() == -1` | Peer closed before completing the response | Treat as an incomplete response / protocol failure |
+| `ConnectException` | Could not connect to the endpoint | Check server, pathname, permissions, and listener state |
+| `AccessDeniedException` or permission error | OS denied access to the socket path | Check owner/group/mode/ACL |
+| Protocol error | Received data is malformed or exceeds limits | Close the connection or return a protocol error |
+| Cancel/interruption | Caller no longer needs the result or task was stopped | Close the channel and preserve interrupt status appropriately |
 
-Phân loại đúng giúp retry policy không biến lỗi permission hoặc protocol thành vòng lặp reconnect vô ích.
+Proper classification keeps retry policies from turning permission or protocol errors into futile reconnect loops.
 
-## 11. Retry sau timeout cần có giới hạn
+## 11. Retries after timeout must be bounded
 
-Timeout không chứng minh server chưa xử lý request. Ví dụ server đã thực hiện thanh toán hoặc ghi dữ liệu, nhưng response bị chậm và client hết deadline. Nếu client gửi lại ngay mà không có cơ chế idempotency, thao tác có thể được thực hiện hai lần.
+A timeout does not prove the server has not processed the request. For example, the server may have executed a payment or written data, while the response was delayed and the client's deadline expired. If the client resends immediately without idempotency, the operation could be executed twice.
 
-Khi thiết kế retry:
+When designing retries:
 
-- Chỉ retry các thao tác an toàn hoặc có idempotency key.
-- Đặt giới hạn số lần retry và tổng deadline bao gồm cả backoff.
-- Dùng exponential backoff có jitter để tránh nhiều client reconnect cùng lúc.
-- Không retry lỗi cấu hình, permission hoặc protocol không thể phục hồi bằng reconnect.
-- Ghi correlation ID để đối chiếu request đã gửi và kết quả server.
+- Only retry safe operations or those with an idempotency key.
+- Set a maximum retry count and a total deadline that includes backoff.
+- Use exponential backoff with jitter to avoid many clients reconnecting simultaneously.
+- Do not retry configuration, permission, or protocol errors that cannot recover via reconnect.
+- Record a correlation ID to reconcile sent requests with server outcomes.
 
-Retry không được tạo một deadline mới vô hạn sau mỗi lần timeout. Nếu request có tổng ngân sách 3 giây, mọi lần connect, retry, write và read phải cùng tiêu thụ ngân sách đó.
+Retries must not grant an unbounded fresh deadline after every timeout. If a request has a 3-second total budget, all connects, retries, writes, and reads must consume from that same budget.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Common misconceptions to avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| Unix-domain socket cục bộ nên không thể bị treo chờ. | **Sai** | Peer có thể không đọc, không xử lý hoặc không gửi response. |
-| Timeout connect cũng giới hạn thời gian đọc response. | **Sai** | Đây là các giai đoạn khác nhau. |
-| Một request deadline chung có thể giới hạn toàn bộ exchange. | **Đúng** | Các phase cùng dùng một ngân sách thời gian còn lại. |
-| `System.currentTimeMillis()` là đồng hồ tốt nhất để đo timeout. | **Sai** | Dùng `System.nanoTime()` cho khoảng thời gian trôi qua. |
-| `Selector.select(0)` là polling không chờ. | **Sai** | Giá trị 0 có nghĩa chờ vô hạn; cần tránh khi làm tròn timeout xuống millisecond. |
-| `read()` luôn trả đủ response trong một lần. | **Sai** | Phải xử lý partial read và EOF. |
-| `Future.cancel(true)` luôn đóng socket I/O. | **Sai** | Chủ động đóng channel để giải phóng I/O đang chờ. |
-| Client timeout đồng nghĩa server chưa thực hiện request. | **Sai** | Server có thể đã xử lý xong nhưng response đến muộn. |
-| Heartbeat không cần deadline vì nó chỉ là ping nhỏ. | **Sai** | Phải giới hạn thời gian chờ pong và số lần thất bại. |
+| Unix-domain sockets are local so they cannot hang waiting. | **False** | The peer may fail to read, process, or send a response. |
+| Connect timeout also bounds response read time. | **False** | These are distinct phases. |
+| A single shared request deadline can bound the entire exchange. | **True** | All phases share the same remaining time budget. |
+| `System.currentTimeMillis()` is the best clock for measuring timeouts. | **False** | Use `System.nanoTime()` for elapsed time. |
+| `Selector.select(0)` is non-blocking polling. | **False** | A value of 0 means wait indefinitely; avoid this when rounding timeouts down to milliseconds. |
+| `read()` always returns the complete response in one call. | **False** | Partial reads and EOF must be handled. |
+| `Future.cancel(true)` always closes socket I/O. | **False** | Proactively close the channel to unblock pending I/O. |
+| A client timeout means the server has not executed the request. | **False** | The server may have finished processing, with the response arriving late. |
+| Heartbeats do not need deadlines because they are just small pings. | **False** | You must bound the wait time for a pong and the failure count. |
 
-## 13. Checklist thiết kế timeout
+## 13. Timeout design checklist
 
-1. Đã phân biệt connect, write, read, request deadline và idle timeout chưa?
-2. Deadline có dùng `System.nanoTime()` thay vì wall-clock không?
-3. Các phase có dùng chung một deadline nếu SLA là end-to-end không?
-4. `Selector.select()` có nhận timeout dương sau khi kiểm tra deadline không?
-5. Code có xử lý partial write, partial read, `read() == -1` và connection close không?
-6. Protocol có framing và giới hạn kích thước frame không?
-7. Khi timeout, channel và selector có được đóng không?
-8. Server có giới hạn thời gian chờ header/body và idle client không?
-9. Heartbeat có deadline và chính sách thất bại không?
-10. Blocking I/O có executor giới hạn và cơ chế đóng channel khi timeout không?
-11. Retry có idempotency, backoff, jitter và tổng deadline không?
-12. Log có phân biệt timeout, EOF, permission, connect và protocol error không?
+1. Are connect, write, read, request deadline, and idle timeouts distinguished?
+2. Do deadlines use `System.nanoTime()` instead of wall-clock time?
+3. Do phases share a single deadline if the SLA is end-to-end?
+4. Does `Selector.select()` receive a positive timeout after checking the deadline?
+5. Does the code handle partial writes, partial reads, `read() == -1`, and connection close?
+6. Does the protocol have framing and frame size limits?
+7. Are channels and selectors closed upon timeout?
+8. Does the server limit wait times for headers/bodies and idle clients?
+9. Do heartbeats have deadlines and a failure policy?
+10. Does blocking I/O have a bounded executor and a mechanism to close channels on timeout?
+11. Do retries include idempotency, backoff, jitter, and a total deadline?
+12. Do logs distinguish timeout, EOF, permission, connect, and protocol errors?
 
-**Ghi nhớ:** Unix-domain socket không tự cung cấp deadline cho nghiệp vụ. Dùng non-blocking `SocketChannel` với `Selector` để chờ connect/read/write theo thời gian còn lại của một deadline monotonic. Xử lý partial I/O, đóng channel khi hết hạn, đặt timeout ở cả client và server, và thiết kế retry có giới hạn cùng idempotency. Timeout là giới hạn thời gian chờ của ứng dụng, không phải bằng chứng rằng peer chưa thực hiện request.
+**Key takeaway:** Unix-domain sockets do not automatically provide business deadlines. Use non-blocking `SocketChannel` with `Selector` to wait for connect/read/write using the remaining time of a monotonic deadline. Handle partial I/O, close channels upon expiration, enforce timeouts on both client and server, and design bounded retries with idempotency. A timeout is a limit on how long the application will wait, not proof that the peer has not executed the request.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [JEP 380 — Unix-Domain Socket Channels, Java 16](https://openjdk.org/jeps/380).
-- [Java SE 26 API — `SocketChannel`, blocking/non-blocking connect, read và write](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html).
-- [Java SE 26 API — `Selector.select(long)`, thời gian chờ và selected keys](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html#select(long)).
-- [Java SE 26 API — `SelectionKey`, `OP_CONNECT`, `OP_READ` và `OP_WRITE`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SelectionKey.html).
-- [Java SE 26 API — `System.nanoTime`, đo elapsed time](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#nanoTime()).
+- [Java SE 26 API — `SocketChannel`, blocking/non-blocking connect, read, and write](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html).
+- [Java SE 26 API — `Selector.select(long)`, timeout and selected keys](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html#select(long)).
+- [Java SE 26 API — `SelectionKey`, `OP_CONNECT`, `OP_READ`, and `OP_WRITE`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SelectionKey.html).
+- [Java SE 26 API — `System.nanoTime`, measuring elapsed time](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#nanoTime()).
 - [Java SE 26 API — `SocketTimeoutException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/SocketTimeoutException.html).
-- [Java SE 26 API — `InterruptibleChannel`, đóng channel khi thread bị interrupt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/InterruptibleChannel.html).
+- [Java SE 26 API — `InterruptibleChannel`, closing a channel when a thread is interrupted](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/InterruptibleChannel.html).

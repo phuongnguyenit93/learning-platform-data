@@ -1,42 +1,42 @@
-# Java 7 — Bảng mã: Phân biệt bảng mã với thứ tự byte
+# Java 7 — Character Sets: Distinguishing Character Encoding from Byte Order
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Java lưu hoặc gửi dữ liệu, có hai câu hỏi rất dễ bị trộn lẫn:
+When a Java application stores or transmits data, two questions are very easily conflated:
 
-1. **Bảng mã ký tự (character encoding / charset):** Một chuỗi văn bản, chẳng hạn `"A€😀"`, được chuyển từ các ký tự Unicode thành những byte nào? Ngược lại, byte được diễn giải trở thành chuỗi gì?
-2. **Thứ tự byte (byte order / endianness):** Một giá trị có nhiều byte như số nguyên `0x01020304` được đặt byte cao trước (**big-endian**) hay byte thấp trước (**little-endian**)?
+1. **Character encoding / charset:** Which bytes is a text string, such as `"A€😀"`, converted into from Unicode characters? Conversely, what string are bytes interpreted back into?
+2. **Byte order / endianness:** Is a multi-byte value like the integer `0x01020304` placed with the most significant byte first (**big-endian**) or the least significant byte first (**little-endian**)?
 
-Chúng là **hai khía cạnh của biểu diễn dữ liệu**, không phải hai tên gọi cho cùng một cơ chế. Một bản ghi nhị phân hoàn toàn có thể dùng **UTF-8** cho phần văn bản và **little-endian** cho trường `int`. Việc thay đổi `ByteBuffer.order(...)` không tự biến UTF-8 thành UTF-16, và chọn `StandardCharsets.UTF_8` không tự quyết định thứ tự byte cho các số nguyên nhiều byte.
+These are **two distinct aspects of data representation**, not two names for the same mechanism. A binary record can perfectly well use **UTF-8** for its text portion and **little-endian** for an `int` field. Changing `ByteBuffer.order(...)` does not turn UTF-8 into UTF-16, and choosing `StandardCharsets.UTF_8` does not determine the byte order of multi-byte integers.
 
-Java 7 đã có `java.nio.charset.StandardCharsets` để chọn các charset chuẩn bằng hằng số, cùng API `java.nio.ByteBuffer` và `java.nio.ByteOrder` để điều khiển cách đọc/ghi các giá trị số nhiều byte. Cả hai nhóm API này vẫn được sử dụng trên JDK hiện đại.
+Java 7 introduced `java.nio.charset.StandardCharsets` for selecting standard charsets via constants, alongside the `java.nio.ByteBuffer` and `java.nio.ByteOrder` APIs for controlling how multi-byte numeric values are read and written. Both sets of APIs remain in use on modern JDKs.
 
-Sau bài, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt **Unicode code point**, **UTF-16 code unit**, **charset encoder/decoder** và **byte array**.
-- Tính và đọc được byte của UTF-8, UTF-16BE, UTF-16LE; hiểu trường hợp UTF-16 có **BOM**.
-- Hiểu tại sao UTF-8 **không có vấn đề little/big-endian trong chuỗi byte mã hóa**, còn UTF-16 có các biến thể byte order.
-- Viết và đọc `int`/`short`/`long` bằng `ByteBuffer.order(ByteOrder.BIG_ENDIAN/LITTLE_ENDIAN)`.
-- Không nhầm BOM (byte-order mark) với lựa chọn charset cho toàn bộ một bản ghi hay với byte order của các trường số.
-- Phân biệt lỗi **giải mã sai charset** (mojibake) với lỗi **đọc sai endianness** (số bị đảo byte).
-- Dùng charset tường minh khi làm I/O; khai báo rõ format/length/endianness khi xây binary protocol.
-- Kiểm thử round-trip, dấu BOM, chuỗi có ký tự ngoài ASCII, payload không hợp lệ và header sai độ dài.
+- Distinguish **Unicode code points**, **UTF-16 code units**, **charset encoders/decoders**, and **byte arrays**.
+- Compute and read bytes for UTF-8, UTF-16BE, and UTF-16LE; understand UTF-16 with a **BOM**.
+- Understand why UTF-8 **has no little/big-endian issue in its encoded byte sequence**, whereas UTF-16 has byte-order variants.
+- Write and read `int`/`short`/`long` using `ByteBuffer.order(ByteOrder.BIG_ENDIAN/LITTLE_ENDIAN)`.
+- Avoid confusing a BOM (byte-order mark) with the charset selection for an entire record or the byte order of numeric fields.
+- Distinguish **wrong-charset decoding errors** (mojibake) from **wrong-endianness reading errors** (byte-swapped numbers).
+- Use explicit charsets when doing I/O; explicitly declare format/length/endianness when building binary protocols.
+- Test round-trips, BOM markers, strings with non-ASCII characters, invalid payloads, and malformed length headers.
 
-Tất cả chương trình độc lập trong bài được kiểm tra bằng **`javac --release 17` và `java` trên JDK hiện đại**, cùng stdout cụ thể. Kiến thức chỉ gồm các API và quy tắc vẫn áp dụng; ví dụ mã hóa khác UTF-8 chỉ được dùng để phân tích hoặc tương tác với dữ liệu có định dạng đã thỏa thuận.
+All standalone programs in this lesson were verified with **`javac --release 17` and `java` on a modern JDK**, with exact stdout. The material covers only still-applicable APIs and rules; encodings other than UTF-8 are used only for analysis or interoperating with data that has an agreed-upon format.
 
-## 1. Hai đường biểu diễn khác nhau
+## 1. Two Different Representation Paths
 
-Hãy xem sơ đồ:
+Look at the diagram:
 
 ```text
-VĂN BẢN
+TEXT
 String: "A€"
    |
-   | Charset encoder, ví dụ UTF-8
+   | Charset encoder, e.g. UTF-8
    v
 byte[]: 41 E2 82 AC
    |
-   | Truyền/lưu byte[]; bên nhận phải biết charset
+   | Transmit/store byte[]; receiver must know the charset
    v
 Charset decoder UTF-8
    |
@@ -44,7 +44,7 @@ Charset decoder UTF-8
 String: "A€"
 
 
-SỐ NGUYÊN
+INTEGER
 int: 0x01020304
    |
    | Byte order (Big Endian)
@@ -58,37 +58,37 @@ int: 0x01020304
 byte[]: 04 03 02 01
 ```
 
-Trong đường **văn bản**, encoder chọn cách thể hiện các ký tự bằng byte. Trong đường **số nguyên**, byte order chọn vị trí các byte của **cùng một giá trị số** khi đưa ra byte stream.
+In the **text** path, the encoder chooses how characters are represented as bytes. In the **integer** path, byte order chooses the placement of the bytes of **the same numeric value** when written out to a byte stream.
 
-Không có lý do để `String "A€"` tự “mang một byte order” trước khi được encode. `String` trong Java biểu diễn văn bản theo API Unicode; byte chỉ xuất hiện khi bạn thực sự gọi `getBytes(charset)`, một encoder, hoặc API ghi văn bản.
+There is no reason for `String "A€"` to inherently “carry a byte order” before it is encoded. `String` in Java represents text through Unicode APIs; bytes only appear when you actually call `getBytes(charset)`, an encoder, or a text-writing API.
 
-Tương tự, một biến Java `int` chưa phải chuỗi bốn byte theo format truyền tải bên ngoài. Khi gọi `ByteBuffer.putInt`, bạn đã chọn cách biến giá trị thành bốn byte, phụ thuộc thứ tự byte hiện hành trên buffer.
+Similarly, a Java `int` variable is not yet a four-byte sequence in an external wire format. When calling `ByteBuffer.putInt`, you choose how to turn the value into four bytes, depending on the buffer's current byte order.
 
-### Bảng so sánh
+### Comparison Table
 
-| Khía cạnh | Character encoding / charset | Byte order / endianness |
+| Aspect | Character encoding / charset | Byte order / endianness |
 | --- | --- | --- |
-| Câu hỏi | “Chuỗi ký tự thành byte gì?” | “Các byte của giá trị nhiều byte nằm theo thứ tự nào?” |
-| Input điển hình | Unicode text / `String` | `short`, `char` code unit, `int`, `long`, `float`, `double` |
-| API Java | `Charset`, `StandardCharsets`, `String.getBytes`, `CharsetDecoder` | `ByteBuffer.order`, `ByteOrder`, `putInt`, `getLong`... |
-| Ví dụ | UTF-8, UTF-16BE, UTF-16LE | BIG_ENDIAN, LITTLE_ENDIAN |
-| Nếu chọn sai | Văn bản có thể thành ký tự sai, ký tự thay thế hoặc lỗi decode | Giá trị số sai do hoán đổi vị trí các byte |
-| Có tương tác không? | Có, nhất là UTF-16BE/LE vì cách mã hóa code unit cần byte order | Có, nhưng chỉ theo định dạng của trường dữ liệu đang đọc/ghi |
-| Tài liệu cần ghi | Charset, BOM nếu có, lỗi decode xử lý ra sao | Byte order và kích thước của **từng trường số** |
+| Question | “What bytes does a character string become?” | “In what order do the bytes of a multi-byte value appear?” |
+| Typical input | Unicode text / `String` | `short`, `char` code unit, `int`, `long`, `float`, `double` |
+| Java API | `Charset`, `StandardCharsets`, `String.getBytes`, `CharsetDecoder` | `ByteBuffer.order`, `ByteOrder`, `putInt`, `getLong`... |
+| Examples | UTF-8, UTF-16BE, UTF-16LE | BIG_ENDIAN, LITTLE_ENDIAN |
+| If chosen wrongly | Text can become wrong characters, replacement characters, or decode errors | Wrong numeric values due to swapped byte positions |
+| Do they interact? | Yes, especially UTF-16BE/LE because code unit encoding needs byte order | Yes, but only per the format of the field being read/written |
+| What to document | Charset, BOM if any, how decode errors are handled | Byte order and width of **each numeric field** |
 
-**Quy tắc thực hành:** Đừng dùng một từ “encoding” chung để bỏ qua một trong hai lựa chọn. Với binary protocol có text, hãy đặc tả **cả charset cho text** và **byte order cho các trường số**.
+**Practical rule:** Do not use a generic word “encoding” to skip either choice. For binary protocols containing text, specify **both the charset for text** and the **byte order for numeric fields**.
 
-## 2. Unicode không đồng nghĩa UTF-8 hoặc UTF-16
+## 2. Unicode Is Not Synonymous with UTF-8 or UTF-16
 
-**Unicode** xác định tập các ký tự và **code point**. Ví dụ:
+**Unicode** defines the character set and **code points**. For example:
 
-- `A` có code point `U+0041`.
-- `€` có code point `U+20AC`.
-- Emoji mặt cười `😀` có code point `U+1F600`.
+- `A` has code point `U+0041`.
+- `€` has code point `U+20AC`.
+- The grinning face emoji `😀` has code point `U+1F600`.
 
-**UTF-8** và **UTF-16** là hai dạng biểu diễn (Unicode Transformation Format) có quy tắc riêng để đưa các code point vào byte/code unit.
+**UTF-8** and **UTF-16** are two representation forms (Unicode Transformation Formats) with their own rules for placing code points into bytes/code units.
 
-Trong Java, `String` là một chuỗi được nhìn qua các **UTF-16 code units**. API `String.length()` đếm code units, không nhất thiết đếm số Unicode code points. Một ký tự ngoài BMP, ví dụ `😀`, được biểu diễn bởi **surrogate pair** gồm hai code units trong `String`.
+In Java, `String` is a sequence viewed through **UTF-16 code units**. The `String.length()` API counts code units, not necessarily the number of Unicode code points. A non-BMP character, such as `😀`, is represented by a **surrogate pair** of two code units in `String`.
 
 ```java
 String text = "A\u20AC\uD83D\uDE00";
@@ -97,49 +97,49 @@ int units = text.length(); // 4 UTF-16 code units
 int points = text.codePointCount(0, text.length()); // 3 Unicode code points
 ```
 
-Đây là mảnh mã minh họa trong một phương thức. Chuỗi chứa 3 code points nhưng `length() == 4` vì emoji chiếm 2 UTF-16 code units.
+This is an illustrative snippet inside a method. The string contains 3 code points, yet `length() == 4` because the emoji occupies 2 UTF-16 code units.
 
-### 2.1. Vì sao nhiều người nhầm “ký tự = byte”?
+### 2.1. Why Do Many People Confuse “Character = Byte”?
 
-Với `A` trong ASCII range:
+For `A` in the ASCII range:
 
 ```text
 A (U+0041)
 UTF-8    -> 41                       (1 byte)
-UTF-16BE -> 00 41                    (2 byte)
-UTF-16LE -> 41 00                    (2 byte)
+UTF-16BE -> 00 41                    (2 bytes)
+UTF-16LE -> 41 00                    (2 bytes)
 ```
 
-Với `€`:
+For `€`:
 
 ```text
 € (U+20AC)
-UTF-8    -> E2 82 AC                 (3 byte)
-UTF-16BE -> 20 AC                    (2 byte)
-UTF-16LE -> AC 20                    (2 byte)
+UTF-8    -> E2 82 AC                 (3 bytes)
+UTF-16BE -> 20 AC                    (2 bytes)
+UTF-16LE -> AC 20                    (2 bytes)
 ```
 
-Với `😀` (U+1F600):
+For `😀` (U+1F600):
 
 ```text
-UTF-8    -> F0 9F 98 80              (4 byte)
-UTF-16BE -> D8 3D DE 00              (4 byte: hai code units)
-UTF-16LE -> 3D D8 00 DE              (4 byte: hai code units)
+UTF-8    -> F0 9F 98 80              (4 bytes)
+UTF-16BE -> D8 3D DE 00              (4 bytes: two code units)
+UTF-16LE -> 3D D8 00 DE              (4 bytes: two code units)
 ```
 
-Đây là các test vector có thể kiểm tra trực tiếp. UTF-8 sử dụng 1–4 byte cho một Unicode code point hợp lệ; UTF-16 dùng một hoặc hai code units 16-bit. Không nên tính kích thước payload bằng `text.length()` hoặc `text.codePointCount(...)` rồi giả định đó là số byte.
+These are test vectors that can be verified directly. UTF-8 uses 1–4 bytes for a valid Unicode code point; UTF-16 uses one or two 16-bit code units. Do not compute payload size using `text.length()` or `text.codePointCount(...)` and assume it is the byte count.
 
-### 2.2. UTF-8 không có tùy chọn big/little-endian theo kiểu số nguyên
+### 2.2. UTF-8 Has No Integer-Style Big/Little-Endian Option
 
-UTF-8 quy định **thứ tự chính xác** các byte của mỗi ký tự. Dãy `E2 82 AC` tương ứng `€` trong UTF-8. Đảo thành `AC 82 E2` không có nghĩa là “UTF-8 little-endian”; nó là một dãy byte khác và có thể không decode hợp lệ.
+UTF-8 specifies the **exact order** of the bytes for each character. The sequence `E2 82 AC` corresponds to `€` in UTF-8. Reversing it to `AC 82 E2` does not mean “little-endian UTF-8”; it is a different byte sequence and may not decode validly.
 
-Vì vậy bạn không có một cặp charset chuẩn “UTF-8BE”/“UTF-8LE” để lựa chọn. Byte order của một trường số bên cạnh text **không điều khiển** byte order của UTF-8.
+Therefore, there is no standard charset pair “UTF-8BE”/“UTF-8LE” to choose from. The byte order of an adjacent numeric field **does not control** the byte order of UTF-8.
 
-**Không được đảo thứ tự các byte UTF-8** vì một protocol ghi “little endian” cho header `int`. Quy tắc little endian ở header chỉ áp dụng cho những trường mà protocol chỉ định.
+**Do not reverse the order of UTF-8 bytes** just because a protocol specifies “little endian” for an `int` header. The little-endian rule in the header applies only to the fields specified by the protocol.
 
-## 3. Chương trình A — Cùng một String, nhiều cách mã hóa thành byte
+## 3. Program A — Same String, Multiple Ways to Encode into Bytes
 
-Lưu chương trình hoàn chỉnh vào tệp **`CharsetEncodingDemo.java`**:
+Save the complete program to **`CharsetEncodingDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -172,14 +172,14 @@ public final class CharsetEncodingDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CharsetEncodingDemo.java
 java CharsetEncodingDemo
 ```
 
-**Stdout đã kiểm tra:**
+**Verified stdout:**
 
 ```text
 utf16Units=4
@@ -192,34 +192,34 @@ utf8RoundTrip=true
 utf16RoundTrip=true
 ```
 
-### 3.1. So sánh kết quả
+### 3.1. Comparing the Results
 
-| Hằng số Java | Đầu dãy byte | Đặc tính |
+| Java Constant | Byte Sequence Output | Characteristics |
 | --- | --- | --- |
-| `StandardCharsets.UTF_8` | `41 E2 82 AC F0 9F 98 80` | Chuỗi byte UTF-8, không cần lựa chọn BE/LE |
-| `StandardCharsets.UTF_16BE` | `00 41 20 AC D8 3D DE 00` | Mỗi code unit UTF-16 ghi byte cao trước |
-| `StandardCharsets.UTF_16LE` | `41 00 AC 20 3D D8 00 DE` | Mỗi code unit UTF-16 ghi byte thấp trước |
-| `StandardCharsets.UTF_16` | `FE FF 00 41 20 AC D8 3D DE 00` | Encoder `UTF_16` của Java ghi BOM big-endian trong ví dụ |
+| `StandardCharsets.UTF_8` | `41 E2 82 AC F0 9F 98 80` | UTF-8 byte sequence, no BE/LE choice needed |
+| `StandardCharsets.UTF_16BE` | `00 41 20 AC D8 3D DE 00` | Each UTF-16 code unit written high byte first |
+| `StandardCharsets.UTF_16LE` | `41 00 AC 20 3D D8 00 DE` | Each UTF-16 code unit written low byte first |
+| `StandardCharsets.UTF_16` | `FE FF 00 41 20 AC D8 3D DE 00` | Java's `UTF_16` encoder writes a big-endian BOM in the example |
 
-Ở UTF-16BE, code unit `U+0041` được xuất thành `00 41`. Ở UTF-16LE, nó được xuất thành `41 00`. Đây là **cách sắp xếp byte của các code units 16-bit trong một charset cụ thể**, không phải thứ tự byte của mọi trường số khác trong cùng payload.
+In UTF-16BE, code unit `U+0041` is output as `00 41`. In UTF-16LE, it is output as `41 00`. This is **how the bytes of 16-bit code units are ordered within a specific charset**, not the byte order of every other numeric field in the same payload.
 
-**Ghi chú:** `UTF_16` (không hậu tố BE/LE) có hành vi BOM theo hợp đồng của charset Java. Không suy từ ví dụ rằng *mọi tệp UTF-16 trên thế giới đều bắt buộc có BOM*, hoặc mọi hệ thống phải ghi big-endian. Muốn giao tiếp ổn định, hai đầu phải thống nhất **charset chính xác** và quy tắc BOM.
+**Note:** `UTF_16` (without BE/LE suffix) has BOM behavior governed by Java's charset contract. Do not infer from the example that *every UTF-16 file in the world must have a BOM*, or that every system must write big-endian. For reliable communication, both sides must agree on the **exact charset** and BOM rules.
 
-### 3.2. Vì sao `String.format("%02X", b & 0xFF)`?
+### 3.2. Why `String.format("%02X", b & 0xFF)`?
 
-Java `byte` có dấu từ `-128` tới `127`. Mask `& 0xFF` đưa nó về giá trị 0–255 để in đúng hai chữ số hex. Không dùng `Integer.toHexString(b)` trực tiếp để in từng byte khi có giá trị âm, vì có thể cho biểu diễn sign-extended không mong muốn.
+Java `byte` is signed from `-128` to `127`. The `& 0xFF` mask converts it to 0–255 to print exactly two hex digits. Do not use `Integer.toHexString(b)` directly to print individual bytes when values may be negative, as it can produce unwanted sign-extended representations.
 
-Với bài này, `hex` chỉ là hàm hỗ trợ quan sát byte; bản thân nó không thực hiện encode/decode hoặc thay đổi byte order.
+In this lesson, `hex` is solely a helper function to inspect bytes; it does not itself perform encoding/decoding or alter byte order.
 
-### 3.3. Round-trip chỉ đúng khi dùng cùng quy tắc
+### 3.3. Round-Trip Only Succeeds When Using the Same Rules
 
-Hai dòng `utf8RoundTrip=true` và `utf16RoundTrip=true` cho thấy việc encode rồi decode bằng **charset tương ứng** phục hồi đúng chuỗi minh họa. Chúng **không chứng minh** rằng có thể decode byte UTF-8 bằng UTF-16 hoặc ngược lại.
+The two lines `utf8RoundTrip=true` and `utf16RoundTrip=true` show that encoding and decoding with the **corresponding charset** restores the illustrative string accurately. They **do not prove** that UTF-8 bytes can be decoded with UTF-16 or vice versa.
 
-Khi làm việc với dữ liệu tùy ý có thể chứa Unicode surrogate không hợp lệ hoặc ký tự không biểu diễn được trong charset được chọn, hành vi phụ thuộc chính sách encoder/decoder, cần xử lý riêng. Không coi một round-trip thành công với một chuỗi Unicode hợp lệ là chứng minh mọi byte ngoài đời đều hợp lệ.
+When working with arbitrary data that may contain invalid Unicode surrogates or characters unrepresentable in the chosen charset, behavior depends on the encoder/decoder policy and must be handled separately. Do not treat a successful round-trip on one valid Unicode string as proof that all real-world bytes are valid.
 
-## 4. Byte order áp dụng cụ thể với số nhiều byte
+## 4. Byte Order Applies Specifically to Multi-Byte Numbers
 
-Một `int` Java có 32 bit. Giá trị ví dụ:
+A Java `int` is 32 bits. Example value:
 
 ```text
 0x01020304
@@ -228,7 +228,7 @@ Big-endian:     01 02 03 04
 Little-endian:  04 03 02 01
 ```
 
-**Giá trị số không đổi.** Chỉ có thứ tự các byte trong biểu diễn ngoài bộ nhớ/stream đang được lựa chọn. Trong Java, khi thao tác với `ByteBuffer`:
+**The numeric value does not change.** Only the order of the bytes in the external memory/stream representation is being chosen. In Java, when working with `ByteBuffer`:
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocate(4);
@@ -237,9 +237,9 @@ buffer.putInt(0x01020304);
 byte[] result = buffer.array(); // 04 03 02 01
 ```
 
-Đây là mảnh mã minh họa; cần import `java.nio.ByteBuffer` và `java.nio.ByteOrder`. Cờ byte order của buffer điều khiển các thao tác **đọc/ghi giá trị nhiều byte** tương ứng như `putShort`, `putInt`, `putLong`, `putChar` và các `get...` tương ứng. Còn `put(byte[])` **đặt các byte đã có vào buffer**, không tự encode lại ký tự hay đảo dãy byte nguồn.
+This is an illustrative snippet; import `java.nio.ByteBuffer` and `java.nio.ByteOrder`. The buffer's byte-order flag controls the corresponding **multi-byte read/write operations** such as `putShort`, `putInt`, `putLong`, `putChar`, and their corresponding `get...` methods. By contrast, `put(byte[])` **places existing bytes into the buffer** and does not re-encode characters or reverse the source byte sequence.
 
-### 4.1. Chương trình B — `NumberByteOrderDemo.java`
+### 4.1. Program B — `NumberByteOrderDemo.java`
 
 ```java
 import java.nio.ByteBuffer;
@@ -281,14 +281,14 @@ public final class NumberByteOrderDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 NumberByteOrderDemo.java
 java NumberByteOrderDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 big=01 02 03 04
@@ -299,51 +299,51 @@ mixedLittleIntBigText=04 03 02 01 00 41
 putCharLittle=41 00
 ```
 
-### 4.2. Nhận xét quan trọng
+### 4.2. Key Observations
 
-- `big` và `little` khác byte order nhưng được tạo từ **cùng `int number`**.
-- `readBigCorrect` đọc `01 02 03 04` theo big-endian và nhận giá trị thập phân `16909060`, tức `0x01020304`.
-- `readBigAsLittle` đọc **cùng bốn byte** theo little-endian và nhận giá trị `67305985`, tức `0x04030201`. Đây là lỗi endian kinh điển.
-- `mixed` được cấu hình `LITTLE_ENDIAN`. `putInt(number)` ghi `04 03 02 01`, nhưng `put("A".getBytes(UTF_16BE))` **không** đảo bytes từ encoder; nó giữ `00 41`. Vì vậy tổng là `04 03 02 01 00 41`.
-- `putChar('A')` ghi một **UTF-16 code unit 16-bit** theo byte order của buffer, nên trong little-endian tạo `41 00`. Điều này **không biến `ByteBuffer.putChar` thành một charset encoder cho Unicode text tùy ý**, đặc biệt với ký tự cần surrogate pair.
+- `big` and `little` differ in byte order, yet were produced from the **same `int number`**.
+- `readBigCorrect` reads `01 02 03 04` as big-endian and gets the decimal value `16909060`, which is `0x01020304`.
+- `readBigAsLittle` reads the **same four bytes** as little-endian and gets `67305985`, which is `0x04030201`. This is a classic endianness bug.
+- `mixed` is configured as `LITTLE_ENDIAN`. `putInt(number)` writes `04 03 02 01`, but `put("A".getBytes(UTF_16BE))` **does not** reverse the bytes from the encoder; it keeps `00 41`. Thus the total is `04 03 02 01 00 41`.
+- `putChar('A')` writes a **16-bit UTF-16 code unit** using the buffer's byte order, so in little-endian it produces `41 00`. This **does not turn `ByteBuffer.putChar` into a charset encoder for arbitrary Unicode text**, especially for characters requiring surrogate pairs.
 
-### 4.3. Vì sao ví dụ mixed hợp lệ?
+### 4.3. Why Is the Mixed Example Valid?
 
-Bởi binary record có thể định nghĩa từng trường khác nhau:
+Because a binary record can define each field differently:
 
 ```text
-Trường 1: 4 byte của int, little-endian
-Trường 2: 2 byte của một code unit/text UTF-16BE
+Field 1: 4 bytes of int, little-endian
+Field 2: 2 bytes of a UTF-16BE code unit/text
 ```
 
-Không có luật “cùng một message thì mọi trường bắt buộc có cùng endian”. Có format định nghĩa đồng nhất các trường numeric; có format định nghĩa riêng từng nhóm. Điều quan trọng là **đặc tả rõ mỗi trường** và encoder/decoder hai phía làm giống nhau.
+There is no rule that “every field in the same message must share the same endianness”. Some formats define all numeric fields uniformly; others define separate groups. What matters is **specifying each field clearly** and ensuring encoder and decoder on both sides do the same thing.
 
-## 5. BOM (Byte Order Mark) là gì và không phải là gì?
+## 5. What Is a BOM (Byte Order Mark), and What Is It Not?
 
-**BOM** là một dấu hiệu byte được dùng trong một số biểu diễn Unicode để giúp nhận biết thứ tự byte hoặc báo hiệu cách diễn giải dữ liệu. Code point liên quan là `U+FEFF`.
+A **BOM** is a byte marker used in some Unicode representations to help identify byte order or signal how data should be interpreted. The associated code point is `U+FEFF`.
 
-Với UTF-16, các byte đầu thường được giải thích:
+With UTF-16, the leading bytes are commonly interpreted as:
 
-| Hai byte đầu | Ý nghĩa thông dụng với UTF-16 có BOM |
+| First two bytes | Common meaning in UTF-16 with BOM |
 | --- | --- |
-| `FE FF` | BOM báo big-endian |
-| `FF FE` | BOM báo little-endian |
+| `FE FF` | BOM indicating big-endian |
+| `FF FE` | BOM indicating little-endian |
 
-Nhưng **BOM không phải một nhãn tổng quát** cho mọi trường trong cả file. Ví dụ một record có header 4 byte little-endian và payload UTF-16BE có BOM: BOM liên quan phần text UTF-16, không tự thay đổi byte order của header 4 byte.
+However, **a BOM is not a universal label** for every field in an entire file. For instance, a record may have a 4-byte little-endian header and a UTF-16BE payload with a BOM: the BOM relates to the UTF-16 text portion and does not change the byte order of the 4-byte header.
 
-### 5.1. Java `UTF_16` và `UTF_16BE/LE` khác nhau
+### 5.1. Java's `UTF_16` vs `UTF_16BE/LE` Differ
 
-Trong các charset chuẩn của Java:
+Among Java's standard charsets:
 
-- `StandardCharsets.UTF_16` là dạng UTF-16 có quy tắc BOM. Java decoder của charset này nhận BOM BE/LE để chọn byte order; khi không có BOM, nó sử dụng mặc định big-endian theo hợp đồng charset Java.
-- `StandardCharsets.UTF_16BE` chỉ định byte order lớn trước một cách tường minh.
-- `StandardCharsets.UTF_16LE` chỉ định byte order nhỏ trước một cách tường minh.
-- Với decoder `UTF_16BE`/`UTF_16LE`, **không nên giả định BOM tự động bị bỏ** theo cách decoder `UTF_16` xử lý: một `U+FEFF` ở đầu có thể được giải mã thành **ký tự trong `String`**.
-- Khi dùng encoder `UTF_16` của Java, output minh họa bắt đầu bằng `FE FF`. Với `UTF_16BE` và `UTF_16LE`, ví dụ không phát sinh BOM ở đầu.
+- `StandardCharsets.UTF_16` is the BOM-aware form of UTF-16. Its Java decoder recognizes BE/LE BOMs to select byte order; when no BOM is present, it defaults to big-endian per Java's charset contract.
+- `StandardCharsets.UTF_16BE` explicitly specifies big-endian byte order.
+- `StandardCharsets.UTF_16LE` explicitly specifies little-endian byte order.
+- With the `UTF_16BE`/`UTF_16LE` decoders, **do not assume a BOM is automatically stripped** the way the `UTF_16` decoder handles it: a leading `U+FEFF` may be decoded into a **character inside `String`**.
+- When using Java's `UTF_16` encoder, the illustrative output starts with `FE FF`. With `UTF_16BE` and `UTF_16LE`, the example does not emit a leading BOM.
 
-Điểm này cần được kiểm tra trên **định dạng thực tế**. Không dựa vào việc tên charset “na ná” nhau rồi bỏ qua vài byte đầu trong mọi trường hợp.
+This must be verified against the **actual format**. Do not rely on “similar” charset names and skip a few leading bytes in every case.
 
-### 5.2. Chương trình C — `BomDecodeDemo.java`
+### 5.2. Program C — `BomDecodeDemo.java`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -378,7 +378,7 @@ public final class BomDecodeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BomDecodeDemo.java
@@ -396,44 +396,44 @@ unmarkedGeneric=U+0041
 utf8BOM=U+FEFF U+0041
 ```
 
-### 5.3. Phân tích từng trường hợp
+### 5.3. Case-by-Case Analysis
 
-1. `beBom` có `FE FF 00 41`: decoder `UTF_16` nhận BOM BE và trả chuỗi chỉ chứa `A`, nên biểu diễn code points là `U+0041`.
-2. `leBom` có `FF FE 41 00`: decoder `UTF_16` nhận BOM LE và vẫn trả `A`.
-3. Dùng **decoder `UTF_16LE` tường minh** với `FF FE 41 00`: output gồm `U+FEFF` rồi `A`. Dấu BOM ở đây không tự được loại bỏ như khi dùng `UTF_16`.
-4. Đọc `00 41` bằng `UTF_16LE` diễn giải code unit thành `U+4100`, **không phải `U+0041`**. Đây là lỗi thứ tự byte **trong định dạng UTF-16**.
-5. Đọc `00 41` không BOM bằng `UTF_16` cho `A`, phản ánh quy tắc mặc định BE của charset Java khi không có dấu BOM.
-6. `EF BB BF` là dạng byte được gọi là **UTF-8 BOM/signature**. Với decoder UTF-8 của Java trong thí nghiệm, nó được giải mã thành code point `U+FEFF` đứng trước `A`. UTF-8 không cần BOM để xác định BE/LE, và không được hiểu `EF BB BF` là một dấu “chọn little-endian” cho UTF-8.
+1. `beBom` has `FE FF 00 41`: the `UTF_16` decoder recognizes the BE BOM and returns a string containing only `A`, so the code points are `U+0041`.
+2. `leBom` has `FF FE 41 00`: the `UTF_16` decoder recognizes the LE BOM and still returns `A`.
+3. Using the **explicit `UTF_16LE` decoder** on `FF FE 41 00`: output contains `U+FEFF` followed by `A`. The BOM here is not automatically stripped as it is when using `UTF_16`.
+4. Reading `00 41` with `UTF_16LE` interprets the code unit as `U+4100`, **not `U+0041`**. This is a byte-order error **within the UTF-16 format**.
+5. Reading unmarked `00 41` with `UTF_16` produces `A`, reflecting Java's default BE rule when no BOM is present.
+6. `EF BB BF` is the byte form called the **UTF-8 BOM/signature**. With Java's UTF-8 decoder in the experiment, it is decoded as code point `U+FEFF` preceding `A`. UTF-8 does not need a BOM to distinguish BE/LE, and `EF BB BF` must not be interpreted as a marker “selecting little-endian” for UTF-8.
 
-**Lưu ý liên thông:** Có ứng dụng chủ động bỏ UTF-8 BOM trước khi parse text; có ứng dụng bảo toàn `U+FEFF`. Nếu định dạng đầu vào có quy tắc về signature, hãy làm đúng quy tắc đó. Không xóa mọi `U+FEFF` trong cả chuỗi vì một ký tự `U+FEFF` không mặc nhiên là metadata ở mọi vị trí.
+**Interoperability note:** Some applications intentionally strip a UTF-8 BOM before parsing text; others preserve `U+FEFF`. If the input format has signature rules, follow those rules. Do not delete every `U+FEFF` throughout an entire string, because a `U+FEFF` character is not implicitly metadata at every position.
 
-## 6. Mojibake: giải mã đúng byte nhưng dùng sai charset
+## 6. Mojibake: Decoding the Right Bytes with the Wrong Charset
 
-**Mojibake** là hiện tượng văn bản hiển thị sai vì byte được diễn giải bằng charset không đúng. Nó **khác** với lỗi đọc một số `int` sai byte order.
+**Mojibake** is when text displays wrongly because bytes were interpreted using an incorrect charset. It is **different** from reading an `int` with the wrong byte order.
 
-Ví dụ ký tự `€` có UTF-8 bytes:
+For example, the character `€` has UTF-8 bytes:
 
 ```text
 E2 82 AC
 ```
 
-Nếu bên nhận dùng charset một-byte như ISO-8859-1 để decode ba byte đó, nó sẽ tạo ba code points khác, chứ không tạo `U+20AC`. Ví dụ này dùng ISO-8859-1 **chỉ để minh họa đọc sai charset và tương thích dữ liệu có sẵn**, không phải khuyến nghị chọn mã hóa đó cho ứng dụng mới.
+If the receiver uses a single-byte charset like ISO-8859-1 to decode those three bytes, it will produce three different code points instead of `U+20AC`. This example uses ISO-8859-1 **only to illustrate wrong-charset reading and compatibility with existing data**, not as a recommendation to choose that encoding for new applications.
 
-### 6.1. Hai loại sai khác nhau
+### 6.1. Two Distinct Kinds of Mistakes
 
-| Sai lệch | Byte được đọc | Chọn sai | Hệ quả |
+| Discrepancy | Bytes read | Wrong choice | Consequence |
 | --- | --- | --- | --- |
-| Mojibake | `E2 82 AC` | Decode UTF-8 bytes bằng ISO-8859-1 | Các code points khác với `€` |
-| Sai endian số nguyên | `01 02 03 04` | Đọc theo little thay vì big | `0x04030201` thay cho `0x01020304` |
-| Sai endian của UTF-16 | `00 41` | Decode UTF-16LE thay vì UTF-16BE | `U+4100` thay cho `U+0041` |
-| Hiểu nhầm BOM | `FF FE 41 00` | Dùng decoder/contract không phù hợp | Có thể xuất hiện `U+FEFF` trong text hoặc decode sai |
-| Header độ dài sai endian | `03 00 00 00` | Đọc big thay vì little | 50.331.648 thay vì 3 |
+| Mojibake | `E2 82 AC` | Decode UTF-8 bytes as ISO-8859-1 | Different code points instead of `€` |
+| Wrong integer endianness | `01 02 03 04` | Read as little instead of big | `0x04030201` instead of `0x01020304` |
+| Wrong UTF-16 endianness | `00 41` | Decode UTF-16LE instead of UTF-16BE | `U+4100` instead of `U+0041` |
+| Misunderstood BOM | `FF FE 41 00` | Use unsuitable decoder/contract | `U+FEFF` may appear in text or decode wrongly |
+| Wrong-endian length header | `03 00 00 00` | Read as big instead of little | 50,331,648 instead of 3 |
 
-Cả hai lỗi đều xảy ra trên **byte array**, nhưng câu hỏi để sửa khác nhau. Đừng vá lỗi mojibake bằng đảo byte một cách thử-sai; hãy xác định đúng **charset gốc**. Đừng vá trường số sai bằng thay `UTF_8` thành `UTF_16LE`; hãy dùng đúng byte order khi đọc số.
+Both bugs occur on a **byte array**, yet the question to fix them is different. Do not try to patch mojibake by swapping bytes via trial and error; identify the **original charset**. Do not patch a wrong numeric field by changing `UTF_8` to `UTF_16LE`; use the right byte order when reading the number.
 
-## 7. Chương trình D — Decode sai charset và xử lý byte UTF-8 hỏng
+## 7. Program D — Wrong-Charset Decoding and Handling Corrupted UTF-8 Bytes
 
-Lưu thành **`DecoderMismatchDemo.java`**:
+Save as **`DecoderMismatchDemo.java`**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -486,14 +486,14 @@ public final class DecoderMismatchDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac --release 17 -encoding UTF-8 DecoderMismatchDemo.java
 java DecoderMismatchDemo
 ```
 
-**Stdout đúng:**
+**Exact stdout:**
 
 ```text
 utf8Bytes=E2 82 AC
@@ -504,45 +504,45 @@ replacement=U+FFFD U+0028
 strictFailure=MalformedInputException
 ```
 
-### 7.1. Giải thích lỗi giải mã
+### 7.1. Explaining the Decoding Failures
 
-- Khi dùng UTF-8 đúng, `E2 82 AC` cho `U+20AC`.
-- Khi giải mã như ISO-8859-1, từng byte trở thành code point độc lập: `U+00E2`, `U+0082`, `U+00AC`.
-- Sau đó encode chuỗi sai ấy bằng UTF-8, bytes trở thành `C3 A2 C2 82 C2 AC`. **Việc re-encode không tự chữa mojibake**; nó chỉ biến các code points đang sai thành một chuỗi byte khác.
-- Với `C3 28`, byte `C3` báo đầu một sequence UTF-8 cần byte tiếp theo hợp lệ; `28` không thỏa mãn.
-- `new String(malformed, UTF_8)` dùng hành vi thay thế cho byte hỏng theo API, tạo `U+FFFD U+0028` trong ví dụ.
-- `CharsetDecoder` cấu hình `REPORT` báo lỗi `MalformedInputException` thay vì âm thầm thay dữ liệu. `REPORT` đặc biệt phù hợp khi **định dạng bắt buộc UTF-8 hợp lệ**, ví dụ nạp dữ liệu cần bảo toàn tính chính xác hoặc kiểm tra dữ liệu đầu vào.
+- When using UTF-8 properly, `E2 82 AC` produces `U+20AC`.
+- When decoded as ISO-8859-1, each byte becomes an independent code point: `U+00E2`, `U+0082`, `U+00AC`.
+- Re-encoding that wrong string as UTF-8 turns the bytes into `C3 A2 C2 82 C2 AC`. **Re-encoding does not automatically fix mojibake**; it only turns the already wrong code points into a different byte sequence.
+- With `C3 28`, byte `C3` starts a UTF-8 sequence needing a valid next byte; `28` does not satisfy that.
+- `new String(malformed, UTF_8)` uses replacement behavior for corrupted bytes per the API, producing `U+FFFD U+0028` in the example.
+- `CharsetDecoder` configured with `REPORT` throws `MalformedInputException` instead of silently replacing data. `REPORT` is especially appropriate when **the format requires valid UTF-8**, such as ingesting data that must preserve accuracy or validating input data.
 
-### 7.2. Byte không hợp lệ không giống “sai endian”
+### 7.2. Invalid Bytes Are Not the Same as “Wrong Endianness”
 
-Mojibake do dùng một charset khác có thể tạo **chuỗi Unicode hợp lệ nhưng sai nghĩa** mà không có exception. Ngược lại, một chuỗi byte không hợp lệ theo UTF-8 có thể bị decoder thay bằng `U+FFFD` hoặc từ chối tùy chính sách.
+Mojibake caused by using another charset can produce a **valid Unicode string with the wrong meaning** without throwing an exception. Conversely, a byte sequence invalid under UTF-8 can be replaced with `U+FFFD` or rejected by the decoder depending on policy.
 
-Đảo byte hoặc đổi `ByteBuffer.order` **không sửa** được hai vấn đề ấy. Với dữ liệu do bên ngoài cung cấp, xác định charset từ contract, header được định nghĩa, HTTP metadata đáng tin cậy hoặc định dạng tài liệu chính thức; đừng tự đoán từ một vài ký tự hiển thị.
+Swapping bytes or changing `ByteBuffer.order` **does not fix** either problem. For data supplied externally, determine the charset from the contract, defined headers, reliable HTTP metadata, or official format documentation; do not guess from a few displayed characters.
 
-### 7.3. Khi nào nên dùng decoder strict?
+### 7.3. When Should You Use a Strict Decoder?
 
-- Dữ liệu phải tuân một định dạng xác định, không cho phép mất ký tự.
-- Dữ liệu đầu vào không tin cậy, cần từ chối encoding lỗi trước khi parse.
-- Phần checksum/signature hoặc xử lý định danh đòi hỏi giữ chính xác các code points.
+- Data must follow a defined format, with no character loss allowed.
+- Untrusted input data where bad encoding must be rejected before parsing.
+- Checksum/signature sections or identifier processing requiring exact code point preservation.
 
-Còn với trình xem văn bản hướng tới người dùng, một chính sách replacement có thể chấp nhận được nếu đã được xác định. Chọn theo contract, không coi “không ném exception” đồng nghĩa dữ liệu đúng.
+Meanwhile, for a user-facing text viewer, a replacement policy may be acceptable if already specified. Choose according to the contract, and do not equate “throws no exception” with valid data.
 
-## 8. Bản ghi hỗn hợp: header số nguyên và payload text
+## 8. Mixed Records: Integer Header and Text Payload
 
-Một định dạng nhị phân thực tế thường có ít nhất hai phần:
+A real-world binary format often has at least two parts:
 
 ```text
-[length: 4 byte little-endian] [payload: UTF-8 text bytes]
+[length: 4 bytes little-endian] [payload: UTF-8 text bytes]
 ```
 
-Hai quy tắc độc lập:
+Two independent rules:
 
-1. `length` là **số byte của payload**, được mã hóa thành một `int` 4 byte theo little-endian.
-2. `payload` là **UTF-8 bytes** được tạo từ text; thứ tự byte đúng theo UTF-8, không bị `ByteBuffer.order` đảo lại.
+1. `length` is the **byte count of the payload**, encoded as a 4-byte `int` in little-endian.
+2. `payload` is **UTF-8 bytes** produced from text; byte order follows UTF-8 and is not reversed by `ByteBuffer.order`.
 
-Nếu sender dùng little-endian cho length nhưng receiver đọc big-endian, receiver có thể nghĩ một payload chỉ 3 byte dài 50.331.648 byte. Đây không phải lỗi bảng mã; đây là **lỗi đọc trường số**.
+If the sender uses little-endian for length while the receiver reads big-endian, the receiver may think a 3-byte payload is 50,331,648 bytes long. This is not a character-encoding bug; it is a **bug reading the numeric field**.
 
-### 8.1. Chương trình E — `MixedRecordDemo.java`
+### 8.1. Program E — `MixedRecordDemo.java`
 
 ```java
 import java.nio.ByteBuffer;
@@ -605,7 +605,7 @@ public final class MixedRecordDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MixedRecordDemo.java
@@ -621,47 +621,47 @@ bigEndianHeader=50331648
 invalidHeader=bad length
 ```
 
-### 8.2. Tại sao mã hóa ra đúng byte ấy?
+### 8.2. Why Does Encoding Produce Those Exact Bytes?
 
-`input` là `"Cà"`:
+`input` is `"Cà"`:
 
-- `C` tương ứng byte UTF-8 `43`.
-- `à` (U+00E0) tương ứng hai byte UTF-8 `C3 A0`.
-- Payload vì vậy dài **3 byte**, dù `String.length() == 2` UTF-16 code units và có 2 code points.
-- Header `int length = 3` được ghi little-endian thành `03 00 00 00`.
-- `buffer.put(payload)` chép nguyên bytes UTF-8: `43 C3 A0`.
+- `C` corresponds to UTF-8 byte `43`.
+- `à` (U+00E0) corresponds to two UTF-8 bytes `C3 A0`.
+- The payload is therefore **3 bytes** long, even though `String.length() == 2` UTF-16 code units and there are 2 code points.
+- Header `int length = 3` is written in little-endian as `03 00 00 00`.
+- `buffer.put(payload)` copies the UTF-8 bytes verbatim: `43 C3 A0`.
 
-Kết quả:
+Result:
 
 ```text
 03 00 00 00 | 43 C3 A0
   int LE    | text UTF-8
 ```
 
-Trong ví dụ, `bigEndianHeader` đọc bốn byte đầu theo big-endian, ra `0x03000000` = `50331648`. **Chọn đúng charset UTF-8 cho phần text không sửa được lỗi đọc length**.
+In the example, `bigEndianHeader` reads the first four bytes as big-endian, yielding `0x03000000` = `50331648`. **Choosing the right UTF-8 charset for the text part does not fix an error in reading length.**
 
-### 8.3. Bảo vệ khi đọc header từ dữ liệu không tin cậy
+### 8.3. Guards When Reading Headers from Untrusted Data
 
-Trước khi allocate `new byte[length]`, phải kiểm tra:
+Before allocating `new byte[length]`, you must check:
 
-- Bản ghi có tối thiểu đủ 4 byte cho header hay không.
-- `length` không âm.
-- `length` không vượt số byte còn lại.
-- Có một **giới hạn kích thước ứng dụng** hay không; ví dụ vài megabyte thay vì tin mù quáng dữ liệu ngoài.
-- Protocol có cho phép trailing bytes không; bài demo từ chối chúng.
-- Text có phải UTF-8 hợp lệ không; code demo dùng `new String` (có replacement policy), nên nếu cần strict UTF-8 phải thay bằng decoder với `CodingErrorAction.REPORT`.
+- Whether the record has at least 4 bytes for the header.
+- `length` is non-negative.
+- `length` does not exceed the remaining bytes.
+- Whether there is an **application size limit**, such as a few megabytes, instead of blindly trusting external data.
+- Whether the protocol allows trailing bytes; the demo rejects them.
+- Whether the text is valid UTF-8; the demo uses `new String` (which has a replacement policy), so if strict UTF-8 is needed, replace it with a decoder configured with `CodingErrorAction.REPORT`.
 
-**Chú ý bổ sung cho ví dụ demo:** `ByteBuffer.allocate(4 + payload.length)` dành cho payload nhỏ được kiểm soát. Trong ứng dụng với input rất lớn, cần giới hạn `payload.length` và tránh overflow khi cộng kích thước trước khi cấp phát.
+**Additional note for the demo:** `ByteBuffer.allocate(4 + payload.length)` is meant for small, controlled payloads. In applications handling very large inputs, cap `payload.length` and avoid integer overflow when adding sizes before allocation.
 
-### 8.4. Byte order không đổi khi gọi `buffer.put(payload)`
+### 8.4. Byte Order Does Not Change When Calling `buffer.put(payload)`
 
-Dù buffer đã đặt `LITTLE_ENDIAN`, thao tác `put(byte[])` chỉ chép nguyên chuỗi byte. Nó không biết `payload` là UTF-8, không biết các ký tự Unicode là gì và không tự chuyển từ UTF-8 sang UTF-16LE.
+Even when the buffer is set to `LITTLE_ENDIAN`, `put(byte[])` simply copies the byte sequence verbatim. It does not know that `payload` is UTF-8, does not know what Unicode characters are, and does not automatically convert from UTF-8 to UTF-16LE.
 
-Nếu encoder và decoder hai phía không nhất quán, nội dung text có thể lỗi ngay cả khi header length được đọc đúng. Vì vậy cần test **riêng** trường số và payload.
+If encoder and decoder on both sides disagree, text content can still be wrong even when the length header is read properly. Therefore, test numeric fields and payloads **separately**.
 
-## 9. Về `ByteBuffer.putChar` và UTF-16: gần nhau nhưng không tương đương hoàn toàn
+## 9. On `ByteBuffer.putChar` and UTF-16: Close, Yet Not Fully Equivalent
 
-Một ký tự Java `char` là một **UTF-16 code unit 16-bit**. `ByteBuffer.putChar` ghi **hai byte** của code unit ấy theo byte order của buffer.
+A Java `char` is a **16-bit UTF-16 code unit**. `ByteBuffer.putChar` writes **two bytes** of that code unit according to the buffer's byte order.
 
 ```java
 ByteBuffer b = ByteBuffer.allocate(2)
@@ -669,29 +669,29 @@ ByteBuffer b = ByteBuffer.allocate(2)
 b.putChar('A'); // 41 00
 ```
 
-Đây là mảnh code minh họa, cần import `ByteBuffer` và `ByteOrder`. Với `'A'` thuộc BMP, kết quả giống hai byte UTF-16LE của ký tự `A`. Tuy nhiên:
+This is an illustrative snippet, requiring `ByteBuffer` and `ByteOrder` imports. For `'A'` in the BMP, the result matches the two UTF-16LE bytes of the character `A`. However:
 
-- Một Unicode code point ngoài BMP dùng **hai `char` (surrogate pair)**.
-- `putChar` chỉ ghi một code unit; nó **không tự phân tách code point thành surrogate pair** như một charset encoder hoàn chỉnh.
-- `putChar` không tự quản lý BOM hoặc chính sách đối với dữ liệu Unicode không hợp lệ.
-- Khi bạn cần encode một `String` sang UTF-16LE, nên dùng `text.getBytes(StandardCharsets.UTF_16LE)` hoặc `CharsetEncoder` tương ứng.
+- A Unicode code point outside the BMP uses **two `char`s (a surrogate pair)**.
+- `putChar` writes only one code unit; it **does not split code points into surrogate pairs** like a full charset encoder.
+- `putChar` does not manage a BOM or policies for invalid Unicode data.
+- When you need to encode a `String` into UTF-16LE, use `text.getBytes(StandardCharsets.UTF_16LE)` or the corresponding `CharsetEncoder`.
 
-Không đánh đồng “chọn endian cho `char`” với “thiết kế hệ thống Unicode đúng hoàn toàn”.
+Do not equate “choosing endianness for `char`” with “designing a completely correct Unicode system”.
 
-## 10. Charset mặc định và byte order mặc định: đừng phụ thuộc ngầm
+## 10. Default Charset and Default Byte Order: Do Not Rely Implicitly
 
-Trong code Java có những API cho phép bỏ qua tham số charset, ví dụ `String.getBytes()` và `new String(byte[])`. Các overload ấy sử dụng **default charset** của môi trường/runtime theo phiên bản và cấu hình; với dữ liệu truyền giữa hệ thống, nên **tránh dựa vào mặc định**.
+In Java code there are APIs that allow omitting the charset parameter, such as `String.getBytes()` and `new String(byte[])`. Those overloads use the **default charset** of the environment/runtime depending on version and configuration; for data transferred between systems, **avoid relying on defaults**.
 
-Hãy viết rõ:
+Write explicitly:
 
 ```java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(bytes, StandardCharsets.UTF_8);
 ```
 
-Mảnh minh họa này cần `text` và import `StandardCharsets`. Trong chương trình mới, Unicode text trao đổi qua mạng/tệp thường chọn UTF-8 khi định dạng cho phép. Nếu hợp đồng bên ngoài yêu cầu UTF-16LE hoặc một charset cụ thể khác, phải tuân theo hợp đồng ấy một cách tường minh.
+This illustrative snippet requires `text` and importing `StandardCharsets`. In new programs, Unicode text exchanged over network/files generally chooses UTF-8 when the format allows. If an external contract requires UTF-16LE or another specific charset, follow that contract explicitly.
 
-Với `ByteBuffer`, byte order mặc định của một buffer mới thường là `BIG_ENDIAN` theo hợp đồng API, nhưng khi format yêu cầu một thứ tự cụ thể, **luôn gọi `order(...)` rõ ràng tại nơi tạo/đọc buffer**:
+For `ByteBuffer`, the default byte order of a new buffer is normally `BIG_ENDIAN` per the API contract, yet when a format requires a specific order, **always call `order(...)` explicitly where the buffer is created/read**:
 
 ```java
 ByteBuffer out = ByteBuffer.allocate(4)
@@ -703,31 +703,31 @@ ByteBuffer in = ByteBuffer.wrap(out.array())
 int value = in.getInt(); // 42
 ```
 
-Đây là đoạn minh họa. Mục tiêu không phải “mọi ứng dụng đều chọn little-endian”; mục tiêu là **sender và receiver cùng tuân một format**.
+This is an illustrative snippet. The goal is not “every application chooses little-endian”; the goal is that **sender and receiver follow the same format**.
 
-### 10.1. Không suy endian từ hệ điều hành hoặc CPU
+### 10.1. Do Not Infer Endianness from the Operating System or CPU
 
-Một protocol có thể quy định big-endian bất kể CPU của máy gửi là little-endian. `ByteOrder.nativeOrder()` cho biết thứ tự byte native của môi trường cụ thể, nhưng **không phải lời thay thế cho đặc tả protocol**.
+A protocol can specify big-endian regardless of whether the sending machine's CPU is little-endian. `ByteOrder.nativeOrder()` reports the native byte order of the specific environment, but **is not a substitute for a protocol specification**.
 
-Đọc file/packet bằng `nativeOrder()` chỉ vì máy đang chạy trên CPU nào đó sẽ gây nguy cơ lỗi khi chuyển nền tảng hoặc giao tiếp đa hệ thống. Luôn ưu tiên byte order được protocol quy định.
+Reading files/packets using `nativeOrder()` just because the machine runs on a certain CPU risks bugs when switching platforms or communicating across systems. Always prefer the byte order specified by the protocol.
 
-### 10.2. Không dựa vào biểu diễn hex trong debugger để suy charset
+### 10.2. Do Not Rely on Hex Representation in a Debugger to Guess the Charset
 
-Một dãy byte có thể là:
+A byte sequence could be:
 
 - UTF-8 text.
 - UTF-16 code units.
-- Header numeric.
-- Dữ liệu nén/mã hóa.
-- Sequence nhị phân hỗn hợp chứa nhiều trường.
+- Numeric headers.
+- Compressed/encrypted data.
+- A mixed binary sequence containing multiple fields.
 
-Muốn hiểu nghĩa, phải có **schema**. Chỉ có byte hex không đủ kết luận chúng là text hay là số nguyên.
+To understand the meaning, you need a **schema**. Hex bytes alone are not enough to conclude whether they are text or integers.
 
-## 11. I/O tệp văn bản và tệp nhị phân: chọn API phù hợp
+## 11. Text File I/O vs. Binary File I/O: Choosing the Right API
 
-### 11.1. Khi tệp là văn bản
+### 11.1. When the File Is Text
 
-Dùng các API text có charset xác định, chẳng hạn:
+Use text APIs with a specified charset, for example:
 
 ```java
 Path file = Path.of("message.txt");
@@ -735,13 +735,13 @@ Files.writeString(file, text, StandardCharsets.UTF_8);
 String loaded = Files.readString(file, StandardCharsets.UTF_8);
 ```
 
-Mảnh minh họa cần import `java.nio.file.Path`, `java.nio.file.Files`, `java.nio.charset.StandardCharsets` và biến `text`. `Files.writeString`/`readString` có trên JDK hiện đại; mục đích là tránh sự mơ hồ charset. Khi ứng dụng xử lý tệp lớn, có thể dùng buffered reader/writer và quản lý tài nguyên bằng try-with-resources.
+The illustrative snippet requires importing `java.nio.file.Path`, `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, and a `text` variable. `Files.writeString`/`readString` are available on modern JDKs; the goal is to avoid charset ambiguity. When an application processes large files, buffered readers/writers can be used with try-with-resources for resource management.
 
-Với text UTF-8 như trên, không cần thiết lập `ByteOrder.LITTLE_ENDIAN` cho `Files.writeString`. Byte order của số nguyên không phải một tham số của phép encode UTF-8.
+With UTF-8 text as above, there is no need to set `ByteOrder.LITTLE_ENDIAN` for `Files.writeString`. Integer byte order is not a parameter of UTF-8 encoding.
 
-### 11.2. Khi tệp là bản ghi nhị phân
+### 11.2. When the File Is a Binary Record
 
-Dùng `ByteBuffer` hoặc codec rõ ràng để ghi các trường numeric, và encoder cho trường text:
+Use `ByteBuffer` or an explicit codec to write numeric fields, and an encoder for text fields:
 
 ```java
 byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
@@ -752,166 +752,166 @@ out.put(nameBytes);
 byte[] record = out.array();
 ```
 
-Đây là mảnh minh họa, cần `name` và import `ByteBuffer`, `ByteOrder`, `StandardCharsets`. Với dữ liệu ngoài phạm vi demo, bổ sung giới hạn payload/overflow như mục 8.
+This is an illustrative snippet requiring `name` and importing `ByteBuffer`, `ByteOrder`, `StandardCharsets`. For data beyond demo scope, add payload/overflow bounds as in section 8.
 
-**Lưu ý quan trọng:** Ghi `String.length()` vào header rồi ghi UTF-8 bytes là một lỗi phổ biến. Nếu chuỗi có ký tự multibyte, `length()` không bằng số byte. Phải ghi `nameBytes.length`, trừ khi protocol thực sự định nghĩa length theo đơn vị khác và decoder cũng tuân đúng.
+**Important note:** Writing `String.length()` into the header and then writing UTF-8 bytes is a common bug. If the string contains multi-byte characters, `length()` does not equal the byte count. You must write `nameBytes.length`, unless the protocol truly defines length in another unit and the decoder follows it identically.
 
-### 11.3. Khi tệp chứa cả text lẫn các trường nhị phân
+### 11.3. When a File Contains Both Text and Binary Fields
 
-Có thể có:
+It might look like:
 
 ```text
 Magic bytes | version | length (int, LE) | UTF-8 payload | checksum
 ```
 
-Hãy ghi rõ **byte offset, width, endian cho numeric fields, charset và độ dài byte cho payload**. Chỉ ghi “đây là file UTF-8” là chưa đủ, vì phần header hoặc checksum có thể không phải text. Ngược lại, chỉ ghi “file little-endian” cũng không đủ để giải mã payload text.
+Explicitly document **byte offsets, widths, endianness for numeric fields, charset, and byte length for payloads**. Simply stating “this is a UTF-8 file” is insufficient, because the header or checksum may not be text. Conversely, stating only “little-endian file” is not enough to decode the text payload.
 
-## 12. Một số lỗi hiểu sai thường gặp
+## 12. Common Misconceptions
 
-### 12.1. “UTF-8 little-endian” và “UTF-8 big-endian”
+### 12.1. “Little-endian UTF-8” and “Big-endian UTF-8”
 
-UTF-8 không định nghĩa hai phiên bản BE/LE như UTF-16. Đảo byte UTF-8 sẽ thay đổi hoặc làm hỏng chuỗi mã hóa. Nếu format có số nguyên little-endian bên cạnh UTF-8, hãy diễn đạt “header little-endian; payload UTF-8”, không gán byte order cho chính UTF-8.
+UTF-8 does not define BE/LE variants like UTF-16. Reversing UTF-8 bytes alters or corrupts the encoded sequence. If a format has little-endian integers alongside UTF-8, phrase it as “little-endian header; UTF-8 payload”, rather than attributing byte order to UTF-8 itself.
 
-### 12.2. “Đổi `ByteBuffer.order` là đổi encoding của String”
+### 12.2. “Changing `ByteBuffer.order` Changes the String Encoding”
 
-Không đúng. `ByteBuffer.order` ảnh hưởng các `get/put` nhiều byte tương ứng của buffer, không thay cách `StandardCharsets.UTF_8`/`UTF_16BE` mã hóa string. `buffer.put(encodedBytes)` chép dữ liệu nguyên vẹn.
+Incorrect. `ByteBuffer.order` affects the buffer's corresponding multi-byte `get/put` operations, not how `StandardCharsets.UTF_8`/`UTF_16BE` encodes a string. `buffer.put(encodedBytes)` copies the data as is.
 
-### 12.3. “BOM UTF-8 cho biết file đang little-endian”
+### 12.3. “A UTF-8 BOM Means the File Is Little-Endian”
 
-Sai. `EF BB BF` là dấu UTF-8 signature/BOM trong một số tệp, **không biểu thị big/little-endian** cho UTF-8. Trên decoder UTF-8 của Java trong ví dụ, nó xuất hiện dưới dạng `U+FEFF`.
+False. `EF BB BF` is a UTF-8 signature/BOM marker in some files, and **does not indicate big/little-endianness** for UTF-8. On Java's UTF-8 decoder in the example, it appears as `U+FEFF`.
 
-### 12.4. “UTF-16 lúc nào cũng có BOM”
+### 12.4. “UTF-16 Always Has a BOM”
 
-Không đúng. `UTF_16BE` và `UTF_16LE` là những lựa chọn tường minh; nhiều format dựa trên endian đã được định nghĩa mà không cần BOM. Với Java `UTF_16` generic, decoder có quy tắc BOM/mặc định BE riêng.
+Incorrect. `UTF_16BE` and `UTF_16LE` are explicit choices; many endianness-based formats are defined without a BOM. With Java's generic `UTF_16`, the decoder has its own BOM/default-BE rules.
 
-### 12.5. “ByteBuffer little-endian làm UTF-16LE tự động”
+### 12.5. “A Little-Endian ByteBuffer Automatically Produces UTF-16LE”
 
-Sai. Nếu dùng `put(byte[])` với UTF-16BE bytes, buffer sẽ chép chúng nguyên vẹn. Nếu dùng `putChar`, bạn chỉ đang ghi code unit theo byte order của buffer, không quản lý toàn bộ encoding/BOM/Unicode text.
+False. If you call `put(byte[])` with UTF-16BE bytes, the buffer copies them verbatim. If you call `putChar`, you are only writing code units in the buffer's byte order, without managing full encoding/BOM/Unicode text rules.
 
-### 12.6. “String có ba ký tự thì cần ba byte UTF-8”
+### 12.6. “A Three-Character String Needs Three UTF-8 Bytes”
 
-Không đúng. Ký tự khác nhau có kích thước UTF-8 khác nhau. `"A€😀"` có 3 code points nhưng 8 byte UTF-8; `String.length()==4` vì có surrogate pair. Nếu header ghi số byte, lấy `encodedBytes.length`.
+Incorrect. Different characters have different UTF-8 byte sizes. `"A€😀"` has 3 code points yet 8 UTF-8 bytes; `String.length()==4` because of the surrogate pair. If a header stores the byte count, take `encodedBytes.length`.
 
-### 12.7. “`new String(bytes)` luôn đọc UTF-8 đúng”
+### 12.7. “`new String(bytes)` Always Reads UTF-8 Properly”
 
-Không nên dựa vào overload mặc định khi dữ liệu phải tương thích liên hệ thống. Chỉ định charset rõ ràng. Với dữ liệu không hợp lệ, chọn decoder policy đúng chứ không giả định một overload bất kỳ sẽ luôn báo lỗi.
+Do not rely on the default overload when data must interoperate across systems. Specify the charset explicitly. For invalid data, choose the proper decoder policy rather than assuming any arbitrary overload will always throw an error.
 
-### 12.8. “Mojibake được sửa bằng đảo byte”
+### 12.8. “Mojibake Is Fixed by Swapping Bytes”
 
-Thông thường không. Mojibake là vấn đề dùng sai charset hoặc đã decode/encode sai qua nhiều bước. Đảo các byte theo cặp không khôi phục mặc định được code points gốc. Phải hiểu đường truyền và format gốc.
+Usually no. Mojibake is an issue of using the wrong charset or decoding/encoding wrongly across multiple steps. Pairwise byte swapping does not recover the original code points by default. You must understand the transmission path and original format.
 
-### 12.9. “Đọc sai số header nhưng charset đúng thì record vẫn ổn”
+### 12.9. “If the Header Number Is Read Wrongly but the Charset Is Right, the Record Is Still Fine”
 
-Sai. Header length sai endian có thể khiến parser cấp phát quá nhiều, báo thiếu dữ liệu hoặc cắt payload. Việc decode text đúng không sửa được length/offset.
+False. A wrong-endian length header can cause the parser to over-allocate, report missing data, or truncate the payload. Decoding text accurately does not fix length/offset errors.
 
-### 12.10. “Lỗi decode luôn ném exception”
+### 12.10. “Decode Errors Always Throw an Exception”
 
-Không đúng. Nhiều cách decode văn bản có **replacement policy** và tạo ký tự `U+FFFD` cho bytes hỏng. Nếu dữ liệu cần validation nghiêm, cấu hình `CharsetDecoder` với `CodingErrorAction.REPORT`.
+Incorrect. Many text-decoding methods have a **replacement policy** and produce `U+FFFD` for corrupted bytes. If data needs strict validation, configure `CharsetDecoder` with `CodingErrorAction.REPORT`.
 
-### 12.11. “Native order là order của protocol”
+### 12.11. “Native Order Is the Protocol Order”
 
-Không đúng. Một format được xác định độc lập với CPU. Không chọn `ByteOrder.nativeOrder()` để parse dữ liệu ngoài chỉ vì nó có vẻ tối ưu trên máy hiện tại.
+Incorrect. A format is defined independently of the CPU. Do not choose `ByteOrder.nativeOrder()` to parse external data just because it seems optimal on the current machine.
 
-### 12.12. “Chọn UTF-16LE cho text nghĩa là mọi int cùng little-endian”
+### 12.12. “Choosing UTF-16LE for Text Means Every `int` Is Also Little-Endian”
 
-Không có suy luận ấy. Một record hỗn hợp có thể có quy tắc riêng cho các trường. Cần schema chi tiết thay vì suy từ charset của một trường.
+No such inference exists. A mixed record can have separate rules per field. You need a detailed schema rather than inferring from one field's charset.
 
-## 13. Ma trận kiểm thử byte-level
+## 13. Byte-Level Test Matrix
 
-Bảng sau tóm tắt các vector đã được kiểm chứng:
+The following table summarizes the verified vectors:
 
-| Input / cách xử lý | Byte hoặc giá trị quan sát | Kết luận |
+| Input / Handling | Observed Bytes or Values | Conclusion |
 | --- | --- | --- |
-| `"A€😀"` encode UTF-8 | `41 E2 82 AC F0 9F 98 80` | Không cần endian cho UTF-8 |
-| Cùng string encode UTF-16BE | `00 41 20 AC D8 3D DE 00` | Byte cao của code unit trước |
-| Cùng string encode UTF-16LE | `41 00 AC 20 3D D8 00 DE` | Byte thấp của code unit trước |
-| Cùng string encode Java `UTF_16` | `FE FF 00 41 20 AC D8 3D DE 00` | Có BOM BE trong output Java |
-| `FE FF 00 41` decode bằng Java `UTF_16` | `U+0041` | Nhận BOM BE |
-| `FF FE 41 00` decode bằng Java `UTF_16` | `U+0041` | Nhận BOM LE |
-| `FF FE 41 00` decode bằng Java `UTF_16LE` | `U+FEFF U+0041` | Explicit LE không tự bỏ U+FEFF như generic |
-| `EF BB BF 41` decode UTF-8 trong Java demo | `U+FEFF U+0041` | UTF-8 BOM không biểu thị endian |
-| `0x01020304` ghi `putInt` BE | `01 02 03 04` | Numeric big-endian |
-| `0x01020304` ghi `putInt` LE | `04 03 02 01` | Numeric little-endian |
-| `01 02 03 04` đọc `getInt` LE | `0x04030201` | Sai endian gây sai số |
-| `"€"` UTF-8 giải mã ISO-8859-1 | `U+00E2 U+0082 U+00AC` | Mojibake do sai charset |
-| `C3 28` decode UTF-8 theo replacement | `U+FFFD U+0028` | Byte UTF-8 không hợp lệ được thay thế |
-| `C3 28` decode UTF-8 strict | `MalformedInputException` | Strict validation phát hiện lỗi |
-| `"Cà"` ghi length int LE + payload UTF-8 | `03 00 00 00 43 C3 A0` | Header và text có hai quy tắc độc lập |
-| Đọc `03 00 00 00` theo BE | `50331648` | Header sai endian có thể rất nguy hiểm |
+| `"A€😀"` encoded as UTF-8 | `41 E2 82 AC F0 9F 98 80` | No endianness needed for UTF-8 |
+| Same string encoded as UTF-16BE | `00 41 20 AC D8 3D DE 00` | High byte of code unit first |
+| Same string encoded as UTF-16LE | `41 00 AC 20 3D D8 00 DE` | Low byte of code unit first |
+| Same string encoded as Java `UTF_16` | `FE FF 00 41 20 AC D8 3D DE 00` | Includes BE BOM in Java output |
+| `FE FF 00 41` decoded with Java `UTF_16` | `U+0041` | Recognizes BE BOM |
+| `FF FE 41 00` decoded with Java `UTF_16` | `U+0041` | Recognizes LE BOM |
+| `FF FE 41 00` decoded with Java `UTF_16LE` | `U+FEFF U+0041` | Explicit LE does not strip U+FEFF like generic |
+| `EF BB BF 41` decoded as UTF-8 in Java demo | `U+FEFF U+0041` | UTF-8 BOM does not indicate endianness |
+| `0x01020304` written via `putInt` BE | `01 02 03 04` | Big-endian numeric |
+| `0x01020304` written via `putInt` LE | `04 03 02 01` | Little-endian numeric |
+| `01 02 03 04` read via `getInt` LE | `0x04030201` | Wrong endianness causes wrong number |
+| `"€"` UTF-8 decoded as ISO-8859-1 | `U+00E2 U+0082 U+00AC` | Mojibake due to wrong charset |
+| `C3 28` decoded as UTF-8 with replacement | `U+FFFD U+0028` | Invalid UTF-8 byte replaced |
+| `C3 28` decoded as UTF-8 strict | `MalformedInputException` | Strict validation detects error |
+| `"Cà"` written with int LE length + UTF-8 payload | `03 00 00 00 43 C3 A0` | Header and text have two independent rules |
+| Reading `03 00 00 00` as BE | `50331648` | Wrong-endian header can be very dangerous |
 
-### 13.1. Quy trình viết test
+### 13.1. Test-Writing Procedure
 
-1. Dùng một test vector **chỉ chứa ASCII** để xác nhận baseline.
-2. Thêm ký tự nhiều byte UTF-8 (`€`, `à`) và code point ngoài BMP (`😀`).
-3. Kiểm tra output bằng **hex bytes**, không chỉ chuỗi hiển thị trên terminal; terminal có cấu hình charset riêng.
-4. Kiểm tra cả UTF-16BE, UTF-16LE và UTF-16 có/không BOM theo contract.
-5. Với số nguyên, kiểm tra giá trị `0x01020304` để dễ nhìn thứ tự byte thay vì `0` hoặc `1` (vì các giá trị nhỏ dễ che lỗi endian).
-6. Tạo parser record vừa đúng vừa sai byte order; bảo đảm chặn header length ngoài giới hạn.
-7. Tạo malformed UTF-8 và xác minh chính sách replacement hoặc REPORT.
-8. Thực hiện round-trip encode/decode đúng charset; không xem nó là bằng chứng tương tác đa ngôn ngữ khi chưa thử với đầu ngoài.
-9. Khi có hệ thống ngoài Java, sử dụng cùng một **test vector hex công khai**, xác minh byte order và charset của từng field.
-10. Kiểm tra metadata/version/width nếu format thực sự cần, không chỉ nhìn kết quả String.
+1. Use an **ASCII-only** test vector to establish a baseline.
+2. Add multi-byte UTF-8 characters (`€`, `à`) and non-BMP code points (`😀`).
+3. Verify output using **hex bytes**, not just strings printed on the terminal; terminals have their own charset configurations.
+4. Test UTF-16BE, UTF-16LE, and UTF-16 with/without BOM per the contract.
+5. For integers, test values like `0x01020304` so byte order is obvious rather than `0` or `1` (since small values easily hide endianness bugs).
+6. Build record parsers with both right and wrong byte orders; ensure out-of-bounds header lengths are blocked.
+7. Construct malformed UTF-8 and verify replacement or REPORT policy.
+8. Perform encode/decode round-trips with the right charset; do not treat that as proof of cross-language interoperability before testing against the external endpoint.
+9. When non-Java systems are involved, use a shared **public hex test vector**, verifying byte order and charset for each field.
+10. Check metadata/version/width if the format requires them, not just the resulting String.
 
-### 13.2. Thời điểm so sánh byte và thời điểm so sánh text
+### 13.2. When to Compare Bytes vs. When to Compare Text
 
-Nếu cần kiểm chứng **giao thức**, so sánh byte đã encode với expected hex. Nếu chỉ kiểm tra ý nghĩa văn bản sau quá trình decode có lossless contract, so sánh `String.equals` có thể đủ cho nội dung — nhưng phải biết decoder đã dùng đúng charset và không âm thầm thay ký tự hỏng.
+If verifying a **protocol**, compare encoded bytes against expected hex. If only checking text semantics after decoding under a lossless contract, `String.equals` may suffice for the content — provided you know the decoder used the right charset and did not silently replace corrupted characters.
 
-Nếu giao thức có BOM, việc so raw bytes vẫn cần xét BOM hợp lệ theo contract. Hai payload có cùng text nhưng khác BOM hoặc byte order có thể **không bằng nhau ở mức byte**, dù được decoder phù hợp diễn giải thành text giống nhau.
+If a protocol has a BOM, comparing raw bytes still requires considering valid BOMs under the contract. Two payloads with the same text yet different BOMs or byte orders may **not be equal at the byte level**, even if interpreted into identical text by an appropriate decoder.
 
-## 14. Thực hành tại dự án: checklist thiết kế API
+## 14. Project Practice: API Design Checklist
 
-Trước khi viết một adapter đọc/ghi file/socket:
+Before writing an adapter that reads/writes a file/socket:
 
-- [ ] Đã phân biệt source là text, numeric binary hay mixed record.
-- [ ] Đã chọn charset **tường minh** cho mỗi trường text.
-- [ ] Không suy byte length từ `String.length()` khi dùng UTF-8.
-- [ ] Đã chỉ định byte order tường minh cho các trường có nhiều byte.
-- [ ] Không dùng `ByteOrder.nativeOrder()` thay cho contract truyền tải.
-- [ ] Nếu có UTF-16, đã xác định BE/LE, BOM, và hành vi với input không BOM.
-- [ ] Nếu có UTF-8 BOM, đã xác định giữ/bỏ signature đúng theo spec.
-- [ ] Đã kiểm tra các ký tự ngoài ASCII và ngoài BMP.
-- [ ] Header length được kiểm tra âm, vượt buffer, vượt quota, overflow và trailing data.
-- [ ] Có chính sách với malformed/unmappable sequences (REPORT hoặc replacement) theo hợp đồng.
-- [ ] Có test vector byte-level cho số `0x01020304` và text đa ngôn ngữ.
-- [ ] Không đảo byte của text UTF-8 khi xử lý endian của header.
-- [ ] Có test sender → receiver của đúng API/format đang sử dụng.
-- [ ] Với dữ liệu quan trọng, không coi byte-stream hiển thị đúng một lần là đủ; có automated regression tests.
+- [ ] Distinguished whether the source is text, numeric binary, or a mixed record.
+- [ ] Selected an **explicit** charset for every text field.
+- [ ] Not inferring byte length from `String.length()` when using UTF-8.
+- [ ] Specified explicit byte order for multi-byte fields.
+- [ ] Not using `ByteOrder.nativeOrder()` as a substitute for the wire contract.
+- [ ] If UTF-16 is used, determined BE/LE, BOM, and behavior on input without BOM.
+- [ ] If UTF-8 BOM may appear, defined whether to keep/strip the signature per spec.
+- [ ] Tested non-ASCII and non-BMP characters.
+- [ ] Checked header length for negative values, buffer overflow, quota overflow, integer overflow, and trailing data.
+- [ ] Defined policy for malformed/unmappable sequences (REPORT or replacement) per contract.
+- [ ] Included byte-level test vectors for `0x01020304` and multilingual text.
+- [ ] Not reversing bytes of UTF-8 text when handling header endianness.
+- [ ] Included sender → receiver tests using the exact API/format in use.
+- [ ] For critical data, not relying on a one-time visually correct byte-stream check; automated regression tests exist.
 
-## 15. Bài tập tự luyện
+## 15. Self-Study Exercises
 
-**Bài 1 — Hai khái niệm.** Giải thích bằng một câu cho từng việc: chọn `StandardCharsets.UTF_8` và chọn `ByteOrder.LITTLE_ENDIAN`. Vì sao chúng có thể được dùng trong cùng một hàm serialize?
+**Exercise 1 — Two concepts.** Explain in one sentence each: choosing `StandardCharsets.UTF_8` and choosing `ByteOrder.LITTLE_ENDIAN`. Why can they be used inside the same serialization function?
 
-**Bài 2 — Tính byte.** Dự đoán bytes của `"A€"` khi encode UTF-8, UTF-16BE, UTF-16LE. Chạy `CharsetEncodingDemo` để đối chiếu.
+**Exercise 2 — Computing bytes.** Predict the bytes of `"A€"` when encoded in UTF-8, UTF-16BE, and UTF-16LE. Run `CharsetEncodingDemo` to verify.
 
-**Bài 3 — Code point và code unit.** Với `"A€😀"`, tại sao có 3 code points nhưng `String.length() == 4`? Kết quả UTF-8 có bao nhiêu byte?
+**Exercise 3 — Code points and code units.** For `"A€😀"`, why are there 3 code points yet `String.length() == 4`? How many bytes does the UTF-8 result have?
 
-**Bài 4 — Header endian.** Viết lại `NumberByteOrderDemo` với `0x0A0B0C0D`. Dự đoán byte BE/LE và giá trị nhận được khi dùng decoder sai endian.
+**Exercise 4 — Header endianness.** Rewrite `NumberByteOrderDemo` using `0x0A0B0C0D`. Predict the BE/LE bytes and the value obtained when using a wrong-endian decoder.
 
-**Bài 5 — BOM UTF-16.** Vì sao `new String(FF FE 41 00, UTF_16)` và `new String(FF FE 41 00, UTF_16LE)` cho số code points khác nhau trong thí nghiệm Java? Nêu rõ vai trò `U+FEFF`.
+**Exercise 5 — UTF-16 BOM.** Why do `new String(FF FE 41 00, UTF_16)` and `new String(FF FE 41 00, UTF_16LE)` yield different code point counts in the Java experiment? State the role of `U+FEFF`.
 
-**Bài 6 — BOM UTF-8.** Dữ liệu `EF BB BF 41` có chứa một ký tự `U+FEFF` khi decode bằng Java `UTF_8`. Bạn sẽ xử lý dấu này thế nào nếu một format chỉ cho phép chữ `A` và không cho signature?
+**Exercise 6 — UTF-8 BOM.** Data `EF BB BF 41` contains a `U+FEFF` character when decoded with Java `UTF_8`. How would you handle this marker if a format allows only the letter `A` and forbids a signature?
 
-**Bài 7 — Mojibake.** Lấy UTF-8 bytes của `€` và decode bằng ISO-8859-1 như phản ví dụ. So code points và bytes sau khi encode lại bằng UTF-8. Vì sao re-encode không tự khôi phục dữ liệu gốc?
+**Exercise 7 — Mojibake.** Take the UTF-8 bytes of `€` and decode them as ISO-8859-1 as a counterexample. Compare code points and bytes after re-encoding as UTF-8. Why does re-encoding not recover the original data?
 
-**Bài 8 — Strict decoding.** Thử UTF-8 bytes `C3 28`. So `new String(bytes, UTF_8)` với `UTF_8.newDecoder().onMalformedInput(REPORT)`. Khi nào mỗi chính sách phù hợp?
+**Exercise 8 — Strict decoding.** Try UTF-8 bytes `C3 28`. Compare `new String(bytes, UTF_8)` with `UTF_8.newDecoder().onMalformedInput(REPORT)`. When is each policy appropriate?
 
-**Bài 9 — Mixed record.** Sửa `MixedRecordDemo` để thay length 4 byte bằng big-endian, đồng thời đổi decoder đúng theo contract. Payload UTF-8 có cần thay đổi byte order không?
+**Exercise 9 — Mixed record.** Modify `MixedRecordDemo` to change the 4-byte length to big-endian while updating the decoder to match the contract. Does the UTF-8 payload need to change byte order?
 
-**Bài 10 — Sửa lỗi header.** Một receiver nhận `03 00 00 00 43 C3 A0` nhưng đọc 4 byte đầu thành `50331648`. Xác định lỗi ở charset hay byte order; vì sao không nên allocate mảng theo con số sai ấy?
+**Exercise 10 — Fixing a header bug.** A receiver gets `03 00 00 00 43 C3 A0` yet reads the first 4 bytes as `50331648`. Determine whether the bug is in charset or byte order; why should you not allocate an array based on that wrong number?
 
-**Bài 11 — Interoperability.** Một service khác Java gửi `UTF-16LE` không BOM. Hãy chọn decoder phù hợp và test với `41 00 AC 20`. Nếu người viết dùng `UTF_16` generic thay vì `UTF_16LE`, điều gì có thể xảy ra?
+**Exercise 11 — Interoperability.** A non-Java service sends `UTF-16LE` without a BOM. Choose the right decoder and test with `41 00 AC 20`. What could happen if the author used generic `UTF_16` instead of `UTF_16LE`?
 
-**Bài 12 — Đánh giá API.** Một method nhận `String`, ghi `getBytes()` không truyền charset, rồi `putInt(length)` không chọn order. Hãy liệt kê mọi giả định ngầm và viết lại bằng `StandardCharsets.UTF_8`, `ByteOrder` và length tính theo số byte thực tế.
+**Exercise 12 — API review.** A method accepts a `String`, writes `getBytes()` without passing a charset, and then `putInt(length)` without choosing an order. List every implicit assumption and rewrite it using `StandardCharsets.UTF_8`, `ByteOrder`, and a length computed from actual byte count.
 
-## Tài liệu chính thức còn được sử dụng
+## Official Documentation Still Applicable
 
-- [Java SE 17 — `java.nio.charset.StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): các hằng số UTF-8, UTF-16BE, UTF-16LE, UTF-16 và charset chuẩn.
-- [Java SE 17 — `java.nio.charset.Charset`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/Charset.html): khái niệm charset, byte/code-unit conversion, BOM.
-- [Java SE 17 — `java.nio.charset.CharsetDecoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetDecoder.html): cách giải mã byte thành ký tự.
-- [Java SE 17 — `java.nio.charset.CodingErrorAction`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE` và xử lý dữ liệu lỗi.
-- [Java SE 17 — `java.nio.ByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): `order`, `putInt`, `getInt`, `putChar` và raw byte operations.
-- [Java SE 17 — `java.nio.ByteOrder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteOrder.html): big-endian và little-endian.
-- [Java SE 17 — `java.lang.String`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `getBytes(Charset)`, `String(byte[], Charset)`, `length()` và `codePointCount()`.
-- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `readString`/`writeString` với charset tường minh.
+- [Java SE 17 — `java.nio.charset.StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): constants for UTF-8, UTF-16BE, UTF-16LE, UTF-16, and standard charsets.
+- [Java SE 17 — `java.nio.charset.Charset`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/Charset.html): charset concepts, byte/code-unit conversion, BOM.
+- [Java SE 17 — `java.nio.charset.CharsetDecoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetDecoder.html): how bytes are decoded into characters.
+- [Java SE 17 — `java.nio.charset.CodingErrorAction`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE`, and handling invalid data.
+- [Java SE 17 — `java.nio.ByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): `order`, `putInt`, `getInt`, `putChar`, and raw byte operations.
+- [Java SE 17 — `java.nio.ByteOrder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteOrder.html): big-endian and little-endian.
+- [Java SE 17 — `java.lang.String`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `getBytes(Charset)`, `String(byte[], Charset)`, `length()`, and `codePointCount()`.
+- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `readString`/`writeString` with explicit charsets.
 
-**Kết luận:** **Charset** trả lời *ký tự biến thành byte như thế nào*; **byte order** trả lời *các byte của một giá trị nhiều byte được sắp xếp ra sao*. UTF-8 không có hai biến thể little/big-endian; UTF-16 có cách sắp byte của code units và quy tắc BOM cần ghi rõ. Với record chứa cả text và số, định nghĩa charset của payload và endianness của header **riêng biệt**, kiểm chứng bằng hex, xử lý đúng dữ liệu không hợp lệ và không dựa vào mặc định của runtime.
+**Conclusion:** **Charset** answers *how characters turn into bytes*; **byte order** answers *how the bytes of a multi-byte value are arranged*. UTF-8 does not have little/big-endian variants; UTF-16 has code-unit byte ordering and BOM rules that must be documented explicitly. For records containing both text and numbers, define the payload's charset and the header's endianness **separately**, verify with hex, handle invalid data properly, and do not rely on runtime defaults.

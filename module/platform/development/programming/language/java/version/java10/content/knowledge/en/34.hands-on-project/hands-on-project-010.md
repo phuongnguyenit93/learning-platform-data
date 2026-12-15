@@ -1,135 +1,135 @@
-# Java 10 — Thực hành tổng hợp: kiểm thử mã hóa biểu mẫu có dữ liệu tiếng Việt
+# Java 10 — Hands-on Project: Testing Form Encoding with Vietnamese Data
 
-## 1. Mục tiêu bài thực hành
+## 1. Goal of This Hands-on Project
 
-Khi người dùng nhập **“Nguyễn Văn An”**, **“cà phê sữa đá”**, **“Đà Nẵng”** hoặc các chuỗi có dấu, emoji, khoảng trắng và ký tự đặc biệt vào một HTML form, dữ liệu cần được chuyển thành chuỗi byte theo **bộ mã thống nhất** để gửi qua HTTP. Một lỗi rất thường gặp là server nhận được tên thành ký tự lỗi, dấu `+` bị biến thành dấu cách, hoặc giá trị chứa `&` bị tách thành hai tham số.
+When users enter **"Nguyễn Văn An"**, **"cà phê sữa đá"**, **"Đà Nẵng"**, or strings with diacritics, emoji, spaces, and special characters into an HTML form, the data must be serialized into bytes using a **consistent encoding** for HTTP transport. A very common bug is the server receiving garbled characters in names, `+` turning into a space, or values containing `&` getting split into two parameters.
 
-Bài này thực hành đúng định dạng **`application/x-www-form-urlencoded`** cùng **UTF-8**, kiểm thử phép **encode → decode → so sánh kết quả** bằng Java, sau đó xây dựng một HTTP POST **chạy hoàn toàn trên loopback `127.0.0.1`** để kiểm tra dữ liệu tiếng Việt được gửi/nhận đúng.
+This lesson practices the exact **`application/x-www-form-urlencoded`** format with **UTF-8**, testing **encode → decode → result comparison** in Java, and then building an HTTP POST **running entirely over loopback `127.0.0.1`** to verify Vietnamese data is sent and received accurately.
 
-Đây là kiến thức **vẫn còn áp dụng trên Java hiện đại**. Điểm gắn với Java 10 là hai overloads được thêm từ **Java 10**:
+This knowledge **remains applicable in modern Java**. The Java 10 connection comes from two overloads added in **Java 10**:
 
 ```java
 URLEncoder.encode(String value, Charset charset);
 URLDecoder.decode(String value, Charset charset);
 ```
 
-Hai dòng trên là **chữ ký API minh họa**, không phải Java statements hoàn chỉnh. Trong code thật ta gọi:
+These two lines are **illustrative API signatures**, not complete Java statements. In real code we call:
 
 ```java
 URLEncoder.encode(text, StandardCharsets.UTF_8);
 URLDecoder.decode(encoded, StandardCharsets.UTF_8);
 ```
 
-Sử dụng `Charset` tường minh giúp tránh phụ thuộc vào default charset của hệ điều hành/JVM. Dù Java các bản mới có default charset tiến gần UTF-8, **truyền explicit `StandardCharsets.UTF_8` vẫn là cách bảo đảm protocol đúng và dễ review**.
+Passing an explicit `Charset` avoids depending on the OS or JVM default charset. Even though newer Java versions move the default charset toward UTF-8, **passing `StandardCharsets.UTF_8` explicitly remains the safest way to keep protocols unambiguous and code easy to review**.
 
-### Sau bài này bạn sẽ làm được
+### After This Lesson, You Will Be Able To
 
-1. Giải thích từng bước biến chuỗi tiếng Việt thành UTF-8 bytes và `%HH`.
-2. Dùng đúng `URLEncoder.encode(..., StandardCharsets.UTF_8)` và `URLDecoder.decode(..., StandardCharsets.UTF_8)`.
-3. Phân biệt `application/x-www-form-urlencoded` với URL path, URI và query syntax nói chung.
-4. Kiểm tra `space → +` và `literal + → %2B`.
-5. Kiểm tra đúng các ký tự `&`, `=`, `%`, dấu cách không ngắt, xuống dòng CRLF và emoji.
-6. Bảo toàn **nhiều trường trùng tên**, thứ tự tham số, khóa tiếng Việt và giá trị rỗng.
-7. Hiểu Unicode **NFC/NFD**, vì sao hai chuỗi trông giống nhau chưa chắc có bytes giống nhau.
-8. Bắt lỗi escape `%` thiếu/không hợp lệ và phân biệt với lỗi **UTF-8 bytes không hợp lệ**.
-9. Tránh giải mã hai lần với `URI.getQuery()`.
-10. Gửi một form POST qua `HttpClient` và xử lý bằng `HttpServer` trong môi trường test Java 17+.
-11. Viết assertions tin cậy, có cả positive và negative tests.
-12. Tổ chức form encoding trong ứng dụng mà không làm yếu validation, logging hoặc bảo mật.
+1. Explain step by step how Vietnamese strings become UTF-8 bytes and `%HH` sequences.
+2. Properly use `URLEncoder.encode(..., StandardCharsets.UTF_8)` and `URLDecoder.decode(..., StandardCharsets.UTF_8)`.
+3. Distinguish `application/x-www-form-urlencoded` from URL paths, URIs, and general query syntax.
+4. Test `space → +` and `literal + → %2B`.
+5. Properly test `&`, `=`, `%`, non-breaking spaces, CRLF line breaks, and emoji.
+6. Preserve **repeated field names**, parameter ordering, Vietnamese keys, and empty values.
+7. Understand Unicode **NFC/NFD**, and why two visually identical strings may not share the same bytes.
+8. Catch missing or invalid `%` escapes and distinguish them from **invalid UTF-8 byte sequences**.
+9. Avoid double-decoding with `URI.getQuery()`.
+10. Send a POST form via `HttpClient` and handle it with `HttpServer` in a Java 17+ test environment.
+11. Write reliable assertions covering both positive and negative tests.
+12. Organize form encoding in applications without weakening validation, logging, or security.
 
-**Special Note:** ví dụ dùng các API còn hiện hành. `URLEncoder` và `URLDecoder` overload với `Charset` có từ Java 10; `java.net.http.HttpClient` xuất hiện dạng chính thức từ Java 11 nên được dùng trong bài kiểm thử Java 17+, **không gán nhầm HttpClient là API chuẩn Java 10**.
+**Special Note:** examples use currently applicable APIs. The `URLEncoder` and `URLDecoder` overloads taking `Charset` arrived in Java 10; `java.net.http.HttpClient` was standardized in Java 11 and is used in the Java 17+ integration test—**do not mislabel `HttpClient` as a standard Java 10 API**.
 
-## 2. `application/x-www-form-urlencoded` chính xác là gì?
+## 2. What Exactly Is `application/x-www-form-urlencoded`?
 
-Đây là định dạng lâu đời nhưng vẫn rất phổ biến của các HTML forms. Một form gồm **danh sách có thứ tự các cặp tên/giá trị**.
+It is a long-standing yet still ubiquitous format for HTML forms. A form consists of an **ordered list of name/value pairs**.
 
-Ví dụ dữ liệu logic:
+Logical data example:
 
-| Tên trường | Giá trị |
+| Field name | Value |
 |---|---|
 | `họ tên` | `Nguyễn Văn An` |
 | `món` | `cà phê sữa đá` |
 | `tag` | `Java` |
 | `tag` | `Tiếng Việt` |
 
-Khi biểu diễn theo định dạng này:
-- **Tên trường** và **giá trị trường** được encode **riêng biệt**;
-- Dùng `=` ngăn tên với giá trị đã encode;
-- Dùng `&` ngăn các cặp;
-- Dùng `+` cho dấu cách ASCII U+0020 trong dữ liệu;
-- Các byte không thuộc nhóm được phép giữ nguyên thành `%HH`;
-- UTF-8 là charset được khuyến nghị/sử dụng để liên thông.
+When represented in this format:
+- **Field names** and **field values** are encoded **separately**;
+- `=` separates the encoded name from the encoded value;
+- `&` separates pairs;
+- `+` represents ASCII space U+0020 in data;
+- Bytes outside the allowed unescaped set become `%HH`;
+- UTF-8 is the recommended/standard charset for interoperability.
 
-Dạng trừu tượng:
+Abstract form:
 
 ```text
 encodedName1=encodedValue1&encodedName2=encodedValue2
 ```
 
-Một chi tiết quan trọng từ **WHATWG URL Standard**: `application/x-www-form-urlencoded` được định nghĩa trên **danh sách các tuples name/value**, vì vậy **các tên bị lặp phải được bảo toàn** nếu ngữ nghĩa ứng dụng cần chúng.
+An important detail from the **WHATWG URL Standard**: `application/x-www-form-urlencoded` is defined over a **list of name/value tuples**, so **repeated names must be preserved** when application semantics need them.
 
-**Không nên** parse thẳng form bằng `Map<String, String>` nếu dữ liệu có thể gồm nhiều giá trị cùng key, như checkbox group hay danh sách `tag`.
+**Do not** parse forms straight into `Map<String, String>` when data can contain multiple values for the same key, such as checkbox groups or a list of `tag`s.
 
-## 3. Điểm mới Java 10: overload nhận `Charset`
+## 3. What's New in Java 10: Overloads Accepting `Charset`
 
-Trước khi có overload mới, ứng dụng Java có thể gọi:
+Before the new overloads, Java applications could call:
 
 ```java
 URLEncoder.encode(text, "UTF-8");
 URLDecoder.decode(encoded, "UTF-8");
 ```
 
-Cặp overload trên vẫn tồn tại, nhưng tham số charset là **String**, và phương thức có thể khai báo `UnsupportedEncodingException`.
+That overload pair still exists, yet its charset parameter is a **`String`**, and the methods declare `UnsupportedEncodingException`.
 
-Java 10 bổ sung:
+Java 10 added:
 
 ```java
 URLEncoder.encode(text, StandardCharsets.UTF_8);
 URLDecoder.decode(encoded, StandardCharsets.UTF_8);
 ```
 
-Ưu điểm:
-- Không phải viết literal tên bộ mã và không gặp lỗi gõ `"UTF8-X"`;
-- Không phải xử lý checked exception chỉ vì tên charset có sẵn;
-- Dễ kiểm thử và đọc code;
-- Giữ ý định protocol **UTF-8** rõ ràng.
+Advantages:
+- No string literals for charset names and no typos like `"UTF8-X"`;
+- No checked exception handling just for a standard built-in charset;
+- Easier to test and read;
+- Keeps the **UTF-8** protocol intent explicit.
 
-### 3.1. Đừng dùng overload không khai báo charset
+### 3.1. Do Not Use the Charset-Less Overload
 
-Tránh:
+Avoid:
 
 ```java
-// Anti-pattern: default charset phụ thuộc môi trường
+// Anti-pattern: environment-dependent default charset
 URLEncoder.encode(text);
 URLDecoder.decode(encoded);
 ```
 
-Các overload một đối số là **deprecated** vì phụ thuộc default encoding, nên kết quả có thể khác nhau theo môi trường và không phù hợp với hệ thống cần định dạng giao tiếp rõ ràng.
+The single-argument overloads are **deprecated** because they depend on default encoding, causing results to vary across environments and making them unsuitable for systems needing deterministic wire formats.
 
-### 3.2. Không cần tự cài bảng mã Việt Nam
+### 3.2. No Need for Custom Vietnamese Encodings
 
-`StandardCharsets.UTF_8` hỗ trợ toàn bộ Unicode, bao gồm:
-- Dấu tiếng Việt: `ă â ê ô ơ ư đ`;
-- Chữ có dấu tổ hợp: `ễ ắ ộ ỳ`;
-- Ký tự Trung/Nhật/Hàn khi cùng form;
-- Emoji và ký tự ngoài BMP, ví dụ `🇻🇳`.
+`StandardCharsets.UTF_8` supports all of Unicode, including:
+- Vietnamese characters: `ă â ê ô ơ ư đ`;
+- Combined diacritics: `ễ ắ ộ ỳ`;
+- CJK characters within the same form;
+- Emoji and supplementary characters outside the BMP, such as `🇻🇳`.
 
-**Không** chuyển tiếng Việt sang ASCII không dấu để “né lỗi encoding”, trừ khi business requirement có một trường dữ liệu riêng cho dạng không dấu.
+**Do not** strip Vietnamese accents to ASCII to "avoid encoding bugs," unless a business requirement explicitly calls for an accent-stripped search field.
 
-## 4. Cơ chế UTF-8 → phần trăm `%HH`
+## 4. Mechanism: UTF-8 → Percent Encoding `%HH`
 
-`URLEncoder.encode(String, UTF_8)` trước hết biểu diễn những ký tự cần escape bằng **UTF-8 bytes**, sau đó mỗi byte cần encode được viết thành dấu `%` và **hai ký tự hexadecimal**.
+`URLEncoder.encode(String, UTF_8)` first encodes characters requiring escaping into **UTF-8 bytes**, then writes each byte needing escaping as `%` followed by **two hexadecimal characters**.
 
-Ví dụ `ễ` trong từ `Nguyễn`:
-- UTF-8 là ba bytes `E1 BB 85`;
-- Form-encoded representation là **`%E1%BB%85`**.
+Example `ễ` in `Nguyễn`:
+- UTF-8 is three bytes `E1 BB 85`;
+- Form-encoded representation is **`%E1%BB%85`**.
 
-Tương tự:
+Similarly:
 - `ă` → UTF-8 `C4 83` → `%C4%83`;
-- Space U+0020 → `+` trong form encoding;
-- `+` trong dữ liệu → `%2B`.
+- Space U+0020 → `+` in form encoding;
+- `+` in data → `%2B`.
 
-Bởi vậy:
+Therefore:
 
 ```text
 Input:    Nguyễn Văn An
@@ -137,93 +137,93 @@ Encoded:  Nguy%E1%BB%85n+V%C4%83n+An
 Decoded:  Nguyễn Văn An
 ```
 
-**Đây là kết quả thực nghiệm trên OpenJDK 24.0.2**, và phù hợp cách form encoding dùng UTF-8.
+**This was verified experimentally on OpenJDK 24.0.2** and matches how form encoding uses UTF-8.
 
-### 4.1. Mỗi `%HH` là một byte, không phải một ký tự Unicode
+### 4.1. Each `%HH` Is One Byte, Not One Unicode Character
 
-Ví dụ `ễ` được encode thành **ba chuỗi `%HH`** vì ba UTF-8 bytes. Không suy rằng một ký tự tiếng Việt luôn thành đúng một `%XX`.
+For instance, `ễ` encodes as **three `%HH` sequences** because of its three UTF-8 bytes. Never assume one Vietnamese character always becomes one `%XX`.
 
-Khi decode, `URLDecoder` gom các byte percent-encoded phù hợp rồi dùng `UTF_8` để tái tạo chuỗi Unicode.
+When decoding, `URLDecoder` collects consecutive percent-encoded bytes and applies `UTF_8` to reconstruct the Unicode string.
 
-### 4.2. Encoding làm tăng kích thước dữ liệu
+### 4.2. Encoding Expands Data Size
 
-Một chuỗi 10 ký tự tiếng Việt có thể chứa hơn 10 bytes trong UTF-8 và dài hơn nhiều trong form body sau khi percent-encode.
+A 10-character Vietnamese string can take far more than 10 bytes in UTF-8, and become much longer in the form body after percent-encoding.
 
-Đừng giới hạn form theo số **ký tự hiển thị** rồi suy ra giới hạn số **bytes gửi qua HTTP**. Cần xét:
-- `String.length()` trong Java đếm UTF-16 code units;
-- UTF-8 tính theo số bytes;
-- Percent-encoded ASCII body có thể dài gấp ba mỗi byte cần escape;
-- Emoji có thể dùng bốn UTF-8 bytes và thành bốn `%HH`.
+Do not limit a form by **display character count** assuming that bounds **HTTP bytes transmitted**. Consider:
+- Java `String.length()` counts UTF-16 code units;
+- UTF-8 counts bytes;
+- A percent-encoded ASCII body can expand up to 3x per escaped byte;
+- Emoji can use four UTF-8 bytes, becoming four `%HH` sequences.
 
-Trong production, giới hạn **request body bytes**, số lượng fields và length của từng value theo chính sách server.
+In production, enforce limits on **request body bytes**, field counts, and individual value lengths per server policy.
 
-## 5. Những ký tự dễ gây lỗi
+## 5. Characters That Commonly Cause Bugs
 
-| Dữ liệu đầu vào | Form encoded UTF-8 | Ý nghĩa |
+| Input data | Form-encoded UTF-8 | Meaning |
 |---|---|---|
-| `a b` | `a+b` | Space U+0020 đổi thành `+` |
-| `a+b` | `a%2Bb` | Plus nguyên gốc bắt buộc escape |
-| `a&b` | `a%26b` | `&` không được chia nhầm field |
-| `x=1` | `x%3D1` | `=` trong value là dữ liệu |
-| `50%` | `50%25` | `%` phải escape |
-| `a/b` | `a%2Fb` | Slash trong form component |
-| `a?b` | `a%3Fb` | Question mark là dữ liệu |
-| `a#b` | `a%23b` | Dấu thăng là dữ liệu |
+| `a b` | `a+b` | Space U+0020 becomes `+` |
+| `a+b` | `a%2Bb` | Literal plus must be escaped |
+| `a&b` | `a%26b` | `&` must not split fields |
+| `x=1` | `x%3D1` | `=` inside a value is data |
+| `50%` | `50%25` | `%` must be escaped |
+| `a/b` | `a%2Fb` | Slash in a form component |
+| `a?b` | `a%3Fb` | Question mark is data |
+| `a#b` | `a%23b` | Hash sign is data |
 | `a@b` | `a%40b` | At sign |
-| `a\rb` | `a%0Db` | CR khi giá trị thực chứa CR |
-| `a\nb` | `a%0Ab` | LF khi giá trị thực chứa LF |
-| `a\r\nb` | `a%0D%0Ab` | CRLF khi giá trị thực chứa CRLF |
-| `*` | `*` | Nằm trong nhóm được URLEncoder giữ nguyên |
-| `~` | `%7E` | URLEncoder form-encodes dấu ~ |
-| `a b` (NBSP U+00A0) | `a%C2%A0b` | Không phải dấu cách U+0020 |
+| `a\rb` | `a%0Db` | CR when the actual value contains CR |
+| `a\nb` | `a%0Ab` | LF when the actual value contains LF |
+| `a\r\nb` | `a%0D%0Ab` | CRLF when the actual value contains CRLF |
+| `*` | `*` | In the set preserved unescaped by `URLEncoder` |
+| `~` | `%7E` | `URLEncoder` form-encodes `~` |
+| `a b` (NBSP U+00A0) | `a%C2%A0b` | Not ASCII space U+0020 |
 
-Lưu ý các ký hiệu `\n` và `\r` ở bảng là **escape notation**; code thật phải sử dụng `"\n"` hoặc `"\r\n"` để tạo control characters.
+Note that `\n` and `\r` in the table are **escape notation**; actual Java code uses `"\n"` or `"\r\n"` to create control characters.
 
-### 5.1. Space vs plus
+### 5.1. Space vs. Plus
 
-Đây là quy tắc quan trọng nhất:
+This is the most important rule:
 
 ```text
-Dữ liệu "a b"  --> "a+b"   --> decode --> "a b"
-Dữ liệu "a+b"  --> "a%2Bb" --> decode --> "a+b"
+Data "a b"  --> "a+b"   --> decode --> "a b"
+Data "a+b"  --> "a%2Bb" --> decode --> "a+b"
 ```
 
-Nếu developer gửi **dấu `+` thô** khi muốn biểu diễn plus trong value, server áp dụng form decoding sẽ hiểu nó là **space**.
+If a developer sends a **raw `+`** intending a literal plus inside a value, a server applying form decoding interprets it as a **space**.
 
-Không dùng `replace("+", " ")` rồi tự decode phần còn lại không theo chuẩn; dùng `URLDecoder.decode(..., UTF_8)` trên **mỗi value được tách đúng**.
+Do not call `replace("+", " ")` and hand-decode the rest non-standardly; call `URLDecoder.decode(..., UTF_8)` on **each properly split name/value**.
 
-### 5.2. Dấu `&` và `=`
+### 5.2. `&` and `=`
 
-Một giá trị `"a+b & x=1%"` cần được encode thành chuỗi có những đoạn:
+A value `"a+b & x=1%"` must encode into a string containing:
 
 ```text
 a%2Bb+%26+x%3D1%25
 ```
 
-Nếu ghép thẳng vào:
+If concatenated directly:
 
 ```text
 note=a+b & x=1%
 ```
 
-bộ phân tích form có thể:
-- Biến `+` thành space;
-- Xem `&` là dấu phân cách trường;
-- Xem `=` là ngăn tên/giá trị của một trường khác;
-- Hiểu `%` thiếu 2 chữ hex là escape lỗi.
+the form parser may:
+- Turn `+` into a space;
+- Treat `&` as a field delimiter;
+- Treat `=` as the name/value separator of another field;
+- Treat `%` without two hex digits as a malformed escape.
 
-**Nguyên tắc:** encode **tên** và **giá trị** riêng, sau đó mới ghép các ký tự phân cách `=` và `&`.
+**Rule:** encode **name** and **value** individually first, and only then join them with `=` and `&` delimiters.
 
-## 6. Hàm tiện ích hoàn chỉnh — `FormCodec.java`
+## 6. Complete Utility — `FormCodec.java`
 
-Để tái sử dụng và tránh lỗi ghép chuỗi thủ công, xây dựng `FormCodec` có:
-- `encode(String)` và `decode(String)` dùng UTF-8;
-- `encodePairs(List<Pair>)` giữ nguyên thứ tự các cặp và tên trùng;
-- `decodePairs(String)` tách `&` trước, rồi chỉ lấy dấu `=` **đầu tiên** trong từng cặp;
-- Giữ những giá trị rỗng;
-- Từ chối percent escape không hợp lệ thông qua `URLDecoder`.
+For reuse and to avoid manual string-concatenation mistakes, build `FormCodec` with:
+- `encode(String)` and `decode(String)` using UTF-8;
+- `encodePairs(List<Pair>)` preserving pair order and duplicate names;
+- `decodePairs(String)` splitting on `&` first, then splitting on only the **first** `=` in each pair;
+- Preserving empty values;
+- Rejecting invalid percent escapes via `URLDecoder`.
 
-Lưu tệp **`FormCodec.java`**:
+Save **`FormCodec.java`**:
 
 ```java
 import java.net.URLDecoder;
@@ -286,67 +286,67 @@ public final class FormCodec {
 }
 ```
 
-### 6.1. Vì sao dùng `record Pair`?
+### 6.1. Why Use `record Pair`?
 
-`record` cung cấp `equals`/`hashCode` theo giá trị. Nhờ vậy có thể kiểm thử trực tiếp:
+`record` provides value-based `equals`/`hashCode`. That allows direct assertions:
 
 ```java
 decodedPairs.equals(originalPairs)
 ```
 
-**`record` được chuẩn hóa từ Java 16**, không phải Java 10. Bài thực hành yêu cầu Java 17+ nên dùng record là hợp lệ và hiện đại. Nếu bạn cần mã Java 10 đúng phiên bản ngôn ngữ, thay record bằng class có constructor, getters và `equals`.
+**`record` was standardized in Java 16**, not Java 10. This hands-on project targets Java 17+, so `record` is valid and idiomatic. If you need Java 10 source compatibility, replace the record with a class having a constructor, getters, and `equals`.
 
-### 6.2. Vì sao trả về `List<Pair>` mà không phải `Map<String,String>`?
+### 6.2. Why Return `List<Pair>` Instead of `Map<String,String>`?
 
-Vì HTML forms có thể có nhiều trường tên `tag`:
+Because HTML forms can contain multiple fields named `tag`:
 
 ```text
 tag=Java&tag=Ti%E1%BA%BFng+Vi%E1%BB%87t
 ```
 
-`List<Pair>` giữ đủ hai occurrences và thứ tự. Chuyển sang `Map<String,String>` bằng `put` có thể làm mất một giá trị.
+`List<Pair>` preserves both occurrences and their order. Storing into `Map<String,String>` via `put` would overwrite one value.
 
-### 6.3. Quy tắc parse
+### 6.3. Parsing Rules
 
-Đối với một phần tử:
+For an item:
 
 ```text
 key=a%3Db
 ```
 
-Hàm nhận:
-- name raw = `key`;
-- value raw = `a%3Db`;
-- value decoded = `a=b`.
+The function extracts:
+- raw name = `key`;
+- raw value = `a%3Db`;
+- decoded value = `a=b`.
 
-Với:
+For:
 
 ```text
 flag
 ```
 
-Hàm coi:
+The function treats it as:
 - name = `flag`;
 - value = empty string.
 
-Với chuỗi `&` liên tiếp tạo đoạn rỗng, hàm **bỏ qua đoạn rỗng**, phù hợp hướng tiếp cận phổ biến của form parser. Nếu ứng dụng cần phân biệt chính xác mọi tình huống “không có equals” và “equals rỗng”, phải lưu thêm metadata thay vì chỉ record Pair.
+When consecutive `&` produce empty segments, the function **skips empty segments**, matching common form-parser practice. If an application needs to distinguish "no equals sign" from "empty after equals sign," store additional metadata instead of only `Pair`.
 
-### 6.4. Giới hạn bảo mật của `FormCodec` mẫu
+### 6.4. Security Limitations of the Sample `FormCodec`
 
-Hàm mẫu phục vụ học và test; nó **chưa**:
-- Giới hạn tổng kích thước request;
-- Giới hạn số cặp form;
-- Giới hạn độ dài tên/giá trị;
-- Kiểm tra content type / charset từ request;
-- Kiểm tra authentication/authorization;
-- Áp dụng domain validation;
-- Từ chối byte sequences UTF-8 lỗi ở chế độ strict.
+The sample utility is for learning and testing; it **does not yet**:
+- Bound total request size;
+- Bound the number of form pairs;
+- Bound name/value lengths;
+- Verify request `Content-Type` / charset;
+- Perform authentication or authorization;
+- Enforce domain validation;
+- Reject malformed UTF-8 byte sequences in strict mode.
 
-Khi đưa vào server thật, hãy đặt các giới hạn **trước khi** đọc toàn bộ body, dùng framework HTTP parser đáng tin và kiểm soát validation sau khi decode.
+In a real server, enforce size limits **before** reading the full body, use a battle-tested HTTP framework parser, and apply validation after decoding.
 
-## 7. Chương trình kiểm thử 1 — dữ liệu tiếng Việt và ký tự đặc biệt
+## 7. Test Program 1 — Vietnamese Data and Special Characters
 
-Tạo tệp **`VietnameseFormDemo.java`**:
+Create **`VietnameseFormDemo.java`**:
 
 ```java
 import java.net.URLDecoder;
@@ -444,23 +444,23 @@ public class VietnameseFormDemo {
 }
 ```
 
-### 7.1. Biên dịch
+### 7.1. Compile
 
-Đặt `FormCodec.java` và `VietnameseFormDemo.java` trong cùng thư mục:
+Place `FormCodec.java` and `VietnameseFormDemo.java` in the same folder:
 
 ```bash
 javac --release 17 -encoding UTF-8 FormCodec.java VietnameseFormDemo.java
 ```
 
-Chạy:
+Run:
 
 ```bash
 java VietnameseFormDemo
 ```
 
-### 7.2. Stdout chính xác đã kiểm chứng
+### 7.2. Exact Verified Stdout
 
-Trên OpenJDK **24.0.2**, biên dịch bằng `javac --release 17`, chương trình in:
+On OpenJDK **24.0.2**, compiled with `javac --release 17`, the program prints:
 
 ```text
 encodedName=Nguy%E1%BB%85n+V%C4%83n+An
@@ -482,73 +482,73 @@ looksSameAfterNfc=true
 rawBytesDifferent=true
 ```
 
-### 7.3. Ý nghĩa từng nhóm assertions
+### 7.3. Meaning of Each Assertion Group
 
-- `roundTrip=true`: encode/decode với cùng UTF-8 bảo toàn tên tiếng Việt.
-- `fields=8`: danh sách có tám cặp form.
-- `pairsRoundTrip=true`: bảo toàn **cả name/value lẫn thứ tự và những trường trùng**.
-- `repeatedTags=2`: có hai cặp `tag`.
-- Các cờ `encodedPlus/Ampersand/Equals/Percent`: ký tự điều khiển cú pháp không phá cấu trúc form.
-- `encodedCRLF=true`: cặp xuống dòng CR+LF của trường được mã hóa đúng.
-- `emptyPreserved=true`: một empty field không bị mất.
-- `looksSameAfterNfc=true` và `rawBytesDifferent=true`: Unicode normalization là một mối quan tâm khác với đúng charset.
+- `roundTrip=true`: encoding and decoding with the same UTF-8 preserves the Vietnamese name.
+- `fields=8`: the list has eight form pairs.
+- `pairsRoundTrip=true`: preserves **names, values, order, and repeated fields**.
+- `repeatedTags=2`: two `tag` pairs exist.
+- `encodedPlus/Ampersand/Equals/Percent` flags: syntax control characters do not break form structure.
+- `encodedCRLF=true`: the field's CR+LF line break is encoded properly.
+- `emptyPreserved=true`: an empty field is not dropped.
+- `looksSameAfterNfc=true` and `rawBytesDifferent=true`: Unicode normalization is a separate concern from picking the right charset.
 
-## 8. Unicode tiếng Việt: NFC và NFD
+## 8. Vietnamese Unicode: NFC and NFD
 
-**UTF-8 không tự chuẩn hóa Unicode.**
+**UTF-8 does not normalize Unicode automatically.**
 
-Hai chuỗi có thể hiển thị giống nhau trên màn hình:
-- Ký tự tiền tổ hợp **`ế`** (U+1EBF);
-- Dãy **`e` + combining circumflex U+0302 + combining acute U+0301**.
+Two strings can look identical on screen:
+- Precomposed **`ế`** (U+1EBF);
+- Sequence **`e` + combining circumflex U+0302 + combining acute U+0301**.
 
-Cả hai có thể hiển thị trông giống `ế`, nhưng là **hai chuỗi mã code points khác nhau**, nên:
-- Java `String.equals` có thể trả false;
-- UTF-8 bytes khác nhau;
-- `URLEncoder.encode(..., UTF_8)` cho chuỗi percent encoding khác nhau.
+Both render like `ế`, yet are **two distinct code-point sequences**, so:
+- Java `String.equals` returns `false`;
+- UTF-8 bytes differ;
+- `URLEncoder.encode(..., UTF_8)` produces different percent-encoded strings.
 
-Trong ví dụ:
- 
+In the example:
+
 ```java
 String composed = "\u1EBF";
 String decomposed = "e\u0302\u0301";
 ```
 
-Khi dùng:
+When applying:
 
 ```java
 Normalizer.normalize(text, Normalizer.Form.NFC)
 ```
 
-hai chuỗi tương ứng có thể được canonical-normalize thành dạng NFC giống nhau.
+canonically equivalent strings are normalized to identical NFC form.
 
-### 8.1. Encoding đúng không giải quyết hết vấn đề tìm kiếm/tên người
+### 8.1. Correct Encoding Does Not Solve All Search/Name Problems
 
-Nếu yêu cầu nghiệp vụ so sánh các tên được nhập từ nhiều nguồn, cần quyết định **chính sách normalization**:
-- Lưu dữ liệu gốc hay dạng chuẩn hóa?
-- Search có cần accent-insensitive matching không?
-- Tên hiển thị có giữ chính tả gốc không?
-- Có được chuẩn hóa NFKC hay có rủi ro thay ý nghĩa?
-- Có yêu cầu audit field raw input?
+If business requirements compare names entered from multiple sources, decide a **normalization policy**:
+- Store original input or normalized form?
+- Should search use accent-insensitive matching?
+- Must display names retain original spelling?
+- Is NFKC permitted, or could it alter meaning?
+- Is an audit field of raw input required?
 
-**Không tự bỏ dấu tiếng Việt** hoặc dùng `Normalizer.Form.NFKC` cho mọi field mà chưa có domain rules; normalization có thể thay cách một số ký tự được biểu diễn.
+**Do not automatically strip Vietnamese diacritics** or apply `Normalizer.Form.NFKC` to every field without domain rules; normalization can alter how certain characters are represented.
 
-### 8.2. Round-trip test đúng điều gì?
+### 8.2. What Does a Round-Trip Test Actually Verify?
 
-`decode(encode(value, UTF_8), UTF_8).equals(value)` kiểm tra rằng form encoding không làm mất nội dung chuỗi Java **có Unicode hợp lệ** và đang được xử lý trong cùng charset.
+`decode(encode(value, UTF_8), UTF_8).equals(value)` checks that form encoding loses no content of a Java string **containing valid Unicode** processed under the same charset.
 
-Nó **không** yêu cầu hai chuỗi Unicode tương đương về mặt thị giác phải có cùng encoding. Việc canonical normalization là **một bước nghiệp vụ riêng**.
+It **does not** require two visually equivalent Unicode strings to share the same encoding. Canonical normalization is a **separate business step**.
 
-### 8.3. Emoji và surrogate pairs
+### 8.3. Emoji and Surrogate Pairs
 
-Java `String` lưu text dưới UTF-16 code units. Ký tự ngoài BMP dùng surrogate pairs, nhưng UTF-8 có biểu diễn riêng. Ví dụ `"☕🇻🇳"` qua `URLEncoder` và `URLDecoder` đã được kiểm thử bảo toàn giá trị trong `pairsRoundTrip=true`.
+Java `String` stores text as UTF-16 code units. Characters outside the BMP use surrogate pairs, while UTF-8 uses its own multi-byte encoding. `"☕🇻🇳"` through `URLEncoder` and `URLDecoder` was verified to preserve value in `pairsRoundTrip=true`.
 
-Không viết vòng lặp tự duyệt từng `char` rồi percent-encode từng đơn vị UTF-16 như một ký tự Unicode riêng; hãy để `URLEncoder` làm việc với charset.
+Never write a manual loop iterating over each `char` and percent-encoding each UTF-16 code unit as an independent Unicode character; let `URLEncoder` work with the charset.
 
-## 9. Chương trình kiểm thử 2 — đầu vào lỗi, dấu `=` và trường không có giá trị
+## 9. Test Program 2 — Malformed Input, `=` Signs, and Value-Less Fields
 
-Form decoder cần nhận diện **escape sequences không hợp lệ**.
+A form decoder needs to detect **invalid escape sequences**.
 
-Tạo tệp **`MalformedFormDemo.java`**:
+Create **`MalformedFormDemo.java`**:
 
 ```java
 import java.net.URLDecoder;
@@ -586,14 +586,14 @@ public class MalformedFormDemo {
 }
 ```
 
-Biên dịch và chạy cùng `FormCodec.java`:
+Compile and run together with `FormCodec.java`:
 
 ```bash
 javac --release 17 -encoding UTF-8 FormCodec.java MalformedFormDemo.java
 java MalformedFormDemo
 ```
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 24.0.2:**
+**Exact verified stdout on OpenJDK 24.0.2:**
 
 ```text
 rejected=%
@@ -604,43 +604,43 @@ onlyFirstEqualsIsDelimiter=true
 nameOnlyHasEmptyValue=true
 ```
 
-### 9.1. Phân biệt hai loại lỗi
+### 9.1. Distinguishing Two Kinds of Errors
 
-**Lỗi 1 — phần trăm không hợp lệ:**
+**Error 1 — invalid percent syntax:**
 
-- `%`: thiếu hai hex digits;
-- `%A`: escape chưa đủ hai hex digits;
-- `%ZZ`: hai ký tự không phải hexadecimal.
+- `%`: missing two hex digits;
+- `%A`: incomplete two-digit hex escape;
+- `%ZZ`: non-hexadecimal characters.
 
-Trong overload này, chúng bị `URLDecoder` từ chối bằng `IllegalArgumentException` trên JDK đã kiểm tra. Oracle docs cũng tài liệu hóa `IllegalArgumentException` đối với malformed escapes.
+In this overload, `URLDecoder` rejected all three with `IllegalArgumentException` on the tested JDK. Oracle docs also document `IllegalArgumentException` for malformed escapes.
 
-**Lỗi 2 — bytes percent-encoded không tạo UTF-8 hợp lệ:**
+**Error 2 — percent-encoded bytes do not form valid UTF-8:**
 
 ```text
 %C3%28
 ```
 
-Đây là phần trăm hợp lệ về mặt cú pháp (`C3` và `28` đều hex), nhưng dãy bytes không tạo một UTF-8 sequence đúng. Oracle `URLDecoder.decode(String, Charset)` tài liệu hóa việc thay thế **erroneous bytes** bằng replacement character của charset. Trong thử nghiệm, kết quả có **U+FFFD** nên `invalidUtf8HasReplacement=true`.
+This is syntactically valid percent encoding (`C3` and `28` are hex), yet the byte sequence is not valid UTF-8. Oracle `URLDecoder.decode(String, Charset)` documents replacing **erroneous bytes** with the charset's replacement character. In testing, the result contained **U+FFFD**, so `invalidUtf8HasReplacement=true`.
 
-**Không được giả định `URLDecoder` luôn ném exception cho mọi lỗi encoding UTF-8.** Nếu ứng dụng có chính sách bắt buộc UTF-8 strict, cần kiểm tra **raw bytes** bằng `CharsetDecoder` với `CodingErrorAction.REPORT` ở đúng giai đoạn, hoặc dùng một form parser có chế độ reject malformed inputs.
+**Never assume `URLDecoder` always throws an exception for every UTF-8 encoding error.** If the application enforces strict UTF-8, validate **raw bytes** using a `CharsetDecoder` with `CodingErrorAction.REPORT` at the right stage, or use a form parser configured to reject malformed inputs.
 
-### 9.2. Vì sao kiểm tra byte-level quan trọng?
+### 9.2. Why Byte-Level Checking Matters
 
-Nếu hệ thống thực hiện kiểm tra an ninh trên raw bytes, rồi một tầng khác decode bằng replacement semantics, có thể xuất hiện **bất nhất giữa các tầng**. Hãy quyết định rõ:
-- Chấp nhận replacement U+FFFD hay từ chối toàn bộ request?
-- Có cảnh báo/audit input lỗi không?
-- Có giới hạn ký tự control không?
-- Có cần Unicode normalization không?
+If security checks inspect raw bytes while another layer decodes with replacement semantics, **inconsistencies between layers** can arise. Decide explicitly:
+- Accept replacement U+FFFD or reject the entire request?
+- Log or audit malformed inputs?
+- Restrict control characters?
+- Apply Unicode normalization?
 
-Không tiếp tục xử lý dữ liệu **mơ hồ về cách decode** trong một chức năng nhạy cảm về bảo mật.
+Never continue processing data with **ambiguous decoding behavior** in security-sensitive flows.
 
-## 10. Không decode toàn bộ URL như một form value
+## 10. Do Not Decode an Entire URL as a Form Value
 
-**`URLEncoder` không phải bộ mã hóa URL path tổng quát.** Tên API dễ làm người mới hiểu nhầm.
+**`URLEncoder` is not a general URL path encoder.** The API name frequently misleads beginners.
 
-`URLEncoder.encode` được đặc tả cho **`application/x-www-form-urlencoded`**. Nó mã hóa space thành `+` và có tập ký tự được giữ nguyên/escape theo quy tắc riêng của form.
+`URLEncoder.encode` is specified for **`application/x-www-form-urlencoded`**. It encodes spaces as `+` and follows form-specific reserved/unescaped character rules.
 
-Trong khi đó, URL gồm nhiều thành phần:
+Meanwhile, a URL has distinct components:
 
 ```text
 scheme://host:port/path?name=value&tag=...
@@ -648,11 +648,11 @@ scheme://host:port/path?name=value&tag=...
                  path   query          form-like parameters (if server uses form rules)
 ```
 
-Mỗi thành phần có quy tắc biểu diễn riêng. Không lấy nguyên URL `https://.../?q=...` đưa qua `URLEncoder.encode` rồi dùng nó như một URL hoàn chỉnh; dấu `:`, `/`, `?` có thể bị encode và làm sai cấu trúc.
+Each component has its own encoding rules. Never pass a full URL `https://.../?q=...` through `URLEncoder.encode` expecting a usable URL; `:`, `/`, and `?` will be encoded and break the structure.
 
-### 10.1. Khi nào có thể dùng URLEncoder cho query?
+### 10.1. When Can `URLEncoder` Be Used for a Query?
 
-Khi **từng query parameter name/value** được server diễn giải theo form decoding, có thể dùng:
+When **each query parameter name/value** is interpreted by the server under form decoding rules, you can write:
 
 ```java
 String q = URLEncoder.encode(
@@ -661,21 +661,21 @@ URI uri = URI.create(
         "https://example.invalid/search?q=" + q);
 ```
 
-Đây là **mảnh code** trong method có imports `URI` và `URLEncoder`; `example.invalid` là domain minh họa, không yêu cầu kết nối mạng.
+This is a **code snippet** inside a method importing `URI` and `URLEncoder`; `example.invalid` is an illustrative domain requiring no network connection.
 
-Nhưng **không** dùng form encoding như phương pháp mặc định để mã hóa từng **path segment** hoặc fragment vì space/plus/percent-encode semantics khác nhau.
+However, **never** use form encoding as a default for **path segments** or fragments, because space/plus/percent-encoding semantics differ.
 
-### 10.2. `getRawQuery()` khác `getQuery()`
+### 10.2. `getRawQuery()` Differs from `getQuery()`
 
-`java.net.URI.getRawQuery()` giữ nguyên percent-encoded text của query. `URI.getQuery()` trả về query đã giải mã theo quy tắc URI cho percent escapes.
+`java.net.URI.getRawQuery()` preserves the percent-encoded query text. `URI.getQuery()` returns the query already decoded according to URI percent-escape rules.
 
-Nếu sau `getQuery()` lại gọi `URLDecoder`, bạn có thể **giải mã hai lần** và biến dấu `+` thành space.
+If you call `URLDecoder` after `getQuery()`, you risk **double-decoding** and turning `+` into a space.
 
-Chương trình kiểm thử sau làm rõ đúng tình huống đó.
+The next test program demonstrates this exact scenario.
 
-## 11. Chương trình kiểm thử 3 — biên giới URI và form decoding
+## 11. Test Program 3 — URI and Form Decoding Boundary
 
-Tạo **`UriFormBoundaryDemo.java`**:
+Create **`UriFormBoundaryDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -735,14 +735,14 @@ public class UriFormBoundaryDemo {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 17 -encoding UTF-8 UriFormBoundaryDemo.java
 java UriFormBoundaryDemo
 ```
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 24.0.2:**
+**Exact verified stdout on OpenJDK 24.0.2:**
 
 ```text
 rawQuery=q=a%2Bb
@@ -756,42 +756,42 @@ singleLF=true
 crlf=true
 ```
 
-### 11.1. Giải thích phép giải mã hai lần
+### 11.1. Explaining Double Decoding
 
 `original = "a+b"`.
 
-Sau form encoding:
+After form encoding:
 - `a+b` → `a%2Bb`;
 - URL query = `q=a%2Bb`.
 
-`URI.getRawQuery()` giữ `q=a%2Bb`. Tách `q=` rồi gọi `URLDecoder.decode(...,UTF_8)` cho **`a+b`**, chính xác.
+`URI.getRawQuery()` keeps `q=a%2Bb`. Splitting off `q=` and calling `URLDecoder.decode(..., UTF_8)` yields **`a+b`**, which is exact.
 
-`URI.getQuery()` đã giải mã `%2B` thành ký tự plus `+`. Nếu lại gọi `URLDecoder`, plus bị hiểu là **space** → **`a b`**, sai so với dữ liệu gốc.
+`URI.getQuery()` already decoded `%2B` into a literal `+`. Passing that again to `URLDecoder` interprets `+` as a **space** → **`a b`**, corrupting the original data.
 
-**Cách làm đúng:** nếu tự parse form-like query, bắt đầu từ **`getRawQuery()`**, tách `&`/`=` và decode **một lần** ở đúng lớp. Tốt hơn, dùng URI/query parser của framework đáng tin, tránh trộn APIs có quy tắc decoding khác nhau.
+**Correct practice:** when manually parsing a form-like query, start from **`getRawQuery()`**, split `&`/`=`, and decode **exactly once** at the proper layer. Even better, use a trusted framework's URI/query parser and avoid mixing APIs with different decoding rules.
 
-### 11.2. Những ký tự nhìn như space
+### 11.2. Characters That Look Like Spaces
 
-NBSP U+00A0 là **no-break space**, không phải ASCII U+0020, nên:
+NBSP U+00A0 is a **no-break space**, not ASCII U+0020, so:
 
 ```text
 "a b"   --> "a+b"
 "a b"   --> "a%C2%A0b"
 ```
 
-Nếu business logic cần gộp các loại whitespace thành một kiểu duy nhất, đó là **validation/normalization policy**, không phải chức năng mặc định của `URLEncoder`.
+If business logic needs to collapse multiple whitespace types into one, that is a **validation/normalization policy**, not `URLEncoder`'s default behavior.
 
-### 11.3. `\n` và `\r\n`
+### 11.3. `\n` and `\r\n`
 
-Java API `URLEncoder` mã hóa **chuỗi nhận được**:
+Java's `URLEncoder` encodes the **exact string it receives**:
 - `"a\nb"` → `a%0Ab`;
 - `"a\r\nb"` → `a%0D%0Ab`.
 
-Khi trình duyệt submit HTML form, những bước tạo entry list/chuẩn hóa line breaks của HTML có thể dẫn đến **CRLF** theo HTML form submission rules. Không tự suy rằng `URLEncoder` sẽ tự chuyển mọi LF sang CRLF trước khi encode. Test cả **dữ liệu đầu vào** và **bản form body thực tế**.
+When a browser submits an HTML form, HTML form-submission entry construction and line-break normalization can turn line breaks into **CRLF**. Never assume `URLEncoder` automatically converts LF to CRLF before encoding. Test both **raw inputs** and **actual serialized form bodies**.
 
-## 12. Định dạng HTML form và cách gửi
+## 12. HTML Form Format and Submission
 
-Một form HTML có thể viết:
+An HTML form can be written as:
 
 ```html
 <!doctype html>
@@ -824,52 +824,52 @@ Một form HTML có thể viết:
 </html>
 ```
 
-Đây là **ví dụ HTML minh họa**, không phải trang đã chạy trong browser của bài. Cú pháp:
-- `method="post"`: dữ liệu form nằm trong HTTP request body;
-- `enctype="application/x-www-form-urlencoded"`: chọn cách serialize pairs;
-- `accept-charset="UTF-8"`: thể hiện dự định dùng UTF-8;
-- `<meta charset="utf-8">`: giúp browser hiểu file HTML;
-- Các trường có `name`: name được gửi cùng value;
-- `&amp;` trong HTML source là **HTML entity**, trình duyệt hiển thị ký tự `&`.
+This is an **illustrative HTML example**, not a page run in a browser by this lesson. Syntax:
+- `method="post"`: form data goes in the HTTP request body;
+- `enctype="application/x-www-form-urlencoded"`: selects pair serialization;
+- `accept-charset="UTF-8"`: specifies intent to use UTF-8;
+- `<meta charset="utf-8">`: tells the browser the HTML file's charset;
+- Named fields: `name` is sent alongside `value`;
+- `&amp;` in HTML source is an **HTML entity** rendered by the browser as `&`.
 
-### 12.1. Không coi giá trị trong HTML source là form body đã encode
+### 12.1. Do Not Treat Values in HTML Source as Already Form-Encoded
 
-Trong source:
+In the source:
 
 ```html
 <textarea name="ghi chú">cà phê &amp; bánh mì</textarea>
 ```
 
-Trình duyệt đọc text thành **`cà phê & bánh mì`** trước, sau đó form serializer mới chuyển thành các bytes/`%HH`. Nếu developer tự percent-encode sẵn giá trị rồi browser lại encode form, có thể xảy ra **double encoding**.
+The browser first parses the text as **`cà phê & bánh mì`**, and only then does the form serializer encode it into bytes/`%HH`. If a developer pre-percent-encodes the value in HTML and the browser form-encodes it again, **double encoding** occurs.
 
-### 12.2. GET và POST
+### 12.2. GET vs. POST
 
-**GET form** thường đưa form-encoded params vào query string:
+**GET forms** generally place form-encoded parameters in the query string:
 
 ```text
 /search?h%E1%BB%8D+t%C3%AAn=Nguy%E1%BB%85n+V%C4%83n+An
 ```
 
-**POST form** đưa params vào body theo media type `application/x-www-form-urlencoded`.
+**POST forms** place parameters in the body with media type `application/x-www-form-urlencoded`.
 
-Cả hai cần quy tắc encode/decode nhất quán. Tuy nhiên:
-- GET query có thể bị lưu trong browser history, proxy/CDN logs, server logs, analytics và referrer tùy hoàn cảnh.
-- Không gửi passwords, tokens, OTP hay dữ liệu nhạy cảm trong query chỉ để thuận tiện.
-- POST body cũng không tự bảo mật; vẫn cần HTTPS, auth, CSRF defenses khi phù hợp, logs được kiểm soát và input validation.
+Both require consistent encode/decode rules. However:
+- GET queries can be stored in browser history, proxy/CDN logs, server logs, analytics, and `Referer` headers depending on context.
+- Never put passwords, tokens, OTPs, or sensitive data in query strings merely for convenience.
+- A POST body is not automatically secure either; you still need HTTPS, auth, CSRF defenses where applicable, controlled logging, and input validation.
 
-`Content-Type` mô tả body của POST, còn URL query là một phần của URL request target; đừng nhầm hai vị trí.
+`Content-Type` describes the POST body, whereas the URL query is part of the request target URI; do not confuse the two.
 
-## 13. HTTP Content-Type và charset
+## 13. HTTP `Content-Type` and Charset
 
-Với POST kiểu này, header thường có dạng:
+For this kind of POST, the header typically looks like:
 
 ```http
 Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 ```
 
-Đây là **một dòng HTTP header mẫu**, không phải chương trình Java.
+This is a **sample HTTP header line**, not a Java program.
 
-Trong `HttpClient`:
+In `HttpClient`:
 
 ```java
 .header("Content-Type",
@@ -878,11 +878,11 @@ Trong `HttpClient`:
         formBody, StandardCharsets.UTF_8))
 ```
 
-Hai đoạn trên là **mảnh của builder chain** trong chương trình đầy đủ sắp tới.
+These two snippets are **parts of a builder chain** in the complete program below.
 
-### 13.1. Vì sao phải đồng nhất charset?
+### 13.1. Why Must Charsets Match?
 
-Encode và decode phải dùng cùng một charset:
+Encoding and decoding must use the same charset:
 
 ```text
 Java String "Nguyễn"
@@ -906,27 +906,27 @@ UTF-8 decode
 Java String "Nguyễn"
 ```
 
-Nếu một bên cố giải mã bytes UTF-8 theo Latin-1 hoặc charset khác, dấu tiếng Việt có thể biến thành mojibake như `Nguyá»…n`. Nguyên nhân là **mis-decoding bytes**, không phải bản thân các dấu tiếng Việt không được URI hỗ trợ.
+If one side decodes UTF-8 bytes as Latin-1 or another charset, Vietnamese diacritics turn into mojibake such as `Nguyá»…n`. The root cause is **mis-decoding bytes**, not that Vietnamese diacritics are unsupported by URIs.
 
-### 13.2. Java `HttpClient` không có từ Java 10 ở dạng API chuẩn
+### 13.2. Java `HttpClient` Was Not a Standard API in Java 10
 
-`java.net.http.HttpClient` và `HttpRequest` được chuẩn hóa trong **Java 11** (JEP 321). Vì Special Note yêu cầu kiến thức hiện còn áp dụng, ví dụ integration dùng **JDK 17+**; phần form codec vẫn tập trung vào overload `Charset` ra đời từ **Java 10**.
+`java.net.http.HttpClient` and `HttpRequest` were standardized in **Java 11** (JEP 321). Since the Special Note asks for currently applicable knowledge, the integration example uses **JDK 17+**, while the form codec stays focused on the `Charset` overloads introduced in **Java 10**.
 
-Nếu một project buộc phải chạy runtime Java 10, ví dụ HttpClient chính thức ở đây **không thể biên dịch bằng `--release 10`**. Đây là giới hạn phiên bản được nêu rõ, không phải lời khuyên dùng Java 10 cũ cho sản xuất.
+If a project is forced to run on a Java 10 runtime, the standard `HttpClient` example here **cannot compile with `--release 10`**. This is a version boundary noted explicitly, not a recommendation to run legacy Java 10 in production.
 
-## 14. Chương trình kiểm thử 4 — POST biểu mẫu tiếng Việt qua loopback
+## 14. Test Program 4 — POSTing a Vietnamese Form Over Loopback
 
-Ví dụ này tự tạo HTTP server local và HTTP client cùng một tiến trình Java:
-- Server chỉ bind vào **`127.0.0.1`**, với **port động do OS cấp**;
-- Client POST `application/x-www-form-urlencoded; charset=UTF-8`;
-- Body bao gồm trường `họ tên`, `ghi chú` và hai trường `tag`;
-- Server đọc bytes bằng UTF-8, parse bằng `FormCodec.decodePairs`;
-- Server trả một chuỗi tiếng Việt dạng `text/plain; charset=UTF-8`;
-- Client đối chiếu status và response.
+This example starts a local HTTP server and an HTTP client inside the same Java process:
+- The server binds only to **`127.0.0.1`** on an **OS-assigned ephemeral port**;
+- The client POSTs `application/x-www-form-urlencoded; charset=UTF-8`;
+- The body includes `họ tên`, `ghi chú`, and two `tag` fields;
+- The server reads bytes as UTF-8 and parses them via `FormCodec.decodePairs`;
+- The server returns a Vietnamese `text/plain; charset=UTF-8` response;
+- The client verifies status and response body.
 
-Không truy cập một dịch vụ mạng công khai nào, không gửi dữ liệu người dùng thật.
+No public network service is contacted, and no real user data is sent.
 
-### 14.1. Tệp `HttpFormLoopbackDemo.java`
+### 14.1. File `HttpFormLoopbackDemo.java`
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -1038,23 +1038,23 @@ public class HttpFormLoopbackDemo {
 }
 ```
 
-### 14.2. Biên dịch với module server của JDK
+### 14.2. Compiling with the JDK Server Module
 
-`HttpServer` là API thuộc module **`jdk.httpserver`**; nó được dùng cho demo và công cụ đơn giản, không phải một production web server thay thế framework đầy đủ.
+`HttpServer` belongs to the **`jdk.httpserver`** module; it is intended for demos and lightweight tools, not as a production web server replacing a full framework.
 
-Đặt `FormCodec.java` và `HttpFormLoopbackDemo.java` cùng thư mục:
+Place `FormCodec.java` and `HttpFormLoopbackDemo.java` in the same folder:
 
 ```bash
 javac --release 17 --add-modules jdk.httpserver -encoding UTF-8 FormCodec.java HttpFormLoopbackDemo.java
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --add-modules jdk.httpserver HttpFormLoopbackDemo
 ```
 
-### 14.3. Stdout chính xác đã kiểm chứng
+### 14.3. Exact Verified Stdout
 
 OpenJDK **24.0.2**, `javac --release 17`:
 
@@ -1064,78 +1064,78 @@ reply=Đã nhận: Nguyễn Văn An; fields=4
 containsVietnamese=true
 ```
 
-**Đây là phép thử HTTP POST thật trên loopback**, không phải mô phỏng chuỗi trả về. Server bind `127.0.0.1` ở port do hệ điều hành cấp; client kết nối tới port ấy, gửi bytes, server decode và trả tiếng Việt.
+**This is a real HTTP POST test over loopback**, not a mocked return string. The server binds `127.0.0.1` on an OS-chosen port; the client connects to that port, sends bytes, and the server decodes and responds with Vietnamese text.
 
-### 14.4. Vì sao test local hữu ích?
+### 14.4. Why Is Local Integration Testing Valuable?
 
-Test thuần `URLDecoder.decode(URLEncoder.encode(...))` chỉ xác minh **codec**. Một test HTTP loopback còn có thể phát hiện:
-- Quên header `Content-Type`;
-- Gửi request body khác với encoded string;
-- Trộn charset giữa client, server và response;
-- Tách query/body sai;
-- Dữ liệu tiếng Việt không được chuyển thành response đúng.
+Pure `URLDecoder.decode(URLEncoder.encode(...))` tests verify only the **codec**. A loopback HTTP test can also catch:
+- Forgotten `Content-Type` headers;
+- Sending a request body encoded differently from the encoded string;
+- Charset mismatches across client, server, and response;
+- Incorrect splitting of query vs. body;
+- Vietnamese data corrupted in the response.
 
-Tuy nhiên, loopback vẫn không kiểm thử reverse proxy, TLS termination, HTTP server framework hoặc browser thực tế. Khi đưa ứng dụng vào production, cần integration tests ở những tầng đó.
+Still, loopback does not test reverse proxies, TLS termination, production HTTP frameworks, or real browsers. Before shipping to production, run integration tests across those layers as well.
 
-### 14.5. Các giới hạn của demo server
+### 14.5. Limitations of the Demo Server
 
-Server demo:
-- Không xác thực người dùng;
-- Không kiểm soát CSRF;
-- Dùng `readAllBytes()` mà **chưa giới hạn body size**;
-- Chỉ kiểm tra `Content-Type` bằng prefix đơn giản;
-- Không giới hạn số lượng trường hoặc kiểm tra schema đầy đủ;
-- Không có error handler thân thiện nếu body percent escapes bị lỗi;
-- Không xử lý nhiều kiểu HTTP/form hoặc request timeouts nâng cao.
+The demo server:
+- Does not authenticate users;
+- Has no CSRF protection;
+- Uses `readAllBytes()` **without a body size limit**;
+- Checks `Content-Type` only by a simple prefix;
+- Does not bound field counts or validate a full schema;
+- Has no friendly error handler if percent escapes in the body are malformed;
+- Does not handle advanced HTTP/form variants or request timeouts.
 
-**Không copy nguyên `HttpServer` handler này để làm API public production.** Trong hệ thống thật, dùng web framework đã được kiểm thử, giới hạn body/header sizes, timeouts, auth và validation.
+**Do not copy this `HttpServer` handler verbatim as a public production API.** In real systems, use a proven web framework with body/header size limits, timeouts, auth, and validation.
 
-## 15. Phân biệt dữ liệu form, query và path
+## 15. Distinguishing Form Data, Queries, and Paths
 
-| Ngữ cảnh | Ví dụ | Phương pháp |
+| Context | Example | Approach |
 |---|---|---|
-| **Form POST body** | `name=Nguy%E1%BB%85n+V%C4%83n+An` | `URLEncoder` cho mỗi name/value |
-| **Form-like query** | `?q=Nguy%E1%BB%85n+V%C4%83n+An` | Dùng query builder/parser phù hợp, tránh double-decode |
-| **URL path segment** | `/users/Nguy%E1%BB%85n%20V%C4%83n` | Dùng URI/path-segment encoder, **không** form encoder |
-| **URL fragment** | `#section-name` | Quy tắc của fragment, **không** lấy `URLEncoder` áp cho toàn fragment |
-| **JSON body** | `{"name":"Nguyễn Văn An"}` | JSON serialization + UTF-8, không phải form encoding |
-| **Multipart form** | `multipart/form-data` | Boundary + từng part, không phải `name=value&name2=value2` |
+| **Form POST body** | `name=Nguy%E1%BB%85n+V%C4%83n+An` | `URLEncoder` per name/value |
+| **Form-like query** | `?q=Nguy%E1%BB%85n+V%C4%83n+An` | Use an appropriate query builder/parser; avoid double-decoding |
+| **URL path segment** | `/users/Nguy%E1%BB%85n%20V%C4%83n` | Use a URI/path-segment encoder, **not** the form encoder |
+| **URL fragment** | `#section-name` | Fragment rules; **never** pass the entire fragment to `URLEncoder` |
+| **JSON body** | `{"name":"Nguyễn Văn An"}` | JSON serialization + UTF-8, not form encoding |
+| **Multipart form** | `multipart/form-data` | Boundaries + per-part encoding, not `name=value&name2=value2` |
 
-Không dùng `URLEncoder` để thay **JSON serializer** hoặc encode một **URL nguyên vẹn**. Các thành phần URL có những quy tắc reserved characters khác nhau.
+Never use `URLEncoder` as a substitute for a **JSON serializer** or to encode an **entire intact URL**. Different URL components have different reserved-character rules.
 
-### 15.1. Nếu URI đã được percent-decode?
+### 15.1. What If the URI Was Already Percent-Decoded?
 
-Một số APIs/frameworks trả **decoded values**. Gọi `URLDecoder` lần hai có thể:
-- Biến `%25` thành percent rồi thành escape tiếp;
-- Biến literal plus thành space;
-- Tạo ra slash/dot segments sau validation;
-- Làm các tầng application và security parser hiểu URL khác nhau.
+Some APIs and frameworks hand you **already decoded values**. Calling `URLDecoder` a second time can:
+- Turn `%25` into `%` and then decode subsequent escapes;
+- Turn literal `+` into space;
+- Introduce slash or dot segments after validation;
+- Cause application and security parsers to interpret URLs inconsistently.
 
-Cần ghi rõ tại mỗi boundary:
-- Đầu vào đã được decode hay chưa?
-- Áp dụng form encoding hay percent encoding chung?
-- Có decode chính xác một lần không?
-- Validation đã được thực hiện trên dạng nào?
+Document clearly at every boundary:
+- Has the input already been decoded?
+- Does form encoding or general percent-encoding apply?
+- Is decoding performed exactly once?
+- On which form (raw vs. decoded) did validation run?
 
-## 16. Các trường hợp rỗng, lặp, không có `=` và thứ tự
+## 16. Empty Values, Repeated Keys, Missing `=`, and Ordering
 
-`application/x-www-form-urlencoded` là danh sách **name/value pairs**, không phải một map đơn giản.
+`application/x-www-form-urlencoded` is a list of **name/value pairs**, not a simple map.
 
-Ví dụ:
+Example:
 
 ```text
 tag=Java&tag=Ti%E1%BA%BFng+Vi%E1%BB%87t&empty=&flag
 ```
 
-Có thể biểu diễn như:
+Can be represented as:
 - Pair `("tag", "Java")`;
 - Pair `("tag", "Tiếng Việt")`;
 - Pair `("empty", "")`;
-- Pair `("flag", "")` nếu parser chọn coi trường không có `=` là value rỗng.
+- Pair `("flag", "")` if the parser treats a field without `=` as having an empty value.
 
-### 16.1. Không tự loại duplicate keys khi domain cần chúng
+### 16.1. Do Not Drop Duplicate Keys When the Domain Needs Them
 
-Multi-select, checkbox groups hoặc form động có thể tạo nhiều fields cùng `name`. Nếu code dùng:
+Multi-selects, checkbox groups, or dynamic forms can submit multiple fields with the same `name`. If code writes:
 
 ```java
 Map<String, String> map = new HashMap<>();
@@ -1143,173 +1143,173 @@ map.put("tag", "Java");
 map.put("tag", "Tiếng Việt");
 ```
 
-đây chỉ là **mảnh code minh họa**: entry thứ hai thay entry thứ nhất. Dữ liệu bị mất. Để giữ duplicates, dùng `List<Pair>` hoặc `Map<String, List<String>>` đã được framework parse đúng.
+this **illustrative snippet** shows the second entry overwriting the first. Data is lost. To preserve duplicates, use `List<Pair>` or a `Map<String, List<String>>` properly parsed by your framework.
 
-### 16.2. Empty string khác null trong domain
+### 16.2. Empty String Differs from Missing/Null in the Domain
 
-`name=` là một form field với value rỗng. `name` không có equals cũng được nhiều parser (và ví dụ `FormCodec`) coi là value rỗng. Nhưng **không có field `name` trong request** có thể có ý nghĩa khác.
+`name=` is a form field with an empty value. `name` without an equals sign is also treated by many parsers (and `FormCodec`) as having an empty value. Yet **omitting the `name` field from the request altogether** may carry a different meaning.
 
-Nên quyết định rõ:
-- Field bắt buộc hay không;
-- Vắng field có default không;
-- Empty field có hợp lệ không;
-- Whitespace-only field được xử lý thế nào;
-- Có normalization trước validation hay sau validation không.
+Decide explicitly:
+- Is the field required?
+- Does an omitted field have a default?
+- Is an empty field valid?
+- How are whitespace-only fields handled?
+- Does normalization occur before or after validation?
 
-`URLEncoder` chỉ giải quyết **biểu diễn bytes**, không quyết định domain rules.
+`URLEncoder` handles only **byte representation**, not domain rules.
 
-### 16.3. Thứ tự fields
+### 16.3. Field Ordering
 
-WHATWG form serialization xuất entries theo thứ tự trong danh sách tuples. Khi cần bảo toàn thứ tự (ví dụ multi-value tags), hãy giữ `List<Pair>`. Không dựa vào `HashMap` để giữ insertion order; nếu dùng map, chọn cấu trúc và semantics phù hợp.
+WHATWG form serialization emits entries in tuple-list order. When order must be preserved (such as multi-value tags), keep `List<Pair>`. Never rely on `HashMap` to preserve insertion order; when using maps, pick an appropriate structure and semantics.
 
-## 17. Line breaks, textarea và normalization
+## 17. Line Breaks, Textareas, and Normalization
 
-Trong dữ liệu Java:
-- `"\n"` là Line Feed (LF);
-- `"\r"` là Carriage Return (CR);
-- `"\r\n"` là cặp CRLF.
+In Java strings:
+- `"\n"` is Line Feed (LF);
+- `"\r"` is Carriage Return (CR);
+- `"\r\n"` is CRLF.
 
-Kết quả mã hóa:
+Encoded results:
 
 ```text
 "a\nb"    -> a%0Ab
 "a\r\nb"  -> a%0D%0Ab
 ```
 
-Trình duyệt khi submit biểu mẫu theo HTML form rules có thể chuẩn hóa line breaks sang CRLF ở những bước tạo dữ liệu. Vì thế:
-- Nếu input đến từ browser textarea, test actual request body;
-- Nếu input là chuỗi Java tạo thủ công, `URLEncoder` encode đúng **những ký tự đang có**;
-- Nếu server hoặc database đòi dạng newline cố định, xử lý normalization theo policy sau khi decode;
-- Không thay toàn bộ `\n` thành `\r\n` một cách thiếu kiểm soát nếu có nguy cơ `\r\r\n`.
+Browsers submitting HTML forms per HTML form rules may normalize line breaks to CRLF during entry-list construction. Therefore:
+- If input comes from a browser `<textarea>`, test the actual request body;
+- If input is a manually constructed Java string, `URLEncoder` encodes **the exact characters present**;
+- If the server or database expects a fixed newline style, normalize per policy after decoding;
+- Never blindly replace all `\n` with `\r\n` if `\r\r\n` could result.
 
-### 17.1. Ký tự điều khiển và header injection
+### 17.1. Control Characters and Header Injection
 
-Một field có thể chứa CR/LF khi decode. Không chép trực tiếp user input đã decode vào HTTP response header, email header, log line hoặc CSV mà chưa dùng encoding/validation đúng với output context.
+A decoded field may contain CR/LF characters. Never copy decoded user input straight into HTTP response headers, email headers, log lines, or CSV without context-appropriate encoding and validation.
 
-Form encoding **không phải escaping an toàn cho HTML, SQL, HTTP headers hoặc log sinks**.
+Form encoding **is not safe output escaping for HTML, SQL, HTTP headers, or log sinks**.
 
-## 18. Kiểm thử charset mismatch
+## 18. Testing Charset Mismatches
 
-Tình huống:
+Scenario:
 
 ```text
-Input Unicode     "Tiếng Việt"
-Encode UTF-8      bytes UTF-8
+Unicode input     "Tiếng Việt"
+Encode UTF-8      UTF-8 bytes
 Percent-encode    ASCII %HH
-Decode ISO-8859-1 các bytes ấy
-Kết quả           mojibake, không phải chuỗi gốc
+Decode those bytes as ISO-8859-1
+Result            mojibake, not original string
 ```
 
-Không cần đưa legacy charset vào production code mới chỉ để kiểm thử. Thay vào đó:
-1. Yêu cầu giao thức form dùng UTF-8;
-2. Kiểm tra client code dùng `StandardCharsets.UTF_8`;
-3. Kiểm tra server parser được cấu hình UTF-8;
-4. Kiểm tra response charset;
-5. Kiểm tra lưu trữ database và logs cũng hỗ trợ Unicode;
-6. Có regression tests chứa các dấu tiếng Việt thực tế.
+Do not introduce legacy charsets into new production code just for testing. Instead:
+1. Require UTF-8 in the form protocol;
+2. Verify client code uses `StandardCharsets.UTF_8`;
+3. Verify the server parser is configured for UTF-8;
+4. Verify response charset;
+5. Verify database storage and logs also support Unicode;
+6. Maintain regression tests with realistic Vietnamese diacritics.
 
-**Đừng “sửa” mojibake bằng cách bỏ dấu tên người hoặc dùng string replacement tùy ý.** Tìm nơi bytes được decode sai rồi sửa ở boundary đó.
+**Do not "fix" mojibake by stripping diacritics from names or applying ad-hoc string replacements.** Locate where bytes were mis-decoded and fix it at that boundary.
 
-### 18.1. Ký tự hợp lệ nhưng không thể biểu diễn trong charset cũ
+### 18.1. Valid Characters Unrepresentable in Older Charsets
 
-Một số charsets có tập ký tự hạn chế. Khi encoding không thể biểu diễn một ký tự, encoder có thể thay thế nó tùy coding-error policy. Kết quả encode/decode roundtrip sẽ không bảo toàn Unicode.
+Some charsets support only limited character sets. When encoding encounters an unrepresentable character, an encoder may substitute it depending on its coding-error policy, breaking Unicode round-tripping.
 
-Với UTF-8, Unicode scalar values hợp lệ được biểu diễn đầy đủ. Tuy nhiên **Java String có thể chứa unpaired surrogate**, vốn không phải Unicode scalar value hợp lệ; cần có chính sách validation nếu input đến từ tầng không đáng tin.
+With UTF-8, all valid Unicode scalar values are representable. However, a **Java `String` can contain unpaired surrogates**, which are not valid Unicode scalar values; add validation policies if input comes from untrusted layers.
 
-### 18.2. Không dùng `String.getBytes()` không charset
+### 18.2. Do Not Call `String.getBytes()` Without a Charset
 
-Tránh:
+Avoid:
 
 ```java
 byte[] bytes = value.getBytes();
 ```
 
-Khi bytes là một phần của protocol, hãy dùng:
+Whenever bytes are part of a protocol, write:
 
 ```java
 byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
 ```
 
-Hai dòng này là **mảnh code** để minh họa lựa chọn charset. Không suy rằng default charset của tất cả JDK/platform/OS luôn ổn định trong mọi deployment.
+These two lines are **snippets** illustrating charset selection. Never assume the default charset across all JDKs, platforms, and OS deployments is identical.
 
-## 19. Các mức kiểm thử: unit, property và integration
+## 19. Testing Levels: Unit, Property-Based, and Integration
 
-| Cấp test | Ví dụ kiểm tra | Lỗi có thể phát hiện |
+| Test level | Example check | Bugs caught |
 |---|---|---|
-| **Unit — ASCII** | `a b` ↔ `a+b` | Quy tắc space/plus |
-| **Unit — Unicode** | `Nguyễn Văn An` roundtrip | UTF-8 percent encoding |
-| **Unit — dấu phân cách** | `a+b & x=1%` | Mã hóa `+`/`&`/`=`/`%` |
-| **Unit — pairs** | Hai trường `tag`, empty value | Parse list, duplicates |
-| **Unit — Unicode normalization** | NFC vs NFD | So sánh canonical representation |
-| **Negative — escape syntax** | `%`, `%A`, `%ZZ` | Từ chối malformed percent escape |
-| **Negative — UTF-8 bytes** | `%C3%28` | Phân biệt replacement vs strict rejection |
-| **Unit — URI boundary** | `getRawQuery` vs `getQuery` | Double-decode bugs |
-| **Integration — HTTP loopback** | POST encoded form, server decode, response UTF-8 | Charset/content-type/body mismatch |
-| **Integration — real framework** | Client → service → storage | Proxy, framework parser, database encodings |
-| **Security** | Large input, CRLF, duplicate keys, malformed input | Resource exhaustion, parser inconsistency |
+| **Unit — ASCII** | `a b` ↔ `a+b` | Space/plus rule |
+| **Unit — Unicode** | `Nguyễn Văn An` round-trip | UTF-8 percent encoding |
+| **Unit — delimiters** | `a+b & x=1%` | Encoding of `+`/`&`/`=`/`%` |
+| **Unit — pairs** | Two `tag` fields, empty value | List parsing, duplicates |
+| **Unit — Unicode normalization** | NFC vs. NFD | Canonical representation comparisons |
+| **Negative — escape syntax** | `%`, `%A`, `%ZZ` | Rejecting malformed percent escapes |
+| **Negative — UTF-8 bytes** | `%C3%28` | Replacement vs. strict rejection |
+| **Unit — URI boundary** | `getRawQuery` vs. `getQuery` | Double-decode bugs |
+| **Integration — HTTP loopback** | POST encoded form, server decode, UTF-8 response | Charset/content-type/body mismatch |
+| **Integration — real framework** | Client → service → storage | Proxies, framework parser, DB encodings |
+| **Security** | Large input, CRLF, duplicate keys, malformed input | Resource exhaustion, parser discrepancies |
 
-### 19.1. Property-based tests
+### 19.1. Property-Based Tests
 
-Một invariant hữu ích:
+A useful invariant:
 
 ```text
 decode(encode(s, UTF_8), UTF_8) == s
 ```
 
-Áp dụng cho nhiều `s` là Unicode text hợp lệ. Có thể sinh:
-- Vietnamese syllables với `ă â ê ô ơ ư đ`;
-- Mixed case `Đà Nẵng` và `đà nẵng`;
-- Spaces ở đầu/cuối và giữa từ;
+Applies across many valid Unicode text strings `s`. Generators can produce:
+- Vietnamese syllables with `ă â ê ô ơ ư đ`;
+- Mixed case `Đà Nẵng` and `đà nẵng`;
+- Leading, trailing, and internal spaces;
 - Tabs/newlines;
-- Literal reserved chars;
-- Emoji và non-BMP;
+- Literal reserved characters;
+- Emoji and non-BMP characters;
 - Empty strings;
 - NFC/NFD variants.
 
-Nhưng invariant trên **chưa kiểm thử**:
-- Parsing nhiều pairs;
-- Actual body size/content type;
-- URL component mixup;
-- UTF-8 malformed rejection policy;
+However, that single invariant **does not test**:
+- Multi-pair parsing;
+- Actual body size and content type;
+- URL component mix-ups;
+- Malformed UTF-8 rejection policies;
 - Server-side validation.
 
-Nên kết hợp property-based tests với những fixed examples có expected encoding chính xác.
+Combine property-based tests with fixed golden examples verifying exact expected encodings.
 
-### 19.2. Golden tests không nên dựa vào platform default
+### 19.2. Golden Tests Must Not Depend on Platform Default
 
-Golden expected:
+Golden expectation:
 
 ```text
 Nguyễn Văn An -> Nguy%E1%BB%85n+V%C4%83n+An
 ```
 
-có thể ổn định khi **Charset = UTF-8** và đúng form encoding. Không tạo golden test từ một lần `URLEncoder.encode(value)` thiếu charset trên máy developer rồi coi đó là contract giữa các platforms.
+is deterministic when **Charset = UTF-8** and form encoding applies. Never generate golden outputs from a charset-less `URLEncoder.encode(value)` on a developer machine and treat that as a cross-platform contract.
 
-## 20. Kiểm thử form với frameworks hiện hành
+## 20. Testing Forms with Modern Frameworks
 
-Các Java web frameworks có cơ chế parse form parameters riêng. Nguyên tắc vẫn tương tự:
-- Cấu hình request encoding theo UTF-8;
-- Không decode lại các values framework đã decode;
-- Không ép multi-valued parameters thành một string nếu domain cần danh sách;
-- Kiểm tra content type, body size, validation và errors;
-- Đảm bảo response content type/charset phù hợp;
-- Dùng API built-in của framework khi có thể, thay vì tự viết parser `split("&")` trong production.
+Java web frameworks have their own form-parameter parsing mechanisms. The principles remain identical:
+- Configure request encoding as UTF-8;
+- Never re-decode values already decoded by the framework;
+- Never collapse multi-valued parameters into a single string when the domain needs a list;
+- Verify content type, body size, validation, and errors;
+- Ensure response content type/charset matches;
+- Prefer the framework's built-in parser in production instead of writing a custom `split("&")` parser.
 
-Ví dụ `FormCodec` trong bài cho phép **hiểu thuật toán và viết unit tests**. Khi đã dùng server framework mature, ưu tiên parser của nó vì nó xử lý những trường hợp khó hơn: streaming, limits, invalid bytes, content type, request body, charset và error responses.
+`FormCodec` in this lesson helps **understand the algorithm and write unit tests**. When using a mature server framework, prefer its parser because it handles harder edge cases: streaming, limits, invalid bytes, content types, request bodies, charsets, and error responses.
 
-### 20.1. Đừng decode hai lần trong controller
+### 20.1. Do Not Double-Decode Inside Controllers
 
-Một phương thức controller nhận `String name` do framework đã parse có thể đã là Unicode text gốc. Đưa nó qua `URLDecoder.decode(name,UTF_8)` lần nữa có thể biến `a+b` thành `a b` hoặc làm sai các ký tự percent còn lại.
+A controller method receiving `String name` parsed by the framework already holds decoded Unicode text. Passing it through `URLDecoder.decode(name, UTF_8)` again can turn `a+b` into `a b` or corrupt remaining percent characters.
 
-Cần xác định **đầu vào controller là raw bytes, raw query hay decoded form value**.
+Always know **whether controller input is raw bytes, raw query, or decoded form values**.
 
-### 20.2. Không validate giá trị trước khi biết charset/decoder semantics
+### 20.2. Do Not Validate Before Knowing Charset/Decoder Semantics
 
-Một policy chặn `/` nhưng chỉ chạy trên raw `%2F` sẽ sai nếu downstream decode thành slash sau đó. Tương tự chặn `&` trên raw bytes nhưng server lại parse theo delimiters. Validation nên đặt **sau khi đã parse/percent-decode đúng một lần**, đồng thời có input limits và canonicalization policy rõ ràng.
+A policy blocking `/` that runs only on raw `%2F` fails if a downstream layer decodes it to a slash afterward. Likewise, checking for `&` on raw bytes before delimiter splitting behaves differently. Place validation **after parsing and percent-decoding exactly once**, paired with input limits and explicit canonicalization rules.
 
-## 21. Bảo mật: encoding không phải sanitation
+## 21. Security: Encoding Is Not Sanitization
 
-**Form encoding** giúp biểu diễn dữ liệu trong một protocol. Nó **không** tự ngăn:
+**Form encoding** serializes data for a protocol. It **does not** prevent:
 - SQL injection;
 - Cross-site scripting (XSS);
 - HTTP header injection;
@@ -1318,202 +1318,202 @@ Một policy chặn `/` nhưng chỉ chạy trên raw `%2F` sẽ sai nếu downs
 - Authorization bypass;
 - CSRF;
 - Unicode confusables;
-- Denial of service do input quá dài.
+- Denial of service from oversized input.
 
-Bảo vệ theo **ngữ cảnh sử dụng sau decode**:
-- SQL: prepared statements/parameterized queries;
-- HTML: escape output theo HTML context;
-- URL path: validate và encode từng path segment bằng URI-aware API;
-- HTTP headers: framework APIs và chặn controls;
-- Logging: structured logging, redaction và length limits;
-- File paths: canonicalization và access checks, không lấy raw form value làm đường dẫn tùy ý;
-- Authorization: xác minh identity và quyền thực hiện thao tác.
+Defend according to the **post-decode usage context**:
+- SQL: prepared statements / parameterized queries;
+- HTML: context-aware HTML output escaping;
+- URL path: validate and encode each path segment with a URI-aware API;
+- HTTP headers: framework APIs and control-character blocking;
+- Logging: structured logging, redaction, and length limits;
+- File paths: canonicalization and access checks, never treating raw form values as arbitrary paths;
+- Authorization: verify identity and permissions for the action.
 
-### 21.1. Không ghi nhạy cảm vào query/logs
+### 21.1. Do Not Log Sensitive Data in Queries or Logs
 
-Dữ liệu tiếng Việt có thể là tên thật hoặc PII. Dù được percent-encoded, **vẫn có thể decode dễ dàng**. `Nguy%E1...` không phải encryption.
+Vietnamese inputs can be real names or PII. Even while percent-encoded, they are **trivially decoded**. `Nguy%E1...` is not encryption.
 
-- Tránh đưa passwords/tokens/ID nhạy cảm lên query;
-- Không log body đầy đủ theo mặc định;
-- Giới hạn quyền xem logs và retention;
-- Dùng TLS/HTTPS trên đường mạng không tin cậy;
-- Không xem việc mã hóa percent thành `%HH` là che giấu dữ liệu.
+- Avoid putting passwords, tokens, or sensitive IDs in query strings;
+- Do not log full request bodies by default;
+- Restrict log access and retention;
+- Use TLS/HTTPS over untrusted networks;
+- Never treat `%HH` percent-encoding as data obfuscation or secrecy.
 
-### 21.2. Giới hạn tài nguyên
+### 21.2. Resource Limits
 
-Một người dùng có thể gửi:
-- Hàng trăm nghìn pairs;
-- Keys rất dài;
-- Percent escape lặp vô hạn;
-- Body nhiều megabytes;
-- Chuỗi hợp lệ nhưng cực lớn sau decode.
+A sender could transmit:
+- Hundreds of thousands of pairs;
+- Extremely long keys;
+- Endless repeated percent escapes;
+- Multi-megabyte bodies;
+- Syntactically valid strings that expand massively or overwhelm downstream handlers after decoding.
 
-Vì thế server production phải có:
-- Giới hạn request body bytes;
-- Giới hạn số lượng fields và kích cỡ mỗi field;
-- Timeouts và concurrency limits;
-- Error handling rõ khi malformed input;
-- Kiểm tra data schema sau decode;
-- Giám sát lưu lượng bất thường.
+Production servers must enforce:
+- Request body byte limits;
+- Field count and per-field size limits;
+- Timeouts and concurrency limits;
+- Explicit error handling for malformed input;
+- Data schema validation after decoding;
+- Monitoring for abnormal traffic.
 
-`readAllBytes()` trong server demo **không phù hợp làm production parser nếu thiếu size limits**.
+`readAllBytes()` in the demo server **is unsuitable as a production parser without size limits**.
 
-### 21.3. Dữ liệu Unicode có thể gây bất nhất validation
+### 21.3. Unicode Data Can Cause Validation Inconsistencies
 
-Một số ký tự gần giống nhau nhưng khác code points, ví dụ `a` Latin và các ký tự có hình gần giống từ script khác. Unicode normalization NFC không xử lý mọi **confusables**.
+Some characters look nearly identical while having different code points, such as Latin `a` and visually similar characters from another script. NFC normalization does not catch all **confusables**.
 
-Nếu dữ liệu dùng làm tên tài khoản, định danh, khóa lookup hoặc domain validation, cần chính sách riêng cho Unicode spoofing và giới hạn character categories. Không coi form encoding đúng là giải pháp cho vấn đề semantic identity.
+When inputs serve as account names, identifiers, lookup keys, or domain validations, enforce dedicated Unicode spoofing policies and character-category restrictions. Never treat proper form encoding as solving semantic identity problems.
 
-## 22. Lỗi phổ biến và cách sửa
+## 22. Common Bugs and Fixes
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Bug | Cause | Fix |
 |---|---|---|
-| Tên biến thành `Nguy...` lỗi dấu | Client/server khác charset | UTF-8 nhất quán cả hai bên |
-| Space ra `+` rồi coi là lỗi | Đây là quy tắc của form encoding | Decode bằng `URLDecoder` đúng chỗ |
-| Literal `+` biến thành space | Không encode plus thành `%2B` hoặc double decode | Encode từng value; decode một lần |
-| Giá trị có `&` bị tách cặp | Ghép raw value vào body | Encode `&` thành `%26` |
-| Giá trị có `=` bị cắt | Parser tách mọi `=` | Tách dấu `=` đầu tiên của mỗi pair |
-| `%` gây exception | Percent escape thiếu/không phải hex | Input validation, báo HTTP 400 phù hợp |
-| UTF-8 lỗi nhưng không ném exception | `URLDecoder` có replacement semantics | Dùng strict decoder/parser nếu policy cần |
-| Hai `tag` chỉ còn một | Đưa vào `Map<String,String>` | `List<Pair>` hoặc multimap |
-| Empty value biến mất | Filter các fields có value rỗng | Định nghĩa rõ empty vs absent |
-| NFC/NFD nhập tên trông giống nhau nhưng không bằng | Unicode code points khác | Normalization theo business policy |
-| Emoji biến thành `?` | Charset cũ hoặc tự encode từng `char` | UTF-8 API với Unicode hợp lệ |
-| Dấu cách NBSP không thành `+` | NBSP không phải U+0020 | Xử lý theo domain policy |
-| GET query bị double-decoded | `URI.getQuery()` rồi `URLDecoder` | Dùng `getRawQuery()` và decode một lần |
-| URL path bị `+`/`%2F` sai | Lạm dụng form encoder cho path | URI/path-aware encoder |
-| Newlines khác nhau | Browser/textarea CRLF vs Java string LF | Test actual submission; thống nhất policy |
-| POST thiếu content type | Client chỉ gửi body string | Set form Content-Type rõ |
-| POST body không dùng UTF-8 | `BodyPublishers` sai charset | `BodyPublishers.ofString(body, UTF_8)` |
-| Server trả tiếng Việt lỗi | Response body/header charset không khớp | UTF-8 cả bytes và `Content-Type` |
-| Form-encoding được coi là bảo mật | `%HH` dễ decode | TLS, auth, output escaping, input validation |
-| Lấy code `HttpClient` Java 11 chạy `--release 10` | Sai API version | Java 17+ cho integration; Java 10 Charset overload |
-| Server demo OOM khi body lớn | `readAllBytes()` không giới hạn | Streaming/size limits trong production |
-| Nối tên và value xong mới encode toàn chuỗi | Dấu phân cách `=`/`&` cũng bị encode | Encode từng component trước khi join |
+| Names turn into `Nguy...` garbled accents | Client/server charset mismatch | Consistent UTF-8 on both sides |
+| Spaces become `+` and are mistaken for a bug | Standard form encoding rule | Decode with `URLDecoder` at the right boundary |
+| Literal `+` becomes space | Didn't encode plus as `%2B` or double-decoded | Encode each value; decode once |
+| Values with `&` split into extra pairs | Concatenated raw value into body | Encode `&` as `%26` |
+| Values with `=` get truncated | Parser splits on every `=` | Split only on the first `=` per pair |
+| `%` throws an exception | Missing or non-hex percent escape | Validate input; return appropriate HTTP 400 |
+| Invalid UTF-8 throws no exception | `URLDecoder` uses replacement semantics | Use strict decoder/parser if policy requires |
+| Two `tag`s collapse into one | Stored in `Map<String,String>` | Use `List<Pair>` or a multimap |
+| Empty values disappear | Filtered out fields with empty values | Define empty vs. absent clearly |
+| Visually identical NFC/NFD names aren't equal | Different Unicode code points | Normalize per business policy |
+| Emoji turn into `?` | Legacy charset or per-`char` manual encoding | UTF-8 API on valid Unicode |
+| NBSP space doesn't become `+` | NBSP is not U+0020 | Handle per domain policy |
+| GET query gets double-decoded | `URI.getQuery()` then `URLDecoder` | Use `getRawQuery()` and decode once |
+| URL path gets wrong `+`/`%2F` | Misused form encoder for paths | Use URI/path-aware encoder |
+| Newlines differ | Browser/textarea CRLF vs. Java string LF | Test actual submissions; unify policy |
+| POST lacks content type | Client sent only body string | Set explicit form `Content-Type` |
+| POST body does not use UTF-8 | Wrong charset in `BodyPublishers` | `BodyPublishers.ofString(body, UTF_8)` |
+| Server returns garbled Vietnamese | Response body/header charset mismatch | UTF-8 for both bytes and `Content-Type` |
+| Form encoding treated as security | `%HH` is trivially decoded | TLS, auth, output escaping, input validation |
+| Running Java 11 `HttpClient` code with `--release 10` | Wrong API version | Java 17+ for integration; Java 10 for `Charset` overloads |
+| Demo server OOM on large bodies | Unbounded `readAllBytes()` | Streaming and size limits in production |
+| Joined name and value before encoding whole string | `=`/`&` delimiters get encoded too | Encode each component before joining |
 
-## 23. Checklist kiểm thử form tiếng Việt
+## 23. Vietnamese Form Testing Checklist
 
-- [ ] Code dùng `StandardCharsets.UTF_8` rõ ràng cho `URLEncoder` và `URLDecoder`?
-- [ ] Không gọi overload default-charset đã deprecated?
-- [ ] Golden test `Nguyễn Văn An` cho đúng `Nguy%E1%BB%85n+V%C4%83n+An`?
-- [ ] Tests có `ă â ê ô ơ ư đ` và tổ hợp dấu tiếng Việt?
-- [ ] Có test `a b` ↔ `a+b` và `a+b` ↔ `a%2Bb`?
-- [ ] Có test `&`, `=`, `%`, `?`, `#` trong field values?
-- [ ] Có test tên trường Unicode, không chỉ giá trị?
-- [ ] Có test repeated fields và thứ tự?
-- [ ] Có test empty value và field không có `=`?
-- [ ] Có test CRLF, LF và textarea-origin differences?
-- [ ] Có test emoji/non-BMP và dấu cách NBSP?
-- [ ] Có test Unicode NFC/NFD theo domain policy?
-- [ ] Có negative tests `%`, `%A`, `%ZZ`?
-- [ ] Đã phân biệt invalid UTF-8 replacement với invalid percent escape?
-- [ ] Có giới hạn kích cỡ body, số lượng fields và độ dài values?
-- [ ] Parser decode đúng một lần, không lẫn `URI.getQuery()` và `URLDecoder`?
-- [ ] Có phân biệt form body/query/path/multipart/JSON?
-- [ ] POST client đặt `Content-Type` và body charset đúng?
-- [ ] Server parser có thể nhận UTF-8, không dựa vào host default?
-- [ ] Response body/header charset phù hợp nếu trả dữ liệu tiếng Việt?
-- [ ] Có HTTP integration test với loopback hoặc test service?
-- [ ] Có test TLS/real web framework khi deploy không?
-- [ ] Có bảo vệ auth, CSRF, logging, validation và output escaping?
-- [ ] Không coi percent encoding là encryption hoặc sanitization?
-- [ ] Có test trên cùng Java/runtime và hệ điều hành CI/CD?
-- [ ] Đã xác nhận những API mới hơn Java 10 trong integration được ghi đúng mốc?
+- [ ] Code passes `StandardCharsets.UTF_8` explicitly to `URLEncoder` and `URLDecoder`?
+- [ ] Avoided deprecated default-charset overloads?
+- [ ] Golden test for `Nguyễn Văn An` produces `Nguy%E1%BB%85n+V%C4%83n+An`?
+- [ ] Tests include `ă â ê ô ơ ư đ` and combined Vietnamese diacritics?
+- [ ] Tested `a b` ↔ `a+b` and `a+b` ↔ `a%2Bb`?
+- [ ] Tested `&`, `=`, `%`, `?`, `#` inside field values?
+- [ ] Tested Unicode field names, not just values?
+- [ ] Tested repeated fields and ordering?
+- [ ] Tested empty values and fields without `=`?
+- [ ] Tested CRLF, LF, and textarea-origin differences?
+- [ ] Tested emoji/non-BMP and NBSP whitespace?
+- [ ] Tested Unicode NFC/NFD per domain policy?
+- [ ] Added negative tests for `%`, `%A`, `%ZZ`?
+- [ ] Distinguished invalid UTF-8 replacement from invalid percent escapes?
+- [ ] Bounded body size, field count, and value lengths?
+- [ ] Parser decodes exactly once, without mixing `URI.getQuery()` and `URLDecoder`?
+- [ ] Distinguished form body, query, path, multipart, and JSON?
+- [ ] POST client sets `Content-Type` and body charset properly?
+- [ ] Server parser accepts UTF-8 without relying on host defaults?
+- [ ] Response body/header charsets match when returning Vietnamese text?
+- [ ] Added an HTTP integration test via loopback or test server?
+- [ ] Tested TLS and the real web framework before deployment?
+- [ ] Protected auth, CSRF, logging, validation, and output escaping?
+- [ ] Did not mistake percent-encoding for encryption or sanitization?
+- [ ] Tested on the same Java/runtime and OS used in CI/CD?
+- [ ] Properly documented version milestones for APIs newer than Java 10 in integration tests?
 
-## 24. Câu hỏi ôn tập và đáp án
+## 24. Review Questions and Answers
 
-**1.** Điểm mới của Java 10 liên quan form encoding là gì?
+**1.** What did Java 10 add related to form encoding?
 
-**Đáp án:** Hai overload `URLEncoder.encode(String, Charset)` và `URLDecoder.decode(String, Charset)`, giúp truyền charset dạng type-safe.
+**Answer:** Two overloads `URLEncoder.encode(String, Charset)` and `URLDecoder.decode(String, Charset)`, enabling type-safe charset passing.
 
-**2.** Charset được khuyến nghị cho form tiếng Việt?
+**2.** What charset is recommended for Vietnamese forms?
 
-**Đáp án:** UTF-8, thường dùng `StandardCharsets.UTF_8`.
+**Answer:** UTF-8, typically via `StandardCharsets.UTF_8`.
 
-**3.** `URLEncoder.encode("a b", UTF_8)` cho gì?
+**3.** What does `URLEncoder.encode("a b", UTF_8)` return?
 
-**Đáp án:** `a+b`.
+**Answer:** `a+b`.
 
-**4.** `URLEncoder.encode("a+b", UTF_8)` cho gì?
+**4.** What does `URLEncoder.encode("a+b", UTF_8)` return?
 
-**Đáp án:** `a%2Bb`.
+**Answer:** `a%2Bb`.
 
-**5.** Vì sao phải escape `&` bên trong value?
+**5.** Why must `&` inside a value be escaped?
 
-**Đáp án:** Vì `&` được dùng làm dấu phân tách giữa các cặp form.
+**Answer:** Because `&` is the delimiter separating form pairs.
 
-**6.** Vì sao phải escape `=` trong value?
+**6.** Why must `=` inside a value be escaped?
 
-**Đáp án:** Vì `=` là dấu phân tách name và value.
+**Answer:** Because `=` separates name from value.
 
-**7.** `Nguyễn Văn An` được encode chính xác thành gì?
+**7.** What is the exact encoding of `Nguyễn Văn An`?
 
-**Đáp án:** `Nguy%E1%BB%85n+V%C4%83n+An`.
+**Answer:** `Nguy%E1%BB%85n+V%C4%83n+An`.
 
-**8.** UTF-8 có tự chuẩn hóa NFC/NFD không?
+**8.** Does UTF-8 automatically normalize NFC/NFD?
 
-**Đáp án:** Không. Charset encoding và Unicode normalization là hai bước khác nhau.
+**Answer:** No. Charset encoding and Unicode normalization are two separate steps.
 
-**9.** `List<Pair>` tốt hơn `Map<String,String>` khi nào?
+**9.** When is `List<Pair>` better than `Map<String,String>`?
 
-**Đáp án:** Khi form cho nhiều trường trùng tên và cần giữ thứ tự hoặc mọi values.
+**Answer:** When a form allows multiple fields with the same name and ordering or all values must be kept.
 
-**10.** `URLDecoder.decode("%ZZ", UTF_8)` làm gì?
+**10.** What does `URLDecoder.decode("%ZZ", UTF_8)` do?
 
-**Đáp án:** Ném `IllegalArgumentException` do malformed percent escape trên JDK được kiểm thử.
+**Answer:** Throws `IllegalArgumentException` for a malformed percent escape on the tested JDK.
 
-**11.** `URLDecoder.decode("%C3%28", UTF_8)` có chắc ném exception không?
+**11.** Does `URLDecoder.decode("%C3%28", UTF_8)` necessarily throw an exception?
 
-**Đáp án:** Không. Charset overload có replacement semantics cho erroneous UTF-8 bytes.
+**Answer:** No. The `Charset` overload uses replacement semantics for erroneous UTF-8 bytes.
 
-**12.** Có thể decode một string lấy từ `URI.getQuery()` bằng `URLDecoder` lần nữa không?
+**12.** Should you decode a string from `URI.getQuery()` again with `URLDecoder`?
 
-**Đáp án:** Không nên nếu query đã được percent-decoded; có nguy cơ biến literal plus thành space. Dùng raw query/parser đúng.
+**Answer:** Not if the query was already percent-decoded; doing so risks turning literal pluses into spaces. Use `getRawQuery()` or a proper parser.
 
-**13.** Có thể dùng `URLEncoder` để encode nguyên `https://example.com/a?b=c` không?
+**13.** Can `URLEncoder` encode an entire `https://example.com/a?b=c` URL?
 
-**Đáp án:** Không. Đó là form component encoder, không phải whole URL builder.
+**Answer:** No. It is a form component encoder, not a whole-URL builder.
 
-**14.** Vì sao POST body cần `Content-Type`?
+**14.** Why does a POST body need `Content-Type`?
 
-**Đáp án:** Để server biết media type và quy tắc parse request body.
+**Answer:** So the server knows the media type and parsing rules for the request body.
 
-**15.** `HttpClient` là API chuẩn từ Java phiên bản nào?
+**15.** Which Java version standardized `HttpClient`?
 
-**Đáp án:** Java 11; ví dụ integration sử dụng JDK 17+.
+**Answer:** Java 11; the integration example uses JDK 17+.
 
-**16.** Vì sao nên dùng loopback HTTP test ngoài unit test?
+**16.** Why use a loopback HTTP test in addition to unit tests?
 
-**Đáp án:** Nó kiểm tra body serialization, headers, bytes, server parsing và response decoding qua một HTTP exchange thật.
+**Answer:** It tests body serialization, headers, bytes, server parsing, and response decoding across a real HTTP exchange.
 
-**17.** `readAllBytes()` trong demo có thể dùng production trực tiếp không?
+**17.** Can `readAllBytes()` in the demo be used directly in production?
 
-**Đáp án:** Không nếu thiếu body size limits, timeouts, validation và security controls.
+**Answer:** Not without body size limits, timeouts, validation, and security controls.
 
-**18.** Form encoding có ngăn SQL injection không?
+**18.** Does form encoding prevent SQL injection?
 
-**Đáp án:** Không. Cần parameterized queries và validation.
+**Answer:** No. Parameterized queries and validation are required.
 
-**19.** Khi gặp ký tự tiếng Việt sai, nên bỏ dấu hay sửa charset?
+**19.** When seeing garbled Vietnamese characters, should you strip accents or fix the charset?
 
-**Đáp án:** Xác định nơi encode/decode bytes bị sai và thống nhất UTF-8; không tùy tiện làm mất dữ liệu gốc.
+**Answer:** Identify where bytes were mis-encoded or mis-decoded and standardize on UTF-8; never discard original data arbitrarily.
 
-**20.** Kết quả nào chứng minh các chương trình trong bài đã chạy đúng?
+**20.** Which results confirm the programs in this lesson ran properly?
 
-**Đáp án:** `VietnameseFormDemo` có `roundTrip=true` và `pairsRoundTrip=true`; `MalformedFormDemo` từ chối escapes lỗi; `UriFormBoundaryDemo` cho thấy `formDecodedCorrect=a+b` khác `doubleDecodedIncorrect=a b`; `HttpFormLoopbackDemo` trả `status=200`, `reply=Đã nhận: Nguyễn Văn An; fields=4`.
+**Answer:** `VietnameseFormDemo` prints `roundTrip=true` and `pairsRoundTrip=true`; `MalformedFormDemo` rejects bad escapes; `UriFormBoundaryDemo` shows `formDecodedCorrect=a+b` vs. `doubleDecodedIncorrect=a b`; `HttpFormLoopbackDemo` prints `status=200`, `reply=Đã nhận: Nguyễn Văn An; fields=4`.
 
-## 25. Bài tập mở rộng
+## 25. Extended Exercises
 
-### Bài tập 1 — Kiểm thử thêm các tên tiếng Việt
+### Exercise 1 — Testing More Vietnamese Names
 
-Thêm các cases:
+Add cases:
 - `"Đặng Thị Hương"`;
 - `"Bùi Quốc Anh"`;
 - `"Thành phố Hồ Chí Minh"`;
 - `"Tây Nguyên"`;
 - `"điện thoại"`.
 
-Với mỗi chuỗi, assert:
+For each string, assert:
 
 ```java
 String value = "Thành phố Hồ Chí Minh";
@@ -1524,56 +1524,56 @@ assert value.equals(
             StandardCharsets.UTF_8));
 ```
 
-Đây là **mảnh code** chạy trong method/bài test khi Java assertions được bật (ví dụ `java -ea`). Không dùng `assert` như cơ chế validation request production.
+This is a **code snippet** run inside a method/test with Java assertions enabled (e.g., `java -ea`). Never use `assert` as production request validation.
 
-### Bài tập 2 — Repeated checkbox fields
+### Exercise 2 — Repeated Checkbox Fields
 
-Mô phỏng:
+Simulate:
 
 ```text
 skill=Java&skill=SQL&skill=Ti%E1%BA%BFng+Vi%E1%BB%87t
 ```
 
-Dùng `FormCodec.decodePairs` rồi đếm số cặp tên `skill`, kiểm tra đúng ba values và thứ tự.
+Use `FormCodec.decodePairs`, count the pairs named `skill`, and verify all three values and their order.
 
-### Bài tập 3 — Chính sách Unicode normalization
+### Exercise 3 — Unicode Normalization Policy
 
-Lấy hai chuỗi `"\u1EBF"` và `"e\u0302\u0301"`. So sánh:
-- Original values bằng `equals`?
-- Form-encoded values giống nhau?
-- Sau `Normalizer.normalize(..., NFC)` có bằng nhau không?
+Take `"\u1EBF"` and `"e\u0302\u0301"`. Compare:
+- Are the original values equal under `equals`?
+- Are their form-encoded strings identical?
+- Are they equal after `Normalizer.normalize(..., NFC)`?
 
-Giải thích tại sao đối với trường **họ tên** không nên tự biến thành ASCII không dấu.
+Explain why a **full name** field should not automatically be stripped to accent-free ASCII.
 
-### Bài tập 4 — Negative form parser test
+### Exercise 4 — Negative Form Parser Tests
 
-Thử các inputs `"%"`, `"%A"` và `"%ZZ"`. Thêm test cho body `"name=%C3%28"`, kiểm tra hiện tượng replacement U+FFFD.
+Test `"%"`, `"%A"`, and `"%ZZ"`. Add a test for body `"name=%C3%28"`, checking for U+FFFD replacement.
 
-Đề xuất chính sách production: từ chối malformed UTF-8 thay vì âm thầm thay ký tự. Nhưng để thực thi phải dùng **strict percent-byte decoding** phù hợp, không chỉ `URLDecoder` rồi đi tìm `U+FFFD` (vì U+FFFD có thể là một ký tự hợp lệ do người dùng cố tình nhập).
+Propose a production policy: reject malformed UTF-8 instead of silently substituting characters. To enforce that, use **strict percent-byte decoding** rather than calling `URLDecoder` and searching for `U+FFFD` (since `U+FFFD` could be a valid character intentionally sent by a user).
 
-### Bài tập 5 — Kiểm thử multipart và JSON (khác form)
+### Exercise 5 — Testing Multipart and JSON (Distinct from Forms)
 
-Thêm một endpoint nhận `application/json` với dữ liệu:
+Add an endpoint accepting `application/json` with:
 
 ```json
 {"họ tên":"Nguyễn Văn An","ghi chú":"cà phê & bánh mì"}
 ```
 
-So sánh body JSON với `application/x-www-form-urlencoded`. Dùng JSON serializer/parser đúng chuẩn; **không** áp `URLEncoder` cho toàn bộ JSON.
+Compare the JSON body with `application/x-www-form-urlencoded`. Use a proper JSON serializer/parser; **never** apply `URLEncoder` to an entire JSON payload.
 
-## 26. Tài liệu chính thức và chuẩn hiện hành
+## 26. Official Documentation and Current Standards
 
-- [Oracle Java SE 10 — `URLEncoder`](https://docs.oracle.com/javase/10/docs/api/java/net/URLEncoder.html): `encode(String, Charset)` ghi rõ **Since: 10**, application/x-www-form-urlencoded và UTF-8.
-- [Oracle Java SE 10 — `URLDecoder`](https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html): `decode(String, Charset)` **Since: 10** và xử lý malformed percent escapes.
-- [Oracle Java SE 25 — `URLEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLEncoder.html): API vẫn hiện hành, tập ký tự được escape và legacy overloads bị deprecated.
-- [Oracle Java SE 25 — `URLDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLDecoder.html): `decode(String,Charset)`, erroneous byte replacement và `IllegalArgumentException` đối với malformed escapes.
-- [WHATWG URL Living Standard — application/x-www-form-urlencoded](https://url.spec.whatwg.org/#application/x-www-form-urlencoded): serialize/parse danh sách name/value pairs, `+` là space và percent-encoding.
-- [WHATWG Encoding Living Standard](https://encoding.spec.whatwg.org/): UTF-8 cho việc trao đổi Unicode giữa các hệ thống.
-- [Oracle Java SE 25 — `URI`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URI.html): `getQuery()` và `getRawQuery()`, phân biệt decoded URI component.
-- [Oracle Java SE 25 — `Normalizer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): `Form.NFC`, `Form.NFD` và Unicode normalization.
-- [Oracle Java SE 11 — `HttpRequest.BodyPublishers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofString(String, Charset)` và quy tắc chuyển text thành body bytes.
-- [OpenJDK JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): Java HTTP Client chuẩn trong Java 11.
-- [Oracle Java SE 25 — `HttpServer`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): module `jdk.httpserver` hỗ trợ HTTP server đơn giản để kiểm thử.
-- [WHATWG HTML Living Standard — Form submission](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm): tạo entries và gửi form theo browser semantics.
+- [Oracle Java SE 10 — `URLEncoder`](https://docs.oracle.com/javase/10/docs/api/java/net/URLEncoder.html): `encode(String, Charset)` explicitly marked **Since: 10**, `application/x-www-form-urlencoded`, and UTF-8.
+- [Oracle Java SE 10 — `URLDecoder`](https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html): `decode(String, Charset)` **Since: 10** and handling of malformed percent escapes.
+- [Oracle Java SE 25 — `URLEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLEncoder.html): current API, escaped character set, and deprecated legacy overloads.
+- [Oracle Java SE 25 — `URLDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLDecoder.html): `decode(String,Charset)`, erroneous byte replacement, and `IllegalArgumentException` on malformed escapes.
+- [WHATWG URL Living Standard — application/x-www-form-urlencoded](https://url.spec.whatwg.org/#application/x-www-form-urlencoded): serializing/parsing name/value pair lists, `+` as space, and percent-encoding.
+- [WHATWG Encoding Living Standard](https://encoding.spec.whatwg.org/): UTF-8 for Unicode interchange between systems.
+- [Oracle Java SE 25 — `URI`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URI.html): `getQuery()` and `getRawQuery()`, distinguishing decoded URI components.
+- [Oracle Java SE 25 — `Normalizer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): `Form.NFC`, `Form.NFD`, and Unicode normalization.
+- [Oracle Java SE 11 — `HttpRequest.BodyPublishers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofString(String, Charset)` and text-to-body byte conversion rules.
+- [OpenJDK JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): standard Java HTTP Client introduced in Java 11.
+- [Oracle Java SE 25 — `HttpServer`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `jdk.httpserver` module providing a lightweight HTTP server for testing.
+- [WHATWG HTML Living Standard — Form submission](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm): constructing entries and submitting forms under browser semantics.
 
-**Kết luận:** với biểu mẫu có dữ liệu tiếng Việt, hãy **encode từng tên và từng giá trị** bằng `URLEncoder.encode(value, StandardCharsets.UTF_8)`, ghép thành `name=value&...` và decode **một lần** bằng `URLDecoder.decode(value, StandardCharsets.UTF_8)` ở đúng lớp xử lý. Kiểm thử phải bao gồm **dấu tiếng Việt, plus/space, `&`/`=`/`%`, trường trùng tên, CRLF, emoji, NFC/NFD và malformed escapes**, đồng thời cần một HTTP integration test để xác nhận bytes thực tế. **Đúng form encoding không thay thế input validation, authorization hay output escaping**.
+**Conclusion:** for forms carrying Vietnamese data, **encode each name and each value** with `URLEncoder.encode(value, StandardCharsets.UTF_8)`, join as `name=value&...`, and decode **once** with `URLDecoder.decode(value, StandardCharsets.UTF_8)` at the proper processing boundary. Tests must cover **Vietnamese diacritics, plus/space, `&`/`=`/`%`, duplicate field names, CRLF, emoji, NFC/NFD, and malformed escapes**, alongside an HTTP integration test verifying actual wire bytes. **Proper form encoding does not replace input validation, authorization, or output escaping.**

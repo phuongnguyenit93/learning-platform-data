@@ -1,39 +1,39 @@
-# Ghép nhiều gatherer bằng `andThen` và phân định trách nhiệm từng bước
+# Chaining Multiple Gatherers with `andThen` and Separating Responsibilities per Step
 
-`Gatherer.andThen(...)` cho phép nối nhiều gatherer thành một phép biến đổi trung gian duy nhất. Kết quả của gatherer đứng trước trở thành đầu vào của gatherer đứng sau. Nhờ đó, ta có thể chia một quy trình xử lý dữ liệu thành các bước nhỏ, mỗi bước đảm nhiệm một việc như chuẩn hóa, lọc, phân tích, kiểm tra hoặc định dạng.
+`Gatherer.andThen(...)` allows chaining multiple gatherers into a single intermediate transformation. The output of the preceding gatherer becomes the input of the following gatherer. As a result, we can break a data-processing workflow into small steps, each responsible for one task such as normalizing, filtering, parsing, validating, or formatting.
 
-Stream Gatherers xuất hiện dưới dạng preview trong Java 22 theo JEP 461, tiếp tục ở vòng preview thứ hai trong Java 23 theo JEP 473, và trở thành tính năng chính thức từ Java 24 theo JEP 485. `andThen` vẫn có trong Java SE 27. Vì vậy, khi áp dụng vào dự án hiện đại, hãy dùng API `java.util.stream` đã được chuẩn hóa từ JDK 24 trở lên; phần nói về Java 22 trong bài giải thích mốc lịch sử và cách chạy mã ở phiên bản preview.
+Stream Gatherers appeared as a preview feature in Java 22 under JEP 461, continued in a second preview round in Java 23 under JEP 473, and became an official feature starting in Java 24 under JEP 485. `andThen` remains present in Java SE 27. Therefore, when applying it to modern projects, use the `java.util.stream` API standardized in JDK 24 and later; the mentions of Java 22 in this article explain the historical milestone and how to run code in the preview release.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu cách `andThen` kết nối kiểu đầu ra của gatherer trước với kiểu đầu vào của gatherer sau.
-- Chia một pipeline tùy biến thành các bước nhỏ có trách nhiệm rõ ràng.
-- Phân biệt composition bằng `andThen` với việc gọi liên tiếp `Stream.gather(...)`.
-- Hiểu cách state, finisher, short-circuit và combiner ảnh hưởng đến pipeline đã ghép.
-- Chọn cách tổ chức pipeline dễ kiểm thử, bảo trì và phù hợp với xử lý tuần tự hoặc song song.
+- Understand how `andThen` connects the output type of the preceding gatherer with the input type of the following gatherer.
+- Split a custom pipeline into small steps with clear responsibilities.
+- Distinguish composition with `andThen` from consecutive calls to `Stream.gather(...)`.
+- Understand how state, finisher, short-circuiting, and combiner affect the composed pipeline.
+- Choose a pipeline organization that is easy to test, maintain, and suited for sequential or parallel processing.
 
-## 1. `andThen` kết nối hai gatherer như thế nào?
+## 1. How does `andThen` connect two gatherers?
 
-Một gatherer có ba tham số kiểu:
+A gatherer has three type parameters:
 
 ```java
 Gatherer<T, A, R>
 ```
 
-Trong đó:
+Where:
 
-- `T` là kiểu phần tử đầu vào.
-- `A` là kiểu state trung gian mà gatherer dùng để theo dõi dữ liệu trong quá trình xử lý.
-- `R` là kiểu phần tử đầu ra được đẩy tới downstream.
+- `T` is the input element type.
+- `A` is the intermediate state type that the gatherer uses to track data during processing.
+- `R` is the output element type pushed downstream.
 
-Phương thức `andThen` có dạng:
+The `andThen` method has the signature:
 
 ```java
 default <RR> Gatherer<T, ?, RR> andThen(
         Gatherer<? super R, ?, ? extends RR> that)
 ```
 
-Gọi `a.andThen(b)` có nghĩa là đầu vào đi vào `a` trước; mỗi phần tử mà `a` phát ra sẽ được chuyển tới `b`; kết quả cuối cùng là đầu ra của `b`.
+Calling `a.andThen(b)` means input enters `a` first; each element emitted by `a` is passed to `b`; the final result is the output of `b`.
 
 ```text
 Input stream
@@ -50,29 +50,29 @@ Gatherer B: R -> RR
 Downstream stream
 ```
 
-Kiểu đầu ra `R` của gatherer bên trái phải tương thích với kiểu đầu vào của gatherer bên phải. Kiểu trả về `Gatherer<T, ?, RR>` giữ kiểu đầu vào ban đầu `T`, kiểu đầu ra cuối `RR`, còn dấu `?` che giấu state nội bộ của gatherer ghép. State của hai gatherer vẫn thuộc trách nhiệm riêng của từng bước; `andThen` không yêu cầu chúng dùng chung một đối tượng state.
+The output type `R` of the left gatherer must be compatible with the input type of the right gatherer. The return type `Gatherer<T, ?, RR>` preserves the initial input type `T` and the final output type `RR`, while `?` hides the internal state of the composed gatherer. Each gatherer's state remains the separate responsibility of its respective step; `andThen` does not require them to share a single state object.
 
-Thứ tự có ý nghĩa. `normalize.andThen(parse)` là chuẩn hóa chuỗi rồi phân tích thành đối tượng. Đảo thành `parse.andThen(normalize)` sẽ không tương thích kiểu nếu `parse` đã chuyển chuỗi thành một đối tượng khác.
+Order matters. `normalize.andThen(parse)` normalizes strings and then parses them into objects. Reversing it to `parse.andThen(normalize)` will be type-incompatible if `parse` has already converted strings into another object type.
 
-## 2. Vì sao nên tách trách nhiệm thành các gatherer nhỏ?
+## 2. Why separate responsibilities into small gatherers?
 
-Một gatherer lớn có thể vừa chuẩn hóa dữ liệu, vừa kiểm tra hợp lệ, vừa chuyển kiểu, vừa gom nhóm. Khi một kết quả sai, khó xác định bước nào gây ra lỗi. Nếu tách thành các gatherer nhỏ, mỗi bước có một hợp đồng dễ diễn đạt:
+One large gatherer might normalize data, validate it, convert types, and group elements all at once. When a result is wrong, it is hard to pinpoint which step caused the error. If split into small gatherers, each step has an easy-to-state contract:
 
-| Bước | Trách nhiệm | Kiểu dữ liệu minh họa |
+| Step | Responsibility | Illustrative data type |
 |---|---|---|
-| Chuẩn hóa | Loại khoảng trắng thừa ở đầu và cuối | `String -> String` |
-| Lọc | Loại dòng trống | `String -> String` |
-| Phân tích | Chuyển dòng thành đối tượng miền nghiệp vụ | `String -> Product` |
-| Kiểm tra | Chỉ giữ sản phẩm có giá lớn hơn 0 | `Product -> Product` |
-| Trình bày | Tạo nội dung hiển thị | `Product -> String` |
+| Normalize | Strip leading and trailing whitespace | `String -> String` |
+| Filter | Drop blank lines | `String -> String` |
+| Parse | Convert a line into a domain object | `String -> Product` |
+| Validate | Keep only products with price greater than 0 | `Product -> Product` |
+| Format | Produce display text | `Product -> String` |
 
-Cách tách này giúp bạn có thể kiểm tra từng bước riêng, tái sử dụng gatherer ở pipeline khác và thay đổi một bước mà không phải viết lại toàn bộ quy trình. `andThen` ghép các bước lại để nơi sử dụng nhìn thấy một phép biến đổi có tên và có ý nghĩa nghiệp vụ.
+This separation lets you test each step independently, reuse gatherers in other pipelines, and change one step without rewriting the entire workflow. `andThen` composes the steps so callers see a single named transformation with clear domain meaning.
 
-Không phải mọi phép toán đơn giản đều cần một gatherer riêng. Với phép biến đổi một-một thông thường, `map` có sẵn thường rõ ràng hơn. Hãy tạo gatherer tùy biến khi cần xử lý theo nhóm, giữ state, phát ra không hoặc nhiều phần tử, dừng sớm, hoặc khi muốn đóng gói một quy trình trung gian có thể tái sử dụng.
+Not every simple operation needs its own gatherer. For ordinary one-to-one transformations, built-in `map` is usually clearer. Create custom gatherers when you need group processing, state retention, emitting zero or multiple elements, early stopping, or encapsulating a reusable intermediate workflow.
 
-## 3. Tạo gatherer nhỏ cho `map` và `filter`
+## 3. Creating small gatherers for `map` and `filter`
 
-Ví dụ sau tạo hai factory method dùng lại được. Cả hai gatherer đều không cần state riêng:
+The following example creates two reusable factory methods. Neither gatherer needs its own state:
 
 ```java
 import java.util.function.Function;
@@ -92,15 +92,15 @@ static <T> Gatherer<T, ?, T> filter(
 }
 ```
 
-Trong `map`, mỗi phần tử đầu vào được chuyển qua `mapper` và đẩy xuống bước tiếp theo. Giá trị boolean từ `downstream.push(...)` được trả về trực tiếp để gatherer biết downstream còn muốn nhận dữ liệu hay không.
+In `map`, each input element is transformed via `mapper` and pushed to the next step. The boolean value from `downstream.push(...)` is returned directly so the gatherer knows whether downstream still wants data.
 
-Trong `filter`, nếu phần tử không thỏa predicate thì integrator trả `true` để tiếp tục đọc phần tử kế tiếp. Nếu phần tử thỏa điều kiện, nó được đẩy xuống downstream và kết quả boolean từ `push` được truyền lại. Cách viết này bảo toàn tín hiệu short-circuit.
+In `filter`, if an element does not satisfy the predicate, the integrator returns `true` to continue reading the next element. If the element satisfies the condition, it is pushed downstream and the boolean result from `push` is propagated. This style preserves short-circuit signals.
 
-`Gatherer.of(Integrator)` tạo gatherer không state và có thể chạy song song. Điều đó không có nghĩa mọi mapper hoặc predicate đều tự động an toàn khi chạy song song: hàm được truyền vào vẫn nên không có tác dụng phụ gây tranh chấp, không can thiệp nguồn dữ liệu và không phụ thuộc thứ tự gọi.
+`Gatherer.of(Integrator)` creates a stateless gatherer that can run in parallel. That does not mean every mapper or predicate is automatically safe to run in parallel: the supplied function should still have no contending side effects, not mutate the data source, and not depend on invocation order.
 
-## 4. Ví dụ thực tế: xử lý dòng dữ liệu đơn hàng
+## 4. Practical example: processing order data rows
 
-Giả sử đầu vào là các dòng có dạng `SKU:PRICE`. Pipeline cần chuẩn hóa khoảng trắng, bỏ dòng trống, phân tích dữ liệu thành `Product`, loại giá không dương và tạo chuỗi hiển thị.
+Suppose the input consists of lines in the format `SKU:PRICE`. The pipeline needs to normalize whitespace, skip blank lines, parse data into `Product`, filter out non-positive prices, and produce display strings.
 
 ```java
 import java.math.BigDecimal;
@@ -175,19 +175,19 @@ public class OrderImport {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [SKU-101 -> 120.00, SKU-103 -> 80.50]
 ```
 
-Mỗi gatherer có một trách nhiệm: `normalize` chỉ chuẩn hóa, `skipBlank` chỉ lọc, `parse` chỉ chuyển chuỗi thành `Product`, `positivePrice` chỉ kiểm tra quy tắc giá, và `format` chỉ định dạng kết quả. Nếu định dạng đầu ra thay đổi, chỉ cần thay `format`; nếu quy tắc giá thay đổi, chỉ cần thay `positivePrice`.
+Each gatherer has a single responsibility: `normalize` only normalizes, `skipBlank` only filters, `parse` only converts strings into `Product`, `positivePrice` only validates the price rule, and `format` only formats the output. If the output format changes, only `format` needs to change; if the price rule changes, only `positivePrice` needs to change.
 
-Trong ví dụ này, dòng sai định dạng làm `parseProduct` ném `IllegalArgumentException` và kết thúc pipeline. Đây là chính sách *fail fast*. Nếu yêu cầu nghiệp vụ là tiếp tục nhập các dòng hợp lệ, hãy biểu diễn kết quả phân tích bằng một kiểu như `ParseResult<Product>` chứa cả dữ liệu thành công hoặc thông tin lỗi, rồi quyết định rõ bước nào thu thập lỗi, ghi log hoặc loại bản ghi. Không nên bắt `RuntimeException` chung rồi âm thầm bỏ dòng, vì như vậy lỗi lập trình cũng có thể bị che giấu.
+In this example, a malformed line causes `parseProduct` to throw `IllegalArgumentException` and terminate the pipeline. This is a *fail-fast* policy. If the business requirement is to continue importing valid rows, represent the parse outcome with a type such as `ParseResult<Product>` holding either the successful data or error details, then explicitly decide which step collects errors, logs them, or drops records. Avoid catching a broad `RuntimeException` and silently discarding lines, as programming bugs could also be hidden that way.
 
-## 5. `andThen` tương đương với nhiều lần gọi `gather`
+## 5. `andThen` is equivalent to multiple `gather` calls
 
-Giả sử `source` có kiểu `Stream<T>`, `a` có kiểu `Gatherer<T, ?, R>` và `b` có kiểu `Gatherer<R, ?, RR>`. Hai cách viết dưới đây tương đương về ngữ nghĩa:
+Suppose `source` has type `Stream<T>`, `a` has type `Gatherer<T, ?, R>`, and `b` has type `Gatherer<R, ?, RR>`. The following two forms are semantically equivalent:
 
 ```java
 Stream<RR> first = source
@@ -198,12 +198,12 @@ Stream<RR> second = source
         .gather(a.andThen(b));
 ```
 
-Khác biệt nằm ở cách tổ chức API:
+The difference lies in API organization:
 
-- Gọi `.gather(a).gather(b)` phù hợp khi pipeline tại chỗ cần thể hiện từng bước rõ ràng.
-- Dùng `a.andThen(b)` phù hợp khi muốn đóng gói chuỗi bước thành một gatherer có tên, truyền nó qua nhiều tầng hoặc tái sử dụng ở nhiều pipeline.
+- Calling `.gather(a).gather(b)` is suitable when an inline pipeline needs to show each step explicitly.
+- Using `a.andThen(b)` is suitable when you want to package a sequence of steps into a single named gatherer, pass it across layers, or reuse it across multiple pipelines.
 
-Có thể nối nhiều bước theo thứ tự:
+Multiple steps can be chained in order:
 
 ```java
 Gatherer<T, ?, D> pipeline = first
@@ -212,15 +212,15 @@ Gatherer<T, ?, D> pipeline = first
         .andThen(fourth);
 ```
 
-Mỗi lần nối, kiểu đầu ra của gatherer hiện tại phải tương thích với kiểu đầu vào của bước tiếp theo. Nếu hai kiểu không khớp, hãy thêm một bước chuyển đổi tường minh thay vì ép kiểu không an toàn.
+At each link, the output type of the current gatherer must be compatible with the input type of the next step. If the two types do not match, add an explicit conversion step rather than unsafe casts.
 
-Không nên xem `andThen` là một cam kết tăng hiệu năng. Nó cung cấp composition ở mức API. Tài liệu `Stream` cho phép triển khai nhận diện các lần gọi `gather` liên tiếp và hợp nhất chúng thành một thao tác, nhưng không bắt buộc phải làm vậy. Hãy đo hiệu năng trên dữ liệu và JDK thực tế nếu hiệu năng là lý do để thay đổi cấu trúc pipeline.
+Do not treat `andThen` as a performance guarantee. It provides composition at the API level. The `Stream` documentation allows implementations to recognize consecutive `gather` calls and fuse them into a single operation, but does not require them to do so. Measure performance on real data and the target JDK if performance is the reason for restructuring a pipeline.
 
-## 6. Composition với gatherer có state và finisher
+## 6. Composition with gatherers that have state and finishers
 
-Không phải gatherer nào cũng xử lý từng phần tử độc lập. Một gatherer có thể giữ state, đợi nhiều đầu vào rồi mới phát kết quả, hoặc phát thêm kết quả khi upstream kết thúc.
+Not every gatherer processes each element independently. A gatherer may hold state, wait for multiple inputs before emitting a result, or emit additional results when upstream ends.
 
-Ví dụ, `Gatherers.scan` tạo ra dãy tổng tích lũy. `Gatherers.fold` gom các giá trị nhận được thành một kết quả cuối:
+For example, `Gatherers.scan` produces a sequence of running totals. `Gatherers.fold` combines received values into a single final result:
 
 ```java
 import java.util.stream.Gatherer;
@@ -245,90 +245,90 @@ String summary = Stream.of(1, 2, 3, 4, 5, 6, 7, 8, 9)
 System.out.println(summary);
 ```
 
-Kết quả:
+Output:
 
 ```text
 101;103;106;110;115;121;128;136;145
 ```
 
-Ở đây, `runningTotals` sở hữu state của phép cộng tích lũy và phát từng tổng trung gian. `joinTotals` sở hữu state chuỗi và chỉ phát chuỗi hoàn chỉnh trong finisher khi upstream kết thúc. `andThen` chuyển các giá trị mà bước scan phát ra sang bước fold. Ví dụ này minh họa rằng composition kết nối cả luồng dữ liệu giữa các bước, kể cả dữ liệu do finisher phát ra.
+Here, `runningTotals` owns the running-sum state and emits each intermediate sum. `joinTotals` owns the string state and only emits the complete string in its finisher when upstream ends. `andThen` forwards the values emitted by the scan step into the fold step. This example illustrates that composition connects the entire data flow between steps, including data emitted by finishers.
 
-Mỗi gatherer vẫn quản lý vòng đời state của chính nó. Khi thiết kế một bước có finisher, hãy xác định rõ nó phát thêm phần tử nào, phát khi nào và bước tiếp theo sẽ diễn giải chúng ra sao. Đặc biệt, gatherer như `fold` có thể chỉ phát một kết quả cuối; đừng giả định mọi gatherer đều phát một phần tử cho mỗi phần tử đầu vào.
+Each gatherer still manages its own state lifecycle. When designing a step with a finisher, define clearly what additional elements it emits, when it emits them, and how the next step will interpret them. In particular, a gatherer like `fold` may emit only a single final result; do not assume every gatherer emits one element per input element.
 
-## 7. Short-circuit và tín hiệu từ downstream
+## 7. Short-circuiting and signals from downstream
 
-`Gatherer.Integrator` trả về `boolean`:
+`Gatherer.Integrator` returns `boolean`:
 
-- `true`: gatherer có thể tiếp tục nhận phần tử đầu vào.
-- `false`: gatherer báo rằng không cần nhận thêm đầu vào.
+- `true`: the gatherer can continue receiving input elements.
+- `false`: the gatherer signals that it does not need to receive further input.
 
-`Gatherer.Downstream.push(...)` cũng trả về `boolean` để cho biết downstream còn sẵn sàng nhận thêm phần tử hay không. Vì vậy, khi một gatherer chỉ chuyển tiếp hoặc biến đổi phần tử, hãy trả lại kết quả `push` như trong factory `map` ở trên.
+`Gatherer.Downstream.push(...)` also returns `boolean` to indicate whether downstream is still ready to accept more elements. Therefore, when a gatherer simply forwards or transforms elements, return the result of `push` as in the `map` factory above.
 
-Với filter, khi phần tử không phù hợp, integrator trả `true` vì nó chỉ bỏ phần tử hiện tại. Khi phần tử phù hợp, nó trả kết quả `push` để tôn trọng yêu cầu dừng từ downstream.
+For filter, when an element does not match, the integrator returns `true` because it is only skipping the current element. When an element matches, it returns the result of `push` to honor downstream's stop request.
 
-Trong chuỗi `a.andThen(b)`, tín hiệu dừng từ downstream có thể truyền ngược qua các bước trung gian. Một gatherer không được bỏ qua tín hiệu này rồi tiếp tục tạo đầu ra không cần thiết. Nếu một bước tự short-circuit, các phần tử đầu vào tiếp theo sẽ không còn được chuyển qua gatherer đó.
+In an `a.andThen(b)` chain, stop signals from downstream can propagate backward through intermediate steps. A gatherer must not ignore this signal and continue producing unnecessary output. If a step short-circuits on its own, subsequent input elements will no longer be passed to that gatherer.
 
-Các terminal operation như `findFirst()` cũng có thể không cần toàn bộ dữ liệu. Khi viết gatherer, hãy kiểm tra `downstream.isRejecting()` nếu thuật toán cần biết downstream đã từ chối thêm đầu ra, đặc biệt trong finisher hoặc khi một phần tử có thể tạo ra nhiều kết quả.
+Terminal operations such as `findFirst()` may also not need all data. When writing a gatherer, check `downstream.isRejecting()` if the algorithm needs to know whether downstream has already rejected further output, especially in a finisher or when one element can produce multiple results.
 
-## 8. Ghép gatherer và xử lý song song
+## 8. Composing gatherers and parallel processing
 
-Một gatherer chỉ có thể được xử lý song song nếu có combiner hợp lệ để kết hợp state của các phân vùng. Nếu dùng `Gatherer.defaultCombiner()` (mặc định), gatherer đó chỉ được đánh giá tuần tự; gọi `.parallel()` trên stream không tự tạo ra combiner.
+A gatherer can only be processed in parallel if it has a valid combiner to combine partition states. If it uses `Gatherer.defaultCombiner()` (the default), that gatherer is evaluated only sequentially; calling `.parallel()` on the stream does not automatically create a combiner.
 
-Khi ghép nhiều gatherer:
+When composing multiple gatherers:
 
-- Gatherer không state tạo bằng `Gatherer.of(Integrator)` có thể song song nếu logic mapper/predicate an toàn cho việc đó.
-- Gatherer có state cần combiner kết hợp hai state sao cho kết quả tương đương với xử lý tuần tự theo encounter order mà hợp đồng yêu cầu.
-- Một gatherer phụ thuộc thứ tự, chẳng hạn giữ cửa sổ trượt hoặc phát kết quả dựa trên phần tử trước đó, có thể cần xử lý tuần tự nếu không có cách kết hợp state đúng.
-- Hãy kiểm tra khả năng song song của từng bước trước khi dùng `parallel()`. Composition không tự làm một thuật toán phụ thuộc thứ tự trở thành song song an toàn.
+- Stateless gatherers created with `Gatherer.of(Integrator)` can run in parallel if the mapper/predicate logic is safe for it.
+- Stateful gatherers need a combiner that merges two states so the result is equivalent to sequential processing according to the encounter order required by the contract.
+- Order-dependent gatherers, such as keeping a sliding window or emitting results based on the previous element, may need sequential processing if there is no valid way to combine state.
+- Check the parallelism capability of each step before using `parallel()`. Composition does not automatically make an order-dependent algorithm parallel-safe.
 
-Không dùng chung một mutable state bên ngoài giữa các gatherer hoặc giữa các lần thực thi pipeline. State cần được tạo từ initializer cho mỗi lần đánh giá/phân vùng theo hợp đồng; không lưu giữ tham chiếu tới state hoặc `Downstream` ngoài thời gian gọi mà API cho phép. Nếu các bước có side effect như ghi file, cập nhật database hoặc tăng biến đếm dùng chung, cần thiết kế đồng bộ và chính sách lỗi riêng thay vì giả định Stream sẽ tự bảo vệ chúng.
+Do not share an external mutable state across gatherers or across pipeline executions. State must be created from the initializer for each evaluation/partition per contract; do not retain references to state or `Downstream` beyond the invocation duration allowed by the API. If steps have side effects such as writing files, updating a database, or incrementing a shared counter, design explicit synchronization and error policies rather than assuming Stream will protect them automatically.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Nối hai gatherer không tương thích kiểu | Không biên dịch hoặc phải ép kiểu khó kiểm soát | Kiểm tra `R` của bước trước và `T` của bước sau; thêm mapper rõ ràng nếu cần. |
-| Một gatherer làm quá nhiều việc | Khó kiểm thử và khó xác định bước gây sai dữ liệu | Tách theo trách nhiệm, giữ mỗi bước có hợp đồng đơn giản. |
-| Dùng `andThen` chỉ để thay `map` hoặc `filter` đơn giản | Tăng độ phức tạp mà không tăng khả năng diễn đạt | Ưu tiên intermediate operation có sẵn khi chúng đáp ứng yêu cầu. |
-| Bỏ qua kết quả `downstream.push` | Tiếp tục xử lý khi downstream đã yêu cầu dừng | Trả lại boolean từ `push` hoặc xử lý nó rõ ràng. |
-| Giả định finisher không phát dữ liệu | Bỏ mất phần kết quả chỉ được tạo ở cuối stream | Xác định vai trò finisher ở mỗi bước và bước sau nhận dữ liệu đó như thế nào. |
-| Gọi `.parallel()` dù gatherer không có combiner đúng | Không đạt song song hoặc tạo kết quả sai nếu tự chia state không đúng | Cung cấp combiner hợp lệ hoặc giữ pipeline tuần tự. |
-| Dùng mapper/predicate có side effect | Kết quả phụ thuộc số lần gọi hoặc thứ tự thực thi | Ưu tiên hàm thuần, không can thiệp nguồn và không phụ thuộc thứ tự. |
-| Nuốt lỗi phân tích dữ liệu | Bản ghi sai bị mất mà không có dấu vết | Chọn chính sách fail-fast hoặc mô hình kết quả chứa lỗi một cách tường minh. |
+| Chaining two type-incompatible gatherers | Does not compile or requires hard-to-control casts | Check `R` of the preceding step and `T` of the following step; add an explicit mapper if needed. |
+| One gatherer doing too many things | Hard to test and hard to identify which step corrupts data | Split by responsibility, keeping each step's contract simple. |
+| Using `andThen` just to replace simple `map` or `filter` | Adds complexity without increasing expressiveness | Prefer built-in intermediate operations when they meet requirements. |
+| Ignoring the result of `downstream.push` | Continues processing when downstream has requested to stop | Return the boolean from `push` or handle it explicitly. |
+| Assuming finishers emit no data | Misses results that are only produced at the end of the stream | Define each step's finisher role and how the next step consumes that data. |
+| Calling `.parallel()` even when a gatherer lacks a valid combiner | Fails to achieve parallelism or yields wrong results if state is split improperly | Provide a valid combiner or keep the pipeline sequential. |
+| Using mappers/predicates with side effects | Results depend on call counts or execution order | Prefer pure functions that do not interfere with the source and do not depend on order. |
+| Swallowing data parsing errors | Invalid records are lost without trace | Choose a fail-fast policy or an explicit error-carrying result model. |
 
-## 10. Phiên bản Java và cách biên dịch
+## 10. Java versions and compilation
 
-`Gatherer`, `Gatherers` và `Stream.gather` đã có trong Java 22 nhưng còn là preview. Chúng trải qua hai vòng preview trước khi ổn định:
+`Gatherer`, `Gatherers`, and `Stream.gather` were already in Java 22 as preview features. They went through two preview rounds before stabilizing:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
-| Java 22 | JEP 461 | Preview lần đầu; phải bật preview khi biên dịch và chạy. |
-| Java 23 | JEP 473 | Preview lần thứ hai. |
-| Java 24 trở lên | JEP 485 | API chính thức; không cần `--enable-preview`. |
+| Java 22 | JEP 461 | First preview; must enable preview when compiling and running. |
+| Java 23 | JEP 473 | Second preview. |
+| Java 24 and later | JEP 485 | Official API; `--enable-preview` not required. |
 
-Nếu cần chạy ví dụ bằng đúng JDK 22, biên dịch và chạy với preview flag:
+If you need to run the example specifically on JDK 22, compile and run with the preview flag:
 
 ```bash
 javac --enable-preview --release 22 OrderImport.java
 java --enable-preview OrderImport
 ```
 
-Với JDK 24 trở lên, mã dùng API đã chuẩn hóa:
+With JDK 24 and later, the code uses the standardized API:
 
 ```bash
 javac OrderImport.java
 java OrderImport
 ```
 
-Trong dự án mới, ưu tiên JDK có Gatherers đã final. Không giữ cấu hình preview chỉ vì mã từng được viết trong Java 22; preview flag chỉ cần khi chủ động biên dịch/chạy một bản preview của đúng release tương ứng.
+In new projects, prefer a JDK where Gatherers are final. Do not keep preview configuration just because code was originally written in Java 22; the preview flag is only needed when intentionally compiling/running a preview of that corresponding release.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`andThen` kết nối đầu ra của một gatherer với đầu vào của gatherer tiếp theo và trả về một gatherer tổng hợp. Nó giúp chia pipeline thành những bước có trách nhiệm rõ ràng, dễ kiểm tra và tái sử dụng. Mỗi bước vẫn giữ state, integrator, combiner và finisher riêng theo hợp đồng của nó.
+`andThen` connects the output of one gatherer to the input of the next gatherer and returns a composite gatherer. It helps break a pipeline into steps with clear responsibilities that are easy to test and reuse. Each step retains its own state, integrator, combiner, and finisher according to its contract.
 
-Khi thiết kế, hãy kiểm tra tính tương thích kiểu giữa các bước, bảo toàn tín hiệu short-circuit, hiểu rõ dữ liệu do finisher phát ra và chỉ dùng song song khi mọi gatherer có combiner đúng. Stream Gatherers đã chính thức từ Java 24, nên `andThen` là API ổn định có thể tiếp tục sử dụng trên JDK hiện đại.
+When designing, check type compatibility between steps, preserve short-circuit signals, understand data emitted by finishers, and only use parallelism when every gatherer has a valid combiner. Stream Gatherers have been official since Java 24, so `andThen` is a stable API you can continue using on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461)
 - [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473)

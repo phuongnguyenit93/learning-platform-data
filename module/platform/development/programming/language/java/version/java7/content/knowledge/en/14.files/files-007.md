@@ -1,78 +1,78 @@
-# Sao chép tệp và chính sách khi đích tồn tại với Files.copy
+# Copying Files and Target-Exists Policies with `Files.copy`
 
-**Chủ đề:** Java 7 — `Files`  
-**Bài học:** Sao chép tệp và chính sách khi đích tồn tại  
-**Môi trường:** Java 17+; `java.nio.file.Files.copy` và các `CopyOption` vẫn là API tiêu chuẩn hiện hành của Java. Bài viết dùng UTF-8 tường minh, thư mục tạm cho các ví dụ thực hành và không phụ thuộc chi tiết hệ điều hành không được API cam kết.
+**Topic:** Java 7 — `Files`  
+**Lesson:** Copying Files and Target-Exists Policies  
+**Environment:** Java 17+; `java.nio.file.Files.copy` and `CopyOption` remain current standard Java APIs. This article uses explicit UTF-8, temporary directories for hands-on examples, and does not rely on OS-specific details not guaranteed by the API.
 
-## 1. Bài toán thật: copy thành công hay được quyền thay thế?
+## 1. The Real Problem: Copy Succeeding vs. Being Allowed to Replace
 
-Có hai câu hỏi **khác nhau** khi sao chép một tệp:
+There are two **distinct** questions when copying a file:
 
-1. Nguồn và đích ở đâu, dữ liệu có được sao chép không?
-2. **Nếu đích đã tồn tại**, chương trình phải **báo lỗi**, **thay thế**, **giữ nguyên**, hay chuyển sang một tên tệp khác?
+1. Where are source and target, and is the data copied?
+2. **If the target already exists**, must the program **fail**, **replace**, **keep the existing file**, or switch to a different filename?
 
-Bài học này tập trung vào câu hỏi thứ hai. Đây là một quyết định nghiệp vụ quan trọng: lặng lẽ ghi đè có thể làm mất dữ liệu người dùng, còn từ chối tất cả tệp trùng tên có thể khiến việc cập nhật tệp cấu hình hay export kết quả không hoạt động.
+This lesson focuses on the second question. It is a major business decision: silently overwriting can destroy user data, while rejecting every duplicate filename can break config updates or report exports.
 
-**Hành vi mặc định của `Files.copy(Path, Path)`:** nếu đích đã tồn tại và nguồn/đích không được nhận diện là cùng một tệp, thao tác thông thường **thất bại với `FileAlreadyExistsException`**. Nó **không tự động ghi đè**.
+**Default behavior of `Files.copy(Path, Path)`:** if the target already exists and source/target are not recognized as the same file, the operation normally **fails with `FileAlreadyExistsException`**. It **does not automatically overwrite**.
 
-Nếu muốn cho phép thay thế tệp đích, truyền `StandardCopyOption.REPLACE_EXISTING`. Đây là lựa chọn **tường minh**, có hậu quả lên dữ liệu cũ và cần được xác nhận bằng chính sách ứng dụng.
+To allow replacing the target file, pass `StandardCopyOption.REPLACE_EXISTING`. This is an **explicit** choice with consequences for old data and must be backed by application policy.
 
 ```java
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-// Sao chép và từ chối khi đích đã tồn tại:
+// Copy and reject if target already exists:
 Files.copy(source, target);
 
-// Chủ đích thay thế đích có sẵn:
+// Intentionally replace existing target:
 Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
 ```
 
-Đây là **snippet** đặt trong method đã khai báo/đã xử lý `IOException`; `source` và `target` là các biến `Path`. Tạo `Path` không tự tạo tệp. `Files.copy` là thao tác I/O thực tế.
+This is a **snippet** inside a method that declares/handles `IOException`; `source` and `target` are `Path` variables. Creating a `Path` does not create a file. `Files.copy` performs the actual I/O.
 
-> **Quy tắc thiết kế:** đừng biến tất cả lời gọi copy thành `REPLACE_EXISTING` “để khỏi lỗi”. Hãy chọn chính sách dựa trên quyền sở hữu, kỳ vọng người dùng, tính idempotent, phiên bản dữ liệu và mức độ cho phép mất dữ liệu.
+> **Design rule:** do not turn every copy call into `REPLACE_EXISTING` "just to avoid errors". Choose the policy based on ownership, user expectations, idempotency, data versioning, and acceptable data-loss tolerance.
 
-## 2. Chữ ký API và các CopyOption liên quan
+## 2. API Signatures and Related `CopyOption` Values
 
-Các overload phổ biến của `java.nio.file.Files`:
+Common overloads of `java.nio.file.Files`:
 
 ```java
-// Đường dẫn nguồn và đích:
+// Source and target paths:
 static Path copy(Path source, Path target, CopyOption... options)
         throws IOException;
 
-// Dữ liệu từ InputStream đến một Path:
+// Data from an InputStream to a Path:
 static long copy(InputStream in, Path target, CopyOption... options)
         throws IOException;
 
-// Dữ liệu từ một Path đến OutputStream:
+// Data from a Path to an OutputStream:
 static long copy(Path source, OutputStream out)
         throws IOException;
 ```
 
-Đây là **chữ ký API được rút gọn**, không phải một file Java độc lập. Ba overload không có hoàn toàn cùng bộ tùy chọn và không có cùng hợp đồng ownership đối với stream. `Path → Path` là trọng tâm bài; các biến thể stream được giải thích tại phần 8.
+These are **abbreviated API signatures**, not a standalone Java file. The three overloads do not share the exact same set of options or the same stream-ownership contract. `Path → Path` is the lesson's focus; stream variants are explained in Section 8.
 
-### 2.1. Ba tùy chọn chính của Path → Path
+### 2.1. Three Main Options for `Path → Path`
 
-| Tùy chọn | Ý nghĩa | Lưu ý |
+| Option | Meaning | Notes |
 | --- | --- | --- |
-| Không truyền option | Không cho phép thay thế đích có sẵn trong trường hợp thông thường | Khi đích tồn tại, thường ném `FileAlreadyExistsException` |
-| `StandardCopyOption.REPLACE_EXISTING` | Nếu đích đã tồn tại, cho phép thay thế theo hợp đồng provider | Có thể vẫn thất bại, đặc biệt với một số thư mục không rỗng, quyền truy cập, lock, hoặc lỗi I/O |
-| `StandardCopyOption.COPY_ATTRIBUTES` | Yêu cầu sao chép các thuộc tính tệp được hỗ trợ | Bộ thuộc tính có thể khác nhau theo provider; không coi là chép mọi metadata trên mọi hệ |
-| `LinkOption.NOFOLLOW_LINKS` | Khi nguồn là symbolic link, không tự động đi theo link; có thể copy chính link | Hỗ trợ/cách tạo link phụ thuộc filesystem; cần chính sách bảo mật riêng |
+| No option passed | Do not allow replacing an existing target in standard cases | When target exists, typically throws `FileAlreadyExistsException` |
+| `StandardCopyOption.REPLACE_EXISTING` | If target exists, allow replacement per provider contract | Can still fail, notably for non-empty directories, permissions, locks, or I/O errors |
+| `StandardCopyOption.COPY_ATTRIBUTES` | Request copying supported file attributes | Exact attribute set varies by provider; do not assume all metadata copies on all systems |
+| `LinkOption.NOFOLLOW_LINKS` | When source is a symbolic link, do not follow the link; may copy the link itself | Support/creation of links depends on filesystem; needs a separate security policy |
 
-`CopyOption` là interface marker cho các tùy chọn được các operation hỗ trợ; `StandardCopyOption` và `LinkOption` đều được dùng theo API cụ thể. **Không phải mọi option hợp lệ ở mọi overload**: ví dụ `COPY_ATTRIBUTES` không phải một option mà `Files.copy(InputStream, Path, ...)` được thiết kế để dùng như `Path → Path`.
+`CopyOption` is a marker interface for options supported by copy operations; `StandardCopyOption` and `LinkOption` are used according to the specific API. **Not every option is valid on every overload**: for instance, `COPY_ATTRIBUTES` is not an option designed for `Files.copy(InputStream, Path, ...)` the way it is for `Path → Path`.
 
-### 2.2. Vì sao không có COPY_IF_ABSENT option?
+### 2.2. Why Is There No `COPY_IF_ABSENT` Option?
 
-**Không truyền `REPLACE_EXISTING`** chính là cách tự nhiên để yêu cầu **không thay thế tệp đã có**. Nếu code muốn chấp nhận “đã tồn tại” như một trạng thái hợp lệ, hãy bắt `FileAlreadyExistsException` và kiểm tra yêu cầu nghiệp vụ, chứ không cần một `CopyOption` giả định như `COPY_IF_ABSENT`.
+**Omitting `REPLACE_EXISTING`** is the natural way to request **not replacing an existing file**. If code wants to treat "already exists" as a valid state, catch `FileAlreadyExistsException` and verify business requirements rather than wishing for a hypothetical `CopyOption` like `COPY_IF_ABSENT`.
 
-**Không có option `ATOMIC_COPY` trong `Files.copy`.** `StandardCopyOption.ATOMIC_MOVE` dành cho `Files.move`, không phải option chung cho copy. Thêm `ATOMIC_MOVE` vào `Files.copy` có thể gây `UnsupportedOperationException` hoặc lỗi provider khác.
+**There is no `ATOMIC_COPY` option in `Files.copy`.** `StandardCopyOption.ATOMIC_MOVE` is for `Files.move`, not a general option for copying. Passing `ATOMIC_MOVE` to `Files.copy` can cause `UnsupportedOperationException` or another provider error.
 
-## 3. Copy mới và copy thay thế: ví dụ chạy độc lập
+## 3. Copy New and Copy Replace: Standalone Example
 
-Tạo file `CopyExistingPolicyDemo.java`:
+Create file `CopyExistingPolicyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -137,14 +137,14 @@ public class CopyExistingPolicyDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all CopyExistingPolicyDemo.java
 java CopyExistingPolicyDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 returned-target=true
@@ -155,77 +155,77 @@ replaced=beta
 source-still=beta
 ```
 
-**Đọc từng bước:**
+**Step-by-step reading:**
 
-1. `Files.createTempDirectory` tạo một vùng thử nghiệm riêng, tránh ghi đè tệp đang được sử dụng trong dự án.
-2. Lần đầu `target` chưa tồn tại, `Files.copy(source,target)` tạo tệp đích và trả về chính `target`.
-3. Sau khi sửa nguồn thành `"beta"`, lời gọi copy **không có `REPLACE_EXISTING`** thất bại do `target` đã tồn tại; nội dung đích vẫn `"alpha"` trong ca thử cụ thể này.
-4. Thêm `REPLACE_EXISTING` cho phép thay thế; đích trở thành `"beta"`.
-5. Copy **không xóa source**. `Files.move` mới là API cho thao tác di chuyển, không nên nhầm với copy.
-6. Cleanup dùng `finally` và xóa target/source trước khi xóa thư mục. Code ví dụ không chạm vào tệp người dùng ngoài thư mục tạm.
+1. `Files.createTempDirectory` creates an isolated test area, avoiding overwriting files used in the project.
+2. Initially `target` does not exist, so `Files.copy(source,target)` creates the target file and returns `target` itself.
+3. After updating source to `"beta"`, copying **without `REPLACE_EXISTING`** fails because `target` already exists; target content stays `"alpha"` in this test case.
+4. Adding `REPLACE_EXISTING` permits replacement; target becomes `"beta"`.
+5. Copy **does not delete source**. `Files.move` is the API for moving; do not confuse it with copy.
+6. Cleanup uses `finally` and deletes target/source before deleting the directory. The example code never touches user files outside the temporary directory.
 
-**Đừng biến stdout minh họa thành bảo đảm cho mọi tình huống lỗi:** một lần copy đang chạy có thể thất bại giữa chừng, để lại tệp đích được tạo mới hoặc nội dung chưa đầy đủ. `Files.copy` **không bảo đảm tính nguyên tử** cho toàn bộ thao tác copy, đặc biệt khi đọc/ghi nhiều byte.
+**Do not turn illustrative stdout into a guarantee for every failure case:** an in-progress copy can fail midway, leaving a newly created target file with incomplete content. `Files.copy` **does not guarantee atomicity** for the entire copy operation, especially when reading/writing many bytes.
 
-## 4. Phân biệt FileAlreadyExistsException với các lỗi khác
+## 4. Distinguishing `FileAlreadyExistsException` from Other Errors
 
-Trong một hệ thống thật, một lời gọi copy có thể thất bại bởi nhiều nguyên nhân:
+In a real system, a copy call can fail for many reasons:
 
-| Lỗi hoặc điều kiện | Ví dụ |
+| Error or Condition | Example |
 | --- | --- |
-| `FileAlreadyExistsException` | Đích đã tồn tại trong chế độ không cho thay thế |
-| `NoSuchFileException` | Source không tồn tại hoặc một thành phần đường dẫn chưa có |
-| `AccessDeniedException` | Quyền đọc source hoặc ghi target không đủ |
-| `DirectoryNotEmptyException` | Cố thay thế/xóa thư mục đích không rỗng trong tình huống provider từ chối |
-| `FileSystemException` / `IOException` khác | Lỗi I/O, filesystem readonly, tài nguyên đang bị giữ, không gian đĩa |
-| `SecurityException` | Security policy trong một số môi trường |
-| `UnsupportedOperationException` | Copy option hoặc chức năng không được hỗ trợ |
+| `FileAlreadyExistsException` | Target already exists in no-replace mode |
+| `NoSuchFileException` | Source does not exist or a path component is missing |
+| `AccessDeniedException` | Insufficient permissions to read source or write target |
+| `DirectoryNotEmptyException` | Attempting to replace/delete a non-empty target directory when provider rejects it |
+| Other `FileSystemException` / `IOException` | I/O error, read-only filesystem, resource in use/locked, out of disk space |
+| `SecurityException` | Security policy in certain environments |
+| `UnsupportedOperationException` | Unsupported copy option or capability |
 
-`FileAlreadyExistsException` kế thừa `FileSystemException` → `IOException`. Khi triển khai chính sách “nếu tồn tại thì báo trùng”, nên bắt loại **cụ thể** trước, sau đó để các lỗi I/O khác được xử lý/lan truyền đúng tầng.
+`FileAlreadyExistsException` extends `FileSystemException` → `IOException`. When implementing a "fail on duplicate if exists" policy, catch the **specific** type first, then let other I/O errors be handled/propagated at the right layer.
 
-Đừng bắt mọi `IOException` rồi coi là “tệp đích đã có”:
+Do not catch every `IOException` and treat it as "target file already exists":
 
 ```java
 try {
     Files.copy(source, target);
 } catch (FileAlreadyExistsException ex) {
-    // Chính sách: thông báo tên đã sử dụng, trả HTTP 409 nếu phù hợp.
+    // Policy: report name already in use, return HTTP 409 if appropriate.
 } catch (IOException ex) {
-    // Chính sách: báo lỗi I/O khác, lưu cause và cho hệ thống xử lý.
+    // Policy: report other I/O error, preserve cause and let system handle it.
 }
 ```
 
-Đây là snippet trong một method đã có các biến và import thích hợp. `HTTP 409 Conflict` chỉ là một ví dụ cách ánh xạ domain error sang HTTP, không phải quy tắc bắt buộc của API Files.
+This is a snippet inside a method that has the appropriate variables and imports. `HTTP 409 Conflict` is just one example of mapping a domain error to HTTP, not a mandatory rule of the `Files` API.
 
-### 4.1. Phân biệt “không ghi đè” và “bỏ qua”
+### 4.1. Distinguishing "Do Not Overwrite" from "Skip"
 
-`Files.copy` mặc định **không tự bỏ qua** khi file đích trùng. Nó báo lỗi. Nếu nghiệp vụ quy định “nếu đã có thì xem như thành công”, bạn cần làm rõ: **đã có gì?**
+By default, `Files.copy` **does not silently skip** when the target file collides; it throws an error. If business rules specify "if it already exists, consider it a success", clarify: **what already exists?**
 
-- Đích có cùng checksum/content không?
-- Đích có cùng phiên bản và schema không?
-- Source có phải dữ liệu mới hơn không?
-- Hai tiến trình có thể đồng thời sửa tệp đích không?
-- Có cần ngăn bỏ qua nhầm một file khác trùng tên không?
+- Does the target have the same checksum/content?
+- Does the target have the same version and schema?
+- Is the source newer data?
+- Could two processes concurrently modify the target file?
+- Do you need to prevent accidentally skipping a different file with the same name?
 
-Cách xử lý `catch (FileAlreadyExistsException ignored) {}` có thể hợp lệ cho một cache dùng khóa nội dung và cơ chế xác minh thích hợp. Nhưng **không** nên áp dụng mặc định cho dữ liệu cần cập nhật; nó có thể che một sai lệch quan trọng.
+A `catch (FileAlreadyExistsException ignored) {}` handler can be valid for a content-addressed cache with proper verification mechanisms. However, it should **not** be applied by default to mutable data needing updates; it can mask a serious divergence.
 
-## 5. Chính sách tồn tại: Fail, Replace, Versioned, Verify
+## 5. Existence Policies: Fail, Replace, Versioned, Verify
 
-Nên mô tả chính sách bằng một tên rõ ràng ở tầng ứng dụng:
+Policies should be given clear names at the application layer:
 
-| Chính sách | Ý nghĩa | Ví dụ |
+| Policy | Meaning | Example |
 | --- | --- | --- |
-| **Fail if exists** | Đích có sẵn là lỗi | Upload mới, tạo bản sao lưu với tên định danh |
-| **Replace existing** | Cho phép nội dung đích bị thay thế | Regenerate artifact do ứng dụng sở hữu |
-| **Versioned target** | Tạo tên/version mới thay vì ghi đè | Lịch sử báo cáo và snapshot |
-| **Verify and reuse** | Chỉ coi “đã có” là hợp lệ khi nội dung và metadata cần thiết đúng | Cache theo hash hoặc artifact immutable |
-| **User-confirmed replace** | Cần quyết định từ user/transaction policy | Ghi đè tài liệu người dùng |
-| **Staged replace** | Copy sang tệp tạm trước, chỉ sau khi thành công mới chuyển thành đích | Giảm cửa sổ đích chưa đủ dữ liệu khi cập nhật |
+| **Fail if exists** | Existing target is an error | Fresh upload, creating backups with unique IDs |
+| **Replace existing** | Target content is allowed to be replaced | Regenerating application-owned artifacts |
+| **Versioned target** | Create a new name/version instead of overwriting | Report history and snapshots |
+| **Verify and reuse** | Treat "already exists" as valid only when content and required metadata match | Hash-keyed cache or immutable artifacts |
+| **User-confirmed replace** | Requires explicit user/transaction policy decision | Overwriting user documents |
+| **Staged replace** | Copy to a temporary file first; only after success move to target | Reducing window of incomplete target during updates |
 
-`REPLACE_EXISTING` chỉ triển khai **một phần** của chính sách thay thế: nó cho phép operation cố thay thế đích. Nó không tự versioning, tạo backup, audit trail, rollback hay xác minh checksum.
+`REPLACE_EXISTING` implements **only one part** of a replacement policy: it allows the operation to attempt replacing the target. It does not automatically provide versioning, backups, audit trails, rollback, or checksum verification.
 
-### 5.1. Ví dụ áp dụng chính sách thành API dễ đọc
+### 5.1. Example Expressing Policy as Readable API
 
-Tạo file `NamedCopyPolicyDemo.java`:
+Create file `NamedCopyPolicyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -304,35 +304,35 @@ fail-policy=conflict
 replace-policy=v2
 ```
 
-**Lợi ích:** tên enum nêu rõ ý định của caller. Khi thêm chính sách `VERSIONED` hoặc `VERIFY_SAME_CONTENT`, code phải xây dựng luồng xử lý riêng, không tìm cách “chế” một `CopyOption` không có trong Java.
+**Benefit:** the enum name states caller intent clearly. When adding a `VERSIONED` or `VERIFY_SAME_CONTENT` policy, code must build its own flow instead of trying to "invent" a `CopyOption` that does not exist in Java.
 
-Trong API public, bạn cũng có thể lựa chọn **không expose policy** và luôn giữ mặc định no-overwrite nếu đó là yêu cầu bất biến. Khi cần cho thay thế, cung cấp method có tên `replaceReport(...)` và yêu cầu quyền cao hơn.
+In public APIs, you can also choose **not to expose policy** and always enforce no-overwrite if that is an invariant requirement. When replacement is needed, provide a method named `replaceReport(...)` and enforce higher authorization.
 
-## 6. REPLACE_EXISTING không có nghĩa là “luôn ghi đè được”
+## 6. `REPLACE_EXISTING` Does Not Mean "Always Able to Overwrite"
 
-Khi truyền `REPLACE_EXISTING`, bạn yêu cầu Files cố thay thế đích **theo khả năng của provider**. Không có bảo đảm thành công trong các tình huống sau:
+When passing `REPLACE_EXISTING`, you ask `Files` to attempt replacing the target **per provider capability**. Success is not guaranteed in these cases:
 
-- Target là thư mục không rỗng, không thể thay thế theo quy tắc filesystem.
-- Process thiếu quyền ghi hoặc quyền thay đổi entry trong thư mục cha.
-- Tệp đang được mở/khóa bởi ứng dụng khác, nhất là nơi OS có cơ chế sharing/locking nghiêm.
-- Source không thể đọc hoặc source là file đặc biệt/provider có semantics khác.
-- Đường dẫn cha không tồn tại hoặc bị thay đổi trong lúc thao tác.
-- Dữ liệu vượt quota/disk space hoặc filesystem có lỗi.
-- Tùy chọn được provider hiện tại không hỗ trợ.
+- Target is a non-empty directory that cannot be replaced under filesystem rules.
+- The process lacks write permission or permission to modify entries in the parent directory.
+- The file is open/locked by another application, especially where the OS enforces strict sharing/locking.
+- Source is unreadable or source is a special file/provider with different semantics.
+- Parent path does not exist or is altered mid-operation.
+- Data exceeds quota/disk space or the filesystem encounters an error.
+- The option is unsupported by the current provider.
 
-**Không nên xử lý bằng cách xóa đích trước rồi copy trong hai thao tác rời rạc** nếu bạn muốn bảo toàn dữ liệu cũ khi source lỗi:
+**Do not handle this by deleting the target first and then copying in two separate operations** if you want to preserve old data when source fails:
 
 ```java
-// Không nên làm như sau nếu cần bảo toàn tệp cũ:
+// Do not do this if the old file must be preserved:
 // Files.deleteIfExists(target);
 // Files.copy(source, target);
 ```
 
-Nếu copy thất bại sau khi xóa, tệp cũ đã mất. `REPLACE_EXISTING` có thể tránh nhu cầu tự xóa trước, nhưng **bản thân `Files.copy` cũng không cam kết atomic replace hoặc rollback**. Với nhu cầu integrity cao, áp dụng staging/validation trước khi chuyển đích (phần 12).
+If `copy` fails after deletion, the old file is already gone. `REPLACE_EXISTING` avoids having to delete beforehand yourself, yet **`Files.copy` itself still does not promise atomic replace or rollback**. For high integrity needs, apply staging/validation before moving to target (Section 12).
 
-### 6.1. Đừng kiểm tra exists trước rồi tin kết quả mãi mãi
+### 6.1. Do Not Check `exists` First and Trust the Result Forever
 
-Mẫu:
+Pattern:
 
 ```java
 if (!Files.exists(target)) {
@@ -340,20 +340,20 @@ if (!Files.exists(target)) {
 }
 ```
 
-vẫn có **TOCTOU race**: một thread/process khác có thể tạo target giữa lúc `exists` và `copy`. Vì vậy:
+still suffers from a **TOCTOU race**: another thread/process can create `target` between `exists` and `copy`. Therefore:
 
-- Để không ghi đè, gọi `Files.copy(source,target)` **trực tiếp** và bắt `FileAlreadyExistsException`.
-- Để cho phép thay thế, gọi `Files.copy(source,target,REPLACE_EXISTING)` và xử lý các ngoại lệ thật.
-- Kiểm tra trước có thể phục vụ UX/diagnostics, nhưng không thay thế thao tác cuối với chính sách đúng.
-- Với security/transaction mạnh hơn, kiểm soát cả filesystem permissions và concurrency, không trông chờ API copy đơn lẻ giải quyết mọi race.
+- To avoid overwriting, call `Files.copy(source,target)` **directly** and catch `FileAlreadyExistsException`.
+- To allow replacement, call `Files.copy(source,target,REPLACE_EXISTING)` and handle real exceptions.
+- Pre-checks can serve UX/diagnostics, but do not replace the final operation with the right policy.
+- For stronger security/transactions, control filesystem permissions and concurrency too; do not expect a single copy API to solve all races.
 
-## 7. Copy thư mục không phải copy đệ quy
+## 7. Copying a Directory Is Not Recursive
 
-Một nhầm lẫn thường gặp: `Files.copy(sourceDir,targetDir)` **không** tự đi qua toàn bộ cây thư mục và sao chép tất cả file con.
+A common mistake: `Files.copy(sourceDir,targetDir)` **does not** automatically traverse the directory tree and copy all child files.
 
-Khi source là directory, operation tạo một **directory mới ở đích**; **entries bên trong không được copy** bởi lời gọi đơn lẻ đó.
+When source is a directory, the operation creates a **new directory at target**; **entries inside are not copied** by that single call.
 
-Tạo file `CopyDirectoryNonRecursiveDemo.java`:
+Create file `CopyDirectoryNonRecursiveDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -412,38 +412,38 @@ target-child=false
 source-content=payload
 ```
 
-**Điểm cần nhớ:** `target-child=false` là hành vi đúng, không phải bug. Nếu thực sự cần copy đệ quy, dùng `Files.walkFileTree` với `FileVisitor`, tạo thư mục đích tương ứng rồi copy từng tệp. Cần thêm chính sách:
+**Key takeaway:** `target-child=false` is the intended behavior, not a bug. If recursive copying is genuinely needed, use `Files.walkFileTree` with a `FileVisitor`, create corresponding target directories, and copy each file. Additional policies must be defined:
 
-- Đích có sẵn thì từ chối, merge hay replace?
-- Có theo symbolic links không?
-- Có nhận symlink vòng lặp không?
-- Có copy file attributes không?
-- Có xử lý từng lỗi hay dừng toàn bộ?
-- Có cần rollback nếu mới copy một phần cây?
-- Có chặn nguồn/đích là cùng cây hoặc đích nằm trong source không?
+- If target already exists, reject, merge, or replace?
+- Follow symbolic links or not?
+- Detect symlink cycles?
+- Copy file attributes?
+- Handle individual errors or abort the whole operation?
+- Roll back if only part of the tree was copied?
+- Prevent source/target from overlapping or target from sitting inside source?
 
-**Không viết `Files.copy(sourceDir, targetDir, REPLACE_EXISTING)` rồi kỳ vọng tree merge**. `REPLACE_EXISTING` xử lý sự tồn tại **của target entry**, không biến operation thành copy đệ quy. Việc thay thế target directory có nội dung còn có thể thất bại.
+**Do not write `Files.copy(sourceDir, targetDir, REPLACE_EXISTING)` expecting tree merging.** `REPLACE_EXISTING` handles existence **of the target entry**, not turning the operation into a recursive copy. Replacing a non-empty target directory can also fail.
 
-## 8. Các overload InputStream và OutputStream: đừng nhầm ownership
+## 8. `InputStream` and `OutputStream` Overloads: Do Not Confuse Ownership
 
-Ngoài `Path → Path`, `Files.copy` còn có:
+Beyond `Path → Path`, `Files.copy` also has:
 
-- `Files.copy(InputStream in, Path target, CopyOption... options)`: đọc byte từ một `InputStream` và ghi vào tệp đích, trả **số byte được copy (`long`)**.
-- `Files.copy(Path source, OutputStream out)`: đọc byte từ tệp source và ghi vào `OutputStream` đã có, trả số byte.
+- `Files.copy(InputStream in, Path target, CopyOption... options)`: reads bytes from an `InputStream` and writes to the target file, returning **the number of bytes copied (`long`)**.
+- `Files.copy(Path source, OutputStream out)`: reads bytes from `source` and writes to an existing `OutputStream`, returning the byte count.
 
-**Không có encode/decode charset ở các overload này**. Chúng copy **byte**, không chuyển văn bản UTF-8 ↔ UTF-16 hay giải thích nội dung một tệp. Nếu dữ liệu là text và cần đổi charset, phải decode theo charset nguồn rồi encode theo charset đích bằng Reader/Writer hoặc codec phù hợp.
+**There is no charset encoding/decoding in these overloads.** They copy **bytes**, without transcoding UTF-8 ↔ UTF-16 or interpreting file contents. If data is text and needs charset conversion, decode with the source charset and encode with the target charset using Reader/Writer or an appropriate codec.
 
-**Ownership:** `Files.copy` không tự đóng `InputStream`/`OutputStream` do caller truyền vào. Người tạo/nhận ownership của stream chịu trách nhiệm đóng hoặc quản lý scope theo hợp đồng.
+**Ownership:** `Files.copy` does not automatically close the `InputStream`/`OutputStream` passed in by the caller. Whoever creates/owns the stream is responsible for closing or managing its scope per contract.
 
-### 8.1. Khi input là InputStream, đích đã tồn tại thì sao?
+### 8.1. When Input Is `InputStream`, What If Target Exists?
 
-`Files.copy(in,target)` mặc định từ chối khi target đã có, giống chính sách no-overwrite. `StandardCopyOption.REPLACE_EXISTING` là option được phép sử dụng với overload stream → path.
+`Files.copy(in,target)` rejects by default when target already exists, matching the no-overwrite policy. `StandardCopyOption.REPLACE_EXISTING` is an allowed option for the stream → path overload.
 
-Không mang mọi `CopyOption` của Path → Path sang overload này: `COPY_ATTRIBUTES` và `NOFOLLOW_LINKS` **không có cùng ý nghĩa** khi nguồn là stream, không phải một Path có filesystem attributes hoặc symlink.
+Do not carry all `CopyOption` values from `Path → Path` over to this overload: `COPY_ATTRIBUTES` and `NOFOLLOW_LINKS` **do not have the same meaning** when the source is a stream rather than a `Path` with filesystem attributes or symlinks.
 
-### 8.2. Ví dụ runnable: stream không bị Files.copy đóng
+### 8.2. Runnable Example: Stream Is Not Closed by `Files.copy`
 
-Tạo `CopyInputStreamDemo.java`:
+Create `CopyInputStreamDemo.java`:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -523,13 +523,13 @@ replace-closed-by-files=false
 after-replace=beta
 ```
 
-`Files.copy` không đóng input bên trong. Ở đây TWR chủ động đóng `ProbeStream` khi rời khối `try`. Kết quả `closed-by-files=false` được in **trước khi TWR đóng**, chính xác để phân biệt ownership của library operation và caller.
+`Files.copy` does not close `input` internally. Here TWR actively closes `ProbeStream` on exiting the `try` block. `closed-by-files=false` is printed **before TWR closes**, specifically to distinguish ownership between the library operation and the caller.
 
-Trong ứng dụng thực, nếu nguồn là network stream hoặc input gắn với file descriptor, quên `close()` có thể gây rò rỉ. Trái lại, nếu stream chỉ được **mượn** từ framework, phương thức helper không tự đóng nó nếu chưa được chuyển ownership.
+In real applications, if the source is a network stream or an input tied to a file descriptor, forgetting `close()` can leak resources. Conversely, if a stream is merely **borrowed** from a framework, a helper method must not close it unless ownership was transferred.
 
-### 8.3. Ví dụ runnable: Path → OutputStream
+### 8.3. Runnable Example: `Path → OutputStream`
 
-Tạo `CopyOutputStreamDemo.java`:
+Create `CopyOutputStreamDemo.java`:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -588,15 +588,15 @@ closed-by-files=false
 payload=hello
 ```
 
-Với `Files.copy(Path,OutputStream)`, API **không có đường dẫn đích** để kiểm tra đã tồn tại hay chưa; trạng thái đích do caller quyết định khi **mở stream** (ví dụ mở file append/truncate/no-overwrite) và lúc copy chỉ ghi vào stream đã được cung cấp.
+With `Files.copy(Path,OutputStream)`, the API **has no destination path** to check whether it already exists; destination state is decided by the caller when **opening the stream** (e.g., opening a file append/truncate/no-overwrite), and copying simply writes into the supplied stream.
 
-Nếu output là `FileOutputStream` hoặc `Files.newOutputStream`, cần xác định rõ `OpenOption` khi mở. `Files.copy` không tự override `OutputStream` chỉ vì source là Path.
+If the output is `FileOutputStream` or `Files.newOutputStream`, specify `OpenOption` explicitly when opening. `Files.copy` does not override `OutputStream` settings just because the source is a `Path`.
 
-## 9. COPY_ATTRIBUTES: yêu cầu bảo toàn metadata, không phải phép clone tuyệt đối
+## 9. `COPY_ATTRIBUTES`: Requesting Metadata Preservation, Not an Absolute Clone
 
-Theo mặc định, các thuộc tính metadata như thời gian sửa cuối, quyền truy cập, owner hay ACL **không nên được giả định sẽ giống hoàn toàn** giữa source và target.
+By default, metadata attributes such as last-modified time, permissions, owner, or ACLs **should not be assumed to match identically** between source and target.
 
-Với `Path → Path` có thể yêu cầu:
+With `Path → Path`, you can request:
 
 ```java
 Files.copy(
@@ -604,20 +604,20 @@ Files.copy(
         StandardCopyOption.COPY_ATTRIBUTES);
 ```
 
-Đây là snippet trong method đã xử lý `IOException`. `COPY_ATTRIBUTES` có ý nghĩa yêu cầu provider copy một tập thuộc tính; **bộ thuộc tính cụ thể phụ thuộc implementation và provider**.
+This is a snippet inside a method with `IOException` handling. `COPY_ATTRIBUTES` tells the provider to attempt copying a set of attributes; **the exact attribute set depends on the implementation and provider**.
 
-Phải phân biệt:
+Distinguish:
 
-- **Nội dung tệp:** các byte được copy từ source.
-- **Basic file attributes:** một số mốc thời gian và thuộc tính cơ bản có thể được chuyển theo contract provider.
-- **Permissions/owner/ACL/extended attributes:** không bảo đảm sao chép đầy đủ và đồng nhất trên mọi filesystem.
-- **File system identity:** hai entry khác nhau, không phải cùng một inode/file ID mặc định chỉ vì copy.
-- **Hard links/symlinks:** có semantics riêng, không tự coi mọi loại link đều tương đương.
-- **Security metadata:** cần kiểm tra kết quả và policy nếu quyền truy cập là phần quan trọng của yêu cầu.
+- **File contents:** bytes copied from source.
+- **Basic file attributes:** some timestamps and basic properties may transfer per provider contract.
+- **Permissions/owner/ACL/extended attributes:** not guaranteed to copy completely and uniformly across every filesystem.
+- **File system identity:** two distinct entries, not the same inode/file ID by default just from copying.
+- **Hard links/symlinks:** have their own semantics; do not treat all link types as equivalent.
+- **Security metadata:** inspect results and policies if access permissions are a critical part of requirements.
 
-### 9.1. Ví dụ chạy độc lập: yêu cầu copy attributes
+### 9.1. Standalone Example: Requesting Attribute Copying
 
-Tạo `CopyAttributesDemo.java`:
+Create `CopyAttributesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -672,13 +672,13 @@ size-same=true
 two-paths=true
 ```
 
-Ví dụ chỉ khẳng định phần **nội dung/size** và việc copy diễn ra ở hai đường dẫn khác nhau, **không hard-code** rằng `lastModifiedTime` hoặc ACL phải khớp trên mọi hệ. Muốn kiểm chứng metadata, hãy dùng `Files.readAttributes` trên từng môi trường được hỗ trợ và định nghĩa các yêu cầu thực sự cần bảo toàn.
+The example asserts only **content/size** and that the copy takes place across two distinct paths, **without hardcoding** that `lastModifiedTime` or ACLs must match across all systems. To verify metadata, use `Files.readAttributes` on each supported environment and define what truly must be preserved.
 
-**Nếu sao chép giữa các provider khác nhau**, các thuộc tính không được hỗ trợ ở đích có thể không sao chép được hoặc operation thất bại. Không nên “bắt tất cả exception rồi vẫn báo thành công” nếu backup yêu cầu metadata đầy đủ.
+**When copying across different providers**, attributes unsupported on the target may not copy or the operation may fail. Never "catch all exceptions and still report success" if a backup requires full metadata.
 
-## 10. Symbolic link: mặc định theo link nguồn và NOFOLLOW_LINKS
+## 10. Symbolic Links: Following Source Links by Default vs. `NOFOLLOW_LINKS`
 
-`Files.copy(source,target)` thông thường **theo symbolic link ở nguồn** để copy file được link trỏ tới. Nếu muốn copy **chính symbolic link** như một entry, có thể truyền `LinkOption.NOFOLLOW_LINKS`:
+`Files.copy(source,target)` normally **follows a symbolic link at source** to copy the file the link points to. To copy **the symbolic link itself** as an entry, pass `LinkOption.NOFOLLOW_LINKS`:
 
 ```java
 Files.copy(
@@ -686,52 +686,52 @@ Files.copy(
         LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là snippet với hai `Path`. Khi `sourceLink` là symbolic link, tùy chọn yêu cầu **không resolve nó sang file đích** trong thao tác copy. Hành vi cụ thể và khả năng tạo symbolic link ở đích phụ thuộc provider/permission. Trên Windows, việc tạo symlink có thể phụ thuộc cấu hình/quyền và policy, vì vậy không nên ép một stdout thống nhất cho bài test symlink trên mọi máy.
+This is a snippet with two `Path` variables. When `sourceLink` is a symbolic link, the option asks **not to resolve it to the target file** during copy. Exact behavior and ability to create symbolic links at the destination depend on provider/permissions. On Windows, creating symlinks can depend on configuration/privileges and policy, so do not force a uniform stdout across all machines for symlink tests.
 
-Một quy trình đúng cho tài nguyên có link cần định nghĩa:
+A sound workflow for linked resources must define:
 
-1. Có muốn copy nội dung của **file được trỏ tới** hay tạo một **symlink mới**?
-2. Có cho phép symlink trỏ ra ngoài thư mục tin cậy không?
-3. Source có thể bị thay thế giữa lúc kiểm tra và lúc mở không?
-4. Nếu target đang là symlink, `REPLACE_EXISTING` có thể thay thế **link target entry**, không nên hiểu là bắt buộc ghi xuyên qua link đến dữ liệu mà link trỏ tới.
-5. Người nhận backup cần file thực hay chỉ cần một symlink có thể bị hỏng khi chuyển máy?
+1. Do you want to copy the content of **the pointed-to file**, or create a **new symlink**?
+2. Are symlinks pointing outside trusted directories permitted?
+3. Could source be replaced between inspection and opening?
+4. If target is already a symlink, `REPLACE_EXISTING` may replace **the link target entry itself**, and should not be assumed to write through the link into the linked data.
+5. Does the backup recipient need the real file or just a symlink that might break when moved to another machine?
 
-**Đừng coi `NOFOLLOW_LINKS` là giải pháp hoàn chỉnh chống path traversal.** Nó chỉ điều chỉnh cách copy **nguồn cuối** được xử lý theo contract; các thành phần thư mục cha, race/TOCTOU, mount points, Windows reparse points và quyền truy cập vẫn cần kiểm soát phù hợp.
+**Do not treat `NOFOLLOW_LINKS` as a complete anti-traversal solution.** It only adjusts how **the final source** is handled per contract; parent directory components, race/TOCTOU, mount points, Windows reparse points, and access permissions still need proper controls.
 
-Nếu muốn bỏ hoàn toàn mọi link không tin cậy, thường cần validate root và traversal theo hệ thống file thực, chạy dưới quyền hạn chế, và tránh các bước kiểm tra/ghi không nguyên tử do đối tượng bên ngoài có thể thay đổi.
+If you want to reject all untrusted links completely, you typically need to validate roots and traversal against the real file system, run under restricted permissions, and avoid non-atomic check/write steps where external actors can mutate entries.
 
-## 11. Một đích là directory hoặc tệp bị khóa
+## 11. When Target Is a Directory or Locked File
 
-Nếu target đã có và là **directory**, `REPLACE_EXISTING` không tương đương với “xóa toàn bộ cây cũ rồi copy cây mới”. Đặc biệt, nếu target directory **không rỗng**, operation thường thất bại vì không thể thay thế nó như một tệp thường.
+If target already exists and is a **directory**, `REPLACE_EXISTING` is not equivalent to "delete the whole old tree and copy the new tree". Specifically, if the target directory is **non-empty**, the operation normally fails because it cannot be replaced like a regular file.
 
-Nếu target là một tệp đang mở, hành vi phụ thuộc OS, provider và cách các process mở handle. Một hệ thống có thể cho phép thao tác ở hoàn cảnh mà hệ khác từ chối vì sharing violation. Hãy kiểm thử đúng nền tảng triển khai.
+If target is an open file, behavior depends on OS, provider, and how processes opened their handles. One system may permit an operation where another rejects it due to a sharing violation. Test on the actual deployment platform.
 
-**Mẹo vận hành:**
+**Operational tips:**
 
-- Khi export ra một thư mục đã tồn tại, đảm bảo mục tiêu là **file path** (không vô tình truyền directory).
-- Khi cần tạo **subdirectory**, gọi `Files.createDirectories` trước; `Files.copy` không tự tạo toàn bộ các thư mục cha bị thiếu.
-- Khi gặp `FileSystemException`, log message/cause và đường dẫn liên quan (sau khi ẩn phần nhạy cảm) để phân biệt permission, disk full, sharing violation.
-- Không tự động retry vô hạn. Với tệp đang bị lock, cần chính sách retry có giới hạn, backoff và ngữ cảnh nghiệp vụ phù hợp.
-- Không dùng `Files.exists(target)` để suy ra chắc chắn “không có file, có thể overwrite không cần option”.
+- When exporting into an existing directory, ensure the target is a **file path** (do not accidentally pass the directory).
+- When **subdirectories** need to be created, call `Files.createDirectories` first; `Files.copy` does not automatically create missing parent directories.
+- On `FileSystemException`, log the message/cause and relevant paths (with sensitive parts redacted) to distinguish permission errors, disk full, and sharing violations.
+- Do not automatically retry infinitely. For locked files, use a bounded retry policy, backoff, and appropriate business context.
+- Do not use `Files.exists(target)` to conclude "no file exists, safe to overwrite without options".
 
-## 12. Copy tạm rồi mới thay đích: staged replacement
+## 12. Copy to Temp Then Replace Target: Staged Replacement
 
-`Files.copy(source,target,REPLACE_EXISTING)` có thể thao tác trực tiếp lên đường dẫn đích. Nếu đang ghi mà xảy ra lỗi, trạng thái đích không được API bảo đảm luôn là phiên bản cũ hoặc mới hoàn chỉnh.
+`Files.copy(source,target,REPLACE_EXISTING)` may operate directly on the target path. If an error occurs mid-write, the API does not guarantee the target stays in either a complete old or complete new state.
 
-Một chiến lược thường gặp khi cập nhật tài liệu quan trọng:
+A common strategy when updating important documents:
 
-1. Xác định target và parent directory tin cậy.
-2. Tạo một tệp tạm **trong cùng thư mục đích**.
-3. Copy nội dung source vào tệp tạm.
-4. Có thể xác minh kích thước, checksum, schema hoặc chữ ký trước khi xuất bản.
-5. Khi đã sẵn sàng, **di chuyển tệp tạm** để thay đích với chính sách được định nghĩa.
-6. Dọn tệp tạm nếu có lỗi.
+1. Determine the trusted target and parent directory.
+2. Create a temporary file **in the same target directory**.
+3. Copy source content into the temporary file.
+4. Optionally verify size, checksum, schema, or signature before publishing.
+5. Once ready, **move the temp file** to replace the target under a defined policy.
+6. Clean up the temp file if errors occur.
 
-**Rất quan trọng:** staged replacement chỉ giúp thu hẹp phạm vi có thể ảnh hưởng đến target. Nếu dùng `Files.move(stage,target,REPLACE_EXISTING)`, Java **không cam kết move luôn atomic**. Có thể thử `ATOMIC_MOVE` nếu provider hỗ trợ, nhưng semantics khi target đã tồn tại ở chế độ atomic move **phụ thuộc implementation**; đừng khẳng định có portable atomic overwrite chỉ bằng cách thêm hai flags.
+**Very important:** staged replacement only narrows the window that can affect the target. If calling `Files.move(stage,target,REPLACE_EXISTING)`, Java **does not promise the move is always atomic**. You can try `ATOMIC_MOVE` if supported by the provider, though semantics when target already exists in atomic move mode **depend on implementation**; never claim portable atomic overwrite just by adding two flags.
 
-### 12.1. Ví dụ runnable: stage rồi replace (không tuyên bố atomic)
+### 12.1. Runnable Example: Stage Then Replace (Without Claiming Atomic)
 
-Tạo `StagedCopyDemo.java`:
+Create `StagedCopyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -804,32 +804,32 @@ target=version-2
 source=version-2
 ```
 
-**Vì sao copy vào staging cần `REPLACE_EXISTING`?** `Files.createTempFile` đã **tạo entry thật**. Nếu gọi `Files.copy(source, staging)` mà không option, chính staging sẽ gây `FileAlreadyExistsException`! Ở đây staging là tệp do ứng dụng vừa tạo và sở hữu, nên cho phép thay thế nó là có chủ đích.
+**Why does copying into `staging` require `REPLACE_EXISTING`?** `Files.createTempFile` already **created an actual entry**. Calling `Files.copy(source, staging)` without options causes `staging` itself to trigger `FileAlreadyExistsException`! Here `staging` is a file the application just created and owns, so allowing replacement of it is intentional.
 
-**Những giới hạn còn lại:**
+**Remaining limitations:**
 
-- Bản thân `Files.copy` vào staging vẫn có thể bị gián đoạn, nhưng khi chưa move thì target cũ chưa bị thao tác bởi copy. Nếu thất bại, `finally` thử xóa staging.
-- `Files.move(..., REPLACE_EXISTING)` có thể thất bại, tùy provider và trạng thái target. Không tuyên bố “atomic rollback” nếu không có bảo đảm cụ thể.
-- Nếu cần **atomic publish**, cần xác minh provider hỗ trợ `ATOMIC_MOVE`, xử lý `AtomicMoveNotSupportedException`, và định nghĩa riêng chính sách khi target đã tồn tại. Kết hợp `ATOMIC_MOVE` với `REPLACE_EXISTING` không mặc nhiên cho portable atomic overwrite.
-- **Durability** sau crash còn phụ thuộc flush/sync dữ liệu và metadata directory, filesystem và OS. Kể cả thao tác rename nguyên tử, điều đó không tự có nghĩa dữ liệu đã an toàn trên ổ cứng sau mất điện.
-- Với nhiều writer, cần thiết kế version check/concurrency control; “copy rồi move” không tự quyết định update nào thắng.
-- Tệp đích chỉ nên được thay thế nếu policy/permission cho phép; staging không phải cách né kiểm tra bảo mật.
+- `Files.copy` into `staging` can still be interrupted, though before `move` the old `target` has not been touched by the copy. On failure, `finally` attempts to delete `staging`.
+- `Files.move(..., REPLACE_EXISTING)` can fail depending on provider and target state. Do not claim "atomic rollback" without specific guarantees.
+- If **atomic publish** is needed, verify provider support for `ATOMIC_MOVE`, handle `AtomicMoveNotSupportedException`, and define a separate policy when target already exists. Combining `ATOMIC_MOVE` with `REPLACE_EXISTING` does not automatically yield portable atomic overwrite.
+- **Durability** after crash also depends on flushing/syncing data and directory metadata, filesystem, and OS. Even an atomic rename does not automatically mean data is safe on disk after power loss.
+- With multiple writers, design version checks/concurrency control; "copy then move" does not decide which update wins.
+- The target file should only be replaced if policy/permissions allow; staging is not a way to bypass security checks.
 
-## 13. Sao chép và kiểm tra tính toàn vẹn
+## 13. Copying and Integrity Verification
 
-Sau khi copy, ứng dụng có thể cần xác minh dữ liệu đã sao chép đúng.
+After copying, the application may need to verify the data copied properly.
 
-**Các mức xác minh khác nhau:**
+**Different verification levels:**
 
-- `Files.size(source) == Files.size(target)`: xác minh kích thước, **không chứng minh bytes giống nhau**.
-- `Files.mismatch(source,target) == -1`: trên Java 12+ cho biết hai tệp không có byte khác biệt trong lần so sánh đó. Các nguồn có thể thay đổi đồng thời nên đây **không phải snapshot transaction**.
-- Hash mật mã như `SHA-256`: có thể dùng khi cần digest, nhưng phải xác định thời điểm/chính sách kiểm tra và dữ liệu nguồn đáng tin. Hai tệp hash giống nhau là bằng chứng rất mạnh cho nội dung giống nhau, không tự xác minh nguồn gốc/chữ ký.
-- So sánh metadata: `COPY_ATTRIBUTES` và các file attributes liên quan; không tự đồng nhất metadata với nội dung byte.
-- Schema/format validation: file JSON/CSV/archive hợp lệ cần parser/validator phù hợp; byte giống nhau chưa bảo đảm nội dung được kỳ vọng về nghiệp vụ.
+- `Files.size(source) == Files.size(target)`: verifies size, **does not prove identical bytes**.
+- `Files.mismatch(source,target) == -1`: on Java 12+, indicates no differing byte was found between the two files during that scan. Sources may change concurrently, so this is **not a transactional snapshot**.
+- Cryptographic hashes like `SHA-256`: useful when digests are needed, but verify timing/policy and ensure source data is trusted. Two files having identical hashes is very strong evidence of identical content, yet does not verify origin/signature on its own.
+- Metadata comparison: `COPY_ATTRIBUTES` and relevant file attributes; do not equate metadata with byte content.
+- Schema/format validation: valid JSON/CSV/archive files need appropriate parsers/validators; identical bytes do not guarantee valid business content.
 
-### 13.1. Ví dụ runnable: Files.mismatch
+### 13.1. Runnable Example: `Files.mismatch`
 
-Tạo `CopyVerifyDemo.java`:
+Create `CopyVerifyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -885,28 +885,28 @@ same-size=true
 bytes-after-change=false
 ```
 
-**Đừng chỉ so kích thước.** Hai tệp có cùng 3 byte nhưng khác nội dung hoàn toàn có thể có size bằng nhau. `Files.mismatch` đọc nội dung và trả về index byte đầu tiên khác nhau hoặc `-1L` khi không có mismatch trong lần đọc.
+**Do not compare only size.** Two 3-byte files with different content obviously have equal sizes. `Files.mismatch` reads contents and returns the 0-based index of the first differing byte or `-1L` when no mismatch is found during the read.
 
-**Một sự khác biệt cần nhớ:** `Files.mismatch` có từ Java 12, nên là API hiện đại trong Java 17+. Nó không phải lựa chọn cho mã buộc phải chạy trên Java 7; bài này hướng tới JDK 17+ theo ghi chú của module.
+**A difference to remember:** `Files.mismatch` is from Java 12, making it a modern API in Java 17+. It is not an option for code required to run on Java 7; this lesson targets JDK 17+ per module notes.
 
-## 14. Copy khác move, create, backup và sync
+## 14. Copy vs. Move, Create, Backup, and Sync
 
-| Operation | Ý nghĩa chính | Điều không tự bảo đảm |
+| Operation | Primary Meaning | What Is Not Automatically Guaranteed |
 | --- | --- | --- |
-| `Files.copy(source,target)` | Tạo bản sao của source ở target | Không xóa source, không atomic, không recursive directory |
-| `Files.copy(...,REPLACE_EXISTING)` | Cho phép cố thay target cũ | Không có rollback hoặc atomic replace mặc định |
-| `Files.move(source,target)` | Di chuyển/đổi vị trí entry | Không phải copy tạo hai bản độc lập |
-| `Files.writeString(path,text,...)` | Ghi nội dung văn bản đã encode | Không copy metadata của file khác, không tự quản lý backup |
-| `Files.createFile(path)` | Tạo file mới, báo lỗi nếu đã có | Không tự điền nội dung từ source |
-| `Files.createTempFile(...)` | Tạo file tạm mới do ứng dụng quản lý | Không tự xóa khi ra khỏi scope |
-| `Files.mismatch(source,target)` | So nội dung byte tại thời điểm thực thi | Không chứng minh giao dịch atomic, nguồn không bị thay đổi |
-| `Files.copy(InputStream,target)` | Tiêu thụ stream và ghi đích | Không đóng stream của caller, không tự chuyển charset |
+| `Files.copy(source,target)` | Create a copy of source at target | Does not delete source, not atomic, not recursive on directories |
+| `Files.copy(...,REPLACE_EXISTING)` | Allow attempting to replace old target | No default rollback or atomic replace |
+| `Files.move(source,target)` | Move/relocate entry | Not a copy leaving two independent copies |
+| `Files.writeString(path,text,...)` | Write encoded text content | Does not copy another file's metadata, no automatic backups |
+| `Files.createFile(path)` | Create new file, error if already exists | Does not populate content from a source |
+| `Files.createTempFile(...)` | Create new temp file managed by application | Does not auto-delete upon leaving scope |
+| `Files.mismatch(source,target)` | Compare byte content at execution time | Does not prove transactional atomicity or immutable source |
+| `Files.copy(InputStream,target)` | Consume stream and write target | Does not close caller's stream, does not convert charsets |
 
-**Một điều hay bị hiểu sai:** `Files.copy` không phải công cụ backup đầy đủ nếu backup yêu cầu snapshot nhất quán, nhiều file có quan hệ với nhau, metadata bảo mật, quyền truy cập, recovery history và durability. Với nhu cầu đó, thiết kế backup/transaction chuyên dụng cần được cân nhắc.
+**A common misunderstanding:** `Files.copy` is not a full backup tool if backups require consistent snapshots, interrelated files, security metadata, permissions, recovery history, and durability. For those needs, dedicated backup/transactional designs must be considered.
 
-## 15. Security: root, symbolic link và tệp đích không đáng tin
+## 15. Security: Root, Symbolic Links, and Untrusted Target Files
 
-Một service nhận tên file từ người dùng không nên làm ngay:
+A service accepting filenames from users must never do this directly:
 
 ```java
 Path target = uploadRoot.resolve(userFileName);
@@ -914,9 +914,9 @@ Files.copy(source, target,
            StandardCopyOption.REPLACE_EXISTING);
 ```
 
-Đây là snippet. Nếu input chứa `..` hoặc một absolute path, đường dẫn có thể thoát khỏi thư mục dự kiến. Nếu `REPLACE_EXISTING` được dùng không có chính sách, dữ liệu khác trong vùng ứng dụng có thể bị ghi đè.
+This is a snippet. If input contains `..` or an absolute path, the path can escape the intended directory. If `REPLACE_EXISTING` is enabled without policy, other data in the application area can be overwritten.
 
-Một bước **lexical check** ban đầu:
+An initial **lexical check**:
 
 ```java
 static Path lexicalTarget(Path trustedRoot, String relativeName) {
@@ -933,99 +933,99 @@ static Path lexicalTarget(Path trustedRoot, String relativeName) {
 }
 ```
 
-Snippet là method hoàn chỉnh nhưng cần import `Path` trong class. **Đây không phải bảo vệ đầy đủ**: symbolic link, junction/reparse point, mount point và việc thay đổi đồng thời có thể làm tệp thực nằm ngoài root dù lexical `startsWith` đúng.
+The snippet is a complete method requiring `Path` imported in its class. **This is not complete protection**: symbolic links, junctions/reparse points, mount points, and concurrent modifications can cause the real file to lie outside `root` even when lexical `startsWith` passes.
 
-**Đối với dữ liệu không đáng tin, hãy quyết định chính sách chặt hơn:**
+**For untrusted data, enforce stricter policies:**
 
-- Giới hạn quyền của process và thư mục đích.
-- Ưu tiên server-generated filename, opaque ID và thư mục riêng theo tenant.
-- Không cho người dùng ghi đè tùy ý lên file hệ thống hoặc file của người khác.
-- Giới hạn loại file, kích thước, tổng dung lượng/quota trước và trong lúc nhận dữ liệu.
-- Định nghĩa xử lý symbolic links; `NOFOLLOW_LINKS` không giải quyết mọi component của path.
-- Đánh giá các primitive như `SecureDirectoryStream` nếu provider hỗ trợ, kết hợp thao tác dựa trên directory handle để hạn chế TOCTOU.
-- Có audit log/transaction policy nếu thay thế file có hậu quả nghiệp vụ.
-- Kiểm tra nội dung đích theo schema/antivirus nếu ứng dụng nhận upload từ bên ngoài; copy byte chính xác không đồng nghĩa dữ liệu an toàn.
+- Restrict permissions of the process and target directory.
+- Prefer server-generated filenames, opaque IDs, and per-tenant directories.
+- Do not let users arbitrarily overwrite system files or other users' files.
+- Limit file types, sizes, and total storage/quotas before and during data receipt.
+- Define symbolic link handling; `NOFOLLOW_LINKS` does not resolve every path component.
+- Evaluate primitives like `SecureDirectoryStream` if supported by the provider, combining directory-handle operations to limit TOCTOU.
+- Maintain audit logs/transaction policies when replacing files has business consequences.
+- Validate target contents by schema/antivirus if accepting external uploads; exact byte copying does not mean data is safe.
 
-**Đặc biệt với REPLACE_EXISTING:** quyền thay thế tệp thường là quyền nhạy cảm hơn quyền tạo tên mới. Hãy mô hình hóa quyền đó trong API và kiểm tra authorization riêng, thay vì cho mọi request đi qua một method copy tổng quát có bật overwrite.
+**Especially with `REPLACE_EXISTING`:** permission to replace a file is usually more sensitive than permission to create a new name. Model that permission in your API and check authorization separately, rather than routing all requests through a generic copy method with overwrite enabled.
 
-## 16. Những lỗi phổ biến
+## 16. Common Errors
 
-| Lỗi | Tại sao sai | Cách xử lý |
+| Error | Why It Is Wrong | How to Handle |
 | --- | --- | --- |
-| Nghĩ `Files.copy` luôn ghi đè | Mặc định từ chối target có sẵn | Chỉ thêm `REPLACE_EXISTING` khi policy cho phép |
-| Bắt mọi `IOException` rồi bỏ qua | Có thể là permission, disk full hoặc dữ liệu chưa đầy đủ | Bắt `FileAlreadyExistsException` riêng, báo lỗi khác rõ |
-| Xóa target trước rồi mới copy | Nếu copy thất bại, mất bản cũ | Cân nhắc staged update, chính sách replace rõ |
-| Dùng `REPLACE_EXISTING` như bảo đảm atomic | API copy không atomic | Nếu cần atomic publish, thiết kế riêng và kiểm tra provider |
-| Copy thư mục mong đợi recursive | Một copy không đi qua cây con | Dùng `Files.walkFileTree` với policy rõ |
-| Copy rồi cho rằng source bị mất | Copy không move | Dùng `Files.move` nếu thật sự muốn di chuyển |
-| Dùng `COPY_ATTRIBUTES` rồi nghĩ mọi metadata khớp | Provider-dependent | Đọc và verify những thuộc tính cần thiết |
-| Copy symlink mà không có chính sách | Có thể follow source link theo mặc định | Xác định theo link hay copy link và kiểm tra security |
-| Dùng `NOFOLLOW_LINKS` như giải pháp toàn diện | Không ngăn traversal ở parent hoặc TOCTOU | Kiểm tra filesystem và quyền truy cập |
-| Truyền `COPY_ATTRIBUTES` cho InputStream overload | Không có metadata Path từ stream | Dùng đúng options được overload hỗ trợ |
-| Nghĩ `Files.copy` đóng stream tự động | Caller vẫn sở hữu stream | TWR tại owner |
-| Dùng `Files.size` để chứng minh data giống | Size equal vẫn có thể bytes khác | Dùng `Files.mismatch`/checksum nếu cần |
-| Tính thêm tên đích từ input rồi bật overwrite | Dễ ghi sai vùng/quyền | Validate target và quyền tại boundary |
-| `Files.exists(target)` trước copy, sau đó tin không có race | Check và action tách rời | Xử lý conflict ngay tại copy |
-| Copy source vào file temp đã tạo nhưng quên `REPLACE_EXISTING` | Temp entry đã tồn tại | Cho phép thay **temp thuộc sở hữu** hoặc chọn cách tạo temp khác |
-| Dùng `ATOMIC_MOVE` làm option cho `Files.copy` | Option thuộc move | Dùng staged copy, move theo hợp đồng |
-| Nghĩ close/flush sau copy bảo đảm fsync | Close không đồng nghĩa disk durability | Dùng cơ chế sync và bảo đảm hệ thống nếu cần |
+| Assuming `Files.copy` always overwrites | Rejects existing targets by default | Add `REPLACE_EXISTING` only when policy permits |
+| Catching all `IOException` and ignoring | May be permission, disk full, or incomplete data | Catch `FileAlreadyExistsException` separately; report others clearly |
+| Deleting target before copying | If copy fails, old version is lost | Consider staged update, explicit replace policy |
+| Using `REPLACE_EXISTING` as an atomic guarantee | Copy API is not atomic | If atomic publish is needed, design separately and check provider |
+| Expecting directory copy to be recursive | Single copy does not traverse subtrees | Use `Files.walkFileTree` with clear policy |
+| Copying and assuming source disappears | Copy does not move | Use `Files.move` if moving is truly intended |
+| Using `COPY_ATTRIBUTES` and assuming all metadata matches | Provider-dependent | Read back and verify required attributes |
+| Copying symlinks without policy | Follows source link by default | Decide whether to follow or copy link, and check security |
+| Treating `NOFOLLOW_LINKS` as a complete solution | Does not prevent parent traversal or TOCTOU | Check filesystem and access permissions |
+| Passing `COPY_ATTRIBUTES` to `InputStream` overload | No `Path` metadata from stream | Use only options supported by the overload |
+| Thinking `Files.copy` closes streams automatically | Caller still owns the stream | Use TWR at the owner |
+| Using `Files.size` to prove data equality | Equal sizes can still have differing bytes | Use `Files.mismatch`/checksum if needed |
+| Building target name from input with overwrite enabled | Risks writing wrong area/permissions | Validate target and permissions at boundary |
+| Checking `Files.exists(target)` before copy and trusting no race | Check and action are separate | Handle conflict directly at copy |
+| Copying source into a created temp file without `REPLACE_EXISTING` | Temp entry already exists | Allow replacing **owned temp** or choose another temp approach |
+| Using `ATOMIC_MOVE` as an option to `Files.copy` | Option belongs to move | Use staged copy, then move per contract |
+| Thinking close/flush after copy guarantees fsync | Close does not mean disk durability | Use sync mechanisms and system guarantees if required |
 
-## 17. Checklist review PR
+## 17. PR Review Checklist
 
-1. Source, target có cùng provider không? Nếu khác provider, có kiểm tra quyền, metadata và khả năng copy không?
-2. Target đã tồn tại là **conflict** hay **replace** theo domain?
-3. Nếu replace, ai có quyền cho phép và có cần backup/versioning không?
-4. Có tình huống source và target là cùng tệp/alias/symlink không?
-5. Thư mục cha của target có tồn tại không? Có nên tạo hay từ chối?
-6. Có bắt đúng `FileAlreadyExistsException`, không nuốt mọi `IOException` không?
-7. Có đang dùng `Files.exists` như cách “khóa” trước copy không?
-8. Nguồn/đích có thể là symbolic link? Chính sách follow link là gì?
-9. Có cần `COPY_ATTRIBUTES` và có verify metadata thực sự quan trọng không?
-10. Có đang copy directory nhưng kỳ vọng cả cây được sao chép không?
-11. Dữ liệu có vượt quota, disk space hoặc kích thước tối đa cho phép không?
-12. Nếu copy thất bại giữa chừng, target/staging bị dọn thế nào?
-13. Nếu cần integrity, có hash/`Files.mismatch`/validation theo hợp đồng không?
-14. Nếu dùng stream overload, caller có đóng stream đúng ownership không?
-15. Nếu dùng staged replace, có hiểu rằng `Files.move(REPLACE_EXISTING)` không tự bảo đảm atomic không?
-16. Có test trên filesystem/OS đích, đặc biệt với link, ACL, lock và provider khác nhau không?
-17. Có cần audit/log theo chính sách dữ liệu, và log có tránh lộ đường dẫn nhạy cảm không?
+1. Are source and target on the same provider? If cross-provider, are permissions, metadata, and copy support checked?
+2. Is an existing target a **conflict** or a **replace** per domain rules?
+3. If replacing, who is authorized and is backup/versioning needed?
+4. Could source and target be the same file/alias/symlink?
+5. Does the target's parent directory exist? Should it be created or rejected?
+6. Is `FileAlreadyExistsException` caught specifically rather than swallowing all `IOException`?
+7. Is `Files.exists` being misused as a pre-copy "lock"?
+8. Could source/target be a symbolic link? What is the link-following policy?
+9. Is `COPY_ATTRIBUTES` needed, and is truly important metadata verified afterward?
+10. Is a directory being copied with the expectation that the entire tree is copied?
+11. Could data exceed quotas, disk space, or maximum allowed size?
+12. If copying fails midway, how are target and staging cleaned up?
+13. If integrity is needed, are hashes/`Files.mismatch`/validation applied per contract?
+14. If using stream overloads, does the caller close streams per ownership?
+15. If using staged replace, is it understood that `Files.move(REPLACE_EXISTING)` does not automatically guarantee atomicity?
+16. Are tests run on target filesystems/OSes, especially with links, ACLs, locks, and differing providers?
+17. Are audit logs needed per data policy, and do logs avoid exposing sensitive paths?
 
-## 18. Bài tập
+## 18. Exercises
 
-**Bài 1 — No-overwrite:** chạy `CopyExistingPolicyDemo`, dự đoán kết quả ba lần copy. Đổi `"alpha"` thành chuỗi tiếng Việt; kiểm tra byte và văn bản với UTF-8.
+**Exercise 1 — No-overwrite:** run `CopyExistingPolicyDemo`, predict the results of the three copy calls. Change `"alpha"` to a Vietnamese string; check bytes and text with UTF-8.
 
-**Bài 2 — Chọn policy:** chạy `NamedCopyPolicyDemo`. Viết thêm policy `VERIFY_AND_REUSE`: nếu target đã có, dùng `Files.mismatch` để kiểm tra nội dung có giống source; nếu khác, ném domain-specific conflict.
+**Exercise 2 — Choosing policy:** run `NamedCopyPolicyDemo`. Add a `VERIFY_AND_REUSE` policy: if target already exists, use `Files.mismatch` to check whether content matches source; if different, throw a domain-specific conflict.
 
-**Bài 3 — Directory copy:** chạy `CopyDirectoryNonRecursiveDemo`. Thiết kế một `SimpleFileVisitor<Path>` tạo directory ở đích và copy từng file, chú ý việc target directory đã tồn tại và cycle/link.
+**Exercise 3 — Directory copy:** run `CopyDirectoryNonRecursiveDemo`. Design a `SimpleFileVisitor<Path>` that creates target directories and copies each file, paying attention to existing target directories and cycles/links.
 
-**Bài 4 — Stream ownership:** chạy `CopyInputStreamDemo` và `CopyOutputStreamDemo`. Xác định lúc nào `closed` chuyển từ false sang true. Giải thích vì sao không nên đóng borrowed stream của framework.
+**Exercise 4 — Stream ownership:** run `CopyInputStreamDemo` and `CopyOutputStreamDemo`. Identify exactly when `closed` flips from `false` to `true`. Explain why borrowed streams from a framework should not be closed.
 
-**Bài 5 — Attributes:** chạy `CopyAttributesDemo` và đọc `Files.getLastModifiedTime` của source/target. Kiểm tra trên filesystem khác và ghi nhận sự khác biệt nếu metadata không được bảo toàn đầy đủ.
+**Exercise 5 — Attributes:** run `CopyAttributesDemo` and read `Files.getLastModifiedTime` of source/target. Test on another filesystem and note differences when metadata is not fully preserved.
 
-**Bài 6 — Staging:** chạy `StagedCopyDemo`, cố tình sử dụng source bị thiếu để thấy staging cleanup; xác minh target cũ không bị đụng tới trước giai đoạn move. Đừng khẳng định atomic overwrite nếu chưa có chứng cứ provider.
+**Exercise 6 — Staging:** run `StagedCopyDemo`, intentionally using a missing source to observe staging cleanup; verify the old target is untouched before the move phase. Never claim atomic overwrite without provider evidence.
 
-**Bài 7 — Verify bytes:** chạy `CopyVerifyDemo`. Thử đổi tệp đích thành `"abd"` để thấy size vẫn bằng mà `Files.mismatch` phát hiện khác nội dung.
+**Exercise 7 — Verify bytes:** run `CopyVerifyDemo`. Try changing the target file to `"abd"` to observe that sizes remain equal while `Files.mismatch` detects content divergence.
 
-**Bài 8 — Security:** thêm endpoint nhận tên đích. Chứng minh tên `"../outside.txt"` phải bị từ chối; giải thích vì sao vẫn cần bảo vệ symlink/TOCTOU bên cạnh kiểm tra lexical.
+**Exercise 8 — Security:** add an endpoint accepting a target name. Prove `"../outside.txt"` must be rejected; explain why symlink/TOCTOU protection is still required alongside lexical checks.
 
-**Bài 9 — Thiết kế product:** viết một bảng policy cho ba ca sử dụng: upload user document, regenerate build artifact, lưu lịch sử backup. Chọn Fail/Replace/Versioned và giải thích quyền, rủi ro mất dữ liệu và cách recovery.
+**Exercise 9 — Product design:** write a policy table for three use cases: user document upload, build artifact regeneration, backup history storage. Choose Fail/Replace/Versioned and explain permissions, data-loss risks, and recovery strategies.
 
-## 19. Tóm tắt
+## 19. Summary
 
-- **`Files.copy(Path,Path)` mặc định không ghi đè** target đã tồn tại; conflict thường là `FileAlreadyExistsException`.
-- **`StandardCopyOption.REPLACE_EXISTING`** cho phép cố thay thế target, nhưng có thể thất bại và **không tự bảo đảm atomic replace, backup hay rollback**.
-- **`COPY_ATTRIBUTES`** yêu cầu copy metadata được provider hỗ trợ; **`NOFOLLOW_LINKS`** điều chỉnh hành vi với symbolic link nguồn.
-- **Một lần copy directory không recursive**; dùng `walkFileTree` nếu muốn copy cây có kiểm soát.
-- **Các overload stream trả số byte và không tự đóng stream của caller**; option hỗ trợ phụ thuộc overload.
-- **Staged copy** có thể giúp tránh thao tác trực tiếp lên target cho đến khi dữ liệu staging sẵn sàng, nhưng bước publish vẫn cần chính sách concurrency, atomicity và durability riêng.
-- **`Files.mismatch`** kiểm tra nội dung byte mạnh hơn chỉ so kích thước, song vẫn không phải transaction snapshot.
-- **Bảo mật path và quyền overwrite** phải được quyết định ở tầng ứng dụng, không được `Files.copy` xử lý tự động.
+- **`Files.copy(Path,Path)` does not overwrite an existing target by default**; conflict normally raises `FileAlreadyExistsException`.
+- **`StandardCopyOption.REPLACE_EXISTING`** permits attempting to replace target, yet can fail and **does not automatically guarantee atomic replace, backup, or rollback**.
+- **`COPY_ATTRIBUTES`** requests copying provider-supported metadata; **`NOFOLLOW_LINKS`** adjusts behavior for source symbolic links.
+- **A single directory copy is not recursive**; use `walkFileTree` when controlled tree copying is needed.
+- **Stream overloads return byte counts and do not automatically close caller streams**; supported options depend on the overload.
+- **Staged copy** helps avoid touching target directly until staging data is ready, though the publish step still requires separate concurrency, atomicity, and durability policies.
+- **`Files.mismatch`** verifies byte contents more strongly than comparing size alone, though it is still not a transactional snapshot.
+- **Path security and overwrite permissions** must be enforced at the application layer, not handled automatically by `Files.copy`.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Files.copy — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#copy(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): overload Path → Path, link, attributes và exception.
-- [Files.copy — InputStream → Path](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#copy(java.io.InputStream,java.nio.file.Path,java.nio.file.CopyOption...)): option và stream lifecycle.
-- [Files.copy — Path → OutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#copy(java.nio.file.Path,java.io.OutputStream)): số byte copy và ownership.
+- [Files.copy — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#copy(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): `Path → Path` overload, links, attributes, and exceptions.
+- [Files.copy — InputStream → Path](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#copy(java.io.InputStream,java.nio.file.Path,java.nio.file.CopyOption...)): options and stream lifecycle.
+- [Files.copy — Path → OutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#copy(java.nio.file.Path,java.io.OutputStream)): copied byte count and ownership.
 - [StandardCopyOption — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/StandardCopyOption.html): `REPLACE_EXISTING`, `COPY_ATTRIBUTES`, `ATOMIC_MOVE`.
 - [LinkOption — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
 - [Files.mismatch — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#mismatch(java.nio.file.Path,java.nio.file.Path)): byte comparison.

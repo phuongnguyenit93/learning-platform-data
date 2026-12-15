@@ -1,88 +1,88 @@
-# Unified logging và thu thập thông tin runtime
+# Unified Logging and Runtime Diagnostics Collection
 
-Khi ứng dụng Java có độ trễ tăng đột ngột, CPU cao, bộ nhớ tiếp tục tăng hoặc hàng nghìn tác vụ chờ mãi, một câu hỏi quan trọng là: **đang có chuyện gì bên trong JVM tại thời điểm xảy ra sự cố?** Java 27 cung cấp nhiều lớp quan sát khác nhau, trong đó **JVM Unified Logging** qua tùy chọn `-Xlog` ghi các sự kiện nội bộ, còn các công cụ **`jcmd`**, **Java Flight Recorder (JFR)** và **management MXBeans** giúp thu thập trạng thái runtime và dữ liệu chẩn đoán.
+When a Java application experiences sudden latency spikes, high CPU, steadily rising memory, or thousands of tasks hanging indefinitely, a key question is: **what is happening inside the JVM at the moment of the incident?** Java 27 provides multiple layers of observability, among which **JVM Unified Logging** via the `-Xlog` option records internal events, while **`jcmd`**, **Java Flight Recorder (JFR)**, and **management MXBeans** help collect runtime state and diagnostic data.
 
-Các công cụ này bổ sung cho nhau. Unified Logging phù hợp theo dõi những sự kiện có **tag/level** như garbage collection, safepoint hoặc nạp lớp; MXBeans cho biết **trạng thái và số liệu tổng hợp**; thread dump phản ánh **trạng thái thread tại một thời điểm**; JFR thu thập **chuỗi sự kiện hiệu năng theo thời gian**.
+These tools complement each other. Unified Logging is suited to tracking events with a **tag/level** such as garbage collection, safepoints, or class loading; MXBeans report **state and aggregate metrics**; thread dumps capture **thread states at a point in time**; JFR collects **a sequence of performance events over time**.
 
-Bài học thuộc chương **Chẩn đoán và hiệu năng**, module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung chọn các API và công cụ còn được hỗ trợ trong Java 27. Đặc biệt, dùng `-Xlog` và `jcmd` hiện hành thay vì hướng dẫn dựa trên các cờ GC/runtime logging cũ không còn được công nhận.
+This lesson belongs to the **Diagnostics and Performance** chapter of the **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge** module. It focuses on APIs and tools still supported in Java 27. In particular, use current `-Xlog` and `jcmd` options instead of guidance built around legacy GC/runtime logging flags that are no longer recognized.
 
-## 1. Phân biệt đúng loại dữ liệu cần thu thập
+## 1. Choosing the Right Type of Data to Collect
 
-| Câu hỏi chẩn đoán | Công cụ ưu tiên | Dữ liệu nhận được |
+| Diagnostic question | Preferred tool | Data obtained |
 |---|---|---|
-| GC diễn ra khi nào, ở mức nào? | `-Xlog:gc*` | Các sự kiện JVM logging liên quan GC |
-| JVM bị dừng ở safepoint thường xuyên không? | `-Xlog:safepoint`, JFR | Log sự kiện và timeline liên quan safepoint |
-| JVM đang dùng những cấu hình nào? | `jcmd PID VM.flags`, `VM.command_line` | Tham số/flags JVM đã khởi động |
-| Heap hiện có quy mô bao nhiêu? | `jcmd PID GC.heap_info`, `MemoryMXBean` | Thông tin bộ nhớ heap tại thời điểm đo |
-| Thread nào đang chờ, bị khóa, blocked? | `Thread.dump_to_file`, `Thread.print` | Stack traces và trạng thái thread |
-| Tác vụ nào tạo CPU/GC pressure theo thời gian? | JFR, JDK Mission Control | Sampling/event timeline |
-| Native memory trong JVM tăng? | Native Memory Tracking (NMT) | Phân loại bộ nhớ native mà NMT theo dõi |
-| Cần metric liên tục từ chính ứng dụng? | `ManagementFactory` và hệ thống metrics | Uptime, heap, GC, platform-thread count... |
+| When and at what level is GC running? | `-Xlog:gc*` | JVM logging events related to GC |
+| Is the JVM stopping at safepoints frequently? | `-Xlog:safepoint`, JFR | Safepoint event logs and timelines |
+| Which settings is the JVM running with? | `jcmd PID VM.flags`, `VM.command_line` | JVM flags/parameters at startup |
+| How big is the heap currently? | `jcmd PID GC.heap_info`, `MemoryMXBean` | Heap memory information at measurement time |
+| Which threads are waiting, locked, or blocked? | `Thread.dump_to_file`, `Thread.print` | Stack traces and thread states |
+| Which tasks generate CPU/GC pressure over time? | JFR, JDK Mission Control | Sampling/event timeline |
+| Is native memory inside the JVM growing? | Native Memory Tracking (NMT) | Breakdown of native memory tracked by NMT |
+| Need continuous metrics from the application itself? | `ManagementFactory` and metrics system | Uptime, heap, GC, platform-thread count, etc. |
 
-Một sự kiện `-Xlog` **không tự chứng minh nguyên nhân**. Ví dụ nhiều GC đi cùng latency cao có thể là nguyên nhân, hậu quả của tốc độ cấp phát lớn, hoặc chỉ là hiện tượng xuất hiện gần nhau. Nên đối chiếu log với **tải thực tế, metrics ứng dụng, CPU, JFR và bối cảnh triển khai** trước khi kết luận.
+An `-Xlog` event **does not by itself prove causation**. For instance, frequent GCs alongside high latency could be the cause, a consequence of a high allocation rate, or merely co-occurring symptoms. Cross-check logs with **actual load, application metrics, CPU, JFR, and deployment context** before concluding.
 
-## 2. JVM Unified Logging là gì?
+## 2. What Is JVM Unified Logging?
 
-Unified Logging là hạ tầng ghi log **nội bộ JVM/HotSpot**, được cấu hình chủ yếu bằng `-Xlog`. Mỗi thông điệp có:
+Unified Logging is the **internal JVM/HotSpot** logging infrastructure, configured primarily with `-Xlog`. Each message has:
 
-- **Tag set:** một hoặc nhiều tag mô tả thành phần, như `gc`, `safepoint`, `class+load`.
-- **Level:** mức chi tiết như `info`, `debug`, `trace`.
-- **Decorators:** thông tin đi kèm, như uptime, thời điểm, PID, TID, level, tags.
-- **Output:** `stdout`, `stderr` hoặc một tệp có hỗ trợ rotation.
+- **Tag set:** one or more tags describing the component, such as `gc`, `safepoint`, or `class+load`.
+- **Level:** verbosity level such as `info`, `debug`, `trace`.
+- **Decorators:** accompanying metadata such as uptime, timestamp, PID, TID, level, and tags.
+- **Output:** `stdout`, `stderr`, or a file with rotation support.
 
-Ví dụ một dòng GC log **mang tính minh họa**, tùy collector và JVM thực tế:
+An **illustrative** GC log line, varying by collector and actual JVM:
 
 ```text
 [2.345s][info][gc] GC(0) Pause Young (...) 20M->8M(128M) 2.3ms
 ```
 
-Ở đây `[2.345s]` là uptime từ khi JVM bắt đầu, `[info]` là level và `[gc]` là tag. Chuỗi thông điệp phía sau **không phải định dạng giao thức cố định** cho mọi collector/phiên bản. Không viết parser phụ thuộc cứng vào ví dụ này mà không xét chính xác loại log của môi trường đích.
+Here `[2.345s]` is uptime since JVM start, `[info]` is the level, and `[gc]` is the tag. The trailing message string **is not a fixed protocol format** across all collectors or versions. Do not write parsers hardcoded to this example without verifying the exact log format of your target environment.
 
-**Ranh giới quan trọng:** `-Xlog` **không tự cấu hình log nghiệp vụ** tạo bằng `System.Logger`, `java.util.logging` hoặc framework như SLF4J/Logback. Những hệ thống log ứng dụng có cấu hình riêng. Một yêu cầu bị chậm có thể cần cả **application log** (request ID, endpoint, lỗi) và **JVM log** (GC/safepoint/class loading) để phân tích.
+**Important boundary:** `-Xlog` **does not configure business application logs** produced by `System.Logger`, `java.util.logging`, or frameworks like SLF4J/Logback. Application logging systems have separate configurations. A slow request may require both **application logs** (request ID, endpoint, errors) and **JVM logs** (GC/safepoint/class loading) to analyze.
 
-## 3. Cú pháp `-Xlog` trong Java 27
+## 3. `-Xlog` Syntax in Java 27
 
-Theo tài liệu launcher Java 27, cấu trúc chung:
+According to the Java 27 launcher documentation, the general syntax is:
 
 ```text
 -Xlog[:[what][:[output][:[decorators][:output-options]]]]
 ```
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 |---|---|---|
-| `what` | Lựa chọn tag set và level | `gc*=debug,safepoint=info` |
-| `output` | Nơi ghi log | `stdout`, `stderr`, `file=logs/jvm.log` |
-| `decorators` | Metadata kèm mỗi dòng | `time,uptime,pid,level,tags` |
-| `output-options` | Rotation và tùy chọn output | `filecount=5,filesize=10M` |
+| `what` | Selects tag sets and levels | `gc*=debug,safepoint=info` |
+| `output` | Where logs are written | `stdout`, `stderr`, `file=logs/jvm.log` |
+| `decorators` | Metadata attached to each line | `time,uptime,pid,level,tags` |
+| `output-options` | Rotation and output options | `filecount=5,filesize=10M` |
 
-Lệnh quan trọng nhất để bắt đầu khám phá:
+The most important command to start exploring:
 
 ```bash
 java -Xlog:help
 ```
 
-Nó hiển thị **các tag, level, decorator, cú pháp và ví dụ** thực sự có trong JVM đang sử dụng. Không chép một tag lạ từ blog khác phiên bản rồi giả định HotSpot Java 27 luôn hỗ trợ.
+It displays **the tags, levels, decorators, syntax, and examples** actually available in the JVM you are running. Do not copy an unfamiliar tag from a blog post for another version and assume HotSpot Java 27 supports it.
 
-Khi chỉ bật:
+When enabling only:
 
 ```bash
 java -Xlog:gc -version
 ```
 
-JVM bật các log có tag set **chính xác** là `gc` ở mức `info` (và các level quan trọng hơn), trong khi các log warning/error khác vẫn có cấu hình mặc định. Vì lệnh `-version` chạy rất ngắn, **không nhất thiết có GC event** để hiển thị; không thấy dòng GC không có nghĩa `-Xlog` lỗi.
+The JVM enables logs whose tag set is **exactly** `gc` at level `info` (and more severe levels), while other warning/error logs keep their default configuration. Because `-version` runs very briefly, **there may not be any GC events** to display; seeing no GC lines does not mean `-Xlog` is broken.
 
-## 4. Levels, tag sets và dấu `*`
+## 4. Levels, Tag Sets, and the `*` Wildcard
 
-Các level của Unified Logging, từ chi tiết nhất đến nghiêm trọng hơn:
+Unified Logging levels, from most verbose to most severe:
 
 ```text
 trace → debug → info → warning → error
-off = tắt lựa chọn tương ứng
+off = disable the corresponding selection
 ```
 
-Khi chọn `gc=debug`, JVM có thể ghi các thông điệp mức `debug` **và các mức ít chi tiết/nghiêm trọng hơn theo ngưỡng đó**. Không cần khai báo riêng `gc=info` chỉ để giữ các log info.
+When you select `gc=debug`, the JVM can log messages at `debug` **and less verbose/more severe levels under that threshold**. You do not need to declare `gc=info` separately just to keep info logs.
 
-### 4.1. Khác biệt giữa exact tag set và wildcard
+### 4.1. Difference Between Exact Tag Sets and Wildcards
 
 ```bash
 java -Xlog:gc=info -version
@@ -90,92 +90,92 @@ java -Xlog:gc*=info -version
 java -Xlog:gc+heap=debug -version
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `gc=info`: khớp **đúng tag set** `gc`.
-- `gc*=info`: khớp mọi tag set **có ít nhất tag `gc`**, ví dụ `gc`, `gc+heap` hoặc `gc+ergo`.
-- `gc+heap=debug`: khớp **chính xác** bộ tag `gc` và `heap`; không mặc nhiên bao gồm các tag khác.
+- `gc=info`: matches **the exact tag set** `gc`.
+- `gc*=info`: matches any tag set **containing at least the `gc` tag**, such as `gc`, `gc+heap`, or `gc+ergo`.
+- `gc+heap=debug`: matches **exactly** the tag set `gc` and `heap`; it does not implicitly include other tags.
 
-Chính dấu `*` là khác biệt lớn giữa “chỉ log của tag đó” và “mọi log có chứa tag đó”. Muốn xem nhiều nhóm khác nhau, có thể dùng dấu phẩy:
+The `*` is the major difference between "only logs of that exact tag set" and "all logs containing that tag." To watch multiple distinct groups, separate them with commas:
 
 ```bash
 java -Xlog:gc*=info,safepoint=info -version
 ```
 
-Đừng đặt `all=trace` trong thời gian dài chỉ để “xem mọi thứ”: số lượng sự kiện rất lớn có thể làm đầy đĩa và thay đổi hiệu năng ứng dụng.
+Do not set `all=trace` for extended periods just to "see everything": the huge volume of events can fill disks and alter application performance.
 
-### 4.2. Những nhóm tag thường có ích
+### 4.2. Useful Tag Groups
 
-| Mục tiêu | Lựa chọn thường dùng | Ý nghĩa |
+| Goal | Common selection | Meaning |
 |---|---|---|
-| GC ở mức tổng quan | `gc=info` | Các thông điệp GC cơ bản |
-| GC và tag con | `gc*=info` | Nhiều loại thông tin GC hơn |
-| Chi tiết vùng heap khi GC | `gc+heap=debug` | Dữ liệu chi tiết hơn, phụ thuộc collector |
-| Safepoint | `safepoint=info` | Thông tin về các safepoint |
-| Nạp lớp | `class+load=info` | Các class-loading events |
-| Khởi tạo lớp | `class+init=info` | Theo dõi class initialization |
-| Code cache | `codecache=debug` | Hỗ trợ phân tích compiler/code cache |
-| Container | Chọn tag phù hợp từ `-Xlog:help` | Theo dõi nhận diện tài nguyên container khi có |
+| High-level GC | `gc=info` | Basic GC messages |
+| GC and sub-tags | `gc*=info` | Broader GC information |
+| Heap region details during GC | `gc+heap=debug` | More detailed data, collector-dependent |
+| Safepoints | `safepoint=info` | Information about safepoints |
+| Class loading | `class+load=info` | Class-loading events |
+| Class initialization | `class+init=info` | Track class initialization |
+| Code cache | `codecache=debug` | Assists compiler/code cache analysis |
+| Container | Pick appropriate tag from `-Xlog:help` | Observe container resource detection where available |
 
-Không phải mọi tag luôn sinh event: điều đó còn tùy hành vi chương trình, loại GC, build JVM và mức log. Tag selection là **bộ lọc các sự kiện đã được JVM phát ra**, không phải lệnh ép GC hoặc class loading xảy ra.
+Not every tag always emits events: that also depends on program behavior, GC type, JVM build, and log level. Tag selection is a **filter over events emitted by the JVM**, not a command forcing GC or class loading to happen.
 
-## 5. Decorators để tương quan sự kiện với thời gian
+## 5. Decorators for Correlating Events with Time
 
-Các decorator thông dụng:
+Common decorators:
 
-| Decorator | Nội dung |
+| Decorator | Content |
 |---|---|
-| `time` | Thời điểm theo đồng hồ, dạng ISO-8601 |
-| `utctime` | Thời điểm UTC |
-| `uptime` | Thời gian từ lúc JVM bắt đầu |
+| `time` | Wall-clock timestamp in ISO-8601 format |
+| `utctime` | UTC timestamp |
+| `uptime` | Elapsed time since JVM startup |
 | `pid` | Process ID |
-| `tid` | Thread ID được JVM sử dụng trong log |
-| `level` | Mức log |
-| `tags` | Bộ tag của thông điệp |
-| `none` | Không có decorator |
+| `tid` | Thread ID used by the JVM in logs |
+| `level` | Log level |
+| `tags` | Message tag set |
+| `none` | No decorators |
 
-Ví dụ:
+Example:
 
 ```bash
 java -Xlog:gc*=info:stdout:time,uptime,pid,level,tags MyApp
 ```
 
-Lệnh giả định đã có lớp `MyApp` để chạy. `time` hữu ích khi ghép với log của hệ thống khác; `uptime` hữu ích khi xem các pha khởi động JVM. `pid` giúp phân biệt nhiều process cùng ghi vào hệ thống quan sát.
+This command assumes a `MyApp` class exists to run. `time` is useful when correlating with logs from other systems; `uptime` helps inspect JVM startup phases. `pid` helps distinguish multiple processes writing to an observability pipeline.
 
-Nếu không chỉ định decorators, JVM dùng cấu hình mặc định là **`uptime,level,tags`**. Không nên bỏ hết decorators để tiết kiệm vài byte nếu sau đó không thể xác định sự kiện xảy ra lúc nào.
+If no decorators are specified, the JVM defaults to **`uptime,level,tags`**. Do not drop all decorators to save a few bytes if doing so prevents you from telling when an event occurred.
 
-**Đồng hồ:** khi tương quan log từ nhiều host, bảo đảm các máy có đồng bộ thời gian và quy ước timezone rõ ràng. Uptime giữa hai JVM khác nhau không thể so sánh trực tiếp như thời gian tuyệt đối.
+**Clocks:** when correlating logs across multiple hosts, ensure machines have synchronized clocks and clear timezone conventions. Uptime from two different JVMs cannot be compared directly as absolute time.
 
-## 6. Ghi log ra tệp và rotation
+## 6. Writing Logs to Files and Rotation
 
-Một cấu hình phù hợp để thu GC và safepoint events trong quá trình điều tra:
+A suitable configuration for collecting GC and safepoint events during an investigation:
 
 ```bash
 java -Xlog:gc*=info,safepoint=info:file=logs/jvm-%p-%t.log:time,uptime,pid,level,tags:filecount=5,filesize=10M -jar app.jar
 ```
 
-Lệnh trên **giả định** đã tồn tại `app.jar` và thư mục `logs/`. Trong đường dẫn file log:
+The command **assumes** `app.jar` and the `logs/` directory already exist. In the log file path:
 
-- `%p` được mở rộng thành **PID** của JVM.
-- `%t` được mở rộng thành **thời điểm khởi động**.
-- `filecount=5` và `filesize=10M` yêu cầu rotation với số file/số byte mục tiêu; kích thước thực tế có thể dao động quanh ngưỡng.
-- Chọn `filecount`, `filesize` và chính sách lưu trữ cho **dung lượng đĩa tối đa chấp nhận được**, không chỉ số lượng file đang nhìn thấy.
+- `%p` expands to the JVM **PID**.
+- `%t` expands to the **startup timestamp**.
+- `filecount=5` and `filesize=10M` request rotation with target file count and byte size; actual sizes may fluctuate slightly around the threshold.
+- Size `filecount`, `filesize`, and retention policies for the **maximum acceptable disk space**, not just the visible file count.
 
-Nếu cần mức debug tạm thời:
+If temporary debug verbosity is needed:
 
 ```bash
 java -Xlog:gc*=debug:file=logs/gc-%p.log:uptime,level,tags:filecount=3,filesize=5M -jar app.jar
 ```
 
-Không sử dụng debug/trace trên production vô thời hạn. Một số thông điệp có thể rất lớn, đĩa chậm có thể ảnh hưởng latency, và rotation chỉ quản lý đầu ra của logger JVM đó — **không** tự giới hạn heap dump, JFR, application logs hay toàn bộ thư mục log.
+Do not leave debug/trace enabled indefinitely in production. Some messages can be very large, slow disks can affect latency, and rotation only manages that JVM logger's output—it does **not** automatically bound heap dumps, JFR files, application logs, or the entire log directory.
 
-**Lưu ý:** tệp đã tồn tại có khả năng bị ghi đè/rotate theo cấu hình; cần dùng tên tệp có PID/timestamp và quy trình thu thập thích hợp để tránh mất bằng chứng sự cố cũ.
+**Note:** existing files may be overwritten/rotated depending on configuration; use filenames with PID/timestamp and appropriate collection procedures to avoid losing evidence from prior incidents.
 
-## 7. Thay đổi cấu hình logging khi JVM vẫn chạy với `jcmd VM.log`
+## 7. Changing Logging Configuration at Runtime with `jcmd VM.log`
 
-Trong nhiều sự cố, không thể restart production chỉ để tăng mức `-Xlog`. JVM HotSpot cho phép điều chỉnh cấu hình **đang chạy** qua diagnostic command `VM.log`.
+During many incidents, you cannot restart production just to raise `-Xlog` verbosity. HotSpot JVM allows adjusting configuration **on a running JVM** via the `VM.log` diagnostic command.
 
-Từ **máy đang chạy JVM**, xác định PID:
+From the **machine running the JVM**, identify the PID:
 
 ```bash
 jcmd -l
@@ -183,50 +183,50 @@ jcmd 12345 help
 jcmd 12345 VM.log list
 ```
 
-Số `12345` là **PID ví dụ**, phải thay bằng PID ứng dụng đích. Lệnh `help` và `VM.log list` giúp xem các command thực sự được JVM hỗ trợ và cấu hình hiện tại.
+`12345` is an **example PID**; replace it with the target application's PID. `help` and `VM.log list` show the commands actually supported by that JVM and its current logging configuration.
 
-Để mở logging GC chi tiết ra tệp mới:
+To open detailed GC logging to a new file:
 
 ```bash
 jcmd 12345 VM.log output=file=gc-triage.log what=gc*=debug decorators=uptime,level,tags output_options=filecount=2,filesize=5M
 ```
 
-Sau đó:
+Then:
 
 ```bash
 jcmd 12345 VM.log list
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `VM.log` có các option như `output`, `what`, `decorators`, `output_options`, `list` và `rotate`.
-- Việc chọn `output=file=...` trong `jcmd` khác với cú pháp dấu hai chấm của `-Xlog` lúc khởi động.
-- Đường dẫn tệp được xử lý trong **môi trường của JVM đích**, không phải nhất thiết trong thư mục của terminal gọi `jcmd`.
-- Thay đổi cấu hình runtime có thể ghi thêm rất nhiều log; phải xác định thời hạn điều tra và **khôi phục cấu hình có chủ đích**.
-- Tránh gọi `VM.log disable` tùy tiện: đây là tùy chọn **tắt toàn bộ JVM Unified Logging**, có thể làm mất các warning/error cần thiết.
+- `VM.log` accepts options such as `output`, `what`, `decorators`, `output_options`, `list`, and `rotate`.
+- Specifying `output=file=...` in `jcmd` differs from the colon-delimited `-Xlog` syntax at startup.
+- File paths are resolved in the **target JVM's environment**, not necessarily the working directory of the terminal invoking `jcmd`.
+- Runtime configuration changes can produce large log volumes; set a time limit for the investigation and **intentionally restore the configuration**.
+- Avoid calling `VM.log disable` carelessly: this option **disables all JVM Unified Logging**, potentially losing necessary warnings/errors.
 
-`jcmd` thường phải chạy **cùng máy** với JVM, với quyền người dùng phù hợp, và attach mechanism phải khả dụng. Trong container, PID namespace và vị trí JVM có thể khác; `jcmd -l` không bảo đảm thấy mọi JVM ở namespace khác. Không bật attach hoặc cấp đặc quyền rộng hơn chỉ để tiện thao tác.
+`jcmd` generally must run on the **same machine** as the JVM, under an appropriate user account, with the attach mechanism enabled. In containers, PID namespaces and JVM locations may differ; `jcmd -l` is not guaranteed to see JVMs in other namespaces. Do not enable attach or grant overly broad privileges merely for convenience.
 
-## 8. Logging đồng bộ và bất đồng bộ
+## 8. Synchronous vs. Asynchronous Logging
 
-Java 27 hỗ trợ cấu hình asynchronous Unified Logging:
+Java 27 supports asynchronous Unified Logging configuration:
 
 ```bash
 java -Xlog:async:drop -Xlog:gc*=info -jar app.jar
 ```
 
-`-Xlog:async` sử dụng bộ đệm trung gian có giới hạn để thread ghi log không nhất thiết phải chờ thao tác I/O ra file/console ở mỗi event. Hai chính sách khi bộ đệm đầy:
+`-Xlog:async` uses a bounded intermediate buffer so logging threads do not necessarily wait on file/console I/O for every event. Two policies when the buffer is full:
 
-- `async:drop`: **bỏ bớt sự kiện log** khi không đủ chỗ; tránh chặn thread đang ghi log.
-- `async:stall`: **chặn/stall thread ghi log** cho đến khi có chỗ, có thể tạo độ trễ.
+- `async:drop`: **drops log events** when space runs out; avoids blocking the logging thread.
+- `async:stall`: **blocks/stalls the logging thread** until space becomes available, which can introduce latency.
 
-Theo tài liệu JVM Java 27, nếu chỉ dùng `-Xlog:async` mà không chỉ rõ mode thì mặc định là `drop`. Dung lượng bộ đệm liên quan `-XX:AsyncLogBufferSize`.
+Per Java 27 JVM documentation, using `-Xlog:async` without specifying a mode defaults to `drop`. Buffer size is controlled via `-XX:AsyncLogBufferSize`.
 
-**Thỏa hiệp:** async logging không tự “nhanh hơn mà không mất gì”. Nếu đang điều tra một sự kiện hiếm mà **không được mất log**, chính sách drop có thể làm thiếu chính những dòng quan trọng. Nếu chọn stall, cần xét ảnh hưởng lên latency. Không dùng JVM Unified Logging thay cho hệ thống audit phải bảo đảm nhận đủ sự kiện nghiệp vụ.
+**Trade-off:** async logging is not automatically "faster with zero loss." If investigating a rare event where **logs must not be dropped**, `drop` can omit the exact lines you need. If choosing `stall`, evaluate its impact on latency. Do not use JVM Unified Logging in place of an audit system that must guarantee delivery of all business events.
 
-## 9. `jcmd`: điểm vào để chẩn đoán JVM đang chạy
+## 9. `jcmd`: Entry Point for Live JVM Diagnostics
 
-`jcmd` nằm trong bộ công cụ JDK và gửi diagnostic commands tới một JVM đang hoạt động. Nó giúp thu thập thông tin **không phải sửa mã ứng dụng**, nhưng mỗi lệnh có mức ảnh hưởng khác nhau.
+`jcmd` ships with the JDK and sends diagnostic commands to a running JVM. It lets you gather information **without modifying application code**, though each command carries a different impact level.
 
 ```bash
 jcmd -l
@@ -238,17 +238,17 @@ jcmd 12345 VM.command_line
 jcmd 12345 GC.heap_info
 ```
 
-| Lệnh | Ý nghĩa | Lưu ý vận hành |
+| Command | Meaning | Operational notes |
 |---|---|---|
-| `VM.version` | Phiên bản JVM chạy thực tế | Đối chiếu JDK đang dùng |
-| `VM.uptime` | Uptime của process JVM | So sánh với thời gian lỗi |
-| `VM.flags` | Các tùy chọn JVM đang áp dụng | Khác với suy đoán từ script khởi động |
-| `VM.command_line` | Thông tin lệnh khởi động | **Có thể chứa thông tin nhạy cảm** nếu đặt secret vào arguments |
-| `VM.system_properties` | Java system properties | **Có thể chứa bí mật, token, path nội bộ**; không thu/phát tán tràn lan |
-| `GC.heap_info` | Thông tin heap tổng quan | Snapshot, không phải timeline |
-| `VM.log list` | Cấu hình JVM logging hiện tại | Hữu ích trước/sau thay đổi runtime |
+| `VM.version` | Actual running JVM version | Verify the JDK in use |
+| `VM.uptime` | JVM process uptime | Compare with incident timestamp |
+| `VM.flags` | Active JVM flags | Differs from assumptions based on launch scripts |
+| `VM.command_line` | Startup command line | **May contain sensitive data** if secrets were placed in arguments |
+| `VM.system_properties` | Java system properties | **May contain secrets, tokens, internal paths**; do not collect or share broadly |
+| `GC.heap_info` | High-level heap info | Snapshot, not a timeline |
+| `VM.log list` | Current JVM logging configuration | Useful before/after runtime changes |
 
-Mỗi JVM có thể có các diagnostic command khác nhau. Hãy dùng:
+Different JVMs may expose different diagnostic commands. Use:
 
 ```bash
 jcmd 12345 help VM.log
@@ -256,126 +256,126 @@ jcmd 12345 help Thread.dump_to_file
 jcmd 12345 help JFR.start
 ```
 
-Đừng xem `jcmd` là lệnh “không có rủi ro”: các lệnh có thể kéo theo safepoint, dừng tác vụ hoặc tạo tệp lớn. Sử dụng đúng lệnh tối thiểu giải quyết câu hỏi đang điều tra.
+Do not treat `jcmd` as "zero-risk": commands can trigger safepoints, pause tasks, or generate large files. Use the minimal command needed to answer the question under investigation.
 
-## 10. Thu thập thread dump, kể cả virtual threads
+## 10. Collecting Thread Dumps, Including Virtual Threads
 
-Thread dump giúp biết code đang chạy hoặc chờ ở đâu, có monitor/lock nào, nhiều thread cùng bị blocked tại vị trí nào.
+Thread dumps reveal where code is executing or waiting, which monitors/locks are involved, and where many threads are blocked together.
 
-Một snapshot cho các platform threads và **virtual threads đang mounted**:
+A snapshot of platform threads and **mounted virtual threads**:
 
 ```bash
 jcmd 12345 Thread.print -l
 ```
 
-**Giới hạn của `Thread.print` trong Java 27:** theo tài liệu `jcmd` hiện hành, lệnh này in platform threads và những virtual threads đang mounted, **không nhất thiết bao gồm tất cả virtual threads**.
+**Limitation of `Thread.print` in Java 27:** per current `jcmd` documentation, this command prints platform threads and mounted virtual threads, **not necessarily all virtual threads**.
 
-Để ghi thread dump ra file, dùng:
+To write a thread dump to a file, use:
 
 ```bash
 jcmd 12345 Thread.dump_to_file -format=json threads-12345.json
 ```
 
-Lệnh này được tài liệu mô tả là dump **toàn bộ threads** vào file dạng `json` hoặc `plain`, phù hợp hơn khi muốn phân tích nhiều virtual threads. Tham số filename là **đối số đường dẫn**, còn `-format=json` là option; không viết `filename=...` cho command này.
+This command is documented as dumping **all threads** to a `json` or `plain` file, making it better suited for analyzing large numbers of virtual threads. The filename is a **path argument**, while `-format=json` is an option; do not write `filename=...` for this command.
 
-Các điểm phân tích:
+Analysis notes:
 
-- Thread ở trạng thái `BLOCKED` có thể chờ monitor; cần nhìn **owner và stack** khi thông tin có sẵn.
-- Thread `WAITING` hoặc `TIMED_WAITING` **không tự là bug**: nhiều thread chờ queue, I/O hoặc điều kiện hợp lệ.
-- Cần một vài thread dumps ở các thời điểm khác nhau khi phân tích deadlock, starvation hoặc stuck task; một snapshot đơn lẻ khó cho biết xu hướng.
-- Thread dump và JFR có thể chứa tên thread, stack, đường dẫn hoặc dữ liệu vận hành nhạy cảm; quản lý tệp như thông tin nội bộ.
+- Threads in `BLOCKED` state may be waiting on a monitor; inspect **owner and stack** where available.
+- `WAITING` or `TIMED_WAITING` threads **are not automatically bugs**: many threads legitimately wait on queues, I/O, or conditions.
+- Collect multiple thread dumps at different times when analyzing deadlocks, starvation, or stuck tasks; a single snapshot rarely shows trends.
+- Thread dumps and JFR files may contain thread names, stacks, paths, or sensitive operational data; handle files as internal sensitive artifacts.
 
-Với virtual threads, `ThreadMXBean` cổ điển chỉ quản lý **platform threads**; không dùng `getThreadCount()` như số lượng tất cả virtual threads của ứng dụng.
+With virtual threads, classic `ThreadMXBean` manages only **platform threads**; do not use `getThreadCount()` as the count of all virtual threads in the application.
 
-## 11. Java Flight Recorder: nhìn sự kiện theo thời gian
+## 11. Java Flight Recorder: Observing Events Over Time
 
-**JFR** là công cụ thu thập sự kiện hiệu năng có cấu trúc: GC, CPU sampling, allocation, thread activity và nhiều nhóm sự kiện khác tùy cấu hình. Unified Logging hữu ích cho các dòng thông báo JVM có tag/level, còn JFR phù hợp khi cần **timeline và quan hệ thời gian giữa nhiều loại event**.
+**JFR** is a structured performance event collector covering GC, CPU sampling, allocations, thread activity, and many other event groups depending on configuration. Unified Logging works well for tagged/leveled JVM messages, whereas JFR excels when you need a **timeline and temporal correlation across multiple event types**.
 
-### 11.1. Bắt đầu recording khi ứng dụng đã chạy
+### 11.1. Starting a recording on a running application
 
 ```bash
 jcmd 12345 JFR.start name=triage settings=profile duration=60s filename=triage.jfr
 jcmd 12345 JFR.check
 ```
 
-Sau khi recording có nội dung và tệp được ghi xong:
+Once the recording has data and the file has been written:
 
 ```bash
 jfr summary triage.jfr
 jfr print --events jdk.GarbageCollection triage.jfr
 ```
 
-`profile` thu nhiều event hơn cấu hình `default` nên có chi phí cao hơn. Nó thích hợp cho **đợt profiling có mục đích**; `default.jfc` thường phù hợp với recording liên tục có overhead thấp. Không có một mức overhead cố định cho mọi workload; chọn settings và thời lượng theo yêu cầu thực tế.
+`profile` captures more events than `default`, so it incurs higher overhead. It is suited for **targeted profiling sessions**; `default.jfc` is usually better for continuous low-overhead recording. There is no single fixed overhead across all workloads; choose settings and duration according to real requirements.
 
-### 11.2. Bắt đầu JFR khi khởi động JVM
+### 11.2. Starting JFR at JVM startup
 
 ```bash
 java -XX:StartFlightRecording=filename=startup.jfr,settings=default,dumponexit=true -jar app.jar
 ```
 
-Lệnh giả định một `app.jar` hiện có và JVM có quyền ghi tại đường dẫn tệp output. `dumponexit=true` yêu cầu xuất recording khi JVM kết thúc. Có thể đọc recording bằng lệnh `jfr` hoặc JDK Mission Control (JMC); xem mục `-XX:StartFlightRecording` trong tài liệu launcher JDK 27 khi cần điều chỉnh các tham số khác.
+This command assumes an existing `app.jar` and write permission at the output path. `dumponexit=true` requests dumping the recording when the JVM exits. You can inspect recordings with the `jfr` command or JDK Mission Control (JMC); consult the `-XX:StartFlightRecording` section in the JDK 27 launcher documentation when tuning other parameters.
 
-### 11.3. Ghi snapshot từ recording đang chạy
+### 11.3. Dumping a snapshot from a running recording
 
 ```bash
 jcmd 12345 JFR.dump name=triage filename=triage-snapshot.jfr
 ```
 
-Theo tài liệu Java 27, `JFR.dump` ghi dữ liệu recording ra tệp **nhưng recording vẫn tiếp tục chạy**. `JFR.stop` là lệnh kết thúc recording; nếu không muốn mất dữ liệu, chọn tham số ghi file theo hướng dẫn JVM.
+Per Java 27 documentation, `JFR.dump` writes recording data to a file **while the recording continues running**. `JFR.stop` ends the recording; to avoid losing data, supply file-output parameters per JVM guidance.
 
-JFR và GC logs có thể cùng được bật khi điều tra, nhưng cần tính overhead và dung lượng của **cả hai**.
+JFR and GC logs can both be enabled during an investigation, but account for the overhead and disk usage of **both**.
 
-## 12. Native Memory Tracking: khi RSS tăng nhưng heap không tăng
+## 12. Native Memory Tracking: When RSS Grows Without Heap Growth
 
-Nếu hệ điều hành báo process Java có mức sử dụng bộ nhớ lớn trong khi `MemoryMXBean.getHeapMemoryUsage()` không tăng tương ứng, cần xét thêm:
+If the OS reports high memory usage for a Java process while `MemoryMXBean.getHeapMemoryUsage()` does not grow correspondingly, also consider:
 
-- Metaspace và vùng class metadata.
-- Native allocations của runtime.
-- Code cache/JIT, cấu trúc GC và thread stacks.
-- Direct/native buffers, memory mapping, thư viện JNI/FFM và các vùng bộ nhớ ngoài heap khác.
+- Metaspace and class metadata areas.
+- Runtime native allocations.
+- Code cache/JIT, GC structures, and thread stacks.
+- Direct/native buffers, memory mappings, JNI/FFM libraries, and other off-heap memory areas.
 
-**Native Memory Tracking (NMT)** giúp xem phần native memory mà HotSpot theo dõi. NMT cần được **bật từ lúc JVM khởi động**:
+**Native Memory Tracking (NMT)** inspects native memory tracked by HotSpot. NMT must be **enabled at JVM startup**:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ```
 
-Sau khi có PID:
+Once you have the PID:
 
 ```bash
 jcmd 12345 VM.native_memory summary
 jcmd 12345 VM.native_memory baseline
-# Sau khi workload chạy hoặc khi sự cố xuất hiện:
+# After running the workload or when the issue appears:
 jcmd 12345 VM.native_memory summary.diff
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `summary`: bộ nhớ **reserved** và **committed** theo nhóm.
-- `baseline`: lưu mốc để so sánh trong JVM.
-- `summary.diff`: xem chênh lệch so với baseline.
-- `detail`/`detail.diff`: thông tin sâu hơn khi đã bật mức NMT tương ứng, với chi phí theo dõi lớn hơn.
+- `summary`: **reserved** and **committed** memory by category.
+- `baseline`: saves a reference point inside the JVM.
+- `summary.diff`: shows changes relative to the baseline.
+- `detail`/`detail.diff`: deeper information when the corresponding NMT level was enabled, at higher tracking overhead.
 
-**Giới hạn:** NMT không phải bản đo hoàn chỉnh mọi byte RSS của tiến trình. Nó chủ yếu theo dõi cấp phát native do JVM quản lý, không bảo đảm bao trùm tất cả thư viện native bên thứ ba. `reserved` không đồng nghĩa `committed`, và cả hai không luôn bằng chỉ số resident memory do OS/container báo.
+**Limitations:** NMT is not a complete accounting of every byte of process RSS. It primarily tracks JVM-managed native allocations and does not cover all third-party native libraries. `reserved` does not mean `committed`, and neither always equals resident memory reported by the OS/container.
 
-NMT có overhead CPU/bộ nhớ; quyết định bật `summary` hoặc `detail` trước khi tái hiện sự cố, không mặc định bật chi tiết cao trên mọi process production vô thời hạn. Nếu JVM chạy mà NMT chưa bật, không thể kỳ vọng `jcmd ... VM.native_memory summary` tự dựng lại lịch sử cấp phát đã bỏ qua.
+NMT carries CPU/memory overhead; decide whether to enable `summary` or `detail` before reproducing an issue rather than leaving high detail enabled indefinitely across all production processes. If the JVM started without NMT enabled, do not expect `jcmd ... VM.native_memory summary` to reconstruct prior allocations.
 
-## 13. Thu thập thông tin runtime ngay trong Java bằng MXBeans
+## 13. Collecting Runtime Information Directly in Java with MXBeans
 
-Các management API ổn định thuộc module **`java.management`**:
+Stable management APIs live in the **`java.management`** module:
 
-| API | Thông tin hữu ích |
+| API | Useful information |
 |---|---|
 | `ManagementFactory.getRuntimeMXBean()` | JVM name, version, uptime, start time, input arguments |
-| `ManagementFactory.getMemoryMXBean()` | Heap và non-heap memory usage |
-| `ManagementFactory.getMemoryPoolMXBeans()` | Các memory pools theo JVM/collector |
-| `ManagementFactory.getGarbageCollectorMXBeans()` | Bộ đếm/thời gian GC theo collector |
-| `ManagementFactory.getThreadMXBean()` | Số lượng và trạng thái **platform threads** |
-| `ManagementFactory.getClassLoadingMXBean()` | Số class đang load và tổng class đã load/unload |
-| `ProcessHandle.current().pid()` | PID của Java process hiện tại |
-| `Runtime.getRuntime().availableProcessors()` | Số CPU processor JVM cho là khả dụng |
+| `ManagementFactory.getMemoryMXBean()` | Heap and non-heap memory usage |
+| `ManagementFactory.getMemoryPoolMXBeans()` | Memory pools per JVM/collector |
+| `ManagementFactory.getGarbageCollectorMXBeans()` | GC counts/times per collector |
+| `ManagementFactory.getThreadMXBean()` | Count and states of **platform threads** |
+| `ManagementFactory.getClassLoadingMXBean()` | Loaded class count and total loaded/unloaded classes |
+| `ProcessHandle.current().pid()` | Current Java process PID |
+| `Runtime.getRuntime().availableProcessors()` | Number of processors the JVM considers available |
 
-Khi tạo named module có mã đọc các MXBeans này, thêm:
+When creating a named module that reads these MXBeans, add:
 
 ```java
 module com.example.diagnostics {
@@ -383,24 +383,24 @@ module com.example.diagnostics {
 }
 ```
 
-Với ứng dụng chạy trên **class path** theo cách thông thường, module hệ thống `java.management` được JDK phân giải qua cơ chế tương ứng, không cần khai báo `module-info.java` cho một tệp Java chạy độc lập.
+For applications run on the regular **class path**, the system module `java.management` is resolved automatically by the JDK, so no `module-info.java` is required for a standalone Java file.
 
-### 13.1. Heap, committed và max có ý nghĩa khác nhau
+### 13.1. Heap, committed, and max have distinct meanings
 
-`MemoryUsage` trả về các giá trị tính theo **byte**:
+`MemoryUsage` returns values in **bytes**:
 
-- `used`: lượng bộ nhớ đang được sử dụng.
-- `committed`: lượng bộ nhớ JVM đã cam kết có sẵn để sử dụng.
-- `max`: giới hạn tối đa nếu được xác định; có thể là `-1` khi không xác định.
-- `init`: giá trị ban đầu nếu có thông tin.
+- `used`: amount of memory currently in use.
+- `committed`: amount of memory the JVM has committed and guaranteed available for use.
+- `max`: maximum limit if defined; may be `-1` when undefined.
+- `init`: initial requested amount if available.
 
-Một đồ thị “heap committed lớn” **không tự chứng minh memory leak**. Cần nhìn **used sau GC, xu hướng tăng theo thời gian, allocation rate, số lượng đối tượng còn sống, workload và cấu hình collector**.
+A graph showing "high committed heap" **does not by itself prove a memory leak**. Inspect **post-GC used memory, trends over time, allocation rate, live object count, workload, and collector configuration**.
 
-Giá trị GC count/time từ `GarbageCollectorMXBean` là số liệu tổng hợp mà JVM hỗ trợ; có thể trả `-1` nếu không có dữ liệu. Chúng không thay thế JFR khi cần phân tích từng pause cụ thể.
+GC count/time values from `GarbageCollectorMXBean` are aggregate counters supported by the JVM; they may return `-1` when unavailable. They do not replace JFR when analyzing individual pauses.
 
-## 14. Ví dụ đầy đủ: ứng dụng tự in snapshot runtime
+## 14. Complete Example: Self-Printing Runtime Snapshot Application
 
-Tạo tệp `RuntimeDiagnosticsDemo.java`. Chương trình dùng **chỉ API ổn định Java 27**, in version, PID, uptime, heap/non-heap usage, số platform threads và thông tin GC. Sau đó giữ JVM chạy trong một khoảng ngắn để có thể dùng `jcmd` từ terminal khác.
+Create `RuntimeDiagnosticsDemo.java`. The program uses **only stable Java 27 APIs**, prints version, PID, uptime, heap/non-heap usage, platform thread count, and GC info, then keeps the JVM alive briefly so you can run `jcmd` from another terminal.
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -457,26 +457,26 @@ public class RuntimeDiagnosticsDemo {
                 ? 30 : Integer.parseInt(args[0]);
         if (seconds < 1 || seconds > 300) {
             throw new IllegalArgumentException(
-                    "Số giây phải trong khoảng 1..300");
+                    "Seconds must be in range 1..300");
         }
 
         printSnapshot();
-        System.out.println("Quan sát trong " + seconds + " giây...");
+        System.out.println("Observing for " + seconds + " seconds...");
         Thread.sleep(seconds * 1_000L);
-        System.out.println("--- Snapshot cuối ---");
+        System.out.println("--- Final snapshot ---");
         printSnapshot();
     }
 }
 ```
 
-Chạy trong terminal thứ nhất:
+Run in the first terminal:
 
 ```bash
 java --version
 java -Xlog:gc*=info,safepoint=info:stdout:uptime,level,tags RuntimeDiagnosticsDemo.java 60
 ```
 
-Trong **terminal thứ hai** khi chương trình còn chạy, lấy PID được chương trình in ra rồi thay vào những lệnh dưới:
+In a **second terminal** while the program is still running, take the printed PID and substitute it into the commands below:
 
 ```bash
 jcmd -l
@@ -487,47 +487,47 @@ jcmd 12345 GC.heap_info
 jcmd 12345 Thread.dump_to_file -format=json runtime-threads.json
 ```
 
-Đây là ví dụ đọc/ghi dữ liệu chẩn đoán **trên máy của người học** khi tự chạy, không phải thao tác đã được thực hiện trong quá trình viết bài. Đầu ra số liệu **thay đổi theo JVM, hệ điều hành và workload**; không nên gán một con số heap hoặc số GC cố định làm đáp án.
+This is an example of reading/writing diagnostic data **on the learner's own machine** when running it themselves, not an operation executed while authoring this lesson. Numeric outputs **vary by JVM, OS, and workload**; do not treat a fixed heap figure or GC count as a universal answer.
 
-Chương trình `sleep` để còn thời gian attach, không chủ động cấp phát lượng lớn đối tượng. Vì thế **không bắt buộc xuất hiện bất kỳ GC event nào** trong thời gian demo; điều đó bình thường.
+The program calls `sleep` to provide time to attach without actively allocating large numbers of objects. Therefore, **no GC events are guaranteed to appear** during the demo; that is normal.
 
-Nếu build dưới **named module**, nhớ `requires java.management;` và đặt đúng entry point/module path theo dự án. Các lệnh trên dùng Java source-file launcher để đơn giản hóa bài thực hành.
+If building as a **named module**, remember `requires java.management;` and set the proper entry point/module path for your project. The commands above use the Java source-file launcher to keep the exercise simple.
 
-## 15. Quy trình điều tra bằng dữ liệu thực, không đoán
+## 15. Evidence-Driven Investigation Workflow, Not Guesswork
 
-Một chuỗi hợp lý từ triệu chứng đến giả thuyết:
+A logical progression from symptoms to hypotheses:
 
 ```mermaid
 flowchart TD
-    A["Có triệu chứng: latency / CPU / memory / stuck"] --> B["Ghi nhận thời điểm, PID, JVM version, workload"]
-    B --> C["Thu metrics & cấu hình JVM"]
-    C --> D{"Vấn đề nổi bật ở đâu?"}
+    A["Symptom: latency / CPU / memory / stuck"] --> B["Record timestamp, PID, JVM version, workload"]
+    B --> C["Collect metrics & JVM configuration"]
+    C --> D{"Where is the main issue?"}
     D -->|GC/memory| E["Xlog gc*, heap info, JFR, NMT"]
     D -->|Thread/lock| F["Thread dump, JFR, scheduler info"]
     D -->|CPU/latency| G["JFR sampling + application metrics"]
-    E --> H["Đặt giả thuyết có thể kiểm chứng"]
+    E --> H["Form testable hypothesis"]
     F --> H
     G --> H
-    H --> I["Thử thay đổi có kiểm soát"]
-    I --> J["So sánh trước/sau và theo dõi hồi quy"]
+    H --> I["Apply controlled change"]
+    I --> J["Compare before/after and monitor regressions"]
 ```
 
-Quy trình thực hiện:
+Execution workflow:
 
-1. **Ghi bối cảnh:** PID, instance/container, phiên bản Java, collector, flags, thời gian sự cố, traffic và thay đổi deploy gần nhất.
-2. **Thu dữ liệu ít ảnh hưởng trước:** metrics, `VM.uptime`, `VM.flags`, `GC.heap_info` và log đang có.
-3. **Khoanh thời gian:** lấy log/JFR trong lúc tái hiện được sự cố, không chỉ sau khi nó biến mất.
-4. **Tăng độ sâu có chủ đích:** `gc*=debug`, JFR profile, thread dump, NMT nếu cần — ghi nhận chi phí.
-5. **Đối chiếu nhiều nguồn:** ví dụ latency tăng trùng GC pause hay trùng lock contention? Có thay đổi request rate không?
-6. **Kiểm chứng:** chỉnh một yếu tố một lần, đo lại với workload tương đương, theo dõi các regression khác.
+1. **Record context:** PID, instance/container, Java version, collector, flags, incident time, traffic, and recent deploys.
+2. **Collect low-impact data first:** metrics, `VM.uptime`, `VM.flags`, `GC.heap_info`, and existing logs.
+3. **Bound the window:** capture logs/JFR while reproducing the issue, not only after it disappears.
+4. **Increase depth deliberately:** `gc*=debug`, JFR profile, thread dumps, NMT if needed—noting the cost.
+5. **Correlate multiple sources:** for example, do latency spikes align with GC pauses or lock contention? Did the request rate change?
+6. **Verify:** change one factor at a time, re-measure with equivalent workload, and watch for other regressions.
 
-Không thay đổi hàng loạt GC flags rồi kết luận “đã tối ưu” nếu không có số đo về throughput, latency tail (p95/p99), RSS, CPU, số lỗi và chi phí vận hành.
+Do not change batches of GC flags and declare the system "optimized" without measurements of throughput, tail latency (p95/p99), RSS, CPU, error counts, and operational cost.
 
-## 16. Tình huống cụ thể: GC nhiều và p99 latency tăng
+## 16. Specific Scenario: Frequent GC and Rising p99 Latency
 
-Giả định latency p99 tăng từ mức thường thấy vào những khoảng nhất định. Các bước:
+Suppose p99 latency spikes above normal levels during specific intervals. Steps:
 
-**Bước 1 — Quan sát:**
+**Step 1 — Observe:**
 
 ```bash
 jcmd 12345 VM.flags
@@ -535,141 +535,141 @@ jcmd 12345 GC.heap_info
 jcmd 12345 VM.log list
 ```
 
-**Bước 2 — Bật log trong một khoảng điều tra ngắn nếu cần:**
+**Step 2 — Enable logging for a short investigation window if needed:**
 
 ```bash
 jcmd 12345 VM.log output=file=gc-investigation.log what=gc*=debug decorators=time,uptime,level,tags output_options=filecount=3,filesize=10M
 ```
 
-**Bước 3 — Thu JFR ngắn:**
+**Step 3 — Capture a short JFR recording:**
 
 ```bash
 jcmd 12345 JFR.start name=gc-case settings=profile duration=60s filename=gc-case.jfr
 ```
 
-**Bước 4 — Phân tích:**
+**Step 4 — Analyze:**
 
-- Xem **pause time thực tế**, tần suất GC và lượng heap còn lại sau GC; đừng suy mức ảnh hưởng từ một dòng “GC occurred”.
-- So sánh cùng khoảng thời gian với log request của ứng dụng và metric p99.
-- Xem event allocation/CPU trong JFR để tìm nơi tạo nhiều đối tượng hoặc đợi chặn.
-- Kiểm tra kích thước heap, giới hạn container và dạng traffic; một GC event đôi khi là **hậu quả** của tốc độ cấp phát, không phải nguyên nhân gốc.
+- Check **actual pause times**, GC frequency, and heap remaining after GC; do not infer impact from a single "GC occurred" line.
+- Compare the same time range with application request logs and p99 metrics.
+- Inspect allocation/CPU events in JFR to find where objects are heavily allocated or execution is blocked.
+- Check heap sizing, container limits, and traffic patterns; a GC event is sometimes a **consequence** of allocation rate, not the root cause.
 
-Nếu p99 cao nhưng GC pause thấp và ít, hãy chuyển hướng sang I/O chậm, CPU scheduling, khóa hoặc downstream service thay vì tiếp tục thay GC flags.
+If p99 is high while GC pauses are short and infrequent, pivot toward slow I/O, CPU scheduling, locks, or downstream services instead of continuing to tweak GC flags.
 
-## 17. Tình huống cụ thể: process memory tăng nhưng heap có vẻ ổn
+## 17. Specific Scenario: Process Memory Grows While Heap Looks Stable
 
-Đầu tiên phân biệt:
+First distinguish:
 
 ```text
 OS/container process RSS
     ├── Java heap
     ├── Metaspace / class data / code cache
-    ├── Thread stacks và VM native allocations
+    ├── Thread stacks and VM native allocations
     ├── Direct buffers, mapped files, JNI/FFM native memory
-    └── Các phần bộ nhớ và shared mappings khác
+    └── Other memory regions and shared mappings
 ```
 
-Không lấy `Runtime.maxMemory()` hoặc `-Xmx` làm giới hạn tuyệt đối của **toàn bộ process RSS**. `-Xmx` chủ yếu giới hạn Java heap; native memory còn nhiều thành phần khác.
+Do not treat `Runtime.maxMemory()` or `-Xmx` as an absolute limit on **total process RSS**. `-Xmx` mainly bounds the Java heap; native memory has many other components.
 
-Nếu NMT đã bật từ lúc khởi động, lấy baseline rồi diff:
+If NMT was enabled at startup, take a baseline and diff:
 
 ```bash
 jcmd 12345 VM.native_memory baseline
-# Chờ một khoảng có workload tương đương:
+# Wait an interval under equivalent workload:
 jcmd 12345 VM.native_memory summary.diff
 ```
 
-Nếu **heap used sau GC** không tăng nhưng RSS tiếp tục tăng, cần xem native memory và chỉ số OS/container; nếu NMT không phản ánh đầy đủ tăng trưởng, kiểm tra thư viện native bên thứ ba, mapped files và allocator theo nền tảng.
+If **post-GC heap used** does not grow while RSS continues rising, examine native memory and OS/container metrics; if NMT does not fully account for the growth, inspect third-party native libraries, mapped files, and platform allocator behavior.
 
-Chỉ tạo **heap dump** khi thực sự cần phân tích những object được giữ lại và đã chuẩn bị dung lượng/đường truyền/quyền truy cập. `GC.heap_dump` có **impact cao**, có thể gây pause/chi phí đáng kể và chứa dữ liệu nhạy cảm.
+Only capture a **heap dump** when you truly need to analyze retained objects and have prepared disk space, transfer path, and access permissions. `GC.heap_dump` is **high impact**, can cause significant pauses/cost, and contains sensitive data.
 
-## 18. Bảo mật và quyền riêng tư của dữ liệu chẩn đoán
+## 18. Security and Privacy of Diagnostic Data
 
-Thông tin runtime có thể phơi lộ:
+Runtime data can expose:
 
-- System properties và JVM command line chứa token/password nếu ứng dụng đã truyền secret theo cách không an toàn.
-- Heap dump chứa dữ liệu đối tượng trong bộ nhớ: thông tin người dùng, access token hoặc các giá trị nhạy cảm khác.
-- Thread dump chứa stack, đường dẫn mã, tên thread và bối cảnh vận hành nội bộ.
-- JFR ghi event, stack traces, tên thread, thông tin file/network tùy cấu hình.
-- GC/runtime log cho biết cơ chế và thời điểm hoạt động, PID, hostname hoặc cấu hình môi trường.
+- System properties and JVM command lines containing tokens/passwords if secrets were passed unsafely.
+- Heap dumps containing in-memory object data: user records, access tokens, or other sensitive values.
+- Thread dumps containing stacks, code paths, thread names, and internal operational context.
+- JFR recordings capturing events, stack traces, thread names, and file/network details depending on configuration.
+- GC/runtime logs revealing behavior, timing, PID, hostname, or environment configuration.
 
-Nguyên tắc:
+Principles:
 
-1. **Least privilege:** chỉ người/hệ thống được phép mới có quyền attach JVM hoặc đọc tệp chẩn đoán.
-2. **Không thu tràn lan:** tránh `VM.system_properties` hoặc heap dump khi những số liệu ít nhạy cảm hơn đã đủ trả lời câu hỏi.
-3. **Chỉ lưu khi cần:** tệp log/JFR/dump phải có giới hạn lưu trữ, phân quyền, chính sách mã hóa và quy trình xóa.
-4. **Kiểm soát nơi ghi:** xác định thư mục output, dung lượng đĩa và người sở hữu tệp; tệp do process JVM tạo có thể ở path khác với shell `jcmd`.
-5. **Đừng xuất bản thô:** làm sạch/redact những trường nhạy cảm trước khi chia sẻ nội bộ rộng rãi hoặc đưa lên hệ thống hỗ trợ.
-6. **Giới hạn thời gian đo chi tiết:** giảm mức debug/trace và tắt recording khi kết thúc điều tra.
+1. **Least privilege:** only authorized personnel/systems may attach to a JVM or read diagnostic files.
+2. **Avoid indiscriminate collection:** skip `VM.system_properties` or heap dumps when less sensitive metrics answer the question.
+3. **Store only as needed:** log/JFR/dump files must have retention limits, permissions, encryption policies, and deletion procedures.
+4. **Control output locations:** verify output directories, disk capacity, and file ownership; files created by the JVM process may sit in a different path than the `jcmd` shell.
+5. **Do not publish raw artifacts:** sanitize/redact sensitive fields before sharing broadly internally or uploading to support systems.
+6. **Time-bound verbose collection:** lower debug/trace levels and stop recordings once the investigation ends.
 
-Không bật remote JMX không xác thực hoặc công khai cổng quản trị trực tiếp ra Internet. Hệ thống metrics/JMX cần kiểm soát mạng, xác thực và quyền truy cập theo chính sách tổ chức.
+Do not expose unauthenticated remote JMX or publish management ports directly to the Internet. Metrics/JMX systems require network controls, authentication, and authorization per organizational policy.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Nghĩ `-Xlog` cấu hình trực tiếp log SLF4J/Logback | Không thấy log nghiệp vụ thay đổi | Phân biệt JVM Unified Logging và application logging |
-| Dùng `-Xlog:gc` rồi nghĩ nó bao gồm tất cả `gc+...` | Bỏ sót event có nhiều tag | Dùng `gc*` nếu muốn match tag-set chứa `gc` |
-| Bật `all=trace` lâu dài | Log khổng lồ, IO overhead, đầy đĩa | Chọn đúng tag/level và thời hạn |
-| Không đặt PID/timestamp trong tên log khi nhiều JVM cùng ghi | Khó phân biệt nguồn, có thể ghi đè | Dùng `%p`, `%t` và rotation |
-| Xem một dòng GC log là bằng chứng GC gây p99 cao | Nhầm tương quan thành nhân quả | Ghép log với thời điểm request, pause và JFR |
-| Gọi `VM.log disable` mà không xét tác động | Tắt cả warning/error JVM logging | Xem cấu hình và chỉnh đúng output/selector |
-| Dùng `Thread.print` để đếm mọi virtual thread | Bỏ sót virtual threads unmounted | Dùng `Thread.dump_to_file` phù hợp; hiểu giới hạn |
-| Gọi `ThreadMXBean.getThreadCount()` là tổng virtual + platform threads | Metric sai khi dùng virtual threads | Đặt nhãn **platform threads** |
-| Xem heap committed cao là leak | Nhầm reserved/committed/used | Theo dõi trend used, GC và object retention |
-| Nghĩ `-Xmx` giới hạn toàn bộ RSS | Bỏ qua native memory, stacks, code cache | Kết hợp OS/container metrics, NMT, JFR |
-| Dùng `VM.native_memory summary` nhưng NMT chưa bật | Không có dữ liệu cần thiết | Bật `-XX:NativeMemoryTracking=summary` trước khi khởi động |
-| Tưởng NMT bao phủ toàn bộ JNI/native allocations | Sót phần cấp phát không do JVM theo dõi | Bổ sung profiler/OS tools phù hợp |
-| Chạy `GC.heap_dump` trong giờ cao điểm mà không đánh giá | Pause, disk pressure, lộ dữ liệu | Ưu tiên phép đo nhẹ; lên kế hoạch trước |
-| Bật `-Xlog:async:drop` mà kỳ vọng log không bao giờ mất | Có thể bỏ sự kiện khi buffer đầy | Chọn chính sách drop/stall theo yêu cầu |
-| Phát tán `VM.system_properties`/heap dump lên nơi công khai | Lộ secret và dữ liệu người dùng | Giới hạn thu thập, redact, kiểm soát quyền |
+| Thinking `-Xlog` configures SLF4J/Logback directly | Business logs do not change | Distinguish JVM Unified Logging from application logging |
+| Using `-Xlog:gc` assuming it includes all `gc+...` tags | Misses multi-tag events | Use `gc*` to match any tag set containing `gc` |
+| Enabling `all=trace` long-term | Massive logs, I/O overhead, full disk | Choose exact tags/levels and a time limit |
+| Omitting PID/timestamp in filenames when multiple JVMs log | Hard to identify source, risk of overwrite | Use `%p`, `%t`, and rotation |
+| Treating one GC log line as proof GC caused high p99 | Confuses correlation with causation | Correlate logs with request timestamps, pauses, and JFR |
+| Calling `VM.log disable` without considering impact | Disables JVM warnings/errors too | Inspect config and adjust the specific output/selector |
+| Using `Thread.print` to count all virtual threads | Misses unmounted virtual threads | Use `Thread.dump_to_file` appropriately; know limitations |
+| Treating `ThreadMXBean.getThreadCount()` as virtual + platform total | Wrong metric when using virtual threads | Label it **platform threads** |
+| Treating high committed heap as a leak | Confuses reserved/committed/used | Track used trend, GC, and object retention |
+| Thinking `-Xmx` bounds total RSS | Ignores native memory, stacks, code cache | Combine OS/container metrics, NMT, and JFR |
+| Running `VM.native_memory summary` when NMT was not enabled | Missing required data | Enable `-XX:NativeMemoryTracking=summary` at startup |
+| Assuming NMT covers all JNI/native allocations | Misses allocations untracked by JVM | Supplement with OS tools/profilers |
+| Running `GC.heap_dump` at peak traffic without assessment | Pauses, disk pressure, data exposure | Prefer lightweight measurements; plan ahead |
+| Enabling `-Xlog:async:drop` expecting zero log loss | Events can be dropped when buffer fills | Choose drop/stall policy per requirements |
+| Sharing raw `VM.system_properties`/heap dumps publicly | Exposes secrets and user data | Limit collection, redact, enforce access control |
 
-## 20. Bài tập thực hành và tình huống
+## 20. Hands-On Exercises and Scenarios
 
-**Bài 1 — Chọn tag:** giải thích sự khác biệt giữa `-Xlog:gc=debug`, `-Xlog:gc*=debug` và `-Xlog:gc+heap=debug`. Với mục tiêu “mọi log liên quan GC ở mức info trở lên”, chọn cấu hình nào?
+**Exercise 1 — Tag selection:** explain the difference between `-Xlog:gc=debug`, `-Xlog:gc*=debug`, and `-Xlog:gc+heap=debug`. For the goal "all GC-related logs at info level or higher," which configuration should you pick?
 
-**Bài 2 — Rotation:** soạn lệnh chạy `app.jar` ghi `gc*` và `safepoint` tới `logs/jvm-%p-%t.log`, với `time,uptime,pid,level,tags` và rotation `filecount=4,filesize=20M`. Thư mục nào cần tồn tại trước? Chính sách xử lý tệp cũ là gì?
+**Exercise 2 — Rotation:** write a command running `app.jar` that writes `gc*` and `safepoint` logs to `logs/jvm-%p-%t.log` with `time,uptime,pid,level,tags` and rotation `filecount=4,filesize=20M`. Which directory must exist beforehand? What is the retention behavior for older files?
 
-**Bài 3 — Runtime attach:** chạy `RuntimeDiagnosticsDemo.java 60`, lấy PID và dùng `jcmd PID VM.uptime`, `VM.flags` và `VM.log list`. Vì sao không dùng `VM.system_properties` làm bước đầu tiên khi chưa biết tệp output có thể được ai đọc?
+**Exercise 3 — Runtime attach:** run `RuntimeDiagnosticsDemo.java 60`, grab the PID, and run `jcmd PID VM.uptime`, `VM.flags`, and `VM.log list`. Why should you avoid `VM.system_properties` as a first step when you do not yet know who may read the output file?
 
-**Bài 4 — Virtual threads:** một ứng dụng tạo nhiều virtual threads trong khi `ThreadMXBean.getThreadCount()` tăng rất ít. Giải thích hiện tượng và đề xuất lệnh thu thập snapshot thread phù hợp.
+**Exercise 4 — Virtual threads:** an application creates many virtual threads while `ThreadMXBean.getThreadCount()` barely increases. Explain this behavior and propose a suitable command to capture a thread snapshot.
 
-**Bài 5 — Heap vs RSS:** heap used tương đối ổn nhưng process RSS tăng. Phân tích điểm khác nhau giữa heap, non-heap, NMT và OS/container metrics. Nếu NMT chưa bật, bạn có thể dùng một lệnh `jcmd` để tái tạo mọi native allocation từ trước không?
+**Exercise 5 — Heap vs. RSS:** heap used stays relatively steady while process RSS climbs. Analyze the differences among heap, non-heap, NMT, and OS/container metrics. If NMT was not enabled at startup, can a `jcmd` command reconstruct all prior native allocations?
 
-**Bài 6 — JFR:** nêu lệnh tạo profile recording 60 giây cho PID giả định, xem `JFR.check`, rồi đọc tệp bằng `jfr summary`. Tại sao việc xem JFR nhiều sự kiện lại bổ sung cho GC log?
+**Exercise 6 — JFR:** write the commands to start a 60-second `profile` recording for a hypothetical PID, inspect it with `JFR.check`, and read the file with `jfr summary`. Why does viewing multiple JFR events complement GC logs?
 
-**Bài 7 — Điều tra p99:** bạn thấy nhiều GC events nhưng pause cực ngắn. Hãy nêu ba giả thuyết khác có thể làm p99 cao và dữ liệu cần lấy để kiểm chứng từng giả thuyết.
+**Exercise 7 — Investigating p99:** you see many GC events, but pauses are extremely short. List three other hypotheses that could explain high p99 and the data needed to test each hypothesis.
 
-## 21. Checklist vận hành Unified Logging và runtime diagnostics
+## 21. Unified Logging and Runtime Diagnostics Operational Checklist
 
-1. Có **triệu chứng cụ thể** và mốc thời gian để đặt câu hỏi điều tra chưa?
-2. Đã xác định đúng JVM/PID, phiên bản Java, flags, GC collector và container chưa?
-3. Có biết khác biệt giữa **log ứng dụng** và **Unified Logging của JVM**?
-4. Các tag/level đã được kiểm tra bằng `java -Xlog:help` chưa?
-5. Có dùng `*` khi cần match các tag-set chứa một tag không?
-6. File output đã có thư mục, quyền, PID/timestamp và giới hạn rotation phù hợp?
-7. Có tránh dùng `all=trace` hoặc `VM.log disable` một cách tùy tiện?
-8. Khi attach, có xem `jcmd PID help` và đánh giá impact của command?
-9. Nếu dùng virtual threads, đã chọn đúng cách thu thread dump và không diễn giải sai `ThreadMXBean`?
-10. Với GC/memory, đã phân biệt heap **used/committed/max**, RSS và native memory?
-11. Nếu dùng NMT, đã bật từ lúc JVM khởi động và xem giới hạn coverage?
-12. Nếu dùng JFR, đã chọn `default` hay `profile` theo mức chi tiết cần thiết và hạn chế thời lượng?
-13. Có tránh thu thập/phát tán JVM arguments, system properties, heap dump hay JFR khi có thể chứa secret?
-14. Có kết hợp runtime evidence với application metrics và workload để kiểm chứng thay vì đoán nguyên nhân?
-15. Sau điều tra, đã đưa logging về cấu hình phù hợp và lưu lại phát hiện, quyết định thay đổi, kết quả đo lại?
+1. Do you have a **specific symptom** and timestamp to anchor the investigation?
+2. Have you identified the exact JVM/PID, Java version, flags, GC collector, and container?
+3. Do you know the difference between **application logs** and **JVM Unified Logging**?
+4. Were tags/levels verified with `java -Xlog:help`?
+5. Did you use `*` when you meant to match tag sets containing a tag?
+6. Do file outputs have an existing directory, permissions, PID/timestamp, and proper rotation limits?
+7. Have you avoided leaving `all=trace` enabled or calling `VM.log disable` indiscriminately?
+8. When attaching, did you check `jcmd PID help` and assess command impact?
+9. If using virtual threads, did you pick the right thread-dump command and avoid misinterpreting `ThreadMXBean`?
+10. For GC/memory, did you distinguish heap **used/committed/max**, RSS, and native memory?
+11. If using NMT, was it enabled at JVM startup and are its coverage limits understood?
+12. If using JFR, did you choose `default` or `profile` based on needed detail and bound its duration?
+13. Have you avoided collecting or sharing JVM arguments, system properties, heap dumps, or JFR files that may contain secrets?
+14. Are you combining runtime evidence with application metrics and workload to verify rather than guess causes?
+15. After the investigation, did you restore logging to normal settings and document findings, change decisions, and re-measurement results?
 
-**Kết luận:** `-Xlog` cho phép quan sát **sự kiện nội bộ JVM** theo tag/level và output được kiểm soát; `jcmd` giúp xem và thay đổi cấu hình trên JVM đang chạy; JFR cung cấp **timeline hiệu năng**, NMT hỗ trợ phân tích một phần **native memory**, còn các MXBeans giúp ứng dụng tự cung cấp số liệu runtime. Trong Java 27, cách làm hiệu quả là **thu đúng dữ liệu, đúng thời gian, với tác động và rủi ro thông tin thấp nhất**, rồi kiểm chứng giả thuyết trước khi tối ưu.
+**Conclusion:** `-Xlog` lets you observe **internal JVM events** with controlled tags/levels and output; `jcmd` inspects and adjusts configuration on a running JVM; JFR provides a **performance timeline**, NMT helps analyze part of **native memory**, and MXBeans let the application expose runtime metrics directly. In Java 27, the effective approach is to **collect the right data, at the right time, with minimal impact and information risk**, and validate hypotheses before optimizing.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [Java SE 27 — Lệnh `java`, phần Unified Logging và `-Xlog`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): cú pháp, tags, levels, decorators, output rotation, async logging và runtime configuration.
-- [Java SE 27 — Lệnh `jcmd`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `VM.log`, `VM.flags`, `VM.native_memory`, `Thread.dump_to_file` và `JFR.start`.
-- [Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): cách chọn công cụ JVM và ảnh hưởng các phép chẩn đoán.
-- [Java SE 27 — Lệnh `jfr`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): `jfr summary`, `print`, `view` và phân tích recording.
-- [Java SE 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): khác biệt giữa `default.jfc` và `profile.jfc`.
-- [Java SE 27 — ManagementFactory](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ManagementFactory.html): các MXBeans dành cho runtime, heap, GC, classloading và thread.
-- [Java SE 27 — RuntimeMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/RuntimeMXBean.html): uptime, JVM version, start time và input arguments.
+- [Java SE 27 — The `java` Command, Unified Logging and `-Xlog`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): syntax, tags, levels, decorators, output rotation, async logging, and runtime configuration.
+- [Java SE 27 — The `jcmd` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `VM.log`, `VM.flags`, `VM.native_memory`, `Thread.dump_to_file`, and `JFR.start`.
+- [Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): choosing JVM tools and understanding diagnostic impact.
+- [Java SE 27 — The `jfr` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): `jfr summary`, `print`, `view`, and recording analysis.
+- [Java SE 27 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): differences between `default.jfc` and `profile.jfc`.
+- [Java SE 27 — ManagementFactory](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ManagementFactory.html): MXBeans for runtime, heap, GC, classloading, and threads.
+- [Java SE 27 — RuntimeMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/RuntimeMXBean.html): uptime, JVM version, start time, and input arguments.
 - [Java SE 27 — MemoryMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/non-heap usage.
-- [Java SE 27 — ThreadMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html): chỉ hỗ trợ quản lý/giám sát platform threads.
-- [Java SE 27 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): count/time của các bộ thu gom.
-- [OpenJDK JEP 158 — Unified JVM Logging](https://openjdk.org/jeps/158): mục tiêu thiết kế và mô hình log có tags/levels của JVM.
+- [Java SE 27 — ThreadMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html): supports managing/monitoring platform threads only.
+- [Java SE 27 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): collector counts and times.
+- [OpenJDK JEP 158 — Unified JVM Logging](https://openjdk.org/jeps/158): design goals and tag/level logging model of the JVM.

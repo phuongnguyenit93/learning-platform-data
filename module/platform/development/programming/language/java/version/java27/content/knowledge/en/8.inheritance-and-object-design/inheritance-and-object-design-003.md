@@ -1,15 +1,15 @@
-# Abstract class và interface trong thiết kế hợp đồng
+# Abstract Classes and Interfaces in Contract Design
 
-## 1. Hợp đồng hướng đối tượng là gì?
+## 1. What Is an Object-Oriented Contract?
 
-Trong Java 27, **interface** và **abstract class** đều cho phép khai báo hành vi mà nhiều lớp cụ thể có thể cung cấp. Chúng giúp mã nguồn làm việc với một kiểu tổng quát, trong khi việc triển khai chi tiết được quyết định bởi lớp cụ thể. Tuy nhiên, hai cấu trúc giải quyết các nhu cầu thiết kế khác nhau.
+In Java 27, both **interfaces** and **abstract classes** let you declare behavior that multiple concrete classes can provide. They allow code to operate on a general type while leaving the detailed implementation to specific classes. However, the two constructs address different design needs.
 
-Một **hợp đồng (contract)** của thành phần gồm ít nhất hai lớp ý nghĩa:
+A component's **contract** consists of at least two layers of meaning:
 
-- **Hợp đồng kiểu:** tên phương thức, tham số, kiểu trả về, mức truy cập và những ngoại lệ được khai báo. Trình biên dịch Java có thể kiểm tra phần lớn cấu trúc này.
-- **Hợp đồng hành vi:** đầu vào hợp lệ, kết quả mong đợi, bất biến phải được giữ, cách báo lỗi, tính nhất quán khi gọi lặp lại và yêu cầu an toàn đa luồng. Đây là các cam kết thiết kế cần tài liệu và kiểm thử; trình biên dịch không tự chứng minh chúng.
+- **Type contract:** method names, parameters, return types, access levels, and declared exceptions. The Java compiler can verify most of this structure.
+- **Behavioral contract:** valid inputs, expected results, invariants that must hold, error reporting semantics, consistency across repeated calls, and thread-safety requirements. These are design commitments that require documentation and testing; the compiler cannot prove them automatically.
 
-Ví dụ, phương thức **charge(Charge request)** có thể được khai báo ở một interface. Một lớp thực hiện qua API ngân hàng, một lớp giả lập phục vụ kiểm thử và một lớp mô phỏng nội bộ đều có thể triển khai cùng chữ ký. Để thật sự thay thế được nhau, chúng còn phải tuân thủ cùng chính sách về số tiền hợp lệ, giá trị trả về và trường hợp giao dịch thất bại.
+For example, a **charge(Charge request)** method might be declared on an interface. A class calling a bank API, a test fake, and an internal simulator can all implement the same signature. To be genuinely substitutable, they must also obey the same policy regarding valid amounts, return values, and failure handling.
 
 ~~~mermaid
 flowchart TD
@@ -21,13 +21,13 @@ flowchart TD
     C -->|may extend| F
 ~~~
 
-**Interface** là lựa chọn phù hợp khi muốn định nghĩa năng lực mà nhiều lớp không cùng tổ tiên triển khai. **Abstract class** hữu ích khi các lớp liên quan cần chia sẻ trạng thái hoặc quy trình chung nhưng vẫn dành một số bước để lớp con tự hoàn thiện.
+An **interface** is the right choice when defining a capability implemented by classes that do not share a common ancestor. An **abstract class** is useful when related classes need to share state or a common workflow while leaving certain steps for subclasses to complete.
 
-## 2. Interface định nghĩa năng lực của một kiểu
+## 2. Interfaces Define a Type's Capabilities
 
-Một interface khai báo những phương thức mà đối tượng triển khai cam kết cung cấp. Lớp sử dụng từ khóa **implements** để hiện thực interface, và một lớp có thể triển khai nhiều interface.
+An interface declares methods that implementing objects commit to providing. A class uses the **implements** keyword to implement an interface, and a class can implement multiple interfaces.
 
-Ví dụ một hợp đồng xử lý thanh toán nhỏ, chỉ dùng API đã được chuẩn hóa trong Java:
+Example of a small payment-processing contract using only standard Java APIs:
 
 ~~~java
 import java.math.BigDecimal;
@@ -85,37 +85,37 @@ public class CheckoutDemo {
 }
 ~~~
 
-Lưu ví dụ vào **CheckoutDemo.java**, sau đó chạy với JDK 27:
+Save the example to **CheckoutDemo.java**, then run with JDK 27:
 
 ~~~bash
 javac CheckoutDemo.java
 java CheckoutDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Receipt[reference=demo-ORDER-42]
 ~~~
 
-**CheckoutService** chỉ biết kiểu **PaymentGateway**. Nó không cần biết phía sau là cổng thanh toán thật, sandbox hay một triển khai dùng trong kiểm thử. Khi thay triển khai, mã của CheckoutService không cần thay đổi miễn là hợp đồng được giữ.
+**CheckoutService** only knows the **PaymentGateway** type. It does not need to know whether the underlying implementation is a live payment gateway, a sandbox, or a test double. When swapping implementations, `CheckoutService` requires no changes as long as the contract holds.
 
-Chú thích **@FunctionalInterface** xác nhận PaymentGateway có đúng một phương thức abstract cần hiện thực; vì vậy có thể dùng lambda trong ví dụ. Interface có nhiều phương thức abstract vẫn hoàn toàn hợp lệ, nhưng không phải functional interface.
+The **@FunctionalInterface** annotation confirms that `PaymentGateway` has exactly one abstract method to implement, which enables using a lambda in the example. Interfaces with multiple abstract methods are completely valid, though they are not functional interfaces.
 
-## 3. Các quy tắc cốt lõi của interface
+## 3. Core Rules of Interfaces
 
-Một interface là kiểu tham chiếu; không thể tạo instance trực tiếp bằng **new PaymentGateway()**. Interface không có instance field và không khai báo constructor. Những lớp triển khai nó có thể có constructor và trạng thái instance của riêng mình.
+An interface is a reference type; it cannot be instantiated directly with **new PaymentGateway()**. An interface has no instance fields and declares no constructors. Implementing classes can define their own constructors and instance state.
 
-Các quy tắc quan trọng:
+Key rules:
 
-- Phương thức thông thường không có thân trong interface là **public abstract** theo ngầm định. Lớp cụ thể triển khai phải khai báo phương thức tương ứng với mức truy cập **public**.
-- Field được khai báo trong interface luôn là **public static final** theo ngầm định và phải có biểu thức khởi tạo. Chúng biểu diễn giá trị cấp kiểu, không phải trạng thái instance.
-- Interface có thể khai báo **default**, **static** và **private** methods có thân; chúng là các khả năng hiện hành của Java.
-- Một interface có thể **extends** nhiều interface khác. Một class có thể **implements** nhiều interface.
-- Interface không thể được đánh dấu **final**; có thể dùng **sealed** để giới hạn tập kiểu được phép triển khai.
-- Interface có thể là generic, ví dụ **Repository<T, ID>**, nhằm biểu đạt hợp đồng cho nhiều kiểu dữ liệu.
+- Ordinary bodyless methods in an interface are implicitly **public abstract**. Concrete implementing classes must declare the corresponding methods as **public**.
+- Fields declared in an interface are always implicitly **public static final** and must have an initializer. They represent type-level constants, not instance state.
+- Interfaces can declare **default**, **static**, and **private** methods with bodies; these are standard features in modern Java.
+- An interface can **extends** multiple other interfaces. A class can **implements** multiple interfaces.
+- An interface cannot be marked **final**; **sealed** can be used to restrict the set of permitted implementing types.
+- Interfaces can be generic, such as **Repository<T, ID>**, to express contracts across many data types.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface Identified {
@@ -138,15 +138,15 @@ record AuditEntry(
 }
 ~~~
 
-Record **AuditEntry** triển khai ba phương thức theo hợp đồng nhờ các accessor tự sinh từ record components. Nhờ vậy, các đối tượng kiểu record vẫn có thể tham gia hệ thống đa hình thông qua interface.
+The **AuditEntry** record implements all three contract methods through the accessors automatically generated from its record components. Thus, record types can participate in polymorphic designs through interfaces.
 
-Về mặt thiết kế, không nên đưa dữ liệu mutable dùng chung vào field của interface. Nếu cần trạng thái hoặc tài nguyên có vòng đời cụ thể, đặt chúng trong lớp triển khai, thành phần được inject hoặc một đối tượng cấu hình riêng.
+As a design practice, do not place shared mutable data in interface fields. If state or lifecycle-managed resources are needed, keep them in implementing classes, injected components, or dedicated configuration objects.
 
-## 4. Abstract class định nghĩa nền tảng chung
+## 4. Abstract Classes Define a Shared Foundation
 
-Một **abstract class** là lớp được khai báo bằng từ khóa **abstract**. Nó có thể chứa field instance, constructor, phương thức đã hiện thực và phương thức abstract không có thân. Không thể tạo instance trực tiếp từ abstract class, nhưng có thể tạo instance từ lớp con cụ thể.
+An **abstract class** is a class declared with the **abstract** keyword. It can contain instance fields, constructors, concrete methods, and bodyless abstract methods. You cannot instantiate an abstract class directly, though you can instantiate concrete subclasses.
 
-Ví dụ xuất dữ liệu theo một quy trình thống nhất:
+Example exporting data via a uniform workflow:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -187,44 +187,44 @@ final class PlainTextEncoder extends ReportEncoder {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 ReportEncoder encoder = new PlainTextEncoder();
 byte[] document = encoder.encode(List.of("Header", "Row 1", "Row 2"));
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. Constructor của ReportEncoder nhận và lưu **charset**; các lớp con dùng chung chính sách chuyển chuỗi thành byte.
-2. **encode** đã có thân và được đánh dấu **final** để mọi lớp con thực hiện cùng các bước kiểm tra và mã hóa.
-3. **render** là phương thức **protected abstract**; mỗi lớp con phải định nghĩa cách biến các hàng dữ liệu thành văn bản.
-4. **PlainTextEncoder** kế thừa phần chung và chỉ hoàn thiện bước định dạng.
+1. `ReportEncoder`'s constructor accepts and stores **charset**; subclasses share the policy for converting strings to bytes.
+2. **encode** has a body and is marked **final** so every subclass executes the same validation and encoding steps.
+3. **render** is a **protected abstract** method; each subclass must define how data rows are turned into text.
+4. **PlainTextEncoder** inherits the shared logic and supplies only the formatting step.
 
-Đây là một dạng **Template Method**: lớp cha giữ khung quy trình, lớp con cung cấp một hoặc vài bước thay đổi. Nó hữu ích khi các triển khai thật sự chia sẻ quy trình và bất biến. Nếu các triển khai không có logic hay trạng thái chung, một interface đơn giản thường dễ bảo trì hơn.
+This is a form of the **Template Method** pattern: the superclass owns the workflow skeleton, and subclasses supply one or more varying steps. It is useful when implementations genuinely share a workflow and invariants. If implementations share neither logic nor state, a plain interface is usually easier to maintain.
 
-## 5. Khả năng và giới hạn của abstract class
+## 5. Capabilities and Limitations of Abstract Classes
 
-Abstract class có gần như toàn bộ khả năng của lớp thông thường:
+An abstract class has nearly all the capabilities of an ordinary class:
 
-| Khả năng | Abstract class |
+| Capability | Abstract class |
 |---|---|
-| Instance field và static field | Có |
-| Constructor | Có, được gọi khi khởi tạo lớp con |
-| Phương thức đã có thân | Có |
-| Phương thức abstract không có thân | Có |
-| Phương thức private, protected, public | Có |
-| Phương thức final | Có, nếu có thân |
-| Triển khai interface | Có |
-| Kế thừa từ một superclass | Có |
-| Khởi tạo trực tiếp bằng new | Không |
-| Vừa abstract vừa final ở cấp lớp | Không |
+| Instance fields and static fields | Yes |
+| Constructors | Yes, invoked during subclass instantiation |
+| Methods with a body | Yes |
+| Abstract methods without a body | Yes |
+| `private`, `protected`, `public` methods | Yes |
+| `final` methods | Yes, if they have a body |
+| Implementing interfaces | Yes |
+| Extending a superclass | Yes |
+| Direct instantiation with `new` | No |
+| Being both `abstract` and `final` at the class level | No |
 
-Phương thức được khai báo **abstract** không có thân. Nó không thể đồng thời là **private**, **static** hoặc **final** vì các đặc tính đó mâu thuẫn với việc lớp con phải có khả năng cung cấp hành vi.
+A method declared **abstract** has no body. It cannot simultaneously be **private**, **static**, or **final** because those modifiers conflict with the requirement that subclasses be able to provide its behavior.
 
-Một abstract class không bắt buộc phải chứa phương thức abstract. Đôi khi tác giả muốn ngăn khởi tạo trực tiếp và chỉ cho các kiểu con sử dụng một khung chung; khi đó abstract class vẫn hợp lệ. Tuy nhiên, hãy chọn abstract class vì mô hình thiết kế thực sự cần kế thừa, không chỉ để tạo một lớp tiện ích.
+An abstract class is not required to contain any abstract methods. Sometimes an author wants to prevent direct instantiation and only expose a shared base for subtypes; in such cases an abstract class is still valid. However, choose an abstract class because the design model genuinely requires inheritance, not merely to create a utility class.
 
-Lớp con **concrete** phải hiện thực tất cả phương thức abstract còn chưa được hiện thực; nếu không, chính lớp con cũng phải được khai báo abstract.
+A **concrete** subclass must implement all remaining unimplemented abstract methods; otherwise, the subclass itself must also be declared abstract.
 
 ~~~java
 abstract class MessageSource {
@@ -237,7 +237,7 @@ abstract class MessageSource {
 }
 
 abstract class BufferedMessageSource extends MessageSource {
-    // Chưa bắt buộc triển khai read() vì lớp vẫn là abstract.
+    // Not yet required to implement read() because this class is still abstract.
 }
 
 final class FixedMessageSource extends BufferedMessageSource {
@@ -248,25 +248,25 @@ final class FixedMessageSource extends BufferedMessageSource {
 }
 ~~~
 
-Lớp con chỉ được kế thừa trực tiếp từ một lớp cha, vì Java sử dụng **single inheritance** cho class. Nếu một lớp đã **extends AbstractRepository**, nó không thể đồng thời **extends AbstractCache**, nhưng vẫn có thể implements nhiều interface.
+A subclass can inherit directly from only one superclass, because Java uses **single inheritance** for classes. If a class already **extends AbstractRepository**, it cannot simultaneously **extends AbstractCache**, though it can still implement multiple interfaces.
 
-## 6. Khi nào dùng interface, khi nào dùng abstract class?
+## 6. When to Use an Interface vs. an Abstract Class
 
-| Nhu cầu thiết kế | Interface | Abstract class |
+| Design need | Interface | Abstract class |
 |---|---|---|
-| Định nghĩa năng lực chung cho các lớp không liên quan | Phù hợp | Thường không cần |
-| Cho một lớp tham gia nhiều hợp đồng | Phù hợp | Một class chỉ có một superclass trực tiếp |
-| Chia sẻ instance field hoặc constructor | Không | Phù hợp |
-| Chia sẻ quy trình gồm nhiều bước cố định | Có thể dùng default method đơn giản | Phù hợp khi cần Template Method và trạng thái |
-| Làm ranh giới giữa nghiệp vụ và hạ tầng | Thường ưu tiên | Dùng khi các triển khai có nền tảng chung |
-| Bảo vệ bất biến bằng phương thức final | Không dùng final trên default method | Có |
-| Tạo một hệ phân cấp đóng | Có thể dùng sealed interface | Có thể dùng sealed abstract class |
-| Dễ thay thế bằng lambda | Nếu là functional interface | Không |
-| Biểu diễn quan hệ kiểu | “Có năng lực thực hiện” | “Là một biến thể của cùng lớp nền” |
+| Defining a shared capability for unrelated classes | Appropriate | Usually unnecessary |
+| Allowing a class to participate in multiple contracts | Appropriate | A class can have only one direct superclass |
+| Sharing instance fields or constructors | No | Appropriate |
+| Sharing a workflow with multiple fixed steps | Simple default methods possible | Appropriate when Template Method and state are needed |
+| Acting as a boundary between domain and infrastructure | Usually preferred | Useful when implementations share a foundation |
+| Protecting invariants with `final` methods | `final` cannot be used on default methods | Yes |
+| Creating a closed hierarchy | `sealed interface` can be used | `sealed abstract class` can be used |
+| Easy substitution with lambdas | If it is a functional interface | No |
+| Type relationship expressed | "Has the capability to perform" | "Is a variant of the same base class" |
 
-Ví dụ, **PaymentGateway**, **NotificationSender** hoặc **ClockProvider** thường là interface vì các triển khai có thể sử dụng công nghệ rất khác nhau. Ngược lại, các bộ mã hóa chia sẻ cùng trạng thái, quy trình kiểm tra và bước khởi tạo có thể cần abstract class.
+For example, **PaymentGateway**, **NotificationSender**, or **ClockProvider** are usually interfaces because implementations may rely on very different technologies. Conversely, encoders sharing state, validation workflows, and initialization steps may warrant an abstract class.
 
-Một lớp hoàn toàn có thể vừa **extends** một abstract class vừa **implements** nhiều interface:
+A class can readily **extends** an abstract class while **implements** multiple interfaces:
 
 ~~~java
 interface ByteTransformer {
@@ -305,11 +305,11 @@ final class CopyingProcessor extends BaseProcessor
 }
 ~~~
 
-Ví dụ này kết hợp một superclass cung cấp tên bộ xử lý với hai hợp đồng độc lập. **CopyingProcessor** tạo bản sao byte array, tránh để caller vô tình dùng chung dữ liệu mutable; **auditDescription** cung cấp mô tả phục vụ ghi nhận.
+This example combines a superclass providing the processor's name with two independent contracts. **CopyingProcessor** copies the byte array to avoid callers accidentally sharing mutable data; **auditDescription** provides a description for auditing.
 
-## 7. Default, static và private methods trong interface
+## 7. Default, Static, and Private Methods in Interfaces
 
-Interface không chỉ chứa phương thức abstract. Java hiện cho phép đặt một số hành vi dùng chung ngay trong interface khi chúng không đòi hỏi instance field riêng của interface.
+Interfaces do not contain only abstract methods. Java allows placing shared behavior directly in an interface when it does not require interface-owned instance fields.
 
 ~~~java
 import java.util.Locale;
@@ -333,7 +333,7 @@ interface TextFormatter {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 TextFormatter formatter = TextFormatter.upperCase();
@@ -341,20 +341,20 @@ System.out.println(formatter.formatTrimmed("  hello java  "));
 // HELLO JAVA
 ~~~
 
-Các vai trò khác nhau:
+Their distinct roles:
 
-- **Abstract method format:** phương thức bắt buộc lớp triển khai cung cấp.
-- **Default method formatTrimmed:** hành vi chung mà lớp triển khai nhận được theo mặc định; lớp triển khai có thể override.
-- **Private static method trimInput:** tiện ích nội bộ của interface để tránh lặp logic; không thuộc API công khai.
-- **Static method upperCase:** factory method thuộc về chính interface; gọi qua tên **TextFormatter.upperCase()**.
+- **Abstract method `format`:** required to be provided by implementing classes.
+- **Default method `formatTrimmed`:** shared behavior inherited by default; implementing classes may override it.
+- **Private static method `trimInput`:** internal helper inside the interface to avoid duplicating logic; not part of the public API.
+- **Static method `upperCase`:** factory method belonging to the interface itself; invoked as **TextFormatter.upperCase()**.
 
-Không thể khai báo default method để override các phương thức public của **Object**, chẳng hạn **equals**, **hashCode** hoặc **toString**. Nếu cần chính sách so sánh, lớp hoặc record cụ thể phải tự hiện thực theo hợp đồng thích hợp.
+You cannot declare a default method to override public methods of **Object**, such as **equals**, **hashCode**, or **toString**. If comparison semantics are needed, concrete classes or records must implement them according to the appropriate contract.
 
-Default method là công cụ hỗ trợ hành vi chung hoặc mở rộng API có kiểm soát. Nó không thay thế abstract class trong các trường hợp cần trạng thái instance, constructor hoặc bảo vệ một thuật toán bằng phương thức final.
+Default methods are tools for shared behavior or controlled API evolution. They do not replace abstract classes when instance state, constructors, or protecting an algorithm with `final` methods is required.
 
-## 8. Đa hình và lập trình hướng đến hợp đồng
+## 8. Polymorphism and Programming to Contracts
 
-**Đa hình (polymorphism)** cho phép một biến có kiểu interface hoặc superclass trỏ đến đối tượng của lớp triển khai, rồi gọi hành vi thông qua hợp đồng chung.
+**Polymorphism** lets a variable typed as an interface or superclass point to an object of an implementing class and invoke behavior through the shared contract.
 
 ~~~java
 interface Notifier {
@@ -384,23 +384,23 @@ final class NotificationService {
 ~~~java
 Notifier notifier = new ConsoleNotifier();
 NotificationService service = new NotificationService(notifier);
-service.notifyCustomer("customer-1", "Đơn hàng đã được xác nhận");
+service.notifyCustomer("customer-1", "Order confirmed");
 ~~~
 
-**NotificationService** chỉ phụ thuộc vào Notifier, không phụ thuộc vào lớp ConsoleNotifier. Với hợp đồng giữ nguyên, có thể thay bằng triển khai gửi email, message broker hoặc fake phục vụ kiểm thử.
+**NotificationService** depends only on `Notifier`, not on `ConsoleNotifier`. With the contract preserved, it can be swapped for an email sender, a message broker, or a test fake.
 
-Các lợi ích thực tế:
+Practical benefits:
 
-- Giảm sự phụ thuộc giữa tầng nghiệp vụ và công nghệ triển khai.
-- Giữ API nhỏ, rõ ràng và dễ xem xét.
-- Cho phép thay công nghệ hoặc triển khai mà không phải sửa phần gọi.
-- Giúp thử nghiệm logic với fake/stub mà không cần kết nối hệ thống ngoài.
+- Reduces coupling between business logic and implementation technology.
+- Keeps APIs small, clear, and easy to review.
+- Enables swapping technology or implementations without changing callers.
+- Makes it easy to test logic with fakes/stubs without connecting to external systems.
 
-Tuy nhiên, không nên tạo interface cho mọi class một cách máy móc. Một lớp chỉ có một triển khai nội bộ và không có nhu cầu thay thế hoặc tách ranh giới có thể không cần interface riêng.
+However, do not mechanically create an interface for every class. A class with a single internal implementation and no need for substitution or decoupling may not need a separate interface.
 
-## 9. Kế thừa hợp đồng từ nhiều interface và xử lý xung đột
+## 9. Inheriting Contracts from Multiple Interfaces and Resolving Conflicts
 
-Một class có thể implements nhiều interface. Khi hai interface khai báo các phương thức abstract tương thích, lớp triển khai có thể cung cấp một phương thức để đáp ứng cả hai. Nhưng nếu hai interface đưa ra **default method** cùng chữ ký mà không có cách phân giải ưu tiên, lớp triển khai phải override tường minh.
+A class can implement multiple interfaces. When two interfaces declare compatible abstract methods, the implementing class can provide a single method satisfying both. However, if two interfaces provide **default methods** with the same signature and no precedence resolves them, the implementing class must explicitly override the method.
 
 ~~~java
 interface EnglishLabel {
@@ -424,24 +424,24 @@ final class BilingualLabel implements EnglishLabel, VietnameseLabel {
 }
 ~~~
 
-Từ khóa **InterfaceName.super.method()** trong lớp triển khai cho phép gọi hành vi default của superinterface trực tiếp tương ứng. Điều này khác với đa kế thừa lớp: Java chỉ cho một superclass nhưng cho nhiều superinterface.
+The **InterfaceName.super.method()** syntax inside the implementing class invokes the default behavior of the corresponding direct superinterface. This differs from multiple class inheritance: Java permits only one superclass, yet allows multiple superinterfaces.
 
-Khi superclass cung cấp một phương thức instance cụ thể có thể kế thừa, phương thức từ class thường có ưu tiên so với default method của interface cùng chữ ký. Khi một interface con chuyên biệt override default method của interface cha, khai báo chuyên biệt hơn cũng có ưu tiên. Tuy vậy, nên thiết kế các hợp đồng để tránh va chạm tên phương thức có ý nghĩa khác nhau.
+When a superclass provides an inheritable concrete instance method, the class method generally takes precedence over a default method with the same signature from an interface. When a specialized subinterface overrides a superinterface's default method, the more specific declaration takes precedence as well. Even so, design contracts to avoid collisions between method names that carry different meanings.
 
-## 10. Thiết kế hợp đồng hành vi, không chỉ chữ ký
+## 10. Designing Behavioral Contracts, Not Just Signatures
 
-Trình biên dịch kiểm tra một class có hiện thực đúng chữ ký phương thức hay không. Nó không biết một phương thức có tuân thủ những điều ứng dụng thực sự mong đợi hay không.
+The compiler checks whether a class implements the right method signatures. It cannot tell whether a method fulfills what the application actually expects.
 
-Một hợp đồng chất lượng nên trả lời rõ các câu hỏi:
+A quality contract should clearly answer:
 
-1. **Tiền điều kiện:** tham số có được null không, số tiền có phải dương không, khóa định danh có được để trống không?
-2. **Hậu điều kiện:** giá trị trả về có bao giờ null không, kết quả có phản ánh trạng thái đã cập nhật không?
-3. **Lỗi:** khi nào ném ngoại lệ, khi nào trả về đối tượng kết quả thất bại, khi nào có thể retry?
-4. **Tác dụng phụ:** phương thức có ghi dữ liệu, gửi sự kiện hoặc gọi hệ thống khác không?
-5. **Tính đồng thời:** triển khai có an toàn khi được gọi từ nhiều thread không?
-6. **Vòng đời tài nguyên:** caller có phải đóng kết nối, stream hoặc handle được trả về không?
+1. **Preconditions:** can parameters be null, must amounts be positive, can identifiers be blank?
+2. **Postconditions:** can the return value ever be null, does the result reflect updated state?
+3. **Errors:** when are exceptions thrown, when is a failure result object returned, when is retrying safe?
+4. **Side effects:** does the method persist data, emit events, or call external systems?
+5. **Concurrency:** are implementations safe to call from multiple threads?
+6. **Resource lifecycle:** must callers close a returned connection, stream, or handle?
 
-Ví dụ Javadoc cho một hợp đồng giả định:
+Example Javadoc for a hypothetical contract:
 
 ~~~java
 record ReservationResult(boolean reserved, String detail) {
@@ -449,24 +449,24 @@ record ReservationResult(boolean reserved, String detail) {
 
 public interface InventoryReservation {
     /**
-     * Đặt giữ hàng cho một yêu cầu có mã định danh hợp lệ.
+     * Reserves inventory for a request with a valid product code.
      *
-     * @param sku mã sản phẩm khác null và không rỗng
-     * @param quantity số lượng lớn hơn 0
-     * @return kết quả giữ hàng, không trả về null
-     * @throws IllegalArgumentException nếu đầu vào không hợp lệ
+     * @param sku non-null, non-blank product SKU
+     * @param quantity quantity greater than 0
+     * @return reservation result; never null
+     * @throws IllegalArgumentException if inputs are invalid
      */
     ReservationResult reserve(String sku, int quantity);
 }
 ~~~
 
-Tất cả triển khai của **InventoryReservation** cần giữ cùng các cam kết đã được công bố. Ví dụ, một triển khai bất ngờ trả **null** khi hết hàng trong khi các triển khai khác trả về **ReservationResult** biểu diễn trạng thái thất bại sẽ làm caller khó xử lý thống nhất.
+All implementations of **InventoryReservation** must uphold the published guarantees. For instance, an implementation that unexpectedly returns **null** when out of stock while others return a **ReservationResult** representing failure makes uniform handling difficult for callers.
 
-Nguyên tắc thay thế kiểu con (*Liskov Substitution Principle*) có thể hiểu thực dụng: nếu một vị trí mong đợi **InventoryReservation**, việc thay triển khai không được phá hỏng các giả định hợp lệ của caller. Triển khai không nên tự ý đòi hỏi tiền điều kiện chặt hơn hoặc trả kết quả yếu hơn so với hợp đồng đã công bố.
+The *Liskov Substitution Principle* can be understood practically: wherever an **InventoryReservation** is expected, substituting an implementation must not break valid caller assumptions. Implementations must not arbitrarily impose stricter preconditions or deliver weaker results than the published contract promises.
 
-## 11. Abstract class và bảo vệ bất biến
+## 11. Abstract Classes and Protecting Invariants
 
-Abstract class đặc biệt có ích khi một họ triển khai cần tuân thủ một chuỗi bước cố định, chẳng hạn kiểm tra đầu vào, đo thời gian, lưu audit và giải phóng tài nguyên. Lớp cha có thể cho phép lớp con tùy biến một bước **protected abstract**, nhưng giữ phần còn lại không bị thay đổi bằng **final**.
+Abstract classes are especially useful when a family of implementations must adhere to a fixed sequence of steps, such as input validation, timing, audit logging, and resource release. The superclass can let subclasses customize a **protected abstract** step while keeping the rest unchangeable with **final**.
 
 ~~~java
 abstract class ValidatingProcessor {
@@ -492,13 +492,13 @@ final class UppercaseProcessor extends ValidatingProcessor {
 }
 ~~~
 
-Với cấu trúc này, mọi phương thức **execute** đều kiểm tra đầu vào và hậu điều kiện; lớp con chỉ thay đổi nội dung xử lý. Cơ chế này vẫn không thể tự đảm bảo mọi hợp đồng nghiệp vụ: nếu lớp con thực hiện tác dụng phụ không mong muốn hoặc không thread-safe thì vẫn cần kiểm thử và review.
+With this structure, every **execute** call checks inputs and postconditions; subclasses vary only the processing body. This mechanism still cannot automatically enforce all business contracts: if a subclass introduces unwanted side effects or lacks thread safety, testing and code review are still required.
 
-Không nên gọi phương thức có thể override từ constructor của abstract class. Phương thức của lớp con có thể chạy trước khi trạng thái lớp con hoàn tất khởi tạo, tạo ra hành vi khó dự đoán. Hãy khởi tạo bất biến trong constructor, sau đó gọi hành vi mở rộng khi object đã được xây dựng đầy đủ.
+Do not invoke overridable methods from an abstract class constructor. A subclass method may run before subclass state has been initialized, leading to unpredictable behavior. Initialize invariants in the constructor, then invoke extensible behavior once the object is fully constructed.
 
-## 12. Sealed interface cho hợp đồng có tập biến thể đóng
+## 12. Sealed Interfaces for Contracts with a Closed Set of Variants
 
-Một interface thông thường cho phép nhiều class triển khai ở những vị trí khác nhau. Khi mô hình nghiệp vụ có số biến thể được kiểm soát và cần xử lý đầy đủ từng trường hợp, **sealed interface** là lựa chọn hiện hành, được chuẩn hóa từ Java 17.
+An ordinary interface allows arbitrary classes to implement it across different locations. When a domain model has a controlled number of variants and requires exhaustive handling, a **sealed interface** is the modern choice, standardized since Java 17.
 
 ~~~java
 sealed interface OperationResult permits Completed, Rejected {
@@ -511,7 +511,7 @@ record Rejected(String reason) implements OperationResult {
 }
 ~~~
 
-Kết hợp record, sealed interface và pattern matching trong switch để xử lý kết quả:
+Combine records, sealed interfaces, and pattern matching in `switch` to process results:
 
 ~~~java
 static String describe(OperationResult result) {
@@ -524,34 +524,34 @@ static String describe(OperationResult result) {
 }
 ~~~
 
-Đây là cú pháp Java 27 có sẵn mà không cần bật preview: record, sealed type, record pattern và pattern matching trong switch đều đã được chuẩn hóa. Nếu thêm một kiểu con được phép mới, trình biên dịch có thể yêu cầu cập nhật switch expression để giữ tính đầy đủ.
+This is standard Java 27 syntax without enabling preview features: records, sealed types, record patterns, and pattern matching in `switch` are all finalized. If a new permitted subtype is added, the compiler can require updating the `switch` expression to maintain exhaustiveness.
 
-Các lớp triển khai trực tiếp sealed interface phải là **final**, **sealed** hoặc **non-sealed** theo quy tắc tương ứng; record vốn đã là final nên phù hợp làm biến thể kết quả. Ràng buộc vị trí khai báo còn phụ thuộc vào named module hay unnamed module. Đừng sealed một interface được thiết kế để bên thứ ba tự do tạo plugin hoặc adapter; điều đó sẽ ngăn họ triển khai hợp đồng mới.
+Direct implementations of a sealed interface must be **final**, **sealed**, or **non-sealed** per the corresponding rules; records are inherently `final`, making them well suited as result variants. Location constraints also depend on whether the code resides in a named module or an unnamed module. Do not seal an interface designed for third parties to freely write plugins or adapters, as doing so prevents them from implementing the contract.
 
-Lưu ý: switch không có **case null** vẫn ném **NullPointerException** khi selector là null; tính đầy đủ của sealed type không có nghĩa rằng null được xử lý tự động.
+Note: a `switch` without **case null** still throws **NullPointerException** when the selector is null; exhaustiveness over a sealed type does not mean `null` is handled automatically.
 
-## 13. Mở rộng API và tương thích qua các phiên bản
+## 13. Evolving APIs and Compatibility Across Versions
 
-Khi một interface đã được nhiều dịch vụ hoặc thư viện sử dụng, thay đổi hợp đồng có thể khiến mã triển khai không còn biên dịch hoặc thay đổi hành vi runtime.
+Once an interface is used across multiple services or libraries, changing the contract can break compilation of implementing code or alter runtime behavior.
 
-Một số trường hợp cần đánh giá kỹ:
+Cases requiring careful evaluation:
 
-| Thay đổi | Tác động cần xem xét |
+| Change | Impact to evaluate |
 |---|---|
-| Thêm abstract method vào interface public | Các lớp triển khai có thể cần cập nhật; gọi phương thức mới trên triển khai cũ có thể gây lỗi liên kết hoặc thực thi |
-| Thêm default method | Có thể hỗ trợ mở rộng API nhưng vẫn có nguy cơ xung đột tên hoặc hành vi không phù hợp |
-| Đổi tham số hoặc kiểu trả về | Có thể ảnh hưởng source compatibility và binary compatibility |
-| Đổi tiền điều kiện hoặc cách báo lỗi | Có thể làm hỏng hợp đồng hành vi dù chữ ký vẫn giữ nguyên |
-| Đổi constructor hoặc protected member của abstract class | Có thể buộc lớp con cập nhật |
-| Đánh dấu interface sealed | Giới hạn tập triển khai và có thể chặn các adapter hiện có |
+| Adding an abstract method to a public interface | Implementing classes may need updates; calling the new method on old implementations can cause linkage or execution errors |
+| Adding a default method | Can assist API evolution, yet still risks name collisions or unsuitable default behavior |
+| Changing parameter or return types | Can affect source compatibility and binary compatibility |
+| Changing preconditions or error reporting | Can break the behavioral contract even while the signature stays unchanged |
+| Changing constructors or protected members of an abstract class | Can force subclasses to update |
+| Marking an interface `sealed` | Restricts implementations and can block existing adapters |
 
-Không nên coi default method là giải pháp tự động cho mọi thay đổi tương thích. Chỉ nên cung cấp hành vi mặc định khi nó có nghĩa đúng cho mọi triển khai hợp lệ. Nếu không có hành vi mặc định an toàn, cân nhắc khai báo interface mới, thêm adapter rõ ràng hoặc thực hiện quy trình migration với phiên bản API được quản lý.
+Do not treat default methods as an automatic fix for every compatibility change. Provide default behavior only when it makes sense for every valid implementation. When no safe default exists, consider declaring a new interface, adding explicit adapters, or following a versioned migration process.
 
-Trên thư viện công khai, cần xem xét cả tương thích mã nguồn, tương thích nhị phân và tính tương thích về hành vi. Unit test, contract test và kiểm thử tích hợp có vai trò khác nhau; cùng biên dịch thành công chưa chứng minh rằng khách hàng sử dụng API vẫn hoạt động đúng.
+For public libraries, evaluate source compatibility, binary compatibility, and behavioral compatibility. Unit tests, contract tests, and integration tests serve distinct purposes; compiling cleanly together does not by itself prove API clients still behave correctly.
 
-## 14. Kiểm thử các triển khai theo một hợp đồng chung
+## 14. Testing Implementations Against a Shared Contract
 
-Một lợi ích của việc phụ thuộc interface là có thể kiểm thử phần nghiệp vụ bằng fake đơn giản. Với **PaymentGateway** ở ví dụ đầu bài, ta có thể truyền lambda giả lập:
+One benefit of depending on an interface is the ability to test business logic using simple fakes. With **PaymentGateway** from the earlier example, you can pass a mock lambda:
 
 ~~~java
 PaymentGateway fake = request ->
@@ -567,58 +567,58 @@ if (!"test-ORDER-1".equals(receipt.reference())) {
 }
 ~~~
 
-Đây là kiểm tra rất nhỏ, không phụ thuộc mạng. Với triển khai thật, cần bổ sung contract tests để xác minh chính sách xử lý null, lỗi, retry, idempotency (nếu đã cam kết), thời gian chờ và tài nguyên.
+This is a tiny test with no network dependency. For real implementations, add contract tests to verify policies for nulls, errors, retries, idempotency (if promised), timeouts, and resource handling.
 
-Có thể xây dựng một bộ contract test dùng chung cho nhiều triển khai:
+You can build a shared contract test suite for multiple implementations:
 
-- Mỗi triển khai đều từ chối đầu vào trái hợp đồng theo cùng cách đã công bố.
-- Mỗi triển khai đều trả về giá trị theo hậu điều kiện.
-- Mỗi triển khai đều bảo toàn các bất biến nghiệp vụ.
-- Khi hợp đồng tuyên bố thread-safe, kiểm thử cả việc gọi đồng thời.
-- Nếu hợp đồng cho phép thay thế triển khai, hành vi ở ranh giới mà caller quan sát được phải nhất quán.
+- Every implementation rejects contract-violating inputs in the documented way.
+- Every implementation returns values satisfying postconditions.
+- Every implementation preserves business invariants.
+- When the contract promises thread safety, test concurrent calls as well.
+- If the contract allows swapping implementations, caller-observable boundary behavior remains consistent.
 
-Việc kiểm thử hành vi đặc biệt quan trọng khi dùng abstract class vì lớp con có thể thêm trạng thái riêng, thay đổi thuật toán hoặc làm xuất hiện tác dụng phụ mà chữ ký phương thức không thể diễn đạt.
+Behavioral testing is especially important with abstract classes because subclasses can add state, alter algorithms, or introduce side effects that method signatures alone cannot express.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Vấn đề | Nguyên nhân | Hướng xử lý |
+| Issue | Cause | Resolution |
 |---|---|---|
-| Class implements interface nhưng báo access yếu hơn | Phương thức interface là public, lớp triển khai để package-private hoặc protected | Khai báo phương thức triển khai **public** |
-| Không thể tạo object từ abstract class | Abstract class không thể được khởi tạo trực tiếp | Tạo lớp con concrete rồi khởi tạo lớp con |
-| Lớp concrete chưa triển khai hết phương thức | Còn abstract methods chưa được hiện thực | Override đủ hoặc đánh dấu lớp con abstract |
-| Một class muốn extends hai class | Java chỉ cho một superclass trực tiếp | Dùng composition hoặc thêm interface cho các năng lực |
-| Hai default methods bị xung đột | Nhiều interface có cùng chữ ký default | Override trong lớp và chọn hành vi rõ ràng |
-| Code phụ thuộc chặt vào triển khai | Service tạo trực tiếp adapter hạ tầng bên trong | Inject hợp đồng qua constructor khi có ranh giới thay thế |
-| Abstract base class ngày càng phình to | Nhét nhiều trách nhiệm không liên quan vào lớp cha | Tách interface nhỏ và dùng composition |
-| Default method có tác dụng phụ ngoài dự kiến | Hành vi mặc định không phù hợp cho mọi triển khai | Xóa mặc định không an toàn hoặc thay bằng hợp đồng rõ ràng |
-| Lớp con phá bất biến của lớp cha | Hook có quyền thay đổi quá nhiều trạng thái | Thu hẹp điểm mở rộng, dùng private/final và contract tests |
-| Chỉ kiểm tra chữ ký mà bỏ qua hành vi | Thiếu tài liệu, tiền điều kiện và hậu điều kiện | Viết Javadoc, contract tests và trường hợp lỗi |
+| Class implements interface with weaker access error | Interface method is `public`, implementing class left it package-private or `protected` | Declare the implementing method **public** |
+| Cannot instantiate an abstract class | Abstract classes cannot be instantiated directly | Create a concrete subclass and instantiate it |
+| Concrete class fails to implement all methods | Unimplemented abstract methods remain | Override all of them or mark the subclass `abstract` |
+| Class tries to extend two classes | Java allows only one direct superclass | Use composition or add interfaces for capabilities |
+| Two default methods conflict | Multiple interfaces declare default methods with the same signature | Override in the class and choose explicit behavior |
+| Code tightly coupled to an implementation | Service instantiates infrastructure adapters directly inside | Inject the contract via constructor at substitution boundaries |
+| Abstract base class grows bloated | Unrelated responsibilities piled into the superclass | Split into small interfaces and use composition |
+| Default method has unexpected side effects | Default behavior does not fit all implementations | Remove unsafe defaults or replace with explicit contracts |
+| Subclass breaks superclass invariants | Hooks expose too much mutable state | Narrow extension points, use `private`/`final`, and add contract tests |
+| Checking signatures while ignoring behavior | Missing documentation, preconditions, and postconditions | Write Javadoc, contract tests, and error cases |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài tập 1 — Thiết kế interface nhỏ.** Xây dựng **NotificationSender** với phương thức **send(Notification)** và hai lớp triển khai: một lớp in nội dung ra console, một lớp lưu thông báo vào collection trong bộ nhớ. Viết **NotificationService** chỉ phụ thuộc NotificationSender và thay hai lớp triển khai mà không sửa code nghiệp vụ.
+**Exercise 1 — Designing a Small Interface.** Create **NotificationSender** with a **send(Notification)** method and two implementing classes: one printing to the console, one storing notifications in an in-memory collection. Write **NotificationService** depending solely on `NotificationSender` and swap the two implementations without editing business code.
 
-**Bài tập 2 — Dùng abstract class có kiểm soát.** Xây dựng abstract class **FileReportWriter** có constructor nhận charset, phương thức final **write(...)** thực hiện xác thực và phương thức protected abstract **render(...)** tạo nội dung. Viết hai lớp con định dạng văn bản khác nhau. Kiểm tra rằng cả hai triển khai đều tôn trọng tiền điều kiện và cách báo lỗi chung.
+**Exercise 2 — Controlled Use of an Abstract Class.** Build an abstract class **FileReportWriter** with a constructor taking a `Charset`, a `final` **write(...)** method performing validation, and a `protected abstract` **render(...)** method generating content. Write two subclasses formatting text differently. Verify that both implementations respect shared preconditions and error reporting.
 
-**Bài tập 3 — Hợp đồng đóng.** Tạo sealed interface **ValidationResult** với record **Valid** và **Invalid**. Viết switch expression xử lý đầy đủ cả hai dạng kết quả. Sau đó bổ sung một biến thể thứ ba và quan sát yêu cầu cập nhật nhánh xử lý khi biên dịch lại.
+**Exercise 3 — Closed Contract.** Create a sealed interface **ValidationResult** with records **Valid** and **Invalid**. Write an exhaustive `switch` expression handling both result forms. Then add a third variant and observe the compiler requiring updates to the switch branches upon recompilation.
 
-## 17. Checklist trước khi công bố một hợp đồng Java
+## 17. Checklist Before Publishing a Java Contract
 
-- [ ] Hợp đồng đã mô tả đúng một năng lực hoặc tập hành vi liên quan.
-- [ ] Chọn interface nếu chỉ cần khai báo năng lực; chọn abstract class nếu thật sự có trạng thái hoặc khung xử lý chung.
-- [ ] Các phương thức public có tên, tham số, kiểu trả về và ngoại lệ rõ ràng.
-- [ ] Tiền điều kiện, hậu điều kiện, chính sách null và lỗi được tài liệu hóa.
-- [ ] Mọi triển khai đều có thể thay thế nhau theo hành vi đã công bố.
-- [ ] Default method chỉ được dùng khi hành vi mặc định hợp lệ cho mọi triển khai.
-- [ ] Abstract class không gọi phương thức có thể override trong constructor.
-- [ ] Chỉ sealed những hệ phân cấp chủ động giới hạn tập triển khai.
-- [ ] Contract tests kiểm tra các cam kết quan trọng cho từng implementation.
-- [ ] Thay đổi API được đánh giá về source, binary và behavioral compatibility.
-- [ ] Các lớp nghiệp vụ phụ thuộc vào hợp đồng phù hợp, còn việc chọn triển khai nằm ở điểm cấu hình/khởi tạo.
+- [ ] The contract describes a single cohesive capability or related set of behaviors.
+- [ ] An interface is chosen when only declaring capabilities; an abstract class is chosen when shared state or a shared template workflow genuinely exists.
+- [ ] Public methods have clear names, parameters, return types, and exceptions.
+- [ ] Preconditions, postconditions, null policies, and error handling are documented.
+- [ ] All implementations are substitutable according to published behavior.
+- [ ] Default methods are used only when default behavior is valid for every implementation.
+- [ ] Abstract classes do not invoke overridable methods from constructors.
+- [ ] Only hierarchies intended to restrict implementations are marked `sealed`.
+- [ ] Contract tests verify key guarantees for each implementation.
+- [ ] API changes are evaluated for source, binary, and behavioral compatibility.
+- [ ] Business classes depend on appropriate contracts, while implementation selection lives at configuration/composition roots.
 
-Thiết kế tốt sử dụng **interface** để mô tả những gì một thành phần cam kết làm và **abstract class** để tái sử dụng trạng thái, quy trình chung khi các thành phần có cùng nền tảng. Dù chọn cấu trúc nào, giá trị lớn nhất nằm ở hợp đồng hành vi rõ ràng, khả năng thay thế triển khai và các kiểm thử chứng minh hợp đồng đó được tuân thủ.
+Good design uses **interfaces** to describe what a component promises to do and **abstract classes** to reuse shared state and workflows when components share a foundation. Whichever construct you choose, the greatest value lies in clear behavioral contracts, substitutable implementations, and tests that prove the contract holds.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification 27, Chapter 8 — Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html): abstract class, method overriding, constructor và kế thừa lớp.
-- [Java Language Specification 27, Chapter 9 — Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html): khai báo interface, default/static/private methods, functional interface và sealed interface.
+- [Java Language Specification 27, Chapter 8 — Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html): abstract classes, method overriding, constructors, and class inheritance.
+- [Java Language Specification 27, Chapter 9 — Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html): interface declarations, default/static/private methods, functional interfaces, and sealed interfaces.

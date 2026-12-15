@@ -1,25 +1,25 @@
-# Snapshot, tiến trình kết thúc và khả năng tái sử dụng PID
+# Snapshots, Process Termination, and PID Reuse
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt \`ProcessHandle\` với snapshot thông tin \`ProcessHandle.Info\`.
-- Hiểu thời điểm mà \`info()\` thu thập dữ liệu và vì sao các trường metadata có thể không có.
-- Theo dõi tiến trình kết thúc bằng \`onExit()\` thay vì chỉ dựa vào một lần kiểm tra \`isAlive()\`.
-- Giải thích vì sao PID có thể được hệ điều hành tái sử dụng sau khi tiến trình cũ kết thúc.
-- Tránh nhầm một tiến trình mới có cùng PID với tiến trình đã quan sát trước đó.
+- Distinguish `ProcessHandle` from the `ProcessHandle.Info` information snapshot.
+- Understand when `info()` collects data and why metadata fields may be absent.
+- Track process termination using `onExit()` rather than relying solely on a single `isAlive()` check.
+- Explain why a PID can be reused by the operating system after the old process exits.
+- Avoid confusing a new process with the same PID with a previously observed process.
 
-## 1. ProcessHandle và ProcessHandle.Info là hai thứ khác nhau
+## 1. ProcessHandle and ProcessHandle.Info Are Two Different Things
 
-Java 9 bổ sung Process API trong \`java.lang.ProcessHandle\`. API này cho phép lấy PID, kiểm tra trạng thái, đọc một số thông tin và theo dõi thời điểm tiến trình kết thúc.
+Java 9 added the Process API in `java.lang.ProcessHandle`. This API allows retrieving the PID, checking status, reading some information, and tracking when a process exits.
 
-Cần phân biệt hai khái niệm:
+Two concepts must be distinguished:
 
-- **\`ProcessHandle\`** đại diện cho một tiến trình cụ thể mà chương trình đang quan sát. Các thao tác như \`pid()\`, \`isAlive()\` và \`onExit()\` cung cấp thông tin về định danh số và vòng đời của tiến trình.
-- **\`ProcessHandle.Info\`** là snapshot metadata thu được khi gọi \`handle.info()\`. Nó mô tả những thông tin mà runtime có thể lấy được tại thời điểm truy vấn.
+- **`ProcessHandle`** represents a specific process that the program is observing. Operations such as `pid()`, `isAlive()`, and `onExit()` provide information about the numeric identifier and lifecycle of the process.
+- **`ProcessHandle.Info`** is a metadata snapshot obtained when calling `handle.info()`. It describes the information that the runtime could retrieve at the time of the query.
 
-Ví dụ:
+Example:
 
 ~~~java
 ProcessHandle handle = ProcessHandle.current();
@@ -28,24 +28,24 @@ long pid = handle.pid();
 ProcessHandle.Info snapshot = handle.info();
 ~~~
 
-Biến \`snapshot\` không phải một cửa sổ dữ liệu trực tiếp luôn cập nhật. Nếu tiến trình đổi trạng thái hoặc kết thúc sau đó, object \`Info\` đã lấy trước đó vẫn biểu diễn lần quan sát ban đầu. Muốn quan sát lại, gọi \`info()\` lần nữa; lần gọi mới có thể trả về các giá trị khác hoặc ít thông tin hơn nếu tiến trình đã kết thúc.
+The `snapshot` variable is not a live, continuously updating window of data. If the process changes state or exits afterward, the previously obtained `Info` object still represents the initial observation. To observe again, call `info()` another time; the new call may return different values or less information if the process has exited.
 
-Giữ một snapshot không giữ tiến trình sống, không ngăn hệ điều hành tái sử dụng PID và không làm cho thông tin trở thành dữ liệu hiện thời.
+Holding a snapshot does not keep the process alive, does not prevent the operating system from reusing the PID, and does not make the information current data.
 
-## 2. Metadata trong Info là Optional
+## 2. Metadata in Info Is Optional
 
-\`ProcessHandle.Info\` cung cấp một số trường metadata:
+`ProcessHandle.Info` provides several metadata fields:
 
-| Method | Thông tin |
+| Method | Information |
 |---|---|
-| \`command()\` | Đường dẫn hoặc tên executable |
-| \`commandLine()\` | Lệnh thực thi cùng các tham số dưới dạng chuỗi |
-| \`arguments()\` | Các đối số truyền cho executable |
-| \`startInstant()\` | Thời điểm tiến trình bắt đầu |
-| \`totalCpuDuration()\` | Thời gian CPU đã sử dụng |
-| \`user()\` | Người dùng sở hữu tiến trình |
+| `command()` | Path or name of the executable |
+| `commandLine()` | Executable command along with parameters as a string |
+| `arguments()` | Arguments passed to the executable |
+| `startInstant()` | Time the process started |
+| `totalCpuDuration()` | CPU time used |
+| `user()` | User owning the process |
 
-Các method này trả về \`Optional\`, ví dụ:
+These methods return `Optional`, for example:
 
 ~~~java
 ProcessHandle.Info info = handle.info();
@@ -58,9 +58,9 @@ Optional<Duration> cpu = info.totalCpuDuration();
 Optional<String> user = info.user();
 ~~~
 
-Một trường có thể là \`Optional.empty()\` vì hệ điều hành không cung cấp thông tin đó, runtime không truy cập được, tiến trình đã kết thúc hoặc implementation không hỗ trợ trường tương ứng. Không được giả định tất cả trường đều có giá trị.
+A field may be `Optional.empty()` because the operating system does not provide that information, the runtime cannot access it, the process has exited, or the implementation does not support the corresponding field. Do not assume all fields have values.
 
-Hãy kiểm tra Optional trước khi dùng:
+Check the `Optional` before using it:
 
 ~~~java
 String executable = info.command().orElse("<unavailable>");
@@ -69,13 +69,13 @@ info.startInstant().ifPresent(
         instant -> System.out.println("Started at: " + instant));
 ~~~
 
-Không gọi \`get()\` một cách mù quáng. Cũng không nên dùng một trường metadata tùy chọn làm bằng chứng duy nhất rằng một PID vẫn đại diện cho cùng tiến trình.
+Do not call `get()` blindly. Also do not use a single optional metadata field as sole proof that a PID still represents the same process.
 
-Thông tin command line và arguments có thể chứa đường dẫn, tên tài khoản hoặc dữ liệu nhạy cảm do ứng dụng truyền vào. Chỉ ghi log những trường cần thiết; tránh vô tình ghi token, mật khẩu hoặc bí mật nằm trong tham số dòng lệnh.
+Command-line and argument information can contain paths, account names, or sensitive data passed in by the application. Only log necessary fields; avoid accidentally logging tokens, passwords, or secrets present in command-line parameters.
 
-## 3. Snapshot có thể tồn tại sau khi tiến trình kết thúc
+## 3. A Snapshot Can Persist After the Process Exits
 
-Có thể lấy thông tin trước khi tiến trình kết thúc rồi tiếp tục dùng snapshot sau khi nhận thông báo kết thúc:
+You can retrieve information before a process exits and continue using the snapshot after receiving the exit notification:
 
 ~~~java
 ProcessHandle handle = process.toHandle();
@@ -86,18 +86,18 @@ Optional<Instant> startAtCapture = beforeExit.startInstant();
 
 handle.onExit().join();
 
-// Hai Optional trên vẫn là các giá trị đã chụp trước đó.
+// The two Optionals above still hold the previously captured values.
 System.out.println(commandAtCapture.orElse("<unavailable>"));
 System.out.println(startAtCapture.orElse(null));
 ~~~
 
-Các giá trị đã chụp không tự thay đổi thành trạng thái sau khi kết thúc. Đây là điều hữu ích khi cần lưu metadata để ghi log hoặc điều tra sau này.
+Captured values do not automatically change to post-exit state. This is useful when you need to save metadata for logging or later investigation.
 
-Tuy nhiên, snapshot chỉ chứa các trường runtime đã cung cấp tại thời điểm truy vấn. Nếu một trường đang là empty, việc giữ object lâu hơn không làm trường đó xuất hiện. Nếu cần lưu lịch sử, hãy chủ động sao chép các giá trị cần thiết vào cấu trúc dữ liệu của ứng dụng.
+However, a snapshot only contains the fields the runtime provided at query time. If a field is empty, keeping the object longer will not make that field appear. If you need to store history, proactively copy the necessary values into your application's data structures.
 
-## 4. Theo dõi kết thúc bằng onExit
+## 4. Tracking Termination with onExit
 
-\`ProcessHandle.onExit()\` trả về \`CompletableFuture<ProcessHandle>\`. Future hoàn tất khi tiến trình được đại diện kết thúc:
+`ProcessHandle.onExit()` returns a `CompletableFuture<ProcessHandle>`. The future completes when the represented process exits:
 
 ~~~java
 CompletableFuture<ProcessHandle> exitFuture = handle.onExit();
@@ -107,66 +107,66 @@ exitFuture.thenAccept(exited -> {
 });
 ~~~
 
-Có thể dùng \`join()\` để đợi trong ví dụ đồng bộ hoặc kết hợp với callback để tiếp tục xử lý bất đồng bộ.
+You can use `join()` to wait in synchronous examples or combine with callbacks to continue processing asynchronously.
 
-So sánh với \`isAlive()\`:
+Comparison with `isAlive()`:
 
 ~~~java
 if (handle.isAlive()) {
-    // Tiến trình đang sống tại thời điểm kiểm tra.
+    // The process is alive at the moment of checking.
 }
 ~~~
 
-\`isAlive()\` chỉ là một quan sát tại một thời điểm. Tiến trình có thể kết thúc ngay sau khi method trả về \`true\`. Vì vậy, đoạn code kiểm tra rồi hành động có thể gặp race condition:
+`isAlive()` is only a point-in-time observation. The process may exit immediately after the method returns `true`. Therefore, check-then-act code can encounter a race condition:
 
-1. Thread A kiểm tra \`isAlive()\` và nhận \`true\`.
-2. Tiến trình kết thúc.
-3. Thread A tiếp tục thực hiện hành động dựa trên giả định cũ.
+1. Thread A checks `isAlive()` and gets `true`.
+2. The process exits.
+3. Thread A proceeds to perform an action based on the stale assumption.
 
-\`onExit()\` phù hợp khi cần biết tiến trình đã kết thúc. Nó không biến các thao tác kiểm tra và hành động khác thành một giao dịch nguyên tử, cũng không bảo đảm tiến trình tiếp tục sống sau khi callback chạy.
+`onExit()` is appropriate when you need to know the process has exited. It does not turn other check-and-act operations into an atomic transaction, nor does it guarantee the process stays alive after a callback runs.
 
-## 5. PID có thể được tái sử dụng
+## 5. PIDs Can Be Reused
 
-PID là một số do hệ điều hành cấp cho tiến trình. PID thường duy nhất trong thời gian một tiến trình tồn tại, nhưng sau khi tiến trình kết thúc, hệ điều hành có thể cấp lại cùng số đó cho một tiến trình khác.
+A PID is a number assigned by the operating system to a process. A PID is usually unique while a process exists, but after the process exits, the operating system may reassign the same number to another process.
 
-Ví dụ về trình tự có thể xảy ra:
+Example of a possible sequence:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 |---|---|
-| T1 | Tiến trình A chạy với PID 4200 |
-| T2 | A kết thúc |
-| T3 | Hệ điều hành tái sử dụng PID 4200 cho tiến trình B |
-| T4 | Ứng dụng gọi \`ProcessHandle.of(4200)\` |
+| T1 | Process A runs with PID 4200 |
+| T2 | A exits |
+| T3 | Operating system reuses PID 4200 for Process B |
+| T4 | Application calls `ProcessHandle.of(4200)` |
 
-Ở T4, \`ProcessHandle.of(4200)\` có thể trả về handle của B. Việc PID giống nhau không chứng minh đó vẫn là A.
+At T4, `ProcessHandle.of(4200)` may return the handle of B. Having the same PID does not prove it is still A.
 
 ~~~java
 long oldPid = oldHandle.pid();
 
-// Sau khi oldHandle đã kết thúc, PID có thể được tái sử dụng.
+// After oldHandle has exited, the PID may have been reused.
 Optional<ProcessHandle> currentOwner = ProcessHandle.of(oldPid);
 ~~~
 
-\`ProcessHandle.of(pid)\` chỉ tra cứu tiến trình đang mang PID đó tại thời điểm gọi. Nếu Optional có giá trị, điều đó không chứng minh tiến trình được tìm thấy chính là tiến trình từng được quan sát trước đây.
+`ProcessHandle.of(pid)` only looks up the process currently holding that PID at call time. If the `Optional` has a value, that does not prove the found process is the same process previously observed.
 
-Không dùng PID như một định danh lâu dài trong database, hàng đợi công việc hoặc cache để nhận diện tiến trình qua nhiều thời điểm. Không nên trì hoãn một hành động nguy hiểm rồi chỉ tra cứu lại bằng PID cũ.
+Do not use a PID as a long-term identifier in a database, job queue, or cache to identify a process across multiple points in time. Do not delay a dangerous action and then only look up again by an old PID.
 
-## 6. Kết hợp PID với thông tin khác như thế nào?
+## 6. How to Combine PID with Other Information?
 
-Nếu cần đối chiếu tiến trình trong log hoặc hệ thống giám sát, có thể lưu thêm metadata:
+If you need to correlate processes in logs or monitoring systems, you can store additional metadata:
 
-- PID để hỗ trợ tra cứu và đọc log.
-- \`startInstant()\` nếu runtime cung cấp, giúp phân biệt hai lần sử dụng cùng PID ở những thời điểm khác nhau.
-- Command hoặc command line nếu được phép lưu và thực sự cần thiết.
-- Một mã định danh do chính ứng dụng tạo nếu ứng dụng kiểm soát tiến trình con.
+- PID to aid lookup and log reading.
+- `startInstant()` if provided by the runtime, helping distinguish two uses of the same PID at different times.
+- Command or command line if permitted to store and genuinely needed.
+- An application-generated identifier if the application controls the child process.
 
-PID kết hợp với thời điểm bắt đầu là tín hiệu đối chiếu hữu ích, nhưng không nên coi là một định danh toàn cục được bảo đảm duy nhất. \`startInstant()\` là Optional và độ chính xác phụ thuộc hệ điều hành/implementation. Nếu cần nhận diện bền vững, hãy dùng một application-level ID hoặc token ngẫu nhiên do tiến trình con nhận qua tham số hay kênh IPC.
+Combining a PID with the start time is a useful correlation signal, but should not be treated as a globally guaranteed unique identifier. `startInstant()` is `Optional` and its precision depends on the OS/implementation. If you need durable identification, use an application-level ID or random token received by the child process via arguments or an IPC channel.
 
-Nếu ứng dụng tự khởi chạy tiến trình bằng \`ProcessBuilder\`, hãy giữ \`Process\` hoặc \`ProcessHandle\` nhận được từ chính lần khởi chạy đó và theo dõi \`onExit()\`. Đừng tái tạo mối liên hệ với tiến trình cũ chỉ bằng cách gọi \`ProcessHandle.of(pid)\` sau khi nó đã kết thúc.
+If the application launches a process itself using `ProcessBuilder`, keep the `Process` or `ProcessHandle` obtained from that launch and monitor `onExit()`. Do not reconstruct the association with the old process solely by calling `ProcessHandle.of(pid)` after it has exited.
 
-## 7. Ví dụ hoàn chỉnh: chụp snapshot rồi đợi tiến trình con kết thúc
+## 7. Complete Example: Capturing a Snapshot Then Waiting for the Child Process to Exit
 
-Tạo file **ProcessSnapshotDemo.java**:
+Create file **ProcessSnapshotDemo.java**:
 
 ~~~java
 import java.nio.file.Path;
@@ -200,12 +200,12 @@ public class ProcessSnapshotDemo {
         ProcessHandle handle = child.toHandle();
         long pidAtStart = handle.pid();
 
-        // Chụp metadata trước khi tiến trình kết thúc.
+        // Capture metadata before the process exits.
         ProcessHandle.Info snapshot = handle.info();
         Optional<String> commandAtStart = snapshot.command();
         Optional<Instant> startAtStart = snapshot.startInstant();
 
-        // Đăng ký theo dõi kết thúc.
+        // Register termination tracking.
         CompletableFuture<ProcessHandle> exitFuture = handle.onExit();
         ProcessHandle exitedHandle = exitFuture.join();
 
@@ -220,7 +220,7 @@ public class ProcessSnapshotDemo {
         System.out.println("onExit handle has original pid = "
                 + (exitedHandle.pid() == pidAtStart));
 
-        // Snapshot và các Optional đã chụp vẫn có thể được đọc.
+        // The captured snapshot and Optionals can still be read.
         System.out.println("captured command Optional retained = "
                 + (commandAtStart != null));
         System.out.println("captured start Optional retained = "
@@ -229,14 +229,14 @@ public class ProcessSnapshotDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out ProcessSnapshotDemo.java
 java -cp out ProcessSnapshotDemo
 ~~~
 
-Trên một môi trường Java thông thường, output có dạng:
+In a typical Java environment, output looks like:
 
 ~~~text
 snapshot captured = true
@@ -250,57 +250,56 @@ captured command Optional retained = true
 captured start Optional retained = true
 ~~~
 
-Hai dòng \`command metadata available\` và \`start instant available\` phụ thuộc hệ điều hành, quyền truy cập và implementation; chúng có thể là \`false\`. Các dòng còn lại xác nhận snapshot đã được lấy trước khi đợi, tiến trình con đã kết thúc và future trả về handle của tiến trình vừa được theo dõi.
+The two lines `command metadata available` and `start instant available` depend on the operating system, access permissions, and implementation; they may be `false`. The remaining lines confirm that the snapshot was captured before waiting, the child process exited, and the future returned the handle of the process just tracked.
 
-Ví dụ chạy \`java -version\` bằng executable trong \`java.home\`, nên không phụ thuộc shell cụ thể. Output của tiến trình con được chuyển hướng để không làm lẫn với output kiểm thử.
+The example runs `java -version` using the executable in `java.home`, so it does not depend on a specific shell. The child process's output is redirected so it does not mix with test output.
 
-## 8. Quy tắc thực hành an toàn
+## 8. Safe Practice Rules
 
-- Lấy snapshot sớm nếu cần lưu metadata của tiến trình ngắn hạn.
-- Luôn kiểm tra \`Optional\`; không giả định command, arguments, start time, CPU duration hoặc user luôn sẵn có.
-- Dùng \`onExit()\` khi cần phản ứng với sự kiện kết thúc; tránh vòng lặp polling liên tục.
-- Xem \`isAlive()\` là một quan sát có thể cũ ngay sau khi trả về.
-- Không dùng PID như định danh lâu dài sau khi tiến trình kết thúc.
-- Dùng application-level ID khi cần đối chiếu bền vững giữa log, database và nhiều lần khởi chạy.
-- Cân nhắc dữ liệu nhạy cảm trước khi lưu command line hoặc arguments.
-- Không giả định giữ \`ProcessHandle.Info\` sẽ giữ tiến trình sống hoặc ngăn PID được cấp lại.
+- Take a snapshot early if you need to store metadata of a short-lived process.
+- Always check `Optional`; do not assume command, arguments, start time, CPU duration, or user are always available.
+- Use `onExit()` when reacting to termination events; avoid continuous polling loops.
+- Treat `isAlive()` as an observation that can become stale immediately after returning.
+- Do not use a PID as a long-term identifier after a process exits.
+- Use an application-level ID when durable correlation across logs, databases, and multiple launches is needed.
+- Consider sensitive data before storing command lines or arguments.
+- Do not assume holding `ProcessHandle.Info` keeps a process alive or prevents a PID from being reassigned.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-### Nghĩ Info là dữ liệu live
+### Thinking Info Is Live Data
 
-\`Info\` là snapshot. Muốn có quan sát mới, gọi \`handle.info()\` lại và vẫn phải chấp nhận các trường Optional có thể empty.
+`Info` is a snapshot. To obtain a fresh observation, call `handle.info()` again and still accept that `Optional` fields may be empty.
 
-### Gọi Optional.get() mà không kiểm tra
+### Calling Optional.get() Without Checking
 
-Thông tin tiến trình có thể bị giới hạn bởi hệ điều hành hoặc quyền truy cập. Dùng \`orElse\`, \`ifPresent\` hoặc kiểm tra \`isPresent()\`.
+Process information may be restricted by the operating system or access permissions. Use `orElse`, `ifPresent`, or check `isPresent()`.
 
-### Dùng PID cũ sau khi tiến trình kết thúc
+### Using an Old PID After the Process Exits
 
-PID có thể được cấp cho tiến trình khác. Một lần gọi \`ProcessHandle.of(pid)\` sau đó có thể tìm thấy tiến trình mới.
+A PID may be assigned to another process. A subsequent `ProcessHandle.of(pid)` call may find the new process.
 
-### Cho rằng isAlive() bảo đảm tiến trình còn sống ở bước tiếp theo
+### Assuming isAlive() Guarantees the Process Remains Alive in the Next Step
 
-Trạng thái có thể đổi ngay sau khi kiểm tra. Thiết kế xử lý lỗi và race condition quanh hành động thực tế.
+State can change immediately after the check. Design error handling and race-condition handling around the actual action.
 
-### Coi startInstant là định danh tuyệt đối
+### Treating startInstant as an Absolute Identifier
 
-Trường này có thể không có và độ chính xác tùy môi trường. Dùng nó để hỗ trợ đối chiếu, không thay thế mã định danh ứng dụng.
+This field may be absent and its precision varies by environment. Use it to assist correlation, not to replace an application identifier.
 
-### Giả định onExit() giữ tiến trình sống
+### Assuming onExit() Keeps the Process Alive
 
-Future chỉ thông báo tiến trình kết thúc. Nó không kéo dài vòng đời tiến trình và không biến PID thành định danh có thể tái sử dụng an toàn.
+The future only notifies when the process exits. It does not extend the process's lifetime and does not make a PID safely reusable as an identifier.
 
 ## 10. Checklist
 
-- [ ] Đã phân biệt \`ProcessHandle\` với \`ProcessHandle.Info\`.
-- [ ] Đã hiểu \`Info\` là snapshot tại thời điểm gọi \`info()\`.
-- [ ] Đã kiểm tra Optional trước khi đọc metadata.
-- [ ] Đã lưu các trường cần thiết trước khi tiến trình ngắn hạn kết thúc.
-- [ ] Đã dùng \`onExit()\` để theo dõi kết thúc khi phù hợp.
-- [ ] Đã xem \`isAlive()\` là quan sát tức thời, có thể gặp race.
-- [ ] Đã hiểu PID có thể được tái sử dụng sau khi tiến trình kết thúc.
-- [ ] Không dùng PID đơn lẻ làm định danh lâu dài.
-- [ ] Đã cân nhắc application-level ID và dữ liệu nhạy cảm trong command line.
-- [ ] Đã biên dịch và chạy ví dụ với Java 9+.
-
+- [ ] Distinguished `ProcessHandle` from `ProcessHandle.Info`.
+- [ ] Understood that `Info` is a snapshot at the time `info()` is called.
+- [ ] Checked `Optional` before reading metadata.
+- [ ] Saved necessary fields before short-lived processes exit.
+- [ ] Used `onExit()` to monitor termination when appropriate.
+- [ ] Treated `isAlive()` as an instantaneous observation subject to races.
+- [ ] Understood that PIDs can be reused after a process exits.
+- [ ] Avoided using a standalone PID as a long-term identifier.
+- [ ] Considered application-level IDs and sensitive data in command lines.
+- [ ] Compiled and ran the example with Java 9+.

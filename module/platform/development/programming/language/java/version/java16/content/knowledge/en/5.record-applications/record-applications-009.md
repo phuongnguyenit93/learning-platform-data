@@ -1,22 +1,22 @@
-# Ánh xạ record tại ranh giới JSON và kiểm tra hỗ trợ của thư viện
+# Mapping Records at the JSON Boundary and Verifying Library Support
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record là kiểu dữ liệu theo giá trị được chuẩn hóa từ Java 16. Khi nhận hoặc gửi JSON, ứng dụng có thể dùng record làm DTO để mô tả hợp đồng dữ liệu gọn, có kiểu và không cần setter. Tuy nhiên, thư viện JSON phải hiểu record và có khả năng gọi canonical constructor. Bài học này hướng dẫn kiểm tra khả năng tương thích, ánh xạ tên property, xác thực dữ liệu và giữ ranh giới rõ ràng giữa JSON với mô hình miền.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records are value-based data types standardized in Java 16. When receiving or sending JSON, applications can use records as DTOs to express concise, typed data contracts without setters. However, the JSON library must understand records and be able to invoke the canonical constructor. This lesson shows how to check compatibility, map property names, validate data, and maintain a clean boundary between JSON and the domain model.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách thư viện JSON tạo record thông qua component và canonical constructor.
-- Kiểm tra phiên bản Jackson hoặc Gson có hỗ trợ record hay không.
-- Ánh xạ tên property JSON khác tên component Java.
-- Xử lý trường bị thiếu, giá trị null, property lạ và dữ liệu lồng nhau.
-- Giữ invariant trong constructor khi dữ liệu đến từ JSON.
-- Dùng record làm DTO ở ranh giới API và chuyển đổi sang kiểu miền khi cần.
-- Viết kiểm tra serialization/deserialization để phát hiện lỗi tương thích sau khi nâng cấp dependency.
+- Explain how JSON libraries instantiate records via components and canonical constructors.
+- Verify whether your Jackson or Gson version supports records.
+- Map JSON property names that differ from Java component names.
+- Handle missing fields, null values, unknown properties, and nested data.
+- Enforce invariants in the constructor when data comes from JSON.
+- Use records as DTOs at the API boundary and convert to domain types when needed.
+- Write serialization/deserialization tests to catch compatibility regressions after dependency upgrades.
 
-## 1. Record khác JavaBean ở điểm nào tại ranh giới JSON?
+## 1. How Do Records Differ from JavaBeans at the JSON Boundary?
 
-Một record:
+A record:
 
 ```java
 public record CustomerDto(
@@ -26,25 +26,25 @@ public record CustomerDto(
 ) {}
 ```
 
-có các accessor `customerId()`, `displayName()` và `active()`. Record không tự sinh các phương thức `getCustomerId()`, `getDisplayName()` hoặc setter. Các component được lưu trong trường final và giá trị được thiết lập qua canonical constructor.
+has accessors `customerId()`, `displayName()`, and `active()`. Records do not automatically generate `getCustomerId()`, `getDisplayName()`, or setters. Components are stored in final fields and values are set through the canonical constructor.
 
-Một số thư viện cũ hoặc framework chỉ dựa vào quy ước JavaBean có thể mong đợi:
+Older libraries or frameworks relying strictly on JavaBeans conventions may expect:
 
-- Constructor không tham số.
-- Setter công khai để gán từng property.
-- Getter có tiền tố `get` hoặc `is`.
+- A no-argument constructor.
+- Public setters to assign each property.
+- Getters prefixed with `get` or `is`.
 
-Mô hình đó không phù hợp trực tiếp với record. Thư viện JSON có hỗ trợ record sẽ đọc thông tin component, ghép property với tham số canonical constructor, rồi tạo instance bằng constructor. Không cần setter để điền dữ liệu.
+That model does not match records directly. A record-aware JSON library reads component metadata, matches properties to canonical constructor parameters, and creates an instance via the constructor. Setters are not needed to populate data.
 
-### 1.1. Canonical constructor là điểm tạo record
+### 1.1. The Canonical Constructor Is the Record Instantiation Point
 
-Với record:
+For the record:
 
 ```java
 public record CustomerDto(String customerId, String displayName) {}
 ```
 
-canonical constructor có chữ ký tương ứng với thứ tự và kiểu component:
+the canonical constructor has a signature matching component order and types:
 
 ```java
 public CustomerDto(String customerId, String displayName) {
@@ -53,63 +53,63 @@ public CustomerDto(String customerId, String displayName) {
 }
 ```
 
-Đây là dạng constructor do Java ngầm sinh khi ta không khai báo constructor tường minh. Thư viện JSON hỗ trợ record có thể sử dụng constructor này để tạo instance từ property JSON.
+This is the constructor Java implicitly generates if no explicit constructor is declared. Record-aware JSON libraries can use this constructor to instantiate records from JSON properties.
 
-Nếu record có compact constructor để chuẩn hóa hoặc kiểm tra dữ liệu, constructor đó vẫn được thực thi khi thư viện tạo record. Vì vậy, invariant không bị bỏ qua chỉ vì dữ liệu đến từ JSON.
+If the record defines a compact constructor to normalize or validate data, that constructor still executes when the library creates the record. Thus, invariants are never bypassed just because data arrives from JSON.
 
-### 1.2. Không thêm no-args constructor hoặc setter chỉ để chiều thư viện
+### 1.2. Do Not Add No-Args Constructors or Setters Just to Satisfy a Library
 
-Record được thiết kế quanh dữ liệu bất biến và constructor. Không nên cố biến nó thành JavaBean mutable bằng cách thêm setter hoặc dùng công cụ sinh mã để thay đổi component sau khi tạo.
+Records are designed around immutable data and constructors. Do not try to turn a record into a mutable JavaBean by adding setters or using code-generation tricks to mutate components after creation.
 
-Nếu thư viện JSON đang dùng không hỗ trợ record, hãy kiểm tra khả năng nâng cấp hoặc dùng một DTO class riêng tại ranh giới tích hợp. Không dùng reflection để sửa trường final hoặc dựa vào hành vi nội bộ không được thư viện cam kết.
+If your JSON library does not support records, check whether you can upgrade it or use a dedicated DTO class at the integration boundary. Never use reflection to mutate final fields or rely on undocumented internal library behavior.
 
-## 2. Kiểm tra thư viện JSON có hỗ trợ record
+## 2. Checking Whether Your JSON Library Supports Records
 
-Khả năng hỗ trợ phụ thuộc vào phiên bản thư viện thực sự được chạy, không chỉ phiên bản ghi trong một file build. Dependency gián tiếp hoặc dependency management của framework có thể thay đổi phiên bản cuối cùng.
+Support depends on the library version actually loaded at runtime, not just the version written in one build file. Transitive dependencies or framework dependency management can override the final resolved version.
 
-Hai thư viện Java phổ biến có hỗ trợ record trong các dòng phiên bản sau:
+Two widely used Java JSON libraries added record support in these version lines:
 
-| Thư viện | Mốc hỗ trợ record | Cách sử dụng |
+| Library | Record support milestone | Usage |
 |---|---|---|
-| Jackson Databind | Jackson 2.12 trở lên có hỗ trợ record | Dùng ObjectMapper/JsonMapper và canonical constructor |
-| Gson | Gson 2.10 trở lên có hỗ trợ record | Dùng Gson/GsonBuilder và record component |
+| Jackson Databind | Jackson 2.12 and later support records | Uses `ObjectMapper`/`JsonMapper` and canonical constructor |
+| Gson | Gson 2.10 and later support records | Uses `Gson`/`GsonBuilder` and record components |
 
-Đây là mốc bắt đầu hỗ trợ record, không phải gợi ý dùng một phiên bản cũ làm dependency mới. Với ứng dụng hiện tại, chọn bản phát hành còn được duy trì, tương thích với Java runtime và framework đang dùng; giữ các module Jackson cùng dòng phiên bản và ưu tiên BOM/dependency management của framework.
+These mark the minimum versions that introduced record support, not a recommendation to adopt old versions for new dependencies. For current applications, choose a maintained release compatible with your Java runtime and framework; keep Jackson modules aligned on the same version line and prefer framework BOM/dependency management.
 
-### 2.1. Kiểm tra phiên bản thực tế
+### 2.1. Checking the Actual Resolved Version
 
-Khi mapping không hoạt động, hãy kiểm tra dependency graph để biết bản thư viện nào thực sự được resolve. Với Gradle:
+When mapping fails, inspect the dependency graph to see which library version actually resolves. With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree
 ```
 
-Tìm các artifact liên quan như `jackson-databind`, `jackson-annotations`, `jackson-core` hoặc `gson`. Nếu framework quản lý phiên bản, tránh tự nâng riêng một artifact Jackson làm lệch các module cùng bộ.
+Look for relevant artifacts such as `jackson-databind`, `jackson-annotations`, `jackson-core`, or `gson`. If your framework manages versions, avoid manually bumping a single Jackson artifact and causing version skew across modules.
 
-Một project có thể compile thành công nhưng khi chạy lại nạp một phiên bản khác do dependency bắc cầu hoặc cấu hình đóng gói. Kiểm tra runtime dependency là bước cần thiết khi xác nhận hỗ trợ.
+A project may compile cleanly yet load a different version at runtime due to transitive dependencies or packaging configuration. Checking runtime dependencies is essential when confirming support.
 
-### 2.2. Đừng chỉ dựa vào việc serialize thành công
+### 2.2. Do Not Rely Only on Serialization Succeeding
 
-Một thư viện có thể ghi JSON từ accessor nhưng không đọc JSON thành record được, hoặc có thể đọc được record đơn giản nhưng lỗi với constructor validation, generic collection hay kiểu ngày giờ.
+A library might write JSON via accessors yet fail to read JSON back into a record, or handle simple records yet fail on constructor validation, generic collections, or date/time types.
 
-Hãy kiểm tra cả hai chiều:
+Verify both directions:
 
-1. Tạo record và serialize thành JSON.
-2. Đọc JSON thành record mới.
-3. So sánh giá trị component sau khi đọc.
-4. Kiểm tra trường hợp thiếu property, null, property lạ và dữ liệu lồng nhau theo hợp đồng ứng dụng.
+1. Create a record and serialize it to JSON.
+2. Deserialize the JSON back into a new record.
+3. Compare component values after reading.
+4. Test missing properties, nulls, unknown properties, and nested data according to the application contract.
 
-## 3. Ánh xạ record với Jackson
+## 3. Mapping Records with Jackson
 
-Jackson 2.12 trở lên hỗ trợ record trực tiếp. Với DTO đơn giản, có thể dùng `ObjectMapper` hoặc `JsonMapper` mà không cần setter và constructor không tham số.
+Jackson 2.12 and newer support records out of the box. For simple DTOs, `ObjectMapper` or `JsonMapper` works without setters or no-arg constructors.
 
-Ví dụ record:
+Example record:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -121,7 +121,7 @@ public record CustomerJson(
 ) {}
 ```
 
-Dùng `JsonMapper`:
+Using `JsonMapper`:
 
 ```java
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -142,18 +142,18 @@ System.out.println(customer.customerId());  // C-100
 System.out.println(customer.displayName()); // Nguyen An
 ```
 
-Serialize:
+Serialization:
 
 ```java
 String output = mapper.writeValueAsString(customer);
 System.out.println(output);
 ```
 
-`@JsonProperty` ánh xạ tên property bên ngoài với component Java. Tên trong JSON có thể là snake_case trong khi Java dùng camelCase. Cách khai báo tường minh giúp hợp đồng JSON ổn định ngay cả khi tên component nội bộ thay đổi.
+`@JsonProperty` maps external property names to Java components. JSON names can use snake_case while Java uses camelCase. Explicit declarations keep the JSON contract stable even if internal component names change.
 
-### 3.1. Ánh xạ tên bằng naming strategy
+### 3.1. Mapping Names with a Naming Strategy
 
-Nếu toàn bộ API dùng một quy tắc đặt tên thống nhất, có thể cấu hình naming strategy thay vì gắn annotation trên mọi component:
+If an entire API uses a uniform naming convention, you can configure a naming strategy instead of annotating every component:
 
 ```java
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -164,11 +164,11 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Với strategy này, component `customerId` được ánh xạ thành property `customer_id` theo quy tắc snake_case. Hãy chọn một cách quản lý tên nhất quán: annotation cho các tên đặc biệt hoặc naming strategy cho toàn bộ DTO. Khi một property là hợp đồng công khai quan trọng, annotation tường minh có thể giúp người đọc nhận ra ngay tên JSON.
+With this strategy, component `customerId` maps to JSON property `customer_id` using snake_case rules. Pick one consistent naming approach: annotations for special names or a naming strategy across DTOs. When a property is part of an important public contract, explicit annotations help readers immediately see the JSON name.
 
-### 3.2. Property không biết trước
+### 3.2. Unknown Properties
 
-Khi client gửi thêm property mà DTO chưa khai báo, hành vi phụ thuộc cấu hình ObjectMapper và annotation. Nếu API cần bỏ qua property lạ để hỗ trợ client mở rộng độc lập, có thể khai báo:
+When clients send extra properties not declared in the DTO, behavior depends on `ObjectMapper` configuration and annotations. If the API should ignore unknown properties to let clients evolve independently, declare:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -180,11 +180,11 @@ public record CustomerJson(
 ) {}
 ```
 
-Chỉ bỏ qua property lạ khi hợp đồng API cho phép. Trong hệ thống cần phát hiện client gửi sai tên field hoặc gửi nhầm schema, giữ chế độ kiểm tra nghiêm ngặt sẽ giúp lỗi lộ ra sớm hơn. Cấu hình toàn cục của framework có thể thay đổi mặc định, nên hãy kiểm tra hành vi của mapper thực tế.
+Only ignore unknown properties when the API contract allows it. In systems where catching client typos or mismatched schemas is desirable, strict checking surfaces errors earlier. Framework global configurations can alter defaults, so verify your actual mapper's behavior.
 
-### 3.3. Kiểu ngày giờ trong JSON
+### 3.3. Date and Time Types in JSON
 
-Các kiểu `java.time` như `LocalDate`, `Instant` và `OffsetDateTime` là lựa chọn phù hợp cho component record. Với Jackson, dùng module Java Time tương ứng:
+`java.time` types such as `LocalDate`, `Instant`, and `OffsetDateTime` are strong choices for record components. With Jackson, register the Java Time module:
 
 ```java
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -195,9 +195,9 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Ứng dụng cần dependency `jackson-datatype-jsr310` cùng dòng phiên bản Jackson đang dùng. Không dựa vào việc serialize trực tiếp các trường nội bộ của kiểu ngày giờ bằng reflection. Hãy để module chuyên biệt quy định biểu diễn JSON.
+The application needs the `jackson-datatype-jsr310` dependency matching your Jackson version line. Do not rely on reflective serialization of internal date/time fields. Let the dedicated module govern JSON representation.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -209,11 +209,11 @@ public record BookingJson(
 ) {}
 ```
 
-JSON có thể dùng chuỗi ISO-8601 như `"2026-11-27"` cho LocalDate. Định dạng cụ thể cần là một phần hợp đồng API và nên có kiểm tra tương ứng.
+JSON can use ISO-8601 strings such as `"2026-11-27"` for `LocalDate`. The exact format should be part of the API contract and covered by tests.
 
-## 4. Ánh xạ record với Gson
+## 4. Mapping Records with Gson
 
-Gson 2.10 trở lên có hỗ trợ Java record. Dùng `Gson` hoặc `GsonBuilder` như với các kiểu dữ liệu khác:
+Gson 2.10 and later support Java records. Use `Gson` or `GsonBuilder` just as with other data types:
 
 ```java
 import com.google.gson.Gson;
@@ -227,7 +227,7 @@ public record CustomerJson(
 ) {}
 ```
 
-Sau khi khai báo record, tạo Gson và ánh xạ JSON:
+After declaring the record, create `Gson` and map JSON:
 
 ```java
 Gson gson = new GsonBuilder().create();
@@ -244,13 +244,13 @@ CustomerJson customer = gson.fromJson(json, CustomerJson.class);
 String output = gson.toJson(customer);
 ```
 
-`@SerializedName` ánh xạ tên JSON với component. Record vẫn không cần setter. Khi đọc JSON, Gson sử dụng cơ chế hỗ trợ record của phiên bản tương ứng để tạo instance.
+`@SerializedName` maps JSON names to components. The record still needs no setters. When reading JSON, Gson uses its version's record support mechanism to instantiate the record.
 
-### 4.1. Kiểm tra kiểu ngày giờ với Gson
+### 4.1. Checking Date and Time Types with Gson
 
-Không giả định mọi kiểu trong `java.time` đều tự động được Gson xử lý theo định dạng API mong muốn. Với ngày giờ, khai báo `TypeAdapter` hoặc `JsonSerializer`/`JsonDeserializer` phù hợp và đăng ký trong `GsonBuilder`.
+Do not assume every `java.time` type is automatically handled by Gson in your API's expected format. For date/time types, declare an appropriate `TypeAdapter` or `JsonSerializer`/`JsonDeserializer` and register it with `GsonBuilder`.
 
-Ví dụ adapter cho LocalDate:
+Example adapter for `LocalDate`:
 
 ```java
 import com.google.gson.TypeAdapter;
@@ -280,7 +280,7 @@ public final class LocalDateAdapter extends TypeAdapter<LocalDate> {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 Gson gson = new GsonBuilder()
@@ -288,13 +288,13 @@ Gson gson = new GsonBuilder()
         .create();
 ```
 
-Adapter này dùng định dạng ISO-8601 mặc định của `LocalDate.toString()` và `LocalDate.parse()`. Nếu API dùng định dạng khác, hãy định nghĩa formatter tường minh và kiểm thử cả dữ liệu hợp lệ lẫn không hợp lệ. Nếu component bắt buộc khác null, canonical constructor của record vẫn phải kiểm tra null.
+This adapter uses the default ISO-8601 format of `LocalDate.toString()` and `LocalDate.parse()`. If the API uses a different format, define an explicit formatter and test both valid and invalid inputs. If a component must be non-null, the record's canonical constructor must still perform null checks.
 
-## 5. Giữ invariant khi tạo record từ JSON
+## 5. Preserving Invariants When Instantiating Records from JSON
 
-Dữ liệu JSON đến từ bên ngoài cần được xem là dữ liệu đầu vào chưa đáng tin cậy. Annotation mapping chỉ giúp chuyển property sang component; nó không tự động bảo đảm mọi quy tắc nghiệp vụ đều được đáp ứng.
+External JSON input must be treated as untrusted input. Mapping annotations only wire properties to components; they do not automatically guarantee all business rules are met.
 
-Compact constructor là nơi phù hợp để kiểm tra invariant cơ bản:
+A compact constructor is the right place to enforce basic invariants:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -321,33 +321,33 @@ public record CreateCustomerRequest(
 }
 ```
 
-Khi Jackson tạo `CreateCustomerRequest` từ JSON, constructor kiểm tra dữ liệu như khi ứng dụng gọi `new CreateCustomerRequest(...)` trực tiếp. Điều này ngăn dữ liệu không hợp lệ đi vào các bước xử lý sau.
+When Jackson constructs `CreateCustomerRequest` from JSON, the constructor validates data just as when application code calls `new CreateCustomerRequest(...)` directly. This prevents invalid data from entering downstream processing.
 
-Kiểm tra cú pháp email ở ví dụ chỉ mang tính minh họa; ứng dụng thực tế nên dùng validator theo quy tắc nghiệp vụ và tiêu chuẩn phù hợp. Không nên coi một phép kiểm tra chuỗi đơn giản là xác thực email đầy đủ.
+The email syntax check in this example is purely illustrative; real applications should validate according to business rules and applicable standards. Do not treat a simple string check as complete email validation.
 
-### 5.1. Trường bị thiếu và trường có giá trị null
+### 5.1. Missing Fields vs. Explicit Null Fields
 
-Đối với component kiểu tham chiếu, thư viện có thể truyền `null` khi property bị thiếu hoặc khi JSON ghi rõ `null`, tùy cấu hình và adapter. Canonical constructor nhìn thấy giá trị được truyền vào; nó không tự biết giá trị đó đến từ property bị thiếu hay property hiện diện với null.
+For reference-type components, a library may pass `null` either when a property is missing or when JSON explicitly specifies `null`, depending on configuration and adapters. The canonical constructor only sees the value passed in; it cannot tell whether that `null` came from an omitted property or an explicit `null` property.
 
-Nếu cả hai trạng thái đều không hợp lệ, `Objects.requireNonNull` đủ để từ chối. Nếu nghiệp vụ cần phân biệt:
+If both states are invalid, `Objects.requireNonNull` is enough to reject them. If business logic must distinguish:
 
-- Không có property: dùng giá trị mặc định hoặc trạng thái “không được cung cấp”.
-- Property có giá trị null: biểu diễn rõ “xóa giá trị” hoặc “đã cung cấp nhưng rỗng”.
-- Property có giá trị cụ thể: cập nhật bằng giá trị đó.
+- Property omitted: use default value or "not provided" state.
+- Property explicitly null: clearly mean "clear value" or "provided as empty".
+- Property has a concrete value: update with that value.
 
-Hãy dùng request DTO có biểu diễn trạng thái phù hợp, custom deserializer hoặc cấu trúc JSON có trường trạng thái riêng. Không ép mọi trường hợp thành một nullable component nếu API cần phân biệt ba trạng thái.
+Use a request DTO with an appropriate state representation, a custom deserializer, or a JSON structure with explicit status fields. Do not collapse all cases into a nullable component when the API needs to distinguish all three states.
 
-Với component primitive như `int` và `boolean`, giá trị mặc định của kiểu có thể làm mất thông tin giữa property bị thiếu và giá trị 0/false. Nếu cần phát hiện thiếu field, dùng kiểu wrapper như `Integer`/`Boolean` ở DTO đầu vào rồi xác thực trước khi chuyển sang mô hình miền.
+For primitive components such as `int` and `boolean`, default values can erase the distinction between an omitted property and an explicit `0`/`false`. When detecting missing fields is required, use wrapper types like `Integer`/`Boolean` in the input DTO and validate before converting to the domain model.
 
-### 5.2. Validation annotation không tự chạy chỉ vì có JSON
+### 5.2. Validation Annotations Do Not Run Automatically Just Because JSON Is Parsed
 
-Có thể đặt annotation Bean Validation trên record component, ví dụ `@NotBlank` hoặc `@NotNull`, nếu ứng dụng có Jakarta Bean Validation provider. Nhưng việc deserialize bằng ObjectMapper không tự động có nghĩa validator đã được gọi.
+You can place Bean Validation annotations on record components, such as `@NotBlank` or `@NotNull`, if your application includes a Jakarta Bean Validation provider. However, deserializing with `ObjectMapper` does not automatically invoke the validator.
 
-Trong ứng dụng dùng Spring hoặc framework tương tự, kiểm tra cấu hình validation tại ranh giới controller/service. Trong code thuần, gọi `Validator` một cách tường minh hoặc kiểm tra invariant trong constructor. Chọn một đường kiểm tra rõ ràng để tránh nghĩ annotation đã được thực thi trong khi thực tế chưa có provider.
+In Spring or similar frameworks, verify validation configuration at controller/service boundaries. In plain Java code, invoke `Validator` explicitly or validate invariants inside the constructor. Choose one explicit validation path so you never assume annotations were enforced when no provider actually ran.
 
-## 6. Record lồng nhau và collection trong JSON
+## 6. Nested Records and Collections in JSON
 
-Record có thể chứa record khác hoặc collection record. Ví dụ request tạo đơn hàng:
+Records can contain other records or collections of records. Example create-order request:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -390,7 +390,7 @@ public record OrderRequest(
 }
 ```
 
-JSON tương ứng:
+Corresponding JSON:
 
 ```json
 {
@@ -410,13 +410,13 @@ JSON tương ứng:
 }
 ```
 
-`List.copyOf` tạo snapshot danh sách và từ chối phần tử null. Mỗi `OrderLineRequest` cũng tự xác thực component của nó. Việc lồng record giữ cấu trúc request rõ ràng mà không cần tạo class mutable chỉ để mapping JSON.
+`List.copyOf` creates a list snapshot and rejects `null` elements. Each `OrderLineRequest` also validates its own components. Nesting records keeps the request structure clean without creating mutable classes solely for JSON mapping.
 
-### 6.1. Generic collection cần giữ thông tin kiểu
+### 6.1. Generic Collections Must Retain Type Information
 
-Khi đọc một record đơn, truyền trực tiếp `CustomerJson.class`. Khi đọc collection generic như `List<CustomerJson>`, kiểu runtime `List.class` không giữ được tham số generic. Dùng cơ chế giữ generic type của thư viện.
+When reading a single record, pass `CustomerJson.class` directly. When reading a generic collection like `List<CustomerJson>`, the runtime type `List.class` does not preserve the generic element type. Use your library's generic type-token mechanism.
 
-Với Jackson:
+With Jackson:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -428,7 +428,7 @@ List<CustomerJson> customers = mapper.readValue(
 );
 ```
 
-Với Gson:
+With Gson:
 
 ```java
 import com.google.gson.reflect.TypeToken;
@@ -439,13 +439,13 @@ Type type = new TypeToken<List<CustomerJson>>() {}.getType();
 List<CustomerJson> customers = gson.fromJson(json, type);
 ```
 
-Không ép kết quả thành raw `List` rồi cast từng phần tử. Giữ generic type giúp thư viện biết kiểu record cần tạo và giúp code kiểm tra kiểu tốt hơn.
+Do not deserialize to raw `List` and cast each element. Preserving generic type information tells the library which record type to instantiate and keeps code type-safe.
 
-## 7. DTO JSON và mô hình miền không nhất thiết là một kiểu
+## 7. JSON DTOs and Domain Models Need Not Be the Same Type
 
-Một record dùng trực tiếp làm DTO rất tiện khi cấu trúc JSON gần như trùng với dữ liệu ứng dụng. Nhưng hợp đồng JSON và mô hình miền thường thay đổi theo nhịp khác nhau.
+Using a record directly as a DTO is convenient when the JSON layout closely matches application data. However, JSON contracts and domain models often evolve at different rates.
 
-Ví dụ JSON nhận số tiền dưới dạng số thập phân và tên property theo API:
+For example, JSON receives an amount as a decimal number and API-shaped property names:
 
 ```java
 import java.math.BigDecimal;
@@ -457,7 +457,7 @@ public record PaymentRequest(
 ) {}
 ```
 
-Mô hình miền có thể dùng value object riêng:
+The domain model can use a dedicated value object:
 
 ```java
 import java.math.BigDecimal;
@@ -475,7 +475,7 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Chuyển đổi tại ranh giới:
+Converting at the boundary:
 
 ```java
 import java.util.Currency;
@@ -492,28 +492,28 @@ public final class PaymentMapper {
 }
 ```
 
-DTO chịu trách nhiệm phản ánh JSON; value object chịu trách nhiệm bảo vệ quy tắc miền. Việc tách hai kiểu giúp thay đổi tên property, cấu trúc API hoặc annotation JSON mà không làm lan thay đổi vào domain.
+The DTO is responsible for reflecting JSON; the value object is responsible for enforcing domain rules. Separating the two types lets you adjust property names, API structure, or JSON annotations without propagating changes into the domain.
 
-Không cần tách DTO và domain cho mọi record nhỏ. Hãy tách khi API công khai, validation, versioning hoặc quy tắc nghiệp vụ có vòng đời khác nhau.
+You do not need to split DTOs and domain models for every small record. Split them when public APIs, validation, versioning, or business rules follow independent lifecycles.
 
-## 8. Các điểm cần kiểm tra khi nâng cấp thư viện
+## 8. What to Verify When Upgrading Libraries
 
-Khi nâng Jackson, Gson hoặc framework chứa chúng, kiểm tra các hành vi mà ứng dụng thực sự phụ thuộc:
+When upgrading Jackson, Gson, or a framework bundling them, verify the behaviors your application actually relies on:
 
-| Nội dung | Điều cần xác minh |
+| Aspect | What to verify |
 |---|---|
-| Record đơn giản | Serialize và deserialize thành công |
-| Property naming | Tên JSON khớp annotation hoặc naming strategy |
-| Constructor validation | Compact constructor được gọi và exception được xử lý đúng |
-| Property bị thiếu/null | Có đúng với chính sách bắt buộc, mặc định và nullable |
-| Property lạ | Bị từ chối hay bỏ qua đúng hợp đồng |
-| Nested record | Record con được tạo đúng |
-| Collection component | Null, phần tử null và quyền sửa được kiểm soát |
-| Generic collection | Phần tử được tạo đúng kiểu record |
-| Ngày giờ | Module/adapter tạo định dạng JSON dự kiến |
-| Dependency runtime | Không có phiên bản thư viện xung đột hoặc bị framework ghi đè |
+| Simple records | Serialize and deserialize successfully |
+| Property naming | JSON names match annotations or naming strategy |
+| Constructor validation | Compact constructor executes and exceptions are handled properly |
+| Missing/null properties | Matches required, default, and nullable policies |
+| Unknown properties | Rejected or ignored according to contract |
+| Nested records | Child records are instantiated properly |
+| Collection components | Null collection, null elements, and mutability are controlled |
+| Generic collections | Elements are instantiated as the expected record type |
+| Date/time types | Module/adapter produces the expected JSON format |
+| Runtime dependencies | No conflicting library versions or framework overrides |
 
-Một kiểm tra round-trip có thể bắt đầu đơn giản:
+A round-trip test can start simply:
 
 ```java
 CustomerJson original = new CustomerJson(
@@ -530,76 +530,76 @@ if (!original.equals(restored)) {
 }
 ```
 
-Record sinh `equals()` theo component nên phép so sánh trên phù hợp với DTO có component equality theo giá trị. Với component như mảng hoặc object có equality theo identity, hãy viết assertion theo semantics mong muốn thay vì giả định round-trip luôn cho kết quả equals.
+Because records generate `equals()` from components, this comparison works well for DTOs with value-based component equality. For components such as arrays or identity-equality objects, assert according to the intended semantics rather than assuming round-trip always yields `equals()`.
 
-### 8.1. Kiểm tra schema và dữ liệu không hợp lệ
+### 8.1. Testing Schema and Invalid Data
 
-Ngoài round-trip, nên có kiểm tra cho:
+In addition to round-trips, include tests for:
 
-- JSON thiếu component bắt buộc.
-- JSON gửi null cho component không nullable.
-- Chuỗi rỗng hoặc giá trị ngoài miền cho phép.
-- Số âm hoặc giá trị vượt giới hạn.
-- Collection chứa phần tử null.
-- Property không biết trước.
-- Ngày giờ sai định dạng.
-- JSON có cấu trúc lồng nhau không hợp lệ.
+- JSON missing a required component.
+- JSON sending `null` for a non-nullable component.
+- Blank strings or out-of-range values.
+- Negative numbers or out-of-bounds values.
+- Collections containing `null` elements.
+- Unknown properties.
+- Malformed date/time strings.
+- JSON with invalid nested structures.
 
-Các trường hợp này xác minh rằng constructor và cấu hình mapper cùng bảo vệ hợp đồng dữ liệu.
+These cases verify that the constructor and mapper configuration work together to enforce the data contract.
 
-## 9. Lưu ý bảo mật tại ranh giới JSON
+## 9. Security Considerations at the JSON Boundary
 
-JSON đầu vào có thể do client không đáng tin cậy tạo ra. Việc record là immutable không thay thế kiểm tra kích thước, giới hạn nesting, xác thực và kiểm soát kiểu dữ liệu.
+Incoming JSON may come from untrusted clients. Record immutability does not replace size limits, nesting depth limits, validation, and type control.
 
-- Giới hạn kích thước request và độ sâu cấu trúc theo khả năng framework/parser.
-- Chỉ ánh xạ sang các kiểu DTO được ứng dụng chủ động cho phép.
-- Tránh bật cơ chế polymorphic typing không giới hạn cho dữ liệu không tin cậy; nếu cần polymorphism, dùng allow-list subtype rõ ràng.
-- Kiểm tra dữ liệu trước khi thực hiện side effect như ghi database, chuyển tiền hoặc gọi dịch vụ khác.
-- Không đưa trực tiếp thông báo lỗi nội bộ, stack trace hoặc dữ liệu nhạy cảm vào response JSON.
+- Enforce request size and nesting depth limits supported by your framework/parser.
+- Deserialize only into DTO types explicitly allowed by the application.
+- Avoid enabling unrestricted polymorphic typing on untrusted input; if polymorphism is needed, use an explicit subtype allow-list.
+- Validate data before performing side effects such as database writes, fund transfers, or downstream service calls.
+- Never expose internal error messages, stack traces, or sensitive data directly in JSON responses.
 
-Annotation hoặc constructor validation là một phần của kiểm soát đầu vào, không phải ranh giới bảo mật duy nhất.
+Annotations or constructor validation are one part of input control, not the sole security boundary.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng thư viện chỉ hỗ trợ JavaBean | Không tạo được record hoặc thiếu property | Dùng phiên bản có record support hoặc DTO chuyển tiếp |
-| Chỉ kiểm tra compile dependency | Runtime nạp bản thư viện khác | Kiểm tra dependency runtime và framework BOM |
-| Mong record có getter `getX()` | Method reference hoặc introspection không tìm thấy | Dùng accessor `x()` và thư viện hiểu record |
-| Nghĩ annotation JSON tự xác thực dữ liệu | Dữ liệu sai vẫn đi vào ứng dụng | Constructor invariant hoặc gọi Bean Validation rõ ràng |
-| Không phân biệt missing và null | Mất thông tin trạng thái đầu vào | Thiết kế DTO/decoder biểu diễn trạng thái riêng |
-| Đọc `List.class` cho `List<Record>` | Mất generic element type | Jackson `TypeReference` hoặc Gson `TypeToken` |
-| Dùng `LocalDate` mà không cấu hình module/adapter | Mapping lỗi hoặc định dạng không như hợp đồng | Jackson JavaTimeModule hoặc Gson TypeAdapter |
-| Bỏ qua property lạ trong mọi API | Lỗi sai tên field bị che khuất | Chỉ bật ignore unknown khi hợp đồng cho phép |
-| Dùng domain record làm JSON contract trong mọi trường hợp | Thay đổi API lan vào mô hình miền | Tạo request/response DTO và mapper ở ranh giới |
+| Using a JavaBeans-only library version | Fails to instantiate records or misses properties | Use a version with record support or an intermediate DTO |
+| Checking only compile dependencies | Runtime loads a different version | Check runtime dependencies and framework BOM |
+| Expecting records to have `getX()` getters | Method references or introspection fail to find them | Use `x()` accessors and a record-aware library |
+| Assuming JSON annotations auto-validate data | Invalid data enters the application | Use constructor invariants or invoke Bean Validation explicitly |
+| Failing to distinguish missing and null | Loses input state information | Design DTO/decoder with explicit state representation |
+| Reading `List.class` for `List<Record>` | Loses generic element type | Use Jackson `TypeReference` or Gson `TypeToken` |
+| Using `LocalDate` without module/adapter setup | Mapping errors or unexpected format | Configure Jackson `JavaTimeModule` or Gson `TypeAdapter` |
+| Ignoring unknown properties across every API | Masks client field-name typos | Enable ignore-unknown only when the contract permits |
+| Using domain records as JSON contracts everywhere | API changes leak into the domain model | Define request/response DTOs and mappers at the boundary |
 
-## 11. Checklist tích hợp record với JSON
+## 11. Checklist for Integrating Records with JSON
 
-Trước khi đưa record vào API, hãy kiểm tra:
+Before exposing a record in an API, check:
 
-1. Phiên bản thư viện JSON thực tế có hỗ trợ Java record không?
-2. Runtime dependency có đồng bộ với dependency management của framework không?
-3. Tên property JSON có khớp component hoặc annotation không?
-4. Canonical constructor có kiểm tra invariant cần thiết không?
-5. Chính sách missing, null, default và unknown property đã rõ chưa?
-6. Collection component có defensive copy và chính sách null phù hợp không?
-7. Generic collection có giữ đúng kiểu phần tử không?
-8. Kiểu ngày giờ có module/adapter và định dạng rõ ràng không?
-9. Có cần tách DTO JSON khỏi value object/domain model không?
-10. Có round-trip test và test dữ liệu không hợp lệ không?
+1. Does your actual JSON library version support Java records?
+2. Are runtime dependencies aligned with the framework's dependency management?
+3. Do JSON property names match component names or annotations?
+4. Does the canonical constructor enforce required invariants?
+5. Are missing, null, default, and unknown-property policies clear?
+6. Do collection components have defensive copying and an appropriate null policy?
+7. Do generic collections preserve concrete element types?
+8. Do date/time types have explicit modules/adapters and formats?
+9. Should the JSON DTO be separated from domain value objects?
+10. Are there both round-trip tests and invalid-data tests?
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — DTO khách hàng:** Tạo `CustomerJson(customerId, displayName, active)`. Ánh xạ property snake_case bằng Jackson `@JsonProperty` hoặc Gson `@SerializedName`. Serialize và deserialize rồi so sánh component.
+**Exercise 1 — Customer DTO:** Create `CustomerJson(customerId, displayName, active)`. Map snake_case properties using Jackson `@JsonProperty` or Gson `@SerializedName`. Serialize and deserialize, then compare components.
 
-**Bài 2 — Kiểm tra constructor:** Tạo record request có component bắt buộc. Thử JSON thiếu field, null và chuỗi rỗng. Xác định lỗi được phát hiện tại parser hay canonical constructor.
+**Exercise 2 — Constructor checks:** Create a request record with required components. Test JSON with missing fields, `null`, and blank strings. Determine which errors are caught by the parser versus the canonical constructor.
 
-**Bài 3 — Đơn hàng lồng nhau:** Tạo `OrderRequest` chứa `List<OrderLineRequest>`. Sao chép danh sách trong constructor, xác thực từng dòng và kiểm tra JSON lồng nhau.
+**Exercise 3 — Nested order:** Create `OrderRequest` containing `List<OrderLineRequest>`. Copy the list in the constructor, validate each line, and test nested JSON.
 
-**Bài 4 — Generic collection:** Đọc `List<CustomerJson>` bằng Jackson `TypeReference` và Gson `TypeToken`. Giải thích vì sao chỉ dùng `List.class` không đủ thông tin generic.
+**Exercise 4 — Generic collection:** Read `List<CustomerJson>` using Jackson `TypeReference` and Gson `TypeToken`. Explain why passing `List.class` alone lacks generic type information.
 
-**Bài 5 — Ranh giới miền:** Tạo `PaymentRequest` làm DTO JSON và `Money` làm value object. Viết mapper chuyển DTO thành domain, bảo đảm currency và amount hợp lệ trước khi xử lý nghiệp vụ.
+**Exercise 5 — Domain boundary:** Create `PaymentRequest` as a JSON DTO and `Money` as a value object. Write a mapper converting DTO to domain, ensuring currency and amount are valid before business processing.
 
 ---
 
-**Ghi nhớ:** Record có thể làm DTO JSON khi thư viện hiểu record và tạo instance qua canonical constructor. Kiểm tra phiên bản runtime, tên property, module cho kiểu đặc biệt và hành vi với missing/null. Hãy giữ invariant trong constructor, kiểm thử cả hai chiều ánh xạ và tách DTO khỏi domain khi hợp đồng API có vòng đời riêng.
+**Remember:** Records work well as JSON DTOs when your library understands records and instantiates them through the canonical constructor. Verify runtime versions, property names, modules for special types, and missing/null behavior. Enforce invariants in constructors, test both mapping directions, and separate DTOs from domain models when API contracts evolve independently.

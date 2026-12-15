@@ -1,61 +1,61 @@
-# Phân biệt `var` với kiểu động và `Object` trong Java (Java 10+)
+# Distinguishing `var` from Dynamic Typing and `Object` in Java (Java 10+)
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
-- Giải thích vì sao `var` là **suy luận kiểu cục bộ tại thời điểm biên dịch**, không biến Java thành ngôn ngữ kiểu động.
-- Phân biệt **kiểu tĩnh của biến** với **kiểu thực tế của đối tượng lúc chạy**.
-- Chọn đúng giữa `var`, khai báo kiểu tường minh và `Object`, đặc biệt khi dùng phương thức, generic và đa hình.
-- Nhận biết các khai báo `var` không hợp lệ và những trường hợp suy luận kiểu dễ gây nhầm lẫn.
+After this lesson, you will be able to:
+- Explain why `var` is **compile-time local type inference**, and does not turn Java into a dynamically typed language.
+- Distinguish the **static type of a variable** from the **actual runtime type of an object**.
+- Choose properly between `var`, explicit type declarations, and `Object`, especially when working with methods, generics, and polymorphism.
+- Recognize invalid `var` declarations and misleading type-inference cases.
 
-Bài áp dụng cho Java hiện đại (Java 17+); tính năng `var` cho biến cục bộ có từ Java 10.
+This lesson applies to modern Java (Java 17+); the `var` feature for local variables dates from Java 10.
 
-## 2. So sánh nhanh ba khái niệm
+## 2. Quick comparison of the three concepts
 
-| Tiêu chí | `var` trong Java | `Object` trong Java | Biến trong ngôn ngữ kiểu động (ví dụ JavaScript) |
+| Criterion | `var` in Java | `Object` in Java | Variables in dynamically typed languages (e.g., JavaScript) |
 | --- | --- | --- | --- |
-| Bản chất | Cú pháp để trình biên dịch **suy ra kiểu tĩnh** từ biểu thức khởi tạo | **Kiểu tham chiếu** có tên, là lớp gốc của các lớp Java | Biến có thể nhận các giá trị thuộc những kiểu khác nhau; việc kiểm tra nhiều thao tác phụ thuộc thời điểm chạy |
-| Xác định kiểu của biến | Ngay lúc biên dịch khai báo | Tường minh là `Object` lúc biên dịch | Không cố định một kiểu tĩnh cho biến theo cách của Java |
-| Có thể gán giá trị khác kiểu? | Chỉ khi giá trị **tương thích với kiểu đã suy ra** | Có thể gán tham chiếu thuộc các lớp con của `Object` (kể cả giá trị nguyên thủy được boxing), nhưng biến vẫn có kiểu tĩnh `Object` | Có, ví dụ chuỗi rồi số trong JavaScript |
-| Phương thức được phép gọi | Dựa vào kiểu tĩnh **đã suy ra** | Dựa vào kiểu tĩnh `Object`; muốn dùng API riêng của lớp con cần kiểm tra/ép kiểu phù hợp | Thường được kiểm tra khi thực thi |
-| Có làm Java thành kiểu động? | Không | Không | Đây là cơ chế của chính ngôn ngữ kiểu động, không phải của Java |
+| Nature | Syntax for the compiler to **infer a static type** from the initializer expression | Named **reference type**, the root class of Java classes | A variable can hold values of different types; checking many operations depends on runtime |
+| Determining variable type | Right when compiling the declaration | Explicitly `Object` at compile time | Does not fix a static type for the variable in Java's manner |
+| Can assign a value of another type? | Only if the value is **compatible with the inferred type** | Can assign references of subclasses of `Object` (including boxed primitives), yet the variable still has static type `Object` | Yes, for example a string and then a number in JavaScript |
+| Allowed method calls | Based on the **inferred** static type | Based on static type `Object`; using subclass-specific APIs requires an appropriate check/cast | Typically checked at execution time |
+| Does it make Java dynamically typed? | No | No | This is the mechanism of dynamically typed languages themselves, not Java |
 
-**Nguyên tắc cốt lõi:** `var` không phải một kiểu dữ liệu tên là “var”; `Object` mới thực sự là một kiểu. Java vẫn kiểm tra tính tương thích kiểu tại thời điểm biên dịch trong cả hai cách khai báo.
+**Core principle:** `var` is not a data type named "var"; `Object` actually is a type. Java still checks type compatibility at compile time in both declaration forms.
 
-## 3. `var`: trình biên dịch suy ra một kiểu và giữ nguyên kiểu đó
+## 3. `var`: the compiler infers one type and keeps that type
 
-Ví dụ:
-
-~~~java
-var language = "Java";   // Trình biên dịch suy ra String
-language = "Java 21";    // Hợp lệ: vẫn là String
-// language = 21;        // Lỗi biên dịch: int không gán được cho String
-
-var count = 10;          // Suy ra int, không phải Integer hay Object
-count = count + 5;       // Hợp lệ
-// count = 10L;          // Lỗi biên dịch: không tự chuyển long sang int
-
-var boxed = Integer.valueOf(10); // Suy ra Integer
-~~~
-
-Về mặt kiểm tra kiểu, `var language = "Java";` tương đương `String language = "Java";`. Kiểu được quyết định **một lần từ kiểu của biểu thức khởi tạo**, không suy lại theo những giá trị gán về sau. `var` không ngầm chuyển mọi giá trị sang `Object`.
-
-`var` cũng không có nghĩa là hằng số: biến vẫn có thể được gán lại bằng giá trị tương thích. Nếu muốn cấm gán lại, dùng `final var language = "Java";`.
-
-**Suy luận theo kiểu tĩnh, không theo kiểu runtime:** với `var element = getElement();`, kiểu suy ra phụ thuộc kiểu trả về **được khai báo** của `getElement()`, dù đối tượng cụ thể khi chạy có thể thuộc lớp con.
-
-## 4. `Object`: kiểu tĩnh rộng, đối tượng runtime có thể khác nhau
+Example:
 
 ~~~java
-Object value = "hello"; // Kiểu tĩnh: Object; đối tượng runtime: String
-value = 42;             // Hợp lệ: int được boxing thành Integer
-value = null;           // Hợp lệ với kiểu tham chiếu
-// value.toUpperCase(); // Lỗi biên dịch: Object không khai báo toUpperCase()
+var language = "Java";   // Compiler infers String
+language = "Java 21";    // Valid: still String
+// language = 21;        // Compile error: int cannot be assigned to String
+
+var count = 10;          // Infers int, not Integer or Object
+count = count + 5;       // Valid
+// count = 10L;          // Compile error: does not implicitly convert long to int
+
+var boxed = Integer.valueOf(10); // Infers Integer
 ~~~
 
-Biến `value` **luôn có kiểu tĩnh `Object`** dù lần lượt trỏ tới `String`, `Integer` hay `null`. Khả năng gán đối tượng khác lớp xuất phát từ quan hệ kế thừa và boxing, không phải vì kiểu của biến tự thay đổi như trong JavaScript.
+In terms of type checking, `var language = "Java";` is equivalent to `String language = "Java";`. The type is decided **once from the initializer expression's type**, not re-inferred from later assigned values. `var` does not implicitly convert every value to `Object`.
 
-Muốn gọi hành vi chỉ có ở `String`, hãy kiểm tra kiểu thực tế rồi dùng biến đã được thu hẹp kiểu:
+`var` does not mean a constant either: the variable can still be reassigned a compatible value. If you want to forbid reassignment, use `final var language = "Java";`.
+
+**Inference follows static type, not runtime type:** with `var element = getElement();`, the inferred type depends on the **declared** return type of `getElement()`, even though the concrete runtime object may belong to a subclass.
+
+## 4. `Object`: broad static type, runtime object may vary
+
+~~~java
+Object value = "hello"; // Static type: Object; runtime object: String
+value = 42;             // Valid: int is boxed to Integer
+value = null;           // Valid for a reference type
+// value.toUpperCase(); // Compile error: Object does not declare toUpperCase()
+~~~
+
+The variable `value` **always has static type `Object`**, even as it points sequentially to a `String`, an `Integer`, or `null`. The ability to assign objects of different classes stems from inheritance and boxing, not from the variable's type changing dynamically as in JavaScript.
+
+To invoke behavior specific to `String`, check the actual type and use a narrowed variable:
 
 ~~~java
 Object value = "hello";
@@ -65,16 +65,16 @@ if (value instanceof String text) {
 }
 ~~~
 
-Đây là cú pháp pattern matching cho `instanceof` được hỗ trợ trong Java hiện đại (từ Java 16). Nó bảo đảm thao tác trên `text` an toàn khi điều kiện đúng; không biến `Object` thành kiểu động.
+This is pattern matching for `instanceof`, supported in modern Java (since Java 16). It ensures operations on `text` are safe when the condition holds; it does not turn `Object` into dynamic typing.
 
-Lưu ý:
-- `Object` chứa tham chiếu, không chứa trực tiếp giá trị nguyên thủy `int`, `boolean`, ...; Java dùng boxing khi cần, ví dụ `Object o = 42;` tạo/nhận một `Integer`.
-- Gọi `getClass()` cho biết lớp của đối tượng **không null** lúc chạy; nó không thay đổi kiểu tĩnh dùng để kiểm tra lời gọi phương thức.
-- Gán `Object` cho biến có kiểu hẹp hơn đòi hỏi kiểm tra/ép kiểu phù hợp; ép sai có thể gây `ClassCastException`. Trong code ứng dụng, ưu tiên interface/kiểu cụ thể nếu biết hợp đồng dữ liệu.
+Notes:
+- `Object` holds references, not primitive values `int`, `boolean`, ... directly; Java uses boxing when needed—for example, `Object o = 42;` creates/obtains an `Integer`.
+- Calling `getClass()` reveals the class of a **non-null** object at runtime; it does not change the static type used to check method calls.
+- Assigning `Object` to a variable of a narrower type requires an appropriate check/cast; a bad cast can throw `ClassCastException`. In application code, prefer specific interfaces/types when the data contract is known.
 
-## 5. Ví dụ hoàn chỉnh, biên dịch và chạy được trên Java 17+
+## 5. Complete example, compilable and runnable on Java 17+
 
-Tạo tệp **VarVsObjectDemo.java**:
+Create a file named **VarVsObjectDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -82,16 +82,16 @@ import java.util.List;
 
 public class VarVsObjectDemo {
     public static void main(String[] args) {
-        var text = "Java 10"; // Kiểu tĩnh String
+        var text = "Java 10"; // Static type String
         text = text.toUpperCase();
         System.out.println("var text: " + text);
 
-        var number = 10; // Kiểu tĩnh int
+        var number = 10; // Static type int
         number += 5;
         System.out.println("var number: " + number);
 
-        Object value = "hello"; // Kiểu tĩnh Object
-        value = 42;             // Runtime: Integer do boxing
+        Object value = "hello"; // Static type Object
+        value = 42;             // Runtime: Integer via boxing
         System.out.println(
                 "Object runtime class: " + value.getClass().getSimpleName());
 
@@ -105,7 +105,7 @@ public class VarVsObjectDemo {
         System.out.println(
                 "Inferred list item: " + names.get(0).toUpperCase());
 
-        var objectTyped = (Object) "start"; // Suy ra Object, không phải String
+        var objectTyped = (Object) "start"; // Infers Object, not String
         objectTyped = 99;
         System.out.println(
                 "Cast to Object => " + objectTyped.getClass().getSimpleName());
@@ -117,14 +117,14 @@ public class VarVsObjectDemo {
 }
 ~~~
 
-Chạy tại thư mục chứa tệp, với JDK 17 trở lên:
+Run in the directory containing the file, with JDK 17 or newer:
 
 ~~~bash
 javac VarVsObjectDemo.java
 java VarVsObjectDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 var text: JAVA 10
@@ -136,30 +136,30 @@ Cast to Object => Integer
 Interface type item: Binh
 ~~~
 
-Giải thích điểm khác biệt:
-1. `text` và `number` có kiểu tĩnh rõ ràng dù khai báo bằng `var`; phương thức `toUpperCase()` hợp lệ vì `text` được suy ra là `String`.
-2. `value` luôn là `Object`; `getClass()` phản ánh lớp `Integer` khi chạy, còn `instanceof String s` mới giúp sử dụng API của chuỗi an toàn.
-3. `names` được suy ra là **ArrayList<String>** nên phần tử lấy ra có kiểu `String`, không cần ép kiểu.
-4. `objectTyped` được suy ra là **Object** vì biểu thức khởi tạo được ép về `Object`. Điều này chứng minh `var` không tự ưu tiên kiểu runtime `String`.
-5. `asInterface` có kiểu tĩnh `List<String>`, trong khi đối tượng thực tế là `ArrayList<String>`. Cách viết tường minh giữ hợp đồng API theo interface.
+Explanation of differences:
+1. `text` and `number` have clear static types despite being declared with `var`; `toUpperCase()` is valid because `text` is inferred as `String`.
+2. `value` is always `Object`; `getClass()` reflects the `Integer` class at runtime, while `instanceof String s` is what lets you safely use string APIs.
+3. `names` is inferred as **ArrayList<String>**, so retrieved elements have type `String`, requiring no cast.
+4. `objectTyped` is inferred as **Object** because the initializer expression is cast to `Object`. This proves `var` does not automatically favor the runtime type `String`.
+5. `asInterface` has static type `List<String>`, while the actual object is `ArrayList<String>`. The explicit syntax keeps the API contract at the interface level.
 
-## 6. Vì sao `var` dễ gây hiểu nhầm với generic?
+## 6. Why does `var` easily cause confusion with generics?
 
-Xét hai khai báo:
+Consider two declarations:
 
 ~~~java
-var data = new ArrayList<>(); // Thường được suy ra ArrayList<Object>
-data.add("Java");             // Hợp lệ
-data.add(10);                 // Hợp lệ: boxing thành Integer, cũng là Object
+var data = new ArrayList<>(); // Usually inferred as ArrayList<Object>
+data.add("Java");             // Valid
+data.add(10);                 // Valid: boxed to Integer, which is also an Object
 
-List<String> names = new ArrayList<>(); // Target type là List<String>
-names.add("Java");                      // Hợp lệ
-// names.add(10);                       // Lỗi biên dịch
+List<String> names = new ArrayList<>(); // Target type is List<String>
+names.add("Java");                      // Valid
+// names.add(10);                       // Compile error
 ~~~
 
-Ở khai báo thứ nhất, không có kiểu phần tử đích đủ cụ thể nên toán tử kim cương `<>` suy ra `Object`. Việc nhận được cả chuỗi và số **không chứng tỏ `var` là kiểu động**: cấu trúc là `ArrayList<Object>`, mỗi phần tử thuộc kiểu tham chiếu tương thích với `Object`.
+In the first declaration, there is no sufficiently specific target element type, so the diamond operator `<>` infers `Object`. Being able to accept both strings and numbers **does not prove `var` is dynamically typed**: the structure is `ArrayList<Object>`, and each element is a reference type compatible with `Object`.
 
-Muốn giữ kiểm tra kiểu phần tử, hãy nêu thông tin generic ở một trong hai phía:
+To preserve element type checking, state generic type information on one side or the other:
 
 ~~~java
 var names1 = new ArrayList<String>(); // ArrayList<String>
@@ -167,24 +167,24 @@ List<String> names2 = new ArrayList<>(); // List<String>
 var names3 = List.of("An", "Binh");      // List<String>
 ~~~
 
-`List.of` tạo danh sách không cho phép thêm/xóa phần tử. Dù dùng `var`, tính chất ấy của đối tượng **không thay đổi**.
+`List.of` creates a list that does not allow adding or removing elements. Even when using `var`, that property of the object **does not change**.
 
-Lưu ý về tính trừu tượng: `var names1 = new ArrayList<String>();` suy ra kiểu triển khai `ArrayList<String>`, trong khi `List<String> names2 = new ArrayList<>();` khai báo theo interface `List<String>`. Nếu hợp đồng code nên phụ thuộc interface, khai báo tường minh thường dễ bảo trì hơn.
+Note on abstraction: `var names1 = new ArrayList<String>();` infers the implementation type `ArrayList<String>`, whereas `List<String> names2 = new ArrayList<>();` declares via the `List<String>` interface. If the code contract should depend on an interface, an explicit declaration is often easier to maintain.
 
-## 7. Giới hạn cú pháp của `var` cần nhớ
+## 7. Syntactic limits of `var` to remember
 
-`var` cho phép suy luận kiểu **biến cục bộ có biểu thức khởi tạo**; sử dụng được trong thân phương thức, khối lệnh, phần khởi tạo vòng `for`, vòng `for-each` và khai báo resource phù hợp trong `try-with-resources`. Nó không thay cho kiểu ở field, kiểu trả về, tham số phương thức hay tham số `catch`.
+`var` enables type inference for **local variables with an initializer expression**; it can be used in method bodies, blocks, `for` loop initializers, `for-each` loops, and suitable resource declarations in `try-with-resources`. It does not substitute for types on fields, return types, method parameters, or `catch` parameters.
 
-Các ví dụ **cố ý không biên dịch**:
+Examples that **intentionally do not compile**:
 
 ~~~java
-var missing;                  // Thiếu biểu thức khởi tạo
-var nothing = null;           // Không suy ra kiểu chỉ từ null
-var numbers = {1, 2, 3};      // Array initializer cần kiểu/khởi tạo mảng phù hợp
-var mapper = s -> s.length(); // Lambda không có target functional interface
+var missing;                  // Missing initializer expression
+var nothing = null;           // Cannot infer type from null alone
+var numbers = {1, 2, 3};      // Array initializer needs a suitable type/array creation
+var mapper = s -> s.length(); // Lambda lacks a target functional interface
 ~~~
 
-Cách viết đúng trong những trường hợp đó:
+Correct ways to write those cases:
 
 ~~~java
 String missing;
@@ -193,53 +193,53 @@ var numbers = new int[] {1, 2, 3};
 java.util.function.Function<String, Integer> mapper = s -> s.length();
 ~~~
 
-Từ Java 11, `var` còn dùng được trong **tham số lambda** theo quy tắc riêng (các tham số trong cùng lambda phải dùng nhất quán kiểu khai báo). Tính năng này không làm hợp lệ việc dùng `var` cho tham số của một phương thức Java thông thường.
+Since Java 11, `var` can also be used in **lambda parameters** under its own rules (parameters in the same lambda must use consistent declaration styles). This feature does not make `var` valid for parameters of a regular Java method.
 
-Không thể gán trực tiếp một lambda hoặc method reference cho một biến `var` mà không có target functional interface; dùng kiểu như `Function<String, Integer>` khi cần.
+You cannot directly assign a lambda or method reference to a `var` variable without a target functional interface; use a type such as `Function<String, Integer>` when needed.
 
-## 8. So với kiểu động trong JavaScript
+## 8. Comparison with dynamic typing in JavaScript
 
-Mã JavaScript dưới đây là **đối chứng ngôn ngữ khác**, không phải mã Java:
+The JavaScript code below is a **cross-language comparison**, not Java code:
 
 ~~~javascript
 let value = "Java";
-value = 42; // Hợp lệ: cùng một biến có thể lần lượt chứa chuỗi và số
+value = 42; // Valid: the same variable can hold a string and then a number
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 var value = "Java";
-// value = 42; // Lỗi biên dịch, vì value đã có kiểu tĩnh String
+// value = 42; // Compile error, because value already has static type String
 
 Object other = "Java";
-other = 42;   // Hợp lệ, vì String và Integer đều tương thích Object
+other = 42;   // Valid, because both String and Integer are compatible with Object
 ~~~
 
-Điểm phân biệt quyết định là **kiểm tra phương thức và chuyển kiểu ở compile time**: khai báo `Object` không cho phép gọi trực tiếp phương thức riêng của `String`, bất kể lúc chạy biến đang tham chiếu tới chuỗi.
+The decisive distinction is **compile-time method and conversion checking**: declaring `Object` does not allow directly calling `String`-specific methods, regardless of whether the variable points to a string at runtime.
 
-Đa hình runtime của Java cũng không phải kiểu động: một biến kiểu interface hoặc lớp cha có thể tham chiếu đối tượng lớp con và gọi phiên bản phương thức ghi đè của lớp con, nhưng lời gọi vẫn phải hợp lệ theo kiểu tĩnh của biến.
+Java's runtime polymorphism is not dynamic typing either: an interface- or superclass-typed variable can reference a subclass object and invoke the subclass's overridden method version, yet the call must still be valid according to the variable's static type.
 
-## 9. Chọn `var`, kiểu tường minh hay `Object`?
+## 9. Choosing `var`, explicit type, or `Object`?
 
-| Tình huống | Cách ưu tiên | Lý do |
+| Situation | Preferred approach | Reason |
 | --- | --- | --- |
-| Biến cục bộ, kiểu dễ nhận ra ngay từ biểu thức tạo | `var user = new User(...);` | Giảm lặp tên kiểu mà vẫn giữ kiểm tra kiểu tĩnh |
-| Muốn public API hoặc biến thể hiện interface, tăng rõ nghĩa | `List<String> users = new ArrayList<>();` | Bộc lộ hợp đồng trừu tượng và generic mong muốn |
-| Biểu thức trả về kiểu khó đoán hoặc có rủi ro suy luận `Object` | Ghi rõ kiểu và tham số generic | Giúp người đọc và trình biên dịch giữ đúng mục tiêu |
-| Cần lưu tham chiếu tới các đối tượng không chung interface phù hợp | `Object` trong phạm vi có kiểm tra kiểu rõ ràng | Đây là quyết định chọn kiểu rộng một cách tường minh, có đánh đổi về API và ép kiểu |
-| Biến chỉ cần dùng trong một khối và không gán lại | `final var` hoặc `final String` | `final` kiểm soát việc gán lại, độc lập với suy luận kiểu |
+| Local variable whose type is immediately clear from the creation expression | `var user = new User(...);` | Reduces type-name repetition while keeping static type checking |
+| Public API or variable meant to express an interface and improve clarity | `List<String> users = new ArrayList<>();` | Exposes the intended abstract contract and generics |
+| Expression returns a hard-to-guess type or risks inferring `Object` | Write the explicit type and generic arguments | Helps readers and the compiler stay aligned with the goal |
+| Need to store references to objects sharing no suitable common interface | `Object` within a scope with clear type checks | This is an explicit choice of a broad type, with API and casting trade-offs |
+| Variable used only in one block and never reassigned | `final var` or `final String` | `final` controls reassignment, independent of type inference |
 
-Không chọn `Object` chỉ để “có thể gán mọi thứ” khi dữ liệu thực sự có một cấu trúc rõ ràng. Dùng interface, lớp hoặc generic thích hợp để tránh ép kiểu tràn lan và giảm lỗi runtime.
+Do not choose `Object` just to "be able to assign anything" when the data genuinely has a clear structure. Use appropriate interfaces, classes, or generics to avoid pervasive casts and reduce runtime errors.
 
-## 10. Tự kiểm tra nhanh
+## 10. Quick self-check
 
-**Câu 1.** Với `var x = "hello";`, lệnh `x = 100;` có hợp lệ không? **Không.** `x` có kiểu tĩnh `String`, không nhận `int`.
+**Question 1.** Given `var x = "hello";`, is `x = 100;` valid? **No.** `x` has static type `String` and does not accept `int`.
 
-**Câu 2.** Với `Object x = "hello";`, gọi `x.length()` có hợp lệ không? **Không.** Kiểu tĩnh `Object` không có `length()`; cần kiểm tra kiểu và dùng biến `String`.
+**Question 2.** Given `Object x = "hello";`, is calling `x.length()` valid? **No.** Static type `Object` has no `length()`; you must check the type and use a `String` variable.
 
-**Câu 3.** Với `var x = (Object) "hello";`, sau đó `x = 100;` có hợp lệ không? **Có.** Biểu thức khởi tạo có kiểu tĩnh `Object`, nên `x` cũng là `Object`; `100` được boxing.
+**Question 3.** Given `var x = (Object) "hello";`, is `x = 100;` valid afterward? **Yes.** The initializer expression has static type `Object`, so `x` is also `Object`; `100` is boxed.
 
-**Câu 4.** Vì sao `var list = new ArrayList<>();` có thể nhận cả `"A"` và `1`? Vì kiểu phần tử được suy ra là `Object` khi thiếu thông tin đích, **không phải** vì kiểu của biến thay đổi lúc chạy.
+**Question 4.** Why can `var list = new ArrayList<>();` accept both `"A"` and `1`? Because the element type is inferred as `Object` when target information is missing, **not** because the variable's type changes at runtime.
 
-**Ghi nhớ:** `var` = để trình biên dịch **viết hộ tên kiểu tĩnh**; `Object` = **tên một kiểu tĩnh rộng**; kiểu động = cơ chế khác, không được kích hoạt bằng `var` hoặc `Object` trong Java.
+**Key takeaway:** `var` = having the compiler **write the static type name for you**; `Object` = **the name of a broad static type**; dynamic typing = a different mechanism, not enabled by `var` or `Object` in Java.

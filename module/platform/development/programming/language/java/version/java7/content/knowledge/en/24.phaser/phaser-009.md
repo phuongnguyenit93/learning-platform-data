@@ -1,76 +1,76 @@
-# Phaser phân tầng khi số bên tham gia lớn — Java Concurrent
+# Tiered Phasers for Large Participant Counts — Java Concurrent
 
-## 1. Bối cảnh: một barrier cho quá nhiều bên tham gia
+## 1. Context: one barrier for too many participants
 
-Một bài toán song song lặp theo từng vòng (phase) thường yêu cầu: **mọi worker của vòng hiện tại phải hoàn thành trước khi bất kỳ worker nào bắt đầu vòng tiếp theo**. Ví dụ là mô phỏng vật lý, xử lý nhiều partitions, batch aggregation hay một pipeline có đồng bộ theo bước.
+An iterative parallel problem advancing round by round (phase) often requires: **every worker in the current round must finish before any worker starts the next round**. Examples include physics simulations, processing multiple partitions, batch aggregation, or a step-synchronized pipeline.
 
-`java.util.concurrent.Phaser` là **reusable synchronization barrier** có thể thêm và bớt số bên tham gia (*parties*) khi chạy. Đây là API từ **Java 7** vẫn được hỗ trợ trên JDK hiện hành. Khi hàng trăm hoặc hàng nghìn participants cập nhật cùng một Phaser, áp lực cạnh tranh trên bộ đếm có thể trở nên đáng kể. Javadoc cho phép tổ chức **tiered phasers**: nhiều child Phasers gom những nhóm nhỏ, cùng phối hợp qua parent/root.
+`java.util.concurrent.Phaser` is a **reusable synchronization barrier** that can add and remove participants (*parties*) at runtime. This API has existed since **Java 7** and remains supported on current JDKs. When hundreds or thousands of participants update the same Phaser, contention on its counters can become significant. The Javadoc allows organizing **tiered phasers**: multiple child Phasers group smaller sets of parties and coordinate through a parent/root.
 
 ~~~text
-PHẲNG
+FLAT
  Root Phaser (1 coordinator + 12 worker parties)
    / / / / / / / / / / / /
-  12 workers cùng đồng bộ tại root
+  12 workers all synchronize at root
 
-PHÂN TẦNG
+TIERED
            Root Phaser
       (1 coordinator + 4 children)
          /      |      \      \
       Group 0 Group 1 Group 2 Group 3
        / | \    / | \   / | \   / | \
-     3 workers mỗi nhóm = 12 workers logic
+     3 workers per group = 12 logical workers
 
-Root chỉ nhìn thấy mỗi child đang hoạt động là một party.
+Root only sees each active child as a single party.
 ~~~
 
-Phân tầng **có thể giảm contention** và tăng throughput khi có nhiều parties đồng bộ rất thường xuyên, nhưng đồng thời làm tăng chi phí mỗi operation và độ phức tạp vòng đời. Nó **không tự động nhanh hơn** mọi Phaser phẳng, và cũng không tạo thêm CPU threads.
+Tiering **can reduce contention** and improve throughput when many parties synchronize very frequently, while also increasing per-operation cost and lifecycle complexity. It is **not automatically faster** than every flat Phaser, nor does it create extra CPU threads.
 
-**Mục tiêu:** hiểu chính xác parent–child registration, arrival propagation, global phase advance, callback tại root, nhóm thay đổi thành viên, timeout, termination, giới hạn party và cách thiết kế/kiểm thử/đo hiệu năng đáng tin cậy.
+**Goal:** accurately understand parent–child registration, arrival propagation, global phase advance, root callbacks, groups changing members, timeouts, termination, party limits, and how to design, test, and benchmark reliably.
 
-**Phiên bản:** Các ví dụ Java đầy đủ bên dưới dùng API còn được hỗ trợ, tương thích **JDK 17+** và đã được biên dịch bằng `javac -encoding UTF-8 --release 17`, chạy trên JDK 17. Tài liệu đối chiếu Oracle Java SE 17/25. Phần thử nghiệm có 13 class độc lập, mỗi class là một chương trình riêng.
+**Version:** The complete Java examples below use currently supported APIs compatible with **JDK 17+**, compiled with `javac -encoding UTF-8 --release 17`, and run on JDK 17. References match Oracle Java SE 17/25. The test suite has 13 standalone classes, each a separate program.
 
-## 2. Một party trong Phaser có nghĩa gì?
+## 2. What does a party in Phaser mean?
 
-`Phaser` quản lý **số lượt tham gia logic**, không giữ danh tính thread. Một party không nhất thiết tương đương một platform thread:
+`Phaser` manages **logical participation counts** without storing thread identities. One party does not necessarily equate to one platform thread:
 
-- `getRegisteredParties()` trả số parties **đăng ký tại chính Phaser được hỏi**.
-- `getArrivedParties()` là số đã arrival ở pha đang xét.
-- `getUnarrivedParties()` là số chưa arrival ở pha hiện tại.
-- Các giá trị là **snapshot** có thể thay đổi trong lúc đọc; không dùng chúng để thay thế lời gọi đồng bộ.
-- Một party phải báo arrival **đúng một lần mỗi phase** nếu vẫn registered.
-- Phasers không ghi sổ danh tính party; gọi `arrive` trùng là misuse có thể không bị phát hiện ngay.
-- `getPhase()` ban đầu thường là `0`, tăng khi toàn bộ parties đến barrier, có thể âm sau termination.
+- `getRegisteredParties()` returns the number of parties **registered on the specific Phaser queried**.
+- `getArrivedParties()` is the count arrived in the current phase.
+- `getUnarrivedParties()` is the count not yet arrived in the current phase.
+- These values are **snapshots** that can change while being read; do not use them to replace synchronization calls.
+- A party must report arrival **exactly once per phase** while still registered.
+- Phasers do not record party identities; duplicate `arrive` calls are a misuse that may not be caught immediately.
+- `getPhase()` initially starts at `0`, increments when all parties reach the barrier, and can be negative after termination.
 
-### 2.1. API cốt lõi
+### 2.1. Core APIs
 
-| Phương thức/constructor | Ý nghĩa |
+| Method / constructor | Meaning |
 | --- | --- |
-| `new Phaser()` | Root chưa đăng ký party nào |
-| `new Phaser(1)` | Root có coordinator party |
-| `new Phaser(parent)` | Child với 0 party ban đầu |
-| `new Phaser(parent, n)` | Child với n parties; nếu n lớn hơn 0, parent tự nhận một registration |
-| `register()`, `bulkRegister(n)` | Đăng ký thêm parties |
-| `arrive()` | Ghi nhận arrival **không chờ** |
-| `arriveAndAwaitAdvance()` | Ghi nhận arrival và chờ phase advance |
-| `arriveAndDeregister()` | Ghi nhận arrival và rút party khỏi các phase sau |
-| `awaitAdvance(phase)` | Chờ phase đổi, **không** báo arrival |
-| `awaitAdvanceInterruptibly(phase, timeout, unit)` | Chờ có timeout và interrupt |
-| `getParent()`, `getRoot()` | Lấy parent trực tiếp và root của cây |
-| `onAdvance(phase, parties)` | Callback ở **root** khi cây tiến phase, có thể quyết định termination |
-| `forceTermination()` | Terminate toàn bộ cây để release waiting parties |
+| `new Phaser()` | Root with no registered parties |
+| `new Phaser(1)` | Root with a coordinator party |
+| `new Phaser(parent)` | Child with 0 initial parties |
+| `new Phaser(parent, n)` | Child with `n` parties; if `n` > 0, parent automatically receives one registration |
+| `register()`, `bulkRegister(n)` | Registers additional parties |
+| `arrive()` | Records arrival **without waiting** |
+| `arriveAndAwaitAdvance()` | Records arrival and waits for phase advance |
+| `arriveAndDeregister()` | Records arrival and removes party from subsequent phases |
+| `awaitAdvance(phase)` | Waits for phase change **without** reporting arrival |
+| `awaitAdvanceInterruptibly(phase, timeout, unit)` | Waits with timeout and interruption |
+| `getParent()`, `getRoot()` | Gets immediate parent and tree root |
+| `onAdvance(phase, parties)` | Callback on **root** when the tree advances phases; can decide termination |
+| `forceTermination()` | Terminates the entire tree to release waiting parties |
 
-`arrive()` và `arriveAndDeregister()` không đợi các parties khác. Ngược lại `arriveAndAwaitAdvance()` có thể chặn thread cho tới khi toàn bộ cây đủ arrivals và **không có đối số timeout**.
+`arrive()` and `arriveAndDeregister()` do not wait for other parties. Conversely, `arriveAndAwaitAdvance()` can block the thread until the entire tree has sufficient arrivals and **has no timeout parameter**.
 
-### 2.2. Quy tắc automatic registration ở cây
+### 2.2. Automatic registration rules in a tree
 
-Đây là cơ chế quan trọng nhất:
+This is the most important mechanism:
 
-1. Child `new Phaser(parent,0)` **chưa** chiếm party ở parent.
-2. Child chuyển từ 0 lên số parties dương bằng constructor/`register()`/`bulkRegister(n>0)` thì **parent tăng đúng một**.
-3. Child đã có nhiều parties nhưng còn ít nhất một, parent vẫn chỉ tính child là **một party**.
-4. Child dùng `arriveAndDeregister()` làm số parties về 0 thì **parent tự deregister một party**.
-5. Trên cây nhiều tầng, một intermediate Phaser trở thành 0 parties cũng tự deregister lên ancestor.
-6. Parent không cần và không nên tự `register()` lại một child vốn đã tự đăng ký theo constructor.
+1. A child `new Phaser(parent,0)` does **not yet** occupy a party on the parent.
+2. When a child transitions from 0 to a positive party count via constructor/`register()`/`bulkRegister(n>0)`, **the parent increments by exactly one**.
+3. When a child already has multiple parties and at least one remains, the parent still counts that child as **one party**.
+4. When a child uses `arriveAndDeregister()` to drop parties to 0, **the parent automatically deregisters one party**.
+5. In a multi-level tree, an intermediate Phaser reaching 0 parties also auto-deregisters up to its ancestor.
+6. The parent does not need to — and should not — manually `register()` a child that already auto-registered via its constructor.
 
 ~~~text
 Root(1) — child A(3), child B(2)
@@ -79,38 +79,38 @@ Root registered = 1 coordinator + 1(A) + 1(B) = 3
 A registered    = 3
 B registered    = 2
 
-A giảm 3 -> 2 -> 1: root vẫn 3
-A giảm 1 -> 0: root giảm xuống 2
-B giảm 2 -> 1: root vẫn 2
-B giảm 1 -> 0: root giảm xuống 1
-Root coordinator rời đi: root có 0 parties
+A drops 3 -> 2 -> 1: root stays 3
+A drops 1 -> 0: root drops to 2
+B drops 2 -> 1: root stays 2
+B drops 1 -> 0: root drops to 1
+Root coordinator leaves: root has 0 parties
 ~~~
 
-### 2.3. Vì sao phase ở root điều phối cả cây?
+### 2.3. Why does the phase on root coordinate the whole tree?
 
-Worker gọi arrival ở **child**, không tự gọi ở root. Khi đủ parties trong child đến pha, child **đóng góp một arrival tới parent**. Parent chỉ advance khi đủ các parties của nó: các child hoạt động và coordinator (nếu có). Việc phase chung advance giải phóng các workers chờ ở children. Một child không có quyền tiến phase toàn cục riêng nếu root chưa đủ arrivals.
+Workers call arrival on their **child**, not directly on root. When enough parties in a child arrive for the phase, the child **contributes one arrival to the parent**. Parent advances only when all its own parties arrive: active children and coordinator (if any). Advancing the shared phase releases workers waiting on children. A child has no authority to advance the global phase on its own while root still lacks arrivals.
 
-**Bẫy phổ biến:** Nếu đã đăng ký một coordinator party ở root, coordinator phải arrival mỗi phase, hoặc tự deregister theo giao thức phù hợp. Quên coordinator arrival làm mọi worker phải chờ, dù từng child đã đủ.
+**Common pitfall:** If you registered a coordinator party on root, the coordinator must arrive every phase or deregister per an appropriate protocol. Forgetting coordinator arrival leaves every worker waiting even when each child has enough arrivals.
 
-## 3. Lưu ý về concurrency, ownership và vòng đời
+## 3. Notes on concurrency, ownership, and lifecycle
 
-- **Registration không tạo thread.** `bulkRegister(500)` chỉ thay bộ đếm; ứng dụng phải có đủ tác vụ/phần việc chịu trách nhiệm arrivals.
-- **Không tự động nhận diện party.** Phải gắn party ownership với worker/job rõ ràng; tránh double-arrive hay quên arrive.
-- **Không gọi arrival trực tiếp ở parent thay cho child** theo thói quen; parent-child forwarding được thực hiện tự động.
-- **Child rỗng biến mất khỏi parent count**, nên parent không chờ một nhóm đã rút hết trong pha sau.
-- **Root mặc định có thể terminate khi về 0 parties**. Nếu cần nhóm rỗng rồi hoạt động lại, giữ coordinator tại root hoặc chủ động override chính sách root.
-- **Không chạy tác vụ gây blocking kéo dài trong `onAdvance`**, và không gọi arrival/register/waiting trên chính Phaser từ callback (Javadoc nêu hiệu ứng không được bảo đảm).
-- **Phaser không tự cancel công việc bên ngoài.** `forceTermination()` không shutdown ExecutorService hay đóng tài nguyên.
-- **Fixed-size thread pool** với ít threads hơn tổng số workers cần chờ có thể gây starvation; workers bị chặn chiếm hết threads trong khi các tasks chưa chạy cũng cần đến barrier.
+- **Registration does not create threads.** `bulkRegister(500)` only changes counters; the application must supply enough tasks/work units responsible for arrivals.
+- **No automatic party identification.** You must bind party ownership clearly to workers/jobs; avoid double-arriving or forgetting to arrive.
+- **Do not routinely call arrival directly on the parent instead of the child**; parent-child forwarding happens automatically.
+- **An empty child disappears from the parent's count**, so the parent does not wait for a group that completely departed in the next phase.
+- **Root terminates by default when dropping to 0 parties**. If you need groups to empty out and become active again, keep a coordinator at root or explicitly override root policy.
+- **Never run long blocking tasks inside `onAdvance`**, and never call arrival/register/waiting on the same Phaser from the callback (the Javadoc states effects are not guaranteed).
+- **Phaser does not auto-cancel external work.** `forceTermination()` does not shut down an `ExecutorService` or close resources.
+- **A fixed-size thread pool** with fewer threads than total waiting workers can cause starvation; blocked workers occupy all threads while unstarted tasks also need to reach the barrier.
 
-## 4. Bộ ví dụ chạy độc lập
+## 4. Standalone runnable example suite
 
-Mỗi ví dụ là một class Java hoàn chỉnh. Nếu copy vào thư mục học tập, lưu thành đúng tên file trong tiêu đề, chạy bằng hai lệnh đi kèm. Các test một-thread được dùng **để kiểm chứng bộ đếm cấu trúc**, không phải giả làm benchmark concurrent. Những test đa luồng có timeout và termination recovery để tránh treo khi xảy ra lỗi.
-## 5. Ví dụ 1 — Parent đếm child đang hoạt động, không đếm mọi worker
+Each example is a complete Java class. If copying into a study directory, save under the exact filename in the heading and run with the accompanying two commands. Single-threaded tests are used **to verify structural counters**, not to masquerade as concurrent benchmarks. Multi-threaded tests include timeouts and termination recovery to prevent hanging on errors.
+## 5. Example 1 — Parent counts active children, not every worker
 
-Root có coordinator và hai child lần lượt gồm 3 và 2 parties. Khi từng child rỗng, root tự giảm một party. Đây là kiểm thử cơ bản nhất chống lỗi tự register parent hai lần.
+Root has a coordinator and two children with 3 and 2 parties respectively. As each child empties, root automatically decrements by one party. This is the most basic test against registering the parent twice by mistake.
 
-Tạo file `ParentChildCountsDemo.java`:
+Create file `ParentChildCountsDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -134,14 +134,14 @@ public class ParentChildCountsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ParentChildCountsDemo.java
 java ParentChildCountsDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 rootParties=3
@@ -155,13 +155,13 @@ rootAfterWest=1
 rootTerminated=true
 ~~~
 
-**Giải thích:** Gọi `east.arriveAndDeregister()` ba lần thay cho ba parties logic, không tạo ba threads. Root ban đầu 3, sau khi child A rỗng còn 2; child B rỗng còn 1; coordinator cuối cùng deregister khiến root terminated theo chính sách mặc định.
+**Explanation:** Calling `east.arriveAndDeregister()` three times stands in for three logical parties without spawning three threads. Root starts at 3; after child A empties, 2 remain; child B empties, 1 remains; finally the coordinator deregisters, terminating root under default policy.
 
-## 6. Ví dụ 2 — Child rỗng, bulkRegister rồi tự deregister khỏi parent
+## 6. Example 2 — Empty child, bulkRegister then auto-deregister from parent
 
-Kiểm thử đúng sự kiện chuyển 0→n và n→0, cũng như việc child có thể register trở lại khi root vẫn chưa terminated.
+Verifies the exact 0→n and n→0 transitions, as well as the child's ability to re-register while root is not yet terminated.
 
-Tạo file `LazyChildRegistrationDemo.java`:
+Create file `LazyChildRegistrationDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -186,14 +186,14 @@ public class LazyChildRegistrationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 LazyChildRegistrationDemo.java
 java LazyChildRegistrationDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 rootInitially=1
@@ -206,13 +206,13 @@ rootAfterRevive=2
 terminated=true
 ~~~
 
-**Giải thích:** Khi child có 2 parties, root vẫn chỉ thêm một. Một party rút đi nhưng child còn 1 thì root vẫn 2; party cuối rút thì root trở về 1. `child.register()` tiếp theo làm root trở về 2 vì root còn coordinator đang hoạt động.
+**Explanation:** When the child gets 2 parties, root still only adds one. One party leaves while 1 stays in child, so root stays 2; when the final party leaves, root drops back to 1. A subsequent `child.register()` brings root back to 2 because root still has an active coordinator.
 
-## 7. Ví dụ 3 — Cây ba tầng: root → region → team
+## 7. Example 3 — Three-level tree: root → region → team
 
-Đây là ví dụ phân tầng nhiều cấp, trong đó hai region Phasers chỉ mang một party đại diện của mỗi leaf. Kiểm tra `getRoot()` trả ancestor ngoài cùng.
+This is a multi-level hierarchy example where two region Phasers each hold only one party representing a leaf. Also verifies `getRoot()` returns the outermost ancestor.
 
-Tạo file `ThreeLevelTreeDemo.java`:
+Create file `ThreeLevelTreeDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -235,14 +235,14 @@ public class ThreeLevelTreeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ThreeLevelTreeDemo.java
 java ThreeLevelTreeDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 rootParties=3
@@ -255,13 +255,13 @@ rootAfterLeavesGone=1
 rootTerminated=true
 ~~~
 
-**Giải thích:** Root là coordinator 1 + hai regions. Mỗi region chỉ có một party do team bên dưới đại diện, không phải bốn. Khi các teams rút hết, đăng ký được rút theo chuỗi lên root.
+**Explanation:** Root has 1 coordinator + two regions. Each region has only one party represented by its underlying team, not four. When the teams completely withdraw, registrations propagate removal up to root.
 
-## 8. Ví dụ 4 — Sáu worker thực, hai nhóm và ba pha đồng bộ
+## 8. Example 4 — Six real workers, two groups, and three synchronization phases
 
-Đây là ví dụ dùng threads thật: root(1), hai child(3), fixed executor 6 threads, ba vòng. Coordinator dùng `arrive()` và `awaitAdvanceInterruptibly(...,10,SECONDS)` để có timeout; `Future.get` kiểm tra workers hoàn tất, và `finally` forceTerminate/shutdownNow khi cần.
+This example uses real threads: `root(1)`, two `child(3)`, a fixed 6-thread executor, and three rounds. The coordinator uses `arrive()` and `awaitAdvanceInterruptibly(...,10,SECONDS)` for timeout support; `Future.get` verifies workers complete, and `finally` force-terminates/shuts down as needed.
 
-Tạo file `TwoRoundsTieredDemo.java`:
+Create file `TwoRoundsTieredDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -307,14 +307,14 @@ public class TwoRoundsTieredDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 TwoRoundsTieredDemo.java
 java TwoRoundsTieredDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 phase=1 completed=6
@@ -324,13 +324,13 @@ parentPartiesAfter=1
 terminated=true
 ~~~
 
-**Giải thích:** Mỗi worker tăng bộ đếm của vòng trước arrival. Root chỉ advance khi mọi child đã hoàn thành, nhờ vậy main thấy đúng sáu lượt hoàn tất mỗi pha. `arriveAndAwaitAdvance()` không có timeout; vì thế coordinator tách arrival và `awaitAdvanceInterruptibly`. Các workers `arriveAndDeregister()` khi hết ba vòng, root trở về một party coordinator. Quan trọng: fixed pool quá ít threads có thể bị starvation nếu mọi workers đang đợi các tasks chưa được chạy.
+**Explanation:** Each worker increments the round counter before arriving. Root only advances once every child completes, so main observes all six completions per phase. `arriveAndAwaitAdvance()` has no timeout; therefore the coordinator splits arrival and `awaitAdvanceInterruptibly`. Workers call `arriveAndDeregister()` after all three rounds, returning root to a single coordinator party. Important: a fixed pool with too few threads can starve if all workers wait for tasks not yet running.
 
-## 9. Ví dụ 5 — Trong cây, onAdvance chạy ở root chứ không ở child
+## 9. Example 5 — In a tree, onAdvance runs at root, not on children
 
-Dùng AtomicInteger để đếm callback: mặc dù child override `onAdvance`, trong tiered set chỉ root callback chạy khi toàn cây advance. Root kết thúc sau vòng thứ hai.
+Uses `AtomicInteger` to count callbacks: even though the child overrides `onAdvance`, in a tiered set only the root callback executes when the whole tree advances. Root terminates after the second round.
 
-Tạo file `RootOnAdvanceDemo.java`:
+Create file `RootOnAdvanceDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -357,14 +357,14 @@ public class RootOnAdvanceDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 RootOnAdvanceDemo.java
 java RootOnAdvanceDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 rootCallbacks=2
@@ -373,13 +373,13 @@ rootTerminated=true
 childTerminated=true
 ~~~
 
-**Giải thích:** Đây là bài test một thread cho semantics callback, không phải đo throughput. Root callback trả true khi phase>=1 và toàn cây terminated; các lời gọi chờ sau termination trả phase âm. Không gọi registration/arrival/waiting của chính Phaser trong `onAdvance`: Javadoc quy định hiệu ứng không xác định.
+**Explanation:** This is a single-threaded test of callback semantics, not a throughput measurement. The root callback returns true when `phase>=1` and the whole tree terminates; wait calls after termination return negative phases. Never call registration/arrival/waiting on the Phaser itself inside `onAdvance`: the Javadoc states the effects are undefined.
 
-## 10. Ví dụ 6 — forceTermination lan ra toàn cây nhưng không xóa party counts
+## 10. Example 6 — forceTermination propagates across the entire tree without clearing party counts
 
-Phân biệt termination của barrier với cleanup của các resources và đăng ký logic.
+Distinguishes barrier termination from resource and logical-registration cleanup.
 
-Tạo file `ForceTerminationDemo.java`:
+Create file `ForceTerminationDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -398,14 +398,14 @@ public class ForceTerminationDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ForceTerminationDemo.java
 java ForceTerminationDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 rootPartiesBefore=2
@@ -417,13 +417,13 @@ rootPartiesAfter=2
 childPartiesAfter=2
 ~~~
 
-**Giải thích:** Root và child đều terminated, nhưng party counts vẫn 2 và 2. `forceTermination()` không cancel threads, không shutdown ExecutorService, không xóa counters hay rollback công việc. Trên Phaser terminated, `register` không làm sống lại cây và trả kết quả âm.
+**Explanation:** Both root and child terminate, yet party counts remain 2 and 2. `forceTermination()` does not cancel threads, shut down `ExecutorService`, zero out counters, or roll back work. On a terminated Phaser, `register` does not revive the tree and returns a negative result.
 
-## 11. Ví dụ 7 — Timeout không tự động deregister party
+## 11. Example 7 — Timeout does not automatically deregister a party
 
-Mô phỏng child đã arrive nhưng coordinator chưa arrive: `awaitAdvanceInterruptibly` timeout rồi chủ động terminate toàn cây. Không gọi `arriveAndDeregister` lần hai cho cùng party trong cùng phase để cố sửa lỗi.
+Simulates a child having arrived while the coordinator has not arrived: `awaitAdvanceInterruptibly` times out and then explicitly terminates the whole tree. Never call `arriveAndDeregister` a second time for the same party in the same phase to try to recover.
 
-Tạo file `TimedWaitRecoveryDemo.java`:
+Create file `TimedWaitRecoveryDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -444,14 +444,14 @@ public class TimedWaitRecoveryDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 TimedWaitRecoveryDemo.java
 java TimedWaitRecoveryDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 timedOut=true
@@ -461,13 +461,13 @@ rootTerminated=true
 childTerminated=true
 ~~~
 
-**Giải thích:** Timeout xảy ra vì root coordinator vẫn là party chưa arrival. Parent còn 2 registered parties, một đã arrived (child) và một chưa (coordinator). Timeout không làm giảm registrations; muốn phục hồi, cần policy rõ, ví dụ forceTerminate và cleanup tasks.
+**Explanation:** The timeout occurred because the root coordinator remained an unarrived party. Parent still has 2 registered parties, one arrived (child) and one unarrived (coordinator). Timeout does not reduce registrations; to recover, an explicit policy is needed, such as force-terminating and cleaning up tasks.
 
-## 12. Ví dụ 8 — Cùng 12 workers logic: flat root 13 parties, tiered root 5 parties
+## 12. Example 8 — Same 12 logical workers: flat root 13 parties, tiered root 5 parties
 
-Đối chiếu cấu trúc đếm của flat Phaser với 4 child groups có 3 parties mỗi nhóm. Phép thử này là đếm registrations tuần tự, không phải benchmark contention.
+Contrasts the registration count structure of a flat Phaser against 4 child groups of 3 parties each. This test counts registrations sequentially, not a contention benchmark.
 
-Tạo file `FlatVsTieredCountsDemo.java`:
+Create file `FlatVsTieredCountsDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -490,14 +490,14 @@ public class FlatVsTieredCountsDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 FlatVsTieredCountsDemo.java
 java FlatVsTieredCountsDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 flatPartiesInitially=13
@@ -508,13 +508,13 @@ rootPartiesAfterWorkers=1
 bothTerminated=true
 ~~~
 
-**Giải thích:** Root của cây chỉ giữ 1 coordinator + 4 child = 5 parties, dù tổng 12 workers logic tại leaves. Không thể suy ra tree nhanh hơn từ hai con số 13 và 5: muốn đánh giá throughput phải có nhiều threads, pha lặp và phép đo công bằng.
+**Explanation:** The tree's root holds only 1 coordinator + 4 children = 5 parties, despite 12 logical workers at the leaves. You cannot infer the tree is faster solely from the numbers 13 and 5: evaluating throughput requires multiple threads, repeated phases, and fair measurement.
 
-## 13. Ví dụ 9 — 16.000 parties logic phân thành 32 child Phasers
+## 13. Example 9 — 16,000 logical parties split across 32 child Phasers
 
-Cho thấy tổng registrations của cây có thể lớn mà mỗi node vẫn dưới giới hạn. Chương trình **không** tạo 16.000 threads: chỉ register và deregister 16.000 lượt logic.
+Demonstrates that total tree registrations can be large while each node stays below the limit. The program **does not** create 16,000 threads: it only registers and deregisters 16,000 logical slots.
 
-Tạo file `LargeHierarchyCountsDemo.java`:
+Create file `LargeHierarchyCountsDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -536,14 +536,14 @@ public class LargeHierarchyCountsDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 LargeHierarchyCountsDemo.java
 java LargeHierarchyCountsDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 groups=32
@@ -554,13 +554,13 @@ rootAfterChildDepartures=1
 terminated=true
 ~~~
 
-**Giải thích:** Root ban đầu có 33 parties (32 nhóm + coordinator), mỗi child có 500, tổng logic 16.000. Chia cây giảm số parties trên một node nhưng **không** tạo thêm CPU, không tự thực thi 16.000 tasks và không bảo đảm có đủ RAM/threads.
+**Explanation:** Root initially has 33 parties (32 groups + coordinator), each child has 500, totaling 16,000 logical parties. Splitting into a tree lowers parties per node yet **does not** add CPU, automatically execute 16,000 tasks, or guarantee sufficient RAM/threads.
 
-## 14. Ví dụ 10 — Giới hạn per-Phaser và tham số âm
+## 14. Example 10 — Per-Phaser limit and negative arguments
 
-Implementation JDK được Javadoc mô tả giới hạn **65.535 parties trên mỗi Phaser**. Constructor quá giới hạn/giá trị âm ném IllegalArgumentException; khi register vượt max từ một trạng thái có sẵn có thể ném IllegalStateException.
+The JDK implementation is documented in the Javadoc as capping at **65,535 parties per Phaser**. Constructors exceeding the limit or taking negative values throw `IllegalArgumentException`; calling register past the maximum from an existing state can throw `IllegalStateException`.
 
-Tạo file `ValidationCapDemo.java`:
+Create file `ValidationCapDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -583,14 +583,14 @@ public class ValidationCapDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ValidationCapDemo.java
 java ValidationCapDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 maxPartiesRejected=true
@@ -600,13 +600,13 @@ negativeBulkRejected=true
 rootStillOne=true
 ~~~
 
-**Giải thích:** Giới hạn 65.535 là **trên mỗi Phaser**, không phải giới hạn threads của JVM và cũng không phải tổng registrations tối đa toàn cây. Không lấy input không tin cậy để đăng ký số lượng khổng lồ mà không có ngân sách bộ nhớ/CPU.
+**Explanation:** The 65,535 limit is **per Phaser**, not the JVM thread limit and not the maximum total registrations across a whole tree. Never let untrusted input register huge numbers without memory/CPU budgets.
 
-## 15. Ví dụ 11 — Memory visibility sau phase advance qua parent
+## 15. Example 11 — Memory visibility after phase advance through parent
 
-Hai workers ghi vào hai index riêng rồi arrive ở child; coordinator root chỉ đọc sau khi phase advance. Điều này minh họa happens-before do barrier đảm bảo, kết hợp với không ghi chồng vùng.
+Two workers write into disjoint indices and arrive on the child; the root coordinator reads only after the phase advances. This illustrates happens-before guaranteed by the barrier combined with non-overlapping writes.
 
-Tạo file `VisibilityTieredDemo.java`:
+Create file `VisibilityTieredDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -641,14 +641,14 @@ public class VisibilityTieredDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 VisibilityTieredDemo.java
 java VisibilityTieredDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 phaseAdvanced=true
@@ -657,13 +657,13 @@ rootAfterWorkers=1
 rootTerminated=true
 ~~~
 
-**Giải thích:** Các writes `values[0]=10` và `values[1]=11` xảy ra trước arrival. Root advance thiết lập happens-before để coordinator thấy dữ liệu sau barrier. Không suy rộng thành việc mảng thông thường thread-safe nếu workers ghi cùng index đồng thời.
+**Explanation:** Writes `values[0]=10` and `values[1]=11` occur prior to arrival. The root advance establishes happens-before so the coordinator sees the data after the barrier. Do not overgeneralize this into thinking a plain array is thread-safe if workers write to the same index concurrently.
 
-## 16. Ví dụ 12 — Một nhóm rút sau phase đầu, nhóm còn lại tiếp tục
+## 16. Example 12 — One group leaves after the first phase, the remaining group continues
 
-Sau khi right về 0 parties, root không phải chờ right ở phase sau. Coordinator/root vẫn phải arrival mỗi phase, left còn số parties hợp lệ.
+Once `right` reaches 0 parties, root no longer waits for `right` in the next phase. The coordinator/root must still arrive each phase, while `left` retains valid parties.
 
-Tạo file `DynamicDeregisterDemo.java`:
+Create file `DynamicDeregisterDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -688,14 +688,14 @@ public class DynamicDeregisterDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 DynamicDeregisterDemo.java
 java DynamicDeregisterDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 phaseAfterFirstRound=1
@@ -705,13 +705,13 @@ leftPartiesNow=1
 terminated=true
 ~~~
 
-**Giải thích:** Dữ liệu: phase 0 có left và right; right rời đi và root giảm còn 2 (coordinator + left). Phase 1 chỉ còn left; sau đó một party left còn đăng ký cho phase 2 trước khi cleanup. Đây là test logic single-thread để tránh nondeterministic logging.
+**Explanation:** Phase 0 has `left` and `right`; `right` leaves and root drops to 2 (coordinator + `left`). Phase 1 has only `left`; afterward one `left` party stays registered for phase 2 before cleanup. This is a single-threaded logic test to avoid nondeterministic logging.
 
-## 17. Ví dụ 13 — Root giữ hoạt động sau khi tổng parties về 0
+## 17. Example 13 — Root stays active after total parties drop to 0
 
-Mặc định root terminate khi về 0 parties lúc advance. Nếu cần giữ cây có thể đăng ký lại khi rỗng, override `onAdvance` tại root trả false và terminate chủ động theo vòng đời service.
+By default root terminates when dropping to 0 parties at an advance. If you need the tree to stay re-registrable when empty, override `onAdvance` at root to return false and terminate explicitly per service lifecycle.
 
-Tạo file `StableRootDemo.java`:
+Create file `StableRootDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -735,14 +735,14 @@ public class StableRootDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 StableRootDemo.java
 java StableRootDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 phaseAfterFirstDeparture=1
@@ -753,224 +753,224 @@ stillActive=true
 terminatedOnDemand=true
 ~~~
 
-**Giải thích:** Root về 0 vẫn không terminated do callback trả false, vì thế child có thể register lại và tự thêm party ở root. Sau khi service kết thúc cần `forceTermination()`; đừng giữ tree vô thời hạn chỉ để né quản lý lifecycle.
+**Explanation:** Root drops to 0 yet stays unterminated because the callback returns false, allowing the child to re-register and re-add a party on root. When the service shuts down, `forceTermination()` is needed; never keep a tree around forever just to avoid lifecycle management.
 
 
-## 18. Những điểm chính khi diễn giải kết quả kiểm thử
+## 18. Key takeaways when interpreting test results
 
-Mười ba ví dụ chứng minh ba nhóm điều kiện riêng biệt:
+The thirteen examples verify three distinct categories of conditions:
 
-- **Cấu trúc registration:** parent/child/three-level tree, lazy/bulk registration, flat-vs-tiered party counts, 16.000 parties logic và giới hạn per-node.
-- **Đồng bộ pha thật:** ví dụ 6 worker/3 phase, visibility sau barrier và nhóm động rời đi.
-- **Quản lý vòng đời và lỗi:** onAdvance tại root, timeout, forceTermination và root tái sử dụng sau zero party.
+- **Registration structure:** parent/child/three-level tree, lazy/bulk registration, flat-vs-tiered party counts, 16,000 logical parties, and per-node cap.
+- **Real phase synchronization:** 6-worker/3-phase example, post-barrier visibility, and dynamic group withdrawal.
+- **Lifecycle and error management:** `onAdvance` at root, timeouts, `forceTermination`, and reusable root after zero parties.
 
-Không gộp các kết quả thành lời hứa rằng phân tầng nhanh hơn. Chỉ có phép đo contention/throughput riêng mới đánh giá được lợi ích hiệu năng.
+Do not conflate these results into a promise that tiering is faster. Only dedicated contention/throughput measurements can evaluate performance benefits.
 
-## 19. Mô hình vận hành khuyến nghị
+## 19. Recommended operational model
 
-### 19.1. Chọn topology dựa trên workload, không theo cảm tính
+### 19.1. Choose topology based on workload, not intuition
 
-Một cách tiếp cận có thể bảo trì:
+A maintainable approach:
 
-1. Xác định **số participants logic** và số phase cần hoàn tất.
-2. Chọn số worker threads/executor capacity thực tế.
-3. Xây baseline bằng **một Phaser phẳng** nếu số bên ít.
-4. Khi profiling xác nhận contention đáng kể, phân nhóm theo ownership/locality (CPU partitions, shards, regions).
-5. Mỗi worker gọi synchronization trên **child của mình**, không trực tiếp ở root.
-6. Trên parent, chỉ thêm coordinator party nếu coordinator sẽ arrive mỗi phase.
-7. Đăng ký tất cả parties cần tham gia trước khi phase khởi chạy, hoặc áp dụng protocol đăng ký động rõ ràng.
-8. Chọn group size và cây hai/ba tầng dựa trên benchmark.
-9. Có timeout/recovery và caller xử lý exception.
-10. Đóng cả tree lifecycle, shutdown executor, và kiểm tra rò rỉ resources.
+1. Determine the **logical participant count** and how many phases must complete.
+2. Choose realistic worker threads/executor capacity.
+3. Build a baseline with **a single flat Phaser** if party count is modest.
+4. Once profiling confirms significant contention, group by ownership/locality (CPU partitions, shards, regions).
+5. Each worker invokes synchronization on **its own child**, not directly on root.
+6. On the parent, add a coordinator party only if the coordinator will arrive every phase.
+7. Register all participating parties before the phase launches, or apply an explicit dynamic registration protocol.
+8. Choose group sizes and two/three-level depth based on benchmarks.
+9. Include timeouts/recovery and have callers handle exceptions.
+10. Close the entire tree lifecycle, shut down the executor, and verify no resource leaks.
 
-### 19.2. Đừng đánh đồng số party với số luồng
+### 19.2. Do not equate party count with thread count
 
-`new Phaser(parent,500)` có nghĩa child đang đợi **500 arrival slots logic**; nó **không** tạo 500 threads. Nếu bạn chỉ chạy 10 tasks mà lại đăng ký 500 parties, barrier có thể chờ mãi vì thiếu 490 arrivals. Ngược lại, nếu mỗi thread phụ trách nhiều đơn vị công việc và có cách báo arrival đúng số lần, con số parties có thể khác số threads. Nhưng phương án này cần ownership chính xác để không double-arrive.
+`new Phaser(parent,500)` means the child is waiting for **500 logical arrival slots**; it **does not** create 500 threads. If you only run 10 tasks yet register 500 parties, the barrier can wait forever for 490 missing arrivals. Conversely, if each thread handles multiple work units and reports arrival the proper number of times, party count can differ from thread count. That approach requires exact ownership to prevent double-arrivals.
 
-### 19.3. Chọn kích thước group
+### 19.3. Choosing group size
 
-Javadoc `Phaser` gợi ý `TASKS_PER_PHASER` tùy tần suất synchronization: một group nhỏ cỡ **4** có thể phù hợp những phase cực ngắn và đồng bộ dày; khi mỗi phase làm nhiều việc có thể dùng **hàng trăm** parties per group. Đây là **heuristic**, không phải mặc định cho mọi CPU/JVM.
+The `Phaser` Javadoc suggests `TASKS_PER_PHASER` depending on synchronization frequency: a small group around **4** can fit ultra-short phases with dense synchronization; when each phase does substantial work, **hundreds** of parties per group can be used. This is a **heuristic**, not a universal default for every CPU/JVM.
 
-| Workload | Hướng tiếp cận |
+| Workload | Approach |
 | --- | --- |
-| 8 workers, computation mỗi phase rất lâu | Phaser phẳng thường dễ hiểu |
-| 256 workers, nhiều phase cực ngắn | Cân nhắc tiered sau khi đo contention |
-| 16.000 logical participants | Chia groups để mỗi node dưới per-node cap; vẫn phải quản lý threads |
-| Nhiều vùng địa lý/partition | Root → region → team khi ownership phù hợp |
-| Một số nhóm thường rỗng | Child lazy registration, root policy có chủ đích |
-| Workers có nguy cơ lỗi | Coordinator timeout, forceTermination và recovery rõ ràng |
+| 8 workers, very long computation per phase | Flat Phaser is usually easy to understand |
+| 256 workers, many ultra-short phases | Consider tiering after measuring contention |
+| 16,000 logical participants | Split into groups so each node stays under per-node cap; still manage threads |
+| Multiple geographic zones/partitions | Root → region → team when ownership matches |
+| Some groups frequently empty | Child lazy registration, intentional root policy |
+| Workers at risk of failing | Coordinator timeout, `forceTermination`, and clear recovery |
 
-### 19.4. Cấu trúc phase và memory consistency
+### 19.4. Phase structure and memory consistency
 
-Javadoc quy định actions trước arrival **happens-before** phase advance/onAdvance tương ứng và actions sau advance. Nên tổ chức mỗi phase:
+The Javadoc specifies actions prior to arrival **happen-before** the corresponding phase advance/`onAdvance` and post-advance actions. Structure each phase as:
 
 ~~~text
-Worker:    cập nhật dữ liệu thuộc quyền sở hữu
+Worker:    update owned data
 Worker:    child.arriveAndAwaitAdvance()
-Root:      đợi mọi child arrival + coordinator arrival
-Root:      advance phase chung
-Worker:    xử lý dữ liệu phase mới
+Root:      wait for all child arrivals + coordinator arrival
+Root:      advance shared phase
+Worker:    process new phase data
 ~~~
 
-Barrier không làm dữ liệu tự thread-safe nếu **trong cùng một phase** hai workers cùng ghi một biến thông thường mà không đồng bộ.
+The barrier does not automatically make data thread-safe if **within the same phase** two workers write to the same ordinary variable without synchronization.
 
-## 20. Timeout, interruption, termination và recovery
+## 20. Timeout, interruption, termination, and recovery
 
-Các API wait không giống nhau:
+Wait APIs differ:
 
-| Lời gọi | Có arrival? | Có wait? | Hành vi |
+| Call | Arrival? | Waits? | Behavior |
 | --- | --- | --- | --- |
-| `arrive()` | Có | Không | Trả phase của arrival |
-| `arriveAndDeregister()` | Có | Không | Party rút khỏi các phase tiếp |
-| `arriveAndAwaitAdvance()` | Có | Có | Không có timeout parameter |
-| `awaitAdvance(phase)` | Không | Có | Có thể đợi tiếp dù thread bị interrupt |
-| `awaitAdvanceInterruptibly(phase)` | Không | Có | Interruptible |
-| `awaitAdvanceInterruptibly(phase,timeout,unit)` | Không | Có | TimeoutException/InterruptedException |
-| `forceTermination()` | Không | Không | Chuyển cả cây sang terminated, giải phóng waiters |
+| `arrive()` | Yes | No | Returns arrival phase |
+| `arriveAndDeregister()` | Yes | No | Party leaves subsequent phases |
+| `arriveAndAwaitAdvance()` | Yes | Yes | No timeout parameter |
+| `awaitAdvance(phase)` | No | Yes | Keeps waiting even if thread is interrupted |
+| `awaitAdvanceInterruptibly(phase)` | No | Yes | Interruptible |
+| `awaitAdvanceInterruptibly(phase,timeout,unit)` | No | Yes | `TimeoutException`/`InterruptedException` |
+| `forceTermination()` | No | No | Transitions entire tree to terminated, releases waiters |
 
-Nếu timeout:
+On timeout:
 
-- Không tự mặc định party đã bị deregister.
-- Không gọi `arriveAndDeregister` lần hai cho cùng party vừa `arrive` trong phase đó.
-- Xác định recovery ở cấp job; thường `root.forceTermination()`, sau đó dừng/cleanup workers.
-- Kiểm tra các kết quả phase **âm** và không tiếp tục xử lý như một barrier advance bình thường.
-- `forceTermination()` không tự cancel Future, không interrupt các thread đang chạy CPU/IO, không shutdown pool và không reset counts.
-- Một cây đã terminated mặc định **không thể sống lại** chỉ bằng `register()`; cần tạo cây mới hoặc thiết kế root nonterminating từ đầu.
+- Never assume the party was automatically deregistered.
+- Never call `arriveAndDeregister` a second time for the same party that just `arrive`d in that phase.
+- Define job-level recovery; typically `root.forceTermination()`, then stop/clean up workers.
+- Check for **negative** phase results and never proceed as if it were a normal barrier advance.
+- `forceTermination()` does not cancel `Future`s, interrupt CPU/I/O threads, shut down pools, or reset counts.
+- A terminated tree by default **cannot be revived** merely via `register()`; create a new tree or design a non-terminating root from the start.
 
-## 21. Giới hạn 65.535 parties được hiểu thế nào?
+## 21. How should the 65,535-party limit be understood?
 
-Javadoc mô tả implementation `Phaser` giới hạn tối đa **65.535** registered parties **ở mỗi node**. Constructor với số âm/quá giới hạn ném `IllegalArgumentException`; `register()`/`bulkRegister()` khi làm vượt số lượng tối đa từ trạng thái đang có có thể ném `IllegalStateException`.
+The Javadoc states the `Phaser` implementation supports a maximum of **65,535** registered parties **per node**. Constructors with negative/excessive counts throw `IllegalArgumentException`; `register()`/`bulkRegister()` exceeding the maximum from a current state may throw `IllegalStateException`.
 
-Trong cây tiered:
+In a tiered tree:
 
-- Mỗi leaf, intermediate và root có **giới hạn riêng**.
-- Parent chỉ tính một party trên mỗi child đang nonempty.
-- Tổng registrations logic trên **toàn cây** có thể vượt 65.535 nếu chia đúng.
-- CPU cores, RAM, số threads, GC và scheduling vẫn có giới hạn thực.
-- Đừng để input người dùng điều khiển số registrations tùy ý, dù cây hỗ trợ tổng lớn.
+- Each leaf, intermediate node, and root has its **own limit**.
+- A parent counts only one party per currently nonempty child.
+- Total logical registrations across **the whole tree** can exceed 65,535 if partitioned properly.
+- CPU cores, RAM, thread counts, GC, and scheduling still impose practical limits.
+- Never let user input drive arbitrary registration counts, even though a tree supports large totals.
 
-Không khẳng định “Phaser hỗ trợ vô hạn workers”, cũng không đánh đồng 65.535 với số threads tối đa của JVM.
+Never claim "Phaser supports infinite workers", and never equate 65,535 with the JVM's maximum thread count.
 
-## 22. Các lỗi thường gặp
+## 22. Common mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Child đã có parent nhưng lại `parent.register()` thủ công | Phantom party ở parent, gây treo | Chỉ register workers ở child |
-| Root có coordinator party nhưng không arrival | Mọi groups có thể chờ mãi | Coordinator arrive mỗi phase hoặc không đăng ký làm party |
-| `child(4)` nhưng chỉ ba parties thực sự arrive | Child không advance | Khớp đăng ký và ownership |
-| Đếm `root.getRegisteredParties()` là tổng workers | Thống kê sai | Tự ghi nhận topology/leaf counts |
-| Tạo child với zero rồi tin parent đã đăng ký | Root ít party hơn tưởng tượng | Parent chỉ tăng khi child nonempty |
-| `arrive()` rồi `arriveAndDeregister()` cùng party trong cùng phase | Double-arrive, sai counts | Giao thức mỗi party một arrival mỗi phase |
-| Timeout rồi nghĩ registration tự giảm | Lỗi recovery/barrier treo | ForceTermination/rebuild policy |
-| Override `onAdvance` ở child | Callback không chạy | Đặt callback tại root |
-| Chạy I/O chặn trong `onAdvance` | Waiters chờ lâu | Callback cực ngắn |
-| Gọi lại register/await trên chính Phaser trong `onAdvance` | Semantics không xác định | Tránh thao tác lại trong callback |
-| Phân tầng quá sâu khi chỉ có vài parties | Tăng overhead | Benchmark và đơn giản hóa |
-| Fixed executor thiếu threads cho parties đang đợi | Starvation/deadlock | Bảo đảm worker execution capacity |
-| Root tự terminate sau khi mọi child rỗng | Batch sau không register lại được | Root giữ coordinator hoặc onAdvance policy |
-| `forceTermination` được coi là executor shutdown | Tasks vẫn chạy | Shutdown/cancel và đóng resource riêng |
-| Dùng snapshots làm điều kiện synchronization | Race condition | Dùng arrival/await methods |
-| Coi register 16k parties là 16k parallel threads | Lập kế hoạch tài nguyên sai | Parties là logic slots |
+| Child already has parent, yet manually calling `parent.register()` | Phantom party on parent, causing hang | Register workers only on child |
+| Root has coordinator party that never arrives | All groups wait forever | Coordinator arrives each phase or does not register as party |
+| `child(4)` yet only three parties arrive | Child never advances | Match registration and ownership |
+| Counting `root.getRegisteredParties()` as total workers | Wrong metrics | Track topology/leaf counts separately |
+| Creating child with zero and assuming parent already registered | Root has fewer parties than imagined | Parent increments only when child becomes nonempty |
+| `arrive()` then `arriveAndDeregister()` for same party in same phase | Double-arrive, wrong counts | Protocol of one arrival per party per phase |
+| Timeout and assuming registration auto-decrements | Recovery bug / hung barrier | `forceTermination`/rebuild policy |
+| Overriding `onAdvance` on a child | Callback does not run | Place callback on root |
+| Running blocking I/O inside `onAdvance` | Waiters stall for long | Keep callback ultra-short |
+| Calling register/await on same Phaser inside `onAdvance` | Unspecified semantics | Avoid reentrant Phaser calls in callback |
+| Tiering too deeply with only a few parties | Added overhead | Benchmark and simplify |
+| Fixed executor lacking threads for waiting parties | Starvation/deadlock | Ensure worker execution capacity |
+| Root auto-terminates after all children empty | Next batch cannot re-register | Root keeps coordinator or `onAdvance` policy |
+| Treating `forceTermination` as executor shutdown | Tasks keep running | Shut down/cancel and close resources separately |
+| Using snapshots as synchronization conditions | Race condition | Use arrival/await methods |
+| Treating 16k registered parties as 16k parallel threads | Bad resource planning | Parties are logical slots |
 
-## 23. Benchmark phẳng so với phân tầng
+## 23. Benchmarking flat vs. tiered
 
-Tài liệu Javadoc xác nhận tiering có thể tăng throughput khi synchronization contention lớn **nhưng phải trả thêm per-operation overhead**. Chỉ số có ý nghĩa:
+The Javadoc confirms tiering can raise throughput under high synchronization contention **at the cost of extra per-operation overhead**. Meaningful metrics:
 
-| Metric | Cần diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| Phases/second | Bao nhiêu vòng **toàn cục** hoàn tất mỗi giây |
-| Arrival calls/second | Số calls, không phải số phases |
-| Worker wait latency | Chờ các nhóm còn lại bao lâu |
-| CPU usage | Contention, scheduling và công việc thực |
-| Allocations/GC | Overhead task/Phaser objects |
-| Group imbalance | Một child chậm tác động thế nào đến root |
-| Timeout/failure rate | Đúng tính sẵn sàng, không chỉ throughput |
+| Phases/second | How many **global** rounds complete per second |
+| Arrival calls/second | Call rate, not phase rate |
+| Worker wait latency | How long waiting for remaining groups |
+| CPU usage | Contention, scheduling, and actual work |
+| Allocations/GC | Task/Phaser object overhead |
+| Group imbalance | How one slow child impacts root |
+| Timeout/failure rate | Correctness of availability, not just throughput |
 
-Quy trình benchmark:
+Benchmarking procedure:
 
-1. Dùng **cùng số workers**, phases và công việc giữa phases cho flat/tiered.
-2. Warm-up JVM; tránh tính cả khởi tạo threads vào một phía mà phía kia được reuse.
-3. Thử nhiều workload sizes, group sizes và số tầng.
-4. Ghi JDK/OS/CPU/GC/thread counts.
-5. Không in log trong mỗi phase nếu muốn đo overhead barrier.
-6. Đo nhiều lần, báo độ biến thiên thay vì một phép `System.nanoTime()` duy nhất.
-7. Kiểm tra đúng **mọi worker hoàn tất từng phase** trước khi đo speedup.
-8. Nếu dùng JMH, bảo đảm benchmark setup/barrier groups không tự tạo deadlock hoặc khác biệt ngoài ý muốn.
+1. Use the **same worker counts**, phases, and inter-phase work for flat and tiered.
+2. Warm up the JVM; avoid counting thread creation on one side while the other reuses threads.
+3. Test multiple workload sizes, group sizes, and tree depths.
+4. Record JDK/OS/CPU/GC/thread counts.
+5. Do not print logs inside each phase when measuring barrier overhead.
+6. Measure multiple runs and report variance instead of a single `System.nanoTime()`.
+7. Verify **every worker actually completes each phase** before measuring speedup.
+8. If using JMH, ensure benchmark setup/barrier groups do not deadlock or introduce unintended differences.
 
-Đọc thêm [OpenJDK Java Microbenchmark Harness](https://github.com/openjdk/jmh). Mười ba chương trình trong bài là **kiểm thử tính đúng và lifecycle**, không phải kết quả benchmark throughput.
+Read more at [OpenJDK Java Microbenchmark Harness](https://github.com/openjdk/jmh). The thirteen programs in this lesson are **correctness and lifecycle tests**, not throughput benchmark results.
 
-## 24. Checklist trước khi đưa vào hệ thống thật
+## 24. Pre-production checklist
 
-- [ ] Root/region/team parent links được thiết lập đúng; mọi worker có một child owner rõ.
-- [ ] Coordinator nếu là registered party thì có arrival mỗi phase.
-- [ ] Child từ 0 lên n>0 tự tăng parent đúng một party; n về 0 tự giảm parent.
-- [ ] Không register một child hai lần tại parent.
-- [ ] Số party mỗi node không vượt giới hạn implementation.
-- [ ] Parties logic và executor thread capacity được tính riêng.
-- [ ] Không có thread pool starvation bởi tasks cùng chờ barrier.
-- [ ] Từng phase có đủ arrivals, không double-arrive.
-- [ ] `arriveAndAwaitAdvance`/`awaitAdvance` và timeout methods được dùng đúng.
-- [ ] Lỗi worker, timeout và cancellation có policy forceTerminate/cleanup rõ.
-- [ ] Callback `onAdvance` nằm ở root, không blocking và không thao tác lại cùng Phaser.
-- [ ] Root termination policy hợp với việc các groups có thể rỗng rồi hoạt động lại.
-- [ ] Không dùng `getRegisteredParties` của root như tổng workforce toàn cây.
-- [ ] Memory visibility/partition ownership được đảm bảo, tránh races.
-- [ ] Đã test empty child, lazy registration, group deregister, multi-phase, three-level, timeout.
-- [ ] Chỉ thêm tiering khi benchmark cho thấy lợi ích vượt overhead.
+- [ ] Root/region/team parent links configured properly; every worker has a clear child owner.
+- [ ] Coordinator, if a registered party, arrives each phase.
+- [ ] Child going from 0 to `n>0` increments parent by one party; going from `n` to 0 decrements parent.
+- [ ] Never register a child twice on the parent.
+- [ ] Party count per node does not exceed implementation limits.
+- [ ] Logical parties and executor thread capacity planned separately.
+- [ ] No thread pool starvation from tasks all waiting at the barrier.
+- [ ] Each phase receives exact arrivals, no double-arrives.
+- [ ] `arriveAndAwaitAdvance`/`awaitAdvance` and timeout methods used properly.
+- [ ] Worker errors, timeouts, and cancellation have clear `forceTermination`/cleanup policies.
+- [ ] `onAdvance` callback lives at root, is non-blocking, and never calls back into the same Phaser.
+- [ ] Root termination policy fits whether groups can empty out and resume later.
+- [ ] Never use root's `getRegisteredParties` as total tree workforce.
+- [ ] Memory visibility/partition ownership ensured, avoiding races.
+- [ ] Tested empty child, lazy registration, group deregister, multi-phase, three-level, and timeout.
+- [ ] Add tiering only when benchmarks show gains outweigh overhead.
 
-## 25. Tự kiểm tra
+## 25. Self-check
 
-**1. Child có 500 parties chiếm bao nhiêu ở parent?** Một party, khi child còn ít nhất một party đã đăng ký.
+**1. A child with 500 parties occupies how many slots on its parent?** One party, as long as the child still has at least one registered party.
 
-**2. Child tạo bằng `new Phaser(parent,0)` có chiếm parent party?** Không.
+**2. Does a child created with `new Phaser(parent,0)` occupy a parent party?** No.
 
-**3. Child `bulkRegister(3)` từ 0 làm parent tăng bao nhiêu?** Một.
+**3. A child calls `bulkRegister(3)` from 0; by how much does the parent increment?** One.
 
-**4. Child còn 2, một party `arriveAndDeregister`, parent giảm chưa?** Chưa, child vẫn nonempty.
+**4. A child has 2 remaining, one party calls `arriveAndDeregister`; has the parent decremented yet?** Not yet, the child is still nonempty.
 
-**5. Child từ 1 xuống 0 nhờ `arriveAndDeregister`, parent có tự giảm?** Có.
+**5. A child drops from 1 to 0 via `arriveAndDeregister`; does the parent decrement automatically?** Yes.
 
-**6. Root.getRegisteredParties có là tổng toàn cây?** Không, chỉ tại root.
+**6. Is `root.getRegisteredParties` the total across the entire tree?** No, only at root.
 
-**7. `getRoot()` của grandchild trả gì?** Root ancestor của toàn cây.
+**7. What does `getRoot()` on a grandchild return?** The root ancestor of the entire tree.
 
-**8. `arriveAndAwaitAdvance()` có timeout tham số?** Không; tách arrive và awaitAdvanceInterruptibly để dùng timeout.
+**8. Does `arriveAndAwaitAdvance()` have a timeout parameter?** No; split `arrive` and `awaitAdvanceInterruptibly` to use a timeout.
 
-**9. Timeout có tự rút party?** Không.
+**9. Does timeout automatically withdraw the party?** No.
 
-**10. Trong cây, callback `onAdvance` chạy ở đâu?** Root.
+**10. In a tree, where does the `onAdvance` callback run?** Root.
 
-**11. Root terminated có sống lại chỉ với `register()`?** Không.
+**11. Can a terminated root be revived merely with `register()`?** No.
 
-**12. `forceTermination()` có xóa counts hoặc shutdown executor?** Không.
+**12. Does `forceTermination()` clear counts or shut down the executor?** No.
 
-**13. Một cây tổng 16.000 parties có buộc cần 16.000 threads?** Không.
+**13. Does a tree with 16,000 total parties require 16,000 threads?** No.
 
-**14. Giới hạn 65.535 của implementation áp dụng thế nào?** Trên từng Phaser node, không phải tổng của cây.
+**14. How does the implementation's 65,535 limit apply?** Per Phaser node, not the tree total.
 
-**15. Tiering luôn nhanh hơn flat?** Không, giảm contention nhưng tăng per-operation overhead.
+**15. Is tiering always faster than flat?** No; it reduces contention while increasing per-operation overhead.
 
-**16. Vì sao phase root có thể chờ mãi dù children hoàn tất?** Root còn coordinator/party chưa arrive, hoặc đăng ký dư phantom party.
+**16. Why might the root phase wait forever even though children finished?** Root still has an unarrived coordinator/party, or an extra phantom party was registered.
 
-**17. Vì sao pool cố định ít threads gây starvation?** Các threads đã có thể cùng chờ các tasks chưa được chạy; không đủ execution capacity.
+**17. Why does a fixed pool with too few threads cause starvation?** Existing threads may all wait on tasks not yet started; insufficient execution capacity.
 
-**18. Vì sao không dùng snapshots getArrivedParties để điều khiển phase?** Snapshot có thể đổi ngay; dùng barrier methods.
+**18. Why not use `getArrivedParties` snapshots to drive phases?** Snapshots can change immediately; use barrier methods.
 
-**19. Root callback luôn cần trả false?** Không; trả true khi cần terminate theo lifecycle chính xác.
+**19. Must the root callback always return false?** No; return true when terminating per the exact lifecycle.
 
-**20. Ba ý quan trọng nhất?** **Child nonempty chiếm một party ở parent; toàn cây advance ở root; đo contention trước khi quyết định phân tầng.**
+**20. What are the three most important takeaways?** **A nonempty child occupies one party on its parent; the whole tree advances at root; measure contention before deciding to tier.**
 
-## 26. Nguồn tài liệu chính thức
+## 26. Official documentation sources
 
-- [Oracle Java SE 25 — Phaser](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Phaser.html): tiering, registration, arrival/await, timeout, termination, callback, per-node limit và memory consistency.
-- [Oracle Java SE 17 — Phaser](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Phaser.html): bản API tương ứng JDK 17 dùng kiểm thử.
-- [Oracle Java SE 7 — Phaser](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/Phaser.html): xác nhận API gốc từ Java 7, không dùng làm chuẩn thay cho bản hiện hành.
-- [Oracle Java SE 25 — CyclicBarrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): barrier có số parties cố định.
-- [Oracle Java SE 25 — CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): cơ chế một lần, khác reusable Phaser.
-- [Oracle Java SE 25 — ForkJoinPool](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): khi kết hợp với waiting parties và worker capacity.
-- [Oracle Java SE 25 — ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown và lifecycle workers.
-- [Oracle Java SE 25 — Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): chờ workers, timeout và lỗi.
-- [Oracle Java SE 25 — AtomicIntegerArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html): đếm hoàn tất nhiều threads.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): microbenchmark Java/JVM.
+- [Oracle Java SE 25 — Phaser](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Phaser.html): tiering, registration, arrival/await, timeouts, termination, callbacks, per-node limits, and memory consistency.
+- [Oracle Java SE 17 — Phaser](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Phaser.html): API version corresponding to JDK 17 used for testing.
+- [Oracle Java SE 7 — Phaser](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/Phaser.html): confirms original Java 7 API; do not use as reference over current releases.
+- [Oracle Java SE 25 — CyclicBarrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): barrier with fixed party count.
+- [Oracle Java SE 25 — CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): one-shot mechanism, distinct from reusable Phaser.
+- [Oracle Java SE 25 — ForkJoinPool](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): when combining with waiting parties and worker capacity.
+- [Oracle Java SE 25 — ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown and worker lifecycles.
+- [Oracle Java SE 25 — Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): waiting on workers, timeouts, and errors.
+- [Oracle Java SE 25 — AtomicIntegerArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html): multi-threaded completion counters.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): Java/JVM microbenchmarking.
 
-**Kết luận:** `Phaser` phân tầng là một cách tổ chức barrier **vẫn được hỗ trợ trong Java hiện đại**, có ích khi quá nhiều parties tranh chấp trên một Phaser phẳng. Mỗi child nonempty chỉ đại diện **một party** tại parent và tự deregister khi rỗng. Toàn cây có phase chung, callback ở root và termination ảnh hưởng mọi tầng. Hãy thiết kế ownership/arrival/timeout đúng, phân biệt logic parties với threads, rồi **đo** flat và tiered trên workload thực để chọn số nhóm và độ sâu phù hợp.
+**Conclusion:** Tiered `Phaser` is a barrier organization **still supported in modern Java**, useful when too many parties contend on a flat Phaser. Each nonempty child represents only **one party** on its parent and auto-deregisters when empty. The entire tree shares a phase, runs its callback at root, and propagates termination across all levels. Design ownership/arrival/timeouts properly, distinguish logical parties from threads, and **benchmark** flat vs. tiered on realistic workloads to pick the right group count and depth.

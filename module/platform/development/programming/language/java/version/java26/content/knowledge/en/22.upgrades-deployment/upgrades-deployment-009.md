@@ -1,48 +1,48 @@
-# Đóng gói runtime, triển khai từng bước và theo dõi kết quả
+# Packaging the Runtime, Rolling Out Incrementally, and Monitoring Results
 
-Triển khai ứng dụng Java 26 cần quản lý cả ứng dụng lẫn runtime đang chạy nó. Một file JAR mới không đủ nếu production vẫn dùng JDK cũ, thiếu module, thiếu provider được nạp qua `ServiceLoader` hoặc giữ một custom runtime chưa nhận bản vá bảo mật. Quy trình tốt tạo ra artifact có thể tái lập, kiểm thử đúng runtime đích, đưa phiên bản mới tới một phần traffic trước, theo dõi số liệu và có cách quay lại bản ổn định.
+Deploying Java 26 applications requires managing both the application and the runtime executing it. A new JAR alone is insufficient if production still runs an older JDK, lacks modules, misses providers loaded via `ServiceLoader`, or retains a custom runtime missing security patches. A sound workflow produces reproducible artifacts, tests on the exact target runtime, shifts a fraction of traffic to the new release first, monitors metrics, and keeps a path back to a known-good release.
 
-JDK 26 cung cấp `jlink` để tạo runtime image chỉ gồm các module cần thiết và `jpackage` để đóng gói ứng dụng cùng runtime thành application image hoặc installer theo nền tảng. Đây là công cụ phát hành ổn định, không phải preview/incubator. Với triển khai server, có thể đưa custom runtime vào container; với desktop app, có thể tạo gói cài đặt native cho Windows, macOS hoặc Linux.
+JDK 26 provides `jlink` to assemble runtime images containing only needed modules and `jpackage` to bundle the application and runtime into a platform-specific application image or installer. These are stable release tools, not preview/incubator features. For server deployments, custom runtimes can go inside containers; for desktop apps, native installers can be produced for Windows, macOS, or Linux.
 
-## 1. Chọn hình thức đóng gói phù hợp
+## 1. Choose the right packaging format
 
-Trước khi tạo artifact, xác định ứng dụng được phân phối và vận hành ở đâu:
+Before building artifacts, determine where the application is distributed and operated:
 
-| Hình thức | Nội dung phát hành | Trường hợp phù hợp | Trách nhiệm cập nhật runtime |
+| Format | Delivered contents | Best fit | Runtime update responsibility |
 |---|---|---|---|
-| Executable JAR | Ứng dụng và dependency; máy đích tự cài JRE/JDK tương thích | Server đã có runtime chuẩn hóa, triển khai bằng container/runtime platform | Đội vận hành cập nhật runtime nền |
-| `jlink` runtime image | Custom Java runtime chứa các module được chọn | Muốn runtime gọn, cố định module và kiểm soát phiên bản Java | Đội phát triển/đội phát hành phải rebuild image khi JDK có bản vá |
-| `jpackage` application image | Launcher, ứng dụng, dependency và runtime | Kiểm thử bundle tự chứa hoặc phân phối nội bộ | Đội phát hành cập nhật bundle cùng runtime |
-| `jpackage` native installer | Application image trong gói cài đặt như MSI, EXE, DEB, RPM, PKG hoặc DMG | Phần mềm desktop hoặc ứng dụng cài trên máy người dùng | Đội phát hành xây dựng và phát hành installer mới |
-| Container image | Ứng dụng, runtime và các file hệ thống cần thiết trong image | Dịch vụ server, orchestrator và môi trường cloud | Đội vận hành rebuild/publish image khi runtime hoặc base image cần vá |
+| Executable JAR | Application and dependencies; target host supplies compatible JRE/JDK | Servers with standardized runtimes, container/runtime platforms | Operations team updates the base runtime |
+| `jlink` runtime image | Custom Java runtime containing selected modules | Lean runtime, pinned modules, and strict Java version control | Dev/release team must rebuild image when JDK patches arrive |
+| `jpackage` application image | Launcher, application, dependencies, and runtime | Testing self-contained bundles or internal distribution | Release team ships updated bundle with runtime |
+| `jpackage` native installer | Application image inside MSI, EXE, DEB, RPM, PKG, or DMG installer | Desktop software or user-installed applications | Release team builds and distributes new installers |
+| Container image | Application, runtime, and required OS files inside an image | Server services, orchestrators, and cloud environments | Operations team rebuilds/publishes image when runtime or base image needs patching |
 
-`jpackage` có thể đóng gói ứng dụng modular và non-modular. Nếu không truyền runtime image có sẵn, công cụ dùng `jlink` để tạo runtime dựa trên module cần thiết. Gói tạo ra có thể chứa launcher, JAR/module, runtime và cấu hình JVM; người dùng không cần cài Java riêng. Xem [Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) và [jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html).
+`jpackage` can package both modular and non-modular applications. Unless supplied a prebuilt runtime image, it invokes `jlink` to assemble a runtime based on required modules. The resulting package can bundle the launcher, JARs/modules, runtime, and JVM options; users need no separate Java installation. See [Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) and [jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html).
 
-## 2. Chốt JDK và môi trường build
+## 2. Lock down the JDK and build environment
 
-Runtime image phải được tạo từ JDK có phiên bản và vendor đã chọn cho sản phẩm. Lưu lại tối thiểu:
+The runtime image must be created from the JDK version and vendor chosen for the product. Record at minimum:
 
-- JDK vendor, full version string và build number.
-- Hệ điều hành, CPU architecture và loại libc/base image nếu triển khai Linux container.
-- Phiên bản compiler target (`--release`) và phiên bản dependency.
-- JVM options, module list, locale, timezone data và các provider cần thiết.
-- Mã commit, build ID, checksum artifact và SBOM nếu pipeline cung cấp.
+- JDK vendor, full version string, and build number.
+- Operating system, CPU architecture, and libc/base image for Linux containers.
+- Compiler target version (`--release`) and dependency versions.
+- JVM options, module list, locale, timezone data, and required providers.
+- Commit hash, build ID, artifact checksums, and SBOM if produced by the pipeline.
 
-Không dùng `java --version` của máy developer làm bằng chứng rằng CI hoặc production đang chạy cùng runtime. Kiểm tra phiên bản trong từng môi trường và lưu nó cùng release metadata.
+Do not use `java --version` from a developer laptop as proof that CI or production runs the same runtime. Inspect the version in each environment and store it with release metadata.
 
-JDK 26 là một feature release; chính sách hỗ trợ và thời gian nhận bản vá phụ thuộc nhà cung cấp JDK. Chọn vendor/distribution có lịch cập nhật phù hợp với yêu cầu vận hành, sau đó pin một build đã được phê duyệt. Trước mỗi lần phát hành, kiểm tra security release notes của vendor và cập nhật lên bản vá còn được hỗ trợ.
+JDK 26 is a feature release; support policies and patch timelines depend on the JDK vendor. Pick a vendor/distribution whose update cadence matches operational requirements, then pin an approved build. Before each release, review vendor security release notes and update to a supported patch.
 
-### 2.1. Build theo đúng nền tảng đích
+### 2.1. Build on the exact target platform
 
-`jpackage` tạo native package cho nền tảng đang chạy công cụ. Gói Windows, macOS và Linux cần được build trên hệ điều hành tương ứng; các định dạng như MSI, DMG, DEB và RPM không được tạo cross-platform từ một host duy nhất. Hãy cấu hình build matrix theo OS và kiến trúc CPU mà sản phẩm hỗ trợ. Chi tiết xem [Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html).
+`jpackage` generates native packages for the platform executing the tool. Windows, macOS, and Linux packages must be built on their respective operating systems; formats such as MSI, DMG, DEB, and RPM cannot be cross-built from a single host. Configure a build matrix covering every OS and CPU architecture your product supports. See [Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html).
 
-JDK 26 cũng siết kiểm tra khi `jlink` cross-link runtime image: các standard/JDK modules của runtime đích phải khớp chính xác version/update và vendor với JDK chạy `jlink`. Không ghép `jlink` của vendor/build này với JMODs của vendor/build khác. Cách an toàn là build runtime trên đúng nền tảng đích bằng cùng JDK distribution đã được pin. Chi tiết nằm trong [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html).
+JDK 26 also tightens `jlink` cross-linking checks: standard/JDK modules for the target runtime must match the exact version/update and vendor of the JDK running `jlink`. Do not mix `jlink` from one vendor/build with JMODs from another vendor/build. The safest approach is building the runtime on the target platform using the exact pinned JDK distribution. See [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html).
 
-## 3. Xác định module cần có trong runtime
+## 3. Identify modules required in the runtime
 
-`jlink` tạo runtime image từ các module và toàn bộ dependency bắc cầu của chúng. Với ứng dụng modular, module chính thường là root module. Với ứng dụng non-modular, cần phân tích các thư viện và chọn module phù hợp nếu muốn tạo runtime nhỏ hơn.
+`jlink` builds a runtime image from modules and all their transitive dependencies. For modular applications, the main module is normally the root module. For non-modular applications, analyze libraries and select appropriate modules to produce a smaller runtime.
 
-`jdeps` giúp phân tích dependency tĩnh:
+`jdeps` helps analyze static dependencies:
 
 ```bash
 jdeps --multi-release 26 --print-module-deps \
@@ -50,11 +50,11 @@ jdeps --multi-release 26 --print-module-deps \
   build/app.jar
 ```
 
-Kết quả là danh sách module JDK được phát hiện qua dependency mà công cụ phân tích được. Đây là điểm bắt đầu, không phải danh sách đầy đủ trong mọi ứng dụng. Reflection, class name được tạo lúc chạy, JDBC driver, logging provider, service loading, native library và cấu hình plugin có thể yêu cầu module hoặc file bổ sung mà static analysis không suy ra được. Hãy kiểm tra integration test và các đường chạy production trước khi loại module.
+The output lists JDK modules detected through static dependencies that the tool can inspect. Treat this as a starting point, not an exhaustive list for every application. Reflection, dynamically computed class names, JDBC drivers, logging providers, service loading, native libraries, and plugin configurations may require extra modules or files that static analysis cannot infer. Run integration tests and production workflows before pruning modules.
 
-### 3.1. Tạo custom runtime bằng jlink
+### 3.1. Creating a custom runtime with jlink
 
-Ví dụ cho ứng dụng modular có module chính `com.example.inventory`:
+Example for a modular application whose main module is `com.example.inventory`:
 
 ```bash
 jlink \
@@ -68,22 +68,22 @@ jlink \
   --output build/runtime
 ```
 
-Giải thích các tùy chọn:
+Explanation of options:
 
-- `--module-path` chỉ nơi tìm JMOD và modular JAR. Trong ví dụ Linux/macOS, dấu `:` phân tách path; trên Windows dùng dấu `;`.
-- `--add-modules` chỉ định root module. `jlink` tự thêm các dependency bắc cầu.
-- `--bind-services` thêm service provider modules và dependency của chúng khi ứng dụng dùng `ServiceLoader`.
-- `--strip-debug`, `--no-header-files`, `--no-man-pages` giảm nội dung không cần trong runtime production.
-- `--compress=zip-6` nén resource trong image; hãy đo thời gian khởi động và kích thước trước khi thay đổi mức nén.
-- `--output` là thư mục runtime image đầu ra.
+- `--module-path` specifies where to find JMODs and modular JARs. On Linux/macOS, `:` separates paths; on Windows, use `;`.
+- `--add-modules` names the root module. `jlink` pulls in transitive dependencies automatically.
+- `--bind-services` includes service provider modules and their dependencies when the application uses `ServiceLoader`.
+- `--strip-debug`, `--no-header-files`, `--no-man-pages` trim content unnecessary in production runtimes.
+- `--compress=zip-6` compresses image resources; measure startup time and image size before changing compression levels.
+- `--output` sets the output runtime image directory.
 
-Không thêm hàng loạt module bằng `ALL-MODULE-PATH` chỉ để tránh lỗi thiếu module. Hãy xác định module cần thiết và kiểm tra ứng dụng trên runtime đã thu gọn. Nếu runtime thiếu provider hoặc locale data, thêm module tương ứng có chủ đích.
+Do not blindly add `ALL-MODULE-PATH` merely to dodge missing-module errors. Identify required modules and verify the application on the trimmed runtime. If the runtime lacks providers or locale data, add the specific module intentionally.
 
-### 3.2. Kiểm tra service binding
+### 3.2. Verify service binding
 
-Từ JDK 25, runtime image do `jpackage` tạo không còn bao gồm service bindings theo mặc định. Nếu ứng dụng dùng `ServiceLoader` hoặc cần các provider được tìm qua service binding, hãy truyền `--bind-services` vào tùy chọn `jlink` mà `jpackage` gọi. Khi tự chạy `jlink`, dùng trực tiếp `--bind-services`. Thay đổi này được mô tả trong [JDK 26 Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) và [jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html).
+Starting in JDK 25, runtime images created by `jpackage` no longer include service bindings by default. If the application relies on `ServiceLoader` or providers discovered via service binding, pass `--bind-services` inside the `jlink` options invoked by `jpackage`. When running `jlink` directly, pass `--bind-services`. This change is documented in [JDK 26 Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) and [jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html).
 
-Ví dụ giữ các tùy chọn strip mặc định của `jpackage` và thêm service binding:
+Example keeping `jpackage` default stripping options while adding service binding:
 
 ```bash
 jpackage \
@@ -95,15 +95,15 @@ jpackage \
   --dest build/package
 ```
 
-Không giả định runtime image mới có cùng tập module như image được tạo bằng JDK cũ. Kiểm thử các tính năng nạp driver, logging backend, charset provider, locale và plugin trên đúng image mới.
+Do not assume a new runtime image contains the same module set as one built on an older JDK. Test driver loading, logging backends, charset providers, locales, and plugins on the exact new image.
 
-## 4. Đóng gói ứng dụng bằng jpackage
+## 4. Packaging the application with jpackage
 
-`jpackage` có thể tạo `app-image` để thử trước khi tạo installer. `app-image` chứa launcher và runtime; đây là artifact hữu ích để kiểm tra trực tiếp trên máy sạch mà chưa cần cài đặt. Khi ứng dụng chạy đúng, dùng application image đó làm đầu vào để tạo installer native.
+`jpackage` can produce an `app-image` to test before creating an installer. An `app-image` bundles the launcher and runtime, making it useful for direct testing on clean hosts without installation. Once verified, pass that application image as input to generate native installers.
 
-### 4.1. Ứng dụng non-modular
+### 4.1. Non-modular applications
 
-Ví dụ ứng dụng có `inventory.jar` và các dependency nằm trong `build/dist`:
+Suppose an application has `inventory.jar` and dependencies inside `build/dist`:
 
 ```text
 build/dist/
@@ -112,7 +112,7 @@ build/dist/
   logging-provider.jar
 ```
 
-Tạo application image:
+Create the application image:
 
 ```bash
 jpackage \
@@ -128,11 +128,11 @@ jpackage \
   --dest build/package
 ```
 
-Mọi file trong `--input` được đưa vào application image; classpath mặc định của launcher chứa các JAR được đưa trực tiếp trong thư mục input. `--main-jar` là đường dẫn tương đối với thư mục input. Nếu tự đặt `-cp` hoặc `-classpath` qua `--java-options`, cấu hình đó thay thế classpath mặc định, nên phải liệt kê đủ tất cả JAR cần thiết. Với ứng dụng classpath, `jpackage` tạo runtime chứa tập module JDK mà launcher thông thường cung cấp cho ứng dụng trong unnamed module; nếu cần module bổ sung, khai báo `--add-modules` và kiểm thử lại. Xem [Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) và [Packaging Tool User's Guide](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-tool-user-guide.pdf).
+Every file inside `--input` is copied into the application image; the launcher's default classpath includes JARs placed directly inside the input directory. `--main-jar` is relative to the input directory. If you manually specify `-cp` or `-classpath` via `--java-options`, that overrides the default classpath, so all required JARs must be listed. For classpath applications, `jpackage` creates a runtime containing the JDK modules the standard launcher exposes to unnamed-module apps; if additional modules are needed, specify `--add-modules` and retest. See [Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html) and [Packaging Tool User's Guide](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-tool-user-guide.pdf).
 
-### 4.2. Ứng dụng modular
+### 4.2. Modular applications
 
-Với modular JAR đã đặt trong `build/mods`, có thể tạo application image như sau:
+With modular JARs placed in `build/mods`, create the application image as follows:
 
 ```bash
 jpackage \
@@ -145,7 +145,7 @@ jpackage \
   --dest build/package
 ```
 
-Nếu ứng dụng cần service binding, thêm `--jlink-options` như phần trước. Với runtime image đã được tạo và kiểm thử riêng bằng `jlink`, truyền nó qua `--runtime-image` để `jpackage` sử dụng đúng runtime đã phê duyệt:
+If the application needs service binding, add `--jlink-options` as shown earlier. When using a runtime image built and tested separately with `jlink`, pass `--runtime-image` so `jpackage` embeds that exact approved runtime:
 
 ```bash
 jpackage \
@@ -158,61 +158,61 @@ jpackage \
   --dest build/package
 ```
 
-### 4.3. Tạo installer native
+### 4.3. Creating native installers
 
-Sau khi kiểm thử `app-image`, có thể tạo gói theo hệ điều hành:
+After testing `app-image`, generate OS-specific packages:
 
 ```bash
-# Windows: chạy trên Windows và cài công cụ đóng gói cần thiết.
+# Windows: run on Windows with required packaging tools installed.
 jpackage --type msi --name Inventory --app-image build/package/Inventory --dest build/installers
 
-# macOS: chạy trên macOS.
+# macOS: run on macOS.
 jpackage --type dmg --name Inventory --app-image build/package/Inventory --dest build/installers
 
-# Linux: chạy trên Linux.
+# Linux: run on Linux.
 jpackage --type deb --name Inventory --app-image build/package/Inventory --dest build/installers
 ```
 
-Định dạng được hỗ trợ phụ thuộc nền tảng và phần mềm đi kèm. Ví dụ Windows cần WiX cho MSI/EXE theo hướng dẫn JDK; macOS cần công cụ Xcode khi ký gói hoặc tùy chỉnh một số tài nguyên; Linux cần công cụ đóng gói phù hợp với DEB/RPM. Không coi việc lệnh `jpackage` chạy thành công trên máy build là bằng chứng installer sẽ cài được trên mọi bản phân phối OS. Tham khảo [Packaging Prerequisites](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html).
+Supported formats depend on the platform and companion tooling. For instance, Windows requires WiX for MSI/EXE per JDK docs; macOS requires Xcode tools for signing or customizing certain resources; Linux requires packaging tools matching DEB/RPM. Do not treat a successful `jpackage` run on the build machine as proof that the installer works across all OS distributions. Consult [Packaging Prerequisites](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html).
 
-## 5. Kiểm thử runtime image trước khi phát hành
+## 5. Test the runtime image before release
 
-Một runtime image nhỏ có thể thiếu module mà ứng dụng chỉ dùng trong một chức năng ít được gọi. Kiểm thử phải chạy trên artifact đóng gói, không chỉ chạy classpath trên JDK đầy đủ của máy developer.
+A trimmed runtime image may omit a module used only in a rarely invoked feature. Tests must run against the packaged artifact, not just on the classpath of a full JDK on a developer workstation.
 
-Các bước kiểm tra tối thiểu:
+Minimum checks:
 
-1. Kiểm tra launcher khởi động được và in đúng phiên bản runtime.
-2. Chạy smoke test cho chức năng chính và endpoint readiness/health.
-3. Mở kết nối database, message broker, HTTP client và các external service cần thiết.
-4. Kiểm tra `ServiceLoader`, JDBC driver, logging provider, charset, locale, timezone và TLS certificate.
-5. Kiểm tra đọc/ghi file, quyền thư mục, đường dẫn tương đối và cấu hình JVM.
-6. Kiểm tra shutdown, signal, graceful drain và xử lý restart.
-7. Thử trên máy/VM/container sạch không cài JDK đầy đủ.
+1. Verify the launcher starts and prints the expected runtime version.
+2. Run smoke tests covering core features and readiness/health endpoints.
+3. Open connections to databases, message brokers, HTTP clients, and required external services.
+4. Test `ServiceLoader`, JDBC drivers, logging providers, charsets, locales, timezones, and TLS certificates.
+5. Check file read/write, directory permissions, relative paths, and JVM configs.
+6. Test shutdown, signals, graceful draining, and restart handling.
+7. Test on a clean host/VM/container without a full JDK installed.
 
-Với modular runtime image, có thể kiểm tra danh sách module khi image vẫn giữ công cụ tương ứng. Nếu runtime đã strip native commands, hãy thực hiện phân tích module trong bước build trước khi strip và xác minh bằng integration test trên image cuối.
+For modular runtime images, inspect the module list while tools are still present in the image. If native commands were stripped from the runtime, perform module analysis during the build before stripping and verify with integration tests on the final image.
 
-### 5.1. Kiểm thử launcher và phiên bản
+### 5.1. Testing the launcher and version
 
-Với application image, chạy launcher do `jpackage` tạo thay vì chạy `java -jar` từ JDK của máy:
+For application images, invoke the `jpackage`-generated launcher instead of running `java -jar` from a system JDK:
 
 ```bash
-# Tên và đường dẫn launcher phụ thuộc nền tảng.
+# Launcher name and path vary by platform.
 build/package/Inventory/bin/Inventory --version
 ```
 
-Nếu ứng dụng chưa có option `--version`, cung cấp một lệnh chẩn đoán hoặc log startup ghi lại `Runtime.version()`, `java.vendor`, `java.home` và application build ID. Không log secret hoặc giá trị cấu hình nhạy cảm.
+If the application lacks a `--version` flag, provide a diagnostic command or startup log printing `Runtime.version()`, `java.vendor`, `java.home`, and application build ID. Never log secrets or sensitive configuration values.
 
-### 5.2. Kiểm tra tương thích cấu hình
+### 5.2. Testing configuration compatibility
 
-Tách cấu hình ra khỏi artifact. Cùng một image có thể chạy ở staging và production với cấu hình khác nhau, nhưng cần quản lý schema cấu hình và default rõ ràng. Secrets phải lấy từ secret manager hoặc cơ chế bảo mật của môi trường, không đóng gói vào JAR, runtime image, Docker layer hoặc file launcher properties.
+Keep configuration separate from the artifact. The same image can run in staging and production with different settings, provided configuration schemas and defaults are cleanly managed. Secrets must come from a secret manager or platform security mechanism, never baked into JARs, runtime images, Docker layers, or launcher properties files.
 
-Ghi lại các JVM options quan trọng và kiểm tra chúng trên JDK 26. Tránh truyền các option nội bộ/unsupported chỉ để làm build chạy; option đó có thể đổi hoặc bị loại bỏ giữa các bản cập nhật. Dùng `java -X`/`java --help` của runtime mục tiêu để xác nhận option được hỗ trợ.
+Document key JVM options and verify them on JDK 26. Avoid passing internal/unsupported options just to make builds work; those options may change or vanish across updates. Use `java -X`/`java --help` on the target runtime to confirm option support.
 
-## 6. Đóng gói trong container
+## 6. Packaging in containers
 
-Với dịch vụ server, container image thường là artifact triển khai. Có thể tạo custom runtime bằng `jlink` ở build stage, rồi chỉ copy runtime và ứng dụng cần thiết sang final image. Chọn builder và final base image tương thích về OS, kiến trúc, libc và thư viện native; không copy runtime được build cho glibc sang một image musl rồi mặc định nó sẽ chạy.
+For server services, a container image is typically the deployment artifact. You can assemble a custom runtime using `jlink` in a build stage, then copy only the runtime and application into the final image. Ensure the builder and final base image match in OS, architecture, libc, and native libraries; never copy a runtime built for glibc into a musl image and expect it to run.
 
-Dockerfile dưới đây là khung minh họa; thay image, lệnh build và đường dẫn theo dự án:
+The Dockerfile below is an illustrative skeleton; adjust images, build commands, and paths for your project:
 
 ```dockerfile
 FROM <jdk-26-builder-image> AS build
@@ -220,7 +220,7 @@ WORKDIR /workspace
 COPY . .
 RUN ./mvnw -B package
 
-# Với ứng dụng modular, build custom runtime bằng đúng JDK đã pin.
+# For modular apps, build a custom runtime with the exact pinned JDK.
 RUN jlink \
     --module-path "$JAVA_HOME/jmods:build/mods" \
     --add-modules com.example.inventory \
@@ -240,221 +240,221 @@ ENV PATH="/opt/java/bin:${PATH}"
 ENTRYPOINT ["/opt/java/bin/java", "-jar", "/app/app.jar"]
 ```
 
-Nếu ứng dụng không modular, thay bước `jlink` bằng cách tạo runtime phù hợp qua `jpackage` hoặc sử dụng một JRE image đã được phê duyệt. Dockerfile chỉ là ví dụ cấu trúc; các lệnh `groupadd`/`useradd` và thư viện hệ thống phụ thuộc final base image.
+If the application is non-modular, replace the `jlink` step by building a suitable runtime via `jpackage` or using an approved JRE image. This Dockerfile is strictly a structural example; `groupadd`/`useradd` commands and system packages depend on the final base image.
 
-Các nguyên tắc vận hành container:
+Container operational principles:
 
-- Pin image theo digest trong release build; tag có thể thay đổi theo thời gian.
-- Dùng user không phải root, filesystem read-only nếu ứng dụng cho phép, và cấp quyền ghi riêng cho thư mục cần thiết.
-- Đặt memory/CPU requests và limits phù hợp; kiểm tra JVM nhận biết container resource limits đúng như dự kiến.
-- Gửi log ra stdout/stderr theo chuẩn nền tảng; không ghi log nhạy cảm vào layer hoặc volume dùng chung thiếu kiểm soát.
-- Đảm bảo process Java nhận SIGTERM và có thời gian graceful shutdown trước khi orchestrator gửi SIGKILL.
-- Dùng readiness probe để điều khiển traffic; liveness probe chỉ kiểm tra tiến trình còn hoạt động, tránh restart liên tục khi dependency tạm thời chậm.
-- Không tải JDK hoặc dependency động từ Internet lúc container khởi động production.
+- Pin images by digest in release builds; tags can shift over time.
+- Run as a non-root user, use a read-only filesystem where the app allows, and grant write access only to required directories.
+- Set appropriate memory/CPU requests and limits; verify the JVM detects container resource limits as expected.
+- Stream logs to stdout/stderr per platform standards; avoid writing sensitive logs to image layers or uncontrolled shared volumes.
+- Ensure the Java process receives `SIGTERM` and has enough time for graceful shutdown before the orchestrator sends `SIGKILL`.
+- Use readiness probes to gate traffic; keep liveness probes focused on process health to avoid restart loops when dependencies slow down transiently.
+- Never download JDKs or dependencies dynamically from the internet during production container startup.
 
-## 7. Chuẩn hóa artifact và metadata phát hành
+## 7. Standardize artifacts and release metadata
 
-Mỗi release nên tạo một bộ artifact bất biến. Không rebuild cùng một version tag với nội dung khác nhau sau khi đã triển khai.
+Every release should produce an immutable artifact set. Never overwrite or rebuild the same version tag with different contents once deployed.
 
-Một bộ release metadata nên gồm:
+Release metadata should include:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| Application version | `2.4.0` | Xác định phiên bản logic |
-| Build ID/commit | SHA commit | Truy ngược source |
-| JDK | Vendor, full version, build | Xác định runtime được đóng gói |
-| OS/architecture | Linux x86_64, Windows x64 | Xác định nền tảng artifact |
-| Artifact digest | SHA-256 | Kiểm tra tính toàn vẹn |
-| Dependency manifest/SBOM | Danh sách thư viện và version | Kiểm tra rủi ro dependency |
-| Configuration schema | `config-v7` | Kiểm tra tương thích cấu hình |
-| Database migration | `V42` | Xác định trạng thái schema |
+| Application version | `2.4.0` | Identifies logical release version |
+| Build ID/commit | Commit SHA | Traces back to source |
+| JDK | Vendor, full version, build | Identifies packaged runtime |
+| OS/architecture | `Linux x86_64`, `Windows x64` | Identifies artifact platform |
+| Artifact digest | SHA-256 | Verifies integrity |
+| Dependency manifest/SBOM | Library and version list | Audits dependency risks |
+| Configuration schema | `config-v7` | Validates config compatibility |
+| Database migration | `V42` | Identifies schema state |
 
-Ký artifact hoặc container image theo quy trình của tổ chức. Kiểm tra chữ ký và digest ở bước phát hành/triển khai. Không đưa private signing key vào build log hoặc image. Nếu nền tảng hỗ trợ provenance/attestation, gắn thông tin nguồn build với digest artifact để điều tra sau này.
+Sign artifacts or container images per organizational policy. Verify signatures and digests at release/deployment gates. Never expose private signing keys in build logs or images. Where platforms support provenance/attestation, attach build origin metadata to artifact digests for post-incident investigation.
 
-## 8. Triển khai từng bước
+## 8. Roll out incrementally
 
-Không chuyển toàn bộ traffic sang phiên bản mới ngay khi artifact vừa build xong. Chọn chiến lược phù hợp với khả năng chạy song song, trạng thái dữ liệu và thời gian khởi động.
+Do not shift 100% of traffic to a new release the moment artifacts finish building. Choose a strategy aligned with parallel-run capability, data state, and startup time.
 
-### 8.1. Các chiến lược phổ biến
+### 8.1. Common rollout strategies
 
-| Chiến lược | Cách triển khai | Ưu điểm | Điều cần kiểm soát |
+| Strategy | Deployment pattern | Advantages | What to control |
 |---|---|---|---|
-| Rolling update | Thay từng instance, giữ một phần phiên bản cũ trong lúc cập nhật | Dễ tích hợp với orchestrator | Hai phiên bản phải tương thích đồng thời với API và database |
-| Canary | Đưa bản mới tới một tỷ lệ traffic nhỏ rồi tăng dần | Phát hiện lỗi dưới tải thật với phạm vi ảnh hưởng nhỏ | Phân phối traffic đúng, đo đủ mẫu và có ngưỡng dừng |
-| Blue-green | Chạy hai môi trường độc lập, chuyển traffic từ blue sang green | Rollback nhanh bằng cách chuyển traffic về blue | Tài nguyên chạy song song, session, background job và migration |
-| Shadow traffic | Gửi bản sao request tới phiên bản mới nhưng không cho phép side effect | Đánh giá hành vi mà không ảnh hưởng kết quả người dùng | Loại bỏ side effect, che dữ liệu nhạy cảm và kiểm soát tải |
+| Rolling update | Replaces instances incrementally while keeping old instances serving | Easy orchestrator integration | Both versions must be simultaneously compatible with APIs and databases |
+| Canary | Routes a small share of traffic to the new build, then ramps up | Catches bugs under real load with small blast radius | Accurate traffic splitting, sufficient sample size, and stop thresholds |
+| Blue-green | Runs two independent environments, switching traffic from blue to green | Fast rollback by flipping traffic back to blue | Parallel resource overhead, sessions, background jobs, and migrations |
+| Shadow traffic | Mirrors requests to the new version without side effects | Evaluates behavior without impacting user responses | Suppress side effects, mask sensitive data, and cap load |
 
-Không phải hệ thống nào cũng cần cả bốn chiến lược. Với dịch vụ stateless, canary hoặc blue-green thường dễ áp dụng. Với ứng dụng stateful hoặc desktop installer, cần kế hoạch riêng cho session, dữ liệu cục bộ, cập nhật file và khả năng quay lại phiên bản cũ.
+Not every system needs all four strategies. For stateless services, canary or blue-green is usually straightforward. For stateful apps or desktop installers, plan specifically for sessions, local state, file updates, and downgrading to previous versions.
 
-### 8.2. Ví dụ canary theo từng đợt
+### 8.2. Example staged canary rollout
 
-Một lộ trình minh họa cho service có thể là:
+An illustrative rollout path for a service:
 
-1. **Staging:** chạy artifact cuối cùng với cấu hình gần production, kiểm thử migration, tải, shutdown và rollback.
-2. **Canary nhỏ:** chuyển khoảng 1–5% traffic hoặc một nhóm instance sang version mới.
-3. **Tăng tải:** nếu số liệu ổn định, tăng lên 10–25%, sau đó 50% và 100% theo các cửa sổ quan sát đã định.
-4. **Theo dõi sau rollout:** tiếp tục quan sát lỗi, latency, CPU, memory, GC, queue và business metrics sau khi đạt 100%.
-5. **Kết thúc rollback window:** chỉ gỡ bản cũ khi đã xác nhận bản mới ổn định và dữ liệu có thể phục hồi theo chính sách.
+1. **Staging:** run the final artifact with production-like config; test migrations, load, shutdown, and rollback.
+2. **Small canary:** shift roughly 1–5% of traffic or a small instance group to the new version.
+3. **Ramp traffic:** if metrics hold steady, increase to 10–25%, then 50%, then 100% across defined observation windows.
+4. **Post-rollout observation:** keep monitoring errors, latency, CPU, memory, GC, queues, and business metrics after reaching 100%.
+5. **Close rollback window:** retire old builds only after confirming stability and data recoverability per policy.
 
-Các tỷ lệ và khoảng thời gian trên chỉ là ví dụ; chọn theo lưu lượng, mức độ rủi ro và khả năng chạy song song của hệ thống. Không tăng tỷ lệ chỉ vì đã hết một khoảng thời gian nếu số lượng request còn quá ít để có kết luận.
+These percentages and windows are illustrative; tune them to your traffic volume, risk profile, and parallel-run constraints. Do not advance stages solely because a timer elapsed if request volume was too low to draw conclusions.
 
 ```mermaid
 flowchart TD
-    B[Build artifact và runtime image] --> T[Staging: smoke, integration, load, rollback]
+    B[Build artifact and runtime image] --> T[Staging: smoke, integration, load, rollback]
     T --> C[Canary: 1–5% traffic]
-    C --> M{Error, latency và resource ổn định?}
-    M -->|Không| R[Stop rollout, chuyển traffic về bản cũ]
-    M -->|Có| P[Increase traffic: 10–25%]
-    P --> Q{Metrics vẫn đạt ngưỡng?}
-    Q -->|Không| R
-    Q -->|Có| H[50% rồi 100%]
-    H --> O[Theo dõi sau rollout]
+    C --> M{Errors, latency, and resources stable?}
+    M -->|No| R[Halt rollout, route traffic back to old build]
+    M -->|Yes| P[Increase traffic: 10–25%]
+    P --> Q{Metrics still within thresholds?}
+    Q -->|No| R
+    Q -->|Yes| H[50% then 100%]
+    H --> O[Post-rollout monitoring]
 ```
 
-### 8.3. Blue-green và rollback
+### 8.3. Blue-green and rollback
 
-Với blue-green, blue là phiên bản đang phục vụ, green là phiên bản mới. Triển khai green song song, chạy smoke test qua endpoint nội bộ, sau đó chuyển load balancer/service routing sang green. Giữ blue sẵn sàng trong thời gian rollback window.
+In blue-green, blue serves live traffic while green holds the new release. Deploy green in parallel, run smoke tests against an internal endpoint, then switch load balancer/service routing to green. Keep blue ready throughout the rollback window.
 
-Rollback không chỉ là đổi image tag. Cần xác nhận:
+Rollback is more than swapping an image tag. Verify:
 
-- Database schema mới vẫn tương thích với code blue.
-- Message/event được phát ra bởi green có thể được code blue đọc.
-- Background job không chạy trùng khi hai môi trường cùng hoạt động.
-- Session/cache không chứa format chỉ code green hiểu.
-- Traffic đã drain khỏi instance cần dừng và request đang chạy được xử lý theo timeout.
+- The new database schema remains compatible with blue code.
+- Messages/events emitted by green can be consumed by blue code.
+- Background jobs do not duplicate work while both environments coexist.
+- Sessions/caches do not hold formats understood only by green code.
+- Traffic drains from stopped instances and in-flight requests respect timeouts.
 
-Với database, ưu tiên migration theo mô hình expand-contract: thêm schema tương thích trước, deploy code có thể đọc cả schema cũ/mới, chuyển dữ liệu, rồi chỉ xóa cột hoặc constraint cũ sau khi không còn phiên bản cũ sử dụng. Không thực hiện migration phá hủy dữ liệu trước khi rollback window kết thúc.
+For databases, prefer expand-contract migrations: add compatible schema structures first, deploy code capable of reading both old and new schemas, backfill data, and drop old columns or constraints only after no old version remains active. Never run destructive migrations before the rollback window closes.
 
-## 9. Theo dõi kết quả sau triển khai
+## 9. Monitor results after deployment
 
-Theo dõi cả chỉ số kỹ thuật và kết quả nghiệp vụ. Một bản deploy có thể khỏe về CPU nhưng lỗi ở chức năng thanh toán, đồng bộ hoặc xử lý message; vì vậy health check phải được bổ sung bằng business metrics.
+Track both technical metrics and business outcomes. A deployment can look healthy on CPU while failing payments, synchronization, or message processing; health checks must be paired with business metrics.
 
-### 9.1. Nhóm metric cần quan sát
+### 9.1. Metric groups to watch
 
-| Nhóm | Metric gợi ý | Dấu hiệu cần điều tra |
+| Category | Suggested metrics | Signals requiring investigation |
 |---|---|---|
-| Availability | Readiness, success rate, HTTP 5xx, restart count | Instance không sẵn sàng, lỗi tăng sau chuyển traffic |
-| Latency | p50, p95, p99, timeout, queue wait | Tail latency tăng dù trung bình ổn định |
-| Throughput | Request/s, job/s, message/s | Throughput giảm hoặc queue backlog tăng |
-| JVM memory | Heap used/after GC, metaspace, direct memory, RSS | OOM, memory growth hoặc native memory tăng |
-| GC | Collection count/time, pause distribution, GC CPU | Pause dài, CPU GC tăng, allocation pressure |
-| CPU | Process CPU, throttling, load, thread count | Container bị throttle hoặc contention |
-| Dependency | DB pool, connection error, retry, broker lag | Bản mới tạo tải bất thường lên dependency |
-| Business | Orders completed, payment success, event processing delay | Ứng dụng chạy nhưng nghiệp vụ sai hoặc thất thoát |
-| Deployment | Version/build ID, artifact digest, config version | Instance chạy nhầm artifact hoặc cấu hình |
+| Availability | Readiness, success rate, HTTP 5xx, restart count | Instances unready, errors rising after traffic shift |
+| Latency | p50, p95, p99, timeouts, queue wait | Tail latency rising despite stable averages |
+| Throughput | Requests/s, jobs/s, messages/s | Throughput drops or queue backlog grows |
+| JVM memory | Heap used/after GC, metaspace, direct memory, RSS | OOMs, memory growth, or rising native memory |
+| GC | Collection count/time, pause distribution, GC CPU | Long pauses, rising GC CPU, allocation pressure |
+| CPU | Process CPU, throttling, load, thread count | Container throttling or lock contention |
+| Dependencies | DB pool, connection errors, retries, broker lag | New release puts abnormal load on dependencies |
+| Business | Completed orders, payment success, event processing lag | App runs cleanly yet business logic fails or drops data |
+| Deployment | Version/build ID, artifact digest, config version | Instances running wrong artifact or configuration |
 
-Gắn application version và build ID vào log/metrics/traces để so sánh bản cũ và bản mới trong cùng cửa sổ thời gian. Không dùng label cardinality cao như request ID hoặc user ID làm metric label; đặt chúng trong trace/log có kiểm soát.
+Tag logs, metrics, and traces with application version and build ID to compare old and new builds across the same time window. Avoid high-cardinality labels like request ID or user ID on metrics; keep those in controlled logs/traces.
 
-### 9.2. Đặt ngưỡng dừng rollout trước khi bắt đầu
+### 9.2. Define rollout stop thresholds before starting
 
-Ngưỡng dừng phải dựa trên SLO và baseline của hệ thống. Ví dụ minh họa:
+Stop thresholds must derive from system SLOs and baselines. Illustrative examples:
 
-- Error rate của canary vượt baseline một ngưỡng đã thống nhất trong nhiều cửa sổ liên tiếp.
-- p95 hoặc p99 vượt SLO hoặc tăng đáng kể so với nhóm control.
-- Readiness fail, restart/OOM tăng hoặc queue backlog không giảm.
-- DB connection pool cạn, retry tăng hoặc dependency bị quá tải.
-- Business success rate giảm dù HTTP status vẫn là 2xx.
+- Canary error rate exceeds baseline by an agreed threshold across consecutive windows.
+- p95 or p99 breaches SLO or jumps significantly above the control group.
+- Readiness fails, restarts/OOMs spike, or queue backlogs fail to drain.
+- DB connection pool saturates, retries surge, or dependencies overload.
+- Business success rate drops even though HTTP statuses remain 2xx.
 
-Khi một ngưỡng nghiêm trọng bị vi phạm, dừng tăng traffic và thực hiện rollback theo playbook. Không chờ đủ tất cả metric cùng xấu; một lỗi dữ liệu hoặc bảo mật có thể yêu cầu dừng ngay lập tức.
+When a critical threshold is breached, halt traffic ramp-up and execute the rollback playbook. Do not wait for every metric to turn red; a single data-integrity or security failure may require immediate halt.
 
-### 9.3. Phân biệt readiness và liveness
+### 9.3. Distinguish readiness and liveness
 
-- **Readiness:** instance có đủ điều kiện nhận traffic hay chưa. Khi startup còn warmup, đang drain hoặc dependency bắt buộc chưa sẵn sàng, readiness có thể false.
-- **Liveness:** tiến trình có còn hoạt động và có khả năng tự phục hồi hay không. Không nên đánh dấu liveness fail chỉ vì database tạm thời chậm, nếu việc restart liên tục sẽ làm tình hình tệ hơn.
-- **Startup probe:** cho phép ứng dụng có thời gian khởi động dài mà không bị liveness probe kết luận quá sớm.
+- **Readiness:** whether an instance is fit to receive traffic. During warm-up, draining, or when a mandatory dependency is unready, readiness may be false.
+- **Liveness:** whether the process is alive and capable of self-recovery. Do not fail liveness merely because a database is temporarily slow if repeated restarts would worsen the outage.
+- **Startup probe:** gives slow-starting applications time to initialize without premature liveness kills.
 
-Health endpoint nên nhanh, có timeout ngắn và không tạo tải lớn lên dependency. Tách endpoint kiểm tra tiến trình khỏi endpoint kiểm tra toàn bộ dependency nếu hệ thống orchestrator cần hai quyết định khác nhau.
+Health endpoints should be fast, use short timeouts, and avoid heavy dependency load. Separate process-liveness endpoints from deep dependency-readiness endpoints when orchestrators need distinct signals.
 
-## 10. Quản lý cấu hình, secrets và dữ liệu
+## 10. Manage configuration, secrets, and data
 
-Giữ artifact bất biến giữa staging và production; thay đổi môi trường thông qua cấu hình được quản lý riêng. Không build một JAR khác chỉ để thay URL database hoặc API key.
+Keep artifacts immutable between staging and production; inject environment differences via separately managed configuration. Never rebuild a JAR solely to swap a database URL or API key.
 
-Các quy tắc quan trọng:
+Key rules:
 
-- Không lưu password, token, private key hoặc certificate bí mật trong JAR, `jpackage` image, Dockerfile, image layer hoặc command line có thể bị ghi vào process listing.
-- Dùng secret manager, mounted secret hoặc cơ chế credential của nền tảng; cấp quyền tối thiểu và có lịch xoay vòng.
-- Validate cấu hình ngay lúc startup; lỗi cấu hình phải hiển thị rõ trong log an toàn và khiến readiness fail.
-- Version hóa schema cấu hình; nếu đổi tên hoặc kiểu biến môi trường, triển khai tương thích trong giai đoạn chuyển tiếp.
-- Kiểm tra quyền ghi của thư mục log, temp, cache và file upload khi chạy dưới user không phải root.
-- Không ghi toàn bộ environment variables vào log để chẩn đoán; chúng có thể chứa secrets.
+- Never store passwords, tokens, private keys, or secret certificates inside JARs, `jpackage` images, Dockerfiles, image layers, or command-line arguments visible in process listings.
+- Use a secret manager, mounted secrets, or platform credential providers with least privilege and rotation schedules.
+- Validate configuration at startup; invalid config should log safely and clearly and fail readiness.
+- Version configuration schemas; when renaming or retyping environment variables, support both during transition periods.
+- Verify write permissions for log, temp, cache, and upload directories when running as non-root.
+- Never dump all environment variables into diagnostic logs; they may contain secrets.
 
-## 11. Cập nhật và vá custom runtime
+## 11. Updating and patching custom runtimes
 
-Runtime do `jlink` tạo là một bản runtime riêng. Nó không tự động thay thế các module hoặc thư viện khi vendor phát hành CPU/security update. Đội phát triển chịu trách nhiệm tạo lại runtime image, chạy test và phát hành artifact mới. Tài liệu `jlink` nêu rõ trách nhiệm cập nhật custom runtime thuộc về nhà phát triển: [The jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html).
+A `jlink`-built runtime is a standalone distribution. It does not automatically pick up updated modules or libraries when a vendor publishes CPU/security updates. The development team is responsible for rebuilding the runtime image, testing, and releasing new artifacts. The `jlink` documentation explicitly states that updating custom runtimes is the developer's responsibility: [The jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html).
 
-Quy trình cập nhật nên gồm:
+The update workflow should include:
 
-1. Theo dõi security advisories và release notes của vendor JDK, base OS và dependency.
-2. Chọn JDK patch build còn được hỗ trợ, cùng vendor/version cho cả JDK và JMODs dùng để `jlink`.
-3. Rebuild custom runtime hoặc container image từ base image đã vá.
-4. Chạy regression, integration, startup, load và security tests trên artifact mới.
-5. Phát hành theo canary/blue-green, quan sát metrics và giữ phương án rollback.
-6. Xác nhận tất cả instance đã chạy build mới; gỡ image cũ theo retention policy sau rollback window.
+1. Monitoring security advisories and release notes for the JDK vendor, base OS, and dependencies.
+2. Selecting a supported JDK patch build with matching vendor/version for both the JDK and JMODs used by `jlink`.
+3. Rebuilding the custom runtime or container image from a patched base image.
+4. Running regression, integration, startup, load, and security tests on the new artifact.
+5. Rolling out via canary/blue-green, monitoring metrics, and keeping rollback ready.
+6. Confirming all instances run the new build; retiring old images per retention policy after the rollback window.
 
-Đừng chỉ cập nhật JDK trên máy build rồi tiếp tục phát hành runtime image cũ. Cũng không trộn runtime image tạo từ một vendor/update với JDK tools hoặc JMODs từ vendor/update khác.
+Do not merely update the JDK on the build machine while continuing to ship an old runtime image. Likewise, never mix a runtime image built from one vendor/update with JDK tools or JMODs from another vendor/update.
 
-## 12. Lỗi triển khai thường gặp
+## 12. Common deployment failures
 
-| Vấn đề | Nguyên nhân thường gặp | Hướng xử lý |
+| Issue | Common cause | Remediation |
 |---|---|---|
-| Ứng dụng thiếu module khi chạy custom runtime | `jdeps` không thấy reflection hoặc service loading | Xem stack trace, phân tích service provider và thêm module cần thiết |
-| JDBC/logging provider không được tìm thấy | Runtime từ JDK 25+ không bind service provider mặc định qua `jpackage` | Thêm `--bind-services` hoặc khai báo provider module tường minh |
-| Runtime image không chạy trên host đích | Khác OS, CPU architecture, libc hoặc native library | Build trên target platform/base image tương thích và test trên máy sạch |
-| `jlink` từ chối module path | Vendor hoặc version/update của JMOD không khớp JDK chạy `jlink` | Đồng bộ full version và vendor của bộ JDK/module |
-| Installer chạy trên máy build nhưng lỗi máy người dùng | Thiếu OS dependency, permission, certificate hoặc native library | Test installer trên VM sạch của từng OS/architecture |
-| Bản mới khởi động nhưng readiness fail | Cấu hình sai, migration chưa chạy, dependency chưa sẵn sàng | Kiểm tra startup log, config schema và migration status |
-| Rollback gây lỗi dữ liệu | Migration phá hủy hoặc message format không tương thích | Dùng expand-contract và giữ backward compatibility |
-| CPU/memory tăng sau rollout | JVM options, heap sizing, GC hoặc workload khác baseline | So sánh cùng cửa sổ tải, JFR/GC logs và container throttling |
-| Canary xanh nhưng nghiệp vụ lỗi | Chỉ theo dõi HTTP/health, thiếu business metric | Bổ sung success rate và invariant nghiệp vụ |
-| Runtime chứa lỗ hổng dù JAR mới | Custom runtime không được rebuild sau JDK patch | Rebuild runtime/image và triển khai lại toàn bộ instance |
+| Application misses modules in custom runtime | `jdeps` missed reflection or service loading | Inspect stack trace, analyze service providers, and add needed modules |
+| JDBC/logging provider not found | JDK 25+ `jpackage` runtimes do not bind service providers by default | Add `--bind-services` or declare provider modules explicitly |
+| Runtime image fails to run on target host | Differing OS, CPU architecture, libc, or native libraries | Build on compatible target platform/base image and test on clean host |
+| `jlink` rejects module path | Vendor or version/update of JMODs mismatches `jlink` JDK | Align full version and vendor across JDK and JMODs |
+| Installer works on build host, fails on user host | Missing OS dependencies, permissions, certificates, or native libs | Test installers on clean VMs per OS/architecture |
+| New build starts, fails readiness | Misconfiguration, pending migrations, or unready dependencies | Inspect startup logs, config schema, and migration status |
+| Rollback corrupts or fails on data | Destructive migration or incompatible message format | Use expand-contract and preserve backward compatibility |
+| CPU/memory rises after rollout | JVM options, heap sizing, GC, or workload differs from baseline | Compare identical load windows, JFR/GC logs, and container throttling |
+| Canary is green yet business fails | Monitoring only HTTP/health without business metrics | Add business success rates and invariant checks |
+| Runtime remains vulnerable despite new JAR | Custom runtime was not rebuilt after a JDK patch | Rebuild runtime/image and redeploy all instances |
 
-## 13. Checklist phát hành Java 26
+## 13. Java 26 release checklist
 
-### Trước build
+### Before build
 
-- [ ] Chọn JDK vendor/build và pin version cho compile, `jlink`, `jpackage`.
-- [ ] Xác định OS/CPU architecture đích và chuẩn bị build runner tương ứng.
-- [ ] Phân tích module bằng `jdeps`, rà soát reflection, service loading và native dependencies.
-- [ ] Xác định cấu hình, secrets, database migration và rollback compatibility.
+- [ ] Selected JDK vendor/build and pinned version for compile, `jlink`, and `jpackage`.
+- [ ] Identified target OS/CPU architectures and prepared matching build runners.
+- [ ] Analyzed modules with `jdeps` and audited reflection, service loading, and native dependencies.
+- [ ] Verified configurations, secrets, database migrations, and rollback compatibility.
 
-### Khi đóng gói
+### During packaging
 
-- [ ] Tạo runtime image bằng `jlink` hoặc để `jpackage` tạo runtime phù hợp.
-- [ ] Kiểm tra `--bind-services` nếu ứng dụng cần service provider modules.
-- [ ] Tạo `app-image` và kiểm thử trước khi tạo installer.
-- [ ] Đóng gói từng native installer trên target OS.
-- [ ] Lưu JDK version, build ID, digest, SBOM và metadata cấu hình.
+- [ ] Built runtime image with `jlink` or let `jpackage` generate an appropriate runtime.
+- [ ] Checked `--bind-services` if the app needs service provider modules.
+- [ ] Built and tested `app-image` before generating installers.
+- [ ] Built each native installer on its target OS.
+- [ ] Recorded JDK version, build ID, digests, SBOM, and config metadata.
 
-### Trước rollout
+### Before rollout
 
-- [ ] Test application image/container trên môi trường sạch.
-- [ ] Chạy smoke, integration, load, security và graceful shutdown tests.
-- [ ] Kiểm tra readiness/liveness/startup probe và log/metrics/traces.
-- [ ] Xác nhận database/message format tương thích với phiên bản cũ trong rollback window.
-- [ ] Đặt trước ngưỡng dừng rollout và người chịu trách nhiệm rollback.
+- [ ] Tested application image/container in a clean environment.
+- [ ] Ran smoke, integration, load, security, and graceful shutdown tests.
+- [ ] Verified readiness/liveness/startup probes and logs/metrics/traces.
+- [ ] Confirmed database/message formats remain compatible with the old version during the rollback window.
+- [ ] Defined stop thresholds and rollback owners upfront.
 
-### Trong và sau rollout
+### During and after rollout
 
-- [ ] Bắt đầu từ staging/canary hoặc green environment.
-- [ ] So sánh error rate, latency percentile, throughput, CPU, memory, GC và business metrics.
-- [ ] Dừng tăng traffic khi vượt ngưỡng; rollback khi có lỗi nghiêm trọng.
-- [ ] Xác nhận mọi instance đang chạy đúng application version và JDK build.
-- [ ] Lập lịch rebuild custom runtime khi có security update.
+- [ ] Started in staging/canary or green environment.
+- [ ] Compared error rates, latency percentiles, throughput, CPU, memory, GC, and business metrics.
+- [ ] Halted traffic ramp-up on threshold breaches; rolled back on severe errors.
+- [ ] Verified all instances run the expected application version and JDK build.
+- [ ] Scheduled custom runtime rebuilds whenever security updates ship.
 
-## 14. Trạng thái công cụ trên JDK 26
+## 14. Tool status on JDK 26
 
-| Công cụ | Vai trò | Trạng thái |
+| Tool | Role | Status |
 |---|---|---|
-| `jdeps` | Phân tích dependency của JAR/module | Công cụ JDK ổn định |
-| `jlink` | Tạo custom runtime image từ module | Công cụ JDK ổn định |
-| `jpackage` | Tạo application image và native installer | Công cụ JDK ổn định |
-| `jlink --bind-services` | Liên kết service provider modules | Tùy chọn chính thức của jlink |
-| Container image | Đóng gói ứng dụng/runtime theo nền tảng container | Cách triển khai ngoài JDK; phụ thuộc công cụ container |
-| Canary/blue-green | Chiến lược phát hành và điều phối traffic | Quy trình vận hành, không phải API Java |
+| `jdeps` | Analyzes JAR/module dependencies | Stable JDK tool |
+| `jlink` | Builds custom runtime images from modules | Stable JDK tool |
+| `jpackage` | Builds application images and native installers | Stable JDK tool |
+| `jlink --bind-services` | Links service provider modules | Official `jlink` option |
+| Container image | Packages app/runtime per container platform | Deployment mechanism outside JDK; relies on container tooling |
+| Canary/blue-green | Release and traffic-shifting strategy | Operational process, not a Java API |
 
-Các công cụ đóng gói không yêu cầu `--enable-preview` hoặc incubator module. Tuy nhiên, runtime image là artifact phụ thuộc JDK vendor/build, OS và kiến trúc; hãy build lại và kiểm thử khi nâng cấp patch JDK hoặc nền tảng.
+Packaging tools require neither `--enable-preview` nor incubator modules. However, runtime images are artifacts bound to JDK vendor/build, OS, and architecture; rebuild and retest whenever upgrading JDK patches or base platforms.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26: Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
 - [Java SE 26: The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)

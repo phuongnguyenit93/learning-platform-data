@@ -1,42 +1,42 @@
-# Kiểm thử runtime image trong môi trường không cài JDK đầy đủ
+# Testing a Runtime Image in an Environment Without a Full JDK Installed
 
-`jlink` tạo một runtime image tùy chỉnh từ các module của JDK và các module ứng dụng cần thiết. Máy triển khai có thể chạy ứng dụng bằng Java launcher nằm trong image mà không cần cài JDK đầy đủ, không cần `javac`, `jlink` hoặc `jdeps` trên máy đó. JDK đầy đủ chỉ cần ở giai đoạn build image.
+`jlink` builds a custom runtime image from JDK modules and required application modules. The deployment machine can run the application using the Java launcher inside the image without needing a full JDK installed—no `javac`, `jlink`, or `jdeps` is required on that machine. A full JDK is only needed during the image build phase.
 
-Để chứng minh image độc lập với JDK cài trên máy build, hãy đóng gói image, giải nén vào thư mục triển khai rồi chạy thử với `PATH` chỉ trỏ tới `bin` của image. Sau đó xác nhận các công cụ phát triển không được tìm thấy và ứng dụng vẫn chạy. Cuối cùng, nên lặp lại bài kiểm tra trên VM/container sạch có cùng hệ điều hành và kiến trúc với máy đích.
+To prove the image is independent of the JDK installed on the build machine, package the image, extract it into a deployment directory, and test running it with `PATH` pointing solely to the image's `bin`. Then confirm development tools are not found and the application still runs. Finally, repeat the test on a clean VM/container with the same operating system and architecture as the target machine.
 
-## 1. Runtime image chứa gì?
+## 1. What Does a Runtime Image Contain?
 
-Runtime image do `jlink` tạo gồm Java launcher, các module runtime được chọn và các file cấu hình/thư viện cần thiết. Nó không chứa toàn bộ bộ công cụ phát triển như compiler và linker.
+A runtime image created by `jlink` includes the Java launcher, selected runtime modules, and required configuration/library files. It does not contain the full set of development tools such as the compiler and linker.
 
-| Thành phần | Vai trò | Có trong runtime image tối giản? |
+| Component | Role | Present in Minimal Runtime Image? |
 | --- | --- | --- |
-| `bin/java` | Khởi chạy ứng dụng Java. | Có. |
-| `lib/modules` | Các module runtime đã được liên kết. | Có. |
-| `conf` | Cấu hình runtime, ví dụ bảo mật và logging. | Có khi module/runtime cần. |
-| `javac` | Biên dịch mã nguồn Java. | Không. |
-| `jlink` | Tạo runtime image. | Không. |
-| `jdeps` | Phân tích dependency. | Không. |
-| `jar` | Tạo và kiểm tra JAR. | Không. |
+| `bin/java` | Launches Java applications. | Yes. |
+| `lib/modules` | Linked runtime modules. | Yes. |
+| `conf` | Runtime configuration, e.g., security and logging. | Yes, when needed by modules/runtime. |
+| `javac` | Compiles Java source code. | No. |
+| `jlink` | Builds runtime images. | No. |
+| `jdeps` | Analyzes dependencies. | No. |
+| `jar` | Creates and inspects JARs. | No. |
 
-Máy đích chỉ cần runtime image phù hợp và các tài nguyên ứng dụng cần thiết. Không nên giả định image có thể dùng để biên dịch, debug hoặc đóng gói ứng dụng như một JDK.
+The target machine only needs the appropriate runtime image and required application resources. Do not assume an image can be used to compile, debug, or package applications like a JDK.
 
-## 2. Điều kiện trước khi dùng `jlink`
+## 2. Prerequisites Before Using `jlink`
 
-`jlink` liên kết các module tường minh. Ứng dụng và thư viện cần đưa vào image phải có module descriptor phù hợp; automatic module và JAR chỉ chạy trên classpath không thể được liên kết trực tiếp như một module trong image. Với dependency chưa modular hóa, cần xử lý ranh giới đóng gói trước khi tạo image, hoặc giữ nó ngoài image và thiết kế cách khởi chạy riêng phù hợp.
+`jlink` links explicit modules. Applications and libraries to be included in the image must have proper module descriptors; automatic modules and classpath-only JARs cannot be linked directly as modules inside an image. For unmodularized dependencies, resolve packaging boundaries before creating the image, or keep them outside the image and design an appropriate launch strategy.
 
-Xác định trước:
+Determine beforehand:
 
-- Module gốc của ứng dụng, ví dụ `com.example.imagecheck`.
-- Các module mà ứng dụng yêu cầu trực tiếp và các dependency bắc cầu.
-- Provider cần được tìm qua `ServiceLoader`. Nếu cần liên kết các provider cho service trong module graph, cân nhắc `jlink --bind-services`.
-- Phiên bản Java mục tiêu. Runtime image được tạo từ các module của JDK dùng để chạy `jlink`; `javac --release 17` chỉ đặt mức tương thích bytecode, không biến image tạo bởi JDK 24 thành runtime Java 17.
-- Hệ điều hành và kiến trúc CPU mục tiêu. Runtime image chứa binary/native library theo nền tảng; cần build và kiểm thử image riêng cho từng nền tảng được hỗ trợ.
+- The application's root module, e.g., `com.example.imagecheck`.
+- Modules directly required by the application and transitive dependencies.
+- Providers to be discovered via `ServiceLoader`. If service providers in the module graph must be linked, consider `jlink --bind-services`.
+- Target Java version. The runtime image is built from the modules of the JDK running `jlink`; `javac --release 17` only sets bytecode compatibility and does not turn an image created by JDK 24 into a Java 17 runtime.
+- Target operating system and CPU architecture. Runtime images contain platform-specific binaries/native libraries; build and test a separate image for each supported platform.
 
-## 3. Tạo ứng dụng modular mẫu
+## 3. Creating a Sample Modular Application
 
-Ví dụ tạo ứng dụng nhỏ dùng `java.net.http`. Chương trình khởi tạo `HttpClient` và in phiên bản runtime cùng tên module. Không gửi request mạng nên kết quả kiểm thử không phụ thuộc endpoint bên ngoài.
+This example creates a small application using `java.net.http`. The program initializes `HttpClient` and prints the runtime version along with module names. No network requests are sent, so test output does not depend on external endpoints.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 src/
@@ -71,7 +71,7 @@ public class Main {
 }
 ```
 
-Biên dịch bằng JDK cài trên máy build:
+Compile using the JDK installed on the build machine:
 
 ```powershell
 javac --release 17 --module-source-path src -d out -m com.example.imagecheck
@@ -79,17 +79,17 @@ New-Item -ItemType Directory -Force app-mods | Out-Null
 jar --create --file app-mods/com.example.imagecheck.jar -C out/com.example.imagecheck .
 ```
 
-Kiểm tra JAR là explicit module:
+Verify the JAR is an explicit module:
 
 ```powershell
 jar --describe-module --file app-mods/com.example.imagecheck.jar
 ```
 
-Kết quả cần hiển thị module `com.example.imagecheck` và dependency `java.net.http`. Nếu JAR không có module descriptor, hãy xử lý trước khi chuyển sang bước `jlink`.
+The output should display module `com.example.imagecheck` and dependency `java.net.http`. If the JAR lacks a module descriptor, resolve that before proceeding to `jlink`.
 
-## 4. Tạo runtime image bằng `jlink`
+## 4. Creating the Runtime Image with `jlink`
 
-Lấy thư mục JDK chứa `javac`, sau đó dùng thư mục `jmods` của chính JDK đó làm nguồn module:
+Locate the JDK directory containing `javac`, then use that exact JDK's `jmods` directory as the module source:
 
 ```powershell
 $jdkBin = Split-Path (Get-Command javac -CommandType Application).Source -Parent
@@ -97,19 +97,19 @@ $javaHome = Split-Path $jdkBin -Parent
 jlink --module-path "$javaHome\jmods;app-mods" --add-modules com.example.imagecheck --launcher imagecheck=com.example.imagecheck/com.example.imagecheck.Main --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output runtime-image
 ```
 
-Ý nghĩa các tùy chọn:
+Option meanings:
 
-- `--module-path`: nơi tìm module của JDK và module ứng dụng.
-- `--add-modules`: chọn module gốc; `jlink` tự đưa các dependency cần thiết vào image.
-- `--launcher`: tạo lệnh khởi chạy ứng dụng trong thư mục `bin` của image.
-- `--strip-debug`: bỏ thông tin debug khỏi runtime image.
-- `--no-header-files` và `--no-man-pages`: bỏ header native và trang hướng dẫn không cần trên máy chạy.
-- `--compress=zip-6`: nén tài nguyên theo mức zip-6; đây cũng là mức mặc định hiện hành của plugin nén.
-- `--output`: thư mục đích chứa runtime image.
+- `--module-path`: where to find JDK modules and application modules.
+- `--add-modules`: selects the root module; `jlink` automatically pulls required dependencies into the image.
+- `--launcher`: creates an application launch command inside the image's `bin` directory.
+- `--strip-debug`: strips debug information from the runtime image.
+- `--no-header-files` and `--no-man-pages`: excludes native headers and manual pages unnecessary on the runtime machine.
+- `--compress=zip-6`: compresses resources at level `zip-6`; this is also the current default of the compression plugin.
+- `--output`: target directory containing the runtime image.
 
-Không dùng các giá trị số cũ `--compress=0`, `--compress=1` hoặc `--compress=2`; JDK hiện hành đánh dấu chúng deprecated. `zip-0` đến `zip-9` là dạng giá trị hiện hành.
+Do not use legacy numeric values `--compress=0`, `--compress=1`, or `--compress=2`; current JDKs mark them deprecated. `zip-0` through `zip-9` are the current value forms.
 
-Kiểm tra image vừa tạo:
+Verify the newly created image:
 
 ```powershell
 Test-Path runtime-image/bin/java.exe
@@ -118,17 +118,17 @@ Test-Path runtime-image/bin/jlink.exe
 Test-Path runtime-image/bin/jdeps.exe
 ```
 
-Trên Windows, kết quả mong đợi lần lượt là `True`, `False`, `False`, `False`. Tên executable khác nhau trên Linux/macOS; ở các nền tảng đó kiểm tra `bin/java`, `bin/javac`, `bin/jlink` và `bin/jdeps`.
+On Windows, the expected results are `True`, `False`, `False`, `False` respectively. Executable names differ on Linux/macOS; on those platforms check `bin/java`, `bin/javac`, `bin/jlink`, and `bin/jdeps`.
 
-## 5. Chạy thử ngay trong runtime image
+## 5. Testing Directly Inside the Runtime Image
 
-Chạy ứng dụng bằng Java launcher nằm trong image:
+Run the application using the Java launcher inside the image:
 
 ```powershell
 .\runtime-image\bin\java.exe -m com.example.imagecheck/com.example.imagecheck.Main
 ```
 
-Với image tạo bằng JDK 24, STDOUT:
+With an image built using JDK 24, STDOUT:
 
 ```text
 Runtime feature: 24
@@ -136,22 +136,22 @@ HTTP module: java.net.http
 Application module: com.example.imagecheck
 ```
 
-Số `24` là phiên bản feature của JDK dùng để tạo image trong ví dụ. Nếu tạo bằng JDK khác, dòng đầu thay đổi theo runtime image đó.
+The number `24` is the feature version of the JDK used to build the image in this example. If built with a different JDK, the first line reflects that runtime image.
 
-Kiểm tra module đã được liên kết:
+Inspect linked modules:
 
 ```powershell
 .\runtime-image\bin\java.exe --list-modules
 .\runtime-image\bin\java.exe --describe-module com.example.imagecheck
 ```
 
-Danh sách phải có `com.example.imagecheck`, `java.base` và `java.net.http`. Nếu module cần thiết không có trong image, xem lại `requires`, module path và danh sách `--add-modules` trước khi phát hành.
+The list must contain `com.example.imagecheck`, `java.base`, and `java.net.http`. If a required module is absent from the image, review `requires`, the module path, and the `--add-modules` list before release.
 
-## 6. Đóng gói image để chuyển sang máy triển khai
+## 6. Packaging the Image for Transfer to a Deployment Machine
 
-Runtime image là một thư mục có cấu trúc. Khi phân phối, cần giữ nguyên toàn bộ cấu trúc đó; không chỉ sao chép riêng `java.exe` vì launcher cần các thư viện và module đi kèm.
+A runtime image is a structured directory. When distributing, preserve that entire structure; do not copy `java.exe` alone, because the launcher requires the accompanying libraries and modules.
 
-Ví dụ tạo ZIP và giải nén vào thư mục triển khai:
+Example creating a ZIP and extracting into a deployment directory:
 
 ```powershell
 New-Item -ItemType Directory -Force dist, deploy | Out-Null
@@ -159,11 +159,11 @@ Compress-Archive -Path runtime-image\* -DestinationPath dist\imagecheck-runtime.
 Expand-Archive -LiteralPath dist\imagecheck-runtime.zip -DestinationPath deploy\imagecheck-runtime -Force
 ```
 
-Trong sản phẩm thực tế, có thể đặt thêm file cấu hình, dữ liệu, log directory hoặc script dịch vụ bên cạnh runtime image. Giữ đường dẫn cấu hình và quyền truy cập theo quy ước triển khai; không ghi dữ liệu vận hành vào thư mục image nếu image được thay thế theo từng bản phát hành.
+In real products, you can place configuration files, data, log directories, or service scripts alongside the runtime image. Keep configuration paths and permissions per deployment conventions; do not write operational data inside the runtime image directory if the image is replaced on each release.
 
-## 7. Mô phỏng máy không có JDK đầy đủ trên Windows
+## 7. Simulating a Machine Without a Full JDK on Windows
 
-Chỉ đặt `PATH` vào `bin` của image và thư mục hệ thống Windows. Tạm bỏ `JAVA_HOME` để chắc chắn tiến trình không dựa vào JDK cài trên máy build:
+Set `PATH` exclusively to the image's `bin` and the Windows system directory. Temporarily remove `JAVA_HOME` to ensure the process does not rely on the JDK installed on the build machine:
 
 ```powershell
 $runtimeBin = (Resolve-Path .\deploy\imagecheck-runtime\bin).Path
@@ -200,50 +200,50 @@ finally {
 }
 ```
 
-Trong lúc chạy đoạn kiểm thử:
+During this test run:
 
-1. `Get-Command java` phải trỏ tới `deploy\imagecheck-runtime\bin\java.exe`.
-2. `javac`, `jlink`, `jdeps` và `jar` không được tìm thấy trên `PATH` đã cô lập.
-3. Lệnh `java -m ...` vẫn phải chạy và in đủ ba dòng kết quả.
-4. Sau kiểm thử, `PATH` và `JAVA_HOME` của shell được khôi phục.
+1. `Get-Command java` must point to `deploy\imagecheck-runtime\bin\java.exe`.
+2. `javac`, `jlink`, `jdeps`, and `jar` must not be found on the isolated `PATH`.
+3. The `java -m ...` command must still run and print all three output lines.
+4. After the test, `PATH` and `JAVA_HOME` in the shell are restored.
 
-Đây là bài kiểm tra tốt để phát hiện ứng dụng vô tình gọi `java` hoặc tool từ JDK cài trên máy build. Để nghiệm thu cuối cùng, vẫn nên sao chép ZIP sang một VM/container sạch không cài JDK, giải nén và chạy cùng smoke test; cô lập `PATH` trên máy build không thay thế hoàn toàn môi trường sạch.
+This is a useful test to catch applications accidentally invoking `java` or tools from the JDK installed on the build machine. For final acceptance, still copy the ZIP to a clean VM/container with no JDK installed, extract it, and run the same smoke test; isolating `PATH` on the build machine does not fully replace a clean environment.
 
-## 8. Kiểm thử thực tế trên máy đích
+## 8. Actual Testing on the Target Machine
 
-Trên VM/container hoặc máy không cài JDK đầy đủ, kiểm tra theo thứ tự:
+On a VM/container or machine without a full JDK installed, check in order:
 
-1. **Nền tảng:** xác nhận OS, kiến trúc CPU và runtime image được build cho đúng nền tảng.
-2. **Khởi động:** chạy launcher được tạo bởi `--launcher` hoặc gọi trực tiếp `bin/java -m module/main-class`.
-3. **Module:** dùng `java --list-modules` và `java --describe-module` để xác nhận module ứng dụng và dependency hiện diện.
-4. **Ứng dụng:** chạy smoke test, sau đó chạy các luồng nghiệp vụ quan trọng.
-5. **Tài nguyên ngoài image:** kiểm tra file cấu hình, certificate, timezone data, font, native library, quyền ghi log và biến môi trường.
-6. **Mạng và dữ liệu:** nếu ứng dụng kết nối database hoặc HTTP endpoint, kiểm thử DNS, TLS, firewall, credential và kết nối thực tế trong môi trường đích.
-7. **Vận hành:** kiểm tra log, shutdown, restart, service manager và cách cập nhật image.
+1. **Platform:** confirm OS, CPU architecture, and that the runtime image was built for the right platform.
+2. **Startup:** run the launcher generated by `--launcher` or invoke `bin/java -m module/main-class` directly.
+3. **Modules:** use `java --list-modules` and `java --describe-module` to confirm application modules and dependencies are present.
+4. **Application:** run smoke tests, followed by critical business workflows.
+5. **External resources:** verify configuration files, certificates, timezone data, fonts, native libraries, log write permissions, and environment variables.
+6. **Networking and data:** if the application connects to databases or HTTP endpoints, test DNS, TLS, firewalls, credentials, and real connections in the target environment.
+7. **Operations:** verify logging, shutdown, restart, service manager integration, and image update procedures.
 
-Image có thể chạy trên máy không cài JDK, nhưng vẫn cần các thư viện native hoặc hệ điều hành mà ứng dụng phụ thuộc. `jlink` không tự đóng gói mọi thư viện native của ứng dụng, driver bên ngoài, cấu hình dịch vụ hoặc dữ liệu nghiệp vụ.
+An image can run on a machine without a JDK installed, yet it still requires any native or OS libraries the application depends on. `jlink` does not automatically bundle every application native library, external driver, service configuration, or business data file.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `jlink` báo automatic module hoặc module không hợp lệ | Dependency chưa phải explicit module hoặc module path thiếu JMOD/JAR phù hợp. | Modular hóa dependency và kiểm tra bằng `jar --describe-module`. |
-| Image tạo thành công nhưng ứng dụng không khởi động | Thiếu module, resource hoặc provider cần lúc runtime. | Kiểm tra `requires`, `uses`/`provides`; cân nhắc `--bind-services` khi dùng service binding. |
-| Chạy được trên máy build nhưng lỗi trên máy đích | Máy build có JDK hoặc thư viện native ngoài image mà máy đích không có. | Kiểm thử trong VM/container sạch, cô lập `PATH`, bổ sung native dependency cần thiết. |
-| `UnsatisfiedLinkError` | Thiếu native library, sai kiến trúc hoặc thư viện không có trong đường dẫn hệ điều hành. | Đóng gói đúng native binary và kiểm tra OS/CPU/library path. |
-| Runtime image báo phiên bản Java không phù hợp | Image được tạo từ JDK khác phiên bản mục tiêu. | Dùng `jlink` từ đúng JDK mục tiêu; `--release` khi biên dịch không đổi phiên bản runtime image. |
-| Ứng dụng không tìm thấy file cấu hình | Đường dẫn được tính tương đối theo thư mục làm việc khác dự kiến. | Dùng thư mục cấu hình rõ ràng, tham số hoặc biến môi trường được tài liệu hóa. |
+| `jlink` reports automatic module or invalid module | Dependency is not yet an explicit module or module path lacks matching JMOD/JAR | Modularize the dependency and inspect with `jar --describe-module`. |
+| Image builds successfully yet app fails to start | Missing module, resource, or provider needed at runtime | Check `requires`, `uses`/`provides`; consider `--bind-services` when using service binding. |
+| Runs on build machine, fails on target machine | Build machine has JDK or native libraries outside the image that target lacks | Test in a clean VM/container, isolate `PATH`, and add required native dependencies. |
+| `UnsatisfiedLinkError` | Missing native library, wrong architecture, or library absent from OS library path | Package the right native binary and check OS/CPU/library path. |
+| Runtime image reports unsuitable Java version | Image was built from a JDK different from the target version | Use `jlink` from the exact target JDK; `--release` at compile time does not change the runtime image version. |
+| App cannot find configuration files | Paths resolved relative to an unexpected working directory | Use explicit config directories, documented arguments, or environment variables. |
 
-## 10. Checklist phát hành
+## 10. Release Checklist
 
-- [ ] Build ứng dụng và dependency thành các explicit module cần thiết.
-- [ ] Dùng đúng JDK/JMOD cho phiên bản runtime mục tiêu.
-- [ ] Tạo image bằng `jlink` với module gốc và launcher rõ ràng.
-- [ ] Kiểm tra `bin/java` có mặt và các công cụ phát triển không có trong image tối giản.
-- [ ] Chạy smoke test bằng chính Java launcher trong image.
-- [ ] Đóng gói toàn bộ thư mục image và kiểm tra ZIP sau khi giải nén.
-- [ ] Chạy thử với `PATH` cô lập, không có JDK/JAVA_HOME.
-- [ ] Kiểm thử trên VM/container sạch cùng OS và kiến trúc với môi trường triển khai.
-- [ ] Xác minh native library, cấu hình, chứng chỉ, quyền truy cập, log và các kết nối bên ngoài.
+- [ ] Build the application and dependencies into required explicit modules.
+- [ ] Use the proper JDK/JMODs for the target runtime version.
+- [ ] Create the image with `jlink` using clear root modules and launcher.
+- [ ] Verify `bin/java` is present and development tools are absent in the minimal image.
+- [ ] Run smoke tests using the Java launcher inside the image itself.
+- [ ] Package the entire image directory and test the ZIP after extraction.
+- [ ] Test with an isolated `PATH` without JDK/`JAVA_HOME`.
+- [ ] Test on a clean VM/container matching the deployment OS and architecture.
+- [ ] Verify native libraries, configuration, certificates, permissions, logs, and external connections.
 
-`jlink` cho phép phân phối runtime vừa đủ để chạy ứng dụng mà không yêu cầu máy đích cài JDK đầy đủ. Kiểm thử image sau khi đóng gói, chạy với `PATH` không có compiler/linker và xác nhận trên môi trường sạch giúp phát hiện sớm dependency vô tình còn dựa vào máy build.
+`jlink` enables distributing just enough runtime to run an application without requiring a full JDK on the target machine. Testing the packaged image, running with a `PATH` devoid of compilers/linkers, and validating in a clean environment helps uncover unintended build-machine dependencies early.

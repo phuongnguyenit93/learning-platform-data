@@ -1,15 +1,15 @@
-# Chuyển đổi Locale với forLanguageTag và toLanguageTag (Java 17+)
+# Locale Conversion with forLanguageTag and toLanguageTag (Java 17+)
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Trong ứng dụng đa ngôn ngữ, ta thường nhận một chuỗi biểu thị **ngôn ngữ, hệ chữ viết, vùng lãnh thổ và các tùy chọn địa phương hóa**, chẳng hạn `vi-VN`, `en-US` hoặc `zh-Hant-TW`. Java dùng `java.util.Locale` để mang những thông tin đó vào các API xử lý văn bản, số, ngày giờ, tài nguyên giao diện.
+In multilingual applications, we often receive a string representing **language, script, territory, and localization preferences**, such as `vi-VN`, `en-US`, or `zh-Hant-TW`. Java uses `java.util.Locale` to carry this information into APIs for text, number, date/time, and UI resource processing.
 
-Hai phương thức cần nắm vững:
+Two methods you must master:
 
-- `Locale.forLanguageTag(String languageTag)`: **phân tích thẻ ngôn ngữ IETF BCP 47** rồi tạo đối tượng `Locale`.
-- `locale.toLanguageTag()`: **biểu diễn một `Locale` thành chuỗi thẻ ngôn ngữ BCP 47 hợp cú pháp**.
+- `Locale.forLanguageTag(String languageTag)`: **parses an IETF BCP 47 language tag** and creates a `Locale` object.
+- `locale.toLanguageTag()`: **represents a `Locale` as a syntactically well-formed BCP 47 language tag string**.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 import java.util.Locale;
@@ -22,53 +22,53 @@ System.out.println(locale.getCountry());  // VN
 System.out.println(tag);                  // vi-VN
 ~~~
 
-Đoạn trên là **fragment phải đặt trong một method Java**. Đây là API có từ Java 7 và **vẫn được hỗ trợ trong Java 17+**; ví dụ đầy đủ có thể biên dịch và chạy ở phần 7.
+The snippet above is a **fragment that must be placed inside a Java method**. This API has existed since Java 7 and **is still supported in Java 17+**; a complete compilable and runnable example is provided in Section 7.
 
-Sau bài học, bạn có thể đọc/ghi BCP 47 đúng cách, hiểu việc chuẩn hóa chữ hoa–chữ thường, chọn giữa phân tích dễ dãi và kiểm tra cú pháp nghiêm ngặt, xử lý Unicode locale extensions và tránh các giả định sai về round-trip.
+After this lesson, you will be able to read and write BCP 47 properly, understand case normalization, choose between lenient parsing and strict syntax checking, handle Unicode locale extensions, and avoid false assumptions about round-tripping.
 
-## 2. Thẻ ngôn ngữ BCP 47 là gì?
+## 2. What is a BCP 47 Language Tag?
 
-**BCP 47** là định dạng thẻ ngôn ngữ dùng dấu **gạch ngang `-`** để phân tách các thành phần (*subtag*). Trong các trường hợp thường gặp:
+**BCP 47** is a language tag format that uses a **hyphen `-`** to separate components (*subtags*). In common cases:
 
 ~~~text
 language[-Script][-REGION][-variant...][-extension...]
-   vi       (không có script)  VN
+   vi       (no script)       VN
    zh             Hant         TW
-   en             (không)      US      -u-ca-gregory
+   en             (none)       US      -u-ca-gregory
 ~~~
 
-Các thành phần quan trọng:
+Important components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 | --- | --- | --- |
-| Language | Mã ngôn ngữ, thường là ISO 639 | `vi`, `en`, `ja`, `zh` |
-| Script | Hệ chữ viết (ISO 15924), có 4 chữ cái | `Latn`, `Cyrl`, `Hant`, `Hans` |
-| Region | Quốc gia/vùng (2 chữ cái hoặc mã vùng số theo chuẩn) | `VN`, `US`, `TW`, `419` |
-| Variant | Biến thể ngôn ngữ theo quy tắc BCP 47 | `de-CH-1901` |
-| Extension | Tùy chọn mở rộng, thường dùng Unicode extension `u` | `en-US-u-nu-thai` |
-| Private use | Phần do các bên tự quy ước, tiền tố `x` | `en-x-company` |
+| Language | Language code, usually ISO 639 | `vi`, `en`, `ja`, `zh` |
+| Script | Writing system (ISO 15924), 4 letters | `Latn`, `Cyrl`, `Hant`, `Hans` |
+| Region | Country/region (2 letters or standard numeric region code) | `VN`, `US`, `TW`, `419` |
+| Variant | Language variant per BCP 47 rules | `de-CH-1901` |
+| Extension | Extension options, commonly Unicode extension `u` | `en-US-u-nu-thai` |
+| Private use | Agreed-upon part between parties, prefix `x` | `en-x-company` |
 
-Ví dụ:
+Examples:
 
-- `vi-VN`: tiếng Việt tại Việt Nam.
-- `en-US`: tiếng Anh tại Hoa Kỳ.
-- `zh-Hant-TW`: tiếng Trung, chữ Hán phồn thể, vùng Đài Loan.
-- `sr-Latn-RS`: tiếng Serbia viết chữ Latin, vùng Serbia.
-- `en-US-u-ca-gregory-nu-latn`: tiếng Anh–Mỹ kèm tùy chọn lịch Gregorian và chữ số Latin ở dạng Unicode locale extension.
+- `vi-VN`: Vietnamese in Vietnam.
+- `en-US`: English in the United States.
+- `zh-Hant-TW`: Chinese, Traditional Han script, Taiwan region.
+- `sr-Latn-RS`: Serbian written in Latin script, Serbia region.
+- `en-US-u-ca-gregory-nu-latn`: US English with Gregorian calendar and Latin digits preferences as a Unicode locale extension.
 
-**Đừng nhầm định dạng BCP 47 với `Locale.toString()`**: `toString()` có biểu diễn kỹ thuật riêng của Java, thường dùng dấu gạch dưới `_`. Đối với URL, API, cấu hình hay dữ liệu cần trao đổi, nên dùng **`toLanguageTag()`** thay vì `toString()`.
+**Do not confuse the BCP 47 format with `Locale.toString()`**: `toString()` uses Java's own technical representation, typically with underscores `_`. For URLs, APIs, configuration, or data exchange, use **`toLanguageTag()`** instead of `toString()`.
 
-Một thẻ ngôn ngữ **không mô tả bảng mã ký tự của chuỗi văn bản**. `vi-VN` không đồng nghĩa với “UTF-8”; encoding, chuẩn hóa Unicode (`NFC/NFD`) và lựa chọn `Locale` là các vấn đề khác nhau.
+A language tag **does not describe the character encoding of a text string**. `vi-VN` does not mean "UTF-8"; encoding, Unicode normalization (`NFC/NFD`), and `Locale` selection are separate concerns.
 
-## 3. `Locale.forLanguageTag(String)`: chuỗi → Locale
+## 3. `Locale.forLanguageTag(String)`: String → Locale
 
-### Cú pháp và ý nghĩa
+### Syntax and Meaning
 
 ~~~java
 public static Locale forLanguageTag(String languageTag)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
@@ -80,62 +80,62 @@ System.out.println(vietnamese.getCountry());    // VN
 System.out.println(traditionalChinese.getScript());  // Hant
 ~~~
 
-Đây là các fragment minh họa trong method. `getLanguage()` trả mã ngôn ngữ; `getScript()` là mã hệ chữ viết; `getCountry()` là vùng lãnh thổ (tên method là `getCountry` vì lịch sử API, nhưng thẻ BCP 47 có thể dùng mã vùng số).
+These are illustrative fragments inside a method. `getLanguage()` returns the language code; `getScript()` returns the script code; `getCountry()` returns the territory/region (the method is named `getCountry` for API history reasons, but a BCP 47 tag can use a numeric region code).
 
-`forLanguageTag` giải mã thẻ theo các quy tắc của `Locale`, chuẩn hóa một số trường về dạng thông dụng:
+`forLanguageTag` decodes the tag according to `Locale` rules, normalizing several fields into canonical/common forms:
 
-- Language thành **chữ thường**, ví dụ `EN` → `en`.
-- Script thành **chữ cái đầu viết hoa**, ví dụ `hANT` → `Hant`.
-- Region thành **chữ hoa** với mã hai chữ cái, ví dụ `us` → `US`.
-- Extensions chuẩn hóa về chữ thường và theo thứ tự được định nghĩa khi biểu diễn.
-- Variant có các quy tắc và trường hợp tương thích riêng; không nên hứa rằng tất cả chuỗi sẽ được bảo toàn nguyên dạng.
+- Language to **lowercase**, e.g. `EN` → `en`.
+- Script to **title case (first letter uppercase)**, e.g. `hANT` → `Hant`.
+- Region to **uppercase** for two-letter codes, e.g. `us` → `US`.
+- Extensions normalized to lowercase and ordered according to defined rules when rendered.
+- Variants have specific compatibility rules and cases; you should not promise that all strings will be preserved verbatim.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 Locale loc = Locale.forLanguageTag("ZH-hant-tw");
 System.out.println(loc.toLanguageTag()); // zh-Hant-TW
 ~~~
 
-Hai biểu diễn khác chữ hoa–thường có thể tương đương về thông tin locale. Nếu cần so sánh locale, hãy so sánh **đối tượng/thuộc tính được chuẩn hóa**, không dùng so sánh chuỗi thẻ đầu vào có phân biệt hoa–thường.
+Two representations with different casing can be equivalent in locale information. If you need to compare locales, compare the **normalized objects/properties**, rather than using case-sensitive string comparison on raw input tags.
 
-### `forLanguageTag` có phân tích *lenient*
+### `forLanguageTag` Performs *Lenient* Parsing
 
-Điểm thường gây lỗi: **`forLanguageTag` không từ chối mọi thẻ sai cú pháp**. Theo tài liệu Java SE 17, khi gặp subtag không hợp lệ, phương thức **bỏ qua subtag sai đầu tiên và tất cả phần theo sau nó**.
+A common pitfall: **`forLanguageTag` does not reject every malformed tag**. According to the Java SE 17 documentation, when encountering an invalid subtag, the method **ignores the first ill-formed subtag and everything following it**.
 
 ~~~java
 Locale parsed = Locale.forLanguageTag("en-US-@");
 System.out.println(parsed.toLanguageTag()); // en-US
 ~~~
 
-Thẻ gốc có `@` sai cú pháp, nhưng phần `en-US` phía trước vẫn được giữ lại. Nếu đầu vào đến từ HTTP/API và bạn cần **phát hiện lỗi chính xác**, không nên dùng `forLanguageTag` như một bộ xác thực nghiêm ngặt.
+The original tag contains the invalid `@`, yet the preceding `en-US` part is still retained. If input comes from HTTP/APIs and you need **strict error detection**, do not use `forLanguageTag` as a strict validator.
 
-Trường hợp sai dấu phân cách:
+Wrong separator case:
 
 ~~~java
 Locale wrong = Locale.forLanguageTag("en_US");
 System.out.println(wrong.toLanguageTag()); // und
 ~~~
 
-`en_US` không phải thẻ BCP 47 dùng dấu `-`. Ở ví dụ này, Java không phân tích được phần ngôn ngữ hợp lệ và biểu diễn kết quả dưới dạng `und` (*undetermined*). **Đừng tự động thay mọi dấu `_` thành `-` nếu dữ liệu không có hợp đồng rõ ràng**; hãy thống nhất định dạng BCP 47 ngay ở ranh giới hệ thống.
+`en_US` is not a BCP 47 tag using `-`. In this example, Java cannot parse a valid language part and represents the result as `und` (*undetermined*). **Do not blindly replace every `_` with `-` if the data has no clear contract**; standardize on BCP 47 format right at the system boundary.
 
-### Cách xử lý `null`
+### Handling `null`
 
 ~~~java
-Locale.forLanguageTag(null); // ném NullPointerException
+Locale.forLanguageTag(null); // throws NullPointerException
 ~~~
 
-Dòng trên chỉ minh họa hành vi lỗi, không nên chạy trực tiếp khi không có `try/catch`. Ứng dụng cần tự quy định chính sách với đầu vào `null`, chuỗi rỗng, tag không xác định hoặc không được hỗ trợ. Không âm thầm chọn locale mặc định cho mọi đầu vào sai nếu điều đó khiến hệ thống đổi ngôn ngữ ngoài mong muốn.
+The line above only illustrates error behavior and should not be run directly without `try/catch`. The application must define its own policy for `null`, empty strings, undetermined tags, or unsupported tags. Do not silently pick the default locale for every invalid input if doing so causes the system to switch languages unexpectedly.
 
-## 4. `locale.toLanguageTag()`: Locale → chuỗi
+## 4. `locale.toLanguageTag()`: Locale → String
 
-### Cú pháp và ý nghĩa
+### Syntax and Meaning
 
 ~~~java
 public String toLanguageTag()
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale locale = new Locale.Builder()
@@ -147,38 +147,38 @@ Locale locale = new Locale.Builder()
 System.out.println(locale.toLanguageTag()); // sr-Latn-RS
 ~~~
 
-`Locale.Builder` là API công khai hiện hành để tạo `Locale` có các thành phần BCP 47, bao gồm script và extensions.
+`Locale.Builder` is the current public API for creating a `Locale` with BCP 47 components, including script and extensions.
 
-**Khác với `toString()`**, `toLanguageTag()` trả một thẻ BCP 47 hợp cú pháp phù hợp cho trao đổi dữ liệu. Nó có thể **chuẩn hóa, chuyển đổi hoặc bỏ qua** thành phần không thể biểu diễn theo quy tắc BCP 47 (đặc biệt nếu `Locale` đã được xây từ dữ liệu cũ không hợp cú pháp).
+**Unlike `toString()`**, `toLanguageTag()` returns a syntactically well-formed BCP 47 tag suitable for data exchange. It may **normalize, convert, or omit** components that cannot be represented under BCP 47 rules (especially if the `Locale` was built from legacy ill-formed data).
 
-Một số kết quả quan trọng:
+Some important outputs:
 
-| Đối tượng hoặc đầu vào | Kết quả `toLanguageTag()` | Điều cần hiểu |
+| Object or input | `toLanguageTag()` result | What to understand |
 | --- | --- | --- |
-| `Locale.forLanguageTag("vi-VN")` | `vi-VN` | Tag cơ bản |
-| `Locale.forLanguageTag("EN-us")` | `en-US` | Chuẩn hóa chữ hoa/thường |
-| `Locale.forLanguageTag("ZH-hant-tw")` | `zh-Hant-TW` | Chuẩn hóa language/script/region |
-| `new Locale.Builder().setLanguage("sr").setScript("Latn").setRegion("RS").build()` | `sr-Latn-RS` | Xây locale từ các trường rõ ràng |
-| `Locale.ROOT` | `und` | Locale gốc không chỉ định ngôn ngữ |
-| `Locale.forLanguageTag("en_US")` | `und` | Dấu `_` làm đầu vào BCP 47 sai cú pháp trong ví dụ này |
+| `Locale.forLanguageTag("vi-VN")` | `vi-VN` | Basic tag |
+| `Locale.forLanguageTag("EN-us")` | `en-US` | Case normalization |
+| `Locale.forLanguageTag("ZH-hant-tw")` | `zh-Hant-TW` | Language/script/region normalization |
+| `new Locale.Builder().setLanguage("sr").setScript("Latn").setRegion("RS").build()` | `sr-Latn-RS` | Build locale from explicit fields |
+| `Locale.ROOT` | `und` | Root locale with no specified language |
+| `Locale.forLanguageTag("en_US")` | `und` | Underscore `_` makes BCP 47 input ill-formed in this example |
 
-`und` là subtag BCP 47 có nghĩa **không xác định ngôn ngữ**. Khi `Locale` có language rỗng (ví dụ `Locale.ROOT`), `toLanguageTag()` tạo ra `und`. Ngược lại, `Locale.forLanguageTag("und")` ánh xạ mã ngôn ngữ về chuỗi rỗng. Điều đó **không phải lỗi encoding**.
+`und` is the BCP 47 subtag meaning **undetermined language**. When a `Locale` has an empty language (such as `Locale.ROOT`), `toLanguageTag()` produces `und`. Conversely, `Locale.forLanguageTag("und")` maps the language code back to an empty string. This is **not an encoding error**.
 
-### Biểu diễn được không có nghĩa là mã đã đăng ký
+### Representable Does Not Mean Registered Code
 
-Javadoc chỉ hứa `toLanguageTag` tạo ra chuỗi **well-formed** theo cú pháp BCP 47; không hứa mọi subtag đã đăng ký trong IANA registry. Một hệ thống có thể tạo mã trông hợp cú pháp nhưng không đại diện ngôn ngữ/vùng đã đăng ký hoặc được dịch vụ địa phương hóa hỗ trợ.
+Javadoc only promises that `toLanguageTag` produces a string that is **well-formed** per BCP 47 syntax; it does not promise that every subtag is registered in the IANA registry. A system can generate a syntactically valid code that does not represent a registered language/region or one supported by a localization service.
 
-Tách ba khái niệm:
+Separate three concepts:
 
-1. **Syntactically well-formed**: đúng cấu trúc ký tự, dấu phân cách, độ dài của subtag.
-2. **Registered/recognized**: ngôn ngữ, script, region, variant thực sự được đăng ký/nhận diện.
-3. **Supported by service**: thư viện định dạng và bộ tài nguyên có dữ liệu cần thiết cho locale đó.
+1. **Syntactically well-formed**: valid character structure, separators, and subtag lengths.
+2. **Registered/recognized**: language, script, region, and variant are actually registered/recognized.
+3. **Supported by service**: the formatting library and resource bundle actually have the required data for that locale.
 
-`forLanguageTag` và `Locale.Builder` không thay thế bộ danh sách locale mà ứng dụng của bạn thực sự hỗ trợ.
+`forLanguageTag` and `Locale.Builder` do not replace the list of locales your application actually supports.
 
-## 5. Chuẩn hóa và round-trip: không phải lúc nào cũng đối xứng
+## 5. Normalization and Round-Trip: Not Always Symmetric
 
-Hai cách chuyển đổi thường được ghép lại:
+Two conversions are often chained together:
 
 ~~~java
 Locale parsed = Locale.forLanguageTag(inputTag);
@@ -187,7 +187,7 @@ String normalizedTag = parsed.toLanguageTag();
 Locale again = Locale.forLanguageTag(normalizedTag);
 ~~~
 
-Với thẻ thông dụng hợp cú pháp, quá trình trên thường mang tính ổn định:
+For common well-formed tags, this process is usually stable:
 
 ~~~java
 Locale a = Locale.forLanguageTag("EN-us");
@@ -197,40 +197,40 @@ System.out.println(a.toLanguageTag()); // en-US
 System.out.println(a.equals(b));       // true
 ~~~
 
-Tuy nhiên, **Java SE 17 nói rõ rằng không bảo đảm `toLanguageTag()` và `forLanguageTag()` round-trip cho mọi trường hợp**. Có những chuỗi đầu vào chưa hợp cú pháp bị cắt đuôi; có những locale cũ có variant không thể biểu diễn nguyên dạng; có những quy tắc chuyển đổi phục vụ tương thích.
+However, **Java SE 17 explicitly states that `toLanguageTag()` and `forLanguageTag()` are not guaranteed to round-trip in all cases**. Some ill-formed input strings have their tails truncated; some legacy locales have variants that cannot be represented verbatim; and some conversion rules exist for compatibility.
 
-Vì thế, phải phân biệt:
+Therefore, distinguish:
 
-- **String round-trip:** `inputTag.equals(parsed.toLanguageTag())` **không được bảo đảm**. Ngay `EN-us` thành `en-US` đã khác chuỗi.
-- **Locale object round-trip:** `Locale.forLanguageTag(locale.toLanguageTag()).equals(locale)` cũng **không phải bảo đảm tuyệt đối** với mọi nguồn `Locale`.
-- **Use-case thông thường:** dùng tag đã chuẩn hóa để lưu/trao đổi sau khi xác định input đúng dạng và thuộc danh sách được hỗ trợ.
+- **String round-trip:** `inputTag.equals(parsed.toLanguageTag())` is **not guaranteed**. Even `EN-us` becoming `en-US` already changes the string.
+- **Locale object round-trip:** `Locale.forLanguageTag(locale.toLanguageTag()).equals(locale)` is also **not an absolute guarantee** across all `Locale` sources.
+- **Common use case:** use the normalized tag for storage/exchange after verifying that the input is well-formed and in the supported list.
 
-Nếu hệ thống cần lưu chính xác từng ký tự chuỗi người dùng đã nhập vì mục đích kiểm toán, **lưu cả bản gốc riêng**. Không dùng `toLanguageTag()` như hàm bảo toàn byte.
+If the system needs to preserve the exact characters the user entered for auditing purposes, **store the original input separately**. Do not use `toLanguageTag()` as a byte-preserving function.
 
-## 6. Unicode locale extensions: ví dụ lịch và chữ số
+## 6. Unicode Locale Extensions: Calendar and Numbering Examples
 
-BCP 47 cho phép các extension. `Locale` hỗ trợ Unicode locale extension bắt đầu bằng `u`; một số **key/type** thường gặp:
+BCP 47 allows extensions. `Locale` supports the Unicode locale extension starting with `u`; some common **keys/types**:
 
-| Key | Ý nghĩa thường dùng | Ví dụ |
+| Key | Common meaning | Examples |
 | --- | --- | --- |
-| `ca` | Loại lịch | `ca-buddhist`, `ca-gregory` |
-| `nu` | Hệ chữ số | `nu-thai`, `nu-latn` |
-| `co` | Quy tắc sắp xếp/collation | `co-phonebk` |
-| `hc` | Chu kỳ giờ | `hc-h12`, `hc-h23` |
+| `ca` | Calendar type | `ca-buddhist`, `ca-gregory` |
+| `nu` | Numbering system | `nu-thai`, `nu-latn` |
+| `co` | Collation/sorting rules | `co-phonebk` |
+| `hc` | Hour cycle | `hc-h12`, `hc-h23` |
 
-Tag có extension:
+Tag with extension:
 
 ~~~text
 zh-Hant-TW-u-ca-buddhist-nu-thai
-│   │   │  │  │            └── Chữ số Thai
-│   │   │  │  └── Kiểu lịch Buddhist
+│   │   │  │  │            └── Thai digits
+│   │   │  │  └── Buddhist calendar type
 │   │   │  └── Unicode locale extension
-│   │   └── Vùng TW
+│   │   └── Region TW
 │   └── Script Hant
 └── Language zh
 ~~~
 
-Truy cập từng trường bằng API có kiểu:
+Access individual fields using typed APIs:
 
 ~~~java
 Locale detailed = Locale.forLanguageTag(
@@ -246,22 +246,22 @@ System.out.println(detailed.getUnicodeLocaleType("nu"));
 // thai
 ~~~
 
-Hai key trong chuỗi nhập có thứ tự `nu` rồi `ca`, nhưng khi xuất ra, Java sắp xếp key theo thứ tự chuẩn `ca` rồi `nu`. Đây là ví dụ cho thấy **cùng ý nghĩa nhưng khác biểu diễn chuỗi**.
+The two keys in the input string are ordered `nu` then `ca`, but on output, Java sorts keys in canonical order `ca` then `nu`. This illustrates **same meaning but different string representation**.
 
-Các API liên quan:
+Related APIs:
 
-- `getExtension(Locale.UNICODE_LOCALE_EXTENSION)`: trả chuỗi nội dung extension `u` (hoặc `null` nếu vắng).
-- `getUnicodeLocaleKeys()`: trả tập key Unicode locale đang có.
-- `getUnicodeLocaleType("ca")`: trả type tương ứng hoặc `null` nếu không có key.
-- `Locale.Builder.setUnicodeLocaleKeyword("nu", "latn")`: xây/sửa một key Unicode locale có kiểm tra cú pháp.
+- `getExtension(Locale.UNICODE_LOCALE_EXTENSION)`: returns the content string of extension `u` (or `null` if absent).
+- `getUnicodeLocaleKeys()`: returns the set of present Unicode locale keys.
+- `getUnicodeLocaleType("ca")`: returns the corresponding type, or `null` if the key is absent.
+- `Locale.Builder.setUnicodeLocaleKeyword("nu", "latn")`: builds/modifies a Unicode locale key with syntax validation.
 
-**Lưu ý:** việc một tag mang `u-ca-*` hoặc `u-nu-*` **không bảo đảm** mọi formatter, provider hoặc runtime sẽ áp dụng chính xác tùy chọn đó. Hành vi thực tế phụ thuộc API địa phương hóa và dữ liệu có sẵn trong JDK, thư viện hoặc ứng dụng.
+**Note:** carrying `u-ca-*` or `u-nu-*` in a tag **does not guarantee** that every formatter, provider, or runtime will apply that exact preference. Actual behavior depends on the localization API and data available in the JDK, library, or application.
 
-## 7. Chương trình Java 17+ chạy độc lập
+## 7. Standalone Runnable Java 17+ Program
 
-Ví dụ bên dưới chứng minh: chuyển đổi hai chiều, chuẩn hóa chữ hoa–thường, script/region, Unicode locale extensions, xử lý dữ liệu sai cú pháp và trường hợp `Locale.ROOT`. Không cần dependency ngoài JDK.
+The example below demonstrates: two-way conversion, case normalization, script/region, Unicode locale extensions, handling ill-formed input, and `Locale.ROOT`. No dependencies outside the JDK are needed.
 
-Tạo file **`LocaleTagDemo.java`**:
+Create file **`LocaleTagDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -290,11 +290,11 @@ public class LocaleTagDemo {
                 .build();
         System.out.println("builder: " + fromBuilder.toLanguageTag());
 
-        // forLanguageTag bỏ đoạn sai cú pháp và phần theo sau.
+        // forLanguageTag ignores the ill-formed segment and everything following it.
         Locale lenient = Locale.forLanguageTag("en-US-@");
         System.out.println("lenient: " + lenient.toLanguageTag());
 
-        // Builder có thể báo lỗi nếu tag sai cú pháp.
+        // Builder can report an error if the tag is ill-formed.
         try {
             new Locale.Builder().setLanguageTag("en-US-@");
             System.out.println("strict: accepted");
@@ -304,20 +304,20 @@ public class LocaleTagDemo {
 
         System.out.println("root: " + Locale.ROOT.toLanguageTag());
 
-        // Trường hợp cụ thể này round-trip thành công;
-        // không suy ra mọi Locale đều như vậy.
+        // This specific case round-trips successfully;
+        // do not infer that every Locale behaves this way.
         System.out.println("round-trip: " +
                 Locale.forLanguageTag(complex.toLanguageTag())
                         .equals(complex));
 
-        // BCP 47 dùng dấu -, không phải dấu _.
+        // BCP 47 uses '-', not '_'.
         System.out.println("underscore: " +
                 Locale.forLanguageTag("en_US").toLanguageTag());
     }
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+** tại thư mục chứa file:
+Compile and run with **JDK 17+** in the directory containing the file:
 
 ~~~bash
 javac --release 17 LocaleTagDemo.java
@@ -342,23 +342,23 @@ round-trip: true
 underscore: und
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `vi-VN` được chuyển vào `Locale` và xuất ra cùng dạng BCP 47.
-2. `ZH-hant-tw-u-nu-thai-ca-buddhist` được chuẩn hóa về chữ hoa–thường và sắp key extension, không đơn thuần sao chép chuỗi gốc.
-3. `getLanguage`, `getScript`, `getCountry` cho kết quả `zh`, `Hant`, `TW`.
-4. `getUnicodeLocaleType` đọc đúng `ca=buddhist` và `nu=thai`.
-5. `Locale.Builder` tạo `sr-Latn-RS` từ các trường riêng.
-6. `forLanguageTag` chấp nhận phần hợp cú pháp của `en-US-@` và cho kết quả `en-US`; `Builder` từ chối cùng chuỗi và ném `IllformedLocaleException`.
-7. `Locale.ROOT` không có ngôn ngữ cụ thể nên được biểu diễn thành `und`.
-8. Round-trip với `complex` ở đây trả `true`. Chương trình **không** kiểm chứng hay tuyên bố round-trip luôn đúng cho mọi `Locale`.
-9. Chuỗi `en_US` sai định dạng BCP 47 trong ví dụ này nên nhận `und`.
+1. `vi-VN` is parsed into `Locale` and serialized back in the same BCP 47 form.
+2. `ZH-hant-tw-u-nu-thai-ca-buddhist` is case-normalized and its extension keys are sorted, rather than simply copying the raw string.
+3. `getLanguage`, `getScript`, `getCountry` yield `zh`, `Hant`, `TW`.
+4. `getUnicodeLocaleType` accurately reads `ca=buddhist` and `nu=thai`.
+5. `Locale.Builder` constructs `sr-Latn-RS` from individual fields.
+6. `forLanguageTag` accepts the well-formed prefix of `en-US-@` and returns `en-US`; `Builder` rejects the same string and throws `IllformedLocaleException`.
+7. `Locale.ROOT` has no specific language so it is represented as `und`.
+8. Round-trip with `complex` here returns `true`. The program **does not** verify or claim that round-trip always holds for every `Locale`.
+9. The string `en_US` is ill-formed for BCP 47 in this example, so it yields `und`.
 
-Output ở đây gồm các thông tin parse/tag của Java API, không phải tên ngôn ngữ hay kết quả định dạng số/ngày có thể phụ thuộc dữ liệu locale của từng runtime.
+The output here consists of Java API parsing/tag information, not language names or number/date formatting results that may depend on each runtime's locale data.
 
-## 8. Khi cần kiểm tra cú pháp nghiêm ngặt: Locale.Builder
+## 8. When Strict Syntax Checking Is Needed: Locale.Builder
 
-Nếu API của bạn nhận thẻ từ người dùng và **cần từ chối** thẻ sai cú pháp thay vì lặng lẽ cắt bỏ, dùng:
+If your API receives tags from users and **must reject** ill-formed tags instead of silently truncating them, use:
 
 ~~~java
 import java.util.IllformedLocaleException;
@@ -366,7 +366,7 @@ import java.util.Locale;
 
 static Locale parseStrictLanguageTag(String rawTag) {
     if (rawTag == null || rawTag.isBlank()) {
-        throw new IllegalArgumentException("Thiếu language tag");
+        throw new IllegalArgumentException("Missing language tag");
     }
 
     try {
@@ -375,14 +375,14 @@ static Locale parseStrictLanguageTag(String rawTag) {
                 .build();
     } catch (IllformedLocaleException ex) {
         throw new IllegalArgumentException(
-                "Language tag sai cú pháp: " + rawTag, ex);
+                "Malformed language tag: " + rawTag, ex);
     }
 }
 ~~~
 
-Đây là **một phương thức có thể đặt trong class ứng dụng**, không phải chương trình Java độc lập. `String.isBlank()` có trong Java 17. Khác `forLanguageTag`, `Locale.Builder.setLanguageTag` thông thường ném `IllformedLocaleException` đối với thẻ sai cú pháp.
+This is **a method to place inside an application class**, not a standalone Java program. `String.isBlank()` is available in Java 17. Unlike `forLanguageTag`, `Locale.Builder.setLanguageTag` normally throws `IllformedLocaleException` for ill-formed tags.
 
-Cũng có thể tạo locale từ từng trường bằng `Builder`:
+You can also construct a locale from individual fields using `Builder`:
 
 ~~~java
 Locale serbian = new Locale.Builder()
@@ -392,38 +392,38 @@ Locale serbian = new Locale.Builder()
         .build();
 ~~~
 
-**Quan trọng:** `Builder` xác minh cú pháp, không khẳng định tất cả subtag đã đăng ký trong IANA Language Subtag Registry hoặc mọi locale thực sự được ứng dụng hỗ trợ. Nếu UI chỉ hỗ trợ `vi-VN`, `en-US`, `ja-JP` thì **cần thêm danh sách cho phép riêng** sau bước parse.
+**Important:** `Builder` verifies syntax; it does not assert that all subtags are registered in the IANA Language Subtag Registry or that every locale is actually supported by the application. If the UI only supports `vi-VN`, `en-US`, `ja-JP`, you **must add a separate allowlist check** after parsing.
 
-Ví dụ thiết kế khi nhận locale từ request:
+Design example when receiving a locale from a request:
 
 ~~~java
-// Phần bên trong endpoint đã có method parseStrictLanguageTag.
+// Code inside an endpoint that already has the parseStrictLanguageTag method.
 Locale requested = parseStrictLanguageTag(rawTag);
 
 if (!SUPPORTED_LOCALES.contains(requested)) {
-    throw new IllegalArgumentException("Locale chưa được hỗ trợ");
+    throw new IllegalArgumentException("Unsupported locale");
 }
 ~~~
 
-Đây chỉ là **fragment minh họa**; `rawTag` và `SUPPORTED_LOCALES` do ứng dụng cung cấp. Nên định nghĩa `SUPPORTED_LOCALES` là một tập `Locale` được quản lý cố định, không lấy từ tất cả locale trên máy. Đừng dùng cách parse nghiêm ngặt như một cơ chế phân quyền bảo mật: locale là dữ liệu cấu hình/cách trình bày, còn quyền truy cập phải được kiểm tra riêng.
+This is only an **illustrative fragment**; `rawTag` and `SUPPORTED_LOCALES` are supplied by the application. `SUPPORTED_LOCALES` should be defined as a fixed managed set of `Locale`s, rather than taken from all locales on the machine. Do not use strict parsing as a security authorization mechanism: locale is configuration/presentation data, whereas access permissions must be checked separately.
 
-### Bảng lựa chọn parser
+### Parser Selection Table
 
-| Nhu cầu | Cách phù hợp | Vì sao |
+| Need | Suitable approach | Why |
 | --- | --- | --- |
-| Đọc thẻ BCP 47 hợp lệ từ nguồn tin cậy | `Locale.forLanguageTag(tag)` | Đơn giản, trả một `Locale` |
-| Chuẩn hóa thẻ thành dạng trao đổi | `Locale.forLanguageTag(tag).toLanguageTag()` | Nhận chuỗi chuẩn hóa với giả định đầu vào phù hợp |
-| Từ chối cú pháp sai thay vì tự cắt phần đuôi | `new Locale.Builder().setLanguageTag(tag).build()` | Báo `IllformedLocaleException` |
-| Xây locale từ language/script/region/extensions | `Locale.Builder` | Cấu trúc rõ ràng, có kiểm tra cú pháp |
-| Giới hạn các ngôn ngữ sản phẩm hỗ trợ | Parse rồi kiểm tra tập locale được cho phép | Cú pháp hợp lệ không đồng nghĩa ứng dụng có bản dịch |
-| Phân tích nguyên `Accept-Language` có trọng số `q` | `Locale.LanguageRange.parse(...)` và cơ chế chọn phù hợp | Header là một **danh sách**, không phải một language tag đơn |
-| Cần giữ chuỗi đầu vào chính xác để audit | Lưu bản gốc riêng | Chuẩn hóa có thể đổi chuỗi |
+| Read valid BCP 47 tag from trusted source | `Locale.forLanguageTag(tag)` | Simple, returns a `Locale` |
+| Normalize tag for exchange | `Locale.forLanguageTag(tag).toLanguageTag()` | Yields normalized string assuming valid input |
+| Reject invalid syntax instead of silently truncating tail | `new Locale.Builder().setLanguageTag(tag).build()` | Throws `IllformedLocaleException` |
+| Build locale from language/script/region/extensions | `Locale.Builder` | Clear structure with syntax validation |
+| Restrict to product-supported languages | Parse then check against allowed locale set | Valid syntax does not imply the app has translations |
+| Parse full `Accept-Language` with `q` weights | `Locale.LanguageRange.parse(...)` and proper matching | The header is a **list**, not a single language tag |
+| Preserve exact input string for auditing | Store raw input separately | Normalization can alter the string |
 
-## 9. Liên hệ với ứng dụng đa ngôn ngữ và Unicode
+## 9. Connection to Multilingual Applications and Unicode
 
-### 9.1. Truyền Locale vào API địa phương hóa
+### 9.1. Passing Locale to Localization APIs
 
-Sau khi có `Locale`, ta truyền nó tới API cần thực hiện định dạng/hiển thị:
+Once you have a `Locale`, pass it to the API performing formatting/display:
 
 ~~~java
 import java.text.NumberFormat;
@@ -441,81 +441,81 @@ DateTimeFormatter dateFormatter =
                 .withLocale(locale);
 ~~~
 
-Đây là **fragment minh họa** (phải đặt trong method), không có stdout được cam kết: kết quả định dạng và tài nguyên có thể thay đổi theo JDK/provider/CLDR và lựa chọn ứng dụng. Lưu ý `DateTimeFormatter` hoạt động trên các kiểu ngày/giờ Java Time thích hợp, không phải tự tạo múi giờ từ `Locale`. **Locale và time zone là hai khái niệm riêng**.
+This is an **illustrative fragment** (must be inside a method), with no guaranteed stdout: formatting results and resources can vary by JDK/provider/CLDR and application choices. Note that `DateTimeFormatter` operates on appropriate Java Time date/time types rather than deriving a time zone from `Locale`. **Locale and time zone are two separate concepts**.
 
-Trong ứng dụng web, tốt hơn nên truyền `Locale` theo từng request hoặc context thay vì gọi `Locale.setDefault(...)` cho mỗi người dùng: default locale là trạng thái dùng chung trong JVM và dễ gây rò yêu cầu giữa các luồng.
+In web applications, it is better to pass `Locale` per request or context rather than calling `Locale.setDefault(...)` per user: the default locale is shared state across the JVM and easily leaks across concurrent requests on different threads.
 
-### 9.2. `Accept-Language` không phải một tag đơn
+### 9.2. `Accept-Language` Is Not a Single Tag
 
-Header HTTP có thể như:
+An HTTP header may look like:
 
 ~~~text
 Accept-Language: vi-VN, en-US;q=0.8, en;q=0.7
 ~~~
 
-Chuỗi phần sau dấu hai chấm **không phải một thẻ BCP 47 đơn**. Đừng gọi:
+The string after the colon **is not a single BCP 47 tag**. Do not call:
 
 ~~~java
-// Sai ý nghĩa: header chứa danh sách có trọng số.
+// Wrong intent: the header contains a weighted list.
 Locale.fromLanguageTag("vi-VN, en-US;q=0.8");
 ~~~
 
-Dòng trên là **phản ví dụ về ý định API**, không phải code chạy: trong Java 17 **không có** `Locale.fromLanguageTag`. API chính xác là `Locale.forLanguageTag` nhưng **cũng không được truyền cả header vào đó**. Khi xử lý danh sách ưu tiên, dùng `Locale.LanguageRange.parse(...)` để phân tích phần giá trị header, rồi `Locale.lookup(...)` hoặc `Locale.filter(...)` để chọn locale từ tập hỗ trợ. Cơ chế HTTP framework cũng có thể làm phần này.
+The line above is an **anti-example of API intent**, not runnable code: in Java 17 there is **no** `Locale.fromLanguageTag`. The real API is `Locale.forLanguageTag`, yet **you must not pass the whole header to it either**. When handling priority lists, use `Locale.LanguageRange.parse(...)` to parse the header value, then `Locale.lookup(...)` or `Locale.filter(...)` to select a locale from the supported set. HTTP frameworks can also handle this step.
 
-### 9.3. Locale không thay thế Unicode normalization
+### 9.3. Locale Does Not Replace Unicode Normalization
 
-`Locale.forLanguageTag("vi-VN")` chỉ chọn thông tin locale; nó **không chuyển** ký tự tiếng Việt sang dạng Unicode NFC, không sửa nội dung UTF-8 và không đổi code point của một chuỗi bất kỳ.
+`Locale.forLanguageTag("vi-VN")` only selects locale metadata; it **does not convert** Vietnamese characters to Unicode NFC, does not fix UTF-8 content, and does not change the code points of any string.
 
-Nếu bài toán là so sánh Unicode có các dạng tổ hợp khác nhau, hãy dùng API phù hợp như `java.text.Normalizer` theo yêu cầu xử lý văn bản; nếu bài toán là in số/ngày/chuỗi theo văn hóa địa phương, dùng `Locale` như tham số cho formatter. Tránh trộn hai việc này.
+If the problem is comparing Unicode strings with different combining sequences, use the appropriate API such as `java.text.Normalizer` per text-processing requirements; if the problem is formatting numbers/dates/strings according to local conventions, pass `Locale` as a parameter to the formatter. Avoid mixing these two tasks.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| `en_US` thành `und` | Dùng dấu `_`, không phải BCP 47 `-` | Chuẩn hóa giao thức đầu vào sang `en-US` từ nguồn tin cậy |
-| `EN-us` được in thành `en-US` | `Locale` chuẩn hóa case | So sánh ý nghĩa thay vì đòi giữ nguyên ký tự |
-| `forLanguageTag("en-US-@")` trả `en-US` | Parser bỏ phần sai và phía sau | Dùng `Locale.Builder.setLanguageTag` nếu cần từ chối cú pháp sai |
-| `Builder` chấp nhận một mã lạ về mặt ý nghĩa | Builder kiểm tra cú pháp, không kiểm tra registry hoặc gói bản dịch | Thêm kiểm tra tập locale được ứng dụng hỗ trợ |
-| `toLanguageTag()` không bằng chuỗi gốc | Normalization, extension sorting, chuyển đổi tương thích | Lưu raw input riêng nếu cần giữ chính xác |
-| `Locale.ROOT.toLanguageTag()` trả `und` | Không xác định language | Xử lý `und`/empty language như một trạng thái được quy định |
-| Bị mất extension khi dùng cách biểu diễn khác | `toString()` không phải format trao đổi BCP 47 | Lưu/trao đổi qua `toLanguageTag()` và parse bằng `forLanguageTag` |
-| Áp `ca-buddhist` nhưng output formatter không như mong đợi | Provider/API không hỗ trợ đầy đủ tùy chọn | Test trên JDK/provider thực tế và chọn formatter thích hợp |
-| Thay `Locale.setDefault` trong từng request | Default dùng chung cho toàn JVM | Truyền `Locale` tường minh cho request/formatter |
-| `NullPointerException` khi parse | Gọi `forLanguageTag(null)` | Kiểm tra null ở biên hệ thống |
-| Dùng toàn bộ `Accept-Language` làm một thẻ | Header là danh sách ngôn ngữ và `q` | Dùng `Locale.LanguageRange` hoặc cơ chế HTTP framework |
-| Nghĩ tag cho biết UTF-8/UTF-16 | Locale và encoding là hai khái niệm khác | Xử lý charset/Unicode normalization riêng |
+| `en_US` becomes `und` | Using `_`, not BCP 47 `-` | Normalize input protocol to `en-US` at trusted sources |
+| `EN-us` prints as `en-US` | `Locale` normalizes case | Compare semantic meaning instead of requiring exact character preservation |
+| `forLanguageTag("en-US-@")` returns `en-US` | Lenient parser drops invalid part and tail | Use `Locale.Builder.setLanguageTag` if bad syntax must be rejected |
+| `Builder` accepts an odd/unrecognized code | Builder checks syntax, not registry or translation packs | Add check against application's supported locale set |
+| `toLanguageTag()` differs from original string | Normalization, extension sorting, compatibility conversions | Store raw input separately if exact preservation is needed |
+| `Locale.ROOT.toLanguageTag()` returns `und` | Language undetermined | Treat `und`/empty language as a defined state |
+| Extensions lost when using other representations | `toString()` is not BCP 47 exchange format | Store/exchange via `toLanguageTag()` and parse with `forLanguageTag` |
+| Setting `ca-buddhist` does not produce expected formatter output | Provider/API lacks full option support | Test on target JDK/provider and select an appropriate formatter |
+| Changing `Locale.setDefault` per request | Default is shared across the entire JVM | Pass explicit `Locale` per request/formatter |
+| `NullPointerException` when parsing | Calling `forLanguageTag(null)` | Check for null at system boundaries |
+| Treating entire `Accept-Language` as one tag | Header is a list of languages and `q` weights | Use `Locale.LanguageRange` or HTTP framework resolution |
+| Assuming tag indicates UTF-8/UTF-16 | Locale and encoding are two different concepts | Handle charset and Unicode normalization separately |
 
-## 11. Checklist triển khai đúng
+## 11. Implementation Checklist
 
-1. Quy định dữ liệu trao đổi dùng **BCP 47**, dấu `-`, ví dụ `vi-VN`, không dùng chuỗi debug `Locale.toString()`.
-2. Chọn `Locale.forLanguageTag(tag)` khi chỉ cần parse từ nguồn đáng tin và có thể chấp nhận quy tắc lenient.
-3. Chọn `Locale.Builder.setLanguageTag(tag)` khi cần từ chối thẻ sai cú pháp; xử lý `IllformedLocaleException` rõ ràng.
-4. Không đồng nhất **well-formed** với **registered** hoặc **có bản dịch/tài nguyên**; kiểm tra danh sách locale hỗ trợ của sản phẩm.
-5. Trước khi so sánh/lưu, hiểu rằng `toLanguageTag()` có thể chuẩn hóa case và sắp xếp extension.
-6. Không cam kết round-trip tuyệt đối cho mọi đối tượng `Locale` hay mọi chuỗi nhập.
-7. Sử dụng `getLanguage`/`getScript`/`getCountry` và `getUnicodeLocaleType` nếu logic cần từng thành phần, thay vì tự cắt chuỗi bằng vị trí dấu `-`.
-8. Không đưa cả HTTP `Accept-Language` (với dấu phẩy/`q`) vào `forLanguageTag`; dùng parser dành cho language ranges.
-9. Truyền `Locale` tường minh cho formatter trong từng request; không đổi global default để phục vụ từng người dùng.
-10. Tách việc chọn locale khỏi mã hóa ký tự, Unicode normalization và thiết lập múi giờ.
-11. Kiểm thử với JDK, provider và danh sách ngôn ngữ thực tế được ứng dụng hỗ trợ.
+1. Standardize exchange data on **BCP 47** with `-`, such as `vi-VN`, instead of the debug string `Locale.toString()`.
+2. Choose `Locale.forLanguageTag(tag)` when parsing from a trusted source where lenient rules are acceptable.
+3. Choose `Locale.Builder.setLanguageTag(tag)` when ill-formed tags must be rejected; handle `IllformedLocaleException` explicitly.
+4. Do not equate **well-formed** with **registered** or **having translations/resources**; verify against the product's supported locale list.
+5. Before comparing or storing, understand that `toLanguageTag()` can normalize case and sort extensions.
+6. Do not promise absolute round-trip fidelity for every `Locale` object or input string.
+7. Use `getLanguage`/`getScript`/`getCountry` and `getUnicodeLocaleType` when logic needs individual components, instead of splitting strings manually by `-` positions.
+8. Do not pass an entire HTTP `Accept-Language` header (with commas/`q`) to `forLanguageTag`; use a language-range parser.
+9. Pass `Locale` explicitly to formatters per request; do not mutate the global default to serve individual users.
+10. Separate locale selection from character encoding, Unicode normalization, and time zone settings.
+11. Test against the actual JDK, providers, and language list supported by the application.
 
-**Ghi nhớ:**
+**Key takeaway:**
 
 ~~~text
 BCP 47 String --Locale.forLanguageTag--> Locale
 Locale         --locale.toLanguageTag-->  BCP 47 String
 
-Ví dụ:
+Examples:
 "ZH-hant-tw" -> Locale -> "zh-Hant-TW"
-"en-US-@"    -> Locale -> "en-US"      (parser lenient!)
+"en-US-@"    -> Locale -> "en-US"      (lenient parser!)
 Locale.ROOT  ------------> "und"
 ~~~
 
-`forLanguageTag` và `toLanguageTag` là cặp API tiện lợi để **diễn giải và biểu diễn thẻ ngôn ngữ**, nhưng **không phải bộ xác thực toàn diện và không phải phép bảo toàn nguyên vẹn mọi chuỗi/Locale**.
+`forLanguageTag` and `toLanguageTag` are a convenient API pair for **interpreting and representing language tags**, but they are **not a comprehensive validator and not a lossless preservation function for every string or Locale**.
 
-## Tài liệu tham khảo Java hiện hành
+## Current Java References
 
-- [Java SE 17 — java.util.Locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): `forLanguageTag`, `toLanguageTag`, cấu trúc locale, Unicode extensions, quy tắc chuẩn hóa và giới hạn round-trip.
-- [Java SE 17 — Locale.Builder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): tạo locale well-formed, `setLanguageTag`, `setLanguage`, `setScript`, `setRegion` và `setUnicodeLocaleKeyword`.
-- [Java SE 17 — Locale.LanguageRange](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html): xử lý danh sách ưu tiên ngôn ngữ có trọng số.
-- [IETF RFC 5646 — Tags for Identifying Languages](https://www.rfc-editor.org/rfc/rfc5646): quy tắc chuẩn BCP 47.
+- [Java SE 17 — java.util.Locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): `forLanguageTag`, `toLanguageTag`, locale structure, Unicode extensions, normalization rules, and round-trip limits.
+- [Java SE 17 — Locale.Builder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): building well-formed locales, `setLanguageTag`, `setLanguage`, `setScript`, `setRegion`, and `setUnicodeLocaleKeyword`.
+- [Java SE 17 — Locale.LanguageRange](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html): handling weighted language priority lists.
+- [IETF RFC 5646 — Tags for Identifying Languages](https://www.rfc-editor.org/rfc/rfc5646): standard BCP 47 rules.

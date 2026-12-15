@@ -1,83 +1,83 @@
-# Đóng scope và bảo đảm kết thúc các tác vụ con
+# Closing the Scope and Guaranteeing Subtask Termination
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao tác vụ con không được tiếp tục chạy sau khi tác vụ cha rời khỏi scope.
-- Phân biệt trách nhiệm của `join()` và `close()` trong `StructuredTaskScope`.
-- Dùng try-with-resources để đóng scope trên cả đường chạy thành công và đường có exception.
-- Hiểu cách `close()` hủy tác vụ chưa hoàn tất, gửi interrupt và chờ các thread con kết thúc.
-- Viết tác vụ phản hồi interruption để quá trình đóng scope không bị treo.
-- Nhận biết các quy tắc owner thread, thứ tự đóng scope lồng nhau và yêu cầu gọi `join()`.
-- Chọn phương án ổn định bằng `ExecutorService` khi không thể dùng API preview.
+- Explain why subtasks must not continue running after the parent task leaves the scope.
+- Distinguish the responsibilities of `join()` and `close()` in `StructuredTaskScope`.
+- Use try-with-resources to close the scope along both successful and exceptional execution paths.
+- Understand how `close()` cancels unfinished tasks, sends interrupts, and waits for child threads to finish.
+- Write tasks that respond to interruption so that scope closing does not hang.
+- Recognize the rules for the owner thread, nested scope closing order, and the requirement to call `join()`.
+- Choose a stable alternative using `ExecutorService` when a preview API cannot be used.
 
-## Trạng thái Structured Concurrency trong các bản JDK hiện hành
+## Structured Concurrency Status in Current JDK Releases
 
-Structured Concurrency tổ chức các tác vụ đồng thời thành một đơn vị công việc có phạm vi rõ ràng. Một tác vụ cha mở scope, tạo các tác vụ con, chờ kết quả và đóng scope trước khi tiếp tục ra ngoài. Mục tiêu là bảo đảm các tác vụ con có vòng đời nằm trong vòng đời của tác vụ cha, nhờ đó giảm thread leak và đơn giản hóa việc hủy tác vụ khi có lỗi.
+Structured Concurrency organizes concurrent tasks into a unit of work with an explicit scope. A parent task opens the scope, creates subtasks, waits for results, and closes the scope before continuing outside. The goal is to ensure subtasks have lifetimes contained within the parent task's lifetime, thereby reducing thread leaks and simplifying task cancellation on failure.
 
-Structured Concurrency đã trải qua hai lần incubator trong JDK 19–20 và bảy lần preview từ JDK 21 đến JDK 27. JEP 543 hoàn tất API trong JDK 28, giữ nguyên hình dạng API của preview thứ bảy ở JDK 27.
+Structured Concurrency went through two incubator rounds in JDK 19–20 and seven preview rounds from JDK 21 through JDK 27. JEP 543 finalizes the API in JDK 28, keeping the API shape of the seventh preview in JDK 27 unchanged.
 
-Tại ngày 29-11-2026, cần phân biệt hai trạng thái:
+As of 29-11-2026, two states should be distinguished:
 
-| Bản JDK | Trạng thái | Cách sử dụng |
+| JDK Release | Status | How to Use |
 |---|---|---|
-| JDK 27 — bản GA mới nhất | JEP 533, preview lần thứ bảy. | Phải bật preview khi biên dịch và chạy; không xem đây là API ổn định. |
-| JDK 28 — Early Access | JEP 543 đã tích hợp API chính thức, không còn preview trong build EA hiện hành. | Có thể thử nghiệm và kiểm tra migration; JDK 28 chưa GA nên chưa dùng build EA làm nền tảng phát hành production. GA hiện được lên lịch vào tháng 3/2027. |
-| JDK 28 — sau khi GA | API Structured Concurrency ổn định theo JEP 543. | Có thể dùng như API Java SE ổn định, không cần cờ preview. |
+| JDK 27 — latest GA release | JEP 533, seventh preview. | Preview must be enabled at compile time and runtime; do not treat it as a stable API. |
+| JDK 28 — Early Access | JEP 543 has integrated the official API, no longer preview in current EA builds. | Can be tested and used for migration checks; JDK 28 is not yet GA so do not use EA builds as a production release platform. GA is currently scheduled for March 2027. |
+| JDK 28 — after GA | Stable Structured Concurrency API under JEP 543. | Can be used as a stable Java SE API without preview flags. |
 
-Ví dụ trong bài dùng API cuối cùng được tích hợp cho JDK 28: `StructuredTaskScope.open()`, `fork(...)`, `join()` và `close()`. API này có cùng hình dạng với JDK 27 preview thứ bảy. Nếu cần thử trên JDK 27 GA, phải bật preview:
+Examples in this lesson use the final API integrated for JDK 28: `StructuredTaskScope.open()`, `fork(...)`, `join()`, and `close()`. This API has the same shape as JDK 27's seventh preview. If testing on JDK 27 GA, preview must be enabled:
 
 ```bash
 javac --enable-preview --release 27 StructuredCloseDemo.java
 java --enable-preview StructuredCloseDemo
 ```
 
-Trên JDK 28 Early Access hoặc JDK 28 sau GA, API JEP 543 không cần `--enable-preview`; với JDK 28 GA, biên dịch theo release 28 như chương trình Java thông thường. Vì JDK 28 hiện vẫn là Early Access, hãy dùng build này để kiểm tra tương thích và xác nhận lại tài liệu của bản GA trước khi phát hành. Nếu hiện phải triển khai trên JDK 27 GA mà không chấp nhận preview, dùng phương án ổn định bằng `ExecutorService` ở cuối bài.
+On JDK 28 Early Access or JDK 28 after GA, the JEP 543 API does not require `--enable-preview`; on JDK 28 GA, compile with release 28 like a regular Java program. Because JDK 28 is currently still Early Access, use this build for compatibility testing and re-verify the GA release documentation before shipping. If you must deploy on JDK 27 GA today without accepting preview features, use the stable `ExecutorService` alternative at the end of this lesson.
 
-Với JDK 28 Early Access, có thể kiểm tra mã bằng:
+With JDK 28 Early Access, you can test the code using:
 
 ```bash
 javac --release 28 StructuredCloseDemo.java
 java StructuredCloseDemo
 ```
 
-## Vì sao cần đóng scope?
+## Why Does the Scope Need to Close?
 
-Giả sử một request cần gọi hai dịch vụ độc lập: một dịch vụ lấy thông tin người dùng và một dịch vụ lấy danh sách đơn hàng. Hai thao tác có thể chạy đồng thời. Nếu một thao tác thất bại hoặc request bị hủy, thao tác còn lại không nên tiếp tục chạy vô thời hạn trong khi request cha đã kết thúc.
+Suppose a request needs to call two independent services: one to fetch user details and another to fetch an order list. The two operations can run concurrently. If one operation fails or the request is cancelled, the other operation should not keep running indefinitely while the parent request has already ended.
 
-`StructuredTaskScope` tạo một ranh giới vòng đời cho nhóm tác vụ. Các thread được tạo bởi `fork()` thuộc scope đó. Scope không được xem là đã đóng chỉ vì tác vụ cha đã có kết quả hoặc đã gặp exception; nó chỉ kết thúc sau khi các tác vụ con đã dừng.
+`StructuredTaskScope` establishes a lifetime boundary for the group of tasks. Threads created by `fork()` belong to that scope. A scope is not considered closed merely because the parent task already obtained a result or encountered an exception; it only ends after the subtasks have stopped.
 
 ```mermaid
 flowchart TD
-    A[Tác vụ cha mở scope] --> B[fork tác vụ con]
-    B --> C[Tác vụ con chạy đồng thời]
-    C --> D[join lấy kết quả hoặc lỗi]
-    D --> E[close đóng scope]
-    E --> F[Hết tác vụ con còn chạy]
-    F --> G[Tác vụ cha tiếp tục ra ngoài scope]
+    A[Parent task opens scope] --> B[fork subtasks]
+    B --> C[Subtasks run concurrently]
+    C --> D[join gets result or failure]
+    D --> E[close closes scope]
+    E --> F[No subtasks still running]
+    F --> G[Parent task continues beyond scope]
 ```
 
-Đặc tính quan trọng là tác vụ con không được phép sống lâu hơn scope cha. Nếu còn tác vụ đang chạy khi scope đóng, `close()` sẽ yêu cầu chúng dừng và chờ chúng kết thúc.
+The key property is that subtasks are not permitted to outlive the parent scope. If any tasks are still running when the scope closes, `close()` tells them to stop and waits for them to finish.
 
-## Phân biệt `join()` và `close()`
+## Distinguishing `join()` and `close()`
 
-Hai phương thức có trách nhiệm khác nhau:
+The two methods have different responsibilities:
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 |---|---|
-| `join()` | Chờ các tác vụ con đạt outcome theo chính sách của scope; trả kết quả hoặc ném exception. |
-| `close()` | Đóng scope; nếu còn tác vụ chưa hoàn tất thì hủy scope, interrupt các thread đó và chờ tất cả kết thúc. |
+| `join()` | Waits for subtasks to reach an outcome according to the scope's policy; returns a result or throws an exception. |
+| `close()` | Closes the scope; if unfinished tasks remain, cancels the scope, interrupts those threads, and waits for all to finish. |
 
-Với `StructuredTaskScope.open()` mặc định, `join()` chờ tất cả tác vụ thành công hoặc dừng sớm khi một tác vụ thất bại. Nếu tất cả thành công, `join()` trả về `null`; nếu có tác vụ thất bại, nó ném `ExecutionException` với exception của một tác vụ thất bại làm cause và hủy các tác vụ còn lại. Khi nhiều tác vụ cùng thất bại, không nên dựa vào thứ tự cụ thể của exception được chọn.
+With the default `StructuredTaskScope.open()`, `join()` waits for all tasks to succeed or stops early when one task fails. If all succeed, `join()` returns `null`; if a task fails, it throws `ExecutionException` with one failed task's exception as the cause and cancels the remaining tasks. When multiple tasks fail together, do not rely on a specific order of which exception is selected.
 
-`join()` không thay thế `close()`. Sau khi đã lấy outcome, scope vẫn cần được đóng. Ngược lại, `close()` không trả về kết quả của các tác vụ. Nó bảo đảm vòng đời kết thúc và dọn các tác vụ còn chạy.
+`join()` does not replace `close()`. After obtaining the outcome, the scope still needs to be closed. Conversely, `close()` does not return task results. It ensures the lifecycle ends and cleans up still-running tasks.
 
-## Dùng try-with-resources để đóng scope
+## Using try-with-resources to Close the Scope
 
-`StructuredTaskScope` triển khai `AutoCloseable`, vì vậy nên mở scope trong try-with-resources. Java sẽ gọi `close()` khi rời khỏi block, kể cả khi block kết thúc bằng `return` hoặc exception.
+`StructuredTaskScope` implements `AutoCloseable`, so the scope should be opened in try-with-resources. Java invokes `close()` when leaving the block, even if the block exits via `return` or an exception.
 
-Ví dụ hoàn chỉnh theo API cuối cùng trong JDK 28 Early Access; cùng hình dạng API này có trong JDK 27 preview thứ bảy:
+Complete example using the final API in JDK 28 Early Access; the same API shape exists in JDK 27's seventh preview:
 
 ```java
 import java.util.List;
@@ -116,28 +116,28 @@ public class StructuredCloseDemo {
 }
 ```
 
-Hai lời gọi `fork()` bắt đầu hai tác vụ con. `join()` chờ outcome. Khi cả hai thành công, chương trình đọc kết quả bằng `Subtask.get()`. Khi rời block, try-with-resources gọi `close()`; nếu các tác vụ đã hoàn tất thì không còn công việc cần chờ.
+Two `fork()` calls start two subtasks. `join()` waits for the outcome. When both succeed, the program reads the results with `Subtask.get()`. When exiting the block, try-with-resources calls `close()`; if the tasks have already finished, no work remains to wait for.
 
-Ví dụ dùng API cuối cùng của JDK 28 và tương thích với JDK 27 preview thứ bảy; không dùng các lớp hoặc factory cũ của các vòng preview trước. `StructuredTaskScope.open()` mặc định tạo virtual thread cho mỗi tác vụ con.
+The example uses JDK 28's final API and is compatible with JDK 27's seventh preview; do not use older classes or factories from earlier preview rounds. `StructuredTaskScope.open()` creates a virtual thread for each subtask by default.
 
-## `close()` làm gì khi còn tác vụ đang chạy?
+## What Does `close()` Do When Tasks Are Still Running?
 
-Theo hợp đồng API cuối cùng trong JDK 28, `close()` thực hiện theo thứ tự:
+Under the final API contract in JDK 28, `close()` executes in this order:
 
-1. Nếu `join()` chưa hoàn tất với một outcome, `close()` hủy scope nếu scope chưa bị hủy.
-2. Việc hủy scope gửi interrupt đến các thread đang thực thi tác vụ con chưa hoàn tất và ngăn tác vụ mới bắt đầu trong scope.
-3. `close()` chờ tất cả thread được tạo trong scope kết thúc.
-4. Chỉ sau khi các thread đó kết thúc, lời gọi `close()` mới hoàn tất và tác vụ cha mới tiếp tục ra ngoài block.
+1. If `join()` has not completed with an outcome, `close()` cancels the scope if it has not already been cancelled.
+2. Cancelling the scope sends interrupts to threads executing incomplete subtasks and prevents new tasks from starting in the scope.
+3. `close()` waits for all threads created in the scope to terminate.
+4. Only after those threads finish does `close()` complete and the parent task proceed beyond the block.
 
-Nếu `join()` đã hoàn tất với outcome, `close()` không cần khởi tạo hủy lần nữa; nó vẫn bảo đảm các thread của scope đã kết thúc trước khi trả về. Ở JDK 27 preview thứ bảy, đặc tả `close()` mô tả việc hủy scope trước khi chờ nếu scope chưa bị hủy. Điểm tinh chỉnh của JDK 28 là chỉ khởi tạo hủy khi `join()` chưa hoàn tất với outcome. Trong cả hai bản, ranh giới quan trọng vẫn là không có tác vụ con tiếp tục chạy sau khi `close()` hoàn tất.
+If `join()` already completed with an outcome, `close()` does not need to initiate cancellation again; it still ensures the scope's threads have terminated before returning. In JDK 27's seventh preview, the `close()` specification described cancelling the scope before waiting if it was not already cancelled. JDK 28's refinement is that cancellation is initiated only when `join()` has not completed with an outcome. In both releases, the essential boundary remains that no subtask continues running after `close()` completes.
 
-Nếu thread cha bị interrupt trong lúc `close()` đang chờ, `close()` vẫn tiếp tục chờ cho đến khi các thread con kết thúc; trước khi trả về, nó đặt lại interrupted status của thread cha.
+If the parent thread is interrupted while `close()` is waiting, `close()` continues waiting until child threads finish; before returning, it restores the parent thread's interrupted status.
 
-Đây là bảo đảm về vòng đời, không phải cơ chế cưỡng bức giết thread. Java gửi tín hiệu interrupt; tác vụ con phải hợp tác và kết thúc. Nếu tác vụ bỏ qua interrupt hoặc chờ mãi trong một thao tác không thể interrupt, `close()` có thể chờ vô thời hạn.
+This is a lifecycle guarantee, not a mechanism for forcibly killing threads. Java sends an interrupt signal; subtasks must cooperate and terminate. If a task ignores interrupts or waits forever in an uninterruptible operation, `close()` may wait indefinitely.
 
-## Viết tác vụ con phản hồi interruption
+## Writing Subtasks That Respond to Interruption
 
-Tác vụ con nên dùng các API interruptible khi phù hợp, truyền tiếp `InterruptedException` hoặc dọn dẹp rồi ném lại exception. Không nên bắt exception và bỏ qua nó.
+Subtasks should use interruptible APIs where appropriate, propagate `InterruptedException`, or clean up and rethrow the exception. Do not catch the exception and ignore it.
 
 ```java
 static String fetchRemoteData() throws InterruptedException {
@@ -155,9 +155,9 @@ static String fetchRemoteData() throws InterruptedException {
 }
 ```
 
-Trong ví dụ, `checkAndReadNextChunk()` đại diện cho thao tác I/O có khả năng ném `InterruptedException`; các hàm nghiệp vụ còn lại được cung cấp bởi ứng dụng. Khi scope gửi interrupt, tác vụ rời vòng xử lý, giải phóng tài nguyên và truyền exception để thread kết thúc.
+In this example, `checkAndReadNextChunk()` represents an I/O operation capable of throwing `InterruptedException`; the remaining business functions are supplied by the application. When the scope sends an interrupt, the task exits the processing loop, releases resources, and propagates the exception so the thread finishes.
 
-Nếu dùng vòng lặp CPU-bound không có thao tác interruptible, hãy kiểm tra cờ interrupt định kỳ:
+If using a CPU-bound loop with no interruptible operations, check the interrupt flag periodically:
 
 ```java
 static void calculate() throws InterruptedException {
@@ -171,11 +171,11 @@ static void calculate() throws InterruptedException {
 }
 ```
 
-Tránh viết `catch (InterruptedException ignored) {}` rồi tiếp tục làm việc. Cách đó ngăn scope đóng nhanh và có thể làm request cha bị treo tại `close()`.
+Avoid writing `catch (InterruptedException ignored) {}` and continuing work. That prevents the scope from closing promptly and can hang the parent request at `close()`.
 
-## Khi một tác vụ con thất bại
+## When a Subtask Fails
 
-Với scope mặc định, nếu một tác vụ con thất bại, `join()` ném `ExecutionException` và scope hủy các tác vụ con còn lại. Tuy vậy, exception từ `join()` không làm `close()` bỏ qua bước chờ.
+With the default scope, if a subtask fails, `join()` throws `ExecutionException` and the scope cancels the remaining subtasks. Even so, an exception from `join()` does not make `close()` skip the wait step.
 
 ```java
 try (var scope = StructuredTaskScope.open()) {
@@ -184,32 +184,32 @@ try (var scope = StructuredTaskScope.open()) {
 
     scope.join();
 } catch (ExecutionException ex) {
-    System.err.println("Một tác vụ con thất bại: " + ex.getCause());
+    System.err.println("A subtask failed: " + ex.getCause());
 }
 ```
 
-Khi `join()` ném `ExecutionException`, Java rời block và gọi `close()`. Scope đã được hủy theo chính sách mặc định; `close()` vẫn đợi các thread còn lại kết thúc trước khi chương trình đi vào `catch` bên ngoài. Vì vậy, `catch` không chạy trong lúc các tác vụ con của scope vẫn còn hoạt động.
+When `join()` throws `ExecutionException`, Java exits the block and calls `close()`. The scope has already been cancelled under the default policy; `close()` still waits for remaining threads to terminate before the program enters the outer `catch`. Therefore, `catch` does not run while subtasks of the scope are still active.
 
-Nếu một tác vụ con không phản hồi interrupt, `catch` có thể bị trì hoãn vì `close()` chưa thể hoàn tất. Hãy thiết kế tác vụ con có điểm dừng rõ ràng và timeout ở tầng I/O phù hợp với yêu cầu hệ thống.
+If a subtask does not respond to interrupts, `catch` can be delayed because `close()` cannot yet finish. Design subtasks with clear stop points and I/O-layer timeouts suited to system requirements.
 
-## Điều gì xảy ra khi tác vụ cha gặp lỗi trước `join()`?
+## What Happens When the Parent Task Encounters an Error Before `join()`?
 
-Sau khi đã gọi `fork()`, owner phải thử gọi `join()` để lấy outcome. Cả API JDK 27 preview thứ bảy và API cuối cùng của JDK 28 đều quy định `close()` sẽ ném `IllegalStateException` sau khi đóng scope nếu owner đã fork tác vụ nhưng không gọi `join()`.
+After calling `fork()`, the owner must attempt to call `join()` to obtain an outcome. Both JDK 27's seventh preview API and JDK 28's final API specify that `close()` throws `IllegalStateException` after closing the scope if the owner forked tasks without calling `join()`.
 
-Điều này có nghĩa là try-with-resources vẫn thực hiện đóng scope và chờ các thread con, nhưng việc bỏ qua `join()` là vi phạm giao thức sử dụng. Nếu thân try cũng ném exception, exception phát sinh từ `close()` được Java ghi nhận là suppressed theo quy tắc try-with-resources; exception ban đầu vẫn là exception chính.
+This means try-with-resources still closes the scope and waits for child threads, but skipping `join()` violates the usage protocol. If the try body also throws an exception, the exception raised by `close()` is recorded by Java as suppressed per try-with-resources rules; the original exception remains the primary exception.
 
-Hãy tổ chức luồng điều khiển sao cho sau giai đoạn fork luôn có một lần thử `join()`. Nếu `join()` bị interrupt, exception đó báo rằng lần chờ bị ngắt; khi try-with-resources đóng scope, `close()` sẽ hủy và chờ các tác vụ còn lại.
+Structure control flow so that after the fork phase there is always an attempt to call `join()`. If `join()` is interrupted, that exception reports that waiting was interrupted; when try-with-resources closes the scope, `close()` cancels and waits for the remaining tasks.
 
-## Quy tắc owner thread và thứ tự đóng scope lồng nhau
+## Owner Thread Rules and Nested Scope Closing Order
 
-`fork()`, `join()` và `close()` chỉ được gọi bởi owner thread — thread đã mở scope. Tác vụ con không được tự đóng scope cha. Ngoài ra:
+`fork()`, `join()`, and `close()` may only be called by the owner thread — the thread that opened the scope. Subtasks must not close the parent scope themselves. In addition:
 
-- Không gọi `fork()` sau khi owner đã gọi `join()`.
-- `join()` chỉ được gọi một lần để lấy outcome, trừ khi lần gọi trước ném `InterruptedException`.
-- Dùng try-with-resources cho mỗi scope để bảo đảm scope lồng nhau đóng theo thứ tự ngược với thứ tự mở.
-- Nếu cố đóng scope ngoài trước khi scope lồng bên trong đã đóng, runtime sẽ đóng các scope lồng theo thứ tự ngược rồi ném `StructureViolationException` để báo vi phạm cấu trúc. Quy tắc này có trong JDK 27 preview và API cuối cùng của JDK 28.
+- Do not call `fork()` after the owner has called `join()`.
+- `join()` may only be called once to get an outcome, unless the previous call threw `InterruptedException`.
+- Use try-with-resources for each scope to guarantee nested scopes close in the reverse order in which they were opened.
+- If attempting to close an outer scope before an inner nested scope has closed, the runtime closes nested scopes in reverse order and then throws `StructureViolationException` to report the structural violation. This rule applies in JDK 27 preview and JDK 28's final API.
 
-Ví dụ cấu trúc lồng nhau đúng:
+Example of a proper nested structure:
 
 ```java
 try (var outer = StructuredTaskScope.open()) {
@@ -226,19 +226,19 @@ try (var outer = StructuredTaskScope.open()) {
 }
 ```
 
-Scope `inner` được đóng trong thread thực thi tác vụ con trước khi tác vụ con kết thúc. Sau đó owner của `outer` join và đóng scope ngoài. Mỗi scope được đóng bởi đúng owner thread của nó.
+Scope `inner` is closed on the thread executing the subtask before the subtask finishes. Then `outer`'s owner joins and closes the outer scope. Each scope is closed by its exact owner thread.
 
-## Tương tác với Scoped Values
+## Interaction with Scoped Values
 
-JDK 27 preview và API cuối cùng trong JDK 28 cho phép các binding `ScopedValue` hiện hành được scope chụp lại khi mở. Các tác vụ con được fork sẽ kế thừa các binding đó. Vì `close()` không cho tác vụ cha tiếp tục cho đến khi tất cả tác vụ con kết thúc, binding ở tác vụ cha không bị khôi phục trước khi tác vụ con ngừng sử dụng nó.
+JDK 27 preview and the final API in JDK 28 allow current `ScopedValue` bindings to be captured by the scope when opened. Forked subtasks inherit those bindings. Because `close()` prevents the parent task from proceeding until all subtasks finish, the parent task's binding is not restored before subtasks stop using it.
 
-Để giữ cấu trúc đúng, hãy bind `ScopedValue` trước khi mở `StructuredTaskScope`, sau đó mới fork các tác vụ. Nếu mở scope trước rồi mới thay đổi binding và fork trong binding mới, JDK 27 preview hoặc JDK 28 có thể ném `StructureViolationException` vì binding lúc fork không khớp binding đã chụp khi mở scope.
+To preserve proper structure, bind `ScopedValue` before opening `StructuredTaskScope`, and only then fork tasks. If a scope is opened first and the binding is changed afterward and forked under the new binding, JDK 27 preview or JDK 28 may throw `StructureViolationException` because the bindings at fork time do not match the bindings captured when the scope was opened.
 
-Lưu ý: cơ chế này là một phần của StructuredTaskScope preview ở JDK 27. Giá trị được chia sẻ giữa các thread nên bất biến hoặc mọi truy cập mutable phải được đồng bộ hóa phù hợp.
+Note: this mechanism is part of the `StructuredTaskScope` preview in JDK 27. Values shared across threads should be immutable, or any mutable access must be properly synchronized.
 
-## Phương án ổn định khi đang triển khai trên JDK 27
+## Stable Alternative When Deploying on JDK 27
 
-Khi hệ thống phải chạy trên JDK 27 GA và không chấp nhận preview, `ExecutorService` là lựa chọn ổn định. API này triển khai `AutoCloseable` từ JDK 19. Có thể dùng try-with-resources để bảo đảm executor ngừng nhận tác vụ mới và chờ các tác vụ đã submit kết thúc:
+When a system must run on JDK 27 GA and cannot accept preview features, `ExecutorService` is the stable choice. This API has implemented `AutoCloseable` since JDK 19. You can use try-with-resources to ensure the executor stops accepting new tasks and waits for submitted tasks to finish:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -255,40 +255,40 @@ static Dashboard loadDashboardWithExecutor()
 }
 ```
 
-`ExecutorService.close()` thực hiện orderly shutdown và chờ các tác vụ đã submit hoàn tất. Đây là API ổn định, không cần bật preview. Tuy nhiên, `ExecutorService` không cung cấp đầy đủ chính sách structured cancellation và outcome qua `join()` như `StructuredTaskScope`; khi một tác vụ lỗi, ứng dụng phải tự quyết định có hủy các `Future` còn lại hay không. Khi JDK 28 GA, ưu tiên API `StructuredTaskScope` ổn định nếu bài toán cần ràng buộc quan hệ cha-con, chính sách join và hủy tác vụ theo scope.
+`ExecutorService.close()` performs an orderly shutdown and waits for submitted tasks to complete. This is a stable API requiring no preview flags. However, `ExecutorService` does not provide full structured cancellation policies and outcomes via `join()` like `StructuredTaskScope`; when a task fails, the application must decide on its own whether to cancel the remaining `Future` instances. Once JDK 28 reaches GA, prefer the stable `StructuredTaskScope` API if the problem requires parent-child binding, join policies, and scope-based task cancellation.
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Chạy JDK 27 GA và chỉ dùng API ổn định | `ExecutorService` trong try-with-resources. |
-| Thử nghiệm Structured Concurrency trên JDK 27 GA | `StructuredTaskScope` với `--enable-preview` cho cả compile và runtime. |
-| Thử nghiệm API đã final hóa trên JDK 28 Early Access | `StructuredTaskScope` không cần preview flag; chỉ dùng để đánh giá trước GA. |
-| Phát hành trên JDK 28 GA trở đi | `StructuredTaskScope` là API ổn định theo JEP 543. |
+| Running on JDK 27 GA using only stable APIs | `ExecutorService` in try-with-resources. |
+| Experimenting with Structured Concurrency on JDK 27 GA | `StructuredTaskScope` with `--enable-preview` for both compile and runtime. |
+| Testing the finalized API on JDK 28 Early Access | `StructuredTaskScope` without preview flags; only for pre-GA evaluation. |
+| Releasing on JDK 28 GA and later | `StructuredTaskScope` as a stable API under JEP 543. |
 
-Không gọi `ExecutorService` là bản thay thế hoàn toàn cho Structured Concurrency. Nó cung cấp vòng đời executor và cơ chế quản lý tác vụ; cấu trúc quan hệ cha-con, quy tắc join và chính sách hủy vẫn cần ứng dụng tự tổ chức.
+Do not treat `ExecutorService` as a full replacement for Structured Concurrency. It provides an executor lifecycle and task management mechanism; parent-child structure, join rules, and cancellation policies still need to be organized by the application.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Chỉ gọi `join()` rồi quên đóng scope:** `join()` lấy outcome; try-with-resources gọi `close()` để kết thúc vòng đời scope.
-- **Nghĩ `close()` chỉ giải phóng một object:** nó hủy tác vụ chưa xong, gửi interrupt và chờ tất cả thread con kết thúc.
-- **Bắt rồi bỏ qua `InterruptedException` trong tác vụ con:** task có thể không kết thúc, khiến `close()` chờ vô thời hạn.
-- **Cho rằng `close()` ép dừng thread ngay lập tức:** interrupt là yêu cầu hợp tác, không phải cưỡng bức dừng thread.
-- **Fork rồi rời block mà chưa gọi `join()`:** scope vẫn được đóng nhưng `close()` ném `IllegalStateException` sau khi đóng.
-- **Gọi `fork`, `join` hoặc `close` từ thread khác:** các thao tác này chỉ dành cho owner thread.
-- **Đóng scope ngoài khi scope trong chưa đóng:** thứ tự đóng bị vi phạm và có thể phát sinh `StructureViolationException`.
-- **Dùng API từ preview cũ:** dùng đúng `open/fork/join/close` của JDK 27 preview thứ bảy hoặc JDK 28 final; không sao chép ví dụ `ShutdownOnFailure` hoặc `ShutdownOnSuccess` từ các vòng preview trước.
-- **Quên phân biệt JDK:** JDK 27 GA cần `--enable-preview`; JDK 28 API theo JEP 543 đã final hóa và không cần cờ này. Build JDK 28 EA vẫn là bản thử nghiệm, chưa phải bản GA để phát hành.
+- **Calling `join()` and forgetting to close the scope:** `join()` obtains the outcome; try-with-resources calls `close()` to end the scope's lifecycle.
+- **Thinking `close()` only releases an object:** it cancels unfinished tasks, sends interrupts, and waits for all child threads to finish.
+- **Catching and ignoring `InterruptedException` in a subtask:** the task may not finish, causing `close()` to wait indefinitely.
+- **Assuming `close()` forcibly kills threads immediately:** interrupting is a cooperative request, not forced thread termination.
+- **Forking and exiting the block without calling `join()`:** the scope is still closed, but `close()` throws `IllegalStateException` after closing.
+- **Calling `fork`, `join`, or `close` from another thread:** these operations are reserved for the owner thread.
+- **Closing an outer scope before an inner scope closes:** closing order is violated and `StructureViolationException` may be thrown.
+- **Using APIs from older previews:** use the exact `open/fork/join/close` of JDK 27 seventh preview or JDK 28 final; do not copy `ShutdownOnFailure` or `ShutdownOnSuccess` examples from earlier preview rounds.
+- **Forgetting to distinguish JDKs:** JDK 27 GA requires `--enable-preview`; JDK 28's API under JEP 543 is finalized and does not need this flag. JDK 28 EA builds are still evaluation builds, not GA releases for shipping.
 
-## Kết luận
+## Conclusion
 
-Trong Structured Concurrency, `close()` là ranh giới bảo đảm các tác vụ con không sống lâu hơn scope. Khi cần hủy, scope gửi interrupt và chờ mọi thread con kết thúc; try-with-resources giúp thực hiện bước này cả khi thân block return hoặc ném exception. Tác vụ con phải phản hồi interruption để việc đóng không bị treo. Luôn gọi `join()` sau khi fork, đóng scope theo đúng owner thread và thứ tự lồng nhau. Tại ngày 29-11-2026, JDK 27 GA vẫn yêu cầu preview, còn JEP 543 đã final hóa API trong JDK 28 Early Access; đợi JDK 28 GA để dùng API này trong production mà không bật preview. Khi phải dùng JDK 27 GA và không chấp nhận preview, `ExecutorService` là phương án ổn định để quản lý vòng đời executor, nhưng ứng dụng phải tự tổ chức chính sách hủy và xử lý lỗi.
+In Structured Concurrency, `close()` is the boundary guaranteeing subtasks do not outlive the scope. When cancellation is needed, the scope sends interrupts and waits for all child threads to finish; try-with-resources ensures this step executes whether the block body returns or throws an exception. Subtasks must respond to interruption so closing does not hang. Always call `join()` after forking, and close scopes on the proper owner thread and in proper nesting order. As of 29-11-2026, JDK 27 GA still requires preview, while JEP 543 has finalized the API in JDK 28 Early Access; wait for JDK 28 GA to use this API in production without enabling preview. When JDK 27 GA must be used without accepting preview, `ExecutorService` is the stable option for managing executor lifecycles, though the application must organize cancellation and error-handling policies itself.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — trạng thái preview, hợp đồng `join()`, `close()`, owner thread, cancellation, interruption và scope lồng nhau.
-- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — trạng thái Structured Concurrency trong JDK 27.
-- [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543) — hoàn tất API trong JDK 28 sau bảy lần preview.
-- [Java SE 28 Early Access API — `StructuredTaskScope`](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — hợp đồng API đã final hóa trong build JDK 28 EA; tài liệu EA vẫn có thể thay đổi.
-- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — xác nhận Structured Concurrency là preview lần thứ bảy.
-- [Oracle Java 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — cách bật preview khi biên dịch và chạy, cùng cảnh báo tương thích giữa các phiên bản.
-- [Java SE 27 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html) — API ổn định `AutoCloseable` và quản lý vòng đời executor.
-- [JDK Releases](https://ops.java/releases/) — lịch GA dự kiến cho JDK 28.
+- [Java SE 27 API — `StructuredTaskScope`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — preview status, `join()`, `close()`, owner thread, cancellation, interruption, and nested scope contracts.
+- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — status of Structured Concurrency in JDK 27.
+- [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543) — API finalization in JDK 28 after seven preview rounds.
+- [Java SE 28 Early Access API — `StructuredTaskScope`](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — finalized API contract in JDK 28 EA builds; EA documentation remains subject to change.
+- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — confirms Structured Concurrency as the seventh preview.
+- [Oracle Java 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html) — how to enable preview at compile and run time, along with cross-version compatibility warnings.
+- [Java SE 27 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html) — stable `AutoCloseable` API and executor lifecycle management.
+- [JDK Releases](https://ops.java/releases/) — expected GA schedule for JDK 28.

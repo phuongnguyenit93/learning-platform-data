@@ -1,17 +1,17 @@
-# Giữ encoding tường minh tại ranh giới tệp và mạng trong Java
+# Keeping Encoding Explicit at File and Network Boundaries in Java
 
-## 1. Vì sao encoding là hợp đồng của dữ liệu?
+## 1. Why Is Encoding a Data Contract?
 
-Trong Java, một `String` biểu diễn **văn bản**; tệp trên ổ đĩa, gói tin mạng và nội dung HTTP được lưu/truyền dưới dạng **byte**. Mỗi lần chuyển giữa hai thế giới phải có quy tắc mã hóa ký tự (`charset`):
+In Java, a `String` represents **text**; files on disk, network packets, and HTTP payloads are stored/transmitted as **bytes**. Every transition between the two worlds requires a character encoding rule (`charset`):
 
 ~~~text
-Java String  -- encode bằng charset -->  byte[] / tệp / mạng
-Java String  <-- decode bằng charset --  byte[] / tệp / mạng
+Java String  -- encode with charset -->  byte[] / file / network
+Java String  <-- decode with charset --  byte[] / file / network
 ~~~
 
-Ví dụ chữ tiếng Việt, emoji, tiếng Nhật có thể cần nhiều byte trong **UTF-8**. Nếu phía ghi dùng UTF-8 nhưng phía đọc giải mã theo ISO-8859-1 hay một code page khác, chuỗi có thể biến thành ký tự rác (*mojibake*) dù byte trên đĩa và mạng vẫn không hỏng.
+For example, Vietnamese characters, emoji, and Japanese text can take multiple bytes in **UTF-8**. If the writer encodes with UTF-8 while the reader decodes with ISO-8859-1 or another code page, strings can turn into garbled characters (*mojibake*) even though the bytes on disk and network are completely intact.
 
-Nguyên tắc: **chọn charset theo đặc tả dữ liệu, ghi rõ nó ngay tại ranh giới encode/decode và dùng thống nhất ở cả hai chiều**. Đối với giao thức/tệp mới do nhóm phát triển kiểm soát, UTF-8 thường là lựa chọn phù hợp:
+Rule: **choose the charset according to the data specification, specify it explicitly at the encode/decode boundary, and use it consistently in both directions**. For new protocols/files controlled by your team, UTF-8 is typically the right choice:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -20,40 +20,40 @@ byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(bytes, StandardCharsets.UTF_8);
 ~~~
 
-`StandardCharsets.UTF_8` là hằng số chuẩn có sẵn, không cần tra cứu tên charset hay bắt `UnsupportedEncodingException`. Nếu định dạng bên ngoài **quy định charset khác**, phải dùng đúng charset mà định dạng đó yêu cầu; không thể đổi sang UTF-8 tùy ý rồi kỳ vọng hệ thống nhận đọc chính xác.
+`StandardCharsets.UTF_8` is a standard built-in constant, avoiding charset name lookups and `UnsupportedEncodingException` handling. If an external format **specifies a different charset**, you must use the exact charset required by that format; you cannot switch arbitrarily to UTF-8 and expect the receiving system to read it correctly.
 
-### Điều này quan trọng với Java 15 và các bản Java hiện hành như thế nào?
+### Why Does This Matter for Java 15 and Current Java Releases?
 
-- Với **Java 15–17**, nhiều API dùng charset mặc định của môi trường nếu không truyền `Charset`; kết quả có thể thay đổi theo hệ điều hành/cấu hình.
-- Từ **Java 18**, JEP 400 chuẩn hóa UTF-8 làm charset mặc định cho nhiều Java SE API, mặc dù có các tùy chọn tương thích/cấu hình cần lưu ý. **Không nên dựa vào mặc định** khi trao đổi dữ liệu giữa hệ thống hoặc cần bảo đảm hợp đồng giao thức.
-- Một số API, chẳng hạn `Files.readString(Path)` và `Files.writeString(Path, ...)`, **đã dùng UTF-8 theo đặc tả từ Java 11**. Viết overload có `StandardCharsets.UTF_8` không phải để sửa lỗi của những overload đó, mà để làm hợp đồng dữ liệu hiển thị rõ trong mã, nhất quán với các API khác.
+- In **Java 15–17**, many APIs fall back to the environment's default charset when no `Charset` is passed; results can vary by operating system and configuration.
+- Starting in **Java 18**, JEP 400 standardized UTF-8 as the default charset for many Java SE APIs, though compatibility/configuration options still exist. **Do not rely on defaults** when exchanging data between systems or enforcing a protocol contract.
+- Some APIs, such as `Files.readString(Path)` and `Files.writeString(Path, ...)`, **already used UTF-8 by specification since Java 11**. Using the overload taking `StandardCharsets.UTF_8` is not to fix a bug in those overloads, but to make the data contract explicit in code and consistent with other APIs.
 
-Bài học sử dụng API vẫn áp dụng trong Java hiện đại, không yêu cầu cơ chế cũ hay flag thử nghiệm.
+This lesson uses APIs that still apply in modern Java, requiring no legacy workarounds or experimental flags.
 
-## 2. Không nhầm ký tự, UTF-16 và byte
+## 2. Do Not Confuse Characters, UTF-16, and Bytes
 
-`String.length()` đếm **đơn vị mã UTF-16** (`char`), không đếm byte UTF-8 và không nhất thiết đếm số Unicode code point. Đó là ba đại lượng khác nhau:
+`String.length()` counts **UTF-16 code units** (`char`), not UTF-8 bytes and not necessarily Unicode code points. Those are three distinct quantities:
 
 ~~~java
 String text = "Chào 🌍";
 
-int units = text.length();                         // 7 đơn vị UTF-16
-int points = text.codePointCount(0, text.length()); // 6 code point
-int byteCount = text.getBytes(StandardCharsets.UTF_8).length; // 10 byte
+int units = text.length();                         // 7 UTF-16 units
+int points = text.codePointCount(0, text.length()); // 6 code points
+int byteCount = text.getBytes(StandardCharsets.UTF_8).length; // 10 bytes
 ~~~
 
-Trong ví dụ, ký tự `à` chiếm 2 byte UTF-8; emoji `🌍` chiếm 4 byte UTF-8 và 2 đơn vị UTF-16. Sự chênh lệch này xuất hiện ngay cả khi biểu diễn trong Java hoàn toàn đúng.
+In this example, `à` occupies 2 UTF-8 bytes; the emoji `🌍` occupies 4 UTF-8 bytes and 2 UTF-16 units. This discrepancy occurs even when the Java string representation is completely valid.
 
-**Hệ quả thực tế:**
+**Practical consequences:**
 
-- Khi giao thức quy định **độ dài tính bằng byte**, dùng `bytes.length` sau khi encode, không dùng `text.length()`.
-- Với tệp, `Files.size(path)` trả độ dài theo byte của tệp; không tương đương số ký tự của `String`.
-- Với HTTP, `Content-Length` mô tả số byte của nội dung thông điệp (theo quy tắc HTTP), không phải số đơn vị UTF-16. Thư viện HTTP thường tự tính phần này; không tự đặt header bằng `text.length()`.
-- Nếu đang xử lý ký tự Unicode theo code point, dùng API như `codePointCount`/`codePoints()` thay vì giả định mỗi `char` là một ký tự hoàn chỉnh.
+- When a protocol specifies **length in bytes**, use `bytes.length` after encoding, not `text.length()`.
+- For files, `Files.size(path)` returns the file size in bytes, which does not equal `String` character count.
+- For HTTP, `Content-Length` describes the byte length of the message body (per HTTP rules), not the UTF-16 unit count. HTTP libraries usually compute this automatically; do not set the header manually using `text.length()`.
+- When processing Unicode characters by code point, use APIs like `codePointCount`/`codePoints()` instead of assuming each `char` is a complete character.
 
-## 3. Đọc và ghi tệp văn bản với charset tường minh
+## 3. Reading and Writing Text Files with an Explicit Charset
 
-### 3.1. Tệp nhỏ: `Files.writeString` và `Files.readString`
+### 3.1. Small Files: `Files.writeString` and `Files.readString`
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -68,17 +68,17 @@ String loaded = Files.readString(path, StandardCharsets.UTF_8);
 System.out.println(text.equals(loaded)); // true
 ~~~
 
-Các overload trên có từ Java 11 và vẫn còn phù hợp. `writeString` lưu text thành byte theo charset đã chỉ định; `readString` đọc byte và decode cùng charset. Nếu không truyền tùy chọn mở tệp khác, `writeString` tạo tệp nếu chưa tồn tại và ghi đè nội dung hiện có.
+These overloads were introduced in Java 11 and remain relevant. `writeString` encodes text into bytes using the specified charset; `readString` reads bytes and decodes with the same charset. Unless other open options are supplied, `writeString` creates the file if it does not exist and overwrites existing content.
 
-**Chú ý:** `Files.writeString/readString` thường hợp với tệp nhỏ/vừa, không phải lựa chọn tối ưu khi cần xử lý một tệp rất lớn bằng bộ nhớ giới hạn. `readString` tải nội dung tệp thành một `String` trong bộ nhớ.
+**Caution:** `Files.writeString/readString` suit small-to-medium files and are not optimal when processing very large files under memory constraints. `readString` loads the entire file into a single `String` in memory.
 
-### 3.2. Tệp lớn: `BufferedReader`/`BufferedWriter` có `Charset`
+### 3.2. Large Files: `BufferedReader`/`BufferedWriter` with `Charset`
 
 ~~~java
 try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng, không cần tải toàn bộ tệp vào bộ nhớ.
+        // Process line by line without loading the entire file into memory.
         System.out.println(line);
     }
 }
@@ -90,23 +90,23 @@ try (var writer = Files.newBufferedWriter(
 }
 ~~~
 
-Đoạn trên là **mã minh họa độc lập theo ngữ cảnh**, giả định biến `path` đã được khai báo như ví dụ phía trước. `readLine()` **loại bỏ dấu kết thúc dòng** khỏi kết quả; `newLine()` ghi dấu kết thúc dòng theo hệ thống. Charset và quy ước xuống dòng là **hai vấn đề khác nhau**: nếu định dạng yêu cầu LF chính xác, hãy chủ động ghi `"\n"` thay vì mặc nhiên dùng `newLine()`.
+This snippet is **context-dependent illustrative code**, assuming `path` was declared as in the previous example. `readLine()` **strips line terminators** from the returned line; `newLine()` writes the platform's line separator. Charset and line-ending conventions are **two separate concerns**: if a format requires exact LF endings, write `"\n"` explicitly instead of calling `newLine()`.
 
-Không nhầm mã hóa tệp với mã hóa **mã nguồn**. Khi `.java` chứa ký tự tiếng Việt, có thể biên dịch bằng `javac -encoding UTF-8 ...` để mô tả rõ cách trình biên dịch đọc tệp nguồn. Đây là một ranh giới encoding **khác** với thao tác `Files.writeString` tại runtime.
+Do not confuse file encoding with **source file encoding**. When `.java` files contain Vietnamese characters, compile with `javac -encoding UTF-8 ...` to specify how the compiler reads source files. That is a **different** encoding boundary from `Files.writeString` at runtime.
 
-### 3.3. Khi tệp có encoding cũ hoặc khai báo khác
+### 3.3. When Files Have Legacy or Explicitly Different Encodings
 
-Nếu phải đọc một tệp được mô tả là ISO-8859-1 (hoặc charset khác), hãy dùng charset phù hợp:
+If you must read a file documented as ISO-8859-1 (or another charset), pass the matching charset:
 
 ~~~java
 String text = Files.readString(path, StandardCharsets.ISO_8859_1);
 ~~~
 
-Không cố sửa lỗi mã hóa bằng cách đọc sai rồi gọi `replace(...)` hàng loạt trên các ký tự hỏng. Quy trình đúng là **xác định charset của dữ liệu gốc, giải mã đúng, rồi chỉ mã hóa lại sang UTF-8 khi muốn chuyển đổi định dạng**. Việc đoán encoding từ byte không phải lúc nào cũng chính xác; nên dùng đặc tả, metadata hoặc thỏa thuận của nguồn cung cấp.
+Do not try to repair encoding errors by decoding wrongly and calling `replace(...)` across garbled characters. The proper workflow is to **identify the source data's charset, decode it accurately, and re-encode to UTF-8 only when converting formats**. Guessing encodings from raw bytes is not always reliable; rely on specifications, metadata, or producer agreements.
 
-## 4. Stream và socket: chọn charset tại nơi chuyển byte/văn bản
+## 4. Streams and Sockets: Specify Charset Where Bytes Meet Text
 
-Giao tiếp mạng và nhiều thư viện I/O cung cấp `InputStream`/`OutputStream` (luồng byte). Khi muốn gửi văn bản, đặt lớp encode/decode với charset rõ ràng:
+Network I/O and many I/O libraries expose `InputStream`/`OutputStream` (byte streams). When sending text, wrap them in an encode/decode layer with an explicit charset:
 
 ~~~java
 try (var writer = new java.io.OutputStreamWriter(
@@ -119,26 +119,26 @@ try (var reader = new java.io.InputStreamReader(
         inputStream, StandardCharsets.UTF_8)) {
     char[] buffer = new char[1024];
     int n = reader.read(buffer);
-    // n là số đơn vị char đã đọc, KHÔNG phải số byte.
+    // n is the number of char units read, NOT the number of bytes.
 }
 ~~~
 
-Đây là **mã minh họa**, trong đó `inputStream` và `outputStream` phải được cung cấp bởi ứng dụng. Khi đóng `InputStreamReader` hoặc `OutputStreamWriter`, luồng byte bên dưới cũng có thể bị đóng; quản lý vòng đời socket và việc đóng từng chiều theo giao thức, không tự đóng stream trước khi gửi xong toàn bộ thông điệp.
+This is **illustrative code**, where `inputStream` and `outputStream` must be provided by the application. Closing `InputStreamReader` or `OutputStreamWriter` can also close the underlying byte stream; manage socket lifecycles and half-closes according to the protocol rather than closing wrappers prematurely before sending the full message.
 
-**Charset không thay thế giao thức đóng khung (framing).** TCP gửi *luồng byte*, không tự chia một thông điệp văn bản hoàn chỉnh theo lần gọi `read`. Hai bên còn phải thống nhất cách đánh dấu hết thông điệp: độ dài byte, dấu phân cách, cấu trúc protocol hoặc đóng đúng chiều kết nối. Nếu dùng dấu xuống dòng làm ranh giới, phải nói rõ dùng LF/CRLF, escaping và cách xử lý khi dấu đó xuất hiện trong dữ liệu.
+**A charset does not replace message framing.** TCP transmits a *byte stream* and does not split whole text messages per `read` call. Both endpoints must agree on how message boundaries are delimited: byte length, delimiter, protocol structure, or connection half-close. If using newlines as delimiters, specify LF vs. CRLF, escaping, and how embedded newlines in data are handled.
 
-Khi thao tác với `byte[]` trực tiếp, đặt charset ngay tại lệnh chuyển đổi:
+When working directly with `byte[]`, specify the charset right at the conversion call:
 
 ~~~java
 byte[] body = text.getBytes(StandardCharsets.UTF_8);
 String restored = new String(body, StandardCharsets.UTF_8);
 ~~~
 
-Cùng quy tắc áp dụng cho hàng đợi thông điệp, đối tượng lưu trong blob storage, cache dạng byte, socket tự xây và giao thức nhị phân có trường văn bản.
+The same rule applies to message queues, objects stored in blob storage, byte caches, custom sockets, and binary protocols containing text fields.
 
-## 5. HTTP: đồng bộ byte thật, `Content-Type` và bộ đọc phản hồi
+## 5. HTTP: Aligning Actual Bytes, `Content-Type`, and Response Readers
 
-### 5.1. Gửi body text bằng `java.net.http.HttpClient`
+### 5.1. Sending a Text Body with `java.net.http.HttpClient`
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(
@@ -149,17 +149,17 @@ HttpRequest request = HttpRequest.newBuilder(
     .build();
 ~~~
 
-Đây là **đoạn minh họa tạo request**, không tự gọi mạng và không phải chương trình đầy đủ; cần `import java.net.URI;`, `import java.net.http.HttpRequest;` và biến `text`. `example.invalid` là địa chỉ ví dụ, không phải endpoint hoạt động.
+This is an **illustrative request-building snippet** that makes no network call and is not a standalone program; it requires `import java.net.URI;`, `import java.net.http.HttpRequest;`, and a `text` variable. `example.invalid` is a placeholder address, not a live endpoint.
 
-- `BodyPublishers.ofString(text, StandardCharsets.UTF_8)` chuyển chuỗi thành byte UTF-8 để gửi.
-- Header `Content-Type: text/plain; charset=UTF-8` **thông báo** định dạng và charset của body cho hệ thống nhận.
-- **Cả hai phải thống nhất**. Đặt header UTF-8 nhưng encode bằng charset khác, hoặc ngược lại, là lỗi giao tiếp.
-- `BodyPublishers.ofString(text)` không truyền `Charset` cũng được đặc tả dùng UTF-8; overload có charset làm ý định tường minh.
-- Không tự gán `Content-Length` bằng `String.length()`. `HttpClient` quản lý truyền tải body và độ dài byte; `BodyPublisher.contentLength()` cung cấp số byte dự kiến nếu biết.
+- `BodyPublishers.ofString(text, StandardCharsets.UTF_8)` encodes the string as UTF-8 bytes for transmission.
+- The `Content-Type: text/plain; charset=UTF-8` header **declares** the body's media type and charset to the receiving system.
+- **Both must agree**. Setting a UTF-8 header while encoding with another charset, or vice versa, is a communication bug.
+- `BodyPublishers.ofString(text)` without a `Charset` also uses UTF-8 by specification; the charset overload makes the intent explicit.
+- Do not set `Content-Length` manually from `String.length()`. `HttpClient` manages body transmission and byte length; `BodyPublisher.contentLength()` supplies the expected byte count when known.
 
-### 5.2. Nhận phản hồi đúng charset
+### 5.2. Receiving Responses with the Right Charset
 
-Khi **hợp đồng của API yêu cầu UTF-8**, có thể yêu cầu bộ đọc giải mã bằng UTF-8:
+When an **API contract requires UTF-8**, instruct the body handler to decode with UTF-8:
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -168,19 +168,19 @@ HttpResponse<String> response = client.send(
 String responseText = response.body();
 ~~~
 
-Đây là **mã minh họa**, trong đó `client` là `HttpClient` đã tạo; ví dụ không thực hiện kết nối thật. Đừng tự động áp đặt UTF-8 nếu API bên ngoài công bố charset khác và định dạng cho phép charset đó.
+This is **illustrative code**, where `client` is an existing `HttpClient`; the example makes no real connection. Do not force UTF-8 if an external API declares another charset and the format allows it.
 
-`HttpResponse.BodyHandlers.ofString()` **không có tham số** dùng charset từ `Content-Type` của phản hồi nếu có và được hỗ trợ; nếu không có/không hỗ trợ, nó dùng UTF-8. Khi dùng overload `ofString(StandardCharsets.UTF_8)`, ta chủ động buộc giải mã UTF-8 theo hợp đồng của hệ thống. Nếu cần kiểm soát nghiêm ngặt byte đầu vào hoặc tự kiểm tra header, nhận `BodyHandlers.ofByteArray()` rồi validate/decode bằng `CharsetDecoder`.
+The parameterless `HttpResponse.BodyHandlers.ofString()` uses the charset from the response `Content-Type` header if present and supported; if absent or unsupported, it defaults to UTF-8. Using `ofString(StandardCharsets.UTF_8)` explicitly enforces UTF-8 decoding per your system contract. If strict validation of raw bytes or custom header inspection is needed, receive `BodyHandlers.ofByteArray()` and validate/decode with `CharsetDecoder`.
 
-**Phân biệt:**
+**Distinctions:**
 
-- `Content-Type` và tham số `charset`: nói body thuộc loại nội dung nào và được mã hóa ký tự ra sao, nếu media type sử dụng tham số đó.
-- `Content-Encoding` (chẳng hạn gzip): mô tả mã hóa nội dung ở tầng nén/biểu diễn, **khác với charset**. Dữ liệu phải được xử lý theo đúng thứ tự của protocol.
-- Một số media type như JSON có quy tắc charset riêng; không gắn `charset` bừa bãi hoặc bỏ qua tiêu chuẩn của định dạng. Với JSON truyền giữa các hệ thống hiện đại, UTF-8 là lựa chọn chuẩn theo RFC 8259.
+- `Content-Type` and its `charset` parameter: specify what content type the body is and how characters are encoded, if the media type uses that parameter.
+- `Content-Encoding` (such as gzip): describes compression/representation encoding, **distinct from charset**. Data must be decoded in the proper protocol order.
+- Some media types such as JSON have their own charset rules; do not attach `charset` indiscriminately or ignore format standards. For JSON exchanged between modern systems, UTF-8 is the standard per RFC 8259.
 
-## 6. Phát hiện UTF-8 không hợp lệ thay vì vô tình thay ký tự
+## 6. Detecting Invalid UTF-8 Instead of Silently Replacing Characters
 
-Không phải mọi dãy byte đều hợp lệ theo UTF-8. Một số cách chuyển byte thành `String` có thể thay byte lỗi bằng ký tự thay thế `U+FFFD` (ký tự `�`), giúp ứng dụng tiếp tục chạy nhưng có nguy cơ **mất thông tin mà không được báo lỗi**:
+Not every byte sequence is valid UTF-8. Some byte-to-`String` conversions replace malformed bytes with the replacement character `U+FFFD` (the `` character), letting the application keep running at the risk of **silently losing data**:
 
 ~~~java
 byte[] malformed = {(byte) 0xC3, (byte) 0x28};
@@ -188,7 +188,7 @@ String replaced = new String(malformed, StandardCharsets.UTF_8);
 boolean wasReplaced = replaced.contains("\uFFFD"); // true
 ~~~
 
-Nếu văn bản là thông tin cần toàn vẹn (mã định danh, chữ ký, tệp cấu hình, giao dịch, dữ liệu cần lưu trữ chính xác), dùng bộ giải mã ở chế độ **REPORT**:
+When text requires integrity (identifiers, signatures, configuration files, transactions, data needing exact persistence), configure a decoder in **REPORT** mode:
 
 ~~~java
 String decoded = StandardCharsets.UTF_8.newDecoder()
@@ -198,22 +198,22 @@ String decoded = StandardCharsets.UTF_8.newDecoder()
         .toString();
 ~~~
 
-Đoạn sau phải đặt trong ngữ cảnh `try/catch (CharacterCodingException)` hoặc khai báo `throws`. Với dãy byte cố tình lỗi ở trên, `decode` sẽ **ném `CharacterCodingException`** (hoặc lớp con), để ứng dụng từ chối dữ liệu hay trả phản hồi lỗi rõ ràng. Các lớp `CharsetDecoder`, `CodingErrorAction` và `ByteBuffer` nằm trong `java.nio.charset` / `java.nio`.
+This snippet must appear inside a `try/catch (CharacterCodingException)` block or a method declaring `throws`. On the intentionally malformed bytes above, `decode` **throws `CharacterCodingException`** (or a subclass), letting the application reject the payload or return a clear error. `CharsetDecoder`, `CodingErrorAction`, and `ByteBuffer` reside in `java.nio.charset` / `java.nio`.
 
-Các API tiện ích không phải lúc nào cũng có cùng quy tắc xử lý dữ liệu hỏng: `Files.readString(path, charset)` báo `IOException` khi byte không thể decode theo charset; còn `new String(bytes, charset)` thường thay byte sai bằng `U+FFFD`. Chọn hành vi lỗi **có chủ đích**, không xem việc API trả về `String` là bằng chứng dữ liệu luôn hợp lệ.
+Convenience APIs do not all share the same error policy: `Files.readString(path, charset)` throws `IOException` when bytes cannot be decoded under the charset, whereas `new String(bytes, charset)` typically substitutes `U+FFFD`. Choose error behavior **deliberately**, and never treat an API returning a `String` as proof that the input was valid.
 
-Nếu văn bản có **BOM** hoặc metadata về encoding, xử lý theo đặc tả của định dạng. Không tự động giả định mọi tệp UTF-8 đều có BOM hay mọi decoder đều tự xóa BOM. BOM, charset và Unicode normalization là các khái niệm riêng.
+If text carries a **BOM** or encoding metadata, follow the format's specification. Do not assume every UTF-8 file has a BOM or that every decoder strips a BOM automatically. BOM, charset, and Unicode normalization are distinct concepts.
 
-## 7. Chương trình Java 15+/17+ hoàn chỉnh và kết quả chính xác
+## 7. Complete Java 15+/17+ Program and Exact Output
 
-Lưu tệp với tên **`ExplicitEncodingDemo.java`** và encoding **UTF-8**. Chương trình:
+Save as UTF-8 file **`ExplicitEncodingDemo.java`**. The program:
 
-1. Tạo văn bản chứa tiếng Việt và emoji; so sánh `String.length()` với số byte.
-2. Encode/decode bằng UTF-8 và thử decode sai bằng ISO-8859-1.
-3. Ghi/đọc một tệp tạm, xóa tệp trong `finally`.
-4. Mô phỏng hai phía truyền/nhận byte bằng stream **trong bộ nhớ** (không mở socket, không gọi Internet).
-5. Tạo một HTTP request object để xác minh header và số byte body (**không gửi request**).
-6. Thử UTF-8 lỗi với decoder nghiêm ngặt.
+1. Creates text containing Vietnamese and an emoji; compares `String.length()` with byte length.
+2. Encodes/decodes with UTF-8 and tests incorrect decoding with ISO-8859-1.
+3. Writes/reads a temporary file, deleting it in `finally`.
+4. Simulates two endpoints sending/receiving bytes via **in-memory** streams (no sockets opened, no Internet calls).
+5. Builds an HTTP request object to verify its header and body byte count (**without sending the request**).
+6. Tests malformed UTF-8 using a strict decoder.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -311,14 +311,14 @@ public class ExplicitEncodingDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ExplicitEncodingDemo.java
 java ExplicitEncodingDemo
 ~~~
 
-Chương trình cũng biên dịch thành công với `--release 15`, vì các API này đã có từ Java 15 trở về trước. Kết quả thực tế kiểm chứng bằng JDK 24:
+The program also compiles cleanly with `--release 15`, as these APIs were already available in Java 15 and earlier. Actual output verified with JDK 24:
 
 ~~~text
 utf16Units=7
@@ -337,35 +337,35 @@ replacementUsed=true
 checks=true
 ~~~
 
-Điểm cần nhớ từ kết quả: `utf16Units=7` khác `utf8Bytes=10`; tệp và HTTP body có **10 byte**. Encoding thống nhất cho kết quả round-trip đúng; decode sai charset cho kết quả không bằng văn bản gốc; decoder strict phát hiện UTF-8 không hợp lệ.
+Key takeaways from the output: `utf16Units=7` differs from `utf8Bytes=10`; the file and HTTP body are **10 bytes** long. Consistent encoding yields a clean round-trip; decoding with the wrong charset fails to match the original text; and the strict decoder catches invalid UTF-8.
 
-## 8. Checklist cho dự án thực tế
+## 8. Checklist for Real-World Projects
 
-| Điểm giao tiếp | Quy tắc nên áp dụng | Lỗi cần tránh |
+| Boundary | Rule to apply | Mistake to avoid |
 | --- | --- | --- |
-| Ghi tệp text | `Files.writeString(path, text, UTF_8)` hoặc writer có charset | Dựa vào charset mặc định của API có thể khác theo runtime |
-| Đọc tệp text | `Files.readString(path, UTF_8)` / `newBufferedReader(path, UTF_8)` | Dùng sai charset, không xử lý byte lỗi |
-| Chuyển text sang byte | `text.getBytes(UTF_8)` | `getBytes()` không khai báo charset ở ranh giới giao tiếp |
-| Chuyển byte sang text | `new String(bytes, UTF_8)` hoặc decoder `REPORT` | Mặc nhiên tin byte luôn hợp lệ |
-| Stream/socket văn bản | `InputStreamReader` / `OutputStreamWriter` với `UTF_8` | Chỉ định charset một chiều, bỏ qua framing |
-| HTTP request text | `BodyPublishers.ofString(text, UTF_8)` và `Content-Type` phù hợp | Header nói UTF-8 nhưng byte gửi lại encode khác |
-| HTTP response text | Xác định charset từ hợp đồng/header, chọn `BodyHandlers` phù hợp | Decode cố định trái với hợp đồng; bỏ qua xử lý dữ liệu sai |
-| Kích thước body | Đếm `bytes.length`, không dùng `String.length()` | Sai độ dài đối với chữ có dấu và emoji |
-| Biên dịch `.java` | Dùng `javac -encoding UTF-8` khi cần minh bạch encoding nguồn | Nhầm charset của mã nguồn với charset dữ liệu runtime |
+| Writing text files | `Files.writeString(path, text, UTF_8)` or writer with charset | Relying on an API's default charset that can differ across runtimes |
+| Reading text files | `Files.readString(path, UTF_8)` / `newBufferedReader(path, UTF_8)` | Using the wrong charset; ignoring malformed bytes |
+| Text to bytes | `text.getBytes(UTF_8)` | Calling `getBytes()` without specifying charset at a boundary |
+| Bytes to text | `new String(bytes, UTF_8)` or `REPORT` decoder | Blindly assuming incoming bytes are always valid |
+| Text streams/sockets | `InputStreamReader` / `OutputStreamWriter` with `UTF_8` | Specifying charset on one side only; omitting framing |
+| HTTP request text | `BodyPublishers.ofString(text, UTF_8)` and matching `Content-Type` | Header declares UTF-8 while sent bytes use another encoding |
+| HTTP response text | Determine charset from contract/header, select matching `BodyHandlers` | Hard-coding a decode charset against contract; ignoring invalid data |
+| Body size | Measure `bytes.length`, not `String.length()` | Miscomputed lengths for accented letters and emoji |
+| Compiling `.java` | Pass `javac -encoding UTF-8` for explicit source encoding | Confusing source file charset with runtime data charset |
 
-Các tình huống đặc biệt: không thể thay UTF-8 vào một giao thức yêu cầu UTF-16/ISO-8859-1; không encode file nhị phân như thể đó là text; không giải quyết dữ liệu Unicode bị chuẩn hóa khác nhau (`NFC/NFD`) chỉ bằng việc thống nhất UTF-8. **Charset mô tả cách ký tự thành byte, không tự chuẩn hóa các ký tự Unicode.**
+Special cases: do not force UTF-8 into a protocol that requires UTF-16 or ISO-8859-1; do not encode binary files as if they were text; and do not expect UTF-8 consistency alone to resolve Unicode normalization differences (`NFC/NFD`). **A charset defines how characters map to bytes; it does not normalize Unicode characters.**
 
-### Ba lỗi cần nhớ nhất
+### Three Top Mistakes to Remember
 
-1. **Bỏ tham số charset rồi chạy ở các máy khác nhau:** Java mới có nhiều mặc định UTF-8, nhưng hợp đồng trao đổi dữ liệu nên độc lập runtime.
-2. **Đếm ký tự thay vì byte:** kích thước tệp, độ dài frame và dữ liệu truyền tải mạng là byte; Unicode và UTF-16 không đảm bảo tương đương.
-3. **Chỉ ghi rõ UTF-8 phía gửi:** bên nhận cũng phải dùng cùng chuẩn, và hệ thống cần phát hiện dữ liệu không hợp lệ nếu nghiệp vụ yêu cầu chính xác.
+1. **Omitting the charset parameter and running across different machines:** newer Java releases have more UTF-8 defaults, yet data-exchange contracts should remain runtime-independent.
+2. **Counting characters instead of bytes:** file sizes, frame lengths, and network payloads are measured in bytes; Unicode code points and UTF-16 units do not correspond 1:1.
+3. **Specifying UTF-8 only on the sending side:** the receiver must apply the same standard, and the system should detect invalid data when business rules require accuracy.
 
-## Tài liệu chính thức
+## Official References
 
 - Java SE 25 API: `StandardCharsets` — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html
-- Java SE 25 API: `Files`, các overload `readString`/`writeString` — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html
-- Java SE 25 API: `HttpRequest.BodyPublishers` / `HttpResponse.BodyHandlers` — https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html và https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html
+- Java SE 25 API: `Files`, `readString`/`writeString` overloads — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html
+- Java SE 25 API: `HttpRequest.BodyPublishers` / `HttpResponse.BodyHandlers` — https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html and https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html
 - OpenJDK, JEP 400 *UTF-8 by Default* (Java 18): https://openjdk.org/jeps/400
-- IETF RFC 9110, HTTP `Content-Type` và `charset`: https://www.rfc-editor.org/rfc/rfc9110#section-8.3
-- IETF RFC 8259, JSON và mã hóa ký tự: https://www.rfc-editor.org/rfc/rfc8259#section-8.1
+- IETF RFC 9110, HTTP `Content-Type` and `charset`: https://www.rfc-editor.org/rfc/rfc9110#section-8.3
+- IETF RFC 8259, JSON and character encoding: https://www.rfc-editor.org/rfc/rfc8259#section-8.1

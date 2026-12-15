@@ -1,75 +1,75 @@
-# Cấu hình quyền native access cho classpath hoặc named module theo JDK triển khai
+# Configuring Native Access Permissions for Classpath or Named Modules by Target JDK
 
-**Native access** là quyền cho phép một module Java thực hiện các thao tác tương tác với mã hoặc dữ liệu bên ngoài JVM. Quyền này liên quan đến các thao tác có thể làm mất một phần bảo đảm an toàn của Java, chẳng hạn gọi restricted methods trong Foreign Function & Memory (FFM) API, khai báo phương thức JNI hoặc nạp thư viện native.
+**Native access** is the permission that allows a Java module to perform operations interacting with code or data outside the JVM. This permission governs operations that can bypass some of Java's safety guarantees, such as calling restricted methods in the Foreign Function & Memory (FFM) API, declaring JNI methods, or loading native libraries.
 
-Tùy chọn **--enable-native-access** được giới thiệu cùng FFM API final trong Java 22. Từ JDK 24, JEP 472 mở rộng chính sách native access để bao phủ cả JNI. Vì vậy, khi cấu hình ứng dụng cần phân biệt JDK 22–23 với JDK 24 trở lên, đồng thời xác định mã native nằm trên classpath hay trong named module.
+The **--enable-native-access** option was introduced alongside the final FFM API in Java 22. Starting in JDK 24, JEP 472 expanded the native access policy to cover JNI as well. Therefore, when configuring an application, you need to distinguish JDK 22–23 from JDK 24 and later, as well as determine whether native-calling code resides on the classpath or in a named module.
 
-## 1. Native access kiểm soát điều gì?
+## 1. What Does Native Access Control?
 
-Native access cho phép mã Java đi qua ranh giới của JVM để làm việc với thư viện native hoặc vùng nhớ ngoài runtime. Những thao tác này hữu ích khi tích hợp thư viện C/C++, driver, hệ thống mã hóa, xử lý ảnh, cơ sở dữ liệu hoặc phần mềm cần tương tác trực tiếp với phần cứng.
+Native access allows Java code to cross the JVM boundary to work with native libraries or off-runtime memory. These operations are useful when integrating C/C++ libraries, drivers, cryptography systems, image processing, databases, or software needing direct hardware interaction.
 
-Một số thao tác có thể yêu cầu native access:
+Operations that may require native access include:
 
-- Gọi các restricted methods trong FFM API, ví dụ **Linker.downcallHandle(...)**, **Linker.upcallStub(...)**, **SymbolLookup.libraryLookup(...)**, **MemorySegment.reinterpret(...)** hoặc **AddressLayout.withTargetLayout(...)**.
-- Khai báo và sử dụng phương thức Java có từ khóa **native** theo JNI trên JDK 24 trở lên.
-- Nạp thư viện native bằng **System.load(...)** hoặc **System.loadLibrary(...)** theo chính sách JNI từ JDK 24 trở lên.
-- Cấp native access cho module được tạo động thông qua **ModuleLayer.Controller.enableNativeAccess(...)**. Bản thân phương thức này cũng là restricted method.
+- Calling restricted methods in the FFM API, such as **Linker.downcallHandle(...)**, **Linker.upcallStub(...)**, **SymbolLookup.libraryLookup(...)**, **MemorySegment.reinterpret(...)**, or **AddressLayout.withTargetLayout(...)**.
+- Declaring and using Java methods with the **native** keyword via JNI on JDK 24 and later.
+- Loading native libraries with **System.load(...)** or **System.loadLibrary(...)** under the JNI policy from JDK 24 onward.
+- Granting native access to dynamically created modules via **ModuleLayer.Controller.enableNativeAccess(...)**. This method is itself a restricted method.
 
-Không phải mọi thao tác FFM đều cần quyền này. Tạo segment bằng **Arena.allocate(...)**, tạo heap segment bằng **MemorySegment.ofArray(...)**, hoặc đọc/ghi một segment hợp lệ bằng **get(...)** và **set(...)** không tự yêu cầu bật native access. Quyền được kiểm tra khi chương trình gọi các thao tác thuộc nhóm bị hạn chế hoặc thực hiện native access theo chính sách của JDK.
+Not every FFM operation requires this permission. Creating a segment with **Arena.allocate(...)**, creating a heap segment with **MemorySegment.ofArray(...)**, or reading/writing a valid segment with **get(...)** and **set(...)** does not by itself require enabling native access. Permission is checked when the program invokes operations in the restricted category or performs native access under the JDK's policy.
 
-Native access cũng không phải cơ chế cấp quyền truy cập file, mạng hay quyền hệ điều hành. Nó chỉ kiểm soát việc module Java được phép thực hiện các thao tác native thuộc phạm vi chính sách của JVM.
+Nor is native access a mechanism for granting file, network, or OS permissions. It solely controls whether a Java module is allowed to perform native operations within the JVM policy's scope.
 
-## 2. Chính sách thay đổi theo phiên bản JDK
+## 2. How the Policy Changes Across JDK Versions
 
-| Phiên bản runtime | Phạm vi native access | Hành vi mặc định và cách cấu hình |
+| Runtime Version | Native Access Scope | Default Behavior and Configuration |
 |---|---|---|
-| **JDK 22–23** | Chính sách áp dụng cho restricted methods của FFM API. JNI chưa được đưa vào cơ chế hạn chế native access của JEP 472. | Gọi restricted method mặc định phát cảnh báo. Dùng **--enable-native-access** để cấp quyền và bỏ cảnh báo cho module được chọn. Khi đã chỉ định tùy chọn này, module ngoài danh sách gọi restricted method sẽ nhận **IllegalCallerException**. |
-| **JDK 24 trở lên** | JEP 472 mở rộng native access sang JNI, gồm khai báo native methods và nạp thư viện native; restricted methods của FFM vẫn thuộc phạm vi này. | Mặc định **--illegal-native-access=warn**: thao tác chưa được cấp quyền vẫn chạy và phát cảnh báo tối đa một lần cho mỗi module. Có thể dùng **deny** để biến access chưa được cấp quyền thành **IllegalCallerException**. |
-| **JDK 25 LTS và JDK 27** | Áp dụng chính sách JDK 24 trở lên. | Dùng **--enable-native-access** để khai báo rõ module cần quyền. Dùng **--illegal-native-access=deny** trong kiểm thử nâng cấp; tài liệu JDK 27 đánh dấu tùy chọn này sẽ bị loại bỏ trong một bản phát hành tương lai. |
+| **JDK 22–23** | Policy applies to restricted methods of the FFM API. JNI is not yet included in JEP 472's native access restrictions. | Calling a restricted method emits a warning by default. Use **--enable-native-access** to grant permission and suppress warnings for selected modules. Once this option is specified, modules not on the list calling restricted methods receive **IllegalCallerException**. |
+| **JDK 24 and later** | JEP 472 extends native access to JNI, including declaring native methods and loading native libraries; FFM restricted methods remain within this scope. | Defaults to **--illegal-native-access=warn**: ungranted operations still execute and emit at most one warning per module. You can use **deny** to turn ungranted access into **IllegalCallerException**. |
+| **JDK 25 LTS and JDK 27** | Applies the JDK 24+ policy. | Use **--enable-native-access** to explicitly declare modules requiring permission. Use **--illegal-native-access=deny** during upgrade testing; JDK 27 documentation marks this option for removal in a future release. |
 
-Có hai điều cần nhớ khi nâng cấp:
+Two points to remember when upgrading:
 
-1. **--enable-native-access** xác định module được phép dùng native access.
-2. **--illegal-native-access** (từ JDK 24) xác định JVM xử lý thế nào khi module thực hiện native access mà chưa được cấp quyền.
+1. **--enable-native-access** specifies which modules are permitted to use native access.
+2. **--illegal-native-access** (from JDK 24) specifies how the JVM handles a module performing native access without permission.
 
-Ở JDK 24 trở lên, chế độ mặc định **warn** vẫn cho phép thao tác tiếp tục. Cảnh báo cho biết ứng dụng đang dựa vào quyền chưa được khai báo tường minh. Khi chuyển sang **deny**, cùng thao tác đó sẽ ném **IllegalCallerException**.
+In JDK 24 and later, the default **warn** mode still allows the operation to proceed. The warning indicates that the application relies on permission not yet explicitly declared. When switched to **deny**, that same operation throws **IllegalCallerException**.
 
-Không truyền **--illegal-native-access** cho JDK 22 hoặc JDK 23 vì các bản này chưa hỗ trợ tùy chọn đó.
+Do not pass **--illegal-native-access** to JDK 22 or JDK 23 because those releases do not support that option.
 
-## 3. Cấu hình cho ứng dụng chạy trên classpath
+## 3. Configuration for Applications Running on the Classpath
 
-Mã chạy trên classpath thuộc **unnamed module**. Giá trị đặc biệt **ALL-UNNAMED** dùng để cấp native access cho tất cả mã thuộc các unnamed module trong tiến trình.
+Code running on the classpath belongs to the **unnamed module**. The special value **ALL-UNNAMED** grants native access to all code belonging to unnamed modules in the process.
 
-### Chạy classpath trực tiếp
+### Running Directly on the Classpath
 
 ~~~shell
 java --enable-native-access=ALL-UNNAMED -cp "<classpath>" com.example.Main
 ~~~
 
-Thay **<classpath>** bằng danh sách thư mục và JAR của ứng dụng. Dấu phân cách các phần tử classpath là dấu chấm phẩy trên Windows và dấu hai chấm trên Linux/macOS.
+Replace **<classpath>** with the application's list of directories and JARs. The classpath element separator is a semicolon on Windows and a colon on Linux/macOS.
 
-Ví dụ chạy một ứng dụng đóng gói thành executable JAR:
+Example running an application packaged as an executable JAR:
 
 ~~~shell
 java --enable-native-access=ALL-UNNAMED -jar app.jar
 ~~~
 
-Tùy chọn JVM phải được đặt trước **-cp**, **-jar**, tên lớp chính hoặc tùy chọn khởi chạy module. Nếu đặt sau tên lớp hoặc sau tên JAR, đối số có thể được chuyển vào chương trình thay vì được JVM hiểu là tùy chọn.
+JVM options must be placed before **-cp**, **-jar**, the main class name, or module launch options. If placed after the class name or JAR name, the argument may be passed to the program instead of being interpreted by the JVM as an option.
 
-### Khi nào dùng ALL-UNNAMED?
+### When to Use ALL-UNNAMED?
 
-Dùng **ALL-UNNAMED** khi mã cần native access nằm trên classpath, ví dụ:
+Use **ALL-UNNAMED** when code needing native access resides on the classpath, for example:
 
-- Ứng dụng Java không dùng module path.
-- Thư viện FFM/JNI được đặt trong thư mục dependency trên classpath.
-- Executable JAR chạy bằng **java -jar**.
-- Ứng dụng framework đóng gói nhiều dependency thành một JAR và các lớp đó thuộc unnamed module.
+- Java applications not using the module path.
+- FFM/JNI libraries placed in a dependency directory on the classpath.
+- Executable JARs run with **java -jar**.
+- Framework applications packaging multiple dependencies into a single JAR where those classes belong to the unnamed module.
 
-**ALL-UNNAMED** cấp quyền cho toàn bộ mã trên classpath của tiến trình, bao gồm cả dependency bên thứ ba. Nếu chỉ một thư viện cần native access, phạm vi này rộng hơn cần thiết. Khi có thể, hãy chuyển riêng thư viện đó sang module path để cấp quyền theo tên module.
+**ALL-UNNAMED** grants permission to all code on the process's classpath, including third-party dependencies. If only one library needs native access, this scope is broader than necessary. Whenever possible, move that library alone onto the module path to grant permission by module name.
 
-### Cấp quyền qua manifest của executable JAR
+### Granting Permission via an Executable JAR Manifest
 
-Với executable JAR chạy trên classpath, có thể thêm thuộc tính sau vào phần main attributes của file manifest:
+For an executable JAR run on the classpath, you can add the following attribute to the main attributes section of the manifest file:
 
 ~~~text
 Manifest-Version: 1.0
@@ -78,15 +78,15 @@ Enable-Native-Access: ALL-UNNAMED
 
 ~~~
 
-Khi khởi chạy bằng **java -jar app.jar**, JVM đọc thuộc tính manifest và cấp native access cho mã trên classpath. Thuộc tính **Enable-Native-Access** chỉ chấp nhận giá trị **ALL-UNNAMED**; không dùng tên named module ở đây.
+When launched with **java -jar app.jar**, the JVM reads the manifest attribute and grants native access to code on the classpath. The **Enable-Native-Access** attribute only accepts the value **ALL-UNNAMED**; do not use named module names here.
 
-Nếu cấu hình manifest không phù hợp với cách đóng gói ứng dụng, truyền tùy chọn trực tiếp trong lệnh chạy hoặc cấu hình launcher của môi trường triển khai.
+If manifest configuration does not fit how the application is packaged, pass the option directly in the launch command or the deployment environment's launcher configuration.
 
-## 4. Cấu hình cho named module
+## 4. Configuration for Named Modules
 
-Mã được nạp từ module path và có tên module xác định được gọi là **named module**. Khi cấp native access, dùng đúng tên module được khai báo trong **module-info.java** hoặc tên automatic module mà JVM suy ra.
+Code loaded from the module path with an explicit module name is called a **named module**. When granting native access, use the exact module name declared in **module-info.java** or the automatic module name derived by the JVM.
 
-Ví dụ cấu trúc module:
+Example module structure:
 
 ~~~text
 mods/
@@ -94,104 +94,104 @@ mods/
   com.example.nativebridge.jar
 ~~~
 
-Giả sử:
+Suppose:
 
-- **com.example.app** là module ứng dụng, có mã gọi FFM restricted methods.
-- **com.example.nativebridge** là module chứa lớp khai báo JNI native methods hoặc thực hiện việc nạp thư viện native.
+- **com.example.app** is the application module, containing code calling FFM restricted methods.
+- **com.example.nativebridge** is a module containing classes declaring JNI native methods or loading native libraries.
 
-Có thể cấp quyền cho cả hai module:
+You can grant permission to both modules:
 
 ~~~shell
 java --enable-native-access=com.example.app,com.example.nativebridge --module-path mods --module com.example.app/com.example.Main
 ~~~
 
-Tên module được phân cách bằng dấu phẩy, không phải tên package hoặc tên lớp chính. Có thể cấp quyền cho một module hoặc nhiều module cùng lúc.
+Module names are comma-separated, not package names or main class names. You can grant permission to one module or multiple modules at once.
 
-### Chọn đúng module cần cấp quyền
+### Selecting the Right Modules to Grant Permission
 
-Cấp quyền cho module thực hiện native access:
+Grant permission to the modules that actually perform native access:
 
-- Nếu mã trong **com.example.app** gọi **Linker.downcallHandle(...)**, module **com.example.app** cần native access.
-- Nếu lớp trong **com.example.nativebridge** khai báo phương thức **native** hoặc nạp thư viện JNI, module **com.example.nativebridge** cần native access từ JDK 24 trở lên.
-- Nếu một module khác cũng trực tiếp gọi restricted methods hoặc thực hiện native access, thêm module đó vào danh sách.
+- If code in **com.example.app** calls **Linker.downcallHandle(...)**, module **com.example.app** needs native access.
+- If a class in **com.example.nativebridge** declares **native** methods or loads a JNI library, module **com.example.nativebridge** needs native access from JDK 24 onward.
+- If another module also directly calls restricted methods or performs native access, add that module to the list.
 
-Không mặc định chỉ cần cấp quyền cho module chứa **main()**. Vị trí mã gọi restricted method hoặc thực hiện JNI mới quyết định module cần quyền.
+Do not assume you only need to grant permission to the module containing **main()**. Where the code calling restricted methods or performing JNI resides determines which module needs permission.
 
-### Xác định tên automatic module
+### Determining the Automatic Module Name
 
-Một JAR không có **module-info.class** nhưng được đặt trên module path sẽ được xử lý như automatic module. Tên module được suy ra từ tên JAR, trừ khi JAR khai báo thuộc tính **Automatic-Module-Name**.
+A JAR without **module-info.class** placed on the module path is treated as an automatic module. Its module name is derived from the JAR filename unless the JAR declares the **Automatic-Module-Name** attribute.
 
-Dùng lệnh sau để kiểm tra tên module thực tế:
+Use the following command to check the actual module name:
 
 ~~~shell
 jar --describe-module --file libs/native-bridge.jar
 ~~~
 
-Ví dụ nếu kết quả cho biết tên automatic module là **native.bridge**, có thể cấp quyền bằng:
+For example, if the output shows the automatic module name is **native.bridge**, you can grant permission with:
 
 ~~~shell
 java --enable-native-access=native.bridge --module-path mods --module com.example.app/com.example.Main
 ~~~
 
-Đặt dependency lên module path không bắt buộc JAR phải có **module-info.java**. Tuy nhiên, cần kiểm tra tên module và quan hệ phụ thuộc để cấu hình quyền chính xác.
+Placing a dependency on the module path does not require the JAR to have a **module-info.java**. However, you must verify its module name and dependency relationships to configure permissions accurately.
 
-## 5. Khác biệt quan trọng khi cấu hình JDK 22 và JDK 24+
+## 5. Key Differences When Configuring JDK 22 vs. JDK 24+
 
-### JDK 22–23: phạm vi FFM restricted methods
+### JDK 22–23: Scope of FFM Restricted Methods
 
-Ở JDK 22, native access được dùng để kiểm soát việc gọi các restricted methods của FFM API. Nếu ứng dụng chạy trên classpath và gọi restricted method, có thể cấp quyền như sau:
+In JDK 22, native access is used to control calling restricted methods of the FFM API. If an application runs on the classpath and calls restricted methods, you can grant permission as follows:
 
 ~~~shell
 java --enable-native-access=ALL-UNNAMED -cp app.jar com.example.Main
 ~~~
 
-Nếu ứng dụng chạy dưới named module:
+If the application runs under a named module:
 
 ~~~shell
 java --enable-native-access=com.example.app --module-path mods --module com.example.app/com.example.Main
 ~~~
 
-Nếu một module không nằm trong danh sách đã cấp quyền gọi restricted method khi tùy chọn này hiện diện, JVM ném **IllegalCallerException**. Do đó, cần xác định đầy đủ module dùng FFM restricted methods trước khi chỉ định danh sách.
+If a module not in the granted list calls a restricted method when this option is present, the JVM throws **IllegalCallerException**. Therefore, identify all modules using FFM restricted methods before specifying the list.
 
-Nếu không bật tùy chọn, JDK 22 mặc định phát cảnh báo khi restricted methods được gọi. Đây là cảnh báo về thao tác nhạy cảm, không phải bằng chứng rằng mọi thao tác FFM đều nguy hiểm hoặc cần native access.
+If the option is omitted, JDK 22 emits a warning by default when restricted methods are called. This is a warning about sensitive operations, not proof that every FFM operation is dangerous or requires native access.
 
-### JDK 24 trở lên: FFM và JNI cùng chịu chính sách
+### JDK 24 and Later: Both FFM and JNI Are Covered by the Policy
 
-Từ JDK 24, JEP 472 đưa việc sử dụng JNI vào chính sách native access. Vì vậy, ứng dụng dùng **native** methods hoặc nạp thư viện native cũng cần cấu hình quyền cho module tương ứng.
+Starting in JDK 24, JEP 472 brings JNI usage under the native access policy. Consequently, applications using **native** methods or loading native libraries must also configure permissions for the corresponding modules.
 
-Lệnh chạy ứng dụng classpath trên JDK 24+:
+Command to run a classpath application on JDK 24+:
 
 ~~~shell
 java --enable-native-access=ALL-UNNAMED -cp app.jar com.example.Main
 ~~~
 
-Lệnh chạy ứng dụng module path:
+Command to run a module-path application:
 
 ~~~shell
 java --enable-native-access=com.example.app,com.example.nativebridge --module-path mods --module com.example.app/com.example.Main
 ~~~
 
-Nếu một module chưa được cấp quyền, mặc định **warn** cho phép thao tác tiếp tục và cảnh báo tối đa một lần cho module đó. Khi kiểm thử với **deny**, thao tác chưa được cấp quyền sẽ thất bại:
+If a module has not been granted permission, the default **warn** mode allows the operation to proceed and warns at most once for that module. When testing with **deny**, ungranted operations fail:
 
 ~~~shell
 java --illegal-native-access=deny -cp app.jar com.example.Main
 ~~~
 
-Khi ứng dụng cần một số module được cấp quyền, kết hợp hai tùy chọn:
+When the application needs certain modules granted permission, combine both options:
 
 ~~~shell
 java --enable-native-access=com.example.app,com.example.nativebridge --illegal-native-access=deny --module-path mods --module com.example.app/com.example.Main
 ~~~
 
-Chế độ **deny** hữu ích để phát hiện dependency hoặc module chưa được cấu hình. Không xem **--illegal-native-access=allow** như cách sửa cấu hình thiếu quyền trong sản phẩm; hãy tìm module thực hiện thao tác và cấp quyền đúng phạm vi. Trên JDK 27, tùy chọn **--illegal-native-access** vẫn có nhưng tài liệu đánh dấu sẽ bị loại bỏ trong tương lai, nên dùng nó như công cụ kiểm tra trong quá trình chuyển đổi.
+**deny** mode is useful for discovering unconfigured dependencies or modules. Do not treat **--illegal-native-access=allow** as a fix for missing permission configurations in production; find the module performing the operation and grant permission with the appropriate scope. On JDK 27, the **--illegal-native-access** option still exists, though documentation marks it for future removal, so use it as a verification tool during migration.
 
-## 6. Cấu hình native access trong môi trường chạy ứng dụng
+## 6. Configuring Native Access in Application Runtime Environments
 
-Native access là tùy chọn của JVM runtime. Chỉ thêm nó vào lệnh **javac** không có tác dụng cấp quyền khi ứng dụng chạy. Cần truyền tùy chọn đến đúng tiến trình Java thực thi mã FFM/JNI.
+Native access is a JVM runtime option. Adding it only to the **javac** command does nothing to grant permission when the application runs. You must pass the option to the exact Java process executing FFM/JNI code.
 
 ### Maven Surefire
 
-Nếu kiểm thử chạy trên classpath, thêm JVM arguments vào tiến trình test fork:
+If tests run on the classpath, add JVM arguments to the forked test process:
 
 ~~~xml
 <plugin>
@@ -203,17 +203,17 @@ Nếu kiểm thử chạy trên classpath, thêm JVM arguments vào tiến trìn
 </plugin>
 ~~~
 
-Khi test chạy bằng JDK 24 trở lên, có thể thêm **--illegal-native-access=deny** để tìm các module đang thực hiện native access mà chưa được cấp quyền:
+When tests run on JDK 24 or later, you can add **--illegal-native-access=deny** to find modules performing native access without permission:
 
 ~~~xml
 <argLine>--enable-native-access=ALL-UNNAMED --illegal-native-access=deny</argLine>
 ~~~
 
-Nếu test chạy trên named module, thay **ALL-UNNAMED** bằng danh sách tên module cần quyền.
+If tests run on named modules, replace **ALL-UNNAMED** with the comma-separated list of module names needing permission.
 
 ### Gradle Test
 
-Với test chạy trên classpath:
+For tests running on the classpath:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -221,7 +221,7 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Trên JDK 24 trở lên, thêm chế độ kiểm tra nghiêm ngặt trong cấu hình test:
+On JDK 24 and later, add strict verification mode in the test configuration:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -232,91 +232,90 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Nếu cấu hình build có cả unit test và integration test chạy bằng các JVM riêng, phải truyền quyền cho từng tiến trình cần native access. Việc cấu hình JVM của Gradle hoặc Maven không tự động cấu hình tiến trình production được khởi chạy ở môi trường khác.
+If your build configuration has both unit tests and integration tests running in separate JVMs, you must pass the permission to each process requiring native access. Configuring the Gradle or Maven JVM does not automatically configure production processes launched in another environment.
 
-### Biến môi trường JDK_JAVA_OPTIONS
+### Environment Variable JDK_JAVA_OPTIONS
 
-Có thể truyền tùy chọn cho Java launcher qua biến môi trường **JDK_JAVA_OPTIONS**:
+You can pass options to the Java launcher via the **JDK_JAVA_OPTIONS** environment variable:
 
 ~~~shell
 JDK_JAVA_OPTIONS="--enable-native-access=ALL-UNNAMED"
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:JDK_JAVA_OPTIONS = "--enable-native-access=ALL-UNNAMED"
 ~~~
 
-Launcher sẽ nối các tùy chọn này vào command line của các lần chạy **java** trong môi trường đó. Cách này hữu ích khi nền tảng triển khai không dễ sửa lệnh khởi chạy, nhưng có thể ảnh hưởng đến nhiều ứng dụng hoặc công cụ Java chạy trong cùng môi trường. Với hệ thống có nhiều service, cấu hình ở từng service thường dễ kiểm soát hơn.
+The launcher prepends these options to the command line of **java** invocations in that environment. This is useful when a deployment platform makes modifying launch commands difficult, though it can affect multiple Java applications or tools running in the same environment. In systems with multiple services, per-service configuration is usually easier to control.
 
-## 7. Kiểm tra module nào cần native access
+## 7. Checking Which Modules Need Native Access
 
-Từ JDK 24, công cụ **jnativescan** có thể phân tích JAR trên classpath hoặc module path để tìm các restricted method call và khai báo phương thức **native**.
+Starting in JDK 24, the **jnativescan** tool can analyze JARs on the classpath or module path to locate restricted method calls and **native** method declarations.
 
-Quét một ứng dụng classpath:
+Scan a classpath application:
 
 ~~~shell
 jnativescan --class-path app.jar --release 27 --print-native-access
 ~~~
 
-Quét module path, bắt đầu từ module ứng dụng và các dependency của nó:
+Scan a module path, starting from the application module and its dependencies:
 
 ~~~shell
 jnativescan --module-path mods --add-modules com.example.app --release 27 --print-native-access
 ~~~
 
-Thay **27** bằng phiên bản runtime dự kiến triển khai. Với JDK 25 LTS, dùng **--release 25** để công cụ đối chiếu theo tập restricted methods của JDK 25.
+Replace **27** with the planned target runtime version. For JDK 25 LTS, use **--release 25** so the tool checks against JDK 25's set of restricted methods.
 
-Kết quả của **--print-native-access** là danh sách module có sử dụng native functionality. Nếu một JAR được quét từ classpath, công cụ hiển thị **ALL-UNNAMED**. Nếu JAR là named module hoặc automatic module trên module path, kết quả hiển thị tên module tương ứng.
+The output of **--print-native-access** is the list of modules using native functionality. If a JAR is scanned from the classpath, the tool prints **ALL-UNNAMED**. If the JAR is a named module or automatic module on the module path, the output displays the corresponding module name.
 
-Có thể bỏ **--print-native-access** để xem cây chi tiết hơn, gồm JAR, lớp và phương thức có sử dụng restricted methods hoặc khai báo **native**. Công cụ phân tích tĩnh giúp xác định module cần xem xét, nhưng không thay thế kiểm thử tích hợp cho các đường gọi được tạo động hoặc nạp theo cấu hình runtime.
+You can omit **--print-native-access** to view a more detailed tree showing JARs, classes, and methods that use restricted methods or **native** declarations. Static analysis tools help identify modules to inspect, though they do not replace integration tests for dynamically constructed call paths or runtime-configured loading.
 
-## 8. Lựa chọn phạm vi cấp quyền
+## 8. Choosing the Permission Scope
 
-| Kiểu triển khai | Cấu hình nên dùng |
+| Deployment Type | Recommended Configuration |
 |---|---|
-| Ứng dụng thuần classpath | **--enable-native-access=ALL-UNNAMED** |
-| Ứng dụng modular, một module gọi FFM restricted methods | **--enable-native-access=com.example.app** |
-| Ứng dụng modular, nhiều module có native functionality | **--enable-native-access=com.example.app,com.example.nativebridge** |
-| Dependency không modular hóa nhưng được đặt trên module path | Dùng tên automatic module thực tế |
-| Executable JAR chạy bằng **java -jar** | Tùy chọn command line hoặc manifest **Enable-Native-Access: ALL-UNNAMED** |
-| JDK 24+ đang chuẩn bị nâng cấp | Cấp quyền cần thiết và chạy test với **--illegal-native-access=deny** |
+| Pure classpath application | **--enable-native-access=ALL-UNNAMED** |
+| Modular application, one module calling FFM restricted methods | **--enable-native-access=com.example.app** |
+| Modular application, multiple modules with native functionality | **--enable-native-access=com.example.app,com.example.nativebridge** |
+| Unmodularized dependency placed on the module path | Use the actual automatic module name |
+| Executable JAR run with **java -jar** | Command-line option or manifest **Enable-Native-Access: ALL-UNNAMED** |
+| JDK 24+ preparing for upgrade | Grant needed permissions and run tests with **--illegal-native-access=deny** |
 
-Nên cấp quyền cho đúng module cần dùng. **ALL-UNNAMED** thuận tiện cho ứng dụng classpath nhưng có phạm vi rộng, vì mọi thư viện trên classpath đều thuộc unnamed module. Khi một dependency native độc lập, cân nhắc chuyển JAR đó sang module path để giới hạn quyền ở automatic module hoặc named module tương ứng.
+Grant permission only to the modules that need it. **ALL-UNNAMED** is convenient for classpath applications but broad in scope, as every library on the classpath belongs to the unnamed module. When a native dependency is standalone, consider moving that JAR to the module path to restrict permission to its automatic module or named module.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Bật **--enable-preview** để dùng FFM | FFM API final từ JDK 22; native access là chính sách riêng, không phải preview. |
-| Dùng **--add-opens** hoặc **--add-exports** thay native access | Hai tùy chọn đó điều chỉnh truy cập package/module; chúng không cấp native access. |
-| Dùng **--illegal-access** để xử lý cảnh báo JNI/FFM | **--illegal-access** thuộc cơ chế truy cập phản chiếu cũ; chính sách native access dùng **--enable-native-access** và, từ JDK 24, **--illegal-native-access**. |
-| Chỉ cấp quyền cho module chứa **main()** | Phải xác định module thực sự gọi restricted methods, khai báo native methods hoặc nạp thư viện native. |
-| Nghĩ **ALL-UNNAMED** bao gồm named modules | Giá trị này chỉ áp dụng cho mã trên classpath. Named module phải được chỉ định bằng tên module. |
-| Nghĩ thêm **--enable-native-access** vào lệnh **javac** là đủ | Đây là cấu hình runtime; phải truyền đến JVM chạy ứng dụng hoặc test. |
-| Bỏ qua cảnh báo mặc định trên JDK 24+ | Cảnh báo cho biết module chưa được cấp quyền tường minh; hãy kiểm thử với **--illegal-native-access=deny** và cập nhật cấu hình. |
+| Enabling **--enable-preview** to use FFM | The FFM API has been final since JDK 22; native access is a separate policy, not a preview feature. |
+| Using **--add-opens** or **--add-exports** instead of native access | Those two options adjust package/module accessibility; they do not grant native access. |
+| Using **--illegal-access** to handle JNI/FFM warnings | **--illegal-access** belonged to the old reflective access mechanism; native access policy uses **--enable-native-access** and, from JDK 24, **--illegal-native-access**. |
+| Only granting permission to the module containing **main()** | You must identify the modules that actually call restricted methods, declare native methods, or load native libraries. |
+| Thinking **ALL-UNNAMED** includes named modules | This value applies only to code on the classpath. Named modules must be specified by module name. |
+| Thinking adding **--enable-native-access** to **javac** is enough | This is a runtime configuration; it must be passed to the JVM running the application or tests. |
+| Ignoring default warnings on JDK 24+ | Warnings indicate that a module lacks explicit permission; test with **--illegal-native-access=deny** and update configuration. |
 
-## 10. Quy trình triển khai và nâng cấp
+## 10. Deployment and Upgrade Workflow
 
-1. **Xác định phiên bản runtime.** Kiểm tra JDK thực sự dùng để chạy service, test và container. Không chỉ dựa vào phiên bản compiler trên máy phát triển.
-2. **Tìm các điểm dùng native functionality.** Kiểm tra FFM restricted methods, khai báo JNI native methods và nơi gọi **System.load(...)** hoặc **System.loadLibrary(...)**.
-3. **Xác định module chứa mã native.** Phân biệt unnamed module trên classpath, named module và automatic module trên module path.
-4. **Cấp quyền ở phạm vi hẹp.** Dùng **ALL-UNNAMED** cho classpath khi cần; dùng danh sách tên module cho ứng dụng modular.
-5. **Kiểm tra trên JDK 24+.** Chạy **jnativescan** và chạy integration test với **--illegal-native-access=deny** để tìm các quyền chưa khai báo.
-6. **Đồng bộ cấu hình runtime.** Cập nhật lệnh chạy service, cấu hình test, container hoặc custom runtime. Kiểm tra cả môi trường production và môi trường kiểm thử.
-7. **Đánh giá lại sau khi nâng cấp JDK.** Danh sách restricted methods và chính sách native access có thể thay đổi theo release; đối chiếu tài liệu của JDK mục tiêu.
+1. **Determine the runtime version.** Check the actual JDK used to run services, tests, and containers. Do not rely solely on the compiler version on a developer machine.
+2. **Locate native functionality usage.** Check FFM restricted methods, JNI native method declarations, and calls to **System.load(...)** or **System.loadLibrary(...)**.
+3. **Identify modules containing native code.** Distinguish unnamed modules on the classpath, named modules, and automatic modules on the module path.
+4. **Grant narrow permissions.** Use **ALL-UNNAMED** for the classpath when necessary; use a list of module names for modular applications.
+5. **Verify on JDK 24+.** Run **jnativescan** and run integration tests with **--illegal-native-access=deny** to find undeclared permissions.
+6. **Synchronize runtime configuration.** Update service launch commands, test configurations, containers, or custom runtimes. Verify both production and test environments.
+7. **Re-evaluate after JDK upgrades.** The list of restricted methods and native access policy may change across releases; consult the target JDK's documentation.
 
-Không nên cấp native access toàn cục chỉ để loại bỏ cảnh báo mà chưa biết thư viện nào cần quyền. Native code có thể làm JVM crash hoặc gây hỏng bộ nhớ nếu dùng sai. Xác định module, cấp quyền có chủ đích và kiểm thử với chính sách nghiêm ngặt giúp quá trình nâng cấp JDK dễ kiểm soát hơn.
+Do not grant native access globally just to silence warnings without knowing which libraries need permission. Native code can crash the JVM or corrupt memory if misused. Identifying modules, granting permission intentionally, and testing under strict policy makes JDK upgrades much easier to control.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): thay đổi chính sách JNI từ JDK 24.
-- [The java Command — JDK 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html): cú pháp **--enable-native-access** và hành vi trên JDK 22.
-- [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): cú pháp native access, **--illegal-native-access** và các tùy chọn launcher hiện hành.
-- [Restricted Methods — JDK 27 Core Libraries Guide](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): danh sách FFM restricted methods, cách cấp quyền và lựa chọn phạm vi module.
-- [Migrating from JDK 8 to Later JDK Releases — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): cách chuẩn bị ứng dụng cho chính sách native access và công cụ rà soát.
-- [The jnativescan Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jnativescan.html): phân tích JAR, module path và tìm module dùng native functionality.
-- [Java Native Interface Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/intro.html): tổng quan JNI và yêu cầu native access.
-- [JAR File Specification — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html): thuộc tính manifest **Enable-Native-Access**.
-
+- [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): JNI policy changes starting in JDK 24.
+- [The java Command — JDK 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html): **--enable-native-access** syntax and behavior on JDK 22.
+- [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): native access syntax, **--illegal-native-access**, and current launcher options.
+- [Restricted Methods — JDK 27 Core Libraries Guide](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): list of FFM restricted methods, granting permissions, and choosing module scopes.
+- [Migrating from JDK 8 to Later JDK Releases — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): preparing applications for the native access policy and inspection tools.
+- [The jnativescan Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jnativescan.html): analyzing JARs, module paths, and finding modules using native functionality.
+- [Java Native Interface Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/intro.html): JNI overview and native access requirements.
+- [JAR File Specification — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html): the **Enable-Native-Access** manifest attribute.

@@ -1,33 +1,33 @@
-# `expectContinue` và tải nội dung lớn bằng HTTP Request (Java 11+)
+# `expectContinue` and Uploading Large Payloads with HTTP Requests (Java 11+)
 
-## Mục tiêu
+## Objective
 
-Gửi một request HTTP mang **body lớn** khác với gửi một JSON nhỏ: ứng dụng có thể phải đọc tệp từ ổ đĩa, truyền hàng trăm MB hoặc nhiều GB, và server có thể từ chối request chỉ dựa trên **headers** (chẳng hạn thiếu quyền, sai loại dữ liệu hoặc vượt giới hạn). Nếu client cứ tải toàn bộ body trước khi nhận ra server đã từ chối, nó có thể tốn băng thông và thời gian không cần thiết.
+Sending an HTTP request carrying a **large body** differs from sending a small JSON payload: the application may need to read a file from disk, transfer hundreds of MBs or multiple GBs, and the server might reject the request based solely on **headers** (such as insufficient permissions, wrong media type, or exceeding limits). If the client immediately streams the entire body before realizing the server rejected it, unnecessary bandwidth and time are wasted.
 
-Từ Java 11, `java.net.http.HttpRequest.Builder.expectContinue(true)` cho phép yêu cầu cơ chế **HTTP `100 Continue`**, nhằm nhận sự chấp thuận ban đầu của server trước khi bắt đầu phát request body. Kết hợp với `HttpRequest.BodyPublishers.ofFile(...)` hoặc `ofInputStream(...)`, ứng dụng có thể gửi nội dung lớn mà không buộc phải giữ toàn bộ dữ liệu trong heap.
+Since Java 11, `java.net.http.HttpRequest.Builder.expectContinue(true)` lets you request the **HTTP `100 Continue`** mechanism, aiming to receive initial server approval before transmitting the request body. Combined with `HttpRequest.BodyPublishers.ofFile(...)` or `ofInputStream(...)`, applications can upload large payloads without having to hold all data on the heap.
 
-Sau bài này bạn sẽ:
+After this lesson, you will be able to:
 
-- Hiểu hai bước **gửi headers → chờ phản hồi ban đầu → gửi body** khi bật `expectContinue`, và phân biệt `100 Continue` với HTTP status cuối cùng.
-- Dùng đúng `.expectContinue(true)`, `.POST(BodyPublishers.ofFile(path))` và `BodyPublishers.ofInputStream(supplier)`.
-- Nhận biết khi nào `expectContinue` giúp hạn chế việc upload không cần thiết, và khi nào có thể làm tăng độ trễ.
-- Thiết kế tải tệp lớn theo hướng **streaming, có timeout, có xử lý lỗi và có chính sách retry/idempotency**.
-- Chạy chương trình Java 11 tự dựng HTTP server nội bộ để kiểm tra request với body 256 KiB.
+- Understand the two-step **send headers → wait for initial response → send body** flow when `expectContinue` is enabled, and distinguish `100 Continue` from the final HTTP status.
+- Properly use `.expectContinue(true)`, `.POST(BodyPublishers.ofFile(path))`, and `BodyPublishers.ofInputStream(supplier)`.
+- Recognize when `expectContinue` helps avoid unnecessary uploads and when it can add latency.
+- Design large file uploads using **streaming, timeouts, error handling, and retry/idempotency policies**.
+- Run a Java 11 program that starts an internal HTTP server to test a request with a 256 KiB body.
 
-**Phiên bản:** các API chính nêu trong bài có từ Java 11 và vẫn được hỗ trợ trong các phiên bản Java hiện đại. Không dùng API thử nghiệm hoặc cách làm phụ thuộc vào thư viện HTTP đã bị thay thế.
+**Versions:** the core APIs covered in this lesson have been available since Java 11 and remain supported in modern Java releases. Neither experimental APIs nor approaches tied to superseded HTTP libraries are used.
 
-## 1. HTTP `100 Continue` giải quyết việc gì?
+## 1. What Problem Does HTTP `100 Continue` Solve?
 
-Một HTTP request có thể gồm **request line, headers và body**. Với upload lớn, phía server đôi khi xác định được ngay từ headers rằng nó không muốn chấp nhận body.
+An HTTP request can consist of a **request line, headers, and body**. For large uploads, the server can sometimes determine from the headers alone that it does not want to accept the body.
 
-Ví dụ:
+For example:
 
-- Header xác thực không hợp lệ: server có thể trả HTTP `401 Unauthorized` hoặc `403 Forbidden`.
-- Body theo khai báo quá lớn: server có thể trả HTTP `413 Content Too Large`.
-- Cơ chế `Expect` không được server hỗ trợ: có thể gặp HTTP `417 Expectation Failed`.
-- Server chấp nhận để client tiếp tục gửi: server trả **phản hồi thông tin `100 Continue`**.
+- Invalid authentication header: the server may return HTTP `401 Unauthorized` or `403 Forbidden`.
+- Declared body too large: the server may return HTTP `413 Content Too Large`.
+- `Expect` mechanism unsupported by the server: HTTP `417 Expectation Failed` may occur.
+- Server allows the client to proceed: the server returns an **informational `100 Continue` response**.
 
-Một trao đổi HTTP/1.1 lý tưởng khi bật `expectContinue`:
+An ideal HTTP/1.1 exchange with `expectContinue` enabled:
 
 ```text
 Client                               Server
@@ -44,7 +44,7 @@ Client                               Server
   |<-----------------------------------|
 ```
 
-Server cũng có thể trả **phản hồi cuối cùng** ngay từ giai đoạn headers:
+The server can also return a **final response** right at the headers stage:
 
 ```text
 Client                               Server
@@ -53,21 +53,21 @@ Client                               Server
   |----------------------------------->|
   |       413 Content Too Large        |
   |<-----------------------------------|
-  |   (không cần chuyển toàn bộ body)  |
+  |   (no need to transfer full body)  |
 ```
 
-Hai sơ đồ mô tả **khả năng của giao thức**, không phải bảo đảm rằng mọi server/proxy đều phản hồi như thế. Ứng dụng chỉ có thể yêu cầu cơ chế; nó **không ép** server từ chối sớm, không bảo đảm không có byte body nào đã được truyền ở mọi hoàn cảnh và không phải là một cơ chế xác thực.
+Both diagrams describe **protocol capabilities**, not a guarantee that every server or proxy responds this way. The application can only request the mechanism; it **cannot force** early rejection, does not guarantee zero body bytes are ever transmitted under all circumstances, and is not an authentication mechanism.
 
-### `100` là phản hồi trung gian
+### `100` Is an Interim Response
 
-- **`100 Continue`** thuộc nhóm HTTP **1xx (informational)**. Nó cho biết phía nhận có thể tiếp tục nhận body, **không xác nhận upload hoàn tất**.
-- Server vẫn có thể trả **4xx/5xx** sau khi đã nhận body; ví dụ dữ liệu không hợp lệ theo nghiệp vụ.
-- `HttpClient.send(...)` và `sendAsync(...)` cung cấp `HttpResponse` đại diện cho **phản hồi cuối cùng**, không phải giá trị `100` chỉ vì request bật `expectContinue`.
-- Chỉ coi upload thành công khi **status cuối cùng, response body và hợp đồng API phía server** xác nhận điều đó. Với hệ thống quan trọng, cân nhắc checksum, upload ID và xác minh nội dung đã lưu.
+- **`100 Continue`** belongs to HTTP **1xx (informational)** responses. It indicates the receiver can proceed with receiving the body, **not that the upload succeeded**.
+- The server may still return **4xx/5xx** after receiving the body—for example, if the data fails business validation.
+- `HttpClient.send(...)` and `sendAsync(...)` return an `HttpResponse` representing the **final response**, not status `100`, merely because the request enabled `expectContinue`.
+- Consider an upload successful only when the **final status, response body, and server API contract** confirm it. For critical systems, consider checksums, upload IDs, and verification of stored content.
 
-## 2. Cấu hình `expectContinue` trong Java 11
+## 2. Configuring `expectContinue` in Java 11
 
-Lệnh đúng qua `HttpRequest.Builder`:
+Correct call via `HttpRequest.Builder`:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -78,58 +78,58 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là **đoạn code minh họa**, cần có `URI uri`, `Path file` và import `java.net.http.HttpRequest`, `java.time.Duration`; `ofFile` có thể phát sinh `FileNotFoundException` trong quá trình tạo publisher và thao tác gửi có thể lỗi I/O.
+This is an **illustrative snippet**, requiring `URI uri`, `Path file`, and importing `java.net.http.HttpRequest` and `java.time.Duration`; `ofFile` can throw `FileNotFoundException` while creating the publisher, and sending can fail with I/O errors.
 
-Các điểm chính:
+Key points:
 
-- `expectContinue(true)` **mặc định tắt** nếu không cấu hình. Bật `false` hoặc bỏ lời gọi sẽ không yêu cầu trình tự `100 Continue`.
-- Theo Javadoc Java 11, khi bật, client **đề nghị** server gửi **phản hồi lỗi cuối cùng hoặc `100 Continue` trước body**. Publisher của request **không được kích hoạt trước khi nhận được phản hồi trung gian/khởi đầu phù hợp** theo hợp đồng này.
-- Dùng API builder để bật `Expect: 100-continue`; không cần tự thêm header `Expect` thủ công. Một số header HTTP còn được client quản lý và không cho phép ứng dụng đặt tùy ý.
-- `timeout(...)` trong ví dụ là timeout ở mức **request**; `HttpClient.Builder.connectTimeout(...)` xử lý riêng giai đoạn kết nối mới. Đặt timeout hợp lý, song không tưởng rằng cấu hình này thay thế mọi giới hạn thời gian xử lý phía server.
-- `BodyPublisher` tạo luồng byte gửi đi. Bật `expectContinue` **không tự làm body nhỏ hơn** và không tự nén dữ liệu.
+- `expectContinue(true)` is **disabled by default** if unconfigured. Passing `false` or omitting the call will not request the `100 Continue` sequence.
+- Per the Java 11 Javadoc, when enabled, the client **asks** the server to send a **final error response or `100 Continue` before the body**. The request's publisher is **not activated before receiving an appropriate interim/initial response** under this contract.
+- Use the builder API to enable `Expect: 100-continue`; do not add an `Expect` header manually. Some HTTP headers are managed by the client and cannot be set arbitrarily by the application.
+- `timeout(...)` in the example is a **request-level** timeout; `HttpClient.Builder.connectTimeout(...)` handles establishing a new connection separately. Set reasonable timeouts, but do not assume this setting replaces all server-side processing time limits.
+- `BodyPublisher` produces the outgoing byte stream. Enabling `expectContinue` **does not make the body smaller** and does not compress data.
 
-Có thể đọc cấu hình đã đóng gói trong request bằng:
+You can read the setting packaged into the request with:
 
 ```java
 boolean enabled = request.expectContinue(); // true
 ```
 
-Phương thức trên trả trạng thái được yêu cầu trong `HttpRequest`; **nó không chứng minh server thực sự đã gửi `100 Continue` hoặc connection nào đã được dùng**.
+This method returns the state requested on the `HttpRequest`; **it does not prove the server actually sent `100 Continue` or which connection was used**.
 
-## 3. Chọn BodyPublisher cho tải nội dung lớn
+## 3. Choosing a BodyPublisher for Large Payloads
 
-`HttpRequest.BodyPublishers` cung cấp nhiều cách tạo request body. Lựa chọn này quan trọng **không kém** cờ `expectContinue`.
+`HttpRequest.BodyPublishers` provides multiple ways to create a request body. This choice is **just as important** as the `expectContinue` flag.
 
-| Publisher | Nguồn dữ liệu | Đặc điểm bộ nhớ / độ dài |
+| Publisher | Data Source | Memory / Length Characteristics |
 | --- | --- | --- |
-| `BodyPublishers.ofString(text)` | Chuỗi đã tồn tại trong RAM | Hữu ích cho body nhỏ; không phù hợp để cố dựng cả file hàng GB thành một String |
-| `BodyPublishers.ofByteArray(bytes)` | Mảng byte đã nằm trong RAM | Dễ dùng nhưng dung lượng mảng tăng theo toàn body |
-| `BodyPublishers.ofFile(path)` | File có đường dẫn `Path` | Publisher đọc file khi gửi, tránh tự nạp toàn bộ file thành mảng byte; độ dài có thể xác định từ file |
-| `BodyPublishers.ofInputStream(supplier)` | Stream được mở theo yêu cầu | Đọc dần từ stream; hỗ trợ trường hợp nguồn không phải file; độ dài thường không biết trước |
-| `BodyPublishers.fromPublisher(publisher, length)` | `Flow.Publisher<ByteBuffer>` tự xây dựng | Khi thật sự cần kiểm soát dữ liệu phát/Flow và biết chính xác độ dài; phát triển phức tạp hơn |
+| `BodyPublishers.ofString(text)` | String already in RAM | Useful for small bodies; unsuitable for turning a multi-GB file into a String |
+| `BodyPublishers.ofByteArray(bytes)` | Byte array already in RAM | Simple to use, but array size scales with the entire body |
+| `BodyPublishers.ofFile(path)` | File at `Path` | Publisher reads the file while sending, avoiding loading the entire file into a byte array yourself; length can be determined from the file |
+| `BodyPublishers.ofInputStream(supplier)` | Stream opened on demand | Reads incrementally from a stream; supports non-file sources; length is usually unknown upfront |
+| `BodyPublishers.fromPublisher(publisher, length)` | Custom `Flow.Publisher<ByteBuffer>` | When fine-grained Flow/emission control is truly needed and exact length is known; more complex to implement |
 
-Các API trong bảng đều có mặt ở Java 11 theo tài liệu chính thức. Chọn phương thức phù hợp với nơi dữ liệu đang nằm, thay vì tạo trung gian một `byte[]` hoặc `String` rất lớn chỉ để gửi.
+All APIs in the table are present in Java 11 per official documentation. Pick the method matching where the data lives instead of creating a huge intermediate `byte[]` or `String` just to send it.
 
-### `ofFile(path)`: lựa chọn mặc định hợp lý cho tệp lớn
+### `ofFile(path)`: Reasonable Default for Large Files
 
 ```java
 HttpRequest.BodyPublisher publisher =
         HttpRequest.BodyPublishers.ofFile(file);
 ```
 
-Đây là đoạn minh họa có `Path file` đã tồn tại; yêu cầu import `HttpRequest` và xử lý lỗi mở file. Nó giúp client **đọc và gửi từ tệp** theo luồng, nhưng không mang nghĩa “không dùng RAM” — vẫn có buffer nội bộ, state của client, TLS, response và các tác vụ đồng thời.
+This is an illustrative snippet assuming an existing `Path file`; it requires importing `HttpRequest` and handling file-open errors. It allows the client to **stream-read and send from the file**, though it does not mean "zero RAM used"—there are still internal buffers, client state, TLS, responses, and concurrent tasks.
 
-Đặc biệt:
+Specifically:
 
-1. File phải tồn tại và đọc được. Lỗi file không tìm thấy hoặc lỗi I/O vẫn có thể xảy ra.
-2. **Đừng sửa/xóa file trong lúc request đang gửi.** Nếu thay đổi dữ liệu giữa lúc publisher xác định độ dài và lúc phát body, kết quả có thể sai, bị cắt, hoặc request thất bại.
-3. Với file rất lớn, hãy kiểm soát số upload đồng thời. Chỉ dùng body publisher dạng streaming không tự bảo đảm tổng heap, socket, disk I/O và băng thông luôn nhỏ.
-4. Không tự đặt `Content-Length` hoặc `Transfer-Encoding` theo phỏng đoán; để client/publisher quản lý framing theo giao thức và độ dài đã biết.
-5. `ofFile` truyền **byte của file**, không tự gói `multipart/form-data`. Nếu endpoint yêu cầu multipart với boundary và các trường form, phải xây publisher đúng định dạng đó.
+1. The file must exist and be readable. File-not-found or I/O errors can still occur.
+2. **Do not modify or delete the file while the request is sending.** Changing data between the moment the publisher determines length and when it emits the body can corrupt, truncate, or fail the request.
+3. For very large files, bound concurrent uploads. Merely using a streaming body publisher does not automatically keep total heap, sockets, disk I/O, and bandwidth small.
+4. Do not guess and manually set `Content-Length` or `Transfer-Encoding`; let the client/publisher manage framing per protocol and known length.
+5. `ofFile` transmits **the file's raw bytes**; it does not wrap them in `multipart/form-data`. If the endpoint requires multipart with boundaries and form fields, you must construct a publisher matching that format.
 
-### `ofInputStream(supplier)`: khi nguồn là luồng dữ liệu
+### `ofInputStream(supplier)`: When the Source Is a Data Stream
 
-Nếu nguồn có thể mở lại theo yêu cầu:
+If the source can be reopened on demand:
 
 ```java
 HttpRequest.BodyPublisher publisher =
@@ -142,24 +142,24 @@ HttpRequest.BodyPublisher publisher =
         });
 ```
 
-Đây là **đoạn minh họa**, cần `Path file` cùng import `java.nio.file.Files`, `java.io.IOException`, `java.io.UncheckedIOException`, `java.net.http.HttpRequest`. Supplier không khai báo checked exception nên ví dụ bọc trong `UncheckedIOException`.
+This is an **illustrative snippet**, requiring `Path file` and importing `java.nio.file.Files`, `java.io.IOException`, `java.io.UncheckedIOException`, and `java.net.http.HttpRequest`. Because `Supplier` does not declare checked exceptions, the example wraps it in `UncheckedIOException`.
 
-**Tại sao là Supplier chứ không nhận sẵn một InputStream?**
+**Why a Supplier instead of taking a pre-opened InputStream?**
 
-- Publisher có thể chỉ được yêu cầu bắt đầu phát body **sau giai đoạn `100 Continue`**.
-- Một HTTP request đôi khi cần **phát lại body** do redirect, authentication challenge hoặc quy trình retry thích hợp. Theo hợp đồng `BodyPublisher`, một lần gửi lại có thể tạo subscription mới.
-- Supplier nên có khả năng trả một **InputStream mới, đọc được từ đầu và cho cùng dữ liệu**, cho các lần yêu cầu phát lại nếu điều kiện nghiệp vụ cho phép. Không chia sẻ một stream đã bị tiêu thụ hết giữa các lần gọi.
-- Với nguồn **không thể phát lại** (camera/live stream/một hàng đợi đã lấy dữ liệu), phải thiết kế rõ chính sách redirect, authentication và retry. Không giả định `HttpClient` sẽ luôn phát lại được body hoặc sẽ retry thành công.
+- The publisher might only be asked to begin emitting the body **after the `100 Continue` stage**.
+- An HTTP request may sometimes need to **replay the body** due to redirects, authentication challenges, or appropriate retry logic. Under the `BodyPublisher` contract, a resend can create a new subscription.
+- The supplier should be able to return a **fresh `InputStream`, readable from the beginning and yielding the same data**, for replay requests if business rules allow. Never share a single already-consumed stream across invocations.
+- For **non-replayable** sources (camera/live stream/consumed queue), explicitly design redirect, authentication, and retry policies. Never assume `HttpClient` can always replay the body or that retries will succeed.
 
-`ofInputStream` thường báo **content length không biết trước**, nên cách framing sẽ phụ thuộc phiên bản HTTP/transport. Trên HTTP/1.1 có thể dùng cơ chế chunked transfer encoding; trên HTTP/2 dùng các DATA frames. Không tự ép `Content-Length` thiếu căn cứ.
+`ofInputStream` typically reports an **unknown content length**, so framing depends on the HTTP version/transport. On HTTP/1.1 it may use chunked transfer encoding; on HTTP/2 it uses DATA frames. Do not force an unfounded `Content-Length`.
 
-## 4. Chương trình Java 11 chạy được: upload 256 KiB qua `100-continue`
+## 4. Runnable Java 11 Program: Uploading 256 KiB via `100-continue`
 
-Ví dụ tự khởi động một HTTP server tại `127.0.0.1` trên cổng ngẫu nhiên; tạo tệp thử nghiệm 256 KiB theo **32 khối, mỗi khối 8 KiB**; gửi tệp với `expectContinue(true)` và `BodyPublishers.ofFile(...)`. Server đọc theo khối và trả số byte thực sự nhận được.
+The example starts an HTTP server at `127.0.0.1` on an ephemeral port; creates a 256 KiB test file in **32 blocks of 8 KiB each**; sends the file with `expectContinue(true)` and `BodyPublishers.ofFile(...)`. The server reads in chunks and replies with the actual number of bytes received.
 
-Không cần Internet, token hay API bên ngoài. Đây là **bài thử hành vi client và truyền body**, không phải hệ thống upload production có xác thực hoặc lưu trữ bền vững.
+No Internet, tokens, or external APIs are needed. This is a **test of client behavior and body transmission**, not a production upload system with authentication or durable storage.
 
-**Tệp: `ExpectContinueUploadDemo.java`** — Java 11+
+**File: `ExpectContinueUploadDemo.java`** — Java 11+
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -246,21 +246,21 @@ public class ExpectContinueUploadDemo {
 }
 ```
 
-Chạy trong thư mục chứa tệp với JDK 11 trở lên:
+Run in the folder containing the file with JDK 11 or later:
 
 ```bash
 javac -encoding UTF-8 ExpectContinueUploadDemo.java
 java ExpectContinueUploadDemo
 ```
 
-Nếu dùng JDK mới hơn và muốn kiểm tra mức tương thích Java 11:
+If using a newer JDK and you want to verify Java 11 compatibility:
 
 ```bash
 javac --release 11 -encoding UTF-8 ExpectContinueUploadDemo.java
 java ExpectContinueUploadDemo
 ```
 
-**Stdout đã kiểm tra thực tế:**
+**Verified actual stdout:**
 
 ```text
 expectContinue=true
@@ -268,63 +268,63 @@ status=200
 body=received=262144
 ```
 
-Trong thử nghiệm đã xác nhận biên dịch thành công bằng `javac --release 11` và chạy với JDK hiện đại, nhận đúng **262.144 byte** (32 × 8.192). `HttpServer` là lớp thuộc module JDK `jdk.httpserver`, không phải thư viện Maven. Cần có module đó trong bản JDK/môi trường đang sử dụng.
+Testing confirmed compilation succeeds with `javac --release 11` and runs on a modern JDK, receiving exactly **262,144 bytes** (32 × 8,192). `HttpServer` belongs to the JDK module `jdk.httpserver`, not a Maven library. That module must be present in the JDK/runtime environment being used.
 
-### Giải thích từng phần
+### Step-by-Step Explanation
 
-1. `Files.createTempFile(...)` tạo tệp riêng; vòng lặp ghi nhiều khối 8 KiB, không cần dựng một mảng 256 KiB để tải lên.
-2. Server tự tạo `HttpServer` trên loopback, đọc request body bằng `InputStream.read(byte[])` và đếm số byte đã nhận, rồi trả một chuỗi ngắn.
-3. `HttpClient.Version.HTTP_1_1` giúp demo tập trung vào cách hoạt động với HTTP/1.1. Nó không mô phỏng một server TLS/public có proxy, redirect hoặc auth.
-4. Request bật `expectContinue(true)` và dùng `ofFile(file)`. Client có thể tiến hành cơ chế chờ phản hồi tiếp tục trước khi phát body.
-5. `client.send(...)` đợi phản hồi cuối cùng được tiêu thụ theo `BodyHandlers.ofString(...)`. Kết quả `status=200` là **phản hồi cuối**, không phải `100 Continue`.
-6. `request.expectContinue()` chỉ hiển thị cấu hình đã được đặt. **Ví dụ không tự chứng minh bằng stdout rằng server đã gửi đúng gói `100 Continue` trên wire**; muốn kiểm tra chi tiết đó cần log giao thức, tracing hoặc công cụ giám sát phù hợp.
-7. `finally` dừng server và xóa tệp tạm; trong mã Java 11 không gọi `client.close()` vì API quản lý vòng đời kiểu đó được bổ sung từ Java 21, không tồn tại trong target Java 11.
+1. `Files.createTempFile(...)` creates a temporary file; the loop writes 8 KiB blocks without building a 256 KiB array to upload.
+2. The embedded `HttpServer` on loopback reads the request body via `InputStream.read(byte[])`, counts received bytes, and returns a short string.
+3. `HttpClient.Version.HTTP_1_1` keeps the demo focused on HTTP/1.1 behavior. It does not simulate a public/TLS server with proxies, redirects, or auth.
+4. The request enables `expectContinue(true)` and uses `ofFile(file)`. The client can run the wait-for-continue mechanism before emitting the body.
+5. `client.send(...)` waits for the final response consumed via `BodyHandlers.ofString(...)`. The `status=200` result is the **final response**, not `100 Continue`.
+6. `request.expectContinue()` only displays the configured setting. **The example does not prove via stdout that the server sent an actual `100 Continue` packet on the wire**; verifying that detail requires protocol logs, tracing, or appropriate monitoring tools.
+7. `finally` stops the server and deletes the temp file; the Java 11 code does not call `client.close()` because that lifecycle API was added in Java 21 and does not exist in the Java 11 target.
 
-**Lưu ý:** server demo chấp nhận mọi body để có đầu ra ổn định. Bài kiểm thử server từ chối sớm, lỗi xác thực hoặc quá kích thước là trường hợp riêng; không suy ra từ stdout này rằng client đã tiết kiệm băng thông.
+**Note:** the demo server accepts every body to ensure deterministic output. Testing early server rejection, auth failures, or oversized payloads are separate cases; do not infer from this stdout that the client saved bandwidth.
 
-## 5. Khi nào bật `expectContinue` có ích?
+## 5. When Is Enabling `expectContinue` Useful?
 
-### Có ích hơn khi
+### More Useful When
 
-- Body lớn và **khả năng bị từ chối từ headers là đáng kể**: kiểm tra token, quyền, loại content, quota, khai báo dung lượng.
-- Endpoint được xác nhận có **hỗ trợ xử lý `Expect: 100-continue`** hoặc có chính sách phản hồi lỗi sớm rõ ràng.
-- Đường truyền có băng thông hạn chế hoặc chi phí truyền một payload lớn đáng kể.
-- Phần lớn nội dung đã nằm ở file/stream và có thể phát muộn, không cần đọc trước.
+- The body is large and **the chance of header-based rejection is significant**: checking tokens, permissions, content type, quotas, or declared size.
+- The endpoint is confirmed to **support `Expect: 100-continue`** or has a clear early error-response policy.
+- The network link has limited bandwidth or transmitting a large payload carries meaningful cost.
+- Most content already resides in a file/stream and can be emitted lazily without pre-reading.
 
-Khi client gửi headers trước, server có cơ hội từ chối sớm **trước khi** publisher tạo/đọc body. Điều này có thể giảm upload không cần thiết, nhưng không bảo đảm hoàn toàn tránh truyền mọi byte hoặc tránh mọi chi phí.
+When the client sends headers first, the server gets a chance to reject early **before** the publisher reads/emits the body. This can reduce unnecessary uploads, though it does not guarantee zero bytes are ever sent or zero overhead incurred.
 
-### Không phải luôn tốt khi
+### Not Always Beneficial When
 
-- Request rất nhỏ; thêm bước chờ có thể làm tăng latency mà chẳng tiết kiệm đáng kể.
-- Server/proxy xử lý `Expect` không nhất quán, trì hoãn hoặc không gửi phản hồi mong đợi.
-- Backend đã chấp nhận body gần như luôn luôn, khiến cơ chế xác nhận ban đầu hiếm khi tiết kiệm băng thông.
-- Ứng dụng cần protocol đặc biệt, streaming live hoặc có server không hỗ trợ handshake tương ứng.
+- Requests are very small; adding a wait step can increase latency without meaningful savings.
+- Servers/proxies handle `Expect` inconsistently, stall, or do not send the expected response.
+- The backend almost always accepts the body, so initial confirmation rarely saves bandwidth.
+- The application uses special protocols, live streaming, or servers that do not support the handshake.
 
-Hãy **đo trên đường đi thực tế** gồm HTTP client, proxy/CDN/load balancer và server, thay vì tự khẳng định một mức hiệu năng tốt hơn.
+**Measure on the actual path** including the HTTP client, proxies/CDNs/load balancers, and server, rather than assuming better performance.
 
-## 6. Server cần xử lý gì để hỗ trợ từ chối sớm?
+## 6. What Must the Server Do to Support Early Rejection?
 
-Phía nhận HTTP request nên phân biệt **đánh giá từ headers** và **xử lý body**:
+The HTTP receiver should separate **header evaluation** from **body processing**:
 
-1. Đọc request line và headers.
-2. Kiểm tra những điều có thể biết ngay: credential, permission, `Content-Type`, `Content-Length` nếu có, quota/size policy.
-3. Nếu không phù hợp, gửi status cuối cùng thích hợp (**401/403/413/415/417**, tùy tình huống) theo đúng giao thức/server framework, thay vì đọc body lớn trước khi từ chối.
-4. Nếu có thể tiếp tục, trả `100 Continue` khi giao thức/framework yêu cầu, rồi đọc body bằng streaming.
-5. Trong lúc đọc, **vẫn kiểm tra số byte thực nhận**, checksum và định dạng; khai báo `Content-Length` không phải bằng chứng an toàn rằng client trung thực.
-6. Hoàn thành xử lý và trả status **cuối cùng**, kèm upload ID/checksum khi API có hợp đồng đó.
+1. Read the request line and headers.
+2. Validate what can be known immediately: credentials, permissions, `Content-Type`, `Content-Length` if present, and quota/size policy.
+3. If unacceptable, send an appropriate final status (**401/403/413/415/417**, depending on the case) according to the protocol/server framework instead of draining the large body before rejecting.
+4. If acceptable to proceed, return `100 Continue` when required by the protocol/framework, then stream-read the body.
+5. While reading, **still verify actual bytes received**, checksums, and format; a declared `Content-Length` is no proof that the client is honest.
+6. Complete processing and return the **final** status, along with an upload ID/checksum if part of the API contract.
 
-Lưu ý `413` là **Content Too Large** trong thuật ngữ HTTP hiện đại (trước đây thường gặp tên **Payload Too Large**). Việc chọn response code phải đúng với nguyên nhân lỗi, không thể dùng một code chung cho mọi trường hợp.
+Note that `413` is **Content Too Large** in modern HTTP terminology (previously commonly named **Payload Too Large**). Selecting the response code must match the actual cause of the error rather than using one generic code for all failures.
 
-**Server phải tự bảo vệ nguồn lực**: giới hạn kích thước thực nhận, tốc độ, timeout, số upload đồng thời, kiểu MIME và nơi lưu file; phòng chống upload quá quota và không tin hoàn toàn filename/path do client đưa. `expectContinue` là tối ưu trao đổi, **không phải hàng rào an toàn** thay cho validation.
+**The server must protect its own resources**: cap actual bytes received, rate, timeouts, concurrent uploads, MIME types, and storage paths; enforce quotas and never blindly trust client-supplied filenames or paths. `expectContinue` is a transport optimization, **not a security boundary** replacing validation.
 
-## 7. Phân biệt upload và download: hai phía của BodyHandler
+## 7. Distinguishing Upload and Download: Two Sides of BodyHandler
 
-Trong mã Java HTTP Client, tên API dễ gây nhầm:
+In Java HTTP Client code, the API names are easy to confuse:
 
-- **Request upload:** `HttpRequest.BodyPublisher` tạo **nội dung sẽ gửi đi**.
-- **Response download:** `HttpResponse.BodyHandler` quyết định **cách tiêu thụ nội dung server trả về**.
+- **Request upload:** `HttpRequest.BodyPublisher` produces **the outgoing content to send**.
+- **Response download:** `HttpResponse.BodyHandler` decides **how to consume content returned by the server**.
 
-Với một file upload lớn và response JSON nhỏ:
+For a large file upload with a small JSON response:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -338,13 +338,13 @@ HttpResponse<String> response = client.send(
                 StandardCharsets.UTF_8));
 ```
 
-Đoạn này **minh họa** với `uri`, `file`, `client` hợp lệ và xử lý `IOException`/`InterruptedException`; không phải chương trình độc lập. `BodyHandlers.ofString(...)` chỉ áp dụng cho **response** nhỏ, không có nghĩa upload đã nạp cả file thành String.
+This snippet is **illustrative** with valid `uri`, `file`, `client`, and `IOException`/`InterruptedException` handling; it is not a standalone program. `BodyHandlers.ofString(...)` applies only to the small **response**—it does not mean the upload loaded the entire file into a `String`.
 
-Nếu server trả về **response lớn**, cân nhắc `BodyHandlers.ofFile(path)` hoặc `ofInputStream()` cho tải xuống. Với `ofInputStream()`, caller phải đọc hết hoặc đóng stream để giải phóng tài nguyên HTTP; nếu đóng sớm, kết nối có thể không được tái sử dụng. Đây là bài toán chiều **download**, không thay thế cách thiết kế BodyPublisher cho upload.
+If the server returns a **large response**, consider `BodyHandlers.ofFile(path)` or `ofInputStream()` for downloading. With `ofInputStream()`, the caller must read to completion or close the stream to release HTTP resources; closing early may prevent connection reuse. That is the **download** side and does not replace how you design a `BodyPublisher` for uploads.
 
-## 8. Timeout, lỗi và hủy request
+## 8. Timeouts, Errors, and Request Cancellation
 
-Khi gửi body lớn cần tính cả thời gian **kết nối, chờ phản hồi ban đầu, đọc file, truyền body, xử lý server và nhận response**. Có thể cấu hình:
+When sending large bodies, account for time spent **connecting, waiting for the initial response, reading the file, transmitting the body, server processing, and receiving the response**. You can configure:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -358,92 +358,92 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là **mã minh họa**, giả định có `URI uri`, `Path file` và import cần thiết; trong production, thời gian timeout phải được chọn theo payload, băng thông và hợp đồng API.
+This is **illustrative code**, assuming `URI uri`, `Path file`, and required imports; in production, timeouts must be chosen based on payload size, bandwidth, and the API contract.
 
-- `connectTimeout` áp dụng khi cần thiết lập connection mới; nó không phải timeout bao trùm upload trên connection đã có.
-- `HttpRequest.Builder.timeout` đặt timeout ở mức request theo hợp đồng HTTP Client; với pipeline nhiều bước hoặc response streaming, vẫn cần deadline nghiệp vụ/kiểm soát tài nguyên phù hợp.
-- `send(...)` có thể ném `IOException` và `InterruptedException`. Với async, lỗi thường nằm trong `CompletableFuture` và được bọc khi gọi `join()`.
-- Nếu luồng bị interrupt khi `send`, phải giữ/cân nhắc trạng thái interrupt theo quy ước ứng dụng; không nuốt ngoại lệ rồi âm thầm retry upload.
-- Khi request bị cancel/timeout, server **có thể đã nhận hoặc xử lý một phần hay toàn bộ body**. Không thể tự suy rằng “không có gì xảy ra” chỉ từ việc client không thấy status thành công.
+- `connectTimeout` applies when establishing a new connection; it does not cover the entire upload over an existing connection.
+- `HttpRequest.Builder.timeout` sets a request-level timeout per the HTTP Client contract; for multi-step pipelines or streaming responses, appropriate business deadlines and resource controls are still needed.
+- `send(...)` can throw `IOException` and `InterruptedException`. With async, errors surface in the `CompletableFuture` and are wrapped when calling `join()`.
+- If a thread is interrupted during `send`, preserve/handle the interrupt state per application conventions; do not swallow the exception and silently retry the upload.
+- When a request is canceled or times out, the server **may have already received or processed part or all of the body**. You cannot assume "nothing happened" solely because the client did not observe a success status.
 
-Tải lớn cần **giới hạn số upload đồng thời** và backpressure; chỉ sử dụng `sendAsync()` không tự quản lý số lượng socket, số future hoặc tổng I/O.
+Large uploads require **bounding concurrency** and backpressure; calling `sendAsync()` alone does not manage socket counts, active futures, or total I/O.
 
-## 9. Retry, redirect và body có thể phát lại
+## 9. Retries, Redirects, and Replayable Bodies
 
-**Đây là rủi ro nghiệp vụ quan trọng nhất với upload lớn.** Đôi khi client gặp timeout sau khi server đã lưu thành công tệp nhưng response bị mất. Nếu upload lại một cách mù quáng, hệ thống có thể tạo hai bản ghi hoặc ghi đè ngoài ý muốn.
+**This is the single most critical business risk for large uploads.** Sometimes the client times out after the server already saved the file successfully, because the response was lost. Blindly re-uploading can create duplicate records or unintended overwrites.
 
-- Với `POST` có tác dụng phụ, không tự động retry vô hạn. Cân nhắc **idempotency key** hoặc upload session do server hỗ trợ.
-- Với `PUT` vào một tài nguyên định danh ổn định, tính idempotent theo ngữ nghĩa HTTP hữu ích, nhưng vẫn phải hiểu ràng buộc API, versioning, permission và lỗi giữa chừng.
-- Với `BodyPublishers.ofInputStream(supplier)`, mỗi lần yêu cầu phát lại có thể gọi Supplier để mở luồng từ đầu; nếu dữ liệu nguồn chỉ đọc được một lần, phát lại có thể thất bại.
-- Với `BodyPublishers.ofFile(path)`, file phải giữ nguyên và truy cập được khi có lần đọc/phát lại. Đừng sửa file giữa hai lần thử.
-- Redirect có thể đổi method/URI và làm phát sinh chính sách chuyển body phức tạp; xác thực thông qua challenge cũng có thể cần gửi lại. Đừng cho phép redirect sang host khác một cách thiếu kiểm soát khi có token hoặc dữ liệu nhạy cảm.
-- Nếu server hỗ trợ **resumable upload** bằng upload ID, offset, chunk checksum và xác nhận phần đã lưu, hãy dùng giao thức đó cho file đặc biệt lớn hoặc mạng thường mất kết nối. `expectContinue` **không** tự hỗ trợ tiếp tục upload từ byte đã gửi.
+- For `POST` with side effects, do not blindly retry indefinitely. Consider an **idempotency key** or server-managed upload session.
+- For `PUT` to a stably identified resource, HTTP idempotency semantics help, though you must still understand API constraints, versioning, permissions, and partial-failure behavior.
+- With `BodyPublishers.ofInputStream(supplier)`, each replay request can invoke the `Supplier` to open a stream from the start; if the underlying source can only be read once, replay will fail.
+- With `BodyPublishers.ofFile(path)`, the file must remain intact and accessible across read/replay attempts. Never modify the file between attempts.
+- Redirects can change methods/URIs and introduce complex body-forwarding rules; authentication challenges can also require resending. Never allow unrestricted redirects to different hosts when tokens or sensitive data are involved.
+- If the server supports **resumable uploads** via upload IDs, offsets, chunk checksums, and acknowledgment of stored parts, use that protocol for extra-large files or unreliable networks. `expectContinue` does **not** natively resume uploads from a previously sent byte offset.
 
-### Tải lên theo chunk ở mức ứng dụng khác với HTTP transfer chunked
+### Application-Level Chunked Upload Differs from HTTP Chunked Transfer
 
-Hai khái niệm không giống nhau:
+These two concepts are not the same:
 
-1. **Chunked transfer encoding (HTTP/1.1):** một cách đóng khung **một request body** khi không biết trước chiều dài; không tự tạo giao thức resume.
-2. **Multipart/resumable upload ứng dụng:** server/client phối hợp gửi nhiều phần/phiên, theo dõi ID, offset, xác minh và cho phép thử lại từng phần theo hợp đồng riêng.
+1. **Chunked transfer encoding (HTTP/1.1):** a framing mechanism for **a single request body** when its length is unknown upfront; it does not provide a resume protocol.
+2. **Application multipart/resumable upload:** server and client coordinate multiple parts/sessions, tracking IDs, offsets, verification, and per-part retries per a custom contract.
 
-Với HTTP/2, truyền dữ liệu qua frames; không nên lấy các chi tiết `Transfer-Encoding: chunked` của HTTP/1.1 áp cho HTTP/2.
+With HTTP/2, data is transmitted over frames; do not apply HTTP/1.1 `Transfer-Encoding: chunked` details to HTTP/2.
 
-## 10. Những lỗi phổ biến
+## 10. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách giải quyết |
+| Mistake | Problem | Solution |
 | --- | --- | --- |
-| Nghĩ bật `expectContinue(true)` nghĩa là server chắc chắn chấp nhận upload | `100` chỉ là tín hiệu tạm thời; phản hồi cuối có thể lỗi | Kiểm tra status cuối và kết quả lưu dữ liệu |
-| Tin server luôn gửi `100 Continue` | Có thể trả lỗi sớm, trì hoãn hoặc không tương thích | Kiểm thử end-to-end cả qua proxy |
-| Bật `expectContinue` cho mọi POST nhỏ | Có thể tăng thời gian chờ mà không tiết kiệm băng thông | Chọn theo kích thước và xác suất bị từ chối sớm |
-| Tạo một `byte[]` lớn bằng toàn file rồi dùng `ofByteArray` | Dữ liệu lớn chiếm RAM không cần thiết | Dùng `ofFile` hoặc stream publisher |
-| Tạo `ofInputStream(() -> existingStream)` bằng cùng một stream | Phát lại body khi retry/redirect có thể thất bại | Supplier mở stream mới, hoặc tắt/kiểm soát replay |
-| Sửa hoặc xóa file đang được `ofFile` đọc | Byte thay đổi giữa lúc xác định size và lúc upload | Giữ file nguồn ổn định đến khi request kết thúc |
-| Giả định mọi `Content-Length` của client là đáng tin | Server có thể bị vượt quota hoặc dữ liệu sai | Server đếm byte thực nhận, giới hạn kích thước và timeout |
-| Tự set `Expect` hoặc `Content-Length` sai | Sai giao thức hoặc bị HTTP Client từ chối header | Dùng builder và publisher chuẩn |
-| Cho rằng `BodyHandlers.ofFile` là API gửi file | Nhầm chiều request/response | Upload dùng `BodyPublishers.ofFile` |
-| Chỉ thấy timeout rồi POST lại ngay | Server có thể đã xử lý request trước đó | Idempotency/upload session, xác minh trạng thái |
-| Dùng `expectContinue` để thay xác thực | Server vẫn phải kiểm tra token và phân quyền | Auth/validation ở server, dùng HTTPS |
-| Dùng chunked transfer như resume upload | Không thể nối tiếp upload đã gián đoạn chỉ nhờ framing | Dùng giao thức multipart/resumable riêng |
-| Gửi hàng nghìn upload async cùng lúc | Tăng disk I/O, socket, bộ nhớ và áp lực server | Giới hạn concurrency, backpressure và theo dõi tiến độ |
-| Nghĩ demo `status=200` chứng minh có gói 100 trên wire | Stdout chỉ có cấu hình và response cuối | Dùng tracing/wire log khi cần xác thực handshake |
+| Thinking `expectContinue(true)` means the server definitely accepts the upload | `100` is only an interim signal; the final response may fail | Check the final status and storage result |
+| Assuming the server always sends `100 Continue` | It may reject early, delay, or be incompatible | Test end-to-end including proxies |
+| Enabling `expectContinue` on every tiny POST | May add wait time without saving meaningful bandwidth | Enable based on size and early-rejection probability |
+| Creating a huge `byte[]` for the entire file and calling `ofByteArray` | Large data consumes RAM unnecessarily | Use `ofFile` or a streaming publisher |
+| Using `ofInputStream(() -> existingStream)` with the same stream instance | Replaying the body on retry/redirect can fail | Have the supplier open a fresh stream, or disable/control replay |
+| Modifying or deleting a file while `ofFile` reads it | Bytes change between length computation and upload | Keep the source file stable until the request completes |
+| Assuming every client-supplied `Content-Length` is trustworthy | Server may exceed quotas or receive corrupted data | Server must count actual bytes received, cap size, and enforce timeouts |
+| Manually setting wrong `Expect` or `Content-Length` | Violates protocol or gets rejected by HTTP Client | Use standard builder and publisher APIs |
+| Thinking `BodyHandlers.ofFile` is the file-upload API | Confuses request and response directions | Use `BodyPublishers.ofFile` for uploads |
+| Immediately retrying POST after a timeout | Server may have already processed the earlier request | Use idempotency/upload sessions and check state first |
+| Using `expectContinue` in place of authentication | Server still must validate tokens and permissions | Enforce auth/validation on the server and use HTTPS |
+| Treating chunked transfer as resumable upload | Cannot resume an interrupted upload via framing alone | Use a dedicated multipart/resumable protocol |
+| Firing thousands of async uploads concurrently | Spikes disk I/O, sockets, memory, and server load | Cap concurrency, apply backpressure, and monitor progress |
+| Assuming `status=200` in the demo proves a `100` packet was on the wire | Stdout only prints config and final response | Use tracing/wire logging when verifying the handshake |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Bật/tắt Expect.** Chạy chương trình mẫu với `expectContinue(true)`, sau đó đổi thành `false`. So sánh `request.expectContinue()` và kết quả byte nhận. Hai cách đều có thể thành công; đừng coi việc không thấy khác biệt stdout là chứng minh không có khác biệt về handshake.
+**Exercise 1 — Toggling Expect.** Run the sample program with `expectContinue(true)`, then change it to `false`. Compare `request.expectContinue()` and the received byte count. Both can succeed; do not treat identical stdout as proof that no handshake difference occurred.
 
-**Bài 2 — Phân biệt status.** Giả sử server trả `100 Continue` trước body và sau khi đọc file trả `422 Unprocessable Content`. Status cuối của `HttpResponse.statusCode()` là gì? **Đáp án:** `422`, không phải `100`.
+**Exercise 2 — Distinguishing Statuses.** Suppose the server returns `100 Continue` before the body and then `422 Unprocessable Content` after reading the file. What is the final `HttpResponse.statusCode()`? **Answer:** `422`, not `100`.
 
-**Bài 3 — Chọn publisher.** Bạn có tệp 5 GB trên đĩa, không cần sửa nội dung trước khi gửi. Chọn `BodyPublishers.ofFile(path)` thay vì nạp toàn tệp qua `Files.readAllBytes(path)` rồi dùng `ofByteArray(...)`. Giải thích ảnh hưởng heap và file I/O.
+**Exercise 3 — Choosing a Publisher.** You have a 5 GB file on disk that needs no modification before sending. Choose `BodyPublishers.ofFile(path)` instead of loading the entire file with `Files.readAllBytes(path)` and passing `ofByteArray(...)`. Explain the impact on heap and file I/O.
 
-**Bài 4 — Retry an toàn.** Một `POST /uploads` bị timeout sau khi gửi hết body, server có thể đã tạo đối tượng. Viết phương án dùng idempotency key hoặc upload session ID; hỏi trạng thái phía server trước khi gửi lại dữ liệu.
+**Exercise 4 — Safe Retries.** A `POST /uploads` times out after finishing sending the body, and the server may have already created the resource. Design an approach using an idempotency key or upload session ID; query server status before re-uploading data.
 
-**Bài 5 — Supplier.** Viết `BodyPublishers.ofInputStream(...)` mở một `Files.newInputStream(file)` mới cho mỗi lần gọi. Giải thích vì sao trả đúng một instance `InputStream` đã mở từ trước là nguy hiểm.
+**Exercise 5 — Supplier.** Write `BodyPublishers.ofInputStream(...)` opening a fresh `Files.newInputStream(file)` per invocation. Explain why returning a single pre-opened `InputStream` instance is dangerous.
 
-**Bài 6 — HTTP server nhận streaming.** Mở rộng server demo để trả `413` nếu **số byte thực nhận** vượt giới hạn. Giữ vòng lặp đọc theo khối và tránh nạp cả body. Thử file nhỏ/file lớn và quan sát status cuối; không phụ thuộc vào việc client chắc chắn không gửi bất kỳ byte nào.
+**Exercise 6 — Streaming HTTP Server Receiver.** Extend the demo server to return `413` if **actual bytes received** exceed a limit. Keep the chunked read loop and avoid buffering the whole body. Test small and large files and observe the final status; do not assume the client is guaranteed to send zero bytes.
 
-**Bài 7 — Ước lượng lợi ích.** Nếu body có 1 GiB nhưng server từ chối theo headers, bật `expectContinue` có thể tránh phải truyền payload nếu server phản hồi sớm. Nếu server luôn chấp nhận, client có thể trả thêm chi phí chờ xác nhận. Hãy mô tả những phép đo cần thu thập: upload duration, bytes sent, early rejection rate, timeout rate và khả năng tương thích proxy.
+**Exercise 7 — Estimating Trade-offs.** If a body is 1 GiB and the server rejects based on headers, enabling `expectContinue` can avoid transferring the payload if the server responds early. If the server always accepts, the client pays extra confirmation wait overhead. Describe metrics to collect: upload duration, bytes sent, early rejection rate, timeout rate, and proxy compatibility.
 
-### Checklist trước khi đưa upload lớn vào sản phẩm
+### Pre-Production Checklist for Large Uploads
 
-1. Đã chọn `BodyPublisher` streaming và không giữ cả payload trong RAM?
-2. Đã xác nhận server/proxy hỗ trợ `Expect: 100-continue` ở đường đi thực tế?
-3. Chỉ bật `expectContinue` khi hợp với kích thước/tỷ lệ từ chối/độ trễ?
-4. Đã phân biệt **100 interim** với **status cuối** và xác minh dữ liệu đã được lưu?
-5. Đã quản lý timeout, upload đồng thời, response body và luồng bị hủy?
-6. Source file/stream có giữ dữ liệu ổn định, có thể replay khi cần?
-7. Có idempotency key, session/resume hoặc chiến lược kiểm tra kết quả trước retry?
-8. Server có xác thực, quota, kiểm tra số byte thực nhận, content type và lưu trữ an toàn?
-9. Với dữ liệu nhạy cảm, đã dùng HTTPS, bảo vệ token và tránh redirect sai host?
-10. Có telemetry để đo lợi ích thực tế thay vì cho rằng bật Expect luôn nhanh hơn?
+1. Chosen a streaming `BodyPublisher` without holding the entire payload in RAM?
+2. Verified servers/proxies support `Expect: 100-continue` on the real network path?
+3. Enabled `expectContinue` only when justified by size, rejection rate, and latency?
+4. Distinguished **100 interim** from **final status** and verified stored data?
+5. Managed timeouts, concurrent uploads, response bodies, and thread cancellations?
+6. Kept source files/streams stable and replayable when required?
+7. Implemented idempotency keys, upload sessions/resume, or status checks before retrying?
+8. Enforced server authentication, quotas, actual byte-count caps, content-type validation, and safe storage?
+9. Used HTTPS, protected tokens, and avoided unsafe host redirects for sensitive data?
+10. Added telemetry to measure actual gains instead of assuming Expect is always faster?
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `expectContinue(boolean)`, mặc định false, hành vi yêu cầu server phản hồi trước khi phát body.
-- [Oracle Java SE 25 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): API vẫn còn được hỗ trợ trong JDK hiện đại.
+- [Oracle Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `expectContinue(boolean)`, default false, behavior requesting server response before emitting body.
+- [Oracle Java SE 25 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): API still supported in modern JDKs.
 - [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofFile`, `ofInputStream`, `ofByteArray`, `fromPublisher`.
-- [Oracle Java SE 25 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): contract về `contentLength`, subscription và phát lại khi gửi lại.
-- [Oracle Java SE 25 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): sự khác nhau giữa tiêu thụ response và phát request body.
-- [RFC 9110 — HTTP Semantics, Expect / 100 Continue](https://www.rfc-editor.org/rfc/rfc9110.html): ngữ nghĩa cơ chế `100-continue`, phản hồi thông tin và status cuối.
-- [OpenJDK JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): Java HTTP Client được chuẩn hóa từ Java 11.
+- [Oracle Java SE 25 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): contract on `contentLength`, subscriptions, and replay on resends.
+- [Oracle Java SE 25 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): distinction between consuming responses and publishing request bodies.
+- [RFC 9110 — HTTP Semantics, Expect / 100 Continue](https://www.rfc-editor.org/rfc/rfc9110.html): semantics of `100-continue`, informational responses, and final status codes.
+- [OpenJDK JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): Java HTTP Client standardized since Java 11.
 
-**Tóm tắt:** `expectContinue(true)` tạo cơ hội để server đồng ý hoặc từ chối **trước khi upload body lớn**; nó không thay thế streaming, xác thực, idempotency, kiểm soát dung lượng hay xử lý lỗi. Với tệp lớn, kết hợp publisher dạng luồng, timeout hợp lý, giới hạn đồng thời và xác nhận phản hồi cuối cùng mới là thiết kế đáng tin cậy.
+**Summary:** `expectContinue(true)` gives the server an opportunity to approve or reject **before uploading a large body**; it does not replace streaming, authentication, idempotency, size enforcement, or error handling. For large files, combining a streaming publisher, reasonable timeouts, bounded concurrency, and final response verification forms a reliable design.

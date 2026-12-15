@@ -1,43 +1,43 @@
-# Chọn `mapFactory` và thứ tự khóa khi phân nhóm dữ liệu với Stream
+# Choosing `mapFactory` and key ordering when grouping data with Stream
 
-Khi phân nhóm một danh sách bằng `Collectors.groupingBy(...)`, kết quả thường là một `Map<K, D>`: **khóa** là tiêu chí phân nhóm, **giá trị** là dữ liệu hoặc kết quả tổng hợp của từng nhóm. Tuy nhiên, không phải mọi `Map` đều duyệt các khóa theo cùng một thứ tự. Nếu cần hiển thị báo cáo theo thứ tự nhóm xuất hiện, theo bảng chữ cái hoặc theo thứ tự ưu tiên, hãy chọn **`mapFactory`** phù hợp ngay trong collector.
+When grouping a list with `Collectors.groupingBy(...)`, the result is usually a `Map<K, D>`: the **key** is the grouping criterion, and the **value** is each group's data or aggregated result. However, not every `Map` iterates its keys in the same order. If you need to display reports in the order groups appeared, alphabetically, or by priority order, choose the right **`mapFactory`** directly inside the collector.
 
-Các API trong bài, gồm `Collectors.groupingBy`, `HashMap`, `LinkedHashMap`, `TreeMap`, `EnumMap` và các downstream collector như `toList`, `counting`, `mapping`, đều vẫn được hỗ trợ trong Java hiện đại. Mã chạy được viết theo cú pháp Java 8 và có thể biên dịch, chạy trên JDK 17+.
+The APIs in this lesson, including `Collectors.groupingBy`, `HashMap`, `LinkedHashMap`, `TreeMap`, `EnumMap`, and downstream collectors such as `toList`, `counting`, and `mapping`, remain supported in modern Java. Runnable code is written in Java 8 syntax and compiles/runs on JDK 17+.
 
-## 1. Một kết quả phân nhóm có hai loại thứ tự
+## 1. A grouping result has two kinds of ordering
 
-Giả sử các đơn hàng đi vào stream theo thứ tự khu vực:
+Suppose orders enter a stream in this region order:
 
 ```text
 south, north, south, west, north, south
 ```
 
-Nếu phân nhóm theo `region` thì có ba khóa `south`, `north`, `west`. Tuy nhiên, thứ tự các khóa khi duyệt `result.keySet()` phụ thuộc vào **cấu trúc `Map` được tạo**:
+If grouped by `region`, there are three keys: `south`, `north`, `west`. However, the order of keys when iterating `result.keySet()` depends on the **created `Map` structure**:
 
-- `LinkedHashMap` theo thứ tự chèn thông thường: `[south, north, west]`.
-- `TreeMap` theo thứ tự tự nhiên của chuỗi: `[north, south, west]`.
-- `TreeMap` với comparator đảo chiều: `[west, south, north]`.
-- `HashMap`: **không bảo đảm thứ tự duyệt**. Một lần chạy có thể in ra một thứ tự tình cờ, nhưng ứng dụng không nên dựa vào đó.
+- `LinkedHashMap` with standard insertion order: `[south, north, west]`.
+- `TreeMap` with natural string order: `[north, south, west]`.
+- `TreeMap` with reversed comparator: `[west, south, north]`.
+- `HashMap`: **no iteration order guaranteed**. A single run may print an incidental order, yet an application must never rely on it.
 
-Đồng thời, **thứ tự các phần tử bên trong từng nhóm** là chuyện khác. Ví dụ, một nhóm có `List<Order>` có thể giữ encounter order của các đơn hàng, trong khi các khóa `Map` được sắp xếp theo `TreeMap`. Đổi `mapFactory` không tự động sắp xếp những `List` này.
+At the same time, **element ordering inside each group** is a separate concern. For instance, a group's `List<Order>` may preserve encounter order of the orders while the `Map` keys are sorted by `TreeMap`. Changing `mapFactory` does not automatically sort those `List`s.
 
-## 2. Chữ ký `groupingBy` có `mapFactory`
+## 2. Signature of `groupingBy` with `mapFactory`
 
-Java cung cấp nhiều overload của `groupingBy`. Muốn kiểm soát kiểu `Map` kết quả, dùng overload **ba tham số**:
+Java provides several overloads of `groupingBy`. To control the result `Map` type, use the **three-parameter** overload:
 
 ```java
 Collectors.groupingBy(classifier, mapFactory, downstream)
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Tham số | Vai trò | Ví dụ |
+| Parameter | Role | Example |
 | --- | --- | --- |
-| `classifier` | Biến mỗi phần tử `T` thành khóa nhóm `K` | `Order::getRegion` |
-| `mapFactory` | Tạo một `Map<K,D>` **mới, rỗng**, quyết định cấu trúc và thứ tự duyệt khóa | `LinkedHashMap::new`, `TreeMap::new` |
-| `downstream` | Gom các phần tử cùng khóa thành giá trị `D` | `Collectors.toList()`, `Collectors.counting()` |
+| `classifier` | Maps each element `T` to a group key `K` | `Order::getRegion` |
+| `mapFactory` | Creates a **new, empty** `Map<K,D>`, determining structure and key iteration order | `LinkedHashMap::new`, `TreeMap::new` |
+| `downstream` | Collects elements sharing a key into a value `D` | `Collectors.toList()`, `Collectors.counting()` |
 
-Chữ ký generic (lược bỏ chú thích API):
+Generic signature (API annotations omitted):
 
 ```java
 public static <T, K, D, A, M extends Map<K, D>>
@@ -47,20 +47,20 @@ Collector<T, ?, M> groupingBy(
     Collector<? super T, A, D> downstream)
 ```
 
-Từ đó có thể đọc một biểu thức như sau:
+From this, an expression like the following can be read as:
 
 ```java
 Map<String, Long> counts = orders.stream()
     .collect(Collectors.groupingBy(
-        Order::getRegion,       // mỗi Order -> khóa String
-        TreeMap::new,           // các khóa được sắp theo thứ tự String
-        Collectors.counting()   // mỗi khóa -> số lượng Long
+        Order::getRegion,       // each Order -> String key
+        TreeMap::new,           // keys sorted in String order
+        Collectors.counting()   // each key -> Long count
     ));
 ```
 
-`Order` được định nghĩa trong chương trình đầy đủ ở mục 9. Ví dụ trên là **đoạn minh họa** và giả định biến `orders` đã có.
+`Order` is defined in the complete program in Section 9. The above is an **illustrative snippet** assuming the `orders` variable exists.
 
-**Không có** overload `groupingBy(classifier, mapFactory)`. Overload hai tham số nhận `classifier` và `downstream`. Vì vậy, nếu muốn chỉ định một factory nhưng vẫn lấy `List` từng nhóm, phải viết đủ ba tham số:
+There is **no** `groupingBy(classifier, mapFactory)` overload. The two-parameter overload accepts `classifier` and `downstream`. Therefore, to specify a factory while still collecting a `List` per group, write all three parameters:
 
 ```java
 Map<String, List<Order>> grouped = orders.stream()
@@ -71,19 +71,19 @@ Map<String, List<Order>> grouped = orders.stream()
     ));
 ```
 
-## 3. Chọn `HashMap`, `LinkedHashMap` hay `TreeMap`
+## 3. Choosing `HashMap`, `LinkedHashMap`, or `TreeMap`
 
-| Nhu cầu | `mapFactory` | Thứ tự khóa | Chi phí thường gặp |
+| Need | `mapFactory` | Key order | Typical cost |
 | --- | --- | --- | --- |
-| Chỉ tra cứu từng nhóm theo khóa, thứ tự không quan trọng | `HashMap::new` | Không được bảo đảm | Tra cứu/chèn trung bình gần `O(1)` |
-| Hiển thị nhóm theo thứ tự khóa **xuất hiện lần đầu** | `LinkedHashMap::new` | Thứ tự chèn | Tra cứu/chèn trung bình gần `O(1)`; thêm bộ nhớ lưu liên kết |
-| Sắp nhóm theo khóa tự nhiên | `TreeMap::new` | Tăng dần theo thứ tự tự nhiên | Tra cứu/chèn thường `O(log k)` với `k` khóa khác nhau |
-| Sắp nhóm theo comparator riêng | `() -> new TreeMap<>(comparator)` | Theo comparator | Chi phí so sánh của cây, thường `O(log k)` |
-| Khóa là một enum cố định | `() -> new EnumMap<>(Status.class)` | Thứ tự khai báo enum | Cấu trúc chuyên biệt cho enum, gọn và hiệu quả |
+| Only look up groups by key; order does not matter | `HashMap::new` | Not guaranteed | Average lookup/insert near `O(1)` |
+| Display groups in **first-appearance** key order | `LinkedHashMap::new` | Insertion order | Average lookup/insert near `O(1)`; extra memory for links |
+| Sort groups by natural key order | `TreeMap::new` | Ascending natural order | Lookup/insert typically `O(log k)` for `k` distinct keys |
+| Sort groups by a custom comparator | `() -> new TreeMap<>(comparator)` | Per comparator | Tree comparison cost, typically `O(log k)` |
+| Key is a fixed enum | `() -> new EnumMap<>(Status.class)` | Enum declaration order | Specialized enum structure, compact and fast |
 
-Các mức độ phức tạp là xu hướng phổ biến, không phải cam kết thời gian tuyệt đối. Chọn đúng loại `Map` trước hết là để **đáp ứng hợp đồng nghiệp vụ về thứ tự**, sau đó mới đánh giá hiệu năng bằng dữ liệu thực tế.
+Complexity figures reflect general trends, not absolute timing guarantees. Choosing the right `Map` type is first about **satisfying the business contract for ordering**, and only then evaluating performance with real data.
 
-### `HashMap`: khi không yêu cầu thứ tự
+### `HashMap`: when ordering is not required
 
 ```java
 Map<String, List<Order>> groups = orders.stream()
@@ -94,11 +94,11 @@ Map<String, List<Order>> groups = orders.stream()
     ));
 ```
 
-`HashMap` phù hợp khi sau đó chương trình chủ yếu gọi `groups.get("south")`, `containsKey` hay duyệt tất cả nhóm mà **không cần một thứ tự cố định**.
+`HashMap` fits when subsequent code mainly calls `groups.get("south")`, `containsKey`, or iterates all groups **without needing a fixed order**.
 
-Nếu viết dạng ngắn `Collectors.groupingBy(Order::getRegion)`, tài liệu API **không cam kết** kiểu `Map`, mutability hoặc thứ tự khóa. Dù JDK hiện tại thường sử dụng `HashMap` ở một số overload, đừng coi chi tiết triển khai đó là hợp đồng để viết ứng dụng.
+With the short form `Collectors.groupingBy(Order::getRegion)`, the API documentation **does not guarantee** the `Map` type, mutability, or key ordering. Even though current JDKs often use `HashMap` in some overloads, do not treat that implementation detail as an application contract.
 
-### `LinkedHashMap`: khóa xuất hiện lần đầu được đứng trước
+### `LinkedHashMap`: first-seen keys come first
 
 ```java
 Map<String, List<Order>> firstSeen = orders.stream()
@@ -109,18 +109,18 @@ Map<String, List<Order>> firstSeen = orders.stream()
     ));
 ```
 
-Với một `List` đầu vào được xử lý bằng `stream()` **tuần tự**, khóa đầu tiên chèn vào `LinkedHashMap` ở trước. Các đơn hàng sau cùng khu vực được tích lũy vào nhóm có sẵn và không làm khóa đó chuyển vị trí:
+With an input `List` processed by a **sequential** `stream()`, the first key inserted into `LinkedHashMap` comes first. Subsequent orders for the same region accumulate into the existing group without moving that key's position:
 
 ```text
 south, north, south, west, north, south
 → keySet(): [south, north, west]
 ```
 
-`LinkedHashMap::new` dùng **insertion order**. `LinkedHashMap` cũng có cấu hình **access order** qua constructor đặc biệt, nhưng cấu hình đó không phải ý nghĩa của `LinkedHashMap::new`; việc truy cập khóa ở access-order map có thể thay đổi thứ tự. Đối với phân nhóm theo thứ tự xuất hiện lần đầu, nên dùng factory mặc định như trên.
+`LinkedHashMap::new` uses **insertion order**. `LinkedHashMap` also supports **access order** via a special constructor, but that configuration is not what `LinkedHashMap::new` uses; accessing keys in an access-order map can alter order. For grouping by first-appearance order, use the default factory shown above.
 
-Lưu ý: nếu nguồn là một `Set` vốn không có encounter order xác định, dùng `LinkedHashMap` **không tự tạo lại được thứ tự ban đầu**. Để kết quả dễ đoán, chọn một nguồn có thứ tự hoặc sắp xếp dữ liệu trước khi phân nhóm. Với phân nhóm yêu cầu thứ tự khóa theo lần gặp đầu tiên, ví dụ và quy tắc trên dùng stream **tuần tự, có thứ tự**.
+Note: if the source is a `Set` lacking deterministic encounter order, using `LinkedHashMap` **cannot recreate the original input order**. For predictable results, choose an ordered source or sort data before grouping. For grouping requiring first-encounter key order, the example and rule above assume a **sequential, ordered** stream.
 
-### `TreeMap`: khóa luôn theo thứ tự được so sánh
+### `TreeMap`: keys always follow comparison order
 
 ```java
 Map<String, Long> counts = orders.stream()
@@ -131,9 +131,9 @@ Map<String, Long> counts = orders.stream()
     ));
 ```
 
-Với khóa `String`, `TreeMap::new` sử dụng thứ tự tự nhiên; `counts.keySet()` là `[north, south, west]`. Đây là cách phù hợp khi xuất báo cáo cần sắp theo tên nhóm.
+With `String` keys, `TreeMap::new` uses natural ordering; `counts.keySet()` is `[north, south, west]`. This fits reports that need groups sorted by name.
 
-Muốn hiển thị giảm dần, dùng **factory chứa comparator**:
+To display in descending order, use a **factory with a comparator**:
 
 ```java
 Map<String, Integer> totalsDescending = orders.stream()
@@ -144,15 +144,15 @@ Map<String, Integer> totalsDescending = orders.stream()
     ));
 ```
 
-Lúc này khóa được duyệt `west` → `south` → `north`. `TreeMap` tự sắp các **khóa**, nên không cần thêm `sorted()` ở trước chỉ nhằm sắp thứ tự khóa.
+Here keys iterate `west` → `south` → `north`. `TreeMap` sorts the **keys** itself, so there is no need to prepend `sorted()` just to order keys.
 
-**Comparator còn quyết định khóa nào được xem là cùng nhóm trong `TreeMap`.** Ví dụ, nếu tạo `new TreeMap<>(String.CASE_INSENSITIVE_ORDER)`, các khóa `"Java"` và `"java"` được comparator xem là bằng nhau. Chúng có thể được gom vào cùng một mục bản đồ. Khi comparator không nhất quán với `equals`, ngữ nghĩa khóa của `TreeMap` có thể khác với `HashMap`/`LinkedHashMap`. Chỉ dùng comparator phân biệt hoa/thường, chuẩn hóa tên hay so theo độ dài khi chủ đích gom nhóm đúng với cách so đó.
+**The comparator also decides which keys are treated as the same group in `TreeMap`.** For instance, if you create `new TreeMap<>(String.CASE_INSENSITIVE_ORDER)`, keys `"Java"` and `"java"` are considered equal by the comparator and will be merged into a single map entry. When a comparator is inconsistent with `equals`, `TreeMap`'s key semantics differ from `HashMap`/`LinkedHashMap`. Use a case-insensitive, normalizing, or length-based comparator only when grouping specifically intends that equivalence relation.
 
-Với các khóa không có thứ tự tự nhiên, ví dụ một kiểu đối tượng tự tạo không thực thi `Comparable`, `TreeMap::new` có thể gây `ClassCastException`. Hãy định nghĩa comparator phù hợp trong factory. `TreeMap` dùng thứ tự tự nhiên cũng không chấp nhận khóa `null`.
+For keys without natural ordering—such as a custom class not implementing `Comparable`—`TreeMap::new` can throw `ClassCastException`. Provide an appropriate comparator in the factory. `TreeMap` using natural ordering also rejects `null` keys.
 
-## 4. `EnumMap` khi khóa nhóm là enum
+## 4. `EnumMap` when the group key is an enum
 
-Nếu khóa chỉ có thể là một trong các giá trị enum đã xác định (ví dụ trạng thái đơn hàng), `EnumMap` giúp diễn đạt miền khóa và duyệt theo **thứ tự các hằng enum được khai báo**.
+If keys can only be values of a fixed enum (such as order status), `EnumMap` expresses the key domain and iterates in **the declaration order of the enum constants**.
 
 ```java
 enum Status { NEW, PROCESSING, DONE }
@@ -169,13 +169,13 @@ Map<Status, Long> countsByStatus =
 System.out.println(countsByStatus); // {NEW=1, DONE=2}
 ```
 
-`EnumMap` cần biết **kiểu enum** khi tạo, nên factory đúng là `() -> new EnumMap<>(Status.class)`, không phải `EnumMap::new` không tham số. Thứ tự `NEW` trước `DONE` tới từ **thứ tự khai báo**, không phải thứ tự xuất hiện trong stream.
+`EnumMap` needs to know the **enum class** at creation time, so the right factory is `() -> new EnumMap<>(Status.class)`, not a zero-argument `EnumMap::new`. The ordering `NEW` before `DONE` comes from **declaration order**, not stream appearance order.
 
-Chỉ dùng `EnumMap` khi khóa thực sự là enum. `EnumMap` không chứa khóa `null` và không phù hợp với khóa chuỗi hoặc số bất kỳ.
+Use `EnumMap` only when the key is genuinely an enum. `EnumMap` does not accept `null` keys and does not work for arbitrary string or numeric keys.
 
-## 5. Thứ tự khóa và cách lưu phần tử trong nhóm là hai quyết định độc lập
+## 5. Key order and per-group element storage are two independent decisions
 
-Xét biểu thức:
+Consider the expression:
 
 ```java
 Map<String, List<Order>> byRegion = orders.stream()
@@ -186,19 +186,19 @@ Map<String, List<Order>> byRegion = orders.stream()
     ));
 ```
 
-`TreeMap::new` sắp **các khóa khu vực** theo chữ cái. Nhưng `Collectors.toList()` quyết định mỗi nhóm lưu **danh sách các `Order`**; nó không có nghĩa các đơn hàng trong mỗi nhóm được sắp theo giá trị tiền.
+`TreeMap::new` sorts **the region keys** alphabetically. Meanwhile `Collectors.toList()` dictates that each group stores a **list of `Order`s**; it does not mean orders within each group are sorted by amount.
 
-Có thể thay downstream mà **giữ nguyên lựa chọn mapFactory**:
+You can swap the downstream while **keeping the same mapFactory**:
 
-| Downstream | Giá trị cho mỗi khóa | Ý nghĩa |
+| Downstream | Value per key | Meaning |
 | --- | --- | --- |
-| `Collectors.toList()` | `List<Order>` | Lưu toàn bộ đơn hàng thuộc nhóm |
-| `Collectors.counting()` | `Long` | Đếm số đơn hàng của nhóm |
-| `Collectors.summingInt(Order::getAmount)` | `Integer` | Tổng số tiền nguyên của nhóm |
-| `Collectors.mapping(Order::getItem, Collectors.toSet())` | `Set<String>` | Các tên mặt hàng duy nhất, không cam kết thứ tự duyệt |
-| `Collectors.mapping(Order::getItem, Collectors.toCollection(LinkedHashSet::new))` | `LinkedHashSet<String>` | Tên mặt hàng duy nhất, giữ thứ tự gặp trong nhóm ở stream tuần tự có thứ tự |
+| `Collectors.toList()` | `List<Order>` | Store all orders belonging to the group |
+| `Collectors.counting()` | `Long` | Count orders in the group |
+| `Collectors.summingInt(Order::getAmount)` | `Integer` | Sum integer amounts in the group |
+| `Collectors.mapping(Order::getItem, Collectors.toSet())` | `Set<String>` | Unique item names, no iteration order guaranteed |
+| `Collectors.mapping(Order::getItem, Collectors.toCollection(LinkedHashSet::new))` | `LinkedHashSet<String>` | Unique item names, preserving encounter order within each group on a sequential ordered stream |
 
-Ví dụ vừa muốn **thứ tự nhóm xuất hiện đầu tiên**, vừa muốn **tên hàng duy nhất, theo thứ tự đầu tiên trong từng nhóm**:
+Example wanting both **first-appearance group order** and **unique item names in first-seen order within each group**:
 
 ```java
 Map<String, LinkedHashSet<String>> itemsByRegion =
@@ -213,17 +213,17 @@ Map<String, LinkedHashSet<String>> itemsByRegion =
         ));
 ```
 
-Kết quả với dữ liệu ở mục 9:
+Result with the data in Section 9:
 
 ```text
 {south=[Pen, Pencil], north=[Book, Paper], west=[Bag]}
 ```
 
-Lưu ý `Collectors.toList()` không cam kết loại `List` hay khả năng chỉnh sửa theo hợp đồng API. Nếu phải có `ArrayList` cụ thể để chỉnh sửa sau đó, dùng downstream `Collectors.toCollection(ArrayList::new)`.
+Note that `Collectors.toList()` guarantees neither the `List` type nor mutability under the API contract. If a concrete `ArrayList` is needed for subsequent modification, use downstream `Collectors.toCollection(ArrayList::new)`.
 
-### Muốn sắp các phần tử **trong nhóm** thì làm gì?
+### What if you want to sort elements **inside each group**?
 
-Có thể sắp các bản ghi theo số tiền **trước khi phân nhóm**:
+You can sort records by amount **before grouping**:
 
 ```java
 Map<String, List<Order>> byRegionAndAmount = orders.stream()
@@ -235,33 +235,33 @@ Map<String, List<Order>> byRegionAndAmount = orders.stream()
     ));
 ```
 
-Lúc này:
+Here:
 
-1. `sorted` sắp **tất cả phần tử stream** theo `amount` tăng dần.
-2. `TreeMap` sắp **các khóa nhóm** theo tên khu vực.
-3. `toList` nhận các phần tử của mỗi nhóm theo thứ tự sau bước `sorted` trong pipeline tuần tự có encounter order.
+1. `sorted` orders **all stream elements** by ascending `amount`.
+2. `TreeMap` orders **group keys** by region name.
+3. `toList` receives each group's elements in post-`sorted` order in a sequential pipeline with encounter order.
 
-Đừng dùng `LinkedHashMap` chỉ với hy vọng nó sắp các phần tử trong `List`. `Map` và downstream collector giải quyết **hai nhu cầu khác nhau**.
+Do not use `LinkedHashMap` hoping it will sort elements inside each `List`. The `Map` and the downstream collector address **two separate requirements**.
 
-## 6. Phải hiểu đầu vào và khóa phân nhóm
+## 6. Understanding inputs and grouping keys
 
-### Khóa trùng là mục đích của `groupingBy`
+### Duplicate keys are the point of `groupingBy`
 
-Mọi phần tử có cùng khóa phân nhóm sẽ được tích lũy vào một giá trị nhóm. Đây không phải hiện tượng `Map.put` "ghi đè" dữ liệu cũ. Chẳng hạn, ba đơn hàng có khu vực `south` được `toList` gom cả ba, còn `counting` trả về `3`.
+All elements sharing the same grouping key are accumulated into one group value. This is not `Map.put` "overwriting" old data. For example, three orders with region `south` are all collected by `toList`, while `counting` returns `3`.
 
-`groupingBy` xác định khóa theo quy tắc của `Map` kết quả:
+`groupingBy` identifies keys according to the rules of the target `Map`:
 
-- `HashMap` / `LinkedHashMap`: khóa được nhận diện qua `hashCode`/`equals`.
-- `TreeMap`: khóa được nhận diện bằng comparator hoặc thứ tự tự nhiên, trong đó `compare(a,b) == 0` nghĩa là cùng một khóa theo bản đồ.
-- `EnumMap`: khóa là hằng enum của đúng loại enum được chỉ định.
+- `HashMap` / `LinkedHashMap`: keys are matched via `hashCode`/`equals`.
+- `TreeMap`: keys are matched via comparator or natural ordering, where `compare(a,b) == 0` means the same key to the map.
+- `EnumMap`: keys are enum constants of the specified enum type.
 
-Không dùng đối tượng khóa có trạng thái thay đổi ảnh hưởng đến `hashCode`, `equals` hoặc comparator sau khi thêm vào map. Chuyện này có thể khiến việc tra cứu, phân nhóm hoặc tính đúng đắn của cấu trúc trở nên khó dự đoán.
+Do not use key objects whose mutable state affects `hashCode`, `equals`, or comparator after insertion into the map. Doing so can break lookup, grouping, or structural integrity unpredictably.
 
-### Classifier trả `null`: không được xem là một nhóm hợp lệ
+### Classifier returning `null`: not treated as a valid group
 
-Trong các bản Java hiện hành, `Collectors.groupingBy` yêu cầu khóa do classifier sinh ra **không được `null`**; nếu classifier trả về `null`, phép gom có thể ném `NullPointerException`, ngay cả khi bạn chọn loại map vốn cho phép khóa `null`. Không nên kỳ vọng `HashMap::new` xử lý được vấn đề này.
+In current Java releases, `Collectors.groupingBy` requires classifier-generated keys to be **non-null**; if the classifier returns `null`, collection can throw `NullPointerException`, even if you chose a map type that natively permits `null` keys. Do not expect `HashMap::new` to bypass this.
 
-Nếu nghiệp vụ có giá trị khu vực thiếu, hãy đưa ra quy tắc rõ ràng:
+If business data has missing region values, define an explicit rule:
 
 ```java
 Map<String, Long> countsByRegion = orders.stream()
@@ -274,28 +274,28 @@ Map<String, Long> countsByRegion = orders.stream()
     ));
 ```
 
-Hoặc lọc những bản ghi không hợp lệ trước khi nhóm nếu đó là yêu cầu. Đừng tự động thay dữ liệu thiếu bằng chuỗi tùy ý trong hệ thống sản xuất mà chưa xác định ý nghĩa nghiệp vụ và khả năng va chạm với khóa thật.
+Or filter out invalid records before grouping if required. Do not automatically replace missing data with an arbitrary string in production without defining business meaning and checking for collisions with real keys.
 
-### `mapFactory` phải trả về map **mới, rỗng**
+### `mapFactory` must return a **new, empty** map
 
-`Supplier<M>` do collector nhận có thể được gọi nhiều lần, đặc biệt khi gom stream song song. Không dùng một map đã tạo trước và dùng chung làm factory:
+The `Supplier<M>` passed to the collector may be invoked multiple times, especially when collecting a parallel stream. Do not reuse a pre-created shared map as the factory:
 
 ```java
 Map<String, List<Order>> shared = new LinkedHashMap<>();
 
-// Sai ý nghĩa supplier: trả về cùng một đối tượng cho mọi lần gọi.
+// Invalid supplier: returns the exact same object on every call.
 // Collectors.groupingBy(Order::getRegion, () -> shared, Collectors.toList())
 ```
 
-Cách đúng là `LinkedHashMap::new` hoặc `() -> new TreeMap<>(comparator)`, mỗi lần được gọi sẽ tạo **một instance mới, rỗng, độc lập**. Factory không phải nơi đặt dữ liệu mặc định hay thao tác tác dụng phụ.
+The right way is `LinkedHashMap::new` or `() -> new TreeMap<>(comparator)`, each call creating **a fresh, empty, independent instance**. A factory is not the place for pre-populated default entries or side effects.
 
-## 7. Nếu có `parallelStream()` thì sao?
+## 7. What if `parallelStream()` is used?
 
-`Collectors.groupingBy` theo API là collector **không concurrent**. Với parallel stream, framework có thể tạo nhiều map bộ phận rồi gọi **combiner** để hợp nhất chúng. Việc chọn `LinkedHashMap` hay `TreeMap` không biến collector thành concurrent và cũng không làm các map kết quả tự động an toàn cho nhiều luồng cùng chỉnh sửa về sau.
+By API contract, `Collectors.groupingBy` is a **non-concurrent** collector. With a parallel stream, the framework may create multiple partial maps and invoke a **combiner** to merge them. Choosing `LinkedHashMap` or `TreeMap` does not make the collector concurrent, nor does it make the resulting maps safe for subsequent concurrent writes from multiple threads.
 
-Nếu cần thứ tự **khóa xuất hiện đầu tiên** trên nguồn có thứ tự, lựa chọn rõ ràng, dễ kiểm chứng là `stream()` **tuần tự** và `LinkedHashMap::new`. Không nên dựa vào chi tiết lịch trình hoặc cách ghép các map bộ phận trong triển khai parallel để suy đoán thứ tự lần đầu xuất hiện.
+If **first-appearance key order** on an ordered source is needed, the clear, easily verifiable choice is a **sequential** `stream()` and `LinkedHashMap::new`. Do not rely on scheduling details or partial-map merging behavior in parallel execution to infer first-appearance order.
 
-Khi thực sự cần giảm chi phí ghép nhóm trên pipeline song song và **không cần bảo toàn encounter order**, Java có `Collectors.groupingByConcurrent(...)`. Collector này là **concurrent, unordered** và dùng `ConcurrentMap`; overload có factory yêu cầu một supplier tạo `ConcurrentMap` (không nhận `LinkedHashMap::new`). Ví dụ:
+When you genuinely need to reduce group-merging overhead in a parallel pipeline and **do not need to preserve encounter order**, Java provides `Collectors.groupingByConcurrent(...)`. This collector is **concurrent and unordered** and uses `ConcurrentMap`; the factory overload requires a supplier creating a `ConcurrentMap` (it does not accept `LinkedHashMap::new`). Example:
 
 ```java
 ConcurrentMap<String, Long> counts = orders.parallelStream()
@@ -305,26 +305,26 @@ ConcurrentMap<String, Long> counts = orders.parallelStream()
     ));
 ```
 
-Cần import `java.util.concurrent.ConcurrentMap` cho đoạn mã này. Không dựa vào thứ tự `counts.keySet()` hoặc thứ tự phần tử trong mỗi nhóm của `groupingByConcurrent` như thể đó là encounter order. Việc chạy song song chỉ đáng cân nhắc nếu kích thước dữ liệu và phép tính đủ lớn, được đo bằng benchmark phù hợp.
+You must import `java.util.concurrent.ConcurrentMap` for this snippet. Do not treat `counts.keySet()` order or element order within each group of `groupingByConcurrent` as encounter order. Parallel execution is worth considering only if dataset size and computation are large enough, verified by proper benchmarking.
 
-## 8. Những tình huống nên chọn map factory nào?
+## 8. Which map factory fits which scenario?
 
-| Yêu cầu báo cáo / xử lý sau nhóm | Gợi ý |
+| Reporting / post-grouping requirement | Suggestion |
 | --- | --- |
-| Chỉ lấy số lượng theo mã nhóm, không quan tâm thứ tự in ra | `groupingBy(key, HashMap::new, counting())` |
-| Xuất JSON / màn hình theo thứ tự khóa xuất hiện đầu tiên trong dữ liệu đầu vào | `groupingBy(key, LinkedHashMap::new, downstream)` trên stream tuần tự có thứ tự |
-| Hiển thị danh mục nhóm theo tên A–Z | `groupingBy(key, TreeMap::new, downstream)` |
-| Hiển thị danh mục nhóm Z–A | `groupingBy(key, () -> new TreeMap<>(Comparator.reverseOrder()), downstream)` |
-| Khóa là enum và cần thứ tự enum ổn định | `groupingBy(key, () -> new EnumMap<>(Status.class), downstream)` |
-| Muốn thay đổi cách lưu các giá trị bên trong nhóm | Giữ `mapFactory`; đổi `downstream` |
-| Cần thứ tự của phần tử trong từng danh sách nhóm | Xử lý `sorted` thích hợp, hoặc dùng downstream có cấu trúc/thao tác sắp xếp |
-| Cần gom song song mà không yêu cầu thứ tự gặp | Cân nhắc `groupingByConcurrent` và đo hiệu năng |
+| Just look up counts by group code; print order irrelevant | `groupingBy(key, HashMap::new, counting())` |
+| Output JSON / UI in first-appearance key order of input data | `groupingBy(key, LinkedHashMap::new, downstream)` on an ordered sequential stream |
+| Display group catalog A–Z | `groupingBy(key, TreeMap::new, downstream)` |
+| Display group catalog Z–A | `groupingBy(key, () -> new TreeMap<>(Comparator.reverseOrder()), downstream)` |
+| Enum keys needing stable enum order | `groupingBy(key, () -> new EnumMap<>(Status.class), downstream)` |
+| Want to change how values inside each group are stored | Keep `mapFactory`; change `downstream` |
+| Need ordering of elements inside each group's list | Apply appropriate `sorted`, or use an ordering downstream/operation |
+| Need parallel grouping without encounter-order requirement | Consider `groupingByConcurrent` and measure performance |
 
-Để xuất JSON hay dùng với giao diện, **thứ tự thành viên của object JSON không nên được xem là hợp đồng hiển thị mặc định của mọi hệ thống tiêu thụ**. Nếu bên nhận yêu cầu thứ tự một cách rõ ràng, có thể xuất danh sách nhóm có khóa, giá trị và vị trí theo thứ tự đã quy định, thay vì chỉ dựa vào việc serializer giữ thứ tự map.
+For JSON output or UI consumption, **member order of a JSON object should not be assumed as a default display contract across every consumer**. If consumers explicitly require an order, output a list of groups with explicit key, value, and position fields rather than relying solely on serializer map-order preservation.
 
-## 9. Chương trình Java hoàn chỉnh, chạy được
+## 9. Complete, runnable Java program
 
-Tạo file **`GroupingMapFactoryDemo.java`** dưới đây. Chương trình dùng Java 8 Stream API, chạy với JDK 17+ và cho thấy kết quả của các map factory khác nhau.
+Create the file **`GroupingMapFactoryDemo.java`** below. The program uses the Java 8 Stream API, runs on JDK 17+, and demonstrates the results of different map factories.
 
 ```java
 import java.util.*;
@@ -417,14 +417,14 @@ public class GroupingMapFactoryDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 GroupingMapFactoryDemo.java
 java GroupingMapFactoryDemo
 ```
 
-Đầu ra chuẩn:
+Standard output:
 
 ```text
 First seen keys: [south, north, west]
@@ -435,53 +435,53 @@ Default south count: 3
 EnumMap counts: {NEW=1, DONE=2}
 ```
 
-Giải thích:
+Explanation:
 
-- Có ba khóa khu vực theo thứ tự gặp lần đầu: `south`, `north`, `west`.
-- `TreeMap::new` đưa khóa về thứ tự A–Z và `counting()` cho số lượng `north=2`, `south=3`, `west=1`.
-- `TreeMap` với comparator đảo chiều kết hợp `summingInt` cho tổng tiền `west=500`, `south=360` (120 + 80 + 160), `north=240` (200 + 40).
-- `LinkedHashSet` trong downstream bỏ tên mặt hàng `Pen` bị lặp trong nhóm `south` nhưng vẫn giữ `Pen` trước `Pencil`.
-- Ví dụ với overload không có map factory **chỉ truy xuất một khóa cụ thể**; không in toàn bộ `Map` để người đọc hiểu nhầm thứ tự mặc định là ổn định.
-- `EnumMap` hiển thị `NEW` trước `DONE` theo khai báo enum, dù dữ liệu `DONE` xuất hiện trước.
+- There are three region keys in first-seen order: `south`, `north`, `west`.
+- `TreeMap::new` puts keys in A–Z order and `counting()` gives counts `north=2`, `south=3`, `west=1`.
+- `TreeMap` with reversed comparator plus `summingInt` gives totals `west=500`, `south=360` (120 + 80 + 160), `north=240` (200 + 40).
+- `LinkedHashSet` in the downstream removes the duplicate `Pen` item in group `south` while keeping `Pen` before `Pencil`.
+- The example using the overload without a map factory **accesses only one specific key**; it does not print the whole `Map` lest readers assume default ordering is stable.
+- `EnumMap` displays `NEW` before `DONE` per enum declaration, even though `DONE` appeared first in the data.
 
-Mỗi dòng gọi `orders.stream()` tạo **một stream mới**; stream đã dùng `collect` không thể được gọi terminal operation thêm lần nữa.
+Each call to `orders.stream()` creates **a new stream**; a stream already consumed by `collect` cannot have another terminal operation called on it.
 
-## 10. Sai lầm thường gặp
+## 10. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thấy `groupingBy(key)` in đúng thứ tự trên máy mình nên coi đó là hợp đồng | Thứ tự có thể đổi giữa dữ liệu, môi trường hoặc phiên bản | Chỉ định `LinkedHashMap` hay `TreeMap` khi thứ tự quan trọng |
-| Gọi `groupingBy(key, LinkedHashMap::new)` | Không có overload tương ứng | Dùng ba tham số `groupingBy(key, LinkedHashMap::new, downstream)` |
-| Chọn `TreeMap` nhưng muốn giữ thứ tự lần gặp đầu tiên | Khóa được sắp theo comparator | Dùng `LinkedHashMap` nếu cần insertion order |
-| Dùng comparator chỉ so độ dài khóa rồi nghĩ mọi chuỗi khác nhau đều là nhóm khác | `TreeMap` coi những khóa có `compare == 0` là cùng khóa | Thiết kế comparator nhận diện khóa đúng nghiệp vụ |
-| Dùng nguồn `HashSet` rồi kỳ vọng `LinkedHashMap` tái hiện thứ tự nhập ban đầu | Stream nguồn không có encounter order đó | Dùng nguồn có thứ tự hoặc sắp trước |
-| Muốn sắp các phần tử trong nhóm nên chỉ đổi `mapFactory` | Factory chỉ điều khiển bản đồ khóa | Sắp phần tử đầu vào hoặc tùy chỉnh downstream |
-| Dùng supplier trả cùng một map đã tồn tại | Collector có thể tạo các kết quả bộ phận, gây dữ liệu lẫn và lỗi khi parallel | Factory phải tạo map mới và rỗng |
-| Cho classifier trả `null` | `groupingBy` không chấp nhận khóa `null` | Lọc, sửa hoặc gán nhóm thiếu theo quy tắc nghiệp vụ rõ ràng |
-| Dùng `groupingByConcurrent` rồi chờ thứ tự xuất hiện đầu tiên | Collector unordered và concurrent | Dùng `groupingBy` tuần tự cùng `LinkedHashMap` khi yêu cầu thứ tự |
-| Giả định kết quả `Map` có thể sửa từ mọi overload `groupingBy` | Overload mặc định không cam kết mutability theo API | Khi cần implementation cụ thể, chỉ định `mapFactory` thích hợp; tránh tùy tiện thay đổi bản đồ đang được chia sẻ |
+| Seeing `groupingBy(key)` print in order locally and treating it as a contract | Order can change across data, environments, or versions | Specify `LinkedHashMap` or `TreeMap` when order matters |
+| Calling `groupingBy(key, LinkedHashMap::new)` | No such overload exists | Use the three-parameter form `groupingBy(key, LinkedHashMap::new, downstream)` |
+| Choosing `TreeMap` when wanting first-seen order | Keys are sorted by comparator instead | Use `LinkedHashMap` if insertion order is needed |
+| Using a comparator comparing only key length and expecting distinct strings to stay separate | `TreeMap` treats keys with `compare == 0` as the same key | Design a comparator identifying keys per business logic |
+| Using a `HashSet` source and expecting `LinkedHashMap` to recover original input order | Source stream lacks that encounter order | Use an ordered source or sort first |
+| Changing only `mapFactory` to sort elements inside groups | Factory controls only map keys | Sort input elements or customize the downstream |
+| Using a supplier returning the same existing map instance | Collector may create partial results, causing mixed data and errors in parallel | Factory must create a fresh, empty map |
+| Letting classifier return `null` | `groupingBy` rejects `null` keys | Filter, sanitize, or assign missing groups per clear business rules |
+| Using `groupingByConcurrent` and expecting first-appearance order | Collector is unordered and concurrent | Use sequential `groupingBy` with `LinkedHashMap` when ordering is required |
+| Assuming the result `Map` is mutable from every `groupingBy` overload | Default overloads make no API mutability guarantee | Specify an appropriate `mapFactory` when a concrete implementation is needed; avoid mutating shared maps arbitrarily |
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-Cho dữ liệu tuần tự có thứ tự:
+Given ordered sequential data:
 
 ```java
 List<String> labels = Arrays.asList("blue", "red", "blue", "green", "red");
 ```
 
-Hãy dự đoán `keySet()` và các giá trị trước khi chạy:
+Predict `keySet()` and values before running:
 
-1. `groupingBy(Function.identity(), LinkedHashMap::new, counting())` → **khóa `[blue, red, green]`**, đếm theo từng khóa `blue=2`, `red=2`, `green=1`.
-2. `groupingBy(Function.identity(), TreeMap::new, counting())` → **khóa `[blue, green, red]`**, các số lượng không đổi.
-3. `groupingBy(Function.identity(), () -> new TreeMap<>(Comparator.reverseOrder()), toList())` → **khóa `[red, green, blue]`**, mỗi giá trị là `List<String>` chứa các lần xuất hiện của chính nhãn đó.
+1. `groupingBy(Function.identity(), LinkedHashMap::new, counting())` → **keys `[blue, red, green]`**, counts `blue=2`, `red=2`, `green=1`.
+2. `groupingBy(Function.identity(), TreeMap::new, counting())` → **keys `[blue, green, red]`**, same counts.
+3. `groupingBy(Function.identity(), () -> new TreeMap<>(Comparator.reverseOrder()), toList())` → **keys `[red, green, blue]`**, each value a `List<String>` containing occurrences of that label.
 
-**Ghi nhớ:** hãy chọn thứ tự khóa theo quy tắc cần thiết ở đầu ra (`HashMap` không cam kết thứ tự, `LinkedHashMap` thứ tự chèn, `TreeMap` thứ tự so sánh, `EnumMap` thứ tự enum), sau đó chọn `downstream` theo dữ liệu bạn muốn có trong mỗi nhóm. Hai lựa chọn phối hợp với nhau nhưng không thay thế cho nhau.
+**Takeaway:** choose key ordering according to output requirements (`HashMap` unordered, `LinkedHashMap` insertion order, `TreeMap` comparison order, `EnumMap` enum order), then choose `downstream` for the data wanted in each group. The two choices work together and do not substitute for one another.
 
-### Tài liệu API chính thức, còn áp dụng
+### Official, still-applicable API documentation
 
-- [`Collectors.groupingBy` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): các overload, `mapFactory` và downstream collector.
-- [`LinkedHashMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/LinkedHashMap.html): insertion order và access order.
-- [`TreeMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeMap.html): thứ tự khóa theo comparator và phép so sánh bằng nhau.
-- [`HashMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/HashMap.html): thứ tự duyệt khóa không được cam kết.
-- [`EnumMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumMap.html): thứ tự khai báo của enum.
-- [`Collectors.groupingByConcurrent` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): cơ chế concurrent và unordered khi nhóm song song.
+- [`Collectors.groupingBy` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): overloads, `mapFactory`, and downstream collectors.
+- [`LinkedHashMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/LinkedHashMap.html): insertion order and access order.
+- [`TreeMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeMap.html): comparator-based key order and equality comparison.
+- [`HashMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/HashMap.html): no key iteration order guaranteed.
+- [`EnumMap` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumMap.html): enum declaration order.
+- [`Collectors.groupingByConcurrent` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): concurrent and unordered mechanics for parallel grouping.

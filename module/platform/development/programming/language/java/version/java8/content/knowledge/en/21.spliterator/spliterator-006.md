@@ -1,19 +1,19 @@
-# Spliterator: SIZED, SUBSIZED, IMMUTABLE và CONCURRENT
+# Spliterator: SIZED, SUBSIZED, IMMUTABLE, and CONCURRENT
 
-`Spliterator<T>` là giao diện dùng để **duyệt** và **chia nguồn phần tử thành các phần** (qua `trySplit()`), giúp những thư viện như Java Stream tổ chức cả xử lý tuần tự lẫn song song. Từ Java 8 đến Java hiện hành, giao diện này có một bộ cờ (*characteristics*) mô tả những cam kết về **kích thước**, **khả năng chia nhỏ**, **tính ổn định của nguồn** và **việc thay đổi nguồn đồng thời**.
+`Spliterator<T>` is an interface used to **traverse** and **split a source of elements into parts** (via `trySplit()`), helping libraries such as Java Stream organize both sequential and parallel processing. From Java 8 to modern Java, this interface provides a set of flags (*characteristics*) describing commitments about **size**, **splittability**, **source stability**, and **concurrent source modification**.
 
-Bốn cờ cần hiểu đúng:
+Four flags to understand properly:
 
-- `SIZED`: biết **chính xác số phần tử** trong phạm vi điều kiện của API, trước khi duyệt/chia.
-- `SUBSIZED`: các Spliterator con do `trySplit()` tạo ra đều có thông tin kích thước chính xác.
-- `IMMUTABLE`: **nguồn phần tử đang được duyệt** không bị thay đổi cấu trúc trong quá trình duyệt.
-- `CONCURRENT`: nguồn có thể được thay đổi cấu trúc **an toàn bởi nhiều luồng**, theo chính sách nhất quán mà nguồn công bố.
+- `SIZED`: knows the **exact element count** within the API's conditions, prior to traversal/splitting.
+- `SUBSIZED`: child Spliterators created by `trySplit()` also have exact size information.
+- `IMMUTABLE`: **the element source being traversed** cannot be structurally modified during traversal.
+- `CONCURRENT`: the source can be structurally modified **safely by multiple threads**, according to a consistency policy published by the source.
 
-Đây là bốn cờ của **Spliterator**, không phải bốn chế độ tự động kích hoạt của `parallelStream()`. Khai báo sai cờ khi tự triển khai Spliterator có thể khiến những thuật toán dựa vào cờ đó đưa ra quyết định sai hoặc kết quả không được API bảo đảm.
+These are four flags of **Spliterator**, not four auto-activation modes of `parallelStream()`. Declaring incorrect flags when implementing a custom Spliterator can cause algorithms relying on those flags to make wrong decisions or produce results not guaranteed by the API.
 
-## 1. Đọc cờ và kích thước từ API
+## 1. Reading flags and size from the API
 
-Các phương thức thường dùng:
+Commonly used methods:
 
 ~~~java
 int flags = spliterator.characteristics();
@@ -29,44 +29,44 @@ long estimate = spliterator.estimateSize();
 long exactOrMinusOne = spliterator.getExactSizeIfKnown();
 ~~~
 
-Đây là **mảnh code minh họa**, giả sử `spliterator` đã có kiểu `Spliterator<?>` và import `java.util.Spliterator`.
+This is an **illustrative code snippet**, assuming `spliterator` already has type `Spliterator<?>` and `java.util.Spliterator` is imported.
 
-- `characteristics()` trả một **bitmask**. Các giá trị hằng của `Spliterator` được gộp bằng toán tử bitwise OR `|`.
-- `hasCharacteristics(mask)` trả true khi đối tượng có **đủ tất cả bit** được yêu cầu. Vì vậy `hasCharacteristics(SIZED | SUBSIZED)` là kiểm tra đồng thời hai cờ.
-- `estimateSize()` trả số lượng ước lượng; nếu kích thước không biết hoặc quá tốn kém để tính, nó có thể trả `Long.MAX_VALUE`.
-- `getExactSizeIfKnown()` mặc định trả `estimateSize()` nếu có `SIZED`, và trả `-1` nếu không có `SIZED`. Giá trị `-1` **không có nghĩa nguồn trống**.
-- Một Spliterator có thể có nhiều cờ, ví dụ `ORDERED` đi cùng `SIZED` và `SUBSIZED`. Cờ không liệt kê ở đây không có nghĩa bị cấm; bài này chỉ tập trung vào bốn cờ đã nêu.
+- `characteristics()` returns a **bitmask**. Constant values of `Spliterator` are combined with the bitwise OR operator `|`.
+- `hasCharacteristics(mask)` returns true when the object has **all requested bits**. Thus `hasCharacteristics(SIZED | SUBSIZED)` checks both flags simultaneously.
+- `estimateSize()` returns an estimated count; if the size is unknown or too expensive to compute, it may return `Long.MAX_VALUE`.
+- `getExactSizeIfKnown()` by default returns `estimateSize()` if `SIZED` is present, and `-1` if `SIZED` is absent. A value of `-1` **does not mean the source is empty**.
+- A Spliterator can have multiple flags, e.g., `ORDERED` alongside `SIZED` and `SUBSIZED`. Flags not listed here are not forbidden; this lesson simply focuses on the four stated flags.
 
-**Lưu ý quan trọng:** Spliterator dùng để **tiêu thụ nguồn một lần**, không phải một collection có thể đọc lại tùy ý. `tryAdvance()` và `forEachRemaining()` tiêu thụ phần tử; `trySplit()` tách một phần nguồn sang Spliterator khác. Nên kiểm tra kích thước và cờ tại thời điểm phù hợp, trước khi bắt đầu duyệt nếu muốn dùng chúng làm tiền điều kiện.
+**Important note:** A Spliterator is meant for **one-time source consumption**, not a collection that can be reread at will. `tryAdvance()` and `forEachRemaining()` consume elements; `trySplit()` splits part of the source into another Spliterator. Check size and flags at the appropriate time, before starting traversal if you intend to use them as preconditions.
 
-## 2. SIZED: biết kích thước ban đầu, không chỉ “ước lượng có vẻ đúng”
+## 2. SIZED: knowing initial size, not just a “plausible estimate”
 
-`Spliterator.SIZED` nói rằng giá trị `estimateSize()` trước khi Spliterator được duyệt hoặc tách đại diện cho một **kích thước hữu hạn và chính xác** của những phần tử sẽ được gặp khi duyệt hết, **nếu nguồn không bị thay đổi cấu trúc**.
+`Spliterator.SIZED` states that the `estimateSize()` value before the Spliterator is traversed or split represents a **finite and exact size** of the elements that will be encountered in a full traversal, **assuming the source is not structurally modified**.
 
-Ví dụ một `ArrayList` chứa bốn phần tử: Spliterator trên danh sách thường có `SIZED`; `getExactSizeIfKnown()` lúc đầu trả 4. Với một nguồn động không biết số phần tử sẽ phát sinh, không được khai báo `SIZED` chỉ vì đã tính được một con số ước lượng.
+For example, an `ArrayList` holding four elements: a Spliterator over the list typically has `SIZED`; `getExactSizeIfKnown()` initially returns 4. For a dynamic source whose generated element count is unknown, never declare `SIZED` merely because you computed an approximate estimate.
 
-Phân biệt:
+Distinguish:
 
 ~~~text
 SIZED:
-  "Tôi biết chính xác số phần tử mà phép duyệt đầy đủ sẽ gặp,
-   trong điều kiện nguồn không bị thay đổi cấu trúc."
+  "I know the exact number of elements a full traversal will encounter,
+   provided the source is not structurally modified."
 
-Không có SIZED:
-  "Tôi có thể ước lượng, nhưng không cam kết đếm chính xác."
+Without SIZED:
+  "I can provide an estimate, but I do not commit to an exact count."
 ~~~
 
-### 2.1. Điều gì được và không được bảo đảm?
+### 2.1. What is and is not guaranteed?
 
-- `SIZED` **không tự nói gì** về thứ tự phần tử, khả năng sửa đổi nguồn hay thread-safety.
-- `SIZED` **không đồng nghĩa** với `SUBSIZED`; phần nguồn ban đầu có thể biết số lượng chính xác nhưng các nhánh tách không thể biết chính xác.
-- Các bảo đảm về `estimateSize()` còn phụ thuộc việc Spliterator **đã duyệt một phần hoặc chia nhỏ hay chưa**. Với `SIZED` nhưng không `SUBSIZED`, không tự giả định mọi nhánh sau `trySplit()` cũng chính xác.
-- Nếu phần tử nguồn bị thay đổi cấu trúc trái với hợp đồng, việc dựa vào kích thước ban đầu là không an toàn.
-- Không suy ra `SIZED` bắt buộc phải nhanh hay cho phép thay đổi collection trong khi duyệt. Nó là **cam kết về số phần tử**, không phải cam kết hiệu năng hoặc đồng bộ hóa.
+- `SIZED` **says nothing on its own** about element order, source mutability, or thread safety.
+- `SIZED` **is not synonymous** with `SUBSIZED`; the initial source may know its exact count while split branches cannot know theirs exactly.
+- Guarantees on `estimateSize()` also depend on whether the Spliterator **has already been partially traversed or split**. With `SIZED` but not `SUBSIZED`, do not assume every branch after `trySplit()` is also exact.
+- If the source is structurally modified contrary to contract, relying on the initial size is unsafe.
+- Do not infer that `SIZED` must be fast or allow modifying the collection during traversal. It is a **commitment about element count**, not a performance or synchronization guarantee.
 
-### 2.2. Liên hệ với `Stream.count()`
+### 2.2. Relationship with `Stream.count()`
 
-Một Stream có nguồn `SIZED` và các bước pipeline không thay đổi số lượng có thể được tối ưu để tính `count()` **mà không chạy mọi thao tác trung gian**. Ví dụ, đừng dùng `peek` hoặc `map` để ghi log/bộ đếm rồi giả định chúng sẽ luôn được gọi khi terminal operation là `count()`.
+A Stream with a `SIZED` source and pipeline steps that do not change element counts can be optimized to compute `count()` **without executing every intermediate operation**. For instance, do not use `peek` or `map` for logging/counting and assume they will always be called when the terminal operation is `count()`.
 
 ~~~java
 long count = java.util.List.of(10, 20, 30).stream()
@@ -74,60 +74,60 @@ long count = java.util.List.of(10, 20, 30).stream()
         .count();
 ~~~
 
-Đây là đoạn đặt trong một phương thức. `count` trả `3`; **không có bảo đảm ba dòng `seen` sẽ được in**. Các tối ưu hóa của Stream được phép bỏ qua callback không ảnh hưởng đến kết quả. Trái lại, sau một phép `filter`, số phần tử thường không còn biết chính xác từ kích thước nguồn; trong triển khai JDK thông dụng, Spliterator của pipeline lọc không báo `SIZED`.
+This snippet is placed inside a method. `count` returns `3`; **there is no guarantee three `seen` lines will be printed**. Stream optimizations are permitted to skip callbacks that do not affect the result. By contrast, after a `filter`, the remaining element count can no longer be known strictly from source size; in standard JDK implementations, a filtering pipeline's Spliterator does not report `SIZED`.
 
-**Đừng xem các đặc tính của Spliterator nguồn và Spliterator sau mọi intermediate operation là giống hệt nhau.** Cờ là mô tả về từng Spliterator cụ thể tại thời điểm sử dụng.
+**Do not treat the source Spliterator's characteristics and those after every intermediate operation as identical.** Flags describe each specific Spliterator at the point of use.
 
-## 3. SUBSIZED: kích thước chính xác được bảo toàn khi chia
+## 3. SUBSIZED: exact size preserved across splits
 
-`Spliterator.SUBSIZED` cam kết **mọi Spliterator sinh ra từ `trySplit()`**, bao gồm con trực tiếp và con ở các mức sâu hơn, cũng báo `SIZED` và `SUBSIZED`. Vì vậy:
+`Spliterator.SUBSIZED` guarantees that **every Spliterator produced by `trySplit()`**, including direct children and deeper descendants, also reports `SIZED` and `SUBSIZED`. Therefore:
 
-- **Có `SUBSIZED` thì phải có `SIZED`**. Một implementation báo `SUBSIZED` nhưng không báo `SIZED` là **không nhất quán**.
-- **Có `SIZED` không bắt buộc có `SUBSIZED`**. Một cấu trúc có thể biết tổng số phần tử nhưng không biết chính xác số phần tử trong mỗi nhánh sau khi chia.
-- Với nguồn ổn định, trước khi duyệt một phần, khi Spliterator `SUBSIZED` tách thành nhánh con và phần còn lại, tổng `estimateSize()` của chúng **bằng kích thước trước khi tách**.
+- **Having `SUBSIZED` requires having `SIZED`**. An implementation reporting `SUBSIZED` without `SIZED` is **inconsistent**.
+- **Having `SIZED` does not require having `SUBSIZED`**. A structure may know its total element count without knowing the exact count in each branch after splitting.
+- For a stable source, before partial traversal, when a `SUBSIZED` Spliterator splits into a child branch and a remainder, the sum of their `estimateSize()` values **equals the pre-split size**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu:  [10, 20, 30, 40]  (SIZED + SUBSIZED), size = 4
+Initially: [10, 20, 30, 40]  (SIZED + SUBSIZED), size = 4
 trySplit:
-  nhánh tiền tố: [10, 20]    size = 2
-  phần còn lại: [30, 40]     size = 2
-  tổng: 2 + 2 = 4
+  prefix branch: [10, 20]    size = 2
+  remainder:     [30, 40]    size = 2
+  total: 2 + 2 = 4
 ~~~
 
-Đây là **mô hình minh họa một lần chia**, không phải cam kết mọi nguồn và phiên bản JDK sẽ luôn chia chính giữa. Với Spliterator `ORDERED`, nếu `trySplit()` trả một Spliterator khác null, nó phải đại diện cho một **tiền tố** phần tử của Spliterator đang được chia.
+This is an **illustrative model of a single split**, not a promise that every source and JDK version will always split right down the middle. For an `ORDERED` Spliterator, if `trySplit()` returns a non-null Spliterator, it must represent a **prefix** of the elements of the Spliterator being split.
 
-### 3.1. Vì sao SUBSIZED hữu ích?
+### 3.1. Why is SUBSIZED useful?
 
-Khi triển khai xử lý song song, thông tin kích thước chính xác ở **từng nhánh** giúp ước lượng và phân chia công việc, phân bổ vùng đệm hoặc vị trí ghi kết quả theo cách phù hợp. Nhưng `SUBSIZED` **không bảo đảm**:
+When implementing parallel processing, exact size info on **each branch** helps estimate and partition work, and allocate buffers or output write positions appropriately. However, `SUBSIZED` **does not guarantee**:
 
-- Các phần được chia có kích thước bằng nhau hay sẽ đủ lớn để bù chi phí parallel.
-- Công việc trên mỗi phần tử có chi phí giống nhau.
-- Tự động đạt tăng tốc khi chuyển sang `parallel()`.
+- That split parts are equal in size or large enough to outweigh parallel overhead.
+- That work per element has uniform cost.
+- Automatic speedup when switching to `parallel()`.
 
-Một Spliterator phân chia mất cân bằng có thể vẫn không đạt hiệu năng tốt dù có `SUBSIZED`. Hãy đo đạc trên dữ liệu thực tế thay vì suy ra tốc độ từ tên cờ.
+A Spliterator with unbalanced splits can still perform poorly despite having `SUBSIZED`. Measure on real data rather than inferring speed from flag names.
 
-### 3.2. SIZED nhưng không SUBSIZED
+### 3.2. SIZED without SUBSIZED
 
-`HashSet` trong triển khai JDK phổ biến có Spliterator gốc báo `SIZED` nhưng không báo `SUBSIZED`: biết tổng phần tử của set, nhưng không cam kết mọi nhánh tách đều biết kích thước chính xác. Tương tự, API Java mô tả các cấu trúc cây có thể biết kích thước toàn cây mà không biết chính xác kích thước từng cây con.
+`HashSet` in common JDK implementations has a root Spliterator reporting `SIZED` but not `SUBSIZED`: it knows the set's total element count, without promising every split branch knows its exact size. Likewise, the Java API describes tree structures that may know the whole tree's size without knowing each subtree's exact size.
 
-**Không dùng `getExactSizeIfKnown() == -1` ở một Spliterator con làm bằng chứng nó rỗng.** Muốn biết phần tử thực sự, phải duyệt/đếm theo cách phù hợp.
+**Never use `getExactSizeIfKnown() == -1` on a child Spliterator as proof that it is empty.** To know actual elements, traverse/count appropriately.
 
-## 4. IMMUTABLE: nguồn duyệt ổn định, không phải mọi object bất biến
+## 4. IMMUTABLE: stable traversal source, not immutable objects
 
-`Spliterator.IMMUTABLE` mô tả nguồn phần tử của Spliterator **không thể bị thay đổi cấu trúc trong lúc duyệt**, nghĩa là những phần tử trong nguồn duyệt không bị thêm, bỏ hoặc thay thế trong thời gian đó.
+`Spliterator.IMMUTABLE` describes that the Spliterator's element source **cannot be structurally modified during traversal**, meaning elements in the traversed source are not added, removed, or replaced during that time.
 
-Điểm rất dễ nhầm:
+Commonly confused points:
 
-- **Không có nghĩa mỗi object `T` đều là immutable**. Một Spliterator duyệt các object mutable có thể có `IMMUTABLE` nếu nguồn duyệt ổn định.
-- **Không có nghĩa mọi collection sở hữu dữ liệu đều không thể sửa**. Có collection sửa được, nhưng Spliterator duyệt **một snapshot** không đổi.
-- **Không có nghĩa chính Spliterator an toàn để nhiều thread cùng gọi `tryAdvance()`**.
-- **Không có nghĩa `SIZED` hay `SUBSIZED` luôn có mặt**; bốn cờ mô tả các khía cạnh khác nhau.
+- **Does not mean every `T` object is immutable**. A Spliterator traversing mutable objects can have `IMMUTABLE` if the traversal source is stable.
+- **Does not mean every collection owning the data is unmodifiable**. Some collections can be modified, while the Spliterator traverses an unchanging **snapshot**.
+- **Does not mean the Spliterator itself is safe for multiple threads calling `tryAdvance()` concurrently**.
+- **Does not mean `SIZED` or `SUBSIZED` is always present**; the four flags describe orthogonal aspects.
 
-### 4.1. Ví dụ CopyOnWriteArrayList
+### 4.1. CopyOnWriteArrayList example
 
-`CopyOnWriteArrayList` là collection hỗ trợ nhiều luồng. Nhưng Spliterator của nó làm việc với **snapshot** của một mảng dữ liệu tại thời điểm tạo Spliterator; snapshot đó không chịu ảnh hưởng của việc thêm/xóa sau này và báo `IMMUTABLE`.
+`CopyOnWriteArrayList` is a collection supporting multiple threads. However, its Spliterator works over a **snapshot** of an underlying array at the time the Spliterator was created; that snapshot is unaffected by later additions/removals and reports `IMMUTABLE`.
 
 ~~~java
 java.util.concurrent.CopyOnWriteArrayList<String> list =
@@ -144,44 +144,44 @@ System.out.println(seen); // [A, B]
 System.out.println(list); // [A, B, C]
 ~~~
 
-Mảnh code trên chạy được khi đặt trong `main` (JDK 17+). Điều quan trọng: **collection vẫn đổi được**, nhưng nguồn dữ liệu *đã chụp* để Spliterator duyệt không đổi. Đây là lý do Spliterator báo `IMMUTABLE`, **không phải `CONCURRENT`**.
+The code snippet above runs when placed in `main` (JDK 17+). Key point: **the collection can still change**, yet the *captured* data source the Spliterator traverses does not change. That is why the Spliterator reports `IMMUTABLE`, **not `CONCURRENT`**.
 
-Một danh sách bất biến như `List.of(...)` cũng không cho thêm/xóa phần tử, nhưng vẫn phải kiểm cờ thực sự từ Spliterator nếu thư viện của bạn cần dựa vào nó. Cờ không suy ra chỉ từ tên kiểu; hãy đọc tài liệu và gọi `hasCharacteristics(...)`.
+An unmodifiable list like `List.of(...)` also disallows adding/removing elements, yet you should still check the actual flag from the Spliterator if your library relies on it. Flags are not inferred solely from type names; read the documentation and call `hasCharacteristics(...)`.
 
-## 5. CONCURRENT: nguồn thay đổi đồng thời một cách an toàn
+## 5. CONCURRENT: source safely modified concurrently
 
-`Spliterator.CONCURRENT` báo rằng **nguồn phần tử** cho phép nhiều thread thêm, thay thế hoặc xóa mà không cần đồng bộ ngoài, **theo chính sách nhất quán được nhà cung cấp tài liệu hóa**. Đây là khái niệm khác hoàn toàn với việc **dùng một Stream ở chế độ parallel**.
+`Spliterator.CONCURRENT` reports that **the element source** allows multiple threads to add, replace, or remove elements without external synchronization, **under a consistency policy documented by the provider**. This is a completely different concept from **running a Stream in parallel mode**.
 
-Ví dụ: Spliterator của `ConcurrentHashMap.keySet()` báo `CONCURRENT`. Nó có thể duyệt trong khi map được cập nhật, không mặc định ném `ConcurrentModificationException`. Tuy nhiên, nó **không phải snapshot bất biến**: kết quả duyệt có thể phản ánh những trạng thái khác nhau trong khoảng thời gian duyệt, và không được giả định sẽ thấy chính xác mọi thay đổi đồng thời.
+Example: the Spliterator of `ConcurrentHashMap.keySet()` reports `CONCURRENT`. It can be traversed while the map is updated, without throwing `ConcurrentModificationException` by default. However, it is **not an immutable snapshot**: traversal results may reflect different states over the traversal period, and you must not assume every concurrent change will be observed consistently.
 
-### 5.1. CONCURRENT không đồng nghĩa với tự do chia sẻ một Spliterator
+### 5.1. CONCURRENT does not mean freely sharing one Spliterator
 
-Tài liệu Java nêu rõ: **chính đối tượng Spliterator không được kỳ vọng là thread-safe**. Nhiều thread không nên gọi `tryAdvance()`, `forEachRemaining()` hoặc `trySplit()` đồng thời trên **cùng một đối tượng Spliterator**. Mô hình an toàn của framework là một thread thao tác trên một Spliterator tại mỗi thời điểm; sau khi `trySplit()`, các phần khác nhau có thể được giao cho các thread khác.
+The Java documentation explicitly states: **the Spliterator object itself is not expected to be thread-safe**. Multiple threads should not call `tryAdvance()`, `forEachRemaining()`, or `trySplit()` concurrently on **the same Spliterator object**. The framework's safety model is one thread operating on one Spliterator at a time; after `trySplit()`, different parts can be handed to different threads.
 
-`CONCURRENT` nói về **khả năng xử lý sửa đổi nguồn**, không phải giấy phép bỏ quy tắc thread-confinement của Spliterator hoặc thay đổi data source tùy ý.
+`CONCURRENT` speaks about **handling source modifications**, not permission to abandon Spliterator thread-confinement rules or arbitrarily mutate the data source.
 
-### 5.2. Những cặp cờ không phù hợp ở Spliterator gốc
+### 5.2. Incompatible flag pairs on top-level Spliterators
 
-Theo hợp đồng Java hiện hành, Spliterator **gốc (top-level)** không nên đồng thời báo:
+Per the current Java contract, a **top-level** Spliterator should not simultaneously report:
 
-1. `CONCURRENT` và `SIZED`: nguồn có thể thay đổi số phần tử trong lúc duyệt, nên không thể hứa kích thước hữu hạn sẽ luôn chính xác. Một số **Spliterator con** vẫn có thể báo `SIZED` nếu phần đã tách là ổn định và biết kích thước.
-2. `CONCURRENT` và `IMMUTABLE`: nguồn duyệt gốc không thể vừa cho phép thay đổi cấu trúc được phản ánh khi duyệt, vừa bất biến theo cùng nghĩa. Spliterator con dựa trên snapshot có thể báo `IMMUTABLE`.
+1. `CONCURRENT` and `SIZED`: the source can change element count during traversal, so a finite size cannot be promised to stay exact. Some **sub-spliterators** may still report `SIZED` if the split-off part is stable and sized.
+2. `CONCURRENT` and `IMMUTABLE`: a top-level traversal source cannot both allow structural modifications reflected during traversal and be immutable in the same sense. Snapshot-based sub-spliterators may report `IMMUTABLE`.
 
-Báo các tổ hợp không nhất quán khiến API **không bảo đảm kết quả** cho những phép tính dựa vào chúng. Đây không phải cách để “bật mọi tối ưu hóa”.
+Reporting inconsistent combinations causes the API to **make no guarantee on results** for computations relying on them. It is not a way to “enable every optimization”.
 
-### 5.3. Chính sách nhất quán phải được kiểm tra riêng
+### 5.3. Consistency policy must be checked separately
 
-Với collection concurrent, điều quan trọng không phải chỉ có flag `CONCURRENT`, mà còn là tài liệu của nguồn có quy định gì về dữ liệu bị thêm/xóa lúc duyệt. Chẳng hạn `ConcurrentHashMap` cung cấp phép duyệt dạng *weakly consistent*: phần tử quan sát được phản ánh trạng thái ở một thời điểm nào đó từ lúc bộ duyệt được tạo, **không cung cấp snapshot đóng băng toàn bộ map**.
+For concurrent collections, what matters is not merely the `CONCURRENT` flag, but also what the source documentation specifies regarding elements added/removed during traversal. For example, `ConcurrentHashMap` provides *weakly consistent* traversal: observed elements reflect state as of some point at or since iterator/spliterator creation, **without providing a frozen snapshot of the whole map**.
 
-Vì vậy:
+Therefore:
 
-- Nếu chỉ làm thống kê gần đúng/giám sát và chấp nhận trạng thái thay đổi, một nguồn concurrent có thể phù hợp.
-- Nếu cần kết quả **nhất quán tuyệt đối tại một thời điểm** (đối soát, thanh toán, báo cáo chốt), phải chủ động tạo snapshot hoặc dùng cơ chế đồng bộ/phiên bản thích hợp; `CONCURRENT` không tự cấp tính chất đó.
-- Không viết kiểm thử dựa vào việc một phần tử được thêm *đúng trong lúc duyệt* chắc chắn xuất hiện hay chắc chắn không xuất hiện.
+- If doing approximate statistics/monitoring where changing state is acceptable, a concurrent source may fit.
+- If **strictly consistent point-in-time** results are required (reconciliation, payments, closing reports), actively take a snapshot or use proper synchronization/versioning; `CONCURRENT` does not supply that property on its own.
+- Never write tests asserting that an element added *mid-traversal* is guaranteed to appear or guaranteed not to appear.
 
-## 6. Chương trình chạy được: đọc bốn cờ trên nguồn thực tế
+## 6. Runnable program: reading the four flags on real sources
 
-Tạo file `SpliteratorCharacteristicsDemo.java`. Chương trình dùng Java 17+ để tiện khai báo `List.of`, còn các cờ Spliterator đã có từ Java 8. Ví dụ kiểm tra bốn nguồn khác nhau, thử tách một Spliterator `SUBSIZED` và quan sát snapshot.
+Create file `SpliteratorCharacteristicsDemo.java`. The program uses Java 17+ for convenient `List.of` declarations, while the Spliterator flags date from Java 8. The example inspects four different sources, attempts to split a `SUBSIZED` Spliterator, and observes a snapshot.
 
 ~~~java
 import java.util.ArrayList;
@@ -253,14 +253,14 @@ public class SpliteratorCharacteristicsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 SpliteratorCharacteristicsDemo.java
 java SpliteratorCharacteristicsDemo
 ~~~
 
-Một kết quả chạy trên JDK hiện hành:
+One sample output on a current JDK:
 
 ~~~text
 ArrayList: SIZED=true SUBSIZED=true IMMUTABLE=false CONCURRENT=false exact=4
@@ -274,57 +274,57 @@ Filtered SIZED: false
 Filtered exact size: -1
 ~~~
 
-**Đọc kết quả theo hợp đồng API:**
+**Interpreting the output against the API contract:**
 
-1. `ArrayList` thông thường biết size và có thể chia thành các nhánh có kích thước được báo chính xác; nó không báo `IMMUTABLE` hay `CONCURRENT`.
-2. `Split sizes add up: true` xác minh kích thước đã biết trước khi tách bằng tổng kích thước hai phần sau tách, không phụ thuộc việc số phần tử được chia là 2/2 hay 1/3.
-3. `HashSet` được kiểm tra như một ví dụ gốc `SIZED` nhưng không `SUBSIZED` trong JDK đang thử. Đây là đặc điểm của implementation tương ứng; không dùng nó làm giả định cho mọi Set tùy biến.
-4. `CopyOnWriteArrayList` báo `IMMUTABLE` trên Spliterator chụp snapshot. Sau khi thêm `"C"` vào collection, Spliterator đã tạo chỉ duyệt `"A"` và `"B"`.
-5. `ConcurrentHashMap.keySet()` báo `CONCURRENT` nhưng không báo `SIZED`. `getExactSizeIfKnown()` trả `-1`; điều này **không nói rằng map rỗng** (trong ví dụ map có hai khóa).
-6. Pipeline `filter(...)` không thể biết số lượng phần tử còn lại chỉ từ số lượng ban đầu; Spliterator được tạo từ pipeline của ví dụ không báo `SIZED` và `getExactSizeIfKnown()` trả `-1`.
+1. A standard `ArrayList` knows its size and can split into branches whose sizes are reported accurately; it does not report `IMMUTABLE` or `CONCURRENT`.
+2. `Split sizes add up: true` verifies the known pre-split size equals the sum of the two post-split parts, regardless of whether the split was 2/2 or 1/3.
+3. `HashSet` is observed as an example of a root that is `SIZED` but not `SUBSIZED` in the tested JDK. This is a property of that implementation; do not generalize it as an assumption for every custom Set.
+4. `CopyOnWriteArrayList` reports `IMMUTABLE` on its snapshot Spliterator. After adding `"C"` to the collection, the previously created Spliterator traverses only `"A"` and `"B"`.
+5. `ConcurrentHashMap.keySet()` reports `CONCURRENT` but not `SIZED`. `getExactSizeIfKnown()` returns `-1`; this **does not mean the map is empty** (in the example the map has two keys).
+6. A `filter(...)` pipeline cannot know the remaining element count solely from the initial count; the Spliterator from the example pipeline does not report `SIZED` and `getExactSizeIfKnown()` returns `-1`.
 
-Những giá trị cờ thể hiện ở stdout là kết quả đã xác minh cho các implementation Java được dùng trong ví dụ; khi viết mã thư viện tổng quát, hãy phụ thuộc vào **hợp đồng Spliterator** và kiểm tra cờ thực tế, thay vì cố định cờ cho mọi bộ sưu tập do bên thứ ba triển khai.
+The flag values shown in stdout are verified outputs for the Java implementations used in the example; when writing general library code, rely on the **Spliterator contract** and check actual flags rather than hard-coding flags for all third-party collections.
 
-## 7. Sự khác nhau khi duyệt tuần tự và song song
+## 7. Differences between sequential and parallel traversal
 
-`trySplit()` là cơ chế nền tảng để chia công việc. Một luồng song song không phải là yêu cầu rằng mọi Spliterator sẽ chia được hoặc chia đều; `trySplit()` có thể trả `null` nếu không thể hoặc không có lợi khi tách.
+`trySplit()` is the foundational mechanism for splitting work. A parallel stream does not require every Spliterator to split or split evenly; `trySplit()` may return `null` if splitting is impossible or unprofitable.
 
-**SIZED/SUBSIZED hỗ trợ việc phân chia:** số phần tử đã biết giúp lập kế hoạch và tối ưu bộ đệm, nhưng kết quả parallel còn phụ thuộc chi phí tính toán, cách triển khai, số lõi, dữ liệu, và việc có duy trì encounter order hay không.
+**SIZED/SUBSIZED aid partitioning:** known element counts assist planning and buffer optimization, though parallel results still depend on computation cost, implementation, core count, data, and whether encounter order must be maintained.
 
-**IMMUTABLE giảm lo ngại về structural interference:** nguồn duyệt ổn định tránh tình huống collection bị thay đổi cấu trúc khi pipeline xử lý. Tuy nhiên, callback vẫn phải phù hợp quy tắc Stream: thường cần **non-interfering** và **stateless**. Một object mutable bên trong vẫn có thể bị cập nhật bởi ứng dụng khác; cờ không kiểm soát nội dung object đó.
+**IMMUTABLE reduces concern over structural interference:** a stable traversal source avoids the collection changing structure while the pipeline runs. Still, callbacks must follow Stream rules: typically **non-interfering** and **stateless**. A mutable object inside can still be updated by other application code; the flag does not govern object internals.
 
-**CONCURRENT cho phép nguồn được thay đổi an toàn:** nhưng kết quả aggregate của một lần duyệt trên nguồn đang thay đổi có thể không phản ánh một ảnh chụp nhất quán. Chạy `parallel()` không sửa được vấn đề snapshot. Với bài toán cần dữ liệu chốt, phải định nghĩa điểm nhất quán trước.
+**CONCURRENT allows safe source modification:** yet the aggregate result of one pass over a changing source may not reflect a consistent snapshot. Running `parallel()` does not solve snapshot issues. For problems needing frozen data, define a consistency point beforehand.
 
-**Không nên sửa ArrayList trong lúc Stream đang duyệt:** Spliterator có thể fail-fast bằng `ConcurrentModificationException` trên cơ sở *best effort*, nhưng không có bảo đảm sẽ luôn phát hiện ngay hoặc kết quả luôn xác định nếu bạn can thiệp nguồn sai hợp đồng. Đừng dùng exception này làm phương pháp kiểm tra đúng đắn.
+**Never modify an ArrayList while a Stream is traversing it:** the Spliterator may fail-fast with `ConcurrentModificationException` on a *best-effort* basis, yet there is no guarantee it will always detect immediately or yield deterministic behavior if you interfere out of contract. Never use this exception as a correctness check.
 
-## 8. Quy tắc khi tự triển khai Spliterator
+## 8. Rules when implementing a custom Spliterator
 
-Khi tạo nguồn Stream tùy biến từ Spliterator riêng (ví dụ qua `StreamSupport.stream(spliterator, parallel)`), cần khai báo `characteristics()` trung thực. Không cần báo tất cả cờ; báo thiếu một cờ có thể làm lỡ một tối ưu hóa, còn **báo thừa cờ không đúng** có thể vi phạm hợp đồng API.
+When creating a custom Stream source from your own Spliterator (e.g., via `StreamSupport.stream(spliterator, parallel)`), declare `characteristics()` honestly. You need not report every flag; omitting a flag may miss an optimization, whereas **over-declaring an inaccurate flag** can violate the API contract.
 
-### 8.1. Bảng quyết định
+### 8.1. Decision table
 
-| Cờ | Chỉ khai báo khi | Không được suy luận |
+| Flag | Declare only when | Never infer |
 |---|---|---|
-| `SIZED` | Có kích thước hữu hạn chính xác theo hợp đồng trước khi duyệt/chia, nguồn ổn định phù hợp | “Tôi ước lượng gần đúng được, vậy là SIZED” |
-| `SUBSIZED` | Mọi lần chia con trực tiếp/gián tiếp tiếp tục biết kích thước chính xác và báo hai cờ | “Root có SIZED nên các child cũng SIZED” |
-| `IMMUTABLE` | Nguồn phần tử dùng để duyệt không bị thay đổi cấu trúc trong khoảng duyệt | “Phần tử là final nên toàn bộ nguồn bất biến” |
-| `CONCURRENT` | Nguồn hỗ trợ sửa cấu trúc đồng thời an toàn và có chính sách duyệt tài liệu hóa | “Tôi sẽ gọi parallel(), vậy nguồn là CONCURRENT” |
+| `SIZED` | Exact finite size per contract before traversal/splitting, with appropriately stable source | “I have a rough estimate, so it is SIZED” |
+| `SUBSIZED` | Every direct/indirect child split continues knowing exact size and reporting both flags | “Root is SIZED so children must be SIZED” |
+| `IMMUTABLE` | The element source used for traversal cannot be structurally altered during traversal | “Fields are final so the whole source is immutable” |
+| `CONCURRENT` | Source supports safe concurrent structural edits with a documented traversal policy | “I am calling parallel(), so the source is CONCURRENT” |
 
-### 8.2. Những bất biến cần test
+### 8.2. Invariants to test
 
-Với Spliterator tự viết, nên xây dựng các phép thử ít nhất sau:
+For a custom Spliterator, include at least the following checks:
 
-- Kiểm tra `hasCharacteristics(...)` trả đúng những bit đã được hỗ trợ và **không báo cờ sai**.
-- Với `SIZED`, trên nguồn không thay đổi, đếm số phần tử khi duyệt hết và so với `estimateSize()` ở điểm trước traversal. Không biến một ước lượng thành cam kết.
-- Với `SUBSIZED`, gọi `trySplit()` lặp lại theo từng nhánh; kiểm mọi nhánh con đều có `SIZED` và `SUBSIZED`. Trước khi duyệt, kiểm kích thước các nhánh sau chia cộng lại bằng kích thước ban đầu.
-- Với `IMMUTABLE`, cố gắng thay đổi collection *bên ngoài* (nếu bản thân collection cho phép), rồi xác minh nguồn Spliterator đã chụp hoặc cấu trúc thật sự vẫn phù hợp hợp đồng; không chỉ kiểm tên flag.
-- Với `CONCURRENT`, kiểm hành vi khi nguồn thay đổi theo **chính sách công bố**; không khẳng định bắt buộc nhìn thấy mọi phần tử mới.
-- Test rỗng, chỉ một phần tử, nguồn rất lớn, nguồn không chia được, duyệt sau một lần split, và các trường hợp bị gián đoạn do exception.
-- Nếu chỉ hỗ trợ một thread mỗi Spliterator, không tạo test cho nhiều thread gọi đồng thời trên cùng đối tượng rồi coi đó là hành vi được bảo đảm.
+- Verify `hasCharacteristics(...)` returns true for supported bits and **reports no false flags**.
+- For `SIZED`, on an unmodified source, count elements during full traversal and compare against pre-traversal `estimateSize()`. Never turn an estimate into a commitment.
+- For `SUBSIZED`, repeatedly call `trySplit()` along branches; check every child branch has `SIZED` and `SUBSIZED`. Before traversal, verify post-split branch sizes sum to the pre-split size.
+- For `IMMUTABLE`, attempt modifying the collection *externally* (if the collection itself permits it), then verify the Spliterator's captured source or actual structure still meets the contract; do not check only flag names.
+- For `CONCURRENT`, verify behavior under source modifications against the **documented policy**; do not assert that every newly added element must be seen.
+- Test empty, single-element, very large, unsplittable sources, traversal after a split, and exception-interrupted cases.
+- If only single-thread use per Spliterator is supported, do not write tests having multiple threads call concurrently on the same object and treat that as guaranteed behavior.
 
-### 8.3. Các lỗi mã nguồn thường gặp
+### 8.3. Common source-code errors
 
-Sai: đánh dấu mọi cờ vì muốn “tối ưu”:
+Wrong: setting every flag hoping to “optimize”:
 
 ~~~java
 int flags = Spliterator.SIZED
@@ -333,52 +333,52 @@ int flags = Spliterator.SIZED
         | Spliterator.CONCURRENT;
 ~~~
 
-Đây là **phản ví dụ**, không phải bộ cờ nên dùng. Spliterator gốc như vậy có cặp `CONCURRENT`/`SIZED` và `CONCURRENT`/`IMMUTABLE` không nhất quán. Nếu nguồn không biết chính xác kích thước hoặc không có chính sách sửa đổi đồng thời, các cờ càng sai.
+This is an **anti-example**, not a flag set to use. Such a top-level Spliterator has inconsistent `CONCURRENT`/`SIZED` and `CONCURRENT`/`IMMUTABLE` pairs. If the source lacks exact sizing or a concurrent modification policy, the flags are even more wrong.
 
-Đúng: chỉ chọn bộ cờ tương ứng với nguồn cụ thể, có kiểm tra trong implementation và test; không có một bitmask “chuẩn” cho mọi Spliterator. `ORDERED`, `DISTINCT`, `NONNULL` và `SORTED` cũng có hợp đồng riêng nếu implementation chọn công bố chúng.
+Right: choose only the flags matching the specific source, verified in implementation and tests; there is no “standard” bitmask for all Spliterators. `ORDERED`, `DISTINCT`, `NONNULL`, and `SORTED` also carry their own contracts if the implementation chooses to declare them.
 
-## 9. Phân biệt nhanh qua tình huống
+## 9. Quick distinction through scenarios
 
-**Tình huống A — List biết 1000 phần tử.** Có thể khai báo `SIZED` nếu đếm chính xác và nguồn duyệt không bị can thiệp. Chỉ khai `SUBSIZED` khi mọi Spliterator sau chia cũng biết chính xác size và tiếp tục đáp ứng hợp đồng.
+**Scenario A — List known to have 1000 elements.** Can declare `SIZED` if counted accurately and the traversal source is undisturbed. Declare `SUBSIZED` only if every post-split Spliterator also knows exact size and continues honoring the contract.
 
-**Tình huống B — Danh sách copy-on-write.** Collection có thể được sửa, nhưng Spliterator đã tạo giữ snapshot: `IMMUTABLE` có nghĩa phù hợp với **nguồn duyệt**, không khẳng định collection bị khóa vĩnh viễn.
+**Scenario B — Copy-on-write list.** The collection can be modified, while an existing Spliterator holds a snapshot: `IMMUTABLE` applies to **the traversal source**, without asserting the collection is permanently locked.
 
-**Tình huống C — Map concurrent được update.** `CONCURRENT` cho biết nguồn xử lý sửa cấu trúc an toàn; không có quyền diễn giải số phần tử quan sát được như một snapshot cố định tại một thời điểm.
+**Scenario C — Concurrent map being updated.** `CONCURRENT` states the source handles structural edits safely; you have no right to interpret observed counts as a fixed point-in-time snapshot.
 
-**Tình huống D — Stream đã filter.** Số phần tử sau filter có thể khác nguồn và không được biết trước; không mặc định giữ `SIZED` hay cho `getExactSizeIfKnown()` trả kích thước nguồn.
+**Scenario D — Filtered stream.** Post-filter element count can differ from the source and is unknown upfront; do not expect `SIZED` to remain or `getExactSizeIfKnown()` to return source size.
 
-**Tình huống E — Tăng tốc bằng parallel.** Có `SUBSIZED` thường giúp chia khối lượng tốt hơn, nhưng không bảo đảm chương trình chạy nhanh hơn do chi phí scheduling và đặc tính bài toán.
+**Scenario E — Speedup via parallel.** Having `SUBSIZED` often helps split work better, yet does not guarantee faster execution due to scheduling overhead and problem traits.
 
-## 10. Bài tập tự luyện và đáp án
+## 10. Self-practice exercises and answers
 
-1. Một Spliterator biết root có 10.000 phần tử, nhưng sau `trySplit()` mỗi nhánh chỉ biết ước lượng. Nó có thể báo `SIZED` không? Có nên báo `SUBSIZED` không?
-2. Một `CopyOnWriteArrayList` cho phép `add` trong khi Spliterator đã tạo báo `IMMUTABLE`. Tại sao không mâu thuẫn?
-3. Nếu `getExactSizeIfKnown()` trả `-1`, bạn có thể kết luận không có phần tử không? Cần làm gì nếu muốn đếm thật?
-4. `CONCURRENT` có nghĩa cùng đối tượng Spliterator có thể bị gọi từ 10 thread đồng thời không? Phân biệt “nguồn concurrent” với “spliterator thread-safe”.
-5. Vì sao không nên báo đồng thời `CONCURRENT` với `SIZED` hay `IMMUTABLE` trên Spliterator gốc?
-6. Nếu nguồn là `ArrayList` `SIZED` nhưng bị thay đổi cấu trúc giữa lúc duyệt, liệu mọi lần chạy chắc chắn ném `ConcurrentModificationException` không?
+1. A Spliterator knows its root has 10,000 elements, yet after `trySplit()` each branch only has an estimate. Can it report `SIZED`? Should it report `SUBSIZED`?
+2. A `CopyOnWriteArrayList` allows `add` while an already-created Spliterator reports `IMMUTABLE`. Why is there no contradiction?
+3. If `getExactSizeIfKnown()` returns `-1`, can you conclude there are no elements? What must you do if you want the true count?
+4. Does `CONCURRENT` mean the same Spliterator object can be called from 10 threads simultaneously? Distinguish “concurrent source” from “thread-safe spliterator”.
+5. Why should a top-level Spliterator not simultaneously report `CONCURRENT` with `SIZED` or `IMMUTABLE`?
+6. If a source is a `SIZED` `ArrayList` yet is structurally modified mid-traversal, is every run guaranteed to throw `ConcurrentModificationException`?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. `SIZED` có thể phù hợp với root nếu số lượng gốc chính xác theo hợp đồng; **không** khai `SUBSIZED` vì các nhánh không biết size chính xác.
-2. Snapshot của Spliterator không đổi; collection mẹ có thể tạo mảng mới khi chỉnh sửa mà không thay đổi snapshot đã được dùng để duyệt.
-3. Không. `-1` báo rằng API không biết chính xác kích thước qua cờ `SIZED`; phải duyệt/đếm theo hợp đồng nguồn hoặc dùng dữ liệu thống kê chuyên biệt.
-4. Không. `CONCURRENT` nói về nguồn; bản thân Spliterator thường yêu cầu mỗi đối tượng chỉ do một thread sử dụng tại một thời điểm.
-5. Vì nó hứa những đặc điểm mâu thuẫn: nguồn thay đổi kích thước khi duyệt nhưng đồng thời size luôn chính xác, hoặc nguồn vừa sửa được vừa bất biến theo cùng mô hình duyệt.
-6. Không. Fail-fast chỉ phát hiện can thiệp ở mức *best effort*; sửa nguồn trong lúc duyệt có thể gây kết quả không xác định.
+1. `SIZED` can fit the root if the root count is exact per contract; **do not** declare `SUBSIZED` because branches do not know exact sizes.
+2. The Spliterator's snapshot does not change; the parent collection allocates a new array upon edits without mutating the snapshot being traversed.
+3. No. `-1` indicates the API does not know an exact size via `SIZED`; you must traverse/count per source contract or use dedicated statistics data.
+4. No. `CONCURRENT` describes the source; a Spliterator itself normally requires each object to be used by at most one thread at a time.
+5. Because it promises contradictory properties: a source changing size during traversal while size stays exact, or a source simultaneously mutable and immutable under the same traversal model.
+6. No. Fail-fast only detects interference on a *best-effort* basis; mutating a source mid-traversal can cause undefined behavior.
 
-## Ghi nhớ
+## Takeaways
 
-- **SIZED**: kích thước của Spliterator ban đầu là **chính xác** dưới các điều kiện API, không phải con số gần đúng.
-- **SUBSIZED**: các nhánh `trySplit()` đều tiếp tục **SIZED và SUBSIZED**; `SUBSIZED` kéo theo `SIZED`, chiều ngược lại không đúng.
-- **IMMUTABLE**: **nguồn duyệt** không bị can thiệp cấu trúc; không cam kết deep immutability cho mọi phần tử hay thread-safety của Spliterator.
-- **CONCURRENT**: **nguồn** hỗ trợ thay đổi cấu trúc đồng thời và có chính sách quan sát; không cam kết snapshot hoặc kích thước cố định.
-- Không đánh dấu cờ tùy tiện, không dựa vào hiệu năng giả định, và luôn kiểm tra các hợp đồng quan trọng khi tự xây dựng Spliterator.
+- **SIZED**: initial Spliterator size is **exact** under API conditions, not an approximation.
+- **SUBSIZED**: `trySplit()` branches remain **SIZED and SUBSIZED**; `SUBSIZED` implies `SIZED`, not the reverse.
+- **IMMUTABLE**: **the traversal source** cannot suffer structural interference; does not guarantee deep immutability of elements or Spliterator thread safety.
+- **CONCURRENT**: **the source** supports concurrent structural modifications with an observation policy; does not promise a snapshot or fixed size.
+- Do not attach flags arbitrarily, do not rely on assumed performance, and always test key contracts when building custom Spliterators.
 
-### Tài liệu chính thức đang áp dụng
+### Official documentation currently applicable
 
 - [Oracle Java SE 27 — Spliterator: characteristics, trySplit, estimateSize](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Spliterator.html)
 - [Oracle Java SE 27 — Spliterators utilities](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Spliterators.html)
 - [Oracle Java SE 27 — CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html)
 - [Oracle Java SE 27 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
-- [Oracle Java SE 27 — Stream và tối ưu count](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 27 — Stream and count optimization](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html)

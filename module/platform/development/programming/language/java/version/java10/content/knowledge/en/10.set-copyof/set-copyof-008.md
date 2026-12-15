@@ -1,76 +1,76 @@
-# Rủi ro khi phần tử thay đổi dữ liệu tham gia `equals`, `hashCode` trong `Set.copyOf`
+# Risks When Elements Mutate Data Participating in `equals` and `hashCode` in `Set.copyOf`
 
-*Chủ đề cha: `Set.copyOf` (Java 10+). Bài này giải thích vì sao một tập hợp không cho sửa vẫn có thể gặp lỗi ngữ nghĩa khi các đối tượng phần tử thay đổi những trường được dùng để xác định bằng nhau hoặc tính mã băm. Các quy tắc và ví dụ áp dụng cho Java hiện đại; chương trình hoàn chỉnh chạy với JDK 17 trở lên.*
+*Parent topic: `Set.copyOf` (Java 10+). This lesson explains why even an unmodifiable set can suffer semantic bugs when element objects mutate fields used to determine equality or compute hash codes. The rules and examples apply to modern Java; the complete program runs on JDK 17 or later.*
 
-## 1. Điều cần hiểu trước tiên
+## 1. What You Must Understand First
 
-**`Set.copyOf(collection)` trả một `Set` không hỗ trợ thêm, xóa hay thay phần tử thông qua API của tập hợp, nhưng không tự biến mọi đối tượng bên trong thành bất biến.** Nó sao chép *tham chiếu phần tử* theo ý nghĩa bản sao nông (shallow copy), không phải deep copy từng đối tượng.
+**`Set.copyOf(collection)` returns a `Set` that does not support adding, removing, or replacing elements through the set API, yet it does not automatically make every object inside immutable.** It copies *element references* as a shallow copy, rather than deep-copying each object.
 
-Nếu phần tử có trạng thái mutable được dùng trong `equals(Object)` hoặc `hashCode()`, rồi trạng thái ấy đổi trong khi phần tử vẫn thuộc tập, các thao tác như `contains`, so sánh tập hoặc cơ chế đảm bảo không trùng có thể cho kết quả khó hiểu. **Hợp đồng của `Set` không xác định hành vi khi trạng thái một phần tử bị thay đổi theo cách ảnh hưởng phép so sánh `equals` trong lúc phần tử nằm trong tập.** Các cấu trúc dựa trên mã băm còn phụ thuộc `hashCode` ổn định để tìm đúng phần tử.
+If an element has mutable state used in `equals(Object)` or `hashCode()`, and that state changes while the element remains in the set, operations such as `contains`, set comparisons, or duplicate-free guarantees can yield confusing results. **The `Set` contract leaves behavior undefined if an element's state is mutated in a way that affects `equals` comparisons while the element is in the set.** Hash-based structures also depend on stable `hashCode` values to locate elements properly.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 var key = new MutableKey("A");
 var keys = java.util.Set.copyOf(java.util.List.of(key));
 
-// Không thể keys.add(...) hoặc keys.remove(...).
-// Nhưng nếu một chỗ khác còn giữ key:
-key.rename("B"); // Có thể làm kết quả tìm kiếm/tính duy nhất không đáng tin.
+// Cannot call keys.add(...) or keys.remove(...).
+// Yet if another place still holds key:
+key.rename("B"); // Can make lookup/uniqueness results unreliable.
 ```
 
-`MutableKey` ở đây là lớp minh họa có trường `code` mutable được dùng trong `equals` và `hashCode`; chương trình đầy đủ xuất hiện ở mục 5. Việc không thể sửa `keys` **không chặn** lời gọi `key.rename(...)` trên tham chiếu đã giữ từ trước.
+`MutableKey` here is an illustrative class with a mutable `code` field used in `equals` and `hashCode`; the complete program appears in section 5. Being unable to modify `keys` **does not prevent** calling `key.rename(...)` through a previously retained reference.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt tính **unmodifiable của Set** với tính **immutable của đối tượng phần tử**.
-2. Hiểu mối liên hệ giữa `equals`, `hashCode` và tính duy nhất của Set.
-3. Nhận ra lỗi khi một khóa thay đổi sau khi được thêm/sao chép vào Set.
-4. Thiết kế khóa dựa trên trường ổn định, hoặc tạo immutable snapshot trước khi đưa vào Set.
-5. Xử lý trường hợp record chứa collection mutable, duplicate theo `equals`, nguồn mutable và truy cập đồng thời.
-6. Kiểm thử hành vi mà không phụ thuộc thứ tự duyệt hay chi tiết triển khai nội bộ của một JDK.
+1. Distinguish **Set unmodifiability** from **element object immutability**.
+2. Understand the relationship between `equals`, `hashCode`, and Set uniqueness.
+3. Recognize bugs when a key mutates after being added/copied into a Set.
+4. Design keys based on stable fields, or create immutable snapshots before placing them into a Set.
+5. Handle records containing mutable collections, duplicates under `equals`, mutable sources, and concurrent access.
+6. Test behavior without relying on iteration order or internal details of a specific JDK implementation.
 
-## 2. `Set.copyOf` cam kết điều gì?
+## 2. What Does `Set.copyOf` Guarantee?
 
-Chữ ký generic của API:
+Generic API signature:
 
 ```java
 public static <E> Set<E> copyOf(Collection<? extends E> coll)
 ```
 
-Đây là chữ ký để đọc, không phải chương trình Java độc lập. `E` là kiểu phần tử của kết quả; `Collection<? extends E>` cho phép nguồn cung cấp phần tử kiểu `E` hoặc kiểu con. Phương thức xuất hiện từ **Java 10** và vẫn được dùng trong Java hiện đại.
+This is a signature for reading, not a standalone Java program. `E` is the result's element type; `Collection<? extends E>` allows a source providing elements of type `E` or a subtype. The method appeared in **Java 10** and remains used in modern Java.
 
-Những bảo đảm quan trọng:
+Key guarantees:
 
-- Kết quả là **Set không cho sửa**. Các thao tác thay đổi như `add`, `remove`, `clear` sẽ ném `UnsupportedOperationException`.
-- Kết quả **không chứa `null`**. Truyền nguồn `null` hoặc collection có phần tử `null` dẫn tới `NullPointerException`.
-- Nếu nguồn `Collection` có phần tử trùng theo `equals` ở thời điểm sao chép, Set kết quả chỉ giữ một phần tử trong mỗi nhóm trùng; **không bảo đảm đại diện cụ thể nào** được giữ.
-- **Không có thứ tự lặp xác định theo hợp đồng `Set.copyOf`.** Ngay cả khi nguồn có thứ tự, không được dựa vào một thứ tự cố định của Set kết quả.
-- Các tham chiếu đối tượng phần tử vẫn có thể được chia sẻ. API không hứa tự clone từng `E`.
-- Nếu đầu vào đã là một Set không cho sửa phù hợp, implementation có thể tái sử dụng đối tượng; không dựa vào `==` hoặc identity của kết quả.
+- The result is an **unmodifiable Set**. Mutating operations like `add`, `remove`, `clear` throw `UnsupportedOperationException`.
+- The result **contains no `null`**. Passing a `null` source or a collection with `null` elements results in `NullPointerException`.
+- If the source `Collection` has duplicates under `equals` at copy time, the resulting Set retains only one element per duplicate group; **no specific representative is guaranteed** to be kept.
+- **There is no deterministic iteration order under the `Set.copyOf` contract.** Even if the source is ordered, do not rely on a fixed order of the resulting Set.
+- Element object references may still be shared. The API does not promise to clone each `E`.
+- If the input is already a suitable unmodifiable Set, the implementation may reuse the object; do not rely on `==` or result identity.
 
-**`Unmodifiable Set` không đồng nghĩa `Set<ImmutableElement>`.** API cấm thao tác lên cấu trúc tập, nhưng không thể ngăn caller sửa một đối tượng mutable mà caller còn tham chiếu.
+**`Unmodifiable Set` does not mean `Set<ImmutableElement>`.** The API forbids operations on the set structure, yet cannot stop a caller from mutating a mutable object the caller still references.
 
-### 2.1. Bảng các kiểu thay đổi
+### 2.1. Table of Modification Types
 
-| Thao tác | `Set.copyOf` ngăn được? | Giải thích |
+| Operation | Does `Set.copyOf` Prevent It? | Explanation |
 | --- | --- | --- |
-| `result.add(x)` | Có | Ném `UnsupportedOperationException` |
-| `result.remove(x)` | Có | Ném `UnsupportedOperationException` |
-| `result.clear()` | Có | Ném `UnsupportedOperationException` |
-| Thêm/xóa phần tử ở collection nguồn sau khi sao chép | Kết quả không tự cập nhật | Có snapshot của các tham chiếu phần tử lúc tạo |
-| `existingElement.setCode("B")` qua tham chiếu từ bên ngoài | Không | Cùng đối tượng phần tử có thể đã nằm trong Set |
-| `existingElement.mutableChild.add(x)` | Không | Nội dung sâu của phần tử không được đóng băng |
-| Thay nội dung một trường **không** ảnh hưởng `equals`/`hashCode` | Không | Có thể chấp nhận về ngữ nghĩa thành viên, nhưng giá trị quan sát được đổi |
-| Thay trường **có** ảnh hưởng `equals`/`hashCode` | Không, và có rủi ro nghiêm trọng | Vi phạm giả định ổn định của Set khi phần tử đã thuộc tập |
+| `result.add(x)` | Yes | Throws `UnsupportedOperationException` |
+| `result.remove(x)` | Yes | Throws `UnsupportedOperationException` |
+| `result.clear()` | Yes | Throws `UnsupportedOperationException` |
+| Adding/removing elements in the source collection after copying | Result does not auto-update | Holds a snapshot of element references taken at creation |
+| `existingElement.setCode("B")` via an external reference | No | The same element object may already be inside the Set |
+| `existingElement.mutableChild.add(x)` | No | Deep contents of elements are not frozen |
+| Changing a field that does **not** affect `equals`/`hashCode` | No | May be acceptable for membership semantics, though observed value changes |
+| Changing a field that **does** affect `equals`/`hashCode` | No, and poses severe risk | Violates the Set stability assumption while the element is in the set |
 
-Bảng không có nghĩa mọi cách hiện thực `Set.copyOf` đều sử dụng cùng một cấu trúc mã băm. Hợp đồng API chỉ nói về hành vi quan sát được khi sử dụng đúng; **chi tiết bucket, table hay thuật toán tìm kiếm không phải bảo đảm của Java**.
+The table does not imply every `Set.copyOf` implementation uses the exact same hash table layout. The API contract only specifies observable behavior under proper use; **buckets, tables, or lookup algorithms are not Java guarantees**.
 
-## 3. `equals`, `hashCode` và ý nghĩa “hai phần tử trùng”
+## 3. `equals`, `hashCode`, and What "Two Duplicate Elements" Means
 
-### 3.1. `equals` định nghĩa bằng nhau theo giá trị hoặc định danh nghiệp vụ
+### 3.1. `equals` Defines Equality by Value or Business Identity
 
-Các implementation của `Set` thường hiểu phần tử trùng dựa trên quan hệ `equals`. Nếu hai đối tượng `a` và `b` bằng nhau, Set không được chứa cả hai như hai phần tử phân biệt theo hợp đồng Set khi trạng thái phần tử ổn định.
+`Set` implementations generally define duplicate elements using the `equals` relation. If two objects `a` and `b` are equal, a Set must not hold both as two distinct elements under the Set contract while element state is stable.
 
 ```java
 record TagKey(String code) {}
@@ -81,19 +81,19 @@ var b = new TagKey("A");
 System.out.println(a.equals(b)); // true
 ```
 
-`record` trong ví dụ có thành phần `String` bất biến, nên định nghĩa `equals`/`hashCode` sinh tự động của record ổn định miễn đối tượng giữ nguyên cấu trúc như thiết kế. Khai báo record trên là đoạn minh họa có thể đặt ở cấp lớp; để chạy riêng cần đặt vào một lớp/tệp thích hợp.
+The `record` in the example has an immutable `String` component, so its auto-generated `equals`/`hashCode` remain stable as long as the object keeps its designed structure. The record declaration above is an illustrative snippet that can sit at class level; to run standalone, place it in an appropriate class/file.
 
-Khi lớp tự định nghĩa `equals`, hãy bảo đảm quan hệ bằng nhau hợp lý: phản xạ, đối xứng, bắc cầu, nhất quán khi những thông tin tham gia so sánh chưa đổi và `x.equals(null)` luôn `false`.
+When a class defines `equals` itself, ensure a sound equivalence relation: reflexive, symmetric, transitive, consistent while comparison data has not changed, and `x.equals(null)` always `false`.
 
-### 3.2. `hashCode` phải nhất quán với `equals`
+### 3.2. `hashCode` Must Be Consistent with `equals`
 
-Quy tắc cơ bản:
+Fundamental rules:
 
-- Nếu `a.equals(b)` là `true`, phải có `a.hashCode() == b.hashCode()`.
-- Nếu hash code bằng nhau, **không** có nghĩa hai đối tượng buộc phải `equals` nhau: va chạm mã băm là hợp lệ.
-- Với các cấu trúc tra cứu dựa trên mã băm, mã băm và quan hệ bằng nhau của phần tử cần ổn định **trong suốt thời gian phần tử là thành viên**.
+- If `a.equals(b)` is `true`, `a.hashCode() == b.hashCode()` must hold.
+- Equal hash codes do **not** mean two objects must be `equals`: hash collisions are valid.
+- For hash-based lookup structures, an element's hash code and equality relation must remain stable **for as long as the element is a member**.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -108,48 +108,48 @@ public int hashCode() {
 }
 ```
 
-Nếu `code` đổi từ `"A"` sang `"B"`, `hashCode()` cũng đổi; đối tượng có thể trở nên bằng một phần tử khác vốn đã có trong Set. Dù chính phương thức `rename` hợp lệ theo quy tắc của class, việc dùng đối tượng này làm **phần tử của Set đang hoạt động** có thể làm hỏng các giả định ngữ nghĩa.
+If `code` changes from `"A"` to `"B"`, `hashCode()` changes too; the object can become equal to another element already in the Set. Even though `rename` itself is valid under the class's rules, using this object as an **element of an active Set** breaks semantic assumptions.
 
-### 3.3. Không phải mọi trường mutable đều nguy hiểm như nhau
+### 3.3. Not Every Mutable Field Is Equally Dangerous
 
-Một đối tượng có thể chứa:
+An object can contain:
 
-- `id` cố định, dùng trong `equals`/`hashCode`.
-- `displayLabel` có thể đổi, **không** tham gia `equals`/`hashCode`.
+- A fixed `id`, used in `equals`/`hashCode`.
+- A modifiable `displayLabel`, **not** participating in `equals`/`hashCode`.
 
-Trong trường hợp đó, thay `displayLabel` không làm đối tượng trở nên bằng một đối tượng khác hoặc đổi mã băm. Đây thường là thiết kế chấp nhận được cho nhu cầu tập hợp theo **định danh ổn định**. Nhưng Set vẫn không deep-immutable: người dùng khác có thể quan sát tên hiển thị mới qua đối tượng phần tử.
+In that case, changing `displayLabel` neither makes the object equal to another object nor alters its hash code. This is often an acceptable design for sets keyed by **stable identity**. Still, the Set is not deeply immutable: other consumers can observe the new display name through the element object.
 
-**Tránh lỗi thiết kế:** dùng `equals` chỉ theo `id` nhưng tính `hashCode` theo cả `id` và `displayLabel` sẽ vi phạm hợp đồng nếu hai đối tượng có cùng `id` và nhãn khác nhau: bằng nhau nhưng có thể khác hash. Các trường mà `hashCode` sử dụng phải phù hợp với logic bằng nhau.
+**Avoid this design bug:** implementing `equals` using only `id` while computing `hashCode` from both `id` and `displayLabel` violates the contract if two objects share `id` with different labels: they are equal yet can have different hashes. The fields used by `hashCode` must align with the equality logic.
 
-## 4. Điều gì xảy ra khi một khóa thay đổi trong Set?
+## 4. What Happens When a Key Mutates Inside a Set?
 
-Giả sử tại thời điểm tạo tập có ba phần tử:
+Suppose at set creation time there are three elements:
 
 ```text
 A    B    C
-(3 khóa phân biệt theo equals và hashCode)
+(3 distinct keys under equals and hashCode)
 ```
 
-Sau đó một nơi khác sửa đối tượng `A` thành mã `B`:
+Later, somewhere else mutates object `A` to code `B`:
 
 ```text
 B    B    C
-(3 tham chiếu vẫn tồn tại, nhưng nay có hai phần tử bằng nhau)
+(3 references still exist, yet now two elements are equal)
 ```
 
-Tập không tự nhận biết và chạy lại quá trình khử trùng. Vì vậy:
+The set does not detect this and re-run deduplication. Consequently:
 
-- `size()` có thể vẫn báo số phần tử theo cấu trúc cũ, dù các giá trị hiện tại nay trùng theo `equals`.
-- Tìm kiếm bằng `contains` với một đối tượng mới bằng phần tử đã sửa có thể có kết quả bất ngờ; không được viết code phụ thuộc nó.
-- Nếu một implementation dựa vào vị trí/bảng băm tính lúc tạo tập, mã băm mới có thể không phù hợp vị trí cũ, dẫn tới không tìm được phần tử dù iterator vẫn thấy nó.
-- Phép so sánh hai Set hoặc những xử lý giả định các khóa phân biệt có thể trở nên không đáng tin.
-- `Set.copyOf` cấm sửa tập qua `remove`/`add`; không thể “chữa trực tiếp” bằng việc xóa rồi thêm trên chính kết quả.
+- `size()` can still report the element count from the old structure, even though current values now collide under `equals`.
+- Searching with `contains` using a new object equal to the mutated element can produce unexpected results; do not write code depending on it.
+- If an implementation relies on slots/hash tables computed at creation, the new hash may not match the old slot, causing the element not to be found even though iteration still visits it.
+- Comparisons between two Sets or logic assuming distinct keys can become unreliable.
+- `Set.copyOf` forbids editing the set via `remove`/`add`; you cannot "fix it in place" by removing and re-adding on the result itself.
 
-Quan trọng: **không khẳng định cụ thể `contains` chắc chắn trả `false` hay `true` ở mọi JDK sau mutation**. Khi trạng thái bằng nhau của phần tử đổi trong Set, hợp đồng Set không xác định hành vi. Mục đích bài học là **tránh tình trạng đó**, không học thuộc một kết quả phụ thuộc cấu trúc nội bộ.
+Important: **do not assert specifically that `contains` always returns `false` or `true` on every JDK after mutation**. When an element's equality state changes inside a Set, the Set contract leaves behavior undefined. The goal of this lesson is to **prevent that situation**, not memorize an outcome tied to internal layout.
 
-## 5. Chương trình Java 17+: một Set không cho sửa vẫn có thể chứa hai khóa bằng nhau sau mutation
+## 5. Java 17+ Program: An Unmodifiable Set Can Still Hold Two Equal Keys After Mutation
 
-Tạo file **`MutableEqualityDemo.java`**:
+Create the file **`MutableEqualityDemo.java`**:
 
 ```java
 import java.util.List;
@@ -216,14 +216,14 @@ public class MutableEqualityDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 MutableEqualityDemo.java
 java MutableEqualityDemo
 ```
 
-Stdout (cố ý `sorted()` để không phụ thuộc thứ tự lặp của Set):
+Stdout (intentionally `sorted()` so it does not depend on Set iteration order):
 
 ```text
 before=[A, B, C]
@@ -236,38 +236,38 @@ sameReference=true
 addBlocked=true
 ```
 
-Phân tích:
+Analysis:
 
-1. Trước khi đổi, `first`, `second`, `third` phân biệt theo `code`; `Set.copyOf` nhận ba phần tử.
-2. `frozenSet` không cho phép thêm `D`, nhưng caller vẫn giữ tham chiếu `first`.
-3. Gọi `first.rename("B")` đổi một trường được cả `equals` lẫn `hashCode` sử dụng.
-4. `first.equals(second)` trở thành `true`. Iterator của Set vẫn đi qua ba tham chiếu đã chứa, nên bản liệt kê mã sau khi sắp xếp cho `[B, B, C]`.
-5. `sizeAfter` không tự được cập nhật theo quan hệ bằng nhau mới; `addBlocked` xác nhận tập vẫn không cho sửa qua API.
-6. `sameReference=true` cho thấy `Set.copyOf` không tạo clone của `first`.
+1. Before the change, `first`, `second`, and `third` are distinct by `code`; `Set.copyOf` accepts three elements.
+2. `frozenSet` blocks adding `D`, yet the caller still holds the `first` reference.
+3. Calling `first.rename("B")` mutates a field used by both `equals` and `hashCode`.
+4. `first.equals(second)` becomes `true`. The Set's iterator still visits the three stored references, so listing codes after sorting gives `[B, B, C]`.
+5. `sizeAfter` does not auto-update for the new equality relation; `addBlocked` confirms the set remains unmodifiable via its API.
+6. `sameReference=true` shows `Set.copyOf` did not clone `first`.
 
-Ví dụ **không gọi `contains` để khẳng định một giá trị đúng/sai cố định**, vì mục tiêu là minh họa rủi ro theo hợp đồng Java mà không dựa vào cách JDK triển khai bảng băm.
+The example **does not call `contains` to assert a fixed true/false value**, because the goal is to demonstrate the risk under the Java contract without relying on how a JDK implements its hash table.
 
-### 5.1. Đây là vấn đề của đối tượng phần tử, không phải do `var`
+### 5.1. This Is an Element Object Issue, Not a `var` Issue
 
-Bạn có thể khai báo:
+You could declare:
 
 ```java
 Set<MutableKey> frozenSet =
         Set.copyOf(List.of(first, second, third));
 ```
 
-thay vì `var frozenSet = ...`. Rủi ro hoàn toàn không đổi: kiểu biên dịch vẫn là Set chứa các `MutableKey`, và trạng thái của đối tượng vẫn có thể đổi qua tham chiếu khác.
+instead of `var frozenSet = ...`. The risk is completely unchanged: the compile-time type is still a Set of `MutableKey`, and object state can still mutate through another reference.
 
-Tương tự, `final var frozenSet = ...` chỉ ngăn **gán lại biến** `frozenSet`. Nó không làm phần tử bên trong bất biến; `final` không phải cơ chế sao chép sâu.
+Similarly, `final var frozenSet = ...` only prevents **reassigning the variable** `frozenSet`. It does not make elements inside immutable; `final` is not a deep-copy mechanism.
 
-## 6. Thiết kế tốt hơn: định danh ổn định tham gia `equals`/`hashCode`
+## 6. Better Design: A Stable Identifier Participating in `equals`/`hashCode`
 
-Nếu đối tượng thực sự cần có thuộc tính mutable như nhãn hiển thị, hãy xác định **identity key ổn định** để so sánh. Ví dụ:
+If an object genuinely needs mutable attributes such as a display label, identify a **stable identity key** for comparison. For example:
 
-- `id` được gán một lần và không đổi.
-- `displayLabel` được cập nhật nhưng không được đưa vào `equals`/`hashCode`.
+- `id` is assigned once and never changes.
+- `displayLabel` is updated yet excluded from `equals`/`hashCode`.
 
-Tạo **`StableIdentityDemo.java`**:
+Create **`StableIdentityDemo.java`**:
 
 ```java
 import java.util.List;
@@ -320,7 +320,7 @@ public class StableIdentityDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 StableIdentityDemo.java
@@ -335,24 +335,24 @@ lookupByStableId=true
 updatedNote=published
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `id` là `final` và được dùng nhất quán ở `equals`/`hashCode`.
-- Thay `note` không làm thay đổi identity của đối tượng.
-- Set có thể tìm theo một đối tượng `Item` mới cùng `id` trong tình huống hợp lệ này.
-- `updatedNote=published` cũng chứng minh **đối tượng phần tử vẫn mutable** và trạng thái hiển thị qua Set đã thay đổi.
+- `id` is `final` and used consistently in `equals`/`hashCode`.
+- Changing `note` does not alter the object's identity.
+- The Set can look up by a new `Item` object with the same `id` in this valid scenario.
+- `updatedNote=published` also proves **the element object remains mutable** and the state visible via the Set has changed.
 
-Giải pháp có điều kiện: `id` phải thật sự **ổn định, không null theo hợp đồng và duy nhất trong phạm vi nghiệp vụ cần xét**. Trường `final String id` chỉ an toàn nếu code không để giá trị không hợp lệ lọt vào; với object tham chiếu mutable được đặt trong trường `final`, bản thân `final` không bảo vệ nội dung sâu.
+Conditional caveat: `id` must truly be **stable, non-null by contract, and unique within the relevant business scope**. A `final String id` field is only safe if code does not allow invalid values in; with a mutable reference object placed in a `final` field, `final` itself does not protect deep contents.
 
-Nếu nghiệp vụ quy định hai đối tượng bằng nhau dựa trên **toàn bộ trạng thái**, không thể tùy tiện bỏ trường mutable khỏi `equals` chỉ để Set hoạt động. Khi ấy cần chuyển sang immutable snapshot hoặc một cấu trúc quản lý vòng đời khác.
+If business rules define two objects as equal based on **their entire state**, you cannot arbitrarily drop mutable fields from `equals` just to make a Set work. In that case, switch to immutable snapshots or a different lifecycle-management structure.
 
-## 7. Record là bất biến nông, vẫn cần xét các component mutable
+## 7. Records Are Shallowly Immutable; Mutable Components Still Need Attention
 
-Java `record` tự cung cấp `equals`/`hashCode` dựa trên các component. Record không cho gán lại các trường component theo cách thông thường, nhưng **tham chiếu `final` đến một collection mutable không biến collection đó thành bất biến**.
+Java `record`s automatically provide `equals`/`hashCode` based on their components. A record does not permit reassigning component fields normally, yet **a `final` reference to a mutable collection does not make that collection immutable**.
 
-Ví dụ sau tạo record chứa `List<String>`. `List.hashCode()` và `List.equals()` phụ thuộc phần tử trong danh sách; sửa list từ bên ngoài có thể làm mã băm của record thay đổi.
+The following example creates a record containing a `List<String>`. `List.hashCode()` and `List.equals()` depend on the list's elements; mutating the list externally can cause the record's hash code to change.
 
-Tạo **`RecordMutationDemo.java`**:
+Create **`RecordMutationDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -396,7 +396,7 @@ public class RecordMutationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 RecordMutationDemo.java
@@ -412,21 +412,21 @@ safeHashStable=true
 safeNames=[An]
 ```
 
-Phân tích:
+Analysis:
 
-- `Team` giữ nguyên tham chiếu `mutableNames`. `List` thay đổi làm `hashCode` của record thay đổi theo.
-- `Set.copyOf(List.of(team))` **không** sao chép sâu record hay list nằm trong record.
-- Trong `SafeTeam`, compact constructor thay danh sách đầu vào bằng `List.copyOf(names)`, ngăn code bên ngoài thêm/xóa phần tử qua tham chiếu `external` làm thay đổi component của record.
-- Kết quả an toàn trong ví dụ vì các phần tử của list là `String`, vốn bất biến. Nếu component là `List<MutableUser>` mà `MutableUser.equals/hashCode` phụ thuộc thuộc tính mutable, `List.copyOf` vẫn **chưa** giải quyết tính bất biến sâu.
+- `Team` keeps the `mutableNames` reference directly. Changes to the `List` cause the record's `hashCode` to change along with it.
+- `Set.copyOf(List.of(team))` **does not** deep-copy the record or the list inside the record.
+- In `SafeTeam`, the compact constructor replaces the input list with `List.copyOf(names)`, preventing external code from adding/removing elements through `external` to alter the record's component.
+- The result is safe in the example because the list elements are `String`, which is immutable. If a component is `List<MutableUser>` where `MutableUser.equals`/`hashCode` depend on mutable properties, `List.copyOf` still **does not** solve deep immutability.
 
-**Đừng hiểu “record” là mặc định deep immutable.** Điều cần giữ ổn định là toàn bộ dữ liệu mà phép bằng nhau và mã băm sử dụng, kể cả các đối tượng/collection lồng nhau.
+**Do not assume "record" means deeply immutable by default.** What must stay stable is all data used by equality and hashing, including nested objects and collections.
 
-## 8. Cách thiết kế tốt: lưu giá trị khóa bất biến vào Set
+## 8. Good Design: Store Immutable Key Values in the Set
 
-Khi chỉ cần truy vấn tập hợp mã, trạng thái hoặc khóa, có thể chuyển dữ liệu đầu vào mutable thành một **giá trị khóa bất biến** trước khi gọi `Set.copyOf`:
+When you only need to query a set of codes, statuses, or keys, you can transform mutable input data into an **immutable key value** before calling `Set.copyOf`:
 
 ```java
-// Đoạn minh họa bên trong một lớp/phương thức phù hợp.
+// Illustrative snippet inside an appropriate class/method.
 record UserKey(String id) {}
 
 var sourceUserIds = java.util.List.of("U1", "U2");
@@ -437,13 +437,13 @@ var keys = java.util.Set.copyOf(
 );
 ```
 
-Đoạn này dùng `UserKey` chứa `String` bất biến; nếu business ID được giữ ổn định, giá trị Set không phụ thuộc một đối tượng User mutable ngoài tập. `Set.copyOf` nhận `List<UserKey>`, còn `Set<UserKey>` là kết quả. Thứ tự Set không được bảo đảm; nếu cần xuất danh sách có thứ tự, hãy sắp xếp khi trình bày.
+This snippet uses `UserKey` holding an immutable `String`; as long as business IDs are kept stable, Set values do not depend on a mutable `User` object outside the set. `Set.copyOf` accepts `List<UserKey>`, and `Set<UserKey>` is the result. Set order is not guaranteed; if an ordered list must be output, sort for presentation.
 
-Với đối tượng có nhiều trường quyết định `equals`, có thể xây một immutable **snapshot/key object** chỉ chứa các dữ liệu đó theo hợp đồng nghiệp vụ. Tránh đưa trực tiếp các bean mutable phức tạp vào Set khi không kiểm soát được nơi nào có thể đổi khóa.
+For objects with multiple fields determining `equals`, you can build an immutable **snapshot/key object** containing only those fields according to the business contract. Avoid placing complex mutable beans directly into a Set when you cannot control where keys might be modified.
 
-### 8.1. Validate trước khi đóng băng
+### 8.1. Validate Before Freezing
 
-Một khóa đáng tin còn cần dữ liệu đầu vào hợp lệ:
+A trustworthy key also needs valid input data:
 
 ```java
 record UserKey(String id) {
@@ -456,25 +456,25 @@ record UserKey(String id) {
 }
 ```
 
-Đây là **định nghĩa thay thế** của `UserKey` cho tình huống cần validate, không được ghép cùng tên với record ở đoạn trước trong cùng scope. Nó bảo đảm ID không `null` và không trắng; các quy tắc định danh khác tùy nhu cầu thực tế. `Set.copyOf` từ chối phần tử `null`, nhưng không tự xác thực nội dung trường `id` bên trong từng object.
+This is an **alternative definition** of `UserKey` for scenarios needing validation; do not combine it with the earlier record of the same name in the same scope. It ensures the ID is non-`null` and non-blank; other identifier rules depend on real needs. `Set.copyOf` rejects `null` elements, yet does not validate internal `id` fields inside each object.
 
-### 8.2. Nếu đối tượng cần sửa, hãy quản lý vòng đời có chủ đích
+### 8.2. If Objects Need Modification, Manage Lifecycle Intentionally
 
-Có hai hướng thường gặp:
+There are two common approaches:
 
-1. **Thay đổi object ngoài Set:** tạo khóa immutable hoặc snapshot, rồi xây Set từ snapshot. Thay trạng thái của object gốc không thay giá trị khóa đã lưu.
-2. **Thay đổi tập thành viên sau mỗi cập nhật:** tạo một Set **mới** từ những giá trị đã chuẩn hóa/snapshot, thay tham chiếu Set của phía quản lý. Không cố `add`/`remove` trên Set do `Set.copyOf` trả về.
+1. **Mutating objects outside the Set:** create immutable keys or snapshots, then build the Set from those snapshots. Mutating the original object's state does not alter the stored key values.
+2. **Changing membership after each update:** build a **new** Set from the normalized/snapshot values and swap the Set reference held by the owner. Do not attempt `add`/`remove` on the Set returned by `Set.copyOf`.
 
-Nếu đang dùng một `HashSet` mutable, một quy trình có thể là **xóa phần tử theo khóa cũ trước khi đổi thông tin dùng để hash**, rồi thêm lại theo khóa mới. Nhưng đây là cách vận hành collection mutable có kỷ luật, **không áp dụng trực tiếp** cho `Set.copyOf` vì nó không cho sửa. Cũng đừng chờ đến sau mutation mới gọi `remove` rồi giả định sẽ tìm thấy phần tử cũ: bảng băm có thể đã không còn tìm đúng vị trí.
+If using a mutable `HashSet`, a disciplined workflow is to **remove the element under its old key before changing hash-related info**, then re-add it under the new key. However, this is a disciplined mutable-collection practice and **does not apply directly** to `Set.copyOf` because it is unmodifiable. Also, do not wait until after mutation to call `remove` assuming the old element will be found: the hash table may no longer locate the slot.
 
-## 9. Phần tử trùng khi sao chép và khi thay đổi sau sao chép
+## 9. Duplicate Elements When Copying and When Mutating After Copying
 
-### 9.1. Trùng ngay từ nguồn
+### 9.1. Duplicates Present in the Source
 
-Giả sử hai đối tượng khác nhau nhưng `equals` coi chúng bằng nhau:
+Suppose two distinct objects are considered equal by `equals`:
 
 ```java
-// Giả sử MutableKey.equals/hashCode chỉ dựa vào code:
+// Suppose MutableKey.equals/hashCode rely only on code:
 var a = new MutableKey("K");
 var b = new MutableKey("K");
 var copied = java.util.Set.copyOf(java.util.List.of(a, b));
@@ -482,19 +482,19 @@ var copied = java.util.Set.copyOf(java.util.List.of(a, b));
 System.out.println(copied.size()); // 1
 ```
 
-`Set.copyOf` giữ một đại diện từ nhóm trùng, **không hứa là `a` hay `b`**. Nếu chúng mang các thuộc tính khác không tham gia `equals` (như nhãn, thời gian tạo), đừng chọn `Set.copyOf` làm cơ chế quyết định “giữ bản ghi nào”.
+`Set.copyOf` retains one representative from the duplicate group, **without promising `a` or `b`**. If they carry other attributes not in `equals` (such as labels or creation time), do not pick `Set.copyOf` as the mechanism deciding "which record to keep".
 
-Nếu nghiệp vụ cần ưu tiên bản ghi mới nhất hoặc bản ghi chất lượng cao hơn, hãy **quy định rõ logic khử trùng trước** (ví dụ Map theo ID với hàm giải quyết trùng có chủ đích), sau đó sao chép những giá trị mong muốn.
+If business logic must prefer the newest or higher-quality record, **specify the deduplication logic beforehand** (for instance, a Map by ID with an explicit conflict-resolution function), and then copy the desired values.
 
-### 9.2. Trùng sau khi đã tạo Set
+### 9.2. Duplicates Arising After the Set Is Created
 
-Đây là tình huống khác với `Set.copyOf` nhận nguồn chứa duplicate. `Set.copyOf` đảm bảo xử lý trùng ở **thời điểm nó quan sát các phần tử nguồn**. Nó không theo dõi và tự chạy lại việc loại trùng khi object bên trong bị sửa sau đó.
+This differs from `Set.copyOf` receiving a source with duplicates. `Set.copyOf` ensures duplicate handling **at the moment it inspects source elements**. It does not monitor or re-deduplicate when objects inside are mutated afterward.
 
-Như chương trình ở mục 5, hai phần tử ban đầu có mã `A`, `B` rồi cùng mang mã `B`; tập có thể vẫn báo ba vị trí và không còn đáp ứng kỳ vọng “đang chứa các giá trị phân biệt”. Không được suy diễn rằng vì tập không cho sửa nên phép bằng nhau giữa các phần tử cũng bị đóng băng.
+As in section 5's program, two elements initially having codes `A` and `B` end up both having code `B`; the set can still report three entries and no longer satisfy the expectation of "holding distinct values". Do not infer that because the set is unmodifiable, equality among its elements is frozen too.
 
-### 9.3. Tránh dựa vào thứ tự và identity
+### 9.3. Avoid Relying on Order and Identity
 
-`Set.copyOf` không bảo đảm thứ tự duyệt. Do đó, trong các ví dụ cần kiểm chứng danh sách mã, hãy dùng:
+`Set.copyOf` does not guarantee iteration order. Therefore, in examples that verify lists of codes, use:
 
 ```java
 var sortedCodes = copied.stream()
@@ -503,107 +503,107 @@ var sortedCodes = copied.stream()
         .toList();
 ```
 
-Đó là cách tạo output có thứ tự dựa trên dữ liệu tại thời điểm duyệt, không phải bằng chứng rằng Set bản thân có thứ tự. Khi những object mutable thay đổi giữa lúc duyệt hoặc sắp xếp ở nhiều thread, vẫn cần đồng bộ.
+That produces ordered output from data at iteration time, not proof that the Set itself is ordered. When mutable objects are altered concurrently during iteration or sorting across threads, synchronization is still required.
 
-Đừng dùng `==` để so các Set do `copyOf` trả về. Chỉ dùng `==` có chủ đích trong ví dụ để chứng minh **tham chiếu phần tử** là cùng đối tượng, không dùng nó làm định nghĩa bằng nhau theo nghiệp vụ.
+Do not use `==` to compare Sets returned by `copyOf`. Only use `==` intentionally in examples to demonstrate that **element references** point to the exact same object, not as a business definition of equality.
 
-## 10. `Set.copyOf`, `Collections.unmodifiableSet` và `HashSet` khác nhau ở đâu?
+## 10. How Do `Set.copyOf`, `Collections.unmodifiableSet`, and `HashSet` Differ?
 
-| API / cấu trúc | Cho sửa chính tập? | Phụ thuộc collection nguồn sau khi tạo? | Có đóng băng object phần tử? |
+| API / Structure | Allows Modifying the Set Itself? | Depends on Source Collection After Creation? | Freezes Element Objects? |
 | --- | --- | --- | --- |
-| `Set.copyOf(collection)` | Không | Không phản ánh trực tiếp thao tác thêm/xóa nguồn; có thể giữ cùng object phần tử | Không |
-| `Collections.unmodifiableSet(set)` | Không qua view | Là **view**, thường phản ánh thay đổi của tập nền | Không |
-| `new HashSet<>(collection)` | Có | Cấu trúc độc lập với nguồn sau sao chép | Không |
-| `Set.of(elements...)` | Không | Nhận phần tử trực tiếp, không có Collection nguồn | Không |
+| `Set.copyOf(collection)` | No | Does not directly reflect source adds/removes; may keep same element objects | No |
+| `Collections.unmodifiableSet(set)` | Not through the view | Is a **view**, typically reflects changes to the backing set | No |
+| `new HashSet<>(collection)` | Yes | Structure independent of source after copying | No |
+| `Set.of(elements...)` | No | Takes elements directly, no source `Collection` | No |
 
-Các lựa chọn đều không tự làm cho một phần tử mutable trở nên an toàn làm khóa nếu trạng thái tham gia `equals`/`hashCode` thay đổi.
+None of these options automatically makes a mutable element safe as a key if state participating in `equals`/`hashCode` changes.
 
-`HashSet` cho phép sửa chính tập, nhưng nó cũng dựa trên `equals`/`hashCode`. Nếu người dùng thay đổi hash key của phần tử lúc nó vẫn nằm trong HashSet, việc gọi `contains`/`remove` có thể gặp lỗi tương tự. **Thay Set.copyOf bằng HashSet không chữa lỗi thiết kế key mutable.**
+`HashSet` permits modifying the set itself, yet it also relies on `equals`/`hashCode`. If you mutate an element's hash key while it sits in a `HashSet`, calling `contains`/`remove` can fail similarly. **Replacing `Set.copyOf` with `HashSet` does not fix a mutable-key design flaw.**
 
-`Collections.unmodifiableSet(set)` cũng không phải cơ chế deep freeze. Nó chỉ chặn thao tác qua view; một tham chiếu khác vẫn có thể sửa tập nền hoặc các đối tượng phần tử.
+`Collections.unmodifiableSet(set)` is not a deep-freeze mechanism either. It only blocks edits through the view; another reference can still modify the backing set or element objects.
 
-Nếu mục tiêu là tập độc lập về cấu trúc với nguồn và không cho thêm/xóa, `Set.copyOf` thích hợp. Nếu mục tiêu là phần tử bất biến về mặt nghiệp vụ, cần giải quyết tại **kiểu phần tử và dữ liệu dùng để so sánh**.
+If the goal is a set structurally independent of the source that forbids adding/removing, `Set.copyOf` is suitable. If the goal is business-immutable elements, solve it at the **element type and comparison data level**.
 
-## 11. Khi nghi ngờ lỗi, kiểm tra gì?
+## 11. What to Check When Suspecting a Bug?
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
-- Có phần tử thấy được khi duyệt, nhưng kiểm tra `contains` sau cập nhật khóa cho kết quả bất ngờ.
-- `size()` không khớp với số mã/giá trị phân biệt quan sát được sau khi dữ liệu thay đổi.
-- Hai đối tượng cùng mã sau một thao tác cập nhật, dù lúc xây Set chúng khác nhau.
-- Phép so sánh giữa hai Set thay đổi theo trạng thái của object bên trong.
-- Code nghĩ `Set.copyOf` đã bảo vệ dữ liệu, nhưng trường hoặc collection con của phần tử tiếp tục bị sửa.
+- An element is visible during iteration, yet `contains` after a key update gives unexpected results.
+- `size()` does not match the count of distinct codes/values observed after data changes.
+- Two objects share the same code after an update operation, even though they differed when the Set was built.
+- Comparisons between two Sets vary with internal object state.
+- Code assumes `Set.copyOf` protected the data, yet fields or child collections of elements continue to be mutated.
 
-Quy trình gỡ lỗi:
+Debugging procedure:
 
-1. Xác định **kiểu thực tế của phần tử** và cài đặt `equals`, `hashCode`; xem cả trường lồng nhau mà chúng gọi tới.
-2. Xác định object có được sửa **sau khi đặt vào Set** không; đặc biệt qua alias từ collection nguồn, cache, một service khác hoặc một getter trả object mutable.
-3. Ghi lại các trường tham gia so sánh và mã băm **trước/sau** thay đổi ở môi trường thử nghiệm phù hợp.
-4. Đối chiếu `equals` giữa các phần tử và kiểm tra có hai phần tử mới trở nên bằng nhau không.
-5. Duyệt Set để kiểm tra các tham chiếu hiện có; tránh khẳng định kết quả cụ thể của `contains` trong trạng thái đã vi phạm hợp đồng.
-6. Xây ví dụ tối thiểu có thể chạy, ví dụ mã ở mục 5, với output được sắp xếp để loại ảnh hưởng thứ tự duyệt.
-7. Thiết kế lại key/snapshot và chạy lại test với cấu trúc ổn định, thay vì dựa vào việc JVM nào “có vẻ vẫn chạy đúng”.
+1. Identify the **actual element type** and its `equals`/`hashCode` implementations; check nested fields they invoke too.
+2. Determine whether objects are mutated **after being placed in the Set**; especially via aliases from the source collection, caches, another service, or getters returning mutable objects.
+3. Log fields participating in comparison and hash codes **before/after** mutation in a suitable test environment.
+4. Compare `equals` across elements and check whether two elements newly became equal.
+5. Iterate the Set to inspect existing references; avoid asserting a specific `contains` outcome in a contract-violated state.
+6. Build a minimal runnable reproduction, such as section 5's code, with sorted output to eliminate iteration-order noise.
+7. Redesign keys/snapshots and re-run tests with a stable structure, instead of relying on whichever JVM "happens to work".
 
-**Cẩn trọng về logging:** không cần xuất thông tin định danh nhạy cảm của khách hàng vào log thật chỉ để debug. Trong bài minh họa, giá trị giả `A`/`B`/`C` đủ chứng minh cơ chế.
+**Logging caution:** do not print sensitive customer identifiers into production logs just to debug. In illustrative lessons, dummy values like `A`/`B`/`C` are enough to prove the mechanism.
 
-### 11.1. Test đúng bất biến nghiệp vụ
+### 11.1. Testing True Business Invariants
 
-Một số test hữu ích:
+Useful tests include:
 
-- Các object khác nhau nhưng cùng **ID ổn định** phải `equals` và có cùng `hashCode`.
-- Thay một trường hiển thị **không thuộc identity** không được làm `equals`/`hashCode` thay đổi.
-- Nếu thiết kế immutable snapshot, thay đổi collection/đối tượng nguồn sau khi tạo phải không làm các trường dùng cho identity của snapshot thay đổi.
-- `Set.copyOf` từ chối `null` và không cho `add`/`remove`; đây là hợp đồng API riêng.
-- Không viết test kỳ vọng thứ tự duyệt của `Set.copyOf`.
-- Không viết test kỳ vọng `contains` luôn `false` sau khi mutation gây sai hợp đồng; điều cần kiểm thử là code **không cho phép mutation ấy xảy ra** đối với khóa đang được dùng.
+- Distinct objects sharing the same **stable ID** must satisfy `equals` and have the same `hashCode`.
+- Changing a display field **outside identity** must not alter `equals`/`hashCode`.
+- If designing immutable snapshots, modifying the source collection/objects after creation must not alter the snapshot's identity fields.
+- `Set.copyOf` rejects `null` and forbids `add`/`remove`; that is a separate API contract.
+- Do not write tests expecting a specific `Set.copyOf` iteration order.
+- Do not write tests expecting `contains` to always return `false` after a contract-breaking mutation; what should be tested is that the code **prevents such mutation from occurring** on active keys.
 
-## 12. Truy cập đồng thời càng làm rủi ro khó phát hiện
+## 12. Concurrent Access Makes the Risk Harder to Detect
 
-Nếu nhiều thread cùng đọc Set và thay đổi các object phần tử, người dùng có thể gặp các trạng thái khó tái hiện: một thread tính hash trong lúc thread khác đổi trường tham gia `equals`, hoặc việc duyệt thấy một thời điểm trong khi phép tìm kiếm quan sát trạng thái khác.
+If multiple threads concurrently read a Set and mutate element objects, users can encounter hard-to-reproduce states: one thread computes a hash while another mutates a field used in `equals`, or iteration sees one point in time while a lookup observes a different state.
 
-`Set.copyOf` không tự quản lý đồng bộ của object phần tử. Nó không làm:
+`Set.copyOf` does not manage synchronization of element objects. It does not make:
 
-- Trạng thái của phần tử immutable.
-- Việc sửa thuộc tính của phần tử trở nên atomic.
-- Các giá trị quan sát qua nhiều trường nhất quán.
-- Mọi phép xử lý ở nhiều thread tự động thread-safe.
+- Element state immutable.
+- Element property mutations atomic.
+- Observed values across multiple fields consistent.
+- Multi-threaded processing automatically thread-safe.
 
-Với dữ liệu chia sẻ, ưu tiên **immutable key/value**, publication đúng cách và cơ chế đồng bộ thích hợp cho các phần còn mutable. Nếu xây snapshot từ collection nguồn đang bị sửa đồng thời, cần quản lý cách đọc nguồn để đảm bảo dữ liệu nhất quán theo yêu cầu ứng dụng. Chỉ gọi `Set.copyOf` không thay thế thiết kế concurrency.
+For shared data, prefer **immutable keys/values**, proper safe publication, and suitable synchronization for any remaining mutable parts. When taking snapshots from a source collection being mutated concurrently, manage how the source is read to ensure data consistency per application needs. Calling `Set.copyOf` alone does not replace concurrency design.
 
-## 13. Những ngộ nhận phổ biến
+## 13. Common Misconceptions
 
-| Ngộ nhận | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “`Set.copyOf` immutable nên phần tử không thể đổi.” | Chỉ Set không cho sửa; phần tử có thể là cùng tham chiếu tới object mutable |
-| “`final var result = Set.copyOf(...)` giải quyết được.” | `final` ngăn gán lại biến, không đóng băng object phần tử |
-| “Sửa trường hash thì `contains` chắc chắn trả `false`.” | Hành vi không xác định theo hợp đồng; không dựa vào kết quả cố định |
-| “Nếu `Set.copyOf` được tạo từ List, thứ tự luôn như List.” | Không có bảo đảm thứ tự lặp của Set kết quả |
-| “Dù phần tử đổi, Set sẽ tự khử trùng lại.” | Không có cơ chế tự cập nhật quan hệ bằng nhau của object sau khi sao chép |
-| “Record luôn deep immutable.” | Record có thể giữ collection hoặc object mutable ở component |
-| “`List.copyOf` trong record xử lý mọi nested mutable object.” | Chỉ bảo vệ cấu trúc List; phần tử nested mutable vẫn có thể ảnh hưởng equals/hash |
-| “`HashSet` mutable nên sửa hash của phần tử khi đang trong set là ổn.” | HashSet cũng cần key ổn định trong thời gian membership |
-| “Chỉ cần sửa `hashCode`, không cần xem `equals`.” | Hai phương thức phải nhất quán; bằng nhau thì cùng mã băm |
-| “Copy source sẽ tạo bản sao sâu của từng phần tử.” | `Set.copyOf` không clone object phần tử |
-| “Nếu có duplicate, Set luôn giữ bản ghi đầu tiên.” | `Set.copyOf` chọn đại diện không xác định giữa phần tử trùng |
-| “`Set.copyOf` là thread-safe cho mọi object phần tử.” | Không có bảo đảm đồng bộ cho trạng thái mutable bên trong |
+| "`Set.copyOf` is immutable, so elements cannot change." | Only the Set is unmodifiable; elements can still be shared references to mutable objects |
+| "`final var result = Set.copyOf(...)` solves it." | `final` prevents reassigning the variable, not mutating element objects |
+| "Changing a hash field guarantees `contains` returns `false`." | Behavior is undefined per contract; do not rely on a fixed outcome |
+| "If `Set.copyOf` is created from a List, order always matches the List." | There is no guarantee on iteration order of the resulting Set |
+| "Even if elements change, the Set will re-deduplicate itself." | There is no mechanism re-evaluating object equality after copying |
+| "Records are always deeply immutable." | Records can hold mutable collections or objects in components |
+| "`List.copyOf` inside a record handles all nested mutable objects." | Only protects the List structure; nested mutable elements can still affect `equals`/hash |
+| "`HashSet` is mutable, so changing an element's hash while in the set is fine." | `HashSet` also requires stable keys during membership |
+| "Only fixing `hashCode` is enough, no need to check `equals`." | Both methods must be consistent; equal objects must share the same hash code |
+| "Copying the source creates a deep copy of every element." | `Set.copyOf` does not clone element objects |
+| "If duplicates exist, the Set always keeps the first record." | `Set.copyOf` picks an unspecified representative among duplicates |
+| "`Set.copyOf` is thread-safe for all element objects." | No synchronization guarantee for internal mutable state |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-### Bài 1 — Xác định vấn đề
+### Exercise 1 — Identify the Issue
 
-Một lớp `Product` dùng `sku` và `price` trong `equals`/`hashCode`. Tạo:
+A `Product` class uses `sku` and `price` in `equals`/`hashCode`. Create:
 
 ```java
 var products = Set.copyOf(sourceProducts);
 ```
 
-Sau đó một chỗ khác cập nhật `price` của một `Product` nằm trong tập. Điều gì nguy hiểm?
+Later, another place updates the `price` of a `Product` sitting in the set. What is dangerous?
 
-**Đáp án:** vì giá nằm trong định nghĩa bằng nhau và hash, cập nhật có thể làm hash và quan hệ bằng nhau thay đổi khi phần tử đang nằm trong Set. Hợp đồng Set không xác định hành vi khi equals thay đổi theo cách đó. Nếu identity sản phẩm là `sku` ổn định theo nghiệp vụ, cân nhắc chỉ dựa vào `sku`; nếu giá là một phần giá trị cần so sánh, dùng immutable snapshot mang giá đó.
+**Answer:** Because `price` is part of the equality and hash definition, updating it can alter the hash and equality relation while the element is in the Set. The Set contract leaves behavior undefined when `equals` changes that way. If product identity is a stable `sku` in business rules, consider relying solely on `sku`; if price is part of the comparable value, use an immutable snapshot carrying that price.
 
-### Bài 2 — Phân biệt unmodifiable và immutable
+### Exercise 2 — Distinguish Unmodifiable and Immutable
 
-Cho:
+Given:
 
 ```java
 var builder = new StringBuilder("A");
@@ -611,17 +611,17 @@ var set = Set.copyOf(List.of(builder));
 builder.append("B");
 ```
 
-Tại sao `set.iterator().next().toString()` có thể cho `"AB"`?
+Why can `set.iterator().next().toString()` yield `"AB"`?
 
-**Đáp án:** Set giữ cùng `StringBuilder`, không clone đối tượng. `StringBuilder` dùng identity-based `Object.equals/hashCode` vì không ghi đè, nên thay nội dung builder không làm chính hai phương thức đó đổi theo nội dung; nhưng giá trị nhìn thấy qua Set vẫn đổi. Đây là minh họa tính *shallow*, khác trường hợp khóa dùng nội dung mutable trong `equals/hashCode`.
+**Answer:** The Set holds the same `StringBuilder` without cloning it. `StringBuilder` uses identity-based `Object.equals`/`hashCode` because it does not override them, so mutating its content does not change those two methods by content; yet the value observed through the Set still changes. This illustrates *shallow* copying, distinct from keys using mutable content in `equals`/`hashCode`.
 
-### Bài 3 — Vì sao `size` không phản ánh khóa mới?
+### Exercise 3 — Why Does `size` Not Reflect the New Key?
 
-Một Set được tạo từ các object có mã `A`, `B`, `C`. Sau đó mã của `A` bị đổi thành `B` và `equals` dựa trên mã. Vì sao kích thước không nhất thiết giảm còn 2?
+A Set is created from objects with codes `A`, `B`, `C`. Later `A`'s code is changed to `B`, and `equals` relies on code. Why does the size not necessarily drop to 2?
 
-**Đáp án:** Set không tự quét các phần tử để khử trùng sau mutation. Trạng thái mới vi phạm giả định ổn định của quan hệ bằng nhau. Kích thước cấu trúc có thể vẫn là 3, như chương trình ở mục 5.
+**Answer:** The Set does not re-scan elements to deduplicate after mutation. The new state violates the equality stability assumption. The structural size can remain 3, as shown in section 5's program.
 
-### Bài 4 — Record có List mutable
+### Exercise 4 — Record with a Mutable List
 
 ```java
 record Group(List<String> names) {}
@@ -631,41 +631,41 @@ var set = Set.copyOf(List.of(group));
 names.add("Binh");
 ```
 
-Nếu record dùng `equals/hashCode` tự sinh, rủi ro gì?
+If the record uses auto-generated `equals`/`hashCode`, what is the risk?
 
-**Đáp án:** record so sánh component `names`; List có `equals/hashCode` phụ thuộc phần tử. Sau `names.add`, hash và quan hệ bằng nhau của `group` có thể đổi. Dùng defensive copy `names = List.copyOf(names)` trong constructor và phần tử bất biến để giữ giá trị ổn định.
+**Answer:** The record compares the `names` component; `List`'s `equals`/`hashCode` depend on its elements. After `names.add`, `group`'s hash and equality relation can change. Use a defensive copy `names = List.copyOf(names)` in the constructor alongside immutable elements to keep values stable.
 
-### Bài 5 — Trường không dùng cho identity
+### Exercise 5 — Field Not Used for Identity
 
-Đối tượng `Item` có `final String id` và `String note` mutable; `equals/hashCode` chỉ phụ thuộc `id`. Sau khi cho vào Set, cập nhật `note` có làm hỏng quan hệ thành viên không?
+An `Item` object has a `final String id` and a mutable `String note`; `equals`/`hashCode` depend solely on `id`. After placing it in a Set, does updating `note` break membership?
 
-**Đáp án:** nếu `id` ổn định và việc triển khai equals/hash chỉ dựa trên `id`, thay `note` không làm quan hệ bằng nhau hoặc hash thay đổi; thao tác tra cứu theo `id` vẫn hợp lệ. Tuy nhiên Set không phải deep immutable: người đọc có thể thấy `note` mới và cần đồng bộ nếu đọc/ghi từ nhiều thread.
+**Answer:** As long as `id` is stable and `equals`/hash implementations depend solely on `id`, changing `note` does not alter equality or hash; lookups by `id` remain valid. However, the Set is not deeply immutable: readers can see the updated `note`, and synchronization is needed if read/written across threads.
 
-### Bài 6 — Duplicate trong nguồn
+### Exercise 6 — Duplicates in the Source
 
-Có hai object cùng `code = "X"`, `equals/hashCode` dựa vào code, nhưng mỗi object có nhãn khác nhau. Gọi `Set.copyOf(List.of(a,b))` sẽ giữ nhãn nào?
+Two objects share `code = "X"`, with `equals`/`hashCode` based on `code`, yet each object has a different label. Which label will `Set.copyOf(List.of(a,b))` retain?
 
-**Đáp án:** không có bảo đảm đại diện cụ thể. Không dựa vào thứ tự nguồn để chọn object được giữ. Muốn chọn theo tiêu chí nghiệp vụ, hãy giải quyết trùng trước khi gọi `Set.copyOf`.
+**Answer:** No specific representative is guaranteed. Do not rely on source order to select which object is kept. To choose by business criteria, resolve duplicates before calling `Set.copyOf`.
 
-### Bài 7 — Xử lý khi cần thay ID
+### Exercise 7 — Handling When an ID Needs to Change
 
-Bạn muốn đổi ID của một object đang được dùng làm phần tử khóa của một `Set.copyOf`. Phương án hợp lệ?
+You want to change the ID of an object currently used as a key element in a `Set.copyOf`. What is the valid approach?
 
-**Đáp án:** giữ đối tượng khóa cũ bất biến, tạo giá trị khóa mới và **xây một Set kết quả mới** từ dữ liệu mới được chuẩn hóa. Không sửa trường ID trong object đã nằm trong Set và không cố `remove` trên kết quả `Set.copyOf`. Bên quản lý tập quyết định khi nào chuyển tham chiếu sang snapshot mới.
+**Answer:** Keep the old key object immutable, create a new key value, and **build a new resulting Set** from the updated normalized data. Do not mutate the ID field inside an object already in the Set, and do not try to call `remove` on the `Set.copyOf` result. The set owner decides when to switch references to the new snapshot.
 
-## 15. Checklist áp dụng
+## 15. Application Checklist
 
-Trước khi đưa object vào `Set.copyOf`:
+Before putting objects into `Set.copyOf`:
 
-1. **`equals` dùng những trường nào?** Chúng có thể đổi sau khi object vào Set không?
-2. **`hashCode` có nhất quán với `equals` không?** Các object bằng nhau phải có cùng hash.
-3. **Đối tượng có tham chiếu đến collection/array/object mutable không?** Record và `final` chỉ bảo vệ tham chiếu, không mặc nhiên bảo vệ nội dung.
-4. **Có alias nào ngoài Set vẫn giữ object để sửa không?** Collection nguồn, repository, cache hoặc caller có thể tiếp tục giữ tham chiếu.
-5. **Có cần snapshot các giá trị tham gia identity không?** Nếu có, hãy tạo khóa bất biến, validate và sao chép dữ liệu lồng nhau thích hợp.
-6. **Source có `null` hoặc duplicate không?** `Set.copyOf` từ chối null và giữ đại diện bất kỳ của nhóm trùng.
-7. **Có phụ thuộc thứ tự lặp không?** Nếu có, chọn cấu trúc/mô hình khác hoặc sắp xếp lúc xuất.
-8. **Có luồng nào cùng sửa phần tử hoặc source trong lúc sao chép không?** Thiết kế phối hợp truy cập rõ ràng.
-9. **Có test khẳng định invariant trước/sau thao tác cập nhật hợp lệ không?** Tránh test phụ thuộc hành vi không xác định sau mutation.
-10. **Có thực sự cần lưu toàn bộ object vào Set không?** Đôi khi lưu immutable ID/value object đơn giản hơn và an toàn hơn.
+1. **Which fields does `equals` use?** Can they change after the object enters the Set?
+2. **Is `hashCode` consistent with `equals`?** Equal objects must have the same hash.
+3. **Does the object hold references to mutable collections/arrays/objects?** `record` and `final` only guard references, not automatically their contents.
+4. **Do any aliases outside the Set still hold the object for mutation?** Source collections, repositories, caches, or callers may retain references.
+5. **Do values participating in identity need a snapshot?** If so, create an immutable key, validate it, and copy nested data appropriately.
+6. **Can the source contain `null` or duplicates?** `Set.copyOf` rejects `null` and retains an arbitrary representative of duplicate groups.
+7. **Is anything depending on iteration order?** If yes, pick a different structure/model or sort on output.
+8. **Are other threads mutating elements or the source during copying?** Design explicit access coordination.
+9. **Do tests verify invariants before/after valid update operations?** Avoid tests relying on undefined behavior after mutation.
+10. **Is storing the entire object in the Set really necessary?** Sometimes storing an immutable ID/value object is simpler and safer.
 
-**Ghi nhớ:** `Set.copyOf` tạo một **Set không cho sửa** và bảo toàn các *tham chiếu phần tử*, không đóng băng nội dung của chúng. Nếu trạng thái tham gia `equals`/`hashCode` đổi khi phần tử đã nằm trong tập, các bảo đảm tra cứu/tính duy nhất không còn đáng tin theo hợp đồng Java. Cách thiết kế ổn định là sử dụng **khóa bất biến**, giữ trường identity cố định hoặc tạo defensive snapshot trước khi đưa vào Set; khi dữ liệu khóa cần thay đổi, hãy xây một Set mới từ các giá trị mới.
+**Takeaway:** `Set.copyOf` creates an **unmodifiable Set** and preserves *element references*, without freezing their contents. If state participating in `equals`/`hashCode` changes while an element is in the set, lookup/uniqueness guarantees are no longer reliable under the Java contract. The stable design is to use **immutable keys**, keep identity fields fixed, or build defensive snapshots before putting elements into a Set; when key data must change, construct a new Set from the new values.

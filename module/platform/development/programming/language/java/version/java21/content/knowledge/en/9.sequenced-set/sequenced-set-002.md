@@ -1,14 +1,14 @@
-# LinkedHashSet và thứ tự chèn của phần tử
+# LinkedHashSet and Element Insertion Order
 
-## Mục tiêu
+## Objectives
 
-`LinkedHashSet` là một implementation của `Set` giữ thứ tự duyệt phần tử theo thứ tự chèn. Từ Java 21, lớp này còn triển khai `SequencedSet`, vì vậy có thể thao tác trực tiếp với phần tử ở đầu và cuối, lấy phần tử đầu/cuối, xóa ở hai đầu và tạo một view có thứ tự đảo ngược.
+`LinkedHashSet` is a `Set` implementation that preserves element iteration order according to insertion order. Since Java 21, this class also implements `SequencedSet`, making it possible to operate directly on elements at the front and back, retrieve first/last elements, remove from either end, and obtain a reverse-ordered view.
 
-Bài học này giải thích cách `LinkedHashSet` duy trì thứ tự, sự khác nhau giữa thêm phần tử mới và thêm lại phần tử đã tồn tại, cũng như cách dùng các API `SequencedSet` trong Java 21. Nội dung tập trung vào hành vi hiện hành của Java 21.
+This lesson explains how `LinkedHashSet` maintains order, the difference between adding a new element and re-adding an existing element, and how to use the `SequencedSet` APIs in Java 21. The content focuses on current Java 21 behavior.
 
-## 1. `LinkedHashSet` là gì?
+## 1. What Is `LinkedHashSet`?
 
-`LinkedHashSet` là một implementation của `Set`: mỗi phần tử chỉ xuất hiện một lần theo quy tắc `equals()` và `hashCode()`. Điểm khác biệt chính so với `HashSet` là `LinkedHashSet` duy trì một encounter order xác định, mặc định là thứ tự phần tử được thêm vào set lần đầu.
+`LinkedHashSet` is a `Set` implementation: each element appears only once according to `equals()` and `hashCode()`. The main difference compared to `HashSet` is that `LinkedHashSet` maintains a defined encounter order, which by default is the order in which elements were first inserted into the set.
 
 ```java
 import java.util.LinkedHashSet;
@@ -31,17 +31,17 @@ class LinkedHashSetIntro {
 }
 ```
 
-Vòng lặp duyệt theo thứ tự `Java`, `Kotlin`, `Scala`, tương ứng với thứ tự các phần tử được thêm lần đầu. Vì vậy, `LinkedHashSet` phù hợp khi ứng dụng cần đồng thời:
+The loop iterates in the order `Java`, `Kotlin`, `Scala`, corresponding to the order in which the elements were first added. Therefore, `LinkedHashSet` is suitable when an application simultaneously needs to:
 
-- Không lưu phần tử trùng lặp.
-- Duy trì thứ tự gặp phần tử.
-- Duyệt dữ liệu theo một thứ tự ổn định, dễ dự đoán.
+- Avoid storing duplicate elements.
+- Preserve the order in which elements are encountered.
+- Iterate over data in a stable, predictable order.
 
-`LinkedHashSet` thường dùng bảng băm để tìm kiếm và quản lý tính duy nhất, đồng thời duy trì liên kết giữa các entry để giữ thứ tự. Cấu trúc liên kết này tạo thêm chi phí bộ nhớ so với `HashSet`, đổi lại thứ tự duyệt được xác định. Thời gian duyệt `LinkedHashSet` tỷ lệ với số phần tử, không phụ thuộc trực tiếp vào capacity của bảng băm.
+`LinkedHashSet` typically uses a hash table for lookup and uniqueness management while maintaining links between entries to preserve order. This linked structure incurs extra memory overhead compared to `HashSet`, in exchange for a defined iteration order. Iterating over a `LinkedHashSet` takes time proportional to the number of elements, without depending directly on the hash table's capacity.
 
-## 2. Thứ tự chèn được duy trì như thế nào?
+## 2. How Is Insertion Order Maintained?
 
-Khi gọi `add()` với một phần tử chưa có trong set, phần tử được thêm vào cuối encounter order. Nếu phần tử đã tồn tại, set không thêm bản sao và thứ tự hiện tại không thay đổi.
+When calling `add()` with an element not yet in the set, the element is appended to the end of the encounter order. If the element already exists, the set does not add a duplicate and the current order remains unchanged.
 
 ```java
 import java.util.LinkedHashSet;
@@ -53,16 +53,16 @@ class InsertionOrderDemo {
         names.add("An");
         names.add("Binh");
         names.add("Chi");
-        names.add("Binh"); // đã tồn tại, không chuyển vị trí
+        names.add("Binh"); // already exists, position unchanged
 
         System.out.println(names); // [An, Binh, Chi]
     }
 }
 ```
 
-Lệnh `names.add("Binh")` lần thứ hai không làm `Binh` xuất hiện thêm và cũng không chuyển nó xuống cuối. Phương thức `add()` trả về `false` nếu phần tử đã có, và `true` nếu set thực sự được bổ sung phần tử mới.
+The second call `names.add("Binh")` neither adds another `Binh` nor moves it to the end. The `add()` method returns `false` if the element was already present, and `true` if a new element was actually added to the set.
 
-Khi tạo `LinkedHashSet` từ một collection, thứ tự duyệt ban đầu của collection nguồn được dùng làm thứ tự thêm phần tử. Vì thế, nếu nguồn là `List`, thứ tự trong list được giữ:
+When creating a `LinkedHashSet` from a collection, the initial iteration order of the source collection is used as the insertion order. Thus, if the source is a `List`, the list order is preserved:
 
 ```java
 import java.util.LinkedHashSet;
@@ -74,19 +74,19 @@ var colors = new LinkedHashSet<>(source);
 System.out.println(colors); // [Red, Green, Blue]
 ```
 
-Nếu collection nguồn không có encounter order được bảo đảm, không nên giả định thứ tự của nó là một thứ tự nghiệp vụ ổn định. `LinkedHashSet` duy trì thứ tự mà nó nhận được khi duyệt nguồn; nó không tự sắp xếp phần tử theo tên, số hoặc một tiêu chí khác.
+If the source collection has no guaranteed encounter order, you should not assume its order is a stable business order. `LinkedHashSet` preserves the order it receives when iterating over the source; it does not automatically sort elements by name, number, or any other criterion.
 
-## 3. Phân biệt `LinkedHashSet`, `HashSet` và `TreeSet`
+## 3. Distinguishing `LinkedHashSet`, `HashSet`, and `TreeSet`
 
-Các implementation của `Set` có mục đích khác nhau:
+The `Set` implementations serve different purposes:
 
-| Implementation | Encounter order | Khi nên dùng |
+| Implementation | Encounter Order | When to Use |
 |---|---|---|
-| `HashSet` | Không bảo đảm thứ tự duyệt | Chỉ cần tính duy nhất và thao tác tập hợp dựa trên hash |
-| `LinkedHashSet` | Theo thứ tự chèn | Cần loại trùng nhưng vẫn giữ thứ tự phần tử được thêm |
-| `TreeSet` | Theo thứ tự sắp xếp tự nhiên hoặc comparator | Cần duyệt phần tử theo tiêu chí sắp xếp |
+| `HashSet` | No guaranteed iteration order | Only uniqueness and hash-based set operations are needed |
+| `LinkedHashSet` | Insertion order | Need deduplication while preserving the order elements were added |
+| `TreeSet` | Natural ordering or comparator order | Need to iterate over elements according to sorting criteria |
 
-Ví dụ cùng một dữ liệu:
+Example with the same data:
 
 ```java
 import java.util.HashSet;
@@ -102,14 +102,14 @@ var treeSet = new TreeSet<>(source);
 
 System.out.println(linkedHashSet); // [C, A, B]
 System.out.println(treeSet);       // [A, B, C]
-System.out.println(hashSet);       // không có thứ tự được bảo đảm
+System.out.println(hashSet);       // no guaranteed order
 ```
 
-Không nên dùng `HashSet` khi logic chương trình phụ thuộc vào thứ tự duyệt. Cũng không nên dùng `TreeSet` chỉ để giữ thứ tự chèn, vì `TreeSet` sắp xếp theo comparator hoặc thứ tự tự nhiên thay vì lịch sử thêm phần tử.
+Do not use `HashSet` when program logic depends on iteration order. Also do not use `TreeSet` merely to preserve insertion order, because `TreeSet` sorts by a comparator or natural ordering rather than insertion history.
 
-## 4. `LinkedHashSet` trong Java 21 và `SequencedSet`
+## 4. `LinkedHashSet` in Java 21 and `SequencedSet`
 
-Java 21 bổ sung hệ thống sequenced collections, trong đó `SequencedSet` mở rộng `Set` và cung cấp hợp đồng cho tập hợp có thứ tự encounter rõ ràng. `LinkedHashSet` triển khai `SequencedSet`, vì vậy có thể khai báo biến theo interface để dùng các thao tác đầu/cuối.
+Java 21 introduces the sequenced collections hierarchy, in which `SequencedSet` extends `Set` and provides a contract for sets with a well-defined encounter order. `LinkedHashSet` implements `SequencedSet`, so variables can be declared using the interface to access first/last operations.
 
 ```java
 import java.util.LinkedHashSet;
@@ -129,25 +129,25 @@ class SequencedSetDeclaration {
 }
 ```
 
-Khai báo bằng `SequencedSet` giúp code phụ thuộc vào hợp đồng hành vi có thứ tự thay vì phụ thuộc trực tiếp vào một implementation. Khi cần các chức năng riêng của `LinkedHashSet`, có thể khai báo kiểu cụ thể; còn khi chỉ cần các thao tác của sequenced set, interface là lựa chọn phù hợp.
+Declaring with `SequencedSet` keeps code dependent on the ordered behavior contract rather than directly tied to a specific implementation. When features specific to `LinkedHashSet` are needed, the concrete type can be declared; when only sequenced set operations are needed, the interface is the appropriate choice.
 
-Các phương thức quan trọng của `SequencedSet` gồm:
+Important methods of `SequencedSet` include:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 |---|---|
-| `addFirst(e)` | Thêm `e` vào đầu; nếu đã tồn tại thì chuyển nó lên đầu |
-| `addLast(e)` | Thêm `e` vào cuối; nếu đã tồn tại thì chuyển nó xuống cuối |
-| `getFirst()` | Trả về phần tử đầu tiên |
-| `getLast()` | Trả về phần tử cuối cùng |
-| `removeFirst()` | Xóa và trả về phần tử đầu tiên |
-| `removeLast()` | Xóa và trả về phần tử cuối cùng |
-| `reversed()` | Trả về view có encounter order đảo ngược |
+| `addFirst(e)` | Adds `e` at the beginning; if already present, moves it to the beginning |
+| `addLast(e)` | Adds `e` at the end; if already present, moves it to the end |
+| `getFirst()` | Returns the first element |
+| `getLast()` | Returns the last element |
+| `removeFirst()` | Removes and returns the first element |
+| `removeLast()` | Removes and returns the last element |
+| `reversed()` | Returns a view with reversed encounter order |
 
-Các thao tác này có sẵn trên `LinkedHashSet` từ Java 21 và không cần bật preview feature.
+These operations are available on `LinkedHashSet` starting in Java 21 and do not require enabling preview features.
 
-## 5. Di chuyển phần tử bằng `addFirst()` và `addLast()`
+## 5. Moving Elements with `addFirst()` and `addLast()`
 
-Khác với `add()`, hai phương thức `addFirst()` và `addLast()` thể hiện rõ vị trí mong muốn trong encounter order. Nếu phần tử đã tồn tại, nó được chuyển đến đầu hoặc cuối tương ứng, không tạo bản sao.
+Unlike `add()`, `addFirst()` and `addLast()` explicitly express the desired position in the encounter order. If the element already exists, it is moved to the beginning or end accordingly without creating a duplicate.
 
 ```java
 import java.util.LinkedHashSet;
@@ -170,17 +170,17 @@ class AddAtEndsDemo {
 }
 ```
 
-Sau `addFirst("Chi")`, `Chi` được đưa lên đầu. Sau `addLast("An")`, `An` được chuyển xuống cuối. Tính duy nhất của `Set` vẫn được giữ trong cả hai thao tác.
+After `addFirst("Chi")`, `Chi` is moved to the front. After `addLast("An")`, `An` is moved to the end. `Set` uniqueness is preserved across both operations.
 
-Nên dùng:
+Recommended usage:
 
-- `add()` khi muốn thêm phần tử mới theo thứ tự chèn thông thường.
-- `addFirst()` khi phần tử cần được ưu tiên ở đầu encounter order.
-- `addLast()` khi muốn đưa phần tử về cuối encounter order.
+- `add()` when you want to add a new element in normal insertion order.
+- `addFirst()` when an element needs to be prioritized at the front of the encounter order.
+- `addLast()` when you want to move an element to the end of the encounter order.
 
-## 6. Đọc và xóa phần tử ở hai đầu
+## 6. Reading and Removing Elements at Both Ends
 
-`getFirst()` và `getLast()` cho phép đọc trực tiếp hai đầu mà không cần duyệt toàn bộ set. `removeFirst()` và `removeLast()` vừa lấy vừa xóa phần tử ở vị trí tương ứng.
+`getFirst()` and `getLast()` let you read both ends directly without traversing the entire set. `removeFirst()` and `removeLast()` both retrieve and remove the element at the respective position.
 
 ```java
 import java.util.LinkedHashSet;
@@ -206,7 +206,7 @@ class ReadRemoveEndsDemo {
 }
 ```
 
-Nếu set rỗng, `getFirst()`, `getLast()`, `removeFirst()` và `removeLast()` ném `NoSuchElementException`. Khi dữ liệu có thể rỗng, hãy kiểm tra `isEmpty()` trước khi gọi hoặc thiết kế luồng xử lý ngoại lệ phù hợp.
+If the set is empty, `getFirst()`, `getLast()`, `removeFirst()`, and `removeLast()` throw `NoSuchElementException`. When data may be empty, check `isEmpty()` before calling or design appropriate exception handling.
 
 ```java
 if (!queue.isEmpty()) {
@@ -215,11 +215,11 @@ if (!queue.isEmpty()) {
 }
 ```
 
-Không nên giả định các phương thức này trả về `null` khi set rỗng; hợp đồng của chúng là ném ngoại lệ nếu không có phần tử ở vị trí được yêu cầu.
+Do not assume these methods return `null` when the set is empty; their contract is to throw an exception if there is no element at the requested position.
 
-## 7. Duyệt theo thứ tự đảo ngược với `reversed()`
+## 7. Iterating in Reverse Order with `reversed()`
 
-`reversed()` trả về một `SequencedSet` view có encounter order ngược với set gốc. View này được backing bởi set ban đầu: thay đổi qua view sẽ phản ánh lên set gốc và ngược lại.
+`reversed()` returns a `SequencedSet` view whose encounter order is the reverse of the original set. This view is backed by the original set: changes through the view are reflected in the original set and vice versa.
 
 ```java
 import java.util.LinkedHashSet;
@@ -241,17 +241,17 @@ class ReversedViewDemo {
 }
 ```
 
-`reversed()` không tạo một bản sao độc lập. Nếu chỉ cần duyệt theo chiều ngược, có thể dùng view trực tiếp. Nếu cần một set mới có thứ tự đảo ngược độc lập với set ban đầu, hãy tạo bản sao:
+`reversed()` does not create an independent copy. If you only need to iterate in reverse, you can use the view directly. If you need a new set with an independent reversed order, create a copy:
 
 ```java
 var reversedCopy = new LinkedHashSet<>(names.reversed());
 ```
 
-Sau khi tạo `reversedCopy`, việc thay đổi một set không làm thay đổi set còn lại. Tuy nhiên, các phần tử bên trong vẫn là cùng những object được tham chiếu; bản sao collection không tự sao chép sâu từng phần tử.
+After creating `reversedCopy`, modifying one set does not modify the other. However, the elements inside remain references to the same objects; copying the collection does not deep-copy each element.
 
-## 8. Thứ tự duyệt không làm thay đổi ngữ nghĩa bằng nhau của Set
+## 8. Iteration Order Does Not Change Set Equality Semantics
 
-Theo hợp đồng `Set`, hai set được xem là bằng nhau nếu chúng chứa cùng các phần tử, bất kể thứ tự duyệt. Vì vậy, hai `LinkedHashSet` có cùng phần tử nhưng thứ tự chèn khác nhau vẫn có thể bằng nhau theo `equals()`.
+According to the `Set` contract, two sets are considered equal if they contain the same elements, regardless of iteration order. Therefore, two `LinkedHashSet` instances with the same elements in different insertion orders are still equal according to `equals()`.
 
 ```java
 import java.util.LinkedHashSet;
@@ -269,11 +269,11 @@ class SetEqualityDemo {
 }
 ```
 
-Thứ tự encounter ảnh hưởng đến cách duyệt, stream và biểu diễn dạng chuỗi, nhưng không trở thành một phần của phép so sánh `Set.equals()`. Nếu nghiệp vụ yêu cầu so sánh cả thứ tự, hãy so sánh hai danh sách được tạo từ encounter order, chẳng hạn `List.copyOf(first)` và `List.copyOf(second)`.
+Encounter order affects iteration, streams, and string representation, but does not become part of `Set.equals()`. If business logic requires comparing order as well, compare two lists created from the encounter order, such as `List.copyOf(first)` and `List.copyOf(second)`.
 
-## 9. Chọn `LinkedHashSet` cho tình huống thực tế
+## 9. Choosing `LinkedHashSet` for Practical Scenarios
 
-Một trường hợp phổ biến là loại bỏ dữ liệu trùng lặp nhưng giữ lần xuất hiện đầu tiên, ví dụ danh sách mã được nhập từ nhiều nguồn:
+A common use case is removing duplicate data while preserving the first occurrence, such as a list of codes imported from multiple sources:
 
 ```java
 import java.util.LinkedHashSet;
@@ -291,19 +291,19 @@ class UniqueInEncounterOrder {
 }
 ```
 
-`LinkedHashSet` loại bỏ lần xuất hiện lặp lại và giữ vị trí của lần xuất hiện đầu tiên. `List.copyOf` tạo một danh sách không thể sửa đổi từ encounter order đó. Đây là một cách hữu ích khi cần kết quả dạng list nhưng muốn khử trùng lặp theo thứ tự đầu vào.
+`LinkedHashSet` removes repeated occurrences and preserves the position of the first occurrence. `List.copyOf` creates an unmodifiable list from that encounter order. This is a useful technique when a list result is needed while deduplicating in input order.
 
-Chọn `LinkedHashSet` khi thứ tự chèn là một phần của hành vi ứng dụng. Nếu thứ tự không quan trọng, `HashSet` có thể phù hợp hơn vì không cần duy trì liên kết thứ tự. Nếu cần thứ tự sắp xếp, dùng `TreeSet` hoặc sắp xếp ở bước riêng.
+Choose `LinkedHashSet` when insertion order is part of the application's behavior. If order does not matter, `HashSet` may be more suitable because it does not need to maintain ordering links. If sorted order is needed, use `TreeSet` or sort in a separate step.
 
-## 10. Lưu ý khi sử dụng
+## 10. Usage Notes
 
-- **Tính duy nhất phụ thuộc vào `equals()` và `hashCode()`:** với object tự định nghĩa, cần triển khai hai phương thức này nhất quán để set nhận diện phần tử trùng đúng mong muốn.
-- **Thay đổi field tham gia `hashCode()` khi object đang ở trong set là nguy hiểm:** set có thể không tìm hoặc loại bỏ được phần tử theo cách mong đợi. Nên dùng key có trạng thái ổn định trong thời gian lưu trong set.
-- **`LinkedHashSet` không tự sắp xếp:** thứ tự của nó là encounter order, không phải thứ tự alphabet hay thứ tự theo giá trị.
-- **`reversed()` là view có liên kết:** cần dùng bản sao nếu muốn dữ liệu độc lập.
-- **Không tự đồng bộ hóa:** `LinkedHashSet` không phải collection thread-safe. Nếu nhiều thread cùng thay đổi, cần cơ chế đồng bộ phù hợp hoặc chọn cấu trúc dữ liệu concurrent đáp ứng đúng yêu cầu.
-- **Không nhầm `add()` với `addFirst()`/`addLast()`:** thêm phần tử đã tồn tại bằng `add()` không đổi vị trí; hai phương thức đầu/cuối có thể di chuyển phần tử đã có.
+- **Uniqueness depends on `equals()` and `hashCode()`:** for custom objects, implement these two methods consistently so the set identifies duplicate elements as intended.
+- **Mutating fields involved in `hashCode()` while an object is in the set is dangerous:** the set may fail to find or remove the element as expected. Use keys whose state remains stable while stored in the set.
+- **`LinkedHashSet` does not auto-sort:** its order is encounter order, not alphabetical or value order.
+- **`reversed()` is a backed view:** make a copy if independent data is needed.
+- **Not automatically synchronized:** `LinkedHashSet` is not a thread-safe collection. If multiple threads modify it concurrently, use appropriate synchronization or choose a concurrent data structure that meets the requirements.
+- **Do not confuse `add()` with `addFirst()`/`addLast()`:** adding an existing element with `add()` does not change its position; the first/last methods can move an existing element.
 
-## Kết luận
+## Conclusion
 
-`LinkedHashSet` giữ tính duy nhất của `Set` đồng thời duy trì thứ tự chèn để việc duyệt có thể dự đoán. Trong Java 21, nó triển khai `SequencedSet`, cung cấp `addFirst()`, `addLast()`, `getFirst()`, `getLast()`, `removeFirst()`, `removeLast()` và `reversed()`. Hãy chọn `LinkedHashSet` khi encounter order có ý nghĩa, phân biệt thao tác thêm thông thường với di chuyển phần tử ở hai đầu, và nhớ rằng thứ tự duyệt không làm thay đổi quy tắc bằng nhau của `Set`.
+`LinkedHashSet` preserves `Set` uniqueness while maintaining insertion order for predictable iteration. In Java 21, it implements `SequencedSet`, providing `addFirst()`, `addLast()`, `getFirst()`, `getLast()`, `removeFirst()`, `removeLast()`, and `reversed()`. Choose `LinkedHashSet` when encounter order is meaningful, distinguish regular insertion from moving elements at either end, and remember that iteration order does not alter `Set` equality rules.

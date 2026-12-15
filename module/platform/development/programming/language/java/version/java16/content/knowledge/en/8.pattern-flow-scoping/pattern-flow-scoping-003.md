@@ -1,12 +1,12 @@
-# Kết hợp instanceof với && để kiểm tra tiếp dữ liệu đã ép kiểu
+# Combining instanceof with && to further inspect cast data
 
-Java 16 hoàn thiện pattern matching cho `instanceof`. Cú pháp này cho phép kiểm tra kiểu và tạo một biến có kiểu tương ứng ngay trong cùng biểu thức. Khi kết hợp với toán tử `&&`, chương trình có thể kiểm tra tiếp dữ liệu qua biến pattern mà không cần viết thêm phép ép kiểu tường minh.
+Java 16 finalized pattern matching for `instanceof`. This syntax lets you check a type and create a variable of the corresponding type in the same expression. When combined with the `&&` operator, a program can further inspect the data through the pattern variable without writing an explicit cast.
 
-Trong module Java 16, pattern matching cho `instanceof` là cải tiến ngôn ngữ vẫn hữu ích trong Java hiện đại, bên cạnh `record` và các API Stream. Bài này tập trung vào cách dùng `&&` để kiểm tra tuần tự một giá trị đã khớp kiểu, bao gồm xử lý `null`, thứ tự điều kiện và các ví dụ thực tế. Các cú pháp được trình bày đã được chuẩn hóa, không cần preview feature.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement that remains useful in modern Java, alongside `record` and the Stream APIs. This lesson focuses on how to use `&&` to sequentially validate a type-matched value, including `null` handling, condition ordering, and practical examples. The syntax presented is standardized and requires no preview features.
 
-## 1. Cú pháp kết hợp `instanceof` và `&&`
+## 1. Syntax for combining `instanceof` and `&&`
 
-Mẫu cơ bản:
+Basic pattern:
 
 ```java
 if (value instanceof String text && text.length() >= 5) {
@@ -14,39 +14,39 @@ if (value instanceof String text && text.length() >= 5) {
 }
 ```
 
-Biểu thức có hai phần:
+The expression has two parts:
 
-- `value instanceof String text` kiểm tra giá trị có phải là `String` hay không. Khi khớp, biến pattern `text` được tạo với kiểu tĩnh `String`.
-- `text.length() >= 5` là điều kiện tiếp theo. Nó chỉ được đánh giá sau khi phép kiểm tra kiểu ở vế trái đúng.
+- `value instanceof String text` checks whether the value is a `String`. When it matches, the pattern variable `text` is created with static type `String`.
+- `text.length() >= 5` is the subsequent condition. It is evaluated only after the type check on the left-hand side is true.
 
-Vì vậy, bên trong vế phải và thân `if`, compiler biết `text` là một `String`. Không cần viết `(String) value` để gọi `length()` hoặc `toUpperCase()`.
+Therefore, inside the right-hand side and the `if` body, the compiler knows `text` is a `String`. There is no need to write `(String) value` to call `length()` or `toUpperCase()`.
 
-Pattern matching không thay đổi đối tượng ban đầu và không tạo một bản sao chuỗi. Biến pattern là một biến cục bộ tham chiếu đến giá trị đã được kiểm tra, với kiểu mà compiler có thể xác nhận.
+Pattern matching does not alter the original object and does not create a copy of the string. A pattern variable is a local variable referencing the tested value, with a type the compiler can verify.
 
-## 2. Vì sao `&&` cho phép kiểm tra tiếp an toàn?
+## 2. Why does `&&` make further inspection safe?
 
-`&&` là toán tử AND có đánh giá ngắn mạch (*short-circuit*). Java đánh giá biểu thức từ trái sang phải:
+`&&` is the short-circuit AND operator. Java evaluates the expression from left to right:
 
-1. Đánh giá vế trái.
-2. Nếu vế trái sai, kết quả toàn biểu thức đã là `false`; Java bỏ qua vế phải.
-3. Nếu vế trái đúng, Java đánh giá vế phải.
-4. Chỉ khi mọi vế đều đúng thì thân `if` mới được thực hiện.
+1. Evaluate the left-hand side.
+2. If the left-hand side is false, the whole expression is already `false`; Java skips the right-hand side.
+3. If the left-hand side is true, Java evaluates the right-hand side.
+4. Only when all sides are true does the `if` body execute.
 
-Với pattern `value instanceof String text`, trình tự này tạo ra bảo đảm cần thiết: vế phải chỉ chạy sau khi pattern khớp và `text` đã được gán.
+With the pattern `value instanceof String text`, this sequence provides the necessary guarantee: the right-hand side runs only after the pattern matches and `text` has been assigned.
 
 ```java
 static void printText(Object value) {
     if (value instanceof String text && text.contains("Java")) {
-        System.out.println("Có từ Java: " + text);
+        System.out.println("Contains Java: " + text);
     }
 }
 ```
 
-Nếu `value` là một số hoặc một đối tượng không phải `String`, vế phải không được gọi. Nếu `value` là `String`, Java mới gọi `contains` trên biến `text`.
+If `value` is a number or a non-`String` object, the right-hand side is not called. Only if `value` is a `String` does Java call `contains` on `text`.
 
-## 3. Nối nhiều điều kiện bằng `&&`
+## 3. Chaining multiple conditions with `&&`
 
-Có thể nối nhiều điều kiện để xác nhận kiểu trước, sau đó kiểm tra từng đặc điểm của dữ liệu:
+You can chain multiple conditions to confirm the type first, then inspect individual properties of the data:
 
 ```java
 static void validateCommand(Object value) {
@@ -54,27 +54,27 @@ static void validateCommand(Object value) {
             && !command.isBlank()
             && command.startsWith("deploy:")
             && command.length() <= 80) {
-        System.out.println("Lệnh hợp lệ: " + command.strip());
+        System.out.println("Valid command: " + command.strip());
     } else {
-        System.out.println("Lệnh không hợp lệ");
+        System.out.println("Invalid command");
     }
 }
 ```
 
-Các điều kiện được kiểm tra theo thứ tự:
+The conditions are checked in order:
 
-1. Giá trị phải là `String` để tạo biến `command`.
-2. Chuỗi không được rỗng hoặc chỉ chứa khoảng trắng.
-3. Chuỗi phải bắt đầu bằng tiền tố `deploy:`.
-4. Độ dài chuỗi không vượt quá 80 ký tự.
+1. The value must be a `String` to bind the variable `command`.
+2. The string must not be empty or whitespace-only.
+3. The string must start with the prefix `deploy:`.
+4. The string length must not exceed 80 characters.
 
-Mỗi vế tiếp theo chỉ được đánh giá khi tất cả vế trước đều đúng. Do đó, `command` có thể được dùng xuyên suốt các điều kiện sau phép kiểm tra kiểu và trong thân `if`.
+Each subsequent operand is evaluated only when all preceding operands are true. Hence, `command` can be used throughout the conditions after the type check and inside the `if` body.
 
-Thứ tự điều kiện cũng thể hiện thứ tự kiểm tra hợp lý: đặt phép kiểm tra kiểu trước, rồi mới gọi phương thức riêng của kiểu đó. Nếu đặt `command.startsWith(...)` trước phép kiểm tra `instanceof`, biến `command` chưa được khai báo và chương trình không biên dịch.
+Condition ordering also reflects a logical validation order: put the type check first, then call methods specific to that type. If `command.startsWith(...)` were placed before the `instanceof` check, `command` would not yet be declared and the program would not compile.
 
-## 4. Xử lý `null` mà không cần kiểm tra riêng
+## 4. Handling `null` without a separate check
 
-Biểu thức `instanceof` trả về `false` khi toán hạng là `null`. Kết hợp với short-circuit của `&&`, điều này giúp tránh gọi phương thức trên một giá trị null:
+An `instanceof` expression returns `false` when its operand is `null`. Combined with short-circuiting of `&&`, this avoids calling methods on a null value:
 
 ```java
 static boolean isNonBlankText(Object value) {
@@ -82,22 +82,22 @@ static boolean isNonBlankText(Object value) {
 }
 ```
 
-Nếu `value` là `null`, phép kiểm tra đầu tiên trả về `false`, nên `text.isBlank()` không được đánh giá. Nếu `value` không phải `String`, kết quả cũng tương tự. Chỉ một chuỗi khác `null` mới đi đến điều kiện tiếp theo.
+If `value` is `null`, the first check returns `false`, so `text.isBlank()` is not evaluated. If `value` is not a `String`, the result is the same. Only a non-`null` string proceeds to the next condition.
 
-Vì vậy, trong mẫu này, kiểm tra `value != null` trước phép `instanceof` là dư thừa:
+Therefore, in this pattern, checking `value != null` before `instanceof` is redundant:
 
 ```java
-// Không cần thêm value != null.
+// No need to add value != null.
 if (value instanceof String text && !text.isEmpty()) {
     System.out.println(text);
 }
 ```
 
-Điều này không có nghĩa mọi phép gọi phương thức đều tự an toàn với `null`. Sự an toàn đến từ việc đặt phép kiểm tra kiểu ở vế trái và sử dụng `&&` để Java bỏ qua vế phải khi pattern không khớp.
+This does not mean every method call is automatically null-safe. Safety comes from placing the type check on the left-hand side and using `&&` so Java skips the right-hand side when the pattern does not match.
 
-## 5. Phân biệt `&&` với `&`
+## 5. Distinguishing `&&` from `&`
 
-Khi làm việc với điều kiện boolean, cần dùng `&&` cho mẫu kiểm tra theo thứ tự. `&&` bỏ qua vế phải nếu vế trái sai. Toán tử `&` trên boolean luôn đánh giá cả hai vế, vì vậy không tạo ra bảo đảm short-circuit cần thiết cho cách viết này.
+When working with boolean conditions, you must use `&&` for sequential validation. `&&` skips the right-hand side if the left-hand side is false. The `&` operator on booleans always evaluates both sides, so it does not provide the short-circuit guarantee required for this pattern.
 
 ```java
 if (value instanceof String text && text.length() > 0) {
@@ -105,11 +105,11 @@ if (value instanceof String text && text.length() > 0) {
 }
 ```
 
-Trong ví dụ trên, `text.length()` chỉ được đánh giá khi `instanceof` đúng. Không thay `&&` bằng `&` với ý định giữ nguyên hành vi. Ngoài khác biệt về đánh giá, quy tắc flow scoping của pattern variable cũng được thiết kế cho các vị trí mà kết quả biểu thức chứng minh pattern đã khớp.
+In the example above, `text.length()` is evaluated only when `instanceof` is true. Do not replace `&&` with `&` expecting the same behavior. Beyond the evaluation difference, flow scoping rules for pattern variables are also designed for locations where the expression's outcome proves the pattern has matched.
 
-## 6. Dùng pattern với kiểu giao diện và collection
+## 6. Using patterns with interface types and collections
 
-Pattern không chỉ áp dụng cho lớp cụ thể như `String`. Có thể kiểm tra một kiểu giao diện rồi sử dụng các phương thức mà kiểu đó khai báo:
+Patterns do not apply only to concrete classes like `String`. You can check an interface type and then use the methods declared by that interface:
 
 ```java
 static void printSequence(Object value) {
@@ -120,9 +120,9 @@ static void printSequence(Object value) {
 }
 ```
 
-Ở đây, biến `sequence` có kiểu tĩnh `CharSequence`, vì vậy chỉ có thể gọi các phương thức được khai báo trong `CharSequence`, chẳng hạn `length()` và `charAt()`.
+Here, `sequence` has static type `CharSequence`, so you can only call methods declared in `CharSequence`, such as `length()` and `charAt()`.
 
-Với collection generic, dùng kiểu có thể kiểm tra tại runtime như `List<?>`:
+For generic collections, use a type checkable at runtime such as `List<?>`:
 
 ```java
 import java.util.List;
@@ -135,9 +135,9 @@ static void printFirstItem(Object value) {
 }
 ```
 
-`List<?>` cho phép xác nhận đối tượng là một `List` mà không giả định kiểu phần tử cụ thể. Sau khi danh sách được xác nhận và không rỗng, chương trình mới đọc phần tử đầu tiên.
+`List<?>` allows confirming the object is a `List` without assuming a specific element type. Once the list is confirmed and non-empty, the program reads the first element.
 
-Không thể dùng `instanceof List<String> items` để kiểm tra trực tiếp tham số kiểu `String` tại runtime, vì generic type argument bị xóa bởi type erasure và `List<String>` không phải kiểu reifiable. Khi cần xác nhận kiểu của từng phần tử, phải kiểm tra phần tử riêng, ví dụ:
+You cannot use `instanceof List<String> items` to directly check the `String` type argument at runtime, because generic type arguments are removed by type erasure and `List<String>` is not a reifiable type. When you need to verify the type of individual elements, you must check the element separately, for example:
 
 ```java
 static void printFirstString(Object value) {
@@ -149,28 +149,28 @@ static void printFirstString(Object value) {
 }
 ```
 
-Mỗi pattern có biến riêng. Vế kiểm tra `items.get(0) instanceof String first` chỉ được đánh giá sau khi `items` đã được xác nhận là danh sách và không rỗng; thân `if` chỉ chạy khi phần tử đầu tiên cũng là `String`.
+Each pattern has its own variable. The check `items.get(0) instanceof String first` is evaluated only after `items` is confirmed to be a list and non-empty; the `if` body runs only when the first element is also a `String`.
 
-## 7. Những giới hạn cần nhớ
+## 7. Limitations to keep in mind
 
-- Biến pattern chỉ dùng được từ vị trí mà luồng điều khiển chứng minh phép kiểm tra kiểu đã đúng. Trong biểu thức `A && B`, biến được khai báo trong `A` có thể dùng ở `B` vì `B` chỉ chạy khi `A` đúng.
-- Biến pattern không tự động có trong nhánh `else` của điều kiện kết hợp. Nhánh đó có thể được chạy vì phép kiểm tra kiểu sai hoặc vì một điều kiện kiểm tra tiếp theo sai.
-- Không gọi phương thức riêng của kiểu đích trước khi xác nhận kiểu. Đặt `instanceof` ở đầu chuỗi điều kiện.
-- Các vế phải có thể bị bỏ qua do short-circuit. Không đặt thao tác có tác dụng phụ bắt buộc phải chạy trong một vế mà điều kiện trước đó có thể làm nó bị bỏ qua.
-- `&&` nhận các biểu thức boolean. Một biểu thức kiểm tra dữ liệu không trả về boolean không thể đặt trực tiếp làm vế của toán tử này.
+- A pattern variable is usable only from the point where control flow proves the type check succeeded. In `A && B`, a variable declared in `A` can be used in `B` because `B` runs only when `A` is true.
+- A pattern variable is not automatically present in the `else` branch of a compound condition. That branch can be reached because the type check was false or because a subsequent condition was false.
+- Do not call target-type-specific methods before confirming the type. Put `instanceof` at the beginning of the condition chain.
+- Right-hand operands may be skipped due to short-circuiting. Do not place side-effecting operations that must run in a right-hand operand where an earlier condition could cause them to be skipped.
+- `&&` takes boolean expressions. A data-checking expression that does not return a boolean cannot be placed directly as an operand of this operator.
 
-Ví dụ sau minh họa vì sao biến pattern không được bảo đảm trong `else`:
+The following example illustrates why the pattern variable is not guaranteed in `else`:
 
 ```java
 if (value instanceof String text && !text.isBlank()) {
     System.out.println(text);
 } else {
-    // Không thể dùng text ở đây.
-    // Điều kiện có thể sai ngay từ instanceof hoặc do chuỗi rỗng.
+    // Cannot use text here.
+    // The condition could be false at instanceof or due to a blank string.
 }
 ```
 
-## 8. Ví dụ hoàn chỉnh
+## 8. Complete example
 
 ```java
 import java.util.List;
@@ -209,19 +209,19 @@ public class InstanceofAndAndDemo {
 }
 ```
 
-Có thể biên dịch bằng JDK 16 trở lên. Khi dùng JDK mới và muốn kiểm tra mã theo mức ngôn ngữ Java 16:
+This can be compiled with JDK 16 or later. When using a newer JDK and wanting to check code against the Java 16 language level:
 
 ```bash
 javac --release 16 InstanceofAndAndDemo.java
 java InstanceofAndAndDemo
 ```
 
-## 9. Cách áp dụng trong mã thực tế
+## 9. How to apply this in production code
 
-- Viết phép `instanceof` trước các điều kiện cần gọi phương thức của kiểu đã kiểm tra.
-- Dùng `&&` để xâu chuỗi kiểm tra kiểu, kiểm tra null ngầm định, kiểm tra rỗng, giới hạn độ dài hoặc các quy tắc nghiệp vụ.
-- Sắp xếp điều kiện từ bước xác nhận an toàn đến bước kiểm tra sâu hơn; điều kiện có chi phí thấp và cần thiết nên đặt trước điều kiện tốn kém.
-- Chỉ dựa vào biến pattern trong vế phải và nhánh mà compiler xác định pattern đã khớp.
-- Với collection generic, dùng wildcard như `List<?>` để kiểm tra kiểu container, rồi kiểm tra riêng kiểu phần tử khi cần.
+- Write the `instanceof` check before conditions that need to call methods of the checked type.
+- Use `&&` to chain type checking, implicit null checking, emptiness checks, length limits, or business rules.
+- Order conditions from safe validation steps to deeper checks; low-cost and essential conditions should precede expensive ones.
+- Rely on the pattern variable only on the right-hand side and in branches where the compiler determines the pattern has matched.
+- For generic collections, use a wildcard like `List<?>` to check the container type, then check element types separately when needed.
 
-Kết hợp `instanceof` với `&&` giúp biểu diễn rõ một chuỗi xác nhận: trước tiên xác định kiểu runtime, sau đó kiểm tra dữ liệu bằng các thao tác đúng với kiểu đó. Nhờ short-circuit và flow scoping, mã vừa tránh ép kiểu thủ công vừa giữ được kiểm tra kiểu tĩnh trong Java 16 và các phiên bản Java hiện đại.
+Combining `instanceof` with `&&` clearly expresses a validation chain: first determine the runtime type, then inspect the data using operations appropriate for that type. Thanks to short-circuiting and flow scoping, the code avoids manual casts while preserving static type checking in Java 16 and modern Java versions.

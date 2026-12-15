@@ -1,28 +1,28 @@
-# Gatherers.scan để tạo dãy kết quả tích lũy theo từng phần tử
+# Gatherers.scan for Producing Cumulative Results Step by Step
 
-`Gatherers.scan` tạo ra một pipeline tích lũy: với mỗi phần tử đầu vào, nó kết hợp phần tử đó với trạng thái tích lũy trước đó rồi phát ra trạng thái mới. Kết quả là một dãy các giá trị tiền tố (*prefix results*), thay vì chỉ một kết quả cuối cùng.
+`Gatherers.scan` creates an accumulating pipeline: for each input element, it combines that element with the previous accumulated state and emits the new state. The result is a sequence of *prefix results*, rather than only a single final result.
 
-Ví dụ, từ dãy `1, 2, 3, 4` và phép cộng, `scan` tạo ra `1, 3, 6, 10`. Tính năng này hữu ích khi cần tính số dư sau từng giao dịch, tổng chạy, số lượng tích lũy hoặc trạng thái tiến triển qua từng sự kiện.
+For example, given the sequence `1, 2, 3, 4` and addition, `scan` produces `1, 3, 6, 10`. This feature is useful when you need to compute balances after each transaction, running totals, cumulative counts, or progress states across a sequence of events.
 
-Stream Gatherers được giới thiệu ở dạng preview trong Java 22 và trở thành API chính thức từ JDK 24 theo JEP 485. Các ví dụ trong bài dùng API đã hoàn thiện trong `java.util.stream`, không cần bật preview trên JDK 24 trở lên.
+Stream Gatherers was introduced as a preview feature in Java 22 and became an official API starting in JDK 24 under JEP 485. The examples in this lesson use the finalized API in `java.util.stream`, requiring no preview flags on JDK 24 or later.
 
-## 1. Cú pháp và cách hoạt động
+## 1. Syntax and How It Works
 
-Phương thức có dạng:
+The method has the form:
 
 ```java
 Gatherers.scan(Supplier<R> initial, BiFunction<? super R, ? super T, ? extends R> scanner)
 ```
 
-Trong đó:
+Where:
 
-- `initial` cung cấp trạng thái tích lũy ban đầu kiểu `R`.
-- `scanner` nhận trạng thái tích lũy trước đó và phần tử đầu vào kiểu `T`, sau đó trả về trạng thái mới kiểu `R`.
-- Mỗi trạng thái mới được phát ra thành một phần tử của stream kết quả.
+- `initial` provides the initial accumulated state of type `R`.
+- `scanner` takes the previous accumulated state and an input element of type `T`, then returns the new state of type `R`.
+- Each new state is emitted as an element of the resulting stream.
 
-`scan` là một gatherer trung gian, được sử dụng với `Stream.gather(...)`. Nó không phát ra giá trị khởi tạo; phần tử đầu tiên được phát ra là kết quả của việc áp dụng `scanner` lên trạng thái ban đầu và phần tử đầu tiên của stream.
+`scan` is an intermediate gatherer used with `Stream.gather(...)`. It does not emit the initial value; the first emitted element is the result of applying `scanner` to the initial state and the first element of the stream.
 
-## 2. Ví dụ đơn giản: tổng tích lũy
+## 2. Simple Example: Running Total
 
 ```java
 import java.util.List;
@@ -40,26 +40,26 @@ public class RunningTotal {
 }
 ```
 
-Kết quả:
+Result:
 
 ```text
 [1, 3, 6, 10]
 ```
 
-Quá trình tích lũy diễn ra như sau:
+The accumulation proceeds as follows:
 
-| Phần tử đầu vào | Trạng thái trước đó | Phép tính | Kết quả được phát ra |
+| Input Element | Previous State | Calculation | Emitted Result |
 | ---: | ---: | --- | ---: |
 | `1` | `0` | `0 + 1` | `1` |
 | `2` | `1` | `1 + 2` | `3` |
 | `3` | `3` | `3 + 3` | `6` |
 | `4` | `6` | `6 + 4` | `10` |
 
-Giá trị `0` chỉ là seed cho phép tính đầu tiên, không xuất hiện trong danh sách kết quả. Nếu stream đầu vào rỗng, không có trạng thái tích lũy nào được phát ra nên kết quả cũng rỗng.
+The value `0` serves only as the seed for the first calculation and does not appear in the result list. If the input stream is empty, no accumulated states are emitted, so the result is also empty.
 
-## 3. Trạng thái tích lũy có kiểu khác phần tử đầu vào
+## 3. Accumulated State with a Different Type from Input Elements
 
-Kiểu `T` của phần tử đầu vào không cần giống kiểu `R` của trạng thái tích lũy. Chẳng hạn, đầu vào là các khoản thanh toán, còn kết quả sau mỗi phần tử là số giao dịch và tổng tiền đã nhận.
+The input element type `T` does not have to match the accumulated state type `R`. For example, the input can be payments, while the output after each element is the transaction count and total amount received.
 
 ```java
 import java.util.List;
@@ -72,9 +72,9 @@ record Balance(int paymentCount, long totalInCents) {}
 public class PaymentSummary {
     public static void main(String[] args) {
         List<Payment> payments = List.of(
-                new Payment("Đơn hàng A", 125_00),
-                new Payment("Đơn hàng B", 80_00),
-                new Payment("Đơn hàng C", 45_00)
+                new Payment("Order A", 125_00),
+                new Payment("Order B", 80_00),
+                new Payment("Order C", 45_00)
         );
 
         List<Balance> history = payments.stream()
@@ -92,7 +92,7 @@ public class PaymentSummary {
 }
 ```
 
-Kết quả:
+Result:
 
 ```text
 Balance[paymentCount=1, totalInCents=12500]
@@ -100,15 +100,15 @@ Balance[paymentCount=2, totalInCents=20500]
 Balance[paymentCount=3, totalInCents=25000]
 ```
 
-Ở đây, mỗi phần tử đầu vào là `Payment`, nhưng `scan` phát ra `Balance`. Trạng thái ban đầu là `Balance(0, 0)`; sau mỗi khoản thanh toán, scanner tạo một `Balance` mới chứa số giao dịch và tổng tiền đã cập nhật.
+Here, each input element is a `Payment`, yet `scan` emits a `Balance`. The initial state is `Balance(0, 0)`; after each payment, the scanner creates a new `Balance` holding the updated transaction count and total amount.
 
-## 4. Vai trò của Supplier và vòng đời trạng thái
+## 4. Role of the Supplier and State Lifecycle
 
-Tham số đầu tiên là `Supplier<R>`, không phải một đối tượng trạng thái được tạo sẵn. Supplier cung cấp trạng thái ban đầu khi gatherer được khởi tạo cho một lần xử lý stream. Vì vậy, nếu trạng thái là mutable object, hãy tạo đối tượng mới trong supplier thay vì dùng chung một instance bên ngoài. Ví dụ, `ArrayList<String>::new` tạo một danh sách mới mỗi khi supplier được gọi.
+The first parameter is a `Supplier<R>`, not a pre-created state object. The supplier provides the initial state when the gatherer is initialized for a stream execution. Therefore, if the state is a mutable object, create a new object inside the supplier rather than sharing an external instance. For example, `ArrayList<String>::new` creates a fresh list each time the supplier is invoked.
 
-Tuy nhiên, việc trả về cùng một mutable object sau mỗi lần cập nhật có thể khiến mọi phần tử trong kết quả cùng tham chiếu tới một đối tượng đã bị thay đổi nhiều lần. Khi thu thập các trạng thái để dùng về sau, nên ưu tiên trạng thái bất biến hoặc tạo snapshot mới cho mỗi bước.
+However, returning the same mutable object after each update can cause every element in the result to reference the same object that has been mutated multiple times. When collecting states for later use, prefer immutable states or create a new snapshot at each step.
 
-Ví dụ dưới đây tạo một danh sách mới ở mỗi bước:
+The example below creates a new list at each step:
 
 ```java
 import java.util.ArrayList;
@@ -131,13 +131,13 @@ System.out.println(history);
 // [[A], [A, B], [A, B, C]]
 ```
 
-Ví dụ này minh họa snapshot độc lập, nhưng mỗi bước phải sao chép danh sách trước đó nên chi phí tăng theo kích thước dữ liệu. Với dữ liệu lớn, hãy chọn một kiểu trạng thái phù hợp hơn, chẳng hạn record chứa các bộ đếm hoặc tổng số thay vì lưu toàn bộ lịch sử.
+This example illustrates independent snapshots, though each step must copy the previous list, so cost grows with data size. For large datasets, choose a more suitable state type, such as a record holding counters or totals rather than storing the entire history.
 
-## 5. Dùng scan trong pipeline Stream
+## 5. Using scan in a Stream Pipeline
 
-Vì `scan` là intermediate gatherer, có thể nối nó với các thao tác Stream khác trước hoặc sau `gather`.
+Because `scan` is an intermediate gatherer, you can chain it with other Stream operations before or after `gather`.
 
-Ví dụ, tính tổng chạy rồi chỉ lấy các mốc tổng lớn hơn 100:
+For example, computing running totals and keeping only milestones greater than 100:
 
 ```java
 List<Integer> milestones = Stream.of(30, 40, 50, 20)
@@ -148,7 +148,7 @@ List<Integer> milestones = Stream.of(30, 40, 50, 20)
 System.out.println(milestones); // [120, 140]
 ```
 
-Có thể lọc đầu vào trước khi tích lũy:
+You can filter inputs before accumulating:
 
 ```java
 List<Integer> totals = Stream.of(10, -5, 20, -3, 8)
@@ -159,20 +159,20 @@ List<Integer> totals = Stream.of(10, -5, 20, -3, 8)
 System.out.println(totals); // [10, 30, 38]
 ```
 
-Vị trí của các thao tác có ý nghĩa. `filter` đặt trước `scan` làm cho phần tử bị loại không tham gia cập nhật trạng thái. Nếu đặt `filter` sau `scan`, mọi phần tử vẫn được tính vào trạng thái, nhưng một số trạng thái kết quả có thể bị loại khỏi stream đầu ra.
+Operation placement matters. Placing `filter` before `scan` ensures filtered-out elements do not participate in state updates. Placing `filter` after `scan` includes every element in the state calculation, while some resulting states may be filtered out of the output stream.
 
-## 6. Phân biệt scan với reduce
+## 6. Distinguishing scan from reduce
 
-Cả `scan` và `reduce` đều kết hợp nhiều phần tử bằng một phép tích lũy, nhưng chúng phục vụ mục đích khác nhau:
+Both `scan` and `reduce` combine multiple elements using an accumulation operation, but they serve different purposes:
 
-| Tiêu chí | `Gatherers.scan` | `Stream.reduce` |
+| Criterion | `Gatherers.scan` | `Stream.reduce` |
 | --- | --- | --- |
-| Loại thao tác | Trung gian qua `gather` | Kết thúc stream |
-| Kết quả | Một dãy trạng thái sau từng phần tử | Một kết quả tổng hợp cuối cùng |
-| Có thể nối thao tác Stream tiếp theo | Có | Không, vì pipeline đã kết thúc |
-| Trường hợp sử dụng | Số dư theo từng giao dịch, tổng chạy, trạng thái tiến triển | Tổng, tích hoặc một kết quả gộp duy nhất |
+| Operation kind | Intermediate via `gather` | Terminal stream operation |
+| Result | A sequence of states after each element | A single final aggregated result |
+| Can chain subsequent Stream operations? | Yes | No, because the pipeline has terminated |
+| Use cases | Per-transaction balances, running totals, progress states | Sums, products, or a single combined value |
 
-Ví dụ cùng phép cộng:
+Example using the same addition operation:
 
 ```java
 Stream<Integer> values = Stream.of(1, 2, 3, 4);
@@ -187,33 +187,33 @@ int total = Stream.of(1, 2, 3, 4)
 // 10
 ```
 
-Chọn `scan` khi các trạng thái trung gian là một phần của dữ liệu cần xử lý. Chọn `reduce` khi chỉ cần kết quả cuối cùng.
+Choose `scan` when intermediate states are part of the data you need to process. Choose `reduce` when you only need the final result.
 
-## 7. Các lưu ý khi sử dụng
+## 7. Usage Notes
 
-- **Seed không được phát ra:** `scan(() -> 0, ...)` với đầu vào `[1, 2]` tạo `[1, 3]`, không phải `[0, 1, 3]`. Nếu cần hiển thị seed, có thể nối seed vào kết quả một cách tường minh bằng pipeline khác.
-- **Supplier tạo trạng thái ban đầu:** Không dùng supplier trả về một mutable instance dùng chung giữa nhiều lần xử lý.
-- **Scanner nhận trạng thái trước và phần tử hiện tại:** Đừng nhầm thứ tự hai tham số; chữ ký là `(state, element)`, không phải `(element, state)`.
-- **Ưu tiên trạng thái bất biến:** Trạng thái mới cho mỗi bước giúp kết quả đã phát ra không bị thay đổi ngoài ý muốn.
-- **Encounter order:** Tổng chạy hoặc số dư theo từng phần tử phụ thuộc thứ tự đầu vào. Với dữ liệu có thứ tự nghiệp vụ, giữ nguồn có encounter order và không loại bỏ thứ tự trước khi gọi `scan`.
-- **Không thay thế reduce trong mọi trường hợp:** `scan` tạo ra nhiều kết quả trung gian và có thể tốn bộ nhớ hơn nếu thu thập toàn bộ lịch sử.
-- **Dùng API chính thức:** `Gatherers.scan` và `Stream.gather` là API ổn định từ JDK 24. Không cần `--enable-preview` trên JDK 24 trở lên.
+- **The seed is not emitted:** `scan(() -> 0, ...)` on input `[1, 2]` produces `[1, 3]`, not `[0, 1, 3]`. If you need to display the seed, you can prepend it explicitly with another pipeline step.
+- **Supplier creates the initial state:** Do not use a supplier that returns a mutable instance shared across multiple executions.
+- **Scanner takes the previous state and the current element:** Do not mix up the parameter order; the signature is `(state, element)`, not `(element, state)`.
+- **Prefer immutable states:** A new state per step prevents previously emitted results from being unexpectedly mutated.
+- **Encounter order:** Running totals or per-element balances depend on input order. For business-ordered data, preserve a source with encounter order and do not drop ordering before calling `scan`.
+- **Not a universal replacement for reduce:** `scan` produces many intermediate results and can consume more memory if the entire history is collected.
+- **Use the official API:** `Gatherers.scan` and `Stream.gather` are stable APIs starting in JDK 24. `--enable-preview` is not needed on JDK 24 or later.
 
-## 8. Khi nào nên dùng Gatherers.scan?
+## 8. When Should You Use Gatherers.scan?
 
-Sử dụng `scan` khi mỗi bước xử lý cần biết trạng thái đã tích lũy đến thời điểm hiện tại, ví dụ:
+Use `scan` when each processing step needs to know the state accumulated up to that point, for example:
 
-- Tính số dư tài khoản sau từng giao dịch.
-- Theo dõi tổng doanh thu hoặc số lượng đơn hàng theo thứ tự sự kiện.
-- Tính số lượng phần tử đã xử lý đến từng vị trí.
-- Xây dựng trạng thái tiến triển từ chuỗi sự kiện.
-- Tạo các giá trị tiền tố để tiếp tục lọc, ánh xạ hoặc phân tích trong cùng pipeline.
+- Calculating account balances after each transaction.
+- Tracking cumulative revenue or order counts in event order.
+- Counting elements processed up to each position.
+- Building progressive states from an event sequence.
+- Generating prefix values to continue filtering, mapping, or analyzing within the same pipeline.
 
-Nếu chỉ cần một giá trị tổng hợp cuối cùng, `reduce` thường đơn giản hơn. Nếu cần phát ra một kết quả sau mỗi phần tử, `Gatherers.scan` diễn đạt đúng ý định và cho phép tiếp tục xử lý các trạng thái trung gian bằng Stream API.
+If you only need a single final aggregated value, `reduce` is usually simpler. If you need to emit a result after every element, `Gatherers.scan` expresses the intent cleanly and lets you keep processing intermediate states with the Stream API.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — Stream Gatherers trở thành tính năng chính thức trong JDK 24.
-- [Java SE 24 — Gatherers](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — tài liệu API cho `Gatherers.scan` và các gatherer dựng sẵn.
-- [Java SE 24 — Stream.gather](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — cách đưa gatherer vào pipeline Stream.
-- [Java SE 22 — JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — bối cảnh giới thiệu Stream Gatherers trong Java 22.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — Stream Gatherers became an official feature in JDK 24.
+- [Java SE 24 — Gatherers](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — API documentation for `Gatherers.scan` and built-in gatherers.
+- [Java SE 24 — Stream.gather](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — how to insert a gatherer into a Stream pipeline.
+- [Java SE 22 — JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — background on introducing Stream Gatherers in Java 22.

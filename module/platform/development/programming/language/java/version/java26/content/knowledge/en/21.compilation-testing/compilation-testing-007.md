@@ -1,106 +1,106 @@
-# Ma trận hệ điều hành, CPU, locale và phiên bản driver
+# Operating System, CPU, Locale, and Driver Version Matrix
 
-*Tình trạng được đối chiếu với Oracle JDK 26 và tài liệu driver hiện hành tại ngày 27/11/2026.*
+*Status verified against Oracle JDK 26 and current driver documentation as of 27/11/2026.*
 
-Một ứng dụng Java có thể biên dịch thành công nhưng vẫn lỗi khi chạy trên một hệ điều hành, kiến trúc CPU, locale hoặc phiên bản driver khác. Để phát hành đáng tin cậy, cần kiểm thử tổ hợp môi trường thực tế mà ứng dụng hỗ trợ, ghi lại chính xác phiên bản từng thành phần và phân biệt lỗi của bytecode Java với lỗi native library hoặc tích hợp bên ngoài.
+A Java application can compile cleanly yet still fail when running on a different operating system, CPU architecture, locale, or driver version. For reliable releases, you must test the actual environment combinations the application supports, record exact versions of every component, and distinguish Java bytecode issues from native library or external integration failures.
 
-Ma trận kiểm thử của bài này có bốn trục chính:
+The testing matrix in this lesson covers four main axes:
 
-1. **Hệ điều hành (OS):** tên, phiên bản, bản cập nhật và môi trường triển khai.
-2. **CPU architecture:** x64, AArch64 hoặc kiến trúc khác được JDK và dependency hỗ trợ.
-3. **Locale và timezone:** định dạng ngày, số, tiền tệ, collation, parsing và dữ liệu locale của JDK.
-4. **Driver version:** phiên bản driver cùng các thành phần phụ thuộc như JDK, server, native client và giao thức.
+1. **Operating System (OS):** name, version, patch level, and deployment environment.
+2. **CPU architecture:** x64, AArch64, or other architectures supported by the JDK and dependencies.
+3. **Locale and timezone:** date, number, and currency formatting, collation, parsing, and JDK locale data.
+4. **Driver version:** driver version along with dependent components such as JDK, server, native client, and protocol.
 
-Đây là hướng dẫn kiểm thử triển khai cho Java 26, không phải một danh sách OS/CPU được bảo đảm cho mọi vendor JDK. Bảng chứng nhận của Oracle chỉ áp dụng cho Oracle JDK; OpenJDK build từ vendor khác có thể có ma trận hỗ trợ riêng.
+This is a deployment testing guide for Java 26, not a guaranteed OS/CPU list for every JDK vendor. Oracle's certification table applies only to Oracle JDK; OpenJDK builds from other vendors may maintain different support matrices.
 
-## 1. Vì sao cần ma trận thay vì chỉ kiểm thử trên máy phát triển?
+## 1. Why a Matrix Is Needed Instead of Testing Only on a Developer Machine
 
-Java bytecode được thiết kế để chạy trên JVM tương thích, nhưng môi trường chạy còn chứa nhiều thành phần phụ thuộc nền tảng:
+Java bytecode is designed to run on a compatible JVM, but the runtime environment includes many platform-dependent components:
 
-- JVM build và native code bên trong JDK.
-- JNI, JNA, Foreign Function & Memory API và thư viện native được đóng gói cùng ứng dụng.
-- Driver dùng native client, thư viện hệ điều hành hoặc giao thức riêng.
-- Locale data, timezone database và cấu hình mặc định của máy.
-- File system, đường dẫn, quyền truy cập, encoding và network stack.
-- Khác biệt giữa x64 và AArch64 trong JIT, native library và CPU instruction.
+- The JVM build and native code inside the JDK.
+- JNI, JNA, Foreign Function & Memory API, and native libraries bundled with the application.
+- Drivers relying on native clients, OS libraries, or custom protocols.
+- Locale data, timezone database, and machine default settings.
+- File system, path semantics, permissions, encoding, and network stack.
+- Differences between x64 and AArch64 in JIT compilation, native libraries, and CPU instructions.
 
-Một lần chạy thành công trên Windows x64 không chứng minh ứng dụng hoạt động trên Linux AArch64. Tương tự, kiểm thử locale en-US không phát hiện lỗi khi parsing ngày kiểu dd/MM/yyyy, dấu thập phân, ký hiệu tiền tệ hoặc thứ tự sắp xếp tiếng Việt.
+One successful run on Windows x64 does not prove the application works on Linux AArch64. Similarly, testing with `en-US` will not catch failures when parsing `dd/MM/yyyy` dates, decimal separators, currency symbols, or Vietnamese collation order.
 
-Ma trận giúp xác định rõ tổ hợp nào phải được hỗ trợ, tổ hợp nào cần smoke test và tổ hợp nào được kiểm tra theo cặp rủi ro. Không cần chạy mọi tổ hợp có thể có; cần bảo đảm mọi tổ hợp quan trọng và các điểm giao nhau dễ phát sinh lỗi đều được kiểm tra.
+A matrix clarifies which combinations must be fully supported, which need smoke tests, and which are tested by risk-based pairing. You do not need to run every conceivable combination; you must ensure critical combinations and error-prone intersections are covered.
 
-## 2. Phân biệt build compatibility và runtime compatibility
+## 2. Distinguishing Build Compatibility from Runtime Compatibility
 
-Khi biên dịch Java, javac tạo class file chạy trên JVM. Tùy chọn --release kiểm soát quy tắc ngôn ngữ, API Java/JDK được phép sử dụng và target class file của release đã chọn.
+When compiling Java, `javac` produces class files for the JVM. The `--release` option governs language rules, permitted Java/JDK APIs, and the target class-file version for the chosen release.
 
-Ví dụ biên dịch bằng JDK 26 cho Java 26:
+Example compiling with JDK 26 for Java 26:
 
 ```bash
 javac --release 26 -Xlint:all -d out @sources.txt
 ```
 
-Nếu sản phẩm cần chạy trên Java 25, biên dịch cho target đó bằng --release 25 nếu release này nằm trong danh sách compiler hỗ trợ:
+If the product must run on Java 25, compile for that target with `--release 25` provided the compiler supports that release:
 
 ```bash
 javac --release 25 -Xlint:all -d out @sources.txt
 ```
 
-Không dùng riêng -source và -target để thay thế --release khi cần kiểm tra API tương thích. --release biên dịch theo tập API của release đích, tránh vô tình gọi API chỉ có ở JDK đang cài.
+Do not use `-source` and `-target` alone in place of `--release` when checking API compatibility. `--release` compiles against the target release's API surface, preventing accidental calls to APIs present only in the installed JDK.
 
-Tuy nhiên, --release **không phải cross-compiler cho OS/CPU**. Nó không tạo sẵn JNI library cho Windows, Linux hay AArch64; cũng không xác nhận driver native có thể được nạp trên máy đích. Một JAR thuần Java có thể dùng chung giữa nhiều nền tảng, nhưng phần native và tích hợp hệ điều hành phải có artifact, cấu hình và kiểm thử riêng.
+However, `--release` is **not a cross-compiler for OS/CPU**. It does not generate JNI libraries for Windows, Linux, or AArch64, nor does it verify that native drivers can load on the target host. A pure Java JAR can be shared across platforms, but native components and OS integrations require separate artifacts, configuration, and tests.
 
-| Loại kiểm tra | Câu hỏi được trả lời | Công cụ hoặc cách làm |
+| Check Type | Question Answered | Tool or Approach |
 |---|---|---|
-| Compile target | Source dùng đúng ngôn ngữ và API của Java release nào? | javac --release |
-| Bytecode compatibility | Class file có target phù hợp JVM đích không? | javap -verbose, kiểm thử trên JVM đích |
-| OS compatibility | JVM và dependency có chạy trên OS này không? | Cài JDK đúng vendor/build trên OS thật |
-| CPU compatibility | JVM và native library có đúng kiến trúc không? | Chạy trên x64/AArch64 đích |
-| Locale compatibility | Formatting, parsing và sorting có đúng không? | Test với locale cụ thể và default locale |
-| Driver compatibility | Driver có tương thích JDK, server và native client không? | Vendor compatibility matrix và integration test |
+| Compile target | Which Java release's language and APIs does source use? | `javac --release` |
+| Bytecode compatibility | Does the class-file target fit the target JVM? | `javap -verbose`, running on target JVM |
+| OS compatibility | Do the JVM and dependencies run on this OS? | Install exact vendor/build JDK on real OS |
+| CPU compatibility | Do the JVM and native libraries match the architecture? | Run on target x64/AArch64 |
+| Locale compatibility | Do formatting, parsing, and sorting work properly? | Test with explicit locales and default locale |
+| Driver compatibility | Is the driver compatible with JDK, server, and native client? | Vendor compatibility matrix and integration tests |
 
-Không coi một lần compile thành công là bằng chứng cho toàn bộ ma trận runtime.
+Never treat a successful compilation as proof for the entire runtime matrix.
 
-## 3. Ma trận OS và CPU của Oracle JDK 26
+## 3. Oracle JDK 26 OS and CPU Matrix
 
-Oracle công bố một bảng Certified System Configurations riêng cho từng release. Tại thời điểm đối chiếu, một số cấu hình tiêu biểu của Oracle JDK 26 gồm:
+Oracle publishes a dedicated Certified System Configurations table per release. At the time of review, representative configurations for Oracle JDK 26 include:
 
-| Hệ điều hành | CPU architecture | Ghi chú |
+| Operating System | CPU Architecture | Notes |
 |---|---|---|
 | Windows 11 | x64 | 64-bit JVM |
 | Windows Server 2016, 2019, 2022, 2025 | x64 | 64-bit JVM |
-| Oracle Linux 8, 9 | x64; một số phiên bản có AArch64 | Một số giới hạn display server theo kiến trúc |
-| Oracle Linux 10 | x64, AArch64 | ARM cần kernel UEK đủ phiên bản |
-| Red Hat Enterprise Linux 8, 9, 10 | x64; một số phiên bản có AArch64 | Kiểm tra ghi chú X.org/XWayland theo bản OS |
-| Ubuntu 24.04 LTS | x64 | Cấu hình được chứng nhận |
-| Ubuntu 26.04 LTS | x64 | Được bổ sung từ JDK 26.0.1 |
-| SUSE Linux Enterprise Server 15 | x64 | X.org theo ghi chú chứng nhận |
-| SUSE Linux Enterprise Server 16 | x64 | Được bổ sung từ JDK 26.0.1 |
+| Oracle Linux 8, 9 | x64; some versions include AArch64 | Some display-server restrictions by architecture |
+| Oracle Linux 10 | x64, AArch64 | ARM requires an appropriate UEK kernel version |
+| Red Hat Enterprise Linux 8, 9, 10 | x64; some versions include AArch64 | Check X.org/XWayland notes per OS version |
+| Ubuntu 24.04 LTS | x64 | Certified configuration |
+| Ubuntu 26.04 LTS | x64 | Added starting in JDK 26.0.1 |
+| SUSE Linux Enterprise Server 15 | x64 | X.org per certification notes |
+| SUSE Linux Enterprise Server 16 | x64 | Added starting in JDK 26.0.1 |
 | macOS 14 | x64, AArch64 | 64-bit JVM |
-| macOS 15 | x64, AArch64 | Oracle chỉ chứng nhận đến macOS 15.6 |
+| macOS 15 | x64, AArch64 | Oracle certifies up to macOS 15.6 |
 | macOS 26 | AArch64 | Apple Silicon |
 
-Bảng trên là ví dụ từ Oracle JDK 26 Certified System Configurations, không phải cam kết cho mọi OpenJDK distribution. Oracle cũng ghi rõ chỉ JVM 64-bit được chứng nhận. Một OS có thể được hỗ trợ ở x64 nhưng chưa có trong danh sách AArch64, hoặc được bổ sung ở một bản update sau GA.
+This table is an example from Oracle JDK 26 Certified System Configurations, not a commitment for all OpenJDK distributions. Oracle also notes that only 64-bit JVMs are certified. An OS may be supported on x64 before AArch64, or added in a post-GA update release.
 
-Khi chọn JDK cho sản phẩm:
+When selecting a JDK for production:
 
-1. Xác định vendor JDK sẽ chạy production.
-2. Đối chiếu đúng trang supported platforms của vendor đó.
-3. Kiểm tra cả phiên bản OS, CPU architecture và các ghi chú kernel/display server.
-4. Ghi nhận JDK update/build cụ thể, không chỉ ghi Java 26.
-5. Kiểm tra các image container và hypervisor nằm trong phạm vi được vendor hỗ trợ.
+1. Identify the JDK vendor that will run in production.
+2. Consult that exact vendor's supported platforms page.
+3. Verify OS version, CPU architecture, and kernel/display-server notes.
+4. Record the exact JDK update/build, not just "Java 26."
+5. Verify that container images and hypervisors fall within vendor support.
 
-Không lấy bảng Oracle để suy ra hỗ trợ của Temurin, Corretto, Microsoft Build of OpenJDK, Azul Zulu hoặc build khác. Các vendor có thể khác nhau về platform certification, patch cadence và native packaging.
+Do not extrapolate Oracle's table to infer support for Temurin, Corretto, Microsoft Build of OpenJDK, Azul Zulu, or other builds. Vendors differ in platform certification, patch cadence, and native packaging.
 
-## 4. Kiểm tra CPU architecture và native dependencies
+## 4. Verifying CPU Architecture and Native Dependencies
 
-Hai máy cùng chạy Linux nhưng khác CPU architecture vẫn có thể cần dependency khác nhau. Ví dụ:
+Two machines running Linux on different CPU architectures can require different dependencies. For example:
 
-- x64 thường dùng tên kiến trúc amd64 hoặc x86_64.
-- ARM 64-bit thường dùng aarch64 hoặc arm64.
-- Tên classifier trong Maven artifact có thể khác tên do OS trả về.
+- x64 commonly uses the architecture names `amd64` or `x86_64`.
+- 64-bit ARM commonly uses `aarch64` or `arm64`.
+- Maven artifact classifiers may differ from the string returned by the OS.
 
-Đối với JAR thuần Java, bytecode thường không phụ thuộc CPU. Đối với JNI/JNA, FFM hoặc driver native, binary phải được build cho đúng OS và architecture. Không đổi tên file .so, .dll hoặc .dylib để giả vờ binary thuộc kiến trúc khác.
+For pure Java JARs, bytecode is generally CPU-independent. For JNI/JNA, FFM, or native drivers, binaries must be compiled for the exact OS and architecture. Never rename a `.so`, `.dll`, or `.dylib` file to pretend a binary belongs to another architecture.
 
-Ví dụ kiểm tra thông tin runtime trong Java:
+Example inspecting runtime properties in Java:
 
 ```java
 public class RuntimePlatform {
@@ -122,87 +122,87 @@ public class RuntimePlatform {
 }
 ```
 
-Các property này hữu ích để ghi log chẩn đoán, nhưng không phải API chứng nhận platform. Giá trị os.arch phụ thuộc cách JDK/vendor đặt tên; không nên viết logic nghiệp vụ dựa trên một chuỗi architecture duy nhất mà không xử lý alias.
+These properties are useful for diagnostic logging, not as a platform certification API. The value of `os.arch` depends on JDK/vendor naming conventions; do not write business logic branching on a single architecture string without handling aliases.
 
-### Khi nào cần chạy native test trên từng kiến trúc?
+### When Must Native Tests Run on Every Architecture?
 
-Chạy trên đúng OS/CPU khi ứng dụng hoặc dependency có một trong các thành phần:
+Run on the target OS/CPU whenever the application or a dependency includes any of the following:
 
-- JNI/JNA hoặc native library đóng gói theo classifier.
-- FFM gọi hàm native hoặc thao tác memory layout phụ thuộc ABI.
-- Driver cần client library của hệ điều hành.
-- Thành phần dùng SIMD/native instruction hoặc tối ưu theo CPU feature.
-- Phần mềm cài đặt service, thao tác file lock, signal, process hoặc thiết bị.
+- JNI/JNA or native libraries packaged by classifier.
+- FFM invoking native functions or manipulating ABI-dependent memory layouts.
+- Drivers requiring OS client libraries.
+- Components using SIMD/native instructions or CPU-feature optimizations.
+- Software installing services or interacting with file locks, signals, processes, or devices.
 
-Trong ma trận, ghi rõ native artifact đi cùng ứng dụng: tên file, version, checksum, OS, architecture và ABI. Test tối thiểu phải xác nhận thư viện được nạp, gọi được hàm cơ bản, xử lý lỗi và giải phóng tài nguyên đúng cách.
+In your matrix, record every native artifact shipped with the application: filename, version, checksum, OS, architecture, and ABI. Minimum tests must verify that the library loads, basic functions can be invoked, errors are handled, and resources are released properly.
 
-## 5. Locale trong Java 26: dữ liệu và mặc định
+## 5. Locale in Java 26: Data and Defaults
 
-Locale ảnh hưởng đến định dạng ngày giờ, số, tiền tệ, tên tháng, tên quốc gia, collation và một số thao tác văn bản. Locale không đồng nghĩa với timezone hoặc charset.
+Locale affects date/time, number, and currency formatting, month/country names, collation, and certain text operations. Locale is not synonymous with timezone or charset.
 
-Oracle JDK 26 dùng dữ liệu locale từ CLDR 48 theo mặc định. JDK 26 hỗ trợ ba locale data provider:
+Oracle JDK 26 uses locale data from CLDR 48 by default. JDK 26 supports three locale data providers:
 
-- CLDR: dữ liệu từ Unicode Common Locale Data Repository; đây là mặc định.
-- HOST: phản ánh tùy chỉnh locale của hệ điều hành. Trong Oracle JDK 26, provider này có trên Windows và macOS.
-- SPI: provider do ứng dụng hoặc thư viện triển khai qua java.text.spi và java.util.spi.
+- `CLDR`: data from the Unicode Common Locale Data Repository; this is the default.
+- `HOST`: reflects OS-level locale customizations. In Oracle JDK 26, this provider is available on Windows and macOS.
+- `SPI`: providers implemented by applications or libraries via `java.text.spi` and `java.util.spi`.
 
-Tài liệu Supported Locales của Oracle cũng lưu ý dữ liệu CLDR cho BreakIterator và Collator không được áp dụng theo cách thông thường trong bản JDK này. Nếu ứng dụng phụ thuộc phân đoạn văn bản hoặc sắp xếp ngôn ngữ, hãy kiểm thử riêng các kết quả đó trên đúng JDK 26 thay vì suy ra chỉ từ phiên bản CLDR.
+Oracle's Supported Locales documentation also notes that CLDR data for `BreakIterator` and `Collator` is not applied in the usual way in this JDK release. If an application depends on text segmentation or language-specific sorting, test those exact outcomes on JDK 26 directly rather than inferring behavior from the CLDR version alone.
 
-Các provider legacy COMPAT/JRE đã bị loại bỏ. Không xây dựng cấu hình mới dựa trên các provider này. Nếu cần giữ hành vi theo hệ điều hành, có thể cấu hình HOST,CLDR; nếu không đặt property, hành vi mặc định tương đương CLDR.
+The legacy `COMPAT`/`JRE` providers have been removed. Do not build new configurations relying on them. If you need OS-customized behavior, you can configure `HOST,CLDR`; when unset, default behavior equals `CLDR`.
 
-Ví dụ chọn provider ở lúc khởi chạy:
+Example selecting providers at startup:
 
 ```bash
 java -Djava.locale.providers=CLDR -jar app.jar
 ```
 
-Hoặc yêu cầu ưu tiên dữ liệu của OS khi provider HOST có sẵn:
+Or prioritizing OS data where the `HOST` provider is available:
 
 ```bash
 java -Djava.locale.providers=HOST,CLDR -jar app.jar
 ```
 
-java.locale.providers được đọc và cache khi lớp locale provider được khởi tạo. Vì vậy, cấu hình trên command line/JVM startup là cách đáng tin cậy; không nên thay đổi bằng System.setProperty() sau khi ứng dụng đã bắt đầu dùng locale API.
+`java.locale.providers` is read and cached when locale provider classes initialize. Therefore, setting it on the command line / JVM startup is reliable; do not attempt to alter it via `System.setProperty()` after the application has already begun using locale APIs.
 
-### Locale data và module jdk.localedata
+### Locale Data and the `jdk.localedata` Module
 
-Trong Oracle JDK 26, java.base chỉ chứa dữ liệu locale tiếng Anh Mỹ và các locale cha, gồm ROOT. Dữ liệu locale khác nằm trong module jdk.localedata. Một JDK đầy đủ thường có module này, nhưng runtime image rút gọn bằng jlink có thể loại bỏ nó.
+In Oracle JDK 26, `java.base` contains only US English locale data and parent locales including `ROOT`. All other locale data resides in the `jdk.localedata` module. A full JDK typically includes this module, whereas a trimmed runtime image built with `jlink` may omit it.
 
-Ví dụ tạo runtime image chỉ giữ một số locale:
+Example creating a runtime image keeping only selected locales:
 
 ```bash
 jlink --add-modules java.base,jdk.localedata --include-locales en,vi,ja -o runtime
 ```
 
-Danh sách locale thực tế phải được đối chiếu với dữ liệu được hỗ trợ trong JDK và module image. Nếu ứng dụng dùng jlink, kiểm thử chính image đã đóng gói, không chỉ kiểm thử trên JDK developer đầy đủ. Thiếu locale data có thể khiến ứng dụng fallback về locale cha hoặc không có kết quả như mong đợi.
+The active locale list must be checked against the data supported in your JDK and module image. If the application uses `jlink`, test the packaged image itself rather than only a full developer JDK. Missing locale data can cause silent fallback to parent locales or unexpected formatting results.
 
-## 6. Thiết kế locale test matrix
+## 6. Designing a Locale Test Matrix
 
-Đừng chỉ test locale mặc định của máy CI. Hãy chọn locale theo rủi ro nghiệp vụ:
+Do not test only the CI machine's default locale. Select locales based on business risk:
 
-| Locale | Điều cần kiểm tra |
+| Locale | What to Verify |
 |---|---|
-| vi-VN | Dấu tiếng Việt, định dạng ngày/số và tên tháng |
-| en-US | Dấu thập phân là "."; dấu nhóm hàng nghìn là "," |
-| de-DE | Dấu thập phân là ","; dấu nhóm hàng nghìn là "." và định dạng tiền tệ |
-| ja-JP | Lịch, tên tháng/ngày và dữ liệu locale tiếng Nhật |
-| th-TH | Calendar/numbering system theo locale và extension nếu dùng |
-| ar-EG | Hướng chữ, chữ số, định dạng ngày và currency |
-| Locale.ROOT | Định dạng ổn định cho dữ liệu kỹ thuật và giao thức |
+| `vi-VN` | Vietnamese diacritics, date/number formatting, and month names |
+| `en-US` | Decimal point is `.`; thousands separator is `,` |
+| `de-DE` | Decimal separator is `,`; thousands separator is `.` and currency formatting |
+| `ja-JP` | Calendar, month/day names, and Japanese locale data |
+| `th-TH` | Locale calendar/numbering system and extensions if used |
+| `ar-EG` | Text direction, digits, date formatting, and currency |
+| `Locale.ROOT` | Stable formatting for technical data and protocols |
 
-Đây là tập locale mẫu, không phải danh sách bắt buộc cho mọi sản phẩm. Hãy chọn theo thị trường, dữ liệu người dùng và hợp đồng API.
+This is a sample locale set, not a mandatory list for every product. Choose based on target markets, user data, and API contracts.
 
-Test nên bao gồm:
+Tests should cover:
 
-- Format rồi parse lại ngày/giờ, số thập phân và tiền tệ.
-- Kiểm tra tên tháng, thứ, dấu phân nhóm và dấu thập phân.
-- Kiểm tra sorting/collation khi danh sách được sắp xếp theo ngôn ngữ.
-- Kiểm tra Unicode và dữ liệu có dấu, không chỉ ASCII.
-- Kiểm tra Locale.Category.FORMAT và Locale.Category.DISPLAY nếu ứng dụng dùng hai category riêng.
-- Kiểm tra timezone độc lập với locale, nhất là thời điểm chuyển DST.
-- Kiểm tra kết quả trên JDK 25 và JDK 26 nếu nâng cấp runtime làm thay đổi CLDR data.
+- Formatting and round-trip parsing of dates/times, decimals, and currencies.
+- Month names, weekday names, grouping separators, and decimal points.
+- Language-sensitive sorting/collation.
+- Unicode and accented characters, not just ASCII.
+- `Locale.Category.FORMAT` and `Locale.Category.DISPLAY` if the application separates the two categories.
+- Timezone behavior independently of locale, especially across DST transitions.
+- Comparing JDK 25 and JDK 26 outputs when runtime upgrades update CLDR data.
 
-Một ví dụ format có locale tường minh:
+Example formatting with explicit locales:
 
 ```java
 import java.text.NumberFormat;
@@ -236,21 +236,21 @@ public class LocaleCheck {
 }
 ```
 
-Khi format dữ liệu cho người dùng, truyền locale rõ ràng để kết quả không thay đổi chỉ vì máy chạy ở quốc gia khác. Khi tạo định dạng cho giao thức, log máy đọc hoặc file trao đổi, dùng định dạng chuẩn hóa được giao thức quy định; không dựa vào default locale.
+When formatting for end users, pass an explicit locale so output does not shift just because the server runs in a different region. When formatting for protocols, machine-readable logs, or interchange files, use standardized protocol formats rather than the default locale.
 
-Ví dụ, số trong JSON phải dùng dấu chấm thập phân theo JSON grammar. Không dùng NumberFormat.getInstance() với default locale để serialize số thành chuỗi JSON.
+For example, numbers in JSON must use a decimal dot per JSON grammar. Never use `NumberFormat.getInstance()` with the default locale to serialize numbers into JSON strings.
 
-## 7. Tách locale, timezone và charset
+## 7. Separating Locale, Timezone, and Charset
 
-Ba thiết lập này thường bị nhầm:
+These three settings are frequently confused:
 
-| Thiết lập | Điều khiển | Cách kiểm tra |
+| Setting | Controls | How to Inspect |
 |---|---|---|
-| Locale | Ngôn ngữ, format ngày/số/tiền tệ, collation | Locale.getDefault() |
-| Timezone | Offset và quy tắc giờ địa phương/DST | ZoneId.systemDefault() |
-| Charset | Chuyển văn bản thành byte | Charset.defaultCharset() hoặc charset được chỉ định |
+| Locale | Language, date/number/currency formatting, collation | `Locale.getDefault()` |
+| Timezone | Offsets and local time/DST rules | `ZoneId.systemDefault()` |
+| Charset | Converting text to and from bytes | `Charset.defaultCharset()` or explicit charset |
 
-Ghi nhận cả ba khi chạy test:
+Log all three during test runs:
 
 ```java
 import java.nio.charset.Charset;
@@ -269,42 +269,42 @@ public class RuntimeDefaults {
 }
 ```
 
-Đừng giả định đổi Locale sẽ đổi timezone. Đừng dùng default charset để trao đổi dữ liệu giữa các hệ thống; chỉ định charset như UTF-8 trong API I/O và giao thức. Nếu cần test timezone, chạy các case riêng với UTC, timezone nghiệp vụ và vùng có DST.
+Never assume changing `Locale` changes the timezone. Never rely on the default charset for cross-system data exchange; specify an explicit charset such as UTF-8 in I/O APIs and protocols. When testing timezones, run dedicated cases for UTC, business timezones, and DST-observing regions.
 
-## 8. Phiên bản driver: phải biết chính xác đang kiểm thử loại nào
+## 8. Driver Versions: Know Exactly Which Type You Are Testing
 
-Trong hệ sinh thái Java, từ driver có thể chỉ nhiều thành phần. Phải ghi rõ loại driver trong ma trận:
+In the Java ecosystem, "driver" can refer to several distinct components. Explicitly state the driver type in the matrix:
 
-- **JDBC driver:** kết nối database; cần kiểm tra JDK, database server và tính năng JDBC được hỗ trợ.
-- **JDBC driver có native client:** ngoài JAR còn cần thư viện native theo OS/CPU.
-- **Browser/WebDriver:** cần kiểm tra browser, driver và Selenium/client version theo ma trận vendor.
-- **GPU, thiết bị hoặc native driver:** cần kiểm tra OS, architecture, ABI và runtime library tương ứng.
+- **JDBC driver:** database connectivity; check JDK, database server, and supported JDBC features.
+- **JDBC driver with native client:** requires OS/CPU-specific native libraries in addition to the JAR.
+- **Browser/WebDriver:** check browser, driver binary, and Selenium/client versions against the vendor matrix.
+- **GPU, hardware, or native driver:** check OS, architecture, ABI, and corresponding runtime libraries.
 
-Không dùng một ma trận JDBC để kết luận browser driver hoặc native device driver tương thích.
+Never use a JDBC matrix to conclude that browser drivers or native device drivers are compatible.
 
-### JDBC Thin và OCI không có cùng phụ thuộc nền tảng
+### JDBC Thin and OCI Have Different Platform Dependencies
 
-Ví dụ Oracle JDBC:
+For example, Oracle JDBC:
 
-- JDBC Thin là driver Java thuần, không yêu cầu cài Oracle Client riêng trên máy ứng dụng; cần kết nối TCP/IP đến listener database.
-- JDBC OCI cần Oracle Client, Oracle Net và OCI native libraries. Trên Linux cần shared library như libocijdbc*.so; trên Windows cần DLL tương ứng và cấu hình library path.
+- JDBC Thin is a pure Java driver requiring no separate Oracle Client installation on the application host; it connects via TCP/IP to the database listener.
+- JDBC OCI requires Oracle Client, Oracle Net, and OCI native libraries. On Linux it requires shared libraries such as `libocijdbc*.so`; on Windows it requires the corresponding DLLs and library path configuration.
 
-Do đó, JDBC Thin có thể dùng cùng JAR trên nhiều OS/CPU được hỗ trợ, trong khi OCI phải kiểm tra cả phiên bản native client, OS, architecture và library path. Đây là lý do cần đưa loại driver vào matrix thay vì chỉ ghi version của file JAR.
+Therefore, JDBC Thin can share the same JAR across supported OS/CPUs, whereas OCI must verify the native client version, OS, architecture, and library path. This is why driver type belongs in the matrix alongside JAR version.
 
-### Không nhầm driver major version với JDK major version
+### Do Not Confuse Driver Major Version with JDK Major Version
 
-Số 26 trong tên dòng driver hoặc database không tự động có nghĩa driver được chứng nhận chạy trên JDK 26. Tài liệu Oracle Database 26 phân biệt riêng:
+The number `26` in a driver or database product line does not automatically mean the driver is certified for JDK 26. Oracle Database 26 documentation separates two matrices:
 
-1. Ma trận phiên bản JDBC driver với phiên bản database server.
-2. Ma trận JAR driver với các JDK được hỗ trợ.
+1. The JDBC driver version vs. database server version matrix.
+2. The driver JAR vs. supported JDK versions matrix.
 
-Trong bảng tài liệu được tham chiếu, dòng JDBC 26.x được liệt kê tương thích với database 26.x, 21.x và 19.x; bảng JAR/JDK lại liệt kê cụ thể các JDK được hỗ trợ cho ojdbc17.jar, ojdbc11.jar và ojdbc8.jar. Vì vậy, hãy đọc đúng bảng JDK compatibility của artifact driver đang dùng và release notes mới nhất; không suy ra JDK support từ số phiên bản driver hoặc database.
+In the referenced documentation tables, the JDBC 26.x line is listed as compatible with database 26.x, 21.x, and 19.x; the JAR/JDK table specifically lists supported JDKs for `ojdbc17.jar`, `ojdbc11.jar`, and `ojdbc8.jar`. Therefore, always read the exact JDK compatibility table and latest release notes for the driver artifact in use; never infer JDK support from the driver or database version number.
 
-Ví dụ, bảng JAR/JDK trong tài liệu Oracle được dẫn ở đây liệt kê ojdbc17.jar cho JDK 17, 19 và 21; bảng đó không liệt kê JDK 26. Không được tự suy ra chứng nhận JDK 26 từ tên JDBC 26.x. Hãy kiểm tra tài liệu của bản driver mới nhất mà dự án thực sự triển khai và yêu cầu vendor xác nhận nếu JDK 26 chưa xuất hiện trong compatibility matrix.
+For instance, the Oracle JAR/JDK table referenced here lists `ojdbc17.jar` for JDK 17, 19, and 21; it does not list JDK 26. Do not assume JDK 26 certification from the name JDBC 26.x. Check the documentation of the exact driver release your project deploys and request vendor confirmation if JDK 26 does not yet appear in the compatibility matrix.
 
-## 9. Xác minh phiên bản driver lúc chạy
+## 9. Verifying Driver Versions at Runtime
 
-Không chỉ dựa vào tên dependency trong file build. Có thể đọc metadata từ JDBC connection:
+Do not rely solely on dependency names in build files. Read metadata from a live JDBC connection:
 
 ```java
 import java.sql.Connection;
@@ -327,71 +327,71 @@ public final class JdbcVersionInfo {
 }
 ```
 
-Ghi lại ít nhất:
+Record at least:
 
-- Driver name, version và major/minor version.
-- Database product name và server version.
-- JDK vendor, version và build.
-- OS, OS version và CPU architecture.
-- Loại kết nối Thin/OCI hoặc mode native tương ứng.
-- TLS version, authentication mechanism và các extension được ứng dụng sử dụng.
+- Driver name, version, and major/minor version.
+- Database product name and server version.
+- JDK vendor, version, and build.
+- OS, OS version, and CPU architecture.
+- Connection type (Thin/OCI or matching native mode).
+- TLS version, authentication mechanism, and extensions used by the application.
 
-Nếu dependency có nhiều bản cùng tồn tại trên classpath, metadata runtime giúp phát hiện driver thực sự được nạp. Có thể kiểm tra thêm nguồn class bằng Class.getProtectionDomain().getCodeSource() trong môi trường chẩn đoán, nhưng không nên phụ thuộc vào đường dẫn file JAR trong logic nghiệp vụ.
+If multiple driver versions coexist on the classpath, runtime metadata reveals which driver was actually loaded. In diagnostics, you can also inspect class origin via `Class.getProtectionDomain().getCodeSource()`, though business logic must never depend on JAR file paths.
 
-## 10. Xây dựng ma trận driver test
+## 10. Building a Driver Test Matrix
 
-Với JDBC, các trục tối thiểu nên gồm:
+For JDBC, minimum axes should include:
 
-| Trục | Ví dụ giá trị | Câu hỏi cần xác nhận |
+| Axis | Example Values | Question to Confirm |
 |---|---|---|
-| JDK | JDK 26 update/build được hỗ trợ | Driver có hỗ trợ release JDK này không? |
-| Driver artifact | Phiên bản JAR cụ thể | Đây có phải artifact được vendor khuyến nghị/certified không? |
-| Database server | Các phiên bản server còn được hỗ trợ | Driver và server có tương thích không? |
-| OS/CPU | Windows x64, Linux x64, Linux AArch64 | Có native client hoặc dependency platform-specific không? |
-| Connection mode | Thin, OCI hoặc native mode | Cần client libraries và biến môi trường nào? |
-| TLS/authentication | TLS config, wallet, Kerberos hoặc cơ chế thực tế | Handshake và xác thực có hoạt động không? |
-| Feature usage | Batch, LOB, JSON, generated keys, stored procedure | Các tính năng ứng dụng dùng có được hỗ trợ không? |
+| JDK | Supported JDK 26 update/build | Does the driver support this JDK release? |
+| Driver artifact | Specific JAR version | Is this the vendor-recommended/certified artifact? |
+| Database server | Supported server versions | Are driver and server interoperable? |
+| OS/CPU | Windows x64, Linux x64, Linux AArch64 | Are there native clients or platform-specific dependencies? |
+| Connection mode | Thin, OCI, or native mode | Which client libraries and environment variables are needed? |
+| TLS/authentication | TLS config, wallet, Kerberos, or actual auth scheme | Do handshake and authentication succeed? |
+| Feature usage | Batch, LOB, JSON, generated keys, stored procedures | Are the features used by the app supported? |
 
-Không nhất thiết kiểm thử mọi driver version lịch sử. Chọn tối thiểu:
+You do not need to test every historical driver version. Select at minimum:
 
-- Phiên bản thấp nhất còn được sản phẩm hỗ trợ.
-- Phiên bản khuyến nghị hoặc hiện hành đã được phê duyệt.
-- Phiên bản mới đang được đánh giá trước khi nâng cấp.
-- Phiên bản cũ cần duy trì cho khách hàng đang triển khai, nếu có.
+- The oldest driver version still supported by the product.
+- The currently approved or recommended production version.
+- The newer version under evaluation for upgrade.
+- Any older version maintained for existing customer deployments, if applicable.
 
-Khi nâng driver, chạy integration test với database server thật hoặc môi trường tương đương. Unit test mock JDBC không thể xác nhận TLS, authentication, wire protocol, transaction semantics hoặc native library loading.
+When upgrading a driver, run integration tests against a real database server or equivalent environment. Unit tests mocking JDBC cannot validate TLS, authentication, wire protocols, transaction semantics, or native library loading.
 
-## 11. Thiết kế ma trận OS × CPU × Locale × Driver
+## 11. Designing the OS × CPU × Locale × Driver Matrix
 
-Ma trận đầy đủ có thể bùng nổ tổ hợp. Ví dụ 4 OS, 2 architecture, 5 locale và 3 driver version đã tạo 120 tổ hợp trước khi tính thêm JDK build và database version.
+A full Cartesian matrix explodes quickly. For example, 4 OSes, 2 architectures, 5 locales, and 3 driver versions already produce 120 combinations before counting JDK builds and database versions.
 
-Dùng phân tầng:
+Use tiered coverage:
 
 **Tier 1 – Release blocking**
 
-- Tất cả OS/CPU được công bố hỗ trợ chính thức.
-- JDK vendor/build dùng trong production.
-- Locale của thị trường chính và locale ROOT.
-- Driver version được phê duyệt cho production.
-- Native dependencies phải chạy được trên từng target architecture.
+- All officially supported OS/CPU targets.
+- Production JDK vendor and build.
+- Primary market locales and `Locale.ROOT`.
+- Approved production driver version.
+- Native dependencies verified on each target architecture.
 
 **Tier 2 – Compatibility**
 
-- Các OS version còn trong vòng hỗ trợ.
-- Locale bổ sung theo thị trường.
-- Driver version thấp nhất còn hỗ trợ và phiên bản mới đang đánh giá.
-- JDK update/build kế tiếp trước khi rollout.
+- Additional OS versions still within support windows.
+- Secondary market locales.
+- Oldest supported driver version and candidate upgrade version.
+- Next JDK update/build prior to rollout.
 
-**Tier 3 – Pairwise hoặc scheduled**
+**Tier 3 – Pairwise or scheduled**
 
-- Các tổ hợp ít phổ biến nhưng vẫn được hỗ trợ.
-- Locale và OS không thường xuất hiện cùng nhau.
-- Driver/database combinations ít dùng.
-- Chạy định kỳ hoặc trước một release lớn.
+- Less common yet supported combinations.
+- Uncommon locale and OS pairings.
+- Infrequent driver/database combinations.
+- Executed periodically or ahead of major releases.
 
-Pairwise testing giúp giảm số tổ hợp nhưng không thay thế kiểm thử các tổ hợp rủi ro cao đã biết. Ví dụ, nếu OCI chỉ có native library trên Linux x64 và Windows x64, phải test riêng cả hai nền tảng; không thể lấy một kết quả pairwise bất kỳ làm bằng chứng cho architecture còn lại.
+Pairwise testing reduces combination counts, but never replaces testing known high-risk combinations. For instance, if OCI has native libraries on both Linux x64 and Windows x64, test both platforms explicitly; never treat a pairwise pass on one platform as proof for the other architecture.
 
-Ví dụ ma trận nhỏ:
+Sample compact matrix:
 
 | Job | OS | CPU | JDK | Locale | Driver |
 |---|---|---|---|---|---|
@@ -399,54 +399,54 @@ Ví dụ ma trận nhỏ:
 | B | Linux RHEL 9 | x64 | JDK 26 | vi-VN, de-DE | JDBC Thin production |
 | C | Linux RHEL 9 | AArch64 | JDK 26 | en-US | JDBC Thin production |
 | D | macOS 14 | AArch64 | JDK 26 | ja-JP | Driver/dev integration |
-| E | Linux RHEL 9 | x64 | JDK 26 | vi-VN | OCI + đúng Oracle Client |
-| F | Windows 11 | x64 | JDK 26 | en-US | OCI + đúng Oracle Client |
+| E | Linux RHEL 9 | x64 | JDK 26 | vi-VN | OCI + matching Oracle Client |
+| F | Windows 11 | x64 | JDK 26 | en-US | OCI + matching Oracle Client |
 
-Đây là ví dụ thiết kế, không phải khẳng định tất cả các tổ hợp trong bảng đều nằm trong một chứng nhận chung. Trước khi dùng làm release gate, kiểm tra từng OS/CPU với ma trận chứng nhận của vendor JDK và driver.
+This is a design illustration, not a claim that every row above shares a single vendor certification. Before using any combination as a release gate, check each OS/CPU against the JDK and driver vendor certification matrices.
 
-## 12. Kiểm thử compile, smoke và integration
+## 12. Compile, Smoke, and Integration Testing
 
-Một pipeline tốt tách ba loại test:
+A well-structured pipeline separates three test levels:
 
-### Compile test
+### Compile Test
 
-Xác nhận source, API và dependency compile với target Java dự kiến:
+Confirm sources, APIs, and dependencies compile against the target Java release:
 
 ```bash
 javac --release 26 -Xlint:all -d out @sources.txt
 ```
 
-Nếu dùng Maven/Gradle, cấu hình toolchain và release target nhất quán; khóa phiên bản plugin/compiler và dependency để các job không tự resolve những phiên bản khác nhau.
+With Maven/Gradle, configure toolchains and release targets consistently; pin plugin/compiler and dependency versions so jobs do not resolve diverging versions.
 
-### Runtime smoke test
+### Runtime Smoke Test
 
-Chạy trên từng OS/CPU mục tiêu:
+Run on each target OS/CPU:
 
-- JVM khởi động được.
-- Classpath/module path và native libraries được nạp.
-- Locale, timezone và charset được ghi nhận đúng.
-- File access, process creation, socket và TLS cơ bản hoạt động.
-- Ứng dụng có thể start, health check và shutdown.
+- The JVM starts cleanly.
+- Classpath/module path and native libraries load.
+- Locale, timezone, and charset are recorded as expected.
+- Basic file access, process creation, sockets, and TLS operate properly.
+- The application starts, passes health checks, and shuts down cleanly.
 
-### Integration test
+### Integration Test
 
-Chạy các luồng tích hợp thật:
+Exercise real integration flows:
 
-- Kết nối database bằng driver đúng version.
-- Xác thực, query, transaction commit/rollback.
-- Prepared statement, batch, LOB/JSON hoặc stored procedure nếu ứng dụng dùng.
-- TLS, certificate, wallet và connection pool.
-- Parsing/formatting dữ liệu theo locale của thị trường.
-- Đọc/ghi file có Unicode và đường dẫn theo OS.
-- Native library calls và xử lý lỗi trên từng architecture.
+- Database connections using the exact driver version.
+- Authentication, queries, transaction commits/rollbacks.
+- Prepared statements, batching, LOB/JSON, or stored procedures if used.
+- TLS, certificates, wallets, and connection pooling.
+- Locale-sensitive data parsing/formatting for target markets.
+- File I/O with Unicode names and OS-specific paths.
+- Native library calls and error handling on every architecture.
 
-Một compile job không thay cho smoke test; smoke test không thay cho integration test.
+A compile job does not substitute for a smoke test, and a smoke test does not substitute for integration tests.
 
-## 13. Lưu lại fingerprint môi trường để tái lập lỗi
+## 13. Capturing an Environment Fingerprint to Reproduce Bugs
 
-Mỗi kết quả CI cần lưu metadata của môi trường. Nếu không biết chính xác JDK, driver và locale đang chạy, rất khó tái hiện lỗi khác biệt giữa developer, CI và production.
+Every CI run should store environment metadata. Without knowing the exact JDK, driver, and locale involved, diagnosing discrepancies between developer machines, CI, and production is very difficult.
 
-Nên ghi:
+Record:
 
 ```text
 JDK vendor/version/build
@@ -462,44 +462,44 @@ Native client version
 Test suite commit/build id
 ```
 
-Không ghi password, access token, JDBC URL có credential hoặc thông tin kết nối nhạy cảm vào artifact CI. Chỉ ghi tên service, loại driver, phiên bản và metadata cần cho chẩn đoán.
+Never write passwords, access tokens, JDBC URLs containing credentials, or sensitive connection strings into CI artifacts. Record only service names, driver types, versions, and diagnostic metadata.
 
-Với container, pin image theo immutable digest khi cần tái lập chính xác. Tag như latest hoặc jdk26 có thể trỏ sang image khác sau này. Với driver, khóa dependency version và checksum theo quy trình quản lý artifact của tổ chức.
+For containers, pin base images by immutable digest when exact reproducibility is needed. Tags such as `latest` or `jdk26` can move to different images over time. For drivers, lock dependency versions and checksums per organizational artifact policies.
 
-## 14. Những thay đổi cần chạy lại ma trận
+## 14. Changes That Require Rerunning Matrix Cells
 
-| Thay đổi | Kiểm thử cần chạy lại |
+| Change | Tests to Rerun |
 |---|---|
-| Nâng JDK 26 update/build | Compile, smoke, locale, driver integration và native tests |
-| Đổi JDK vendor | Toàn bộ runtime compatibility matrix quan trọng |
-| Chuyển x64 sang AArch64 | Native libraries, driver native, performance smoke và integration |
-| Nâng OS hoặc base container image | Smoke, file/process/network/TLS và native library loading |
-| Nâng JDBC driver | JDK/database compatibility, query, transaction, TLS và connection pool |
-| Nâng database server | Driver/server interoperability và feature integration |
-| Đổi locale provider hoặc java.locale.providers | Formatting, parsing, collation và default locale |
-| Dùng jlink image mới | Locale modules, service providers, native modules và startup |
-| Thay native client hoặc shared library | Load/link, ABI, integration và shutdown |
-| Thay timezone database hoặc OS locale config | Date/time, DST và locale-dependent tests |
+| JDK 26 update/build upgrade | Compile, smoke, locale, driver integration, and native tests |
+| Switching JDK vendor | Entire critical runtime compatibility matrix |
+| Moving from x64 to AArch64 | Native libraries, native drivers, performance smoke, and integration tests |
+| Upgrading OS or base container image | Smoke, file/process/network/TLS, and native library loading |
+| Upgrading JDBC driver | JDK/database compatibility, queries, transactions, TLS, and connection pooling |
+| Upgrading database server | Driver/server interoperability and feature integration |
+| Changing locale provider or `java.locale.providers` | Formatting, parsing, collation, and default locale tests |
+| Building a new `jlink` image | Locale modules, service providers, native modules, and startup |
+| Updating native client or shared library | Loading/linking, ABI, integration, and shutdown |
+| Updating timezone database or OS locale config | Date/time, DST, and locale-dependent tests |
 
-Không chạy lại toàn bộ test chỉ vì một thay đổi không liên quan, nhưng phải chạy lại các giao điểm mà thay đổi có thể ảnh hưởng. Ví dụ nâng JDBC OCI client cần kiểm tra OS/CPU native matrix; nâng locale data cần chạy lại locale tests trên runtime image thực tế.
+Do not rerun the entire matrix for unrelated changes, but do rerun every intersection a change can affect. For instance, upgrading a JDBC OCI client requires retesting the OS/CPU native matrix; updating locale data requires rerunning locale tests on the actual packaged runtime image.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- [ ] Đã xác định vendor và build JDK 26 dùng trong production.
-- [ ] Đã đối chiếu OS và CPU với supported/certified configurations của đúng vendor.
-- [ ] Đã phân biệt compile target --release với runtime OS/CPU test.
-- [ ] Đã xác nhận native library có artifact cho mọi kiến trúc mục tiêu.
-- [ ] Đã xác định locale provider, locale data và module jdk.localedata.
-- [ ] Đã kiểm thử locale thị trường, Locale.ROOT, timezone và charset độc lập.
-- [ ] Đã bỏ cấu hình dựa trên provider locale legacy COMPAT/JRE.
-- [ ] Đã ghi rõ loại driver: JDBC Thin, OCI, browser, GPU hoặc native driver.
-- [ ] Đã xác minh phiên bản driver thực tế lúc chạy.
-- [ ] Đã kiểm tra ma trận driver với JDK, database/server, OS và CPU.
-- [ ] Đã kiểm thử integration trên môi trường thật hoặc tương đương production.
-- [ ] Đã lưu fingerprint môi trường và artifact version cho mỗi CI job.
-- [ ] Đã xác định test nào phải chạy lại khi nâng JDK, OS, locale hoặc driver.
+- [ ] Production JDK 26 vendor and build are identified.
+- [ ] OS and CPU are cross-checked against that exact vendor's supported/certified configurations.
+- [ ] `--release` compile target is distinguished from runtime OS/CPU testing.
+- [ ] Native library artifacts are confirmed for every target architecture.
+- [ ] Locale provider, locale data, and `jdk.localedata` module presence are verified.
+- [ ] Market locales, `Locale.ROOT`, timezone, and charset are tested independently.
+- [ ] Configurations relying on legacy `COMPAT`/`JRE` locale providers are removed.
+- [ ] Driver type is recorded explicitly: JDBC Thin, OCI, browser, GPU, or native driver.
+- [ ] Actual loaded driver version is verified at runtime.
+- [ ] Driver compatibility is checked against JDK, database/server, OS, and CPU matrices.
+- [ ] Integration tests run in a real or production-equivalent environment.
+- [ ] Environment fingerprint and artifact versions are archived per CI job.
+- [ ] Matrix re-run triggers are defined for JDK, OS, locale, and driver upgrades.
 
-## Tài liệu tham chiếu
+## References
 
 1. [Oracle JDK 26 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk26certconfig.html)
 2. [Oracle JDK 26 Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html)
@@ -507,4 +507,3 @@ Không chạy lại toàn bộ test chỉ vì một thay đổi không liên qua
 4. [Oracle Java SE 26 – javac Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html)
 5. [Oracle Database 26 – JDBC Getting Started and Compatibility](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/JDBC-getting-started.html)
 6. [Oracle Java SE 26 – Internationalization Overview](https://docs.oracle.com/en/java/javase/26/intl/internationalization-overview.html)
-

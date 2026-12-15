@@ -1,50 +1,50 @@
-# Đóng gói icon và tài nguyên với --icon, --resource-dir
+# Packaging Icons and Resources with --icon and --resource-dir
 
 **Module:** JAVA_VERSION_JAVA16  
-**Chương:** jpackage cơ bản  
-**Áp dụng:** Java 16 trở lên; jpackage tiếp tục là công cụ đóng gói ứng dụng Java trong các JDK hiện đại.
+**Chapter:** jpackage Basics  
+**Applies to:** Java 16 and later; jpackage remains the standard Java application packaging tool in modern JDKs.
 
-`jpackage` tạo application image hoặc gói cài đặt native cho ứng dụng Java. Ngoài JAR và runtime, một gói hoàn chỉnh thường cần icon đúng nền tảng, thông tin hiển thị và một số tài nguyên riêng cho trình cài đặt. Hai tùy chọn phục vụ hai mục đích khác nhau:
+`jpackage` creates an application image or native installation package for a Java application. Beyond JARs and the runtime, a complete package typically needs platform-appropriate icons, display metadata, and custom resources for the installer. These two options serve different purposes:
 
-- `--icon`: chỉ định file icon cho application package.
-- `--resource-dir`: chỉ định thư mục chứa các tài nguyên đóng gói tùy chỉnh để ghi đè resource mặc định của jpackage. Phạm vi sử dụng phụ thuộc JDK; trong jpackage Java 16, tùy chọn này được dùng khi tạo native application package.
+- `--icon`: specifies the icon file for the application package.
+- `--resource-dir`: specifies a directory containing custom packaging resources to override jpackage's default resources. Scope of use depends on the JDK; in Java 16 jpackage, this option is used when creating native application packages.
 
-Điểm cần phân biệt là tài nguyên của **bộ đóng gói** và tài nguyên mà **ứng dụng đọc khi chạy**. `--resource-dir` dành cho resource override của jpackage; ảnh, cấu hình hoặc dữ liệu mà chương trình cần đọc lúc chạy nên được đóng trong JAR hoặc đưa vào thư mục input của ứng dụng. Một số JDK mới có thêm `--app-content` để đưa nội dung bổ sung vào application payload; tùy chọn này không thuộc baseline jpackage của Java 16.
+The key distinction is between **packager** resources and resources **read by the application at runtime**. `--resource-dir` is for jpackage resource overrides; images, configuration, or data that the program needs to read at runtime should be packaged inside the JAR or placed in the application's input directory. Some newer JDKs also provide `--app-content` to add extra content to the application payload; that option is not part of the Java 16 jpackage baseline.
 
-## 1. jpackage và hai loại đầu ra
+## 1. jpackage and Two Output Types
 
-`jpackage` được đưa vào JDK từ các phiên bản trước và trở thành công cụ hoàn chỉnh trong Java 16 qua JEP 392. Công cụ hỗ trợ tạo:
+`jpackage` was introduced in earlier releases and became a finalized tool in Java 16 via JEP 392. The tool supports creating:
 
-| Đầu ra | Mục đích |
+| Output | Purpose |
 | --- | --- |
-| `app-image` | Thư mục ứng dụng có launcher và runtime cần thiết, phù hợp để kiểm tra hoặc phân phối dạng thư mục |
-| `msi`, `exe` | Bộ cài native trên Windows |
-| `pkg`, `dmg` | Bộ cài hoặc image phân phối trên macOS |
-| `deb`, `rpm` | Gói cài native trên Linux |
+| `app-image` | Application directory with required launcher and runtime, suitable for testing or folder-based distribution |
+| `msi`, `exe` | Native Windows installers |
+| `pkg`, `dmg` | macOS installers or distribution disk images |
+| `deb`, `rpm` | Native Linux installation packages |
 
-Gói native thường tích hợp tốt hơn với nền tảng: launcher, biểu tượng, metadata và cơ chế cài/gỡ theo định dạng của hệ điều hành. `app-image` hữu ích để xác minh nội dung trước khi tạo installer.
+Native packages integrate better with the platform: launcher, icons, metadata, and OS-native install/uninstall mechanisms. `app-image` is useful for verifying contents before creating an installer.
 
-`jpackage` tạo gói cho nền tảng đang chạy. Hãy build và kiểm tra từng định dạng trên hệ điều hành đích; không xem `--type` là một cơ chế cross-compile native installer giữa Windows, macOS và Linux.
+`jpackage` builds packages for the platform it is running on. Build and test each format on the target operating system; do not treat `--type` as a cross-compilation mechanism for native installers across Windows, macOS, and Linux.
 
-## 2. Chỉ định icon bằng --icon
+## 2. Specifying an Icon with --icon
 
-Tùy chọn có dạng:
+The option takes the form:
 
 ```sh
 jpackage --icon path/to/application-icon
 ```
 
-Icon phải phù hợp với nền tảng đích. Các định dạng thường dùng:
+The icon must match the target platform. Common formats:
 
-| Nền tảng | Định dạng thường dùng | Gợi ý |
+| Platform | Common Format | Recommendation |
 | --- | --- | --- |
-| Windows | `.ico` | Nên có nhiều kích thước trong cùng file ICO để hiển thị tốt ở các vị trí khác nhau |
-| macOS | `.icns` | Dùng bộ icon ICNS với các kích thước/scale cần thiết |
-| Linux | `.png` | Dùng PNG có độ phân giải phù hợp; kiểm tra cách desktop environment hiển thị icon |
+| Windows | `.ico` | Include multiple sizes in the ICO file so it renders cleanly across different locations |
+| macOS | `.icns` | Use an ICNS icon set with required sizes/scales |
+| Linux | `.png` | Use a PNG at an appropriate resolution; check how the desktop environment renders the icon |
 
-Đây là quy ước định dạng theo nền tảng. Hãy kiểm tra yêu cầu của đúng JDK và hệ điều hành đang đóng gói thay vì đổi đuôi file để giả lập định dạng khác.
+These are platform format conventions. Check the requirements of the exact JDK and operating system you are packaging for instead of renaming file extensions to fake another format.
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ```sh
 jpackage --type app-image \
@@ -56,13 +56,13 @@ jpackage --type app-image \
   --dest build/image
 ```
 
-Ví dụ Windows thay icon bằng file ICO:
+Windows example replacing the icon with an ICO file:
 
 ```powershell
 jpackage --type app-image --name AcmeDesk --input build/libs --main-jar acme-desk.jar --main-class com.acme.desktop.Main --icon packaging/icons/acme.ico --dest build/image
 ```
 
-Ví dụ macOS dùng file ICNS:
+macOS example using an ICNS file:
 
 ```sh
 jpackage --type app-image \
@@ -74,48 +74,48 @@ jpackage --type app-image \
   --dest build/image
 ```
 
-Các ví dụ giả định thư mục `build/libs` chứa main JAR và dependency cần thiết. Đường dẫn icon được tính từ working directory nơi chạy lệnh. Để build lặp lại được, nên dùng đường dẫn tương đối trong repository hoặc truyền đường dẫn tuyệt đối đã được pipeline xác định.
+These examples assume `build/libs` contains the main JAR and required dependencies. Icon paths are resolved relative to the working directory where the command runs. For repeatable builds, use relative paths inside the repository or pass absolute paths resolved by the pipeline.
 
-## 3. Icon được đóng gói ở đâu và kiểm tra thế nào?
+## 3. Where Are Icons Packaged and How Are They Verified?
 
-`--icon` cung cấp icon cho application package theo quy tắc của nền tảng. JDK có thể chuyển hoặc đặt tài nguyên vào cấu trúc application image/installer tương ứng. Không giả định file icon nguồn sẽ được sao chép nguyên xi vào một vị trí giống nhau trên mọi OS.
+`--icon` supplies the icon for the application package according to platform rules. The JDK may convert or place the resource into the corresponding application image/installer structure. Do not assume the source icon file is copied verbatim to an identical path on every OS.
 
-Sau khi tạo `app-image`:
+After creating `app-image`:
 
-1. Mở thư mục đầu ra và xác nhận launcher được tạo.
-2. Chạy launcher trên đúng OS để kiểm tra icon trong ứng dụng.
-3. Kiểm tra shortcut/menu entry nếu installer tạo các mục đó.
-4. Tạo installer native và kiểm tra icon trong giao diện cài đặt, danh sách ứng dụng và ứng dụng đã cài.
-5. Kiểm tra các kích thước hiển thị phổ biến, theme sáng/tối và high-DPI nếu ứng dụng nhắm tới desktop.
+1. Open the output directory and confirm the launcher was created.
+2. Run the launcher on the target OS to check the icon in the application.
+3. Check shortcuts/menu entries if the installer creates them.
+4. Create a native installer and verify the icon in the installer UI, application list, and installed application.
+5. Check common display sizes, light/dark themes, and high-DPI rendering if targeting desktop environments.
 
-Nếu icon không hiển thị, kiểm tra định dạng thật của file, đường dẫn, nội dung file, tùy chọn build và cache icon của desktop environment. Đổi phần mở rộng từ PNG sang ICO/ICNS không chuyển đổi nội dung file.
+If the icon does not appear, inspect the actual file format, path, file contents, build options, and desktop environment icon cache. Renaming `.png` to `.ico` or `.icns` does not convert the file contents.
 
-## 4. --resource-dir dùng để làm gì?
+## 4. What Is --resource-dir Used For?
 
-Tùy chọn có dạng:
+The option takes the form:
 
 ```sh
 jpackage --resource-dir path/to/package-resources
 ```
 
-Thư mục này chứa các resource override mà jpackage nhận diện khi tạo application image hoặc installer. Tùy nền tảng và loại gói, các resource có thể là template, metadata hoặc tài nguyên dành riêng cho installer/launcher. Khi có file override tương ứng, jpackage dùng file tùy chỉnh thay cho resource mặc định.
+This directory holds resource overrides recognized by jpackage when creating an application image or installer. Depending on the platform and package type, resources may be templates, metadata, or installer/launcher-specific assets. When a matching override file is present, jpackage uses the custom file instead of the default resource.
 
-`--resource-dir` không có nghĩa là “chép mọi file trong thư mục này vào thư mục làm việc của ứng dụng để code Java đọc”. Một file bất kỳ đặt vào đây không tự động trở thành resource trên classpath hoặc dữ liệu runtime.
+`--resource-dir` does not mean "copy every file in this directory into the application's working directory for Java code to read." An arbitrary file placed here does not automatically become a classpath resource or runtime data.
 
-Phân biệt các tùy chọn:
+Distinguishing the options:
 
-| Nhu cầu | Cách cung cấp |
+| Need | How to Provide |
 | --- | --- |
-| Icon ứng dụng | `--icon` |
-| Ghi đè template hoặc resource đóng gói mà jpackage hỗ trợ | `--resource-dir` |
-| Đưa file/thư mục runtime vào application image trên Java 16 | Đặt trong thư mục `--input`; mọi file trong thư mục này được đóng gói |
-| Đưa nội dung bổ sung vào application payload trên một số JDK mới | `--app-content`, nếu `jpackage --help` của JDK đang dùng có tùy chọn này |
-| Cung cấp main JAR và dependency | `--input`, `--main-jar` hoặc cấu hình module tương ứng |
-| Resource Java cần đọc bằng `getResource()` | Đóng trong JAR/module của ứng dụng |
+| Application icon | `--icon` |
+| Override templates or packaging resources supported by jpackage | `--resource-dir` |
+| Put runtime files/directories into the application image on Java 16 | Place in the `--input` directory; all files inside are packaged |
+| Put additional content into application payload on certain newer JDKs | `--app-content`, if `jpackage --help` of the active JDK supports this option |
+| Supply main JAR and dependencies | `--input`, `--main-jar`, or corresponding module settings |
+| Resources Java needs to read with `getResource()` | Package inside the application's JAR/modules |
 
-## 5. Tổ chức resource theo nền tảng
+## 5. Organizing Resources by Platform
 
-Không nên dùng chung một resource directory cho mọi nền tảng nếu bên trong có template hoặc metadata phụ thuộc OS. Tổ chức source trong repository theo mục đích:
+Do not share one resource directory across all platforms if it contains OS-dependent templates or metadata. Organize repository sources by purpose:
 
 ```text
 packaging/
@@ -125,40 +125,40 @@ packaging/
     acme.icns
   jpackage/
     linux/
-      (các resource override được JDK mục tiêu hỗ trợ)
+      (override resources supported by target JDK)
     windows/
-      (các resource override được JDK mục tiêu hỗ trợ)
+      (override resources supported by target JDK)
     macos/
-      (các resource override được JDK mục tiêu hỗ trợ)
+      (override resources supported by target JDK)
   app-content/
-    (tài nguyên cần đặt cạnh application image)
+    (resources to place alongside application image)
 ```
 
-Khi tạo native package trên Linux, truyền `packaging/jpackage/linux`; trên Windows, truyền `packaging/jpackage/windows`; trên macOS, truyền `packaging/jpackage/macos`. Mỗi thư mục chỉ nên chứa các file override mà phiên bản jpackage và loại package tương ứng hỗ trợ.
+When creating a native package on Linux, pass `packaging/jpackage/linux`; on Windows, pass `packaging/jpackage/windows`; on macOS, pass `packaging/jpackage/macos`. Each directory should contain only override files supported by the corresponding jpackage version and package type.
 
-Không tự đặt tên file rồi kỳ vọng jpackage sẽ sử dụng nó. Tên và định dạng resource override phụ thuộc nền tảng, loại package và phiên bản JDK. Dùng tài liệu `jpackage` của JDK đang build và resource mặc định tương ứng làm căn cứ; chỉ sao chép vào repository những file thực sự cần tùy chỉnh.
+Do not invent filenames and expect jpackage to use them. Override resource names and formats depend on platform, package type, and JDK version. Use the `jpackage` documentation for your build JDK and its default resources as your reference; copy into the repository only the files you actually need to customize.
 
-Hướng dẫn jpackage của JDK 16 đưa ra một số ví dụ resource override:
+The JDK 16 jpackage guide gives several examples of resource overrides:
 
-| Nền tảng/loại gói | Ví dụ resource | Công dụng |
+| Platform/Package Type | Example Resource | Purpose |
 | --- | --- | --- |
-| Linux | `<launcher-name>.png`, `<launcher-name>.desktop` | Icon launcher và desktop entry |
-| Linux DEB | `control`, `preinst`, `prerm`, `postinst`, `postrm`, `copyright` | Metadata và script cài/gỡ |
-| Linux RPM | `<package-name>.spec` | Hướng dẫn tạo RPM |
-| macOS | `<launcher-name>.icns`, `Info.plist`, `Runtime-Info.plist` | Icon và metadata bundle |
-| Windows | `<launcher-name>.ico`, `main.wxs`, `overrides.wxi` | Icon launcher và template WiX |
+| Linux | `<launcher-name>.png`, `<launcher-name>.desktop` | Launcher icon and desktop entry |
+| Linux DEB | `control`, `preinst`, `prerm`, `postinst`, `postrm`, `copyright` | Package metadata and install/uninstall scripts |
+| Linux RPM | `<package-name>.spec` | RPM build specification |
+| macOS | `<launcher-name>.icns`, `Info.plist`, `Runtime-Info.plist` | Bundle icon and metadata |
+| Windows | `<launcher-name>.ico`, `main.wxs`, `overrides.wxi` | Launcher icon and WiX templates |
 
-Đây là ví dụ theo hướng dẫn JDK 16, không phải danh sách bất biến cho mọi JDK. Hãy dùng `--verbose` để biết tên file mà phiên bản jpackage hiện tại mong đợi. Nếu một resource có tùy chọn dòng lệnh riêng như `--icon`, ưu tiên tùy chọn đó; trong phần lớn trường hợp, giá trị dòng lệnh có ưu tiên hơn file override cùng mục đích.
+These are examples from the JDK 16 guide, not an immutable list across all JDKs. Use `--verbose` to see the exact filenames expected by the current jpackage version. If a resource has its own command-line option such as `--icon`, prefer that option; in most cases, command-line values take precedence over an override file serving the same purpose.
 
-## 6. Ví dụ đóng gói Linux với icon và resource override
+## 6. Linux Packaging Example with Icon and Resource Override
 
-Giả sử pipeline Linux đã chuẩn bị:
+Suppose the Linux pipeline has prepared:
 
-- `build/libs/acme-desk.jar`: ứng dụng chính.
-- `packaging/icons/acme.png`: icon Linux.
-- `packaging/jpackage/linux/`: các resource override hợp lệ cho loại gói Linux đang tạo.
+- `build/libs/acme-desk.jar`: main application.
+- `packaging/icons/acme.png`: Linux icon.
+- `packaging/jpackage/linux/`: valid override resources for the Linux package type being built.
 
-Tạo application image trước:
+Create the application image first:
 
 ```sh
 jpackage --type app-image \
@@ -170,7 +170,7 @@ jpackage --type app-image \
   --dest build/image
 ```
 
-Sau khi xác minh application image, tạo gói DEB:
+After verifying the application image, create the DEB package:
 
 ```sh
 jpackage --type deb \
@@ -183,9 +183,9 @@ jpackage --type deb \
   --dest build/packages
 ```
 
-Nếu resource directory rỗng hoặc không cần override, có thể bỏ `--resource-dir`. Không cần tạo thư mục chỉ để truyền một đường dẫn không có nội dung.
+If the resource directory is empty or no overrides are needed, omit `--resource-dir`. There is no need to create a directory just to pass an empty path.
 
-## 7. Ví dụ đóng gói Windows và macOS
+## 7. Windows and macOS Packaging Examples
 
 Windows MSI:
 
@@ -206,15 +206,15 @@ jpackage --type dmg \
   --dest build/packages
 ```
 
-Các tùy chọn `--win-menu` và `--win-shortcut` chỉ dành cho Windows. Không đưa chúng vào lệnh build macOS hoặc Linux. Tương tự, resource override của MSI không nên dùng cho DMG, DEB hoặc RPM.
+The `--win-menu` and `--win-shortcut` options are Windows-only. Do not include them in macOS or Linux build commands. Likewise, MSI resource overrides should not be used for DMG, DEB, or RPM.
 
-Máy build cần có công cụ đóng gói native mà nền tảng yêu cầu. Kiểm tra thông báo lỗi và tài liệu của JDK nếu thiếu WiX/toolchain Windows, công cụ tạo gói Linux hoặc công cụ đóng gói/signing trên macOS.
+The build machine must have the native packaging tools required by the platform. Check error messages and JDK documentation if WiX/Windows toolchains, Linux packaging tools, or macOS packaging/signing tools are missing.
 
-## 8. Resource runtime nên dùng thư mục input hoặc JAR
+## 8. Runtime Resources Should Use the Input Directory or JAR
 
-Giả sử ứng dụng cần một thư mục `templates` khi chạy. Không đặt thư mục này trong `--resource-dir` với kỳ vọng Java tự tìm thấy nó.
+Suppose the application needs a `templates` directory at runtime. Do not put this directory in `--resource-dir` expecting Java to find it automatically.
 
-Với jpackage của Java 16, đặt file runtime trong thư mục input. Mọi file trong thư mục này được đưa vào application image:
+With Java 16 jpackage, place runtime files inside the input directory. Everything in that directory is added to the application image:
 
 ```text
 build/package-input/
@@ -225,7 +225,7 @@ build/package-input/
     defaults.properties
 ```
 
-Ví dụ tạo application image:
+Example creating an application image:
 
 ```sh
 jpackage --type app-image \
@@ -236,37 +236,37 @@ jpackage --type app-image \
   --dest build/image
 ```
 
-Hoặc đóng resource bất biến trong JAR và đọc bằng class loader:
+Or package immutable resources inside the JAR and read them via the class loader:
 
 ```java
 try (var input = AcmeDesk.class.getResourceAsStream("/templates/default.json")) {
     if (input == null) {
         throw new IllegalStateException("Missing default template");
     }
-    // Đọc nội dung template.
+    // Read template content.
 }
 ```
 
-Chọn cách phù hợp với vòng đời dữ liệu:
+Choose the approach matching the data's lifecycle:
 
-- Resource bất biến, đi cùng version ứng dụng: đóng trong JAR/module.
-- File cần nằm trong application image trên Java 16: đặt trong thư mục `--input`.
-- Trên JDK mới có `--app-content`, có thể dùng tùy chọn đó cho nội dung bổ sung; kiểm tra `jpackage --help` của đúng JDK trước khi dùng.
-- Template phục vụ quá trình tạo installer/application image: dùng `--resource-dir` nếu đó là loại resource override được jpackage hỗ trợ.
+- Immutable resources tied to the application version: package inside the JAR/module.
+- Files that need to live in the application image on Java 16: place in the `--input` directory.
+- On newer JDKs that have `--app-content`, you can use that option for additional content; check `jpackage --help` on the exact JDK before using it.
+- Templates serving installer/application image creation: use `--resource-dir` if it is a resource override type supported by jpackage.
 
-## 9. Ghi đè resource mặc định một cách có kiểm soát
+## 9. Overriding Default Resources in a Controlled Way
 
-Khi tùy chỉnh resource:
+When customizing resources:
 
-1. Xác định chính xác package type và nền tảng đích.
-2. Kiểm tra danh sách resource override được phiên bản JDK mục tiêu hỗ trợ.
-3. Lấy bản template phù hợp làm cơ sở, giữ nguyên placeholder và cấu trúc mà jpackage cần.
-4. Chỉ sửa nội dung cần thiết như metadata, template hoặc installer resource.
-5. Lưu bản tùy chỉnh trong source control, không sửa trực tiếp thư mục cài JDK.
-6. Tạo native package mới và kiểm tra kết quả trên môi trường đích.
-7. Khi nâng JDK, so sánh lại template mặc định và xác minh resource override vẫn tương thích.
+1. Determine the exact package type and target platform.
+2. Check the list of resource overrides supported by the target JDK version.
+3. Use the matching default template as a base, preserving placeholders and structure required by jpackage.
+4. Edit only what is necessary, such as metadata, templates, or installer resources.
+5. Store customized versions in source control; never edit files directly inside the JDK installation directory.
+6. Build a new native package and test the result in the target environment.
+7. When upgrading the JDK, compare default templates again and verify that overrides remain compatible.
 
-Để xem tên resource mặc định mà chính JDK đang dùng chọn:
+To see the exact default resource names chosen by the active JDK:
 
 ```sh
 jpackage --type deb --input build/libs --main-jar acme-desk.jar \
@@ -274,58 +274,58 @@ jpackage --type deb --input build/libs --main-jar acme-desk.jar \
   --verbose --temp build/jpackage-temp
 ```
 
-`--temp` cần trỏ tới thư mục mới hoặc rỗng. Kết hợp `--verbose` và thư mục tạm được giữ lại để quan sát resource/template mà công cụ sử dụng. Thay `deb` bằng loại package trên nền tảng build thực tế.
+`--temp` must point to a new or empty directory. Combining `--verbose` with a preserved temporary directory lets you inspect the exact resources/templates the tool uses. Replace `deb` with a package type valid on your actual build platform.
 
-Resource override gắn với chi tiết triển khai của jpackage. Một template có thể thay đổi giữa các JDK hoặc loại package; đừng coi file override nội bộ là API bất biến nếu tài liệu không cam kết điều đó.
+Resource overrides are tied to jpackage implementation details. A template may change across JDKs or package types; do not treat internal override files as an immutable API unless documented as such.
 
-## 10. Bảo vệ installer resource và nội dung đóng gói
+## 10. Securing Installer Resources and Packaged Content
 
-Một số resource tùy chỉnh có thể tham gia quá trình cài đặt hoặc gỡ cài đặt. Ví dụ script/package metadata có thể được installer thực thi theo quyền của hệ thống. Vì vậy:
+Some custom resources participate in installation or uninstallation. For instance, scripts or package metadata may be executed by the installer with system privileges. Therefore:
 
-- Review mọi script và template trước khi đưa vào `--resource-dir`.
-- Không tải resource override từ nguồn không tin cậy trong pipeline release.
-- Không đặt password, signing key hoặc token trong resource directory.
-- Không chèn dữ liệu người dùng hoặc secret vào template installer.
-- Giữ thay đổi resource có thể review trong version control.
-- Tạo gói từ workspace sạch hoặc build artifact đã xác định để tránh đưa file ngoài ý muốn vào package.
+- Review all scripts and templates before adding them to `--resource-dir`.
+- Do not download resource overrides from untrusted sources in a release pipeline.
+- Do not place passwords, signing keys, or tokens inside the resource directory.
+- Do not embed user data or secrets inside installer templates.
+- Keep resource changes reviewable under version control.
+- Build packages from a clean workspace or verified build artifacts to avoid pulling unintended files into the package.
 
-`--resource-dir` là đầu vào của quá trình đóng gói. Xem nó như một phần của build configuration và kiểm soát quyền ghi như source code.
+`--resource-dir` is a packaging input. Treat it as part of your build configuration and control write access just like source code.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Icon không xuất hiện | Sai định dạng nền tảng, đường dẫn sai hoặc file icon không hợp lệ | Kiểm tra file thật, định dạng và chạy lại trên OS đích |
-| Installer dùng icon mặc định | Icon không được truyền trong lệnh tạo package hoặc resource override không đúng | Xác minh `--icon` trong đúng lệnh và loại gói |
-| Resource override bị bỏ qua | Sai tên file, sai thư mục hoặc resource không được loại package/JDK hỗ trợ | Đối chiếu resource override được tài liệu hóa cho đúng JDK |
-| File runtime không tìm thấy | Đặt file ứng dụng vào `--resource-dir` | Đóng file trong JAR hoặc đưa file vào thư mục `--input` trên Java 16 |
-| Build trên OS này không tạo được gói OS khác | jpackage không phải công cụ cross-compile native installer | Chạy pipeline trên từng nền tảng đích |
-| Gói thay đổi sau khi nâng JDK | Template/resource override phụ thuộc phiên bản jpackage | So sánh template và kiểm thử lại package trên JDK mới |
+| Icon does not appear | Wrong platform format, wrong path, or invalid icon file | Verify the actual file, format, and re-run on the target OS |
+| Installer uses default icon | Icon not passed in the package creation command or wrong resource override | Verify `--icon` in the right command and package type |
+| Resource override is ignored | Wrong filename, wrong directory, or resource unsupported for the package/JDK | Check documented resource overrides for the exact JDK |
+| Runtime file not found | Application file was placed in `--resource-dir` | Package inside JAR or place inside `--input` on Java 16 |
+| Building on one OS fails to produce another OS's package | jpackage is not a cross-compiler for native installers | Run pipeline jobs on each target platform |
+| Package changes after JDK upgrade | Template/resource override depends on jpackage version | Compare templates and retest package on the new JDK |
 
-Khi chẩn đoán, lưu lại lệnh jpackage hoàn chỉnh, phiên bản JDK, OS, package type và resource directory đã dùng. Chỉ các dữ liệu này mới giúp tái hiện chính xác quá trình đóng gói.
+When diagnosing issues, record the full jpackage command, JDK version, OS, package type, and resource directory used. Only with this data can the packaging process be reproduced accurately.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-Release Checklist
 
-1. Icon có đúng định dạng thực của nền tảng đích không?
-2. Đường dẫn `--icon` có tồn tại trên máy build và được đưa vào pipeline không?
-3. Đã kiểm tra icon trong application image và installer thực tế chưa?
-4. Resource directory có chỉ chứa các override được jpackage của JDK mục tiêu hỗ trợ không?
-5. Resource override có được tách theo Linux, Windows và macOS không?
-6. File runtime đã được đóng trong JAR hoặc thư mục `--input` chưa?
-7. Có tránh dùng `--resource-dir` như một thư mục chứa mọi asset ứng dụng không?
-8. Template và installer script đã được review và lưu version control chưa?
-9. Không có secret hoặc signing key trong resource directory chứ?
-10. Đã build native package trên đúng OS đích chưa?
-11. Đã kiểm tra lại resource override khi nâng JDK chưa?
-12. Có lưu lệnh build, JDK version và package type để tái lập release không?
+1. Is the icon in the true format required by the target platform?
+2. Does the `--icon` path exist on the build machine and get included in the pipeline?
+3. Was the icon verified in both the actual application image and installer?
+4. Does the resource directory contain only overrides supported by the target JDK's jpackage?
+5. Are resource overrides separated across Linux, Windows, and macOS?
+6. Are runtime files packaged inside the JAR or `--input` directory?
+7. Did you avoid using `--resource-dir` as a catch-all directory for application assets?
+8. Were templates and installer scripts reviewed and committed to version control?
+9. Are there no secrets or signing keys inside the resource directory?
+10. Was the native package built on the exact target OS?
+11. Were resource overrides re-verified after upgrading the JDK?
+12. Are the build command, JDK version, and package type recorded for release reproducibility?
 
-**Ghi nhớ:** Dùng `--icon` để chỉ định icon của application package theo định dạng nền tảng. Dùng `--resource-dir` để cung cấp resource override mà jpackage hỗ trợ; với jpackage Java 16, tùy chọn này được dùng khi tạo native application package. Tài nguyên runtime thuộc JAR hoặc thư mục `--input`; `--app-content` chỉ dùng khi JDK mới đang chạy có hỗ trợ. Tách resource theo OS/package type, kiểm tra lại khi nâng JDK và review mọi template/script trước khi phát hành.
+**Key Takeaway:** Use `--icon` to specify the application package icon in the platform's format. Use `--resource-dir` to supply resource overrides supported by jpackage; in Java 16 jpackage, this option is used when creating native application packages. Runtime resources belong in the JAR or `--input` directory; `--app-content` is only for newer JDKs that support it. Separate resources by OS/package type, re-verify when upgrading JDKs, and review all templates/scripts before releasing.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [JEP 392 — Packaging Tool, delivered in Java 16](https://openjdk.org/jeps/392).
-- [Java SE 16 `jpackage` Tool — tùy chọn và package types](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html).
+- [Java SE 16 `jpackage` Tool — options and package types](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html).
 - [Java SE 16 Packaging Tool User's Guide — Override jpackage Resources](https://docs.oracle.com/en/java/javase/16/jpackage/override-jpackage-resources.html).
-- [Java SE 26 `jpackage` Tool — `--icon`, `--resource-dir`, `--app-content` và package types](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html).
-- [Java SE 26 `jpackage` Tool — ví dụ và tùy chọn theo nền tảng](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html#examples).
-- [Java SE 26 `java` Launcher — chạy ứng dụng và runtime image](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html).
+- [Java SE 26 `jpackage` Tool — `--icon`, `--resource-dir`, `--app-content`, and package types](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html).
+- [Java SE 26 `jpackage` Tool — examples and platform-specific options](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html#examples).
+- [Java SE 26 `java` Launcher — running applications and runtime images](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html).

@@ -1,89 +1,89 @@
-# Thông tin suy ra từ bytecode và dữ liệu gỡ lỗi trong chẩn đoán null
+# Information Inferred from Bytecode and Debug Data in Null Diagnostics
 
-## 1. Mục tiêu: JVM biết được điều gì khi xảy ra NullPointerException?
+## 1. Objective: What Does the JVM Know When a NullPointerException Occurs?
 
-Khi Java gặp một tham chiếu `null` ở vị trí cần đối tượng, JVM có thể tạo ra một `NullPointerException` (NPE). Với các JVM hỗ trợ **Helpful NullPointerExceptions** (JEP 358), thông báo không chỉ nói rằng có NPE mà còn thường mô tả:
+When Java encounters a `null` reference where an object is required, the JVM can create a `NullPointerException` (NPE). On JVMs supporting **Helpful NullPointerExceptions** (JEP 358), the message not only states that an NPE occurred, but typically describes:
 
-1. **Thao tác thất bại**: gọi phương thức, đọc trường, ghi trường hay truy cập mảng nào.
-2. **Biểu thức đã cung cấp tham chiếu `null`** cho thao tác ấy: một biến cục bộ, một chuỗi trường, giá trị trả về của lời gọi phương thức hoặc tham chiếu mảng.
+1. **The failing operation**: which method call, field read, field write, or array access failed.
+2. **The expression that supplied the `null` reference** to that operation: a local variable, a field chain, a method return value, or an array reference.
 
-Ví dụ, xét:
+For example, consider:
 
 ```java
 User user = new User(null);
 return user.profile.email.length();
 ```
 
-Nếu `user.profile` là `null`, JVM không thể đọc trường `email`. Trên HotSpot hiện đại với thông báo chi tiết được bật và có thông tin tên biến, ta có thể thấy:
+If `user.profile` is `null`, the JVM cannot read field `email`. On modern HotSpot with detailed messages enabled and variable name info available, you may see:
 
 ```text
 Cannot read field "email" because "user.profile" is null
 ```
 
-Thông báo chỉ ra **nơi biểu thức bị hỏng**, không tự giải thích **vì sao giá trị trở thành `null`** (chưa gán, thiếu dữ liệu từ API, mapping sai, lỗi nghiệp vụ...).
+The message points out **where the expression broke**, without automatically explaining **why the value became `null`** (unassigned, missing data from an API, broken mapping, business logic error, etc.).
 
-**Bối cảnh phiên bản:** JEP 358 xuất hiện trong Java 14. Ở bản Java 14, tùy chọn chi tiết **tắt theo mặc định**; từ Java 15, HotSpot bật mặc định. Trên JDK 17+ hiện nay, đây là cơ chế chẩn đoán thực tế còn áp dụng, không phải tính năng preview cần kích hoạt. Bài học tập trung vào **cách JVM khai thác bytecode và metadata debug** chứ không đi sang các tính năng Java không còn phù hợp.
+**Version context:** JEP 358 appeared in Java 14. In Java 14, the detail option was **disabled by default**; starting in Java 15, HotSpot enabled it by default. On modern JDK 17+, this is an active, practical diagnostic mechanism, not a preview feature requiring activation. This lesson focuses on **how the JVM leverages bytecode and debug metadata**, without branching into outdated Java features.
 
-## 2. JVM suy luận từ bytecode thay vì đọc lại mã nguồn
+## 2. The JVM Infers from Bytecode Instead of Re-Reading Source Code
 
-Trình biên dịch `javac` biến tệp `.java` thành các tệp `.class` chứa **bytecode JVM**. Khi chạy, HotSpot thực hiện các chỉ thị bytecode (có thể được biên dịch JIT thành mã máy), và trong lúc tạo thông điệp NPE chi tiết, nó có thể phân tích **bytecode liên quan đến vị trí phát sinh ngoại lệ**.
+The `javac` compiler turns `.java` files into `.class` files containing **JVM bytecode**. At runtime, HotSpot executes the bytecode instructions (which may be JIT-compiled to machine code), and when constructing a detailed NPE message, it can analyze **the bytecode associated with the exception location**.
 
-Hãy hình dung biểu thức:
+Visualize the expression:
 
 ```java
 int n = user.profile.email.length();
 ```
 
-Nếu so từng bước, cần:
+Step by step, it needs to:
 
-1. Lấy tham chiếu `user`.
-2. Đọc trường `profile` từ `user`.
-3. Đọc trường `email` từ đối tượng `profile`.
-4. Gọi `length()` trên đối tượng `String` thu được.
+1. Load the `user` reference.
+2. Read field `profile` from `user`.
+3. Read field `email` from the `profile` object.
+4. Invoke `length()` on the resulting `String` object.
 
-Nếu bước 3 gặp `profile == null`, thao tác đọc trường `email` gây NPE. Nếu `profile` khác `null` nhưng `email == null`, thao tác gọi `length()` mới gây NPE. Hai lỗi có thể xảy ra trên **cùng một dòng nguồn**, nhưng thông điệp chi tiết có thể phân biệt chính xác **bước đang thất bại**.
+If step 3 encounters `profile == null`, reading field `email` throws an NPE. If `profile` is non-null but `email == null`, invoking `length()` throws the NPE. Both errors can occur on **the same source line**, yet the detailed message can distinguish the exact **failing step**.
 
-### Những chỉ thị bytecode tiêu biểu
+### Typical Bytecode Instructions
 
-| Chỉ thị / nhóm chỉ thị | Ý nghĩa khái quát | JVM có thể sử dụng để chẩn đoán |
+| Instruction / Instruction Group | General Meaning | How the JVM Can Use It for Diagnostics |
 | --- | --- | --- |
-| `aload`, `aload_0`, ... | Nạp tham chiếu từ một slot biến cục bộ | Nguồn của tham chiếu có thể là `<local0>` hoặc tên biến khi metadata có sẵn |
-| `getfield` | Đọc trường của một đối tượng | Tên trường đang đọc, ví dụ `email`; tham chiếu đối tượng nhận có thể là `null` |
-| `putfield` | Ghi trường của một đối tượng | Tên trường không thể ghi nếu đối tượng nhận là `null` |
-| `invokevirtual`, `invokeinterface` | Gọi phương thức instance | Tên/chữ ký phương thức không thể gọi vì receiver là `null` |
-| `arraylength` | Lấy độ dài của mảng | Tham chiếu mảng là `null` |
-| `aaload`, `iaload` và các biến thể load/store mảng | Truy cập phần tử mảng | Không thể đọc/ghi phần tử vì tham chiếu mảng là `null` |
+| `aload`, `aload_0`, ... | Load a reference from a local variable slot | The reference source may be `<local0>` or a variable name when metadata is available |
+| `getfield` | Read a field of an object | The name of the field being read, e.g. `email`; the target object reference may be `null` |
+| `putfield` | Write a field of an object | The name of the field that cannot be written if the target object is `null` |
+| `invokevirtual`, `invokeinterface` | Call an instance method | Name/signature of the method that cannot be invoked because the receiver is `null` |
+| `arraylength` | Get the length of an array | The array reference is `null` |
+| `aaload`, `iaload`, and array load/store variants | Access an array element | Cannot read/write an element because the array reference is `null` |
 
-Đây là sơ đồ **diễn giải cơ chế**, không phải khẳng định rằng mọi phép toán nguồn luôn được dịch thành đúng một chỉ thị duy nhất. Trình biên dịch có thể phát sinh chuỗi bytecode phức tạp hơn. Khi được hỗ trợ, thông điệp NPE mô tả chuỗi thao tác dựa trên bytecode **đang có trong class file**, không phải một phép “đọc ngược” đầy đủ toàn bộ văn bản Java.
+This is a **mechanism illustration**, not a claim that every source operation always compiles to a single instruction. The compiler can emit more complex bytecode sequences. When supported, the NPE message describes the sequence of operations based on the bytecode **present in the class file**, not a full reverse-parsing of the entire Java source text.
 
-### Bytecode index và vị trí lỗi
+### Bytecode Index and Failure Location
 
-Một phương thức trong `.class` có chuỗi chỉ thị; **bytecode index (BCI)** là vị trí một chỉ thị trong mã bytecode của phương thức. JVM có thể dựa trên vị trí gây NPE và phân tích ngược biểu thức cung cấp tham chiếu `null` cho chỉ thị tương ứng.
+A method in `.class` has a sequence of instructions; the **bytecode index (BCI)** is the position of an instruction within the method's bytecode. Based on the position that threw the NPE, the JVM can trace back the expression that supplied the `null` reference to that instruction.
 
-Điều này giải thích vì sao nhiều phép truy cập nằm trên **cùng dòng nguồn** vẫn có thể được phân biệt. Đừng lẫn BCI với **số dòng trong file `.java`**: BCI nằm ở cấp bytecode, còn số dòng nguồn phụ thuộc metadata gỡ lỗi `LineNumberTable`.
+This explains why multiple accesses on the **same source line** can still be distinguished. Do not confuse BCI with the **line number in the `.java` file**: BCI exists at the bytecode level, whereas source line numbers depend on `LineNumberTable` debug metadata.
 
-## 3. Hai loại thông tin: bytecode và debug metadata
+## 3. Two Kinds of Information: Bytecode and Debug Metadata
 
-Một điểm dễ nhầm là câu “không có debug info thì JVM không biết gì”. Điều đó **không đúng**.
+A common misconception is "without debug info, the JVM knows nothing." That is **false**.
 
-### 3.1. Bytecode cung cấp cấu trúc thao tác
+### 3.1. Bytecode Provides Operation Structure
 
-Dù không có tên biến cục bộ ở mã nguồn, bytecode vẫn cho JVM biết:
+Even without source local variable names, bytecode still tells the JVM:
 
-- Chỉ thị nào đang gặp tham chiếu `null`.
-- Đang đọc/ghi **trường nào** (`email`, `profile`).
-- Đang gọi **phương thức nào** (`String.length()`).
-- Tham chiếu được lấy từ **slot biến cục bộ nào** hoặc một chuỗi thao tác nào.
+- Which instruction encountered a `null` reference.
+- **Which field** was being read/written (`email`, `profile`).
+- **Which method** was being invoked (`String.length()`).
+- From **which local variable slot** or operation chain the reference was obtained.
 
-Tên trường và thông tin tham chiếu phương thức nằm trong cấu trúc class file, **không đòi hỏi tên biến cục bộ phải có trong bảng debug**. Vì vậy, NPE chi tiết vẫn thường được tạo khi ứng dụng được biên dịch không có thông tin debug cho biến.
+Field names and method references reside in the class file structure and **do not require local variable names to exist in debug tables**. Thus, detailed NPEs are still commonly generated when an application is compiled without variable debug info.
 
-### 3.2. LocalVariableTable giúp có tên biến nguồn
+### 3.2. `LocalVariableTable` Provides Source Variable Names
 
-Bytecode thực hiện `aload` trên **slot số**; tên biến như `nickname` hay `user` thường là dữ liệu dành cho người đọc, không cần thiết để JVM thực thi.
+Bytecode executes `aload` on **numbered slots**; variable names like `nickname` or `user` are normally human-readable metadata, unnecessary for JVM execution.
 
-Bảng `LocalVariableTable` (metadata tùy chọn trong tệp `.class`) có thể ánh xạ slot và phạm vi sống của biến với **tên biến ở nguồn**. Nếu bảng này tồn tại và đủ thông tin, HotSpot có thể dùng tên `nickname` thay vì ký hiệu `<local0>`.
+The `LocalVariableTable` (optional metadata in a `.class` file) can map a slot and variable live range to its **source variable name**. If this table exists and has complete info, HotSpot can use `nickname` instead of `<local0>`.
 
-Ví dụ cùng lỗi:
+Same-bug example:
 
 ```java
 static int localFailure() {
@@ -92,73 +92,73 @@ static int localFailure() {
 }
 ```
 
-Khi có tên biến trong `LocalVariableTable`, thông báo điển hình:
+When variable names exist in `LocalVariableTable`, typical message:
 
 ```text
 Cannot invoke "String.length()" because "nickname" is null
 ```
 
-Khi thiếu tên biến, JVM vẫn mô tả được thao tác nhưng có thể dùng tên slot tổng hợp:
+When variable names are missing, the JVM can still describe the operation, using a synthetic slot name:
 
 ```text
 Cannot invoke "String.length()" because "<local0>" is null
 ```
 
-**Không nên suy ra rằng `<local0>` là tên biến thật**. Đó là cách mô tả vị trí lưu tham chiếu ở cấp JVM, không phải tên có thể tìm bằng Ctrl+F trong mã nguồn.
+**Do not infer that `<local0>` is an actual variable name.** It is a JVM-level representation of the storage slot holding the reference, not an identifier you can find with Ctrl+F in source code.
 
-### 3.3. LineNumberTable và SourceFile phục vụ stack trace
+### 3.3. `LineNumberTable` and `SourceFile` Serve Stack Traces
 
-Các metadata gỡ lỗi khác có vai trò riêng:
+Other debug metadata serves specific roles:
 
-| Thành phần class file | Thông tin mang theo | Lợi ích |
+| Class File Component | Information Carried | Benefit |
 | --- | --- | --- |
-| Bytecode (`Code`) | Chỉ thị và các tham chiếu đến trường, phương thức, slot | Nguồn chính để xác định **thao tác gây NPE** |
-| `LocalVariableTable` | Tên và phạm vi sống biến cục bộ | Thông báo có thể ghi tên `nickname` thay `<local0>` |
-| `LineNumberTable` | Ánh xạ BCI tới số dòng nguồn | Stack trace có thể hiển thị `Class.java:42` |
-| `SourceFile` | Tên tệp nguồn | Stack trace có thể nêu `Class.java` |
+| Bytecode (`Code`) | Instructions and references to fields, methods, slots | Primary source for determining **the NPE-causing operation** |
+| `LocalVariableTable` | Local variable names and live scopes | Messages can print `nickname` instead of `<local0>` |
+| `LineNumberTable` | Mapping from BCI to source line numbers | Stack traces can display `Class.java:42` |
+| `SourceFile` | Source file name | Stack traces can show `Class.java` |
 
-**Thông điệp `getMessage()` không đồng nghĩa stack trace**. `getMessage()` cung cấp mô tả lỗi; `printStackTrace()` hiển thị thêm ngữ cảnh phương thức/tệp/dòng nếu có dữ liệu tương ứng.
+**`getMessage()` is not synonymous with a stack trace.** `getMessage()` provides an error description; `printStackTrace()` additionally shows method/file/line context if the corresponding metadata is present.
 
-Việc JVM giải thích được `Cannot read field "email"` **không chứng minh** tệp `.class` còn nguyên mã nguồn hoặc được biên dịch bằng tùy chọn `-g`. Ngược lại, có file debug đầy đủ cũng không bảo đảm JVM tái tạo chính xác mọi biểu thức nguồn phức tạp.
+The JVM being able to explain `Cannot read field "email"` **does not prove** the `.class` file retains source code or was compiled with `-g`. Conversely, having full debug files does not guarantee the JVM reproduces every complex source expression verbatim.
 
-## 4. `javac` tạo và bỏ metadata gỡ lỗi như thế nào?
+## 4. How Does `javac` Produce and Omit Debug Metadata?
 
-Trên Java 17+, lệnh biên dịch có các lựa chọn liên quan:
+On Java 17+, compilation has these relevant options:
 
-| Lệnh | Thông tin gỡ lỗi trong `.class` |
+| Command | Debug Info in `.class` |
 | --- | --- |
-| `javac Example.java` | Mặc định `javac` thường giữ **số dòng và tên tệp**, nhưng **không** giữ bảng tên biến cục bộ |
-| `javac -g Example.java` | Tạo thông tin debug đầy đủ, gồm tên biến cục bộ |
-| `javac -g:vars Example.java` | Yêu cầu thông tin debug của biến cục bộ (không mặc định thêm tất cả loại khác) |
-| `javac -g:none Example.java` | Không sinh metadata debug tùy chọn như bảng dòng, tên tệp, tên biến |
-| `javap -c -l Example` | Xem bytecode và các thông tin dòng/biến nếu có trong class file |
+| `javac Example.java` | By default, `javac` normally keeps **line numbers and file name**, but **omits** the local variable name table |
+| `javac -g Example.java` | Generates full debug info, including local variable names |
+| `javac -g:vars Example.java` | Requests local variable debug info (does not automatically include all other kinds) |
+| `javac -g:none Example.java` | Generates no optional debug metadata such as line tables, source file names, or variable names |
+| `javap -c -l Example` | Inspects bytecode and line/variable tables if present in the class file |
 
-Đây là những tùy chọn **hiện hành**. `-g:none` không làm xóa bytecode; nó chủ yếu loại những metadata không cần cho việc thực thi. Vì vậy HotSpot vẫn có thể phân tích NPE dựa trên các chỉ thị còn tồn tại.
+These are **current** options. `-g:none` does not delete bytecode; it mainly strips metadata unnecessary for execution. Therefore HotSpot can still analyze NPEs based on the remaining instructions.
 
-**Lưu ý thực tế:** Công cụ build (IDE, Maven, Gradle...) có thể tự chọn chính sách debug khác với lệnh `javac` gọi trực tiếp. Hãy xem cấu hình build thật, không suy đoán chỉ vì ứng dụng được biên dịch từ Java 17+.
+**Practical note:** Build tools (IDEs, Maven, Gradle...) may select debug policies different from invoking `javac` directly. Inspect your actual build configuration rather than guessing just because the app compiles on Java 17+.
 
-### Xem bằng `javap`
+### Inspecting with `javap`
 
-Sau khi biên dịch:
+After compiling:
 
 ```bash
 javac --release 17 -g HelpfulNpeDetailsDemo.java
 javap -c -l -p HelpfulNpeDetailsDemo
 ```
 
-Trong kết quả `javap`, tìm:
+In `javap` output, look for:
 
-- Phần `Code:` chứa các chỉ thị bytecode.
-- `LineNumberTable:` cho phép liên kết vị trí bytecode với dòng mã nguồn.
-- `LocalVariableTable:` ghi các cột như `Start`, `Length`, `Slot`, `Name`, `Signature`.
+- The `Code:` section containing bytecode instructions.
+- `LineNumberTable:` linking bytecode offsets to source lines.
+- `LocalVariableTable:` listing columns such as `Start`, `Length`, `Slot`, `Name`, and `Signature`.
 
-Để xem bytecode của một lớp lồng nhau `User`/`Profile` có thể phải xem `.class` tương ứng của lớp lồng nhau; tên tệp phụ thuộc cách Java đặt tên class file. Ví dụ bài chính bên dưới chủ yếu cần xem phương thức `localFailure` và `chainFailure` nằm trong lớp ngoài.
+To inspect the bytecode of a nested class `User`/`Profile`, you may need to inspect the corresponding `.class` file for that nested class; filenames follow Java's class file naming rules. The main example below primarily needs inspection of `localFailure` and `chainFailure` in the outer class.
 
-Sau khi chạy lại `javac --release 17 -g:none ...`, lệnh `javap -c -l` vẫn hiển thị phần bytecode `Code:` nhưng không còn các bảng debug mà `-g:none` đã loại bỏ.
+After re-running `javac --release 17 -g:none ...`, `javap -c -l` still shows the `Code:` bytecode section, without the debug tables removed by `-g:none`.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: so sánh có và không có debug info
+## 5. Complete Java 17+ Program: Comparing With and Without Debug Info
 
-Lưu toàn bộ chương trình dưới đây vào tệp **`HelpfulNpeDetailsDemo.java`**:
+Save the entire program below into **`HelpfulNpeDetailsDemo.java`**:
 
 ```java
 public class HelpfulNpeDetailsDemo {
@@ -214,16 +214,16 @@ public class HelpfulNpeDetailsDemo {
 }
 ```
 
-Chương trình dùng **chính các đường đi gây NPE** để minh họa. Mỗi lời gọi nằm trong `report(...)`, nên NPE được bắt và ta có thể đọc `getMessage()`; không có exception nào làm chương trình dừng giữa chừng.
+The program uses **the NPE-triggering paths themselves** to demonstrate. Each call runs inside `report(...)`, so the NPE is caught and we can read `getMessage()`; no exception aborts the program midway.
 
-### 5.1. Biên dịch có thông tin gỡ lỗi đầy đủ
+### 5.1. Compiling with Full Debug Information
 
 ```bash
 javac --release 17 -g HelpfulNpeDetailsDemo.java
 java -XX:+ShowCodeDetailsInExceptionMessages HelpfulNpeDetailsDemo
 ```
 
-**Đầu ra đã xác minh trên OpenJDK/HotSpot với tùy chọn hiện chi tiết:**
+**Verified output on OpenJDK/HotSpot with details enabled:**
 
 ```text
 local => Cannot invoke "String.length()" because "nickname" is null
@@ -233,24 +233,24 @@ array => Cannot read the array length because "values" is null
 explicit => missing value
 ```
 
-Cách giải thích:
+Explanation:
 
-1. **`local`:** Biến `nickname` mang giá trị `null` và bị gọi `length()`. Vì có `LocalVariableTable`, thông điệp dùng tên biến nguồn.
-2. **`chain`:** `user` khác `null` nhưng `user.profile` là `null`; NPE xảy ra khi cố **đọc trường `email`**, chưa đến bước gọi `length()`.
-3. **`method`:** `user.profile` đã có đối tượng, còn `user.profile.email` là `null`; NPE xảy ra khi cố **gọi `String.length()`**.
-4. **`array`:** Thao tác lấy thuộc tính `length` của một mảng có tham chiếu `null` tạo NPE do JVM; thông điệp chỉ ra thao tác đọc độ dài mảng.
-5. **`explicit`:** Chương trình **chủ động** tạo `new NullPointerException("missing value")`. `getMessage()` trả đúng chuỗi được truyền vào constructor, không cần JVM suy ra biểu thức lỗi.
+1. **`local`:** Variable `nickname` holds `null` and has `length()` called on it. Because `LocalVariableTable` is present, the message uses the source variable name.
+2. **`chain`:** `user` is non-null, while `user.profile` is `null`; the NPE occurs when trying to **read field `email`**, before reaching the `length()` call.
+3. **`method`:** `user.profile` holds an object, while `user.profile.email` is `null`; the NPE occurs when trying to **invoke `String.length()`**.
+4. **`array`:** Reading the `length` property of a null array reference produces a JVM NPE; the message points out reading the array length.
+5. **`explicit`:** The program **explicitly** constructs `new NullPointerException("missing value")`. `getMessage()` returns the exact string passed to the constructor without the JVM inferring an error expression.
 
-Lưu ý đầu ra này là **kết quả thực nghiệm trên JVM cụ thể**, dùng để học cơ chế và kiểm tra. Cách trình bày, cách viết tên kiểu, dấu nháy kép hoặc mức chi tiết có thể thay đổi theo bản JDK và implementation, nên **không viết bài kiểm thử phụ thuộc cứng vào toàn bộ thông báo NPE của mọi JVM**.
+Note that this output is an **experimental result on a specific JVM**, used for learning the mechanism and verifying behavior. Formatting, type spelling, quotes, or detail level may vary across JDK releases and implementations, so **do not write tests tightly coupled to full NPE messages across all JVMs**.
 
-### 5.2. Biên dịch lại cùng chương trình nhưng không có debug info
+### 5.2. Recompiling the Same Program Without Debug Info
 
 ```bash
 javac --release 17 -g:none HelpfulNpeDetailsDemo.java
 java -XX:+ShowCodeDetailsInExceptionMessages HelpfulNpeDetailsDemo
 ```
 
-**Đầu ra đã xác minh trên cùng JVM:**
+**Verified output on the same JVM:**
 
 ```text
 local => Cannot invoke "String.length()" because "<local0>" is null
@@ -260,86 +260,86 @@ array => Cannot read the array length because "<local0>" is null
 explicit => missing value
 ```
 
-So sánh hai lần chạy:
+Comparing both runs:
 
-- Thông điệp vẫn biết **không thể gọi `length()`, đọc `email` hoặc lấy độ dài mảng**. Thông tin đó đến từ phân tích bytecode.
-- Tên biến nguồn `nickname`, `user`, `values` không còn có mặt qua bảng debug, nên JVM minh họa bằng slot `<local0>`.
-- **Tên các trường như `profile` và `email` vẫn được giữ trong đường dẫn mô tả** vì cấu trúc truy cập trường nằm trong bytecode/class file.
-- Thông điệp của NPE **được ném tường minh** vẫn là `missing value`, vì đó là chuỗi lập trình viên cung cấp.
-- Với `-g:none`, một stack trace đầy đủ cũng có thể không còn thông tin **tên tệp và số dòng nguồn**. Đó là ảnh hưởng khác với việc có/không có thông điệp NPE chi tiết.
+- The message still knows **it could not invoke `length()`, read `email`, or read the array length**. That information comes from bytecode analysis.
+- Source variable names `nickname`, `user`, and `values` are no longer available in the debug table, so the JVM represents them with slot `<local0>`.
+- **Field names such as `profile` and `email` are still preserved in the descriptive path** because field access structure resides in the bytecode/class file.
+- The message of the **explicitly thrown** NPE remains `missing value`, because that string was supplied by the developer.
+- With `-g:none`, a full stack trace can also lose **source file name and line numbers**. That is a separate effect from having or lacking detailed NPE messages.
 
-**Lưu ý thao tác:** Nếu bạn muốn kiểm tra cả bảng debug và mã bytecode, hãy chạy `javap -c -l -p HelpfulNpeDetailsDemo` **sau mỗi lần biên dịch** và quan sát sự khác nhau, thay vì dùng nội dung `.class` từ lần biên dịch trước.
+**Workflow note:** If you want to inspect both debug tables and bytecode, run `javap -c -l -p HelpfulNpeDetailsDemo` **after each compilation** to observe the difference, rather than reading `.class` contents from the previous build.
 
-## 6. Cấu hình JVM: chi tiết NPE có thể bị tắt
+## 6. JVM Configuration: NPE Details Can Be Disabled
 
-Trong Java 17 và các bản HotSpot hiện đại, tùy chọn sau được **bật mặc định** theo tài liệu `java`:
+In Java 17 and modern HotSpot releases, the following option is **enabled by default** per the `java` command documentation:
 
 ```bash
 java -XX:+ShowCodeDetailsInExceptionMessages HelpfulNpeDetailsDemo
 ```
 
-Để tắt chi tiết trong môi trường cần hạn chế thông tin lộ ra:
+To disable details in environments where exposed information must be restricted:
 
 ```bash
 java -XX:-ShowCodeDetailsInExceptionMessages HelpfulNpeDetailsDemo
 ```
 
-Đây là **tùy chọn khi khởi động JVM**, khác với cờ `-g` lúc biên dịch:
+This is a **JVM startup option**, distinct from the compile-time `-g` flag:
 
-- `-g` / `-g:none` tác động lên **metadata trong `.class`**.
-- `-XX:+ShowCodeDetailsInExceptionMessages` / `-XX:-ShowCodeDetailsInExceptionMessages` điều khiển khả năng JVM tạo **thông điệp NPE chi tiết**.
+- `-g` / `-g:none` affects **metadata inside `.class`**.
+- `-XX:+ShowCodeDetailsInExceptionMessages` / `-XX:-ShowCodeDetailsInExceptionMessages` controls whether the JVM generates **detailed NPE messages**.
 
-Nếu tắt chi tiết, NPE do JVM tạo mà không có thông điệp tường minh có thể cho `getMessage() == null`; khi dùng phép nối chuỗi của Java, giá trị `null` đó được in dưới dạng chữ `null`. Riêng NPE được tạo với `"missing value"` vẫn có thông điệp tường minh.
+When disabled, JVM-generated NPEs without an explicit message may yield `getMessage() == null`; when concatenated with Java strings, that `null` prints as the text `null`. Meanwhile, an NPE constructed with `"missing value"` still retains its explicit message.
 
-**Đừng quay lại khuyến nghị Java 14 “phải luôn thêm dấu + mới có chi tiết” cho môi trường Java 17+:** từ Java 15 trở đi, HotSpot đã chuyển mặc định sang bật. Chỉ thêm dấu `+` khi cần cấu hình rõ ràng hoặc xác nhận môi trường cụ thể.
+**Do not repeat the Java 14 advice "you must always add `+` to get details" for Java 17+ environments:** from Java 15 onward, HotSpot switched the default to enabled. Only add `+` when you need explicit configuration or are verifying a specific environment.
 
-## 7. Giới hạn của thông tin được suy ra
+## 7. Limitations of Inferred Information
 
-Helpful NPE rất hữu ích nhưng **không phải bộ phân tích nguyên nhân tận gốc**. Một số giới hạn quan trọng:
+Helpful NPEs are very useful, yet **they are not a root-cause analyzer**. Several important limitations apply:
 
-### 7.1. Chỉ cho thấy nơi dùng `null`, không cho biết nguồn gốc
+### 7.1. Shows Only Where `null` Was Used, Not Where It Originated
 
-Thông báo:
+The message:
 
 ```text
 Cannot invoke "String.length()" because "user.profile.email" is null
 ```
 
-cho biết chính **trường email** cung cấp `null` tại lúc gọi `length()`. Nó **không** biết trường bị `null` vì constructor bỏ qua dữ liệu, mapping từ JSON lỗi, database trả dữ liệu thiếu hay luồng xử lý đã sửa state. Phải điều tra luồng tạo và truyền đối tượng để tìm nguyên nhân thật.
+indicates that **the email field** supplied `null` when `length()` was invoked. It **does not** know whether the field is `null` because the constructor skipped data, JSON mapping failed, the database returned missing data, or another thread mutated state. You must trace object creation and data passing to find the true cause.
 
-### 7.2. Có thể không có tên biến nguồn
+### 7.2. Source Variable Names May Be Absent
 
-Nếu metadata `LocalVariableTable` không được cung cấp, bị loại khỏi `.class` hoặc chương trình được biến đổi bởi công cụ hậu xử lý, JVM có thể sử dụng tên slot như `<local0>`. Tên phương thức hoặc trường có thể bị thay đổi bởi obfuscation, làm thông điệp kém tương đồng với mã nguồn gốc.
+If `LocalVariableTable` metadata is not provided, is stripped from `.class`, or the program is transformed by post-processing tools, the JVM may fall back to slot names like `<local0>`. Method or field names can also be renamed by obfuscation, making the message resemble the original source less closely.
 
-### 7.3. Không phải mọi NPE đều do JVM tạo ở một dereference
+### 7.3. Not Every NPE Is Generated by the JVM at a Dereference
 
-`throw new NullPointerException("missing value")` là exception do **mã ứng dụng** tự tạo. Thông điệp `getMessage()` khi đó chủ yếu là dữ liệu do tác giả truyền. Tương tự, một thư viện có thể tự tạo NPE để báo tham số không hợp lệ; không có bảo đảm rằng JVM sẽ ghép thêm diễn giải bytecode của điểm lỗi vào thông điệp đó.
+`throw new NullPointerException("missing value")` is an exception created by **application code**. Its `getMessage()` is primarily the data passed by the author. Similarly, a library can construct its own NPE to report an invalid argument; there is no guarantee the JVM will append a bytecode explanation of the failure site to that message.
 
-Theo Javadoc, `NullPointerException.getMessage()` có thể trả về `null` nếu không có đủ thông tin nội bộ; trường hợp NPE đã được **deserialize** cũng không còn thông tin nội bộ cần thiết để tái tạo thông điệp chi tiết.
+Per the Javadoc, `NullPointerException.getMessage()` can return `null` if internal info is insufficient; a **deserialized** NPE likewise lacks the internal information needed to reconstruct a detailed message.
 
-### 7.4. JVM có thể cung cấp mức chi tiết khác nhau
+### 7.4. JVMs May Provide Different Levels of Detail
 
-Cơ chế của JEP 358 mô tả hành vi của HotSpot và các JVM có hỗ trợ tùy chọn tương ứng. **Nội dung văn bản chính xác không phải hợp đồng API ổn định** trên mọi implementation và mọi JDK. Đừng parse thông điệp bằng regex như một API nghiệp vụ hay dựa vào một chuỗi tiếng Anh cố định để quyết định logic.
+JEP 358 specifies the behavior for HotSpot and JVMs supporting the corresponding option. **Exact wording is not a stable API contract** across all implementations and JDKs. Do not parse the message with regex as a business API or rely on a fixed English string to drive control logic.
 
-### 7.5. Vấn đề bảo mật và dữ liệu nhạy cảm
+### 7.5. Security and Sensitive Data Concerns
 
-Thông điệp chi tiết có thể để lộ **cấu trúc nội bộ** của đối tượng: tên trường, tên phương thức và một phần đường dẫn dữ liệu. Không hiển thị stack trace hoặc thông điệp NPE thô cho người dùng cuối trên ứng dụng công khai. Ghi log ở nơi có kiểm soát, loại bỏ dữ liệu nhạy cảm và trả lỗi chung phù hợp cho API.
+Detailed messages can expose **internal object structure**: field names, method names, and partial data access paths. Do not show raw stack traces or NPE messages to end users in public applications. Log them in controlled locations, strip sensitive data, and return an appropriate generic error for APIs.
 
-**Cách xử lý lỗi tốt nhất** không phải luôn tắt thông báo chi tiết: hãy giữ chẩn đoán hữu ích trong môi trường phát triển/vận hành được kiểm soát, đồng thời có tầng xử lý ngoại lệ và logging an toàn.
+**The best error handling approach** is not always turning off detailed messages: keep useful diagnostics in controlled development/operations environments, paired with a safe exception-handling and logging layer.
 
-## 8. Quy trình điều tra lỗi thực tế
+## 8. Practical Error Investigation Workflow
 
-Khi gặp `NullPointerException` có thông điệp hữu ích:
+When encountering a `NullPointerException` with a helpful message:
 
-1. **Đọc phần đầu “Cannot ...”** để biết thao tác hỏng: gọi phương thức, đọc trường, mảng...
-2. **Đọc phần “because ... is null”** để xác định biểu thức đưa tham chiếu `null` đến thao tác ấy.
-3. **Xem stack trace** để tìm lớp, phương thức, tệp và dòng nếu metadata hỗ trợ. Nếu hiện `Unknown Source`, có thể tệp `.class` thiếu thông tin debug nguồn.
-4. **Kiểm tra điểm khởi tạo/nhận dữ liệu** của biểu thức đó: constructor, mapper, DI, HTTP, database, dữ liệu từ luồng khác...
-5. **Kiểm tra bytecode khi cần** bằng `javap -c -l -p` và xác nhận cấu hình `-g` của build.
-6. **Sửa hợp đồng dữ liệu** thay vì chỉ che NPE: dùng kiểm tra `null` chủ động, `Objects.requireNonNull` tại ranh giới cần thiết, giá trị mặc định hợp lý hoặc thiết kế trạng thái rõ ràng.
-7. **Thêm kiểm thử hồi quy** với trường hợp thiếu dữ liệu phù hợp; không yêu cầu chuỗi thông báo lỗi giống 100% giữa các JDK.
+1. **Read the opening `"Cannot ..."` part** to see what operation broke: method call, field read, array access, etc.
+2. **Read the `"because ... is null"` part** to identify the expression that fed the `null` reference to that operation.
+3. **Check the stack trace** to locate the class, method, file, and line if metadata supports them. If `Unknown Source` appears, the `.class` file may lack source debug info.
+4. **Inspect where that expression is initialized or populated**: constructor, mapper, DI, HTTP, database, data from another thread, etc.
+5. **Inspect bytecode when needed** with `javap -c -l -p` and verify the build's `-g` setting.
+6. **Fix the data contract** instead of just hiding the NPE: use intentional `null` checks, `Objects.requireNonNull` at necessary boundaries, sensible defaults, or explicit state design.
+7. **Add regression tests** for appropriate missing-data cases; do not require error message strings to match 100% across JDKs.
 
-Ví dụ để báo lỗi tham số rõ nghĩa tại ranh giới của một API:
+Example for reporting a meaningful parameter error at an API boundary:
 
 ```java
 import java.util.Objects;
@@ -350,63 +350,63 @@ static int emailLength(String email) {
 }
 ```
 
-Đây là **phương thức minh họa**, cần đặt trong một lớp Java hợp lệ. Với `email == null`, `Objects.requireNonNull` ném NPE có thông điệp tường minh `"email is required"`, giúp hợp đồng API rõ ràng. Nó khác với trường hợp JVM tự tạo thông báo bằng cách nhìn vào bytecode của thao tác `checked.length()`.
+This is an **illustrative method** and must be placed inside a valid Java class. When `email == null`, `Objects.requireNonNull` throws an NPE with explicit message `"email is required"`, keeping the API contract clear. That differs from the JVM generating a message by inspecting the bytecode of `checked.length()`.
 
-Đừng thêm các phép kiểm tra `null` tùy tiện chỉ để làm yên log. Hãy xác định rõ input nào được phép `null`, input nào vi phạm hợp đồng và input nào cần xử lý theo nhánh nghiệp vụ.
+Do not add arbitrary `null` checks merely to silence logs. Clearly establish which inputs are allowed to be `null`, which violate the contract, and which require a business handling branch.
 
-## 9. Các hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu nhầm | Vì sao không đúng? | Cách hiểu chính xác |
+| Misconception | Why Is It Incorrect? | Accurate Understanding |
 | --- | --- | --- |
-| “JVM đọc tệp `.java` để biết biểu thức nào là `null`” | Chương trình thường chạy từ `.class`, có thể không mang mã nguồn | Helpful NPE phân tích **bytecode** của thao tác lỗi |
-| “Không dùng `javac -g` thì NPE chỉ có dòng trống” | Bytecode vẫn giữ cấu trúc trường/phương thức và thao tác | Thường vẫn có chi tiết, nhưng tên biến có thể thành `<local0>` |
-| “`<local0>` là tên biến trong nguồn” | Đó là vị trí slot JVM, không phải identifier nguồn | Tìm phương thức/bytecode hoặc biên dịch có bảng tên biến |
-| “`LineNumberTable` là nơi lưu tên `nickname`” | Bảng dòng chỉ giúp ánh xạ vị trí bytecode sang dòng nguồn | Tên biến cục bộ thuộc `LocalVariableTable` |
-| “`-g:none` xóa tên mọi trường/phương thức” | Class file cần thông tin symbolic cho truy cập trường/phương thức | Nó loại **metadata debug**, không bỏ nội dung mã thực thi |
-| “Bật cờ JVM tương đương biên dịch với `-g`” | Một cái chỉnh runtime, một cái chỉnh `.class` | Kiểm tra hai loại cấu hình riêng |
-| “Java 17 phải bật cờ chi tiết NPE vì Java 14 từng tắt” | Mặc định thay đổi từ Java 15 | Kiểm tra mặc định của JVM đang sử dụng |
-| “NPE tự tạo luôn có câu ‘Cannot ... because ...’” | Có thể do lập trình viên truyền thông điệp vào constructor | Helpful NPE chủ yếu cho lỗi **do JVM tạo** |
-| “Lỗi NPE nêu được nguyên nhân nghiệp vụ” | JVM chỉ biết biểu thức đưa `null` vào thao tác hiện tại | Truy lần theo nguồn dữ liệu để tìm nguyên nhân gốc |
-| “Có thể parse câu NPE làm giao thức ổn định” | Cách viết thông điệp có thể thay đổi theo JVM/phiên bản | Dùng kiểu exception, cấu trúc API và kiểm thử phù hợp |
-| “In thông điệp NPE ra HTTP response luôn an toàn” | Có thể lộ tên trường/đường dẫn nội bộ | Phân biệt logging nội bộ và lỗi công khai |
+| "The JVM reads the `.java` file to know which expression is `null`" | Programs usually run from `.class` files, which may lack source code | Helpful NPE analyzes the **bytecode** of the failing operation |
+| "Without `javac -g`, an NPE only has a blank line" | Bytecode still retains field/method structures and operations | Details are usually still produced, though variable names may become `<local0>` |
+| "`<local0>` is a variable name in the source code" | It is a JVM slot position, not a source identifier | Inspect the method/bytecode or compile with variable name tables |
+| "`LineNumberTable` is where `nickname` is stored" | The line table only maps bytecode offsets to source lines | Local variable names belong in `LocalVariableTable` |
+| "`-g:none` deletes all field/method names" | Class files require symbolic references for field/method access | It removes **debug metadata**, not executable code |
+| "Enabling the JVM flag is equivalent to compiling with `-g`" | One configures runtime, the other configures `.class` output | Check both configuration layers separately |
+| "Java 17 requires enabling the NPE detail flag because Java 14 disabled it" | The default changed in Java 15 | Check the default of the JVM currently in use |
+| "Manually created NPEs always have `'Cannot ... because ...'`" | Developers may pass a message to the constructor | Helpful NPE primarily applies to **JVM-generated** exceptions |
+| "The NPE message states the business root cause" | The JVM only knows which expression fed `null` into the current operation | Trace the data source to find the root cause |
+| "You can parse NPE sentences as a stable protocol" | Message phrasing can change by JVM/version | Use exception types, API schemas, and proper tests |
+| "Printing NPE messages in HTTP responses is always safe" | Can expose internal field names and access paths | Separate internal logging from public error responses |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Một JVM báo `Cannot read field "email" because "user.profile" is null`. Biểu thức nào là `null`?  
-**Đáp án:** `user.profile`. Thao tác đọc `email` đã thất bại; chưa thể gọi `length()` trên giá trị email.
+**Question 1.** A JVM reports `Cannot read field "email" because "user.profile" is null`. Which expression is `null`?  
+**Answer:** `user.profile`. Reading field `email` failed; `length()` on the email value could not be invoked yet.
 
-**Câu 2.** Cùng một chương trình biên dịch với `-g` và `-g:none`. Tại sao thông báo có thể đổi từ `"nickname"` sang `"<local0>"`?  
-**Đáp án:** Vì `-g` cung cấp tên biến trong `LocalVariableTable`, còn `-g:none` loại thông tin đó. JVM vẫn biết slot từ bytecode.
+**Question 2.** The same program is compiled with `-g` and `-g:none`. Why can the message change from `"nickname"` to `"<local0>"`?  
+**Answer:** Because `-g` provides variable names in `LocalVariableTable`, whereas `-g:none` strips that information. The JVM still knows the slot from bytecode.
 
-**Câu 3.** Không có `LocalVariableTable` thì tên trường `email` có còn xuất hiện được không?  
-**Đáp án:** Có thể. Tên trường liên quan đến cấu trúc truy cập trong class file, không phụ thuộc riêng vào bảng tên biến cục bộ.
+**Question 3.** Without `LocalVariableTable`, can the field name `email` still appear?  
+**Answer:** Yes, it can. Field names belong to the access structure in the class file and do not depend solely on the local variable table.
 
-**Câu 4.** Số dòng trong stack trace lấy từ bảng nào?  
-**Đáp án:** Thông thường từ `LineNumberTable`; tên file nguồn từ `SourceFile` nếu thông tin này tồn tại.
+**Question 4.** Which table supplies line numbers in a stack trace?  
+**Answer:** Normally `LineNumberTable`; the source filename comes from `SourceFile` if that metadata is present.
 
-**Câu 5.** `new NullPointerException("missing value")` có nhất thiết được JVM bổ sung “Cannot invoke ...” không?  
-**Đáp án:** Không. Đó là NPE do ứng dụng tạo với thông điệp tường minh; `getMessage()` trả chuỗi tác giả cung cấp.
+**Question 5.** Will `new NullPointerException("missing value")` necessarily have `"Cannot invoke ..."` appended by the JVM?  
+**Answer:** No. That is an application-created NPE with an explicit message; `getMessage()` returns the author-supplied string.
 
-**Câu 6.** Java 17 có cần bật cờ `-XX:+ShowCodeDetailsInExceptionMessages` để Helpful NPE hoạt động theo mặc định trên HotSpot không?  
-**Đáp án:** Không. Tùy chọn được bật mặc định từ Java 15; vẫn có thể cấu hình lại bằng cờ dấu `+` hoặc `-`.
+**Question 6.** Does Java 17 require passing `-XX:+ShowCodeDetailsInExceptionMessages` for Helpful NPEs to work by default on HotSpot?  
+**Answer:** No. The option has been enabled by default since Java 15; it can still be overridden with `+` or `-`.
 
-**Câu 7.** Khi message chỉ ra trường `user.profile.email` là `null`, có biết chắc nguyên nhân là truy vấn database trả thiếu email không?  
-**Đáp án:** Không. Cần điều tra luồng sinh dữ liệu; JVM chỉ chỉ ra điểm dereference gây lỗi.
+**Question 7.** When a message points out that `user.profile.email` is `null`, do you know for sure that a database query failed to return email?  
+**Answer:** No. You must trace the data-generation flow; the JVM only points out the failing dereference site.
 
-**Câu 8.** Có nên kiểm tra đúng toàn bộ câu NPE trong test tương thích nhiều JDK không?  
-**Đáp án:** Thường không. Cú pháp thông điệp mang tính implementation-dependent; nên test hành vi nghiệp vụ, loại exception và giá trị đầu ra ổn định.
+**Question 8.** Should you assert against the entire NPE sentence in tests compatible across multiple JDKs?  
+**Answer:** Usually no. Message wording is implementation-dependent; test business behavior, exception types, and stable outputs instead.
 
-## 11. Ghi nhớ và tài liệu chuẩn
+## 11. Summary and Standard References
 
-**Helpful NullPointerExceptions** tận dụng bytecode để chỉ ra **thao tác thất bại** và **biểu thức cung cấp `null`**. Metadata debug như `LocalVariableTable` nâng chất lượng thông báo bằng **tên biến nguồn**, còn `LineNumberTable`/`SourceFile` giúp stack trace thể hiện vị trí nguồn. Mất debug info **không làm biến mất khả năng phân tích bytecode**.
+**Helpful NullPointerExceptions** leverage bytecode to pinpoint the **failing operation** and the **`null`-supplying expression**. Debug metadata such as `LocalVariableTable` improves message quality with **source variable names**, while `LineNumberTable`/`SourceFile` help stack traces display source locations. Missing debug info **does not eliminate bytecode analysis capability**.
 
-Trong Java 17+ dùng HotSpot, tính năng được bật theo mặc định. Khi điều tra lỗi, cần tách **vị trí `null` ở bytecode** khỏi **nguyên nhân tạo ra `null` trong dữ liệu/luồng nghiệp vụ** và lưu ý rủi ro tiết lộ cấu trúc nội bộ khi hiển thị thông báo.
+In Java 17+ on HotSpot, the feature is enabled by default. When investigating bugs, separate the **`null` location in bytecode** from the **origin of `null` in business data/flows**, and keep in mind the risk of exposing internal structure when displaying messages.
 
-**Tài liệu chính thức và còn hiệu lực:**
+**Applicable official documentation:**
 
-- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): mục tiêu và cơ chế phân tích bytecode.
-- [Oracle Java 17 — `java` launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): ý nghĩa và mặc định của `-XX:+ShowCodeDetailsInExceptionMessages`.
-- [Oracle Java 17 — `javac` compiler options](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `-g`, `-g:vars`, `-g:none` và debug metadata.
-- [Oracle Java 17 — `NullPointerException` Javadoc](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NullPointerException.html): `getMessage()`, giới hạn của thông điệp chi tiết và exception đã deserialize.
-- [Oracle JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): xác nhận cờ NPE chi tiết được **bật mặc định từ JDK 15**.
-- [Oracle JVM Specification Java 17 `4.7.12 và `4.7.13](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): thuộc tính `LineNumberTable` và `LocalVariableTable` của class file.
+- [OpenJDK JEP 358 — Helpful NullPointerExceptions](https://openjdk.org/jeps/358): goals and bytecode analysis mechanism.
+- [Oracle Java 17 — `java` launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): meaning and default of `-XX:+ShowCodeDetailsInExceptionMessages`.
+- [Oracle Java 17 — `javac` compiler options](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `-g`, `-g:vars`, `-g:none`, and debug metadata.
+- [Oracle Java 17 — `NullPointerException` Javadoc](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NullPointerException.html): `getMessage()`, limits of detailed messages, and deserialized exceptions.
+- [Oracle JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html): confirms the detailed NPE flag is **enabled by default since JDK 15**.
+- [Oracle JVM Specification Java 17 §4.7.12 and §4.7.13](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): `LineNumberTable` and `LocalVariableTable` attributes of class files.

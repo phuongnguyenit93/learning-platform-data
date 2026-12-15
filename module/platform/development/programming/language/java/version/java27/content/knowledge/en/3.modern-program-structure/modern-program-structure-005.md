@@ -1,30 +1,30 @@
-# Tổ chức tệp nguồn, tài nguyên và mã kiểm thử
+# Organizing Source Files, Resources, and Test Code
 
-> Phạm vi: tổ chức một dự án Java hiện đại chạy trên JDK 27. Các ví dụ dùng quy ước nguồn phổ biến của Maven và Gradle; cấu trúc có thể điều chỉnh qua cấu hình build khi dự án có nhu cầu rõ ràng.
+> Scope: organizing a modern Java project running on JDK 27. The examples follow common Maven and Gradle source conventions; the structure can be adjusted via build configuration when a project has clear needs.
 
-## 1. Vì sao phải tách mã nguồn, tài nguyên và mã kiểm thử?
+## 1. Why Separate Source Code, Resources, and Test Code?
 
-Một chương trình Java thường gồm ba nhóm đầu vào có vòng đời khác nhau:
+A Java program typically consists of three groups of inputs with distinct lifecycles:
 
-- **Mã nguồn** là các tệp `.java` được biên dịch thành bytecode. Chúng mô tả kiểu, hành vi và điểm vào của ứng dụng.
-- **Tài nguyên** là dữ liệu được ứng dụng hoặc thư viện đọc khi chạy, chẳng hạn cấu hình mặc định, mẫu nội dung, thông điệp đa ngôn ngữ, schema, tệp SQL và metadata dịch vụ.
-- **Mã kiểm thử** xác minh hành vi của mã nguồn. Test có thể cần dữ liệu riêng, thư viện riêng và cách chạy riêng với ứng dụng production.
+- **Source code** consists of `.java` files compiled into bytecode. They describe the application's types, behaviors, and entry points.
+- **Resources** are data read by the application or library at runtime, such as default configurations, content templates, localized messages, schemas, SQL files, and service metadata.
+- **Test code** verifies the behavior of the source code. Tests may require separate data, separate libraries, and a different execution setup from the production application.
 
-Tách ba nhóm này giúp build tool biết phần nào được biên dịch, phần nào được đóng gói, phần nào chỉ tồn tại trong môi trường kiểm thử. Nhờ vậy, JAR phát hành không vô tình chứa test fixture hoặc phụ thuộc chỉ dành cho test; tài nguyên production được đưa vào artifact; và test có thể chạy lặp lại trên máy phát triển lẫn CI.
+Separating these three groups lets build tools know what gets compiled, what gets packaged, and what exists only in the test environment. As a result, the release JAR does not accidentally include test fixtures or test-only dependencies; production resources are bundled into the artifact; and tests can run reproducibly on developer machines as well as in CI.
 
-## 2. Cấu trúc thư mục chuẩn cho một dự án Java
+## 2. Standard Directory Structure for a Java Project
 
-Maven và Gradle đều hỗ trợ quy ước thư mục phổ biến sau:
+Both Maven and Gradle support the following common directory convention:
 
 ```text
 order-service/
-├── pom.xml                         # hoặc build.gradle.kts
+├── pom.xml                         # or build.gradle.kts
 ├── README.md
 ├── .gitignore
 ├── src/
 │   ├── main/
 │   │   ├── java/
-│   │   │   ├── module-info.java    # chỉ có khi dùng named module
+│   │   │   ├── module-info.java    # only present when using a named module
 │   │   │   └── com/acme/orders/
 │   │   │       ├── OrderApplication.java
 │   │   │       ├── api/
@@ -43,26 +43,26 @@ order-service/
 │       │       └── application/
 │       └── resources/
 │           └── fixtures/
-└── target/                         # Maven tạo khi build
+└── target/                         # created by Maven during build
 ```
 
-Với Gradle, thư mục đầu ra mặc định thường là `build/` thay cho `target/`. Không cần tạo sẵn các thư mục chưa dùng đến; build tool xử lý những source directory có tồn tại.
+With Gradle, the default output directory is usually `build/` instead of `target/`. You do not need to pre-create unused directories; build tools process the source directories that exist.
 
-| Đường dẫn | Nội dung | Được đưa vào artifact production? |
+| Path | Contents | Included in production artifact? |
 | --- | --- | --- |
-| `src/main/java` | Mã Java của ứng dụng hoặc thư viện | Có, sau khi biên dịch |
-| `src/main/resources` | Tài nguyên cần khi ứng dụng chạy | Có, được sao chép vào output/JAR |
-| `src/test/java` | Lớp kiểm thử | Không |
-| `src/test/resources` | Fixture và tài nguyên chỉ dùng khi test | Không |
-| `target/` hoặc `build/` | Bytecode, tài nguyên đã xử lý, báo cáo và artifact sinh ra | Là đầu ra build, không phải nguồn để sửa thủ công |
+| `src/main/java` | Java code of the application or library | Yes, after compilation |
+| `src/main/resources` | Resources needed when the application runs | Yes, copied into output/JAR |
+| `src/test/java` | Test classes | No |
+| `src/test/resources` | Fixtures and resources used only for tests | No |
+| `target/` or `build/` | Bytecode, processed resources, reports, and generated artifacts | Build output, not source to edit manually |
 
-Maven gọi đây là *Standard Directory Layout*. Java Plugin của Gradle sử dụng hai source set mặc định là `main` và `test`, với các thư mục Java và resources tương ứng. Nếu cần cấu trúc khác, hãy khai báo rõ trong POM hoặc Gradle source sets để mọi máy build sử dụng cùng một quy tắc. (Xem tài liệu chính thức ở phần Nguồn.)
+Maven calls this the *Standard Directory Layout*. Gradle's Java Plugin uses two default source sets, `main` and `test`, with their corresponding Java and resources directories. If you need a different layout, declare it explicitly in the POM or Gradle source sets so all build machines use the same rules. (See official documentation in the References section.)
 
-## 3. Tổ chức package và tệp Java
+## 3. Organizing Packages and Java Files
 
-### 3.1. Đường dẫn phải khớp với package
+### 3.1. Directory Paths Must Match Packages
 
-Một tệp khai báo package:
+A file declaring the package:
 
 ```java
 package com.acme.orders.domain;
@@ -72,25 +72,25 @@ public final class Order {
 }
 ```
 
-nên nằm tại:
+should reside at:
 
 ```text
 src/main/java/com/acme/orders/domain/Order.java
 ```
 
-Tên package viết thường, dùng tên miền đảo ngược của tổ chức hoặc một namespace ổn định mà nhóm kiểm soát. Tránh đặt lớp ứng dụng trong default package vì các lớp trong package có tên không thể được import từ package có tên và khó quản lý khi dự án lớn lên.
+Package names are lowercase, using the organization's reversed domain name or a stable namespace controlled by the team. Avoid placing application classes in the default package because classes in named packages cannot import classes from the default package and it becomes difficult to manage as the project grows.
 
-Đối với kiểu top-level public, tên tệp nên trùng với tên kiểu, ví dụ `Order.java` cho `public class Order`. Có thể đặt kiểu package-private hoặc kiểu phụ trợ nhỏ trong cùng tệp khi chúng thực sự gắn chặt với kiểu chính; không nên gom nhiều thành phần độc lập vào một tệp chỉ để giảm số lượng tệp.
+For public top-level types, the filename should match the type name, e.g., `Order.java` for `public class Order`. Package-private types or small helper types may be placed in the same file when they are genuinely tightly coupled to the main type; avoid grouping multiple independent components into one file merely to reduce the file count.
 
-### 3.2. Chọn ranh giới package theo trách nhiệm
+### 3.2. Choosing Package Boundaries by Responsibility
 
-Package là ranh giới tổ chức và truy cập ở cấp mã nguồn. Một số cách chia thường gặp:
+Packages are organizational and access boundaries at the source code level. Common partitioning strategies include:
 
-- **Theo lớp kỹ thuật**: `api`, `application`, `domain`, `infrastructure`. Cách này phù hợp khi dự án có các lớp trách nhiệm rõ ràng và nhóm cần quy tắc phụ thuộc thống nhất.
-- **Theo tính năng/nghiệp vụ**: `orders`, `customers`, `payments`, mỗi khu vực chứa các thành phần API, xử lý và persistence liên quan. Cách này giúp thay đổi một tính năng trong phạm vi gần nhau.
-- **Kết hợp hai cách**: chia theo tính năng ở cấp cao, sau đó tách các lớp kỹ thuật bên trong tính năng khi số lượng mã đủ lớn.
+- **By technical layer:** `api`, `application`, `domain`, `infrastructure`. This suits projects with clear responsibility layers where the team needs uniform dependency rules.
+- **By feature/business capability:** `orders`, `customers`, `payments`, where each area contains its related API, processing, and persistence components. This keeps changes for a feature localized close together.
+- **Combining both:** partition by feature at the top level, then separate technical layers inside each feature once the amount of code is large enough.
 
-Ví dụ một cấu trúc theo tính năng:
+Example feature-based structure:
 
 ```text
 com/acme/shop/
@@ -108,17 +108,17 @@ com/acme/shop/
     └── domain/
 ```
 
-Không có một cách chia package phù hợp cho mọi hệ thống. Hãy dùng tên phản ánh khái niệm nghiệp vụ hoặc trách nhiệm có thật; giữ các lớp thường thay đổi cùng nhau ở gần nhau; và tránh package chung chung như `misc`, `common` hoặc `utils` chứa mọi thứ không biết đặt ở đâu. Một package `common` chỉ nên tồn tại khi có một nhóm khái niệm dùng chung ổn định, có chủ sở hữu và API rõ ràng.
+There is no single package layout that fits every system. Use names reflecting real business concepts or responsibilities; keep classes that frequently change together close together; and avoid generic packages like `misc`, `common`, or `utils` holding everything without an obvious home. A `common` package should exist only when there is a stable set of shared concepts with clear ownership and a well-defined API.
 
-### 3.3. Giữ ranh giới phụ thuộc dễ hiểu
+### 3.3. Keeping Dependency Boundaries Understandable
 
-Ở một ứng dụng nhiều tầng, mã điều phối use case thường phụ thuộc vào mô hình nghiệp vụ và các abstraction cần thiết. Chi tiết lưu trữ, HTTP hoặc framework nên được giữ ở biên. Ví dụ, domain không nên cần import một controller web chỉ để biểu diễn một quy tắc tính giá.
+In a layered application, code orchestrating use cases typically depends on the domain model and required abstractions. Storage, HTTP, or framework details should be kept at the edges. For instance, the domain should not need to import a web controller merely to express a pricing rule.
 
-Có thể kiểm soát ranh giới bằng quy ước package, kiểm tra kiến trúc tự động, hoặc Java Platform Module System (JPMS) khi hệ thống cần ranh giới module ở cấp runtime. Không nên tạo package hoặc module chỉ để phản ánh mọi thư mục vật lý; mỗi ranh giới cần có ý nghĩa về trách nhiệm, phụ thuộc hoặc triển khai.
+Boundaries can be enforced via package conventions, automated architecture checks, or the Java Platform Module System (JPMS) when the system requires runtime module boundaries. Do not create packages or modules merely to mirror every physical folder; every boundary should carry meaning in terms of responsibility, dependencies, or deployment.
 
-## 4. Dự án nhiều module và Java Platform Module System
+## 4. Multi-Module Projects and the Java Platform Module System
 
-Từ góc nhìn build, **multi-project/multi-module build** là một nhóm project được quản lý chung bởi một build root. Mỗi module build thường có cấu hình và artifact riêng. Ví dụ:
+From a build perspective, a **multi-project/multi-module build** is a group of projects managed together under a shared build root. Each build module typically has its own configuration and artifact. Example:
 
 ```text
 shop-platform/
@@ -134,11 +134,11 @@ shop-platform/
     └── src/main/java/
 ```
 
-Gradle multi-project build có cấu trúc tương tự với `settings.gradle.kts` ở root và các subproject. Mỗi module nên đại diện cho một đơn vị có trách nhiệm, dependency và cách kiểm thử có thể mô tả rõ ràng. Tránh chia module quá nhỏ khiến việc cấu hình, versioning và thay đổi liên module trở nên tốn kém.
+A Gradle multi-project build has a similar structure with `settings.gradle.kts` at the root and subprojects beneath. Each module should represent a unit with clearly describable responsibilities, dependencies, and testing strategies. Avoid splitting modules too finely, which makes configuration, versioning, and cross-module changes expensive.
 
-Cần phân biệt module của build tool với **named module của JPMS**. Hai khái niệm có thể phối hợp nhưng không đồng nghĩa: một Maven module không tự động trở thành JPMS module. Một named module Java có module descriptor `module-info.java`, khai báo dependency bằng `requires`, API công khai bằng `exports`, và service bằng `uses`/`provides`.
+Be careful to distinguish a build tool module from a **JPMS named module**. The two concepts can work together, but they are not synonymous: a Maven module does not automatically become a JPMS module. A Java named module has a module descriptor `module-info.java`, declaring dependencies with `requires`, public APIs with `exports`, and services with `uses`/`provides`.
 
-Ví dụ descriptor tối giản:
+Minimal descriptor example:
 
 ```java
 module com.acme.orders {
@@ -148,15 +148,15 @@ module com.acme.orders {
 }
 ```
 
-Khi build thành modular JAR, descriptor được biên dịch thành `module-info.class` ở gốc JAR. Khi chạy trên module path, runtime giải quyết dependency theo tên module và áp dụng quy tắc đóng gói của JPMS. Một JAR không có module descriptor vẫn có thể chạy trên class path; nó không trở thành explicit module chỉ vì nằm trong một thư mục tên là `module`.
+When built into a modular JAR, the descriptor is compiled into `module-info.class` at the root of the JAR. When run on the module path, the runtime resolves dependencies by module name and enforces JPMS encapsulation rules. A JAR without a module descriptor can still run on the class path; it does not become an explicit module simply by sitting in a directory named `module`.
 
-Dùng JPMS khi hệ thống cần khai báo dependency rõ ràng, giới hạn package được truy cập hoặc cung cấp dịch vụ qua module. Với ứng dụng nhỏ hay thư viện chưa có nhu cầu đó, một cấu trúc package tốt cùng class path do build tool quản lý có thể đã đủ. Nếu dùng JPMS, hãy kiểm tra kỹ `exports`, `opens` và quyền truy cập resource; không mở toàn bộ package cho reflection nếu không có lý do.
+Use JPMS when the system needs explicit dependency declarations, restricted package accessibility, or module-based service provisioning. For small applications or libraries without those requirements, a clean package structure with a build-tool-managed class path may already suffice. If using JPMS, carefully inspect `exports`, `opens`, and resource access; do not open entire packages to reflection without a reason.
 
-## 5. Đặt và đọc tài nguyên
+## 5. Placing and Reading Resources
 
-### 5.1. Tài nguyên production
+### 5.1. Production Resources
 
-Đặt dữ liệu tĩnh mà ứng dụng cần trong `src/main/resources`. Ví dụ:
+Place static data needed by the application in `src/main/resources`. Example:
 
 ```text
 src/main/resources/
@@ -173,15 +173,15 @@ src/main/resources/
         └── com.acme.orders.spi.PaymentProvider
 ```
 
-Build tool sao chép nội dung resource vào output của source set và đưa vào JAR theo cấu trúc đường dẫn tương ứng. Vì vậy, `config/default-policy.json` được tra cứu bằng tên resource `config/default-policy.json`, không phải bằng đường dẫn tuyệt đối của thư mục dự án.
+Build tools copy resource contents into the source set's output and place them in the JAR following the matching path structure. Thus, `config/default-policy.json` is looked up by the resource name `config/default-policy.json`, not by an absolute path into the project directory.
 
-Dùng `META-INF/services/<fully-qualified-interface-name>` cho cấu hình provider của `ServiceLoader` khi triển khai theo cơ chế service provider trên class path. Với named module, khai báo provider trong `module-info.java` bằng `provides ... with ...` và khai báo điểm sử dụng bằng `uses` khi cần. Không tạo file service configuration theo cảm tính; hãy chọn cách khai báo tương ứng với cách đóng gói và triển khai.
+Use `META-INF/services/<fully-qualified-interface-name>` to configure `ServiceLoader` providers when deploying via the service provider mechanism on the class path. With named modules, declare providers in `module-info.java` using `provides ... with ...` and declare usage sites with `uses` when needed. Do not create service configuration files arbitrarily; choose the declaration matching your packaging and deployment model.
 
-### 5.2. Đọc resource qua API class loader
+### 5.2. Reading Resources via Class Loader APIs
 
-Một resource được đóng gói trong JAR không nhất thiết tồn tại như một tệp độc lập trên file system. Vì vậy, không nên ghép `user.dir` với đường dẫn tương đối rồi dùng `FileInputStream` để đọc resource mặc định của ứng dụng. Cách đó phụ thuộc thư mục làm việc và có thể chạy trên máy phát triển nhưng lỗi khi ứng dụng được chạy từ JAR.
+A resource packaged inside a JAR does not necessarily exist as a standalone file on the file system. Therefore, avoid combining `user.dir` with a relative path and using `FileInputStream` to read default application resources. That approach depends on the working directory and may work on a developer machine while failing when the application is run from a JAR.
 
-Có thể dùng `Class.getResourceAsStream` để đọc resource gắn với class:
+You can use `Class.getResourceAsStream` to read a resource associated with a class:
 
 ```java
 package com.acme.orders;
@@ -218,29 +218,29 @@ public final class DefaultSettings {
 }
 ```
 
-Hai quy tắc đường dẫn cần nhớ:
+Two path rules to remember:
 
-- Với `SomeClass.class.getResourceAsStream("/config/app.json")`, dấu `/` đầu tiên chỉ đường dẫn từ gốc resource.
-- Với `SomeClass.class.getResourceAsStream("app.json")`, đường dẫn được tính tương đối với package của class đó.
-- Với `SomeClass.class.getClassLoader().getResourceAsStream("config/app.json")`, tên resource không có dấu `/` ở đầu và được tính từ gốc class loader.
+- With `SomeClass.class.getResourceAsStream("/config/app.json")`, the leading `/` indicates a path from the resource root.
+- With `SomeClass.class.getResourceAsStream("app.json")`, the path is resolved relative to that class's package.
+- With `SomeClass.class.getClassLoader().getResourceAsStream("config/app.json")`, the resource name has no leading `/` and is resolved from the class loader root.
 
-Nếu không tìm thấy resource, các API này có thể trả về `null`; hãy kiểm tra và báo lỗi có ngữ cảnh thay vì để lỗi null xuất hiện ở vị trí xa nơi đọc dữ liệu. Dùng try-with-resources để đóng stream. Ví dụ trên dùng `Properties.load(Reader)` với UTF-8 để xử lý nội dung Unicode; overload `Properties.load(InputStream)` có quy tắc đọc encoding riêng và không nên được dùng thay thế một cách vô thức cho tệp UTF-8.
+If a resource is not found, these APIs can return `null`; check and throw a contextual error rather than letting a null failure surface far from where the data was read. Use try-with-resources to close streams. The example above uses `Properties.load(Reader)` with UTF-8 to handle Unicode content; the `Properties.load(InputStream)` overload has its own encoding rules and should not be used interchangeably without care for UTF-8 files.
 
-Với named module, resource trong package chịu quy tắc encapsulation của JPMS. `Class.getResourceAsStream` có thể không truy cập được resource không phải class trong package chưa được mở cho module gọi. Hãy đặt resource ở vị trí phù hợp hoặc khai báo `opens` có phạm vi tối thiểu khi thật sự cần. Tài liệu Java SE 27 của `Class`, `ClassLoader` và `Module` là nguồn chuẩn cho quy tắc này.
+In a named module, resources in packages are subject to JPMS encapsulation rules. `Class.getResourceAsStream` may not be able to access non-class resources in packages not opened to the calling module. Place resources in an appropriate location or declare minimally scoped `opens` when truly necessary. The Java SE 27 documentation for `Class`, `ClassLoader`, and `Module` is the authoritative source for these rules.
 
-### 5.3. Tách cấu hình mặc định khỏi cấu hình môi trường
+### 5.3. Separating Default Configuration from Environment Configuration
 
-Resource đóng gói thích hợp cho giá trị mặc định không nhạy cảm, schema và template. Những giá trị thay đổi theo môi trường triển khai như URL dịch vụ, giới hạn kết nối, feature flag hoặc thông tin xác thực nên được cung cấp qua cơ chế cấu hình runtime, biến môi trường hoặc hệ thống quản lý secret.
+Packaged resources are suited for non-sensitive defaults, schemas, and templates. Values that vary by deployment environment—such as service URLs, connection limits, feature flags, or credentials—should be provided through runtime configuration mechanisms, environment variables, or a secret management system.
 
-Không commit mật khẩu, token, private key hoặc dữ liệu production vào `src/main/resources`. Tệp được đóng gói trong JAR có thể được đọc bởi người nhận artifact. Nếu một cấu hình cần khác nhau giữa local, test, staging và production, hãy xác định rõ nguồn cấu hình và thứ tự ưu tiên; tránh tạo một bản JAR khác nhau cho mỗi môi trường nếu cùng artifact có thể được cấu hình lúc chạy.
+Do not commit passwords, tokens, private keys, or production data into `src/main/resources`. Files packaged inside a JAR can be read by anyone receiving the artifact. If configuration must differ across local, test, staging, and production, define the configuration sources and precedence order clearly; avoid building a separate JAR per environment when the same artifact can be configured at runtime.
 
-Không dùng resource filtering để thay thế secret vào artifact. Nếu build có bước filtering, chỉ áp dụng cho placeholder không nhạy cảm và kiểm tra nội dung cuối cùng trong JAR.
+Do not use resource filtering to substitute secrets into artifacts. If the build has a filtering step, apply it only to non-sensitive placeholders and inspect the final contents inside the JAR.
 
-## 6. Tổ chức mã kiểm thử và test fixture
+## 6. Organizing Test Code and Test Fixtures
 
-### 6.1. Đặt test gần cấu trúc mã production
+### 6.1. Placing Tests Close to Production Code Structure
 
-Test Java nằm trong `src/test/java`; tài nguyên chỉ dùng khi test nằm trong `src/test/resources`. Một quy ước dễ tìm là giữ package test tương ứng với package của mã production:
+Java tests live in `src/test/java`; test-only resources live in `src/test/resources`. An easy-to-navigate convention is mirroring the production code's package hierarchy in tests:
 
 ```text
 src/
@@ -252,11 +252,11 @@ src/
     └── resources/fixtures/prices.json
 ```
 
-Test được biên dịch với test classpath, trong đó có output production và các dependency test. Test resources cũng được đưa vào test runtime classpath. Chúng không nên được đặt trong `src/main/resources`, vì như vậy dữ liệu dành riêng cho test có thể lọt vào artifact phát hành.
+Tests are compiled with the test classpath, which includes production outputs and test dependencies. Test resources are also placed on the test runtime classpath. They should not be placed in `src/main/resources`, because doing so could leak test-specific data into the release artifact.
 
-### 6.2. Viết test theo hành vi
+### 6.2. Writing Behavior-Focused Tests
 
-Tên lớp test thường ghép tên thành phần với hậu tố `Test`; tên phương thức nêu điều kiện và kết quả mong đợi. Ví dụ với JUnit Jupiter:
+Test class names typically combine the component name with the `Test` suffix; method names state the condition and expected outcome. Example using JUnit Jupiter:
 
 ```java
 package com.acme.orders.domain;
@@ -278,13 +278,13 @@ class PriceCalculatorTest {
 }
 ```
 
-Ví dụ chỉ minh họa cách tổ chức test; trong ứng dụng thực tế, kiểu tiền tệ nên dùng biểu diễn thập phân chính xác như `BigDecimal` cùng quy tắc scale/rounding đã được xác định trong nghiệp vụ.
+The example only illustrates test organization; in real applications, monetary types should use an exact decimal representation such as `BigDecimal` along with business-defined scale/rounding rules.
 
-Một test tốt xác minh hành vi quan sát được, có dữ liệu đầu vào rõ ràng và kết quả mong đợi. Tránh kiểm tra chi tiết private hoặc thứ tự gọi nội bộ nếu đó không phải hợp đồng của thành phần. Khi dùng test parameterized, có thể gom các trường hợp dữ liệu tương tự vào một test có nhiều input để giảm lặp mà vẫn giữ được tên từng trường hợp.
+A good test verifies observable behavior with clear inputs and expected outcomes. Avoid asserting on private details or internal call order unless that is part of the component's contract. When using parameterized tests, similar data cases can be grouped into a single test with multiple inputs to reduce duplication while preserving descriptive case names.
 
-### 6.3. Dùng fixture và thư mục tạm đúng mục đích
+### 6.3. Using Fixtures and Temporary Directories Properly
 
-Dữ liệu mẫu dùng chung cho test có thể được đặt trong `src/test/resources/fixtures`. Đọc fixture qua class loader tương tự resource production, nhưng neo vào class test:
+Shared sample data for tests can be placed in `src/test/resources/fixtures`. Read fixtures via the class loader similarly to production resources, anchored to the test class:
 
 ```java
 try (var input = PriceCalculatorTest.class
@@ -296,46 +296,46 @@ try (var input = PriceCalculatorTest.class
 }
 ```
 
-Dữ liệu mà test tạo ra trong lúc chạy nên được ghi vào thư mục tạm do test framework cấp, ví dụ JUnit Jupiter `@TempDir`. Không ghi file test vào thư mục làm việc của repository hoặc dùng một đường dẫn tuyệt đối phụ thuộc máy cá nhân. Mỗi test nên tự chuẩn bị dữ liệu và dọn tài nguyên cần thiết, không dựa vào thứ tự thực thi hoặc trạng thái do test trước để lại.
+Data created by a test during execution should be written to a temporary directory provided by the test framework, such as JUnit Jupiter's `@TempDir`. Do not write test files into the repository working directory or use an absolute path tied to a personal machine. Each test should prepare its own data and clean up necessary resources without depending on execution order or leftover state from previous tests.
 
-Đối với fixture lớn, dữ liệu nhạy cảm hoặc dữ liệu phải tạo theo kịch bản, cân nhắc factory/builder hoặc bộ tạo dữ liệu thay vì lưu nhiều bản sao JSON/CSV khó đồng bộ. Fixture nên nhỏ, có tên mô tả và chỉ giữ các trường cần cho tình huống kiểm thử.
+For large fixtures, sensitive data, or scenario-driven data, consider factories/builders or data generators instead of storing many hard-to-sync JSON/CSV copies. Fixtures should be small, descriptively named, and contain only the fields needed for the test scenario.
 
-### 6.4. Phân biệt các cấp kiểm thử
+### 6.4. Distinguishing Testing Levels
 
-| Loại test | Mục tiêu | Ví dụ |
+| Test Type | Objective | Example |
 | --- | --- | --- |
-| Unit test | Kiểm tra một lớp hoặc một quy tắc nghiệp vụ trong phạm vi nhỏ | Tính tổng đơn hàng, kiểm tra validation |
-| Integration test | Kiểm tra tương tác giữa nhiều thành phần thật | Repository với database test, HTTP client với server thử nghiệm |
-| Contract test | Kiểm tra hợp đồng giao tiếp giữa consumer và provider | Schema, status code và payload API |
-| End-to-end test | Kiểm tra luồng quan trọng qua hệ thống gần với cách triển khai | Tạo đơn hàng từ API đến persistence và xác nhận kết quả |
+| Unit test | Verify a class or a business rule in a small scope | Calculating order totals, checking validation |
+| Integration test | Verify interaction between multiple real components | Repository with a test database, HTTP client with a test server |
+| Contract test | Verify the communication contract between consumer and provider | Schema, status codes, and API payloads |
+| End-to-end test | Verify critical flows through the system close to deployment setup | Creating an order from API to persistence and verifying the result |
 
-Không cần biến mọi test thành end-to-end. Unit test nên chạy nhanh và ổn định; integration test cần tài nguyên bên ngoài được quản lý rõ; end-to-end test nên tập trung vào các luồng có giá trị cao vì chi phí và độ nhạy môi trường thường lớn hơn.
+You do not need to turn every test into an end-to-end test. Unit tests should be fast and reliable; integration tests require explicitly managed external resources; end-to-end tests should focus on high-value flows because their cost and environmental sensitivity are typically higher.
 
-Nếu integration test cần classpath, dependency hoặc lifecycle khác unit test, hãy tách thành source set/task riêng. Gradle hỗ trợ khai báo source set bổ sung và task test tương ứng. Với Maven, cấu hình plugin kiểm thử phù hợp để phân biệt giai đoạn unit và integration; đừng giả định một thư mục tùy ý sẽ tự động được build tool chạy.
+If integration tests need a different classpath, dependencies, or lifecycle from unit tests, separate them into a distinct source set/task. Gradle supports declaring additional source sets and corresponding test tasks. With Maven, configure the appropriate testing plugins to separate unit and integration phases; do not assume an arbitrary directory will be run automatically by the build tool.
 
-## 7. Để build tool quản lý source set và artifact
+## 7. Letting Build Tools Manage Source Sets and Artifacts
 
 ### 7.1. Maven
 
-Maven nhận các thư mục chuẩn mà không cần cấu hình thêm. Build thường chạy qua Maven Wrapper của repository để nhóm và CI dùng cùng phiên bản Maven:
+Maven recognizes standard directories without extra configuration. Builds are typically run via the repository's Maven Wrapper so the team and CI use the same Maven version:
 
 ```bash
 ./mvnw test
 ./mvnw package
 ```
 
-Trên Windows, dùng `mvnw.cmd`. Lệnh `test` chạy test được cấu hình cho giai đoạn test; `package` tiếp tục đóng gói artifact. Phiên bản Java đích nên được khai báo nhất quán trong cấu hình compiler, ví dụ thuộc tính `maven.compiler.release` đặt bằng `27`, và CI cần dùng JDK/toolchain phù hợp.
+On Windows, use `mvnw.cmd`. The `test` goal runs tests configured for the test phase; `package` proceeds to package the artifact. The target Java version should be declared consistently in the compiler configuration, for example setting `maven.compiler.release` to `27`, and CI must use a matching JDK/toolchain.
 
 ### 7.2. Gradle
 
-Java Plugin định nghĩa source set `main` và `test`, các tác vụ biên dịch và xử lý resource tương ứng. Có thể chạy:
+The Java Plugin defines the `main` and `test` source sets along with the corresponding compilation and resource processing tasks. You can run:
 
 ```bash
 ./gradlew test
 ./gradlew build
 ```
 
-Trên Windows, dùng `gradlew.bat`. Với Kotlin DSL, có thể khai báo JDK toolchain như sau:
+On Windows, use `gradlew.bat`. With the Kotlin DSL, you can declare the JDK toolchain as follows:
 
 ```kotlin
 java {
@@ -345,84 +345,84 @@ java {
 }
 ```
 
-Cấu hình toolchain giúp build yêu cầu JDK phù hợp thay vì ngầm phụ thuộc JDK đầu tiên tìm thấy trong `PATH`. Hãy kiểm tra thêm cấu hình CI, IDE và các tác vụ chạy test để tránh biên dịch bằng một JDK nhưng thực thi bằng JDK khác.
+Configuring a toolchain ensures the build requests an appropriate JDK rather than implicitly relying on the first JDK found in `PATH`. Also check CI, IDE, and test-running task configurations to avoid compiling with one JDK and executing with another.
 
-Gradle cho phép tạo source set bổ sung khi có nhu cầu, ví dụ integration test hoặc mã benchmark. Source set có Java source, resources, compile classpath và runtime classpath riêng. Chỉ tạo thêm khi có khác biệt thực sự về dependency hoặc lifecycle; nếu không, quy ước `main`/`test` đơn giản sẽ dễ bảo trì hơn.
+Gradle allows creating additional source sets when needed, such as for integration tests or benchmark code. Each source set has its own Java sources, resources, compile classpath, and runtime classpath. Create extra source sets only when there is a real difference in dependencies or lifecycle; otherwise, the simple `main`/`test` convention is easier to maintain.
 
-### 7.3. Mã nguồn sinh tự động
+### 7.3. Generated Source Code
 
-Một số dự án dùng annotation processor hoặc generator để tạo Java source. Đầu ra nên được đặt trong thư mục generated source do build tool quản lý, ví dụ dưới `target/generated-sources` hoặc `build/generated`, rồi đăng ký với source set tương ứng.
+Some projects use annotation processors or generators to produce Java source files. Outputs should be placed in a generated-sources directory managed by the build tool, such as under `target/generated-sources` or `build/generated`, and registered with the corresponding source set.
 
-Không chỉnh sửa thủ công tệp sinh tự động vì lần build sau có thể ghi đè. Hãy sửa schema, template, annotation hoặc cấu hình đầu vào của generator. Chỉ commit generated source khi quy trình phát hành hoặc yêu cầu tái lập của dự án quy định rõ điều đó.
+Do not manually edit auto-generated files, as the next build may overwrite them. Edit the schema, template, annotations, or generator input configuration instead. Commit generated sources only when explicitly required by the project's release process or reproducibility requirements.
 
-## 8. Đóng gói và xác minh resource trong JAR
+## 8. Packaging and Verifying Resources in JARs
 
-Khi build artifact, lớp đã biên dịch và resource production được đặt trong JAR. Có thể kiểm tra nội dung archive bằng JDK 27:
+When building an artifact, compiled classes and production resources are placed inside the JAR. You can inspect archive contents with JDK 27:
 
 ```bash
 jar --list --file target/order-service.jar
 ```
 
-Với Gradle, thay đường dẫn bằng JAR nằm trong thư mục `build/libs`. Kiểm tra rằng:
+With Gradle, replace the path with the JAR located in `build/libs`. Verify that:
 
-- Các lớp production và resource cần thiết có mặt.
-- Test class và test fixture không lọt vào JAR production.
-- Không có file secret, log, dữ liệu máy cá nhân hoặc output build thừa.
-- Đường dẫn resource bên trong JAR khớp với tên mà mã nguồn đang tra cứu.
+- Required production classes and resources are present.
+- Test classes and test fixtures have not leaked into the production JAR.
+- No secret files, logs, personal machine data, or extraneous build outputs are included.
+- Resource paths inside the JAR match the names the source code looks up.
 
-Nếu artifact là modular JAR, có thể dùng `jar --describe-module --file path/to/app.jar` để kiểm tra module descriptor được nhận diện. Một modular JAR được đặt trên module path; nếu đặt trên class path, nó được xử lý như một JAR không modular. Chọn class path hay module path phải thống nhất với cách ứng dụng được build và khởi chạy.
+If the artifact is a modular JAR, you can use `jar --describe-module --file path/to/app.jar` to verify the module descriptor is recognized. A modular JAR is placed on the module path; if placed on the class path, it is treated as a non-modular JAR. Choosing class path or module path must be consistent with how the application is built and launched.
 
-## 9. Chạy một tệp Java độc lập trong giai đoạn thử nghiệm
+## 9. Running a Standalone Java File During Experimentation
 
-JDK hiện đại hỗ trợ source-file mode, ví dụ:
+Modern JDKs support source-file mode, for example:
 
 ```bash
 java HelloWorld.java
 ```
 
-Launcher biên dịch tệp nguồn trong bộ nhớ rồi chạy lớp được khai báo trong tệp. Chế độ này hữu ích cho ví dụ nhỏ, thử API, bài tập hoặc tiện ích ngắn không cần cấu trúc build đầy đủ. Khi chương trình phát triển thành ứng dụng có nhiều lớp, resource, dependency hoặc test, hãy chuyển sang một dự án có source set và build configuration rõ ràng. Source-file mode không thay thế quy trình quản lý dependency, test và đóng gói của Maven/Gradle.
+The launcher compiles the source file in memory and runs the class declared in the file. This mode is useful for small examples, API experiments, exercises, or short utilities that do not need a full build structure. When the program grows into an application with multiple classes, resources, dependencies, or tests, move to a project with explicit source sets and build configuration. Source-file mode does not replace the dependency, testing, and packaging workflow of Maven/Gradle.
 
-## 10. Ví dụ áp dụng: dịch vụ quản lý đơn hàng
+## 10. Applied Example: Order Management Service
 
-Một nhóm xây dựng dịch vụ quản lý đơn hàng có thể tổ chức như sau:
+A team building an order management service could organize it as follows:
 
-1. `Order`, `OrderLine` và các quy tắc tính tổng nằm trong package domain dưới `src/main/java`.
-2. Use case tạo đơn hàng nằm trong package application và điều phối domain với các cổng cần thiết.
-3. Adapter HTTP và persistence nằm ở package infrastructure hoặc module tương ứng.
-4. `application.properties` chứa giá trị mặc định không nhạy cảm; endpoint database và secret được cung cấp từ môi trường triển khai.
-5. Test cho quy tắc tính tổng nằm trong package test tương ứng. Fixture JSON dùng để kiểm tra import/export nằm trong `src/test/resources/fixtures`.
-6. Test tích hợp repository chạy với database thử nghiệm được khởi tạo riêng, sau đó đóng tài nguyên khi kết thúc.
-7. CI chạy test, đóng gói JAR, kiểm tra nội dung artifact và chạy smoke test trên đúng JDK 27 đã khai báo.
+1. `Order`, `OrderLine`, and total-calculation rules reside in the domain package under `src/main/java`.
+2. The order-creation use case resides in the application package and coordinates the domain with required ports.
+3. HTTP and persistence adapters reside in the infrastructure package or corresponding modules.
+4. `application.properties` contains non-sensitive defaults; database endpoints and secrets are supplied from the deployment environment.
+5. Tests for total-calculation rules reside in the matching test package. JSON fixtures used to test import/export reside in `src/test/resources/fixtures`.
+6. Repository integration tests run against an isolated test database instance, then close resources upon completion.
+7. CI runs tests, packages the JAR, inspects artifact contents, and runs smoke tests on the exact declared JDK 27.
 
-Khi thêm tính năng thanh toán, nhóm có thể tạo package hoặc module `payments` nếu ranh giới nghiệp vụ và phụ thuộc đủ độc lập. Không nên tách module chỉ vì có thêm vài lớp; hãy xem xét quyền sở hữu dữ liệu, API công khai, dependency và cách triển khai trước.
+When adding a payment feature, the team can create a `payments` package or module if the business boundary and dependencies are sufficiently independent. Do not split out a module just because a few more classes are added; examine data ownership, public APIs, dependencies, and deployment needs first.
 
-## 11. Checklist rà soát cấu trúc dự án
+## 11. Project Structure Review Checklist
 
-- [ ] Mã production, resource production, mã test và test fixture nằm trong source set phù hợp.
-- [ ] Đường dẫn thư mục khớp với package; package có tên rõ ràng và không dùng default package.
-- [ ] Tên tệp public top-level type nhất quán với tên kiểu.
-- [ ] Package phản ánh tính năng hoặc trách nhiệm; dependency giữa các khu vực có hướng rõ ràng.
-- [ ] Maven/Gradle dùng quy ước thư mục nhất quán hoặc khai báo source set tùy chỉnh rõ ràng.
-- [ ] Resource được đọc qua class/module/class loader thay vì giả định nó là file trong working directory.
-- [ ] Resource UTF-8 được đọc bằng API có chỉ định encoding phù hợp.
-- [ ] Secret và cấu hình riêng từng môi trường không được đóng gói vào artifact.
-- [ ] Test có dữ liệu riêng, độc lập với thứ tự chạy và không ghi vào thư mục máy cá nhân.
-- [ ] Unit, integration, contract và end-to-end test được phân loại theo chi phí và mục tiêu.
-- [ ] Generated source được quản lý bởi build tool và không bị chỉnh sửa thủ công.
-- [ ] Build và test dùng toolchain JDK 27 nhất quán.
-- [ ] JAR được kiểm tra để xác nhận resource cần thiết có mặt và test fixture/secret không bị đóng gói.
-- [ ] Nếu dùng JPMS, module descriptor, exports, opens, requires và service declarations phản ánh đúng ranh giới cần thiết.
+- [ ] Production code, production resources, test code, and test fixtures reside in the appropriate source sets.
+- [ ] Directory paths match packages; packages are clearly named and avoid the default package.
+- [ ] Filenames of public top-level types match the type names.
+- [ ] Packages reflect features or responsibilities; dependencies between areas have clear directions.
+- [ ] Maven/Gradle use consistent directory conventions or explicitly declared custom source sets.
+- [ ] Resources are read via class/module/class loader rather than assuming they are files in the working directory.
+- [ ] UTF-8 resources are read using APIs that specify the proper encoding.
+- [ ] Secrets and environment-specific configurations are not packaged into artifacts.
+- [ ] Tests have isolated data, are independent of execution order, and do not write to personal machine directories.
+- [ ] Unit, integration, contract, and end-to-end tests are categorized according to cost and purpose.
+- [ ] Generated sources are managed by the build tool and are not edited manually.
+- [ ] Builds and tests use a consistent JDK 27 toolchain.
+- [ ] JARs are inspected to confirm required resources are present and test fixtures/secrets are excluded.
+- [ ] If using JPMS, module descriptors, `exports`, `opens`, `requires`, and service declarations reflect the intended boundaries.
 
-## 12. Nguồn tài liệu chính thức
+## 12. Official Documentation Sources
 
-- [Maven: Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html) — thư mục source, resource, test và output mà Maven nhận mặc định.
-- [Maven: Getting Started Guide](https://maven.apache.org/guides/getting-started/index) — cấu trúc dự án Maven và cách khởi tạo.
-- [Gradle: The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — source set, thư mục mặc định, tác vụ compile/resource/test và cấu hình tùy chỉnh.
-- [Gradle: Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html) — tổ chức source set và dự án Java nhiều phần.
-- [Java SE 27 API: Class](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html) — `getResourceAsStream` và quy tắc tên resource theo package/module.
-- [Java SE 27 API: ClassLoader](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassLoader.html) — resource path, class loader và cơ chế tìm resource.
-- [Java SE 27 Tool Specifications: javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — source path, class path, module path và module source path.
-- [Java SE 27 Tool Specifications: jar](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html) — tạo, liệt kê và mô tả JAR/module.
-- [JUnit 6 User Guide](https://docs.junit.org/6.1.0/user-guide/) — JUnit Platform, Jupiter programming model và cách tổ chức test hiện đại.
+- [Maven: Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html) — default source, resource, test, and output directories recognized by Maven.
+- [Maven: Getting Started Guide](https://maven.apache.org/guides/getting-started/index) — Maven project structure and initialization.
+- [Gradle: The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — source sets, default directories, compile/resource/test tasks, and custom configuration.
+- [Gradle: Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html) — organizing source sets and multi-part Java projects.
+- [Java SE 27 API: Class](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html) — `getResourceAsStream` and resource naming rules by package/module.
+- [Java SE 27 API: ClassLoader](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassLoader.html) — resource paths, class loaders, and resource lookup mechanisms.
+- [Java SE 27 Tool Specifications: javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — source path, class path, module path, and module source path.
+- [Java SE 27 Tool Specifications: jar](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html) — creating, listing, and describing JARs/modules.
+- [JUnit 6 User Guide](https://docs.junit.org/6.1.0/user-guide/) — JUnit Platform, Jupiter programming model, and modern test organization.
 
-Khi chọn phiên bản Maven, Gradle hoặc JUnit cho dự án, hãy đối chiếu ma trận tương thích với JDK 27 và khóa phiên bản trong cấu hình build/wrapper. Cấu trúc thư mục là quy ước có thể dùng lâu dài; phiên bản plugin và thư viện cần được cập nhật theo vòng đời hỗ trợ của từng công cụ.
+When choosing Maven, Gradle, or JUnit versions for a project, verify the compatibility matrix against JDK 27 and pin versions in the build/wrapper configuration. Directory structure is a long-lived convention; plugin and library versions should be updated according to each tool's support lifecycle.

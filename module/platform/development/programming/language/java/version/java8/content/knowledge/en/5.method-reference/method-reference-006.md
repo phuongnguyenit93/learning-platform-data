@@ -1,14 +1,14 @@
-# Method reference: tham chiếu constructor mảng trong Java
+# Method References: Array Constructor References in Java
 
-**Tham chiếu constructor mảng** (*array constructor reference*) có dạng `ArrayType::new`, ví dụ `String[]::new`, `int[]::new` hoặc `String[][]::new`. Cú pháp này xuất hiện từ Java 8 và vẫn được sử dụng trong Java hiện đại để **truyền khả năng tạo mảng như một hàm**, thay vì tự tạo mảng ngay tại chỗ.
+An **array constructor reference** takes the form `ArrayType::new`, such as `String[]::new`, `int[]::new`, or `String[][]::new`. This syntax appeared in Java 8 and is still used in modern Java to **pass array-creation capability as a function**, rather than instantiating the array on the spot.
 
-Ứng dụng thường thấy nhất là `Stream.toArray(String[]::new)`: một Stream các chuỗi được kết thúc bằng việc tạo ra `String[]` đúng kiểu. Dù chứa từ `new`, `String[]::new` **không lập tức cấp phát mảng**; nó là một *method reference expression* được gắn với functional interface, và mảng được tạo khi hàm được gọi.
+The most common use case is `Stream.toArray(String[]::new)`: a Stream of strings terminates by producing a properly typed `String[]`. Even though it contains `new`, `String[]::new` **does not immediately allocate an array**; it is a *method reference expression* bound to a functional interface, and the array is created when the function is invoked.
 
-Bài này tập trung vào cơ chế target typing, `IntFunction<T[]>`, Stream/Collection, primitive array, mảng nhiều chiều, generic type, lỗi thường gặp và các ví dụ biên dịch được với Java 17+.
+This lesson focuses on target typing mechanics, `IntFunction<T[]>`, Streams/Collections, primitive arrays, multidimensional arrays, generic types, common pitfalls, and examples compilable with Java 17+.
 
-## 1. Cú pháp và phép tương đương với lambda
+## 1. Syntax and Equivalence to Lambdas
 
-Hai cách viết sau biểu diễn cùng một phép tạo mảng:
+The following two expressions represent the same array-creation operation:
 
 ```java
 IntFunction<String[]> byLambda = length -> new String[length];
@@ -18,42 +18,42 @@ String[] a = byLambda.apply(3);
 String[] b = byReference.apply(3);
 ```
 
-**Đoạn minh họa**, cần `import java.util.function.IntFunction;` và đặt trong phương thức hoặc ngữ cảnh khai báo hợp lệ. Cả `a` và `b` đều là mảng `String[]` mới, mỗi mảng có độ dài `3` và ba phần tử mặc định `null`. Hai lời gọi tạo **hai mảng độc lập**. Có thể hình dung:
+**Illustrative snippet**, requiring `import java.util.function.IntFunction;` and placement inside a valid method or declaration context. Both `a` and `b` are new `String[]` arrays, each of length `3` with three default `null` elements. The two calls allocate **two independent arrays**. Think of it as:
 
 ```text
 String[]::new
-    tương đương theo hành vi với
+    is behaviorally equivalent to
 length -> new String[length]
 ```
 
-Cú pháp `::new` ở đây không trỏ tới một constructor được khai báo trên class mảng như class thông thường. Theo Java Language Specification (JLS), compiler dùng một phương thức tạo mảng mang tính *notional* để tương thích với chữ ký của functional interface đích.
+The `::new` syntax here does not point to a constructor declared on an array class like an ordinary class. Per the Java Language Specification (JLS), the compiler uses a *notional* array-creation method compatible with the target functional interface's signature.
 
-Khác với `new String[3]`, method reference chưa chứa độ dài cụ thể. **Tham số đầu vào của hàm đích chính là độ dài mảng**. Phương thức tạo mảng này nhận một kích thước thuộc kiểu `int` và trả về đối tượng mảng có kiểu được nêu bên trái `::new`.
+Unlike `new String[3]`, the method reference does not yet specify a concrete length. **The input parameter of the target function is the array length**. This array-creation method takes an `int` size and returns an array object of the type specified to the left of `::new`.
 
-**Không nhầm với constructor reference của class:**
+**Do not confuse with a class constructor reference:**
 
 ```java
 Supplier<StringBuilder> builderFactory = StringBuilder::new;
 IntFunction<String[]> arrayFactory = String[]::new;
 ```
 
-Đây là hai đoạn minh họa, cần `java.util.function.Supplier` và `IntFunction`. `StringBuilder::new` có thể khớp constructor không tham số của `StringBuilder` khi target là `Supplier`; `String[]::new` cần tham số kích thước khi target là `IntFunction`. Dù đều mang cú pháp method reference, loại đối tượng được tạo và cách suy luận chữ ký khác nhau.
+These are two illustrative snippets requiring `java.util.function.Supplier` and `IntFunction`. `StringBuilder::new` can match the no-argument constructor of `StringBuilder` when the target is `Supplier`; `String[]::new` needs a size parameter when the target is `IntFunction`. Although both use method reference syntax, the kind of object created and signature inference differ.
 
-## 2. Vì sao IntFunction<T[]> là target type tự nhiên?
+## 2. Why Is `IntFunction<T[]>` the Natural Target Type?
 
-Functional interface `java.util.function.IntFunction<R>` có phương thức trừu tượng:
+The functional interface `java.util.function.IntFunction<R>` has the abstract method:
 
 ```java
 R apply(int value);
 ```
 
-Đây là **chữ ký minh họa**, không phải định nghĩa toàn bộ interface. Khi đặt `R = String[]`, hợp đồng là:
+This is an **illustrative signature**, not the entire interface definition. Setting `R = String[]`, the contract is:
 
 ```text
-int (độ dài)  ->  String[] (mảng mới)
+int (length)  ->  String[] (new array)
 ```
 
-Ví dụ thực tế:
+Practical examples:
 
 ```java
 IntFunction<String[]> newStrings = String[]::new;
@@ -65,39 +65,39 @@ Integer[] boxedNumbers = newIntegers.apply(4);
 int[] primitiveNumbers = newInts.apply(4);
 ```
 
-Đây là các **đoạn minh họa**, cần import `IntFunction`. Cả ba dùng kích thước `int` nhưng **kiểu phần tử khác nhau**:
+These are **illustrative snippets** requiring `IntFunction` to be imported. All three take an `int` size yet have **different element types**:
 
-| Reference | Target phù hợp | Kết quả khi `apply(3)` |
+| Reference | Suitable target | Result of `apply(3)` |
 | --- | --- | --- |
-| `String[]::new` | `IntFunction<String[]>` | `String[3]`, các phần tử `null` |
-| `Integer[]::new` | `IntFunction<Integer[]>` | `Integer[3]`, các phần tử `null` |
-| `int[]::new` | `IntFunction<int[]>` | `int[3]`, các phần tử `0` |
-| `boolean[]::new` | `IntFunction<boolean[]>` | `boolean[3]`, các phần tử `false` |
-| `String[][]::new` | `IntFunction<String[][]>` | `String[3][]`, ba hàng ban đầu `null` |
+| `String[]::new` | `IntFunction<String[]>` | `String[3]`, elements are `null` |
+| `Integer[]::new` | `IntFunction<Integer[]>` | `Integer[3]`, elements are `null` |
+| `int[]::new` | `IntFunction<int[]>` | `int[3]`, elements are `0` |
+| `boolean[]::new` | `IntFunction<boolean[]>` | `boolean[3]`, elements are `false` |
+| `String[][]::new` | `IntFunction<String[][]>` | `String[3][]`, three rows initially `null` |
 
-Chữ `int` trong `IntFunction` mô tả **kiểu tham số độ dài**, không bắt buộc phần tử của mảng là `int`. Đây là lỗi nhầm tên rất phổ biến.
+The `int` in `IntFunction` describes the **length parameter type**, not that the array elements must be `int`. Confusing those two is a very common naming pitfall.
 
-**Target type là bắt buộc về ngữ nghĩa.** `String[]::new` là *poly expression*: kiểu của nó đến từ ngữ cảnh gán, truyền tham số hoặc cast. Vì vậy `IntFunction<String[]> factory = String[]::new;` hợp lệ, còn `var factory = String[]::new;` **không** hợp lệ vì `var` không cung cấp target type cho method reference.
+**Target typing is semantically required.** `String[]::new` is a *poly expression*: its type comes from assignment, parameter passing, or casting context. Thus `IntFunction<String[]> factory = String[]::new;` is valid, whereas `var factory = String[]::new;` is **not** valid because `var` provides no target type for a method reference.
 
-## 3. Ứng dụng quan trọng nhất: Stream.toArray(generator)
+## 3. Most Important Use Case: `Stream.toArray(generator)`
 
-`Stream<T>` có hai overload cần phân biệt:
+`Stream<T>` has two overloads to distinguish:
 
 ```java
 Object[] toArray();
 <A> A[] toArray(IntFunction<A[]> generator);
 ```
 
-Đây là **chữ ký API giản lược** để so sánh; không phải mã biên dịch độc lập. Với overload thứ hai, Java có thể nhận `String[]::new` làm generator:
+These are **abbreviated API signatures** for comparison, not standalone compilable code. With the second overload, Java can accept `String[]::new` as the generator:
 
 ```java
 String[] names = Stream.of("An", "Binh", "Chi")
         .toArray(String[]::new);
 ```
 
-Đây là đoạn minh họa, cần `import java.util.stream.Stream;`. `names` có kiểu **`String[]` cả ở compile time lẫn runtime** và chứa các phần tử theo encounter order của nguồn Stream có thứ tự này.
+This is an illustrative snippet requiring `import java.util.stream.Stream;`. `names` has type **`String[]` at both compile time and runtime** and holds the elements in the encounter order of this ordered Stream source.
 
-Một phép biến đổi trước khi tạo mảng:
+A transformation before creating the array:
 
 ```java
 String[] normalized = Stream.of("  Java ", " Lambda  ")
@@ -106,72 +106,72 @@ String[] normalized = Stream.of("  Java ", " Lambda  ")
 // ["Java", "Lambda"]
 ```
 
-`String[]::new` không tự chuyển đổi phần tử: `map(String::trim)` mới làm việc đó. Generator chỉ tạo **vỏ mảng có đúng kiểu và kích thước mà Stream yêu cầu**; Stream chịu trách nhiệm đưa các kết quả vào mảng.
+`String[]::new` does not transform elements on its own: `map(String::trim)` does that. The generator merely creates **an empty array shell of the exact type and size requested by the Stream**; the Stream is responsible for populating the array with results.
 
-### Vì sao không chỉ gọi toArray()?
+### Why Not Simply Call `toArray()`?
 
 ```java
 Object[] objects = Stream.of("A", "B").toArray();
 String[] strings = Stream.of("A", "B").toArray(String[]::new);
 ```
 
-Cả hai là **đoạn minh họa hợp lệ**, cần `Stream`. `toArray()` không có đối số trả về `Object[]`, còn `toArray(String[]::new)` trả về `String[]`. Không thể viết `String[] strings = stream.toArray();` vì kết quả của overload không đối số là `Object[]`.
+Both are **valid illustrative snippets** requiring `Stream`. The no-argument `toArray()` returns `Object[]`, while `toArray(String[]::new)` returns `String[]`. You cannot write `String[] strings = stream.toArray();` because the no-arg overload's return type is `Object[]`.
 
-Cũng **không nên cast** như sau:
+Nor should you **cast** as follows:
 
 ```java
-// SAI tại runtime: toArray() tạo Object[], không phải String[].
+// INVALID at runtime: toArray() creates Object[], not String[].
 // String[] strings = (String[]) Stream.of("A", "B").toArray();
 ```
 
-Đây là ví dụ lỗi được comment để không chạy. Dù mọi phần tử đều là `String`, runtime type của **đối tượng mảng** vẫn là `Object[]`. Cast sang `String[]` ném `ClassCastException`. Dùng đúng overload nhận `String[]::new` để có mảng đúng runtime type.
+This is an error example commented out so it does not run. Even when every element is a `String`, the runtime type of the **array object** is still `Object[]`. Casting to `String[]` throws `ClassCastException`. Use the overload accepting `String[]::new` to obtain an array of the right runtime type.
 
-### Stream có thể gọi generator nhiều lần
+### Streams May Call the Generator Multiple Times
 
-Theo hợp đồng của `Stream.toArray(IntFunction)`, generator có thể được dùng để cấp phát mảng kết quả **và các mảng phụ** trong quá trình xử lý phân vùng hoặc thay đổi kích thước. Vì thế, **không có bảo đảm generator chỉ được gọi một lần**, đặc biệt trong những cách thực thi phức tạp.
+Per the contract of `Stream.toArray(IntFunction)`, the generator may be used to allocate the result array **and intermediate arrays** during partitioning or resizing. Therefore, **there is no guarantee the generator is called only once**, especially in complex execution strategies.
 
 ```java
 String[] values = dataStream.toArray(String[]::new);
 ```
 
-Đây là đoạn **minh họa API**, `dataStream` phải là một `Stream<String>` đã được định nghĩa. Nên truyền một generator đơn giản, không ghi log bắt buộc, không tăng bộ đếm nghiệp vụ và không sửa trạng thái dùng chung. Đừng coi số lần generator chạy là số lượng phần tử.
+This is an **API illustration**; `dataStream` must be an already defined `Stream<String>`. Pass a simple generator without mandatory logging, business counter increments, or shared-state mutations. Do not assume the number of generator calls equals the element count.
 
-`toArray` là terminal operation: khi gọi nó, Stream thực hiện pipeline và thu thập kết quả. Với **ordered Stream**, kết quả tuân theo encounter order; điều này không có nghĩa lambda trong mọi bước của parallel Stream chạy tuần tự theo thứ tự đó.
+`toArray` is a terminal operation: when invoked, the Stream runs the pipeline and collects results. For an **ordered Stream**, the output follows encounter order; this does not mean lambdas in every step of a parallel Stream run sequentially in that order.
 
-## 4. Collection.toArray(String[]::new): giống cú pháp, khác overload
+## 4. `Collection.toArray(String[]::new)`: Same Syntax, Different Overload
 
-Từ **Java 11**, `java.util.Collection` có overload:
+Since **Java 11**, `java.util.Collection` has the overload:
 
 ```java
 default <T> T[] toArray(IntFunction<T[]> generator)
 ```
 
-Đây là **chữ ký API giản lược**, không phải đoạn khai báo để sao chép vào project. Trên JDK 17+ có thể dùng trực tiếp:
+This is an **abbreviated API signature**, not a declaration snippet to copy into a project. On JDK 17+ you can use it directly:
 
 ```java
 List<String> colors = List.of("red", "blue");
 String[] result = colors.toArray(String[]::new);
 ```
 
-Đoạn minh họa cần `import java.util.List;`. `result` là mảng `String[]` chứa `"red"` và `"blue"`. Cách viết không cần chuyển collection thành Stream.
+This illustrative snippet requires `import java.util.List;`. `result` is a `String[]` containing `"red"` and `"blue"`. This avoids turning the collection into a Stream.
 
-**Phân biệt thời điểm xuất hiện:** `Stream.toArray(IntFunction)` đã có từ Java 8; `Collection.toArray(IntFunction)` được thêm vào Java 11 và vẫn là lựa chọn hiện đại. Nếu đang dùng Java 8 thật sự, với collection có thể dùng overload `toArray(T[] a)` có sẵn, chẳng hạn `colors.toArray(new String[0])`; trên JDK hiện đại, `colors.toArray(String[]::new)` rất rõ nghĩa.
+**Distinguish when each appeared:** `Stream.toArray(IntFunction)` has existed since Java 8; `Collection.toArray(IntFunction)` was added in Java 11 and remains the modern choice. If truly targeting Java 8, collections already have the `toArray(T[] a)` overload, such as `colors.toArray(new String[0])`; on modern JDKs, `colors.toArray(String[]::new)` is very expressive.
 
-Quan trọng hơn, **đừng giả định `Collection.toArray(IntFunction)` gọi generator với kích thước collection**. Default implementation được tài liệu hóa gọi generator với kích thước `0` rồi giao mảng đó cho `toArray(T[])`. Vì vậy, generator **không** phải callback để quan sát kích thước thật. Cứ viết `String[]::new` đơn giản; phương thức collection quyết định cấp phát phù hợp.
+More importantly, **do not assume `Collection.toArray(IntFunction)` calls the generator with the collection's size**. The default implementation is documented to invoke the generator with size `0` and pass that array to `toArray(T[])`. Therefore, the generator is **not** a callback for observing the actual size. Keep `String[]::new` simple; the collection method decides the appropriate allocation.
 
-## 5. Mảng primitive và sự khác nhau với Stream<Integer>
+## 5. Primitive Arrays and Differences from `Stream<Integer>`
 
-Constructor reference không chỉ dành cho object arrays:
+Array constructor references are not just for object arrays:
 
 ```java
 IntFunction<int[]> intArrayFactory = int[]::new;
 int[] values = intArrayFactory.apply(3);
-// values = [0, 0, 0] (phần tử mặc định)
+// values = [0, 0, 0] (default elements)
 ```
 
-Đây là minh họa cần `IntFunction`. Mảng `int[]` lưu trực tiếp primitive `int`; `Integer[]` chứa tham chiếu tới wrapper `Integer`. Hai kiểu này **không tương đương**.
+This illustration requires `IntFunction`. An `int[]` stores primitive `int` values directly; `Integer[]` holds references to `Integer` wrappers. The two types are **not equivalent**.
 
-Ví dụ cần một mảng primitive từ dữ liệu số:
+Example when you need a primitive array from numeric data:
 
 ```java
 int[] squares = IntStream.rangeClosed(1, 4)
@@ -179,9 +179,9 @@ int[] squares = IntStream.rangeClosed(1, 4)
         .toArray();
 ```
 
-Đoạn minh họa cần `import java.util.stream.IntStream;`. Kết quả là `int[]` chứa `[1, 4, 9, 16]`. **Không cần** `int[]::new` ở đây vì `IntStream.toArray()` đã trả về `int[]` đúng kiểu.
+This illustration requires `import java.util.stream.IntStream;`. The result is an `int[]` containing `[1, 4, 9, 16]`. **You do not need** `int[]::new` here because `IntStream.toArray()` already returns a properly typed `int[]`.
 
-Còn nếu nguồn là `Stream<Integer>`:
+When the source is `Stream<Integer>`:
 
 ```java
 Integer[] boxed = Stream.of(1, 2, 3)
@@ -192,32 +192,32 @@ int[] primitive = Stream.of(1, 2, 3)
         .toArray();
 ```
 
-Đoạn minh họa cần `Stream`. `Stream<Integer>.toArray(Integer[]::new)` tạo wrapper array; cách dùng `mapToInt` đưa các số sang `IntStream` rồi `toArray()` mới tạo `int[]`. `Stream<Integer>.toArray(int[]::new)` **không phải cách thay thế hợp lệ**: generic `Stream.toArray(IntFunction<A[]>)` yêu cầu mảng có kiểu phần tử tham chiếu tương thích với `A`, còn `int[]` có phần tử primitive.
+This illustration requires `Stream`. `Stream<Integer>.toArray(Integer[]::new)` produces a wrapper array; `mapToInt` moves the numbers into an `IntStream`, and then `toArray()` produces `int[]`. `Stream<Integer>.toArray(int[]::new)` is **not a valid alternative**: generic `Stream.toArray(IntFunction<A[]>)` requires an array whose element type is a reference type compatible with `A`, whereas `int[]` has primitive elements.
 
-**Lưu ý:** với dữ liệu có thể chứa `null`, `mapToInt(Integer::intValue)` sẽ lỗi khi unbox phần tử `null`. Hãy quy định việc lọc, từ chối hoặc thay thế null theo yêu cầu nghiệp vụ trước khi chuyển.
+**Note:** for data that may contain `null`, `mapToInt(Integer::intValue)` will fail when unboxing a `null` element. Specify filtering, rejection, or null substitution per business requirements before converting.
 
-## 6. Mảng nhiều chiều: chỉ có một tham số độ dài trong reference
+## 6. Multidimensional Arrays: Only One Length Parameter in the Reference
 
-Java hỗ trợ cú pháp sau:
+Java supports the following syntax:
 
 ```java
 IntFunction<String[][]> rowSlots = String[][]::new;
 String[][] rows = rowSlots.apply(2);
 ```
 
-Đây là đoạn minh họa cần `IntFunction`. Tương đương `n -> new String[n][]`: mảng ngoài có độ dài `2`; `rows[0]` và `rows[1]` **đều là `null`**, vì chưa cấp phát các mảng con.
+This illustration requires `IntFunction`. Equivalent to `n -> new String[n][]`: the outer array has length `2`; `rows[0]` and `rows[1]` **are both `null`**, because the inner arrays have not been allocated yet.
 
-Điều này **khác** với mảng chữ nhật có đủ hàng và cột:
+This **differs** from a rectangular array with both rows and columns allocated:
 
 ```java
 IntFunction<String[][]> rectangular = rowCount ->
         new String[rowCount][3];
 
 String[][] matrix = rectangular.apply(2);
-// matrix có 2 hàng, mỗi hàng có 3 phần tử String mặc định null.
+// matrix has 2 rows, each with 3 String elements defaulting to null.
 ```
 
-Đây là minh họa. `String[][]::new` truyền được **một kích thước**, không truyền trực tiếp hai kích thước như `new String[rows][columns]`. Khi cần thay đổi cả số hàng và số cột, hãy dùng lambda hoặc một functional interface hai tham số.
+This is an illustration. `String[][]::new` accepts **one dimension size**, not two dimensions directly like `new String[rows][columns]`. When both row count and column count must vary, use a lambda or a two-parameter functional interface.
 
 ```java
 @FunctionalInterface
@@ -230,11 +230,11 @@ IntMatrixFactory factory = (rows, columns) ->
 int[][] data = factory.create(2, 3);
 ```
 
-Đây là **mảnh định nghĩa minh họa**, đặt interface và các câu lệnh tại vị trí hợp lệ trong tệp Java. Interface tự định nghĩa với hai tham số `int` giúp tránh boxing kích thước. Không cần cố sử dụng `BiFunction<Integer,Integer,int[][]>` khi muốn diễn đạt hợp đồng primitive ở cả hai tham số.
+This is an **illustrative definition fragment**; place the interface and statements in valid positions within a Java file. A custom interface with two `int` parameters avoids boxing the dimensions. There is no need to force `BiFunction<Integer,Integer,int[][]>` when you want to express a primitive contract for both parameters.
 
-## 7. Kết hợp constructor reference với generic API
+## 7. Combining Array Constructor References with Generic APIs
 
-Tham chiếu `String[]::new` cũng đặc biệt hữu ích khi viết một helper tái sử dụng:
+`String[]::new` is also especially useful when writing reusable helpers:
 
 ```java
 static <T> T[] collect(Stream<T> source,
@@ -243,135 +243,135 @@ static <T> T[] collect(Stream<T> source,
 }
 ```
 
-Đây là **phương thức minh họa**, cần import `Stream` và `IntFunction`, đặt trong class. Cách sử dụng:
+This is an **illustrative method** requiring `Stream` and `IntFunction` imports inside a class. Usage:
 
 ```java
 String[] names = collect(Stream.of("An", "Binh"), String[]::new);
 Integer[] counts = collect(Stream.of(2, 4, 6), Integer[]::new);
 ```
 
-Các dòng gọi này cần có phương thức `collect` ở trên và import `Stream`.
+These call lines require the `collect` method above and `Stream` imported.
 
-Tại sao helper nhận `IntFunction<T[]>` thay vì tự viết `new T[size]` hoặc `T[]::new`?
+Why does the helper accept `IntFunction<T[]>` instead of writing `new T[size]` or `T[]::new` itself?
 
-- Java dùng **type erasure** đối với type parameter `T`; một kiểu biến như `T` nói chung không phải *reifiable type*.
-- JLS yêu cầu kiểu mảng đứng trước `::new` phải *reifiable*. Vì vậy trong generic method thông thường, `T[]::new` **không hợp lệ** khi `T` là type variable.
-- Truyền generator cụ thể như `String[]::new` cho helper cho phép caller cung cấp thông tin **kiểu mảng runtime** thích hợp mà không dùng cast không an toàn.
+- Java uses **type erasure** for type parameter `T`; a type variable like `T` is generally not a *reifiable type*.
+- The JLS requires the array type preceding `::new` to be *reifiable*. Therefore, inside an ordinary generic method, `T[]::new` is **invalid** when `T` is a type variable.
+- Passing a concrete generator like `String[]::new` to the helper lets the caller supply the proper **runtime array type** information without unsafe casts.
 
-Ví dụ **sai** ở generic helper:
+An **invalid** example in a generic helper:
 
 ```java
-// SAI: type variable T không reifiable để tạo T[] trực tiếp.
+// INVALID: type variable T is not reifiable to create T[] directly.
 // static <T> IntFunction<T[]> makeFactory() {
 //     return T[]::new;
 // }
 ```
 
-Hãy yêu cầu caller cung cấp `IntFunction<T[]>` hoặc một cơ chế tạo mảng có đầy đủ runtime type, thay vì cố ép hệ thống kiểu generic tạo mảng không thể xác định thành phần lúc chạy.
+Require the caller to pass `IntFunction<T[]>` or an array-creation mechanism carrying full runtime type information, rather than forcing the generic type system to allocate an array whose component type is unknown at runtime.
 
-## 8. Target typing và các lỗi cú pháp dễ gặp
+## 8. Target Typing and Common Syntax Mistakes
 
-### a) Không thể gán method reference vào biến var mà thiếu target
+### a) Cannot Assign a Method Reference to a `var` Variable Without a Target
 
 ```java
-// SAI: Java không có target type ở biểu thức khởi tạo.
+// INVALID: Java has no target type in the initializer expression.
 // var factory = String[]::new;
 
-// ĐÚNG:
+// VALID:
 IntFunction<String[]> factory = String[]::new;
 ```
 
-Đây là đoạn minh họa cần `IntFunction`. Method reference không có kiểu riêng độc lập với functional interface đích. Khi truyền trực tiếp vào `Stream.toArray(...)`, compiler có thể suy luận kiểu từ chữ ký tham số của phương thức được gọi.
+This illustration requires `IntFunction`. A method reference has no standalone type independent of its target functional interface. When passed directly to `Stream.toArray(...)`, the compiler infers the type from the called method's parameter signature.
 
-### b) Target không khớp số lượng tham số
+### b) Target Mismatches Parameter Count
 
 ```java
-// SAI: Supplier.get() không có tham số độ dài.
+// INVALID: Supplier.get() has no length parameter.
 // Supplier<String[]> factory = String[]::new;
 
-// ĐÚNG: kích thước cố định thì dùng lambda.
+// VALID: for a fixed size, use a lambda.
 Supplier<String[]> emptyFactory = () -> new String[0];
 
-// ĐÚNG: kích thước do caller cung cấp.
+// VALID: size supplied by caller.
 IntFunction<String[]> sizedFactory = String[]::new;
 ```
 
-Đây là đoạn minh họa cần import `Supplier` và `IntFunction`. `String[]::new` tương ứng với việc tạo mảng nhận đúng **một** độ dài, không khớp chữ ký không tham số của `Supplier`.
+This illustration requires importing `Supplier` and `IntFunction`. `String[]::new` corresponds to array creation taking exactly **one** length, which does not match `Supplier`'s zero-parameter signature.
 
-### c) Nhầm kiểu của mảng kết quả
+### c) Confusing the Result Array Type
 
 ```java
-// Không biên dịch: toArray() không đối số trả Object[].
+// Does not compile: no-arg toArray() returns Object[].
 // String[] bad = Stream.of("A").toArray();
 
-// Đúng:
+// Valid:
 String[] good = Stream.of("A").toArray(String[]::new);
 ```
 
-Đây là đoạn minh họa cần `Stream`. Mục tiêu của constructor reference là giúp caller cung cấp **kiểu mảng đích**. Nếu chỉ cần `Object[]`, có thể dùng `toArray()` không đối số.
+This illustration requires `Stream`. The goal of the array constructor reference is to let the caller supply the **target array type**. If you only need `Object[]`, the no-arg `toArray()` works.
 
-### d) Nhầm số phần tử với số chiều
+### d) Confusing Element Count with Dimensions
 
 ```java
 IntFunction<int[][]> rowsOnly = int[][]::new;
 int[][] a = rowsOnly.apply(3);
-// a có 3 phần tử kiểu int[], ban đầu đều null.
+// a has 3 elements of type int[], initially all null.
 
 IntFunction<int[][]> fixedColumns = n -> new int[n][2];
 int[][] b = fixedColumns.apply(3);
-// b có 3 hàng, mỗi hàng chứa 2 số 0.
+// b has 3 rows, each containing 2 zeros.
 ```
 
-Đây là minh họa cần `IntFunction`. Mảng đa chiều trong Java là mảng chứa các mảng; không phải một block 2D có mọi hàng luôn tự được cấp phát.
+This illustration requires `IntFunction`. Multidimensional arrays in Java are arrays of arrays; they are not a 2D block whose inner rows are always allocated automatically.
 
-## 9. Kiểu mảng runtime, an toàn kiểu và trường hợp lỗi
+## 9. Runtime Array Types, Type Safety, and Error Cases
 
-### NegativeArraySizeException
+### `NegativeArraySizeException`
 
-Vì kích thước do một `int` cung cấp, một giá trị âm gây lỗi cấp phát mảng:
+Because size is supplied as an `int`, a negative value causes an array allocation error:
 
 ```java
 IntFunction<String[]> factory = String[]::new;
-// factory.apply(-1); // Ném NegativeArraySizeException.
+// factory.apply(-1); // Throws NegativeArraySizeException.
 ```
 
-Đây là minh họa. Nếu kích thước đến từ input người dùng, dữ liệu ngoài hoặc phép tính có thể overflow, cần validate trước khi gọi generator. Kích thước quá lớn có thể dẫn tới `OutOfMemoryError`. Không nên bắt `OutOfMemoryError` như một nhánh điều kiện thông thường.
+This is an illustration. If the size comes from user input, external data, or calculations that could overflow, validate it before invoking the generator. Excessively large sizes can cause `OutOfMemoryError`. Do not catch `OutOfMemoryError` as a normal conditional branch.
 
-### ArrayStoreException khi loại phần tử không phù hợp
+### `ArrayStoreException` When Element Types Do Not Match
 
-Một mảng object có **kiểu phần tử runtime**. Nếu code cố ghi object không tương thích vào mảng đó, JVM có thể ném `ArrayStoreException`. Overload `Stream.toArray(generator)` cũng chỉ thành công khi các phần tử thực tế có thể được lưu vào loại mảng do generator tạo.
+An object array has a **runtime element type**. If code tries to store an incompatible object into that array, the JVM may throw `ArrayStoreException`. The `Stream.toArray(generator)` overload likewise only succeeds when the actual elements can be stored into the array type produced by the generator.
 
 ```java
 Object[] objects = new String[1];
 // objects[0] = Integer.valueOf(10); // ArrayStoreException.
 ```
 
-Đây là ví dụ minh họa, dòng gây lỗi đã comment. Mảng `String[]` có thể được nhìn qua kiểu `Object[]` do array covariance, nhưng runtime vẫn bảo vệ component type. Không cố “lách” generic type bằng cast hoặc generator trả sai loại mảng.
+This is an illustrative example with the failing line commented out. A `String[]` can be viewed through `Object[]` due to array covariance, yet runtime still enforces the component type. Do not try to "circumvent" generic types with casts or a generator returning the wrong array type.
 
-### Không dùng generator để giấu tác dụng phụ
+### Do Not Use a Generator to Hide Side Effects
 
 ```java
-// KHÔNG NÊN: không đảm bảo đây là một callback chỉ chạy đúng một lần.
+// DO NOT: no guarantee this callback runs exactly once.
 // stream.toArray(size -> {
 //     auditLog.add("allocated " + size);
 //     return new String[size];
 // });
 
-// NÊN: generator chuyên trách cấp phát.
+// DO: generator solely handles allocation.
 String[] values = Stream.of("A", "B").toArray(String[]::new);
 ```
 
-Các dòng đầu là **mã minh họa phản diện**, chưa định nghĩa `stream` và `auditLog`; đoạn cuối chạy được với import `Stream`. Trách nhiệm của generator là tạo mảng đúng kích thước và kiểu. Audit, metric hoặc logic nghiệp vụ cần đặt ở bước có hợp đồng rõ ràng, không dựa vào số lần Stream yêu cầu tạo mảng.
+The first lines are an **anti-pattern illustration** with `stream` and `auditLog` undefined; the last line is runnable with `Stream` imported. A generator's responsibility is creating an array of the right size and type. Audits, metrics, or business logic belong in steps with clear contracts, not tied to how many times a Stream requests array creation.
 
-### Constructor reference không phải tối ưu thần kỳ
+### Array Constructor References Are Not Magic Optimizations
 
-`String[]::new` và `size -> new String[size]` về ngữ nghĩa cùng giải quyết yêu cầu cấp phát. Method reference chủ yếu giúp **cú pháp ngắn, diễn đạt trực tiếp ý định và suy luận kiểu**. Nó không tự bảo đảm giảm cấp phát bộ nhớ hay làm code nhanh hơn. Chỉ tối ưu hiệu năng sau khi đo đúng workload.
+`String[]::new` and `size -> new String[size]` solve the same allocation requirement semantically. Method references mainly offer **concise syntax, direct expression of intent, and type inference**. They do not automatically reduce memory allocations or speed up code. Optimize performance only after measuring the actual workload.
 
-## 10. Chương trình hoàn chỉnh chạy được trên JDK 17+
+## 10. Complete Program Runnable on JDK 17+
 
-Ví dụ dưới đây gồm: factory trực tiếp, `Stream.toArray`, `Collection.toArray`, mảng primitive, mảng nhiều chiều, và helper generic. Các phần được viết riêng để phân biệt rõ **hàm tạo mảng** với **thao tác điền phần tử**.
+The example below covers: direct factory, `Stream.toArray`, `Collection.toArray`, primitive arrays, multidimensional arrays, and a generic helper. Each part is separated to clearly distinguish **array creation functions** from **populating elements**.
 
-Lưu thành tệp **ArrayConstructorReferenceDemo.java**:
+Save as **ArrayConstructorReferenceDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -434,14 +434,14 @@ public class ArrayConstructorReferenceDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac ArrayConstructorReferenceDemo.java
 java ArrayConstructorReferenceDemo
 ```
 
-**Kết quả chuẩn (stdout):**
+**Expected output (stdout):**
 
 ```text
 Allocated: 3, first=null
@@ -455,60 +455,60 @@ Rows: 2, firstNull=true
 Matrix: [[0, 7, 0], [0, 0, 0]]
 ```
 
-**Giải thích đầu ra:**
+**Output explanation:**
 
-1. `newStrings.apply(3)` tạo mảng mới có độ dài `3`; chưa gán chuỗi nên phần tử đầu là `null`.
-2. `Stream.of(...).toArray(String[]::new)` thu thập ba chuỗi theo thứ tự của ordered Stream.
-3. `map(String::length)` đổi chuỗi thành `Integer` trong `Stream<Integer>`, vì vậy `Integer[]::new` phù hợp để thu thập `[4, 6]`.
-4. `List.toArray(String[]::new)` chạy trên JDK 17+ vì overload collection đã có từ Java 11; kết quả là một `String[]` mới.
-5. Helper generic nhận generator từ caller, tránh cố tạo `T[]` trực tiếp.
-6. `int[]::new` tạo mảng primitive có giá trị mặc định `0`, trong khi `IntStream.toArray()` trực tiếp trả mảng các số đã được tính.
-7. `int[][]::new` chỉ cấp phát mảng ngoài, nên hàng đầu là `null`. Lambda `count -> new int[count][3]` cấp phát cả mảng ngoài và các mảng hàng có ba số `0`; sau đó vị trí `[0][1]` được gán `7`.
+1. `newStrings.apply(3)` allocates a new array of length `3`; no strings are assigned, so the first element is `null`.
+2. `Stream.of(...).toArray(String[]::new)` collects three strings in the order of the ordered Stream.
+3. `map(String::length)` converts strings into `Integer` in `Stream<Integer>`, so `Integer[]::new` fits to collect `[4, 6]`.
+4. `List.toArray(String[]::new)` runs on JDK 17+ since the collection overload has existed since Java 11; the result is a new `String[]`.
+5. The generic helper accepts a generator from the caller, avoiding trying to create `T[]` directly.
+6. `int[]::new` creates a primitive array initialized to `0`, whereas `IntStream.toArray()` directly returns an array of the computed numbers.
+7. `int[][]::new` allocates only the outer array, so the first row is `null`. The lambda `count -> new int[count][3]` allocates both the outer array and row arrays of three `0`s; position `[0][1]` is then set to `7`.
 
-## 11. Cách lựa chọn trong code thật
+## 11. Making the Right Choice in Real Code
 
-| Trường hợp | Cách viết ưu tiên | Vì sao |
+| Scenario | Preferred form | Why |
 | --- | --- | --- |
-| Tạo mảng có độ dài do caller quyết định | `IntFunction<String[]> factory = String[]::new` | Hợp đồng `int -> String[]` minh bạch |
-| Thu thập `Stream<String>` thành mảng chuỗi | `stream.toArray(String[]::new)` | Cung cấp đúng runtime component type |
-| Chuyển `List<String>` thành mảng trên JDK 11+ | `list.toArray(String[]::new)` | Không cần tạo Stream trung gian |
-| Chuyển `IntStream` thành mảng số nguyên | `intStream.toArray()` | API đã trả `int[]` |
-| Chuyển `Stream<Integer>` sang `int[]` | `stream.mapToInt(Integer::intValue).toArray()` | Unbox sang primitive stream trước |
-| Tạo mảng nhiều chiều, chỉ cấp phát mảng ngoài | `int[][]::new` | Các hàng ban đầu là `null` |
-| Tạo mảng 2D có số cột cố định | `rows -> new int[rows][3]` | Lambda diễn đạt thêm kích thước cột |
-| Hai kích thước động | Functional interface riêng hoặc lambda nhận hai tham số | Constructor reference mảng không nhận hai chiều |
-| Generic helper cần đúng loại mảng | Nhận `IntFunction<T[]>` từ caller | Caller cung cấp runtime array type |
-| Kích thước không chắc chắn | Kiểm tra giá trị trước khi tạo mảng | Tránh kích thước âm, quá lớn hoặc overflow |
+| Creating an array with caller-determined length | `IntFunction<String[]> factory = String[]::new` | Transparent `int -> String[]` contract |
+| Collecting `Stream<String>` into a string array | `stream.toArray(String[]::new)` | Provides the exact runtime component type |
+| Converting `List<String>` to an array on JDK 11+ | `list.toArray(String[]::new)` | No intermediate Stream needed |
+| Converting `IntStream` to an int array | `intStream.toArray()` | The API already returns `int[]` |
+| Converting `Stream<Integer>` to `int[]` | `stream.mapToInt(Integer::intValue).toArray()` | Unboxes into a primitive stream first |
+| Creating a multidimensional array, outer array only | `int[][]::new` | Inner rows start as `null` |
+| Creating a 2D array with fixed column count | `rows -> new int[rows][3]` | Lambda expresses the extra column size |
+| Two dynamic dimensions | Custom functional interface or two-parameter lambda | Array constructor reference takes only one dimension |
+| Generic helper needing the right array type | Accept `IntFunction<T[]>` from caller | Caller supplies the runtime array type |
+| Uncertain size | Validate value before allocating the array | Avoids negative, oversized, or overflowing lengths |
 
-**Checklist trước khi dùng `ArrayType::new`:**
+**Checklist before using `ArrayType::new`:**
 
-1. Target functional interface có **một tham số `int`** và trả đúng loại mảng chưa?
-2. Bạn cần `String[]`, `Integer[]` hay `int[]`? Chúng không thay thế được cho nhau.
-3. Nguồn là `Stream<T>`, `Collection<T>` hay primitive Stream? Mỗi API có overload riêng.
-4. Đã xác định rõ kiểu mảng **tại runtime**, không dùng cast từ `Object[]` chưa?
-5. Với mảng nhiều chiều, cần chỉ mảng ngoài hay tất cả các hàng?
-6. Nếu dùng generic method, có truyền generator thay vì cố tạo `new T[n]` hoặc `T[]::new` không?
-7. Generator có chỉ làm việc cấp phát, không ẩn audit hay tác dụng phụ cần đúng một lần không?
-8. Kích thước và các phần tử có hợp lệ với mảng cần tạo không?
+1. Does the target functional interface have **one `int` parameter** and return the right array type?
+2. Do you need `String[]`, `Integer[]`, or `int[]`? They are not interchangeable.
+3. Is the source `Stream<T>`, `Collection<T>`, or a primitive Stream? Each API has its own overload.
+4. Have you specified the array type **at runtime**, without casting from `Object[]`?
+5. For multidimensional arrays, do you need only the outer array or all inner rows?
+6. If writing a generic method, are you passing a generator instead of attempting `new T[n]` or `T[]::new`?
+7. Does the generator strictly perform allocation without hiding audits or once-only side effects?
+8. Are the size and elements valid for the array being created?
 
-### Bài tập thực hành
+### Practice Exercises
 
-**Bài 1.** Khai báo `IntFunction<String[]>` bằng `String[]::new` rồi gọi `apply(4)`. Hỏi phần tử `[0]` là gì? Đáp án: `null`, vì đó là giá trị mặc định của phần tử mảng tham chiếu.
+**Exercise 1.** Declare an `IntFunction<String[]>` using `String[]::new` and call `apply(4)`. What is element `[0]`? Answer: `null`, because that is the default value of reference array elements.
 
-**Bài 2.** Chuyển `Stream.of("one", "two", "three")` thành `String[]` mà không ép kiểu. Đáp án gợi ý: `Stream.of("one", "two", "three").toArray(String[]::new)`.
+**Exercise 2.** Convert `Stream.of("one", "two", "three")` into a `String[]` without casting. Suggested answer: `Stream.of("one", "two", "three").toArray(String[]::new)`.
 
-**Bài 3.** Chuyển `IntStream.rangeClosed(1, 5)` thành `int[]` và sau đó thành `Integer[]`. Gợi ý: nhánh đầu dùng `toArray()`; nhánh thứ hai tạo lại Stream rồi gọi `boxed().toArray(Integer[]::new)`, bởi mỗi Stream không được tiêu thụ nhiều lần.
+**Exercise 3.** Convert `IntStream.rangeClosed(1, 5)` to `int[]` and then to `Integer[]`. Hint: the first branch uses `toArray()`; the second creates a new Stream and calls `boxed().toArray(Integer[]::new)`, because each Stream cannot be consumed more than once.
 
-**Bài 4.** Dự đoán kết quả của `IntFunction<String[][]> f = String[][]::new; String[][] a = f.apply(2);`. Vì sao `a[0].length` ném `NullPointerException`? Đáp án: hai phần tử của mảng ngoài vẫn `null`; hãy gán mảng con hoặc dùng lambda cấp phát cột.
+**Exercise 4.** Predict the outcome of `IntFunction<String[][]> f = String[][]::new; String[][] a = f.apply(2);`. Why does `a[0].length` throw `NullPointerException`? Answer: both outer array elements are still `null`; assign inner arrays or use a lambda that allocates columns.
 
-**Bài 5.** Viết phương thức generic `static <T> T[] collect(Stream<T> stream, IntFunction<T[]> factory)`, rồi dùng nó với `String[]::new` và `Integer[]::new`. Giải thích tại sao không thay factory bằng `T[]::new`.
+**Exercise 5.** Write a generic method `static <T> T[] collect(Stream<T> stream, IntFunction<T[]> factory)`, then use it with `String[]::new` and `Integer[]::new`. Explain why the factory cannot be replaced by `T[]::new`.
 
-**Bài 6.** Phân biệt `Stream.toArray(String[]::new)` (từ Java 8) và `Collection.toArray(String[]::new)` (từ Java 11). Vì sao không được giả định callback generator của chúng đều nhận độ dài cuối cùng, và vì sao không được dùng nó để đếm số lần xử lý?
+**Exercise 6.** Distinguish `Stream.toArray(String[]::new)` (since Java 8) and `Collection.toArray(String[]::new)` (since Java 11). Why must you not assume their generator callbacks always receive the final length, and why must you not use them to count processing invocations?
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java Language Specification — `15.13 Method Reference Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13)
-- [Java Language Specification — `15.10 Array Creation and Access](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.10)
+- [Java Language Specification — §15.13 Method Reference Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13)
+- [Java Language Specification — §15.10 Array Creation and Access](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.10)
 - [Java SE 26 — IntFunction](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/IntFunction.html)
 - [Java SE 26 — Stream.toArray(IntFunction)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toArray(java.util.function.IntFunction))
 - [Java SE 26 — Collection.toArray(IntFunction)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collection.html#toArray(java.util.function.IntFunction))

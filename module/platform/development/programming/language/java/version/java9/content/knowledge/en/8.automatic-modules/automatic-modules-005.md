@@ -1,65 +1,65 @@
-# Quan hệ giữa mô-đun có tên với mã trên class path
+# Relationship Between Named Modules and Code on the Class Path
 
-## 1. Bức tranh tổng thể
+## 1. The big picture
 
-Từ Java 9, Java Platform Module System (JPMS) phân biệt mã được tổ chức thành **named module** và mã chạy theo mô hình class path truyền thống.
+Starting in Java 9, the Java Platform Module System (JPMS) distinguishes between code organized into **named modules** and code running under the traditional class path model.
 
-Khi chạy ứng dụng modular, các lớp trên class path thuộc **unnamed module** của class loader đã nạp chúng. Unnamed module không có tên module để khai báo trong `module-info.java`. Nó là cách JPMS biểu diễn phần mã vẫn sử dụng class path.
+When running a modular application, classes on the class path belong to the **unnamed module** of the class loader that loaded them. The unnamed module has no module name to declare in `module-info.java`. It is how JPMS represents code that still uses the class path.
 
-Hai chiều truy cập giữa named module và class path không đối xứng:
+Access in the two directions between named modules and the class path is asymmetric:
 
-- Mã trên class path thuộc unnamed module và có thể đọc các named module đã được phân giải. Mã này truy cập được các kiểu public trong package mà named module đã export.
-- Named module không đọc unnamed module theo mặc định. Vì vậy, mã trong named module không thể trực tiếp import và sử dụng kiểu nằm trong một thư viện chỉ có trên class path.
-- Có thể tạm bổ sung quan hệ readability từ named module tới unnamed module bằng tùy chọn `--add-reads`.
-- Một JAR không có `module-info.class` được đặt trên module path có thể trở thành **automatic module**. Automatic module là named module với descriptor tự động, không phải unnamed module.
+- Code on the class path belongs to the unnamed module and can read resolved named modules. This code can access public types in packages that a named module has exported.
+- Named modules do not read the unnamed module by default. Therefore, code in a named module cannot directly import and use types located in a library that is only on the class path.
+- You can temporarily add a readability relationship from a named module to the unnamed module using the `--add-reads` option.
+- A JAR without `module-info.class` placed on the module path can become an **automatic module**. An automatic module is a named module with an automatic descriptor, not an unnamed module.
 
-Đây là các quy tắc quan trọng khi chuyển ứng dụng từ class path sang JPMS hoặc khi một hệ thống cần phối hợp mã modular với thư viện cũ.
+These are essential rules when migrating an application from the class path to JPMS or when a system must combine modular code with legacy libraries.
 
-## 2. Unnamed module là gì?
+## 2. What is the unnamed module?
 
-Mỗi class loader có một unnamed module tương ứng. Những lớp mà class loader đó nạp từ class path thuộc unnamed module của nó.
+Every class loader has a corresponding unnamed module. Classes that the class loader loads from the class path belong to its unnamed module.
 
-Các đặc điểm chính:
+Key characteristics:
 
-- Unnamed module không có tên module.
-- Không có file `module-info.java` hoặc module descriptor tường minh.
-- Không thể viết `requires unnamed` trong module descriptor, vì unnamed module không có tên để tham chiếu.
-- Unnamed module đọc các named module.
-- Các package của unnamed module được export, vì vậy mã thuộc module khác có thể truy cập các kiểu public của chúng nếu có quan hệ readability phù hợp.
-- Các lớp trên class path vẫn chịu quy tắc truy cập Java thông thường như `public`, `protected`, package-private và `private`.
+- The unnamed module has no module name.
+- It has no `module-info.java` file or explicit module descriptor.
+- You cannot write `requires unnamed` in a module descriptor, because the unnamed module has no name to reference.
+- The unnamed module reads named modules.
+- Packages of the unnamed module are exported, so code in other modules can access their public types if an appropriate readability relationship exists.
+- Classes on the class path are still subject to standard Java access rules such as `public`, `protected`, package-private, and `private`.
 
-Nếu ứng dụng dùng nhiều class loader, mỗi class loader có unnamed module riêng. Vì vậy, hai nhóm lớp cùng đến từ class path nhưng được nạp bởi hai class loader khác nhau không nhất thiết thuộc cùng một unnamed module.
+If an application uses multiple class loaders, each class loader has its own unnamed module. Thus, two sets of classes both coming from the class path but loaded by two different class loaders do not necessarily belong to the same unnamed module.
 
-## 3. Quan hệ truy cập giữa hai mô hình
+## 3. Access relationships between the two models
 
-| Chiều truy cập | Mặc định | Điều kiện chính |
+| Access Direction | Default | Main Conditions |
 |---|---|---|
-| Class path / unnamed module → named module | Có thể | Named module phải được phân giải; package cần dùng phải được export |
-| Named module → class path / unnamed module | Không | Cần thêm readability bằng `--add-reads` hoặc dùng một module bridge phù hợp |
-| Named module → automatic module trên module path | Có thể | Named module khai báo `requires` tới tên automatic module |
-| Class path → package không export của named module | Không | Có thể mở rộng export tạm bằng `--add-exports` |
-| Reflection sâu vào thành viên không public | Không mặc nhiên | Cần quyền mở package bằng `opens` hoặc `--add-opens` phù hợp |
+| Class path / unnamed module → named module | Allowed | The named module must be resolved; the package to use must be exported |
+| Named module → class path / unnamed module | Disallowed | Must add readability via `--add-reads` or use an appropriate bridge module |
+| Named module → automatic module on module path | Allowed | The named module declares `requires` on the automatic module name |
+| Class path → unexported package of named module | Disallowed | Can temporarily expand exports with `--add-exports` |
+| Deep reflection into non-public members | Not by default | Requires package openness via `opens` or appropriate `--add-opens` |
 
-Có ba khái niệm không nên nhầm lẫn:
+Three concepts should not be confused:
 
-- **Readability:** module hiện tại có quyền đọc module kia trong module graph hay không.
-- **Exports:** package có được công khai để module khác truy cập các kiểu public hay không.
-- **Opens:** package có được mở cho reflection, đặc biệt là deep reflection, hay không.
+- **Readability:** whether the current module has permission to read the other module in the module graph.
+- **Exports:** whether a package is exposed so other modules can access its public types.
+- **Opens:** whether a package is opened for reflection, particularly deep reflection.
 
-Có readability không tự động làm mọi package trở nên public. Package vẫn phải được export để truy cập thông thường.
+Having readability does not automatically make all packages public. A package must still be exported for regular access.
 
-## 4. Chiều thứ nhất: class path sử dụng API của named module
+## 4. First direction: class path using a named module's API
 
-Unnamed module đọc các named module trong môi trường chạy. Vì vậy, mã trên class path có thể sử dụng API public của named module nếu package chứa API đó đã được export.
+The unnamed module reads named modules in the runtime environment. Therefore, code on the class path can use the public API of a named module if the package containing that API has been exported.
 
-Có hai điều kiện:
+There are two conditions:
 
-1. Named module phải có mặt trong module path và được phân giải.
-2. Package chứa API phải được export trong module descriptor.
+1. The named module must be present on the module path and resolved.
+2. The package containing the API must be exported in the module descriptor.
 
-### 4.1. Module API
+### 4.1. The API module
 
-Cấu trúc:
+Structure:
 
 ~~~text
 src/
@@ -88,15 +88,15 @@ public final class Greeting {
 }
 ~~~
 
-Biên dịch module:
+Compile the module:
 
 ~~~bash
 javac --release 17 --module-source-path src -d mods -m com.example.api
 ~~~
 
-Sau lệnh này, thư mục `mods/com.example.api` chứa `module-info.class` và `Greeting.class`.
+After this command, the directory `mods/com.example.api` contains `module-info.class` and `Greeting.class`.
 
-### 4.2. Chương trình trên class path
+### 4.2. Program on the class path
 
 File `cp-src/com/example/client/Main.java`:
 
@@ -112,43 +112,43 @@ public class Main {
 }
 ~~~
 
-Biên dịch mã class path và cho javac biết named module cần được phân giải:
+Compile the class-path code and tell `javac` which named module must be resolved:
 
 ~~~bash
 javac --release 17 --module-path mods --add-modules com.example.api -d cp-out cp-src/com/example/client/Main.java
 ~~~
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 java --module-path mods --add-modules com.example.api --class-path cp-out com.example.client.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 classpath -> named API
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `com.example.api` là named module.
-- `com.example.client.Main` thuộc unnamed module vì được chạy từ class path.
-- `--add-modules com.example.api` đưa module API vào tập root để nó được phân giải.
-- `exports com.example.api` cho phép mã class path truy cập kiểu public `Greeting`.
+- `com.example.api` is a named module.
+- `com.example.client.Main` belongs to the unnamed module because it is run from the class path.
+- `--add-modules com.example.api` adds the API module to the root set so it is resolved.
+- `exports com.example.api` allows class-path code to access the public type `Greeting`.
 
-Nếu package API không được export, class path không thể sử dụng các kiểu public trong package đó theo cách truy cập thông thường, dù module đã có mặt trên module path.
+If the API package is not exported, the class path cannot use public types in that package through normal access, even though the module is present on the module path.
 
-## 5. Chiều thứ hai: named module sử dụng mã trên class path
+## 5. Second direction: named module using code on the class path
 
-Mặc định, named module không đọc unnamed module. Ví dụ một thư viện cũ `legacy.jar` nằm trên class path:
+By default, a named module does not read the unnamed module. Suppose a legacy library `legacy.jar` sits on the class path:
 
 ~~~text
 legacy.jar
 └── com/example/legacy/LegacyHelper.class
 ~~~
 
-Named module không thể khai báo:
+A named module cannot declare:
 
 ~~~java
 module com.example.app {
@@ -156,11 +156,11 @@ module com.example.app {
 }
 ~~~
 
-Cú pháp này không hợp lệ vì unnamed module không có tên. Nếu named module import trực tiếp `com.example.legacy.LegacyHelper`, javac không thể phân giải package đó thành dependency mà module đọc được.
+This syntax is invalid because the unnamed module has no name. If the named module directly imports `com.example.legacy.LegacyHelper`, `javac` cannot resolve that package to a dependency readable by the module.
 
-Để hỗ trợ một bước chuyển đổi, có thể thêm quan hệ readability bằng `--add-reads`.
+To support a migration step, you can add readability using `--add-reads`.
 
-### 5.1. Mã nguồn thư viện class path
+### 5.1. Class-path library source
 
 File `legacy-src/com/example/legacy/LegacyHelper.java`:
 
@@ -174,14 +174,14 @@ public final class LegacyHelper {
 }
 ~~~
 
-Biên dịch và đóng gói thư viện:
+Compile and package the library:
 
 ~~~bash
 javac --release 17 -d legacy-out legacy-src/com/example/legacy/LegacyHelper.java
 jar --create --file legacy.jar -C legacy-out .
 ~~~
 
-### 5.2. Named module gọi thư viện class path
+### 5.2. Named module calling the class-path library
 
 File `named-src/com.example.named/module-info.java`:
 
@@ -202,71 +202,71 @@ public final class Main {
 }
 ~~~
 
-Biên dịch với `--add-reads`:
+Compile with `--add-reads`:
 
 ~~~bash
 javac --release 17 --class-path legacy.jar --module-source-path named-src --add-reads com.example.named=ALL-UNNAMED -d named-out -m com.example.named
 ~~~
 
-Chạy với cùng quan hệ readability:
+Run with the same readability relationship:
 
 ~~~bash
 java --class-path legacy.jar --module-path named-out --add-reads com.example.named=ALL-UNNAMED -m com.example.named/com.example.named.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 classpath library
 ~~~
 
-`ALL-UNNAMED` chỉ tất cả unnamed module. Tùy chọn này tạo một quan hệ readability bổ sung cho named module được chỉ định.
+`ALL-UNNAMED` designates all unnamed modules. This option creates an additional readability relationship for the specified named module.
 
-Cần truyền `--add-reads` ở cả giai đoạn biên dịch và chạy:
+You must pass `--add-reads` at both compile time and runtime:
 
-- Khi biên dịch, javac cần biết named module được phép đọc kiểu trong unnamed module.
-- Khi chạy, JVM cần cùng quan hệ readability để kiểm tra truy cập module.
+- At compile time, `javac` needs to know the named module is allowed to read types in the unnamed module.
+- At runtime, the JVM needs the same readability relationship to enforce module access checks.
 
-Nếu chỉ thêm ở một giai đoạn, ứng dụng có thể biên dịch hoặc khởi chạy không thành công ở giai đoạn còn lại.
+If added at only one phase, the application may fail to compile or fail to launch in the other phase.
 
-### 5.3. Khi nào dùng --add-reads?
+### 5.3. When to use `--add-reads`?
 
-`--add-reads` là một biện pháp tương thích khi đang di chuyển ứng dụng cũ. Nó không sửa module descriptor và không biến thư viện class path thành named module.
+`--add-reads` is a compatibility measure when migrating legacy applications. It does not modify the module descriptor and does not turn a class-path library into a named module.
 
-Nên giới hạn phạm vi:
+Keep the scope limited:
 
 ~~~bash
 --add-reads com.example.named=ALL-UNNAMED
 ~~~
 
-Tùy chọn này áp dụng cho mọi unnamed module. Nếu hệ thống dùng nhiều class loader, cần hiểu rằng `ALL-UNNAMED` có phạm vi rộng hơn một thư viện hoặc một class loader cụ thể.
+This option applies to all unnamed modules. If the system uses multiple class loaders, understand that `ALL-UNNAMED` has a broader scope than a single library or a specific class loader.
 
-Khi có thể, nên chuyển dependency sang modular JAR hoặc automatic module để named module có thể khai báo dependency rõ ràng bằng `requires`.
+When possible, move dependencies to modular JARs or automatic modules so that the named module can declare dependencies explicitly via `requires`.
 
-## 6. Phân biệt class path với automatic module
+## 6. Distinguishing class path from automatic modules
 
-Một JAR không có `module-info.class` có thể tham gia hai mô hình khác nhau tùy vị trí đặt:
+A JAR without `module-info.class` can participate in two different models depending on placement:
 
-| Vị trí JAR | Cách JPMS nhìn nhận |
+| JAR Location | How JPMS Treats It |
 |---|---|
-| Trên class path | Các lớp thuộc unnamed module của class loader |
-| Trên module path | Có thể được xem là automatic module |
+| On the class path | Classes belong to the class loader's unnamed module |
+| On the module path | Can be treated as an automatic module |
 
-Automatic module là một named module có descriptor tự động:
+An automatic module is a named module with an automatically synthesized descriptor:
 
-- Có tên module.
-- Có thể được named module khác yêu cầu bằng `requires`.
-- Tên có thể được xác định từ thuộc tính `Automatic-Module-Name` trong manifest hoặc suy ra từ tên JAR.
-- Tự động export các package của nó.
-- Có quan hệ readability rộng với các module khác theo quy tắc automatic module.
+- Has a module name.
+- Can be required by other named modules using `requires`.
+- Name can be specified via the `Automatic-Module-Name` manifest attribute or derived from the JAR name.
+- Automatically exports its packages.
+- Has broad readability to other modules according to automatic module rules.
 
-Automatic module hữu ích khi đưa một thư viện cũ lên module path trước khi thư viện đó có module descriptor tường minh.
+Automatic modules are useful when placing a legacy library on the module path before the library has an explicit module descriptor.
 
-### 6.1. Ví dụ sử dụng automatic module
+### 6.1. Example using an automatic module
 
-Giả sử `legacy.jar` không có `module-info.class` và không có `Automatic-Module-Name`. Khi tên file là `legacy.jar`, JDK có thể suy ra tên automatic module là `legacy`.
+Suppose `legacy.jar` has neither `module-info.class` nor `Automatic-Module-Name`. With the file name `legacy.jar`, the JDK can derive the automatic module name `legacy`.
 
-Named module có thể khai báo:
+A named module can declare:
 
 ~~~java
 module com.example.app {
@@ -274,126 +274,126 @@ module com.example.app {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 17 --module-path legacy.jar --module-source-path src -d out -m com.example.app
 ~~~
 
-Chạy trên Windows:
+Run on Windows:
 
 ~~~powershell
 java --module-path "legacy.jar;out" -m com.example.app/com.example.app.Main
 ~~~
 
-Trên Linux hoặc macOS, dấu phân cách module path là dấu hai chấm:
+On Linux or macOS, the module path separator is a colon:
 
 ~~~bash
 java --module-path legacy.jar:out -m com.example.app/com.example.app.Main
 ~~~
 
-Trong dự án lâu dài, nên đặt thuộc tính `Automatic-Module-Name` ổn định trong manifest của thư viện thay vì phụ thuộc vào tên file JAR được suy ra. Khi thư viện hỗ trợ JPMS đầy đủ, module descriptor tường minh giúp kiểm soát dependency và package export tốt hơn.
+For long-term projects, set a stable `Automatic-Module-Name` attribute in the library's manifest rather than relying on the derived JAR file name. Once the library supports JPMS fully, an explicit module descriptor provides better control over dependencies and package exports.
 
-**Automatic module không phải unnamed module.** JAR trên class path thuộc unnamed module; cùng JAR đó trên module path có thể trở thành automatic module.
+**An automatic module is not an unnamed module.** A JAR on the class path belongs to the unnamed module; that same JAR on the module path can become an automatic module.
 
-## 7. Các tùy chọn mở rộng quyền truy cập
+## 7. Options for expanding access permissions
 
-Ba tùy chọn thường gặp xử lý ba vấn đề khác nhau:
+Three common options solve three different problems:
 
-| Tùy chọn | Thay đổi | Trường hợp dùng |
+| Option | Effect | Use Case |
 |---|---|---|
-| `--add-reads` | Bổ sung quan hệ readability | Named module cần đọc unnamed module hoặc một module khác |
-| `--add-exports` | Export thêm một package cho module đích | Mã cần truy cập kiểu public trong package vốn không được export |
-| `--add-opens` | Mở package cho reflection ở runtime | Framework cần deep reflection vào thành viên không public |
+| `--add-reads` | Adds a readability relationship | A named module needs to read the unnamed module or another module |
+| `--add-exports` | Exports an additional package to a target module | Code needs access to public types in an otherwise unexported package |
+| `--add-opens` | Opens a package for reflection at runtime | A framework needs deep reflection into non-public members |
 
-Ví dụ mở package nội bộ cho class path:
+Example opening an internal package to the class path:
 
 ~~~bash
 --add-exports com.example.api/com.example.api.internal=ALL-UNNAMED
 ~~~
 
-Tùy chọn này có thể dùng trong javac và java để cho phép mã thuộc unnamed module truy cập các kiểu public trong package được chỉ định.
+This option can be used in `javac` and `java` to allow code in the unnamed module to access public types in the specified package.
 
-Ví dụ mở package cho reflection:
+Example opening a package for reflection:
 
 ~~~bash
 --add-opens com.example.api/com.example.api.internal=ALL-UNNAMED
 ~~~
 
-`--add-opens` là tùy chọn runtime dành cho reflection. Nó không cho phép import package ở thời điểm biên dịch và không thay thế `--add-reads`.
+`--add-opens` is a runtime option for reflection. It does not allow importing the package at compile time and does not replace `--add-reads`.
 
-Không nên dùng các tùy chọn này để mở toàn bộ nội bộ của ứng dụng nếu không cần thiết. Chúng là các điểm điều chỉnh cấu hình, hữu ích khi tích hợp hoặc chuyển đổi, nhưng có thể làm giảm ranh giới encapsulation của JPMS.
+Do not use these options to expose all internals of an application unnecessarily. They are configuration adjustments useful for integration or migration, but they can weaken JPMS encapsulation boundaries.
 
-## 8. Sơ đồ chọn mô hình tích hợp
+## 8. Diagram for choosing an integration model
 
 ~~~text
-Thư viện / mã cũ
+Legacy library / code
        |
        v
-Đặt trên class path?
+Placed on class path?
        |
-       +-- Có --> Thuộc unnamed module
+       +-- Yes --> Belongs to unnamed module
        |             |
-       |             +-- Classpath client gọi named API:
-       |             |      named module được resolve
-       |             |      + package đã exports
+       |             +-- Classpath client calling named API:
+       |             |      named module resolved
+       |             |      + exported package
        |             |
-       |             +-- Named module gọi classpath:
-       |                    cần --add-reads ...=ALL-UNNAMED
+       |             +-- Named module calling classpath:
+       |                    needs --add-reads ...=ALL-UNNAMED
        |
-       +-- Không, đặt trên module path
+       +-- No, placed on module path
                      |
-                     +-- Có module-info.class:
-                     |      named module tường minh
+                     +-- Has module-info.class:
+                     |      explicit named module
                      |
-                     +-- Không có module-info.class:
+                     +-- No module-info.class:
                             automatic module
 ~~~
 
-Sơ đồ nhấn mạnh rằng vị trí triển khai JAR ảnh hưởng đến module mà các lớp thuộc về. Chỉ đổi class path thành module path đã có thể làm thay đổi cách JPMS phân giải dependency và kiểm tra truy cập.
+The diagram emphasizes that JAR deployment location determines which module the classes belong to. Merely switching from class path to module path can alter how JPMS resolves dependencies and checks access.
 
-## 9. Lỗi thường gặp
+## 9. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Classpath code không tìm thấy named module | Module chưa được phân giải | Thêm module vào module path và dùng `--add-modules` khi cần |
-| Classpath code không truy cập được API | Package API chưa export | Export package cần thiết trong module descriptor |
-| Named module không import được lớp trên class path | Named module không đọc unnamed module mặc định | Thêm `--add-reads module=ALL-UNNAMED` ở compile và runtime trong giai đoạn chuyển đổi |
-| `requires unnamed` không hợp lệ | Unnamed module không có tên | Dùng `--add-reads` hoặc chuyển dependency thành automatic/named module |
-| Dùng `--add-exports` nhưng vẫn thiếu readability | Nhầm export với read edge | Kiểm tra cả readability và exports; dùng `--add-reads` khi named module cần đọc unnamed module |
-| Dùng `--add-opens` để sửa lỗi import | Nhầm reflection với truy cập mã nguồn | Dùng exports/readability phù hợp; opens chỉ phục vụ reflection |
-| JAR chạy được trên class path nhưng không resolve trên module path | Tên automatic module hoặc dependency khác với dự kiến | Kiểm tra `jar --describe-module`, manifest và tên module |
-| Chương trình chạy được trong IDE nhưng lỗi khi triển khai | IDE và lệnh chạy cấu hình class path/module path khác nhau | Kiểm tra cấu hình compile, runtime, module path và các tùy chọn bổ sung |
-| Nhiều class loader có unnamed module khác nhau | Giả định tất cả lớp class path thuộc cùng một module | Kiểm tra class loader thực tế và phạm vi `ALL-UNNAMED` |
+| Classpath code cannot find named module | Module has not been resolved | Add the module to the module path and use `--add-modules` if needed |
+| Classpath code cannot access API | API package is not exported | Export the required package in the module descriptor |
+| Named module cannot import class on class path | Named module does not read unnamed module by default | Add `--add-reads module=ALL-UNNAMED` at compile and runtime during migration |
+| `requires unnamed` is invalid | Unnamed module has no name | Use `--add-reads` or move the dependency to an automatic/named module |
+| Added `--add-exports` but still lacks readability | Confusing export with a read edge | Verify both readability and exports; use `--add-reads` when a named module must read the unnamed module |
+| Used `--add-opens` to fix an import error | Confusing reflection with source-code access | Use appropriate exports/readability; `opens` only serves reflection |
+| JAR works on class path but fails to resolve on module path | Automatic module name or dependencies differ from expectations | Check `jar --describe-module`, manifest, and module name |
+| Program runs in IDE but fails on deployment | IDE and run command configure class path/module path differently | Inspect compile, runtime, module path, and extra options |
+| Multiple class loaders have different unnamed modules | Assuming all class-path classes belong to one module | Inspect actual class loaders and `ALL-UNNAMED` scope |
 
-## 10. Nguyên tắc chuyển đổi ứng dụng cũ sang JPMS
+## 10. Principles for migrating legacy applications to JPMS
 
-- Xác định những thư viện còn trên class path và những module đã có descriptor.
-- Ưu tiên xác định API public rõ ràng trong named module và export đúng package.
-- Cho mã class path gọi named API trong giai đoạn chuyển đổi bằng cách resolve module phù hợp.
-- Nếu named module phải gọi thư viện chỉ nằm trên class path, xem `--add-reads` là giải pháp tạm thời và giới hạn phạm vi sử dụng.
-- Nếu thư viện cũ có thể đặt trên module path, cân nhắc automatic module và khai báo `requires` tường minh.
-- Khi có thể kiểm soát thư viện, thêm module descriptor để định nghĩa dependency và exports chính xác.
-- Chỉ dùng `--add-exports` cho package nội bộ thực sự cần tích hợp; tránh phụ thuộc vào package không được hỗ trợ.
-- Chỉ dùng `--add-opens` khi framework cần reflection sâu và không có API công khai phù hợp.
-- Kiểm thử cả compile-time lẫn runtime với đúng lệnh triển khai.
-- Loại bỏ các tùy chọn `--add-reads`, `--add-exports` hoặc `--add-opens` không còn cần thiết sau khi hoàn tất chuyển đổi.
+- Identify which libraries remain on the class path and which modules already have descriptors.
+- Prioritize defining clear public APIs in named modules and exporting the right packages.
+- Allow class-path code to call named APIs during migration by resolving the appropriate modules.
+- If a named module must call a library that stays on the class path, treat `--add-reads` as temporary and limit its scope.
+- If a legacy library can be placed on the module path, consider using an automatic module and declaring explicit `requires`.
+- When you control a library, add a module descriptor to define dependencies and exports accurately.
+- Use `--add-exports` only for internal packages strictly needed for integration; avoid depending on unsupported packages.
+- Use `--add-opens` only when a framework needs deep reflection and no suitable public API exists.
+- Test both compile-time and runtime using the exact deployment command.
+- Remove unneeded `--add-reads`, `--add-exports`, or `--add-opens` options once migration is complete.
 
-## 11. Checklist kiểm tra
+## 11. Verification checklist
 
-- Xác định lớp đang nằm trên class path hay module path.
-- Xác định class loader và unnamed module sở hữu lớp class path.
-- Kiểm tra named module đã được phân giải hay chưa.
-- Kiểm tra package API có được export hay không.
-- Nếu named module gọi class path, kiểm tra quan hệ readability và tùy chọn `--add-reads`.
-- Phân biệt JAR trên class path với automatic module trên module path.
-- Dùng `jar --describe-module` để xem descriptor hoặc automatic module name.
-- Kiểm tra `--add-exports` và `--add-opens` đúng mục đích.
-- Chạy lại cả lệnh javac và java trong môi trường triển khai thực tế.
+- Identify whether classes reside on the class path or module path.
+- Identify the class loader and unnamed module owning class-path classes.
+- Verify whether named modules have been resolved.
+- Check whether API packages are exported.
+- If a named module calls the class path, check readability and the `--add-reads` option.
+- Distinguish JARs on the class path from automatic modules on the module path.
+- Use `jar --describe-module` to inspect descriptors or automatic module names.
+- Verify `--add-exports` and `--add-opens` are used for their intended purposes.
+- Re-run both `javac` and `java` commands in the actual deployment environment.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Java Language Specification — Unnamed Modules](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7.5) — quy tắc về unnamed module.
-- [Java Language Specification — Automatic Modules](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7.6) — quy tắc về automatic module.
-- [Java Compiler — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — `--add-reads`, `--add-exports`, module path và module source path.
-- [Java Launcher — java](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — tùy chọn runtime cho module graph và quyền truy cập.
+- [Java Language Specification — Unnamed Modules](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7.5) — rules on unnamed modules.
+- [Java Language Specification — Automatic Modules](https://docs.oracle.com/javase/specs/jls/se24/html/jls-7.html#jls-7.7.6) — rules on automatic modules.
+- [Java Compiler — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — `--add-reads`, `--add-exports`, module path, and module source path.
+- [Java Launcher — java](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — runtime options for the module graph and access permissions.

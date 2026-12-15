@@ -1,8 +1,8 @@
-# Chuẩn hóa tập giá trị bằng Set.copyOf trong Java
+# Canonicalizing a Value Set Using `Set.copyOf` in Java
 
-## 1. Bài toán thực hành: từ dữ liệu không đồng nhất đến tập giá trị chuẩn
+## 1. Hands-on Problem: From Heterogeneous Data to a Canonical Value Set
 
-Giả sử một hệ thống nhận danh sách nhãn từ giao diện nhập liệu, file cấu hình, API hoặc nhiều nguồn khác nhau:
+Suppose a system receives a list of tags from a form input, configuration file, API, or multiple sources:
 
 ~~~text
 " Java "
@@ -13,7 +13,7 @@ Giả sử một hệ thống nhận danh sách nhãn từ giao diện nhập li
 "streams"
 ~~~
 
-Với chính sách nghiệp vụ coi nhãn không phân biệt chữ hoa/thường và bỏ khoảng trắng hai đầu, sáu chuỗi đầu vào chỉ tương ứng **ba giá trị có ý nghĩa**:
+With a business policy that treats tags as case-insensitive and trimmed of leading/trailing whitespace, the six input strings correspond to only **three meaningful values**:
 
 ~~~text
 api
@@ -21,47 +21,47 @@ java
 streams
 ~~~
 
-Mục tiêu của bài thực hành tổng hợp là xây dựng một quy trình:
+The goal of this hands-on project is to build a pipeline that:
 
-1. **Kiểm tra đầu vào**: từ chối một collection null, phần tử null hoặc nhãn chỉ có khoảng trắng nếu chính sách không cho phép.
-2. **Chuẩn hóa giá trị**: đưa cùng một ý nghĩa về một dạng biểu diễn thống nhất, ví dụ bỏ khoảng trắng rìa, chuyển chữ thường và chuẩn hóa Unicode NFC khi phù hợp.
-3. **Loại phần tử trùng theo equality**: những nhãn có cùng dạng chuẩn chỉ xuất hiện một lần.
-4. **Đóng băng cấu trúc tập kết quả**: không cho caller thêm hoặc xóa phần tử.
-5. **Trả kết quả không phụ thuộc thứ tự duyệt**: khi cần output/log/JSON ổn định thì sắp xếp riêng.
-6. **Kiểm chứng ngữ nghĩa**: nguồn đổi sau khi tạo không làm tập kết quả đổi; null và thao tác sửa tập bị từ chối theo hợp đồng.
+1. **Validates inputs**: rejects a null collection, null elements, or whitespace-only tags if policy forbids them.
+2. **Canonicalizes values**: converts equivalent meanings into a single uniform representation—such as stripping surrounding whitespace, lowercasing, and applying Unicode NFC normalization where appropriate.
+3. **Eliminates duplicates by equality**: tags sharing the same canonical form appear only once.
+4. **Freezes the result set structure**: prevents callers from adding or removing elements.
+5. **Returns a result independent of iteration order**: when deterministic output/logging/JSON is needed, sorts separately.
+6. **Verifies semantics**: source mutations after creation do not change the result set; nulls and set mutations are rejected per contract.
 
-API chủ đạo:
+Primary API:
 
 ~~~java
 Set<String> result = Set.copyOf(normalizedValues);
 ~~~
 
-`Set.copyOf(Collection<? extends E>)` được giới thiệu trong **Java 10**, vẫn được hỗ trợ trong **Java 17/21/25** và các JDK hiện đại. Đây là giải pháp tạo **tập không chỉnh sửa được (unmodifiable Set)** từ một `Collection` đã có.
+`Set.copyOf(Collection<? extends E>)` was introduced in **Java 10** and continues to be supported in **Java 17/21/25** and modern JDKs. It creates an **unmodifiable `Set`** from an existing `Collection`.
 
-**Điểm quan trọng nhất:** `Set.copyOf` **không tự trim, không tự lower-case và không tự chuẩn hóa Unicode**. Nó chỉ tạo tập theo quy tắc bình đẳng phần tử `equals` của dữ liệu đã được đưa vào. Nếu yêu cầu nghiệp vụ nói "Java", "JAVA" và " Java " là cùng một nhãn, người viết code phải **chuẩn hóa trước**, rồi mới gọi `Set.copyOf`.
+**Key takeaway:** `Set.copyOf` **does not automatically trim, lowercase, or normalize Unicode**. It simply builds a set using the `equals` contract of the supplied elements. If business rules state that `"Java"`, `"JAVA"`, and `" Java "` are the same tag, the code must **canonicalize first**, and only then call `Set.copyOf`.
 
-## 2. Hợp đồng chính thức của Set.copyOf
+## 2. Official Contract of `Set.copyOf`
 
-### 2.1. Khai báo phương thức
+### 2.1. Method Declaration
 
-Theo Oracle Java SE 17/25 Javadoc của `java.util.Set`:
+Per the Oracle Java SE 17/25 Javadoc for `java.util.Set`:
 
 ~~~java
 static <E> Set<E> copyOf(Collection<? extends E> coll)
 ~~~
 
-Giải thích:
+Explanation:
 
-- `E` là kiểu phần tử của tập kết quả.
-- `Collection<? extends E>` cho phép truyền `List<E>`, `Set<E>` hoặc collection có phần tử thuộc một subtype thích hợp.
-- Kết quả là một `Set<E>` **không chỉnh sửa được qua các mutator methods**.
-- `coll` và mọi phần tử của `coll` **không được null**.
-- Nếu collection có các phần tử trùng nhau theo `equals`, tập kết quả chỉ giữ **một phần tử đại diện** cho mỗi nhóm trùng; không ném lỗi chỉ vì trùng.
-- Nếu collection nguồn được sửa sau đó, **tập kết quả không phản ánh thay đổi cấu trúc của nguồn**.
-- Thứ tự duyệt phần tử trong tập là **không được bảo đảm**.
-- Nếu nguồn đã là một unmodifiable set, implementation có thể **tái sử dụng instance** thay vì cấp phát một instance mới.
+- `E` is the element type of the resulting set.
+- `Collection<? extends E>` allows passing a `List<E>`, `Set<E>`, or collection whose elements belong to an appropriate subtype.
+- The result is a `Set<E>` that **cannot be modified via mutator methods**.
+- Neither `coll` nor any element of `coll` **may be null**.
+- If the collection contains duplicate elements per `equals`, the resulting set retains only **one representative element** per duplicate group; it does not throw solely because of duplicates.
+- If the source collection is modified afterward, **the resulting set does not reflect structural changes to the source**.
+- Iteration order of elements in the set is **not guaranteed**.
+- If the source is already an unmodifiable set, the implementation may **reuse that instance** instead of allocating a new one.
 
-Ví dụ nhỏ:
+Brief example:
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -72,54 +72,54 @@ System.out.println(snapshot.size());          // 2
 System.out.println(snapshot.contains("red")); // true
 ~~~
 
-Không in trực tiếp `snapshot` rồi kiểm bằng một chuỗi như `[red, blue]`, bởi iteration order không nằm trong contract.
+Do not print `snapshot` directly and assert against a string like `"[red, blue]"`, because iteration order is not part of the contract.
 
-### 2.2. Một số bất biến nên kiểm
+### 2.2. Invariants Worth Testing
 
-Với mọi `Set<String> result` được tạo đúng từ collection hợp lệ:
+For any `Set<String> result` properly constructed from a valid collection:
 
 ~~~text
 result != null
 result.size() >= 0
-result không chứa hai phần tử bằng nhau theo equals
-result không chứa null
-result không cho phép add/remove/clear
-nguồn đổi cấu trúc sau đó không đổi thành viên trong result
+result does not contain two elements equal under equals
+result contains no nulls
+result forbids add/remove/clear
+subsequent structural edits to source do not change membership of result
 ~~~
 
-Nhưng **không có** bất biến:
+However, there is **no** invariant that:
 
 ~~~text
-result.iterator() có cùng thứ tự với source
-result luôn là một object instance mới
-result có elements bất biến sâu
-result tự chuẩn hóa chữ hoa/thường hoặc Unicode
-result giữ phần tử đầu tiên trong nhóm các phần tử trùng
+result.iterator() has the same order as source
+result is always a distinct new object instance
+result has deeply immutable elements
+result automatically normalizes letter case or Unicode
+result retains the first element among duplicates
 ~~~
 
-Những khẳng định này sẽ dẫn tới lỗi trong code và tests nếu không được sửa lại.
+Assuming those non-existent guarantees will cause bugs in code and tests unless corrected.
 
-### 2.3. Null: từ chối trực tiếp, không âm thầm bỏ qua
+### 2.3. Nulls: Rejected Directly, Never Silently Skipped
 
 ~~~java
 var values = java.util.Arrays.asList("a", null, "b");
 var result = java.util.Set.copyOf(values);
 ~~~
 
-Lệnh `Set.copyOf(values)` ném `NullPointerException` vì collection chứa null.
+`Set.copyOf(values)` throws `NullPointerException` because the collection contains `null`.
 
-Tương tự:
+Similarly:
 
 ~~~java
 java.util.Collection<String> values = null;
 java.util.Set.copyOf(values); // NullPointerException
 ~~~
 
-Không viết `List.of("a", null)` để minh họa lỗi riêng của `Set.copyOf`: bản thân `List.of` đã từ chối null trước khi gọi `Set.copyOf`. Muốn kiểm chính API `copyOf` với collection chứa null, dùng collection cho phép null như `Arrays.asList` hoặc `ArrayList`.
+Do not write `List.of("a", null)` to demonstrate `Set.copyOf`'s own null rejection: `List.of` itself rejects `null` before `Set.copyOf` is ever called. To test `copyOf` directly with a collection containing `null`, use a null-permitting collection like `Arrays.asList` or `ArrayList`.
 
-Nếu chính sách ứng dụng muốn **bỏ qua null**, phải làm rõ và thực hiện bước lọc có chủ đích trước `copyOf`. Không ngầm hiểu API sẽ tự lọc.
+If application policy wants to **skip nulls**, make that explicit with an intentional filtering step prior to `copyOf`. Never assume the API filters silently.
 
-### 2.4. Trùng lặp: loại bớt, không ném IllegalArgumentException
+### 2.4. Duplicates: Collapsed, Not Throwing `IllegalArgumentException`
 
 ~~~java
 Set<String> values = Set.copyOf(
@@ -127,21 +127,21 @@ Set<String> values = Set.copyOf(
 System.out.println(values.size()); // 2
 ~~~
 
-Với `Set.copyOf`, trùng lặp trong đầu vào là **hợp lệ** và được gộp.
+With `Set.copyOf`, duplicates in the input are **valid** and collapsed.
 
-Đối chiếu:
+Contrast:
 
 ~~~java
 Set.of("a", "a"); // IllegalArgumentException
 ~~~
 
-`Set.of` (Java 9) được thiết kế cho danh sách các phần tử bạn truyền trực tiếp và **từ chối phần tử trùng** khi khởi tạo; `Set.copyOf` (Java 10) nhận một `Collection` và **gộp phần tử trùng**. Đừng đồng nhất hai hợp đồng chỉ vì kết quả đều là unmodifiable set.
+`Set.of` (Java 9) is designed for a directly passed list of elements and **rejects duplicates** at creation; `Set.copyOf` (Java 10) accepts a `Collection` and **collapses duplicates**. Do not conflate the two contracts just because both return an unmodifiable set.
 
-### 2.5. Nếu hai object bằng nhau nhưng không cùng identity
+### 2.5. When Two Objects Are Equal Without Same Identity
 
-Theo hợp đồng `Set.copyOf`, khi collection có nhiều object `a.equals(b) == true` nhưng `a != b`, **một object đại diện bất kỳ** trong nhóm có thể được giữ lại.
+Per the `Set.copyOf` contract, when a collection has multiple objects with `a.equals(b) == true` but `a != b`, **any representative object** in the group may be retained.
 
-Ví dụ:
+Example:
 
 ~~~java
 record Tag(String key, String display) {
@@ -158,87 +158,87 @@ record Tag(String key, String display) {
 }
 ~~~
 
-Hai instance `new Tag("java", "Java")` và `new Tag("java", "JAVA")` có thể bằng nhau theo `key`, nhưng `display` khác. Nếu dùng `Set.copyOf` trên cả hai rồi lấy `display` từ phần tử được giữ, **không được kỳ vọng nhất định nhận "Java" hay "JAVA"**.
+Two instances `new Tag("java", "Java")` and `new Tag("java", "JAVA")` are equal by `key`, while `display` differs. If you pass both to `Set.copyOf` and later read `display` from the retained element, **do not expect to deterministically get `"Java"` or `"JAVA"`**.
 
-Đây chỉ là đoạn mô tả hành vi; khi dùng record override `equals`/`hashCode`, cần bảo đảm hai phương thức nhất quán, và không dựa vào việc JVM giữ instance nào.
+This snippet only illustrates behavior; when overriding `equals`/`hashCode` on a record, ensure consistency between the two methods and do not rely on which instance the JVM retains.
 
-Nếu nghiệp vụ cần chọn phiên bản đại diện theo quy tắc rõ ràng (ví dụ ưu tiên tên xuất hiện đầu tiên, tên chuẩn hóa hoặc bản mới nhất), hãy **chọn đại diện bằng thuật toán riêng trước khi gọi `Set.copyOf`**. Tập hợp không tự quyết định chính sách ưu tiên nghiệp vụ.
+If the business domain requires picking a representative by an explicit rule (such as first-seen display name, canonical name, or newest version), **choose the representative with your own algorithm before calling `Set.copyOf`**. The set does not infer business priority policies.
 
-## 3. Chuẩn hóa giá trị khác với loại trùng
+## 3. Value Canonicalization Differs from Deduplication
 
-### 3.1. Vì sao Set.copyOf trực tiếp chưa đủ?
+### 3.1. Why Direct `Set.copyOf` Is Insufficient
 
 ~~~java
 Set<String> raw = Set.copyOf(
         List.of(" Java ", "JAVA", "java"));
 ~~~
 
-Ba chuỗi trong ví dụ **không bằng nhau theo `String.equals`**:
+The three strings in this example are **not equal under `String.equals`**:
 
-- `" Java "` có khoảng trắng.
-- `"JAVA"` có chữ hoa.
-- `"java"` có chữ thường.
+- `" Java "` has whitespace.
+- `"JAVA"` is uppercase.
+- `"java"` is lowercase.
 
-Vì thế `raw.size()` sẽ là 3, không phải 1.
+Hence `raw.size()` will be 3, not 1.
 
-**Set không biết định nghĩa "giống nhau" của nghiệp vụ.** Nó chỉ áp dụng quy tắc equality của kiểu phần tử.
+**`Set` does not know the business definition of "same."** It only applies the element type's `equals` rule.
 
-### 3.2. Chính sách chuẩn hóa được dùng trong bài
+### 3.2. Canonicalization Policy Used in This Lesson
 
-Một cách làm hợp lý cho **nhãn dùng để tìm kiếm/lọc, không phân biệt chữ hoa và thường**:
+A sensible pipeline for **case-insensitive search/filter tags**:
 
 ~~~text
 raw value
   |
-  +-- yêu cầu non-null
+  +-- require non-null
   |
-  +-- strip() khoảng trắng ở hai đầu
+  +-- strip() leading/trailing whitespace
   |
   +-- toLowerCase(Locale.ROOT)
   |
   +-- Normalizer.normalize(..., NFC)
   |
-  +-- từ chối chuỗi rỗng/blank
+  +-- reject empty/blank strings
   |
   v
 canonical string
   |
-  +-- tập hợp các canonical strings
+  +-- collect canonical strings
   |
   v
 Set.copyOf(...)
 ~~~
 
-Mỗi bước phải tương thích nghiệp vụ:
+Each step must align with business rules:
 
-- `String.strip()` (Java 11) sử dụng định nghĩa Unicode whitespace theo `Character.isWhitespace`; khác `String.trim()` ở một số mã ký tự. Ví dụ runnable Java 17+ dùng `strip()` để nhấn mạnh xử lý dữ liệu văn bản hiện đại.
-- `toLowerCase(Locale.ROOT)` tránh phụ thuộc **default locale** của máy. Không phải mọi loại identifier cần lowercase; email, username, khóa truy cập hoặc mã case-sensitive có chính sách khác nhau.
-- `Normalizer.Form.NFC` đưa những cách biểu diễn Unicode **tương đương chuẩn tắc** về dạng canonical composed. Nó **không loại bỏ dấu tiếng Việt**, không tự bảo vệ trước homoglyph spoofing, và không phải quy tắc tương đương ngôn ngữ cho mọi sản phẩm.
-- Kiểm `isBlank()` sau chuẩn hóa nhằm loại những nhãn không có nội dung nếu nghiệp vụ yêu cầu.
-- `Set.copyOf` được gọi **sau** các bước trên để gộp những canonical values bằng nhau.
+- `String.strip()` (Java 11) uses Unicode whitespace per `Character.isWhitespace`, differing from `String.trim()` on certain code points. The Java 17+ runnable example uses `strip()` to highlight modern text processing.
+- `toLowerCase(Locale.ROOT)` avoids dependence on the machine's **default locale**. Not every identifier should be lowercased; emails, usernames, access keys, or case-sensitive codes have different policies.
+- `Normalizer.Form.NFC` converts **canonically equivalent** Unicode representations into canonical composed form. It **does not strip Vietnamese diacritics**, does not by itself protect against homoglyph spoofing, and is not a universal linguistic equivalence rule across all products.
+- Checking `isBlank()` after normalization rejects contentless tags when business policy requires it.
+- `Set.copyOf` is called **after** these steps to collapse equal canonical values.
 
-**Không tự động dùng `NFKC`, bỏ mọi dấu tiếng Việt, bỏ dấu câu hoặc lower-case identifiers bảo mật** khi không có yêu cầu: những biến đổi đó có thể làm hai giá trị vốn khác nghĩa thành một.
+**Do not blindly apply `NFKC`, strip all diacritics, remove punctuation, or lowercase security identifiers** without an explicit requirement: such transformations can merge two genuinely distinct values into one.
 
-### 3.3. Phân biệt normalization và validation
+### 3.3. Distinguishing Normalization and Validation
 
-Normalization chuyển một giá trị có thể chấp nhận thành dạng chuẩn. Validation quyết định giá trị có hợp lệ không.
+Normalization converts an acceptable value into a canonical form. Validation decides whether a value is allowed.
 
-Ví dụ:
+Examples:
 
 ~~~text
-" API "       -> "api"     (chuẩn hóa)
-"Java"        -> "java"    (chuẩn hóa)
-"java"        -> "java"    (trùng với giá trị trước)
-"   "         -> lỗi       (chính sách từ chối blank)
-null          -> lỗi       (không phải nhãn hợp lệ)
-"admin;DROP"  -> cần kiểm theo policy
+" API "       -> "api"     (normalized)
+"Java"        -> "java"    (normalized)
+"java"        -> "java"    (duplicates previous value)
+"   "         -> error     (policy rejects blank)
+null          -> error     (not a valid tag)
+"admin;DROP"  -> check per policy
 ~~~
 
-`Set.copyOf` **không xác thực an ninh** cho input. Nó không loại injection payload, không giới hạn độ dài chuỗi hoặc số phần tử, không xử lý allowlist và cũng không thay authorization.
+`Set.copyOf` **does not perform security validation** on inputs. It does not strip injection payloads, enforce string lengths or element-count limits, check allowlists, or replace authorization.
 
-Nếu nhãn được đưa vào SQL/HTML/command line/URL, dùng **parameterized query, escaping hoặc encoding đúng ngữ cảnh** ở bước xuất, tách khỏi công việc chuẩn hóa và gộp phần tử.
+If tags are emitted into SQL, HTML, command lines, or URLs, apply **context-appropriate parameterized queries, escaping, or encoding** at the output boundary, separate from canonicalization and deduplication.
 
-### 3.4. Unicode: hai chuỗi nhìn giống nhau nhưng byte khác nhau
+### 3.4. Unicode: Two Visually Identical Strings with Different Code Units
 
 ~~~java
 String composed = "Caf\u00e9";
@@ -247,9 +247,9 @@ String decomposed = "Cafe\u0301";
 System.out.println(composed.equals(decomposed)); // false
 ~~~
 
-Ký tự `é` có thể là một code point dựng sẵn hoặc chuỗi `e` cộng combining acute mark. `String.equals` so các ký tự bên trong, nên hai cách biểu diễn **không luôn bằng nhau trước NFC**.
+The character `é` can be a single precomposed code point or `e` followed by a combining acute accent. `String.equals` compares internal code units, so the two representations **are not always equal before NFC**.
 
-Nếu policy cho phép coi chúng cùng một nhãn, áp `Normalizer.normalize(text, Normalizer.Form.NFC)` trước khi tạo tập:
+If policy treats them as the same tag, apply `Normalizer.normalize(text, Normalizer.Form.NFC)` before building the set:
 
 ~~~java
 String a = java.text.Normalizer.normalize(
@@ -259,11 +259,11 @@ String b = java.text.Normalizer.normalize(
 System.out.println(a.equals(b)); // true
 ~~~
 
-Đây là lý do một quy trình canonicalization có thể gồm nhiều hơn chỉ `strip` và `toLowerCase`.
+This shows why a canonicalization pipeline can involve more than just `strip` and `toLowerCase`.
 
-## 4. Một tập không chỉnh sửa được khác với một tập bất biến sâu
+## 4. An Unmodifiable Set Differs from a Deeply Immutable Set
 
-### 4.1. Unmodifiable collection
+### 4.1. Unmodifiable Collection
 
 ~~~java
 Set<String> tags = Set.copyOf(
@@ -272,13 +272,13 @@ Set<String> tags = Set.copyOf(
 tags.add("streams"); // UnsupportedOperationException
 ~~~
 
-Mọi phương thức thay đổi cấu trúc như `add`, `remove` và `clear` đều không được hỗ trợ bởi kết quả của `Set.copyOf`. Đây là **unmodifiable set**.
+All structural mutators such as `add`, `remove`, and `clear` are unsupported on the result of `Set.copyOf`. It is an **unmodifiable set**.
 
-Không đồng nghĩa tất cả **object được chứa** đều bất biến. Nếu phần tử là object mutable, code giữ reference tới phần tử đó vẫn có thể sửa nội dung bên trong.
+That does not mean all **contained objects** are immutable. If an element is a mutable object, code holding a reference to that element can still mutate its internal contents.
 
-### 4.2. Set.copyOf chỉ là sao chép nông (shallow copy)
+### 4.2. `Set.copyOf` Performs Only a Shallow Copy
 
-Giả sử:
+Suppose:
 
 ~~~java
 final class Box {
@@ -289,7 +289,7 @@ final class Box {
 }
 ~~~
 
-Và:
+And:
 
 ~~~java
 Box box = new Box(1);
@@ -300,22 +300,22 @@ System.out.println(
         frozen.iterator().next().value); // 2
 ~~~
 
-Tập không thể được thêm/xóa phần tử, nhưng instance `box` nằm bên trong vẫn là cùng object có field thay đổi được.
+Elements cannot be added to or removed from the set, yet the `box` instance inside remains the same object with a mutable field.
 
-Trong ví dụ này `Box` dùng equality mặc định theo identity; thay `value` không đổi `equals`/`hashCode`. **Nếu phần tử mutable có fields được dùng để tính equals/hashCode rồi bạn sửa fields khi đang nằm trong Set, hành vi tập có thể trở nên không xác định**, kể cả những phép `contains`. Không dùng mutable hash keys làm phần tử tập có vòng đời dài.
+In this example, `Box` uses default identity-based equality; changing `value` does not alter `equals`/`hashCode`. **If a mutable element has fields used in `equals`/`hashCode` and you mutate those fields while it sits in a `Set`, set behavior can become undefined**, including `contains` lookups. Never use mutable hash keys as elements in long-lived sets.
 
-### 4.3. Khi phần tử là String
+### 4.3. When Elements Are `String`
 
-`String` là immutable, nên `Set<String>` từ những canonical strings là một lựa chọn đơn giản: tập không đổi cấu trúc và mỗi phần tử không thể bị sửa nội dung tại chỗ.
+`String` is immutable, so a `Set<String>` of canonical strings is a straightforward choice: the set structure cannot change, and no element's contents can be mutated in place.
 
-Nhưng nếu phần tử là record chứa `List<String>` mutable, thì chỉ dùng record **không đủ** để đảm bảo bất biến sâu:
+However, if elements are records containing a mutable `List<String>`, merely using a record is **not enough** for deep immutability:
 
 ~~~java
 record Group(String name, List<String> members) {
 }
 ~~~
 
-Record không tự sao chép `members`. Nếu cần snapshot an toàn:
+Records do not copy `members` automatically. For a safe snapshot:
 
 ~~~java
 record Group(String name, List<String> members) {
@@ -326,9 +326,9 @@ record Group(String name, List<String> members) {
 }
 ~~~
 
-Ở đây `List.copyOf` bảo vệ cấu trúc danh sách member; vì phần tử `String` cũng immutable, độ sâu bảo vệ cho ví dụ là phù hợp. Nếu member lại chứa đối tượng mutable, cần bảo vệ/clone ở tầng sâu hơn theo mô hình dữ liệu.
+Here `List.copyOf` protects the member list structure; since `String` elements are also immutable, the protection depth fits the example. If members themselves contain mutable objects, protect or clone deeper according to the data model.
 
-### 4.4. Nguồn đổi sau khi tạo tập
+### 4.4. Source Mutated After Creating the Set
 
 ~~~java
 var source = new ArrayList<>(
@@ -340,37 +340,37 @@ System.out.println(
         frozen.contains("streams")); // false
 ~~~
 
-Đây là **snapshot cấu trúc**: thay `source` sau khi copy không thay thành viên của `frozen`. Không nhầm với một **unmodifiable view** trỏ vào collection cũ.
+This is a **structural snapshot**: mutating `source` after copying does not alter `frozen`'s membership. Do not confuse it with an **unmodifiable view** backed by the old collection.
 
-### 4.5. Trường hợp Set.copyOf có thể tái sử dụng object
+### 4.5. Cases Where `Set.copyOf` May Reuse an Object
 
-Nếu truyền một `Set` đã không chỉnh sửa được:
+If passed an already-unmodifiable `Set`:
 
 ~~~java
 Set<String> first = Set.of("api", "java");
 Set<String> second = Set.copyOf(first);
 ~~~
 
-Implementation có thể không tạo thêm instance. **Không assert `first == second` hoặc `first != second`**: không phải điều kiện của contract.
+The implementation may skip allocating another instance. **Do not assert `first == second` or `first != second`**: neither is part of the contract.
 
-Các unmodifiable sets được tạo bằng factory được coi là **value-based**; không dùng identity của kết quả làm khóa logic, và không dùng instance ấy như monitor khóa của `synchronized`. Dựa vào `equals` và dữ liệu thật của tập.
+Unmodifiable sets created by factory methods are **value-based**; do not use result identity as a logic key, and do not use the instance as a `synchronized` lock monitor. Rely on `equals` and the actual contents of the set.
 
-## 5. Không có thứ tự duyệt: ổn định ý nghĩa, không ổn định cách in
+## 5. No Iteration Order: Stable Meaning, Unstable Printing
 
-### 5.1. Đừng so Set.toString() với một chuỗi cố định
+### 5.1. Do Not Compare `Set.toString()` Against a Fixed String
 
 ~~~java
 Set<String> tags = Set.copyOf(
         List.of("z", "a", "m"));
 
-System.out.println(tags); // Thứ tự không được bảo đảm
+System.out.println(tags); // Order is not guaranteed
 ~~~
 
-Bản JDK hoặc lần chạy khác có thể xuất hiện `[a, m, z]`, `[z, m, a]` hoặc thứ tự khác. Với những factory sets hiện đại, tài liệu Oracle cũng mô tả việc thứ tự duyệt có thể được thay đổi/ngẫu nhiên hóa để bộc lộ code phụ thuộc thứ tự.
+Different JDK versions or runs may print `[a, m, z]`, `[z, m, a]`, or another order. For modern factory sets, Oracle's documentation notes that iteration order can change or be randomized to expose order-dependent code.
 
-**Tập giá trị không có thứ tự logic.** Thứ tự trong output phải do code quyết định ở một bước riêng.
+**A set of values has no logical order.** Any output order must be established explicitly by your code in a separate step.
 
-### 5.2. Muốn thứ tự chữ cái cố định
+### 5.2. Wanting Fixed Alphabetical Order
 
 ~~~java
 Set<String> tags = Set.copyOf(
@@ -380,9 +380,9 @@ System.out.println(new TreeSet<>(tags));
 // [a, m, z]
 ~~~
 
-`TreeSet` duyệt theo natural ordering của `String`, nên phần hiển thị có thứ tự xác định theo ký tự. Đầu ra trên là đúng với các ký tự ASCII trong ví dụ.
+`TreeSet` iterates according to `String`'s natural ordering, giving deterministic character-based display output. The output above holds for the ASCII characters in the example.
 
-Hoặc trả về danh sách đã sắp xếp:
+Or return a sorted list:
 
 ~~~java
 List<String> ordered = tags.stream()
@@ -390,11 +390,11 @@ List<String> ordered = tags.stream()
         .toList();
 ~~~
 
-`Stream.toList()` xuất hiện từ Java 16 và trả danh sách không chỉnh sửa được; ví dụ của bài chọn Java 17+ nên dùng được. Nếu target Java 10, thay bằng cách sắp xếp trên một `ArrayList` sau khi copy; **không nhầm tính năng thêm sau Java 10 với API `Set.copyOf` vốn đã có từ Java 10**.
+`Stream.toList()` appeared in Java 16 and returns an unmodifiable list; this lesson's runnable demo targets Java 17+, so it works there. If targeting Java 10, sort an `ArrayList` after copying instead; **do not confuse features added after Java 10 with the `Set.copyOf` API introduced in Java 10**.
 
-### 5.3. Muốn giữ thứ tự xuất hiện lần đầu
+### 5.3. Wanting to Preserve First-Appearance Order
 
-Nếu hợp đồng dữ liệu là “giữ thứ tự nhãn hợp lệ xuất hiện lần đầu”, `Set.copyOf` **không phải nơi bảo đảm thứ tự đó**. Có thể dùng:
+If the data contract is "preserve the order in which valid tags first appeared," `Set.copyOf` **is not the tool that guarantees that order**. You can use:
 
 ~~~java
 LinkedHashSet<String> ordered = new LinkedHashSet<>();
@@ -406,44 +406,44 @@ Set<String> view = Collections.unmodifiableSet(
         new LinkedHashSet<>(ordered));
 ~~~
 
-`LinkedHashSet` duy trì thứ tự chèn. `Collections.unmodifiableSet` bọc một bản sao riêng nên, nếu không leak reference tới bản sao đó, caller không thể đổi cấu trúc qua view.
+`LinkedHashSet` preserves insertion order. `Collections.unmodifiableSet` wraps a private copy so, without leaking a reference to that copy, callers cannot mutate its structure through the view.
 
-Không viết `Set.copyOf(ordered)` rồi kỳ vọng giữ insertion order: `Set.copyOf` không bảo đảm điều ấy.
+Do not write `Set.copyOf(ordered)` expecting insertion order to be preserved: `Set.copyOf` makes no such guarantee.
 
-**Trường hợp cần JSON array có thứ tự xác định:** thường chuyển thành `List` đã sắp xếp hoặc giữ thứ tự chèn theo yêu cầu; đừng dùng một Set không có order làm format chuẩn đầu ra.
+**When a JSON array needs deterministic order:** convert to a sorted `List` or preserve insertion order as required; do not rely on an unordered `Set` as a canonical output format.
 
-## 6. So sánh các API Set phổ biến hiện nay
+## 6. Comparing Common Modern `Set` APIs
 
-| API | Nguồn đầu vào | Gặp trùng | Cho sửa cấu trúc? | Thứ tự |
+| API | Input source | On duplicate | Mutable structure? | Order |
 | --- | --- | --- | --- | --- |
-| `Set.of("a", "b")` | Giá trị khai báo trực tiếp | Ném `IllegalArgumentException` nếu bằng nhau | Không | Không bảo đảm |
-| `Set.copyOf(collection)` | Collection hiện có | Gộp, giữ đại diện bất kỳ | Không | Không bảo đảm |
-| `new HashSet<>(collection)` | Collection hiện có | Gộp | Có | Không bảo đảm |
-| `new LinkedHashSet<>(collection)` | Collection hiện có | Gộp | Có | Theo insertion order |
-| `new TreeSet<>(collection)` | Collection hiện có | Gộp theo comparator/natural order | Có | Theo comparator |
-| `Collections.unmodifiableSet(existing)` | Set hiện có | Do backing Set quyết định | Không qua view | Do backing Set |
-| `Collectors.toUnmodifiableSet()` | Stream | Gộp, giữ đại diện bất kỳ | Không | Không bảo đảm |
-| `List.copyOf(collection)` | Collection hiện có | **Không gộp** | Không | Theo vị trí nguồn |
+| `Set.of("a", "b")` | Directly supplied elements | Throws `IllegalArgumentException` if equal | No | Not guaranteed |
+| `Set.copyOf(collection)` | Existing `Collection` | Collapses, keeps arbitrary representative | No | Not guaranteed |
+| `new HashSet<>(collection)` | Existing `Collection` | Collapses | Yes | Not guaranteed |
+| `new LinkedHashSet<>(collection)` | Existing `Collection` | Collapses | Yes | Insertion order |
+| `new TreeSet<>(collection)` | Existing `Collection` | Collapses per comparator/natural order | Yes | Per comparator |
+| `Collections.unmodifiableSet(existing)` | Existing `Set` | Determined by backing `Set` | Not via view | Per backing `Set` |
+| `Collectors.toUnmodifiableSet()` | `Stream` | Collapses, keeps arbitrary representative | No | Not guaranteed |
+| `List.copyOf(collection)` | Existing `Collection` | **Does not collapse** | No | Per source positions |
 
-### 6.1. Set.of là công cụ cho các hằng số đã biết
+### 6.1. `Set.of` Is for Known Constants
 
 ~~~java
 Set<String> valid = Set.of("draft", "active", "closed");
 ~~~
 
-Phù hợp khi tự code một tập hằng không trùng và không null. Có lợi khi duplicate là lỗi lập trình cần phát hiện ngay.
+Appropriate when hardcoding a duplicate-free, null-free constant set. Useful when a duplicate is a programming mistake that should fail immediately.
 
-### 6.2. Set.copyOf là công cụ đóng băng dữ liệu đã xử lý
+### 6.2. `Set.copyOf` Is for Freezing Processed Data
 
 ~~~java
 var normalized = new ArrayList<String>();
-// Một pipeline validation/normalization đã điền dữ liệu.
+// A validation/normalization pipeline populates the data.
 Set<String> result = Set.copyOf(normalized);
 ~~~
 
-Phù hợp khi đầu vào là danh sách có thể trùng và muốn **tập kết quả không được sửa cấu trúc**.
+Appropriate when the input is a list that may contain duplicates and you want a **structurally unmodifiable result set**.
 
-### 6.3. Collections.unmodifiableSet có thể chỉ là một view
+### 6.3. `Collections.unmodifiableSet` May Be Just a View
 
 ~~~java
 var mutable = new HashSet<String>();
@@ -456,42 +456,42 @@ mutable.add("api");
 System.out.println(view.contains("api")); // true
 ~~~
 
-View không cho `view.add` nhưng vẫn phản ánh thay đổi của `mutable`. Đây là sự khác biệt quan trọng với snapshot cấu trúc mà `Set.copyOf` tạo từ collection mutable.
+The view rejects `view.add`, yet still reflects edits made to `mutable`. This is the key difference from the structural snapshot `Set.copyOf` creates from a mutable collection.
 
-Nếu cần giữ insertion order nhưng vẫn muốn defensive copy, tạo bản `LinkedHashSet` **mới** rồi bọc nó trong unmodifiable view mà không công bố backing reference.
+If you need insertion order plus a defensive copy, create a **new** `LinkedHashSet` and wrap it in an unmodifiable view without exposing the backing reference.
 
-### 6.4. Set.copyOf không cần stream collector
+### 6.4. `Set.copyOf` Needs No Stream Collector
 
-Nếu đã có một collection cuối cùng:
+If you already have a final collection:
 
 ~~~java
 Set<String> immutable =
         Set.copyOf(normalizedValues);
 ~~~
 
-thì không cần chuyển qua `stream().collect(Collectors.toSet())` rồi mới copy chỉ vì muốn dùng Stream API. Ngược lại, nếu toàn bộ xử lý đang là stream pipeline, có thể kết thúc bằng `Collectors.toUnmodifiableSet()` (Java 10), với cùng yêu cầu null/equals và không có thứ tự bảo đảm.
+you do not need `stream().collect(Collectors.toSet())` before copying just to use the Stream API. Conversely, if the entire workflow is already a stream pipeline, you can terminate with `Collectors.toUnmodifiableSet()` (Java 10), with the same null/equality rules and unguaranteed order.
 
-### 6.5. TreeSet không thay thế equality của Set.copyOf
+### 6.5. `TreeSet` Does Not Replace `Set.copyOf` Equality
 
-`TreeSet` dùng comparator/natural ordering để quyết định hai phần tử có cùng một vị trí logic hay không. Nếu comparator **không nhất quán với equals**, cách nó gộp phần tử có thể khác `Set.copyOf`.
+`TreeSet` uses a comparator or natural ordering to decide whether two elements occupy the same logical slot. If the comparator is **inconsistent with `equals`**, the way it collapses elements can differ from `Set.copyOf`.
 
-Do đó đừng dùng một `TreeSet<>(caseInsensitiveComparator)` để gộp xong rồi mong `Set.copyOf` tự phục hồi những giá trị đã bị comparator bỏ. Hãy chọn rõ **chính sách canonicalization** hoặc comparator/equality tương thích với contract nghiệp vụ trước.
+Therefore, do not collapse items with a `TreeSet<>(caseInsensitiveComparator)` and expect `Set.copyOf` to restore values dropped by the comparator. Explicitly choose a **canonicalization policy** or a comparator/equality pair aligned with the business contract beforehand.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: pipeline chuẩn hóa, snapshot và kiểm thử
+## 7. Complete Java 17+ Program: Canonicalization, Snapshot, and Verification Pipeline
 
-Đây là ví dụ chạy độc lập, phù hợp với yêu cầu thực hành tổng hợp. Chương trình chứng minh:
+This is a standalone runnable example suited to the hands-on project. The program demonstrates:
 
-- Chuẩn hóa `strip`, `toLowerCase(Locale.ROOT)` và Unicode NFC.
-- `Set.copyOf` gộp duplicate theo `String.equals`.
-- Nguồn `ArrayList` đổi sau khi copy không ảnh hưởng membership.
-- Set không cho thêm phần tử.
-- Collection chứa null bị từ chối.
-- Nhãn rỗng/blank bị validation từ chối.
-- `Set.of` khác `Set.copyOf` khi gặp duplicate.
-- Thứ tự hiển thị được tạo bằng `TreeSet`, không dựa vào iteration order.
-- Unmodifiable set không đồng nghĩa bất biến sâu nếu chứa object mutable.
+- Normalization via `strip`, `toLowerCase(Locale.ROOT)`, and Unicode NFC.
+- `Set.copyOf` collapsing duplicates per `String.equals`.
+- Source `ArrayList` modifications after copying not affecting membership.
+- The set rejecting element additions.
+- A collection containing `null` being rejected.
+- Blank/empty tags being rejected by validation.
+- `Set.of` differing from `Set.copyOf` on duplicates.
+- Display order created with `TreeSet`, without relying on iteration order.
+- Unmodifiable set not equating to deep immutability when holding mutable objects.
 
-Lưu tệp **`CanonicalTagsDemo.java`** theo UTF-8:
+Save **`CanonicalTagsDemo.java`** as UTF-8:
 
 ~~~java
 import java.text.Normalizer;
@@ -634,14 +634,14 @@ public final class CanonicalTagsDemo {
 }
 ~~~
 
-### 7.1. Biên dịch và chạy trên JDK 17+
+### 7.1. Compile and Run on JDK 17+
 
 ~~~bash
 javac --release 17 -encoding UTF-8 CanonicalTagsDemo.java
 java CanonicalTagsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 canonical=[api, java, streams]
@@ -659,54 +659,54 @@ unicodeMerged=true
 mutableElementVisible=true
 ~~~
 
-Vì chương trình chỉ in Set dưới dạng đã được `new TreeSet<>(tags)` sắp xếp và không in danh sách trực tiếp từ `Set.copyOf`, stdout ở trên **không phụ thuộc thứ tự duyệt Set**.
+Because the program prints the set only after sorting with `new TreeSet<>(tags)` and never prints `Set.copyOf` directly, the stdout above **does not depend on `Set` iteration order**.
 
-### 7.2. Giải thích kết quả theo từng bước
+### 7.2. Step-by-Step Result Explanation
 
-**canonical=[api, java, streams]**: sáu giá trị input đã chuẩn hóa thành ba canonical strings. `TreeSet` chỉ phục vụ hiển thị ổn định; bộ dữ liệu chính vẫn là `Set.copyOf` không chỉnh sửa được.
+**canonical=[api, java, streams]**: the six input values normalized into three canonical strings. `TreeSet` only serves stable display; the primary dataset remains the unmodifiable `Set.copyOf`.
 
-**count=3**: sau normalization, duplicate strings có `equals==true` được gộp.
+**count=3**: after normalization, duplicate strings with `equals == true` are collapsed.
 
-**containsJava=true**: lookup `"  JAVA  "` cũng được đi qua `normalizeToken` trước khi gọi `contains`; nếu không chuẩn hóa khóa tra cứu thì có thể trả false sai với ý nghĩa nghiệp vụ.
+**containsJava=true**: the lookup `"  JAVA  "` also goes through `normalizeToken` before calling `contains`; without normalizing the lookup key, it could return `false`, violating business meaning.
 
-**equalsSet=true**: `Set.equals` không phụ thuộc iteration order; hai set có cùng các phần tử được xem là bằng nhau.
+**equalsSet=true**: `Set.equals` is independent of iteration order; two sets with identical elements are equal.
 
-**sourceSize=7 / snapshotUnaffected=true**: thay source list sau khi tạo snapshot không thêm giá trị vào `tags`.
+**sourceSize=7 / snapshotUnaffected=true**: mutating the source list after snapshot creation does not add the value to `tags`.
 
-**mutationRejected=true**: lệnh `tags.add("extra")` ném `UnsupportedOperationException`, được bắt và chuyển thành giá trị kiểm chứng.
+**mutationRejected=true**: `tags.add("extra")` throws `UnsupportedOperationException`, which is caught and converted into a verification flag.
 
-**copyOfDuplicatesCollapsed=true**: hai chuỗi `"a"` được gộp thành một; `Set.copyOf` không coi duplicate là lỗi.
+**copyOfDuplicatesCollapsed=true**: the two `"a"` strings collapse into one; `Set.copyOf` does not treat duplicates as an error.
 
-**setOfDuplicateRejected=true**: `Set.of("a", "a")` là lời gọi factory có duplicate literal và ném `IllegalArgumentException`.
+**setOfDuplicateRejected=true**: `Set.of("a", "a")` is a factory call with literal duplicates and throws `IllegalArgumentException`.
 
-**nullRejected=true**: `Arrays.asList("a", null)` là một collection hợp lệ chứa null; `Set.copyOf` từ chối nó.
+**nullRejected=true**: `Arrays.asList("a", null)` is a valid collection containing `null`; `Set.copyOf` rejects it.
 
-**blankRejected=true**: đây là **chính sách của `normalizeToken`**, không phải cơ chế tự động của `Set.copyOf`. Một chuỗi `""` hoặc `"   "` không phải null và vẫn có thể là phần tử Set nếu code không tự từ chối.
+**blankRejected=true**: this is **`normalizeToken`'s policy**, not an automatic feature of `Set.copyOf`. A `""` or `"   "` string is non-null and can still be a `Set` element unless your code rejects it.
 
-**unicodeMerged=true**: hai cách biểu diễn chữ `é` trước NFC được đưa về cùng dạng chuẩn, nên Set gộp.
+**unicodeMerged=true**: both representations of `é` before NFC are converted to the same canonical form, so the `Set` merges them.
 
-**mutableElementVisible=true**: tập không cho thêm/xóa `Box` nhưng không đóng băng `box.value`. Đây là ví dụ giải thích giới hạn shallow immutability.
+**mutableElementVisible=true**: the set forbids adding/removing `Box`, yet does not freeze `box.value`. This demonstrates the shallow-immutability limit.
 
-### 7.3. Những điều ví dụ cố tình không làm
+### 7.3. What This Example Intentionally Omits
 
-- Không đo timing/performance vì không có ngưỡng cố định đúng cho mọi JVM.
-- Không dựa vào class implementation nội bộ của tập (ví dụ `ImmutableCollections.SetN`).
-- Không xét object identity của kết quả copy.
-- Không suy order từ `hashCode` hay JDK version.
-- Không dùng API không công khai hoặc cấu hình JVM cũ đã legacy.
-- Không coi normalization đồng nghĩa với xác thực dữ liệu bảo mật.
-- Không lấy ngẫu nhiên dữ liệu hoặc truy cập mạng/đồng hồ, nên stdout kiểm được bằng mắt và CI.
+- Does not measure timing/performance because there is no single threshold valid across all JVMs.
+- Does not rely on internal set implementation classes (such as `ImmutableCollections.SetN`).
+- Does not inspect object identity of the copied result.
+- Does not infer ordering from `hashCode` or JDK version.
+- Does not use non-public APIs or legacy JVM flags.
+- Does not treat normalization as security input validation.
+- Does not use random data, network calls, or the system clock, making stdout verifiable by inspection and in CI.
 
-## 8. Đưa pipeline vào ứng dụng: value object và defensive copy
+## 8. Integrating the Pipeline into Applications: Value Objects and Defensive Copies
 
-### 8.1. Đặt quy tắc tại boundary
+### 8.1. Enforcing Rules at the Boundary
 
-Một hướng thiết kế rõ ràng là chỉ cho lớp ứng dụng truy cập **canonical Set<String>** qua một factory/service:
+A clean design lets application layers obtain a **canonical `Set<String>`** only through a factory or service:
 
 ~~~java
 static Set<String> canonicalize(
         Collection<String> source) {
-    // Kiểm input và normalize từng phần tử.
+    // Validate input and normalize each element.
     List<String> normalized = new ArrayList<>();
     for (String item : Objects.requireNonNull(source)) {
         normalized.add(normalizeToken(item));
@@ -715,24 +715,24 @@ static Set<String> canonicalize(
 }
 ~~~
 
-**Đây là đoạn minh họa bên trong một class có các imports và phương thức `normalizeToken` như chương trình đầy đủ ở mục 7.** Nó không phải ví dụ chạy độc lập.
+**This is an illustrative snippet inside a class defining imports and `normalizeToken` as in the full program in Section 7.** It is not a standalone runnable example.
 
-Phân tách boundary giúp các phần còn lại của ứng dụng có thể tin tưởng những bất biến:
+Boundary separation lets the rest of the application trust these invariants:
 
 ~~~text
 tags != null
-không có null members
-không có blank members
-mọi member là canonical string
-không có duplicate theo equals
-không thể thêm hoặc xóa member từ bên ngoài
+no null members
+no blank members
+every member is a canonical string
+no duplicates per equals
+cannot add or remove members from outside
 ~~~
 
-Nhưng cần bảo đảm mọi đầu vào tạo entity đều đi qua boundary đó. Nếu nơi khác tự dùng `Set.copyOf(raw)` mà bỏ normalization, hệ thống có thể lưu những tập “không sửa được nhưng chưa chuẩn”.
+Ensure every input creating the entity passes through that boundary. If another path calls `Set.copyOf(raw)` directly and skips normalization, the system can store "unmodifiable yet uncanonicalized" sets.
 
-### 8.2. Constructor của record có thể defensive copy
+### 8.2. Record Constructors Can Defensively Copy
 
-Ví dụ thiết kế dữ liệu bất biến ở mức cấu trúc:
+Example of structurally immutable data design:
 
 ~~~java
 record SearchOptions(Set<String> tags) {
@@ -743,18 +743,18 @@ record SearchOptions(Set<String> tags) {
 }
 ~~~
 
-Compact constructor gán lại tham số `tags`; record lưu giá trị đã defensive-copy, không giữ reference tới một mutable set mà caller có thể sửa cấu trúc. Tuy nhiên:
+The compact constructor reassigns the `tags` parameter; the record stores the defensively copied value without retaining a reference to a mutable set the caller could modify structurally. However:
 
-- Constructor này **chỉ copy**, không thực hiện lowercase/strip/Unicode normalization.
-- Nếu muốn canonical strings, nên truyền tập đã chuẩn hóa từ một factory rõ ràng.
-- Một bản Set không chỉnh sửa được chứa objects mutable vẫn có vấn đề shallow immutability.
-- Record có thể chứa reference tới một value-based Set được JVM reuse; đừng dùng identity của nó như khóa business.
+- This constructor **only copies**; it does not perform lowercasing, stripping, or Unicode normalization.
+- If canonical strings are required, pass an already-canonicalized set from an explicit factory.
+- An unmodifiable `Set` holding mutable objects still has shallow-immutability concerns.
+- The record may hold a reference to a value-based `Set` reused by the JVM; do not use its identity as a business key.
 
-### 8.3. Cập nhật tập theo phong cách copy-on-write
+### 8.3. Copy-on-Write Style Set Updates
 
-Khi Set đã unmodifiable, không thể gọi `tags.add("new")` để thay đổi nó.
+Once a `Set` is unmodifiable, you cannot call `tags.add("new")` to mutate it.
 
-Một cách an toàn là tạo **tập mới**:
+A safe approach is creating a **new set**:
 
 ~~~java
 Set<String> current =
@@ -766,13 +766,13 @@ nextMutable.add("streams");
 Set<String> next = Set.copyOf(nextMutable);
 ~~~
 
-`current` không đổi; `next` chứa ba phần tử. Đây là kiểu cập nhật thích hợp khi trạng thái thay đổi không thường xuyên hoặc muốn giữ các snapshots riêng.
+`current` is unchanged; `next` holds three elements. This update style fits when state changes infrequently or distinct snapshots are desired.
 
-Với workload cập nhật liên tục và kích thước tập rất lớn, copy toàn bộ mỗi lần có thể tốn kém. Khi đó dùng mutable set được bảo vệ bởi cơ chế đồng bộ phù hợp, hoặc cấu trúc persistent data structure chuyên dụng; chỉ tạo immutable snapshot ở boundary cần thiết.
+For workloads with continuous updates and very large sets, copying the whole set every time can be expensive. In those cases, use a mutable set guarded by appropriate synchronization, or a specialized persistent data structure, and create immutable snapshots only at necessary boundaries.
 
-### 8.4. Tại sao không đưa Set.copyOf vào mọi vòng lặp?
+### 8.4. Why Avoid Calling `Set.copyOf` Inside Every Loop Iteration?
 
-Sai về hiệu năng nếu không cần snapshot mỗi bước:
+Inefficient when a per-step snapshot is unnecessary:
 
 ~~~java
 Set<String> current = Set.of();
@@ -783,7 +783,7 @@ for (String value : incoming) {
 }
 ~~~
 
-Với nhiều phần tử, quy trình tạo liên tục những bản set trung gian không cần thiết. Thường tốt hơn:
+With many elements, this allocates unnecessary intermediate sets on every iteration. Better:
 
 ~~~java
 Set<String> working = new HashSet<>();
@@ -793,29 +793,29 @@ for (String value : incoming) {
 Set<String> frozen = Set.copyOf(working);
 ~~~
 
-Như vậy chỉ đóng băng **một lần khi đã xây dựng xong**. Code sử dụng `Set.copyOf` để xác định ownership và mutability boundary, không như một phép làm đẹp cú pháp lặp lại.
+This freezes **once when construction is complete**. Code uses `Set.copyOf` to establish ownership and mutability boundaries, not as repetitive syntactic polish.
 
-## 9. Khi dữ liệu trùng là lỗi, không được gộp âm thầm
+## 9. When Duplicates Are Errors, Do Not Collapse Silently
 
-### 9.1. Gộp nhãn tìm kiếm và kiểm định ID khác nhau
+### 9.1. Collapsing Search Tags vs. Validating Unique IDs
 
-Nhãn tìm kiếm:
+Search tags:
 
 ~~~text
 " Java ", "java", "JAVA"
-=> "java" là kết quả mong muốn.
+=> "java" is the desired result.
 ~~~
 
-Danh sách **mã định danh được yêu cầu duy nhất**:
+A list of **identifiers required to be unique**:
 
 ~~~text
 "acct-001", "acct-001"
-=> có thể phải báo lỗi "duplicate account ID".
+=> may need to report an error "duplicate account ID".
 ~~~
 
-Nếu business rule yêu cầu **phát hiện** duplicate, `Set.copyOf` vẫn tạo một Set duy nhất và **không báo lỗi**. Vì vậy phải kiểm trước khi tạo tập hoặc so sánh với quy tắc cardinality rõ ràng.
+When business rules require **detecting** duplicates, `Set.copyOf` still produces a deduplicated `Set` and **reports no error**. Therefore, check before creating the set or compare against an explicit cardinality rule.
 
-Ví dụ kiểm duplicate sau normalize:
+Example checking for duplicates after normalization:
 
 ~~~java
 List<String> normalized = raw.stream()
@@ -830,13 +830,13 @@ if (unique.size() != normalized.size()) {
 }
 ~~~
 
-Đây là đoạn code minh họa nằm trong phạm vi class nơi đã định nghĩa `normalizeToken` và imports thích hợp. Với dữ liệu lớn, nếu cần báo **phần tử nào trùng**, hãy dùng `Map<String, ...>` để ghi vị trí/nguồn của từng canonical key.
+This snippet sits within a class defining `normalizeToken` and proper imports. For large datasets, if you need to report **which elements collided**, use a `Map<String, ...>` to record positions or sources for each canonical key.
 
-**Độ dài khác nhau** sau khi Set.copyOf được tạo cho biết đã có duplicate theo equality. Nhưng để báo xung đột chính xác, cần preserve metadata đầu vào trước khi gộp.
+**A size mismatch** after `Set.copyOf` reveals that duplicates existed per equality. To report conflicts precisely, preserve input metadata before collapsing.
 
-### 9.2. Chọn đại diện có ý nghĩa
+### 9.2. Selecting a Meaningful Representative
 
-Giả sử cùng một `id` có nhiều display labels. Nếu ưu tiên tên đầu tiên, dùng logic như:
+Suppose the same `id` has multiple display labels. To prefer the first-seen label, use logic like:
 
 ~~~java
 Map<String, String> firstDisplay = new LinkedHashMap<>();
@@ -847,21 +847,21 @@ for (String original : rawLabels) {
 Set<String> keys = Set.copyOf(firstDisplay.keySet());
 ~~~
 
-`putIfAbsent` quy định rõ giữ value đầu tiên cho mỗi canonical key. `Set.copyOf` cuối cùng chỉ đóng băng **tập khóa**; nó không tự chọn display label.
+`putIfAbsent` explicitly keeps the first value for each canonical key. The final `Set.copyOf` only freezes the **key set**; it does not choose the display label itself.
 
-Cần xác định xử lý các trường hợp null/blank và quyền sở hữu mutable values trước khi triển khai thật. Và nếu cần giữ thứ tự các khóa như nguồn, đừng chuyển sang `Set.copyOf` để kỳ vọng thứ tự; có thể công bố ordered list riêng.
+Define handling for null/blank cases and mutable value ownership before production use. And if key order must match the source, do not rely on `Set.copyOf` for ordering; expose an ordered list separately.
 
-### 9.3. Case folding không phải giải pháp bảo mật tổng quát
+### 9.3. Case Folding Is Not a General Security Solution
 
-`toLowerCase(Locale.ROOT)` là lựa chọn hợp lý cho ví dụ tags không phân biệt hoa/thường, nhưng không tự bảo đảm hai tên người dùng có nghĩa tương đương về ngôn ngữ hoặc ngăn Unicode confusables.
+`toLowerCase(Locale.ROOT)` is reasonable for case-insensitive tags, but does not guarantee linguistic equivalence of usernames or prevent Unicode confusables.
 
-Với thông tin đăng nhập, domain names quốc tế hóa, file paths hay IDs phân biệt chữ hoa/thường, policy phải được định nghĩa riêng và kiểm theo tiêu chuẩn domain. Không copy nguyên pipeline tags cho mọi loại dữ liệu.
+For credentials, internationalized domain names, file paths, or case-sensitive IDs, define domain-specific policies and validate against domain standards. Do not copy the tag pipeline blindly to every kind of data.
 
-## 10. Đồng bộ hóa, thread safety và chia sẻ dữ liệu
+## 10. Synchronization, Thread Safety, and Data Sharing
 
-### 10.1. Dùng Set.copyOf để công bố cấu hình chỉ đọc
+### 10.1. Using `Set.copyOf` to Publish Read-Only Configuration
 
-Một tập nhãn immutable cấu trúc, chứa các `String` immutable, thích hợp làm dữ liệu shared read-only sau khi được công bố an toàn giữa các threads.
+A structurally immutable set containing immutable `String` elements works well as shared read-only data once safely published across threads.
 
 ~~~java
 final class ServiceSettings {
@@ -877,13 +877,13 @@ final class ServiceSettings {
 }
 ~~~
 
-Đoạn này minh họa cấu trúc, không bao gồm imports/validation. Bản Set không thể bị caller đổi cấu trúc qua reference được trả.
+This snippet illustrates structure without imports or validation. Callers cannot alter the `Set` structure through the returned reference.
 
-Nhưng **safe publication** của object chứa nó vẫn phải đúng nguyên tắc Java Memory Model. `Set.copyOf` không thay `volatile`, `final` publication, synchronization hoặc concurrent update coordination nếu settings object được thay thế khi nhiều threads đang chạy.
+However, **safe publication** of the containing object must still follow Java Memory Model rules. `Set.copyOf` does not replace `volatile`, `final` publication, synchronization, or concurrent update coordination when settings objects are replaced across threads.
 
-### 10.2. Nếu cấu hình thay đổi tại runtime
+### 10.2. If Configuration Changes at Runtime
 
-Có thể dùng pattern tạo snapshot mới rồi thay reference theo cơ chế an toàn:
+You can build a new snapshot and swap the reference safely:
 
 ~~~java
 private volatile Set<String> activeTags = Set.of();
@@ -894,40 +894,40 @@ void replaceTags(Collection<String> newRaw) {
 }
 ~~~
 
-Đoạn này nằm trong một class có `normalizeTags` phù hợp. Một thread đọc `activeTags` sẽ thấy **một snapshot Set hoàn chỉnh**, thay vì collection bị sửa từng phần trong lúc đang duyệt.
+This snippet sits in a class with an appropriate `normalizeTags` method. A thread reading `activeTags` sees **a complete `Set` snapshot**, rather than a collection being mutated mid-traversal.
 
-Nếu cập nhật dựa trên trạng thái cũ và cần tránh mất cập nhật từ nhiều writers, chỉ `volatile` là chưa đủ để cung cấp atomic read-modify-write: có thể cần `AtomicReference`/CAS, khóa hoặc transaction.
+If updates depend on prior state and must prevent lost updates from multiple writers, `volatile` alone does not provide atomic read-modify-write: you may need `AtomicReference`/CAS, locks, or transactions.
 
-### 10.3. Không sửa collection nguồn đồng thời khi copy
+### 10.3. Do Not Mutate the Source Collection Concurrently While Copying
 
-`Set.copyOf` không phải cơ chế chụp snapshot nguyên tử của một collection đang bị thread khác sửa không đồng bộ. Nếu `ArrayList` nguồn bị thay đổi trong khi đang iterate/copy, có thể có lỗi concurrency hoặc dữ liệu không nhất quán tùy implementation.
+`Set.copyOf` is not an atomic snapshot mechanism for a collection being modified concurrently by another thread without synchronization. If a source `ArrayList` is mutated during iteration/copying, concurrency errors or inconsistent data can occur depending on the implementation.
 
-Cần tạo một snapshot được đồng bộ đúng, khóa nguồn hoặc dùng cấu trúc/concurrency contract phù hợp. Khi đã có một unmodifiable set chứa phần tử immutable, nhiều readers có thể sử dụng thuận tiện.
+Take a properly synchronized snapshot, lock the source, or use a collection/concurrency contract suited to the task. Once an unmodifiable set of immutable elements is built, many readers can use it conveniently.
 
-### 10.4. Tránh khóa theo factory Set
+### 10.4. Avoid Synchronizing on a Factory Set
 
-Các factory collections có đặc tính **value-based**; không dựa vào identity hay `synchronized(set)` trên một instance `Set.copyOf` như monitor chung của ứng dụng. Dùng lock object có identity ổn định hoặc một primitive synchronization rõ ràng.
+Factory collections are **value-based**; do not rely on identity or `synchronized(set)` on a `Set.copyOf` instance as a shared application monitor. Use a lock object with stable identity or an explicit synchronization primitive.
 
-## 11. Kiểm thử tập chuẩn hóa: bất biến thay vì thứ tự
+## 11. Testing Canonicalized Sets: Invariants Instead of Order
 
-### 11.1. Kiểm các ca quan trọng
+### 11.1. Testing Important Cases
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 | --- | --- |
-| `List.of()` | Set rỗng, unmodifiable |
-| `["a", "a", "b"]` | Hai giá trị `a`, `b` |
-| `[" Java ", "JAVA"]` với normalization | Một `java` |
-| `["Café", "Cafe\\u0301"]` với NFC | Một canonical `café` |
-| Collection chứa null | `NullPointerException` hoặc lỗi domain đã định nghĩa |
-| Nhãn chỉ có whitespace | `IllegalArgumentException` nếu policy cấm |
-| Nguồn bị thêm phần tử sau copy | Snapshot không thay membership |
-| Cố gọi `result.add(...)` | `UnsupportedOperationException` |
-| Kết quả được in theo thứ tự | Chỉ ổn định sau khi sort |
-| Phần tử mutable bị sửa | Nội dung phần tử có thể đổi; không phải deep immutable |
+| `List.of()` | Empty, unmodifiable `Set` |
+| `["a", "a", "b"]` | Two values `a`, `b` |
+| `[" Java ", "JAVA"]` with normalization | Single `java` |
+| `["Café", "Cafe\\u0301"]` with NFC | Single canonical `café` |
+| Collection containing `null` | `NullPointerException` or defined domain error |
+| Whitespace-only tag | `IllegalArgumentException` if policy forbids |
+| Element added to source after copy | Snapshot membership unchanged |
+| Attempt calling `result.add(...)` | `UnsupportedOperationException` |
+| Result printed in order | Deterministic only after sorting |
+| Mutable element mutated | Element contents can change; not deeply immutable |
 
-### 11.2. Viết assertions không phụ thuộc thứ tự
+### 11.2. Writing Order-Independent Assertions
 
-Nên:
+Do:
 
 ~~~java
 Set<String> actual = Set.copyOf(
@@ -937,23 +937,23 @@ assert actual.equals(Set.of("a", "b"));
 assert actual.size() == 2;
 ~~~
 
-Không nên:
+Do not:
 
 ~~~java
 assert actual.toString().equals("[a, b]");
 ~~~
 
-Một JVM có thể duyệt theo thứ tự khác. **Đặc biệt trong CI**, đừng để test chỉ chạy được trên máy developer vì hash seed/iteration order tình cờ giống.
+Another JVM may iterate in a different order. **Especially in CI**, never ship tests that pass on a developer's machine solely by coincidence of hash seeds or iteration order.
 
-### 11.3. Test chuẩn hóa có tính idempotent
+### 11.3. Testing Normalization Idempotence
 
-Một canonicalization function tốt thường nên thỏa:
+A well-behaved canonicalization function should generally satisfy:
 
 ~~~text
 normalize(normalize(x)) == normalize(x)
 ~~~
 
-theo equality, đối với giá trị hợp lệ thuộc domain đã định nghĩa. Có thể test:
+under equality, for valid values in the defined domain. You can test:
 
 ~~~java
 String first = normalizeToken("  Java ");
@@ -961,7 +961,7 @@ String second = normalizeToken(first);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Thao tác `Set.copyOf` cũng ổn định về **giá trị set** khi áp lại cho một unmodifiable set:
+`Set.copyOf` is also stable in **set value** when re-applied to an unmodifiable set:
 
 ~~~java
 Set<String> first = Set.copyOf(values);
@@ -969,88 +969,88 @@ Set<String> again = Set.copyOf(first);
 System.out.println(first.equals(again)); // true
 ~~~
 
-Nhưng không assert hai references `first == again`. Implementation có thể reuse hoặc tạo instance khác.
+Yet do not assert reference equality `first == again`. The implementation may reuse or allocate a different instance.
 
-### 11.4. Test representative selection khi phần tử khác identity
+### 11.4. Testing Representative Selection When Elements Differ in Identity
 
-Nếu hai objects có `equals==true` nhưng những fields khác nhau vẫn được giữ, `Set.copyOf` có thể chọn đại diện bất kỳ. Không viết test yêu cầu nó giữ bản đầu hay bản cuối.
+If two objects have `equals == true` while other fields differ, `Set.copyOf` may pick any representative. Do not write tests expecting it to keep the first or the last instance.
 
-Muốn deterministic, trước tiên dùng `LinkedHashMap`, comparator với tie-breaker đầy đủ hoặc một policy khác đã định nghĩa. Rồi test **policy đó**, không test incidental behavior của Set factory.
+For deterministic behavior, first apply `LinkedHashMap`, a comparator with full tie-breakers, or another defined policy. Then test **that policy**, not incidental behavior of the `Set` factory.
 
-### 11.5. Bài test hiệu năng phải thực tế
+### 11.5. Performance Tests Must Be Realistic
 
-Không nêu ngưỡng “Set.copyOf luôn nhanh hơn HashSet 2 lần”. JVM optimization, data size, load factor, allocation patterns và value types ảnh hưởng benchmark.
+Never claim "`Set.copyOf` is always 2x faster than `HashSet`." JVM optimizations, data size, load factor, allocation patterns, and value types all affect benchmarks.
 
-Để so performance, dùng công cụ benchmark thích hợp (ví dụ JMH), warmup, nhiều forks và workload đại diện. Khi gọi `copyOf` một lần ở boundary, tối ưu sớm hiếm khi quan trọng hơn **đúng ngữ nghĩa dữ liệu và ownership**.
+To compare performance, use an appropriate benchmarking tool (such as JMH) with warmup, multiple forks, and representative workloads. When calling `copyOf` once at a boundary, premature optimization rarely matters more than **correct data semantics and ownership**.
 
-## 12. Lỗi thường gặp khi dùng Set.copyOf
+## 12. Common Pitfalls When Using `Set.copyOf`
 
-| Lỗi | Tại sao sai | Cách sửa |
+| Pitfall | Why it is wrong | Fix |
 | --- | --- | --- |
-| Nghĩ `Set.copyOf` tự trim/lowercase | Chỉ xử lý Set theo equality | Chuẩn hóa trước |
-| Dùng `Set.copyOf(raw)` cho IDs case-insensitive | `String.equals` phân biệt hoa/thường | Định nghĩa canonical key |
-| Nghĩ duplicate sẽ ném `IllegalArgumentException` | Đó là khác biệt với `Set.of` | Kiểm duplicate riêng nếu cần |
-| Truyền list có null rồi mong bỏ qua | Null bị từ chối | Validate/filter có chủ đích |
-| Dùng `List.of("a", null)` để test copyOf | List.of ném lỗi trước | Dùng collection cho phép null |
-| In thẳng Set và so chuỗi có thứ tự | Iteration order không được đảm bảo | Sort/ordered list riêng |
-| Trông chờ giữ thứ tự LinkedHashSet | CopyOf không giữ contract ordering | Giữ ordered data structure khác |
-| Nghĩ unmodifiable là deep immutable | Elements vẫn có thể mutable | Dùng immutable elements/deep copy |
-| Sửa fields tham gia hashCode sau khi đưa vào Set | Phá invariants của Set | Không mutate keys |
-| Cho rằng copyOf luôn tạo instance mới | Có thể reuse unmodifiable Set | Không so reference identity |
-| Sử dụng Set factory làm monitor khóa | Value-based identity không ổn định | Lock object riêng |
-| Bọc mutable source rồi gọi unmodifiableSet và coi là snapshot | Wrapper là view | Defensive-copy backing |
-| Gọi Set.copyOf ở mỗi vòng lặp thêm dữ liệu | Cấp phát không cần thiết | Build mutable, freeze một lần |
-| Chỉ kiểm nguồn theo `contains(rawInput)` | Lookup chưa normalize | Normalize query trước |
-| Dùng NFKC/lowercase cho tất cả IDs | Có thể đổi semantics | Policy theo domain |
-| Dùng normalize như biện pháp chống injection | Không thay validation/escaping | Xử lý an ninh theo ngữ cảnh |
-| Gộp duplicate khi yêu cầu phải báo lỗi | Mất thông tin xung đột | Validate trước khi gộp |
-| Chọn display label từ đại diện bất kỳ | Set không bảo đảm representative | Tách key và display policy |
-| Sửa source đồng thời khi copy | Không có snapshot nguyên tử | Đồng bộ/kiểm concurrency |
-| Khẳng định Java 10 có `String.strip` | `strip` từ Java 11 | Demo Java 17+ hoặc chọn API hợp target |
-| Khẳng định `Set.copyOf` từ Java 9 | `Set.copyOf` được thêm Java 10 | Xem Javadoc Since |
-| Dùng class nội bộ của Set factory | Không có API ổn định | Lập trình với interface `Set` |
+| Thinking `Set.copyOf` trims/lowercases automatically | Only builds a `Set` per `equals` | Normalize beforehand |
+| Using `Set.copyOf(raw)` for case-insensitive IDs | `String.equals` is case-sensitive | Define a canonical key |
+| Thinking duplicates throw `IllegalArgumentException` | That is the difference from `Set.of` | Check duplicates explicitly if needed |
+| Passing a list with `null` expecting it to be skipped | `null` is rejected | Validate or filter intentionally |
+| Using `List.of("a", null)` to test `copyOf` | `List.of` throws first | Use a null-permitting collection |
+| Printing the `Set` directly and asserting ordered strings | Iteration order is not guaranteed | Sort or use an ordered list separately |
+| Expecting `LinkedHashSet` order to be preserved | `copyOf` preserves no ordering contract | Keep another ordered structure |
+| Thinking unmodifiable equals deeply immutable | Elements can still be mutable | Use immutable elements or deep copy |
+| Mutating fields used in `hashCode` while inside the `Set` | Breaks `Set` invariants | Do not mutate keys |
+| Assuming `copyOf` always creates a new instance | May reuse an unmodifiable `Set` | Do not compare reference identity |
+| Using a factory `Set` as a lock monitor | Value-based identity is unstable | Use a dedicated lock object |
+| Wrapping a mutable source with `unmodifiableSet` as a snapshot | Wrapper is a live view | Defensively copy the backing set |
+| Calling `Set.copyOf` on every loop iteration | Unnecessary allocations | Build mutable, freeze once |
+| Checking membership via `contains(rawInput)` | Lookup key is unnormalized | Normalize query first |
+| Using NFKC/lowercase for all IDs | Can change semantics | Apply domain-specific policy |
+| Using normalization as anti-injection protection | Does not replace validation/escaping | Apply context-specific security |
+| Collapsing duplicates when errors should be reported | Loses conflict info | Validate before collapsing |
+| Reading a display label from an arbitrary representative | `Set` guarantees no specific representative | Separate key and display policy |
+| Mutating source concurrently while copying | No atomic snapshot guarantee | Synchronize/control concurrency |
+| Claiming Java 10 has `String.strip` | `strip` is from Java 11 | Target Java 17+ or pick target-compatible APIs |
+| Claiming `Set.copyOf` is from Java 9 | `Set.copyOf` was added in Java 10 | Check Javadoc `@since` |
+| Depending on internal factory `Set` classes | Not a stable API | Program to the `Set` interface |
 
-## 13. Quy trình triển khai cho hệ thống thực
+## 13. Production Implementation Workflow
 
-### Bước 1 — Xác định danh tính và policy
+### Step 1 — Define Identity and Policy
 
-Một tập **tên nhãn tìm kiếm** có thể không phân biệt hoa/thường, nhưng tập **mã sản phẩm** có thể phân biệt. Viết rõ:
+A set of **search tag names** may be case-insensitive, while a set of **product codes** may be case-sensitive. Specify clearly:
 
-- Được phép null không?
-- Chuỗi blank có hợp lệ không?
-- Trim hay strip, có preserve whitespace bên trong không?
-- Có phân biệt hoa/thường không?
-- Unicode NFC/NFKC hay giữ nguyên?
-- Có giới hạn số phần tử, độ dài mỗi giá trị không?
-- Trùng lặp là hành vi hợp lệ hay lỗi dữ liệu?
-- Cần giữ thứ tự hiển thị không?
+- Are nulls permitted?
+- Are blank strings valid?
+- `trim` or `strip`, and is internal whitespace preserved?
+- Case-sensitive or case-insensitive?
+- Unicode NFC/NFKC or unchanged?
+- Are there limits on element count or string length?
+- Are duplicates valid or a data error?
+- Must display order be preserved?
 
-### Bước 2 — Chuẩn hóa từng giá trị
+### Step 2 — Canonicalize Each Value
 
-Viết hàm normalization **thuần**, dễ test, không phụ thuộc default locale/clock/network. Chỉ chuyển đổi những gì contract cho phép. Có thể dùng `String.strip()`, `Locale.ROOT` và `Normalizer.Form.NFC` như demo, nhưng đừng copy mù quáng sang domain khác.
+Write a **pure**, easily testable normalization function independent of default locale, clock, or network. Transform only what the contract permits. You may use `String.strip()`, `Locale.ROOT`, and `Normalizer.Form.NFC` as in the demo, but do not copy them blindly to unrelated domains.
 
-### Bước 3 — Validate dữ liệu sau normalize
+### Step 3 — Validate After Normalization
 
-Kiểm rỗng, độ dài, ký tự cho phép, allowlist, quyền truy cập hoặc cấu trúc liên quan. Đừng lầm việc chuỗi đã lowercase với việc được chấp nhận bởi business policy.
+Check emptiness, length, allowed characters, allowlists, permissions, or relevant syntax. Do not equate a lowercased string with a business-valid value.
 
-### Bước 4 — Quyết định chính sách duplicate
+### Step 4 — Decide Duplicate Policy
 
-- Nếu duplicate được phép: tạo Set với `Set.copyOf`.
-- Nếu duplicate là lỗi: phát hiện và báo trước khi làm mất dấu vết.
-- Nếu duplicate cần merge: viết merge policy và canonical representative rõ ràng, dùng `Map.merge` hoặc thuật toán tương đương.
-- Nếu cần giữ thứ tự đầu tiên: lưu danh sách/tập có ordered contract riêng.
+- If duplicates are permitted: create the set with `Set.copyOf`.
+- If duplicates are errors: detect and report them before losing trace information.
+- If duplicates must be merged: write explicit merge and canonical-representative rules using `Map.merge` or an equivalent algorithm.
+- If first-seen order must be preserved: maintain an ordered list or ordered collection contract separately.
 
-### Bước 5 — Freeze và công bố kết quả
+### Step 5 — Freeze and Publish the Result
 
-Khi dữ liệu đã hợp lệ, dùng:
+Once data is valid, use:
 
 ~~~java
 Set<String> canonical = Set.copyOf(normalized);
 ~~~
 
-Với strings immutable, đây là dữ liệu read-only phù hợp cho configuration, filter options hoặc cache keys. Công bố an toàn giữa các threads nếu có chia sẻ.
+With immutable strings, this is read-only data suited for configuration, filter options, or cache keys. Safely publish across threads when shared.
 
-### Bước 6 — Xuất dữ liệu có thứ tự khi cần
+### Step 6 — Emit Ordered Output When Needed
 
 ~~~java
 List<String> sorted = canonical.stream()
@@ -1058,129 +1058,129 @@ List<String> sorted = canonical.stream()
         .toList();
 ~~~
 
-Dùng sorted list cho serializing array, snapshot test hoặc báo cáo. Không dựa vào `Set.toString()` trực tiếp.
+Use a sorted list for array serialization, snapshot tests, or reports. Never rely directly on `Set.toString()`.
 
-### Bước 7 — Test và quan sát trong production
+### Step 7 — Test and Monitor in Production
 
-Kiểm số phần tử trước/sau normalize, tỉ lệ duplicate, số giá trị invalid, lượng dữ liệu đầu vào, nhưng tránh ghi thông tin nhạy cảm vào logs. Kiểm regressions khi policy normalization thay đổi, nhất là Unicode, case sensitivity và các identifiers từng được lưu theo format cũ.
+Check element counts before/after normalization, duplicate rates, invalid value counts, and input sizes, while avoiding logging sensitive information. Test for regressions whenever normalization policies change, especially around Unicode, case sensitivity, and identifiers stored under older formats.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-**Câu 1.** `Set.copyOf` ra mắt từ Java nào?
+**Q1.** Which Java version introduced `Set.copyOf`?
 
-**Đáp án:** Java 10; vẫn được JDK hiện đại hỗ trợ.
+**Answer:** Java 10; still supported by modern JDKs.
 
-**Câu 2.** `Set.copyOf(List.of("a","a"))` ném lỗi duplicate không?
+**Q2.** Does `Set.copyOf(List.of("a","a"))` throw a duplicate error?
 
-**Đáp án:** Không. Kết quả chứa một phần tử `"a"`.
+**Answer:** No. The result contains a single `"a"` element.
 
-**Câu 3.** `Set.of("a","a")` thì sao?
+**Q3.** What about `Set.of("a","a")`?
 
-**Đáp án:** Ném `IllegalArgumentException` vì các phần tử được cung cấp bị trùng.
+**Answer:** Throws `IllegalArgumentException` because duplicate elements were passed directly.
 
-**Câu 4.** `Set.copyOf` có tự bỏ null không?
+**Q4.** Does `Set.copyOf` automatically skip `null`?
 
-**Đáp án:** Không. Collection null hoặc chứa phần tử null sẽ gây `NullPointerException`.
+**Answer:** No. A `null` collection or a collection containing a `null` element throws `NullPointerException`.
 
-**Câu 5.** Vì sao `" Java "` và `"JAVA"` không được Set tự gộp?
+**Q5.** Why aren't `" Java "` and `"JAVA"` merged automatically by `Set`?
 
-**Đáp án:** Vì `String.equals` phân biệt khoảng trắng và chữ hoa/thường. Cần chuẩn hóa theo policy trước.
+**Answer:** Because `String.equals` distinguishes whitespace and letter case. You must canonicalize per policy first.
 
-**Câu 6.** Vì sao dùng `Locale.ROOT`?
+**Q6.** Why use `Locale.ROOT`?
 
-**Đáp án:** Để lowercasing không phụ thuộc locale mặc định của máy đối với policy ngôn ngữ trung lập như tags; không thay thế chính sách domain cụ thể.
+**Answer:** So lowercasing does not depend on the machine's default locale for locale-neutral policies like tags; it does not replace domain-specific policies.
 
-**Câu 7.** NFC có tác dụng gì?
+**Q7.** What does NFC do?
 
-**Đáp án:** Chuẩn hóa những biểu diễn Unicode tương đương chuẩn tắc, ví dụ `é` dựng sẵn và `e` + combining acute; không tự loại bỏ dấu hay chống homoglyph spoofing.
+**Answer:** Normalizes canonically equivalent Unicode forms, such as precomposed `é` and `e` + combining acute; it does not strip diacritics or prevent homoglyph spoofing.
 
-**Câu 8.** Nếu thêm phần tử vào mutable source sau copy thì result có đổi không?
+**Q8.** If an element is added to the mutable source after copying, does the result change?
 
-**Đáp án:** Không đổi **membership cấu trúc** của tập kết quả.
+**Answer:** It does not change the **structural membership** of the resulting set.
 
-**Câu 9.** Nếu sửa field mutable bên trong phần tử Set thì sao?
+**Q9.** What if a mutable field inside a `Set` element is modified?
 
-**Đáp án:** Nội dung object vẫn có thể đổi; tập là shallow unmodifiable, không phải deep immutable. Không mutate fields tham gia equality/hashCode khi phần tử còn trong Set.
+**Answer:** The object's contents can still change; the set is shallowly unmodifiable, not deeply immutable. Do not mutate fields participating in `equals`/`hashCode` while the element is in the `Set`.
 
-**Câu 10.** Có nên kiểm `result.toString().equals("[a, b]")` không?
+**Q10.** Should you assert `result.toString().equals("[a, b]")`?
 
-**Đáp án:** Không, vì thứ tự Set factory không được đảm bảo; hãy so `equals` hoặc sắp xếp trước khi xuất.
+**Answer:** No, because factory `Set` iteration order is unguaranteed; compare via `equals` or sort before printing.
 
-**Câu 11.** `Set.copyOf` có luôn tạo object Set mới không?
+**Q11.** Does `Set.copyOf` always allocate a new `Set` object?
 
-**Đáp án:** Không. Implementation có thể reuse một unmodifiable set; không dựa vào `==`.
+**Answer:** No. The implementation may reuse an unmodifiable set; do not rely on `==`.
 
-**Câu 12.** `Collections.unmodifiableSet(mutable)` có giống snapshot `Set.copyOf(mutable)` không?
+**Q12.** Is `Collections.unmodifiableSet(mutable)` the same as a `Set.copyOf(mutable)` snapshot?
 
-**Đáp án:** Không. Wrapper đầu tiên là một view của mutable backing; thay đổi source có thể hiện qua view. `Set.copyOf` cho snapshot cấu trúc.
+**Answer:** No. The first wrapper is a view over a mutable backing set; source edits show through the view. `Set.copyOf` creates a structural snapshot.
 
-**Câu 13.** Nếu duplicate là lỗi business, có thể chỉ dùng copyOf rồi im lặng không?
+**Q13.** If duplicates are a business error, can you just call `copyOf` silently?
 
-**Đáp án:** Không. Cần validate duplicates theo quy tắc trước khi gộp hoặc phát hiện và báo thông tin xung đột.
+**Answer:** No. Validate duplicates per business rules before collapsing, or detect and report conflicts.
 
-**Câu 14.** Với dữ liệu cần giữ thứ tự thêm, có nên chọn `Set.copyOf` không?
+**Q14.** When insertion order must be preserved, should you pick `Set.copyOf`?
 
-**Đáp án:** Không để bảo đảm thứ tự. Dùng `LinkedHashSet`/ordered list với ownership thích hợp hoặc xuất danh sách được sắp xếp.
+**Answer:** Not to guarantee order. Use `LinkedHashSet` / an ordered list with proper ownership, or emit a sorted list.
 
-**Câu 15.** `String.strip()` thuộc Java 10 không?
+**Q15.** Does `String.strip()` belong to Java 10?
 
-**Đáp án:** Không. Nó được thêm từ Java 11. Vì vậy chương trình demo nhắm Java 17+ dù API cốt lõi `Set.copyOf` từ Java 10.
+**Answer:** No. It was added in Java 11. That is why the demo program targets Java 17+ even though the core API `Set.copyOf` is from Java 10.
 
-**Câu 16.** Muốn cập nhật Set unmodifiable thì làm gì?
+**Q16.** How do you update an unmodifiable `Set`?
 
-**Đáp án:** Tạo mutable copy, áp cập nhật, rồi `Set.copyOf` lần nữa để tạo snapshot tiếp theo; cân nhắc chi phí nếu cập nhật thường xuyên.
+**Answer:** Create a mutable copy, apply updates, then call `Set.copyOf` again to produce the next snapshot; weigh the cost if updates are frequent.
 
-## 15. Checklist kết thúc bài thực hành
+## 15. End-of-Lab Checklist
 
-### Đúng dữ liệu
+### Data Correctness
 
-- [ ] Nêu rõ định nghĩa “hai giá trị là trùng”.
-- [ ] Chuẩn hóa trước khi Set.copyOf khi cần.
-- [ ] Không dựa vào default locale cho tags trung lập.
-- [ ] Chỉ áp Unicode normalization được business policy cho phép.
-- [ ] Validate null, blank, giới hạn số lượng/kích thước.
-- [ ] Phân biệt duplicate cần gộp và duplicate cần báo lỗi.
-- [ ] Không dùng normalization thay cho input security controls.
+- [ ] Clearly defined what "two values are duplicates" means.
+- [ ] Normalized before `Set.copyOf` when needed.
+- [ ] Avoided relying on default locale for neutral tags.
+- [ ] Applied only Unicode normalization permitted by business policy.
+- [ ] Validated nulls, blanks, and element count/size limits.
+- [ ] Distinguished duplicates to collapse from duplicates that must fail.
+- [ ] Did not substitute normalization for input security controls.
 
-### Đúng collection semantics
+### Collection Semantics Correctness
 
-- [ ] Biết Set.copyOf từ Java 10 và Set.of từ Java 9.
-- [ ] Biết copyOf gộp duplicate, còn of từ chối duplicate.
-- [ ] Biết Set.copyOf từ chối null.
-- [ ] Không khẳng định thứ tự duyệt.
-- [ ] Không nhầm unmodifiable với deep immutable.
-- [ ] Không assume output luôn là một instance khác.
-- [ ] Không mutate fields tham gia hashCode/equals của phần tử.
-- [ ] Không dùng factory Set làm monitor khóa.
-- [ ] Biết khác biệt snapshot vs unmodifiable view.
+- [ ] Know `Set.copyOf` is from Java 10 and `Set.of` is from Java 9.
+- [ ] Know `copyOf` collapses duplicates while `of` rejects duplicates.
+- [ ] Know `Set.copyOf` rejects `null`.
+- [ ] Made no assumptions about iteration order.
+- [ ] Did not confuse unmodifiable with deeply immutable.
+- [ ] Did not assume output is always a distinct instance.
+- [ ] Did not mutate fields used in element `hashCode`/`equals`.
+- [ ] Did not use a factory `Set` as a lock monitor.
+- [ ] Understood snapshot vs. unmodifiable view.
 
-### Đúng kiểm chứng và triển khai
+### Verification and Implementation Correctness
 
-- [ ] Java file và public class trùng tên.
-- [ ] Biên dịch với `javac --release 17` trong ví dụ.
-- [ ] Stdout chỉ dùng sorted Set hoặc boolean, không phụ thuộc iteration order.
-- [ ] Test trực tiếp duplicate, null, blank, source mutation và mutator exception.
-- [ ] Test Unicode canonical equivalence nếu policy cần.
-- [ ] Lookup input cũng đi qua normalization.
-- [ ] Có kế hoạch xử lý duplicate collision có ý nghĩa nghiệp vụ.
-- [ ] Nếu cấu hình thay đổi runtime, công bố snapshot mới an toàn.
-- [ ] Dùng dữ liệu/benchmark đại diện thay vì giả định performance.
-- [ ] Không đưa API nội bộ/đã legacy vào implementation.
+- [ ] Java filename matches the public class name.
+- [ ] Compiled with `javac --release 17` in the example.
+- [ ] Stdout uses only sorted sets or booleans, independent of iteration order.
+- [ ] Directly tested duplicates, nulls, blanks, source mutations, and mutator exceptions.
+- [ ] Tested Unicode canonical equivalence if policy requires it.
+- [ ] Lookup inputs also pass through normalization.
+- [ ] Planned handling for business-meaningful duplicate collisions.
+- [ ] Safely published new snapshots if configuration changes at runtime.
+- [ ] Used representative data/benchmarks instead of performance assumptions.
+- [ ] Excluded internal or legacy APIs from the implementation.
 
-## 16. Tài liệu chính thức và nguồn tham khảo hiện hành
+## 16. Official Documentation and Current References
 
-- [Oracle Java SE 25 — Set.copyOf(Collection)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): API contract, duplicate representative, null, unmodifiable, source independence và `Since: 10`.
-- [Oracle Java SE 17 — Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): Set equality, value-based unmodifiable sets, không bảo đảm iteration order.
-- [Oracle Java SE 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): khác biệt copyOf, factory collections, unmodifiable view, mutable elements và randomized iteration.
-- [Dev.java — Creating and Processing Data with Collections Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): mô tả `Set.copyOf` và `List.copyOf` từ Java 10.
-- [Oracle Java SE 17 — java.text.Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD và chuẩn hóa Unicode.
-- [Oracle Java SE 17 — String.strip()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()): xử lý whitespace và `Since: 11`.
+- [Oracle Java SE 25 — Set.copyOf(Collection)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): API contract, duplicate representatives, nulls, unmodifiability, source independence, and `Since: 10`.
+- [Oracle Java SE 17 — Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): `Set` equality, value-based unmodifiable sets, and unguaranteed iteration order.
+- [Oracle Java SE 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): differences among `copyOf`, factory collections, unmodifiable views, mutable elements, and randomized iteration.
+- [Dev.java — Creating and Processing Data with Collections Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): overview of `Set.copyOf` and `List.copyOf` since Java 10.
+- [Oracle Java SE 17 — java.text.Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD and Unicode normalization.
+- [Oracle Java SE 17 — String.strip()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()): whitespace handling and `Since: 11`.
 - [Oracle Java SE 17 — String.toLowerCase(Locale)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#toLowerCase(java.util.Locale)): locale-aware case mapping.
-- [Oracle Java SE 17 — Locale.ROOT](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html#ROOT): locale gốc dùng cho xử lý không gắn văn hóa cụ thể.
-- [Oracle Java SE 17 — LinkedHashSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedHashSet.html): bảo đảm iteration order theo thứ tự chèn.
-- [Oracle Java SE 17 — Collections.unmodifiableSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): unmodifiable view khác structural snapshot.
-- [Oracle Java SE 17 — Collectors.toUnmodifiableSet()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): collector tạo unmodifiable set và xử lý duplicate.
-- [Oracle Java SE 17 — Stream.toList()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html#toList()): tạo unmodifiable list, có từ Java 16.
-- [OpenJDK JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): nền tảng factory unmodifiable collections từ Java 9.
+- [Oracle Java SE 17 — Locale.ROOT](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html#ROOT): root locale for culture-neutral processing.
+- [Oracle Java SE 17 — LinkedHashSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedHashSet.html): guarantees insertion-order iteration.
+- [Oracle Java SE 17 — Collections.unmodifiableSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): unmodifiable view versus structural snapshot.
+- [Oracle Java SE 17 — Collectors.toUnmodifiableSet()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): collector producing an unmodifiable set and handling duplicates.
+- [Oracle Java SE 17 — Stream.toList()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html#toList()): produces an unmodifiable list, available since Java 16.
+- [OpenJDK JEP 269 — Convenience Factory Methods for Collections](https://openjdk.org/jeps/269): foundation for unmodifiable collection factories from Java 9.
 
-**Tổng kết:** `Set.copyOf` là công cụ Java 10 **đóng băng một tập giá trị đã được chuẩn bị**. Nó nhận `Collection`, loại các phần tử trùng theo `equals`, từ chối null, không cho sửa cấu trúc và **không cam kết thứ tự duyệt**. Nó **không tự tạo canonical representation**, không biến phần tử mutable thành immutable và không đảm bảo duplicate đại diện nào được giữ. Cách làm đúng là **định nghĩa policy → validate/normalize từng giá trị → chọn chiến lược duplicate → Set.copyOf → sắp xếp riêng nếu cần output có thứ tự → test các bất biến**.
+**Summary:** `Set.copyOf` is the Java 10 tool for **freezing a prepared value set**. It takes a `Collection`, collapses duplicates per `equals`, rejects `null`, forbids structural modification, and **makes no iteration-order guarantee**. It **does not automatically produce canonical representations**, does not turn mutable elements into immutable ones, and does not guarantee which duplicate representative is kept. The right workflow is **define policy → validate/normalize each value → choose duplicate strategy → `Set.copyOf` → sort separately when ordered output is required → test invariants**.

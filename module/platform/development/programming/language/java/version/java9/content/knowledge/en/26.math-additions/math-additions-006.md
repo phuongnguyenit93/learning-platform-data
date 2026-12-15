@@ -1,21 +1,21 @@
-# Phân biệt chia làm tròn xuống với chia cắt về không trong Java
+# Distinguishing Floor Division from Truncated-Toward-Zero Division in Java
 
-## Mục tiêu
+## Objective
 
-Phép chia số nguyên trong Java có một quy tắc quan trọng: kết quả được làm tròn về 0 (truncate toward zero). Quy tắc này khác với phép chia làm tròn xuống âm vô cực (floor division).
+Integer division in Java follows an important rule: the result is truncated toward zero. This rule differs from floor division, which rounds down toward negative infinity.
 
-Với số dương, hai cách chia thường cho cùng kết quả. Với số âm, kết quả có thể khác nhau. Ví dụ:
+With positive numbers, both kinds of division usually give the same result. With negative numbers, the results can differ. For example:
 
 - Java integer division: `-13 / 5 == -2`.
 - Floor division: `Math.floorDiv(-13, 5) == -3`.
 
-Nếu chương trình tính bucket thời gian, chia tọa độ, phân trang hoặc chỉ số vòng lặp có thể âm, chọn sai phép chia sẽ làm sai kết quả. Java cung cấp `Math.floorDiv` và `Math.floorMod` để biểu diễn rõ phép chia làm tròn xuống và phần dư tương ứng.
+If a program computes time buckets, coordinate grids, pagination, or wrap-around indices that can be negative, choosing the wrong division produces wrong results. Java provides `Math.floorDiv` and `Math.floorMod` to explicitly express floor division and its corresponding remainder.
 
-## 1. Chia số nguyên mặc định trong Java
+## 1. Default integer division in Java
 
-Khi cả hai toán hạng của toán tử `/` là kiểu số nguyên (`byte`, `short`, `char`, `int`, `long` sau khi áp dụng binary numeric promotion), Java thực hiện phép chia số nguyên và bỏ phần thập phân bằng cách làm tròn về 0.
+When both operands of the `/` operator are integer types (`byte`, `short`, `char`, `int`, `long` after binary numeric promotion), Java performs integer division and drops the fractional part by rounding toward zero.
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(13 / 5);
@@ -24,7 +24,7 @@ System.out.println(13 / -5);
 System.out.println(-13 / -5);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 2
@@ -33,30 +33,30 @@ Kết quả:
 2
 ~~~
 
-Quy tắc có thể hiểu như sau:
+The rule can be understood as follows:
 
-- Phần thập phân bị loại bỏ.
-- Kết quả tiến về 0, không tiến về âm vô cực.
-- Nếu thương toán học là số nguyên thì không có phần thập phân để loại bỏ.
+- The fractional part is discarded.
+- The result moves toward zero, not toward negative infinity.
+- If the mathematical quotient is an integer, there is no fractional part to discard.
 
-Vì vậy `-13 / 5` cho `-2`, bởi thương toán học là `-2.6` và giá trị nguyên gần 0 hơn là `-2`.
+Thus `-13 / 5` yields `-2`, because the mathematical quotient is `-2.6` and the integer closer to zero is `-2`.
 
-Đây là hành vi được định nghĩa của Java, không phụ thuộc vào hệ điều hành hay bộ xử lý.
+This is defined Java behavior and does not depend on the operating system or processor.
 
-## 2. Floor division là gì?
+## 2. What is floor division?
 
-Floor division lấy số nguyên lớn nhất nhỏ hơn hoặc bằng thương toán học. Nói cách khác, kết quả được làm tròn về âm vô cực.
+Floor division takes the greatest integer less than or equal to the mathematical quotient. In other words, the result is rounded toward negative infinity.
 
-Trong Java, dùng:
+In Java, use:
 
 ~~~java
 Math.floorDiv(int x, int y)
 Math.floorDiv(long x, long y)
 ~~~
 
-Các overload nhận `long` và `int` cũng có sẵn để xử lý toán hạng hỗn hợp mà không cần tự ép kiểu. `Math.floorDiv` và `Math.floorMod` là API hiện hành từ Java 8, vì vậy dùng được trong mã nguồn Java 9 và các phiên bản mới hơn.
+Overloads accepting `long` and `int` are also available to handle mixed operands without manual casting. `Math.floorDiv` and `Math.floorMod` have been standard APIs since Java 8, so they work in Java 9 code and newer versions.
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(Math.floorDiv(13, 5));
@@ -65,7 +65,7 @@ System.out.println(Math.floorDiv(13, -5));
 System.out.println(Math.floorDiv(-13, -5));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 2
@@ -74,20 +74,20 @@ Kết quả:
 2
 ~~~
 
-Điểm khác biệt thể hiện rõ khi thương toán học là số âm không nguyên:
+The difference becomes clear when the mathematical quotient is a non-integer negative number:
 
-- `-13 / 5` cắt về 0 thành `-2`.
-- `Math.floorDiv(-13, 5)` làm tròn xuống thành `-3`.
-- `13 / -5` cắt về 0 thành `-2`.
-- `Math.floorDiv(13, -5)` làm tròn xuống thành `-3`.
+- `-13 / 5` truncates toward zero to `-2`.
+- `Math.floorDiv(-13, 5)` rounds down to `-3`.
+- `13 / -5` truncates toward zero to `-2`.
+- `Math.floorDiv(13, -5)` rounds down to `-3`.
 
-Nếu thương đã là số nguyên, `/` và `floorDiv` cho cùng kết quả.
+If the quotient is already an integer, `/` and `floorDiv` give the same result.
 
-## 3. Bảng so sánh các dấu của toán hạng
+## 3. Comparison table across operand signs
 
-Bảng dưới đây cho thấy sự khác nhau giữa phép chia số nguyên mặc định và floor division:
+The table below shows the difference between default integer division and floor division:
 
-| x | y | `x / y` (về 0) | `Math.floorDiv(x, y)` |
+| x | y | `x / y` (toward 0) | `Math.floorDiv(x, y)` |
 |---:|---:|---:|---:|
 | 13 | 5 | 2 | 2 |
 | -13 | 5 | -2 | -3 |
@@ -96,23 +96,23 @@ Bảng dưới đây cho thấy sự khác nhau giữa phép chia số nguyên m
 | 15 | 5 | 3 | 3 |
 | -15 | 5 | -3 | -3 |
 
-Có thể ghi nhớ:
+Summary rules to remember:
 
-- Hai toán hạng cùng dấu: thương không âm; với ví dụ thông thường, hai cách cho cùng kết quả.
-- Hai toán hạng trái dấu và phép chia có dư: phép chia mặc định cắt về 0, còn floor division đi xuống thêm một đơn vị.
-- Chia hết: hai cách cho cùng kết quả.
+- Both operands have the same sign: the quotient is non-negative; for typical cases, both approaches yield the same result.
+- Operands have opposite signs and the division has a remainder: default division truncates toward zero, while floor division goes down one more unit.
+- Exact division: both approaches yield the same result.
 
-Không nên chỉ kiểm thử với số dương. Các lỗi liên quan đến floor division thường chỉ xuất hiện khi tử số hoặc mẫu số âm.
+Do not test only with positive numbers. Bugs related to floor division usually appear only when the numerator or denominator is negative.
 
-## 4. Phần dư: toán tử % và Math.floorMod
+## 4. Remainder: the % operator and Math.floorMod
 
-Phép chia có phần dư đi kèm với quy tắc làm tròn của thương.
+Division with remainder accompanies the quotient rounding rule.
 
-Toán tử `%` của Java trả về phần dư có dấu giống toán hạng bên trái (số bị chia), trừ trường hợp phần dư bằng 0.
+Java's `%` operator returns a remainder with the same sign as the left operand (the dividend), except when the remainder is 0.
 
-`Math.floorMod(x, y)` trả về phần dư tương ứng với `Math.floorDiv(x, y)`. Phần dư khác 0 có dấu giống toán hạng bên phải (số chia).
+`Math.floorMod(x, y)` returns the remainder corresponding to `Math.floorDiv(x, y)`. A non-zero remainder has the same sign as the right operand (the divisor).
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(-13 % 5);
@@ -122,7 +122,7 @@ System.out.println(13 % -5);
 System.out.println(Math.floorMod(13, -5));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -3
@@ -131,7 +131,7 @@ Kết quả:
 -2
 ~~~
 
-Bảng đầy đủ:
+Full table:
 
 | x | y | `x % y` | `Math.floorMod(x, y)` |
 |---:|---:|---:|---:|
@@ -142,35 +142,35 @@ Bảng đầy đủ:
 | 15 | 5 | 0 | 0 |
 | -15 | 5 | 0 | 0 |
 
-Hai toán tử `%` và `floorMod` đều trả về 0 khi phép chia hết. Khi có phần dư, dấu của kết quả mới thể hiện khác biệt.
+Both `%` and `floorMod` return 0 when division is exact. Only when there is a remainder does the sign difference appear.
 
-## 5. Mối quan hệ giữa thương và phần dư
+## 5. Relationship between quotient and remainder
 
-Với phép chia nguyên không xảy ra trường hợp tràn thương, có thể biểu diễn:
+For integer division without quotient overflow, this can be expressed as:
 
 ~~~text
 x = (x / y) * y + (x % y)
 x = Math.floorDiv(x, y) * y + Math.floorMod(x, y)
 ~~~
 
-Cả hai cặp thương/phần dư đều tái tạo lại số bị chia, nhưng quy tắc chọn thương khác nhau nên phần dư cũng khác nhau.
+Both quotient/remainder pairs reconstruct the dividend, but because the quotient selection rule differs, the remainder differs too.
 
-Ví dụ với `x = -13`, `y = 5`:
+Example with `x = -13`, `y = 5`:
 
-- Chia cắt về 0: `-13 = (-2) * 5 + (-3)`.
+- Truncated toward zero: `-13 = (-2) * 5 + (-3)`.
 - Floor division: `-13 = (-3) * 5 + 2`.
 
-Với `floorMod`, phần dư có dấu giống số chia và độ lớn nhỏ hơn độ lớn của số chia. Đây là đặc điểm hữu ích khi muốn chuẩn hóa chỉ số hoặc vị trí trong một chu kỳ.
+With `floorMod`, the remainder has the same sign as the divisor and a smaller magnitude than the divisor. This is useful when normalizing an index or position within a cycle.
 
-Riêng trường hợp đặc biệt `Integer.MIN_VALUE / -1` hoặc `Long.MIN_VALUE / -1`, thương toán học không thể biểu diễn trong kiểu tương ứng. Java giữ hành vi tràn số của phép chia nguyên; không dùng trường hợp này để suy luận về thương toán học không giới hạn.
+For the special case `Integer.MIN_VALUE / -1` or `Long.MIN_VALUE / -1`, the mathematical quotient cannot be represented in the corresponding type. Java preserves integer division overflow behavior; do not use this case to reason about unbounded mathematical quotients.
 
-## 6. Ứng dụng thực tế của floorDiv và floorMod
+## 6. Practical applications of floorDiv and floorMod
 
-### Chia thời gian thành các bucket
+### Partitioning time into buckets
 
-Khi chia timestamp thành các khoảng thời gian cố định, timestamp có thể âm nếu nằm trước mốc epoch. Muốn mỗi bucket đại diện cho một khoảng nửa mở đúng theo trục thời gian, dùng floor division.
+When dividing timestamps into fixed time intervals, timestamps can be negative if they precede the epoch. To make each bucket represent a proper half-open interval along the timeline, use floor division.
 
-Ví dụ chia giây thành bucket một phút:
+Example dividing seconds into one-minute buckets:
 
 ~~~java
 long epochSecond = -1L;
@@ -179,17 +179,17 @@ long minuteBucket = Math.floorDiv(epochSecond, 60L);
 System.out.println(minuteBucket);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -1
 ~~~
 
-Giây `-1` thuộc phút bucket `-1`, tức khoảng từ giây `-60` đến trước giây `0`. Nếu dùng `epochSecond / 60`, kết quả là 0 do cắt về 0, khiến thời điểm trước epoch bị xếp nhầm vào bucket bắt đầu tại epoch.
+Second `-1` belongs to minute bucket `-1`, i.e., the interval from second `-60` up to before second `0`. Using `epochSecond / 60` gives 0 due to truncation toward zero, which misplaces pre-epoch timestamps into the bucket starting at the epoch.
 
-### Chỉ số vòng lặp hoặc vị trí tuần hoàn
+### Wrap-around index or cyclic position
 
-Khi chuẩn hóa một chỉ số có thể âm vào phạm vi từ 0 đến `size - 1`, dùng `floorMod`:
+When normalizing a potentially negative index into the range from 0 to `size - 1`, use `floorMod`:
 
 ~~~java
 int size = 5;
@@ -199,15 +199,15 @@ int normalized = Math.floorMod(index, size);
 System.out.println(normalized);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 4
 ~~~
 
-Vị trí `-1` được ánh xạ về phần tử cuối cùng. Nếu dùng `index % size`, kết quả là `-1`, không phải chỉ số hợp lệ của mảng hoặc List.
+Position `-1` maps to the last element. Using `index % size` produces `-1`, which is not a valid array or List index.
 
-Ví dụ lấy phần tử trong mảng theo chỉ số vòng:
+Example retrieving an element in an array by cyclic index:
 
 ~~~java
 String[] days = {"Mon", "Tue", "Wed", "Thu", "Fri"};
@@ -218,24 +218,24 @@ String day = days[Math.floorMod(offset, days.length)];
 System.out.println(day);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Fri
 ~~~
 
-Chỉ dùng cách này nếu nghiệp vụ thực sự quy định chỉ số tuần hoàn. Với chỉ số ngoài phạm vi cần báo lỗi, hãy kiểm tra biên thay vì âm thầm chuẩn hóa.
+Use this only when business rules genuinely define cyclic indexing. For out-of-range indices that should report an error, perform bounds checking instead of silently normalizing.
 
-## 7. Phân biệt Math.floor, floorDiv và phép chia số thực
+## 7. Distinguishing Math.floor, floorDiv, and floating-point division
 
-Các API này giải quyết các kiểu dữ liệu và mục đích khác nhau:
+These APIs serve different data types and purposes:
 
-- `Math.floor(double)` nhận số thực và trả về giá trị double lớn nhất không vượt quá đầu vào.
-- `Math.floorDiv(int, int)` và các overload tương ứng thực hiện phép chia số nguyên theo hướng làm tròn xuống.
-- Toán tử `/` với toán hạng số nguyên cắt thương về 0.
-- Toán tử `/` với toán hạng floating-point thực hiện phép chia số thực, không tự cắt phần thập phân.
+- `Math.floor(double)` takes a floating-point number and returns the largest double value not exceeding the input.
+- `Math.floorDiv(int, int)` and its overloads perform integer division rounded down.
+- The `/` operator with integer operands truncates the quotient toward zero.
+- The `/` operator with floating-point operands performs floating-point division without automatically truncating the fractional part.
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(-13 / 5);
@@ -243,7 +243,7 @@ System.out.println(Math.floor(-13.0 / 5.0));
 System.out.println(Math.floorDiv(-13, 5));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -2
@@ -251,25 +251,25 @@ Kết quả:
 -3
 ~~~
 
-Dùng `Math.floorDiv` khi dữ liệu là số nguyên và cần thương nguyên theo floor. Không cần chuyển số nguyên sang double chỉ để gọi Math.floor; việc chuyển đổi có thể mất độ chính xác với các giá trị lớn.
+Use `Math.floorDiv` when the data is integer and you need a floored integer quotient. There is no need to convert integers to double just to call Math.floor; that conversion can lose precision for large values.
 
-Với `BigDecimal`, hãy chọn `RoundingMode.FLOOR` nếu cần làm tròn về âm vô cực hoặc `RoundingMode.DOWN` nếu cần cắt về 0. Quy tắc làm tròn phải được chọn rõ ràng theo yêu cầu nghiệp vụ và scale mong muốn.
+With `BigDecimal`, choose `RoundingMode.FLOOR` if rounding toward negative infinity is needed, or `RoundingMode.DOWN` if truncating toward zero is needed. The rounding rule must be chosen explicitly according to business requirements and the desired scale.
 
-## 8. Chia cho 0 và trường hợp tràn số
+## 8. Division by zero and overflow cases
 
-### Chia cho 0
+### Division by zero
 
-Phép chia số nguyên cho 0 phát sinh `ArithmeticException`. Các phương thức `Math.floorDiv` và `Math.floorMod` cũng phát sinh ngoại lệ này khi số chia bằng 0.
+Integer division by 0 throws `ArithmeticException`. The `Math.floorDiv` and `Math.floorMod` methods also throw this exception when the divisor is 0.
 
 ~~~java
 int quotient = Math.floorDiv(10, 0); // ArithmeticException
 ~~~
 
-Nếu mẫu số đến từ dữ liệu bên ngoài, hãy kiểm tra hoặc xử lý ngoại lệ theo hợp đồng của phương thức.
+If the denominator comes from external data, validate it or handle the exception according to the method's contract.
 
-### MIN_VALUE chia cho -1
+### MIN_VALUE divided by -1
 
-Giá trị dương đối ứng của `Integer.MIN_VALUE` không thể biểu diễn bằng kiểu int. Vì vậy:
+The positive counterpart of `Integer.MIN_VALUE` cannot be represented by the int type. Therefore:
 
 ~~~java
 System.out.println(Integer.MIN_VALUE / -1);
@@ -277,7 +277,7 @@ System.out.println(Math.floorDiv(Integer.MIN_VALUE, -1));
 System.out.println(Integer.MIN_VALUE % -1);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -2147483648
@@ -285,13 +285,13 @@ Kết quả:
 0
 ~~~
 
-Đây là tràn số được quy định cho phép chia số nguyên; phép chia không ném ArithmeticException trong trường hợp này. Cùng quy tắc áp dụng cho `Long.MIN_VALUE` chia cho `-1L`.
+This is specified overflow for integer division; division does not throw ArithmeticException in this case. The same rule applies to `Long.MIN_VALUE` divided by `-1L`.
 
-Nếu ứng dụng yêu cầu phát hiện mọi trường hợp tràn, cần tự kiểm tra trường hợp biên hoặc dùng kiểu biểu diễn đủ rộng/phù hợp. `Math.floorDiv` không phải phương thức kiểm tra tràn.
+If the application requires detecting every overflow case, check the boundary case manually or use an appropriately wide representation. `Math.floorDiv` is not an overflow-checking method.
 
-## 9. Ví dụ hoàn chỉnh có thể chạy
+## 9. Complete runnable example
 
-Tệp `FloorDivisionDemo.java`:
+File `FloorDivisionDemo.java`:
 
 ~~~java
 public class FloorDivisionDemo {
@@ -329,14 +329,14 @@ public class FloorDivisionDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all FloorDivisionDemo.java
 java FloorDivisionDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 13 / 5 = 2, floorDiv = 2, % = 3, floorMod = 3
@@ -348,30 +348,30 @@ normalized index: 4
 MIN / -1: -2147483648
 ~~~
 
-Ví dụ kiểm tra cả bốn tổ hợp dấu, cặp thương/phần dư, bucket thời gian âm, chỉ số vòng và trường hợp biên của int.
+The example tests all four sign combinations, quotient/remainder pairs, negative time buckets, wrap-around indices, and the int boundary case.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Dùng `/` khi cần bucket theo trục thời gian có giá trị âm | `/` cắt về 0, có thể xếp nhầm bucket âm | Dùng `Math.floorDiv` |
-| Dùng `%` để chuẩn hóa chỉ số âm | Phần dư có thể âm | Dùng `Math.floorMod` nếu chỉ số thực sự tuần hoàn |
-| Nghĩ `floorDiv` chỉ khác `/` khi tử số âm | Mẫu số âm cũng có thể tạo khác biệt khi phép chia có dư | Kiểm thử cả hai dấu của hai toán hạng |
-| Dùng `Math.floor(x / y)` với số nguyên lớn | Ép sang double có thể mất độ chính xác | Dùng `Math.floorDiv` trên kiểu số nguyên phù hợp |
-| Nghĩ chia MIN_VALUE cho -1 sẽ ném ngoại lệ | Trường hợp này tràn nhưng không ném ArithmeticException | Kiểm tra riêng nếu nghiệp vụ cần phát hiện tràn |
-| Quên xử lý số chia bằng 0 | Chia số nguyên và floorDiv/floorMod đều ném ArithmeticException | Kiểm tra đầu vào hoặc xử lý ngoại lệ |
-| Dùng floorMod cho chỉ số cần báo lỗi | Chuẩn hóa có thể che giấu dữ liệu ngoài phạm vi | Chỉ dùng khi quy tắc vòng lặp được yêu cầu |
+| Using `/` when timeline buckets with negative values are needed | `/` truncates toward 0, potentially misassigning negative buckets | Use `Math.floorDiv` |
+| Using `%` to normalize negative indices | Remainder can be negative | Use `Math.floorMod` if the index is genuinely cyclic |
+| Thinking `floorDiv` differs from `/` only when the numerator is negative | A negative denominator can also create a difference when there is a remainder | Test both signs of both operands |
+| Using `Math.floor(x / y)` with large integers | Casting to double can lose precision | Use `Math.floorDiv` on the appropriate integer type |
+| Thinking dividing MIN_VALUE by -1 throws an exception | This case overflows without throwing ArithmeticException | Check explicitly if business logic needs to detect overflow |
+| Forgetting to handle zero divisor | Integer division and floorDiv/floorMod both throw ArithmeticException | Validate input or handle the exception |
+| Using floorMod for indices that should report errors | Normalization can hide out-of-range data | Use only when wrap-around behavior is required |
 
-## 11. Checklist lựa chọn
+## 11. Selection checklist
 
-- Cần phép chia số nguyên theo quy tắc Java thông thường: dùng `/`.
-- Cần thương làm tròn về âm vô cực: dùng `Math.floorDiv`.
-- Cần phần dư tương ứng với floor division: dùng `Math.floorMod`.
-- Cần phần dư giữ dấu của số bị chia: dùng `%`.
-- Làm việc với timestamp âm hoặc bucket trước epoch: cân nhắc `floorDiv`.
-- Chuẩn hóa chỉ số tuần hoàn có thể âm: cân nhắc `floorMod`.
-- Kiểm tra mẫu số khác 0 và trường hợp MIN_VALUE chia cho -1.
-- Không đổi sang double nếu phép tính cần độ chính xác nguyên.
-- Với BigDecimal, chọn rõ RoundingMode theo quy tắc làm tròn cần thiết.
+- Need integer division by standard Java rules: use `/`.
+- Need quotient rounded toward negative infinity: use `Math.floorDiv`.
+- Need remainder matching floor division: use `Math.floorMod`.
+- Need remainder keeping the dividend's sign: use `%`.
+- Working with negative timestamps or pre-epoch buckets: consider `floorDiv`.
+- Normalizing potentially negative cyclic indices: consider `floorMod`.
+- Check for non-zero denominator and the `MIN_VALUE` divided by `-1` case.
+- Do not convert to double if the calculation requires integer precision.
+- With BigDecimal, explicitly choose the RoundingMode matching the required rounding rule.
 
-Phân biệt cắt thương về 0 với làm tròn xuống giúp các phép chia có số âm cho kết quả đúng với ý nghĩa toán học và nghiệp vụ. Khi cần floor division, hãy dùng `Math.floorDiv` cùng `Math.floorMod` để thương và phần dư tuân theo cùng một quy tắc.
+Distinguishing quotient truncation toward zero from rounding down ensures division involving negative numbers produces results aligned with mathematical and business meaning. When floor division is needed, use `Math.floorDiv` together with `Math.floorMod` so the quotient and remainder follow the same rule.

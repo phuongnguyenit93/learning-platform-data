@@ -1,31 +1,31 @@
-# JFR API — start, stop, dump, copy và close của Recording (Java 11+)
+# JFR API — start, stop, dump, copy, and close of Recording (Java 11+)
 
-## 1. Tổng quan: vì sao phải quản lý đúng vòng đời?
+## 1. Overview: Why Manage the Lifecycle Properly?
 
-**JDK Flight Recorder (JFR)** là hệ thống thu thập sự kiện tích hợp trong JVM để chẩn đoán performance, GC, thread, allocation, I/O và các sự kiện ứng dụng. Từ Java 11, JFR là thành phần chuẩn của OpenJDK (JEP 328); Java cung cấp API **`jdk.jfr.Recording`** để điều khiển bản ghi ngay trong code mà không cần thao tác thủ công qua launcher.
+**JDK Flight Recorder (JFR)** is an event collection system integrated into the JVM for diagnosing performance, GC, threads, allocations, I/O, and application events. Since Java 11, JFR is a standard component of OpenJDK (JEP 328); Java provides the **`jdk.jfr.Recording`** API to control recordings directly in code without manual launcher interaction.
 
-Một recording có thể chạy trong nhiều phút hoặc nhiều giờ và bạn có thể **xuất các file `.jfr` tại những thời điểm khác nhau**. Điều quan trọng là phân biệt:
+A recording can run for minutes or hours, and you can **export `.jfr` files at different points in time**. It is important to distinguish:
 
-- **Recording object:** đối tượng JVM có state, configuration, buffers/repository và vòng đời.
-- **File `.jfr`:** artifact nhị phân được tạo bằng `dump(Path)` hoặc khi một destination được xử lý tại thời điểm stop.
-- **Events:** dữ liệu được recording thu theo các loại sự kiện đã bật, thời gian và threshold cụ thể.
+- **Recording object:** a JVM object with state, configuration, buffers/repository, and a lifecycle.
+- **`.jfr` file:** a binary artifact created via `dump(Path)` or when a destination is processed at stop time.
+- **Events:** data captured by the recording according to enabled event types, timing, and specific thresholds.
 
-Ví dụ một service giám sát liên tục nhưng phải lấy snapshot ngay khi có incident:
+For example, a service monitors continuously but needs to take a snapshot immediately when an incident occurs:
 
 ~~~text
 new Recording --> start() --> RUNNING
                       |
-                      +--> phát event A
+                      +--> emit event A
                       |
                       +--> copy(true) -> COPY STOPPED -> copy.dump(snapshot.jfr)
                       |                           |
                       |                           +--> copy.close()
                       |
-                      +--> phát event B -> original.dump(live.jfr)
+                      +--> emit event B -> original.dump(live.jfr)
                       |                        |
-                      |                        +--> original vẫn RUNNING
+                      |                        +--> original still RUNNING
                       |
-                      +--> phát event C -> stop() -> STOPPED
+                      +--> emit event C -> stop() -> STOPPED
                                               |
                                           dump(final.jfr)
                                               |
@@ -34,35 +34,35 @@ new Recording --> start() --> RUNNING
                                             CLOSED
 ~~~
 
-Năm phương thức của bài làm **năm việc khác nhau**:
+The five methods in this lesson perform **five distinct jobs**:
 
-| Phương thức | Ý nghĩa chính | Lưu ý |
+| Method | Primary Meaning | Notes |
 | --- | --- | --- |
-| `start()` | Bắt đầu thu events | Không thể khởi động lại một recording đã STOPPED |
-| `stop()` | Ngừng thu events | Nếu không cấu hình destination, dữ liệu có thể còn để dump |
-| `dump(Path)` | Xuất dữ liệu ra file | Gọi trên RUNNING **không tự dừng** recording |
-| `copy(boolean stop)` | Tạo một recording mới từ recording gốc | Tham số `stop` chỉ quyết định trạng thái bản sao |
-| `close()` | Giải phóng dữ liệu/tài nguyên | **Không phải** lệnh xuất file mặc định |
+| `start()` | Start capturing events | Cannot restart a STOPPED recording |
+| `stop()` | Stop capturing events | If no destination is configured, data may remain for dumping |
+| `dump(Path)` | Export data to a file | Calling on RUNNING **does not stop** the recording |
+| `copy(boolean stop)` | Create a new recording from the original | The `stop` parameter only decides the copy's state |
+| `close()` | Release data/resources | **Not** a default file export command |
 
-**Thông điệp chính:** `dump` không phải `stop`; `copy(true)` không dừng bản gốc; `close` làm mất cơ hội dump dữ liệu chưa xuất. Đây là cơ chế Java 11+ **vẫn còn áp dụng** trên JDK hiện đại.
+**Key takeaway:** `dump` is not `stop`; `copy(true)` does not stop the original; `close` forfeits the chance to dump unexported data. This Java 11+ mechanism **remains applicable** on modern JDKs.
 
-## 2. Các API liên quan và phần việc của chúng
+## 2. Related APIs and Their Responsibilities
 
-| API | Package | Công dụng |
+| API | Package | Purpose |
 | --- | --- | --- |
-| `Recording` | `jdk.jfr` | Tạo/cấu hình/start/stop/dump/copy/close |
-| `RecordingState` | `jdk.jfr` | Phản ánh state hiện tại |
-| `Configuration` | `jdk.jfr` | Nạp `default`, `profile` hoặc cấu hình `.jfc` |
-| `Event` | `jdk.jfr` | Lớp cơ sở của custom events |
-| `EventSettings` | `jdk.jfr` | Enable, threshold và stacktrace event |
-| `@Name`, `@Label` | `jdk.jfr` | Đặt tên và nhãn event |
-| `FlightRecorder` | `jdk.jfr` | API cấp JVM cho recorder và danh sách recordings |
-| `RecordingFile` | `jdk.jfr.consumer` | Đọc dữ liệu trong file `.jfr` |
-| `RecordedEvent` | `jdk.jfr.consumer` | Một event đã ghi, có type, fields, timestamp |
+| `Recording` | `jdk.jfr` | Create/configure/start/stop/dump/copy/close |
+| `RecordingState` | `jdk.jfr` | Reflect current state |
+| `Configuration` | `jdk.jfr` | Load `default`, `profile`, or `.jfc` configs |
+| `Event` | `jdk.jfr` | Base class for custom events |
+| `EventSettings` | `jdk.jfr` | Event enablement, threshold, and stack trace |
+| `@Name`, `@Label` | `jdk.jfr` | Name and label events |
+| `FlightRecorder` | `jdk.jfr` | JVM-level API for the recorder and recording list |
+| `RecordingFile` | `jdk.jfr.consumer` | Read data in `.jfr` files |
+| `RecordedEvent` | `jdk.jfr.consumer` | A recorded event with type, fields, and timestamp |
 
-Không nhầm `Recording.copy(boolean)` với `Files.copy(...)`: `copy(boolean)` trả về một **Recording mới**, chưa phải một file. Nếu muốn lưu snapshot, caller phải gọi `dump(Path)` trên bản sao rồi đóng nó.
+Do not confuse `Recording.copy(boolean)` with `Files.copy(...)`: `copy(boolean)` returns a **new Recording**, not a file. To save a snapshot, the caller must call `dump(Path)` on the copy and then close it.
 
-### Cấu hình Recording cơ bản
+### Basic Recording Configuration
 
 ~~~java
 Configuration config = Configuration.getConfiguration("default");
@@ -70,32 +70,32 @@ try (Recording recording = new Recording(config)) {
     recording.setName("sample");
     recording.setToDisk(true);
     recording.start();
-    // Thực hiện thao tác cần quan sát.
+    // Perform the operations to observe.
     recording.stop();
     recording.dump(Path.of("sample.jfr"));
 }
 ~~~
 
-Đây là **mã minh họa trong method** có imports và xử lý checked exceptions phù hợp, không phải toàn bộ chương trình. `try-with-resources` gọi `close()` khi block kết thúc. `new Recording()` cũng hợp lệ nhưng **không bật sẵn mọi event type**; nên chỉ định `Configuration` hoặc `enable(...)` theo nhu cầu.
+This is an **illustrative snippet inside a method** with appropriate imports and checked-exception handling, not a complete program. `try-with-resources` calls `close()` when the block ends. `new Recording()` is also valid but **does not pre-enable every event type**; specify a `Configuration` or `enable(...)` as needed.
 
-JFR `default.jfc` và `profile.jfc` được JDK cung cấp:
+JFR `default.jfc` and `profile.jfc` are provided by the JDK:
 
-- `default`: nhóm events được lựa chọn, thường phù hợp ghi dài hạn với overhead tương đối thấp.
-- `profile`: thu thêm thông tin để phân tích sâu, có thể tăng overhead.
+- `default`: a curated set of events, usually suitable for long-term recording with relatively low overhead.
+- `profile`: captures additional detail for deep analysis, which can increase overhead.
 
-Không hứa một tỷ lệ overhead chung: còn tùy ứng dụng, provider, sampling, stacktraces và cấu hình event.
+Never promise a fixed overhead percentage: it depends on the application, provider, sampling, stack traces, and event configuration.
 
-## 3. State machine: NEW → RUNNING → STOPPED → CLOSED
+## 3. State Machine: NEW → RUNNING → STOPPED → CLOSED
 
-`recording.getState()` trả về enum `RecordingState`.
+`recording.getState()` returns the `RecordingState` enum.
 
-| Trạng thái | Ý nghĩa | Thao tác thường dùng |
+| State | Meaning | Common Operations |
 | --- | --- | --- |
-| **`NEW`** | Vừa tạo, chưa bắt đầu | Cấu hình, `start()` hoặc `scheduleStart(Duration)` |
-| **`DELAYED`** | Đã lên lịch bắt đầu sau delay | Đợi thời điểm ghi hoặc `start()` theo hợp đồng |
-| **`RUNNING`** | Đang thu events | `dump`, `copy`, `stop` hoặc `close` |
-| **`STOPPED`** | Không còn thu, có thể giữ data disk | `dump` khi còn dữ liệu, sau đó `close` |
-| **`CLOSED`** | Đã giải phóng tài nguyên/dữ liệu | Không mở lại, không dump được |
+| **`NEW`** | Newly created, not started | Configure, `start()`, or `scheduleStart(Duration)` |
+| **`DELAYED`** | Scheduled to start after a delay | Wait for capture time or `start()` per contract |
+| **`RUNNING`** | Actively capturing events | `dump`, `copy`, `stop`, or `close` |
+| **`STOPPED`** | No longer capturing, may retain disk data | `dump` while data remains, then `close` |
+| **`CLOSED`** | Resources/data released | Cannot reopen, cannot dump |
 
 ~~~text
                   scheduleStart(delay)
@@ -105,7 +105,7 @@ NEW --------> DELAYED ---------------> RUNNING
  +---start()----+                        +--- dump(path) ---> RUNNING
                                          |
                                          +--- copy(true) ---> copy STOPPED
-                                         |                     gốc RUNNING
+                                         |                    original RUNNING
                                          |
                                          +--- stop() ----------> STOPPED
                                          |                           |
@@ -115,23 +115,23 @@ NEW --------> DELAYED ---------------> RUNNING
                                          +--- close() --------------> CLOSED
 ~~~
 
-**Đặc biệt:** nếu `setDestination(path)` đã được cấu hình, `stop()` sẽ ghi ra destination và **tự close sau khi ghi thành công**. Vì thế code nhìn thấy `CLOSED` ngay sau stop, không phải luôn `STOPPED`.
+**Special note:** if `setDestination(path)` is configured, `stop()` writes to the destination and **auto-closes after writing succeeds**. Thus code sees `CLOSED` immediately after stop, not always `STOPPED`.
 
-### Không restart một Recording đã dừng
+### Do Not Restart a Stopped Recording
 
 ~~~java
 recording.start();  // NEW -> RUNNING
-recording.stop();   // RUNNING -> STOPPED nếu không gắn destination
-recording.start();  // Sai: IllegalStateException
+recording.stop();   // RUNNING -> STOPPED if no destination attached
+recording.start();  // Wrong: IllegalStateException
 ~~~
 
-Đây là **phản ví dụ**: lệnh cuối không hợp lệ. `stop()` trên recording chưa start hoặc đã stop cũng có thể phát sinh `IllegalStateException`. Không coi `stop` là thao tác được lặp vô hạn mà không kiểm state.
+This is a **counterexample**: the last statement is invalid. Calling `stop()` on an unstarted or already stopped recording can also throw `IllegalStateException`. Do not treat `stop` as an operation repeatable indefinitely without checking state.
 
-`scheduleStart(Duration.ofSeconds(5))` đưa recording ở `NEW` sang `DELAYED`. Event xảy ra trước lúc recording thực sự start sẽ không tự được ghi về sau. `DELAYED` không tương đương `RUNNING` khi gọi dump.
+`scheduleStart(Duration.ofSeconds(5))` moves a `NEW` recording to `DELAYED`. Events occurring before the recording actually starts are not retroactively captured. `DELAYED` is not equivalent to `RUNNING` when calling dump.
 
-## 4. `start()`: thiết lập trước, ghi sau
+## 4. `start()`: Configure First, Record Later
 
-Javadoc Java SE 11 khuyến nghị cấu hình **recording options và event settings trước `start()`** để thu dữ liệu với settings nhất quán và tối ưu áp dụng cấu hình.
+Java SE 11 Javadoc recommends configuring **recording options and event settings before `start()`** to collect data with consistent settings and optimize applying the configuration.
 
 ~~~java
 Recording r = new Recording(Configuration.getConfiguration("default"));
@@ -141,9 +141,9 @@ r.enable("jdk.CPULoad");
 r.start();
 ~~~
 
-Đây là đoạn minh họa, phải được đặt trong vòng đời có `close` và xử lý exceptions. `setName` giúp phân biệt recordings trong công cụ quản lý; `setToDisk(true)` dùng disk repository để lưu dữ liệu phục vụ dump.
+This is an illustrative snippet that must be placed in a lifecycle with `close` and exception handling. `setName` helps distinguish recordings in management tools; `setToDisk(true)` uses the disk repository to store data for dumping.
 
-### Bật custom event đúng cách
+### Enabling Custom Events Properly
 
 ~~~java
 @Name("lesson.Step")
@@ -153,7 +153,7 @@ static final class Step extends Event {
 }
 ~~~
 
-Đây là **class snippet** đặt trong một lớp Java bao ngoài. Để bật và lưu cả event rất ngắn:
+This is a **class snippet** placed inside an enclosing Java class. To enable and retain even very short events:
 
 ~~~java
 recording.enable(Step.class)
@@ -161,92 +161,92 @@ recording.enable(Step.class)
          .withoutStackTrace();
 ~~~
 
-`withThreshold(Duration.ZERO)` cho phép thu sự kiện ngắn; `withoutStackTrace` không ghi stack trace cho event khi không cần. **`Event.commit()` không tự bảo đảm event đã xuất hiện trong file**, vì còn phụ thuộc settings, thời điểm recording đang chạy, threshold, retention và disk buffers.
+`withThreshold(Duration.ZERO)` allows capturing short events; `withoutStackTrace` omits stack traces when unnecessary. **`Event.commit()` does not alone guarantee an event appears in a file**, as it still depends on settings, whether the recording was running at the time, threshold, retention, and disk buffers.
 
-### API nội bộ khác launcher
+### In-Process API vs Launcher
 
-Dùng `Recording.start()` trong code có nghĩa recording bắt đầu **khi chương trình chạy tới dòng đó**. Nếu cần những events xuất hiện **trước `main`**, dùng launcher option `-XX:StartFlightRecording=...`. Nếu JVM đã chạy và operator có quyền attach, `jcmd PID JFR.start` là một cơ chế khác. Không đồng nhất vòng đời Recording object trong code với một command-line process.
+Using `Recording.start()` in code means the recording starts **when execution reaches that line**. If you need events occurring **before `main`**, use the launcher option `-XX:StartFlightRecording=...`. If the JVM is already running and the operator has attach permission, `jcmd PID JFR.start` is another mechanism. Do not equate a Recording object's lifecycle in code with a command-line process.
 
-## 5. `dump(Path)`: tạo file mà recording có thể tiếp tục chạy
+## 5. `dump(Path)`: Create a File While the Recording Can Keep Running
 
-`Recording.dump(Path destination)` ghi dữ liệu recording ra file `.jfr`. Nó **không tự chuyển một recording RUNNING thành STOPPED**.
+`Recording.dump(Path destination)` writes recording data to a `.jfr` file. It **does not automatically transition a RUNNING recording to STOPPED**.
 
 ~~~java
 Path snapshotPath = Path.of("recordings/live.jfr");
-// Đã tạo thư mục và cấp quyền ghi cho ứng dụng.
+// Directory created and write permissions granted to the application.
 recording.dump(snapshotPath);
-System.out.println(recording.getState()); // RUNNING, nếu trước dump là RUNNING.
+System.out.println(recording.getState()); // RUNNING, if it was RUNNING before dump.
 ~~~
 
-Đây là **mã minh họa** trong chương trình đã tạo recording hợp lệ. Điểm khác biệt:
+This is an **illustrative snippet** in a program that created a valid recording. Key distinctions:
 
-- `dump` khi `RUNNING`: xuất file, **tiếp tục thu**.
-- `dump` khi `STOPPED` **và có dữ liệu disk repository**: vẫn có thể xuất file, trước `close`.
-- `dump` khi `NEW`, `DELAYED`, `CLOSED` hoặc khi `STOPPED` nhưng không có data disk thích hợp: có thể ném `IOException`.
-- `dump` có thể ném `IOException` vì path không tồn tại/không writable, disk full, lỗi I/O hoặc không đủ dữ liệu phù hợp.
-- `dump` không giải phóng recording object; cần quản lý `stop/close` riêng.
+- `dump` while `RUNNING`: exports a file and **continues capturing**.
+- `dump` while `STOPPED` **with disk repository data**: can still export a file before `close`.
+- `dump` while `NEW`, `DELAYED`, `CLOSED`, or `STOPPED` without suitable disk data: may throw `IOException`.
+- `dump` can throw `IOException` if the path does not exist/is not writable, disk is full, I/O fails, or suitable data is missing.
+- `dump` does not release the recording object; manage `stop/close` separately.
 
-**JFR repository khác final dump file.** Với `setToDisk(true)`, dữ liệu được flush tới repository JFR; `dump(Path)` tạo file nhị phân riêng dùng để đọc/chia sẻ theo chính sách. Đừng xem `filename` như một file log text append từng dòng.
+**The JFR repository differs from the final dump file.** With `setToDisk(true)`, data is flushed to the JFR repository; `dump(Path)` creates a separate binary file for reading/sharing per policy. Do not treat `filename` as an append-only text log file.
 
-### Chọn đường dẫn và xử lý sự cố
+### Choosing Paths and Handling Issues
 
-`Path.of("recordings/live.jfr")` là đường dẫn tương đối với **working directory của process**, không phải nhất thiết thư mục mã nguồn. Hãy tạo parent directory, cấp quyền ghi, kiểm dung lượng và đặt tên file riêng cho mỗi instance. Trong container, volume có thể read-only hoặc bị xóa khi pod dừng. Không ghi `.jfr` vào web-root/public directory.
+`Path.of("recordings/live.jfr")` is relative to the **process working directory**, not necessarily the source directory. Create parent directories, grant write permissions, check free space, and give each instance a distinct filename. In containers, volumes may be read-only or wiped when the pod stops. Never write `.jfr` files into a web-root/public directory.
 
-Khi cần snapshot để chẩn đoán, **không cần `stop()` trước `dump`**, vì stop sẽ làm gián đoạn thu thập.
+When you need a diagnostic snapshot, **you do not need to `stop()` before `dump`**, as stopping interrupts collection.
 
-## 6. `copy(boolean stop)`: nhân recording object, không nhân file
+## 6. `copy(boolean stop)`: Clones the Recording Object, Not the File
 
-Phương thức chuẩn là **`Recording.copy(boolean stop)`**. Nó tạo một recording mới, với **ID và tên mới**. `stop` là boolean quyết định liệu **bản sao** có dừng ngay hay không.
+The standard method is **`Recording.copy(boolean stop)`**. It creates a new recording with a **new ID and name**. `stop` is a boolean deciding whether **the copy** stops immediately.
 
-| Từ recording gốc RUNNING | Copy sau khi tạo | Gốc sau khi tạo |
+| From RUNNING original | Copy after creation | Original after creation |
 | --- | --- | --- |
 | `recording.copy(true)` | `STOPPED` | `RUNNING` |
 | `recording.copy(false)` | `RUNNING` | `RUNNING` |
 
-**Mẫu dùng đúng cho snapshot:**
+**Correct pattern for a snapshot:**
 
 ~~~java
 try (Recording snapshot = recording.copy(true)) {
     snapshot.dump(Path.of("recordings/incident.jfr"));
 }
-// Bản sao đã close, recording gốc vẫn có thể RUNNING.
+// Copy is closed; the original recording can remain RUNNING.
 ~~~
 
-Mẫu trên giả định recording gốc đang RUNNING với dữ liệu disk khả dụng. `copy(true)` chỉ tạo bản sao STOPPED; **không tự tạo `incident.jfr`**. `snapshot.dump(...)` mới ghi file. Bản sao có vòng đời riêng nên cần `close`, thường qua `try-with-resources`.
+The pattern assumes the original recording is RUNNING with disk data available. `copy(true)` only creates a STOPPED copy; **it does not create `incident.jfr` itself**. `snapshot.dump(...)` writes the file. The copy has its own lifecycle and must be `close`d, typically via `try-with-resources`.
 
-**Nếu dùng `copy(false)`:**
+**If using `copy(false)`:**
 
 ~~~java
 try (Recording branch = recording.copy(false)) {
-    // branch RUNNING; gốc cũng tiếp tục RUNNING.
+    // branch is RUNNING; original also keeps RUNNING.
     branch.stop();
     branch.dump(Path.of("recordings/branch.jfr"));
 }
 ~~~
 
-Đây là **mã minh họa**, cần chủ động stop/dump/close nhánh. Không tạo nhiều `copy(false)` rồi quên đóng: chúng có thể cùng thu event stream của JVM và giữ tài nguyên. `copy(false)` là một bản ghi tiếp tục chạy, **không phải snapshot đã kết thúc**.
+This is an **illustrative snippet**; you must actively stop/dump/close the branch. Do not spawn multiple `copy(false)` clones and forget to close them: they can all capture the JVM event stream and hold resources. `copy(false)` is a continuing recording, **not a finished snapshot**.
 
-### Sao chép không đồng nghĩa với isolation
+### Copying Does Not Mean Isolation
 
-Hai Recording có thể chứa cùng event xảy ra trong JVM nếu cả hai bật loại event đó trong cùng khoảng thời gian. Một bản sao không tự chỉ giữ dữ liệu của một user/tenant. Nếu cần correlation, dùng event fields không nhạy cảm; **không lưu token, mật khẩu hoặc payload riêng tư vào JFR**.
+Two Recordings can contain the same events occurring in the JVM if both enable that event type during the same time window. A copy does not isolate data to a single user/tenant. If correlation is needed, use non-sensitive event fields; **do not store tokens, passwords, or private payloads in JFR**.
 
-Sau copy, Javadoc cho phép giới hạn lượng dữ liệu bản sao bằng `setMaxAge(Duration)`/`setMaxSize(long)` theo nhu cầu. Không dựa vào chi tiết implementation của chunk repository; nếu cần **file snapshot bất biến**, hãy gọi `dump` và kiểm tệp.
+After copying, the Javadoc allows capping the copy's data volume using `setMaxAge(Duration)`/`setMaxSize(long)` as needed. Do not rely on implementation details of the chunk repository; if you need an **immutable snapshot file**, call `dump` and inspect the file.
 
-## 7. `stop()`: ngừng thu nhưng chưa chắc giải phóng data
+## 7. `stop()`: Stops Capturing, But Does Not Always Release Data
 
-`Recording.stop()` chuyển một recording đang RUNNING sang **STOPPED** trong luồng không có destination tự động, và recording đó không thể start lại. Phương thức trả boolean, ví dụ đã test `stopReturned=true`.
+`Recording.stop()` transitions a RUNNING recording to **STOPPED** in the flow without an automatic destination, and that recording cannot be started again. The method returns a boolean, e.g., tested `stopReturned=true`.
 
 ~~~java
 recording.stop();
-System.out.println(recording.getState()); // STOPPED trong nhánh thông thường.
+System.out.println(recording.getState()); // STOPPED in the standard branch.
 recording.dump(Path.of("recordings/final.jfr"));
 ~~~
 
-Đoạn minh họa giả định recording có `setToDisk(true)` và file path hợp lệ. Sau stop, recording vẫn có thể **giữ dữ liệu đã ghi trong disk repository** để dump cho tới khi close.
+The snippet assumes the recording has `setToDisk(true)` and a valid file path. After stop, the recording can still **retain recorded data in the disk repository** for dumping until close.
 
-**Sai lầm thường gặp:** gọi `stop()` rồi `close()` rồi mới `dump()`. Sau close, dữ liệu do recording object giữ đã được giải phóng; việc cố dump sau đó sẽ không thành công.
+**Common mistake:** calling `stop()`, then `close()`, and then `dump()`. After close, data held by the recording object has been released; attempting to dump afterward will fail.
 
-### `setDestination(Path)` làm thay đổi state sau stop
+### `setDestination(Path)` Changes State After Stop
 
 ~~~java
 try (Recording r = new Recording()) {
@@ -254,16 +254,16 @@ try (Recording r = new Recording()) {
     r.setDestination(Path.of("auto.jfr"));
     r.start();
     // ...
-    r.stop(); // Ghi auto.jfr và tự close nếu ghi thành công.
+    r.stop(); // Writes auto.jfr and auto-closes if writing succeeds.
     System.out.println(r.getState()); // CLOSED.
 }
 ~~~
 
-Đây là đoạn minh họa có file path writable. **`setDestination` là chính sách cho lúc stop**, không phải `dump` ngay lập tức. Theo Java SE 11/25 Javadoc, khi có destination và việc ghi file thành công, recording **được tự động đóng**. Không gọi `r.dump(...)` sau stop trong trường hợp này: có thể đã CLOSED.
+This is an illustrative snippet with a writable file path. **`setDestination` is a policy for stop time**, not an immediate `dump`. According to the Java SE 11/25 Javadoc, when a destination is set and writing succeeds, the recording **is automatically closed**. Do not call `r.dump(...)` after stop in this case: it may already be CLOSED.
 
-## 8. `close()`: giải phóng recording, không phải lệnh dump
+## 8. `close()`: Releases the Recording, Not a Dump Command
 
-`Recording` triển khai `Closeable` và `AutoCloseable`. Hãy ưu tiên:
+`Recording` implements `Closeable` and `AutoCloseable`. Prefer:
 
 ~~~java
 try (Recording r = new Recording(Configuration.getConfiguration("default"))) {
@@ -272,43 +272,43 @@ try (Recording r = new Recording(Configuration.getConfiguration("default"))) {
     // ...
     r.stop();
     r.dump(Path.of("final.jfr"));
-} // tự gọi close()
+} // automatically calls close()
 ~~~
 
-Sau `close()` thành công:
+After a successful `close()`:
 
-- `getState()` là `CLOSED`.
-- Recording không còn cho phép `start/stop/dump` trong vòng đời cũ.
-- Các dữ liệu/buffers/repository resources do Recording giữ được giải phóng.
-- **File đã dump thành công trước close vẫn tồn tại** như artifact độc lập.
-- Nếu `close` được gọi lúc RUNNING, Recording bị đóng mà **không bảo đảm tự xuất file**.
+- `getState()` is `CLOSED`.
+- The recording no longer permits `start/stop/dump` under its previous lifecycle.
+- Data/buffers/repository resources held by the Recording are released.
+- **Files successfully dumped before close still exist** as independent artifacts.
+- If `close` is called while RUNNING, the Recording closes with **no guarantee of auto-exporting a file**.
 
-Muốn ghi một phiên mới, tạo **Recording mới**. Không cố “mở lại” object đã đóng.
+To record a new session, create a **new Recording**. Never try to "reopen" a closed object.
 
-### Sơ đồ thứ tự an toàn
+### Safe Order Diagrams
 
 ~~~text
-Muốn dump cuối thủ công:
+For a manual final dump:
   NEW -> start -> RUNNING -> stop -> STOPPED -> dump -> close
 
-Muốn lấy snapshot mà vẫn ghi:
+To take a snapshot while still recording:
   NEW -> start -> RUNNING -> dump -> RUNNING -> stop -> dump -> close
 
-Muốn bản sao có snapshot:
+To take a copy with a snapshot:
   original RUNNING -> copy(true) -> copy STOPPED -> copy.dump -> copy.close
-                   \-> original vẫn RUNNING
+                   \-> original still RUNNING
 
-Muốn stop tự ghi file:
-  setDestination(file) -> start -> stop -> ghi file -> auto-close (nếu thành công)
+To auto-write a file on stop:
+  setDestination(file) -> start -> stop -> write file -> auto-close (if successful)
 ~~~
 
-**Khi nào nên dùng mẫu nào?** Với chương trình ngắn, `stop -> dump -> close` rõ ràng. Với service liên tục, `dump` ngay lúc RUNNING hoặc `copy(true) -> dump -> close` là lựa chọn để không ngắt recording gốc. Khi yêu cầu tự ghi file một lần lúc dừng, `setDestination` có thể giảm thao tác nhưng **thay đổi lifecycle**.
+**When to use which pattern?** For short programs, `stop -> dump -> close` is clear. For continuous services, `dump` while RUNNING or `copy(true) -> dump -> close` avoids interrupting the original recording. When a one-shot file write on stop is desired, `setDestination` reduces steps, though it **alters the lifecycle**.
 
-## 9. Chương trình Java 11 hoàn chỉnh đã kiểm thử
+## 9. Complete Tested Java 11 Program
 
-Ví dụ sau tạo event tùy chỉnh `lesson.Step`, ghi events ở ba thời điểm và xuất **ba tệp**: `snapshot.jfr`, `live.jfr`, `final.jfr`. Chương trình **đã biên dịch thành công với `javac --release 11` và chạy trên JDK 24**, không cần thư viện ngoài.
+The following example creates a custom event `lesson.Step`, emits events at three points, and exports **three files**: `snapshot.jfr`, `live.jfr`, and `final.jfr`. The program **compiled successfully with `javac --release 11` and ran on JDK 24**, with no external libraries.
 
-Tạo file **RecordingLifecycleDemo.java**:
+Create file **RecordingLifecycleDemo.java**:
 
 ~~~java
 import jdk.jfr.Configuration;
@@ -388,16 +388,16 @@ public class RecordingLifecycleDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac --release 11 RecordingLifecycleDemo.java
 java RecordingLifecycleDemo recordings
 ~~~
 
-Thư mục `recordings` được chương trình tạo nếu chưa tồn tại; khi chạy lặp lại nên dùng thư mục thử riêng để tránh đọc nhầm file cũ. Mã sử dụng `Path.of`, `jdk.jfr` và `jdk.jfr.consumer`, đều có trong Java 11.
+The `recordings` directory is created by the program if it does not exist; on repeated runs use a clean test directory to avoid reading stale files. The code uses `Path.of`, `jdk.jfr`, and `jdk.jfr.consumer`, all available in Java 11.
 
-**Stdout chính xác đã kiểm chứng:**
+**Verified exact stdout:**
 
 ~~~text
 created=NEW
@@ -413,20 +413,20 @@ finalSteps=1,2,3
 closed=CLOSED
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-1. `created=NEW`: object mới, chưa ghi.
-2. `started=RUNNING`: start đã thành công.
-3. `copyState=STOPPED`: copy(true) dừng bản sao.
-4. `originalAfterCopy=RUNNING`: gốc không bị stop bởi copy.
-5. `snapshotSteps=1`: file snapshot có event phát trước copy.
-6. `afterLiveDump=RUNNING`: dump gốc khi RUNNING không dừng nó.
-7. `liveSteps=1,2`: file live có hai events.
-8. `stopReturned=true`, `stopped=STOPPED`: gốc được dừng nhưng chưa close.
-9. `finalSteps=1,2,3`: file final có ba events, được dump **sau stop**.
-10. `closed=CLOSED`: `try-with-resources` giải phóng Recording.
+1. `created=NEW`: new object, not yet recording.
+2. `started=RUNNING`: start succeeded.
+3. `copyState=STOPPED`: `copy(true)` stops the copy.
+4. `originalAfterCopy=RUNNING`: original is not stopped by copying.
+5. `snapshotSteps=1`: snapshot file contains the event emitted before the copy.
+6. `afterLiveDump=RUNNING`: dumping the original while RUNNING does not stop it.
+7. `liveSteps=1,2`: live file contains two events.
+8. `stopReturned=true`, `stopped=STOPPED`: original is stopped but not yet closed.
+9. `finalSteps=1,2,3`: final file contains three events, dumped **after stop**.
+10. `closed=CLOSED`: `try-with-resources` releases the Recording.
 
-**Đối chiếu file bằng công cụ JDK:**
+**Cross-checking files with JDK tools:**
 
 ~~~bash
 jfr summary recordings/snapshot.jfr
@@ -435,29 +435,29 @@ jfr summary recordings/final.jfr
 jfr print --events lesson.Step recordings/final.jfr
 ~~~
 
-Phép thử đã tạo ba file JFR hợp lệ; `jfr summary` đếm số custom events `lesson.Step` lần lượt **1 / 2 / 3**. Kích thước files, thread IDs, timestamps và các event types khác không ổn định giữa môi trường — **không viết assertion dùng các giá trị đó làm hằng số**.
+The test created three valid JFR files; `jfr summary` counted `lesson.Step` custom events as **1 / 2 / 3** respectively. File sizes, thread IDs, timestamps, and other event types are not stable across environments — **do not write assertions treating those values as constants**.
 
-**Vì sao đọc file trong ví dụ dùng `RecordingFile.readAllEvents`?** File test rất nhỏ và dễ kiểm. Javadoc khuyến cáo **không dùng readAllEvents cho file lớn**, vì nó tải toàn bộ events vào danh sách trong RAM; production nên dùng streaming.
+**Why did reading files in the example use `RecordingFile.readAllEvents`?** The test files are very small and easy to inspect. The Javadoc warns **not to use `readAllEvents` for large files**, because it loads all events into an in-memory list; production code should use streaming.
 
-## 10. Các trường hợp biên đã chạy thử
+## 10. Tested Edge Cases
 
-Để xác nhận các semantics không được chương trình chính thể hiện, một chương trình `RecordingEdgesDemo` độc lập đã được chạy với target Java 11:
+To verify semantics not demonstrated by the main program, a separate `RecordingEdgesDemo` program was run targeting Java 11:
 
-### Bản sao `copy(false)` tiếp tục RUNNING
+### `copy(false)` Copy Continues RUNNING
 
 ~~~java
 try (Recording copy = recording.copy(false)) {
-    System.out.println(copy.getState());     // RUNNING khi gốc đang RUNNING.
-    // Có thể tiếp tục phát custom events.
+    System.out.println(copy.getState());     // RUNNING while original is RUNNING.
+    // Can continue emitting custom events.
     copy.stop();
     copy.dump(Path.of("copyfalse.jfr"));
 }
-// Gốc vẫn RUNNING.
+// Original remains RUNNING.
 ~~~
 
-Đây là **mã minh họa trong context đã tạo recording gốc**. Trong test, bản sao ở `RUNNING` ngay sau copy, thành `STOPPED` sau stop; đóng bản sao **không làm dừng** recording gốc.
+This is an **illustrative snippet in a context where the original recording was created**. In testing, the copy is `RUNNING` immediately after copying and becomes `STOPPED` after stop; closing the copy **does not stop** the original recording.
 
-### Đóng recording đang chạy
+### Closing a Running Recording
 
 ~~~java
 Recording r = new Recording();
@@ -466,9 +466,9 @@ r.close();
 System.out.println(r.getState()); // CLOSED.
 ~~~
 
-Mã minh họa. Thực tế test cho thấy sau close ở RUNNING, state là `CLOSED` và `dump(...)` tiếp theo bị từ chối (phát sinh `IOException`).
+Illustrative snippet. Actual testing showed that after closing in RUNNING, the state becomes `CLOSED` and a subsequent `dump(...)` is rejected (throwing `IOException`).
 
-### `setDestination` tự xuất file và close khi stop
+### `setDestination` Auto-Exports and Closes on Stop
 
 ~~~java
 try (Recording r = new Recording()) {
@@ -477,13 +477,13 @@ try (Recording r = new Recording()) {
     r.start();
     // ...
     r.stop();
-    System.out.println(r.getState()); // CLOSED sau khi auto-dump thành công.
+    System.out.println(r.getState()); // CLOSED after successful auto-dump.
 }
 ~~~
 
-Đây là mã minh họa với đường dẫn writable, và cần event đã bật nếu muốn chứa data. Test xác nhận `auto.jfr` tồn tại và state thành `CLOSED`.
+This is an illustrative snippet with a writable path, requiring enabled events to contain data. Testing confirmed `auto.jfr` exists and the state becomes `CLOSED`.
 
-### `setToDisk(false)` rồi stop không tương đương khả năng dump
+### `setToDisk(false)` Followed by Stop Does Not Guarantee Dumpability
 
 ~~~java
 try (Recording r = new Recording()) {
@@ -491,13 +491,13 @@ try (Recording r = new Recording()) {
     r.start();
     // ...
     r.stop();
-    r.dump(Path.of("memoryStopped.jfr")); // IOException trong test.
+    r.dump(Path.of("memoryStopped.jfr")); // IOException in testing.
 }
 ~~~
 
-Đây là **phản ví dụ** cho trường hợp disk policy sai nhu cầu. Nếu muốn dump **sau stop**, hãy dùng `setToDisk(true)` và dump trước close.
+This is a **counterexample** for an inappropriate disk policy. If you want to dump **after stop**, use `setToDisk(true)` and dump before close.
 
-**Output đã kiểm chứng của chương trình biên** (khác chương trình chính):
+**Verified output of the edge-case program** (separate from the main program):
 
 ~~~text
 copyFalse=RUNNING
@@ -512,9 +512,9 @@ destFileExists=true
 memoryStoppedDump=false
 ~~~
 
-## 11. Đọc JFR files và giữ tài nguyên có giới hạn
+## 11. Reading JFR Files and Keeping Resources Bounded
 
-Với file lớn, dùng streaming `RecordingFile`:
+For large files, use streaming `RecordingFile`:
 
 ~~~java
 try (RecordingFile file = new RecordingFile(Path.of("recordings/final.jfr"))) {
@@ -527,82 +527,82 @@ try (RecordingFile file = new RecordingFile(Path.of("recordings/final.jfr"))) {
 }
 ~~~
 
-Đây là **mã minh họa** cần imports và xử lý `IOException`. Cách đọc tuần tự phù hợp hơn so với load toàn bộ file vào RAM. Javadoc cũng khuyến nghị chỉ đọc **JFR files từ nguồn tin cậy**.
+This is an **illustrative snippet** requiring imports and `IOException` handling. Sequential reading is more appropriate than loading the entire file into RAM. The Javadoc also advises reading only **JFR files from trusted sources**.
 
-**Bảo mật:** file JFR có thể chứa class names, stack traces, file paths, system metadata và custom fields. Không cho phép HTTP client bất kỳ chỉ định raw output path rồi gọi `recording.dump(Path)` vì nguy cơ ghi file tùy ý. Cần authorization, giới hạn thư mục, kiểm tên file, disk quota, retention và phân quyền chỉ người cần thiết.
+**Security:** JFR files can contain class names, stack traces, file paths, system metadata, and custom fields. Do not allow arbitrary HTTP clients to specify a raw output path and call `recording.dump(Path)` due to arbitrary file write risks. Enforce authorization, directory allowlisting, filename validation, disk quotas, retention, and least-privilege access control.
 
-**Multi-instance:** không để nhiều JVM cùng ghi một path trên shared volume. Với containers, tính cả khả năng thư mục lưu tạm biến mất khi pod bị xóa. `setDumpOnExit(true)` không bảo đảm dump trên `kill -9`/OOM kill hoặc power failure, nên nếu cần forensic retention có thể chọn snapshots định kỳ.
+**Multi-instance:** do not let multiple JVMs write to the same path on a shared volume. In containers, account for temporary directories disappearing when a pod terminates. `setDumpOnExit(true)` does not guarantee dumping on `kill -9`/OOM kill or power failure, so if forensic retention is needed, take periodic snapshots.
 
-## 12. Test matrix cho start/stop/dump/copy/close
+## 12. Test Matrix for start/stop/dump/copy/close
 
-| Bài kiểm tra | Điều kiện PASS |
+| Test Case | PASS Condition |
 | --- | --- |
 | `new Recording(...)` | State `NEW` |
 | `start()` | State `RUNNING` |
-| `dump` lúc RUNNING | Có file hợp lệ, state vẫn RUNNING |
-| `copy(true)` lúc gốc RUNNING | Copy STOPPED, gốc RUNNING |
-| `copy(false)` lúc gốc RUNNING | Copy RUNNING, gốc RUNNING |
-| Close copy | Gốc không bị close |
-| `stop()` không destination | State STOPPED, không start lại |
-| Dump sau stop với disk | File chứa events trước stop |
-| Stop khi `setDestination` đã cấu hình | File được tạo và Recording auto-CLOSED sau thành công |
-| Close khi RUNNING | State CLOSED, không dump nữa |
-| Stop memory-only rồi dump | Không được xem như kịch bản disk-backed; test bắt IOException |
-| `RecordingFile` | Parse file, thấy event name/fields đúng |
-| Path không writable | Ghi nhận IOException và vẫn cleanup object |
-| Không bật event | Không suy rằng API dump hỏng chỉ vì không có event type mong đợi |
+| `dump` while RUNNING | Valid file created, state remains RUNNING |
+| `copy(true)` while original RUNNING | Copy STOPPED, original RUNNING |
+| `copy(false)` while original RUNNING | Copy RUNNING, original RUNNING |
+| Close copy | Original is not closed |
+| `stop()` without destination | State STOPPED, cannot restart |
+| Dump after stop with disk | File contains events prior to stop |
+| Stop with `setDestination` configured | File created and Recording auto-CLOSED upon success |
+| Close while RUNNING | State CLOSED, cannot dump anymore |
+| Stop memory-only then dump | Must not be treated as a disk-backed scenario; test catches IOException |
+| `RecordingFile` | Parses file, finds expected event name/fields |
+| Non-writable path | Captures IOException and still cleans up object |
+| Event not enabled | Do not conclude dump API is broken just because expected event type is absent |
 
-Dùng `getState()` và nội dung file để QA, **không chỉ kiểm không có exception**. Việc `Event.commit()` được gọi không chứng minh event có trong file nếu threshold/state/timing/retention không phù hợp.
+Use `getState()` and file contents for QA, **not merely the absence of exceptions**. Calling `Event.commit()` does not prove an event is in the file if threshold/state/timing/retention conditions were not met.
 
-## 13. Những nhầm lẫn phổ biến
+## 13. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`dump()` tự stop recording.” | Dump trên RUNNING không dừng nó. |
-| “`copy(true)` stop bản gốc.” | `true` chỉ stop bản sao. |
-| “`copy(false)` đã chụp xong nên bỏ mặc.” | Nó tiếp tục RUNNING, cần stop/close. |
-| “`copy` là sao chép file.” | Trả một Recording mới, cần dump để có file. |
-| “`close()` lưu data ra file.” | Close giải phóng; dump trước nếu muốn lưu. |
-| “Sau stop lúc nào cũng là STOPPED.” | `setDestination` có thể tự CLOSED. |
-| “Sau stop dù memory-only vẫn dump được.” | Cần data disk hoặc dump khi vẫn RUNNING theo hợp đồng. |
-| “Một Recording có thể start/stop nhiều chu kỳ.” | STOPPED không restart; dùng Recording mới. |
-| “`new Recording()` mặc định bật mọi event.” | Cần configuration/enable phù hợp. |
-| “Đọc mọi JFR events vào RAM luôn ổn.” | File lớn nên dùng `RecordingFile` streaming. |
-| “JFR file chỉ có số liệu vô hại.” | Có thể có dữ liệu nhạy cảm, phân quyền phù hợp. |
-| “Một copy tự tách events theo user.” | Recording theo JVM event types, không tự cô lập user. |
+| "`dump()` automatically stops the recording." | Dumping on RUNNING does not stop it. |
+| "`copy(true)` stops the original." | `true` stops only the copy. |
+| "`copy(false)` already took a snapshot so leave it alone." | It continues RUNNING and must be stopped/closed. |
+| "`copy` copies the file." | Returns a new Recording; call dump to get a file. |
+| "`close()` saves data to a file." | Close releases resources; dump beforehand if you want to save. |
+| "After stop the state is always STOPPED." | `setDestination` can auto-transition to CLOSED. |
+| "Even memory-only can always dump after stop." | Requires disk data or dumping while still RUNNING per contract. |
+| "One Recording can start/stop across many cycles." | STOPPED cannot restart; use a new Recording. |
+| "`new Recording()` enables all events by default." | Requires appropriate configuration/enable calls. |
+| "Loading all JFR events into RAM is always fine." | Use `RecordingFile` streaming for large files. |
+| "JFR files contain only harmless metrics." | May contain sensitive data; restrict permissions appropriately. |
+| "A copy automatically separates events by user." | Recordings follow JVM event types, not per-user isolation. |
 
-## 14. Checklist vận hành
+## 14. Operational Checklist
 
-- [ ] Dùng JDK 11+ có module `jdk.jfr`, có quyền truy cập repository.
-- [ ] Cấu hình `Configuration`/`enable(...)`/threshold trước `start()`.
-- [ ] Dùng `setToDisk(true)` nếu muốn dump **sau `stop()`**.
-- [ ] Đặt tên/retention/dung lượng phù hợp với ứng dụng.
-- [ ] `start()` khi state cho phép và có một owner quản lý lifecycle.
-- [ ] `dump(Path)` khi RUNNING để lấy snapshot không gián đoạn.
-- [ ] `copy(true)` rồi dump+close nếu muốn snapshot độc lập.
-- [ ] `copy(false)` thì nhớ stop/dump/close bản sao.
-- [ ] `stop()` một lần, không cố restart một recording đã stop.
-- [ ] `setDestination` khác `dump`; sau stop có thể auto-close.
-- [ ] `close()` được gọi, tốt nhất qua try-with-resources.
-- [ ] Không dump sau close; không giả định file tồn tại nếu chưa xuất thành công.
-- [ ] Kiểm file JFR và events thực tế qua `jfr summary` hoặc `RecordingFile`.
-- [ ] Đọc file lớn tuần tự, giới hạn RAM/IO và retention.
-- [ ] Bảo vệ nội dung JFR và output paths, không ghi secrets vào events.
+- [ ] Use JDK 11+ with the `jdk.jfr` module and repository access permissions.
+- [ ] Configure `Configuration`/`enable(...)`/thresholds before `start()`.
+- [ ] Use `setToDisk(true)` if you need to dump **after `stop()`**.
+- [ ] Set names, retention, and size limits suitable for the application.
+- [ ] Call `start()` when state allows and ensure a single owner manages the lifecycle.
+- [ ] Call `dump(Path)` while RUNNING for non-disruptive snapshots.
+- [ ] Use `copy(true)` followed by dump+close if an independent snapshot is desired.
+- [ ] With `copy(false)`, remember to stop/dump/close the copy.
+- [ ] Call `stop()` once; never attempt to restart a stopped recording.
+- [ ] `setDestination` differs from `dump`; after stop it may auto-close.
+- [ ] Ensure `close()` is called, ideally via try-with-resources.
+- [ ] Do not dump after close; do not assume a file exists without a successful export.
+- [ ] Verify the JFR file and actual events via `jfr summary` or `RecordingFile`.
+- [ ] Read large files sequentially, bounding RAM/IO and retention.
+- [ ] Protect JFR contents and output paths; never write secrets into events.
 
-**Tóm lại:** `start` mở recording; `dump` xuất file; `copy` nhân một Recording mới có vòng đời riêng; `stop` ngừng thu; `close` giải phóng dữ liệu và tài nguyên. Muốn dùng an toàn trên Java 11+, phải tách biệt **trạng thái**, **chính sách ghi disk**, **file đầu ra** và **quyền sở hữu Recording objects**.
+**In summary:** `start` opens the recording; `dump` exports a file; `copy` clones a new Recording with its own lifecycle; `stop` halts collection; `close` releases data and resources. To use JFR safely on Java 11+, cleanly separate **state**, **disk recording policy**, **output files**, and **Recording object ownership**.
 
-## Tài liệu chính thức còn áp dụng
+## Official Still-Applicable Documentation
 
-- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): `start()`, `stop()`, `dump(Path)`, `copy(boolean)`, `close()`, `setDestination` và `setToDisk`.
-- [Oracle Java SE 25 — Recording](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): những API và semantics còn được hỗ trợ.
-- [Oracle Java SE 11 — RecordingState](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/RecordingState.html): trạng thái vòng đời.
+- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): `start()`, `stop()`, `dump(Path)`, `copy(boolean)`, `close()`, `setDestination`, and `setToDisk`.
+- [Oracle Java SE 25 — Recording](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): APIs and semantics that remain supported.
+- [Oracle Java SE 11 — RecordingState](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/RecordingState.html): lifecycle states.
 - [Oracle Java SE 11 — Configuration](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html): `default`/`profile`.
-- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): tạo event tùy chỉnh.
-- [Oracle Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): threshold và stack trace.
-- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc file JFR, readAllEvents và streaming.
-- [Oracle Java SE 25 — RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): consumer API còn áp dụng.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR trong OpenJDK 11.
+- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): creating custom events.
+- [Oracle Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): thresholds and stack traces.
+- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading JFR files, readAllEvents, and streaming.
+- [Oracle Java SE 25 — RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): consumer API still applicable.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR in OpenJDK 11.
 - [Oracle Java SE 25 — jfr tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): summary, print, metadata.
-- [Oracle Java SE 25 — jcmd tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): quản lý JFR từ bên ngoài JVM.
+- [Oracle Java SE 25 — jcmd tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): managing JFR from outside the JVM.
 
-Bài chỉ sử dụng **API Java 11+ hiện hành**, không dựa vào cờ commercial/JFR legacy và không giả định những khả năng chỉ có trong các JDK mới là sẵn có từ Java 11. Ví dụ được biên dịch và thực thi với target Java 11 trên JDK 24.
+This lesson uses only **current Java 11+ APIs**, does not rely on commercial/legacy JFR flags, and does not assume capabilities introduced only in newer JDKs were present in Java 11. Examples were compiled and executed targeting Java 11 on JDK 24.

@@ -1,23 +1,23 @@
-# Java 10 — Xây dựng quy ước sử dụng `var` dựa trên khả năng đọc và bảo trì
+# Java 10 — Establishing `var` Usage Conventions Based on Readability and Maintainability
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-`var` được giới thiệu trong **Java 10** (JEP 286) để suy luận **kiểu của biến cục bộ** từ biểu thức khởi tạo. Nó có thể loại bỏ kiểu khai báo bị lặp lại và giúp tên biến nổi bật hơn, nhưng nếu lạm dụng sẽ che giấu thông tin cần thiết để hiểu hoặc bảo trì mã nguồn.
+`var` was introduced in **Java 10** (JEP 286) to infer **local variable types** from initializer expressions. It can eliminate repetitive type declarations and make variable names stand out, yet if overused it hides information needed to understand or maintain source code.
 
-Bài này đề xuất một **quy ước thực hành có thể đưa vào tài liệu coding convention của nhóm**, dựa trên các nguyên tắc vẫn áp dụng cho Java hiện đại. Đây là **quy ước gợi ý**, không phải một yêu cầu bắt buộc của Java Language Specification hay lời khẳng định rằng có một tỷ lệ `var` “đúng” cho mọi dự án.
+This lesson proposes a **practical convention suitable for a team's coding standards document**, grounded in principles that still apply to modern Java. This is a **suggested convention**, not a mandatory rule of the Java Language Specification or a claim that there is one "correct" `var` percentage for every project.
 
-**Nguyên tắc cốt lõi:** dùng `var` khi người đọc có thể hiểu vai trò của biến và kiểu cần thiết từ **tên biến, initializer và vài dòng ngữ cảnh gần đó**, ngay cả khi xem code review ngoài IDE. Giữ kiểu tường minh khi nó truyền đạt thông tin mà initializer chưa thể hiện rõ, hoặc khi kiểu là một phần quan trọng của thiết kế.
+**Core principle:** use `var` when a reader can understand the variable's role and required type from **the variable name, initializer, and a few nearby lines of context**, even when reviewing code outside an IDE. Keep explicit types when they communicate information the initializer does not clearly show, or when the type is an important part of the design.
 
-Sau khi học, bạn có thể:
-1. Thiết lập tiêu chí thống nhất để chọn `var` hoặc kiểu khai báo tường minh.
-2. Nhận diện vấn đề về tên biến, phạm vi sử dụng, kiểu generic, numeric literal và phụ thuộc implementation.
-3. Đánh giá thay đổi khi refactor initializer để không làm sai ý nghĩa kiểu hoặc hành vi.
-4. Xem xét các trường hợp đặc biệt: vòng lặp, `try-with-resources`, stream, factory, lambda và method reference.
-5. Áp dụng checklist thực tế trong pull request và giải thích quyết định cho đồng đội.
+After studying this lesson, you will be able to:
+1. Establish consistent criteria for choosing `var` or an explicit type declaration.
+2. Spot issues with variable names, usage scope, generic types, numeric literals, and implementation coupling.
+3. Evaluate changes when refactoring initializers so you do not distort type meaning or behavior.
+4. Handle special cases: loops, `try-with-resources`, streams, factories, lambdas, and method references.
+5. Apply a practical checklist in pull requests and explain decisions to teammates.
 
-## 1. Cơ sở kỹ thuật: `var` làm gì và không làm gì?
+## 1. Technical Foundation: What Does `var` Do and Not Do?
 
-Ví dụ:
+Example:
 
 ```java
 var name = "An";                          // String
@@ -25,45 +25,45 @@ var count = 3;                            // int
 var names = java.util.List.of("An", "Lan"); // List<String>
 ```
 
-Đây là **các dòng minh họa đặt trong phương thức**. Trình biên dịch suy ra kiểu **tại compile time**, rồi kiểm tra các phép gọi phương thức và phép gán theo kiểu tĩnh đó. `var` không biến Java thành ngôn ngữ dynamic typing; khai báo `var count = 3;` không cho phép sau đó viết `count = "ba";`.
+These are **illustrative lines placed inside a method**. The compiler infers the type **at compile time**, then checks method calls and assignments against that static type. `var` does not turn Java into a dynamically typed language; declaring `var count = 3;` does not allow writing `count = "three";` later.
 
-`var` dùng được trong các ngữ cảnh biến cục bộ phù hợp, bao gồm khối lệnh, phần khai báo biến của vòng `for`, biến của enhanced `for` và khai báo tài nguyên trong `try-with-resources`. Trong Java 10, nó **không** thay kiểu của field, tham số phương thức thông thường hoặc kiểu trả về của phương thức. Cú pháp `var` trong **tham số lambda** được mở rộng ở Java 11, vẫn có quy tắc riêng và không thay đổi tiêu chí chọn kiểu cho biến cục bộ ở bài này.
+`var` works in valid local-variable contexts, including blocks, `for` loop variable declarations, enhanced `for` variables, and resource declarations in `try-with-resources`. In Java 10, it **does not** replace field types, regular method parameters, or method return types. Using `var` in **lambda parameters** was added in Java 11, follows its own rules, and does not change the local-variable type selection criteria in this lesson.
 
-Một số dạng không hợp lệ:
-
-```java
-var missing;            // Không có initializer
-var nothing = null;     // Không suy ra được kiểu từ null
-var transform = x -> x; // Lambda đứng riêng thiếu functional-interface target type
-var method = String::trim; // Method reference đứng riêng thiếu target type
-```
-
-**Quy ước số 0:** chỉ cân nhắc `var` sau khi câu lệnh hợp lệ về mặt ngôn ngữ. Các ví dụ không hợp lệ không thể được “sửa” bằng một quy tắc style.
-
-## 2. Quy ước đề xuất — sáu nguyên tắc ưu tiên
-
-### Q1. Ưu tiên khả năng đọc của người bảo trì
-
-Một dòng dùng `var` đạt yêu cầu khi người đọc trả lời được nhanh:
-
-- Biến biểu diễn **dữ liệu hoặc vai trò** gì?
-- Loại thao tác hợp lệ kế tiếp là gì?
-- Có thông tin kiểu nào quan trọng đang bị giấu đi không?
-- Người đọc có cần mở định nghĩa phương thức hoặc hover IDE **chỉ để biết biến là gì** không?
-
-So sánh:
+Several invalid forms:
 
 ```java
-var x = service.fetch(id);          // Khó đoán x là gì, fetch trả gì
-
-OrderSummary summary = service.fetch(id); // Ý nghĩa kiểu rõ hơn
+var missing;            // No initializer
+var nothing = null;     // Cannot infer a type from null
+var transform = x -> x; // Standalone lambda lacks a functional-interface target type
+var method = String::trim; // Standalone method reference lacks a target type
 ```
 
-Đây là mảnh mã minh họa; `service`, `id` và `OrderSummary` giả định đã khai báo. Với một API có tên tốt hơn, `var summary = service.fetchSummary(id);` **có thể** đã đủ rõ. Quy ước nên đánh giá cả tên biến lẫn thiết kế API, không chỉ đếm `var`.
+**Convention 0:** only consider `var` after the statement is valid per language rules. Invalid examples cannot be "fixed" by a style rule.
 
-### Q2. Chỉ bỏ kiểu khi initializer đã mang thông tin đủ mạnh
+## 2. Proposed Convention — Six Guiding Principles
 
-Trường hợp rất phù hợp:
+### Q1. Prioritize Maintainer Readability
+
+A line using `var` passes muster when a reader can quickly answer:
+
+- What **data or role** does the variable represent?
+- What kinds of subsequent operations are valid?
+- Is any important type information being hidden?
+- Does the reader have to open a method definition or hover in an IDE **just to know what the variable is**?
+
+Compare:
+
+```java
+var x = service.fetch(id);          // Hard to guess what x is or what fetch returns
+
+OrderSummary summary = service.fetch(id); // Type meaning is clearer
+```
+
+This is an illustrative snippet; `service`, `id`, and `OrderSummary` are assumed to be declared. With a better-named API, `var summary = service.fetchSummary(id);` **might** already be clear enough. Conventions should evaluate both variable naming and API design, not merely count `var` occurrences.
+
+### Q2. Omit the Type Only When the Initializer Carries Strong Information
+
+Well-suited cases:
 
 ```java
 var buffer = new StringBuilder();
@@ -71,9 +71,9 @@ var nameCounts = new java.util.HashMap<String, Integer>();
 var names = java.util.List.of("An", "Lan");
 ```
 
-Kiểu xuất hiện trong `new ...` hoặc có thể suy ra dễ dàng từ factory `List.of(...)` và dữ liệu đầu vào. Việc viết lại `StringBuilder buffer = new StringBuilder();` thường chỉ lặp thông tin.
+The type appears in `new ...` or can be readily deduced from the `List.of(...)` factory and input values. Writing `StringBuilder buffer = new StringBuilder();` usually just repeats information.
 
-Trường hợp cần cân nhắc:
+Cases requiring careful judgment:
 
 ```java
 var result = repository.find(id);
@@ -81,26 +81,26 @@ var value = processor.execute(command);
 var data = parse(input);
 ```
 
-Nếu không đọc hợp đồng phương thức, người xem khó biết `result` là `Optional<Order>`, `Order`, `Map` hay một kiểu khác. Có thể thay bằng kiểu tường minh hoặc cải thiện tên phương thức/tên biến; lựa chọn phụ thuộc ngữ cảnh thực tế.
+Without reading the method contract, a reviewer struggles to tell whether `result` is `Optional<Order>`, `Order`, `Map`, or something else. You can use an explicit type or improve method/variable names; the choice depends on actual context.
 
-### Q3. Tên biến phải truyền đạt ý nghĩa nghiệp vụ
+### Q3. Variable Names Must Convey Business Meaning
 
-Tránh tên chung chung như `x`, `data`, `obj`, `tmp`, `res`, nhất là khi dùng `var`. Chọn tên phản ánh **vai trò**: `activeCustomers`, `priceBySku`, `unpaidInvoices`, `timeoutMillis`, `validatedToken`.
+Avoid vague names like `x`, `data`, `obj`, `tmp`, `res`, especially with `var`. Choose names reflecting **role**: `activeCustomers`, `priceBySku`, `unpaidInvoices`, `timeoutMillis`, `validatedToken`.
 
-Ví dụ:
+Example:
 
 ```java
-var data = fetchOrders(customerId);              // Ít thông tin
-var pendingOrders = fetchPendingOrders(customerId); // Tốt hơn nếu đúng hợp đồng
+var data = fetchOrders(customerId);              // Low information
+var pendingOrders = fetchPendingOrders(customerId); // Better if matching the contract
 ```
 
-Chỉ đổi tên đủ để `var` có ích **khi hàm trả về và ngữ cảnh thực sự rõ**. Không nên nhét toàn bộ tên kiểu vào tên biến theo kiểu `arrayListOfOrderEntities` chỉ để bù cho thiếu kiểu.
+Only rely on renaming to make `var` helpful **when the method return and context are genuinely clear**. Do not stuff entire type names into variable names like `arrayListOfOrderEntities` just to compensate for missing types.
 
-### Q4. Giữ phạm vi biến ngắn, khai báo gần lúc sử dụng
+### Q4. Keep Variable Scope Short; Declare Near Use
 
-Một biến khai báo ở đầu phương thức rồi dùng cách hàng chục dòng khiến việc lần theo initializer khó khăn. Nên đặt khai báo gần lần sử dụng đầu tiên; tách phương thức dài thành những bước có trách nhiệm rõ.
+A variable declared at the top of a method and used dozens of lines later makes tracing back to its initializer hard. Place declarations near first use; split long methods into steps with clear responsibilities.
 
-Ví dụ:
+Example:
 
 ```java
 for (var customer : customers) {
@@ -109,88 +109,88 @@ for (var customer : customers) {
 }
 ```
 
-Đây là mảnh minh họa giả định `customers` chứa các đối tượng có `name()` trả `String`. Vòng lặp ngắn giúp người đọc nắm loại phần tử và mục đích dùng biến.
+This illustrative snippet assumes `customers` holds objects whose `name()` returns `String`. The short loop lets readers grasp the element type and variable purpose immediately.
 
-Ngược lại, nếu một biến mang trạng thái qua nhiều nhánh, qua nhiều biến đổi hoặc nhiều trang code, việc giữ kiểu tường minh đôi khi có lợi. Dù vậy, cách sửa tốt hơn có thể là **giảm phạm vi và độ phức tạp** trước khi quyết định thay `var` bằng kiểu tường minh.
+Conversely, if a variable carries state across many branches, transformations, or pages of code, keeping an explicit type can help. Still, a better fix is often **reducing scope and complexity** before deciding to replace `var` with an explicit type.
 
-### Q5. Giữ kiểu tường minh khi đó là thông tin thiết kế
+### Q5. Keep Explicit Types When They Convey Design Information
 
-Các thông tin đáng thể hiện trực tiếp ở vế trái có thể gồm:
-- Interface hoặc abstraction mà đoạn code chủ đích phụ thuộc (`List` thay vì `ArrayList`, `Map` thay vì `HashMap`).
-- Generic type quan trọng khi một initializer mơ hồ hoặc bị suy luận quá rộng.
-- Kiểu số bắt buộc theo giao thức/đơn vị (`long`, `byte`, `BigDecimal`) nếu literal không nói rõ.
-- Một kiểu domain quan trọng với business logic (`Money`, `OrderId`, `Optional<Customer>`), nhất là khi tên phương thức trả về chưa rõ.
+Details worth stating directly on the left-hand side include:
+- An interface or abstraction the code intentionally depends on (`List` instead of `ArrayList`, `Map` instead of `HashMap`).
+- An important generic type when an initializer is ambiguous or would be inferred too broadly.
+- A numeric type mandated by protocol/unit (`long`, `byte`, `BigDecimal`) when the literal does not make it obvious.
+- A domain type central to business logic (`Money`, `OrderId`, `Optional<Customer>`), especially when the returning method name is unclear.
 
-Ví dụ:
+Example:
 
 ```java
-List<String> names = new ArrayList<>();    // Nhấn mạnh hợp đồng List<String>
-var names2 = new ArrayList<String>();     // Kiểu suy ra: ArrayList<String>
+List<String> names = new ArrayList<>();    // Emphasizes the List<String> contract
+var names2 = new ArrayList<String>();     // Inferred type: ArrayList<String>
 ```
 
-Cả hai đều hợp lệ nếu có import `List` và `ArrayList`. Chọn cách nào tùy mục tiêu đọc hiểu và mức độ cần phụ thuộc vào interface. **Không có luật Java nào buộc biến cục bộ luôn dùng kiểu interface**; vấn đề là mức phụ thuộc vào implementation có đáng lo trong phạm vi đó không.
+Both are valid with `List` and `ArrayList` imported. Which to pick depends on readability goals and whether coupling to the implementation matters. **No Java rule forces local variables to always use interface types**; the question is whether implementation coupling is a concern in that scope.
 
-### Q6. Chấp nhận kết hợp `var` và kiểu tường minh trong một phương thức
+### Q6. Accept Mixing `var` and Explicit Types Within One Method
 
-Đừng đưa ra luật “mọi biến cục bộ đều phải dùng `var`” hoặc “không biến nào được dùng `var`”. Tính nhất quán có giá trị khi cùng tiêu chí cho cùng loại tình huống, **không** đòi mọi dòng trông giống nhau.
+Do not impose rules like "every local variable must use `var`" or "no variable may use `var`." Consistency is valuable when applying the same criteria to similar situations, **not** making every line look identical.
 
 ```java
-var names = List.of("Lan", "An");       // Factory + dữ liệu đủ rõ
-Map<String, Integer> agesByName = loadAges(); // Hợp đồng generic quan trọng
+var names = List.of("Lan", "An");       // Factory + values are clear enough
+Map<String, Integer> agesByName = loadAges(); // Generic contract matters
 var adults = names.stream()
         .filter(name -> agesByName.getOrDefault(name, 0) >= 18)
         .toList();
 ```
 
-Đây là **mảnh code minh họa**, giả định có `import java.util.List;`, `java.util.Map;` và `loadAges()` hợp lệ. `Stream.toList()` là API từ Java 16, phù hợp khi dự án target Java 17+. Nó không xuất hiện ở Java 10; khi cần target Java 10, dùng collector thích hợp hoặc API sẵn có ở bản đó.
+This is an **illustrative code snippet**, assuming `import java.util.List;`, `java.util.Map;`, and a valid `loadAges()`. `Stream.toList()` is a Java 16+ API, appropriate when the project targets Java 17+. It did not exist in Java 10; when targeting Java 10, use an appropriate collector or an API available in that version.
 
-## 3. Bảng quyết định dùng trong code review
+## 3. Decision Table for Code Reviews
 
-| Tình huống | Quy ước khuyến nghị | Lý do |
+| Situation | Recommended Convention | Reason |
 |---|---|---|
-| `new StringBuilder()` hoặc constructor chỉ rõ kiểu | Thường dùng `var` | Vế phải đủ thông tin, bỏ được lặp từ |
-| `List.of("A", "B")`, `Map.of(...)` với phần tử rõ | Thường dùng `var` | Dễ đoán interface và generic |
-| Enhanced `for` duyệt collection đã biết kiểu | Thường dùng `var` nếu tên biến rõ | Kiểu phần tử có sẵn từ tập hợp, phạm vi ngắn |
-| `try (var reader = Files.newBufferedReader(path))` | Có thể dùng `var` | Initializer nói rõ kiểu resource |
-| `service.execute(request)` trả kiểu ít hiển thị | Ưu tiên kiểu tường minh hoặc tên API rõ hơn | Tránh yêu cầu người đọc nhảy sang định nghĩa |
-| `new ArrayList<>()` thiếu ngữ cảnh generic | Không dùng `var` đơn giản như vậy | Có thể suy ra `ArrayList<Object>` |
-| Số nguyên literal `1` nhưng cần `long` hoặc `byte` | Khai báo tường minh hoặc dùng literal có suffix | `var` có thể suy ra sai kiểu mong muốn |
-| Code cần bộc lộ interface/contract | Cân nhắc kiểu tường minh | Tránh phụ thuộc vô tình vào implementation |
-| Biến chỉ dùng trong vài dòng kế tiếp | `var` thường phù hợp hơn | Dễ hiểu qua ngữ cảnh cục bộ |
-| Biến nhiều nhánh, thời gian sống dài | Xem lại thiết kế, thường nên rõ kiểu | Khó theo dõi initializer và kiểu |
-| Lambda/method reference đứng độc lập sau dấu `=` | Cần kiểu functional interface tường minh | Lambda/reference không có target type từ `var` |
-| Field, tham số phương thức và kiểu trả về | Dùng kiểu khai báo hợp lệ | `var` cục bộ không áp dụng ở đây |
+| `new StringBuilder()` or constructor clearly stating the type | Usually use `var` | Right-hand side has sufficient info; avoids word repetition |
+| `List.of("A", "B")`, `Map.of(...)` with clear elements | Usually use `var` | Interface and generic arguments are easy to deduce |
+| Enhanced `for` iterating over a known-type collection | Usually use `var` if variable name is clear | Element type comes from the collection; short scope |
+| `try (var reader = Files.newBufferedReader(path))` | Can use `var` | Initializer states the resource type |
+| `service.execute(request)` returning a non-obvious type | Prefer explicit type or clearer API name | Avoids forcing readers to jump to definitions |
+| `new ArrayList<>()` lacking generic context | Do not use plain `var` like this | Can infer `ArrayList<Object>` |
+| Integer literal `1` when `long` or `byte` is needed | Declare explicitly or use a suffixed literal | `var` may infer an unintended type |
+| Code needing to expose an interface/contract | Consider an explicit type | Prevents accidental coupling to an implementation |
+| Variable used only in the next few lines | `var` is usually more suitable | Easy to follow from local context |
+| Variable across many branches with a long lifetime | Revisit design; usually keep type explicit | Hard to trace back to initializer and type |
+| Standalone lambda/method reference after `=` | Needs an explicit functional interface type | Lambdas/references receive no target type from `var` |
+| Fields, method parameters, and return types | Use valid explicit type declarations | Local `var` does not apply here |
 
-Các hàng mô tả **khuyến nghị style**, ngoại trừ những hàng bị giới hạn bởi cú pháp Java. Trường hợp đặc biệt cần có lý do, không buộc sửa máy móc.
+The rows describe **style recommendations**, except for rows constrained by Java syntax. Exceptions should have a reason rather than mechanical enforcement.
 
-## 4. Bẫy kiểu generic: `var` kết hợp diamond và factory rỗng
+## 4. Generic Pitfalls: `var` Combined with Diamond and Empty Factories
 
-Đây là một trong những điểm có ảnh hưởng bảo trì lớn nhất.
+This is one of the highest-impact maintainability pitfalls.
 
 ```java
-// Dễ lệch ý định: không có target type cho diamond.
-var items = new ArrayList<>();       // Thường suy ra ArrayList<Object>
+// Likely to diverge from intent: no target type for diamond.
+var items = new ArrayList<>();       // Typically infers ArrayList<Object>
 items.add("An");
-items.add(123);                      // Vẫn hợp lệ vì phần tử là Object
+items.add(123);                      // Still valid because elements are Object
 
-// Cách thể hiện ý định lưu String:
+// Expressing intent to store Strings:
 var names = new ArrayList<String>(); // ArrayList<String>
 List<String> moreNames = new ArrayList<>(); // List<String>
 
-// Factory rỗng cũng cần lưu ý về target type:
+// Empty factories also require attention to target types:
 var empty = List.of();               // List<Object>
 List<String> typedEmpty = List.of(); // List<String>
 ```
 
-Đây là các mảnh mã cần import `java.util.ArrayList` và `java.util.List`. Trong `var items = new ArrayList<>();`, nếu constructor không cung cấp đủ ngữ cảnh, generic có thể suy luận thành `Object`. Sau đó, việc thêm phần tử `String` **không** khiến type parameter thay đổi thành `String`.
+These snippets require importing `java.util.ArrayList` and `java.util.List`. In `var items = new ArrayList<>();`, if the constructor provides insufficient context, the generic can infer `Object`. Afterward, adding a `String` element **does not** change the type parameter to `String`.
 
-**Quy ước:** khi dùng `var` với constructor generic, hãy ghi type argument ở vế phải nếu không thể suy ra chính xác từ đối số. Với generic factory rỗng, cân nhắc khai báo kiểu bên trái hoặc type witness (`List.<String>of()`). Đừng sửa chỉ bằng việc thêm một cast không cần thiết.
+**Convention:** when using `var` with a generic constructor, write the type argument on the right-hand side if it cannot be accurately inferred from constructor arguments. For empty generic factories, consider declaring the type on the left or using a type witness (`List.<String>of()`). Do not patch it simply by adding an unnecessary cast.
 
-Một tình huống khác: `var copy = new ArrayList<>(existingNames);` **có thể** suy luận `String` khi `existingNames` đã có kiểu `Collection<String>` và constructor có ngữ cảnh phù hợp. Luôn kiểm tra kiểu thực tế, không kết luận mọi dấu `<>` đều sai.
+Another case: `var copy = new ArrayList<>(existingNames);` **can** infer `String` when `existingNames` already has type `Collection<String>` and the constructor provides matching context. Always inspect the actual type rather than assuming every `<>` is wrong.
 
-## 5. Số, boxing và đơn vị: đừng che mất kiểu quan trọng
+## 5. Numbers, Boxing, and Units: Do Not Hide Critical Types
 
-`var` suy luận theo **kiểu của biểu thức khởi tạo**, không theo kiểu người viết định dùng sau này.
+`var` infers from the **type of the initializer expression**, not from the type the author intends to use later.
 
 ```java
 var retries = 3;          // int
@@ -199,55 +199,55 @@ var ratio = 1.5;          // double
 var probability = 0.5f;   // float
 ```
 
-Mặc định, literal số nguyên không có suffix là `int` khi trong phạm vi của nó; literal có `L` là `long`. Nếu một API, đơn vị đo hoặc phép tính cần kiểu cụ thể, nên viết sao cho kiểu đó được thể hiện rõ.
+By default, an unsuffixed integer literal is `int` when within range; a literal with `L` is `long`. If an API, measurement unit, or calculation requires a specific type, write it so that type is clearly expressed.
 
 ```java
-long durationMillis = 1000;  // Rõ hợp đồng long
-var durationNanos = 1000L;   // Cũng là long, rõ qua suffix
-byte flags = 0;              // byte, không phải int
+long durationMillis = 1000;  // Clear long contract
+var durationNanos = 1000L;   // Also long, clear via suffix
+byte flags = 0;              // byte, not int
 ```
 
-**Quy ước:** ưu tiên thông tin về **đơn vị** trong tên biến (`timeoutMillis`, `sizeBytes`) và kiểu phù hợp với hợp đồng. Không chuyển `long durationMillis = 1000;` thành `var durationMillis = 1000;` nếu sẽ vô tình làm kiểu thành `int`. Với số tiền, cân nhắc `BigDecimal` và cách khởi tạo thích hợp thay vì mặc định `double`.
+**Convention:** include **unit** information in variable names (`timeoutMillis`, `sizeBytes`) and match the type to the contract. Do not change `long durationMillis = 1000;` to `var durationMillis = 1000;` if it silently turns the type into `int`. For monetary amounts, consider `BigDecimal` and appropriate construction rather than defaulting to `double`.
 
-## 6. Tính trừu tượng và rủi ro khi refactor initializer
+## 6. Abstraction and Risks When Refactoring Initializers
 
-Trong Java, `var` có thể suy ra kiểu concrete implementation:
+In Java, `var` can infer a concrete implementation type:
 
 ```java
 var queue = new ArrayDeque<String>(); // ArrayDeque<String>
 Deque<String> abstraction = new ArrayDeque<>(); // Deque<String>
 ```
 
-Cả hai hợp lệ với import `java.util.ArrayDeque` và `Deque`. Biến `queue` có thể nhìn thấy thành viên riêng của `ArrayDeque`; biến `abstraction` chỉ dùng API của `Deque`. Nếu đoạn code cần thể hiện rõ việc không phụ thuộc implementation, nên cân nhắc kiểu `Deque<String>`. Trong block ngắn, `var` thường vẫn ổn nếu các thao tác đều phổ biến và sự phụ thuộc cụ thể không gây rủi ro.
+Both are valid with `java.util.ArrayDeque` and `Deque` imported. `queue` exposes `ArrayDeque`-specific members; `abstraction` uses only the `Deque` API. If code needs to clearly avoid implementation coupling, consider typing as `Deque<String>`. In short blocks, `var` is often fine if the operations are common and concrete coupling poses no risk.
 
-**Điểm cần kiểm tra trong pull request:** một sửa đổi initializer có thể thay luôn **kiểu được suy ra**, dù dòng khai báo `var` không đổi.
+**Point to check in pull requests:** editing an initializer can silently change **the inferred type**, even though the `var` declaration itself looks unchanged.
 
-Ví dụ minh họa về thay đổi ngữ nghĩa:
+Illustrative example of semantic change:
 
 ```java
 var userIds = new ArrayList<String>();
 userIds.add("u2");
 userIds.add("u1");
 for (var userId : userIds) {
-    // Thứ tự duyệt theo thứ tự thêm phần tử.
+    // Iteration order follows insertion order.
 }
 ```
 
-Nếu sau này thay `new ArrayList<String>()` bằng một loại `Set` không bảo đảm thứ tự duyệt, kết quả thuật toán có thể đổi dù các method mà code gọi vẫn biên dịch được. Lỗi ở đây là **thay đổi hợp đồng về thứ tự**, không phải `var` gây mất an toàn kiểu.
+If `new ArrayList<String>()` is later replaced with a `Set` that does not guarantee iteration order, the algorithm's output can change even though every called method still compiles. The defect here is **a broken ordering contract**, not `var` breaking type safety.
 
-**Quy ước:** khi refactor initializer của biến `var`, reviewer cần so sánh:
-1. Kiểu tĩnh cũ và mới;
-2. Generic type, mutability, khả năng chứa `null`, thứ tự duyệt;
-3. Những lời gọi method ở các dòng sau;
-4. Test cho hành vi phụ thuộc vào collection hoặc implementation.
+**Convention:** when refactoring a `var` variable's initializer, reviewers should compare:
+1. Old and new static types;
+2. Generic types, mutability, `null` support, iteration order;
+3. Subsequent method calls on later lines;
+4. Tests for behaviors relying on the collection or implementation.
 
-Nếu kiểu là một quyết định kiến trúc, hãy nêu nó rõ bằng interface/class hoặc phương thức có kiểu trả về có tên.
+If a type represents an architectural decision, state it explicitly via an interface/class or a method with a named return type.
 
-## 7. Dùng `var` để giúp đọc stream hoặc chuỗi lệnh dài
+## 7. Using `var` to Improve Readability of Streams or Long Call Chains
 
-Một pipeline khó đọc không tự trở nên rõ hơn chỉ nhờ thay kiểu bằng `var`. Nhưng việc đặt tên cho các kết quả trung gian thường tăng khả năng bảo trì.
+An unreadable pipeline does not magically become clear just by replacing types with `var`. However, naming intermediate results often improves maintainability.
 
-Ví dụ (mảnh code trong một phương thức, `orders` là danh sách đối tượng có `isPaid()` và `total()`):
+Example (snippet inside a method; `orders` is a list of objects with `isPaid()` and `total()`):
 
 ```java
 var paidOrders = orders.stream()
@@ -259,13 +259,13 @@ var totalPaid = paidOrders.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-Mẫu này cần các khai báo/import `Order`, `BigDecimal` và môi trường Java 16+ do dùng `Stream.toList()`; nó là ví dụ về **cách tổ chức code hiện đại**, không phải API `Stream.toList()` có từ Java 10.
+This sample requires `Order` and `BigDecimal` declarations/imports and a Java 16+ environment due to `Stream.toList()`; it illustrates **modern code organization**, not that `Stream.toList()` existed in Java 10.
 
-Nếu tên `totalPaid` vẫn quá mơ hồ về kiểu đơn vị tiền hoặc ngữ nghĩa, dùng `BigDecimal totalPaid = ...` có thể làm đoạn code dễ hiểu hơn. Nếu các bước được đặt tên tốt, viết lại toàn bộ generic type cho kết quả trung gian có thể làm rối phần quan trọng.
+If `totalPaid` is still too vague regarding currency unit or meaning, writing `BigDecimal totalPaid = ...` can make the snippet clearer. When steps are well named, repeating full generic types for intermediate results can obscure what matters.
 
-**Quy ước:** ưu tiên **tên biến theo kết quả nghiệp vụ** và chia pipeline ở các ranh giới có ý nghĩa; không thêm biến trung gian chỉ vì có thể dùng `var`.
+**Convention:** prioritize **variable names reflecting business outcomes** and split pipelines at meaningful boundaries; do not add intermediate variables merely because `var` is available.
 
-## 8. Biến vòng lặp và tài nguyên
+## 8. Loop Variables and Resources
 
 ### 8.1. Enhanced `for`
 
@@ -276,7 +276,7 @@ for (var name : names) {
 }
 ```
 
-Đoạn này hợp lệ trong phương thức nếu import `List`. Kiểu phần tử được suy ra từ collection và người đọc thấy ngữ cảnh ngay trên vòng lặp. Với vòng lặp duyệt `Map.Entry` có kiểu generic dài, `var entry` cũng có thể làm code bớt nhiễu:
+This snippet is valid inside a method if `List` is imported. The element type is inferred from the collection and readers see the context right on the loop. When iterating over `Map.Entry` with verbose generics, `var entry` can also reduce visual noise:
 
 ```java
 for (var entry : counts.entrySet()) {
@@ -284,11 +284,11 @@ for (var entry : counts.entrySet()) {
 }
 ```
 
-Đoạn sau giả định `counts` là một `Map` có kiểu tham số rõ. Đừng thay tên `entry` bằng `e` nếu nó gây khó đọc ở vòng lặp dài.
+The second snippet assumes `counts` is a `Map` with clear type parameters. Do not shorten `entry` to `e` if it hurts readability in a long loop.
 
 ### 8.2. `try-with-resources`
 
-Khi kiểu resource thể hiện rõ trên vế phải, `var` có ích:
+When the resource type is clearly visible on the right-hand side, `var` helps:
 
 ```java
 try (var reader = Files.newBufferedReader(path)) {
@@ -296,27 +296,27 @@ try (var reader = Files.newBufferedReader(path)) {
 }
 ```
 
-Đây là mảnh mã cần `import java.nio.file.Files;` và biến `path` kiểu `Path`, nằm trong phương thức khai báo/xử lý `IOException` phù hợp. `reader` được suy ra là `BufferedReader` và tài nguyên được đóng tự động sau block.
+This snippet requires `import java.nio.file.Files;` and a `Path` variable `path`, inside a method handling/declaring `IOException` appropriately. `reader` is inferred as `BufferedReader` and closed automatically after the block.
 
-**Quy ước:** `var` không thay đổi trách nhiệm đóng resource. Nếu API trả `Stream` dùng tài nguyên, vẫn phải xem xét vòng đời và xử lý đóng ở nơi phù hợp. Không dùng `var` để che thông tin về ownership hoặc side effect.
+**Convention:** `var` does not alter resource-closing responsibilities. If an API returns a resource-backed `Stream`, you must still manage its lifecycle and close it properly. Do not use `var` to obscure ownership or side effects.
 
-## 9. Đừng nhầm `var` và lambda: hai quy tắc suy luận khác nhau
+## 9. Do Not Confuse `var` and Lambdas: Two Different Inference Rules
 
-Lambda và method reference là **poly expressions** cần **target functional interface**. Không thể gán trực tiếp cho biến `var` khi hoàn toàn không có target:
+Lambdas and method references are **poly expressions** that need a **target functional interface**. They cannot be assigned directly to a `var` variable when no target exists:
 
 ```java
-var operation = x -> x + 1; // Sai: lambda thiếu target type
-var trim = String::trim;    // Sai: method reference thiếu target type
+var operation = x -> x + 1; // Invalid: lambda lacks target type
+var trim = String::trim;    // Invalid: method reference lacks target type
 ```
 
-Cách rõ ràng:
+Clear form:
 
 ```java
 IntUnaryOperator increment = x -> x + 1;
 UnaryOperator<String> trim = String::trim;
 ```
 
-Cần import `java.util.function.IntUnaryOperator` và `UnaryOperator`. Nếu method nhận đối số functional interface, bên trong lời gọi đã có kiểu đích, nên **có thể** dùng `var` cho **kết quả lời gọi**:
+Requires importing `java.util.function.IntUnaryOperator` and `UnaryOperator`. If a method accepts a functional interface argument, a target type already exists inside that call, so you **can** use `var` for the **call result**:
 
 ```java
 var cleaned = names.stream()
@@ -324,13 +324,13 @@ var cleaned = names.stream()
         .toList();
 ```
 
-`names` giả định là `List<String>`, JDK target Java 17+. Trình biên dịch có target cho `String::strip` từ `Stream.map`, trong khi `var cleaned` suy ra kiểu từ lời gọi `toList()`.
+`names` is assumed to be `List<String>`, targeting JDK 17+. The compiler gets a target for `String::strip` from `Stream.map`, while `var cleaned` infers its type from `toList()`.
 
-Cú pháp `(var x) -> ...` của **Java 11** chỉ là cách khai báo tham số lambda; nó **không** có nghĩa `var operation = (var x) -> ...;` được phép khi chưa có target interface.
+**Java 11**'s `(var x) -> ...` syntax is solely for declaring lambda parameters; it does **not** mean `var operation = (var x) -> ...;` is allowed without a target interface.
 
-## 10. Ví dụ thực hành hoàn chỉnh trên Java 17+
+## 10. Complete Practical Example on Java 17+
 
-Tệp: **`VarConventionDemo.java`**. Đoạn này chủ động phối hợp `var` với các khai báo tường minh theo quy ước. `List.of` (Java 9), `var` (Java 10), `String.strip` (Java 11) và `Stream.toList` (Java 16) là những API/cú pháp ổn định, có thể dùng với target Java 17.
+File: **`VarConventionDemo.java`**. This example deliberately combines `var` with explicit declarations per the conventions. `List.of` (Java 9), `var` (Java 10), `String.strip` (Java 11), and `Stream.toList` (Java 16) are stable APIs/syntax usable when targeting Java 17.
 
 ```java
 import java.util.ArrayList;
@@ -345,10 +345,10 @@ public class VarConventionDemo {
     }
 
     static Map<String, Integer> buildLengths(List<String> source) {
-        // Constructor có đủ generic type, nên dùng var hợp lý.
+        // Constructor states full generic types, so var is appropriate.
         var result = new LinkedHashMap<String, Integer>();
 
-        // Tên biến và phạm vi sử dụng đều ngắn, rõ.
+        // Variable names and usage scope are both short and clear.
         for (var rawName : source) {
             var name = rawName.strip();
             result.put(name, name.length());
@@ -359,21 +359,21 @@ public class VarConventionDemo {
     public static void main(String[] args) {
         var names = activeNames();
 
-        // Nêu rõ hợp đồng Map<String, Integer> khi kết quả API quan trọng.
+        // State Map<String, Integer> contract explicitly when the API result matters.
         Map<String, Integer> lengthByName = buildLengths(names);
 
-        // Đặt tên cho kết quả stream; List<String> được suy luận.
+        // Name the stream result; List<String> is inferred.
         var cleanedNames = names.stream()
                 .map(String::strip)
                 .toList();
 
-        // Cố ý nêu rõ long và đơn vị để tránh đổi kiểu vô tình.
+        // Intentionally state long and unit to avoid accidental type change.
         long timeoutMillis = 1500L;
 
-        // final giữ tham chiếu không bị gán lại, không đổi kiểu suy luận.
+        // final prevents reference reassignment without altering inferred type.
         final var firstName = names.get(0).strip();
 
-        // Có generic argument, tránh ArrayList<Object>.
+        // Explicit generic argument, avoiding ArrayList<Object>.
         var mutableNames = new ArrayList<String>();
         mutableNames.add(firstName);
 
@@ -386,7 +386,7 @@ public class VarConventionDemo {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac --release 17 VarConventionDemo.java
@@ -403,19 +403,19 @@ timeoutMillis=1500
 mutable=[Lan]
 ```
 
-Phân tích:
+Analysis:
 
-1. `activeNames()` trả `List<String>`; `var names` nhận kiểu tĩnh này. Tên hàm và tên biến giúp người đọc hiểu dữ liệu.
-2. `buildLengths()` có kiểu trả về rõ ở API; `lengthByName` được khai báo là `Map<String, Integer>` để nhấn mạnh hợp đồng bản đồ tên-độ dài, dù cũng có thể dùng `var` nếu ngữ cảnh đủ rõ.
-3. `var result = new LinkedHashMap<String, Integer>()` tránh lặp kiểu ở hai phía nhưng **không đánh mất generic type**; sử dụng `LinkedHashMap` còn giúp kết quả in theo thứ tự thêm vào.
-4. `var rawName` và `var name` sống trong vòng lặp ngắn, dễ theo dõi.
-5. `var cleanedNames` sử dụng API stream ổn định trên Java 17; kiểu trả về rõ từ chain `toList()` và dữ liệu nguồn.
-6. `long timeoutMillis` thể hiện loại số và đơn vị quan trọng; `final var firstName` chứng minh `final` phối hợp với suy luận kiểu nhưng không biến đối tượng thành immutable.
-7. `var mutableNames = new ArrayList<String>()` sử dụng type argument cụ thể, tránh bẫy `Object`.
+1. `activeNames()` returns `List<String>`; `var names` receives this static type. The method and variable names help readers understand the data.
+2. `buildLengths()` has a clear return type in its API; `lengthByName` is declared as `Map<String, Integer>` to emphasize the name-to-length map contract, though `var` would also work if context is clear enough.
+3. `var result = new LinkedHashMap<String, Integer>()` avoids repeating the type on both sides without **losing generic types**; using `LinkedHashMap` also ensures output prints in insertion order.
+4. `var rawName` and `var name` live within a short loop and are easy to follow.
+5. `var cleanedNames` uses stable stream APIs on Java 17; the return type is clear from the `toList()` chain and source data.
+6. `long timeoutMillis` expresses an important numeric type and unit; `final var firstName` shows `final` works with type inference without making the object immutable.
+7. `var mutableNames = new ArrayList<String>()` supplies a concrete type argument, avoiding the `Object` pitfall.
 
-### 10.1. Chương trình nhỏ để kiểm chứng suy luận generic
+### 10.1. Small Program to Verify Generic Inference
 
-Tệp: **`TypeInferenceDemo.java`**:
+File: **`TypeInferenceDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -452,113 +452,113 @@ count=1
 total=1
 ```
 
-Điểm cần hiểu: `broad` có kiểu `ArrayList<Object>` nên cả chuỗi và số đều được chấp nhận. Đây là ví dụ **biên dịch thành công nhưng dễ lệch ý định thiết kế**; dùng `typed` để giới hạn kiểu phần tử. Không phải mọi trường hợp `var` đều khiến code lỗi biên dịch ngay khi thiếu thông tin.
+Key takeaway: `broad` has type `ArrayList<Object>`, so both a string and a number are accepted. This is an example that **compiles cleanly yet diverges easily from design intent**; use `typed` to constrain element types. Not every `var` issue triggers an immediate compile error when information is missing.
 
-## 11. Đưa quy ước vào dự án: đoạn chính sách có thể áp dụng
+## 11. Bringing Conventions into a Project: Adoptable Policy Excerpt
 
-Đây là **mẫu quy ước nhóm đề xuất**. Có thể chép phần này vào tài liệu coding standards sau khi nhóm thống nhất:
+This is a **proposed team convention template**. You can copy this section into your coding standards document once the team agrees:
 
-> **Local-variable type inference (`var`):** Chúng ta dùng `var` cho biến cục bộ khi initializer hoặc kiểu dữ liệu xung quanh cho phép người đọc hiểu loại giá trị và vai trò của biến ngay trong cùng một đoạn code. Tên biến phải mang ý nghĩa, phạm vi sử dụng nên ngắn. Chúng ta viết kiểu tường minh nếu kiểu là hợp đồng quan trọng, nếu initializer mơ hồ, hoặc nếu suy luận generic/numeric có thể khác ý định. Khi chuyển sang `var`, phải kiểm tra kiểu suy luận, tính khả biến, API được gọi và tác động của refactor. Không áp tỷ lệ `var`, không sửa chỉ để “đồng bộ hình thức”; thay đổi style cần phục vụ khả năng đọc và bảo trì.
+> **Local-variable type inference (`var`):** We use `var` for local variables when the initializer or surrounding types let a reader understand the value's type and variable role right within the same block of code. Variable names must be meaningful and usage scope should be short. We write explicit types when the type is an important contract, when the initializer is ambiguous, or when generic/numeric inference could diverge from intent. When switching to `var`, check inferred types, mutability, called APIs, and refactor impact. Do not enforce a `var` quota or refactor purely for "visual uniformity"; style changes must serve readability and maintainability.
 
-Để triển khai hiệu quả, nhóm có thể thống nhất:
+To roll this out effectively, a team can align on:
 
-- **Mức 1 — Luôn kiểm tra tính hợp lệ:** `var` chỉ dùng ở ngữ cảnh Java hỗ trợ; không chấp nhận initializer `null`, lambda/method reference không có target, hoặc khai báo biến thiếu initializer.
-- **Mức 2 — Kiểm tra ý nghĩa kiểu:** generic và numeric phải suy ra đúng theo yêu cầu, tránh `Object` hoặc `int` không mong muốn.
-- **Mức 3 — Đánh giá khả năng đọc:** tên biến, initializer, scope và thông tin kiểu mà reviewer cần biết.
-- **Mức 4 — Đánh giá rủi ro bảo trì:** implementation, contract, resource lifetime và hành vi khi thay initializer.
-- **Mức 5 — Chỉ tự động hóa điều chắc chắn:** formatter/linter có thể phát hiện hoặc gợi ý kiểu, nhưng không tự thay toàn bộ khai báo bằng `var` nếu làm giảm khả năng hiểu mã.
+- **Level 1 — Always check validity:** use `var` only in Java-supported contexts; reject `null` initializers, targetless lambdas/method references, or uninitialized declarations.
+- **Level 2 — Check type semantics:** generics and numerics must infer as required, avoiding unintended `Object` or `int`.
+- **Level 3 — Evaluate readability:** variable name, initializer, scope, and type info reviewers need to see.
+- **Level 4 — Evaluate maintenance risk:** implementation coupling, contracts, resource lifetimes, and behavior when initializers change.
+- **Level 5 — Automate only what is certain:** formatters/linters can flag or suggest types, yet never auto-convert all declarations to `var` if doing so harms comprehension.
 
-Các mức là trình tự cân nhắc, không phải thang điểm bắt buộc. Team có thể chấp nhận các ngoại lệ có lý do.
+These levels are an evaluation sequence, not a mandatory scoring rubric. Teams may accept justified exceptions.
 
-## 12. Checklist review pull request
+## 12. Pull Request Review Checklist
 
-Dùng checklist sau với **những thay đổi có tác động thực tế đến kiểu hoặc khả năng đọc**:
+Use this checklist for **changes with real impact on types or readability**:
 
-- [ ] Kiểu suy ra từ initializer có đúng như ý định không (bao gồm generic, primitive, boxing)?
-- [ ] Người đọc hiểu được vai trò biến và kiểu cần thiết mà không cần IDE hoặc tìm xa không?
-- [ ] Tên biến diễn đạt nghiệp vụ và không chỉ là `x`, `data`, `result` vô nghĩa?
-- [ ] Biến được khai báo gần nơi dùng, phạm vi đủ ngắn để truy lại initializer?
-- [ ] Thông tin kiểu quan trọng (`List`, `Map`, domain value, đơn vị đo, khả năng null) có bị che khuất?
-- [ ] Nếu initializer tạo concrete collection, code có phụ thuộc vào đặc tính riêng như thứ tự hoặc mutability?
-- [ ] Nếu dùng diamond/generic factory không đối số, kiểu phần tử có bị suy luận thành `Object`?
-- [ ] Nếu refactor initializer, toàn bộ usages và test liên quan đã được xem xét?
-- [ ] Tài nguyên có được đóng đúng, và side effect vẫn rõ?
-- [ ] Thay đổi mang lại lợi ích về hiểu code, thay vì chỉ giảm số ký tự hoặc chạy máy tự động?
+- [ ] Does the type inferred from the initializer match intent (including generics, primitives, boxing)?
+- [ ] Can readers grasp the variable's role and required type without an IDE or jumping far away?
+- [ ] Does the variable name convey business meaning rather than meaningless `x`, `data`, `result`?
+- [ ] Is the variable declared close to its use, with a scope short enough to trace back to its initializer?
+- [ ] Is any critical type detail (`List`, `Map`, domain value, unit, nullability) being obscured?
+- [ ] If the initializer creates a concrete collection, does downstream code rely on specific traits like ordering or mutability?
+- [ ] If using diamond or an argumentless generic factory, did the element type infer as `Object`?
+- [ ] If an initializer was refactored, have all usages and related tests been reviewed?
+- [ ] Are resources properly closed, and do side effects remain clear?
+- [ ] Does the change improve code comprehension rather than just saving characters or running automated conversions?
 
-**Ví dụ comment review hữu ích:**
+**Example of a helpful review comment:**
 
-> “Ở đây `var users = load()` khiến người đọc khó biết `load()` trả `List<User>` hay `Optional<List<User>>`. Mình đề xuất viết kiểu tường minh hoặc đặt tên API thể hiện rõ kết quả, vì đoạn bên dưới phân nhánh theo sự có mặt của dữ liệu.”
+> "Here `var users = load()` makes it hard to tell whether `load()` returns `List<User>` or `Optional<List<User>>`. I suggest writing an explicit type or naming the API to reflect the return value, since the code below branches on data presence."
 
-**Ví dụ comment review không đủ căn cứ:**
+**Example of an ungrounded review comment:**
 
-> “Cấm `var` trong mọi trường hợp vì Java phải khai báo kiểu.”
+> "Ban `var` everywhere because Java must declare types."
 
-Mục tiêu của quy ước là chỉ ra **chỗ thông tin quan trọng bị mất hoặc bị suy ra sai**, không tranh luận dựa trên sở thích ngắn/dài.
+The goal of conventions is pointing out **where important information is lost or misinferred**, not debating personal preference for short vs. long lines.
 
-## 13. Cách refactor mã hiện có mà vẫn an toàn
+## 13. How to Safely Refactor Existing Code
 
-Nếu một nhóm bắt đầu dùng `var` trong codebase:
+When a team begins adopting `var` in a codebase:
 
-1. Chọn **một phương thức nhỏ** có initializer rõ ràng, ví dụ `StringBuilder builder = new StringBuilder();`; đánh giá việc bỏ kiểu có cải thiện không.
-2. Khi đổi sang `var`, xác nhận **kiểu suy ra thực tế**: ví dụ thay `List<String> names = new ArrayList<>();` thành `var names = new ArrayList<String>();` nếu muốn giữ type argument; cân nhắc thay đổi từ interface sang concrete có ảnh hưởng gì.
-3. Kiểm tra đặc biệt generic factory rỗng, literal số, overloaded methods, kiểu có khả năng bị upcast/cast.
-4. Kiểm tra tên biến và đặt khai báo gần nơi sử dụng; chỉ thêm `var` sau khi cấu trúc code đã đủ rõ.
-5. Biên dịch với mục tiêu Java thật của dự án, ví dụ `javac --release 17 ...`; chạy test liên quan tới generic, thứ tự collection và semantics.
-6. Trên PR, mô tả lý do cải thiện khả năng đọc nếu thay đổi đáng kể; không tạo PR khổng lồ chỉ để chuyển tất cả khai báo sang `var`.
+1. Pick **one small method** with obvious initializers, such as `StringBuilder builder = new StringBuilder();`; evaluate whether omitting the type improves clarity.
+2. When converting to `var`, confirm the **actual inferred type**: e.g., replace `List<String> names = new ArrayList<>();` with `var names = new ArrayList<String>();` if keeping the type argument; weigh whether shifting from interface to concrete class matters.
+3. Check specifically for empty generic factories, numeric literals, overloaded methods, and types that might be upcast/cast.
+4. Check variable names and move declarations close to use; introduce `var` only after the code structure is clear enough.
+5. Compile against the project's real Java target, e.g., `javac --release 17 ...`; run tests covering generics, collection ordering, and semantics.
+6. In PRs, explain why readability improved if changes are significant; do not open giant PRs converting every declaration to `var`.
 
-**Lưu ý về công cụ:** IDE có chức năng hiển thị kiểu suy ra và gợi ý chuyển `var` hữu ích, nhưng reviewer có thể chỉ thấy diff dạng văn bản. Quy ước cần khiến diff đủ hiểu mà không lệ thuộc vào tooltip.
+**Tooling note:** IDE features showing inferred types and `var` conversion hints are helpful, yet reviewers may only view plain text diffs. Conventions should keep diffs understandable without relying on tooltips.
 
-## 14. Lỗi thường gặp và hướng sửa
+## 14. Common Mistakes and Fixes
 
-| Lỗi/nhầm lẫn | Nguyên nhân | Cách sửa |
+| Mistake/Misconception | Cause | Fix |
 |---|---|---|
-| Nghĩ `var` là dynamic type | Nhầm cơ chế suy luận với kiểu động | Nhớ kiểu được cố định khi biên dịch |
-| Luôn viết `var data = service.run()` | Tên biến và phương thức quá chung | Đổi tên mang ý nghĩa, hoặc giữ kiểu tường minh |
-| `var list = new ArrayList<>()` khi cần `String` | Thiếu target generic | `var list = new ArrayList<String>()` hoặc `List<String> list = new ArrayList<>()` |
-| `var timeout = 1000` khi cần `long` | Literal mặc định suy ra `int` | `long timeout = 1000` hoặc `var timeout = 1000L` |
-| `var x = null` | Không có kiểu suy ra | Khai báo kiểu rõ, cân nhắc thiết kế tránh null khi phù hợp |
-| `var callback = x -> x + 1` | Lambda thiếu target functional interface | `IntUnaryOperator callback = x -> x + 1` |
-| Quên đóng resource có `var` | Nhầm suy luận kiểu với quản lý vòng đời | Dùng `try-with-resources` theo hợp đồng API |
-| Chuyển mọi biến sang `var` theo máy | Chỉ tối ưu số chữ, che kiểu quan trọng | Áp dụng tiêu chí đọc hiểu theo từng trường hợp |
-| Không xem lại code khi đổi initializer | Kiểu tĩnh và hành vi có thể đổi | So sánh generic, concrete/interface, thứ tự, null, mutability và test |
-| Cấm `var` tuyệt đối | Mất lợi ích loại bỏ lặp kiểu và tạo biến trung gian | Cho phép khi thông tin có sẵn ở vế phải và tên biến |
+| Thinking `var` is a dynamic type | Confusing type inference with dynamic typing | Remember types are fixed at compile time |
+| Always writing `var data = service.run()` | Both variable and method names are too generic | Rename meaningfully, or keep an explicit type |
+| `var list = new ArrayList<>()` when `String` is needed | Missing target generic type | `var list = new ArrayList<String>()` or `List<String> list = new ArrayList<>()` |
+| `var timeout = 1000` when `long` is needed | Unqualified literal defaults to `int` | `long timeout = 1000` or `var timeout = 1000L` |
+| `var x = null` | No type to infer | Declare an explicit type; consider avoiding null where suitable |
+| `var callback = x -> x + 1` | Lambda lacks a functional interface target | `IntUnaryOperator callback = x -> x + 1` |
+| Forgetting to close a `var` resource | Confusing type inference with lifecycle management | Use `try-with-resources` per the API contract |
+| Mechanically converting every variable to `var` | Optimizing character count at the cost of hiding key types | Apply readability criteria case by case |
+| Failing to re-check code when changing an initializer | Static type and behavior may change | Compare generics, concrete/interface, ordering, nullability, mutability, and tests |
+| Banning `var` outright | Loses benefits of avoiding redundant types and naming intermediate steps | Allow when info is clear on the right-hand side and in the variable name |
 
-## 15. Bài tập tự đánh giá (có đáp án)
+## 15. Self-Assessment Exercises (with Answers)
 
-**Bài 1.** Nên giữ kiểu hay dùng `var` với `StringBuilder builder = new StringBuilder();`?
+**Exercise 1.** Should you keep the type or use `var` for `StringBuilder builder = new StringBuilder();`?
 
-**Gợi ý:** `var builder = new StringBuilder();` thường dễ đọc vì constructor đã cho biết kiểu; đây là một ứng viên tốt cho `var`.
+**Hint:** `var builder = new StringBuilder();` is usually easy to read because the constructor already tells the type; this is a good candidate for `var`.
 
-**Bài 2.** Vì sao `var values = new ArrayList<>();` có nguy cơ khi dự định chỉ chứa `Long`?
+**Exercise 2.** Why is `var values = new ArrayList<>();` risky when intending to store only `Long` values?
 
-**Đáp án:** Khi không có dữ liệu/target generic giúp suy luận, kiểu thường là `ArrayList<Object>`. Dùng `var values = new ArrayList<Long>();` hoặc `List<Long> values = new ArrayList<>();`.
+**Answer:** Without data or a generic target to aid inference, the type is typically `ArrayList<Object>`. Use `var values = new ArrayList<Long>();` or `List<Long> values = new ArrayList<>();`.
 
-**Bài 3.** `var seconds = 5;` có kiểu `long` không? Làm sao yêu cầu `long`?
+**Exercise 3.** Does `var seconds = 5;` have type `long`? How do you require `long`?
 
-**Đáp án:** Không, nó là `int`. Dùng `long seconds = 5;` hoặc `var seconds = 5L;`.
+**Answer:** No, it is `int`. Use `long seconds = 5;` or `var seconds = 5L;`.
 
-**Bài 4.** `var customers = repository.fetch();` có nên dùng không?
+**Exercise 4.** Should `var customers = repository.fetch();` be used?
 
-**Đáp án:** Tùy hợp đồng API và ngữ cảnh. Nếu `fetch()` không thể hiện kiểu và ý nghĩa, kiểu tường minh hoặc method được đặt tên cụ thể hơn có thể dễ bảo trì. Không thể quyết định chỉ từ cú pháp `var`.
+**Answer:** Depends on the API contract and context. If `fetch()` does not convey type and meaning, an explicit type or a more specifically named method can be more maintainable. You cannot decide from `var` syntax alone.
 
-**Bài 5.** Khi dùng `var` trong vòng lặp, yếu tố nào giúp code dễ đọc?
+**Exercise 5.** When using `var` in a loop, what factors make code easy to read?
 
-**Đáp án:** Dữ liệu nguồn có kiểu rõ, tên phần tử mang ý nghĩa và phạm vi sử dụng ngắn. Ví dụ `for (var invoice : overdueInvoices)` rõ hơn `for (var x : data)`.
+**Answer:** Clear source data type, a meaningful element name, and short scope. For example, `for (var invoice : overdueInvoices)` is clearer than `for (var x : data)`.
 
-**Bài 6.** Một PR thay `var entries = new ArrayList<Entry>();` thành `var entries = new HashSet<Entry>();`. Nếu downstream dựa vào thứ tự thêm phần tử, reviewer cần lưu ý gì?
+**Exercise 6.** A PR changes `var entries = new ArrayList<Entry>();` to `var entries = new HashSet<Entry>();`. If downstream code depends on element insertion order, what should the reviewer flag?
 
-**Đáp án:** Kiểm tra thay đổi từ collection có thứ tự đến set không bảo đảm iteration order. `var` không gây sai trực tiếp, nhưng nó làm thay đổi kiểu suy ra ở cùng một dòng mà không có khai báo tường minh nhắc người đọc. Test hành vi về thứ tự cần được xem lại.
+**Answer:** Flag the change from an ordered collection to a set that does not guarantee iteration order. `var` does not cause a direct error, yet it changes the inferred type on the same line without an explicit declaration alerting readers. Ordering behavior tests must be re-examined.
 
-**Bài 7.** Dự án có thể quy định “ít nhất 70% biến cục bộ phải dùng `var`” không?
+**Exercise 7.** Should a project mandate "at least 70% of local variables must use `var`"?
 
-**Đáp án:** Có thể viết luật nội bộ tùy ý, nhưng **không nên** dùng tỷ lệ làm mục tiêu chất lượng. Nó khuyến khích code khó hiểu chỉ để đạt chỉ số; tiêu chí đúng là khả năng đọc, kiểu được suy luận và tính bảo trì.
+**Answer:** Any internal rule can be written, yet using a percentage as a quality target is **strongly discouraged**. It incentivizes hard-to-read code just to hit a metric; the right criteria are readability, inferred type accuracy, and maintainability.
 
-## 16. Tài liệu chính thức để đối chiếu
+## 16. Official Reference Documents
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): mô tả tính năng Java 10 và cơ chế suy luận kiểu.
-- [OpenJDK — Local Variable Type Inference: Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): nguyên tắc đọc code, tên biến, scope, initializer, generic và literal số. Tài liệu nhấn mạnh rằng không có một luật áp dụng máy móc cho mọi nơi.
-- [OpenJDK — Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): giải thích `var` là kiểu tĩnh, không phải dynamic typing; thảo luận tradeoff về khả năng đọc.
-- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): giới hạn cú pháp và tương tác với tham số lambda.
-- [Google Java Style Guide](https://google.github.io/styleguide/javaguide.html): tham khảo thêm về tên biến, phạm vi khai báo và các quy ước chung; **không** xem đây là một lệnh bắt buộc luôn hoặc không bao giờ dùng `var`.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): description of the Java 10 feature and type inference mechanism.
+- [OpenJDK — Local Variable Type Inference: Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): principles for code reading, variable naming, scope, initializers, generics, and numeric literals. Emphasizes there is no mechanical rule for every place.
+- [OpenJDK — Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): explains `var` is static typing, not dynamic typing; discusses readability tradeoffs.
+- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): syntactic boundaries and interaction with lambda parameters.
+- [Google Java Style Guide](https://google.github.io/styleguide/javaguide.html): additional reference on variable naming, declaration scope, and general conventions; **not** a mandate to always or never use `var`.
 
-**Ghi nhớ:** Một quy ước sử dụng `var` tốt phải **cho phép chọn kiểu tường minh khi nó giúp người khác hiểu mã**, và **cho phép dùng `var` khi kiểu đã hiển nhiên**, với quyết định dựa trên tên biến, initializer, scope, generic, ngữ nghĩa và rủi ro refactor. Không có phần trăm sử dụng `var` nào thay thế được code review có lập luận.
+**Key Takeaway:** A good `var` convention must **allow choosing explicit types when they help others understand code**, and **allow using `var` when the type is already obvious**, basing decisions on variable names, initializers, scope, generics, semantics, and refactoring risks. No `var` usage percentage can replace reasoned code review.

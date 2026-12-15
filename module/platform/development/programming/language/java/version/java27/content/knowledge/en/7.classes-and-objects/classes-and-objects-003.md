@@ -1,14 +1,14 @@
-# Constructor, `this` và thứ tự khởi tạo đối tượng
+# Constructors, `this`, and Object Initialization Order
 
-Trong Java 27, lệnh `new` không chỉ cấp phát bộ nhớ mà còn bắt đầu một chuỗi khởi tạo: giá trị mặc định của trường, lời gọi constructor, các initializer của lớp cha và lớp con, rồi phần thân constructor. Nắm vững thứ tự này giúp xây dựng đối tượng có trạng thái hợp lệ, tránh lỗi `null` và hiểu tại sao một số phương thức có thể quan sát dữ liệu chưa khởi tạo.
+In Java 27, the `new` statement does not only allocate memory; it also initiates an initialization sequence: default field values, constructor calls, superclass and subclass initializers, and then the constructor body. Mastering this order helps you build objects with valid state, avoid `null` errors, and understand why some methods might observe uninitialized data.
 
-Bài học thuộc chương **Lớp và đối tượng** trong **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Các ví dụ dùng những quy tắc đã chính thức trong Java 27, gồm **Flexible Constructor Bodies** (hoàn tất từ Java 25), không dùng API hay cú pháp legacy hoặc phụ thuộc preview.
+This lesson belongs to the **Classes and Objects** chapter in **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge**. The examples use rules officially standardized in Java 27, including **Flexible Constructor Bodies** (finalized in Java 25), without relying on legacy APIs/syntax or preview features.
 
-Mục tiêu: viết và nạp chồng constructor; dùng `this` và `super` đúng vai trò; phân tích thứ tự chạy của `static`, field initializer, instance initializer và constructor; tổ chức kiểm tra đầu vào an toàn.
+Objectives: write and overload constructors; use `this` and `super` appropriately; analyze the execution order of `static`, field initializers, instance initializers, and constructors; and organize safe input validation.
 
-## 1. Constructor là gì?
+## 1. What is a constructor?
 
-**Constructor** là thành phần của lớp được thực hiện trong quá trình tạo một instance, thường nhằm thiết lập trạng thái ban đầu và bảo đảm các điều kiện hợp lệ của đối tượng.
+A **constructor** is a member of a class executed during the creation of an instance, typically used to establish initial state and enforce object validity constraints.
 
 ```java
 public class Product {
@@ -17,10 +17,10 @@ public class Product {
 
     public Product(String code, int quantity) {
         if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("Mã sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product code");
         }
         if (quantity < 0) {
-            throw new IllegalArgumentException("Số lượng không được âm");
+            throw new IllegalArgumentException("Quantity cannot be negative");
         }
         this.code = code.strip();
         this.quantity = quantity;
@@ -41,36 +41,36 @@ public class Product {
 }
 ```
 
-Lưu là `Product.java` và chạy `java Product.java` với JDK 27. Kết quả: `P-001: 5`.
+Save as `Product.java` and run `java Product.java` with JDK 27. Output: `P-001: 5`.
 
-| Đặc điểm | Constructor | Phương thức thường |
+| Characteristic | Constructor | Regular method |
 |---|---|---|
-| Tên | Trùng chính xác tên lớp | Tên do người viết chọn |
-| Kiểu trả về | Không khai báo, **kể cả `void`** | Có kiểu trả về hoặc `void` |
-| Mục đích | Khởi tạo instance | Thực hiện hành vi |
-| Nạp chồng | Có, theo danh sách tham số | Có |
-| Kế thừa / override | Không kế thừa, không override | Có thể theo các quy tắc Java |
-| Quyền truy cập | `public`, `protected`, package-private, `private` | Tùy khai báo |
+| Name | Must match the class name exactly | Chosen by the author |
+| Return type | None declared, **not even `void`** | Has a return type or `void` |
+| Purpose | Initialize an instance | Perform behavior |
+| Overloading | Yes, by parameter list | Yes |
+| Inheritance / overriding | Not inherited, not overridden | Possible according to Java rules |
+| Access modifier | `public`, `protected`, package-private, `private` | As declared |
 
-`public void Product() { }` là **phương thức** mang tên `Product`, không phải constructor. Constructor không thể khai báo `static`.
+`public void Product() { }` is a **method** named `Product`, not a constructor. A constructor cannot be declared `static`.
 
-## 2. Constructor mặc định, không tham số và nạp chồng
+## 2. Default constructor, no-arg constructor, and overloading
 
-### 2.1. Khi nào Java tự sinh constructor?
+### 2.1. When does Java auto-generate a constructor?
 
-Nếu một lớp thông thường **không khai báo constructor nào**, trình biên dịch cung cấp một *default constructor* không tham số. Quyền truy cập của constructor mặc định tương ứng với quyền truy cập lớp trong các trường hợp thông thường.
+If an ordinary class **declares no constructors at all**, the compiler provides a parameterless *default constructor*. The access level of the default constructor matches the access level of the class in typical cases.
 
 ```java
 class Settings {
     boolean enabled;
 }
 
-// Có thể dùng:
+// Can use:
 Settings s = new Settings();
 System.out.println(s.enabled); // false
 ```
 
-Khi đã khai báo bất kỳ constructor nào, Java **không sinh thêm** constructor mặc định:
+Once any constructor is declared, Java **does not generate** a default constructor:
 
 ```java
 class Settings {
@@ -81,14 +81,14 @@ class Settings {
     }
 }
 
-// new Settings(); // Lỗi biên dịch.
+// new Settings(); // Compile error.
 ```
 
-**Default constructor** là constructor không tham số do trình biên dịch cung cấp; **no-arg constructor** chỉ mọi constructor không tham số, kể cả constructor do bạn tự viết. Trong lớp kế thừa, một lời gọi `super()` ngầm định chỉ hợp lệ nếu lớp cha có constructor không tham số có thể truy cập. Nếu lớp cha chỉ có constructor nhận tham số, lớp con phải chọn `super(args)` phù hợp.
+The **default constructor** is the parameterless constructor provided by the compiler; a **no-arg constructor** refers to any constructor with no parameters, including one you write yourself. In inheritance, an implicit `super()` call is only valid if the superclass has an accessible no-arg constructor. If the superclass only has parameterized constructors, the subclass must choose an appropriate `super(args)`.
 
-### 2.2. Constructor overloading và constructor chaining
+### 2.2. Constructor overloading and constructor chaining
 
-Nhiều constructor trong cùng lớp được phân biệt bởi số lượng, thứ tự hoặc kiểu tham số. Có thể dùng `this(...)` để một constructor ủy quyền cho constructor khác.
+Multiple constructors in the same class are distinguished by the number, order, or types of their parameters. You can use `this(...)` for one constructor to delegate to another constructor.
 
 ```java
 public class ConnectionOptions {
@@ -101,10 +101,10 @@ public class ConnectionOptions {
 
     public ConnectionOptions(String host, int port) {
         if (host == null || host.isBlank()) {
-            throw new IllegalArgumentException("Host phải có nội dung");
+            throw new IllegalArgumentException("Host must not be blank");
         }
         if (port < 1 || port > 65_535) {
-            throw new IllegalArgumentException("Port ngoài phạm vi");
+            throw new IllegalArgumentException("Port out of range");
         }
         this.host = host.strip();
         this.port = port;
@@ -121,52 +121,52 @@ public class ConnectionOptions {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 example.com:443
 localhost:8080
 ```
 
-Việc đưa kiểm tra dữ liệu vào constructor chính giúp tránh lặp lại logic giữa các phiên bản constructor. Không thể overload chỉ bằng tên tham số hoặc quyền truy cập.
+Centralizing data validation in the primary constructor avoids repeating logic across constructor variants. You cannot overload solely by parameter names or access modifiers.
 
-## 3. Phân biệt `this`, `this(...)`, `super(...)`
+## 3. Distinguishing `this`, `this(...)`, and `super(...)`
 
-| Cú pháp | Ý nghĩa | Khi nào dùng |
+| Syntax | Meaning | When to use |
 |---|---|---|
-| `this.field` | Truy cập trường của đối tượng hiện tại | Phân biệt trường với biến cục bộ/tham số cùng tên |
-| `this.method()` | Gọi phương thức trên đối tượng hiện tại | Khi muốn thể hiện rõ receiver |
-| `this(...)` | Gọi constructor khác của **cùng lớp** | Dùng chung một quy trình khởi tạo |
-| `super(...)` | Gọi constructor của **lớp cha trực tiếp** | Chuyển tham số và khởi tạo phần trạng thái của lớp cha |
-| `super.method()` | Gọi phiên bản phương thức của lớp cha theo quy tắc Java | Trong ngữ cảnh instance hợp lệ |
+| `this.field` | Accesses a field of the current object | Disambiguating a field from a local variable/parameter of the same name |
+| `this.method()` | Calls a method on the current object | When you want to explicitly show the receiver |
+| `this(...)` | Calls another constructor of the **same class** | Sharing a single initialization workflow |
+| `super(...)` | Calls a constructor of the **direct superclass** | Passing arguments and initializing the superclass's portion of state |
+| `super.method()` | Calls the superclass version of a method per Java rules | Inside a valid instance context |
 
-Ví dụ `this.field`:
+Example of `this.field`:
 
 ```java
 class Member {
     private final String name;
 
     Member(String name) {
-        this.name = name; // Bên trái: trường; bên phải: tham số.
+        this.name = name; // Left-hand side: field; right-hand side: parameter.
     }
 }
 ```
 
-`this` biểu thị đối tượng hiện tại trong ngữ cảnh instance hợp lệ. Không được dùng `this` trong phương thức `static`. Khi gọi `this(...)` hoặc `super(...)` trong constructor, đây là một **lời gọi constructor đặc biệt**, không phải cách gọi phương thức thông thường.
+`this` denotes the current object within a valid instance context. `this` cannot be used in a `static` method. When invoking `this(...)` or `super(...)` inside a constructor, it is a **special constructor invocation**, not an ordinary method call.
 
-Mỗi constructor có **tối đa một** lời gọi constructor tường minh. Không thể đặt cả `this(...)` và `super(...)` trong cùng một thân constructor; cũng không được tạo chuỗi `this(...)` gọi vòng tròn (trực tiếp hay gián tiếp).
+Each constructor may contain **at most one** explicit constructor invocation. You cannot place both `this(...)` and `super(...)` in the same constructor body; nor can you create a cyclic `this(...)` invocation chain (directly or indirectly).
 
 ```java
 class InvalidChain {
-    // Ví dụ không hợp lệ:
+    // Invalid examples:
     // InvalidChain() { this(1); }
     // InvalidChain(int number) { this(); }
 }
 ```
 
-## 4. Gọi constructor lớp cha với `super(...)`
+## 4. Calling the superclass constructor with `super(...)`
 
-Lớp con cần khởi tạo cả phần trạng thái do lớp cha quản lý. Chọn đúng constructor lớp cha:
+A subclass needs to initialize the state managed by its superclass as well. Choose the right superclass constructor:
 
 ```java
 class Account {
@@ -187,53 +187,53 @@ class PremiumAccount extends Account {
     PremiumAccount(String id, int points) {
         super(id);
         if (points < 0) {
-            throw new IllegalArgumentException("Điểm phải không âm");
+            throw new IllegalArgumentException("Points must be non-negative");
         }
         this.points = points;
     }
 }
 ```
 
-Nếu bỏ `super(id)` và không gọi `this(...)`, Java sẽ tìm cách gọi `super()`. Lớp `Account` không có constructor không tham số, nên lớp con sẽ không biên dịch. Constructor không được kế thừa như phương thức; lớp con phải gọi constructor của lớp cha qua cơ chế khởi tạo.
+If you omit `super(id)` and do not call `this(...)`, Java attempts to call `super()`. Because `Account` has no no-arg constructor, the subclass will fail to compile. Constructors are not inherited like methods; a subclass must invoke its superclass constructor through the initialization mechanism.
 
-## 5. Các lớp giá trị mặc định và thứ tự khởi tạo
+## 5. Default value layers and initialization order
 
-Để hiểu thứ tự thực thi, cần phân biệt **class initialization** và **instance initialization**.
+To understand execution order, you must distinguish **class initialization** from **instance initialization**.
 
-**Class initialization** chạy các field initializer `static` và khối `static { }` theo thứ tự xuất hiện trong lớp, khi lớp được JVM khởi tạo. Quá trình này diễn ra theo vòng đời lớp (và class loader), không lặp lại mỗi lần `new`; khi cần khởi tạo lớp con, lớp cha được khởi tạo trước theo quy tắc ngôn ngữ.
+**Class initialization** runs `static` field initializers and `static { }` blocks in their order of appearance in the class when the class is initialized by the JVM. This happens once per class lifecycle (and class loader), not repeated on every `new`; when a subclass needs initialization, its superclass is initialized first according to language rules.
 
-**Instance initialization** diễn ra khi tạo từng đối tượng. Trước khi các initializer hay constructor thực hiện việc gán, tất cả trường instance, kể cả trường khai báo trong các lớp cha, đã nhận **giá trị mặc định**.
+**Instance initialization** happens whenever an individual object is created. Before initializers or constructors perform assignments, all instance fields—including fields declared in superclasses—already receive **default values**.
 
-| Loại trường | Giá trị mặc định |
+| Field category | Default value |
 |---|---|
-| `byte`, `short`, `int`, `long` | `0` (theo kiểu tương ứng) |
-| `float`, `double` | `0.0` (theo kiểu tương ứng) |
-| `char` | Ký tự NUL (mã Unicode U+0000) |
+| `byte`, `short`, `int`, `long` | `0` (of the corresponding type) |
+| `float`, `double` | `0.0` (of the corresponding type) |
+| `char` | NUL character (Unicode U+0000) |
 | `boolean` | `false` |
-| Tham chiếu, ví dụ `String` hay `List` | `null` |
+| References, e.g. `String` or `List` | `null` |
 
-Biến **cục bộ** không tự động có các giá trị mặc định này; Java yêu cầu biến cục bộ phải được gán chắc chắn trước khi đọc.
+**Local** variables do not automatically receive these default values; Java requires local variables to be definitely assigned before they are read.
 
-### 5.1. Quy trình thường gặp khi `new Child()`
+### 5.1. Typical workflow for `new Child()`
 
-Với các constructor không có lệnh trước lời gọi `super(...)`/`this(...)`, thứ tự có thể hình dung như sau:
+For constructors without statements prior to the `super(...)`/`this(...)` call, the order can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Khởi tạo lớp khi cần: static cha trước con"] --> B["Cấp phát đối tượng và gán mặc định cho mọi trường"]
-    B --> C["Theo chuỗi constructor, gọi constructor lớp cha"]
-    C --> D["Field initializer và instance initializer lớp cha theo thứ tự mã nguồn"]
-    D --> E["Thân constructor lớp cha"]
-    E --> F["Field initializer và instance initializer lớp con theo thứ tự mã nguồn"]
-    F --> G["Thân constructor lớp con"]
-    G --> H["Khởi tạo xong"]
+    A["Class initialization when needed: superclass static before subclass"] --> B["Allocate object and assign default values to all fields"]
+    B --> C["Follow constructor chain, invoke superclass constructor"]
+    C --> D["Superclass field initializers and instance initializers in source order"]
+    D --> E["Superclass constructor body"]
+    E --> F["Subclass field initializers and instance initializers in source order"]
+    F --> G["Subclass constructor body"]
+    G --> H["Initialization complete"]
 ```
 
-Trong mỗi lớp, initializer của trường và khối instance **xen kẽ theo đúng thứ tự xuất hiện**, không phải mọi trường đều được gán xong rồi mới chạy các khối initializer. Nếu có nhiều cấp kế thừa, việc khởi tạo instance đi từ lớp tổ tiên tới lớp con cụ thể. Trường hợp constructor có **prologue** trước `super(...)`/`this(...)` được trình bày ở mục 7; một phần lệnh có thể chạy sớm hơn sơ đồ cơ bản.
+Within each class, field initializers and instance blocks **interleave in exact order of appearance**—not all fields are assigned first before running initializer blocks. If there are multiple inheritance levels, instance initialization proceeds from the ancestor class down to the concrete subclass. The case where a constructor has a **prologue** before `super(...)`/`this(...)` is covered in section 7; some statements may execute earlier than shown in the basic diagram.
 
-## 6. Ví dụ quan sát thứ tự thực thi
+## 6. Example observing execution order
 
-Lưu toàn bộ ví dụ trong `InitializationTimeline.java`:
+Save the entire example in `InitializationTimeline.java`:
 
 ```java
 public class InitializationTimeline {
@@ -271,18 +271,18 @@ public class InitializationTimeline {
     }
 
     public static void main(String[] args) {
-        System.out.println("Lần thứ nhất:");
+        System.out.println("First time:");
         new Child();
-        System.out.println("Lần thứ hai:");
+        System.out.println("Second time:");
         new Child();
     }
 }
 ```
 
-Chạy: `java InitializationTimeline.java`.
+Run: `java InitializationTimeline.java`.
 
 ```text
-Lần thứ nhất:
+First time:
 P-static
 C-static
 P-field
@@ -292,7 +292,7 @@ C-field-1
 C-instance-block
 C-field-2
 C-constructor
-Lần thứ hai:
+Second time:
 P-field
 P-instance-block
 P-constructor
@@ -302,13 +302,13 @@ C-field-2
 C-constructor
 ```
 
-Các dòng `P-static` và `C-static` chỉ xuất hiện một lần do hai lớp được khởi tạo trước lần tạo đối tượng đầu tiên. Lần `new` thứ hai vẫn chạy toàn bộ **instance initializer** và thân constructor, nhưng không lặp lại class initialization.
+The lines `P-static` and `C-static` appear only once because the two classes are initialized before the first object creation. The second `new` still runs all **instance initializers** and constructor bodies, without repeating class initialization.
 
-## 7. Flexible Constructor Bodies: điểm cần biết trong Java 27
+## 7. Flexible Constructor Bodies: key points in Java 27
 
-**Flexible Constructor Bodies** (JEP 513) đã trở thành tính năng chính thức trong Java 25 và tiếp tục được hỗ trợ trong Java 27. Vì vậy, quan niệm cũ rằng `super(...)` hoặc `this(...)` **luôn phải là lệnh đầu tiên** không còn đúng.
+**Flexible Constructor Bodies** (JEP 513) became a finalized feature in Java 25 and continues to be supported in Java 27. Therefore, the old rule that `super(...)` or `this(...)` **must always be the very first statement** no longer holds.
 
-Một constructor được phép chứa các câu lệnh trước lời gọi constructor tường minh. Phần trước đó gọi là **prologue**, phần sau là **epilogue**. Điều này hữu ích để xác thực, chuyển đổi hoặc chuẩn hóa tham số **trước** khi gửi tới constructor lớp cha.
+A constructor is allowed to contain statements before an explicit constructor invocation. The part before it is called the **prologue**, and the part after is the **epilogue**. This is useful for validating, transforming, or normalizing arguments **before** passing them to the superclass constructor.
 
 ```java
 public class FlexibleConstructorDemo {
@@ -321,11 +321,11 @@ public class FlexibleConstructorDemo {
     static class Child extends Parent {
         Child(String rawLabel) {
             if (rawLabel == null || rawLabel.isBlank()) {
-                throw new IllegalArgumentException("Nhãn không hợp lệ");
+                throw new IllegalArgumentException("Invalid label");
             }
             String normalized = rawLabel.strip();
             super(normalized);
-            System.out.println("Child đã sẵn sàng");
+            System.out.println("Child is ready");
         }
     }
 
@@ -335,25 +335,25 @@ public class FlexibleConstructorDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Parent: hello
-Child đã sẵn sàng
+Child is ready
 ```
 
-Ví dụ này hợp lệ trong Java 27 và **không cần** `--enable-preview`. Nếu tham số không hợp lệ, chương trình ném ngoại lệ ngay tại prologue, trước khi gọi `Parent(...)`.
+This example is valid in Java 27 and **does not require** `--enable-preview`. If the argument is invalid, the program throws an exception right in the prologue, before invoking `Parent(...)`.
 
-### 7.1. Giới hạn của early construction context
+### 7.1. Restrictions of the early construction context
 
-Trong *early construction context* (prologue và biểu thức đối số của `super(...)`/`this(...)`), không được dùng đối tượng hiện tại như một instance đã sẵn sàng: đặc biệt không được **đọc trường instance**, gọi phương thức instance hoặc sử dụng `this`, `super` theo các cách bị hạn chế.
+In an *early construction context* (the prologue and the argument expressions of `super(...)`/`this(...)`), the current object cannot be used as a fully ready instance: specifically, you cannot **read instance fields**, call instance methods, or use `this` and `super` in restricted ways.
 
 ```java
 class EarlyUse {
     private String label = "default";
 
     EarlyUse(String input) {
-        // Các cách đọc đối tượng sau đây không hợp lệ nếu đặt trước super():
+        // The following object reads are invalid if placed before super():
         // System.out.println(this.label);
         // System.out.println(label);
         // this.toString();
@@ -363,13 +363,13 @@ class EarlyUse {
 }
 ```
 
-Có thể dùng tham số, biến cục bộ và các phép tính độc lập với instance ở prologue. Một điểm tinh tế của Java 27: trong một số trường hợp, **gán trực tiếp** vào trường của chính lớp đang tạo trước `super(...)` được cho phép, dù đọc trường đó vẫn bị hạn chế. Field initializer chạy sau lời gọi constructor lớp cha có thể **ghi đè** phép gán sớm. Vì vậy, nên dùng cách viết này có chủ đích, kiểm tra đầy đủ; với chương trình thông thường, xác thực tham số trước `super(...)` thường dễ hiểu hơn.
+You can use parameters, local variables, and instance-independent computations in the prologue. A subtle detail of Java 27: in certain cases, **direct assignment** to a field of the exact class being constructed is allowed before `super(...)`, even though reading that field remains restricted. Field initializers that run after the superclass constructor call can **overwrite** an early assignment. Therefore, use this pattern deliberately and test thoroughly; for typical code, validating parameters before `super(...)` is usually easier to understand.
 
-Prologue cũng có thể đứng trước `this(...)`. Dù vậy, không được tạo chuỗi constructor gọi vòng và mỗi thân constructor vẫn chỉ có tối đa **một** constructor invocation tường minh.
+A prologue can also precede `this(...)`. Even so, you must not create circular constructor call chains, and each constructor body may still contain at most **one** explicit constructor invocation.
 
-## 8. `this(...)` không khởi tạo lại các trường instance
+## 8. `this(...)` does not re-initialize instance fields
 
-Để kiểm tra thứ tự khi constructor ủy quyền cho nhau:
+To observe the order when constructors delegate to each other:
 
 ```java
 public class DelegationOrder {
@@ -400,7 +400,7 @@ public class DelegationOrder {
 }
 ```
 
-Kết quả khi chạy `java DelegationOrder.java`:
+Output when running `java DelegationOrder.java`:
 
 ```text
 Field initializer
@@ -409,13 +409,13 @@ Int constructor body
 No-arg constructor body
 ```
 
-Constructor không tham số ủy quyền cho constructor nhận `int`. Field initializer và instance initializer của `DelegationOrder` chạy **một lần**; sau khi constructor nhận `int` kết thúc, phần thân còn lại của constructor không tham số mới thực hiện.
+The no-arg constructor delegates to the constructor taking an `int`. The field initializer and instance initializer of `DelegationOrder` run **once**; after the `int` constructor finishes, the remainder of the no-arg constructor body executes.
 
-Nếu prologue, lời gọi constructor lớp cha, initializer hay thân constructor ném ngoại lệ, biểu thức `new` không trả về đối tượng khởi tạo hoàn chỉnh cho bên gọi.
+If the prologue, superclass constructor call, initializer, or constructor body throws an exception, the `new` expression does not return a completely initialized object to the caller.
 
-## 9. Rủi ro khi constructor gọi phương thức có thể override
+## 9. Risk of calling overridable methods from constructors
 
-**Dynamic dispatch** trong Java vẫn hoạt động ngay khi đối tượng đang được tạo. Constructor lớp cha gọi phương thức có thể bị lớp con override sẽ thực thi phiên bản của lớp con **trước khi** lớp con hoàn thành initializer:
+**Dynamic dispatch** in Java is active even while an object is being constructed. A superclass constructor calling a method that can be overridden by a subclass will execute the subclass's version **before** the subclass finishes its initializers:
 
 ```java
 public class OverrideDuringConstruction {
@@ -430,7 +430,7 @@ public class OverrideDuringConstruction {
     }
 
     static class Derived extends Base {
-        private String label = "Sẵn sàng";
+        private String label = "Ready";
 
         @Override
         void show() {
@@ -444,19 +444,19 @@ public class OverrideDuringConstruction {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 null
 ```
 
-`Base()` gọi `show()` nhưng Java điều phối tới `Derived.show()`. Khi đó `Derived.label` mới có giá trị mặc định `null`; field initializer `"Sẵn sàng"` chưa thực hiện.
+`Base()` calls `show()`, and Java dispatches to `Derived.show()`. At that point `Derived.label` still holds its default value `null`; the `"Ready"` field initializer has not executed yet.
 
-Để tránh lỗi, không nên gọi phương thức có thể override từ constructor hoặc instance initializer. Không công bố `this` quá sớm ra listener, biến dùng chung hay tác vụ đồng thời có thể truy cập đối tượng đang xây dựng. Có thể dùng phương thức `private` hoặc helper `static` cho các bước khởi tạo độc lập với dynamic dispatch.
+To avoid bugs, do not invoke overridable methods from constructors or instance initializers. Do not publish `this` prematurely to listeners, shared variables, or concurrent tasks that might access the partially constructed object. You can use `private` methods or `static` helpers for initialization steps independent of dynamic dispatch.
 
-## 10. Constructor, `final` và `record` trong Java hiện đại
+## 10. Constructors, `final`, and `record` in modern Java
 
-Với trường instance `final` chưa được khởi tạo khi khai báo (*blank final*), compiler yêu cầu giá trị được gán đúng theo quy tắc **definite assignment** trên các đường đi kết thúc constructor bình thường. Constructor là nơi tốt để kiểm tra bất biến:
+For a `final` instance field that is not initialized at declaration (*blank final*), the compiler requires a value to be assigned according to **definite assignment** rules along all paths that complete the constructor normally. Constructors are a good place to enforce invariants:
 
 ```java
 final class EmailAddress {
@@ -464,47 +464,47 @@ final class EmailAddress {
 
     EmailAddress(String value) {
         if (value == null || value.isBlank() || !value.contains("@")) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
         this.value = value.strip();
     }
 }
 ```
 
-Từ khóa `final` ngăn gán lại **tham chiếu của trường**, không tự làm cho đối tượng được tham chiếu trở nên bất biến. Nếu lưu danh sách hay cấu trúc có thể sửa, cân nhắc sao chép phòng vệ.
+The `final` keyword prevents reassigning the **field's reference**, not making the referenced object itself immutable. If storing a mutable list or structure, consider defensive copying.
 
-Nếu chỉ cần mô tả một nhóm giá trị, `record` là cấu trúc ổn định và hỗ trợ **compact canonical constructor**:
+If you only need to represent a group of values, `record` is a stable construct and supports **compact canonical constructors**:
 
 ```java
 record Money(String currency, long minorUnits) {
     Money {
         if (currency == null || currency.isBlank()) {
-            throw new IllegalArgumentException("Thiếu loại tiền");
+            throw new IllegalArgumentException("Missing currency");
         }
         currency = currency.strip().toUpperCase(java.util.Locale.ROOT);
         if (minorUnits < 0) {
-            throw new IllegalArgumentException("Số tiền không được âm");
+            throw new IllegalArgumentException("Amount cannot be negative");
         }
     }
 }
 ```
 
-Trong compact constructor, `currency` và `minorUnits` là các **tham số ngầm định**. Sau khi thân constructor hoàn thành bình thường, compiler tự gán chúng vào các component field tương ứng. Không trực tiếp gán `this.currency` trong thân compact constructor. Record không tùy ý kế thừa từ lớp thường; canonical constructor không gọi `super(...)` tường minh, còn constructor phụ phải ủy quyền tới canonical constructor qua `this(...)` theo quy tắc record.
+In a compact constructor, `currency` and `minorUnits` are **implicit parameters**. After the constructor body completes normally, the compiler automatically assigns them to the corresponding component fields. Do not assign `this.currency` directly inside a compact constructor body. A record cannot arbitrarily extend an ordinary class; a canonical constructor does not explicitly call `super(...)`, while secondary constructors must delegate to the canonical constructor via `this(...)` according to record rules.
 
-## 11. Các lỗi phổ biến
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách giải quyết |
+| Symptom | Cause | Solution |
 |---|---|---|
-| `new Type()` không biên dịch | Lớp đã khai báo constructor có tham số, không có no-arg constructor | Khai báo no-arg constructor hoặc truyền đúng tham số |
-| Constructor lớp con không biên dịch | `super()` ngầm định không có đích hợp lệ | Dùng `super(args)` phù hợp |
-| Constructor gọi vòng | Chuỗi `this(...)` quay lại chính nó | Chọn một constructor chính và ủy quyền một chiều |
-| Field initializer “bị mất giá trị” | Constructor ghi đè hoặc gán sớm bị initializer ghi đè | Theo dõi thứ tự gán, tập trung trách nhiệm thiết lập trường |
-| Phương thức override thấy `null` / `0` | Phương thức chạy trước khi lớp con hoàn tất khởi tạo | Tránh gọi phương thức có thể override từ constructor |
-| Lỗi dùng `this` trước `super(...)` | Truy cập instance sai trong early construction context | Chỉ xử lý các dữ liệu được phép, như tham số và biến cục bộ |
-| `static` chạy một lần, khác kỳ vọng | Nhầm class initialization với mỗi lần tạo đối tượng | Phân biệt vòng đời lớp với vòng đời instance |
-| Đối tượng bị dùng khi chưa đủ trạng thái | `this` thoát ra ngoài constructor quá sớm | Chỉ chia sẻ đối tượng sau khi khởi tạo hoàn tất |
+| `new Type()` fails to compile | The class declared parameterized constructors, leaving no no-arg constructor | Declare a no-arg constructor or pass the proper arguments |
+| Subclass constructor fails to compile | Implicit `super()` has no valid target | Use an appropriate `super(args)` |
+| Cyclic constructor call | A `this(...)` chain loops back to itself | Choose a primary constructor and delegate in one direction |
+| Field initializer value "gets lost" | Constructor overwrites it, or an early assignment is overwritten by an initializer | Trace assignment order and centralize field setup responsibility |
+| Overridden method observes `null` / `0` | Method runs before the subclass finishes initialization | Avoid calling overridable methods from constructors |
+| Error using `this` before `super(...)` | Invalid instance access in an early construction context | Process only permitted data, such as parameters and local variables |
+| `static` runs once, contrary to expectation | Confusing class initialization with per-object creation | Distinguish class lifecycle from instance lifecycle |
+| Object used with incomplete state | `this` escapes the constructor prematurely | Share the object only after initialization completes |
 
-### Tự kiểm tra thứ tự thực thi
+### Self-check on execution order
 
 ```java
 class Sample {
@@ -523,12 +523,12 @@ class Sample {
 // System.out.println(new Sample().value);
 ```
 
-Kết quả là **`5`**. Giá trị mặc định ban đầu là `0`; field initializer gán `4` một lần; constructor nhận `int` gán `3`; phần thân còn lại của constructor không tham số cộng `2`, thu được `5`.
+The result is **`5`**. The initial default value is `0`; the field initializer assigns `4` once; the `int` constructor assigns `3`; and the remaining body of the no-arg constructor adds `2`, yielding `5`.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official references
 
-- [Java SE 27 — JLS §8.8: Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.8): khai báo, nạp chồng, `this(...)`, `super(...)` và constructor mặc định.
-- [Java SE 27 — JLS §12.5: Creation of New Class Instances](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-12.html#jls-12.5): cấp phát, giá trị mặc định, prologue và thứ tự khởi tạo.
-- [Java SE 27 — JLS §12.4: Initialization of Classes and Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-12.html#jls-12.4): khởi tạo lớp, trường và khối `static`.
-- [Java SE 27 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/27/language/flexible-constructor-bodies.html): cú pháp hợp lệ và giới hạn của early construction context.
-- [Java SE 27 — JLS §8.10.4: Record Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10.4): canonical và compact constructor của record.
+- [Java SE 27 — JLS §8.8: Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.8): declarations, overloading, `this(...)`, `super(...)`, and default constructors.
+- [Java SE 27 — JLS §12.5: Creation of New Class Instances](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-12.html#jls-12.5): allocation, default values, prologue, and initialization order.
+- [Java SE 27 — JLS §12.4: Initialization of Classes and Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-12.html#jls-12.4): class initialization, static fields, and `static` blocks.
+- [Java SE 27 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/27/language/flexible-constructor-bodies.html): valid syntax and restrictions of early construction contexts.
+- [Java SE 27 — JLS §8.10.4: Record Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10.4): canonical and compact constructors of records.

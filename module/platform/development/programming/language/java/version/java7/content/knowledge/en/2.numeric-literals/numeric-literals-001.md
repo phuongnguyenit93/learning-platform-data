@@ -1,89 +1,89 @@
-# Literal nhị phân và cách đọc biểu diễn bit trong Java
+# Binary Literals and Reading Bit Representations in Java
 
-## 1. Literal nhị phân là gì?
+## 1. What Is a Binary Literal?
 
-**Literal nhị phân (binary integer literal)** là cách viết một số nguyên trực tiếp trong mã Java bằng các chữ số `0` và `1`. Tiền tố `0b` hoặc `0B` cho trình biên dịch biết các chữ số theo sau ở **cơ số 2**, thay vì cơ số 10.
+A **binary integer literal** is a way of writing an integer directly in Java source code using the digits `0` and `1`. The prefix `0b` or `0B` tells the compiler that the digits that follow are in **base 2**, rather than base 10.
 
 ```java
-int a = 0b1010;          // 10 ở hệ thập phân
-int b = 0B1010_0101;     // 165 ở hệ thập phân
-long c = 0b1_0000_0000L; // 256L, hậu tố L cho kiểu long
+int a = 0b1010;          // 10 in decimal
+int b = 0B1010_0101;     // 165 in decimal
+long c = 0b1_0000_0000L; // 256L, L suffix for the long type
 ```
 
-Ba cách viết `10`, `0b1010` và `0xA` biểu diễn **cùng giá trị số nguyên**; chúng khác cách trình bày tại mã nguồn. Java hỗ trợ cú pháp `0b` từ Java 7 và cú pháp này vẫn dùng bình thường trên các phiên bản Java hiện đại, bao gồm Java 17+.
+The three notations `10`, `0b1010`, and `0xA` represent **the same integer value**; they only differ in how they are written in source code. Java has supported the `0b` syntax since Java 7, and this syntax continues to work normally in modern Java versions, including Java 17+.
 
-Dùng literal nhị phân khi muốn cho người đọc thấy trực tiếp từng bit: cờ trạng thái (flags), mask, giao thức nhị phân, cấu hình thanh ghi, quyền truy cập hoặc định dạng dữ liệu. Với phép tính nghiệp vụ thông thường, viết số thập phân thường dễ đọc hơn.
+Use binary literals when you want to show the reader each individual bit directly: status flags, masks, binary protocols, register configurations, access permissions, or data formats. For ordinary business calculations, writing decimal numbers is usually easier to read.
 
-## 2. Quy tắc cú pháp cần nhớ
+## 2. Syntax Rules to Remember
 
-- Chỉ viết chữ số `0` và `1` sau `0b`/`0B`. Ví dụ `0b102` **không hợp lệ**.
-- Có thể chèn dấu gạch dưới `_` **giữa các chữ số** để phân nhóm: `0b1101_0010`. Dấu `_` là ký hiệu giúp đọc, **không ảnh hưởng giá trị**. Không đặt `_` sát sau tiền tố, ở cuối literal hoặc trước hậu tố `L`.
-- Không có literal số thực nhị phân kiểu `0b1.01`. Cú pháp này dành cho số nguyên.
-- Literal nhị phân thông thường có kiểu `int` (32 bit). Thêm `L` để có kiểu `long` (64 bit); nên dùng `L` viết hoa để tránh nhầm chữ `l` với số `1`.
-- Dấu âm là toán tử một ngôi đặt **trước** literal: `-0b101` có giá trị `-5`; tiền tố `0b` tự nó không có dấu.
-- Có thể gán hằng số `int` cho `byte`, `short` hoặc `char` khi giá trị hằng nằm trong miền của kiểu đích; ngoài miền phải chọn kiểu lớn hơn hoặc ép kiểu có chủ đích.
+- Write only the digits `0` and `1` after `0b`/`0B`. For example, `0b102` is **invalid**.
+- You may insert underscores `_` **between digits** to group them: `0b1101_0010`. The `_` character is a readability aid and **does not affect the value**. Do not place `_` immediately after the prefix, at the end of the literal, or right before the `L` suffix.
+- There is no binary floating-point literal such as `0b1.01`. This syntax is for integers.
+- A plain binary literal has type `int` (32 bits). Add `L` to give it type `long` (64 bits); you should use uppercase `L` to avoid confusing lowercase `l` with the digit `1`.
+- The negative sign is a unary operator placed **before** the literal: `-0b101` has the value `-5`; the `0b` prefix itself has no sign.
+- An `int` constant can be assigned to `byte`, `short`, or `char` when the constant value is within the target type's range; outside that range, you must choose a larger type or cast intentionally.
 
 ```java
-byte maxByte = 0b0111_1111; // 127: hợp lệ
-char letterA = 0b0100_0001; // 65: đơn vị mã UTF-16 cho 'A'
+byte maxByte = 0b0111_1111; // 127: valid
+char letterA = 0b0100_0001; // 65: UTF-16 code unit for 'A'
 long big = 0b1_0000_0000_0000_0000_0000_0000_0000_0000L; // 2^32
 
-// byte invalid = 0b1000_0000; // Lỗi biên dịch: 128 vượt miền byte
-byte wrapped = (byte) 0b1000_0000; // -128: ép kiểu làm giữ 8 bit thấp
+// byte invalid = 0b1000_0000; // Compile error: 128 exceeds byte range
+byte wrapped = (byte) 0b1000_0000; // -128: casting retains the low 8 bits
 ```
 
-Đối với literal `int` không phải hệ thập phân, đủ 32 bit có thể biểu diễn cả mẫu bit có bit cao nhất bằng `1`; tương tự, literal `long` đủ 64 bit có thể biểu diễn cả mẫu bit âm. Ví dụ `0b11111111_11111111_11111111_11111111` là số `int` bằng `-1`. Ngược lại, `0b1111_1111` chỉ có tám chữ số nhị phân và là `int` bằng `255`. **Độ rộng kiểu dữ liệu và số chữ số viết ra là hai điều khác nhau.**
+For non-decimal `int` literals, all 32 bits can represent bit patterns whose highest bit is `1`; similarly, a 64-bit `long` literal can represent negative bit patterns as well. For example, `0b11111111_11111111_11111111_11111111` is an `int` equal to `-1`. Conversely, `0b1111_1111` has only eight binary digits and is an `int` equal to `255`. **Data type width and the number of digits written are two different things.**
 
-## 3. Cách đọc một dãy bit thành giá trị số
+## 3. How to Read a Bit Sequence as a Numeric Value
 
-Trong hệ nhị phân, mỗi vị trí tính từ phải sang trái có trọng số `2^n`, bắt đầu với `n = 0` ở bit ngoài cùng bên phải (bit ít quan trọng nhất, **LSB**). Ví dụ:
+In binary, each position from right to left has a weight of `2^n`, starting with `n = 0` at the rightmost bit (the least significant bit, **LSB**). For example:
 
 ```text
   0b1010_0101
     |||| ||||
-    7654 3210   ← chỉ số bit
+    7654 3210   ← bit index
 ```
 
-| Vị trí bit | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+| Bit position | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Trọng số | 128 | 64 | 32 | 16 | 8 | 4 | 2 | 1 |
-| Bit của `1010_0101` | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 1 |
+| Weight | 128 | 64 | 32 | 16 | 8 | 4 | 2 | 1 |
+| Bits of `1010_0101` | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 1 |
 
-Các bit bằng `1` đóng góp `128 + 32 + 4 + 1 = 165`. Vì vậy `0b1010_0101` bằng `165`.
+The bits equal to `1` contribute `128 + 32 + 4 + 1 = 165`. Therefore, `0b1010_0101` equals `165`.
 
-Để đọc một mask, có thể đi theo chiều ngược lại: ví dụ cần đặt các bit 7, 5, 2, 0 thành `1` thì viết `0b1010_0101`. Dấu gạch dưới nhóm 4 bit giúp so sánh với từng chữ số hex: `1010 0101` tương ứng `0xA5`.
+To read or construct a mask, you can go in the reverse direction: for example, if you need to set bits 7, 5, 2, and 0 to `1`, write `0b1010_0101`. Grouping 4 bits with an underscore makes it easy to compare with each hex digit: `1010 0101` corresponds to `0xA5`.
 
-Trong một giá trị nguyên có độ rộng `w`, các bit được đánh số `0` đến `w - 1`. Bit 0 có trọng số `1`; bit 31 là bit cao nhất của `int`; bit 63 là bit cao nhất của `long`.
+In an integer value of width `w`, bits are numbered `0` through `w - 1`. Bit 0 has weight `1`; bit 31 is the highest bit of `int`; bit 63 is the highest bit of `long`.
 
-## 4. Độ rộng kiểu dữ liệu và số âm: bù hai
+## 4. Data Type Width and Negative Numbers: Two's Complement
 
-Java dùng biểu diễn **bù hai (two's complement)** cho các kiểu số nguyên có dấu. Độ rộng cố định quyết định bit nào là bit dấu và cách mẫu bit được diễn giải.
+Java uses **two's complement** representation for signed integer types. The fixed width determines which bit is the sign bit and how a bit pattern is interpreted.
 
-| Kiểu Java | Độ rộng | Diễn giải |
+| Java Type | Width | Interpretation |
 | --- | --- | --- |
-| `byte` | 8 bit | Có dấu, từ -128 đến 127 |
-| `short` | 16 bit | Có dấu, từ -32768 đến 32767 |
-| `char` | 16 bit | Không dấu, từ 0 đến 65535; là đơn vị mã UTF-16 |
-| `int` | 32 bit | Có dấu, từ -2^31 đến 2^31 - 1 |
-| `long` | 64 bit | Có dấu, từ -2^63 đến 2^63 - 1 |
+| `byte` | 8 bits | Signed, from -128 to 127 |
+| `short` | 16 bits | Signed, from -32768 to 32767 |
+| `char` | 16 bits | Unsigned, from 0 to 65535; a UTF-16 code unit |
+| `int` | 32 bits | Signed, from -2^31 to 2^31 - 1 |
+| `long` | 64 bits | Signed, from -2^63 to 2^63 - 1 |
 
-Với `byte` 8 bit, để biểu diễn `-5` bằng bù hai, lấy `5` là `0000_0101`, đảo từng bit thành `1111_1010`, rồi cộng `1` thành `1111_1011`. Mẫu này khi **diễn giải như byte có dấu** là `-5`, nhưng cùng tám chữ số `0b1111_1011` khi viết thành literal `int` lại là `251`.
+With an 8-bit `byte`, to represent `-5` in two's complement, take `5` as `0000_0101`, invert each bit to `1111_1010`, and add `1` to get `1111_1011`. When this pattern is **interpreted as a signed byte**, it is `-5`, whereas the same eight digits `0b1111_1011` written as an `int` literal equal `251`.
 
 ```java
 int positive = 0b1111_1011;          // 251
-byte negative = (byte) 0b1111_1011; // -5, chỉ giữ 8 bit thấp
-int minusFive = -0b101;             // -5 kiểu int
+byte negative = (byte) 0b1111_1011; // -5, keeps only the low 8 bits
+int minusFive = -0b101;             // -5 of type int
 
-// byte b = 0b1111_1011;            // Lỗi: 251 không nằm trong [-128, 127]
+// byte b = 0b1111_1011;            // Error: 251 is not in [-128, 127]
 ```
 
-Khi `byte` hoặc `short` tham gia các phép toán số nguyên, Java thường **nâng lên `int` trước khi tính**. Với giá trị âm, quá trình này mở rộng bit dấu. Bởi vậy, muốn xem đúng 8 bit thấp của một `byte`, hãy dùng `b & 0xFF`; muốn xem 16 bit thấp của `short`, dùng `s & 0xFFFF`.
+When `byte` or `short` participates in integer operations, Java normally **promotes them to `int` before computing**. For negative values, this process performs sign extension. Therefore, to view the exact low 8 bits of a `byte`, use `b & 0xFF`; to view the low 16 bits of a `short`, use `s & 0xFFFF`.
 
-Đừng mặc định rằng một chuỗi bit có bit đầu là `1` thì luôn mang giá trị âm: `0b1000_0000` là `int` dương 128, nhưng cùng tám bit đó khi ép thành `byte` có dấu là -128. Java không có kiểu nguyên nguyên thủy `unsigned int` hay `unsigned long`; các phương thức `Integer`/`Long` hỗ trợ diễn giải không dấu khi cần.
+Do not assume that a bit sequence whose leading bit is `1` is always negative: `0b1000_0000` is the positive `int` 128, whereas the same eight bits cast to a signed `byte` equal -128. Java has no primitive `unsigned int` or `unsigned long` types; methods on `Integer`/`Long` support unsigned interpretation when needed.
 
-## 5. Chạy thử chương trình Java 17+
+## 5. Running a Sample Java 17+ Program
 
-Lưu mã sau vào tệp **`BinaryLiteralDemo.java`**.
+Save the following code into **`BinaryLiteralDemo.java`**.
 
 ```java
 public final class BinaryLiteralDemo {
@@ -103,14 +103,14 @@ public final class BinaryLiteralDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac BinaryLiteralDemo.java
 java BinaryLiteralDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 165
@@ -121,69 +121,69 @@ Stdout chính xác:
 11111011
 ```
 
-Giải thích: `count` có hậu tố `L` nên là `long`; `allOnes` có 32 bit bằng `1` nên là `int` bù hai `-1`; `signedByte` chỉ giữ tám bit thấp rồi được diễn giải thành `-5`. Phương thức `Integer.toBinaryString` trả về chuỗi nhị phân **không có tiền tố `0b`**. Phép `& 0xFF` ngăn mở rộng bit dấu ảnh hưởng tới kết quả hiển thị của `byte` âm.
+Explanation: `count` has the `L` suffix so it is a `long`; `allOnes` has 32 bits set to `1` so it is the two's complement `int` `-1`; `signedByte` retains only the low eight bits and is then interpreted as `-5`. The `Integer.toBinaryString` method returns a binary string **without the `0b` prefix**. The `& 0xFF` operation prevents sign extension from affecting the displayed result of a negative `byte`.
 
-## 6. Đọc và thao tác bit bằng các toán tử
+## 6. Reading and Manipulating Bits with Operators
 
-Giả sử `a = 0b1100` (12) và `b = 0b1010` (10). Các toán tử thao tác trên **bit của các toán hạng**, không phụ thuộc việc các số đã được viết bằng hệ nhị phân hay thập phân trong mã nguồn.
+Suppose `a = 0b1100` (12) and `b = 0b1010` (10). Bitwise operators act on the **bits of the operands**, regardless of whether the numbers were written in binary or decimal in the source code.
 
-| Biểu thức | Kết quả | Ý nghĩa |
+| Expression | Result | Meaning |
 | --- | --- | --- |
-| `a & b` | `0b1000` = 8 | AND: bit bằng 1 khi cả hai bit đều bằng 1 |
-| `a \| b` | `0b1110` = 14 | OR: bit bằng 1 khi ít nhất một bit bằng 1 |
-| `a ^ b` | `0b0110` = 6 | XOR: bit bằng 1 khi hai bit khác nhau |
-| `~a` | `-13` | NOT: đảo **toàn bộ 32 bit** của `int` |
-| `a << 1` | `0b11000` = 24 | Dịch trái một vị trí, bit trống điền 0 |
-| `a >> 1` | `0b0110` = 6 | Dịch phải số học, giữ bit dấu |
-| `a >>> 1` | `0b0110` = 6 | Dịch phải logic, điền 0 từ trái |
+| `a & b` | `0b1000` = 8 | AND: bit is 1 when both bits are 1 |
+| `a \| b` | `0b1110` = 14 | OR: bit is 1 when at least one bit is 1 |
+| `a ^ b` | `0b0110` = 6 | XOR: bit is 1 when the two bits differ |
+| `~a` | `-13` | NOT: inverts **all 32 bits** of the `int` |
+| `a << 1` | `0b11000` = 24 | Left shift by one position, vacating bits filled with 0 |
+| `a >> 1` | `0b0110` = 6 | Arithmetic right shift, preserves the sign bit |
+| `a >>> 1` | `0b0110` = 6 | Logical right shift, fills with 0 from the left |
 
-**Lưu ý:** ký hiệu `~` không chỉ đảo bốn chữ số `1100` nhìn thấy ở source; `a` vẫn là `int` 32 bit. Bởi vậy `~12 == -13`. Nếu chỉ muốn giữ bốn bit thấp, dùng `(~a) & 0b1111`, kết quả là `0b0011`.
+**Note:** the `~` operator does not invert only the four `1100` digits visible in source; `a` is still a 32-bit `int`. Thus `~12 == -13`. If you only want to keep the low four bits, use `(~a) & 0b1111`, which yields `0b0011`.
 
-Với số âm, `>>` và `>>>` rất khác nhau:
+For negative numbers, `>>` and `>>>` behave very differently:
 
 ```java
 int n = -8;
-System.out.println(n >> 1);  // -4: điền bit dấu 1 từ trái
-System.out.println(n >>> 1); // 2147483644: điền bit 0 từ trái
+System.out.println(n >> 1);  // -4: fills with sign bit 1 from the left
+System.out.println(n >>> 1); // 2147483644: fills with 0 bit from the left
 ```
 
-Khi dịch `byte`/`short`, toán hạng được nâng lên `int`; vì vậy `>>>` trên một `byte` âm sẽ xử lý **32 bit**, không tự tạo phép dịch 8 bit. Nếu cần dịch trên một byte như dữ liệu 8 bit không dấu, hãy mask trước, chẳng hạn `(b & 0xFF) >>> 1`.
+When shifting a `byte`/`short`, the operand is promoted to `int`; therefore `>>>` on a negative `byte` processes **32 bits**, and does not automatically perform an 8-bit shift. If you need to shift a byte as unsigned 8-bit data, mask it first, such as `(b & 0xFF) >>> 1`.
 
-Số vị trí dịch của `int` thực tế lấy 5 bit thấp của toán hạng bên phải (`& 31`), còn `long` lấy 6 bit thấp (`& 63`). Vì vậy `1 << 32` bằng `1`, **không phải** `2^32`; để tạo bit thứ 32, dùng `1L << 32`. Các phép dịch cũng có thể làm mất bit cao hoặc thay đổi dấu nếu vượt độ rộng kiểu.
+The shift distance for `int` effectively uses only the low 5 bits of the right-hand operand (`& 31`), while `long` uses the low 6 bits (`& 63`). Thus `1 << 32` equals `1`, **not** `2^32`; to produce bit 32, use `1L << 32`. Shift operations can also lose high bits or change the sign if they exceed the type's width.
 
-## 7. Ví dụ thực tế: mask quyền và kiểm tra từng cờ
+## 7. Practical Example: Permission Masks and Checking Individual Flags
 
-Một trường hợp phù hợp với biểu diễn bit là tập quyền nhỏ, mỗi quyền ứng với **một bit riêng**:
+A suitable use case for bit representation is a small set of permissions, where each permission corresponds to **a distinct bit**:
 
 ```java
 int READ = 0b0001;
 int WRITE = 0b0010;
 int EXECUTE = 0b0100;
 
-int permissions = READ | WRITE;               // 0b0011: hai quyền
+int permissions = READ | WRITE;               // 0b0011: two permissions
 boolean canWrite = (permissions & WRITE) != 0; // true
-permissions |= EXECUTE;                       // 0b0111: thêm EXECUTE
-permissions &= ~WRITE;                        // 0b0101: bỏ WRITE
-permissions ^= READ;                          // 0b0100: đảo trạng thái READ
+permissions |= EXECUTE;                       // 0b0111: add EXECUTE
+permissions &= ~WRITE;                        // 0b0101: remove WRITE
+permissions ^= READ;                          // 0b0100: toggle READ state
 ```
 
-Với mask `1 << k` (k từ 0 đến 31 đối với `int`), những thao tác tổng quát thường dùng là:
+With the mask `1 << k` (k from 0 to 31 for `int`), common general operations are:
 
-| Mục đích | Mẫu biểu thức |
+| Purpose | Expression pattern |
 | --- | --- |
-| Kiểm tra bit k | `(value & (1 << k)) != 0` |
-| Bật bit k | `value \|= (1 << k)` |
-| Tắt bit k | `value &= ~(1 << k)` |
-| Đảo bit k | `value ^= (1 << k)` |
-| Trích bit k về 0 hoặc 1 | `(value >>> k) & 1` |
+| Check bit k | `(value & (1 << k)) != 0` |
+| Set bit k | `value \|= (1 << k)` |
+| Clear bit k | `value &= ~(1 << k)` |
+| Toggle bit k | `value ^= (1 << k)` |
+| Extract bit k as 0 or 1 | `(value >>> k) & 1` |
 
-Dùng dấu ngoặc khi kết hợp phép bit với phép so sánh: `(permissions & WRITE) != 0`. Toán tử `&`/`|` trên số nguyên là **bitwise**; `&&`/`||` là toán tử logic trên biểu thức boolean có cơ chế đánh giá ngắn mạch.
+Use parentheses when combining bitwise operations with comparisons: `(permissions & WRITE) != 0`. The `&`/`|` operators on integers are **bitwise**; `&&`/`||` are logical operators on boolean expressions with short-circuit evaluation.
 
-Khi quyền hoặc trạng thái là các giá trị enum có tên và không cần ánh xạ sang định dạng nhị phân bên ngoài, `EnumSet` thường diễn đạt ý nghĩa nghiệp vụ rõ hơn các mask thô. Với tập bit dài, thay đổi kích thước động, có thể cân nhắc `java.util.BitSet`.
+When permissions or states are named enum values and do not need to map to an external binary format, `EnumSet` usually expresses business meaning more clearly than raw masks. For large, dynamically sized bit sets, consider `java.util.BitSet`.
 
-## 8. Chuyển đổi giữa chuỗi bit và số
+## 8. Converting Between Bit Strings and Numbers
 
-Các API tiêu chuẩn dưới đây vẫn áp dụng trên Java hiện đại:
+The standard APIs below still apply in modern Java:
 
 ```java
 int x = Integer.parseInt("1010_0101".replace("_", ""), 2); // 165
@@ -196,34 +196,34 @@ String byteBits = String.format("%8s",
 // byteBits = "11111011"
 
 int rawBits = Integer.parseUnsignedInt(
-        "11111111111111111111111111111111", 2); // lưu pattern 32 bit: -1 nếu đọc có dấu
+        "11111111111111111111111111111111", 2); // stores 32-bit pattern: -1 if read as signed
 String unsignedDecimal = Integer.toUnsignedString(rawBits); // "4294967295"
 long unsignedValue = Integer.toUnsignedLong(rawBits);       // 4294967295L
 ```
 
-- `Integer.parseInt(s, 2)` nhận **chuỗi chữ số nhị phân**, không nhận tiền tố `0b`, không chấp nhận ký tự `_`; cần loại dấu phân nhóm trong dữ liệu đầu vào nếu có.
-- `Integer.toBinaryString(x)` không thêm zero ở đầu khi `x` không âm; đối với `int` âm, nó hiển thị mẫu bù hai đầy 32 bit. `Long.toBinaryString` áp dụng tương tự cho `long`.
-- Để biểu diễn **đúng 8 bit** của byte, mask `& 0xFF` rồi padding. Với dữ liệu ngoại vi, luôn xác định rõ độ rộng (8/16/32/64 bit), bit nào có dấu và quy tắc endianness nếu chuyển cả chuỗi byte; literal nhị phân **không tự định nghĩa thứ tự byte** trong bộ nhớ hay giao thức.
-- `parseUnsignedInt`, `toUnsignedString`, `toUnsignedLong` cho phép xử lý cùng 32 bit theo cách diễn giải không dấu; bản thân biến `int` vẫn lưu cùng một mẫu bit. Nếu cần xử lý số lớn hơn 64 bit hoặc chuỗi bit độ dài tùy ý, xem `BigInteger`/`BitSet` tùy mục đích.
+- `Integer.parseInt(s, 2)` accepts a **string of binary digits**, does not accept the `0b` prefix, and does not accept `_` characters; grouping characters in input data must be stripped if present.
+- `Integer.toBinaryString(x)` does not add leading zeros when `x` is non-negative; for a negative `int`, it displays the full 32-bit two's complement pattern. `Long.toBinaryString` applies similarly to `long`.
+- To represent the **exact 8 bits** of a byte, mask with `& 0xFF` and then pad. For external data, always specify the width (8/16/32/64 bits), which bit is signed, and endianness rules if transferring multi-byte sequences; binary literals **do not themselves define byte order** in memory or protocols.
+- `parseUnsignedInt`, `toUnsignedString`, and `toUnsignedLong` allow processing the same 32 bits under an unsigned interpretation; the `int` variable itself still stores the same bit pattern. If you need to handle numbers larger than 64 bits or arbitrary-length bit sequences, see `BigInteger`/`BitSet` depending on your goal.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Mistakes and How to Avoid Them
 
-1. **Nhầm giá trị và pattern:** `0b1111_1111` là số nguyên dương `255`; chỉ khi ép sang `byte` mới thành `-1`. Mẫu **32 bit** toàn `1` mới là `-1` khi diễn giải kiểu `int`.
-2. **Nhầm tiền tố với dữ liệu chuỗi:** Java chấp nhận `0b1010` trong *source code*, còn `Integer.parseInt("0b1010", 2)` ném `NumberFormatException`. Bỏ tiền tố trước khi parse.
-3. **Cho rằng `toBinaryString` luôn in đủ số bit:** `Integer.toBinaryString(5)` là `"101"`. Muốn đủ tám bit phải tự pad và mask đúng độ rộng.
-4. **Dùng `~` rồi chỉ nhìn các bit đã viết:** `~0b1010` không bằng `0b0101` khi xét nguyên cả `int`; cần áp mask như `(~0b1010) & 0b1111`.
-5. **Bỏ qua widening, dấu và overflow:** `byte` âm được nâng lên `int` có sign extension; phép dịch có thể làm mất bit. Dùng mask, `L` và kiểu đủ rộng khi cần.
-6. **Dùng thiếu ngoặc ở biểu thức flag:** viết `(flags & MASK) != 0`, tránh nhầm độ ưu tiên toán tử.
-7. **Tưởng thứ tự các chữ số trong literal là endianness:** literal mô tả giá trị số. Byte order chỉ quan trọng khi tuần tự hóa thành nhiều byte hoặc đọc dữ liệu nhị phân.
+1. **Confusing value and pattern:** `0b1111_1111` is the positive integer `255`; only when cast to `byte` does it become `-1`. Only a **32-bit** pattern of all `1`s is `-1` when interpreted as `int`.
+2. **Confusing source prefix with string data:** Java accepts `0b1010` in *source code*, whereas `Integer.parseInt("0b1010", 2)` throws `NumberFormatException`. Strip the prefix before parsing.
+3. **Assuming `toBinaryString` always prints a fixed number of bits:** `Integer.toBinaryString(5)` is `"101"`. To get eight bits, you must pad and mask to the exact width yourself.
+4. **Using `~` and looking only at the written bits:** `~0b1010` does not equal `0b0101` when considering the full `int`; apply a mask such as `(~0b1010) & 0b1111`.
+5. **Ignoring widening, sign, and overflow:** a negative `byte` is promoted to `int` with sign extension; shifts can lose bits. Use masks, `L`, and sufficiently wide types when needed.
+6. **Missing parentheses in flag expressions:** write `(flags & MASK) != 0` to avoid operator precedence mistakes.
+7. **Assuming digit order in a literal is endianness:** a literal describes a numeric value. Byte order only matters when serializing into multiple bytes or reading binary data.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1.** `0b1011_0010` bằng bao nhiêu ở hệ thập phân? **Đáp án:** `128 + 32 + 16 + 2 = 178`.
+**Question 1.** What is `0b1011_0010` in decimal? **Answer:** `128 + 32 + 16 + 2 = 178`.
 
-**Câu 2.** `0b1100 & 0b1010` bằng gì? **Đáp án:** `0b1000` (8); chỉ bit thứ 3 bằng `1` trong cả hai toán hạng.
+**Question 2.** What is `0b1100 & 0b1010`? **Answer:** `0b1000` (8); only bit 3 is `1` in both operands.
 
-**Câu 3.** Vì sao `byte b = 0b1111_1111;` lỗi, còn `byte b = (byte) 0b1111_1111;` hợp lệ? **Đáp án:** literal đầu tiên là `int` dương 255, nằm ngoài miền `byte`. Ép kiểu tường minh lấy tám bit thấp và diễn giải bù hai thành `-1`.
+**Question 3.** Why does `byte b = 0b1111_1111;` fail, while `byte b = (byte) 0b1111_1111;` is valid? **Answer:** the first literal is the positive `int` 255, which is outside the `byte` range. The explicit cast keeps the low eight bits and interprets them in two's complement as `-1`.
 
-**Câu 4.** `Integer.toBinaryString(-1)` in ra bao nhiêu bit `1`? **Đáp án:** 32 bit, vì `-1` là `int` có toàn bộ 32 bit bằng `1`.
+**Question 4.** How many `1` bits does `Integer.toBinaryString(-1)` print? **Answer:** 32 bits, because `-1` is an `int` with all 32 bits equal to `1`.
 
-**Ghi nhớ:** `0b` giúp biểu diễn giá trị bằng chữ số nhị phân; `int`/`long` và ép kiểu quyết định độ rộng, dấu; mask và phép dịch giúp đọc hoặc chỉnh sửa bit. Luôn kiểm tra cả **giá trị số** lẫn **độ rộng biểu diễn** khi xử lý dữ liệu nhị phân.
+**Key Takeaway:** `0b` helps represent values using binary digits; `int`/`long` and casts determine width and sign; masks and shift operators help read or modify bits. Always check both the **numeric value** and the **representation width** when working with binary data.

@@ -1,25 +1,25 @@
-# Kiểm thử `CharSequence` tùy biến và số nguyên nhỏ nhất (`Integer.MIN_VALUE`)
+# Testing Custom `CharSequence` Implementations and the Minimum Integer (`Integer.MIN_VALUE`)
 
-Trong Java 15, hai thay đổi API nhỏ nhưng rất đáng kiểm thử là **`CharSequence.isEmpty()`** và **`Math.absExact(int/long)`**. Cả hai vẫn tồn tại và hữu ích trong các phiên bản Java hiện đại. Bài học tập trung vào hai nhóm ca kiểm thử: (1) một lớp tự triển khai `CharSequence` phải tuân thủ hợp đồng về độ dài, chỉ số và chuỗi con; (2) phép lấy trị tuyệt đối phải xử lý chính xác giá trị nguyên nhỏ nhất, nơi phép toán thông thường có thể tràn.
+In Java 15, two small yet well worth testing API additions are **`CharSequence.isEmpty()`** and **`Math.absExact(int/long)`**. Both remain present and useful in modern Java releases. This lesson focuses on two groups of test cases: (1) a custom `CharSequence` implementation must obey the contracts for length, indexing, and subsequences; (2) absolute-value operations must accurately handle the minimum integer value, where ordinary operations can overflow.
 
-Ngữ cảnh học là **kiểm thử**. Vì thế, mỗi khái niệm đều đi kèm các bất biến (*invariant*), đầu vào biên, kết quả kỳ vọng và cách viết bài test có thể tái chạy trên Java 17+. Java 15 được nhắc ở đây như mốc giới thiệu API; không cần sử dụng một JDK đã hết vòng hỗ trợ để áp dụng nội dung.
+The learning context is **testing**. Accordingly, each concept includes invariants, boundary inputs, expected results, and test implementations runnable on Java 17+. Java 15 is mentioned here as the milestone introducing these APIs; there is no need to use an end-of-life JDK to apply this material.
 
-## 1. Điều cần chứng minh bằng test
+## 1. What Tests Need to Prove
 
-| Đối tượng kiểm thử | Điều kiện cần bảo đảm | Ca biên quan trọng |
+| Subject under test | Condition to guarantee | Key boundary cases |
 | --- | --- | --- |
-| `CharSequence` tự cài đặt | `length()`, `charAt()`, `subSequence()` và `toString()` nhất quán | Chuỗi rỗng, một ký tự, cắt đầu/cuối, chỉ số âm, chỉ số bằng độ dài, vùng ngược |
-| `CharSequence.isEmpty()` | Mặc định trả `length() == 0`; kế thừa hoạt động với lớp tùy biến | `""` là rỗng, `" "` **không** rỗng, lát cắt có `start == end` là rỗng |
-| Chuỗi Unicode | Chỉ số của `CharSequence` dùng **UTF-16 code unit** (đơn vị `char`), không trực tiếp đếm ký tự người nhìn thấy | Ký tự ngoài BMP như `🙂` chiếm hai `char`; `subSequence` có thể cắt giữa cặp surrogate |
-| `Math.abs(int)` | Trả trị tuyệt đối ngoại trừ trường hợp số âm nhỏ nhất | `Math.abs(Integer.MIN_VALUE)` vẫn là số âm |
-| `Math.absExact(int)` | Trả trị tuyệt đối khi biểu diễn được bằng `int`, ngược lại ném `ArithmeticException` | `Integer.MIN_VALUE`, `Integer.MIN_VALUE + 1`, `-1`, `0`, `Integer.MAX_VALUE` |
-| `Math.absExact(long)` | Hành vi tương ứng cho `long` | `Long.MIN_VALUE` |
+| Custom `CharSequence` | `length()`, `charAt()`, `subSequence()`, and `toString()` are consistent | Empty string, single char, leading/trailing slices, negative index, index equal to length, inverted range |
+| `CharSequence.isEmpty()` | Defaults to `length() == 0`; inheritance works for custom classes | `""` is empty, `" "` is **not** empty, slice with `start == end` is empty |
+| Unicode strings | `CharSequence` indices use **UTF-16 code units** (`char` units), not directly visual character counts | Supplementary characters like `🙂` take two `char` units; `subSequence` can split a surrogate pair |
+| `Math.abs(int)` | Returns absolute value except for the minimum negative integer | `Math.abs(Integer.MIN_VALUE)` remains negative |
+| `Math.absExact(int)` | Returns absolute value when representable as `int`, otherwise throws `ArithmeticException` | `Integer.MIN_VALUE`, `Integer.MIN_VALUE + 1`, `-1`, `0`, `Integer.MAX_VALUE` |
+| `Math.absExact(long)` | Corresponding behavior for `long` | `Long.MIN_VALUE` |
 
-Phân biệt **đúng hợp đồng** với **đúng dữ liệu kiểm thử**: nếu test dùng lại chính thuật toán của mã sản xuất để tính expected value, cả hai có thể sai giống nhau. Với biên nguyên nhỏ nhất, dùng hằng số được định nghĩa rõ hoặc kiểm tra trên kiểu rộng hơn (`long` cho `int`).
+Distinguish **contract correctness** from **test data correctness**: if a test reuses the exact same algorithm as production code to compute expected values, both can share the same bug. For the minimum integer boundary, use explicitly defined constants or verify against a wider type (`long` for `int`).
 
-## 2. Hợp đồng của `CharSequence` còn áp dụng hiện nay
+## 2. The `CharSequence` Contract Still Applies Today
 
-`CharSequence` là interface mô tả một dãy các đơn vị ký tự UTF-16. `String`, `StringBuilder` và các lớp riêng của ứng dụng có thể triển khai nó. Những thành viên chính:
+`CharSequence` is an interface describing a sequence of UTF-16 code units. `String`, `StringBuilder`, and application-specific classes can implement it. Primary members:
 
 ```java
 int length();
@@ -28,7 +28,7 @@ CharSequence subSequence(int start, int end);
 String toString();
 ```
 
-Bên cạnh đó interface còn cung cấp các default methods như `chars()`, `codePoints()` và `isEmpty()` (được bổ sung trong Java 15):
+In addition, the interface provides default methods such as `chars()`, `codePoints()`, and `isEmpty()` (added in Java 15):
 
 ```java
 default boolean isEmpty() {
@@ -36,23 +36,23 @@ default boolean isEmpty() {
 }
 ```
 
-Đây là mô tả đúng hành vi của default method; khi triển khai lớp riêng, chỉ cần `length()` đúng thì `isEmpty()` kế thừa cũng đúng, miễn là lớp không tự override khác đi.
+This accurately describes the default method's behavior; when implementing a custom class, as long as `length()` is correct, the inherited `isEmpty()` is also correct, provided the class does not override it differently.
 
-Những quy tắc có thể viết thành test:
+Rules that can be turned into tests:
 
-1. `length()` trả số lượng `char` UTF-16, luôn không âm.
-2. `charAt(i)` hợp lệ khi `0 <= i < length()` và phải trả đúng đơn vị `char` tại vị trí đó; ngoài khoảng ném `IndexOutOfBoundsException`.
-3. `subSequence(start, end)` lấy đoạn `[start, end)`: bao gồm `start`, loại trừ `end`, kết quả dài `end - start`. Các trường hợp `0 <= start <= end <= length()` đều hợp lệ.
-4. `subSequence(i, i)` phải cho dãy rỗng, kể cả khi `i == length()`.
-5. `toString()` phải phản ánh đúng thứ tự các `char` mà đối tượng biểu diễn tại thời điểm chuyển đổi.
-6. `isEmpty()` kiểm tra **độ dài bằng 0**, không kiểm tra dấu cách, tab hay chuỗi chỉ có whitespace. `String.isBlank()` có mục đích khác.
-7. Nếu đây là một *view* lên chuỗi gốc, các vị trí trong `charAt()` và `subSequence()` phải được cộng đúng offset; test trên một lát cắt **không bắt đầu tại 0** đặc biệt quan trọng.
+1. `length()` returns the count of UTF-16 `char` units, always non-negative.
+2. `charAt(i)` is valid when `0 <= i < length()` and must return the exact `char` unit at that position; outside this range it throws `IndexOutOfBoundsException`.
+3. `subSequence(start, end)` extracts the range `[start, end)`: inclusive of `start`, exclusive of `end`, with result length `end - start`. All cases where `0 <= start <= end <= length()` are valid.
+4. `subSequence(i, i)` must return an empty sequence, even when `i == length()`.
+5. `toString()` must reflect the exact order of `char` units represented by the object at the time of conversion.
+6. `isEmpty()` checks whether **length equals 0**, not spaces, tabs, or whitespace-only strings. `String.isBlank()` serves a different purpose.
+7. If the class is a *view* over a backing string, positions in `charAt()` and `subSequence()` must properly add the offset; testing a slice **not starting at 0** is especially important.
 
-**Đừng áp đặt `equals()` giữa các kiểu `CharSequence`.** Interface này không quy định một cách so sánh bằng nhau chung cho mọi implementation. Ví dụ `new CustomSequence("abc").equals("abc")` có thể là `false` nếu lớp chưa override `equals()`. Khi cần so sánh nội dung, dùng `toString()`, kiểm tra ký tự hoặc API như `String.contentEquals(CharSequence)` theo đúng ngữ nghĩa.
+**Do not enforce `equals()` across `CharSequence` implementations.** This interface does not mandate a uniform equality rule across all implementations. For instance, `new CustomSequence("abc").equals("abc")` may return `false` if the class does not override `equals()`. When comparing content, use `toString()`, compare characters, or use APIs like `String.contentEquals(CharSequence)` according to the appropriate semantics.
 
-### 2.1. Vì sao Unicode phải nằm trong test?
+### 2.1. Why Must Unicode Be in Your Tests?
 
-Java đo độ dài `CharSequence` bằng các đơn vị `char` 16-bit:
+Java measures `CharSequence` length in 16-bit `char` units:
 
 ```java
 String s = "A🙂Z";
@@ -60,11 +60,11 @@ System.out.println(s.length());                    // 4
 System.out.println(s.codePointCount(0, s.length())); // 3
 ```
 
-Một emoji `🙂` gồm hai *surrogate code units* trong UTF-16. Vì vậy `subSequence(1, 3)` biểu diễn trọn emoji, còn `subSequence(1, 2)` chỉ giữ một surrogate. Việc cắt giữa cặp surrogate **không tự động vi phạm hợp đồng chỉ số `CharSequence`**, nhưng có thể tạo đoạn văn bản Unicode không hoàn chỉnh. Nếu ứng dụng cần cắt theo Unicode code point hoặc grapheme cluster, phải xử lý ở lớp nghiệp vụ khác và viết test riêng.
+An emoji `🙂` consists of two *surrogate code units* in UTF-16. Hence `subSequence(1, 3)` represents the complete emoji, whereas `subSequence(1, 2)` keeps only one surrogate. Splitting a surrogate pair **does not automatically violate the `CharSequence` index contract**, though it can produce an incomplete Unicode text fragment. If an application needs to slice by Unicode code points or grapheme clusters, handle that in a higher-level domain layer and write separate tests for it.
 
-### 2.2. `isEmpty()` khi lớp có nhiều interface
+### 2.2. `isEmpty()` When a Class Implements Multiple Interfaces
 
-Khi một lớp triển khai `CharSequence` và một interface khác cũng khai báo **default `isEmpty()`** có cùng chữ ký, có thể xuất hiện xung đột default methods. Một cách giải quyết rõ ràng trong lớp cụ thể là:
+When a class implements `CharSequence` and another interface that also declares a **default `isEmpty()`** with the same signature, a default method conflict can arise. A clear resolution in the concrete class is:
 
 ```java
 @Override
@@ -73,11 +73,11 @@ public boolean isEmpty() {
 }
 ```
 
-Đoạn trên là **phương thức đặt bên trong một lớp đã triển khai `CharSequence`**, không phải chương trình độc lập. Khi test, xác nhận cùng một hành vi qua tham chiếu `CharSequence`. Đây là vấn đề tương thích Java vẫn có giá trị khi nâng JDK hoặc kết hợp nhiều interface; không nên chỉ tin rằng một phương thức default luôn được chọn như mong muốn.
+The snippet above is **a method placed inside a class implementing `CharSequence`**, not a standalone program. In tests, verify the same behavior through a `CharSequence` reference. This remains a real Java compatibility concern when upgrading JDKs or combining interfaces; do not simply assume a particular default method will always be selected as desired.
 
-## 3. Ví dụ đầy đủ: lớp `CharSequence` tùy biến và kiểm thử không cần thư viện
+## 3. Complete Example: Custom `CharSequence` and Library-Free Tests
 
-Tạo tệp **`BoundaryCasesDemo.java`** với mã sau. Lớp `Window` là một *immutable view* lên đoạn `[from, to)` của `String`; nó không tự override `isEmpty()` để chúng ta kiểm tra default method của Java 15. Bộ kiểm thử sử dụng `AssertionError` để luôn hoạt động mà không cần bật JVM flag `-ea`.
+Create the file **`BoundaryCasesDemo.java`** with the following code. Class `Window` is an *immutable view* over the range `[from, to)` of a `String`; it intentionally does not override `isEmpty()` so we can test Java 15's default method. The test suite uses `AssertionError` so it always runs without needing the `-ea` JVM flag.
 
 ```java
 import java.util.Objects;
@@ -216,14 +216,14 @@ public class BoundaryCasesDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac -encoding UTF-8 BoundaryCasesDemo.java
 java BoundaryCasesDemo
 ```
 
-**Stdout kỳ vọng khi tất cả kiểm thử đều qua:**
+**Expected stdout when all checks pass:**
 
 ```text
 PASS CharSequence.isEmpty
@@ -231,62 +231,62 @@ PASS CharSequence bounds and Unicode
 PASS Integer.MIN_VALUE and absExact
 ```
 
-Nếu một invariant sai, chương trình ném `AssertionError` và dừng; vì vậy output ba dòng chỉ xuất hiện khi cả ba nhóm đều hoàn thành. Dù lớp `Window` nhận `String` bất biến nên view ổn định, các lớp `CharSequence` tùy biến đọc từ bộ đệm có thể thay đổi cần thêm test về mutation và vòng đời dữ liệu. Không mặc định rằng một `CharSequence` bất kỳ là immutable hoặc thread-safe.
+If any invariant fails, the program throws `AssertionError` and halts; therefore the three-line output appears only when all three groups succeed. Although `Window` wraps an immutable `String` so the view is stable, custom `CharSequence` classes backed by mutable buffers need additional tests for mutation and data lifecycle. Never assume an arbitrary `CharSequence` is immutable or thread-safe.
 
-### 3.1. Vì sao cần một `Window` thay vì chỉ dùng `String`?
+### 3.1. Why Use `Window` Instead of Just `String`?
 
-Thử `new Window("abc").isEmpty()` kiểm chứng phương thức mặc định hoạt động với **implementation do ứng dụng tự viết**, trong khi thử `"abc".isEmpty()` chỉ kiểm tra `String` vốn đã có sẵn `isEmpty()` từ trước Java 15.
+Testing `new Window("abc").isEmpty()` verifies that the default method works with an **application-written implementation**, whereas testing `"abc".isEmpty()` only exercises `String`, which already had `isEmpty()` prior to Java 15.
 
-Thử một lát cắt `text.subSequence(1, 4)` cho thấy `Window` phải chuyển `start`/`end` tương đối về offset của dữ liệu gốc. Nếu sai như `source.charAt(index)` thay vì `source.charAt(from + index)`, các test với `from == 0` vẫn có thể qua, nhưng test với lát cắt từ giữa chuỗi sẽ phát hiện lỗi.
+Testing a slice `text.subSequence(1, 4)` verifies that `Window` translates relative `start`/`end` indices into offsets on the underlying data. With a bug like `source.charAt(index)` instead of `source.charAt(from + index)`, tests with `from == 0` can still pass, whereas a test on a mid-string slice will catch the bug.
 
-## 4. `Integer.MIN_VALUE`: vì sao phép trị tuyệt đối thông thường không đủ?
+## 4. `Integer.MIN_VALUE`: Why Ordinary Absolute Value Is Not Enough
 
-Kiểu `int` trong Java là số nguyên **signed 32-bit**, khoảng giá trị:
+Java's `int` type is a **signed 32-bit** integer with range:
 
 \[
 -2^{31} \leq x \leq 2^{31} - 1
 \]
 
-Tức là:
+Namely:
 
-| Hằng số | Giá trị |
+| Constant | Value |
 | --- | ---: |
 | `Integer.MIN_VALUE` | `-2147483648` |
 | `Integer.MAX_VALUE` | `2147483647` |
 
-Vế âm có thêm **một** giá trị so với vế dương. Vì `2147483648` không biểu diễn được bằng `int`, phép toán lấy trị tuyệt đối của `Integer.MIN_VALUE` không thể trả kết quả toán học chính xác trong kiểu này.
+The negative side has **one** extra value compared to the positive side. Because `2147483648` cannot be represented as an `int`, taking the absolute value of `Integer.MIN_VALUE` cannot return the mathematically exact result in that type.
 
-### 4.1. So sánh `Math.abs` và `Math.absExact`
+### 4.1. Comparing `Math.abs` and `Math.absExact`
 
 ```java
 int value = Integer.MIN_VALUE;
 
-int a = Math.abs(value); // a == Integer.MIN_VALUE: vẫn âm
-// int b = Math.absExact(value); // ném ArithmeticException
+int a = Math.abs(value); // a == Integer.MIN_VALUE: still negative
+// int b = Math.absExact(value); // throws ArithmeticException
 long c = Math.abs((long) value); // c == 2147483648L
 ```
 
-- `Math.abs(int)` giữ nguyên `Integer.MIN_VALUE` trong đúng trường hợp đặc biệt này; không phát tín hiệu tràn số.
-- **`Math.absExact(int)`**, được bổ sung từ Java 15 và vẫn có mặt trong Java hiện đại, ném `ArithmeticException` nếu đối số là `Integer.MIN_VALUE`. Đây thường là lựa chọn phù hợp khi nghiệp vụ **cần kết quả không âm và không chấp nhận tràn số**.
-- Nếu nghiệp vụ chấp nhận trả kiểu rộng hơn, **ép lên `long` trước khi lấy trị tuyệt đối**: `Math.abs((long) value)`. Nếu ép `int` **sau** `Math.abs(value)`, tràn số đã xảy ra.
-- Tương tự, `Math.abs(Long.MIN_VALUE)` vẫn trả số âm nhỏ nhất của `long`; `Math.absExact(Long.MIN_VALUE)` ném `ArithmeticException`. Không thể sửa giá trị tuyệt đối của `Long.MIN_VALUE` bằng cách ép lên một kiểu nguyên primitive Java rộng hơn `long`.
+- `Math.abs(int)` keeps `Integer.MIN_VALUE` unchanged in this special case; it gives no overflow signal.
+- **`Math.absExact(int)`**, added in Java 15 and still present in modern Java, throws `ArithmeticException` if the argument is `Integer.MIN_VALUE`. This is usually the right choice when business logic **requires a non-negative result and cannot tolerate overflow**.
+- If business logic accepts returning a wider type, **cast to `long` before taking the absolute value**: `Math.abs((long) value)`. Casting to `long` **after** `Math.abs(value)` happens too late—overflow has already occurred.
+- Similarly, `Math.abs(Long.MIN_VALUE)` still returns the minimum negative `long`; `Math.absExact(Long.MIN_VALUE)` throws `ArithmeticException`. You cannot fix the absolute value of `Long.MIN_VALUE` by widening to a larger primitive Java integer type than `long`.
 
-Ví dụ những phép tính có nguy cơ lỗi tương tự:
+Examples of other operations with similar overflow risk:
 
 ```java
 int x = Integer.MIN_VALUE;
-int y = -x;                      // vẫn là Integer.MIN_VALUE
-int z = Math.negateExact(x);     // ném ArithmeticException
+int y = -x;                      // still Integer.MIN_VALUE
+int z = Math.negateExact(x);     // throws ArithmeticException
 long exact = -((long) x);        // 2147483648L
 ```
 
-`Math.negateExact` vẫn hữu ích khi chương trình cần phát hiện overflow ở phép đổi dấu. Không dùng mẹo `x < 0 ? -x : x` nếu không xử lý trường hợp biên.
+`Math.negateExact` remains useful when a program must detect overflow during sign negation. Do not use the trick `x < 0 ? -x : x` without handling the boundary case.
 
-### 4.2. Các test quan trọng cho `Math.absExact(int)`
+### 4.2. Key Tests for `Math.absExact(int)`
 
-| Đầu vào | Kết quả kỳ vọng |
+| Input | Expected result |
 | ---: | --- |
-| `Integer.MIN_VALUE` (`-2147483648`) | Ném `ArithmeticException` |
+| `Integer.MIN_VALUE` (`-2147483648`) | Throws `ArithmeticException` |
 | `Integer.MIN_VALUE + 1` (`-2147483647`) | `2147483647` |
 | `-123` | `123` |
 | `-1` | `1` |
@@ -294,24 +294,24 @@ long exact = -((long) x);        // 2147483648L
 | `1` | `1` |
 | `Integer.MAX_VALUE` (`2147483647`) | `2147483647` |
 
-Điều cần quan sát không chỉ là phương thức có ném exception, mà còn là **đúng loại exception và đúng trường hợp**. Không nên cố kiểm tra chính xác nguyên văn thông báo exception vì chuỗi thông báo có thể phụ thuộc JDK.
+What to observe is not merely whether the method throws an exception, but whether it throws the **right exception class in the right case**. Avoid asserting exact exception message text, as messages may depend on the JDK.
 
-Khi đối chiếu với `Math.abs`, test phải phân biệt `Math.abs(Integer.MIN_VALUE)` là một hành vi **được API định nghĩa**, không phải bug của JDK. Bug của ứng dụng xuất hiện khi giả định rằng mọi kết quả của `Math.abs(int)` đều không âm.
+When cross-checking against `Math.abs`, tests must recognize that `Math.abs(Integer.MIN_VALUE)` is **API-specified behavior**, not a JDK bug. An application bug arises when code assumes every result of `Math.abs(int)` is non-negative.
 
-### 4.3. Property-based testing và ranh giới miền hợp lệ
+### 4.3. Property-Based Testing and Valid Domain Boundaries
 
-Với mọi `int n` **khác** `Integer.MIN_VALUE`, các thuộc tính sau đúng:
+For every `int n` **other than** `Integer.MIN_VALUE`, the following properties hold:
 
 - `Math.absExact(n) >= 0`.
-- `Math.absExact(n) == Math.abs((long) n)` khi so sánh sau khi nâng kết quả `int` lên `long`.
-- `Math.absExact(n) == Math.absExact(-n)` với điều kiện `-n` biểu diễn được dưới `int` (đã loại `Integer.MIN_VALUE`).
+- `Math.absExact(n) == Math.abs((long) n)` when compared after widening the `int` result to `long`.
+- `Math.absExact(n) == Math.absExact(-n)` provided `-n` is representable as `int` (`Integer.MIN_VALUE` excluded).
 - `Math.absExact(0) == 0`.
 
-Với riêng `Integer.MIN_VALUE`, `Math.absExact` phải ném `ArithmeticException` thay vì tạo một trị tuyệt đối sai. Khi dùng test sinh dữ liệu ngẫu nhiên, **luôn thêm ca biên này cố định** vì xác suất bộ sinh ngẫu nhiên chạm đúng một giá trị đặc biệt là rất nhỏ.
+For `Integer.MIN_VALUE` specifically, `Math.absExact` must throw `ArithmeticException` rather than producing a wrong absolute value. When using randomized test generation, **always pin this boundary case explicitly** because the probability of a random generator hitting that one special value is tiny.
 
-## 5. Viết test bằng JUnit Jupiter
+## 5. Writing Tests with JUnit Jupiter
 
-Khi dự án đã có **JUnit Jupiter** và `junit-jupiter-params` trên test classpath, có thể tách các assertion khỏi chương trình `main`. Sau khi lưu `BoundaryCasesDemo.java` vào source set mà test nhìn thấy, tạo **`BoundaryCasesDemoTest.java`** trong test source set tương ứng:
+When a project has **JUnit Jupiter** and `junit-jupiter-params` on the test classpath, assertions can be separated from the `main` program. After placing `BoundaryCasesDemo.java` in a source set visible to tests, create **`BoundaryCasesDemoTest.java`** in the corresponding test source set:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -374,7 +374,7 @@ class BoundaryCasesDemoTest {
 }
 ```
 
-Đây là **mã test JUnit**, cần dependency JUnit Jupiter phù hợp và test task dùng JUnit Platform; không biên dịch test chỉ bằng `javac BoundaryCasesDemoTest.java` nếu chưa có JUnit trên classpath. Cấu hình test trong Gradle/Maven tùy dự án, ví dụ một dự án Gradle Groovy DSL có thể dùng:
+This is **JUnit test code**, requiring a compatible JUnit Jupiter dependency and a test task configured for JUnit Platform; do not compile the test with `javac BoundaryCasesDemoTest.java` alone without JUnit on the classpath. Gradle/Maven test configuration depends on your project; for example, a Gradle Groovy DSL project might use:
 
 ```groovy
 dependencies {
@@ -385,31 +385,31 @@ test {
 }
 ```
 
-Phiên bản dependency chỉ là **một ví dụ để hiểu cú pháp**, cần đối chiếu với phiên bản mà dự án quản lý khi chạy thực tế. `junit-jupiter` bao gồm các thành phần Jupiter API/params/engine cho cấu hình thông thường. Nếu dự án dùng BOM hoặc version catalog, ưu tiên cơ chế dependency hiện có.
+The dependency version is **only a syntax example**; match the version managed by your project in real runs. `junit-jupiter` bundles Jupiter API/params/engine components for standard setups. If the project uses a BOM or version catalog, prefer the existing dependency mechanism.
 
-### 5.1. Bảng ca kiểm thử nên có
+### 5.1. Recommended Test Case Table
 
-| Nhóm | Input | Assertion |
+| Group | Input | Assertion |
 | --- | --- | --- |
 | Empty | `new Window("")` | `isEmpty() == true`, `length() == 0` |
 | Blank | `new Window(" ")` | `isEmpty() == false` |
-| Nội dung thường | `new Window("abc")` | `charAt`, `subSequence`, `toString` |
-| Index biên trái | `charAt(-1)`, `subSequence(-1, 1)` | `IndexOutOfBoundsException` |
-| Index biên phải | `charAt(length)`, `subSequence(0, length + 1)` | `IndexOutOfBoundsException` |
-| Đoạn rỗng | `subSequence(0, 0)`, `subSequence(length, length)` | Hợp lệ, dãy kết quả rỗng |
-| Đoạn đảo chiều | `subSequence(3, 2)` | `IndexOutOfBoundsException` |
-| Unicode | `"A🙂Z"` | `length() == 4`, số code point `== 3` |
-| `Math.abs` biên | `Integer.MIN_VALUE` | Vẫn là số âm nhỏ nhất |
-| `Math.absExact` biên | `Integer.MIN_VALUE` | `ArithmeticException` |
-| Sát biên | `Integer.MIN_VALUE + 1` | `Integer.MAX_VALUE` |
-| Giá trị chuẩn | `-123`, `-1`, `0`, `1`, `Integer.MAX_VALUE` | Giá trị tuyệt đối không âm, chính xác |
-| Biên `long` | `Long.MIN_VALUE` | `Math.absExact(long)` ném `ArithmeticException` |
+| Normal content | `new Window("abc")` | `charAt`, `subSequence`, `toString` |
+| Left boundary index | `charAt(-1)`, `subSequence(-1, 1)` | `IndexOutOfBoundsException` |
+| Right boundary index | `charAt(length)`, `subSequence(0, length + 1)` | `IndexOutOfBoundsException` |
+| Empty slice | `subSequence(0, 0)`, `subSequence(length, length)` | Valid, resulting sequence is empty |
+| Inverted slice | `subSequence(3, 2)` | `IndexOutOfBoundsException` |
+| Unicode | `"A🙂Z"` | `length() == 4`, code point count `== 3` |
+| `Math.abs` boundary | `Integer.MIN_VALUE` | Still the minimum negative number |
+| `Math.absExact` boundary | `Integer.MIN_VALUE` | `ArithmeticException` |
+| Near boundary | `Integer.MIN_VALUE + 1` | `Integer.MAX_VALUE` |
+| Standard values | `-123`, `-1`, `0`, `1`, `Integer.MAX_VALUE` | Exact, non-negative absolute value |
+| `long` boundary | `Long.MIN_VALUE` | `Math.absExact(long)` throws `ArithmeticException` |
 
-Khi test *view* của `CharSequence`, nên thêm kiểm thử cắt nhiều tầng: `seq.subSequence(1, 4).subSequence(1, 2)` phải dùng offset tương đối của phần đã cắt. Điều này phát hiện lỗi mà test trên `String` hoặc lát cắt đầu tiên dễ bỏ sót.
+When testing a `CharSequence` *view*, add multi-level slicing tests: `seq.subSequence(1, 4).subSequence(1, 2)` must use offsets relative to the sliced view. That catches bugs that tests on `String` or first-level slices easily miss.
 
-## 6. Kiểm thử trực tiếp hành vi nghiệp vụ dùng hai API
+## 6. Testing Business Behavior Directly Using Both APIs
 
-Một unit test tốt cần chứng minh **hợp đồng của mã ứng dụng**, không chỉ gọi lại API Java. Ví dụ một hàm lấy độ lớn an toàn từ một số nhập vào dưới dạng `CharSequence`:
+A good unit test proves **the contract of application code**, not merely calling Java APIs again. Consider a function that safely extracts the magnitude of an input number given as a `CharSequence`:
 
 ```java
 public static int parseMagnitude(CharSequence input) {
@@ -422,53 +422,53 @@ public static int parseMagnitude(CharSequence input) {
 }
 ```
 
-Đoạn trên là **phương thức minh họa nằm trong một lớp Java**, không phải chương trình độc lập. Nó tận dụng `CharSequence.isEmpty()` để kiểm tra đầu vào và `Math.absExact` để tránh trả độ lớn âm do tràn số. Chính sách nghiệp vụ này coi chuỗi chỉ có whitespace (`" "`) là **không rỗng** nhưng không phải số hợp lệ; `Integer.parseInt(" ")` ném `NumberFormatException`.
+The snippet above is an **illustrative method inside a Java class**, not a standalone program. It uses `CharSequence.isEmpty()` to check input and `Math.absExact` to avoid returning a negative magnitude due to overflow. This business policy treats a whitespace-only string (`" "`) as **non-empty** yet not a valid number; `Integer.parseInt(" ")` throws `NumberFormatException`.
 
-Những test nên có cho `parseMagnitude`:
+Recommended tests for `parseMagnitude`:
 
-- `new Window("123")` trả `123`.
-- `new Window("-123")` trả `123`.
-- `new Window("0")` trả `0`.
-- `new Window("")` ném `IllegalArgumentException`.
-- `new Window(" ")` ném `NumberFormatException`.
-- `new Window("-2147483648")` ném `ArithmeticException`.
-- `new Window("-2147483647")` trả `2147483647`.
-- `new Window("2147483648")` ném `NumberFormatException` vì vượt miền `int`.
-- `null` ném `IllegalArgumentException`.
+- `new Window("123")` returns `123`.
+- `new Window("-123")` returns `123`.
+- `new Window("0")` returns `0`.
+- `new Window("")` throws `IllegalArgumentException`.
+- `new Window(" ")` throws `NumberFormatException`.
+- `new Window("-2147483648")` throws `ArithmeticException`.
+- `new Window("-2147483647")` returns `2147483647`.
+- `new Window("2147483648")` throws `NumberFormatException` because it exceeds the `int` range.
+- `null` throws `IllegalArgumentException`.
 
-Không phải lúc nào cũng cần chuyển `CharSequence` thành `String`; ở ví dụ này, `Integer.parseInt(CharSequence s, int beginIndex, int endIndex, int radix)` là một API khác có thể phân tích trực tiếp đoạn chữ số (xuất hiện từ Java 9), nhưng chữ ký và cách bắt lỗi khác với `Integer.parseInt(String)`. Chỉ chọn tối ưu đó khi bài toán và phép đo có lý do rõ ràng, rồi viết thêm test cho `beginIndex`, `endIndex`, `radix` và `NumberFormatException`.
+Converting `CharSequence` to `String` is not always necessary; here, `Integer.parseInt(CharSequence s, int beginIndex, int endIndex, int radix)` is another API capable of parsing a digit slice directly (introduced in Java 9), though its signature and error handling differ from `Integer.parseInt(String)`. Choose that optimization only when measurements and requirements justify it, and add tests for `beginIndex`, `endIndex`, `radix`, and `NumberFormatException`.
 
-## 7. Lỗi phổ biến khi kiểm thử hai chủ đề
+## 7. Common Mistakes When Testing Both Topics
 
-1. **Chỉ thử `String.isEmpty()` thay vì lớp `CharSequence` tự cài đặt.** Test như vậy không chứng minh default method hoặc hợp đồng `length()` của implementation mới.
-2. **Coi `" "` là dãy rỗng.** `isEmpty()` không thay thế kiểm tra whitespace.
-3. **Dùng `length()` để đếm ký tự Unicode hiển thị.** Nó đếm UTF-16 code units; code point và grapheme cluster là khái niệm khác.
-4. **Thiếu ca `subSequence` có offset khác 0.** Một implementation có thể sai vị trí mà các test trên toàn chuỗi không phát hiện.
-5. **Kiểm tra `equals()` tùy ý giữa `Window` và `String`.** `CharSequence` không bảo đảm semantics `equals` thống nhất; so nội dung theo hợp đồng thích hợp.
-6. **Viết `Math.abs(Integer.MIN_VALUE) >= 0` làm assertion.** Assertion này sai theo hành vi được đặc tả của `Math.abs`, nên không phải phép kiểm thử hợp lệ cho hàm đó.
-7. **Dùng `Math.abs()` để tính expected của `Math.absExact()` tại biên.** Tham chiếu kiểm thử có cùng vấn đề overflow; dùng `long` hoặc giá trị xác định rõ.
-8. **Bỏ quên `Integer.MIN_VALUE` trong random tests.** Cần một test cố định cho giá trị đúng tại ranh giới.
-9. **Bắt mọi exception và coi là PASS.** Dùng `assertThrows(ArithmeticException.class, ...)` hay kiểm tra đúng kiểu; lỗi `NullPointerException` hoặc `IllegalArgumentException` không phải kết quả thay thế.
-10. **Giả định mọi bản JDK đều là Java 15.** Khi học API được giới thiệu từ Java 15, compile/run bằng JDK còn được hỗ trợ; chỉ định `--release 15` nếu đang kiểm tra có chủ đích khả năng chạy trên API của Java 15, không vì thế mà chạy production trên một bản JDK cũ.
+1. **Testing only `String.isEmpty()` instead of a custom `CharSequence` class.** Such tests fail to prove either the default method or the `length()` contract of a new implementation.
+2. **Treating `" "` as an empty sequence.** `isEmpty()` does not replace whitespace checks.
+3. **Using `length()` to count visible Unicode characters.** It counts UTF-16 code units; code points and grapheme clusters are separate concepts.
+4. **Missing `subSequence` cases with non-zero offsets.** An implementation can have offset bugs that full-string tests never expose.
+5. **Checking `equals()` arbitrarily between `Window` and `String`.** `CharSequence` does not guarantee uniform `equals` semantics; compare content per the appropriate contract.
+6. **Writing `Math.abs(Integer.MIN_VALUE) >= 0` as an assertion.** That assertion violates the documented behavior of `Math.abs`, so it is not a valid test for that method.
+7. **Using `Math.abs()` to compute the expected value of `Math.absExact()` at the boundary.** The test oracle suffers from the same overflow; use `long` or explicit constants.
+8. **Forgetting `Integer.MIN_VALUE` in random tests.** Keep a fixed test specifically for the boundary value.
+9. **Catching any exception and treating it as PASS.** Use `assertThrows(ArithmeticException.class, ...)` or verify the exact type; `NullPointerException` or `IllegalArgumentException` is not a substitute result.
+10. **Assuming every JDK is Java 15.** While learning APIs introduced in Java 15, compile and run on a supported JDK; pass `--release 15` only when intentionally verifying compatibility with Java 15 APIs, not as an excuse to run production on an outdated JDK.
 
-## 8. Checklist QA cho người học
+## 8. QA Checklist for Learners
 
-- [ ] `Window` triển khai đủ `length`, `charAt`, `subSequence`, `toString` và test kế thừa `isEmpty`.
-- [ ] Kiểm thử `""`, `" "`, chuỗi thường, Unicode surrogate và lát cắt lồng nhau.
-- [ ] Kiểm thử cả giá trị hợp lệ ở ranh giới và chỉ số không hợp lệ.
-- [ ] Nhận diện sự khác nhau giữa `Math.abs` và `Math.absExact` ở `Integer.MIN_VALUE`.
-- [ ] Kiểm thử `Integer.MIN_VALUE + 1` như ca **sát biên**, không chỉ riêng ca sinh exception.
-- [ ] So sánh trị tuyệt đối `int` với kết quả trên `long` khi cần giá trị tham chiếu.
-- [ ] Giữ exception type và ngữ nghĩa test ổn định, tránh phụ thuộc thông báo lỗi.
-- [ ] Chạy lại test bằng JDK và dependency mà dự án đang dùng, không phụ thuộc mặc định của IDE.
-- [ ] Bảo đảm test thất bại thật sự khi implementation bị cố ý thay sai `isEmpty`, offset hoặc handling của `Integer.MIN_VALUE`.
+- [ ] `Window` implements `length`, `charAt`, `subSequence`, `toString`, and tests the inherited `isEmpty`.
+- [ ] Test `""`, `" "`, ordinary strings, Unicode surrogates, and nested slices.
+- [ ] Test both valid boundary values and out-of-bounds indices.
+- [ ] Distinguish `Math.abs` from `Math.absExact` at `Integer.MIN_VALUE`.
+- [ ] Test `Integer.MIN_VALUE + 1` as a **near-boundary** case, not only the exception-throwing case.
+- [ ] Compare `int` absolute values against `long` results when a reference value is needed.
+- [ ] Keep exception types and test semantics stable without depending on error message text.
+- [ ] Re-run tests using the project's actual JDK and dependencies rather than IDE defaults.
+- [ ] Verify tests actually fail when the implementation deliberately breaks `isEmpty`, offsets, or `Integer.MIN_VALUE` handling.
 
-## 9. Tài liệu API chính thức
+## 9. Official API Documentation
 
-- [`CharSequence` — Java SE 15: hợp đồng và `isEmpty()` (`Since: 15`)](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/CharSequence.html)
-- [`CharSequence` — Java SE 26: xác nhận API vẫn được hỗ trợ](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/CharSequence.html)
-- [`Math` — Java SE 26: `abs`, `absExact(int)` và `absExact(long)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html)
+- [`CharSequence` — Java SE 15: contract and `isEmpty()` (`Since: 15`)](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/CharSequence.html)
+- [`CharSequence` — Java SE 26: confirms the API remains supported](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/CharSequence.html)
+- [`Math` — Java SE 26: `abs`, `absExact(int)`, and `absExact(long)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html)
 - [`String` — Java SE 15: `length`, `contentEquals`, `subSequence`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html)
-- [Inside Java — xung đột default `CharSequence.isEmpty()` khi nâng cấp JDK](https://inside.java/2020/09/22/incompatibilities-with-jdk15-charsequence/)
+- [Inside Java — default `CharSequence.isEmpty()` conflicts when upgrading JDKs](https://inside.java/2020/09/22/incompatibilities-with-jdk15-charsequence/)
 
-**Kết luận về kiểm thử:** xây dựng `CharSequence` tùy biến đòi hỏi kiểm chứng `length`, UTF-16, vị trí cắt và `isEmpty` thực sự qua interface. Với số nguyên nhỏ nhất, test phải khẳng định `Math.absExact(Integer.MIN_VALUE)` phát hiện overflow và các giá trị liền kề vẫn chạy đúng. Hai nhóm ca biên này là những kiểm thử hồi quy có giá trị lâu dài trên Java 17+.
+**Testing takeaway:** building a custom `CharSequence` requires verifying `length`, UTF-16 behavior, slice offsets, and `isEmpty` through the interface itself. For the minimum integer, tests must assert that `Math.absExact(Integer.MIN_VALUE)` detects overflow while adjacent values succeed. Both boundary groups provide lasting regression value on Java 17+.

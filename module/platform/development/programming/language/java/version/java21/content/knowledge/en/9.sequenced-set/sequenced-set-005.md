@@ -1,19 +1,19 @@
-# Reversed view của SequencedSet
+# Reversed View of SequencedSet
 
-`SequencedSet` là một tập hợp vừa bảo đảm các phần tử không trùng lặp như `Set`, vừa có encounter order (thứ tự duyệt) xác định như `SequencedCollection`. Trong Java 21, interface này bổ sung phương thức `reversed()` để cung cấp một view có thứ tự ngược với tập hợp ban đầu.
+`SequencedSet` is a collection that both guarantees unique elements like `Set` and has a defined encounter order (iteration order) like `SequencedCollection`. In Java 21, this interface adds the `reversed()` method to provide a view whose order is the reverse of the original set.
 
-Reversed view hữu ích khi cần duyệt dữ liệu từ mới nhất đến cũ nhất, xử lý phần tử cuối trước hoặc hiển thị thứ tự ngược mà không phải tạo một tập hợp mới. Tuy nhiên, cần hiểu rõ khác biệt giữa view và bản sao, cách thay đổi dữ liệu qua view, cũng như hành vi riêng của các implementation như `LinkedHashSet` và `TreeSet`.
+A reversed view is useful when you need to iterate over data from newest to oldest, process the last element first, or display reverse order without creating a new set. However, it is important to clearly understand the difference between a view and a copy, how mutating data through the view works, and the specific behavior of implementations such as `LinkedHashSet` and `TreeSet`.
 
-## 1. SequencedSet và encounter order
+## 1. SequencedSet and Encounter Order
 
-`SequencedSet<E>` thuộc package `java.util`, được bổ sung trong Java 21. Interface này mở rộng cả `Set<E>` và `SequencedCollection<E>`.
+`SequencedSet<E>` belongs to the `java.util` package and was added in Java 21. This interface extends both `Set<E>` and `SequencedCollection<E>`.
 
-Một `SequencedSet` có hai đặc điểm:
+A `SequencedSet` has two characteristics:
 
-- **Không chứa phần tử trùng lặp:** tuân theo hợp đồng của `Set`.
-- **Có thứ tự gặp phần tử xác định:** các thao tác duyệt có thể quan sát phần tử từ đầu đến cuối.
+- **Contains no duplicate elements:** follows the `Set` contract.
+- **Has a defined encounter order:** traversal operations observe elements from first to last.
 
-Ví dụ, `LinkedHashSet` duy trì thứ tự chèn:
+For example, `LinkedHashSet` maintains insertion order:
 
 ```java
 import java.util.LinkedHashSet;
@@ -32,25 +32,25 @@ class Main {
 }
 ```
 
-Trong ví dụ này, phần tử đầu tiên là `An`, phần tử cuối cùng là `Chi`. Encounter order là một phần quan trọng của cách dữ liệu được quan sát khi duyệt set.
+In this example, the first element is `An` and the last element is `Chi`. Encounter order is an important part of how data is observed when iterating over the set.
 
-Không phải mọi `Set` đều là `SequencedSet`. Chẳng hạn, kiểu khai báo `Set<E>` không cung cấp hợp đồng về thứ tự gặp phần tử. Nếu cần gọi `reversed()`, biến cần có kiểu `SequencedSet<E>` hoặc một kiểu con phù hợp.
+Not every `Set` is a `SequencedSet`. For instance, the declared type `Set<E>` does not provide an encounter order contract. If you need to call `reversed()`, the variable must have type `SequencedSet<E>` or an appropriate subtype.
 
-## 2. reversed() tạo view có thứ tự ngược
+## 2. reversed() Creates a Reverse-Ordered View
 
-Cú pháp:
+Syntax:
 
 ```java
 SequencedSet<E> reversed = original.reversed();
 ```
 
-Phương thức `reversed()` trả về một `SequencedSet` có encounter order đảo ngược so với tập hợp ban đầu:
+The `reversed()` method returns a `SequencedSet` whose encounter order is reversed compared to the original set:
 
-- Phần tử cuối của tập hợp gốc trở thành phần tử đầu của view.
-- Phần tử đầu của tập hợp gốc trở thành phần tử cuối của view.
-- Thứ tự tương đối của các phần tử ở giữa cũng được đảo ngược.
+- The last element of the original set becomes the first element of the view.
+- The first element of the original set becomes the last element of the view.
+- The relative order of elements in between is also reversed.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.LinkedHashSet;
@@ -71,15 +71,15 @@ class Main {
 }
 ```
 
-Ở đây, `reversed` là view theo thứ tự ngược của `original`. Cách nhìn này cho phép xử lý dữ liệu từ cuối về đầu mà không cần tự viết vòng lặp đếm chỉ số hoặc tạo danh sách trung gian.
+Here, `reversed` is the reverse-ordered view of `original`. This perspective lets you process data from back to front without writing an index-counting loop or creating an intermediate list.
 
-Kiểu trả về là `SequencedSet<E>`, vì vậy view vẫn giữ cả hai hợp đồng: thứ tự gặp phần tử và tính duy nhất của phần tử.
+The return type is `SequencedSet<E>`, so the view preserves both contracts: encounter order and element uniqueness.
 
-## 3. View khác với bản sao
+## 3. A View Differs from a Copy
 
-Reversed view không nên được hiểu là một bản sao độc lập. Hợp đồng của `SequencedSet.reversed()` quy định thứ tự của view là ngược với collection gốc. Nếu implementation cho phép sửa đổi thông qua view, những thay đổi đó được ghi trực tiếp vào collection nền.
+A reversed view should not be mistaken for an independent copy. The `SequencedSet.reversed()` contract specifies that the view's order is the reverse of the original collection. If the implementation allows modifications through the view, those changes are written directly to the backing collection.
 
-Với `LinkedHashSet`, tài liệu Java 21 quy định rõ cả hai chiều: sửa đổi view được truyền tới set gốc và sửa đổi set gốc được phản ánh trong view.
+For `LinkedHashSet`, the Java 21 documentation explicitly specifies both directions: modifications to the view are propagated to the original set and modifications to the original set are reflected in the view.
 
 ```java
 import java.util.LinkedHashSet;
@@ -102,13 +102,13 @@ class Main {
 }
 ```
 
-`removeFirst()` trên view xóa phần tử đầu tiên theo thứ tự đảo ngược, tức phần tử cuối của set gốc. Vì vậy, `C` bị xóa khỏi cả hai cách nhìn.
+`removeFirst()` on the view removes the first element in the reversed order, which is the last element of the original set. Thus, `C` is removed from both perspectives.
 
-Cần lưu ý rằng hợp đồng chung của interface có một điểm phụ thuộc implementation: nếu view hỗ trợ sửa đổi thì thao tác qua view được ghi xuống collection nền, nhưng việc thay đổi trực tiếp collection nền có được phản ánh vào view hay không có thể phụ thuộc implementation. Với `LinkedHashSet`, tài liệu bảo đảm thay đổi ở set gốc được thấy trong view và ngược lại. Khi dùng implementation khác, hãy kiểm tra hợp đồng cụ thể của nó.
+Note one implementation-dependent point in the general interface contract: if the view supports modification, operations through the view are written to the backing collection, whereas whether direct modifications to the backing collection are reflected in the view may depend on the implementation. With `LinkedHashSet`, the documentation guarantees that changes to the original set are visible in the view and vice versa. When using another implementation, check its specific contract.
 
-### 3.1. Khi cần bản sao độc lập
+### 3.1. When an Independent Copy Is Needed
 
-Nếu cần một set có thứ tự đảo ngược nhưng muốn cấu trúc dữ liệu độc lập với set ban đầu, hãy tạo bản sao tường minh:
+If you need a set with reversed order whose data structure is independent of the original set, create an explicit copy:
 
 ```java
 import java.util.LinkedHashSet;
@@ -132,24 +132,24 @@ class Main {
 }
 ```
 
-Constructor của `LinkedHashSet` lấy các phần tử theo thứ tự iterator của collection đầu vào. Vì đầu vào là reversed view, bản sao được tạo với thứ tự `[C, B, A]`. Sau đó, thêm `D` vào set gốc không làm thay đổi cấu trúc của bản sao.
+The `LinkedHashSet` constructor takes elements in the iterator order of the input collection. Because the input is the reversed view, the copy is created with order `[C, B, A]`. Afterwards, adding `D` to the original set does not alter the structure of the copy.
 
-Đây là bản sao nông (shallow copy): hai set có cấu trúc riêng nhưng vẫn có thể tham chiếu tới cùng các object phần tử. Nếu phần tử là object mutable, thay đổi trạng thái bên trong object vẫn có thể được nhìn thấy qua cả hai set.
+This is a shallow copy: the two sets have separate structures, but they may still reference the same element objects. If elements are mutable objects, changes to an object's internal state can still be observed through both sets.
 
-## 4. Thao tác hai đầu trên reversed view
+## 4. Two-Ended Operations on the Reversed View
 
-Các phương thức hai đầu của view được hiểu theo thứ tự đảo ngược. Với implementation hỗ trợ sửa đổi như `LinkedHashSet`, thao tác ở một đầu của view tương ứng với đầu đối diện của set gốc.
+Two-ended methods on the view are interpreted according to the reversed order. With an implementation that supports modification such as `LinkedHashSet`, operating on one end of the view corresponds to the opposite end of the original set.
 
-| Thao tác trên reversed view | Tác động tương ứng trên set gốc |
+| Operation on reversed view | Corresponding effect on original set |
 |---|---|
-| `getFirst()` | Đọc phần tử cuối của set gốc |
-| `getLast()` | Đọc phần tử đầu của set gốc |
-| `addFirst(e)` | Đưa `e` về cuối set gốc |
-| `addLast(e)` | Đưa `e` về đầu set gốc |
-| `removeFirst()` | Xóa phần tử cuối set gốc |
-| `removeLast()` | Xóa phần tử đầu set gốc |
+| `getFirst()` | Reads the last element of the original set |
+| `getLast()` | Reads the first element of the original set |
+| `addFirst(e)` | Moves/adds `e` to the end of the original set |
+| `addLast(e)` | Moves/adds `e` to the beginning of the original set |
+| `removeFirst()` | Removes the last element of the original set |
+| `removeLast()` | Removes the first element of the original set |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.LinkedHashSet;
@@ -177,20 +177,20 @@ class Main {
 }
 ```
 
-Lần gọi `reversed.addFirst("D")` đưa `D` lên đầu view, tương ứng với cuối set gốc. Ở lần gọi tiếp theo, `B` đã tồn tại; `reversed.addLast("B")` đưa nó về cuối view, tương ứng với đầu set gốc.
+The call `reversed.addFirst("D")` places `D` at the front of the view, corresponding to the end of the original set. In the next call, `B` already exists; `reversed.addLast("B")` moves it to the end of the view, corresponding to the front of the original set.
 
-Các phép ánh xạ trên mô tả ý nghĩa thứ tự. Việc sửa đổi thực tế vẫn phụ thuộc implementation có hỗ trợ thao tác đó hay không.
+The mappings above describe the ordering semantics. Actual mutability still depends on whether the implementation supports that operation.
 
-## 5. Tính duy nhất và di chuyển phần tử trong LinkedHashSet
+## 5. Uniqueness and Moving Elements in LinkedHashSet
 
-Một điểm đáng chú ý của `LinkedHashSet` trong Java 21 là `addFirst` và `addLast` có thể thay đổi vị trí của phần tử đã tồn tại.
+A notable feature of `LinkedHashSet` in Java 21 is that `addFirst` and `addLast` can change the position of an existing element.
 
-Điều này khác với `add(E)`: nếu phần tử đã có trong `LinkedHashSet`, gọi `add` lần nữa không làm thay đổi encounter order. Trong khi đó:
+This differs from `add(E)`: if an element is already in `LinkedHashSet`, calling `add` again does not change the encounter order. In contrast:
 
-- `addFirst(e)` bảo đảm `e` là phần tử đầu tiên; nếu đã có, nó được di chuyển lên đầu.
-- `addLast(e)` bảo đảm `e` là phần tử cuối cùng; nếu đã có, nó được di chuyển xuống cuối.
+- `addFirst(e)` ensures `e` is the first element; if already present, it is moved to the front.
+- `addLast(e)` ensures `e` is the last element; if already present, it is moved to the end.
 
-Quy tắc này cũng áp dụng khi thao tác thông qua reversed view, nhưng vị trí đầu/cuối được hiểu theo thứ tự của view.
+This rule also applies when operating through the reversed view, except the front/end positions are interpreted in the view's order.
 
 ```java
 import java.util.LinkedHashSet;
@@ -212,15 +212,15 @@ class Main {
 }
 ```
 
-Phần tử `A` đã có trong set. Đưa nó lên đầu reversed view tương ứng với việc đưa nó xuống cuối set gốc. Set vẫn chỉ có một phần tử `A`, vì `SequencedSet` duy trì tính duy nhất.
+Element `A` is already in the set. Moving it to the front of the reversed view corresponds to moving it to the end of the original set. The set still contains only one `A` element, because `SequencedSet` maintains uniqueness.
 
-Không nên suy rộng hành vi di chuyển phần tử này cho mọi implementation của `SequencedSet`. Đây là hành vi được `LinkedHashSet` hỗ trợ và được tài liệu của lớp mô tả cụ thể.
+Do not generalize this element-moving behavior to every implementation of `SequencedSet`. This is behavior supported by `LinkedHashSet` and specifically documented for that class.
 
-## 6. Duyệt và xử lý dữ liệu theo thứ tự ngược
+## 6. Iterating and Processing Data in Reverse Order
 
-Reversed view đảo thứ tự cho các thao tác nhạy với encounter order. Có thể dùng enhanced for, `forEach`, iterator hoặc Stream API trực tiếp trên view.
+A reversed view reverses the order for encounter-order-sensitive operations. You can use enhanced `for`, `forEach`, an iterator, or the Stream API directly on the view.
 
-Ví dụ duyệt:
+Iteration example:
 
 ```java
 import java.util.LinkedHashSet;
@@ -240,7 +240,7 @@ class Main {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 diagram.png
@@ -248,7 +248,7 @@ summary.pdf
 report.csv
 ```
 
-Có thể tạo stream theo encounter order đảo ngược:
+You can create a stream following the reversed encounter order:
 
 ```java
 recentFiles.reversed()
@@ -256,13 +256,13 @@ recentFiles.reversed()
         .forEachOrdered(System.out::println);
 ```
 
-Dùng `forEachOrdered` khi cần giữ thứ tự encounter trong thao tác terminal của stream. Với xử lý song song, `forEach` không bảo đảm hành động được thực hiện theo encounter order.
+Use `forEachOrdered` when you need to preserve encounter order in a stream terminal operation. With parallel processing, `forEach` does not guarantee that actions execute in encounter order.
 
-## 7. reversed view của SortedSet và TreeSet
+## 7. reversed View of SortedSet and TreeSet
 
-`SortedSet` và `TreeSet` cũng thuộc hệ phân cấp `SequencedSet`. Tuy nhiên, thứ tự của chúng được xác định bởi natural ordering hoặc `Comparator`, thay vì thứ tự chèn.
+`SortedSet` and `TreeSet` also belong to the `SequencedSet` hierarchy. However, their order is determined by natural ordering or a `Comparator`, rather than insertion order.
 
-Với một sorted set, `reversed()` cung cấp view có thứ tự ngược với thứ tự sắp xếp hiện tại. Ví dụ:
+For a sorted set, `reversed()` provides a view ordered in reverse of the current sorting order. Example:
 
 ```java
 import java.util.SequencedSet;
@@ -284,13 +284,13 @@ class Main {
 }
 ```
 
-Với `TreeSet`, view đảo ngược vẫn tuân theo thứ tự so sánh ngược. Khi thêm một phần tử bằng `add`, vị trí của nó được quyết định bởi comparator, không phải vị trí tùy ý do người gọi chọn.
+With `TreeSet`, the reversed view follows the reversed comparison order. When adding an element with `add`, its position is determined by the comparator, not an arbitrary position chosen by the caller.
 
-Do đó, `SortedSet` không hỗ trợ `addFirst` và `addLast`; hai phương thức này ném `UnsupportedOperationException` vì việc ép phần tử vào một đầu có thể phá vỡ thứ tự sắp xếp. Không nên áp dụng ví dụ di chuyển phần tử của `LinkedHashSet` cho `TreeSet`.
+Therefore, `SortedSet` does not support `addFirst` and `addLast`; these two methods throw `UnsupportedOperationException` because forcing an element to either end could violate the sorted order. Do not apply `LinkedHashSet` element-moving examples to `TreeSet`.
 
-## 8. equals và hashCode không xét encounter order
+## 8. equals and hashCode Do Not Consider Encounter Order
 
-Mặc dù `SequencedSet` có thứ tự duyệt xác định, hợp đồng `equals` và `hashCode` vẫn tuân theo `Set`. Hai set chứa cùng phần tử sẽ bằng nhau bất kể thứ tự encounter.
+Even though `SequencedSet` has a defined iteration order, the `equals` and `hashCode` contracts still follow `Set`. Two sets containing the same elements are equal regardless of encounter order.
 
 ```java
 import java.util.LinkedHashSet;
@@ -315,42 +315,42 @@ class Main {
 }
 ```
 
-Hai set có thứ tự hiển thị khác nhau nhưng `equals` trả về `true` vì chúng có cùng tập phần tử. Nếu yêu cầu nghiệp vụ cần so sánh cả thứ tự, hãy chuyển sang một cấu trúc có hợp đồng equality theo thứ tự, chẳng hạn `List`, hoặc tự viết phép so sánh encounter order.
+The two sets have different display orders, yet `equals` returns `true` because they have the same set of elements. If business requirements need to compare order as well, switch to a structure with an order-sensitive equality contract, such as `List`, or write a custom encounter-order comparison.
 
-## 9. Giới hạn sửa đổi, đồng bộ và iterator
+## 9. Mutability, Synchronization, and Iterator Limitations
 
-Không phải mọi reversed view đều cho phép sửa đổi. Nếu set gốc không hỗ trợ thao tác thêm/xóa, view tương ứng cũng có thể từ chối các thao tác sửa đổi bằng `UnsupportedOperationException`.
+Not every reversed view allows modification. If the original set does not support add/remove operations, the corresponding view may also reject mutating operations with `UnsupportedOperationException`.
 
-Ngoài ra, `LinkedHashSet` không được đồng bộ hóa. Reversed view không tự bổ sung thread safety. Nếu nhiều luồng cùng truy cập và có ít nhất một luồng sửa đổi set, chương trình cần cơ chế đồng bộ thích hợp.
+In addition, `LinkedHashSet` is not synchronized. A reversed view does not add thread safety on its own. If multiple threads access the set concurrently and at least one thread modifies it, the program needs an appropriate synchronization mechanism.
 
-Khi đang duyệt set hoặc view, tránh cấu trúc lại set thông qua một tham chiếu khác trong cùng lúc. Iterator của `LinkedHashSet` có cơ chế fail-fast và có thể ném `ConcurrentModificationException` khi phát hiện sửa đổi cấu trúc ngoài iterator. Đây là cơ chế phát hiện lỗi theo best effort, không phải cơ chế đồng bộ và không được dùng làm nền tảng bảo đảm tính đúng đắn giữa các luồng.
+While iterating over the set or view, avoid structurally modifying the set through another reference at the same time. The iterator of `LinkedHashSet` is fail-fast and may throw `ConcurrentModificationException` when it detects structural modification outside the iterator. This is a best-effort error-detection mechanism, not a synchronization mechanism, and must not be relied upon to ensure correctness across threads.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | How to Handle |
 |---|---|---|
-| Gọi `reversed()` trên biến chỉ có kiểu `Set` | `Set` không cam kết encounter order và không khai báo phương thức này | Dùng implementation hoặc kiểu khai báo `SequencedSet` phù hợp |
-| Nghĩ reversed view là bản sao | Nhầm view với collection độc lập | Tạo `new LinkedHashSet<>(original.reversed())` nếu cần bản sao |
-| Cho rằng mọi thay đổi từ set gốc luôn hiển thị trên mọi reversed view | Khả năng phản ánh thay đổi phụ thuộc implementation | Kiểm tra hợp đồng; LinkedHashSet bảo đảm đồng bộ hai chiều |
-| Thêm phần tử trùng bằng `addFirst` và mong có bản sao | Set không cho phép phần tử trùng | Với LinkedHashSet, phần tử hiện có được di chuyển đến vị trí yêu cầu |
-| Dùng `addFirst` hoặc `addLast` trên TreeSet | Thứ tự được comparator kiểm soát | Dùng `add` để chèn theo thứ tự sắp xếp |
-| So sánh hai set và mong thứ tự ảnh hưởng đến `equals` | Set equality không xét encounter order | Dùng List hoặc phép so sánh thứ tự riêng |
-| Giả định reversed view an toàn đa luồng | View không tự thêm đồng bộ hóa | Đồng bộ truy cập và sửa đổi trên collection gốc theo một cơ chế thống nhất |
+| Calling `reversed()` on a variable typed only as `Set` | `Set` does not commit to encounter order and does not declare this method | Use an appropriate implementation or declare the type as `SequencedSet` |
+| Thinking the reversed view is a copy | Confusing a view with an independent collection | Create `new LinkedHashSet<>(original.reversed())` if a copy is needed |
+| Assuming every change on the original set always appears in every reversed view | Reflection of changes may depend on the implementation | Check the contract; LinkedHashSet guarantees two-way synchronization |
+| Adding a duplicate element with `addFirst` and expecting a second copy | Set does not allow duplicate elements | With LinkedHashSet, the existing element is moved to the requested position |
+| Using `addFirst` or `addLast` on TreeSet | Order is controlled by the comparator | Use `add` to insert according to the sorted order |
+| Comparing two sets and expecting order to affect `equals` | Set equality ignores encounter order | Use List or a separate order comparison |
+| Assuming a reversed view is thread-safe | The view does not add synchronization on its own | Synchronize access and modification on the backing collection consistently |
 
-## 11. Cách áp dụng trong Java 21
+## 11. How to Apply in Java 21
 
-Khi cần xử lý một `SequencedSet` theo thứ tự ngược, hãy chọn cách dùng dựa trên mục tiêu:
+When you need to process a `SequencedSet` in reverse order, choose the approach based on your goal:
 
-1. Dùng `reversed()` để duyệt hoặc đọc dữ liệu từ cuối về đầu mà không tạo collection mới.
-2. Dùng trực tiếp các thao tác trên view nếu implementation hỗ trợ sửa đổi và bạn muốn thay đổi collection gốc thông qua view.
-3. Tạo một `LinkedHashSet` mới từ reversed view nếu cần một cấu trúc độc lập với thứ tự đảo ngược.
-4. Phân biệt hành vi của `LinkedHashSet` với `SortedSet`: linked set cho phép định vị phần tử ở hai đầu, sorted set giữ thứ tự comparator.
-5. Không dựa vào thứ tự encounter khi dùng `equals` hoặc `hashCode` của Set.
-6. Xem xét khả năng sửa đổi và đồng bộ hóa nếu collection được chia sẻ giữa nhiều phần của ứng dụng.
+1. Use `reversed()` to iterate or read data from back to front without creating a new collection.
+2. Use operations directly on the view if the implementation supports modification and you want to mutate the original collection through the view.
+3. Create a new `LinkedHashSet` from the reversed view if you need an independent structure with reversed order.
+4. Distinguish the behavior of `LinkedHashSet` from `SortedSet`: a linked set allows positioning elements at both ends, whereas a sorted set preserves comparator order.
+5. Do not rely on encounter order when using `Set`'s `equals` or `hashCode`.
+6. Review mutability and synchronization if the collection is shared across multiple parts of the application.
 
-`reversed()` giúp Java 21 xử lý thứ tự ngược trực tiếp trên một `SequencedSet`. Hiểu rõ view, tính duy nhất, semantics của từng implementation và equality theo Set giúp tránh tạo bản sao không cần thiết, đồng thời giữ được hành vi dữ liệu đúng với mục tiêu của chương trình.
+`reversed()` lets Java 21 handle reverse order directly on a `SequencedSet`. Understanding views, uniqueness, per-implementation semantics, and Set equality helps avoid unnecessary copies while keeping data behavior aligned with the program's intent.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — SequencedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html)
 - [Oracle Java SE 21 API — LinkedHashSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashSet.html)

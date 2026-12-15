@@ -1,16 +1,16 @@
-# Cam kết an toàn varargs và nguy cơ heap pollution trong Java
+# Varargs Safety Commitments and Heap Pollution Risks in Java
 
-## Mục tiêu
+## Objective
 
-Varargs (variable arity parameters) cho phép một phương thức nhận số lượng đối số thay đổi. Khi kết hợp với generic, varargs có thể tạo ra một mảng có kiểu phần tử không thể kiểm tra đầy đủ tại runtime. Nếu mảng này bị thay đổi hoặc bị đưa ra ngoài phạm vi kiểm soát, chương trình có thể rơi vào trạng thái *heap pollution* và phát sinh **ClassCastException** ở một vị trí khác với nơi gây ra lỗi.
+Varargs (variable arity parameters) allow a method to accept a variable number of arguments. When combined with generics, varargs can create an array whose element type cannot be fully checked at runtime. If this array is mutated or exposed outside controlled scope, the program can enter a state of *heap pollution* and throw a **ClassCastException** at a location different from where the error originated.
 
-Java cung cấp annotation **@SafeVarargs** để tác giả phương thức cam kết rằng cách triển khai varargs là an toàn. Annotation này là một cam kết về cách viết mã; nó không biến một phương thức nguy hiểm thành an toàn.
+Java provides the **@SafeVarargs** annotation so a method author can commit that the varargs implementation is safe. This annotation is a commitment about how the code is written; it does not turn a dangerous method into a safe one.
 
-Bài này tập trung vào cú pháp và quy tắc vẫn áp dụng trong Java hiện đại, bao gồm Java 17+ và quy tắc **@SafeVarargs** cho private instance method được hỗ trợ từ Java 9.
+This lesson focuses on syntax and rules that still apply in modern Java, including Java 17+ and the **@SafeVarargs** rule for private instance methods supported since Java 9.
 
-## 1. Varargs hoạt động như thế nào?
+## 1. How does varargs work?
 
-Một tham số varargs được khai báo bằng dấu ba chấm:
+A varargs parameter is declared using an ellipsis:
 
 ```java
 static void printNames(String... names) {
@@ -20,7 +20,7 @@ static void printNames(String... names) {
 }
 ```
 
-Tham số varargs phải đứng cuối danh sách tham số. Khi gọi phương thức, có thể truyền không đối số, một đối số hoặc nhiều đối số:
+The varargs parameter must appear last in the parameter list. When calling the method, you can pass zero arguments, one argument, or multiple arguments:
 
 ```java
 printNames();
@@ -28,31 +28,31 @@ printNames("An");
 printNames("An", "Bình", "Chi");
 ```
 
-Về bản chất, tham số varargs được xử lý như một mảng. Lời gọi **printNames("An", "Bình")** khiến trình biên dịch tạo hoặc sử dụng một mảng **String[]** để truyền vào phương thức. Nếu người gọi truyền thẳng một mảng tương thích, phương thức có thể nhận chính mảng đó; không nên giả định rằng mỗi lời gọi luôn tạo ra một bản sao mới.
+Under the hood, a varargs parameter is handled as an array. The call **printNames("An", "Bình")** causes the compiler to create or use a **String[]** array to pass into the method. If the caller passes a compatible array directly, the method may receive that exact array; you should not assume each call always creates a fresh copy.
 
-Với kiểu phần tử reifiable như **String**, runtime biết kiểu phần tử thực của mảng. Rủi ro đặc biệt xuất hiện khi kiểu phần tử là generic không reifiable, ví dụ **List<String>** hoặc một type variable **T**.
+With a reifiable element type such as **String**, the runtime knows the array's actual element type. Special risk arises when the element type is a non-reifiable generic type, such as **List<String>** or a type variable **T**.
 
-## 2. Reifiable và non-reifiable type
+## 2. Reifiable and non-reifiable types
 
-Java dùng type erasure cho generic. Thông tin kiểu tham số như **String** trong **List<String>** không được lưu đầy đủ để runtime kiểm tra từng phần tử của collection.
+Java uses type erasure for generics. Type parameter information such as **String** in **List<String>** is not fully retained so that the runtime can check each element of a collection.
 
-- **Reifiable type**: kiểu mà thông tin cần thiết để kiểm tra kiểu có sẵn tại runtime.
-- **Non-reifiable type**: kiểu có một phần thông tin generic bị xóa hoặc không thể xác định đầy đủ tại runtime.
+- **Reifiable type**: a type whose information needed for type checking is available at runtime.
+- **Non-reifiable type**: a type that has part of its generic information erased or cannot be fully determined at runtime.
 
-Một số ví dụ:
+Some examples:
 
-| Kiểu | Phân loại | Lý do |
+| Type | Classification | Reason |
 |---|---|---|
-| **String** | Reifiable | Kiểu lớp cụ thể |
-| **String[]** | Reifiable | Mảng của kiểu reifiable |
-| **int[]** | Reifiable | Mảng kiểu nguyên thủy |
-| **List<?>** | Reifiable | Tham số kiểu là unbounded wildcard |
-| **List<String>** | Non-reifiable | Runtime không phân biệt được tham số **String** |
-| **List<? extends Number>** | Non-reifiable | Wildcard có bound không phải unbounded wildcard |
-| **T** | Non-reifiable | Type variable bị type erasure |
-| **T[]** | Non-reifiable | Thành phần mảng phụ thuộc type variable |
+| **String** | Reifiable | Concrete class type |
+| **String[]** | Reifiable | Array of a reifiable type |
+| **int[]** | Reifiable | Array of a primitive type |
+| **List<?>** | Reifiable | Type argument is an unbounded wildcard |
+| **List<String>** | Non-reifiable | Runtime cannot distinguish the **String** type argument |
+| **List<? extends Number>** | Non-reifiable | Wildcard has a bound other than an unbounded wildcard |
+| **T** | Non-reifiable | Type variable undergoes type erasure |
+| **T[]** | Non-reifiable | Array component depends on a type variable |
 
-Ví dụ, khai báo sau dùng kiểu phần tử non-reifiable:
+For example, the following declaration uses a non-reifiable element type:
 
 ```java
 static void process(List<String>... groups) {
@@ -60,39 +60,39 @@ static void process(List<String>... groups) {
 }
 ```
 
-Ở mã nguồn, tham số có kiểu **List<String>[]**. Nhưng kiểu phần tử **List<String>** không reifiable. Sau type erasure, kiểu runtime của mảng có component type là **List**, tương đương **List[]**; runtime không thể xác minh rằng từng phần tử bên trong thật sự là **List<String>**.
+In source code, the parameter has type **List<String>[]**. However, the element type **List<String>** is non-reifiable. After type erasure, the runtime type of the array has component type **List**, equivalent to **List[]**; the runtime cannot verify that every element inside is truly a **List<String>**.
 
-Vì vậy, trình biên dịch có thể cảnh báo:
+Consequently, the compiler may warn:
 
-- **Possible heap pollution from parameterized vararg type List<String>** tại khai báo phương thức.
-- **unchecked generic array creation for varargs parameter** tại nơi gọi phương thức.
+- **Possible heap pollution from parameterized vararg type List<String>** at the method declaration.
+- **unchecked generic array creation for varargs parameter** at the method call site.
 
-Có thể dùng **javac -Xlint:unchecked** để xem các cảnh báo unchecked liên quan.
+You can use **javac -Xlint:unchecked** to inspect the related unchecked warnings.
 
-## 3. Heap pollution là gì?
+## 3. What is heap pollution?
 
-*Heap pollution* xảy ra khi một biến có kiểu tham số hóa tham chiếu đến một đối tượng không phù hợp với tham số kiểu mà mã nguồn đang tin cậy. Ví dụ, biến được khai báo là **List<String>** nhưng thực tế lại tham chiếu đến một **List<Integer>**.
+*Heap pollution* occurs when a variable of a parameterized type refers to an object that does not conform to the type parameter that the source code relies on. For example, a variable is declared as **List<String>** but actually refers to a **List<Integer>**.
 
-Tình trạng này có thể xuất hiện khi kết hợp:
+This situation can arise when combining:
 
-1. Generic type bị type erasure.
-2. Varargs tạo một mảng có component type runtime không chứa đủ thông tin generic.
-3. Mảng bị truy cập qua một kiểu rộng hơn như **Object[]**, hoặc bị đưa cho mã khác có thể ghi dữ liệu không phù hợp.
-4. Giá trị sai kiểu được đọc lại qua biến generic; lỗi thường chỉ xuất hiện khi runtime thực hiện cast.
+1. Generic types undergoing type erasure.
+2. Varargs creating an array whose runtime component type lacks sufficient generic information.
+3. The array being accessed through a broader type such as **Object[]**, or handed to other code that can write incompatible data.
+4. The wrongly typed value being read back through a generic variable; the failure typically surfaces only when the runtime performs a cast.
 
-### Cơ chế gây lỗi
+### How the error occurs
 
-Xét tham số **List<String>... lists**:
+Consider the parameter **List<String>... lists**:
 
-- Ở compile time, mã nguồn xem mỗi phần tử là **List<String>**.
-- Ở runtime, mảng thực tế là **List[]**.
-- Vì mảng Java có tính covariance, một **List[]** có thể được gán cho biến **Object[]**.
-- Runtime chỉ kiểm tra đối tượng được ghi có phải là **List** hay không. Nó không biết cần phải là **List<String>**.
-- Nếu ghi **List<Integer>** vào mảng, phép ghi có thể thành công. Khi đọc phần tử và yêu cầu một **String**, cast được sinh bởi compiler có thể thất bại với **ClassCastException**.
+- At compile time, source code treats each element as **List<String>**.
+- At runtime, the actual array is **List[]**.
+- Because Java arrays are covariant, a **List[]** can be assigned to an **Object[]** variable.
+- The runtime only checks whether the written object is a **List**. It does not know it must be a **List<String>**.
+- If a **List<Integer>** is written into the array, the write can succeed. When reading an element and expecting a **String**, the compiler-inserted cast can fail with **ClassCastException**.
 
-## 4. Ví dụ hoàn chỉnh: tạo heap pollution và quan sát lỗi
+## 4. Complete example: causing heap pollution and observing the error
 
-Tạo tệp **VarargsHeapPollutionDemo.java**:
+Create the file **VarargsHeapPollutionDemo.java**:
 
 ```java
 import java.util.List;
@@ -125,19 +125,19 @@ public class VarargsHeapPollutionDemo {
 }
 ```
 
-Biên dịch và chạy trên Java 9+:
+Compile and run on Java 9+:
 
 ```bash
 javac -Xlint:unchecked VarargsHeapPollutionDemo.java
 java VarargsHeapPollutionDemo
 ```
 
-Với **javac 24.0.2**, trình biên dịch phát hai cảnh báo unchecked:
+With **javac 24.0.2**, the compiler emits two unchecked warnings:
 
-- Khai báo **unsafe(List<String>... lists)** có nguy cơ heap pollution từ tham số varargs không reifiable.
-- Lời gọi **unsafe(List.of("safe"))** tạo mảng generic varargs không được kiểm tra đầy đủ.
+- The declaration **unsafe(List<String>... lists)** risks heap pollution from the non-reifiable varargs parameter.
+- The call **unsafe(List.of("safe"))** performs an unchecked generic array creation for the varargs parameter.
 
-Stdout khi chạy:
+Stdout when running:
 
 ```text
 Java
@@ -145,21 +145,21 @@ varargs
 Caught ClassCastException
 ```
 
-Giải thích:
+Explanation:
 
-1. **unsafe(List.of("safe"))** nhận một mảng runtime có component type là **List**.
-2. **Object[] alias = lists** tạo một tham chiếu khác tới cùng mảng; không sao chép mảng.
-3. **alias[0] = List.of(42)** được runtime chấp nhận vì **List.of(42)** là một đối tượng **List**. Runtime không kiểm tra tham số generic **String** hay **Integer**.
-4. Biểu thức **lists[0].get(0)** được compiler xem là trả về **String**. Khi đối tượng thực tế là **Integer**, cast sang **String** thất bại.
-5. Exception được bắt trong **main**, vì vậy chương trình tiếp tục và in dòng thông báo cuối.
+1. **unsafe(List.of("safe"))** receives a runtime array whose component type is **List**.
+2. **Object[] alias = lists** creates another reference to the same array; it does not copy the array.
+3. **alias[0] = List.of(42)** is accepted at runtime because **List.of(42)** is a **List** object. The runtime does not check the generic argument **String** or **Integer**.
+4. The expression **lists[0].get(0)** is treated by the compiler as returning **String**. When the actual object is an **Integer**, the cast to **String** fails.
+5. The exception is caught in **main**, so the program continues and prints the final line.
 
-Heap pollution không nhất thiết gây lỗi ngay tại câu lệnh làm sai dữ liệu. Lỗi có thể chỉ xuất hiện về sau, tại nơi dữ liệu được đọc và cast.
+Heap pollution does not necessarily fail right at the statement that corrupts the data. The failure may appear only later, where the data is read and cast.
 
-## 5. @SafeVarargs cam kết điều gì?
+## 5. What does @SafeVarargs commit to?
 
-**@SafeVarargs** là annotation chuẩn của Java dành cho khai báo constructor hoặc phương thức varargs. Nó thể hiện rằng tác giả cam kết cách triển khai không thực hiện thao tác gây heap pollution thông qua tham số varargs không reifiable.
+**@SafeVarargs** is a standard Java annotation for varargs constructor or method declarations. It expresses that the author commits that the implementation performs no operations causing heap pollution through the non-reifiable varargs parameter.
 
-Ví dụ sau là một cách dùng an toàn: phương thức chỉ đọc từng phần tử, xử lý phần tử rồi không thay đổi hoặc để lộ mảng varargs.
+The following example is a safe usage: the method only reads each element, processes it, and neither mutates nor exposes the varargs array.
 
 ```java
 @SafeVarargs
@@ -170,17 +170,17 @@ static <T> void printAll(T... values) {
 }
 ```
 
-### Những nơi được phép dùng annotation
+### Where the annotation is permitted
 
-**@SafeVarargs** chỉ áp dụng cho constructor hoặc phương thức có tham số varargs. Với phương thức, khai báo phải là một trong các trường hợp:
+**@SafeVarargs** applies only to constructors or methods with a varargs parameter. For methods, the declaration must be one of the following:
 
-- **static**: không thể bị override theo cơ chế phương thức instance.
-- **final**: lớp con không thể override phương thức.
-- **private**: phương thức không thể bị override.
+- **static**: cannot be overridden via instance method dispatch.
+- **final**: subclasses cannot override the method.
+- **private**: the method cannot be overridden.
 
-Constructor cũng có thể dùng annotation này vì constructor không phải phương thức được override. Từ Java 9, private instance method được phép dùng **@SafeVarargs**; quy tắc này vẫn áp dụng trong các phiên bản Java hiện đại.
+Constructors can also use this annotation because constructors are not overridden methods. Starting from Java 9, private instance methods are allowed to use **@SafeVarargs**; this rule remains in effect in modern Java versions.
 
-Ví dụ về private instance method:
+Example of a private instance method:
 
 ```java
 class Logger {
@@ -193,48 +193,48 @@ class Logger {
 }
 ```
 
-Một phương thức instance có thể bị override và không phải **final** hoặc **private** không được gắn **@SafeVarargs**. Trình biên dịch báo lỗi nếu annotation được dùng trên khai báo không đủ điều kiện.
+An instance method that can be overridden and is neither **final** nor **private** cannot be annotated with **@SafeVarargs**. The compiler reports an error if the annotation is used on an ineligible declaration.
 
-### Annotation không tự làm mã an toàn
+### The annotation does not make code safe by itself
 
-**@SafeVarargs** không:
+**@SafeVarargs** does not:
 
-- Thay đổi kiểu mảng runtime hoặc khôi phục thông tin generic đã bị xóa.
-- Tự động sao chép mảng varargs.
-- Chặn phép ghi sai kiểu qua một alias như **Object[]**.
-- Kiểm tra toàn bộ logic phương thức để chứng minh cam kết luôn đúng.
-- Ngăn **ClassCastException** nếu phần thân phương thức vẫn tạo ra heap pollution.
+- Change the runtime array type or restore erased generic information.
+- Automatically copy the varargs array.
+- Block wrongly typed writes through an alias such as **Object[]**.
+- Verify the entire method logic to prove the commitment always holds.
+- Prevent **ClassCastException** if the method body still creates heap pollution.
 
-Annotation cho phép trình biên dịch bỏ qua các cảnh báo unchecked liên quan tới việc truyền tham số varargs cho khai báo đã được cam kết an toàn. Nếu cam kết sai, chương trình vẫn có thể gặp lỗi runtime. Một số cảnh báo **-Xlint:varargs** về thao tác nguy hiểm ngay bên trong thân phương thức vẫn có thể xuất hiện.
+The annotation lets the compiler suppress unchecked warnings related to passing varargs arguments to a declaration committed as safe. If the commitment is false, the program can still encounter runtime failures. Some **-Xlint:varargs** warnings about dangerous operations directly inside the method body may still appear.
 
-## 6. Cách viết phương thức varargs an toàn
+## 6. How to write safe varargs methods
 
-Khi dùng kiểu phần tử non-reifiable như **T** hoặc **List<String>**, hãy kiểm soát chặt cách sử dụng mảng varargs.
+When using a non-reifiable element type such as **T** or **List<String>**, tightly control how the varargs array is used.
 
-### Nên làm
+### Do
 
-- Đọc từng phần tử bằng kiểu generic đã khai báo.
-- Xử lý phần tử mà không thay đổi vị trí phần tử trong mảng varargs.
-- Không để lộ tham chiếu tới mảng cho mã bên ngoài.
-- Nếu cần lưu dữ liệu, tạo collection mới và sao chép từng phần tử vào collection đó.
-- Chỉ thêm **@SafeVarargs** sau khi đã kiểm tra toàn bộ thân phương thức và các phương thức được gọi bên trong.
+- Read each element using the declared generic type.
+- Process elements without changing element slots in the varargs array.
+- Do not expose a reference to the array to external code.
+- If data needs to be stored, create a new collection and copy each element into it.
+- Only add **@SafeVarargs** after inspecting the entire method body and the methods called inside it.
 
-### Tránh làm
+### Avoid
 
-- Gán mảng varargs vào **Object[]** rồi ghi đối tượng không bảo đảm tương thích với kiểu generic.
-- Ép kiểu unchecked hoặc dùng raw type để đưa phần tử sai kiểu vào mảng.
-- Trả trực tiếp mảng varargs cho bên gọi.
-- Lưu mảng varargs để dùng ở nơi khác có thể thay đổi nó.
-- Truyền mảng cho phương thức khác mà không biết phương thức đó có ghi hoặc làm lộ mảng hay không.
-- Gắn **@SafeVarargs** chỉ để che cảnh báo mà không kiểm tra hành vi thực tế.
+- Assigning the varargs array to **Object[]** and writing objects not guaranteed to be compatible with the generic type.
+- Using unchecked casts or raw types to insert wrongly typed elements into the array.
+- Returning the varargs array directly to the caller.
+- Storing the varargs array for use elsewhere where it might be mutated.
+- Passing the array to another method without knowing whether that method writes to or exposes the array.
+- Adding **@SafeVarargs** just to silence warnings without verifying actual behavior.
 
-Đặc biệt, **Arrays.asList(values)** tạo một list có kích thước cố định nhưng được backing bởi chính mảng truyền vào. Nếu trả list này ra ngoài, bên nhận vẫn có thể thay đổi phần tử và tác động tới mảng varargs ban đầu. Khi cần trả về dữ liệu độc lập, hãy tạo bản sao collection phù hợp thay vì để lộ mảng.
+In particular, **Arrays.asList(values)** creates a fixed-size list backed by the passed-in array itself. If this list is returned outside, the receiver can still mutate elements and affect the original varargs array. When returning independent data, create an appropriate collection copy instead of exposing the array.
 
-## 7. Khi nào nên dùng List<T> thay cho generic varargs?
+## 7. When should you use List<T> instead of generic varargs?
 
-Varargs thuận tiện khi API thực sự nhận một số lượng đối số nhỏ, thường được truyền trực tiếp tại chỗ. Tuy nhiên, nếu dữ liệu bản chất là một tập hợp generic, tham số **List<T>** hoặc **Collection<T>** thường biểu đạt ý định rõ hơn và tránh việc tạo mảng generic varargs.
+Varargs is convenient when an API genuinely accepts a small number of arguments, usually passed inline at the call site. However, if the data is inherently a generic collection, a **List<T>** or **Collection<T>** parameter usually expresses intent more clearly and avoids creating a generic varargs array.
 
-Ví dụ:
+Example:
 
 ```java
 static <T> void processAll(List<T> values) {
@@ -244,51 +244,51 @@ static <T> void processAll(List<T> values) {
 }
 ```
 
-Lời gọi:
+Call:
 
 ```java
 processAll(List.of("Java", "Generic", "Varargs"));
 ```
 
-Không cần annotation **@SafeVarargs** vì phương thức không có tham số varargs.
+No **@SafeVarargs** annotation is needed because the method has no varargs parameter.
 
-Nếu API cần cú pháp gọi thuận tiện như **processAll(a, b, c)**, có thể giữ varargs, nhưng phải xác định rõ phương thức có thật sự an toàn với mảng generic được tạo tại call site hay không.
+If the API needs convenient call syntax such as **processAll(a, b, c)**, you can keep varargs, but you must verify clearly whether the method is truly safe with the generic array created at the call site.
 
-## 8. Phân biệt @SafeVarargs và @SuppressWarnings
+## 8. Distinguishing @SafeVarargs and @SuppressWarnings
 
-Hai annotation có mục đích khác nhau:
+The two annotations serve different purposes:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| **@SafeVarargs** | Cam kết rằng triển khai varargs là an toàn đối với heap pollution; được dùng trên constructor hoặc phương thức varargs đủ điều kiện |
-| **@SuppressWarnings("unchecked")** | Yêu cầu trình biên dịch không hiển thị cảnh báo unchecked trong phạm vi được gắn annotation |
+| **@SafeVarargs** | Commits that the varargs implementation is safe against heap pollution; used on eligible varargs constructors or methods |
+| **@SuppressWarnings("unchecked")** | Instructs the compiler not to display unchecked warnings within the annotated scope |
 
-**@SuppressWarnings("unchecked")** chỉ kiểm soát cảnh báo. Nó không phải bằng chứng rằng một thao tác generic là an toàn và không thay đổi hành vi runtime.
+**@SuppressWarnings("unchecked")** only controls warnings. It is not proof that a generic operation is safe and does not change runtime behavior.
 
-Không nên thay **@SafeVarargs** bằng **@SuppressWarnings("unchecked")** chỉ để làm sạch output biên dịch. Trước tiên phải xác định nguyên nhân cảnh báo và sửa cách dùng mảng hoặc kiểu dữ liệu nếu có nguy cơ heap pollution.
+You should not replace **@SafeVarargs** with **@SuppressWarnings("unchecked")** merely to clean up compiler output. First identify the cause of the warning and fix the array or data type usage if there is a heap pollution risk.
 
-## 9. Các lỗi và hiểu nhầm thường gặp
+## 9. Common mistakes and misconceptions
 
-1. **Cho rằng generic varargs luôn an toàn vì compiler cho phép khai báo**: trình biên dịch có thể phát cảnh báo vì runtime không kiểm tra đầy đủ tham số generic của mảng.
-2. **Cho rằng @SafeVarargs ngăn heap pollution**: annotation chỉ là cam kết và cơ chế xử lý cảnh báo; mã triển khai vẫn có thể sai.
-3. **Nghĩ Object[] alias = values tạo bản sao**: phép gán chỉ tạo thêm một tham chiếu tới cùng mảng.
-4. **Nghĩ phép ghi List<Integer> vào List[] phải bị chặn**: runtime chỉ thấy component type List, nên phép ghi có thể thành công.
-5. **Không hiểu vì sao lỗi xuất hiện tại lệnh đọc**: cast do generic type erasure có thể thất bại sau khi dữ liệu đã bị làm sai ở một vị trí trước đó.
-6. **Dùng @SafeVarargs trên phương thức có thể bị override**: phương thức instance phải là final hoặc private; phương thức static cũng đủ điều kiện.
-7. **Để lộ mảng varargs qua giá trị trả về hoặc collection backing**: bên nhận có thể sửa mảng sau khi phương thức đã kiểm tra dữ liệu.
-8. **Dùng raw type hoặc unchecked cast để né cảnh báo**: các thao tác này làm mất kiểm tra kiểu ở compile time và có thể đưa dữ liệu không phù hợp vào mảng.
+1. **Assuming generic varargs is always safe because the compiler allows the declaration**: the compiler may emit warnings because the runtime cannot fully check the array's generic arguments.
+2. **Assuming @SafeVarargs prevents heap pollution**: the annotation is only a commitment and warning-handling mechanism; the implementation code can still be wrong.
+3. **Thinking Object[] alias = values creates a copy**: the assignment only creates another reference to the same array.
+4. **Thinking writing List<Integer> into List[] must be blocked**: the runtime only sees the component type List, so the write can succeed.
+5. **Not understanding why the error appears at the read statement**: casts introduced by generic type erasure can fail after the data was corrupted at an earlier location.
+6. **Using @SafeVarargs on an overridable method**: an instance method must be final or private; static methods are also eligible.
+7. **Exposing the varargs array via return value or backing collection**: the receiver can modify the array after the method has validated the data.
+8. **Using raw types or unchecked casts to dodge warnings**: these operations bypass compile-time type checking and can introduce incompatible data into the array.
 
-## 10. Quy trình kiểm tra khi viết API generic varargs
+## 10. Checklist when writing generic varargs APIs
 
-1. Xác định kiểu phần tử có reifiable hay không. Nếu là **T**, **List<String>** hoặc kiểu generic có tham số cụ thể, xem xét nguy cơ trước tiên.
-2. Xác định phương thức có nhận mảng được tạo tại call site hay có thể nhận mảng có sẵn từ người gọi.
-3. Kiểm tra xem thân phương thức có ghi vào mảng, ép kiểu unchecked, lưu mảng, trả mảng hoặc truyền mảng cho mã khác có thể thay đổi nó không.
-4. Nếu có thể biểu đạt API bằng **List<T>** hoặc **Collection<T>**, cân nhắc dùng collection.
-5. Chỉ thêm **@SafeVarargs** khi đã chứng minh bằng cách đọc mã rằng triển khai không tạo heap pollution.
-6. Biên dịch với **javac -Xlint:unchecked** và xem cả cảnh báo ở khai báo lẫn nơi gọi. Sau đó chạy ví dụ hoặc test để kiểm tra hành vi thực tế.
+1. Determine whether the element type is reifiable. If it is **T**, **List<String>**, or a generic type with concrete type arguments, assess the risk first.
+2. Determine whether the method receives an array created at the call site or may receive an existing array from the caller.
+3. Check whether the method body writes into the array, performs unchecked casts, stores the array, returns the array, or passes it to other code that might mutate it.
+4. If the API can be expressed with **List<T>** or **Collection<T>**, consider using a collection.
+5. Only add **@SafeVarargs** once you have proven by reading the code that the implementation creates no heap pollution.
+6. Compile with **javac -Xlint:unchecked** and inspect warnings at both the declaration and call sites. Then run examples or tests to verify actual behavior.
 
-## Kết luận
+## Conclusion
 
-Varargs được triển khai dựa trên mảng. Khi kiểu phần tử là generic non-reifiable, type erasure khiến runtime không thể kiểm tra đầy đủ tham số kiểu của từng phần tử. Nếu mảng bị thay đổi qua alias hoặc bị để lộ, heap pollution có thể xảy ra và gây **ClassCastException** ở thời điểm đọc dữ liệu.
+Varargs is implemented on top of arrays. When the element type is a non-reifiable generic type, type erasure prevents the runtime from fully verifying the type arguments of individual elements. If the array is modified via an alias or exposed, heap pollution can occur and cause a **ClassCastException** when data is read.
 
-**@SafeVarargs** là cam kết của người viết API rằng việc sử dụng tham số varargs an toàn. Hãy chỉ dùng annotation sau khi đã kiểm soát việc đọc, ghi và chia sẻ mảng; nếu dữ liệu là một tập hợp generic, **List<T>** hoặc **Collection<T>** thường là lựa chọn rõ ràng hơn.
+**@SafeVarargs** is an API author's commitment that the varargs parameter is used safely. Only apply the annotation after controlling how the array is read, written, and shared; if the data is a generic collection, **List<T>** or **Collection<T>** is often a clearer choice.

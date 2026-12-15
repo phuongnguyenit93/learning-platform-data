@@ -1,37 +1,37 @@
-# Đọc class file
+# Reading Class Files
 
-## Xử lý dữ liệu đầu vào sai hoặc phiên bản không hỗ trợ
+## Handling Malformed Input Data or Unsupported Versions
 
-Khi đọc một file `.class`, cần phân biệt ít nhất ba tình huống: dữ liệu không đúng cấu trúc class file, class file dùng phiên bản mà runtime hiện tại không hỗ trợ, và bytecode có lỗi kiểm tra verifier. Các tình huống này xuất hiện ở những bước khác nhau và không dùng chung một loại exception.
+When reading a `.class` file, distinguish at least three scenarios: data that does not conform to class-file structure, a class file using a version unsupported by the current runtime, and bytecode that fails verifier checks. These scenarios occur at different stages and do not share a single exception type.
 
-Trên JDK 24 trở lên, nên dùng **Class-File API công khai** trong `java.lang.classfile`. API đã ổn định từ Java 24 theo [JEP 484](https://openjdk.org/jeps/484), vì vậy dùng được trên JDK 24–27 mà không bật preview. Java 23 chỉ là lần preview thứ hai của API này ([JEP 466](https://openjdk.org/jeps/466)); không dùng các chữ ký preview cũ cho mã hiện tại.
+On JDK 24 and later, use the **public Class-File API** in `java.lang.classfile`. The API has been stable since Java 24 under [JEP 484](https://openjdk.org/jeps/484), so it works on JDK 24–27 without enabling preview. Java 23 was only the second preview of this API ([JEP 466](https://openjdk.org/jeps/466)); do not use old preview signatures in current code.
 
-### Phân biệt lỗi đọc, lỗi định dạng và lỗi nạp class
+### Distinguishing Read Errors, Format Errors, and Class-Loading Errors
 
-| Tình huống | Khi dùng Class-File API | Khi JVM nạp class |
+| Scenario | When Using the Class-File API | When the JVM Loads the Class |
 |---|---|---|
-| File không đọc được, không có quyền hoặc đường dẫn sai | `IOException` từ thao tác file hoặc `parse(Path)` | Chưa đến bước nạp class. |
-| Header sai, file bị cắt, constant pool/attribute không hợp lệ | `ClassFile.parse(...)` ném `IllegalArgumentException`; do parse lazy, accessor của `ClassModel` cũng có thể ném lỗi này | Thường là `ClassFormatError`. |
-| Major/minor version không được runtime hỗ trợ | `ClassFile.parse(...)` ném `IllegalArgumentException`; cần đọc header để phân loại nguyên nhân cụ thể | `UnsupportedClassVersionError`, là lớp con của `ClassFormatError`. |
-| Bytecode vi phạm quy tắc kiểm tra kiểu hoặc cấu trúc lệnh | `ClassFile.verify(...)` trả về danh sách `VerifyError` tìm được | JVM ném `VerifyError` khi xác minh class. |
-| Thiếu dependency hoặc tham chiếu không thể liên kết | Không phải lỗi đọc cấu trúc đơn thuần; có thể cần phân tích constant pool và dependency | Có thể phát sinh lỗi liên kết như `NoClassDefFoundError` hoặc các `LinkageError` khác. |
+| File unreadable, permission denied, or invalid path | `IOException` from file operations or `parse(Path)` | Class loading has not been reached. |
+| Invalid header, truncated file, invalid constant pool/attribute | `ClassFile.parse(...)` throws `IllegalArgumentException`; due to lazy parsing, `ClassModel` accessors can also throw this error | Typically `ClassFormatError`. |
+| Major/minor version unsupported by the runtime | `ClassFile.parse(...)` throws `IllegalArgumentException`; read the header to classify the specific cause | `UnsupportedClassVersionError`, a subclass of `ClassFormatError`. |
+| Bytecode violates type-checking or instruction-structure rules | `ClassFile.verify(...)` returns a list of `VerifyError` instances found | JVM throws `VerifyError` when verifying the class. |
+| Missing dependency or unlinkable reference | Not merely a structural read error; may require constant-pool and dependency analysis | May trigger linkage errors such as `NoClassDefFoundError` or other `LinkageError`s. |
 
-Điểm quan trọng: **Class-File API không ném `ClassFormatError` hay `UnsupportedClassVersionError` để báo lỗi từ `parse`**. Hai loại error đó thuộc đường nạp class của JVM. Với API đọc file, exception được công bố cho dữ liệu sai định dạng hoặc version không hỗ trợ là `IllegalArgumentException`.
+Key point: **the Class-File API does not throw `ClassFormatError` or `UnsupportedClassVersionError` to report errors from `parse`**. Those two error types belong to the JVM class-loading path. For the file-reading API, the published exception for malformed data or unsupported versions is `IllegalArgumentException`.
 
-### Nhận diện header và class-file version
+### Identifying the Header and Class-File Version
 
-Theo JVMS §4.1, phần đầu của một class file có cấu trúc:
+According to JVMS §4.1, the beginning of a class file has the structure:
 
-| Offset | Kích thước | Trường | Ý nghĩa |
+| Offset | Size | Field | Meaning |
 |---:|---:|---|---|
-| 0 | 4 byte | `magic` | Luôn là `0xCAFEBABE`, nhận diện class file. |
-| 4 | 2 byte | `minor_version` | Phiên bản phụ. |
-| 6 | 2 byte | `major_version` | Phiên bản chính. |
-| 8 | 2 byte | `constant_pool_count` | Số lượng mục constant pool cộng một. |
+| 0 | 4 bytes | `magic` | Always `0xCAFEBABE`, identifying a class file. |
+| 4 | 2 bytes | `minor_version` | Minor version. |
+| 6 | 2 bytes | `major_version` | Major version. |
+| 8 | 2 bytes | `constant_pool_count` | Number of constant pool entries plus one. |
 
-Các trường nhiều byte được lưu theo thứ tự big-endian. Vì vậy, khi đọc header thủ công bằng `ByteBuffer`, phải đặt `ByteOrder.BIG_ENDIAN` và dùng chuyển đổi unsigned cho hai trường `u2`.
+Multi-byte fields are stored in big-endian order. Therefore, when reading the header manually with `ByteBuffer`, set `ByteOrder.BIG_ENDIAN` and use unsigned conversion for the two `u2` fields.
 
-Major version thường gặp:
+Common major versions:
 
 | Java | Major version |
 |---|---:|
@@ -41,18 +41,18 @@ Major version thường gặp:
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-Java 27 hỗ trợ major version từ 45 đến 71. Không nên viết cứng `71` làm giới hạn cho mọi runtime. Dùng `ClassFile.latestMajorVersion()` để lấy major version mới nhất mà runtime đang chạy hỗ trợ; `ClassFile.latestMinorVersion()` trả về minor version thông thường mới nhất. API cũng cung cấp `ClassFile.MAGIC_NUMBER`, `ClassFile.JAVA_27_VERSION` và `ClassFile.PREVIEW_MINOR_VERSION`.
+Java 27 supports major versions from 45 to 71. Do not hard-code `71` as the limit for all runtimes. Use `ClassFile.latestMajorVersion()` to obtain the latest major version supported by the running runtime; `ClassFile.latestMinorVersion()` returns the latest normal minor version. The API also provides `ClassFile.MAGIC_NUMBER`, `ClassFile.JAVA_27_VERSION`, and `ClassFile.PREVIEW_MINOR_VERSION`.
 
-Với class file từ Java 12 trở lên (major từ 56), `minor_version` hợp lệ là `0` hoặc `65535`:
+For class files from Java 12 onward (major 56 and above), valid `minor_version` values are `0` or `65535`:
 
-- `0`: class file thông thường.
-- `65535`: class file phụ thuộc preview features của đúng bản Java có major version tương ứng.
+- `0`: regular class file.
+- `65535`: class file depending on preview features of the Java release matching its major version.
 
-Ví dụ, class file `71.65535` phụ thuộc preview features của Java 27. JVM chỉ được nạp file này trên Java 27 khi preview được bật. Class file preview của bản cũ hơn, chẳng hạn `67.65535` từ Java 23, không thể nạp trên Java 27 kể cả khi bật `--enable-preview`, vì preview được gắn với đúng release. Đây là quy tắc của JVM; việc Class-File API có đọc được hay không còn phụ thuộc version mà parser hiện tại hỗ trợ.
+For example, class file `71.65535` depends on Java 27 preview features. The JVM may load this file only on Java 27 with preview enabled. A preview class file from an older release, such as `67.65535` from Java 23, cannot be loaded on Java 27 even with `--enable-preview` enabled, because preview features are tied to a specific release. This is a JVM rule; whether the Class-File API can parse it also depends on the versions supported by the current parser.
 
-### Dùng Class-File API để parse an toàn
+### Using the Class-File API for Safe Parsing
 
-`ClassFile.of()` tạo context đọc class file. `parse(byte[])` đọc từ mảng byte; `parse(Path)` đọc trực tiếp từ đường dẫn và khai báo `IOException` cho lỗi I/O. Cả hai có thể ném `IllegalArgumentException` nếu file sai định dạng hoặc version không được runtime hỗ trợ.
+`ClassFile.of()` creates a context for reading class files. `parse(byte[])` reads from a byte array; `parse(Path)` reads directly from a path and declares `IOException` for I/O failures. Both can throw `IllegalArgumentException` if the file is malformed or its version is unsupported by the runtime.
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -74,13 +74,13 @@ public class ReadClass {
 }
 ```
 
-Tên lớp trong `ClassEntry.asInternalName()` dùng dấu `/` để phân cách package, ví dụ `java/lang/String`. Đây là binary name ở dạng nội bộ của class file, không phải dạng tên Java có dấu chấm.
+Class names from `ClassEntry.asInternalName()` use `/` to separate packages, such as `java/lang/String`. This is the internal class-file form of a binary name, not the dotted Java name.
 
-### Parse có tính lazy: bắt lỗi quanh cả quá trình truy cập
+### Parsing Is Lazy: Catch Errors Around the Entire Access Phase
 
-Class-File API không nhất thiết giải mã toàn bộ nội dung ngay trong lời gọi `parse`. Các phần như constant pool entry, attribute và instruction có thể được đọc khi ứng dụng truy cập chúng. Vì vậy, đoạn code chỉ bắt `IllegalArgumentException` quanh `parse` có thể bỏ sót lỗi xuất hiện ở `model.methods()`, `method.methodName()` hoặc lúc đọc bytecode.
+The Class-File API does not necessarily decode all contents during the `parse` call. Parts such as constant pool entries, attributes, and instructions may be read when the application accesses them. Therefore, code that catches `IllegalArgumentException` only around `parse` can miss errors occurring in `model.methods()`, `method.methodName()`, or while reading bytecode.
 
-Hãy đặt cả thao tác parse và phần duyệt model trong cùng vùng xử lý lỗi:
+Place both parsing and model traversal inside the same error-handling scope:
 
 ```java
 try {
@@ -92,16 +92,16 @@ try {
         System.out.println(className + "#" + methodName);
     }
 } catch (IllegalArgumentException ex) {
-    System.err.println("Class file sai định dạng hoặc version không được hỗ trợ: "
+    System.err.println("Malformed class file or unsupported version: "
         + ex.getMessage());
 }
 ```
 
-Tài liệu API cũng lưu ý rằng lỗi parse lazy có thể xuất hiện ở bất kỳ accessor nào trong cây model. Ví dụ, lấy được một instruction object chưa đảm bảo operand của instruction đó hợp lệ; lỗi constant pool index có thể chỉ xuất hiện khi gọi accessor lấy operand.
+The API documentation also notes that lazy parse errors can occur in any accessor across the model tree. For example, obtaining an instruction object does not guarantee its operands are valid; a constant pool index error might only appear when calling an accessor to retrieve the operand.
 
-### Kiểm tra dữ liệu trước khi parse
+### Validating Data Before Parsing
 
-Nếu class file đến từ upload, artifact bên ngoài hoặc nguồn không tin cậy, nên kiểm tra kích thước và header trước khi parse. `Files.readAllBytes()` có thể cấp phát bộ nhớ theo kích thước file; một file quá lớn có thể gây áp lực bộ nhớ trước khi parser kịp báo lỗi. Ví dụ dưới đây giới hạn số byte đọc vào bộ nhớ, kiểm tra header và dùng API version động.
+If class files arrive from uploads, external artifacts, or untrusted sources, check the size and header before parsing. `Files.readAllBytes()` can allocate memory proportional to the file size; an oversized file can cause memory pressure before the parser reports an error. The example below bounds the number of bytes read into memory, validates the header, and uses the dynamic version API.
 
 ```java
 import java.io.IOException;
@@ -124,29 +124,29 @@ record ClassSummary(
 ) { }
 
 public class SafeClassReader {
-    // Giới hạn của ứng dụng; chọn theo loại artifact thực tế.
+    // Application limit; choose according to actual artifact types.
     private static final int MAX_CLASS_BYTES = 16 * 1024 * 1024;
 
     static byte[] readBounded(Path path) throws IOException {
         try (InputStream in = Files.newInputStream(path)) {
             byte[] bytes = in.readNBytes(MAX_CLASS_BYTES + 1);
             if (bytes.length > MAX_CLASS_BYTES) {
-                throw new IOException("Class file vượt giới hạn kích thước");
+                throw new IOException("Class file exceeds size limit");
             }
             return bytes;
         }
     }
 
     static ClassHeader readHeader(byte[] bytes) throws IOException {
-        // Header cố định gồm magic, minor, major và constant_pool_count.
+        // Fixed header consists of magic, minor, major, and constant_pool_count.
         if (bytes.length < 10) {
-            throw new IOException("Class file bị cắt trước khi hoàn tất header");
+            throw new IOException("Class file truncated before header completes");
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
         int magic = buffer.getInt();
         if (magic != ClassFile.MAGIC_NUMBER) {
-            throw new IOException("Magic number không phải 0xCAFEBABE");
+            throw new IOException("Magic number is not 0xCAFEBABE");
         }
 
         int minor = Short.toUnsignedInt(buffer.getShort());
@@ -160,25 +160,25 @@ public class SafeClassReader {
         int latestMajor = ClassFile.latestMajorVersion();
 
         if (major < ClassFile.JAVA_1_VERSION) {
-            throw new IOException("Major version không hợp lệ: " + major);
+            throw new IOException("Invalid major version: " + major);
         }
         if (major > latestMajor) {
-            throw new IOException("Class file cần JDK mới hơn: major=" + major
-                + ", runtime hỗ trợ đến " + latestMajor);
+            throw new IOException("Class file requires a newer JDK: major=" + major
+                + ", runtime supports up to " + latestMajor);
         }
 
-        // Từ Java 12 (major 56), minor chỉ có thể là 0 hoặc 65535.
+        // From Java 12 (major 56), minor can only be 0 or 65535.
         if (major >= ClassFile.JAVA_12_VERSION
                 && minor != 0
                 && minor != ClassFile.PREVIEW_MINOR_VERSION) {
-            throw new IOException("Minor version không hợp lệ: " + minor);
+            throw new IOException("Invalid minor version: " + minor);
         }
 
         if (major >= ClassFile.JAVA_12_VERSION
                 && minor == ClassFile.PREVIEW_MINOR_VERSION
                 && major < latestMajor) {
-            System.err.println("Cảnh báo: class file dùng preview của release cũ; "
-                + "JVM hiện tại không thể nạp nó.");
+            System.err.println("Warning: class file uses preview of an older release; "
+                + "the current JVM cannot load it.");
         }
     }
 
@@ -199,8 +199,8 @@ public class SafeClassReader {
             return new ClassSummary(name, header.major(), header.minor(), methods);
         } catch (IllegalArgumentException ex) {
             throw new IOException(
-                "Không parse được class file: dữ liệu có thể bị hỏng "
-                    + "hoặc version không được parser hỗ trợ",
+                "Unable to parse class file: data may be corrupted "
+                    + "or version unsupported by parser",
                 ex
             );
         }
@@ -218,121 +218,121 @@ public class SafeClassReader {
             System.out.println("Version: " + summary.major() + "." + summary.minor());
             summary.methods().forEach(name -> System.out.println("Method: " + name));
         } catch (IOException ex) {
-            System.err.println("Không đọc được class file: " + ex.getMessage());
+            System.err.println("Failed to read class file: " + ex.getMessage());
         }
     }
 }
 ```
 
-Giới hạn 16 MiB trong ví dụ là chính sách của ứng dụng, không phải giới hạn của JVMS. Hãy điều chỉnh theo kích thước artifact hợp lệ trong hệ thống. Nếu cần xử lý file rất lớn hoặc luồng dữ liệu từ mạng, dùng cơ chế đọc có giới hạn tương đương thay vì tải không kiểm soát toàn bộ dữ liệu vào heap.
+The 16 MiB limit in this example is an application policy, not a JVMS limit. Adjust it based on valid artifact sizes in your system. If you need to process very large files or network streams, use an equivalent bounded-reading mechanism instead of loading unbounded data onto the heap.
 
-`checkVersion` chỉ kiểm tra header cơ bản. Nó không thay thế parser: constant pool, attribute, descriptor và bytecode vẫn cần được Class-File API kiểm tra. `ClassFile.latestMajorVersion()` thay đổi theo runtime; trên JDK 27, giá trị là `71`. Không nên dùng một hằng số cố định làm ngưỡng cho chương trình chạy trên nhiều JDK.
+`checkVersion` only checks the basic header. It does not replace the parser: the constant pool, attributes, descriptors, and bytecode still need to be checked by the Class-File API. `ClassFile.latestMajorVersion()` varies by runtime; on JDK 27, its value is `71`. Do not hard-code a fixed constant as the threshold for a program running across multiple JDKs.
 
-### Phân loại preview class file
+### Classifying Preview Class Files
 
-`ClassFile.PREVIEW_MINOR_VERSION` có giá trị `65535`. Khi major từ 56 trở lên, minor `65535` đánh dấu class file phụ thuộc preview của release tương ứng.
+`ClassFile.PREVIEW_MINOR_VERSION` has the value `65535`. When major is 56 or higher, minor `65535` marks a class file depending on preview features of the corresponding release.
 
-| Header | Ý nghĩa trên JDK 27 | Có thể nạp bằng JDK 27? |
+| Header | Meaning on JDK 27 | Loadable by JDK 27? |
 |---|---|---|
-| `67.0` | Class file thông thường từ Java 23 | Có, nếu cấu trúc và bytecode hợp lệ. |
-| `67.65535` | Class file dùng preview Java 23 | Không, kể cả bật preview trên JDK 27. |
-| `71.0` | Class file thông thường Java 27 | Có, nếu cấu trúc và bytecode hợp lệ. |
-| `71.65535` | Class file phụ thuộc preview Java 27 | Chỉ khi chạy đúng JDK 27 và bật preview. |
-| `72.0` | Class file của release mới hơn JDK 27 | Không được JDK 27 hỗ trợ; cần runtime mới hơn. |
+| `67.0` | Regular class file from Java 23 | Yes, if structure and bytecode are valid. |
+| `67.65535` | Class file using Java 23 preview | No, even with preview enabled on JDK 27. |
+| `71.0` | Regular Java 27 class file | Yes, if structure and bytecode are valid. |
+| `71.65535` | Class file depending on Java 27 preview | Only when running on JDK 27 with preview enabled. |
+| `72.0` | Class file from a release newer than JDK 27 | Not supported by JDK 27; requires a newer runtime. |
 
-`ClassFile.latestMinorVersion()` không trả về `65535`, kể cả khi preview được bật. Đây là minor đặc biệt cho preview, không phải minor thông thường mới nhất. Với ứng dụng hỗ trợ nhiều JDK, hãy dùng `latestMajorVersion()` và `latestMinorVersion()` để kiểm tra runtime hiện tại, đồng thời xử lý riêng `PREVIEW_MINOR_VERSION`.
+`ClassFile.latestMinorVersion()` does not return `65535`, even when preview is enabled. It is a special minor version for preview, not the latest regular minor version. For applications supporting multiple JDKs, use `latestMajorVersion()` and `latestMinorVersion()` to inspect the current runtime, and handle `PREVIEW_MINOR_VERSION` separately.
 
-### Kiểm tra bytecode sau khi parse
+### Verifying Bytecode After Parsing
 
-Parse thành công có nghĩa là API có thể tạo model từ cấu trúc class file. Điều đó không đồng nghĩa mọi bytecode đều vượt qua kiểm tra verifier. Có thể dùng `ClassFile.verify(...)` để lấy các lỗi xác minh:
+Successful parsing means the API can construct a model from the class-file structure. It does not mean all bytecode passes verifier checks. You can use `ClassFile.verify(...)` to obtain verification errors:
 
 ```java
 import java.lang.classfile.ClassFile;
 import java.util.List;
 
-// bytes được lấy bằng hàm readBounded(...) ở ví dụ trước.
+// bytes obtained via readBounded(...) from the previous example.
 List<VerifyError> errors = ClassFile.of().verify(bytes);
 
 if (errors.isEmpty()) {
-    System.out.println("Không phát hiện lỗi verifier");
+    System.out.println("No verifier errors detected");
 } else {
     errors.forEach(error -> System.err.println(error.getMessage()));
 }
 ```
 
-`verify` trả về danh sách `VerifyError`; danh sách rỗng nghĩa là không phát hiện lỗi verifier. Nếu đầu vào sai định dạng hoặc version không được hỗ trợ, thao tác vẫn có thể ném `IllegalArgumentException`. Với file không tin cậy, hãy áp dụng giới hạn kích thước và kiểm tra header trước khi gọi `verify` như khi parse.
+`verify` returns a list of `VerifyError` instances; an empty list means no verifier errors were detected. If the input is malformed or has an unsupported version, the operation may still throw `IllegalArgumentException`. For untrusted files, apply size limits and header checks before calling `verify` just as when parsing.
 
-Format checking và bytecode verification là hai bước khác nhau trong JVMS. Format checking kiểm tra cấu trúc như độ dài attribute, constant pool index, file bị cắt hoặc có byte thừa ở cuối. Verification kiểm tra thêm các ràng buộc của bytecode, ví dụ loại dữ liệu trên operand stack, kiểu của biến cục bộ và đích nhảy. Đọc được tên method không chứng minh code của method đó an toàn hoặc có thể chạy thành công.
+Format checking and bytecode verification are two separate steps in the JVMS. Format checking validates structure such as attribute lengths, constant pool indices, truncated files, or trailing extra bytes. Verification additionally checks bytecode constraints such as types on the operand stack, local variable types, and branch targets. Being able to read a method's name does not prove its code is safe or can run successfully.
 
-### Khi JVM nạp class, exception khác với parser API
+### When the JVM Loads a Class, Exceptions Differ from the Parser API
 
-Nếu ứng dụng thực sự định nghĩa hoặc nạp class, JVM có các lỗi liên kết riêng:
+If an application actually defines or loads a class, the JVM has its own linkage errors:
 
 ```java
 try {
-    // Ví dụ minh họa đường nạp class; không dùng để phân tích file không tin cậy.
+    // Example illustrating the class-loading path; do not use to inspect untrusted files.
     Class<?> type = Class.forName("example.Plugin", false,
         Thread.currentThread().getContextClassLoader());
 } catch (UnsupportedClassVersionError ex) {
-    System.err.println("Class file được biên dịch cho JDK không tương thích");
+    System.err.println("Class file compiled for an incompatible JDK");
 } catch (ClassFormatError ex) {
-    System.err.println("Class file sai định dạng");
+    System.err.println("Malformed class file");
 } catch (VerifyError ex) {
-    System.err.println("Bytecode không vượt qua verifier");
+    System.err.println("Bytecode failed verification");
 } catch (LinkageError ex) {
-    System.err.println("Lỗi liên kết class: " + ex);
+    System.err.println("Class linkage error: " + ex);
 } catch (ClassNotFoundException ex) {
-    System.err.println("Không tìm thấy class: " + ex.getMessage());
+    System.err.println("Class not found: " + ex.getMessage());
 }
 ```
 
-`UnsupportedClassVersionError` là lớp con của `ClassFormatError`, vì vậy phải bắt nó trước `ClassFormatError` nếu cần thông báo riêng. `VerifyError` và các lỗi liên kết khác xảy ra ở các bước sau của quá trình nạp/link class. Đoạn code trên chỉ minh họa việc phân loại lỗi của JVM; để kiểm tra artifact đầu vào, hãy dùng Class-File API mà không nạp hoặc khởi tạo class.
+`UnsupportedClassVersionError` is a subclass of `ClassFormatError`, so catch it before `ClassFormatError` if you need a distinct message. `VerifyError` and other linkage errors occur in later stages of loading/linking a class. The snippet above only illustrates JVM error classification; to inspect input artifacts, use the Class-File API without loading or initializing classes.
 
-### Dùng `javap` để chẩn đoán nhanh
+### Using `javap` for Quick Diagnosis
 
-Khi cần xem nhanh thông tin file từ command line, `javap` là công cụ đi kèm JDK:
+When you need a quick look at file information from the command line, `javap` is a tool included with the JDK:
 
 ```bash
 javap -verbose Example.class
 ```
 
-Trong output, tìm `minor version`, `major version`, `Constant pool`, `this_class`, `super_class`, `interfaces`, `fields`, `methods` và các attribute. Với JDK 27, `major version: 71` tương ứng Java 27. Nếu `javap` báo class file version mới hơn tool đang chạy, hãy dùng `javap` từ JDK phù hợp để đọc file.
+In the output, look for `minor version`, `major version`, `Constant pool`, `this_class`, `super_class`, `interfaces`, `fields`, `methods`, and attributes. With JDK 27, `major version: 71` corresponds to Java 27. If `javap` reports that the class file version is newer than the tool running, use `javap` from a matching JDK to read the file.
 
-`javap` phù hợp cho kiểm tra thủ công và debug. Class-File API phù hợp khi cần tích hợp việc đọc, phân tích hoặc biến đổi class file vào chương trình Java. Không cần tự viết parser byte-by-byte cho toàn bộ constant pool và attribute khi API chuẩn đã hỗ trợ các cấu trúc này.
+`javap` is well suited for manual inspection and debugging. The Class-File API is well suited when you need to integrate class-file reading, analysis, or transformation into a Java program. There is no need to write a custom byte-by-byte parser for the constant pool and attributes when the standard API already supports these structures.
 
-### Lịch sử và trạng thái API
+### API History and Status
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
-| Java 22 | [JEP 457](https://openjdk.org/jeps/457) | Class-File API preview lần đầu. |
-| Java 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview lần thứ hai; API tiếp tục được điều chỉnh. |
-| Java 24 | [JEP 484](https://openjdk.org/jeps/484) | API được hoàn tất và trở thành API ổn định. |
-| Java 25–27 | Java SE API | `java.lang.classfile` tiếp tục là API công khai, ổn định; không cần `--enable-preview`. |
+| Java 22 | [JEP 457](https://openjdk.org/jeps/457) | Class-File API first preview. |
+| Java 23 | [JEP 466](https://openjdk.org/jeps/466) | Second preview; API continued to be refined. |
+| Java 24 | [JEP 484](https://openjdk.org/jeps/484) | API finalized and became stable. |
+| Java 25–27 | Java SE API | `java.lang.classfile` continues as a public, stable API; `--enable-preview` not required. |
 
-Vì API đã ổn định từ Java 24, mã mới nên dùng `java.lang.classfile` trên JDK 24 trở lên. Nếu ứng dụng bắt buộc chạy trên JDK 23, phiên bản API ở JDK 23 vẫn là preview và có chữ ký khác; cần tách riêng implementation theo phiên bản thay vì lấy ví dụ hiện tại rồi bật preview một cách máy móc.
+Because the API has been stable since Java 24, new code should use `java.lang.classfile` on JDK 24 or later. If an application must run on JDK 23, the API version in JDK 23 was still in preview with different signatures; maintain separate version-specific implementations rather than taking current examples and blindly enabling preview.
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Ví dụ `SafeClassReader.java` dùng Class-File API ổn định từ Java 24:
+The `SafeClassReader.java` example uses the stable Class-File API from Java 24:
 
 ```bash
 javac --release 24 SafeClassReader.java
 java SafeClassReader path/to/Example.class
 ```
 
-Trên JDK 27, thay `24` bằng `27`. Không cần `--enable-preview`; `java.lang.classfile` thuộc module `java.base`.
+On JDK 27, replace `24` with `27`. `--enable-preview` is not required; `java.lang.classfile` belongs to the `java.base` module.
 
-### Quy trình xử lý lỗi đề xuất
+### Recommended Error-Handling Workflow
 
-1. Giới hạn kích thước đầu vào trước khi đọc vào bộ nhớ; xử lý `IOException` riêng.
-2. Kiểm tra file đủ header, magic number đúng và đọc major/minor theo big-endian.
-3. So sánh major với `ClassFile.latestMajorVersion()`; nhận diện riêng minor `65535` để giải thích preview và quy tắc gắn với release.
-4. Gọi `ClassFile.of().parse(...)`; xử lý `IllegalArgumentException` cho cấu trúc sai hoặc version không được parser hiện tại hỗ trợ.
-5. Giữ phần truy cập `ClassModel`, constant pool, attribute và instruction trong cùng phạm vi xử lý lỗi vì parse là lazy.
-6. Nếu cần kiểm tra bytecode, gọi `ClassFile.verify(...)` và xử lý danh sách `VerifyError` riêng với lỗi parse.
-7. Chỉ nạp class khi hệ thống thực sự cần thực thi và đã có chính sách tin cậy, kiểm soát class loader và dependency phù hợp.
+1. Bound the input size before reading into memory; handle `IOException` separately.
+2. Verify the file has a complete header and the correct magic number, and read major/minor versions as big-endian.
+3. Compare major against `ClassFile.latestMajorVersion()`; recognize minor `65535` separately to account for preview and release-binding rules.
+4. Call `ClassFile.of().parse(...)`; handle `IllegalArgumentException` for malformed structures or versions unsupported by the current parser.
+5. Keep accesses to `ClassModel`, the constant pool, attributes, and instructions within the same error-handling scope because parsing is lazy.
+6. If bytecode checking is needed, call `ClassFile.verify(...)` and handle the `VerifyError` list separately from parse errors.
+7. Load a class only when the system genuinely needs to execute it and appropriate trust policies, class-loader isolation, and dependency controls are in place.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html)
 - [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html)

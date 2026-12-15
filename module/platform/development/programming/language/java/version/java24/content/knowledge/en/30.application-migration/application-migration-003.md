@@ -1,25 +1,25 @@
-# Xác minh framework, thư viện, annotation processor và agent hỗ trợ class-file 68
+# Verifying Frameworks, Libraries, Annotation Processors, and Agents Support Class-File 68
 
-## 1. Mục tiêu và hiện trạng hỗ trợ
+## 1. Objectives and Current Support Status
 
-Bài thuộc chương **Nâng cấp ứng dụng lên Java 24** của module `JAVA_VERSION_JAVA24`. Trọng tâm là kiểm tra **toàn bộ công cụ đọc, sinh hoặc sửa Java bytecode** khi ứng dụng chuyển sang JDK 24. Đối tượng cần đánh giá không chỉ là ứng dụng tự viết, mà còn có **framework, build tools, thư viện phụ thuộc bắc cầu, annotation processors, test instrumentation, Java agents và runtime cuối cùng**.
+This lesson belongs to the **Upgrading Applications to Java 24** chapter of module `JAVA_VERSION_JAVA24`. The focus is verifying **all tools that read, generate, or transform Java bytecode** when an application moves to JDK 24. What must be evaluated is not only application-authored code, but also **frameworks, build tools, transitive dependencies, annotation processors, test instrumentation, Java agents, and the final runtime**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Java 24 có class-file major version 68**, so sánh với Java 17/21/23/25/27 và nhận diện minor version liên quan preview.
-2. Phân biệt “JDK chạy được”, “trình biên dịch tạo được class-file 68”, “thư viện đọc/sửa được class-file 68” và “framework hỗ trợ Java 24” — **bốn cam kết khác nhau**.
-3. Kiểm kê dependency graph, tìm các công cụ chứa ASM/Byte Buddy/Javassist và kiểm tra độ tương thích của **Lombok, MapStruct, QueryDSL, Dagger, JaCoCo, Mockito, APM/profiling agents**.
-4. Cấu hình **annotation processing tường minh** theo thay đổi đã có từ JDK 23 và tránh lỗi code generation lặng lẽ không chạy.
-5. Đọc class-file version bằng `javap -verbose`, phân tích file header, kiểm tra multi-release/shaded/nested JAR.
-6. Cấu hình Maven/Gradle và CI để thử **JDK 24**, chạy tests/agents trên JDK thực tế sẽ triển khai, kiểm soát security và rollback.
+1. Explain that **Java 24 has class-file major version 68**, compare it with Java 17/21/23/25/27, and recognize preview-related minor versions.
+2. Distinguish "the JDK can run it", "the compiler can produce class-file 68", "a library can read/modify class-file 68", and "a framework supports Java 24" — **four different commitments**.
+3. Inventory the dependency graph, locate tools embedding ASM/Byte Buddy/Javassist, and verify compatibility for **Lombok, MapStruct, QueryDSL, Dagger, JaCoCo, Mockito, and APM/profiling agents**.
+4. Configure **explicit annotation processing** per the change introduced in JDK 23 and prevent code generation from silently failing to run.
+5. Read class-file versions via `javap -verbose`, parse file headers, and inspect multi-release/shaded/nested JARs.
+6. Configure Maven/Gradle and CI to test **JDK 24**, execute tests/agents on the actual deployment JDK, and manage security and rollback.
 
-> **Kiến thức hiện hành đến 29/11/2026:** **Class-file major 68 thuộc Java 24** (JVMS §4.1); Java 25 là 69, Java 26 là 70 và Java 27 là 71. **JDK 24 là bản non-LTS đã qua chu kỳ cập nhật thông thường**: dùng nó để hiểu/đánh giá cột mốc 68, nhưng sản phẩm nên chọn một **JDK còn được nhà cung cấp hỗ trợ** rồi lặp lại toàn bộ compatibility test. Các mốc phiên bản thư viện phía dưới là **ngưỡng bắt đầu hỗ trợ Java 24 được dự án chính thức công bố**, **không phải lời khuyên giữ nguyên những bản cũ ấy đến hiện tại**. Chọn bản vá còn được duy trì, lưu version/digest, kiểm thử hệ thống thực tế; với Java 25–27 cần đối chiếu tiếp class-file versions 69–71.
+> **Current knowledge as of 29/11/2026:** **Class-file major 68 belongs to Java 24** (JVMS §4.1); Java 25 is 69, Java 26 is 70, and Java 27 is 71. **JDK 24 is a non-LTS release past its normal update cycle**: use it to understand/evaluate the 68 milestone, while production should select a **vendor-supported JDK** and re-run the entire compatibility test suite. Library version milestones below represent the **initial versions officially announced to support Java 24**, **not advice to stay pinned on those old releases today**. Choose actively maintained patch versions, record version/digest, and test the real system; for Java 25–27, continue cross-checking class-file versions 69–71.
 
-Module Java 24 còn bao gồm Stream Gatherers, Class-File API, virtual threads, AOT và mật mã hậu lượng tử. Các tính năng ấy có thể làm build/runtime phức tạp hơn nhưng **không thay thế phép kiểm tra class-file 68**: một ASM/agent cũ vẫn có thể thất bại khi đọc bytecode của một class Java 24 dù business logic không dùng API Java 24 nào đặc biệt.
+The Java 24 module also covers Stream Gatherers, Class-File API, virtual threads, AOT, and post-quantum cryptography. Those features may make builds/runtimes more complex, yet **they do not replace verifying class-file 68**: an outdated ASM/agent can still fail parsing the bytecode of a Java 24 class even if business logic uses no special Java 24 APIs.
 
-## 2. Class-file version 68 nghĩa là gì?
+## 2. What Does Class-File Version 68 Mean?
 
-Một file `.class` bắt đầu bằng:
+A `.class` file begins with:
 
 ```text
 Byte 0..3:  CA FE BA BE      (magic)
@@ -28,7 +28,7 @@ Byte 6..7:  major_version    (unsigned short)
 ...
 ```
 
-Bảng theo Java Virtual Machine Specification:
+Table per the Java Virtual Machine Specification:
 
 | Java release | Major class-file version |
 |---|---:|
@@ -43,127 +43,127 @@ Bảng theo Java Virtual Machine Specification:
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-**Hai khả năng tương thích cần phân biệt:**
+**Two compatibility aspects to separate:**
 
-- **JVM runtime**: JDK 24 đọc được các class files hợp lệ ở phiên bản được nó hỗ trợ (tối đa major 68, tùy preview). Một runtime Java 21 **không thể** chạy file major 68: thường phát sinh `UnsupportedClassVersionError`.
-- **Bytecode library**: dù đang chạy trên JDK 24, một framework có ASM/Byte Buddy phiên bản cũ vẫn có thể ném `IllegalArgumentException: Unsupported class file major version 68`, hoặc lỗi biến đổi bytecode. **Nâng JVM không tự nâng các phiên bản ASM được đóng gói bên trong dependency.**
+- **JVM runtime**: JDK 24 reads valid class files up to its supported version (max major 68, depending on preview). A Java 21 runtime **cannot** run a major 68 file: this typically throws `UnsupportedClassVersionError`.
+- **Bytecode library**: even while running on JDK 24, a framework bundling an old ASM/Byte Buddy version can still throw `IllegalArgumentException: Unsupported class file major version 68` or fail bytecode transformation. **Upgrading the JVM does not automatically upgrade ASM versions embedded inside dependencies.**
 
-### 2.1. Minor version và preview
+### 2.1. Minor Version and Preview
 
-Từ class-file format hiện đại, **minor `0`** biểu thị file thường, còn **minor `65535`** có thể biểu thị file dùng preview features của Java release tương ứng.
+In the modern class-file format, **minor `0`** indicates a normal file, whereas **minor `65535`** can indicate a file using preview features of the corresponding Java release.
 
 ```text
 Class-file major=68, minor=0
-  -> Java 24 class file thường
+  -> Normal Java 24 class file
 
 Class-file major=68, minor=65535
-  -> Class file gắn với Java 24 preview features;
-     chỉ load khi chạy đúng Java 24 và bật --enable-preview.
+  -> Class file tied to Java 24 preview features;
+     loads only when running exact Java 24 with --enable-preview enabled.
 ```
 
-**Cực kỳ quan trọng:** Java 25 hoặc 27 có thể load class-file major 68 thường nhưng **không** thể chạy một **Java 24 preview class file 68.65535** như file bình thường bằng cách bật preview của Java mới. Preview bytecode bị ràng buộc **đúng release đã tạo ra nó**.
+**Critically important:** Java 25 or 27 can load normal class-file major 68, **but cannot** run a **Java 24 preview class file 68.65535** as a normal file by turning on preview in the newer Java version. Preview bytecode is bound to the **exact release that compiled it**.
 
-Không phải mọi chương trình được biên dịch với một tính năng ngôn ngữ hay API Java 24 đều tạo preview minor; `javac` chỉ đánh dấu preview theo quy tắc của chính feature và release. Cần **đọc minor thực tế**, không đoán qua tên source file.
+Not every program compiled with a Java 24 language feature or API receives a preview minor; `javac` marks preview only per the feature and release rules. You must **inspect the actual minor version**, not guess from source file names.
 
-### 2.2. Tách bytecode target khỏi JDK chạy build
+### 2.2. Separating Bytecode Target from the Build JDK
 
-Chạy trên JDK 24:
+Running on JDK 24:
 
 ```bash
 java --version
 javac --version
 
-# Tạo class file Java 24 (major 68):
+# Produce Java 24 class files (major 68):
 javac --release 24 -d out24 src/demo/Main.java
 
-# Dùng API của Java 21 và phát hành bytecode chạy trên Java 21
-# (chỉ khi source/dependencies tương thích):
+# Use Java 21 APIs and emit bytecode runnable on Java 21
+# (only when source/dependencies are compatible):
 javac --release 21 -d out21 src/demo/Main.java
 ```
 
-`--release 21` ràng buộc đồng thời **ngữ pháp nguồn, API chuẩn Java có thể sử dụng và class-file target**, chặt hơn việc chỉ đổi `-target`. **Nhưng nó không “hạ cấp” third-party JAR class-files**, không chứng minh mọi dependency đều tương thích Java 21, và không điều chỉnh tool-specific generators/agents.
+`--release 21` simultaneously constrains **source grammar, usable standard Java APIs, and class-file target**, stricter than changing `-target` alone. **However, it does not "downgrade" third-party JAR class files**, prove all dependencies are Java 21 compatible, or adjust tool-specific generators/agents.
 
-Nếu cần chạy trên Java 21, phải kiểm tra **toàn bộ artifact và dependencies được load** bằng Java 21 thực, không chỉ thấy `javap` của class chính in major 65.
+If the application must run on Java 21, verify **all loaded artifacts and dependencies** with an actual Java 21 runtime, not merely by seeing `javap` print major 65 on the main class.
 
-## 3. Bốn loại tương thích cần nghiệm thu riêng
+## 3. Four Distinct Compatibility Categories to Sign Off
 
-| Thành phần | Câu hỏi | Lỗi thường thấy |
+| Component | Question | Common failure |
 |---|---|---|
-| **Build tool / daemon** | Maven/Gradle/Groovy/Kotlin plugin có chạy **trên JDK 24** không? | `Could not determine java version`, Groovy/ASM lỗi khi Gradle khởi tạo |
-| **Compiler / generator** | `javac` và annotation processors có biên dịch/sinh class version tương ứng? | `NoSuchFieldError` vào `com.sun.tools.javac.*`, generated types biến mất |
-| **Framework / library / agent** | Proxy, instrumentation, ORM, mock engine, coverage và agent có **parse/transform major 68** không? | `Unsupported class file major version 68`, `VerifyError`, transformation exception |
-| **Production runtime** | JDK thực chạy, modules, reflection, JNI/agent, config, protocol đều ổn không? | `UnsupportedClassVersionError`, `InaccessibleObjectException`, attach/native warnings, bootstrap lỗi |
+| **Build tool / daemon** | Do Maven/Gradle/Groovy/Kotlin plugins run **on JDK 24**? | `Could not determine java version`, Groovy/ASM errors during Gradle startup |
+| **Compiler / generator** | Do `javac` and annotation processors compile/emit the matching class version? | `NoSuchFieldError` in `com.sun.tools.javac.*`, generated types vanish |
+| **Framework / library / agent** | Do proxies, instrumentation, ORM, mock engines, coverage, and agents **parse/transform major 68**? | `Unsupported class file major version 68`, `VerifyError`, transformation exception |
+| **Production runtime** | Are the running JVM, modules, reflection, JNI/agents, config, and protocols all healthy? | `UnsupportedClassVersionError`, `InaccessibleObjectException`, attach/native warnings, bootstrap failures |
 
-Một ứng dụng có thể:
+An application can:
 
-- Compile Java source **thành công**, nhưng **Lombok/MapStruct processor đã không chạy**, khiến generated implementation không tồn tại.
-- Qua unit tests nhưng **coverage report thất bại** vì JaCoCo đọc major 68 bằng parser cũ.
-- Chạy bình thường khi không có monitoring, nhưng **APM agent** khởi động lỗi khi instrument một class mới.
-- Chạy khi build trực tiếp, nhưng **Spring Boot fat JAR hoặc shaded JAR** dùng một phiên bản ASM khác với dependency graph của test.
-- Hoạt động với JDK 24 nhưng **không chạy trên runtime Java 21** vì có class files major 68 hoặc dùng API Java 24.
+- Compile Java source **successfully**, yet **Lombok/MapStruct processors never ran**, leaving generated implementations missing.
+- Pass unit tests, yet **coverage reporting fails** because JaCoCo reads major 68 with an old parser.
+- Run fine without monitoring, yet fail when the **APM agent** starts and instruments a new class.
+- Work during direct builds, yet fail in a **Spring Boot fat JAR or shaded JAR** that packages a different ASM version than the test dependency graph.
+- Work on JDK 24, yet **fail on a Java 21 runtime** due to major 68 class files or Java 24 API usage.
 
-**Khuyến nghị:** lập bảng gồm từng artifact, component version, class-file target, minimal supported JVM, khả năng hỗ trợ JDK đích và **đã kiểm thử thực**. Đừng thay chữ “compile” bằng “compatible”.
+**Recommendation:** maintain a table listing each artifact, component version, class-file target, minimum supported JVM, target JDK readiness, and **actual test verification**. Never substitute "compiles" for "compatible".
 
-## 4. Mốc tương thích được các dự án xác nhận
+## 4. Compatibility Milestones Confirmed by Upstream Projects
 
-Bảng dưới đây dùng tài liệu chính thức của từng dự án. **Giá trị trong cột “mốc” chỉ là bản đầu có công bố hỗ trợ Java 24**, không phải phiên bản mặc định nên pin khi xây hệ thống mới vào cuối 2026.
+The table below reflects each project's official documentation. **Values in the "milestone" column represent only the initial release announcing Java 24 support**, not a default version to pin when building new systems in late 2026.
 
-| Công cụ/thư viện | Mốc hỗ trợ Java 24 | Việc vẫn cần xác minh |
+| Tool/library | Java 24 support milestone | Still needs verification |
 |---|---|---|
-| **Gradle** (chạy Gradle trên Java 24) | **8.14+** | Gradle Wrapper và **Gradle daemon JVM**; plugins Groovy/Kotlin/Android/build logic |
-| **ASM** (đọc/sinh class 68) | **9.7.1** có `Opcodes.V24` | ASM gốc hay **ASM đã relocate/shade** trong dependencies |
-| **Byte Buddy** (runtime codegen/agents) | **1.15.4** hỗ trợ Java 24; **1.17.0** mở hỗ trợ các JDK mới hơn | Mockito/agents/plugin thường đóng gói version riêng; đổi ASM trực tiếp chưa chắc cập nhật Byte Buddy |
-| **JaCoCo** (coverage/agent) | **0.8.13** hỗ trợ chính thức class Java 24 | Maven/Gradle coverage plugin, runtime agent và offline instrumentation |
-| **Project Lombok** (annotation processor) | **1.18.38** bổ sung hỗ trợ JDK 24 | Dùng bản mới còn duy trì; **1.18.48** đã hỗ trợ cả JDK 27; cần test IDE/compiler |
-| **Spring Boot 3.4.13** | Tài liệu ghi tương thích tới **Java 24** | Bản Boot/framework cụ thể, Spring Framework, bytecode libs và các starters |
-| **Maven Compiler Plugin** | Bản 3.x hiện đại hỗ trợ `release` và explicit `annotationProcessorPaths` | `javac`/toolchains thực được chọn; Surefire/Failsafe và plugins khác cũng phải tương thích |
+| **Gradle** (running Gradle on Java 24) | **8.14+** | Gradle Wrapper and **Gradle daemon JVM**; Groovy/Kotlin/Android plugins/build logic |
+| **ASM** (reading/writing class 68) | **9.7.1** adds `Opcodes.V24` | Original ASM vs. **relocated/shaded ASM** inside dependencies |
+| **Byte Buddy** (runtime codegen/agents) | **1.15.4** supports Java 24; **1.17.0** extends to newer JDKs | Mockito/agents/plugins often bundle their own version; changing ASM directly may not update Byte Buddy |
+| **JaCoCo** (coverage/agent) | **0.8.13** officially supports Java 24 classes | Maven/Gradle coverage plugin, runtime agent, and offline instrumentation |
+| **Project Lombok** (annotation processor) | **1.18.38** added JDK 24 support | Use newer maintained releases; **1.18.48** supports up to JDK 27; test IDE/compiler |
+| **Spring Boot 3.4.13** | Documentation states compatibility up to **Java 24** | Specific Boot/framework version, Spring Framework, bytecode libs, and starters |
+| **Maven Compiler Plugin** | Modern 3.x releases support `release` and explicit `annotationProcessorPaths` | Actual `javac`/toolchains selected; Surefire/Failsafe and other plugins must also be compatible |
 
-**Từ góc nhìn JDK 27:** Gradle compatibility matrix hiện ghi **9.8.0+** có thể chạy trên JDK 27; Lombok **1.18.48** công bố hỗ trợ JDK 27. Bất cứ mốc nào nói “hỗ trợ Java 24” **không tự chứng minh hỗ trợ Java 27**, kể cả framework/generator/agent hoạt động trên Java 24.
+**From a JDK 27 perspective:** Gradle's compatibility matrix currently lists **9.8.0+** for running Gradle on JDK 27; Lombok **1.18.48** announces JDK 27 support. Any milestone stating "supports Java 24" **does not automatically prove Java 27 support**, even when frameworks/generators/agents work on Java 24.
 
-### 4.1. Vì sao không chỉ thêm `asm:9.7.1` vào dependencies?
+### 4.1. Why Adding `asm:9.7.1` to Dependencies Is Not Enough
 
-Một framework có thể dùng:
+A framework may use:
 
-- `org.objectweb.asm` được kéo qua dependency transitive, có thể nâng bằng dependency management.
-- **ASM shaded/relocated** sang package riêng, ví dụ trong bytecode tool hoặc bundled compiler: thêm ASM mới **không thay thế** bản đã embed.
-- **Byte Buddy** hoặc parser khác có **logic class-file version riêng**.
-- Plugin của Maven/Gradle dùng **classpath/plugin classloader khác** runtime dependency.
-- Java agent dùng JAR riêng qua `-javaagent` hoặc attach, không thuộc application classpath.
+- `org.objectweb.asm` pulled in transitively, which can be upgraded via dependency management.
+- **Shaded/relocated ASM** under a private package, e.g., inside a bytecode tool or bundled compiler: adding a new ASM **does not replace** the embedded copy.
+- **Byte Buddy** or another parser with its **own class-file version checks**.
+- Maven/Gradle plugins using a **different classpath/plugin classloader** than runtime dependencies.
+- Java agents using a separate JAR via `-javaagent` or attach, outside the application classpath.
 
-Vì thế, cách chữa “unsupported major 68” là **xác định component thật đang parse/transform**, tìm phiên bản hỗ trợ Java 24 từ vendor, và **kiểm tra artifact cuối**. Dependency override mù có thể dẫn đến `NoSuchMethodError`, `LinkageError` hoặc lỗi trong plugin.
+Therefore, fixing "unsupported major 68" requires **identifying the actual component parsing/transforming bytecode**, finding the vendor's Java 24-compatible version, and **verifying the final artifact**. Blind dependency overrides can cause `NoSuchMethodError`, `LinkageError`, or plugin failures.
 
-### 4.2. Framework hỗ trợ Java 24 không bảo đảm toàn bộ stack
+### 4.2. Framework Java 24 Support Does Not Guarantee the Whole Stack
 
-Ví dụ tài liệu Spring Boot 3.4.13 ghi hỗ trợ tới Java 24. Nhưng một dịch vụ Spring Boot thực tế còn dùng:
+For instance, Spring Boot 3.4.13 documentation notes support up to Java 24. However, a real Spring Boot service also uses:
 
-- Hibernate/JPA proxies, CGLIB/ASM hoặc Byte Buddy.
-- Jackson serializers/deserializers và annotation processors.
-- Lombok/MapStruct/QueryDSL, validation processors, Spring AOT hoặc GraalVM build plugins.
-- Mockito/JaCoCo/JUnit cho test, IDE tools, startup/APM agents.
+- Hibernate/JPA proxies, CGLIB/ASM, or Byte Buddy.
+- Jackson serializers/deserializers and annotation processors.
+- Lombok/MapStruct/QueryDSL, validation processors, Spring AOT, or GraalVM build plugins.
+- Mockito/JaCoCo/JUnit for testing, IDE tools, startup/APM agents.
 
-**Đánh giá theo phiên bản thực tế của tất cả thành phần** — đặc biệt các starter/plugin tùy chỉnh và dependencies bị khóa bởi BOM khác; không kết luận chỉ từ “Spring Boot version OK”.
+**Evaluate actual versions across all components** — especially custom starters/plugins and dependencies locked by another BOM; never conclude from "Spring Boot version OK" alone.
 
-## 5. Kiểm kê source, dependencies và bytecode transformers
+## 5. Inventorying Source, Dependencies, and Bytecode Transformers
 
-### 5.1. Trước khi đổi JDK, lập inventory
+### 5.1. Establish an Inventory Before Changing the JDK
 
-Ghi lại:
+Record:
 
 ```text
 application-version / git commit:
 JDK vendor, full version/build, OS, CPU:
 javac/Gradle/Maven runtime JDK:
 source compatibility / --release:
-generated code và processors:
+generated code and processors:
 framework version / BOM:
-dependencies có ASM/Byte Buddy/Javassist:
+dependencies containing ASM/Byte Buddy/Javassist:
 coverage / mocking / test runners:
 -javaagent / attach agents / APM instrumentation:
 shaded/fat/nested/multi-release JARs:
 CI target Java runtime(s):
 ```
 
-**Sử dụng Maven**:
+**Using Maven**:
 
 ```bash
 mvn -version
@@ -171,44 +171,44 @@ mvn dependency:tree
 mvn help:effective-pom
 ```
 
-**Sử dụng Gradle Wrapper**:
+**Using the Gradle Wrapper**:
 
 ```bash
 ./gradlew --version
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencies --configuration testRuntimeClasspath
 
-# Khi đã biết module cần điều tra:
+# Once you know which module to investigate:
 ./gradlew dependencyInsight --dependency byte-buddy \
     --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --dependency asm \
     --configuration runtimeClasspath
 ```
 
-Các lệnh minh họa dùng POSIX shell. Với Windows PowerShell dùng `.\gradlew.bat`, và kiểm tra path JDK theo `Get-Command java`/`where.exe java`.
+Example commands use POSIX shell. On Windows PowerShell use `.\gradlew.bat`, and verify JDK paths with `Get-Command java`/`where.exe java`.
 
-Lưu ý **Maven dependency tree không liệt kê toàn bộ dependencies của Maven plugins và agents độc lập**; `runtimeClasspath` cũng không chứa `annotationProcessor` configurations của Gradle. Cần xem riêng **buildscript, plugin resolution, processor path, test runtime, javaagent artifacts và final package**.
+Note that **Maven dependency tree does not list all dependencies of Maven plugins and standalone agents**; Gradle's `runtimeClasspath` likewise excludes `annotationProcessor` configurations. Inspect **buildscript, plugin resolution, processor path, test runtime, javaagent artifacts, and final package** separately.
 
-### 5.2. Phân loại công cụ tác động class files
+### 5.2. Categorizing Tools That Touch Class Files
 
-| Công đoạn | Ví dụ component | Rủi ro khi major 68 |
+| Stage | Example components | Risk at major 68 |
 |---|---|---|
-| Compile source | `javac`, ECJ, Kotlin/Scala/Groovy compiler | Compiler/language plugin chưa hỗ trợ syntax/JDK hoặc target |
-| Annotation processing | Lombok, MapStruct, Dagger, QueryDSL, AutoValue | Processor chưa chạy / dùng `javac` internals cũ / sinh source hoặc class sai |
-| Build bytecode enhancement | ORM enhancers, shading/minification, AspectJ, Kotlin tools | Parser/rewriter không biết v68 |
-| Tests | JUnit engine/plugin, Mockito (Byte Buddy), test classloader | Mock/proxy/agent phá class load hoặc attach |
-| Coverage | JaCoCo, IDE coverage tools | Agent/instrumenter từ chối major 68 |
-| Runtime framework | Dependency injection, proxies, AOP, serializers | Lỗi parse/enhance khi class đầu tiên được load |
-| Agents | `-javaagent`, profiler, OpenTelemetry/APM, JVMTI | Transformer không hiểu 68, lỗi startup hoặc đường chạy lười |
-| Packaging | Spring Boot repackager, shade/assembly, multi-release JAR tools | Artifact cuối khác classpath build |
+| Compile source | `javac`, ECJ, Kotlin/Scala/Groovy compilers | Compiler/language plugin does not yet support new syntax/JDK or target |
+| Annotation processing | Lombok, MapStruct, Dagger, QueryDSL, AutoValue | Processor does not run / relies on old `javac` internals / emits invalid source or class |
+| Build bytecode enhancement | ORM enhancers, shading/minification, AspectJ, Kotlin tools | Parser/rewriter does not recognize v68 |
+| Tests | JUnit engine/plugin, Mockito (Byte Buddy), test classloaders | Mock/proxy/agent breaks class loading or attach |
+| Coverage | JaCoCo, IDE coverage tools | Agent/instrumenter rejects major 68 |
+| Runtime framework | Dependency injection, proxies, AOP, serializers | Parse/enhance failure when the first class loads |
+| Agents | `-javaagent`, profilers, OpenTelemetry/APM, JVMTI | Transformer fails to understand 68, startup errors or lazy path failures |
+| Packaging | Spring Boot repackager, shade/assembly, multi-release JAR tools | Final artifact differs from test classpath |
 
-**Không coi `jdeps` là công cụ chứng nhận toàn bộ tương thích**. Nó giúp phân tích phụ thuộc bytecode tĩnh; nhưng không quan sát mọi reflection, runtime proxy, generated class hay library shaded.
+**Do not treat `jdeps` as full compatibility certification**. It helps analyze static bytecode dependencies, but does not observe all reflection, runtime proxies, generated classes, or shaded libraries.
 
-## 6. Kiểm tra class-file version của artifact đã build
+## 6. Inspecting Built Artifact Class-File Versions
 
-### 6.1. `javap -verbose`: kiểm tra chính xác major và minor
+### 6.1. `javap -verbose`: Inspecting Exact Major and Minor Versions
 
-Tạo **`App24.java`**:
+Create **`App24.java`**:
 
 ```java
 public class App24 {
@@ -218,7 +218,7 @@ public class App24 {
 }
 ```
 
-Biên dịch bằng JDK 24 và quan sát:
+Compile with JDK 24 and inspect:
 
 ```bash
 java --version
@@ -228,31 +228,31 @@ javap -verbose App24
 java App24
 ```
 
-Trong kết quả `javap`, tìm:
+In the `javap` output, look for:
 
 ```text
 minor version: 0
 major version: 68
 ```
 
-Với Windows PowerShell:
+With Windows PowerShell:
 
 ```powershell
 javap -verbose App24 | Select-String 'minor version|major version'
 ```
 
-Đối chiếu khi build source tương thích Java 21:
+Compare when building Java 21-compatible source:
 
 ```bash
 javac --release 21 -d out21 App24.java
 javap -verbose -classpath out21 App24
 ```
 
-Khi đó major là **65**. `--release 21` đồng thời kiểm tra Java language level và APIs chuẩn Java 21, **nhưng không hạ version của các third-party JARs**. Nếu cần chạy ứng dụng trên Java 21, phải khởi động đúng JDK 21 trong integration test và kiểm tra tất cả dependencies.
+Here major is **65**. `--release 21` checks both Java language level and Java 21 standard APIs, **but does not downgrade third-party JAR versions**. If the application must run on Java 21, launch an actual JDK 21 in integration tests and verify every dependency.
 
-### 6.2. Đọc header `.class` bằng Java chuẩn, không phụ thuộc ASM
+### 6.2. Reading `.class` Headers with Standard Java Without ASM
 
-Tạo file **`ClassFile68Audit.java`**:
+Create file **`ClassFile68Audit.java`**:
 
 ```java
 import java.io.DataInputStream;
@@ -325,7 +325,7 @@ public class ClassFile68Audit {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 24 ClassFile68Audit.java
@@ -335,38 +335,38 @@ jar --create --file app24.jar App24.class
 java ClassFile68Audit app24.jar
 ```
 
-Chương trình **chỉ đọc header**, không parse bytecode sâu hay kiểm chứng integrity. Có ba giới hạn cần hiểu:
+This program **reads headers only**; it does not deeply parse bytecode or verify integrity. Keep three limitations in mind:
 
-1. **Multi-release JAR:** class major 69 nằm trong `META-INF/versions/25/` có thể là biến thể được thiết kế **chỉ cho Java 25+**. Đừng kết luận toàn bộ JAR không chạy Java 24 chỉ vì có entry version 25; kiểm tra manifest `Multi-Release: true` và class base/variant thực được tải.
-2. **Nested/fat JAR:** các `BOOT-INF/lib/*.jar` của Spring Boot **không được chương trình đơn giản này quét sâu**. Phải kiểm tra nested dependencies riêng hoặc dùng tool hỗ trợ nested archives.
-3. **Shaded JAR:** thư viện ASM/Byte Buddy có thể đã bị relocate vào artifact cuối. Đọc class header chỉ giúp biết target class-file, **không chứng minh transformer xử lý được class-file 68**.
+1. **Multi-release JARs:** a major 69 class inside `META-INF/versions/25/` may be a variant intended **only for Java 25+**. Do not assume the entire JAR cannot run on Java 24 merely due to a version 25 entry; verify the `Multi-Release: true` manifest attribute and the actual base/variant class loaded.
+2. **Nested/fat JARs:** Spring Boot's `BOOT-INF/lib/*.jar` entries **are not deeply scanned by this simple program**. Inspect nested dependencies separately or use a tool that supports nested archives.
+3. **Shaded JARs:** ASM/Byte Buddy libraries may have been relocated into the final artifact. Reading class headers reveals only the class-file target, **not whether a transformer can handle class-file 68**.
 
-Dùng thêm:
+Combine with:
 
 ```bash
 jar --list --file app24.jar
 jdeps --multi-release 24 --ignore-missing-deps app24.jar
 ```
 
-`jdeps` hỗ trợ phân tích phụ thuộc tĩnh nhưng **không chạy annotation processors/agents/proxies**.
+`jdeps` assists static dependency analysis, **but does not execute annotation processors/agents/proxies**.
 
-## 7. Annotation processors: thay đổi từ Java 23 tiếp tục áp dụng
+## 7. Annotation Processors: Java 23 Change Continues to Apply
 
-**Từ JDK 23**, `javac` **không tự tìm và chạy annotation processors trên classpath** nếu thiếu cấu hình rõ ràng. Trên JDK 24–27, khi cần xử lý annotation phải cung cấp tùy chọn như:
+**Since JDK 23**, `javac` **does not automatically discover and run annotation processors on the classpath** without explicit configuration. On JDK 24–27, when annotation processing is needed, supply options such as:
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 |---|---|
-| `-processor com.example.MyProcessor` | Chọn processor cụ thể |
-| `-processorpath` / `--processor-path` | Path riêng cho processors |
-| `--processor-module-path` | Module path chứa processors |
-| `-proc:full` | Yêu cầu processing **và** compilation |
-| `-proc:only` | Chạy processing, không compile các lớp thông thường |
-| `-proc:none` | Tắt processing |
-| `-XprintRounds` / `-XprintProcessorInfo` | Theo dõi processors và các vòng xử lý |
+| `-processor com.example.MyProcessor` | Select a specific processor |
+| `-processorpath` / `--processor-path` | Separate path for processors |
+| `--processor-module-path` | Module path containing processors |
+| `-proc:full` | Request processing **and** compilation |
+| `-proc:only` | Run processing without compiling normal classes |
+| `-proc:none` | Disable processing |
+| `-XprintRounds` / `-XprintProcessorInfo` | Trace processors and processing rounds |
 
-**Nên chọn processor path cụ thể đã được review** thay vì mở lại classpath scanning tùy tiện. Nếu chỉ dùng `-proc:full` trong giai đoạn migration, cần kiểm tra bộ processor thực sự được tìm và chạy.
+**Prefer a specific, reviewed processor path** over casually re-enabling arbitrary classpath scanning. If using `-proc:full` temporarily during migration, verify that the expected processors are actually found and executed.
 
-Ví dụ khi đã có JAR processor hợp lệ:
+Example when a valid processor JAR exists:
 
 ```bash
 javac --release 24 \
@@ -376,33 +376,33 @@ javac --release 24 \
     src/demo/Example.java
 ```
 
-Lệnh giả định JAR đã tồn tại và các annotation definitions nằm trên compile classpath; **không** tự cung cấp JAR. Với Maven/Gradle, cấu hình processors bằng build tool là thực hành đáng duy trì hơn.
+The command assumes the JAR already exists and annotation definitions are on the compile classpath; it does **not** supply the JAR itself. With Maven/Gradle, configuring processors via the build tool is the more maintainable practice.
 
-### 7.1. Phân biệt lỗi processor và lỗi class-file parser
+### 7.1. Separating Processor Errors from Class-File Parser Errors
 
-| Thành phần | Ví dụ lỗi khi nâng JDK | Cách xác minh |
+| Component | Example failure when upgrading JDK | How to verify |
 |---|---|---|
-| **Lombok** | `NoSuchFieldError` / `NoSuchMethodError` tại `com.sun.tools.javac.*` | Dùng Lombok có công bố hỗ trợ JDK và build lại sạch |
-| **MapStruct** | Không có `MapperImpl`, injection/mapper không khởi tạo | Generated source xuất hiện và mapper test pass |
-| **Dagger/AutoValue/AutoService** | Không sinh component/service metadata | Generated types / `META-INF/services` phù hợp |
-| **QueryDSL/JPA** | Q-types thiếu sau clean build | Processor được gọi, generated Q classes hiện diện |
-| **Kotlin KAPT/KSP** | Kotlin compiler/processor plugin không hỗ trợ JDK mới | Compatibility matrix của **Kotlin + plugin + JDK**, không chỉ `javac` |
-| **Groovy/Scala processors** | Compiler/AST transform chứa bytecode reader cũ | Plugin/compiler version và bài test clean build |
+| **Lombok** | `NoSuchFieldError` / `NoSuchMethodError` in `com.sun.tools.javac.*` | Use a Lombok version announcing JDK support and run a clean rebuild |
+| **MapStruct** | Missing `MapperImpl`, injection/mapper fails to initialize | Generated sources appear and mapper tests pass |
+| **Dagger/AutoValue/AutoService** | Component/service metadata not generated | Generated types / `META-INF/services` match expectations |
+| **QueryDSL/JPA** | Missing Q-types after clean build | Processor is invoked, generated Q classes are present |
+| **Kotlin KAPT/KSP** | Kotlin compiler/processor plugin lacks new JDK support | Compatibility matrix for **Kotlin + plugin + JDK**, not just `javac` |
+| **Groovy/Scala processors** | Compiler/AST transform embeds an old bytecode reader | Plugin/compiler version and clean build test |
 
-**Lombok 1.18.38** là bản đã công bố hỗ trợ JDK 24; **Lombok 1.18.48** đã công bố hỗ trợ tới JDK 27 (tại thời điểm bài). Dùng bản mới được duy trì, **không quay về một bản cũ chỉ vì mục tiêu class-file 68**. Cùng phiên bản Lombok phải hiện diện ở compile dependency và processor path; IDE builds có thể dùng đường compiler riêng.
+**Lombok 1.18.38** announced JDK 24 support; **Lombok 1.18.48** announced support up to JDK 27 (at the time of writing). Use a newer maintained release, **do not downgrade to an old release just because you target class-file 68**. The same Lombok version must appear on both the compile dependency and processor path; IDE builds may use a separate compiler pipeline.
 
-### 7.2. Clean build là kiểm thử bắt buộc
+### 7.2. Clean Builds Are Mandatory Tests
 
-Nếu trước đó project đã có `target/generated-sources` hoặc `build/generated` từ lần build cũ, việc **không chạy processor** có thể bị che bởi các file đã sinh sẵn. Hãy chạy clean compile và kiểm tra:
+If a project already had `target/generated-sources` or `build/generated` from an earlier build, **a processor failing to run** can be masked by stale generated files. Run a clean compile and verify:
 
-- Logs cho thấy processor đã thực sự được gọi.
-- Generated sources/classes vừa được tạo lại.
-- Không dùng stale compilation cache hoặc artifacts của một JDK trước đó.
-- Build thất bại có chủ đích nếu generated code không tồn tại; không tắt lỗi hoặc vô hiệu annotation processing để “pass”.
+- Logs confirm the processor actually ran.
+- Generated sources/classes were freshly produced.
+- No stale compilation caches or artifacts from a prior JDK are reused.
+- Builds fail intentionally if generated code is absent; do not suppress errors or disable annotation processing just to "pass".
 
-## 8. Ví dụ Maven: compiler `release` và annotation processor path
+## 8. Maven Example: Compiler `release` and Annotation Processor Path
 
-Đây là **đoạn cấu hình tích hợp vào POM hiện có**, không phải một POM hoàn chỉnh:
+This is a **configuration snippet to integrate into an existing POM**, not a complete POM:
 
 ```xml
 <properties>
@@ -439,11 +439,11 @@ Nếu trước đó project đã có `target/generated-sources` hoặc `build/ge
 </build>
 ```
 
-`annotationProcessorPaths` nêu rõ nơi compiler tìm processors và giúp đáp ứng yêu cầu từ JDK 23+. Nếu dùng MapStruct hoặc processor khác, thêm chúng theo tài liệu phiên bản tương thích, **không** biến Lombok thành một dependency runtime của toàn bộ ứng dụng.
+`annotationProcessorPaths` specifies where the compiler locates processors and satisfies JDK 23+ requirements. If using MapStruct or other processors, add them per compatible version documentation, and **do not** turn Lombok into a runtime dependency for the whole application.
 
-Các versions này là **ví dụ đã được công bố trong 2026**, có thể thay đổi khi dự án cập nhật; chốt qua BOM/plugin management và chính sách bảo trì của tổ chức.
+These versions are **examples published in 2026** and may evolve as projects update; lock versions via BOM/plugin management and organizational maintenance policies.
 
-Kiểm tra:
+Verify:
 
 ```bash
 mvn --version
@@ -451,13 +451,13 @@ mvn -B clean verify
 mvn dependency:tree
 ```
 
-`mvn --version` phản ánh JVM **đang chạy Maven**. Compiler JDK có thể khác do Maven Toolchains; phải xác minh `javac`/toolchain thật và `javap` trên classes sinh ra. **Không thể** dùng javac của JDK 21 để biên dịch `--release 24` bằng cách chỉ sửa POM.
+`mvn --version` reflects the JVM **running Maven**. The compiler JDK may differ due to Maven Toolchains; verify the real `javac`/toolchain and run `javap` on generated classes. You **cannot** make JDK 21's `javac` compile `--release 24` merely by editing the POM.
 
-**Maven compiler plugin không phải toàn bộ Maven build**: Surefire/Failsafe, Shade/Assembly, Spring Boot repackage, plugins Kotlin/Scala, codegen và coverage cần kiểm thử riêng.
+**Maven Compiler Plugin is not the entire Maven build**: Surefire/Failsafe, Shade/Assembly, Spring Boot repackage, Kotlin/Scala plugins, codegen, and coverage must be tested individually.
 
-## 9. Gradle: đồng bộ Wrapper, daemon, toolchain và processors
+## 9. Gradle: Aligning Wrapper, Daemon, Toolchain, and Processors
 
-Ví dụ **`build.gradle.kts`** cho phần Java:
+Example **`build.gradle.kts`** for the Java setup:
 
 ```kotlin
 plugins {
@@ -483,29 +483,29 @@ dependencies {
 }
 ```
 
-**Gradle 8.14+** được công bố hỗ trợ **chạy Gradle trên JDK 24** (bao gồm daemon và Java toolchain); phiên bản cũ hơn có thể lỗi trước cả bước compile. Từ JDK 25–27 cần chọn Gradle release mới tương ứng; compatibility matrix cho biết **JDK 27 yêu cầu Gradle 9.8.0+ để chạy Gradle**.
+**Gradle 8.14+** is documented to support **running Gradle on JDK 24** (including daemon and Java toolchains); older versions may fail before compilation starts. From JDK 25–27, select matching newer Gradle releases; the compatibility matrix states **JDK 27 requires Gradle 9.8.0+ to run Gradle**.
 
-Ba phiên bản phải tách biệt:
+Three versions must be distinguished:
 
-1. **Wrapper/Gradle version**: câu lệnh `./gradlew --version`.
-2. **Gradle daemon JVM**: JDK chạy build process, có thể khác toolchain.
-3. **Java toolchain/source target**: compiler được dùng và `options.release`.
+1. **Wrapper/Gradle version**: output of `./gradlew --version`.
+2. **Gradle daemon JVM**: the JDK running the build process, which can differ from the toolchain.
+3. **Java toolchain/source target**: the compiler used and `options.release`.
 
-Các lệnh test:
+Test commands:
 
 ```bash
 ./gradlew --version
 ./gradlew --no-daemon clean test
 
-# Chỉ khi project có JaCoCo plugin/report task:
+# Only if the project has a JaCoCo plugin/report task:
 ./gradlew --no-daemon jacocoTestReport
 ```
 
-Gradle `annotationProcessor` khác `implementation`: đặt processor chỉ trong classpath runtime **không đảm bảo compiler sẽ gọi nó**. Với MapStruct thêm thư viện annotation API cần thiết vào `implementation` và processor implementation vào `annotationProcessor`. Với Kotlin KAPT/KSP sử dụng cấu hình riêng, không tự suy rằng Java annotationProcessor đã giải quyết được.
+Gradle's `annotationProcessor` differs from `implementation`: placing a processor only on the runtime classpath **does not guarantee the compiler will invoke it**. For MapStruct, add the required annotation API library to `implementation` and the processor implementation to `annotationProcessor`. For Kotlin KAPT/KSP, use their dedicated configurations rather than assuming Java `annotationProcessor` handles them.
 
-### 9.1. Xây bằng JDK 24 nhưng chạy đích Java 21
+### 9.1. Building with JDK 24 While Targeting Java 21 Runtime
 
-Nếu yêu cầu runtime Java 21, cấu hình:
+If Java 21 runtime compatibility is required, configure:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -513,21 +513,21 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Cần vẫn kiểm tra toàn bộ third-party classes/JARs chạy được trên Java 21, Java 21-compatible APIs và **test bằng Java 21 runtime thật**. Compiler/processor chạy trên JDK 24 không đồng nghĩa runtime dùng JDK 24; class-file target của app Java 21 là **65**.
+You must still confirm all third-party classes/JARs run on Java 21, stick to Java 21-compatible APIs, and **test on a real Java 21 runtime**. Running the compiler/processors on JDK 24 does not mean the runtime uses JDK 24; a Java 21 app's class-file target is **65**.
 
-## 10. Java agents: một tập rủi ro riêng với class-file 68
+## 10. Java Agents: A Separate Risk Set for Class-File 68
 
-Một **Java agent** có thể đọc/sửa bytecode trước khi class được JVM định nghĩa, kể cả khi ứng dụng không trực tiếp phụ thuộc vào ASM hoặc Byte Buddy.
+A **Java agent** can inspect/rewrite bytecode before classes are defined by the JVM, even when the application itself does not directly depend on ASM or Byte Buddy.
 
-- **Startup agent**: `java -javaagent:agent.jar -jar app.jar`, được nạp trước main và có `premain`/`Instrumentation`.
-- **Agent nạp động**: agent được attach vào JVM đang chạy. **JEP 451 từ JDK 21** đưa ra cảnh báo để chuẩn bị hạn chế dynamic attach trong tương lai; cảnh báo attach **không phải** lỗi class-file 68.
-- **JVMTI/native agent**: cần kiểm tra native library ABI, JDK compatibility, quyền native access và cả bytecode transformations nếu có.
+- **Startup agent**: `java -javaagent:agent.jar -jar app.jar`, loaded before `main` with `premain`/`Instrumentation`.
+- **Dynamically loaded agent**: attached to a running JVM. **JEP 451 since JDK 21** emits warnings preparing to restrict dynamic attach in the future; attach warnings **are not** class-file 68 errors.
+- **JVMTI/native agent**: verify native library ABI, JDK compatibility, native access privileges, and any bytecode transformations.
 
-Một APM/tracing agent có thể hoạt động ở startup nhưng lỗi khi một class `@Controller`, ORM entity hoặc proxy **chỉ được load sau lần gọi endpoint cụ thể**. Vì thế, cần test **cùng agent với production**, kích hoạt startup, lazy-loading, error paths, shutdown và background jobs.
+An APM/tracing agent might succeed at startup yet fail when a `@Controller`, ORM entity, or proxy **is loaded only after a specific endpoint is called**. Therefore, test **the exact production agent**, exercising startup, lazy loading, error paths, shutdown, and background jobs.
 
-### 10.1. Agent minh họa chỉ đọc class header
+### 10.1. Example Agent That Only Reads Class Headers
 
-Tạo file **`VersionAuditAgent.java`**:
+Create file **`VersionAuditAgent.java`**:
 
 ```java
 import java.lang.instrument.Instrumentation;
@@ -537,7 +537,7 @@ public final class VersionAuditAgent {
         System.out.println("VersionAuditAgent enabled");
 
         inst.addTransformer((loader, name, redef, domain, bytes) -> {
-            // Quan sát App24 trong bài học, KHÔNG sửa bytecode.
+            // Observe App24 in this lesson; DO NOT modify bytecode.
             if (!"App24".equals(name) || bytes == null
                     || bytes.length < 8) {
                 return null;
@@ -555,7 +555,7 @@ public final class VersionAuditAgent {
 }
 ```
 
-Build ví dụ trên JDK 24 bằng POSIX shell, với `App24.java` ở mục 6:
+Build the example on JDK 24 using POSIX shell, alongside `App24.java` from Section 6:
 
 ```bash
 javac --release 24 VersionAuditAgent.java App24.java
@@ -564,159 +564,159 @@ jar cfm audit-agent.jar agent-manifest.mf VersionAuditAgent.class
 java -javaagent:audit-agent.jar -cp . App24
 ```
 
-Windows: tạo `agent-manifest.mf` bằng editor dạng text thường với nội dung `Premain-Class: VersionAuditAgent` và **một newline cuối file**, sau đó chạy `jar cfm` và `java -javaagent:...`.
+Windows: create `agent-manifest.mf` with a plain text editor containing `Premain-Class: VersionAuditAgent` followed by **a trailing newline**, then run `jar cfm` and `java -javaagent:...`.
 
-Agent này **không dùng ASM** và không sửa bytecode; nó chỉ minh họa startup instrumentation và cho thấy major 68. Việc ví dụ chạy được **không chứng minh** agent Byte Buddy/APM/profiler của tổ chức chạy được.
+This agent **does not use ASM** and does not alter bytecode; it only demonstrates startup instrumentation and reports major 68. The fact that this example works **does not prove** your organization's Byte Buddy/APM/profiler agent works.
 
-### 10.2. Phân biệt các lỗi liên quan agent
+### 10.2. Distinguishing Agent-Related Errors
 
-| Thông báo | Bản chất |
+| Message | Nature |
 |---|---|
-| `Unsupported class file major version 68` tại ASM/Byte Buddy | Transformer/parser chưa hỗ trợ major 68 |
-| `UnsupportedClassVersionError` từ JVM cũ | Runtime không load được class target mới |
-| Cảnh báo agent được load **dynamically** | JEP 451; kiểm tra attach policy, không phải class parser |
-| `InaccessibleObjectException` | JPMS/deep reflection thiếu quyền phù hợp |
-| Cảnh báo native access | JEP 472/JDK 24; JNI/JVMTI/FFM permissions, không phải class version |
-| Cảnh báo `sun.misc.Unsafe` | JEP 498/JDK 24; code legacy, khác class format |
-| `VerifyError` sau transformation | Bytecode được sửa sai; cần điều tra enhancer/agent |
+| `Unsupported class file major version 68` in ASM/Byte Buddy | Transformer/parser does not yet support major 68 |
+| `UnsupportedClassVersionError` from an older JVM | Runtime cannot load newer-target classes |
+| Warning that an agent was loaded **dynamically** | JEP 451; check attach policy, not a class parser bug |
+| `InaccessibleObjectException` | JPMS/deep reflection lacks necessary permission |
+| Native access warning | JEP 472/JDK 24; JNI/JVMTI/FFM permissions, not class version |
+| `sun.misc.Unsafe` warning | JEP 498/JDK 24; legacy code, unrelated to class format |
+| `VerifyError` after transformation | Bytecode was rewritten incorrectly; investigate enhancer/agent |
 
-Khi cần kiểm thử phụ thuộc attach động, có thể sử dụng **`-XX:-EnableDynamicAgentLoading` trong staging/test** để phát hiện đường chạy không còn hoạt động nếu dynamic attach bị chặn. Startup `-javaagent` vẫn là một hình thức riêng. Đừng bật deny/flags này trên production mà chưa đánh giá công cụ vận hành đang dùng.
+When testing reliance on dynamic attach, you can pass **`-XX:-EnableDynamicAgentLoading` in staging/testing** to uncover paths that break when dynamic attach is disallowed. Startup `-javaagent` remains a separate mechanism. Do not enable restrictive/deny flags in production without evaluating operational tooling first.
 
-**Không dùng `--enable-preview`, `--add-opens` hoặc flags bỏ qua giới hạn phiên bản Byte Buddy** để “chữa” một bytecode parser cũ. Chọn version agent/framework được vendor hỗ trợ trên đúng JDK, đồng thời audit agent JAR (nó có classpath/dependencies riêng).
+**Do not use `--enable-preview`, `--add-opens`, or Byte Buddy version-check bypass flags** to "fix" an outdated bytecode parser. Select a vendor-supported agent/framework version on the target JDK, and audit the agent JAR as well (it has its own classpath/dependencies).
 
-## 11. Ma trận CI/CD bắt buộc với ứng dụng Java 24
+## 11. Mandatory CI/CD Matrix for Java 24 Applications
 
-| Bước | Test cần có | Tiêu chí PASS |
+| Step | Required test | PASS criterion |
 |---|---|---|
-| Toolchain | Ghi full JDK vendor/build, Maven/Gradle wrapper, compiler thực | Đúng bản JDK mong đợi |
-| Compilation | Clean compile, `--release` đã cấu hình, không có stale outputs | Không lỗi compiler/plugins |
-| Annotation processing | Lombok/MapStruct/Dagger/QueryDSL/KAPT/KSP (nếu dùng) | Processor chạy, generated files tồn tại |
-| Class-file audit | `javap`/audit tool với classes và JAR | Major/minor đúng policy; xử lý MR-JAR đúng |
-| Tests | JUnit, mocking/Byte Buddy, test classloader | Tests chạy thực, không skip |
-| Coverage | JaCoCo/agent và coverage report | Instrumentation/report không lỗi v68 |
-| Framework | DI/AOP, ORM proxy, serialization, validation | Integration tests pass |
-| Agent | Tracing/APM/security/profiling agent production | Startup + class transform + workload pass |
-| Packaging | Shaded, fat/nested JAR, classpath, module path | **Artifact cuối** chạy được |
-| Runtime triển khai | JDK còn hỗ trợ, đúng vendor/build, OS/CPU, native libs | E2E/canary/rollback khả dụng |
+| Toolchain | Record full JDK vendor/build, Maven/Gradle wrapper, actual compiler | Matches expected JDK |
+| Compilation | Clean compile, configured `--release`, no stale outputs | Zero compiler/plugin errors |
+| Annotation processing | Lombok/MapStruct/Dagger/QueryDSL/KAPT/KSP (if used) | Processors run, generated files exist |
+| Class-file audit | `javap`/audit tool on classes and JARs | Major/minor match policy; MR-JAR handled properly |
+| Tests | JUnit, mocking/Byte Buddy, test classloader | Tests actually execute, none skipped |
+| Coverage | JaCoCo/agent and coverage reports | Instrumentation/reporting succeeds without v68 errors |
+| Framework | DI/AOP, ORM proxies, serialization, validation | Integration tests pass |
+| Agent | Production tracing/APM/security/profiling agents | Startup + class transform + workload pass |
+| Packaging | Shaded, fat/nested JAR, classpath, module path | **Final artifact** runs cleanly |
+| Deployment runtime | Still-supported JDK, matching vendor/build, OS/CPU, native libs | E2E/canary/rollback ready |
 
-**Hai nhánh cần tách riêng:**
+**Two branches to keep separate:**
 
-1. **Khảo sát Java 24:** compile `--release 24` tạo major 68 và chạy trên JDK 24. Kiểm tra mọi plugin/processor/agent có thể xử lý major 68.
-2. **Triển khai trên JDK còn được hỗ trợ:** chạy lại toàn bộ pipeline với JDK production, ví dụ JDK 25 LTS hoặc JDK mới hơn được vendor hỗ trợ. Nếu compile nguồn bằng JDK 27 cho target 27, output thông thường là **major 71**; không dùng kết quả thử class 68 để bảo đảm toolchain đã hỗ trợ v71.
+1. **Java 24 exploration:** compile with `--release 24` producing major 68 and run on JDK 24. Confirm every plugin/processor/agent handles major 68.
+2. **Production deployment on a supported JDK:** re-run the entire pipeline on the production JDK, e.g., JDK 25 LTS or a newer vendor-supported JDK. Compiling source with JDK 27 targeting 27 normally yields **major 71**; do not use class 68 test results to assume the toolchain already supports v71.
 
-Một class-file 68 **không dùng preview** có thể được load bởi JVM Java mới hơn tương thích; còn file **68.65535 dùng preview của Java 24** bị ràng buộc chính Java 24 với `--enable-preview`.
+A non-preview **class-file 68** can be loaded by compatible newer Java JVMs; however, a **68.65535 file using Java 24 preview** is bound strictly to Java 24 with `--enable-preview`.
 
-### 11.1. Quy trình chạy có thể lặp lại
+### 11.1. Repeatable Execution Workflow
 
 ```text
-Chốt git commit + dependency locks/BOM + JDK image digest
+Lock git commit + dependency locks/BOM + JDK image digest
                            |
                            v
-Ghi java/javac/Maven/Gradle versions và full build
+Record java/javac/Maven/Gradle versions and full build
                            |
                            v
 Clean compile + explicit annotation processor path
                            |
                            v
-Audit generated code và class-file major/minor
+Audit generated code and class-file major/minor
                            |
                            v
 Unit tests, mocking, coverage, AOP/ORM tests
                            |
                            v
-Integration/E2E với production javaagents
+Integration/E2E with production javaagents
                            |
                            v
-Đóng gói final artifact, kiểm nested/shaded JAR
+Package final artifact, inspect nested/shaded JARs
                            |
                            v
-Canary trên runtime target + quan sát metrics/log
+Canary on target runtime + monitor metrics/logs
                            |
                            v
-Chấp thuận hoặc rollback artifact nguyên bộ
+Promote or roll back the entire artifact bundle
 ```
 
-Không chấp nhận **BUILD SUCCESS** nếu tests/coverage đã bị vô hiệu, annotation processors không chạy, hoặc agent chỉ chạy trong production nhưng không có mặt ở staging.
+Do not accept **BUILD SUCCESS** if tests/coverage were disabled, annotation processors failed to run, or an agent runs only in production while absent in staging.
 
-## 12. Bảng chẩn đoán và cách sửa có kiểm chứng
+## 12. Diagnosis and Verified Remediation Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động |
+| Symptom | Common cause | Action |
 |---|---|---|
-| `Unsupported class file major version 68` | ASM, Groovy/Gradle plugin, Byte Buddy hoặc agent cũ | Xem stack trace, version của parser/shaded copy; nâng theo vendor |
-| JVM báo `UnsupportedClassVersionError` với major 68 | Runtime thấp hơn Java 24 | Chạy bằng JDK phù hợp hoặc biên dịch `--release` thấp hơn và kiểm tra dependencies |
-| `--release 24 not supported` | Compiler thực thuộc JDK thấp hơn 24 | Sửa Maven Toolchains/Gradle toolchain/JAVA_HOME |
-| `NoSuchFieldError ... JCTree` | Lombok/processor dựa `javac` internals chưa tương thích | Nâng processor, clean build |
-| Thiếu `MapperImpl` hoặc Q-class | Processor không chạy, generated outputs cũ che lỗi | Bật processor path tường minh, dùng debug rounds |
-| Mockito/Byte Buddy tạo mock thất bại | Byte Buddy hoặc attach/proxy constraints chưa phù hợp | Nâng dependency/agent thật, chạy test trên runtime đích |
-| JaCoCo báo lỗi khi instrument class | Coverage agent chưa hỗ trợ class 68 | Nâng JaCoCo, không tắt coverage để qua CI |
-| Agent startup pass nhưng endpoint lỗi | Lazy class instrumentation hoặc plugin riêng cũ | E2E/soak với agent thật, phân tích transform logs |
-| Dynamic attach warning | JEP 451, không phải unsupported class-file | Chọn startup agent nếu phù hợp, kiểm tra nhu cầu attach |
-| Native-access warning | JEP 472, không phải class-file version | Điều chỉnh quyền native có chủ đích khi thật sự cần |
-| `InaccessibleObjectException` | Framework phản chiếu vào JPMS internals | Nâng framework, cấu hình opens hẹp nếu cần |
-| Bản thân JAR chạy, fat JAR lỗi | Nested/shaded dependency khác classpath test | Kiểm artifact cuối, plugin repackage và nested libraries |
-| Preview file 68.65535 không chạy trên JDK 25 | Preview ràng buộc version 24 | Port source sang API đã chuẩn hoặc bỏ preview |
-| Override ASM gây `NoSuchMethodError` | Conflict classpath/plugin/shaded versions | Dùng BOM/bộ phiên bản vendor được xác nhận |
+| `Unsupported class file major version 68` | Outdated ASM, Groovy/Gradle plugin, Byte Buddy, or agent | Check stack trace, parser/shaded copy version; upgrade per vendor |
+| JVM reports `UnsupportedClassVersionError` for major 68 | Runtime older than Java 24 | Run on an appropriate JDK or compile with a lower `--release` and check dependencies |
+| `--release 24 not supported` | Actual compiler belongs to a JDK older than 24 | Fix Maven Toolchains/Gradle toolchain/JAVA_HOME |
+| `NoSuchFieldError ... JCTree` | Lombok/processor relying on incompatible `javac` internals | Upgrade processor, clean build |
+| Missing `MapperImpl` or Q-class | Processor did not run, stale generated outputs masked error | Enable explicit processor path, use debug rounds |
+| Mockito/Byte Buddy mock creation fails | Incompatible Byte Buddy or attach/proxy constraints | Upgrade real dependency/agent, run tests on target runtime |
+| JaCoCo errors while instrumenting classes | Coverage agent does not yet support class 68 | Upgrade JaCoCo, do not disable coverage to pass CI |
+| Agent passes startup but endpoint fails | Lazy class instrumentation or outdated custom plugin | E2E/soak with real agent, analyze transform logs |
+| Dynamic attach warning | JEP 451, not an unsupported class-file | Prefer startup agent if suitable, review attach need |
+| Native-access warning | JEP 472, not class-file version | Grant targeted native access only where genuinely needed |
+| `InaccessibleObjectException` | Framework reflecting into JPMS internals | Upgrade framework, configure narrow opens if needed |
+| Plain JAR works, fat JAR fails | Nested/shaded dependency differs from test classpath | Inspect final artifact, repackage plugin, and nested libraries |
+| Preview file `68.65535` fails on JDK 25 | Preview bound to version 24 | Port source to standardized API or remove preview |
+| ASM override causes `NoSuchMethodError` | Classpath/plugin/shaded version conflict | Use vendor-validated BOM/version set |
 
-**Tìm component chịu trách nhiệm trước khi chỉnh cờ JVM**. Lỗi major 68 của bytecode library không được giải bằng `--add-opens`, `--enable-preview` hay việc nâng một thư viện không liên quan.
+**Locate the responsible component before tweaking JVM flags.** Bytecode library major 68 errors are not solved by `--add-opens`, `--enable-preview`, or upgrading an unrelated library.
 
-## 13. Kế hoạch migration và rollback
+## 13. Migration and Rollback Plan
 
-1. **Chốt mục tiêu:** build bằng Java 24 để tạo class 68 hay chỉ dùng compiler JDK24 nhằm xuất class target 21, hoặc chạy trên JDK25+? Đừng gộp ba mục tiêu.
-2. **Kiểm kê:** lưu framework/BOM, Maven/Gradle wrapper, plugins, processors, test instrumentation, agents, dependencies bắc cầu, JNI và runtime images.
-3. **Nâng build/test trước:** đảm bảo toolchain + annotation processors + coverage/proxy framework hỗ trợ JDK target, rồi chạy clean build.
-4. **Kiểm final artifact:** kiểm class versions (kể cả MR-JAR), nested/fat/shaded libraries, module settings và manifest.
-5. **Kiểm thử đầy đủ:** unit, integration, coverage, agents, startup, endpoints lazy, backpressure, serialization và custom runtime.
-6. **Phát hành bất biến:** khóa JDK vendor/build, app artifact, agents, config, checksums/SBOM và rollback target.
-7. **Canary theo traffic thật:** quan sát error rate, startup, request p95/p99, memory/CPU, agent overhead và classloading errors.
-8. **Rollback cùng bộ artifact đã kiểm thử:** không chỉ quay về app JAR mà để nguyên một agent hoặc runtime mới chưa tương thích.
-9. **Duy trì:** ưu tiên JDK còn nhận bản vá; cập nhật dependency và chạy lại compatibility matrix mỗi khi nâng major JDK.
+1. **Lock the objective:** build with Java 24 to produce class 68, use the JDK 24 compiler to emit target 21 classes, or run on JDK 25+? Do not conflate the three goals.
+2. **Inventory:** record framework/BOM, Maven/Gradle wrappers, plugins, processors, test instrumentation, agents, transitive dependencies, JNI, and runtime images.
+3. **Upgrade build/test first:** ensure toolchain + annotation processors + coverage/proxy frameworks support the target JDK, then run a clean build.
+4. **Inspect the final artifact:** check class versions (including MR-JARs), nested/fat/shaded libraries, module settings, and manifests.
+5. **Test thoroughly:** unit, integration, coverage, agents, startup, lazy endpoints, backpressure, serialization, and custom runtimes.
+6. **Release immutably:** lock JDK vendor/build, app artifact, agents, config, checksums/SBOM, and rollback target.
+7. **Canary on real traffic:** watch error rate, startup, request p95/p99, memory/CPU, agent overhead, and classloading errors.
+8. **Roll back the entire tested bundle:** do not revert only the app JAR while leaving an incompatible new agent or runtime in place.
+9. **Maintain:** prefer a JDK receiving patches; update dependencies and re-run the compatibility matrix on every major JDK upgrade.
 
-## 14. Bài tập
+## 14. Exercises
 
-1. Compile `App24.java` với `--release 24`, xác minh `javap -verbose` cho major 68/minor 0. Compile lại `--release 21` và so major 65.
-2. Dùng `ClassFile68Audit` quét một JAR có `META-INF/versions/25`. Vì sao entry major 69 không tự làm một multi-release JAR không chạy được trên JDK 24?
-3. Phân biệt JVM chạy Gradle daemon, Java toolchain để compile và Java runtime chạy tests; Gradle 8.14 hỗ trợ JDK nào, khi nào cần Gradle 9.8+?
-4. Với ứng dụng dùng Lombok/MapStruct, clean build cùng processor path tường minh, kiểm generated sources. Tại sao chỉ có annotation JAR trên classpath không đảm bảo processor chạy từ JDK23+?
-5. Dò Byte Buddy/ASM trong transitive dependencies và agent. Vì sao nâng `asm` của ứng dụng không sửa ASM đã shaded trong plugin?
-6. Chạy `VersionAuditAgent` và sau đó một agent thực của dự án. Vì sao ví dụ đọc header thành công **không chứng minh** agent thứ ba transform được class 68?
-7. Phân biệt `UnsupportedClassVersionError` của JVM cũ với `IllegalArgumentException: Unsupported class file major version 68` do parser.
-8. Lập CI matrix gồm compile/processor/test/coverage/agent/fat JAR/runtime để chuyển Java 24 đến JDK còn được hỗ trợ.
-9. Giải thích vì sao class version 68.65535 không chạy trên JDK27 chỉ bằng `--enable-preview`.
-10. Đề xuất rollout/canary/rollback khi nâng framework và bytecode libraries, có bằng chứng phiên bản/digest.
+1. Compile `App24.java` with `--release 24`, confirm `javap -verbose` reports major 68/minor 0. Recompile with `--release 21` and verify major 65.
+2. Run `ClassFile68Audit` on a JAR containing `META-INF/versions/25`. Why does a major 69 entry not automatically prevent a multi-release JAR from running on JDK 24?
+3. Distinguish the JVM running the Gradle daemon, the Java toolchain used to compile, and the Java runtime running tests; which JDK does Gradle 8.14 support, and when is Gradle 9.8+ required?
+4. On an application using Lombok/MapStruct, run a clean build with an explicit processor path and inspect generated sources. Why does having only the annotation JAR on the classpath fail to guarantee processor execution since JDK 23+?
+5. Trace Byte Buddy/ASM across transitive dependencies and agents. Why does upgrading the app's `asm` not fix ASM shaded inside a plugin?
+6. Run `VersionAuditAgent` and then a real project agent. Why does a header-reading example succeeding **not prove** a third-party agent can transform class 68?
+7. Contrast `UnsupportedClassVersionError` from an older JVM with `IllegalArgumentException: Unsupported class file major version 68` from a parser.
+8. Design a CI matrix covering compile/processor/test/coverage/agent/fat JAR/runtime to migrate Java 24 to a still-supported JDK.
+9. Explain why class version `68.65535` does not run on JDK 27 merely by adding `--enable-preview`.
+10. Propose a rollout/canary/rollback plan when upgrading frameworks and bytecode libraries, backed by version/digest evidence.
 
-## 15. Checklist hoàn thành
+## 15. Completion Checklist
 
-- [ ] Nắm **Java 24 class-file major 68**, Java 21=65 và Java 27=71.
-- [ ] Hiểu minor 65535 của preview và giới hạn version khi chạy.
-- [ ] Phân biệt Java runtime, Gradle/Maven daemon, compiler toolchain và `--release`.
-- [ ] Đọc class-file headers bằng `javap` và biết hạn chế MR-JAR/nested JAR.
-- [ ] Kiểm framework/dependencies bắc cầu lẫn plugins/agents chứa ASM hoặc Byte Buddy đã relocate.
-- [ ] Biết ASM 9.7.1, Byte Buddy 1.15.4, JaCoCo 0.8.13, Lombok 1.18.38 là **mốc ban đầu hỗ trợ class 68**, không phải bản nên pin lâu dài.
-- [ ] Biết Gradle 8.14 hỗ trợ daemon Java24, JDK27 cần Gradle 9.8+.
-- [ ] Biết JDK23+ cần annotation processor configuration tường minh.
-- [ ] Dùng `annotationProcessorPaths` (Maven) hoặc `annotationProcessor` (Gradle).
-- [ ] Clean build và xác minh generated sources/classes thực sự.
-- [ ] Unit, integration, mocking, coverage và agent thật đã được chạy trên runtime target.
-- [ ] Không nhầm warning dynamic attach JEP451 với lỗi parse class 68.
-- [ ] Không dùng JVM flags thay thế việc nâng thư viện đã lỗi thời.
-- [ ] Có CI matrix, canary/rollback và JDK đang được vendor bảo trì.
+- [ ] Understand **Java 24 class-file major 68**, Java 21=65, and Java 27=71.
+- [ ] Understand preview minor 65535 and runtime version constraints.
+- [ ] Distinguish Java runtime, Gradle/Maven daemon, compiler toolchain, and `--release`.
+- [ ] Read class-file headers with `javap` and know MR-JAR/nested JAR caveats.
+- [ ] Checked frameworks/transitive dependencies as well as plugins/agents embedding relocated ASM or Byte Buddy.
+- [ ] Know that ASM 9.7.1, Byte Buddy 1.15.4, JaCoCo 0.8.13, and Lombok 1.18.38 are **initial milestones supporting class 68**, not versions to pin long-term.
+- [ ] Know Gradle 8.14 supports a Java 24 daemon, and JDK 27 requires Gradle 9.8+.
+- [ ] Know JDK 23+ requires explicit annotation processor configuration.
+- [ ] Use `annotationProcessorPaths` (Maven) or `annotationProcessor` (Gradle).
+- [ ] Run clean builds and actually verify generated sources/classes.
+- [ ] Run unit, integration, mocking, coverage, and real agents on the target runtime.
+- [ ] Do not confuse JEP 451 dynamic attach warnings with class 68 parsing errors.
+- [ ] Do not use JVM flags as a substitute for upgrading outdated libraries.
+- [ ] Maintain a CI matrix, canary/rollback, and a vendor-supported JDK.
 
-## 16. Nguồn chính thức và còn hiệu lực
+## 16. Official and Current Sources
 
-1. [Oracle JVMS Java 24 §4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) — cấu trúc class-file major/minor.
-2. [Oracle Java 24 ClassFile API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — major 68/minor preview.
-3. [OpenJDK JEP 484: Class-File API](https://openjdk.org/jeps/484) — API Class-File chuẩn Java 24.
-4. [Oracle JDK 24 javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) và [javap](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javap.html) — `--release`, annotation processing và bytecode inspection.
-5. [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — annotation processing không tự chạy khi thiếu cấu hình.
+1. [Oracle JVMS Java 24 §4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) — class-file major/minor structure.
+2. [Oracle Java 24 ClassFile API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — major 68/preview minor.
+3. [OpenJDK JEP 484: Class-File API](https://openjdk.org/jeps/484) — standard Java 24 Class-File API.
+4. [Oracle JDK 24 javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) and [javap](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javap.html) — `--release`, annotation processing, and bytecode inspection.
+5. [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — annotation processing no longer runs implicitly without configuration.
 6. [Inside Java — Annotation Processing Defaults](https://inside.java/2024/06/18/quality-heads-up/) — `-proc:full`, processor path.
-7. [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — daemon/toolchains Java 24–27.
+7. [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — Java 24–27 daemon/toolchains.
 8. [Gradle 8.14 Release Notes](https://docs.gradle.org/8.14/release-notes.html) — Java 24 support.
 9. [ASM Versions](https://asm.ow2.io/versions.html) — ASM 9.7.1 `Opcodes.V24`.
 10. [Byte Buddy Compatibility](https://github.com/raphw/byte-buddy#java-version-compatibility) — Byte Buddy/JDK matrix.
-11. [JaCoCo Change History](https://www.jacoco.org/jacoco/trunk/doc/changes.html) — 0.8.13 hỗ trợ Java24.
-12. [Project Lombok Changelog](https://projectlombok.org/changelog) — Java24 ở 1.18.38, JDK27 ở 1.18.48.
-13. [Spring Boot 3.4 Requirements](https://docs.spring.io/spring-boot/3.4/system-requirements.html) — mốc tương thích framework.
+11. [JaCoCo Change History](https://www.jacoco.org/jacoco/trunk/doc/changes.html) — 0.8.13 supports Java 24.
+12. [Project Lombok Changelog](https://projectlombok.org/changelog) — Java 24 in 1.18.38, JDK 27 in 1.18.48.
+13. [Spring Boot 3.4 Requirements](https://docs.spring.io/spring-boot/3.4/system-requirements.html) — framework compatibility milestones.
 14. [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html) — `release`, processor paths.
-15. [OpenJDK JEP 451: Dynamic Agent Loading](https://openjdk.org/jeps/451) — phân biệt attach warnings và startup javaagents.
-16. [OpenJDK JEP 472: JNI native access](https://openjdk.org/jeps/472) và [JEP 498: Unsafe memory access warnings](https://openjdk.org/jeps/498) — các warning migration khác.
-17. [Oracle Java 27 ClassFile API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — JDK27 class major 71.
+15. [OpenJDK JEP 451: Dynamic Agent Loading](https://openjdk.org/jeps/451) — distinguishing attach warnings from startup javaagents.
+16. [OpenJDK JEP 472: JNI native access](https://openjdk.org/jeps/472) and [JEP 498: Unsafe memory access warnings](https://openjdk.org/jeps/498) — other migration warnings.
+17. [Oracle Java 27 ClassFile API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — JDK 27 class major 71.

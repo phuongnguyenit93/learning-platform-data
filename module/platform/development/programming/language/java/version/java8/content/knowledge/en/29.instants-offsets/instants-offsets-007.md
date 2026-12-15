@@ -1,43 +1,43 @@
-# Giới hạn ngày giờ hỗ trợ trong Java: Instant, OffsetDateTime và ZoneOffset
+# Supported Date-Time Limits in Java: Instant, OffsetDateTime, and ZoneOffset
 
-## 1. Mục tiêu và nguyên tắc chọn kiểu
+## 1. Objectives and Type-Selection Principles
 
-Các lớp `java.time` không có cùng miền giá trị. Một thời điểm có thể biểu diễn hợp lệ bằng `Instant` nhưng không thể đổi sang `LocalDateTime`; một `Instant` có thể chứa năm rất xa nhưng **không thể** chuyển thành `long` epoch milliseconds; một `ZoneOffset` chỉ chấp nhận độ lệch UTC trong miền đã định. Vì vậy, **giới hạn ngày giờ hỗ trợ** không thể trả lời bằng một con số áp dụng cho mọi lớp.
+The `java.time` classes do not share the same value domain. A point in time can be validly represented by `Instant` yet fail to convert to `LocalDateTime`; an `Instant` can hold a very distant year yet **cannot** be converted to `long` epoch milliseconds; a `ZoneOffset` only accepts UTC offsets within a bounded range. Therefore, **supported date-time limits** cannot be answered with a single number that applies to every class.
 
-Bài này tập trung vào nhóm **Instant và offset**, đồng thời đối chiếu giới hạn của `LocalDate`, `LocalTime`, `LocalDateTime` và `OffsetDateTime` để hiểu các điểm giao nhau. Toàn bộ API được dùng đều còn áp dụng trong Java hiện đại. Chương trình kiểm thử hoàn chỉnh dùng **Java 17+**, còn các lớp ngày giờ cơ bản đã có từ Java 8.
+This lesson focuses on the **Instant and offset** group while contrasting the limits of `LocalDate`, `LocalTime`, `LocalDateTime`, and `OffsetDateTime` to understand where their boundaries intersect. All APIs used remain applicable in modern Java. The complete test program uses **Java 17+**, while the core date-time classes have existed since Java 8.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt **instant tuyệt đối**, **ngày/giờ cục bộ** và **độ lệch UTC (offset)**, tránh áp giới hạn của một kiểu cho kiểu khác.
-2. Nhớ các mốc `Instant.MIN/MAX`, `LocalDate.MIN/MAX`, `LocalDateTime.MIN/MAX`, `ZoneOffset.MIN/MAX`, `OffsetDateTime.MIN/MAX` và lý do chúng khác nhau.
-3. Phân biệt **giới hạn kiểu Java**, **giới hạn biểu diễn số epoch** và **giới hạn định dạng/lưu trữ của hệ thống bên ngoài**.
-4. Nắm lỗi tại biên: `DateTimeException` khi vượt phạm vi ngày giờ, `ArithmeticException` khi số học hoặc chuyển đơn vị bị tràn.
-5. Nhận diện rủi ro đổi `Instant` sang giờ tại một offset hoặc vùng địa lý, đặc biệt ở năm cực trị.
-6. Hiểu lịch ISO proleptic Gregorian, năm 0, năm âm, năm nhuận, và ý nghĩa khi dữ liệu có niên đại lịch sử.
-7. Thiết kế validate đầu vào và quy tắc bảo toàn độ chính xác nano giây, offset, múi giờ.
-8. Kiểm thử boundary/round-trip bằng các giá trị cố định, không phụ thuộc đồng hồ hệ thống.
+1. Distinguish **absolute instants**, **local dates/times**, and **UTC offsets**, avoiding applying one type's limits to another.
+2. Remember the constants `Instant.MIN/MAX`, `LocalDate.MIN/MAX`, `LocalDateTime.MIN/MAX`, `ZoneOffset.MIN/MAX`, `OffsetDateTime.MIN/MAX`, and why they differ.
+3. Distinguish **Java type limits**, **epoch numeric representation limits**, and **formatting/storage limits of external systems**.
+4. Handle boundary exceptions: `DateTimeException` when exceeding date-time bounds, `ArithmeticException` when arithmetic or unit conversions overflow.
+5. Recognize risks when converting an `Instant` to time at an offset or geographic region, especially at extreme years.
+6. Understand the ISO proleptic Gregorian calendar, year 0, negative years, leap years, and their implications for historical data.
+7. Design input validation and rules for preserving nanosecond precision, offsets, and time zones.
+8. Test boundaries and round-trips using fixed values independent of the system clock.
 
-## 2. Phân biệt phạm vi của các kiểu ngày giờ
+## 2. Distinguishing Ranges of Date-Time Types
 
-| Kiểu Java | Chứa những gì | Có ngày? | Có offset/zone? | Mục đích |
+| Java Type | What It Holds | Has Date? | Has Offset/Zone? | Purpose |
 | --- | --- | --- | --- | --- |
-| `Instant` | Giây kể từ epoch UTC và phần nano giây | Là một thời điểm trên timeline, không lưu trường ngày địa phương | Có mốc timeline UTC, không lưu `ZoneId` | Lưu event timestamp, so thứ tự thời điểm |
-| `LocalDate` | Năm, tháng, ngày theo lịch ISO | Có | Không | Ngày sinh, ngày làm việc |
-| `LocalTime` | Giờ, phút, giây, nano giây | Không | Không | Giờ mở cửa, giờ trong ngày |
-| `LocalDateTime` | `LocalDate` + `LocalTime` | Có | Không | Ngày giờ địa phương chưa gắn zone |
-| `ZoneOffset` | Độ lệch cố định so với UTC | Không | Chính là offset | Chuyển ngày giờ địa phương sang instant |
-| `OffsetDateTime` | `LocalDateTime` + `ZoneOffset` | Có | Có fixed offset, không có quy tắc vùng | Timestamp trong API/protocol cần offset |
-| `ZonedDateTime` | `LocalDateTime` + `ZoneId` + offset hợp lệ | Có | Có quy tắc múi giờ vùng | Lịch hẹn theo khu vực có DST |
+| `Instant` | Seconds since UTC epoch and nanoseconds | Is a point on the timeline; stores no local date fields | Has UTC timeline reference; stores no `ZoneId` | Storing event timestamps, ordering points in time |
+| `LocalDate` | Year, month, day in ISO calendar | Yes | No | Birthdays, business dates |
+| `LocalTime` | Hour, minute, second, nanosecond | No | No | Opening hours, time of day |
+| `LocalDateTime` | `LocalDate` + `LocalTime` | Yes | No | Local date-time without an attached zone |
+| `ZoneOffset` | Fixed offset relative to UTC | No | Is itself the offset | Converting local date-time to an instant |
+| `OffsetDateTime` | `LocalDateTime` + `ZoneOffset` | Yes | Has fixed offset, no regional rules | Timestamps in APIs/protocols requiring an offset |
+| `ZonedDateTime` | `LocalDateTime` + `ZoneId` + valid offset | Yes | Has regional time-zone rules | Appointments in regions with DST |
 
-**Phân biệt `ZoneOffset` và `ZoneId`:** `+07:00` là một độ lệch cố định, còn `Asia/Ho_Chi_Minh` là một mã vùng gắn với bộ quy tắc giờ theo từng thời kỳ. `ZoneId` có thể chứa nhiều offset khác nhau theo thời gian và dữ liệu tzdb. Không thể thay mọi `ZoneId` bằng một `ZoneOffset` nếu cần quy tắc mùa/historic.
+**Distinguishing `ZoneOffset` and `ZoneId`:** `+07:00` is a fixed offset, whereas `Asia/Ho_Chi_Minh` is a regional ID linked to a set of time rules over different eras. `ZoneId` can have different offsets over time and `tzdb` data. You cannot substitute a `ZoneOffset` for every `ZoneId` when seasonal or historical rules are needed.
 
-**Phân biệt `LocalDateTime` và `Instant`:** `2026-03-01T07:30` không cho biết đang là giờ ở Hà Nội, Tokyo hay nơi khác, nên chưa xác định duy nhất một instant. `2026-03-01T00:30:00Z` là một thời điểm cụ thể, có thể hiển thị thành giờ địa phương khác nhau.
+**Distinguishing `LocalDateTime` and `Instant`:** `2026-03-01T07:30` does not say whether it is time in Hanoi, Tokyo, or elsewhere, so it does not yet uniquely identify an instant. `2026-03-01T00:30:00Z` is a specific point in time that can be displayed in different local times.
 
-## 3. Bảng giới hạn được hỗ trợ bởi java.time
+## 3. Table of Limits Supported by java.time
 
-Những hằng số dưới đây là **API công khai**, khác với giới hạn do database hoặc framework tự đặt. Các chuỗi là biểu diễn dạng ISO của các hằng số tương ứng.
+The constants below are **public API**, distinct from limits imposed by databases or frameworks. The strings are the ISO representations of the corresponding constants.
 
-| Kiểu/giới hạn | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type / Limit | Minimum Value | Maximum Value |
 | --- | --- | --- |
 | `LocalDate` | `-999999999-01-01` | `+999999999-12-31` |
 | `LocalDateTime` | `-999999999-01-01T00:00` | `+999999999-12-31T23:59:59.999999999` |
@@ -46,7 +46,7 @@ Những hằng số dưới đây là **API công khai**, khác với giới h�
 | `ZoneOffset` | `-18:00` | `+18:00` |
 | `OffsetDateTime` | `-999999999-01-01T00:00+18:00` | `+999999999-12-31T23:59:59.999999999-18:00` |
 
-Các hằng số Java tương ứng:
+Corresponding Java constants:
 
 ```java
 Instant.MIN;
@@ -63,67 +63,67 @@ OffsetDateTime.MIN;
 OffsetDateTime.MAX;
 ```
 
-Đây là **biểu thức tham chiếu hằng số** để đọc, không phải các statement hữu ích để chạy độc lập. Có thể `System.out.println(Instant.MIN)` hoặc so với giá trị thực trong chương trình.
+These are **constant reference expressions** for reading, not standalone executable statements. You can `System.out.println(Instant.MIN)` or compare against real values in a program.
 
-### 3.1. Vì sao giới hạn `Instant` lớn hơn `LocalDateTime` một năm?
+### 3.1. Why Is `Instant`'s Limit One Year Wider Than `LocalDateTime`?
 
-`LocalDateTime` hỗ trợ năm từ `-999_999_999` đến `+999_999_999`. `Instant` hỗ trợ các mốc thời gian từ năm `-1_000_000_000` đến `+1_000_000_000` tính theo UTC.
+`LocalDateTime` supports years from `-999_999_999` to `+999_999_999`. `Instant` supports points in time from year `-1_000_000_000` to `+1_000_000_000` in UTC.
 
-Thiết kế này cấp thêm khoảng biên để phục vụ thao tác chuyển đổi với `ZoneOffset`, bởi offset có thể làm giờ cục bộ khác ngày hoặc năm UTC. **Không** có nghĩa mọi Instant ở sát hai biên đều đổi được thành `LocalDateTime` tại bất kỳ ZoneId nào.
+This design provides extra margin for conversions involving `ZoneOffset`, because an offset can shift a local date or year relative to UTC. It does **not** mean every `Instant` near either boundary can be converted to `LocalDateTime` in every `ZoneId`.
 
-Ví dụ `Instant.MAX` là một giá trị hoàn toàn hợp lệ, nhưng:
+For example, `Instant.MAX` is a completely valid value, yet:
 
 ```java
 LocalDateTime.ofInstant(Instant.MAX, ZoneOffset.UTC);
 ```
 
-sẽ ném `DateTimeException` vì ngày giờ tại UTC thuộc năm `1_000_000_000`, vượt giới hạn năm `+999_999_999` của `LocalDateTime`.
+throws `DateTimeException` because the UTC date-time lies in year `1_000_000_000`, exceeding `LocalDateTime`'s year limit of `+999_999_999`.
 
-**Điểm rút ra:** “Đã tạo được một `Instant`” **không** tự bảo đảm “có thể tạo `LocalDateTime` hoặc `OffsetDateTime` từ nó”.
+**Key takeaway:** "Having successfully created an `Instant`" does **not** automatically guarantee "you can create a `LocalDateTime` or `OffsetDateTime` from it".
 
-### 3.2. Vì sao `OffsetDateTime.MIN` dùng `+18:00`, còn `MAX` dùng `-18:00`?
+### 3.2. Why Does `OffsetDateTime.MIN` Use `+18:00` While `MAX` Uses `-18:00`?
 
-Công thức:
+Formula:
 
 ```text
 Instant = LocalDateTime - ZoneOffset
 ```
 
-Theo đó:
+Accordingly:
 
-- Với cùng ngày giờ cục bộ, offset **dương hơn** tương ứng thời điểm UTC **sớm hơn**.
-- Offset **âm hơn** tương ứng thời điểm UTC **muộn hơn**.
+- For the same local date-time, a **more positive** offset corresponds to an **earlier** UTC point in time.
+- A **more negative** offset corresponds to a **later** UTC point in time.
 
-Vì vậy, `OffsetDateTime.MIN` ghép `LocalDateTime.MIN` với `ZoneOffset.MAX` (`+18:00`), còn `OffsetDateTime.MAX` ghép `LocalDateTime.MAX` với `ZoneOffset.MIN` (`-18:00`). Đây là hai biên theo **timeline**, không đơn giản là ghép offset có tên `MIN` cho thời gian sớm nhất.
+Therefore, `OffsetDateTime.MIN` pairs `LocalDateTime.MIN` with `ZoneOffset.MAX` (`+18:00`), whereas `OffsetDateTime.MAX` pairs `LocalDateTime.MAX` with `ZoneOffset.MIN` (`-18:00`). These are the two extremes along the **timeline**, not simply pairing the constant named `MIN` for the earliest time.
 
 ```java
 boolean earliest = OffsetDateTime.MIN.equals(
         OffsetDateTime.of(LocalDateTime.MIN, ZoneOffset.MAX));
 boolean latest = OffsetDateTime.MAX.equals(
         OffsetDateTime.of(LocalDateTime.MAX, ZoneOffset.MIN));
-// Cả hai là true.
+// Both are true.
 ```
 
-Đây là đoạn minh họa với `import java.time.*;`.
+This is an illustrative snippet with `import java.time.*;`.
 
-### 3.3. Mọi ngày hợp lệ có nằm giữa năm 1 và 9999 không?
+### 3.3. Do All Valid Dates Lie Between Year 1 and Year 9999?
 
-**Không.** `java.time.LocalDate` hỗ trợ năm âm, năm 0 và năm lớn hơn 9999 trong giới hạn nêu trên. Các năm ISO sử dụng **proleptic year**.
+**No.** `java.time.LocalDate` supports negative years, year 0, and years greater than 9999 within the limits stated above. ISO years use the **proleptic year** system.
 
-Nhưng không đồng nghĩa cơ sở dữ liệu, bộ định dạng hay quy định của hệ thống chấp nhận toàn bộ các năm này. Ví dụ một API đặt chính sách chỉ nhận năm 1900–2100 vẫn có quyền từ chối `LocalDate.of(2500,1,1)`, dù object Java hợp lệ.
+However, that does not mean databases, formatters, or system policies accept all of these years. For example, an API enforcing a policy that only accepts years 1900–2100 has every right to reject `LocalDate.of(2500,1,1)`, even though the Java object is valid.
 
-Đừng dùng giới hạn kiểu Java như lời cam kết rằng mọi hợp đồng nghiệp vụ đều nên nhận các năm cách hiện tại hàng trăm triệu năm.
+Do not treat Java type limits as a promise that every business contract should accept dates hundreds of millions of years away.
 
-## 4. `Instant` lưu thời điểm bằng giây và nano giây
+## 4. `Instant` Stores Points in Time Using Seconds and Nanoseconds
 
-`Instant` dùng hai thành phần:
+`Instant` uses two components:
 
-1. `long epochSecond`: số giây kể từ `1970-01-01T00:00:00Z`, có thể âm khi trước epoch.
-2. `int nano`: phần nano giây **trong giây** từ `0` tới `999_999_999`.
+1. `long epochSecond`: whole seconds since `1970-01-01T00:00:00Z`, which can be negative before the epoch.
+2. `int nano`: nanosecond part **within the second**, from `0` to `999_999_999`.
 
-Số epochSecond trong một `Instant` **không được phép chạy hết miền số `long`**, vì bản thân `Instant` giới hạn theo năm ±1 tỷ.
+The `epochSecond` value in an `Instant` **is not allowed to span the entire `long` range**, because `Instant` itself is bounded to roughly ±1 billion years.
 
-Ví dụ:
+Example:
 
 ```java
 Instant event = Instant.parse("2026-03-01T00:30:00.125Z");
@@ -132,23 +132,23 @@ long sec = event.getEpochSecond();
 int nano = event.getNano(); // 125_000_000
 ```
 
-Đây là đoạn minh họa, `nano` là phần giây. Không có nghĩa `epochSecond` chứa cả số nano giây.
+This is an illustrative snippet; `nano` is the fraction of the second. It does not mean `epochSecond` contains nanoseconds.
 
-### 4.1. Các factory và giới hạn kiểu số
+### 4.1. Factories and Numeric Type Limits
 
-| API | Đầu vào | Giới hạn/điều cần nhớ |
+| API | Input | Limits / Things to Remember |
 | --- | --- | --- |
-| `Instant.ofEpochSecond(long)` | Giây từ epoch | Vẫn phải nằm trong phạm vi Instant.MIN..MAX |
-| `Instant.ofEpochSecond(long, long)` | Giây và điều chỉnh nano | Nano adjustment có thể âm/lớn, được chuẩn hóa; kết quả vẫn phải trong phạm vi |
-| `Instant.ofEpochMilli(long)` | Milliseconds từ epoch | Mọi giá trị `long` milliseconds nằm trong phạm vi `Instant` |
-| `Instant.parse(CharSequence)` | Chuỗi có thông tin UTC/offset tương thích ISO instant | Formatter, year và instant range đều phải hợp lệ |
-| `Instant.now(Clock)` | Nguồn thời gian được cung cấp | Dùng cho test deterministic |
+| `Instant.ofEpochSecond(long)` | Seconds from epoch | Must still lie within `Instant.MIN..MAX` |
+| `Instant.ofEpochSecond(long, long)` | Seconds and nano adjustment | Nano adjustment can be negative/large and is normalized; result must still be in range |
+| `Instant.ofEpochMilli(long)` | Milliseconds from epoch | Every `long` millisecond value lies within `Instant`'s range |
+| `Instant.parse(CharSequence)` | String with UTC/offset compatible with ISO instant | Formatter, year, and instant range must all be valid |
+| `Instant.now(Clock)` | Provided time source | Use for deterministic testing |
 
-`Instant.ofEpochSecond(Long.MAX_VALUE)` **không hợp lệ** chỉ vì tham số là `long`. Nó vượt phạm vi timeline của `Instant` và gây `DateTimeException`. Ngược lại, `Instant.ofEpochMilli(Long.MAX_VALUE)` hợp lệ, vì milliseconds có tỷ lệ nhỏ hơn rất nhiều so với giây.
+`Instant.ofEpochSecond(Long.MAX_VALUE)` is **not valid** merely because the parameter is a `long`. It exceeds `Instant`'s timeline range and throws `DateTimeException`. Conversely, `Instant.ofEpochMilli(Long.MAX_VALUE)` is valid, because milliseconds are scaled down by a factor of 1,000 compared to seconds.
 
-### 4.2. Epoch âm và sự chuẩn hóa phần nano
+### 4.2. Negative Epochs and Normalization of the Nanosecond Part
 
-Đây là lỗi kinh điển khi chuyển timestamp trước năm 1970:
+This is a classic bug when converting pre-1970 timestamps:
 
 ```java
 Instant beforeEpoch = Instant.ofEpochMilli(-1);
@@ -158,40 +158,40 @@ long epochSecond = beforeEpoch.getEpochSecond(); // -1
 int nanoPart = beforeEpoch.getNano();            // 999_000_000
 ```
 
-Nó không có `epochSecond=0` và `nano=-1_000_000`, vì phần nano giây của `Instant` luôn **không âm**. Nếu lưu timestamp bằng hai cột seconds/nanos, phải tuân thủ quy tắc chuẩn hóa thay vì tự ghép trừ/nhân không kiểm soát.
+It does not have `epochSecond=0` and `nano=-1_000_000`, because `Instant`'s nanosecond part is always **non-negative**. If storing timestamps in two columns for seconds and nanos, follow the normalization rules rather than doing unchecked manual subtraction/multiplication.
 
-Đối với `Instant.ofEpochSecond(-1, 1)`, thời điểm là **1 nano giây sau 1969-12-31T23:59:59Z**, tức vẫn trước epoch gần 1 giây. Không được nhầm phần nano dương với “sau epoch”.
+For `Instant.ofEpochSecond(-1, 1)`, the point in time is **1 nanosecond after 1969-12-31T23:59:59Z**, meaning it is still nearly 1 second before the epoch. Do not confuse a positive nano part with "after the epoch".
 
-### 4.3. Độ chính xác tới nano không phải đồng hồ chính xác nano
+### 4.3. Nanosecond Precision Is Not a Nanosecond-Accurate Clock
 
-`Instant` hỗ trợ biểu diễn nanoseconds, nhưng `Instant.now()` phụ thuộc nguồn clock và OS. Có hệ thống chỉ cung cấp milliseconds hoặc microseconds; những chữ số nano còn lại có thể là 0. Bộ API hỗ trợ lưu precision cao **không** chứng minh phép đo thực đã đạt precision đó.
+`Instant` supports nanosecond representation, yet `Instant.now()` depends on the clock source and OS. Some systems only provide milliseconds or microseconds; the remaining nanosecond digits may be zero. An API supporting high-precision storage **does not** prove real measurements achieved that precision.
 
-Không dùng `Instant.now()` như một đồng hồ đo thời gian **monotonic** để benchmark thời lượng tác vụ ngắn: thời gian tường có thể bị đồng bộ/chỉnh. Với đo thời lượng ngắn trong JVM, `System.nanoTime()` phù hợp hơn, nhưng **giá trị nanoTime không là timestamp epoch** và không dùng để tạo một Instant bằng phép cộng trực tiếp.
+Do not use `Instant.now()` as a **monotonic** timer to benchmark short task durations: wall-clock time can be synchronized or adjusted. For measuring short durations within the JVM, `System.nanoTime()` is more suitable, but **nanoTime values are not epoch timestamps** and must not be used to construct an `Instant` by direct addition.
 
-## 5. Giới hạn khi chuyển sang epoch milliseconds và nanoseconds
+## 5. Limits When Converting to Epoch Milliseconds and Nanoseconds
 
-### 5.1. `Instant.MAX` không đổi được thành `long` epoch milliseconds
+### 5.1. `Instant.MAX` Cannot Be Converted to `long` Epoch Milliseconds
 
-`Instant` có phạm vi gần ±1 tỷ năm, nhưng `long` milliseconds chỉ biểu diễn khoảng ±292 triệu năm so với epoch. Do đó:
+`Instant` spans roughly ±1 billion years, whereas `long` milliseconds only represent roughly ±292 million years around the epoch. Therefore:
 
 ```java
 Instant.MAX.toEpochMilli();
 ```
 
-ném `ArithmeticException` do kết quả không thể chứa trong một `long`. **Đừng giả định** vì object Instant hợp lệ nên mọi phép chuyển về một số nguyên đều hợp lệ.
+throws `ArithmeticException` because the result cannot fit in a `long`. **Do not assume** that because an `Instant` object is valid, every conversion to an integer is valid.
 
-Ngược lại:
+Conversely:
 
 ```java
 Instant.ofEpochMilli(Long.MAX_VALUE);
 Instant.ofEpochMilli(Long.MIN_VALUE);
 ```
 
-đều là những Instant hợp lệ trong giới hạn Java. Nhưng điều này không có nghĩa `LocalDateTime` hay định dạng database có thể biểu diễn mọi giá trị đó mà không kiểm tra.
+are both valid Instants within Java's limits. Yet this does not mean `LocalDateTime` or a database format can represent all of those values without validation.
 
-### 5.2. Đổi sang milliseconds làm mất precision
+### 5.2. Converting to Milliseconds Loses Precision
 
-`Instant.toEpochMilli()` trả về milliseconds, không bảo toàn các phần nhỏ hơn 1 millisecond. Ví dụ:
+`Instant.toEpochMilli()` returns milliseconds, discarding fractions smaller than 1 millisecond. For example:
 
 ```java
 Instant original = Instant.parse("2026-03-01T00:30:00.123456789Z");
@@ -201,34 +201,34 @@ Instant restored = Instant.ofEpochMilli(millis);
 boolean same = original.equals(restored); // false
 ```
 
-Khoảng `456_789` nano giây sau millisecond thứ 123 đã mất. Nếu ứng dụng cần thứ tự sự kiện tới nano giây, hãy lưu `epochSecond + nano` hoặc một định dạng dữ liệu hỗ trợ độ chính xác cần thiết, không chỉ epoch milliseconds.
+The `456_789` nanoseconds after the 123rd millisecond are lost. If the application needs event ordering down to nanoseconds, store `epochSecond + nano` or a data format supporting the needed precision, not just epoch milliseconds.
 
-Với mốc trước epoch, phép chia số âm dễ khiến kết quả bất ngờ nếu bạn tự triển khai. Hãy dùng các API `Instant.ofEpochMilli`, `toEpochMilli` và kiểm thử mốc âm thay vì tự tính `seconds * 1000 + nano / 1_000_000` mà không xét overflow và quy tắc dấu.
+For pre-epoch timestamps, negative division can yield surprising results if implemented manually. Use `Instant.ofEpochMilli` and `toEpochMilli` and test negative points rather than computing `seconds * 1000 + nano / 1_000_000` without checking overflow and sign rules.
 
-### 5.3. `Duration.toNanos()` còn bị giới hạn hơn
+### 5.3. `Duration.toNanos()` Is Even More Limited
 
-`Duration` lưu số giây và phần nano, nhưng `duration.toNanos()` trả **một `long`**. Vì số nano giây trong một khoảng dài rất lớn, nó có thể ném `ArithmeticException`:
+`Duration` stores seconds and nanoseconds, yet `duration.toNanos()` returns **a `long`**. Because the number of nanoseconds in a long span is huge, it can throw `ArithmeticException`:
 
 ```java
 Duration distant = Duration.between(Instant.EPOCH, Instant.MAX);
-distant.toNanos(); // ArithmeticException do overflow
+distant.toNanos(); // ArithmeticException due to overflow
 ```
 
-Trong khi đó, bản thân `distant` có thể được tạo hợp lệ. Nếu một duration dài cần trình bày/tính tiếp, giữ dạng `Duration` hoặc xử lý giây và nano riêng, dùng số học kiểm tra overflow.
+Meanwhile, `distant` itself can be created validly. If a large duration needs further formatting/calculation, keep it as a `Duration` or process seconds and nanos separately using overflow-checked arithmetic.
 
-**Không đồng nhất:** khả năng tạo đối tượng thời gian và khả năng biến nó thành **một scalar `long` theo đơn vị rất nhỏ** là hai giới hạn khác nhau.
+**Do not equate:** the ability to construct a temporal object and the ability to flatten it into **a `long` scalar in a very small unit** are two distinct limits.
 
-## 6. `ZoneOffset`: biên ±18 giờ, không phải một múi giờ khu vực
+## 6. `ZoneOffset`: ±18 Hour Bounds, Not a Regional Time Zone
 
-`java.time.ZoneOffset` đại diện một độ lệch cố định so với UTC, trong khoảng:
+`java.time.ZoneOffset` represents a fixed offset from UTC within the range:
 
 ```text
-ZoneOffset.MIN = -18:00 = -64_800 giây
-ZoneOffset.UTC = Z      = 0 giây
-ZoneOffset.MAX = +18:00 = +64_800 giây
+ZoneOffset.MIN = -18:00 = -64_800 seconds
+ZoneOffset.UTC = Z      = 0 seconds
+ZoneOffset.MAX = +18:00 = +64_800 seconds
 ```
 
-Các cách tạo:
+Creation methods:
 
 ```java
 ZoneOffset utc = ZoneOffset.UTC;
@@ -237,9 +237,9 @@ ZoneOffset fiveThirty = ZoneOffset.ofHoursMinutes(5, 30);
 ZoneOffset custom = ZoneOffset.ofTotalSeconds(5 * 3600 + 30 * 60);
 ```
 
-**Vì sao offset tối đa không chỉ là ±12 hay ±14 giờ?** Các offset ngoài khoảng thường gặp vẫn có thể được biểu diễn theo API, nhưng Java chọn giới hạn rộng **±18 giờ** để có không gian cho lịch sử và các quy định có thể thay đổi. Không nên mặc định mỗi giá trị ±18 là offset hiện hành của một địa điểm.
+**Why is the maximum offset not just ±12 or ±14 hours?** Offsets outside common ranges can still be represented by the API, and Java chose a wide **±18-hour** range to leave headroom for historical and potentially changing rules. Do not assume every ±18 value is a current offset of an actual place.
 
-### 6.1. Những đầu vào vượt biên bị từ chối
+### 6.1. Out-of-Bounds Inputs Are Rejected
 
 ```java
 ZoneOffset.ofHours(19);          // DateTimeException
@@ -247,19 +247,19 @@ ZoneOffset.ofHoursMinutes(18, 1); // DateTimeException
 ZoneOffset.ofTotalSeconds(64_801); // DateTimeException
 ```
 
-Đây là các ví dụ **cố ý gây lỗi**; không được đặt cùng happy path mà không xử lý exception. Khi phần giờ đã là +18 hoặc -18 thì phần phút/giây phải bằng 0, nếu không vượt quá biên.
+These are **intentional anti-examples**; do not place them on a happy path without exception handling. When the hour part is already +18 or -18, minutes and seconds must be 0, otherwise the boundary is exceeded.
 
-`ZoneOffset.ofHoursMinutes(hours,minutes)` cũng có quy tắc dấu nhất quán giữa hour và minute, ví dụ offset `-03:30` phải dùng `ofHoursMinutes(-3,-30)`, không dùng `(-3,30)`.
+`ZoneOffset.ofHoursMinutes(hours,minutes)` also enforces consistent signs between hour and minute; for example, `-03:30` must use `ofHoursMinutes(-3,-30)`, not `(-3,30)`.
 
-### 6.2. Offset chỉ là một phần của bài toán zone
+### 6.2. Offset Is Only Part of the Zone Problem
 
-Một offset `+01:00` không đủ để biết đó là giờ Paris, London hay một vùng khác, cũng không cho biết DST trong ngày cụ thể. `ZoneId.of("Europe/Paris")` tham chiếu bộ quy tắc thay đổi offset theo thời gian; `ZoneOffset.of("+01:00")` thì không.
+An offset `+01:00` is insufficient to tell whether it is Paris, London, or another region, nor does it tell DST on a specific date. `ZoneId.of("Europe/Paris")` references the rule set governing offset changes over time; `ZoneOffset.of("+01:00")` does not.
 
-Nếu hệ thống nhận lịch hẹn ở một khu vực, nên lưu **ZoneId của khu vực** và LocalDateTime/instant phù hợp. Nếu hệ thống nhận một log sự kiện có offset cụ thể và không cần tái dựng quy tắc lịch khu vực, `OffsetDateTime` có thể phù hợp.
+If a system accepts appointments in a region, store the **region's `ZoneId`** alongside the appropriate `LocalDateTime`/instant. If a system receives an event log with a specific offset and does not need to reconstruct regional calendar rules, `OffsetDateTime` may be suitable.
 
-### 6.3. Offset làm thay đổi ngày và năm khi quy đổi
+### 6.3. Offsets Shift Dates and Years During Conversion
 
-Một `LocalDateTime` sát nửa đêm có thể rơi vào ngày trước hoặc ngày sau khi chuyển sang UTC, tùy offset:
+A `LocalDateTime` near midnight can land on the previous or next day when converted to UTC, depending on the offset:
 
 ```java
 OffsetDateTime local = OffsetDateTime.parse("2026-03-01T07:30:00+07:00");
@@ -267,11 +267,11 @@ Instant instant = local.toInstant();
 // 2026-03-01T00:30:00Z
 ```
 
-Đây là phép đổi **giữ nguyên thời điểm tuyệt đối** nhưng thay thông tin biểu diễn. Gần biên năm tối thiểu/tối đa, thay đổi offset có thể khiến local date vượt khỏi miền của `LocalDateTime`, làm phép chuyển đổi bị từ chối.
+This is a conversion that **preserves the absolute point in time** while changing display information. Near minimum/maximum year boundaries, shifting an offset can push the local date outside `LocalDateTime`'s domain, causing the conversion to be rejected.
 
-## 7. Ranh giới `OffsetDateTime` và cách so sánh
+## 7. `OffsetDateTime` Boundaries and Comparisons
 
-`OffsetDateTime` chứa cả local date-time và offset. Nó có thể biểu diễn:
+`OffsetDateTime` holds both a local date-time and an offset. It can represent:
 
 ```java
 OffsetDateTime early = OffsetDateTime.MIN;
@@ -281,11 +281,11 @@ OffsetDateTime late = OffsetDateTime.MAX;
 // +999999999-12-31T23:59:59.999999999-18:00
 ```
 
-Bản thân `OffsetDateTime` là immutable và thread-safe. Các phương thức `with...`, `plus...` trả object mới; nếu một phép cộng làm ngày cục bộ vượt miền, nó có thể ném `DateTimeException`.
+`OffsetDateTime` itself is immutable and thread-safe. `with...` and `plus...` methods return new objects; if an addition pushes the local date out of range, it can throw `DateTimeException`.
 
-### 7.1. `withOffsetSameInstant` khác `withOffsetSameLocal`
+### 7.1. `withOffsetSameInstant` vs. `withOffsetSameLocal`
 
-Có một giá trị:
+Given a value:
 
 ```java
 OffsetDateTime original = OffsetDateTime.parse(
@@ -300,16 +300,16 @@ OffsetDateTime sameLocal = original.withOffsetSameLocal(
 // 2026-03-01T07:30Z
 ```
 
-| Thao tác | Giữ nguyên cái gì? | Có giữ nguyên `Instant`? |
+| Operation | What Is Preserved? | Preserves `Instant`? |
 | --- | --- | --- |
-| `withOffsetSameInstant(newOffset)` | Cùng một **thời điểm** trên timeline | Có |
-| `withOffsetSameLocal(newOffset)` | Cùng **ngày giờ hiển thị** | Không, trừ khi offset mới bằng cũ |
+| `withOffsetSameInstant(newOffset)` | Same **point in time** on timeline | Yes |
+| `withOffsetSameLocal(newOffset)` | Same **display date-time** | No, unless new offset equals old |
 
-Đừng chọn một trong hai chỉ vì tên giống nhau. Trong giao dịch tài chính, audit log hoặc event timestamp, thường cần bảo toàn instant. Trong lịch hẹn dân dụng, có trường hợp muốn bảo toàn local time, nhưng phải ghi rõ vùng/offset của người dùng.
+Do not pick one over the other just because their names look similar. In financial transactions, audit logs, or event timestamps, you usually need to preserve the instant. In civil scheduling, there are cases where preserving local time is desired, but the user's zone/offset must be explicitly tracked.
 
-### 7.2. `equals`, `isEqual` và `compareTo`
+### 7.2. `equals`, `isEqual`, and `compareTo`
 
-Hai `OffsetDateTime` ở các offset khác nhau có thể biểu diễn **cùng một Instant**:
+Two `OffsetDateTime` instances at different offsets can represent **the same Instant**:
 
 ```java
 OffsetDateTime hcm =
@@ -322,54 +322,54 @@ boolean sameByIsEqual = hcm.isEqual(utc);                    // true
 boolean sameObjectValue = hcm.equals(utc);                  // false
 ```
 
-`equals` so các thành phần date-time và offset, nên khác offset thì thường không bằng nhau dù cùng instant. `isEqual` dựa trên instant. `OffsetDateTime.compareTo` so theo instant trước, rồi có bước so local date-time khi hai instant trùng để nhất quán với equals; nếu chỉ muốn thứ tự timeline, có `OffsetDateTime.timeLineOrder()`.
+`equals` compares date-time and offset components, so different offsets normally yield `false` even for the same instant. `isEqual` is based on the instant. `OffsetDateTime.compareTo` compares by instant first, then compares local date-time when two instants match to stay consistent with `equals`; if only timeline order is wanted, `OffsetDateTime.timeLineOrder()` is available.
 
-**Không dùng `==`** cho các object `java.time` kiểu value-based; so `equals` hoặc comparator phù hợp.
+**Do not use `==`** for value-based `java.time` objects; compare with `equals` or an appropriate comparator.
 
-### 7.3. Chuyển đổi ở biên có thể thất bại
+### 7.3. Conversions at Boundaries Can Fail
 
-`OffsetDateTime.ofInstant(instant, offset)` phải tạo được một `LocalDateTime` sau khi áp offset. `Instant.MAX` vẫn nằm trên timeline hợp lệ, nhưng năm của thời điểm UTC đó vượt `LocalDateTime.MAX`, nên không thể cứ chuyển sang `OffsetDateTime` ở UTC.
+`OffsetDateTime.ofInstant(instant, offset)` must be able to construct a `LocalDateTime` after applying the offset. `Instant.MAX` still lies validly on the timeline, yet the year of that UTC point exceeds `LocalDateTime.MAX`, so it cannot arbitrarily convert to an `OffsetDateTime` at UTC.
 
-Tương tự, `withOffsetSameInstant(...)` có thể ném `DateTimeException` nếu offset mới khiến local time vượt phạm vi năm. Phải xử lý điều này như **lỗi dữ liệu/miền biểu diễn**, không dùng một offset tùy ý làm fallback có thể âm thầm đổi instant.
+Similarly, `withOffsetSameInstant(...)` can throw `DateTimeException` if the new offset pushes the local time outside the year range. Treat this as a **data/domain representation error** rather than falling back to an arbitrary offset that silently changes the instant.
 
-## 8. Lịch ISO: năm 0, năm âm, năm nhuận và lịch sử
+## 8. The ISO Calendar: Year 0, Negative Years, Leap Years, and History
 
-### 8.1. Proleptic Gregorian là gì?
+### 8.1. What Is Proleptic Gregorian?
 
-`LocalDate` theo `ISO-8601` sử dụng **proleptic Gregorian calendar**: quy tắc lịch Gregorian hiện đại được kéo ngược về quá khứ, kể cả những thời kỳ trước khi lịch Gregorian được áp dụng ở các quốc gia. Điều này thích hợp cho tính toán nhất quán của API, nhưng **không tự bảo đảm đúng lịch sử dân sự địa phương** ở thời kỳ cổ/đổi lịch.
+`LocalDate` per `ISO-8601` uses the **proleptic Gregorian calendar**: modern Gregorian calendar rules are projected backward into the past, including eras before the Gregorian calendar was adopted by various nations. This works well for consistent API calculations, but **does not automatically ensure historical accuracy for local civil calendars** in ancient periods or calendar transitions.
 
-Ví dụ:
+Example:
 
 ```java
 LocalDate yearZeroLeapDay = LocalDate.of(0, 2, 29);
-// Hợp lệ trong ISO proleptic Gregorian.
+// Valid in ISO proleptic Gregorian.
 ```
 
-Năm 0 là một năm nhuận theo quy tắc Gregorian proleptic vì chia hết cho 400. Nhưng trong cách ghi năm “trước Công nguyên” của một số nguồn lịch sử, **không tồn tại năm 0**. Quy đổi cách ghi năm lịch sử sang năm ISO proleptic phải được làm theo quy tắc rõ ràng:
+Year 0 is a leap year under proleptic Gregorian rules because it is divisible by 400. However, in the historical "BC/BCE" notation of many sources, **there is no year 0**. Converting historical years to ISO proleptic years must follow explicit rules:
 
-| Cách diễn đạt năm | Proleptic ISO year |
+| Year Expression | Proleptic ISO Year |
 | --- | ---: |
 | 1 CE | `1` |
 | 1 BCE | `0` |
 | 2 BCE | `-1` |
 
-Không viết `LocalDate.of(-1,1,1)` và ghi nhãn “1 BCE” mà không hiểu phép quy đổi này. `-1` trong hệ proleptic là **2 BCE**.
+Do not write `LocalDate.of(-1,1,1)` and label it "1 BCE" without understanding this conversion. `-1` in the proleptic system is **2 BCE**.
 
-### 8.2. Quy tắc năm nhuận, ngày hợp lệ
+### 8.2. Leap Year Rules and Valid Dates
 
-Trong lịch ISO Gregorian:
+In the ISO Gregorian calendar:
 
-- Năm chia hết cho 4 thường là năm nhuận.
-- Năm chia hết cho 100 **không** nhuận, trừ khi chia hết cho 400.
-- Vì vậy năm 2000 nhuận, năm 1900 không nhuận.
+- Years divisible by 4 are normally leap years.
+- Years divisible by 100 are **not** leap years, unless also divisible by 400.
+- Thus, 2000 is a leap year, while 1900 is not.
 
-`LocalDate.of(2026,2,29)` sẽ ném `DateTimeException` vì năm 2026 không nhuận. `LocalDate.of(2024,2,29)` hợp lệ.
+`LocalDate.of(2026,2,29)` throws `DateTimeException` because 2026 is not a leap year. `LocalDate.of(2024,2,29)` is valid.
 
-Dù năm nằm trong miền ±999.999.999, tháng/ngày cũng phải phù hợp lịch. **Năm hợp lệ không đồng nghĩa mọi tổ hợp month/day hợp lệ**.
+Even when the year falls within ±999,999,999, the month/day must fit the calendar. **A valid year does not mean every month/day combination is valid**.
 
-### 8.3. Format năm lớn, năm âm và năm 0
+### 8.3. Formatting Large, Negative, and Zero Years
 
-`LocalDate.toString()` và formatter ISO_LOCAL_DATE có thể in thêm dấu cho năm ngoài `0000..9999`:
+`LocalDate.toString()` and `ISO_LOCAL_DATE` formatters prepend a sign for years outside `0000..9999`:
 
 ```java
 LocalDate.MAX.toString(); // "+999999999-12-31"
@@ -377,21 +377,21 @@ LocalDate.MIN.toString(); // "-999999999-01-01"
 LocalDate.of(0,1,1).toString(); // "0000-01-01"
 ```
 
-Khi định dạng tùy biến:
+When using custom formatting:
 
-- `uuuu` là **proleptic year**, có thể bao gồm năm 0.
-- `yyyy` là **year-of-era**, không tương đương `uuuu` với năm 0/BCE.
-- `YYYY` là **week-based-year**, có thể khác calendar year gần ranh giới đầu/cuối năm.
+- `uuuu` is **proleptic year**, which can include year 0.
+- `yyyy` is **year-of-era**, not equivalent to `uuuu` for year 0/BCE.
+- `YYYY` is **week-based-year**, which can differ from calendar year near year boundaries.
 
-Vì vậy đừng thay `uuuu-MM-dd` bằng `yyyy-MM-dd` hoặc `YYYY-MM-dd` mà không hiểu hệ năm. Với giao tiếp dữ liệu dùng `DateTimeFormatter.ISO_LOCAL_DATE`/`ISO_INSTANT` hoặc format chuẩn đã cam kết.
+Therefore, do not casually replace `uuuu-MM-dd` with `yyyy-MM-dd` or `YYYY-MM-dd` without understanding year systems. For data interchange, use `DateTimeFormatter.ISO_LOCAL_DATE`/`ISO_INSTANT` or an agreed standard format.
 
-**Giới hạn formatter không đồng nhất với miền của object:** Một số pattern hoặc bộ formatter chỉ cho phép năm 4 chữ số, trong khi `LocalDate` lưu được năm nhiều chữ số. Nếu parser/gateway chỉ chấp nhận `YYYY-MM-DD` cố định, cần kiểm tra riêng hợp đồng đó.
+**Formatter limits are not identical to object domain limits:** Some patterns or parsers only allow 4-digit years, whereas `LocalDate` can store multi-digit years. If a parser/gateway only accepts fixed `YYYY-MM-DD`, verify that contract separately.
 
-## 9. Lỗi vượt giới hạn và cách xử lý
+## 9. Out-of-Bounds Errors and Handling
 
-### 9.1. `DateTimeException`: giá trị ngày giờ không thể biểu diễn
+### 9.1. `DateTimeException`: Unrepresentable Date-Time Value
 
-Các trường hợp:
+Cases:
 
 ```java
 LocalDate.MAX.plusDays(1);            // DateTimeException.
@@ -402,13 +402,13 @@ LocalDateTime.ofInstant(
         Instant.MAX, ZoneOffset.UTC); // DateTimeException.
 ```
 
-Đây là **đoạn anti-example**, mỗi dòng cố ý có thể ném ngoại lệ. Khi dùng sản xuất, catch ở ranh giới xử lý input hoặc validate trước, không ghép chúng vào một happy path.
+This is an **anti-example snippet**; each line intentionally throws an exception. In production, catch at input boundaries or validate beforehand—never combine them into a happy path.
 
-`DateTimeParseException` là subtype của `DateTimeException` dành cho việc parse chuỗi không phù hợp formatter. Nhưng thông báo lỗi có thể thay đổi theo JDK và locale, không nên biến stack trace thành hợp đồng API.
+`DateTimeParseException` is a subtype of `DateTimeException` for parsing strings that do not match the formatter. However, error messages can vary across JDKs and locales; do not turn exception messages or stack traces into an API contract.
 
-### 9.2. `ArithmeticException`: phép tính số nguyên không chứa được kết quả
+### 9.2. `ArithmeticException`: Integer Computation Cannot Hold the Result
 
-Ví dụ:
+Examples:
 
 ```java
 Instant.MAX.toEpochMilli(); // ArithmeticException.
@@ -416,61 +416,61 @@ Duration.between(Instant.EPOCH, Instant.MAX).toNanos();
 // ArithmeticException.
 ```
 
-Kết quả biểu diễn bằng **`long` milliseconds/nanoseconds** quá lớn. Cần phân biệt lỗi này với `DateTimeException` khi chính mốc `Instant` hoặc `LocalDate` vượt phạm vi.
+The result represented in **`long` milliseconds/nanoseconds** is too large. Distinguish this error from `DateTimeException` when the `Instant` or `LocalDate` point itself exceeds the range.
 
-### 9.3. `NullPointerException`: đối số không có mặt
+### 9.3. `NullPointerException`: Missing Argument
 
-Đưa `null` vào `Instant.parse`, `ZoneId.of` hoặc các API có ràng buộc non-null có thể gây `NullPointerException`. Không dùng `null` để nói “UTC” hoặc “không có offset”: chọn `ZoneOffset.UTC` hoặc một kiểu dữ liệu tùy chọn riêng nếu thực sự thiếu thông tin.
+Passing `null` into `Instant.parse`, `ZoneId.of`, or APIs with non-null contracts causes `NullPointerException`. Do not use `null` to signify "UTC" or "no offset": choose `ZoneOffset.UTC` or a dedicated optional wrapper if information is genuinely absent.
 
-### 9.4. Không “sửa” lỗi vượt biên bằng cách wrap âm/dương
+### 9.4. Do Not "Fix" Out-of-Bounds Errors by Wrapping Negative/Positive
 
-Nếu `Instant.MAX.plusNanos(1)` lỗi, không được lấy modulo đơn vị thời gian để tự quay về quá khứ; `Instant` mô tả timeline tuyệt đối **không** quay vòng. `LocalTime.plusHours(...)` có ngữ nghĩa quay vòng 24 giờ nhưng đó là **kiểu khác**, không áp dụng cho `Instant` hay ngày lịch.
+If `Instant.MAX.plusNanos(1)` fails, do not take modulo of time units to wrap back into the past; `Instant` describes an absolute timeline that **does not** wrap around. `LocalTime.plusHours(...)` has 24-hour wrap-around semantics, yet that is a **different type** and does not apply to `Instant` or calendar dates.
 
-Nếu nghiệp vụ muốn giới hạn kết quả vào một khoảng, ví dụ chỉ chấp nhận ngày 1900–2100, hãy xây **chính sách clamp/reject có tài liệu**, không âm thầm dùng `LocalDate.MAX` làm ngày hợp lệ cuối cùng của ứng dụng.
+If business logic needs results bounded to an interval, e.g., accepting only dates in 1900–2100, implement a **documented clamp/reject policy** rather than silently treating `LocalDate.MAX` as the application's final valid date.
 
-## 10. Đọc và tính khoảng thời gian mà không bị tràn
+## 10. Reading and Computing Time Spans Without Overflow
 
-### 10.1. Tránh tự nhân epoch seconds thành milliseconds
+### 10.1. Avoid Manually Multiplying Epoch Seconds to Milliseconds
 
-Một công thức như:
+A formula like:
 
 ```java
 long millis = instant.getEpochSecond() * 1_000L;
 ```
 
-là nguy hiểm nếu `instant` có giá trị lớn. Phép nhân `long` có thể overflow âm thầm trước khi bạn nhận ra. Hơn nữa, nó **bỏ phần nano giây**, nên không tương đương `Instant.toEpochMilli()`.
+is dangerous if `instant` has a large value. `long` multiplication can silently overflow before you notice. Moreover, it **drops the nanosecond part**, so it is not equivalent to `Instant.toEpochMilli()`.
 
-Ưu tiên:
+Prefer:
 
 ```java
 long millis = instant.toEpochMilli();
 ```
 
-Nếu vượt miền `long`, phương thức ném `ArithmeticException` để caller xử lý. Nếu cần tự kết hợp nhiều phần số, dùng `Math.multiplyExact`, `Math.addExact` và quy tắc làm tròn/dấu được kiểm thử.
+If it exceeds `long` bounds, the method throws `ArithmeticException` for the caller to handle. If you must manually combine numeric parts, use `Math.multiplyExact`, `Math.addExact`, and tested rounding/sign rules.
 
-### 10.2. Duration có thể hợp lệ khi một dạng chuyển đổi cụ thể không
+### 10.2. Duration Can Be Valid Even When a Specific Conversion Is Not
 
-`Duration.between(start, end)` trả một `Duration` chứa seconds và nanos. Dữ liệu có thể quá lớn đối với `toMillis()`/`toNanos()` nhưng vẫn hợp lệ dưới dạng Duration.
+`Duration.between(start, end)` returns a `Duration` holding seconds and nanos. Data can be too large for `toMillis()`/`toNanos()` while remaining valid as a `Duration`.
 
-Ví dụ trong phép tính lịch:
+For instance, in calendar/time calculations:
 
-- `duration.getSeconds()` lấy phần giây dạng `long`.
-- `duration.getNano()` lấy phần nano giây trong `0..999_999_999`.
-- Chỉ đổi sang một số milliseconds/nanoseconds duy nhất khi biết kết quả nằm trong miền kiểu.
+- `duration.getSeconds()` gets the seconds part as a `long`.
+- `duration.getNano()` gets the nanosecond part in `0..999_999_999`.
+- Convert to a single millisecond/nanosecond scalar only when you know the result fits within the type's range.
 
-Với thời lượng rất lớn hoặc dữ liệu có độ chính xác cao, có thể giữ `Duration` hoặc dùng `BigInteger` để tính tổng đơn vị nhỏ nếu thực sự cần và thiết kế API hỗ trợ.
+For very large durations or high-precision data, keep `Duration` or use `BigInteger` to calculate total small units if truly required and supported by the API design.
 
-### 10.3. Thời gian lịch và thời gian đã trôi không hoàn toàn giống nhau
+### 10.3. Calendar Time and Elapsed Time Are Not Entirely Identical
 
-`Period` diễn tả năm/tháng/ngày trên **lịch**, còn `Duration` diễn tả lượng thời gian dựa trên seconds/nanos. Cộng một ngày lịch bằng `ZonedDateTime.plusDays(1)` tại ngày chuyển DST có thể khác cộng `Duration.ofHours(24)` khi quan tâm instant thực.
+`Period` expresses years/months/days on a **calendar**, whereas `Duration` expresses a quantity of time based on seconds/nanos. Adding one calendar day via `ZonedDateTime.plusDays(1)` on a DST transition day can differ from adding `Duration.ofHours(24)` when looking at the actual instant.
 
-`Instant` không hỗ trợ đơn vị tháng/năm theo kiểu calendar một cách trực tiếp: tháng có độ dài thay đổi, năm có thể nhuận. Muốn cộng một tháng lịch, hãy chuyển sang loại date-time có ngày và zone phù hợp rồi áp phép cộng lịch.
+`Instant` does not directly support calendar-style month/year units: months vary in length, and years can be leap years. To add a calendar month, convert to an appropriate date-time type with date and zone and apply calendar addition.
 
-## 11. Giới hạn ở ranh giới chuyển đổi và lịch theo vùng
+## 11. Limits at Conversion Boundaries and Regional Calendars
 
-### 11.1. Từ Instant tới OffsetDateTime
+### 11.1. From Instant to OffsetDateTime
 
-`OffsetDateTime.ofInstant(instant, offset)` chuyển từ timeline sang ngày giờ địa phương tại offset:
+`OffsetDateTime.ofInstant(instant, offset)` converts from the timeline to local date-time at an offset:
 
 ```java
 Instant event = Instant.parse("2026-03-01T00:30:00Z");
@@ -479,17 +479,17 @@ OffsetDateTime local = OffsetDateTime.ofInstant(
 // 2026-03-01T07:30+07:00
 ```
 
-Ở ngày bình thường, dễ dàng round-trip:
+On normal dates, round-tripping is straightforward:
 
 ```java
 boolean unchanged = local.toInstant().equals(event); // true
 ```
 
-Nhưng ở biên `Instant.MAX`, như đã thấy, việc tạo local date-time tại UTC có thể vượt phạm vi. Không giả định `OffsetDateTime.ofInstant` là một phép chuyển đổi toàn phần cho mọi `Instant`.
+However, at the `Instant.MAX` boundary, as shown earlier, creating a UTC local date-time can exceed the range. Do not assume `OffsetDateTime.ofInstant` is a total function for every `Instant`.
 
-### 11.2. Từ LocalDateTime tới Instant
+### 11.2. From LocalDateTime to Instant
 
-`LocalDateTime` **không** có ZoneId. Để chuyển thành Instant, cần ít nhất một `ZoneOffset`:
+`LocalDateTime` has **no** `ZoneId`. To convert to an `Instant`, at least a `ZoneOffset` is required:
 
 ```java
 LocalDateTime input = LocalDateTime.of(2026, 3, 1, 7, 30);
@@ -497,84 +497,84 @@ Instant event = input.toInstant(ZoneOffset.ofHours(7));
 // 2026-03-01T00:30:00Z
 ```
 
-Nếu nguồn là giờ ở một thành phố có DST, offset có thể phụ thuộc ngày. Lúc đó dùng `ZoneId`/`ZonedDateTime` để xác định offset hợp lệ tại ngày, xử lý gap/overlap theo chính sách nghiệp vụ. **Không lấy offset “hiện tại” rồi áp cho một ngày lịch sử/tương lai** nếu vùng có thể đổi quy tắc.
+If the source is time in a DST-observing city, the offset can depend on the date. In that case, use `ZoneId`/`ZonedDateTime` to determine the valid offset on that date, handling gaps/overlaps per business policy. **Do not take the "current" offset and apply it to a historical/future date** if the region's rules can change.
 
-### 11.3. Độ lệch theo vùng có thể có giây
+### 11.3. Regional Offsets Can Include Seconds
 
-`ZoneOffset` hỗ trợ độ lệch với phần giây trong phạm vi ±18 giờ. Điều này hữu ích cho dữ liệu lịch sử, nơi offset không nhất thiết tròn phút. `ZoneOffset.getTotalSeconds()` là API chính xác để tính độ lệch thay vì chỉ lấy số giờ rồi nhân 3600.
+`ZoneOffset` supports offsets with a seconds component within ±18 hours. This is useful for historical data where offsets were not whole-minute multiples. `ZoneOffset.getTotalSeconds()` is the accurate API for computing offset magnitude instead of taking hours and multiplying by 3600.
 
-Do vậy, khi chuyển zone gần biên phút hoặc ngày, tránh giả định mọi offset đều là số giờ tròn.
+Thus, when converting zones near minute or day boundaries, avoid assuming every offset is a whole number of hours.
 
-### 11.4. Vấn đề DST và giới hạn của quy tắc zone
+### 11.4. DST Issues and Zone Rule Limitations
 
-Các quy tắc múi giờ phụ thuộc dữ liệu tzdb/JDK và có thể được cập nhật do thay đổi chính sách quốc gia. Một `LocalDateTime` hợp lệ về calendar vẫn có thể rơi vào **gap** (giờ không tồn tại) hoặc **overlap** (giờ lặp lại) ở một khu vực.
+Time-zone rules depend on `tzdb`/JDK data and can be updated due to national policy changes. A calendar-valid `LocalDateTime` can still fall into a **gap** (nonexistent time) or **overlap** (repeated time) in a region.
 
-`ZonedDateTime.ofLocal` và `ZonedDateTime.ofStrict` có những chính sách xử lý khác nhau. Nếu lịch thanh toán/lịch vận hành cần chính xác, xác định rõ có dịch giờ/cho lỗi/chọn offset nào. Đừng chỉ kiểm tra `LocalDateTime` thuộc miền ±999.999.999 rồi coi đó là đủ cho mọi lịch.
+`ZonedDateTime.ofLocal` and `ZonedDateTime.ofStrict` implement different resolution policies. If payment or operational schedules require exactness, specify whether to shift, reject, or select an offset. Do not merely check that `LocalDateTime` falls within ±999,999,999 and consider that sufficient for every schedule.
 
-### 11.5. Giới hạn kỹ thuật của vùng rất xa trong quá khứ/tương lai
+### 11.5. Technical Limitations of Zones Very Far in the Past/Future
 
-`ZoneId.of("Europe/Paris")` xác định vùng, nhưng không đồng nghĩa dữ liệu lịch sử có độ chính xác vô hạn tới hàng tỷ năm. Lịch dân sự thực tế, dữ liệu tzdb và chính sách chính phủ đều có phạm vi áp dụng thực tế. Một giá trị `Instant` hợp lệ ở năm cực trị nên được xem là giới hạn biểu diễn tính toán của API, không phải một mốc lịch sử thực được xác minh.
+`ZoneId.of("Europe/Paris")` identifies a region, yet it does not guarantee historical data has infinite accuracy billions of years out. Actual civil calendars, `tzdb` data, and government policies all have practical scopes. A valid `Instant` at an extreme year should be viewed as an API computational representation limit, not a verified real historical milestone.
 
-## 12. Cơ sở dữ liệu, API và hệ thống ngoài Java có giới hạn riêng
+## 12. Databases, APIs, and External Systems Have Their Own Limits
 
-### 12.1. Kiểu dữ liệu database có thể hẹp hơn
+### 12.1. Database Data Types May Be Narrower
 
-Không phải mọi cột `DATE`, `TIMESTAMP` hay `TIMESTAMP WITH TIME ZONE` đều tương đương trực tiếp với miền `java.time`. Mỗi DBMS/dialect/driver có quy tắc riêng về:
+Not every `DATE`, `TIMESTAMP`, or `TIMESTAMP WITH TIME ZONE` column maps directly to the `java.time` domain. Each DBMS/dialect/driver has its own rules regarding:
 
-- Năm tối thiểu/tối đa.
-- Có chấp nhận năm 0 hoặc năm BCE không.
-- Có lưu offset hay zone ID không.
-- Độ chính xác giây, milliseconds, microseconds hoặc nano giây.
-- Cách chuyển kiểu timestamp, múi giờ phiên kết nối và DST.
-- Khi vượt phạm vi: từ chối, làm tròn hoặc ép về giá trị khác theo chính sách hệ thống.
+- Minimum/maximum year.
+- Whether year 0 or BCE years are accepted.
+- Whether offsets or zone IDs are stored.
+- Precision in seconds, milliseconds, microseconds, or nanoseconds.
+- Timestamp conversion behavior, connection session timezone, and DST.
+- Out-of-range behavior: rejecting, rounding, or clamping to another value per system policy.
 
-**Không đưa `Instant.MAX` vào database rồi mong round-trip luôn đúng.** Hãy kiểm tra schema của hệ thống đang dùng, cấu hình JDBC/ORM và kiểu dữ liệu thực.
+**Do not put `Instant.MAX` into a database and expect round-trips to always work.** Check your target system's schema, JDBC/ORM configuration, and actual column types.
 
-### 12.2. JSON, string và chuỗi ISO
+### 12.2. JSON, Strings, and ISO Formats
 
-Với sự kiện cần timestamp tuyệt đối, một chuỗi như:
+For events requiring an absolute timestamp, a string like:
 
 ```text
 2026-03-01T00:30:00Z
 ```
 
-cho biết UTC. Chuỗi:
+indicates UTC. The string:
 
 ```text
 2026-03-01T07:30:00+07:00
 ```
 
-cũng xác định cùng instant, nhưng giữ offset ban đầu. Chuỗi:
+also identifies the same instant, while retaining the original offset. The string:
 
 ```text
 2026-03-01T07:30:00
 ```
 
-không cho biết múi giờ hay offset, nên không đủ xác định một instant.
+indicates neither a time zone nor an offset, and is therefore insufficient to identify an instant.
 
-Dù `DateTimeFormatter.ISO_INSTANT` có thể biểu diễn năm mở rộng, một API công khai có thể yêu cầu năm bốn chữ số hoặc một profile timestamp hẹp hơn. Kiểm tra chuẩn giao tiếp cụ thể trước khi gửi năm cực trị hoặc phần nano.
+Although `DateTimeFormatter.ISO_INSTANT` can format extended years, a public API may require 4-digit years or a narrower timestamp profile. Check the specific interface specification before sending extreme years or nanosecond fractions.
 
-### 12.3. Độ chính xác dữ liệu đầu/cuối pipeline
+### 12.3. End-to-End Pipeline Precision
 
-Giả sử Java chứa `2026-03-01T00:30:00.123456789Z` nhưng DB chỉ lưu microseconds. Dữ liệu đọc lại sẽ có thể khác ở ba chữ số nano cuối. Đó là **sự mất độ chính xác khi lưu**, không phải lỗi `Instant.equals`.
+Suppose Java holds `2026-03-01T00:30:00.123456789Z`, while the DB only stores microseconds. Data read back may differ in the last three nanosecond digits. That is **storage precision loss**, not an `Instant.equals` bug.
 
-Nên quy định chính xác “cho phép làm tròn/cắt đến đơn vị nào” ngay ở ranh giới dữ liệu. Không che giấu bằng cách chỉ so chuỗi hiển thị đến giây nếu nghiệp vụ cần phân biệt sự kiện theo nano.
+Explicitly define "which unit rounding/truncation is permitted down to" at data boundaries. Do not mask this by comparing strings formatted only to seconds if business logic requires distinguishing events by nanoseconds.
 
-### 12.4. Giới hạn nghiệp vụ thường hẹp hơn rất nhiều
+### 12.4. Business Limits Are Often Much Narrower
 
-Ví dụ một hệ thống đặt chỗ có thể cho phép lịch hẹn từ hôm nay tới 18 tháng tới. Một chương trình quản lý nhân sự có thể chỉ nhận ngày tuyển dụng từ năm 1900 đến 2100. Các chính sách này không liên quan trực tiếp đến khả năng biểu diễn năm ±999.999.999 của `LocalDate`.
+For example, a booking system might allow appointments from today up to 18 months ahead. An HR system might only accept hire dates from 1900 to 2100. These policies are unrelated to `LocalDate`'s ability to represent ±999,999,999 years.
 
-Hãy validate theo **ba lớp**:
+Validate in **three layers**:
 
-1. **Java type**: ngày/tháng/offset hợp lệ theo `java.time`.
-2. **Giao tiếp/lưu trữ**: định dạng, phạm vi, precision mà API/DB hỗ trợ.
-3. **Business rule**: khoảng thời gian được phép theo nghiệp vụ.
+1. **Java type**: valid date/month/offset per `java.time`.
+2. **Transport/storage**: format, range, and precision supported by the API/DB.
+3. **Business rule**: time range permitted by domain rules.
 
-Thất bại ở bất kỳ lớp nào cần được báo lỗi có cấu trúc và dễ hiểu.
+Failures at any layer should be reported with structured, clear errors.
 
-## 13. Chương trình Java 17+ đầy đủ kiểm thử các giá trị biên
+## 13. Complete Java 17+ Program Testing Boundary Values
 
-Chương trình dùng hằng số public và exception công khai, **không** đọc các field nội bộ của JDK, không phụ thuộc giờ thực. Tạo tệp **`DateRangeLimitsDemo.java`**:
+The program uses public constants and public exceptions, does **not** access internal JDK fields, and does not depend on wall-clock time. Create file **`DateRangeLimitsDemo.java`**:
 
 ```java
 import java.time.*;
@@ -589,7 +589,7 @@ public class DateRangeLimitsDemo {
         }
     }
 
-    // Chính sách minh họa của ứng dụng, KHÔNG phải giới hạn Java.
+    // Illustrative application policy, NOT a Java limit.
     static boolean validBusinessDate(LocalDate date) {
         Objects.requireNonNull(date);
         return date.getYear() >= 1900 && date.getYear() <= 2100;
@@ -607,7 +607,7 @@ public class DateRangeLimitsDemo {
         System.out.println("offsetDateTimeMin=" + OffsetDateTime.MIN);
         System.out.println("offsetDateTimeMax=" + OffsetDateTime.MAX);
 
-        // ISO proleptic Gregorian có năm 0 và năm 0 là năm nhuận.
+        // ISO proleptic Gregorian has year 0 and year 0 is a leap year.
         boolean yearZero = LocalDate.of(0, 2, 29).isLeapYear();
         require(yearZero, "proleptic leap 0");
         System.out.println("yearZeroLeap=" + yearZero);
@@ -721,14 +721,14 @@ public class DateRangeLimitsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac DateRangeLimitsDemo.java
 java DateRangeLimitsDemo
 ```
 
-**Stdout chính xác (đã kiểm thử với JDK hỗ trợ Java 17+):**
+**Exact stdout (verified on a JDK supporting Java 17+):**
 
 ```text
 instantMin=-1000000000-01-01T00:00:00Z
@@ -762,182 +762,182 @@ longMaxMillisIsValidInstant=true
 ALL CHECKS PASSED
 ```
 
-### 13.1. Phân tích những kết quả quan trọng
+### 13.1. Analyzing Key Outputs
 
-- `instantMin`/`instantMax` xác định hai mốc ±1.000.000.000 năm (theo ISO UTC), trong khi `localDateMin`/`localDateMax` chỉ tới ±999.999.999.
-- `offsetMin=-18:00` và `offsetMax=+18:00` là các hằng số `ZoneOffset`, còn `OffsetDateTime.MIN` ghép **local minimum với offset maximum**.
-- `yearZeroLeap=true` vì ISO dùng năm 0 theo proleptic Gregorian; `2026-02-29` bị từ chối do 2026 không nhuận.
-- `localMaxPlusDayRejected=true` và `instantMaxPlusNanoRejected=true` cho thấy cộng vượt biên **không tự quay vòng**, mà ném lỗi.
-- `offsetPlus1801Rejected=true` xác nhận +18:01 nằm ngoài miền offset.
-- `negativeMilliParts=-1/999000000` cho thấy Instant giữ epochSecond âm và nanoOfSecond **không âm**.
-- `maxInstantEpochSecond` là một số `long` lớn nhưng không tới `Long.MAX_VALUE`; phạm vi `Instant` hẹp hơn miền số long seconds.
-- `maxToEpochMilliOverflow=true` chứng minh Instant hợp lệ vẫn có thể vượt khả năng biểu diễn dưới dạng long milliseconds.
-- `durationToNanosOverflow=true` chứng minh chuyển một Duration dài sang một `long` nanos cũng có thể tràn.
-- `maxInstantToLocalRejected=true` cho thấy phép đổi từ Instant sang LocalDateTime tại UTC có miền giá trị hẹp hơn Instant.
-- `sameInstant=true`, `sameOffsetDateTimeObjectValue=false` phân biệt **cùng thời điểm** với **cùng biểu diễn local+offset**.
-- `changeOffsetKeepInstant` trả 00:30Z; `changeOffsetKeepLocal` trả 07:30Z vì mỗi phương thức giữ bất biến khác nhau.
-- `businessYear2500Allowed=false` dù `LocalDate.of(2500,1,1)` hợp lệ. Đó là chính sách **do ứng dụng tự đặt**, không phải giới hạn Java.
-- `longMaxMillisIsValidInstant=true` cho thấy toàn bộ miền long milliseconds nằm trong miền Instant (dù không thể chuyển mọi Instant sang long milliseconds).
+- `instantMin`/`instantMax` define the ±1,000,000,000-year bounds (in ISO UTC), whereas `localDateMin`/`localDateMax` only reach ±999,999,999.
+- `offsetMin=-18:00` and `offsetMax=+18:00` are `ZoneOffset` constants, whereas `OffsetDateTime.MIN` pairs **local minimum with offset maximum**.
+- `yearZeroLeap=true` because ISO uses year 0 under proleptic Gregorian; `2026-02-29` is rejected because 2026 is not a leap year.
+- `localMaxPlusDayRejected=true` and `instantMaxPlusNanoRejected=true` show that adding past the boundary **does not wrap around**, but throws an exception.
+- `offsetPlus1801Rejected=true` confirms that +18:01 lies outside the offset domain.
+- `negativeMilliParts=-1/999000000` shows that Instant keeps `epochSecond` negative and `nanoOfSecond` **non-negative**.
+- `maxInstantEpochSecond` is a large `long`, yet it does not reach `Long.MAX_VALUE`; the range of `Instant` is narrower than the range of `long` seconds.
+- `maxToEpochMilliOverflow=true` proves a valid Instant can still exceed what can be represented as `long` milliseconds.
+- `durationToNanosOverflow=true` proves converting a long Duration into a `long` of nanoseconds can also overflow.
+- `maxInstantToLocalRejected=true` shows that converting from Instant to LocalDateTime at UTC has a narrower domain than Instant.
+- `sameInstant=true`, `sameOffsetDateTimeObjectValue=false` distinguish **same point in time** from **same local+offset representation**.
+- `changeOffsetKeepInstant` returns `00:30Z`; `changeOffsetKeepLocal` returns `07:30Z` because each method preserves a different invariant.
+- `businessYear2500Allowed=false` even though `LocalDate.of(2500,1,1)` is valid. That is an **application-defined policy**, not a Java limit.
+- `longMaxMillisIsValidInstant=true` shows that the entire `long` milliseconds range lies within Instant's domain (even though not every Instant can convert to `long` milliseconds).
 
-### 13.2. Vì sao ví dụ không gọi `Instant.now()`?
+### 13.2. Why Does the Example Not Call `Instant.now()`?
 
-Các giới hạn là hằng số public; bài kiểm thử cần có kết quả lặp lại, không phụ thuộc ngày giờ thật hoặc cấu hình JVM. Test dùng mốc cố định để quan sát khả năng biểu diễn, phép cộng tại biên và cách chuyển offset. Khi cần kiểm thử giờ hiện tại trong ứng dụng, inject `Clock.fixed(...)` thay vì gọi trực tiếp `now()` và so với một chuỗi thời gian cố định.
+The limits are public constants; the test needs repeatable results independent of the real date/time or JVM configuration. The test uses fixed points to observe representational capacity, boundary addition, and offset conversions. When testing current time in an application, inject `Clock.fixed(...)` instead of calling `now()` directly and comparing against a fixed timestamp string.
 
-## 14. Lập ma trận kiểm thử các giới hạn
+## 14. Building a Boundary Test Matrix
 
-| Trường hợp | Expected | Lỗi giúp phát hiện |
+| Case | Expected | Bug It Helps Catch |
 | --- | --- | --- |
-| `Instant.MIN` và `Instant.MAX` | Tạo và in hợp lệ | Giả định Instant chỉ hỗ trợ 4 chữ số năm |
-| `LocalDate.MIN/MAX` | Giới hạn ±999.999.999 | Nhầm với Instant ±1.000.000.000 |
-| `LocalDate.MAX.plusDays(1)` | `DateTimeException` | Tưởng ngày lịch tự wrap |
-| `Instant.MAX.plusNanos(1)` | `DateTimeException` | Tưởng Instant tự wrap |
-| `ZoneOffset.MIN/MAX` | -18h/+18h | Giới hạn offset bị đoán sai |
-| `ZoneOffset.ofHoursMinutes(18,1)` | `DateTimeException` | Bỏ qua biên offset |
-| `OffsetDateTime.MIN/MAX` | Ghép offset ngược dấu với local min/max | Sai thứ tự timeline |
-| `LocalDate.of(0,2,29)` | Hợp lệ | Không hiểu ISO proleptic |
-| `LocalDate.of(2026,2,29)` | `DateTimeException` | Bỏ qua quy tắc năm nhuận |
-| `Instant.ofEpochMilli(-1)` | second -1, nano 999.000.000 | Xử lý dấu timestamp âm sai |
-| `Instant.MAX.toEpochMilli()` | `ArithmeticException` | Tưởng mọi Instant đổi sang long được |
-| `Duration.between(EPOCH,MAX).toNanos()` | `ArithmeticException` | Tràn khi đổi sang nano scalar |
-| `LocalDateTime.ofInstant(Instant.MAX, UTC)` | `DateTimeException` | Không kiểm tra miền đích |
-| Hai offset cùng Instant | `toInstant`/`isEqual` bằng nhau, `equals` có thể khác | Đồng nhất UTC instant với chuỗi hiển thị |
-| `withOffsetSameInstant` | Không đổi Instant | Đổi offset mà dịch timeline |
-| `withOffsetSameLocal` | Không đổi local date-time | Nhầm đổi offset giữ local với giữ instant |
-| Year hợp lệ nhưng ngoài policy ứng dụng | Reject theo business rule | Dùng giới hạn Java thay quy tắc nghiệp vụ |
-| Chuỗi năm dài/âm và formatter custom | Phải parse/format theo contract | Hardcode 4-digit year |
-| DB/JDBC round-trip nano | Độ chính xác theo DB thật | Cho rằng DB giữ mọi nano |
+| `Instant.MIN` and `Instant.MAX` | Created and printed validly | Assuming Instant only supports 4-digit years |
+| `LocalDate.MIN/MAX` | ±999,999,999 limits | Confusing with Instant's ±1,000,000,000 |
+| `LocalDate.MAX.plusDays(1)` | `DateTimeException` | Thinking calendar dates wrap around |
+| `Instant.MAX.plusNanos(1)` | `DateTimeException` | Thinking Instant wraps around |
+| `ZoneOffset.MIN/MAX` | -18h/+18h | Guessing wrong offset limits |
+| `ZoneOffset.ofHoursMinutes(18,1)` | `DateTimeException` | Overlooking offset bounds |
+| `OffsetDateTime.MIN/MAX` | Pairs opposite-sign offset with local min/max | Wrong timeline ordering |
+| `LocalDate.of(0,2,29)` | Valid | Not understanding ISO proleptic rules |
+| `LocalDate.of(2026,2,29)` | `DateTimeException` | Ignoring leap year rules |
+| `Instant.ofEpochMilli(-1)` | second -1, nano 999,000,000 | Mishandling negative timestamp signs |
+| `Instant.MAX.toEpochMilli()` | `ArithmeticException` | Thinking every Instant fits in `long` millis |
+| `Duration.between(EPOCH,MAX).toNanos()` | `ArithmeticException` | Overflow when converting to nanosecond scalar |
+| `LocalDateTime.ofInstant(Instant.MAX, UTC)` | `DateTimeException` | Not checking target domain |
+| Two offsets, same Instant | `toInstant`/`isEqual` equal, `equals` may differ | Equating UTC instant with display strings |
+| `withOffsetSameInstant` | Does not change Instant | Changing offset and accidentally shifting timeline |
+| `withOffsetSameLocal` | Does not change local date-time | Confusing same-local with same-instant offset change |
+| Valid year outside app policy | Rejected by business rule | Using Java limits instead of business rules |
+| Long/negative year strings and custom formatters | Must parse/format per contract | Hardcoding 4-digit years |
+| DB/JDBC nanosecond round-trip | Precision follows actual DB | Assuming DB preserves all nanoseconds |
 
-**Nguyên tắc kiểm thử:** Tạo dữ liệu oracle độc lập; không chỉ so “kết quả format trước và sau giống nhau” nếu formatter đã cắt precision. Với timestamp, kiểm tra cả seconds và nanos khi yêu cầu độ chính xác cao; với offset, kiểm tra `Instant` trước và sau chuyển đổi.
+**Testing principle:** Build an independent data oracle; do not merely compare "formatted output before and after matches" if the formatter truncated precision. For timestamps, verify both seconds and nanos when high accuracy is required; for offsets, verify the `Instant` before and after conversion.
 
-## 15. Những lỗi thiết kế phổ biến
+## 15. Common Design Mistakes
 
-### 15.1. Trả về `long` epoch milliseconds nhưng đầu vào nhận mọi Instant
+### 15.1. Returning `long` Epoch Milliseconds While Accepting Any Instant
 
-Nếu API đầu vào chấp nhận `Instant.MAX`, còn đầu ra luôn gọi `toEpochMilli()` thì API không có miền biểu diễn thống nhất. Hoặc giới hạn đầu vào ở những Instant đổi được sang millis, hoặc đổi kiểu đầu ra sang cặp seconds+nanos/chuỗi ISO phù hợp.
+If an input API accepts `Instant.MAX`, while the output always calls `toEpochMilli()`, the API lacks a consistent domain. Either restrict inputs to Instants convertible to millis, or change the output type to a `seconds+nanos` pair or suitable ISO string.
 
-### 15.2. Dùng LocalDateTime làm định danh cho sự kiện toàn cầu
+### 15.2. Using LocalDateTime as an Identifier for Global Events
 
-Hai sự kiện diễn ra ở những offset khác nhau có thể có LocalDateTime giống nhau nhưng Instant khác nhau. Ngược lại, cùng Instant có thể có ngày giờ local khác nhau. Với audit event và ordering toàn cục, lưu `Instant` hoặc thông tin timestamp đủ xác định timeline.
+Two events occurring at different offsets can have identical `LocalDateTime` values yet different Instants. Conversely, the same Instant can have different local dates and times. For audit events and global ordering, store `Instant` or timestamp data sufficient to resolve the timeline.
 
-### 15.3. Tự viết phép đổi giữa offset và giờ địa phương bằng cộng trừ long không kiểm tra
+### 15.3. Writing Unchecked `long` Addition/Subtraction Between Offsets and Local Time
 
-Cộng `offset.getTotalSeconds()` vào epoch second bằng `+` có thể overflow nếu dữ liệu tùy ý rất lớn. Dùng API `atOffset`/`ofInstant` và xử lý exception theo miền của kiểu đích, hoặc dùng `Math.addExact` nếu phải tính số học nguyên thủy.
+Adding `offset.getTotalSeconds()` to epoch seconds with `+` can overflow on arbitrarily huge inputs. Use `atOffset`/`ofInstant` and handle target-type domain exceptions, or use `Math.addExact` if primitive arithmetic is unavoidable.
 
-### 15.4. Dùng `Year.of(0)` như “năm không có dữ liệu”
+### 15.4. Using `Year.of(0)` as "Year Missing Data"
 
-Trong ISO proleptic, năm 0 **là một năm hợp lệ**. Đừng dùng 0 làm sentinel thiếu. Nếu nghiệp vụ chỉ nhận năm dương, xác thực ở lớp business rule; nếu dữ liệu thiếu, dùng trạng thái riêng hoặc `Optional` theo API.
+In ISO proleptic years, year 0 **is a valid year**. Do not use 0 as a missing-data sentinel. If business rules only accept positive years, validate at the business-rule layer; if data is missing, use a separate status or `Optional` per API design.
 
-### 15.5. Cho rằng offset ±18h là offset “ngoài trái đất” nên tự từ chối
+### 15.5. Thinking ±18h Offsets Are "Extraterrestrial" and Rejecting Them Manually
 
-`ZoneOffset` API cho phép ±18h. Nếu yêu cầu chỉ nhận offset đang sử dụng cho một khu vực, hãy xác thực bằng `ZoneId`/`ZoneRules` theo mốc thời gian hoặc một tập luật nghiệp vụ, không tự lấy “-12..+14” làm giới hạn ngôn ngữ Java.
+The `ZoneOffset` API permits ±18h. If you need to accept only offsets in use for a region, validate via `ZoneId`/`ZoneRules` at the relevant time or a business rule set rather than arbitrarily treating "-12..+14" as Java's language limit.
 
-### 15.6. Ép mọi timestamp vào kiểu date của database mà không kiểm tra
+### 15.6. Shoving Every Timestamp into a Database Date Type Without Verification
 
-Một DB hoặc hệ thống khách có thể không hỗ trợ năm âm, năm 0 hay phần nano. Cần xác nhận schema và thực hiện round-trip test ở môi trường thật; không đợi lỗi production với dữ liệu cận biên.
+A database or client system may not support negative years, year 0, or nanoseconds. Verify the schema and run round-trip tests in a realistic environment; do not wait for production failures on edge data.
 
-### 15.7. Coi “ISO” luôn là đúng lịch sử mọi quốc gia
+### 15.7. Treating "ISO" as Historically Accurate for Every Country
 
-Lịch proleptic Gregorian thống nhất về số học, nhưng các xã hội đã thay lịch vào các thời điểm khác nhau. Nếu ứng dụng quản lý tư liệu cổ/hồ sơ lịch sử, cần mô hình hóa lịch/tài liệu nguồn thay vì chỉ parse `LocalDate` rồi khẳng định đó là ngày dân sự chính xác.
+The proleptic Gregorian calendar is arithmetically consistent, yet societies switched calendars at different times. If an application manages ancient archives or historical records, model source calendars/documents rather than simply parsing `LocalDate` and asserting it as the exact historical civil date.
 
-### 15.8. Cố khôi phục dữ liệu đã mất precision
+### 15.8. Trying to Recover Lost Precision
 
-`Instant.ofEpochMilli(original.toEpochMilli())` không thể khôi phục phần nano dưới millisecond. Nếu cần round-trip nano, chọn định dạng lưu trữ phù hợp ngay từ đầu; không thể suy ra những chữ số đã cắt.
+`Instant.ofEpochMilli(original.toEpochMilli())` cannot recover sub-millisecond nanoseconds. If a nanosecond round-trip is needed, choose an appropriate storage format from the start; truncated digits cannot be inferred back.
 
-## 16. Quy trình thiết kế API ngày giờ an toàn
+## 16. Safe Date-Time API Design Process
 
-**Bước 1 — Xác định loại dữ liệu.** Đó là ngày lịch, giờ lặp lại, ngày giờ địa phương, một Instant hay timestamp kèm offset? Không chọn kiểu chỉ vì tên cột là “time”.
+**Step 1 — Identify the data type.** Is it a calendar date, recurring time, local date-time, an Instant, or a timestamp with an offset? Never pick a type solely because the column is named "time".
 
-**Bước 2 — Xác định precision yêu cầu.** Năm/tháng/ngày? Giây? Milliseconds? Nanoseconds? Nhớ rằng `java.time` hỗ trợ nano nhưng DB/clock có thể ít hơn.
+**Step 2 — Determine required precision.** Year/month/day? Seconds? Milliseconds? Nanoseconds? Remember `java.time` supports nanos while DBs/clocks may hold less.
 
-**Bước 3 — Xác định miền thời gian.** Dữ liệu có lịch sử trước năm 1? Có năm 0/BCE? Cần năm >9999? Quy định business/DB có hẹp hơn Java không?
+**Step 3 — Determine the time range.** Is there historical data before year 1? Year 0/BCE? Years >9999? Are business/DB rules narrower than Java?
 
-**Bước 4 — Chọn cách lưu và chuyển đổi.** `Instant` và `OffsetDateTime` khác nhau ở việc giữ offset, `LocalDateTime` không có offset, `ZonedDateTime` giữ ZoneId. Nếu cần timeline chính xác, bảo toàn instant.
+**Step 4 — Choose storage and conversion.** `Instant` and `OffsetDateTime` differ on retaining offsets; `LocalDateTime` has no offset; `ZonedDateTime` retains `ZoneId`. If an accurate timeline is required, preserve the instant.
 
-**Bước 5 — Validate ở mỗi ranh giới.** Parse ISO/formatter; kiểm tra `DateTimeException`/`DateTimeParseException`; khi đổi scalar milliseconds/nanoseconds, xét `ArithmeticException`; khi đổi zone tại biên, xét miền ngày địa phương.
+**Step 5 — Validate at every boundary.** Parse with ISO/formatters; handle `DateTimeException`/`DateTimeParseException`; when converting to millisecond/nanosecond scalars, handle `ArithmeticException`; when converting zones near boundaries, consider the local date range.
 
-**Bước 6 — Quy định lỗi.** Reject với mã lỗi rõ ràng; nếu hệ thống thực sự cần clamp vào khoảng có policy, ghi minh bạch quy tắc và test, đừng lặng lẽ lấy MIN/MAX.
+**Step 6 — Define error rules.** Reject with clear error codes; if a system genuinely needs to clamp to a policy interval, document and test the rule transparently rather than silently using MIN/MAX.
 
-**Bước 7 — Test cả cực trị và dữ liệu thực tế.** Không chỉ test `2026-01-01`; thêm `Instant.MIN/MAX`, `ZoneOffset.MIN/MAX`, negative epoch, năm 0, leap day, DST gap/overlap khi có zone vùng.
+**Step 7 — Test both extremes and realistic data.** Do not test only `2026-01-01`; include `Instant.MIN/MAX`, `ZoneOffset.MIN/MAX`, negative epochs, year 0, leap days, and DST gaps/overlaps when regional zones are involved.
 
-**Bước 8 — Kiểm tra round-trip qua công nghệ thật.** JSON serializer, database, message queue, API client và Java có thể không cùng precision/range; đo trực tiếp bằng dữ liệu đại diện.
+**Step 8 — Verify round-trips across real technologies.** JSON serializers, databases, message queues, API clients, and Java may differ in precision/range; measure directly with representative data.
 
-## 17. Bài tập có đáp án
+## 17. Exercises with Answers
 
-**Bài 1.** `Instant.MAX` hợp lệ nhưng `Instant.MAX.toEpochMilli()` có hợp lệ không?
+**Exercise 1.** `Instant.MAX` is valid, so is `Instant.MAX.toEpochMilli()` valid?
 
-**Đáp án:** Không. Instant có miền thời điểm rộng hơn miền `long` milliseconds; `toEpochMilli()` ném `ArithmeticException`.
+**Answer:** No. `Instant` has a wider time domain than `long` milliseconds; `toEpochMilli()` throws `ArithmeticException`.
 
-**Bài 2.** `LocalDate.MAX.plusDays(1)` trả năm `1_000_000_000` hay wrap về năm âm?
+**Exercise 2.** Does `LocalDate.MAX.plusDays(1)` return year `1_000_000_000` or wrap to a negative year?
 
-**Đáp án:** Không cả hai. Nó ném `DateTimeException` do ngoài miền ngày được hỗ trợ.
+**Answer:** Neither. It throws `DateTimeException` for exceeding the supported date range.
 
-**Bài 3.** Phạm vi hợp lệ của `ZoneOffset` là bao nhiêu?
+**Exercise 3.** What is the valid range of `ZoneOffset`?
 
-**Đáp án:** Từ `-18:00` đến `+18:00`, bao gồm hai đầu; `+18:01` bị từ chối.
+**Answer:** From `-18:00` to `+18:00`, inclusive; `+18:01` is rejected.
 
-**Bài 4.** Vì sao `OffsetDateTime.MIN` có offset `+18:00` chứ không phải `-18:00`?
+**Exercise 4.** Why does `OffsetDateTime.MIN` have offset `+18:00` instead of `-18:00`?
 
-**Đáp án:** Với cùng local date-time, offset dương hơn ứng với instant UTC sớm hơn. Giới hạn MIN của OffsetDateTime chọn local min kết hợp offset max để có thời điểm sớm nhất.
+**Answer:** For the same local date-time, a more positive offset corresponds to an earlier UTC instant. `OffsetDateTime`'s MIN bound pairs local min with offset max to yield the earliest point in time.
 
-**Bài 5.** `LocalDate.of(0,2,29)` có hợp lệ không? Năm 0 là gì?
+**Exercise 5.** Is `LocalDate.of(0,2,29)` valid? What is year 0?
 
-**Đáp án:** Hợp lệ theo proleptic Gregorian, năm 0 là năm nhuận. Trong cách chuyển đổi 1 BCE sang ISO proleptic, năm 1 BCE tương ứng năm 0.
+**Answer:** Valid under proleptic Gregorian; year 0 is a leap year. When converting 1 BCE to ISO proleptic years, 1 BCE corresponds to year 0.
 
-**Bài 6.** `Instant.ofEpochMilli(-1)` có `getEpochSecond()` và `getNano()` bằng bao nhiêu?
+**Exercise 6.** What are `getEpochSecond()` and `getNano()` of `Instant.ofEpochMilli(-1)`?
 
-**Đáp án:** Epoch second là `-1`, nanoOfSecond là `999_000_000`; biểu diễn timestamp `1969-12-31T23:59:59.999Z`.
+**Answer:** Epoch second is `-1`, `nanoOfSecond` is `999_000_000`; represents timestamp `1969-12-31T23:59:59.999Z`.
 
-**Bài 7.** Hai `OffsetDateTime` `2026-03-01T07:30+07:00` và `2026-03-01T00:30Z` có bằng nhau theo `equals` không?
+**Exercise 7.** Are the two `OffsetDateTime` values `2026-03-01T07:30+07:00` and `2026-03-01T00:30Z` equal per `equals`?
 
-**Đáp án:** `equals` trả false vì local fields/offset khác nhau; `isEqual` hoặc `toInstant().equals(...)` trả true vì cùng thời điểm tuyệt đối.
+**Answer:** `equals` returns `false` because local fields/offsets differ; `isEqual` or `toInstant().equals(...)` returns `true` because they represent the same absolute point in time.
 
-**Bài 8.** Một hệ thống chỉ chấp nhận ngày từ năm 1900 đến 2100. `LocalDate.of(2500,1,1)` có “sai Java” không?
+**Exercise 8.** A system only accepts dates from 1900 to 2100. Is `LocalDate.of(2500,1,1)` "invalid Java"?
 
-**Đáp án:** Không, ngày hợp lệ theo Java. Nó chỉ bị từ chối bởi **business rule** của hệ thống.
+**Answer:** No, the date is valid in Java. It is only rejected by the system's **business rule**.
 
-**Bài 9.** Có nên lấy `Duration.between(Instant.EPOCH, Instant.MAX).toNanos()` để lưu vào `long` không?
+**Exercise 9.** Should `Duration.between(Instant.EPOCH, Instant.MAX).toNanos()` be stored in a `long`?
 
-**Đáp án:** Không, chuyển sang nanos vượt miền `long` và ném `ArithmeticException`. Giữ `Duration` hoặc cấu trúc chính xác phù hợp.
+**Answer:** No, converting to nanos exceeds the `long` range and throws `ArithmeticException`. Keep `Duration` or an appropriate high-precision structure.
 
-**Bài 10.** `ZoneId.of("Europe/Paris")` và `ZoneOffset.of("+01:00")` có ý nghĩa giống nhau mãi không?
+**Exercise 10.** Do `ZoneId.of("Europe/Paris")` and `ZoneOffset.of("+01:00")` always mean the same thing?
 
-**Đáp án:** Không. Một bên mang quy tắc vùng có thể biến đổi theo thời gian, một bên luôn là offset cố định.
+**Answer:** No. One carries regional rules that can vary over time; the other is always a fixed offset.
 
-**Bài 11.** `Instant.MAX` không đổi được thành LocalDateTime ở UTC. Có được suy luận nó là Instant không hợp lệ không?
+**Exercise 11.** `Instant.MAX` cannot convert to `LocalDateTime` in UTC. Can we conclude it is an invalid `Instant`?
 
-**Đáp án:** Không. Nó hợp lệ trong miền Instant, nhưng vượt miền ngày của LocalDateTime ở offset đã chọn. Đây là giới hạn **miền đích**, không phải miền nguồn.
+**Answer:** No. It is valid in `Instant`'s domain, yet exceeds `LocalDateTime`'s date domain at the chosen offset. This is a **target-domain** limit, not a source-domain failure.
 
-**Bài 12.** Khi định dạng năm BCE, có nên dùng `yyyy` thay cho `uuuu` một cách tùy tiện không?
+**Exercise 12.** When formatting BCE years, should `yyyy` be arbitrarily used instead of `uuuu`?
 
-**Đáp án:** Không. `yyyy` biểu diễn year-of-era, còn `uuuu` biểu diễn proleptic year có năm 0; cần chọn đúng theo hợp đồng dữ liệu.
+**Answer:** No. `yyyy` represents year-of-era, whereas `uuuu` represents proleptic year including year 0; choose accurately according to the data contract.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- [ ] Chọn đúng kiểu `Instant`/`LocalDate`/`LocalDateTime`/`OffsetDateTime`/`ZonedDateTime` theo ý nghĩa dữ liệu.
-- [ ] Đã biết `Instant.MIN/MAX` khác `LocalDate.MIN/MAX` và `LocalDateTime.MIN/MAX`.
-- [ ] Giới hạn `ZoneOffset` được hiểu đúng: ±18 giờ, bao gồm biên.
-- [ ] Không giả định mọi Instant đổi được sang LocalDateTime tại mọi offset hoặc ZoneId.
-- [ ] Không giả định `Instant.toEpochMilli()` hay `Duration.toNanos()` luôn thành công.
-- [ ] Không tự nhân `epochSecond * 1000` thiếu kiểm tra overflow và precision.
-- [ ] Đã xử lý epoch âm và nano phần giây không âm.
-- [ ] Đã phân biệt `withOffsetSameInstant` và `withOffsetSameLocal`.
-- [ ] Đã biết năm 0/năm âm và lịch proleptic Gregorian khác cách ghi lịch sử ở một số hệ.
-- [ ] Đã xử lý ngày không hợp lệ (29/2 năm thường), vượt year range và sai format.
-- [ ] Đã phân biệt fixed offset với zone khu vực và các vấn đề DST/tzdb.
-- [ ] Đã kiểm tra giới hạn và precision của JSON/database/JDBC/ORM thay vì chỉ dựa vào Java.
-- [ ] Đã có quy tắc miền ngày hợp lệ của business, có thông báo reject rõ.
-- [ ] Đã test MIN/MAX, overflow, negative epoch, round-trip, offset conversion và dữ liệu thực.
-- [ ] Không dùng `==`/identity locking cho các lớp ngày giờ value-based.
+- [ ] Chosen the right type (`Instant`/`LocalDate`/`LocalDateTime`/`OffsetDateTime`/`ZonedDateTime`) based on data semantics.
+- [ ] Aware that `Instant.MIN/MAX` differs from `LocalDate.MIN/MAX` and `LocalDateTime.MIN/MAX`.
+- [ ] `ZoneOffset` bounds understood accurately: ±18 hours, inclusive.
+- [ ] Not assuming every `Instant` can convert to `LocalDateTime` at every offset or `ZoneId`.
+- [ ] Not assuming `Instant.toEpochMilli()` or `Duration.toNanos()` always succeeds.
+- [ ] Not manually multiplying `epochSecond * 1000` without overflow and precision checks.
+- [ ] Handled negative epochs and non-negative fractional nanosecond parts.
+- [ ] Distinguished `withOffsetSameInstant` and `withOffsetSameLocal`.
+- [ ] Aware that year 0 / negative years and the proleptic Gregorian calendar differ from historical notation in some systems.
+- [ ] Handled invalid calendar dates (Feb 29 in non-leap years), out-of-range years, and malformed formats.
+- [ ] Distinguished fixed offsets from regional zones and DST/`tzdb` concerns.
+- [ ] Verified limits and precision of JSON/database/JDBC/ORM rather than relying solely on Java.
+- [ ] Established business valid date range rules with clear rejection messages.
+- [ ] Tested MIN/MAX, overflow, negative epochs, round-trips, offset conversions, and realistic data.
+- [ ] Not using `==`/identity locking for value-based date-time classes.
 
-## Tài liệu tham khảo chính thức hiện hành
+## Current Official Reference Documentation
 
-1. [Oracle JDK 25 — Instant: MIN/MAX, epoch seconds/nanos, toEpochMilli, phép cộng vượt biên](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html)
-2. [Oracle JDK 25 — LocalDate: lịch ISO proleptic, năm và MIN/MAX](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html)
-3. [Oracle JDK 25 — LocalDateTime: giới hạn năm và ofInstant](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDateTime.html)
-4. [Oracle JDK 25 — ZoneOffset: miền -18:00 tới +18:00](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneOffset.html)
-5. [Oracle JDK 25 — OffsetDateTime: MIN/MAX, withOffsetSameInstant và withOffsetSameLocal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/OffsetDateTime.html)
-6. [Oracle JDK 25 — Duration: kiểu giây+nano và giới hạn toNanos](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html)
-7. [Oracle JDK 25 — DateTimeFormatter: ISO_INSTANT, ISO_LOCAL_DATE và năm mở rộng](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html)
-8. [Oracle JDK 25 — ZonedDateTime: gap/overlap và quy tắc ZoneId](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html)
+1. [Oracle JDK 25 — Instant: MIN/MAX, epoch seconds/nanos, toEpochMilli, out-of-bounds arithmetic](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html)
+2. [Oracle JDK 25 — LocalDate: ISO proleptic calendar, years, and MIN/MAX](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html)
+3. [Oracle JDK 25 — LocalDateTime: year limits and ofInstant](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDateTime.html)
+4. [Oracle JDK 25 — ZoneOffset: -18:00 to +18:00 domain](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneOffset.html)
+5. [Oracle JDK 25 — OffsetDateTime: MIN/MAX, withOffsetSameInstant, and withOffsetSameLocal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/OffsetDateTime.html)
+6. [Oracle JDK 25 — Duration: seconds+nano type and toNanos limit](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html)
+7. [Oracle JDK 25 — DateTimeFormatter: ISO_INSTANT, ISO_LOCAL_DATE, and extended years](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html)
+8. [Oracle JDK 25 — ZonedDateTime: gaps/overlaps and ZoneId rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html)
 
-**Ghi nhớ:** `java.time` có giới hạn rộng nhưng **khác nhau giữa các lớp và giữa các biểu diễn**. Hãy kiểm tra cả miền nguồn, miền đích, phép đổi đơn vị và hợp đồng hệ thống ngoài Java; một Instant hợp lệ không bảo đảm mọi cách chuyển đổi hay lưu trữ đều hợp lệ.
+**Remember:** `java.time` has wide limits, yet they **differ across classes and across representations**. Check source domains, target domains, unit conversions, and external system contracts; a valid `Instant` does not guarantee that every conversion or storage operation is valid.

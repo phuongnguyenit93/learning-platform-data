@@ -1,43 +1,43 @@
-# DrbgParameters: độ mạnh, khả năng dự báo và tái cấp seed
+# DrbgParameters: Strength, Prediction Resistance, and Reseeding
 
-`java.security.DrbgParameters` được bổ sung trong Java 9 để cấu hình và quan sát một **DRBG** (*Deterministic Random Bit Generator*) thông qua `SecureRandom`. Ba vấn đề chính là: **security strength** (độ mạnh bảo mật), **prediction resistance** (khả năng kháng dự đoán sau nguy cơ lộ trạng thái nhờ entropy mới) và **reseed** (tái cấp entropy cho trạng thái). Các API này vẫn được sử dụng trong Java hiện đại; ví dụ dưới đây chạy trên Java 17+.
+`java.security.DrbgParameters` was added in Java 9 to configure and inspect a **DRBG** (*Deterministic Random Bit Generator*) via `SecureRandom`. The three main concerns are: **security strength**, **prediction resistance** (resisting prediction after potential state exposure using fresh entropy), and **reseed** (refreshing state with new entropy). These APIs remain in use in modern Java; the examples below run on Java 17+.
 
-Bài tập không xây dựng thuật toán mật mã mới. Ta học cách nói rõ yêu cầu với security provider, kiểm tra những gì provider thực sự cấp, tạo bytes mật mã đúng cách và biết lúc nào cần tái cấp seed.
+This exercise does not build new cryptographic algorithms. We learn how to state requirements explicitly to the security provider, inspect what the provider actually grants, generate cryptographic bytes properly, and know when reseeding is warranted.
 
-## 1. DRBG và vai trò của entropy
+## 1. DRBG and the Role of Entropy
 
-DRBG sinh ra dãy bit bằng một thuật toán mật mã và **trạng thái nội bộ**. Trạng thái được khởi tạo nhờ seed hình thành từ nguồn **entropy** của provider. “Deterministic” nghĩa là nếu kẻ tấn công biết đầy đủ trạng thái và thuật toán thì quá trình sinh bit có tính xác định; nhờ trạng thái khó đoán và cơ chế mật mã, output vẫn có thể an toàn cho các mục đích như token, khóa hoặc nonce khi được triển khai đúng.
+A DRBG generates bit sequences using a cryptographic algorithm and an **internal state**. That state is initialized from a seed derived from the provider's **entropy** source. “Deterministic” means that if an attacker knew the complete state and algorithm, bit generation would be deterministic; thanks to an unpredictable state and sound cryptographic design, the output can remain secure for tokens, keys, or nonces when properly deployed.
 
 ```text
-Entropy của provider ──► Instantiate ──► Trạng thái DRBG
-                              ▲                 │
-               strength / capability            ├──► Generate/nextBytes ──► bytes
-               / personalization                │         ▲
-                                                │    additional input
-                        Reseed ◄── entropy mới ──┘
-                           ▲
-                      additional input
+Provider entropy ──► Instantiate ──► DRBG state
+                          ▲               │
+       strength /         │               ├──► Generate/nextBytes ──► bytes
+       capability /       │               │         ▲
+       personalization    │               │    additional input
+                     Reseed ◄── fresh entropy ──┘
+                        ▲
+                   additional input
 ```
 
-Ba thành phần không tương đương:
+Three concepts are not equivalent:
 
-- **Entropy**: tính bất định không thể đoán trước của đầu vào từ nguồn ngẫu nhiên đáng tin; chất lượng nguồn do provider/hệ thống quyết định.
-- **Seed và trạng thái**: dữ liệu để khởi tạo/cập nhật DRBG; một mảng 32 byte không tự chứng minh có 256 bit entropy.
-- **Output**: dãy bytes mà `SecureRandom.nextBytes(...)` yêu cầu. Kích thước output **khác** security strength.
+- **Entropy**: the unpredictability of inputs from a trusted random source; source quality is determined by the provider and system.
+- **Seed and state**: data used to initialize/update the DRBG; a 32-byte array does not by itself prove 256 bits of entropy.
+- **Output**: the byte sequence requested via `SecureRandom.nextBytes(...)`. Output size **differs** from security strength.
 
-`SecureRandom` là API Java dùng cho ngẫu nhiên có tính bảo mật; DRBG là một kiểu triển khai của API đó. Không phải mọi đối tượng `SecureRandom` đều hỗ trợ `DrbgParameters`.
+`SecureRandom` is the Java API for security-grade randomness; DRBG is one implementation type for that API. Not every `SecureRandom` instance supports `DrbgParameters`.
 
-## 2. Ba factory method của `DrbgParameters`
+## 2. The Three Factory Methods of `DrbgParameters`
 
-| Mục đích | Phương thức | Thao tác sử dụng |
+| Purpose | Method | Where Used |
 | --- | --- | --- |
-| Khởi tạo DRBG | `instantiation(int strength, Capability capability, byte[] personalizationString)` | `SecureRandom.getInstance("DRBG", params)` |
-| Sinh ngẫu nhiên theo yêu cầu mỗi lần | `nextBytes(int strength, boolean predictionResistance, byte[] additionalInput)` | `random.nextBytes(output, params)` |
-| Tái cấp trạng thái từ entropy mới | `reseed(boolean predictionResistance, byte[] additionalInput)` | `random.reseed(params)` |
+| Instantiate a DRBG | `instantiation(int strength, Capability capability, byte[] personalizationString)` | `SecureRandom.getInstance("DRBG", params)` |
+| Generate randomness with per-call requirements | `nextBytes(int strength, boolean predictionResistance, byte[] additionalInput)` | `random.nextBytes(output, params)` |
+| Refresh state from fresh entropy | `reseed(boolean predictionResistance, byte[] additionalInput)` | `random.reseed(params)` |
 
-Chúng lần lượt trả về `DrbgParameters.Instantiation`, `DrbgParameters.NextBytes` và `DrbgParameters.Reseed`, đều thuộc họ `SecureRandomParameters`. Đây là cấu hình cho hoạt động, không phải thuật toán DRBG.
+They return `DrbgParameters.Instantiation`, `DrbgParameters.NextBytes`, and `DrbgParameters.Reseed` respectively, all implementing `SecureRandomParameters`. They represent operation configuration, not DRBG algorithms themselves.
 
-Ví dụ tối giản (đoạn code bên trong phương thức khai báo `throws NoSuchAlgorithmException` và có các import tương ứng):
+Minimal example (a code snippet inside a method declaring `throws NoSuchAlgorithmException` with the appropriate imports):
 
 ```java
 SecureRandom random = SecureRandom.getInstance(
@@ -50,11 +50,11 @@ random.nextBytes(bytes, DrbgParameters.nextBytes(-1, false, null));
 random.reseed(DrbgParameters.reseed(false, null));
 ```
 
-Một số runtime/provider không hỗ trợ thuật toán `"DRBG"` hoặc tổ hợp tham số đó; lúc này khởi tạo có thể thất bại với `NoSuchAlgorithmException`. Đó là một điều kiện triển khai cần xử lý, không phải cớ để tự động hạ chính sách an toàn.
+Some runtimes or providers do not support `"DRBG"` or that parameter combination; in such cases instantiation may fail with `NoSuchAlgorithmException`. That is a deployment condition to handle, not an excuse to silently lower security policy.
 
-## 3. Security strength: 128 bit không phải 128 byte
+## 3. Security Strength: 128 Bits Is Not 128 Bytes
 
-Độ mạnh bảo mật biểu thị cấp bảo vệ mật mã mà DRBG có thể cung cấp, tính bằng **bit**. Nó không phải độ dài output hay độ dài khóa thành phẩm.
+Security strength expresses the cryptographic protection level a DRBG can provide, measured in **bits**. It is neither the output length nor the resulting key length.
 
 ```java
 DrbgParameters.Instantiation request =
@@ -62,39 +62,39 @@ DrbgParameters.Instantiation request =
                 128, DrbgParameters.Capability.RESEED_ONLY, null);
 ```
 
-Lệnh trên yêu cầu **ít nhất 128 bit strength**. Provider có thể trả DRBG mạnh hơn yêu cầu (ví dụ 256 bit), nhưng không được âm thầm trả thấp hơn mức tối thiểu nếu lệnh khởi tạo có tham số thành công.
+This requests **at least 128-bit strength**. A provider may return a DRBG stronger than requested (for example, 256-bit), but must not silently return less than the minimum when parameterized instantiation succeeds.
 
-Ý nghĩa của `-1` phụ thuộc thao tác:
+The meaning of `-1` depends on the operation:
 
-| Vị trí | Giá trị `-1` |
+| Location | Value `-1` |
 | --- | --- |
-| `instantiation(-1, ...)` | Không yêu cầu mức cụ thể; chọn mặc định của provider |
-| `nextBytes(-1, ...)` | Dùng strength hiệu lực đã khởi tạo |
-| `reseed(...)` | Không có đối số strength |
+| `instantiation(-1, ...)` | No specific level requested; use the provider's default |
+| `nextBytes(-1, ...)` | Use the effective strength established at instantiation |
+| `reseed(...)` | Has no strength argument |
 
-Giá trị nhỏ hơn `-1` không hợp lệ. `nextBytes(new byte[32])` chỉ khẳng định cần **32 bytes output**, không chứng minh DRBG có strength 256 bit. Nếu nghiệp vụ yêu cầu 256-bit security, hãy yêu cầu và kiểm tra mức tương ứng tại khởi tạo; đừng suy luận từ mảng byte.
+Values below `-1` are invalid. `nextBytes(new byte[32])` only states you want **32 output bytes**, not that the DRBG has 256-bit strength. If business requirements mandate 256-bit security, request and verify that level at instantiation; never infer it from the byte array size.
 
-Mức nên chọn dựa trên chính sách và mô hình đe dọa của hệ thống. Không cần cố chọn 256 cho mọi ứng dụng nếu provider/chính sách đã được xác định ở 128; cũng không được giảm xuống 128 khi hợp đồng bảo mật bắt buộc 256.
+The level chosen should match system policy and threat model. There is no need to force 256 for every application when the provider/policy specifies 128; conversely, never drop down to 128 when a security contract mandates 256.
 
-## 4. `Capability`: ba mức yêu cầu
+## 4. `Capability`: Three Request Levels
 
-`DrbgParameters.Capability` có ba giá trị:
+`DrbgParameters.Capability` defines three constants:
 
-| Capability | Bảo đảm reseed? | Bảo đảm prediction resistance? |
+| Capability | Guarantees Reseeding? | Guarantees Prediction Resistance? |
 | --- | --- | --- |
-| `NONE` | Không | Không |
-| `RESEED_ONLY` | Có | Không |
-| `PR_AND_RESEED` | Có | Có |
+| `NONE` | No | No |
+| `RESEED_ONLY` | Yes | No |
+| `PR_AND_RESEED` | Yes | Yes |
 
-**Điểm tinh tế:** đây là **mức tối thiểu lúc yêu cầu**, không phải danh sách tính năng bị giới hạn. Provider có thể đáp ứng cao hơn mức yêu cầu.
+**Subtlety:** this is a **minimum requested level**, not a cap on enabled features. A provider may grant more than requested.
 
 ```text
-Yêu cầu NONE          ⇒ hiệu lực NONE / RESEED_ONLY / PR_AND_RESEED
-Yêu cầu RESEED_ONLY   ⇒ hiệu lực RESEED_ONLY / PR_AND_RESEED
-Yêu cầu PR_AND_RESEED ⇒ hiệu lực PR_AND_RESEED
+Request NONE          ⇒ effective NONE / RESEED_ONLY / PR_AND_RESEED
+Request RESEED_ONLY   ⇒ effective RESEED_ONLY / PR_AND_RESEED
+Request PR_AND_RESEED ⇒ effective PR_AND_RESEED
 ```
 
-Cơ chế hỗ trợ prediction resistance phải đồng thời hỗ trợ reseed. Để kiểm tra kết quả, dùng hai phương thức rõ nghĩa:
+A mechanism supporting prediction resistance must also support reseeding. To check the result, use the two explicit query methods:
 
 ```java
 DrbgParameters.Capability capability = effective.getCapability();
@@ -103,11 +103,11 @@ boolean reseedSupported = capability.supportsReseeding();
 boolean prSupported = capability.supportsPredictionResistance();
 ```
 
-`effective` ở đây là `DrbgParameters.Instantiation` lấy từ instance thực tế, xem phần 5. Không kiểm tra reseed bằng điều kiện `capability == RESEED_ONLY` vì `PR_AND_RESEED` cũng hỗ trợ reseed.
+Here `effective` is the `DrbgParameters.Instantiation` obtained from the actual instance (see Section 5). Do not check reseeding with `capability == RESEED_ONLY`, because `PR_AND_RESEED` also supports reseeding.
 
-## 5. Yêu cầu đầu vào và thuộc tính hiệu lực
+## 5. Requested Inputs vs. Effective Properties
 
-Khi khởi tạo:
+At instantiation:
 
 ```java
 DrbgParameters.Instantiation request = DrbgParameters.instantiation(
@@ -115,7 +115,7 @@ DrbgParameters.Instantiation request = DrbgParameters.instantiation(
 SecureRandom random = SecureRandom.getInstance("DRBG", request);
 ```
 
-`request` chứa **điều kiện tối thiểu**. `random.getParameters()` trả về **tham số hiệu lực** mà provider đã chọn và thường có thể khác `request`:
+`request` holds the **minimum requirements**. `random.getParameters()` returns the **effective parameters** chosen by the provider, which may differ from `request`:
 
 ```java
 SecureRandomParameters params = random.getParameters();
@@ -131,26 +131,26 @@ if (!effective.getCapability().supportsReseeding()) {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức, cần import `java.security` tương ứng. Java 17 hỗ trợ cú pháp `instanceof` với biến `effective`. `getParameters()` có thể trả `null` với `SecureRandom` khác, vì thế không ép kiểu vô điều kiện.
+This is an illustrative method-body snippet requiring `java.security` imports. Java 17 supports pattern matching `instanceof` with the `effective` variable. `getParameters()` may return `null` on other `SecureRandom` implementations, so never cast unconditionally.
 
-Thuộc tính hiệu lực được xác định theo instance; có thể mạnh hơn điều kiện yêu cầu. Việc đòi `effective.getStrength() == 128` sẽ sai về ý nghĩa nếu provider cấp 256. Hãy so theo **ngưỡng tối thiểu**.
+Effective attributes are determined per instance and may exceed the requested thresholds. Checking `effective.getStrength() == 128` would be semantically wrong if the provider granted 256. Always compare against a **minimum threshold**.
 
-## 6. Prediction resistance là gì?
+## 6. What Is Prediction Resistance?
 
-Theo mô hình DRBG trong NIST SP 800-90A, **prediction resistance** nhằm hạn chế khả năng dự đoán output tương lai khi trước đó trạng thái sinh ngẫu nhiên có nguy cơ bị lộ, bằng cơ chế đưa entropy mới vào thời điểm thích hợp. Mức bảo vệ thực tế còn phụ thuộc chất lượng entropy, cơ chế triển khai và mô hình tấn công. Không thể suy ra một DRBG an toàn tuyệt đối chỉ vì `Capability.PR_AND_RESEED` xuất hiện.
+Under the NIST SP 800-90A DRBG model, **prediction resistance** is designed to limit predicting future outputs if the random generator's state may have been compromised earlier, by folding in fresh entropy at appropriate points. Actual protection still depends on entropy quality, implementation details, and threat model. You cannot conclude a DRBG is unconditionally secure solely because `Capability.PR_AND_RESEED` is present.
 
-- `Capability.PR_AND_RESEED` lúc khởi tạo yêu cầu provider **có hỗ trợ** prediction resistance.
-- `DrbgParameters.nextBytes(strength, true, additionalInput)` yêu cầu **prediction resistance cho lần sinh cụ thể**.
-- Nếu instance chỉ hỗ trợ `RESEED_ONLY`, không thể giả định gọi với `true` sẽ được chấp nhận. Tham số vượt quá khả năng có thể bị từ chối.
-- Yêu cầu PR có thể khiến provider phải đọc entropy mới cho thao tác đó, tăng độ trễ hoặc phụ thuộc nguồn entropy. Dùng theo chính sách an toàn thay vì mặc định bật ở mọi lời gọi.
+- `Capability.PR_AND_RESEED` at instantiation requires the provider to **support** prediction resistance.
+- `DrbgParameters.nextBytes(strength, true, additionalInput)` requests **prediction resistance for that specific generation call**.
+- If the instance supports only `RESEED_ONLY`, you cannot assume calling with `true` will be accepted. Parameters exceeding capability may be rejected.
+- Requesting PR can force the provider to read fresh entropy for that call, increasing latency or relying on entropy-source availability. Use it according to security policy rather than enabling it unconditionally on every call.
 
-**Khác với reseed thủ công:** gọi `reseed()` một lần không có nghĩa các lần sinh sau đó đều đang được yêu cầu PR riêng. PR mang ý nghĩa cho thao tác phát sinh output khi cờ tương ứng được đặt; reseed là một hoạt động cập nhật trạng thái.
+**Difference from manual `reseed()`:** calling `reseed()` once does not mean subsequent generation calls individually request PR. PR applies to output generation when its flag is set; reseeding is a state-refresh operation.
 
-Đối với DRBG, `nextBytes(byte[])` không truyền tham số sẽ dùng strength và cờ prediction resistance hiệu lực của lần khởi tạo. Muốn kiểm soát cờ ở **mỗi lần gọi**, hãy dùng overload có `DrbgParameters.NextBytes`.
+For a DRBG, parameterless `nextBytes(byte[])` uses the effective strength and prediction-resistance setting established at instantiation. To control flags **per call**, use the overload accepting `DrbgParameters.NextBytes`.
 
-## 7. Reseed cập nhật trạng thái như thế nào?
+## 7. How Does Reseeding Update State?
 
-`SecureRandom.reseed()` yêu cầu provider lấy **entropy mới** và cập nhật trạng thái DRBG. Bản có tham số:
+`SecureRandom.reseed()` asks the provider to draw **fresh entropy** and update the DRBG state. The parameterized form is:
 
 ```java
 random.reseed(
@@ -159,15 +159,15 @@ random.reseed(
                 "phase:rotate".getBytes(StandardCharsets.UTF_8)));
 ```
 
-Đây là đoạn minh họa, đặt sau khi khởi tạo một DRBG có `supportsReseeding() == true`; cần import `StandardCharsets`. Giá trị `false` nghĩa là **không yêu cầu prediction resistance** cho hoạt động reseed đó. Mảng `"phase:rotate"` là **additional input** để phân biệt ngữ cảnh, không thay entropy provider.
+This is an illustrative snippet placed after instantiating a DRBG with `supportsReseeding() == true`, requiring `StandardCharsets`. Passing `false` means **do not request prediction resistance** for that reseed operation. The `"phase:rotate"` bytes serve as **additional input** for context separation, not a substitute for provider entropy.
 
-Provider có thể tự reseed khi đạt giới hạn hoặc khi cơ chế DRBG yêu cầu. Chính sách reseed thủ công nên xuất phát từ mô hình đe dọa, đặc điểm nguồn entropy và vận hành, chứ không tự đặt quy tắc “sau mỗi 10 request” cho mọi ứng dụng. Lấy entropy có chi phí và trong một số môi trường có thể làm chậm thao tác.
+Providers may reseed automatically when thresholds are reached or as required by the DRBG mechanism. Manual reseed policies should stem from your threat model, entropy-source characteristics, and operational measurements—not an arbitrary rule like “every 10 requests” for every application. Obtaining entropy has a cost and can slow operations in some environments.
 
-So với `reseed()`, `setSeed(...)` nhận dữ liệu seed từ caller. Gọi `setSeed` **trước lần sinh đầu** có thể ảnh hưởng cơ chế tự nạp entropy của PRNG. Không dùng seed cố định hoặc timestamp để làm `SecureRandom` “tái lập được” trong code tạo bí mật. Nếu cần đầu ra xác định cho unit test, inject một test double hoặc abstraction ở tầng ứng dụng.
+Compared to `reseed()`, `setSeed(...)` takes seed bytes from the caller. Calling `setSeed` **before the first generation** can interfere with a PRNG's automatic entropy seeding. Never use fixed seeds or timestamps to make `SecureRandom` “reproducible” in secret-generating code. When deterministic output is needed for unit tests, inject a test double or abstraction at the application layer.
 
-## 8. Chương trình Java 17+ hoàn chỉnh
+## 8. Complete Java 17+ Program
 
-Tạo file **`DrbgParametersDemo.java`**, lưu bằng UTF-8:
+Create **`DrbgParametersDemo.java`**, saved with UTF-8 encoding:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -180,7 +180,7 @@ public final class DrbgParametersDemo {
     private static final int REQUIRED_STRENGTH = 128;
 
     public static void main(String[] args) throws NoSuchAlgorithmException {
-        // Đây là ngữ cảnh của instance, không phải nguồn entropy.
+        // This is instance context, not an entropy source.
         byte[] personalization =
                 "lesson:credentials:v1".getBytes(StandardCharsets.UTF_8);
 
@@ -203,7 +203,7 @@ public final class DrbgParametersDemo {
             throw new IllegalStateException("Reseed is required");
         }
 
-        // -1 sử dụng strength hiệu lực, false không yêu cầu PR lần này.
+        // -1 uses effective strength; false omits PR for this call.
         byte[] first = new byte[32];
         random.nextBytes(
                 first,
@@ -212,7 +212,7 @@ public final class DrbgParametersDemo {
                         false,
                         "issue:token".getBytes(StandardCharsets.UTF_8)));
 
-        // Provider cung cấp entropy mới; additional input chỉ thêm ngữ cảnh.
+        // Provider supplies fresh entropy; additional input adds context only.
         random.reseed(
                 DrbgParameters.reseed(
                         false,
@@ -227,43 +227,43 @@ public final class DrbgParametersDemo {
             throw new AssertionError("Unexpected output length");
         }
 
-        // Không ghi bytes bảo mật vào log.
+        // Never log security bytes.
         System.out.println("PASS: DRBG strength and capability");
         System.out.println("PASS: generation and reseed");
     }
 }
 ```
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 DrbgParametersDemo.java
 java DrbgParametersDemo
 ```
 
-Nếu runtime có DRBG đáp ứng mức tối thiểu, stdout:
+If the runtime provides a DRBG satisfying the minimum thresholds, stdout is:
 
 ```text
 PASS: DRBG strength and capability
 PASS: generation and reseed
 ```
 
-Mỗi lần chạy tạo ngẫu nhiên thực sự nên bytes ở `first` và `second` không cố định. Hai dòng `PASS` chỉ phản ánh **kiểm tra cấu hình và khả năng gọi API thành công**, không chứng nhận chất lượng entropy hay mức bảo mật của provider.
+Each run generates genuine randomness, so the bytes in `first` and `second` are not fixed. The two `PASS` lines reflect **successful configuration checks and API execution**, not certification of entropy quality or provider security.
 
-### Điều gì xảy ra trong từng bước?
+### What Happens at Each Step?
 
-1. `instantiation(128, RESEED_ONLY, personalization)` tạo yêu cầu tối thiểu; `"lesson:credentials:v1"` là context public.
-2. `getInstance("DRBG", requested)` tìm provider đáp ứng các yêu cầu.
-3. `getParameters()` kiểm tra strength và hỗ trợ reseed thực tế, không suy luận từ yêu cầu ban đầu.
-4. `nextBytes(-1, false, ...)` sinh mảng 32 byte với strength hiệu lực, không yêu cầu PR cho lượt đó.
-5. `reseed(false, ...)` yêu cầu provider tái cấp entropy cho trạng thái.
-6. `nextBytes(-1, false, null)` sinh mảng thứ hai; chương trình không in secret và không khẳng định các mảng bắt buộc khác nhau.
+1. `instantiation(128, RESEED_ONLY, personalization)` constructs the minimum request; `"lesson:credentials:v1"` is public context.
+2. `getInstance("DRBG", requested)` finds a provider satisfying the requirements.
+3. `getParameters()` verifies actual strength and reseed support rather than assuming from the initial request.
+4. `nextBytes(-1, false, ...)` generates a 32-byte array using effective strength without requesting PR for that call.
+5. `reseed(false, ...)` asks the provider to reseed state with fresh entropy.
+6. `nextBytes(-1, false, null)` generates a second array; the program neither prints secrets nor asserts that the arrays must differ.
 
-**Điều kiện triển khai:** `"DRBG"` là tên thuật toán chuẩn, nhưng provider có thể vắng mặt hoặc không hỗ trợ tham số. `NoSuchAlgorithmException` là tín hiệu thiếu khả năng theo chính sách. Không tự động fallback sang `java.util.Random`.
+**Deployment condition:** `"DRBG"` is a standard algorithm name, yet a provider may be absent or may not support the parameters. `NoSuchAlgorithmException` signals missing policy capability. Never silently fall back to `java.util.Random`.
 
-## 9. Ví dụ khi bắt buộc mức 256 và PR
+## 9. Example When 256-Bit Strength and PR Are Mandatory
 
-Đây là **đoạn minh họa bên trong phương thức** (cần import các lớp `java.security` và khai báo `throws NoSuchAlgorithmException`); chủ đích có thể thất bại trên provider không đáp ứng chính sách nghiêm ngặt:
+This is an **illustrative method-body snippet** (requiring `java.security` imports and `throws NoSuchAlgorithmException`); it can intentionally fail on providers not supporting strict policies:
 
 ```java
 SecureRandom high = SecureRandom.getInstance(
@@ -283,100 +283,100 @@ byte[] secret = new byte[32];
 high.nextBytes(secret, DrbgParameters.nextBytes(256, true, null));
 ```
 
-Khác với chương trình ở phần 8, ví dụ này yêu cầu 256 bit strength và PR cho thao tác sinh. Provider chỉ có 128/192 bit hoặc không hỗ trợ PR **không thể** được coi là đáp ứng. Nếu `getInstance` hoặc `nextBytes` thất bại, phải xử lý lỗi theo chính sách của hệ thống; không đổi `PR_AND_RESEED` thành `NONE` hoặc `true` thành `false` chỉ để tránh exception.
+Unlike the program in Section 8, this example requires 256-bit strength and PR on generation. A provider supporting only 128/192 bits or lacking PR **cannot** satisfy it. If `getInstance` or `nextBytes` fails, handle the error according to system policy; never downgrade `PR_AND_RESEED` to `NONE` or `true` to `false` merely to avoid an exception.
 
-Một lời gọi có PR có thể lấy entropy mới nhiều hơn và chậm hơn. Đây là quyết định bảo mật/hiệu năng phải được đánh giá trên môi trường chạy thật; mạnh hơn về khai báo không tự chữa các lỗi lưu trữ secret, mất kiểm soát khóa, log nhạy cảm hoặc nguồn entropy yếu.
+A call with PR may draw fresh entropy more frequently and run slower. This is a security-versus-performance decision to benchmark in the real runtime environment; declaring stronger parameters does not cure secret-storage flaws, poor key control, sensitive logging, or weak entropy sources.
 
-## 10. Personalization và additional input: khác seed
+## 10. Personalization and Additional Input: Distinct from Seeds
 
-| Đầu vào | Được sử dụng khi nào? | Vai trò |
+| Input | When Used | Role |
 | --- | --- | --- |
-| Entropy của provider | Instantiate/reseed | Nguồn khó đoán để bảo vệ trạng thái |
-| `personalizationString` | Instantiate | Phân biệt ngữ cảnh, dịch vụ, mục đích hoặc instance |
-| `additionalInput` | Generate/reseed | Đa dạng hóa trạng thái cho một thao tác |
-| `byte[] output` | Generate | Vùng chứa bytes sinh ra, không phải seed |
+| Provider entropy | Instantiate/reseed | Unpredictable source protecting internal state |
+| `personalizationString` | Instantiate | Separates context, service, purpose, or instance |
+| `additionalInput` | Generate/reseed | Diversifies state for a single operation |
+| `byte[] output` | Generate | Destination buffer for generated bytes, not a seed |
 
-Hai tham số kiểu mảng byte có thể để `null`. Factory `DrbgParameters` tạo bản sao nội dung mảng đã truyền để tránh thay đổi tham số ngoài ý muốn. Dùng UTF-8 khi chuyển chuỗi context sang bytes.
+Both byte-array parameters may be `null`. `DrbgParameters` factories copy the contents of passed arrays to prevent unintended external mutation. Use UTF-8 when converting context strings to bytes.
 
-Tạo chuỗi `"2026-11-07"`, `"user123"`, `"instanceA"` hoặc timestamp làm `personalizationString` hay `additionalInput` **không biến chúng thành entropy bí mật**. Không dùng các chuỗi dễ đoán để thay thế entropy do provider quản lý. Không nhét password, khóa riêng hoặc token nhạy cảm vào tham số chỉ vì tưởng chúng sẽ tăng “strength” của DRBG. Độ mạnh hiệu lực gắn với cấu hình thuật toán và entropy thực tế, không bằng kích thước mảng mà người gọi cung cấp.
+Passing `"2026-11-07"`, `"user123"`, `"instanceA"`, or a timestamp as `personalizationString` or `additionalInput` **does not turn them into secret entropy**. Never use predictable strings in place of provider-managed entropy. Never stuff passwords, private keys, or sensitive tokens into these parameters thinking they raise DRBG “strength”. Effective strength is tied to the algorithm configuration and actual entropy, not the length of caller-supplied arrays.
 
-Nếu cần nhiều mục đích ngẫu nhiên, định nghĩa domain/context rõ ràng ở tầng ứng dụng; `personalizationString` có thể giúp phân biệt instance, nhưng nó không thay quy trình quản lý khóa và không được dùng làm bằng chứng chống trùng lặp token.
+If multiple random purposes exist, define clear application-level domain/context boundaries; `personalizationString` helps separate instances, but does not replace key management and must not be treated as proof against token collisions.
 
-## 11. Lựa chọn provider và thuật toán
+## 11. Selecting Providers and Algorithms
 
-`SecureRandom.getInstance("DRBG", params)` yêu cầu **thuật toán SecureRandom** tên `"DRBG"` cộng với các tham số tối thiểu. Cơ chế DRBG bên trong (chẳng hạn Hash_DRBG, HMAC_DRBG hoặc CTR_DRBG), nguồn entropy và giới hạn hoạt động do provider quyết định. Không đồng nhất tên `"DRBG"` với một thuật toán hash, AES, chứng chỉ mật mã hoặc nguồn entropy cụ thể.
+`SecureRandom.getInstance("DRBG", params)` requests the `"DRBG"` **SecureRandom algorithm** plus minimum parameters. The underlying DRBG mechanism (e.g., Hash_DRBG, HMAC_DRBG, or CTR_DRBG), entropy source, and operational limits are determined by the provider. Never equate `"DRBG"` with a specific hash algorithm, AES, cryptographic certification, or entropy source.
 
-Trên JDK tham chiếu, provider SUN có thể điều khiển lựa chọn cơ chế qua security property `securerandom.drbg.config`. Đây là **chi tiết provider**, không phải cách cấu hình portable giữa các JVM. Không ghi cứng giả định provider để dạy API tổng quát.
+On reference JDKs, the SUN provider allows controlling mechanism selection via the `securerandom.drbg.config` security property. That is a **provider detail**, not a portable configuration across JVMs. Avoid hardcoding provider assumptions when teaching or writing general API code.
 
-Các trường hợp lỗi cần biết:
+Error cases to know:
 
-- `NoSuchAlgorithmException`: không có provider hỗ trợ tổ hợp `"DRBG"` và tham số yêu cầu.
-- `IllegalArgumentException`: tham số factory không hợp lệ hoặc tham số generate/reseed không được provider chấp nhận.
-- `UnsupportedOperationException`: một triển khai `SecureRandom` không hỗ trợ thao tác reseed tương ứng.
-- `getParameters()` có thể trả `null` với các triển khai ngoài DRBG; phải kiểm tra kiểu trước khi dùng các accessor DRBG.
+- `NoSuchAlgorithmException`: no provider supports `"DRBG"` combined with the requested parameters.
+- `IllegalArgumentException`: invalid factory arguments or generate/reseed parameters rejected by the provider.
+- `UnsupportedOperationException`: a `SecureRandom` implementation does not support the corresponding reseed operation.
+- `getParameters()` may return `null` on non-DRBG implementations; check the type before calling DRBG accessors.
 
-Để chẩn đoán môi trường, có thể ghi `random.getAlgorithm()`, `random.getProvider().getName()` và `effective.getStrength()`, `effective.getCapability()`. **Không** log seed, output dùng làm secret hoặc trạng thái DRBG.
+For environment diagnostics, you may log `random.getAlgorithm()`, `random.getProvider().getName()`, `effective.getStrength()`, and `effective.getCapability()`. **Never** log seeds, outputs used as secrets, or DRBG state.
 
-`new SecureRandom()` và `SecureRandom.getInstanceStrong()` có thể đáp ứng một số chính sách cần randomness mật mã, nhưng không mặc nhiên trả DRBG có `DrbgParameters`. Nếu hệ thống bắt buộc tính năng DRBG cụ thể, hãy yêu cầu cụ thể và fail khi thiếu. Tuyệt đối không chuyển sang `Random`/`ThreadLocalRandom` cho dữ liệu bí mật.
+`new SecureRandom()` and `SecureRandom.getInstanceStrong()` can satisfy policies requiring cryptographic randomness, though neither guarantees returning a DRBG with `DrbgParameters`. If a system mandates specific DRBG features, request them explicitly and fail when missing. Never fall back to `Random`/`ThreadLocalRandom` for secret data.
 
-## 12. Kiểm thử đúng hợp đồng và vận hành trên CI
+## 12. Contract Testing and CI Operations
 
-Một test phù hợp kiểm tra **hành vi tích hợp**: provider thỏa điều kiện, strength hiệu lực đủ, capability phù hợp, thao tác sinh/reseed thực hiện được và đầu ra có kích thước mong muốn. Nó không xác nhận chất lượng mật mã bằng cách đếm số byte ngẫu nhiên hoặc chờ hai kết quả khác nhau.
+A sound test verifies **integration behavior**: a provider satisfies the conditions, effective strength is sufficient, capability matches, generate/reseed calls execute, and output has the expected length. It does not validate cryptographic quality by counting random bytes or checking that two runs differ.
 
-| Mục tiêu | Assertion nên dùng | Tránh |
+| Goal | Assertion to Use | Avoid |
 | --- | --- | --- |
-| Độ mạnh tối thiểu | `effective.getStrength() >= 128` | `== 128` vì provider có thể cấp cao hơn |
-| Reseed | `effective.getCapability().supportsReseeding()` | Chỉ so với `RESEED_ONLY` |
-| PR | `supportsPredictionResistance()` trước khi yêu cầu `true` | Cố gắng `true` rồi âm thầm hạ về `false` |
-| Byte sinh ra | Kiểm tra đủ kích thước và xử lý secret an toàn | So với một mảng byte cố định |
-| Provider | Ghi nhận khả năng và xử lý `NoSuchAlgorithmException` | Tự thay provider bằng PRNG yếu |
-| Lỗi thiếu entropy | Điều tra cấu hình, provider và nguồn entropy | Tạo seed giả từ timestamp/PID |
+| Minimum strength | `effective.getStrength() >= 128` | `== 128`, since providers may grant higher |
+| Reseed | `effective.getCapability().supportsReseeding()` | Comparing solely against `RESEED_ONLY` |
+| PR | `supportsPredictionResistance()` before requesting `true` | Trying `true` and silently falling back to `false` |
+| Generated bytes | Verify length and handle secrets safely | Comparing against a fixed byte array |
+| Provider | Log capability and handle `NoSuchAlgorithmException` | Substituting a weak PRNG |
+| Missing entropy errors | Investigate config, provider, and entropy source | Synthesizing seeds from timestamps/PIDs |
 
-Một mô hình kiểm thử tốt có hai lớp:
+A good testing strategy has two layers:
 
-1. **Unit test nghiệp vụ:** tách mã tạo secret qua interface hoặc thành phần inject được. Test double tạo bytes xác định để kiểm tra format, độ dài, nhánh lỗi mà không cần tác động tới DRBG thật.
-2. **Integration/smoke test mật mã:** chạy trên JDK/provider thật của môi trường đích, thương lượng tham số yêu cầu và thực hiện thao tác cần thiết. Kiểm tra thành công hoặc fail rõ; không khẳng định “đạt chuẩn NIST” chỉ từ smoke test.
+1. **Business-logic unit tests:** isolate secret generation behind an interface or injectable component. A test double yields deterministic bytes to verify formatting, lengths, and error branches without relying on a live DRBG.
+2. **Cryptographic integration/smoke tests:** run against the target environment's real JDK/provider, negotiate required parameters, and execute the operations. Assert success or clear failure; never claim “NIST compliance” from a smoke test alone.
 
-Đối với service chạy trong container/VM, đánh giá nguồn entropy của hệ điều hành, hành vi sau restore/snapshot, phương án reseed nếu chính sách yêu cầu và thời gian khởi tạo. Đừng giả định một kiểm thử laptop phản ánh chính xác môi trường production. Một provider có thể tự reseed khi giới hạn yêu cầu; không nên phát minh chu kỳ bắt buộc cho mọi provider.
+For services running in containers/VMs, evaluate OS entropy availability, behavior after restore/snapshot, reseed strategy if mandated by policy, and startup latency. Do not assume laptop tests accurately mirror production. Providers may reseed automatically when internal limits require it; do not invent mandatory reseed schedules for every provider.
 
-## 13. Lỗi phổ biến và phương án đúng
+## 13. Common Mistakes and Right Approaches
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “32 byte đầu ra nghĩa là 256 bit strength” | Output length và strength khác nhau |
-| “Yêu cầu NONE tức là phải cấm reseed” | NONE chỉ là mức tối thiểu được yêu cầu; effective có thể mạnh hơn |
-| “RESEED_ONLY đồng nghĩa có prediction resistance” | Chỉ PR_AND_RESEED đảm bảo PR |
-| “Đã reseed một lần thì mọi lượt sinh đều có PR” | PR là yêu cầu riêng theo thao tác, tùy capability |
-| “Personalization là seed bảo mật” | Context không thay entropy |
-| “Additional input dài 256 bit thì strength tăng 256 bit” | Mảng context không chứng minh entropy |
-| “Mọi SecureRandom đều có DrbgParameters” | `getParameters()` có thể là null hoặc kiểu khác |
-| “`getInstanceStrong()` chắc chắn là DRBG” | Nó chọn theo cấu hình provider, không bảo đảm cơ chế DRBG |
-| “Phải reseed mỗi lần gọi” | Chính sách dựa vào provider, threat model và chi phí entropy |
-| “`setSeed(1234)` giúp test DRBG đúng” | Seed cố định có thể ảnh hưởng bảo mật; dùng test double cho logic |
-| “Hai token test khác nhau chứng minh RNG an toàn” | Thử vài output không kiểm định entropy/thuật toán |
-| “Không có provider thì dùng `new Random()`” | Làm hạ yêu cầu mật mã; báo lỗi hoặc chọn giải pháp đúng chính sách |
+| “32 output bytes means 256-bit strength” | Output length and security strength are distinct |
+| “Requesting NONE means reseeding must be forbidden” | NONE is only the requested minimum; effective capability can be higher |
+| “RESEED_ONLY implies prediction resistance” | Only PR_AND_RESEED guarantees PR |
+| “Reseeding once gives every subsequent call PR” | PR is a per-operation request subject to capability |
+| “Personalization is a security seed” | Context does not replace entropy |
+| “A 256-bit additional input raises strength by 256 bits” | Context arrays do not prove entropy |
+| “Every SecureRandom has DrbgParameters” | `getParameters()` may be null or a different type |
+| “`getInstanceStrong()` is guaranteed to be DRBG” | It picks per provider configuration, not necessarily DRBG |
+| “Must reseed on every call” | Policy depends on provider, threat model, and entropy cost |
+| “`setSeed(1234)` tests DRBG properly” | Fixed seeds can weaken security; use test doubles for logic |
+| “Two different test tokens prove RNG security” | Sampling a few outputs does not audit entropy or algorithm |
+| “If no provider exists, use `new Random()`” | Downgrades cryptographic requirements; fail or pick a policy-compliant alternative |
 
-## 14. Checklist áp dụng
+## 14. Adoption Checklist
 
-- [ ] Có lý do rõ ràng để dùng DRBG (thay vì ngẫu nhiên mô phỏng).
-- [ ] `strength` tối thiểu được xác định theo chính sách; hiểu `-1` và không nhầm bit với số bytes output.
-- [ ] Chọn `Capability.NONE`, `RESEED_ONLY` hoặc `PR_AND_RESEED` theo yêu cầu thực sự.
-- [ ] Khởi tạo bằng `SecureRandom.getInstance("DRBG", instantiation(...))` khi chính sách đòi DRBG.
-- [ ] Xem `getParameters()` và kiểm tra strength, capability hiệu lực.
-- [ ] Yêu cầu `predictionResistance=true` chỉ khi tính năng hỗ trợ và mô hình đe dọa cần.
-- [ ] Có chính sách reseed theo provider; không dùng seed cố định, timestamp hay dữ liệu dễ đoán thay entropy.
-- [ ] `personalizationString` và `additionalInput` được hiểu là context/diversity, không phải secret seed.
-- [ ] Không log bytes bí mật; xử lý token/key theo vòng đời thích hợp.
-- [ ] Test nghiệp vụ dùng thành phần thay thế; integration test chạy trên provider thực tế.
-- [ ] Xử lý thiếu provider/entropy đúng yêu cầu, không hạ bảo mật âm thầm.
+- [ ] Clear justification for using DRBG (rather than simulation randomness).
+- [ ] Minimum `strength` defined by policy; `-1` understood and bits not confused with output bytes.
+- [ ] `Capability.NONE`, `RESEED_ONLY`, or `PR_AND_RESEED` chosen according to actual requirements.
+- [ ] Instantiated via `SecureRandom.getInstance("DRBG", instantiation(...))` when policy requires DRBG.
+- [ ] Inspected `getParameters()` and verified effective strength and capability.
+- [ ] `predictionResistance=true` requested only when supported and justified by the threat model.
+- [ ] Reseed policy aligned with provider; never substitute fixed seeds, timestamps, or guessable data for entropy.
+- [ ] `personalizationString` and `additionalInput` treated as context/diversity, not secret seeds.
+- [ ] Secret bytes never logged; tokens/keys managed with proper lifecycles.
+- [ ] Business logic tested with test doubles; integration tests run on real providers.
+- [ ] Missing provider/entropy errors handled properly without silent security downgrades.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Java SE 17 — DrbgParameters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/DrbgParameters.html) — ba factory và ý nghĩa tham số.
-- [Java SE 17 — Capability](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/DrbgParameters.Capability.html) — các mức năng lực và phương thức kiểm tra.
-- [Java SE 17 — Instantiation](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/DrbgParameters.Instantiation.html) — tham số yêu cầu so với tham số hiệu lực.
-- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html) — `getInstance`, `nextBytes`, `getParameters` và `reseed`.
-- [OpenJDK JEP 273](https://openjdk.org/jeps/273) — nền tảng thiết kế DRBG được đưa vào Java 9.
-- [NIST SP 800-90A Rev. 1](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final) — thuật ngữ instantiate, generate, reseed và prediction resistance trong API Java.
+- [Java SE 17 — DrbgParameters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/DrbgParameters.html) — the three factories and parameter semantics.
+- [Java SE 17 — Capability](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/DrbgParameters.Capability.html) — capability levels and query methods.
+- [Java SE 17 — Instantiation](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/DrbgParameters.Instantiation.html) — requested vs. effective parameters.
+- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html) — `getInstance`, `nextBytes`, `getParameters`, and `reseed`.
+- [OpenJDK JEP 273](https://openjdk.org/jeps/273) — design background for DRBG introduced in Java 9.
+- [NIST SP 800-90A Rev. 1](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final) — instantiate, generate, reseed, and prediction resistance terminology behind Java's API.
 
-**Điểm cần nhớ:** `DrbgParameters` cho phép **đàm phán và quan sát mức bảo vệ** của DRBG. Đề xuất tham số tối thiểu rõ ràng, xác nhận giá trị hiệu lực, phân biệt reseed và prediction resistance, rồi để provider xử lý entropy đúng cách. Cách dùng API đúng vẫn cần hạ tầng bảo mật và quản lý secret phù hợp.
+**Key takeaway:** `DrbgParameters` lets you **negotiate and inspect a DRBG's protection level**. Specify clear minimum parameters, verify effective values, distinguish reseeding from prediction resistance, and let the provider manage entropy properly. Correct API usage still relies on sound infrastructure security and secret management.

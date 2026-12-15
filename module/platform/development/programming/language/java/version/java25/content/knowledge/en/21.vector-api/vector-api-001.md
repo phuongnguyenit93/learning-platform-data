@@ -1,14 +1,14 @@
-# Trạng thái incubator lần thứ mười của Vector API trong JDK 25
+# Tenth Incubator Status of the Vector API in JDK 25
 
-**Vector API** cho phép viết phép toán trên nhiều phần tử cùng lúc theo mô hình **SIMD (Single Instruction, Multiple Data)**. Thay vì chỉ mô tả một phép cộng cho từng phần tử, code Java mô tả phép cộng trên một vector gồm nhiều lane; JIT có thể biên dịch phép toán đó thành chỉ thị vector phù hợp với CPU đang chạy.
+The **Vector API** allows writing operations across multiple elements simultaneously using the **SIMD (Single Instruction, Multiple Data)** model. Instead of describing an addition only element by element, Java code describes an addition over a vector consisting of multiple lanes; the JIT can compile that operation into vector instructions suitable for the running CPU.
 
-Trong JDK 25, Vector API bước vào **lần incubator thứ mười** theo **JEP 508**. Đây là API thử nghiệm trong module riêng `jdk.incubator.vector`, không phải preview feature và cũng chưa phải API Java SE ổn định. Đến thời điểm hiện tại, JDK 27 đã tiếp tục lần incubator thứ mười hai theo JEP 537; API vẫn đang incubate. Vì vậy, khi học trạng thái của JDK 25, cần hiểu cả mốc lịch sử JEP 508 lẫn trạng thái mới nhất để không nhầm một API incubator với API đã được chuẩn hóa.
+In JDK 25, the Vector API enters its **tenth incubator** via **JEP 508**. This is an experimental API in the separate module `jdk.incubator.vector`, not a preview feature and not yet a stable Java SE API. Currently, JDK 27 has continued with the twelfth incubator via JEP 537; the API is still incubating. Therefore, when learning the state of JDK 25, it is necessary to understand both the historical milestone JEP 508 and the latest status so as not to confuse an incubator API with a standardized API.
 
-Bài thuộc chương **Vector API** của module **Java 25** (`JAVA_VERSION_JAVA25`), theo đề bài **“Trạng thái incubator lần thứ mười của Vector API trong JDK 25”**. Nội dung giải thích ý nghĩa của incubator, tiến trình từ JDK 16 đến JDK 27, cách bật module và kiểm tra một ví dụ SIMD hiện hành, giới hạn phần cứng, tính đúng đắn số học và cách đánh giá hiệu năng. Các ví dụ dùng API vẫn có trong JDK 25 và JDK 27; không dùng các dạng API cũ đã thay đổi qua những vòng incubator trước.
+This lesson belongs to the **Vector API** chapter of the **Java 25** module (`JAVA_VERSION_JAVA25`), following the topic **“Tenth Incubator Status of the Vector API in JDK 25”**. The content explains the meaning of incubator, the progression from JDK 16 to JDK 27, how to enable the module and verify a current SIMD example, hardware limitations, numerical correctness, and how to evaluate performance. The examples use APIs that still exist in JDK 25 and JDK 27; older API forms that changed across previous incubator rounds are not used.
 
-## 1. SIMD giải quyết bài toán gì?
+## 1. What problem does SIMD solve?
 
-Nhiều chương trình xử lý một tập dữ liệu bằng cách lặp lại cùng một phép toán trên từng phần tử:
+Many programs process a dataset by repeating the same operation on each element:
 
 ```java
 for (int i = 0; i < a.length; i++) {
@@ -16,7 +16,7 @@ for (int i = 0; i < a.length; i++) {
 }
 ```
 
-Đây là cách viết scalar: mỗi vòng lặp xử lý một cặp phần tử. Với SIMD, CPU có thể thực hiện một phép toán trên nhiều lane trong một chỉ thị vector. Ví dụ, một vector 256 bit có thể chứa tám giá trị `float` 32 bit; phép cộng vector có thể cộng tám cặp phần tử trong cùng một thao tác SIMD.
+This is the scalar style: each loop iteration processes one pair of elements. With SIMD, the CPU can execute one operation across multiple lanes in a single vector instruction. For example, a 256-bit vector can hold eight 32-bit `float` values; a vector addition can add eight pairs of elements in the same SIMD operation.
 
 ```text
 Scalar:
@@ -32,50 +32,50 @@ SIMD vector:
   [a0+b0, a1+b1, a2+b2, a3+b3]
 ```
 
-SIMD khai thác **song song dữ liệu bên trong một luồng thực thi**. Nó khác với việc tạo nhiều thread để xử lý nhiều request hoặc nhiều công việc độc lập. Vector API cũng không tự chia công việc thành thread; lập trình viên vẫn quyết định vòng lặp và cách phân chia dữ liệu.
+SIMD exploits **data parallelism within a single execution thread**. It differs from creating multiple threads to process multiple requests or independent tasks. The Vector API also does not automatically split work into threads; the developer still decides the loop structure and how data is partitioned.
 
-Các loại workload có thể hưởng lợi:
+Types of workloads that can benefit:
 
-- Xử lý ảnh, âm thanh và tín hiệu số.
-- Tính toán ma trận, vector, thống kê và mô phỏng số.
-- Tính toán trên mảng lớn với cùng phép toán cho từng phần tử.
-- Một số bước xử lý dữ liệu, similarity search và thuật toán số học.
+- Image, audio, and digital signal processing.
+- Matrix, vector, statistical calculations, and numerical simulations.
+- Computations over large arrays applying the same operation to each element.
+- Certain data processing steps, similarity search, and numerical algorithms.
 
-SIMD thường ít hữu ích hơn với code chủ yếu chờ database/network, logic nghiệp vụ có nhiều nhánh không đồng nhất hoặc tập dữ liệu quá nhỏ để bù chi phí xử lý. Cần đo workload thực tế trước khi quyết định.
+SIMD is generally less useful for code that mainly waits on database/network I/O, business logic with many heterogeneous branches, or datasets too small to offset processing overhead. Measure the actual workload before deciding.
 
-## 2. Vector API là gì và khác auto-vectorization ra sao?
+## 2. What is the Vector API and how does it differ from auto-vectorization?
 
-HotSpot JIT đã có khả năng **auto-vectorization**: compiler có thể nhận diện một số vòng lặp scalar và tự chuyển chúng thành chỉ thị vector. Tuy nhiên, khả năng nhận diện phụ thuộc hình dạng vòng lặp, kiểu dữ liệu, dependency giữa các phép toán, nhánh điều kiện và phiên bản compiler.
+HotSpot JIT already has **auto-vectorization** capabilities: the compiler can recognize certain scalar loops and automatically transform them into vector instructions. However, recognition depends on loop shape, data types, dependencies between operations, conditional branches, and compiler version.
 
-Vector API cho phép lập trình viên diễn đạt rõ phép toán theo lane:
+The Vector API lets developers express lane-wise operations explicitly:
 
-| Cách làm | Ai mô tả SIMD? | Đặc điểm |
+| Approach | Who describes SIMD? | Characteristics |
 | --- | --- | --- |
-| Scalar loop | Lập trình viên viết phép toán từng phần tử; JIT tự nhận diện | Code đơn giản, JIT có thể tự vector hóa một số vòng lặp |
-| Vector API | Lập trình viên mô tả vector, lane, mask và phép toán | Chủ động hơn với phép toán SIMD, nhưng cần quản lý tail và shape |
-| Native SIMD qua JNI/FFM | Lập trình viên hoặc thư viện viết mã native | Có thể kiểm soát sâu phần cứng, đổi lại chi phí tích hợp và portability |
+| Scalar loop | Developer writes element-by-element operations; JIT detects automatically | Simple code, JIT can auto-vectorize some loops |
+| Vector API | Developer describes vectors, lanes, masks, and operations | More control over SIMD operations, but requires managing tail and shape |
+| Native SIMD via JNI/FFM | Developer or library writes native code | Deep hardware control, at the cost of integration effort and portability |
 
-Vector API không đảm bảo nhanh hơn mọi scalar loop. JIT có thể đã vector hóa được scalar loop; một vòng lặp bị giới hạn bởi băng thông bộ nhớ cũng có thể không nhanh hơn khi chuyển sang SIMD. Hãy benchmark cả scalar baseline lẫn vector implementation.
+The Vector API does not guarantee being faster than every scalar loop. The JIT may already vectorize the scalar loop; a loop bound by memory bandwidth may also not get faster when switched to SIMD. Benchmark both the scalar baseline and the vector implementation.
 
-## 3. Ý nghĩa của trạng thái incubator lần thứ mười trong JDK 25
+## 3. Meaning of the tenth incubator status in JDK 25
 
-JEP 508 đưa Vector API vào **lần incubator thứ mười** trong JDK 25. Từ incubator có nghĩa API được cung cấp để cộng đồng thử nghiệm, đánh giá và phản hồi trong khi thiết kế vẫn có thể thay đổi.
+JEP 508 places the Vector API into its **tenth incubator** in JDK 25. Incubator means the API is provided for the community to experiment, evaluate, and give feedback while the design can still change.
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Incubator module | API nằm trong module riêng, phải chủ động resolve module; có thể thay đổi hoặc bị loại bỏ trong bản JDK sau |
-| Preview feature | API/language feature được phát hành để thử nghiệm với cơ chế preview; thường cần bật bằng `--enable-preview` |
-| Standard API | API đã được chuẩn hóa trong Java SE; không còn yêu cầu cơ chế incubator/preview để sử dụng |
+| Incubator module | API resides in a separate module and must be explicitly resolved; may change or be removed in a later JDK release |
+| Preview feature | API/language feature released for experimentation under the preview mechanism; typically enabled with `--enable-preview` |
+| Standard API | API has been standardized in Java SE; no longer requires incubator/preview mechanisms to use |
 
-Vector API trong JDK 25 thuộc dòng đầu tiên. **Không dùng `--enable-preview` để bật Vector API.** Cách sử dụng đúng là thêm module `jdk.incubator.vector` bằng `--add-modules` ở compile/run, hoặc khai báo `requires` trong `module-info.java` nếu ứng dụng dùng named module.
+The Vector API in JDK 25 belongs to the first row. **Do not use `--enable-preview` to enable the Vector API.** The right way to use it is to add the `jdk.incubator.vector` module via `--add-modules` at compile/run time, or declare `requires` in `module-info.java` if the application uses named modules.
 
-JDK 25 là một bản Java LTS, nhưng điều đó không làm cho mọi API đi kèm trở thành API ổn định. Vector API vẫn là incubator trong JDK 25 và cần được đánh giá như một dependency có rủi ro thay đổi API.
+JDK 25 is a Java LTS release, but that does not make every bundled API a stable API. The Vector API remains an incubator in JDK 25 and should be evaluated as a dependency carrying API change risk.
 
-## 4. Lịch sử các lần incubator
+## 4. History of incubator rounds
 
-Vector API được phát hành lần đầu trong JDK 16 và tiếp tục qua các release sau:
+The Vector API was first released in JDK 16 and continued through subsequent releases:
 
-| JDK | JEP | Lần incubator |
+| JDK | JEP | Incubator round |
 | --- | --- | ---: |
 | 16 | JEP 338 | 1 |
 | 17 | JEP 414 | 2 |
@@ -90,33 +90,33 @@ Vector API được phát hành lần đầu trong JDK 16 và tiếp tục qua c
 | 26 | JEP 529 | 11 |
 | 27 | JEP 537 | 12 |
 
-Do đó, tiêu đề “lần incubator thứ mười” mô tả chính xác trạng thái của JDK 25. Khi triển khai trên JDK mới hơn, hãy đọc JEP và tài liệu của đúng release; không mặc định rằng lần thứ mười vẫn là trạng thái mới nhất.
+Therefore, the title “tenth incubator” accurately describes the state of JDK 25. When deploying on a newer JDK, read the JEP and documentation for that exact release; do not assume the tenth round is still the latest status.
 
-## 5. Trạng thái mới nhất: JDK 27 vẫn là incubator
+## 5. Latest status: JDK 27 is still an incubator
 
-Theo release notes của JDK 27 phát hành ngày 15/09/2026, Vector API tiếp tục là **Twelfth Incubator** theo JEP 537. Module hiện hành vẫn là `jdk.incubator.vector`. JDK 26 trước đó là Eleventh Incubator theo JEP 529.
+According to the release notes of JDK 27 released on 15/09/2026, the Vector API continues as the **Twelfth Incubator** under JEP 537. The current module remains `jdk.incubator.vector`. JDK 26 before it was the Eleventh Incubator under JEP 529.
 
-Điều này có ba ý nghĩa thực tế:
+This has three practical implications:
 
-1. **Chưa phải API chuẩn:** không nên giới thiệu Vector API như một phần API Java SE ổn định.
-2. **Cần theo dõi thay đổi giữa JDK:** code dùng API incubator có thể cần chỉnh sửa khi nâng JDK.
-3. **Chưa nên đặt làm hợp đồng công khai dài hạn:** nếu một thư viện công khai expose kiểu `Vector`, `VectorSpecies` hoặc `VectorMask`, người dùng thư viện sẽ bị ràng buộc với API incubator.
+1. **Not yet a standard API:** the Vector API should not be presented as part of the stable Java SE API.
+2. **Need to track changes across JDKs:** code using incubator APIs may require modifications when upgrading JDKs.
+3. **Should not be exposed as a long-term public contract:** if a public library exposes types such as `Vector`, `VectorSpecies`, or `VectorMask`, library users become coupled to an incubator API.
 
-JEP 537 tiếp tục duy trì incubator trong khi chờ các khả năng cần thiết từ Project Valhalla. Mục tiêu là điều chỉnh cách biểu diễn vector để phù hợp với value classes/value objects trước khi tiến tới trạng thái preview. Việc API tiếp tục incubate không có nghĩa nó không chạy được; điều đó có nghĩa thiết kế và tính ổn định vẫn đang được hoàn thiện.
+JEP 537 continues incubating while waiting for required capabilities from Project Valhalla. The goal is to align vector representation with value classes/value objects before advancing to preview status. Continuing to incubate does not mean the API cannot run; it means the design and stability are still being refined.
 
-JDK 27 không thay đổi đáng kể mô hình lập trình Vector API so với JDK 25. Vì vậy, ví dụ cơ bản trong bài vẫn minh họa được cách dùng ở cả hai release, nhưng phải biên dịch và chạy với đúng JDK mục tiêu.
+JDK 27 does not significantly change the Vector API programming model compared to JDK 25. Thus, the basic examples in this lesson still illustrate usage in both releases, though they must be compiled and run with the right target JDK.
 
-## 6. Module và cách bật Vector API
+## 6. Module and how to enable the Vector API
 
-Vector API nằm trong module:
+The Vector API resides in the module:
 
 ```text
 jdk.incubator.vector
 ```
 
-Module này không được tự động resolve trong mọi ứng dụng. Với ứng dụng classpath thông thường, thêm module ở cả lúc biên dịch và chạy.
+This module is not automatically resolved in every application. For standard classpath applications, add the module at both compile time and run time.
 
-Biên dịch bằng JDK 25:
+Compile with JDK 25:
 
 ```bash
 javac --release 25 \
@@ -125,7 +125,7 @@ javac --release 25 \
   src/VectorAdd.java
 ```
 
-Chạy bằng JDK 25:
+Run with JDK 25:
 
 ```bash
 java --add-modules jdk.incubator.vector \
@@ -133,7 +133,7 @@ java --add-modules jdk.incubator.vector \
   VectorAdd
 ```
 
-Với JDK 27, thay release/compiler bằng JDK 27:
+With JDK 27, replace the release/compiler with JDK 27:
 
 ```bash
 javac --release 27 \
@@ -146,11 +146,11 @@ java --add-modules jdk.incubator.vector \
   VectorAdd
 ```
 
-Không thêm `--enable-preview` chỉ vì module có chữ `incubator`. Preview và incubator là hai cơ chế khác nhau.
+Do not add `--enable-preview` just because the module contains the word `incubator`. Preview and incubator are two different mechanisms.
 
-### Ứng dụng dùng named module
+### Applications using named modules
 
-Trong `module-info.java`, khai báo dependency:
+In `module-info.java`, declare the dependency:
 
 ```java
 module com.example.simd {
@@ -158,35 +158,35 @@ module com.example.simd {
 }
 ```
 
-Khi module được khai báo bằng `requires`, module system biết ứng dụng phụ thuộc Vector API. Với build tool, hãy đảm bảo compiler và JVM runtime đều resolve module này; cấu hình cho test, integration test và ứng dụng đóng gói phải nhất quán.
+When the module is declared with `requires`, the module system knows the application depends on the Vector API. With build tools, ensure both compiler and JVM runtime resolve this module; configuration for tests, integration tests, and packaged applications must be consistent.
 
-Khi khởi chạy, JDK có thể in cảnh báo rằng chương trình đang sử dụng incubating module. Đây là cảnh báo trạng thái API, không phải lỗi compile/runtime.
+At startup, the JDK may print a warning stating that the program is using an incubating module. This is an API status warning, not a compile/runtime error.
 
-## 7. Các khái niệm cốt lõi: Vector, lane, species và shape
+## 7. Core concepts: Vector, lane, species, and shape
 
-Một vector là một dãy có số lane cố định. Mỗi lane chứa một giá trị thuộc cùng element type.
+A vector is a sequence with a fixed number of lanes. Each lane holds a value of the same element type.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Vector | Giá trị vector gồm nhiều lane |
-| Lane | Một phần tử scalar trong vector |
-| Element type | Kiểu primitive của lane: byte, short, int, long, float hoặc double |
-| Vector shape | Kích thước vector tính bằng bit, ví dụ 128, 256 hoặc 512 bit nếu nền tảng hỗ trợ |
-| VectorSpecies | Kết hợp element type và shape; xác định số lane và kiểu vector |
-| VectorMask | Mask cho biết lane nào được tham gia thao tác |
-| VectorShuffle | Quy tắc chọn và sắp xếp lane từ một hoặc nhiều vector |
+| Vector | A vector value consisting of multiple lanes |
+| Lane | A scalar element within a vector |
+| Element type | Primitive type of a lane: byte, short, int, long, float, or double |
+| Vector shape | Vector size in bits, for example 128, 256, or 512 bits if supported by the platform |
+| VectorSpecies | Combines element type and shape; determines the lane count and vector type |
+| VectorMask | Mask indicating which lanes participate in an operation |
+| VectorShuffle | Rule for selecting and rearranging lanes from one or more vectors |
 
-Ví dụ:
+Examples:
 
-- `FloatVector.SPECIES_128` có 128 bit; với lane `float` 32 bit thì có 4 lane.
-- `FloatVector.SPECIES_256` có 256 bit; với lane `float` thì có 8 lane.
-- `IntVector.SPECIES_512` có 512 bit; với lane `int` 32 bit thì có 16 lane.
+- `FloatVector.SPECIES_128` has 128 bits; with 32-bit `float` lanes, it has 4 lanes.
+- `FloatVector.SPECIES_256` has 256 bits; with `float` lanes, it has 8 lanes.
+- `IntVector.SPECIES_512` has 512 bits; with 32-bit `int` lanes, it has 16 lanes.
 
-Không phải CPU nào cũng hỗ trợ mọi shape. Dùng `SPECIES_PREFERRED` để runtime chọn shape phù hợp trên nền tảng hiện tại thay vì hard-code 256/512 bit.
+Not every CPU supports every shape. Use `SPECIES_PREFERRED` so the runtime selects a suitable shape on the current platform instead of hard-coding 256/512 bits.
 
-## 8. Ví dụ hiện hành: cộng hai mảng float
+## 8. Current example: adding two float arrays
 
-Ví dụ sau sử dụng API `FloatVector` có trong JDK 25 và JDK 27. Vòng lặp vector xử lý các block đầy đủ; phần tử còn dư ở cuối mảng được xử lý bằng scalar loop.
+The following example uses the `FloatVector` API available in JDK 25 and JDK 27. The vector loop processes full blocks; remaining elements at the end of the array are handled by a scalar loop.
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -210,7 +210,7 @@ public class VectorAdd {
             a.add(b).intoArray(result, i);
         }
 
-        // Xử lý tail không đủ một vector.
+        // Handle the tail that does not fill a whole vector.
         for (; i < left.length; i++) {
             result[i] = left[i] + right[i];
         }
@@ -227,24 +227,24 @@ public class VectorAdd {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [11.0, 22.0, 33.0, 44.0, 55.0, 66.0, 77.0]
 ```
 
-### Vì sao dùng SPECIES_PREFERRED và loopBound?
+### Why use SPECIES_PREFERRED and loopBound?
 
-- `SPECIES_PREFERRED` truy vấn shape phù hợp với nền tảng đang chạy.
-- `SPECIES.length()` cho biết số lane của vector.
-- `SPECIES.loopBound(length)` trả về giới hạn lớn nhất để vòng lặp chỉ xử lý các block đủ lane.
-- Scalar tail xử lý phần tử còn lại mà không đọc/ghi vượt mảng.
+- `SPECIES_PREFERRED` queries the shape suitable for the running platform.
+- `SPECIES.length()` returns the lane count of the vector.
+- `SPECIES.loopBound(length)` returns the largest bound so the loop only processes full-lane blocks.
+- The scalar tail processes remaining elements without reading or writing out of array bounds.
 
-Không giả định số lane luôn là 4, 8 hoặc 16. Một shape hợp lệ trên nền tảng khác có thể có kích thước khác với máy phát triển.
+Do not assume the lane count is always 4, 8, or 16. A valid shape on another platform may have a different size than on the development machine.
 
-## 9. Dùng mask khi muốn xử lý tail trong cùng vòng lặp
+## 9. Using a mask when you want to handle the tail in the same loop
 
-Một cách khác là dùng `VectorMask` để chỉ bật những lane nằm trong giới hạn mảng:
+Another approach is to use `VectorMask` to enable only lanes within array bounds:
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -272,23 +272,23 @@ final class MaskedVectorAdd {
 }
 ```
 
-Mask bảo vệ các lane cuối không có phần tử tương ứng. Tùy workload và phần cứng, masked loop có thể không nhanh bằng vòng vector không mask cộng scalar tail. Hãy benchmark cả hai cách trên dữ liệu thật.
+The mask protects the trailing lanes that have no corresponding elements. Depending on the workload and hardware, a masked loop may not be as fast as an unmasked vector loop plus a scalar tail. Benchmark both approaches on real data.
 
-## 10. Các phép toán và khả năng của API
+## 10. Operations and capabilities of the API
 
-Vector API cung cấp nhiều nhóm thao tác:
+The Vector API provides several groups of operations:
 
-| Nhóm | Thành phần | Mục đích |
+| Group | Members | Purpose |
 | --- | --- | --- |
-| Arithmetic | `add`, `sub`, `mul`, `div`, `min`, `max` | Phép toán số học theo lane |
-| Comparison | `compare` và `VectorMask` | So sánh từng lane |
-| Selection | `blend` | Chọn giá trị theo mask |
-| Reduction | `reduceLanes` | Gom các lane thành một kết quả |
-| Rearrangement | `VectorShuffle`, `rearrange`, `slice`, `unslice` | Di chuyển hoặc sắp xếp lane |
-| Conversion | `convert`, `castShape` | Chuyển element type hoặc shape |
-| Memory | `fromArray`, `intoArray`, các overload MemorySegment | Đọc/ghi vector từ vùng nhớ |
+| Arithmetic | `add`, `sub`, `mul`, `div`, `min`, `max` | Lane-wise arithmetic operations |
+| Comparison | `compare` and `VectorMask` | Compare each lane |
+| Selection | `blend` | Select values according to a mask |
+| Reduction | `reduceLanes` | Combine lanes into a single result |
+| Rearrangement | `VectorShuffle`, `rearrange`, `slice`, `unslice` | Move or rearrange lanes |
+| Conversion | `convert`, `castShape` | Convert element type or shape |
+| Memory | `fromArray`, `intoArray`, MemorySegment overloads | Read/write vectors from memory regions |
 
-Ví dụ so sánh và mask:
+Example of comparison and mask:
 
 ```java
 FloatVector values = FloatVector.fromArray(SPECIES, input, 0);
@@ -299,150 +299,150 @@ FloatVector zeros = FloatVector.broadcast(SPECIES, 0.0f);
 FloatVector selected = zeros.blend(values, positive);
 ```
 
-Đoạn code minh họa chọn giữ các lane dương và thay lane còn lại bằng zero. Khi dùng mask, cần hiểu rõ lane bị mask sẽ không thực hiện thao tác tương ứng và giá trị kết quả của lane bị bỏ qua phụ thuộc loại operation.
+This snippet illustrates keeping positive lanes and replacing the remaining lanes with zero. When using masks, understand clearly that masked-out lanes do not perform the corresponding operation and the resulting value of skipped lanes depends on the operation type.
 
-## 11. Tương thích phần cứng và fallback
+## 11. Hardware compatibility and fallback
 
-Vector API được thiết kế để tận dụng SIMD instruction khi CPU và JIT hỗ trợ. Các nền tảng được tối ưu phổ biến gồm:
+The Vector API is designed to leverage SIMD instructions when supported by the CPU and JIT. Commonly optimized platforms include:
 
-- Intel/AMD x64 với các tập lệnh vector như AVX2 và AVX-512 tùy CPU/JDK.
-- ARM 64-bit với NEON; mức hỗ trợ instruction cụ thể phụ thuộc runtime và nền tảng.
+- Intel/AMD x64 with vector instruction sets such as AVX2 and AVX-512 depending on CPU/JDK.
+- 64-bit ARM with NEON; exact instruction support depends on runtime and platform.
 
-Không suy ra CPU hỗ trợ AVX-512 chỉ vì ứng dụng chạy trên x64. Cũng không suy ra mọi phép toán đều có chỉ thị phần cứng tương ứng.
+Do not infer that a CPU supports AVX-512 just because the application runs on x64. Nor should you infer that every operation has a corresponding hardware instruction.
 
-JDK có implementation scalar mặc định cho các thao tác nếu runtime không biên dịch được thành vector instruction phù hợp. Điều này giúp code vẫn chạy đúng trên nền tảng không có hỗ trợ SIMD cần thiết, nhưng có thể không có lợi ích hiệu năng.
+The JDK has default scalar implementations for operations if the runtime cannot compile them into suitable vector instructions. This allows code to run correctly on platforms without the necessary SIMD support, though there may be no performance benefit.
 
-Vì vậy:
+Therefore:
 
-1. Chọn `SPECIES_PREFERRED` thay vì hard-code shape.
-2. Dùng các phép toán shape-invariant nếu có thể để tăng tính portable.
-3. Kiểm tra target CPU, JDK vendor/build và runtime flags trong benchmark.
-4. Không coi tên API vector là bằng chứng rằng CPU đã thực thi một chỉ thị SIMD cụ thể.
+1. Choose `SPECIES_PREFERRED` instead of hard-coding a shape.
+2. Use shape-invariant operations when possible to improve portability.
+3. Verify target CPU, JDK vendor/build, and runtime flags in benchmarks.
+4. Do not treat a vector API name as proof that the CPU executed a specific SIMD instruction.
 
-## 12. Tính đúng đắn số học và các giới hạn cần biết
+## 12. Numerical correctness and limitations to know
 
-Vector hóa có thể thay đổi thứ tự thực hiện phép toán, đặc biệt với reduction số thực. Phép cộng số thực dấu phẩy động không có tính kết hợp tuyệt đối do rounding:
+Vectorization can change the order of execution of operations, especially for floating-point reductions. Floating-point addition is not strictly associative due to rounding:
 
 \[
 (a+b)+c \ne a+(b+c)
 \]
 
-Vì vậy, `reduceLanes(ADD)` có thể cho kết quả khác vài bit so với vòng lặp scalar cộng tuần tự. Với thuật toán số học, cần xác định tolerance, error budget và yêu cầu reproducibility trước khi chuyển sang vector.
+Therefore, `reduceLanes(ADD)` can produce a result differing by a few bits from a sequential scalar addition loop. For numerical algorithms, determine the tolerance, error budget, and reproducibility requirements before converting to vectors.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- **Tail handling:** không đọc/ghi ngoài phạm vi mảng.
-- **Overflow:** integer arithmetic vẫn chịu quy tắc overflow của kiểu primitive.
-- **Floating-point rounding:** thứ tự reduction và fused multiply-add có thể ảnh hưởng kết quả.
-- **NaN và signed zero:** xác nhận semantics phù hợp với thuật toán.
-- **Mask correctness:** lane bị bỏ qua không được dùng nhầm trong kết quả.
-- **Memory bandwidth:** nếu workload bị giới hạn bởi bộ nhớ, SIMD có thể không cải thiện nhiều.
-- **Small inputs:** chi phí vòng lặp, dispatch và xử lý vector có thể lấn át lợi ích.
+- **Tail handling:** do not read or write outside array bounds.
+- **Overflow:** integer arithmetic is still subject to the overflow rules of primitive types.
+- **Floating-point rounding:** reduction order and fused multiply-add can affect results.
+- **NaN and signed zero:** confirm semantics match the algorithm.
+- **Mask correctness:** skipped lanes must not be mistakenly used in results.
+- **Memory bandwidth:** if the workload is memory-bound, SIMD may not improve performance much.
+- **Small inputs:** loop, dispatch, and vector processing overhead may outweigh benefits.
 
-Vector và các helper như `VectorMask`, `VectorShuffle` là value-based types. Không dựa vào object identity, không dùng `==` để so sánh giá trị vector và không synchronize trên instance vector. Dùng `equals` hoặc các phép so sánh theo lane tùy mục tiêu.
+Vectors and helpers such as `VectorMask` and `VectorShuffle` are value-based types. Do not rely on object identity, do not use `==` to compare vector values, and do not synchronize on vector instances. Use `equals` or lane-wise comparisons depending on your goal.
 
-## 13. Khi nào nên cân nhắc Vector API?
+## 13. When should you consider the Vector API?
 
-| Tình huống | Khuyến nghị |
+| Scenario | Recommendation |
 | --- | --- |
-| Vòng lặp số học trên mảng lớn là hot path đã đo được | Đáng thử Vector API |
-| Xử lý ảnh/audio hoặc phép toán lặp theo lane | Có thể phù hợp |
-| JIT chưa auto-vectorize được loop quan trọng | Vector API có thể giúp diễn đạt rõ SIMD |
-| Workload chủ yếu chờ database/network | Ưu tiên xử lý latency I/O/dependency |
-| Mảng rất nhỏ hoặc thao tác ít lần | Scalar code thường đơn giản hơn |
-| Code nhiều nhánh, dependency giữa các iteration | Khó khai thác SIMD; cần thiết kế lại hoặc giữ scalar |
-| Thư viện công khai cần ổn định API qua nhiều JDK | Cân nhắc kỹ rủi ro incubator |
+| Arithmetic loop over large arrays is a measured hot path | Worth trying the Vector API |
+| Image/audio processing or repeated lane-wise operations | May be suitable |
+| JIT fails to auto-vectorize an important loop | Vector API can help express SIMD explicitly |
+| Workload mainly waits on database/network | Prioritize addressing I/O/dependency latency |
+| Very small arrays or infrequent operations | Scalar code is usually simpler |
+| Code with many branches or cross-iteration dependencies | Hard to exploit SIMD; redesign or keep scalar |
+| Public library requiring API stability across JDKs | Carefully weigh incubator risk |
 
-Một quy tắc thực tế: **đo scalar trước, kiểm tra JIT auto-vectorization, sau đó mới thử Vector API**. Không chuyển toàn bộ codebase sang Vector API chỉ vì một microbenchmark cho thấy một loop nhanh hơn.
+A practical rule: **measure scalar first, check JIT auto-vectorization, then try the Vector API**. Do not rewrite an entire codebase with the Vector API just because one microbenchmark shows one loop is faster.
 
-## 14. Benchmark và kiểm chứng hiệu năng
+## 14. Benchmarking and performance verification
 
-Một benchmark hữu ích cần so sánh ít nhất:
+A useful benchmark should compare at least:
 
-1. Scalar implementation dễ hiểu.
-2. Scalar implementation sau JIT warm-up (để JIT có cơ hội auto-vectorize).
-3. Vector API implementation với preferred species.
-4. Nếu phù hợp, phiên bản masked tail và phiên bản scalar tail.
+1. An easy-to-read scalar implementation.
+2. The scalar implementation after JIT warm-up (to give JIT a chance to auto-vectorize).
+3. The Vector API implementation with preferred species.
+4. If appropriate, the masked tail version and the scalar tail version.
 
-Dùng JMH hoặc harness benchmark được kiểm soát; tránh đo một vòng `System.nanoTime` đơn giản rồi kết luận. Cần:
+Use JMH or a controlled benchmark harness; avoid measuring a simple `System.nanoTime` loop and drawing conclusions. Requirements:
 
-- Warm-up đủ lâu để JIT biên dịch các hot methods.
-- Nhiều fork/iteration và input size đại diện.
-- Giữ cùng CPU, OS, JDK build, power mode và runtime flags.
-- Dùng kết quả đầu ra để tránh dead-code elimination.
-- Đo nhiều kích thước dữ liệu, không chỉ một array size.
-- Theo dõi throughput, latency, allocation và CPU utilization.
-- Kiểm tra kết quả số học giữa scalar và vector trong tolerance đã định.
+- Warm up long enough for the JIT to compile hot methods.
+- Multiple forks/iterations and representative input sizes.
+- Keep the same CPU, OS, JDK build, power mode, and runtime flags.
+- Consume outputs to avoid dead-code elimination.
+- Measure multiple data sizes, not just a single array size.
+- Track throughput, latency, allocation, and CPU utilization.
+- Verify numerical results between scalar and vector within defined tolerance.
 
-Nếu cần xác nhận mã máy, dùng công cụ profiling/disassembly phù hợp với JDK và nền tảng. Đừng dựa vào việc code gọi `FloatVector.add` để kết luận chắc chắn compiler đã phát sinh một instruction cụ thể.
+If machine code confirmation is needed, use profiling/disassembly tools appropriate for the JDK and platform. Do not rely on code calling `FloatVector.add` to conclude with certainty that the compiler emitted a specific instruction.
 
-## 15. Quản trị rủi ro khi API còn incubator
+## 15. Managing risk while the API is still incubating
 
-Trước khi đưa Vector API vào một thành phần ứng dụng:
+Before introducing the Vector API into an application component:
 
-- Giới hạn việc sử dụng trong một package/module nội bộ.
-- Tránh expose kiểu Vector API trong public method signatures nếu người dùng thư viện không kiểm soát JDK.
-- Có scalar fallback dễ kiểm thử để giữ đường chạy trên nền tảng không phù hợp.
-- Ghim JDK vendor/build trong CI và kiểm thử nâng cấp JDK sớm.
-- Theo dõi JEP mới của Vector API mỗi release.
-- Chuẩn bị sửa source/build flags nếu API thay đổi hoặc module bị loại bỏ.
-- Ghi lại benchmark và correctness tests cho từng target CPU quan trọng.
+- Confine usage to an internal package/module.
+- Avoid exposing Vector API types in public method signatures if library consumers do not control the JDK.
+- Provide an easily testable scalar fallback to keep a runnable path on unsuitable platforms.
+- Pin the JDK vendor/build in CI and test JDK upgrades early.
+- Track new Vector API JEPs in each release.
+- Be prepared to update source/build flags if the API changes or the module is removed.
+- Record benchmarks and correctness tests for each important target CPU.
 
-Incubator không có nghĩa API chắc chắn bị loại bỏ; nó có nghĩa nhà phát triển phải chấp nhận rủi ro thiết kế còn thay đổi. Đánh giá rủi ro theo lợi ích hiệu năng đo được và khả năng kiểm soát JDK runtime của tổ chức.
+Incubator does not mean the API is guaranteed to be removed; it means developers must accept the risk that the design may still change. Evaluate risk against measured performance gains and the organization's control over the JDK runtime.
 
-## 16. Bài thực hành: kiểm tra trạng thái và chạy Vector API trên JDK 25
+## 16. Lab exercise: checking status and running the Vector API on JDK 25
 
-### Mục tiêu
+### Objective
 
-Xác nhận Vector API trong JDK 25 là incubator module lần thứ mười, bật module đúng cách và chạy phép cộng mảng bằng preferred species.
+Confirm that the Vector API in JDK 25 is the tenth incubator module, enable the module properly, and run array addition using the preferred species.
 
-### Nhiệm vụ
+### Tasks
 
-1. Kiểm tra `java -version` và ghi nhận vendor/build của JDK 25.
-2. Đọc release notes/JEP 508 để xác nhận Vector API là Tenth Incubator.
-3. Kiểm tra module `jdk.incubator.vector` trong JDK API docs.
-4. Biên dịch ví dụ `VectorAdd` bằng `--add-modules jdk.incubator.vector`.
-5. Chạy chương trình với cùng module flag và kiểm tra kết quả.
-6. Thử array length nhỏ hơn, bằng và không chia hết cho `SPECIES.length()`.
-7. Chạy scalar và vector implementation trên cùng dữ liệu.
-8. Dùng benchmark harness để so sánh nhiều input size sau warm-up.
-9. Chạy lại trên JDK 27 và xác nhận API vẫn ở lần incubator thứ mười hai.
-10. Ghi nhận chênh lệch hiệu năng, kết quả số học, JDK và CPU; không điền số liệu giả định.
+1. Check `java -version` and record the JDK 25 vendor/build.
+2. Read the release notes/JEP 508 to confirm the Vector API is the Tenth Incubator.
+3. Inspect the `jdk.incubator.vector` module in the JDK API docs.
+4. Compile the `VectorAdd` example using `--add-modules jdk.incubator.vector`.
+5. Run the program with the same module flag and verify the output.
+6. Test array lengths smaller than, equal to, and not divisible by `SPECIES.length()`.
+7. Run both scalar and vector implementations on the same data.
+8. Use a benchmark harness to compare multiple input sizes after warm-up.
+9. Re-run on JDK 27 and confirm the API is still at its twelfth incubator.
+10. Record performance differences, numerical results, JDK, and CPU; do not fill in fabricated figures.
 
-### Mẫu báo cáo
+### Report template
 
-| Hạng mục | Kết quả cần ghi |
+| Item | Result to record |
 | --- | --- |
-| JDK 25 vendor/build | Chưa đo |
-| Trạng thái JEP 508 | Tenth Incubator |
+| JDK 25 vendor/build | Not measured |
+| JEP 508 status | Tenth Incubator |
 | Module | `jdk.incubator.vector` |
 | Compile/run flags | `--add-modules jdk.incubator.vector` |
-| Preferred species | Chưa đo |
-| CPU/OS | Chưa ghi |
-| Kết quả scalar | Chưa đo |
-| Kết quả Vector API | Chưa đo |
-| Correctness/tolerance | Chưa kiểm tra |
+| Preferred species | Not measured |
+| CPU/OS | Not recorded |
+| Scalar result | Not measured |
+| Vector API result | Not measured |
+| Correctness/tolerance | Not verified |
 | JDK 27 status | JEP 537, Twelfth Incubator |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Giải thích được SIMD và vai trò của Vector API.
-- Phân biệt incubator module với preview feature và standard API.
-- Nêu đúng JDK 25 là lần incubator thứ mười theo JEP 508.
-- Nêu đúng JDK 27 là lần incubator thứ mười hai theo JEP 537.
-- Biên dịch/chạy được ví dụ bằng `--add-modules`, không nhầm với `--enable-preview`.
-- Xử lý đúng tail bằng `loopBound` hoặc mask.
-- Benchmark scalar và vector trong điều kiện có thể tái lập.
-- Giải thích được rủi ro API incubator và kế hoạch theo dõi khi nâng JDK.
+- Can explain SIMD and the role of the Vector API.
+- Can distinguish an incubator module from a preview feature and a standard API.
+- Correctly state that JDK 25 is the tenth incubator under JEP 508.
+- Correctly state that JDK 27 is the twelfth incubator under JEP 537.
+- Can compile/run the example using `--add-modules`, without confusing it with `--enable-preview`.
+- Correctly handle the tail using `loopBound` or a mask.
+- Benchmark scalar and vector under reproducible conditions.
+- Can explain incubator API risks and a tracking plan for JDK upgrades.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 508 — Vector API (Tenth Incubator)](https://openjdk.org/jeps/508): trạng thái và phạm vi của Vector API trong JDK 25.
-- [Oracle JDK 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): xác nhận Vector API là Tenth Incubator.
-- [Oracle Java SE 25 — Module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.incubator.vector/module-summary.html): module, trạng thái incubating và mục đích SIMD.
-- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): trạng thái trong JDK 26.
-- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): trạng thái trong JDK 27.
-- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): xác nhận Vector API vẫn là incubating feature.
-- [Oracle Java SE 27 — Package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): Vector, species, mask, preferred shape, loopBound và lưu ý hiệu năng.
+- [JEP 508 — Vector API (Tenth Incubator)](https://openjdk.org/jeps/508): status and scope of the Vector API in JDK 25.
+- [Oracle JDK 25 — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): confirms the Vector API is the Tenth Incubator.
+- [Oracle Java SE 25 — Module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.incubator.vector/module-summary.html): module, incubating status, and SIMD purpose.
+- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): status in JDK 26.
+- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): status in JDK 27.
+- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): confirms the Vector API remains an incubating feature.
+- [Oracle Java SE 27 — Package jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): Vector, species, mask, preferred shape, loopBound, and performance notes.
 
-**Kết luận:** JDK 25 đánh dấu lần incubator thứ mười của Vector API theo JEP 508; đây là module `jdk.incubator.vector`, không phải preview feature hay API chuẩn. Trạng thái mới nhất trong JDK 27 là lần incubator thứ mười hai theo JEP 537 và API vẫn tiếp tục được hoàn thiện. Hãy bật module bằng `--add-modules`, viết code shape-portable với `SPECIES_PREFERRED`, xử lý tail bằng `loopBound` hoặc mask, và chỉ áp dụng khi benchmark cho thấy lợi ích trên workload thực. Vì API còn incubator, cần cô lập dependency, kiểm thử đúng JDK/CPU và theo dõi JEP ở các release tiếp theo.
+**Summary:** JDK 25 marks the tenth incubator of the Vector API under JEP 508; it is the `jdk.incubator.vector` module, not a preview feature or a standard API. The latest status in JDK 27 is the twelfth incubator under JEP 537, and the API continues to evolve. Enable the module with `--add-modules`, write shape-portable code with `SPECIES_PREFERRED`, handle the tail with `loopBound` or a mask, and adopt it only when benchmarks show gains on real workloads. Because the API is still incubating, isolate the dependency, test on the target JDK/CPU, and track JEPs in upcoming releases.

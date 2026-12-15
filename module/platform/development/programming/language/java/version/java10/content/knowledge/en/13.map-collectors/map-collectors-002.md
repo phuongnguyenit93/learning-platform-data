@@ -1,26 +1,26 @@
-# Kiểu đầu vào, kiểu khóa và kiểu giá trị được suy luận trong Collector bản đồ
+# Inferred Input, Key, and Value Types in Map Collectors
 
-> **Ngữ cảnh Java 10 — Collector bản đồ.** Bài tập trung vào suy luận ba tham số kiểu `T`, `K`, `U` của `Collectors.toUnmodifiableMap`, kết quả `Map<K,U>` và cách phối hợp với `Stream.collect`, method reference, lambda, `var` và generic type inference. `toUnmodifiableMap` được bổ sung ở **Java 10**; các quy tắc generic và API này vẫn còn áp dụng trên những JDK hiện đại được nhà cung cấp hỗ trợ. Không cần cài Java 10 đã cũ để thực hành.
+> **Java 10 Context — Map Collectors.** This lesson focuses on inferring the three type parameters `T`, `K`, and `U` of `Collectors.toUnmodifiableMap`, the resulting `Map<K,U>`, and how it works with `Stream.collect`, method references, lambdas, `var`, and generic type inference. `toUnmodifiableMap` was added in **Java 10**; these generic rules and APIs still apply on modern vendor-supported JDKs. You do not need to install an outdated Java 10 release to practice.
 
-## 1. Mục tiêu cần đạt
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc chữ ký `<T,K,U> Collector<T,?,Map<K,U>> toUnmodifiableMap(...)` và giải thích chính xác vai trò của **kiểu phần tử đầu vào**, **kiểu khóa**, **kiểu giá trị**.
-2. Lần theo một pipeline `Stream<Row>` hoặc `Stream<String>` để xác định `T` **tại vị trí collect**, không tự động lấy kiểu từ danh sách ban đầu.
-3. Suy ra `K` từ `keyMapper` và `U` từ `valueMapper`; biết primitive như `int` được boxing thành `Integer` trong tham số kiểu generic.
-4. Dự đoán kiểu tĩnh của biến `var result = stream.collect(...)` và kiểm tra bằng phép gán `Map<K,U>` có chủ đích.
-5. Giải thích tác dụng của overload có `BinaryOperator<U> mergeFunction` khi nhiều phần tử sinh cùng khóa.
-6. Phân biệt collector unmodifiable Java 10 với `Collectors.toMap`, nhất là về tính có thể sửa, map supplier, `null` và thứ tự duyệt.
-7. Nhận biết trường hợp suy luận kiểu thiếu ngữ cảnh khi **tách collector ra một biến `var` riêng**; sửa bằng method reference, lambda có kiểu tham số tường minh, type witness hoặc khai báo `Collector` tường minh.
-8. Biên dịch, chạy và giải thích một chương trình hoàn chỉnh với output ổn định, không phụ thuộc thứ tự duyệt `Map`.
+1. Read the signature `<T,K,U> Collector<T,?,Map<K,U>> toUnmodifiableMap(...)` and accurately explain the roles of the **input element type**, **key type**, and **value type**.
+2. Trace a `Stream<Row>` or `Stream<String>` pipeline to determine `T` **at the `collect` site**, rather than automatically taking the type from the initial list.
+3. Infer `K` from `keyMapper` and `U` from `valueMapper`; understand that primitives like `int` are boxed to `Integer` in generic type arguments.
+4. Predict the static type of `var result = stream.collect(...)` and verify it via an intentional `Map<K,U>` assignment.
+5. Explain the role of the overload with `BinaryOperator<U> mergeFunction` when multiple elements produce the same key.
+6. Distinguish the Java 10 unmodifiable collector from `Collectors.toMap`, especially regarding mutability, map suppliers, `null`, and iteration order.
+7. Recognize cases where type inference lacks context when **extracting a collector into a separate `var` variable**; fix them using method references, explicitly typed lambda parameters, type witnesses, or an explicit `Collector` declaration.
+8. Compile, run, and explain a complete program with deterministic output that does not depend on `Map` iteration order.
 
-## 2. Bức tranh tổng thể: T ở đầu vào, K/U ở đầu ra
+## 2. The Big Picture: T on Input, K/U on Output
 
-Một bản ghi có thể chứa nhiều thuộc tính. Ví dụ:
+A record can contain multiple attributes. For example:
 
 ```java
-// Ví dụ thành viên class, không phải tệp runnable riêng.
+// Class member example, not a standalone runnable file.
 static final class Row {
     String code() { return "N1"; }
     String region() { return "north"; }
@@ -28,35 +28,35 @@ static final class Row {
 }
 ```
 
-Nếu đã có `List<Row> rows`, ta có thể xây map mã → số lượng:
+Given `List<Row> rows`, we can build a code → quantity map:
 
 ```java
-// Trong một phương thức có biến rows kiểu List<Row>.
+// Inside a method that has a variable rows of type List<Row>.
 var byCode = rows.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableMap(
                 Row::code, Row::quantity));
 ```
 
-Trong lời gọi này:
+In this call:
 
-- `rows.stream()` là `Stream<Row>`, nên **`T = Row`**.
-- `Row::code` nhận một `Row` và trả `String`, nên **`K = String`**.
-- `Row::quantity` nhận một `Row` và trả `int`; khi dùng làm giá trị trong `Map`, kiểu primitive được boxing, nên **`U = Integer`**.
-- Kết quả cuối là **`Map<String,Integer>`**. Vì dùng `var`, kiểu tĩnh của `byCode` được suy ra từ biểu thức `collect(...)` chính là `Map<String,Integer>`.
+- `rows.stream()` is `Stream<Row>`, so **`T = Row`**.
+- `Row::code` takes a `Row` and returns `String`, so **`K = String`**.
+- `Row::quantity` takes a `Row` and returns `int`; when used as a value in a `Map`, the primitive type is boxed, so **`U = Integer`**.
+- The final result is **`Map<String,Integer>`**. Because `var` is used, the static type of `byCode` inferred from the `collect(...)` expression is `Map<String,Integer>`.
 
-Có thể kiểm tra bằng phép gán không cần chạy:
+You can verify this via an assignment without running the code:
 
 ```java
-Map<String, Integer> proof = byCode; // Hợp lệ.
+Map<String, Integer> proof = byCode; // Valid.
 ```
 
-`proof` không chuyển đổi map sang một kiểu khác; nó chỉ chứng minh quan hệ kiểu tại lúc biên dịch. Một phép gán `Map<Integer,String> wrong = byCode;` sẽ bị compiler từ chối vì thứ tự và type arguments không khớp.
+`proof` does not convert the map to a different type; it merely proves the type relationship at compile time. An assignment `Map<Integer,String> wrong = byCode;` will be rejected by the compiler because the order and type arguments do not match.
 
-**Ghi nhớ:** `T` không phải kiểu khóa, `K` không nhất thiết là `String` và `U` không bắt buộc trùng kiểu `T`. Một `Row` có thể biến thành `Map<Integer,String>` bằng cách đổi hai mapper; kiểu đầu vào vẫn `Row`.
+**Remember:** `T` is not the key type, `K` does not have to be `String`, and `U` does not have to match `T`. A `Row` can be turned into a `Map<Integer,String>` by swapping the two mappers; the input type remains `Row`.
 
-## 3. Đọc đúng chữ ký generic trong Javadoc
+## 3. Reading Generic Signatures Properly in Javadoc
 
-Các chữ ký khái quát của `java.util.stream.Collectors`:
+The general signatures in `java.util.stream.Collectors`:
 
 ```java
 public static <T, K, U>
@@ -71,72 +71,72 @@ Collector<T, ?, Map<K, U>> toUnmodifiableMap(
     BinaryOperator<U> mergeFunction);
 ```
 
-Hai phương thức cùng tên nhưng khác số tham số, đều có từ Java 10. Trong Javadoc:
+These are two methods with the same name but different numbers of parameters, both present since Java 10. In the Javadoc:
 
-| Ký hiệu | Vai trò | Với `Stream<Row>` và hai mapper `Row::code`, `Row::quantity` |
+| Symbol | Role | With `Stream<Row>` and mappers `Row::code`, `Row::quantity` |
 | --- | --- | --- |
-| `T` | Kiểu **đầu vào** của collector — mỗi phần tử Stream đi vào quá trình gom | `Row` |
-| `K` | Kiểu **khóa** do `keyMapper` tạo | `String` |
-| `U` | Kiểu **giá trị** do `valueMapper` tạo | `Integer` |
-| `Function<? super T, ? extends K>` | Hàm nhận loại đối số tương thích với `T` và cho kết quả tương thích với `K` | `Row::code` |
-| `Function<? super T, ? extends U>` | Hàm nhận loại đối số tương thích với `T` và cho kết quả tương thích với `U` | `Row::quantity` (boxing từ `int`) |
-| `BinaryOperator<U>` | Hàm kết hợp **hai giá trị `U`** khi cùng key; không kết hợp hai key | `Integer::sum` nếu `U=Integer` |
-| `Collector<T,?,Map<K,U>>` | Collector nhận phần tử `T`, dùng accumulator nội bộ ẩn bởi wildcard `?`, xuất `Map<K,U>` | `Collector<Row,?,Map<String,Integer>>` |
+| `T` | **Input** type of the collector — each Stream element entering the collection process | `Row` |
+| `K` | **Key** type produced by `keyMapper` | `String` |
+| `U` | **Value** type produced by `valueMapper` | `Integer` |
+| `Function<? super T, ? extends K>` | Function accepting an argument type compatible with `T` and producing a result compatible with `K` | `Row::code` |
+| `Function<? super T, ? extends U>` | Function accepting an argument type compatible with `T` and producing a result compatible with `U` | `Row::quantity` (boxed from `int`) |
+| `BinaryOperator<U>` | Function combining **two `U` values** when keys match; does not combine two keys | `Integer::sum` if `U=Integer` |
+| `Collector<T,?,Map<K,U>>` | Collector receiving `T` elements, using an internal accumulator hidden by wildcard `?`, and outputting `Map<K,U>` | `Collector<Row,?,Map<String,Integer>>` |
 
-### Ý nghĩa của `? super T` và `? extends K/U`
+### Meaning of `? super T` and `? extends K/U`
 
-`Function<? super T, ? extends K>` thể hiện tính linh hoạt của functional interface:
-- Phần đầu vào có thể chấp nhận `T` hoặc **một kiểu cha phù hợp của `T`**.
-- Kết quả có thể là `K` hoặc **một subtype phù hợp với `K`**.
+`Function<? super T, ? extends K>` expresses the flexibility of the functional interface:
+- The input can accept `T` or **a suitable supertype of `T`**.
+- The result can be `K` or **a suitable subtype of `K`**.
 
-Tương tự với value mapper. Không diễn giải wildcard thành việc key hoặc value “không có kiểu”. Compiler vẫn phải giải các ràng buộc generic cụ thể để hoàn tất lời gọi.
+The same applies to the value mapper. Do not interpret wildcards as meaning keys or values are "untyped." The compiler still has to solve concrete generic constraints to complete the call.
 
-Ví dụ `Row::quantity` trả primitive `int`, nhưng `Map<K,U>` không thể nhận primitive làm generic type argument, nên `U` là `Integer`. Điều này khác với `IntStream` nơi phép toán có thể sử dụng `int` nguyên thủy trong nhiều giai đoạn.
+For example, `Row::quantity` returns primitive `int`, but `Map<K,U>` cannot accept a primitive as a generic type argument, so `U` is `Integer`. This differs from `IntStream`, where operations can use primitive `int` across multiple stages.
 
-### Tại sao có `?` trong `Collector<T, ?, Map<K,U>>`?
+### Why is `?` in `Collector<T, ?, Map<K,U>>`?
 
-Tham số kiểu giữa của `Collector<T,A,R>` là **kiểu vùng tích lũy trung gian** `A` (accumulation type), không phải key/value. Javadoc che giấu chi tiết `A` bằng `?` vì code sử dụng không cần biết collector gom dữ liệu bằng loại container nội bộ nào. Người đọc không nên thay `?` thành `Map`, `HashMap` hoặc suy luận implementation của collector từ đó.
+The middle type parameter of `Collector<T,A,R>` is the **intermediate accumulation type** `A`, not the key/value. The Javadoc hides the detail of `A` with `?` because caller code does not need to know what internal container type the collector uses to accumulate data. Readers should not replace `?` with `Map` or `HashMap` or infer the collector's implementation from it.
 
-## 4. Từng bước suy luận kiểu khi gọi `collect`
+## 4. Step-by-Step Type Inference When Calling `collect`
 
-Hãy đọc một biểu thức như một luồng thông tin đi qua các chặng, thay vì đoán từ tên biến.
+Read an expression as a flow of information passing through stages, rather than guessing from variable names.
 
-### Bước 1 — Xác định `Stream<T>` ngay trước `collect`
+### Step 1 — Determine `Stream<T>` right before `collect`
 
 ```java
-List<Row> rows = ...;               // T của nguồn dữ liệu: Row
-Stream<Row> input = rows.stream();   // T của Stream: Row
+List<Row> rows = ...;               // T of the data source: Row
+Stream<Row> input = rows.stream();   // T of the Stream: Row
 ```
 
-Đây là mã minh họa có ký hiệu `...` và không chạy độc lập. Trong ứng dụng, `rows` có thể được tạo từ API, constructor hoặc phương thức nội bộ. Nếu không biết chữ ký của nguồn dữ liệu, phải tìm đúng khai báo trước khi kết luận.
+This is illustrative code with `...` and does not run standalone. In an application, `rows` might come from an API, constructor, or internal method. If you do not know the signature of the data source, find its exact declaration before drawing conclusions.
 
-`filter` không thay kiểu phần tử:
+`filter` does not change the element type:
 
 ```java
 rows.stream().filter(r -> r.quantity() > 0)
 ```
 
-Kết quả vẫn là `Stream<Row>`. Nhưng `map(Row::code)` biến thành `Stream<String>`. Vì thế **`T` được lấy từ Stream sau các phép biến đổi, không phải luôn từ List ban đầu**.
+The result is still `Stream<Row>`. However, `map(Row::code)` transforms it into `Stream<String>`. Thus, **`T` is taken from the Stream after transformations, not always from the original List**.
 
-### Bước 2 — Xác định `K` theo key mapper
+### Step 2 — Determine `K` from the key mapper
 
-Với `Stream<Row>`:
+With `Stream<Row>`:
 
 ```java
 Row::code      // Row -> String: K = String
-Row::quantity  // Row -> int, boxing: K = Integer
+Row::quantity  // Row -> int, boxed: K = Integer
 Row::region    // Row -> String: K = String
 ```
 
-Đây là các method references chỉ có ý nghĩa khi class `Row` đã khai báo chữ ký tương ứng. Nếu key mapper là một lambda:
+These are method references that are only meaningful when class `Row` declares the corresponding signatures. If the key mapper is a lambda:
 
 ```java
 row -> row.region().toUpperCase(java.util.Locale.ROOT)
 ```
 
-thì kết quả là `String`, nên `K=String`. Nếu key mapper trả một enum, `K` có thể là enum đó; không nên cố chuyển tất cả keys sang chuỗi chỉ vì ví dụ dùng chuỗi.
+then the result is `String`, so `K=String`. If the key mapper returns an enum, `K` can be that enum; do not force all keys to strings just because examples use strings.
 
-### Bước 3 — Xác định `U` theo value mapper
+### Step 3 — Determine `U` from the value mapper
 
 ```java
 Row::quantity                     // int -> Integer
@@ -145,9 +145,9 @@ row -> (long) row.quantity()      // long -> Long
 row -> (Number) row.quantity()    // cast/boxing -> Number
 ```
 
-`U` được suy luận từ **kiểu biểu thức trả về**, không nhất thiết từ class thực tế ở runtime. Ở ví dụ cuối, value có kiểu tĩnh `Number` do cast, mặc dù object được boxing bên trong có thể là `Integer`.
+`U` is inferred from the **return expression type**, not necessarily the actual runtime class. In the last example, the value has static type `Number` due to the cast, even though the boxed object inside may be an `Integer`.
 
-### Bước 4 — Nếu có merge function, kiểm tra kiểu `U` của nó
+### Step 4 — If there is a merge function, check its `U` type
 
 ```java
 Collectors.toUnmodifiableMap(
@@ -156,7 +156,7 @@ Collectors.toUnmodifiableMap(
         Integer::sum)
 ```
 
-`Row::quantity` làm `U=Integer`. `Integer::sum` nhận hai `int`, trả `int` và phù hợp với `BinaryOperator<Integer>` thông qua unboxing/boxing. Nó hợp nhất giá trị cho các `Row` có cùng region. Nếu muốn lưu `Long`, phải thiết kế value mapper và hàm merge phù hợp với `Long`, ví dụ:
+`Row::quantity` makes `U=Integer`. `Integer::sum` takes two `int`s, returns `int`, and matches `BinaryOperator<Integer>` through unboxing/boxing. It merges values for `Row`s with the same region. If you want to store `Long`, you must design the value mapper and merge function appropriately for `Long`, for example:
 
 ```java
 Collectors.toUnmodifiableMap(
@@ -165,11 +165,11 @@ Collectors.toUnmodifiableMap(
         Long::sum)
 ```
 
-Khi đó `K=String` và `U=Long`. Đừng dùng `Integer::sum` như hàm merge cho một collector đã suy luận `U=Long`.
+Then `K=String` and `U=Long`. Do not use `Integer::sum` as the merge function for a collector where `U=Long` is inferred.
 
-### Bước 5 — Ghép kết quả collector với `Stream.collect`
+### Step 5 — Combine the collector result with `Stream.collect`
 
-`Stream.collect(Collector<? super T,A,R>)` tạo kết quả kiểu `R`. Với collector `Collector<Row,?,Map<String,Integer>>`, `R` là `Map<String,Integer>`. Đây chính là kiểu mà compiler dùng cho:
+`Stream.collect(Collector<? super T,A,R>)` produces a result of type `R`. With a collector `Collector<Row,?,Map<String,Integer>>`, `R` is `Map<String,Integer>`. This is the type the compiler uses for:
 
 ```java
 var totals = rows.stream().collect(
@@ -178,20 +178,20 @@ var totals = rows.stream().collect(
 // totals: Map<String, Integer>
 ```
 
-`var` là **suy luận kiểu biến cục bộ tại compile time**, không phải kiểu động. Nó không khiến `Map` tự thay kiểu key/value khi có các lần gọi `put` về sau. Hơn nữa, vì collector tạo map không cho sửa, `put` trên kết quả sẽ ném `UnsupportedOperationException` khi chạy.
+`var` is **compile-time local-variable type inference**, not a dynamic type. It does not cause the `Map` to change key/value types on subsequent `put` calls. Moreover, because the collector produces an unmodifiable map, calling `put` on the result will throw `UnsupportedOperationException` at runtime.
 
-## 5. Chương trình Java đầy đủ: quan sát T, K, U và ngoại lệ
+## 5. Complete Java Program: Observing T, K, U, and Exceptions
 
-Sử dụng JDK **đang được nhà cung cấp hỗ trợ và cập nhật bảo mật** (chẳng hạn JDK 21/25 LTS của bản phân phối phù hợp), không cần cài JDK 10 đã lỗi thời. Các API trong lab có mặt từ Java 10 hoặc trước đó; class `Row` dùng cú pháp class thông thường để giữ ví dụ tương thích.
+Use a JDK **that is vendor-supported and receives security updates** (such as JDK 21/25 LTS from an appropriate distribution); there is no need to install an outdated JDK 10. The APIs in this lab have existed since Java 10 or earlier; the `Row` class uses regular class syntax to keep the example broadly compatible.
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
 ```bash
 java -version
 javac -version
 ```
 
-Tạo tệp **`MapCollectorInferenceLab.java`**:
+Create the file **`MapCollectorInferenceLab.java`**:
 
 ```java
 import java.util.LinkedHashMap;
@@ -225,7 +225,7 @@ public class MapCollectorInferenceLab {
                 new Row("S2", "south", 3),
                 new Row("N3", "north", 5));
 
-        // T=Row; K=String; U=Integer (boxing từ int).
+        // T=Row; K=String; U=Integer (boxed from int).
         var byCode = rows.stream()
                 .collect(Collectors.toUnmodifiableMap(
                         Row::code, Row::quantity));
@@ -233,7 +233,7 @@ public class MapCollectorInferenceLab {
         System.out.println(
                 "code N3 quantity: " + verified.get("N3"));
 
-        // Đổi vai trò hai mapper: K=Integer, U=String.
+        // Swap the two mappers: K=Integer, U=String.
         var byQuantity = rows.stream()
                 .collect(Collectors.toUnmodifiableMap(
                         Row::quantity, Row::code));
@@ -241,7 +241,7 @@ public class MapCollectorInferenceLab {
         System.out.println(
                 "quantity 3 code: " + quantityProof.get(3));
 
-        // Hai Row có region "north": cần merge giá trị U=Integer.
+        // Two Rows with region "north": need to merge U=Integer values.
         var byRegion = rows.stream()
                 .collect(Collectors.toUnmodifiableMap(
                         Row::region, Row::quantity, Integer::sum));
@@ -255,7 +255,7 @@ public class MapCollectorInferenceLab {
                 "north rows: " + countByRegion.get("north"));
 
         // Stream<Row> -> map(Row::code) -> Stream<String>.
-        // T mới = String; K=String; U=Integer.
+        // New T = String; K=String; U=Integer.
         var codeLengths = rows.stream().map(Row::code)
                 .collect(Collectors.toUnmodifiableMap(
                         Function.identity(), String::length));
@@ -263,7 +263,7 @@ public class MapCollectorInferenceLab {
         System.out.println(
                 "code N1 length: " + lengthsProof.get("N1"));
 
-        // U thay đổi theo kiểu của value mapper.
+        // U changes according to the value mapper type.
         var upcast = rows.stream()
                 .collect(Collectors.toUnmodifiableMap(
                         Row::code, row -> (Number) row.quantity()));
@@ -278,7 +278,7 @@ public class MapCollectorInferenceLab {
         System.out.println("long type: "
                 + longProof.get("N1").getClass().getSimpleName());
 
-        // Tách collector ra một biến có khai báo generic tường minh.
+        // Extract the collector into a variable with an explicit generic declaration.
         Collector<Row, ?, Map<String, Integer>> explicitCollector =
                 Collectors.toUnmodifiableMap(
                         Row::code, Row::quantity);
@@ -293,8 +293,8 @@ public class MapCollectorInferenceLab {
         System.out.println("witness empty size: "
                 + Stream.<Row>empty().collect(checked).size());
 
-        // Với hai method reference này, compiler cũng suy luận được
-        // ba type arguments khi không có target từ vế trái var.
+        // With these two method references, the compiler can also infer
+        // the three type arguments without a target from the var left-hand side.
         var directCollector = Collectors.toUnmodifiableMap(
                 Row::code, Row::quantity);
         Collector<Row, ?, Map<String, Integer>> directProof =
@@ -310,8 +310,8 @@ public class MapCollectorInferenceLab {
                     "duplicate region: IllegalStateException");
         }
 
-        // Mỗi tình huống null dùng 1 Row, tránh gộp nhiều lỗi
-        // khiến thứ tự ném exception phụ thuộc đường thực thi.
+        // Each null case uses 1 Row, avoiding combining multiple errors
+        // whose throwing order could depend on the execution path.
         try {
             rows.stream().limit(1).collect(
                     Collectors.toUnmodifiableMap(
@@ -335,8 +335,8 @@ public class MapCollectorInferenceLab {
                     "unmodifiable: UnsupportedOperationException");
         }
 
-        // Khi cần map mutable với implementation rõ ràng:
-        // overload toMap có mapFactory.
+        // When a mutable map with an explicit implementation is needed:
+        // the toMap overload with mapFactory.
         var editable = rows.stream()
                 .collect(Collectors.toMap(
                         Row::code, Row::quantity,
@@ -349,14 +349,14 @@ public class MapCollectorInferenceLab {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac MapCollectorInferenceLab.java
 java MapCollectorInferenceLab
 ```
 
-### 5.2. Stdout chính xác (15 dòng)
+### 5.2. Exact Stdout (15 lines)
 
 ```text
 code N3 quantity: 5
@@ -376,24 +376,24 @@ unmodifiable: UnsupportedOperationException
 editable X: 99
 ```
 
-Lab không in nguyên một `Map`, nên không phụ thuộc vào thứ tự iteration không được Javadoc bảo đảm. Các bản ghi được chọn có khóa riêng cho các trường hợp không merge; trường hợp `region="north"` cố tình trùng để quan sát luật duplicate key.
+The lab does not print an entire `Map`, so it does not depend on iteration order not guaranteed by the Javadoc. The selected records have distinct keys for non-merged cases; `region="north"` intentionally duplicates to observe the duplicate-key rule.
 
-### 5.3. Giải thích output
+### 5.3. Output Explanation
 
-1. **`byCode`:** `T=Row`, `K=String` do `Row::code`, `U=Integer` do `Row::quantity`. `"N3"` gắn số lượng `5`.
-2. **`byQuantity`:** hoán đổi mapper làm `K=Integer`, `U=String`. Khóa `3` gắn mã `S2`. Hai mapper không mang vai trò cố định ngoài vị trí tham số của `toUnmodifiableMap`.
-3. **`byRegion`:** có hai dòng `north` với số lượng `2` và `5`. `Integer::sum` kết hợp thành `7`. `countByRegion` lại map mỗi dòng thành `1`, nên tổng dòng `north` là `2`. Cùng `K=String` và `U=Integer` nhưng **ý nghĩa value mapper** hoàn toàn khác.
-4. **`codeLengths`:** đầu vào ở điểm `collect` là `Stream<String>` vì đã `map(Row::code)`. `Function.identity()` giữ code làm key, `String::length` trả `int` rồi boxing thành `Integer`. `"N1"` có độ dài `2`.
-5. **`upcast` và `longs`:** kiểu map value khác nhau (`Number` so với `Long`). Dòng `number type: Integer` phản ánh **loại object được boxing trong ví dụ**, không thay đổi sự thật `upcast` có kiểu tĩnh `Map<String,Number>`. `longs` giữ value kiểu tĩnh `Long`.
-6. **Collector viết riêng:** có thể cố định `T,K,U` bằng khai báo `Collector<Row,?,Map<String,Integer>>` hoặc type witness `Collectors.<Row,String,Integer>toUnmodifiableMap(...)`. Với method references đủ thông tin trong trường hợp này, `var directCollector = ...` cũng suy luận được.
-7. **Duplicate key:** khi không có merge function, `Row::region` tạo hai key `north` bằng nhau. Collector hai tham số từ chối bằng `IllegalStateException`.
-8. **Null:** cả null key và null value đều không được phép ở `toUnmodifiableMap`. Lab dùng từng stream một phần tử và bắt `NullPointerException`, không cần dựa vào chi tiết exception message của JDK.
-9. **Unmodifiable:** `byCode.put` ném `UnsupportedOperationException`. Kết quả `toUnmodifiableMap` là map không cho sửa, không phải map có thể sửa chỉ vì biến được khai báo `var`.
-10. **Map có supplier:** overload `Collectors.toMap(..., LinkedHashMap::new)` tạo `LinkedHashMap<String,Integer>` theo map factory. `editable.put("X",99)` hợp lệ; điều này **không** đồng nghĩa collector `toUnmodifiableMap` có overload nhận map factory.
+1. **`byCode`:** `T=Row`, `K=String` from `Row::code`, `U=Integer` from `Row::quantity`. `"N3"` maps to quantity `5`.
+2. **`byQuantity`:** swapping the mappers makes `K=Integer`, `U=String`. Key `3` maps to code `S2`. The two mappers carry no fixed role beyond their parameter positions in `toUnmodifiableMap`.
+3. **`byRegion`:** there are two `north` rows with quantities `2` and `5`. `Integer::sum` combines them to `7`. `countByRegion`, on the other hand, maps each row to `1`, so the count of `north` rows is `2`. The same `K=String` and `U=Integer` have completely different **value mapper semantics**.
+4. **`codeLengths`:** the input at the `collect` point is `Stream<String>` because of `map(Row::code)`. `Function.identity()` keeps the code as the key, and `String::length` returns `int` which is boxed to `Integer`. `"N1"` has length `2`.
+5. **`upcast` and `longs`:** different map value types (`Number` vs. `Long`). The line `number type: Integer` reflects **the boxed object type in this example**, without changing the fact that `upcast` has static type `Map<String,Number>`. `longs` holds values of static type `Long`.
+6. **Extracted collector:** you can fix `T,K,U` by declaring `Collector<Row,?,Map<String,Integer>>` or using a type witness `Collectors.<Row,String,Integer>toUnmodifiableMap(...)`. With method references containing enough information in this case, `var directCollector = ...` also infers cleanly.
+7. **Duplicate key:** without a merge function, `Row::region` creates two equal `north` keys. The two-argument collector rejects this with `IllegalStateException`.
+8. **Null:** neither null keys nor null values are allowed in `toUnmodifiableMap`. The lab uses single-element streams and catches `NullPointerException`, without needing to rely on JDK-specific exception message details.
+9. **Unmodifiable:** `byCode.put` throws `UnsupportedOperationException`. The result of `toUnmodifiableMap` is an unmodifiable map, not a mutable map merely because the variable was declared with `var`.
+10. **Map with supplier:** the `Collectors.toMap(..., LinkedHashMap::new)` overload creates a `LinkedHashMap<String,Integer>` using the map factory. `editable.put("X",99)` is valid; this does **not** mean `toUnmodifiableMap` has an overload accepting a map factory.
 
-## 6. Suy luận kiểu qua method reference, lambda và collector tách riêng
+## 6. Type Inference Across Method References, Lambdas, and Extracted Collectors
 
-### 6.1. Trường hợp sử dụng inline: có `Stream<T>` cung cấp ngữ cảnh
+### 6.1. Inline usage: `Stream<T>` provides context
 
 ```java
 var map = rows.stream().collect(
@@ -402,75 +402,75 @@ var map = rows.stream().collect(
                 row -> row.quantity()));
 ```
 
-Vì `rows.stream()` là `Stream<Row>`, Java có ngữ cảnh để hiểu các tham số `row` của lambda là `Row`. Kiểu kết quả là `Map<String,Integer>`. Đây là một ví dụ *poly expression*/target typing trong lời gọi phương thức: dù vế trái có `var`, **các biểu thức con** vẫn nhận target type từ tham số của `collect` và `toUnmodifiableMap`.
+Because `rows.stream()` is `Stream<Row>`, Java has the context to understand the lambda parameters `row` as `Row`. The result type is `Map<String,Integer>`. This is an example of *poly expressions* / target typing in a method invocation: even though the left-hand side uses `var`, **subexpressions** still receive target types from the parameters of `collect` and `toUnmodifiableMap`.
 
-Không nên diễn giải rằng `var` làm mọi lambda trong initializer không hợp lệ. `var fn = x -> x.toString();` **trực tiếp** làm initializer là lỗi do thiếu target functional interface, nhưng lambda **ở vị trí tham số một phương thức đã có chữ ký** có thể hoàn toàn hợp lệ.
+Do not interpret `var` as making every lambda in an initializer invalid. `var fn = x -> x.toString();` **directly** as an initializer fails due to a missing target functional interface, whereas a lambda **in the parameter position of a method with a known signature** can be completely valid.
 
-### 6.2. Tách collector với method reference có thể vẫn suy luận được
+### 6.2. Extracting a collector with method references can still be inferred
 
-Trong lab:
+In the lab:
 
 ```java
 var directCollector = Collectors.toUnmodifiableMap(
         Row::code, Row::quantity);
 Collector<Row, ?, Map<String, Integer>> proof =
-        directCollector; // Hợp lệ.
+        directCollector; // Valid.
 ```
 
-Method references `Row::code` và `Row::quantity` có thông tin đủ về receiver và return type để compiler giải các ràng buộc generic trong tình huống cụ thể này. Không có quy tắc “cứ tách collector ra `var` là suy luận thất bại”.
+The method references `Row::code` and `Row::quantity` provide enough information about receiver and return types for the compiler to solve the generic constraints in this specific situation. There is no rule saying "extracting a collector to `var` always fails inference."
 
-### 6.3. Tách collector với lambda thiếu kiểu có thể không biên dịch
+### 6.3. Extracting a collector with untyped lambdas may fail to compile
 
-Đoạn sau **cố ý sai** và không thuộc tệp lab:
+The following snippet is **intentionally invalid** and is not part of the lab file:
 
 ```java
 var collector = Collectors.toUnmodifiableMap(
         row -> row.code(),
-        row -> row.quantity()); // Lỗi: compiler không biết row phải là kiểu gì.
+        row -> row.quantity()); // Error: compiler does not know what type row must be.
 ```
 
-Khi chưa có `Stream<Row>`, collector không có thông tin đầu vào đủ rõ để suy luận `row` từ các lambda có tham số không chỉ rõ kiểu. Compiler không thể chỉ nhìn lời gọi `row.code()` rồi tự đoán class `Row` trong toàn bộ chương trình.
+Without `Stream<Row>`, the collector lacks sufficient input type information to infer `row` from lambdas whose parameters have no explicit type. The compiler cannot just look at `row.code()` and guess the `Row` class across the entire program.
 
-Ba cách sửa:
+Three ways to fix this:
 
 ```java
-// Cách 1: khai báo kiểu generic rõ cho biến collector.
+// Way 1: explicitly declare the generic type on the collector variable.
 Collector<Row, ?, Map<String, Integer>> collector1 =
         Collectors.toUnmodifiableMap(
                 row -> row.code(), row -> row.quantity());
 
-// Cách 2: thêm type witness tại phương thức generic.
+// Way 2: add a type witness to the generic method.
 var collector2 = Collectors.<Row, String, Integer>toUnmodifiableMap(
         row -> row.code(), row -> row.quantity());
 
-// Cách 3: khai báo kiểu tham số lambda.
+// Way 3: declare the lambda parameter types explicitly.
 var collector3 = Collectors.toUnmodifiableMap(
         (Row row) -> row.code(),
         (Row row) -> row.quantity());
 ```
 
-Đây là các **đoạn minh họa nằm trong một class/method** có sẵn định nghĩa `Row` và imports `Collectors`, `Collector`, `Map`. Không sao chép nguyên các đoạn trên thành ba file Java riêng lẻ thiếu class/imports.
+These are **illustrative snippets inside a class/method** that already defines `Row` and imports `Collectors`, `Collector`, and `Map`. Do not copy those snippets verbatim into three separate Java files missing the class and imports.
 
-Một cách khác là viết collector inline trong `rows.stream().collect(...)`, khi đó kiểu `Stream<Row>` cung cấp ngữ cảnh cho lambda không ghi kiểu.
+Another option is to write the collector inline inside `rows.stream().collect(...)`, where the `Stream<Row>` type provides context for untyped lambdas.
 
-### 6.4. Không suy luận từ thứ tự sử dụng biến về sau
+### 6.4. Types are not inferred from later variable usage
 
 ```java
 var codes = rows.stream().collect(
         Collectors.toUnmodifiableMap(Row::code, Row::quantity));
-// Map<String,Integer>, được xác định ngay ở dòng trên.
+// Map<String,Integer>, determined right on the line above.
 
-// Điều này không làm codes đổi kiểu:
+// This does not change the type of codes:
 Number value = codes.get("N1");
 ```
 
-Phép gán `Number value = ...` hợp lệ vì `Integer` là subtype của `Number`. Nhưng kiểu tĩnh của `codes` **vẫn** là `Map<String,Integer>`, không chuyển thành `Map<String,Number>` theo một lệnh sử dụng về sau.
+The assignment `Number value = ...` is valid because `Integer` is a subtype of `Number`. However, the static type of `codes` is **still** `Map<String,Integer>`; it does not become `Map<String,Number>` based on a later statement.
 
-Generic type arguments là bất biến (*invariant*): `Map<String,Integer>` **không phải subtype** của `Map<String,Number>`, dù `Integer extends Number`. Nếu muốn kiểu value tĩnh là `Number`, phải cấp thông tin tương ứng trong phép suy luận hoặc khai báo API ngay tại điểm xây collector, như `row -> (Number) row.quantity()`.
+Generic type arguments are *invariant*: `Map<String,Integer>` is **not a subtype** of `Map<String,Number>`, even though `Integer extends Number`. If you want the static value type to be `Number`, you must supply that information in the inference or API declaration right at the collector creation site, such as `row -> (Number) row.quantity()`.
 
-## 7. Những biến đổi làm thay đổi T, K hoặc U
+## 7. Transformations That Change T, K, or U
 
-### 7.1. Thay Stream element type ⇒ thay T
+### 7.1. Changing the Stream element type ⇒ changes T
 
 ```java
 // rows: List<Row>
@@ -485,9 +485,9 @@ var mapB = rows.stream()
 // T=String; K=String; U=Integer
 ```
 
-Dù cả hai có thể xuất `Map<String,Integer>`, chúng gom dữ liệu từ hai loại phần tử khác nhau (`Row` và `String`), và ý nghĩa số nguyên cũng khác (số lượng và độ dài mã). Phải xác định `T` theo bước cuối trước `collect`.
+Although both may output `Map<String,Integer>`, they collect from two different element types (`Row` and `String`), and the meaning of the integers differs as well (quantity vs. code length). Always determine `T` at the step immediately before `collect`.
 
-### 7.2. Đổi key mapper ⇒ thay K
+### 7.2. Changing the key mapper ⇒ changes K
 
 ```java
 var byCode = rows.stream().collect(
@@ -499,11 +499,11 @@ var byQuantity = rows.stream().collect(
 // Map<Integer,String>
 ```
 
-Đây không phải chỉ đổi tên biến. Kết quả đã đảo cả **kiểu khóa**, **kiểu giá trị** lẫn ý nghĩa tra cứu. Vì `Row::quantity` là `int`, `Integer` được dùng làm generic key type.
+This does not merely rename a variable. The result flips the **key type**, **value type**, and lookup semantics. Because `Row::quantity` returns `int`, `Integer` is used as the generic key type.
 
-**Cảnh báo:** nếu số lượng trùng (ví dụ hai `Row` có `quantity==2`), phép tạo `byQuantity` hai tham số sẽ ném `IllegalStateException` vì duplicate key. Bản lab chọn quantity 2,3,5 khác nhau để tránh nhầm lỗi suy luận kiểu với lỗi dữ liệu trùng.
+**Warning:** if quantities collide (for instance, two `Row`s have `quantity==2`), building `byQuantity` with the two-argument overload will throw `IllegalStateException` due to duplicate keys. The lab picked distinct quantities 2, 3, 5 to avoid confusing duplicate-data errors with type inference errors.
 
-### 7.3. Đổi value mapper ⇒ thay U
+### 7.3. Changing the value mapper ⇒ changes U
 
 ```java
 var intAmounts = rows.stream().collect(
@@ -521,9 +521,9 @@ var numberAmounts = rows.stream().collect(
 // Map<String,Number>
 ```
 
-Khi sử dụng `var`, reviewer phải nhìn **toàn bộ expression** ở vế phải, không đoán generic type từ tên biến. Trong ví dụ `numberAmounts`, phép cast làm thay đổi **kiểu tĩnh** giá trị; nó không biến object Integer thành loại đối tượng Number mới.
+When using `var`, reviewers must look at **the entire expression** on the right-hand side, rather than guessing generic types from variable names. In `numberAmounts`, the cast changes the **static type** of the value; it does not turn the Integer object into a new Number object class.
 
-### 7.4. Suy luận từ kiểu đích explicit và type witness
+### 7.4. Inferring from an explicit target type and type witness
 
 ```java
 Map<String, Number> typed = rows.stream()
@@ -535,13 +535,13 @@ var witnessed = rows.stream()
                 Row::code, row -> row.quantity()));
 ```
 
-Dòng đầu khai báo rõ hợp đồng `Map<String,Number>` và value mapper đã cho kết quả kiểu `Number`. Dòng thứ hai chỉ định type witness `<Row,String,Number>`; kết quả `Integer` từ mapper có thể được dùng tại vị trí mong đợi `Number`. Không cần ép kiểu mỗi giá trị nếu ràng buộc generic đã diễn đạt rõ ý định.
+The first line explicitly declares the `Map<String,Number>` contract and the value mapper yields a result of type `Number`. The second line specifies the type witness `<Row,String,Number>`; the `Integer` returned by the mapper can be used where `Number` is expected. You do not have to cast every value if the generic constraint already expresses the intent clearly.
 
-Tránh type witness dài nếu initializer đã tự rõ kiểu; dùng nó khi cần giữ hợp đồng API hoặc giải quyết trường hợp suy luận thiếu thông tin.
+Avoid verbose type witnesses when the initializer's type is already clear; use them when you need to preserve an API contract or resolve under-constrained inference.
 
-## 8. Duplicate keys: chính sách nghiệp vụ khác với kiểu K
+## 8. Duplicate Keys: Business Policy Is Distinct from Key Type K
 
-### 8.1. Hai đối số: trùng khóa là lỗi
+### 8.1. Two arguments: duplicate keys are an error
 
 ```java
 var byRegion = rows.stream().collect(
@@ -549,9 +549,9 @@ var byRegion = rows.stream().collect(
                 Row::region, Row::quantity));
 ```
 
-`Row::region` trả `String` nên `K=String`. Vì hai bản ghi cùng có `region="north"`, collector báo **`IllegalStateException`** lúc collect. Đây là lỗi dữ liệu/quy tắc duplicate keys, **không phải lỗi suy luận generic**. Hai mapper vẫn có kiểu hợp lệ khi biên dịch.
+`Row::region` returns `String`, so `K=String`. Because two records share `region="north"`, the collector throws **`IllegalStateException`** during `collect`. This is a data/duplicate-keys error, **not a generic inference error**. Both mappers still have valid types at compile time.
 
-### 8.2. Ba đối số: merge là phép toán trên U
+### 8.2. Three arguments: merge operates on U
 
 ```java
 var totals = rows.stream().collect(
@@ -559,9 +559,9 @@ var totals = rows.stream().collect(
                 Row::region, Row::quantity, Integer::sum));
 ```
 
-`Integer::sum` có nhiệm vụ kết hợp `2` và `5` cho cùng key thành `7`. Nó nhận **hai giá trị `U`** và trả một giá trị `U` mới. Nó không nhận hai đối tượng `Row` và cũng không chọn region.
+`Integer::sum` is responsible for combining `2` and `5` for the same key into `7`. It takes **two `U` values** and returns a new `U` value. It does not receive two `Row` objects, nor does it select a region.
 
-Nếu muốn đếm số dòng, value mapper có thể trả số `1`:
+If you want to count rows, the value mapper can return `1`:
 
 ```java
 var counts = rows.stream().collect(
@@ -569,28 +569,28 @@ var counts = rows.stream().collect(
                 Row::region, row -> 1, Integer::sum));
 ```
 
-Khi đó `counts.get("north") == 2`. Đừng nhầm tổng số lượng `7` với số dòng `2`; type arguments giống nhau nhưng ngữ nghĩa mapper khác.
+Then `counts.get("north") == 2`. Do not confuse the total quantity `7` with the row count `2`; the type arguments are identical, but the mapper semantics differ.
 
-### 8.3. Cẩn thận với xử lý song song
+### 8.3. Be careful with parallel processing
 
-Nếu dùng `parallelStream()`, phép merge có thể được thực hiện theo cấu trúc phân chia/gộp khác. Chọn hàm merge **kết hợp được** (*associative*) và không có side effects khi có thể; `Integer::sum` là minh họa phù hợp. Không dựa vào “phần tử nào được xử lý trước” để quyết định winner trong các đoạn parallel không được thiết kế chính sách thứ tự rõ ràng.
+When using `parallelStream()`, merging can happen under different split/combine structures. Choose a merge function that is **associative** and side-effect-free whenever possible; `Integer::sum` is a suitable example. Do not rely on "which element gets processed first" to decide the winner in parallel sections that lack a clearly designed ordering policy.
 
-Muốn ưu tiên first/last hoặc chọn theo timestamp, hãy biểu diễn quy tắc rõ ràng, kiểm tra cách xử lý ordered stream và chi phí song song. Chỉ viết `(a,b)->a` mà không hiểu encounter order có thể cho kết quả không đúng yêu cầu nghiệp vụ.
+If you want to prefer first/last or select by timestamp, express the rule explicitly and check ordered stream handling and parallelization overhead. Writing `(a,b)->a` without understanding encounter order can produce results that violate business requirements.
 
-## 9. So sánh các collector bản đồ vẫn dùng hiện nay
+## 9. Comparing Map Collectors Still Used Today
 
-| API | Kiểu kết quả | Xử lý key trùng | Mutability / mục đích |
+| API | Result Type | Duplicate Key Handling | Mutability / Purpose |
 | --- | --- | --- | --- |
-| `toUnmodifiableMap(keyMapper, valueMapper)` (Java 10) | `Map<K,U>` | `IllegalStateException` nếu key trùng | Kết quả **không cho sửa**, từ chối null keys/values. |
-| `toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` (Java 10) | `Map<K,U>` | Merge các giá trị `U` | Kết quả **không cho sửa**, từ chối null. |
-| `toMap(keyMapper, valueMapper)` | `Map<K,U>` | Mặc định ném lỗi nếu key trùng | API không cam kết concrete type, mutability, iteration order hay thread safety. |
-| `toMap(keyMapper, valueMapper, mergeFunction)` | `Map<K,U>` | Merge các giá trị `U` | Không cam kết concrete type/mutability. |
-| `toMap(keyMapper, valueMapper, mergeFunction, mapFactory)` | `M extends Map<K,U>` | Merge theo hàm cung cấp | Có thể chọn concrete map supplier, ví dụ `LinkedHashMap::new`. |
-| `groupingBy(classifier)` | `Map<K,List<T>>` | Gom nhiều `T` vào cùng `List` cho mỗi key | Phù hợp khi cần giữ **tất cả các phần tử trong từng nhóm**, khác merge thành một `U` duy nhất. |
+| `toUnmodifiableMap(keyMapper, valueMapper)` (Java 10) | `Map<K,U>` | `IllegalStateException` on duplicate keys | **Unmodifiable** result; rejects null keys/values. |
+| `toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` (Java 10) | `Map<K,U>` | Merges `U` values | **Unmodifiable** result; rejects nulls. |
+| `toMap(keyMapper, valueMapper)` | `Map<K,U>` | Throws on duplicate keys by default | API does not guarantee concrete type, mutability, iteration order, or thread safety. |
+| `toMap(keyMapper, valueMapper, mergeFunction)` | `Map<K,U>` | Merges `U` values | Does not guarantee concrete type/mutability. |
+| `toMap(keyMapper, valueMapper, mergeFunction, mapFactory)` | `M extends Map<K,U>` | Merges using provided function | Can choose a concrete map supplier, e.g., `LinkedHashMap::new`. |
+| `groupingBy(classifier)` | `Map<K,List<T>>` | Collects multiple `T`s into a `List` per key | Appropriate when keeping **all elements in each group**, unlike merging into a single `U`. |
 
-### 9.1. Khi nào dùng `groupingBy` thay vì `toUnmodifiableMap`?
+### 9.1. When to use `groupingBy` instead of `toUnmodifiableMap`?
 
-Giả sử cần **tất cả Row** của mỗi region, không phải tổng số lượng:
+Suppose you need **all `Row`s** for each region, not the sum of quantities:
 
 ```java
 var groups = rows.stream().collect(
@@ -598,13 +598,13 @@ var groups = rows.stream().collect(
 // Map<String, List<Row>>
 ```
 
-Ở đây kiểu value là **`List<Row>`**, không phải `Integer`. Nếu nghiệp vụ muốn công bố kết quả không cho sửa cả lớp map lẫn các danh sách con, cần thiết kế **deep-enough defensive snapshot** cho các container lồng nhau; chỉ bọc map ngoài không làm mọi `List` bên trong bất biến.
+Here the value type is **`List<Row>`**, not `Integer`. If business logic requires publishing a result that is unmodifiable at both the map level and the sublist level, you must design a **deep-enough defensive snapshot** for the nested containers; wrapping only the outer map does not make all inner `List`s immutable.
 
-Khi cần tổng số lượng, collector `toUnmodifiableMap(Row::region, Row::quantity, Integer::sum)` trực tiếp hơn và có kiểu `Map<String,Integer>`.
+When you need summed quantities, `toUnmodifiableMap(Row::region, Row::quantity, Integer::sum)` is more direct and has type `Map<String,Integer>`.
 
-### 9.2. Khi nào cần map factory?
+### 9.2. When is a map factory needed?
 
-Nếu cần kết quả **có thể sửa** và biết chắc implementation:
+If you need a **modifiable** result with a guaranteed implementation:
 
 ```java
 var mutableIndex = rows.stream().collect(
@@ -615,56 +615,56 @@ var mutableIndex = rows.stream().collect(
                 java.util.LinkedHashMap::new));
 ```
 
-Đây là overload có tham số `Supplier<M>`. Với `LinkedHashMap::new`, `M` được suy luận thành `LinkedHashMap<String,Integer>`; caller có thể cập nhật map kết quả. Không cho rằng collector `toUnmodifiableMap` hỗ trợ map factory — nó **không có** overload tương ứng.
+This is the overload taking `Supplier<M>`. With `LinkedHashMap::new`, `M` is inferred as `LinkedHashMap<String,Integer>`; the caller can update the resulting map. Do not assume `toUnmodifiableMap` supports a map factory — it **has no** such overload.
 
-Nếu chỉ dùng `Collectors.toMap(keyMapper,valueMapper)`, Javadoc không bảo đảm kết quả luôn là `HashMap` hoặc luôn mutable. Khi khả năng sửa là một phần của hợp đồng, hãy chọn collector có map factory phù hợp hoặc tạo một bản copy mutable theo yêu cầu.
+If you only use `Collectors.toMap(keyMapper,valueMapper)`, the Javadoc does not guarantee that the result is always a `HashMap` or always mutable. When mutability is part of the contract, choose an overload with an appropriate map factory or create a mutable copy as required.
 
-## 10. Sai sót dễ gặp khi suy luận T, K, U
+## 10. Common Pitfalls When Inferring T, K, U
 
-| Sai sót | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Đồng nhất `T` với `K` hoặc `U` | `T` là kiểu phần tử Stream, `K/U` là kiểu **kết quả** của mapper. | Ghi rõ `Stream<T>` và chữ ký hai mapper trước khi kết luận. |
-| Lấy `T` từ List nguồn sau khi có `map(...)` | `map` có thể đổi `Stream<Row>` thành `Stream<String>`. | Lần theo từng bước, lấy `T` ngay trước `collect`. |
-| Viết `Map<String,int>` | Java generics không nhận primitive. | Dùng `Map<String,Integer>`, để boxing hoặc map giá trị khác có chủ ý. |
-| Tưởng `var` làm kiểu Map động | `var` suy luận kiểu tĩnh từ initializer. | Kiểm tra kiểu qua phép gán tường minh khi cần. |
-| Tưởng mọi collector tách riêng với `var` đều lỗi | Method reference có thể đủ thông tin suy luận kiểu. | Đánh giá đúng dạng mapper, type witness và target type sẵn có. |
-| Tách `var collector = toUnmodifiableMap(x->x.code(),...)` mà không cho biết loại `x` | Không có kiểu Stream cung cấp target cho lambda; compiler không suy từ tên method. | Khai báo `Collector<Row,...>`, type witness hoặc kiểu lambda tường minh. |
-| Dùng `Integer::sum` khi `U` là `Long` | Chữ ký merge phải phù hợp `BinaryOperator<U>`. | Dùng `Long::sum` và value mapper trả `Long`. |
-| Không xử lý duplicate keys | Hai phần tử có cùng `K` gây `IllegalStateException` ở overload hai tham số. | Dùng merge function theo hợp đồng hoặc kiểm tra trùng trước. |
-| Cho mapper trả null | `toUnmodifiableMap` từ chối null key/value. | Validate/filter hoặc biểu diễn thiếu dữ liệu theo hợp đồng; không trộn nhiều lỗi vào một case test. |
-| Gọi `put` lên map từ `toUnmodifiableMap` | Map kết quả không cho sửa. | Dùng `toMap` với supplier mutable khi cần cập nhật. |
-| Chụp `Map.toString()` rồi assert thứ tự keys | Không có hợp đồng iteration order cho map unmodifiable. | Test `get(key)`, `size()`, `containsKey` và kiểu tĩnh. |
-| Nghĩ unmodifiable là deep immutable | Value objects bên trong map có thể mutable. | Dùng immutable values/defensive copy nếu cần ảnh chụp ổn định. |
+| Equating `T` with `K` or `U` | `T` is the Stream element type; `K/U` are mapper **result** types. | Write down `Stream<T>` and both mapper signatures before concluding. |
+| Taking `T` from the source List after `map(...)` | `map` can turn `Stream<Row>` into `Stream<String>`. | Trace step-by-step and take `T` right before `collect`. |
+| Writing `Map<String,int>` | Java generics do not accept primitives. | Use `Map<String,Integer>`, rely on boxing, or intentionally map another value type. |
+| Thinking `var` makes the Map type dynamic | `var` infers the static type from the initializer. | Verify the type with an explicit assignment when needed. |
+| Thinking every separated collector with `var` fails | Method references can carry enough type inference information. | Evaluate the mapper form, type witnesses, and available target types. |
+| Extracting `var collector = toUnmodifiableMap(x->x.code(),...)` without giving `x`'s type | No Stream type provides a target for the lambda; the compiler cannot infer from method names. | Declare `Collector<Row,...>`, use a type witness, or specify explicit lambda types. |
+| Using `Integer::sum` when `U` is `Long` | The merge signature must match `BinaryOperator<U>`. | Use `Long::sum` and a value mapper returning `Long`. |
+| Not handling duplicate keys | Two elements with the same `K` throw `IllegalStateException` in the two-argument overload. | Use a merge function per contract or check duplicates beforehand. |
+| Letting mappers return null | `toUnmodifiableMap` rejects null keys/values. | Validate/filter or represent missing data per contract; do not mix multiple errors in one test case. |
+| Calling `put` on a map from `toUnmodifiableMap` | The resulting map is unmodifiable. | Use `toMap` with a mutable supplier when updates are needed. |
+| Capturing `Map.toString()` and asserting key order | Unmodifiable maps have no iteration order contract. | Test `get(key)`, `size()`, `containsKey`, and static types. |
+| Thinking unmodifiable means deep immutable | Value objects inside the map may be mutable. | Use immutable values / defensive copies if a stable snapshot is needed. |
 
-### Suy luận kiểu không thay thế kiểm tra dữ liệu
+### Type Inference Does Not Replace Data Validation
 
-Ngay cả khi code có kiểu `Map<String,Integer>` hoàn toàn đúng, một nguồn dữ liệu có hai dòng cùng code vẫn có thể làm collector ném `IllegalStateException`. Ngược lại, một mapper tạo giá trị số học phù hợp nhưng `null` ở một code có thể gây `NullPointerException`. Suy luận kiểu giải quyết **tính tương thích lúc biên dịch**; duplicate/null là **ràng buộc khi chạy**.
+Even when code has the exact right type `Map<String,Integer>`, a data source with two rows sharing a code will still make the collector throw `IllegalStateException`. Conversely, a mapper returning an appropriate numeric type that produces `null` for a code can cause `NullPointerException`. Type inference resolves **compile-time compatibility**; duplicates and nulls are **runtime constraints**.
 
-Đừng lạm dụng ép kiểu chỉ để khiến compiler hài lòng. Một cast `(Number) row.quantity()` có thể đúng nếu API yêu cầu `Map<String,Number>`, nhưng dùng nó không hợp lý có thể che một hợp đồng dữ liệu chưa rõ.
+Do not overuse casts just to satisfy the compiler. A cast `(Number) row.quantity()` may be right if the API requires `Map<String,Number>`, but using it without reason can hide an unclear data contract.
 
-## 11. Bài tập luyện xác định ba kiểu (có đáp án)
+## 11. Practice Exercises for Identifying the Three Types (with Answers)
 
-### Bài 1 — Đọc đơn giản
+### Exercise 1 — Basic reading
 
-Với `List<Row> rows` và `Row.code():String`, `Row.quantity():int`:
+Given `List<Row> rows` and `Row.code():String`, `Row.quantity():int`:
 
 ```java
 var map = rows.stream().collect(
         Collectors.toUnmodifiableMap(Row::code, Row::quantity));
 ```
 
-**Đáp án:** `T=Row`; `K=String`; `U=Integer` (boxing từ `int`). Kiểu tĩnh của `map` là `Map<String,Integer>`, kết quả không cho sửa.
+**Answer:** `T=Row`; `K=String`; `U=Integer` (boxed from `int`). The static type of `map` is `Map<String,Integer>`, and the result is unmodifiable.
 
-### Bài 2 — Đảo hai mapper
+### Exercise 2 — Swapping the two mappers
 
 ```java
 var map = rows.stream().collect(
         Collectors.toUnmodifiableMap(Row::quantity, Row::code));
 ```
 
-**Đáp án:** `T=Row`; `K=Integer`; `U=String`; kết quả `Map<Integer,String>`. Cần bảo đảm quantity không trùng, hoặc chọn merge function.
+**Answer:** `T=Row`; `K=Integer`; `U=String`; result `Map<Integer,String>`. You must ensure quantities do not collide, or choose a merge function.
 
-### Bài 3 — `map(...)` trước `collect`
+### Exercise 3 — `map(...)` before `collect`
 
 ```java
 var lengths = rows.stream().map(Row::code).collect(
@@ -672,11 +672,11 @@ var lengths = rows.stream().map(Row::code).collect(
                 Function.identity(), String::length));
 ```
 
-**Đáp án:** `T=String` vì `map(Row::code)` đã biến Stream; `K=String` từ identity; `U=Integer` từ `String::length` (trả `int`). Kết quả `Map<String,Integer>`. Phân biệt đầu vào `T` với kiểu của `List<Row>` gốc.
+**Answer:** `T=String` because `map(Row::code)` transformed the Stream; `K=String` from identity; `U=Integer` from `String::length` (returns `int`). Result `Map<String,Integer>`. Distinguish the input `T` from the original `List<Row>` element type.
 
-### Bài 4 — Trùng khóa vùng
+### Exercise 4 — Duplicate region keys
 
-Hai Row có region `north` với quantity 2 và 5:
+Two Rows have region `north` with quantities 2 and 5:
 
 ```java
 var totals = rows.stream().collect(
@@ -684,9 +684,9 @@ var totals = rows.stream().collect(
                 Row::region, Row::quantity, Integer::sum));
 ```
 
-**Đáp án:** `Map<String,Integer>`; `totals.get("north")==7`. Nếu xóa `Integer::sum`, lời gọi có thể biên dịch nhưng ném `IllegalStateException` khi gặp hai key `north`.
+**Answer:** `Map<String,Integer>`; `totals.get("north")==7`. If `Integer::sum` is removed, the call may compile but throws `IllegalStateException` upon encountering two `north` keys.
 
-### Bài 5 — Thay kiểu U từ Integer sang Long
+### Exercise 5 — Changing U from Integer to Long
 
 ```java
 var totals = rows.stream().collect(
@@ -696,18 +696,18 @@ var totals = rows.stream().collect(
                 Long::sum));
 ```
 
-**Đáp án:** `T=Row`, `K=String`, `U=Long`, kết quả `Map<String,Long>`. `Long::sum` phù hợp với kiểu value. Không thay bằng `Integer::sum` khi `U=Long`.
+**Answer:** `T=Row`, `K=String`, `U=Long`, result `Map<String,Long>`. `Long::sum` matches the value type. Do not replace it with `Integer::sum` when `U=Long`.
 
-### Bài 6 — Suy luận collector ở biến riêng
+### Exercise 6 — Inferring a collector in a separate variable
 
-Cho:
+Given:
 
 ```java
 var collector = Collectors.toUnmodifiableMap(
         row -> row.code(), row -> row.quantity());
 ```
 
-**Đáp án:** Đây là ví dụ thiếu thông tin kiểu của tham số lambda `row` nếu không có target type từ ngữ cảnh ngoài. Có thể sửa bằng:
+**Answer:** This is an example lacking type information for the lambda parameter `row` when there is no target type from outer context. You can fix it with:
 
 ```java
 Collector<Row, ?, Map<String, Integer>> collector =
@@ -715,9 +715,9 @@ Collector<Row, ?, Map<String, Integer>> collector =
                 row -> row.code(), row -> row.quantity());
 ```
 
-hoặc `Collectors.<Row,String,Integer>toUnmodifiableMap(...)`. Nếu đổi thành method references `Row::code`, `Row::quantity`, compiler có thể suy ra trong trường hợp này ngay cả với biến `var`.
+or `Collectors.<Row,String,Integer>toUnmodifiableMap(...)`. If changed to method references `Row::code`, `Row::quantity`, the compiler can infer it in this case even with a `var` variable.
 
-### Bài 7 — Kiểu object runtime không phải U
+### Exercise 7 — Runtime object type is not U
 
 ```java
 var map = rows.stream().collect(
@@ -725,9 +725,9 @@ var map = rows.stream().collect(
                 Row::code, row -> (Number) row.quantity()));
 ```
 
-**Đáp án:** `U=Number`; `map` là `Map<String,Number>`. Những value được boxing có thể là `Integer` ở runtime, nhưng không vì vậy mà kiểu tĩnh của map là `Map<String,Integer>`.
+**Answer:** `U=Number`; `map` is `Map<String,Number>`. The boxed values may be `Integer` at runtime, but that does not make the map's static type `Map<String,Integer>`.
 
-### Bài 8 — Lỗi null
+### Exercise 8 — Null error
 
 ```java
 var one = rows.stream().limit(1).collect(
@@ -735,11 +735,11 @@ var one = rows.stream().limit(1).collect(
                 row -> (String) null, Row::quantity));
 ```
 
-**Đáp án:** Lời gọi có thể biên dịch và có dạng `Map<String,Integer>` về kiểu tĩnh, nhưng ném `NullPointerException` vì key mapper trả null. Không sửa bằng cast khác để “né” null; phải xử lý dữ liệu đầu vào hay quy tắc null đúng nghiệp vụ.
+**Answer:** The call compiles and has static type `Map<String,Integer>`, but throws `NullPointerException` because the key mapper returns null. Do not "work around" null with another cast; handle input data or null rules according to business logic.
 
-### Bài 9 — Chọn map mutable có thứ tự chèn
+### Exercise 9 — Choosing a mutable map with insertion order
 
-Yêu cầu một `LinkedHashMap<String,Integer>` để còn `put` và để giữ thứ tự chèn. Chọn collector:
+Requirement: a `LinkedHashMap<String,Integer>` so you can still call `put` and preserve insertion order. Choose the collector:
 
 ```java
 var map = rows.stream().collect(
@@ -749,9 +749,9 @@ var map = rows.stream().collect(
                 java.util.LinkedHashMap::new));
 ```
 
-**Đáp án:** Overload `toMap` có supplier cho `M extends Map<K,U>`; `M` suy luận là `LinkedHashMap<String,Integer>`. Đó là lựa chọn khác với `toUnmodifiableMap` khi cần chỉnh sửa kết quả.
+**Answer:** The `toMap` overload with a supplier yields `M extends Map<K,U>`; `M` is inferred as `LinkedHashMap<String,Integer>`. That is a different choice from `toUnmodifiableMap` when the result needs to be edited.
 
-### Bài 10 — Nhìn kiểu nhưng đừng đoán ý nghĩa
+### Exercise 10 — Look at types, but do not guess meaning
 
 ```java
 var totals = rows.stream().collect(
@@ -762,34 +762,34 @@ var counts = rows.stream().collect(
                 Row::region, row -> 1, Integer::sum));
 ```
 
-**Đáp án:** Cả hai đều là `Map<String,Integer>`. Nhưng `totals.get("north")==7` và `counts.get("north")==2`. **Kiểu suy luận giống nhau không đồng nghĩa ý nghĩa nghiệp vụ giống nhau**; phải đọc logic của value mapper.
+**Answer:** Both are `Map<String,Integer>`. Yet `totals.get("north")==7` and `counts.get("north")==2`. **Identical inferred types do not mean identical business semantics**; you must read the value mapper's logic.
 
-## 12. Checklist review trước khi dùng collector bản đồ
+## 12. Review Checklist Before Using a Map Collector
 
-- [ ] Xác định `Stream<T>` ở ngay trước `collect`, sau mọi `filter/map/flatMap`.
-- [ ] Đọc kiểu trả về của `keyMapper` để xác định `K`.
-- [ ] Đọc kiểu trả về của `valueMapper` để xác định `U`, kể cả boxing primitive.
-- [ ] Hiểu `Collector<T,?,Map<K,U>>`: wildcard giữa không đại diện kiểu khóa/giá trị.
-- [ ] Phân biệt kết quả `Map<K,U>` của `toUnmodifiableMap` với kiểu map có supplier `M` của `toMap`.
-- [ ] Không nhầm `var` là kiểu động; kiểm tra phép gán `Map<K,U>` nếu muốn chứng minh kiểu.
-- [ ] Khi tách collector riêng, bảo đảm lambda có ngữ cảnh kiểu hoặc dùng method reference/type witness/khai báo tường minh.
-- [ ] Nếu key có thể trùng, lựa chọn báo lỗi hay merge rõ ràng và đúng `U`.
-- [ ] Không để mapper trả null khi sử dụng `toUnmodifiableMap`.
-- [ ] Không gọi thao tác sửa trên kết quả unmodifiable.
-- [ ] Không dựa vào thứ tự duyệt map hoặc concrete implementation không được Javadoc bảo đảm.
-- [ ] Khi dùng parallel stream, chọn hàm merge kết hợp được và không có side effects.
-- [ ] Chạy `MapCollectorInferenceLab.java` và đối chiếu đúng **15 dòng stdout**.
+- [ ] Identify `Stream<T>` right before `collect`, after all `filter/map/flatMap` steps.
+- [ ] Read the return type of `keyMapper` to determine `K`.
+- [ ] Read the return type of `valueMapper` to determine `U`, including primitive boxing.
+- [ ] Understand `Collector<T,?,Map<K,U>>`: the middle wildcard does not represent the key or value type.
+- [ ] Distinguish the `Map<K,U>` result of `toUnmodifiableMap` from the supplier-based map type `M` of `toMap`.
+- [ ] Do not mistake `var` for dynamic typing; verify with a `Map<K,U>` assignment if you want to prove the type.
+- [ ] When extracting a collector separately, ensure lambdas have type context or use method references / type witnesses / explicit declarations.
+- [ ] If keys can collide, explicitly choose between failing or merging, and match `U`.
+- [ ] Never let mappers return null when using `toUnmodifiableMap`.
+- [ ] Do not call mutating operations on unmodifiable results.
+- [ ] Do not rely on map iteration order or concrete implementations not guaranteed by Javadoc.
+- [ ] When using parallel streams, choose an associative, side-effect-free merge function.
+- [ ] Run `MapCollectorInferenceLab.java` and verify all **15 lines of stdout** match.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Với collector bản đồ, hãy suy luận theo thứ tự **`Stream<T>` → `keyMapper: T→K` → `valueMapper: T→U` → `Collector<T,?,Map<K,U>>` → `Map<K,U>`**. `var` chỉ giúp viết gọn tên biến cục bộ sau khi compiler đã biết kiểu của biểu thức; nó không tự thay đổi hợp đồng generic. Khi keys có thể trùng, phải quyết định merge policy; khi dữ liệu phải sửa sau thu thập, chọn collector/map factory khác. Đây là cơ chế quan trọng của Java 10 vẫn được áp dụng trên các JDK hiện đại.
+For map collectors, infer types in the order **`Stream<T>` → `keyMapper: T→K` → `valueMapper: T→U` → `Collector<T,?,Map<K,U>>` → `Map<K,U>`**. `var` simply lets you omit the local variable type name after the compiler already knows the expression's type; it does not alter generic contracts. When keys can collide, you must decide on a merge policy; when data must be modified after collection, choose a different collector or map factory. This is an essential Java 10 mechanism that continues to apply on modern JDKs.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 25 — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): chữ ký `toUnmodifiableMap`, `toMap`, `groupingBy`, duplicate keys, null và mutability.
-- [Oracle Java SE 25 — `Collector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html): vai trò `T` (input), `A` (accumulator) và `R` (result).
-- [Oracle Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `map`, `filter`, `collect` và generic type của Stream.
-- [Oracle Java SE 25 — `Function`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html): `Function<? super T, ? extends R>` và `Function.identity()`.
-- [Java Language Specification `15.12 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): target typing, chọn overload và generic method invocation.
-- [Java Language Specification `18 — Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): nền tảng ràng buộc suy luận kiểu generic.
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): `var`, kiểu tĩnh và phạm vi suy luận của initializer.
+- [Oracle Java SE 25 — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): signatures of `toUnmodifiableMap`, `toMap`, `groupingBy`, duplicate keys, nulls, and mutability.
+- [Oracle Java SE 25 — `Collector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html): roles of `T` (input), `A` (accumulator), and `R` (result).
+- [Oracle Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `map`, `filter`, `collect`, and Stream generic types.
+- [Oracle Java SE 25 — `Function`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html): `Function<? super T, ? extends R>` and `Function.identity()`.
+- [Java Language Specification `15.12 — Method Invocation Expressions`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): target typing, overload resolution, and generic method invocation.
+- [Java Language Specification `18 — Type Inference`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): constraint foundation for generic type inference.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): `var`, static typing, and initializer inference scope.

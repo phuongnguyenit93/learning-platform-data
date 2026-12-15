@@ -1,33 +1,33 @@
-# Điều phối theo giá trị chuỗi bằng `switch(String)` trong Java
+# Dispatching by String Value with `switch(String)` in Java
 
-**Chủ đề:** Java 7 — `switch với String`  
-**Bài học:** Điều phối theo giá trị chuỗi
+**Topic:** Java 7 — `switch with String`  
+**Lesson:** Dispatching by String Value
 
-Trong ứng dụng, ta thường nhận một **giá trị chuỗi** rồi quyết định hành động tương ứng: `"start"` để khởi chạy, `"pause"` để tạm dừng, `"stop"` để dừng, hoặc một tên thao tác từ dòng lệnh, message hay yêu cầu API. **Điều phối theo chuỗi** là bước chuyển giá trị đầu vào thành **một nhánh xử lý có hợp đồng rõ ràng**.
+In an application, we often receive a **string value** and decide the corresponding action: `"start"` to launch, `"pause"` to pause, `"stop"` to stop, or an operation name from the command line, a message, or an API request. **String dispatching** is the step of mapping an input value to **a processing branch with a clear contract**.
 
-Từ Java 7, `switch` nhận trực tiếp một biểu thức kiểu `String`. Tính năng này **vẫn được hỗ trợ trong các JDK hiện đại**; đồng thời cú pháp `switch expression` mới hơn giúp việc trả về kết quả gọn và tránh lỗi rơi qua nhánh. Bài học sử dụng ví dụ chạy trên **JDK 17+**, phân biệt phần có từ Java 7 với phần được bổ sung sau này và chỉ giữ các cách dùng còn phù hợp.
+Since Java 7, `switch` accepts a `String` expression directly. This feature **remains supported in modern JDKs**; meanwhile, the newer `switch expression` syntax makes returning results concise and avoids fall-through bugs. This lesson uses examples that run on **JDK 17+**, distinguishes what was introduced in Java 7 from what was added later, and keeps only idioms that remain relevant.
 
-## 1. Khi nào cần điều phối dựa trên chuỗi?
+## 1. When is string-based dispatching needed?
 
-Hãy xét một hệ thống có tập lệnh hữu hạn:
+Consider a system with a finite set of commands:
 
-| Đầu vào | Ý nghĩa | Kết quả điều phối |
+| Input | Meaning | Dispatch Result |
 | --- | --- | --- |
-| `start` hoặc `run` | Bắt đầu xử lý | `RUNNING` |
-| `pause` | Tạm dừng | `PAUSED` |
-| `stop` | Kết thúc | `STOPPED` |
-| Giá trị không hỗ trợ | Không có lệnh tương ứng | Trả lỗi hoặc trạng thái `UNKNOWN` |
-| `null` / chuỗi rỗng | Không có lệnh hợp lệ | Từ chối đầu vào theo hợp đồng |
+| `start` or `run` | Start processing | `RUNNING` |
+| `pause` | Pause | `PAUSED` |
+| `stop` | Terminate | `STOPPED` |
+| Unsupported value | No corresponding command | Return error or `UNKNOWN` state |
+| `null` / empty string | No valid command | Reject input according to contract |
 
-Cốt lõi không phải là lệnh cụ thể mà là quy tắc: **mỗi giá trị được chấp nhận ánh xạ tới một hành vi xác định**. Phần điều phối nên độc lập với thao tác gây tác dụng phụ (ghi cơ sở dữ liệu, gọi mạng, xóa tệp...) để có thể kiểm thử mà không thực hiện các thao tác đó.
+The core idea is not the specific commands, but the rule: **each accepted value maps to a deterministic behavior**. The dispatching logic should be independent of side-effecting operations (writing to a database, making network calls, deleting files, etc.) so it can be tested without executing those operations.
 
-Ví dụ dùng `switch(String)` thích hợp cho **tập hằng số nhỏ và ổn định**: một vài trạng thái, loại sự kiện, lệnh CLI hoặc tên chế độ. Khi điều kiện liên quan tới phạm vi giá trị, tiền tố, quy tắc ghép mẫu, biểu thức chính quy, hoặc tập lệnh cấu hình động, cần cân nhắc công cụ khác; `switch` không thay thế mọi loại kiểm tra chuỗi.
+Using `switch(String)` is appropriate for **a small, stable set of constants**: a few states, event types, CLI commands, or mode names. When conditions involve value ranges, prefixes, pattern-matching rules, regular expressions, or dynamically configured command sets, consider another tool; `switch` does not replace every kind of string check.
 
-## 2. `switch(String)` hoạt động như thế nào?
+## 2. How does `switch(String)` work?
 
-### 2.1. Cú pháp của `switch` statement
+### 2.1. Syntax of the `switch` statement
 
-`switch` đánh giá biểu thức chọn nhánh **một lần**, rồi tìm một `case` có giá trị tương ứng. Từ Java 7, biểu thức đó có thể là `String`. Cú pháp dạng statement vẫn hợp lệ trên JDK 17+:
+`switch` evaluates the selector expression **once**, then looks for a `case` with a matching value. Since Java 7, that expression can be a `String`. The statement syntax remains valid on JDK 17+:
 
 ```java
 switch (command) {
@@ -47,33 +47,33 @@ switch (command) {
 }
 ```
 
-Đây là **đoạn minh họa**, giả sử `command` và `result` đã được khai báo. Hai nhãn `"start"` và `"run"` cùng đi vào một khối xử lý: không có lệnh ở giữa nên chúng biểu thị **hai bí danh cùng hành vi**.
+This is an **illustrative snippet**, assuming `command` and `result` are already declared. The two labels `"start"` and `"run"` enter the same processing block: there are no statements between them, so they represent **two aliases with the same behavior**.
 
-**Phân biệt ba phần dễ nhầm:**
+**Distinguish three easily confused parts:**
 
-- `case "start":` chỉ **điểm vào** của một nhánh; tự nó không buộc chương trình thoát khỏi `switch`.
-- `break;` thoát khỏi `switch` dạng statement. Nếu thiếu, việc chạy có thể tiếp tục vào nhánh phía dưới (**fall-through**), dù giá trị không khớp nhánh sau. Chỉ dùng fall-through khi chủ ý nhóm nhánh hoặc đã giải thích rõ.
-- `default:` xử lý giá trị không khớp nhãn nào. Không bắt buộc theo cú pháp, nhưng thường cần trong điều phối đầu vào để tránh trả kết quả không xác định hoặc sử dụng trạng thái cũ.
+- `case "start":` marks only the **entry point** of a branch; by itself, it does not force the program to exit the `switch`.
+- `break;` exits the statement-form `switch`. If omitted, execution can continue into the branch below (**fall-through**), even if the value does not match the subsequent branch. Only use fall-through when intentionally grouping branches or when clearly explained.
+- `default:` handles values that match no label. It is not syntactically required, but is usually needed in input dispatching to avoid returning an undefined result or using stale state.
 
-Nếu mỗi nhánh có thể `return` ngay từ phương thức thì không cần `break` vì `return` đã kết thúc phương thức. Với logic có kết quả trả về, đây là một cách giảm nguy cơ quên `break`.
+If each branch can `return` directly from the method, `break` is unnecessary because `return` already ends the method. For logic that returns a result, this is one way to reduce the risk of forgetting `break`.
 
-### 2.2. So khớp bằng **giá trị**, không dựa trên tham chiếu
+### 2.2. Matching by **value**, not by reference
 
-Java so khớp nội dung chuỗi của `switch(String)` theo ngữ nghĩa tương đương `String.equals`, nên hai đối tượng `String` khác nhau nhưng chứa cùng nội dung vẫn chọn cùng nhánh. **Không cần và không nên phụ thuộc vào string interning hay dùng `==` để quyết định nhánh**.
+Java matches the string content of `switch(String)` with semantics equivalent to `String.equals`, so two different `String` objects containing the same content still select the same branch. **You do not need and should not rely on string interning or `==` to determine the branch**.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-1. So khớp là **chính xác và phân biệt chữ hoa/chữ thường**: `"START"` khác `"start"`; `" start "` cũng khác `"start"`.
-2. Nhãn `case` phải là **hằng chuỗi tại thời điểm biên dịch** (string literal hoặc biểu thức hằng kiểu `String` hợp lệ). Không thể viết `case someVariable:` nếu biến đó chỉ nhận giá trị ở runtime.
-3. Các nhãn trùng nội dung trong cùng `switch` là lỗi biên dịch. Thứ tự viết nhánh không phải là một cơ chế ưu tiên như thứ tự điều kiện `if/else if`.
-4. `switch` trên chuỗi **không hỗ trợ tự động** so khớp chứa từ khóa, so khớp tiền tố, regex, chuyển chữ hoa/thường hay bỏ khoảng trắng.
-5. Nếu biểu thức chọn nhánh là `null`, `switch(String)` kiểu truyền thống gây `NullPointerException`. Hãy kiểm tra `null` trước khi điều phối, trừ khi đang chủ đích dùng cú pháp xử lý `null` được hỗ trợ ở phiên bản Java mới hơn.
+1. Matching is **exact and case-sensitive**: `"START"` differs from `"start"`; `" start "` also differs from `"start"`.
+2. A `case` label must be a **compile-time string constant** (a string literal or a valid constant expression of type `String`). You cannot write `case someVariable:` if that variable only receives its value at runtime.
+3. Labels with duplicate content within the same `switch` are a compile-time error. The order in which branches are written is not a priority mechanism like the order of `if/else if` conditions.
+4. `switch` on strings **does not automatically support** substring matching, prefix matching, regex, case conversion, or whitespace trimming.
+5. If the selector expression is `null`, a traditional `switch(String)` throws `NullPointerException`. Check for `null` before dispatching, unless you are intentionally using null-handling syntax supported in newer Java versions.
 
-Cách trình biên dịch tối ưu có thể dùng mã băm `hashCode()` và kiểm tra bằng `equals()`; đó là **chi tiết triển khai**, không phải hợp đồng để lập trình viên dựa vào. Hai chuỗi cùng hash vẫn phải được phân biệt bằng nội dung, như ví dụ kiểm chứng ở phần 6.
+How the compiler optimizes this may use `hashCode()` and verify with `equals()`; that is an **implementation detail**, not a contract for programmers to rely on. Two strings with the same hash must still be distinguished by content, as verified in the example in section 6.
 
-## 3. Ví dụ thực tế: điều phối một bộ lệnh
+## 3. Practical example: dispatching a command set
 
-Tạo tệp `CommandRouterDemo.java`:
+Create the file `CommandRouterDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -115,14 +115,14 @@ public class CommandRouterDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 CommandRouterDemo.java
 java CommandRouterDemo
 ```
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ```text
 RUNNING
@@ -133,23 +133,23 @@ ERROR: empty command
 ERROR: missing command
 ```
 
-Đường đi của một lệnh được xác định tường minh:
+The path of a command is defined explicitly:
 
-1. **Kiểm tra thiếu dữ liệu:** nếu `rawCommand == null`, trả thông báo lỗi trước khi gọi phương thức trên chuỗi. Đây là cách giữ hợp đồng không gây `NullPointerException` ngoài dự kiến.
-2. **Chuẩn hóa có chủ đích:** `strip()` bỏ khoảng trắng đầu/cuối theo định nghĩa whitespace của Java; `toLowerCase(Locale.ROOT)` giúp tên lệnh máy không phụ thuộc locale mặc định của máy chủ.
-3. **Kiểm tra chuỗi rỗng sau chuẩn hóa:** `" "` không được coi là một lệnh hợp lệ.
-4. **Điều phối:** `"start"` và `"run"` trả cùng kết quả `"RUNNING"`, ba lệnh hợp lệ có kết quả xác định.
-5. **Từ chối giá trị lạ:** `"delete"` không khớp nên đi vào `default`. Nó **không vô tình trở thành một lệnh khác**.
+1. **Missing-data check:** if `rawCommand == null`, return an error message before calling any method on the string. This preserves the contract without throwing an unexpected `NullPointerException`.
+2. **Intentional normalization:** `strip()` removes leading and trailing whitespace according to Java's definition of whitespace; `toLowerCase(Locale.ROOT)` keeps machine command names independent of the server's default locale.
+3. **Empty-string check after normalization:** `" "` is not considered a valid command.
+4. **Dispatching:** `"start"` and `"run"` return the same result `"RUNNING"`; the three valid commands have deterministic results.
+5. **Rejecting unknown values:** `"delete"` does not match, so it goes to `default`. It **does not accidentally become another command**.
 
-**Phiên bản API:** cú pháp `switch(String)` là tính năng từ **Java 7**. Phương thức `String.strip()` có từ **Java 11**, được chọn vì đây là cách xử lý khoảng trắng thường phù hợp hơn trên JDK hiện đại. Nếu đang phải biên dịch bằng JDK 7 thật sự, cần thay `strip()` bằng API có sẵn của phiên bản đó theo hợp đồng đầu vào; bài học này chủ đích ưu tiên môi trường Java hiện hành.
+**API versions:** the `switch(String)` syntax has been a feature since **Java 7**. The `String.strip()` method has existed since **Java 11**, chosen because it is usually the more appropriate way to handle whitespace on modern JDKs. If you actually have to compile with JDK 7, replace `strip()` with an API available in that version according to the input contract; this lesson intentionally prioritizes current Java environments.
 
-Một quy tắc thiết kế quan trọng: việc coi `" START "` là `"start"` là **quyết định của ứng dụng**, không phải tính năng tự động của `switch`. Với mã định danh, khóa truy cập, giá trị đã ký, mã điều khiển có phân biệt chữ hoa/thường, hoặc input đòi hỏi so khớp chính xác, không tự ý bỏ khoảng trắng hay đổi chữ vì như vậy làm thay đổi ý nghĩa dữ liệu.
+An important design rule: treating `" START "` as `"start"` is an **application decision**, not an automatic feature of `switch`. For identifiers, access keys, signed values, case-sensitive control codes, or inputs requiring exact matching, do not arbitrarily strip whitespace or change case because doing so alters data semantics.
 
-## 4. Hai kiểu viết `switch` còn hữu ích trên Java hiện đại
+## 4. Two forms of `switch` that remain useful in modern Java
 
-### 4.1. Statement: phù hợp điều phối nhiều lệnh
+### 4.1. Statement: suitable for dispatching multiple actions
 
-Kiểu `switch (value) { case "...": ... }` được trình bày ở trên là **statement**. Nếu một nhánh thực hiện thao tác, có thể tổ chức mã như:
+The `switch (value) { case "...": ... }` form presented above is a **statement**. If a branch performs an operation, you can organize the code as:
 
 ```java
 switch (command) {
@@ -165,13 +165,13 @@ switch (command) {
 }
 ```
 
-Đây là **mã minh họa**, các phương thức `startJob`, `stopJob` và `reportUnknown` cần được định nghĩa trong ứng dụng thật. Mục đích là cho thấy mỗi nhánh thực hiện một hành động rõ ràng. Đặt `break` để tránh rơi xuống nhánh tiếp theo.
+This is **illustrative code**; the methods `startJob`, `stopJob`, and `reportUnknown` must be defined in a real application. The intent is to show that each branch performs a clear action. Place `break` to prevent falling through into the next branch.
 
-### 4.2. `switch expression`: phù hợp ánh xạ giá trị thành kết quả
+### 4.2. `switch expression`: suitable for mapping a value to a result
 
-Java hiện đại có **switch expression** (chuẩn hóa từ Java 14) dùng `->` và trả về giá trị. Cú pháp này giúp giảm boilerplate, không có fall-through ngầm giữa các nhánh dùng mũi tên và thường dễ kiểm tra khi chỉ ánh xạ chuỗi sang một kết quả.
+Modern Java has **switch expressions** (standardized in Java 14) using `->` and returning a value. This syntax reduces boilerplate, has no implicit fall-through between arrow branches, and is often easier to inspect when simply mapping a string to a result.
 
-Tạo tệp `ModernSwitchDemo.java`:
+Create the file `ModernSwitchDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -213,46 +213,46 @@ java ModernSwitchDemo
 -1
 ```
 
-Đây là code **Java 17+**, không phải cú pháp chạy được trên Java 7. Ý tưởng điều phối vẫn giống nhau: chọn nhánh theo **nội dung String**. Hai nhãn của cùng một nhánh được ngăn cách bằng dấu phẩy (`case "normal", "medium"`), dễ đọc hơn dạng hai `case` liên tiếp.
+This is **Java 17+** code, not syntax that runs on Java 7. The dispatching idea remains the same: selecting a branch by **String content**. Two labels for the same branch are separated by a comma (`case "normal", "medium"`), which is easier to read than two consecutive `case` statements.
 
-Vì đây là **expression** phải tạo ra giá trị, Java kiểm tra tính đầy đủ của các nhánh. Với tập giá trị `String` không đóng, `default` là cách thông thường để cung cấp giá trị cho trường hợp không khớp. Nếu thân nhánh dài, có thể dùng khối `{ ... yield result; }` để trả giá trị từ nhánh; không dùng `break value` của cú pháp cũ để thay thế `yield`.
+Because this is an **expression** that must produce a value, Java checks branch exhaustiveness. With an open value set like `String`, `default` is the usual way to provide a value for unmatched cases. If a branch body is long, you can use a block `{ ... yield result; }` to return a value from the branch; do not use the old `break value` syntax in place of `yield`.
 
-**Lựa chọn:** dùng kiểu cũ khi duy trì mã có sẵn hoặc khi logic tác động trực tiếp đến một số hành động; ưu tiên `switch expression` khi đang viết mới trên JDK 17+ và nhiệm vụ thực sự là ánh xạ đầu vào thành một kết quả. Cả hai đều là lựa chọn được hỗ trợ.
+**Choosing between them:** use the traditional form when maintaining existing code or when logic directly executes several actions; prefer `switch expression` when writing new code on JDK 17+ and the task is truly mapping an input to a result. Both are supported options.
 
-## 5. Định nghĩa hợp đồng chuẩn hóa chuỗi trước khi điều phối
+## 5. Defining a string normalization contract before dispatching
 
-`switch` chỉ quyết định nhánh; **bước chuẩn hóa quyết định dữ liệu nào được xem là tương đương**. Hãy ghi rõ chính sách trong API thay vì rải lời gọi `trim`/`strip`/`toLowerCase` tùy chỗ.
+`switch` only decides the branch; **the normalization step decides which inputs are considered equivalent**. Document the policy explicitly in the API rather than scattering `trim`/`strip`/`toLowerCase` calls ad hoc.
 
-### 5.1. Phân biệt ba chính sách thường gặp
+### 5.1. Distinguishing three common policies
 
-| Chính sách | Cách xử lý | Tình huống phù hợp |
+| Policy | Handling | Suitable Scenarios |
 | --- | --- | --- |
-| **Khớp chính xác** | Giữ nguyên chuỗi và `switch (raw)` sau kiểm tra `null` | Giao thức, identifier, mã lệnh có phân biệt hoa/thường hoặc dữ liệu đã ký. |
-| **Bỏ khoảng trắng ở biên** | `raw.strip()` | Đầu vào người dùng cho phép gõ thừa khoảng trắng. |
-| **Không phân biệt hoa/thường theo quy ước lệnh** | `raw.strip().toLowerCase(Locale.ROOT)` | Tên lệnh/keyword có tập giá trị do ứng dụng định nghĩa. |
+| **Exact match** | Keep the string intact and `switch (raw)` after `null` check | Protocols, identifiers, case-sensitive command codes, or signed data. |
+| **Trim boundary whitespace** | `raw.strip()` | User input where accidental extra whitespace is allowed. |
+| **Case-insensitive by command convention** | `raw.strip().toLowerCase(Locale.ROOT)` | Command names/keywords with an application-defined value set. |
 
-**Không có một chính sách chuẩn hóa đúng cho mọi trường hợp.** Với giao thức mà `"Start"` khác `"start"`, việc đổi chữ làm sai yêu cầu. Với input từ người dùng mà hệ thống chấp nhận cả `"RUN"` và `"run"`, xử lý thống nhất trước khi `switch` giúp tránh phải liệt kê mọi biến thể.
+**No single normalization policy fits every case.** For a protocol where `"Start"` differs from `"start"`, changing case violates requirements. For user input where the system accepts both `"RUN"` and `"run"`, normalizing uniformly before `switch` avoids enumerating every variant.
 
-### 5.2. Locale, Unicode và so khớp văn bản
+### 5.2. Locale, Unicode, and text matching
 
-- `toLowerCase()` **không truyền locale** dựa vào locale mặc định của runtime. Với **lệnh kỹ thuật có quy ước ổn định**, dùng `toLowerCase(Locale.ROOT)` để giảm phụ thuộc môi trường. Với ngôn ngữ tự nhiên hoặc tên riêng, xử lý hoa/thường có thể cần locale cụ thể và quy tắc nghiệp vụ.
-- `strip()` có từ Java 11, dựa trên định nghĩa ký tự trắng của Java; nó không tương đương việc xóa **mọi ký tự Unicode trông giống khoảng trắng**. Nếu input yêu cầu quy tắc Unicode rất cụ thể, cần xác định và kiểm thử danh sách ký tự được chấp nhận.
-- Hai chuỗi nhìn giống nhau có thể có các dạng mã hóa Unicode khác nhau, chẳng hạn ký tự có dấu dựng sẵn và ký tự nền + dấu kết hợp. `String.equals` và `switch(String)` **không tự chuẩn hóa Unicode**. Khi nghiệp vụ cho phép, có thể chuẩn hóa bằng `java.text.Normalizer` trước khi so sánh; nhưng không được thay đổi identifier hay dữ liệu bảo mật một cách tự động.
-- `equalsIgnoreCase` hữu ích trong điều kiện `if` đơn lẻ, nhưng `switch` không có chế độ `case-insensitive`. Khi thiết kế cả bộ điều phối, hãy chuẩn hóa một lần theo chính sách đã chọn và so sánh các nhãn được viết ở cùng dạng.
+- `toLowerCase()` **without a locale** relies on the runtime's default locale. For **technical commands with stable conventions**, use `toLowerCase(Locale.ROOT)` to reduce environment dependence. For natural language or proper names, case handling may require a specific locale and business rules.
+- `strip()` has existed since Java 11 and relies on Java's definition of whitespace characters; it is not equivalent to removing **every Unicode character that looks like whitespace**. If input requires very specific Unicode rules, define and test the accepted character list.
+- Two visually identical strings can have different Unicode encodings, such as a precomposed accented character versus a base character plus combining mark. `String.equals` and `switch(String)` **do not normalize Unicode automatically**. When business rules allow, you can normalize using `java.text.Normalizer` before comparing; however, never automatically alter identifiers or security-sensitive data.
+- `equalsIgnoreCase` is useful in a single `if` condition, but `switch` has no `case-insensitive` mode. When designing an entire dispatcher, normalize once according to the chosen policy and compare labels written in the same canonical form.
 
-**Giới hạn đầu vào:** nếu chuỗi đến từ request, file hay message không tin cậy, hãy kiểm tra null, độ dài, tập ký tự được phép và danh sách lệnh hợp lệ **trước khi** thực hiện hành động. `default` phải có chính sách từ chối hoặc báo lỗi, không âm thầm chọn thao tác có tác dụng phụ.
+**Input bounds:** if a string comes from an untrusted request, file, or message, check for null, length, allowed character set, and valid command list **before** executing actions. `default` must have a rejection or error-reporting policy and never silently pick a side-effecting operation.
 
-## 6. Những lỗi dễ gặp và cách kiểm chứng
+## 6. Common pitfalls and how to verify them
 
-### 6.1. Dùng `==` để so sánh chuỗi
+### 6.1. Using `==` to compare strings
 
-`==` trên đối tượng kiểm tra tham chiếu, không phải hợp đồng so nội dung. `switch(String)` chọn nhánh theo **giá trị nội dung**, kể cả chuỗi được tạo tại runtime; không cần ép dùng `intern()`.
+`==` on objects checks reference identity, not the content-equality contract. `switch(String)` selects branches by **content value**, including strings created at runtime; there is no need to force `intern()`.
 
-### 6.2. Lo ngại hai chuỗi trùng mã băm sẽ chọn nhầm nhánh
+### 6.2. Worrying that two strings with the same hash code will pick the wrong branch
 
-Một số chuỗi có cùng `hashCode()` nhưng khác nội dung. Điều phối bằng `switch(String)` vẫn phân biệt đúng; bộ biên dịch bảo đảm **ngữ nghĩa so khớp chuỗi**, bất kể cách hiện thực. Ta có thể kiểm chứng trực tiếp bằng hai chuỗi `"FB"` và `"Ea"`, là một cặp có hash Java trùng nhau.
+Some strings have the same `hashCode()` but different content. Dispatching with `switch(String)` still distinguishes them accurately; the compiler guarantees **string-matching semantics**, regardless of implementation details. We can verify this directly using `"FB"` and `"Ea"`, a pair with colliding Java hash codes.
 
-Tạo tệp `CollisionDemo.java`:
+Create the file `CollisionDemo.java`:
 
 ```java
 public class CollisionDemo {
@@ -290,94 +290,94 @@ BRANCH_FB
 BRANCH_EA
 ```
 
-Chương trình cho thấy việc trùng hash **không gây trùng nhánh**, và `new String("FB")` vẫn được điều phối như literal có cùng nội dung. Ví dụ chỉ phục vụ kiểm chứng ngữ nghĩa; ứng dụng không cần chủ động tạo `new String(...)` mỗi lần xử lý lệnh.
+The program shows that hash collision **does not cause branch collision**, and `new String("FB")` still dispatches like a literal with the same content. This example only serves to verify semantics; an application does not need to explicitly construct `new String(...)` every time it processes a command.
 
-### 6.3. Quên `break` hoặc xử lý `null`
+### 6.3. Forgetting `break` or `null` handling
 
-Với `switch` statement dùng dấu hai chấm, thiếu `break` là nguyên nhân lỗi rất thực tế khi có các thao tác khác nhau. Chỉ nhóm nhánh khi chủ ý; dùng `return` khi phương thức trả kết quả, hoặc `->` trên JDK mới để tránh fall-through.
+With a colon-style `switch` statement, a missing `break` is a very real source of bugs when branches perform different operations. Group branches only intentionally; use `return` when a method returns a result, or `->` on newer JDKs to avoid fall-through.
 
-Kiểm tra `null` trước khi dùng `switch(String)` truyền thống. Java 21 có khả năng xử lý `case null` trong các dạng `switch` được tăng cường, nhưng cú pháp đó **không tương thích với Java 17 thông thường**; dùng tiền kiểm `null` là cách dễ mang đi giữa các phiên bản.
+Check for `null` before using a traditional `switch(String)`. Java 21 supports `case null` in enhanced `switch` forms, but that syntax **is not compatible with standard Java 17**; using a `null` pre-check is portable across versions.
 
-### 6.4. Tin rằng `case` hỗ trợ biến hoặc điều kiện động
+### 6.4. Believing `case` supports variables or dynamic conditions
 
-Đoạn sau là **ý tưởng không hợp lệ trong `switch(String)`**:
+The following is an **invalid idea in `switch(String)`**:
 
 ```java
-// Không biên dịch nếu allowedCommand chỉ được xác định lúc runtime.
+// Does not compile if allowedCommand is only determined at runtime.
 // case allowedCommand: ...
 // case command.startsWith("start"): ...
 ```
 
-Đây là **minh họa cú pháp sai dưới dạng comment**. Nhãn `case` cho `String` phải là hằng theo quy tắc ngôn ngữ, không phải kết quả của một phép kiểm tra động. Khi cần điều kiện như `startsWith` hoặc `matches`, dùng `if/else if` hoặc bộ phân tích input chuyên dụng trước khi điều phối.
+This is an **illustration of invalid syntax in comments**. A `case` label for `String` must be a compile-time constant according to language rules, not the result of a dynamic check. When conditions like `startsWith` or `matches` are needed, use `if/else if` or a dedicated input parser before dispatching.
 
-### 6.5. Cho `default` gọi nhầm hành động nguy hiểm
+### 6.5. Letting `default` accidentally invoke a dangerous action
 
-`default` nghĩa là **không khớp lệnh nào**, không có nghĩa “thao tác mặc định luôn an toàn”. Ví dụ lệnh không biết không nên tự chuyển thành `"delete"`, `"approve"` hay một quyền truy cập cao hơn. Hãy biểu diễn kết quả không hợp lệ rõ ràng: trả kiểu `UNKNOWN`, `Optional.empty()` hoặc ném exception phù hợp với API và để tầng gọi quyết định phản hồi.
+`default` means **no command matched**, not "an always-safe default operation". For example, an unknown command should never silently fall back to `"delete"`, `"approve"`, or elevated privileges. Represent invalid results explicitly: return an `UNKNOWN` type, `Optional.empty()`, or throw an exception appropriate to the API, letting the caller decide the response.
 
-## 7. Thiết kế bộ điều phối dễ mở rộng và kiểm thử
+## 7. Designing an extensible and testable dispatcher
 
-Một bộ điều phối tốt có thể tách thành ba bước:
+A well-structured dispatcher can be separated into three steps:
 
-1. **Parse/validate:** nhận chuỗi và quyết định có hợp lệ không; áp dụng đúng chính sách khoảng trắng/chữ hoa-thường.
-2. **Route:** ánh xạ giá trị hợp lệ đến loại lệnh hoặc hành động. Đây là phần `switch` thực hiện rõ nhất.
-3. **Execute:** thực hiện hành động nghiệp vụ, kiểm tra quyền và xử lý ngoại lệ ở đúng tầng.
+1. **Parse/validate:** accept the string and decide whether it is valid; apply the exact whitespace/case policy.
+2. **Route:** map the valid value to a command type or action. This is where `switch` excels.
+3. **Execute:** perform business actions, check permissions, and handle exceptions at the proper layer.
 
-Ví dụ: API nhận tên thao tác `"download"`. Bộ điều phối có thể trả mã lệnh `DOWNLOAD` nhưng **quyền tải dữ liệu vẫn phải kiểm tra ở bước thực thi**. Việc input khớp một `case` không chứng minh caller được phép chạy lệnh đó. Đừng trộn logic phân quyền vào thao tác chuẩn hóa chữ hoặc dùng nhãn nhánh làm cơ chế bảo vệ duy nhất.
+Example: an API receives the operation name `"download"`. The dispatcher may return the command code `DOWNLOAD`, but **download permissions must still be checked in the execution step**. Matching a `case` does not prove the caller is authorized to run that command. Do not mix authorization logic into case normalization or rely on branch labels as the sole protection mechanism.
 
-### 7.1. Chọn `switch`, `if/else`, `enum` hay `Map`
+### 7.1. Choosing `switch`, `if/else`, `enum`, or `Map`
 
-| Công cụ | Nên dùng khi | Cẩn thận |
+| Tool | Use When | Watch Out For |
 | --- | --- | --- |
-| `switch(String)` | Tập lệnh hằng, ít nhánh, mỗi nhánh có hành vi rõ | Null, case-sensitive, `default`, fall-through của statement |
-| `switch expression` | Viết mới trên JDK 17+; ánh xạ chuỗi thành kết quả có kiểu | Phải cung cấp giá trị cho trường hợp không khớp |
-| `if/else if` | Điều kiện động, tiền tố, khoảng giá trị hoặc cần các phép kiểm tra khác | Thứ tự điều kiện quan trọng; tránh biểu thức chồng lấn khó hiểu |
-| `enum` | Tập trạng thái/nghiệp vụ cố định và được dùng nhiều chỗ trong mã | Parse chuỗi bên ngoài một lần, không để chuỗi tùy ý len vào lõi domain |
-| `Map<String, Handler>` | Có nhiều handler độc lập, cần tra cứu/đăng ký động | Quản lý handler thiếu, side effects, vòng đời và quyền truy cập rõ ràng |
+| `switch(String)` | Constant command set, few branches, clear behavior per branch | Nulls, case sensitivity, `default`, statement fall-through |
+| `switch expression` | New code on JDK 17+; mapping a string to a typed result | Must provide a value for unmatched cases |
+| `if/else if` | Dynamic conditions, prefixes, value ranges, or other predicates | Condition order matters; avoid confusing overlapping expressions |
+| `enum` | Fixed set of domain states/types used across multiple places in code | Parse external strings once; do not let arbitrary strings leak into domain core |
+| `Map<String, Handler>` | Many independent handlers needing dynamic lookup/registration | Missing-handler handling, side effects, lifecycle, and clear authorization |
 
-Nếu ứng dụng chỉ có 3–8 lệnh rõ ràng, `switch` thường dễ hiểu nhất. Nếu danh sách lên hàng trăm lệnh và mỗi lệnh có handler riêng, có thể chuyển phần dispatch sang bảng đăng ký có kiểm soát. Nếu logic thay đổi theo tiền tố hoặc biểu thức chính quy, hãy phân tích cú pháp trước rồi điều phối **kết quả parse** thay vì dùng nhiều nhánh `switch` không phù hợp.
+If the application has only 3–8 clear commands, `switch` is usually the easiest to understand. If the list grows to hundreds of commands and each has its own handler, you can move dispatch to a controlled registry. If logic varies by prefix or regular expression, parse first and then dispatch on the **parsed result** instead of forcing `switch` into inappropriate branches.
 
-### 7.2. Định nghĩa giá trị trả về và lỗi thống nhất
+### 7.2. Defining consistent return values and errors
 
-Tránh trả về nhiều chuỗi “gần giống” như `"Unknown"`, `"UNKNOWN"`, `"Invalid command"` mà caller phải suy đoán. Trong ứng dụng lớn, cân nhắc kiểu kết quả như `enum CommandType`, `record DispatchResult` (Java 16+) hoặc loại lỗi riêng. Khi input là chuỗi từ bên ngoài, không lưu toàn bộ dữ liệu nhạy cảm vào log lỗi; log nên phản ánh loại lỗi và metadata cần thiết.
+Avoid returning multiple "near-identical" strings like `"Unknown"`, `"UNKNOWN"`, and `"Invalid command"` that force callers to guess. In larger applications, consider result types like `enum CommandType`, `record DispatchResult` (Java 16+), or dedicated error types. When input is an external string, do not log full sensitive payloads in error logs; logs should reflect error categories and necessary metadata.
 
-Nếu phương thức chỉ **phân loại lệnh**, không nên gọi mạng/xóa dữ liệu ngay trong `switch`: kiểm thử bộ phân loại có thể xác minh đầu ra độc lập. Khi lệnh có tác dụng phụ, đặt handler ở bước sau và kiểm soát xử lý lỗi theo nghiệp vụ.
+If a method only **classifies commands**, do not make network calls or delete data directly inside `switch`: tests for the classifier can verify outputs independently. When commands have side effects, place handlers in a later step and control error handling according to business logic.
 
-## 8. Kiểm thử các nhánh quan trọng
+## 8. Testing critical branches
 
-Một bộ điều phối chuỗi cần được kiểm tra theo **các lớp đầu vào** thay vì chỉ chạy thử trường hợp đúng:
+A string dispatcher should be tested by **input equivalence classes** rather than just running happy-path cases:
 
-| Trường hợp kiểm thử | Dữ liệu ví dụ | Điều phải xác nhận |
+| Test Case | Example Data | What Must Be Verified |
 | --- | --- | --- |
-| Nhánh hợp lệ | `"start"` | Đúng kết quả `RUNNING` |
-| Bí danh | `"run"` | Chung kết quả với `"start"` |
-| Khác chữ hoa/thường nếu được cho phép | `"Stop"` | Chuẩn hóa và chọn đúng nhánh |
-| Khoảng trắng biên nếu được cho phép | `" RUN "` | Không thành `UNKNOWN` |
-| Không hợp lệ | `"delete"` | Từ chối, không chạy tác vụ khác |
-| Chuỗi rỗng/blank | `""`, `" "` | Trả đúng lỗi đầu vào |
-| Giá trị `null` | `null` | Không phát sinh `NullPointerException` ngoài hợp đồng |
-| Chuỗi mới có cùng nội dung | `new String("stop")` | Chọn cùng nhánh như literal |
-| Chuỗi khác nhưng trùng hash | `"FB"` và `"Ea"` | Không bị chọn sai nhánh |
-| Unicode/locale (nếu có trong hợp đồng) | Giá trị có dấu hoặc ký tự đặc biệt | Chuẩn hóa đúng chính sách, không dựa locale máy |
+| Valid branch | `"start"` | Correct result `RUNNING` |
+| Alias | `"run"` | Same result as `"start"` |
+| Different case if allowed | `"Stop"` | Normalized and selects the right branch |
+| Boundary whitespace if allowed | `" RUN "` | Does not become `UNKNOWN` |
+| Invalid | `"delete"` | Rejected without running other tasks |
+| Empty/blank string | `""`, `" "` | Returns the right input error |
+| `null` value | `null` | Does not throw an unexpected `NullPointerException` |
+| New string with same content | `new String("stop")` | Selects the same branch as the literal |
+| Different strings with colliding hash | `"FB"` and `"Ea"` | Does not select the wrong branch |
+| Unicode/locale (if in contract) | Accented values or special characters | Normalized per policy, independent of machine locale |
 
-Nên kiểm thử cả kết quả và **tác dụng phụ**: lệnh lạ không gọi handler, caller không có quyền bị từ chối dù tên lệnh hợp lệ, và dữ liệu không được xử lý nhiều lần vì fall-through. Với `switch expression`, kiểm thử nhánh `default` vẫn cần thiết vì lập trình viên có thể định nghĩa chính sách trả lỗi sai.
+You should test both the return value and **side effects**: unknown commands invoke no handlers, unauthorized callers are rejected even for valid command names, and data is not processed multiple times due to fall-through. Even with `switch expression`, testing the `default` branch remains necessary because developers might still define the wrong error-return policy.
 
-## 9. Bài thực hành
+## 9. Practice exercises
 
-**Bài 1 — Bộ điều phối chế độ đọc:** viết `static String mode(String raw)` nhận `"view"`, `"read"`, `"edit"` và trả `"READ_ONLY"` hoặc `"READ_WRITE"`. Hỗ trợ bí danh `"view"`/`"read"`, chuẩn hóa theo chính sách đã công bố, trả lỗi cho `null`, rỗng và lệnh khác. Cài đặt bằng `switch(String)` statement và dùng `return` tại mỗi nhánh.
+**Exercise 1 — Read-mode dispatcher:** write `static String mode(String raw)` accepting `"view"`, `"read"`, `"edit"` and returning `"READ_ONLY"` or `"READ_WRITE"`. Support `"view"`/`"read"` as aliases, normalize per a documented policy, and return errors for `null`, empty, and other commands. Implement with a `switch(String)` statement using `return` in each branch.
 
-**Bài 2 — Chuyển sang switch expression:** viết lại bài 1 trên JDK 17+, dùng `case "view", "read" ->`. So sánh số vị trí cần `break` và tính rõ ràng của nhánh `default`; xác nhận cùng kết quả trên toàn bộ bộ test.
+**Exercise 2 — Convert to switch expression:** rewrite Exercise 1 on JDK 17+, using `case "view", "read" ->`. Compare the number of places needing `break` and the clarity of `default`; verify identical results across the entire test suite.
 
-**Bài 3 — Tránh side effects:** thêm handler giả (ví dụ một biến đếm số lần gọi) và bảo đảm chỉ lệnh hợp lệ làm biến đếm tăng. Trường hợp `null` hoặc lệnh lạ phải không gọi bất kỳ handler nào.
+**Exercise 3 — Avoid side effects:** add a fake handler (for example, a call counter) and ensure only valid commands increment the counter. Cases with `null` or unknown commands must not invoke any handler.
 
-**Bài 4 — Chính sách chuẩn hóa:** viết hai phiên bản: một bộ điều phối khớp chính xác, một bộ cho phép `strip` và `Locale.ROOT`. Thử `"RUN"`, `" run "` và `"run"`; giải thích vì sao ba chuỗi là khác nhau với so khớp chính xác nhưng có thể thành cùng lệnh theo chính sách thứ hai. Không tự mở rộng chuẩn hóa sang khóa bảo mật hoặc dữ liệu đã ký.
+**Exercise 4 — Normalization policy:** write two versions: an exact-match dispatcher and one allowing `strip` and `Locale.ROOT`. Test `"RUN"`, `" run "`, and `"run"`; explain why the three strings differ under exact matching yet can become the same command under the second policy. Do not extend normalization to security keys or signed data.
 
-**Bài 5 — Mã băm trùng nhau:** chạy `CollisionDemo` và giải thích tại sao `"FB"` và `"Ea"` cùng hash mà vẫn vào hai nhánh khác nhau. Nêu điểm khác giữa `switch(String)` và so sánh bằng `==`.
+**Exercise 5 — Colliding hash codes:** run `CollisionDemo` and explain why `"FB"` and `"Ea"` have the same hash yet enter two different branches. State the difference between `switch(String)` and comparison with `==`.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **Java 7** cho phép `switch` nhận `String`, tính năng này vẫn còn giá trị và được hỗ trợ hiện nay.
-- `case` so khớp **nội dung String chính xác**, phân biệt hoa/thường, và dùng nhãn hằng ở thời điểm biên dịch. Không tự chuẩn hóa input.
-- **Kiểm tra `null`, chuỗi rỗng, lệnh ngoài tập cho phép** trước khi thực hiện hành động. Thiết kế `default` có chủ đích.
-- Khi dùng dạng statement với dấu hai chấm, hiểu **fall-through** và kết thúc nhánh đúng bằng `break`/`return`. Với JDK 17+, `switch expression` dùng `->` thường phù hợp cho ánh xạ giá trị.
-- **Tách parse → route → execute** để bộ điều phối dễ kiểm thử, dễ mở rộng và không đánh đồng tên lệnh hợp lệ với quyền thực thi.
-- Chọn `switch` khi **tập giá trị hữu hạn, rõ ràng**; chọn `if`/parser hoặc `Map`/`enum` nếu bản chất điều phối đòi hỏi điều kiện hay kiến trúc khác.
+- **Java 7** enabled `switch` on `String`, a feature that remains valuable and supported today.
+- `case` matches **exact String content**, is case-sensitive, and uses compile-time constant labels. It does not normalize input automatically.
+- **Check `null`, empty strings, and out-of-set commands** before executing actions. Design `default` intentionally.
+- When using the colon statement form, understand **fall-through** and end branches properly with `break`/`return`. On JDK 17+, `switch expression` with `->` is often suitable for value mapping.
+- **Separate parse → route → execute** so the dispatcher is easy to test, easy to extend, and does not conflate valid command names with execution permissions.
+- Choose `switch` when **the value set is finite and clear**; choose `if`/parsers or `Map`/`enum` when the nature of the dispatch requires other conditions or architecture.

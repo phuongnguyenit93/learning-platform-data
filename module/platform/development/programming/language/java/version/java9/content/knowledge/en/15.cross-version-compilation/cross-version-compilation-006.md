@@ -1,28 +1,28 @@
-# Phối hợp `--release` với `module-info` và JAR đa phiên bản
+# Combining `--release` with `module-info` and Multi-Release JARs
 
-Java 9 đưa vào ba khả năng thường được dùng cùng nhau khi phát hành thư viện Java: biên dịch theo một phiên bản Java cụ thể bằng `javac --release`, khai báo module bằng `module-info.java`, và đóng gói nhiều bản triển khai của cùng một lớp trong Multi-Release JAR (MRJAR). Khi phối hợp đúng, một JAR có thể giữ API và module ổn định ở mức nền, đồng thời chọn phần triển khai phù hợp với phiên bản JVM đang chạy.
+Java 9 introduced three capabilities often used together when publishing Java libraries: compiling for a specific Java version with `javac --release`, declaring modules with `module-info.java`, and packaging multiple implementations of the same class inside a Multi-Release JAR (MRJAR). When properly combined, a single JAR can keep its baseline API and module boundaries stable while selecting the implementation suited to the running JVM version.
 
-Ví dụ dưới đây lấy Java 9 làm mức nền để minh họa các tính năng được giới thiệu ở Java 9, sau đó bổ sung bản triển khai tối ưu cho Java 17 trở lên. Trong dự án thực tế, hãy chọn mức nền theo các runtime mà sản phẩm còn cam kết hỗ trợ.
+The example below uses Java 9 as the baseline to illustrate features introduced in Java 9, and then adds an optimized implementation for Java 17 and later. In real projects, choose the baseline according to the runtimes the product commits to support.
 
-## 1. Ba thành phần giải quyết ba vấn đề khác nhau
+## 1. Three Components Solving Three Different Problems
 
-| Thành phần | Vai trò | Điều cần kiểm soát |
+| Component | Role | What Needs to Be Controlled |
 |---|---|---|
-| `javac --release N` | Biên dịch mã nguồn cho Java SE release N | Cú pháp ngôn ngữ, phiên bản bytecode và tập API Java SE được phép sử dụng |
-| `module-info.java` | Khai báo module và ranh giới truy cập | Tên module, `requires`, `exports`, `opens`, `uses`, `provides` |
-| Multi-Release JAR | Lưu lớp hoặc tài nguyên thay thế theo phiên bản Java | Manifest, thư mục `META-INF/versions/N` và quy tắc chọn entry lúc chạy |
+| `javac --release N` | Compiles source code for Java SE release N | Language syntax, bytecode version, and permitted Java SE API surface |
+| `module-info.java` | Declares modules and access boundaries | Module name, `requires`, `exports`, `opens`, `uses`, `provides` |
+| Multi-Release JAR | Stores alternate classes or resources per Java version | Manifest, `META-INF/versions/N` directories, and runtime entry selection rules |
 
-### `--release` kiểm soát cả ngôn ngữ, bytecode và API
+### `--release` Controls Language, Bytecode, and APIs
 
-Khi chạy bằng JDK mới, `javac --release 9` yêu cầu compiler biên dịch theo Java 9: chỉ dùng cú pháp được Java 9 hỗ trợ, tạo bytecode tương thích với Java 9 và kiểm tra lời gọi API theo API Java SE của release 9. Tương tự, `--release 17` tạo đầu ra hướng tới Java 17.
+When invoked from a newer JDK, `javac --release 9` tells the compiler to compile for Java 9: use only syntax supported by Java 9, produce Java 9-compatible bytecode, and validate API calls against Java SE 9 APIs. Similarly, `--release 17` produces output targeting Java 17.
 
-Điểm quan trọng là `--release` kiểm tra cả bề mặt API. Chỉ dùng `-source` và `-target` trên JDK mới có thể vẫn cho phép mã nguồn tham chiếu API mới hơn mức runtime đích có, dẫn đến lỗi khi chạy. Vì vậy, khi cần phát hành cho một release cụ thể, ưu tiên `--release`.
+Crucially, `--release` checks the API surface as well. Using only `-source` and `-target` on a newer JDK can still allow source code to reference APIs newer than what the target runtime has, causing failures at runtime. Therefore, prefer `--release` when releasing for a specific version.
 
-`--release` là tùy chọn của compiler. Nó không chạy chương trình, không đóng gói JAR và không tự làm cho thư viện phụ thuộc tương thích với runtime đích. Các dependency cũng cần có bytecode và API phù hợp.
+`--release` is a compiler option. It does not run the program, does not package JARs, and does not automatically make dependent libraries compatible with the target runtime. Dependencies must also have appropriate bytecode and APIs.
 
-### `module-info.java` mô tả module
+### `module-info.java` Describes the Module
 
-Một module có tên cần descriptor `module-info.java`. Ví dụ:
+A named module requires a `module-info.java` descriptor. For example:
 
 ```java
 module com.acme.greetings {
@@ -30,13 +30,13 @@ module com.acme.greetings {
 }
 ```
 
-`exports` cho phép module khác truy cập các kiểu public trong package được nêu. `requires` khai báo module phụ thuộc; `opens` điều khiển truy cập reflective; `uses` và `provides` mô tả điểm mở rộng qua ServiceLoader.
+`exports` allows other modules to access public types in the listed package. `requires` declares module dependencies; `opens` controls reflective access; `uses` and `provides` describe extension points via `ServiceLoader`.
 
-Với JAR có Java 9 là mức nền, biên dịch descriptor cùng source set nền bằng `--release 9`. File `module-info.class` được đặt ở gốc JAR. Khi chạy trên module path, JVM nhận diện JAR này là named module.
+For a JAR with Java 9 as its baseline, compile the descriptor alongside the baseline source set using `--release 9`. The `module-info.class` file is placed at the JAR root. When run on the module path, the JVM recognizes this JAR as a named module.
 
-### Multi-Release JAR chọn lớp theo JVM
+### Multi-Release JAR Selects Classes Based on the JVM
 
-MRJAR chứa lớp nền ở đường dẫn thông thường và các lớp thay thế trong `META-INF/versions/<N>/`. Manifest phải có thuộc tính:
+An MRJAR stores baseline classes at the standard paths and alternate classes under `META-INF/versions/<N>/`. The manifest must contain the attribute:
 
 ```text
 Manifest-Version: 1.0
@@ -44,13 +44,13 @@ Multi-Release: true
 
 ```
 
-Ví dụ, entry `META-INF/versions/17/com/acme/greetings/Greeting.class` thay thế entry nền `com/acme/greetings/Greeting.class` trên JVM Java 17 trở lên. JVM chọn thư mục có số phiên bản cao nhất không vượt quá feature version của runtime. Runtime thấp hơn tiếp tục dùng lớp nền.
+For example, the entry `META-INF/versions/17/com/acme/greetings/Greeting.class` overrides the baseline entry `com/acme/greetings/Greeting.class` on a Java 17+ JVM. The JVM selects the directory with the highest version number that does not exceed the runtime's feature version. Older runtimes continue using the baseline class.
 
-Nếu thiếu `Multi-Release: true`, các entry trong `META-INF/versions` không được xử lý như lớp thay thế của MRJAR.
+If `Multi-Release: true` is missing, entries inside `META-INF/versions` are not treated as MRJAR overrides.
 
-## 2. Cấu trúc source set mẫu
+## 2. Sample Source Set Layout
 
-Ta giữ module descriptor và lớp nền trong source set Java 9, rồi cung cấp một bản triển khai khác của cùng lớp cho Java 17:
+We keep the module descriptor and baseline class in the Java 9 source set, and provide an alternate implementation of the same class for Java 17:
 
 ```text
 src/
@@ -66,7 +66,7 @@ build/
   MANIFEST.MF
 ```
 
-Nội dung `src/base/module-info.java`:
+Contents of `src/base/module-info.java`:
 
 ```java
 module com.acme.greetings {
@@ -74,7 +74,7 @@ module com.acme.greetings {
 }
 ```
 
-Lớp nền `src/base/com/acme/greetings/Greeting.java` dùng API có từ Java 9:
+The baseline class `src/base/com/acme/greetings/Greeting.java` uses APIs available since Java 9:
 
 ```java
 package com.acme.greetings;
@@ -94,7 +94,7 @@ public final class Greeting {
 }
 ```
 
-Bản thay thế `src/java17/com/acme/greetings/Greeting.java` giữ nguyên tên lớp và API public, nhưng dùng text block của Java 17:
+The alternate implementation `src/java17/com/acme/greetings/Greeting.java` preserves the same class name and public API, while using a Java 17 text block:
 
 ```java
 package com.acme.greetings;
@@ -116,34 +116,34 @@ public final class Greeting {
 }
 ```
 
-Hai source file cùng tạo ra binary name `com.acme.greetings.Greeting`. Khi chạy trên Java 9 đến Java 16, JVM dùng lớp nền. Từ Java 17 trở lên, JVM chọn lớp trong thư mục phiên bản 17. Module descriptor ở gốc vẫn xác định tên module và package được export.
+Both source files produce the same binary name `com.acme.greetings.Greeting`. When running on Java 9 through Java 16, the JVM uses the baseline class. From Java 17 onward, the JVM selects the class in version directory 17. The module descriptor at the root continues to define the module name and exported packages.
 
-## 3. Biên dịch từng source set bằng đúng release
+## 3. Compiling Each Source Set with the Right Release
 
-Giả sử các thư mục output đã được tạo. Biên dịch module descriptor và mã nền:
+Assuming the output directories have been created, compile the module descriptor and baseline code:
 
 ```bash
 javac --release 9 -d build/base src/base/module-info.java src/base/com/acme/greetings/Greeting.java
 ```
 
-Biên dịch lớp thay thế:
+Compile the alternate class:
 
 ```bash
 javac --release 17 -d build/versions/17 src/java17/com/acme/greetings/Greeting.java
 ```
 
-Hai lệnh dùng cùng một compiler nhưng có hai hợp đồng biên dịch khác nhau:
+Both commands use the same compiler but enforce two different compilation contracts:
 
-- Output trong `build/base` chỉ dùng cú pháp và API Java 9, phù hợp với mức nền của JAR.
-- Output trong `build/versions/17` được phép dùng cú pháp và API Java 17. JVM cũ hơn Java 17 sẽ không chọn entry này.
-- `module-info.class` được tạo cùng output nền, nên nằm ở gốc JAR sau khi đóng gói.
-- Lớp thay thế phải giữ binary name và API public tương thích với lớp nền. Nếu source set thay thế cần các lớp dùng chung khác, cấu hình class path hoặc module path của bước biên dịch để compiler nhìn thấy đúng các kiểu đó.
+- Output in `build/base` uses only Java 9 syntax and APIs, matching the JAR's baseline.
+- Output in `build/versions/17` is allowed to use Java 17 syntax and APIs. JVMs older than Java 17 will not select this entry.
+- `module-info.class` is produced alongside the baseline output, so it resides at the JAR root once packaged.
+- The alternate class must maintain a binary name and public API compatible with the baseline class. If the alternate source set needs other shared classes, configure the compilation classpath or module path so the compiler sees those types.
 
-Không biên dịch mọi source set bằng mặc định của JDK đang cài. Nếu dùng JDK 24 mà bỏ `--release 17`, lớp thay thế có thể được tạo với bytecode Java 24 và không chạy được trên Java 17.
+Do not compile all source sets using the installed JDK's default. If running JDK 24 without `--release 17`, the alternate class could be built with Java 24 bytecode and fail to run on Java 17.
 
-## 4. Đóng gói thành Multi-Release JAR
+## 4. Packaging into a Multi-Release JAR
 
-Tạo file `build/MANIFEST.MF` với nội dung:
+Create `build/MANIFEST.MF` with the following contents:
 
 ```text
 Manifest-Version: 1.0
@@ -151,15 +151,15 @@ Multi-Release: true
 
 ```
 
-Sau đó đóng gói output nền trước, rồi đến output phiên bản 17:
+Then package the baseline output first, followed by the version 17 output:
 
 ```bash
 jar --create --file build/greetings.jar --manifest build/MANIFEST.MF -C build/base . --release 17 -C build/versions/17 .
 ```
 
-Trong lệnh của JAR tool, `--release 17` đặt các file theo sau vào `META-INF/versions/17/`. Tùy chọn này chỉ sắp xếp entry khi đóng gói; nó không biên dịch source và khác với `javac --release 17`.
+In the JAR tool command, `--release 17` places the subsequent files into `META-INF/versions/17/`. This option only organizes entries during packaging; it does not compile source code and differs from `javac --release 17`.
 
-Các entry chính trong JAR sẽ có dạng:
+The main entries in the JAR will look like:
 
 ```text
 META-INF/MANIFEST.MF
@@ -168,62 +168,62 @@ com/acme/greetings/Greeting.class
 META-INF/versions/17/com/acme/greetings/Greeting.class
 ```
 
-Thứ tự tham số có ý nghĩa: `-C build/base .` thêm file nền ở gốc; `--release 17` áp dụng cho các file được thêm sau nó. Nếu đặt `--release 17` trước output nền, các file nền cũng có thể bị đưa nhầm vào thư mục phiên bản.
+Argument order matters: `-C build/base .` adds baseline files at the root; `--release 17` applies to files added after it. Placing `--release 17` before the baseline output would erroneously put baseline files into the version directory.
 
-## 5. Kiểm tra module, cấu trúc JAR và hành vi runtime
+## 5. Verifying the Module, JAR Structure, and Runtime Behavior
 
-Kiểm tra danh sách entry:
+Inspect the entry list:
 
 ```bash
 jar --list --file build/greetings.jar
 ```
 
-Kiểm tra module descriptor ở gốc:
+Inspect the module descriptor at the root:
 
 ```bash
 jar --describe-module --file build/greetings.jar
 ```
 
-Kết quả cần nhận diện module `com.acme.greetings` và package `com.acme.greetings` được export.
+The output should identify module `com.acme.greetings` and exported package `com.acme.greetings`.
 
-Dùng JAR tool kiểm tra tính nhất quán của API public giữa các phiên bản:
+Use the JAR tool to validate public API consistency across versions:
 
 ```bash
 jar --validate --file build/greetings.jar
 ```
 
-Lệnh này giúp phát hiện khác biệt API public giữa các lớp ở những release khác nhau trong MRJAR. Nó không thay thế kiểm thử hành vi, kiểm thử tích hợp hoặc kiểm tra dependency.
+This command detects public API differences between classes across different releases within an MRJAR. It does not replace behavioral testing, integration testing, or dependency checks.
 
-Chạy module trên module path:
+Run the module on the module path:
 
 ```bash
 java --module-path build/greetings.jar --module com.acme.greetings/com.acme.greetings.Greeting
 ```
 
-Kết quả mong đợi:
+Expected output:
 
-- Java 9 đến Java 16: `Java 9 base`.
-- Java 17 trở lên: `Java 17+ implementation`.
+- Java 9 through Java 16: `Java 9 base`.
+- Java 17 and later: `Java 17+ implementation`.
 
-Nên chạy kiểm thử trên từng runtime mà sản phẩm cam kết hỗ trợ. Việc biên dịch thành công bằng `--release` không chứng minh mọi dependency, cấu hình module hoặc hành vi lúc chạy đều tương thích.
+Run tests on each runtime the product commits to support. Compiling cleanly with `--release` does not prove that every dependency, module configuration, or runtime behavior is compatible.
 
-## 6. Những lỗi thường gặp
+## 6. Common Mistakes
 
-1. **Chỉ dùng `-source` và `-target`:** mã nguồn vẫn có thể tham chiếu API mới hơn runtime đích. Dùng `--release` để khóa cả API Java SE.
-2. **Dùng một release cho mọi source set:** lớp thay thế không thể dùng API mới nếu vẫn biên dịch bằng release nền; ngược lại, biên dịch nền bằng release quá mới làm mất khả năng chạy trên runtime tối thiểu.
-3. **Quên `Multi-Release: true`:** JVM không chọn lớp trong `META-INF/versions` như một entry thay thế.
-4. **Đặt sai đường dẫn hoặc thứ tự tham số của `jar`:** lớp thay thế phải nằm dưới `META-INF/versions/N`; `jar --release N` chỉ áp dụng cho các file theo sau.
-5. **Thay đổi API public giữa các bản:** mã gọi có thể gặp lỗi liên kết như `NoSuchMethodError` tùy runtime. Giữ hợp đồng public tương thích và chạy `jar --validate`.
-6. **Quên module descriptor:** một JAR có lớp trong `META-INF/versions` không tự trở thành named module. Với cấu hình Java 9 làm mức nền, descriptor phải được biên dịch và đặt ở gốc JAR.
-7. **Cho rằng `--release` kiểm soát dependency:** tùy chọn này áp dụng cho source set đang biên dịch. Hãy kiểm tra riêng bytecode và yêu cầu runtime của các thư viện được đóng gói.
+1. **Using only `-source` and `-target`:** source code can still reference APIs newer than the target runtime. Use `--release` to lock the Java SE APIs too.
+2. **Using one release for all source sets:** alternate classes cannot use newer APIs if still compiled with the baseline release; conversely, compiling the baseline with too new a release breaks compatibility on the minimum runtime.
+3. **Forgetting `Multi-Release: true`:** the JVM does not treat classes inside `META-INF/versions` as alternate overrides.
+4. **Wrong path or `jar` argument order:** alternate classes must sit under `META-INF/versions/N`; `jar --release N` applies only to the files that follow it.
+5. **Changing the public API across versions:** callers may encounter linkage errors such as `NoSuchMethodError` depending on the runtime. Keep the public contract compatible and run `jar --validate`.
+6. **Forgetting the module descriptor:** a JAR containing classes in `META-INF/versions` does not automatically become a named module. With Java 9 as the baseline, the descriptor must be compiled and placed at the JAR root.
+7. **Assuming `--release` governs dependencies:** this option applies to the source set being compiled. Check the bytecode and runtime requirements of packaged libraries separately.
 
-## 7. Quy tắc thiết kế khi phát hành
+## 7. Design Rules When Releasing
 
-- Chọn một mức Java nền rõ ràng và biên dịch toàn bộ source set nền bằng `javac --release <base>`.
-- Đặt `module-info.java` trong source set nền; giữ module name, exports và ranh giới module ổn định giữa các bản triển khai.
-- Mỗi source set thay thế phải được biên dịch bằng release tương ứng với thư mục `META-INF/versions/N`.
-- Giữ binary name và API public tương thích giữa lớp nền và lớp thay thế. Nếu thay đổi package export, service provider hoặc quyền reflective, phải rà soát lại module descriptor.
-- Bật `Multi-Release: true`, kiểm tra entry bằng `jar --list`, descriptor bằng `jar --describe-module` và API bằng `jar --validate`.
-- Chạy test trên từng runtime được hỗ trợ, bao gồm cả đường chạy module path và các tính năng chỉ có ở source set thay thế.
+- Choose a clear Java baseline and compile the entire baseline source set with `javac --release <base>`.
+- Place `module-info.java` in the baseline source set; keep module name, exports, and module boundaries stable across implementations.
+- Each alternate source set must be compiled with the release corresponding to its `META-INF/versions/N` directory.
+- Keep the binary name and public API compatible between the baseline and alternate classes. If changing exported packages, service providers, or reflective access, review the module descriptor.
+- Enable `Multi-Release: true`, inspect entries with `jar --list`, the descriptor with `jar --describe-module`, and APIs with `jar --validate`.
+- Run tests on every supported runtime, including the module path execution flow and features present only in alternate source sets.
 
-Khi tách đúng ba trách nhiệm — `--release` cho hợp đồng biên dịch, `module-info` cho ranh giới module và MRJAR cho lựa chọn entry theo runtime — một artifact có thể phục vụ nhiều phiên bản JVM mà vẫn giữ được cấu trúc module và API có thể kiểm tra.
+When these three responsibilities are cleanly separated—`--release` for the compilation contract, `module-info` for module boundaries, and MRJAR for runtime entry selection—a single artifact can serve multiple JVM versions while retaining verifiable module structure and APIs.

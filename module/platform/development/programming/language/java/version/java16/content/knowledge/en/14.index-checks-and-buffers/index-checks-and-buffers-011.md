@@ -1,18 +1,18 @@
-# Bulk put trên CharBuffer, ShortBuffer và IntBuffer
+# Bulk Put on CharBuffer, ShortBuffer, and IntBuffer
 
-Java 16 bổ sung một overload bulk put tuyệt đối để sao chép một đoạn dữ liệu trực tiếp từ buffer nguồn sang buffer đích. Overload này có trên `CharBuffer`, `ShortBuffer` và `IntBuffer`:
+Java 16 added an absolute bulk put overload to copy a slice of data directly from a source buffer to a destination buffer. This overload is available on `CharBuffer`, `ShortBuffer`, and `IntBuffer`:
 
 ```java
 destination.put(index, source, offset, length);
 ```
 
-Phương thức ghi `length` phần tử từ `source`, bắt đầu tại `offset`, vào `destination` bắt đầu tại `index`. Điểm đáng chú ý là **position của cả hai buffer đều không thay đổi**. Điều này hữu ích khi cần ghi vào một vùng đã xác định mà vẫn giữ nguyên trạng thái đọc/ghi tuần tự của các buffer.
+The method writes `length` elements from `source`, starting at `offset`, into `destination` starting at `index`. Notably, **the position of neither buffer changes**. This is useful when writing into a specified region while preserving the sequential read/write state of both buffers.
 
-Đây là overload buffer-to-buffer tuyệt đối được bổ sung từ Java 16. Các overload bulk put từ array và các thao tác relative put đã tồn tại ở những phiên bản trước; không nên nhầm chúng với API mới này.
+This is the absolute buffer-to-buffer overload added in Java 16. Array-based bulk put overloads and relative put operations existed in earlier versions; do not confuse them with this new API.
 
-## 1. Bulk put là gì?
+## 1. What Is Bulk Put?
 
-Bulk put là thao tác ghi nhiều phần tử trong một lần gọi. Thay vì lặp từng phần tử:
+Bulk put is an operation that writes multiple elements in a single call. Instead of looping element by element:
 
 ```java
 for (int i = 0; i < length; i++) {
@@ -20,27 +20,27 @@ for (int i = 0; i < length; i++) {
 }
 ```
 
-có thể dùng một lời gọi:
+you can use a single call:
 
 ```java
 destination.put(destinationIndex, source, sourceOffset, length);
 ```
 
-Hai cách có cùng mục tiêu sao chép một đoạn phần tử. Bulk put kiểm tra tính hợp lệ của các tham số và có thể được triển khai hiệu quả hơn vòng lặp thủ công.
+Both approaches share the goal of copying a slice of elements. Bulk put validates parameters upfront and can be implemented more efficiently than a manual loop.
 
-Các buffer được đề cập là buffer kiểu nguyên thủy:
+The buffers discussed are primitive typed buffers:
 
-| Buffer | Kiểu phần tử | Kiểu mảng tương ứng |
+| Buffer | Element type | Corresponding array type |
 |---|---|---|
 | `CharBuffer` | `char` | `char[]` |
 | `ShortBuffer` | `short` | `short[]` |
 | `IntBuffer` | `int` | `int[]` |
 
-Các phần tử được sao chép theo đơn vị phần tử của buffer. Ví dụ, `IntBuffer` sao chép các giá trị `int`; phương thức không thực hiện chuyển đổi byte order hay mã hóa văn bản.
+Elements are copied in units of the buffer's element type. For example, `IntBuffer` copies `int` values; the method performs no byte-order conversion or character encoding.
 
-## 2. Chữ ký mới từ Java 16
+## 2. New Signatures Since Java 16
 
-Ba phương thức có cùng hình dạng tham số:
+The three methods share the same parameter shape:
 
 ```java
 CharBuffer put(int index, CharBuffer src, int offset, int length)
@@ -50,16 +50,16 @@ ShortBuffer put(int index, ShortBuffer src, int offset, int length)
 IntBuffer put(int index, IntBuffer src, int offset, int length)
 ```
 
-Ý nghĩa tham số:
+Parameter meanings:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `index` | Chỉ số trong buffer đích tại đó phần tử đầu tiên được ghi |
-| `src` | Buffer nguồn chứa dữ liệu cần sao chép |
-| `offset` | Chỉ số trong buffer nguồn của phần tử đầu tiên cần đọc |
-| `length` | Số phần tử cần sao chép |
+| `index` | Index in the destination buffer where the first element is written |
+| `src` | Source buffer containing the data to copy |
+| `offset` | Index in the source buffer of the first element to read |
+| `length` | Number of elements to copy |
 
-Ví dụ với `IntBuffer`:
+Example with `IntBuffer`:
 
 ```java
 import java.nio.IntBuffer;
@@ -70,17 +70,17 @@ IntBuffer destination = IntBuffer.allocate(8);
 destination.put(2, source, 1, 2);
 ```
 
-Lời gọi sao chép hai phần tử từ chỉ số 1 của nguồn sang chỉ số 2 của đích:
+The call copies two elements from index 1 of `source` to index 2 of `destination`:
 
-- Đọc `source.get(1)` và `source.get(2)`.
-- Ghi vào `destination.put(2, ...)` và `destination.put(3, ...)`.
-- Nội dung đích tại chỉ số 2 và 3 trở thành 20 và 30.
+- Reads `source.get(1)` and `source.get(2)`.
+- Writes to `destination.put(2, ...)` and `destination.put(3, ...)`.
+- Destination contents at indices 2 and 3 become 20 and 30.
 
-Không cần thay đổi `position` của nguồn hoặc đích để xác định vùng sao chép.
+There is no need to alter `position` of either `source` or `destination` to specify the copy region.
 
-## 3. Position của hai buffer được giữ nguyên
+## 3. Both Buffers' Positions Are Preserved
 
-Đây là khác biệt quan trọng nhất giữa overload mới và relative bulk put.
+This is the most important difference between the new overload and relative bulk put.
 
 ```java
 import java.nio.CharBuffer;
@@ -101,26 +101,26 @@ System.out.println(destination.get(2)); // B
 System.out.println(destination.get(3)); // C
 ```
 
-Nguồn có `position` bằng 1, nhưng `offset` bằng 0 nên thao tác đọc bắt đầu từ chỉ số tuyệt đối 0 của nguồn. Đích có `position` bằng 2, nhưng `index` bằng 1 nên dữ liệu được ghi bắt đầu tại chỉ số tuyệt đối 1 của đích.
+`source` has `position` 1, yet `offset` is 0, so reading begins at absolute index 0 of `source`. `destination` has `position` 2, yet `index` is 1, so data is written starting at absolute index 1 of `destination`.
 
-Sau lời gọi, hai position vẫn lần lượt là 1 và 2. Các thao tác `get(index)` trong ví dụ cũng là absolute get nên không làm thay đổi position.
+After the call, the two positions remain 1 and 2, respectively. The `get(index)` calls in the example are also absolute gets and do not change `position`.
 
-Điều này cho phép cập nhật một vùng đích độc lập với vị trí mà phần còn lại của chương trình đang đọc hoặc ghi tuần tự.
+This allows updating a destination region independently of where the rest of the program is sequentially reading or writing.
 
-## 4. Index và offset là chỉ số tuyệt đối trong từng buffer
+## 4. Index and Offset Are Absolute Indices Within Each Buffer
 
-`index` và `offset` được tính theo hệ chỉ số của từng buffer, bắt đầu từ 0 và bị giới hạn bởi `limit` tương ứng.
+`index` and `offset` are measured in each buffer's own index space, starting from 0 and bounded by its respective `limit`.
 
-Chúng không phải:
+They are not:
 
-- `position` hiện tại của buffer.
-- `arrayOffset()` của backing array.
-- Chỉ số tuyệt đối của buffer cha nếu buffer hiện tại là một slice.
-- Byte offset trong vùng nhớ.
+- The buffer's current `position`.
+- `arrayOffset()` of a backing array.
+- The absolute index of a parent buffer if the current buffer is a slice.
+- A byte offset in memory.
 
-Nếu buffer được tạo bằng `slice()`, chỉ số 0 của slice là phần tử đầu tiên trong vùng được slice. Lời gọi bulk put dùng chỉ số tương đối với slice đó.
+If a buffer was created via `slice()`, index 0 of the slice is the first element of the sliced region. The bulk put call uses indices relative to that slice.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.IntBuffer;
@@ -135,13 +135,13 @@ IntBuffer destination = IntBuffer.allocate(6);
 destination.put(1, sourceSlice, 0, 2);
 ```
 
-`sourceSlice` nhìn thấy vùng gồm các giá trị 20, 30 và 40. Chỉ số 0 của slice tương ứng với giá trị 20 trong buffer cha. Vì vậy, lời gọi sao chép 20 và 30 vào destination tại chỉ số 1 và 2.
+`sourceSlice` sees the region containing values 20, 30, and 40. Index 0 of the slice corresponds to value 20 in the parent buffer. Thus, the call copies 20 and 30 into `destination` at indices 1 and 2.
 
-Không truyền chỉ số 1 của buffer cha làm offset cho slice nếu mục tiêu là phần tử đầu tiên của slice.
+Do not pass parent index 1 as `offset` for `sourceSlice` if the target is the first element of the slice.
 
-## 5. Điều kiện hợp lệ của index, offset và length
+## 5. Validity Conditions for index, offset, and length
 
-Theo hợp đồng API, các điều kiện cần thỏa mãn là:
+Per the API contract, the required conditions are:
 
 ```text
 index >= 0
@@ -155,9 +155,9 @@ length <= destination.limit() - index
 length <= source.limit() - offset
 ```
 
-Nói cách khác, vùng đích phải đủ chỗ từ `index` và vùng nguồn phải đủ phần tử từ `offset`. Các giới hạn được tính theo `limit`, không phải `capacity`.
+In other words, the destination must have enough space starting at `index` and the source must have enough elements starting at `offset`. Bounds are measured against `limit`, not `capacity`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.IntBuffer;
@@ -171,15 +171,15 @@ destination.limit(6);
 destination.put(2, source, 1, 3);
 ```
 
-Nguồn cho phép đọc các chỉ số 1, 2 và 3. Đích cho phép ghi các chỉ số 2, 3 và 4. Cả hai vùng đều nằm trong limit tương ứng.
+`source` allows reading indices 1, 2, and 3. `destination` allows writing indices 2, 3, and 4. Both regions fit within their respective limits.
 
-Lưu ý rằng tài liệu API yêu cầu `index` nhỏ hơn limit của đích và `offset` nhỏ hơn limit của nguồn. Không nên tự suy ra rằng chỉ vì `length == 0` thì có thể đặt index hoặc offset bằng limit. Hãy tuân thủ đầy đủ precondition được mô tả cho overload này.
+Note that the API documentation requires `index` to be strictly less than destination's `limit` and `offset` to be strictly less than source's `limit`. Do not infer that merely because `length == 0`, `index` or `offset` may equal `limit`. Fully adhere to the documented preconditions for this overload.
 
-## 6. Phân biệt limit và capacity
+## 6. Distinguishing limit and capacity
 
-`capacity` là số phần tử tối đa mà buffer có thể chứa. `limit` là ranh giới hiện tại mà thao tác đọc/ghi phải tôn trọng.
+`capacity` is the maximum number of elements a buffer can contain. `limit` is the active boundary that read/write operations must respect.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.IntBuffer;
@@ -194,13 +194,13 @@ System.out.println(destination.limit());    // 6
 destination.put(4, IntBuffer.wrap(new int[] {7, 8}), 0, 2);
 ```
 
-Lời gọi ghi vào chỉ số 4 và 5, hợp lệ vì vùng này nằm trước limit 6. Các vị trí 6 đến 9 vẫn nằm trong capacity nhưng không thể được ghi bằng thao tác này khi limit đang là 6.
+The call writes to indices 4 and 5, which is valid because the region lies before `limit` 6. Positions 6 through 9 remain within `capacity` yet cannot be written by this operation while `limit` is 6.
 
-Nếu vùng đích vượt limit, phương thức ném `IndexOutOfBoundsException` ngay cả khi capacity còn đủ chỗ.
+If the destination region exceeds `limit`, the method throws `IndexOutOfBoundsException` even when `capacity` has sufficient space.
 
-## 7. Ví dụ với CharBuffer
+## 7. Example with CharBuffer
 
-`CharBuffer` phù hợp với thao tác trên chuỗi ký tự hoặc dữ liệu ký tự. Ví dụ, có thể sao chép một đoạn ký tự từ buffer nguồn vào một vị trí xác định trong buffer đích:
+`CharBuffer` fits operations on character sequences or character data. For instance, you can copy a slice of characters from a source buffer to a specific location in a destination buffer:
 
 ```java
 import java.nio.CharBuffer;
@@ -218,15 +218,15 @@ System.out.println(destination.get(10)); // O
 System.out.println(destination.position()); // 8
 ```
 
-`source` chứa chuỗi "Java NIO buffer". Offset 5 trỏ đến ký tự N; length 3 chọn N, I, O. Destination ghi tại index 8, ghi đè đúng ba vị trí bắt đầu từ đó.
+`source` holds `"Java NIO buffer"`. Offset 5 points to `N`; length 3 selects `N`, `I`, `O`. `destination` writes at index 8, overwriting the three positions starting there.
 
-Lời gọi `destination.put("Header: ")` là relative put nên position của đích tăng lên 8. Lời gọi bulk put tuyệt đối tiếp theo không thay đổi position, vì vậy position vẫn là 8.
+The call `destination.put("Header: ")` is a relative put, advancing `destination`'s position to 8. The subsequent absolute bulk put does not alter `position`, so `position` remains 8.
 
-Ví dụ này cho thấy có thể xây dựng phần đầu bằng relative put rồi điền một vùng khác bằng absolute bulk put mà không cần lưu và khôi phục position thủ công.
+This example shows you can construct a prefix with relative put and then populate another region with absolute bulk put without manually saving and restoring `position`.
 
-## 8. Ví dụ với ShortBuffer
+## 8. Example with ShortBuffer
 
-`ShortBuffer` thường dùng để xử lý dữ liệu số nguyên 16-bit. Bulk put có thể chép một đoạn mẫu từ buffer nguồn sang vùng đích:
+`ShortBuffer` is typically used for 16-bit integer data. Bulk put can copy a sample slice from a source buffer into a destination region:
 
 ```java
 import java.nio.ShortBuffer;
@@ -249,13 +249,13 @@ System.out.println(source.position());      // 2
 System.out.println(destination.position()); // 1
 ```
 
-`offset` là 1, nên thao tác đọc phần tử tại source index 1 và 2, bất kể source position hiện tại là 2. Destination bắt đầu ghi tại index 3.
+`offset` is 1, so the operation reads elements at source indices 1 and 2, regardless of `source`'s current position of 2. `destination` begins writing at index 3.
 
-Nếu muốn sao chép từ vị trí hiện tại của nguồn, hãy truyền `source.position()` làm offset một cách tường minh. Overload tuyệt đối không tự lấy position thay cho offset.
+If you want to copy from the source's current position, pass `source.position()` explicitly as `offset`. The absolute overload does not automatically substitute `position` for `offset`.
 
-## 9. Ví dụ với IntBuffer
+## 9. Example with IntBuffer
 
-`IntBuffer` phù hợp với dữ liệu số nguyên 32-bit, chẳng hạn các phần tử của một block dữ liệu hoặc kết quả tính toán:
+`IntBuffer` suits 32-bit integer data, such as elements of a data block or computation results:
 
 ```java
 import java.nio.IntBuffer;
@@ -279,25 +279,25 @@ System.out.println(source.position());      // 2
 System.out.println(destination.position()); // 4
 ```
 
-Mặc dù nguồn có position 2, offset 0 yêu cầu sao chép từ phần tử đầu tiên trong vùng nguồn. Ba giá trị 10, 20 và 30 được ghi vào các chỉ số 1, 2 và 3 của đích.
+Even though `source` has position 2, `offset` 0 requests copying from the first element in the source region. The three values 10, 20, and 30 are written into destination indices 1, 2, and 3.
 
-Nếu cần ghi dữ liệu vào vị trí hiện tại của đích, relative put phù hợp hơn. Nếu cần ghi vào một index cụ thể và giữ position, dùng overload tuyệt đối.
+If data should be written at the destination's current position, relative put is more suitable. If data must be written at a specific index while keeping positions intact, use the absolute overload.
 
-## 10. So sánh absolute bulk put với relative bulk put
+## 10. Comparing Absolute Bulk Put with Relative Bulk Put
 
-Hai overload buffer-to-buffer có mục đích khác nhau:
+The two buffer-to-buffer overloads serve different purposes:
 
-| Đặc điểm | Relative `put(src)` | Absolute `put(index, src, offset, length)` |
+| Characteristic | Relative `put(src)` | Absolute `put(index, src, offset, length)` |
 |---|---|---|
-| Vùng nguồn | Từ `src.position()` đến `src.limit()` | Từ `offset` đến `offset + length` |
-| Vùng đích | Từ `destination.position()` | Từ `index` |
-| Destination position | Tăng theo số phần tử đã ghi | Không đổi |
-| Source position | Tăng theo số phần tử đã đọc | Không đổi |
-| Kiểm tra chỗ đích | `remaining()` | `limit() - index` |
-| Thiếu chỗ đích | `BufferOverflowException` | `IndexOutOfBoundsException` |
-| Kể từ | API buffer ban đầu | Java 16 |
+| Source region | From `src.position()` to `src.limit()` | From `offset` to `offset + length` |
+| Destination region | From `destination.position()` | From `index` |
+| Destination position | Advances by elements written | Unchanged |
+| Source position | Advances by elements read | Unchanged |
+| Destination space check | `remaining()` | `limit() - index` |
+| Insufficient destination space | `BufferOverflowException` | `IndexOutOfBoundsException` |
+| Since | Original buffer API | Java 16 |
 
-Ví dụ relative put:
+Relative put example:
 
 ```java
 import java.nio.IntBuffer;
@@ -312,11 +312,11 @@ System.out.println(source.position());      // 3
 System.out.println(destination.position()); // 4
 ```
 
-Relative put tiêu thụ phần còn lại của nguồn và tăng position cả hai buffer.
+Relative put consumes the remainder of `source` and advances both buffers' positions.
 
-Với relative `put(src)`, hợp đồng yêu cầu nguồn không phải chính buffer đích; truyền cùng object sẽ gây `IllegalArgumentException`. Absolute bulk put có hợp đồng riêng về vùng chỉ số và vùng nhớ chồng lấp: khi hai buffer chia sẻ backing memory, kết quả được xác định như thể dữ liệu nguồn được sao chép tạm trước khi ghi.
+With relative `put(src)`, the contract requires that `source` is not the destination buffer itself; passing the same object throws `IllegalArgumentException`. Absolute bulk put has its own contract for index ranges and overlapping memory: when two buffers share backing memory, the result is defined as if source data were temporarily copied before writing.
 
-Với absolute bulk put:
+With absolute bulk put:
 
 ```java
 IntBuffer source = IntBuffer.wrap(new int[] {1, 2, 3});
@@ -328,27 +328,27 @@ System.out.println(source.position());      // 0
 System.out.println(destination.position()); // 0
 ```
 
-Lời gọi tuyệt đối sao chép vùng được chỉ định và giữ nguyên hai position.
+The absolute call copies the specified region and keeps both positions unchanged.
 
-## 11. Phân biệt bulk put từ array với overload mới từ buffer
+## 11. Distinguishing Array Bulk Put from the New Buffer Overload
 
-Các typed buffer còn có bulk put từ array. Một số overload array tuyệt đối đã có từ Java 13, ví dụ:
+Typed buffers also provide bulk puts from arrays. Several absolute array overloads have existed since Java 13, for example:
 
 ```java
 destination.put(index, sourceArray, offset, length);
 ```
 
-Overload này sao chép từ array vào buffer và giữ nguyên position của buffer đích. Nó không phải overload mới được thêm trong Java 16.
+This overload copies from an array into the buffer and keeps the destination buffer's position unchanged. It is not the new overload added in Java 16.
 
-Overload mới từ Java 16 nhận một buffer cùng kiểu:
+The new overload in Java 16 accepts a buffer of the same type:
 
 ```java
 destination.put(index, sourceBuffer, offset, length);
 ```
 
-Sự khác biệt quan trọng:
+Key differences:
 
-| Nguồn | Chữ ký | Phiên bản |
+| Source | Signature | Version |
 |---|---|---|
 | Array | `put(int index, char[] src, int offset, int length)` | Java 13 |
 | CharBuffer | `put(int index, CharBuffer src, int offset, int length)` | Java 16 |
@@ -357,13 +357,13 @@ Sự khác biệt quan trọng:
 | Array | `put(int index, int[] src, int offset, int length)` | Java 13 |
 | IntBuffer | `put(int index, IntBuffer src, int offset, int length)` | Java 16 |
 
-Nếu nguồn vốn đã là typed buffer, overload mới giúp sao chép trực tiếp từ vùng của buffer nguồn mà không cần lấy backing array. Điều này cũng hữu ích với direct buffer hoặc read-only source buffer, nơi không thể truy cập array theo cách thông thường.
+When the source is already a typed buffer, the new overload lets you copy directly from a region of the source buffer without extracting a backing array. This is also helpful for direct buffers or read-only source buffers where an array cannot be accessed normally.
 
-## 12. Sao chép giữa các buffer dùng chung vùng nhớ
+## 12. Copying Between Buffers Sharing Memory
 
-Hai buffer có thể chia sẻ backing storage, ví dụ một buffer được tạo bằng `duplicate()` hoặc `slice()`. Khi vùng nguồn và vùng đích chồng lấp, hợp đồng của absolute bulk put quy định kết quả như thể các phần tử nguồn đã được sao chép vào một vùng trung gian trước khi ghi vào đích.
+Two buffers can share backing storage, for instance one created via `duplicate()` or `slice()`. When source and destination regions overlap, the absolute bulk put contract specifies the result as if source elements were copied to an intermediate area before writing to destination.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.IntBuffer;
@@ -380,13 +380,13 @@ System.out.println(Arrays.toString(values));
 // [10, 10, 20, 30, 50]
 ```
 
-Nếu thực hiện sao chép theo kiểu đọc rồi ghi tuần tự mà không có vùng tạm, việc ghi đè phần tử có thể ảnh hưởng đến dữ liệu sẽ đọc ở bước sau. Bulk put định nghĩa kết quả như thể nguồn được chụp trước khi ghi, nên vùng chồng lấp có kết quả ổn định theo hợp đồng.
+If copying sequentially by reading and writing without a temporary area, overwriting elements could corrupt data read in later steps. Bulk put defines the result as if `source` were snapshotted before writing, so overlapping regions produce stable results per the contract.
 
-Không nên tự thay thế thao tác này bằng vòng lặp forward đơn giản khi nguồn và đích có thể dùng chung vùng nhớ. Nếu tự viết thuật toán sao chép, phải xử lý đúng trường hợp overlap.
+Do not replace this operation with a simple forward loop when source and destination can share memory. If implementing a custom copy algorithm, you must handle overlapping regions properly.
 
-## 13. Read-only destination và nguồn read-only
+## 13. Read-Only Destination and Read-Only Source
 
-Bulk put là thao tác ghi vào buffer đích. Nếu đích là read-only, phương thức ném `ReadOnlyBufferException`.
+Bulk put is a write operation on the destination buffer. If the destination is read-only, the method throws `ReadOnlyBufferException`.
 
 ```java
 import java.nio.IntBuffer;
@@ -399,7 +399,7 @@ readOnlyDestination.put(0, source, 0, 2);
 // ReadOnlyBufferException
 ```
 
-Nguồn read-only vẫn có thể được đọc để sao chép. Điều kiện read-only áp dụng cho buffer đích vì đó là nơi nội dung bị thay đổi.
+A read-only source can still be read for copying. The read-only check applies to the destination buffer because that is where content is modified.
 
 ```java
 IntBuffer readOnlySource =
@@ -410,21 +410,21 @@ IntBuffer destination = IntBuffer.allocate(5);
 destination.put(1, readOnlySource, 0, 3);
 ```
 
-Ví dụ này hợp lệ: nguồn chỉ được đọc, còn đích có thể ghi.
+This example is valid: the source is only read, while the destination is writable.
 
-## 14. Các exception cần phân biệt
+## 14. Exceptions to Distinguish
 
-Overload tuyệt đối buffer-to-buffer có thể ném:
+The absolute buffer-to-buffer overload can throw:
 
-| Exception | Nguyên nhân |
+| Exception | Cause |
 |---|---|
-| `IndexOutOfBoundsException` | `index`, `offset` hoặc `length` không thỏa điều kiện phạm vi |
-| `ReadOnlyBufferException` | Buffer đích không cho phép ghi |
-| `NullPointerException` | Tham chiếu nguồn là null |
+| `IndexOutOfBoundsException` | `index`, `offset`, or `length` fails range conditions |
+| `ReadOnlyBufferException` | Destination buffer does not permit writes |
+| `NullPointerException` | Source reference is null |
 
-Đặc biệt, nếu vùng đích không đủ chỗ từ index đã cho, overload tuyệt đối báo `IndexOutOfBoundsException` theo hợp đồng tham số. Không nhầm với `BufferOverflowException` của relative put khi `remaining()` không đủ.
+Specifically, if the destination region lacks room from the given `index`, the absolute overload reports `IndexOutOfBoundsException` per its parameter contract. Do not confuse this with `BufferOverflowException` from relative put when `remaining()` is insufficient.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.IntBuffer;
@@ -434,14 +434,14 @@ IntBuffer destination = IntBuffer.allocate(4);
 destination.limit(3);
 
 destination.put(2, source, 0, 2);
-// IndexOutOfBoundsException: limit - index chỉ còn 1, nhưng length là 2.
+// IndexOutOfBoundsException: limit - index is only 1, while length is 2.
 ```
 
-Nếu dùng relative put với destination position 2 và remaining bằng 1 trong khi nguồn còn 3 phần tử, lỗi tương ứng sẽ là `BufferOverflowException`.
+If using relative put with destination position 2 and remaining 1 while source has 3 elements left, the corresponding error would be `BufferOverflowException`.
 
-## 15. Dùng Objects.checkFromIndexSize để xác thực vùng trước khi sao chép
+## 15. Using Objects.checkFromIndexSize to Validate Regions Before Copying
 
-Khi xây dựng API bao quanh buffer, có thể xác thực vùng đích và vùng nguồn trước khi gọi bulk put. Điều này hữu ích nếu cùng các vùng sẽ được dùng cho nhiều bước xử lý.
+When building wrapper APIs around buffers, you can validate destination and source regions before invoking bulk put. This is helpful if the same regions will be used across multiple processing steps.
 
 ```java
 import java.nio.IntBuffer;
@@ -466,70 +466,69 @@ static void copy(
 }
 ```
 
-Lưu ý: helper kiểm tra khoảng có thể chấp nhận một range rỗng bắt đầu tại đúng limit. Javadoc của overload absolute bulk put mô tả rõ index và offset phải nhỏ hơn limit. Vì vậy, nếu tự xác thực trước bằng helper, hãy bảo đảm hợp đồng của wrapper không nới lỏng precondition của thao tác cuối cùng, đặc biệt khi length bằng 0.
+Note: range-checking helpers can accept an empty range starting right at `limit`. The Javadoc for the absolute bulk put overload explicitly states that `index` and `offset` must be less than `limit`. Therefore, if validating upfront with a helper, ensure your wrapper's contract does not relax the final operation's precondition, especially when `length` is 0.
 
-Nếu chỉ gọi bulk put một lần, thường không cần lặp lại toàn bộ kiểm tra bằng helper; chính phương thức đã xác thực tham số. Kiểm tra tường minh có ý nghĩa khi API riêng cần đưa ra thông báo hoặc xác thực nhiều vùng trước khi thay đổi dữ liệu.
+If calling bulk put just once, repeating all checks via a helper is usually unnecessary; the method itself validates its parameters. Explicit pre-validation makes sense when a custom API needs to produce custom messages or validate multiple regions before mutating data.
 
-## 16. Khi nào nên dùng bulk put tuyệt đối?
+## 16. When Should You Use Absolute Bulk Put?
 
-Dùng overload mới khi:
+Use the new overload when:
 
-- Cần chép một đoạn cụ thể từ buffer nguồn sang vị trí cụ thể của buffer đích.
-- Muốn giữ nguyên position của cả hai buffer.
-- Đang xử lý nhiều vùng dữ liệu độc lập trong cùng buffer.
-- Nguồn là typed buffer, kể cả direct buffer hoặc read-only buffer.
-- Cần sao chép giữa các buffer chia sẻ vùng nhớ và muốn tuân theo semantics overlap của API.
+- You need to copy a specific slice from a source buffer to a specific location in a destination buffer.
+- You want to preserve the `position` of both buffers.
+- You are manipulating multiple independent data regions within the same buffer.
+- The source is a typed buffer, including direct buffers or read-only buffers.
+- You need to copy between buffers sharing memory and want to rely on the API's overlap semantics.
 
-Dùng relative `put(src)` khi:
+Use relative `put(src)` when:
 
-- Muốn tiêu thụ toàn bộ phần còn lại của nguồn.
-- Muốn position hai buffer tự tiến lên sau khi sao chép.
-- Pipeline xử lý dữ liệu tuần tự theo position hiện tại.
+- You want to consume the entire remaining portion of the source.
+- You want both buffers' positions to advance automatically after copying.
+- Your pipeline processes data sequentially by current position.
 
-Dùng bulk put từ array khi nguồn là mảng và không cần biểu diễn nó như một buffer.
+Use array bulk put when the source is an array and there is no need to wrap it as a buffer.
 
-Không chọn overload chỉ vì tên có chữ bulk. Hãy chọn theo nguồn dữ liệu, vị trí cần ghi và trạng thái position mà phần còn lại của chương trình mong đợi.
+Do not pick an overload just because its name contains "bulk". Choose based on the data source, write target location, and position state expected by the rest of the program.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-**Nghĩ offset là source.position.** Offset là chỉ số tuyệt đối được truyền rõ ràng. Muốn bắt đầu từ position hiện tại, hãy truyền `source.position()`.
+**Thinking offset is source.position.** `offset` is an explicitly passed absolute index. To start from the current position, pass `source.position()`.
 
-**Nghĩ index là destination.position.** Index là vị trí tuyệt đối của phần tử đầu tiên được ghi. Destination position không tham gia xác định vùng ghi.
+**Thinking index is destination.position.** `index` is the absolute position of the first written element. Destination `position` plays no role in determining the write region.
 
-**Mong hai position tăng sau lời gọi.** Overload mới giữ nguyên position của cả nguồn và đích. Relative `put(src)` mới tiêu thụ phần còn lại và tăng position.
+**Expecting both positions to advance after the call.** The new overload preserves both source and destination positions. Only relative `put(src)` consumes remaining elements and advances positions.
 
-**Dùng capacity để xác định vùng hợp lệ.** Các chỉ số bị giới hạn bởi limit. Capacity lớn hơn limit không làm cho vùng vượt limit hợp lệ.
+**Using capacity to determine valid regions.** Indices are bounded by `limit`. Having a `capacity` larger than `limit` does not make regions past `limit` valid.
 
-**Nhầm IndexOutOfBoundsException với BufferOverflowException.** Absolute bulk put báo lỗi phạm vi qua `IndexOutOfBoundsException`; relative put báo thiếu remaining qua `BufferOverflowException`.
+**Confusing IndexOutOfBoundsException with BufferOverflowException.** Absolute bulk put reports bounds errors via `IndexOutOfBoundsException`; relative put reports insufficient `remaining` via `BufferOverflowException`.
 
-**Nhầm overload từ array với overload mới từ buffer.** Absolute array bulk put đã có từ Java 13; buffer-to-buffer absolute bulk put được bổ sung trong Java 16.
+**Confusing array overloads with the new buffer overload.** Absolute array bulk put was added in Java 13; buffer-to-buffer absolute bulk put was added in Java 16.
 
-**Tự viết vòng lặp khi hai buffer có thể overlap.** Cách sao chép forward có thể ghi đè dữ liệu nguồn chưa đọc. Bulk put định nghĩa kết quả như thể vùng nguồn được sao chép tạm trước.
+**Writing a manual loop when two buffers might overlap.** A forward copy can overwrite unread source data. Bulk put defines the outcome as if the source region were temporarily copied first.
 
-**Ghi vào read-only destination.** Buffer nguồn read-only vẫn đọc được; buffer đích read-only sẽ ném `ReadOnlyBufferException`.
+**Writing to a read-only destination.** A read-only source buffer can still be read; a read-only destination buffer throws `ReadOnlyBufferException`.
 
-**Giả định bulk put luôn nhanh hơn trong mọi trường hợp.** API cho phép triển khai hiệu quả hơn vòng lặp, nhưng hiệu năng phụ thuộc implementation, loại buffer và workload. Đo khi hiệu năng là yêu cầu thực tế.
+**Assuming bulk put is always faster in every case.** The API enables faster implementations than loops, yet actual performance depends on the implementation, buffer type, and workload. Measure when performance is a real requirement.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- Java 16 bổ sung `put(int index, XxxBuffer src, int offset, int length)` cho `CharBuffer`, `ShortBuffer` và `IntBuffer`.
-- Phương thức chép `length` phần tử từ source offset sang destination index.
-- Position của cả hai buffer không thay đổi.
-- Index và offset là chỉ số tuyệt đối theo từng buffer, được giới hạn bởi limit.
-- Destination phải đủ chỗ từ index; source phải đủ phần tử từ offset.
-- Vùng nguồn và đích có thể dùng chung backing memory; kết quả được xác định như thể nguồn được sao chép vào vùng tạm trước.
-- Destination read-only gây `ReadOnlyBufferException`; vùng tham số sai gây `IndexOutOfBoundsException`.
-- Relative `put(src)` có semantics khác: nó sao chép phần còn lại và tăng position hai buffer.
-- Absolute bulk put từ array đã có từ Java 13; overload buffer-to-buffer là phần bổ sung Java 16.
-- Không giả định thao tác luôn nhanh hơn vòng lặp hoặc không có chi phí nội bộ.
-- Chọn overload theo vùng dữ liệu cần sao chép và trạng thái position mà ứng dụng cần giữ.
+- Java 16 added `put(int index, XxxBuffer src, int offset, int length)` for `CharBuffer`, `ShortBuffer`, and `IntBuffer`.
+- The method copies `length` elements from source `offset` to destination `index`.
+- Positions of both buffers remain unchanged.
+- `index` and `offset` are absolute indices per buffer, bounded by `limit`.
+- Destination must have sufficient room from `index`; source must have sufficient elements from `offset`.
+- Source and destination regions can share backing memory; the outcome is defined as if source were copied to a temporary region first.
+- A read-only destination throws `ReadOnlyBufferException`; invalid range parameters throw `IndexOutOfBoundsException`.
+- Relative `put(src)` has different semantics: it copies remaining elements and advances both buffers' positions.
+- Absolute bulk put from arrays existed since Java 13; the buffer-to-buffer overload is a Java 16 addition.
+- Do not assume the operation is always faster than a loop or has zero internal overhead.
+- Choose the overload according to the data region to copy and the position state your application needs to preserve.
 
-Bulk put tuyệt đối giúp sao chép một vùng typed buffer mà không làm thay đổi vị trí đọc/ghi hiện tại. Khi hiểu rõ `index`, `offset`, `length`, `limit` và các exception, có thể dùng cùng một cách nhất quán trên `CharBuffer`, `ShortBuffer` và `IntBuffer` trong mã Java hiện đại.
+Absolute bulk put enables copying a typed buffer region without altering current read/write positions. Once you understand `index`, `offset`, `length`, `limit`, and the exceptions, you can apply the same pattern consistently across `CharBuffer`, `ShortBuffer`, and `IntBuffer` in modern Java code.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 16 API – CharBuffer](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/CharBuffer.html)
 - [Java SE 16 API – ShortBuffer](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/ShortBuffer.html)
 - [Java SE 16 API – IntBuffer](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/IntBuffer.html)
 - [Java SE API – Buffer](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/Buffer.html)
-

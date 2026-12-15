@@ -1,28 +1,28 @@
-# Kiểm tra GraphicsDevice trước khi dùng hiệu ứng trong Java Swing
+# Checking GraphicsDevice Before Using Effects in Java Swing
 
-## 1. Vì sao cần kiểm tra trước khi bật hiệu ứng?
+## 1. Why Check Before Enabling Effects?
 
-Ứng dụng Swing có thể chạy trên nhiều hệ điều hành, màn hình, trình quản lý cửa sổ, máy từ xa hoặc môi trường không có màn hình (*headless*). Các **hiệu ứng của toàn cửa sổ** như làm mờ cửa sổ (`Window.setOpacity`), bo hình dạng cửa sổ (`Window.setShape`) và nền trong suốt theo từng pixel (`Window.setBackground` với alpha thấp hơn 255) **không được đảm bảo** trên mọi thiết bị đồ họa.
+Swing applications can run across many operating systems, monitors, window managers, remote machines, or environments without a display (*headless*). **Whole-window effects** such as dimming a window (`Window.setOpacity`), shaping a window (`Window.setShape`), and per-pixel transparent backgrounds (`Window.setBackground` with alpha below 255) are **not guaranteed** on every graphics device.
 
-`java.awt.GraphicsDevice` biểu diễn thiết bị đồ họa; `GraphicsConfiguration` mô tả một cấu hình của thiết bị; `GraphicsEnvironment` giúp truy cập các thiết bị đang có. Trước khi gọi API phụ thuộc khả năng màn hình, ứng dụng nên:
+`java.awt.GraphicsDevice` represents a graphics device; `GraphicsConfiguration` describes one configuration of a device; `GraphicsEnvironment` provides access to available devices. Before calling APIs that depend on screen capabilities, an application should:
 
-1. Kiểm tra có môi trường đồ họa hay không bằng `GraphicsEnvironment.isHeadless()`.
-2. Lấy `GraphicsDevice` của **cửa sổ sẽ sử dụng hiệu ứng** (qua `window.getGraphicsConfiguration().getDevice()`), đặc biệt khi có nhiều màn hình.
-3. Kiểm tra **đúng loại tính năng** bằng `device.isWindowTranslucencySupported(...)`; với alpha theo pixel, chú ý thêm `GraphicsConfiguration.isTranslucencyCapable()`.
-4. Đảm bảo các điều kiện của `Window`: thường phải **undecorated**, **không ở full-screen mode**; xử lý thất bại có kiểm soát và dùng hiệu ứng thay thế trong nội dung Swing.
+1. Check whether a graphical environment exists via `GraphicsEnvironment.isHeadless()`.
+2. Obtain the `GraphicsDevice` of **the window that will use the effect** (via `window.getGraphicsConfiguration().getDevice()`), especially in multi-monitor setups.
+3. Check the **exact capability type** with `device.isWindowTranslucencySupported(...)`; for per-pixel alpha, also check `GraphicsConfiguration.isTranslucencyCapable()`.
+4. Ensure `Window` preconditions: typically **undecorated** and **not in full-screen mode**; handle failures gracefully and fall back to painting effects inside Swing content.
 
-Các API này vẫn hiện diện trong Java SE hiện đại. Chúng có từ Java 7 hoặc trước đó, nhưng không cần dựa vào các API nội bộ cũ như `com.sun.awt.AWTUtilities`.
+These APIs remain present in modern Java SE. They have existed since Java 7 or earlier, and there is no need to rely on old internal APIs like `com.sun.awt.AWTUtilities`.
 
-## 2. Phân biệt ba cấp độ đồ họa
+## 2. Distinguishing Three Graphics Levels
 
-| Đối tượng | Trả lời câu hỏi nào? | Dùng khi nào? |
+| Object | Question It Answers | When to Use |
 | --- | --- | --- |
-| `GraphicsEnvironment` | Có môi trường màn hình không? Có những thiết bị màn hình nào? | Trước khi tạo GUI; xử lý headless; khám phá đa màn hình |
-| `GraphicsDevice` | Thiết bị màn hình này hỗ trợ loại translucency, full-screen hoặc display mode nào? | Kiểm tra hiệu ứng gắn với màn hình của cửa sổ |
-| `GraphicsConfiguration` | Cấu hình màn hình này có khả năng per-pixel alpha không, có bounds/transform nào? | Kiểm tra cấu hình cụ thể của cửa sổ, HiDPI, tương thích hình ảnh |
-| `Graphics2D` | Vẽ các hình và alpha bên **trong một component** thế nào? | Vẽ hiệu ứng trong `JPanel.paintComponent`; không yêu cầu transparency của toàn cửa sổ |
+| `GraphicsEnvironment` | Is there a display environment? What screen devices exist? | Before creating GUI; headless handling; multi-monitor discovery |
+| `GraphicsDevice` | Which translucency, full-screen, or display modes does this screen device support? | Checking effects tied to a window's monitor |
+| `GraphicsConfiguration` | Does this screen configuration support per-pixel alpha, and what are its bounds/transform? | Checking a window's specific configuration, HiDPI, image compatibility |
+| `Graphics2D` | How are shapes and alpha painted **inside a component**? | Painting effects in `JPanel.paintComponent`; does not require whole-window transparency |
 
-Ví dụ lấy thiết bị từ một cửa sổ đang hiển thị:
+Example of retrieving the device from a visible window:
 
 ```java
 GraphicsConfiguration config = frame.getGraphicsConfiguration();
@@ -32,21 +32,21 @@ System.out.println(device.getIDstring());
 System.out.println(device.getType() == GraphicsDevice.TYPE_RASTER_SCREEN);
 ```
 
-Đây là **đoạn minh họa bên trong một phương thức đã có biến `frame` kiểu `JFrame`**, không phải tệp Java độc lập. `getIDstring()` là định danh do hệ thống cung cấp để chẩn đoán, không phải mã ổn định cho logic nghiệp vụ.
+This is an **illustrative snippet inside a method that already has a `JFrame` variable `frame`**, not a standalone Java file. `getIDstring()` is a system-provided identifier for diagnostics, not a stable code for business logic.
 
-`GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()` hữu ích khi cần chọn màn hình mặc định **trước khi tạo cửa sổ**; nhưng cửa sổ có thể nằm trên màn hình khác. Với một `JFrame` đã hiển thị, ưu tiên thiết bị từ `frame.getGraphicsConfiguration()`. Không coi tất cả màn hình của hệ thống có cùng khả năng.
+`GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()` is useful when selecting the default screen **before creating a window**; however, a window may end up on a different monitor. For an existing `JFrame`, prefer the device from `frame.getGraphicsConfiguration()`. Do not assume all monitors on a system share the same capabilities.
 
-## 3. Kiểm tra đúng loại hiệu ứng
+## 3. Checking the Exact Effect Capability
 
-`GraphicsDevice.WindowTranslucency` định nghĩa ba khả năng:
+`GraphicsDevice.WindowTranslucency` defines three capabilities:
 
-| Giá trị | Tác dụng | API thường dùng |
+| Value | Effect | Commonly Used API |
 | --- | --- | --- |
-| `TRANSLUCENT` | Toàn bộ cửa sổ có một độ mờ chung, ví dụ opacity `0.85f` | `Window.setOpacity(0.85f)` |
-| `PERPIXEL_TRANSPARENT` | Mỗi pixel của hình dạng cửa sổ chỉ hoàn toàn có/không có, ví dụ cửa sổ bo tròn | `Window.setShape(Shape)` |
-| `PERPIXEL_TRANSLUCENT` | Từng pixel có alpha bất kỳ từ 0 đến 1, tạo vùng mờ hoặc trong suốt cục bộ | `Window.setBackground(new Color(0, 0, 0, 0))` và vẽ alpha đúng cách |
+| `TRANSLUCENT` | Entire window shares a uniform opacity, e.g. opacity `0.85f` | `Window.setOpacity(0.85f)` |
+| `PERPIXEL_TRANSPARENT` | Each pixel of the window shape is strictly present or absent, e.g. rounded window | `Window.setShape(Shape)` |
+| `PERPIXEL_TRANSLUCENT` | Individual pixels have arbitrary alpha from 0 to 1, creating locally translucent or transparent areas | `Window.setBackground(new Color(0, 0, 0, 0))` and proper alpha painting |
 
-Cú pháp kiểm tra:
+Capability check syntax:
 
 ```java
 GraphicsDevice gd = frame.getGraphicsConfiguration().getDevice();
@@ -63,27 +63,27 @@ boolean canPerPixel = gd.isWindowTranslucencySupported(
         && gc.isTranslucencyCapable();
 ```
 
-`GraphicsConfiguration.isTranslucencyCapable()` kiểm tra cấu hình hiện tại có hỗ trợ `PERPIXEL_TRANSLUCENT` không. Một thiết bị có thể có **nhiều** cấu hình; khi chuyển sang chế độ per-pixel, hệ thống có thể đổi `GraphicsConfiguration` của cửa sổ. Vì vậy, kiểm tra trên cấu hình hiện tại là cách thận trọng và phải xem lại cấu hình nếu ứng dụng thay đổi chế độ.
+`GraphicsConfiguration.isTranslucencyCapable()` checks whether the current configuration supports `PERPIXEL_TRANSLUCENT`. A device may have **multiple** configurations; when switching to per-pixel mode, the system may change the window's `GraphicsConfiguration`. Checking on the current configuration is therefore prudent, and the configuration should be rechecked if the application changes modes.
 
-**Không nhầm lẫn:**
+**Do not confuse:**
 
-- `TRANSLUCENT` **không** có nghĩa là per-pixel alpha được hỗ trợ.
-- `PERPIXEL_TRANSPARENT` **không** cho phép mức alpha trung gian như 0.4 ở mỗi pixel; nó điều khiển hình dạng hiển thị.
-- `GraphicsDevice.isFullScreenSupported()` và `isDisplayChangeSupported()` dùng cho full-screen/display mode; **không** thay thế kiểm tra translucency.
-- Chữ “accelerated” hoặc khả năng phần cứng **không** bảo đảm một hiệu ứng cụ thể của cửa sổ sẽ được hỗ trợ.
+- `TRANSLUCENT` does **not** mean per-pixel alpha is supported.
+- `PERPIXEL_TRANSPARENT` does **not** allow intermediate alpha levels like 0.4 per pixel; it controls the visible shape.
+- `GraphicsDevice.isFullScreenSupported()` and `isDisplayChangeSupported()` apply to full-screen/display modes; they do **not** replace translucency checks.
+- Labels such as "accelerated" or hardware capabilities do **not** guarantee a specific window effect is supported.
 
-## 4. Chương trình Java chạy độc lập: có kiểm tra và có phương án dự phòng
+## 4. Standalone Java Program: Capability Checks with Fallbacks
 
-Chương trình dưới đây:
+The program below:
 
-- Chạy các thao tác Swing trên **Event Dispatch Thread (EDT)**.
-- Thoát sớm trong môi trường headless, tránh tạo `JFrame` rồi mới phát sinh `HeadlessException`.
-- Kiểm tra `GraphicsDevice` thực tế của `JFrame` sau khi đặt cửa sổ lên màn hình.
-- Chỉ gọi `setOpacity` và `setShape` nếu phần cứng/hệ thống báo hỗ trợ; xử lý ngoại lệ do điều kiện thay đổi.
-- **Luôn vẽ một hình bán trong suốt bên trong `JPanel`** bằng `Graphics2D`. Đây là hiệu ứng bên trong component, hoạt động cả khi cả cửa sổ phải giữ nguyên hình chữ nhật và opaque.
-- Có nút **Đóng** vì ví dụ dùng cửa sổ `undecorated`, không có nút đóng mặc định trên thanh tiêu đề.
+- Runs Swing operations on the **Event Dispatch Thread (EDT)**.
+- Exits early in headless environments instead of creating a `JFrame` and throwing `HeadlessException`.
+- Checks the actual `GraphicsDevice` of the `JFrame` after placing the window on screen.
+- Calls `setOpacity` and `setShape` only if the hardware/system reports support; handles exceptions if conditions change.
+- **Always paints a translucent shape inside `JPanel`** using `Graphics2D`. This is an intra-component effect that works even when the window itself must remain rectangular and opaque.
+- Includes a **Close** button because the example uses an `undecorated` window without a default title-bar close button.
 
-Tạo file **`DeviceEffectsDemo.java`**:
+Create **`DeviceEffectsDemo.java`**:
 
 ```java
 import java.awt.*;
@@ -103,7 +103,7 @@ public class DeviceEffectsDemo {
         JFrame frame = new JFrame("GraphicsDevice capabilities");
         frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
-        // Phải đặt trước khi cửa sổ trở thành displayable (pack/show).
+        // Must be set before the window becomes displayable (pack/show).
         frame.setUndecorated(true);
 
         JPanel panel = new JPanel(new BorderLayout()) {
@@ -118,7 +118,7 @@ public class DeviceEffectsDemo {
                     g2.setColor(new Color(28, 57, 106));
                     g2.fillRect(0, 0, getWidth(), getHeight());
 
-                    // Hiệu ứng alpha BÊN TRONG JPanel.
+                    // Alpha effect INSIDE JPanel.
                     g2.setComposite(AlphaComposite.SrcOver.derive(0.65f));
                     g2.setColor(Color.ORANGE);
                     g2.fillRoundRect(35, 35, 240, 100, 32, 32);
@@ -129,7 +129,7 @@ public class DeviceEffectsDemo {
         };
 
         panel.setPreferredSize(new Dimension(320, 200));
-        JButton close = new JButton("Đóng");
+        JButton close = new JButton("Close");
         close.addActionListener(e -> frame.dispose());
 
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.RIGHT));
@@ -141,7 +141,7 @@ public class DeviceEffectsDemo {
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
 
-        // Lấy thiết bị của cửa sổ hiện tại, không giả định màn hình mặc định.
+        // Get the current window's device; do not assume the default monitor.
         GraphicsConfiguration gc = frame.getGraphicsConfiguration();
         GraphicsDevice device = gc.getDevice();
 
@@ -179,54 +179,54 @@ public class DeviceEffectsDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 DeviceEffectsDemo.java
 java DeviceEffectsDemo
 ```
 
-Khi có GUI, cửa sổ xuất hiện cùng hình cam bán trong suốt **bên trong**. Các dòng `Opacity supported`, `Shape supported`, `Per-pixel supported` in `true` hoặc `false` **tùy môi trường**; không có một đầu ra cố định cho mọi máy. Nếu thiết bị không hỗ trợ hiệu ứng cửa sổ, chương trình vẫn vẽ hình cam trong `JPanel` và giữ cửa sổ opaque/chữ nhật. Chương trình **chỉ báo cáo** `perPixel`, không tự bật per-pixel mode.
+When a GUI is available, the window appears with the translucent orange shape **inside**. The lines `Opacity supported`, `Shape supported`, and `Per-pixel supported` print `true` or `false` **depending on the environment**; there is no single fixed output across all machines. If the device does not support window effects, the program still paints the orange shape inside `JPanel` and keeps the window opaque/rectangular. The program **only reports** `perPixel` and does not enable per-pixel mode itself.
 
-Kiểm tra nhánh không có màn hình:
+Verify the headless branch:
 
 ```bash
 java -Djava.awt.headless=true DeviceEffectsDemo
 ```
 
-Đầu ra chính xác của nhánh này:
+Exact output for this branch:
 
 ```text
 Headless: no screen effects
 ```
 
-**Vì sao `setUndecorated(true)` đặt trước `pack()`?** `JFrame.setUndecorated(boolean)` không được đổi khi frame đã `displayable`. Hiệu ứng opacity/shape không được đặt lên một frame có decoration chuẩn. Ví dụ cố ý dùng cửa sổ undecorated, có nút Đóng riêng. Trong ứng dụng thực tế, nếu người dùng cần thanh tiêu đề và các điều khiển hệ thống, nên **giữ frame có decoration** và chỉ dùng hiệu ứng vẽ bên trong component.
+**Why put `setUndecorated(true)` before `pack()`?** `JFrame.setUndecorated(boolean)` cannot be changed once the frame is `displayable`. Opacity/shape effects cannot be applied to a frame with standard decorations. The example intentionally uses an undecorated window with its own Close button. In real applications, if users need a title bar and system controls, **keep the frame decorated** and use painting effects only inside components.
 
-**Vì sao vẫn có `try/catch` sau capability check?** Giá trị khả năng phụ thuộc thiết bị/hệ thống, trạng thái full-screen, decoration và thời điểm gọi. `Window.setOpacity`/`setShape` có thể ném `UnsupportedOperationException` hoặc `IllegalComponentStateException` dù ứng dụng đã kiểm tra trước đó. Phương án dự phòng hợp lý là bỏ hiệu ứng phụ mà vẫn duy trì chức năng chính.
+**Why still have `try/catch` after the capability check?** Capability values depend on device/system, full-screen state, decorations, and call timing. `Window.setOpacity`/`setShape` may still throw `UnsupportedOperationException` or `IllegalComponentStateException` even after an earlier check. A reasonable fallback is to omit the decorative effect while keeping core functionality intact.
 
-## 5. Khi nào được dùng setBackground với alpha?
+## 5. When Is `setBackground` with Alpha Allowed?
 
-`Window.setBackground(new Color(0, 0, 0, 0))` yêu cầu kiểu translucency **`PERPIXEL_TRANSLUCENT`**, cửa sổ **undecorated** và **không ở chế độ full-screen**. Cần thiết kế đồng bộ quá trình vẽ của Swing: các panel cần trong suốt phải được vẽ đúng alpha, tránh component hoặc root pane opaque tự phủ kín nền.
+`Window.setBackground(new Color(0, 0, 0, 0))` requires the **`PERPIXEL_TRANSLUCENT`** translucency type, an **undecorated** window, and **not being in full-screen mode**. Swing's painting pipeline must be coordinated accordingly: panels meant to be transparent must be painted with proper alpha, avoiding opaque components or root panes that fill the background solidly.
 
-Lưu ý hai thao tác có vẻ tương tự nhưng khác bản chất:
+Note two operations that look similar but are fundamentally different:
 
-- `g2.setComposite(AlphaComposite.SrcOver.derive(0.65f))` khi vẽ hình trong `JPanel.paintComponent` pha màu với **nội dung component** đã có bên dưới. Nó **không làm lộ cửa sổ khác hoặc desktop** phía sau toàn bộ `JFrame`.
-- `frame.setBackground(new Color(0, 0, 0, 0))` bật chế độ alpha theo pixel ở **cấp Window** (nếu hệ thống cho phép). Các vùng được vẽ với alpha phù hợp có thể để lộ màn hình phía sau cửa sổ.
+- `g2.setComposite(AlphaComposite.SrcOver.derive(0.65f))` when painting shapes in `JPanel.paintComponent` blends with **existing component content** underneath. It **does not reveal other windows or the desktop** behind the `JFrame`.
+- `frame.setBackground(new Color(0, 0, 0, 0))` enables per-pixel alpha mode at the **Window level** (if permitted by the system). Areas painted with appropriate alpha can reveal the screen behind the window.
 
-Nếu không cần thấy desktop qua cửa sổ, thường **không cần per-pixel window translucency**: vẽ bằng `Graphics2D` trên `JPanel` vừa đơn giản, vừa ít phụ thuộc window manager hơn. Đừng bật per-pixel mode chỉ để làm một biểu tượng/bảng màu trông “mờ” bên trong giao diện.
+If you do not need to see the desktop through the window, you usually **do not need per-pixel window translucency**: painting with `Graphics2D` on a `JPanel` is simpler and less dependent on the window manager. Do not enable per-pixel mode merely to make an icon or color card look "translucent" inside the UI.
 
-## 6. Nhiều màn hình, DPI và thay đổi thiết bị
+## 6. Multiple Monitors, DPI, and Device Changes
 
-Một máy có thể có màn hình tích hợp và màn hình ngoài với cấu hình khác nhau. `GraphicsDevice` trả về từ màn hình mặc định lúc khởi động **không nhất thiết** là thiết bị đang chứa cửa sổ sau khi người dùng kéo cửa sổ sang màn hình thứ hai.
+A machine may have a built-in display and an external monitor with different capabilities. The `GraphicsDevice` returned from the default screen at startup is **not necessarily** the device containing the window after a user drags it onto a second monitor.
 
-Cách xử lý cho ứng dụng nhiều màn hình:
+How to handle multi-monitor applications:
 
-1. Sau khi đặt/hiển thị cửa sổ, dùng `window.getGraphicsConfiguration().getDevice()` để chọn thiết bị hiện tại.
-2. Khi cửa sổ di chuyển giữa các màn hình hoặc cấu hình màn hình thay đổi, kiểm tra lại khả năng; khôi phục cửa sổ opaque bằng `setOpacity(1.0f)` hoặc hình dạng mặc định bằng `setShape(null)` nếu không thể giữ hiệu ứng cũ.
-3. Với hiệu ứng hình dạng phụ thuộc kích thước, tính lại `Shape` khi cửa sổ resize; một `RoundRectangle2D` được tạo từ kích thước cũ **không tự mở rộng** theo khung mới.
-4. Tính đến HiDPI: `GraphicsConfiguration.getDefaultTransform()` có thể chứa tỷ lệ scale của màn hình. Swing thường vẽ theo hệ tọa độ logic; đừng tự nhân scale lần thứ hai khi không cần.
+1. After positioning/showing the window, use `window.getGraphicsConfiguration().getDevice()` to select the current device.
+2. When the window moves between monitors or the display configuration changes, recheck capabilities; restore an opaque window via `setOpacity(1.0f)` or the default shape via `setShape(null)` if the previous effect can no longer be maintained.
+3. For size-dependent shape effects, recompute `Shape` when the window resizes; a `RoundRectangle2D` created from old dimensions **does not automatically expand** with the new frame.
+4. Account for HiDPI: `GraphicsConfiguration.getDefaultTransform()` may include the monitor's scale factor. Swing normally draws in logical coordinates; do not multiply by the scale a second time unnecessarily.
 
-Đoạn xử lý sự kiện dưới đây chỉ là **minh họa** cho một `JFrame frame` đã tạo; không phải chương trình riêng:
+The event handler below is only an **illustration** for an already-created `JFrame frame`, not a standalone program:
 
 ```java
 frame.addComponentListener(new java.awt.event.ComponentAdapter() {
@@ -242,46 +242,46 @@ frame.addComponentListener(new java.awt.event.ComponentAdapter() {
 });
 ```
 
-Trong sản phẩm thật, cũng cần xử lý thay đổi cấu hình màn hình/dock/remote session. Không cần gọi `setOpacity` liên tục trong mỗi khung hình; kiểm tra khi có sự kiện thay đổi thiết bị/cấu hình. Nếu một cửa sổ được chuyển sang full-screen bằng `GraphicsDevice.setFullScreenWindow(...)`, các hiệu ứng translucency có thể bị đặt lại; không giả định chúng tự khôi phục khi thoát full-screen.
+In production products, also handle display/dock/remote-session configuration changes. There is no need to call `setOpacity` on every frame; check on device/configuration change events. If a window is placed into full-screen via `GraphicsDevice.setFullScreenWindow(...)`, translucency effects may be reset; do not assume they are automatically restored when exiting full-screen.
 
-## 7. Lỗi phổ biến khi kiểm tra GraphicsDevice
+## 7. Common Mistakes When Checking GraphicsDevice
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `getDefaultScreenDevice()` trước khi kiểm tra headless | Có thể nhận `HeadlessException` trong server/CI | Gọi `GraphicsEnvironment.isHeadless()` trước |
-| Chỉ kiểm tra một màn hình duy nhất | Bật hiệu ứng sai trên cửa sổ thuộc màn hình khác | Lấy `getGraphicsConfiguration().getDevice()` từ cửa sổ |
-| Gọi `setOpacity(0.5f)` trên `JFrame` có thanh tiêu đề hệ thống | `IllegalComponentStateException` | Dùng undecorated nếu thật cần hiệu ứng cửa sổ; nếu không, giữ decoration và vẽ trong component |
-| Nhầm `PERPIXEL_TRANSPARENT` với `PERPIXEL_TRANSLUCENT` | Shape chỉ cắt vùng hiện/ẩn, không tạo alpha tùy ý | Dùng đúng capability theo loại hiệu ứng |
-| Dựa vào boolean capability rồi bỏ qua exception | Có thể lỗi khi môi trường thay đổi | Bắt ngoại lệ theo API và có fallback |
-| Cố sửa display mode để vẽ hiệu ứng nhỏ | Can thiệp toàn màn hình, gây trải nghiệm xấu | Dùng `Graphics2D`/Swing painting cho hiệu ứng trong component |
-| Vẽ trực tiếp bằng `component.getGraphics()` ngoài lifecycle | Hình dễ biến mất sau repaint/resize | Override `paintComponent` và gọi `repaint()` khi cần |
-| Để hiệu ứng bắt buộc mới mở được GUI | Không chạy được trên remote/headless/thiết bị không hỗ trợ | Xem hiệu ứng là khả năng tùy chọn, giữ đường chạy UI chuẩn |
-| Dùng API nội bộ không được hỗ trợ | Phụ thuộc JDK/hệ điều hành, dễ hỏng khi nâng cấp | Dùng `java.awt`/`javax.swing` công khai hiện hành |
+| Calling `getDefaultScreenDevice()` before checking headless | May throw `HeadlessException` on server/CI | Call `GraphicsEnvironment.isHeadless()` first |
+| Checking only a single monitor | Enables unsupported effects on a window on another monitor | Get `getGraphicsConfiguration().getDevice()` from the window |
+| Calling `setOpacity(0.5f)` on a `JFrame` with a system title bar | `IllegalComponentStateException` | Use undecorated if a window effect is truly needed; otherwise keep decorations and paint inside components |
+| Confusing `PERPIXEL_TRANSPARENT` with `PERPIXEL_TRANSLUCENT` | Shape only clips visible/hidden regions, does not produce arbitrary alpha | Check the exact capability matching the effect type |
+| Relying on a capability boolean and ignoring exceptions | Can fail if environment state changes | Catch API exceptions and provide fallbacks |
+| Trying to change display mode to draw a small effect | Interferes with the whole screen, degrading UX | Use `Graphics2D`/Swing painting for intra-component effects |
+| Painting directly with `component.getGraphics()` outside lifecycle | Drawings vanish after repaint/resize | Override `paintComponent` and call `repaint()` when needed |
+| Requiring the effect just to open the GUI | Fails on remote/headless/unsupported devices | Treat the effect as optional enhancement, preserve normal UI path |
+| Using unsupported internal APIs | Tied to specific JDK/OS, breaks on upgrades | Use current public `java.awt`/`javax.swing` APIs |
 
-## 8. Cách quyết định khi thiết kế Swing thực tế
+## 8. Making Design Decisions in Practical Swing Apps
 
-- **Muốn mờ/pha màu một biểu tượng, shape, nền panel:** dùng `Graphics2D` + `AlphaComposite` trong `paintComponent`. Không cần khảo sát `GraphicsDevice.WindowTranslucency`.
-- **Muốn cả cửa sổ bán trong suốt:** kiểm tra `TRANSLUCENT`, chỉ dùng window undecorated, không full-screen; áp dụng `setOpacity` và có fallback opaque.
-- **Muốn cửa sổ bo góc/cắt theo hình:** kiểm tra `PERPIXEL_TRANSPARENT`, gọi `setShape` với shape hiện tại; cập nhật khi resize và có fallback hình chữ nhật.
-- **Muốn vùng cửa sổ có alpha khác nhau để thấy desktop:** kiểm tra `PERPIXEL_TRANSLUCENT` và cấu hình phù hợp; chuẩn bị chiến lược vẽ alpha đồng bộ, fallback opaque.
-- **Muốn đổi độ phân giải hoặc exclusive full-screen:** dùng `isDisplayChangeSupported()`/`isFullScreenSupported()` theo đúng mục đích; đây là một bài toán khác so với hiệu ứng trang trí Swing.
+- **Want a translucent/blended icon, shape, or panel background:** use `Graphics2D` + `AlphaComposite` inside `paintComponent`. No need to inspect `GraphicsDevice.WindowTranslucency`.
+- **Want the whole window translucent:** check `TRANSLUCENT`, use only an undecorated, non-full-screen window; apply `setOpacity` with an opaque fallback.
+- **Want a rounded or custom-shaped window:** check `PERPIXEL_TRANSPARENT`, call `setShape` with current dimensions; update on resize and provide a rectangular fallback.
+- **Want window regions with varying alpha revealing the desktop:** check `PERPIXEL_TRANSLUCENT` and a capable configuration; coordinate alpha painting across panes and keep an opaque fallback.
+- **Want to change screen resolution or use exclusive full-screen:** use `isDisplayChangeSupported()`/`isFullScreenSupported()` for their intended purpose; this is a separate problem from Swing decoration effects.
 
-Trong mọi trường hợp, chỉ tạo/sửa component Swing trên **EDT**; với animation cần cập nhật nhiều lần, có thể dùng `javax.swing.Timer` để thay đổi trạng thái và gọi `repaint()` thay vì chặn EDT bằng `Thread.sleep(...)`. Đừng làm giảm khả năng đọc, thao tác chuột/bàn phím hoặc đóng cửa sổ chỉ để giữ hiệu ứng trang trí.
+In all cases, create/modify Swing components only on the **EDT**; for animations needing repeated updates, use `javax.swing.Timer` to update state and call `repaint()` instead of blocking the EDT with `Thread.sleep(...)`. Never sacrifice readability, mouse/keyboard usability, or window closing just to preserve a decorative effect.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check Knowledge Quiz
 
-1. **`GraphicsEnvironment.isHeadless()` là `true`:** có nên gọi `getScreenDevices()` rồi tạo cửa sổ? **Không.** Bỏ qua GUI hoặc chuyển sang luồng xử lý không cần màn hình.
-2. **Thiết bị hỗ trợ `TRANSLUCENT` nhưng không hỗ trợ `PERPIXEL_TRANSLUCENT`:** có dùng `setBackground(Color alpha=0)` để tạo lỗ trong suốt không? **Không.** Hai capability khác nhau; có thể dùng `setOpacity` cho toàn cửa sổ hoặc vẽ alpha trong component.
-3. **Cửa sổ đang có thanh tiêu đề bình thường:** có thể gọi `setShape(nonNull)` ngay khi `PERPIXEL_TRANSPARENT` là `true` không? **Không.** Còn cần undecorated và không full-screen.
-4. **Một `JPanel` có hình bán trong suốt:** có bắt buộc bật window translucency không? **Không.** `Graphics2D.setComposite` đủ cho nội dung component.
-5. **Người dùng kéo `JFrame` sang màn hình ngoài:** có tiếp tục dùng capability của màn hình đầu mãi không? **Không.** Cần xét `GraphicsConfiguration` hiện tại và khôi phục fallback khi capability đổi.
-6. **`isFullScreenSupported()` là `true`:** có suy ra `setOpacity` và `setShape` sẽ được hỗ trợ không? **Không.** Đây là các khả năng độc lập; full-screen còn hạn chế các hiệu ứng cửa sổ.
+1. **`GraphicsEnvironment.isHeadless()` is `true`:** should you call `getScreenDevices()` and create a window? **No.** Skip GUI creation or switch to a non-GUI path.
+2. **Device supports `TRANSLUCENT` but not `PERPIXEL_TRANSLUCENT`:** can you use `setBackground(Color alpha=0)` to create transparent cutouts? **No.** Those are different capabilities; you can use `setOpacity` for the whole window or paint alpha inside components.
+3. **Window has a normal title bar:** can you call `setShape(nonNull)` as soon as `PERPIXEL_TRANSPARENT` is `true`? **No.** It also requires undecorated and non-full-screen.
+4. **A `JPanel` has a translucent shape:** must you enable window translucency? **No.** `Graphics2D.setComposite` suffices for component content.
+5. **User drags `JFrame` to an external monitor:** should you keep relying on the first monitor's capability forever? **No.** Inspect the current `GraphicsConfiguration` and fall back if capabilities change.
+6. **`isFullScreenSupported()` is `true`:** does that imply `setOpacity` and `setShape` are supported? **No.** These are independent capabilities; full-screen mode even restricts window effects.
 
-### Tài liệu API Java chính thức (còn được hỗ trợ)
+### Official Java API Documentation (Still Supported)
 
-- [GraphicsDevice và `isWindowTranslucencySupported`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsDevice.html)
+- [GraphicsDevice and `isWindowTranslucencySupported`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsDevice.html)
 - [GraphicsDevice.WindowTranslucency](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsDevice.WindowTranslucency.html)
-- [GraphicsConfiguration và `isTranslucencyCapable`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsConfiguration.html)
-- [GraphicsEnvironment và `isHeadless`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsEnvironment.html)
+- [GraphicsConfiguration and `isTranslucencyCapable`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsConfiguration.html)
+- [GraphicsEnvironment and `isHeadless`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsEnvironment.html)
 - [Window: `setOpacity`, `setShape`, `setBackground`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/Window.html)
-- [JComponent và `paintComponent`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/swing/JComponent.html)
+- [JComponent and `paintComponent`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/swing/JComponent.html)

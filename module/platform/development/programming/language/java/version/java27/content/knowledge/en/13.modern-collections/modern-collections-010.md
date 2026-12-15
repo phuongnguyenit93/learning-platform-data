@@ -1,40 +1,40 @@
-# Độ phức tạp, dung lượng và lựa chọn collection thực tế
+# Complexity, Capacity, and Practical Collection Selection
 
-Trong Java 27, chọn đúng collection không đơn giản là nhớ `ArrayList` nhanh hơn `LinkedList` hay `HashMap` tra cứu nhanh hơn `TreeMap`. Một lựa chọn tốt phải khớp **thao tác được thực hiện thường xuyên**, **quy mô dữ liệu**, **thứ tự cần bảo toàn**, **mức sử dụng bộ nhớ**, **khả năng thay đổi**, **mô hình truy cập đồng thời** và **hợp đồng của API**.
+In Java 27, choosing the right collection is not simply remembering that `ArrayList` is faster than `LinkedList` or that `HashMap` looks up keys faster than `TreeMap`. A solid choice must align **frequently executed operations**, **data scale**, **ordering guarantees**, **memory usage**, **mutability**, **concurrency model**, and **API contracts**.
 
-Bài thuộc chương **Collections hiện đại** của module **Java 27 và các kiến thức liên quan**. Nội dung tập trung vào API Java SE 27 còn hiện hành, bao gồm `SequencedCollection` / `SequencedMap`, các phương thức tạo map/set theo số phần tử dự kiến, collection bất biến về cấu trúc và các collection đồng thời. Không khuyến nghị những lớp lịch sử như `Vector`, `Stack` hoặc `Hashtable` làm lựa chọn mặc định cho mã mới.
+This lesson belongs to the **Modern Collections** chapter of the **Java 27 and Related Knowledge** module. Content focuses on current Java SE 27 APIs, including `SequencedCollection` / `SequencedMap`, expected-size map/set factory methods, structurally unmodifiable collections, and concurrent collections. Legacy classes such as `Vector`, `Stack`, or `Hashtable` are not recommended as defaults for new code.
 
-## 1. Hiểu đúng độ phức tạp trước khi so sánh
+## 1. Understanding complexity before comparing
 
-### 1.1. Big-O mô tả sự tăng trưởng chi phí
+### 1.1. Big-O describes cost growth
 
-Gọi `n` là số phần tử đang chứa và `k` là số phần tử được thêm, xóa hoặc sao chép trong một thao tác. Ký hiệu Big-O cho biết chi phí tăng như thế nào khi quy mô thay đổi, chứ không cho biết số mili giây chính xác.
+Let `n` be the number of elements currently stored and `k` be the number of elements added, removed, or copied in an operation. Big-O notation indicates how cost grows as scale changes, rather than giving exact millisecond timings.
 
-| Ký hiệu | Diễn giải | Ví dụ thường gặp |
+| Notation | Interpretation | Common Examples |
 |---|---|---|
-| `O(1)` | Chi phí không tăng theo `n` trong mô hình xét | Truy cập chỉ số trong `ArrayList`, `peek` của `PriorityQueue` |
-| `O(log n)` | Tăng chậm theo số phần tử | Tra cứu key trong `TreeMap`, `TreeSet` |
-| `O(n)` | Tăng tỷ lệ với số phần tử | `contains` trong list không có index chuyên dụng |
-| `O(n log n)` | Thường gặp trong sắp xếp so sánh | Sắp xếp danh sách tổng quát theo comparator |
-| `O(n²)` | Có thể phát sinh do lặp quét toàn bộ dữ liệu trong một vòng lặp lớn | Kiểm tra trùng bằng cách gọi `List.contains` cho từng phần tử đầu vào |
+| `O(1)` | Cost does not grow with `n` in the analyzed model | Indexed access in `ArrayList`, `peek` on `PriorityQueue` |
+| `O(log n)` | Grows slowly with element count | Key lookup in `TreeMap`, `TreeSet` |
+| `O(n)` | Grows linearly with element count | `contains` on a list without a dedicated index |
+| `O(n log n)` | Typical for comparison-based sorting | General list sorting by comparator |
+| `O(n²)` | Can arise from scanning all data inside an outer loop | Duplicate checking by calling `List.contains` for every input item |
 
-Hai thao tác có cùng Big-O vẫn có thể có tốc độ rất khác nhau do locality của bộ nhớ, cấp phát object, nhánh CPU, boxing, GC và chi phí của `equals`, `hashCode` hoặc `Comparator`.
+Two operations with the same Big-O can still have vastly different speeds due to memory locality, object allocation, CPU branching, boxing, GC, and the cost of `equals`, `hashCode`, or `Comparator`.
 
-### 1.2. Phân biệt worst-case, expected và amortized
+### 1.2. Distinguishing worst-case, expected, and amortized
 
-Ba khái niệm dễ bị đánh đồng:
+Three concepts that are easily conflated:
 
-- **Worst-case**: giới hạn chi phí trong trường hợp bất lợi nhất của một thao tác.
-- **Expected/average trong điều kiện giả định**: chi phí kỳ vọng nếu hàm băm phân bố hợp lý hoặc phân bố đầu vào đáp ứng giả định của cấu trúc.
-- **Amortized**: một thao tác riêng lẻ có thể tốn kém, nhưng tổng chi phí của một chuỗi thao tác được chia đều.
+- **Worst-case**: upper bound on cost in the most unfavorable case of an operation.
+- **Expected/average under assumptions**: expected cost when a hash function distributes reasonably or inputs satisfy structural assumptions.
+- **Amortized**: an individual operation may be costly, yet total cost across a sequence of operations averages out.
 
-Ví dụ `ArrayList.add(e)` vào cuối thường rẻ. Khi mảng bên trong đầy, một lần thêm có thể cần cấp phát mảng lớn hơn và sao chép các phần tử, tốn `O(n)`; xét cả chuỗi thêm liên tiếp, chi phí mỗi lần thêm là **`O(1)` amortized**, không phải bảo đảm worst-case `O(1)`.
+For example, appending to `ArrayList.add(e)` is usually cheap. When the backing array is full, a single append must allocate a larger array and copy elements, costing `O(n)`; across a sequence of consecutive appends, the per-add cost is **amortized `O(1)`**, not a worst-case `O(1)` guarantee.
 
-Với `HashMap.get(k)` hoặc `put(k,v)`, cách nói phù hợp là **`O(1)` kỳ vọng khi hash phân bố tốt**, không phải `O(1)` bất kể dữ liệu và hàm băm. Collision, resize và chi phí xử lý key có thể ảnh hưởng đáng kể.
+For `HashMap.get(k)` or `put(k,v)`, the accurate phrasing is **expected `O(1)` when hashes distribute well**, not `O(1)` regardless of data and hash functions. Collisions, resizes, and key-handling costs can have a major impact.
 
-### 1.3. Phân biệt chi phí một thao tác và cả thuật toán
+### 1.3. Distinguishing single-operation cost from whole-algorithm cost
 
-Nếu cần kiểm tra liệu mỗi phần tử của list A có xuất hiện trong list B:
+Suppose you need to check how many elements of list A appear in list B:
 
 ~~~java
 static <T> long countMatches(List<T> a, List<T> b) {
@@ -42,9 +42,9 @@ static <T> long countMatches(List<T> a, List<T> b) {
 }
 ~~~
 
-Nếu `b` là một `ArrayList` dài `m`, mỗi lần `contains` có thể quét `O(m)` phần tử. Với `a` có `n` phần tử, tổng chi phí có thể là `O(n × m)`.
+If `b` is an `ArrayList` of length `m`, each `contains` call can scan `O(m)` elements. With `a` having `n` elements, total cost can reach `O(n × m)`.
 
-Nếu nhu cầu chỉ là kiểm tra membership và dữ liệu cho phép dùng hash:
+If the goal is purely membership checking and the data supports hashing:
 
 ~~~java
 static <T> long countMatchesFast(List<T> a, List<T> b) {
@@ -53,95 +53,95 @@ static <T> long countMatchesFast(List<T> a, List<T> b) {
 }
 ~~~
 
-Tạo set có chi phí kỳ vọng `O(m)`, rồi kiểm tra `n` phần tử có chi phí kỳ vọng `O(n)`. Tổng thể thường là `O(n + m)`. Đổi lại, cách thứ hai dùng thêm bộ nhớ `O(m)` và đòi hỏi `equals` / `hashCode` nhất quán.
+Building the set has expected `O(m)` cost, and checking `n` elements has expected `O(n)` cost. Overall cost is typically `O(n + m)`. In trade-off, the second approach uses `O(m)` extra memory and requires consistent `equals` / `hashCode`.
 
-**Đánh giá thuật toán tổng thể** quan trọng hơn việc chỉ nhìn tên một collection.
+**Evaluating the overall algorithm** matters more than looking only at a collection's name.
 
-## 2. Bảng tra cứu nhanh các collection chủ yếu
+## 2. Quick-reference table of primary collections
 
-Các giá trị dưới đây là đặc tính thông dụng hoặc cam kết của các triển khai được nhắc đến. Ký hiệu `*` biểu thị chi phí kỳ vọng/amortized hoặc phụ thuộc giả định, không phải worst-case tuyệt đối. Không tính chi phí của comparator, callback, đối tượng phần tử hoặc việc đồng bộ bên ngoài.
+The values below represent typical characteristics or documented guarantees of the mentioned implementations. An asterisk `*` denotes expected/amortized cost or assumption-dependent behavior, not an absolute worst-case bound. Costs of comparators, callbacks, element objects, or external synchronization are excluded.
 
-| Collection | Đọc/tìm kiếm | Thêm | Xóa | Thứ tự | Nhận xét |
+| Collection | Read / Lookup | Insert | Remove | Order | Notes |
 |---|---|---|---|---|---|
-| `ArrayList<E>` | `get(i) O(1)`; `contains O(n)` | Cuối `O(1)*`; tại đầu/giữa `O(n)` | Cuối `O(1)`; đầu/giữa `O(n)` | Theo chỉ số | Mặc định tốt cho list |
-| `LinkedList<E>` | `get(i) O(n)`; `contains O(n)` | Hai đầu `O(1)` | Hai đầu `O(1)`; tìm phần tử `O(n)` | Theo vị trí node | Có overhead node và locality kém |
-| `ArrayDeque<E>` | Peek hai đầu `O(1)*`; tìm phần tử `O(n)` | Hai đầu `O(1)*` | Hai đầu `O(1)*` | FIFO/LIFO do API quyết định | Phù hợp queue và stack đơn luồng |
-| `HashSet<E>` | `contains O(1)*` | `O(1)*` | `O(1)*` | Không bảo đảm | Kiểm tra membership |
-| `LinkedHashSet<E>` | `contains O(1)*` | `O(1)*` | `O(1)*` | Encounter order rõ ràng | Dedupe và giữ thứ tự |
-| `TreeSet<E>` | `contains O(log n)` | `O(log n)` | `O(log n)` | Được sắp xếp | Tìm kiếm theo khoảng giá trị |
-| `HashMap<K,V>` | `get O(1)*` | `put O(1)*` | `remove O(1)*` | Không bảo đảm | Lookup bằng key |
-| `LinkedHashMap<K,V>` | `get O(1)*` | `put O(1)*` | `remove O(1)*` | Insertion/access order | Map có encounter order |
-| `TreeMap<K,V>` | `get O(log n)` | `put O(log n)` | `remove O(log n)` | Theo key đã sắp xếp | `floorKey`, `ceilingKey`, range query |
-| `PriorityQueue<E>` | `peek O(1)`; `contains O(n)` | `offer O(log n)` | `poll O(log n)` | Theo độ ưu tiên tại đầu | Không duyệt theo thứ tự ưu tiên |
-| `EnumSet<E>` | Thao tác set thường rất hiệu quả | Rẻ với tập enum | Rẻ với tập enum | Theo thứ tự khai báo enum | Chỉ dành cho phần tử enum |
-| `EnumMap<K,V>` | Thao tác map thường rất hiệu quả | Rẻ với key enum | Rẻ với key enum | Theo thứ tự khai báo enum | Chỉ dành cho key enum |
+| `ArrayList<E>` | `get(i) O(1)`; `contains O(n)` | End `O(1)*`; front/middle `O(n)` | End `O(1)`; front/middle `O(n)` | Indexed | Good default for lists |
+| `LinkedList<E>` | `get(i) O(n)`; `contains O(n)` | Both ends `O(1)` | Both ends `O(1)`; search `O(n)` | Node position | Node overhead and poor locality |
+| `ArrayDeque<E>` | Peek both ends `O(1)*`; search `O(n)` | Both ends `O(1)*` | Both ends `O(1)*` | FIFO/LIFO by API | Suited for single-threaded queues and stacks |
+| `HashSet<E>` | `contains O(1)*` | `O(1)*` | `O(1)*` | None guaranteed | Membership checks |
+| `LinkedHashSet<E>` | `contains O(1)*` | `O(1)*` | `O(1)*` | Explicit encounter order | Deduplicate while keeping order |
+| `TreeSet<E>` | `contains O(log n)` | `O(log n)` | `O(log n)` | Sorted | Range-based lookups |
+| `HashMap<K,V>` | `get O(1)*` | `put O(1)*` | `remove O(1)*` | None guaranteed | Key lookup |
+| `LinkedHashMap<K,V>` | `get O(1)*` | `put O(1)*` | `remove O(1)*` | Insertion/access order | Map with encounter order |
+| `TreeMap<K,V>` | `get O(log n)` | `put O(log n)` | `remove O(log n)` | Sorted by key | `floorKey`, `ceilingKey`, range queries |
+| `PriorityQueue<E>` | `peek O(1)`; `contains O(n)` | `offer O(log n)` | `poll O(log n)` | Priority at head | Does not iterate in priority order |
+| `EnumSet<E>` | Set ops typically very efficient | Cheap for enum sets | Cheap for enum sets | Enum declaration order | Only for enum elements |
+| `EnumMap<K,V>` | Map ops typically very efficient | Cheap for enum keys | Cheap for enum keys | Enum declaration order | Only for enum keys |
 
-Lưu ý: `ArrayDeque` sử dụng mảng có thể tăng dung lượng nên nhiều thao tác ở hai đầu được mô tả chính xác hơn là *amortized constant time*. `LinkedList` có `O(1)` ở hai đầu, nhưng nếu phải đi tìm vị trí trước thì tổng chi phí vẫn có thể là `O(n)`.
+Note: `ArrayDeque` uses a resizable array, so head/tail operations are more accurately described as *amortized constant time*. `LinkedList` has `O(1)` at both ends, yet if you must traverse to find a position first, total cost can still be `O(n)`.
 
-Bảng không thay thế tài liệu API và benchmark theo workload. Ví dụ, một key có `hashCode` hoặc comparator tốn kém sẽ thay đổi chi phí thực tế.
+This table does not replace API documentation or workload benchmarks. For example, a key with an expensive `hashCode` or comparator changes real-world cost.
 
-## 3. ArrayList: lựa chọn List mặc định trong nhiều workload
+## 3. ArrayList: the default List choice in many workloads
 
-### 3.1. Mảng động, truy cập ngẫu nhiên nhanh
+### 3.1. Dynamic array with fast random access
 
-`ArrayList` duy trì một mảng nội bộ có thể mở rộng, thích hợp khi:
+`ArrayList` maintains a resizable internal array, suited when:
 
-- Đọc phần tử qua `get(index)` thường xuyên.
-- Duyệt tuần tự nhiều phần tử.
-- Thêm phần tử chủ yếu ở cuối.
-- Cần dữ liệu liên tiếp theo thứ tự nhưng không yêu cầu thêm/xóa liên tục ở đầu.
+- Reading elements via `get(index)` frequently.
+- Traversing many elements sequentially.
+- Appending elements mainly at the end.
+- Needing contiguous ordered data without frequent head insertions/removals.
 
 ~~~java
 List<String> names = new ArrayList<>();
 names.add("An");
-names.add("Bình");
+names.add("Binh");
 names.add("Chi");
 
-System.out.println(names.get(1)); // Bình
+System.out.println(names.get(1)); // Binh
 ~~~
 
-`get(i)` và `set(i,e)` có chi phí `O(1)`. Duyệt toàn bộ list có chi phí `O(n)`, song thường tận dụng locality tốt hơn danh sách liên kết.
+`get(i)` and `set(i,e)` cost `O(1)`. Traversing the entire list costs `O(n)` while generally enjoying better locality than linked lists.
 
-### 3.2. Insert/remove giữa list phải dịch chuyển phần tử
+### 3.2. Inserting/removing in the middle shifts elements
 
 ~~~java
 List<Integer> numbers = new ArrayList<>(List.of(10, 20, 30));
-numbers.add(0, 5);       // chèn đầu: dịch chuyển phần tử
-numbers.remove(1);       // xóa giữa: dịch chuyển phần tử còn lại
+numbers.add(0, 5);       // head insert: shifts elements
+numbers.remove(1);       // middle remove: shifts remaining elements
 ~~~
 
-Những thao tác như `add(0, e)`, `remove(0)` hay `add(i, e)` có thể tốn `O(n)` vì phải dịch chuyển nhiều tham chiếu trong mảng.
+Operations like `add(0, e)`, `remove(0)`, or `add(i, e)` can cost `O(n)` because they must shift many references in the array.
 
-Nếu ứng dụng lặp lại thao tác lấy khỏi đầu liên tục, không nên tự làm queue bằng `ArrayList.remove(0)`: xử lý `n` phần tử như vậy có thể tốn tổng `O(n²)`. Dùng `ArrayDeque` và `pollFirst()` phù hợp hơn.
+If an application repeatedly removes from the front, do not implement a queue with `ArrayList.remove(0)`: processing `n` elements that way can cost `O(n²)` total. Use `ArrayDeque` and `pollFirst()` instead.
 
-### 3.3. Khi nào LinkedList có lợi?
+### 3.3. When does LinkedList have an advantage?
 
-`LinkedList` là doubly linked list. Nó có thể thêm/xóa ở hai đầu với chi phí `O(1)` và cũng có thể sửa node thông qua iterator ở vị trí đã tìm được mà không dịch chuyển các phần tử còn lại.
+`LinkedList` is a doubly linked list. It can add/remove at both ends in `O(1)` and modify nodes through an iterator at an already located position without shifting remaining elements.
 
-Tuy nhiên, `get(i)` cần duyệt node, thường tốn `O(n)`. Mỗi phần tử có node và các tham chiếu liên kết, làm tăng overhead bộ nhớ và ảnh hưởng locality.
+However, `get(i)` must walk nodes, typically costing `O(n)`. Each element requires a node object and link references, increasing memory overhead and hurting cache locality.
 
-Với Java hiện đại, **đừng chọn LinkedList chỉ vì thường xuyên thêm/xóa** nếu các thao tác đó không diễn ra tại một vị trí đã được xác định. Hãy cân nhắc `ArrayList` cho list truy cập chỉ số và `ArrayDeque` cho queue/deque. `LinkedList` chỉ nên chọn khi cấu trúc liên kết thật sự phù hợp với cách truy cập và phép đo thực tế.
+In modern Java, **never choose LinkedList merely because inserts/removals happen often** unless those operations occur at already-held positions. Consider `ArrayList` for indexed lists and `ArrayDeque` for queues/deques. Choose `LinkedList` only when linked nodes genuinely fit the access pattern and real measurements.
 
-## 4. Size khác capacity: tác động đến hiệu năng và bộ nhớ
+## 4. Size vs. capacity: impact on performance and memory
 
-### 4.1. Size là số phần tử; capacity là chỗ dự trữ
+### 4.1. Size is element count; capacity is reserved space
 
-Với `ArrayList`:
+For `ArrayList`:
 
-- `size()` là số phần tử có trong list.
-- **Capacity** là kích thước mảng nội bộ để giữ các phần tử.
-- Capacity luôn ít nhất bằng size và có thể lớn hơn size để giảm số lần cấp phát lại.
+- `size()` is the number of elements currently in the list.
+- **Capacity** is the size of the internal array holding elements.
+- Capacity is always at least `size` and may exceed `size` to reduce reallocations.
 
 ~~~java
 ArrayList<Integer> values = new ArrayList<>(10_000);
 System.out.println(values.size()); // 0
 ~~~
 
-Tạo list có initial capacity `10_000` **không** tạo ra 10.000 phần tử. Nó chỉ chuẩn bị chỗ chứa; các phần tử vẫn phải được thêm bằng `add` hoặc các thao tác tương tự.
+Creating a list with initial capacity `10_000` **does not** create 10,000 elements. It only allocates storage space; elements must still be added with `add` or similar operations.
 
-Điều này rất quan trọng khi dự trù bộ nhớ: 10.000 list rỗng nhưng đặt capacity quá lớn có thể tiêu tốn bộ nhớ đáng kể.
+This matters when budgeting memory: 10,000 empty lists with overly large initial capacities can consume substantial memory.
 
-### 4.2. Đặt capacity khi biết trước quy mô
+### 4.2. Setting capacity when scale is known upfront
 
 ~~~java
 int expectedCount = 50_000;
@@ -153,18 +153,18 @@ for (int i = 0; i < expectedCount; i++) {
 }
 ~~~
 
-Khi biết trước số lượng gần đúng, initial capacity hợp lý có thể giảm việc cấp phát và sao chép mảng. Nếu list đã tạo, có thể gọi `ensureCapacity(minCapacity)` trước khi thêm nhiều phần tử.
+When an approximate count is known upfront, a sensible initial capacity reduces array allocations and copies. If a list already exists, call `ensureCapacity(minCapacity)` before adding a large batch.
 
 ~~~java
 ArrayList<String> items = new ArrayList<>();
 items.ensureCapacity(30_000);
 ~~~
 
-Ngược lại, đặt capacity lớn hơn nhu cầu thực tế quá nhiều sẽ tăng mức chiếm dụng bộ nhớ. Java API **không cam kết hệ số tăng mảng cụ thể**; không nên viết logic dựa vào giả định nội bộ như “luôn tăng đúng 1,5 lần”.
+Conversely, setting capacity far above actual needs wastes memory. The Java API **promises no specific array growth factor**; never write logic relying on internal assumptions such as "always grows by 1.5x".
 
-### 4.3. Giảm capacity có phải luôn tốt?
+### 4.3. Is shrinking capacity always good?
 
-`ArrayList.trimToSize()` yêu cầu giảm capacity về size hiện tại. Điều này có thể hữu ích sau khi hoàn tất việc dựng một list lớn, ít thay đổi và sẽ tồn tại lâu.
+`ArrayList.trimToSize()` requests reducing capacity to the current size. This can help after finishing construction of a large, rarely changing, long-lived list.
 
 ~~~java
 ArrayList<String> items = new ArrayList<>(100_000);
@@ -174,27 +174,27 @@ items.add("two");
 items.trimToSize();
 ~~~
 
-Nhưng việc thu nhỏ có thể cần sao chép mảng, và nếu tiếp tục thêm phần tử, mảng lại phải mở rộng. Vì vậy **không** gọi `trimToSize` sau mỗi lần xóa một phần tử.
+However, shrinking may require copying the array, and adding more elements later will force re-expansion. Therefore, **never** call `trimToSize` after every single element removal.
 
-`clear()` xóa phần tử về mặt logic nhưng không phải lời hứa sẽ thu nhỏ capacity về mức tối thiểu. Nếu cần giải phóng bộ nhớ của vùng backing array lớn, có thể bỏ tham chiếu đến collection không còn dùng và tạo collection mới với quy mô phù hợp; GC chỉ thu hồi khi các object không còn reachable.
+`clear()` removes elements logically without promising to shrink capacity down to a minimum. If you need to reclaim memory held by a huge backing array, drop references to the unused collection and create a right-sized new one; GC reclaims objects only once they are no longer reachable.
 
-### 4.4. Phân biệt chi phí object phần tử với chi phí backing array
+### 4.4. Distinguishing element object cost from backing array cost
 
 ~~~java
 List<Integer> boxed = new ArrayList<>();
-boxed.add(1000); // boxing int thành Integer
+boxed.add(1000); // boxes int into Integer
 ~~~
 
-`ArrayList<Integer>` lưu **tham chiếu** đến `Integer` chứ không lưu trực tiếp các byte của primitive `int` như một `int[]`. Ngoài backing array, có thể phát sinh bộ nhớ cho các wrapper object và chi phí GC. Không nên đưa ra số byte cố định cho mỗi phần tử vì phụ thuộc JVM, cấu hình, kích thước tham chiếu và chiến lược tối ưu runtime.
+`ArrayList<Integer>` stores **references** to `Integer` objects rather than storing raw primitive `int` bytes like an `int[]`. Beyond the backing array, wrapper objects incur memory and GC overhead. Do not quote a fixed byte count per element, as it depends on JVM, flags, reference size, and runtime optimizations.
 
-Nếu khối dữ liệu thật sự là các primitive cố định, một `int[]` hoặc `long[]` có thể tiết kiệm bộ nhớ hơn. Nhưng mảng primitive không cung cấp toàn bộ tiện ích của `List`, nên phải cân nhắc giao diện API và chi phí thao tác.
+If the dataset truly consists of fixed primitives, an `int[]` or `long[]` can be much more memory-efficient. However, primitive arrays lack `List` utilities, so balance API ergonomics against operation costs.
 
-## 5. HashMap, HashSet: lookup kỳ vọng nhanh và bài toán dung lượng
+## 5. HashMap, HashSet: fast expected lookup and capacity sizing
 
-### 5.1. HashMap và HashSet phục vụ hai mục đích khác nhau
+### 5.1. HashMap and HashSet serve two distinct purposes
 
-- `HashMap<K,V>` ánh xạ từ key sang value.
-- `HashSet<E>` lưu các phần tử duy nhất, thích hợp với kiểm tra membership và loại bỏ trùng.
+- `HashMap<K,V>` maps keys to values.
+- `HashSet<E>` stores unique elements, suited for membership checks and deduplication.
 
 ~~~java
 Map<String, Integer> frequency = new HashMap<>();
@@ -208,19 +208,19 @@ System.out.println(seen.add("A")); // true
 System.out.println(seen.add("A")); // false
 ~~~
 
-Khi hàm băm phân bố hợp lý và cấu trúc có dung lượng thích hợp, các thao tác lookup/chèn/xóa thường đạt `O(1)` kỳ vọng.
+With a well-distributed hash function and appropriate capacity, lookup/insert/remove operations typically achieve expected `O(1)`.
 
-### 5.2. Collision và hợp đồng equals/hashCode
+### 5.2. Collisions and the equals/hashCode contract
 
-Hai object không bằng nhau vẫn có thể trả về cùng `hashCode()`. Đây là **hash collision**, không phải lỗi của Java. Hash-based collections phải xử lý các key cùng hash.
+Two unequal objects can return the same `hashCode()`. This is a **hash collision**, not a Java bug. Hash-based collections must handle keys sharing a hash.
 
-Điều bắt buộc đối với các key dùng trong `HashMap` và phần tử của `HashSet`:
+Mandatory rules for keys in `HashMap` and elements in `HashSet`:
 
-- Nếu `a.equals(b)` là `true`, hai object phải có cùng `hashCode()`.
-- Các field tham gia `equals` / `hashCode` nên ổn định trong thời gian object còn được dùng làm key hoặc phần tử set.
-- Không dựa vào thứ tự duyệt của `HashMap` / `HashSet` vì API không bảo đảm thứ tự đó.
+- If `a.equals(b)` is `true`, both objects must produce the same `hashCode()`.
+- Fields participating in `equals` / `hashCode` should remain stable while the object serves as a key or set element.
+- Never rely on iteration order of `HashMap` / `HashSet` because the API guarantees none.
 
-Một key mutable có thể gây lỗi khó phát hiện:
+A mutable key can introduce subtle bugs:
 
 ~~~java
 record UserKey(String country, long id) {
@@ -231,23 +231,23 @@ UserKey key = new UserKey("VN", 42L);
 users.put(key, "An");
 ~~~
 
-Record với component bất biến như `String` và primitive giúp tạo key ổn định. Nếu thay bằng object mutable và sửa nội dung mà `equals`/`hashCode` phụ thuộc vào, tra cứu có thể không còn hoạt động đúng.
+A record with immutable components such as `String` and primitives makes a stable key. If replaced by a mutable object whose `equals`/`hashCode`-relevant content changes, lookups may stop working properly.
 
-### 5.3. Initial capacity và load factor của HashMap
+### 5.3. Initial capacity and load factor of HashMap
 
-`HashMap` sử dụng dung lượng các bucket và hệ số tải (**load factor**). Giá trị load factor mặc định là `0.75`, một cân bằng phổ biến giữa bộ nhớ và chi phí tra cứu. Khi vượt một ngưỡng liên quan đến capacity và load factor, map có thể phải mở rộng và phân phối lại phần tử.
+`HashMap` uses bucket capacity and a **load factor**. The default load factor is `0.75`, a common balance between memory and lookup cost. When a threshold related to capacity and load factor is exceeded, the map may resize and redistribute entries.
 
-Điểm cần nhớ:
+Points to remember:
 
-- `map.size()` là số cặp key-value, không phải số bucket.
-- Initial capacity là số bucket ban đầu theo cách triển khai map, **không** đồng nghĩa “số phần tử có thể thêm chính xác mà không resize”.
-- Đặt capacity quá nhỏ khiến resize xảy ra nhiều lần khi thêm nhiều key.
-- Đặt capacity quá lớn lãng phí bộ nhớ và có thể làm chi phí duyệt tăng.
-- Chọn load factor rất thấp có thể làm map thưa và tốn bộ nhớ; quá cao có thể làm lookup kém hiệu quả.
+- `map.size()` is the number of key-value pairs, not the bucket count.
+- Initial capacity is the initial bucket count per the map's implementation, **not** "the exact number of entries you can insert without resizing".
+- Too small a capacity causes frequent resizes as many keys are added.
+- Too large a capacity wastes memory and can increase iteration cost.
+- Choosing a very low load factor makes the map sparse and memory-heavy; too high hurts lookup efficiency.
 
-### 5.4. Java 27: ưu tiên newHashMap(expectedMappings)
+### 5.4. Java 27: prefer newHashMap(expectedMappings)
 
-Java cung cấp `HashMap.newHashMap(int numMappings)` để tạo map phù hợp với số mapping **dự kiến**, giúp người đọc không phải tự tính capacity từ load factor.
+Java provides `HashMap.newHashMap(int numMappings)` to create a map sized for the **expected** number of mappings, sparing callers from manually computing capacity from load factor.
 
 ~~~java
 int expectedDistinctKeys = 25_000;
@@ -259,23 +259,23 @@ counts.merge("login", 1L, Long::sum);
 counts.merge("purchase", 1L, Long::sum);
 ~~~
 
-`newHashMap` không tạo trước 25.000 mapping; nó chuẩn bị dung lượng thích hợp để thường không phải resize khi thêm đủ số mapping dự kiến với load factor mặc định. Với set có API tương tự:
+`newHashMap` does not pre-create 25,000 mappings; it prepares enough capacity so inserting that expected number of mappings under the default load factor typically avoids resizing. Sets have a matching API:
 
 ~~~java
 HashSet<String> uniqueIds = HashSet.newHashSet(10_000);
 ~~~
 
-`HashMap.newHashMap` và `HashSet.newHashSet` đã là API chuẩn từ Java 19 và vẫn dùng được trong Java 27. Khi số phần tử dự kiến chưa rõ, constructor mặc định vẫn là lựa chọn hợp lý.
+`HashMap.newHashMap` and `HashSet.newHashSet` have been standard APIs since Java 19 and remain available in Java 27. When expected element count is unknown, the default constructor remains a sensible choice.
 
-### 5.5. Duyệt HashMap cũng chịu ảnh hưởng capacity
+### 5.5. HashMap iteration is also affected by capacity
 
-Tài liệu `HashMap` chỉ rõ duyệt các collection view có chi phí phụ thuộc **capacity cộng với size**, không chỉ số entry hiện có. Vì vậy, một map có ít phần tử nhưng capacity quá lớn có thể duyệt kém hiệu quả.
+`HashMap` documentation specifies that iterating its collection views costs time proportional to **capacity plus size**, not just current entry count. Consequently, a map with few entries and a massive capacity can iterate inefficiently.
 
-`LinkedHashMap` duy trì thêm cấu trúc liên kết theo encounter order; việc duyệt thông thường tỷ lệ với **size** mà không phụ thuộc capacity theo cách tương tự. Đổi lại, nó có overhead bộ nhớ để giữ thứ tự.
+`LinkedHashMap` maintains an additional linked structure in encounter order; normal iteration scales with **size** rather than capacity in the same way. In exchange, it carries memory overhead to preserve order.
 
-## 6. HashMap, LinkedHashMap và TreeMap: chọn theo yêu cầu thứ tự
+## 6. HashMap, LinkedHashMap, and TreeMap: choosing by ordering needs
 
-### 6.1. Khi không cần thứ tự
+### 6.1. When no ordering is needed
 
 ~~~java
 Map<String, Integer> stock = new HashMap<>();
@@ -283,9 +283,9 @@ stock.put("banana", 10);
 stock.put("apple", 20);
 ~~~
 
-`HashMap` phù hợp khi mục tiêu chính là tra cứu key và **không** có yêu cầu rõ về thứ tự. Việc thấy thứ tự duyệt có vẻ cố định trong vài lần chạy không làm nó trở thành contract.
+`HashMap` fits when the main goal is key lookup and **no** explicit ordering is required. Observing a seemingly consistent order over a few runs does not make it a contract.
 
-### 6.2. Khi phải giữ insertion order
+### 6.2. When insertion order must be preserved
 
 ~~~java
 Map<String, Integer> stock = new LinkedHashMap<>();
@@ -296,9 +296,9 @@ stock.put("orange", 5);
 System.out.println(stock.keySet()); // [banana, apple, orange]
 ~~~
 
-`LinkedHashMap` mặc định duy trì **insertion order**. Việc đặt lại value cho key đã tồn tại không mặc nhiên biến entry thành phần tử mới được chèn ở cuối theo chế độ insertion-order.
+`LinkedHashMap` preserves **insertion order** by default. Re-assigning a value for an existing key does not move that entry to the end in insertion-order mode.
 
-Nếu cần giữ thứ tự xuất hiện đầu tiên khi loại bỏ trùng, dùng `LinkedHashSet`:
+To preserve first-appearance order when deduplicating, use `LinkedHashSet`:
 
 ~~~java
 List<String> input = List.of("A", "B", "A", "C", "B");
@@ -307,7 +307,7 @@ Set<String> orderedUnique = new LinkedHashSet<>(input);
 System.out.println(orderedUnique); // [A, B, C]
 ~~~
 
-### 6.3. Khi phải sắp xếp theo key và tìm range
+### 6.3. When sorting by key and range queries are needed
 
 ~~~java
 NavigableMap<Integer, String> priceBands = new TreeMap<>();
@@ -319,13 +319,13 @@ System.out.println(priceBands.floorKey(350));   // 300
 System.out.println(priceBands.ceilingKey(350)); // 500
 ~~~
 
-`TreeMap` dùng thứ tự tự nhiên của key hoặc `Comparator` do caller cung cấp. Nó hỗ trợ các thao tác như `firstEntry`, `lastEntry`, `lowerKey`, `floorKey`, `ceilingKey`, `higherKey` và `subMap` với chi phí dựa trên cây được sắp xếp.
+`TreeMap` uses keys' natural ordering or a caller-supplied `Comparator`. It supports operations like `firstEntry`, `lastEntry`, `lowerKey`, `floorKey`, `ceilingKey`, `higherKey`, and `subMap` with sorted-tree costs.
 
-Các thao tác `get`, `put`, `remove` và `containsKey` có chi phí `O(log n)` được API bảo đảm. `TreeSet` áp dụng ý tưởng tương tự cho tập phần tử.
+`get`, `put`, `remove`, and `containsKey` have API-guaranteed `O(log n)` cost. `TreeSet` applies the same concept to element sets.
 
-### 6.4. Comparator quyết định cách key được xem là trùng
+### 6.4. Comparator decides when keys are considered duplicates
 
-Với `TreeMap` / `TreeSet`, hai key được xem là cùng vị trí nếu comparator trả về `0`. Điều này có thể khác `equals`.
+In `TreeMap` / `TreeSet`, two keys occupy the same logical slot if the comparator returns `0`. This can differ from `equals`.
 
 ~~~java
 Set<String> names =
@@ -337,15 +337,15 @@ names.add("java");
 System.out.println(names.size()); // 1
 ~~~
 
-Comparator nên nhất quán với `equals` nếu muốn giữ đầy đủ hợp đồng thông thường của `Set` / `Map`. Nếu cố ý dùng so sánh không nhất quán, phải công bố và hiểu rõ ý nghĩa “trùng” khác đi.
+A comparator should be consistent with `equals` if standard `Set` / `Map` contracts are desired. If an inconsistent comparison is chosen deliberately, document and understand the altered duplicate semantics.
 
-**Không dùng TreeMap chỉ vì muốn có iteration order ổn định**: nếu mong muốn là thứ tự chèn, `LinkedHashMap` thường phù hợp hơn và không phải trả chi phí sắp xếp key.
+**Do not use TreeMap solely for stable iteration order**: if insertion order is what you want, `LinkedHashMap` usually fits better without paying key-sorting overhead.
 
-## 7. SequencedCollection và SequencedMap trong Java hiện hành
+## 7. SequencedCollection and SequencedMap in modern Java
 
-### 7.1. Truy cập hai đầu thống nhất
+### 7.1. Unified head/tail access
 
-Từ Java 21, các interface `SequencedCollection`, `SequencedSet` và `SequencedMap` cung cấp contract về encounter order và thao tác ở hai đầu. Chúng tiếp tục có trong Java 27.
+Since Java 21, `SequencedCollection`, `SequencedSet`, and `SequencedMap` provide contracts for encounter order and head/tail operations. They remain part of Java 27.
 
 ~~~java
 SequencedCollection<String> tasks = new ArrayList<>();
@@ -357,9 +357,9 @@ System.out.println(tasks.getFirst()); // urgent
 System.out.println(tasks.getLast());  // routine
 ~~~
 
-Chi phí phụ thuộc **implementation**, không chỉ interface: `addFirst` trên `ArrayList` có thể phải dịch chuyển `O(n)` phần tử, còn thêm ở đầu `ArrayDeque` thường `O(1)` amortized.
+Cost depends on the **implementation**, not merely the interface: `addFirst` on `ArrayList` shifts `O(n)` elements, whereas prepending to `ArrayDeque` is amortized `O(1)`.
 
-### 7.2. reversed() là một view theo thứ tự ngược
+### 7.2. reversed() is a reverse-ordered view
 
 ~~~java
 List<String> names = new ArrayList<>(List.of("A", "B", "C"));
@@ -371,17 +371,17 @@ names.add("D");
 System.out.println(reversed.getFirst()); // D
 ~~~
 
-`reversed()` trả một **view** có encounter order ngược, không phải mặc định sao chép tất cả phần tử. Thay đổi hợp lệ trên backing collection có thể phản ánh lên view, và chiều ngược lại cũng có thể ảnh hưởng collection gốc tùy thao tác được hỗ trợ.
+`reversed()` returns a **view** with reversed encounter order rather than copying all elements by default. Valid modifications on the backing collection may show in the view, and vice versa depending on supported operations.
 
-Khi cần một snapshot độc lập:
+When an independent snapshot is needed:
 
 ~~~java
 List<String> snapshot = List.copyOf(names.reversed());
 ~~~
 
-`snapshot` không cho sửa cấu trúc bằng các thao tác mutator. Bản sao là **shallow** đối với object phần tử, không biến object mutable bên trong thành immutable.
+`snapshot` forbids structural modifications via mutator methods. Copying is **shallow** with respect to element objects; it does not make nested mutable objects immutable.
 
-### 7.3. LinkedHashMap có API cho thứ tự có chủ đích
+### 7.3. LinkedHashMap provides APIs for explicit ordering
 
 ~~~java
 SequencedMap<String, Integer> stages = new LinkedHashMap<>();
@@ -394,11 +394,11 @@ System.out.println(stages.firstEntry().getKey()); // validate
 System.out.println(stages.lastEntry().getKey());  // test
 ~~~
 
-`putFirst` / `putLast` thể hiện rõ mục đích đặt entry ở hai đầu encounter order. Với `HashMap`, thứ tự này không phải contract; với `TreeMap`, vị trí lại gắn với comparator và các thao tác thay đổi vị trí tùy ý có thể không được hỗ trợ.
+`putFirst` / `putLast` clearly express placing entries at either end of encounter order. On `HashMap`, such order is not part of the contract; on `TreeMap`, placement is governed by the comparator and arbitrary positioning is unsupported.
 
-## 8. Queue, Deque và PriorityQueue: khác nhau ở thứ tự lấy ra
+## 8. Queue, Deque, and PriorityQueue: differing retrieval order
 
-### 8.1. FIFO: dùng ArrayDeque cho queue đơn luồng
+### 8.1. FIFO: use ArrayDeque for single-threaded queues
 
 ~~~java
 Deque<String> queue = new ArrayDeque<>();
@@ -408,22 +408,22 @@ queue.offerLast("task-B");
 
 System.out.println(queue.pollFirst()); // task-A
 System.out.println(queue.pollFirst()); // task-B
-System.out.println(queue.pollFirst()); // null (rỗng)
+System.out.println(queue.pollFirst()); // null (empty)
 ~~~
 
-`ArrayDeque` phù hợp với queue có hai đầu hoặc stack, hoạt động với mảng tăng dung lượng khi cần. Nó **không chấp nhận null** và **không an toàn luồng** nếu nhiều thread chỉnh sửa đồng thời mà không có đồng bộ thích hợp.
+`ArrayDeque` fits double-ended queues or stacks, backed by a dynamically resizing array. It **rejects null** and is **not thread-safe** under concurrent unsynchronized edits.
 
-Các cặp API tiện dùng:
+Convenient API pairs:
 
-| Mục đích | Thêm | Đọc | Lấy và xóa |
+| Purpose | Insert | Inspect | Retrieve and Remove |
 |---|---|---|---|
 | FIFO queue | `offerLast(e)` | `peekFirst()` | `pollFirst()` |
 | LIFO stack | `push(e)` | `peek()` | `pop()` |
-| Hai đầu | `offerFirst/offerLast` | `peekFirst/peekLast` | `pollFirst/pollLast` |
+| Both ends | `offerFirst/offerLast` | `peekFirst/peekLast` | `pollFirst/pollLast` |
 
-`poll` trả `null` khi rỗng, còn một số phương thức như `remove` / `pop` có thể ném exception nếu không có phần tử. Tùy ý nghĩa nghiệp vụ mà chọn dạng API phù hợp.
+`poll` returns `null` when empty, while methods like `remove` / `pop` throw exceptions if no element is present. Pick the API form matching business semantics.
 
-### 8.2. PriorityQueue không phải danh sách đã sắp xếp
+### 8.2. PriorityQueue is not a sorted list
 
 ~~~java
 PriorityQueue<Integer> priorities = new PriorityQueue<>();
@@ -436,13 +436,13 @@ System.out.println(priorities.poll()); // 5
 System.out.println(priorities.poll()); // 10
 ~~~
 
-`PriorityQueue` giữ phần tử có độ ưu tiên cao nhất theo thứ tự **nhỏ nhất trước** với comparator mặc định/natural order. Có thể đảo thứ tự bằng comparator. `offer` / `poll` thường `O(log n)`, `peek` `O(1)`, còn `contains(Object)` và `remove(Object)` `O(n)`.
+`PriorityQueue` keeps the highest-priority element **smallest-first** under the default comparator/natural ordering. You can invert order with a comparator. `offer` / `poll` are typically `O(log n)`, `peek` is `O(1)`, and `contains(Object)` / `remove(Object)` are `O(n)`.
 
-**Duyệt PriorityQueue bằng iterator không bảo đảm thứ tự ưu tiên**. Nếu cần xuất từng phần tử theo thứ tự, phải liên tục `poll` (làm rỗng queue) hoặc tạo bản sao trước khi lấy.
+**Iterating a PriorityQueue does not guarantee priority order**. To emit elements in order, repeatedly `poll` (draining the queue) or copy before draining.
 
-### 8.3. Bài toán top-K bằng min-heap
+### 8.3. Top-K problem with a min-heap
 
-Khi cần giữ **k phần tử có điểm cao nhất** từ luồng `n` phần tử, không cần sắp xếp toàn bộ dữ liệu. Dùng min-heap có tối đa `k` phần tử:
+When retaining the **k highest-scoring elements** from a stream of `n` elements, sorting everything is unnecessary. Use a min-heap of at most `k` elements:
 
 ~~~java
 record Score(String name, int points) {
@@ -473,13 +473,13 @@ static List<Score> topK(List<Score> input, int k) {
 }
 ~~~
 
-Với `k > 0`, chi phí thời gian xấp xỉ `O(n log k + k log k)` và bộ nhớ phụ `O(k)`, không tính dữ liệu input. Khi `k == 0`, hàm trả danh sách rỗng và bỏ qua thao tác heap; cách cài đặt có thể cải tiến thêm đường đi này nếu đo thấy cần.
+For `k > 0`, time complexity is approximately `O(n log k + k log k)` with `O(k)` auxiliary memory, excluding input data. When `k == 0`, the function returns an empty list without touching the heap; the implementation can also optimize that path early if measurements warrant.
 
-Nếu cần kết quả ổn định khi các điểm bằng nhau, comparator nên bổ sung tiêu chí phụ (chẳng hạn `name` hoặc mã định danh). Không dựa vào thứ tự tình cờ của heap.
+If deterministic order on score ties is needed, add a secondary criterion (such as `name` or an ID) to the comparator. Do not rely on incidental heap order.
 
-## 9. EnumSet, EnumMap và lựa chọn chuyên dụng
+## 9. EnumSet, EnumMap, and specialized choices
 
-### 9.1. EnumSet cho một tập giá trị enum
+### 9.1. EnumSet for a set of enum values
 
 ~~~java
 enum Permission {
@@ -492,43 +492,43 @@ EnumSet<Permission> permissions =
 System.out.println(permissions.contains(Permission.WRITE)); // true
 ~~~
 
-`EnumSet` được thiết kế riêng cho enum và có biểu diễn compact, thường rất hiệu quả cho tập flags. Thứ tự duyệt theo **thứ tự khai báo hằng enum**.
+`EnumSet` is tailored for enums with a compact representation, typically very efficient for flag sets. Iteration order follows **enum constant declaration order**.
 
 ~~~java
 EnumSet<Permission> none = EnumSet.noneOf(Permission.class);
 EnumSet<Permission> all = EnumSet.allOf(Permission.class);
 ~~~
 
-Không dùng `HashSet<String>` nếu mô hình thực sự có một tập enum cố định, trừ khi cần tính mở rộng khác với enum.
+Do not use `HashSet<String>` if the domain truly models a fixed enum set, unless extensibility outside enums is required.
 
-### 9.2. EnumMap khi key là enum
+### 9.2. EnumMap when keys are enums
 
 ~~~java
 EnumMap<Permission, String> labels =
         new EnumMap<>(Permission.class);
 
-labels.put(Permission.READ, "Xem");
-labels.put(Permission.WRITE, "Sửa");
+labels.put(Permission.READ, "View");
+labels.put(Permission.WRITE, "Edit");
 
-System.out.println(labels.get(Permission.READ)); // Xem
+System.out.println(labels.get(Permission.READ)); // View
 ~~~
 
-`EnumMap` được tối ưu cho tập key enum cố định và duyệt theo thứ tự khai báo enum. Nó cho phép value `null` nếu cần, nhưng không cho key `null`.
+`EnumMap` is optimized for fixed enum key sets and iterates in enum declaration order. It allows `null` values if needed, while forbidding `null` keys.
 
-Trường hợp này khác `Map.of`, vốn không cho key hoặc value null.
+This differs from `Map.of`, which forbids both null keys and null values.
 
-### 9.3. Collection khác chỉ nên dùng khi hợp đồng cần
+### 9.3. Use other specialized collections only when contracts demand them
 
-Một số loại đặc biệt:
+Several specialized types:
 
-- `IdentityHashMap` so sánh key bằng identity (`==`) thay vì `equals`. Hữu ích cho thuật toán theo dõi danh tính object, **không** thay thế `HashMap` chung.
-- `WeakHashMap` lưu key bằng weak reference, hữu ích trong một số cấu trúc gắn metadata phụ với object. GC có thể làm entry biến mất; **không** coi đây là cache TTL hoặc cache có giới hạn dung lượng đáng tin cậy.
-- `ConcurrentSkipListMap` và `ConcurrentSkipListSet` phù hợp khi cần thứ tự sorted và truy cập đồng thời.
-- `Collections.newSetFromMap(...)` có các trường hợp chuyên biệt, nhưng thường `HashSet`, `LinkedHashSet` hoặc `ConcurrentHashMap.newKeySet()` dễ dùng hơn cho bài toán phổ biến.
+- `IdentityHashMap` compares keys by reference identity (`==`) instead of `equals`. Useful for object-graph traversal algorithms; **not** a general replacement for `HashMap`.
+- `WeakHashMap` holds keys by weak reference, useful for attaching auxiliary metadata to objects. GC can evict entries; **never** treat it as a reliable TTL or bounded cache.
+- `ConcurrentSkipListMap` and `ConcurrentSkipListSet` fit when both sorted ordering and concurrent access are needed.
+- `Collections.newSetFromMap(...)` has specialized uses, though `HashSet`, `LinkedHashSet`, or `ConcurrentHashMap.newKeySet()` are usually simpler for common tasks.
 
-## 10. Unmodifiable, snapshot và view: không đồng nghĩa
+## 10. Unmodifiable, snapshot, and view are not synonymous
 
-### 10.1. Factory collections bất khả sửa cấu trúc
+### 10.1. Structurally unmodifiable collection factories
 
 ~~~java
 List<String> roles = List.of("reader", "writer");
@@ -536,11 +536,11 @@ Set<String> unique = Set.of("A", "B");
 Map<String, Integer> weights = Map.of("low", 1, "high", 2);
 ~~~
 
-Các collection trả về từ `List.of`, `Set.of` và `Map.of` là **unmodifiable**: gọi `add`, `remove` hoặc `put` sẽ không được hỗ trợ. Các factory này cũng **không chấp nhận null**; `Set.of` không chấp nhận phần tử trùng, `Map.of` không chấp nhận key trùng.
+Collections returned by `List.of`, `Set.of`, and `Map.of` are **unmodifiable**: calling `add`, `remove`, or `put` is unsupported. These factories also **reject null**; `Set.of` rejects duplicate elements, and `Map.of` rejects duplicate keys.
 
-Thứ tự duyệt của `Set.of` và `Map.of` **không được bảo đảm**. Nếu thứ tự là contract, cần chọn một collection có encounter order xác định.
+Iteration order of `Set.of` and `Map.of` is **not guaranteed**. If ordering is a contract, pick a collection with a defined encounter order.
 
-### 10.2. List.copyOf và Collections.unmodifiableList khác nhau
+### 10.2. List.copyOf differs from Collections.unmodifiableList
 
 ~~~java
 List<String> original = new ArrayList<>(List.of("A"));
@@ -554,24 +554,24 @@ System.out.println(snapshot);     // [A]
 System.out.println(readOnlyView); // [A, B]
 ~~~
 
-- `List.copyOf` tạo một list unmodifiable chứa những phần tử tại thời điểm gọi; nếu nguồn đã là loại unmodifiable phù hợp, implementation có thể tái sử dụng. Không bảo đảm sao chép sâu các phần tử.
-- `Collections.unmodifiableList` tạo một **view** không cho sửa qua view, nhưng các thay đổi qua backing list vẫn có thể xuất hiện trên view.
+- `List.copyOf` creates an unmodifiable list holding the elements at call time; if the source is already an eligible unmodifiable list, the implementation may reuse it. It does not guarantee deep copying of elements.
+- `Collections.unmodifiableList` creates a **view** blocking edits through the view, yet edits on the backing list can appear through the view.
 
-Nếu dữ liệu cần không bị tác động bởi thay đổi về **cấu trúc** của nguồn, `List.copyOf` là lựa chọn rõ ý định hơn.
+When data must remain unaffected by **structural** changes in the source, `List.copyOf` expresses intent more clearly.
 
-### 10.3. Stream.toList và các API gần giống
+### 10.3. Stream.toList and similar APIs
 
-`Stream.toList()` trả về một list unmodifiable và không cam kết implementation cụ thể. `Collectors.toList()` **không bảo đảm** type, tính có thể sửa, khả năng serialization hay thread safety của list nhận được; không nên dựa vào implementation mà một JDK cụ thể đang trả về.
+`Stream.toList()` returns an unmodifiable list without guaranteeing a specific implementation class. `Collectors.toList()` **guarantees neither** concrete type, mutability, serializability, nor thread safety of the returned list; never rely on whichever implementation a particular JDK happens to return.
 
 ~~~java
-List<String> names = Stream.of("An", "Bình")
+List<String> names = Stream.of("An", "Binh")
         .map(String::toUpperCase)
         .toList();
 ~~~
 
-Cần chú ý import `java.util.stream.Stream`. Nếu muốn collection mutable có chủ ý, dùng collector phù hợp hoặc tạo `new ArrayList<>(...)`.
+Remember to import `java.util.stream.Stream`. If an explicitly mutable collection is wanted, use an appropriate collector or create `new ArrayList<>(...)`.
 
-### 10.4. Không dùng subList làm snapshot
+### 10.4. Do not use subList as a snapshot
 
 ~~~java
 List<String> source =
@@ -581,17 +581,17 @@ List<String> view = source.subList(1, 3); // [B, C]
 List<String> copy = List.copyOf(view);
 ~~~
 
-`subList` là view gắn với backing list, nên các thay đổi cấu trúc bên ngoài phạm vi view có thể khiến hành vi không còn được xác định theo hợp đồng. `copy` biểu thị một snapshot unmodifiable về cấu trúc.
+`subList` is a view bound to the backing list, so structural edits outside the view can render behavior undefined per the contract. `copy` represents a structurally unmodifiable snapshot.
 
-## 11. Truy cập đồng thời: chọn collection theo kiểu cạnh tranh
+## 11. Concurrent access: choose collections by contention pattern
 
-### 11.1. Collection thông thường không tự an toàn luồng
+### 11.1. Standard collections are not inherently thread-safe
 
-`ArrayList`, `HashMap`, `LinkedHashMap` và `ArrayDeque` không tự đồng bộ các thao tác khi nhiều thread truy cập và có sửa đổi. Không được suy luận rằng `get` hoặc `put` đơn lẻ “trông có vẻ an toàn” nghĩa là toàn bộ workflow an toàn.
+`ArrayList`, `HashMap`, `LinkedHashMap`, and `ArrayDeque` do not synchronize operations across multiple threads when modifications occur. Never conclude that because individual `get` or `put` calls "look safe", the overall workflow is safe.
 
-Nếu chia sẻ mutable collection giữa nhiều thread, cần thiết kế đồng bộ thích hợp hoặc dùng collection đồng thời có contract tương ứng.
+When sharing mutable collections across threads, design proper synchronization or pick a concurrent collection with matching contracts.
 
-### 11.2. ConcurrentHashMap cho map truy cập đồng thời
+### 11.2. ConcurrentHashMap for concurrently accessed maps
 
 ~~~java
 ConcurrentHashMap<String, LongAdder> counts =
@@ -603,15 +603,15 @@ counts.computeIfAbsent("request", key -> new LongAdder())
 long current = counts.get("request").sum();
 ~~~
 
-Ví dụ cần import `java.util.concurrent.ConcurrentHashMap` và `java.util.concurrent.atomic.LongAdder`. `computeIfAbsent` giúp tránh mẫu kiểm tra-rồi-ghi tách rời không an toàn khi nhiều thread cùng tạo value.
+The example requires importing `java.util.concurrent.ConcurrentHashMap` and `java.util.concurrent.atomic.LongAdder`. `computeIfAbsent` avoids unsafe separate check-then-put races when multiple threads initialize values.
 
-`ConcurrentHashMap` không chấp nhận `null` làm key hoặc value. Các phép đọc dưới thay đổi đồng thời không tạo một snapshot giao dịch toàn cục; iterator là loại **weakly consistent**, không có ý nghĩa là tất cả thao tác trên nhiều entry tự động atomic.
+`ConcurrentHashMap` forbids `null` keys and values. Reads during concurrent updates do not produce a global transactional snapshot; iterators are **weakly consistent**, and multi-entry operations are not automatically atomic.
 
-Với nhu cầu đếm rất nhiều key, cần cân nhắc overhead của `LongAdder` cho mỗi entry và đặc tính của dữ liệu thực tế.
+When counting vast numbers of keys, weigh the per-entry overhead of `LongAdder` and real data characteristics.
 
-### 11.3. CopyOnWriteArrayList: nhiều đọc, ít ghi
+### 11.3. CopyOnWriteArrayList: read-heavy, write-rare
 
-`CopyOnWriteArrayList` thích hợp khi collection được đọc hoặc duyệt thường xuyên nhưng cập nhật hiếm, ví dụ một danh sách listener tương đối nhỏ.
+`CopyOnWriteArrayList` fits when a collection is read or traversed frequently while updated rarely, such as a small listener list.
 
 ~~~java
 CopyOnWriteArrayList<Runnable> listeners =
@@ -624,75 +624,75 @@ for (Runnable listener : listeners) {
 }
 ~~~
 
-Khi ghi, implementation tạo bản sao mảng liên quan, nên cập nhật có chi phí tốn kém theo số phần tử. Iterator đọc từ **snapshot** tạo tại thời điểm iterator được tạo, vì vậy không phản ánh những thay đổi sau đó trong chính lượt duyệt.
+On writes, the implementation copies the backing array, so updates cost proportional to element count. Iterators read from a **snapshot** captured when the iterator was created, thus never observing subsequent modifications during that pass.
 
-Nếu list liên tục được cập nhật số lượng lớn, `CopyOnWriteArrayList` thường không phù hợp.
+If a list is continuously updated in bulk, `CopyOnWriteArrayList` is generally unsuitable.
 
-### 11.4. Queue giữa các thread và backpressure
+### 11.4. Cross-thread queues and backpressure
 
-Nếu producer và consumer chạy ở các thread khác nhau, cân nhắc collection trong `java.util.concurrent`:
+When producers and consumers run on different threads, consider collections in `java.util.concurrent`:
 
-| Collection | Đặc trưng | Trường hợp phù hợp |
+| Collection | Characteristics | Suitable Case |
 |---|---|---|
-| `ConcurrentLinkedQueue` | Queue không chặn, đồng thời | Giao việc không cần bounded capacity ở mức queue |
-| `ArrayBlockingQueue` | Bounded blocking queue | Giới hạn số job đợi, áp dụng backpressure |
-| `LinkedBlockingQueue` | Blocking queue, có thể giới hạn capacity | Cần blocking semantics và lựa chọn về dung lượng |
-| `PriorityBlockingQueue` | Queue đồng thời có thứ tự ưu tiên | Cần lấy job ưu tiên nhưng không tự giới hạn dung lượng |
-| `ConcurrentHashMap.newKeySet()` | Set đồng thời | Membership/dedup trong nhiều thread |
+| `ConcurrentLinkedQueue` | Non-blocking, concurrent queue | Task handoff needing no queue-level capacity bound |
+| `ArrayBlockingQueue` | Bounded blocking queue | Cap pending jobs and apply backpressure |
+| `LinkedBlockingQueue` | Blocking queue, optionally bounded | Need blocking semantics and capacity options |
+| `PriorityBlockingQueue` | Concurrent priority-ordered queue | Need priority retrieval, though unbounded in capacity |
+| `ConcurrentHashMap.newKeySet()` | Concurrent set | Multithreaded membership/deduplication |
 
-Không tự động chọn queue không giới hạn cho luồng công việc có producer có thể tạo dữ liệu nhanh hơn consumer xử lý. Nếu không có cơ chế giới hạn hoặc loại bỏ bớt job, backlog có thể tăng đến mức gây áp lực bộ nhớ.
+Do not blindly pick an unbounded queue for pipelines where producers can outpace consumers. Without bounding or load shedding, backlogs can grow until causing severe memory pressure.
 
-### 11.5. Không dựa vào size() để điều phối đồng thời
+### 11.5. Do not rely on size() for concurrent coordination
 
-`ConcurrentLinkedQueue.size()` có thể phải duyệt dữ liệu `O(n)` và kết quả có thể đã thay đổi ngay sau khi đo vì thread khác tiếp tục thao tác. Tương tự, `size()` trên nhiều collection concurrent không phải một giao dịch đọc snapshot nhất quán toàn bộ trạng thái.
+`ConcurrentLinkedQueue.size()` can require an `O(n)` traversal, and the result may already be stale immediately afterward as other threads continue operating. Likewise, `size()` on many concurrent collections is not a globally consistent snapshot read.
 
-Nếu cần điều phối capacity hay backpressure, hãy dùng contract của bounded `BlockingQueue` và phương thức `offer` / `put` / `poll` / `take` phù hợp, thay vì kiểm tra `size() < limit` rồi thêm như hai bước tách rời.
+If capacity coordination or backpressure is needed, use a bounded `BlockingQueue` contract and its `offer` / `put` / `poll` / `take` methods rather than checking `size() < limit` and inserting in two separate steps.
 
-## 12. Bộ nhớ, GC và “chi phí ẩn” cần tính
+## 12. Memory, GC, and "hidden costs" to account for
 
 ### 12.1. Per-element overhead
 
-Các cấu trúc có node hoặc entry object thường có overhead mỗi phần tử cao hơn mảng tham chiếu liên tiếp. Không nên tự giả định byte-per-element cố định vì runtime có thể dùng các cách tổ chức object khác nhau.
+Node- or entry-object-based structures usually carry higher per-element overhead than contiguous reference arrays. Never assume a fixed bytes-per-element figure, as runtimes organize objects differently.
 
-- `ArrayList` có backing array chứa tham chiếu.
-- `LinkedList` có các node và liên kết hai chiều.
-- `HashMap` cần cấu trúc bucket và entry/node để lưu key-value.
-- `LinkedHashMap` cần thêm thông tin liên kết để bảo toàn thứ tự.
-- `TreeMap` / `TreeSet` dùng cấu trúc cây có node và liên kết.
-- `EnumSet` / `EnumMap` thường có biểu diễn gọn nhờ số lượng giá trị enum xác định.
+- `ArrayList` has a backing array holding references.
+- `LinkedList` allocates nodes and doubly-linked pointers.
+- `HashMap` needs bucket arrays and entry/node objects for key-value pairs.
+- `LinkedHashMap` adds linking pointers to preserve order.
+- `TreeMap` / `TreeSet` use tree nodes and child/parent links.
+- `EnumSet` / `EnumMap` typically use compact representations thanks to fixed enum counts.
 
-Với số lượng phần tử rất lớn, chênh lệch nhỏ trên mỗi entry có thể trở thành lượng bộ nhớ đáng kể và làm tăng công việc của GC.
+At very large element counts, small per-entry differences add up to substantial memory usage and increased GC work.
 
-### 12.2. Số lượng phần tử sống và số lượng phần tử cấp phát
+### 12.2. Live elements vs. allocated objects
 
-Hai workload có cùng số phần tử cuối cùng vẫn có thể tạo số lượng object tạm thời khác nhau.
+Two workloads ending with the same element count may still allocate very different numbers of temporary objects.
 
-Ví dụ, liên tục tạo `new HashSet<>(items)` trong từng request có thể dễ viết nhưng tạo nhiều cấu trúc tạm và làm tăng áp lực GC. Có thể cân nhắc tái sử dụng khi hợp đồng lifecycle cho phép, nhưng không nên dùng chung mutable state thiếu đồng bộ chỉ để tiết kiệm cấp phát.
+For example, repeatedly creating `new HashSet<>(items)` per request is concise yet produces many short-lived structures and increases GC pressure. Reuse may be considered when lifecycle contracts permit, but never share unsynchronized mutable state merely to save allocations.
 
-Phân biệt:
+Distinguish:
 
-- **Live set size**: số object còn reachable.
-- **Allocation rate**: tốc độ cấp phát trong thời gian chạy.
-- **Peak memory**: mức bộ nhớ cao nhất tại lúc tải lớn.
-- **GC pauses / CPU**: ảnh hưởng của quản lý bộ nhớ.
+- **Live set size**: reachable objects retained in memory.
+- **Allocation rate**: rate of allocation during execution.
+- **Peak memory**: highest memory footprint under heavy load.
+- **GC pauses / CPU**: memory-management overhead.
 
-### 12.3. Chọn capacity dựa trên peak và vòng đời
+### 12.3. Sizing capacity based on peak and lifecycle
 
-Đặt capacity quá sát peak có thể giảm resize nhưng tăng mức chiếm dụng khi tải bình thường thấp. Ngược lại, để capacity nhỏ rồi mở rộng liên tục có thể tạo chi phí cấp phát và sao chép.
+Setting capacity right at peak reduces resizing yet increases baseline memory during low traffic. Conversely, starting tiny and growing repeatedly incurs allocation and copying costs.
 
-Khi chọn kích thước nên biết:
+When choosing sizes, know:
 
-1. Quy mô thường gặp và trường hợp lớn nhất có thể.
-2. Collection sống trong một request hay nhiều giờ.
-3. Có cần snapshot/cache nhiều bản song song hay không.
-4. Tốc độ thêm/xóa theo thời gian.
-5. Collection có giới hạn logic về số phần tử không.
+1. Typical scale and worst-case expected size.
+2. Whether the collection lives for one request or many hours.
+3. Whether multiple snapshots/caches exist concurrently.
+4. Insertion/removal churn over time.
+5. Whether the collection has a logical element limit.
 
-Với dữ liệu tăng không giới hạn, việc chọn một cấu trúc có lookup tốt không thay thế được yêu cầu **đặt giới hạn dung lượng**, TTL, eviction hoặc xử lý backpressure ở cấp kiến trúc.
+For unboundedly growing data, picking a fast-lookup structure does not replace architectural requirements for **capacity bounds**, TTLs, eviction, or backpressure.
 
-## 13. Ví dụ thực tế: chọn collection theo workload
+## 13. Practical examples: choosing collections by workload
 
-### 13.1. Loại trùng nhưng bảo toàn thứ tự xuất hiện
+### 13.1. Deduplicating while preserving first-appearance order
 
 ~~~java
 static List<String> uniqueInOrder(List<String> input) {
@@ -700,9 +700,9 @@ static List<String> uniqueInOrder(List<String> input) {
 }
 ~~~
 
-Lựa chọn `LinkedHashSet` thể hiện hai yêu cầu: uniqueness và insertion order. Chi phí dựng thường `O(n)` kỳ vọng và bộ nhớ thêm `O(n)`. `List.copyOf` tạo đầu ra unmodifiable, nhưng phần tử bên trong nếu là object mutable vẫn có thể thay đổi.
+Choosing `LinkedHashSet` captures both requirements: uniqueness and insertion order. Construction typically has expected `O(n)` time and `O(n)` extra memory. `List.copyOf` produces an unmodifiable output, though mutable element objects inside remain mutable.
 
-### 13.2. Gom thống kê số lần xuất hiện
+### 13.2. Aggregating occurrence statistics
 
 ~~~java
 static Map<String, Long> frequencies(List<String> words) {
@@ -716,11 +716,11 @@ static Map<String, Long> frequencies(List<String> words) {
 }
 ~~~
 
-`HashMap.newHashMap(words.size())` sử dụng một upper bound thô cho số key khác nhau. Nếu phần lớn từ trùng, mức dự trữ này có thể quá cao. Nếu biết số key phân biệt dự kiến, hãy dùng ước lượng đó thay vì tổng số từ.
+`HashMap.newHashMap(words.size())` uses a rough upper bound for distinct keys. If most words repeat, this reservation may be excessive. If expected distinct keys are known, use that estimate instead of total word count.
 
-Nếu cần kết quả iteration theo thứ tự gặp lần đầu, sử dụng `LinkedHashMap`; nếu cần theo alphabet, sắp xếp key hoặc dùng `TreeMap`.
+If iteration in first-seen order is needed, use `LinkedHashMap`; if alphabetical order is needed, sort keys or use `TreeMap`.
 
-### 13.3. Tìm một key gần nhất theo thứ tự
+### 13.3. Finding the nearest key in order
 
 ~~~java
 NavigableMap<Integer, String> thresholds = new TreeMap<>();
@@ -733,9 +733,9 @@ Map.Entry<Integer, String> floor = thresholds.floorEntry(75);
 System.out.println(floor.getValue()); // medium
 ~~~
 
-`TreeMap` giúp tìm predecessor/successor và range query. `HashMap` không cung cấp các phép tìm kiếm theo thứ tự key với đặc tính tương tự.
+`TreeMap` enables predecessor/successor and range queries. `HashMap` offers no equivalent ordered key lookups.
 
-### 13.4. Queue công việc một thread
+### 13.4. Single-threaded work queue
 
 ~~~java
 Deque<String> jobs = new ArrayDeque<>();
@@ -748,11 +748,11 @@ while (!jobs.isEmpty()) {
 }
 ~~~
 
-Dùng `ArrayDeque` cho FIFO, không dùng `ArrayList.remove(0)`. Với nhiều thread sản xuất/tiêu thụ và cần giới hạn backlog, cân nhắc `ArrayBlockingQueue` hoặc loại `BlockingQueue` phù hợp.
+Use `ArrayDeque` for FIFO, not `ArrayList.remove(0)`. With multiple producer/consumer threads and bounded backlogs, consider `ArrayBlockingQueue` or an appropriate `BlockingQueue`.
 
-### 13.5. Cache LRU nhỏ bằng LinkedHashMap
+### 13.5. Small LRU cache with LinkedHashMap
 
-`LinkedHashMap` có chế độ **access-order** và hook `removeEldestEntry`, phù hợp cho ví dụ cache **giới hạn số entry** trong một thread:
+`LinkedHashMap` offers an **access-order** mode and a `removeEldestEntry` hook, fitting a single-threaded **entry-count-bounded** cache example:
 
 ~~~java
 final class LruMap<K, V> extends LinkedHashMap<K, V> {
@@ -780,119 +780,119 @@ LruMap<String, String> cache = new LruMap<>(2);
 
 cache.put("A", "alpha");
 cache.put("B", "beta");
-cache.get("A");              // A trở thành entry mới được truy cập
-cache.put("C", "gamma");  // B là entry ít được truy cập gần đây nhất
+cache.get("A");              // A becomes most recently accessed
+cache.put("C", "gamma");  // B is the least recently accessed entry
 
 System.out.println(cache.containsKey("A")); // true
 System.out.println(cache.containsKey("B")); // false
 ~~~
 
-Đây là minh họa cơ chế LRU theo **số entry**, không có TTL, không có giới hạn dung lượng theo byte, không an toàn luồng và không tích hợp chính sách xử lý miss/eviction phức tạp. `removeEldestEntry` được kiểm tra khi chèn mapping mới; nó không tự chạy theo thời gian. Với cache lớn hoặc nhiều thread, cần đánh giá một giải pháp cache chuyên dụng có contract rõ ràng.
+This illustrates an **entry-count** LRU mechanism—with no TTL, no byte-size limit, no thread safety, and no sophisticated miss/eviction handling. `removeEldestEntry` is checked on new mapping insertion; it does not expire entries over time automatically. For large caches or multithreaded workloads, evaluate a dedicated caching solution with explicit contracts.
 
-## 14. Bảng quyết định nhanh
+## 14. Quick decision table
 
-| Nhu cầu thực tế | Lựa chọn thường nên thử đầu tiên | Lý do |
+| Practical Need | First Choice to Consider | Reason |
 |---|---|---|
-| List đọc theo index, thêm chủ yếu cuối | `ArrayList` | `get O(1)`, locality tốt, thêm cuối amortized |
-| FIFO/LIFO hai đầu, một thread | `ArrayDeque` | Thao tác hai đầu amortized `O(1)` |
-| Membership/loại trùng, không cần thứ tự | `HashSet` | Lookup kỳ vọng `O(1)` |
-| Dedupe nhưng giữ encounter order | `LinkedHashSet` | Uniqueness và insertion order |
-| Tập có thứ tự sắp xếp, truy vấn range | `TreeSet` | `O(log n)` và phép tìm láng giềng |
-| Map tra cứu key, không cần thứ tự | `HashMap` | Lookup kỳ vọng `O(1)` |
-| Map giữ insertion order | `LinkedHashMap` | Thứ tự duyệt xác định |
-| Map access-order/LRU đơn giản | `LinkedHashMap` access-order | Có chính sách duyệt theo lần truy cập |
-| Map sorted/range by key | `TreeMap` | `O(log n)` và navigable APIs |
-| Lấy phần tử ưu tiên nhất từng lần | `PriorityQueue` | Heap với `peek O(1)`, `poll O(log n)` |
-| Set/map với khóa enum | `EnumSet` / `EnumMap` | Cấu trúc chuyên dụng gọn và hiệu quả |
-| Không cần sửa cấu trúc | `List.of` / `Set.of` / `Map.of` / `copyOf` | Hợp đồng unmodifiable rõ ràng |
-| Map có cập nhật đồng thời | `ConcurrentHashMap` | Concurrency contract phù hợp |
-| List nhiều đọc, cực ít ghi, có concurrent readers | `CopyOnWriteArrayList` | Snapshot iterator, đổi lại ghi đắt |
-| Nhiều producer/consumer có giới hạn backlog | `ArrayBlockingQueue` | Bounded blocking và backpressure |
+| Indexed list reads, mainly appending at end | `ArrayList` | `get O(1)`, good locality, amortized tail appends |
+| Double-ended FIFO/LIFO, single thread | `ArrayDeque` | Amortized `O(1)` at both ends |
+| Membership/deduplication, no order needed | `HashSet` | Expected `O(1)` lookup |
+| Deduplicate while keeping encounter order | `LinkedHashSet` | Uniqueness and insertion order |
+| Sorted set, range queries | `TreeSet` | `O(log n)` and neighbor lookups |
+| Key-lookup map, no order needed | `HashMap` | Expected `O(1)` lookup |
+| Map preserving insertion order | `LinkedHashMap` | Defined traversal order |
+| Simple access-order/LRU map | Access-order `LinkedHashMap` | Access-based ordering policy |
+| Map sorted/range-queried by key | `TreeMap` | `O(log n)` and navigable APIs |
+| Take highest-priority element one at a time | `PriorityQueue` | Heap with `peek O(1)`, `poll O(log n)` |
+| Set/map with enum keys | `EnumSet` / `EnumMap` | Compact, efficient specialized structures |
+| No structural modification needed | `List.of` / `Set.of` / `Map.of` / `copyOf` | Explicit unmodifiable contract |
+| Concurrently updated map | `ConcurrentHashMap` | Appropriate concurrency contract |
+| Read-heavy, rarely written list with concurrent readers | `CopyOnWriteArrayList` | Snapshot iterator at the cost of expensive writes |
+| Multiple producers/consumers with bounded backlog | `ArrayBlockingQueue` | Bounded blocking and backpressure |
 
-**Quy tắc thực dụng:** bắt đầu bằng cấu trúc đơn giản nhất đáp ứng hợp đồng, sau đó đo trên kích thước và cách truy cập thật. Không thay collection chỉ vì một bảng Big-O cho thấy khả năng tốt hơn trong một thao tác ít khi xảy ra.
+**Pragmatic rule:** start with the simplest structure satisfying the contract, then measure on realistic sizes and access patterns. Never swap collections solely because a Big-O table favors an operation that rarely occurs.
 
-## 15. Kiểm thử và benchmark lựa chọn collection
+## 15. Testing and benchmarking collection choices
 
-### 15.1. Đo đúng thao tác cần tối ưu
+### 15.1. Measure the operations that actually matter
 
-Một benchmark hữu ích phải mô phỏng:
+A useful benchmark should model:
 
-- Số phần tử nhỏ, trung bình và lớn đúng như production.
-- Phân phối key thực tế, tỷ lệ key trùng, tỷ lệ lookup hit/miss.
-- Thứ tự thao tác: chỉ đọc, chỉ ghi hay xen kẽ.
-- Có yêu cầu giữ thứ tự / sorted / uniqueness hay không.
-- Chi phí tạo collection, nạp dữ liệu, sử dụng và giải phóng.
-- Mức đồng thời, mức cạnh tranh trên key, throughput và tail latency.
+- Small, medium, and large element counts matching production.
+- Realistic key distributions, duplicate ratios, and lookup hit/miss rates.
+- Operation sequences: read-only, write-only, or interleaved.
+- Whether ordering, sorting, or uniqueness is required.
+- Costs of constructing, populating, using, and releasing the collection.
+- Concurrency levels, key contention, throughput, and tail latency.
 
-Không chỉ đo `get` trong vòng lặp nhỏ nếu ứng dụng thực tế chi phần lớn thời gian ở `put`, tạo key hoặc serialize kết quả.
+Do not benchmark `get` in a tight loop if the real application spends most of its time on `put`, key creation, or result serialization.
 
-### 15.2. Tránh benchmark ngây thơ bằng nanoTime một lần
+### 15.2. Avoid naive single-shot nanoTime benchmarks
 
-JIT, warm-up, dead-code elimination, GC, CPU frequency scaling và phân bố dữ liệu khiến kết quả của một phép đo duy nhất dễ sai.
+JIT compilation, warm-up, dead-code elimination, GC, CPU frequency scaling, and data distribution easily distort a single timing measurement.
 
-Khi thật sự cần microbenchmark, nên dùng công cụ thích hợp như **JMH (Java Microbenchmark Harness)** với warm-up, nhiều lần đo và cấu hình đầu vào có ý nghĩa. JMH là công cụ benchmark riêng, không phải một collection của `java.util`.
+When microbenchmarking is genuinely needed, use an appropriate tool like **JMH (Java Microbenchmark Harness)** with warm-up, multiple iterations, and meaningful inputs. JMH is a standalone benchmarking harness, not a collection in `java.util`.
 
-Nếu mục tiêu là chọn cấu trúc cho hệ thống, thêm benchmark toàn luồng (end-to-end), quan sát allocation rate, GC và latency ở tải thực tế. Một cấu trúc nhanh trong microbenchmark không chắc giảm độ trễ toàn ứng dụng.
+If choosing a structure for a system, also run end-to-end benchmarks observing allocation rates, GC behavior, and latency under realistic load. A collection faster in a microbenchmark does not necessarily reduce end-to-end application latency.
 
-### 15.3. Dùng kết quả đo để quyết định, không suy đoán số liệu
+### 15.3. Decide from measurements, not guessed thresholds
 
-Không có mốc tuyệt đối kiểu “trên 10.000 phần tử phải dùng TreeMap” hay “LinkedList nhanh hơn ArrayList sau N lần insert”. Điểm hòa vốn phụ thuộc workload, JVM, máy chủ và kiểu phần tử.
+There are no absolute cutoffs like "use TreeMap above 10,000 elements" or "LinkedList beats ArrayList after N inserts". Break-even points depend on workload, JVM, hardware, and element types.
 
-Chỉ đưa ra con số throughput, byte-per-element hoặc ngưỡng chuyển cấu trúc khi có kết quả đo tái lập được với điều kiện thử nghiệm được ghi rõ.
+Only cite throughput figures, bytes per element, or crossover thresholds backed by reproducible measurements under documented test conditions.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `O(1)` nghĩa là luôn mất cùng số nanosecond | Big-O không mô tả latency tuyệt đối; cache, GC, collision và hash vẫn ảnh hưởng |
-| `HashMap` có `get` luôn worst-case `O(1)` | Thường là `O(1)` kỳ vọng khi hash phân bố tốt; không là bảo đảm mọi trường hợp |
-| `ArrayList.add` luôn `O(1)` worst-case | Thêm cuối `O(1)` amortized; resize đôi khi cần sao chép nhiều phần tử |
-| `new ArrayList<>(10_000)` chứa 10.000 phần tử | Constructor chỉ chuẩn bị capacity; `size()` ban đầu bằng 0 |
-| `clear()` luôn thu nhỏ mảng của ArrayList | `clear` thay đổi phần tử logic, không cam kết co capacity |
-| `LinkedList` luôn nhanh hơn khi insert/remove | Tìm vị trí thường `O(n)`; node overhead và locality cũng quan trọng |
-| `ArrayDeque` chấp nhận `null` | `ArrayDeque` cấm null |
-| `PriorityQueue` duyệt theo thứ tự ưu tiên | Chỉ đầu queue được bảo đảm có ưu tiên thích hợp; iterator không sắp xếp |
-| `HashMap` sẽ duyệt theo thứ tự từng thêm | Thứ tự không được bảo đảm; dùng `LinkedHashMap` nếu cần |
-| `TreeMap` dùng `equals` để xác định key trùng | Nó dùng comparator/natural ordering; compare bằng 0 quyết định key tương đương |
-| `reversed()` luôn sao chép collection | Các API sequenced thường trả reverse-order view |
-| `Collections.unmodifiableList` là snapshot | Nó là view; backing list thay đổi có thể hiện ra |
-| `List.of` cho phép null | Factory unmodifiable này không cho null |
-| `ConcurrentHashMap` làm nhiều lệnh ghép thành transaction | Phải dùng các atomic APIs phù hợp; không có transaction tổng thể mặc định |
-| `CopyOnWriteArrayList` phù hợp list ghi liên tục | Nó tối ưu cho trường hợp nhiều đọc, ít ghi |
-| Chọn capacity càng lớn càng tốt | Có thể lãng phí bộ nhớ, tăng iteration cost và áp lực GC |
+| `O(1)` means constant nanoseconds always | Big-O ignores cache, GC, collisions, and hashing costs |
+| `HashMap.get` is always worst-case `O(1)` | Typically expected `O(1)` with well-distributed hashes; not guaranteed in all cases |
+| `ArrayList.add` is always worst-case `O(1)` | Amortized `O(1)` at end; resizes occasionally copy elements |
+| `new ArrayList<>(10_000)` contains 10,000 elements | Constructor sets capacity; initial `size()` is 0 |
+| `clear()` always shrinks ArrayList's array | `clear` removes logical elements; does not promise shrinking capacity |
+| `LinkedList` is always faster for inserts/removals | Finding positions is typically `O(n)`; node overhead and locality also matter |
+| `ArrayDeque` accepts `null` | `ArrayDeque` forbids null |
+| `PriorityQueue` iterates in priority order | Only the head is priority-ordered; iterators are not sorted |
+| `HashMap` iterates in insertion order | Order is unguaranteed; use `LinkedHashMap` if needed |
+| `TreeMap` uses `equals` for key uniqueness | Uses comparator/natural ordering; comparison `0` defines key equivalence |
+| `reversed()` always copies the collection | Sequenced APIs generally return a reverse-ordered view |
+| `Collections.unmodifiableList` is a snapshot | It is a view; backing list changes can show through |
+| `List.of` allows null | Unmodifiable factories forbid null |
+| `ConcurrentHashMap` makes multi-step sequences transactional | Must use appropriate atomic APIs; no default multi-op transaction |
+| `CopyOnWriteArrayList` suits write-heavy lists | Optimized for read-heavy, write-rare cases |
+| Bigger capacity is always better | Wastes memory, increases iteration cost, and adds GC pressure |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Khác nhau giữa `O(1)` expected và `O(1)` amortized là gì?
-2. Vì sao thêm một phần tử vào cuối `ArrayList` đôi khi tốn `O(n)`?
-3. Nếu biết trước có khoảng 50.000 phần tử, việc đặt initial capacity giúp ích thế nào? Tác hại khi dự trữ quá mức là gì?
-4. Vì sao dùng `List.contains` lặp lại cho danh sách lớn có thể tệ hơn dựng một `HashSet`?
-5. Nêu khác biệt của `HashMap`, `LinkedHashMap` và `TreeMap` khi yêu cầu về encounter order thay đổi.
-6. Khi nào `TreeSet` phù hợp hơn `HashSet`?
-7. Vì sao `ArrayDeque` phù hợp hơn `ArrayList.remove(0)` cho FIFO?
-8. Tại sao `PriorityQueue` không thể được dùng như một list đã sắp xếp chỉ bằng cách duyệt iterator?
-9. `HashMap.newHashMap(10_000)` tạo ra 10.000 entry ngay lúc gọi hay không?
-10. Vì sao `List.copyOf` khác `Collections.unmodifiableList`?
-11. Khi nào `CopyOnWriteArrayList` đáng cân nhắc, và chi phí phải trả là gì?
-12. Vì sao `ConcurrentLinkedQueue.size()` không nên dùng làm cơ chế thực thi bounded backpressure?
-13. Một dữ liệu cache có thể tăng vô hạn cần xử lý gì ngoài việc chọn `HashMap`?
-14. Nếu collection phải chứa enum, vì sao cần cân nhắc `EnumSet` hoặc `EnumMap`?
-15. Các thông số workload nào cần được kiểm soát khi so sánh performance hai collection?
+1. What is the difference between expected `O(1)` and amortized `O(1)`?
+2. Why does appending an element to the end of an `ArrayList` occasionally take `O(n)`?
+3. If roughly 50,000 elements are expected, how does setting initial capacity help? What is the downside of over-reserving?
+4. Why can repeated `List.contains` calls on large lists perform worse than building a `HashSet`?
+5. Contrast `HashMap`, `LinkedHashMap`, and `TreeMap` as encounter-order requirements change.
+6. When is `TreeSet` a better fit than `HashSet`?
+7. Why is `ArrayDeque` better than `ArrayList.remove(0)` for FIFO?
+8. Why can't `PriorityQueue` be used as a sorted list simply by iterating over it?
+9. Does `HashMap.newHashMap(10_000)` create 10,000 entries immediately upon invocation?
+10. Why does `List.copyOf` differ from `Collections.unmodifiableList`?
+11. When is `CopyOnWriteArrayList` worth considering, and what cost does it incur?
+12. Why shouldn't `ConcurrentLinkedQueue.size()` be used to enforce bounded backpressure?
+13. Besides picking `HashMap`, what must be addressed for a cache that could grow unboundedly?
+14. If a collection holds enum values, why consider `EnumSet` or `EnumMap`?
+15. Which workload parameters must be controlled when benchmarking two collections?
 
-## 18. Nguồn chính thức Java SE 27
+## 18. Official Java SE 27 sources
 
-- [Java SE 27 API — Collection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): contract chung cho collection và các thao tác tùy chọn.
-- [Java SE 27 API — List và SequencedCollection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): thao tác theo chỉ số, `getFirst` / `getLast` và `reversed`.
-- [Java SE 27 API — ArrayList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayList.html): chi phí amortized, capacity và `ensureCapacity` / `trimToSize`.
-- [Java SE 27 API — LinkedList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedList.html): doubly linked list và các thao tác `Deque`.
-- [Java SE 27 API — ArrayDeque](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html): deque dùng mảng tăng dung lượng, null và amortized cost.
-- [Java SE 27 API — HashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashMap.html): load factor, capacity, iteration và `newHashMap`.
-- [Java SE 27 API — HashSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashSet.html): uniqueness và `newHashSet`.
-- [Java SE 27 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html): insertion-order, access-order và `removeEldestEntry`.
-- [Java SE 27 API — TreeMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html): guaranteed logarithmic-time operations và `NavigableMap`.
-- [Java SE 27 API — PriorityQueue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/PriorityQueue.html): chi phí của `offer`, `poll`, `peek` và giới hạn iterator.
-- [Java SE 27 API — EnumSet và EnumMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/EnumSet.html): các collection chuyên dụng cho enum.
-- [Java SE 27 API — SequencedMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedMap.html): `putFirst`, `putLast` và views theo encounter order.
-- [Java SE 27 API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): thao tác đồng thời và các điều kiện nguyên tử.
-- [Java SE 27 API — CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): snapshot iteration, đọc nhiều/ghi ít.
-- [Java SE 27 API — java.util.concurrent](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/package-summary.html): các concurrency collections và blocking queues.
+- [Java SE 27 API — Collection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): general collection contract and optional operations.
+- [Java SE 27 API — List and SequencedCollection](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): indexed operations, `getFirst` / `getLast`, and `reversed`.
+- [Java SE 27 API — ArrayList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayList.html): amortized cost, capacity, and `ensureCapacity` / `trimToSize`.
+- [Java SE 27 API — LinkedList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedList.html): doubly linked list and `Deque` operations.
+- [Java SE 27 API — ArrayDeque](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html): resizable-array deque, null handling, and amortized costs.
+- [Java SE 27 API — HashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashMap.html): load factor, capacity, iteration, and `newHashMap`.
+- [Java SE 27 API — HashSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HashSet.html): uniqueness and `newHashSet`.
+- [Java SE 27 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html): insertion-order, access-order, and `removeEldestEntry`.
+- [Java SE 27 API — TreeMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html): guaranteed logarithmic-time operations and `NavigableMap`.
+- [Java SE 27 API — PriorityQueue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/PriorityQueue.html): costs of `offer`, `poll`, `peek`, and iterator limitations.
+- [Java SE 27 API — EnumSet and EnumMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/EnumSet.html): specialized collections for enums.
+- [Java SE 27 API — SequencedMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SequencedMap.html): `putFirst`, `putLast`, and encounter-ordered views.
+- [Java SE 27 API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): concurrent operations and atomic guarantees.
+- [Java SE 27 API — CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): snapshot iteration, read-heavy/write-rare.
+- [Java SE 27 API — java.util.concurrent](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/package-summary.html): concurrent collections and blocking queues.

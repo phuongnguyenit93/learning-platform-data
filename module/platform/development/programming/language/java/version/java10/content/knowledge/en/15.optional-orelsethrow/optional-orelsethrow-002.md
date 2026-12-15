@@ -1,78 +1,78 @@
-# Giá trị trả về khi `Optional.orElseThrow()` có dữ liệu
+# Return Value When `Optional.orElseThrow()` Has Data
 
-**Chủ đề:** `Optional.orElseThrow` — Java 10 trở lên.
+**Topic:** `Optional.orElseThrow` — Java 10 and later.
 
-Khi một `Optional<T>` **có giá trị**, lời gọi `orElseThrow()` trả về **chính giá trị kiểu `T` được chứa bên trong**, không ném ngoại lệ, không trả về một `Optional<T>` khác, không tự thay bằng giá trị mặc định và không tạo bản sao của đối tượng. Đây là hành vi cốt lõi của overload **không tham số** được bổ sung ở **Java 10** và vẫn được dùng trong Java hiện đại.
+When an `Optional<T>` **has a value**, calling `orElseThrow()` returns **the contained value of type `T` itself**—it does not throw an exception, does not return another `Optional<T>`, does not substitute a default value, and does not create a copy of the object. This is the core behavior of the **no-parameter** overload added in **Java 10** and still used in modern Java.
 
-Bài học đi từ quy tắc trả về, cách suy luận kiểu, ví dụ tham chiếu object, đến so sánh với overload nhận `Supplier`, xử lý pipeline `map/flatMap/filter` và những tình huống dễ nhầm với `orElse`, `orElseGet` hoặc `get`. Mọi chương trình độc lập bên dưới đều đã được kiểm tra theo nguồn Java 10 bằng `javac --release 10`.
+This lesson progresses from the return rule, type inference, and object reference examples to comparisons with the `Supplier` overload, `map/flatMap/filter` pipeline handling, and common points of confusion with `orElse`, `orElseGet`, or `get`. All standalone programs below have been verified against Java 10 source compatibility using `javac --release 10`.
 
-## 1. Hợp đồng chính xác của `orElseThrow()`
+## 1. Exact Contract of `orElseThrow()`
 
-Lớp `java.util.Optional<T>` mô tả sự hiện diện hoặc vắng mặt của một **giá trị khác `null`**. Với overload không tham số:
+The `java.util.Optional<T>` class describes the presence or absence of a **non-`null` value**. For the no-parameter overload:
 
 ~~~java
 public T orElseThrow()
 ~~~
 
-Quy tắc là:
+The rule is:
 
-| Trạng thái `Optional<T>` | Kết quả của `orElseThrow()` |
+| State of `Optional<T>` | Result of `orElseThrow()` |
 | --- | --- |
-| Có giá trị (*present*) | Trả về giá trị hiện có, kiểu tĩnh là `T` |
-| Rỗng (*empty*) | Ném `java.util.NoSuchElementException` |
+| Has value (*present*) | Returns the present value, with static type `T` |
+| Empty (*empty*) | Throws `java.util.NoSuchElementException` |
 
-Hai dòng ngắn nhất:
+Two shortest lines:
 
 ~~~java
-String name = Optional.of("Java").orElseThrow(); // nhận "Java"
-String missing = Optional.<String>empty().orElseThrow(); // ném NoSuchElementException
+String name = Optional.of("Java").orElseThrow(); // receives "Java"
+String missing = Optional.<String>empty().orElseThrow(); // throws NoSuchElementException
 ~~~
 
-Đây là **các dòng minh họa bên trong một phương thức**, giả sử đã import `java.util.Optional`. Dòng thứ hai **không** gán `null` cho biến `missing`: ngoại lệ xảy ra trước khi phép gán hoàn thành.
+These are **illustrative lines inside a method**, assuming `java.util.Optional` is imported. The second line does **not** assign `null` to `missing`: the exception occurs before the assignment completes.
 
-**Giá trị được trả về là `T`, không phải `Optional<T>`.** Vì thế:
+**The returned value is `T`, not `Optional<T>`.** Therefore:
 
 ~~~java
 Optional<String> wrapped = Optional.of("Java");
-String unwrapped = wrapped.orElseThrow(); // hợp lệ
-// Optional<String> wrong = wrapped.orElseThrow(); // lỗi biên dịch
+String unwrapped = wrapped.orElseThrow(); // valid
+// Optional<String> wrong = wrapped.orElseThrow(); // compile-time error
 ~~~
 
-Giá trị không cần được chuyển từ một kiểu mơ hồ về `Object`. Generic `T` của `Optional<T>` cho trình biên dịch biết kiểu trả về: `Optional<String>` trả `String`, `Optional<Integer>` trả `Integer`, `Optional<List<String>>` trả `List<String>`.
+The value does not need to be cast from an ambiguous `Object` type. The generic `T` of `Optional<T>` tells the compiler the return type: `Optional<String>` returns `String`, `Optional<Integer>` returns `Integer`, `Optional<List<String>>` returns `List<String>`.
 
-`orElseThrow()` chỉ **lấy ra giá trị đã có**, không thực hiện phép chuyển đổi hay kiểm tra nghiệp vụ khác trên giá trị đó. Nếu muốn chuẩn hóa hoặc validate, dùng bước trước khi mở gói, như `map` và `filter`.
+`orElseThrow()` only **extracts the already-present value**; it performs no transformation or other business validation on that value. If you want to normalize or validate it, add steps before unwrapping, such as `map` and `filter`.
 
-## 2. Giá trị trả về và suy luận kiểu khi viết `var`
+## 2. Return Value and Type Inference with `var`
 
-Với Java 10+, `var` suy luận kiểu của **biến cục bộ** từ biểu thức khởi tạo. Vì `orElseThrow()` trả `T`, mã sau tương đương về kiểu tĩnh:
+With Java 10+, `var` infers the type of a **local variable** from its initializer expression. Since `orElseThrow()` returns `T`, the following code has equivalent static types:
 
 ~~~java
 Optional<String> label = Optional.of("Java");
 
 String explicit = label.orElseThrow();
-var inferred = label.orElseThrow(); // inferred có kiểu String
+var inferred = label.orElseThrow(); // inferred has type String
 ~~~
 
-Có thể gọi phương thức của `String` ngay sau đó:
+You can call `String` methods immediately afterward:
 
 ~~~java
 int length = label.orElseThrow().length(); // length = 4
 ~~~
 
-Khi kiểu `T` là một lớp khác, kết quả có kiểu khác:
+When type `T` is a different class, the result has that corresponding type:
 
 ~~~java
 Integer boxed = Optional.of(42).orElseThrow(); // Integer
 int count = Optional.of(42).orElseThrow();     // unboxing Integer -> int
 ~~~
 
-Trong ví dụ `int count`, `orElseThrow()` trả về `Integer`; **autounboxing** chuyển thành `int` để gán. `orElseThrow()` không tự thay đổi generic type thành primitive.
+In the `int count` example, `orElseThrow()` returns `Integer`; **autounboxing** converts it to `int` for assignment. `orElseThrow()` does not change the generic type into a primitive by itself.
 
-Nếu phương thức có kiểu trả về `Optional<User>`, thì `optionalUser.orElseThrow()` cho một `User`. Nó **không** tự động gọi getter, chuyển thành chuỗi hoặc trả giá trị bên trong một field của `User`. Mọi biến đổi muốn có phải được khai báo tường minh.
+If a method has return type `Optional<User>`, then `optionalUser.orElseThrow()` yields a `User`. It does **not** automatically invoke getters, convert to a string, or return a value inside a field of `User`. Any desired transformation must be stated explicitly.
 
-## 3. Chương trình hoàn chỉnh 1 — Khi có dữ liệu, nhận lại đúng giá trị
+## 3. Complete Program 1 — Receiving the Exact Value When Data Is Present
 
-Lưu thành tệp **`PresentOptionalDemo.java`**:
+Save as file **`PresentOptionalDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -104,14 +104,14 @@ public class PresentOptionalDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK hiện đại có hỗ trợ `--release 10`:
+Compile and run with a modern JDK supporting `--release 10`:
 
 ~~~bash
 javac --release 10 PresentOptionalDemo.java
 java PresentOptionalDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 label=Java
@@ -122,26 +122,26 @@ original-list=[alpha, beta]
 count=42
 ~~~
 
-Các quan sát:
+Observations:
 
-1. `findLabel(7)` trả `Optional.of("Java")` nên `orElseThrow()` trả `"Java"`.
-2. `found.orElseThrow().length()` hoạt động vì giá trị trả về có kiểu `String`. Dòng `present=true` xác nhận dữ liệu hiện diện, nhưng không cần gọi `isPresent()` trước `orElseThrow()` để sử dụng khi đã chấp nhận quy tắc “thiếu thì ném”.
-3. `wrapped` chứa reference đến `original`, một `ArrayList` có thể sửa. `unwrapped` là **cùng đối tượng danh sách**, thể hiện qua `same-reference=true`.
-4. Khi gọi `unwrapped.add("beta")`, danh sách gốc cũng chứa `beta`. `Optional` không sao chép sâu hay tự biến object thành immutable.
-5. `Optional.of(42).orElseThrow()` trả một `Integer`; phép gán sang `int` sử dụng autounboxing.
+1. `findLabel(7)` returns `Optional.of("Java")`, so `orElseThrow()` returns `"Java"`.
+2. `found.orElseThrow().length()` works because the returned value has type `String`. The line `present=true` confirms data presence, though you do not need to call `isPresent()` before `orElseThrow()` when you already accept the "throw if missing" rule.
+3. `wrapped` holds a reference to `original`, a mutable `ArrayList`. `unwrapped` is **the exact same list object**, shown by `same-reference=true`.
+4. Calling `unwrapped.add("beta")` causes the original list to contain `beta` as well. `Optional` does not deep-copy or make objects immutable.
+5. `Optional.of(42).orElseThrow()` returns an `Integer`; assigning to `int` uses autounboxing.
 
-Điều cần phân biệt: **không nên so sánh identity của chính các instance `Optional` như một giao ước** (đây là một value-based class). Nhưng việc lấy ra giá trị tham chiếu bằng `orElseThrow()` là một thao tác thông thường; ví dụ so sánh `original == unwrapped` nhằm minh họa **giá trị được chứa là cùng reference**, không phải identity của wrapper `Optional`.
+A distinction to keep in mind: **do not rely on the object identity of `Optional` instances themselves as a contract** (it is a value-based class). However, retrieving the contained reference via `orElseThrow()` is standard; the `original == unwrapped` check illustrates that **the contained value is the same reference**, not the identity of the `Optional` wrapper.
 
-## 4. Khi có dữ liệu, overload nhận `Supplier` cũng trả đúng giá trị
+## 4. When Data Is Present, the `Supplier` Overload Also Returns the Exact Value
 
-Ngoài overload không tham số, `Optional` còn có:
+In addition to the no-parameter overload, `Optional` has:
 
 ~~~java
 public <X extends Throwable> T orElseThrow(
         Supplier<? extends X> exceptionSupplier) throws X
 ~~~
 
-Overload này tồn tại từ trước Java 10 và cho phép tạo **ngoại lệ tùy chọn khi rỗng**. Nhưng ở **nhánh có dữ liệu**, nó vẫn trả **giá trị `T` đang có**.
+This overload has existed since before Java 10 and lets you construct a **custom exception when empty**. On the **present branch**, however, it still returns the **present value `T`**.
 
 ~~~java
 Optional<String> result = Optional.of("ready");
@@ -149,28 +149,28 @@ String text = result.orElseThrow(
         () -> new IllegalStateException("missing")); // text = "ready"
 ~~~
 
-Đây là đoạn minh họa trong method. Quan trọng hơn: khi `result` có dữ liệu, **`exceptionSupplier` không được gọi**. Lý do là không cần tạo ngoại lệ để ném.
+This is an illustrative snippet inside a method. More importantly: when `result` has data, **`exceptionSupplier` is not called**. The reason is that no exception needs to be created to be thrown.
 
-Sự phân biệt này quan trọng nếu Supplier tạo một exception có thông báo/stack trace tốn kém hoặc có side effect. Ta truyền một Supplier để đối tượng exception chỉ được tạo khi Optional rỗng:
+This distinction matters if the Supplier constructs an exception with an expensive message/stack trace or side effects. We pass a Supplier so the exception object is created only when the Optional is empty:
 
 ~~~java
-// ĐÚNG: lambda chỉ tạo exception khi Optional rỗng
+// CORRECT: the lambda only creates the exception when Optional is empty
 result.orElseThrow(() -> new IllegalStateException("missing"));
 ~~~
 
-Dòng trên **là cách dùng lazy đúng**: lambda chỉ được thực thi khi `Optional` rỗng. Bản thân việc tạo **biểu thức lambda** không tạo đối tượng `IllegalStateException` bên trong nó.
+The line above **is the proper lazy usage**: the lambda body executes only when `Optional` is empty. Creating the **lambda expression** itself does not instantiate the `IllegalStateException` inside it.
 
-Khi cần code dễ đọc, thường dùng constructor reference:
+For readable code, constructor references are often used:
 
 ~~~java
 String text = result.orElseThrow(IllegalStateException::new);
 ~~~
 
-`IllegalStateException::new` chỉ được gọi khi thiếu dữ liệu. Trong cả hai hình thức, khi `result` chứa `"ready"` thì vẫn lấy ra `"ready"` và không ném lỗi.
+`IllegalStateException::new` is invoked only when data is missing. In both forms, when `result` contains `"ready"`, `"ready"` is returned and no error is thrown.
 
-### Chương trình hoàn chỉnh 2 — Kiểm chứng Supplier không chạy khi present
+### Complete Program 2 — Verifying the Supplier Does Not Run When Present
 
-Lưu **`ExceptionSupplierDemo.java`**:
+Save **`ExceptionSupplierDemo.java`**:
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -211,14 +211,14 @@ public class ExceptionSupplierDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 10 ExceptionSupplierDemo.java
 java ExceptionSupplierDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 no-arg-present=ready
@@ -229,21 +229,21 @@ calls-after-empty=1
 no-arg-empty=NoSuchElementException
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Cả hai overload đều trả `"ready"` khi present.
-- `createError()` không chạy khi present; vì vậy bộ đếm vẫn là 0.
-- Khi empty, overload có Supplier gọi `createError()` đúng một lần rồi ném `IllegalStateException("not-found")`.
-- Khi empty, overload **không tham số** ném `NoSuchElementException`.
-- Hai overload **khác nhau ở nhánh rỗng**, không khác nhau ở giá trị trả về lúc có dữ liệu.
+- Both overloads return `"ready"` when present.
+- `createError()` does not run when present; therefore the counter stays at 0.
+- When empty, the Supplier overload invokes `createError()` once and throws `IllegalStateException("not-found")`.
+- When empty, the **no-parameter** overload throws `NoSuchElementException`.
+- The two overloads **differ in the empty branch**, not in the return value when data is present.
 
-Trong code nghiệp vụ, nên chọn overload nhận Supplier khi muốn giải thích lỗi bằng một exception domain phù hợp, như `new IllegalArgumentException("Unknown id")` hoặc `new IllegalStateException("Missing configuration")`. Nếu chỉ muốn quy tắc “phải có kết quả” và không cần thông báo riêng, overload không tham số thường ngắn gọn hơn.
+In business code, prefer the Supplier overload when you want to explain the failure with an appropriate domain exception, such as `new IllegalArgumentException("Unknown id")` or `new IllegalStateException("Missing configuration")`. If you simply want a "result must exist" rule without a custom message, the no-parameter overload is usually more concise.
 
-## 5. `orElseThrow()` luôn lấy giá trị ở trạng thái cuối của pipeline
+## 5. `orElseThrow()` Always Retrieves the Value at the End State of the Pipeline
 
-Điểm cần nhớ: `orElseThrow()` chỉ đọc **giá trị của Optional đang nhận lời gọi**, tức là kết quả **sau các bước `map`, `flatMap` hoặc `filter`**. Nó không tự lấy lại giá trị gốc nếu pipeline đã biến đổi hoặc làm rỗng dữ liệu.
+Key point: `orElseThrow()` reads only **the value of the Optional receiving the call**, meaning the result **after `map`, `flatMap`, or `filter` steps**. It does not recover the original value if the pipeline transformed or emptied the data.
 
-Ví dụ:
+Example:
 
 ~~~java
 String normalized = Optional.of("  java  ")
@@ -252,16 +252,16 @@ String normalized = Optional.of("  java  ")
         .orElseThrow();
 ~~~
 
-Ở đây giá trị ban đầu là `"  java  "`, nhưng kết quả được trả ra là **`"JAVA"`** vì đã được biến đổi trước khi mở gói. Chỉ khi Optional cuối cùng có giá trị thì `orElseThrow()` mới trả ra.
+Here the initial value is `"  java  "`, but the returned result is **`"JAVA"`** because it was transformed before unwrapping. Only when the final Optional holds a value does `orElseThrow()` return it.
 
-- `map` áp dụng phép biến đổi khi present, và tạo `Optional` mang giá trị mới. Nếu mapper trả `null` thì `Optional.map` cho kết quả **empty**.
-- `filter` giữ dữ liệu nếu predicate đúng; nếu sai, nó trả `Optional.empty()`. Do đó một Optional ban đầu có dữ liệu vẫn có thể trở thành rỗng.
-- `flatMap` dùng khi mapper **đã trả một Optional**, tránh tạo `Optional<Optional<T>>`; sau đó `orElseThrow()` mở gói kết quả.
-- Khi Optional đang empty, các bước biến đổi bình thường không tạo ra giá trị mới; `orElseThrow()` sẽ ném trừ khi pipeline có bước fallback phù hợp trước đó.
+- `map` applies the transformation when present and produces an `Optional` carrying the new value. If the mapper returns `null`, `Optional.map` yields **empty**.
+- `filter` keeps the value if the predicate is true; if false, it returns `Optional.empty()`. Thus an initially present Optional can still become empty.
+- `flatMap` is used when the mapper **already returns an Optional**, avoiding `Optional<Optional<T>>`; `orElseThrow()` then unwraps the result.
+- When an Optional is already empty, normal transformation steps do not synthesize a new value; `orElseThrow()` will throw unless the pipeline has an appropriate fallback step earlier.
 
-### Chương trình hoàn chỉnh 3 — Trả giá trị đã biến đổi
+### Complete Program 3 — Returning a Transformed Value
 
-Lưu **`OptionalPipelineDemo.java`**:
+Save **`OptionalPipelineDemo.java`**:
 
 ~~~java
 import java.util.HashMap;
@@ -307,14 +307,14 @@ public class OptionalPipelineDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 OptionalPipelineDemo.java
 java OptionalPipelineDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 normalized=ALICE
@@ -324,50 +324,50 @@ missing-fallback=guest
 blank=NoSuchElementException
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `Map.get("7")` trả một chuỗi có khoảng trắng. `Optional.ofNullable(...)` tạo Optional có dữ liệu; `trim`, `filter` và `toUpperCase` chuẩn hóa thành `"ALICE"`. `orElseThrow()` trả **giá trị mới đã chuẩn hóa**.
-2. `flatMap(OptionalPipelineDemo::lookupAlias)` biến `Optional<String>` ID thành `Optional<String>` alias. Vì có dữ liệu, `orElseThrow()` trả `"member"`.
-3. Không có khóa `"404"` nên `Map.get` trả null; `Optional.ofNullable` biến nó thành empty. `isPresent()` là false, còn `orElse("guest")` cho giá trị mặc định.
-4. Chuỗi chỉ gồm khoảng trắng trở thành `""`, bị `filter` loại. Khi tới `orElseThrow()`, Optional đã empty nên ném `NoSuchElementException`.
+1. `Map.get("7")` returns a string with whitespace. `Optional.ofNullable(...)` creates a present Optional; `trim`, `filter`, and `toUpperCase` normalize it to `"ALICE"`. `orElseThrow()` returns the **new normalized value**.
+2. `flatMap(OptionalPipelineDemo::lookupAlias)` turns the `Optional<String>` ID into an `Optional<String>` alias. Because it has a value, `orElseThrow()` returns `"member"`.
+3. Key `"404"` is absent so `Map.get` returns null; `Optional.ofNullable` turns it into empty. `isPresent()` is false, while `orElse("guest")` supplies the default value.
+4. A whitespace-only string becomes `""`, which `filter` removes. By the time execution reaches `orElseThrow()`, the Optional is empty, so `NoSuchElementException` is thrown.
 
-**Hệ quả cho thực tế:** “Ban đầu có dữ liệu” chưa đủ để đảm bảo cuối pipeline còn dữ liệu. Nếu `filter` là bước validation bắt buộc, việc ném exception ở cuối thường là một cách biểu thị “không thỏa điều kiện”.
+**Practical takeaway:** "Initially having data" is not enough to guarantee data remains at the end of a pipeline. If `filter` is a mandatory validation step, throwing an exception at the end is often a way to signal "condition not satisfied."
 
-## 6. So sánh các phương thức kết thúc của `Optional`
+## 6. Comparing Terminal Methods of `Optional`
 
-| Phương thức | Khi present | Khi empty | Điểm cần chú ý |
+| Method | When Present | When Empty | Key Point |
 | --- | --- | --- | --- |
-| `orElseThrow()` (Java 10+) | Trả giá trị `T` | Ném `NoSuchElementException` | Ý định “bắt buộc có” rõ ràng |
-| `orElseThrow(exceptionSupplier)` | Trả giá trị `T`, **không gọi supplier** | Gọi Supplier và ném exception được tạo | Dùng khi cần thông báo/loại exception riêng |
-| `get()` | Trả giá trị `T` | Ném `NoSuchElementException` | Vẫn tồn tại, nhưng Javadoc khuyên ưu tiên `orElseThrow()` vì rõ nghĩa |
-| `orElse(defaultValue)` | Trả giá trị `T` | Trả `defaultValue` | Biểu thức đối số được **đánh giá trước lời gọi**, dù present |
-| `orElseGet(supplier)` | Trả giá trị `T`, không gọi supplier | Gọi Supplier để lấy fallback | Dùng khi tạo fallback tốn kém hoặc cần lazy |
-| `ifPresent(consumer)` | Gọi consumer với giá trị | Không làm gì | Trả `void`, không dùng để gán kết quả `T` |
-| `ifPresentOrElse(action, emptyAction)` (Java 9+) | Gọi action với giá trị | Gọi emptyAction | Trả `void`, phù hợp xử lý hai nhánh bằng hành động |
-| `or(supplier)` (Java 9+) | Trả một `Optional<T>` có giá trị | Lấy một `Optional<T>` từ supplier | **Không** mở gói thành `T` |
+| `orElseThrow()` (Java 10+) | Returns value `T` | Throws `NoSuchElementException` | Clear "required to exist" intent |
+| `orElseThrow(exceptionSupplier)` | Returns value `T`, **does not call supplier** | Calls Supplier and throws created exception | Use when custom message/exception type is needed |
+| `get()` | Returns value `T` | Throws `NoSuchElementException` | Still exists, though Javadoc recommends preferring `orElseThrow()` for clarity |
+| `orElse(defaultValue)` | Returns value `T` | Returns `defaultValue` | Argument expression is **evaluated before the call**, even when present |
+| `orElseGet(supplier)` | Returns value `T`, does not call supplier | Calls Supplier to obtain fallback | Use when creating fallback is expensive or needs to be lazy |
+| `ifPresent(consumer)` | Calls consumer with value | Does nothing | Returns `void`, not used to assign a `T` result |
+| `ifPresentOrElse(action, emptyAction)` (Java 9+) | Calls action with value | Calls emptyAction | Returns `void`, suited for action-based two-branch handling |
+| `or(supplier)` (Java 9+) | Returns a present `Optional<T>` | Obtains an `Optional<T>` from supplier | Does **not** unwrap to `T` |
 
-Mẫu dùng khi **bắt buộc phải có dữ liệu**:
+Pattern when **data must exist**:
 
 ~~~java
 User user = findUser(id).orElseThrow(
         () -> new IllegalArgumentException("Unknown user id"));
 ~~~
 
-Đây là **đoạn minh họa trong ứng dụng**, giả sử `findUser` trả `Optional<User>`, `id` và `User` có sẵn. Khi tìm thấy người dùng, lời gọi trả chính đối tượng `User` từ Optional; không có exception nào được tạo qua lambda. Khi không tìm thấy, ném lỗi có ngữ cảnh.
+This is an **illustrative application snippet**, assuming `findUser` returns `Optional<User>`, and `id` and `User` exist. When the user is found, the call returns the `User` object itself from the Optional; no exception is created by the lambda. When not found, a contextual error is thrown.
 
-Mẫu dùng khi **vắng dữ liệu là bình thường**:
+Pattern when **absence of data is normal**:
 
 ~~~java
 String displayName = optionalName.orElse("Guest");
 ~~~
 
-Đây là đoạn trong method, giả sử `optionalName` có kiểu `Optional<String>`. Nếu có tên, `displayName` bằng tên thật; nếu không, nhận `"Guest"` thay vì exception.
+This is a snippet inside a method, assuming `optionalName` has type `Optional<String>`. If a name exists, `displayName` equals the real name; otherwise, it receives `"Guest"` instead of throwing an exception.
 
-Không chọn `orElseThrow()` cho mọi Optional: đôi khi trạng thái empty là hợp lệ và nên xử lý bằng fallback, `ifPresent` hoặc truyền tiếp `Optional` sang tầng khác.
+Do not choose `orElseThrow()` for every Optional: sometimes the empty state is valid and should be handled via a fallback, `ifPresent`, or passing the `Optional` onward to another layer.
 
-## 7. `orElseThrow` không gọi Supplier khi present; `orElse` thì khác
+## 7. `orElseThrow` Does Not Call the Supplier When Present; `orElse` Differs
 
-Một khác biệt quan trọng khi viết chương trình là **đánh giá đối số**:
+An important difference when writing programs is **argument evaluation**:
 
 ~~~java
 Optional<String> existing = Optional.of("actual");
@@ -377,16 +377,16 @@ String b = existing.orElseGet(() -> expensiveFallback());
 String c = existing.orElseThrow(() -> new IllegalStateException());
 ~~~
 
-Đây là **đoạn minh họa**, `expensiveFallback()` là hàm giả định của ứng dụng. Với `existing` có dữ liệu:
+This is an **illustrative snippet**, where `expensiveFallback()` is a hypothetical application method. With `existing` holding data:
 
-- Cả `a`, `b` và `c` đều là `"actual"`.
-- Nhưng **`expensiveFallback()` trong `orElse(expensiveFallback())` vẫn được gọi**, vì Java tính biểu thức đối số trước khi gọi `orElse`.
-- `orElseGet` chỉ gọi Supplier khi empty; `orElseThrow(exceptionSupplier)` cũng chỉ gọi Supplier khi empty.
-- `orElseThrow()` không có đối số, nên cũng không có fallback hay exception supplier để tính.
+- `a`, `b`, and `c` all evaluate to `"actual"`.
+- However, **`expensiveFallback()` in `orElse(expensiveFallback())` is still invoked**, because Java evaluates method argument expressions before calling `orElse`.
+- `orElseGet` calls the Supplier only when empty; `orElseThrow(exceptionSupplier)` likewise calls its Supplier only when empty.
+- `orElseThrow()` has no parameters, so there is no fallback or exception supplier to evaluate.
 
-### Chương trình hoàn chỉnh 4 — Kiểm chứng đánh giá fallback
+### Complete Program 4 — Verifying Fallback Evaluation
 
-Lưu **`FallbackEvaluationDemo.java`**:
+Save **`FallbackEvaluationDemo.java`**:
 
 ~~~java
 import java.util.Optional;
@@ -419,7 +419,7 @@ public class FallbackEvaluationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 FallbackEvaluationDemo.java
@@ -439,42 +439,42 @@ empty-orElseGet=default
 calls-after-empty=2
 ~~~
 
-Kết quả chỉ ra `orElse` đã gọi `loadFallback()` **dù Optional có dữ liệu**, trong khi `orElseGet` và `orElseThrow` không gọi fallback trong trường hợp đó. `orElseThrow()` đơn giản trả giá trị sẵn có, không tính thêm gì liên quan đến nhánh rỗng.
+The output shows that `orElse` invoked `loadFallback()` **even though the Optional had data**, whereas `orElseGet` and `orElseThrow` did not invoke the fallback in that case. `orElseThrow()` simply returns the existing value without computing anything for the empty branch.
 
-**Lưu ý:** Không cố dùng việc tạo exception hoặc fallback có side effect như một phần luồng nghiệp vụ; ví dụ đếm chỉ để quan sát quy tắc đánh giá.
+**Note:** Do not intentionally rely on exception or fallback creation having side effects as part of business control flow; the counter example is purely for observing evaluation rules.
 
-## 8. Điều gì diễn ra khi thiếu dữ liệu?
+## 8. What Happens When Data Is Missing?
 
-Đề bài tập trung vào **nhánh present**, nhưng hiểu nhánh empty giúp không suy luận sai rằng `orElseThrow()` luôn trả một giá trị.
+This topic focuses on the **present branch**, but understanding the empty branch prevents mistakenly inferring that `orElseThrow()` always returns a value.
 
-Các cách tạo Optional:
+Ways to create an Optional:
 
 ~~~java
-Optional<String> a = Optional.of("hello");         // có dữ liệu
-Optional<String> b = Optional.ofNullable("hello"); // có dữ liệu
+Optional<String> a = Optional.of("hello");         // has data
+Optional<String> b = Optional.ofNullable("hello"); // has data
 Optional<String> c = Optional.ofNullable(null);    // empty
 Optional<String> d = Optional.empty();             // empty
 ~~~
 
-Những dòng này là minh họa trong method với import `Optional`.
+These lines are illustrative inside a method with `Optional` imported.
 
-- `Optional.of(value)` đòi hỏi value khác null; `Optional.of(null)` ném `NullPointerException` **ngay khi tạo**, không đợi đến `orElseThrow()`.
-- `Optional.ofNullable(value)` tạo Optional có dữ liệu nếu value khác null, hoặc empty nếu null.
-- `Optional.empty()` luôn biểu diễn vắng mặt.
-- `Optional<T>` không biểu diễn trạng thái “present nhưng chứa `null`”; khi present, giá trị là non-null.
-- `orElseThrow()` từ Optional empty ném `NoSuchElementException`; nó không trả null, chuỗi rỗng hay một `Optional.empty()` khác.
+- `Optional.of(value)` requires `value` to be non-null; `Optional.of(null)` throws `NullPointerException` **upon creation**, without waiting for `orElseThrow()`.
+- `Optional.ofNullable(value)` creates a present Optional if `value` is non-null, or empty if null.
+- `Optional.empty()` always represents absence.
+- `Optional<T>` does not represent a "present but contains `null`" state; when present, the value is non-null.
+- `orElseThrow()` on an empty Optional throws `NoSuchElementException`; it does not return null, an empty string, or another `Optional.empty()`.
 
-### Đừng suy ra trạng thái sau lời gọi từ source ban đầu
+### Do Not Infer Post-Call State from the Initial Source
 
 ~~~java
 var value = Optional.of("ok")
         .filter(s -> s.length() > 10)
-        .orElseThrow(); // ném NoSuchElementException
+        .orElseThrow(); // throws NoSuchElementException
 ~~~
 
-Dù `Optional.of("ok")` ban đầu có dữ liệu, `filter` trả empty do điều kiện false. Vì vậy lời gọi cuối vẫn ném exception.
+Even though `Optional.of("ok")` initially had data, `filter` returns empty because the condition is false. Hence the final call still throws an exception.
 
-Nếu cần nêu lỗi domain thay vì `NoSuchElementException` mặc định, dùng overload có Supplier:
+If you need a domain error instead of the default `NoSuchElementException`, use the Supplier overload:
 
 ~~~java
 var value = Optional.of("ok")
@@ -482,11 +482,11 @@ var value = Optional.of("ok")
         .orElseThrow(() -> new IllegalArgumentException("Too short"));
 ~~~
 
-Đây là các đoạn trong method. Cả hai đều không thể trả về giá trị ở nhánh empty; overload thứ hai chỉ thay loại/thông điệp ngoại lệ.
+These are snippets inside a method. Neither can return a value on the empty branch; the second overload simply changes the exception type and message.
 
-## 9. Cách viết API sử dụng `orElseThrow` rõ ràng
+## 9. Writing Clear APIs Using `orElseThrow`
 
-### Khi kết quả phải tồn tại theo hợp đồng
+### When a Result Must Exist by Contract
 
 ~~~java
 static String requiredSetting(Map<String, String> settings, String key) {
@@ -496,32 +496,32 @@ static String requiredSetting(Map<String, String> settings, String key) {
 }
 ~~~
 
-Đây là **khai báo một phương thức**; cần import `Optional` và `Map`. Khi có giá trị, phương thức trả đúng `String`. Khi không có, thông điệp lỗi có khóa giúp chẩn đoán.
+This is a **method declaration**; `Optional` and `Map` must be imported. When a value is present, the method returns that exact `String`. When absent, the error message including the key aids diagnosis.
 
-Không cần viết:
+There is no need to write:
 
 ~~~java
-// Dài hơn, dễ tạo nhánh lặp:
+// Longer, introduces redundant branching:
 if (maybeValue.isPresent()) {
     return maybeValue.get();
 }
 throw new NoSuchElementException();
 ~~~
 
-Đây là đoạn minh họa; `maybeValue` giả sử có kiểu `Optional<T>` và hàm chứa nó trả `T`. Nếu ý nghĩa chỉ là “có thì trả, không thì ném”, `return maybeValue.orElseThrow();` diễn đạt trực tiếp hơn. `get()` không bị loại bỏ khỏi Java, nhưng tài liệu API hiện hành khuyên dùng `orElseThrow()` cho ý nghĩa rõ ràng này.
+This is an illustrative snippet; `maybeValue` is assumed to have type `Optional<T>` and the enclosing method returns `T`. If the intent is simply "return if present, otherwise throw", `return maybeValue.orElseThrow();` expresses it more directly. `get()` has not been removed from Java, but current API documentation recommends `orElseThrow()` for this clear intent.
 
-### Khi muốn tiếp tục làm việc với Optional
+### When You Want to Keep Working with `Optional`
 
-Nếu method không muốn áp đặt yêu cầu phải có dữ liệu, giữ nguyên `Optional<T>`:
+If a method should not enforce a mandatory-data requirement, keep returning `Optional<T>`:
 
 ~~~java
 Optional<String> maybe = findLabel(7);
 maybe.ifPresent(System.out::println);
 ~~~
 
-Đây là đoạn minh họa nếu `findLabel` có sẵn như ví dụ ở phần 3. Nếu muốn fallback trong tương lai, để caller quyết định sẽ linh hoạt hơn việc ném từ tầng hạ tầng khi empty vẫn là trạng thái bình thường.
+This is an illustrative snippet assuming `findLabel` is available as in section 3. If a fallback might be desired later, letting the caller decide is more flexible than throwing from the infrastructure layer when empty is still a normal state.
 
-### Khi cần biến đổi trước khi mở gói
+### When You Need to Transform Before Unwrapping
 
 ~~~java
 String result = findLabel(7)
@@ -530,61 +530,61 @@ String result = findLabel(7)
         .orElseThrow();
 ~~~
 
-Lời gọi trả **giá trị cuối cùng đã qua kiểm tra**, không nhất thiết giống từng ký tự của giá trị ban đầu. Đây là hướng sử dụng phù hợp khi có pipeline xử lý và mỗi bước thể hiện một điều kiện rõ ràng.
+The call returns **the final validated value**, not necessarily identical character-for-character to the initial value. This pattern fits when you have a processing pipeline where each step represents a clear condition.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Ngộ nhận / lỗi | Thực tế | Cách tránh |
+| Misconception / Error | Reality | How to Avoid |
 | --- | --- | --- |
-| “`orElseThrow()` luôn ném exception vì tên có `Throw`.” | Khi present, nó **trả đúng giá trị `T`**, không ném | Đọc điều kiện present/empty của API |
-| “Kết quả của `orElseThrow()` là `Optional<T>`.” | Kết quả là `T` | Gán cho kiểu `T` hoặc dùng `var` để suy luận |
-| “`orElseThrow()` lấy ra một bản sao.” | Nó trả reference đến value object đang chứa | Dùng defensive copy riêng nếu object mutable |
-| “Có dữ liệu ban đầu thì sau `filter` chắc vẫn có.” | `filter` có thể tạo Optional empty | Xét trạng thái cuối pipeline trước khi mở gói |
-| “`map` trả null thì `orElseThrow()` trả null.” | `Optional.map` chuyển kết quả null thành empty | Tránh mapper null hoặc xử lý empty |
-| “Ở nhánh present, `exceptionSupplier` vẫn chạy để tạo lỗi dự phòng.” | Supplier không chạy khi có dữ liệu | Dùng lazy Supplier, không tự tạo exception trước |
-| “`orElse(expensive())` chỉ chạy expensive khi empty.” | Biểu thức đối số được tính trước lời gọi | Dùng `orElseGet` khi cần fallback lazy |
-| “`Optional.of(null).orElseThrow()` sẽ ném `NoSuchElementException`.” | `Optional.of(null)` ném `NullPointerException` ngay khi tạo | Dùng `ofNullable` khi đầu vào có thể null |
-| “`get()` đã bị xóa khỏi Java.” | `get()` vẫn tồn tại, nhưng tài liệu khuyên `orElseThrow()` khi muốn ý nghĩa rõ | Ưu tiên `orElseThrow()` khi rỗng phải ném |
-| “`Optional.isEmpty()` chạy ở Java 10.” | `isEmpty()` được thêm ở Java 11 | Với mã `--release 10` dùng `isPresent()` hoặc cách xử lý Optional trực tiếp |
+| "`orElseThrow()` always throws an exception because `Throw` is in the name." | When present, it **returns the exact value `T`** without throwing | Read the present/empty contract of the API |
+| "The result of `orElseThrow()` is `Optional<T>`." | The result is `T` | Assign to type `T` or use `var` for inference |
+| "`orElseThrow()` extracts a copy." | It returns a reference to the contained value object | Make a separate defensive copy if the object is mutable |
+| "If data existed initially, it will definitely still exist after `filter`." | `filter` can produce an empty Optional | Check the end state of the pipeline before unwrapping |
+| "If `map` returns null, `orElseThrow()` returns null." | `Optional.map` turns a null result into empty | Avoid null-returning mappers or handle empty |
+| "On the present branch, `exceptionSupplier` still runs to prepare a fallback error." | Supplier does not run when data is present | Use a lazy Supplier; do not pre-instantiate the exception |
+| "`orElse(expensive())` only runs `expensive` when empty." | The argument expression is evaluated before the call | Use `orElseGet` when a lazy fallback is needed |
+| "`Optional.of(null).orElseThrow()` will throw `NoSuchElementException`." | `Optional.of(null)` throws `NullPointerException` upon creation | Use `ofNullable` when the input may be null |
+| "`get()` has been removed from Java." | `get()` still exists, though docs advise `orElseThrow()` for clarity | Prefer `orElseThrow()` when empty must throw |
+| "`Optional.isEmpty()` works in Java 10." | `isEmpty()` was added in Java 11 | With `--release 10`, use `isPresent()` or handle Optional directly |
 
-**Một điểm đặc biệt về tham chiếu mutable:** `Optional.of(mutableObject).orElseThrow()` trả object gốc. Nếu caller sửa object đó, trạng thái được quan sát từ các reference khác cũng có thể đổi. `Optional` mô tả có/không có dữ liệu, **không phải cơ chế bảo vệ tính bất biến hoặc an toàn luồng**.
+**A special note on mutable references:** `Optional.of(mutableObject).orElseThrow()` returns the original object. If the caller mutates that object, the state observed through other references can change as well. `Optional` models the presence or absence of data—**it is not an immutability or thread-safety mechanism**.
 
-## 11. Checklist kiểm tra code
+## 11. Code Review Checklist
 
-Khi review một lời gọi `optional.orElseThrow()`, hãy tự hỏi:
+When reviewing an `optional.orElseThrow()` call, ask yourself:
 
-1. **Optional có thể empty không?** Nếu đó là trạng thái thường gặp, một exception mặc định có phù hợp không?
-2. **Kiểu generic `T` là gì?** Kết quả trả `T`, không phải Optional hay một kiểu tự suy đoán khác.
-3. **Pipeline có `map`/`filter`/`flatMap` không?** Các bước này có thể biến đổi hoặc làm rỗng kết quả.
-4. **Giá trị là immutable hay mutable?** Nếu mutable, code nhận kết quả có đang vô tình sửa state dùng chung không?
-5. **Có cần loại exception riêng?** Nếu cần, dùng overload `orElseThrow(exceptionSupplier)`.
-6. **Exception supplier hoặc fallback có công việc tốn kém không?** Supplier của `orElseThrow` không chạy khi present; `orElse(expensiveFallback())` thì đối số vẫn được tính.
-7. **Dữ liệu nguồn có thể là null?** `Optional.ofNullable` phù hợp hơn `Optional.of` nếu null là trạng thái đầu vào hợp lệ.
-8. **Mức Java dự án là bao nhiêu?** Overload không tham số có từ Java 10; `isEmpty` có từ Java 11, nên không đưa vào mã Java 10.
+1. **Can the Optional be empty?** If that is a common state, is a default exception appropriate?
+2. **What is the generic type `T`?** The return type is `T`, not Optional or some guessed type.
+3. **Does the pipeline have `map`/`filter`/`flatMap`?** These steps can transform or empty the result.
+4. **Is the value immutable or mutable?** If mutable, is receiving code accidentally mutating shared state?
+5. **Is a custom exception type needed?** If so, use the `orElseThrow(exceptionSupplier)` overload.
+6. **Does the exception supplier or fallback do expensive work?** `orElseThrow`'s Supplier does not run when present; `orElse(expensiveFallback())` still evaluates its argument.
+7. **Could the source data be null?** `Optional.ofNullable` is better than `Optional.of` if null is a valid input state.
+8. **What is the project's Java target level?** The no-parameter overload is from Java 10; `isEmpty` is from Java 11, so do not put it in Java 10 code.
 
-Không cần gọi `isPresent()` trước `orElseThrow()` chỉ để “làm an toàn hơn” nếu đã xác định thiếu dữ liệu là lỗi và muốn ném. Nếu thiếu dữ liệu có thể xảy ra bình thường, hãy dùng phương án xử lý empty như `orElse`, `orElseGet` hoặc giữ `Optional`.
+There is no need to call `isPresent()` before `orElseThrow()` just to "be safer" once you have decided missing data is an error and should throw. If missing data can occur normally, use an empty-handling option like `orElse`, `orElseGet`, or keep the `Optional`.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. `Optional.of("Java").orElseThrow()` trả kiểu gì và giá trị gì?
-2. Với `Optional<Integer> n = Optional.of(42);`, biểu thức `n.orElseThrow()` trả `Optional<Integer>`, `Integer` hay `int`?
-3. Khi `Optional` có dữ liệu, overload `orElseThrow(() -> new IllegalStateException())` có gọi lambda không?
-4. Với `Optional.empty().orElseThrow()`, ngoại lệ nào được ném?
-5. `Optional.ofNullable(null).orElseThrow()` khác `Optional.of(null).orElseThrow()` ở **thời điểm và loại ngoại lệ** như thế nào?
-6. `Optional.of("  a  ").map(String::trim).orElseThrow()` trả chuỗi nào?
-7. `Optional.of("a").filter(s -> s.length() > 3).orElseThrow()` có trả `"a"` không?
-8. Nếu `Optional<List<String>>` chứa một `ArrayList`, `orElseThrow()` có tự tạo một ArrayList mới không?
-9. Khi Optional present, vì sao `orElse(expensiveFallback())` có thể vẫn tốn công, nhưng `orElseGet(() -> expensiveFallback())` thì không?
-10. `get()` có bị deprecated/xóa ở Java hiện nay không, và tài liệu khuyến nghị gì?
+1. What type and value does `Optional.of("Java").orElseThrow()` return?
+2. Given `Optional<Integer> n = Optional.of(42);`, does `n.orElseThrow()` return `Optional<Integer>`, `Integer`, or `int`?
+3. When `Optional` has data, does `orElseThrow(() -> new IllegalStateException())` invoke the lambda?
+4. With `Optional.empty().orElseThrow()`, which exception is thrown?
+5. How does `Optional.ofNullable(null).orElseThrow()` differ from `Optional.of(null).orElseThrow()` in **timing and exception type**?
+6. What string does `Optional.of("  a  ").map(String::trim).orElseThrow()` return?
+7. Does `Optional.of("a").filter(s -> s.length() > 3).orElseThrow()` return `"a"`?
+8. If `Optional<List<String>>` contains an `ArrayList`, does `orElseThrow()` create a new ArrayList automatically?
+9. When an Optional is present, why can `orElse(expensiveFallback())` still incur cost while `orElseGet(() -> expensiveFallback())` does not?
+10. Is `get()` deprecated/removed in modern Java, and what does the documentation recommend?
 
-**Đáp án:** (1) trả `String` có giá trị `"Java"`; (2) trả `Integer`, có thể được unbox khi gán cho `int`; (3) không, supplier chỉ chạy khi empty; (4) `NoSuchElementException`; (5) `ofNullable(null)` tạo Optional empty rồi `orElseThrow` ném `NoSuchElementException`, còn `of(null)` ném `NullPointerException` ngay khi tạo; (6) `"a"`; (7) không, `filter` trả empty nên ném; (8) không, giá trị là cùng object tham chiếu; (9) Java đánh giá đối số `orElse` trước lời gọi, còn `orElseGet` gọi supplier theo điều kiện; (10) `get()` vẫn tồn tại, Javadoc khuyên ưu tiên `orElseThrow()` để biểu đạt rõ ý định.
+**Answers:** (1) returns `String` with value `"Java"`; (2) returns `Integer`, which may be unboxed when assigned to `int`; (3) no, the supplier runs only when empty; (4) `NoSuchElementException`; (5) `ofNullable(null)` creates an empty Optional and then `orElseThrow` throws `NoSuchElementException`, whereas `of(null)` throws `NullPointerException` immediately upon creation; (6) `"a"`; (7) no, `filter` returns empty so it throws; (8) no, the value is the same referenced object; (9) Java evaluates the `orElse` argument before the call, whereas `orElseGet` invokes the supplier conditionally; (10) `get()` still exists, and the Javadoc advises preferring `orElseThrow()` to express intent clearly.
 
-## 13. Tài liệu Java chính thức, còn áp dụng hiện nay
+## 13. Official Java Documentation Still Applicable Today
 
 - **Oracle Javadoc — `Optional<T>` (Java SE 26):** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html
-- **Oracle Javadoc — `Optional<T>` (Java SE 10, có `orElseThrow()` từ Java 10):** https://docs.oracle.com/javase/10/docs/api/java/util/Optional.html
+- **Oracle Javadoc — `Optional<T>` (Java SE 10, introducing `orElseThrow()` in Java 10):** https://docs.oracle.com/javase/10/docs/api/java/util/Optional.html
 - **Oracle Javadoc — `NoSuchElementException`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/NoSuchElementException.html
 - **Oracle Javadoc — `Supplier<T>`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/Supplier.html
-- **JEP 286 — Local-Variable Type Inference (Java 10, liên quan ví dụ `var`):** https://openjdk.org/jeps/286
+- **JEP 286 — Local-Variable Type Inference (Java 10, relevant to `var` examples):** https://openjdk.org/jeps/286
 
-**Kết luận:** Khi `Optional<T>` **có dữ liệu**, `orElseThrow()` trả **giá trị `T` đúng như hiện diện trong Optional**; nó không ném, không tạo bản sao và không tự dùng fallback. Overload có `Supplier` cũng trả cùng giá trị mà **không gọi Supplier** khi present. Chỉ khi Optional **rỗng**, lời gọi mới đi vào nhánh ngoại lệ — `NoSuchElementException` cho overload không tham số, hoặc ngoại lệ do Supplier tạo trong overload có tham số.
+**Conclusion:** When `Optional<T>` **has data**, `orElseThrow()` returns **the exact `T` value present in the Optional**; it does not throw, does not create a copy, and does not apply a fallback. The `Supplier` overload returns the same value **without invoking the Supplier** when present. Only when the Optional is **empty** does the call take the exception branch—`NoSuchElementException` for the no-parameter overload, or the exception created by the Supplier in the parameterized overload.

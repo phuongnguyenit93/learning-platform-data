@@ -1,50 +1,50 @@
-# Hàng đợi đồng thời trong Java: Iterator nhất quán yếu và thao tác nhiều bước
+# Concurrent Queues in Java: Weakly Consistent Iterators and Multi-Step Operations
 
-## 1. Bài toán thực tế
+## 1. Practical Problem
 
-Một dịch vụ Java có nhiều producer thêm công việc vào một hàng đợi và nhiều consumer lấy công việc ra để xử lý. Bên cạnh đó, một thread giám sát muốn duyệt queue để ghi log hoặc xuất bảng trạng thái, trong khi các thread khác vẫn liên tục `offer()` và `poll()`.
+A Java service has multiple producers inserting work into a queue and multiple consumers pulling work for processing. Meanwhile, a monitoring thread wants to traverse the queue to log entries or export a status table while other threads continuously call `offer()` and `poll()`.
 
-Hai câu hỏi thường bị đánh đồng:
+Two questions are frequently conflated:
 
-1. **Duyệt queue giữa lúc các thread khác đang thêm/xóa có an toàn không?** Với nhiều implementation queue đồng thời của Java, câu trả lời là **có thể duyệt an toàn bằng iterator nhất quán yếu** (*weakly consistent iterator*); nó không ném `ConcurrentModificationException` chỉ vì các thread khác đang thay đổi queue, nhưng **không phải ảnh chụp bất biến đầy đủ của một thời điểm**.
-2. **Các phép riêng lẻ đều thread-safe thì việc nối nhiều phép có tự động atomic không?** **Không.** Một đoạn như `if (queue.size() < LIMIT) queue.offer(e)` là thao tác **check-then-act** nhiều bước, có race. Hai producer có thể cùng đọc `size() == 0` rồi cùng thêm một phần tử, khiến queue có 2 phần tử dù `LIMIT=1`.
+1. **Is iterating a queue safe while other threads are adding/removing elements?** For many Java concurrent queue implementations, the answer is **yes, via a weakly consistent iterator**; it does not throw `ConcurrentModificationException` simply because other threads modify the queue, yet it is **not an immutable full snapshot of one point in time**.
+2. **If individual operations are thread-safe, is chaining multiple operations automatically atomic?** **No.** A block like `if (queue.size() < LIMIT) queue.offer(e)` is a multi-step **check-then-act** operation with a race. Two producers can both read `size() == 0` and both insert an element, leaving 2 elements in the queue even though `LIMIT = 1`.
 
-Bài học tập trung vào **hai ranh giới**: mức nhất quán của phép duyệt và mức nguyên tử của một chuỗi hành động. Hiểu chúng giúp tránh những lỗi tinh vi như thống kê thiếu/méo, vượt hạn mức, xử lý trùng công việc, hoặc vô tình làm thất lạc message.
+This lesson focuses on **two boundaries**: traversal consistency guarantees and the atomicity of multi-step sequences. Understanding them prevents subtle bugs such as skewed/missing stats, exceeded limits, duplicate work, or accidental message loss.
 
-Tất cả API sử dụng đều **vẫn hiện hành** trong Java hiện đại. `ConcurrentLinkedQueue` và `LinkedBlockingQueue` có từ Java 5; `LinkedTransferQueue` có từ **Java 7**. Bài đặt trong module **Java 7** vì ứng dụng hàng đợi đồng thời vẫn có giá trị đến hiện tại; chương trình chạy hoàn chỉnh dùng **JDK 17+**.
+All APIs used **remain current** in modern Java. `ConcurrentLinkedQueue` and `LinkedBlockingQueue` date from Java 5; `LinkedTransferQueue` arrived in **Java 7**. This lesson sits in the **Java 7** module because concurrent queue usage remains fully relevant today; complete runnable programs target **JDK 17+**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa đúng **weakly consistent iterator** và phân biệt với fail-fast iterator, snapshot iterator.
-- Giải thích vì sao một vòng `for (E e : queue)` **không khóa queue** và không bảo đảm thấy toàn bộ cập nhật đồng thời.
-- Hiểu giới hạn của `size()`, `isEmpty()`, `contains()` và `peek()` khi có nhiều writer/consumer.
-- Chỉ ra các race trong `size → offer`, `peek → poll`, `contains → remove`, `iterate → remove`.
-- Chọn thao tác đơn an toàn như `poll()`, bounded `offer()` thay cho check-then-act.
-- Biết khi nào dùng lock chung, bounded queue, snapshot sau khi tạm dừng writers, hoặc một protocol acknowledgement riêng.
-- Hiểu `removeIf`, `forEach`, `addAll` và những bulk operation không được bảo đảm **atomic với concurrent updates**.
-- Kiểm thử các race **có điều phối bằng barrier/latch**, không phụ thuộc may rủi scheduler hay `Thread.sleep`.
-- Phân biệt thread-safety của **cấu trúc queue** với thread-safety của **object bên trong queue**.
+- Define **weakly consistent iterator** accurately and distinguish it from fail-fast and snapshot iterators.
+- Explain why a `for (E e : queue)` loop **does not lock the queue** and does not guarantee seeing all concurrent updates.
+- Understand the limits of `size()`, `isEmpty()`, `contains()`, and `peek()` with multiple writers/consumers.
+- Identify races in `size → offer`, `peek → poll`, `contains → remove`, and `iterate → remove`.
+- Pick safe single operations like `poll()` and bounded `offer()` instead of check-then-act.
+- Know when to use a shared lock, bounded queue, snapshot after pausing writers, or a separate acknowledgment protocol.
+- Understand why `removeIf`, `forEach`, `addAll`, and other bulk operations are not guaranteed **atomic with concurrent updates**.
+- Test races **coordinated with barriers/latches**, rather than relying on scheduler luck or `Thread.sleep`.
+- Distinguish thread-safety of the **queue structure** from thread-safety of **objects inside the queue**.
 
-## 2. Những queue đồng thời quan trọng
+## 2. Key Concurrent Queues
 
-| Lớp/API | Công dụng chính | Iterator | Ghi chú thiết kế |
+| Class/API | Primary purpose | Iterator | Design notes |
 | --- | --- | --- | --- |
-| `ConcurrentLinkedQueue<E>` | Queue FIFO không chặn cho nhiều thread | **Weakly consistent** | Unbounded; `size()` O(n), không đáng dùng để enforce capacity |
-| `LinkedTransferQueue<E>` | FIFO queue có `transfer/tryTransfer` | **Weakly consistent** | Unbounded; thêm cơ chế producer–consumer handoff |
-| `LinkedBlockingQueue<E>` | Blocking FIFO queue có thể cấp capacity | **Weakly consistent** | `put/take` có thể chặn; có thể tạo queue bounded |
-| `ArrayBlockingQueue<E>` | Bounded FIFO queue dùng array | **Weakly consistent** | Capacity được enforce trong thao tác queue, không qua check ngoài |
-| `PriorityBlockingQueue<E>` | Queue ưu tiên không chặn khi thêm | **Weakly consistent** | Iterator **không cam kết thứ tự ưu tiên**; `poll/take` mới lấy theo priority |
-| `SynchronousQueue<E>` | Rendezvous queue không có storage | Không dùng làm queue để duyệt backlog | `put/take` phối hợp trực tiếp, size thường 0 |
+| `ConcurrentLinkedQueue<E>` | Non-blocking FIFO queue for multiple threads | **Weakly consistent** | Unbounded; O(n) `size()`, unsuitable for enforcing capacity |
+| `LinkedTransferQueue<E>` | FIFO queue with `transfer`/`tryTransfer` | **Weakly consistent** | Unbounded; adds producer–consumer handoff mechanism |
+| `LinkedBlockingQueue<E>` | Blocking FIFO queue with optional capacity | **Weakly consistent** | `put/take` can block; can be created bounded |
+| `ArrayBlockingQueue<E>` | Array-backed bounded FIFO queue | **Weakly consistent** | Capacity enforced inside queue operations, not external checks |
+| `PriorityBlockingQueue<E>` | Unbounded priority queue (non-blocking add) | **Weakly consistent** | Iterator **does not promise priority order**; `poll/take` retrieves by priority |
+| `SynchronousQueue<E>` | Zero-storage rendezvous queue | Not intended for traversing backlog | `put/take` coordinate directly; `size` is typically 0 |
 
-**Không khái quát rằng mọi collection concurrent đều có iterator giống nhau.** Luôn đọc Javadoc của **implementation**. Một vài collection đồng thời khác dùng snapshot hoặc chiến lược duyệt riêng; thậm chí hai class cùng có từ “concurrent” cũng có thể khác nhau về thứ tự và số phần tử quan sát được.
+**Do not generalize that every concurrent collection shares the same iterator behavior.** Always read the **implementation's** Javadoc. Some concurrent collections use snapshots or distinct traversal strategies; even two classes with "concurrent" in their names can differ in ordering and observed elements.
 
-### 2.1. Vì sao cần biết implementation?
+### 2.1. Why Know the Implementation?
 
-`Queue<E>` và `BlockingQueue<E>` là interface, quy định các thao tác chung. Nhưng **chiến lược duyệt, cấu trúc bên trong, thời gian chạy `size()`, capacity và blocking** phụ thuộc implementation.
+`Queue<E>` and `BlockingQueue<E>` are interfaces defining common operations. However, **traversal strategy, internal structure, `size()` runtime, capacity, and blocking** depend on the implementation.
 
-Ví dụ:
+For example:
 
 ```java
 import java.util.Queue;
@@ -59,71 +59,71 @@ for (String item : queue) {
 }
 ```
 
-Đây là đoạn minh họa có thể đặt trong `main`. Vì không có thread khác thay đổi queue trong đoạn này, kết quả đơn giản là:
+This illustrative snippet can live in `main`. With no other thread mutating the queue here, output is simply:
 
 ```text
 task-A
 task-B
 ```
 
-Nhưng nếu một producer/consumer khác chạy cùng lúc, **không** dùng đúng hai dòng output này như lời hứa mọi lần duyệt trên queue đồng thời đều sẽ giống nhau.
+If another producer/consumer runs concurrently, **never** treat these exact two output lines as a promise that every traversal on a concurrent queue behaves identically.
 
-## 3. Weakly consistent iterator là gì?
+## 3. What Is a Weakly Consistent Iterator?
 
-Một iterator **nhất quán yếu** cho phép thread đang duyệt **tiếp tục trong khi thread khác sửa queue**, không yêu cầu dừng tất cả các thread để tạo bản snapshot. Theo hợp đồng của `ConcurrentLinkedQueue`:
+A **weakly consistent** iterator allows a traversing thread **to proceed while other threads modify the queue**, without stopping all threads to take a snapshot. Under the `ConcurrentLinkedQueue` contract:
 
-- Iterator trả phần tử phản ánh trạng thái queue ở **một số thời điểm từ lúc tạo iterator trở đi**.
-- Iterator **không ném `ConcurrentModificationException` chỉ vì queue bị sửa đồng thời**.
-- Nó có thể tiếp tục duyệt trong khi `offer()`, `poll()` hoặc `remove()` đang chạy ở thread khác.
-- Implementation có các bảo đảm riêng về việc không trả trùng những phần tử tồn tại liên tục kể từ khi iterator được tạo.
-- **Không** được suy rằng iterator đại diện cho **chính xác toàn bộ trạng thái queue tại thời điểm bắt đầu hoặc kết thúc**.
+- The iterator yields elements reflecting queue state at **some point at or since iterator creation**.
+- The iterator **does not throw `ConcurrentModificationException` merely because the queue is concurrently modified**.
+- It can continue iterating while `offer()`, `poll()`, or `remove()` run on other threads.
+- Implementations have specific guarantees about not returning duplicates of elements continuously present since iterator creation.
+- **Do not** infer that the iterator represents the **exact complete queue state at either start or end time**.
 
-Đối với `ConcurrentLinkedQueue`, Javadoc còn nói những phần tử **liên tục có mặt trong queue kể từ khi tạo iterator** được trả về đúng một lần. Đó là **bảo đảm cụ thể của lớp này**; không mở rộng mù quáng cho mọi iterator concurrent khác, và không suy từ đó rằng những phần tử đã bị xóa hay mới được thêm trong lúc duyệt đều phải xuất hiện.
+For `ConcurrentLinkedQueue`, the Javadoc specifically states that elements **continuously present in the queue since the iterator was created** are returned once. That is a **class-specific guarantee**; do not blindly extend it to all other concurrent iterators, nor infer that removed or newly added elements during traversal must appear.
 
-### 3.1. Phần tử có thể xuất hiện hoặc bị bỏ qua thế nào?
+### 3.1. How Can Elements Appear or Be Skipped?
 
-Giả sử iterator được tạo khi queue có `[A, B, C]`. Thread khác lần lượt xóa B và thêm D lúc vòng duyệt đang tiến hành.
+Suppose an iterator is created when the queue holds `[A, B, C]`. Another thread removes `B` and adds `D` while traversal is underway.
 
-Có thể quan sát một kết quả như `[A, C]`, hoặc `[A, B, C]`, hoặc có thêm D tùy timing và hợp đồng implementation. Đây chỉ là **các minh họa về khả năng quan sát**, không phải danh sách tất cả lịch thực thi được bảo đảm.
+You might observe `[A, C]`, `[A, B, C]`, or include `D`, depending on timing and implementation contracts. These are **illustrations of possible observations**, not an exhaustive list of guaranteed execution schedules.
 
-Các giới hạn quan trọng:
+Important boundaries:
 
-- Nếu B bị remove **sau khi iterator đã trả B**, ứng dụng đã nhìn thấy B rồi.
-- Nếu B bị remove **trước khi iterator đi tới node đó**, việc B có còn được trả hay không phụ thuộc trạng thái và quy tắc duyệt của implementation.
-- Nếu D được thêm khi iterator đang duyệt, iterator **có thể** thấy D hoặc không.
-- Không có “điểm chụp duy nhất” để bắt buộc toàn bộ kết quả phải bằng queue vào đúng một thời điểm.
-- Không được dùng iterator để đếm chính xác toàn bộ công việc pending nếu producer/consumer vẫn thay đổi queue.
+- If `B` is removed **after the iterator already returned `B`**, the application already saw `B`.
+- If `B` is removed **before the iterator reaches that node**, whether `B` is still returned depends on state and implementation traversal rules.
+- If `D` is added while iterating, the iterator **may or may not** see `D`.
+- There is no "single capture instant" forcing all results to match the queue at one exact timestamp.
+- Never use an iterator to count exact pending work while producers/consumers continue modifying the queue.
 
-**Weakly consistent không có nghĩa dữ liệu hỏng, không thứ tự và có thể ném bất kỳ exception nào.** Nó là một hợp đồng nhất quán **cố ý yếu hơn snapshot**, được thiết kế để cho phép tiến triển đồng thời. Thứ tự duyệt của từng implementation vẫn có ý nghĩa: `ConcurrentLinkedQueue.iterator()` duyệt theo thứ tự queue từ head tới tail, còn `PriorityBlockingQueue.iterator()` không cam kết thứ tự ưu tiên.
+**Weakly consistent does not mean corrupted data, random order, or arbitrary exceptions.** It is a consistency contract **deliberately weaker than a snapshot** to permit concurrent progress. Each implementation's traversal order still matters: `ConcurrentLinkedQueue.iterator()` traverses head-to-tail, whereas `PriorityBlockingQueue.iterator()` does not guarantee priority order.
 
-### 3.2. Không phải fail-fast iterator
+### 3.2. Not a Fail-Fast Iterator
 
-Với `ArrayList`, iterator có cơ chế phát hiện thay đổi cấu trúc không được thực hiện qua iterator và thường ném `ConcurrentModificationException`. Đây là **best-effort bug detection**, không phải cơ chế khóa hay công cụ đồng bộ thread-safe.
+On `ArrayList`, the iterator detects structural modifications made outside the iterator and typically throws `ConcurrentModificationException`. This is **best-effort bug detection**, not a locking or thread-safety synchronization mechanism.
 
-So sánh:
+Comparison:
 
-| Đặc tính | Fail-fast iterator (ví dụ `ArrayList`) | Weakly consistent iterator (`ConcurrentLinkedQueue`) |
+| Property | Fail-fast iterator (e.g., `ArrayList`) | Weakly consistent iterator (`ConcurrentLinkedQueue`) |
 | --- | --- | --- |
-| Có thể duyệt an toàn khi thread khác sửa collection? | Không, cần external synchronization | Có theo hợp đồng implementation |
-| Concurrent modification có thể ném CME? | **Có**, best-effort | **Không** do sự thay đổi đồng thời của queue |
-| Có phải snapshot cố định? | **Không** | **Không** |
-| Có đợi writers dừng để tạo ảnh chụp? | Không tự động | Không tự động |
-| Kết quả có thể phản ánh thay đổi sau khi tạo iterator? | Không phải cơ chế dùng được an toàn | **Có thể** |
-| Dùng cho exact accounting khi đang sửa đồng thời? | Không | Không |
+| Safe to traverse while another thread modifies? | No; requires external synchronization | Yes, per implementation contract |
+| Can concurrent modification throw CME? | **Yes**, best-effort | **No** due to concurrent queue modifications |
+| Fixed snapshot? | **No** | **No** |
+| Waits for writers to stop for a snapshot? | Not automatically | Not automatically |
+| Can reflect changes made after iterator creation? | Not a safely usable mechanism | **May** |
+| Suitable for exact accounting during concurrent edits? | No | No |
 
-**Không viết code dựa vào việc “nếu có CME thì dữ liệu đã đổi” hoặc “không có CME thì snapshot chính xác”.** Hai giả định đều sai về hợp đồng đồng bộ.
+**Never write code assuming "if CME occurs, data changed" or "no CME means exact snapshot."** Both assumptions violate synchronization contracts.
 
-### 3.3. Không phải snapshot iterator
+### 3.3. Not a Snapshot Iterator
 
-Một collection như `CopyOnWriteArrayList` có iterator **snapshot** theo mảng tại thời điểm tạo iterator: thay đổi sau đó không ảnh hưởng kết quả iterator ấy; `Iterator.remove` của loại snapshot này không được hỗ trợ.
+A collection like `CopyOnWriteArrayList` provides a **snapshot** iterator over the backing array at iterator creation time: subsequent modifications do not affect that iterator's elements, and `Iterator.remove` is unsupported on snapshot iterators.
 
-Đó là một chiến lược rất khác với `ConcurrentLinkedQueue`. **`CopyOnWriteArrayList` không phải queue thay thế tương đương**; nhắc tới chỉ để phân biệt kiểu nhất quán.
+That is a very different strategy from `ConcurrentLinkedQueue`. **`CopyOnWriteArrayList` is not a drop-in queue replacement**; it is mentioned strictly to contrast consistency models.
 
-Nếu yêu cầu nghiệp vụ là “cho tôi toàn bộ danh sách công việc tại thời điểm đóng sổ”, weak iterator **không đáp ứng** điều đó. Hãy định nghĩa một khoảng **quiescence** (ngừng sửa queue), dùng snapshot có phối hợp writer/reader, hoặc một giao thức epoch/version phù hợp.
+If business logic requires "give me the exact list of jobs at end-of-day close," a weak iterator **does not satisfy** that. Establish a **quiescence** period (halting queue edits), use a writer/reader-coordinated snapshot, or use an epoch/version protocol.
 
-### 3.4. Nhìn thấy object không đồng nghĩa object immutable
+### 3.4. Seeing an Object Does Not Mean the Object Is Immutable
 
-Iterator có thể an toàn để nhận reference tới phần tử, nhưng **object bên trong** có thể vẫn mutable.
+An iterator may safely obtain a reference to an element, yet the **inner object** can still be mutable.
 
 ```java
 final class MutableJob {
@@ -131,15 +131,15 @@ final class MutableJob {
 }
 ```
 
-Đây là đoạn minh họa: `volatile` giúp thấy thay đổi trên một trường cụ thể, nhưng không tự tạo snapshot nhất quán của nhiều trường trong object. Nếu thread khác sửa payload trong lúc iterator đọc, app vẫn phải thiết kế synchronization/immutability cho payload.
+This is an illustrative snippet: `volatile` makes writes to one specific field visible, but does not automatically yield a consistent multi-field snapshot of an object. If another thread mutates the payload while the iterator reads it, the app must still design payload synchronization/immutability.
 
-Thông dụng là tạo **record hoặc immutable DTO** trước khi `offer`, rồi không sửa object sau khi publish.
+Common practice is creating a **`record` or immutable DTO** before `offer`, and never mutating the object after publication.
 
-## 4. Iterator.remove(): được hỗ trợ nhưng không phải transaction
+## 4. `Iterator.remove()`: Supported, Not a Transaction
 
-`ConcurrentLinkedQueue` và `LinkedTransferQueue` hỗ trợ thao tác tùy chọn `Iterator.remove()`. Nó có thể loại bỏ phần tử vừa được trả về gần nhất theo hợp đồng iterator.
+`ConcurrentLinkedQueue` and `LinkedTransferQueue` support the optional `Iterator.remove()` operation. It can remove the last element returned by the iterator per the iterator contract.
 
-Ví dụ không có concurrent mutation:
+Example with no concurrent mutation:
 
 ```java
 import java.util.Iterator;
@@ -151,26 +151,26 @@ jobs.offer("new");
 
 Iterator<String> it = jobs.iterator();
 System.out.println(it.next()); // old
-it.remove();                    // Gỡ phần tử vừa thăm.
+it.remove();                    // Removes last visited element.
 System.out.println(jobs.contains("old")); // false
 ```
 
-Ở ví dụ tuần tự này, output là:
+In this sequential example, output is:
 
 ```text
 old
 false
 ```
 
-Tuy nhiên:
+However:
 
-- `remove()` của iterator **không phải** lệnh “xóa mọi phần tử khớp một điều kiện nghiệp vụ”.
-- Nếu thread khác đã remove cùng node, việc xóa qua iterator có thể không có tác dụng bổ sung.
-- Iterator có thể thấy một phần của các cập nhật đồng thời, nên `iterate + remove` **không** là batch atomic.
-- Nếu có phần tử bằng nhau hoặc trùng ID ở queue, việc xóa và kiểm tra riêng lẻ có thể có các race về identity.
-- Không dùng iterator làm cơ chế đảm bảo **một job chỉ được claim bởi đúng một worker**. Để claim phần tử head, dùng `poll()` hoặc `take()`.
+- Iterator `remove()` is **not** a command to "delete every element matching a business condition."
+- If another thread already removed the same node, removing via iterator may have no additional effect.
+- The iterator can see partial concurrent updates, so `iterate + remove` is **not** an atomic batch.
+- If equal elements or duplicate IDs exist in the queue, separate removal and checking can suffer identity races.
+- Never use an iterator to ensure **a job is claimed by only one worker**. To claim the head element, use `poll()` or `take()`.
 
-### 4.1. Đừng tự xóa một phần tử đã xử lý chỉ qua for-each
+### 4.1. Do Not Remove Processed Elements via `for-each`
 
 ```java
 for (Job job : queue) {
@@ -179,9 +179,9 @@ for (Job job : queue) {
 }
 ```
 
-Đây là anti-pattern minh họa, với `Job` và `process` do ứng dụng định nghĩa. Trong lúc duyệt, consumer khác có thể đã nhận hoặc xóa job đó, queue có thể có giá trị tương đương, producer có thể thêm job mới và kết quả iteration không phải danh sách công việc được claim ổn định.
+This is an illustrative anti-pattern with application-defined `Job` and `process`. During iteration, another consumer may already have taken or removed that job, the queue might contain equal values, producers can add new jobs, and iteration does not represent a claimed work list.
 
-**Mẫu xử lý worker thích hợp hơn:**
+**Better worker-processing pattern:**
 
 ```java
 Job job;
@@ -190,19 +190,19 @@ while ((job = queue.poll()) != null) {
 }
 ```
 
-Đây là đoạn phác thảo cho một lần drain tại thời điểm hiện tại. Lệnh `poll` **claim bằng cách lấy ra** một item head cho caller, thay vì chỉ quan sát qua iterator. Nhưng nếu producer tiếp tục thêm sau khi `poll` trả null, vòng này **không** đồng nghĩa queue sẽ mãi trống hoặc dịch vụ đã shutdown. Khi cần consumer chạy lâu dài, dùng blocking `take()` với protocol dừng.
+This sketches a single drain pass at the current moment. `poll` **claims by removing** one head item for the caller instead of merely inspecting via iterator. Still, if producers keep adding after `poll` returns `null`, this loop does **not** mean the queue will stay empty or the service shut down. For long-lived consumers, use blocking `take()` with a shutdown protocol.
 
-### 4.2. Lấy ra khỏi queue không bảo đảm nghiệp vụ exactly-once
+### 4.2. Dequeuing Does Not Guarantee Business Exactly-Once
 
-`poll`/`take` xác định **một caller nhận phần tử tại một lần lấy** theo hợp đồng queue, nhưng sau đó caller có thể crash trước khi `process(job)` thành công. Với yêu cầu không mất công việc, cần retry/ack/durable store hoặc giao thức claim trạng thái riêng.
+`poll`/`take` ensures **one caller receives the element on that removal** per queue contract, yet the caller can crash before `process(job)` completes. If work cannot be lost, add retries/acks/durable storage or a separate stateful claim protocol.
 
-Tránh nói “poll atomic nên toàn bộ nghiệp vụ atomic”. Atomic queue removal không bao gồm database, network request hoặc business transaction.
+Avoid saying "`poll` is atomic so the entire business operation is atomic." Atomic queue removal does not encompass databases, network calls, or business transactions.
 
-## 5. Vì sao các thao tác nhiều bước không atomic?
+## 5. Why Are Multi-Step Operations Not Atomic?
 
-**Thread-safe per operation** không tự mở rộng sang một đoạn code gồm nhiều lời gọi.
+**Thread-safe per operation** does not automatically extend to a code block spanning multiple calls.
 
-Xét:
+Consider:
 
 ```java
 if (queue.size() < 1) {
@@ -210,30 +210,30 @@ if (queue.size() < 1) {
 }
 ```
 
-`size()` là một thao tác; `offer(job)` là thao tác khác. Giữa hai lời gọi, thread khác có thể thay đổi queue. Hai lệnh không được thực thi dưới một transaction chung.
+`size()` is one operation; `offer(job)` is another. Between those two calls, another thread can change the queue. The two statements do not execute under a shared transaction.
 
-### 5.1. Timeline size → offer gây vượt hạn mức
+### 5.1. `size → offer` Timeline Exceeding the Limit
 
 ```text
-Giới hạn nghiệp vụ: tối đa 1 phần tử.
-Queue ban đầu: []
+Business limit: at most 1 element.
+Initial queue: []
 
 Thread A                       Thread B
 --------                       --------
 size() -> 0
                                size() -> 0
-0 < 1, điều kiện đúng           0 < 1, điều kiện đúng
+0 < 1, condition true          0 < 1, condition true
 offer(A)                       offer(B)
 
-Queue sau hai lời gọi: [A, B]
-size() = 2  > giới hạn 1
+Queue after both calls: [A, B]
+size() = 2  > limit 1
 ```
 
-Cả `offer` đều **đúng và thread-safe** đối với `ConcurrentLinkedQueue`, nhưng logic hợp thành **không enforce được hạn mức**.
+Both `offer` calls are **valid and thread-safe** on `ConcurrentLinkedQueue`, yet the composite logic **fails to enforce the limit**.
 
-Vấn đề còn nặng hơn vì với `ConcurrentLinkedQueue` và `LinkedTransferQueue`, `size()` có thể phải duyệt **O(n)** và có thể không chính xác khi queue liên tục thay đổi trong lúc đếm. Vì vậy `size()<LIMIT` không chỉ có race giữa read/write mà còn là metric không phù hợp để điều kiện hóa tính đúng đắn.
+Worse, on `ConcurrentLinkedQueue` and `LinkedTransferQueue`, `size()` can require an **O(n)** traversal and be inaccurate while the queue changes during counting. Hence `size() < LIMIT` is not just racy between read and write, it is also an unsuitable metric for correctness conditions.
 
-### 5.2. Giải pháp: bounded queue enforce capacity ở chính offer
+### 5.2. Solution: Bounded Queues Enforce Capacity Inside `offer`
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -244,29 +244,29 @@ boolean first = bounded.offer("A");
 boolean second = bounded.offer("B");
 ```
 
-Trong ví dụ tuần tự, kết quả:
+In the sequential example, results are:
 
 ```text
 first  = true
 second = false
 ```
 
-Với nhiều producers đồng thời, `ArrayBlockingQueue` vẫn enforce capacity trong chính hoạt động `offer`: nếu capacity 1 đang rỗng và không có consumer, chỉ một trong hai producer có thể thành công. **Không cần và không nên** đọc `size` trước rồi mới quyết định có được thêm hay không.
+With multiple concurrent producers, `ArrayBlockingQueue` still enforces capacity inside `offer` itself: if capacity 1 is empty and no consumer runs, only one producer can succeed. You **do not need and should not** read `size` beforehand to decide whether to insert.
 
-Với chính sách chờ có giới hạn:
+With a bounded waiting policy:
 
 ```java
 boolean accepted = bounded.offer(
         job, 250, TimeUnit.MILLISECONDS);
 ```
 
-Đây là đoạn minh họa trong phương thức xử lý `InterruptedException`; `job` phải đúng kiểu queue và đã khởi tạo, `TimeUnit` cần import. Timed `offer` có thể đợi **có chỗ trống**, khác với `TransferQueue.tryTransfer` đợi **consumer nhận trực tiếp**.
+This snippet belongs in a method handling `InterruptedException`; `job` must match the queue type and be initialized, with `TimeUnit` imported. Timed `offer` waits for **free space**, unlike `TransferQueue.tryTransfer` which waits for **direct consumer receipt**.
 
-### 5.3. Với queue unbounded, dùng quota/permit nếu cần
+### 5.3. For Unbounded Queues, Use a Quota/Permit if Necessary
 
-Nếu bắt buộc dùng `ConcurrentLinkedQueue`, muốn giới hạn số phần tử bằng permit, có thể đặt một `Semaphore` trước bước enqueue. Đây không phải lệnh thay thế `ArrayBlockingQueue` đơn giản: ứng dụng phải đảm bảo **release permit đúng một lần** khi item thực sự rời queue và xử lý các đường exception/shutdown/retry.
+If you must use `ConcurrentLinkedQueue` and want to cap element counts via permits, place a `Semaphore` ahead of enqueuing. This is not a trivial drop-in replacement for `ArrayBlockingQueue`: the application must **release the permit exactly once** when the item leaves the queue and handle exceptions, shutdown, and retries.
 
-Phác thảo:
+Sketch:
 
 ```java
 if (permits.tryAcquire()) {
@@ -279,22 +279,22 @@ if (permits.tryAcquire()) {
 }
 ```
 
-Đây là **code minh họa**, không độc lập: `permits`, `queue`, `job`, `onCapacityReached` do ứng dụng định nghĩa. `ConcurrentLinkedQueue.offer` cho phần tử hợp lệ thường luôn thành công, nhưng release trong nhánh thất bại thể hiện nguyên tắc cleanup. Trong production, nếu offer ném unchecked exception, cần xử lý hoàn trả permit; nếu consumer lấy ra, phải release đúng một lần; nếu retry job, đừng cấp trùng permit.
+This is **illustrative code**, not standalone: `permits`, `queue`, `job`, and `onCapacityReached` are application-defined. `ConcurrentLinkedQueue.offer` normally succeeds for valid elements, yet releasing in the failure branch demonstrates cleanup discipline. In production, if `offer` throws an unchecked exception, release the permit; when a consumer removes the item, release exactly once; when retrying a job, avoid acquiring duplicate permits.
 
-Nếu không cần đặc tính khác của queue, **`ArrayBlockingQueue`/bounded `LinkedBlockingQueue` đơn giản hơn** để enforce capacity.
+If no special queue behavior is needed, **`ArrayBlockingQueue` / bounded `LinkedBlockingQueue` is simpler** for enforcing capacity.
 
-### 5.4. Không dùng queue.size() làm bộ đếm sự kiện nghiệp vụ
+### 5.4. Do Not Use `queue.size()` as a Business Event Counter
 
-Nếu cần đếm số jobs đã nhận/hoàn thành, dùng metric được tăng giảm tại **điểm state transition** với logic phù hợp, không suy lượng công việc đã xử lý từ queue size. `LongAdder` phù hợp với **metrics thống kê** có concurrency cao, nhưng bản thân một `LongAdder` cộng với thao tác queue riêng lẻ **không biến hai operation thành transaction**.
+If you need counts of accepted/completed jobs, update dedicated metrics at **state transitions** with proper logic rather than inferring processed counts from queue size. `LongAdder` suits high-concurrency **statistical metrics**, though updating a `LongAdder` alongside a separate queue call **does not combine two operations into a transaction**.
 
-## 6. check-then-act: peek → poll có thể trả hai phần tử khác nhau
+## 6. Check-Then-Act: `peek → poll` Can Return Two Different Elements
 
-`peek()` chỉ **quan sát** head mà không remove. `poll()` lấy và remove một head ở thời điểm **sau đó**. Nếu thread khác lấy head ở giữa, kết quả khác nhau là hoàn toàn hợp lệ.
+`peek()` merely **observes** the head without removing it. `poll()` retrieves and removes a head **at a later instant**. If another thread takes the original head in between, getting different elements is completely valid.
 
-Ví dụ timeline:
+Timeline example:
 
 ```text
-Queue đầu: [A]
+Initial queue: [A]
 
 Thread 1                         Thread 2
 --------                         --------
@@ -303,10 +303,10 @@ peek() -> A
                                  offer(B)
 poll() -> B
 
-Thread 1 quan sát A nhưng thực sự lấy B.
+Thread 1 observed A yet actually retrieved B.
 ```
 
-**Sai:**
+**Wrong:**
 
 ```java
 String observed = queue.peek();
@@ -316,9 +316,9 @@ if (observed != null) {
 }
 ```
 
-Đây là đoạn minh họa có hàm `useAsIfSame` do ứng dụng định nghĩa. Không có ràng buộc atomic rằng `observed == claimed`; `claimed` còn có thể là `null`.
+This snippet illustrates code with an application-defined `useAsIfSame`. There is no atomic guarantee that `observed == claimed`; `claimed` could even be `null`.
 
-**Đúng khi muốn lấy và làm việc với đúng phần tử:**
+**Right when you want to claim and work with the exact element:**
 
 ```java
 String claimed = queue.poll();
@@ -327,21 +327,21 @@ if (claimed != null) {
 }
 ```
 
-Đây là code minh họa; xử lý dựa trên **giá trị mà `poll` thực sự trả**, không dựa trên một lần `peek` trước đó.
+This is illustrative code; act on **the value `poll` actually returns**, never on a prior `peek`.
 
-### 6.1. Một phần tử không được trao hai lần bởi hai poll đồng thời
+### 6.1. One Element Is Never Handed Twice to Two Concurrent `poll` Calls
 
-Với `ConcurrentLinkedQueue` có một phần tử 42, hai consumers cùng `poll`:
+On a `ConcurrentLinkedQueue` holding one element `42`, when two consumers concurrently call `poll`:
 
-- Một lời gọi có thể nhận 42.
-- Lời gọi còn lại có thể nhận `null` nếu không có producer thêm phần tử khác.
-- Cả hai không được claim **cùng node** 42 qua các thao tác poll như một thành công hai lần.
+- One call can receive `42`.
+- The other call can receive `null` if no producer adds another element.
+- Both cannot claim **the same node** `42` via `poll` as two successes.
 
-**Điều này không có nghĩa consumer nào chắc chắn thắng**, và không bảo đảm toàn bộ quá trình xử lý nghiệp vụ đúng một lần.
+**This does not guarantee which consumer wins**, nor does it guarantee end-to-end business processing happens once.
 
-### 6.2. Nếu mục tiêu là “kiểm tra rồi xóa khi đúng trạng thái”
+### 6.2. When the Goal Is "Check State Then Remove"
 
-Một đoạn như:
+A block like:
 
 ```java
 if (queue.contains(job)) {
@@ -349,13 +349,13 @@ if (queue.contains(job)) {
 }
 ```
 
-cũng có check-then-act race. Với một giá trị cụ thể, `queue.remove(job)` là một lời gọi có boolean kết quả: có thể gọi trực tiếp, nhưng nó **không giải quyết** bài toán điều kiện nghiệp vụ phức tạp hoặc atomic compare-and-delete với state bên ngoài.
+also suffers from a check-then-act race. For a specific value, `queue.remove(job)` is a single call returning a boolean: call it directly, though it **still does not solve** complex business conditions or atomic compare-and-delete against external state.
 
-Nếu cần atomically “chỉ xóa khi job còn ở trạng thái PENDING” và cập nhật một map/DB, hãy đặt logic đó ở cấu trúc có primitive atomic thích hợp (ví dụ `ConcurrentHashMap.computeIfPresent` cho **một key trong map**), hoặc transaction tại tầng lưu trữ. Queue không tự thực hiện một commit across resources.
+If you must atomically "remove only while job is still `PENDING`" and update a map/DB, place that logic in a structure with matching atomic primitives (e.g., `ConcurrentHashMap.computeIfPresent` for **one map key**) or a storage-layer transaction. Queues do not commit across resources.
 
-## 7. Iterator và những phép toán bulk: cẩn thận với ảnh chụp tưởng tượng
+## 7. Iterators and Bulk Operations: Beware of Imaginary Snapshots
 
-Java cung cấp các phương thức thuận tiện:
+Java provides convenient methods:
 
 ```java
 queue.forEach(this::inspect);
@@ -364,72 +364,72 @@ queue.addAll(batch);
 Object[] copied = queue.toArray();
 ```
 
-Đây là đoạn code phác thảo **không độc lập**, có `this::inspect`/`this::expired` và `batch` do ứng dụng định nghĩa.
+This is a **non-standalone sketch**, with `this::inspect`, `this::expired`, and `batch` defined by the application.
 
-Theo Javadoc của `ConcurrentLinkedQueue` và `LinkedTransferQueue`, những thao tác **thêm, xóa hoặc xem xét nhiều phần tử**, ví dụ `addAll`, `removeIf` hay `forEach`, **không được bảo đảm nguyên tử so với các thao tác đồng thời khác**.
+Per the Javadocs of `ConcurrentLinkedQueue` and `LinkedTransferQueue`, bulk operations that **add, remove, or examine multiple elements**—such as `addAll`, `removeIf`, and `forEach`—**are not guaranteed to be atomic with respect to other concurrent operations**.
 
-### 7.1. addAll không phải publish một batch như một transaction
+### 7.1. `addAll` Does Not Publish a Batch as a Transaction
 
-Nếu thread A gọi `queue.addAll(List.of(A,B,C))` trong khi thread B duyệt `forEach`, B có thể nhìn thấy **một phần** các item mới thay vì cả bộ A/B/C.
+If thread A calls `queue.addAll(List.of(A, B, C))` while thread B traverses with `forEach`, B can observe a **subset** of the new items rather than all of A/B/C together.
 
-Nếu logic downstream yêu cầu “nhìn thấy cả lô hoặc không nhìn thấy gì”, không thể thay thế transaction bằng một lệnh `addAll` trên concurrent queue. Có thể đóng gói **cả batch thành một immutable object** rồi `offer(batch)`, hoặc dùng giai đoạn commit riêng.
+If downstream logic requires "see the whole batch or nothing," `addAll` on a concurrent queue cannot replace a transaction. Package **the entire batch into one immutable object** and call `offer(batch)`, or use a separate commit phase.
 
-### 7.2. removeIf không bảo đảm toàn queue được làm sạch tại một thời điểm
+### 7.2. `removeIf` Does Not Guarantee the Whole Queue Is Cleaned at One Instant
 
-`queue.removeIf(predicate)` có thể hữu ích để best-effort cleanup, nhưng nếu producer vẫn liên tục thêm những phần tử khớp predicate, không có đảm bảo rằng sau khi method kết thúc **không còn bất kỳ item khớp nào**.
+`queue.removeIf(predicate)` can be handy for best-effort cleanup, but if producers keep inserting items matching the predicate, there is no guarantee that once the method returns **no matching item remains**.
 
-Ví dụ: task mới được thêm **ngay sau** khi iterator đã duyệt qua vị trí tương ứng. Lệnh removeIf hoàn tất vẫn không chứng minh predicate là false cho mọi phần tử hiện có tại một thời điểm chung.
+For example, a new task can be inserted **right after** the iterator passed that spot. `removeIf` returning does not prove the predicate is false across all currently queued items at one instant.
 
-Đối với correctness, hãy quản lý validity của mỗi job **khi được consumer claim**, ví dụ kiểm tra deadline/version/trạng thái hiện hành trước khi thực thi, thay vì kỳ vọng một vòng removeIf tạo hàng rào tuyệt đối.
+For correctness, validate each job **when a consumer claims it**—such as checking its deadline/version/current state before execution—rather than expecting `removeIf` to act as a strict barrier.
 
-### 7.3. forEach cũng là phép duyệt nhất quán yếu
+### 7.3. `forEach` Is Also a Weakly Consistent Traversal
 
-`forEach` của concurrent queue không khóa writers để tạo một snapshot. Dùng cho telemetry/debug best-effort hợp lý; không dùng làm **audit cuối ngày chính xác** khi queue đang thay đổi.
+`forEach` on a concurrent queue does not lock writers to form a snapshot. It is reasonable for best-effort telemetry/debugging, not for an **exact end-of-day audit** while the queue is changing.
 
-Tránh đặt một hàm tác động mạng/database chậm và có side effect bên trong `forEach` rồi coi kết quả là một batch transaction. Nếu việc inspect yêu cầu ack/rollback, hãy tách dữ liệu và protocol rõ.
+Avoid putting slow network/database side effects inside `forEach` and treating the result as a batch transaction. When inspection needs acks/rollback, separate data from the protocol explicitly.
 
-### 7.4. toArray có tạo snapshot không?
+### 7.4. Does `toArray` Create a Snapshot?
 
-Sau khi `toArray()` **đã trả về**, mảng là một cấu trúc **riêng**, nên thêm phần tử vào queue **sau đó** không tự làm mảng thay đổi. Nhưng nếu các thread khác **đang sửa queue trong khi `toArray` chạy**, kết quả vẫn không được bảo đảm là một snapshot **atomic tại một thời điểm**.
+Once `toArray()` **has returned**, the array is a **separate** structure, so adding items to the queue **afterward** will not mutate the array. However, if other threads **modify the queue while `toArray` is running**, the result is still not guaranteed to be an **atomic point-in-time snapshot**.
 
-Phân biệt:
+Distinguish:
 
-- **Bản copy tĩnh sau lời gọi hoàn tất**: đúng, các slot trong mảng là bản sao reference đã lấy.
-- **Snapshot tuyến tính hóa của toàn queue ngay giữa concurrent mutations**: **không tự bảo đảm**.
-- **Object được trỏ tới bởi slot mảng là immutable**: không, phụ thuộc kiểu payload.
+- **Static copy after the call completes:** true, array slots hold copies of references collected.
+- **Linearizable snapshot of the whole queue amid concurrent mutations:** **not automatically guaranteed**.
+- **Objects pointed to by array slots are immutable:** no; depends on the payload type.
 
-Nếu cần dữ liệu chính xác, phải điều phối để writers/consumers tạm ngưng trong khoảng snapshot, hoặc sử dụng thiết kế state/version phù hợp.
+If exact data is needed, coordinate writers/consumers to pause during capture, or use a state/version design.
 
-### 7.5. Stream và spliterator không cho phép “đóng băng” queue
+### 7.5. Streams and Spliterators Do Not "Freeze" the Queue
 
-Với `ConcurrentLinkedQueue`, `spliterator()` cũng có đặc tính **weakly consistent** và báo `CONCURRENT`, `ORDERED`, `NONNULL` theo Javadoc.
+On `ConcurrentLinkedQueue`, `spliterator()` is also **weakly consistent** and reports `CONCURRENT`, `ORDERED`, `NONNULL` per Javadoc.
 
-Điều đó giúp một số thao tác stream duyệt queue khi có concurrent writers, nhưng **không tạo transaction hoặc snapshot toàn queue**. `parallelStream()` không phải một cách “tự động atomic hóa” phép tính tổng/đếm trên queue đang thay đổi.
+This enables stream traversals alongside concurrent writers, yet **creates neither a transaction nor a full-queue snapshot**. `parallelStream()` does not magically make sums or counts atomic over a mutating queue.
 
-Nếu báo cáo cần số liệu chính xác, xác định event-time cutoff, nguồn dữ liệu đã commit và quy trình snapshot/aggregation chuyên biệt.
+When reports require exact figures, establish an event-time cutoff, committed data sources, and dedicated snapshot/aggregation workflows.
 
-### 7.6. Thứ tự ưu tiên không phải thứ tự iterator
+### 7.6. Priority Order Is Not Iterator Order
 
-`PriorityBlockingQueue` có priority semantics khi **lấy phần tử** qua `poll/take`, nhưng **iterator của nó không cam kết thứ tự đặc biệt**. Nếu muốn duyệt theo priority trên một bản dữ liệu ổn định, cần tạo copy phù hợp và sort với comparator; nếu vẫn có producer concurrent, việc lấy mẫu không phải một global snapshot atomic.
+`PriorityBlockingQueue` enforces priority semantics when **retrieving elements** via `poll`/`take`, yet **its iterator guarantees no particular order**. To iterate in priority order over stable data, take an appropriate copy and sort with a comparator; if concurrent producers remain active, sampling is still not an atomic global snapshot.
 
-Không dùng thứ tự duyệt để suy ra worker chắc chắn sẽ xử lý công việc theo thứ tự đó.
+Never infer from traversal order that workers will definitely process tasks in that order.
 
-## 8. Khi nào nên dùng iterator? Khi nào nên dùng poll/take?
+## 8. When to Use an Iterator vs. `poll`/`take`?
 
-| Mục tiêu | API/thiết kế phù hợp | Tránh |
+| Goal | Suitable API/design | Avoid |
 | --- | --- | --- |
-| Dashboard xem mẫu công việc đang chờ | `iterator`/`forEach` best-effort | Nói là exact snapshot khi vẫn có writer |
-| Thống kê approximate | Metrics riêng, sampled iteration nếu chấp nhận sai số | Đếm bằng duyệt rồi dùng làm invariant |
-| Consumer thực sự nhận công việc | `poll()`/`take()` | Lặp iterator rồi gọi `process` như đã claim |
-| Giới hạn queue tối đa N | `ArrayBlockingQueue(N)`, bounded `LinkedBlockingQueue` | `if(size<N) offer` |
-| Xóa một phần tử cụ thể | `remove(x)`, kiểm tra boolean | `contains(x)` rồi `remove(x)` coi là atomic |
-| Kiểm tra và nhận phần tử head | `poll()` rồi dùng giá trị trả | `peek()` rồi `poll()` coi bằng nhau |
-| Gửi batch như một đơn vị | `offer(immutableBatch)` hoặc transaction tầng cao | `addAll` rồi kỳ vọng all-or-nothing visibility |
-| Cần point-in-time snapshot thực | Phối hợp writers/consumers, snapshot có ranh giới | Weak iterator đang chạy giữa mutations |
-| Xóa item expired | Kiểm tra deadline/version khi claim, cleanup phụ trợ | `removeIf` như hàng rào chặn mọi expired item |
-| Xử lý exactly-once nghiệp vụ | Message identity + durable claim/ack/idempotency | Tin rằng poll atomic đồng nghĩa xử lý exactly-once |
+| Dashboard sampling pending work | Best-effort `iterator`/`forEach` | Calling it an exact snapshot while writers run |
+| Approximate stats | Dedicated metrics; sampled iteration if error is acceptable | Counting via traversal and treating it as an invariant |
+| Consumer actually claiming work | `poll()`/`take()` | Looping iterator and calling `process` as if claimed |
+| Capping queue at N items | `ArrayBlockingQueue(N)`, bounded `LinkedBlockingQueue` | `if (size < N) offer` |
+| Removing a specific element | `remove(x)`, inspect boolean | `contains(x)` then `remove(x)` treated as atomic |
+| Checking and taking head | `poll()` and use returned value | `peek()` then `poll()` assumed equal |
+| Submitting a batch as one unit | `offer(immutableBatch)` or higher-level transaction | `addAll` expecting all-or-nothing visibility |
+| True point-in-time snapshot | Coordinate writers/consumers; bounded snapshot | Weak iterator running amid mutations |
+| Removing expired items | Check deadline/version at claim time + auxiliary cleanup | `removeIf` as a barrier blocking all expired items |
+| Business exactly-once processing | Message ID + durable claim/ack/idempotency | Believing atomic `poll` equals exactly-once processing |
 
-### 8.1. Dùng poll trong vòng chỉ là một lần drain
+### 8.1. Using `poll` in a Loop Is Only a Single Drain
 
 ```java
 E item;
@@ -438,31 +438,31 @@ while ((item = queue.poll()) != null) {
 }
 ```
 
-Đây là code khái niệm với `E`, `queue`, `consume` cần được khai báo trong scope Java. Khi `poll()` trả `null`, chỉ biết **ở thời điểm lời gọi đó không lấy được item**. Producer có thể `offer` một item mới ngay sau đó.
+This is conceptual code requiring `E`, `queue`, and `consume` in Java scope. When `poll()` returns `null`, you know only that **at that call, no item was retrieved**. Producers can `offer` a new item immediately afterward.
 
-Nếu muốn consumer phục vụ lâu dài, sử dụng `BlockingQueue.take()`/timed `poll()` theo shutdown policy, không coi một lần drain thấy rỗng là điều kiện kết thúc toàn hệ thống.
+For long-lived consumers, use `BlockingQueue.take()`/timed `poll()` governed by a shutdown policy—do not treat a single empty drain as system termination.
 
-### 8.2. Khi muốn snapshot để báo cáo
+### 8.2. When You Need a Snapshot for Reporting
 
-Một thiết kế có thể:
+A possible design:
 
-1. Coordinator ngừng nhận work mới hoặc cho producer chuyển sang queue khác.
-2. Chờ các producer/consumer đang xử lý batch hiện tại đạt **điểm quiescence**.
-3. Copy nội dung queue hoặc state chứa phiên bản commit.
-4. Phát hành snapshot immutable cho thread báo cáo.
-5. Tiếp tục producers/consumers.
+1. Coordinator stops admitting new work or switches producers to another queue.
+2. Wait for active producers/consumers on the current batch to reach **quiescence**.
+3. Copy queue contents or committed versioned state.
+4. Publish an immutable snapshot to the reporting thread.
+5. Resume producers/consumers.
 
-Chỉ đặt một `synchronized(queue)` quanh vòng duyệt **không đủ** nếu các thread khác vẫn gọi `queue.offer/poll` mà **không cùng giữ lock đó**. Các concurrent queue tự tổ chức synchronization bên trong chứ không tự sử dụng monitor của application làm một transaction ngoài.
+Wrapping just the reader loop in `synchronized(queue)` **is insufficient** if other threads keep calling `queue.offer`/`poll` **without acquiring that same lock**. Concurrent queues manage synchronization internally rather than honoring arbitrary external application monitors as transactions.
 
-### 8.3. Không cần tạm dừng hệ thống cho mọi dashboard
+### 8.3. You Don't Need to Pause the System for Every Dashboard
 
-Một dashboard chỉ cần trạng thái gần đúng có thể dùng weak iterator và số đo approximate. Điểm quan trọng là **ghi rõ semantics**: “đây là quan sát best-effort”, không coi đó là danh sách chứng thực chính xác cho billing, audit hoặc hạn mức an toàn.
+A dashboard needing only approximate status can use a weak iterator and approximate counters. The key is **documenting the semantics clearly**: "this is a best-effort observation," never treating it as an authoritative list for billing, auditing, or safety quotas.
 
-## 9. Thread-safety và memory visibility
+## 9. Thread Safety and Memory Visibility
 
-Các concurrent collections của Java có các cam kết **memory consistency**. Với `ConcurrentLinkedQueue`, một thread tạo object, chuẩn bị các trường rồi đặt vào queue; những hành động **trước khi đặt object** *happen-before* những hành động **sau khi thread khác truy cập hoặc gỡ** phần tử tương ứng khỏi queue.
+Java concurrent collections provide **memory consistency** guarantees. On `ConcurrentLinkedQueue`, a thread creates an object, initializes its fields, and places it in the queue; actions **prior to insertion** *happen-before* actions **subsequent to another thread accessing or removing** that element from the queue.
 
-Ví dụ:
+Example:
 
 ```java
 record Job(long id, String description) {}
@@ -476,49 +476,49 @@ if (received != null) {
 }
 ```
 
-Đây là đoạn minh họa có thể chạy trong phương thức Java 17. Trong tình huống không có thread khác cạnh tranh, output:
+This illustrative snippet runs inside a Java 17 method. With no competing threads, output is:
 
 ```text
 rebuild-index
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `Job` dạng `record` giữ payload immutable theo cấu trúc ví dụ này, dễ chuyển ownership giữa threads.
-- Happen-before giúp publish object đã khởi tạo, nhưng nếu producer sửa mutable payload **sau khi enqueuing**, cần synchronization cho những sửa đổi đó.
-- Weak iterator có thể nhìn thấy một object an toàn theo memory visibility, nhưng **số object được nhìn thấy** vẫn không phải snapshot atomic.
-- Nếu message có side effect ở database, memory visibility của queue không đồng nghĩa transaction database committed.
+- `Job` as a `record` keeps this example payload immutable, simplifying ownership transfer between threads.
+- Happens-before safely publishes the initialized object, yet if the producer mutates a mutable payload **after enqueuing**, synchronization is required for those mutations.
+- A weak iterator can safely read an object under memory visibility, yet **the count of observed objects** is still not an atomic snapshot.
+- If a message causes database side effects, queue memory visibility does not mean the database transaction committed.
 
-### 9.1. Phân biệt ba cấp độ bảo đảm
+### 9.1. Distinguish Three Levels of Guarantees
 
-1. **Thread safety của một thao tác queue**: phương thức được triển khai để concurrent calls không phá vỡ cấu trúc dữ liệu.
-2. **Atomicity của nhiều thao tác**: `size→offer`, `peek→poll` và `iterate→remove` **không tự trở thành một transaction**.
-3. **Business correctness**: nội dung message, ack, persistence, retry, idempotency còn thuộc giao thức tầng ứng dụng.
+1. **Thread safety of a single queue operation:** methods are implemented so concurrent calls do not corrupt the data structure.
+2. **Atomicity of multiple operations:** `size → offer`, `peek → poll`, and `iterate → remove` **do not automatically form a transaction**.
+3. **Business correctness:** message content, acks, persistence, retries, and idempotency belong to application-layer protocols.
 
-Một API có thể đạt cấp độ 1 nhưng không tự cấp độ 2 hoặc 3.
+An API can satisfy level 1 without automatically providing level 2 or 3.
 
-### 9.2. Queue không phải nguồn dữ liệu audit bền vững
+### 9.2. A Queue Is Not a Durable Audit Source
 
-`ConcurrentLinkedQueue`/`LinkedTransferQueue` giữ dữ liệu **trong JVM memory**. Nếu process crash, kết quả iterator trước crash không tạo ra log có khả năng khôi phục hoặc bảo đảm exactly-once.
+`ConcurrentLinkedQueue`/`LinkedTransferQueue` keep data **in JVM memory**. If the process crashes, prior iterator output creates no recoverable log or exactly-once guarantee.
 
-Với billing hay event processing có SLA bền vững, cần durable store, checkpoint/version và idempotent consumers — không dùng weak iterator làm bằng chứng “mọi job đã được xử lý”.
+For billing or event processing with durable SLAs, use durable stores, checkpoints/versions, and idempotent consumers—never weak iterators as proof "every job was processed."
 
-## 10. Chương trình Java 17+ hoàn chỉnh: kiểm thử race có kiểm soát
+## 10. Complete Java 17+ Program: Controlled Race Testing
 
-Tạo file **`WeakIteratorAndCompoundActionsDemo.java`**. Chương trình thực thi các kiểm tra độc lập:
+Create **`WeakIteratorAndCompoundActionsDemo.java`**. The program runs independent checks:
 
-1. `ConcurrentLinkedQueue<Integer>` có các phần tử 0..99. Tạo iterator và lấy phần tử đầu, **sau đó** một worker xóa 0..49 và thêm 100..199. Duyệt phần còn lại, xác minh không gặp `ConcurrentModificationException`, không có giá trị ngoài domain hoặc bản sao cùng ID; **không assert một danh sách iterator chính xác**, vì lịch sửa đồng thời có thể thay đổi điều quan sát. Sau khi worker hoàn tất, kiểm tra final queue đúng 50..199.
-2. Dùng `CyclicBarrier(2)` để buộc hai producer **đều đọc `size()<1` khi queue rỗng** trước khi được phép `offer`. Kết quả final queue có **2 phần tử**, chứng minh compound check/act không enforce capacity.
-3. Dùng cùng kỹ thuật với `ArrayBlockingQueue(1)`; hai producers thử `offer` khi không có consumer: **chỉ một thành công**, queue có đúng 1 item.
-4. Dùng `CountDownLatch` buộc một worker `peek` thấy "A"; một thread khác `poll` lấy "A" rồi `offer` "B"; worker đầu gọi `poll` và nhận "B". Không có phỏng đoán scheduler.
-5. Hai consumers gọi `poll()` gần đồng thời trên queue chỉ có 42; một consumer lấy 42, consumer còn lại nhận `null`.
-6. Copy `toArray` sau khi queue chỉ có "old"; thêm "new" **sau khi copy hoàn tất** và xác minh mảng đã trả về không tự thay đổi.
-7. Trong trường hợp không có concurrent mutation, dùng `ConcurrentLinkedQueue.iterator().remove()` xóa phần tử vừa duyệt và xác minh phần tử mới vẫn còn.
-8. Shutdown executor do demo sở hữu, chờ kết thúc.
+1. `ConcurrentLinkedQueue<Integer>` populated with 0..99. Create an iterator and take the first element, **then** a worker removes 0..49 and offers 100..199. Traverse the remainder, verifying no `ConcurrentModificationException`, no out-of-domain values, and no duplicate IDs; **do not assert an exact iterator list**, as concurrent modifications vary observations. After the worker finishes, verify the final queue holds exactly 50..199.
+2. Use `CyclicBarrier(2)` to force two producers **both to observe `size() < 1` on an empty queue** before calling `offer`. The final queue has **2 elements**, proving compound check-then-act fails to enforce capacity.
+3. Repeat with `ArrayBlockingQueue(1)`; two producers call `offer` with no consumer: **only one succeeds**, and the queue holds exactly 1 item.
+4. Use `CountDownLatch` to force one worker to `peek` `"A"`, another thread to `poll` `"A"` and `offer` `"B"`, and the first worker to `poll` and receive `"B"`. Zero scheduler guesswork.
+5. Two consumers call `poll()` nearly simultaneously on a queue holding only `42`; one claims `42` and the other gets `null`.
+6. Copy via `toArray` when the queue holds `"old"`; add `"new"` **after copying completes** and verify the returned array did not mutate.
+7. With no concurrent writer, call `ConcurrentLinkedQueue.iterator().remove()` on the visited element and verify the new element remains.
+8. Shut down the demo-owned executor and await termination.
 
-**Kết quả có tính xác định ở cấp độ invariants.** Chương trình không đo xem iterator thấy bao nhiêu item, thread nào thắng `offer`, hay consumer nào lấy 42: những chi tiết đó **không cần và không thể hứa**. Test dùng synchronization để thiết lập mốc trước/sau thay vì bắt một interleaving may rủi.
+**Results are deterministic at the invariant level.** The program does not measure how many items the iterator sees, which thread wins `offer`, or which consumer claims `42`: those details **cannot and need not be promised**. The test uses synchronization to enforce before/after checkpoints rather than relying on lucky interleavings.
 
-### 10.1. Mã đầy đủ: WeakIteratorAndCompoundActionsDemo.java
+### 10.1. Full Code: `WeakIteratorAndCompoundActionsDemo.java`
 
 ```java
 import java.util.Arrays;
@@ -684,16 +684,16 @@ public final class WeakIteratorAndCompoundActionsDemo {
 }
 ```
 
-### 10.2. Lệnh biên dịch và chạy
+### 10.2. Compile and Run Commands
 
-Lưu file đúng tên class và chạy JDK 17+:
+Save the file matching the class name and run on JDK 17+:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 WeakIteratorAndCompoundActionsDemo.java
 java WeakIteratorAndCompoundActionsDemo
 ```
 
-**Stdout chính xác của lượt chạy kiểm thử thực tế trên JDK 17:**
+**Exact stdout from an actual run on JDK 17:**
 
 ```text
 weak iterator during writes = PASS
@@ -708,23 +708,23 @@ checks = PASS
 pool terminated = true
 ```
 
-Đã biên dịch không có warning bằng `-Xlint:all -Werror` và chạy thành công. Các lời gọi `Future.get(5,TimeUnit.SECONDS)`/`CyclicBarrier.await` có deadline để test phát hiện worker không tiến triển. Nếu máy quá tải hoặc thread pool không thể được tạo, test có thể thất bại do môi trường; không được lén xem đó là PASS.
+Compiled cleanly with zero warnings using `-Xlint:all -Werror` and executed successfully. `Future.get(5, TimeUnit.SECONDS)`/`CyclicBarrier.await` calls use deadlines so tests detect stalled workers. If an overloaded machine fails to spawn threads, the test fails due to the environment; never secretly treat that as a PASS.
 
-### 10.3. Vì sao test iterator không assert danh sách đã duyệt?
+### 10.3. Why Doesn't the Iterator Test Assert the Traversed List?
 
-Vòng duyệt bắt đầu từ queue có 0..99, nhưng có concurrent changes. Chương trình chỉ assert:
+Iteration starts when the queue holds `0..99`, with concurrent changes occurring. The program asserts only:
 
-- Phần tử đầu tiên trước mutation là 0, theo FIFO của queue khi chưa có writer.
-- Mọi giá trị được duyệt thuộc domain được test tạo.
-- Không có duplicate ID trong vòng duyệt của test.
-- Không ném `ConcurrentModificationException`.
-- Sau khi worker mutation hoàn tất, queue **thực tế** chứa 50..199, 150 phần tử.
+- The first element before mutation is `0`, per queue FIFO with no writers yet.
+- Every traversed value falls within the test's domain.
+- No duplicate ID appears during the test's traversal.
+- No `ConcurrentModificationException` is thrown.
+- After the mutator finishes, the queue **actually** holds `50..199` (150 elements).
 
-Nếu test đòi iterator phải trả chính xác `0..99` hay `50..199`, nó sẽ gắn vào một tình cờ scheduling thay vì hợp đồng weak consistency. Bài học là **điều cần assert phụ thuộc contract**, không phụ thuộc output của một lần chạy cụ thể.
+Demanding that the iterator return exactly `0..99` or `50..199` would couple the test to a scheduling accident instead of the weak-consistency contract. The lesson is **assert the contract**, not one run's incidental output.
 
-### 10.4. Vì sao CyclicBarrier giúp chứng minh race?
+### 10.4. Why Does `CyclicBarrier` Prove the Race?
 
-Hai producer đều chạy:
+Both producers execute:
 
 ```java
 if (race.size() < 1) {
@@ -733,298 +733,298 @@ if (race.size() < 1) {
 }
 ```
 
-Đây là đoạn minh họa lấy từ chương trình đầy đủ, với `race`, `checkBarrier`, `value` có scope tương ứng. Barrier khiến **cả hai đã vượt qua điều kiện `size()<1`** trước khi một producer được phép `offer`. Vì thế queue chắc chắn nhận cả hai item nếu không có consumer. Đây là test xác thực **race của logic hợp thành**, không phải bug bên trong `ConcurrentLinkedQueue`.
+This snippet comes from the complete program with `race`, `checkBarrier`, and `value` in scope. The barrier forces **both threads past `size() < 1`** before either is allowed to call `offer`. Without a consumer, the queue reliably receives both items. This tests the **race in the composed logic**, not a bug in `ConcurrentLinkedQueue`.
 
-### 10.5. Tại sao ArrayBlockingQueue(1) giải quyết được?
+### 10.5. Why Does `ArrayBlockingQueue(1)` Solve It?
 
-Cả hai producer có thể gọi `bounded.offer` cùng lúc, nhưng queue có capacity 1 được enforce trong **chính thao tác thêm**. Một lời gọi nhận true, một nhận false; ứng dụng phải **xử lý false** (backpressure, retry hoặc reject) theo chính sách.
+Both producers can call `bounded.offer` concurrently, yet capacity 1 is enforced inside **the insert operation itself**. One call gets `true`, the other gets `false`; the application must **handle `false`** (backpressure, retry, or reject) per policy.
 
-Không cần canh `size()==0` rồi mới thêm. Điều này chuyển invariant về nơi có primitive đồng bộ đúng.
+No prior `size() == 0` check is needed. This moves the invariant into the proper synchronization primitive.
 
-### 10.6. Tại sao peek và poll cho kết quả khác nhau?
+### 10.6. Why Do `peek` and `poll` Yield Different Results?
 
-Test dùng latch bắt buộc thứ tự: observer `peek` thấy "A"; main `poll` lấy "A" và thêm "B"; observer mới được phép `poll`. Vì vậy chuỗi `"A->B"` là kết quả **cố ý** để thấy hai method không tạo một transaction. Không dùng `peek` để quyết định chắc chắn item nào sẽ được claim.
+The test uses latches to enforce ordering: observer peeks `"A"`, main polls `"A"` and offers `"B"`, then observer is allowed to `poll`. Thus `"A->B"` is **intentionally** produced to show the two methods do not form a transaction. Never use `peek` to guarantee which item will be claimed.
 
-### 10.7. Vì sao poll chỉ có một winner?
+### 10.7. Why Does `poll` Have Only One Winner?
 
-Khi queue chứa duy nhất 42 và không có producer, hai lời gọi `poll` đồng thời không thể trả cùng node 42 cho cả hai. Test chỉ assert “một trả 42, một trả null”, **không assert consumer A hay B thắng**. Đây là điều kiện đúng của single-operation removal.
+When the queue holds only `42` and no producer adds more, two concurrent `poll` calls cannot both return that same node `42`. The test asserts only "one returns 42, one returns null," **not whether consumer A or B wins**. That is the exact contract of single-operation removal.
 
-### 10.8. Vì sao toArray được coi là copy nhưng không phải snapshot concurrent?
+### 10.8. Why Is `toArray` Considered a Copy Yet Not a Concurrent Snapshot?
 
-Trong test, `toArray` hoàn tất **trước khi** main `offer("new")`, nên array không đổi là hiển nhiên. Test **không** khẳng định nếu có writer sửa queue **trong suốt lúc toArray chạy** thì mảng thu được là snapshot atomic của một thời điểm.
+In the test, `toArray` finishes **before** main calls `offer("new")`, so the unchanged array is expected. The test does **not** claim that if a writer modifies the queue **while `toArray` runs**, the resulting array is an atomic point-in-time snapshot.
 
-Đây chính là ranh giới cần ghi nhớ trong production reporting.
+This is the exact boundary to remember for production reporting.
 
-### 10.9. Vì sao iterator.remove được test lúc không có writer?
+### 10.9. Why Is `iterator.remove` Tested Without Concurrent Writers?
 
-Mục tiêu là xác nhận **API iterator hỗ trợ remove**, không đánh lừa rằng operation trên iterator là atomic với một luồng xóa/chèn khác. Với writer đang chạy, thời điểm và mục tiêu xóa có thể phải xét theo identity/state của phần tử; mọi yêu cầu business cần protocol mạnh hơn.
+The goal is verifying that **the iterator API supports `remove`**, without misleading readers into thinking iterator removal is atomic with other deleting/inserting threads. With active writers, target existence and identity may vary; business requirements need stronger protocols.
 
-## 11. Kỹ thuật kiểm thử và quan sát chuẩn
+## 11. Proper Testing and Observation Techniques
 
-### 11.1. Không dùng Thread.sleep để “chứng minh” race
+### 11.1. Never Use `Thread.sleep` to "Prove" a Race
 
-Viết:
+Writing:
 
 ```java
 Thread.sleep(10);
 queue.offer(item);
 ```
 
-không bảo đảm hai thread sẽ xen kẽ chính xác theo ý định. Thời gian scheduler/JIT/GC/CPU khác nhau giữa CI và laptop. `Thread.sleep` có thể hữu ích để tạo khoảng nghỉ trong **test poll có deadline**, nhưng không phải công cụ tạo mốc happens-before rõ ràng.
+does not guarantee two threads interleave as intended. Scheduler/JIT/GC/CPU timings differ between CI and laptops. `Thread.sleep` may help introduce a pause inside a **timed poll test**, not create explicit happens-before checkpoints.
 
-Dùng `CountDownLatch`, `CyclicBarrier`, `Phaser` hoặc các primitive đồng bộ khác để cưỡng bức thứ tự có thể kiểm chứng. Và **test không nên có kết quả phụ thuộc thứ tự winner**, trừ khi thứ tự đó đã được điều phối.
+Use `CountDownLatch`, `CyclicBarrier`, `Phaser`, or other synchronization primitives to enforce verifiable ordering. Furthermore, **test outcomes must never depend on which thread wins**, unless order itself was coordinated.
 
-### 11.2. Stress test bổ sung
+### 11.2. Additional Stress Testing
 
-Một vòng stress test với nhiều producer/consumer có thể đếm:
+A multi-producer/multi-consumer stress run can track:
 
-- Tổng số message IDs được producer `offer` thành công.
-- Tổng số IDs được consumer `poll/take`.
-- IDs bị trùng, thiếu, hỏng hoặc xử lý nhiều lần.
-- Thời điểm shutdown, số message còn pending và số message đang xử lý.
-- p95/p99 thời gian claim, queue throughput, producer/consumer imbalance.
-- Số lần thao tác `offer` bị từ chối bởi capacity.
-- Những sai khác do snapshot best-effort **không phải** khẳng định mất message.
+- Total message IDs successfully `offer`ed by producers.
+- Total IDs `poll`/`take`n by consumers.
+- Duplicate, missing, corrupted, or reprocessed IDs.
+- At shutdown, remaining pending messages and in-flight messages.
+- p95/p99 claim latency, queue throughput, producer/consumer imbalance.
+- Number of `offer` calls rejected by capacity.
+- Discrepancies from best-effort snapshots are **not** evidence of lost messages.
 
-Dùng unique ID và tập result thread-safe để kiểm tra dữ liệu **được claim**, không suy correctness từ một iterator giám sát queue trong lúc stress test.
+Use unique IDs and thread-safe result sets to verify **claimed** data, rather than judging correctness from a monitoring iterator during a stress run.
 
-### 11.3. Không áp dụng assertion quá mạnh cho weak iterator
+### 11.3. Avoid Overly Strong Assertions on Weak Iterators
 
-Một test sai:
+A broken test:
 
 ```java
 Iterator<Job> it = queue.iterator();
-// Sau đó producer thêm 100 jobs.
-assertCountExactly100(it); // Sai nếu đòi iterator phải thấy tất cả jobs mới.
+// Afterward, a producer adds 100 jobs.
+assertCountExactly100(it); // Wrong if requiring iterator to see all new jobs.
 ```
 
-Đây là code phác thảo minh họa, không độc lập. Vì iterator có thể không thấy toàn bộ cập nhật đồng thời, count exact sẽ biến một ứng dụng đúng thành test flaky.
+This is a non-standalone sketch. Because an iterator may miss concurrent updates, asserting an exact count turns a correct application into a flaky test.
 
-Một test đúng nên tập trung **không xảy ra corruption/CME**, mọi giá trị trong domain và những invariant mà Javadoc cụ thể cam kết. Nếu cần snapshot exact, phải **đổi thiết kế kiểm thử và đồng bộ hệ thống**, không ép iterator cung cấp điều chưa được hứa.
+A valid test focuses on **no corruption/CME**, all values within the domain, and invariants explicitly guaranteed by the Javadoc. If an exact snapshot is needed, **change the system synchronization and test design**, rather than forcing the iterator to provide unpromised guarantees.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Vấn đề thực sự | Cách sửa |
+| Mistake | Real issue | Fix |
 | --- | --- | --- |
-| “Concurrent queue thì iterator là snapshot” | Weakly consistent không phải snapshot | Chỉ dùng best-effort hoặc tạo snapshot có phối hợp |
-| “Iterator luôn thấy mọi phần tử mới” | Concurrent additions có thể không được thấy | Không dùng để exact counting |
-| “Không có ConcurrentModificationException nghĩa là atomic” | Chỉ nói về traversal contract | Tách traversal và transaction |
-| “Duyệt rồi process là đã claim job” | Iterator chỉ quan sát | Dùng `poll/take` |
-| “Một vòng for-each liệt kê mọi pending job tại 12:00” | Có concurrent mutations | Quiescence, epoch/version, durable snapshot |
-| “queue.size() là constant-time” | CLQ/LTQ size có thể O(n) | Tránh trong hot path |
-| “size()<N rồi offer luôn giữ N” | Check-then-act race | Bounded queue hoặc atomic quota |
-| “isEmpty() true nên poll chắc chắn null” | Producer có thể thêm giữa hai lệnh | Tin vào kết quả poll |
-| “peek rồi poll chắc chắn cùng item” | Consumer khác có thể lấy trước | Poll trực tiếp và dùng return |
-| “contains rồi remove là compare-and-delete atomic” | Hai operation khác nhau | Remove trực tiếp hoặc state primitive phù hợp |
-| “removeIf sẽ quét sạch tất cả item expired tại một thời điểm” | Bulk operation không atomic với writer | Validate khi claim + cleanup phụ trợ |
-| “addAll đăng ký một batch all-or-nothing” | Reader có thể thấy một phần batch | Đóng batch trong một object hoặc transaction |
-| “toArray luôn là snapshot atomic khi có writer” | Copy không đồng nghĩa linearization | Phối hợp writer và snapshot |
-| “forEach an toàn nên có thể billing trực tiếp” | Không có fixed membership set | Audit source riêng |
-| “iterator.remove không được hỗ trợ vì concurrent” | CLQ/LTQ có hỗ trợ | Dùng khi semantics đủ, không cho business claim |
-| “Số item trong queue bằng số task chưa hoàn tất” | Item đã poll có thể đang xử lý | Theo dõi inflight + pending |
-| “poll atomic thì processing exactly-once” | Consumer có thể crash sau poll | Ack/idempotency/durability |
-| “Queue thread-safe nên payload mutable tự an toàn” | Object vẫn có data race | Immutable DTO/ownership |
-| “ArrayBlockingQueue vẫn cần size check trước offer” | Capacity enforced bởi offer | Gọi offer và xử lý boolean |
-| “SynchronousQueue có backlog để duyệt” | Zero-capacity handoff | Không dùng làm pending list |
-| “PriorityBlockingQueue iterator cho priority order” | Iterator không ordered theo priority | Poll/drain có điều phối, hoặc sort snapshot |
-| “Một synchronized(queue) ở reader là đủ” | Writers không giữ chung lock | Cùng lock cho mọi bên hoặc đổi kiến trúc |
-| “Snapshot mỗi giây đủ để chứng minh không mất job” | Có thể bỏ sót giữa hai lần lấy mẫu | Counter/ack log theo state transitions |
-| “Không có CME nghĩa dữ liệu business không bị sửa” | CME chỉ liên quan cấu trúc traversal | Đồng bộ payload riêng |
-| “parallelStream tự đóng băng queue” | Spliterator vẫn weakly consistent | Không dùng cho exact audit |
-| “Không cần tắt producer khi shutdown worker” | Có thể xuất hiện jobs sau lần drain | Quản lý lifecycle/stopping gate |
-| “Một test stress pass là chứng minh mọi interleaving đúng” | Stress không bao phủ mọi lịch | Kết hợp deterministic race tests |
-| “Bỏ qua offer false của bounded queue” | Job có thể bị từ chối | Retry/reject/fallback có trách nhiệm |
+| "Concurrent queue iterators are snapshots" | Weakly consistent is not a snapshot | Use only best-effort or build coordinated snapshots |
+| "Iterators always see all newly added elements" | Concurrent additions may be missed | Never use for exact counting |
+| "No `ConcurrentModificationException` means atomic" | Refers only to traversal contract | Separate traversal from transactions |
+| "Iterating and processing claims the job" | Iterators only observe | Use `poll`/`take` |
+| "A `for-each` loop lists every pending job at 12:00" | Concurrent mutations exist | Quiescence, epoch/version, durable snapshot |
+| "`queue.size()` is constant-time" | CLQ/LTQ `size` can be O(n) | Avoid on hot paths |
+| "`size() < N` then `offer` enforces N" | Check-then-act race | Bounded queue or atomic quota |
+| "`isEmpty()` is true so `poll` is guaranteed null" | Producers can insert between calls | Rely on `poll` result |
+| "`peek` then `poll` gets the same item" | Another consumer can take it first | Poll directly and use return value |
+| "`contains` then `remove` is atomic compare-and-delete" | Two separate operations | Call `remove` directly or use suitable state primitive |
+| "`removeIf` sweeps every expired item at one instant" | Bulk operation not atomic with writers | Validate at claim time + auxiliary cleanup |
+| "`addAll` submits a batch all-or-nothing" | Readers may see a partial batch | Wrap batch in one object or transaction |
+| "`toArray` is always an atomic snapshot with writers" | Copy does not mean linearizability | Coordinate writers and snapshot |
+| "`forEach` is safe so it can drive billing directly" | No fixed membership set | Separate audit source |
+| "`iterator.remove` is unsupported because concurrent" | CLQ/LTQ support it | Use when semantics suffice, not for business claims |
+| "Queue item count equals unfinished tasks" | Polled items may still be processing | Track in-flight + pending |
+| "Atomic `poll` means exactly-once processing" | Consumer can crash after `poll` | Ack/idempotency/durability |
+| "Thread-safe queue makes mutable payloads safe" | Objects still have data races | Immutable DTOs/ownership |
+| "`ArrayBlockingQueue` still needs a `size` check before `offer`" | Capacity enforced by `offer` | Call `offer` and handle boolean |
+| "`SynchronousQueue` holds backlog to iterate" | Zero-capacity handoff | Never use as a pending list |
+| "`PriorityBlockingQueue` iterator yields priority order" | Iterator is not priority-ordered | Coordinated `poll`/drain, or sort snapshot |
+| "`synchronized(queue)` on the reader alone is enough" | Writers do not hold that lock | Share one lock across all sides or redesign |
+| "Once-per-second snapshots prove zero job loss" | Items can pass between samples | Counters/ack logs at state transitions |
+| "No CME means business data wasn't mutated" | CME covers only structural traversal | Synchronize payloads separately |
+| "`parallelStream` freezes the queue" | Spliterator remains weakly consistent | Never use for exact audits |
+| "No need to stop producers when shutting down workers" | Late jobs can arrive after drain | Lifecycle/stopping gate |
+| "A passing stress test proves every interleaving works" | Stress runs do not cover all schedules | Combine with deterministic race tests |
+| "Ignoring `offer` returning false on bounded queues" | Jobs may be rejected | Responsible retry/reject/fallback |
 
-## 13. Bài tập tự luyện kèm đáp án
+## 13. Self-Practice Exercises With Answers
 
-### Bài 1 — Định nghĩa
+### Exercise 1 — Definition
 
-Iterator của `ConcurrentLinkedQueue` được gọi là **weakly consistent**. Điều đó có nghĩa nó trả snapshot tại thời điểm tạo hay không?
+`ConcurrentLinkedQueue`'s iterator is called **weakly consistent**. Does that mean it returns a snapshot at creation time?
 
-**Đáp án:** Không. Nó có thể phản ánh một phần thay đổi trong lúc duyệt, không tự khóa writers và không ném `ConcurrentModificationException` do concurrent structural changes.
+**Answer:** No. It may reflect partial updates during traversal, does not lock writers, and does not throw `ConcurrentModificationException` on concurrent structural changes.
 
-### Bài 2 — Số item mới
+### Exercise 2 — Newly Added Items
 
-Iterator được tạo trước khi producer thêm 20 phần tử. Có cam kết iterator sẽ trả đủ cả 20 phần tử mới đó không?
+An iterator is created before a producer adds 20 elements. Is the iterator guaranteed to return all 20 new elements?
 
-**Đáp án:** Không. Các thêm mới có thể được nhìn thấy hoặc không tùy tiến trình duyệt và implementation. Muốn số lượng chính xác cần điều phối trạng thái.
+**Answer:** No. New additions may or may not be observed depending on traversal progress and implementation. Exact counts require state coordination.
 
-### Bài 3 — ConcurrentModificationException
+### Exercise 3 — `ConcurrentModificationException`
 
-Một iterator CLQ duyệt khi thread khác liên tục `offer/poll`. Không xuất hiện CME có chứng minh queue đang bất biến không?
+A CLQ iterator traverses while another thread continuously calls `offer`/`poll`. Does the absence of CME prove the queue was immutable?
 
-**Đáp án:** Không. Đây là đặc điểm hợp đồng weak iteration, không phải bằng chứng không có write.
+**Answer:** No. That is weak iteration contract behavior, not proof that no writes occurred.
 
-### Bài 4 — Fail-fast vs weak
+### Exercise 4 — Fail-Fast vs. Weak
 
-`ArrayList.iterator` và `ConcurrentLinkedQueue.iterator` khác nhau chủ yếu ở đâu?
+Where do `ArrayList.iterator` and `ConcurrentLinkedQueue.iterator` primarily differ?
 
-**Đáp án:** ArrayList iterator fail-fast best-effort khi thay đổi cấu trúc không đúng cách; CLQ iterator weakly consistent, có thể tiếp tục khi queue bị sửa đồng thời. Cả hai không phải point-in-time snapshot cho một hệ thống có concurrent writers.
+**Answer:** `ArrayList`'s iterator fails-fast on a best-effort basis upon improper structural edits; CLQ's iterator is weakly consistent and proceeds while the queue is concurrently modified. Neither is a point-in-time snapshot under concurrent writers.
 
-### Bài 5 — Check-then-act
+### Exercise 5 — Check-Then-Act
 
-Hai producers đều thực hiện `if(queue.size()<1) queue.offer(job)` trên CLQ rỗng. Queue có thể có 2 phần tử không?
+Two producers both execute `if (queue.size() < 1) queue.offer(job)` on an empty CLQ. Can the queue end up with 2 elements?
 
-**Đáp án:** Có. Cả hai có thể đọc size 0 rồi cùng offer. Chúng là hai operation riêng không có transaction.
+**Answer:** Yes. Both can read size 0 and both offer. They are two separate non-transactional operations.
 
-### Bài 6 — Capacity thật
+### Exercise 6 — Real Capacity
 
-Muốn tối đa một item pending trong queue, dùng cấu trúc nào dễ enforce hơn `size` check?
+To allow at most one pending item in the queue, which structure enforces it more cleanly than checking `size`?
 
-**Đáp án:** `ArrayBlockingQueue<>(1)` hoặc `LinkedBlockingQueue<>(1)`, gọi `offer` và xử lý true/false. Capacity được kiểm tra trong chính thao tác thêm.
+**Answer:** `ArrayBlockingQueue<>(1)` or `LinkedBlockingQueue<>(1)`, calling `offer` and handling true/false. Capacity is enforced inside the insert itself.
 
-### Bài 7 — peek/poll
+### Exercise 7 — `peek`/`poll`
 
-Worker A thấy `peek()=="A"`. Worker B poll A và offer B. Worker A gọi `poll`. Có thể lấy B không?
+Worker A sees `peek() == "A"`. Worker B polls `"A"` and offers `"B"`. Worker A calls `poll`. Can it receive `"B"`?
 
-**Đáp án:** Có. `peek` không đặt chỗ giữ item cho caller; `poll` là operation tại thời điểm sau.
+**Answer:** Yes. `peek` does not reserve the item for the caller; `poll` is a later operation.
 
-### Bài 8 — Claim công việc
+### Exercise 8 — Claiming Work
 
-Nên xử lý job bằng vòng `for-each` trên CLQ hay vòng `poll`?
+Should jobs be processed via a `for-each` loop over CLQ or a `poll` loop?
 
-**Đáp án:** Nếu muốn mỗi consumer **claim/remove** một phần tử để xử lý, dùng `poll` hoặc `take` trên blocking queue. Iterator phù hợp quan sát best-effort.
+**Answer:** To have each consumer **claim/remove** an element for processing, use `poll` or `take` on a blocking queue. Iterators suit best-effort observation.
 
-### Bài 9 — removeIf
+### Exercise 9 — `removeIf`
 
-Producer vẫn thêm jobs expired trong lúc thread khác gọi `removeIf(Job::expired)`. Sau removeIf return có chắc queue không còn expired jobs không?
+A producer continues adding expired jobs while another thread calls `removeIf(Job::expired)`. Once `removeIf` returns, are zero expired jobs guaranteed in the queue?
 
-**Đáp án:** Không. Đây là bulk operation không được bảo đảm atomic với concurrent updates; producer có thể thêm trong hoặc sau lượt quét.
+**Answer:** No. It is a bulk operation not guaranteed atomic with concurrent updates; producers can add during or after the sweep.
 
-### Bài 10 — addAll
+### Exercise 10 — `addAll`
 
-Producer `addAll(List.of(A,B,C))`. Một iterator đang chạy có thể chỉ thấy A và B không?
+A producer calls `addAll(List.of(A, B, C))`. Can a running iterator observe only `A` and `B`?
 
-**Đáp án:** Có thể, vì addAll không bảo đảm all-or-nothing visibility khi concurrent traversal. Nếu batch phải atomic ở mức nghiệp vụ, chuyển cả batch như một message hoặc có transaction.
+**Answer:** Possibly, because `addAll` does not guarantee all-or-nothing visibility under concurrent traversal. If batches must be business-atomic, send the batch as one message or use a transaction.
 
-### Bài 11 — size complexity
+### Exercise 11 — `size` Complexity
 
-Vì sao không gọi `ConcurrentLinkedQueue.size()` trên mỗi request để kiểm tra quota?
+Why avoid calling `ConcurrentLinkedQueue.size()` on every request to check a quota?
 
-**Đáp án:** `size` phải duyệt O(n), có thể không chính xác khi concurrent changes, và check+offer không atomic. Dùng bounded queue/quota đồng bộ thay thế.
+**Answer:** `size` traverses in O(n), can be inaccurate under concurrent edits, and check+offer is non-atomic. Use a bounded queue or synchronized quota instead.
 
-### Bài 12 — toArray
+### Exercise 12 — `toArray`
 
-`Object[] copy = queue.toArray()`; sau khi method trả, queue được thêm item. Array copy tự xuất hiện item mới không?
+`Object[] copy = queue.toArray()`; after the method returns, a new item is added to the queue. Does the `copy` array automatically gain the new item?
 
-**Đáp án:** Không. Mảng riêng ổn định về phần tử được copy. Nhưng nếu queue thay đổi **trong khi** toArray chạy, không được suy đó là atomic snapshot tại một thời điểm.
+**Answer:** No. The separate array stays stable for the copied elements. However, if the queue changes **while** `toArray` runs, do not treat it as an atomic point-in-time snapshot.
 
-### Bài 13 — Iterator.remove
+### Exercise 13 — `Iterator.remove`
 
-`ConcurrentLinkedQueue.iterator().remove()` có được hỗ trợ không, và nó có phải giao thức exactly-once job claim không?
+Is `ConcurrentLinkedQueue.iterator().remove()` supported, and is it an exactly-once job claim protocol?
 
-**Đáp án:** Có hỗ trợ optional iterator.remove, nhưng **không** là transaction business/claim với các worker khác. Để claim, dùng poll/take và state ack riêng.
+**Answer:** Optional `iterator.remove` is supported, yet it is **not** a business/claim transaction across workers. To claim jobs, use `poll`/`take` and separate ack state.
 
-### Bài 14 — Ưu tiên
+### Exercise 14 — Priority
 
-`PriorityBlockingQueue.iterator()` có trả các phần tử theo priority order không?
+Does `PriorityBlockingQueue.iterator()` return elements in priority order?
 
-**Đáp án:** Không cam kết. Priority semantics nằm ở các thao tác lấy phần tử, không ở iterator.
+**Answer:** Not guaranteed. Priority semantics apply to removal operations, not the iterator.
 
-### Bài 15 — Snapshot chính xác
+### Exercise 15 — Exact Snapshot
 
-Muốn audit backlog lúc đóng kỳ, có nên dùng weak iterator khi producers vẫn ghi liên tục không?
+To audit backlog at period close, should you use a weak iterator while producers keep writing continuously?
 
-**Đáp án:** Không. Cần coordinated snapshot/quiescence, versioned state hoặc durable log có ranh giới rõ.
+**Answer:** No. Use a coordinated snapshot/quiescence, versioned state, or a durable log with clear boundaries.
 
-### Bài 16 — Memory visibility
+### Exercise 16 — Memory Visibility
 
-Producer xây immutable Job rồi `offer`; consumer nhận qua `poll`. Điều gì hỗ trợ visibility?
+A producer builds an immutable `Job` and calls `offer`; a consumer receives it via `poll`. What ensures visibility?
 
-**Đáp án:** Memory consistency/happens-before của concurrent collection đối với hành động trước publication và sau khi truy cập/removal ở thread khác. Nó không làm mutable object thread-safe khi sửa tiếp sau publish.
+**Answer:** Memory consistency / happens-before of concurrent collections for actions prior to publication and subsequent to access/removal in another thread. It does not make a mutable object thread-safe if mutated after publication.
 
-### Bài 17 — Exactly once
+### Exercise 17 — Exactly Once
 
-Hai consumers `poll` cùng một node 42; có thể cả hai lấy 42 từ cùng node không? Điều này có bảo đảm xử lý business exactly-once không?
+Two consumers call `poll` on the same node `42`; can both receive `42` from that same node? Does this guarantee exactly-once business processing?
 
-**Đáp án:** Không thể cả hai claim cùng node qua poll; nhưng process có thể crash/retry. Atomic claim khác exactly-once processing.
+**Answer:** Both cannot claim the same node via `poll`; however, processing can crash or retry. Atomic claim differs from exactly-once processing.
 
-### Bài 18 — has no items
+### Exercise 18 — No Items
 
-`poll()` trả `null`. Dịch vụ có thể khẳng định không bao giờ nhận thêm item nữa không?
+`poll()` returns `null`. Can the service assume it will never receive another item?
 
-**Đáp án:** Không. Producer có thể offer ngay sau; phải có shutdown protocol xác nhận ngừng nhận work.
+**Answer:** No. Producers can offer immediately afterward; a shutdown protocol must confirm work submission has stopped.
 
-### Bài 19 — Đồng bộ ngoài
+### Exercise 19 — External Synchronization
 
-Reader dùng `synchronized(queue)` khi tạo `toArray` nhưng writers không dùng synchronized(queue). Snapshot đã atomic chưa?
+A reader wraps `toArray` in `synchronized(queue)`, while writers do not use `synchronized(queue)`. Is the snapshot atomic?
 
-**Đáp án:** Chưa. Writers không tuân thủ lock ngoài đó. Tất cả bên liên quan phải phối hợp cùng protocol hoặc đổi kiến trúc.
+**Answer:** No. Writers are not respecting that external lock. All sides must use the same protocol or change the architecture.
 
-### Bài 20 — Bounded offer
+### Exercise 20 — Bounded `offer`
 
-Hai threads cùng `offer` vào `ArrayBlockingQueue(1)` đang rỗng, không consumer. Có thể cả hai trả true không?
+Two threads concurrently call `offer` on an empty `ArrayBlockingQueue(1)` with no consumer. Can both return `true`?
 
-**Đáp án:** Không. Capacity được enforce cho từng lời gọi; chỉ một nhận true, bên còn lại false. Không xác định thread nào thắng.
+**Answer:** No. Capacity is enforced per call; only one gets `true` and the other `false`. Which thread wins is non-deterministic.
 
-### Bài 21 — Monitoring
+### Exercise 21 — Monitoring
 
-Một dashboard đếm 90 jobs qua weak iterator, trong khi hệ thống nhận 100 jobs. Có đủ kết luận queue làm mất 10 job không?
+A dashboard counts 90 jobs via a weak iterator while the system accepted 100 jobs. Does that prove the queue lost 10 jobs?
 
-**Đáp án:** Không. Một số job có thể đã được lấy hoặc thêm/xóa khi duyệt. Muốn kết luận phải đối chiếu accepted, claimed, processed, rejected, inflight theo giao thức đo riêng.
+**Answer:** No. Some jobs may have been taken, added, or removed during traversal. To verify, reconcile accepted, claimed, processed, rejected, and in-flight counts via dedicated tracking.
 
-### Bài 22 — Bulk operations
+### Exercise 22 — Bulk Operations
 
-`queue.forEach` đọc các phần tử trong lúc thread khác `addAll` một batch. Có cần thấy hoặc tất cả, hoặc không phần tử nào trong batch không?
+`queue.forEach` reads elements while another thread calls `addAll` with a batch. Must it see either all or none of the batch?
 
-**Đáp án:** Không. Theo Javadoc, bulk operation không được bảo đảm atomic với concurrent operations; có thể chỉ thấy một phần batch.
+**Answer:** No. Per Javadoc, bulk operations are not guaranteed atomic with concurrent operations; a partial batch may be observed.
 
-### Bài 23 — Payload mutable
+### Exercise 23 — Mutable Payload
 
-Một Job đã offer có hai trường mutable mà producer liên tục sửa; iterator đọc hai trường. Có đảm bảo hai giá trị cùng phiên bản không?
+An offered `Job` has two mutable fields continuously edited by the producer; an iterator reads both fields. Are both values guaranteed to be from the same version?
 
-**Đáp án:** Không. Cần immutable snapshot, lock hoặc protocol version/atomic phù hợp trên chính payload.
+**Answer:** No. You need an immutable snapshot, a lock, or a suitable version/atomic protocol on the payload itself.
 
-### Bài 24 — Test race
+### Exercise 24 — Testing Races
 
-Vì sao kiểm thử `size < 1` bằng `CyclicBarrier` tốt hơn gọi `Thread.sleep` rồi hy vọng hai thread cùng đọc size 0?
+Why is testing `size < 1` with `CyclicBarrier` better than calling `Thread.sleep` and hoping two threads read size 0 together?
 
-**Đáp án:** Barrier cố ý tạo thứ tự “cả hai qua check trước khi offer”, giúp quan sát race một cách đáng tin và không phụ thuộc thời gian ngủ may rủi.
+**Answer:** The barrier deterministically forces "both pass the check before either offers," letting you observe the race reliably without relying on lucky sleep timing.
 
-## 14. Checklist áp dụng vào ứng dụng
+## 14. Application Checklist
 
-- [ ] Xác định queue implementation cụ thể và hợp đồng iterator của nó.
-- [ ] Không coi weakly consistent iterator là snapshot bất biến.
-- [ ] Không dựa vào iterator để kiểm đếm/audit chính xác khi có concurrent writers.
-- [ ] Không mong iterator nhất thiết thấy mọi phần tử thêm sau khi tạo.
-- [ ] Không dùng CME làm cơ chế đồng bộ.
-- [ ] Phân biệt thread-safety của queue với thread-safety của payload.
-- [ ] Giữ message immutable hoặc có quy tắc chuyển ownership rõ.
-- [ ] Dùng `poll/take` cho consumer claim công việc thay vì for-each xử lý.
-- [ ] Phân biệt atomic claim với xử lý nghiệp vụ exactly-once.
-- [ ] Không dùng `size<N` rồi `offer` để enforce capacity.
-- [ ] Với CLQ và LTQ, nhớ `size()` O(n) và không phải số đếm transactional.
-- [ ] Dùng bounded queue nếu cần enforce số phần tử chờ.
-- [ ] Xử lý `offer` false thay vì làm mất công việc.
-- [ ] Không coi `peek` là phép giữ chỗ cho lần `poll` sau đó.
-- [ ] Khi xóa theo value, kiểm tra kết quả `remove`, không coi contains+remove atomic.
-- [ ] Không coi `addAll/removeIf/forEach` thành transaction toàn queue.
-- [ ] Không dùng `parallelStream` trên weak spliterator để tạo exact snapshot.
-- [ ] Hiểu `toArray` là bản copy sau khi trả về nhưng có thể không phản ánh một thời điểm chung trong lúc bị sửa.
-- [ ] Dùng cùng protocol đồng bộ cho mọi writer/consumer nếu cần chụp trạng thái chính xác.
-- [ ] Không giữ lock chung trong thao tác mạng/database lâu gây nghẽn.
-- [ ] Không giả định queue empty đồng nghĩa hệ thống đã dừng.
-- [ ] Có shutdown signal, no-more-work boundary và pending/inflight accounting.
-- [ ] Test bằng barrier/latch với deadline, không chỉ bằng sleep.
-- [ ] Kiểm tra invariants thay vì thứ tự thread thắng cuộc.
-- [ ] Với queue ưu tiên, đừng coi iterator là danh sách đã sort.
-- [ ] Dùng API Java hiện hành; ví dụ chính xác đã kiểm thử trên JDK 17.
+- [ ] Identify the specific queue implementation and its iterator contract.
+- [ ] Never treat a weakly consistent iterator as an immutable snapshot.
+- [ ] Never rely on an iterator for exact counting/auditing under concurrent writers.
+- [ ] Never expect an iterator to definitely see every element added after creation.
+- [ ] Never use `ConcurrentModificationException` as a synchronization mechanism.
+- [ ] Separate queue thread-safety from payload thread-safety.
+- [ ] Keep messages immutable or enforce clear ownership transfer rules.
+- [ ] Use `poll`/`take` for consumer job claiming rather than `for-each` processing loops.
+- [ ] Distinguish atomic claims from exactly-once business processing.
+- [ ] Never use `size < N` then `offer` to enforce capacity.
+- [ ] Remember CLQ and LTQ `size()` is O(n) and not a transactional count.
+- [ ] Use a bounded queue when pending element counts must be enforced.
+- [ ] Handle `offer` returning `false` instead of losing work.
+- [ ] Never treat `peek` as reserving an item for a subsequent `poll`.
+- [ ] When removing by value, check `remove`'s boolean result rather than treating `contains + remove` as atomic.
+- [ ] Never treat `addAll`/`removeIf`/`forEach` as queue-wide transactions.
+- [ ] Never use `parallelStream` on a weak spliterator to build an exact snapshot.
+- [ ] Understand `toArray` returns an independent copy once finished, yet may not reflect a single instant during concurrent edits.
+- [ ] Use the same synchronization protocol across all writers/consumers when capturing exact state.
+- [ ] Never hold a shared lock across slow network/database calls causing stalls.
+- [ ] Never assume an empty queue means the system has stopped.
+- [ ] Maintain shutdown signals, no-more-work boundaries, and pending/in-flight accounting.
+- [ ] Test with barriers/latches and deadlines instead of sleeps alone.
+- [ ] Assert invariants rather than which thread wins.
+- [ ] On priority queues, never assume the iterator yields a sorted list.
+- [ ] Use current Java APIs; complete examples verified on JDK 17.
 
-## 15. Tài liệu Java chính thức
+## 15. Official Java Documentation
 
-- [Java SE 17 — ConcurrentLinkedQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html): weakly consistent iterator, `Iterator.remove`, O(n) `size`, bulk-operation caveats và memory consistency.
-- [Java SE 17 — LinkedTransferQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): weakly consistent iterator, handoff, O(n) `size` và các bulk operations.
-- [Java SE 17 — LinkedBlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/LinkedBlockingQueue.html): iterator, blocking FIFO và capacity.
-- [Java SE 17 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded queue và `offer/put/take`.
-- [Java SE 17 — PriorityBlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html): ưu tiên khi take/poll, không có thứ tự iterator được bảo đảm.
-- [Java SE 17 — BlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingQueue.html): sự khác nhau giữa `offer`, `put`, `poll` và `take`.
-- [Java SE 17 — CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): ví dụ đối chiếu **snapshot iterator**, không phải queue tương đương.
-- [Java SE 17 — CyclicBarrier](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): công cụ điều phối deterministic race test.
+- [Java SE 17 — ConcurrentLinkedQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html): weakly consistent iterator, `Iterator.remove`, O(n) `size`, bulk-operation caveats, and memory consistency.
+- [Java SE 17 — LinkedTransferQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): weakly consistent iterator, handoff, O(n) `size`, and bulk operations.
+- [Java SE 17 — LinkedBlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/LinkedBlockingQueue.html): iterator, blocking FIFO, and capacity.
+- [Java SE 17 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded queue and `offer/put/take`.
+- [Java SE 17 — PriorityBlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html): priority on `take`/`poll`, no guaranteed iterator order.
+- [Java SE 17 — BlockingQueue](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingQueue.html): differences between `offer`, `put`, `poll`, and `take`.
+- [Java SE 17 — CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): contrasting **snapshot iterator** example, not an equivalent queue.
+- [Java SE 17 — CyclicBarrier](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): coordination tool for deterministic race tests.
 
-## 16. Tổng kết
+## 16. Summary
 
-Iterator **nhất quán yếu** trên các queue đồng thời như `ConcurrentLinkedQueue` cho phép duyệt an toàn cùng lúc với `offer/poll` mà không ném `ConcurrentModificationException` vì thay đổi cấu trúc. Nhưng nó **không phải snapshot atomic** và không nên dùng để xác nhận chính xác backlog, xử lý toàn bộ công việc hay audit một lô message đang bị sửa đồng thời.
+**Weakly consistent** iterators on concurrent queues like `ConcurrentLinkedQueue` permit safe traversal alongside `offer`/`poll` without throwing `ConcurrentModificationException` due to structural edits. However, they are **not atomic snapshots** and should not be used to verify exact backlogs, full work completion, or audit concurrently mutated message batches.
 
-Cùng lúc, việc từng lệnh `size`, `offer`, `peek`, `poll`, `contains` hoặc `remove` thread-safe **không có nghĩa đoạn gồm hai ba lệnh atomic**. Một `size() < LIMIT` rồi `offer` có thể vượt hạn mức; `peek` rồi `poll` có thể quan sát hai item khác nhau; `addAll/removeIf/forEach` không là transaction toàn queue.
+At the same time, individual `size`, `offer`, `peek`, `poll`, `contains`, and `remove` calls being thread-safe **does not make a sequence of two or three calls atomic**. `size() < LIMIT` followed by `offer` can exceed the cap; `peek` followed by `poll` can see two different items; `addAll`/`removeIf`/`forEach` are not queue-wide transactions.
 
-Muốn **claim** một item, dùng `poll/take` và dựa vào giá trị trả. Muốn **capacity thật**, dùng bounded queue hoặc quota đồng bộ. Muốn **snapshot chính xác**, cần điều phối writers/consumers hoặc versioned/durable state. Muốn **exactly-once business processing**, cần giao thức idempotency, acknowledgement và persistence riêng. Đây là những nguyên tắc quan trọng của concurrent programming **vẫn áp dụng đầy đủ trong Java hiện đại**, không dựa vào API legacy.
+To **claim** an item, use `poll`/`take` and act on its return value. To enforce **real capacity**, use a bounded queue or synchronized quota. To obtain an **exact snapshot**, coordinate writers/consumers or use versioned/durable state. To achieve **exactly-once business processing**, build dedicated idempotency, acknowledgment, and persistence protocols. These core principles of concurrent programming **remain fully applicable in modern Java**, without relying on legacy APIs.

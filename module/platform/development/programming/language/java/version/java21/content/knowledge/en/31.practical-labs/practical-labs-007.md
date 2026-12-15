@@ -1,64 +1,64 @@
-# Tích hợp HttpClient có vòng đời tài nguyên rõ ràng
+# Integrating HttpClient with a Clear Resource Lifecycle
 
-`java.net.http.HttpClient` là HTTP client chuẩn của Java, có từ Java 11. Trên Java 21, `HttpClient` triển khai `AutoCloseable` và bổ sung các thao tác shutdown như `close()`, `shutdown()` và `awaitTermination(Duration)`. Điều này cho phép ứng dụng quản lý rõ thời điểm ngừng nhận request mới và giải phóng tài nguyên của client khi service kết thúc.
+`java.net.http.HttpClient` is Java's standard HTTP client, introduced in Java 11. In Java 21, `HttpClient` implements `AutoCloseable` and adds shutdown operations such as `close()`, `shutdown()`, and `awaitTermination(Duration)`. This allows applications to explicitly control when to stop accepting new requests and release client resources when a service terminates.
 
-Trong bài thực hành này, bạn xây dựng một lớp client dùng chung cho nhiều request, cấu hình timeout, xử lý response đồng bộ và bất đồng bộ, tải response dạng streaming, rồi đóng tài nguyên đúng thứ tự. Trọng tâm là vòng đời của `HttpClient` và response body: tạo client theo vòng đời service, tái sử dụng connection pool, đóng stream đã nhận và chờ request đang chạy hoàn tất trước khi ứng dụng dừng.
+In this lab, you build a client wrapper shared across many requests, configure timeouts, handle synchronous and asynchronous responses, download streaming responses, and shut down resources in the proper order. The focus is on the lifecycle of `HttpClient` and response bodies: creating the client for the service's lifecycle, reusing the connection pool, closing received streams, and waiting for in-flight requests to complete before the application stops.
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo và tái sử dụng một `HttpClient` cho nhiều request.
-- Giải thích vì sao không tạo client mới cho từng request.
-- Quản lý `HttpClient` bằng `try-with-resources` hoặc lifecycle của service.
-- Phân biệt connect timeout với request timeout.
-- Đọc status code và response body theo cách đồng bộ hoặc bất đồng bộ.
-- Đóng `InputStream`/`Stream` nhận từ streaming body handler.
-- Dừng client theo cách orderly và chờ các operation hoàn tất.
-- Phân biệt `shutdown()`, `awaitTermination()`, `shutdownNow()` và `close()`.
-- Tránh để response body chưa đọc làm treo quá trình shutdown.
-- Viết test kiểm tra thành công, lỗi HTTP, timeout và cleanup.
+- Create and reuse a single `HttpClient` across multiple requests.
+- Explain why you should not create a new client per request.
+- Manage `HttpClient` with `try-with-resources` or service lifecycle hooks.
+- Distinguish connect timeout from request timeout.
+- Read status codes and response bodies synchronously or asynchronously.
+- Close `InputStream`/`Stream` instances returned by streaming body handlers.
+- Shut down the client in an orderly manner and await completion of operations.
+- Distinguish `shutdown()`, `awaitTermination()`, `shutdownNow()`, and `close()`.
+- Prevent unread response bodies from stalling shutdown.
+- Write tests verifying success, HTTP errors, timeouts, and cleanup.
 
-## 1. Hiểu vòng đời của HttpClient trong Java 21
+## 1. Understanding HttpClient Lifecycle in Java 21
 
-Một `HttpClient` được tạo từ `HttpClient.newBuilder().build()` hoặc `HttpClient.newHttpClient()`. Sau khi tạo, client là immutable và có thể gửi nhiều request. Client thường quản lý connection pool riêng để tái sử dụng kết nối; các pool này thường không được chia sẻ giữa những instance `HttpClient` khác nhau.
+An `HttpClient` is created via `HttpClient.newBuilder().build()` or `HttpClient.newHttpClient()`. Once built, the client is immutable and can send many requests. It typically manages its own connection pool for reusing connections; pools are generally not shared across separate `HttpClient` instances.
 
-Vì vậy, tạo một client cho mỗi lần gọi API thường làm mất lợi ích tái sử dụng kết nối, tăng số tài nguyên cần quản lý và khiến shutdown phức tạp hơn. Trong ứng dụng server, hãy tạo client theo vòng đời của service hoặc theo nhóm cấu hình kết nối (ví dụ cùng proxy, SSL context và authentication policy), rồi tái sử dụng cho các request đồng thời.
+Therefore, creating a client for every API call forfeits connection reuse, increases managed resources, and complicates shutdown. In server applications, create the client for the service's lifecycle or per connection configuration group (e.g., sharing proxy, SSL context, and authentication policy), then reuse it across concurrent requests.
 
-Java 21 bổ sung các phương thức lifecycle sau:
+Java 21 adds the following lifecycle methods:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `shutdown()` | Ngừng nhận request mới; request đã gửi được phép hoàn tất. Không chờ chúng hoàn tất. |
-| `awaitTermination(Duration)` | Chờ các operation đã gửi hoàn tất sau khi shutdown; trả `true` nếu client đã terminated, `false` nếu hết thời gian chờ. |
-| `isTerminated()` | Kiểm tra client đã hoàn tất mọi operation sau shutdown hay chưa. |
-| `shutdownNow()` | Cố gắng dừng ngay các operation đang chạy; không bảo đảm mọi operation sẽ kết thúc. |
-| `close()` | Thực hiện orderly shutdown và chờ các operation đã gửi hoàn tất. |
+| `shutdown()` | Stops accepting new requests; already-submitted requests are allowed to finish. Does not wait for completion. |
+| `awaitTermination(Duration)` | Waits for submitted operations to complete after shutdown; returns `true` if terminated, `false` if the wait times out. |
+| `isTerminated()` | Checks whether the client has completed all operations after shutdown. |
+| `shutdownNow()` | Attempts to stop running operations immediately; does not guarantee all operations will terminate. |
+| `close()` | Performs an orderly shutdown and waits for submitted operations to finish. |
 
-Các phương thức lifecycle này được thêm từ Java 21. Ví dụ trong bài dùng API Java 21 hiện hành; không cần dựa vào cách giữ client sống bằng thủ thuật thread hoặc chờ garbage collector thu hồi tài nguyên.
+These lifecycle methods were added in Java 21. Examples in this lab use current Java 21 APIs without relying on thread tricks to keep clients alive or waiting for garbage collection to reclaim resources.
 
-Các mô tả lifecycle ở đây áp dụng cho implementation built-in của JDK được tạo bằng `HttpClient.newHttpClient()` hoặc `HttpClient.newBuilder()`. `HttpClient` là abstract class; implementation tùy chỉnh có thể kế thừa các default lifecycle method vốn không thực hiện shutdown thực tế, nên phải tự cung cấp hành vi tương ứng nếu quản lý tài nguyên riêng.
+These lifecycle descriptions apply to the JDK's built-in implementation created via `HttpClient.newHttpClient()` or `HttpClient.newBuilder()`. `HttpClient` is an abstract class; custom implementations may inherit default lifecycle methods that do not perform actual shutdown and must provide their own behavior if they manage resources.
 
-### 1.1. Vòng đời phù hợp
+### 1.1. Appropriate Lifecycle
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo service] --> B[Tạo HttpClient một lần]
-    B --> C[Nhận và gửi nhiều request]
-    C --> D{Ứng dụng đang dừng?}
-    D -- Chưa --> C
-    D -- Rồi --> E[Ngừng nhận request mới]
-    E --> F[Đóng, consume hoặc cancel streaming body]
-    F --> G[Đợi request đang chạy hoàn tất]
+    A[Service startup] --> B[Create HttpClient once]
+    B --> C[Receive and send many requests]
+    C --> D{Application stopping?}
+    D -- No --> C
+    D -- Yes --> E[Stop accepting new requests]
+    E --> F[Close, consume, or cancel streaming bodies]
+    F --> G[Await in-flight requests to finish]
     G --> H[HttpClient.close]
-    H --> I[Service kết thúc]
+    H --> I[Service exits]
 ```
 
-Trong ứng dụng ngắn hạn như command-line tool, có thể dùng `try-with-resources` cho toàn bộ công việc. Trong web server hoặc worker chạy lâu dài, client thường là dependency singleton của service; container hoặc lifecycle hook của ứng dụng chịu trách nhiệm gọi `close()` khi service dừng. Không đặt `try (HttpClient ...)` bên trong mỗi method xử lý request.
+In short-lived programs like command-line tools, `try-with-resources` can wrap the entire run. In long-lived web servers or workers, the client is usually a singleton dependency of the service; the container or application lifecycle hook is responsible for calling `close()` on shutdown. Never put `try (HttpClient ...)` inside every request-handling method.
 
-## 2. Tạo client và gửi request đồng bộ
+## 2. Creating a Client and Sending Synchronous Requests
 
-Bắt đầu với một API đơn giản trả về JSON dưới dạng `String`. Ví dụ này không phụ thuộc thư viện JSON để tập trung vào vòng đời HTTP.
+Start with a simple API returning JSON as a `String`. This example omits JSON libraries to stay focused on the HTTP lifecycle.
 
 ```java
 import java.io.IOException;
@@ -109,18 +109,18 @@ public final class CatalogApi implements AutoCloseable {
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `HttpClient` được tạo một lần trong constructor và tái sử dụng cho mọi lần gọi `listProducts()`.
-- `connectTimeout` giới hạn thời gian thiết lập một kết nối mới. Nếu kết nối được tái sử dụng, timeout này không áp dụng cho request đó.
-- `HttpRequest.timeout` đặt thời hạn cho request; nếu response không được nhận trong thời hạn, thao tác có thể thất bại với `HttpTimeoutException`.
-- `BodyHandlers.ofString(UTF_8)` đọc body thành `String` trước khi `send()` trả về. Với body dạng này, caller không nhận một stream cần tự đóng.
-- HTTP status 4xx/5xx không tự động biến thành exception từ `send()`. Ứng dụng phải kiểm tra `statusCode()` theo API contract.
-- `close()` đóng client khi owner của `CatalogApi` kết thúc.
+- `HttpClient` is created once in the constructor and reused across all calls to `listProducts()`.
+- `connectTimeout` bounds establishing a new connection. If an existing connection is reused, this timeout does not apply to that request.
+- `HttpRequest.timeout` sets a deadline for the request; if the response is not received within the timeout, the operation may fail with `HttpTimeoutException`.
+- `BodyHandlers.ofString(UTF_8)` reads the body into a `String` before `send()` returns. With this body type, callers do not receive a stream they must close.
+- HTTP 4xx/5xx status codes do not automatically make `send()` throw an exception. The application must inspect `statusCode()` per the API contract.
+- `close()` closes the client when the owner of `CatalogApi` shuts down.
 
-`HTTP_2` là protocol được ưu tiên, không phải cam kết rằng mọi kết nối sẽ dùng HTTP/2. Khả năng thương lượng, proxy và server có thể khiến request sử dụng HTTP/1.1.
+`HTTP_2` is the preferred protocol, not a guarantee that every connection will use HTTP/2. Negotiation, proxies, and servers may cause requests to use HTTP/1.1.
 
-### 2.1. Dùng trong command-line application
+### 2.1. Usage in a Command-Line Application
 
 ```java
 import java.net.URI;
@@ -136,18 +136,18 @@ public class Main {
 }
 ```
 
-Khi rời khỏi block, `close()` được gọi. Với ứng dụng server, tạo `CatalogApi` ở startup và đóng ở shutdown hook hoặc lifecycle callback của framework. Nếu tạo instance theo từng HTTP request đến server, bạn sẽ liên tục tạo client/connection pool và không tái sử dụng kết nối hiệu quả.
+Upon exiting the block, `close()` is called. In a server application, create `CatalogApi` at startup and close it in a shutdown hook or framework lifecycle callback. Creating an instance per incoming server HTTP request repeatedly constructs clients/connection pools and defeats connection reuse.
 
-## 3. Phân biệt connect timeout và request timeout
+## 3. Distinguishing Connect Timeout and Request Timeout
 
-Hai timeout bảo vệ hai giai đoạn khác nhau:
+These two timeouts protect two distinct phases:
 
-| Timeout | Cấu hình ở đâu | Giới hạn điều gì |
+| Timeout | Where Configured | What It Bounds |
 |---|---|---|
-| Connect timeout | `HttpClient.Builder.connectTimeout(...)` | Thời gian thiết lập kết nối mới tới server |
-| Request timeout | `HttpRequest.Builder.timeout(...)` | Thời gian chờ response của request theo hợp đồng API |
+| Connect timeout | `HttpClient.Builder.connectTimeout(...)` | Time to establish a new connection to the server |
+| Request timeout | `HttpRequest.Builder.timeout(...)` | Time to wait for the request's response per API contract |
 
-Ví dụ:
+Example:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -161,17 +161,17 @@ HttpRequest request = HttpRequest.newBuilder()
     .build();
 ```
 
-Connect timeout chỉ có ý nghĩa khi cần tạo kết nối mới. Request timeout là thời hạn để nhận response theo hợp đồng của `HttpRequest`. Nếu không đặt request timeout, request không có một giới hạn thời gian tường minh do `HttpRequest` cấu hình. Với streaming handler như `ofInputStream()`, response có thể được trả cho caller khi stream đã sẵn sàng; thời gian caller tiếp tục đọc stream cần được quản lý riêng bằng deadline, giới hạn kích thước và chính sách đóng/cancel phù hợp.
+Connect timeout applies only when a new connection must be established. Request timeout is the time limit to receive the response under `HttpRequest`'s contract. If no request timeout is configured, `HttpRequest` enforces no explicit time limit. For streaming handlers like `ofInputStream()`, the response may be returned to the caller as soon as the stream is ready; the time the caller spends reading the stream must be managed separately with deadlines, size limits, and appropriate close/cancel policies.
 
-Không nên chọn timeout quá thấp chỉ để request thất bại nhanh. Hãy dựa trên SLO, latency của dependency, retry policy và tổng deadline của nghiệp vụ. Retry một request đã timeout có thể làm tăng tải downstream; cần giới hạn số lần retry và dùng backoff phù hợp.
+Do not set timeouts overly low just to fail fast. Base them on SLOs, dependency latencies, retry policies, and overall business deadlines. Retrying a timed-out request can amplify downstream load; cap retry attempts and use appropriate backoff.
 
-## 4. Quản lý response body dạng streaming
+## 4. Managing Streaming Response Bodies
 
-`BodyHandlers.ofString()` phù hợp với response nhỏ hoặc vừa vì body được đọc vào bộ nhớ. Với file lớn hoặc response cần xử lý từng phần, có thể dùng streaming handler. Khi đó, caller phải quản lý tài nguyên body.
+`BodyHandlers.ofString()` fits small or medium responses because the entire body is buffered in memory. For large files or incremental processing, streaming handlers can be used—in which case the caller must manage body resources.
 
 ### 4.1. `BodyHandlers.ofInputStream()`
 
-Ví dụ tải response xuống file:
+Example downloading a response to a file:
 
 ```java
 import java.io.IOException;
@@ -212,13 +212,13 @@ static long download(
 }
 ```
 
-`InputStream` được đóng trong mọi nhánh, kể cả khi status code không thành công hoặc ghi file gặp lỗi. `transferTo()` đọc đến hết stream và trả về số byte đã chuyển. Với dữ liệu không tin cậy, cần giới hạn kích thước file/response theo yêu cầu ứng dụng thay vì mặc định cho phép tải không giới hạn.
+`InputStream` is closed on every branch, including unsuccessful status codes or file write errors. `transferTo()` reads until the end of the stream and returns the number of bytes transferred. For untrusted data, bound file/response size according to application requirements instead of allowing unbounded downloads by default.
 
-Nếu không cần giữ connection để tái sử dụng, đóng stream sớm vẫn giải phóng tài nguyên body. Tuy nhiên, khi body chưa được đọc hết, implementation có thể phải hủy phần còn lại hoặc đóng connection; hiệu quả tái sử dụng phụ thuộc protocol và implementation.
+If keeping the connection for reuse is unnecessary, closing the stream early still releases body resources. However, when a body is not fully read, the implementation may have to cancel the remainder or close the connection; reuse efficiency depends on protocol and implementation.
 
 ### 4.2. `BodyHandlers.ofLines()`
 
-`ofLines()` trả về `Stream<String>`. Stream này phải được đóng:
+`ofLines()` returns a `Stream<String>`. This stream must be closed:
 
 ```java
 HttpResponse<Stream<String>> response = client.send(
@@ -231,31 +231,31 @@ try (Stream<String> lines = response.body()) {
 }
 ```
 
-Ngay cả khi chỉ xử lý 100 dòng đầu, hãy đóng stream. Nếu dừng xử lý giữa chừng mà không đóng, body và request có thể vẫn còn mở.
+Even when processing only the first 100 lines, close the stream. Stopping mid-stream without closing can leave the body and request open.
 
-### 4.3. `BodyHandlers.ofPublisher()` và custom subscriber
+### 4.3. `BodyHandlers.ofPublisher()` and Custom Subscribers
 
-Publisher/subscriber dùng Reactive Streams Flow. Subscriber cần yêu cầu dữ liệu bằng `Subscription.request(n)` hoặc hủy bằng `Subscription.cancel()`. Một custom `BodySubscriber` không yêu cầu dữ liệu đến `onComplete`/`onError` và cũng không cancel có thể làm quá trình truyền body dừng lại.
+Publisher/subscriber uses Reactive Streams Flow. A subscriber must demand data via `Subscription.request(n)` or cancel via `Subscription.cancel()`. A custom `BodySubscriber` that neither demands data through `onComplete`/`onError` nor cancels can stall body delivery.
 
-Chỉ dùng publisher/subscriber khi ứng dụng thực sự cần backpressure hoặc xử lý dữ liệu theo luồng. Nếu chỉ cần đọc toàn bộ response nhỏ, `ofString()` đơn giản và ít rủi ro lifecycle hơn.
+Use publisher/subscriber only when the application genuinely needs backpressure or streaming processing. If you just need to read a small complete response, `ofString()` is simpler and carries fewer lifecycle risks.
 
-### 4.4. Những handler nào cần caller đóng body?
+### 4.4. Which Handlers Require the Caller to Close the Body?
 
-| Body handler | Dạng kết quả | Trách nhiệm lifecycle |
+| Body Handler | Result Type | Lifecycle Responsibility |
 |---|---|---|
-| `ofString()` | `String` | Body đã được handler đọc trước khi response hoàn tất |
-| `ofByteArray()` | `byte[]` | Body được materialize trong bộ nhớ |
-| `ofFile(path)` | `Path` | Handler ghi file và hoàn tất việc ghi trước khi trả response |
-| `ofInputStream()` | `InputStream` | Caller phải đọc hết hoặc đóng stream |
-| `ofLines()` | `Stream<String>` | Caller phải đóng stream |
-| `ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Subscriber phải request dữ liệu hoặc cancel subscription |
-| Custom `BodySubscriber` | Do ứng dụng định nghĩa | Phải xử lý tín hiệu, backpressure và cancellation đúng hợp đồng |
+| `ofString()` | `String` | Body is read by the handler before the response completes |
+| `ofByteArray()` | `byte[]` | Body is materialized in memory |
+| `ofFile(path)` | `Path` | Handler writes the file and finishes writing before returning the response |
+| `ofInputStream()` | `InputStream` | Caller must read to EOF or close the stream |
+| `ofLines()` | `Stream<String>` | Caller must close the stream |
+| `ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Subscriber must request data or cancel the subscription |
+| Custom `BodySubscriber` | Application-defined | Must honor signals, backpressure, and cancellation contracts |
 
-Đây là điểm đặc biệt quan trọng khi shutdown: request có thể chưa được xem là hoàn tất nếu body streaming vẫn còn chờ tiêu thụ.
+This is especially important during shutdown: a request may not be considered complete while a streaming body is still awaiting consumption.
 
-## 5. Gửi request bất đồng bộ
+## 5. Sending Asynchronous Requests
 
-`sendAsync()` trả về `CompletableFuture<HttpResponse<T>>`. Future hoàn tất khi response body được xử lý theo `BodyHandler` đã chọn. Với `ofString()`, caller có thể xử lý kết quả sau khi body đã được materialize.
+`sendAsync()` returns a `CompletableFuture<HttpResponse<T>>`. The future completes once the response body has been processed according to the selected `BodyHandler`. With `ofString()`, the caller can process the result once the body is materialized.
 
 ```java
 CompletableFuture<HttpResponse<String>> future = client.sendAsync(
@@ -271,11 +271,11 @@ future.thenApply(HttpResponse::body)
     });
 ```
 
-Không cần gọi `get()` hoặc `join()` ngay sau `sendAsync()` nếu mục tiêu là xử lý bất đồng bộ. Nếu gọi `join()` ngay, thread hiện tại lại chờ kết quả và phần lớn lợi ích của asynchronous composition bị mất.
+Do not call `get()` or `join()` immediately after `sendAsync()` if your goal is asynchronous processing. Calling `join()` right away blocks the current thread and loses most benefits of asynchronous composition.
 
-### 5.1. Chờ các request bất đồng bộ trước khi đóng client
+### 5.1. Awaiting Asynchronous Requests Before Closing the Client
 
-Một service có thể theo dõi các future do nó tạo ra và ngừng nhận công việc mới trước khi shutdown. Ví dụ đơn giản:
+A service can track the futures it creates and stop accepting new work prior to shutdown. Simple example:
 
 ```java
 List<CompletableFuture<HttpResponse<String>>> pending = new ArrayList<>();
@@ -286,23 +286,23 @@ pending.add(client.sendAsync(requestB, HttpResponse.BodyHandlers.ofString()));
 CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new)).join();
 ```
 
-Trong service thực tế, cần quản lý danh sách operation theo lifecycle và không để collection pending tăng vô hạn. Có thể xóa future khi hoàn tất hoặc dùng cơ chế theo dõi in-flight request phù hợp.
+In a real service, manage the collection of operations over the lifecycle and do not let the pending collection grow unboundedly. Remove futures upon completion or use an appropriate in-flight request tracking mechanism.
 
-### 5.2. Hủy future không bảo đảm server chưa xử lý request
+### 5.2. Cancelling a Future Does Not Guarantee the Server Has Not Processed the Request
 
 ```java
 future.cancel(true);
 ```
 
-Với implementation mặc định của JDK, cancel future có thể cố gắng hủy HTTP exchange để giải phóng tài nguyên. Tuy nhiên, không có bảo đảm request chưa được gửi hoặc server chưa bắt đầu xử lý. Nếu request đã tới server, việc cancel ở client không tự rollback tác dụng nghiệp vụ.
+With the JDK's default implementation, cancelling the future may attempt to cancel the HTTP exchange to release resources. However, there is no guarantee the request has not already been sent or that the server has not begun processing it. If the request reached the server, client-side cancellation does not automatically roll back business effects.
 
-Vì vậy, cancellation cần kết hợp với idempotency key, timeout, retry policy và thiết kế API phù hợp. Không dùng `cancel(true)` như một cơ chế đảm bảo giao dịch từ xa bị hủy.
+Therefore, combine cancellation with idempotency keys, timeouts, retry policies, and proper API design. Never treat `cancel(true)` as a guarantee that a remote transaction was aborted.
 
-## 6. Đóng HttpClient đúng thứ tự
+## 6. Closing HttpClient in the Proper Order
 
-Với JDK built-in `HttpClient` được tạo qua `newHttpClient()` hoặc `newBuilder()`, Java 21 cung cấp lifecycle rõ ràng.
+For the built-in JDK `HttpClient` created via `newHttpClient()` or `newBuilder()`, Java 21 provides a clear lifecycle.
 
-### 6.1. `close()` cho shutdown thông thường
+### 6.1. `close()` for Standard Shutdown
 
 ```java
 try (HttpClient client = HttpClient.newHttpClient()) {
@@ -314,13 +314,13 @@ try (HttpClient client = HttpClient.newHttpClient()) {
 }
 ```
 
-`close()` bắt đầu orderly shutdown: request đã được gửi bằng `send()` hoặc `sendAsync()` được phép hoàn tất, client từ chối request mới và phương thức chờ các operation kết thúc. Nếu thread gọi `close()` bị interrupt trong lúc chờ, client có thể thử `shutdownNow()`, tiếp tục chờ operation đang thực thi và đặt lại interrupt status trước khi trả về.
+`close()` initiates an orderly shutdown: requests already submitted via `send()` or `sendAsync()` are allowed to complete, new requests are rejected, and the method waits for operations to finish. If the thread calling `close()` is interrupted while waiting, the client may attempt `shutdownNow()`, continue waiting for running operations, and preserve the interrupt status before returning.
 
-Với server application, gọi `close()` sau khi application đã ngừng nhận request mới và đã cho các handler hiện tại hoàn tất. Đóng client quá sớm trong khi component khác còn gửi request sẽ khiến request mới bị từ chối.
+In a server application, call `close()` after the application has stopped accepting new requests and allowed active handlers to complete. Closing the client too early while other components still submit requests causes new requests to be rejected.
 
-### 6.2. `shutdown()` và `awaitTermination()` khi cần timeout chờ
+### 6.2. `shutdown()` and `awaitTermination()` When a Wait Timeout Is Needed
 
-Nếu muốn tự quyết định thời gian chờ, có thể tách hai bước:
+If you want explicit control over wait duration, split it into two steps:
 
 ```java
 client.shutdown();
@@ -340,34 +340,34 @@ try {
 }
 ```
 
-`shutdown()` không chờ request hoàn tất. `awaitTermination()` chỉ có ý nghĩa sau khi đã gọi shutdown hoặc shutdownNow. Nếu hết thời gian chờ, nó trả `false`; điều đó không tự động dừng các operation còn lại.
+`shutdown()` does not wait for requests to finish. `awaitTermination()` is meaningful only after `shutdown` or `shutdownNow` has been called. If the wait times out, it returns `false`; that does not automatically stop remaining operations.
 
-`shutdownNow()` chỉ là nỗ lực dừng khẩn cấp. API không bảo đảm mọi operation đang chạy sẽ chấm dứt hoặc mọi thread đang chờ sẽ được thông báo. Dùng nó như bước escalation sau graceful shutdown, không dùng làm đường đóng mặc định.
+`shutdownNow()` is only a best-effort emergency stop. The API does not guarantee that all running operations will terminate or that all waiting threads will be notified. Use it as an escalation step after graceful shutdown, not as the default shutdown path.
 
-Trong nhiều ứng dụng, `close()` là lựa chọn đơn giản nhất. Dùng shutdown/awaitTermination riêng khi ứng dụng cần một quy trình drain có giới hạn thời gian và có chính sách xử lý khi deadline hết.
+In many applications, `close()` is the simplest choice. Use separate `shutdown`/`awaitTermination` when the application needs a time-bounded drain procedure and an explicit policy when that deadline expires.
 
-### 6.3. Streaming body phải được giải phóng trước khi chờ shutdown
+### 6.3. Streaming Bodies Must Be Released Before Awaiting Shutdown
 
-JDK 21 API ghi rõ việc không đóng, không cancel hoặc không đọc stream đến hết có thể ngăn request hoàn tất và làm orderly shutdown bị stall. Trước khi gọi `close()`:
+The JDK 21 API explicitly notes that failing to close, cancel, or read streams to completion can prevent requests from completing and stall an orderly shutdown. Before calling `close()`:
 
-- Đảm bảo mọi `InputStream` nhận từ `ofInputStream()` đã được đóng.
-- Đảm bảo mọi `Stream<String>` nhận từ `ofLines()` đã được đóng.
-- Đảm bảo publisher subscription đã request đủ dữ liệu hoặc cancel.
-- Đảm bảo custom subscriber xử lý completion/error hoặc cancel đúng cách.
-- Ngừng tạo request mới và xử lý các future đang pending theo chính sách của service.
+- Ensure every `InputStream` from `ofInputStream()` is closed.
+- Ensure every `Stream<String>` from `ofLines()` is closed.
+- Ensure publisher subscriptions have requested enough data or been cancelled.
+- Ensure custom subscribers handle completion/error or cancellation properly.
+- Stop creating new requests and handle pending futures according to service policy.
 
-Không đặt một stream streaming trong field toàn cục rồi quên lifecycle. Nếu cần trả stream cho caller khác, contract của API phải quy định rõ ai sở hữu và ai đóng stream.
+Do not store a streaming stream in a global field and forget its lifecycle. If you must return a stream to a caller, the API contract must specify who owns and closes the stream.
 
-## 7. Ai sở hữu HttpClient và Executor?
+## 7. Who Owns the HttpClient and Executor?
 
-Một quy tắc quan trọng trong ứng dụng nhiều component là xác định owner của tài nguyên.
+A critical rule in multi-component applications is identifying resource ownership:
 
-- Component tạo `HttpClient` chịu trách nhiệm gọi `close()` khi client không còn được dùng.
-- Component sử dụng client được chia sẻ không tự đóng client sau mỗi request.
-- Nếu truyền một `Executor` do ứng dụng quản lý vào `HttpClient.Builder.executor(...)`, hãy quản lý lifecycle của executor theo owner của nó. API builder nhận một `Executor`; không nên giả định việc đóng client thay thế mọi trách nhiệm shutdown của một `ExecutorService` do ứng dụng tạo.
-- Nếu executor được chia sẻ với các component khác, chỉ shutdown khi tất cả owner và consumer đã hoàn tất.
+- The component that creates `HttpClient` is responsible for calling `close()` when the client is no longer needed.
+- Components using a shared client must not close it after each request.
+- If you pass an application-managed `Executor` to `HttpClient.Builder.executor(...)`, manage the executor's lifecycle through its owner. The builder API accepts an `Executor`; do not assume closing the client relieves the application of shutting down an `ExecutorService` it created.
+- If an executor is shared across other components, shut it down only after all owners and consumers have finished.
 
-Ví dụ khi ứng dụng tự sở hữu cả client lẫn executor:
+Example when the application owns both the client and the executor:
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -376,7 +376,7 @@ HttpClient client = HttpClient.newBuilder()
     .build();
 
 try {
-    // Gửi và xử lý các request của ứng dụng.
+    // Send and process application requests.
 } finally {
     client.close();
     executor.shutdown();
@@ -391,25 +391,25 @@ try {
 }
 ```
 
-Ví dụ này giả định ứng dụng sở hữu executor và không còn component nào khác sử dụng nó. Nếu executor được chia sẻ, lifecycle phải được quản lý ở cấp owner chung thay vì đóng trong component HTTP.
+This example assumes the application owns the executor and no other component uses it. If the executor is shared, manage its lifecycle at the shared owner level rather than closing it inside an HTTP component.
 
-Không cần cấu hình executor tùy chỉnh chỉ để dùng `sendAsync()`. `HttpClient` có executor mặc định khi builder không nhận executor tường minh. Chỉ cung cấp executor riêng khi có yêu cầu cụ thể về scheduling, isolation hoặc tích hợp với runtime của ứng dụng.
+You do not need to configure a custom executor just to use `sendAsync()`. `HttpClient` uses a default executor when none is explicitly provided to the builder. Supply a custom executor only when you have specific scheduling, isolation, or application-runtime integration needs.
 
-## 8. Bài lab: xây dựng CatalogApi có lifecycle rõ ràng
+## 8. Lab: Building CatalogApi with an Explicit Lifecycle
 
-### 8.1. Yêu cầu
+### 8.1. Requirements
 
-Tạo một component `CatalogApi` với các yêu cầu:
+Create a `CatalogApi` component with the following requirements:
 
-1. Chỉ tạo một `HttpClient` trong constructor.
-2. Cấu hình connect timeout và request timeout riêng.
-3. Có method GET trả về `String` và kiểm tra status code.
-4. Có method download dùng `ofInputStream()` và luôn đóng stream.
-5. Có method gửi request bất đồng bộ.
-6. Implement `AutoCloseable` và đóng client ở lifecycle của component.
-7. Không tạo hoặc đóng client theo từng method.
+1. Create only one `HttpClient` in the constructor.
+2. Configure connect timeout and request timeout separately.
+3. Provide a GET method returning `String` and checking the status code.
+4. Provide a download method using `ofInputStream()` that always closes the stream.
+5. Provide an asynchronous request method.
+6. Implement `AutoCloseable` and close the client as part of the component's lifecycle.
+7. Do not create or close the client per method call.
 
-### 8.2. Cấu trúc gợi ý
+### 8.2. Suggested Structure
 
 ```text
 src/
@@ -420,7 +420,7 @@ src/
     CatalogApiTest.java
 ```
 
-### 8.3. Mã khung cho component
+### 8.3. Starter Code for the Component
 
 ```java
 public final class CatalogApi implements AutoCloseable {
@@ -470,125 +470,125 @@ public final class CatalogApi implements AutoCloseable {
 }
 ```
 
-Mã khung cố ý trả `HttpResponse<String>` để caller quyết định cách phân loại status. Trong ứng dụng production, có thể thay bằng domain result hoặc exception cụ thể, nhưng vẫn cần giữ contract xử lý status và body rõ ràng.
+The starter code intentionally returns `HttpResponse<String>` so the caller decides how to classify status codes. In production applications, you can replace this with a domain result or specific exception while maintaining clear status- and body-handling contracts.
 
-`baseUri.resolve(path)` phù hợp với path do ứng dụng kiểm soát. Nếu `path` chứa dữ liệu người dùng, phải encode từng path segment/query parameter đúng chuẩn URI và kiểm tra origin để tránh request bị chuyển tới host ngoài dự kiến.
+`baseUri.resolve(path)` works well for application-controlled paths. If `path` includes user-supplied data, properly URI-encode each path segment and query parameter and validate the origin so requests cannot be redirected to unintended hosts.
 
-### 8.4. Bài tập download có cleanup
+### 8.4. Download with Cleanup Exercise
 
-Thêm method `download(String path, Path destination)`:
+Add a `download(String path, Path destination)` method:
 
-- Tạo `HttpRequest` với request timeout.
-- Dùng `BodyHandlers.ofInputStream()`.
-- Mở stream bằng try-with-resources.
-- Kiểm tra status code trong block quản lý stream.
-- Ghi file và đóng cả input/output stream.
-- Xử lý file đích nếu request thất bại giữa chừng (ví dụ xóa file tạm và chỉ move sang file chính sau khi hoàn tất).
+- Build an `HttpRequest` with a request timeout.
+- Use `BodyHandlers.ofInputStream()`.
+- Open the stream with try-with-resources.
+- Check the status code inside the stream-managed block.
+- Write the file and close both input and output streams.
+- Clean up the destination file if the request fails partway through (e.g., delete a temporary file and move to the final path only upon completion).
 
-Không ghi trực tiếp file đích cuối cùng nếu ứng dụng không chấp nhận file tải dở dang. Một cách an toàn hơn là ghi vào file tạm cùng filesystem, kiểm tra hoàn tất rồi move sang vị trí cuối.
+Do not write directly to the final destination file if the application cannot tolerate partially downloaded files. A safer pattern is writing to a temporary file on the same filesystem, verifying completion, and then moving it to the final location.
 
-### 8.5. Bài tập shutdown
+### 8.5. Shutdown Exercise
 
-Viết một test hoặc demo theo thứ tự:
+Write a test or demo following this sequence:
 
-1. Tạo `CatalogApi`.
-2. Gửi hai request bất đồng bộ.
-3. Ngừng nhận request mới.
-4. Chờ future hoàn tất hoặc áp dụng cancellation theo deadline.
-5. Đóng các streaming body đã nhận.
-6. Gọi `close()`.
-7. Xác minh ứng dụng kết thúc mà không còn request/body bị bỏ quên.
+1. Create `CatalogApi`.
+2. Send two asynchronous requests.
+3. Stop accepting new requests.
+4. Await future completion or apply deadline-based cancellation.
+5. Close any received streaming bodies.
+6. Call `close()`.
+7. Verify the application exits cleanly with no abandoned requests or bodies.
 
-## 9. Kiểm thử với HTTP server giả lập
+## 9. Testing with a Stub HTTP Server
 
-Không cần phụ thuộc API bên ngoài để kiểm tra lifecycle. Có thể dùng `com.sun.net.httpserver.HttpServer` trong test hoặc một HTTP server local tương đương để tạo endpoint có hành vi xác định.
+You do not need external APIs to test lifecycle behavior. Use `com.sun.net.httpserver.HttpServer` in tests—or an equivalent local HTTP server—to create endpoints with deterministic behavior.
 
-Tạo các endpoint:
+Create these endpoints:
 
-| Endpoint | Hành vi | Mục đích test |
+| Endpoint | Behavior | Test Purpose |
 |---|---|---|
-| `/ok` | Trả 200 cùng body nhỏ | Đường đi thành công |
-| `/error` | Trả 503 cùng body | Kiểm tra status/error handling |
-| `/slow` | Trì hoãn response | Kiểm tra request timeout |
-| `/large` | Trả body lớn theo từng phần | Kiểm tra streaming và cleanup |
-| `/never-complete` | Giữ response mở theo thời gian giới hạn | Kiểm tra shutdown/drain và cancellation |
+| `/ok` | Returns 200 with a small body | Happy path |
+| `/error` | Returns 503 with a body | Verify status/error handling |
+| `/slow` | Delays the response | Verify request timeout |
+| `/large` | Streams a large body in chunks | Verify streaming and cleanup |
+| `/never-complete` | Keeps response open for a bounded period | Verify shutdown/drain and cancellation |
 
-### 9.1. Test thành công và HTTP error
+### 9.1. Success and HTTP Error Test
 
-- Gọi `/ok`, xác minh status và body.
-- Gọi `/error`, xác minh component phân loại status 503 đúng contract.
-- Xác minh HTTP 503 không bị nhầm với `IOException` do network.
+- Call `/ok` and verify status and body.
+- Call `/error` and verify the component classifies HTTP 503 per contract.
+- Verify HTTP 503 is not confused with a network `IOException`.
 
-### 9.2. Test timeout
+### 9.2. Timeout Test
 
-- Cấu hình request timeout ngắn hơn thời gian `/slow` phản hồi.
-- Xác minh future hoặc `send()` thất bại với timeout phù hợp.
-- Kiểm tra request tiếp theo vẫn có thể sử dụng client nếu client chưa bị shutdown.
+- Configure a request timeout shorter than `/slow`'s delay.
+- Verify the future or `send()` fails with the expected timeout exception.
+- Verify a subsequent request can still use the client if the client has not been shut down.
 
-### 9.3. Test streaming cleanup
+### 9.3. Streaming Cleanup Test
 
-- Gọi `/large` bằng `ofInputStream()`.
-- Đọc hết stream hoặc đóng sớm trong try-with-resources.
-- Gọi shutdown/close sau khi body đã được giải phóng.
-- Lặp test nhiều lần để phát hiện resource leak hoặc shutdown bị treo.
+- Call `/large` using `ofInputStream()`.
+- Read the stream completely or close it early inside try-with-resources.
+- Call shutdown/close after the body has been released.
+- Repeat the test multiple times to catch resource leaks or stalled shutdowns.
 
-### 9.4. Test nhiều request dùng chung client
+### 9.4. Shared-Client Multi-Request Test
 
-- Gửi nhiều request tới cùng server bằng cùng một `HttpClient`.
-- So sánh với trường hợp tạo client mới cho mỗi request.
-- Quan sát connection reuse ở server/log hoặc công cụ network phù hợp.
-- Không kết luận chỉ từ thời gian của một lần chạy; warm-up và connection setup có thể ảnh hưởng kết quả.
+- Send multiple requests to the same server using one `HttpClient`.
+- Compare against creating a new client per request.
+- Observe connection reuse via server logs or appropriate network tools.
+- Do not draw conclusions from a single run's timing alone; warm-up and connection setup affect measurements.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo `HttpClient` trong mỗi method | Không tận dụng tốt connection pool; tăng tài nguyên | Tạo theo lifecycle service và tái sử dụng |
-| Đóng client sau từng request | Các request sau không thể dùng client đó | Chỉ đóng khi owner kết thúc |
-| Không đặt request timeout | Request có thể chờ lâu ngoài dự kiến | Đặt timeout theo SLO/deadline |
-| Nghĩ `connectTimeout` là timeout toàn request | Bỏ sót thời gian chờ response | Cấu hình `HttpRequest.timeout()` riêng |
-| Nghĩ HTTP 500 tự ném exception | Xử lý lỗi status bị bỏ qua | Kiểm tra `statusCode()` |
-| Dùng `ofInputStream()` nhưng không đóng stream | Request có thể chưa hoàn tất, giữ tài nguyên và làm shutdown stall | Đọc hết hoặc đóng stream |
-| Dùng `ofLines()` nhưng không đóng Stream | Body streaming tiếp tục giữ tài nguyên | Dùng try-with-resources |
-| Gọi `shutdown()` rồi giả định đã kết thúc | Request cũ vẫn có thể đang chạy | Dùng `awaitTermination()` hoặc `close()` |
-| Dùng `shutdownNow()` như đóng bình thường | Operation có thể bị dừng đột ngột; không có bảo đảm kết thúc | Ưu tiên orderly shutdown |
-| Đóng client trước khi ngừng nhận request | Request mới bị từ chối | Drain service trước, sau đó close client |
-| Không quản lý executor tự tạo | Có thể để thread pool tồn tại sau lifecycle service | Quản lý executor theo owner riêng |
+| Creating `HttpClient` in every method | Fails to reuse connection pool; increases resources | Create for the service lifecycle and reuse |
+| Closing the client after every request | Subsequent requests cannot use that client | Close only when the owner shuts down |
+| Omitting request timeout | Requests can wait unexpectedly long | Configure timeout per SLO/deadline |
+| Assuming `connectTimeout` covers the whole request | Leaves response wait unbounded | Configure `HttpRequest.timeout()` separately |
+| Assuming HTTP 500 throws an exception automatically | Status error handling gets skipped | Inspect `statusCode()` |
+| Using `ofInputStream()` without closing the stream | Requests stay incomplete, hold resources, and stall shutdown | Read to completion or close the stream |
+| Using `ofLines()` without closing the Stream | Streaming body continues holding resources | Use try-with-resources |
+| Calling `shutdown()` and assuming termination | Old requests may still be running | Use `awaitTermination()` or `close()` |
+| Using `shutdownNow()` for normal closing | Operations stop abruptly with no termination guarantee | Prefer orderly shutdown |
+| Closing the client before stopping incoming requests | New requests get rejected | Drain the service first, then close the client |
+| Failing to manage a custom executor | Thread pools may outlive the service lifecycle | Manage the executor under its own owner |
 
-## 11. Checklist review code
+## 11. Code Review Checklist
 
-- `HttpClient` được tạo theo lifecycle service, không tạo theo request.
-- Cấu hình proxy, SSL context, redirect và version có chủ đích.
-- Connect timeout và request timeout được phân biệt.
-- Status code được kiểm tra theo contract API.
-- Response body lớn không bị đọc toàn bộ vào memory nếu không cần.
-- `InputStream`, `Stream` và publisher subscription được đóng/consume/cancel.
-- Future bất đồng bộ được theo dõi và xử lý lỗi/cancellation.
-- Ngừng nhận request mới trước khi shutdown client.
-- Dùng `close()` cho orderly shutdown hoặc `shutdown()` + `awaitTermination()` khi cần deadline.
-- `shutdownNow()` chỉ là bước escalation có kiểm soát.
-- Executor do ứng dụng tạo có owner và lifecycle rõ ràng.
-- Test có HTTP server local cho success, error, timeout, streaming và shutdown.
-- Không ghi authorization header, cookie hoặc dữ liệu nhạy cảm vào log.
+- `HttpClient` is created for the service lifecycle, not per request.
+- Proxy, SSL context, redirects, and protocol version are configured intentionally.
+- Connect timeout and request timeout are distinguished.
+- Status codes are validated according to the API contract.
+- Large response bodies are not buffered fully into memory unnecessarily.
+- `InputStream`, `Stream`, and publisher subscriptions are closed/consumed/cancelled.
+- Asynchronous futures are tracked and handle errors/cancellation.
+- New requests stop being accepted before shutting down the client.
+- Use `close()` for orderly shutdown, or `shutdown()` + `awaitTermination()` when a deadline is required.
+- `shutdownNow()` is used only as controlled escalation.
+- Application-created executors have explicit ownership and lifecycle.
+- Tests include a local HTTP server covering success, errors, timeouts, streaming, and shutdown.
+- Authorization headers, cookies, and sensitive data are never logged.
 
-## 12. Nguyên tắc thiết kế
+## 12. Design Principles
 
-- Dùng một `HttpClient` bất biến cho một nhóm cấu hình kết nối và tái sử dụng nó.
-- Gắn vòng đời client với service/application owner.
-- Dùng `try-with-resources` cho client có vòng đời ngắn và `close()` ở lifecycle hook cho service chạy lâu.
-- Dùng `close()` để chờ orderly shutdown; chỉ dùng `shutdownNow()` khi cần escalation.
-- Đóng hoặc tiêu thụ mọi streaming response body trước khi chờ shutdown hoàn tất.
-- Quản lý `ExecutorService` do ứng dụng sở hữu độc lập với lifecycle của client.
-- Đặt timeout, giới hạn response size, retry và cancellation theo contract nghiệp vụ.
-- Test lifecycle bằng server local có hành vi xác định thay vì phụ thuộc dịch vụ bên ngoài.
+- Use one immutable `HttpClient` per connection configuration group and reuse it.
+- Bind the client lifecycle to the service/application owner.
+- Use `try-with-resources` for short-lived clients and `close()` in lifecycle hooks for long-running services.
+- Use `close()` to wait for orderly shutdown; use `shutdownNow()` only for escalation.
+- Close or consume every streaming response body before awaiting shutdown completion.
+- Manage application-owned `ExecutorService` lifecycles independently of the client lifecycle.
+- Configure timeouts, response size limits, retries, and cancellation according to business contracts.
+- Test lifecycle behavior with a deterministic local server rather than external services.
 
-Một `HttpClient` được tích hợp tốt không chỉ gửi request thành công. Nó còn có owner rõ ràng, tái sử dụng connection, giới hạn thời gian chờ, giải phóng response body và dừng theo trình tự có thể kiểm thử. Các API lifecycle từ Java 21 giúp ứng dụng thực hiện những trách nhiệm đó một cách trực tiếp.
+A well-integrated `HttpClient` does more than send successful requests. It also has clear ownership, reuses connections, bounds wait times, releases response bodies, and shuts down in a testable sequence. The lifecycle APIs introduced in Java 21 let applications fulfill those responsibilities directly.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — `HttpClient`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): `AutoCloseable`, connection pool, `send`/`sendAsync`, shutdown và close.
-- [Java SE 21 API — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): connect timeout, executor, redirect, protocol version và cấu hình client.
-- [Java SE 21 API — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout, method, header và URI.
-- [Java SE 21 API — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): body handlers dạng string, byte array, file, stream, lines và publisher.
-- [Java SE 21 API — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): body subscriber và xử lý response body theo luồng.
-- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle và shutdown của executor do ứng dụng quản lý.
+- [Java SE 21 API — `HttpClient`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): `AutoCloseable`, connection pools, `send`/`sendAsync`, shutdown, and close.
+- [Java SE 21 API — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): connect timeout, executor, redirects, protocol version, and client configuration.
+- [Java SE 21 API — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout, method, headers, and URI.
+- [Java SE 21 API — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): body handlers for string, byte array, file, stream, lines, and publisher.
+- [Java SE 21 API — `HttpResponse.BodySubscribers`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): body subscribers and streaming response body handling.
+- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle and shutdown of application-managed executors.

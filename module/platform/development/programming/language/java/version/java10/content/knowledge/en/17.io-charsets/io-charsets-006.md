@@ -1,26 +1,26 @@
-# PrintStream nhận Charset khi ghi ra luồng hoặc tệp
+# PrintStream Accepting Charset When Writing to Streams or Files
 
-## 1. Vì sao PrintStream cần một Charset tường minh?
+## 1. Why Does PrintStream Need an Explicit Charset?
 
-`java.io.PrintStream` là lớp xuất dữ liệu thuận tiện: hỗ trợ `print`, `println`, `printf`, `format` và nhiều kiểu dữ liệu Java. Nó bọc một `OutputStream` để gửi dữ liệu xuống **luồng byte**, nhưng trước khi ghi văn bản, cần chuyển các ký tự Unicode của Java thành byte theo một **bảng mã (charset)**.
+`java.io.PrintStream` is a convenient output class: it supports `print`, `println`, `printf`, `format`, and many Java data types. It wraps an `OutputStream` to send data down a **byte stream**, yet before writing text, it must convert Java's Unicode characters into bytes using a **charset**.
 
-Từ **Java 10**, `PrintStream` có thêm các constructor nhận trực tiếp `java.nio.charset.Charset`. Ba dạng quan trọng:
+Since **Java 10**, `PrintStream` includes additional constructors taking `java.nio.charset.Charset` directly. The three key forms:
 
 ~~~java
-// Các chữ ký constructor của java.io.PrintStream, Java 10+:
+// Constructor signatures of java.io.PrintStream, Java 10+:
 new PrintStream(outputStream, autoFlush, charset);
 new PrintStream(file, charset);
 new PrintStream(fileName, charset);
 ~~~
 
-Ở đây `outputStream` có kiểu `OutputStream`, `autoFlush` là `boolean`, `file` là `java.io.File`, `fileName` là `String` và `charset` là `java.nio.charset.Charset`.
+Here `outputStream` has type `OutputStream`, `autoFlush` is `boolean`, `file` is `java.io.File`, `fileName` is `String`, and `charset` is `java.nio.charset.Charset`.
 
-Các constructor mới vẫn tồn tại và được hỗ trợ trên những JDK hiện đại. Chúng cho phép chọn bảng mã bằng một đối tượng đã được kiểm tra, chẳng hạn `StandardCharsets.UTF_8`, thay vì dựa vào mã mặc định của JVM hoặc một tên bảng mã kiểu `String`.
+These constructors still exist and are supported on modern JDKs. They allow selecting an encoding with a type-checked object such as `StandardCharsets.UTF_8`, rather than relying on the JVM's default encoding or a `String` charset name.
 
-**Ví dụ nhanh:**
+**Quick example:**
 
 ~~~java
-// Đoạn minh họa bên trong phương thức, có import thích hợp.
+// Illustrative snippet inside a method, with appropriate imports.
 var bytes = new ByteArrayOutputStream();
 
 try (var printer = new PrintStream(
@@ -32,24 +32,24 @@ String restored = bytes.toString(StandardCharsets.UTF_8);
 System.out.println(restored.equals("Tiếng Việt: Hà Nội")); // true
 ~~~
 
-Dữ liệu được mã hóa sang byte theo UTF-8, rồi đọc lại đúng bảng mã UTF-8. Ví dụ dùng bộ đệm bộ nhớ để không phụ thuộc font hoặc charset của terminal khi kiểm tra kết quả.
+Data is encoded to bytes as UTF-8, then read back using the matching UTF-8 charset. The example uses an in-memory buffer so verification does not depend on terminal fonts or charsets.
 
-**Nguyên tắc:** đầu ghi và đầu đọc phải thống nhất bảng mã. Một chuỗi ký tự có thể trông đúng trong chương trình Java nhưng trở thành văn bản lỗi nếu byte UTF-8 bị giải mã theo charset khác.
+**Principle:** writer and reader must agree on the encoding. A character string can look right inside a Java program yet become corrupted text if UTF-8 bytes are decoded under a different charset.
 
-## 2. Ba constructor nhận Charset được bổ sung ở Java 10
+## 2. Three `Charset`-Taking Constructors Added in Java 10
 
-### 2.1. Ghi vào một OutputStream
+### 2.1. Writing to an OutputStream
 
 ~~~java
 PrintStream(OutputStream out, boolean autoFlush, Charset charset)
 ~~~
 
-- `out`: luồng byte nhận dữ liệu, ví dụ `ByteArrayOutputStream`, `FileOutputStream`, luồng mạng do ứng dụng sở hữu.
-- `autoFlush`: bật/tắt chế độ flush tự động theo các sự kiện được định nghĩa cho `PrintStream`.
-- `charset`: bảng mã dùng để chuyển **ký tự được in** thành byte.
+- `out`: byte stream receiving data, such as `ByteArrayOutputStream`, `FileOutputStream`, or an application-owned network stream.
+- `autoFlush`: enables/disables automatic flushing on events defined for `PrintStream`.
+- `charset`: encoding used to convert **printed characters** into bytes.
 
 ~~~java
-// Đoạn trong một method.
+// Snippet inside a method.
 OutputStream out = new ByteArrayOutputStream();
 
 try (PrintStream ps = new PrintStream(
@@ -58,36 +58,36 @@ try (PrintStream ps = new PrintStream(
 }
 ~~~
 
-Constructor trên nhận đủ **ba đối số**. Trên Java 17, **không có** constructor `new PrintStream(out, StandardCharsets.UTF_8)` chỉ gồm `OutputStream` và `Charset`. Nếu muốn ghi vào luồng có Charset, cung cấp cờ `autoFlush`.
+This constructor takes all **three arguments**. On Java 17, there is **no** two-argument constructor `new PrintStream(out, StandardCharsets.UTF_8)` taking only `OutputStream` and `Charset`. To write to a stream with a Charset, supply the `autoFlush` flag.
 
-Dùng `PrintStream` bọc một OutputStream phù hợp khi bạn muốn có lệnh `println`, định dạng dữ liệu và toàn quyền cấu hình nơi byte được gửi. Đừng nhầm PrintStream với một API trả về `Writer` thuần ký tự: nó là lớp con của `FilterOutputStream`.
+Using `PrintStream` to wrap an OutputStream fits when you want `println`, formatting, and full control over where bytes are sent. Do not mistake PrintStream for an API returning a pure character `Writer`: it is a subclass of `FilterOutputStream`.
 
-### 2.2. Ghi trực tiếp theo tên tệp
+### 2.2. Writing Directly by File Name
 
 ~~~java
 PrintStream(String fileName, Charset charset) throws IOException
 ~~~
 
 ~~~java
-// Đoạn minh họa trong một phương thức có throws IOException.
+// Illustrative snippet inside a method declaring throws IOException.
 try (PrintStream ps = new PrintStream(
         "report.txt", StandardCharsets.UTF_8)) {
     ps.println("Báo cáo");
 }
 ~~~
 
-Constructor có `fileName` tạo một PrintStream ghi vào tệp và dùng charset đã chọn. Nếu tệp đã tồn tại, nội dung cũ sẽ bị **cắt về độ dài 0 (truncate)**; nếu chưa tồn tại, tệp được tạo khi điều kiện hệ thống cho phép. Nó **không phải** chế độ append mặc định.
+The `fileName` constructor creates a PrintStream writing to a file using the chosen charset. If the file already exists, old content is **truncated to length 0**; if it does not exist, the file is created when system conditions permit. It does **not** default to append mode.
 
-**Cẩn thận:** với dữ liệu thực, không tự ý dùng tên tệp trong ví dụ để ghi đè file quan trọng. Chương trình hoàn chỉnh ở mục 9 tạo tệp tạm và dọn dẹp an toàn.
+**Caution:** with real data, do not carelessly use example file names that overwrite important files. The complete program in Section 9 creates a temporary file and cleans it up safely.
 
-### 2.3. Ghi trực tiếp bằng File
+### 2.3. Writing Directly with File
 
 ~~~java
 PrintStream(File file, Charset charset) throws IOException
 ~~~
 
 ~~~java
-// Đoạn minh họa, java.io.File và java.nio.charset.StandardCharsets.
+// Illustrative snippet, java.io.File and java.nio.charset.StandardCharsets.
 File file = new File("notes.txt");
 
 try (PrintStream ps = new PrintStream(
@@ -96,48 +96,48 @@ try (PrintStream ps = new PrintStream(
 }
 ~~~
 
-So với biến thể tên tệp, constructor này nhận đối tượng `File` có sẵn. Quy tắc quan trọng vẫn như nhau: charset được xác định và file đích bị truncate nếu đã tồn tại.
+Compared to the file-name variant, this constructor takes an existing `File` object. The key rules remain the same: the charset is explicit and the destination file is truncated if it already exists.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Constructor | Từ Java | Nơi ghi | Charset chỉ định | autoFlush |
+| Constructor | Since Java | Destination | Specified Charset | autoFlush |
 | --- | --- | --- | --- | --- |
-| `PrintStream(OutputStream)` | Trước 10 | Luồng byte | Mặc định/phụ thuộc constructor | Không |
-| `PrintStream(OutputStream, boolean)` | Trước 10 | Luồng byte | Mặc định/phụ thuộc constructor | Do đối số |
-| `PrintStream(OutputStream, boolean, String encoding)` | Trước 10 | Luồng byte | Tên bảng mã dạng String | Do đối số |
-| `PrintStream(OutputStream, boolean, Charset)` | **10** | Luồng byte | Đối tượng Charset | Do đối số |
-| `PrintStream(String, Charset)` | **10** | Tệp theo tên | Đối tượng Charset | Không bật tự động |
-| `PrintStream(File, Charset)` | **10** | Tệp File | Đối tượng Charset | Không bật tự động |
+| `PrintStream(OutputStream)` | Before 10 | Byte stream | Default/depends on constructor | No |
+| `PrintStream(OutputStream, boolean)` | Before 10 | Byte stream | Default/depends on constructor | Per argument |
+| `PrintStream(OutputStream, boolean, String encoding)` | Before 10 | Byte stream | String encoding name | Per argument |
+| `PrintStream(OutputStream, boolean, Charset)` | **10** | Byte stream | Charset object | Per argument |
+| `PrintStream(String, Charset)` | **10** | File by name | Charset object | Not auto-enabled |
+| `PrintStream(File, Charset)` | **10** | File object | Charset object | Not auto-enabled |
 
-Những constructor cũ dạng tên `String` **vẫn tồn tại**, không nên nói chúng đã bị xóa. Dạng `Charset` giúp code diễn đạt bảng mã rõ hơn và tránh lỗi đánh máy khi dùng hằng số `StandardCharsets`.
+The older `String`-name constructors **still exist**—do not claim they were removed. The `Charset` forms express the encoding more clearly and avoid typos when using `StandardCharsets` constants.
 
-## 3. Charset, Unicode và byte: cơ chế chuyển đổi
+## 3. Charset, Unicode, and Bytes: The Conversion Mechanism
 
-Java `String` lưu dữ liệu văn bản Unicode. Khi `PrintStream` in văn bản, nó phải chuyển từng chuỗi ký tự sang byte qua một bộ mã hóa (*encoder*) của Charset đã chọn.
+Java `String` stores Unicode text data. When `PrintStream` prints text, it must convert each character sequence into bytes through an *encoder* for the chosen Charset.
 
-Ví dụ chữ `"é"`:
+For example, the letter `"é"`:
 
-- Trong UTF-8, ký tự này chiếm **2 byte**.
-- Trong ISO-8859-1, ký tự đó chiếm **1 byte**.
-- Trong US-ASCII, ký tự đó **không biểu diễn được** theo bảng mã.
+- In UTF-8, this character takes **2 bytes**.
+- In ISO-8859-1, that character takes **1 byte**.
+- In US-ASCII, that character **cannot be represented** in the encoding.
 
 ~~~java
-// Đoạn minh họa trong phương thức.
+// Illustrative snippet inside a method.
 String word = "café";
 
 byte[] utf8 = word.getBytes(StandardCharsets.UTF_8);
 byte[] latin1 = word.getBytes(StandardCharsets.ISO_8859_1);
 
-System.out.println(utf8.length);   // 5: c a f (1 byte mỗi chữ) + é (2).
-System.out.println(latin1.length); // 4: c a f é (1 byte mỗi chữ).
+System.out.println(utf8.length);   // 5: c a f (1 byte each) + é (2).
+System.out.println(latin1.length); // 4: c a f é (1 byte each).
 ~~~
 
-**Không nhầm Charset với font:** Charset quyết định **byte** tạo ra. Font/terminal quyết định khả năng hiển thị glyph trên màn hình. Ngay cả byte đúng UTF-8, một terminal giải mã theo bảng mã khác hoặc không hỗ trợ ký tự cũng có thể hiển thị sai.
+**Do not confuse Charset with font:** Charset determines the **bytes** produced. The font/terminal determines how glyphs are displayed on screen. Even with valid UTF-8 bytes, a terminal decoding with another charset or lacking glyph support can display text wrongly.
 
-### 3.1. Ghi text đúng UTF-8 rồi giải mã đúng
+### 3.1. Writing Valid UTF-8 Text and Decoding Properly
 
 ~~~java
-// Trong method, cần import java.util.Arrays.
+// Inside a method, requires importing java.util.Arrays.
 String original = "Tiếng Việt";
 var target = new ByteArrayOutputStream();
 
@@ -157,9 +157,9 @@ System.out.println(original.equals(
 )); // true
 ~~~
 
-Bản thân `ByteArrayOutputStream` không mang charset; nó chỉ giữ byte. Chính `PrintStream` chọn cách mã hóa byte; phía đọc chọn cách giải mã. Nếu hai phía không thống nhất, văn bản có thể không giống ban đầu.
+`ByteArrayOutputStream` itself carries no charset; it only holds bytes. `PrintStream` chooses how bytes are encoded; the reading side chooses how they are decoded. If both sides disagree, the resulting text may not match the original.
 
-### 3.2. Ghi bằng charset khác vẫn hợp lệ nếu cả hai phía thống nhất
+### 3.2. Writing with Another Charset Is Valid If Both Sides Agree
 
 ~~~java
 String original = "café";
@@ -176,23 +176,23 @@ String restored = new String(
 System.out.println(original.equals(restored)); // true
 ~~~
 
-Vì `"café"` được ISO-8859-1 biểu diễn đầy đủ, ghi và đọc bằng cùng charset cho kết quả đúng. Việc “luôn dùng UTF-8” là lựa chọn tốt cho nhiều định dạng văn bản hiện đại, nhưng nếu giao thức/bên nhận đã yêu cầu một bảng mã khác, phải tuân thủ giao thức đó.
+Because `"café"` is fully representable in ISO-8859-1, writing and reading with the same charset produces the exact result. "Always use UTF-8" is a good choice for many modern text formats, yet if a protocol/receiver mandates another charset, follow that protocol.
 
-### 3.3. Các Charset tiêu chuẩn nên biết
+### 3.3. Standard Charsets to Know
 
-`java.nio.charset.StandardCharsets` cung cấp hằng số có sẵn, được Java hỗ trợ chuẩn, ví dụ:
+`java.nio.charset.StandardCharsets` provides built-in constants guaranteed by standard Java, such as:
 
-- `StandardCharsets.UTF_8`: Unicode UTF-8, lựa chọn phổ biến cho tệp text và giao thức hiện đại.
-- `StandardCharsets.UTF_16`: Unicode UTF-16 với quy tắc byte order của charset.
-- `StandardCharsets.UTF_16LE` và `UTF_16BE`: chỉ rõ byte order.
-- `StandardCharsets.US_ASCII`: tập ký tự ASCII 7-bit.
-- `StandardCharsets.ISO_8859_1`: bảng mã Latin-1, không chứa toàn bộ tiếng Việt.
+- `StandardCharsets.UTF_8`: Unicode UTF-8, the common choice for modern text files and protocols.
+- `StandardCharsets.UTF_16`: Unicode UTF-16 with the charset's byte-order rules.
+- `StandardCharsets.UTF_16LE` and `UTF_16BE`: explicit byte order.
+- `StandardCharsets.US_ASCII`: 7-bit ASCII character set.
+- `StandardCharsets.ISO_8859_1`: Latin-1 encoding, which cannot cover all Vietnamese characters.
 
-Khi cần charset từ cấu hình động, có thể dùng `Charset.forName(name)` sau khi validate tên và chính sách được phép. Với UTF-8 cố định, `StandardCharsets.UTF_8` dễ đọc hơn và không cần lookup.
+When a charset must come from dynamic configuration, use `Charset.forName(name)` after validating the name and allowed policy. For fixed UTF-8, `StandardCharsets.UTF_8` is easier to read and avoids lookups.
 
-## 4. Khác biệt quan trọng: print/println xử lý ký tự, write gửi byte
+## 4. Key Difference: print/println Process Characters, write Sends Bytes
 
-### 4.1. print(String) mã hóa bằng Charset của PrintStream
+### 4.1. print(String) Encodes Using PrintStream's Charset
 
 ~~~java
 var bytes = new ByteArrayOutputStream();
@@ -202,12 +202,12 @@ try (PrintStream ps = new PrintStream(
     ps.print("é");
 }
 
-System.out.println(bytes.size()); // 2: chữ é trong UTF-8.
+System.out.println(bytes.size()); // 2: letter é in UTF-8.
 ~~~
 
-Các overload `print` và `println` dùng encoding/charset của PrintStream để chuyển biểu diễn văn bản thành byte. `printf`/`format` cũng dùng cách tạo văn bản rồi mã hóa bằng charset của PrintStream.
+The `print` and `println` overloads use PrintStream's encoding/charset to turn text representations into bytes. `printf`/`format` likewise format text and encode it with PrintStream's charset.
 
-### 4.2. write(byte[]) không mã hóa lại các byte đã có
+### 4.2. write(byte[]) Does Not Re-Encode Existing Bytes
 
 ~~~java
 var bytes = new ByteArrayOutputStream();
@@ -220,13 +220,13 @@ try (PrintStream ps = new PrintStream(
 System.out.println(bytes.toString(StandardCharsets.UTF_8)); // ABC
 ~~~
 
-Ở đây các byte `65,66,67` được ghi trực tiếp. Chúng trùng với các byte ASCII của `A,B,C`, nhưng không phải do PrintStream chuyển mã từ ký tự.
+Here bytes `65, 66, 67` are written directly. They match the ASCII bytes for `A, B, C`, yet that is not because PrintStream transcoded characters.
 
-**Bẫy phổ biến:**
+**Common pitfall:**
 
 ~~~java
-// Phản mẫu: byte đã mã hóa theo ISO-8859-1,
-// PrintStream có UTF-8 KHÔNG tự chuyển từ Latin-1 sang UTF-8.
+// Anti-pattern: bytes already encoded in ISO-8859-1,
+// PrintStream with UTF-8 does NOT auto-convert from Latin-1 to UTF-8.
 var latin1Bytes = "café".getBytes(StandardCharsets.ISO_8859_1);
 
 try (PrintStream ps = new PrintStream(
@@ -235,20 +235,20 @@ try (PrintStream ps = new PrintStream(
 }
 ~~~
 
-`outputStream` là OutputStream do ứng dụng cung cấp. Luồng đích nhận **byte Latin-1**, không phải byte UTF-8, dù wrapper được tạo với `StandardCharsets.UTF_8`. Nếu mục tiêu là UTF-8 text, hãy in **String** qua `ps.print(...)` hoặc giải mã byte đầu vào bằng charset đúng rồi mã hóa sang UTF-8.
+`outputStream` is an OutputStream provided by the application. The destination stream receives **Latin-1 bytes**, not UTF-8 bytes, even though the wrapper was constructed with `StandardCharsets.UTF_8`. If the goal is UTF-8 text, print a **String** via `ps.print(...)` or decode the input bytes with the right charset and re-encode to UTF-8.
 
-### 4.3. print(Object) không tự tạo JSON
+### 4.3. print(Object) Does Not Automatically Produce JSON
 
-`PrintStream.print(Object)` sử dụng biểu diễn chuỗi (thường qua `String.valueOf` / `toString`), không tự serialize object theo JSON, XML hoặc định dạng protocol. Charset chỉ thay đổi **cách chuỗi được ghi thành byte**, không thay đổi cấu trúc nội dung.
+`PrintStream.print(Object)` uses the string representation (typically via `String.valueOf` / `toString`), rather than serializing objects into JSON, XML, or a protocol format. Charset only changes **how the string is written as bytes**, not the structural content.
 
-Nếu hệ thống cần JSON/CSV có escaping, thứ tự, locale hay schema cụ thể, hãy tạo nội dung đúng định dạng **trước**, rồi dùng PrintStream hoặc Writer ghi với charset đã công bố.
+If a system requires JSON/CSV with specific escaping, ordering, locale, or schema, produce the formatted content **first**, then use PrintStream or a Writer to write it with the declared charset.
 
-## 5. Ghi ra File: UTF-8, truncate, append và giải phóng tài nguyên
+## 5. Writing to Files: UTF-8, Truncation, Appending, and Resource Cleanup
 
-### 5.1. Mở file bằng constructor Charset
+### 5.1. Opening Files with Charset Constructors
 
 ~~~java
-// Đoạn minh họa trong method có throws IOException.
+// Illustrative snippet inside a method declaring throws IOException.
 Path path = Path.of("report.txt");
 
 try (PrintStream ps = new PrintStream(
@@ -257,16 +257,16 @@ try (PrintStream ps = new PrintStream(
 }
 ~~~
 
-Với constructor `(File, Charset)`, PrintStream tạo/ghi tệp và **ghi đè nội dung tệp đã tồn tại**. `try-with-resources` đóng stream trong mọi đường đi bình thường và khi ngoại lệ được ném trong body, tránh rò rỉ tài nguyên.
+With the `(File, Charset)` constructor, PrintStream creates/writes the file and **overwrites any existing file content**. `try-with-resources` closes the stream on both normal exit and when an exception is thrown in the body, preventing resource leaks.
 
-`PrintStream(String fileName, Charset charset)` có hành vi tương tự đối với tên tệp.
+`PrintStream(String fileName, Charset charset)` behaves identically for a file name.
 
-### 5.2. Chế độ append phải cấu hình OutputStream riêng
+### 5.2. Append Mode Must Configure the OutputStream Separately
 
-Nếu muốn **ghi tiếp vào cuối file** thay vì truncate:
+If you want to **append to the end of the file** instead of truncating:
 
 ~~~java
-// Đoạn trong method có throws IOException.
+// Snippet inside a method declaring throws IOException.
 Path path = Path.of("report.txt");
 
 try (PrintStream ps = new PrintStream(
@@ -278,18 +278,18 @@ try (PrintStream ps = new PrintStream(
         false,
         StandardCharsets.UTF_8
 )) {
-    ps.println("Dòng được thêm");
+    ps.println("Appended line");
 }
 ~~~
 
-Ở đây `Files.newOutputStream` mới là nơi quyết định `CREATE`/`APPEND`. Constructor `PrintStream(OutputStream, boolean, Charset)` chỉ bọc luồng byte đã được mở. Không thêm các tùy chọn append bằng cách đặt `autoFlush=true`: **autoFlush không phải append**.
+Here `Files.newOutputStream` is what controls `CREATE`/`APPEND`. The `PrintStream(OutputStream, boolean, Charset)` constructor merely wraps the already opened byte stream. Do not assume setting `autoFlush=true` enables appending: **autoFlush is not append**.
 
-Nếu cần ghi đè một file qua API `Files`, sử dụng đúng các `StandardOpenOption` như `CREATE`, `TRUNCATE_EXISTING` và `WRITE` theo hợp đồng. Với file quan trọng, cân nhắc quy trình ghi file tạm và thay thế có kiểm soát để tránh lưu lại bản nội dung dở dang khi xảy ra lỗi.
+When overwriting a file through `Files` APIs, use appropriate `StandardOpenOption` values such as `CREATE`, `TRUNCATE_EXISTING`, and `WRITE` per contract. For important files, consider writing to a temporary file and replacing in a controlled manner so partial content is not left behind on failure.
 
-### 5.3. Ghi và đọc phải dùng charset phù hợp
+### 5.3. Writing and Reading Must Use Matching Charsets
 
 ~~~java
-// Đoạn minh họa trong method, Java 17+.
+// Illustrative snippet inside a method, Java 17+.
 Path path = Path.of("example.txt");
 String content = "Tiếng Việt";
 
@@ -302,61 +302,61 @@ String restored = Files.readString(path, StandardCharsets.UTF_8);
 System.out.println(content.equals(restored)); // true
 ~~~
 
-Ví dụ minh họa dùng tên `example.txt`; khi chạy chương trình ứng dụng thực tế phải cân nhắc đường dẫn và nội dung cũ. Chương trình hoàn chỉnh mục 9 dùng `Files.createTempFile` để không đụng đến file của người học.
+The snippet uses `example.txt` for illustration; real applications must consider paths and existing data. The complete program in Section 9 uses `Files.createTempFile` so learner files are never touched.
 
-### 5.4. Không đóng System.out hoặc System.err do hệ thống cung cấp
+### 5.4. Do Not Close System-Provided System.out or System.err
 
 ~~~java
-// Không nên dùng try-with-resources để đóng System.out:
+// Do not use try-with-resources to close System.out:
 // try (PrintStream ps = System.out) {
 //     ps.println("Hello");
 // }
 ~~~
 
-`System.out` và `System.err` là luồng tiêu chuẩn do môi trường chạy quản lý. Đóng chúng có thể khiến những lệnh in tiếp theo trong ứng dụng không còn hoạt động bình thường.
+`System.out` and `System.err` are standard streams managed by the runtime environment. Closing them can break subsequent print statements in the application.
 
-Nếu tạo **một PrintStream mới bọc System.out**, đóng wrapper cũng có thể đóng luồng nền do wrapper sở hữu. Nếu chỉ muốn in Unicode ra terminal, hãy cân nhắc charset thực tế của console/redirected stdout và phương án cấu hình thích hợp; đừng giả định ép UTF-8 trên wrapper sẽ luôn làm mọi terminal hiển thị đúng.
+If you create **a new PrintStream wrapping System.out**, closing that wrapper may also close the underlying stream it owns. When you merely want to print Unicode to the terminal, consider the actual charset of the console/redirected stdout and appropriate configuration; do not assume forcing UTF-8 on a wrapper will make every terminal display properly.
 
-## 6. autoFlush có tác dụng gì?
+## 6. What Does autoFlush Do?
 
-Constructor luồng byte nhận `boolean autoFlush`:
+The byte-stream constructor accepts `boolean autoFlush`:
 
 ~~~java
 new PrintStream(out, true, StandardCharsets.UTF_8);
 new PrintStream(out, false, StandardCharsets.UTF_8);
 ~~~
 
-Khi `autoFlush=true`, PrintStream có thể flush luồng nền tự động sau những sự kiện được Javadoc quy định: ghi một mảng byte, gọi một trong các phương thức `println`, hoặc ghi ký tự/byte xuống dòng `'\n'` theo cách API xử lý.
+When `autoFlush=true`, PrintStream can flush the underlying stream automatically on events specified in the Javadoc: writing a byte array, invoking one of the `println` methods, or writing a newline character/byte `'\n'` per the API's rules.
 
-**Không nhầm lẫn:**
+**Avoid confusion:**
 
-- `autoFlush=true` **không** có nghĩa “mỗi ký tự lập tức được ghi bền vững xuống ổ đĩa”.
-- `flush()` đẩy dữ liệu qua bộ đệm API xuống OutputStream nền, **không bảo đảm fsync hay durability** trên thiết bị lưu trữ.
-- `autoFlush=false` không có nghĩa dữ liệu chắc chắn chưa ghi; tùy luồng/bộ đệm, byte có thể đã được chuyển xuống bên dưới. Khi cần hoàn tất ghi, hãy `flush()`/`close()` theo vòng đời phù hợp.
-- `autoFlush` chỉ điều khiển flushing, **không đổi charset**, không tự mở file append, không sửa định dạng văn bản.
+- `autoFlush=true` **does not** mean "every character is immediately persisted durably to disk".
+- `flush()` pushes data through API buffers down to the underlying OutputStream, **without guaranteeing fsync or durability** on storage hardware.
+- `autoFlush=false` does not guarantee data has not yet been written; depending on stream/buffering, bytes may already have passed downward. To complete writes, call `flush()`/`close()` per lifecycle.
+- `autoFlush` only controls flushing—it **does not change the charset**, open files in append mode, or alter text formatting.
 
 ~~~java
-// Ví dụ cấu hình thường dùng cho một OutputStream do ứng dụng sở hữu:
+// Common configuration example for an application-owned OutputStream:
 try (PrintStream ps = new PrintStream(
         outputStream, true, StandardCharsets.UTF_8)) {
     ps.println("READY");
 }
 ~~~
 
-Nếu `outputStream` là một mạng socket hoặc luồng ghi đặc biệt, flush có thể tác động độ trễ và hiệu suất. Khi viết nhiều dòng tệp lớn, lựa chọn `autoFlush` nên dựa vào nhu cầu latency/buffering, không dùng true vô điều kiện.
+If `outputStream` is a network socket or specialized stream, flushing can affect latency and throughput. When writing many lines to large files, choose `autoFlush` based on latency/buffering needs rather than setting true unconditionally.
 
-### println và ký tự xuống dòng
+### println and Newline Characters
 
-`println()` dùng dấu kết thúc dòng theo môi trường chạy Java. Đừng coi byte cuối của mọi `println` luôn là một byte `0A` trên tất cả nền tảng. Nếu một protocol yêu cầu **chính xác `\r\n` (CRLF)** hay **`\n` (LF)**, hãy ghi chuỗi dấu kết thúc dòng do protocol yêu cầu bằng cách rõ ràng, thay vì phụ thuộc line separator của môi trường.
+`println()` uses the line terminator of the Java runtime environment. Do not assume the final byte of every `println` is always a single `0A` byte on all platforms. If a protocol requires **exact `\r\n` (CRLF)** or **`\n` (LF)**, write the protocol's line separator explicitly instead of relying on the host's default line separator.
 
-Để kiểm thử nội dung văn bản độc lập nền tảng, có thể so sánh với `System.lineSeparator()` khi dùng `println`, hoặc dùng `print(...)` không kèm xuống dòng nếu mục tiêu là xác minh byte UTF-8.
+For platform-independent text testing, compare with `System.lineSeparator()` when using `println`, or use `print(...)` without a newline if the goal is verifying UTF-8 bytes.
 
-## 7. Lỗi I/O: PrintStream dùng checkError, không báo IOException khi print
+## 7. I/O Errors: PrintStream Uses checkError, Not Throwing IOException on print
 
-Một khác biệt đáng chú ý so với nhiều API stream/writer khác là **các thao tác ghi của PrintStream không ném checked `IOException` khi gặp lỗi I/O**. Thay vào đó, `PrintStream` đặt **cờ lỗi nội bộ**; có thể kiểm bằng `checkError()`.
+A notable difference from many other stream/writer APIs is that **PrintStream's write methods do not throw checked `IOException` on I/O errors**. Instead, `PrintStream` sets an **internal error flag**, inspectable via `checkError()`.
 
 ~~~java
-// Đoạn minh họa với OutputStream được cung cấp:
+// Illustrative snippet with a provided OutputStream:
 try (PrintStream ps = new PrintStream(
         outputStream, true, StandardCharsets.UTF_8)) {
     ps.println("data");
@@ -367,23 +367,23 @@ try (PrintStream ps = new PrintStream(
 }
 ~~~
 
-`checkError()` cũng flush stream còn mở trước khi kiểm tra trạng thái. Nếu có lỗi ghi xuống đích, cờ lỗi có thể trở thành true và giữ tình trạng lỗi cho tới khi được xóa bằng cơ chế bảo vệ của lớp. Không được đánh giá “lệnh `println` không ném exception” là bằng chứng file đã ghi thành công.
+`checkError()` also flushes an open stream before checking the status. If writing to the destination fails, the error flag becomes true and stays set until cleared via the class's protected mechanism. Never treat "`println` did not throw an exception" as proof the file was written successfully.
 
-### Lưu ý về constructor File
+### Note on File Constructors
 
-Các constructor `PrintStream(File, Charset)` và `PrintStream(String, Charset)` khai báo `throws IOException` **khi mở hoặc tạo file**. Điều này **khác** với việc các phương thức `print`/`println` xử lý lỗi I/O qua cờ lỗi sau khi stream đã tạo thành công.
+The `PrintStream(File, Charset)` and `PrintStream(String, Charset)` constructors declare `throws IOException` **when opening or creating the file**. This **differs** from how `print`/`println` report I/O errors through the error flag after the stream has been constructed.
 
-Vì vậy, xử lý I/O thường cần cả:
+Thus, I/O handling often requires both:
 
-- `try/catch` hoặc `throws IOException` cho việc **mở/tạo file**.
-- Kiểm tra `checkError()` khi ứng dụng cần biết có lỗi **ghi ra** hay không.
+- `try/catch` or `throws IOException` for **opening/creating the file**.
+- Checking `checkError()` when the application needs to know if a **write error** occurred.
 
-Mã production nhạy với mất dữ liệu cũng cần cân nhắc flush/đồng bộ thiết bị/ghi file tạm, tùy khả năng của OutputStream bên dưới. `checkError()==false` chỉ nói PrintStream chưa ghi nhận lỗi, không chứng minh dữ liệu đã được ghi bền vững trên đĩa.
+Production code sensitive to data loss must also consider flush/device sync/temporary-file staging, depending on the underlying OutputStream's capabilities. `checkError()==false` only means PrintStream has not observed an error, not that data is durably persisted on disk.
 
-### So sánh với Files.newBufferedWriter
+### Comparison with Files.newBufferedWriter
 
 ~~~java
-// Khi muốn I/O text có checked IOException:
+// When text I/O with checked IOException is desired:
 try (BufferedWriter writer = Files.newBufferedWriter(
         path, StandardCharsets.UTF_8)) {
     writer.write("Tiếng Việt");
@@ -391,16 +391,16 @@ try (BufferedWriter writer = Files.newBufferedWriter(
 }
 ~~~
 
-`BufferedWriter` và nhiều phương thức `Writer` báo `IOException` trực tiếp cho các thao tác ghi, nên phù hợp nếu chính sách xử lý lỗi ghi cần rõ ràng bằng checked exception. `PrintStream` tiện ở các hàm `print`/`printf` nhưng cần nhớ mô hình báo lỗi của nó.
+`BufferedWriter` and many `Writer` methods report `IOException` directly on write operations, making them suitable when write error-handling policy must be explicit via checked exceptions. `PrintStream` is convenient for `print`/`printf`, provided you remember its error-reporting model.
 
-## 8. Ký tự không mã hóa được: PrintStream thay thế, không báo lỗi encoding
+## 8. Unencodable Characters: PrintStream Replaces Without Reporting Encoding Errors
 
-`PrintStream` được Javadoc mô tả là **thay những chuỗi ký tự malformed hoặc unmappable bằng ký tự/chuỗi thay thế mặc định của charset**. Nó không có một tùy chọn ở constructor `Charset` để bắt buộc mọi ký tự không thể mã hóa thành exception.
+`PrintStream` is documented in the Javadoc to **replace malformed or unmappable character sequences with the charset's default replacement character/string**. It has no option on its `Charset` constructors to force unencodable characters to throw an exception.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Chữ é không có trong US-ASCII.
+// The letter é does not exist in US-ASCII.
 var bytes = new ByteArrayOutputStream();
 
 try (PrintStream ps = new PrintStream(
@@ -414,37 +414,37 @@ String restored = new String(
 System.out.println(restored.equals("café")); // false
 ~~~
 
-Dữ liệu không được bảo toàn: `US_ASCII` không thể mã hóa chữ `é`. Đừng nhầm với `checkError()`; thay thế ký tự do encoding policy **không nhất thiết** là lỗi I/O được phản ánh bởi cờ của PrintStream.
+Data is not preserved: `US_ASCII` cannot encode `é`. Do not confuse this with `checkError()`; character replacement under encoding policy is **not necessarily** an I/O error reflected by PrintStream's flag.
 
-**Nếu yêu cầu phải báo lỗi thay vì thay thế**, hãy dùng một `CharsetEncoder` có `CodingErrorAction.REPORT` với API phù hợp, ví dụ `OutputStreamWriter`:
+**If you need an error reported instead of replacement**, use a `CharsetEncoder` with `CodingErrorAction.REPORT` and an appropriate API such as `OutputStreamWriter`:
 
 ~~~java
-// Đoạn minh họa trong method có throws IOException.
+// Illustrative snippet inside a method declaring throws IOException.
 var encoder = StandardCharsets.US_ASCII.newEncoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT);
 
 try (Writer writer = new OutputStreamWriter(
         outputStream, encoder)) {
-    writer.write("café"); // Có thể ném UnmappableCharacterException.
+    writer.write("café"); // May throw UnmappableCharacterException.
 }
 ~~~
 
-Đây là **mã minh họa** cho cơ chế báo lỗi encoding; `outputStream` phải được khai báo/được cấp bởi ứng dụng. Khi chữ `é` không thuộc US-ASCII, encoder ở chế độ REPORT làm thao tác ghi thất bại thay vì âm thầm thay bằng ký tự khác.
+This is **illustrative code** for encoding error reporting; `outputStream` must be declared/provided by the application. Since `é` is outside US-ASCII, the encoder in `REPORT` mode causes the write operation to fail instead of silently substituting another character.
 
-Chính sách cụ thể là yêu cầu nghiệp vụ: với dữ liệu quan trọng cần round-trip chính xác, không nên dựa vào replacement. Với text log thông thường, UTF-8 thường phù hợp và có khả năng biểu diễn phần lớn văn bản Unicode hợp lệ; vẫn cần quan tâm đầu vào malformed nếu cần độ chính xác tuyệt đối.
+The exact policy is a business requirement: for critical data needing exact round-trips, do not rely on replacement. For general log text, UTF-8 usually fits well and represents most valid Unicode text; malformed input still warrants attention if absolute accuracy is required.
 
-## 9. Chương trình Java 17+ hoàn chỉnh có thể biên dịch và chạy
+## 9. Complete Java 17+ Program Ready to Compile and Run
 
-Chương trình dưới đây kiểm thử:
+The program below tests:
 
-1. Ghi văn bản tiếng Việt ra **ByteArrayOutputStream** qua `PrintStream(OutputStream, boolean, Charset)`.
-2. So sánh chính xác **byte UTF-8** và giải mã round-trip.
-3. Ghi ra **file tạm** bằng `PrintStream(File, Charset)`, sau đó kiểm tra byte và nội dung.
-4. Dùng `PrintStream(String, Charset)` để chứng minh mở lại file theo tên sẽ **truncate** nội dung trước đó.
-5. So sánh mã hóa ISO-8859-1 và trường hợp mất dữ liệu khi chọn US-ASCII.
-6. Kiểm tra `autoFlush` bằng một OutputStream đếm số lần flush.
-7. Mô phỏng OutputStream ném IOException để kiểm `checkError()`.
+1. Writing Vietnamese text to a **ByteArrayOutputStream** via `PrintStream(OutputStream, boolean, Charset)`.
+2. Verifying exact **UTF-8 bytes** and round-trip decoding.
+3. Writing to a **temporary file** using `PrintStream(File, Charset)`, then checking bytes and content.
+4. Using `PrintStream(String, Charset)` to prove reopening a file by name **truncates** prior content.
+5. Comparing ISO-8859-1 encoding and data loss when choosing US-ASCII.
+6. Testing `autoFlush` with an OutputStream counting flush calls.
+7. Simulating an OutputStream throwing IOException to verify `checkError()`.
 
 File **`PrintStreamCharsetDemo.java`**:
 
@@ -473,7 +473,7 @@ public class PrintStreamCharsetDemo {
     public static void main(String[] args) throws IOException {
         String text = "Tiếng Việt: Hà Nội ☕";
 
-        // 1) Ghi vào bộ đệm byte bằng UTF-8 tường minh.
+        // 1) Write to an in-memory byte buffer with explicit UTF-8.
         var memory = new ByteArrayOutputStream();
 
         try (PrintStream ps = new PrintStream(
@@ -490,7 +490,7 @@ public class PrintStreamCharsetDemo {
                 + Arrays.equals(
                         written, text.getBytes(StandardCharsets.UTF_8)));
 
-        // 2) Ghi vào file tạm bằng File + Charset.
+        // 2) Write to a temporary file using File + Charset.
         Path temp = Files.createTempFile(
                 "printstream-charset-", ".txt");
 
@@ -511,7 +511,7 @@ public class PrintStreamCharsetDemo {
                             Files.readAllBytes(temp),
                             text.getBytes(StandardCharsets.UTF_8)));
 
-            // 3) Mở lại theo String fileName sẽ ghi đè, không append.
+            // 3) Reopening by String fileName overwrites rather than appending.
             try (PrintStream ps = new PrintStream(
                     temp.toString(), StandardCharsets.UTF_8)) {
                 ps.print("NEW");
@@ -523,7 +523,7 @@ public class PrintStreamCharsetDemo {
             Files.deleteIfExists(temp);
         }
 
-        // 4) Cùng text, nhưng byte theo các Charset khác nhau.
+        // 4) Same text, different bytes across Charsets.
         String cafe = "café";
         var latin1 = new ByteArrayOutputStream();
 
@@ -549,7 +549,7 @@ public class PrintStreamCharsetDemo {
                         ascii.toByteArray(),
                         StandardCharsets.US_ASCII)));
 
-        // 5) autoFlush gọi flush trên luồng nền khi println.
+        // 5) autoFlush calls flush on the underlying stream upon println.
         var counting = new CountingOutputStream();
 
         try (PrintStream ps = new PrintStream(
@@ -559,7 +559,7 @@ public class PrintStreamCharsetDemo {
                     + (counting.flushCalls > 0));
         }
 
-        // 6) Lỗi ghi được phản ánh qua checkError.
+        // 6) Write errors are reflected through checkError.
         OutputStream failing = new OutputStream() {
             @Override
             public void write(int value) throws IOException {
@@ -576,14 +576,14 @@ public class PrintStreamCharsetDemo {
 }
 ~~~
 
-**Biên dịch:** lưu file nguồn bằng UTF-8, rồi chạy trên JDK 17 hoặc mới hơn có hỗ trợ `--release 17`:
+**Compile:** save the source file as UTF-8, then run on JDK 17 or newer supporting `--release 17`:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 PrintStreamCharsetDemo.java
 java PrintStreamCharsetDemo
 ~~~
 
-**Stdout chính xác**, chỉ sử dụng ký tự ASCII để không phụ thuộc khả năng hiển thị Unicode của terminal:
+**Exact stdout**, using only ASCII characters so it does not depend on the terminal's Unicode rendering capabilities:
 
 ~~~text
 memoryTextMatch=true
@@ -598,63 +598,63 @@ autoFlushTriggered=true
 writeErrorDetected=true
 ~~~
 
-### Giải thích từng nhóm output
+### Explanation of Each Output Group
 
-**(1) memoryTextMatch / memoryBytesMatch:** `PrintStream` nhận `StandardCharsets.UTF_8`, tạo đúng byte UTF-8 của chuỗi. Giải mã bằng cùng charset ra chuỗi giống ban đầu, và so sánh mảng byte bằng `Arrays.equals` cũng trả `true`.
+**(1) memoryTextMatch / memoryBytesMatch:** `PrintStream` receives `StandardCharsets.UTF_8` and produces the string's exact UTF-8 bytes. Decoding with the same charset recovers the original string, and comparing byte arrays with `Arrays.equals` also returns `true`.
 
-**(2) fileTextMatch / fileBytesMatch:** constructor `(File, Charset)` đã ghi dữ liệu vào tệp tạm. `Files.readString(..., UTF_8)` đọc đúng nội dung; mảng byte bằng kết quả `text.getBytes(UTF_8)`. Tệp được tạo qua `Files.createTempFile` và xóa trong `finally`, không ghi đè dữ liệu người dùng ở một đường dẫn cố định.
+**(2) fileTextMatch / fileBytesMatch:** the `(File, Charset)` constructor wrote data to the temporary file. `Files.readString(..., UTF_8)` reads the exact content; the byte array matches `text.getBytes(UTF_8)`. The file is created with `Files.createTempFile` and deleted in `finally`, avoiding overwriting user data at a fixed path.
 
-**(3) fileTruncated:** constructor `(String, Charset)` mở lại cùng file, ghi `NEW` và truncate phần văn bản trước. Đọc file thấy đúng `NEW`, không phải phần cũ nối thêm.
+**(3) fileTruncated:** the `(String, Charset)` constructor reopens the same file, writes `NEW`, and truncates the prior text. Reading the file sees just `NEW`, not the old text appended to.
 
-**(4) latin1RoundTrip / latin1Bytes:** chuỗi `"café"` có bốn ký tự đều biểu diễn được trong ISO-8859-1, mỗi ký tự 1 byte. Vì ghi và đọc cùng charset, kết quả đúng và `latin1.size() == 4`.
+**(4) latin1RoundTrip / latin1Bytes:** `"café"` has four characters all representable in ISO-8859-1, 1 byte each. Because writing and reading use the same charset, the round-trip succeeds and `latin1.size() == 4`.
 
-**(5) asciiRoundTrip:** `US_ASCII` không mã hóa được ký tự `é`, `PrintStream` dùng biểu diễn thay thế. Đọc lại không thể có chuỗi `"café"` ban đầu, nên `false`. Chương trình không cố định ký tự thay thế bằng một giả định phụ thuộc charset.
+**(5) asciiRoundTrip:** `US_ASCII` cannot encode `é`, so `PrintStream` uses a replacement representation. Reading it back cannot yield `"café"`, hence `false`. The program does not assert a charset-specific replacement literal.
 
-**(6) autoFlushTriggered:** `CountingOutputStream` đếm các lần `flush`. Sau `println` với `autoFlush=true`, ít nhất một lần flush đã được gọi trên luồng nền, nên điều kiện dương. Không dùng số lần flush tuyệt đối vì đó không phải hợp đồng cần phụ thuộc.
+**(6) autoFlushTriggered:** `CountingOutputStream` counts `flush` calls. After `println` with `autoFlush=true`, at least one flush occurred on the underlying stream, so the condition is true. We avoid relying on an exact flush count since that is not a contract to depend on.
 
-**(7) writeErrorDetected:** OutputStream giả lập luôn ném `IOException` khi ghi. `PrintStream` ghi nhận lỗi thay vì ném checked IOException từ `print`, rồi `checkError()` trả `true`.
+**(7) writeErrorDetected:** the simulated OutputStream always throws `IOException` on write. `PrintStream` records the error rather than throwing checked IOException from `print`, and `checkError()` returns `true`.
 
-Chương trình không cần framework, không dùng một đường dẫn cố định và tránh những dòng output tiếng Việt phụ thuộc charset của console. Nó kiểm tra **byte** và **nội dung giải mã**, giúp phát hiện lỗi encoding rõ ràng hơn quan sát chữ trên terminal.
+The program requires no frameworks, uses no fixed file paths, and avoids Vietnamese stdout lines dependent on console encoding. It checks **bytes** and **decoded content**, catching encoding bugs far more reliably than eyeballing terminal output.
 
-## 10. Đừng phụ thuộc nhầm vào Charset mặc định của JVM hoặc System.out
+## 10. Do Not Mistakenly Rely on the JVM Default Charset or System.out
 
-### 10.1. Charset mặc định đã có thay đổi trong Java hiện đại
+### 10.1. Default Charset Has Changed in Modern Java
 
-Trước Java 18, `Charset.defaultCharset()` thường phụ thuộc hệ điều hành và locale. Từ **Java 18**, **JEP 400 — UTF-8 by Default** đưa UTF-8 thành charset mặc định cho những API Java tương ứng (với cơ chế cấu hình tương thích được JDK hỗ trợ).
+Before Java 18, `Charset.defaultCharset()` typically depended on the operating system and locale. Since **Java 18**, **JEP 400 — UTF-8 by Default** sets UTF-8 as the default charset for relevant Java APIs (with JDK-supported compatibility options).
 
-Điều này **không làm constructor nhận Charset trở nên thừa**:
+This **does not make `Charset`-taking constructors redundant**:
 
-- Khi giao thức trao đổi file yêu cầu UTF-8, viết `StandardCharsets.UTF_8` thể hiện hợp đồng rõ ràng và giữ tính tương thích khi code chạy trên JDK 17.
-- Một ứng dụng có thể cần ISO-8859-1 hoặc một bảng mã đã được quy định từ bên thứ ba; mặc định UTF-8 không tự đáp ứng yêu cầu đó.
-- Trong kiểm thử và triển khai đa môi trường, chọn charset tường minh giảm khả năng đọc/ghi lệch cấu hình.
+- When a file exchange protocol requires UTF-8, writing `StandardCharsets.UTF_8` states the contract clearly and preserves compatibility when running on JDK 17.
+- An application may require ISO-8859-1 or a third-party specified encoding; defaulting to UTF-8 does not satisfy that requirement.
+- In testing and multi-environment deployments, explicit charset selection reduces configuration drift between reading and writing.
 
-Không tuyên bố rằng **mọi** luồng in mặc định đều “chắc chắn dùng UTF-8” chỉ vì JDK 18+ có mặc định UTF-8.
+Never claim that **all** default print streams are "guaranteed to use UTF-8" merely because JDK 18+ defaults to UTF-8.
 
-### 10.2. System.out và System.err có đặc điểm riêng
+### 10.2. System.out and System.err Have Distinct Characteristics
 
-`System.out` và `System.err` gắn với đầu ra tiêu chuẩn/console. Charset chúng sử dụng có thể theo cấu hình stdout/stderr và môi trường console, **không nhất thiết bằng `Charset.defaultCharset()`** trong các JDK hiện đại. Nếu redirect ra file hoặc chạy trên terminal có cách giải mã khác, hiển thị ký tự Unicode có thể phụ thuộc môi trường.
+`System.out` and `System.err` are tied to standard output/console. The charset they use may follow stdout/stderr configuration and the console environment, **not necessarily matching `Charset.defaultCharset()`** in modern JDKs. When redirecting to a file or running in a terminal with different decoding, Unicode rendering can depend on the environment.
 
-Vì vậy, đừng viết test encoding bằng cách chỉ xem `System.out.println("Tiếng Việt")` rồi kết luận file sẽ có byte UTF-8. Với tệp hoặc luồng do chương trình sở hữu, hãy chọn Charset trực tiếp và kiểm byte đầu ra như trong mục 9.
+Therefore, do not test encoding merely by calling `System.out.println("Tiếng Việt")` and concluding a file will contain UTF-8 bytes. For application-owned files or streams, choose the Charset directly and verify output bytes as in Section 9.
 
-Muốn in Unicode ra console đúng, phải bảo đảm nơi xuất, nơi nhận và khả năng hiển thị của terminal tương thích. Việc tạo wrapper UTF-8 trên `System.out` không tự làm mọi console trở thành UTF-8 và có thể ảnh hưởng vòng đời stdout.
+To print Unicode to a console properly, ensure the producer, consumer, and terminal capabilities match. Creating a UTF-8 wrapper around `System.out` does not magically make every console UTF-8 and can interfere with stdout's lifecycle.
 
-## 11. PrintStream khác gì PrintWriter và Files.newBufferedWriter?
+## 11. How Does PrintStream Differ from PrintWriter and Files.newBufferedWriter?
 
-| Nhu cầu | API thường phù hợp | Đặc điểm |
+| Need | Suitable API | Characteristics |
 | --- | --- | --- |
-| Tiện in nhiều kiểu dữ liệu vào OutputStream | `PrintStream(out, autoFlush, charset)` | Hỗ trợ `print/println/printf`, charset tường minh; kiểm `checkError` cho lỗi I/O |
-| In vào file theo tên hoặc `File` với Charset | `PrintStream(fileName, charset)` / `PrintStream(file, charset)` | API từ Java 10; truncate file đã có |
-| Ghi chuỗi/text và cần checked IOException trong thao tác ghi | `Files.newBufferedWriter(path, charset)` | Trả `BufferedWriter`, báo `IOException` khi lỗi I/O |
-| Ghi text vào OutputStream với charset và xử lý encoding nâng cao | `OutputStreamWriter(out, encoder)` | Có thể cấu hình `CharsetEncoder` với `CodingErrorAction.REPORT` |
-| Ghi chuỗi vào file không cần print/printf | `Files.writeString(path, content, charset)` | API Java 11+, thường gọn cho nội dung có sẵn |
-| Ghi vào file ở chế độ append | `Files.newOutputStream(path, CREATE, APPEND)` rồi bọc PrintStream | Chính OutputStream quyết định chế độ file |
+| Conveniently printing various types to an OutputStream | `PrintStream(out, autoFlush, charset)` | Supports `print/println/printf`, explicit charset; check `checkError` for I/O errors |
+| Printing to a file by name or `File` with Charset | `PrintStream(fileName, charset)` / `PrintStream(file, charset)` | Java 10 API; truncates existing files |
+| Writing strings/text with checked IOException on writes | `Files.newBufferedWriter(path, charset)` | Returns `BufferedWriter`, throws `IOException` on I/O failures |
+| Writing text to an OutputStream with charset and advanced encoding handling | `OutputStreamWriter(out, encoder)` | Allows configuring `CharsetEncoder` with `CodingErrorAction.REPORT` |
+| Writing a string to a file without print/printf | `Files.writeString(path, content, charset)` | Java 11+ API, concise when content is already prepared |
+| Writing to a file in append mode | `Files.newOutputStream(path, CREATE, APPEND)` wrapped in PrintStream | OutputStream itself determines the file open mode |
 
-`PrintWriter` cũng có các hàm `print`/`println` và nhiều constructor nhận Charset trên JDK hiện đại, nhưng nó là Writer cho văn bản chứ không phải OutputStream để xuất byte. Chọn dựa trên giao diện muốn cung cấp và cách xử lý lỗi, không phải chỉ dựa vào việc cả hai đều có tên `print`.
+`PrintWriter` also has `print`/`println` methods and `Charset`-taking constructors in modern JDKs, yet it is a Writer for text rather than an OutputStream for byte output. Choose based on the interface you need to expose and error-handling model, not just because both contain `print`.
 
-### Một ví dụ thay thế bằng BufferedWriter
+### An Alternative Example Using BufferedWriter
 
 ~~~java
-// Đoạn trong method có throws IOException.
+// Snippet inside a method declaring throws IOException.
 Path path = Path.of("notes.txt");
 
 try (var writer = Files.newBufferedWriter(
@@ -664,93 +664,93 @@ try (var writer = Files.newBufferedWriter(
 }
 ~~~
 
-`BufferedWriter` phù hợp khi muốn ghi văn bản và nhận lỗi `IOException` theo contract; `PrintStream` tiện khi muốn in dữ liệu đã định dạng qua `print`, `println`, `printf` vào một luồng byte.
+`BufferedWriter` fits when you want to write text and receive `IOException` per contract; `PrintStream` is handy when printing formatted data via `print`, `println`, and `printf` to a byte stream.
 
-## 12. Các lỗi thực tế thường gặp
+## 12. Common Real-World Mistakes
 
-| Lỗi / nhận định sai | Vì sao sai? | Cách xử lý |
+| Mistake / Misconception | Why Is It Wrong? | How to Handle |
 | --- | --- | --- |
-| `new PrintStream(out, StandardCharsets.UTF_8)` trên Java 17 | Không có constructor hai tham số `OutputStream, Charset` | Dùng `new PrintStream(out, false, UTF_8)` hoặc `true` |
-| Chỉ định Charset ở PrintStream nhưng vẫn `write(byte[])` chứa byte bảng mã khác | `write` gửi raw bytes, không tự chuyển mã lại | Gửi `String` qua `print`, hoặc chủ động decode/encode |
-| Ghi UTF-8 nhưng đọc bằng ISO-8859-1 | Byte bị giải mã sai nên dễ xuất hiện ký tự lỗi | Chỉ rõ charset ở cả hai phía theo cùng hợp đồng |
-| Giả định file constructor là append | Nó truncate file đã tồn tại | Dùng `Files.newOutputStream(..., APPEND)` |
-| Bật `autoFlush` để mong file không bao giờ mất dữ liệu | Flush không phải fsync/durability | Quản lý vòng đời và cơ chế lưu trữ phù hợp |
-| Không kiểm tra `checkError` vì `println` không ném IOException | PrintStream có cờ lỗi nội bộ cho lỗi ghi | Kiểm `checkError` khi cần xác nhận không có lỗi ghi |
-| Dùng US-ASCII để ghi tiếng Việt rồi kỳ vọng đọc lại nguyên vẹn | Nhiều ký tự không mã hóa được, bị thay thế | Dùng charset đủ bao phủ hoặc encoder REPORT |
-| Giả định JDK 18+ mọi stdout luôn UTF-8 | System.out/err có cấu hình console riêng | Kiểm tra môi trường stdout và giao thức đầu nhận |
-| Đóng `System.out` sau khi in xong | Các phần sau của ứng dụng có thể không in được | Không tự đóng luồng chuẩn do môi trường quản lý |
-| Chuyển tên charset `"UTF8"` bằng String khắp dự án | Dễ lỗi cấu hình, ít rõ hợp đồng hơn hằng số chuẩn | Ưu tiên `StandardCharsets.UTF_8` khi cố định |
-| Dùng `println` để tạo file giao thức bắt buộc byte LF | Line separator có thể phụ thuộc nền tảng | Ghi đúng ký tự xuống dòng theo giao thức |
-| Tưởng Charset tự kiểm soát JSON/CSV/locale | Charset chỉ quy định byte encoding của ký tự | Tạo đúng nội dung/format rồi encode |
-| Không đóng stream ghi file do ứng dụng sở hữu | Có thể rò rỉ tài nguyên hoặc thiếu flush lúc kết thúc | Dùng `try-with-resources` |
-| Tưởng việc ghi không ném exception chứng minh dữ liệu đã bền vững | PrintStream có thể báo lỗi bằng cờ, flush không đồng nghĩa fsync | Kiểm error + chiến lược durability thích hợp |
+| `new PrintStream(out, StandardCharsets.UTF_8)` on Java 17 | No two-parameter `OutputStream, Charset` constructor exists | Use `new PrintStream(out, false, UTF_8)` or `true` |
+| Specifying Charset on PrintStream yet calling `write(byte[])` with bytes from another encoding | `write` sends raw bytes without transcoding | Send `String` via `print`, or explicitly decode/encode |
+| Writing UTF-8 but reading as ISO-8859-1 | Bytes are decoded wrongly, causing garbled characters | Specify the matching charset on both sides per contract |
+| Assuming file constructors append | They truncate existing files | Use `Files.newOutputStream(..., APPEND)` |
+| Enabling `autoFlush` expecting data can never be lost | Flush is not fsync/durability | Manage lifecycle and durable storage mechanisms properly |
+| Not checking `checkError` because `println` throws no IOException | PrintStream sets an internal flag on write errors | Check `checkError` when write confirmation is needed |
+| Using US-ASCII to write Vietnamese expecting intact round-trip | Many characters cannot be encoded and get replaced | Use a sufficiently broad charset or a `REPORT` encoder |
+| Assuming JDK 18+ makes all stdout UTF-8 | System.out/err have their own console configuration | Check stdout environment and receiver protocol |
+| Closing `System.out` after printing | Later parts of the app may stop printing | Never close environment-managed standard streams |
+| Passing `"UTF8"` String names throughout the project | Error-prone config, less explicit contract than standard constants | Prefer `StandardCharsets.UTF_8` when fixed |
+| Using `println` to build a protocol file requiring LF bytes | Line separator can vary by platform | Write protocol-mandated line endings explicitly |
+| Thinking Charset controls JSON/CSV/locale | Charset only governs character byte encoding | Format valid structure first, then encode |
+| Not closing application-owned file streams | Can leak resources or miss final flush | Use `try-with-resources` |
+| Assuming no exception during write proves data is durable | PrintStream reports errors via flag; flush does not mean fsync | Check errors + use an appropriate durability strategy |
 
-## 13. Checklist thiết kế và kiểm thử
+## 13. Design and Testing Checklist
 
-1. **Xác định nơi đích:** OutputStream do ứng dụng sở hữu, file theo `File`/`String`, mạng hay console?
-2. **Chọn Charset rõ ràng:** nếu bên nhận yêu cầu UTF-8, dùng `StandardCharsets.UTF_8`; không dựa vào mặc định một cách vô thức.
-3. **Chọn đúng constructor:** OutputStream cần đủ `(out, autoFlush, charset)`; File/String dùng `(file, charset)` hoặc `(fileName, charset)`.
-4. **Chọn chế độ file:** tạo/ghi đè hay append? Nếu append, cấu hình OutputStream bằng `StandardOpenOption.APPEND`, không nhầm với autoFlush.
-5. **Quản lý vòng đời:** dùng `try-with-resources` cho stream/file bạn sở hữu; tránh đóng System.out và System.err.
-6. **Chọn cách ghi:** `print/println/printf` cho văn bản cần encode; `write(byte[])` cho byte đã có, không kỳ vọng tự transcode.
-7. **Chọn chính sách lỗi:** constructor file có thể ném `IOException`, còn lỗi ghi của PrintStream cần kiểm `checkError`.
-8. **Xử lý ký tự không biểu diễn được:** PrintStream mặc định thay thế; nếu nghiệp vụ đòi không mất ký tự, dùng encoder ở chế độ REPORT với Writer/API tương ứng.
-9. **Kiểm byte, không chỉ kiểm màn hình:** với dữ liệu Unicode, so sánh `actualBytes` với `expectedString.getBytes(charset)` và round-trip bằng cùng charset.
-10. **Kiểm newline:** đừng phụ thuộc byte xuống dòng của `println` khi giao thức quy định separator cụ thể.
-11. **Cân nhắc JDK mục tiêu:** constructors nhận Charset có từ Java 10; `Files.readString/writeString` có từ Java 11; chương trình minh họa dùng Java 17.
-12. **Không dựa vào default charset của stdout:** JDK 18+ có JEP 400 nhưng `System.out` và `System.err` có cấu hình console riêng.
+1. **Identify the destination:** application-owned OutputStream, file via `File`/`String`, network, or console?
+2. **Choose Charset explicitly:** if the receiver expects UTF-8, use `StandardCharsets.UTF_8`; do not rely on defaults unconsciously.
+3. **Pick the right constructor:** OutputStream needs all three `(out, autoFlush, charset)`; File/String use `(file, charset)` or `(fileName, charset)`.
+4. **Pick the file mode:** create/overwrite or append? If appending, configure OutputStream with `StandardOpenOption.APPEND`, without confusing it with autoFlush.
+5. **Manage lifecycle:** use `try-with-resources` for streams/files you own; avoid closing System.out and System.err.
+6. **Pick the write method:** `print/println/printf` for text needing encoding; `write(byte[])` for pre-encoded bytes without expecting auto-transcoding.
+7. **Pick the error policy:** file constructors can throw `IOException`, while PrintStream write errors require checking `checkError`.
+8. **Handle unrepresentable characters:** PrintStream replaces by default; if business rules forbid character loss, use a `REPORT`-mode encoder with an appropriate Writer/API.
+9. **Check bytes, not just screen output:** for Unicode data, compare `actualBytes` against `expectedString.getBytes(charset)` and round-trip with the same charset.
+10. **Check newlines:** do not rely on `println`'s line ending when a protocol mandates a specific separator.
+11. **Consider target JDK:** `Charset` constructors started in Java 10; `Files.readString/writeString` started in Java 11; the demo program targets Java 17.
+12. **Do not rely on stdout default charset:** JDK 18+ has JEP 400, yet `System.out` and `System.err` have separate console settings.
 
-### Tự đánh giá
+### Self-Assessment
 
-**Câu 1.** Muốn ghi vào một `ByteArrayOutputStream` dưới dạng UTF-8 bằng constructor Java 10, cú pháp nào đúng?
+**Question 1.** To write to a `ByteArrayOutputStream` as UTF-8 using a Java 10 constructor, which syntax is valid?
 
-**Đáp án:** `new PrintStream(out, false, StandardCharsets.UTF_8)` hoặc thay `false` bằng `true` nếu cần autoFlush.
+**Answer:** `new PrintStream(out, false, StandardCharsets.UTF_8)` or replace `false` with `true` if autoFlush is needed.
 
-**Câu 2.** `new PrintStream("data.txt", StandardCharsets.UTF_8)` sẽ append nếu file có sẵn?
+**Question 2.** Does `new PrintStream("data.txt", StandardCharsets.UTF_8)` append if the file already exists?
 
-**Đáp án:** Không. Constructor dạng fileName truncate nội dung file cũ; muốn append phải dùng OutputStream được mở bằng tùy chọn thích hợp.
+**Answer:** No. The fileName constructor truncates existing file content; to append, use an OutputStream opened with the appropriate options.
 
-**Câu 3.** Sau `new PrintStream(out, false, UTF_8)`, gọi `ps.write(latin1Bytes)` có tự đổi byte Latin-1 thành UTF-8 không?
+**Question 3.** After `new PrintStream(out, false, UTF_8)`, does calling `ps.write(latin1Bytes)` convert Latin-1 bytes into UTF-8?
 
-**Đáp án:** Không. `write(byte[])` gửi raw byte; cần decode/encode có chủ đích.
+**Answer:** No. `write(byte[])` sends raw bytes; deliberate decoding/encoding is required.
 
-**Câu 4.** Nếu in `"café"` qua `PrintStream` dùng `US_ASCII`, dữ liệu có luôn khôi phục được không?
+**Question 4.** If `"café"` is printed through a `PrintStream` using `US_ASCII`, is the data always recoverable?
 
-**Đáp án:** Không. `é` không thuộc US-ASCII, PrintStream có thể thay ký tự không biểu diễn được bằng representation thay thế của charset.
+**Answer:** No. `é` is not in US-ASCII, and PrintStream can replace unrepresentable characters with the charset's replacement representation.
 
-**Câu 5.** Bật `autoFlush=true` có đảm bảo byte đã được ghi bền vững lên ổ đĩa không?
+**Question 5.** Does setting `autoFlush=true` guarantee bytes have been durably written to disk?
 
-**Đáp án:** Không. Flush không đồng nghĩa fsync; đồng thời chính sách flush phụ thuộc hành vi API.
+**Answer:** No. Flush does not mean fsync; moreover, flushing behavior follows API rules.
 
-**Câu 6.** Tại sao cần kiểm `ps.checkError()` sau khi ghi?
+**Question 6.** Why check `ps.checkError()` after writing?
 
-**Đáp án:** PrintStream thường không ném checked IOException trong `print/println` khi xảy ra lỗi I/O; nó ghi trạng thái lỗi nội bộ để kiểm bằng `checkError()`.
+**Answer:** PrintStream normally does not throw checked IOException from `print/println` when an I/O error occurs; it records an internal error status inspectable via `checkError()`.
 
-**Câu 7.** Constructor `(File, Charset)` và `(String, Charset)` có thể ném checked exception khi mở file không?
+**Question 7.** Can the `(File, Charset)` and `(String, Charset)` constructors throw a checked exception when opening a file?
 
-**Đáp án:** Có, chúng khai báo `throws IOException`, khác với đường đi báo lỗi qua `checkError` khi ghi.
+**Answer:** Yes, they declare `throws IOException`, unlike error reporting via `checkError` during writes.
 
-**Câu 8.** Từ Java 18, default charset UTF-8 có nghĩa mọi System.out trên mọi console chắc chắn dùng UTF-8?
+**Question 8.** Since Java 18, does default charset UTF-8 mean every System.out on every console definitely uses UTF-8?
 
-**Đáp án:** Không. Các luồng chuẩn có cấu hình liên quan console/stdout/stderr riêng; nên kiểm tra môi trường và chọn encoding rõ khi tạo luồng/tệp do ứng dụng sở hữu.
+**Answer:** No. Standard streams have separate console/stdout/stderr settings; inspect the environment and specify encoding explicitly for application-owned streams and files.
 
-**Câu 9.** Có thể dùng `PrintStream` thay cho JSON serializer chỉ bằng cách chọn Charset UTF-8?
+**Question 9.** Can `PrintStream` replace a JSON serializer simply by selecting UTF-8 Charset?
 
-**Đáp án:** Không. Charset quyết định mã hóa ký tự thành byte, không tự chuyển object thành JSON hợp lệ.
+**Answer:** No. Charset governs encoding characters to bytes, not turning objects into valid JSON.
 
-**Câu 10.** Khi nào nên chọn `Files.newBufferedWriter(path, UTF_8)` thay cho PrintStream?
+**Question 10.** When should you choose `Files.newBufferedWriter(path, UTF_8)` instead of PrintStream?
 
-**Đáp án:** Khi API cần ghi text với checked IOException được báo trực tiếp, hoặc cần Writer hơn là các phương thức print/printf tiện lợi.
+**Answer:** When the API needs to write text with directly reported checked IOException, or needs a Writer rather than the convenient print/printf methods.
 
-## 14. Tài liệu chính thức còn áp dụng
+## 14. Official Documentation Still Applicable
 
-- [Oracle Java SE 26 — PrintStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html): constructors với `Charset`, `autoFlush`, `checkError`, quy tắc encoding và thay thế ký tự không biểu diễn được.
-- [Oracle Java SE 17 — PrintStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintStream.html): kiểm chứng signatures tương thích với Java 17, cùng mốc `Since: 10` của ba constructor nhận Charset.
-- [Oracle Java SE 17 — StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): tập charset chuẩn có sẵn, gồm UTF-8, UTF-16, ISO-8859-1 và US-ASCII.
-- [Oracle Java SE 17 — CharsetEncoder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetEncoder.html): cơ chế mã hóa và cấu hình lỗi malformed/unmappable.
-- [Oracle Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): mở OutputStream với options, đọc file text bằng charset và ghi thông qua Writer.
-- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset kể từ JDK 18, phạm vi và ngoại lệ đối với chuẩn đầu ra console.
-- [Oracle JDK 24 — Supported Encodings](https://docs.oracle.com/en/java/javase/24/intl/supported-encodings.html): ghi chú charset của `System.out`/`System.err` có thể khác `Charset.defaultCharset()`.
-- [Dev.java — Reading and Writing Files](https://dev.java/learn/api/io/files/): thực hành I/O hiện đại dùng `Files`, `Path` và charset tường minh khi đọc/ghi văn bản.
+- [Oracle Java SE 26 — PrintStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html): constructors with `Charset`, `autoFlush`, `checkError`, encoding rules, and replacement of unrepresentable characters.
+- [Oracle Java SE 17 — PrintStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintStream.html): verify signatures compatible with Java 17, along with the `Since: 10` milestone of the three `Charset` constructors.
+- [Oracle Java SE 17 — StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): built-in standard charsets including UTF-8, UTF-16, ISO-8859-1, and US-ASCII.
+- [Oracle Java SE 17 — CharsetEncoder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetEncoder.html): encoding mechanism and malformed/unmappable error configuration.
+- [Oracle Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): opening an OutputStream with options, reading text files with a charset, and writing via a Writer.
+- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change since JDK 18, scope, and exceptions for standard console output.
+- [Oracle JDK 24 — Supported Encodings](https://docs.oracle.com/en/java/javase/24/intl/supported-encodings.html): notes that the charset of `System.out`/`System.err` can differ from `Charset.defaultCharset()`.
+- [Dev.java — Reading and Writing Files](https://dev.java/learn/api/io/files/): modern I/O practices using `Files`, `Path`, and explicit charsets when reading/writing text.
 
-**Ghi nhớ:** ba constructor nhận `Charset` của `PrintStream` từ **Java 10** giúp định nghĩa chính xác cách **văn bản được mã hóa thành byte** khi ghi ra `OutputStream` hoặc tệp. Hãy dùng `StandardCharsets.UTF_8` khi giao thức cần UTF-8; nhớ rằng `write(byte[])` không tự transcode, mở file trực tiếp có thể ghi đè nội dung cũ, `autoFlush` không phải bảo đảm lưu bền vững và lỗi I/O khi in cần được kiểm bằng `checkError()`.
+**Key takeaway:** the three `Charset`-taking constructors of `PrintStream` added in **Java 10** precisely define how **text is encoded into bytes** when writing to an `OutputStream` or a file. Use `StandardCharsets.UTF_8` when the protocol needs UTF-8; remember that `write(byte[])` does not auto-transcode, opening files directly can overwrite existing contents, `autoFlush` is not a durability guarantee, and write I/O errors must be checked via `checkError()`.

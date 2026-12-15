@@ -1,217 +1,217 @@
-# Đánh giá tác động việc loại bỏ cổng x86 32-bit và khả năng cung cấp runtime đích
+# Assessing the Impact of Removing 32-bit x86 Ports and Target Runtime Availability
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng Java có thể chạy trên nhiều hệ điều hành và kiến trúc CPU vì bytecode JVM được thiết kế độc lập với phần cứng. Tuy nhiên, **JVM runtime, thư viện native, agent, installer và custom runtime image không có tính di động như JAR thuần Java**. Chúng phải được cung cấp đúng cho hệ điều hành và kiến trúc đích.
+A Java application can run across many operating systems and CPU architectures because JVM bytecode is designed to be hardware-independent. However, **JVM runtimes, native libraries, agents, installers, and custom runtime images are not portable in the way pure-Java JARs are**. They must be supplied specifically for the target operating system and architecture.
 
-Từ JDK 25, OpenJDK đã loại bỏ cổng Linux x86 32-bit; cổng Windows x86 32-bit đã được loại bỏ trước đó trong JDK 24. Vì vậy, một hệ thống còn dùng Windows/Linux 32-bit x86 cần đánh giá khả năng cài đặt JDK mới, thư viện native, quy trình build, container image và kế hoạch rollback trước khi nâng cấp.
+Starting in JDK 25, OpenJDK removed the 32-bit x86 Linux port; the 32-bit x86 Windows port had already been removed earlier in JDK 24. Consequently, systems still using 32-bit x86 Windows or Linux must evaluate new JDK installability, native libraries, build pipelines, container images, and rollback plans before upgrading.
 
-Bài **Đánh giá tác động việc loại bỏ cổng x86 32-bit và khả năng cung cấp runtime đích** thuộc chương **Tác động nâng cấp** của module **JAVA_VERSION_JAVA25**. Nội dung tập trung vào tác động của JEP 479 và JEP 503, cách xác định kiến trúc thực tế, lựa chọn runtime 64-bit, kiểm tra native dependencies và cung cấp đúng runtime cho từng target platform.
+The lesson **Assessing the Impact of Removing 32-bit x86 Ports and Target Runtime Availability** belongs to the **Upgrade Impact** chapter of the **JAVA_VERSION_JAVA25** module. It focuses on the impact of JEP 479 and JEP 503, verifying real architectures, choosing 64-bit runtimes, auditing native dependencies, and supplying the right runtime for each target platform.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt x86 32-bit, x86-64, AArch64 và cách các hệ thống đặt tên kiến trúc.
-2. Giải thích chính xác cổng Windows/Linux x86 32-bit bị loại bỏ ở phiên bản JDK nào.
-3. Xác định hệ điều hành, kiến trúc CPU, bitness của process và kiến trúc của Java runtime đang chạy.
-4. Phân biệt tính di động của bytecode Java với tính phụ thuộc nền tảng của JVM và native libraries.
-5. Đọc ma trận hỗ trợ của từng nhà cung cấp JDK để xác nhận có runtime cho target OS/CPU hay không.
-6. Đánh giá tác động tới JNI, JNA, FFM, native agents, JavaFX, custom runtime image và container.
-7. Lập kế hoạch chuyển từ môi trường x86 32-bit sang x64 hoặc AArch64.
-8. Tạo và kiểm tra runtime/image theo từng target platform.
-9. Xây dựng tiêu chí GO/NO-GO, canary và rollback có thể thực hiện trên kiến trúc được hỗ trợ.
+1. Distinguish 32-bit x86, x86-64, AArch64, and how systems name architectures.
+2. Explain precisely in which JDK releases the Windows and Linux 32-bit x86 ports were removed.
+3. Identify the OS, CPU architecture, process bitness, and architecture of the running Java runtime.
+4. Distinguish Java bytecode portability from the platform dependence of JVMs and native libraries.
+5. Read JDK vendor support matrices to confirm whether a runtime exists for a target OS/CPU.
+6. Assess impacts on JNI, JNA, FFM, native agents, JavaFX, custom runtime images, and containers.
+7. Plan the transition from 32-bit x86 environments to x64 or AArch64.
+8. Build and verify runtimes/images for each target platform.
+9. Define GO/NO-GO criteria, canary checks, and a rollback plan executable on supported architectures.
 
-> **Phạm vi hiện hành:** bài tập trung vào các cổng x86 32-bit đã bị loại bỏ và các runtime đích 64-bit đang được cung cấp. Không suy rộng thay đổi này thành việc mọi kiến trúc 32-bit đều bị loại bỏ. Khả năng hỗ trợ một OS/CPU cụ thể phải được xác minh theo đúng vendor, JDK update và nền tảng triển khai.
+> **Current scope:** this lesson focuses on the removed 32-bit x86 ports and available 64-bit target runtimes. Do not extrapolate this change to mean all 32-bit architectures have been removed. Support for any specific OS/CPU must be verified against the exact vendor, JDK update, and deployment platform.
 
-## 1. Điều gì đã thay đổi?
+## 1. What Changed?
 
-JDK không còn cung cấp các cổng HotSpot x86 32-bit tiêu chuẩn cho Windows và Linux. Việc loại bỏ diễn ra theo hai mốc:
+The JDK no longer provides standard 32-bit x86 HotSpot ports for Windows and Linux. Removal occurred in two milestones:
 
-| Hệ điều hành | Giai đoạn cảnh báo | JEP loại bỏ | Release loại bỏ |
+| Operating System | Warning Milestone | Removal JEP | Removal Release |
 |---|---|---|---|
-| Windows x86 32-bit | JDK 21 — JEP 449 | JEP 479 | JDK 24 |
-| Linux x86 32-bit | JDK 24 — JEP 501 | JEP 503 | JDK 25 |
+| Windows 32-bit x86 | JDK 21 — JEP 449 | JEP 479 | JDK 24 |
+| Linux 32-bit x86 | JDK 24 — JEP 501 | JEP 503 | JDK 25 |
 
-JEP 479 loại bỏ source code và build support cho Windows 32-bit x86. JEP 503 loại bỏ cổng 32-bit x86 còn lại, chủ yếu là Linux. Từ JDK 25, source/build support của cả hai cổng Windows và Linux x86 32-bit đã không còn trong OpenJDK.
+JEP 479 removed source code and build support for Windows 32-bit x86. JEP 503 removed the remaining 32-bit x86 port, primarily Linux. Starting in JDK 25, source and build support for both Windows and Linux 32-bit x86 ports no longer exist in OpenJDK.
 
-### 1.1. Ý nghĩa đối với ứng dụng
+### 1.1. Implications for Applications
 
-Tác động trực tiếp là **không còn runtime HotSpot x86 32-bit tiêu chuẩn để cài đặt và triển khai theo cách trước đây**. Một ứng dụng đang chạy trên OS 32-bit không thể chỉ thay file JDK bằng JDK 25/27 64-bit rồi tiếp tục chạy.
+The direct impact is that **standard 32-bit x86 HotSpot runtimes are no longer available to install and deploy as before**. An application running on a 32-bit OS cannot simply swap its JDK directory for a 64-bit JDK 25/27 and keep running.
 
-Để dùng runtime 64-bit, hệ thống phải đáp ứng đồng thời:
+To use a 64-bit runtime, the system must simultaneously satisfy:
 
-- CPU hỗ trợ chế độ 64-bit.
-- OS được cài đặt ở phiên bản 64-bit.
-- JDK vendor có cung cấp build cho đúng OS và CPU architecture.
-- Các thư viện native và agent có binary 64-bit tương ứng.
-- Container base image, package và deployment target có cùng kiến trúc.
-- Các giới hạn memory, filesystem và vận hành đã được kiểm thử lại.
+- The CPU supports 64-bit mode.
+- The OS is installed in a 64-bit edition.
+- The JDK vendor provides builds for that exact OS and CPU architecture.
+- Native libraries and agents have matching 64-bit binaries.
+- Container base images, packages, and deployment targets share the same architecture.
+- Memory, filesystem, and operational limits have been re-tested.
 
-### 1.2. Java bytecode vẫn độc lập với kiến trúc
+### 1.2. Java Bytecode Remains Architecture-Independent
 
-Một JAR chỉ chứa bytecode Java thuần thường có thể chạy trên các JVM tương thích ở nhiều kiến trúc khác nhau, miễn là:
+A JAR containing only pure-Java bytecode can generally run on compatible JVMs across different architectures, provided that:
 
-- JDK runtime có phiên bản và API phù hợp.
-- Ứng dụng không phụ thuộc native binary của một kiến trúc cụ thể.
-- Các khác biệt về hệ điều hành, charset, filesystem, network và runtime behavior đã được xử lý.
+- The JDK runtime has a compatible version and API set.
+- The application has no dependency on an architecture-specific native binary.
+- Differences in OS, charset, filesystem, networking, and runtime behavior are handled.
 
-Ví dụ, cùng một file orders-service.jar có thể được chạy bằng JDK x64 trên Linux x86-64 hoặc JDK AArch64 trên Linux ARM64. Mỗi môi trường vẫn cần một JVM binary phù hợp với target.
+For example, the same `orders-service.jar` can run on x64 JDK on Linux x86-64 or AArch64 JDK on Linux ARM64. Each environment still needs a JVM binary built for its target.
 
-**JAR portable không có nghĩa JVM portable.** Một container image chứa JDK x64, native library x64 và executable x64 không thể được coi là image ARM64 chỉ vì file JAR bên trong giống nhau.
+**A portable JAR does not mean a portable JVM.** A container image holding an x64 JDK, x64 native libraries, and x64 executables cannot be treated as an ARM64 image merely because the JAR inside is identical.
 
-## 2. Phân biệt tên kiến trúc
+## 2. Distinguishing Architecture Names
 
-Tên kiến trúc có thể khác nhau giữa hệ điều hành, package manager, JDK vendor và container registry.
+Architecture names vary across operating systems, package managers, JDK vendors, and container registries.
 
-| Kiến trúc | Tên thường gặp | Ý nghĩa |
+| Architecture | Common Names | Meaning |
 |---|---|---|
-| x86 32-bit | x86, i386, i486, i586, i686 | Cổng x86 32-bit đã bị loại bỏ khỏi OpenJDK |
-| x86 64-bit | x64, x86_64, amd64 | Cổng x86 64-bit phổ biến |
-| ARM 64-bit | AArch64, aarch64, arm64 | Kiến trúc ARM 64-bit |
-| ARM 32-bit | arm32, armhf, armv7 | Khác với AArch64; phải kiểm tra hỗ trợ riêng |
+| 32-bit x86 | `x86`, `i386`, `i486`, `i586`, `i686` | 32-bit x86 port removed from OpenJDK |
+| 64-bit x86 | `x64`, `x86_64`, `amd64` | Common 64-bit x86 port |
+| 64-bit ARM | `AArch64`, `aarch64`, `arm64` | 64-bit ARM architecture |
+| 32-bit ARM | `arm32`, `armhf`, `armv7` | Distinct from AArch64; verify support separately |
 
-Trong Docker/OCI:
+In Docker/OCI:
 
-| Docker platform | Kiến trúc |
+| Docker platform | Architecture |
 |---|---|
-| linux/amd64 | Linux x86-64 |
-| linux/arm64 | Linux AArch64 |
-| windows/amd64 | Windows x86-64 |
-| linux/arm/v7 | Linux ARM 32-bit |
+| `linux/amd64` | Linux x86-64 |
+| `linux/arm64` | Linux AArch64 |
+| `windows/amd64` | Windows x86-64 |
+| `linux/arm/v7` | Linux 32-bit ARM |
 
-Không suy ra rằng một vendor hỗ trợ linux/arm64 thì cũng hỗ trợ linux/arm/v7. Đây là hai target khác nhau.
+Do not infer that because a vendor supports `linux/arm64`, it also supports `linux/arm/v7`. Those are two different targets.
 
-### 2.1. Không đồng nhất CPU 64-bit với OS 64-bit
+### 2.1. Do Not Equate a 64-bit CPU with a 64-bit OS
 
-Một CPU x86-64 có thể chạy OS 32-bit. Khi đó process Java vẫn có thể là process 32-bit, dù phần cứng có khả năng chạy 64-bit.
+An x86-64 CPU can run a 32-bit OS. In that case, Java processes can still be 32-bit processes even though the hardware is 64-bit capable.
 
-Để chạy JDK 64-bit, cần cả OS và môi trường userspace phù hợp. Kiểm tra CPU hỗ trợ 64-bit là chưa đủ; phải kiểm tra OS đang cài, kiến trúc binary Java và thư viện native mà process cần nạp.
+Running a 64-bit JDK requires both a compatible 64-bit OS and userspace. Checking that the CPU supports 64-bit is insufficient; check the installed OS, the Java binary architecture, and the native libraries the process loads.
 
-## 3. Zero port còn vai trò gì?
+## 3. What Role Does the Zero Port Still Play?
 
-Sau khi các cổng Windows/Linux x86 32-bit bị loại bỏ, tài liệu OpenJDK 25 của Red Hat ghi nhận **Zero port** là con đường còn lại để chạy Java trên bộ xử lý x86 32-bit.
+Following removal of the Windows/Linux 32-bit x86 ports, Red Hat's OpenJDK 25 documentation notes the **Zero port** as the remaining path for running Java on 32-bit x86 processors.
 
-Zero là một port thiên về khả năng chuyển đổi giữa kiến trúc, dùng interpreter thay cho HotSpot Server VM với JIT compiler thông thường. Vì vậy, cần phân biệt:
+Zero is a portability-oriented port using an interpreter instead of the standard HotSpot Server VM with JIT compiler. Distinguish carefully:
 
-- Zero không phải bản JDK x86 32-bit HotSpot JIT tiêu chuẩn được các vendor cung cấp rộng rãi.
-- Việc có thể build Zero không đồng nghĩa vendor chứng nhận, cập nhật và hỗ trợ production cho target đó.
-- Hiệu năng và tập tính năng runtime có thể khác đáng kể so với JDK Server VM.
-- Phải xác nhận build, GC, provider, native libraries và support policy của nhà cung cấp.
+- Zero is not a standard 32-bit x86 HotSpot JIT JDK widely distributed by vendors.
+- Being able to build Zero does not mean a vendor certifies, updates, and supports it for production on that target.
+- Performance and runtime feature sets can differ substantially from a JDK Server VM.
+- You must verify the vendor's build, GC, providers, native libraries, and support policy.
 
-Zero chỉ nên được xem là lựa chọn kỹ thuật đặc thù khi một hệ thống buộc phải duy trì môi trường x86 32-bit và vendor có phương án hỗ trợ cụ thể. Với kế hoạch nâng cấp sản phẩm dài hạn, hãy ưu tiên chuyển sang OS/CPU 64-bit có JDK runtime được vendor hỗ trợ.
+Zero should be viewed only as a specialized engineering option when a system is forced to stay on 32-bit x86 and a vendor offers a specific support arrangement. For long-term product upgrades, prioritize moving to a 64-bit OS/CPU with a vendor-supported JDK runtime.
 
-## 4. Khả năng cung cấp runtime phụ thuộc vendor và target
+## 4. Target Runtime Availability Depends on Vendor and Target
 
-Không tồn tại một ma trận hỗ trợ duy nhất áp dụng cho mọi bản OpenJDK. Các nhà cung cấp có thể khác nhau về:
+No single support matrix applies to every OpenJDK distribution. Vendors can differ on:
 
-- JDK release và update đang phát hành.
-- OS version được kiểm thử hoặc chứng nhận.
-- CPU architecture có binary hay không.
-- Loại package: archive, installer, RPM, DEB, container image.
-- Mức hỗ trợ production, security updates và thời hạn maintenance.
-- Các thành phần tùy chọn như JavaFX, JMC, native-image và JDK Mission Control.
+- Published JDK releases and updates.
+- Tested or certified OS versions.
+- Whether binaries exist for a given CPU architecture.
+- Package formats: archives, installers, RPM, DEB, container images.
+- Production support tiers, security updates, and maintenance windows.
+- Optional components such as JavaFX, JMC, `native-image`, and JDK Mission Control.
 
-### 4.1. Ví dụ ma trận Oracle JDK 25 và JDK 27
+### 4.1. Example Matrix for Oracle JDK 25 and JDK 27
 
-Bảng sau là ví dụ theo binary downloads và certified system configurations của **Oracle JDK**, được kiểm tra tại thời điểm biên soạn. Đây không phải cam kết về ma trận của Temurin, Microsoft Build of OpenJDK, Azul, BellSoft hoặc vendor khác.
+The table below is an example from **Oracle JDK** binary downloads and certified system configurations, checked at the time of writing. It is not a guarantee for Temurin, Microsoft Build of OpenJDK, Azul, BellSoft, or other vendors.
 
 | Target | Oracle JDK 25 | Oracle JDK 27 |
 |---|---|---|
-| Linux x64 | Có | Có |
-| Linux AArch64 | Có | Có |
-| Windows x64 | Có | Có |
-| Windows x86 32-bit | Không | Không |
-| macOS x64 | Có binary JDK 25 | Không thấy binary JDK 27 trong danh sách hiện hành |
-| macOS AArch64 | Có | Có |
-| Windows AArch64 | Không thấy trong danh sách binary/certified tương ứng | Không thấy trong danh sách binary/certified tương ứng |
-| Linux x86 32-bit | Không có cổng HotSpot tiêu chuẩn | Không có cổng HotSpot tiêu chuẩn |
+| Linux x64 | Yes | Yes |
+| Linux AArch64 | Yes | Yes |
+| Windows x64 | Yes | Yes |
+| Windows 32-bit x86 | No | No |
+| macOS x64 | JDK 25 binary available | No JDK 27 binary listed in current downloads |
+| macOS AArch64 | Yes | Yes |
+| Windows AArch64 | Not listed in corresponding binary/certified lists | Not listed in corresponding binary/certified lists |
+| Linux 32-bit x86 | No standard HotSpot port | No standard HotSpot port |
 
-Oracle certified system configurations chỉ chứng nhận JVM 64-bit. Danh sách OS được hỗ trợ còn chi tiết hơn bảng kiến trúc: một OS có binary không nhất thiết đồng nghĩa mọi phiên bản OS đều được chứng nhận.
+Oracle certified system configurations certify only 64-bit JVMs. Supported OS lists are even more granular than architecture tables: having a binary for an OS does not automatically certify every version of that OS.
 
-Một ví dụ thay đổi đáng chú ý là Oracle JDK 25 còn cung cấp macOS x64, trong khi danh sách downloads/certified của Oracle JDK 27 tập trung vào macOS AArch64. Điều này cho thấy kiểm tra runtime availability phải làm lại ở mỗi lần nâng JDK, kể cả khi kiến trúc không thay đổi.
+A notable example of change is that Oracle JDK 25 still provides macOS x64, whereas Oracle JDK 27 download/certified lists focus on macOS AArch64. This demonstrates that runtime availability must be re-verified on every JDK upgrade, even when the architecture stays unchanged.
 
-### 4.2. JDK 25 và JDK 27 trong kế hoạch nâng cấp
+### 4.2. JDK 25 and JDK 27 in Upgrade Planning
 
-Tại thời điểm 27/11/2026:
+As of 27/11/2026:
 
-- JDK 25 là bản LTS hiện hành của Java SE theo trang tải xuống Oracle.
-- JDK 27 là release mới nhất trên trang tải xuống Oracle.
-- JDK 25 có thời hạn cập nhật riêng theo chính sách vendor.
-- JDK 27 là feature release, có chu kỳ thay thế nhanh hơn LTS.
+- JDK 25 is the current Java SE LTS release on the Oracle downloads page.
+- JDK 27 is the latest release on the Oracle downloads page.
+- JDK 25 has its own update timeline per vendor policy.
+- JDK 27 is a feature release with a faster replacement cycle than LTS.
 
-Không lấy thời hạn hỗ trợ của Oracle áp dụng cho mọi vendor. Trước khi chọn runtime, cần xác nhận license, support contract, security update policy và vòng đời của đúng distribution đang sử dụng.
+Do not apply Oracle's support dates to every vendor. Before selecting a runtime, verify the license, support contract, security update policy, and lifecycle of the exact distribution you use.
 
-## 5. Tác động tới từng thành phần của hệ thống
+## 5. Impact on Each System Component
 
-### 5.1. Source code và bytecode Java
+### 5.1. Java Source Code and Bytecode
 
-Với ứng dụng thuần Java:
+For pure-Java applications:
 
-- Phần lớn source code không cần sửa chỉ vì chuyển từ x86 32-bit sang x64/AArch64.
-- Bytecode không chứa machine instruction x86 32-bit.
-- Build bằng javac --release 25 điều khiển language level, API và class-file target; nó **không tạo ra JVM 32-bit hoặc 64-bit**.
-- Cần chạy integration test trên runtime đích để kiểm tra khác biệt về OS, charset, file path, process, networking và concurrency.
+- Most source code needs no edits solely for moving from 32-bit x86 to x64/AArch64.
+- Bytecode does not contain 32-bit x86 machine instructions.
+- Building with `javac --release 25` controls language level, APIs, and class-file target; it **does not produce a 32-bit or 64-bit JVM**.
+- Integration tests must still run on the target runtime to catch differences in OS, charset, file paths, processes, networking, and concurrency.
 
-Ví dụ:
+Example:
 
 ~~~bash
 javac --release 25 -d out src/com/example/Main.java
 ~~~
 
-Lệnh này không chọn CPU architecture. Cùng class file có thể được chạy trên các JDK 25 tương thích cho x64 hoặc AArch64 nếu ứng dụng không có phụ thuộc native không tương thích.
+This command does not select a CPU architecture. The same class files can run on compatible JDK 25 builds for x64 or AArch64 if the application has no incompatible native dependencies.
 
-### 5.2. JNI, JNA và thư viện native
+### 5.2. JNI, JNA, and Native Libraries
 
-Đây thường là nhóm rủi ro lớn nhất khi chuyển process từ 32-bit sang 64-bit.
+This is typically the highest-risk group when moving a process from 32-bit to 64-bit.
 
-Các thư viện native được biên dịch cho một tổ hợp cụ thể:
+Native libraries are compiled for a specific combination:
 
-- OS: Linux, Windows hoặc macOS.
+- OS: Linux, Windows, or macOS.
 - CPU: x86, x64, AArch64...
-- ABI và C runtime: ví dụ glibc/musl trên Linux.
-- Bitness: 32-bit hoặc 64-bit.
-- Phiên bản thư viện phụ thuộc.
+- ABI and C runtime: e.g., glibc/musl on Linux.
+- Bitness: 32-bit or 64-bit.
+- Versions of linked libraries.
 
-Một JVM 64-bit không thể nạp trực tiếp shared library x86 32-bit. Trên Linux có thể gặp lỗi wrong ELF class: ELFCLASS32; trên Windows có thể gặp lỗi load module do sai kiến trúc hoặc dependency không phù hợp.
+A 64-bit JVM cannot directly load a 32-bit x86 shared library. On Linux this can fail with `wrong ELF class: ELFCLASS32`; on Windows it can fail module loading due to architecture mismatch or missing dependencies.
 
-Kiểm tra toàn bộ:
+Audit everything:
 
-- JNI libraries được nạp qua System.loadLibrary hoặc System.load.
-- JNA/JNR và thư viện native đi kèm dependency.
-- Netty native transport, TLS native provider, compression, database driver có native component.
+- JNI libraries loaded via `System.loadLibrary` or `System.load`.
+- JNA/JNR and native libraries bundled inside dependencies.
+- Netty native transport, native TLS providers, compression, and database drivers with native components.
 - JavaFX native modules.
-- Native agent, profiler, APM agent và security agent.
-- Các binary helper được khởi chạy bằng ProcessBuilder.
-- FFM API và native libraries được gọi trực tiếp.
-- Các thư viện đóng gói trong JAR dưới thư mục theo platform như linux-x86, windows-x86.
+- Native agents, profilers, APM agents, and security agents.
+- Helper binaries launched via `ProcessBuilder`.
+- FFM APIs and directly invoked native libraries.
+- Libraries packaged inside JARs under platform-specific directories such as `linux-x86` or `windows-x86`.
 
-### 5.3. Pointer, struct và dữ liệu native
+### 5.3. Pointers, Structs, and Native Data
 
-Khi chuyển từ process 32-bit sang 64-bit, kích thước pointer và một số kiểu dữ liệu native thay đổi. Code native hoặc binding có thể gặp vấn đề nếu trước đây:
+Moving from a 32-bit to a 64-bit process changes pointer sizes and several native data type sizes. Native code or bindings can break if they previously:
 
-- Lưu pointer vào biến int.
-- Giả định sizeof(void*) == 4.
-- Tính offset/size bằng kiểu 32-bit.
-- Định nghĩa struct không đúng alignment/padding của ABI đích.
-- Ép kiểu giữa size_t, pointer và integer không an toàn.
-- Serialize trực tiếp cấu trúc C/C++ theo layout của một kiến trúc.
+- Stored pointers in `int` variables.
+- Assumed `sizeof(void*) == 4`.
+- Computed offsets/sizes with 32-bit types.
+- Defined structs without matching the target ABI's alignment/padding.
+- Cast unsafely between `size_t`, pointers, and integers.
+- Directly serialized C/C++ structs using one architecture's memory layout.
 
-Trong JNI, dùng kiểu JNI phù hợp như jlong cho handle/pointer được mã hóa theo quy ước của thư viện; không lưu pointer 64-bit vào jint. Khi dùng FFM, định nghĩa MemoryLayout, alignment và kích thước theo ABI của native target thay vì sao chép layout 32-bit cũ.
+In JNI, use proper JNI types such as `jlong` for handles/pointers encoded by library convention; never store 64-bit pointers in `jint`. With FFM, define `MemoryLayout`, alignment, and sizes matching the target native ABI instead of copying old 32-bit layouts.
 
-### 5.4. Agent và công cụ vận hành
+### 5.4. Agents and Operational Tools
 
-Native agent thường được build riêng cho từng OS/architecture. Cần kiểm tra:
+Native agents are usually built per OS/architecture. Check:
 
-- APM/profiling agent có bản x64/AArch64 tương ứng không.
-- Native JVMTI agent có hỗ trợ JDK mới và target process 64-bit không.
-- Security/endpoint monitoring agent có được vendor chứng nhận trên OS mới không.
-- Script khởi động có trỏ tới đúng binary java và thư viện native không.
-- Các công cụ dump, attach, diagnostic và service wrapper có tương thích architecture không.
+- Do APM/profiling agents have matching x64/AArch64 builds?
+- Do native JVMTI agents support the new JDK and 64-bit target processes?
+- Are security/endpoint monitoring agents vendor-certified on the new OS?
+- Do startup scripts point to the right `java` binary and native libraries?
+- Are dump, attach, diagnostic, and service wrapper tools architecture-compatible?
 
-Không chỉ kiểm tra ứng dụng chính. Một agent không tương thích có thể làm JVM không khởi động hoặc gây crash khi attach.
+Do not check only the main application. An incompatible agent can prevent the JVM from starting or crash it on attach.
 
-## 6. Kiểm tra kiến trúc thực tế trước khi nâng cấp
+## 6. Inspecting the Real Architecture Before Upgrading
 
-Đừng chỉ đọc cấu hình máy chủ hoặc tên image. Xác minh cả OS, binary Java và native dependencies.
+Do not merely read server specs or image names. Verify the OS, Java binary, and native dependencies.
 
 ### 6.1. Linux
 
@@ -224,27 +224,27 @@ java -XshowSettings:properties -version 2>&1 \
   | grep -E 'java.vendor|java.version|os.name|os.arch'
 ~~~
 
-Cách đọc phổ biến:
+Common readings:
 
-- uname -m = i686: OS userland x86 32-bit.
-- uname -m = x86_64: OS x86-64.
-- uname -m = aarch64: OS ARM64.
-- os.arch của Java cho biết kiến trúc mà JVM process báo cáo.
-- file xác định định dạng/architecture của binary java.
+- `uname -m` = `i686`: 32-bit x86 OS userland.
+- `uname -m` = `x86_64`: x86-64 OS.
+- `uname -m` = `aarch64`: ARM64 OS.
+- Java's `os.arch` reports the architecture of the JVM process itself.
+- `file` identifies the format/architecture of the `java` binary.
 
-Nếu dùng Debian/Ubuntu:
+On Debian/Ubuntu:
 
 ~~~bash
 dpkg --print-architecture
 ~~~
 
-Nếu dùng RPM-based Linux:
+On RPM-based Linux:
 
 ~~~bash
 rpm --eval '%{_arch}'
 ~~~
 
-Các lệnh này kiểm tra package architecture của hệ thống, không thay thế việc kiểm tra binary Java và native library.
+These commands check system package architecture and do not replace inspecting the Java binary and native libraries.
 
 ### 6.2. Windows PowerShell
 
@@ -257,14 +257,14 @@ java -XshowSettings:properties -version 2>&1 |
     Select-String 'java.vendor|java.version|os.name|os.arch'
 ~~~
 
-Nếu có Visual Studio Build Tools:
+If Visual Studio Build Tools are installed:
 
 ~~~powershell
 dumpbin /headers "$env:JAVA_HOME\bin\java.exe" |
     Select-String 'machine'
 ~~~
 
-Kiểm tra các DLL native tương tự bằng dumpbin /headers và dumpbin /dependents.
+Inspect native DLLs similarly with `dumpbin /headers` and `dumpbin /dependents`.
 
 ### 6.3. macOS
 
@@ -276,9 +276,9 @@ java -XshowSettings:properties -version 2>&1 \
   | grep -E 'java.vendor|java.version|os.name|os.arch'
 ~~~
 
-Trên máy Apple Silicon, cần xác định process đang chạy native AArch64 hay qua môi trường tương thích x86. Không chỉ dựa vào model máy; hãy kiểm tra binary runtime thực tế.
+On Apple Silicon machines, check whether the process runs native AArch64 or under an x86 compatibility layer. Do not rely solely on hardware model; inspect the actual runtime binary.
 
-### 6.4. Kiểm tra native binary
+### 6.4. Inspecting Native Binaries
 
 Linux:
 
@@ -303,87 +303,87 @@ dumpbin /headers libexample.dll
 dumpbin /dependents libexample.dll
 ~~~
 
-Mục tiêu là xác nhận kiến trúc, ABI và các dependency native của từng binary. Một thư viện có tên file libexample.so không cho biết nó là x86, x64 hay AArch64.
+The goal is to verify architecture, ABI, and native dependencies of each binary. A filename like `libexample.so` does not reveal whether it is x86, x64, or AArch64.
 
-## 7. Kiểm tra khả năng cung cấp runtime đích
+## 7. Verifying Target Runtime Availability
 
-Trước khi chọn JDK, lập bảng cho từng target environment:
+Before picking a JDK, fill out a table for each target environment:
 
-| Thuộc tính | Ví dụ cần ghi |
+| Attribute | Example to Record |
 |---|---|
 | JDK vendor | Oracle, Eclipse Temurin, Microsoft, Azul, BellSoft... |
-| JDK release/update | 25.0.x hoặc 27.0.x |
+| JDK release/update | `25.0.x` or `27.0.x` |
 | OS distribution | Ubuntu, RHEL, Oracle Linux, Windows Server, macOS... |
-| OS version | Phiên bản cụ thể, không chỉ tên họ OS |
-| CPU architecture | x64 hoặc AArch64 |
+| OS version | Specific version, not just OS family name |
+| CPU architecture | x64 or AArch64 |
 | Package | tar.gz, zip, MSI, RPM, DEB, container image |
-| Runtime type | JDK, JRE/runtime image, jlink image |
-| Certification | Certified, supported, community build hoặc không có cam kết |
-| Update policy | Security updates, maintenance window và EOL |
-| License/support | Điều khoản sử dụng và hỗ trợ production |
+| Runtime type | JDK, JRE/runtime image, `jlink` image |
+| Certification | Certified, supported, community build, or uncertified |
+| Update policy | Security updates, maintenance window, and EOL |
+| License/support | Usage terms and production support |
 
-Không chọn runtime chỉ dựa vào việc tải xuống được một file. Cần xác nhận tổ hợp OS/architecture đó nằm trong phạm vi hỗ trợ của vendor.
+Do not pick a runtime merely because a file can be downloaded. Confirm that the OS/architecture combination falls within the vendor's support scope.
 
-### 7.1. Ma trận quyết định cho môi trường hiện tại
+### 7.1. Decision Matrix for Current Environments
 
-| Hệ thống hiện tại | Tình trạng khi dùng JDK 25+ | Hướng xử lý |
+| Current System | Status on JDK 25+ | Action |
 |---|---|---|
-| Windows x86 32-bit | Không còn cổng HotSpot x86 32-bit tiêu chuẩn | Chuyển sang Windows x64 và JDK x64 được hỗ trợ |
-| Linux x86 32-bit | Không còn cổng HotSpot x86 32-bit tiêu chuẩn | Chuyển sang Linux x86-64 hoặc AArch64 với runtime được hỗ trợ |
-| Windows x64 | Có thể dùng JDK x64 nếu vendor hỗ trợ OS version | Kiểm tra native DLL và installer |
-| Linux x86-64 | Có thể dùng JDK x64 nếu vendor hỗ trợ distro/version | Kiểm tra glibc, container base và native .so |
-| Linux AArch64 | Có thể dùng JDK AArch64 nếu vendor hỗ trợ distro/version | Cung cấp native library ARM64 |
-| macOS Intel x64 | Có thể có JDK x64 ở release/vendor nhất định | Kiểm tra ma trận của từng JDK update; không giả định JDK mới còn cung cấp |
-| macOS Apple Silicon | Dùng JDK AArch64 nếu vendor hỗ trợ | Kiểm tra native dependency ARM64 |
-| ARM 32-bit | Không nằm trong phạm vi loại bỏ x86 32-bit | Kiểm tra hỗ trợ riêng, không suy luận từ JEP 503 |
+| Windows 32-bit x86 | No standard 32-bit x86 HotSpot port | Migrate to Windows x64 and a supported x64 JDK |
+| Linux 32-bit x86 | No standard 32-bit x86 HotSpot port | Migrate to Linux x86-64 or AArch64 with a supported runtime |
+| Windows x64 | Can use x64 JDK if vendor supports OS version | Verify native DLLs and installers |
+| Linux x86-64 | Can use x64 JDK if vendor supports distro/version | Verify glibc, container base, and native `.so` |
+| Linux AArch64 | Can use AArch64 JDK if vendor supports distro/version | Supply ARM64 native libraries |
+| macOS Intel x64 | x64 JDK may exist for certain releases/vendors | Check each JDK update's matrix; do not assume newer JDKs provide it |
+| macOS Apple Silicon | Use AArch64 JDK if vendor supports it | Verify ARM64 native dependencies |
+| 32-bit ARM | Outside the 32-bit x86 removal scope | Verify support independently; do not infer from JEP 503 |
 
-### 7.2. Kiểm tra cả runtime và support lifecycle
+### 7.2. Verifying Both Runtime and Support Lifecycle
 
-Với mỗi lựa chọn:
+For each candidate:
 
-1. Tải đúng bản JDK từ nguồn vendor chính thức.
-2. Kiểm tra checksum/signature.
-3. Xác nhận OS version và CPU architecture được hỗ trợ.
-4. Xác nhận runtime còn nhận security updates trong thời gian triển khai.
-5. Xác nhận container base image có manifest cho target.
-6. Kiểm tra các native component có build tương ứng.
-7. Xác nhận license và support contract cho môi trường production.
+1. Download the exact JDK from an official vendor source.
+2. Verify checksum/signature.
+3. Confirm OS version and CPU architecture are supported.
+4. Confirm the runtime continues receiving security updates throughout the deployment window.
+5. Confirm container base images have manifests for the target.
+6. Confirm native components have matching builds.
+7. Confirm license and support contracts for production environments.
 
-## 8. Xây dựng JAR và runtime image cho đúng target
+## 8. Building JARs and Runtime Images for the Right Target
 
-### 8.1. JAR thuần Java có thể dùng chung
+### 8.1. Pure-Java JARs Can Be Shared
 
-Nếu ứng dụng chỉ chứa class file và resource độc lập nền tảng, pipeline có thể build một JAR rồi triển khai lên nhiều kiến trúc JVM tương thích.
+If the application contains only platform-independent class files and resources, the pipeline can build one JAR and deploy it across multiple compatible JVM architectures.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 mvn clean package
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Một file JAR thuần Java không cần đóng gói lại chỉ vì target chuyển từ x64 sang AArch64. Tuy nhiên, nếu plugin build tạo native artifact hoặc đóng gói thư viện theo classifier kiến trúc, cần build/publish artifact tương ứng cho từng target.
+A pure-Java JAR does not need repackaging just because the target moves from x64 to AArch64. However, if build plugins produce native artifacts or bundle libraries by architecture classifier, build/publish matching artifacts per target.
 
-### 8.2. --release không chọn architecture
+### 8.2. `--release` Does Not Select Architecture
 
-Ví dụ:
+Example:
 
 ~~~bash
 javac --release 25 -d out src/com/example/Main.java
 ~~~
 
---release 25 đặt language/API/class-file target của Java 25. Nó không chọn x86 32-bit, x64 hay AArch64. Kiến trúc của process được quyết định bởi JDK runtime được cài trên máy đích.
+`--release 25` sets Java 25 language/API/class-file targets. It does not choose 32-bit x86, x64, or AArch64. Process architecture is determined by the JDK runtime installed on the target machine.
 
-Tương tự, cấu hình Maven maven.compiler.release hoặc Gradle options.release không tạo ra runtime cho một CPU architecture cụ thể.
+Likewise, Maven's `maven.compiler.release` or Gradle's `options.release` does not produce a runtime for a specific CPU architecture.
 
-### 8.3. jlink image phải khớp target runtime
+### 8.3. `jlink` Images Must Match the Target Runtime
 
-jlink tạo custom runtime image từ các module của JDK. Image chứa native executable và thư viện runtime của nền tảng đó.
+`jlink` builds a custom runtime image from JDK modules. The image embeds the native executables and runtime libraries of that platform.
 
 ~~~bash
 jlink \
@@ -395,34 +395,34 @@ jlink \
   --output runtime-image
 ~~~
 
-Ví dụ này tạo runtime từ JDK đang nằm trong JAVA_HOME. Vì vậy, nếu JDK đó là Linux x64 thì output là runtime image cho target tương ứng; không thể đổi tên thư mục thành ARM64 rồi dùng trên máy ARM.
+This example builds the runtime from the JDK currently pointed to by `JAVA_HOME`. Thus, if that JDK is Linux x64, the output is a Linux x64 runtime image; you cannot rename the folder to ARM64 and run it on an ARM host.
 
-Khi cần nhiều kiến trúc:
+When multiple architectures are needed:
 
-- Cung cấp JDK/JMOD đúng target cho từng build.
-- Chạy jlink trong builder tương ứng hoặc dùng quy trình cross-link được vendor hỗ trợ rõ ràng.
-- Kiểm tra runtime image bằng runtime-image/bin/java -version trên target.
-- Kiểm tra module list và native dependencies.
-- Đóng gói image riêng cho từng OS/architecture.
+- Supply target-specific JDK/JMODs for each build.
+- Run `jlink` on a matching builder or use a cross-linking workflow explicitly supported by the vendor.
+- Verify the runtime image with `runtime-image/bin/java -version` on the target.
+- Inspect module lists and native dependencies.
+- Package separate images per OS/architecture.
 
-### 8.4. Native Image cũng phụ thuộc target
+### 8.4. Native Image Is Also Target-Dependent
 
-Nếu dùng GraalVM Native Image hoặc công cụ biên dịch Java thành executable native, binary đầu ra phụ thuộc OS, architecture, toolchain và thư viện native.
+If using GraalVM Native Image or tools compiling Java into native executables, the output binary depends on OS, architecture, toolchain, and native libraries.
 
-Một native executable Linux x64 không trở thành Linux ARM64 chỉ vì file JAR đầu vào là portable. Xây dựng và kiểm thử native executable riêng cho từng target mà công cụ hỗ trợ.
+A Linux x64 native executable does not become Linux ARM64 just because the input JAR is portable. Build and test native executables separately for every supported target.
 
-## 9. Cung cấp container image đa kiến trúc
+## 9. Delivering Multi-Architecture Container Images
 
-Container không xóa bỏ phụ thuộc CPU architecture. Image cần chứa runtime và native dependencies phù hợp với node sẽ chạy nó.
+Containers do not eliminate CPU architecture dependencies. Images must contain runtimes and native dependencies matching the node running them.
 
-Docker/OCI thường dùng:
+Docker/OCI commonly use:
 
-- linux/amd64 cho Linux x86-64.
-- linux/arm64 cho Linux AArch64.
+- `linux/amd64` for Linux x86-64.
+- `linux/arm64` for Linux AArch64.
 
-### 9.1. Multi-platform manifest
+### 9.1. Multi-Platform Manifests
 
-Một image đa kiến trúc có thể có manifest list trỏ tới nhiều image variant. Khi pull image, runtime chọn variant phù hợp với kiến trúc node.
+A multi-architecture image can have a manifest list pointing to multiple image variants. When pulling an image, the runtime picks the variant matching the node's architecture.
 
 ~~~bash
 docker buildx build \
@@ -431,15 +431,15 @@ docker buildx build \
   --push .
 ~~~
 
-Lệnh trên chỉ hoạt động đúng khi:
+This command succeeds properly only when:
 
-- Builder hỗ trợ cả hai target.
-- Base image JDK/JRE có variant cho từng target.
-- Mọi native library được cung cấp đúng architecture.
-- Các bước RUN trong Dockerfile có runtime/emulation phù hợp nếu builder thực thi lệnh cho target khác.
-- Các test được chạy trên từng architecture hoặc môi trường mô phỏng đã được xác minh.
+- The builder supports both targets.
+- The JDK/JRE base image has variants for each target.
+- Every native library is supplied for the matching architecture.
+- `RUN` steps in the Dockerfile have matching runtime/emulation when building for another target.
+- Tests run on each architecture or verified emulation environment.
 
-### 9.2. Dockerfile dùng base image đa kiến trúc
+### 9.2. Dockerfile Using a Multi-Architecture Base Image
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -451,234 +451,234 @@ COPY app.jar /application/app.jar
 ENTRYPOINT ["java", "-jar", "/application/app.jar"]
 ~~~
 
-registry.example.com/java/runtime:25 là placeholder cho base image của tổ chức hoặc vendor. Trước khi dùng, xác nhận tag/digest đó có manifest linux/amd64 và linux/arm64 nếu pipeline cần cả hai.
+`registry.example.com/java/runtime:25` is a placeholder for your organization's or vendor's base image. Before using it, confirm that the tag/digest provides both `linux/amd64` and `linux/arm64` manifests if the pipeline requires both.
 
-Nếu base image chỉ có x64, Docker Buildx không thể tự biến JDK x64 thành JDK ARM64. Cần cung cấp base image đúng target hoặc tách build theo kiến trúc.
+If the base image is x64-only, Docker Buildx cannot turn an x64 JDK into an ARM64 JDK. Provide a target-matching base image or split builds by architecture.
 
-### 9.3. Kiểm tra manifest
+### 9.3. Inspecting Manifests
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/orders-service:25
 ~~~
 
-Xác nhận danh sách platform có đúng các target cần triển khai. Sau đó pull và chạy smoke test riêng trên node x64 và ARM64.
+Confirm the platform list matches all deployment targets. Then pull and run smoke tests separately on x64 and ARM64 nodes.
 
-Không chỉ kiểm tra tag image. Hãy lưu image digest và platform manifest trong release metadata để có thể tái tạo đúng binary đã phát hành.
+Do not check only the image tag. Store image digests and platform manifests in release metadata so the exact shipped binaries are reproducible.
 
-## 10. Tác động tới bộ nhớ và hiệu năng sau khi chuyển 32-bit sang 64-bit
+## 10. Memory and Performance Impact After Moving from 32-bit to 64-bit
 
-Chuyển từ process 32-bit sang 64-bit có thể thay đổi footprint bộ nhớ và đặc tính runtime:
+Moving from a 32-bit process to 64-bit can alter memory footprint and runtime behavior:
 
-- Pointer/reference native rộng hơn.
-- Layout của một số struct native thay đổi.
-- Heap và native memory có giới hạn khác.
-- Compressed ordinary object pointers (compressed oops) có thể giúp giảm chi phí reference trong HotSpot khi điều kiện phù hợp.
-- Số lượng thread, stack size và native allocations có thể ảnh hưởng RSS.
-- Một số CPU architecture có vector instruction, cache hierarchy và performance profile khác nhau.
+- Native pointers/references are wider.
+- Layouts of certain native structs change.
+- Heap and native memory limits differ.
+- Compressed ordinary object pointers (compressed oops) can reduce reference overhead in HotSpot under suitable conditions.
+- Thread counts, stack sizes, and native allocations can impact RSS.
+- CPU architectures differ in vector instructions, cache hierarchies, and performance profiles.
 
-Không nhân đôi -Xmx chỉ vì chuyển sang JVM 64-bit. Hãy đo lại:
+Do not blindly double `-Xmx` simply because you moved to a 64-bit JVM. Re-measure:
 
-| Chỉ số | Cần đánh giá |
+| Metric | What to Evaluate |
 |---|---|
-| Heap used/committed | Live set và heap headroom |
-| RSS/container memory | Tổng memory thực tế của process |
+| Heap used/committed | Live set and heap headroom |
+| RSS/container memory | Actual total process memory |
 | Native memory | Metaspace, code cache, thread stacks, direct buffers |
-| Allocation rate | Bytes allocated mỗi giây |
-| GC pause/CPU | Tác động của collector trên target |
-| Throughput | Request hoặc job hoàn thành |
-| p95/p99 latency | Tail latency sau khi chuyển architecture |
-| Startup time | Thời gian khởi động và warm-up |
-| CPU utilization | Khác biệt giữa x64 và ARM64 |
+| Allocation rate | Bytes allocated per second |
+| GC pause/CPU | Collector impact on the target |
+| Throughput | Requests or jobs completed |
+| p95/p99 latency | Tail latency after architecture change |
+| Startup time | Startup and warm-up duration |
+| CPU utilization | Differences between x64 and ARM64 |
 
-Benchmark trên đúng phần cứng, OS, JDK build và container limits dự kiến chạy production.
+Benchmark on the exact hardware, OS, JDK build, and container limits planned for production.
 
-## 11. Quy trình migration theo giai đoạn
+## 11. Phased Migration Process
 
-### 11.1. Giai đoạn 1 — Inventory
+### 11.1. Phase 1 — Inventory
 
-Lập danh sách toàn bộ hệ thống còn liên quan x86 32-bit:
+List all systems still tied to 32-bit x86:
 
-- Máy chủ, VM, thiết bị edge và máy trạm.
-- OS version và bitness.
-- CPU architecture.
-- JDK vendor/version/build.
-- Container images và registry manifests.
-- Native libraries, JNI/JNA/FFM, agent và executable helper.
-- JavaFX hoặc thư viện có thành phần native.
-- Custom runtime image được tạo bằng jlink.
-- Native Image hoặc installer riêng cho từng OS.
-- Quy trình backup, rollback và disaster recovery.
+- Servers, VMs, edge devices, and workstations.
+- OS versions and bitness.
+- CPU architectures.
+- JDK vendors/versions/builds.
+- Container images and registry manifests.
+- Native libraries, JNI/JNA/FFM, agents, and helper executables.
+- JavaFX or libraries with native components.
+- Custom runtime images built with `jlink`.
+- Native Images or OS-specific installers.
+- Backup, rollback, and disaster recovery procedures.
 
-### 11.2. Giai đoạn 2 — Chọn target runtime
+### 11.2. Phase 2 — Select Target Runtime
 
-Với từng workload, xác định:
+For each workload, determine:
 
-1. OS 64-bit nào có thể chạy trên hardware hiện tại?
-2. CPU hỗ trợ x64 hay AArch64?
-3. Vendor JDK có cung cấp runtime đúng target không?
-4. OS version có nằm trong certified/supported matrix không?
-5. Native dependencies có build đúng target không?
-6. Vendor có cam kết cập nhật bảo mật trong thời gian vận hành không?
-7. Runtime có thể được đóng gói, phân phối và rollback qua pipeline hiện tại không?
+1. Which 64-bit OS can run on existing hardware?
+2. Does the CPU support x64 or AArch64?
+3. Does the JDK vendor provide a runtime for that exact target?
+4. Is the OS version in the certified/supported matrix?
+5. Do native dependencies have builds for the target?
+6. Does the vendor commit to security updates during the operational horizon?
+7. Can the runtime be packaged, distributed, and rolled back through current pipelines?
 
-Nếu một target không có runtime được hỗ trợ, cần chọn lại OS/hardware/vendor trước khi triển khai. Không dùng một JDK binary gần giống kiến trúc làm phương án thay thế.
+If a target lacks a supported runtime, re-select the OS/hardware/vendor before deploying. Do not substitute a JDK binary for a loosely similar architecture.
 
-### 11.3. Giai đoạn 3 — Nâng nền tảng
+### 11.3. Phase 3 — Upgrade the Platform
 
-Chuyển OS/hardware hoặc node pool sang target 64-bit được chọn. Kiểm tra:
+Move the OS/hardware or node pools to the selected 64-bit target. Verify:
 
-- Boot mode và OS image.
-- Driver, storage, network và monitoring agent.
-- Runtime container và registry.
-- Quyền file, service account và systemd/service wrapper.
-- Native library paths và package dependencies.
-- Resource limits và memory sizing.
+- Boot mode and OS image.
+- Drivers, storage, networking, and monitoring agents.
+- Container runtime and registry.
+- File permissions, service accounts, and systemd/service wrappers.
+- Native library paths and OS package dependencies.
+- Resource limits and memory sizing.
 
-Nếu chuyển từ x86-64 sang AArch64, kiểm tra thêm các native dependencies và image base cho ARM64.
+If moving from x86-64 to AArch64, also verify ARM64 native dependencies and base images.
 
-### 11.4. Giai đoạn 4 — Build và kiểm thử
+### 11.4. Phase 4 — Build and Test
 
-- Build JAR và native artifacts theo đúng target.
-- Tạo jlink runtime image nếu dùng.
-- Tạo container image variant theo platform.
-- Chạy unit, integration và end-to-end tests.
-- Kiểm tra JNI load, database driver, TLS provider, compression và agent.
-- Đo heap/RSS, throughput, latency và startup.
-- Kiểm tra log, crash dump, profiling và backup/restore.
+- Build JARs and native artifacts for the exact targets.
+- Create `jlink` runtime images if used.
+- Build per-platform container image variants.
+- Run unit, integration, and end-to-end tests.
+- Verify JNI loading, database drivers, TLS providers, compression, and agents.
+- Measure heap/RSS, throughput, latency, and startup.
+- Verify logs, crash dumps, profiling, and backup/restore.
 
-### 11.5. Giai đoạn 5 — Canary và rollout
+### 11.5. Phase 5 — Canary and Rollout
 
-1. Triển khai một nhóm nhỏ instance trên target mới.
-2. Chuyển một phần traffic hoặc workload.
-3. Theo dõi error rate, latency, CPU, memory và native library load.
-4. Kiểm tra sự ổn định qua giờ cao điểm và batch window.
-5. Mở rộng theo từng đợt khi guardrail đạt.
-6. Cập nhật runtime inventory và release metadata.
+1. Deploy a small group of instances on the new target.
+2. Shift a subset of traffic or workload.
+3. Monitor error rate, latency, CPU, memory, and native library loading.
+4. Verify stability across peak hours and batch windows.
+5. Expand in waves once guardrails hold.
+6. Update runtime inventory and release metadata.
 
-## 12. Xây dựng tiêu chí GO/NO-GO
+## 12. Building GO/NO-GO Criteria
 
-| Tiêu chí | GO khi | NO-GO khi |
+| Criterion | GO When | NO-GO When |
 |---|---|---|
-| Runtime availability | Vendor có binary và support matrix cho target | Không có runtime được hỗ trợ |
-| OS/CPU | OS 64-bit chạy trên CPU đích được vendor hỗ trợ | OS còn 32-bit hoặc CPU không hỗ trợ |
-| Native dependencies | Có đủ binary native đúng OS/architecture | Còn thư viện x86 32-bit không thay thế được |
-| Build | Pipeline tạo được JAR/runtime/image theo target | Image chứa nhầm runtime architecture |
-| Correctness | Unit/integration/E2E tests đạt | Có lỗi native, dữ liệu hoặc hành vi |
-| Performance | Đạt SLO và capacity budget | Latency/throughput/memory vượt ngưỡng |
-| Operations | Monitoring, logging, backup, diagnostics hoạt động | Thiếu agent hoặc công cụ vận hành |
-| Rollback | Có target rollback 64-bit đã kiểm thử | Rollback phụ thuộc runtime 32-bit không còn được cung cấp |
-| Support lifecycle | Vendor support đủ thời hạn dự kiến | Runtime/OS sắp hết hỗ trợ |
+| Runtime availability | Vendor provides binaries and support matrix for target | No supported runtime exists |
+| OS/CPU | 64-bit OS runs on vendor-supported target CPU | OS remains 32-bit or CPU unsupported |
+| Native dependencies | All native binaries exist for target OS/architecture | Unreplaceable 32-bit x86 library remains |
+| Build | Pipeline builds JAR/runtime/image for target | Image contains wrong runtime architecture |
+| Correctness | Unit/integration/E2E tests pass | Native, data, or behavioral failures exist |
+| Performance | Meets SLOs and capacity budgets | Latency/throughput/memory exceed thresholds |
+| Operations | Monitoring, logging, backup, diagnostics work | Missing agents or operational tools |
+| Rollback | Tested 64-bit rollback target exists | Rollback depends on unavailable 32-bit runtime |
+| Support lifecycle | Vendor support covers planned lifespan | Runtime/OS nearing end of support |
 
-Ngưỡng cụ thể phải lấy từ SLO và capacity policy của tổ chức. Không dùng các giá trị benchmark ví dụ trong tài liệu làm ngưỡng production mặc định.
+Specific thresholds must come from your organization's SLOs and capacity policy. Do not treat benchmark examples in documentation as default production thresholds.
 
-## 13. Kế hoạch rollback
+## 13. Rollback Plan
 
-Rollback phải xét cả architecture và runtime availability. Một bản JDK 64-bit không thể chạy trên OS 32-bit chỉ bằng cách đổi JAVA_HOME.
+Rollback must account for both architecture and runtime availability. A 64-bit JDK cannot run on a 32-bit OS merely by changing `JAVA_HOME`.
 
-Kế hoạch rollback nên bảo đảm:
+The rollback plan must ensure:
 
-- Image trước đó vẫn có bản 64-bit tương thích với target OS/CPU.
-- Container registry giữ đúng manifest và digest của release trước.
-- Native libraries của release trước vẫn có binary đúng architecture.
-- Database schema và message format không bị thay đổi theo cách không thể tương thích ngược.
-- Configuration/secret và endpoint vẫn dùng được với bản trước.
-- Có thể chuyển traffic về node pool 64-bit đã được kiểm thử.
-- Rollback đã được diễn tập trước production rollout.
+- The previous image still has a 64-bit build compatible with target OS/CPU.
+- Container registries retain the exact manifest and digest of the previous release.
+- Previous release native libraries still have matching-architecture binaries.
+- Database schemas and message formats were not altered in a backward-incompatible way.
+- Configurations/secrets and endpoints remain usable by the previous release.
+- Traffic can be routed back to a tested 64-bit node pool.
+- Rollback has been rehearsed prior to production rollout.
 
-Nếu hệ thống cũ chỉ có runtime x86 32-bit, việc chuyển toàn bộ hardware/OS sang 64-bit là một thay đổi nền tảng riêng. Không được coi rollback về JDK 32-bit là phương án chắc chắn sau khi đã thay đổi target OS hoặc node architecture.
+If the legacy system only had a 32-bit x86 runtime, moving hardware/OS to 64-bit is a separate platform change. Rollback to a 32-bit JDK must not be treated as a guaranteed fallback after changing the target OS or node architecture.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation Approach |
 |---|---|---|
-| Không cài được JDK trên OS 32-bit | Không còn cổng HotSpot x86 32-bit tiêu chuẩn | Xác minh OS/process bitness và vendor matrix |
-| JVM không khởi động trên node mới | Runtime binary sai architecture | Kiểm tra file, java -version, os.arch |
-| wrong ELF class: ELFCLASS32 | Nạp thư viện native 32-bit vào process 64-bit | Kiểm tra binary bằng file/readelf |
-| Windows báo lỗi load DLL | DLL sai architecture hoặc thiếu dependency | Dùng dumpbin /headers và /dependents |
-| UnsatisfiedLinkError | Thiếu native binary hoặc sai đường dẫn | Kiểm tra native library path và platform classifier |
-| Container không chạy trên ARM64 | Image chỉ có variant amd64 | Kiểm tra manifest bằng imagetools inspect |
-| Image ARM64 khởi động nhưng native call lỗi | JAR chứa native library x64 | Build/publish native artifact ARM64 |
-| jlink image chạy trên build host nhưng không chạy target | Runtime image được tạo từ JDK sai platform | Tạo image từ target JDK/modules |
-| App chạy nhưng RSS tăng | Pointer width, native allocation hoặc heap sizing khác | Đo heap, native memory và RSS |
-| Throughput thay đổi sau khi chuyển ARM64 | Khác CPU, JIT, memory bandwidth hoặc native library | Benchmark cùng workload trên target |
-| Agent không attach được | Agent binary không tương thích hoặc thiếu quyền | Cập nhật agent và kiểm tra vendor support |
-| Rollback thất bại | Rollback image/JDK chỉ có kiến trúc cũ | Chuẩn bị rollback runtime trên target 64-bit trước rollout |
+| Cannot install JDK on 32-bit OS | Standard 32-bit x86 HotSpot port no longer exists | Verify OS/process bitness and vendor matrix |
+| JVM fails to start on new node | Runtime binary has wrong architecture | Check `file`, `java -version`, `os.arch` |
+| `wrong ELF class: ELFCLASS32` | Loading 32-bit native library into 64-bit process | Inspect binary with `file`/`readelf` |
+| Windows reports DLL load error | Wrong DLL architecture or missing dependency | Run `dumpbin /headers` and `/dependents` |
+| `UnsatisfiedLinkError` | Missing native binary or wrong path | Check native library path and platform classifier |
+| Container fails to run on ARM64 | Image has only `amd64` variant | Inspect manifest with `imagetools inspect` |
+| ARM64 image starts yet native calls fail | JAR bundles x64 native library | Build/publish ARM64 native artifact |
+| `jlink` image runs on build host yet fails on target | Runtime image built from wrong platform JDK | Build image from target JDK/modules |
+| App runs yet RSS increases | Pointer width, native allocations, or heap sizing changed | Measure heap, native memory, and RSS |
+| Throughput changes after moving to ARM64 | Different CPU, JIT, memory bandwidth, or native library | Benchmark identical workload on target |
+| Agent fails to attach | Incompatible agent binary or missing permission | Update agent and check vendor support |
+| Rollback fails | Rollback image/JDK exists only for old architecture | Prepare 64-bit rollback runtime before rollout |
 
-## 15. Ma trận kiểm thử nghiệm thu
+## 15. Acceptance Test Matrix
 
-| Mã | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| U1 | Xác định architecture của OS | Phân biệt x86, x64 và AArch64 |
-| U2 | Kiểm tra binary Java bằng file hoặc công cụ tương ứng | Xác nhận bitness/architecture của runtime |
-| U3 | Kiểm tra java -XshowSettings:properties -version | Ghi nhận vendor, version, OS và architecture |
-| U4 | Kiểm tra JDK vendor support matrix | Target nằm trong phạm vi hỗ trợ |
-| U5 | Build ứng dụng thuần Java | JAR chạy trên các JVM target tương thích |
-| U6 | Quét dependency tìm native binary | Không còn native library sai architecture |
-| U7 | Load JNI/JNA/FFM trên x64 | Native calls hoạt động |
-| U8 | Load JNI/JNA/FFM trên AArch64 nếu target hỗ trợ | Native calls hoạt động trên ARM64 |
-| U9 | Tạo jlink image cho target | Runtime image chạy trên đúng target |
-| U10 | Build container linux/amd64 | Image chạy trên node amd64 |
-| U11 | Build container linux/arm64 | Image chạy trên node arm64 |
-| U12 | Kiểm tra multi-platform manifest | Registry có đúng platform variants |
-| U13 | Chạy integration/E2E tests | Nghiệp vụ và dữ liệu đúng |
-| U14 | Benchmark heap/RSS/CPU/latency | Đạt capacity budget và SLO |
-| U15 | Kiểm tra agent, monitoring, diagnostics | Công cụ vận hành tương thích |
-| U16 | Canary rollout | Không vượt guardrail |
-| U17 | Rollback trên target 64-bit | Runtime cũ khởi động và SLO phục hồi |
-| U18 | Diễn tập restore/DR | Có thể khôi phục trên runtime target được hỗ trợ |
+| U1 | Identify OS architecture | Distinguishes x86, x64, and AArch64 |
+| U2 | Inspect Java binary with `file` or matching tool | Confirms runtime bitness/architecture |
+| U3 | Run `java -XshowSettings:properties -version` | Records vendor, version, OS, and architecture |
+| U4 | Check JDK vendor support matrix | Target is within supported scope |
+| U5 | Build pure-Java application | JAR runs on compatible target JVMs |
+| U6 | Scan dependencies for native binaries | No wrong-architecture native libraries remain |
+| U7 | Load JNI/JNA/FFM on x64 | Native calls succeed |
+| U8 | Load JNI/JNA/FFM on AArch64 if target supported | Native calls succeed on ARM64 |
+| U9 | Build `jlink` image for target | Runtime image runs on exact target |
+| U10 | Build `linux/amd64` container | Image runs on amd64 nodes |
+| U11 | Build `linux/arm64` container | Image runs on arm64 nodes |
+| U12 | Inspect multi-platform manifest | Registry holds expected platform variants |
+| U13 | Run integration/E2E tests | Business logic and data are correct |
+| U14 | Benchmark heap/RSS/CPU/latency | Meets capacity budget and SLOs |
+| U15 | Check agents, monitoring, diagnostics | Operational tooling is compatible |
+| U16 | Canary rollout | No guardrail breaches |
+| U17 | Rollback on 64-bit target | Previous runtime starts and SLOs recover |
+| U18 | Rehearse restore/DR | Recovery succeeds on supported target runtime |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Practical Exercise
 
-Một dịch vụ nội bộ đang chạy trên Linux x86 32-bit với JDK cũ. Ứng dụng sử dụng JAR thuần Java, một thư viện JNI để xử lý nén dữ liệu và một APM native agent. Hạ tầng mới có thể cung cấp Linux x86-64 hoặc Linux AArch64.
+An internal service runs on 32-bit x86 Linux with an older JDK. The application uses a pure-Java JAR, a JNI library for data compression, and a native APM agent. New infrastructure can provision Linux x86-64 or Linux AArch64.
 
-Thực hiện:
+Execute:
 
-1. Ghi lại OS version, CPU architecture, process bitness và JDK vendor/version hiện tại.
-2. Kiểm tra JDK 25/27 runtime availability theo vendor cho Linux x64 và AArch64.
-3. Lập inventory tất cả .so, JNI/JNA/FFM và native agents.
-4. Xác nhận nhà cung cấp thư viện nén và APM agent có binary 64-bit cho cả hai target hay không.
-5. Build lại native library nếu source và toolchain cho phép.
-6. Build ứng dụng JAR và kiểm tra phần code Java thuần không chứa giả định 32-bit.
-7. Tạo runtime image hoặc container image cho từng target.
-8. Chạy integration tests và benchmark trên x64; lặp lại trên AArch64 nếu chọn target đó.
-9. So sánh CPU, RSS, throughput và p99 latency.
-10. Tạo multi-platform manifest nếu triển khai cả hai kiến trúc.
-11. Diễn tập canary và rollback về runtime 64-bit trước đó.
-12. Ghi quyết định target cuối cùng cùng lý do loại bỏ các target không có vendor support.
+1. Record OS version, CPU architecture, process bitness, and current JDK vendor/version.
+2. Check JDK 25/27 runtime availability by vendor for Linux x64 and AArch64.
+3. Inventory all `.so` files, JNI/JNA/FFM, and native agents.
+4. Confirm whether the compression library and APM agent vendors ship 64-bit binaries for both targets.
+5. Rebuild the native library if source and toolchain permit.
+6. Build the application JAR and verify pure-Java code contains no 32-bit assumptions.
+7. Build runtime images or container images for each target.
+8. Run integration tests and benchmarks on x64; repeat on AArch64 if evaluating that target.
+9. Compare CPU, RSS, throughput, and p99 latency.
+10. Create a multi-platform manifest if deploying both architectures.
+11. Rehearse canary and rollback to the previous 64-bit runtime.
+12. Document the final target decision along with reasons for excluding unsupported targets.
 
-**Sản phẩm nghiệm thu:** inventory OS/JDK/CPU, bảng target runtime availability, danh sách native dependencies, Docker/jlink artifacts theo target, kết quả test/benchmark và runbook rollout/rollback.
+**Acceptance deliverables:** OS/JDK/CPU inventory, target runtime availability table, native dependencies list, per-target Docker/`jlink` artifacts, test/benchmark results, and rollout/rollback runbook.
 
-## 17. Checklist trước khi nâng cấp
+## 17. Pre-Upgrade Checklist
 
-- Xác định đúng hệ thống đang là x86 32-bit hay x86-64.
-- Nhớ Windows x86 32-bit port bị loại bỏ trong JDK 24; Linux x86 32-bit trong JDK 25.
-- Không nhầm thay đổi x86 32-bit với việc mọi kiến trúc 32-bit đều bị loại bỏ.
-- Không giả định mọi vendor có cùng OS/architecture matrix.
-- Xác nhận OS 64-bit và CPU target được hỗ trợ.
-- Kiểm tra JDK vendor, update release, certification và support lifecycle.
-- Kiểm tra JNI/JNA/FFM, native agents, JavaFX và native helpers.
-- Kiểm tra kiến trúc của từng .so, .dll, .dylib.
-- Phân biệt JAR portable với JVM/runtime image/native binary.
-- Không dùng --release như tùy chọn chọn CPU architecture.
-- Tạo jlink/native image/container riêng theo target platform.
-- Xác minh multi-platform image manifest và base image variants.
-- Benchmark lại heap, RSS, CPU, throughput và tail latency.
-- Kiểm thử diagnostics, monitoring, backup và restore.
-- Có rollback runtime 64-bit đã kiểm thử trước khi chuyển production.
+- Verified accurately whether the system is 32-bit x86 or x86-64.
+- Remembered the Windows 32-bit x86 port was removed in JDK 24; Linux 32-bit x86 in JDK 25.
+- Did not confuse 32-bit x86 removal with removing all 32-bit architectures.
+- Did not assume every vendor shares the same OS/architecture matrix.
+- Confirmed 64-bit OS and target CPU are supported.
+- Checked JDK vendor, update release, certification, and support lifecycle.
+- Checked JNI/JNA/FFM, native agents, JavaFX, and native helpers.
+- Verified architectures of every `.so`, `.dll`, and `.dylib`.
+- Distinguished portable JARs from JVMs/runtime images/native binaries.
+- Did not treat `--release` as a CPU architecture selector.
+- Built `jlink`/native images/containers separately per target platform.
+- Verified multi-platform image manifests and base image variants.
+- Re-benchmarked heap, RSS, CPU, throughput, and tail latency.
+- Tested diagnostics, monitoring, backup, and restore.
+- Prepared a tested 64-bit rollback runtime before cutting over production.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 449 — Deprecate the Windows 32-bit x86 Port for Removal](https://openjdk.org/jeps/449): mốc deprecate Windows x86 32-bit trong JDK 21.
-- [JEP 479 — Remove the Windows 32-bit x86 Port](https://openjdk.org/jeps/479): loại bỏ cổng Windows x86 32-bit trong JDK 24.
-- [JEP 501 — Deprecate the 32-bit x86 Port for Removal](https://openjdk.org/jeps/501): mốc deprecate Linux x86 32-bit trong JDK 24.
-- [JEP 503 — Remove the 32-bit x86 Port](https://openjdk.org/jeps/503): loại bỏ cổng x86 32-bit còn lại trong JDK 25.
-- [Inside.java — What's New in JDK 25](https://inside.java/2025/10/17/new-in-jdk-25-2-mins/): tóm tắt việc loại bỏ cổng 32-bit x86 trong JDK 25.
-- [Eclipse Temurin 25 — Deprecated and Unsupported Capabilities](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_eclipse_temurin_25/openjdk-temurin25-deprecated-unsupported-features): xác nhận trạng thái Windows/Linux 32-bit x86 và ghi chú về Zero port.
-- [Oracle JDK 25 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk25certconfig.html): ma trận OS/CPU được Oracle chứng nhận cho JDK 25.
-- [Oracle JDK 27 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk27certconfig.html): ma trận OS/CPU được Oracle chứng nhận cho JDK 27; chỉ JVM 64-bit được chứng nhận.
-- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/): binary packages và target architectures đang được Oracle cung cấp cho JDK 25/27.
-- [Oracle JDK Script-Friendly URLs](https://www.oracle.com/apac/java/technologies/jdk-script-friendly-urls/): tên OS/architecture trong URL phân phối JDK và cách xác minh checksum.
-- [Oracle JDK 25 — Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html): quy trình kiểm tra ứng dụng, dependency, compile và jdeps khi nâng cấp.
-- [Oracle JDK 26 — jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): cách tạo custom runtime image từ module và dependency.
-- [Docker — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): xây dựng image cho linux/amd64, linux/arm64, native builders và emulation.
-- [Oracle JDK 25 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): các lưu ý khi ứng dụng sử dụng JNI và native access.
+- [JEP 449 — Deprecate the Windows 32-bit x86 Port for Removal](https://openjdk.org/jeps/449): deprecation milestone for Windows 32-bit x86 in JDK 21.
+- [JEP 479 — Remove the Windows 32-bit x86 Port](https://openjdk.org/jeps/479): removal of Windows 32-bit x86 port in JDK 24.
+- [JEP 501 — Deprecate the 32-bit x86 Port for Removal](https://openjdk.org/jeps/501): deprecation milestone for Linux 32-bit x86 in JDK 24.
+- [JEP 503 — Remove the 32-bit x86 Port](https://openjdk.org/jeps/503): removal of remaining 32-bit x86 port in JDK 25.
+- [Inside.java — What's New in JDK 25](https://inside.java/2025/10/17/new-in-jdk-25-2-mins/): summary of 32-bit x86 port removal in JDK 25.
+- [Eclipse Temurin 25 — Deprecated and Unsupported Capabilities](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_eclipse_temurin_25/openjdk-temurin25-deprecated-unsupported-features): confirms status of Windows/Linux 32-bit x86 and notes on the Zero port.
+- [Oracle JDK 25 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk25certconfig.html): Oracle-certified OS/CPU matrix for JDK 25.
+- [Oracle JDK 27 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk27certconfig.html): Oracle-certified OS/CPU matrix for JDK 27; only 64-bit JVMs are certified.
+- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/): binary packages and target architectures offered by Oracle for JDK 25/27.
+- [Oracle JDK Script-Friendly URLs](https://www.oracle.com/apac/java/technologies/jdk-script-friendly-urls/): OS/architecture naming in JDK distribution URLs and checksum verification.
+- [Oracle JDK 25 — Preparing for Migration](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html): process for checking applications, dependencies, compilation, and `jdeps` during upgrade.
+- [Oracle JDK 26 — jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): building custom runtime images from modules and dependencies.
+- [Docker — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): building images for `linux/amd64`, `linux/arm64`, native builders, and emulation.
+- [Oracle JDK 25 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): considerations when applications use JNI and native access.

@@ -1,92 +1,92 @@
-# Files.readString() và Files.writeString(): UTF-8 đã là hợp đồng của overload không truyền charset
+# Files.readString() and Files.writeString(): UTF-8 Is Already the Contract of No-Charset Overloads
 
-## 1. API tiện lợi cho file văn bản và điểm dễ nhầm về UTF-8
+## 1. Convenience APIs for Text Files and a Common Misunderstanding About UTF-8
 
-`Files.readString()` và `Files.writeString()` là các phương thức của `java.nio.file.Files`, được bổ sung từ **Java 11**. Chúng giúp đọc toàn bộ nội dung file vào một `String` hoặc ghi một `CharSequence` ra file bằng một lời gọi.
+`Files.readString()` and `Files.writeString()` are methods on `java.nio.file.Files`, added in **Java 11**. They read an entire file's contents into a `String` or write a `CharSequence` to a file in a single call.
 
-Điểm quan trọng của bài học Java 18 này là: **overload không truyền `Charset` của hai phương thức đã quy định UTF-8 trong hợp đồng API**. Ví dụ:
+The key takeaway of this Java 18 lesson is: **the overloads of these two methods that do not take a `Charset` already specify UTF-8 in their API contract**. For example:
 
-```java
+````java
 String text = Files.readString(Path.of("notes.txt"));
 Files.writeString(Path.of("notes.txt"), "Xin chào");
-```
+````
 
-Hai lời gọi trên dùng UTF-8 ngay cả khi `Charset.defaultCharset()` của JVM có giá trị khác. Điều này đã đúng từ Java 11, trước khi Java 18 đưa UTF-8 thành default charset thông thường theo JEP 400.
+These two calls use UTF-8 even if the JVM's `Charset.defaultCharset()` has another value. This has been true since Java 11, before Java 18 made UTF-8 the standard default charset under JEP 400.
 
-Vì thế, có hai khái niệm cần tách biệt:
+Therefore, two concepts must be kept separate:
 
-- **Default charset của JVM:** giá trị trả về bởi `Charset.defaultCharset()`, áp dụng cho các API thật sự quy định sử dụng charset mặc định.
-- **UTF-8 trong hợp đồng của `Files.readString`/`writeString`:** lựa chọn cố định của overload không truyền charset, không lấy theo default charset của JVM.
+- **JVM default charset:** the value returned by `Charset.defaultCharset()`, applicable to APIs that actually specify using the default charset.
+- **UTF-8 in the contract of `Files.readString`/`writeString`:** the fixed choice of the no-charset overloads, not taken from the JVM's default charset.
 
-Sau bài này, bạn có thể chọn đúng overload, đọc và ghi UTF-8 ổn định, dùng charset khác khi định dạng file yêu cầu, kiểm soát chế độ ghi đè/append, xử lý lỗi và biết khi nào nên dùng API streaming.
+After this lesson, you will be able to select the right overload, read and write UTF-8 reliably, use another charset when required by a file format, control overwrite/append modes, handle errors, and know when to use streaming APIs.
 
-## 2. Các overload và charset được chọn
+## 2. The Overloads and Selected Charsets
 
-Hai phương thức có các overload chính sau:
+The two methods have the following main overloads:
 
-| API | Cách gọi | Charset |
+| API | Call | Charset |
 | --- | --- | --- |
-| Đọc toàn bộ file | `Files.readString(path)` | UTF-8 theo hợp đồng API |
-| Đọc toàn bộ file | `Files.readString(path, charset)` | Charset truyền vào |
-| Ghi nội dung | `Files.writeString(path, text, options...)` | UTF-8 theo hợp đồng API |
-| Ghi nội dung | `Files.writeString(path, text, charset, options...)` | Charset truyền vào |
+| Read entire file | `Files.readString(path)` | UTF-8 per API contract |
+| Read entire file | `Files.readString(path, charset)` | Passed-in charset |
+| Write content | `Files.writeString(path, text, options...)` | UTF-8 per API contract |
+| Write content | `Files.writeString(path, text, charset, options...)` | Passed-in charset |
 
-Các overload này có từ Java 11 và tiếp tục được hỗ trợ trên các JDK hiện đại. Khi không truyền charset, API hoạt động tương đương với việc truyền `StandardCharsets.UTF_8`:
+These overloads have existed since Java 11 and continue to be supported on modern JDKs. When no charset is passed, the API behaves identically to passing `StandardCharsets.UTF_8`:
 
-```java
+````java
 String a = Files.readString(path);
 String b = Files.readString(path, StandardCharsets.UTF_8);
 
-// Hai cách đọc có cùng hợp đồng charset UTF-8.
-```
+// Both reads share the same UTF-8 charset contract.
+````
 
-```java
+````java
 Files.writeString(path, content);
 Files.writeString(path, content, StandardCharsets.UTF_8);
 
-// Hai cách ghi có cùng hợp đồng charset UTF-8.
-```
+// Both writes share the same UTF-8 charset contract.
+````
 
-Overload có `Charset` tồn tại để làm rõ định dạng khi file không dùng UTF-8. Ví dụ, nếu một hệ thống cũ quy định file ISO-8859-1, hãy truyền `StandardCharsets.ISO_8859_1` thay vì cố thay đổi default charset toàn JVM.
+The `Charset` overloads exist to state the format explicitly when the file does not use UTF-8. For example, if a legacy system specifies an ISO-8859-1 file, pass `StandardCharsets.ISO_8859_1` instead of trying to change the JVM-wide default charset.
 
-## 3. Vì sao đây không phải là hệ quả của JEP 400?
+## 3. Why Is This Not a Consequence of JEP 400?
 
-JEP 400 — UTF-8 by Default — có hiệu lực từ Java 18 và đặt UTF-8 làm default charset trong cấu hình thông thường của Java SE. Thay đổi đó ảnh hưởng đến các API dựa trên default charset.
+JEP 400 — UTF-8 by Default — took effect in Java 18 and set UTF-8 as the default charset in standard Java SE configurations. That change affects APIs that rely on the default charset.
 
-`Files.readString(path)` và `Files.writeString(path, text)` lại có hợp đồng UTF-8 riêng từ Java 11. Chúng không cần chờ JEP 400 để có hành vi UTF-8.
+`Files.readString(path)` and `Files.writeString(path, text)` have had their own UTF-8 contract since Java 11. They did not have to wait for JEP 400 to have UTF-8 behavior.
 
-Có thể kiểm tra hai giá trị độc lập:
+You can inspect the two independent values:
 
-```java
+````java
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 System.out.println(Charset.defaultCharset());
 System.out.println(StandardCharsets.UTF_8);
-```
+````
 
-Trên cấu hình thông thường của JDK 18+, dòng đầu thường in `UTF-8`. Tuy nhiên, điều đó không có nghĩa mọi API không nhận tham số charset đều dùng UTF-8. Một API có thể dùng default charset, API khác có thể quy định UTF-8, và một API khác có thể yêu cầu charset từ cấu hình hoặc giao thức.
+In a standard JDK 18+ configuration, the first line usually prints `UTF-8`. However, that does not mean every API without a charset parameter uses UTF-8. One API may use the default charset, another may mandate UTF-8, and another may require a charset from configuration or a protocol.
 
-### So sánh hành vi
+### Behavior Comparison
 
-| Lời gọi | Charset |
+| Call | Charset |
 | --- | --- |
-| `Files.readString(path)` | UTF-8 cố định theo hợp đồng |
-| `Files.readString(path, charset)` | `charset` được truyền |
-| `Files.writeString(path, text)` | UTF-8 cố định theo hợp đồng |
-| `Files.writeString(path, text, charset)` | `charset` được truyền |
+| `Files.readString(path)` | Fixed UTF-8 per contract |
+| `Files.readString(path, charset)` | Passed `charset` |
+| `Files.writeString(path, text)` | Fixed UTF-8 per contract |
+| `Files.writeString(path, text, charset)` | Passed `charset` |
 | `new String(bytes)` | `Charset.defaultCharset()` |
 | `text.getBytes()` | `Charset.defaultCharset()` |
 | `new InputStreamReader(input)` | `Charset.defaultCharset()` |
-| `new OutputStreamWriter(output)` | Thông thường là default charset; có ngoại lệ với `PrintStream` |
+| `new OutputStreamWriter(output)` | Usually default charset; exception for `PrintStream` |
 
-Vì vậy, không nên suy luận charset của một API chỉ từ việc overload có hoặc không có tham số `Charset`. Hãy đọc Javadoc của đúng phương thức.
+Therefore, do not infer an API's charset solely from whether an overload takes a `Charset` parameter. Read the Javadoc of the exact method.
 
-## 4. Đọc file với `Files.readString()`
+## 4. Reading Files with `Files.readString()`
 
-### 4.1. Đọc UTF-8 bằng overload mặc định
+### 4.1. Reading UTF-8 Using the Default Overload
 
-```java
+````java
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -97,16 +97,16 @@ try {
     String content = Files.readString(config);
     System.out.println(content);
 } catch (IOException e) {
-    // Xử lý lỗi đọc file hoặc dữ liệu UTF-8 không hợp lệ.
-    throw new IllegalStateException("Không đọc được config", e);
+    // Handle file read errors or invalid UTF-8 data.
+    throw new IllegalStateException("Cannot read config", e);
 }
-```
+````
 
-Không cần tự tạo `FileReader`, `InputStreamReader` hay `BufferedReader` khi chỉ cần lấy toàn bộ nội dung của một file vừa phải. `Files.readString` tự quản lý việc mở và đóng file trong quá trình đọc.
+There is no need to manually create a `FileReader`, `InputStreamReader`, or `BufferedReader` when you only need the entire content of a moderately sized file. `Files.readString` automatically manages opening and closing the file during the read.
 
-### 4.2. Đọc với charset cụ thể
+### 4.2. Reading with a Specific Charset
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -116,29 +116,29 @@ Path legacyFile = Path.of("legacy-export.txt");
 String content = Files.readString(
         legacyFile,
         StandardCharsets.ISO_8859_1);
-```
+````
 
-Chỉ dùng charset đã được quy định bởi định dạng file hoặc hệ thống tạo file. Không tự chọn ISO-8859-1, Windows-1252 hay charset khác chỉ vì nó làm cho một vài ký tự hiển thị “có vẻ đúng”.
+Only use a charset specified by the file format or the producing system. Do not arbitrarily choose ISO-8859-1, Windows-1252, or another charset just because it makes a few characters look "seemingly right."
 
-### 4.3. `readString` giữ nguyên nội dung dòng
+### 4.3. `readString` Preserves Line Content
 
-`Files.readString` đọc toàn bộ nội dung, bao gồm các ký tự xuống dòng ở giữa và ở cuối file. Ví dụ file có nội dung byte UTF-8 tương ứng với:
+`Files.readString` reads the entire content, including line-ending characters in the middle and at the end of the file. For example, if a file has UTF-8 bytes corresponding to:
 
-```text
-dòng một\r\n
-dòng hai\n
-dòng ba
-```
+````text
+line one\r\n
+line two\n
+line three
+````
 
-Chuỗi kết quả vẫn chứa `\r\n` giữa dòng một và dòng hai, `\n` giữa dòng hai và dòng ba, và không tự thêm newline vào cuối.
+The resulting string still contains `\r\n` between line one and line two, `\n` between line two and line three, and does not add a trailing newline.
 
-Điều này khác `BufferedReader.readLine()` hoặc `Files.readAllLines()`, vốn tách dòng và không trả lại dấu kết thúc dòng trong từng phần tử. Nếu cần giữ nguyên newline để so sánh, phân tích cú pháp hoặc ghi lại, `readString` là lựa chọn thuận tiện.
+This differs from `BufferedReader.readLine()` or `Files.readAllLines()`, which split lines and omit line terminators from each element. If you need to preserve newlines for comparison, parsing, or rewriting, `readString` is a convenient choice.
 
-## 5. Ghi file với `Files.writeString()`
+## 5. Writing Files with `Files.writeString()`
 
-### 5.1. Ghi UTF-8 theo hợp đồng API
+### 5.1. Writing UTF-8 per API Contract
 
-```java
+````java
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -149,17 +149,17 @@ String content = "Báo cáo\nTiếng Việt có dấu 🌍\n";
 try {
     Files.writeString(report, content);
 } catch (IOException e) {
-    throw new IllegalStateException("Không ghi được báo cáo", e);
+    throw new IllegalStateException("Cannot write report", e);
 }
-```
+````
 
-Overload không truyền charset mã hóa nội dung bằng UTF-8. Nội dung được ghi đúng như chuỗi cung cấp, bao gồm cả các ký tự xuống dòng đã có trong chuỗi.
+The overload without a charset encodes the content in UTF-8. The content is written exactly as provided in the string, including any line-ending characters already inside the string.
 
-`Files.writeString` **không tự thêm newline** sau nội dung. Nếu muốn file kết thúc bằng dấu xuống dòng, hãy thêm `\n`, `\r\n` hoặc `System.lineSeparator()` tùy hợp đồng định dạng.
+`Files.writeString` **does not automatically add a newline** after the content. If the file should end with a newline, add `\n`, `\r\n`, or `System.lineSeparator()` depending on the format contract.
 
-### 5.2. Ghi bằng charset khác
+### 5.2. Writing with Another Charset
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -170,29 +170,29 @@ Files.writeString(
         export,
         "café",
         StandardCharsets.ISO_8859_1);
-```
+````
 
-Nếu charset đích không thể biểu diễn nội dung, API báo `IOException` do lỗi mã hóa. Ví dụ, ISO-8859-1 không biểu diễn được ký tự `🌍`. Không nên âm thầm đổi charset để ghi được dữ liệu nếu điều đó phá vỡ hợp đồng với hệ thống nhận.
+If the target charset cannot represent the content, the API throws `IOException` due to an encoding error. For instance, ISO-8859-1 cannot represent `🌍`. Do not silently change the charset just to get the data written if doing so breaks the contract with the receiving system.
 
-## 6. Chế độ mở file: ghi đè hay append?
+## 6. File Open Mode: Overwrite or Append?
 
-`Files.writeString` nhận các `OpenOption` ở tham số cuối. Khi **không truyền option**, hành vi mặc định tương đương:
+`Files.writeString` accepts `OpenOption`s as its trailing parameters. When **no options are passed**, the default behavior is equivalent to:
 
-- `CREATE`: tạo file nếu chưa tồn tại.
-- `TRUNCATE_EXISTING`: nếu file đã tồn tại, cắt nội dung về 0 byte trước khi ghi.
-- `WRITE`: mở file để ghi.
+- `CREATE`: create the file if it does not exist.
+- `TRUNCATE_EXISTING`: if the file already exists, truncate its content to 0 bytes before writing.
+- `WRITE`: open the file for writing.
 
-Do đó, lời gọi:
+Therefore, the call:
 
-```java
+````java
 Files.writeString(path, "Nội dung mới");
-```
+````
 
-thường có nghĩa là tạo file mới hoặc **thay toàn bộ nội dung** file hiện có. Đây không phải append.
+typically means creating a new file or **replacing the entire content** of an existing file. It is not append.
 
-### 6.1. Append nội dung UTF-8
+### 6.1. Appending UTF-8 Content
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -205,53 +205,53 @@ Files.writeString(
         "Sự kiện mới\n",
         StandardOpenOption.CREATE,
         StandardOpenOption.APPEND);
-```
+````
 
-Overload không charset vẫn dùng UTF-8. `CREATE` cho phép tạo file nếu chưa có; `APPEND` ghi nội dung ở cuối file. Nếu cần charset khác, thêm đối số `Charset` trước các `OpenOption`:
+The no-charset overload still uses UTF-8. `CREATE` allows creating the file if absent; `APPEND` writes content at the end of the file. If another charset is needed, add the `Charset` argument before the `OpenOption`s:
 
-```java
+````java
 Files.writeString(
         log,
         "Sự kiện cũ\n",
         StandardCharsets.ISO_8859_1,
         StandardOpenOption.CREATE,
         StandardOpenOption.APPEND);
-```
+````
 
-Không trộn charset khi append vào cùng file. Nếu phần đầu file là UTF-8 thì nội dung nối thêm cũng phải theo UTF-8; nếu file đang dùng charset khác, tiếp tục dùng đúng charset đó hoặc chuyển đổi toàn bộ file một cách có kiểm soát.
+Do not mix charsets when appending to the same file. If the beginning of the file is UTF-8, appended content must also be UTF-8; if the file uses another charset, continue using that exact charset or transcode the entire file in a controlled manner.
 
-### 6.2. Append không tự thêm dấu phân cách
+### 6.2. Append Does Not Automatically Add Delimiters
 
-`APPEND` chỉ xác định vị trí ghi ở cuối file. Nếu nội dung cũ không kết thúc bằng newline, phần mới có thể dính liền:
+`APPEND` only specifies writing at the end of the file. If the old content does not end with a newline, new content may stick right next to it:
 
-```java
-// Nếu file cũ kết thúc bằng "old" không có newline,
-// kết quả có thể là "oldnew".
+````java
+// If the old file ends with "old" without a newline,
+// the result may become "oldnew".
 Files.writeString(
         log,
         "new",
         StandardOpenOption.CREATE,
         StandardOpenOption.APPEND);
-```
+````
 
-Ứng dụng cần tự quản lý dấu phân cách record, ví dụ `"\n"` hoặc `System.lineSeparator()`, theo định dạng thực tế.
+The application must manage record delimiters itself, such as `"\n"` or `System.lineSeparator()`, according to the actual format.
 
-### 6.3. Kết hợp option hợp lệ
+### 6.3. Valid Option Combinations
 
-| Mục tiêu | Options thường dùng |
+| Goal | Common Options |
 | --- | --- |
-| Tạo mới hoặc ghi đè file | Không truyền options |
-| Append, tạo nếu chưa có | `CREATE`, `APPEND` |
-| Chỉ ghi nếu file chưa tồn tại | `CREATE_NEW` |
-| Ghi vào file đã tồn tại, không tạo mới | `WRITE`, `TRUNCATE_EXISTING` |
+| Create new or overwrite file | Pass no options |
+| Append, create if absent | `CREATE`, `APPEND` |
+| Write only if file does not yet exist | `CREATE_NEW` |
+| Write to an existing file, do not create new | `WRITE`, `TRUNCATE_EXISTING` |
 
-`APPEND` không được kết hợp với `TRUNCATE_EXISTING`. Nếu truyền tổ hợp option không hợp lệ, API ném `IllegalArgumentException`. Khi chỉ định options, hãy chủ động hiểu tác dụng của từng option thay vì nghĩ rằng API tự bổ sung toàn bộ mặc định.
+`APPEND` cannot be combined with `TRUNCATE_EXISTING`. Passing an invalid option combination throws `IllegalArgumentException`. When specifying options, deliberately understand each option's effect instead of assuming the API automatically supplies all defaults.
 
-## 7. Đọc và ghi trong một chương trình hoàn chỉnh
+## 7. Reading and Writing in a Complete Program
 
-Ví dụ sau tạo file tạm, ghi UTF-8, nối thêm một dòng, đọc lại bằng overload mặc định và xác nhận nội dung. Ví dụ sử dụng `Path.of`, `Files.readString` và `Files.writeString`, đều có từ Java 11.
+The following example creates a temporary file, writes UTF-8, appends a line, reads it back using the default overload, and verifies the content. It uses `Path.of`, `Files.readString`, and `Files.writeString`, all available since Java 11.
 
-```java
+````java
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -261,22 +261,22 @@ public class FilesStringDemo {
         Path file = Files.createTempFile("files-string-", ".txt");
 
         try {
-            // Tạo nội dung đầu tiên; mặc định UTF-8 và ghi đè.
+            // Write initial content; defaults to UTF-8 and overwrite.
             Files.writeString(file, "Cà phê\n");
 
-            // Append thêm nội dung; vẫn UTF-8 theo hợp đồng overload.
+            // Append more content; still UTF-8 per overload contract.
             Files.writeString(
                     file,
                     "Tiếng Việt 🌍\n",
                     StandardOpenOption.CREATE,
                     StandardOpenOption.APPEND);
 
-            // Đọc toàn bộ nội dung bằng UTF-8 theo hợp đồng.
+            // Read entire content using UTF-8 per contract.
             String actual = Files.readString(file);
             String expected = "Cà phê\nTiếng Việt 🌍\n";
 
             if (!expected.equals(actual)) {
-                throw new AssertionError("Nội dung đọc lại không khớp");
+                throw new AssertionError("Read-back content does not match");
             }
 
             System.out.println(actual);
@@ -286,28 +286,28 @@ public class FilesStringDemo {
         }
     }
 }
-```
+````
 
-Để kiểm tra byte thực tế, có thể đọc byte file và in hex:
+To inspect the actual bytes, you can read the file's bytes and print hex:
 
-```java
+````java
 import java.util.HexFormat;
 
 byte[] bytes = Files.readAllBytes(file);
 System.out.println(HexFormat.of().formatHex(bytes));
-```
+````
 
-`HexFormat` có từ Java 17. Kiểm tra byte hữu ích khi cần xác minh file tuân theo hợp đồng UTF-8 thay vì chỉ nhìn chữ hiển thị trên terminal, nơi encoding của console có thể có quy tắc riêng.
+`HexFormat` has been available since Java 17. Inspecting bytes is useful when verifying that a file adheres to the UTF-8 contract rather than just looking at characters displayed in a terminal, where console encoding may follow separate rules.
 
-## 8. Xử lý dữ liệu sai định dạng và lỗi I/O
+## 8. Handling Malformed Data and I/O Errors
 
-### 8.1. Byte đầu vào không phải UTF-8 hợp lệ
+### 8.1. Input Bytes Are Not Valid UTF-8
 
-`Files.readString(path)` dùng UTF-8 và ném `IOException` nếu gặp chuỗi byte malformed hoặc unmappable. Nó không âm thầm đoán charset khác và không thay byte lỗi bằng một ký tự hiển thị tùy ý.
+`Files.readString(path)` uses UTF-8 and throws `IOException` if it encounters malformed or unmappable byte sequences. It does not silently guess another charset and does not replace invalid bytes with an arbitrary display character.
 
-Ví dụ một byte `E9` đứng riêng không phải một chuỗi UTF-8 hợp lệ:
+For example, a standalone byte `E9` is not a valid UTF-8 sequence:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -317,28 +317,28 @@ Path file = Path.of("invalid-utf8.bin");
 try {
     String text = Files.readString(file);
 } catch (java.io.IOException e) {
-    // Có thể là lỗi I/O hoặc byte không hợp lệ theo UTF-8.
-    System.err.println("Không thể đọc nội dung theo UTF-8: " + e);
+    // May be an I/O error or invalid UTF-8 bytes.
+    System.err.println("Cannot read content as UTF-8: " + e);
 }
-```
+````
 
-Nếu file thực sự được tạo bằng ISO-8859-1, dùng overload có charset:
+If the file was actually created in ISO-8859-1, use the charset overload:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 
 String text = Files.readString(
         file,
         StandardCharsets.ISO_8859_1);
-```
+````
 
-Việc chọn charset phải dựa trên hợp đồng hoặc metadata đáng tin cậy, không dựa trên thử lần lượt nhiều charset đến khi kết quả trông hợp lý.
+Charset selection must rely on a contract or trustworthy metadata, not on trying multiple charsets until the output looks plausible.
 
-### 8.2. Ký tự không thể mã hóa khi ghi
+### 8.2. Unencodable Characters When Writing
 
-Khi gọi overload có charset, nếu nội dung không thể mã hóa theo charset đó, `Files.writeString` ném `IOException`. Ví dụ:
+When calling the overload with a charset, if the content cannot be encoded in that charset, `Files.writeString` throws `IOException`. For example:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -347,37 +347,37 @@ Files.writeString(
         Path.of("ascii.txt"),
         "Tiếng Việt",
         StandardCharsets.US_ASCII);
-```
+````
 
-US-ASCII không biểu diễn được các ký tự tiếng Việt. Hãy chọn encoding đúng theo hệ thống nhận, hoặc từ chối dữ liệu nếu hợp đồng không cho phép thay thế ký tự.
+US-ASCII cannot represent Vietnamese characters. Choose the right encoding per the receiving system, or reject the data if the contract forbids character replacement.
 
-### 8.3. Lỗi I/O có thể xảy ra sau khi file đã bị tạo hoặc cắt ngắn
+### 8.3. I/O Errors Can Occur After a File Has Been Created or Truncated
 
-`Files.writeString` đảm bảo đóng file sau khi ghi xong hoặc khi lỗi xảy ra, nhưng không phải transaction. Nếu đang ghi đè một file đã tồn tại, lỗi có thể xảy ra sau khi file bị cắt ngắn hoặc sau khi một phần dữ liệu đã được ghi.
+`Files.writeString` guarantees closing the file after writing finishes or when an error occurs, but it is not a transaction. When overwriting an existing file, an error may occur after the file has already been truncated or partially written.
 
-Với cấu hình hoặc dữ liệu quan trọng, cân nhắc quy trình an toàn hơn:
+For important configurations or data, consider a safer workflow:
 
-1. Ghi nội dung hoàn chỉnh vào file tạm trong cùng hệ thống file.
-2. Đóng file và kiểm tra nội dung.
-3. Di chuyển file tạm sang vị trí đích bằng `Files.move`, yêu cầu `ATOMIC_MOVE` nếu hệ thống file hỗ trợ và nghiệp vụ cần thay thế nguyên tử.
-4. Xử lý trường hợp atomic move không được hỗ trợ hoặc file đích không thể thay thế theo chính sách của nền tảng.
+1. Write the complete content to a temporary file on the same filesystem.
+2. Close the file and verify its content.
+3. Move the temporary file to the target location using `Files.move`, requesting `ATOMIC_MOVE` if the filesystem supports it and the business logic needs atomic replacement.
+4. Handle cases where atomic move is unsupported or the target file cannot be replaced under platform policies.
 
-Đừng coi một lần gọi `writeString` là giao dịch nguyên tử hoặc bảo đảm dữ liệu đã được đồng bộ vật lý xuống thiết bị lưu trữ.
+Do not treat a single `writeString` call as an atomic transaction or a guarantee that data has been physically synced to storage media.
 
-## 9. Khi nào không nên dùng `readString`/`writeString`?
+## 9. When Should You Not Use `readString`/`writeString`?
 
-Hai API này rất tiện khi toàn bộ nội dung phù hợp để nằm trong một `String`. Tuy nhiên, `readString` đọc **toàn bộ file vào bộ nhớ**. Javadoc nêu rõ phương thức không dành cho file rất lớn; file cực lớn có thể gây `OutOfMemoryError`, ví dụ vượt quá khoảng 2 GB.
+These two APIs are very convenient when the entire content fits comfortably in a single `String`. However, `readString` reads **the entire file into memory**. The Javadoc explicitly states the method is not intended for very large files; extremely large files can cause `OutOfMemoryError`, for example exceeding around 2 GB.
 
-Dùng API streaming nếu:
+Use streaming APIs if:
 
-- File lớn, không thể giữ toàn bộ nội dung trong heap.
-- Cần xử lý từng dòng hoặc từng khối.
-- Muốn kiểm soát thời điểm đọc/ghi và flush.
-- Cần xử lý dữ liệu tăng dần từ file hoặc pipeline.
+- The file is large and the entire content cannot be kept in the heap.
+- You need to process line by line or chunk by chunk.
+- You want control over read/write and flush timing.
+- You need to process data incrementally from a file or pipeline.
 
-Ví dụ streaming UTF-8:
+UTF-8 streaming example:
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
@@ -399,36 +399,36 @@ try (BufferedReader reader =
         }
     }
 }
-```
+````
 
-Các phương thức `Files.newBufferedReader` và `Files.newBufferedWriter` cũng cho phép truyền charset rõ ràng. Chúng phù hợp khi cần xử lý file lớn theo dòng, trong khi `readString`/`writeString` phù hợp với nội dung vừa phải.
+`Files.newBufferedReader` and `Files.newBufferedWriter` also allow passing an explicit charset. They suit processing large files line by line, whereas `readString`/`writeString` suit moderately sized content.
 
-## 10. Phân biệt với các API Files gần tên
+## 10. Distinguishing Similarly Named Files APIs
 
-| API | Hành vi |
+| API | Behavior |
 | --- | --- |
-| `Files.readString(path)` | Đọc toàn bộ file thành một `String`, UTF-8 |
-| `Files.readString(path, charset)` | Đọc toàn bộ file bằng charset chỉ định |
-| `Files.readAllLines(path)` | Đọc các dòng thành `List<String>`, UTF-8; dấu kết thúc dòng không nằm trong từng phần tử |
-| `Files.readAllBytes(path)` | Đọc byte thô, không decode charset |
-| `Files.writeString(path, text)` | Ghi nguyên nội dung chuỗi, UTF-8; không tự thêm newline |
-| `Files.writeString(path, text, charset)` | Ghi nguyên nội dung chuỗi bằng charset chỉ định |
-| `Files.write(path, lines)` | Ghi từng phần tử như một dòng và thêm line separator của nền tảng |
-| `Files.write(path, bytes)` | Ghi byte thô, không encode văn bản |
+| `Files.readString(path)` | Reads entire file into one `String`, UTF-8 |
+| `Files.readString(path, charset)` | Reads entire file using specified charset |
+| `Files.readAllLines(path)` | Reads lines into `List<String>`, UTF-8; line endings are excluded from each element |
+| `Files.readAllBytes(path)` | Reads raw bytes, no charset decoding |
+| `Files.writeString(path, text)` | Writes exact string content, UTF-8; does not add a newline |
+| `Files.writeString(path, text, charset)` | Writes exact string content using specified charset |
+| `Files.write(path, lines)` | Writes each element as a line and adds the platform line separator |
+| `Files.write(path, bytes)` | Writes raw bytes, no text encoding |
 
-Không thay `readString` bằng `readAllBytes` rồi `new String(bytes)` nếu mục tiêu là UTF-8 rõ ràng. `new String(bytes)` dùng default charset của JVM; nếu muốn tự giải mã byte, phải truyền charset:
+Do not replace `readString` with `readAllBytes` followed by `new String(bytes)` if explicit UTF-8 is the goal. `new String(bytes)` uses the JVM's default charset; if you want to decode bytes manually, you must pass the charset:
 
-```java
+````java
 String text = new String(bytes, StandardCharsets.UTF_8);
-```
+````
 
-Tuy nhiên, nếu mục tiêu chỉ là đọc file văn bản UTF-8 vào một chuỗi, `Files.readString(path)` thể hiện đúng ý định và có hợp đồng charset rõ ràng hơn.
+However, if the goal is simply to read a UTF-8 text file into a string, `Files.readString(path)` expresses intent more clearly and has an explicit charset contract.
 
-## 11. Kiểm thử độc lập với default charset
+## 11. Testing Independent of the Default Charset
 
-Một phép kiểm thử tốt xác minh cả nội dung và byte, không dựa vào `Charset.defaultCharset()`:
+A good test verifies both content and bytes without relying on `Charset.defaultCharset()`:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -444,44 +444,43 @@ try {
     byte[] expected = text.getBytes(StandardCharsets.UTF_8);
 
     if (!Arrays.equals(expected, actual)) {
-        throw new AssertionError("writeString không tạo byte UTF-8 mong đợi");
+        throw new AssertionError("writeString did not produce expected UTF-8 bytes");
     }
 
     String restored = Files.readString(file);
     if (!text.equals(restored)) {
-        throw new AssertionError("readString không khôi phục đúng nội dung");
+        throw new AssertionError("readString did not restore exact content");
     }
 } finally {
     Files.deleteIfExists(file);
 }
-```
+````
 
-Bài kiểm thử xác nhận overload không charset tuân theo UTF-8. Để kiểm tra rằng hành vi này không bị nhầm với default charset, có thể chạy chương trình trong môi trường kiểm thử hỗ trợ cấu hình default charset tương thích; kết quả byte của `Files.writeString(path, text)` vẫn phải là UTF-8, trong khi các API thực sự dùng default charset có thể cho kết quả khác.
+The test confirms that the no-charset overloads follow UTF-8. To verify that this behavior is not confused with the default charset, you can run the program in a test environment supporting a compatibility default charset configuration; the byte output of `Files.writeString(path, text)` must still be UTF-8, while APIs that genuinely use the default charset may produce different results.
 
-Nên bổ sung các trường hợp:
+You should add cases for:
 
-1. File rỗng và file không tồn tại.
-2. File chứa tiếng Việt, emoji và newline `\r\n`, `\n`.
-3. File có byte UTF-8 sai định dạng, xác nhận `IOException`.
-4. Ghi bằng charset không thể biểu diễn nội dung, xác nhận lỗi mã hóa.
-5. Ghi đè, append, `CREATE_NEW` và file đích đã tồn tại.
-6. File lớn để quyết định chuyển sang streaming.
+1. Empty file and non-existent file.
+2. File containing Vietnamese, emojis, and `\r\n`, `\n` newlines.
+3. File with malformed UTF-8 bytes, verifying `IOException`.
+4. Writing with a charset unable to represent the content, verifying encoding error.
+5. Overwrite, append, `CREATE_NEW`, and existing destination file.
+6. Large file to decide on switching to streaming.
 
-## 12. Những nhận định dễ nhầm
+## 12. Common Misconceptions
 
-- **“Java 18 mới làm `Files.readString(path)` dùng UTF-8.”** Sai. API có từ Java 11 và overload không charset đã quy định UTF-8 trước Java 18.
-- **“`Files.readString(path)` lấy `Charset.defaultCharset()`.”** Sai. Nó tương đương overload truyền `StandardCharsets.UTF_8`.
-- **“Mọi API Java bỏ trống charset đều dùng UTF-8.”** Sai. Hợp đồng phụ thuộc từng API; `new String(bytes)` và `getBytes()` không tham số vẫn phụ thuộc default charset.
-- **“`writeString` tự thêm newline.”** Sai. Nó ghi các ký tự đúng như chuỗi cung cấp.
-- **“`writeString` mặc định append.”** Sai. Nếu không truyền options, file cũ bị truncate.
-- **“Đọc file sai UTF-8 sẽ tự đoán charset.”** Sai. `readString` ném `IOException` khi gặp byte malformed hoặc unmappable.
-- **“`readString` phù hợp với file lớn bất kỳ.”** Sai. Phương thức đưa toàn bộ nội dung vào `String`; dùng streaming cho file lớn.
-- **“Ghi xong nghĩa là file đã được cập nhật nguyên tử.”** Sai. `writeString` không cung cấp transaction và lỗi có thể xảy ra sau khi file đã bị tạo hoặc truncate.
+- **"Java 18 is what made `Files.readString(path)` use UTF-8."** False. The API has existed since Java 11 and the no-charset overload already specified UTF-8 prior to Java 18.
+- **"`Files.readString(path)` uses `Charset.defaultCharset()`."** False. It is equivalent to the overload passing `StandardCharsets.UTF_8`.
+- **"Every Java API that leaves out charset uses UTF-8."** False. Contracts depend on each API; no-argument `new String(bytes)` and `getBytes()` still depend on the default charset.
+- **"`writeString` automatically adds a newline."** False. It writes characters exactly as supplied in the string.
+- **"`writeString` appends by default."** False. If no options are passed, an existing file is truncated.
+- **"Reading a file with invalid UTF-8 will auto-guess the charset."** False. `readString` throws `IOException` when encountering malformed or unmappable bytes.
+- **"`readString` is suitable for any large file."** False. The method loads the entire content into a `String`; use streaming for large files.
+- **"Finishing a write means the file was updated atomically."** False. `writeString` does not provide transactions and errors can happen after the file has been created or truncated.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Files — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): hợp đồng của `readString`, `writeString`, charset, `OpenOption`, lỗi I/O và giới hạn kích thước.
+- [Files — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): contracts for `readString`, `writeString`, charsets, `OpenOption`, I/O errors, and size limits.
 - [StandardOpenOption — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE`, `CREATE_NEW`, `APPEND`, `TRUNCATE_EXISTING`, `WRITE`.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset từ Java 18 và phạm vi ảnh hưởng.
-- [StandardCharsets — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn như UTF-8, ISO-8859-1 và US-ASCII.
-
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change from Java 18 and scope of impact.
+- [StandardCharsets — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets such as UTF-8, ISO-8859-1, and US-ASCII.

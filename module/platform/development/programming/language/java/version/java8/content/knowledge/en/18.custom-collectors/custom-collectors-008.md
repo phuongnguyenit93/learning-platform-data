@@ -1,24 +1,24 @@
-# Kiểm thử nhiều cách phân chia, gộp dữ liệu cho Collector tùy biến (Java 8)
+# Testing multiple splits and merges for a custom Collector (Java 8)
 
-Một `Collector` tùy biến có thể chạy **đúng với `stream()` tuần tự nhưng sai khi `parallelStream()` chia dữ liệu thành nhiều phần**. Nguyên nhân thường nằm ở `combiner`: quên gộp một vế, gộp trùng, dùng nhầm trạng thái dùng chung, hoặc kết hợp theo cách phụ thuộc vào vị trí đặt dấu ngoặc. Để đánh giá một `Collector` đúng đắn, cần **chủ động kiểm thử nhiều cách chia dữ liệu và nhiều cây gộp** chứ không chỉ chạy một ví dụ đầu vào.
+A custom `Collector` can work **correctly with sequential `stream()` yet fail when `parallelStream()` splits data into multiple parts**. The cause usually lies in `combiner`: forgetting to merge one side, double-merging, misusing shared state, or combining in a way that depends on parenthesization. To properly evaluate a `Collector`, you must **actively test multiple data splits and multiple merge trees** rather than running just a single input example.
 
-Bài này thuộc nhóm **Collector tùy biến** của Java 8. Mọi mã đều dùng API hiện vẫn được hỗ trợ; phần quan trọng nhất là một chương trình kiểm thử độc lập, biên dịch được với Java 8, có kết quả dự kiến và phép so sánh với một thuật toán tham chiếu.
+This lesson belongs to the Java 8 **Custom Collectors** group. All code uses APIs that remain supported today; the centerpiece is a standalone test program, compilable with Java 8, featuring expected results and comparison against a reference algorithm.
 
-## 1. Vì sao kết quả thu thập có thể phụ thuộc cách chia?
+## 1. Why can collection results depend on how data is split?
 
-Giả sử dữ liệu gốc có thứ tự:
+Suppose the original ordered data is:
 
 ```text
 [4, -2, 7, 4, 0, 9, -2]
 ```
 
-Một collector tính `count`, `sum`, `min`, `max` phải trả về:
+A collector computing `count`, `sum`, `min`, and `max` must return:
 
 ```text
 count=7, sum=20, min=-2, max=9
 ```
 
-Nó phải đúng cả khi Stream xử lý lần lượt bảy phần tử lẫn khi dữ liệu được chia thành:
+It must be correct both when the Stream processes the seven elements sequentially and when the data is split into:
 
 ```text
 P1 = [ 4, -2 ]
@@ -26,66 +26,66 @@ P2 = [ 7,  4, 0 ]
 P3 = [ 9, -2 ]
 ```
 
-Mỗi phần có một trạng thái tích lũy riêng, rồi framework có thể kết hợp các kết quả theo các hình dạng khác nhau:
+Each part gets its own accumulation state, and then the framework may combine those results in different shapes:
 
 ```text
-Cây gộp 1:       combine(combine(P1, P2), P3)
+Merge tree 1:    combine(combine(P1, P2), P3)
 
-Cây gộp 2:       combine(P1, combine(P2, P3))
+Merge tree 2:    combine(P1, combine(P2, P3))
 
-Dạng tuần tự:    add(add(add(...), item), item)
+Sequential form: add(add(add(...), item), item)
 ```
 
-Nếu collector đúng, **kết quả cuối phải tương đương theo hợp đồng đầu ra** trong các cách phân chia hợp lệ. Với thống kê số nguyên trong bài, các trường kết quả phải bằng nhau chính xác. Với kết quả có thứ tự, có thể cần **giữ nguyên encounter order**; với kết quả không yêu cầu thứ tự, tiêu chuẩn tương đương cần xét đến tính không thứ tự.
+If the collector is correct, **the final result must be equivalent under the output contract** across all valid splits. For integer statistics in this lesson, the result fields must be strictly equal. For ordered results, it may need to **preserve encounter order**; for unordered results, the equivalence criterion must account for unorderedness.
 
-### Bốn thành phần Collector cần kiểm thử
+### The four Collector components to test
 
-| Thành phần | Vai trò | Lỗi thường gặp |
+| Component | Role | Common bugs |
 | --- | --- | --- |
-| `supplier()` | Cấp trạng thái tích lũy mới `A` | Trả singleton/collection dùng chung, gây ghi đè chéo |
-| `accumulator()` | Đưa một phần tử `T` vào trạng thái `A` | Bỏ phần tử, cập nhật sai trường hoặc thay đổi dữ liệu nguồn |
-| `combiner()` | Gộp hai trạng thái `A` thành một trạng thái `A` | Mất dữ liệu vế phải, đếm đôi, không giữ đúng quy tắc thứ tự |
-| `finisher()` | Đổi `A` thành kết quả `R` | Trả trạng thái chưa hoàn chỉnh, để lộ mutable state hoặc xử lý tập rỗng sai |
+| `supplier()` | Allocates a new accumulation state `A` | Returns a singleton/shared collection, causing cross-writes |
+| `accumulator()` | Incorporates an element `T` into state `A` | Drops elements, updates wrong fields, or mutates source data |
+| `combiner()` | Merges two `A` states into one `A` state | Drops the right side, double-counts, or violates ordering rules |
+| `finisher()` | Converts `A` into result `R` | Returns incomplete state, leaks mutable state, or mishandles empty sets |
 
-Ký hiệu đầy đủ là `Collector<T, A, R>`: `T` là kiểu phần tử nguồn, `A` là kiểu tích lũy nội bộ, `R` là kiểu kết quả cuối. Khi `A` khác `R`, finisher thường đóng vai trò chuyển trạng thái nội bộ sang kết quả an toàn để sử dụng.
+The full signature is `Collector<T, A, R>`: `T` is the source element type, `A` is the internal accumulation type, and `R` is the final result type. When `A` differs from `R`, the finisher usually transforms internal state into a safe-to-use result.
 
-## 2. Các tính chất đúng đắn bắt buộc
+## 2. Mandatory correctness properties
 
-### 2.1. Identity: gộp với phần rỗng không được đổi kết quả
+### 2.1. Identity: merging with an empty part must not alter the result
 
-Nếu `e = supplier.get()` là bộ chứa rỗng và `a` là bộ chứa đã tích lũy, phép gộp `combine(a, e)` phải tương đương với `a` về kết quả cuối. Một collector được thiết kế tốt cũng nên xử lý được vế rỗng bên trái khi cách chia dữ liệu tạo ra phần rỗng.
+If `e = supplier.get()` is an empty container and `a` is an accumulated container, merging `combine(a, e)` must be equivalent to `a` in its final result. A well-designed collector should also handle an empty container on the left when a split produces an empty segment.
 
-Ví dụ với bộ thống kê, trạng thái rỗng phải có tác dụng trung hòa:
+For example, with a statistics accumulator, the empty state must act neutrally:
 
 ```text
 combine(stats([4,-2]), stats([])) → stats([4,-2])
 combine(stats([]), stats([4,-2])) → stats([4,-2])
 ```
 
-Giá trị identity khác nhau theo bài toán: tổng dùng 0, tích dùng 1, tập hợp dùng tập rỗng. Với `min/max`, nếu chưa có phần tử cần ghi nhận trạng thái **rỗng thật sự**; không lấy `Integer.MAX_VALUE` làm một giá trị dữ liệu giả trong kết quả công khai.
+The identity value varies by problem: sums use 0, products use 1, sets use an empty set. For `min/max`, when there are no elements yet, record a **truly empty** state; never expose `Integer.MAX_VALUE` as a fake data value in the public result.
 
-### 2.2. Associativity: đổi cấu trúc cây gộp vẫn tương đương
+### 2.2. Associativity: changing merge tree structure preserves equivalence
 
-Với các kết quả phần `a, b, c`, phải kiểm tra:
+For partial results `a, b, c`, verify:
 
 ```text
 finish(combine(combine(a, b), c))
-    tương đương
+    is equivalent to
 finish(combine(a, combine(b, c)))
 ```
 
-Do `combiner` thường **mutate** một trạng thái rồi trả lại trạng thái đó, mỗi cây gộp trong bài kiểm thử cần dùng **những bộ chứa mới độc lập**. Không được lấy kết quả đã bị mutate ở cây thứ nhất để thử cây thứ hai.
+Because `combiner` often **mutates** one state and returns it, each merge tree in a test must use **fresh, independent containers**. Never reuse a state already mutated by the first tree when testing the second tree.
 
-### 2.3. Accumulator và combiner phải nhất quán
+### 2.3. Accumulator and combiner must be consistent
 
-Tích lũy toàn bộ dữ liệu:
+Accumulating all data directly:
 
 ```text
 add(a, x)
 add(a, y)
 ```
 
-phải tương đương với:
+must be equivalent to:
 
 ```text
 left  = add(empty(), x)
@@ -93,60 +93,60 @@ right = add(empty(), y)
 combine(left, right)
 ```
 
-Nói cách khác, kết quả thu tuần tự không được khác kết quả thu thành nhiều phần rồi ghép. Chỉ kiểm tra `combine(a,b) == combine(b,a)` là **không đủ**: một số phép thu là **kết hợp (associative) nhưng không giao hoán (commutative)**, chẳng hạn ghép danh sách có thứ tự.
+In other words, sequential accumulation must not differ from accumulating into separate parts and merging. Checking only `combine(a,b) == combine(b,a)` is **not enough**: some reductions are **associative but not commutative**, such as ordered list concatenation.
 
-### 2.4. Định nghĩa kết quả tương đương trước khi viết test
+### 2.4. Define result equivalence before writing tests
 
-- **Tổng, đếm, min/max với số nguyên trong miền không tràn:** kiểm tra chính xác từng trường.
-- **Danh sách có thứ tự:** so sánh bằng `List.equals`; đảo các khối dữ liệu sẽ đổi thứ tự, đó có thể là hành vi đúng.
-- **Tập hợp không thứ tự:** so sánh bằng `Set.equals` thay vì `toString()` hay thứ tự iterator.
-- **`Map`:** so sánh khóa và giá trị bằng `Map.equals`, tránh suy ra thứ tự từ cách in `HashMap`.
-- **Số thực dấu phẩy động:** phép cộng không có tính kết hợp toán học chính xác do làm tròn. Xác định tolerance hoặc phép tính tham chiếu phù hợp; nếu nghiệp vụ đòi tổng bất biến tuyệt đối, cần thiết kế kiểu tích lũy hoặc quy tắc số học thích hợp.
+- **Sum, count, min/max with non-overflowing integers:** check every field for exact equality.
+- **Ordered lists:** compare with `List.equals`; swapping data blocks changes order, which may be the right behavior to catch bugs.
+- **Unordered sets:** compare with `Set.equals` rather than `toString()` or iterator order.
+- **`Map`:** compare keys and values with `Map.equals`, avoiding assumptions about `HashMap` print order.
+- **Floating-point numbers:** addition is not strictly associative mathematically due to rounding. Define an appropriate tolerance or reference calculation; if business logic demands an order-invariant exact sum, choose an appropriate accumulation type or arithmetic rule.
 
-Trong test minh họa, `Summary.equals` định nghĩa rõ phép tương đương. Điều này tốt hơn kiểm tra chuỗi in ra, vì định dạng in có thể thay đổi mà dữ liệu vẫn đúng.
+In the test example, `Summary.equals` clearly defines equivalence. This is better than asserting printed string formats, which can change while the underlying data remains correct.
 
-## 3. Thiết kế một Collector có combiner rõ ràng
+## 3. Designing a Collector with a clear combiner
 
-Ta chọn nhiệm vụ dễ xác định tính đúng: thu các số nguyên thành bốn trường **count, sum, min, max**. Thành phần thực thi:
+We pick a task whose correctness is easy to specify: collecting integers into four fields — **count, sum, min, max**. Implementation components:
 
-- `Acc` là **trạng thái mutable**, dùng trong quá trình thu.
-- `Summary` là **kết quả bất biến** sau `finisher`.
-- `Acc.add` tích lũy một phần tử.
-- `Acc.combine` cộng count/sum và hợp nhất min/max của hai phần, trả về chính trạng thái bên trái.
-- `Acc.finish` chuyển trạng thái tích lũy sang `Summary`; với nguồn rỗng, min và max là `null`, còn count/sum bằng 0.
+- `Acc` is the **mutable state**, used during collection.
+- `Summary` is the **immutable result** after `finisher`.
+- `Acc.add` accumulates one element.
+- `Acc.combine` adds count/sum and merges min/max of two parts, returning the left state itself.
+- `Acc.finish` converts accumulation state into `Summary`; for an empty source, min and max are `null`, while count/sum are 0.
 
-Đây là mô hình *mutable reduction* hợp lệ nếu framework cấp bộ chứa riêng cho mỗi quá trình tích lũy. `Acc` không cần được biến thành cấu trúc thread-safe chỉ vì gọi `parallelStream()`: collector này **không** khai báo `CONCURRENT` nên việc kết hợp các bộ chứa riêng thuộc trách nhiệm của Stream framework. Nếu ứng dụng tự chia sẻ cùng một `Acc` qua nhiều luồng, đó là bài toán khác và không được collector này bảo đảm.
+This is a valid *mutable reduction* pattern whenever the framework supplies a separate container per accumulation pass. `Acc` does not need to be made thread-safe merely because `parallelStream()` is called: this collector does **not** declare `CONCURRENT`, so isolating separate containers is the Stream framework's responsibility. If an application manually shares a single `Acc` across multiple threads, that is a different use case not guaranteed by this collector.
 
-### Chữ ký factory
+### Factory signature
 
 ```java
-// Đoạn minh họa trích từ lớp chạy đầy đủ ở mục 4:
+// Illustrative excerpt from the full runnable class in section 4:
 static Collector<Integer, Acc, Summary> collector() {
     return Collector.of(
-        Acc::new,      // supplier: trạng thái rỗng mới
-        Acc::add,      // accumulator: thêm một số nguyên
-        Acc::combine,  // combiner: gộp hai trạng thái
-        Acc::finish    // finisher: chốt kết quả
+        Acc::new,      // supplier: new empty state
+        Acc::add,      // accumulator: add one integer
+        Acc::combine,  // combiner: merge two states
+        Acc::finish    // finisher: finalize result
     );
 }
 ```
 
-Không khai báo `IDENTITY_FINISH` vì `Acc` và `Summary` là hai kiểu khác nhau và finisher thực hiện phép biến đổi thật. Không khai báo `CONCURRENT` khi `Acc` không hỗ trợ nhiều luồng cập nhật **cùng một đối tượng** đồng thời. Những đặc tính này là cam kết về ngữ nghĩa, không phải công tắc bật để tăng tốc.
+Do not declare `IDENTITY_FINISH` because `Acc` and `Summary` are two different types and the finisher performs an actual transformation. Do not declare `CONCURRENT` when `Acc` does not support multiple threads mutating **the same object** simultaneously. These characteristics are semantic contracts, not switches to toggle for speed.
 
-## 4. Chương trình kiểm thử độc lập: nhiều cách chia, hai cây gộp và parallel
+## 4. Standalone test program: multiple splits, two merge trees, and parallel execution
 
-Tệp **`CollectorPartitionTest.java`** dưới đây vừa định nghĩa collector tùy biến vừa thực hiện một bộ test có thể chạy trực tiếp.
+The file **`CollectorPartitionTest.java`** below both defines the custom collector and executes a directly runnable test suite.
 
-Nó kiểm tra:
+It checks:
 
-1. **Oracle độc lập:** tính kết quả tham chiếu bằng vòng `for`, không gọi collector đang được thử.
-2. **Giá trị mong đợi cụ thể:** bộ mẫu có kết quả `count=7,sum=20,min=-2,max=9`.
-3. **Tất cả cách chia thành ba đoạn liên tiếp:** chọn điểm cắt `i, j` với `0 <= i <= j <= n`, bao gồm đoạn rỗng, không chia, và trường hợp chỉ hai đoạn không rỗng.
-4. **Cả hai cây gộp:** `(a+b)+c` và `a+(b+c)`, luôn tạo accumulator mới cho mỗi cây.
-5. **Chạy tuần tự và song song:** so với oracle, không dựa vào scheduler chọn số phần hoặc thứ tự thực thi cụ thể.
-6. **Dữ liệu đảo trộn với seed cố định:** vì phép thống kê này không phụ thuộc thứ tự, kết quả phải ổn định.
-7. **Tập dữ liệu 10.000 phần tử:** giúp thử các lần phân chia thực tế của parallel Stream.
-8. **Collector dùng làm downstream của `groupingBy`:** kiểm tra việc kết hợp trạng thái riêng trong từng nhóm.
+1. **Independent oracle:** computes reference results using a `for` loop without calling the collector under test.
+2. **Concrete expected values:** the sample dataset yields `count=7,sum=20,min=-2,max=9`.
+3. **All splits into three contiguous segments:** picks cut points `i, j` with `0 <= i <= j <= n`, including empty segments, unsplit input, and cases with only two non-empty segments.
+4. **Both merge trees:** `(a+b)+c` and `a+(b+c)`, always allocating fresh accumulators per tree.
+5. **Sequential and parallel runs:** compares against the oracle without relying on the scheduler picking specific partition counts or execution orders.
+6. **Shuffled data with a fixed seed:** because these statistics are order-independent, results must stay identical.
+7. **10,000-element dataset:** exercises real partitioning in parallel Streams.
+8. **Collector used as a downstream of `groupingBy`:** verifies combining per-group state cleanly.
 
 ```java
 import java.util.*;
@@ -219,14 +219,14 @@ public class CollectorPartitionTest {
                             Acc::combine, Acc::finish);
     }
 
-    // Tích lũy đúng một đoạn; mỗi lần gọi tạo trạng thái mới.
+    // Accumulates exactly one segment; each call allocates a new state.
     static Acc accumulate(List<Integer> part) {
         Acc a = new Acc();
         part.forEach(a::add);
         return a;
     }
 
-    // Oracle độc lập với Collector và combiner đang được kiểm thử.
+    // Oracle independent of the Collector and combiner under test.
     static Summary reference(List<Integer> values) {
         long count = 0, sum = 0;
         Integer min = null, max = null;
@@ -257,13 +257,13 @@ public class CollectorPartitionTest {
                 List<Integer> b = values.subList(i, j);
                 List<Integer> c = values.subList(j, n);
 
-                // Cây 1: (a + b) + c.
+                // Tree 1: (a + b) + c.
                 Summary leftTree = accumulate(a)
                     .combine(accumulate(b))
                     .combine(accumulate(c))
                     .finish();
 
-                // Cây 2: a + (b + c). Dùng trạng thái mới!
+                // Tree 2: a + (b + c). Use fresh states!
                 Summary rightTree = accumulate(a)
                     .combine(accumulate(b).combine(accumulate(c)))
                     .finish();
@@ -318,13 +318,13 @@ public class CollectorPartitionTest {
             Arrays.asList(4, 4, -1, 0));
         splits += testAllThreeWaySplits(sample);
 
-        // Supplier không được trả cùng một trạng thái dùng chung.
+        // Supplier must not return a shared state.
         Acc freshA = collector().supplier().get();
         Acc freshB = collector().supplier().get();
         require(freshA != freshB,
                 "supplier creates independent accumulators");
 
-        // Xáo trộn có seed để tái lập lỗi khi cần.
+        // Seeded shuffling to reproduce bugs when needed.
         Random random = new Random(2026L);
         for (int round = 0; round < 30; round++) {
             List<Integer> shuffled = new ArrayList<>(sample);
@@ -338,7 +338,7 @@ public class CollectorPartitionTest {
                 "shuffle parallel " + round);
         }
 
-        // Thử bộ dữ liệu lớn để chạy trên nhiều phần thực tế.
+        // Test large dataset to exercise multiple actual partitions.
         List<Integer> large = IntStream.range(0, 10000)
             .boxed().collect(Collectors.toList());
         Summary largeExpected =
@@ -352,7 +352,7 @@ public class CollectorPartitionTest {
                 "large parallel " + round);
         }
 
-        // Dùng collector tùy biến bên trong groupingBy.
+        // Use the custom collector inside groupingBy.
         List<Row> rows = Arrays.asList(
             new Row("West", 1), new Row("East", 2),
             new Row("West", 3), new Row("East", 5));
@@ -375,16 +375,16 @@ public class CollectorPartitionTest {
 }
 ```
 
-Chạy với JDK 8 trở lên:
+Run with JDK 8 or later:
 
 ```bash
 javac -encoding UTF-8 CollectorPartitionTest.java
 java CollectorPartitionTest
 ```
 
-Nếu dùng JDK 9+ và muốn chắc chắn mã chỉ gọi API của Java 8, có thể biên dịch bằng `javac --release 8 -encoding UTF-8 CollectorPartitionTest.java`. Tùy JDK mới, trình biên dịch có thể cảnh báo rằng source/target 8 đã cũ; đây là cảnh báo về chế độ biên dịch, không có nghĩa API trong bài đã bị loại bỏ.
+If using JDK 9+ and wanting to ensure the code only calls Java 8 APIs, compile with `javac --release 8 -encoding UTF-8 CollectorPartitionTest.java`. Depending on the newer JDK, the compiler may warn that source/target 8 is obsolete; that is a warning about the compilation target mode, not an indication that the APIs in this lesson have been removed.
 
-**Stdout đã xác minh:**
+**Verified stdout:**
 
 ```text
 sample=count=7,sum=20,min=-2,max=9
@@ -394,65 +394,65 @@ grouped={East=count=2,sum=7,min=2,max=5, West=count=2,sum=4,min=1,max=3}
 PASS
 ```
 
-Trong test này, lỗi điều kiện kiểm tra sẽ ném `AssertionError` làm chương trình dừng trước `PASS`. Bởi vậy chỉ nhìn một kết quả thu tuần tự là chưa đủ; `PASS` ở đây chỉ được in sau nhiều nhóm kiểm tra khác nhau.
+In this test, any failing assertion throws `AssertionError`, halting the program before `PASS`. Thus observing a single sequential output is not enough; `PASS` here is printed only after all test groups succeed.
 
-## 5. Hiểu thật rõ phép thử 55 cách phân chia
+## 5. Understanding the 55-split test in depth
 
-Nếu một danh sách có `n` phần tử và ta cho phép ba đoạn liên tiếp có thể rỗng, chọn hai vị trí cắt `0 <= i <= j <= n`. Số bộ `(i, j)` là:
+Given a list of `n` elements where three contiguous segments may be empty, pick two cut positions `0 <= i <= j <= n`. The number of `(i, j)` pairs is:
 
 \[
 \frac{(n+1)(n+2)}{2}
 \]
 
-Trong chương trình:
+In the program:
 
-| Bộ dữ liệu | n | Số cách chia ba đoạn | Những tình huống được bao phủ |
+| Dataset | n | Three-way splits | Scenarios covered |
 | --- | ---: | ---: | --- |
-| Danh sách rỗng | 0 | 1 | Ba bộ chứa rỗng; identity của gộp |
-| Danh sách một phần tử | 1 | 3 | Phần tử ở đoạn đầu, giữa hoặc cuối |
-| `[4, 4, -1, 0]` | 4 | 15 | Trùng lặp, số âm, zero, đoạn rỗng |
-| `[4, -2, 7, 4, 0, 9, -2]` | 7 | 36 | Nhiều điểm cắt và hai cây gộp |
-| **Tổng** | | **55** | Mỗi cách chia được kiểm bằng hai cây gộp |
+| Empty list | 0 | 1 | Three empty containers; merge identity |
+| Single-element list | 1 | 3 | Element in first, middle, or last segment |
+| `[4, 4, -1, 0]` | 4 | 15 | Duplicates, negatives, zero, empty segments |
+| `[4, -2, 7, 4, 0, 9, -2]` | 7 | 36 | Multiple cut points and both merge trees |
+| **Total** | | **55** | Each split is checked with both merge trees |
 
-Mỗi lần lặp:
+On each iteration:
 
 1. `a = values.subList(0, i)`, `b = values.subList(i, j)`, `c = values.subList(j, n)`.
-2. Tạo trạng thái riêng cho từng đoạn bằng `accumulate(...)`.
-3. Tính lần lượt `(a+b)+c` và `a+(b+c)`.
-4. Gọi `finish()` để so sánh **kiểu kết quả công khai** `Summary` với oracle.
-5. Báo lỗi gồm `i`, `j` nếu một trong hai cây gộp không đúng.
+2. Create an independent state for each segment using `accumulate(...)`.
+3. Compute both `(a+b)+c` and `a+(b+c)`.
+4. Call `finish()` to compare the **public result type** `Summary` against the oracle.
+5. Report an error including `i`, `j` if either merge tree is wrong.
 
-Nhờ vậy, test chủ động gọi `combiner` ngay cả khi runtime quyết định **không gọi combiner** trong một phép `stream().collect(...)` tuần tự. Đây là trọng tâm kiểm thử collector tùy biến.
+This actively invokes `combiner` even when the runtime decides **not to call combiner** during a sequential `stream().collect(...)`. That is the core of testing a custom collector.
 
-### Vì sao cần oracle độc lập?
+### Why is an independent oracle needed?
 
-Nếu dùng:
+If you write:
 
 ```java
-// Phản ví dụ: không phải oracle độc lập.
+// Counterexample: not an independent oracle.
 Summary expected = data.stream().collect(collectorUnderTest);
 Summary actual = data.parallelStream().collect(collectorUnderTest);
 ```
 
-hai phép gọi có thể cùng sai theo một cách và vẫn bằng nhau. Vì thế bài kiểm thử dùng vòng `for` độc lập để tự tính count/sum/min/max, rồi thêm một **giá trị vàng** (golden result) viết tay cho dữ liệu mẫu. Chúng ta kiểm tra cả quy tắc tích lũy lẫn việc gộp.
+both calls can have the same bug and still match. Therefore the test suite uses an independent `for` loop to compute count/sum/min/max, plus a hand-calculated **golden result** for sample data. We verify both accumulation rules and merging.
 
-### Có phải 55 cách là toàn bộ khả năng chia không?
+### Are 55 splits all possible splits?
 
-Không. 55 là **tất cả cách chia thành ba đoạn liên tiếp** của bốn bộ test đang chọn. Với bốn đoạn, năm đoạn hoặc một cây gộp nhiều nhánh, không gian lớn hơn. Tuy nhiên, kiểm tra identity/associativity trên nhiều đoạn và hai cây gộp là một phép thử thực dụng, có tính tái lập cao. Bên cạnh đó, test chạy parallel trên dữ liệu lớn và trên dữ liệu đã xáo trộn để tăng khả năng phát hiện lỗi khác.
+No. 55 is **all ways to split into three contiguous segments** across the four selected datasets. For four segments, five segments, or multi-branch merge trees, the space is larger. Still, testing identity/associativity across multiple segments and two merge trees is a practical, highly reproducible test. Alongside that, the test runs in parallel on large data and shuffled data to increase coverage of other bugs.
 
-Đừng nhầm **“đã thử nhiều lịch thực thi”** với **“đã chứng minh mọi lịch thực thi”**. Nếu collector vi phạm luật về state chia sẻ hoặc đồng thời, cần thêm đánh giá thiết kế và kiểm thử concurrency phù hợp, không thể chỉ dựa vào số lần gọi `parallelStream()`.
+Do not confuse **"tested many execution schedules"** with **"proven all execution schedules"**. If a collector violates shared-state or concurrency laws, proper design review and concurrency testing are needed rather than relying solely on repeated `parallelStream()` calls.
 
-## 6. Thí nghiệm phản chứng: combiner sai có thể qua test tuần tự
+## 6. Counterexperiment: a buggy combiner can pass sequential tests
 
-Một lỗi kinh điển là combiner chỉ trả vế trái, bỏ vế phải:
+A classic bug is a combiner that returns only the left side and discards the right side:
 
 ```java
-(left, right) -> left  // SAI: mất toàn bộ phần tử right.
+(left, right) -> left  // WRONG: loses all right elements.
 ```
 
-Vì pipeline tuần tự thường tích lũy vào một bộ chứa, chương trình có thể xuất đúng khi gọi `stream().collect(...)`, khiến lỗi bị bỏ sót. Ta có thể **buộc gọi combiner** với hai bộ chứa có dữ liệu để kiểm tra.
+Because sequential pipelines usually accumulate into a single container, the program can output the right answer with `stream().collect(...)`, letting the bug slip past. You can **force calling combiner** on two populated containers to catch it.
 
-Tệp độc lập **`BrokenCombinerDemo.java`**:
+Standalone file **`BrokenCombinerDemo.java`**:
 
 ```java
 import java.util.*;
@@ -496,139 +496,139 @@ manual=[1, 2]
 brokenDetected=true
 ```
 
-Đây là một **ví dụ cố ý sai**, dùng để thấy phương pháp kiểm thử phát hiện lỗi. Kết quả `sequential` đúng không chứng minh `combiner` đúng. Lệnh gộp trực tiếp cho thấy vế phải `[3, 4]` biến mất.
+This is an **intentionally buggy example**, used to demonstrate how testing catches the defect. A passing `sequential` result does not prove `combiner` is correct. Direct merging reveals that the right side `[3, 4]` disappeared.
 
-Sửa bằng cách nối dữ liệu hai vế rồi trả trạng thái chứa kết quả:
+Fix it by appending both sides' data and returning the container holding the result:
 
 ```java
-// Mã minh họa: dùng khi left và right là List<T> riêng biệt.
+// Illustrative code: used when left and right are separate List<T> instances.
 (left, right) -> {
     left.addAll(right);
     return left;
 }
 ```
 
-Với collector giữ thứ tự, ghép `left` trước `right` là điều quan trọng. Đảo thứ tự hai phần thường làm sai encounter order. Không phải cứ phép gộp có tính kết hợp là nó có tính giao hoán.
+For ordered collectors, appending `left` before `right` matters. Reversing the two parts usually breaks encounter order. Associativity of a merge operation does not imply commutativity.
 
-## 7. Thiết kế ma trận kiểm thử đủ bao phủ
+## 7. Designing a comprehensive test matrix
 
-Một collector mới nên có các nhóm test sau, điều chỉnh theo hợp đồng thực tế:
+A new collector should have the following test groups, tailored to its real contract:
 
-| Loại test | Đầu vào/phép kiểm | Rủi ro được phát hiện |
+| Test category | Input / check | Risk caught |
 | --- | --- | --- |
-| **Empty** | Không có phần tử | Sai supplier/finisher, min/max không có giá trị |
-| **Singleton** | Một phần tử ở nhiều vị trí đoạn | Sai identity, lỗi khi một đoạn rỗng |
-| **Repeated values** | Phần tử trùng, khóa trùng | Vô tình lọc trùng hoặc gộp đếm sai |
-| **Negative/zero/boundary** | Giá trị âm, 0, cực trị phù hợp | Sai identity/sentinel, dấu và tổng |
-| **Split all cuts** | Cắt ở mọi `i, j` trong giới hạn nhỏ | Bỏ phần hoặc thiếu dữ liệu ở các nhánh |
-| **Merge tree** | `(a+b)+c` và `a+(b+c)` | Vi phạm kết hợp |
-| **Empty merge both sides** | `combine(a, empty)` và `combine(empty, a)` | Vi phạm identity |
-| **Fresh supplier** | Hai lần gọi `supplier.get()` | Dùng chung state mutable |
-| **Golden + independent oracle** | Kết quả viết tay/vòng `for` | Test tự xác nhận một thuật toán sai |
-| **Sequential vs parallel** | Cùng đầu vào, cùng kết quả mong đợi | Lỗi bị che khi không gọi combiner |
-| **Repeated seeded random** | Shuffle có seed, dữ liệu có cấu trúc khác | Lỗi xuất hiện với dạng dữ liệu/partition khác |
-| **Nested/grouping usage** | `groupingBy(..., mapping(..., custom))` | Sai kết quả khi collector dùng trong nhóm |
-| **Order test** | Dữ liệu có thứ tự rõ và kết quả cần giữ thứ tự | Gộp đảo nhánh, đặc tính UNORDERED sai |
-| **Concurrency contract** | Chỉ khi thực sự hỗ trợ `CONCURRENT` | Race khi nhiều luồng cập nhật cùng state |
-| **Overflow/precision** | Tổng lớn, số thực, giá trị biên | Sai số hoặc tràn kiểu số |
+| **Empty** | Zero elements | Wrong supplier/finisher, missing min/max handling |
+| **Singleton** | One element at different segment positions | Wrong identity, bugs when one segment is empty |
+| **Repeated values** | Duplicate elements, duplicate keys | Accidental deduplication or wrong count merging |
+| **Negative/zero/boundary** | Negative values, 0, relevant extremes | Wrong identity/sentinel, sign and sum errors |
+| **Split all cuts** | Cuts at all `i, j` within small bounds | Dropped segments or missing branch data |
+| **Merge tree** | `(a+b)+c` and `a+(b+c)` | Associativity violation |
+| **Empty merge both sides** | `combine(a, empty)` and `combine(empty, a)` | Identity violation |
+| **Fresh supplier** | Two calls to `supplier.get()` | Shared mutable state |
+| **Golden + independent oracle** | Hand-computed / `for`-loop result | Self-confirming tests against a buggy algorithm |
+| **Sequential vs parallel** | Same input, same expected output | Bugs hidden when combiner is skipped |
+| **Repeated seeded random** | Seeded shuffles, varied data shapes | Bugs appearing only on certain inputs/partitions |
+| **Nested/grouping usage** | `groupingBy(..., mapping(..., custom))` | Wrong results when collector is used per group |
+| **Order test** | Strictly ordered data where result must keep order | Inverted branch merges, invalid UNORDERED flag |
+| **Concurrency contract** | Only when genuinely supporting `CONCURRENT` | Races when multiple threads mutate shared state |
+| **Overflow/precision** | Large sums, floating point, extreme values | Precision loss or numeric overflow |
 
-Với input đến từ API, CSV hoặc cơ sở dữ liệu, thêm test cho null, bản ghi không hợp lệ, ký tự đặc biệt và nguồn có thể thay đổi. Xử lý lỗi đầu vào phải được quy định rõ trong contract của collector: **loại bỏ, báo lỗi hay bảo toàn thông tin lỗi**. Trong ví dụ số nguyên của bài, `null` bị từ chối chủ động bằng `Objects.requireNonNull`, không phải tự động biến thành 0.
+For inputs coming from APIs, CSVs, or databases, add tests for nulls, malformed records, special characters, and mutable sources. Invalid-input handling must be specified clearly in the collector's contract: **discard, throw, or preserve error details**. In this lesson's integer example, `null` is actively rejected via `Objects.requireNonNull`, rather than silently turned into 0.
 
-## 8. Thứ tự là một phần của hợp đồng kiểm thử
+## 8. Ordering is part of the test contract
 
-Collector của ví dụ tính count/sum/min/max nên **không phụ thuộc encounter order**. Vì vậy ta có thể shuffle danh sách và vẫn đòi kết quả giống hệt.
+The example collector computes count/sum/min/max and is therefore **independent of encounter order**. Hence we can shuffle the list and still require the exact same result.
 
-Nhưng không được áp test “shuffle thì kết quả phải bằng” cho mọi collector. Ví dụ một collector nối chuỗi theo thứ tự gặp:
+However, do not apply a "shuffle must yield the same result" test to every collector. Consider a string-joining collector preserving encounter order:
 
 ```text
-Đầu vào:       [An, Binh, Chi]
-Kết quả đúng:  An|Binh|Chi
+Input:          [An, Binh, Chi]
+Correct result: An|Binh|Chi
 
-Đầu vào mới:   [Chi, An, Binh]
-Kết quả đúng:  Chi|An|Binh
+New input:      [Chi, An, Binh]
+Correct result: Chi|An|Binh
 ```
 
-Với kết quả có thứ tự, điều cần kiểm là:
+For ordered results, what must be verified is:
 
 ```text
-sequential(đầu vào X)
+sequential(input X)
     ==
-parallel(đầu vào X, nếu hợp đồng đòi giữ encounter order)
+parallel(input X, if contract requires preserving encounter order)
     ==
-manualMerge(đoạn liên tiếp của X theo đúng thứ tự)
+manualMerge(contiguous segments of X in exact order)
 ```
 
-Không tự yêu cầu kết quả của **hai đầu vào đã hoán đổi thứ tự** phải bằng nhau. Với `Set` không thứ tự, dùng `Set.equals`; với `Map` thống kê, dùng `Map.equals`. Khi collector khai báo `UNORDERED` một cách hợp lệ, phép tương đương có thể không yêu cầu cùng thứ tự, nhưng vẫn phải giữ đủ nội dung nghiệp vụ.
+Do not assert that **two reordered inputs** produce equal outputs. For unordered `Set`s, use `Set.equals`; for statistical `Map`s, use `Map.equals`. When a collector legitimately declares `UNORDERED`, equivalence does not have to require identical ordering, while still preserving full business content.
 
-Nếu viết collector để gom `List<T>` và giữ encounter order, một combiner kiểu `left.addAll(right); return left;` giữ thứ tự phần trước rồi phần sau khi framework đưa các phân đoạn theo đúng hợp đồng. Ngược lại, `right.addAll(left); return right;` có thể cho thứ tự ngược nếu chỉ kiểm tra song song một vài lần sẽ khó phát hiện.
+When writing a collector to gather `List<T>` in encounter order, a combiner like `left.addAll(right); return left;` preserves earlier-then-later order when the framework passes partitions per contract. Conversely, `right.addAll(left); return right;` can reverse order in ways that running parallel tests a few times might miss.
 
-## 9. Parallel Stream và ba đặc tính Collector
+## 9. Parallel Stream and the three Collector characteristics
 
-Các đặc tính thuộc `Collector.Characteristics` phải phù hợp với triển khai thật:
+The flags in `Collector.Characteristics` must match the actual implementation:
 
-| Đặc tính | Khi nào hợp lệ? | Sai lầm dễ gặp |
+| Characteristic | When valid? | Common mistake |
 | --- | --- | --- |
-| `CONCURRENT` | Accumulator có thể được gọi đồng thời trên **cùng một trạng thái** mà vẫn đúng | Gắn vào `ArrayList`/`HashMap` mutable không đồng bộ |
-| `UNORDERED` | Kết quả không có yêu cầu bảo toàn encounter order | Khai báo cho collector nối danh sách/chuỗi theo thứ tự |
-| `IDENTITY_FINISH` | Finisher thật sự là identity, có thể bỏ qua; kiểu `A` phù hợp với `R` | Dùng khi finisher tạo object kết quả khác hoặc đóng băng dữ liệu |
+| `CONCURRENT` | Accumulator may be called concurrently on **the same state** safely | Attaching to unsynchronized mutable `ArrayList`/`HashMap` |
+| `UNORDERED` | Result has no requirement to preserve encounter order | Declaring on ordered list/string-joining collectors |
+| `IDENTITY_FINISH` | Finisher is genuinely identity and may be skipped; type `A` fits `R` | Using when finisher creates a different result object or freezes data |
 
-Với `CollectorPartitionTest`, collector dùng trạng thái `Acc` mutable, finisher thành `Summary` immutable; không khai báo các đặc tính trên. Đây là cách thận trọng và đúng cho ví dụ học tập. `parallelStream()` vẫn có thể dùng collector không `CONCURRENT` bằng cách tích lũy các trạng thái riêng rồi gộp.
+In `CollectorPartitionTest`, the collector uses mutable state `Acc` and finishes into immutable `Summary`; none of those characteristics are declared. This is the cautious, accurate choice for the educational example. `parallelStream()` can still use a non-`CONCURRENT` collector by accumulating into separate states and merging.
 
-Theo hợp đồng Java Stream, **concurrent reduction** chỉ phù hợp khi luồng chạy song song, collector có `CONCURRENT`, và nguồn không yêu cầu thứ tự hoặc collector có `UNORDERED`. Chỉ thay thành `parallelStream()` không chứng tỏ accumulator nào cũng có thể chạy đồng thời trên một instance.
+Under the Java Stream contract, **concurrent reduction** is only appropriate when the stream is parallel, the collector has `CONCURRENT`, and either the source does not require ordering or the collector has `UNORDERED`. Merely switching to `parallelStream()` does not mean any accumulator can run concurrently on a single instance.
 
-**Không lấy kết quả `parallelStream()` một lần làm oracle cho tính kết hợp.** Kế hoạch chia phần của runtime tùy nguồn dữ liệu, số luồng và implementation. Test ở mục 4 gọi trực tiếp combiner với các đoạn và cây gộp định trước, giúp tái lập chính xác trường hợp sai. Test song song bổ sung thêm kiểm tra tích hợp với Stream framework.
+**Do not use a single `parallelStream()` run as an oracle for associativity.** The runtime's partitioning plan depends on the data source, thread count, and implementation. The test in section 4 invokes the combiner directly with predetermined segments and merge trees, making failures cleanly reproducible. Parallel tests complement this by verifying integration with the Stream framework.
 
-## 10. Tránh ba dạng test cho cảm giác an toàn giả
+## 10. Avoid three test patterns that give a false sense of security
 
-### 10.1. Chỉ test tuần tự
+### 10.1. Testing only sequentially
 
 ```java
-// Chưa đủ để xác minh combiner.
+// Not enough to verify combiner.
 Summary result = data.stream().collect(customCollector);
 ```
 
-Nếu chỉ supplier và accumulator được sử dụng, combiner sai có thể không lộ. Bổ sung test trực tiếp trên hai hoặc ba accumulator đã có phần tử.
+If only supplier and accumulator are exercised, a broken combiner stays hidden. Add direct tests on two or three populated accumulators.
 
-### 10.2. Chỉ so parallel với sequential của cùng collector
+### 10.2. Only comparing parallel against sequential of the same collector
 
 ```java
-// Hai đường xử lý cùng lỗi vẫn có thể cho kết quả giống nhau.
+// Two execution paths with the same bug can still match.
 Summary x = data.stream().collect(customCollector);
 Summary y = data.parallelStream().collect(customCollector);
 ```
 
-Hãy thêm golden result cho dữ liệu nhỏ và oracle viết bằng cách độc lập như vòng `for` hoặc một phép tổng hợp chuẩn khác có hợp đồng đã biết.
+Add golden results for small datasets and an independently written oracle such as a `for` loop or another standard aggregation with a known contract.
 
-### 10.3. Dùng cùng accumulator mutable cho hai cây gộp
+### 10.3. Reusing the same mutable accumulator across two merge trees
 
 ```java
-// Mã sai về thiết kế test: a, b có thể đã bị mutate.
+// Flawed test design: a and b may already be mutated.
 Acc first = a.combine(b);
-Acc second = a.combine(b); // Không còn kiểm tra trên trạng thái gốc!
+Acc second = a.combine(b); // No longer testing on original state!
 ```
 
-Cách đúng: tạo lại tất cả bộ chứa bằng supplier/accumulate cho mỗi nhánh test. Nếu cần so sánh trạng thái nội bộ, hãy tạo snapshot độc lập; không sửa dữ liệu test giữa các lần đo.
+The right way: recreate all containers via supplier/accumulate for each test branch. If internal state must be compared, take independent snapshots; never mutate test data across measurements.
 
-Một lỗi tương tự xảy ra khi các test chạy song song cùng chia sẻ một `Random`, một `Map` hoặc một bộ chứa mutable mà không quản lý vòng đời. Với test deterministic, tạo seed cố định và dùng bản sao đầu vào riêng; khi cần test concurrency, đưa việc chia sẻ trạng thái thành một kịch bản được thiết kế cụ thể.
+A similar bug arises when parallel test cases share a `Random`, a `Map`, or a mutable container without lifecycle isolation. For deterministic tests, use fixed seeds and separate input copies; when testing concurrency itself, make shared state an explicit, dedicated test scenario.
 
-## 11. Test số học: tính kết hợp thực tế và giới hạn kiểu số
+## 11. Arithmetic tests: practical associativity and numeric type limits
 
-Bộ ví dụ dùng `long` cho `count` và `sum`, `int` cho min/max. Với bộ dữ liệu được kiểm thử, giá trị nằm trong miền an toàn. Điều này **không tự bảo đảm không tràn** với mọi ứng dụng:
+The example uses `long` for `count` and `sum`, and `int` for min/max. For the tested dataset, values stay within safe bounds. This **does not automatically guarantee overflow safety** for every application:
 
-- `long` cũng có giới hạn; tổng rất lớn vẫn có thể tràn. Nếu phải phát hiện tràn, cân nhắc `Math.addExact` và định nghĩa cách hệ thống báo lỗi. Nếu cần miền số lớn không giới hạn bởi long, cân nhắc `BigInteger`.
-- Với tiền tệ, tính chính xác theo quy tắc nghiệp vụ thường cần `BigDecimal` hoặc lưu đơn vị nhỏ nhất bằng số nguyên có kiểm tra tràn.
-- Với `double`/`float`, do làm tròn, phép cộng có thể tạo kết quả khác nhau tùy thứ tự gộp. Không ép equality bitwise cho mọi phép cộng số thực rồi kết luận combiner sai: hãy xác định tolerance, phương pháp tổng và yêu cầu tái lập kết quả trước.
-- `min`/`max` có thể dùng giá trị sentinel trong **trạng thái nội bộ** miễn có cờ/count phân biệt trạng thái rỗng. Trong bài, `count==0` khiến `Summary.min/max` thành null; do đó input thực sự bằng `Integer.MIN_VALUE` hay `Integer.MAX_VALUE` vẫn xử lý đúng.
-- Nếu kết quả thống kê còn đi vào `groupingBy`, hãy test riêng từng khóa, không chỉ tổng chung: có thể một nhóm bị gộp nhầm sang nhóm khác trong khi tổng toàn bộ vẫn đúng.
+- `long` is also bounded; very large sums can still overflow. When overflow detection is required, consider `Math.addExact` and define how the system reports errors. When unbounded integers beyond long are required, consider `BigInteger`.
+- For currency, business-rule accuracy typically requires `BigDecimal` or storing the smallest integer unit with overflow checks.
+- For `double`/`float`, due to rounding, addition can yield different results depending on merge order. Do not demand bitwise equality for every floating-point sum and conclude the combiner is broken: define tolerances, summation algorithms, and reproducibility expectations upfront.
+- `min`/`max` may use sentinel values in **internal state** as long as a flag or count distinguishes the empty state. Here, `count==0` makes `Summary.min/max` null; therefore actual inputs equal to `Integer.MIN_VALUE` or `Integer.MAX_VALUE` are handled properly.
+- If statistics also feed into `groupingBy`, test each key individually rather than checking only the grand total: one group could merge into another while the overall sum still looks right.
 
-Một số test dùng dữ liệu nhỏ có giá trị kỳ vọng bằng tay (golden), cùng vài test nguồn lớn có giá trị toán học đã biết, mang lại bằng chứng mạnh hơn so với chỉ thử dữ liệu ngẫu nhiên không có oracle.
+A few small datasets with hand-verified (golden) expectations, combined with large sources having known mathematical totals, provide much stronger evidence than random inputs without an oracle.
 
-## 12. Nên kiểm thử Collector tùy biến trong groupingBy như thế nào?
+## 12. How to test a custom Collector inside groupingBy
 
-Collector trong ví dụ có thể được dùng làm **downstream** của `groupingBy`:
+The example collector can serve as a **downstream** of `groupingBy`:
 
 ```java
-// Trích từ chương trình mục 4, cần lớp Row và collector().
+// Excerpt from section 4's program, requiring Row and collector().
 Map<String, Summary> summaries = rows.stream().collect(
     Collectors.groupingBy(
         r -> r.category,
@@ -636,29 +636,29 @@ Map<String, Summary> summaries = rows.stream().collect(
         Collectors.mapping(r -> r.points, collector())));
 ```
 
-Ở đây:
+Here:
 
-1. `groupingBy` xác định nhóm từ `category`.
-2. `mapping` lấy `points` làm dữ liệu đầu vào của collector tùy biến.
-3. Với mỗi nhóm, collector tạo và gộp `Acc` riêng.
-4. `TreeMap::new` chỉ định thứ tự khóa trong kết quả; các giá trị trong map là `Summary`.
+1. `groupingBy` determines groups from `category`.
+2. `mapping` extracts `points` as the input for the custom collector.
+3. For each group, the collector creates and merges its own `Acc`.
+4. `TreeMap::new` specifies key ordering in the result; map values are `Summary` instances.
 
-Chương trình đã đối chiếu cả sequential và parallel với hai nhóm cụ thể:
+The program verifies both sequential and parallel modes on two concrete groups:
 
 ```text
 East: [2, 5]  → count=2, sum=7, min=2, max=5
 West: [1, 3]  → count=2, sum=4, min=1, max=3
 ```
 
-Khi ứng dụng có khóa trùng hoặc tập nhóm rỗng, test thêm trường hợp chỉ có một nhóm, nhiều nhóm đan xen, các giá trị bằng nhau ở nhiều nhóm, nhóm có số âm và nguồn rỗng. Không mặc định `groupingBy` tự sinh nhóm có khóa không tồn tại trong nguồn. Cần làm sạch khóa `null` trước khi nhóm theo chính sách nghiệp vụ, vì `groupingBy` có thể ném `NullPointerException` nếu classifier tạo null.
+When applications have duplicate keys or empty groups, also test a single group, interleaved groups, equal values across multiple groups, groups with negative numbers, and empty sources. Do not assume `groupingBy` synthesizes groups for keys absent from the source. Sanitize `null` keys before grouping per business policy, since `groupingBy` can throw `NullPointerException` if the classifier returns null.
 
-## 13. Mở rộng kiểm thử theo hướng có hệ thống
+## 13. Expanding tests systematically
 
-Với collector phức tạp hơn một bộ thống kê nhỏ, có thể áp dụng:
+For collectors more complex than a small statistics aggregator, you can apply:
 
-**A. Bài thử property với dữ liệu ngẫu nhiên có seed.** Tạo danh sách số hợp lệ bằng `Random(2026L)`, luôn lưu seed và input gây lỗi. Đối chiếu kết quả với oracle độc lập. Test ở mục 4 xáo trộn danh sách đã biết; có thể bổ sung độ dài khác nhau và giá trị biên để tăng độ phủ.
+**A. Property tests with seeded random data.** Generate valid number lists using `Random(2026L)`, always recording the seed and failing input. Compare results against an independent oracle. Section 4 shuffles a known list; you can add varied lengths and boundary values to increase coverage.
 
-**B. Nhiều cây gộp hơn.** Với bốn đoạn A, B, C, D, kiểm:
+**B. More merge trees.** For four segments A, B, C, D, check:
 
 ```text
 (((A+B)+C)+D)
@@ -668,62 +668,62 @@ Với collector phức tạp hơn một bộ thống kê nhỏ, có thể áp d�
 (A+((B+C)+D))
 ```
 
-Đây là năm cách đặt ngoặc có bảo toàn thứ tự của bốn đoạn. Nếu collector yêu cầu encounter order, luôn giữ A trước B trước C trước D. Với kết quả không phụ thuộc thứ tự như thống kê count/sum/min/max, có thể bổ sung hoán vị các đoạn để thử tính độc lập với thứ tự **nếu** đó thật sự là hợp đồng.
+These are the five order-preserving parenthesizations of four segments. If the collector requires encounter order, always keep A before B before C before D. For order-independent results like count/sum/min/max statistics, you can also permute segments to test order independence **if** that is genuinely part of the contract.
 
-**C. Test cố ý làm sai một thành phần.** Thay combiner bằng phiên bản bỏ vế phải như mục 6 và xác minh bộ test thực sự thất bại. Đây là cách kiểm chứng rằng test không chỉ so sánh hai kết quả cùng được tính từ một implementation sai.
+**C. Mutation test breaking one component.** Swap the combiner with a version that drops the right side as in section 6 and verify that the test suite actually fails. This proves your tests are not merely comparing two outputs produced by the same buggy implementation.
 
-**D. Kiểm thử khả năng tái sử dụng collector.** Có thể dùng cùng một đối tượng `Collector` để thu nhiều Stream khác nhau **nếu supplier cấp trạng thái mới và các hàm không giữ state ngoài**. Tạo nhiều lần `data.stream().collect(collector)`, không tái sử dụng chính đối tượng Stream đã kết thúc.
+**D. Collector reusability test.** The same `Collector` instance can collect multiple different Streams **provided the supplier allocates fresh state and none of the functions hold external state**. Repeatedly run `data.stream().collect(collector)`, without reusing a terminated Stream object itself.
 
-**E. Test tài nguyên và hiệu năng riêng.** Sau khi đúng về chức năng, đo thời gian/memory ở dữ liệu đại diện, so với collector chuẩn khi phù hợp. Đừng diễn giải số lần gọi combiner của một máy thành cam kết của JDK. Benchmark cần khởi động JVM, dữ liệu đủ lớn và phương pháp đo thích hợp; test đơn vị chỉ nên khẳng định tính đúng.
+**E. Separate resource and performance tests.** Once functionally correct, measure time/memory on representative workloads and compare against standard collectors when appropriate. Never interpret combiner call counts on one machine as a JDK guarantee. Benchmarks need JVM warmup, large enough data, and proper measurement methodology; unit tests should focus on asserting correctness.
 
-## 14. Checklist khi collector sai sau khi chia/gộp
+## 14. Troubleshooting checklist when a collector fails after split/merge
 
-| Triệu chứng | Nghi vấn đầu tiên | Cách xác nhận |
+| Symptom | First suspect | How to confirm |
 | --- | --- | --- |
-| Tuần tự đúng, parallel thiếu phần tử | Combiner làm mất phần | Buộc gọi combiner trên hai phần không rỗng |
-| Kết quả lớn hơn kỳ vọng | Count/sum bị cộng trùng | Test hai đoạn nhỏ, golden result |
-| Kết quả chỉ sai khi có đoạn rỗng | Identity của trạng thái rỗng sai | Test `(empty,a)`, `(a,empty)` và empty toàn bộ |
-| Kết quả phụ thuộc cây gộp | Combiner không associative | So `(a+b)+c` với `a+(b+c)` trên state mới |
-| Danh sách đảo thứ tự | Combiner ghép phải trước trái | Test nguồn có encounter order và so List |
-| Hai lần collect ảnh hưởng nhau | Supplier trả cùng mutable instance | Kiểm tra hai lần `supplier.get()` là các object độc lập |
-| Test đôi lúc sai khi parallel | State dùng chung, race hoặc contract sai | Rà soát state ngoài, đặc tính `CONCURRENT`, tạo case tái lập |
-| Chỉ một nhóm bị sai trong groupingBy | Nhóm nhầm khóa/gộp kết quả sai | Oracle theo từng khóa và test khóa đan xen |
-| Min/max sai ở đầu vào rỗng | Sentinel bị xuất thành dữ liệu thật | Test `Collections.emptyList()` và giá trị cực trị |
-| Sai vài chữ số thập phân | Floating point không kết hợp chính xác | Xác định độ chính xác mong muốn, dùng tolerance/kiểu số đúng |
+| Sequential passes, parallel drops elements | Combiner loses a part | Force calling combiner on two non-empty parts |
+| Result larger than expected | Count/sum double-added | Test two small segments, golden result |
+| Wrong only when an empty segment appears | Broken empty-state identity | Test `(empty,a)`, `(a,empty)`, and all-empty |
+| Result depends on merge tree | Non-associative combiner | Compare `(a+b)+c` vs `a+(b+c)` on fresh states |
+| List has reversed order | Combiner merges right before left | Test ordered source and compare Lists |
+| Two collect calls affect each other | Supplier returns same mutable instance | Assert two `supplier.get()` calls yield distinct objects |
+| Flaky parallel failures | Shared state, race, or broken contract | Audit external state, `CONCURRENT` flag, build repro case |
+| Only one group wrong in groupingBy | Misgrouped key or bad per-group merge | Per-key oracle and interleaved-key tests |
+| Wrong min/max on empty input | Sentinel leaked as real data | Test `Collections.emptyList()` and extreme values |
+| Differing trailing decimals | Floating point not strictly associative | Define desired precision, use tolerance/proper numeric type |
 
-Những phép thử này nhắm đến **luật của Collector**, không phụ thuộc vào cách JVM cụ thể chia workload. Khi gặp lỗi, giảm input xuống tập nhỏ nhất còn tái hiện được, ghi rõ seed, các điểm cắt và dạng cây gộp để sửa trực tiếp điều kiện bị vi phạm.
+These checks target **the Collector laws**, independent of how a particular JVM splits workloads. When a bug appears, shrink the input to the smallest reproducible set and log the seed, cut points, and merge tree shape to fix the violated condition directly.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1. Vì sao chạy `parallelStream().collect(...)` 100 lần vẫn không đủ để chứng minh combiner đúng?**  
-Vì runtime không có nghĩa vụ thử mọi cách chia hoặc mọi cây gộp. Cần kiểm thử trực tiếp các trường hợp chia và gộp có kiểm soát, cộng thêm oracle độc lập.
+**1. Why is running `parallelStream().collect(...)` 100 times still insufficient to prove a combiner is correct?**  
+Because the runtime is not obligated to exercise every split or every merge tree. Controlled split-and-merge tests plus an independent oracle are needed.
 
-**2. Combiner `(left,right)->left` có thể khiến test tuần tự pass không?**  
-Có. Tích lũy tuần tự có thể không phải gọi combiner; ví dụ `BrokenCombinerDemo` chứng minh việc gộp thủ công sẽ làm mất vế phải.
+**2. Can the combiner `(left,right)->left` pass sequential tests?**  
+Yes. Sequential accumulation may never invoke the combiner; `BrokenCombinerDemo` proves manual merging drops the right side.
 
-**3. Vì sao mỗi phép thử cây gộp cần accumulator mới?**  
-Vì combiner có thể thay đổi bộ chứa mutable. Tái sử dụng state khiến test thứ hai nhận dữ liệu đã bị thay đổi bởi test thứ nhất.
+**3. Why does each merge-tree test need fresh accumulators?**  
+Because the combiner may mutate mutable containers. Reusing state causes the second test to read data already modified by the first.
 
-**4. `combine(a, empty)` cần thỏa yêu cầu gì?**  
-Kết quả phải tương đương với `a` sau finisher. Đây là điều kiện identity theo hợp đồng Collector.
+**4. What requirement must `combine(a, empty)` satisfy?**  
+The result must be equivalent to `a` after the finisher. That is the identity constraint under the Collector contract.
 
-**5. Có nên yêu cầu `combine(a,b) == combine(b,a)` với collector xây danh sách có thứ tự?**  
-Không. Ghép danh sách thường không giao hoán; yêu cầu cần kiểm là kết quả tương đương khi chia/gộp hợp lệ có giữ encounter order.
+**5. Should you require `combine(a,b) == combine(b,a)` for a collector building an ordered list?**  
+No. List concatenation is generally not commutative; what must be checked is result equivalence under valid order-preserving splits and merges.
 
-**6. Khi nào có thể khai báo `CONCURRENT`?**  
-Chỉ khi accumulator hoạt động đúng khi nhiều luồng gọi đồng thời trên cùng một bộ chứa, và các điều kiện semantic tương ứng được bảo đảm. Dùng `parallelStream()` không tự biến một accumulator không đồng bộ thành concurrent.
+**6. When may `CONCURRENT` be declared?**  
+Only when the accumulator works properly under concurrent calls from multiple threads on the same container, and corresponding semantic conditions are guaranteed. Calling `parallelStream()` does not automatically make an unsynchronized accumulator concurrent.
 
-**7. Trong bộ test, 55 biểu thị điều gì?**  
-Tổng số cách cắt thành ba đoạn liên tiếp của bốn bộ dữ liệu có độ dài 0, 1, 4 và 7. Mỗi cách được kiểm với cả hai dạng cây gộp.
+**7. In the test suite, what does 55 represent?**  
+The total number of ways to cut four datasets of lengths 0, 1, 4, and 7 into three contiguous segments. Each cut is tested with both merge tree shapes.
 
-**8. Vì sao nên giữ golden result ngoài oracle?**  
-Vì oracle cũng là code có thể sai. Một ví dụ nhỏ có kết quả xác định bằng tay giúp kiểm tra tính độc lập và đúng đắn của oracle.
+**8. Why keep golden results in addition to an oracle?**  
+Because an oracle is also code that can have bugs. A small example with hand-verified values validates both independence and correctness of the oracle.
 
-## Tài liệu tham khảo chính thức
+## Official documentation
 
-- [Java SE 8 — Collector](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collector.html): supplier, accumulator, combiner, finisher, **identity/associativity constraints** và characteristics.
-- [Java SE 8 — Stream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html): `collect(Collector)`, `collect(supplier,accumulator,combiner)` và parallel Stream.
-- [Java SE 8 — Stream package](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html): mutable reduction, parallel reduction, side effects và vấn đề associative.
-- [Java SE 8 — Collectors](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html): `groupingBy`, `mapping` và những collector chuẩn để đối chiếu.
+- [Java SE 8 — Collector](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/Collector.html): supplier, accumulator, combiner, finisher, **identity/associativity constraints**, and characteristics.
+- [Java SE 8 — Stream](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/Stream.html): `collect(Collector)`, `collect(supplier,accumulator,combiner)`, and parallel Streams.
+- [Java SE 8 — Stream package](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/package-summary.html): mutable reduction, parallel reduction, side effects, and associativity considerations.
+- [Java SE 8 — Collectors](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/Collectors.html): `groupingBy`, `mapping`, and standard collectors for reference.
 
-**Điểm cần nhớ:** một collector tùy biến chỉ đáng tin khi đúng ở cả **tích lũy tuần tự**, **gộp các phần độc lập**, **thay đổi cây gộp**, **trường hợp rỗng**, và **tích hợp với parallel Stream**. Hãy viết oracle độc lập, sinh nhiều vị trí cắt, tạo state mới cho mỗi thử nghiệm và so sánh kết quả theo đúng hợp đồng về kiểu, thứ tự và độ chính xác.
+**Key takeaway:** a custom collector is trustworthy only when it is right across **sequential accumulation**, **merging independent parts**, **changing merge trees**, **empty cases**, and **integration with parallel Streams**. Write an independent oracle, generate multiple cut points, allocate fresh state for every test, and compare results according to the exact contract for type, order, and precision.

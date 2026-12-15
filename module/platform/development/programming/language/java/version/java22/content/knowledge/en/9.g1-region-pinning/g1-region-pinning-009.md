@@ -1,41 +1,41 @@
-# Đo hiệu quả trên JDK triển khai với tải thực tế trước khi điều chỉnh cấu hình G1
+# Measure effectiveness on the target JDK under realistic load before tuning G1
 
-G1 Region Pinning được đưa vào JDK 22 qua JEP 423. Thay đổi này cho phép G1 tiếp tục thu gom heap trong khi một thread đang ở JNI critical region và giữ tham chiếu đến đối tượng Java. G1 giữ các đối tượng cần thiết ở vị trí hiện tại, đồng thời thu gom những vùng heap khác.
+G1 Region Pinning was introduced in JDK 22 through JEP 423. This change allows G1 to continue collecting the heap while a thread is inside a JNI critical region holding a reference to a Java object. G1 keeps the needed objects in their current location while collecting other heap areas.
 
-Tính năng này vẫn có trong G1 trên JDK hiện đại, bao gồm JDK 25 LTS và JDK 27. Đây là hành vi tự động của collector, không phải API Java và không có cờ riêng để bật hoặc tắt region pinning. Vì vậy, cách đánh giá phù hợp là đo ứng dụng trên đúng JDK và môi trường triển khai, quan sát GC cùng độ trễ thực tế, sau đó mới quyết định có cần thay đổi cấu hình G1 hay không.
+This feature remains present in G1 on modern JDKs, including JDK 25 LTS and JDK 27. It is automatic collector behavior, not a Java API, and has no separate flag to enable or disable region pinning. Therefore, the right way to evaluate it is to measure the application on the exact target JDK and deployment environment, observe actual GC and latency, and only then decide whether G1 configuration needs adjustment.
 
-## 1. JEP 423 thay đổi điều gì?
+## 1. What does JEP 423 change?
 
-G1 chia Java heap thành nhiều **region**. Khi thu gom, G1 thường di chuyển các đối tượng còn sống ra khỏi những region được chọn để thu hồi, rồi dùng lại vùng nhớ đó.
+G1 divides the Java heap into many **regions**. During collection, G1 typically moves live objects out of regions selected for reclamation, then reuses that memory.
 
-Một số thư viện native dùng JNI để lấy con trỏ tới dữ liệu của mảng hoặc chuỗi Java. Ví dụ, cặp hàm **GetPrimitiveArrayCritical(...)** và **ReleasePrimitiveArrayCritical(...)** tạo một JNI critical region. Nếu JVM trả về con trỏ trực tiếp tới dữ liệu trên heap, đối tượng phải được giữ ở vị trí hợp lệ cho tới khi native code release con trỏ; JVM cũng có thể trả về một bản sao thay vì pin đối tượng gốc.
+Some native libraries use JNI to obtain pointers to Java array or string data. For example, the **GetPrimitiveArrayCritical(...)** and **ReleasePrimitiveArrayCritical(...)** function pair creates a JNI critical region. If the JVM returns a direct pointer to data on the heap, the object must be kept at a valid location until native code releases the pointer; the JVM may also return a copy instead of pinning the original object.
 
-Trước region pinning, một số đường đi của G1 phải trì hoãn hoặc không thể thực hiện thu gom khi critical region đang hoạt động. JEP 423 thay đổi cách G1 xử lý tình huống này:
+Before region pinning, some G1 code paths had to delay or could not perform collection while a critical region was active. JEP 423 changes how G1 handles this situation:
 
-1. Thread native vẫn giữ được tham chiếu tới đối tượng Java trong critical region.
-2. G1 có thể tiếp tục chạy garbage collection thay vì phải chờ toàn bộ critical region kết thúc.
-3. Region chứa đối tượng đang được native code sử dụng được giữ nguyên vị trí để con trỏ vẫn hợp lệ.
-4. G1 có thể thu gom các region khác trong heap.
-5. Khi vùng bị pin không còn bị giữ, G1 có thể đưa region đã gặp evacuation failure trở lại danh sách ứng viên để thu gom ở các chu kỳ sau.
+1. The native thread still holds a reference to the Java object inside the critical region.
+2. G1 can continue running garbage collection rather than waiting for the entire critical region to end.
+3. The region containing the object used by native code is kept in place so the pointer remains valid.
+4. G1 can collect other regions in the heap.
+5. When the pinned area is no longer held, G1 can return regions that hit evacuation failure to the candidate list for collection in later cycles.
 
-Region pinning giúp giảm sự cản trở giữa JNI critical region và hoạt động GC. Nó không biến G1 thành real-time collector và cũng không bảo đảm mọi pause đều ngắn hơn.
+Region pinning reduces interference between JNI critical regions and GC activity. It does not turn G1 into a real-time collector and does not guarantee every pause will be shorter.
 
-### Phạm vi tác động
+### Scope of impact
 
-| Tình huống | Ý nghĩa của region pinning |
+| Scenario | Meaning of region pinning |
 |---|---|
-| Ứng dụng có JNI critical region dùng **GetPrimitiveArrayCritical** hoặc hàm tương tự và giữ con trỏ tới dữ liệu heap gốc | G1 có thể tiếp tục thu gom các region khác trong khi đối tượng được native code sử dụng vẫn ở đúng vị trí |
-| Ứng dụng không dùng JNI critical region | Không có đường thực thi này để tạo ra lợi ích trực tiếp từ JEP 423 |
-| Ứng dụng chỉ dùng Java heap và các thao tác Java thông thường | Hành vi pinning không phải lý do để tự thay đổi cấu hình G1 |
-| Ứng dụng dùng FFM để thao tác native memory | Không nên mặc định FFM đang pin Java heap; cần xác định đường gọi native thực tế của thư viện |
+| Application has JNI critical regions using **GetPrimitiveArrayCritical** or similar functions and holds pointers to original heap data | G1 can continue collecting other regions while objects used by native code stay in place |
+| Application does not use JNI critical regions | There is no such execution path to yield direct benefit from JEP 423 |
+| Application uses only the Java heap and standard Java operations | Pinning behavior is not a reason by itself to change G1 configuration |
+| Application uses FFM to operate on native memory | Do not assume FFM is pinning the Java heap; identify the library's actual native call path |
 
-JEP 423 là thay đổi bên trong G1. Ứng dụng không cần sửa mã Java hoặc thêm tùy chọn JVM để sử dụng tính năng này khi đang chạy bằng G1.
+JEP 423 is an internal G1 change. Applications do not need to modify Java code or add JVM options to use this feature when running with G1.
 
-## 2. Region pinning không thay đổi hợp đồng JNI critical region
+## 2. Region pinning does not change the JNI critical region contract
 
-Region pinning không loại bỏ các giới hạn của JNI. Theo JNI specification, sau khi gọi **GetPrimitiveArrayCritical(...)**, native code cần gọi hàm release tương ứng trong thời gian ngắn. Trong critical region, native code không được gọi các JNI function khác hoặc system call có thể khiến thread hiện tại block để chờ một Java thread khác.
+Region pinning does not remove JNI constraints. According to the JNI specification, after calling **GetPrimitiveArrayCritical(...)**, native code must call the corresponding release function within a short time. Inside a critical region, native code must not call other JNI functions or system calls that could cause the current thread to block waiting for another Java thread.
 
-Ví dụ các hàm cần đi theo cặp:
+Example of functions that must be paired:
 
 ~~~c
 jboolean isCopy = JNI_FALSE;
@@ -45,197 +45,197 @@ jint *values = (*env)->GetPrimitiveArrayCritical(
 );
 
 if (values == NULL) {
-    return; // JVM có thể đã ném OutOfMemoryError
+    return; // JVM may have thrown OutOfMemoryError
 }
 
-/* Chỉ xử lý dữ liệu ngắn gọn, không gọi JNI khác,
-   không chờ I/O hoặc thread Java khác. */
+/* Process data briefly; make no other JNI calls,
+   and do not wait on I/O or another Java thread. */
 
 (*env)->ReleasePrimitiveArrayCritical(
     env, array, values, 0
 );
 ~~~
 
-Đoạn mã chỉ minh họa vòng đời lấy và trả con trỏ. Nếu truyền **isCopy**, JNI cho biết JVM trả về bản sao hay vùng dữ liệu gốc; không được mặc định con trỏ luôn trỏ trực tiếp vào mảng trên heap. Mã native thực tế phải xử lý lỗi, kích thước mảng và chế độ release phù hợp.
+This snippet only illustrates the acquire-and-release pointer lifecycle. If **isCopy** is passed, JNI reports whether the JVM returned a copy or the original data area; you must not assume the pointer always points directly to the array on the heap. Real native code must handle errors, array sizes, and the appropriate release mode.
 
-Các nguyên tắc khi rà soát thư viện JNI:
+Guidelines when reviewing JNI libraries:
 
-- Release con trỏ ngay sau khi hoàn thành phần xử lý cần truy cập trực tiếp dữ liệu.
-- Không giữ con trỏ qua thao tác I/O, chờ lock, chờ thread hoặc công việc có thời gian không xác định.
-- Không gọi JNI function khác trong critical region.
-- Kiểm tra giá trị con trỏ trả về; JVM có thể không cấp được vùng truy cập.
-- Không lưu con trỏ sau khi gọi hàm release tương ứng.
+- Release the pointer immediately after finishing the processing that needs direct data access.
+- Do not hold pointers across I/O operations, lock waits, thread waits, or unbounded work.
+- Do not call other JNI functions inside critical regions.
+- Check the returned pointer value; the JVM may fail to grant access.
+- Do not save the pointer after calling the corresponding release function.
 
-G1 có thể thu gom các region khác trong lúc đối tượng được pin vẫn còn được sử dụng. Điều đó không cho phép native code giữ con trỏ lâu hơn hoặc bỏ qua quy tắc JNI.
+G1 can collect other regions while a pinned object is still in use. That does not permit native code to hold pointers longer or ignore JNI rules.
 
-Tham khảo: [JNI Specification — GetPrimitiveArrayCritical và ReleasePrimitiveArrayCritical](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/functions.html).
+Reference: [JNI Specification — GetPrimitiveArrayCritical and ReleasePrimitiveArrayCritical](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/functions.html).
 
-## 3. Xác định collector thực sự trên JDK triển khai
+## 3. Identify the actual collector on the target JDK
 
-Không nên dựa vào cấu hình máy phát triển để suy ra collector trong production. Cần xác định JDK, bản phân phối, tài nguyên CPU/RAM, container limit và collector thực sự được JVM chọn.
+Do not rely on a development machine's configuration to infer the collector in production. You must identify the JDK, distribution, CPU/RAM resources, container limits, and the actual collector chosen by the JVM.
 
-Tính đến ngày 25/11/2026, JDK 27 đã GA ngày 15/09/2026:
+As of 2026-11-25, JDK 27 reached GA on 2026-09-15:
 
-- **JDK 27** là feature release mới nhất. Theo JEP 523, G1 là collector mặc định trong mọi môi trường, kể cả môi trường tài nguyên hạn chế.
-- **JDK 25** là LTS mới nhất. Việc chọn collector mặc định có thể phụ thuộc môi trường; trong một số môi trường hạn chế, JVM có thể chọn Serial GC.
-- Nếu cần bảo đảm phép đo đang chạy bằng G1 trên nhiều môi trường hoặc nhiều phiên bản JDK, có thể chỉ định rõ **-XX:+UseG1GC**.
+- **JDK 27** is the latest feature release. Under JEP 523, G1 is the default collector in all environments, including resource-constrained environments.
+- **JDK 25** is the latest LTS. Default collector selection can depend on the environment; in some constrained environments, the JVM may select Serial GC.
+- If you need to ensure measurements run with G1 across multiple environments or JDK versions, you can explicitly specify **-XX:+UseG1GC**.
 
-Ví dụ kiểm tra phiên bản runtime:
+Example of checking the runtime version:
 
 ~~~shell
 java -version
 ~~~
 
-Để xem các cờ JVM đang có hiệu lực của một tiến trình:
+To view the effective JVM flags of a process:
 
 ~~~shell
 jcmd <pid> VM.flags -all
 ~~~
 
-Có thể kiểm tra giá trị **UseG1GC** trong danh sách cờ. Log khởi tạo GC cũng cho biết collector mà JVM sử dụng. Trên JDK 27, G1 được chọn mặc định; chỉ thêm **-XX:+UseG1GC** khi cần làm rõ cấu hình trong phép so sánh hoặc bảo đảm cùng collector giữa các môi trường.
+You can check the value of **UseG1GC** in the flag list. GC startup logs also indicate which collector the JVM uses. On JDK 27, G1 is selected by default; add **-XX:+UseG1GC** only when needed to make comparisons explicit or ensure the same collector across environments.
 
-Không mặc định rằng hai tiến trình cùng chạy một phiên bản Java sẽ có cấu hình giống nhau. Container CPU quota, giới hạn bộ nhớ, tham số JVM và launcher của nền tảng triển khai đều có thể làm thay đổi lựa chọn runtime.
+Do not assume two processes running the same Java version have identical configurations. Container CPU quotas, memory limits, JVM arguments, and deployment platform launchers can all alter runtime choices.
 
-## 4. Thiết lập phép đo bằng tải thực tế
+## 4. Set up measurements with realistic load
 
-Trước khi thay đổi G1, hãy xác định ứng dụng đang cần cải thiện điều gì. Ví dụ:
+Before changing G1, determine what the application needs to improve. For example:
 
-- Độ trễ p99 của request vượt SLO.
-- Throughput giảm khi tải tăng.
-- CPU dành cho GC chiếm tỷ lệ lớn.
-- Các GC pause kéo dài hoặc xảy ra quá thường xuyên.
-- Heap tăng cao, thường xuyên xuất hiện Full GC hoặc áp lực bộ nhớ trong container.
+- Request p99 latency exceeds the SLO.
+- Throughput drops as load rises.
+- CPU spent on GC accounts for a large share.
+- GC pauses run long or occur too frequently.
+- Heap grows high, Full GCs appear frequently, or container memory pressure occurs.
 
-Sau đó chạy phép đo với workload đại diện cho production.
+Then run measurements with a production-representative workload.
 
-### Giữ các điều kiện so sánh nhất quán
+### Keep comparison conditions consistent
 
-Ghi lại các yếu tố sau cho mỗi lần chạy:
+Record the following factors for every run:
 
-| Yếu tố | Cần giữ hoặc ghi nhận |
+| Factor | What to hold constant or record |
 |---|---|
-| JDK | Vendor, phiên bản đầy đủ, build và bản cập nhật |
-| Ứng dụng | Commit/build, cấu hình, thư viện JNI và native library |
-| Máy chạy | CPU, RAM, kiến trúc, hệ điều hành |
-| Container | CPU quota, memory limit, request/limit và cách đặt heap |
-| JVM | **-Xms**, **-Xmx**, collector và các cờ GC |
-| Workload | Dữ liệu đầu vào, phân bố request, kích thước payload |
-| Tải | Số client, concurrency, tốc độ request và thời gian chạy |
-| Trạng thái ứng dụng | Warm-up, cache, connection pool và dữ liệu đã nạp |
+| JDK | Vendor, full version, build, and update |
+| Application | Commit/build, configuration, JNI and native libraries |
+| Host machine | CPU, RAM, architecture, operating system |
+| Container | CPU quota, memory limit, requests/limits, and how heap is sized |
+| JVM | **-Xms**, **-Xmx**, collector, and GC flags |
+| Workload | Input data, request distribution, payload sizes |
+| Load | Client count, concurrency, request rate, and run duration |
+| Application state | Warm-up, caches, connection pools, and preloaded data |
 
-Không so sánh một lần chạy trên máy phát triển với một lần chạy trên production rồi kết luận thay đổi đến từ G1. Khác biệt về CPU quota, bộ nhớ, dữ liệu hoặc mức tải có thể làm sai kết quả.
+Do not compare a run on a developer machine with a run in production and conclude the difference came from G1. Differences in CPU quota, memory, data, or load levels can skew results.
 
-### Chạy đủ lâu để thấy chu kỳ GC
+### Run long enough to observe GC cycles
 
-Một lần benchmark ngắn có thể chỉ ghi nhận young collections mà chưa đi qua concurrent marking và mixed collections. Với ứng dụng có heap lớn, cần chạy đủ lâu để quan sát các giai đoạn GC xảy ra trong điều kiện tải bình thường và tải cao.
+A short benchmark might capture only young collections without going through concurrent marking and mixed collections. For applications with large heaps, run long enough to observe GC phases occurring under normal and high load.
 
-Quy trình nên có:
+The process should include:
 
-1. Warm-up ứng dụng để JIT compiler, cache và connection pool đạt trạng thái ổn định.
-2. Chạy workload đại diện, bao gồm phân bố request và mức đồng thời thực tế.
-3. Thu thập dữ liệu qua nhiều chu kỳ GC và giai đoạn tải cao.
-4. Lặp lại phép đo nhiều lần để giảm ảnh hưởng của nhiễu môi trường.
-5. So sánh các lần chạy trên cùng điều kiện triển khai.
+1. Warm up the application so the JIT compiler, caches, and connection pools reach steady state.
+2. Run a representative workload, including realistic request distributions and concurrency.
+3. Collect data across multiple GC cycles and high-load periods.
+4. Repeat measurements multiple times to reduce environmental noise.
+5. Compare runs under identical deployment conditions.
 
-Nếu cần đánh giá một thay đổi cấu hình, chỉ thay đổi một nhóm tham số trong mỗi vòng thử nghiệm. Điều này giúp nhận ra tham số nào tạo ra thay đổi quan sát được.
+If evaluating a configuration change, alter only one group of parameters per test round. This helps identify which parameter caused the observed change.
 
-## 5. Chỉ số cần theo dõi
+## 5. Metrics to monitor
 
-Không nên chỉ nhìn vào số lần GC hoặc thời gian của một pause đơn lẻ. Hãy ghép số liệu JVM với metric của ứng dụng.
+Do not look only at GC count or the duration of a single pause. Combine JVM metrics with application metrics.
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Category | Metric | Meaning |
 |---|---|---|
-| Ứng dụng | Throughput, request/second | Khả năng xử lý công việc |
-| Ứng dụng | p50, p95, p99, p99.9 latency | Phân bố độ trễ, đặc biệt là tail latency |
-| Ứng dụng | Error rate và timeout | Ảnh hưởng tới người dùng |
-| Tài nguyên | CPU process, CPU throttling | Phân biệt chi phí GC với thiếu CPU |
-| Bộ nhớ | Heap used, post-GC occupancy, RSS | Phân biệt heap pressure với native/container memory pressure |
-| GC | Số lần collection, loại collection, pause duration | Tần suất và thời gian ứng dụng bị dừng |
-| GC | Tổng thời gian pause trong khoảng đo | Mức thời gian ứng dụng thực sự bị dừng do GC |
-| GC | Allocation rate và promotion | Áp lực tạo đối tượng và đưa đối tượng lên old generation |
-| GC | Full GC, evacuation failure, humongous regions | Dấu hiệu về thiếu vùng đích, heap pressure hoặc phân mảnh |
+| Application | Throughput, requests/second | Capacity to process work |
+| Application | p50, p95, p99, p99.9 latency | Latency distribution, especially tail latency |
+| Application | Error rate and timeouts | User-facing impact |
+| Resources | Process CPU, CPU throttling | Distinguish GC cost from CPU starvation |
+| Memory | Heap used, post-GC occupancy, RSS | Distinguish heap pressure from native/container memory pressure |
+| GC | Collection count, collection type, pause duration | Frequency and duration of application stops |
+| GC | Total pause time in measurement window | Amount of time the application actually stopped due to GC |
+| GC | Allocation rate and promotion | Pressure from object creation and promotion to old generation |
+| GC | Full GC, evacuation failure, humongous regions | Signs of missing destination space, heap pressure, or fragmentation |
 
-G1 thực hiện một phần công việc đồng thời với application thread. Vì vậy, **tổng thời gian GC** và **tổng thời gian application bị pause** là hai đại lượng khác nhau. Khi đánh giá tác động tới latency, cần xem thời gian pause và đối chiếu timestamp với request chậm.
+G1 performs part of its work concurrently with application threads. Therefore, **total GC time** and **total application pause time** are two different quantities. When evaluating latency impact, look at pause times and correlate timestamps with slow requests.
 
-Đối với region pinning, chú ý log có lý do **Pinned**. Tuy nhiên, chỉ nhìn thấy một dòng Pinned không đủ để kết luận pinning là nguyên nhân chính làm giảm throughput hoặc tăng p99. Cần xem tần suất, thời lượng, mức heap pressure và metric ứng dụng trong cùng khoảng thời gian.
+For region pinning, watch for logs with the **Pinned** reason. However, seeing a single Pinned line is not enough to conclude pinning is the main cause of reduced throughput or higher p99. Examine frequency, duration, heap pressure, and application metrics within the same time window.
 
-## 6. Thu thập GC log trên JDK hiện hành
+## 6. Collecting GC logs on current JDKs
 
-Unified Logging là cách hiện hành để ghi lại hoạt động GC.
+Unified Logging is the current way to record GC activity.
 
-### Log ở mức thông tin
+### Info-level logging
 
-Có thể bắt đầu với:
+You can start with:
 
 ~~~shell
 java -XX:+UseG1GC -Xlog:gc*=info:file=gc.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Trên JDK 27, **-XX:+UseG1GC** là tùy chọn tường minh; G1 đã là collector mặc định trong mọi môi trường. Trên JDK 25, tùy chọn này hữu ích khi cần bảo đảm tiến trình benchmark thực sự dùng G1.
+On JDK 27, **-XX:+UseG1GC** is explicit; G1 is already the default collector in all environments. On JDK 25, this option is useful when you need to ensure the benchmark process actually uses G1.
 
-GC log giúp xác định:
+GC logs help identify:
 
-- Loại collection: young, concurrent start, mixed hoặc full.
-- Heap occupancy trước và sau collection.
+- Collection type: young, concurrent start, mixed, or full.
+- Heap occupancy before and after collection.
 - Pause duration.
-- Evacuation failure và lý do.
-- Các thay đổi heap, region và thông tin liên quan đến humongous objects.
+- Evacuation failures and reasons.
+- Heap and region changes, plus information related to humongous objects.
 
-### Tăng mức chi tiết khi cần chẩn đoán
+### Increasing detail when diagnosing
 
-Khi log thông tin chưa giải thích được pause hoặc phase tốn thời gian, có thể thu thập log chi tiết hơn:
+When info logs do not yet explain a pause or time-consuming phase, collect more detailed logs:
 
 ~~~shell
 java -XX:+UseG1GC -Xlog:gc*=debug:file=gc-debug.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Mức debug tạo nhiều log hơn và có thể tăng chi phí ghi I/O. Chỉ bật trong khoảng thời gian cần điều tra, đồng thời kiểm tra overhead của logging trong môi trường tương tự production.
+Debug level produces more logs and can increase I/O write overhead. Enable it only for the investigation window, and check logging overhead in a production-like environment.
 
-Một số nhóm log hữu ích:
+Several useful log tag sets:
 
-| Nhóm log | Mục đích |
+| Log tag set | Purpose |
 |---|---|
-| **gc** | Loại GC, pause, heap occupancy và evacuation failure |
-| **gc+cpu** | So sánh thời gian user, system và real trong pause |
-| **gc+heap** | Theo dõi heap và số region, bao gồm humongous regions |
-| **gc+phases** | Xem thời gian từng phase của collection |
-| **gc+ergo+cset** | Xem cách G1 chọn collection set và dự đoán thời gian |
+| **gc** | GC type, pauses, heap occupancy, and evacuation failures |
+| **gc+cpu** | Compare user, system, and real time during pauses |
+| **gc+heap** | Track heap and region counts, including humongous regions |
+| **gc+phases** | Inspect duration of each collection phase |
+| **gc+ergo+cset** | Inspect how G1 selects the collection set and predicts time |
 
-Oracle khuyến nghị bắt đầu bằng **-Xlog:gc*=debug** khi chẩn đoán G1, sau đó thu hẹp log theo vấn đề đang quan sát. Tham khảo [Garbage-First Garbage Collector Tuning — JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html).
+Oracle recommends starting with **-Xlog:gc*=debug** when diagnosing G1, then narrowing logs to the observed issue. Reference [Garbage-First Garbage Collector Tuning — JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html).
 
-## 7. Dùng JDK Flight Recorder để xem tác động của GC
+## 7. Using JDK Flight Recorder to inspect GC impact
 
-GC log mô tả quyết định và các phase của collector. JDK Flight Recorder (JFR) giúp xem GC pause trong bối cảnh hoạt động của ứng dụng, CPU và bộ nhớ.
+GC logs describe collector decisions and phases. JDK Flight Recorder (JFR) helps view GC pauses in the context of application activity, CPU, and memory.
 
-Có thể bắt đầu một recording khi chạy ứng dụng:
+You can start a recording when running the application:
 
 ~~~shell
 java -XX:+UseG1GC -XX:StartFlightRecording=filename=gc-profile.jfr,settings=profile,duration=30m -jar app.jar
 ~~~
 
-Thời lượng 30 phút chỉ là ví dụ; chọn khoảng thời gian đủ dài để quan sát workload và chu kỳ GC của ứng dụng. Khi thu thập trên production, đánh giá overhead và chính sách lưu trữ recording của môi trường.
+The 30-minute duration is only an example; choose a window long enough to observe the application's workload and GC cycles. When collecting in production, evaluate overhead and the environment's recording storage policy.
 
-Dùng công cụ **jfr** để xem tổng quan recording:
+Use the **jfr** tool to view a summary of the recording:
 
 ~~~shell
 jfr summary gc-profile.jfr
 ~~~
 
-In các sự kiện GC pause:
+Print GC pause events:
 
 ~~~shell
 jfr print --events jdk.GCPhasePause gc-profile.jfr
 ~~~
 
-Trong JDK Mission Control, có thể xem GC pause, tổng thời gian pause, heap usage, CPU và các sự kiện liên quan theo timeline. Đối chiếu thời điểm pause với request latency để xác định liệu các request chậm có trùng với stop-the-world pause hay không.
+In JDK Mission Control, you can view GC pauses, total pause time, heap usage, CPU, and related events along a timeline. Correlate pause timestamps with request latency to determine whether slow requests coincide with stop-the-world pauses.
 
-Khi điều tra GC, tránh bật thu thập heap statistics chỉ để có thêm dữ liệu nếu chưa cần thiết. Việc yêu cầu heap statistics có thể kích hoạt thêm old collection và làm thay đổi hành vi đang đo. Xem [Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html).
+When investigating GC, avoid enabling heap statistics collection just for extra data if unnecessary. Requesting heap statistics can trigger additional old collections and alter the behavior being measured. See [Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html).
 
-## 8. Đọc đúng evacuation failure liên quan đến pinning
+## 8. Correctly interpreting pinning-related evacuation failures
 
-Trên JDK 27, G1 có thể ghi nhận evacuation failure cùng một hoặc cả hai lý do **Allocation** và **Pinned**.
+On JDK 27, G1 can record an evacuation failure with one or both of the reasons **Allocation** and **Pinned**.
 
-Ví dụ:
+Example:
 
 ~~~text
 GC(26) Pause Young (Normal) (G1 Evacuation Pause)
@@ -243,95 +243,94 @@ GC(26) Pause Young (Normal) (G1 Evacuation Pause)
 2159M->402M(3000M) 6.108ms
 ~~~
 
-Hai lý do này không đồng nghĩa:
+These two reasons are not synonymous:
 
-| Lý do | Ý nghĩa | Hướng điều tra |
+| Reason | Meaning | Investigation direction |
 |---|---|---|
-| **Pinned** | G1 gặp đối tượng không thể di chuyển vì đang được giữ để native code sử dụng, ví dụ qua **GetPrimitiveArrayCritical()** hoặc JNI tương tự | Kiểm tra đường gọi JNI, thời gian giữ critical region và số lần xảy ra |
-| **Allocation** | G1 không tìm đủ vùng đích để di chuyển đối tượng trong collection set | Kiểm tra heap pressure, allocation rate, concurrent marking và dung lượng heap |
+| **Pinned** | G1 encountered an object that cannot be moved because it is held for native code use, e.g., via **GetPrimitiveArrayCritical()** or similar JNI | Inspect JNI call paths, critical region hold times, and occurrence counts |
+| **Allocation** | G1 could not find enough destination space to move objects in the collection set | Inspect heap pressure, allocation rate, concurrent marking, and heap capacity |
 
-Nếu G1 không thể di chuyển tất cả đối tượng ra khỏi một region, region đó tạm thời không dùng để cấp phát. G1 đưa region đã gặp evacuation failure thành ứng viên cho các collection tiếp theo. Region pinning cho phép G1 tiếp tục thu gom những vùng khác trong cùng lúc.
+If G1 cannot move all objects out of a region, that region is temporarily unusable for allocation. G1 turns regions that hit evacuation failures into candidates for subsequent collections. Region pinning allows G1 to continue collecting other areas at the same time.
 
-Khi đọc log, hãy trả lời các câu hỏi:
+When reading logs, answer these questions:
 
-1. Có xuất hiện **Pinned** hay chỉ **Allocation**?
-2. Tần suất xảy ra có tăng khi tải JNI tăng không?
-3. Những lần đó có trùng với p99 latency hoặc throughput giảm không?
-4. Heap còn đủ vùng trống hay đang chịu áp lực allocation?
-5. Các region bị ảnh hưởng có được thu gom ở những collection tiếp theo không?
+1. Does **Pinned** appear, or only **Allocation**?
+2. Does the occurrence rate rise when JNI load increases?
+3. Do those occurrences coincide with p99 latency spikes or throughput drops?
+4. Does the heap still have enough free regions, or is it experiencing allocation pressure?
+5. Are the affected regions collected in subsequent collections?
 
-**Pinned** là tín hiệu để điều tra, không phải chỉ thị rằng cần tăng heap hoặc chỉnh region size ngay lập tức. Nếu nguyên nhân là **Allocation**, thay đổi liên quan JNI critical region có thể không giải quyết được vấn đề.
+**Pinned** is a signal to investigate, not an instruction to immediately increase heap size or adjust region size. If the cause is **Allocation**, changes related to JNI critical regions may not resolve the problem.
 
-Tham khảo [Evacuation Failure — JDK 27 G1 GC](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html).
+Reference [Evacuation Failure — JDK 27 G1 GC](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html).
 
-## 9. Điều chỉnh G1 sau khi đã có bằng chứng
+## 9. Tuning G1 after gathering evidence
 
-Khuyến nghị chung của Oracle là bắt đầu với cấu hình mặc định của G1. Chỉ thay đổi tham số khi log và metric cho thấy vấn đề cụ thể.
+Oracle's general recommendation is to start with G1's default configuration. Only change parameters when logs and metrics show a specific problem.
 
-| Bằng chứng quan sát được | Hướng điều tra hoặc thử nghiệm |
+| Observed evidence | Investigation or testing direction |
 |---|---|
-| Pause vượt mục tiêu latency nhưng throughput còn dư | Thử điều chỉnh pause-time goal bằng **-XX:MaxGCPauseMillis** |
-| GC chiếm nhiều thời gian, heap có đủ headroom và ứng dụng ưu tiên throughput | Thử nới pause-time goal hoặc đánh giá heap size lớn hơn |
-| Young collection có phase Object Copy dài, nhiều object sống sót | Điều tra kích thước young generation và tỷ lệ object sống sót trước khi thay đổi giới hạn |
-| Mixed collection mất nhiều thời gian ở old regions | Xem **gc+ergo+cset=debug**; sau đó mới cân nhắc các tham số như **G1MixedGCCountTarget** |
-| Full GC xuất hiện sau evacuation failure Allocation | Điều tra allocation rate, thời điểm concurrent marking, heap capacity và humongous objects |
-| Humongous regions chiếm tỷ lệ cao và có dấu hiệu fragmentation | Kiểm tra kích thước object và region trước khi cân nhắc **-XX:G1HeapRegionSize** |
-| Log cho thấy real pause lớn hơn nhiều tổng user/system time | Điều tra CPU throttling, hệ điều hành, memory allocation hoặc I/O của môi trường |
+| Pauses exceed latency target while throughput has headroom | Try tuning the pause-time goal via **-XX:MaxGCPauseMillis** |
+| GC takes significant time, heap has ample headroom, and application prioritizes throughput | Try relaxing the pause-time goal or evaluating a larger heap size |
+| Young collections have long Object Copy phases and many surviving objects | Investigate young generation size and survivor ratio before altering limits |
+| Mixed collections spend significant time on old regions | Inspect **gc+ergo+cset=debug**; only then consider parameters such as **G1MixedGCCountTarget** |
+| Full GCs appear after Allocation evacuation failures | Investigate allocation rate, concurrent marking timing, heap capacity, and humongous objects |
+| Humongous regions account for a high proportion and signs of fragmentation appear | Inspect object and region sizes before considering **-XX:G1HeapRegionSize** |
+| Logs show real pause much larger than combined user/system time | Investigate CPU throttling, OS, memory allocation, or environmental I/O |
 
-### Pause-time goal không phải cam kết latency
+### Pause-time goal is not a latency guarantee
 
-Ví dụ:
+Example:
 
 ~~~shell
 java -XX:+UseG1GC -XX:MaxGCPauseMillis=150 -jar app.jar
 ~~~
 
-**-XX:MaxGCPauseMillis** là mục tiêu để G1 điều chỉnh lượng công việc trong pause. Đây không phải giới hạn cứng và không bảo đảm mọi pause đều nhỏ hơn 150 ms.
+**-XX:MaxGCPauseMillis** is a target for G1 to adjust the amount of work per pause. It is not a hard limit and does not guarantee every pause is under 150 ms.
 
-Mục tiêu pause thấp hơn có thể khiến G1 thu gom thường xuyên hơn hoặc giảm lượng công việc thực hiện trong mỗi pause, từ đó ảnh hưởng throughput. Hãy đánh giá cả latency lẫn throughput sau thay đổi.
+A lower pause target may cause G1 to collect more frequently or do less work per pause, thereby affecting throughput. Evaluate both latency and throughput after any change.
 
-### Tránh khóa cứng young generation khi chưa có lý do
+### Avoid locking young generation size without reason
 
-Không nên tùy tiện đặt **-Xmn**, **-XX:NewRatio** hoặc giới hạn young generation thành một kích thước cố định. G1 dùng kích thước young generation để điều chỉnh pause-time; khóa cứng kích thước này có thể làm mất khả năng điều khiển pause tự động.
+Do not arbitrarily set **-Xmn**, **-XX:NewRatio**, or restrict the young generation to a fixed size. G1 uses young generation sizing to regulate pause times; locking that size can disable automatic pause control.
 
-Khi chuyển từ collector khác sang G1, Oracle khuyến nghị bắt đầu bằng cách bỏ các cờ GC cũ, sau đó chỉ đặt heap size và pause-time goal nếu phép đo cho thấy cần thiết.
+When migrating from another collector to G1, Oracle recommends starting by removing legacy GC flags, then setting only heap size and pause-time goal if measurements show it is necessary.
 
-## 10. Phân biệt hiệu quả của JEP 423 với thay đổi JDK khác
+## 10. Distinguishing JEP 423's effect from other JDK changes
 
-JEP 423 có trong JDK 22 và tiếp tục được dùng khi ứng dụng chạy G1 trên các JDK hiện đại. Tuy nhiên, khi so sánh JDK 22 với JDK 25 hoặc JDK 27, không thể quy toàn bộ thay đổi hiệu năng cho region pinning.
+JEP 423 is included in JDK 22 and continues to be used when applications run G1 on modern JDKs. However, when comparing JDK 22 with JDK 25 or JDK 27, you cannot attribute all performance changes to region pinning.
 
-Các phiên bản JDK sau đó còn có những thay đổi khác trong compiler, runtime, G1 và lựa chọn collector. Ví dụ, JDK 27 đưa G1 thành collector mặc định trong mọi môi trường qua JEP 523. Một phép đo giữa hai phiên bản JDK vì thế phản ánh tổng hợp các thay đổi của runtime, không cô lập riêng JEP 423.
+Later JDK releases also include other changes in the compiler, runtime, G1, and collector selection. For example, JDK 27 makes G1 the default collector in all environments via JEP 523. A measurement across two JDK versions therefore reflects the combined runtime changes, rather than isolating JEP 423 alone.
 
-Nếu cần đánh giá tác động của việc nâng cấp JDK:
+If you need to evaluate the impact of a JDK upgrade:
 
-- Giữ cùng ứng dụng, native library, workload và cấu hình heap.
-- Ghi lại chính xác collector được chọn ở mỗi phiên bản.
-- Đo cùng các chỉ số ứng dụng và GC.
-- Ghi nhận các thay đổi runtime khác giữa hai phiên bản.
-- Chỉ kết luận về tác động tổng thể của lần nâng cấp, trừ khi có thí nghiệm riêng đủ khả năng cô lập một thay đổi.
+- Keep the same application, native libraries, workload, and heap configuration.
+- Record the exact collector selected on each version.
+- Measure the same application and GC metrics.
+- Note other runtime changes between the two versions.
+- Draw conclusions only about the overall impact of the upgrade, unless you have a dedicated experiment capable of isolating a single change.
 
-JEP 423 không có cờ bật/tắt để tạo một phép A/B trực tiếp trên cùng một JDK. Không nên tự tạo một cờ JVM giả định để vô hiệu hóa region pinning. Muốn xác định tính năng có liên quan đến vấn đề hay không, hãy kiểm tra ứng dụng có dùng JNI critical region, theo dõi dấu hiệu **Pinned** và đối chiếu với metric trong workload thật.
+JEP 423 has no toggle flag to run a direct A/B test on the same JDK. Do not invent a hypothetical JVM flag to disable region pinning. To determine whether the feature is relevant to an issue, check if the application uses JNI critical regions, monitor for **Pinned** signals, and correlate with metrics under real workload.
 
-## 11. Quy trình thực hành trước khi thay đổi cấu hình G1
+## 11. Practical workflow before changing G1 configuration
 
-1. **Xác định mục tiêu.** Chọn SLO cần cải thiện: p99 latency, throughput, CPU, heap footprint hoặc tỷ lệ Full GC.
-2. **Xác nhận runtime.** Ghi lại vendor, build JDK, collector thực tế, CPU quota, memory limit và toàn bộ cờ JVM.
-3. **Kiểm tra JNI.** Xác định thư viện nào dùng **GetPrimitiveArrayCritical()**, **GetStringCritical()** hoặc API tương tự; bảo đảm critical region được release đúng cách.
-4. **Đo baseline.** Chạy workload production-like với cấu hình hiện tại, thu GC log, JFR và metric ứng dụng.
-5. **Phân tích nguyên nhân.** Phân biệt pause dài, GC thường xuyên, Allocation failure, Pinned failure, Full GC và CPU throttling.
-6. **Thử một thay đổi.** Chọn tham số phù hợp với nguyên nhân đã xác định; giữ các điều kiện khác ổn định.
-7. **Đo lại và so sánh.** Lặp lại workload, so sánh phân bố latency, throughput, CPU, heap và tổng pause.
-8. **Xác nhận trên deployment thật.** Triển khai canary hoặc một nhóm instance nhỏ, theo dõi qua tải cao và rollback nếu metric xấu đi.
+1. **Define the goal.** Choose the SLO to improve: p99 latency, throughput, CPU, heap footprint, or Full GC rate.
+2. **Verify the runtime.** Record the vendor, JDK build, actual collector, CPU quota, memory limit, and all JVM flags.
+3. **Check JNI.** Identify which libraries use **GetPrimitiveArrayCritical()**, **GetStringCritical()**, or similar APIs; verify critical regions are released properly.
+4. **Measure baseline.** Run a production-like workload with the current configuration, collecting GC logs, JFR, and application metrics.
+5. **Analyze root causes.** Distinguish long pauses, frequent GCs, Allocation failures, Pinned failures, Full GCs, and CPU throttling.
+6. **Test one change.** Pick a parameter matching the identified cause; keep other conditions stable.
+7. **Re-measure and compare.** Repeat the workload and compare latency distributions, throughput, CPU, heap, and total pause time.
+8. **Validate on real deployment.** Deploy to a canary or small group of instances, monitor under peak load, and roll back if metrics degrade.
 
-Nếu không có bằng chứng rằng G1 đang gây ra vấn đề, giữ cấu hình mặc định thường là lựa chọn tốt. Nếu có dấu hiệu pinning, ưu tiên kiểm tra JNI critical region và thời gian giữ con trỏ trước khi thay đổi heap hoặc các tham số GC không liên quan.
+If there is no evidence that G1 is causing a problem, keeping the default configuration is usually a good choice. If signs of pinning appear, prioritize inspecting JNI critical regions and pointer hold times before changing heap size or unrelated GC parameters.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [JEP 423 — Region Pinning for G1](https://openjdk.org/jeps/423): mục tiêu và thiết kế region pinning trong JDK 22.
-- [JDK 22 Release Notes — Region Pinning for G1](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html): mô tả G1 tiếp tục thu gom trong khi JNI critical region giữ tham chiếu đến Java object.
-- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): thay đổi lựa chọn collector mặc định trong JDK 27.
-- [JDK 27 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): region, collection cycle, evacuation failure và trạng thái collector.
-- [JDK 27 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): khuyến nghị cấu hình mặc định, GC logging và chẩn đoán latency/throughput.
-- [JNI Specification — GetPrimitiveArrayCritical](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/functions.html): giới hạn, giá trị isCopy và vòng đời của JNI critical region.
-- [Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html): dùng JFR để phân tích GC pause và hoạt động ứng dụng.
-
+- [JEP 423 — Region Pinning for G1](https://openjdk.org/jeps/423): goals and design of region pinning in JDK 22.
+- [JDK 22 Release Notes — Region Pinning for G1](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html): describes G1 continuing collection while JNI critical regions hold references to Java objects.
+- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): default collector selection change in JDK 27.
+- [JDK 27 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): regions, collection cycles, evacuation failure, and collector status.
+- [JDK 27 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): default configuration recommendations, GC logging, and latency/throughput diagnostics.
+- [JNI Specification — GetPrimitiveArrayCritical](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/functions.html): constraints, `isCopy` values, and lifecycle of JNI critical regions.
+- [Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html): using JFR to analyze GC pauses and application activity.

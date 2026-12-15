@@ -1,24 +1,24 @@
-# Các bộ biến đổi zero, empty và dropArgumentsToMatch
+# The zero, empty, and dropArgumentsToMatch Combinators
 
-`MethodHandles` cung cấp các factory và combinator để tạo hoặc điều chỉnh `MethodHandle` mà không cần viết một method adapter riêng cho từng chữ ký. Ba API `zero()`, `empty()` và `dropArgumentsToMatch()` giải quyết ba nhu cầu khác nhau: tạo handle trả về giá trị mặc định, tạo handle bỏ qua mọi đối số với chữ ký định trước, và thêm các tham số giả để một handle khớp với danh sách kiểu tham số lớn hơn.
+`MethodHandles` provides factories and combinators to create or adapt a `MethodHandle` without writing a separate adapter method for every signature. The three APIs `zero()`, `empty()`, and `dropArgumentsToMatch()` address three distinct needs: creating a handle that returns a default value, creating a handle that ignores all arguments with a predefined signature, and adding dummy parameters so a handle matches a larger parameter type list.
 
-Để dùng đúng các API này, cần hiểu `MethodType` là hợp đồng kiểu của một handle: kiểu trả về và thứ tự chính xác của các tham số. Các combinator tạo một handle mới với kiểu có thể khác handle gốc; chúng không sửa method gốc và không tự chuyển đổi các kiểu không khớp.
+To use these APIs properly, you must understand `MethodType` as a handle's type contract: the return type and exact order of parameters. Combinators produce a new handle whose type may differ from the original handle; they do not modify the original method and do not automatically convert mismatched types.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu `MethodHandles.zero(Class<?>)` và giá trị mặc định mà handle trả về.
-- Dùng `MethodHandles.empty(MethodType)` để tạo handle nhận tham số nhưng bỏ qua chúng.
-- Phân biệt `zero()` với `empty()` và `constant()`.
-- Dùng `dropArgumentsToMatch()` để làm khớp một handle với danh sách kiểu tham số có sẵn.
-- Hiểu chính xác vai trò của `skip`, `newTypes` và `pos`.
-- Đọc và kiểm tra chữ ký trước/sau biến đổi bằng `MethodHandle.type()`.
-- Tránh lỗi kiểu khi gọi `invokeExact()`.
+- Understand `MethodHandles.zero(Class<?>)` and the default value returned by the handle.
+- Use `MethodHandles.empty(MethodType)` to create a handle that accepts parameters but ignores them.
+- Distinguish `zero()` from `empty()` and `constant()`.
+- Use `dropArgumentsToMatch()` to align a handle with an existing list of parameter types.
+- Understand the exact roles of `skip`, `newTypes`, and `pos`.
+- Read and verify signatures before and after adaptation using `MethodHandle.type()`.
+- Avoid type errors when calling `invokeExact()`.
 
-## 1. MethodHandle và MethodType
+## 1. MethodHandle and MethodType
 
-`MethodHandle` là tham chiếu có kiểu tới một thao tác có thể gọi được, chẳng hạn method, constructor, field accessor hoặc một handle được tạo bởi combinator. Mỗi handle có một `MethodType` xác định kiểu trả về và các kiểu tham số theo thứ tự.
+`MethodHandle` is a typed reference to an invokable operation, such as a method, constructor, field accessor, or a handle created by a combinator. Every handle has a `MethodType` specifying its return type and parameter types in order.
 
-Ví dụ:
+Example:
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -26,21 +26,21 @@ MethodType type = MethodType.methodType(
 );
 ~~~
 
-Chữ ký tương ứng là:
+The corresponding signature is:
 
 ~~~text
 (String, int)String
 ~~~
 
-Đọc chữ ký của handle:
+Reading a handle's signature:
 
 ~~~java
 System.out.println(handle.type());
 ~~~
 
-Khi kết hợp nhiều handle, hãy xem `type()` là cách kiểm tra hợp đồng của kết quả. Các combinator thường kiểm tra kiểu ngay khi tạo handle; nếu các danh sách kiểu không tương thích, chúng ném `IllegalArgumentException` thay vì tạo một handle có thể gọi sai.
+When combining multiple handles, treat `type()` as the way to verify the resulting contract. Combinators typically validate types when creating the handle; if the type lists are incompatible, they throw `IllegalArgumentException` instead of producing a handle that could be invoked improperly.
 
-## 2. zero(): handle không tham số trả về giá trị mặc định
+## 2. zero(): a zero-argument handle returning a default value
 
 API:
 
@@ -48,9 +48,9 @@ API:
 MethodHandle zero = MethodHandles.zero(Class<?> type);
 ~~~
 
-`zero(type)` tạo một handle không có tham số, có kiểu trả về là `type`. Mỗi lần gọi, handle trả về giá trị mặc định của kiểu đó và không có side effect.
+`zero(type)` creates a handle with no parameters whose return type is `type`. On each invocation, the handle returns the default value of that type and has no side effects.
 
-Ví dụ:
+Example:
 
 ~~~java
 MethodHandle zeroInt = MethodHandles.zero(int.class);
@@ -64,9 +64,9 @@ Output:
 0
 ~~~
 
-### 2.1. Giá trị mặc định theo kiểu
+### 2.1. Default values by type
 
-| Kiểu trả về | Giá trị của zero() |
+| Return type | Value of zero() |
 | --- | --- |
 | `boolean` | `false` |
 | `byte`, `short`, `int` | `0` |
@@ -74,27 +74,27 @@ Output:
 | `char` | `\u0000` |
 | `float` | `0.0f` |
 | `double` | `0.0d` |
-| Kiểu tham chiếu | `null` |
-| `void` | Không có giá trị trả về |
+| Reference type | `null` |
+| `void` | No return value |
 
-`zero(String.class)` có kiểu `()String` và trả về `null`. `zero(int.class)` có kiểu `()int` và trả về `0`. `zero(void.class)` tạo handle `()void` không trả về giá trị.
+`zero(String.class)` has type `()String` and returns `null`. `zero(int.class)` has type `()int` and returns `0`. `zero(void.class)` creates a handle `()void` that returns no value.
 
-`zero()` là một factory cho handle hằng mặc định, không phải lời gọi một method được chỉ định và cũng không phải handle có thể thay đổi giá trị.
+`zero()` is a factory for a default constant handle, not a call to a specified method and not a handle whose value can be mutated.
 
-### 2.2. zero() và constant() khác nhau
+### 2.2. zero() and constant() differ
 
-`MethodHandles.constant(type, value)` tạo handle không tham số trả về một giá trị cụ thể đã cho. `zero(type)` tạo handle trả về giá trị mặc định của kiểu.
+`MethodHandles.constant(type, value)` creates a zero-argument handle returning a specified concrete value. `zero(type)` creates a handle returning the default value of the type.
 
-| API | Giá trị trả về |
+| API | Return value |
 | --- | --- |
-| `zero(int.class)` | Luôn là `0` |
-| `constant(int.class, 42)` | Luôn là `42` |
+| `zero(int.class)` | Always `0` |
+| `constant(int.class, 42)` | Always `42` |
 | `zero(String.class)` | `null` |
 | `constant(String.class, "ready")` | `"ready"` |
 
-`constant()` cần giá trị tương thích với kiểu trả về. `zero()` không nhận giá trị; nó xác định giá trị mặc định từ kiểu.
+`constant()` requires a value compatible with the return type. `zero()` takes no value; it determines the default value from the type.
 
-## 3. empty(): handle bỏ qua mọi tham số
+## 3. empty(): a handle that ignores all parameters
 
 API:
 
@@ -102,13 +102,13 @@ API:
 MethodHandle empty = MethodHandles.empty(MethodType type);
 ~~~
 
-`empty(type)` tạo handle có đúng `MethodType` được yêu cầu. Handle nhận đủ các đối số theo chữ ký nhưng bỏ qua tất cả, không thực hiện công việc và trả giá trị mặc định phù hợp với kiểu trả về:
+`empty(type)` creates a handle with the exact requested `MethodType`. The handle accepts all arguments per the signature but ignores all of them, performs no work, and returns the default value appropriate for the return type:
 
-- Kiểu trả về primitive: trả zero value.
-- Kiểu trả về tham chiếu: trả `null`.
-- Kiểu trả về `void`: không trả giá trị.
+- Primitive return type: returns the zero value.
+- Reference return type: returns `null`.
+- `void` return type: returns no value.
 
-Ví dụ handle nhận `String` và `int` nhưng không dùng chúng:
+Example of a handle accepting `String` and `int` without using them:
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -125,9 +125,9 @@ Output:
 true
 ~~~
 
-### 3.1. Quan hệ giữa zero() và empty()
+### 3.1. Relationship between zero() and empty()
 
-Về ngữ nghĩa, `empty(type)` tương đương tạo một `zero()` cho kiểu trả về rồi thêm các tham số giả để khớp chữ ký:
+Semantically, `empty(type)` is equivalent to creating a `zero()` for the return type and then adding dummy parameters to match the signature:
 
 ~~~java
 MethodHandle empty = MethodHandles.dropArguments(
@@ -137,16 +137,16 @@ MethodHandle empty = MethodHandles.dropArguments(
 );
 ~~~
 
-Điều này giải thích sự khác nhau:
+This explains the difference:
 
-- `zero(int.class)` có chữ ký `()int`: không nhận đối số.
-- `empty(methodType(int.class, String.class))` có chữ ký `(String)int`: nhận một chuỗi nhưng bỏ qua nó và trả `0`.
+- `zero(int.class)` has signature `()int`: takes no arguments.
+- `empty(methodType(int.class, String.class))` has signature `(String)int`: accepts a string but ignores it and returns `0`.
 
-### 3.2. Khi nào dùng empty()?
+### 3.2. When to use empty()?
 
-`empty()` hữu ích khi cần một handle dự phòng có cùng chữ ký với một handle khác, nhưng nhánh đó không cần thực hiện công việc.
+`empty()` is useful when needing a fallback handle with the same signature as another handle, where that branch does not need to perform any work.
 
-Ví dụ, `guardWithTest(test, target, fallback)` yêu cầu hai nhánh target và fallback có kiểu tương thích. Có thể dùng `empty(target.type())` làm nhánh fallback nếu hành vi mong muốn là bỏ qua lời gọi và trả giá trị mặc định:
+For example, `guardWithTest(test, target, fallback)` requires the target and fallback branches to have compatible types. You can use `empty(target.type())` as the fallback branch if the desired behavior is to skip the call and return the default value:
 
 ~~~java
 MethodHandle fallback = MethodHandles.empty(target.type());
@@ -155,11 +155,11 @@ MethodHandle guarded = MethodHandles.guardWithTest(
 );
 ~~~
 
-Đây chỉ là lựa chọn khi no-op/default result đúng với logic ứng dụng. Nếu nhánh fallback cần báo lỗi, trả giá trị nghiệp vụ hoặc ghi log, hãy tạo handle fallback riêng.
+This is an option only when a no-op/default result fits the application logic. If the fallback branch needs to report an error, return a business value, or log, create a dedicated fallback handle.
 
-## 4. dropArgumentsToMatch(): thêm tham số giả để khớp chữ ký
+## 4. dropArgumentsToMatch(): adding dummy parameters to match a signature
 
-API Java 9:
+Java 9 API:
 
 ~~~java
 MethodHandle dropArgumentsToMatch(
@@ -170,51 +170,51 @@ MethodHandle dropArgumentsToMatch(
 );
 ~~~
 
-`dropArgumentsToMatch()` tạo adapter cho `target` để danh sách tham số của handle kết quả phù hợp với một danh sách kiểu có sẵn (`newTypes`). Nếu cần, API chèn thêm các tham số giả; các tham số mới được thêm sẽ bị bỏ qua trước khi gọi target.
+`dropArgumentsToMatch()` creates an adapter for `target` so that the parameter list of the resulting handle conforms to an existing type list (`newTypes`). If needed, the API inserts dummy parameters; the newly added parameters are discarded before calling target.
 
-API này giữ nguyên kiểu trả về của target. Nó không chuyển đổi kiểu của phần tham số cần khớp và không thay đổi thứ tự của các tham số đã khớp.
+This API preserves target's return type. It does not convert the types of the matched parameter slice and does not change the order of matched parameters.
 
-### 4.1. Ý nghĩa từng đối số
+### 4.1. Meaning of each argument
 
-| Đối số | Ý nghĩa |
+| Argument | Meaning |
 | --- | --- |
-| `target` | Handle gốc cần điều chỉnh |
-| `skip` | Số tham số đầu tiên của target được giữ nguyên, không tham gia bước matching |
-| `newTypes` | Danh sách kiểu tham số mà handle kết quả cần tương thích |
-| `pos` | Vị trí trong `newTypes` nơi phần tham số còn lại của target phải bắt đầu khớp |
+| `target` | Original handle to adapt |
+| `skip` | Number of leading parameters of target kept unchanged, excluded from the matching step |
+| `newTypes` | List of parameter types that the resulting handle needs to match |
+| `pos` | Position in `newTypes` where the remaining parameters of target must begin matching |
 
-Phần tham số của target sau `skip` phải khớp chính xác với một đoạn liên tiếp của `newTypes`, bắt đầu tại `pos`.
+Target's parameters after `skip` must match an exact contiguous slice of `newTypes`, starting at `pos`.
 
-### 4.2. Quy tắc tạo chữ ký kết quả
+### 4.2. Rule for constructing the resulting signature
 
-Có thể biểu diễn quy tắc bằng hai danh sách:
+The rule can be expressed with two lists:
 
-- Target: `S..., M...` — `S` là `skip` tham số đầu tiên được giữ nguyên; `M` là phần tham số cần khớp.
-- `newTypes`: `P..., M..., A...` — `P` là các kiểu đứng trước vị trí `pos`; `M` là đoạn khớp; `A` là các kiểu còn lại sau đoạn khớp.
+- Target: `S..., M...` — `S` are the first `skip` parameters kept unchanged; `M` is the parameter slice to match.
+- `newTypes`: `P..., M..., A...` — `P` are the types preceding position `pos`; `M` is the matched slice; `A` are the remaining types after the matched slice.
 
-Handle kết quả có danh sách tham số:
+The resulting handle has parameter list:
 
 ~~~text
 S..., P..., M..., A...
 ~~~
 
-Các kiểu `P` và `A` được chèn thành tham số giả như `dropArguments()`. Khi gọi handle kết quả, giá trị ở các vị trí giả bị bỏ qua; chỉ các tham số được giữ và đoạn `M` được chuyển vào target.
+The types `P` and `A` are inserted as dummy parameters like `dropArguments()`. When invoking the resulting handle, values at the dummy positions are discarded; only the kept parameters and the `M` slice are forwarded to target.
 
-### 4.3. Ví dụ khớp ở giữa danh sách
+### 4.3. Example matching in the middle of a list
 
-Giả sử target có kiểu:
+Suppose target has type:
 
 ~~~text
 (String)String
 ~~~
 
-Ta muốn handle kết quả có kiểu:
+We want the resulting handle to have type:
 
 ~~~text
 (int, String, long)String
 ~~~
 
-Đoạn `String` của target nằm ở vị trí thứ hai trong danh sách mới. Dùng `skip = 0` và `pos = 1`:
+Target's `String` slice sits at the second position in the new list. Use `skip = 0` and `pos = 1`:
 
 ~~~java
 MethodHandle adapted = MethodHandles.dropArgumentsToMatch(
@@ -225,109 +225,109 @@ MethodHandle adapted = MethodHandles.dropArgumentsToMatch(
 );
 ~~~
 
-Handle kết quả nhận ba đối số. `int` và `long` là tham số giả, còn `String` được chuyển vào target.
+The resulting handle takes three arguments. `int` and `long` are dummy parameters, while `String` is passed to target.
 
 ~~~java
 String result = (String) adapted.invokeExact(7, "hello", 99L);
 ~~~
 
-Nếu target nối thêm `"value="` vào chuỗi, kết quả là `value=hello`. Hai giá trị `7` và `99L` bị bỏ qua.
+If target prepends `"value="` to the string, the result is `value=hello`. The two values `7` and `99L` are discarded.
 
-### 4.4. Ý nghĩa của skip
+### 4.4. Meaning of skip
 
-`skip` cho phép giữ lại một số tham số đầu tiên của target trước khi bắt đầu matching.
+`skip` allows keeping a number of leading parameters of target before starting the match.
 
-Ví dụ target có kiểu:
+For example, suppose target has type:
 
 ~~~text
 (Request, String)String
 ~~~
 
-Đặt `skip = 1` nghĩa là giữ nguyên tham số `Request`. Phần còn lại `(String)` sẽ được khớp vào `newTypes` tại vị trí `pos`.
+Setting `skip = 1` means keeping the `Request` parameter unchanged. The remaining `(String)` will be matched into `newTypes` at position `pos`.
 
-Nếu `newTypes` là `[int, String, long]` và `pos = 1`, kiểu kết quả là:
+If `newTypes` is `[int, String, long]` and `pos = 1`, the resulting type is:
 
 ~~~text
 (Request, int, String, long)String
 ~~~
 
-`Request` là tham số gốc được giữ lại; `int` và `long` là tham số giả được chèn trước/sau đoạn `String` được khớp.
+`Request` is the original kept parameter; `int` and `long` are dummy parameters inserted before/after the matched `String` slice.
 
-## 5. So sánh dropArguments() và dropArgumentsToMatch()
+## 5. Comparing dropArguments() and dropArgumentsToMatch()
 
-Hai API cùng có thể tạo tham số giả, nhưng cách chỉ định khác nhau:
+Both APIs can introduce dummy parameters, but they specify them differently:
 
-| API | Cách xác định tham số được thêm |
+| API | How added parameters are specified |
 | --- | --- |
-| `dropArguments(target, pos, types)` | Chỉ rõ vị trí chèn và danh sách kiểu cần bỏ qua |
-| `dropArgumentsToMatch(target, skip, newTypes, pos)` | Cung cấp danh sách kiểu đích và đoạn kiểu phải khớp; API tự chèn các kiểu còn thiếu |
+| `dropArguments(target, pos, types)` | Explicitly specifies insertion position and list of types to ignore |
+| `dropArgumentsToMatch(target, skip, newTypes, pos)` | Supplies target type list and slice that must match; API inserts missing types automatically |
 
-Dùng `dropArguments()` khi vị trí và kiểu tham số giả đã biết rõ. Dùng `dropArgumentsToMatch()` khi cần làm một handle phù hợp với một danh sách tham số đã có, ví dụ chữ ký chung mà nhiều handle trong một combinator phải tuân theo.
+Use `dropArguments()` when the insertion position and dummy parameter types are already known directly. Use `dropArgumentsToMatch()` when needing to align a handle with an existing parameter list, such as a common signature that multiple handles in a combinator must conform to.
 
-`dropArgumentsToMatch()` không xóa tham số thật khỏi target. Nó thêm các vị trí giả vào adapter để target có thể được gọi từ một chữ ký rộng hơn.
+`dropArgumentsToMatch()` does not remove real parameters from target. It adds dummy positions to the adapter so target can be invoked from a broader signature.
 
-## 6. Kiểm tra MethodType trước và sau khi biến đổi
+## 6. Checking MethodType before and after adaptation
 
-Đừng đoán chữ ký của handle sau khi kết hợp. Hãy in `type()` để xác nhận:
+Do not guess a handle's signature after combining. Print `type()` to confirm:
 
 ~~~java
 System.out.println("target type: " + target.type());
 System.out.println("adapted type: " + adapted.type());
 ~~~
 
-Với ví dụ khớp ở giữa:
+For the middle-matching example:
 
 ~~~text
 target type: (String)String
 adapted type: (int,String,long)String
 ~~~
 
-Kiểu trả về không đổi. Danh sách tham số mới bao gồm các kiểu giả trước và sau tham số `String` thật.
+The return type is unchanged. The new parameter list includes the dummy types before and after the real `String` parameter.
 
-## 7. invokeExact() và kiểu đối số
+## 7. invokeExact() and argument types
 
-`MethodHandle.invokeExact()` là signature-polymorphic. Kiểu mà compiler suy ra tại call site phải khớp chính xác với kiểu handle. Ví dụ:
+`MethodHandle.invokeExact()` is signature-polymorphic. The types inferred by the compiler at the call site must match the handle's type exactly. For example:
 
 ~~~java
 int value = (int) zeroInt.invokeExact();
 String text = (String) zeroText.invokeExact();
 ~~~
 
-Với `invokeExact()`, kiểu trả về cũng là một phần của chữ ký call site. Nếu biểu thức được compiler suy ra là `Object` trong khi handle trả `String`, có thể nhận `WrongMethodTypeException`.
+With `invokeExact()`, the return type is also part of the call-site signature. If the expression is inferred by the compiler as `Object` while the handle returns `String`, `WrongMethodTypeException` may occur.
 
-Đối số primitive cũng cần đúng kiểu: `7` là `int`, còn `99L` là `long`. Nếu muốn chuyển đổi kiểu linh hoạt hơn, `invoke()` có thể thực hiện các phép chuyển đổi cho phép theo quy tắc MethodHandle, nhưng không nên dùng nó để che giấu một chữ ký sai.
+Primitive arguments also need exact types: `7` is `int`, while `99L` is `long`. If more flexible type conversion is desired, `invoke()` can perform permitted conversions per MethodHandle rules, though it should not be used to mask a wrong signature.
 
-Trước khi gọi, kiểm tra:
+Before calling, check:
 
-1. Số lượng đối số.
-2. Thứ tự kiểu tham số.
-3. Kiểu primitive hay reference.
-4. Kiểu trả về tại call site nếu dùng `invokeExact()`.
+1. Number of arguments.
+2. Order of parameter types.
+3. Primitive vs. reference types.
+4. Return type at the call site if using `invokeExact()`.
 
-## 8. Lỗi và điều kiện không hợp lệ
+## 8. Errors and invalid conditions
 
-| Tình huống | Kết quả | Cách xử lý |
+| Situation | Result | How to handle |
 | --- | --- | --- |
-| `type` truyền cho `zero()` là null | `NullPointerException` | Truyền một `Class<?>` hợp lệ |
-| `MethodType` truyền cho `empty()` là null | `NullPointerException` | Tạo MethodType trước khi gọi |
-| `newTypes` hoặc phần tử trong list là null | `NullPointerException` | Kiểm tra danh sách kiểu |
-| `newTypes` chứa `void.class` | `IllegalArgumentException` | `void` chỉ được dùng làm kiểu trả về, không làm kiểu tham số |
-| `skip` âm hoặc lớn hơn số tham số target | `IllegalArgumentException` | Chọn số tham số đầu cần giữ trong phạm vi arity |
-| `pos` âm hoặc lớn hơn kích thước `newTypes` | `IllegalArgumentException` | Chọn vị trí bắt đầu matching hợp lệ |
-| Đoạn kiểu ở `newTypes` không khớp target sau skip | `IllegalArgumentException` | Đảm bảo các `Class<?>` khớp chính xác và đúng thứ tự |
-| Call site không khớp chữ ký khi dùng `invokeExact()` | `WrongMethodTypeException` | Kiểm tra `MethodHandle.type()` và kiểu biểu thức gọi |
+| `type` passed to `zero()` is null | `NullPointerException` | Pass a valid `Class<?>` |
+| `MethodType` passed to `empty()` is null | `NullPointerException` | Construct the MethodType before calling |
+| `newTypes` or an element in the list is null | `NullPointerException` | Validate the type list |
+| `newTypes` contains `void.class` | `IllegalArgumentException` | `void` may only be used as a return type, not a parameter type |
+| `skip` is negative or exceeds target parameter count | `IllegalArgumentException` | Choose leading parameter count within arity bounds |
+| `pos` is negative or exceeds `newTypes` size | `IllegalArgumentException` | Choose a valid matching start position |
+| Type slice in `newTypes` does not match target after skip | `IllegalArgumentException` | Ensure `Class<?>` entries match exactly and in order |
+| Call site mismatches signature with `invokeExact()` | `WrongMethodTypeException` | Check `MethodHandle.type()` and call expression types |
 
-`dropArgumentsToMatch()` kiểm tra tương thích kiểu khi tạo adapter. Nếu đoạn kiểu không khớp, không có cơ chế tự đoán, reorder hoặc convert kiểu.
+`dropArgumentsToMatch()` checks type compatibility when creating the adapter. If the type slice does not match, there is no automatic guessing, reordering, or type conversion.
 
-## 9. Ví dụ hoàn chỉnh chạy trên Java 9
+## 9. Complete example running on Java 9
 
-Chương trình sau kiểm tra cả ba API:
+The following program tests all three APIs:
 
-- `zero(int.class)` trả về `0`; `zero(String.class)` trả về `null`.
-- `empty()` bỏ qua tham số; với return type `void` thì không trả giá trị, với return type `String` thì trả `null`.
-- `dropArgumentsToMatch()` thêm tham số giả trước và sau tham số `String` thật để tạo chữ ký `(int,String,long)String`.
+- `zero(int.class)` returns `0`; `zero(String.class)` returns `null`.
+- `empty()` ignores parameters; with `void` return type it returns no value, with `String` return type it returns `null`.
+- `dropArgumentsToMatch()` adds dummy parameters before and after the real `String` parameter to create signature `(int,String,long)String`.
 
-**Tệp:** `MethodHandleZeroEmptyDropMatchDemo.java`
+**File:** `MethodHandleZeroEmptyDropMatchDemo.java`
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -377,7 +377,7 @@ public class MethodHandleZeroEmptyDropMatchDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 MethodHandleZeroEmptyDropMatchDemo.java
@@ -396,57 +396,57 @@ adapted type: (int,String,long)String
 adapted result: value=hello
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `zeroInt` có kiểu `()int`; không có tham số và trả `0`.
-2. `zeroText` có kiểu `()String`; không có tham số và trả `null`.
-3. `emptyVoid` có kiểu `(String,int)void`; nhận hai tham số nhưng không thực hiện hành động.
-4. `emptyText` có kiểu `(String,int)String`; bỏ qua hai tham số và trả `null`.
-5. `target` trỏ tới method `label(String)` nên có kiểu `(String)String`.
-6. `dropArgumentsToMatch()` đặt `String` vào vị trí `pos = 1`, chèn `int` trước và `long` sau, tạo handle `(int,String,long)String`.
-7. Khi gọi, chỉ chuỗi `"hello"` được chuyển tới `label`; hai tham số còn lại bị bỏ qua.
+1. `zeroInt` has type `()int`; takes no parameters and returns `0`.
+2. `zeroText` has type `()String`; takes no parameters and returns `null`.
+3. `emptyVoid` has type `(String,int)void`; accepts two parameters but performs no action.
+4. `emptyText` has type `(String,int)String`; ignores two parameters and returns `null`.
+5. `target` points to method `label(String)` so it has type `(String)String`.
+6. `dropArgumentsToMatch()` places `String` at position `pos = 1`, inserting `int` before and `long` after, creating handle `(int,String,long)String`.
+7. When invoked, only the string `"hello"` is forwarded to `label`; the other two parameters are discarded.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to handle |
 | --- | --- | --- |
-| Nghĩ `zero()` nhận tham số khi gọi | Nhầm kiểu factory với chữ ký handle | `zero(type)` luôn tạo handle không tham số |
-| Nghĩ `empty()` không nhận đối số | Nhầm với `zero()` | `empty()` giữ nguyên toàn bộ tham số của MethodType nhưng bỏ qua chúng |
-| Nghĩ `empty()` luôn trả `null` | Bỏ qua kiểu trả về | Primitive trả zero value, reference trả null, void không trả giá trị |
-| Dùng `zero()` khi cần chữ ký có tham số | `zero()` chỉ tạo `()T` | Dùng `empty(MethodType)` hoặc thêm tham số bằng combinator |
-| Nhầm `dropArgumentsToMatch()` có ba đối số | Bỏ sót tham số cuối | Java 9 có bốn đối số: target, skip, newTypes, pos |
-| Đặt `pos` theo vị trí trong target | `pos` là vị trí trong `newTypes` | Tính vị trí bắt đầu của đoạn kiểu khớp trong danh sách mới |
-| Cho rằng `skip` là số tham số của newTypes | `skip` đếm tham số đầu target được giữ nguyên | Đếm từ đầu danh sách tham số target |
-| Nghĩ combinator tự chuyển kiểu | Matching yêu cầu kiểu tương ứng khớp chính xác | Dùng adapter chuyển kiểu riêng nếu thực sự cần |
-| Không kiểm tra kiểu kết quả | Chữ ký đã thay đổi sau khi combinator chạy | In `type()` trước khi invoke |
-| Gọi `invokeExact()` với kiểu trả về suy luận sai | Call site không khớp MethodType | Ép kiểu trả về đúng kiểu của handle |
+| Thinking `zero()` accepts parameters on call | Confusing factory argument with handle signature | `zero(type)` always creates a zero-argument handle |
+| Thinking `empty()` takes no arguments | Confusing with `zero()` | `empty()` keeps all parameters of MethodType but ignores them |
+| Thinking `empty()` always returns `null` | Ignoring return type | Primitives return zero value, references return null, void returns no value |
+| Using `zero()` when a parameterized signature is needed | `zero()` only creates `()T` | Use `empty(MethodType)` or add parameters with a combinator |
+| Thinking `dropArgumentsToMatch()` has three arguments | Omitting the final argument | Java 9 takes four arguments: target, skip, newTypes, pos |
+| Setting `pos` as an index in target | `pos` is an index in `newTypes` | Compute the start index of the matching slice in the new list |
+| Thinking `skip` counts parameters of newTypes | `skip` counts leading target parameters to keep | Count from the start of target's parameter list |
+| Thinking the combinator converts types automatically | Matching requires corresponding types to match exactly | Use a separate type-conversion adapter if truly needed |
+| Not checking the resulting type | Signature changed after combinator ran | Print `type()` before invoking |
+| Calling `invokeExact()` with wrongly inferred return type | Call site mismatches MethodType | Cast the return value to the handle's exact type |
 
-## 11. Quy tắc thực hành
+## 11. Practice guidelines
 
-1. Dùng `zero(type)` khi cần handle `()type` trả giá trị mặc định.
-2. Dùng `empty(methodType)` khi cần handle có chữ ký đầy đủ nhưng bỏ qua mọi đối số.
-3. Dùng `constant(type, value)` khi cần trả một giá trị cụ thể thay vì giá trị mặc định.
-4. Dùng `dropArguments()` khi vị trí và kiểu tham số giả đã biết.
-5. Dùng `dropArgumentsToMatch()` khi cần khớp target với một danh sách kiểu tham số có sẵn.
-6. Ghi nhớ `dropArgumentsToMatch(target, skip, newTypes, pos)` có bốn đối số trong Java 9.
-7. Xác định `skip` từ đầu danh sách target và `pos` từ đầu danh sách `newTypes`.
-8. Đảm bảo đoạn kiểu cần khớp giống hệt về kiểu và thứ tự.
-9. In `MethodHandle.type()` sau mỗi bước kết hợp phức tạp.
-10. Dùng `invokeExact()` khi call site biết chính xác chữ ký và giữ kiểu trả về đúng.
+1. Use `zero(type)` when needing a `()type` handle returning a default value.
+2. Use `empty(methodType)` when needing a handle with a full signature that ignores all arguments.
+3. Use `constant(type, value)` when needing to return a specific value instead of a default value.
+4. Use `dropArguments()` when dummy parameter positions and types are already known.
+5. Use `dropArgumentsToMatch()` when needing to match target against an existing parameter type list.
+6. Remember `dropArgumentsToMatch(target, skip, newTypes, pos)` has four arguments in Java 9.
+7. Determine `skip` from the start of target's list and `pos` from the start of `newTypes`.
+8. Ensure the matched type slice is identical in types and order.
+9. Print `MethodHandle.type()` after each complex composition step.
+10. Use `invokeExact()` when the call site knows the exact signature and preserves the exact return type.
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-- `zero(int.class)` có chữ ký gì? `()int`.
-- `zero(String.class)` trả về gì? `null`.
-- `empty((String,int)void)` làm gì? Nhận hai tham số, bỏ qua chúng và không trả kết quả.
-- `empty((String,int)String)` trả gì? `null`.
-- `empty()` có thể hiểu như tổ hợp nào? `dropArguments(zero(returnType), 0, parameterList)`.
-- `dropArgumentsToMatch()` trong Java 9 có bao nhiêu đối số? Bốn.
-- `skip` chỉ gì? Số tham số đầu của target được giữ nguyên, không tham gia matching.
-- `pos` chỉ gì? Vị trí trong `newTypes` nơi đoạn tham số còn lại của target phải khớp.
-- Với target `(String)String`, newTypes `[int,String,long]`, pos=1, kiểu kết quả là gì? `(int,String,long)String`.
-- Các tham số giả được truyền cho target không? Không; chúng bị bỏ qua.
-- `dropArgumentsToMatch()` có tự convert hoặc reorder kiểu không? Không.
-- Làm sao xác nhận chữ ký mới? Gọi `adapted.type()`.
+- What is the signature of `zero(int.class)`? `()int`.
+- What does `zero(String.class)` return? `null`.
+- What does `empty((String,int)void)` do? Accepts two parameters, ignores them, and returns no result.
+- What does `empty((String,int)String)` return? `null`.
+- What composition can `empty()` be understood as? `dropArguments(zero(returnType), 0, parameterList)`.
+- How many arguments does `dropArgumentsToMatch()` take in Java 9? Four.
+- What does `skip` indicate? The number of leading parameters of target kept unchanged, excluded from matching.
+- What does `pos` indicate? The position in `newTypes` where target's remaining parameter slice must match.
+- For target `(String)String`, newTypes `[int,String,long]`, pos=1, what is the resulting type? `(int,String,long)String`.
+- Are dummy parameters forwarded to target? No; they are discarded.
+- Does `dropArgumentsToMatch()` convert or reorder types automatically? No.
+- How do you verify the new signature? Call `adapted.type()`.
 
-Điểm cốt lõi: **`zero()` tạo handle không tham số trả giá trị mặc định; `empty()` giữ chữ ký nhưng bỏ qua mọi tham số; `dropArgumentsToMatch()` thêm tham số giả để khớp một danh sách kiểu có sẵn.** Luôn kiểm tra `MethodType` trước khi gọi handle.
+Key takeaway: **`zero()` creates a zero-argument handle returning a default value; `empty()` preserves a signature while ignoring all parameters; `dropArgumentsToMatch()` adds dummy parameters to match an existing type list.** Always check `MethodType` before invoking a handle.

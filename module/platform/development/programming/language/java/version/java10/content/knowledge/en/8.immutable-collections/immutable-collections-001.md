@@ -1,52 +1,52 @@
-# Collection không thể sửa đổi và đối tượng bất biến trong Java hiện đại
+# Unmodifiable Collections and Immutable Objects in Modern Java
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một **collection không thể sửa đổi** (*unmodifiable collection*) chặn những thao tác như thêm, xóa hoặc thay phần tử thông qua chính collection đó. Một **đối tượng bất biến** (*immutable object*) có trạng thái quan sát được không thay đổi sau khi khởi tạo. Hai khái niệm liên quan nhưng **không đồng nghĩa**: một collection không cho sửa cấu trúc vẫn có thể giữ tham chiếu tới những phần tử mutable; một *unmodifiable view* còn có thể phản ánh thay đổi từ collection nguồn.
+An **unmodifiable collection** blocks operations such as adding, removing, or replacing elements through that collection itself. An **immutable object** has observable state that does not change after initialization. The two concepts are related but **not synonymous**: a collection that disallows structural modification can still hold references to mutable elements; an *unmodifiable view* can even reflect changes from the source collection.
 
-Java 10 bổ sung `List.copyOf`, `Set.copyOf`, `Map.copyOf` và nhóm `Collectors.toUnmodifiable...`, giúp tạo bản sao hoặc kết quả Stream không cho sửa cấu trúc. Những API này vẫn được sử dụng trong các JDK hiện đại, bên cạnh `List.of`, `Set.of`, `Map.of` được giới thiệu từ Java 9.
+Java 10 added `List.copyOf`, `Set.copyOf`, `Map.copyOf`, and the `Collectors.toUnmodifiable...` group, making it possible to create copies or Stream results that disallow structural modification. These APIs are still used in modern JDKs alongside `List.of`, `Set.of`, and `Map.of`, which were introduced in Java 9.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **mutable collection**, **unmodifiable view**, **unmodifiable snapshot** và **immutable object**.
-- Chọn đúng `Collections.unmodifiableList`, `List.copyOf`, `List.of` hoặc `Collectors.toUnmodifiableList` theo nhu cầu.
-- Giải thích *shallow immutability* và vì sao `List.copyOf` không sao chép sâu các phần tử.
-- Chống lỗi thay đổi dữ liệu ngoài ý muốn bằng **defensive copy** khi nhận và trả dữ liệu.
-- Hiểu chính sách `null`, phần tử/key trùng, thứ tự duyệt, so sánh giá trị và chia sẻ giữa các luồng.
-- Biên dịch và chạy một ví dụ Java 17+ minh họa các trường hợp thực tế.
+- Distinguish between **mutable collection**, **unmodifiable view**, **unmodifiable snapshot**, and **immutable object**.
+- Choose the right option among `Collections.unmodifiableList`, `List.copyOf`, `List.of`, or `Collectors.toUnmodifiableList` based on your needs.
+- Explain *shallow immutability* and why `List.copyOf` does not deep-copy elements.
+- Prevent unintended data mutation using **defensive copies** when receiving and returning data.
+- Understand `null` policies, duplicate elements/keys, iteration order, value comparison, and cross-thread sharing.
+- Compile and run a Java 17+ example illustrating real-world scenarios.
 
-**Phạm vi:** Chỉ các quy tắc và API còn hữu ích trong Java hiện đại. Các API của Java 9/16 được đề cập để phân biệt thời điểm giới thiệu; trọng tâm Java 10 là họ `copyOf` và các collector không cho sửa đổi.
+**Scope:** Only rules and APIs that remain useful in modern Java. Java 9/16 APIs are mentioned to distinguish when they were introduced; the Java 10 focus is the `copyOf` family and unmodifiable collectors.
 
-## 2. Các thuật ngữ phải phân biệt
+## 2. Terms That Must Be Distinguished
 
-| Khái niệm | Có thể sửa collection qua tham chiếu đang giữ? | Thay đổi từ nguồn có phản ánh không? | Phần tử mutable có đổi trạng thái được không? |
+| Concept | Can the collection be modified through the held reference? | Are changes from the source reflected? | Can mutable elements change their state? |
 | --- | --- | --- | --- |
-| **Mutable collection** như `ArrayList` | Có, tùy thao tác/API | Chính đối tượng đang được sửa | Có |
-| **Unmodifiable view** như `Collections.unmodifiableList(source)` | Không | **Có** nếu nguồn được sửa qua tham chiếu khác | Có |
-| **Unmodifiable snapshot** như `List.copyOf(source)` | Không | **Không** đối với thay đổi cấu trúc nguồn sau khi chụp | Có nếu phần tử là mutable |
-| **Immutable object/giá trị thực sự bất biến** | Không áp dụng như thao tác sửa trạng thái | Không thể quan sát thay đổi trạng thái sau khởi tạo | Các thành phần có thể truy cập không được cho phép làm đổi trạng thái quan sát được |
+| **Mutable collection** such as `ArrayList` | Yes, depending on the operation/API | The object itself is being modified | Yes |
+| **Unmodifiable view** such as `Collections.unmodifiableList(source)` | No | **Yes**, if the source is modified through another reference | Yes |
+| **Unmodifiable snapshot** such as `List.copyOf(source)` | No | **No** for structural changes to the source after the snapshot is taken | Yes, if elements are mutable |
+| **Immutable object / truly immutable value** | Not applicable as a state-mutating operation | State changes cannot be observed after initialization | Accessible components must not allow observable state to change |
 
-Trong Java Collections Framework, *unmodifiable* chủ yếu diễn đạt **hợp đồng của thao tác cập nhật collection**. Nó không tự bảo đảm tất cả đối tượng trong đồ thị tham chiếu đều bất biến.
+In the Java Collections Framework, *unmodifiable* primarily expresses **the contract of collection update operations**. It does not automatically guarantee that every object in the reference graph is immutable.
 
-**Ví dụ đơn giản:** một danh sách `List<String>` được tạo bởi `List.of("A", "B")` vừa không cho sửa cấu trúc vừa chứa các `String` bất biến, nên thường có thể xem giá trị danh sách là bất biến. Nhưng `List<StringBuilder>` dù tạo bằng `List.of(...)` vẫn giữ các `StringBuilder` có thể thay đổi.
+**Simple example:** a `List<String>` created by `List.of("A", "B")` both disallows structural modification and contains immutable `String` elements, so the list value can usually be treated as immutable. However, a `List<StringBuilder>`, even when created with `List.of(...)`, still holds `StringBuilder` instances that can change.
 
-## 3. Unmodifiable collection khác immutable object thế nào?
+## 3. How Does an Unmodifiable Collection Differ from an Immutable Object?
 
-### 3.1. Không sửa cấu trúc collection
+### 3.1. Disallowing Structural Modification of the Collection
 
-Một `List` không cho sửa đổi phải từ chối các thao tác cập nhật qua API của nó như `add`, `remove`, `clear` và `set`:
+An unmodifiable `List` must reject update operations through its API such as `add`, `remove`, `clear`, and `set`:
 
 ~~~java
 var names = List.of("An", "Binh"); // List.of: Java 9+
-// names.add("Chi");               // UnsupportedOperationException khi chạy
-// names.set(0, "Chi");            // UnsupportedOperationException khi chạy
+// names.add("Chi");               // UnsupportedOperationException at runtime
+// names.set(0, "Chi");            // UnsupportedOperationException at runtime
 ~~~
 
-Các câu lệnh bị chú thích **có thể biên dịch** vì `List` có những phương thức đó; chúng sẽ ném `UnsupportedOperationException` khi thực thi trên danh sách không sửa được. Đây là lỗi runtime, không phải compiler tự cấm lời gọi.
+The commented-out statements **compile** because `List` declares those methods; they throw `UnsupportedOperationException` at runtime on an unmodifiable list. This is a runtime error, not something the compiler forbids at the call site.
 
-Với `Set` và `Map`, các thao tác như `add`, `remove`, `put`, `replace` cũng bị từ chối nếu cố sửa cấu trúc từ đối tượng không cho sửa đổi.
+For `Set` and `Map`, operations such as `add`, `remove`, `put`, and `replace` are also rejected when attempting to modify structure through an unmodifiable instance.
 
-### 3.2. Đối tượng bên trong vẫn có thể thay đổi
+### 3.2. Objects Inside Can Still Change
 
 ~~~java
 var element = new StringBuilder("draft");
@@ -56,17 +56,17 @@ element.append("-edited");
 System.out.println(safeOuterList.get(0)); // draft-edited
 ~~~
 
-`safeOuterList` không cho thêm, xóa hoặc thay vị trí phần tử. Tuy nhiên, đối tượng `StringBuilder` đang được tham chiếu vẫn mutable. Danh sách quan sát thấy nội dung mới của **cùng một phần tử**.
+`safeOuterList` does not allow adding, removing, or replacing element positions. However, the referenced `StringBuilder` object is still mutable. The list observes the new content of **the same element**.
 
-Đây là **bất biến nông** (*shallow immutability*): cấu trúc bên ngoài được bảo vệ, trạng thái sâu bên trong đối tượng không được tự động sao chép hoặc đóng băng.
+This is **shallow immutability**: the outer structure is protected, while deep internal state of the objects is not automatically copied or frozen.
 
-Với một đối tượng nghiệp vụ, tính bất biến cần xét cả **trạng thái quan sát được** qua API. Field `final` chỉ ngăn gán lại tham chiếu; nếu tham chiếu trỏ tới `ArrayList` thì vẫn có thể gọi `add` trên danh sách đó.
+For a business/domain object, immutability must consider all **observable state** exposed through its API. A `final` field only prevents reassigning the reference; if the reference points to an `ArrayList`, `add` can still be called on that list.
 
-## 4. Các factory method không cho sửa đổi
+## 4. Unmodifiable Factory Methods
 
-### 4.1. `List.of`, `Set.of` và `Map.of` (Java 9+)
+### 4.1. `List.of`, `Set.of`, and `Map.of` (Java 9+)
 
-Dùng khi các phần tử hoặc các cặp key/value đã có tại thời điểm khởi tạo:
+Use these when elements or key/value pairs are already known at initialization time:
 
 ~~~java
 var cities = List.of("Ha Noi", "Da Nang", "Hue");
@@ -74,17 +74,17 @@ var roles = Set.of("reader", "writer");
 var limits = Map.of("retry", 3, "batch", 20);
 ~~~
 
-- `List.of` giữ thứ tự các đối số và **cho phép phần tử trùng lặp**.
-- `Set.of` không cho phần tử trùng theo `equals`; nếu truyền phần tử trùng, phương thức ném `IllegalArgumentException`.
-- `Map.of` không cho key trùng; key trùng gây `IllegalArgumentException`. Với nhiều hơn số cặp được hỗ trợ trong overload cố định, có thể dùng `Map.ofEntries(...)`.
-- Ba nhóm factory này **không chấp nhận `null`** làm phần tử, key hoặc value tương ứng; vi phạm gây `NullPointerException`.
-- Kết quả không cho sửa cấu trúc. Không dựa vào thứ tự duyệt của `Set.of` hoặc `Map.of`, vì API không cam kết thứ tự ổn định.
+- `List.of` preserves the order of arguments and **allows duplicate elements**.
+- `Set.of` disallows duplicate elements according to `equals`; if duplicate elements are passed, the method throws `IllegalArgumentException`.
+- `Map.of` disallows duplicate keys; duplicate keys cause `IllegalArgumentException`. For more pairs than supported by the fixed overloads, use `Map.ofEntries(...)`.
+- All three factory groups **do not accept `null`** as an element, key, or value, respectively; violating this causes `NullPointerException`.
+- The results disallow structural modification. Do not rely on the iteration order of `Set.of` or `Map.of`, because the API does not guarantee a stable order.
 
-`List.of` thích hợp với dữ liệu cố định từ mã nguồn. Nếu dữ liệu đã được tập hợp trong một collection có thể sửa đổi, `copyOf` của Java 10 thường đúng mục đích hơn.
+`List.of` is well suited for fixed data in source code. If data has already been gathered into a modifiable collection, Java 10's `copyOf` is usually more appropriate.
 
-### 4.2. `List.copyOf`, `Set.copyOf`, `Map.copyOf` (Java 10+)
+### 4.2. `List.copyOf`, `Set.copyOf`, and `Map.copyOf` (Java 10+)
 
-Ba phương thức này tạo collection không cho sửa đổi dựa trên **dữ liệu đang có**:
+These three methods create an unmodifiable collection based on **existing data**:
 
 ~~~java
 var mutableList = new ArrayList<>(List.of("A", "B"));
@@ -98,31 +98,31 @@ mutableMap.put("retry", 3);
 var snapshotMap = Map.copyOf(mutableMap);
 ~~~
 
-| Phương thức | Đầu vào | Đặc điểm |
+| Method | Input | Characteristics |
 | --- | --- | --- |
-| `List.copyOf(Collection<? extends E>)` | Collection các phần tử | Danh sách kết quả giữ **thứ tự duyệt của đầu vào** tại thời điểm tạo; không cho sửa cấu trúc. |
-| `Set.copyOf(Collection<? extends E>)` | Collection các phần tử | Loại trùng theo quy tắc `Set`; không hứa thứ tự duyệt. |
-| `Map.copyOf(Map<? extends K, ? extends V>)` | Map key/value | Giữ các ánh xạ tại thời điểm tạo; không cho sửa; không hứa thứ tự duyệt. |
+| `List.copyOf(Collection<? extends E>)` | Collection of elements | The resulting list preserves **the input's iteration order** at creation time; disallows structural modification. |
+| `Set.copyOf(Collection<? extends E>)` | Collection of elements | Deduplicates according to `Set` rules; does not promise iteration order. |
+| `Map.copyOf(Map<? extends K, ? extends V>)` | Key/value Map | Keeps the mappings at creation time; unmodifiable; does not promise iteration order. |
 
-Các factory `copyOf` từ chối `null` ở đầu vào và từ chối phần tử `null`; với Map, **cả key lẫn value không được `null`**.
+The `copyOf` factories reject `null` as input and reject `null` elements; for `Map`, **neither keys nor values may be `null`**.
 
-**Ý nghĩa snapshot:** khi tạo từ một collection có thể sửa đổi, snapshot **không phản ánh việc thêm/xóa/thay ánh xạ ở nguồn sau đó**. Nếu đối tượng nguồn ban đầu đã thực sự không cho sửa đổi, runtime có thể tái sử dụng instance thay vì tạo mới. **Không dựa vào phép so sánh `==` để kết luận có hay không có một bản sao**, và không dùng danh tính instance làm hợp đồng API.
+**Snapshot semantics:** when created from a modifiable collection, the snapshot **does not reflect subsequent additions, removals, or mapping changes in the source**. If the original source object is already unmodifiable, the runtime may reuse the instance instead of creating a new one. **Do not rely on `==` comparison to conclude whether a copy was made**, and do not use instance identity as an API contract.
 
-### 4.3. Khác biệt khi có phần tử trùng
+### 4.3. Differences When Duplicate Elements Exist
 
 ~~~java
 var duplicates = List.of("A", "A", "B");
 
-var list = List.copyOf(duplicates); // vẫn có 3 phần tử
-var set = Set.copyOf(duplicates);   // có 2 phần tử
-// Set.of("A", "A");                 // ném IllegalArgumentException khi chạy
+var list = List.copyOf(duplicates); // still has 3 elements
+var set = Set.copyOf(duplicates);   // has 2 elements
+// Set.of("A", "A");                 // throws IllegalArgumentException at runtime
 ~~~
 
-`Set.copyOf` không ném lỗi chỉ vì nguồn `Collection` có phần tử trùng; nó giữ một phần tử đại diện trong mỗi nhóm tương đương theo `equals`. Nếu các đối tượng khác nhau nhưng được xem là bằng nhau, việc chọn **đối tượng đại diện** không được cam kết. Không dựa vào chi tiết đó để chọn “bản ghi thắng”.
+`Set.copyOf` does not throw an error simply because the source `Collection` has duplicate elements; it retains one representative element from each equivalence group under `equals`. If distinct objects are considered equal, the choice of **representative object** is not guaranteed. Do not rely on that detail to pick a "winning record."
 
-## 5. Unmodifiable view khác unmodifiable snapshot
+## 5. Unmodifiable View vs. Unmodifiable Snapshot
 
-Đây là khác biệt quan trọng nhất khi thiết kế ranh giới API.
+This is the most important distinction when designing API boundaries.
 
 ### 5.1. View: `Collections.unmodifiableList(source)`
 
@@ -134,7 +134,7 @@ source.add("C");
 System.out.println(view); // [A, B, C]
 ~~~
 
-`view` chặn thao tác cập nhật **thông qua `view`**, nhưng vẫn dùng trạng thái hiện tại của `source`. Nếu người khác giữ tham chiếu `source` và thêm/xóa phần tử, giá trị quan sát qua `view` sẽ thay đổi.
+`view` blocks update operations **through `view`**, but still uses the current state of `source`. If someone else holds a reference to `source` and adds/removes elements, the values observed through `view` will change.
 
 ### 5.2. Snapshot: `List.copyOf(source)`
 
@@ -146,28 +146,28 @@ source.add("C");
 System.out.println(snapshot); // [A, B]
 ~~~
 
-`snapshot` giữ các phần tử tại thời điểm sao chép cấu trúc. Sau `source.add("C")`, snapshot vẫn có hai phần tử.
+`snapshot` retains the elements present at the time of structural copying. After `source.add("C")`, `snapshot` still has two elements.
 
-### 5.3. So sánh trực tiếp
+### 5.3. Direct Comparison
 
-| Tiêu chí | `Collections.unmodifiableList(source)` | `List.copyOf(source)` |
+| Criterion | `Collections.unmodifiableList(source)` | `List.copyOf(source)` |
 | --- | --- | --- |
-| Có thể gọi `add`, `set` trực tiếp lên kết quả? | Không | Không |
-| Thay đổi cấu trúc nguồn có hiện lên kết quả? | Có, vì là view | Không |
-| Thích hợp làm snapshot tại ranh giới API? | Không nếu nguồn còn có thể bị sửa | Có |
-| Có sao chép sâu phần tử mutable? | Không | Không |
-| Nếu nguồn đã không sửa được? | Vẫn là một view | Có thể tái sử dụng collection không sửa được |
-| Chính sách `null` ở kết quả | Phụ thuộc collection nguồn | Từ chối `null` |
+| Can `add` or `set` be called directly on the result? | No | No |
+| Do structural changes to the source appear in the result? | Yes, because it is a view | No |
+| Suitable as a snapshot at an API boundary? | No, if the source can still be modified | Yes |
+| Does it deep-copy mutable elements? | No | No |
+| What if the source is already unmodifiable? | Still a view | May reuse the unmodifiable collection |
+| `null` policy on the result | Depends on the source collection | Rejects `null` |
 
-**Ví dụ phản trực giác:** nếu view được tạo từ một danh sách chứa `null`, việc đó không tự bị cấm. Ngược lại, `List.copyOf` từ chối giá trị `null`. Vì vậy “unmodifiable” **không tự đồng nghĩa** với “không chứa null”; phải đọc hợp đồng của từng API.
+**Counterintuitive example:** if a view is created from a list containing `null`, that is not automatically forbidden. In contrast, `List.copyOf` rejects `null` values. Therefore, "unmodifiable" is **not automatically synonymous** with "contains no null"; you must read each API's contract.
 
-### 5.4. Khi nào unmodifiable view vẫn có ích?
+### 5.4. When Is an Unmodifiable View Still Useful?
 
-View vẫn là công cụ hợp lệ khi chủ sở hữu collection **cố ý muốn người khác đọc trạng thái mới nhất** nhưng chỉ muốn cấp quyền truy cập qua giao diện không cho sửa đổi. Ví dụ bộ theo dõi tiến trình có một danh sách được cập nhật nội bộ và có view để các thành phần khác chỉ đọc.
+A view remains a valid tool when the collection owner **deliberately wants others to read the latest state** while only granting access through an unmodifiable interface. For example, a progress tracker maintains an internally updated list and exposes a view so other components can only read it.
 
-Nhưng view không cung cấp snapshot ổn định. Nếu có nhiều luồng đọc/ghi collection nguồn, chỉ dùng unmodifiable view **không tự giải quyết đồng bộ hóa và thread safety**.
+However, a view does not provide a stable snapshot. If multiple threads read/write the source collection, merely using an unmodifiable view **does not solve synchronization and thread safety by itself**.
 
-## 6. `copyOf` là shallow copy: phần tử mutable vẫn chung tham chiếu
+## 6. `copyOf` Is a Shallow Copy: Mutable Elements Still Share References
 
 ~~~java
 var note = new StringBuilder("first");
@@ -180,38 +180,38 @@ note.append("-changed");
 System.out.println(copy.get(0)); // first-changed
 ~~~
 
-`List.copyOf` chỉ sao chép **các tham chiếu phần tử vào cấu trúc mới nếu cần**, không gọi `clone()` trên từng phần tử. `source.get(0)` và `copy.get(0)` có thể trỏ tới **cùng đối tượng** `StringBuilder`.
+`List.copyOf` only copies **element references into a new structure if needed**; it does not call `clone()` on each element. `source.get(0)` and `copy.get(0)` can point to **the same `StringBuilder` object**.
 
-Vì thế, hai điều đều đúng:
+Therefore, both of these are true:
 
-1. `copy.add(new StringBuilder("extra"))` không được cho phép.
-2. `copy.get(0).append("...")` có thể hợp lệ vì `get(0)` trả phần tử mutable.
+1. `copy.add(new StringBuilder("extra"))` is not allowed.
+2. `copy.get(0).append("...")` can be valid because `get(0)` returns a mutable element.
 
-Tương tự, `Map.copyOf` tạo map không cho thêm/xóa/sửa ánh xạ nhưng không tự sao chép sâu các value; nếu value là một `List` có thể thay đổi, người giữ tham chiếu đến value vẫn có thể tác động tới nội dung được quan sát qua map.
+Similarly, `Map.copyOf` creates a map that disallows adding, removing, or modifying mappings, but it does not automatically deep-copy values; if a value is a mutable `List`, anyone holding a reference to that value can still affect the content observed through the map.
 
-**Lưu ý riêng cho `Set` và key của `Map`:** các đối tượng được dùng trong `equals`/`hashCode` nên có thuộc tính xác định equality ổn định. Thay đổi trạng thái dùng cho hash/equality sau khi đưa vào Set hoặc dùng làm key của Map có thể làm hỏng giả định tra cứu. Tốt nhất dùng khóa bất biến.
+**Special note for `Set` and `Map` keys:** objects used in `equals`/`hashCode` should have stable equality-determining properties. Mutating state used for hashing/equality after inserting into a `Set` or using as a `Map` key can break lookup assumptions. It is best to use immutable keys.
 
-## 7. Tạo đối tượng nghiệp vụ thật sự bất biến bằng defensive copy
+## 7. Creating Truly Immutable Domain Objects with Defensive Copies
 
-Một lớp/record có field `final` không tự động bảo vệ collection được truyền vào constructor. Cần **sao chép phòng vệ khi nhận dữ liệu**, đồng thời không trả ra một tham chiếu cho phép sửa dữ liệu nội bộ.
+A class or record with `final` fields does not automatically protect a collection passed into its constructor. You need a **defensive copy on input**, while also not returning a reference that allows mutating internal data.
 
-### 7.1. Ví dụ dễ bị rò rỉ trạng thái
+### 7.1. Example Prone to State Leakage
 
 ~~~java
 record UnsafeTicket(String id, List<String> labels) { }
 ~~~
 
-`record` tự có accessor `labels()` và các thành phần được lưu vào field cuối cùng, nhưng **không tự sao chép `labels`**:
+A `record` automatically has a `labels()` accessor and stores components in final fields, but it **does not automatically copy `labels`**:
 
 ~~~java
 var labels = new ArrayList<>(List.of("open"));
 var ticket = new UnsafeTicket("T-1", labels);
-labels.add("late"); // ticket.labels() cũng phản ánh phần tử mới
+labels.add("late"); // ticket.labels() also reflects the new element
 ~~~
 
-Đây là ví dụ cú pháp theo Java 17+. `UnsafeTicket` biểu diễn sự khác nhau giữa “field tham chiếu không gán lại” và “đối tượng bất biến”.
+This is a Java 17+ syntax example. `UnsafeTicket` demonstrates the difference between "a field reference that cannot be reassigned" and "an immutable object."
 
-### 7.2. Defensive copy bằng `List.copyOf`
+### 7.2. Defensive Copy Using `List.copyOf`
 
 ~~~java
 import java.util.List;
@@ -225,25 +225,25 @@ record Ticket(String id, List<String> labels) {
 }
 ~~~
 
-Đây là **định nghĩa record độc lập ở cấp lớp/package**, không phải nội dung gõ tùy ý vào giữa một phương thức.
+This is a **standalone record definition at class/package level**, not code to type arbitrarily inside the middle of a method.
 
-Trong compact constructor của record, `labels = List.copyOf(labels)` chuẩn hóa dữ liệu trước khi Java gán vào field record. Vì vậy:
+In the record's compact constructor, `labels = List.copyOf(labels)` normalizes the data before Java assigns it to the record field. Therefore:
 
 ~~~java
 var original = new ArrayList<>(List.of("open"));
 var ticket = new Ticket("T-1", original);
 
-original.add("late");     // không làm đổi ticket.labels()
+original.add("late");     // does not change ticket.labels()
 // ticket.labels().add("x"); // UnsupportedOperationException
 ~~~
 
-Với `String` là phần tử bất biến, record này bảo vệ được trạng thái quan sát qua `labels()` khỏi các thao tác sửa collection. Dùng `List.copyOf` còn loại bỏ `null` phần tử theo một quy tắc rõ ràng.
+With `String` as an immutable element, this record protects the state observed through `labels()` from collection mutations. Using `List.copyOf` also rejects `null` elements under a clear rule.
 
-Nếu cần cho phép `null` hoặc muốn giữ kiểu collection có thể sửa được nội bộ, phải thiết kế hợp đồng rõ ràng thay vì mặc định `copyOf` luôn thích hợp.
+If you need to allow `null` or keep an internally modifiable collection type, you must design an explicit contract rather than assuming `copyOf` is always appropriate.
 
-### 7.3. Các đối tượng lồng nhau cần xử lý từng cấp
+### 7.3. Nested Objects Must Be Handled at Each Level
 
-Giả sử có `List<List<String>>`:
+Suppose you have `List<List<String>>`:
 
 ~~~java
 var inner = new ArrayList<>(List.of("A"));
@@ -256,9 +256,9 @@ inner.add("B");
 System.out.println(outerCopy.get(0)); // [A, B]
 ~~~
 
-`outerCopy` không cho thay danh sách con ở vị trí 0, nhưng vẫn giữ tham chiếu tới `inner` mutable.
+`outerCopy` does not allow replacing the sublist at index 0, but it still holds a reference to the mutable `inner`.
 
-Để bất biến ở **hai cấp danh sách**, có thể sao chép từng danh sách con:
+To be immutable at **both list levels**, you can copy each sublist:
 
 ~~~java
 var twoLevelCopy = outer.stream()
@@ -266,22 +266,22 @@ var twoLevelCopy = outer.stream()
         .toList();
 ~~~
 
-`Stream.toList()` có từ Java 16, trả danh sách không cho sửa. `List.copyOf` cho từng danh sách con có từ Java 10. Cách làm này chỉ bảo vệ **hai cấp collection đang xét**; không phải một thuật toán deep copy tổng quát cho mọi đồ thị đối tượng.
+`Stream.toList()` was introduced in Java 16 and returns an unmodifiable list. `List.copyOf` for each sublist was introduced in Java 10. This approach only protects **the two collection levels in question**; it is not a general-purpose deep copy algorithm for arbitrary object graphs.
 
-Nếu danh sách chứa các đối tượng nghiệp vụ mutable, cần chuyển chúng thành **giá trị bất biến** (ví dụ record chỉ chứa `String`, primitive, giá trị bất biến khác) hoặc chủ động tạo snapshot cho từng đối tượng theo hợp đồng riêng.
+If the list contains mutable domain objects, you need to convert them into **immutable values** (for example, a record containing only `String`, primitives, and other immutable values) or explicitly create a snapshot for each object according to its own contract.
 
-## 8. Collectors tạo kết quả Stream không cho sửa (Java 10+)
+## 8. Collectors That Produce Unmodifiable Stream Results (Java 10+)
 
-Java 10 có các collector:
+Java 10 provides these collectors:
 
-| API | Kết quả | Điều cần nhớ |
+| API | Result | Things to remember |
 | --- | --- | --- |
-| `Collectors.toUnmodifiableList()` | Danh sách không sửa được | Giữ encounter order nếu Stream có thứ tự; từ chối `null`. |
-| `Collectors.toUnmodifiableSet()` | Tập hợp không sửa được | Loại phần tử trùng; không hứa thứ tự; từ chối `null`. |
-| `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` | Map không sửa được | Trùng key ném `IllegalStateException`; key/value `null` bị từ chối. |
-| `Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` | Map không sửa được | Tự quy định cách gộp khi key trùng. |
+| `Collectors.toUnmodifiableList()` | Unmodifiable list | Preserves encounter order if the Stream has an order; rejects `null`. |
+| `Collectors.toUnmodifiableSet()` | Unmodifiable set | Eliminates duplicate elements; does not promise order; rejects `null`. |
+| `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` | Unmodifiable map | Duplicate keys throw `IllegalStateException`; `null` keys/values are rejected. |
+| `Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` | Unmodifiable map | Lets you specify how to merge on duplicate keys. |
 
-Ví dụ lọc dữ liệu rồi chốt danh sách:
+Example of filtering data and finalizing a list:
 
 ~~~java
 var words = List.of("java", "api", "java");
@@ -292,9 +292,9 @@ var selected = words.stream()
 System.out.println(selected); // [java, java]
 ~~~
 
-Vì `List` cho phép giá trị trùng, hai phần tử `"java"` vẫn có mặt. Với collector thành `Set`, phần tử trùng theo equality chỉ xuất hiện một lần; không dựa vào thứ tự duyệt khi in tập hợp.
+Because `List` allows duplicate values, both `"java"` elements remain present. With the collector to `Set`, duplicate elements by equality appear only once; do not rely on iteration order when printing a set.
 
-Ví dụ đếm nhóm key trùng:
+Example of counting grouped duplicate keys:
 
 ~~~java
 var counts = List.of("tea", "water", "tea").stream()
@@ -306,18 +306,18 @@ var counts = List.of("tea", "water", "tea").stream()
 System.out.println(counts.get("tea")); // 2
 ~~~
 
-Nếu bỏ `Integer::sum` và dùng overload chỉ nhận hai mapper, hai phần tử cùng key `"tea"` khiến collector ném `IllegalStateException`. Khi nghiệp vụ có key trùng, bắt buộc chọn quy tắc gộp rõ ràng thay vì tin map tự chọn bản ghi.
+If you omit `Integer::sum` and use the two-mapper overload, two elements with the same key `"tea"` cause the collector to throw `IllegalStateException`. When business logic allows duplicate keys, you must choose an explicit merge rule instead of expecting the map to pick a record automatically.
 
-### 8.1. So sánh với những phương thức gần giống
+### 8.1. Comparison with Similar Methods
 
-- `Collectors.toList()` **không cam kết** collection trả về sửa được hay không, không nên coi nó là hợp đồng immutable.
-- `Stream.toList()` (Java 16+) trả **danh sách không cho sửa** và giữ encounter order khi có. Nó khác `Collectors.toUnmodifiableList()` ở chính sách `null`; không thay thế hai phương thức máy móc nếu luồng có thể chứa `null`.
-- `Collectors.toCollection(ArrayList::new)` tạo một danh sách cụ thể có thể sửa khi nghiệp vụ cần tiếp tục cập nhật.
-- `List.copyOf(existing)` phù hợp để chốt collection có sẵn; `Collectors.toUnmodifiableList()` phù hợp để chốt đầu ra pipeline; `List.of(...)` phù hợp với phần tử định nghĩa ngay lúc tạo.
+- `Collectors.toList()` **makes no guarantee** about whether the returned collection is modifiable or not; it should not be treated as an immutable contract.
+- `Stream.toList()` (Java 16+) returns **an unmodifiable list** and preserves encounter order when present. It differs from `Collectors.toUnmodifiableList()` in its `null` policy; do not swap the two methods mechanically if the stream can contain `null`.
+- `Collectors.toCollection(ArrayList::new)` creates a specific modifiable list when business logic needs to continue updating it.
+- `List.copyOf(existing)` is suited for finalizing an existing collection; `Collectors.toUnmodifiableList()` is suited for finalizing a pipeline's output; `List.of(...)` is suited for elements defined directly at creation time.
 
-## 9. Null, thứ tự duyệt, identity và các quy tắc khó thấy
+## 9. Nulls, Iteration Order, Identity, and Subtle Rules
 
-### 9.1. Chính sách `null`
+### 9.1. `null` Policy
 
 ~~~java
 // List.of("A", null);       // NullPointerException
@@ -329,60 +329,60 @@ values.add(null);
 // List.copyOf(values);       // NullPointerException
 ~~~
 
-Các factory `of`/`copyOf` và collector `toUnmodifiable...` được thiết kế với chính sách không chấp nhận `null`. Nhưng một **unmodifiable view** của danh sách có `null` có thể vẫn chứa `null`. Khi nhập dữ liệu từ database/JSON hoặc bên ngoài, hãy quyết định giá trị thiếu là lỗi, giá trị mặc định hay trạng thái hợp lệ **trước** khi tạo snapshot.
+The `of`/`copyOf` factories and `toUnmodifiable...` collectors are designed with a policy that does not accept `null`. However, an **unmodifiable view** of a list containing `null` can still contain `null`. When ingesting data from a database, JSON, or external source, decide whether a missing value is an error, a default value, or a valid state **before** creating a snapshot.
 
-### 9.2. Trùng lặp và thứ tự
+### 9.2. Duplicates and Order
 
-| Trường hợp | Hành vi |
+| Case | Behavior |
 | --- | --- |
-| `List.of("A", "A")` hoặc `List.copyOf(...)` | Cho phần tử trùng và giữ thứ tự danh sách. |
-| `Set.of("A", "A")` | Ném `IllegalArgumentException`. |
-| `Set.copyOf(List.of("A", "A"))` | Kết quả chỉ có một phần tử `"A"`. |
-| `Map.of("k", 1, "k", 2)` | Ném `IllegalArgumentException` vì key trùng. |
-| `Collectors.toUnmodifiableMap(...)` với key trùng, không có merge function | Ném `IllegalStateException`. |
-| `Set.of`, `Set.copyOf`, `Map.of`, `Map.copyOf` | Không cam kết thứ tự duyệt; tránh logic dựa vào thứ tự hiện trên console. |
+| `List.of("A", "A")` or `List.copyOf(...)` | Allows duplicate elements and preserves list order. |
+| `Set.of("A", "A")` | Throws `IllegalArgumentException`. |
+| `Set.copyOf(List.of("A", "A"))` | Result has only one `"A"` element. |
+| `Map.of("k", 1, "k", 2)` | Throws `IllegalArgumentException` due to duplicate key. |
+| `Collectors.toUnmodifiableMap(...)` with duplicate key and no merge function | Throws `IllegalStateException`. |
+| `Set.of`, `Set.copyOf`, `Map.of`, `Map.copyOf` | Does not guarantee iteration order; avoid logic that depends on the order printed to the console. |
 
-Nếu cần biểu diễn một thứ tự nghiệp vụ, hãy chọn cấu trúc và hợp đồng sắp xếp phù hợp (ví dụ danh sách đã được sort), thay vì giả định Map/Set từ các factory sẽ giữ thứ tự thêm vào.
+If you need to represent a business order, choose an appropriate structure and ordering contract (such as a sorted list) rather than assuming `Map`/`Set` from these factories will preserve insertion order.
 
-### 9.3. Đừng dùng `==` làm thước đo “bản sao”
+### 9.3. Do Not Use `==` as a Measure of "Being a Copy"
 
-Các collection tạo bởi factory `List.of`/`copyOf`, tương tự `Set`/`Map` factory, có thể là **value-based**. Chúng được phép tái sử dụng instance; hợp đồng nên dựa vào **giá trị** qua `equals`, không dựa vào reference equality (`==`), `System.identityHashCode` hay việc khóa `synchronized` trên chính instance đó.
+Collections created by `List.of`/`copyOf`, as well as the `Set`/`Map` factories, may be **value-based**. They are allowed to reuse instances; your contract should rely on **value** via `equals`, not on reference equality (`==`), `System.identityHashCode`, or `synchronized` locking on the instance itself.
 
 ~~~java
 var first = List.of("A", "B");
 var second = List.copyOf(first);
 
 System.out.println(first.equals(second)); // true
-// Không dựa vào first == second.
+// Do not rely on first == second.
 ~~~
 
-Chức năng bảo vệ dữ liệu khỏi sửa cấu trúc không đòi hai đối tượng bắt buộc khác địa chỉ bộ nhớ.
+Protecting data from structural modification does not require two objects to have different memory addresses.
 
-## 10. `final`, array, record và ý nghĩa của bất biến
+## 10. `final`, Arrays, Records, and the Meaning of Immutability
 
-Một số khái niệm trông giống nhau nhưng có hợp đồng khác nhau:
+Several concepts look similar but have different contracts:
 
-- **`final List<String> names = new ArrayList<>();`**: chỉ cấm gán lại biến `names`; có thể thêm/xóa phần tử vì bản thân `ArrayList` mutable.
-- **`List<String> names = List.of("A");`**: không thể sửa cấu trúc danh sách; biến `names` vẫn có thể được gán tham chiếu khác nếu không khai báo `final`.
-- **`final List<String> names = List.copyOf(source);`**: vừa không gán lại được biến, vừa không sửa cấu trúc collection qua tham chiếu đó; vẫn cần xem phần tử có mutable hay không.
-- **`final byte[] data`**: array vẫn cho sửa `data[0]`; `final` không biến array thành bất biến.
-- **Record có thành phần mutable**: record không tự clone list, array hoặc đối tượng được truyền vào. Muốn bất biến về trạng thái quan sát được, phải dùng defensive copy hoặc giá trị bất biến.
+- **`final List<String> names = new ArrayList<>();`**: only forbids reassigning the variable `names`; elements can still be added/removed because the `ArrayList` itself is mutable.
+- **`List<String> names = List.of("A");`**: the list structure cannot be modified; the variable `names` can still be reassigned another reference if not declared `final`.
+- **`final List<String> names = List.copyOf(source);`**: neither can the variable be reassigned nor can the collection structure be modified through that reference; you still must check whether the elements are mutable.
+- **`final byte[] data`**: the array still allows modifying `data[0]`; `final` does not make an array immutable.
+- **Record with mutable components**: a record does not automatically clone a list, array, or object passed in. To achieve observable-state immutability, you must use defensive copies or immutable values.
 
-**Một tiêu chí kiểm tra tốt:** hỏi “người gọi hoặc thành phần khác còn giữ đường đi nào để thay đổi trạng thái mà đối tượng của tôi trả về hay không?”. Nếu còn, thiết kế chưa bảo đảm bất biến quan sát được.
+**A good test criterion:** ask "does the caller or another component still hold any path to mutate the state that my object exposes?" If yes, the design does not yet guarantee observable immutability.
 
-## 11. Chia sẻ collection giữa các luồng
+## 11. Sharing Collections Across Threads
 
-Collection không cho sửa cấu trúc thường dễ chia sẻ để **đọc** vì không có thao tác cập nhật cấu trúc từ chính đối tượng đó. Tuy nhiên:
+Collections that disallow structural modification are often easier to share for **reading** because there are no structural update operations on the object itself. However:
 
-1. **Unmodifiable view** có thể phản ánh thay đổi nguồn; nếu luồng khác sửa nguồn mà không đồng bộ, vẫn có thể có race condition và quan sát không nhất quán.
-2. **Unmodifiable snapshot** không thay đổi cấu trúc sau khi tạo, nhưng nếu chứa phần tử mutable được sửa từ luồng khác thì dữ liệu quan sát được vẫn có thể thay đổi và phát sinh race.
-3. **Đối tượng bất biến thực sự** với các thành phần bất biến và được công bố (*published*) an toàn thường phù hợp cho chia sẻ đọc giữa nhiều luồng mà không cần khóa để bảo vệ trạng thái bất biến đó.
+1. **An unmodifiable view** can reflect source changes; if another thread modifies the source without synchronization, race conditions and inconsistent observations can still occur.
+2. **An unmodifiable snapshot** does not change structure after creation, but if it contains mutable elements modified from another thread, the observed data can still change and race conditions can occur.
+3. **A truly immutable object** with immutable components that is safely *published* is generally suitable for shared reading across multiple threads without needing locks to protect that immutable state.
 
-Unmodifiable collection **không phải** cấu trúc đồng bộ tự động. Nếu cần cập nhật đồng thời, hãy chọn chiến lược quản lý concurrency đúng với nghiệp vụ; không chỉ thêm `Collections.unmodifiableList` bên ngoài một danh sách đang bị sửa đồng thời rồi coi là đã an toàn.
+An unmodifiable collection is **not** an automatically synchronized structure. If concurrent updates are required, choose a concurrency management strategy suited to the business requirements; do not simply wrap a concurrently modified list in `Collections.unmodifiableList` and treat it as safe.
 
-## 12. Chương trình Java 17+ đầy đủ, có thể chạy
+## 12. Complete, Runnable Java 17+ Program
 
-Tạo file **`UnmodifiableVsImmutableDemo.java`**:
+Create the file **`UnmodifiableVsImmutableDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -469,14 +469,14 @@ public class UnmodifiableVsImmutableDemo {
 }
 ~~~
 
-Chạy từ thư mục chứa file bằng **JDK 17 hoặc mới hơn**:
+Run from the directory containing the file using **JDK 17 or newer**:
 
 ~~~bash
 javac UnmodifiableVsImmutableDemo.java
 java UnmodifiableVsImmutableDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 source=[A, B, C]
@@ -491,36 +491,36 @@ unique count=2
 null rejected
 ~~~
 
-### Giải thích kết quả theo từng phần
+### Line-by-Line Explanation of the Output
 
-1. `source` đã được thêm `"C"`. `view` phản ánh thay đổi vì nó là **view**; `snapshot` vẫn giữ `[A, B]` vì là bản sao cấu trúc.
-2. `view.add` và `snapshot.set` đều bị chặn bằng `UnsupportedOperationException`.
-3. `shallow` không thể bị thay đổi cấu trúc qua API List, nhưng vẫn chứa chính đối tượng `Tag` mutable. `tag.rename("edited")` làm phần tử được đọc thành `edited`.
-4. `Ticket` sao chép `labels` bằng `List.copyOf` trong compact constructor. Vì vậy việc thêm `"late"` vào `raw` không làm thay đổi `ticket.labels()`; ở đây phần tử `String` cũng bất biến.
-5. Collector `toUnmodifiableMap` chốt kết quả không sửa được; `Integer::sum` xử lý key `"tea"` xuất hiện hai lần, tạo count `2`.
-6. `Set.copyOf` loại phần tử trùng; chương trình chỉ in **kích thước** để không phụ thuộc thứ tự duyệt không được cam kết.
-7. `List.copyOf` từ chối `null` bằng `NullPointerException`, được bắt để minh họa rõ chính sách dữ liệu.
+1. `source` had `"C"` added to it. `view` reflects the change because it is a **view**; `snapshot` still holds `[A, B]` because it is a structural copy.
+2. `view.add` and `snapshot.set` are both blocked with `UnsupportedOperationException`.
+3. `shallow` cannot be structurally modified through the `List` API, but it still contains the same mutable `Tag` object. `tag.rename("edited")` causes the read element to be `edited`.
+4. `Ticket` copies `labels` using `List.copyOf` in its compact constructor. Therefore, adding `"late"` to `raw` does not change `ticket.labels()`; here the `String` elements are also immutable.
+5. The `toUnmodifiableMap` collector finalizes an unmodifiable result; `Integer::sum` handles the key `"tea"` appearing twice, producing count `2`.
+6. `Set.copyOf` eliminates duplicate elements; the program prints only the **size** so it does not depend on an unspecified iteration order.
+7. `List.copyOf` rejects `null` with `NullPointerException`, which is caught to clearly demonstrate the data policy.
 
-Chương trình chỉ phụ thuộc JDK chuẩn, và có thể biên dịch trên Java 17+. Các API Java 10 như `List.copyOf`/`Set.copyOf`/`Collectors.toUnmodifiableMap` vẫn hoạt động nguyên ý nghĩa trong JDK hiện đại.
+The program depends only on the standard JDK and compiles on Java 17+. Java 10 APIs such as `List.copyOf`/`Set.copyOf`/`Collectors.toUnmodifiableMap` continue to operate with the exact same semantics in modern JDKs.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common Mistakes and How to Fix Them
 
-| Lỗi/giả định sai | Hệ quả | Cách xử lý |
+| Mistake / wrong assumption | Consequence | How to handle it |
 | --- | --- | --- |
-| Dùng `Collections.unmodifiableList(source)` rồi coi dữ liệu là snapshot | Người giữ `source` có thể khiến view thay đổi | Dùng `List.copyOf(source)` khi cần chốt dữ liệu. |
-| Tạo `List.copyOf` chứa phần tử mutable rồi coi là bất biến sâu | Đối tượng phần tử vẫn có thể đổi | Chuyển phần tử thành giá trị bất biến hoặc sao chép có kiểm soát. |
-| Chỉ gắn `final` cho tham chiếu `ArrayList` | Không chặn `add`/`remove` | Thiết kế bất biến cho chính collection hoặc chuyển sang factory không cho sửa. |
-| Record chứa `List` nhưng constructor không sao chép | Caller còn giữ tham chiếu có thể sửa | Defensive copy trong canonical/compact constructor. |
-| Truyền `null` vào `of`/`copyOf` | Ném `NullPointerException` | Chốt chính sách dữ liệu thiếu trước khi tạo. |
-| Gọi `Set.of` với phần tử trùng | Ném `IllegalArgumentException` | Loại trùng trước hoặc dùng `Set.copyOf` khi mong muốn gom trùng. |
-| Dùng `toUnmodifiableMap` với key trùng | Ném `IllegalStateException` | Cung cấp `mergeFunction` có ngữ nghĩa nghiệp vụ. |
-| Phụ thuộc thứ tự in của `Map.of`/`Set.of` | Kết quả có thể thay đổi qua lần chạy | Sắp xếp khi cần hoặc dùng cấu trúc có hợp đồng thứ tự phù hợp. |
-| Dựa vào `==` để nhận biết copy hay reuse | Có thể sai khi runtime tái sử dụng instance | So sánh giá trị bằng `equals`; tuân theo API contract. |
-| Giả định unmodifiable view an toàn khi nguồn bị sửa đa luồng | Có nguy cơ race và trạng thái không nhất quán | Quản lý concurrency hoặc dùng snapshot với thành phần bất biến và safe publication. |
+| Using `Collections.unmodifiableList(source)` and treating the data as a snapshot | Anyone holding `source` can cause the view to change | Use `List.copyOf(source)` when data needs to be frozen. |
+| Creating `List.copyOf` containing mutable elements and treating it as deeply immutable | Element objects can still change | Convert elements to immutable values or copy them in a controlled way. |
+| Only adding `final` to an `ArrayList` reference | Does not block `add`/`remove` | Design immutability for the collection itself or switch to an unmodifiable factory. |
+| A record containing a `List` whose constructor does not copy it | Callers retaining the reference can modify it | Make a defensive copy in the canonical/compact constructor. |
+| Passing `null` into `of`/`copyOf` | Throws `NullPointerException` | Establish the missing-data policy before creation. |
+| Calling `Set.of` with duplicate elements | Throws `IllegalArgumentException` | Deduplicate first or use `Set.copyOf` when merging duplicates is desired. |
+| Using `toUnmodifiableMap` with duplicate keys | Throws `IllegalStateException` | Provide a `mergeFunction` with business semantics. |
+| Relying on the print order of `Map.of`/`Set.of` | Output may vary across runs | Sort when needed or use a structure with an appropriate ordering contract. |
+| Relying on `==` to tell copy from reuse | May fail when the runtime reuses instances | Compare values with `equals`; follow the API contract. |
+| Assuming an unmodifiable view is safe when the source is modified concurrently | Risk of races and inconsistent state | Manage concurrency or use a snapshot with immutable components and safe publication. |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Cho:
+**Question 1.** Given:
 
 ~~~java
 var source = new ArrayList<>(List.of("x"));
@@ -529,55 +529,55 @@ var copy = List.copyOf(source);
 source.add("y");
 ~~~
 
-Hãy dự đoán `view.size()` và `copy.size()`.
+Predict `view.size()` and `copy.size()`.
 
-**Đáp án:** `view.size() == 2` và `copy.size() == 1`. View theo nguồn; copy không theo thay đổi cấu trúc sau đó.
+**Answer:** `view.size() == 2` and `copy.size() == 1`. The view tracks the source; the copy does not track subsequent structural changes.
 
-**Câu 2.** Vì sao `List.of(new StringBuilder("a"))` không phải giá trị bất biến sâu?
+**Question 2.** Why is `List.of(new StringBuilder("a"))` not a deeply immutable value?
 
-**Đáp án:** List không sửa cấu trúc, nhưng phần tử `StringBuilder` mutable. Tham chiếu đến phần tử có thể gọi `append`, khiến nội dung quan sát được thay đổi.
+**Answer:** The list cannot be structurally modified, but the `StringBuilder` element is mutable. A reference to the element can call `append`, causing the observable content to change.
 
-**Câu 3.** `Set.copyOf(List.of("a", "a", "b"))` có ném lỗi do trùng không? `Set.of("a", "a", "b")` thì sao?
+**Question 3.** Does `Set.copyOf(List.of("a", "a", "b"))` throw a duplicate error? What about `Set.of("a", "a", "b")`?
 
-**Đáp án:** `Set.copyOf` tạo set có 2 phần tử; `Set.of` ném `IllegalArgumentException`.
+**Answer:** `Set.copyOf` creates a set with 2 elements; `Set.of` throws `IllegalArgumentException`.
 
-**Câu 4.** Nếu một record có component `List<String> labels` và không sao chép trong constructor, record đó có bảo vệ dữ liệu trước việc caller thêm vào danh sách nguồn không?
+**Question 4.** If a record has a `List<String> labels` component and does not copy it in the constructor, does the record protect its data against a caller adding to the source list?
 
-**Đáp án:** Không. Record lưu cùng tham chiếu được truyền vào. Hãy dùng `labels = List.copyOf(labels);` trong compact constructor khi mục đích là một snapshot không sửa được.
+**Answer:** No. The record stores the same reference that was passed in. Use `labels = List.copyOf(labels);` in a compact constructor when the intent is an unmodifiable snapshot.
 
-**Câu 5.** Vì sao `Collectors.toList()` và `Collectors.toUnmodifiableList()` không nên được coi là tương đương?
+**Question 5.** Why should `Collectors.toList()` and `Collectors.toUnmodifiableList()` not be treated as equivalent?
 
-**Đáp án:** `Collectors.toList()` không cam kết đặc tính sửa được/không sửa được của kết quả; `toUnmodifiableList()` cam kết không sửa cấu trúc và không chấp nhận phần tử `null`.
+**Answer:** `Collectors.toList()` makes no guarantee about the mutability/unmodifiability of the result; `toUnmodifiableList()` guarantees no structural modification and rejects `null` elements.
 
-**Câu 6.** Một `Map<String, ArrayList<String>>` được chuyển bằng `Map.copyOf`. Người dùng vẫn có thể đổi danh sách ở value không?
+**Question 6.** A `Map<String, ArrayList<String>>` is converted using `Map.copyOf`. Can users still change the lists stored as values?
 
-**Đáp án:** Có, nếu họ giữ tham chiếu tới `ArrayList` bên trong. `Map.copyOf` không deep copy value. Cần sao chép từng value thành danh sách không sửa được hoặc dữ liệu bất biến theo yêu cầu.
+**Answer:** Yes, if they retain a reference to the inner `ArrayList`. `Map.copyOf` does not deep-copy values. Each value needs to be copied into an unmodifiable list or immutable data as required.
 
-**Câu 7.** Có được dùng `synchronized(snapshot)` hoặc `snapshot1 == snapshot2` làm cơ sở logic của các List tạo từ factory không?
+**Question 7.** Can `synchronized(snapshot)` or `snapshot1 == snapshot2` be used as a basis for logic on Lists created from factories?
 
-**Đáp án:** Không nên. Những collection factory này có thể là value-based; không dựa vào danh tính object cho đồng bộ hoặc hợp đồng logic. Dùng cơ chế đồng bộ chuyên biệt khi cần.
+**Answer:** It should not be. These factory collections can be value-based; do not rely on object identity for synchronization or logical contracts. Use dedicated synchronization mechanisms when needed.
 
-## 15. Checklist trước khi trả collection ra khỏi API
+## 15. Checklist Before Returning a Collection from an API
 
-- [ ] Tôi có muốn **live view** cập nhật theo nguồn, hay **snapshot** độc lập với thay đổi cấu trúc?
-- [ ] Collection có cần sửa tiếp sau khi khởi tạo không? Nếu có, dùng mutable collection phù hợp.
-- [ ] Nếu dùng `copyOf`, đầu vào có thể chứa `null` không? Tôi đã xác định chính sách xử lý chưa?
-- [ ] Nếu dùng `Set`/`Map`, dữ liệu có thể trùng phần tử/key không? Quy tắc gom trùng là gì?
-- [ ] Giá trị bên trong có mutable không? Nếu có, cần defensive copy từng cấp hay chuyển sang immutable value?
-- [ ] Constructor, getter hoặc API khác có làm lộ tham chiếu mutable nội bộ không?
-- [ ] Code có vô tình phụ thuộc thứ tự duyệt hoặc identity của factory collection không?
-- [ ] Nếu chia sẻ giữa các luồng, dữ liệu có bất biến thực sự và được công bố an toàn không?
-- [ ] Tôi đã chọn đúng API theo mục đích: `of`, `copyOf`, `toUnmodifiable...`, `Stream.toList` hay `Collections.unmodifiable...`?
+- [ ] Do I want a **live view** that updates with the source, or a **snapshot** independent of structural changes?
+- [ ] Does the collection need further modification after initialization? If yes, use an appropriate mutable collection.
+- [ ] If using `copyOf`, can the input contain `null`? Have I defined a handling policy?
+- [ ] If using `Set`/`Map`, can the data have duplicate elements/keys? What is the deduplication/merge rule?
+- [ ] Are the values inside mutable? If yes, do I need per-level defensive copies or conversion to immutable values?
+- [ ] Do constructors, getters, or other APIs leak internal mutable references?
+- [ ] Does the code accidentally rely on iteration order or identity of factory collections?
+- [ ] If shared across threads, is the data truly immutable and safely published?
+- [ ] Have I chosen the right API for the purpose: `of`, `copyOf`, `toUnmodifiable...`, `Stream.toList`, or `Collections.unmodifiable...`?
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Oracle Java 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): sự khác nhau giữa snapshot, view, các phần tử mutable, xử lý trùng lặp, thứ tự duyệt và thread safety.
-- [Java SE 25 — `List` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): hợp đồng `List.of`, `List.copyOf`, `null`, value-based instances và snapshot.
-- [Java SE 25 — `Set` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): quy tắc `of`/`copyOf`, phần tử trùng và thứ tự.
-- [Java SE 25 — `Map` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): key/value, factory methods và unmodifiable maps.
-- [Java SE 25 — `Collections` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html): `unmodifiableList` và các **read-only views**.
-- [Java SE 25 — `Collectors` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toUnmodifiableList`/`Set`/`Map` và xử lý key trùng.
-- [Java SE 25 — `Stream` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#toList()): `Stream.toList` từ Java 16.
-- [Java SE 25 — `UnsupportedOperationException` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/UnsupportedOperationException.html): ngoại lệ khi thao tác không được hỗ trợ.
+- [Oracle Java 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): differences between snapshots and views, mutable elements, duplicate handling, iteration order, and thread safety.
+- [Java SE 25 — `List` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List.of` and `List.copyOf` contracts, `null`, value-based instances, and snapshots.
+- [Java SE 25 — `Set` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): `of`/`copyOf` rules, duplicate elements, and order.
+- [Java SE 25 — `Map` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): keys/values, factory methods, and unmodifiable maps.
+- [Java SE 25 — `Collections` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html): `unmodifiableList` and **read-only views**.
+- [Java SE 25 — `Collectors` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toUnmodifiableList`/`Set`/`Map` and handling duplicate keys.
+- [Java SE 25 — `Stream` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#toList()): `Stream.toList` since Java 16.
+- [Java SE 25 — `UnsupportedOperationException` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/UnsupportedOperationException.html): exception thrown when an operation is not supported.
 
-**Ghi nhớ:** `unmodifiable` nói về **những thao tác bị cấm trên collection**, `copyOf` tạo **snapshot của cấu trúc**, còn **immutable object** đòi trạng thái quan sát được không thể thay đổi qua bất kỳ tham chiếu còn được cấp phép nào. Phân biệt ba mức này giúp thiết kế API Java an toàn, dễ hiểu và dễ bảo trì.
+**Remember:** `unmodifiable` is about **the operations forbidden on the collection**, `copyOf` creates a **snapshot of the structure**, and an **immutable object** requires that observable state cannot change through any permitted reference. Distinguishing these three levels makes Java API designs safer, clearer, and easier to maintain.

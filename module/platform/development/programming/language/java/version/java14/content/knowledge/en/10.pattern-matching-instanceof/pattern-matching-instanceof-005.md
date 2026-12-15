@@ -1,8 +1,8 @@
-# Kiểu tĩnh của biến mẫu sau khi khớp với instanceof
+# Static Type of a Pattern Variable After Matching with instanceof
 
-## 1. Biến mẫu có kiểu tĩnh ngay từ lúc biên dịch
+## 1. A pattern variable has a static type at compile time
 
-Pattern matching cho toán tử `instanceof` cho phép **kiểm tra kiểu và khai báo biến đã được kiểm tra kiểu trong cùng một biểu thức**:
+Pattern matching for the `instanceof` operator lets you **check a type and declare a typed variable in the same expression**:
 
 ~~~java
 Object input = "Java";
@@ -12,19 +12,19 @@ if (input instanceof String text) {
 }
 ~~~
 
-Trong mã này có **ba thông tin khác nhau**, cần phân biệt:
+There are **three distinct pieces of information** in this code that must be distinguished:
 
-- **Kiểu tĩnh của biểu thức nguồn `input`:** `Object`, vì khai báo `Object input`. Việc biến đang tham chiếu đến một chuỗi không tự đổi khai báo đó.
-- **Kiểu được nêu trong type pattern:** `String` tại `instanceof String text`. Phép thử kiểm tra ở runtime xem đối tượng có tương thích với `String` không.
-- **Kiểu tĩnh của biến mẫu `text` sau khi match:** **`String`**, đúng theo kiểu được ghi trong pattern. Compiler cho gọi các phương thức hợp lệ của `String` như `toUpperCase()` hoặc `strip()` mà không cần cast.
+- **Static type of the source expression `input`:** `Object`, because of the declaration `Object input`. The fact that the variable currently references a string does not change that declaration.
+- **Type named in the type pattern:** `String` in `instanceof String text`. The check verifies at runtime whether the object is compatible with `String`.
+- **Static type of the pattern variable `text` after matching:** **`String`**, matching the exact type written in the pattern. The compiler allows valid `String` methods like `toUpperCase()` or `strip()` without casting.
 
-**Quy tắc cốt lõi: trong type pattern `T name`, biến mẫu `name` có kiểu tĩnh T.** Kiểu này được xác định khi biên dịch, **không được suy từ lớp runtime cụ thể của đối tượng**.
+**Core rule: in the type pattern `T name`, the pattern variable `name` has static type `T`.** This type is determined at compile time, **not inferred from the object's concrete runtime class**.
 
-Tính năng này là chính thức từ **Java 16 (JEP 394)** và được dùng trực tiếp trên **Java 17+**. Dù chủ đề nằm trong lộ trình Java 14, không cần dựa vào phiên bản preview cũ; tất cả ví dụ chạy trong Java 17 trở lên mà không bật `--enable-preview`.
+This feature has been standard since **Java 16 (JEP 394)** and is used directly on **Java 17+**. Even though the topic appears in the Java 14 track, you do not need to rely on old preview releases; all examples run on Java 17 or later without `--enable-preview`.
 
-## 2. Vì sao phải phân biệt kiểu tĩnh và kiểu runtime?
+## 2. Why distinguish static type from runtime type?
 
-Ví dụ:
+Example:
 
 ~~~java
 Object value = new StringBuilder("hello");
@@ -34,22 +34,22 @@ if (value instanceof CharSequence chars) {
 }
 ~~~
 
-Ở thời điểm chạy, object thực tế có lớp `StringBuilder`. Tuy nhiên, `chars` có **kiểu tĩnh `CharSequence`**, vì pattern được viết là `CharSequence chars`. Compiler biết `CharSequence` công bố `length()`, `charAt()` và `subSequence()`, nên cho phép gọi các phương thức đó.
+At runtime, the actual object has class `StringBuilder`. However, `chars` has **static type `CharSequence`**, because the pattern is written as `CharSequence chars`. The compiler knows `CharSequence` declares `length()`, `charAt()`, and `subSequence()`, so it permits calling those methods.
 
-Nhưng:
+However:
 
 ~~~java
 Object value = new StringBuilder("hello");
 
 if (value instanceof CharSequence chars) {
-    System.out.println(chars.length()); // Hợp lệ.
-    // chars.append("!");               // Lỗi biên dịch.
+    System.out.println(chars.length()); // Valid.
+    // chars.append("!");               // Compile error.
 }
 ~~~
 
-`append()` là API của `StringBuilder`, không phải API của `CharSequence`. Java không cấp quyền gọi phương thức của subtype chỉ vì dữ liệu chạy thử hiện tại đang là subtype đó.
+`append()` is part of the `StringBuilder` API, not the `CharSequence` API. Java does not grant permission to call a subtype's methods merely because the current test data happens to be that subtype.
 
-Nếu nghiệp vụ thực sự cần thao tác cụ thể của `StringBuilder`, kiểm tra hẹp hơn:
+If business logic genuinely needs `StringBuilder`-specific operations, match a narrower type:
 
 ~~~java
 if (value instanceof CharSequence chars) {
@@ -60,21 +60,21 @@ if (value instanceof CharSequence chars) {
 }
 ~~~
 
-Biến `chars` vẫn có kiểu tĩnh `CharSequence`; biến mới `builder` có kiểu tĩnh `StringBuilder`. Phép thử không clone hay chuyển đổi object: cả hai biến có thể tham chiếu tới cùng một object runtime.
+`chars` still has static type `CharSequence`; the new variable `builder` has static type `StringBuilder`. The check does not clone or convert the object: both variables can reference the exact same runtime object.
 
-### So sánh trực quan
+### Visual comparison
 
-| Đối tượng/biến | Kiểu tĩnh | Kiểu runtime trong ví dụ | API compiler cho phép |
+| Object/variable | Static type | Runtime type in example | API permitted by compiler |
 | --- | --- | --- | --- |
-| `value` | `Object` | `StringBuilder` | Các thành viên hợp lệ của `Object` |
-| `chars` | `CharSequence` | `StringBuilder` | Các thành viên hợp lệ của `CharSequence` |
-| `builder` | `StringBuilder` | `StringBuilder` | Các thành viên hợp lệ của `StringBuilder` |
+| `value` | `Object` | `StringBuilder` | Valid members of `Object` |
+| `chars` | `CharSequence` | `StringBuilder` | Valid members of `CharSequence` |
+| `builder` | `StringBuilder` | `StringBuilder` | Valid members of `StringBuilder` |
 
-Một biến mang kiểu interface hoặc superclass vẫn có thể giữ đối tượng subtype; điều đó **không** khiến compiler âm thầm đổi kiểu đã khai báo của biến.
+A variable typed as an interface or superclass can still hold a subtype object; that **does not** cause the compiler to silently change the variable's declared type.
 
-## 3. Ngay cả overload cũng được chọn theo kiểu tĩnh
+## 3. Even overloads are selected by static type
 
-Sự khác biệt không chỉ nằm ở việc gọi phương thức của đối tượng. Java chọn phương thức **overload** bằng các kiểu biểu thức khi biên dịch:
+The difference goes beyond calling methods on the object itself. Java selects **overloaded** methods using compile-time expression types:
 
 ~~~java
 static String choose(Object value) {
@@ -90,7 +90,7 @@ static String choose(String value) {
 }
 ~~~
 
-Giả sử những phương thức trên nằm trong một class, ta gọi:
+Assuming these methods reside in a class, suppose we call:
 
 ~~~java
 Object input = "java";
@@ -105,13 +105,13 @@ if (input instanceof CharSequence chars) {
 }
 ~~~
 
-Cả `input`, `chars` và `text` đều có thể chỉ tới **cùng một đối tượng String**. Nhưng compiler nhìn thấy các kiểu **`Object`, `CharSequence` và `String`** tương ứng, nên chọn overload khác nhau. Đây là ví dụ rất rõ về việc “biến mẫu có kiểu tĩnh của pattern”, chứ không phải kiểu chạy được suy động ở mỗi dòng.
+`input`, `chars`, and `text` can all point to **the same `String` object**. Yet the compiler sees the types **`Object`, `CharSequence`, and `String`** respectively, and therefore picks different overloads. This clearly demonstrates that “a pattern variable has the pattern's static type”, rather than a runtime type inferred line by line.
 
-Đừng nhầm **overloading** (chọn signature bằng kiểu tĩnh) với **overriding** (gọi cài đặt polymorphic dựa trên đối tượng runtime đối với phương thức instance được override). Pattern matching không thay đổi các quy tắc nền tảng này.
+Do not confuse **overloading** (selecting a signature by static type) with **overriding** (invoking a polymorphic implementation based on the runtime object for overridden instance methods). Pattern matching does not alter these foundational rules.
 
-## 4. So với kiểm tra instanceof rồi ép kiểu thủ công
+## 4. Comparison with instanceof plus manual cast
 
-Cách truyền thống:
+Traditional approach:
 
 ~~~java
 Object input = "Java";
@@ -122,7 +122,7 @@ if (input instanceof String) {
 }
 ~~~
 
-Cách dùng type pattern:
+Type pattern approach:
 
 ~~~java
 Object input = "Java";
@@ -132,40 +132,40 @@ if (input instanceof String text) {
 }
 ~~~
 
-Cả hai cách đều cho biến `text` có kiểu tĩnh `String` ở nhánh tương ứng. Cách mới ngắn gọn hơn và tránh lặp thông tin kiểu giữa phép kiểm tra và cast. Nó cũng tránh lỗi vô tình kiểm tra một kiểu rồi ép sang kiểu khác.
+Both approaches give `text` static type `String` in the corresponding branch. The modern approach is more concise and avoids repeating type information between the check and the cast. It also prevents accidentally checking one type and casting to another.
 
-**Không phải smart-cast cho biến nguồn:** trong ví dụ trên, `input` tiếp tục có kiểu `Object`. Chỉ `text` có kiểu tĩnh `String`:
+**Not a smart-cast of the source variable:** in the example above, `input` continues to have type `Object`. Only `text` has static type `String`:
 
 ~~~java
 if (input instanceof String text) {
-    System.out.println(text.length());  // Hợp lệ.
-    // System.out.println(input.length()); // Không hợp lệ.
+    System.out.println(text.length());  // Valid.
+    // System.out.println(input.length()); // Invalid.
 }
 ~~~
 
-Thói quen tốt là **dùng chính biến mẫu vừa match** thay vì ép lại biến nguồn.
+Good practice is to **use the matched pattern variable directly** instead of casting the source variable again.
 
-## 5. Phạm vi biến mẫu theo luồng điều khiển (flow scoping)
+## 5. Control-flow scope of a pattern variable (flow scoping)
 
-Một biến mẫu chỉ được dùng ở vị trí compiler biết rằng pattern **đã khớp và biến đã có giá trị**. Vì vậy phạm vi của nó không chỉ phụ thuộc dấu ngoặc nhọn mà còn phụ thuộc luồng boolean và các nhánh có thể đi tới.
+A pattern variable can only be used where the compiler knows the pattern **matched and the variable has a value**. Thus its scope depends not just on curly braces, but also on boolean flow and reachable branches.
 
-### 5.1. Nhánh if thành công
+### 5.1. Successful if branch
 
 ~~~java
 static void showLength(Object input) {
     if (input instanceof String text) {
-        System.out.println(text.length()); // Hợp lệ.
+        System.out.println(text.length()); // Valid.
     } else {
-        // Không sử dụng được text ở nhánh else.
+        // Cannot use text in the else branch.
     }
 
-    // Không sử dụng được text ở đây khi cả hai nhánh tiếp tục.
+    // Cannot use text here when both branches continue.
 }
 ~~~
 
-`text` có kiểu tĩnh `String` **ở những nơi nó nằm trong scope**. Tính đúng đắn về kiểu và việc được phép dùng ở một vị trí là **hai câu hỏi độc lập**.
+`text` has static type `String` **wherever it is in scope**. Type correctness and whether usage is allowed at a given position are **two independent questions**.
 
-### 5.2. Toán tử &&
+### 5.2. The && operator
 
 ~~~java
 static boolean isLongEnough(Object input) {
@@ -173,20 +173,20 @@ static boolean isLongEnough(Object input) {
 }
 ~~~
 
-`&&` short-circuit: vế phải chỉ được đánh giá khi vế trái true. Do đó `text` đã được khởi tạo, có kiểu `String`, và được sử dụng hợp lệ ở vế phải.
+`&&` short-circuits: the right-hand side is evaluated only when the left-hand side is true. Therefore, `text` is initialized, has type `String`, and is validly used on the right-hand side.
 
-### 5.3. Toán tử || — ví dụ cố ý sai
+### 5.3. The || operator — intentionally invalid example
 
 ~~~java
 static boolean incorrect(Object input) {
     return input instanceof String text || text.isBlank();
-    // Lỗi compile: vế phải có thể chạy khi instanceof false.
+    // Compile error: right-hand side may run when instanceof is false.
 }
 ~~~
 
-Vế phải của `||` có thể được chạy khi vế trái **false** — chính là lúc `text` chưa khớp. Không thể dùng biến này ở đây. Nếu muốn “đúng là chuỗi và không rỗng”, dùng `input instanceof String text && !text.isBlank()`.
+The right-hand side of `||` can run when the left-hand side is **false** — precisely when `text` has not matched. The variable cannot be used here. If you mean “is a non-blank string”, use `input instanceof String text && !text.isBlank()`.
 
-### 5.4. Phủ định và early return
+### 5.4. Negation and early return
 
 ~~~java
 static String upperOrNA(Object input) {
@@ -197,11 +197,11 @@ static String upperOrNA(Object input) {
 }
 ~~~
 
-Nếu chạy đến `return` cuối, đường không khớp đã thoát khỏi phương thức. Java biết `text` đã khớp, nên vẫn cho phép dùng nó **sau** câu `if`. Biến có kiểu tĩnh `String` như lúc khai báo.
+If execution reaches the final `return`, the non-matching path has already exited the method. Java knows `text` matched, so it permits using it **after** the `if` statement. The variable keeps static type `String` as declared.
 
-Nếu nhánh phủ định chỉ in thông báo rồi tiếp tục, kết luận đó không còn đúng; compiler sẽ không cho dùng biến mẫu ở điểm có thể đi tới khi phép thử thất bại.
+If the negated branch merely prints a message and falls through, that conclusion no longer holds; the compiler will forbid using the pattern variable at any point reachable when the test fails.
 
-### 5.5. Trong toán tử ba ngôi
+### 5.5. Inside the ternary operator
 
 ~~~java
 static int lengthOrMinusOne(Object input) {
@@ -209,11 +209,11 @@ static int lengthOrMinusOne(Object input) {
 }
 ~~~
 
-`text` được sử dụng ở nhánh `?` khi match true; không tự có mặt trong nhánh `:` khi match false.
+`text` is used in the `?` branch when the match is true; it is not available in the `:` branch when the match is false.
 
-## 6. Chương trình độc lập chạy trên Java 17+
+## 6. Standalone runnable program on Java 17+
 
-Tệp: **`PatternStaticTypeDemo.java`**. Ví dụ minh họa cùng lúc kiểu tĩnh, lớp runtime, overload và flow scoping.
+File: **`PatternStaticTypeDemo.java`**. This example illustrates static type, runtime class, overloading, and flow scoping together.
 
 ~~~java
 import java.util.Locale;
@@ -277,14 +277,14 @@ public class PatternStaticTypeDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 PatternStaticTypeDemo.java
 java PatternStaticTypeDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 runtime=String
@@ -303,57 +303,57 @@ normalized=SDK
 normalized-null=N/A
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `inspect("java")`: `value` có kiểu `Object`, `text` có kiểu `CharSequence`; object runtime là `String`. `choose(text)` chọn overload `CharSequence`, còn `choose(value)` chọn overload `Object`. Sau khi match subtype, `string` có kiểu `String` và `choose(string)` chọn overload `String`.
-2. `inspect(new StringBuilder("abc"))`: kiểu tĩnh của biến mẫu vẫn là `CharSequence`, nhưng runtime class in là `StringBuilder`. `StringBuilder` không phải `String` nên không có dòng `upper` và `narrow`.
-3. `inspect(Integer.valueOf(42))`: không match `CharSequence` nhưng match `Number`. Biến `number` có kiểu tĩnh `Number` và cho gọi `doubleValue()`, kết quả in `42.0`.
-4. `inspect(null)`: `null` không match type pattern, vì vậy in `unmatched`.
-5. `normalize` dùng phủ định và `return` sớm. Khi đến dòng xử lý cuối, `text` chắc chắn là `String` và có thể gọi `strip()`, `toUpperCase(Locale.ROOT)`.
+1. `inspect("java")`: `value` has type `Object`, `text` has type `CharSequence`; the runtime object is `String`. `choose(text)` picks the `CharSequence` overload, whereas `choose(value)` picks the `Object` overload. After matching the subtype, `string` has type `String` and `choose(string)` picks the `String` overload.
+2. `inspect(new StringBuilder("abc"))`: the pattern variable's static type is still `CharSequence`, while the printed runtime class is `StringBuilder`. `StringBuilder` is not a `String`, so `upper` and `narrow` are not printed.
+3. `inspect(Integer.valueOf(42))`: does not match `CharSequence` but matches `Number`. `number` has static type `Number` and supports calling `doubleValue()`, printing `42.0`.
+4. `inspect(null)`: `null` does not match any type pattern, so it prints `unmatched`.
+5. `normalize` uses negation and early `return`. When execution reaches the final line, `text` is definitely a `String` and can call `strip()` and `toUpperCase(Locale.ROOT)`.
 
-Chương trình này **biên dịch độc lập** nếu lưu đúng tệp và có JDK 17 trở lên; không dùng thư viện ngoài.
+This program **compiles standalone** when saved to the matching filename on JDK 17 or later; it uses no external libraries.
 
-## 7. Trường hợp lỗi do kiểu tĩnh của biểu thức đã quá cụ thể
+## 7. Errors when the expression's static type is already too specific
 
-Pattern matching `instanceof` được chuẩn hóa với kiểm tra compile-time: nếu kiểu tĩnh của biểu thức được kiểm tra đã là subtype của kiểu `T` trong type pattern, phép kiểm tra pattern bị xem là thừa và **không hợp lệ**.
+Pattern matching `instanceof` was standardized with a compile-time check: if the tested expression's static type is already a subtype of type `T` in the type pattern, the pattern test is considered redundant and **invalid**.
 
 ~~~java
 String name = "Java";
 
-// Mã cố ý sai:
+// Intentionally invalid code:
 // if (name instanceof String text) {
 //     System.out.println(text.length());
 // }
 ~~~
 
-`name` đã có kiểu tĩnh `String`; không cần một biến mẫu `String` thứ hai. Nếu cần bảo vệ null, dùng kiểm tra `name != null` rồi gọi `name.length()`.
+`name` already has static type `String`; there is no need for a second `String` pattern variable. If you need null protection, check `name != null` and then call `name.length()`.
 
-Đặc biệt lưu ý với `var`:
+Pay special attention to `var`:
 
 ~~~java
-var first = "java";     // Compiler suy ra kiểu tĩnh String.
-Object second = first;  // Kiểu tĩnh Object.
+var first = "java";     // Compiler infers static type String.
+Object second = first;  // Static type Object.
 
-// if (first instanceof String s) { } // Lỗi: phép thử thừa.
-if (second instanceof String s) {     // Hợp lệ.
+// if (first instanceof String s) { } // Error: redundant test.
+if (second instanceof String s) {     // Valid.
     System.out.println(s.length());
 }
 ~~~
 
-`var` không có nghĩa là kiểu biến thay đổi tùy đối tượng chạy thực tế. Nó chỉ yêu cầu compiler **suy ra một kiểu tĩnh** từ initializer.
+`var` does not mean a variable's type changes depending on the runtime object. It only instructs the compiler to **infer a static type** from the initializer.
 
-Tương tự, compiler có thể từ chối một type pattern vốn không thể thành công vì kiểu tĩnh của biểu thức và kiểu pattern là các class không tương thích:
+Similarly, the compiler can reject a type pattern that can never succeed because the expression's static type and the pattern type are incompatible classes:
 
 ~~~java
 Integer number = 42;
-// if (number instanceof String text) {} // Lỗi compile.
+// if (number instanceof String text) {} // Compile error.
 ~~~
 
-Nếu chương trình thực sự nhận dữ liệu nhiều loại, dùng một supertype/interface đầu vào phù hợp và kiểm tra cụ thể ở nơi cần thiết, không ép một phép thử không thể đúng.
+If the program genuinely receives multiple data types, accept an appropriate supertype/interface at the entry point and check concretely where needed, rather than forcing an impossible test.
 
-## 8. Generic type pattern: phân biệt kiểu tĩnh và type erasure
+## 8. Generic type patterns: distinguishing static type and type erasure
 
-Khi nguồn là `Object`, không thể trực tiếp xác nhận giá trị là `List<String>` bằng type pattern thông thường vì generic type arguments không được giữ đủ trong runtime:
+When the source is `Object`, you cannot directly verify that a value is a `List<String>` using a normal type pattern because generic type arguments are not sufficiently retained at runtime:
 
 ~~~java
 Object input = java.util.List.of("a", "b");
@@ -363,13 +363,13 @@ if (input instanceof java.util.List<?> items) {
     System.out.println(first); // a
 }
 
-// Cố ý không biên dịch với đầu vào Object:
+// Intentionally does not compile with Object input:
 // if (input instanceof java.util.List<String> names) {}
 ~~~
 
-Trong nhánh đã khớp, `items` có kiểu tĩnh **`List<?>`**. Kiểu giá trị có thể đọc an toàn qua `get(0)` là `Object`; compiler không tự suy rằng tất cả phần tử là String chỉ vì dữ liệu trong ví dụ chứa chuỗi.
+In the matched branch, `items` has static type **`List<?>`**. The type of value safely readable from `get(0)` is `Object`; the compiler does not infer that all elements are Strings just because the sample data contains strings.
 
-Nếu cần sử dụng API của String, có thể kiểm tra thêm từng phần tử:
+If you need `String` APIs, check each element further:
 
 ~~~java
 Object first = items.get(0);
@@ -379,13 +379,13 @@ if (first instanceof String text) {
 }
 ~~~
 
-Đoạn mã sau dùng `items` được khai báo ở nhánh trước, nên chỉ là **minh họa nối tiếp trong cùng phạm vi**, không phải một chương trình độc lập.
+This snippet uses `items` declared in the preceding branch, so it is a **continuation illustration in the same scope**, not a standalone program.
 
-Điểm cần ghi nhớ: việc một biến mẫu có kiểu tĩnh `List<?>` hoàn toàn **không chứng minh kiểu phần tử** là `String`. Khi viết mã sản phẩm, cần xác thực cấu trúc dữ liệu, schema hoặc nội dung phần tử theo yêu cầu. Một số ngữ cảnh generics có quy tắc chuyển đổi cụ thể khác; không nên phát biểu rằng mọi type pattern có tham số đều sai, nhưng kiểm tra `Object instanceof List<String>` như trên không hợp lệ.
+Key point to remember: a pattern variable having static type `List<?>` **does not prove at all that element types** are `String`. In production code, validate the data structure, schema, or element contents as required. Certain generic contexts have other specific conversion rules; do not claim every parameterized type pattern is invalid, though testing `Object instanceof List<String>` as above is invalid.
 
-## 9. Biến mẫu có final không?
+## 9. Are pattern variables final?
 
-Trong Java 16+ và Java 17+, pattern variable **không mặc định là `final`**. Trong phạm vi hợp lệ, có thể gán lại cho nó một giá trị tương thích với **kiểu tĩnh đã khai báo**:
+In Java 16+ and Java 17+, pattern variables are **not `final` by default**. Within valid scope, you can reassign them a value compatible with their **declared static type**:
 
 ~~~java
 Object input = " Java ";
@@ -396,9 +396,9 @@ if (input instanceof String text) {
 }
 ~~~
 
-Kiểu tĩnh của `text` vẫn là `String`; không thể gán một `StringBuilder` cho `text`. Việc gán lại không biến biến nguồn `input` thành `String` và không sửa nội dung đối tượng String cũ.
+`text`'s static type remains `String`; you cannot assign a `StringBuilder` to `text`. Reassignment does not turn the source variable `input` into a `String`, nor does it mutate the old `String` object.
 
-Để code dễ bảo trì, thường nên dùng biến mẫu làm **giá trị đã kiểm tra**, rồi tạo biến `normalized` nếu cần diễn tả một bước chuyển đổi mới:
+For maintainable code, it is often better to treat the pattern variable as the **checked value**, and introduce a `normalized` variable when expressing a new transformation step:
 
 ~~~java
 if (input instanceof String text) {
@@ -407,58 +407,58 @@ if (input instanceof String text) {
 }
 ~~~
 
-Không dựa vào những hạn chế của bản preview cũ; hành vi không bắt buộc final đã là một phần của thiết kế chính thức.
+Do not rely on restrictions from old preview builds; non-final-by-default behavior is part of the standard design.
 
-## 10. Null, phạm vi tên và lỗi thường gặp
+## 10. Null, name scope, and common mistakes
 
-- **Null không match type pattern:** `input instanceof String text` là `false` khi `input == null`. Không có biến `text` được khởi tạo khi phép thử thất bại.
-- **Không suy ra runtime subtype:** nếu pattern là `Number n`, biến `n` có kiểu tĩnh `Number`, dù object có thể là `Integer`, `Long` hoặc `Double`. Chỉ gọi API phù hợp với `Number`, hoặc match thêm subtype nếu cần.
-- **Không dùng biến mẫu ở nhánh thất bại:** `else` của phép thử dương không có biến mẫu; vế phải của `||` cũng không mặc nhiên có nó.
-- **Không lạm dụng cast:** `if (input instanceof String text) { ((String) input).length(); }` có thể chạy nhưng lặp cast không cần thiết và dễ làm code thiếu nhất quán.
-- **Không đặt tên trùng biến đang cùng phạm vi:** một pattern variable mới có thể xung đột tên với biến cục bộ đang ở scope. Dùng tên ngắn, có nghĩa.
-- **Không xem scope như chỉ có dấu ngoặc nhọn:** sau guard clause kết thúc đường thất bại bằng `return`, biến có thể sử dụng ngoài khối `if`.
-- **Không xem `instanceof` là cơ chế tạo object:** nếu match, biến mẫu nhận tham chiếu tới object được kiểm tra, không tạo bản sao.
+- **Null does not match a type pattern:** `input instanceof String text` is `false` when `input == null`. No `text` variable is initialized when the test fails.
+- **Do not assume a runtime subtype:** if the pattern is `Number n`, `n` has static type `Number`, even if the object is `Integer`, `Long`, or `Double`. Call only `Number` APIs, or match a subtype further if needed.
+- **Do not use the pattern variable on the failing branch:** the `else` of a positive test does not have the pattern variable; the right-hand side of `||` does not automatically have it either.
+- **Do not overuse casts:** `if (input instanceof String text) { ((String) input).length(); }` compiles and runs, but repeats an unnecessary cast and hurts consistency.
+- **Do not reuse a name already in the same scope:** a new pattern variable can collide with a local variable already in scope. Choose short, meaningful names.
+- **Do not treat scope as merely curly braces:** after a guard clause ending the failing path with `return`, the variable can be used outside the `if` block.
+- **Do not view `instanceof` as an object-creation mechanism:** on match, the pattern variable receives a reference to the tested object without creating a copy.
 
-Bảng ôn tập:
+Review table:
 
-| Cú pháp | Kiểu tĩnh của biến mẫu | Có sử dụng ở nơi nêu không? |
+| Syntax | Pattern variable static type | Usable at the stated location? |
 | --- | --- | --- |
-| `input instanceof String s`, trong nhánh true | `String` | Có |
-| `input instanceof CharSequence cs`, trong nhánh true | `CharSequence` | Có |
-| `input instanceof String s && s.length() > 1` | `String` | Có, ở vế phải `&&` |
-| `input instanceof String s || s.isBlank()` | `String` về khai báo nhưng chưa chắc match | Không, lỗi compile |
-| `if (!(input instanceof String s)) return;` rồi dùng `s` | `String` | Có, ở đường đi tiếp sau guard |
-| `input instanceof List<?> list` | `List<?>` | Có khi khớp; phần tử đọc ra không tự thành String |
+| `input instanceof String s`, inside true branch | `String` | Yes |
+| `input instanceof CharSequence cs`, inside true branch | `CharSequence` | Yes |
+| `input instanceof String s && s.length() > 1` | `String` | Yes, on the right-hand side of `&&` |
+| `input instanceof String s \|\| s.isBlank()` | `String` by declaration, but not guaranteed matched | No, compile error |
+| `if (!(input instanceof String s)) return;` then use `s` | `String` | Yes, on the path continuing after the guard |
+| `input instanceof List<?> list` | `List<?>` | Yes on match; retrieved elements do not become `String` automatically |
 
-## 11. Checklist khi review
+## 11. Review checklist
 
-1. Xác định **kiểu tĩnh của biểu thức nguồn**: `Object`, superclass, interface hay kiểu suy ra từ `var`?
-2. Nhìn vào **kiểu T trong type pattern**: đó mới là kiểu tĩnh của biến mẫu, không phải lớp runtime luôn luôn xuất hiện.
-3. Phương thức muốn gọi có thực sự được khai báo trong T hoặc supertypes không? Nếu không, phải đổi thiết kế hoặc kiểm tra pattern subtype phù hợp.
-4. Biến mẫu có được sử dụng ở nơi **chắc chắn đã match**? Xem `if`, `&&`, `||`, phủ định và early return.
-5. Pattern có bị thừa vì biểu thức nguồn đã có kiểu tĩnh subtype của T không?
-6. Có giới hạn `null` và type erasure nào cần xử lý không?
-7. Có thể dùng biến mẫu thay cho cast lại biến nguồn không?
-8. Nếu có overload, bạn đã hiểu rằng Java chọn signature theo **kiểu tĩnh** của biến được truyền vào chưa?
+1. Identify the **static type of the source expression**: `Object`, superclass, interface, or a type inferred from `var`?
+2. Look at **type `T` in the type pattern**: that is the pattern variable's static type, not necessarily the runtime class always present.
+3. Are the methods you want to call actually declared on `T` or its supertypes? If not, change the design or match a suitable subtype pattern.
+4. Is the pattern variable used only where **definitely matched**? Check `if`, `&&`, `||`, negation, and early return.
+5. Is the pattern redundant because the source expression already has a static type that is a subtype of `T`?
+6. Are there `null` or type-erasure constraints that need handling?
+7. Can the pattern variable replace re-casting the source variable?
+8. If overloading is involved, do you understand that Java chooses the signature by the **static type** of the passed variable?
 
-## 12. Bài tập tự luyện
+## 12. Practice exercises
 
-**Bài 1 — Kiểu tĩnh khác runtime.** Cho `Object x = new StringBuilder("abc");` và `if (x instanceof CharSequence s)`. Hãy ghi kiểu tĩnh của `x`, `s`, lớp runtime và lý do `s.append("!")` không biên dịch. Đáp án: `Object`, `CharSequence`, `StringBuilder`; `append` không phải API của `CharSequence`.
+**Exercise 1 — Static type differs from runtime type.** Given `Object x = new StringBuilder("abc");` and `if (x instanceof CharSequence s)`. Write down the static type of `x`, `s`, the runtime class, and why `s.append("!")` does not compile. Answer: `Object`, `CharSequence`, `StringBuilder`; `append` is not part of the `CharSequence` API.
 
-**Bài 2 — Chọn overload.** Với ba hàm `choose(Object)`, `choose(CharSequence)`, `choose(String)` ở mục 6, dự đoán output của `choose(x)`, `choose(s)` và `choose(text)` khi `x` có kiểu `Object`, `s` là biến mẫu `CharSequence`, `text` là biến mẫu `String`. Đáp án lần lượt: Object, CharSequence, String.
+**Exercise 2 — Overload resolution.** Using the three methods `choose(Object)`, `choose(CharSequence)`, `choose(String)` from section 6, predict the output of `choose(x)`, `choose(s)`, and `choose(text)` when `x` has type `Object`, `s` is a `CharSequence` pattern variable, and `text` is a `String` pattern variable. Answers in order: `Object`, `CharSequence`, `String`.
 
-**Bài 3 — Scope với boolean.** Tìm lỗi ở `x instanceof String s || s.length() == 0`. Viết lại thành kiểm tra “x là chuỗi không rỗng” bằng `&&`. Đáp án gợi ý: `x instanceof String s && !s.isEmpty()`.
+**Exercise 3 — Boolean scoping.** Find the error in `x instanceof String s || s.length() == 0`. Rewrite it to check “x is a non-empty string” using `&&`. Suggested answer: `x instanceof String s && !s.isEmpty()`.
 
-**Bài 4 — Guard clause.** Viết `static String sanitize(Object x)` trả `"unknown"` nếu không phải String; với String thì `strip()` và viết hoa. Dùng `if (!(x instanceof String s)) return "unknown";` rồi dùng `s` phía sau.
+**Exercise 4 — Guard clause.** Write `static String sanitize(Object x)` returning `"unknown"` if not a `String`; if a `String`, call `strip()` and uppercase it. Use `if (!(x instanceof String s)) return "unknown";` and then use `s` afterward.
 
-**Bài 5 — var và type test.** So sánh `var a = "hello";` với `Object b = "hello";`: vì sao pattern `a instanceof String s` bị từ chối nhưng `b instanceof String s` hợp lệ? Đáp án: kiểu tĩnh được suy ra của `a` là `String`; của `b` là `Object`.
+**Exercise 5 — var and type tests.** Compare `var a = "hello";` with `Object b = "hello";`: why is `a instanceof String s` rejected while `b instanceof String s` is valid? Answer: the inferred static type of `a` is `String`; that of `b` is `Object`.
 
-**Bài 6 — List<?>.** Với `Object value = List.of("x");`, dùng `instanceof List<?> list` và kiểm tra `list.get(0) instanceof String s` để gọi `s.toUpperCase()`. Giải thích tại sao `List<?>` không tự xác nhận kiểu phần tử.
+**Exercise 6 — List<?>.** Given `Object value = List.of("x");`, use `instanceof List<?> list` and check `list.get(0) instanceof String s` to call `s.toUpperCase()`. Explain why `List<?>` does not verify element types on its own.
 
-## 13. Tài liệu chính thức
+## 13. Official documentation
 
-- [Oracle: Pattern Matching for instanceof (Java 17)](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html) — type pattern và scope theo đường điều khiển.
-- [OpenJDK JEP 394: Pattern Matching for instanceof](https://openjdk.org/jeps/394) — chuẩn hóa từ Java 16, quy tắc kiểm tra type pattern và pattern variable.
-- [Java Language Specification §14.30: Patterns (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.30) — quy định type pattern và kiểu của biến mẫu.
-- [Java Language Specification §6.3: Scope of a Declaration (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3) — flow scoping của pattern variables.
-- [Java Language Specification §15.20.2: Type Comparison Operator instanceof (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2) — kiểm tra kiểu và tính hợp lệ của instanceof.
+- [Oracle: Pattern Matching for instanceof (Java 17)](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html) — type patterns and flow scoping.
+- [OpenJDK JEP 394: Pattern Matching for instanceof](https://openjdk.org/jeps/394) — standardized in Java 16, type-pattern and pattern-variable checking rules.
+- [Java Language Specification §14.30: Patterns (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.30) — specification of type patterns and pattern variable types.
+- [Java Language Specification §6.3: Scope of a Declaration (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3) — flow scoping of pattern variables.
+- [Java Language Specification §15.20.2: Type Comparison Operator instanceof (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2) — type checking and validity of `instanceof`.

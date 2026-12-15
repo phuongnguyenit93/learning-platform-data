@@ -1,38 +1,38 @@
-# Quy tắc không chấp nhận null trong các collection factory của Java
+# Null Rejection Rules in Java Collection Factories
 
-## 1. Ý nghĩa của quy tắc
+## 1. Meaning of the Rule
 
-Trong Java, một số API tạo collection được thiết kế để nhận các phần tử và ánh xạ hợp lệ ngay tại thời điểm tạo. Các API này từ chối giá trị `null` thay vì giữ một phần tử hoặc khóa không có đối tượng tham chiếu.
+In Java, several collection-creation APIs are designed to accept only valid elements and mappings at creation time. These APIs reject `null` values instead of holding an element or key that references no object.
 
-Quy tắc này đặc biệt quan trọng với các factory method gọn được giới thiệu trong Java 9:
+This rule is especially important for the compact factory methods introduced in Java 9:
 
-- `List.of(...)` không nhận phần tử `null`.
-- `Set.of(...)` không nhận phần tử `null`.
-- `Map.of(...)` và `Map.ofEntries(...)` không nhận khóa hoặc giá trị `null`.
-- `Map.entry(key, value)` cũng từ chối khóa và giá trị `null`.
+- `List.of(...)` does not accept `null` elements.
+- `Set.of(...)` does not accept `null` elements.
+- `Map.of(...)` and `Map.ofEntries(...)` do not accept `null` keys or values.
+- `Map.entry(key, value)` also rejects `null` keys and values.
 
-Các phương thức `copyOf` được bổ sung trong Java 10 cũng áp dụng quy tắc tương tự:
+The `copyOf` methods added in Java 10 apply the same rule:
 
-- `List.copyOf(collection)` từ chối phần tử `null`.
-- `Set.copyOf(collection)` từ chối phần tử `null`.
-- `Map.copyOf(map)` từ chối khóa hoặc giá trị `null`.
+- `List.copyOf(collection)` rejects `null` elements.
+- `Set.copyOf(collection)` rejects `null` elements.
+- `Map.copyOf(map)` rejects `null` keys or values.
 
-Khi đầu vào vi phạm quy tắc, API ném `NullPointerException`. Vì thế, nếu một collection nguồn có chứa `null`, việc chuyển nó bằng `copyOf` sẽ thất bại tại lúc tạo collection đích.
+When the input violates this rule, the API throws `NullPointerException`. Therefore, if a source collection contains `null`, converting it with `copyOf` will fail at the time the target collection is created.
 
-## 2. Quy tắc theo từng loại collection
+## 2. Rules by Collection Type
 
 ### List
 
-`List.of` cho phép tạo danh sách ngắn gọn, giữ thứ tự và cho phép phần tử trùng lặp, nhưng không cho phép `null`:
+`List.of` allows creating a concise, ordered list that permits duplicate elements, but does not allow `null`:
 
 ~~~java
 List<String> languages = List.of("Java", "Kotlin");
 List<String> invalid = List.of("Java", null); // NullPointerException
 ~~~
 
-Một danh sách được tạo bằng `List.of` là không thể thay đổi cấu trúc: không thể thêm, xóa hoặc thay thế phần tử. Danh sách này cũng không chấp nhận `null` ngay từ lúc khởi tạo.
+A list created with `List.of` is structurally unmodifiable: elements cannot be added, removed, or replaced. This list also does not accept `null` right from initialization.
 
-`List.copyOf` tạo một danh sách không thể thay đổi từ collection hiện có. Nếu collection nguồn chứa `null`, phương thức ném `NullPointerException`:
+`List.copyOf` creates an unmodifiable list from an existing collection. If the source collection contains `null`, the method throws `NullPointerException`:
 
 ~~~java
 List<String> source = new ArrayList<>();
@@ -42,11 +42,11 @@ source.add(null);
 List<String> copy = List.copyOf(source); // NullPointerException
 ~~~
 
-Các phần tử trùng lặp trong List vẫn được giữ nguyên. Quy tắc không nhận `null` không đồng nghĩa với quy tắc loại bỏ phần tử trùng lặp.
+Duplicate elements in a List are preserved. The rule against `null` does not imply a rule for removing duplicate elements.
 
 ### Set
 
-`Set.of` và `Set.copyOf` cũng từ chối `null`. Ngoài ra, `Set.of` từ chối phần tử trùng lặp và ném `IllegalArgumentException` trong trường hợp đó:
+`Set.of` and `Set.copyOf` also reject `null`. In addition, `Set.of` rejects duplicate elements and throws `IllegalArgumentException` in that case:
 
 ~~~java
 Set<String> languages = Set.of("Java", "Kotlin");
@@ -54,11 +54,11 @@ Set<String> invalidNull = Set.of("Java", null); // NullPointerException
 Set<String> invalidDuplicate = Set.of("Java", "Java"); // IllegalArgumentException
 ~~~
 
-`Set.copyOf` tạo Set không thể thay đổi và không chấp nhận phần tử `null`. Nếu collection nguồn có nhiều phần tử bằng nhau, Set đích chỉ giữ một phần tử đại diện theo quy tắc của Set; điều này khác với lỗi `null`.
+`Set.copyOf` creates an unmodifiable Set and does not accept `null` elements. If the source collection contains multiple equal elements, the target Set keeps only one representative element according to Set rules; this differs from a `null` error.
 
 ### Map
 
-Với Map, cả khóa và giá trị đều phải khác `null`:
+For a Map, both keys and values must be non-`null`:
 
 ~~~java
 Map<String, Integer> versions = Map.of(
@@ -73,7 +73,7 @@ Map<String, Integer> invalidValue =
     Map.of("Java", null); // NullPointerException
 ~~~
 
-`Map.ofEntries` cũng không chấp nhận khóa hoặc giá trị `null`. Nếu dùng `Map.entry` để tạo từng cặp, bản thân `Map.entry` đã từ chối `null` ở cả hai vị trí:
+`Map.ofEntries` also does not accept `null` keys or values. If `Map.entry` is used to create each pair, `Map.entry` itself already rejects `null` in both positions:
 
 ~~~java
 Map<String, Integer> versions = Map.ofEntries(
@@ -82,24 +82,24 @@ Map<String, Integer> versions = Map.ofEntries(
 );
 ~~~
 
-Map được tạo bằng các factory này là không thể thay đổi. Khóa trùng lặp trong `Map.of` hoặc `Map.ofEntries` gây `IllegalArgumentException`; đây là lỗi khác với `NullPointerException` do khóa hoặc giá trị `null`.
+Maps created by these factories are unmodifiable. Duplicate keys in `Map.of` or `Map.ofEntries` cause `IllegalArgumentException`; this is a different error from `NullPointerException` caused by a `null` key or value.
 
-`Map.copyOf` cũng kiểm tra cả khóa lẫn giá trị trong Map nguồn. Một Map nguồn cho phép `null`, chẳng hạn `HashMap`, vẫn có thể khiến `Map.copyOf` ném `NullPointerException`.
+`Map.copyOf` also checks both keys and values in the source Map. A source Map that permits `null`, such as `HashMap`, can still cause `Map.copyOf` to throw `NullPointerException`.
 
-## 3. copyOf không làm sạch dữ liệu null
+## 3. copyOf Does Not Sanitize Null Data
 
-Không nên hiểu `copyOf` là phương thức tự lọc phần tử không hợp lệ. Nó tạo collection không thể thay đổi từ dữ liệu nguồn và yêu cầu dữ liệu tuân thủ quy tắc của collection đích.
+`copyOf` should not be misunderstood as a method that automatically filters out invalid elements. It creates an unmodifiable collection from source data and requires the data to conform to the target collection's rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> source = Arrays.asList("Java", null, "Kotlin");
 
-// Ném NullPointerException; không tự bỏ phần tử null.
+// Throws NullPointerException; does not automatically drop null elements.
 List<String> immutable = List.copyOf(source);
 ~~~
 
-Nếu nghiệp vụ muốn bỏ qua giá trị `null`, hãy lọc rõ ràng trước khi gọi `copyOf`:
+If business logic wants to skip `null` values, filter explicitly before calling `copyOf`:
 
 ~~~java
 List<String> immutable = source.stream()
@@ -107,47 +107,47 @@ List<String> immutable = source.stream()
     .toList();
 ~~~
 
-`Stream.toList()` có từ Java 16 và trả về List không thể thay đổi. Trong ví dụ trên, phần tử `null` được loại bỏ bởi `filter`, không phải bởi `toList()`. Cần thể hiện rõ bước lọc để người đọc hiểu chính sách dữ liệu của ứng dụng.
+`Stream.toList()` is available since Java 16 and returns an unmodifiable List. In the example above, `null` elements are removed by `filter`, not by `toList()`. The filtering step should be explicit so readers understand the application's data policy.
 
-Nếu nghiệp vụ cần giữ `null`, không dùng các factory hoặc `copyOf` có quy tắc từ chối `null`; hãy chọn collection phù hợp với yêu cầu đó.
+If business logic needs to retain `null`, do not use factories or `copyOf` methods with `null`-rejection rules; choose a collection suited to that requirement.
 
-## 4. Không phải mọi collection của Java đều từ chối null
+## 4. Not Every Java Collection Rejects Null
 
-Các collection có thể thay đổi như `ArrayList`, `HashSet` và `HashMap` cho phép `null` theo hợp đồng API của chúng:
+Mutable collections such as `ArrayList`, `HashSet`, and `HashMap` permit `null` per their API contracts:
 
-- `ArrayList` có thể chứa nhiều phần tử `null`.
-- `HashSet` có thể chứa một phần tử `null`.
-- `HashMap` cho phép một khóa `null` và nhiều giá trị `null`.
+- `ArrayList` can contain multiple `null` elements.
+- `HashSet` can contain one `null` element.
+- `HashMap` allows one `null` key and multiple `null` values.
 
-`Arrays.asList` cũng cho phép `null`, nhưng danh sách trả về có kích thước cố định và được hỗ trợ bởi mảng ban đầu. Có thể thay thế phần tử bằng `set`, nhưng không thể thêm hoặc xóa phần tử.
+`Arrays.asList` also allows `null`, though the returned list has a fixed size and is backed by the original array. Elements can be replaced via `set`, but elements cannot be added or removed.
 
 ~~~java
 List<String> mutable = new ArrayList<>();
-mutable.add(null); // Hợp lệ
+mutable.add(null); // Valid
 
-List<String> fixedSize = Arrays.asList("Java", null); // Hợp lệ
-fixedSize.set(1, "Kotlin"); // Hợp lệ
+List<String> fixedSize = Arrays.asList("Java", null); // Valid
+fixedSize.set(1, "Kotlin"); // Valid
 // fixedSize.add("Go"); // UnsupportedOperationException
 ~~~
 
-Bọc một collection bằng `Collections.unmodifiableList` cũng không tự kiểm tra hoặc loại bỏ `null` đã có. Wrapper chỉ chặn thao tác sửa đổi thông qua wrapper:
+Wrapping a collection with `Collections.unmodifiableList` does not automatically check or remove existing `null` elements either. The wrapper only blocks mutating operations through the wrapper:
 
 ~~~java
 List<String> source = new ArrayList<>();
 source.add(null);
 
 List<String> view = Collections.unmodifiableList(source);
-// view vẫn chứa null; view.add("Java") sẽ bị chặn.
+// view still contains null; view.add("Java") will be blocked.
 ~~~
 
-Vì vậy, không thể suy luận rằng một collection không thể thay đổi thì chắc chắn không chứa `null`. Cần kiểm tra API tạo collection cụ thể.
+Therefore, you cannot infer that an unmodifiable collection definitely contains no `null`. Check the specific collection creation API.
 
-## 5. Phân biệt Optional.of và Optional.ofNullable
+## 5. Distinguishing Optional.of and Optional.ofNullable
 
-`Optional` không phải là List, Set hay Map, nhưng thường được dùng để biểu diễn một giá trị có thể vắng mặt:
+`Optional` is not a List, Set, or Map, but it is commonly used to represent a potentially absent value:
 
-- `Optional.of(value)` yêu cầu `value` khác `null`; nếu truyền `null`, nó ném `NullPointerException`.
-- `Optional.ofNullable(value)` chấp nhận `null`; nếu giá trị là `null`, nó tạo `Optional.empty()`.
+- `Optional.of(value)` requires `value` to be non-`null`; if `null` is passed, it throws `NullPointerException`.
+- `Optional.ofNullable(value)` accepts `null`; if the value is `null`, it creates `Optional.empty()`.
 
 ~~~java
 Optional<String> required = Optional.of("Java");
@@ -157,11 +157,11 @@ Optional<String> empty = Optional.ofNullable(null);
 // NullPointerException
 ~~~
 
-Nếu phương thức có thể không tìm thấy dữ liệu, trả về `Optional<T>` thường rõ nghĩa hơn việc dùng `null` làm tín hiệu vắng mặt. Không nên dùng Optional như một cách thay thế cho mọi trường hợp null trong cấu trúc dữ liệu.
+If a method might not find data, returning `Optional<T>` is usually clearer than using `null` as an absence signal. Do not use Optional as a replacement for every null case inside data structures.
 
-## 6. Kiểm tra null ở ranh giới API của ứng dụng
+## 6. Checking for Null at Application API Boundaries
 
-Khi tự viết phương thức hoặc constructor, hãy xác định rõ tham số có bắt buộc khác `null` hay không. Nếu bắt buộc, có thể kiểm tra ngay ở đầu phương thức bằng `Objects.requireNonNull`:
+When writing your own methods or constructors, clearly define whether a parameter is required to be non-`null`. If required, you can validate right at the start of the method using `Objects.requireNonNull`:
 
 ~~~java
 import java.util.Objects;
@@ -169,20 +169,20 @@ import java.util.Objects;
 public class UserService {
     public void register(String username) {
         Objects.requireNonNull(username, "username");
-        // Xử lý username sau khi đã xác nhận khác null.
+        // Process username after confirming it is non-null.
     }
 }
 ~~~
 
-Cách này làm hợp đồng phương thức rõ ràng và phát hiện dữ liệu sai gần nơi nó đi vào hệ thống. Nếu `null` là giá trị hợp lệ, hãy xử lý nó có chủ đích thay vì kiểm tra rồi ném lỗi.
+This makes the method contract clear and detects invalid data close to where it enters the system. If `null` is a valid value, handle it intentionally rather than checking and throwing an error.
 
-Với Map cho phép giá trị `null`, kết quả `get(key)` bằng `null` có thể có hai nghĩa: khóa không tồn tại hoặc khóa tồn tại với giá trị `null`. Khi cần phân biệt, dùng `containsKey(key)`. Với Map được tạo từ `Map.of` hoặc `Map.copyOf`, giá trị `null` không thể xuất hiện nên tình huống này không phát sinh từ dữ liệu được lưu trong Map đó.
+For a Map that permits `null` values, a `get(key)` result of `null` can have two meanings: the key does not exist, or the key exists with a `null` value. When you need to distinguish them, use `containsKey(key)`. For a Map created with `Map.of` or `Map.copyOf`, `null` values cannot occur, so this ambiguity does not arise from data stored in that Map.
 
-## 7. Ví dụ chạy được
+## 7. Runnable Example
 
-Chương trình dưới đây kiểm tra các factory không chấp nhận `null`, sau đó đối chiếu với collection cho phép `null` và cách dùng `Optional.ofNullable`.
+The program below tests factories that do not accept `null`, then contrasts them with collections that allow `null` and the usage of `Optional.ofNullable`.
 
-**Tệp `NullRejectionDemo.java`:**
+**File `NullRejectionDemo.java`:**
 
 ~~~java
 import java.util.ArrayList;
@@ -232,14 +232,14 @@ public class NullRejectionDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all NullRejectionDemo.java
 java NullRejectionDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 List.of element: rejected
@@ -255,28 +255,28 @@ Arrays.asList stores null: true
 Optional.ofNullable(null) is empty: true
 ~~~
 
-Helper `expectNullPointer` chỉ in kết quả khi thao tác thực sự ném `NullPointerException`. Nếu thao tác không ném lỗi, `AssertionError` sẽ làm chương trình thất bại, vì vậy ví dụ cũng kiểm tra được hành vi mong đợi thay vì chỉ in thông báo giả định.
+The `expectNullPointer` helper only prints the result when the operation actually throws `NullPointerException`. If the operation does not throw an error, `AssertionError` fails the program, so the example also verifies expected behavior rather than merely printing an assumed message.
 
-## 8. Lỗi thường gặp và cách chọn API
+## 8. Common Mistakes and Choosing an API
 
-| Nhu cầu | API phù hợp | Quy tắc null |
+| Need | Suitable API | Null rule |
 |---|---|---|
-| Tạo List không thể thay đổi từ các phần tử biết trước | `List.of` | Từ chối null |
-| Tạo Set không thể thay đổi từ các phần tử biết trước | `Set.of` | Từ chối null |
-| Tạo Map không thể thay đổi từ các cặp khóa/giá trị | `Map.of`, `Map.ofEntries` | Từ chối null ở khóa và giá trị |
-| Tạo bản sao không thể thay đổi từ collection hiện có | `List.copyOf`, `Set.copyOf`, `Map.copyOf` | Từ chối null |
-| Cần List có thể thay đổi và cho phép null | `ArrayList` | Cho phép null |
-| Cần Map có thể thay đổi và cho phép null | `HashMap` | Cho phép null key/value |
-| Biểu diễn một kết quả có thể vắng mặt | `Optional.ofNullable` | Chuyển null thành Optional.empty |
+| Create an unmodifiable List from known elements | `List.of` | Rejects null |
+| Create an unmodifiable Set from known elements | `Set.of` | Rejects null |
+| Create an unmodifiable Map from key/value pairs | `Map.of`, `Map.ofEntries` | Rejects null in keys and values |
+| Create an unmodifiable copy from an existing collection | `List.copyOf`, `Set.copyOf`, `Map.copyOf` | Rejects null |
+| Need a mutable List that permits null | `ArrayList` | Permits null |
+| Need a mutable Map that permits null | `HashMap` | Permits null key/value |
+| Represent a potentially absent result | `Optional.ofNullable` | Converts null to Optional.empty |
 
-Các lỗi nên tránh:
+Mistakes to avoid:
 
-- Truyền collection có `null` vào `List.copyOf`, `Set.copyOf` hoặc `Map.copyOf` rồi nghĩ rằng phương thức sẽ tự lọc dữ liệu.
-- Dùng `List.of` khi dữ liệu đầu vào có thể chứa `null` mà không xác thực hoặc xử lý trước.
-- Cho rằng wrapper không thể thay đổi sẽ tự loại bỏ `null`.
-- Nhầm `NullPointerException` do null với `IllegalArgumentException` do phần tử trùng trong `Set.of` hoặc khóa trùng trong `Map.of`.
-- Dùng `Optional.of` khi đầu vào có thể là null; trường hợp đó cần quyết định rõ nên từ chối bằng `of` hay biểu diễn vắng mặt bằng `ofNullable`.
+- Passing a collection containing `null` to `List.copyOf`, `Set.copyOf`, or `Map.copyOf` assuming the method will automatically filter the data.
+- Using `List.of` when input data may contain `null` without validating or handling it first.
+- Assuming an unmodifiable wrapper will automatically remove `null`.
+- Confusing `NullPointerException` caused by null with `IllegalArgumentException` caused by duplicate elements in `Set.of` or duplicate keys in `Map.of`.
+- Using `Optional.of` when input may be null; in that case decide clearly whether to reject with `of` or represent absence with `ofNullable`.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-Các factory gọn `List.of`, `Set.of`, `Map.of` và các phương thức `copyOf` từ chối `null` để bảo đảm dữ liệu bên trong tuân thủ hợp đồng của chúng. Lỗi được báo bằng `NullPointerException` ngay trong thao tác tạo collection. Các collection như `ArrayList`, `HashSet` và `HashMap` vẫn có thể cho phép null, nên hãy chọn API theo chính sách dữ liệu của ứng dụng. Nếu null có nghĩa là không có giá trị, hãy biểu diễn rõ bằng `Optional.ofNullable` hoặc xử lý nó ở ranh giới API.
+Compact factories `List.of`, `Set.of`, `Map.of`, and the `copyOf` methods reject `null` to ensure internal data conforms to their contracts. Errors are reported via `NullPointerException` right inside the collection-creation operation. Collections such as `ArrayList`, `HashSet`, and `HashMap` can still permit null, so choose an API according to the application's data policy. If null means no value, represent it explicitly with `Optional.ofNullable` or handle it at API boundaries.

@@ -1,63 +1,63 @@
-# Kiểm tra cấu hình thuật toán hiện hành thay vì sao chép mặc định cũ (Java 9+)
+# Verifying Current Algorithm Configurations Instead of Copying Legacy Defaults (Java 9+)
 
-## Mục tiêu
+## Objectives
 
-Trong ứng dụng Java sử dụng mật mã, việc một thuật toán **được JDK hoặc provider hỗ trợ** không chứng minh rằng thuật toán đó phù hợp với yêu cầu bảo mật hiện tại. Mặc định của JDK, các security provider, chính sách giới hạn thuật toán và giao thức TLS có thể thay đổi giữa các bản cập nhật, nhà phân phối JDK, hệ điều hành và môi trường chạy.
+In Java applications using cryptography, the fact that an algorithm **is supported by a JDK or provider** does not prove that it meets current security requirements. JDK defaults, security providers, algorithm restriction policies, and TLS protocols can change across updates, JDK vendors, operating systems, and runtime environments.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thuật toán được cung cấp**, **thuật toán được phép trong một ngữ cảnh** và **thuật toán đã được ứng dụng lựa chọn**.
-- Đọc cấu hình `java.security` và các thuộc tính hạn chế quan trọng mà không tùy tiện sửa các mặc định đang được bảo trì.
-- Kiểm tra provider, transformation mã hóa, độ dài khóa được chính sách cho phép và thiết lập TLS đang hiệu lực.
-- Viết một chương trình kiểm tra Java 17+ độc lập và tự kiểm chứng hành vi mật mã bằng một phép thử AES-GCM.
-- Thiết lập quy trình đánh giá cấu hình sau khi cập nhật JDK, thay provider, thay truststore hoặc triển khai sang máy chủ khác.
+- Distinguish **supported algorithms**, **algorithms permitted in a given context**, and **algorithms chosen by the application**.
+- Inspect `java.security` configuration and key restriction properties without arbitrarily altering maintained defaults.
+- Verify active providers, cipher transformations, policy-allowed key lengths, and effective TLS settings.
+- Write a standalone Java 17+ inspection program and self-verify cryptographic behavior using an AES-GCM test.
+- Establish a configuration review workflow after upgrading JDKs, swapping providers, changing truststores, or deploying to new servers.
 
-**Phạm vi:** Đây là bài về **kiểm tra và lựa chọn cấu hình mật mã hiện hành** trong Java Standard Cryptography Architecture (JCA/JCE/JSSE), phù hợp cho người học Java 9 trở lên. Các ví dụ dùng API chuẩn còn được duy trì; không dùng mẫu cấu hình lỗi thời để khuyên triển khai mới.
+**Scope:** This lesson covers **inspecting and selecting current cryptographic configurations** in Java's Standard Cryptography Architecture (JCA/JCE/JSSE), suited for Java 9 and newer. Examples use maintained standard APIs; legacy configuration snippets are never recommended for new deployments.
 
-## 1. Vì sao không sao chép nguyên cấu hình từ dự án cũ?
+## 1. Why Shouldn't You Copy Configuration Verbatim from Legacy Projects?
 
-Một đoạn mã như sau không mô tả đầy đủ yêu cầu bảo mật:
+A line like the following fails to express complete security requirements:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES");
 ```
 
-Tham số `"AES"` **chưa chỉ định mode và padding**. Provider được chọn có quyền sử dụng transformation mặc định, và mặc định đó có thể không phù hợp với bài toán. Khi mã hóa dữ liệu mới, hãy chủ động chọn transformation đầy đủ, chẳng hạn `"AES/GCM/NoPadding"`, cùng cách quản lý khóa, nonce và tag có xác thực.
+The argument `"AES"` **omits both mode and padding**. The selected provider is free to choose a default transformation, and that default may be inappropriate for the task. For new data encryption, explicitly specify the full transformation such as `"AES/GCM/NoPadding"`, along with authenticated key, nonce, and tag management.
 
-Cũng không nên sao chép một danh sách cipher suite, một danh sách provider, khóa mẫu, hay giá trị `jdk.tls.disabledAlgorithms` lấy từ máy khác rồi cho rằng môi trường hiện tại giống hệt. Những quyết định đó phụ thuộc vào yêu cầu hệ thống và runtime thực tế.
+Likewise, never copy a cipher-suite list, provider list, sample key, or `jdk.tls.disabledAlgorithms` string from another machine assuming your current environment is identical. Those choices depend on system requirements and the actual runtime.
 
-Một cấu hình cần được xem theo **bốn lớp**:
+Configuration should be evaluated across **four layers**:
 
-| Lớp | Câu hỏi phải trả lời | Công cụ kiểm chứng |
+| Layer | Question to Answer | Verification Tool |
 | --- | --- | --- |
-| **Runtime** | Đang chạy JDK nào, bản vá nào, trên môi trường nào? | `java -version`, `Runtime.version()`, `java.home` |
-| **Provider** | Nhà cung cấp thực thi thuật toán nào? Thứ tự provider ra sao? | `Security.getProviders()`, `getInstance(...).getProvider()` |
-| **Chính sách** | Thuật toán/độ dài khóa/giao thức nào bị hạn chế trong từng ngữ cảnh? | `Security.getProperty(...)`, `Cipher.getMaxAllowedKeyLength(...)`, cấu hình của provider |
-| **Ứng dụng** | Code yêu cầu transformation, key size, TLS protocol và chứng thư thế nào? | Xem code/config, thử chức năng thật, kiểm tra kết quả handshake |
+| **Runtime** | Which JDK, patch level, and environment are running? | `java -version`, `Runtime.version()`, `java.home` |
+| **Provider** | Which provider executes each algorithm? What is the provider order? | `Security.getProviders()`, `getInstance(...).getProvider()` |
+| **Policy** | Which algorithms, key lengths, or protocols are restricted in each context? | `Security.getProperty(...)`, `Cipher.getMaxAllowedKeyLength(...)`, provider configuration |
+| **Application** | What transformation, key size, TLS protocol, and certificates does the code request? | Code/config review, real functional tests, handshake inspection |
 
-**Nguyên tắc:** `getInstance(...)` thành công mới chứng minh có implementation cho yêu cầu đó; **chưa** chứng minh thuật toán đáp ứng chính sách bảo mật nghiệp vụ, chưa chứng minh toàn bộ giao dịch TLS sẽ thành công, và chưa xác nhận cấu hình trên production.
+**Rule:** `getInstance(...)` succeeding only proves an implementation exists for that request; it does **not** prove the algorithm complies with business security policy, that full TLS transactions will succeed, or that production configuration is verified.
 
-## 2. Cấu hình bảo mật Java được lấy từ đâu?
+## 2. Where Does Java Security Configuration Come From?
 
-Java dùng lớp `java.security.Security` để quản lý các **security properties** và danh sách security provider. Một vị trí cấu hình thông dụng trên JDK hiện đại là:
+Java uses `java.security.Security` to manage **security properties** and the security provider list. A typical configuration location on modern JDKs is:
 
 ```text
 <JAVA_HOME>/conf/security/java.security
 ```
 
-Đây là vị trí điển hình của JDK, không phải tên đường dẫn tuyệt đối áp dụng cho mọi nhà phân phối. Các chính sách có thể bị ảnh hưởng bởi file thuộc tính bổ sung, môi trường, profile và các thiết lập mà ứng dụng khởi tạo từ sớm.
+This is a typical JDK path, not an absolute path across every distribution. Effective policies may also be influenced by supplementary property files, environment settings, profiles, and early application initialization.
 
-Một số thuộc tính hữu ích khi rà soát:
+Useful properties to inspect:
 
-| Security property | Mục đích kiểm tra |
+| Security Property | Inspection Purpose |
 | --- | --- |
-| `security.provider.n` | Thứ tự ưu tiên các provider khi code không chỉ định provider cụ thể. |
-| `jdk.tls.disabledAlgorithms` | Hạn chế các thuật toán, giao thức, key exchange hoặc cipher suite trong JSSE/TLS. |
-| `jdk.certpath.disabledAlgorithms` | Hạn chế các thuật toán và độ dài khóa khi kiểm tra đường dẫn chứng thư. |
-| `jdk.jar.disabledAlgorithms` | Hạn chế thuật toán dùng để kiểm tra chữ ký JAR. |
-| `crypto.policy` | Chính sách mật mã mà runtime hỗ trợ, nếu bản JDK có cấu hình thuộc tính này. |
+| `security.provider.n` | Priority order of providers when code omits an explicit provider. |
+| `jdk.tls.disabledAlgorithms` | Restricts algorithms, protocols, key exchanges, or cipher suites in JSSE/TLS. |
+| `jdk.certpath.disabledAlgorithms` | Restricts algorithms and key lengths during certificate-path validation. |
+| `jdk.jar.disabledAlgorithms` | Restricts algorithms used to verify JAR signatures. |
+| `crypto.policy` | Cryptographic policy supported by the runtime, if configured in that JDK build. |
 
-Các giá trị trên là **ví dụ tên thuộc tính để kiểm tra**, không phải các giá trị mặc định cố định phải chép vào file. Đọc giá trị **thực tế** bằng:
+These names are **examples of properties to inspect**, not fixed default values to copy into files. Read the **actual** runtime values using:
 
 ```java
 String disabledTls = Security.getProperty("jdk.tls.disabledAlgorithms");
@@ -65,43 +65,43 @@ String disabledCertPath =
         Security.getProperty("jdk.certpath.disabledAlgorithms");
 ```
 
-`Security.getProperty(...)` là API đọc security property. `System.getProperty(...)` chỉ đọc **system property**, là một không gian tên khác; không thay chúng cho nhau khi cần kiểm tra chính sách bảo mật.
+`Security.getProperty(...)` reads security properties. `System.getProperty(...)` reads **system properties**, a separate namespace; never confuse them when inspecting security policy.
 
-Không nên lấy nội dung `java.security` trên một máy rồi ghi đè toàn bộ ở máy khác. Việc đó dễ làm mất thay đổi bảo mật mới hoặc thay đổi thứ tự provider. Nếu tổ chức cần chính sách tùy chỉnh, dùng cơ chế cấu hình được JDK đang chạy hỗ trợ, đặt trước khi các thành phần bảo mật được khởi tạo, quản lý file bằng kiểm soát phiên bản và kiểm thử sau mỗi cập nhật.
+Never overwrite another machine's entire `java.security` file with a copy from your machine. Doing so can silently discard recent security updates or alter provider ordering. If your organization requires custom policies, use the mechanism supported by the running JDK, apply it before security components initialize, track files in version control, and re-test after every upgrade.
 
-## 3. Kiểm tra thuật toán và provider đang hoạt động
+## 3. Checking Active Algorithms and Providers
 
-JCA/JCE cung cấp nhiều kiểu dịch vụ:
+JCA/JCE exposes multiple service types:
 
-| Dịch vụ | API | Mục đích |
+| Service | API | Purpose |
 | --- | --- | --- |
-| Tạo dữ liệu ngẫu nhiên bảo mật | `SecureRandom` | Nonce, salt, vật liệu ngẫu nhiên cần CSPRNG. |
-| Băm mật mã | `MessageDigest` | Ví dụ SHA-256 cho hash nội dung, checksum bảo mật khi ngữ cảnh phù hợp. |
-| Mã xác thực thông điệp | `Mac` | Ví dụ `HmacSHA256` với khóa bí mật. |
-| Mã hóa/giải mã | `Cipher` | Ví dụ `AES/GCM/NoPadding` cho mã hóa có xác thực. |
-| Chữ ký số | `Signature` | Ví dụ `Ed25519` khi provider/hệ thống tương thích. |
-| Sinh khóa | `KeyGenerator`, `KeyPairGenerator` | Tạo khóa theo loại, độ dài và chính sách đã chọn. |
-| TLS | `SSLContext`, `SSLParameters` | Cấu hình protocol, cipher suite và thành phần tin cậy cho TLS. |
+| Secure random generation | `SecureRandom` | Nonces, salts, and random material requiring a CSPRNG. |
+| Cryptographic hashing | `MessageDigest` | E.g., SHA-256 for content hashes or secure checksums in appropriate contexts. |
+| Message authentication codes | `Mac` | E.g., `HmacSHA256` with a secret key. |
+| Encryption/decryption | `Cipher` | E.g., `AES/GCM/NoPadding` for authenticated encryption. |
+| Digital signatures | `Signature` | E.g., `Ed25519` where supported by provider/system. |
+| Key generation | `KeyGenerator`, `KeyPairGenerator` | Generate keys matching chosen type, size, and policy. |
+| TLS | `SSLContext`, `SSLParameters` | Configure protocols, cipher suites, and trust material for TLS. |
 
-Để biết **provider thực sự được chọn**, dùng đối tượng nhận được từ `getInstance`:
+To observe the **provider actually selected**, query the instance returned by `getInstance`:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 String chosenProvider = cipher.getProvider().getName();
 ```
 
-Lưu ý:
+Notes:
 
-- `Security.getProviders()` trả danh sách provider theo thứ tự ưu tiên. Thứ tự này ảnh hưởng đến lựa chọn implementation nếu không chỉ rõ provider.
-- `Security.getAlgorithms("Cipher")` có thể dùng để xem các tên thuật toán được đăng ký, nhưng danh sách đó **không nhất thiết liệt kê mọi transformation hoàn chỉnh**. Thử đúng `Cipher.getInstance("AES/GCM/NoPadding")` là cách phù hợp để xác định yêu cầu cụ thể có implementation hay không.
-- Một tên thuật toán xuất hiện trong provider có thể vẫn không được phép trong **TLS**, **xác thực chứng thư** hoặc **chữ ký JAR** do các chính sách riêng của những thành phần đó.
-- Đừng mặc định ép dùng `SunJCE` hoặc provider của một hãng nếu ứng dụng không có yêu cầu được xác minh; việc cố định provider có thể gây lỗi khi chuyển runtime, FIPS provider hoặc HSM.
+- `Security.getProviders()` returns providers in priority order. That order influences implementation selection when no provider is specified explicitly.
+- `Security.getAlgorithms("Cipher")` inspects registered algorithm names, though that list **does not necessarily enumerate every full transformation**. Calling `Cipher.getInstance("AES/GCM/NoPadding")` directly is the right way to verify whether a specific request has an implementation.
+- An algorithm present in a provider may still be disallowed in **TLS**, **certificate validation**, or **JAR signing** by their respective policy restrictions.
+- Do not hardcode `SunJCE` or a single vendor's provider unless backed by a verified requirement; pinning providers can break portability across runtimes, FIPS providers, or HSMs.
 
-## 4. Chương trình kiểm tra thực tế, chạy độc lập bằng Java 17+
+## 4. Practical Standalone Inspection Program in Java 17+
 
-Ví dụ này chỉ **đọc trạng thái runtime**, không sửa security properties và không kết nối mạng. Nó kiểm tra chính xác các dịch vụ mà một ứng dụng có thể cần, in provider đã được chọn và phân biệt các protocol TLS **mặc định được bật** với những protocol **được implementation hỗ trợ**.
+This example only **reads runtime state** without modifying security properties or opening network connections. It probes services an application may rely on, prints the selected providers, and distinguishes **default-enabled** TLS protocols from **implementation-supported** ones.
 
-Lưu thành file `CryptoConfigAudit.java`:
+Save as `CryptoConfigAudit.java`:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -178,14 +178,14 @@ public final class CryptoConfigAudit {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa file:
+Compile and run from the file's directory:
 
 ```sh
 javac --release 17 -encoding UTF-8 CryptoConfigAudit.java
 java CryptoConfigAudit
 ```
 
-**Đầu ra phụ thuộc môi trường**: số phiên bản JDK, provider, giá trị các thuộc tính và danh sách giao thức có thể khác trên máy của bạn. Ví dụ, đoạn sau là **trích một phần đầu ra đã quan sát khi thử trên OpenJDK 24**, không phải mặc định phải áp dụng:
+**Output depends on the environment**: JDK version, providers, property values, and protocol lists may differ on your machine. For instance, the lines below are an **excerpt observed on OpenJDK 24**, not a mandatory baseline:
 
 ```text
 jdk=24
@@ -198,29 +198,29 @@ AES policy max key length=2147483647
 TLS default protocols=[TLSv1.3, TLSv1.2]
 ```
 
-Chương trình thực còn in thứ tự provider, các thuộc tính hạn chế và danh sách giao thức được hỗ trợ. `UNAVAILABLE(...)` cho biết không lấy được một implementation bằng API đang thử; cần kiểm tra runtime/provider rồi đối chiếu với yêu cầu dự án.
+The actual program also prints provider order, restriction properties, and supported protocols. `UNAVAILABLE(...)` indicates the probed API failed to resolve an implementation; inspect the runtime/provider and check against project requirements.
 
-**Cách diễn giải, tránh kết luận sai:**
+**Interpreting results without drawing false conclusions:**
 
-1. `Cipher.getInstance("AES/GCM/NoPadding")` thành công: transformation tồn tại. Chưa chứng minh key, IV/nonce và tag của ứng dụng được sử dụng đúng.
-2. `Cipher.getMaxAllowedKeyLength("AES")` trả `2147483647` trên một số JDK với chính sách không giới hạn: đây là **giới hạn cấp chính sách** (trong trường hợp này được biểu diễn bằng `Integer.MAX_VALUE`), **không có nghĩa** AES nhận khóa dài hàng tỷ bit. Khóa thực vẫn phải có độ dài hợp lệ và được provider hỗ trợ.
-3. `SSLContext.getDefaultSSLParameters().getProtocols()` mô tả giao thức mặc định của context; `getSupportedSSLParameters().getProtocols()` có thể gồm giao thức không được bật hoặc bị hạn chế. **Không coi “supported” = “allowed for production”.**
-4. `SSLContext.getInstance("TLS")` và `init(...)` trong ví dụ **không tạo TLS handshake**. Chưa có bằng chứng kiểm tra chứng thư, hostname, phiên bản negotiated hay cipher suite được chọn của kết nối thật.
-5. `Security.getProperty(key) == null` có thể có nghĩa thuộc tính không hiện diện theo implementation/cấu hình hiện tại; **không được suy ra** rằng thuật toán tương ứng được phép hoặc môi trường an toàn.
-6. `SecureRandom.getInstance("DRBG")` chỉ là phép dò provider hỗ trợ DRBG, không khẳng định mọi ứng dụng phải chọn chuỗi `"DRBG"`. `new SecureRandom()` cũng là API CSPRNG hợp lệ khi được provider phù hợp cung cấp; chọn theo chính sách và yêu cầu vận hành.
+1. `Cipher.getInstance("AES/GCM/NoPadding")` succeeds: the transformation exists. It does not prove the application uses keys, IVs/nonces, or tags properly.
+2. `Cipher.getMaxAllowedKeyLength("AES")` returning `2147483647` on unlimited-policy JDKs represents a **policy ceiling** (expressed here as `Integer.MAX_VALUE`), **not** that AES accepts multi-billion-bit keys. Actual keys must still have valid lengths supported by the provider.
+3. `SSLContext.getDefaultSSLParameters().getProtocols()` lists default context protocols; `getSupportedSSLParameters().getProtocols()` may include disabled or restricted protocols. **Never equate “supported” with “allowed for production”.**
+4. `SSLContext.getInstance("TLS")` and `init(...)` here **perform no TLS handshake**. They provide no evidence of real-connection certificate checks, hostname checks, negotiated protocol, or chosen cipher suite.
+5. `Security.getProperty(key) == null` may simply mean the property is absent in the current implementation/config; **never infer** from `null` that an algorithm is allowed or the environment is safe.
+6. `SecureRandom.getInstance("DRBG")` only probes whether a provider supports DRBG, and does not mean every application must specify `"DRBG"`. `new SecureRandom()` is also a valid CSPRNG API when backed by a proper provider; choose per policy and operational needs.
 
-## 5. Chọn cấu hình mã hóa hiện hành và kiểm chứng hoạt động
+## 5. Selecting Current Encryption Configs and Self-Testing Behavior
 
-Đối với **mã hóa dữ liệu thông thường** cần bảo mật và kiểm tra tính toàn vẹn, AEAD như **AES-GCM** là một lựa chọn được duy trì trong JCA/JCE. Một phép thử tối thiểu cần xác nhận:
+For **general data encryption** requiring confidentiality and integrity verification, an AEAD mode such as **AES-GCM** is a maintained choice in JCA/JCE. A minimal self-test should confirm:
 
-- Chọn transformation đầy đủ `AES/GCM/NoPadding`.
-- Tạo khóa AES bằng `KeyGenerator` và nguồn ngẫu nhiên bảo mật cho nonce.
-- Sử dụng `GCMParameterSpec` chỉ rõ độ dài authentication tag.
-- Giải mã trả đúng dữ liệu ban đầu; ciphertext/tag bị sửa phải bị từ chối.
+- Selecting the full transformation `AES/GCM/NoPadding`.
+- Generating an AES key via `KeyGenerator` and a cryptographic random source for the nonce.
+- Using `GCMParameterSpec` to specify the authentication tag length.
+- Decryption recovers the exact original data; modified ciphertext/tag is rejected.
 
-Ví dụ sau **chạy độc lập**, tạo khóa tạm và nonce ngẫu nhiên cho **một** phép mã hóa; không lưu trữ hay in khóa.
+The standalone example below creates an ephemeral key and random nonce for **one** encryption pass, without storing or printing keys.
 
-Lưu thành `CryptoSelfTest.java`:
+Save as `CryptoSelfTest.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -269,51 +269,51 @@ public final class CryptoSelfTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 17 -encoding UTF-8 CryptoSelfTest.java
 java CryptoSelfTest
 ```
 
-**Đầu ra chính xác trên JDK/provider hỗ trợ AES-GCM:**
+**Exact output on JDK/providers supporting AES-GCM:**
 
 ```text
 AES-GCM round-trip: PASS
 AES-GCM tamper detection: PASS
 ```
 
-Ví dụ đã được kiểm tra với OpenJDK 24. Nó cho thấy quá trình mã hóa/giải mã và phát hiện sửa đổi hoạt động; **không phải một định dạng lưu trữ ciphertext hoàn chỉnh**.
+Verified on OpenJDK 24. It demonstrates encryption/decryption and tamper detection working, **not a complete ciphertext storage format**.
 
-Khi đưa AES-GCM vào ứng dụng thực:
+When adopting AES-GCM in real applications:
 
-- **Tuyệt đối không tái sử dụng cặp (key, IV/nonce) để mã hóa.** IV ngẫu nhiên dài 12 byte trong ví dụ chỉ dùng một lần; ứng dụng có lưu lượng lớn cần chính sách phân bổ nonce và giới hạn số lần mã hóa trên mỗi khóa rõ ràng.
-- Lưu IV cùng ciphertext/tag để giải mã; bảo vệ và quản lý khóa ở vị trí thích hợp (KMS/HSM hoặc kho khóa được kiểm soát), **không** lưu khóa bí mật công khai cùng payload.
-- Nếu có AAD (additional authenticated data), truyền **cùng dữ liệu AAD** và đúng thứ tự trước `doFinal` ở cả hai phía.
-- Không bỏ qua `AEADBadTagException`; lỗi có thể do ciphertext, tag, khóa, IV hoặc AAD sai. Không dùng dữ liệu plaintext chưa qua kiểm tra tag.
-- Dùng độ dài khóa do chính sách bảo mật phê duyệt và provider thực sự hỗ trợ. AES-128 và AES-256 là hai lựa chọn được sử dụng hiện nay tùy mô hình đe dọa; đừng chọn kích thước bằng cách chép một ví dụ cũ.
+- **Never reuse a `(key, IV/nonce)` pair for encryption.** The 12-byte random IV here is single-use; high-volume systems need an explicit nonce-allocation strategy and per-key encryption limits.
+- Store the IV alongside the ciphertext/tag for decryption; protect and manage keys in an appropriate store (KMS/HSM or controlled keystore), **never** embedding secret keys in plaintext alongside payloads.
+- If using AAD (additional authenticated data), supply the **exact same AAD** in the proper order before `doFinal` on both sides.
+- Never ignore `AEADBadTagException`; failures may stem from corrupted ciphertext, tag, key, IV, or AAD. Never consume plaintext that failed tag verification.
+- Use key lengths approved by security policy and supported by the provider. AES-128 and AES-256 are current choices depending on threat model; never pick key sizes by copying legacy examples.
 
-## 6. Kiểm tra TLS: “hỗ trợ”, “bật”, “được phép” và “đã thương lượng”
+## 6. Inspecting TLS: “Supported”, “Enabled”, “Allowed”, and “Negotiated”
 
-TLS là ví dụ điển hình cho việc không thể đoán chính sách từ tên thuật toán.
+TLS illustrates clearly why policies cannot be guessed from algorithm names.
 
 ```text
-Provider JSSE có khả năng hỗ trợ protocol/cipher suite
+JSSE provider supports protocols/cipher suites
                     |
                     v
-Security properties chặn lựa chọn không phù hợp
+Security properties block disallowed choices
                     |
                     v
-SSLContext / SSLParameters xác định lựa chọn bật ban đầu
+SSLContext / SSLParameters set initial enabled choices
                     |
                     v
-Application server/client cấu hình hoặc ghi đè các lựa chọn
+Application server/client configures or overrides options
                     |
                     v
-TLS handshake + peer + chứng thư quyết định kết quả thực
+TLS handshake + peer + certificate determine actual outcome
 ```
 
-Các API hữu ích:
+Useful APIs:
 
 ```java
 SSLContext context = SSLContext.getInstance("TLS");
@@ -325,123 +325,123 @@ String[] supported =
         context.getSupportedSSLParameters().getProtocols();
 ```
 
-Lưu ý trong một số JSSE implementation, “disabled algorithms” vẫn nằm trong danh sách được báo cáo là **supported**, nhưng không thể dùng để thương lượng handshake theo chính sách. Vì vậy **không dùng một danh sách `supported` để tự bật toàn bộ giao thức**. Với ứng dụng mới, TLS 1.3 là lựa chọn ưu tiên khi cả hai đầu hỗ trợ; TLS 1.2 chỉ dùng khi đáp ứng yêu cầu tương thích và chính sách cipher suite hiện hành.
+Note that in some JSSE implementations, “disabled algorithms” still appear in the **supported** list yet cannot be negotiated during handshakes per policy. Therefore, **never take a `supported` list and enable everything in it**. For new applications, prefer TLS 1.3 when both peers support it; use TLS 1.2 only when required for compatibility and paired with current cipher-suite policies.
 
-Để xác định hoạt động thật, cần kiểm tra ở **nơi tạo kết nối**:
+To verify real behavior, inspect at the **connection point**:
 
-1. Client/server đang dùng `SSLContext`, trust manager, key manager nào?
-2. Trên socket/engine thực, `getEnabledProtocols()` và `getEnabledCipherSuites()` là gì?
-3. Khi handshake thành công, `SSLSession.getProtocol()` và `getCipherSuite()` báo giá trị nào?
-4. Chuỗi chứng thư có được kiểm tra hợp lệ không? Client có bật xác minh hostname (HTTPS endpoint identification) không?
-5. Chính sách `jdk.tls.disabledAlgorithms` và `jdk.certpath.disabledAlgorithms` có ngăn lựa chọn không được phép hay không?
+1. Which `SSLContext`, trust manager, and key manager are the client/server using?
+2. On the live socket/engine, what do `getEnabledProtocols()` and `getEnabledCipherSuites()` return?
+3. After handshake completion, what do `SSLSession.getProtocol()` and `getCipherSuite()` report?
+4. Is the certificate chain validated properly? Does the client enable hostname verification (HTTPS endpoint identification)?
+5. Do `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms` block disallowed choices as expected?
 
-**Không bỏ kiểm tra hostname hoặc trust chain để làm cho kiểm thử “PASS”.** `SSLContext.getInstance("TLS")` không tự chứng minh ứng dụng thực tế kiểm tra danh tính máy chủ đúng cách; thư viện HTTP/connector và cấu hình endpoint phải được đánh giá trong từng luồng.
+**Never disable hostname or trust-chain verification to make tests “PASS”.** `SSLContext.getInstance("TLS")` does not by itself prove an application checks server identity properly; HTTP libraries/connectors and endpoint configs must be audited per flow.
 
-Không gửi dữ liệu nhạy cảm hay khóa riêng ra log khi làm kiểm toán TLS. Những thông tin như protocol, cipher suite, issuer fingerprint và lý do handshake thất bại thường đủ hữu ích để phân tích.
+Never log sensitive data or private keys during TLS audits. Protocol, cipher suite, issuer fingerprint, and handshake failure reasons are usually sufficient for analysis.
 
-## 7. Mỗi mục đích có tiêu chí lựa chọn thuật toán riêng
+## 7. Each Purpose Has Its Own Algorithm Selection Criteria
 
-“Thuật toán mạnh” không phải một tùy chọn dùng được cho mọi mục đích. Lựa chọn điển hình được kiểm chứng theo nhu cầu:
+A “strong algorithm” is not one-size-fits-all. Typical vetted directions by purpose:
 
-| Nhu cầu | Ví dụ hướng tiếp cận hiện hành | Phải xác minh |
+| Need | Current Approach Example | Must Verify |
 | --- | --- | --- |
-| Bảo mật dữ liệu khi lưu/truyền ở cấp ứng dụng | AES-GCM có xác thực | Mode, kích thước khóa, nonce duy nhất theo khóa, tag, quản lý khóa |
-| Bảo mật dữ liệu khi truyền qua mạng | TLS 1.3 hoặc TLS 1.2 với bộ mã được phê duyệt | Phiên bản thương lượng thật, cipher suite, chứng thư/hostname |
-| Kiểm tra tính toàn vẹn có khóa | HMAC với SHA-256 hoặc họ SHA-2 phù hợp | Khóa bí mật, cách tạo/xoay khóa, xác minh MAC đúng cách |
-| Hash dữ liệu không bí mật | SHA-256 hoặc SHA-3 theo yêu cầu | Không nhầm hash với mã xác thực hoặc hash mật khẩu |
-| Chữ ký số | Ed25519 hoặc thuật toán chữ ký hiện hành đã được chính sách chấp thuận | Loại khóa, provider hỗ trợ, xác thực public key, hệ sinh thái tương thích |
-| Sinh số ngẫu nhiên cho mật mã | `SecureRandom` / DRBG đã được kiểm chứng | Provider, entropy, yêu cầu tính dự đoán, lỗi khởi tạo |
-| Dẫn xuất khóa từ mật khẩu | KDF chuyên dụng được tổ chức phê duyệt | Salt, work factor có hiệu chỉnh, quản lý bí mật và thư viện phù hợp |
+| Protecting data at rest/in transit at the application layer | Authenticated AES-GCM | Mode, key size, unique nonce per key, tag, key management |
+| Protecting data in transit over networks | TLS 1.3 or TLS 1.2 with approved suites | Actual negotiated version, cipher suite, certificates/hostname |
+| Keyed integrity verification | HMAC with SHA-256 or appropriate SHA-2 family | Secret key, generation/rotation, proper MAC verification |
+| Non-secret data hashing | SHA-256 or SHA-3 as required | Do not confuse hashes with MACs or password hashing |
+| Digital signatures | Ed25519 or policy-approved current signature algorithms | Key type, provider support, public-key trust, ecosystem compatibility |
+| Cryptographic random generation | Vetted `SecureRandom` / DRBG | Provider, entropy, predictability requirements, initialization errors |
+| Deriving keys from passwords | Organization-approved dedicated KDF | Salt, tuned work factor, secret handling, vetted library |
 
-Đặc biệt, **không băm mật khẩu trực tiếp bằng `MessageDigest.getInstance("SHA-256")` rồi lưu hash**. Hash nhanh phù hợp nhiều mục đích khác, nhưng lưu mật khẩu cần một password hashing/KDF thích hợp, salt riêng và tham số công việc được hiệu chỉnh. JDK có các API PBE/PBKDF2; chọn cấu hình theo tiêu chuẩn bảo mật và hệ thống xác thực đang dùng, thay vì chép một iteration count không có cơ sở.
+Specifically, **never hash passwords directly with `MessageDigest.getInstance("SHA-256")` and store the result**. Fast hashes serve other purposes, whereas password storage requires an appropriate password-hashing/KDF scheme, unique salt, and tuned work factor. The JDK provides PBE/PBKDF2 APIs; choose settings according to security standards and your authentication system rather than copying an arbitrary iteration count.
 
-Việc provider hỗ trợ một thuật toán **không đồng nghĩa** tổ chức đã phê duyệt thuật toán đó. Nếu có yêu cầu FIPS, KMS, HSM hoặc chứng nhận chuyên ngành, phải đánh giá module và cấu hình thực tế, không suy ra từ tên provider.
+Provider support for an algorithm **does not imply** organizational approval. Where FIPS, KMS, HSM, or industry compliance applies, evaluate the actual module and configuration rather than assuming from provider names.
 
-## 8. Lập hồ sơ quyết định mật mã thay vì lưu “mặc định đẹp”
+## 8. Document Cryptographic Decisions Instead of Keeping “Pretty Defaults”
 
-Với từng chức năng dùng mật mã, nên lưu **quyết định cụ thể, có thể kiểm tra**, chẳng hạn:
+For each cryptographic feature, record **concrete, auditable decisions**, such as:
 
-| Trường thông tin | Ví dụ nội dung cần ghi |
+| Field | Example Content |
 | --- | --- |
-| Tác vụ | Mã hóa trường dữ liệu cá nhân trong database |
+| Purpose | Encrypt PII fields in the database |
 | Transformation | `AES/GCM/NoPadding` |
-| Key length | 128 hoặc 256 bit, theo tiêu chuẩn được phê duyệt |
-| Quản lý khóa | KMS/HSM hoặc kho khóa được quản trị |
-| Nonce/tag | Quy tắc sinh nonce không lặp theo key; tag 128 bit |
-| Provider thực thi | Lấy từ runtime được triển khai, không giả định tên |
-| Chứng cứ | Chạy self-test, tamper test và kiểm tra giải mã trên artifact thật |
-| Phiên bản môi trường | JDK distribution, build, runtime image/container |
-| Người duyệt và thời điểm rà soát | Gắn với release, nâng cấp JDK hoặc thay đổi yêu cầu bảo mật |
+| Key length | 128 or 256 bits, per approved standard |
+| Key management | KMS/HSM or controlled keystore |
+| Nonce/tag | Non-repeating nonce rule per key; 128-bit tag |
+| Execution provider | Observed from deployed runtime, never assumed by name |
+| Evidence | Self-test, tamper test, and decryption check on real artifacts |
+| Environment version | JDK distribution, build, runtime image/container |
+| Reviewer and review date | Tied to releases, JDK upgrades, or security requirement changes |
 
-Trong hồ sơ, có thể ghi **yêu cầu bắt buộc** (ví dụ “phải có AES/GCM/NoPadding”) và **kết quả quan sát** (ví dụ “đang dùng provider A trên runtime B”) ở hai trường khác nhau. Khi nâng cấp hệ thống, giá trị quan sát được có thể đổi, còn yêu cầu phải được đánh giá lại một cách có chủ đích.
+In documentation, separate **mandatory requirements** (e.g., “must use AES/GCM/NoPadding”) from **observed facts** (e.g., “currently running on provider A in runtime B”). Across upgrades, observed values may change while requirements must be intentionally re-evaluated.
 
-## 9. Quy trình kiểm tra trong dự án thật
+## 9. Verification Workflow in Real Projects
 
-### Bước 1 — Xác định runtime đang triển khai
+### Step 1 — Identify the Deployed Runtime
 
-Trên máy/container chạy đúng artifact:
+On the machine/container running the real artifact:
 
 ```sh
 java -version
 ```
 
-Kiểm tra thêm `JAVA_HOME`, đường dẫn executable thực, tên JDK distribution và JDK build trong pipeline. Đừng kiểm thử bản JDK của IDE rồi suy ra container production đang dùng phiên bản tương tự.
+Also verify `JAVA_HOME`, the actual executable path, JDK distribution, and JDK build in the pipeline. Never test against your IDE's JDK and assume production containers run the exact same build.
 
-### Bước 2 — Lấy snapshot các thuộc tính và provider
+### Step 2 — Capture a Snapshot of Properties and Providers
 
-Chạy `CryptoConfigAudit` của mục 4 trong môi trường tương đương production. Ghi lại hash/tên phiên bản của runtime, thứ tự provider, các giới hạn có liên quan và implementation thực thi. Snapshot này là **chứng cứ quan sát**, không phải template để ghi đè mặc định của mọi máy.
+Run `CryptoConfigAudit` from Section 4 in a production-equivalent environment. Record runtime version/build, provider order, relevant restrictions, and resolved implementations. This snapshot is **observational evidence**, not a template to overwrite defaults across machines.
 
-### Bước 3 — Đối chiếu với yêu cầu nghiệp vụ
+### Step 3 — Cross-Check Against Business Requirements
 
-Với từng chỗ dùng `Cipher`, `Mac`, `Signature`, `MessageDigest`, `SecureRandom`, TLS hoặc `KeyStore`, liệt kê thuật toán yêu cầu, tham số, key size, provider được chọn và cách quản lý khóa. Phân biệt mục đích hash dữ liệu, hash mật khẩu, chữ ký số và xác thực thông điệp.
+For every use of `Cipher`, `Mac`, `Signature`, `MessageDigest`, `SecureRandom`, TLS, or `KeyStore`, inventory the requested algorithm, parameters, key size, selected provider, and key management. Separate data hashing, password hashing, digital signing, and message authentication.
 
-### Bước 4 — Kiểm thử khả năng thực thi
+### Step 4 — Test Runtime Execution
 
-Dùng `getInstance` cho các thuật toán/transformation bắt buộc và tạo một thử nghiệm hành vi. Ví dụ `CryptoSelfTest` giúp chứng minh AES-GCM mã hóa/giải mã và phát hiện sửa dữ liệu trong runtime hiện tại.
+Call `getInstance` for mandatory algorithms/transformations and run behavioral checks. `CryptoSelfTest`, for example, proves AES-GCM encrypts/decrypts and detects tampering in the active runtime.
 
-Riêng TLS phải có kiểm thử tích hợp đến **endpoint được kiểm soát** và đọc protocol/cipher suite đã thương lượng; chỉ nhìn thông tin `SSLContext` là chưa đủ.
+For TLS specifically, run integration tests against a **controlled endpoint** and inspect negotiated protocol/cipher suite; reading `SSLContext` alone is insufficient.
 
-### Bước 5 — Đánh giá ngoại lệ và các trường hợp lỗi
+### Step 5 — Evaluate Exceptions and Failure Cases
 
-Kế hoạch kiểm thử nên có:
+Your test plan should verify:
 
-- Provider hoặc transformation bắt buộc không tồn tại: ứng dụng báo lỗi khởi động/cấu hình rõ ràng, không âm thầm chọn một thuật toán khác.
-- Độ dài khóa không được chấp nhận: dừng có thông báo phù hợp, không tự giảm độ dài khóa.
-- Payload mã hóa bị thay đổi, sai tag hoặc sai khóa: giải mã thất bại; không sử dụng dữ liệu chưa được xác thực.
-- Server dùng protocol/cipher suite bị cấm hoặc chứng thư không hợp lệ: TLS handshake thất bại đúng chính sách.
-- Sau cập nhật JDK, có thay đổi security properties hoặc provider: thực hiện kiểm thử hồi quy, phân tích các thay đổi trước khi phát hành.
+- Missing mandatory provider or transformation: startup/configuration fails clearly without silently picking another algorithm.
+- Unacceptable key length: aborts with an appropriate error rather than silently shrinking the key.
+- Altered ciphertext, wrong tag, or wrong key: decryption fails; unauthenticated data is never used.
+- Peer uses disallowed protocol/cipher suite or invalid certificate: TLS handshake fails per policy.
+- After JDK upgrades or security-property/provider changes: run regression tests and analyze changes before releasing.
 
-### Bước 6 — Quản lý và cập nhật có kiểm soát
+### Step 6 — Manage and Update Under Control
 
-So sánh snapshot giữa các runtime và bản phát hành; tham khảo security release notes của JDK đang dùng. Nếu một kết nối hỏng sau cập nhật, cần tìm nguyên nhân thực (chứng thư, thuật toán, khóa, TLS phiên bản, truststore, handshake), không vội nới lỏng `jdk.*.disabledAlgorithms` để làm ứng dụng chạy trở lại.
+Compare snapshots across runtimes and releases; review JDK security release notes. If a connection breaks after an upgrade, diagnose the root cause (certificate, algorithm, key, TLS version, truststore, handshake) rather than hastily relaxing `jdk.*.disabledAlgorithms` to get the app running again.
 
-Các thay đổi bảo mật phải được review, chạy kiểm thử tương thích có giới hạn và có kế hoạch loại bỏ các phụ thuộc không đáp ứng chính sách. Tránh việc “sửa tạm” bằng tắt xác thực chứng thư/hostname hoặc thay thuật toán mà không đánh giá hệ quả.
+Security changes must be reviewed, bounded by compatibility tests, and paired with plans to retire non-compliant dependencies. Avoid “quick fixes” that disable certificate/hostname checks or swap algorithms without impact assessment.
 
-## 10. Lỗi hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-| Hiểu nhầm | Điều đúng cần nhớ |
+| Misconception | What to Remember |
 | --- | --- |
-| “Code gọi `Cipher.getInstance("AES")` chạy được nên cấu hình an toàn.” | Chưa rõ mode/padding; phải chỉ định đầy đủ transformation và tham số thích hợp. |
-| “`Security.getAlgorithms(...)` liệt kê thuật toán, vậy mọi thuật toán đều được phê duyệt.” | Danh sách thể hiện provider đăng ký service; chính sách cho từng mục đích có thể chặn hoặc không cho dùng. |
-| “`getSupportedSSLParameters()` là các protocol được phép triển khai.” | `supported` khác `enabled`, khác `được phép theo chính sách` và khác `đã thương lượng`. |
-| “`Cipher.getMaxAllowedKeyLength("AES")` lớn thì AES nhận khóa dài tùy ý.” | Đó là giới hạn chính sách; provider/thuật toán vẫn yêu cầu key length hợp lệ. |
-| “Dùng SHA-256 cho mọi trường hợp có chữ ‘hash’.” | Hash thông thường, MAC, chữ ký và lưu mật khẩu có yêu cầu khác nhau. |
-| “Cấu hình JDK ở máy phát triển là mặc định production.” | Cần đo trên đúng runtime image, JDK build, provider và app config đã triển khai. |
-| “Nới `jdk.tls.disabledAlgorithms` là cách sửa TLS nhanh.” | Có thể tái cho phép điều không phù hợp; phải sửa tương thích và kiểm tra nguyên nhân. |
-| “Chỉ cần một test AES-GCM là đủ cho an toàn toàn hệ thống.” | Cần quản lý khóa/nonce, kiểm thử lỗi, TLS, chứng thư và vận hành thực tế. |
+| “`Cipher.getInstance("AES")` runs, so it's secure.” | Mode/padding are unspecified; specify the full transformation and proper parameters. |
+| “`Security.getAlgorithms(...)` lists an algorithm, so it's approved.” | The list shows provider service registrations; per-purpose policies may block or forbid usage. |
+| “`getSupportedSSLParameters()` lists protocols allowed in deployment.” | `supported` differs from `enabled`, `policy-allowed`, and `negotiated`. |
+| “Large `Cipher.getMaxAllowedKeyLength("AES")` means AES takes arbitrary key sizes.” | That is a policy limit; providers/algorithms still require valid key lengths. |
+| “Use SHA-256 for everything involving ‘hash’.” | General hashing, MACs, signatures, and password storage have distinct requirements. |
+| “My dev JDK config matches production defaults.” | Measure on the exact deployed runtime image, JDK build, providers, and app config. |
+| “Loosening `jdk.tls.disabledAlgorithms` is a quick TLS fix.” | It can re-enable unsafe primitives; fix compatibility and investigate the cause instead. |
+| “One AES-GCM test guarantees whole-system security.” | You still need key/nonce management, failure testing, TLS, certificates, and sound operations. |
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-Release Checklist
 
-- [ ] Ghi nhận JDK vendor, version/build và artifact/runtime image thực.
-- [ ] Xác minh thứ tự provider, các thuật toán bắt buộc và transformation đầy đủ.
-- [ ] Đọc `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `jdk.jar.disabledAlgorithms` từ runtime.
-- [ ] Kiểm tra key size theo chính sách **và** khả năng thực thi của provider.
-- [ ] Chạy thử mã hóa có xác thực, giải mã và từ chối dữ liệu bị sửa.
-- [ ] Kiểm tra TLS enabled và handshake negotiated, trust chain và hostname trên endpoint kiểm thử.
-- [ ] Ghi quyết định mật mã, yêu cầu bảo mật, snapshot triển khai và chủ sở hữu.
-- [ ] Tự động kiểm tra lại sau khi nâng cấp JDK, thay provider hoặc thay cấu hình bảo mật.
+- [ ] Recorded JDK vendor, version/build, and actual runtime artifact/image.
+- [ ] Verified provider order, required algorithms, and full transformations.
+- [ ] Read `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, and `jdk.jar.disabledAlgorithms` from the runtime.
+- [ ] Verified key sizes against both policy **and** provider execution support.
+- [ ] Tested authenticated encryption, decryption, and rejection of tampered data.
+- [ ] Verified TLS enabled/negotiated parameters, trust chains, and hostname checks on a test endpoint.
+- [ ] Documented cryptographic decisions, security requirements, deployment snapshots, and owners.
+- [ ] Automated re-verification after JDK upgrades, provider changes, or security config updates.
 
-## Nguồn chính thức để tự đối chiếu với JDK đang dùng
+## Official Sources to Cross-Check Against Your JDK
 
 - [Java SE Security Developer's Guide — JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html)
 - [Java SE 25 — The Security Properties File](https://docs.oracle.com/en/java/javase/25/security/security-properties-file.html)
@@ -449,4 +449,4 @@ Các thay đổi bảo mật phải được review, chạy kiểm thử tương
 - [Java SE 25 — `java.security.Security` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Security.html)
 - [Java SE 25 — `javax.crypto.Cipher` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html)
 
-Khi sử dụng bản JDK khác, xem **tài liệu và release notes đúng phiên bản runtime** để xác nhận các giá trị/giới hạn hiện hành. Không coi một danh sách mặc định lấy từ tài liệu của bản phát hành khác là cấu hình bắt buộc.
+When using a different JDK release, consult **the documentation and release notes for your exact runtime version** to confirm current values and limits. Never treat a default list taken from another release's documentation as a universal baseline.

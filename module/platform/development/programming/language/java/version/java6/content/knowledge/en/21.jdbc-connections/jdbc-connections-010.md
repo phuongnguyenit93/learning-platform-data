@@ -1,34 +1,34 @@
-# Connection pool, proxy và phân biệt kết nối logic với kết nối vật lý trong JDBC
+# Connection Pools, Proxies, and Distinguishing Logical vs. Physical Connections in JDBC
 
-Trong JDBC, cùng interface `java.sql.Connection` có thể đại diện cho một **kết nối trực tiếp** do JDBC driver tạo hoặc một **handle logic** mà **connection pool** cho ứng dụng mượn tạm thời. Đối với pool, lời gọi `Connection.close()` trên handle thường **trả quyền sử dụng kết nối về pool**, không ngắt ngay database session/socket ở tầng vật lý.
+In JDBC, the same `java.sql.Connection` interface can represent either a **direct connection** created by a JDBC driver or a **logical handle** temporarily lent to the application by a **connection pool**. With a pool, calling `Connection.close()` on the handle typically **returns connection ownership back to the pool**, rather than immediately tearing down the database session/socket at the physical layer.
 
-Pool thường sử dụng một **proxy/wrapper** thực thi `Connection`: wrapper nhận `close()`, kiểm tra lượt mượn còn hiệu lực, chuyển tiếp các lời gọi JDBC được cho phép và phối hợp với pool để reset session state. Vì vậy, hai `Connection` Java objects khác nhau **có thể dùng lại cùng một physical database connection ở hai thời điểm khác nhau**.
+A pool usually uses a **proxy/wrapper** implementing `Connection`: the wrapper intercepts `close()`, tracks whether the borrow is still valid, forwards allowed JDBC calls, and coordinates with the pool to reset session state. Thus, two distinct Java `Connection` objects **can reuse the exact same physical database connection at different times**.
 
-Đây là kiến thức còn áp dụng cho **Java 17+ và JDK hiện hành**, dựa trên `java.sql.Connection`, `javax.sql.DataSource`, `javax.sql.ConnectionPoolDataSource`, `javax.sql.PooledConnection` và `ConnectionEventListener`. Bài học có ví dụ Java 17+ độc lập được kiểm chứng trên JDK 24 để nhìn rõ logical/physical lifecycle mà **không cần cài đặt database**. Ví dụ sử dụng simulated physical resource, vì vậy **không phải một pool dùng được trong production**.
+This knowledge still applies to **Java 17+ and current JDKs**, based on `java.sql.Connection`, `javax.sql.DataSource`, `javax.sql.ConnectionPoolDataSource`, `javax.sql.PooledConnection`, and `ConnectionEventListener`. The lesson includes a standalone Java 17+ example verified on JDK 24 to observe logical/physical lifecycles **without installing a database**. The example uses a simulated physical resource, so **it is not a production-usable pool**.
 
-## 1. Bạn sẽ học được gì?
+## 1. What Will You Learn?
 
-- Phân biệt **physical connection**, **logical connection/lease**, **wrapper/proxy**, **pool manager** và **DataSource**.
-- Giải thích vì sao `close()` trên logical handle không luôn đóng physical connection; khi nào pool thực sự đóng physical.
-- Hiểu `PooledConnection.getConnection()` khác `PooledConnection.close()` thế nào và cách pool nhận events.
-- Dùng `try-with-resources` đúng cách, tránh leak slots và sử dụng lại một handle đã bị đóng.
-- Hiểu tại sao cần rollback/reset `autoCommit`, isolation, schema và session state trước khi tái sử dụng.
-- Nhận diện pool exhaustion, borrow timeout, query timeout, network failure, dead connections và leak detection.
-- Biết cấu hình pool và quan sát các chỉ số active/idle/waiting/lifetime ở mức hợp lý.
-- Chạy chương trình mock một-slot với hai lượt borrow, chỉ tạo một physical, và kiểm chứng 14 dòng output.
-- Biết giới hạn của proxy, `unwrap`, các transaction managers và những vấn đề liên quan tới multi-tenancy.
+- Distinguish **physical connections**, **logical connections/leases**, **wrappers/proxies**, **pool managers**, and **`DataSource`**.
+- Explain why `close()` on a logical handle does not always close the physical connection, and when a pool actually closes a physical one.
+- Understand how `PooledConnection.getConnection()` differs from `PooledConnection.close()` and how pools receive events.
+- Use `try-with-resources` properly, avoiding slot leaks and reuse of a closed handle.
+- Understand why `autoCommit`, isolation, schema, and session state must be rolled back/reset before reuse.
+- Identify pool exhaustion, borrow timeouts, query timeouts, network failures, dead connections, and leak detection.
+- Configure pools and observe active/idle/waiting/lifetime metrics sensibly.
+- Run a single-slot mock program with two borrows creating only one physical connection, and verify 14 lines of output.
+- Know the limits of proxies, `unwrap`, transaction managers, and multi-tenancy concerns.
 
-## 2. Bản chất của physical và logical connection
+## 2. Nature of Physical and Logical Connections
 
-| Đối tượng/khái niệm | Phạm vi sống | Điều gì xảy ra khi kết thúc? |
+| Object / concept | Lifetime scope | What happens when it ends? |
 | --- | --- | --- |
-| **Physical DB connection** | Phiên kết nối thực, có thể gồm socket, TLS, authentication, server-side session và transaction state. | Pool/driver đóng khi shutdown, eviction, fatal error hoặc chính sách lifecycle yêu cầu. |
-| **Logical `Connection`** | Một **lượt mượn** của operation/request. | `Connection.close()` làm handle mất hiệu lực và thường trả slot về pool. |
-| **Connection pool** | Vòng đời ứng dụng hoặc thành phần quản lý database resources. | Quản lý số physical, cấp/thu hồi handles, validation, reset, eviction và shutdown. |
-| **Proxy/wrapper** | Thường gắn với lượt mượn. | Chặn các method như `close` và chuyển tiếp method khác đến driver/physical. |
-| **`DataSource`** | Factory được ứng dụng nắm giữ/inject. | Implementation có thể là basic hoặc pooling; interface không tự bảo đảm pool. |
+| **Physical DB connection** | Real connection session, potentially including socket, TLS, authentication, server-side session, and transaction state. | Closed by pool/driver on shutdown, eviction, fatal error, or as required by lifecycle policy. |
+| **Logical `Connection`** | One **borrow** by an operation/request. | `Connection.close()` invalidates the handle and usually returns the slot to the pool. |
+| **Connection pool** | Application lifetime or database resource manager component. | Manages physical count, issues/reclaims handles, validation, reset, eviction, and shutdown. |
+| **Proxy/wrapper** | Usually tied to a single borrow. | Intercepts methods like `close` and forwards other methods to driver/physical. |
+| **`DataSource`** | Factory held/injected by the application. | Implementation may be basic or pooling; the interface does not guarantee a pool itself. |
 
-Một sơ đồ hai yêu cầu theo thời gian:
+A timeline diagram of two requests:
 
 ```text
 Request A                    Connection pool                 Database
@@ -49,71 +49,71 @@ Request B                    Connection pool                    |
 App shutdown ---------------------->+-- close physical #1 ------>|
 ```
 
-`A` và `B` có thể là **hai Java objects khác nhau** nhưng cùng truy cập physical #1 ở những khoảng thời gian không chồng lấn. Không có yêu cầu API phải cấp một physical cố định cho mọi request: pool có thể chọn, tạo, loại bỏ hoặc thay physical theo health và policy.
+`A` and `B` can be **two different Java objects** accessing physical #1 during non-overlapping intervals. No API requires issuing a fixed physical connection for every request: the pool can pick, create, discard, or replace physical connections based on health and policy.
 
-**Không đồng nhất identity của wrapper với identity của DB session.** `connectionA == connectionB`, tên class của connection proxy, hoặc `System.identityHashCode` không phải chỉ số physical database sessions đáng tin. Dùng driver/pool instrumentation nếu cần đo physical.
+**Do not equate wrapper identity with DB session identity.** `connectionA == connectionB`, the proxy class name, or `System.identityHashCode` are not reliable indicators of physical database sessions. Use driver/pool instrumentation when measuring physical connections.
 
-## 3. Vì sao cần connection pooling?
+## 3. Why Do We Need Connection Pooling?
 
-Một kết nối thật có thể tiêu tốn DNS, TCP/TLS handshake, authentication, session initialization, DB locks/state và resources trên server. Nếu ứng dụng mở/đóng physical connection cho mọi HTTP request, chi phí tạo connection và tải trên DBMS có thể lớn.
+A real connection can incur DNS, TCP/TLS handshakes, authentication, session initialization, DB locks/state, and server resources. Opening and closing a physical connection for every HTTP request can impose heavy connection-creation cost and DBMS load.
 
-Pool cho phép **reuse** những physical connections lành mạnh. Tuy nhiên:
+A pool enables **reusing** healthy physical connections. However:
 
-1. Pool không tạo ra vô hạn capacity: số physical bị giới hạn bởi cấu hình và sức chứa DB server.
-2. Pool không loại bỏ network/SQL latency, lock contention hoặc transaction failures.
-3. Một physical đang được mượn thường không được dùng cho hai borrowers độc lập đồng thời theo kiểu thiếu đồng bộ.
-4. Pool phải phát hiện connection bị hỏng, tránh tái cấp tài nguyên không còn sử dụng được.
-5. Pool phải kiểm soát rò tài nguyên và state rò từ borrower trước sang borrower sau.
+1. A pool does not create infinite capacity: physical count is bounded by configuration and DB server capacity.
+2. A pool does not eliminate network/SQL latency, lock contention, or transaction failures.
+3. A borrowed physical connection is generally not used concurrently by two independent borrowers without synchronization.
+4. The pool must detect broken connections, avoiding re-issuing unusable resources.
+5. The pool must guard against resource leaks and state leaking from one borrower to the next.
 
-**Connection pooling là tối ưu hóa và quản lý vòng đời**, không phải bảo đảm mọi truy vấn được chạy nhanh hơn hoặc không còn lỗi kết nối.
+**Connection pooling is an optimization and lifecycle management mechanism**, not a guarantee that every query runs faster or that connection errors disappear.
 
-### 3.1. DataSource không đồng nghĩa pool
+### 3.1. DataSource Does Not Mean Pool
 
-`javax.sql.DataSource` là factory cho connections, được Java SE API xem là phương thức lấy connection phù hợp hơn `DriverManager` trong ứng dụng. Tài liệu mô tả các implementation dạng **basic**, **connection-pooling** và **distributed-transaction**.
+`javax.sql.DataSource` is a factory for connections, considered by the Java SE API to be preferable over `DriverManager` in applications. Documentation describes **basic**, **connection-pooling**, and **distributed-transaction** implementations.
 
 ```java
-// Mảnh code trong một method, với DataSource đã được inject:
+// Snippet inside a method, with DataSource already injected:
 try (Connection c = dataSource.getConnection()) {
-    // Sử dụng Connection và đóng khi xong.
+    // Use Connection and close when finished.
 }
 ```
 
-Cú pháp không đổi giữa basic và pooling DataSource. Với basic implementation, `close()` có thể đóng tài nguyên vật lý thật; với pooled implementation, thường trả một logical handle. Việc dùng interface `DataSource` **không khiến JDBC tự có pool**.
+The syntax is identical between basic and pooling `DataSource`s. With a basic implementation, `close()` may close the real physical resource; with a pooled implementation, it typically returns a logical handle. Using the `DataSource` interface **does not give JDBC a pool automatically**.
 
-## 4. Connection.close trên hai loại connection
+## 4. `Connection.close` on Both Types of Connections
 
-`Connection` kế thừa `AutoCloseable` và `java.sql.Wrapper`. Ứng dụng nên dùng:
+`Connection` extends `AutoCloseable` and `java.sql.Wrapper`. Applications should use:
 
 ```java
-// Mảnh code cần import java.sql.Connection và javax.sql.DataSource:
+// Snippet needing imports java.sql.Connection and javax.sql.DataSource:
 try (Connection c = dataSource.getConnection()) {
-    // Thực hiện công việc JDBC trong phạm vi lượt mượn.
+    // Perform JDBC work within the borrow scope.
 }
 ```
 
-Sau khi rời khối, Java gọi `c.close()` ngay cả khi body ném exception.
+Upon leaving the block, Java calls `c.close()` even if the body throws an exception.
 
-**Khi không pooled:** driver có thể đóng tài nguyên kết nối thực và giải phóng server session tương ứng.
+**When unpooled:** the driver can close the real connection resource and release the corresponding server session.
 
-**Khi pooled:** proxy thường được đánh dấu closed, pool nhận lại slot, reset state và giữ physical nếu lành mạnh; nếu physical không thể dùng, pool đóng/thay thế nó.
+**When pooled:** the proxy is usually marked closed, the pool reclaims the slot, resets state, and retains the physical connection if healthy; if the physical connection is unusable, the pool closes/replaces it.
 
-**Khi pool shutdown/eviction:** tầng quản lý đóng physical theo hợp đồng của implementation; không phải ứng dụng business gọi `PooledConnection.close()` trực tiếp.
+**On pool shutdown/eviction:** the management layer closes physical connections per implementation contract; business applications do not call `PooledConnection.close()` directly.
 
-### 4.1. Vì sao không được “bỏ close để tiết kiệm connection”?
+### 4.1. Why Must You Not "Skip Close to Save Connections"?
 
-Nếu không gọi `close()` cho logical handle, pool vẫn thấy slot đang **borrowed**, dù request không còn cần. Nhiều requests như vậy làm toàn pool cạn slot, khiến requests mới chờ hoặc timeout.
+If you omit `close()` on a logical handle, the pool still considers the slot **borrowed**, even when the request no longer needs it. Many such requests exhaust all pool slots, forcing new requests to wait or time out.
 
-Ngược lại, `try-with-resources` trả slot đúng thời điểm, **không làm mất lợi ích reuse physical**. Không cần tự gọi `System.gc()` hoặc trông chờ finalizer trả tài nguyên; garbage collection không phải cơ chế connection lifecycle đáng tin.
+Conversely, `try-with-resources` returns the slot promptly **without losing physical reuse benefits**. Never call `System.gc()` or rely on finalizers to reclaim resources; garbage collection is not a reliable connection lifecycle mechanism.
 
-Nếu cả body và `close()` ném exception, semantics của Java try-with-resources giữ lỗi primary và gắn lỗi đóng vào `getSuppressed()`. Log nguyên exception tree ở boundary thích hợp để điều tra.
+If both the body and `close()` throw exceptions, Java `try-with-resources` semantics preserve the primary error and attach the close failure via `getSuppressed()`. Log the full exception tree at an appropriate boundary for investigation.
 
-## 5. JDBC standard pooling APIs phía hạ tầng
+## 5. Standard Infrastructure JDBC Pooling APIs
 
-Các interface trong package `javax.sql` **vẫn thuộc Java SE, module `java.sql`**. Tên `javax.sql` này không phải một API JDBC đã bị loại bỏ; ứng dụng Java hiện hành vẫn dùng chúng.
+Interfaces in package `javax.sql` **still belong to Java SE, module `java.sql`**. This `javax.sql` name is not a removed JDBC API; current Java applications continue using it.
 
-### 5.1. `ConnectionPoolDataSource` tạo physical PooledConnection
+### 5.1. `ConnectionPoolDataSource` Creates Physical PooledConnections
 
-`javax.sql.ConnectionPoolDataSource` là **factory của `PooledConnection`**. Nó có các method:
+`javax.sql.ConnectionPoolDataSource` is a **factory for `PooledConnection`**. It defines methods:
 
 ```java
 PooledConnection getPooledConnection() throws SQLException;
@@ -121,92 +121,92 @@ PooledConnection getPooledConnection(String user, String password)
         throws SQLException;
 ```
 
-Đây là **chữ ký API minh họa**, không phải source file biên dịch độc lập. `ConnectionPoolDataSource` thường do driver cung cấp để tầng trung gian/pool manager tạo physical. Nó **không tự là một pool hoàn chỉnh**, không tự cung cấp mọi chính sách queue, timeout, eviction và monitoring.
+These are **illustrative API signatures**, not a standalone compilable source file. `ConnectionPoolDataSource` is typically provided by the driver so middleware/pool managers can create physical connections. It is **not itself a complete pool**, and does not provide queuing, timeout, eviction, or monitoring policies by itself.
 
-### 5.2. `PooledConnection` là đối tượng quản lý physical
+### 5.2. `PooledConnection` Manages the Physical Connection
 
-`javax.sql.PooledConnection` đại diện cho physical connection trong mô hình JDBC pooling tiêu chuẩn:
+`javax.sql.PooledConnection` represents a physical connection in the standard JDBC pooling model:
 
 ```java
-// Mảnh code dành cho pool manager, không phải cách application dùng JDBC:
+// Snippet intended for pool managers, not how applications use JDBC:
 Connection logical = pooled.getConnection();
 pooled.close();
 ```
 
-- `PooledConnection.getConnection()` trả một **logical Connection handle** đến physical connection được quản lý.
-- `Connection.close()` trên logical handle được driver/pool dùng để biết lượt mượn đã kết thúc.
-- `PooledConnection.close()` **đóng physical connection**.
-- Pool manager giữ `PooledConnection`, application thông thường chỉ thấy `java.sql.Connection`.
+- `PooledConnection.getConnection()` returns a **logical `Connection` handle** backed by the managed physical connection.
+- `Connection.close()` on the logical handle signals the driver/pool that the borrow has ended.
+- `PooledConnection.close()` **closes the physical connection**.
+- Pool managers hold `PooledConnection`, while applications normally see only `java.sql.Connection`.
 
-Do đó **không được cast `Connection` thành `PooledConnection`** hoặc tự close tầng vật lý trong service code. Chúng là hai abstraction khác nhau.
+Therefore **never cast `Connection` to `PooledConnection`** or close the physical layer yourself in service code. They are two separate abstractions.
 
 ### 5.3. `ConnectionEventListener`
 
-Tầng quản lý pool có thể đăng ký `javax.sql.ConnectionEventListener` qua `PooledConnection.addConnectionEventListener(...)`:
+A pool management layer can register a `javax.sql.ConnectionEventListener` via `PooledConnection.addConnectionEventListener(...)`:
 
-| Callback | Ý nghĩa |
+| Callback | Meaning |
 | --- | --- |
-| `connectionClosed(ConnectionEvent event)` | Application đã close logical Connection; pool biết physical slot có thể được tái sử dụng. |
-| `connectionErrorOccurred(ConnectionEvent event)` | Driver nhận thấy lỗi nghiêm trọng khiến physical không còn thích hợp tái sử dụng. |
+| `connectionClosed(ConnectionEvent event)` | Application closed the logical `Connection`; pool knows the physical slot can be reused. |
+| `connectionErrorOccurred(ConnectionEvent event)` | Driver detected a fatal error making the physical connection unfit for reuse. |
 
-**`connectionClosed` là event của logical handle**, không phải khẳng định socket vừa bị đóng. `connectionErrorOccurred` thường dẫn tới việc pool loại/đóng physical. Một lỗi SQL constraint hoặc syntax bình thường **không nhất thiết** là lỗi fatal của physical connection.
+**`connectionClosed` is a logical handle event**, not an assertion that the TCP socket just closed. `connectionErrorOccurred` usually leads the pool to discard/close the physical connection. Normal SQL constraint or syntax errors **do not necessarily** fatally break the physical connection.
 
-Một số pool hiện đại có implementation wrapper và lifecycle nội bộ riêng, không phơi trực tiếp các đối tượng này cho application. Các interface tiêu chuẩn vẫn hữu ích để hiểu mô hình.
+Some modern pools use their own internal wrapper and lifecycle implementations without exposing these objects directly to applications. The standard interfaces remain useful for understanding the model.
 
-### 5.4. Pooling statement khác pooling connection
+### 5.4. Statement Pooling Differs from Connection Pooling
 
-JDBC cũng định nghĩa `StatementEventListener` / `StatementEvent` cho prepared statement pooling trong những implementation hỗ trợ. Có connection pool **không đồng nghĩa** hệ thống có prepared statement cache. Không tự giả định driver/pool luôn cache statements theo mong muốn của bạn.
+JDBC also defines `StatementEventListener` / `StatementEvent` for prepared statement pooling in supporting implementations. Having a connection pool **does not imply** the system has a prepared statement cache. Do not assume drivers/pools always cache statements as you expect.
 
-## 6. Proxy/Wrapper giữ vai trò gì?
+## 6. What Role Does the Proxy/Wrapper Play?
 
-Một connection pool có thể trao object triển khai `Connection` nhưng xử lý bên trong bằng wrapper/proxy. Nó có thể:
+A connection pool may hand out an object implementing `Connection` backed internally by a wrapper/proxy. It can:
 
-- Chặn `close()` để **return to pool** thay vì đóng physical.
-- Giữ cờ “closed” riêng cho **logical lease**.
-- Chặn method gọi sau close và ném `SQLException`.
-- Chuyển tiếp `prepareStatement`/`commit`/`rollback`/`setAutoCommit` tới connection thật.
-- Theo dõi transaction state, borrow duration và warning/error.
-- Nhận diện fatal connection failures và hỗ trợ pool eviction.
-- Hạn chế những thao tác có thể phá vỡ resource ownership.
+- Intercept `close()` to **return to pool** instead of closing physical.
+- Maintain a separate "closed" flag for the **logical lease**.
+- Reject method calls after close by throwing `SQLException`.
+- Forward `prepareStatement`/`commit`/`rollback`/`setAutoCommit` to the real connection.
+- Track transaction state, borrow duration, and warnings/errors.
+- Detect fatal connection failures and assist pool eviction.
+- Restrict operations that could violate resource ownership.
 
-Proxy có thể được tạo bằng class cụ thể, decorator, bytecode/proxy class hoặc `java.lang.reflect.Proxy`. **Không nên kiểm tra tên class để đoán pool library** vì tên implementation có thể thay đổi qua phiên bản.
+Proxies may be implemented as concrete classes, decorators, generated bytecode/proxy classes, or `java.lang.reflect.Proxy`. **Do not inspect class names to guess the pool library**, as implementation names can change across versions.
 
 ### 6.1. Wrapper APIs
 
-`Connection` kế thừa `java.sql.Wrapper`:
+`Connection` extends `java.sql.Wrapper`:
 
 ```java
 boolean isWrapperFor(Class<?> iface) throws SQLException;
 <T> T unwrap(Class<T> iface) throws SQLException;
 ```
 
-Chúng giúp truy cập interface mà driver/wrapper hỗ trợ, **không hứa** mọi pool sẽ lộ object vật lý hoặc cho phép ứng dụng đóng physical ở bên dưới. Khi sử dụng vendor-specific API qua `unwrap`, tôn trọng thời hạn logical handle và contract của pool.
+They provide access to interfaces supported by the driver/wrapper, **without promising** every pool exposes physical objects or permits closing the underlying physical connection. When using vendor-specific APIs via `unwrap`, respect the logical handle's lifetime and the pool's contract.
 
-### 6.2. Sau close, handle phải xem như không còn hợp lệ
+### 6.2. After Close, the Handle Must Be Considered Invalid
 
-Trong pooling:
+In pooling:
 
 ```text
-logical-A.close()   -> logical-A.isClosed() có thể true
-physical-P          -> vẫn open trong pool
-logical-B           -> handle mới dùng lại physical-P
+logical-A.close()   -> logical-A.isClosed() may be true
+physical-P          -> remains open in the pool
+logical-B           -> new handle reusing physical-P
 ```
 
-Không đưa `logical-A` vào một async task sau khi nó đã được trả. Java reference còn sống **không kéo dài lease**. Một connection proxy đã closed không trở nên hợp lệ trở lại chỉ vì pool có physical idle.
+Do not pass `logical-A` into an async task after it has been returned. A live Java reference **does not extend the lease**. A closed connection proxy does not become valid again simply because the pool has an idle physical connection.
 
-## 7. Ví dụ Java 17+ đầy đủ, không cần database
+## 7. Complete Java 17+ Example, Without a Database
 
-Để không phụ thuộc DBMS, ta dùng **mock single-slot DataSource**:
+To avoid depending on a DBMS, we use a **mock single-slot `DataSource`**:
 
-- Một object `Physical` tượng trưng cho physical DB session, **không mở socket**.
-- Mỗi `getConnection` cấp một **Java dynamic proxy** cho `Connection`.
-- Chỉ một lượt mượn hoạt động cùng lúc; lượt mượn thứ hai khi slot bận ném `SQLTransientConnectionException`.
-- Logical `close` trả slot và vô hiệu hóa handle.
-- Khi return với `autoCommit=false`, demo **đếm một rollback giả lập** và reset state thành true.
-- Lần borrow sau tạo logical proxy mới nhưng dùng lại một Physical cũ.
-- `pool.close()` đóng physical resource mô phỏng.
+- A `Physical` object represents a physical DB session, **opening no sockets**.
+- Each `getConnection` issues a **Java dynamic proxy** for `Connection`.
+- Only one borrow is active at a time; a second borrow while the slot is busy throws `SQLTransientConnectionException`.
+- Logical `close` returns the slot and invalidates the handle.
+- On return with `autoCommit=false`, the demo **increments a simulated rollback counter** and resets state to true.
+- The next borrow creates a new logical proxy while reusing the same existing `Physical`.
+- `pool.close()` closes the simulated physical resource.
 
-**Đây chỉ là demo giáo dục**, không phải connection pool/driver thật: không có network, SQL, database, transaction thật, validation, wait queue, credentials, leak detection hay transaction isolation. Mọi method không được liệt kê rõ đều ném `SQLFeatureNotSupportedException`. Không dùng class này trong sản phẩm.
+**This is strictly an educational demo**, not a real connection pool/driver: there is no networking, SQL, database, real transactions, validation, wait queues, credentials, leak detection, or transaction isolation. Any method not explicitly listed throws `SQLFeatureNotSupportedException`. Never use this class in production.
 
 ### 7.1. File `LogicalVsPhysicalDemo.java`
 
@@ -402,18 +402,18 @@ public final class LogicalVsPhysicalDemo {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and Run
 
 ```bash
 javac --release 17 -encoding UTF-8 LogicalVsPhysicalDemo.java
 java LogicalVsPhysicalDemo
 ```
 
-Ví dụ sử dụng `switch` expression (hỗ trợ Java 17), `Proxy` của JDK và `try (first)` hợp lệ với biến effectively final. Không cần Maven, Gradle, database hay JDBC driver ngoài.
+The example uses `switch` expressions (Java 17 supported), JDK `Proxy`, and `try (first)` valid for effectively final variables. No Maven, Gradle, database, or external JDBC driver is needed.
 
-### 7.3. Kết quả đã chạy thực tế trên JDK 24
+### 7.3. Actual Verified Output on JDK 24
 
-**Stdout chính xác gồm 14 dòng:**
+**Exact stdout comprising 14 lines:**
 
 ```text
 physical.opens=1
@@ -432,54 +432,54 @@ physical.closesBeforeShutdown=0
 physical.closesAfterShutdown=1
 ```
 
-Giải thích:
+Explanation:
 
-1. `physical.opens=1`: pool chỉ tạo một simulated physical.
-2. `first.autoCommit=true` rồi `first.autoCommitChanged=false`: một borrower sửa state.
-3. `whileBorrowed=No free slot`: pool một slot đang có người giữ; demo cố ý không chờ timeout.
-4. `first.isClosed=true`: sau try-with-resources, logical handle thứ nhất đã mất hiệu lực.
-5. `physical.openAfterReturn=true`: physical vẫn sống cho borrower kế tiếp.
-6. `simulatedRollbacks=1`: demo mô phỏng cleanup transaction; **không hề rollback database thật**.
-7. `staleHandle=Logical handle is closed`: handle cũ bị từ chối sử dụng.
-8. `second.sameHandle=false`: một proxy Java mới được cấp.
-9. `second.autoCommit=true`: state đã được reset.
-10. `physical.opensAfterReuse=1`: physical được tái sử dụng, không tạo instance mới.
-11. `logical.returns=2`: hai lượt borrow đều được trả.
-12. `physical.closesBeforeShutdown=0`: trả logical handle không đóng physical.
-13. `physical.closesAfterShutdown=1`: pool đóng simulated physical khi kết thúc.
+1. `physical.opens=1`: the pool created only one simulated physical.
+2. `first.autoCommit=true` then `first.autoCommitChanged=false`: one borrower modifies state.
+3. `whileBorrowed=No free slot`: single-slot pool is occupied; the demo intentionally does not wait for a timeout.
+4. `first.isClosed=true`: after try-with-resources, the first logical handle is invalidated.
+5. `physical.openAfterReturn=true`: physical stays alive for the next borrower.
+6. `simulatedRollbacks=1`: the demo simulates transaction cleanup; **no real database rollback happened**.
+7. `staleHandle=Logical handle is closed`: the old handle is rejected when reused.
+8. `second.sameHandle=false`: a fresh Java proxy is issued.
+9. `second.autoCommit=true`: state has been reset.
+10. `physical.opensAfterReuse=1`: the physical was reused without creating a new instance.
+11. `logical.returns=2`: both borrows were returned.
+12. `physical.closesBeforeShutdown=0`: returning a logical handle does not close the physical.
+13. `physical.closesAfterShutdown=1`: the pool closes the simulated physical at shutdown.
 
-**Lưu ý:** danh sách bên trên gộp các nhóm output nhưng stdout thực tế có đủ 14 dòng như code fence. Số `physical.opens` không đếm socket; chỉ đếm đối tượng mock để kiểm tra lifecycle. Không dùng mock làm benchmark hay xác nhận hiệu năng database.
+**Note:** the list above groups explanations slightly, while the actual stdout contains all 14 lines shown in the code fence. `physical.opens` does not count sockets; it only counts mock objects to test lifecycle. Never use the mock as a benchmark or validation of database performance.
 
-## 8. Vấn đề lớn nhất khi reuse: transaction và session state
+## 8. The Biggest Issue with Reuse: Transaction and Session State
 
-Một physical connection không chỉ chứa socket; nó còn có session state mà borrower có thể thay đổi. Nếu request A mượn rồi trả và request B nhận lại cùng physical mà state chưa được reset, ứng dụng có thể hoạt động sai hoặc rò dữ liệu.
+A physical connection does not only hold a socket; it also holds session state that borrowers can modify. If request A borrows and returns a connection, and request B receives the same physical connection without state reset, the application can misbehave or leak data.
 
-| State | Cách thay đổi | Rủi ro khi tái sử dụng |
+| State | How it changes | Risk on reuse |
 | --- | --- | --- |
-| `autoCommit` | `setAutoCommit(false)`. | Request sau không tự commit, giữ transaction/locks ngoài ý định. |
-| Active transaction | DML chưa commit/rollback. | Transaction/locks của A ảnh hưởng B. |
-| Isolation level | `setTransactionIsolation(...)`. | B đọc dữ liệu với consistency khác mong đợi. |
-| `readOnly` | `setReadOnly(true)`. | B bất ngờ không thực thi được thao tác ghi. |
-| Catalog/schema | `setCatalog` / `setSchema`. | B đọc/ghi nhầm DB namespace hoặc tenant. |
-| Holdability | `setHoldability`. | ResultSet behavior thay đổi qua commit. |
-| Warnings | `SQLWarning`. | Diagnostics bị lẫn sự kiện borrower trước. |
-| Session variables | SQL `SET ...`, search path, timezone. | B dùng config còn sót lại từ A. |
-| Temp objects/cursors | Temporary tables/cursors. | Resource leak hoặc rò dữ liệu cross-request. |
-| Network timeout/client info | `setNetworkTimeout` / `setClientInfo`. | Latency/metadata khác kỳ vọng. |
+| `autoCommit` | `setAutoCommit(false)`. | Next request does not auto-commit, holding transactions/locks unintentionally. |
+| Active transaction | Uncommitted/unrolled-back DML. | A's transaction/locks affect B. |
+| Isolation level | `setTransactionIsolation(...)`. | B reads data with unexpected consistency guarantees. |
+| `readOnly` | `setReadOnly(true)`. | B unexpectedly fails to run write operations. |
+| Catalog/schema | `setCatalog` / `setSchema`. | B reads/writes the wrong DB namespace or tenant. |
+| Holdability | `setHoldability`. | `ResultSet` behavior changes across commits. |
+| Warnings | `SQLWarning`. | Diagnostics mix events from the previous borrower. |
+| Session variables | SQL `SET ...`, search path, timezone. | B uses leftover settings from A. |
+| Temp objects/cursors | Temporary tables/cursors. | Resource leaks or cross-request data exposure. |
+| Network timeout/client info | `setNetworkTimeout` / `setClientInfo`. | Unexpected latency or metadata. |
 
-**Không có bảo đảm JDBC rằng mọi connection pool đều tự reset tất cả state thay đổi bằng SQL tùy ý.** Nhiều pool theo dõi một số setter chuẩn, nhưng session variables thay qua native SQL có thể không được phát hiện. Cần test chính xác với driver/pool đang triển khai.
+**There is no JDBC guarantee that every connection pool automatically resets all state altered via arbitrary SQL.** Many pools track standard setters, yet session variables mutated through native SQL may go undetected. Test thoroughly with your deployed driver/pool.
 
-### 8.1. Đừng bật autoCommit để thay cho rollback
+### 8.1. Do Not Enable autoCommit Instead of Rolling Back
 
-Theo contract JDBC, `setAutoCommit(true)` có thể **commit transaction đang hoạt động** khi chuyển trạng thái. Vì vậy nếu một request bị lỗi sau khi `setAutoCommit(false)`, đừng chỉ set lại true rồi coi như sạch. Phải **commit hoặc rollback có chủ đích** trước khi trả connection.
+Under the JDBC contract, `setAutoCommit(true)` can **commit an active transaction** upon state transition. Therefore, if a request errors after `setAutoCommit(false)`, do not simply set it back to true and consider it clean. Explicitly **commit or roll back** before returning the connection.
 
-Mảnh code cho ứng dụng tự quản lý transaction (không phải chương trình độc lập):
+Snippet for applications managing transactions manually (not a standalone program):
 
 ```java
 try (Connection c = dataSource.getConnection()) {
     c.setAutoCommit(false);
     try {
-        // Thực thi các PreparedStatement của transaction tại đây.
+        // Execute the transaction's PreparedStatements here.
         c.commit();
     } catch (SQLException | RuntimeException original) {
         try {
@@ -492,88 +492,88 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Cần khai báo `throws SQLException` cho method chứa đoạn này và có `DataSource dataSource` thật. Nếu có transaction manager/framework, để framework quản lý transaction; không tự commit/rollback một connection thuộc transaction đang được điều phối.
+The method containing this snippet must declare `throws SQLException` and have a real `DataSource dataSource`. If a transaction manager/framework is present, let the framework manage transactions; never manually commit/rollback a connection participating in a coordinated transaction.
 
-`try-with-resources` vẫn đóng logical handle kể cả khi transaction code ném lỗi. Việc giữ `original` và `rollbackFailure` giúp chẩn đoán đúng sự cố.
+`try-with-resources` still closes the logical handle even if transaction code throws. Preserving `original` and `rollbackFailure` aids accurate incident diagnosis.
 
-### 8.2. `beginRequest` và `endRequest` của JDBC
+### 8.2. JDBC `beginRequest` and `endRequest`
 
-`Connection.beginRequest()` / `endRequest()` có từ Java 9 (JDBC 4.3), là **request-boundary hints** cho driver/pool. Default implementation có thể không thực hiện thao tác gì; ứng dụng không nên coi chúng là bảo đảm transaction được rollback hoặc physical bị đóng.
+`Connection.beginRequest()` / `endRequest()`, introduced in Java 9 (JDBC 4.3), are **request-boundary hints** for drivers/pools. Default implementations may do nothing; applications should not treat them as guarantees that transactions rolled back or physical connections closed.
 
-Đối với implementation pooling hiện đại, tài liệu `Connection`/`PooledConnection` mô tả cách pool manager sử dụng request boundary hoặc đóng logical handle khi return. Điều này **không thay thế** trách nhiệm gọi `close()` của ứng dụng sau lượt mượn.
+For modern pooling implementations, `Connection`/`PooledConnection` documentation describes how pool managers use request boundaries or closing logical handles on return. This **does not replace** the application's responsibility to call `close()` after a borrow.
 
-## 9. Khi pool cạn slot, điều gì xảy ra?
+## 9. When a Pool Runs Out of Slots, What Happens?
 
-Một pool có `maxPoolSize` (tên cụ thể tùy thư viện). Khi mọi physical đang bận:
+A pool has a `maxPoolSize` (exact name depends on the library). When all physical connections are busy:
 
-- Pool có thể chờ một connection được trả.
-- Pool có thể tạo thêm physical nếu chưa chạm giới hạn.
-- Nếu chờ quá thời hạn, pool báo lỗi mượn connection, thường qua `SQLException` hoặc subclass.
-- Nếu database không cho mở thêm connections, lỗi tạo physical có thể là network/authentication/server-capacity issue.
+- The pool may wait for a connection to be returned.
+- The pool may create more physical connections if below the limit.
+- If waiting exceeds the deadline, the pool throws a borrow error, typically via `SQLException` or a subclass.
+- If the database refuses additional connections, physical creation failures may manifest as network/authentication/server-capacity errors.
 
-Trong demo, capacity = 1 và **không có wait queue**, nên yêu cầu thứ hai ngay lập tức ném `SQLTransientConnectionException("No free slot")`. Điều này được thiết kế để test deterministic, **không mô tả mặc định của mọi pool thật**.
+In the demo, capacity = 1 and **there is no wait queue**, so the second request immediately throws `SQLTransientConnectionException("No free slot")`. This is designed for deterministic testing and **does not describe the default of every real pool**.
 
-### 9.1. Timeout không phải một loại duy nhất
+### 9.1. Timeouts Are Not All One Type
 
-| Loại | Áp dụng cho | Cần chú ý |
+| Type | Applies to | Watch out for |
 | --- | --- | --- |
-| Pool acquisition timeout | Thời gian borrower chờ **slot**. | Thường là property riêng của pooling library. |
-| Connection/login timeout | Thiết lập physical connection tới DBMS. | Không đồng nghĩa chờ pool slot. |
-| Network/socket timeout | Đợi network I/O. | Phụ thuộc driver và hạ tầng. |
-| Query timeout | Thực thi SQL statement. | `Statement.setQueryTimeout` và behavior driver. |
-| Transaction timeout | Toàn bộ giao dịch nghiệp vụ. | Framework/transaction manager có thể kiểm soát. |
+| Pool acquisition timeout | How long borrower waits for a **slot**. | Usually a pooling-library-specific property. |
+| Connection/login timeout | Establishing a physical connection to the DBMS. | Not the same as waiting for a pool slot. |
+| Network/socket timeout | Waiting on network I/O. | Depends on driver and infrastructure. |
+| Query timeout | Executing a SQL statement. | `Statement.setQueryTimeout` and driver behavior. |
+| Transaction timeout | Entire business transaction. | May be controlled by framework/transaction manager. |
 
-`DataSource.setLoginTimeout` không phải một API chuẩn điều khiển tất cả loại wait/borrow timeout của mọi pool. Tên như `connectionTimeout`, `idleTimeout`, `maximumPoolSize`, `maxLifetime` có thể là **configuration riêng từng thư viện**, không phải method chuẩn của `DataSource`.
+`DataSource.setLoginTimeout` is not a universal standard API controlling all wait/borrow timeouts across every pool. Names such as `connectionTimeout`, `idleTimeout`, `maximumPoolSize`, and `maxLifetime` can be **library-specific configurations**, not standard `DataSource` methods.
 
-### 9.2. Vì sao tăng pool size không luôn tốt hơn?
+### 9.2. Why Is Increasing Pool Size Not Always Better?
 
-Nếu nhiều requests chạy SQL nặng, tăng số sessions có thể làm DB server bị contention, tốn RAM, sockets và locks. Công thức sizing sơ bộ:
+If many requests execute heavy SQL, raising session counts can cause DB server contention, consuming RAM, sockets, and locks. Rough sizing formula:
 
 ```text
-Tổng physical DB connections tiềm năng
-≈ (số application replicas × max connections mỗi pool)
-  + jobs, admin tools, migrations, monitoring và những clients khác
+Total potential physical DB connections
+≈ (application replicas × max connections per pool)
+  + jobs, admin tools, migrations, monitoring, and other clients
 ```
 
-Cần so tổng này với giới hạn server và workload thực tế. Đừng chọn một con số pool “thật lớn” chỉ để tránh timeout mà không đo query duration, active/idle/waiting và database CPU/locks.
+Compare this total against server limits and real workloads. Do not pick a "huge" pool size just to dodge timeouts without measuring query duration, active/idle/waiting counts, and database CPU/locks.
 
-## 10. Metrics và connection leaks
+## 10. Metrics and Connection Leaks
 
-| Metric | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| Active/borrowed | Connections đang được application giữ. |
-| Idle/available | Connections sẵn có để mượn. |
-| Pending/waiting | Requests đang đợi được borrow. |
-| Borrow duration | Thời gian một logical handle bị giữ. |
-| New physical opens | Số lượng/tần suất kết nối vật lý mới. |
-| Evictions | Physical bị loại do lỗi, idle, max lifetime hoặc shutdown. |
-| Validation failures | Tài nguyên bị lỗi khi health check. |
-| Borrow timeouts | Thời hạn chờ slot đã hết. |
-| Leak warnings | Borrower giữ connection lâu bất thường so với ngưỡng policy. |
+| Active/borrowed | Connections currently held by the application. |
+| Idle/available | Connections ready to be borrowed. |
+| Pending/waiting | Requests waiting to borrow. |
+| Borrow duration | How long a logical handle is held. |
+| New physical opens | Count/rate of new physical connections. |
+| Evictions | Physicals removed due to error, idle time, max lifetime, or shutdown. |
+| Validation failures | Resources failing health checks. |
+| Borrow timeouts | Slot wait deadlines exceeded. |
+| Leak warnings | Borrower held connection unusually long compared to policy threshold. |
 
-**Leak warning không có nghĩa pool đã lấy lại handle**. Query dài hoặc transaction chính đáng có thể kích hoạt cảnh báo nếu threshold quá thấp. Nên ghi traces/operation IDs phù hợp, xem duration của SQL/transaction, và đóng connection trong scope đúng thay vì chỉ tăng kích thước pool.
+**A leak warning does not mean the pool reclaimed the handle.** Long queries or legitimate transactions can trigger warnings if the threshold is too low. Log relevant traces/operation IDs, examine SQL/transaction duration, and close connections in proper scope instead of merely enlarging the pool.
 
-**Số proxy objects có thể lớn hơn rất nhiều số physical DB sessions.** Do mỗi lượt borrow tạo một logical handle, việc đếm Java Connection objects bằng heap profiler cần được diễn giải đúng.
+**The count of proxy objects can far exceed the count of physical DB sessions.** Because every borrow creates a logical handle, counting Java `Connection` objects in a heap profiler must be interpreted accordingly.
 
-## 11. Validation, fatal errors và eviction
+## 11. Validation, Fatal Errors, and Eviction
 
-Idle physical có thể bị DB/network đóng khi không sử dụng. Một pool lành mạnh thường có chiến lược:
+Idle physical connections can be closed by the DB/network while unused. A healthy pool usually employs a strategy:
 
-1. Kiểm tra `Connection.isValid(timeout)` nếu driver hỗ trợ phù hợp.
-2. Hoặc validation query/heartbeat theo contract của driver/pool.
-3. Dùng idle/maximum lifetime phù hợp với DB server và load balancer timeouts.
-4. Nhận biết fatal connection error, loại bỏ physical không an toàn.
-5. Thay physical bằng kết nối mới khi có nhu cầu và DB sẵn sàng.
-6. Tránh retry storm nếu database đang outage.
-7. Đóng toàn bộ physical còn sở hữu khi pool shutdown hợp lệ.
+1. Check `Connection.isValid(timeout)` if the driver supports it properly.
+2. Or use a validation query/heartbeat per driver/pool contract.
+3. Set idle/maximum lifetimes aligned with DB server and load balancer timeouts.
+4. Detect fatal connection errors and discard unsafe physical connections.
+5. Replace physical connections when needed and the DB is ready.
+6. Avoid retry storms if the database is experiencing an outage.
+7. Close all owned physical connections upon clean pool shutdown.
 
-**`Connection.isClosed()` không phải network health check đầy đủ**. Logical handle chưa đóng không chứng minh server vẫn reachable; network failure có thể chỉ xuất hiện lúc thực hiện I/O.
+**`Connection.isClosed()` is not a complete network health check**. An unclosed logical handle does not prove the server is still reachable; network failures may surface only during I/O.
 
-`connectionErrorOccurred` của `ConnectionEventListener` thông báo driver thấy pooled connection không còn an toàn. Ngược lại, **không phải mọi `SQLException` đều fatal**; lỗi syntax, uniqueness constraint hoặc nghiệp vụ có thể không khiến physical hỏng. Pool/driver phải phân loại lỗi thích hợp.
+`ConnectionEventListener.connectionErrorOccurred` signals that the driver considers the pooled connection no longer safe. Conversely, **not every `SQLException` is fatal**; syntax, unique constraint, or business errors do not necessarily break the physical connection. Pools/drivers must classify errors appropriately.
 
-## 12. Transaction-aware proxies và nhiều lớp wrapper
+## 12. Transaction-Aware Proxies and Multiple Wrapper Layers
 
-Trong hệ thống có framework, object `Connection` ứng dụng nhận có thể được bọc qua nhiều tầng:
+In framework-based systems, the `Connection` object received by an application may be wrapped through several layers:
 
 ```text
 Application code
@@ -589,43 +589,43 @@ Driver physical connection
 Database server
 ```
 
-Đây là ví dụ tổng quát, không phải mọi ứng dụng đều có tất cả các tầng. Transaction manager có thể giữ một connection cho transaction rồi tái sử dụng trong các repository methods; pool proxy bảo đảm return-to-pool; driver làm việc với DB protocol.
+This is a general illustration; not every application has every layer. A transaction manager may hold one connection for a transaction and reuse it across repository methods; the pool proxy ensures return-to-pool; the driver speaks the DB protocol.
 
-**Không dựa vào `connection.getClass().getName()` để xác định driver vật lý.** Nếu cần vendor-specific access, dùng `isWrapperFor`/`unwrap` theo API mà implementation cho phép, nhưng không giữ object được unwrap sau khi handle đã đóng hoặc cố bypass quyền quản lý physical.
+**Do not rely on `connection.getClass().getName()` to identify the physical driver.** When vendor-specific access is needed, use `isWrapperFor`/`unwrap` per implementation-permitted APIs, while never retaining unwrapped objects after handle closure or trying to bypass physical management.
 
-Nếu framework sở hữu transaction, tuân thủ contract framework để tránh double-commit hoặc close sai thời điểm. Đừng tự ý truyền một handle giữa threads khi transaction context chỉ được định nghĩa trong một scope.
+If a framework owns the transaction, obey framework contracts to avoid double commits or premature closes. Never pass a handle across threads when transaction context is scoped to one thread/execution.
 
-## 13. Multi-tenancy: state rò giữa các borrowers
+## 13. Multi-Tenancy: State Leaking Between Borrowers
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-Request tenant A:
+Tenant A request:
   borrow physical #1
   SET search_path = tenant_a
   query...
-  return physical #1  (không reset session state)
+  return physical #1  (session state not reset)
 
-Request tenant B:
+Tenant B request:
   borrow physical #1
-  query không chỉ rõ schema
-  -> có thể truy cập nhầm tenant_a
+  query without explicit schema
+  -> may accidentally access tenant_a
 ```
 
-Đây là tình huống minh họa phụ thuộc DBMS. Nếu ứng dụng sử dụng schema switching, session variables hoặc role switching, **việc reset trạng thái là yêu cầu bảo mật**, không đơn thuần là tối ưu hóa.
+This is a DBMS-dependent illustration. If an application uses schema switching, session variables, or role switching, **state reset is a security requirement**, not just an optimization.
 
-Biện pháp:
+Safeguards:
 
-- Thiết kế tenant isolation từ database permissions, query scoping và schema policy.
-- Reset schema/session variables rõ ràng theo driver/database contract.
-- Test hai lượt mượn tuần tự A → B trên cùng pool.
-- Không mặc định mọi pool phát hiện thay đổi bằng raw SQL `SET ...`.
-- Không dùng pool wrapper như một security sandbox; nó là cơ chế quản lý tài nguyên.
-- Với workload đa tenant yêu cầu ranh giới mạnh, cân nhắc separate pools/credentials hoặc DB roles theo security model.
+- Design tenant isolation via database permissions, query scoping, and schema policies.
+- Explicitly reset schema/session variables per driver/database contract.
+- Test sequential borrows A → B on the same pool.
+- Never assume every pool detects mutations made via raw SQL `SET ...`.
+- Do not use a pool wrapper as a security sandbox; it is a resource management mechanism.
+- For multi-tenant workloads requiring strict boundaries, consider separate pools/credentials or DB roles per security model.
 
-## 14. Mẫu JDBC code dùng DataSource trong ứng dụng thật
+## 14. Sample JDBC Code Using DataSource in a Real Application
 
-Ví dụ sau là **mảnh code tích hợp**, cần DataSource thật, JDBC driver, schema và bảng tương ứng:
+The following example is an **integration snippet**, requiring a real `DataSource`, JDBC driver, schema, and matching table:
 
 ```java
 import java.sql.Connection;
@@ -647,121 +647,121 @@ static String readDisplayName(DataSource dataSource, long id)
 }
 ```
 
-Code minh họa đúng ownership:
+The code illustrates proper ownership:
 
-- Lấy connection khi bắt đầu operation và **close ở cuối scope**.
-- `PreparedStatement` tham số hóa input; không nối trực tiếp dữ liệu user vào SQL.
-- ResultSet/statement/connection được đóng theo thứ tự ngược.
-- Code nghiệp vụ không cố thao tác physical connection riêng.
-- DataSource/pool implementation chịu trách nhiệm physical lifecycle.
-- Không dùng JDBC connection chung trong singleton qua các requests.
+- Acquires the connection at the start of the operation and **closes it at the end of scope**.
+- `PreparedStatement` parameterizes input; never concatenates user data directly into SQL.
+- `ResultSet`/statement/connection close in reverse order.
+- Business code does not try to manipulate physical connections directly.
+- The `DataSource`/pool implementation owns the physical lifecycle.
+- No singleton shared JDBC connection across requests.
 
-Đây **không có stdout cố định** vì phải kết nối database thật. Chỉ chương trình `LogicalVsPhysicalDemo` ở mục 7 là self-contained và đã được thử nghiệm Java 17+.
+This **has no fixed stdout** because it must connect to a real database. Only `LogicalVsPhysicalDemo` in section 7 is self-contained and tested on Java 17+.
 
-## 15. Khi nào physical bị đóng?
+## 15. When Is a Physical Connection Closed?
 
-| Tình huống | Logical handle | Physical resource |
+| Scenario | Logical handle | Physical resource |
 | --- | --- | --- |
-| Application close pooled handle bình thường | Mất hiệu lực / returned. | Thường tiếp tục sống trong pool. |
-| Application quên close handle | Vẫn giữ slot. | Bị giữ khỏi borrowers khác, gây exhaustion. |
-| Pool nhận fatal error | Handle báo lỗi hoặc bị đóng theo implementation. | Physical thường bị loại và đóng. |
-| Idle/lifetime eviction | Chỉ xử lý physical không còn borrower theo policy an toàn. | Physical bị đóng/thay thế. |
-| Pool shutdown | Pool ngừng cho borrow mới. | Dọn physical đang sở hữu theo lifecycle. |
-| Không có pooling | Driver Connection close trực tiếp. | Thường đóng session/tài nguyên thực. |
-| GC của Java wrapper | Không phải thao tác cleanup đáng tin. | Không được phụ thuộc vào finalization. |
+| Application closes pooled handle normally | Invalidated / returned. | Usually stays alive in the pool. |
+| Application forgets to close handle | Continues holding slot. | Kept away from other borrowers, causing exhaustion. |
+| Pool receives fatal error | Handle reports error or closes per implementation. | Physical is usually evicted and closed. |
+| Idle/lifetime eviction | Only handles unborrowed physicals under safe policy. | Physical is closed/replaced. |
+| Pool shutdown | Pool stops issuing new borrows. | Cleans up owned physicals per lifecycle. |
+| No pooling | Driver `Connection` closes directly. | Usually closes real session/resource. |
+| GC of Java wrapper | Not a reliable cleanup operation. | Must never depend on finalization. |
 
-Không mặc định mọi lần close pooled handle sẽ giữ physical nguyên vẹn: pool có thể quyết định evict nếu resource quá hạn hoặc có lỗi. API không bảo đảm physical identity giữa các lần borrow.
+Do not assume every pooled handle close keeps the physical connection intact: the pool may choose to evict if the resource expired or errored. The API does not guarantee physical identity across borrows.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiểu nhầm | Vì sao sai | Cách đúng |
+| Misconception | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| “Connection.close luôn ngắt socket.” | Pooled Connection thường là logical handle. | Phân biệt close logical và physical. |
-| “Đã dùng DataSource chắc chắn có pool.” | DataSource là factory, có basic implementation. | Chọn và cấu hình pooling implementation. |
-| “Không close thì pool được reuse.” | Không close giữ slot borrowed. | Luôn close logical handle khi xong. |
-| “Hai Connection khác nhau nghĩa hai physical.” | Nhiều logical handles có thể reuse cùng physical. | Dùng metrics/driver diagnostics. |
-| “isClosed false bảo đảm DB còn sống.” | Không phải health check đầy đủ. | Validation theo pool/driver. |
-| “PooledConnection.close chỉ trả slot.” | Nó đóng **physical connection**. | Để pool manager sở hữu method này. |
-| “ConnectionPoolDataSource là pool hoàn chỉnh.” | Nó chỉ tạo PooledConnection. | Cần pool manager. |
-| “connectionClosed event nghĩa TCP đã đóng.” | Event nói logical handle đã đóng. | Hiểu event ownership. |
-| “Mọi SQLException phải hủy physical.” | Lỗi SQL không fatal có thể giữ connection hợp lệ. | Phân loại lỗi. |
-| “Reset autoCommit=true luôn rollback.” | Nó có thể commit transaction hiện tại. | Commit/rollback chủ đích. |
-| “Pool tự reset mọi session variables.” | SQL SET state có thể ngoài vùng tracking. | Thiết kế/test cleanup state. |
-| “Một connection nên chia sẻ cho mọi threads.” | State/transaction có thể xung đột. | Borrow per operation. |
-| “Pool càng lớn càng tốt.” | DB server có capacity/locking contention. | Đo workload, giới hạn DB. |
-| “Acquisition timeout là query timeout.” | Chờ slot và chờ query khác nhau. | Cấu hình riêng. |
-| “Unwrap luôn lấy được physical.” | Implementation có thể che giấu/giới hạn. | Tôn trọng `Wrapper` contract. |
-| “Leak detector sẽ tự sửa leak.” | Thường chỉ phát cảnh báo. | Scope và đóng resources chính xác. |
-| “Demo mock là connection pool production.” | Không có DB, SQL, health, queue, TLS. | Dùng thư viện pool đáng tin. |
+| "`Connection.close` always tears down the socket." | A pooled `Connection` is usually a logical handle. | Distinguish closing logical vs. physical. |
+| "Using `DataSource` guarantees a pool." | `DataSource` is a factory with basic implementations too. | Choose and configure a pooling implementation. |
+| "Skipping close lets the pool reuse it." | Skipping close keeps the slot borrowed. | Always close the logical handle when done. |
+| "Two different `Connection`s mean two physicals." | Multiple logical handles can reuse the same physical. | Use metrics/driver diagnostics. |
+| "`isClosed` false guarantees the DB is alive." | Not a complete health check. | Validate per pool/driver. |
+| "`PooledConnection.close` just returns the slot." | It closes the **physical connection**. | Let the pool manager own this method. |
+| "`ConnectionPoolDataSource` is a full pool." | It only creates `PooledConnection`s. | Needs a pool manager. |
+| "`connectionClosed` event means TCP closed." | The event means the logical handle closed. | Understand event ownership. |
+| "Every `SQLException` must destroy the physical." | Non-fatal SQL errors can leave the connection valid. | Classify errors. |
+| "Resetting `autoCommit=true` always rolls back." | It may commit the active transaction. | Commit/roll back intentionally. |
+| "Pools automatically reset all session variables." | SQL `SET` state can fall outside tracking. | Design/test state cleanup. |
+| "One connection should be shared by all threads." | State/transactions can collide. | Borrow per operation. |
+| "Bigger pools are always better." | DB servers have capacity/lock contention limits. | Measure workloads and DB limits. |
+| "Acquisition timeout is query timeout." | Waiting for a slot differs from waiting for a query. | Configure separately. |
+| "`unwrap` always retrieves the physical connection." | Implementations can hide/restrict it. | Respect the `Wrapper` contract. |
+| "Leak detector fixes leaks automatically." | Usually only emits warnings. | Scope and close resources properly. |
+| "The demo mock is a production connection pool." | Lacks DB, SQL, health, queuing, TLS. | Use a trusted pooling library. |
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-**A.** Bỏ `close()` của handle đầu trong demo; giải thích vì sao borrow lần hai bị từ chối và tại sao quên close trong server gây exhaustion.
+**A.** Remove `close()` on the first handle in the demo; explain why the second borrow is rejected and why forgetting to close on a server causes exhaustion.
 
-**B.** Bỏ `first.setAutoCommit(false)`; chạy lại và kiểm tra `simulatedRollbacks`. Vì sao state cleanup quan trọng cho borrower tiếp theo?
+**B.** Remove `first.setAutoCommit(false)`; re-run and check `simulatedRollbacks`. Why does state cleanup matter for the next borrower?
 
-**C.** Sau `first.close()`, thử gọi `first.getAutoCommit()`. Giải thích vì sao physical còn mở không khiến handle cũ được tái sử dụng.
+**C.** After `first.close()`, try calling `first.getAutoCommit()`. Explain why an open physical connection does not make the old handle reusable.
 
-**D.** Nâng mock lên 2 slots và thiết kế wait queue có timeout. Phân tích race conditions khi nhiều threads cùng trả/mượn, và vì sao không nên đưa mock lên production.
+**D.** Expand the mock to 2 slots and design a wait queue with a timeout. Analyze race conditions when multiple threads return/borrow simultaneously, and why mocks should not go to production.
 
-**E.** Trên database thật, tạo một transaction rồi rollback, trả connection, mượn lại, xác minh state và locks không rò sang lượt sau.
+**E.** On a real database, start a transaction and roll back, return the connection, re-borrow it, and verify state and locks did not leak to the next borrow.
 
-**F.** Dùng database hỗ trợ schema per tenant, kiểm thử borrower A đổi schema và borrower B nhận lại cùng physical. Viết cleanup logic rõ ràng.
+**F.** Using a database supporting per-tenant schemas, test borrower A changing schema and borrower B receiving the same physical connection. Write explicit cleanup logic.
 
-**G.** Quan sát metrics của pool production: active/idle/pending, borrow latency, physical creations, idle evictions và validation failures. Phân biệt physical count với số Java proxy objects.
+**G.** Observe a production pool's metrics: active/idle/pending, borrow latency, physical creations, idle evictions, and validation failures. Distinguish physical count from Java proxy object count.
 
-**H.** Test shutdown khi tất cả handles đã được trả; kiểm tra physical closes. Trên pool thật, định nghĩa cách xử lý in-flight borrowers khi tắt dịch vụ.
+**H.** Test shutdown once all handles have been returned; check physical closes. On a real pool, define how to handle in-flight borrowers when shutting down the service.
 
-## 18. Checklist đưa vào sản phẩm
+## 18. Production Checklist
 
-1. Xác nhận `DataSource` thực sự có pooling hay chỉ là basic factory.
-2. Lấy và close `Connection` trong đúng scope, ưu tiên `try-with-resources` khi code sở hữu connection.
-3. Không giữ một logical handle trong singleton hoặc dùng sau close.
-4. Phân biệt active/idle/physical count với số wrapper objects.
-5. Đặt pool size theo DB connection limits và số replicas, không chỉ theo peak request count.
-6. Tách pool borrow timeout khỏi driver login/network timeout và statement query timeout.
-7. Thiết lập validation/eviction phù hợp với server idle timeouts.
-8. Có policy rollback/reset `autoCommit`, isolation, readOnly, schema và session variables.
-9. Với multi-tenancy, kiểm thử cross-tenant state leakage.
-10. Phân loại fatal vs nonfatal SQLExceptions.
-11. Bật metrics và leak detection ở ngưỡng thực tế, tránh false-positive noise.
-12. Quản lý pool shutdown và health checks theo lifecycle framework.
-13. Dùng `isWrapperFor`/`unwrap` chỉ theo driver/pool contract, không bypass physical ownership.
-14. Không nhầm `PooledConnection.close` với application `Connection.close`.
-15. Dùng thư viện pool được duy trì và kiểm chứng, không dùng mock demo làm implementation.
-16. Kiểm thử tài nguyên JDBC/DB thật bằng integration tests riêng ngoài demo.
+1. Verify whether the `DataSource` actually pools or is only a basic factory.
+2. Acquire and close `Connection` in the right scope, preferring `try-with-resources` when code owns the connection.
+3. Never keep a logical handle in a singleton or use it after close.
+4. Distinguish active/idle/physical counts from wrapper object counts.
+5. Size pools based on DB connection limits and replica count, not just peak request count.
+6. Separate pool borrow timeout from driver login/network timeout and statement query timeout.
+7. Configure validation/eviction aligned with server idle timeouts.
+8. Establish policies to roll back/reset `autoCommit`, isolation, `readOnly`, schema, and session variables.
+9. For multi-tenancy, test cross-tenant state leakage.
+10. Classify fatal vs. non-fatal `SQLException`s.
+11. Enable metrics and leak detection with realistic thresholds, avoiding false-positive noise.
+12. Manage pool shutdown and health checks via framework lifecycle.
+13. Use `isWrapperFor`/`unwrap` strictly per driver/pool contract without bypassing physical ownership.
+14. Do not confuse `PooledConnection.close` with application `Connection.close`.
+15. Use a maintained, proven pooling library rather than a mock demo implementation.
+16. Test real JDBC/DB resources with dedicated integration tests outside the demo.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** `DataSource.getConnection()` có luôn trả physical driver object không? — **Không.** Khi pooling, nó thường trả logical `Connection` wrapper.
+**1.** Does `DataSource.getConnection()` always return a physical driver object? — **No.** When pooling, it usually returns a logical `Connection` wrapper.
 
-**2.** `Connection.close()` của một pooled handle có nhất thiết đóng physical không? — **Không.** Nó thường trả slot cho pool. Pool có thể đóng physical khi eviction/shutdown/fatal.
+**2.** Does `Connection.close()` on a pooled handle necessarily close the physical connection? — **No.** It usually returns the slot to the pool. The pool may close the physical connection on eviction/shutdown/fatal errors.
 
-**3.** `PooledConnection.getConnection()` và `PooledConnection.close()` khác nhau thế nào? — **Method đầu tạo logical handle; method sau đóng physical** theo contract JDBC.
+**3.** How do `PooledConnection.getConnection()` and `PooledConnection.close()` differ? — **The first creates a logical handle; the second closes the physical connection** per JDBC contract.
 
-**4.** Tại sao hai logical handles có thể dùng một physical? — **Vì pool tái sử dụng physical tuần tự** sau khi borrower trước trả slot.
+**4.** Why can two logical handles use one physical connection? — **Because the pool reuses the physical connection sequentially** after the previous borrower returns the slot.
 
-**5.** Tại sao không được tránh close vì sợ tốn chi phí mở DB? — **Không close giữ slot và gây leak.** Pool quyết định có giữ physical hay không.
+**5.** Why must you not skip closing to avoid DB connection-open overhead? — **Skipping close retains the slot and causes leaks.** The pool decides whether to keep the physical connection open.
 
-**6.** `ConnectionEventListener.connectionClosed` có phải socket closed không? — **Không**, đó là sự kiện đóng logical handle trong cơ chế pooling chuẩn.
+**6.** Is `ConnectionEventListener.connectionClosed` a closed socket? — **No**, it is the logical handle close event in standard pooling.
 
-**7.** Vì sao setAutoCommit(true) không phải rollback? — Vì thay trạng thái có thể **commit transaction hiện hành**; cần xử lý transaction có chủ đích.
+**7.** Why is `setAutoCommit(true)` not a rollback? — Because changing state can **commit the active transaction**; transactions must be handled intentionally.
 
-**8.** `DataSource` có tự cung cấp connection pool không? — **Không**, chỉ là interface factory; cần implementation có pooling.
+**8.** Does `DataSource` provide a connection pool automatically? — **No**, it is only a factory interface; a pooling implementation is required.
 
-**9.** `isClosed()==false` có chứng minh DB healthy không? — **Không**, cần validation và xử lý network failure.
+**9.** Does `isClosed() == false` prove the DB is healthy? — **No**, validation and network failure handling are needed.
 
-**10.** Tại sao `physical.opensAfterReuse=1` nhưng `logical.returns=2`? — Hai handle được mượn/trả, một simulated physical được reuse.
+**10.** Why is `physical.opensAfterReuse=1` while `logical.returns=2`? — Two handles were borrowed/returned, and one simulated physical connection was reused.
 
-## 20. Tài liệu Java chính thức hiện hành
+## 20. Current Official Java Documentation
 
-- [DataSource — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): basic/pooled/distributed implementations và contract tạo connections.
-- [ConnectionPoolDataSource — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionPoolDataSource.html): factory cho `PooledConnection`.
-- [PooledConnection — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/PooledConnection.html): physical vs logical handle, events và cách đóng physical.
-- [ConnectionEventListener — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionEventListener.html): logical close và fatal connection error.
-- [Connection — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `close`, transaction, `autoCommit`, `isValid`, `beginRequest`/`endRequest`.
+- [DataSource — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): basic/pooled/distributed implementations and connection creation contract.
+- [ConnectionPoolDataSource — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionPoolDataSource.html): factory for `PooledConnection`.
+- [PooledConnection — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/PooledConnection.html): physical vs. logical handles, events, and closing physical connections.
+- [ConnectionEventListener — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/ConnectionEventListener.html): logical close and fatal connection errors.
+- [Connection — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `close`, transactions, `autoCommit`, `isValid`, `beginRequest`/`endRequest`.
 - [Wrapper — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Wrapper.html): `isWrapperFor`/`unwrap`.
-- [javax.sql package — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/package-summary.html): tổng quan DataSource, connection pooling, statement pooling.
-- [SQLException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): lỗi kết nối và thông tin chẩn đoán.
+- [javax.sql package — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/package-summary.html): overview of `DataSource`, connection pooling, and statement pooling.
+- [SQLException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): connection errors and diagnostic info.
 
-**Ghi nhớ:** Logical `Connection` là một **lượt mượn**; physical connection là **tài nguyên DB thực tế**. Với connection pool, `close()` trên logical handle thường **trả slot**, còn physical vẫn được giữ để tái sử dụng. `PooledConnection.close()` thuộc tầng quản lý và đóng physical. Vì vậy luôn trả handle đúng scope, dọn transaction/session state, cấu hình validation/limits và dùng DataSource/pool implementation phù hợp với database thật.
+**Remember:** A logical `Connection` is a **borrow lease**; a physical connection is the **actual DB resource**. With a connection pool, `close()` on a logical handle usually **returns the slot**, while the physical connection stays open for reuse. `PooledConnection.close()` belongs to the management layer and closes the physical connection. Always return handles in proper scope, clean up transaction/session state, configure validation/limits, and use a `DataSource`/pool implementation suited to your real database.

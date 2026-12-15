@@ -1,59 +1,59 @@
-# Primitive Spliterator và tránh boxing trong Java Stream
+# Primitive Spliterators and Avoiding Boxing in Java Stream
 
-## 1. Vì sao Primitive Spliterator quan trọng?
+## 1. Why are Primitive Spliterators important?
 
-`Spliterator` (splitable iterator) là giao diện **duyệt và phân chia** một nguồn dữ liệu thành những phần nhỏ để xử lý tuần tự hoặc song song. Trong Java, `Spliterator<T>` mô tả phần tử kiểu `T`; với `T` là kiểu tham chiếu như `String`, cách duyệt này phù hợp. Nhưng khi dữ liệu gốc là `int[]`, `long[]` hoặc `double[]`, việc đưa từng giá trị qua kiểu bọc `Integer`, `Long` hoặc `Double` có thể phát sinh **boxing/unboxing** không cần thiết.
+`Spliterator` (splittable iterator) is an interface for **traversing and partitioning** a data source into smaller chunks for sequential or parallel processing. In Java, `Spliterator<T>` describes elements of type `T`; when `T` is a reference type like `String`, this traversal fits naturally. However, when the underlying data is `int[]`, `long[]`, or `double[]`, passing every value through boxed wrappers `Integer`, `Long`, or `Double` can introduce unnecessary **boxing/unboxing**.
 
-Java hỗ trợ ba nhánh primitive specialization của `Spliterator`:
+Java supports three primitive specialization branches of `Spliterator`:
 
-- **`Spliterator.OfInt`**: duyệt giá trị `int` với `IntConsumer`, tạo `IntStream`.
-- **`Spliterator.OfLong`**: duyệt giá trị `long` với `LongConsumer`, tạo `LongStream`.
-- **`Spliterator.OfDouble`**: duyệt giá trị `double` với `DoubleConsumer`, tạo `DoubleStream`.
+- **`Spliterator.OfInt`**: traverses `int` values with `IntConsumer`, backing `IntStream`.
+- **`Spliterator.OfLong`**: traverses `long` values with `LongConsumer`, backing `LongStream`.
+- **`Spliterator.OfDouble`**: traverses `double` values with `DoubleConsumer`, backing `DoubleStream`.
 
-Đây là các API có từ Java 8 và vẫn hoạt động trong JDK hiện đại. **Primitive Spliterator giúp pipeline nhận phần tử bằng primitive**, giảm nhu cầu tạo/chuyển đổi wrapper ở đường xử lý dữ liệu. Nó không tự bảo đảm cải thiện tốc độ: JIT có thể tối ưu nhiều phép boxing, và bottleneck có thể nằm ở thuật toán, bộ nhớ, I/O hay phép gộp kết quả.
+These APIs date from Java 8 and continue to work in modern JDKs. **Primitive Spliterators let pipelines receive elements as primitives**, reducing the need to allocate/convert wrappers along the data path. They do not automatically guarantee faster speed: the JIT can optimize away many boxing operations, and bottlenecks may lie in algorithms, memory, I/O, or result merging.
 
-### 1.1. Cùng dữ liệu, hai đường đi
+### 1.1. Same data, two paths
 
-Với nguồn `int[]`, đường đi ưu tiên thường là:
+For an `int[]` source, the preferred path is typically:
 
 ```text
 int[] → Spliterator.OfInt → IntStream → IntConsumer / IntUnaryOperator
       → sum(), average(), summaryStatistics(), ...
 ```
 
-Khi ép sang stream đối tượng:
+When forced through an object stream:
 
 ```text
 int[] → boxing → Stream<Integer> → Function<Integer, ...>
-      → có thể phải unboxing khi cộng/số học
+      → may require unboxing during addition/arithmetic
 ```
 
-Không phải mỗi wrapper luôn kéo theo một cấp phát heap thực sự: `Integer` còn có cache cho một số giá trị và JIT có thể khử đối tượng tạm trong những hoàn cảnh phù hợp. Lợi ích chắc chắn về mặt **API** là giảm các lần chuyển đổi *bắt buộc về mặt kiểu* và dễ áp dụng các phép toán số học được thiết kế riêng cho primitive.
+Not every wrapper necessarily incurs a real heap allocation: `Integer` caches certain values and the JIT can eliminate temporary objects under suitable conditions. The guaranteed **API-level** benefit is eliminating *type-mandated* conversions and making arithmetic operations tailored to primitives straightforward to apply.
 
-## 2. Cấu trúc của Primitive Spliterator
+## 2. Structure of Primitive Spliterators
 
-`Spliterator.OfInt` kế thừa `Spliterator<Integer>` và `Spliterator.OfPrimitive<Integer, IntConsumer, Spliterator.OfInt>`, đồng thời cung cấp các phương thức chuyên biệt cho `int`. Tương tự, `OfLong` và `OfDouble` dùng consumer primitive tương ứng.
+`Spliterator.OfInt` extends `Spliterator<Integer>` and `Spliterator.OfPrimitive<Integer, IntConsumer, Spliterator.OfInt>`, providing methods specialized for `int`. Similarly, `OfLong` and `OfDouble` use the corresponding primitive consumers.
 
-| Chức năng | `OfInt` | `OfLong` | `OfDouble` |
+| Capability | `OfInt` | `OfLong` | `OfDouble` |
 | --- | --- | --- | --- |
-| Dữ liệu duyệt | `int` | `long` | `double` |
-| Callback chuyên biệt | `IntConsumer` | `LongConsumer` | `DoubleConsumer` |
-| Duyệt từng phần tử | `tryAdvance(IntConsumer)` | `tryAdvance(LongConsumer)` | `tryAdvance(DoubleConsumer)` |
-| Duyệt phần còn lại | `forEachRemaining(IntConsumer)` | `forEachRemaining(LongConsumer)` | `forEachRemaining(DoubleConsumer)` |
-| Chia nguồn | `Spliterator.OfInt trySplit()` | `Spliterator.OfLong trySplit()` | `Spliterator.OfDouble trySplit()` |
-| Tạo Stream | `StreamSupport.intStream(...)` | `StreamSupport.longStream(...)` | `StreamSupport.doubleStream(...)` |
+| Traversed data | `int` | `long` | `double` |
+| Specialized callback | `IntConsumer` | `LongConsumer` | `DoubleConsumer` |
+| Step-by-step traversal | `tryAdvance(IntConsumer)` | `tryAdvance(LongConsumer)` | `tryAdvance(DoubleConsumer)` |
+| Traverse remainder | `forEachRemaining(IntConsumer)` | `forEachRemaining(LongConsumer)` | `forEachRemaining(DoubleConsumer)` |
+| Split source | `Spliterator.OfInt trySplit()` | `Spliterator.OfLong trySplit()` | `Spliterator.OfDouble trySplit()` |
+| Create Stream | `StreamSupport.intStream(...)` | `StreamSupport.longStream(...)` | `StreamSupport.doubleStream(...)` |
 
-Ba trách nhiệm phổ biến của một implementation tự viết:
+Three common responsibilities of a custom implementation:
 
-1. **`tryAdvance`**: nếu còn phần tử, chuyển đúng một giá trị tới callback và trả `true`; hết dữ liệu trả `false`.
-2. **`trySplit`**: nếu có thể, tách một phần **chưa duyệt** thành spliterator mới, đồng thời cập nhật phạm vi của spliterator gốc để không trùng và không mất phần tử; nếu không chia được thì trả `null`.
-3. **`estimateSize`** và **`characteristics`**: báo kích thước còn lại cùng những đặc tính mà nguồn thực sự đáp ứng.
+1. **`tryAdvance`**: if an element remains, pass exactly one value to the callback and return `true`; when exhausted, return `false`.
+2. **`trySplit`**: if possible, split off an **untraversed** portion into a new spliterator while updating the original spliterator's range so no elements are duplicated or lost; if unsplittable, return `null`.
+3. **`estimateSize`** and **`characteristics`**: report the remaining size and the characteristics the source actually satisfies.
 
-Một implementation nên bảo đảm cả duyệt tuần tự lẫn phân chia nhiều lần đều giữ nguyên tập phần tử và số lượng. `trySplit()` **không** nhất thiết chia đúng một nửa trong mọi nguồn; chia cân bằng là mục tiêu hiệu năng, còn không trùng/mất phần tử là yêu cầu tính đúng.
+An implementation should ensure both sequential traversal and multi-level splits preserve the exact multiset of elements and count. `trySplit()` does **not** have to split strictly in half on every source; balanced splitting is a performance goal, whereas avoiding duplicates/omissions is a correctness requirement.
 
-### 2.1. Dùng đúng overload primitive của `tryAdvance`
+### 2.1. Using the proper primitive overload of `tryAdvance`
 
-`OfInt` có overload nhận `IntConsumer`. Để chỉ rõ API primitive, có thể viết:
+`OfInt` has an overload accepting `IntConsumer`. To explicitly target the primitive API, you can write:
 
 ```java
 Spliterator.OfInt spliterator =
@@ -63,17 +63,17 @@ spliterator.tryAdvance((java.util.function.IntConsumer) value ->
     System.out.println(value));  // 7
 ```
 
-Đoạn này là snippet cần các import `java.util.Spliterator`, hoặc dùng tên lớp đầy đủ như trên. `IntConsumer.accept(int)` nhận **`int` trực tiếp**.
+This is a snippet requiring `import java.util.Spliterator`, or using fully qualified class names as above. `IntConsumer.accept(int)` receives a **raw `int` directly**.
 
-Do `OfInt` vẫn là `Spliterator<Integer>`, nó cũng có overload kế thừa `tryAdvance(Consumer<? super Integer>)`. Theo đặc tả JDK, cầu nối này có thể thích ứng một `Consumer<Integer>` bằng cách **boxing giá trị `int`**. Khi tự triển khai, hãy override `tryAdvance(IntConsumer)` (và có thể `forEachRemaining(IntConsumer)`); khi gọi, chọn callback primitive nếu muốn tránh đường boxing đó.
+Because `OfInt` is also a `Spliterator<Integer>`, it inherits `tryAdvance(Consumer<? super Integer>)`. Per the JDK specification, this bridge can adapt a `Consumer<Integer>` by **boxing the `int` value**. When implementing your own, override `tryAdvance(IntConsumer)` (and possibly `forEachRemaining(IntConsumer)`); when calling, choose the primitive callback if you want to avoid that boxing bridge.
 
-Ví dụ ngắn với hai đường truyền khác nhau:
+Short example showing the two dispatch paths:
 
 ```java
 IntConsumer primitiveAction = (int value) -> System.out.println(value);
 Consumer<Integer> objectAction = (Integer value) -> System.out.println(value);
 
-// Hai dòng sau dùng hai spliterator khác nhau vì mỗi spliterator bị tiêu thụ.
+// The two lines below use two separate spliterators because each is consumed.
 Spliterator.OfInt primitive = Spliterators.spliterator(new int[] {3},
     Spliterator.ORDERED);
 primitive.tryAdvance(primitiveAction);
@@ -83,13 +83,13 @@ Spliterator.OfInt boxedBridge = Spliterators.spliterator(new int[] {3},
 boxedBridge.tryAdvance(objectAction);
 ```
 
-`IntConsumer` và `Consumer<Integer>` khác nhau về hợp đồng kiểu dữ liệu, dù hai phép gọi có thể in cùng số `3`. Các snippet này cần import `java.util.*` và `java.util.function.*`; ví dụ chạy độc lập nằm ở mục 6.
+`IntConsumer` and `Consumer<Integer>` differ in type contracts, even though both calls print `3`. These snippets require `import java.util.*` and `import java.util.function.*`; a standalone runnable example is in section 6.
 
-## 3. Lấy Primitive Spliterator có sẵn thay vì tự viết
+## 3. Using built-in Primitive Spliterators instead of writing your own
 
-Hầu hết code ứng dụng không cần tự cài đặt spliterator: `IntStream`, `LongStream`, `DoubleStream`, các array và bộ tiện ích `Spliterators` đã cung cấp đường đi primitive.
+Most application code does not need to implement spliterators manually: `IntStream`, `LongStream`, `DoubleStream`, arrays, and `Spliterators` utilities already provide primitive pathways.
 
-### 3.1. Array primitive và các khoảng số
+### 3.1. Primitive arrays and numeric ranges
 
 ```java
 int[] values = {2, 3, 4, 5};
@@ -104,9 +104,9 @@ long largeRangeSum = LongStream.rangeClosed(1, 4)
     .sum();                                          // 10L
 ```
 
-`Arrays.stream(int[])` trả `IntStream`; `IntStream.range` và `rangeClosed` tạo nguồn số nguyên biết rõ phạm vi. Những nguồn này có cấu trúc thuận lợi cho việc chia theo khoảng, nhưng có nhanh hơn song song hay không vẫn phụ thuộc công việc mỗi phần tử.
+`Arrays.stream(int[])` returns an `IntStream`; `IntStream.range` and `rangeClosed` create integer sources with known bounds. These sources are well suited for range splitting, though whether parallel execution is faster still depends on per-element work.
 
-### 3.2. `Spliterators.spliterator` cho primitive array
+### 3.2. `Spliterators.spliterator` for primitive arrays
 
 ```java
 int[] values = {2, 3, 4, 5};
@@ -117,11 +117,11 @@ Spliterator.OfInt cursor =
 int sum = StreamSupport.intStream(cursor, false).sum(); // 14
 ```
 
-`Spliterators.spliterator(int[], int additionalCharacteristics)` trả về `Spliterator.OfInt`. Bên cạnh các đặc tính được truyền hợp lệ, nó có những đặc tính kích thước tương ứng với nguồn array. `StreamSupport.intStream(cursor, false)` tạo `IntStream` tuần tự; truyền `true` để tạo stream ở chế độ song song.
+`Spliterators.spliterator(int[], int additionalCharacteristics)` returns a `Spliterator.OfInt`. Alongside valid passed characteristics, it carries sizing characteristics matching an array source. `StreamSupport.intStream(cursor, false)` creates a sequential `IntStream`; pass `true` to create a parallel stream.
 
-**Mỗi spliterator/stream chỉ nên dùng cho một lượt duyệt**. Sau khi gọi `sum()`, hãy tạo lại spliterator nếu cần phép tổng hợp khác. Nếu dữ liệu là array thông thường và không cần điều chỉnh cách chia, `Arrays.stream(values)` dễ đọc hơn.
+**Each spliterator/stream should only be used for a single pass**. After calling `sum()`, recreate the spliterator if another aggregation is needed. When data is a normal array and custom splitting is unnecessary, `Arrays.stream(values)` is easier to read.
 
-### 3.3. Dùng các primitive stream khác
+### 3.3. Using other primitive streams
 
 ```java
 long[] counters = {5L, 7L, 9L};
@@ -142,38 +142,38 @@ double fromDoubleSource =
     StreamSupport.doubleStream(doubleSource, false).sum(); // 4.0
 ```
 
-`IntStream`, `LongStream`, `DoubleStream` đều có sẵn `sum`, `average`, `summaryStatistics` và các phép tính liên quan. `average()` trả `OptionalDouble` để xử lý tập rỗng, không phải luôn trả một `double` hợp lệ.
+`IntStream`, `LongStream`, and `DoubleStream` all provide `sum`, `average`, `summaryStatistics`, and related operations. `average()` returns `OptionalDouble` to handle empty datasets rather than always returning a valid `double`.
 
-## 4. Boxing và unboxing xảy ra khi nào?
+## 4. When do boxing and unboxing occur?
 
-**Boxing** là chuyển một primitive thành object wrapper: `int → Integer`. **Unboxing** là lấy lại primitive: `Integer → int`. Trong Stream API, chuyển đổi kiểu rất dễ xảy ra khi đi qua các ranh giới giữa `Stream<Integer>` và `IntStream`.
+**Boxing** converts a primitive into a wrapper object: `int → Integer`. **Unboxing** extracts the primitive back: `Integer → int`. In the Stream API, type conversions frequently occur when crossing boundaries between `Stream<Integer>` and `IntStream`.
 
-### 4.1. Đặt hai pipeline cạnh nhau
+### 4.1. Comparing two pipelines side by side
 
 ```java
 int[] numbers = {1, 2, 3, 4};
 
-// Đường đi primitive từ nguồn đến phép cộng.
+// Primitive path from source through addition.
 int primitiveSum = Arrays.stream(numbers)
     .map(value -> value * 2)
     .sum(); // 20
 
-// boxed() cố ý chuyển từ IntStream sang Stream<Integer>.
+// boxed() intentionally converts from IntStream to Stream<Integer>.
 List<Integer> boxedValues = Arrays.stream(numbers)
     .boxed()
     .collect(Collectors.toList()); // [1, 2, 3, 4]
 
-// mapToInt() chuyển giá trị Integer thành int tại ranh giới.
+// mapToInt() converts Integer values to int at the boundary.
 int fromBoxedList = boxedValues.stream()
     .mapToInt(Integer::intValue)
     .sum(); // 10
 ```
 
-Các snippet trong mục này cần những import thích hợp (`Arrays`, `List`, `Collectors`). Dùng `.boxed()` khi **cần kết quả object**, ví dụ API nhận `List<Integer>`, chứ không làm bước chuyển đổi chỉ để tiếp tục tính số học.
+Snippets in this section require appropriate imports (`Arrays`, `List`, `Collectors`). Use `.boxed()` when **object results are needed**, such as an API taking `List<Integer>`, not as an intermediate conversion before continuing arithmetic.
 
-### 4.2. `mapToInt` không xóa được boxing đã tồn tại ở nguồn
+### 4.2. `mapToInt` does not eliminate boxing already present in the source
 
-Với một `List<Integer>` đã được tạo sẵn:
+Given a pre-existing `List<Integer>`:
 
 ```java
 List<Integer> values = Arrays.asList(1, 2, 3, 4);
@@ -182,63 +182,63 @@ int sum = values.stream()
     .sum(); // 10
 ```
 
-Dạng này giúp **các bước phía sau `mapToInt`** xử lý `int`, nhưng các phần tử trong `List<Integer>` vẫn là những đối tượng wrapper. Nó không biến `List<Integer>` thành `int[]` hoặc giảm dung lượng của nguồn đã tồn tại.
+This allows **stages after `mapToInt`** to process `int`, yet elements inside `List<Integer>` remain wrapper objects. It does not convert `List<Integer>` into an `int[]` or reduce the memory footprint of the existing source.
 
-Đối với danh sách bản ghi nghiệp vụ, đầu vào có thể tự nhiên là object: khi đó `stream().mapToInt(Order::quantity).sum()` là lựa chọn rõ nghĩa. Không nên thay mọi cấu trúc object thành primitive array nếu làm mô hình dữ liệu khó hiểu.
+For lists of business records, the input is naturally objects: `stream().mapToInt(Order::quantity).sum()` is a clear choice. Do not replace all object models with primitive arrays if doing so obscures the data model.
 
-### 4.3. Chi phí thực tế và giới hạn của tối ưu
+### 4.3. Practical cost and limits of optimization
 
-- Boxing/unboxing có thể thêm thao tác chuyển kiểu, đối tượng trung gian và áp lực garbage collector, **nhưng** JIT có thể tối ưu một số trường hợp; số object thực tế cần đo bằng profiler/benchmark.
-- Kiểu generic trong Java dùng kiểu tham chiếu, nên `List<int>` không hợp lệ; `List<Integer>` cần wrapper. Nếu chỉ tính toán số học hoặc truyền lượng lớn dữ liệu primitive, `int[]` / `IntStream` thường là điểm bắt đầu hợp lý.
-- `IntStream.sum()` dùng `int` và **có thể tràn số** theo quy tắc số nguyên Java; nếu giá trị có thể lớn, dùng `LongStream` hoặc chuyển bằng `mapToLong`; nếu cần phát hiện tràn, thiết kế thuật toán dùng `Math.addExact` phù hợp.
-- `DoubleStream` tránh boxing `Double` nhưng vẫn chịu sai số biểu diễn dấu phẩy động; tiền tệ không nên dùng `double` chỉ vì có primitive specialization.
-- `Stream<Integer>` không phải API lỗi thời; khi cần object hoặc cấu trúc generic, dùng nó là hoàn toàn hợp lệ. Tối ưu có ý nghĩa khi phù hợp kiểu dữ liệu và phép đo.
+- Boxing/unboxing can add type conversions, intermediate objects, and GC pressure, **though** the JIT may optimize some cases; actual allocations should be measured with a profiler/benchmark.
+- Generics in Java use reference types, so `List<int>` is invalid; `List<Integer>` requires wrappers. When simply performing arithmetic or passing large volumes of primitive data, `int[]` / `IntStream` is usually a sensible starting point.
+- `IntStream.sum()` uses `int` and **can overflow** per Java integer rules; if sums may grow large, use `LongStream` or convert via `mapToLong`; if overflow detection is needed, use `Math.addExact` appropriately.
+- `DoubleStream` avoids `Double` boxing yet still incurs floating-point representation error; monetary calculations should not use `double` merely because a primitive specialization exists.
+- `Stream<Integer>` is not deprecated; whenever objects or generic structures are needed, using it is completely valid. Optimization makes sense when matched to data types and measurements.
 
-## 5. Những đặc tính ảnh hưởng tới cách chia
+## 5. Characteristics affecting splitting
 
-`Spliterator.characteristics()` trả một tập cờ bit thể hiện **hợp đồng nguồn**, không phải tùy chọn “gợi ý tối ưu bằng mọi giá”.
+`Spliterator.characteristics()` returns a bitmask representing a **source contract**, not an “optimization hint at any cost”.
 
-| Cờ | Ý nghĩa | Khi nào khai báo |
+| Flag | Meaning | When to declare |
 | --- | --- | --- |
-| `ORDERED` | Có encounter order có nghĩa | Nguồn là dãy có thứ tự, ví dụ array theo chỉ số. |
-| `SIZED` | Số phần tử còn lại xác định đúng theo đặc tả trong điều kiện thích hợp | Biết chính xác `fence - index` với nguồn không thay cấu trúc. |
-| `SUBSIZED` | Các spliterator được chia từ nguồn cũng có `SIZED`, `SUBSIZED` | Chia thành những đoạn mà số phần tử của từng đoạn được biết chính xác. |
-| `NONNULL` | Mỗi phần tử không phải `null` | Primitive specialization luôn đưa giá trị primitive. |
-| `IMMUTABLE` | Nguồn không thể bị thay đổi theo ý nghĩa hợp đồng spliterator | Không đánh dấu chỉ vì đang đọc từ một `int[]` có thể bị sửa bởi mã khác. |
-| `CONCURRENT` | Cho phép nguồn được thay đổi an toàn đồng thời theo hợp đồng riêng | Không đánh dấu cho array và bộ đọc thủ công thông thường. |
-| `DISTINCT` | Các phần tử không trùng nhau theo ý nghĩa quy định | Không đánh dấu nếu có thể lặp số. |
-| `SORTED` | Các phần tử có thứ tự sắp xếp theo comparator hoặc tự nhiên | Chỉ đánh dấu khi thật sự đã sắp; nếu `SORTED`, `getComparator` phải đúng hợp đồng. |
+| `ORDERED` | Has a meaningful encounter order | Source is an ordered sequence, e.g., indexed array. |
+| `SIZED` | Remaining element count matches specification under proper conditions | Exact `fence - index` is known with no structural source edits. |
+| `SUBSIZED` | Spliterators split from the source also have `SIZED`, `SUBSIZED` | Splits into ranges whose element counts are each known exactly. |
+| `NONNULL` | Every element is non-`null` | Primitive specializations always yield primitive values. |
+| `IMMUTABLE` | Source cannot be modified per the spliterator contract | Do not set merely because reading from an `int[]` that other code might mutate. |
+| `CONCURRENT` | Allows safe concurrent source edits under a dedicated contract | Do not set for ordinary arrays and manual readers. |
+| `DISTINCT` | Elements are distinct per specification | Do not set if duplicate numbers may occur. |
+| `SORTED` | Elements follow a comparator or natural sort order | Set only when genuinely sorted; if `SORTED`, `getComparator` must obey the contract. |
 
-Đối với `int[]` có thể chứa số lặp, không được tự gắn `DISTINCT`. Một array chưa sắp không được gắn `SORTED`. Cờ sai có thể khiến pipeline bỏ bớt một số phép toán hoặc đưa ra tối ưu không hợp lệ, dẫn tới đáp án sai.
+For an `int[]` that may hold duplicate numbers, never attach `DISTINCT`. An unsorted array must not carry `SORTED`. Wrong flags can cause pipelines to skip operations or make invalid optimizations, yielding wrong answers.
 
-### 5.1. `estimateSize()` và `trySplit()` phải nhất quán
+### 5.1. `estimateSize()` and `trySplit()` must be consistent
 
-Giả sử còn tám phần tử, việc chia thành hai đoạn bốn phần tử nên cho phép tính:
+Suppose eight elements remain; splitting into two four-element slices should satisfy:
 
 ```text
-Trước split: estimateSize = 8
-Sau split:
-  phần tách ra: estimateSize = 4
-  phần còn lại: estimateSize = 4
+Before split: estimateSize = 8
+After split:
+  split-off part: estimateSize = 4
+  remaining part: estimateSize = 4
 
-Hai phần không giao nhau; hợp lại bao phủ đúng 8 phần tử.
+The two parts are disjoint; together they cover all 8 elements.
 ```
 
-Nếu khai báo `SIZED` và `SUBSIZED`, số lượng ước tính phải tuân theo hợp đồng tương ứng. Không đánh dấu `SIZED` cho một nguồn sinh vô hạn hoặc nguồn có kích thước không biết chính xác. Điều này tác động cả **tính đúng đắn** và việc chia để parallel xử lý.
+If `SIZED` and `SUBSIZED` are declared, estimated counts must comply with the corresponding contracts. Never mark `SIZED` on an infinite generator or a source whose exact size is unknown. This affects both **correctness** and parallel work splitting.
 
-### 5.2. `Spliterator` có phải an toàn đa luồng?
+### 5.2. Are `Spliterator` instances thread-safe?
 
-`Spliterator` nhìn chung **không đòi hỏi thread-safe**. Trong một thuật toán song song đúng, mỗi spliterator con được chuyển giao để duyệt riêng; không để hai thread cùng gọi `tryAdvance`/`trySplit` trên **cùng đối tượng** một cách tùy tiện.
+`Spliterator` is generally **not required to be thread-safe**. In a proper parallel algorithm, each child spliterator is handed off for independent traversal; never let two threads call `tryAdvance`/`trySplit` concurrently on **the same object** arbitrarily.
 
-Với primitive array cũng cần tránh sửa nội dung array trong khi stream đang đọc, vì việc cập nhật đồng thời có thể khiến dữ liệu quan sát được không xác định. `OfInt` không tự bảo vệ array khỏi thay đổi; muốn dữ liệu thực sự bất biến đối với một lượt xử lý, hãy sở hữu riêng hoặc sao chép snapshot phù hợp trước khi xử lý.
+With primitive arrays, also avoid modifying array contents while a stream is reading, since concurrent updates can make observed data undefined. `OfInt` does not automatically shield an array from mutation; if data must be truly immutable for a pass, take sole ownership or copy an appropriate snapshot before processing.
 
-## 6. Ví dụ đầy đủ: tự viết `Spliterator.OfInt` cho một lát cắt của `int[]`
+## 6. Complete example: writing a `Spliterator.OfInt` for an `int[]` slice
 
-Khi dữ liệu đến từ nguồn tùy biến, cần kiểm soát cách duyệt/chia hoặc muốn hiểu cơ chế, ta có thể tự cài đặt `Spliterator.OfInt`. Ví dụ dưới đây dùng một mảng `int[]` và chia theo **khoảng chỉ số [index, fence)**.
+When data comes from a custom source, you need control over traversal/splitting, or you want to understand the mechanics, you can implement `Spliterator.OfInt`. The example below wraps an `int[]` array and splits by **index range [index, fence)**.
 
-Đối với array bình thường, code thực tế nên ưu tiên `Arrays.stream(array)` hoặc `Spliterators.spliterator(array, ...)`; bản tự viết dùng để thấy rõ ba điều kiện: **không boxing khi duyệt primitive, không bỏ/trùng phần tử khi split và đúng characteristics**.
+For ordinary arrays, production code should prefer `Arrays.stream(array)` or `Spliterators.spliterator(array, ...)`; the hand-written version demonstrates three guarantees: **no boxing during primitive traversal, no dropped/duplicated elements on split, and honest characteristics**.
 
-Lưu toàn bộ vào tệp **PrimitiveSpliteratorDemo.java** (Java 8 API, biên dịch/chạy được bằng JDK 17+):
+Save the complete program to **PrimitiveSpliteratorDemo.java** (Java 8 API, compiles/runs on JDK 17+):
 
 ```java
 import java.util.Arrays;
@@ -311,18 +311,18 @@ public class PrimitiveSpliteratorDemo {
 
         Spliterator.OfInt right =
             new IntArraySlice(values, 0, values.length);
-        System.out.println("Nguon SIZED: "
+        System.out.println("Source SIZED: "
             + right.hasCharacteristics(Spliterator.SIZED));
-        System.out.println("Nguon SUBSIZED: "
+        System.out.println("Source SUBSIZED: "
             + right.hasCharacteristics(Spliterator.SUBSIZED));
 
         Spliterator.OfInt left = right.trySplit();
-        System.out.println("Do dai nua trai: " + left.estimateSize());
-        System.out.println("Do dai nua phai: " + right.estimateSize());
+        System.out.println("Left half length: " + left.estimateSize());
+        System.out.println("Right half length: " + right.estimateSize());
 
         int leftSum = StreamSupport.intStream(left, false).sum();
         int rightSum = StreamSupport.intStream(right, false).sum();
-        System.out.println("Tong hai nua: " + leftSum
+        System.out.println("Sum of both halves: " + leftSum
             + " + " + rightSum + " = " + (leftSum + rightSum));
 
         int squaredEvens = StreamSupport.intStream(
@@ -330,10 +330,10 @@ public class PrimitiveSpliteratorDemo {
             .filter(value -> value % 2 == 0)
             .map(value -> value * value)
             .sum();
-        System.out.println("Tong binh phuong so chan: " + squaredEvens);
+        System.out.println("Sum of squared evens: " + squaredEvens);
 
         int arraySum = Arrays.stream(values).sum();
-        System.out.println("Arrays.stream(int[]) tong: " + arraySum);
+        System.out.println("Arrays.stream(int[]) sum: " + arraySum);
 
         int fromBoxed = Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8)
             .stream()
@@ -349,44 +349,44 @@ public class PrimitiveSpliteratorDemo {
 }
 ```
 
-Trong thư mục chứa tệp, chạy:
+In the directory containing the file, run:
 
 ```bash
 javac -encoding UTF-8 PrimitiveSpliteratorDemo.java
 java PrimitiveSpliteratorDemo
 ```
 
-**Stdout dự kiến (độc lập với thời gian chạy):**
+**Expected stdout (independent of runtime timing):**
 
 ```text
-Nguon SIZED: true
-Nguon SUBSIZED: true
-Do dai nua trai: 4
-Do dai nua phai: 4
-Tong hai nua: 10 + 26 = 36
-Tong binh phuong so chan: 120
-Arrays.stream(int[]) tong: 36
+Source SIZED: true
+Source SUBSIZED: true
+Left half length: 4
+Right half length: 4
+Sum of both halves: 10 + 26 = 36
+Sum of squared evens: 120
+Arrays.stream(int[]) sum: 36
 List<Integer> -> mapToInt: 36
 Spliterators.spliterator: 36
 ```
 
-### 6.1. Vì sao từng phần chạy đúng?
+### 6.1. Why does every part work correctly?
 
-1. **`tryAdvance(IntConsumer)`** chuyển `data[index]` trực tiếp tới callback, sau đó dịch `index`. `forEachRemaining(IntConsumer)` xử lý liên tiếp phần còn lại, không cần biến thành `Integer`.
-2. **`trySplit()`** tách khoảng `[0,8)` thành hai khoảng `[0,4)` và `[4,8)`. Chúng không trùng chỉ số, vì `fence` của phần trái được giữ bằng `mid` và `index` của phần phải được cập nhật thành `mid`. Nếu còn ít hơn hai phần tử, trả `null`.
-3. **`estimateSize()`** trả `fence - index` chính xác cho từng lát cắt; nên `SIZED` và `SUBSIZED` là những đặc tính hợp lệ. `ORDERED` là thứ tự chỉ số, `NONNULL` là vì giá trị primitive không thể là `null`.
-4. **Không gắn `IMMUTABLE`** vì `int[]` có thể bị thay đổi từ bên ngoài. Không gắn `SORTED` hoặc `DISTINCT` vì ví dụ không chứng minh những đặc tính đó cho mọi input.
-5. Hai nhánh tạo từ một phép split được tiêu thụ độc lập; phần trái tổng `1+2+3+4 = 10`, phần phải tổng `5+6+7+8 = 26`. Mỗi stream chỉ chạy terminal operation một lần.
-6. Pipeline song song `StreamSupport.intStream(..., true)` vẫn có đường đi primitive; `filter` loại số lẻ, `map` bình phương số chẵn `2,4,6,8` rồi `sum` tạo `4+16+36+64 = 120`. Ví dụ chỉ kiểm tra **tính đúng đắn**, không chứng minh song song nhanh hơn.
-7. `Arrays.stream(values)` và tiện ích `Spliterators.spliterator(values, ...)` là các lựa chọn sẵn có cho array. Nguồn `Arrays.asList(...)` đã dùng wrapper từ đầu nên `mapToInt` chỉ giảm chuyển đổi trong các bước về sau.
+1. **`tryAdvance(IntConsumer)`** passes `data[index]` directly to the callback, then advances `index`. `forEachRemaining(IntConsumer)` sequentially processes the remainder without converting to `Integer`.
+2. **`trySplit()`** splits `[0,8)` into `[0,4)` and `[4,8)`. Their indices never overlap, since the left half's `fence` is `mid` and the right half's `index` becomes `mid`. If fewer than two elements remain, it returns `null`.
+3. **`estimateSize()`** returns exact `fence - index` for each slice; thus `SIZED` and `SUBSIZED` are valid characteristics. `ORDERED` is index order, and `NONNULL` holds because primitives cannot be `null`.
+4. **Do not set `IMMUTABLE`** since `int[]` can be mutated externally. Do not set `SORTED` or `DISTINCT` since the class does not enforce those properties for arbitrary inputs.
+5. The two branches produced by splitting are consumed independently; the left sum is `1+2+3+4 = 10` and the right sum is `5+6+7+8 = 26`. Each stream runs a terminal operation only once.
+6. The parallel pipeline `StreamSupport.intStream(..., true)` stays on the primitive path; `filter` drops odd numbers, `map` squares even numbers `2,4,6,8`, and `sum` produces `4+16+36+64 = 120`. The example checks **correctness**, not whether parallel is faster.
+7. `Arrays.stream(values)` and `Spliterators.spliterator(values, ...)` are ready-made options for arrays. The `Arrays.asList(...)` source already holds wrappers initially, so `mapToInt` only removes conversions in downstream stages.
 
-## 7. Khi tự xây primitive spliterator cần giữ đúng hợp đồng
+## 7. Upholding the contract when writing custom primitive spliterators
 
-### 7.1. Lỗi mất và lặp phần tử khi chia
+### 7.1. Dropping or duplicating elements when splitting
 
-Giả sử một nguồn có khoảng `[0,100)`. Nếu `trySplit` trả spliterator mới cho `[0,50)` **nhưng không cập nhật spliterator gốc** vẫn ở `[0,100)`, các phần tử đầu bị duyệt hai lần. Nếu lại đổi gốc thành `[51,100)` thì phần tử `50` bị bỏ mất.
+Suppose a source covers `[0,100)`. If `trySplit` returns a new spliterator for `[0,50)` **without updating the original spliterator** still at `[0,100)`, the first elements are traversed twice. If instead the original is updated to `[51,100)`, element `50` is dropped.
 
-Cách tiếp cận đúng trong ví dụ:
+The correct approach in the example:
 
 ```java
 int lo = index;
@@ -398,41 +398,41 @@ index = mid;
 return new IntArraySlice(data, lo, mid);
 ```
 
-Đây là snippet bên trong `IntArraySlice.trySplit()`, không phải chương trình độc lập.
+This is a snippet inside `IntArraySlice.trySplit()`, not a standalone program.
 
-### 7.2. Lỗi báo đặc tính không đúng
+### 7.2. Reporting inaccurate characteristics
 
-Nếu nguồn vừa lọc vừa sinh dữ liệu bất định mà lại khai báo `SIZED` với số lượng gốc chưa lọc, các thuật toán tối ưu theo kích thước có thể đưa ra hành vi không đúng. Nếu nguồn có phần tử lặp nhưng khai báo `DISTINCT`, downstream có thể bỏ qua bước `distinct()` mà đáng lẽ phải chạy.
+If a source filters or generates an indeterminate count yet declares `SIZED` with the original unfiltered count, size-based optimizations may misbehave. If a source contains duplicate elements yet declares `DISTINCT`, downstream stages may skip a `distinct()` step that ought to run.
 
-Hãy xem `characteristics` là **lời cam kết**; chỉ gắn khi bảo đảm đúng trong tất cả trạng thái hợp lệ của implementation. Đối với source mutable hoặc external iterator, việc binding, thread-safety và kiểm soát thay đổi nguồn cần thiết kế riêng.
+Treat `characteristics` as **promises**; only set flags guaranteed across all valid states of the implementation. For mutable sources or external iterators, binding, thread safety, and interference checks require dedicated design.
 
-### 7.3. Lỗi dùng callback kiểu wrapper không cần thiết
+### 7.3. Using wrapper-typed callbacks unnecessarily
 
-`IntConsumer` được thiết kế cho `int`. Nếu xử lý qua `Consumer<Integer>` trong mọi bước, bridge có thể tạo wrapper. Với callback số học hoặc thống kê, ưu tiên `IntConsumer` và `IntStream`. Chỉ dùng `boxed()` hoặc collector generic khi đầu ra cần object.
+`IntConsumer` is designed for `int`. Processing through `Consumer<Integer>` everywhere allows bridging to create wrappers. For arithmetic or statistical callbacks, prefer `IntConsumer` and `IntStream`. Only use `boxed()` or generic collectors when the output requires objects.
 
-### 7.4. Lỗi cho nhiều thread thao tác cùng một instance
+### 7.4. Letting multiple threads touch the same instance
 
-Primitive spliterator **không đồng nghĩa thread-safe**. `parallelStream()` hoạt động theo cách chia/ủy quyền phần nguồn; nó không cho phép ta gọi `tryAdvance` đồng thời trên một instance tự viết nếu instance không hỗ trợ đồng bộ. Đừng gửi cùng một `IntArraySlice` tới nhiều thread rồi tăng `index` không khóa.
+A primitive spliterator is **not synonymous with thread-safe**. `parallelStream()` works by splitting and delegating portions of the source; it does not permit calling `tryAdvance` concurrently on a single custom instance unless that instance explicitly supports synchronization. Never send the same `IntArraySlice` to multiple threads incrementing `index` without coordination.
 
-## 8. Tránh boxing trong xử lý và tổng hợp
+## 8. Avoiding boxing during processing and aggregation
 
-Sau khi đã có `IntStream`, nên duy trì pipeline primitive đến terminal operation nếu nhu cầu là phép tính số:
+Once you have an `IntStream`, keep the pipeline primitive all the way to the terminal operation when doing numeric work:
 
-| Nhu cầu | API primitive | Lợi ích về kiểu |
+| Need | Primitive API | Type benefit |
 | --- | --- | --- |
-| Lọc số | `IntStream.filter(IntPredicate)` | `int` vào predicate |
-| Biến đổi số | `IntStream.map(IntUnaryOperator)` | `int` vào và ra |
-| Chuyển sang số dài | `IntStream.mapToLong(IntToLongFunction)` | `int → long` không qua wrapper |
-| Tổng | `IntStream.sum()` | Trả `int` |
-| Đếm | `IntStream.count()` | Trả `long` |
-| Cực đại/cực tiểu | `IntStream.max()/min()` | Trả `OptionalInt` |
-| Trung bình | `IntStream.average()` | Trả `OptionalDouble` |
-| Thống kê | `IntStream.summaryStatistics()` | Trả `IntSummaryStatistics` |
-| Gom vào đối tượng generic | `IntStream.boxed()` rồi `collect(...)` | Boxing cần thiết tại ranh giới object |
+| Filter numbers | `IntStream.filter(IntPredicate)` | `int` passed to predicate |
+| Transform numbers | `IntStream.map(IntUnaryOperator)` | `int` in and out |
+| Convert to long | `IntStream.mapToLong(IntToLongFunction)` | `int → long` without wrappers |
+| Sum | `IntStream.sum()` | Returns `int` |
+| Count | `IntStream.count()` | Returns `long` |
+| Max/min | `IntStream.max()/min()` | Returns `OptionalInt` |
+| Average | `IntStream.average()` | Returns `OptionalDouble` |
+| Statistics | `IntStream.summaryStatistics()` | Returns `IntSummaryStatistics` |
+| Collect into generic objects | `IntStream.boxed()` then `collect(...)` | Boxing only at the object boundary |
 
-### 8.1. Dùng `IntStream.collect` để tích lũy vào object một cách có chủ đích
+### 8.1. Using `IntStream.collect` to accumulate into objects deliberately
 
-`IntStream` có overload `collect(Supplier<R>, ObjIntConsumer<R>, BiConsumer<R,R>)`. Callback `ObjIntConsumer` nhận **object tích lũy** và **giá trị `int`**, nên không cần boxing từng phần tử để gọi accumulator:
+`IntStream` has an overload `collect(Supplier<R>, ObjIntConsumer<R>, BiConsumer<R,R>)`. The `ObjIntConsumer` callback accepts an **accumulator object** and an **`int` value**, avoiding boxing every element when calling the accumulator:
 
 ```java
 int[] numbers = {2, 4, 6};
@@ -444,97 +444,97 @@ int[] total = Arrays.stream(numbers).collect(
 // total[0] == 12
 ```
 
-Đây là snippet hoàn chỉnh trong ngữ cảnh có `import java.util.Arrays;`. `int[1]` là vùng chứa mới cho mỗi nhánh, combiner cộng tổng khi hợp nhất; ví dụ chỉ minh họa primitive accumulator, còn bài toán cộng thuần túy nên dùng `sum()` rõ ràng hơn. Không dùng một mảng `total` chung làm supplier cho nhiều nhánh.
+This is a complete snippet in a context with `import java.util.Arrays;`. `int[1]` provides a fresh container per branch, and the combiner adds sums on merge; the example merely illustrates a primitive accumulator, whereas plain summation is clearer with `sum()`. Never supply the same shared `total` array from the supplier across branches.
 
-### 8.2. Chọn kiểu dữ liệu phù hợp
+### 8.2. Choosing the right data types
 
-- **Tổng có nguy cơ tràn `int`:** chuyển sang `long` bằng `mapToLong` nếu miền giá trị đủ; việc chuyển kiểu không tự ngăn tràn `long`.
-- **Tính tiền:** dùng `BigDecimal` khi cần quy tắc thập phân chính xác, dù điều này đòi hỏi object. “Tránh boxing” không phải ưu tiên cao hơn **đúng nghiệp vụ**.
-- **Dữ liệu doanh nghiệp là object:** `orders.stream().mapToLong(Order::amountInCents).sum()` giữ object ở nguồn nhưng dùng primitive cho bước tính số.
-- **Đầu ra cần object:** `boxed()` là chuyển đổi hợp lệ, chẳng hạn cần `List<Integer>` để gọi API; lúc đó không còn lợi thế không boxing từ đầu đến cuối.
-- **Vùng chứa có thể thay đổi:** không dùng `reduce` trên cùng một `ArrayList` chia sẻ; dùng `collect` theo đúng hợp đồng.
+- **Sums risking `int` overflow:** switch to `long` via `mapToLong` if `long` range suffices; widening alone does not prevent `long` overflow.
+- **Monetary calculations:** use `BigDecimal` when exact decimal rules are required, even though it requires objects. “Avoiding boxing” never outranks **business correctness**.
+- **Business data as objects:** `orders.stream().mapToLong(Order::amountInCents).sum()` keeps objects at the source while using primitives for numeric aggregation.
+- **Output needing objects:** `boxed()` is a valid conversion, e.g., needing `List<Integer>` for an API; at that boundary, end-to-end zero-boxing no longer applies.
+- **Mutable containers:** do not use `reduce` mutating a single shared `ArrayList`; use `collect` per contract.
 
-## 9. Hiệu năng: primitive không đồng nghĩa luôn nhanh
+## 9. Performance: primitive does not automatically mean fast
 
-Ba yếu tố cần đánh giá riêng biệt:
+Three separate factors need evaluation:
 
-1. **Chi phí boxing/unboxing:** tăng chuyển đổi kiểu và có thể tăng allocation/GC khi pipeline tạo nhiều wrapper.
-2. **Chi phí chia nguồn:** `trySplit` càng rẻ và cân bằng thì song song càng có cơ hội; một spliterator primitive vẫn có thể chia rất chậm nếu nguồn tự viết phụ thuộc một iterator tuần tự.
-3. **Chi phí xử lý và ghép kết quả:** nếu phép toán chỉ cộng vài chục số thì thời gian quá nhỏ để overhead parallel được bù lại.
+1. **Boxing/unboxing cost:** adds type conversions and can increase allocation/GC when pipelines allocate many wrappers.
+2. **Splitting cost:** cheaper and better-balanced `trySplit` gives parallelism a better chance; a primitive spliterator can still split poorly if backed by a sequential iterator.
+3. **Processing and merging cost:** if an operation merely sums a few dozen numbers, runtime is too short to amortize parallel overhead.
 
-Ví dụ `Arrays.stream(intArray).parallel().sum()` vẫn có thể chậm hơn `Arrays.stream(intArray).sum()` trên đầu vào nhỏ hoặc workload nhẹ, mặc dù cả hai đều primitive. Chỉ bật song song khi có ích cho bài toán cụ thể.
+For instance, `Arrays.stream(intArray).parallel().sum()` can still be slower than `Arrays.stream(intArray).sum()` on small inputs or lightweight workloads, even though both are primitive. Only enable parallelism when it benefits the specific problem.
 
-### 9.1. Đo bằng phương pháp đúng
+### 9.1. Measuring with proper methodology
 
-Khi thực sự cần tối ưu, hãy so sánh các pipeline trên tập dữ liệu đại diện:
+When optimization is genuinely needed, compare pipelines on representative datasets:
 
-- Dùng cùng dữ liệu và xác nhận **kết quả giống nhau**.
-- Warm-up JVM, chạy nhiều lần và đo throughput hoặc latency; không kết luận từ một lần `System.nanoTime()`.
-- Nếu là microbenchmark, dùng **JMH** với warmup, forks, measurement và tránh compiler loại bỏ phép tính.
-- Quan sát allocation rate, GC, CPU và contention, thay vì chỉ đo wall-clock time.
-- Không đổi array/collector để “tăng tốc” khi bottleneck thực sự nằm ở đọc dữ liệu, network hoặc thao tác nghiệp vụ khác.
+- Use identical input data and verify **identical results**.
+- Warm up the JVM, run multiple iterations, and measure throughput or latency; never draw conclusions from one `System.nanoTime()` call.
+- For microbenchmarks, use **JMH** with warmup, forks, measurement iterations, and dead-code elimination prevention.
+- Observe allocation rate, GC, CPU, and contention rather than only wall-clock time.
+- Do not swap arrays/collectors to “speed up” when the real bottleneck is data loading, networking, or other business logic.
 
-Lưu ý `parallel` không được thiết kế để làm cơ chế giới hạn đồng thời của các tác vụ I/O. Primitive specialization chủ yếu giải quyết **dạng dữ liệu và callback primitive**, không phải một giải pháp chung cho mọi vấn đề hiệu năng.
+Note that `parallel` is not designed as a concurrency limiter for I/O tasks. Primitive specialization primarily addresses **primitive data representation and primitive callbacks**, not every performance issue universally.
 
-## 10. Bảng quyết định áp dụng
+## 10. Practical decision table
 
-| Tình huống | Hướng làm phù hợp |
+| Situation | Appropriate approach |
 | --- | --- |
-| Đã có `int[]` và chỉ cần tổng/lọc/thống kê | `Arrays.stream(int[])` với `IntStream` |
-| Sinh dãy số nguyên tuần tự theo khoảng | `IntStream.range/rangeClosed` |
-| Cần tạo Stream từ primitive source tùy biến | Tự cài `Spliterator.OfInt` khi cần; dùng `StreamSupport.intStream` |
-| Đã có `long[]`, `double[]` | `LongStream`, `DoubleStream` hoặc `Spliterator.OfLong/OfDouble` |
-| Đã có `List<Integer>` và cần tính số | `list.stream().mapToInt(Integer::intValue)` |
-| Cần `List<Integer>` kết quả | `IntStream.boxed().collect(Collectors.toList())` hoặc phương án object phù hợp |
-| Muốn tính trung bình/đếm trên primitive | `average()`, `count()`, `summaryStatistics()` |
-| Muốn parallel | Trước hết bảo đảm `trySplit` đúng, dữ liệu chia tốt, phép xử lý đủ nặng; sau đó benchmark |
-| Nguồn object chứa các trường số | Giữ mô hình object, chuyển sang primitive ở bước `mapToInt/Long/Double` phù hợp |
-| Nguồn mutable hoặc thay đổi đồng thời | Sở hữu snapshot hoặc thiết kế binding/interference đúng, không tự khai báo `IMMUTABLE/CONCURRENT` |
+| Already have `int[]` and only need sum/filter/stats | `Arrays.stream(int[])` with `IntStream` |
+| Generate sequential integers over a range | `IntStream.range/rangeClosed` |
+| Need a Stream from a custom primitive source | Implement `Spliterator.OfInt` when needed; use `StreamSupport.intStream` |
+| Already have `long[]`, `double[]` | `LongStream`, `DoubleStream` or `Spliterator.OfLong/OfDouble` |
+| Already have `List<Integer>` and need numeric math | `list.stream().mapToInt(Integer::intValue)` |
+| Need `List<Integer>` output | `IntStream.boxed().collect(Collectors.toList())` or suitable object approach |
+| Need average/count on primitives | `average()`, `count()`, `summaryStatistics()` |
+| Want parallel execution | First ensure valid `trySplit`, splittable data, sufficient per-item work; then benchmark |
+| Object source containing numeric fields | Keep object model, switch to primitive at `mapToInt/Long/Double` as needed |
+| Mutable or concurrently updated source | Own a snapshot or design proper binding/interference checks; do not falsely declare `IMMUTABLE/CONCURRENT` |
 
-## 11. Tự kiểm tra và lỗi thường gặp
+## 11. Self-check and common mistakes
 
-**Câu hỏi 1:** Vì sao `Spliterator.OfInt` vẫn mở rộng `Spliterator<Integer>` nhưng có thể tránh boxing?
+**Question 1:** Why does `Spliterator.OfInt` still extend `Spliterator<Integer>` yet manage to avoid boxing?
 
-**Trả lời:** nó cung cấp `tryAdvance(IntConsumer)`, `forEachRemaining(IntConsumer)` và `trySplit()` chuyên biệt. `IntConsumer.accept(int)` nhận primitive; chỉ khi đi qua callback `Consumer<Integer>` hoặc API object thì boxing mới trở thành vấn đề tương ứng.
+**Answer:** It provides specialized `tryAdvance(IntConsumer)`, `forEachRemaining(IntConsumer)`, and `trySplit()`. `IntConsumer.accept(int)` takes a primitive; boxing only becomes a factor when going through `Consumer<Integer>` callbacks or object APIs.
 
-**Câu hỏi 2:** Với `int[] {1,2,3,4}`, sau `trySplit()` phần trái nhận `[1,2]`, phần phải nhận `[3,4]`. Hai kết quả `sum` phải là gì?
+**Question 2:** Given `int[] {1,2,3,4}`, after `trySplit()` the left part gets `[1,2]` and the right part gets `[3,4]`. What must the two `sum` results be?
 
-**Trả lời:** `3` và `7`, gộp lại `10`. Nếu tổng không bằng tổng nguồn, cần kiểm tra thiếu/trùng vùng chỉ số khi chia.
+**Answer:** `3` and `7`, combining to `10`. If the total differs from the source sum, check for gaps or overlapping index ranges during splitting.
 
-**Câu hỏi 3:** Nếu đã có `List<Integer>`, gọi `mapToInt` có biến nguồn thành array primitive không?
+**Question 3:** If you already have a `List<Integer>`, does calling `mapToInt` convert the source into a primitive array?
 
-**Trả lời:** không. Nó chuyển từng `Integer` thành `int` cho pipeline phía sau; các wrapper của nguồn vẫn tồn tại.
+**Answer:** No. It converts each `Integer` to `int` for downstream pipeline stages; the source wrappers remain in place.
 
-**Câu hỏi 4:** Có nên đánh dấu `IMMUTABLE` cho một spliterator đọc từ `int[]` nếu các phương thức của spliterator không sửa phần tử?
+**Question 4:** Should you mark `IMMUTABLE` on a spliterator reading from an `int[]` if the spliterator's own methods never modify elements?
 
-**Trả lời:** không tự động. Dữ liệu mảng có thể bị sửa từ bên ngoài; chỉ dùng `IMMUTABLE` khi nguồn thực sự đáp ứng hợp đồng.
+**Answer:** Not automatically. The array contents can be mutated from outside; only use `IMMUTABLE` when the source genuinely fulfills the contract.
 
-**Câu hỏi 5:** Khi nào nên tự viết `OfInt` thay vì dùng `Arrays.stream`?
+**Question 5:** When should you write a custom `OfInt` instead of using `Arrays.stream`?
 
-**Trả lời:** khi cần nguồn primitive hoặc cách phân chia đặc thù mà các API sẵn có không đáp ứng, và có thể giữ đúng các luật về phạm vi, đặc tính và tình trạng thay đổi nguồn.
+**Answer:** When you need a custom primitive source or specialized splitting strategy that built-in APIs do not provide, and you can uphold all range, characteristic, and source-mutation rules.
 
-**Câu hỏi 6:** Nếu chuyển sang `IntStream` mà code vẫn chậm, có chắc vấn đề không phải boxing?
+**Question 6:** If switching to `IntStream` still leaves code slow, is it certain that boxing wasn't the issue (or that nothing else matters)?
 
-**Trả lời:** không. Cần profile/benchmark để xác định chi phí thực sự; có thể bottleneck ở thuật toán, bộ nhớ, I/O, phân chia hoặc phép tổng hợp.
+**Answer:** No. Profile/benchmark to locate actual costs; the bottleneck may be algorithm complexity, memory, I/O, splitting, or aggregation.
 
-**Những lỗi cần tránh:**
+**Mistakes to avoid:**
 
-- Tự động `boxed()` chỉ để tiếp tục `map`/`filter` bằng số nguyên.
-- Cho rằng mọi `Integer` đều được cấp phát mới trên heap.
-- Ghi sai `SIZED`, `SUBSIZED`, `SORTED`, `DISTINCT` hoặc `IMMUTABLE`.
-- Trả hai spliterator con duyệt chồng lấn hoặc bỏ sót phần tử.
-- Dùng một spliterator đồng thời ở nhiều thread.
-- Tái sử dụng stream sau terminal operation.
-- Nhầm “đã gọi `parallel()`” với “chắc chắn nhanh hơn”.
-- Bỏ qua tràn số, sai số thập phân và đúng/sai nghiệp vụ khi tối ưu.
+- Calling `boxed()` automatically just to keep doing integer `map`/`filter`.
+- Assuming every `Integer` always triggers a fresh heap allocation.
+- Declaring inaccurate `SIZED`, `SUBSIZED`, `SORTED`, `DISTINCT`, or `IMMUTABLE` flags.
+- Returning two child spliterators that overlap or drop elements.
+- Using a single spliterator concurrently across multiple threads.
+- Reusing a stream after a terminal operation.
+- Confusing “called `parallel()`” with “guaranteed faster”.
+- Ignoring integer overflow, floating-point rounding, and business correctness while optimizing.
 
-## 12. Tài liệu API chính thức (đang được duy trì)
+## 12. Official API documentation (actively maintained)
 
-Các giao diện dưới đây là một phần của Java Stream/Spliterator API từ Java 8 và tiếp tục được hỗ trợ trong JDK hiện đại:
+The interfaces below are part of the Java Stream/Spliterator API since Java 8 and continue to be supported in modern JDKs:
 
-- [`Spliterator.OfInt` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.OfInt.html): overload primitive, callback bridge và cách duyệt.
-- [`Spliterator` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html): `trySplit`, `estimateSize`, đặc tính và hạn chế thread-safety.
-- [`Spliterators` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.html): các phương thức tạo `OfInt/OfLong/OfDouble` từ array/iterator primitive.
-- [`StreamSupport` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/StreamSupport.html): tạo `IntStream`, `LongStream` và `DoubleStream` từ primitive spliterator.
+- [`Spliterator.OfInt` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.OfInt.html): primitive overloads, callback bridge, and traversal behavior.
+- [`Spliterator` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html): `trySplit`, `estimateSize`, characteristics, and thread-safety constraints.
+- [`Spliterators` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.html): factory methods for creating `OfInt/OfLong/OfDouble` from primitive arrays/iterators.
+- [`StreamSupport` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/StreamSupport.html): creating `IntStream`, `LongStream`, and `DoubleStream` from primitive spliterators.
 - [`IntStream` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html): `map`, `mapToLong`, `boxed`, `summaryStatistics`, `collect`.
-- [JMH — OpenJDK Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): phương pháp đo microbenchmark.
+- [JMH — OpenJDK Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): methodology for microbenchmarking.

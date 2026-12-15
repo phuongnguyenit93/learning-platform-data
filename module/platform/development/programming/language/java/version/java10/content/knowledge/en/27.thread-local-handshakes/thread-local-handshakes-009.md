@@ -1,82 +1,82 @@
-# Giới hạn suy luận nguyên nhân độ trễ chỉ từ nhật ký ứng dụng khi có thread-local handshake
+# Limits of Inferring Latency Causes Solely from Application Logs When Thread-Local Handshakes Exist
 
-## 1. Bối cảnh: một khoảng trống trong log không phải lời giải thích nguyên nhân
+## 1. Context: A Gap in Logs Is Not a Causal Explanation
 
-Trong một ứng dụng Java, đôi khi ta thấy hai log của cùng một request cách nhau hàng trăm mili giây:
+In a Java application, we sometimes see two log lines for the same request separated by hundreds of milliseconds:
 
 ~~~text
 2026-11-07T09:00:00.000Z requestId=r-42 step=begin thread=37
 2026-11-07T09:00:00.180Z requestId=r-42 step=end thread=37
 ~~~
 
-Ta có thể nói: **theo hai timestamp này, khoảng cách quan sát là khoảng 180 ms**. Nhưng chỉ từ hai dòng đó, ta **không biết** thread đã làm gì trong 180 ms.
+We can state: **between these two timestamps, the observed gap is approximately 180 ms**. Yet from those two lines alone, we **do not know** what the thread was doing during those 180 ms.
 
-Những khả năng đều cần xem xét:
+All of these possibilities must be considered:
 
-- Thread đang thực thi mã Java hoặc native code và tốn CPU.
-- Thread bị hệ điều hành tạm ngừng cấp CPU do scheduler hoặc container CPU throttling.
-- Thread chờ một monitor/lock, `LockSupport.park`, `Thread.sleep` hoặc điều kiện đồng bộ.
-- Thread chờ network, database, đĩa hoặc dịch vụ khác.
-- JVM đang thực hiện một **global safepoint** như một đợt stop-the-world GC.
-- Thread cụ thể gặp một **thread-local handshake** hoặc một tác vụ VM khác.
-- Code thực tế chạy rất nhanh nhưng hệ thống ghi log bị buffer, trì hoãn hoặc timestamp bị điều chỉnh.
-- Có nhiều nguyên nhân **đồng thời hoặc chồng lấn**, không phải một nguyên nhân duy nhất.
+- The thread was executing Java or native code and consuming CPU.
+- The thread was preempted from CPU by the OS scheduler or container CPU throttling.
+- The thread waited on a monitor/lock, `LockSupport.park`, `Thread.sleep`, or a synchronization condition.
+- The thread waited on network, database, disk, or another service.
+- The JVM was performing a **global safepoint**, such as a stop-the-world GC pause.
+- That specific thread experienced a **thread-local handshake** or another VM task.
+- The code actually ran fast, while the logging system buffered, delayed, or adjusted timestamps.
+- Multiple **simultaneous or overlapping** causes occurred rather than a single cause.
 
-Đặc biệt, **không được kết luận “thread-local handshake đã gây độ trễ 180 ms”** chỉ vì biết ứng dụng đang chạy JDK 10+ và nhìn thấy một khoảng trống giữa hai log.
+In particular, **you must never conclude "a thread-local handshake caused the 180 ms delay"** merely because you know the app runs on JDK 10+ and see a gap between two log lines.
 
-Bài thuộc chủ đề **Handshake theo luồng** (*thread-local handshakes*) của Java 10. Mục tiêu là nắm đúng cơ chế JVM và giới hạn bằng chứng, sau đó biết cách đo, tương quan và xác nhận nguyên nhân độ trễ bằng những công cụ hiện còn được hỗ trợ.
+This article belongs to the **Thread-Local Handshakes** topic of Java 10. The goal is accurately understanding the JVM mechanism and limits of evidence, and then knowing how to measure, correlate, and confirm latency causes using currently supported tools.
 
-## 2. Thread-local handshake của Java 10 thực sự là gì?
+## 2. What Actually Is Java 10's Thread-Local Handshake?
 
-### 2.1. JEP 312 cung cấp cơ chế nội bộ của HotSpot
+### 2.1. JEP 312 provides an internal HotSpot mechanism
 
-**OpenJDK JEP 312 — Thread-Local Handshakes**, được tích hợp từ **JDK 10**, cho phép HotSpot thực hiện một thao tác (*callback / VM operation*) liên quan tới **một hoặc một nhóm Java thread** mà **không bắt buộc** đưa toàn bộ JVM vào một **global safepoint**.
+**OpenJDK JEP 312 — Thread-Local Handshakes**, integrated since **JDK 10**, enables HotSpot to execute an operation (*callback / VM operation*) involving **one or a group of Java threads** **without forcing** the entire JVM into a **global safepoint**.
 
-Trước cơ chế này, một số thao tác muốn bảo đảm trạng thái an toàn của thread có thể phải dùng global safepoint, khiến nhiều thread ứng dụng phải phối hợp dừng. Thread-local handshakes tạo điều kiện thực hiện công việc ở phạm vi hẹp hơn, cải thiện khả năng mở rộng và giảm nhu cầu global safepoint cho những thao tác phù hợp.
+Before this mechanism, operations needing to ensure safe thread state might have used a global safepoint, requiring many application threads to coordinate and pause. Thread-local handshakes enable narrower-scoped work, improving scalability and reducing the need for global safepoints for eligible operations.
 
-**Điểm phân biệt quan trọng:**
+**Important distinctions:**
 
-- **Global safepoint:** JVM cần các Java thread liên quan đạt trạng thái an toàn cho một tác vụ toàn cục; một số trường hợp như stop-the-world GC khiến các thread ứng dụng bị dừng.
-- **Thread-local handshake:** JVM yêu cầu một thao tác được thực hiện với **thread đích**, hoặc một nhóm thread đích; các thread không bị nhắm tới không **bắt buộc** phải chờ chung như một global safepoint.
-- **Không đồng nghĩa không bao giờ có pause:** thread đích vẫn có thể tạm dừng công việc ứng dụng để phục vụ thao tác nội bộ.
-- **Không đồng nghĩa mọi handshake do GC gây ra:** cơ chế được nhiều thành phần HotSpot tận dụng tùy phiên bản và hoạt động JVM.
-- **Không đồng nghĩa mọi global safepoint đã biến mất:** các tác vụ toàn cục vẫn tồn tại trên JDK hiện đại.
+- **Global safepoint:** the JVM requires relevant Java threads to reach a safe state for a global task; cases such as stop-the-world GC pause application threads.
+- **Thread-local handshake:** the JVM asks an operation to execute with a **target thread** or target group; untargeted threads are not **forced** to wait together as in a global safepoint.
+- **Does not mean zero pauses ever:** the target thread may still pause application work briefly to serve the internal operation.
+- **Does not mean every handshake is caused by GC:** the mechanism is leveraged by multiple HotSpot components depending on version and JVM activity.
+- **Does not mean all global safepoints disappeared:** global tasks still exist on modern JDKs.
 
-JEP 312 trước hết là một **cải tiến hạ tầng JVM**, không phải một API public kiểu `Thread.handshake()` mà ứng dụng thông thường gọi để chủ động ra lệnh handshake. Không được tự tạo ví dụ với một phương thức Java SE không tồn tại.
+JEP 312 is primarily a **JVM infrastructure enhancement**, not a public API like `Thread.handshake()` that ordinary applications call to command handshakes. Never invent examples using a nonexistent Java SE method.
 
-### 2.2. Cơ chế gần điểm an toàn không phải lịch biểu ứng dụng
+### 2.2. Near-safe-point coordination is not an application schedule
 
-Gọi là *handshake* không có nghĩa thread thực hiện một cuộc gọi HTTP, bắt tay TLS hay giao tiếp mạng. Trong ngữ cảnh này, đây là **phối hợp giữa HotSpot VM với Java thread** để thực hiện một hoạt động khi trạng thái thread phù hợp.
+Calling it a *handshake* does not mean the thread performs an HTTP call, TLS handshake, or network communication. Here, it means **coordination between the HotSpot VM and a Java thread** to perform an operation when the thread's state is suitable.
 
-Trong thuật toán triển khai, thread mục tiêu có thể xử lý một yêu cầu khi đi tới vị trí kiểm tra an toàn hoặc khi JVM có thể thực hiện thao tác với thread đang ở trạng thái phù hợp. Chi tiết về nơi đặt poll và những công việc được chuyển sang handshake có thể thay đổi giữa các JDK/kiến trúc; application developer không nên dựa vào một chuỗi log nội bộ duy nhất như hợp đồng Java SE.
+In the implementation, the target thread may handle a request upon reaching a safety checkpoint, or the JVM may perform the operation while the thread is in an appropriate state. Details of poll placement and which tasks moved to handshakes can vary across JDKs/architectures; application developers should not rely on a single internal log string as a Java SE contract.
 
-Một cách nhìn khái niệm:
+Conceptual view:
 
 ~~~text
-Global safepoint (sơ đồ khái niệm)
+Global safepoint (conceptual diagram)
 Thread A: --work--| STOP .......... |--work--
 Thread B: --work--| STOP .......... |--work--
 Thread C: --work--| STOP .......... |--work--
 VM:               | global work    |
 
-Thread-local handshake tới B (sơ đồ khái niệm)
+Thread-local handshake to B (conceptual diagram)
 Thread A: --work------------------------------work--
 Thread B: --work--| handshake work |----------work--
 Thread C: --work------------------------------work--
 VM:              | operation on B |
 
-Dấu STOP chỉ minh họa phạm vi phối hợp, không diễn tả
-thời gian chính xác, implementation hoặc cam kết không có
-các pause khác trong cùng thời điểm.
+STOP markers only illustrate coordination scope, not exact
+timings, implementation, or a promise of no other pauses
+occurring concurrently.
 ~~~
 
-Vì vậy nếu request chạy trên thread B bị chậm, *handshake* có thể nằm trong danh sách giả thuyết, nhưng vẫn phải có **bằng chứng cho thao tác đó**, thời gian bắt đầu/kết thúc và tính trùng khớp với request. JEP 312 chỉ chứng minh **khả năng cơ chế tồn tại**, không chứng minh nó đã xảy ra ở một request cụ thể.
+Thus if a request running on thread B is slow, *handshake* may be among hypotheses, yet there must still be **evidence of that operation**, its start/end times, and overlap with the request. JEP 312 only proves **the mechanism can exist**, not that it happened during a specific request.
 
-## 3. Log ứng dụng có thể chứng minh điều gì?
+## 3. What Can Application Logs Prove?
 
-### 3.1. Khoảng thời gian quan sát khác thời gian chạy CPU
+### 3.1. Observed elapsed time differs from CPU execution time
 
-Nếu application code ghi:
+If application code records:
 
 ~~~java
 long start = System.nanoTime();
@@ -84,129 +84,129 @@ doWork();
 long durationNs = System.nanoTime() - start;
 ~~~
 
-`durationNs` là **elapsed time của đoạn code** theo đồng hồ monotonic dùng cho đo khoảng thời gian trong cùng JVM. Nó có thể gồm:
+`durationNs` is the **elapsed time of that code block** on a monotonic clock used to measure intervals within the same JVM. It can include:
 
-- CPU thực chạy trong `doWork()`.
-- Chờ lock, park, I/O.
-- Bị hệ điều hành preempt.
-- Các pause JVM ảnh hưởng tới thread.
-- Các thời gian chờ khác hoặc overhead trong đoạn đo.
+- Actual CPU execution inside `doWork()`.
+- Waiting on locks, parks, I/O.
+- OS preemption.
+- JVM pauses affecting the thread.
+- Other waits or measurement overhead inside the span.
 
-Nó **không** tự trả về **CPU time** của thread. Đo `180 ms` bằng `System.nanoTime()` **không có nghĩa thread đã chiếm CPU 180 ms**.
+It does **not** directly return the thread's **CPU time**. Measuring `180 ms` via `System.nanoTime()` **does not mean the thread held CPU for 180 ms**.
 
-### 3.2. Timestamp trong log là thời điểm ghi/quan sát, không phải dữ liệu CPU sampling
+### 3.2. Log timestamps reflect write/observation moments, not CPU sampling data
 
-Ví dụ:
+Example:
 
 ~~~text
 09:00:00.000 start request r-42
 09:00:00.180 finished request r-42
 ~~~
 
-Nếu hai timestamp được phát sinh theo một định nghĩa nhất quán, chúng giúp ước lượng độ trễ giữa hai điểm được instrument. Nhưng:
+If both timestamps follow a consistent definition, they help estimate latency between two instrumented points. However:
 
-- Logger bất đồng bộ có thể buffer và ghi xuống đĩa muộn hơn thời điểm tạo sự kiện.
-- Các thread khác có thể xen log; thứ tự dòng trong file không luôn đại diện **happens-before** của mọi hành động nghiệp vụ.
-- Đồng hồ wall-clock có thể bị chỉnh, đồng hồ ở nhiều máy có thể lệch.
-- Nếu chỉ log sau mỗi bước lớn, không có thông tin về các khoảng nhỏ bên trong.
-- Lấy thời điểm nhận log của hệ thống tập trung để trừ cho thời điểm tạo log trên JVM là phép tính dễ sai vì truyền mạng và buffering.
+- Asynchronous loggers can buffer and flush to disk later than event creation.
+- Other threads can interleave logs; line order in a file does not always reflect business **happens-before**.
+- Wall clocks can be adjusted, and clocks across machines can drift.
+- If logging occurs only around large steps, there is no visibility into sub-intervals inside.
+- Subtracting a JVM-side log creation timestamp from a centralized log collector's ingestion timestamp is error-prone due to network transfer and buffering.
 
-**Kết luận được phép:** “Request r-42 có khoảng thời gian log quan sát lớn”.
+**Permitted conclusion:** "Request r-42 had a large observed log interval."
 
-**Kết luận chưa đủ bằng chứng:** “JVM bị thread-local handshake 180 ms”, “GC chiếm 180 ms”, “database gây 180 ms”, “thread chạy CPU 180 ms”.
+**Unsupported conclusions:** "The JVM had a 180 ms thread-local handshake," "GC took 180 ms," "the database caused 180 ms," "the thread burned 180 ms of CPU."
 
-### 3.3. Nhật ký ứng dụng không ghi các hoạt động JVM không được instrument
+### 3.3. Application logs do not record uninstrumented JVM activity
 
-Ngay cả khi tất cả đường code Java đều có log ở begin/end, các hoạt động như VM scheduling, safepoint synchronization, GC, native calls hay thao tác nội bộ của JVM không nhất thiết phát ra **ứng dụng log**.
+Even if all Java code paths log at entry/exit, activities such as VM scheduling, safepoint synchronization, GC, native calls, or JVM-internal tasks do not necessarily emit **application logs**.
 
-Không có dòng `handshake` trong app log **không phải** bằng chứng không có handshake. Ngược lại, tên method ứng dụng có chữ `handshake` cũng không chứng minh thread-local handshake của HotSpot.
+Absence of `handshake` in app logs **is not** proof of zero handshakes. Conversely, an application method having `handshake` in its name does not prove a HotSpot thread-local handshake.
 
-Đây là vấn đề **độ phủ instrumentation**: log ứng dụng chủ yếu trả lời câu hỏi “code ứng dụng đã quan sát gì”, không phải “toàn bộ VM làm gì bên trong”.
+This is an **instrumentation coverage** issue: application logs primarily answer "what did application code observe?", not "everything the VM did internally."
 
-## 4. Vì sao một khoảng trống trong log có nhiều lời giải thích hợp lý?
+## 4. Why Does a Log Gap Have Multiple Plausible Explanations?
 
-| Giả thuyết | Ví dụ thực tế | Log ứng dụng thường cho thấy | Dữ liệu bổ sung để kiểm tra |
+| Hypothesis | Real-world example | What app logs typically show | Additional data to verify |
 | --- | --- | --- | --- |
-| CPU-bound code | Parser hoặc thuật toán xử lý quá nhiều dữ liệu | Begin/end cách xa, không rõ CPU time | JFR execution samples, thread CPU, profiler |
-| Monitor contention | Nhiều request chờ chung một `synchronized` | Log trước và sau đoạn cần lock | JFR `jdk.JavaMonitorEnter`, thread dumps |
-| Chờ điều kiện/park | Executor, queue, `CompletableFuture` chờ | Một bước “wait” dài | JFR `jdk.ThreadPark`, stack/queue metrics |
-| Đợi database/network | JDBC call hoặc HTTP tới downstream | Log “DB begin / DB end” cách xa | Client metrics, distributed trace, JFR socket events, server logs |
-| Blocking I/O | Đọc/ghi file, socket | Cùng thread chậm tiến | JFR file/socket events và OS I/O |
-| Global STW | GC pause hoặc thao tác toàn VM | Nhiều thread cùng có log gap | `-Xlog:safepoint`, GC log, JFR GC events |
-| Thread-local handshake | VM operation nhằm vào thread cụ thể | Một thread có thể chậm mà không có log giải thích | Bằng chứng VM/JFR/sampling phù hợp **JDK đang dùng** |
-| OS descheduling | CPU cgroup throttling, máy quá tải | End log đến muộn | OS scheduler/cgroup/CPU metrics |
-| Logging overhead | Logger khóa/đĩa chậm, queue đầy | Log thiếu, log dồn cụm hoặc latency tăng | JFR monitor/file events, logger queue/drop metrics |
-| GC ngoài STW hoặc JIT | Cạnh tranh CPU, compilation | Latency biến động | JFR/compiler/GC/OS metrics |
-| Lệch đồng hồ | Đồng bộ NTP, nhiều host | Dòng log trông lệch thời điểm | Nguồn clock, monotonic spans, clock-offset metrics |
+| CPU-bound code | Parser or algorithm processing excessive data | Begin/end far apart, CPU time unclear | JFR execution samples, thread CPU, profiler |
+| Monitor contention | Many requests waiting on one `synchronized` | Logs before and after the locked block | JFR `jdk.JavaMonitorEnter`, thread dumps |
+| Condition/park wait | Executor, queue, `CompletableFuture` waiting | A long "wait" step | JFR `jdk.ThreadPark`, stack/queue metrics |
+| Database/network wait | JDBC call or HTTP to downstream | "DB begin / DB end" logs far apart | Client metrics, distributed traces, JFR socket events, server logs |
+| Blocking I/O | File or socket read/write | Same thread progressing slowly | JFR file/socket events and OS I/O |
+| Global STW | GC pause or VM-wide operation | Multiple threads share a log gap | `-Xlog:safepoint`, GC logs, JFR GC events |
+| Thread-local handshake | VM operation targeting a specific thread | One thread slows with no app-log reason | VM/JFR/sampling evidence matching **current JDK** |
+| OS descheduling | CPU cgroup throttling, overloaded host | End log arrives late | OS scheduler/cgroup/CPU metrics |
+| Logging overhead | Slow logger lock/disk, full queue | Missing logs, bursts, or higher latency | JFR monitor/file events, logger queue/drop metrics |
+| Non-STW GC or JIT | CPU competition, compilation | Variable latency | JFR/compiler/GC/OS metrics |
+| Clock skew | NTP adjustments, multiple hosts | Log lines appear shifted in time | Clock source, monotonic spans, clock-offset metrics |
 
-Các nguyên nhân có thể **đồng thời**. Ví dụ request đang chờ socket trong một giai đoạn có STW GC, sau đó CPU lại bị scheduler trì hoãn. Không nên coi mỗi event trùng thời gian là một “mảnh độc lập có thể cộng lại” vào tổng latency.
+Causes can be **concurrent**. For instance, a request waiting on a socket during an STW GC might then be delayed by the CPU scheduler. Do not treat overlapping events as "independent slices you can simply sum" into total latency.
 
-## 5. Những suy luận sai thường thấy khi nói về handshake
+## 5. Common Fallacies When Discussing Handshakes
 
-### 5.1. “JDK 10 có thread-local handshake, nên mọi khoảng trống log do handshake”
+### 5.1. "JDK 10 has thread-local handshakes, so any log gap is a handshake"
 
-**Sai.** JEP 312 chỉ cung cấp cơ chế để JVM thực hiện thao tác theo thread mà không cần global safepoint. Khi một request chậm, xác suất do mạng, lock, GC, CPU hoặc lịch hệ điều hành có thể phụ thuộc workload; không thể loại trừ chỉ vì tính năng handshake tồn tại.
+**False.** JEP 312 merely provides a mechanism for the JVM to execute per-thread operations without a global safepoint. When a request is slow, probabilities of network, locks, GC, CPU, or OS scheduling depend on the workload and cannot be dismissed just because handshakes exist.
 
-Cần xác nhận có handshake liên quan, thời gian của thao tác và thread đích đúng là thread xử lý request.
+You must confirm an involved handshake, the operation's timing, and that the target thread was indeed the request's thread.
 
-### 5.2. “Không có GC log nên chắc chắn là handshake”
+### 5.2. "No GC log means it is definitely a handshake"
 
-**Sai.** GC log và handshake có độ phủ khác nhau. Không thấy GC log có thể là do logging chưa bật, mức log không đủ, sự kiện không phải GC, log bị mất hoặc đồng hồ không được tương quan chính xác.
+**False.** GC logs and handshakes have different coverage. Missing GC logs can mean logging was off, log level insufficient, the event was non-GC, logs were dropped, or clocks were misaligned.
 
-Ngoài handshake còn có CPU, lock, I/O, scheduler, async logging và nhiều yếu tố khác.
+Beyond handshakes, CPU, locks, I/O, scheduler, async logging, and many other factors exist.
 
-### 5.3. “Một thread chậm còn thread khác bình thường, vậy chắc chắn là per-thread handshake”
+### 5.3. "One thread slowed while others were fine, so it must be a per-thread handshake"
 
-**Sai.** Lock contention, I/O hoặc CPU scheduling có thể chỉ ảnh hưởng một thread. Sự khác biệt giữa các thread là **manh mối về phạm vi tác động**, không phải danh tính nguyên nhân.
+**False.** Lock contention, I/O, or CPU scheduling can affect a single thread too. Differences across threads are **a clue about impact scope**, not the identity of the cause.
 
-Nếu **nhiều** request/thread dừng ở thời điểm gần giống nhau, đó cũng chỉ là gợi ý cho một tác vụ chung như safepoint hoặc hạ tầng chung; vẫn cần log JVM/OS để xác nhận.
+If **many** requests/threads pause around the same time, that too is merely a hint of a shared task such as a safepoint or shared infrastructure; JVM/OS logs are still needed to confirm.
 
-### 5.4. “Global safepoint và thread-local handshake giống nhau”
+### 5.4. "Global safepoints and thread-local handshakes are the same"
 
-**Sai.** Global safepoint yêu cầu phối hợp trạng thái toàn cục; thread-local handshake có thể xử lý một tập thread hẹp hơn. Cả hai đều liên quan tới cơ chế điểm an toàn, nhưng **phạm vi và mục đích khác nhau**.
+**False.** Global safepoints coordinate global state; thread-local handshakes can handle a narrower set of threads. Both relate to safe-point mechanisms, yet **their scope and purposes differ**.
 
-Đừng đọc một event `Safepoint` từ JFR rồi mặc định nó là thread-local handshake. Đừng cho rằng mọi global safepoint đều đã bị loại bỏ trên JDK mới.
+Never read a `Safepoint` event in JFR and assume it is a thread-local handshake. Never assume all global safepoints were removed in newer JDKs.
 
-### 5.5. “JVM log hoặc JFR event trùng giờ với request chậm là bằng chứng nhân quả tuyệt đối”
+### 5.5. "A JVM log or JFR event overlapping a slow request is absolute causal proof"
 
-**Chưa đủ.** Một event của VM trùng thời gian với request giúp tăng độ tin cậy cho giả thuyết **có liên quan**, nhưng cần kiểm:
+**Insufficient.** A VM event overlapping a request increases confidence that they are **related**, yet you must check:
 
-- Thread đích thực sự thuộc request nào.
-- Event có **tác động làm thread chậm** không, hay request lúc đó đang chờ việc khác.
-- Thời lượng event giao với thời lượng request bao nhiêu.
-- Có event nào **chồng lấn** hay không.
-- Kết quả có lặp lại trên những request tương tự hay không.
-- Khi kiểm soát workload hoặc thay một biến, latency có đổi theo không.
+- Which request the target thread actually belonged to.
+- Whether the event **actually delayed the thread**, or the request was already waiting on something else.
+- How much of the event's duration overlapped the request's duration.
+- Whether other events **overlapped**.
+- Whether the pattern repeats across similar requests.
+- Whether latency changes when controlling workload or altering one variable.
 
-Tương quan thời gian là **bằng chứng hữu ích**, nhưng chưa đủ để định lượng *causal contribution*.
+Temporal correlation is **useful evidence**, not enough by itself to quantify *causal contribution*.
 
-## 6. Thiết kế application log để đo tốt hơn
+## 6. Designing Application Logs for Better Measurement
 
-### 6.1. Ghi request ID/trace ID và danh tính thread
+### 6.1. Record request ID/trace ID and thread identity
 
-Một log phục vụ điều tra nên có ít nhất:
+Investigative logs should include at least:
 
-- Thời điểm tạo event theo clock được mô tả rõ.
-- `requestId` / `traceId` để liên kết các bước.
-- Span hoặc tên bước cụ thể: `authorize`, `dbQuery`, `serialize`...
-- Thread name/ID theo API hợp lệ của JDK đang chạy.
-- Kết quả/thời gian của **đoạn code được đo**, nếu có.
-- Thông tin phiên bản JDK, service version, instance/container khi phục vụ phân tích liên máy.
-- Lỗi ngoại lệ hoặc status nếu bước thất bại.
+- Event creation timestamp with a clearly defined clock.
+- `requestId` / `traceId` to correlate steps.
+- Specific span or step name: `authorize`, `dbQuery`, `serialize`, etc.
+- Thread name/ID via valid APIs for the running JDK.
+- Result/duration of the **measured code block**, if available.
+- JDK version, service version, instance/container info for cross-host analysis.
+- Exception or error status if the step failed.
 
-Ví dụ **mang tính minh họa**, không phải một event cấu trúc bắt buộc:
+**Illustrative** example, not a mandatory structured schema:
 
 ~~~text
 ts=2026-11-07T09:00:00Z trace=t42 span=db thread=37 action=start
 ts=2026-11-07T09:00:00.180Z trace=t42 span=db thread=37 action=end elapsedMs=180
 ~~~
 
-Có `elapsedMs` giúp giảm rủi ro khi người đọc tự trừ hai timestamp wall clock, nhưng con số đó vẫn là **elapsed time**, chưa phải CPU time hay pause time.
+Having `elapsedMs` reduces the risk of readers subtracting two wall-clock timestamps manually, yet that number is still **elapsed time**, not CPU time or pause time.
 
-### 6.2. Dùng System.nanoTime cho elapsed time cục bộ
+### 6.2. Use `System.nanoTime` for local elapsed time
 
 ~~~java
-// Mã minh họa trong một phương thức, không phải file đầy đủ.
+// Illustrative code inside a method, not a complete file.
 long startNs = System.nanoTime();
 try {
     serviceOperation();
@@ -220,118 +220,118 @@ try {
 }
 ~~~
 
-`System.nanoTime()` lấy mốc bất kỳ thích hợp để đo **hiệu giữa hai lần gọi trong cùng JVM**; giá trị tuyệt đối của nó không phải Unix timestamp. Không ghép một `nanoTime()` từ máy A với một từ máy B rồi đem trừ.
+`System.nanoTime()` uses an arbitrary origin suitable for measuring **differences between two calls in the same JVM**; its absolute value is not a Unix timestamp. Never take a `nanoTime()` from machine A and subtract one from machine B.
 
-Đo lường bằng `nanoTime()` chưa tách được thời gian chạy CPU, I/O hoặc VM pause. Cần dùng thêm những nguồn phù hợp.
+Measuring with `nanoTime()` does not separate CPU time, I/O, or VM pauses. Additional sources are needed.
 
-### 6.3. Wall-clock timestamp dùng để tương quan, không thay CPU time
+### 6.3. Wall-clock timestamps are for correlation, not replacing CPU time
 
-`Instant.now()` hoặc logger timestamp phục vụ đối chiếu với các hệ khác. Nhưng đối với tính duration cục bộ, nên dùng monotonic clock. Việc điều chỉnh hệ thống thời gian có thể làm phép trừ wall clock không đáng tin.
+`Instant.now()` or logger timestamps help align across systems. For local durations, prefer a monotonic clock. System clock adjustments can make wall-clock subtraction unreliable.
 
-Khi so log từ hai host:
+When comparing logs from two hosts:
 
-1. Kiểm chuẩn thời gian (UTC, độ lệch và chất lượng NTP).
-2. Gắn trace/span xuyên dịch vụ.
-3. Dùng duration nội bộ của mỗi span nếu có.
-4. Chấp nhận sai số khi tương quan với event JVM/OS ở host khác.
-5. Không dùng một dòng timestamp gần nhau trong hai log làm bằng chứng chúng nằm trên cùng một timeline tuyệt đối chính xác tới microsecond.
+1. Verify time standards (UTC, skew, and NTP health).
+2. Attach trace/span IDs across services.
+3. Use each span's internal duration when available.
+4. Expect error margins when correlating with JVM/OS events on another host.
+5. Never take nearby timestamps in two logs as proof they sit on an exact microsecond-aligned timeline.
 
-### 6.4. Đừng biến logging thành nút cổ chai mới
+### 6.4. Do not turn logging into a new bottleneck
 
-Bật log debug quá rộng, log đồng bộ ra đĩa, format stack trace thường xuyên hoặc log từng vòng lặp có thể khiến hệ thống chậm hơn. Logger bất đồng bộ giảm chi phí đồng bộ trong nhiều trường hợp nhưng có thể:
+Overly broad debug logging, synchronous disk writes, frequent stack-trace formatting, or per-loop logging can slow the system down. Asynchronous loggers reduce synchronous cost in many cases, yet can:
 
-- Ghi ra file muộn so với lúc event được tạo.
-- Làm đổi thứ tự quan sát giữa nhiều producer.
-- Mất event khi queue/buffer đầy theo cấu hình.
-- Khiến lượng dữ liệu log quá lớn, khó tìm signal quan trọng.
+- Flush to disk later than event creation.
+- Alter observed ordering across producers.
+- Drop events when queues/buffers fill depending on config.
+- Generate excessive log volume, burying key signals.
 
-Đo overhead của instrumentation và chọn mức logging vừa đủ; tránh thay đổi nguyên nhân đang cố điều tra.
+Measure instrumentation overhead and choose just enough logging; avoid altering the problem you are trying to investigate.
 
-## 7. Dùng công cụ JVM hiện đại để bổ sung bằng chứng
+## 7. Using Modern JVM Tools for Supporting Evidence
 
-### 7.1. JVM Unified Logging: GC và global safepoint
+### 7.1. JVM Unified Logging: GC and global safepoints
 
-Trên HotSpot Java 17+ có thể bật:
+On HotSpot Java 17+, you can enable:
 
 ~~~bash
 java -Xlog:gc=info,safepoint=info:file=jvm-events.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Cấu hình này tạo JVM log riêng gồm GC và safepoint ở mức info. Nó **không tự động báo mọi per-thread handshake** và **không** thay thế log ứng dụng.
+This creates a separate JVM log containing GC and safepoint info at `info` level. It **does not automatically report every per-thread handshake** and **does not** replace application logs.
 
-Muốn xem tag và option mà **đúng build JVM** hỗ trợ:
+To inspect tags and options supported by your **exact JVM build**:
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Khi điều tra sâu hơn, hãy chọn tag/level phù hợp **sau khi xác nhận bằng `-Xlog:help`**; không copy một tên tag nội bộ không tồn tại trên mọi JDK. Các chuỗi log có thể khác giữa các bản HotSpot, và `-Xlog:safepoint` chủ yếu giúp quan sát **global safepoint activity**, không đủ để gán mọi độ trễ cá nhân cho handshake.
+For deeper investigation, select appropriate tags/levels **after confirming with `-Xlog:help`**; never copy internal tag names that do not exist across all JDKs. Log strings can differ across HotSpot releases, and `-Xlog:safepoint` mainly observes **global safepoint activity**, insufficient to blame every individual delay on handshakes.
 
-Nếu thấy một global safepoint dài trùng với nhiều request chậm, ta có thêm bằng chứng cho giả thuyết STW. Nhưng cần phân biệt **đợi thread đạt safepoint**, **tác vụ tại safepoint** và **resume**; không tự gộp mọi con số của log thành thời gian thread cụ thể bị dừng.
+If a long global safepoint overlaps many slow requests, you gain evidence for an STW hypothesis. Yet distinguish **waiting for threads to reach safepoint**, **work at safepoint**, and **resumption**; never collapse all log numbers into the time a specific thread was halted.
 
 ### 7.2. Java Flight Recorder (JFR)
 
-**JDK Flight Recorder** là công cụ profiling/diagnostics còn được hỗ trợ và tích hợp với JDK. Có thể start recording khi khởi động:
+**JDK Flight Recorder** is a supported profiling/diagnostics tool built into the JDK. Recordings can start at launch:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=latency.jfr,settings=profile,dumponexit=true -jar app.jar
 ~~~
 
-Hoặc với một JVM đang chạy (thay PID thực vào lệnh):
+Or against a running JVM (substitute real PID):
 
 ~~~bash
 jcmd 12345 JFR.start name=latency duration=60s settings=profile filename=latency.jfr
 ~~~
 
-`12345` chỉ là **PID minh họa**, phải thay bằng PID của JVM đích. `jcmd` cần quyền truy cập thích hợp và thường chạy trên cùng host/container context. Với chương trình hoạt động lâu, `duration=60s` thu một cửa sổ quan sát; cần bảo đảm cửa sổ đó bao gồm sự cố.
+`12345` is only an **illustrative PID**; replace it with the target JVM's PID. `jcmd` requires proper permissions and usually runs in the same host/container context. For long-running processes, `duration=60s` captures an observation window; ensure the window covers the incident.
 
-Dùng CLI để xem event:
+Use the CLI to inspect events:
 
 ~~~bash
 jfr print --events jdk.ThreadPark,jdk.JavaMonitorEnter,jdk.JavaMonitorWait,jdk.SocketRead,jdk.FileRead,jdk.GCPhasePause latency.jfr
 ~~~
 
-Event phải được **bật và ghi nhận** theo cấu hình recording. Những loại thường hữu ích:
+Events must be **enabled and recorded** per the recording configuration. Useful event types include:
 
-| JFR event | Tín hiệu | Điều không nên suy |
+| JFR event | Signal | What not to infer |
 | --- | --- | --- |
-| `jdk.ThreadPark` | Thời gian thread bị park | Mọi park đều do handshake |
-| `jdk.JavaMonitorEnter` | Chờ vào monitor có contention | Mọi gap là lock |
-| `jdk.JavaMonitorWait` | Thời gian chờ theo `Object.wait` | Giống hoàn toàn với chờ vào monitor |
-| `jdk.SocketRead` / `SocketWrite` | Thời gian thao tác network I/O | Chỉ JVM mới có lỗi nếu socket chậm |
-| `jdk.FileRead` / `FileWrite` | Thời gian I/O file | Mọi I/O nhỏ đều được thu mặc định |
-| `jdk.GCPhasePause` | Hoạt động GC pause được ghi nhận | Mọi request trùng GC đều do GC gây ra toàn bộ |
-| `jdk.CPULoad` / `jdk.ThreadCPULoad` | Sử dụng CPU trong các kỳ lấy mẫu | Số liệu luôn cho nguyên nhân chính xác từng ns |
-| `jdk.ExecutionSample` | Mẫu stack các thread thực thi code | Không có sample = không chạy code |
+| `jdk.ThreadPark` | Time thread was parked | Every park is caused by a handshake |
+| `jdk.JavaMonitorEnter` | Contended monitor entry wait | Every gap is a lock |
+| `jdk.JavaMonitorWait` | Wait via `Object.wait` | Identical to entering a monitor |
+| `jdk.SocketRead` / `SocketWrite` | Network I/O operation time | Only the JVM is at fault if sockets are slow |
+| `jdk.FileRead` / `FileWrite` | File I/O time | All tiny I/O operations are captured by default |
+| `jdk.GCPhasePause` | Recorded GC pause activity | Every request overlapping GC was caused entirely by GC |
+| `jdk.CPULoad` / `jdk.ThreadCPULoad` | CPU usage in sampling intervals | Numbers always give exact per-ns causes |
+| `jdk.ExecutionSample` | Stack samples of threads executing code | No sample = ran no code |
 
-**Phân biệt `JavaMonitorEnter` và `JavaMonitorWait`:** cái đầu liên quan **tranh chấp lúc vào monitor**; cái sau là chờ sau khi gọi `Object.wait`. Cả hai có thể liên quan synchronized code nhưng ngữ nghĩa khác nhau.
+**Distinguish `JavaMonitorEnter` from `JavaMonitorWait`:** the former tracks **contention entering a monitor**; the latter tracks waiting after calling `Object.wait`. Both relate to `synchronized` code yet carry different semantics.
 
-### 7.3. Event threshold và sampling có thể che sự kiện ngắn
+### 7.3. Event thresholds and sampling can hide brief events
 
-Oracle JFR troubleshooting lưu ý nhiều event chờ/I/O trong cấu hình mặc định chỉ được ghi nếu vượt một ngưỡng thời lượng (thường ở khoảng **20 ms** trong các template/bản được mô tả). Vì vậy:
+Oracle's JFR troubleshooting docs note that many wait/I/O events in default configs are only recorded if exceeding a duration threshold (often around **20 ms** in documented templates/releases). Thus:
 
-- Không thấy `jdk.ThreadPark` **không chứng minh thread chưa hề park**.
-- Một trăm lần chờ 1 ms có thể tác động hiệu năng nhưng không xuất hiện dưới dạng một trăm event trong recording ở ngưỡng 20 ms.
-- CPU stack sampling mang tính **lấy mẫu**, không phải bản ghi liên tục của mọi instruction.
-- Recording profile thường thu nhiều dữ liệu hơn default, có thể tăng overhead.
-- Event có thể bị tắt hoặc điều chỉnh threshold bởi template/custom configuration.
+- Not seeing `jdk.ThreadPark` **does not prove the thread never parked**.
+- One hundred 1 ms waits can hurt performance without appearing as one hundred events under a 20 ms threshold.
+- CPU stack sampling is **statistical sampling**, not a continuous log of every instruction.
+- The `profile` recording typically collects more data than `default`, potentially raising overhead.
+- Events can be disabled or have thresholds adjusted via templates/custom configurations.
 
-Khi cần kiểm chứng một loại chờ ngắn, có thể tạo **JFR configuration riêng** và tăng độ nhạy trong một **cửa sổ thử nghiệm ngắn**, rồi đo overhead. Không hứa rằng JFR sẽ cho phép tính chính xác 100% từng microsecond.
+To verify short waits, you can create a **custom JFR configuration** with higher sensitivity over a **short test window**, then measure overhead. Do not promise JFR lets you account for 100% of every microsecond.
 
-### 7.4. Thread dump và CPU thread metrics
+### 7.4. Thread dumps and CPU thread metrics
 
-Lệnh chẩn đoán:
+Diagnostic command:
 
 ~~~bash
 jcmd 12345 Thread.print
 ~~~
 
-Thread dump cho một **ảnh chụp** trạng thái/stack của JVM. Nó có thể gợi ý BLOCKED/WAITING, lock hoặc phương thức đang chạy, nhưng **một ảnh chụp không phải lịch sử đầy đủ** của 180 ms trước đó.
+A thread dump gives a **snapshot** of JVM thread states/stacks. It can suggest BLOCKED/WAITING, locks, or running methods, yet **a single snapshot is not a complete history** of the preceding 180 ms.
 
-Có thể dùng `java.lang.management.ThreadMXBean` để kiểm CPU time của thread được hỗ trợ:
+`java.lang.management.ThreadMXBean` can check thread CPU time where supported:
 
 ~~~java
-// Java 17+, mã minh họa trong method.
+// Java 17+, illustrative code inside a method.
 var bean = java.lang.management.ManagementFactory
         .getThreadMXBean();
 
@@ -339,73 +339,73 @@ if (bean.isThreadCpuTimeSupported()
         && bean.isThreadCpuTimeEnabled()) {
     long cpuNs = bean.getThreadCpuTime(
             Thread.currentThread().getId());
-    // cpuNs là thông tin CPU của thread theo MXBean.
+    // cpuNs is the thread's CPU info per MXBean.
 }
 ~~~
 
-Trên một số JVM, thread CPU time không được hỗ trợ hoặc chưa được bật; không tự mặc định số đo luôn có. Các phép đo có thể trả giá trị báo không khả dụng theo API. Và CPU time khác elapsed time: request chờ socket 200 ms có thể dùng rất ít CPU.
+On some JVMs, thread CPU time is unsupported or disabled; never assume a value is always available. Measurements can return a sentinel indicating unavailability per the API. And CPU time differs from elapsed time: a request waiting 200 ms on a socket can consume very little CPU.
 
-### 7.5. OS/container data là phần không thể bỏ qua
+### 7.5. OS/container data cannot be ignored
 
-Nếu JVM log và JFR không giải thích hết, xem:
+If JVM logs and JFR do not explain everything, inspect:
 
-- CPU utilization, run queue, scheduler delay.
-- Container CPU throttling/cgroup quota.
-- Memory pressure và swapping/page fault.
-- Disk I/O saturation và network timeouts.
-- Các process cạnh tranh CPU/I/O với JVM.
-- Thay đổi nền tảng triển khai, autoscaling hoặc resource limits.
+- CPU utilization, run queue, scheduler delays.
+- Container CPU throttling/cgroup quotas.
+- Memory pressure and swapping/page faults.
+- Disk I/O saturation and network timeouts.
+- Other processes competing with the JVM for CPU/I/O.
+- Deployment platform changes, autoscaling, or resource limits.
 
-Một request có thể chậm do **thiếu CPU để được scheduling** mà không có một app log nào chỉ rõ điều đó, cũng không bắt buộc do per-thread handshake.
+A request can slow down due to **CPU starvation for scheduling** without any app log pointing to it, and without necessarily involving a per-thread handshake.
 
-## 8. Phạm vi JFR và log trên các JDK khác nhau
+## 8. JFR and Logging Scope Across Different JDKs
 
-### Java 10 và Java 17
+### Java 10 and Java 17
 
-- JEP 312 được tích hợp từ Java 10 trong HotSpot.
-- JFR và JVM Unified Logging là hướng chẩn đoán còn được hỗ trợ trên JDK 17+.
-- Những công cụ thông thường **không cung cấp một phép ánh xạ tự động** từ từng log-gap của application tới một thread-local handshake.
-- Không viết code dựa vào `-XX:ThreadLocalHandshakes` hoặc một flag đặc thù từ bản JDK cổ mà chưa xác nhận nó vẫn được hỗ trợ; có những cờ chẩn đoán đã thay đổi trong quá trình phát triển HotSpot.
+- JEP 312 was integrated in Java 10 in HotSpot.
+- JFR and JVM Unified Logging are still-supported diagnostic paths on JDK 17+.
+- Standard tools **do not provide an automatic mapping** from every application log gap to a thread-local handshake.
+- Do not write code or guides relying on `-XX:ThreadLocalHandshakes` or specific flags from ancient JDKs without confirming they remain supported; diagnostic flags have changed over HotSpot's evolution.
 
-### Các cải tiến ở JDK mới
+### Improvements in newer JDKs
 
-Từ **JDK 25**, JFR có những cải tiến về **cooperative sampling** (JEP 518). Một event như `jdk.SafepointLatency` ghi thông tin về độ trễ khi thread được sampling đi tới điểm poll phù hợp trên các build hỗ trợ event này.
+Since **JDK 25**, JFR includes improvements in **cooperative sampling** (JEP 518). An event such as `jdk.SafepointLatency` records latency for a sampled thread to reach a suitable poll point on builds supporting this event.
 
-**Cực kỳ quan trọng:**
+**Critically important:**
 
-- `jdk.SafepointLatency` **không phải** một bộ đếm tổng thời gian mọi thread-local handshake.
-- Một sampling delay **không** chứng minh request đã chịu delay tương ứng vì một handshake.
-- Event này **không có trên JDK 17**, nên không dùng nó làm lệnh bắt buộc của ví dụ Java 17.
-- Khi dùng những event/flag mới, cần kiểm JDK thực đang chạy và cấu hình JFR tương ứng.
+- `jdk.SafepointLatency` **is not** a counter summing durations of all thread-local handshakes.
+- A sampling delay **does not** prove a request suffered a matching delay from a handshake.
+- This event **does not exist on JDK 17**, so do not make it a mandatory command in Java 17 examples.
+- When using newer events/flags, verify the actual running JDK and matching JFR config.
 
-JDK mới cải thiện khả năng quan sát, nhưng **không thay đổi nguyên tắc suy luận có bằng chứng**.
+Newer JDKs improve observability, yet **do not change the principles of evidence-based reasoning**.
 
-## 9. Ví dụ Java 17+ hoàn chỉnh: thời gian chồng lấn không chứng minh nguyên nhân
+## 9. Complete Java 17+ Example: Overlapping Times Do Not Prove Causation
 
-Không thể tạo một chương trình Java đơn giản mà **bắt buộc JVM thực hiện đúng một thread-local handshake vào thời điểm xác định** chỉ bằng public Java SE API. Vì thế ví dụ chạy được này cố ý dùng **dữ liệu thời gian giả định** để tập luyện phép tính và kết luận đúng mức.
+You cannot write a simple Java program that **forces the JVM to perform an exact thread-local handshake at a predetermined instant** using only public Java SE APIs. Therefore this runnable example intentionally uses **hypothetical timing data** to practice timeline math and sound conclusions.
 
-Giả sử ba khoảng trên **cùng một trục thời gian đã được đồng bộ hợp lệ**:
+Suppose three intervals lie on **the same properly synchronized timeline**:
 
 ~~~text
 Request   : [100 ms, 220 ms)  => 120 ms elapsed
 Safepoint : [140 ms, 160 ms)  =>  20 ms
 ThreadPark: [150 ms, 200 ms)  =>  50 ms
 
-Trục thời gian:
+Timeline:
 100       140    150    160               200     220
 |---------|------|------|-----------------|-------|
 Request  =============================================
 Safepoint         =======
 ThreadPark               ==================
 
-Chồng lấn Safepoint và ThreadPark: [150,160) = 10 ms.
-Hợp các khoảng quan sát: 20 + 50 - 10 = 60 ms.
-Không được cộng 20 + 50 = 70 ms như hai nguồn độc lập.
+Overlap of Safepoint and ThreadPark: [150,160) = 10 ms.
+Union of observed intervals: 20 + 50 - 10 = 60 ms.
+Do not sum 20 + 50 = 70 ms as two independent sources.
 ~~~
 
-Đoạn biểu đồ chỉ có tính minh họa; JFR event có thể mang nhiều semantics khác nhau và đôi lúc bản thân event đã bao gồm thời gian dừng JVM. Phép tính hợp là một phép **toán trên timeline**, không phải mô hình causal attribution hoàn chỉnh.
+The diagram is illustrative; JFR events carry varied semantics and sometimes already include JVM stop times. The union calculation is **timeline arithmetic**, not a complete causal attribution model.
 
-Lưu file **`HandshakeLatencyEvidenceDemo.java`**:
+Save file **`HandshakeLatencyEvidenceDemo.java`**:
 
 ~~~java
 public class HandshakeLatencyEvidenceDemo {
@@ -470,14 +470,14 @@ public class HandshakeLatencyEvidenceDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac --release 17 HandshakeLatencyEvidenceDemo.java
 java HandshakeLatencyEvidenceDemo
 ~~~
 
-**Stdout chính xác, không phụ thuộc môi trường:**
+**Exact, environment-independent stdout:**
 
 ~~~text
 requestMs=120
@@ -491,239 +491,239 @@ appLogsAloneEnough=false
 noOverlap=true
 ~~~
 
-### Phân tích đúng cách
+### Proper analysis
 
-1. Khoảng request dài 120 ms, là elapsed time của mẫu giả định.
-2. Khoảng safepoint trùng request 20 ms; khoảng park trùng request 50 ms.
-3. Hai khoảng tự chồng lấn nhau 10 ms. Nếu cộng riêng 20+50 sẽ đếm trùng thời gian `[150,160)`.
-4. Hợp hai khoảng là 60 ms. 60 ms còn lại **không được phủ bởi hai tín hiệu này**, nhưng không có nghĩa 60 ms là CPU time, handshake hay “thời gian hoàn toàn không có nguyên nhân”.
-5. Tên biến `globalSafepoint` không tương đương thread-local handshake. Chương trình không hề có bằng chứng trực tiếp về handshake, nên `handshakeCauseProven=false`.
-6. Ngay cả nếu có một event handshake trùng cửa sổ request, vẫn cần xem nó nhắm đúng thread và làm chậm phần xử lý request đến mức nào; một phép giao khoảng thời gian tự nó chưa chứng minh causal contribution.
-7. `noOverlap=true` minh họa một event nằm ngoài request không trực tiếp trùng khoảng quan sát.
+1. The request interval is 120 ms, the elapsed time of the hypothetical sample.
+2. The safepoint interval overlaps the request by 20 ms; the park interval overlaps by 50 ms.
+3. The two intervals overlap each other by 10 ms. Adding 20+50 blindly double-counts `[150,160)`.
+4. The union of the two intervals is 60 ms. The remaining 60 ms is **not covered by these two signals**, which does not mean those 60 ms are CPU time, a handshake, or "completely uncaused time."
+5. The variable name `globalSafepoint` is not equivalent to a thread-local handshake. The program has zero direct handshake evidence, so `handshakeCauseProven=false`.
+6. Even if a handshake event overlapped the request window, you would still need to verify it targeted the exact thread and how much it delayed request work; interval intersection alone does not prove causal contribution.
+7. `noOverlap=true` illustrates that an event outside the request window does not directly overlap the observed span.
 
-**Đây không phải test kích hoạt handshake hoặc GC thực**, mà là chương trình Java chạy được để tránh lỗi **nhầm tương quan với nguyên nhân** và **cộng trùng duration**.
+**This is not a test triggering real handshakes or GC**, but a runnable Java program to avoid **confusing correlation with causation** and **double-counting durations**.
 
-## 10. Ba tình huống suy luận với dữ liệu thực tế
+## 10. Three Reasoning Scenarios with Real-World Data
 
-### Tình huống A: một request chậm, log ứng dụng không có gì thêm
+### Scenario A: one slow request, nothing extra in app logs
 
 ~~~text
 trace=r7, thread=worker-7, requestStart=10:00:00.000
 trace=r7, thread=worker-7, requestEnd  =10:00:00.220
 ~~~
 
-**Được phép nói:** khoảng thời gian từ start tới end theo log là ~220 ms.
+**Permitted to say:** the interval from start to end per logs is ~220 ms.
 
-**Chưa được nói:** bị handshake, GC, CPU hoặc database gây ra. Chưa rõ timestamp sinh ở đâu, có buffering không, workload của thread và event JVM thời điểm đó là gì.
+**Not yet permitted to say:** caused by handshake, GC, CPU, or database. It is unclear where timestamps were generated, whether buffering occurred, what the thread's workload was, and what JVM events happened then.
 
-**Bước tiếp theo:** thêm elapsed time bằng `nanoTime`, log span con, trace downstream và thu JFR/GC/safepoint để giảm không gian giả thuyết.
+**Next steps:** add elapsed time via `nanoTime`, log sub-spans, trace downstream calls, and capture JFR/GC/safepoints to narrow the hypothesis space.
 
-### Tình huống B: nhiều thread cùng có log gap và có STW GC
+### Scenario B: multiple threads share a log gap alongside STW GC
 
 ~~~text
-10:00:00.000 nhiều request đang chạy
-10:00:00.070 JVM bắt đầu global safepoint / GC pause
-10:00:00.110 JVM kết thúc pause
-10:00:00.160 nhiều request ghi end log
+10:00:00.000 multiple requests running
+10:00:00.070 JVM starts global safepoint / GC pause
+10:00:00.110 JVM ends pause
+10:00:00.160 multiple requests write end logs
 ~~~
 
-Nếu mốc thời gian đã được tương quan đúng, ta có bằng chứng **global safepoint/GC trùng với một phần thời gian request**. Điều đó hỗ trợ giả thuyết GC làm tăng latency, nhưng chưa cho biết nó đóng góp chính xác bao nhiêu vào từng request: có thread đang chờ socket/lock vào thời điểm pause, và end-to-end duration còn gồm các pha khác.
+If timestamps are properly correlated, we have evidence **the global safepoint/GC overlapped part of the request windows**. That supports a hypothesis of GC increasing latency, yet does not say how much it contributed to each individual request: some threads may have been waiting on sockets/locks during the pause, and end-to-end duration also includes other phases.
 
-**Không đổi tên global safepoint thành thread-local handshake.**
+**Never rename a global safepoint to a thread-local handshake.**
 
-### Tình huống C: chỉ một thread chậm và JFR ghi chờ monitor
+### Scenario C: only one thread is slow and JFR records monitor wait
 
-Một request đang xử lý ở thread T; JFR cho thấy T chờ vào monitor nhiều chục mili giây cùng thời điểm, stack trace chỉ ra vị trí lock contention.
+A request is executing on thread T; JFR shows T waiting on a monitor for tens of milliseconds at that same time, and stack traces point to the lock contention site.
 
-Đây là **bằng chứng mạnh hơn** cho giả thuyết chờ lock. Nhưng vẫn cần kiểm trace ID gắn với thread T trong khoảng đó, xem thread có xử lý nhiều task nối tiếp không và đo ảnh hưởng end-to-end.
+This is **stronger evidence** for lock contention. Still, verify the trace ID bound to thread T in that interval, check whether the thread processed multiple sequential tasks, and measure end-to-end impact.
 
-**Không cần bịa một handshake** để giải thích khi đã có bằng chứng chờ lock rõ ràng. Ngược lại, nếu không thấy monitor event, chưa được khẳng định không có contention ngắn vì threshold và sampling.
+**No need to invent a handshake** to explain things when clear lock-wait evidence exists. Conversely, if no monitor event appears, do not rule out short contention due to thresholds and sampling.
 
-## 11. Quy trình thực tế để điều tra “log gap” đáng ngờ
+## 11. Practical Workflow to Investigate a Suspicious "Log Gap"
 
-### Bước 1 — Xác định triệu chứng
+### Step 1 — Define the symptom
 
-- Request nào bị chậm, endpoint nào, bao nhiêu lượt?
-- p50/p95/p99 latency theo thời gian thế nào?
-- Chỉ một JVM hay mọi instance?
-- Chỉ thread pool nào hay toàn bộ dịch vụ?
-- Mức ảnh hưởng là một bước, một request hay cả hệ thống?
-- Có release/config/traffic thay đổi trước đó?
+- Which requests slowed, which endpoints, how many occurrences?
+- What do p50/p95/p99 latencies look like over time?
+- Just one JVM or all instances?
+- Specific thread pool or the entire service?
+- Scope: one step, one request, or system-wide?
+- Any prior release, config, or traffic changes?
 
-Một log gap đơn lẻ đôi khi chỉ là outlier; để đánh giá sự cố cần phân bố latency và mẫu đủ đại diện.
+A single log gap is sometimes an outlier; incident assessment requires latency distributions and representative samples.
 
-### Bước 2 — Xác định phương pháp đo
+### Step 2 — Audit the measurement method
 
-- Timestamp được tạo ở đâu: app, logging framework hay log collector?
-- Duration có dùng `System.nanoTime()` hay phép trừ wall clock?
-- Có async logging, queue, mất log hoặc time sync drift?
-- Trace/span có liên kết chính xác các request xuyên thread và dịch vụ?
-- Thread ID có đi kèm từng bước hay chỉ tên thread chung?
+- Where were timestamps taken: app, logging framework, or log collector?
+- Did duration use `System.nanoTime()` or wall-clock subtraction?
+- Any async logging, queueing, dropped logs, or time sync drift?
+- Do traces/spans accurately link requests across threads and services?
+- Is thread ID attached to each step or only a generic thread name?
 
-Không tính một duration từ hai clock khác hệ quy chiếu rồi đổ lỗi cho handshake.
+Never compute a duration from two clocks with different reference frames and blame a handshake.
 
-### Bước 3 — Đặt các giả thuyết cạnh tranh
+### Step 3 — List competing hypotheses
 
-Ghi rõ danh sách: CPU, lock, I/O, scheduler, global safepoint, handshake, logging overhead, queue wait và downstream latency. Với mỗi giả thuyết, nêu một **tín hiệu sẽ ủng hộ hoặc bác bỏ**.
+Explicitly list: CPU, locks, I/O, scheduler, global safepoint, handshake, logging overhead, queue wait, and downstream latency. For each hypothesis, state **a signal that would support or weaken it**.
 
-Ví dụ:
+Example:
 
-| Giả thuyết | Tín hiệu ủng hộ | Tín hiệu khiến giả thuyết yếu đi |
+| Hypothesis | Supporting signal | Weakening signal |
 | --- | --- | --- |
-| Lock contention | JFR JavaMonitorEnter trùng thread và span | Không có contention đáng kể sau khi đã tăng độ phủ phù hợp |
-| Network wait | SocketRead dài, trace downstream dài | Socket events ngắn, không có lời gọi network trong span |
-| CPU hot path | Thread CPU và samples tăng | Thread chủ yếu WAITING/I/O |
-| Global STW | GC/safepoint log trùng nhiều thread | Không có STW trong cửa sổ được thu đủ log |
-| Per-thread handshake | VM signal/trace có thao tác đúng thread | Không có bằng chứng VM dù chỉ có log ứng dụng thì vẫn chưa thể loại trừ |
-| OS scheduling | CPU throttling/run queue delay trùng | Không quan sát thấy áp lực hệ điều hành trong cửa sổ đủ dài |
+| Lock contention | JFR JavaMonitorEnter matching thread and span | No notable contention after widening coverage appropriately |
+| Network wait | Long SocketRead, long downstream trace | Short socket events, no network calls in span |
+| CPU hot path | Rising thread CPU and samples | Thread mostly WAITING/I/O |
+| Global STW | GC/safepoint logs overlapping many threads | No STW in a window with complete logs |
+| Per-thread handshake | VM signal/trace showing operation on exact thread | Absence of VM evidence with only app logs still cannot rule it out |
+| OS scheduling | Overlapping CPU throttling/run queue delay | No OS pressure observed over a sufficiently long window |
 
-Tín hiệu “không quan sát thấy” chỉ có giá trị loại trừ khi biết **độ phủ và ngưỡng đo**, không tự coi absence là proof.
+A "not observed" signal only helps rule out causes when **coverage and measurement thresholds** are known; never equate absence with proof.
 
-### Bước 4 — Thu dữ liệu tương quan
+### Step 4 — Gather correlated data
 
-1. App logs có request ID/span ID và thời gian của những bước quan trọng.
-2. JFR trong cửa sổ có spike, dùng template phù hợp.
-3. Unified JVM logs `gc` và `safepoint` khi cần.
-4. Thread dumps lặp lại có kiểm soát nếu nghi khóa/chờ.
-5. CPU, container quota/throttle, disk/network metrics của host.
-6. Trace xuống dịch vụ downstream và kết quả trên server đích.
+1. App logs with request ID/span ID and timings of key steps.
+2. JFR covering the spike window using an appropriate template.
+3. Unified JVM logs `gc` and `safepoint` when needed.
+4. Controlled repeated thread dumps if locking/waiting is suspected.
+5. Host CPU, container quota/throttling, disk/network metrics.
+6. Traces down to downstream services and server-side results.
 
-Với production, bắt đầu bằng công cụ overhead thấp, thu trong cửa sổ ngắn hoặc lấy mẫu, bảo vệ dữ liệu nhạy cảm và không bật tất cả mức debug không giới hạn.
+In production, start with low-overhead tools, capture short windows or sample, protect sensitive data, and never turn on unrestricted debug levels everywhere.
 
-### Bước 5 — Căn chỉnh timeline và phân tích chồng lấn
+### Step 5 — Align timelines and analyze overlaps
 
-Trước khi so một event JFR với một request:
+Before comparing a JFR event against a request:
 
-- Xác định VM instance, thread, request/span, host và timezone.
-- Đưa mọi timestamp về cùng time reference đáng tin.
-- Với monotonic duration, so bằng thời lượng từ cùng nguồn đo.
-- Tính giao khoảng thời gian; không cộng các sự kiện chồng nhau.
-- Phân biệt một event phát sinh **trong lúc request chờ** với một event thực sự làm request chậm.
-- Nhắc rõ mức độ kết luận: *observed*, *correlated*, *strongly supported*, hoặc *unproven*.
+- Identify VM instance, thread, request/span, host, and timezone.
+- Convert all timestamps to a common trustworthy time reference.
+- For monotonic durations, compare durations from the same measurement source.
+- Compute interval intersections; never sum overlapping events.
+- Distinguish an event occurring **while a request was already waiting** from an event that actually slowed the request.
+- Explicitly state confidence level: *observed*, *correlated*, *strongly supported*, or *unproven*.
 
-Không lấy `duration của JFR event` rồi trừ nguyên vẹn khỏi request latency nếu event chỉ trùng một phần hoặc đã chồng với thời gian chờ khác.
+Never take `duration of JFR event` and subtract it wholesale from request latency if the event only partially overlapped or overlapped other waiting time.
 
-### Bước 6 — Kiểm tra lại bằng thay đổi có kiểm soát
+### Step 6 — Re-verify with controlled changes
 
-Một giả thuyết mạnh nên tái hiện được trong workload có kiểm soát:
+A strong hypothesis should be reproducible in a controlled workload:
 
-- Với lock: giảm phạm vi critical section, so JFR và p99.
-- Với network: xem downstream latency hoặc mock phù hợp, so kết quả.
-- Với CPU: đo profile và tối ưu hot path thực.
-- Với GC: so GC logs, heap pressure, object allocation và pause.
-- Với thread-local handshake: cần đủ bằng chứng JVM phù hợp, và không dùng cờ chẩn đoán/flag nội bộ chưa được xác nhận ở JDK đang chạy.
+- For locks: shrink critical sections, compare JFR and p99.
+- For network: check downstream latency or mock appropriately, compare results.
+- For CPU: profile and optimize the real hot path.
+- For GC: compare GC logs, heap pressure, object allocation, and pauses.
+- For thread-local handshakes: require sufficient matching JVM evidence, and avoid unverified internal/diagnostic flags on the running JDK.
 
-Đừng tắt safepoint, tắt handshake hoặc tùy tiện chỉnh cờ HotSpot chỉ để “thử hết lag”: đây không phải một phương án vận hành an toàn hay phổ quát.
+Never disable safepoints, disable handshakes, or randomly flip HotSpot flags just to "eliminate lag": that is neither safe nor universal operations practice.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Nhận định/biện pháp sai | Vấn đề | Cách đúng |
-| --- | --- | --- |
-| “Thấy log gap 200 ms là JVM ngừng chạy 200 ms.” | Khoảng giữa log không đồng nghĩa STW | Đo spans, JFR, JVM logs |
-| “Java 10 có handshake nên gap do handshake.” | Cơ chế tồn tại không xác nhận một event cụ thể | Cần bằng chứng VM + thread + timeline |
-| “Không thấy GC log nghĩa là handshake.” | Có nhiều nguyên nhân và độ phủ log giới hạn | Kiểm CPU, lock, I/O, OS |
-| “Chỉ thread T chậm là handshake cục bộ.” | Lock/scheduler/I/O cũng có tính cục bộ | Quan sát trạng thái/sự kiện T |
-| “Safepoint log chứng minh mọi handshake.” | Global safepoint và per-thread khác nhau | Không đánh đồng hai cơ chế |
-| “JFR không ghi ThreadPark nên chắc không park.” | Event threshold, sampling, cấu hình | Kiểm template/threshold, tăng độ phủ có kiểm soát |
-| “Thread dump một lần cho biết cả 5 giây trước.” | Snapshot không phải timeline | Dùng JFR/chuỗi snapshots/tracing |
-| “Elapsed=CPU time.” | Elapsed gồm chờ và scheduling | CPU time/profiling riêng |
-| “Cộng thời lượng GC và lock cho request.” | Các interval có thể chồng lấn | Tính overlap/union và ngữ nghĩa của event |
-| “Hai log từ hai host có cùng timestamp chính xác tuyệt đối.” | Clock skew và network buffering | Trace IDs + clock sync + local durations |
-| “Ghi log rất nhiều không ảnh hưởng kết quả.” | Logging có thể tạo overhead/contended locks | Đo overhead, bật mức vừa đủ |
-| “Không thấy event đồng nghĩa không xảy ra.” | Sampling và threshold có thể bỏ lỡ | Báo giới hạn độ phủ |
-| “JFR SafepointLatency là tổng handshake pause.” | Event khác mục đích và không có ở mọi JDK | Đọc đặc tả riêng, không gán nhầm |
-| “STW GC trùng request là toàn bộ nguyên nhân latency.” | Còn pha CPU/chờ khác | Phân tích phần giao và evidence khác |
-| “Tắt cơ chế JVM để hết chậm.” | Rủi ro lớn, cờ có thể không còn hỗ trợ | Tối ưu theo bằng chứng, đúng JDK |
-| “Benchmark chỉ một lần là đủ.” | JIT, GC, OS, load tạo biến động | Đo nhiều lần với workload ổn định |
+| Wrong claim/action | Problem | Correct approach |
+|---|---|---|
+| "Saw a 200 ms log gap so the JVM halted 200 ms." | Gap between logs does not equal STW | Measure spans, JFR, JVM logs |
+| "Java 10 has handshakes so the gap is a handshake." | Mechanism existing does not confirm a specific event | Need VM + thread + timeline evidence |
+| "No GC logs means it's a handshake." | Multiple causes and limited log coverage | Check CPU, locks, I/O, OS |
+| "Only thread T slowed so it's a local handshake." | Locks/scheduler/I/O can also be local | Inspect T's state/events |
+| "Safepoint logs prove all handshakes." | Global safepoint and per-thread differ | Do not conflate the two mechanisms |
+| "JFR recorded no ThreadPark so no parking happened." | Event thresholds, sampling, config | Check template/threshold, widen coverage carefully |
+| "One thread dump shows the entire past 5 seconds." | A snapshot is not a timeline | Use JFR/snapshot series/tracing |
+| "Elapsed=CPU time." | Elapsed includes waiting and scheduling | Check CPU time/profiling separately |
+| "Sum GC and lock durations for the request." | Intervals can overlap | Compute overlap/union and check event semantics |
+| "Two logs from two hosts share exact absolute timestamps." | Clock skew and network buffering | Trace IDs + clock sync + local durations |
+| "Heavy logging does not affect results." | Logging can add overhead/contended locks | Measure overhead, enable just enough |
+| "Missing event means it did not occur." | Sampling and thresholds can miss events | Report coverage limitations |
+| "JFR SafepointLatency is total handshake pause." | Different event purpose and absent on older JDKs | Read its spec; do not mislabel |
+| "STW GC overlapping request caused all latency." | Other CPU/wait phases exist | Analyze overlap and other evidence |
+| "Disable JVM mechanisms to stop lag." | High risk, flags may be unsupported | Optimize by evidence, exact JDK |
+| "One benchmark run is enough." | JIT, GC, OS, load cause variance | Measure multiple times under stable workloads |
 
-## 13. Checklist code review và vận hành
+## 13. Code Review and Operations Checklist
 
-### Khi viết instrumentation
+### When writing instrumentation
 
-- [ ] Log hoặc tracing có request/span ID rõ ràng và phù hợp khi chuyển thread?
-- [ ] Có biết timestamp được lấy ở thời điểm nào và clock type nào?
-- [ ] Đo elapsed time của một đoạn trong cùng JVM bằng `System.nanoTime()`?
-- [ ] Không dùng `nanoTime()` như epoch timestamp hoặc trừ giữa hai JVM?
-- [ ] Phân biệt elapsed time, CPU time, queue wait, I/O wait và VM pause?
-- [ ] Có ghi phiên bản JVM và môi trường triển khai cần thiết?
-- [ ] Có kiểm overhead và khả năng drop/reorder của logger?
-- [ ] Không ghi dữ liệu người dùng nhạy cảm vô tình vào trace/log?
-- [ ] Log đủ phân đoạn để định vị vấn đề, không log quá dày?
+- [ ] Do logs or traces carry clear request/span IDs properly across thread hops?
+- [ ] Is it known when and with which clock type timestamps are captured?
+- [ ] Is elapsed time of a block in the same JVM measured via `System.nanoTime()`?
+- [ ] Avoided using `nanoTime()` as an epoch timestamp or subtracting across two JVMs?
+- [ ] Separated elapsed time, CPU time, queue wait, I/O wait, and VM pauses?
+- [ ] Recorded necessary JVM version and deployment environment details?
+- [ ] Checked overhead and potential dropping/reordering of loggers?
+- [ ] Avoided accidentally logging sensitive user data in traces/logs?
+- [ ] Logged enough segments to localize issues without logging too densely?
 
-### Khi kết luận sự cố
+### When concluding an incident
 
-- [ ] Đã phân biệt **application log gap** với **thread-local handshake**?
-- [ ] Đã thu JFR hoặc JVM logs trên đúng instance/time window?
-- [ ] Đã xác nhận log tags hỗ trợ bằng `java -Xlog:help`?
-- [ ] Có dữ liệu lock, I/O, CPU, OS scheduling và GC phù hợp?
-- [ ] Biết ngưỡng ghi JFR và event nào bị tắt?
-- [ ] Có thread identity tương ứng request trong khoảng quan sát?
-- [ ] Các khoảng event đã được căn cùng timeline và xét chồng lấn?
-- [ ] Đã phân biệt một event **trùng thời gian** với nguyên nhân **gây chậm**?
-- [ ] Có nhiều lượt quan sát hoặc một phép thử có kiểm soát hỗ trợ kết luận?
-- [ ] Kết luận báo rõ mức tin cậy và những dữ liệu còn thiếu?
+- [ ] Distinguished **application log gap** from **thread-local handshake**?
+- [ ] Collected JFR or JVM logs on the exact instance/time window?
+- [ ] Confirmed supported log tags via `java -Xlog:help`?
+- [ ] Gathered appropriate lock, I/O, CPU, OS scheduling, and GC data?
+- [ ] Aware of JFR recording thresholds and disabled events?
+- [ ] Verified thread identity matching the request during the window?
+- [ ] Aligned event intervals on the same timeline and checked overlaps?
+- [ ] Distinguished an event **overlapping in time** from a **causal slowdown**?
+- [ ] Multiple observations or a controlled test back the conclusion?
+- [ ] Conclusion clearly states confidence level and missing data?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**Câu 1.** JEP 312 từ Java 10 cho phép điều gì?
+**Question 1.** What did JEP 312 since Java 10 enable?
 
-**Đáp án:** HotSpot có thể thực hiện những thao tác/handshake hướng tới từng Java thread hoặc nhóm thread mà không luôn phải thực hiện global VM safepoint. Đây là hạ tầng JVM, không phải API Java SE gọi trực tiếp.
+**Answer:** HotSpot can perform operations/handshakes targeting individual Java threads or thread groups without always performing a global VM safepoint. This is JVM infrastructure, not a directly callable Java SE API.
 
-**Câu 2.** Hai log cùng request cách nhau 180 ms có chứng minh handshake kéo dài 180 ms không?
+**Question 2.** Do two logs of the same request 180 ms apart prove a handshake lasted 180 ms?
 
-**Đáp án:** Không. Nó chỉ cho thấy khoảng thời gian quan sát; chưa biết CPU, lock, I/O, GC, scheduling, log buffer hoặc hoạt động JVM nào gây ra.
+**Answer:** No. It only shows the observed interval; it is unknown whether CPU, locks, I/O, GC, scheduling, log buffering, or JVM activity caused it.
 
-**Câu 3.** Thread-local handshake có đồng nghĩa global safepoint không?
+**Question 3.** Is a thread-local handshake synonymous with a global safepoint?
 
-**Đáp án:** Không. Global safepoint yêu cầu phối hợp toàn cục; handshake có thể nhắm riêng từng thread và tránh dừng tất cả thread cho thao tác đó.
+**Answer:** No. A global safepoint requires global coordination; a handshake can target individual threads and avoid stopping all threads for that operation.
 
-**Câu 4.** Dùng `System.nanoTime()` đo 100 ms có nghĩa thread đã chạy CPU đúng 100 ms?
+**Question 4.** Does measuring 100 ms with `System.nanoTime()` mean the thread ran on CPU for exactly 100 ms?
 
-**Đáp án:** Không. Đây là elapsed time của đoạn đo, có thể bao gồm chờ, descheduling và VM pause.
+**Answer:** No. It is the elapsed time of the measured block, which can include waiting, descheduling, and VM pauses.
 
-**Câu 5.** Không thấy `jdk.ThreadPark` có nghĩa thread không bị park?
+**Question 5.** Does absence of `jdk.ThreadPark` mean the thread never parked?
 
-**Đáp án:** Không. Event có thể bị tắt, có threshold hoặc bị bỏ lỡ do phạm vi đo. Cần hiểu recording configuration.
+**Answer:** No. The event may be disabled, below threshold, or missed due to measurement scope. Recording configuration must be understood.
 
-**Câu 6.** `jdk.JavaMonitorEnter` và `jdk.JavaMonitorWait` có giống nhau?
+**Question 6.** Are `jdk.JavaMonitorEnter` and `jdk.JavaMonitorWait` identical?
 
-**Đáp án:** Không. MonitorEnter quan sát tranh chấp khi vào monitor; MonitorWait quan sát chờ theo `Object.wait`.
+**Answer:** No. `MonitorEnter` observes contention entering a monitor; `MonitorWait` observes waiting via `Object.wait`.
 
-**Câu 7.** `-Xlog:safepoint` đủ xác nhận mọi thread-local handshake?
+**Question 7.** Is `-Xlog:safepoint` enough to confirm every thread-local handshake?
 
-**Đáp án:** Không. Nó hữu ích cho global safepoints, nhưng không phải bảng liệt kê bảo đảm mọi per-thread handshake.
+**Answer:** No. It is useful for global safepoints, not a guaranteed listing of all per-thread handshakes.
 
-**Câu 8.** Một event GC 20 ms và park 50 ms chồng nhau 10 ms thì có thể cộng thành 70 ms nguyên nhân request không?
+**Question 8.** If a 20 ms GC event and a 50 ms park overlap by 10 ms, can you add them as 70 ms of request delay?
 
-**Đáp án:** Không. Hợp thời gian của hai interval là `20+50-10=60` ms và thời gian giao chỉ giúp tương quan, chưa định lượng nguyên nhân thực.
+**Answer:** No. The union of the two intervals is `20+50-10=60` ms, and intersection alone only aids correlation rather than quantifying true causation.
 
-**Câu 9.** Thread dump một lần có tái tạo được toàn bộ lịch sử thread không?
+**Question 9.** Can one thread dump reconstruct an entire thread history?
 
-**Đáp án:** Không. Nó là snapshot; dùng JFR/tracing và những lần lấy mẫu có kiểm soát khi cần lịch sử.
+**Answer:** No. It is a snapshot; use JFR/tracing and controlled sampling series when history is needed.
 
-**Câu 10.** Vì sao không dùng trực tiếp `jdk.SafepointLatency` trên Java 17?
+**Question 10.** Why shouldn't `jdk.SafepointLatency` be used directly on Java 17?
 
-**Đáp án:** Đây là event bổ sung trong các JDK mới hơn như JDK 25, không phải event sẵn có ở Java 17; hơn nữa nó không đo tổng handshake pause.
+**Answer:** It is an event added in newer JDKs such as JDK 25, not an event available in Java 17; furthermore, it does not measure total handshake pauses.
 
-**Câu 11.** Bước hợp lý sau khi thấy log gap là gì?
+**Question 11.** What is the logical next step after seeing a log gap?
 
-**Đáp án:** Ghi nhận triệu chứng, xác minh cách đo, liệt kê giả thuyết cạnh tranh và thu bằng chứng JFR/JVM/OS phù hợp, rồi thử kiểm chứng có kiểm soát.
+**Answer:** Document symptoms, verify measurement methods, list competing hypotheses, collect matching JFR/JVM/OS evidence, and run controlled verification.
 
-**Câu 12.** Một log cho thấy GC trùng thời điểm request chậm có đủ chứng minh GC gây toàn bộ latency không?
+**Question 12.** Is a log showing GC overlapping a slow request enough to prove GC caused all the latency?
 
-**Đáp án:** Chưa. Cần xác định phần giao, thread nào bị tác động, các chờ khác và bằng chứng thời lượng thực.
+**Answer:** Not yet. You must determine the overlap, which thread was affected, other waits, and actual duration evidence.
 
-## 14. Tài liệu chính thức còn áp dụng
+## 14. Still-Applicable Official Documentation
 
-- [OpenJDK JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312): mục tiêu của cải tiến JDK 10, cho phép handshake theo thread mà không bắt buộc global safepoint.
-- [Oracle — Introducing Java SE 10](https://blogs.oracle.com/java/introducing-java-se-10): xác nhận JEP 312 là một thành phần của Java 10 và mô tả cơ chế dừng thread cá nhân.
-- [Oracle Java SE 25 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): phân tích bottlenecks do thread blocking, I/O, GC, CPU và các ngưỡng ghi event.
-- [Oracle Java SE 17 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/17/troubleshoot/troubleshoot-performance-issues-using-jfr.html): danh sách JFR events phù hợp với target Java 17.
-- [Oracle Java SE 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-Xlog`, tag `gc`/`safepoint`, `-XX:StartFlightRecording` và ví dụ command line còn được hỗ trợ.
-- [Oracle Java SE 17 — The jcmd Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `JFR.start`, `JFR.dump`, `Thread.print` và những điều kiện sử dụng công cụ.
-- [Oracle Java SE 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): đo elapsed time với hiệu của các lần đọc nanoTime.
-- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): CPU time và trạng thái quan sát thread theo khả năng JVM.
-- [OpenJDK JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): cải tiến sampling trong JDK 25 và bối cảnh event `jdk.SafepointLatency` ở các JVM mới.
-- [Inside Java — What's New for JFR in JDK 25](https://inside.java/2025/06/03/new-jfr-jdk25/): giải thích phạm vi event `SafepointLatency`, tránh dùng như một bộ đếm handshake tổng quát.
+- [OpenJDK JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312): goal of the JDK 10 enhancement enabling per-thread handshakes without requiring global safepoints.
+- [Oracle — Introducing Java SE 10](https://blogs.oracle.com/java/introducing-java-se-10): confirms JEP 312 as a Java 10 feature and describes stopping individual threads.
+- [Oracle Java SE 25 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): analyzing bottlenecks from thread blocking, I/O, GC, CPU, and event recording thresholds.
+- [Oracle Java SE 17 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/17/troubleshoot/troubleshoot-performance-issues-using-jfr.html): JFR events suitable for Java 17 targets.
+- [Oracle Java SE 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-Xlog`, `gc`/`safepoint` tags, `-XX:StartFlightRecording`, and supported command-line examples.
+- [Oracle Java SE 17 — The jcmd Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `JFR.start`, `JFR.dump`, `Thread.print`, and usage requirements.
+- [Oracle Java SE 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): measuring elapsed time using differences of `nanoTime` readings.
+- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): CPU time and thread observation state per JVM support.
+- [OpenJDK JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): sampling improvements in JDK 25 and context on `jdk.SafepointLatency` in newer JVMs.
+- [Inside Java — What's New for JFR in JDK 25](https://inside.java/2025/06/03/new-jfr-jdk25/): explains the scope of `SafepointLatency`, avoiding treating it as a general handshake counter.
 
-**Ghi nhớ:** **Nhật ký ứng dụng cho thấy những gì ứng dụng đã ghi, không phải toàn bộ những gì JVM và hệ điều hành đã làm.** Thread-local handshake từ Java 10 giúp HotSpot thực hiện một số thao tác theo thread mà không cần global safepoint, nhưng không thể lấy một khoảng trống 180 ms trong log làm bằng chứng handshake đã gây delay. Muốn kết luận đáng tin, hãy **đo elapsed time đúng cách, thu JFR/JVM/OS evidence cùng một cửa sổ, kiểm thread/span identity, tránh cộng trùng interval và phân biệt tương quan với quan hệ nhân quả**.
+**Remember:** **Application logs show what the application recorded, not everything the JVM and operating system did.** Thread-local handshakes from Java 10 help HotSpot perform certain operations per thread without a global safepoint, yet you cannot treat a 180 ms log gap as proof a handshake caused the delay. To reach reliable conclusions, **measure elapsed time properly, collect JFR/JVM/OS evidence over the same window, verify thread/span identity, avoid double-counting overlapping intervals, and distinguish correlation from causation**.

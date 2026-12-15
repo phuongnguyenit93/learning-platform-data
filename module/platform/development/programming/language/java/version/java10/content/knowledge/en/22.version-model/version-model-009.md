@@ -1,100 +1,100 @@
-# Phân biệt thứ tự phiên bản Java với khả năng cung cấp một tính năng
+# Distinguishing Java Version Ordering from Feature Availability
 
-**Chủ đề:** Mô hình phiên bản — Java 10 trở lên.
+**Topic:** Version Model — Java 10 and later.
 
-Một phiên bản Java **mới hơn** theo `Runtime.Version.compareTo(...)` không tự động bảo đảm mọi tính năng mà chương trình kỳ vọng đều **tồn tại, được bật, truy cập được và dùng được**. Đây là hai câu hỏi hoàn toàn khác nhau:
+A Java version that is **newer** under `Runtime.Version.compareTo(...)` does not automatically guarantee that every feature a program expects **exists, is enabled, is accessible, and works**. These are two completely different questions:
 
-1. **Thứ tự phiên bản:** Hai bản phát hành có thứ tự trước/sau ra sao theo một quy tắc số phiên bản? Ví dụ `10.0.2` và `10.0.10` bản nào mới hơn; `21-ea` và `21` có thứ tự thế nào?
-2. **Khả năng thực tế:** Trong **môi trường hiện chạy**, một API, module, tính năng ngôn ngữ hoặc chức năng ứng dụng có sẵn và **có thể sử dụng đúng điều kiện** hay không?
+1. **Version ordering:** How do two releases order before/after one another under a version-numbering rule? For instance, between `10.0.2` and `10.0.10`, which is newer; how do `21-ea` and `21` compare?
+2. **Actual availability:** In the **currently running environment**, is an API, module, language feature, or application capability present and **usable under the required conditions**?
 
-Java có lớp `Runtime.Version` từ Java 9; Java 10 thay mô hình version theo hướng **`FEATURE.INTERIM.UPDATE.PATCH`** và cung cấp các accessor `feature()`, `interim()`, `update()`, `patch()`. Những API này vẫn hiện hành, trong khi các accessor `major()`, `minor()`, `security()` đã **deprecated từ Java 10**; hãy dùng tên mới. Quan trọng: chữ **`FEATURE` trong số phiên bản là bộ đếm bản phát hành**, **không phải danh sách các capability của bản Java đó**.
+Java has had the `Runtime.Version` class since Java 9; Java 10 revised the version model around **`FEATURE.INTERIM.UPDATE.PATCH`** and added the accessors `feature()`, `interim()`, `update()`, and `patch()`. Those APIs remain current, whereas `major()`, `minor()`, and `security()` were **deprecated in Java 10**; use the new names. Crucially, **`FEATURE` in the version number is a release counter**, **not an inventory of that Java release's capabilities**.
 
-Bài này giải thích cách sắp xếp phiên bản đúng, khi nào dùng `feature()` như điều kiện tương thích, khi nào cần kiểm tra API/module/method thật, khác biệt giữa **thời điểm biên dịch** và **thời điểm chạy**, cùng phương pháp thiết kế fallback. Năm chương trình Java thuần đã được biên dịch bằng `javac --release 10` và chạy kiểm chứng; còn một đoạn mã dùng API Java 11 được cố ý thử biên dịch với `--release 10` để xác nhận lỗi đúng dự kiến.
+This lesson explains how to sort versions properly, when to use `feature()` as a compatibility condition, when to probe real APIs/modules/methods, the difference between **compile time** and **runtime**, and how to design fallbacks. Five pure Java programs were compiled with `javac --release 10` and verified by running them; an additional snippet using a Java 11 API was intentionally compiled with `--release 10` to confirm the expected compile error.
 
-## 1. Hai câu hỏi cần được tách rời
+## 1. Two questions that must be kept separate
 
-Giả sử một ứng dụng cần gọi tính năng tên `Feature X`:
+Suppose an application needs to call a capability named `Feature X`:
 
 ~~~text
-Câu hỏi A — THỨ TỰ PHIÊN BẢN
-Java đang chạy là 17.0.12 hay 21.0.2?
-Có >= một mốc phiên bản đã quy định không?
+Question A — VERSION ORDERING
+Is the running Java 17.0.12 or 21.0.2?
+Is it >= a specified version milestone?
 
-Câu hỏi B — KHẢ NĂNG DÙNG TÍNH NĂNG
-Feature X có thật sự trong runtime image không?
-Lớp/method/module có được truy cập không?
-Đã bật cờ cần thiết chưa?
-Có dependency/provider/nền tảng phù hợp không?
-Code có được biên dịch đúng phiên bản API không?
+Question B — FEATURE AVAILABILITY
+Is Feature X actually in the runtime image?
+Are the class/method/module accessible?
+Have the necessary flags been enabled?
+Are the required dependencies/providers/platform present?
+Was the code compiled against the right API version?
 ~~~
 
-Một lần kiểm tra `Runtime.version().feature() >= 11` chỉ giải đáp **một phần của câu hỏi A**. Nó không kiểm tra xem class mà chương trình cần có trong một runtime bị rút gọn bằng `jlink`, module đã được resolve, thư viện bên thứ ba đã được cài, hoặc cấu hình runtime có bật chức năng hay không.
+A single `Runtime.version().feature() >= 11` check answers only **part of Question A**. It does not check whether the class the program needs is present in a `jlink`-trimmed runtime, whether the module has been resolved, whether third-party libraries are installed, or whether runtime configuration enables the feature.
 
-### Bảng phân biệt
+### Comparison table
 
-| Khái niệm | Kiểm tra như thế nào? | Kết luận được phép |
+| Concept | How to check | Permitted conclusion |
 | --- | --- | --- |
-| **Phiên bản đang chạy** | `Runtime.version()` | Biết bản Java runtime được khai báo |
-| **Thứ tự hai phiên bản Java** | `Runtime.Version.compareTo(...)` | Phiên bản nào được xếp trước/sau theo hợp đồng của lớp |
-| **Đếm feature release** | `Runtime.version().feature()` | Biết số hiệu feature release, ví dụ 17, 21 |
-| **API Java SE được hỗ trợ khi biên dịch** | `javac --release N` | Kiểm tra cú pháp, bytecode target và API công khai theo release N |
-| **Một module có trong runtime image** | `ModuleFinder.ofSystem().find(name)` | Module hệ thống có trong image này |
-| **Một module đã resolve vào boot layer** | `ModuleLayer.boot().findModule(name)` | Module có mặt trong boot layer |
-| **Một lớp/method có thể được tìm thấy** | `Class.forName` hoặc reflection | Kiểm chứng được lớp/method trong hoàn cảnh class loader hiện tại; **chưa bảo đảm mọi lời gọi hoạt động** |
-| **Feature có dùng được theo nghiệp vụ?** | Capability check + cấu hình + thử hành vi + kiểm thử tích hợp | Chỉ kết luận trong phạm vi những điều kiện đã kiểm tra |
+| **Running version** | `Runtime.version()` | Identifies the declared Java runtime |
+| **Order of two Java versions** | `Runtime.Version.compareTo(...)` | Which version orders before/after per the class contract |
+| **Feature release count** | `Runtime.version().feature()` | Gives the feature-release number, e.g., 17 or 21 |
+| **Java SE API supported at compile time** | `javac --release N` | Enforces syntax, bytecode target, and public APIs for release N |
+| **Whether a module is in the runtime image** | `ModuleFinder.ofSystem().find(name)` | The system module exists in this image |
+| **Whether a module is resolved in the boot layer** | `ModuleLayer.boot().findModule(name)` | The module is present in the boot layer |
+| **Whether a class/method can be found** | `Class.forName` or reflection | Verifies the class/method under the current class loader; **does not guarantee all calls succeed** |
+| **Whether a feature works for business logic?** | Capability probe + config + behavioral test + integration testing | Conclude only within the scope of verified conditions |
 
-**Không thay thế một capability check cụ thể bằng so sánh chuỗi `java.version`.** So sánh phiên bản có chỗ dùng chính đáng, nhưng phải nói rõ nó đang trả lời câu hỏi nào.
+**Do not replace a specific capability check with a `java.version` string comparison.** Version comparisons have valid uses, but you must be clear about which question they answer.
 
-## 2. Mô hình phiên bản Java từ Java 10 còn áp dụng hiện nay
+## 2. The Java version model from Java 10 still applies today
 
-Java 10 bắt đầu mô hình phát hành theo thời gian. `Runtime.Version` mô tả số phiên bản như:
+Java 10 started the time-based release model. `Runtime.Version` models a version number as:
 
 ~~~text
 $FEATURE.$INTERIM.$UPDATE.$PATCH
 ~~~
 
-Các thành phần mang ý nghĩa:
+Meaning of the components:
 
-- **`FEATURE`:** bộ đếm phiên bản phát hành tính năng, tăng theo chu kỳ phát hành, **không phải số lượng tính năng**; một feature release có thể thêm tính năng, thay đổi hành vi hoặc loại bỏ API theo chính sách đã công bố.
-- **`INTERIM`:** dành cho bản phát hành trung gian có sửa lỗi/cải tiến tương thích, không phải một feature release.
-- **`UPDATE`:** bản cập nhật sửa lỗi, bảo mật hoặc regression trong cùng dòng feature release.
-- **`PATCH`:** bản vá khẩn cấp cho vấn đề quan trọng.
-- Ngoài bốn thành phần này, một implementation có thể có thành phần bổ sung; một version string cũng có thể mang **pre-release**, **build number** và **optional build information**.
+- **`FEATURE`:** feature-release version counter, incremented on the release cycle, **not a count of features**; a feature release may add features, alter behavior, or remove APIs per published policy.
+- **`INTERIM`:** reserved for interim releases with compatible fixes/enhancements, not a feature release.
+- **`UPDATE`:** update release fixing bugs, security issues, or regressions within the same feature-release line.
+- **`PATCH`:** emergency patch for a critical issue.
+- Beyond these four components, an implementation may include additional components; a version string may also carry **pre-release**, **build number**, and **optional build information**.
 
-Không viết `Runtime.Version.major()`, `minor()` hoặc `security()` trong mã mới: chúng là các tên cũ đã deprecated từ Java 10. Dùng `feature()`, `interim()`, `update()`, `patch()`.
+Never write `Runtime.Version.major()`, `minor()`, or `security()` in new code: those are legacy names deprecated in Java 10. Use `feature()`, `interim()`, `update()`, and `patch()`.
 
-Ví dụ bản `17.0.12+7`:
+Example for `17.0.12+7`:
 
-| API | Kết quả | Ý nghĩa |
+| API | Result | Meaning |
 | --- | --- | --- |
 | `feature()` | 17 | Feature-release counter |
 | `interim()` | 0 | Interim counter |
 | `update()` | 12 | Update counter |
-| `patch()` | 0 | Không có patch element khác 0 |
+| `patch()` | 0 | No non-zero patch element |
 | `build()` | `Optional.of(7)` | Build number |
-| `version()` | `[17, 0, 12]` | Danh sách số thành phần; không tự thêm số 0 ở cuối |
-| `pre()` | `Optional.empty()` | Không phải pre-release theo string đã parse |
+| `version()` | `[17, 0, 12]` | List of numeric components; trailing zeros are not appended |
+| `pre()` | `Optional.empty()` | Not a pre-release per the parsed string |
 
-Các bộ đếm bằng 0 ở **cuối** không cần có mặt trong dạng string. Ví dụ `17.0.12` có `patch()==0` mà không cần viết `17.0.12.0`. Khi parse, dùng đúng **cú pháp của `Runtime.Version`**, không tự giả định mọi chuỗi nhãn sản phẩm hoặc tên JAR là một version Java hợp lệ.
+Trailing `0` counters need not appear in the string form. For example, `17.0.12` has `patch() == 0` without needing to write `17.0.12.0`. When parsing, follow **`Runtime.Version` syntax** and do not assume arbitrary product-label strings or JAR filenames are valid Java versions.
 
-### `Runtime.Version` là lớp mô tả version, không là danh mục tính năng
+### `Runtime.Version` describes a version, not a feature catalog
 
-`Runtime.Version` là **value-based class**: không dùng `==` để so sánh identity hai instance, không đồng bộ hóa trên object này hoặc dựa vào identity hash code. So sánh nội dung bằng `equals`/`compareTo`. Nó mô tả **thứ tự và metadata version**, không đi tra danh sách API đang được cài đặt.
+`Runtime.Version` is a **value-based class**: do not use `==` to compare identity between instances, synchronize on these objects, or rely on identity hash codes. Compare contents with `equals`/`compareTo`. It models **version ordering and metadata**, without querying installed APIs.
 
-`Runtime.version()` trả phiên bản của **Java runtime đang chạy process hiện tại**. Nếu chương trình chạy trong container hoặc một custom runtime image, đó là runtime bên trong container/image, không phải bản JDK được cài ở một terminal khác hoặc bản Java IDE đang dùng để build.
+`Runtime.version()` returns the version of the **Java runtime executing the current process**. If the program runs in a container or custom runtime image, that is the runtime inside the container/image, not a JDK installed in another terminal or the Java version your IDE uses to build.
 
-## 3. So sánh phiên bản phải theo thành phần số, không theo từ điển
+## 3. Version comparison must use numeric components, not lexicographical order
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~java
-// SAI nếu dùng String để so thứ tự phiên bản:
+// WRONG if using String to compare version order:
 boolean newer = "10.0.2".compareTo("10.0.10") > 0;
 ~~~
 
-Đây là đoạn minh họa trong method. `String.compareTo` là so sánh **từ điển từng ký tự**, nên nó cho rằng `"10.0.2"` lớn hơn `"10.0.10"` do ký tự `'2'` lớn hơn `'1'`. Nhưng `2 < 10` ở thành phần update.
+This is an illustrative snippet inside a method. `String.compareTo` performs **character-by-character lexicographical comparison**, so it thinks `"10.0.2"` is greater than `"10.0.10"` because `'2'` > `'1'`. Yet `2 < 10` in the update component.
 
-Đúng với version Java:
+Correct for Java versions:
 
 ~~~java
 Runtime.Version oldVersion = Runtime.Version.parse("10.0.2");
@@ -103,23 +103,23 @@ Runtime.Version newVersion = Runtime.Version.parse("10.0.10");
 boolean correct = oldVersion.compareTo(newVersion) < 0; // true
 ~~~
 
-`Runtime.Version.compareTo` so sánh các thành phần version **theo số**, rồi xét các thông tin pre-release, build và optional theo hợp đồng lớp.
+`Runtime.Version.compareTo` compares version components **numerically**, then evaluates pre-release, build, and optional information per the class contract.
 
-### Thứ tự của metadata cũng cần được hiểu đúng
+### Metadata ordering must also be understood accurately
 
-Quy tắc thứ tự tổng quát của `Runtime.Version.compareTo`:
+General ordering rules of `Runtime.Version.compareTo`:
 
-1. Dãy số version được xét trước và so sánh số học từng thành phần.
-2. Khi cùng dãy số, **pre-release** (ví dụ `21-ea`) được xếp **trước** phiên bản không có pre-release (ví dụ `21`).
-3. Khi các phần tương ứng bằng nhau, **build number** cũng tham gia so sánh, chẳng hạn `21+1 < 21+2`.
-4. **Optional build information** tham gia vào `compareTo` thường; nhưng có thể **bỏ qua** bằng `compareToIgnoreOptional`.
-5. Dùng `equals` đi với `compareTo`; dùng `equalsIgnoreOptional` đi với `compareToIgnoreOptional` nếu chủ ý bỏ qua trường optional.
+1. Numeric version sequences are checked first, component by component numerically.
+2. When numeric sequences match, a **pre-release** (e.g., `21-ea`) sorts **before** a version without pre-release (e.g., `21`).
+3. When earlier parts match, **build number** also participates in comparison, such as `21+1 < 21+2`.
+4. **Optional build information** participates in standard `compareTo`, but can be **ignored** using `compareToIgnoreOptional`.
+5. Pair `equals` with `compareTo`; pair `equalsIgnoreOptional` with `compareToIgnoreOptional` when intentionally ignoring the optional field.
 
-**Một build number lớn hơn không phải bằng chứng rằng mọi tính năng đã sẵn sàng hơn.** Nó chỉ được xếp sau trong quy tắc comparison. Tương tự, `21-ea` có `feature()==21` nhưng là **early access**, không nên mặc định có cùng mức độ ổn định/chính sách triển khai như `21` chính thức.
+**A higher build number is not proof that features are more ready.** It merely orders later under comparison rules. Likewise, `21-ea` has `feature() == 21` yet is **early access**, and should not be assumed to share the stability/deployment policy of final `21`.
 
-### Chương trình chạy được 1 — So sánh thứ tự phiên bản đúng
+### Runnable program 1 — Comparing version order properly
 
-Lưu **`VersionOrderingDemo.java`**:
+Save **`VersionOrderingDemo.java`**:
 
 ~~~java
 public class VersionOrderingDemo {
@@ -158,14 +158,14 @@ public class VersionOrderingDemo {
 }
 ~~~
 
-Chạy bằng một JDK hỗ trợ `--release 10`:
+Run with a JDK supporting `--release 10`:
 
 ~~~bash
 javac --release 10 VersionOrderingDemo.java
 java VersionOrderingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 numeric-order=true
@@ -179,28 +179,28 @@ equals-optional=false
 equals-ignore-optional=true
 ~~~
 
-Những kết quả quan trọng:
+Key results:
 
-- `numeric-order=true` trong khi `lexical-wrong=true`: cách so sánh chuỗi trực tiếp cho **kết luận ngược** so với version số.
-- `early-before-final=true`: khi số version bằng nhau, pre-release được xếp trước release chính thức.
-- `build-order=true` nhưng `same-feature=true`: thứ tự bản build có thể khác mà bộ đếm feature release **không đổi**.
-- `compare-optional=true` khác `ignore-optional=true`: phải nói rõ ứng dụng **có xét** trường optional build metadata hay không.
-- `equals-optional=false` nhưng `equals-ignore-optional=true`: không dùng `equals` rồi so sánh với logic bỏ optional ở nơi khác, vì tạo ra tiêu chí không nhất quán.
+- `numeric-order=true` while `lexical-wrong=true`: direct string comparison gives **the opposite conclusion** of numeric versioning.
+- `early-before-final=true`: for matching version numbers, pre-release sorts before the final release.
+- `build-order=true` while `same-feature=true`: build order can differ while the feature-release counter **does not change**.
+- `compare-optional=true` differs from `ignore-optional=true`: you must specify whether the application **considers** optional build metadata.
+- `equals-optional=false` while `equals-ignore-optional=true`: do not use `equals` in one place and optional-ignoring logic in another, as that creates inconsistent criteria.
 
-Nếu ứng dụng muốn so sánh đúng **số feature release** mà thôi, `a.feature() >= b.feature()` có thể phù hợp hơn `a.compareTo(b) >= 0`. Ví dụ hai runtime `21+1` và `21+2` **cùng một mức feature** dù `compareTo` có thứ tự khác.
+If an application wants to compare strictly **feature-release numbers**, `a.feature() >= b.feature()` can be more appropriate than `a.compareTo(b) >= 0`. For example, `21+1` and `21+2` share **the same feature level** even though `compareTo` orders them differently.
 
-## 4. Đọc các thành phần qua API Java 10, không đoán từ `java.version`
+## 4. Reading components via the Java 10 API rather than guessing from `java.version`
 
-Có hai kiểu câu hỏi:
+Two types of questions:
 
-- “Runtime đang ở feature release bao nhiêu?” → `Runtime.version().feature()`.
-- “Chuỗi version này có update/build/pre-release nào?” → `Runtime.Version.parse(...)` rồi dùng các getter tương ứng.
+- "Which feature release is the running runtime?" → `Runtime.version().feature()`.
+- "Which update/build/pre-release does this version string have?" → `Runtime.Version.parse(...)` followed by the corresponding getters.
 
-Việc tự chia chuỗi bằng `split("\\.")` có nhiều vấn đề: dấu `-ea`, dấu `+` và optional metadata không thuộc phần số; ngoài ra cập nhật tương thích có thể thêm các thành phần. Dùng parser của Java đúng mục đích sẽ rõ ràng hơn.
+Splitting strings manually with `split("\\.")` has many flaws: `-ea`, `+`, and optional metadata sit outside the numeric part, and compatible updates can add extra components. Using Java's purpose-built parser is far clearer.
 
-### Chương trình chạy được 2 — Thành phần phiên bản
+### Runnable program 2 — Version components
 
-Lưu **`VersionPartsDemo.java`**:
+Save **`VersionPartsDemo.java`**:
 
 ~~~java
 public class VersionPartsDemo {
@@ -223,14 +223,14 @@ public class VersionPartsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 VersionPartsDemo.java
 java VersionPartsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 feature=17
@@ -244,59 +244,59 @@ early-pre=ea
 early-build=5
 ~~~
 
-Đoạn này minh họa **cấu trúc version**, không kiểm tra bất kỳ API nào có trong runtime. Một phiên bản có `update()==12` không nói gì trực tiếp về việc “tính năng X đã bật”; nó chỉ mô tả một thành phần số.
+This snippet illustrates **version structure**, without testing any API availability in the runtime. Having `update() == 12` says nothing directly about "feature X is enabled"; it merely describes a numeric component.
 
-### Tránh các API deprecated từ Java 10
+### Avoid APIs deprecated in Java 10
 
 ~~~java
-int release = Runtime.version().feature(); // nên dùng
-// int legacy = Runtime.version().major(); // deprecated từ Java 10
+int release = Runtime.version().feature(); // recommended
+// int legacy = Runtime.version().major(); // deprecated in Java 10
 ~~~
 
-Đây là đoạn trong method; dòng thứ hai được **comment** để không dùng API deprecated trong code mới. Lý do đổi tên: phần đầu tiên là bộ đếm **feature release**, không nên diễn giải theo nhãn `major/minor/security` cũ.
+This snippet sits inside a method; the second line is **commented out** to avoid deprecated APIs in new code. Reason for renaming: the first position is a **feature release** counter and should not be interpreted via old `major/minor/security` labels.
 
-## 5. Thứ tự phiên bản không phải chứng minh khả năng cung cấp tính năng
+## 5. Version ordering does not prove feature availability
 
-Một phép so sánh version chỉ xác định rằng **runtime được báo cáo là phiên bản N hoặc lớn hơn**. Để một tính năng hoạt động, thường phải đồng thời đáp ứng:
+A version comparison establishes only that **the reported runtime is version N or higher**. For a feature to work, several conditions usually must hold simultaneously:
 
-| Điều kiện cần | Ví dụ | Cách xác minh thực tế |
+| Required condition | Example | How to verify in practice |
 | --- | --- | --- |
-| **Mốc Java/API** | API chuẩn công bố từ Java 11 | Đối chiếu Javadoc/JEP; kiểm tra mức `feature` nếu cần |
-| **Môi trường biên dịch** | Code dùng API Java 11 nhưng target Java 10 | Biên dịch với `javac --release 10` để phát hiện |
-| **Runtime image** | Module `java.net.http` có thể bị lược khỏi một custom image | Dùng `ModuleFinder.ofSystem()` hoặc xem cấu hình image |
-| **Module đã được resolve** | Module có trong image nhưng chưa ở boot layer | `ModuleLayer.boot().findModule(...)` hoặc cơ chế resolution phù hợp |
-| **Class/method xuất hiện** | `String.isBlank()` từ Java 11 | Reflection, kiểm tra Javadoc và thực thi hành vi cần thiết |
-| **Cấu hình/flag** | Một tính năng preview hoặc chức năng bị quản trị viên tắt | Kiểm tra chế độ bật, cờ khởi động và policy tương ứng |
-| **Phụ thuộc bên ngoài** | JDBC driver, provider, native library, server | Kiểm tra provider/dependency và test thực tế |
-| **OS/kiến trúc** | Tính năng native hoặc thư viện liên kết theo nền tảng | Kiểm tra OS/arch/runtime library và môi trường triển khai |
-| **Hợp đồng sản phẩm** | Feature flag của ứng dụng đã tắt | Kiểm tra cấu hình nghiệp vụ, quyền truy cập, rollout |
-| **Mức độ tương thích/bảo mật** | Một bản vá bug hay CVE | Đối chiếu bản build, vendor advisory và xác minh patch liên quan |
+| **Java/API milestone** | Standard API introduced in Java 11 | Check Javadoc/JEP; check `feature` level if needed |
+| **Compile environment** | Code uses Java 11 API while targeting Java 10 | Compile with `javac --release 10` to catch it |
+| **Runtime image** | Module `java.net.http` may be omitted from a custom image | Use `ModuleFinder.ofSystem()` or inspect image configuration |
+| **Resolved module** | Module exists in image yet is not in boot layer | `ModuleLayer.boot().findModule(...)` or appropriate resolution mechanism |
+| **Class/method present** | `String.isBlank()` from Java 11 | Reflection, check Javadoc, and exercise required behavior |
+| **Config/flags** | A preview feature or functionality disabled by an admin | Check enablement mode, startup flags, and policy |
+| **External dependencies** | JDBC driver, provider, native library, server | Check provider/dependency and run real tests |
+| **OS/architecture** | Native feature or platform-linked library | Check OS/arch/runtime library and deployment environment |
+| **Product contract** | Application feature flag turned off | Check business config, permissions, rollout |
+| **Compatibility/security level** | A bug fix or CVE patch | Check build, vendor advisory, and verify the patch |
 
-**Dấu `>=` version chỉ là một dữ kiện, không phải điều kiện đầy đủ.** Trong nhiều trường hợp, ứng dụng nên ưu tiên **thử đúng API/capability cần dùng** hoặc khai báo **yêu cầu runtime tối thiểu** trong build và deployment, thay vì rải nhiều nhánh kiểm tra số phiên bản.
+**`>=` version is only one piece of data, not a sufficient condition.** In many cases, applications should prefer **probing the actual API/capability needed** or declaring **minimum runtime requirements** in builds and deployments rather than scattering version-check branches.
 
-### Ví dụ về tiêu chuẩn API khác với capability tùy chọn
+### Example: standard API vs. optional capability
 
-`java.net.http.HttpClient` trở thành API chuẩn trong module `java.net.http` ở Java 11 (JEP 321). Một JDK runtime đầy đủ và được cấu hình bình thường ở bản Java mới có thể cung cấp API này; nhưng với một custom runtime image chỉ giữ các module cần thiết, không nên chỉ đọc số `feature` rồi kết luận module **chắc chắn đã có và được resolve**.
+`java.net.http.HttpClient` became a standard API in module `java.net.http` in Java 11 (JEP 321). A full, normally configured newer JDK runtime provides this API; however, on a custom runtime image stripped down to required modules, you must not read `feature` and conclude the module **is guaranteed to be present and resolved**.
 
-Tương tự, `String.isBlank()` có từ Java 11. Nếu source code **phải biên dịch tương thích Java 10**, nó **không được gọi trực tiếp API Java 11** ngay cả khi có nhánh `if (Runtime.version().feature() >= 11)`; trình biên dịch vẫn kiểm tra mọi lời gọi method được viết trong source.
+Similarly, `String.isBlank()` arrived in Java 11. If source code **must compile targeting Java 10**, it **cannot directly call Java 11 APIs** even inside an `if (Runtime.version().feature() >= 11)` branch; the compiler still checks every method call written in source.
 
-## 6. Thời điểm biên dịch khác với thời điểm chạy
+## 6. Compile time differs from runtime
 
-Khi build với một JDK mới nhưng muốn ứng dụng chạy trên Java 10, hãy dùng:
+When building on a newer JDK while wanting the application to run on Java 10, use:
 
 ~~~bash
 javac --release 10 MyApp.java
 ~~~
 
-`--release 10` (trên JDK còn hỗ trợ target đó) yêu cầu compiler:
+`--release 10` (on JDKs still supporting that target) instructs the compiler to:
 
-1. Kiểm tra cú pháp Java theo phiên bản đích.
-2. Xuất class file dành cho phiên bản đích.
-3. Biên dịch dựa trên **API công khai có trong release đích**, không vô tình dùng API chỉ xuất hiện ở JDK đang build.
+1. Check Java syntax against the target version.
+2. Emit class files targeting that version.
+3. Compile against **public APIs present in the target release**, avoiding accidental use of APIs found only in the build JDK.
 
-`--source 10 --target 10` riêng lẻ **không phải thay thế đầy đủ** cho `--release 10` về việc giới hạn API nền tảng theo release đích. Hãy dùng `--release` khi cần kiểm tra API của Java 10 một cách nhất quán.
+`--source 10 --target 10` alone **is not a complete substitute** for `--release 10` in restricting platform APIs to the target release. Use `--release` when consistent checking of Java 10 APIs is required.
 
-**Ví dụ cố ý không biên dịch với `--release 10`:**
+**Example intentionally failing compilation with `--release 10`:**
 
 ~~~java
 public class NewApiCompileFailure {
@@ -308,35 +308,35 @@ public class NewApiCompileFailure {
 }
 ~~~
 
-Đây là **đoạn minh họa lỗi biên dịch**, không phải chương trình runnable Java 10. `String.isBlank()` được giới thiệu từ **Java 11**. Lệnh:
+This is a **compile-error illustration**, not a runnable Java 10 program. `String.isBlank()` was introduced in **Java 11**. Running:
 
 ~~~bash
 javac --release 10 NewApiCompileFailure.java
 ~~~
 
-**Kết quả mong đợi:** `javac` kết thúc với mã lỗi khác 0 và báo không tìm được method `isBlank()` đối với `String` trong API Java 10. Thử nghiệm đã xác nhận lỗi đúng dự kiến.
+**Expected result:** `javac` exits with a non-zero exit code and reports it cannot find method `isBlank()` on `String` in the Java 10 API. Testing confirmed the expected error.
 
-**Vì sao nhánh `if` không cứu được?** Trình biên dịch phải xác minh ký hiệu method trước khi chương trình có thể chạy. Nó không chờ runtime kiểm tra điều kiện rồi mới quyết định có biên dịch nhánh đó hay không.
+**Why doesn't the `if` branch save it?** The compiler must resolve method symbols before the program can ever run. It does not wait for a runtime condition to decide whether to compile that branch.
 
-Để hỗ trợ nhiều Java release, lựa chọn tốt thường là:
+To support multiple Java releases, better options generally are:
 
-- Giữ **một baseline Java** được quy định và chỉ gọi các API có trong baseline đó.
-- Dùng thư viện/adapter tương thích baseline hoặc **multi-release JAR** khi có nhu cầu thật và thiết kế/test đúng.
-- Với tính năng tùy chọn chỉ tồn tại ở runtime mới, có thể dùng một **adapter phản chiếu** hoặc cơ chế plugin/service, nhưng phải cân nhắc bảo trì, lỗi linking và quyền truy cập. Không biến reflection thành phương án mặc định cho mọi API.
-- Nếu ứng dụng thực sự yêu cầu Java 11+, hãy tăng baseline dự án và kiểm tra môi trường triển khai, thay vì viết những nhánh version check làm người dùng hiểu rằng vẫn hỗ trợ Java 10.
+- Maintain **one defined Java baseline** and call only APIs present in that baseline.
+- Use baseline-compatible libraries/adapters or a **multi-release JAR** when genuinely needed and properly designed/tested.
+- For optional capabilities present only on newer runtimes, use a **reflective adapter** or plugin/service mechanism while weighing maintenance, linking errors, and access rules. Do not make reflection the default for every API.
+- If the application truly requires Java 11+, raise the project baseline and verify deployment environments rather than writing version-check branches that mislead users into thinking Java 10 is still supported.
 
-## 7. Kiểm tra module, class và method thay vì chỉ kiểm tra số Java
+## 7. Checking modules, classes, and methods instead of only the Java number
 
-Trong hệ module Java 9+, có thể có sự khác biệt giữa **module nằm trong runtime image** và **module đã có trong boot layer**:
+In the Java 9+ module system, there can be a difference between **a module residing in the runtime image** and **a module present in the boot layer**:
 
-- `ModuleFinder.ofSystem().find("java.net.http")`: tìm module trong **runtime image hiện tại**. Một image `jlink` cắt gọn có thể không có module này.
-- `ModuleLayer.boot().findModule("java.net.http")`: hỏi module đã được **resolve trong boot layer** chưa. Image có module nhưng module chưa được resolve vào layer đang xét thì hai kết quả có thể khác nhau.
-- `Class.forName(name, false, loader)`: thử tìm/tải **một class** với loader đã chọn mà không yêu cầu initialize class ngay (khi `initialize=false`). Nó không bảo đảm mọi method trong class đều callable, mọi provider đã được nạp hay cấu hình đã đúng.
-- `Class.getMethod(name, ...)`: có thể kiểm tra một **public method signature** cụ thể. Việc một method tồn tại không phải bằng chứng toàn bộ một tính năng nghiệp vụ chạy thành công.
+- `ModuleFinder.ofSystem().find("java.net.http")`: searches for the module in **the current runtime image**. A trimmed `jlink` image might omit this module.
+- `ModuleLayer.boot().findModule("java.net.http")`: checks whether the module has been **resolved in the boot layer**. When the image contains the module yet it was not resolved into that layer, the two results can differ.
+- `Class.forName(name, false, loader)`: attempts to find/load **a class** with the chosen loader without immediately initializing it (`initialize=false`). It does not guarantee every method is callable, providers are loaded, or configuration is valid.
+- `Class.getMethod(name, ...)`: can verify a specific **public method signature**. A method's existence is not proof that an entire business feature runs successfully.
 
-### Chương trình chạy được 3 — Capability probe bằng API Java 10
+### Runnable program 3 — Capability probe using Java 10 APIs
 
-Lưu **`ApiAvailabilityDemo.java`**:
+Save **`ApiAvailabilityDemo.java`**:
 
 ~~~java
 import java.lang.module.ModuleFinder;
@@ -380,14 +380,14 @@ public class ApiAvailabilityDemo {
 }
 ~~~
 
-Biên dịch với **API Java 10** và chạy trên JDK kiểm thử (JDK 24.0.2):
+Compile against the **Java 10 API** and run on the test JDK (JDK 24.0.2):
 
 ~~~bash
 javac --release 10 ApiAvailabilityDemo.java
 java ApiAvailabilityDemo
 ~~~
 
-**Stdout đúng trong môi trường kiểm thử:**
+**Exact stdout in the test environment:**
 
 ~~~text
 runtime-at-least-10=true
@@ -398,19 +398,19 @@ string-isBlank-method=true
 invented-class-visible=false
 ~~~
 
-Điều chương trình chứng minh:
+What the program proves:
 
-1. Code **biên dịch theo Java 10** vì chỉ trực tiếp dùng `ModuleFinder`, `ModuleLayer`, reflection và `Runtime.Version.feature()` đã có trong API target; nó không trực tiếp tham chiếu kiểu `java.net.http.HttpClient` hoặc gọi `String.isBlank()` lúc biên dịch.
-2. Trên JDK 24 đầy đủ ở môi trường chạy, module `java.net.http` được phát hiện trong image và boot layer, class có thể được tìm qua platform class loader, và method `isBlank` được nhìn thấy qua reflection.
-3. Ở một runtime Java 10, các kiểm tra cho API Java 11 có thể trả false; ở một custom runtime mới bị cắt module, `in-image`/`in-boot-layer` cũng có thể khác. **Không sao chép nguyên stdout của JDK 24 thành dự đoán bắt buộc trên mọi runtime**.
-4. Tên class không tồn tại được xử lý như một capability không sẵn có trong phép thăm dò cụ thể.
-5. `Class.forName` với `initialize=false` không tự biến việc class tồn tại thành cam kết phương thức có thể gọi thành công.
+1. The code **compiles under Java 10** because it directly uses only `ModuleFinder`, `ModuleLayer`, reflection, and `Runtime.Version.feature()` already in the target API; it does not directly reference `java.net.http.HttpClient` as a type or call `String.isBlank()` at compile time.
+2. On a full JDK 24 runtime, module `java.net.http` is detected in both the image and boot layer, the class is visible through the platform class loader, and `isBlank` is found via reflection.
+3. On a Java 10 runtime, checks for Java 11 APIs can return false; on a newer custom runtime with trimmed modules, `in-image`/`in-boot-layer` can also differ. **Do not copy JDK 24 stdout verbatim as a universal prediction for every runtime.**
+4. A nonexistent class name is handled as an unavailable capability in that specific probe.
+5. `Class.forName` with `initialize=false` does not turn class existence into a guarantee that methods can be called successfully.
 
-**Giới hạn cố ý của demo:** dùng reflection và class loader không chứng minh rằng mọi quyền truy cập, dependency bên thứ ba, giới hạn bảo mật hoặc cấu hình chức năng đã thỏa. Với một API nghiệp vụ cụ thể, hãy thử đúng đường sử dụng cần thiết trong môi trường kiểm thử tích hợp và xử lý lỗi thích hợp. Không bắt đại mọi `Throwable` rồi âm thầm giả định có thể fallback; lỗi nghiêm trọng có thể cần dừng thay vì che đi.
+**Intentional limitation of the demo:** reflection and class-loader checks do not prove that access permissions, third-party dependencies, security restrictions, or feature configuration are satisfied. For a real business API, exercise the required path in integration tests and handle errors properly. Never catch `Throwable` indiscriminately and silently assume fallback is safe; serious errors may need to fail rather than be hidden.
 
-## 8. Mô hình điều kiện kép: mốc phiên bản + capability + cấu hình
+## 8. Dual-condition model: version milestone + capability + configuration
 
-Một chức năng có thể có **mốc phiên bản tối thiểu**, nhưng chỉ nên được bật nếu các điều kiện độc lập đều đúng:
+A capability may have a **minimum version milestone**, yet should be enabled only when independent conditions all hold:
 
 ~~~text
 CAN_USE_FEATURE =
@@ -420,11 +420,11 @@ CAN_USE_FEATURE =
     AND permission_and_platform_requirements_met
 ~~~
 
-Đây là **mô hình logic minh họa**, không phải chữ ký API có sẵn. Trong ứng dụng thực tế, có thể có nhiều điều kiện hơn. Đặc biệt, **feature flag** của sản phẩm không liên quan đến bộ đếm `Runtime.Version.feature()` dù trùng từ “feature”.
+This is an **illustrative logic model**, not a built-in API signature. Real applications may require more conditions. Notably, a product's **feature flag** has nothing to do with the `Runtime.Version.feature()` counter despite sharing the word "feature."
 
-### Chương trình chạy được 4 — Chứng minh “mới hơn” vẫn không đủ
+### Runnable program 4 — Proving "newer" is still insufficient
 
-Lưu **`FeatureDecisionDemo.java`**:
+Save **`FeatureDecisionDemo.java`**:
 
 ~~~java
 public class FeatureDecisionDemo {
@@ -452,14 +452,14 @@ public class FeatureDecisionDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 FeatureDecisionDemo.java
 java FeatureDecisionDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 newer-but-api-missing=false
@@ -468,22 +468,22 @@ older-than-minimum=false
 all-conditions-met=true
 ~~~
 
-**Giới hạn của ví dụ:** `25` và `10` là **version mô phỏng qua `parse`**, không phải kết luận về JDK thực tế trên máy. Các giá trị `apiPresent` và `enabled` được truyền vào để biểu diễn capability/configuration độc lập. Đây là **mô hình kiểm thử chính sách**: chứng minh về mặt logic rằng ngay cả số version đủ mới cũng **không cứu được** tình huống API vắng mặt hoặc chức năng bị tắt.
+**Limitation of the example:** `25` and `10` are **simulated versions via `parse`**, not claims about the actual JDK on the machine. `apiPresent` and `enabled` are passed in to represent independent capability/configuration checks. This is a **policy-testing model**: proving logically that even a sufficiently new version number **cannot rescue** a missing API or a disabled feature.
 
-Với ứng dụng thật, nguồn `apiPresent` không nên là boolean do developer đoán. Hãy nối nó với cách phát hiện API/module/provider đã được thiết kế; nguồn `enabled` phải đến từ cấu hình/feature flag có thẩm quyền. Test riêng các trường hợp **version cao nhưng API thiếu**, **API có nhưng flag tắt**, và **version thấp nhưng cờ bật** để tránh false positive.
+In real applications, `apiPresent` should not be a developer-guessed boolean. Wire it to designed API/module/provider detection; `enabled` should come from authoritative configuration/feature flags. Test separately for **high version with missing API**, **API present with flag disabled**, and **low version with flag enabled** to prevent false positives.
 
-## 9. Khi nào chỉ cần check `feature()`?
+## 9. When is checking `feature()` alone appropriate?
 
-Check version **không sai**; nó sai khi bị dùng như **chứng minh đầy đủ** cho khả năng dùng mọi tính năng. Những trường hợp thích hợp:
+Version checks **are not wrong**; they are wrong when treated as **complete proof** of every feature's usability. Appropriate cases:
 
-- **Fail fast với minimum JDK:** chương trình/installer yêu cầu tối thiểu một feature release rõ ràng đã xác định, có thể kiểm tra và thông báo “Java runtime quá cũ”.
-- **Telemetry/diagnostics:** ghi nhận feature release, vendor và runtime build để phân tích sự cố, kết hợp dữ liệu module và cấu hình khác.
-- **Chọn đường tương thích đã được kiểm thử:** một nhánh code chỉ dùng các API có trong compile baseline, hoặc các adapter được đóng gói theo đúng môi trường thực thi.
-- **Phân tích/so sánh bản Java:** sắp xếp danh sách `Runtime.Version` theo đúng thành phần số, pre-release và build.
+- **Fail fast on minimum JDK:** a program/installer requires a clearly defined minimum feature release, checks it, and reports "Java runtime is too old."
+- **Telemetry/diagnostics:** recording feature release, vendor, and runtime build for troubleshooting alongside module and config data.
+- **Selecting a tested compatibility path:** a code branch using only APIs in the compile baseline, or adapters packaged for the exact execution environment.
+- **Parsing/comparing Java versions:** sorting lists of `Runtime.Version` accurately by numeric components, pre-release, and build.
 
-### Chương trình chạy được 5 — Guard đúng phạm vi
+### Runnable program 5 — Properly scoped guard
 
-Lưu **`VersionGateDemo.java`**:
+Save **`VersionGateDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -512,14 +512,14 @@ public class VersionGateDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 VersionGateDemo.java
 java VersionGateDemo
 ~~~
 
-**Stdout đúng trong môi trường JDK 24.0.2:**
+**Exact stdout in the JDK 24.0.2 environment:**
 
 ~~~text
 runtime-version-parses=true
@@ -528,43 +528,43 @@ fallback-result=java
 min-1000=false
 ~~~
 
-`supportsGeneralApi` có tên mang tính mô tả, nhưng kết quả thực tế **chỉ phản ánh điều kiện số feature release**. Không nên lấy tên hàm hoặc `true` từ hàm đó làm bảo đảm rằng một API có sẵn; nếu cần, đặt tên rõ hơn như `runtimeFeatureAtLeast(...)`. Trong ví dụ, hành vi `ArrayList` là logic fallback có sẵn từ lâu, không phụ thuộc vào một API Java mới.
+`supportsGeneralApi` has a descriptive name, yet its actual check **reflects only the feature-release number condition**. Never treat the method's name or a `true` return as a guarantee that an API is present; if needed, choose a clearer name such as `runtimeFeatureAtLeast(...)`. In the example, `ArrayList` behavior is long-standing fallback logic independent of any newer Java API.
 
-`min-1000=false` chỉ dùng một mốc giả định đủ cao để cho thấy phép guard hoạt động với JDK kiểm thử, **không phải khẳng định Java sẽ không bao giờ đạt tới số 1000**.
+`min-1000=false` simply uses a high hypothetical milestone to show the guard works on the test JDK, **not a claim that Java will never reach version 1000**.
 
-## 10. Những nguồn khiến version cao nhưng capability vẫn thiếu
+## 10. Reasons a high version can still lack a capability
 
-### A. Runtime image đã được tối giản
+### A. Stripped-down runtime image
 
-`jlink` có thể tạo một runtime chỉ gồm các module cần thiết. Hai image có thể thuộc cùng feature release nhưng khác tập module, dẫn tới việc `ModuleFinder.ofSystem().find("...")` trả kết quả khác nhau. Khi viết ứng dụng module-aware, cần xác minh cả module có trong image và module được resolve trong layer/cấu hình đang dùng.
+`jlink` can produce a runtime containing only required modules. Two images on the same feature release may have different module sets, causing `ModuleFinder.ofSystem().find("...")` to return different answers. When writing module-aware apps, verify both image presence and layer resolution.
 
-### B. Preview/incubating/experimental feature
+### B. Preview/incubating/experimental features
 
-Một số tính năng ngôn ngữ hoặc API trong các bản Java hiện đại có thể đang ở trạng thái **preview/incubator** theo từng release và cần cờ tương ứng như `--enable-preview`, module đặc biệt hoặc chính sách build/runtime. **`feature() >= N` không tự bật preview** và không hứa tên/lược đồ API thử nghiệm duy trì qua các release.
+Some language features or APIs in modern Java releases may be in **preview/incubator** status for a given release and require flags such as `--enable-preview`, special modules, or specific build/runtime policies. **`feature() >= N` does not automatically enable preview** and does not promise experimental API names/schemas stay unchanged across releases.
 
-Cần tra **JEP của tính năng cụ thể**, trạng thái final/preview/incubating ở release đích, yêu cầu compiler/runtime và kiểm thử phiên bản đó. Không dùng một mốc Java rồi suy diễn mọi preview feature của version ấy đều là API ổn định hiện nay.
+Consult the **specific feature's JEP**, its final/preview/incubating status in the target release, compiler/runtime flags, and test on that version. Do not take a Java milestone and assume every preview feature from that version is a stable API today.
 
-### C. Runtime và compile target khác nhau
+### C. Different runtime and compile targets
 
-Một ứng dụng build bằng JDK 24 với `--release 10` chỉ được phép trực tiếp dùng API Java 10 ở source. Nếu muốn dùng API Java 11+ cần tăng baseline hoặc thiết kế một adapter optional có kiểm thử, không thêm `if(feature>=11)` quanh lời gọi không biên dịch được.
+An application built on JDK 24 with `--release 10` may directly use only Java 10 APIs in source. To use Java 11+ APIs, raise the baseline or design a tested optional adapter instead of wrapping uncompilable calls in `if (feature >= 11)`.
 
-Ngược lại, việc source build được cho `--release 10` **không chứng minh** runtime Java 10 nào đó có mọi dependency, module tùy chọn hoặc cài đặt nhà cung cấp mà ứng dụng cần. Đây là hai bài kiểm tra khác nhau.
+Conversely, source compiling cleanly for `--release 10` **does not prove** a given Java 10 runtime has all dependencies, optional modules, or vendor settings the app requires. Those are two separate checks.
 
-### D. Tính năng được cấu hình hoặc có quyền truy cập
+### D. Configured or permission-gated features
 
-Tính năng phụ thuộc backend, giấy phép, feature flag, quyền người dùng hoặc network có thể bị tắt hoàn toàn độc lập với JDK. Runtime version chỉ phục vụ theo dõi tương thích nền tảng, không là nguồn xác thực quyền sử dụng.
+Capabilities tied to backends, licenses, feature flags, user permissions, or networking can be disabled entirely independently of the JDK. The runtime version serves only platform compatibility tracking, not entitlement verification.
 
-### E. API thay đổi, lỗi bị sửa hoặc được backport
+### E. Changed APIs, bug fixes, or backports
 
-Một số bản phát hành mới có thể loại bỏ tính năng cũ hoặc thay đổi hành vi theo quy trình phát triển của Java; các bản cập nhật/vendor cũng có thể đưa bản vá vào dòng hỗ trợ trước. Vì vậy:
+Newer releases may remove old features or change behavior under Java's evolution policies; updates/vendors may also backport fixes into older supported lines. Thus:
 
-- “Java mới hơn” không có nghĩa **tất cả API cũ đều còn nguyên**, đặc biệt với API nội bộ, thử nghiệm hoặc đã bị loại bỏ.
-- “Có update number lớn hơn” không tự chứng minh **một CVE cụ thể đã được vá**; cần đối chiếu security advisory và build/vendor thực tế.
-- Không dùng `Runtime.Version.compareTo` để so một dependency bên thứ ba như `lib-x 2.5.1` với `lib-y 4.0` hoặc áp quy tắc Java lên hệ thống SemVer khác. Mỗi hệ thống version có chính sách riêng.
+- "Newer Java" does not mean **all older APIs remain intact**, especially internal, experimental, or removed APIs.
+- "Higher update number" does not automatically prove **a specific CVE is patched**; check security advisories and actual build/vendor.
+- Do not use `Runtime.Version.compareTo` to compare third-party dependencies like `lib-x 2.5.1` against `lib-y 4.0` or apply Java rules to other SemVer systems. Each version system has its own policy.
 
-## 11. `compareTo` và `compareToIgnoreOptional` không phải feature detection
+## 11. `compareTo` and `compareToIgnoreOptional` are not feature detection
 
-Đây là một nguồn nhầm lẫn tinh tế trong hệ thống upgrade:
+This is a subtle source of confusion in upgrade tooling:
 
 ~~~java
 Runtime.Version a = Runtime.Version.parse("17.0.2+8-alpha");
@@ -574,133 +574,133 @@ boolean fullOrder = a.compareTo(b) < 0;           // true
 boolean sameWithoutOpt = a.equalsIgnoreOptional(b); // true
 ~~~
 
-Hai dòng trên là đoạn minh họa trong method. **Cả hai** vẫn có cùng `feature()==17`, `update()==2` và `build()==8`. Sự khác nhau nằm ở **optional build metadata** được đưa vào quy tắc so sánh, không phải một lời hứa rằng bản nào có thêm API, provider hoặc tính năng nghiệp vụ.
+These two lines are an illustrative snippet inside a method. **Both** still share `feature() == 17`, `update() == 2`, and `build() == 8`. The difference lies in **optional build metadata** included in comparison rules, not a promise that one build has extra APIs, providers, or business features.
 
-Lưu ý:
+Notes:
 
-- `compareToIgnoreOptional` chỉ bỏ qua **trường optional**; nó **không** bỏ qua số version, pre-release hay build number.
-- `equalsIgnoreOptional` là phép so tương ứng khi cố ý bỏ qua optional; `equals` vẫn phân biệt hai version đầy đủ.
-- Nếu cần kiểm tra “đã đạt feature release N” thì dùng `feature()` hoặc logic release tối thiểu phù hợp, không kiểm tra bằng substring `"17"`.
-- Nếu cần kiểm tra “đã đủ bản vá bảo mật X” thì kiểm tra chính xác release note và vendor/build advisory, không chỉ sắp xếp version.
-- Nếu cần kiểm tra “đã cài module Y” thì hỏi module/image/loader, không dùng `compareToIgnoreOptional` làm proxy.
+- `compareToIgnoreOptional` ignores only **the optional field**; it does **not** ignore version numbers, pre-release, or build number.
+- `equalsIgnoreOptional` is the matching equality check when intentionally ignoring optional; `equals` still distinguishes the two full versions.
+- To check "reached feature release N," use `feature()` or proper minimum-release logic, not a `"17"` substring check.
+- To check "has security patch X," verify exact release notes and vendor/build advisories rather than merely ordering versions.
+- To check "has module Y installed," query the module/image/loader rather than using `compareToIgnoreOptional` as a proxy.
 
-## 12. Lưu ý khi làm compatibility/fallback
+## 12. Notes on designing compatibility and fallback
 
-Một chiến lược tương thích tốt nên rõ ràng hơn một chuỗi điều kiện `if` dựa trên version:
+A solid compatibility strategy should be clearer than a chain of version-based `if` conditions:
 
-1. **Công bố minimum runtime** trong tài liệu sản phẩm, build pipeline và deployment image.
-2. **Sử dụng `--release` khi build cho runtime cũ** và có CI thực sự chạy trên runtime tối thiểu.
-3. **Xác định API/module nào bắt buộc**, module nào tùy chọn; nếu bắt buộc bị thiếu, fail fast với thông điệp rõ.
-4. **Đưa nhánh optional vào adapter riêng** nếu cần hỗ trợ nhiều JDK; compile baseline của phần chung không được vô tình tham chiếu API mới.
-5. **Kiểm tra một capability cụ thể** bằng cơ chế phù hợp: module, class, method, provider, configuration hoặc hành vi; đừng dùng một check chung để suy ra tất cả.
-6. **Không nuốt mọi exception khi thử capability**. Một số lỗi cấu hình/linking nên được báo như lỗi deployment thay vì âm thầm dùng fallback khác nghĩa.
-7. **Viết contract fallback**: chức năng thay thế có chính xác về ngữ nghĩa không, hay chỉ là suy giảm chấp nhận được? Ví dụ `String.trim()` và `String.isBlank()` không phải hai kiểm tra Unicode whitespace hoàn toàn tương đương.
-8. **Kiểm thử cả hai nhánh** bằng các runtime/configuration cần hỗ trợ, không chỉ máy developer đang chạy JDK mới.
-9. **Theo dõi trạng thái preview/incubator riêng** với chuẩn API ổn định; không mô tả một công nghệ thử nghiệm như tính năng chắc chắn có ở mọi Java mới hơn.
-10. **Theo dõi version và capability riêng trong log**: log phiên bản runtime, vendor, module/flag và điều kiện môi trường giúp điều tra đúng nguyên nhân.
+1. **Declare the minimum runtime** in product docs, build pipelines, and deployment images.
+2. **Use `--release` when building for older runtimes** and ensure CI actually runs on the minimum runtime.
+3. **Identify required vs. optional APIs/modules**; if required ones are missing, fail fast with a clear message.
+4. **Isolate optional branches into separate adapters** if supporting multiple JDKs; the shared baseline compilation must not accidentally reference newer APIs.
+5. **Probe specific capabilities** with the proper mechanism: module, class, method, provider, config, or behavior; do not use one generic check to infer all of them.
+6. **Do not swallow all exceptions when probing capabilities**. Certain config/linking errors should be reported as deployment failures rather than silently triggering a semantically different fallback.
+7. **Specify fallback contracts**: is the fallback semantically exact, or an acceptable degradation? For example, `String.trim()` and `String.isBlank()` do not have identical Unicode whitespace checks.
+8. **Test both branches** across supported runtimes and configurations, not just on a developer laptop running a newer JDK.
+9. **Track preview/incubator status separately** from stable standard APIs; never describe an experimental technology as guaranteed across every newer Java release.
+10. **Log version and capability separately**: logging runtime version, vendor, module/flags, and environment conditions helps pinpoint root causes.
 
-### Những tình huống thiết kế thường gặp
+### Common design questions
 
-| Câu hỏi | Cách ra quyết định phù hợp |
+| Question | Appropriate decision approach |
 | --- | --- |
-| “Chương trình cần tối thiểu Java 17?” | Khai báo runtime requirement và kiểm tra `Runtime.version().feature()` nếu cần fail fast |
-| “Image hiện tại có `java.net.http` không?” | `ModuleFinder.ofSystem().find("java.net.http")`, xét tiếp resolution/access |
-| “Method `String.isBlank` có thể được nhìn thấy?” | Reflection hoặc biên dịch trực tiếp với baseline Java 11+ |
-| “Source Java 10 có gọi được API thêm từ Java 11 không?” | Không được gọi trực tiếp dưới `javac --release 10`; xem negative test |
-| “Một thư viện JDBC có provider được cài không?” | Kiểm tra `ServiceLoader`/driver có thật và thử tạo kết nối trong môi trường test |
-| “Tính năng đang bị tắt bởi quản trị viên?” | Kiểm tra cấu hình/feature flag; runtime version không liên quan |
-| “Hai JDK 21 build nào mới hơn?” | `Runtime.Version.compareTo` theo hợp đồng; cần hiểu pre/build/optional |
-| “JDK 21 có đảm bảo đã vá lỗ hổng cụ thể?” | Không suy ra bằng `feature()==21`; đối chiếu advisory/vendor/build liên quan |
-| “Có thể dùng tất cả API từ các release trước?” | Không mặc định; tra tình trạng API/compatibility và chạy test |
+| "Does the program require at least Java 17?" | Declare runtime requirement and check `Runtime.version().feature()` if failing fast |
+| "Does the current image contain `java.net.http`?" | `ModuleFinder.ofSystem().find("java.net.http")`, then check resolution/access |
+| "Is `String.isBlank` visible?" | Reflection or compile directly with a Java 11+ baseline |
+| "Can Java 10 source directly call an API added in Java 11?" | Not directly under `javac --release 10`; see the negative test |
+| "Is a JDBC library provider installed?" | Check `ServiceLoader`/actual driver and test creating a connection in test env |
+| "Is the feature disabled by an administrator?" | Check config/feature flag; runtime version is irrelevant |
+| "Which of two JDK 21 builds is newer?" | `Runtime.Version.compareTo` per contract; understand pre/build/optional |
+| "Does JDK 21 guarantee a specific CVE is patched?" | Do not infer from `feature() == 21`; consult relevant advisory/vendor/build |
+| "Can all APIs from earlier releases be used?" | Do not assume; verify API status/compatibility and run tests |
 
-## 13. Những ngộ nhận và lỗi phổ biến
+## 13. Common misconceptions and errors
 
-| Ngộ nhận | Vì sao không đúng | Hướng xử lý |
+| Misconception | Why it is incorrect | Remedy |
 | --- | --- | --- |
-| “`feature()==21` nghĩa là runtime có đủ mọi tính năng Java 21 ở mọi cấu hình” | Preview/flags, module image và provider có thể khác | Tra JEP/API, kiểm tra capability và cấu hình |
-| “`compareTo` trả dương nghĩa là tính năng X được hỗ trợ” | So sánh version metadata, không kiểm tra X | Viết capability probe phù hợp |
-| “`10.0.2` lớn hơn `10.0.10` vì so chuỗi ra vậy” | So từ điển không phải so số học | Dùng `Runtime.Version.compareTo` |
-| “`21-ea` tương đương hoàn toàn `21` vì feature bằng nhau” | Pre-release có trạng thái khác final | Xét `pre()` và điều kiện release hỗ trợ |
-| “Build number càng cao thì API càng nhiều” | Build chỉ là thành phần thứ tự release | Kiểm tra API/documentation cụ thể |
-| “`compareToIgnoreOptional` bỏ qua mọi metadata” | Chỉ bỏ qua optional build information | Hiểu rõ pre/build vẫn được so |
-| “`Runtime.Version.major()` vẫn là API nên cứ dùng mãi” | Deprecated từ Java 10 | Dùng `feature()` |
-| “`if(feature >= 11)` sẽ cho source Java 10 gọi `String.isBlank()`” | Compiler kiểm tra symbol trước runtime | `--release 10`, adapter hoặc nâng baseline |
-| “JDK mới luôn có mọi module” | Custom image `jlink` có thể bị lược bớt | Kiểm tra module có trong image/layer |
-| “`ModuleFinder.ofSystem()` có module là mọi class đều dùng được” | Module có thể chưa resolve hoặc không thể access phù hợp | Kiểm tra layer/exports/readability/behavior |
-| “Reflection tìm được method là chắc chắn call thành công” | Quyền truy cập và thực thi còn điều kiện | Thử hành vi và xử lý lỗi chính xác |
-| “`--target 10` đảm bảo không vô tình dùng API Java 11” | `--target` chủ yếu giới hạn bytecode, không thay API signature môi trường | Dùng `--release 10` |
-| “Java mới hơn có nghĩa vá bảo mật X” | Cần advisory, version update và vendor cụ thể | Kiểm chứng bản vá thực |
-| “Java version ordering giống mọi SemVer dependency” | Mỗi hệ thống version có chính sách riêng | Dùng comparator đúng hệ sinh thái |
-| “Nếu feature không dùng được, luôn fallback bằng cách bắt `Throwable`” | Có thể che lỗi nghiêm trọng hoặc tạo sai ngữ nghĩa | Bắt đúng ngoại lệ, báo lỗi deploy hoặc fallback có hợp đồng |
+| "`feature() == 21` means the runtime has every Java 21 feature in all configs" | Preview/flags, module images, and providers can differ | Check JEP/API, probe capability and config |
+| "`compareTo` returning positive means feature X is supported" | Compares version metadata, does not test X | Write an appropriate capability probe |
+| "`10.0.2` is greater than `10.0.10` because string comparison says so" | Lexicographical order is not numeric order | Use `Runtime.Version.compareTo` |
+| "`21-ea` is completely equivalent to `21` because feature matches" | Pre-release has a different status than final | Check `pre()` and supported release conditions |
+| "Higher build number means more APIs" | Build is only a release-ordering component | Check specific API/documentation |
+| "`compareToIgnoreOptional` ignores all metadata" | Ignores only optional build information | Remember pre/build are still compared |
+| "`Runtime.Version.major()` is still an API so keep using it" | Deprecated since Java 10 | Use `feature()` |
+| "`if (feature >= 11)` lets Java 10 source call `String.isBlank()`" | Compiler resolves symbols before runtime | `--release 10`, adapter, or raise baseline |
+| "Newer JDKs always include every module" | Custom `jlink` images can omit modules | Check whether the module is in the image/layer |
+| "`ModuleFinder.ofSystem()` having a module means all its classes work" | Module may be unresolved or inaccessible | Check layer/exports/readability/behavior |
+| "Finding a method via reflection guarantees calling it succeeds" | Access rights and runtime conditions still apply | Exercise behavior and handle errors accurately |
+| "`--target 10` prevents accidentally using Java 11 APIs" | `--target` mainly controls bytecode, not platform API signatures | Use `--release 10` |
+| "Newer Java means CVE X is patched" | Requires specific advisories, update version, and vendor | Verify actual patch |
+| "Java version ordering matches all dependency SemVer" | Each versioning system has its own policy | Use ecosystem-appropriate comparators |
+| "If a feature fails, always fall back by catching `Throwable`" | Can hide serious errors or alter semantics | Catch exact exceptions; report deploy error or use contracted fallback |
 
-## 14. Checklist QA cho chức năng phụ thuộc phiên bản Java
+## 14. QA checklist for Java-version-dependent functionality
 
-Trước khi merge một thay đổi có `Runtime.Version` hoặc `Runtime.version()`, kiểm tra:
+Before merging changes involving `Runtime.Version` or `Runtime.version()`, check:
 
-1. **Mục đích check là gì?** So thứ tự release, kiểm tra minimum JDK hay thực sự phát hiện capability?
-2. **Có đang so `String.compareTo` hoặc parse số version thủ công không?** Nếu có, cân nhắc `Runtime.Version.parse`/`compareTo`.
-3. **Đã xử lý pre-release và build chưa?** `feature()` không thể thay thế đầy đủ so sánh toàn version.
-4. **Có dùng `major/minor/security` deprecated không?** Thay bằng `feature/interim/update` hoặc `patch`.
-5. **API được sử dụng bắt đầu từ Java mấy?** Kiểm tra Javadoc `Since` và JEP.
-6. **CI có chạy `javac --release N` với N là runtime tối thiểu không?** Nếu không, có nguy cơ dùng nhầm API quá mới.
-7. **Mã nguồn có chứa tham chiếu API mới trong nhánh `if` không?** Biên dịch vẫn phải resolve được symbol.
-8. **Runtime image có module cần không?** Đã xét custom image/jlink và module resolution?
-9. **API/module có đủ để coi feature sẵn sàng không?** Có quyền/cấu hình/provider còn thiếu không?
-10. **Đã có test đối với runtime hoặc cấu hình không hỗ trợ tính năng chưa?** Nếu không, fallback khó tin cậy.
-11. **Tính năng có thuộc preview/incubator không?** Nếu có, đã xác định cờ, trạng thái release và giới hạn hiện tại chưa?
-12. **Khả năng cung cấp tính năng có thể thay đổi mà version không đổi không?** Feature flag, provider hoặc môi trường thường làm được điều đó.
-13. **Có phân biệt bản vá bảo mật với feature release không?** Một patch/cve không suy ra từ `feature()`.
-14. **Có ghi log đủ version/build/vendor và kết quả capability probe không?** Cần để chẩn đoán deployment.
-15. **Một phép so phiên bản có đang được dùng ngoài hệ sinh thái Java không?** Không dùng nhầm `Runtime.Version` để so dependency SemVer tùy ý.
+1. **What is the purpose of the check?** Release ordering, minimum JDK check, or actual capability detection?
+2. **Is `String.compareTo` or manual version-number parsing used anywhere?** If so, consider `Runtime.Version.parse`/`compareTo`.
+3. **Are pre-releases and builds handled?** `feature()` cannot fully replace full-version comparison.
+4. **Are deprecated `major/minor/security` methods used?** Replace with `feature/interim/update` or `patch`.
+5. **Which Java version introduced the APIs used?** Check Javadoc `Since` and JEPs.
+6. **Does CI run `javac --release N` where N is the minimum runtime?** Without it, overly new APIs can slip in.
+7. **Does source reference new APIs inside an `if` branch?** Compilation must still resolve symbols.
+8. **Does the runtime image contain required modules?** Have custom `jlink` images and module resolution been considered?
+9. **Is API/module presence enough to treat the feature as ready?** Could permissions, config, or providers still be missing?
+10. **Are there tests for runtimes or configs where the feature is unsupported?** Otherwise fallbacks are untrusted.
+11. **Is the feature preview/incubator?** If so, have flags, release status, and current limits been identified?
+12. **Can feature availability change without changing the Java version?** Feature flags, providers, or environment settings often do this.
+13. **Are security patches distinguished from feature releases?** A patch/CVE cannot be inferred from `feature()`.
+14. **Are version/build/vendor and capability probe results logged adequately?** Needed for deployment diagnostics.
+15. **Is a version comparison being applied outside the Java ecosystem?** Never misuse `Runtime.Version` to compare arbitrary SemVer dependencies.
 
-Với bài test, nên có ít nhất ba mức xác nhận: **thứ tự version đúng**, **môi trường compile đúng**, và **hành vi capability đúng**. Chỉ một bài test unit cho comparator chưa đủ để xác nhận ứng dụng chạy trong một custom runtime image.
+Testing should cover at least three verification levels: **correct version ordering**, **correct compile environment**, and **correct capability behavior**. A unit test for a comparator alone cannot confirm an application works inside a custom runtime image.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. `Runtime.Version.compareTo(...)` trả lời “phiên bản nào được xếp sau” hay “API X có tồn tại”?
-2. Vì sao `String.compareTo("10.0.10")` trên `"10.0.2"` có thể cho kết quả ngược so với cách so version số?
-3. `Runtime.Version.parse("17.0.12+7").feature()` và `update()` lần lượt là bao nhiêu?
-4. `Runtime.Version.major()` có nên được sử dụng trong Java 10+ mới không?
-5. `Runtime.Version.parse("21-ea").feature()==21` có chứng minh đó là bản phát hành ổn định cuối cùng không?
-6. `compareToIgnoreOptional` có bỏ qua cả pre-release và build không?
-7. Vì sao `javac --release 10` không chấp nhận gọi trực tiếp `String.isBlank()` dù code đặt trong `if(feature >= 11)`?
-8. `ModuleFinder.ofSystem()` và `ModuleLayer.boot()` trả lời cùng một câu hỏi không?
-9. Nếu Java feature release là 25 nhưng module cần thiết đã bị loại khỏi runtime image, feature có chắc sử dụng được không?
-10. Nếu method tồn tại qua reflection, vì sao vẫn có thể phát sinh lỗi khi dùng thật?
-11. Có thể chỉ dùng `feature()` để quyết định CVE cụ thể đã được vá không?
-12. Nếu ứng dụng có feature flag đang tắt, version Java mới hơn có tự bật tính năng đó không?
-13. Điều kiện “runtime đủ mới” khác gì với “source compile được cho runtime tối thiểu”?
-14. Khi so bản Java và bản thư viện dùng SemVer khác nhau, có nên dùng chung một comparator không?
+1. Does `Runtime.Version.compareTo(...)` answer "which version orders later" or "does API X exist"?
+2. Why can `String.compareTo("10.0.10")` on `"10.0.2"` produce the opposite of numeric version order?
+3. What are `Runtime.Version.parse("17.0.12+7").feature()` and `update()`, respectively?
+4. Should `Runtime.Version.major()` be used in new Java 10+ code?
+5. Does `Runtime.Version.parse("21-ea").feature() == 21` prove it is the final stable release?
+6. Does `compareToIgnoreOptional` also ignore pre-release and build?
+7. Why does `javac --release 10` reject a direct call to `String.isBlank()` even inside `if (feature >= 11)`?
+8. Do `ModuleFinder.ofSystem()` and `ModuleLayer.boot()` answer the same question?
+9. If the Java feature release is 25 yet a required module was omitted from the runtime image, is the feature guaranteed usable?
+10. If a method is found via reflection, why can calling it at runtime still fail?
+11. Can `feature()` alone determine whether a specific CVE has been patched?
+12. If an application feature flag is turned off, will a newer Java version automatically turn that feature on?
+13. How does "runtime is new enough" differ from "source compiles for the minimum runtime"?
+14. Should one shared comparator compare Java versions and third-party SemVer library versions?
 
-**Đáp án:**
+**Answers:**
 
-1. Trả lời **thứ tự version**, không phát hiện API.
-2. String so ký tự từng vị trí; version cần so thành phần **số**.
+1. It answers **version ordering**, not API detection.
+2. String compares characters position by position; versions must compare **numeric** components.
 3. `feature=17`, `update=12`.
-4. Không; `major()` đã deprecated, dùng `feature()`.
-5. Không; `pre()` vẫn có `ea`, đây là pre-release.
-6. Không; chỉ bỏ qua **optional build information**.
-7. Compiler phải resolve symbol trong tất cả nhánh source; `isBlank()` là API Java 11.
-8. Không; `ofSystem` tìm module trong runtime image, `boot` tìm module đã resolve trong boot layer.
-9. Không.
-10. Có thể thiếu quyền/module resolution, phụ thuộc, cờ, provider hoặc điều kiện runtime khác.
-11. Không; cần advisory và build/vendor cụ thể.
-12. Không.
-13. Một bên là kiểm tra version lúc chạy; bên kia là hợp đồng **API và bytecode target** khi build.
-14. Không tự động; áp quy tắc version của từng hệ thống.
+4. No; `major()` is deprecated; use `feature()`.
+5. No; `pre()` still holds `ea`, indicating a pre-release.
+6. No; it ignores only **optional build information**.
+7. The compiler must resolve symbols across all source branches; `isBlank()` is a Java 11 API.
+8. No; `ofSystem` searches modules in the runtime image, while `boot` searches modules resolved in the boot layer.
+9. No.
+10. Access permissions/module resolution, dependencies, flags, providers, or other runtime conditions may be missing.
+11. No; exact advisories and build/vendor details are needed.
+12. No.
+13. One is a runtime version check; the other is an **API and bytecode target** contract at build time.
+14. Not automatically; apply each system's own version rules.
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Official references still in force
 
 - **Oracle Javadoc — `Runtime.Version` (Java 10), `feature/interim/update/patch`, `compareTo`, `compareToIgnoreOptional`:** https://docs.oracle.com/javase/10/docs/api/java/lang/Runtime.Version.html
-- **Oracle Javadoc — `Runtime.Version` (Java SE 26), hợp đồng version ordering hiện hành:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html
+- **Oracle Javadoc — `Runtime.Version` (Java SE 26), current version-ordering contract:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html
 - **Oracle Javadoc — `Runtime.version()`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.html
 - **OpenJDK — JEP 322, Time-Based Release Versioning:** https://openjdk.org/jeps/322
-- **Oracle `javac` — `--release` và API/bytecode target:** https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html
+- **Oracle `javac` — `--release` and API/bytecode targets:** https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html
 - **Oracle Javadoc — `ModuleFinder.ofSystem`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/module/ModuleFinder.html
 - **Oracle Javadoc — `ModuleLayer.boot()`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ModuleLayer.html
 - **Oracle Javadoc — `Class.forName`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html
-- **Oracle Javadoc — `String.isBlank` (từ Java 11):** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html
+- **Oracle Javadoc — `String.isBlank` (since Java 11):** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html
 - **OpenJDK — JEP 321, HTTP Client (Standard), Java 11:** https://openjdk.org/jeps/321
 - **OpenJDK — JEP 282, jlink: The Java Linker:** https://openjdk.org/jeps/282
 
-**Ghi nhớ:** `Runtime.Version` giúp **đọc và sắp xếp phiên bản Java**; `feature()` là **số hiệu feature release**, không là bằng chứng toàn bộ API hay tính năng đã sẵn sàng. Hãy so version đúng kiểu số, biên dịch theo **runtime tối thiểu** bằng `--release`, và khi một tính năng có thể vắng mặt, kiểm tra **module, class, method, cấu hình và hành vi cần dùng** trong môi trường thật. Một JDK “mới hơn” chỉ là một điều kiện tương thích, không phải lời đảm bảo năng lực tuyệt đối.
+**Remember:** `Runtime.Version` helps **read and order Java versions**; `feature()` is **the feature-release number**, not proof that all APIs or features are ready. Compare versions numerically, compile against the **minimum runtime** with `--release`, and when a capability may be absent, inspect **the module, class, method, configuration, and required behavior** in the real environment. A "newer" JDK is only one compatibility condition, never an absolute guarantee of capability.

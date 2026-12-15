@@ -1,31 +1,31 @@
-# So sánh component primitive với NaN, +0.0 và -0.0
+# Comparing Primitive Components with NaN, +0.0, and -0.0
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record trở thành tính năng chính thức từ Java 16. Một record tự động có `equals(Object)` và `hashCode()` dựa trên các record component. Với component kiểu nguyên thủy, quy tắc so sánh phụ thuộc vào kiểu primitive. Phần lớn kiểu primitive có hành vi dễ dự đoán; riêng `float` và `double` có hai trường hợp đặc biệt thường gây nhầm lẫn: `NaN` và hai dạng số không có dấu.
+Records became a permanent feature in Java 16. A record automatically gets `equals(Object)` and `hashCode()` based on its record components. For primitive-type components, the comparison rule depends on the primitive type. Most primitive types behave predictably; `float` and `double` in particular have two special cases that often cause confusion: `NaN` and the two signed zeros.
 
-Điểm cần nhớ: `equals` mặc định của record so sánh component `float` theo ngữ nghĩa `Float.compare` và component `double` theo ngữ nghĩa `Double.compare`. Vì vậy kết quả không hoàn toàn giống toán tử `==` của primitive.
+Point to remember: a record's default `equals` compares `float` components according to `Float.compare` semantics and `double` components according to `Double.compare` semantics. Therefore, the result is not completely identical to the primitive `==` operator.
 
-## 1. Quy tắc so sánh component primitive
+## 1. Primitive Component Comparison Rules
 
-Record không so sánh component primitive bằng cách gọi `Objects.equals` vì primitive không phải kiểu tham chiếu. Về mặt ngữ nghĩa, phép so sánh tương ứng với phương thức `compare` của wrapper:
+A record does not compare primitive components by calling `Objects.equals` because primitives are not reference types. Semantically, the comparison corresponds to the wrapper class's `compare` method:
 
-| Kiểu component | Phép so sánh tương ứng | Khi nào được xem là bằng nhau? |
+| Component type | Corresponding comparison | When is it considered equal? |
 | --- | --- | --- |
-| `boolean` | `Boolean.compare(a, b)` | Cùng là `true` hoặc cùng là `false`. |
-| `byte` | `Byte.compare(a, b)` | Cùng giá trị byte. |
-| `short` | `Short.compare(a, b)` | Cùng giá trị short. |
-| `char` | `Character.compare(a, b)` | Cùng mã ký tự UTF-16. |
-| `int` | `Integer.compare(a, b)` | Cùng giá trị int. |
-| `long` | `Long.compare(a, b)` | Cùng giá trị long. |
-| `float` | `Float.compare(a, b)` | Cùng giá trị theo quy tắc của Float, bao gồm quy tắc riêng cho NaN và signed zero. |
-| `double` | `Double.compare(a, b)` | Cùng giá trị theo quy tắc của Double, bao gồm quy tắc riêng cho NaN và signed zero. |
+| `boolean` | `Boolean.compare(a, b)` | Both `true` or both `false`. |
+| `byte` | `Byte.compare(a, b)` | Same byte value. |
+| `short` | `Short.compare(a, b)` | Same short value. |
+| `char` | `Character.compare(a, b)` | Same UTF-16 character code. |
+| `int` | `Integer.compare(a, b)` | Same int value. |
+| `long` | `Long.compare(a, b)` | Same long value. |
+| `float` | `Float.compare(a, b)` | Same value under Float rules, including special rules for NaN and signed zero. |
+| `double` | `Double.compare(a, b)` | Same value under Double rules, including special rules for NaN and signed zero. |
 
-Bảng mô tả **kết quả ngữ nghĩa tương đương** với `compare(a, b) == 0`; không có nghĩa compiler bắt buộc phải sinh đúng lời gọi các phương thức wrapper này.
+The table describes **semantic results equivalent** to `compare(a, b) == 0`; it does not mean the compiler is required to emit exact calls to these wrapper methods.
 
-Các kiểu nguyên thủy nguyên, ký tự và boolean thường hoạt động như mong đợi:
+Integral, character, and boolean primitives generally behave as expected:
 
 ```java
 record Coordinates(int x, int y) {}
@@ -36,13 +36,13 @@ System.out.println(new Coordinates(3, 5).equals(new Coordinates(3, 6))); // fals
 System.out.println(new SwitchState(true).equals(new SwitchState(true))); // true
 ```
 
-Khác biệt đáng chú ý tập trung ở `float` và `double`. Để hiểu đúng, cần phân biệt ngữ nghĩa của `Float.compare`/`Double.compare` với phép so sánh số học bằng `==`.
+Notable differences center on `float` and `double`. To understand them properly, one must distinguish `Float.compare`/`Double.compare` semantics from arithmetic comparison via `==`.
 
-## 2. `NaN`: primitive `==` trả về false, record vẫn có thể bằng nhau
+## 2. `NaN`: Primitive `==` Returns False, Records Can Still Be Equal
 
-`NaN` (Not a Number) là giá trị đặc biệt của số dấu phẩy động IEEE 754. Một phép toán không tạo ra số thực hợp lệ, chẳng hạn `0.0 / 0.0`, có thể tạo ra `NaN`.
+`NaN` (Not a Number) is a special IEEE 754 floating-point value. Operations that do not produce a valid real number, such as `0.0 / 0.0`, can produce `NaN`.
 
-Theo phép so sánh số học của Java:
+Under Java's arithmetic comparison:
 
 ```java
 double value = Double.NaN;
@@ -53,7 +53,7 @@ System.out.println(value < 1.0);     // false
 System.out.println(value > 1.0);     // false
 ```
 
-Điều này khác với quy tắc bằng nhau của `Double`. `Double.compare` xem hai giá trị `NaN` là bằng nhau; `Float.compare` cũng làm tương tự. Do đó, record chứa `NaN` có thể bằng một record khác cũng chứa `NaN`:
+This differs from `Double`'s equality rule. `Double.compare` considers two `NaN` values equal; `Float.compare` does the same. Therefore, a record holding `NaN` can equal another record also holding `NaN`:
 
 ```java
 record Measurement(double value) {}
@@ -65,13 +65,13 @@ System.out.println(first.value() == second.value()); // false
 System.out.println(first.equals(second));            // true
 ```
 
-Đây không phải lỗi của record. Phương thức `equals(Object)` phải có tính phản xạ: một đối tượng phải bằng chính nó. Nếu dùng trực tiếp `==` cho component `NaN`, ngay cả phép so sánh một record với chính nó cũng có thể cho kết quả sai với hợp đồng `equals`. Quy tắc của `Float.compare` và `Double.compare` giải quyết điểm này.
+This is not a bug in records. The `equals(Object)` method must be reflexive: an object must equal itself. If `==` were used directly on a `NaN` component, even comparing a record with itself would violate the `equals` contract. The `Float.compare` and `Double.compare` rules resolve this.
 
-### Các cách biểu diễn NaN khác nhau
+### Different Representations of NaN
 
-IEEE 754 cho phép nhiều bit pattern biểu diễn `NaN`. Java cung cấp `floatToRawIntBits` và `doubleToRawLongBits` để quan sát bit pattern thô; các phương thức `floatToIntBits` và `doubleToLongBits` chuẩn hóa các bit pattern NaN về một biểu diễn chuẩn.
+IEEE 754 allows multiple bit patterns representing `NaN`. Java provides `floatToRawIntBits` and `doubleToRawLongBits` to inspect raw bit patterns; `floatToIntBits` and `doubleToLongBits` normalize NaN bit patterns to a canonical representation.
 
-`Float.compare` và `Double.compare` xem các NaN là bằng nhau, kể cả khi bit pattern thô khác nhau:
+`Float.compare` and `Double.compare` treat NaNs as equal, even when their raw bit patterns differ:
 
 ```java
 record DoubleValue(double value) {}
@@ -85,29 +85,29 @@ System.out.println(Double.isNaN(anotherNaN));   // true
 System.out.println(
     Double.doubleToRawLongBits(canonicalNaN)
         == Double.doubleToRawLongBits(anotherNaN)
-); // false: bit pattern thô khác nhau
+); // false: raw bit patterns differ
 
 System.out.println(
     new DoubleValue(canonicalNaN).equals(new DoubleValue(anotherNaN))
-); // true: các NaN được xem là bằng nhau
+); // true: NaNs are considered equal
 ```
 
-Quy tắc tương tự áp dụng cho `float` với `Float.intBitsToFloat` và `Float.floatToRawIntBits`. Trong mã nghiệp vụ, thường chỉ cần `Double.isNaN(value)` hoặc `Float.isNaN(value)` để nhận biết NaN; chỉ kiểm tra bit pattern thô khi làm việc với dữ liệu số mức thấp, định dạng nhị phân hoặc thuật toán cần giữ payload NaN.
+The same rule applies to `float` with `Float.intBitsToFloat` and `Float.floatToRawIntBits`. In business code, `Double.isNaN(value)` or `Float.isNaN(value)` is usually sufficient to detect NaN; only inspect raw bit patterns when working with low-level numeric data, binary formats, or algorithms that need to preserve NaN payloads.
 
-## 3. Signed zero: +0.0 và -0.0 không bằng nhau theo record
+## 3. Signed Zero: +0.0 and -0.0 Are Not Equal in Records
 
-IEEE 754 có hai biểu diễn số không cho cả `float` và `double`:
+IEEE 754 has two zero representations for both `float` and `double`:
 
-- `+0.0`: số không dương.
-- `-0.0`: số không âm.
+- `+0.0`: positive zero.
+- `-0.0`: negative zero.
 
-Toán tử `==` xem chúng là bằng nhau:
+The `==` operator treats them as equal:
 
 ```java
 System.out.println(+0.0 == -0.0); // true
 ```
 
-Nhưng `Double.compare` phân biệt dấu của số không. `Float.compare` cũng vậy. Vì thế hai record có component lần lượt là `+0.0` và `-0.0` **không bằng nhau**:
+However, `Double.compare` distinguishes the sign of zero. `Float.compare` does as well. Thus, two records with components `+0.0` and `-0.0` respectively are **not equal**:
 
 ```java
 record Temperature(double celsius) {}
@@ -121,18 +121,18 @@ System.out.println(Double.compare(+0.0, -0.0));                       // 1
 System.out.println(Double.compare(-0.0, +0.0));                       // -1
 ```
 
-Sự khác biệt này có ý nghĩa thực tế. Hai giá trị zero có thể tạo ra kết quả khác nhau trong phép toán:
+This distinction has practical significance. The two zero values can produce different results in operations:
 
 ```java
 System.out.println(1.0 / +0.0); // Infinity
 System.out.println(1.0 / -0.0); // -Infinity
 ```
 
-Vì dấu của zero có thể ảnh hưởng đến phép toán tiếp theo, việc giữ hai giá trị thành hai trạng thái khác nhau trong `equals` là hợp lý. Nếu bài toán của bạn coi hai số zero là cùng một giá trị, hãy chuẩn hóa dấu trước khi lưu vào record.
+Because the sign of zero can affect subsequent operations, keeping the two values as distinct states in `equals` makes sense. If your domain treats both zeros as the same value, normalize the sign before storing it in the record.
 
-### Nhận biết dấu của zero
+### Detecting the Sign of Zero
 
-Có thể dùng phép chia hoặc kiểm tra bit để phân biệt:
+Division or bit inspection can be used to distinguish them:
 
 ```java
 double positiveZero = +0.0;
@@ -145,13 +145,13 @@ System.out.println(1.0 / positiveZero); // Infinity
 System.out.println(1.0 / negativeZero); // -Infinity
 ```
 
-Với `float`, dùng `Float.floatToRawIntBits`. Không dùng `value == 0.0` để xác định dấu, vì biểu thức đó trả về `true` cho cả `+0.0` lẫn `-0.0`.
+For `float`, use `Float.floatToRawIntBits`. Do not use `value == 0.0` to determine the sign, because that expression returns `true` for both `+0.0` and `-0.0`.
 
-## 4. Bảng so sánh nhanh giữa `==` và `equals` của record
+## 4. Quick Comparison Table Between `==` and Record `equals`
 
-Với component `double`, những trường hợp quan trọng có kết quả như sau:
+For a `double` component, the key cases produce the following results:
 
-| Giá trị bên trái | Giá trị bên phải | Primitive `==` | `Double.compare(a, b) == 0` | Record mặc định bằng nhau? |
+| Left value | Right value | Primitive `==` | `Double.compare(a, b) == 0` | Default record equal? |
 | --- | --- | --- | --- | --- |
 | `2.5` | `2.5` | `true` | `true` | `true` |
 | `2.5` | `3.5` | `false` | `false` | `false` |
@@ -161,18 +161,18 @@ Với component `double`, những trường hợp quan trọng có kết quả n
 | `Double.POSITIVE_INFINITY` | `Double.POSITIVE_INFINITY` | `true` | `true` | `true` |
 | `Double.NEGATIVE_INFINITY` | `Double.POSITIVE_INFINITY` | `false` | `false` | `false` |
 
-`Float.compare` có quy tắc tương tự cho component `float`. Với component kiểu nguyên thủy khác `float` và `double`, phép so sánh bằng nhau không có các trường hợp NaN hoặc signed zero.
+`Float.compare` has analogous rules for `float` components. For primitive-type components other than `float` and `double`, equality comparison has no NaN or signed-zero edge cases.
 
-## 5. Hệ quả với `hashCode` và collection
+## 5. Consequences for `hashCode` and Collections
 
-`equals` và `hashCode` phải nhất quán: nếu hai record bằng nhau thì mã băm của chúng phải bằng nhau. `Float` và `Double` cũng thiết kế `equals`/`hashCode` theo cùng cách xử lý NaN và signed zero:
+`equals` and `hashCode` must be consistent: if two records are equal, their hash codes must be equal. `Float` and `Double` also design `equals`/`hashCode` around the same handling of NaN and signed zero:
 
-- Các NaN được xem là bằng nhau và có cùng hash code của wrapper tương ứng.
-- `+0.0` và `-0.0` không bằng nhau và `Double.hashCode`/`Float.hashCode` phân biệt hai dạng zero.
+- NaNs are considered equal and share the same hash code of the corresponding wrapper.
+- `+0.0` and `-0.0` are not equal, and `Double.hashCode`/`Float.hashCode` distinguish the two forms of zero.
 
-Record tự sinh `hashCode` phù hợp với hợp đồng `equals`. Không dựa vào một giá trị hash cụ thể hoặc công thức kết hợp component: đặc tả không cố định thuật toán hash của record. Mã băm trùng nhau cũng không đồng nghĩa hai record bằng nhau.
+A record automatically generates `hashCode` consistent with its `equals` contract. Do not rely on a specific hash value or component-combining formula: the specification does not fix the record hashing algorithm. Matching hash codes also do not imply two records are equal.
 
-Ví dụ sau cho thấy `HashSet` giữ riêng hai dạng zero nhưng chỉ giữ một phần tử đại diện cho các NaN bằng nhau:
+The following example shows `HashSet` keeping the two forms of zero separate while retaining only one representative element for equal NaNs:
 
 ```java
 import java.util.HashSet;
@@ -189,19 +189,19 @@ readings.add(new Reading(-0.0));
 System.out.println(readings.size()); // 3
 ```
 
-Kết quả là ba phần tử: một record NaN, một record positive zero và một record negative zero. `HashSet` dùng `hashCode` để tìm nhóm ứng viên, sau đó dùng `equals` để xác định phần tử trùng; vì vậy không nên suy luận tính bằng nhau chỉ từ việc hai mã băm giống nhau.
+The result is three elements: one NaN record, one positive-zero record, and one negative-zero record. `HashSet` uses `hashCode` to locate candidate buckets, then uses `equals` to determine duplicates; thus equality should never be inferred solely from matching hash codes.
 
-## 6. Chuẩn hóa nếu nghiệp vụ muốn coi hai dạng zero là một
+## 6. Normalization If the Domain Treats Both Zeros as One
 
-Không phải ứng dụng nào cũng cần phân biệt `+0.0` và `-0.0`. Ví dụ, một hệ thống thống kê chỉ quan tâm giá trị nhiệt độ hiển thị có thể muốn hai dạng zero tương đương.
+Not every application needs to distinguish `+0.0` and `-0.0`. For example, a statistics system that only cares about displayed temperature values may want both forms of zero to be equivalent.
 
-Có thể chuẩn hóa ngay trong compact constructor:
+You can normalize directly in the compact constructor:
 
 ```java
 record NormalizedMeasurement(double value) {
     NormalizedMeasurement {
         if (value == 0.0) {
-            value = 0.0; // Gán lại positive zero cho cả +0.0 và -0.0
+            value = 0.0; // Reassigns positive zero for both +0.0 and -0.0
         }
     }
 }
@@ -212,9 +212,9 @@ System.out.println(
 ); // true
 ```
 
-Điều kiện `value == 0.0` đúng với cả hai dạng zero. Phép gán `value = 0.0` lưu một positive zero thống nhất. `NaN` không bị thay đổi bởi điều kiện này vì mọi phép so sánh bằng NaN với zero đều trả về `false`.
+The condition `value == 0.0` is true for both forms of zero. The assignment `value = 0.0` stores a uniform positive zero. `NaN` is unaffected by this condition because any equality comparison between NaN and zero returns `false`.
 
-Nếu muốn từ chối NaN hoặc vô cực thay vì lưu chúng, có thể kiểm tra bằng API hiện hành:
+If you want to reject NaN or infinity instead of storing them, you can validate using current standard APIs:
 
 ```java
 record FiniteMeasurement(double value) {
@@ -229,13 +229,13 @@ record FiniteMeasurement(double value) {
 }
 ```
 
-`Double.isFinite` có từ Java 8 và vẫn được hỗ trợ trong Java hiện đại. Điều kiện này từ chối cả NaN và hai dạng vô cực; việc chuẩn hóa zero tiếp tục bảo đảm chỉ còn một biểu diễn zero.
+`Double.isFinite` has existed since Java 8 and remains supported in modern Java. This condition rejects both NaN and both infinities; zero normalization further ensures only one zero representation remains.
 
-Chính sách chuẩn hóa phải theo yêu cầu miền nghiệp vụ. Không nên loại bỏ NaN, vô cực hoặc dấu của zero một cách tùy tiện trong hệ thống khoa học, tài chính, đo lường hoặc tính toán số học nơi các trạng thái này mang ý nghĩa.
+The normalization policy must follow domain requirements. Do not arbitrarily strip NaN, infinity, or the sign of zero in scientific, financial, measurement, or numerical-computing systems where these states carry meaning.
 
-## 7. Ví dụ hoàn chỉnh chạy từ Java 16
+## 7. Complete Example Runnable from Java 16
 
-Đoạn chương trình dưới đây gom các trường hợp quan trọng vào một ví dụ. Lưu thành `RecordPrimitiveEquality.java`, biên dịch bằng `javac RecordPrimitiveEquality.java` và chạy bằng `java RecordPrimitiveEquality`.
+The program below gathers the key cases into a single example. Save as `RecordPrimitiveEquality.java`, compile with `javac RecordPrimitiveEquality.java`, and run with `java RecordPrimitiveEquality`.
 
 ```java
 import java.util.HashSet;
@@ -261,7 +261,7 @@ public class RecordPrimitiveEquality {
         System.out.println(+0.0 == -0.0);                // true
         System.out.println(plusZero.equals(minusZero)); // false
 
-        // Float có cùng quy tắc đặc biệt.
+        // Float shares the same special rules.
         FloatValue floatNaN1 = new FloatValue(Float.NaN);
         FloatValue floatNaN2 = new FloatValue(
             Float.intBitsToFloat(0x7fc0_0001)
@@ -271,7 +271,7 @@ public class RecordPrimitiveEquality {
         System.out.println(floatNaN1.equals(floatNaN2));       // true
         System.out.println(floatPlusZero.equals(floatMinusZero)); // false
 
-        // Primitive nguyên vẫn so sánh theo giá trị thông thường.
+        // Integral primitives still compare by ordinary value.
         System.out.println(new Count(10).equals(new Count(10))); // true
 
         Set<DoubleValue> values = new HashSet<>();
@@ -284,34 +284,34 @@ public class RecordPrimitiveEquality {
 }
 ```
 
-Đây là các hành vi được đặc tả và ổn định từ Java 16, không phải tính năng preview hay API thử nghiệm.
+These behaviors are specified and stable since Java 16, not preview features or experimental APIs.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| `new Measurement(Double.NaN).equals(new Measurement(Double.NaN))` là `false` vì NaN không bằng chính nó. | **Sai** | `Double.compare` xem hai NaN là bằng nhau. |
-| Hai record chứa `+0.0` và `-0.0` mặc định bằng nhau vì `+0.0 == -0.0`. | **Sai** | `Double.compare` phân biệt signed zero. |
-| Hai NaN có raw bit pattern khác nhau luôn tạo ra hai record khác nhau. | **Sai** | Các NaN được xem là bằng nhau theo quy tắc compare của wrapper. |
-| Record chứa `int` bằng nhau nếu hai giá trị int bằng nhau. | **Đúng** | Kiểu nguyên không có trường hợp đặc biệt như NaN. |
-| `HashSet` luôn gộp hai record có cùng hash code. | **Sai** | Collection còn kiểm tra `equals`; hash collision vẫn có thể chứa hai phần tử khác nhau. |
-| Có thể dùng `value == 0.0` để phân biệt positive zero và negative zero. | **Sai** | Cả hai đều so sánh bằng zero; cần dùng phép kiểm tra khác. |
+| `new Measurement(Double.NaN).equals(new Measurement(Double.NaN))` is `false` because NaN does not equal itself. | **False** | `Double.compare` treats two NaNs as equal. |
+| Two records holding `+0.0` and `-0.0` are equal by default because `+0.0 == -0.0`. | **False** | `Double.compare` distinguishes signed zeros. |
+| Two NaNs with different raw bit patterns always produce two unequal records. | **False** | NaNs are considered equal under the wrapper's compare rules. |
+| Records holding `int` are equal if their int values are equal. | **True** | Integral types have no special cases like NaN. |
+| `HashSet` always merges two records that share the same hash code. | **False** | The collection also checks `equals`; hash collisions can still hold distinct elements. |
+| You can use `value == 0.0` to tell positive zero apart from negative zero. | **False** | Both compare equal to zero; a different check is needed. |
 
-## 9. Checklist khi thiết kế record chứa số thực
+## 9. Checklist When Designing Records Holding Floating-Point Numbers
 
-1. Xác định NaN có phải trạng thái hợp lệ của dữ liệu hay cần từ chối.
-2. Xác định nghiệp vụ có cần phân biệt `+0.0` và `-0.0` không.
-3. Dùng `Double.isNaN`/`Float.isNaN` để kiểm tra NaN; dùng `Double.isFinite`/`Float.isFinite` nếu chỉ chấp nhận số hữu hạn.
-4. Nếu muốn chuẩn hóa zero, thực hiện trong constructor để mọi instance lưu cùng một dạng.
-5. Dùng `equals` của record làm quy tắc bình đẳng giá trị; không thay thế nó bằng phép so sánh `==` trong mã kiểm tra.
-6. Khi record làm khóa `Map` hoặc phần tử `Set`, giữ các component ổn định sau khi tạo đối tượng.
+1. Determine whether NaN is a valid data state or should be rejected.
+2. Determine whether the business logic needs to distinguish `+0.0` and `-0.0`.
+3. Use `Double.isNaN`/`Float.isNaN` to test for NaN; use `Double.isFinite`/`Float.isFinite` if only finite numbers are accepted.
+4. If zero normalization is desired, perform it in the constructor so every instance stores the same form.
+5. Use the record's `equals` as the value equality rule; do not replace it with `==` comparisons in verification code.
+6. When a record serves as a `Map` key or `Set` element, keep its components stable after object creation.
 
-**Ghi nhớ:** Với component `float` và `double`, `equals` mặc định của record theo ngữ nghĩa `Float.compare`/`Double.compare`: các NaN được xem là bằng nhau, còn `+0.0` và `-0.0` được xem là khác nhau. Đây là điểm khác biệt quan trọng so với toán tử `==` của primitive và vẫn áp dụng trong Java hiện đại.
+**Key Takeaway:** For `float` and `double` components, a record's default `equals` follows `Float.compare`/`Double.compare` semantics: NaNs are considered equal, whereas `+0.0` and `-0.0` are considered different. This is an important distinction from the primitive `==` operator and continues to apply in modern Java.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 25 API — `java.lang.Record`, hợp đồng `equals` và `hashCode`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html).
-- [Java SE 25 API — `java.lang.Double.compare` và `doubleToLongBits`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html).
-- [Java SE 25 API — `java.lang.Float.compare` và `floatToIntBits`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Float.html).
+- [Java SE 25 API — `java.lang.Record`, `equals` and `hashCode` contracts](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html).
+- [Java SE 25 API — `java.lang.Double.compare` and `doubleToLongBits`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html).
+- [Java SE 25 API — `java.lang.Float.compare` and `floatToIntBits`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Float.html).
 - [Java Language Specification, §8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

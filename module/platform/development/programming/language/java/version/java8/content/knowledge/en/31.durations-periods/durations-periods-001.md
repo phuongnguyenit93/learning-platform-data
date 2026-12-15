@@ -1,8 +1,8 @@
-# Duration và khoảng theo giây, nanosecond trong Java
+# Duration and Seconds/Nanosecond Intervals in Java
 
-## 1. Bản chất của `Duration`: khoảng có độ dài theo thời gian thực
+## 1. Nature of `Duration`: An Interval with Real-Time Length
 
-`java.time.Duration` biểu diễn **một lượng thời gian có dấu** bằng hai thành phần **giây** và **nano giây**. Đây là API thuộc Java 8, vẫn được sử dụng và được duy trì trên JDK hiện đại. Những câu như “API timeout sau 2 giây”, “tác vụ chạy 125 mili giây”, “hai giao dịch cách nhau 1,5 giây” đều phù hợp để biểu diễn bằng `Duration`.
+`java.time.Duration` represents **a signed amount of time** using two components: **seconds** and **nanoseconds**. This API belongs to Java 8, is still in use, and remains maintained on modern JDKs. Phrases like "the API times out after 2 seconds", "the task runs for 125 milliseconds", and "two transactions are 1.5 seconds apart" are all suitable for representation with `Duration`.
 
 ```java
 Duration timeout = Duration.ofSeconds(2);
@@ -11,27 +11,27 @@ Duration oneNano = Duration.ofNanos(1);
 Duration oneAndQuarter = Duration.ofSeconds(1, 250_000_000);
 ```
 
-Đây là snippet trong method, cần `import java.time.Duration;`. Bốn duration có độ dài lần lượt `2 s`, `350 ms`, `1 ns` và `1,25 s`. Không cần dùng các phép toán trên ngày giờ lịch chỉ để lưu một khoảng thời gian.
+This is a snippet inside a method, requiring `import java.time.Duration;`. The four durations have lengths of `2 s`, `350 ms`, `1 ns`, and `1.25 s`, respectively. There is no need to use calendar date-time arithmetic just to store an amount of time.
 
-**Điều quan trọng:** `Duration` không phải một thời điểm, không phải múi giờ, không mang ngày bắt đầu và không tự biết tháng nào có bao nhiêu ngày. Nó lưu độ dài. Khi cần xác định “từ lúc nào đến lúc nào”, bạn cần các mốc `Instant`/`ZonedDateTime` hoặc dữ liệu ngày-giờ phù hợp.
+**Important:** `Duration` is not a point in time, is not a time zone, does not carry a start date, and does not inherently know how many days a month has. It stores a length. When you need to determine "from when to when", you need `Instant`/`ZonedDateTime` points in time or appropriate date-time data.
 
-### 1.1. Bảng phân biệt các kiểu
+### 1.1. Type Distinction Table
 
-| Câu hỏi | Kiểu phù hợp | Giải thích |
+| Question | Appropriate Type | Explanation |
 | --- | --- | --- |
-| “Mất bao lâu, tới nano giây?” | `Duration` | Độ dài thực theo giây và nano giây |
-| “Sự kiện xảy ra lúc nào?” | `Instant` | Một điểm xác định trên timeline |
-| “Ba tháng nữa theo lịch?” | `Period` hoặc `plusMonths` trên kiểu lịch | Tháng có số ngày biến thiên |
-| “Cuộc hẹn là ngày nào?” | `LocalDate` | Một ngày lịch, không có giờ |
-| “Giờ hẹn tại Paris?” | `ZonedDateTime` | Có vùng giờ và quy tắc DST |
-| “Tác vụ dùng bao nhiêu thời gian CPU/wall-time?” | Đồng hồ đo và benchmark thích hợp | Lấy chênh lệch đo được, có thể biểu diễn dưới dạng Duration |
-| “Chờ tối đa 750 ms?” | `Duration.ofMillis(750)` | Một độ dài timeout, không phải timestamp |
+| "How long did it take, down to nanoseconds?" | `Duration` | Real-time length in seconds and nanoseconds |
+| "When did the event occur?" | `Instant` | A specific point on the timeline |
+| "Three calendar months from now?" | `Period` or `plusMonths` on a calendar type | Months have a variable number of days |
+| "What date is the appointment?" | `LocalDate` | A calendar date, without time of day |
+| "What time is the appointment in Paris?" | `ZonedDateTime` | Has a time-zone region and DST rules |
+| "How much CPU/wall-time did the task use?" | Appropriate timers and benchmarks | Take the measured difference, which can be represented as a Duration |
+| "Wait at most 750 ms?" | `Duration.ofMillis(750)` | A timeout length, not a timestamp |
 
-Không dùng `Duration.ofDays(30)` để thay thế mặc định cho `Period.ofMonths(1)`. Một tháng có 28–31 ngày, không phải 30×24 giờ theo mọi lịch nghiệp vụ.
+Do not use `Duration.ofDays(30)` as a default replacement for `Period.ofMonths(1)`. A month has 28–31 days, not 30×24 hours across every business calendar.
 
-### 1.2. Duration có hướng: dương, bằng 0 hoặc âm
+### 1.2. Duration Is Directed: Positive, Zero, or Negative
 
-`Duration.between(start, end)` cho khoảng theo chiều **từ start tới end**. Nếu end ở sau start thì kết quả dương, nếu end ở trước start thì âm. `Duration.ZERO` biểu diễn thời lượng bằng 0. Dấu âm hữu ích khi đánh giá deadline đã qua hạn hoặc kiểm tra thứ tự sự kiện; không tự gọi `abs()` trước khi hiểu ngữ nghĩa.
+`Duration.between(start, end)` gives the interval in the direction **from start to end**. If `end` is after `start`, the result is positive; if `end` is before `start`, it is negative. `Duration.ZERO` represents a zero-length duration. Negative signs are useful when evaluating overdue deadlines or checking event ordering; do not blindly call `abs()` before understanding the semantics.
 
 ```text
 Instant s ------------------------> Instant e
@@ -40,25 +40,25 @@ Instant s ------------------------> Instant e
 Instant e <------------------------ Instant s
           Duration.between(s,e) < 0
 
-Cùng mốc: Duration.ZERO
+Same point in time: Duration.ZERO
 ```
 
-## 2. Biểu diễn nội bộ: `long seconds` và `int nanos`
+## 2. Internal Representation: `long seconds` and `int nanos`
 
-`Duration` không lưu một số `double` kiểu “1,234 giây”. Nó lưu hai phần:
+`Duration` does not store a `double` like "1.234 seconds". It stores two parts:
 
-1. `getSeconds()` trả thành phần **giây nguyên** kiểu `long`.
-2. `getNano()` trả phần điều chỉnh **nano giây trong giây**, kiểu `int`, luôn trong khoảng từ `0` đến `999_999_999`.
+1. `getSeconds()` returns the **whole seconds** component as a `long`.
+2. `getNano()` returns the **nanosecond-of-second** adjustment as an `int`, always in the range `0` to `999_999_999`.
 
-Toàn bộ độ dài bằng:
+The total length equals:
 
 ```text
 total = seconds × 1_000_000_000 nanoseconds + nanos
 ```
 
-Đây là một đẳng thức toán học. Nếu tính bằng phép nhân `long` trong Java với thời lượng rất lớn thì kết quả có thể **tràn**, dù đối tượng `Duration` vẫn hợp lệ. Vì vậy mới có sự khác biệt giữa việc giữ cặp `seconds+nanos` và gọi `toNanos()` để cố ép tổng vào một số `long`.
+This is a mathematical identity. If you compute this using `long` multiplication in Java for very large durations, the result can **overflow**, even though the `Duration` object itself remains valid. That is why there is a distinction between keeping the `seconds+nanos` pair and calling `toNanos()` to force the total into a single `long`.
 
-### 2.1. Ví dụ có phần lẻ nano
+### 2.1. Example with Fractional Nanoseconds
 
 ```java
 Duration d = Duration.ofSeconds(90, 123_456_789);
@@ -70,22 +70,22 @@ long milliseconds = d.toMillis(); // 90123
 long nanoseconds = d.toNanos();   // 90123456789
 ```
 
-`90,123456789 giây` là một thời lượng có phần lẻ tới nano giây. `toMillis()` bỏ phần nhỏ hơn một mili giây, nên `90123` mili giây **không chứa đủ** thông tin để khôi phục chính xác `123456789` nano phần lẻ.
+`90.123456789 seconds` is a duration with fractional precision down to nanoseconds. `toMillis()` discards the portion smaller than one millisecond, so `90123` milliseconds **does not contain enough** information to restore the exact `123456789` fractional nanoseconds.
 
-Các quy đổi cần ghi nhớ:
+Conversions to remember:
 
-| Đơn vị | Nano giây tương đương |
+| Unit | Equivalent Nanoseconds |
 | --- | ---: |
-| 1 giây | `1_000_000_000` ns |
-| 1 mili giây (ms) | `1_000_000` ns |
-| 1 micro giây (µs) | `1_000` ns |
-| 1 nano giây (ns) | `1` ns |
+| 1 second | `1_000_000_000` ns |
+| 1 millisecond (ms) | `1_000_000` ns |
+| 1 microsecond (µs) | `1_000` ns |
+| 1 nanosecond (ns) | `1` ns |
 
-**`getNano()` không phải tổng nano giây.** Nếu duration dài hơn một giây, tổng ns là phần giây cộng phần lẻ. Nếu không thể chắc chắn tổng ns nằm trong giới hạn `long`, hãy làm việc trực tiếp với hai phần hoặc kiểu số chính xác lớn hơn.
+**`getNano()` is not the total nanoseconds.** If the duration is longer than one second, the total ns is the seconds part plus the fractional part. If you cannot be certain the total ns fits within `long` limits, work directly with the two components or a larger precision numeric type.
 
-### 2.2. Chuẩn hóa khi nano adjustment lớn hơn một giây
+### 2.2. Normalization When Nano Adjustment Exceeds One Second
 
-Factory `ofSeconds(long seconds, long nanoAdjustment)` cho phép nano adjustment vượt `999999999`; API tự đưa phần nguyên sang giây:
+The factory `ofSeconds(long seconds, long nanoAdjustment)` allows `nanoAdjustment` to exceed `999999999`; the API automatically carries the whole-second portion into seconds:
 
 ```java
 Duration d = Duration.ofSeconds(1, 1_500_000_000L);
@@ -95,11 +95,11 @@ d.getNano();    // 500000000
 d.toString();   // PT2.5S
 ```
 
-Số 1,5 tỉ nano giây chính là 1,5 giây; cộng với 1 giây đầu tiên thành **2,5 giây**. Việc chuẩn hóa diễn ra tự động, nhưng nếu kết quả vượt dải `long seconds` thì API vẫn có thể ném `ArithmeticException`.
+1.5 billion nanoseconds is 1.5 seconds; added to the initial 1 second, this becomes **2.5 seconds**. Normalization happens automatically, though if the result exceeds the `long seconds` range, the API can still throw `ArithmeticException`.
 
-## 3. Khoảng âm: vì sao `-1 ns` có `getSeconds() == -1`?
+## 3. Negative Intervals: Why Does `-1 ns` Have `getSeconds() == -1`?
 
-Đây là bẫy phổ biến nhất khi học `Duration`. Phần `nanos` của đối tượng luôn **không âm**, kể cả khi độ dài toàn bộ là số âm:
+This is the most common pitfall when learning `Duration`. The `nanos` part of the object is always **non-negative**, even when the overall length is negative:
 
 ```java
 Duration negative = Duration.ofNanos(-1);
@@ -109,13 +109,13 @@ negative.getNano();    // 999999999
 negative.toNanos();    // -1
 ```
 
-Phép tính:
+The arithmetic:
 
 ```text
-(-1) × 1_000_000_000 + 999_999_999 = -1 nano giây
+(-1) × 1_000_000_000 + 999_999_999 = -1 nanosecond
 ```
 
-`getSeconds()` là thành phần **được chuẩn hóa**, không phải số giây sau phép cắt về 0 trong mọi trường hợp. Tương tự:
+`getSeconds()` is the **normalized** component, not the number of seconds truncated toward zero in all cases. Similarly:
 
 ```java
 Duration minusOneMilli = Duration.ofMillis(-1);
@@ -126,15 +126,15 @@ minusOneMilli.toMillis();   // -1
 minusOneMilli.toString();   // PT-0.001S
 ```
 
-Không dùng `getNano() < 0` để kiểm tra khoảng âm, vì biểu thức đó không bao giờ đúng. Dùng `isNegative()` hoặc `compareTo(Duration.ZERO) < 0`.
+Do not use `getNano() < 0` to check for a negative interval, because that expression is never true. Use `isNegative()` or `compareTo(Duration.ZERO) < 0`.
 
-### 3.1. Phân biệt thành phần và tổng số giây cắt về 0
+### 3.1. Distinguishing the Component from Total Seconds Truncated Toward Zero
 
-Trên Java 9+, `Duration.toSeconds()` trả tổng số giây nguyên của độ dài, theo quy tắc cắt phần lẻ. Nhưng `getSeconds()` truy cập thành phần giây của biểu diễn chuẩn hóa. Khi duration bằng `-0,001 s` thì `getSeconds()==-1`, còn phép đổi tổng độ dài về giây nguyên theo hướng cắt về 0 cho `0`.
+In Java 9+, `Duration.toSeconds()` returns the total whole seconds of the length, truncated toward zero. By contrast, `getSeconds()` accesses the seconds component of the normalized representation. When the duration is `-0.001 s`, `getSeconds() == -1`, whereas converting the total length to whole seconds truncated toward zero yields `0`.
 
-**Tương thích Java 8:** `toSeconds()` không có trong API gốc Java 8. Đừng dùng nó trong source được biên dịch với `javac --release 8`. Nếu chỉ cần kiểm tra âm/dương hay so sánh duration, dùng `isNegative()`/`compareTo()` thay vì tự suy diễn từ các thành phần.
+**Java 8 compatibility:** `toSeconds()` does not exist in the original Java 8 API. Do not use it in source compiled with `javac --release 8`. If you only need to check sign or compare durations, use `isNegative()`/`compareTo()` instead of inferring from individual components.
 
-### 3.2. So sánh khoảng âm, 0 và dương
+### 3.2. Comparing Negative, Zero, and Positive Intervals
 
 ```java
 Duration a = Duration.ofNanos(-1);
@@ -147,51 +147,51 @@ boolean inOrder = a.compareTo(b) < 0
     && b.compareTo(c) < 0;                 // true
 ```
 
-`Duration` triển khai `Comparable<Duration>`; kết quả `compareTo` dựa trên **toàn bộ độ dài**, không phải so chuỗi ISO hay so riêng `getNano`.
+`Duration` implements `Comparable<Duration>`; `compareTo` bases its result on the **total length**, not on comparing ISO strings or comparing `getNano` alone.
 
-## 4. Các cách tạo `Duration` từ đơn vị thời gian
+## 4. Ways to Create `Duration` from Time Units
 
-| Factory | Ý nghĩa | Ví dụ |
+| Factory | Meaning | Example |
 | --- | --- | --- |
-| `ofNanos(n)` | n nano giây | `Duration.ofNanos(800)` |
-| `ofMillis(m)` | m mili giây | `Duration.ofMillis(250)` |
-| `ofSeconds(s)` | s giây | `Duration.ofSeconds(5)` |
-| `ofSeconds(s,n)` | s giây cộng n nano | `Duration.ofSeconds(1,250000000)` |
-| `ofMinutes(m)` | m phút, mỗi phút 60 giây | `Duration.ofMinutes(2)` |
-| `ofHours(h)` | h giờ, mỗi giờ 3600 giây | `Duration.ofHours(3)` |
-| `ofDays(d)` | d ngày **cố định 24 giờ** | `Duration.ofDays(1)` |
-| `of(amount, unit)` | Lượng theo đơn vị được hỗ trợ | `Duration.of(5, ChronoUnit.SECONDS)` |
-| `Duration.ZERO` | Độ dài đúng bằng 0 | `Duration.ZERO` |
+| `ofNanos(n)` | n nanoseconds | `Duration.ofNanos(800)` |
+| `ofMillis(m)` | m milliseconds | `Duration.ofMillis(250)` |
+| `ofSeconds(s)` | s seconds | `Duration.ofSeconds(5)` |
+| `ofSeconds(s,n)` | s seconds plus n nanos | `Duration.ofSeconds(1,250000000)` |
+| `ofMinutes(m)` | m minutes, 60 seconds each | `Duration.ofMinutes(2)` |
+| `ofHours(h)` | h hours, 3600 seconds each | `Duration.ofHours(3)` |
+| `ofDays(d)` | d **standard 24-hour** days | `Duration.ofDays(1)` |
+| `of(amount, unit)` | Amount in a supported unit | `Duration.of(5, ChronoUnit.SECONDS)` |
+| `Duration.ZERO` | Exact length of 0 | `Duration.ZERO` |
 
-`Duration.ofDays(1).equals(Duration.ofHours(24))` trả `true`, vì cả hai đều biểu diễn **86400 giây**. Nhưng điều này không khẳng định mọi ngày trong một múi giờ đều dài 24 giờ thực tế.
+`Duration.ofDays(1).equals(Duration.ofHours(24))` returns `true`, because both represent **86400 seconds**. However, this does not assert that every day in a time zone is actually 24 hours long in real time.
 
-### 4.1. `of(amount, unit)` và các đơn vị ước lượng
+### 4.1. `of(amount, unit)` and Estimated Units
 
-`Duration.of(long, TemporalUnit)` chỉ hỗ trợ những đơn vị có độ dài chính xác (và `ChronoUnit.DAYS` được xử lý như 24 giờ). Với `ChronoUnit.MONTHS` hoặc `YEARS` có độ dài theo lịch, `Duration.of(1, ChronoUnit.MONTHS)` không phải cách hợp lệ để mô tả một tháng:
+`Duration.of(long, TemporalUnit)` only supports units with an exact length (plus `ChronoUnit.DAYS`, which is treated as 24 hours). For calendar-length units such as `ChronoUnit.MONTHS` or `YEARS`, `Duration.of(1, ChronoUnit.MONTHS)` is not a valid way to describe a month:
 
 ```java
 Duration fiveSeconds =
     Duration.of(5, ChronoUnit.SECONDS);
 
-// Không dùng: số ngày trong tháng biến thiên.
+// Do not use: the number of days in a month varies.
 // Duration oneMonth = Duration.of(1, ChronoUnit.MONTHS);
 ```
 
-Mã là snippet cần import `Duration` và `ChronoUnit`. Nếu yêu cầu là “gia hạn một tháng”, dùng `Period.ofMonths(1)` hoặc `plusMonths(1)` trên kiểu ngày/giờ phù hợp.
+This code is a snippet requiring imports for `Duration` and `ChronoUnit`. If the requirement is "extend by one month", use `Period.ofMonths(1)` or `plusMonths(1)` on the appropriate date/time type.
 
-### 4.2. Độ chính xác nano là khả năng biểu diễn, không phải chứng nhận đồng hồ
+### 4.2. Nanosecond Precision Is Representational Capability, Not Clock Certification
 
-`Duration.ofNanos(1)` hoàn toàn hợp lệ, nhưng đồng hồ hệ điều hành, thiết bị hay timestamp của database có thể chỉ chính xác ở mức mili hoặc micro giây. API lưu được một nano giây **không tạo ra** phép đo vật lý có độ chính xác một nano giây. Khi yêu cầu chất lượng dữ liệu, ghi nhận cả nguồn đo và độ phân giải thực.
+`Duration.ofNanos(1)` is completely valid, but OS clocks, hardware, or database timestamps may only be accurate to milliseconds or microseconds. The fact that the API can store one nanosecond **does not produce** a physical measurement with one-nanosecond accuracy. When data quality is required, record both the measurement source and actual resolution.
 
-## 5. `Duration.parse` và `toString` theo dạng ISO-8601
+## 5. `Duration.parse` and `toString` in ISO-8601 Format
 
-Cách viết thời lượng theo ISO có cấu trúc `PnDTnHnMn.nS`:
+The ISO duration format has the structure `PnDTnHnMn.nS`:
 
-- `P` bắt đầu biểu diễn thời lượng.
-- `D` biểu diễn số ngày **chuẩn 24 giờ** trong một `Duration`.
-- `T` mở đầu phần **giờ, phút, giây**.
-- `H` là giờ, `M` sau `T` là phút, `S` là giây.
-- Phần giây thập phân có thể mang tối đa 9 chữ số cho độ chính xác nano giây.
+- `P` begins the duration representation.
+- `D` represents the number of **standard 24-hour** days in a `Duration`.
+- `T` introduces the **hours, minutes, seconds** section.
+- `H` is hours, `M` after `T` is minutes, `S` is seconds.
+- Fractional seconds can carry up to 9 digits for nanosecond precision.
 
 ```java
 Duration a = Duration.parse("PT1H30M");
@@ -203,7 +203,7 @@ b.toString(); // PT0.000000001S
 c.toString(); // PT26H
 ```
 
-`P1DT2H` biểu diễn đúng **26 giờ**, và `Duration.toString()` có thể chuẩn hóa thành `PT26H`. **Hai chuỗi khác nhau có thể chứa cùng một giá trị Duration**; hãy so sánh bằng `equals`, không so nguyên chuỗi người dùng nhập.
+`P1DT2H` represents exactly **26 hours**, and `Duration.toString()` may normalize it to `PT26H`. **Two different strings can represent the same Duration value**; compare with `equals`, not by comparing the raw user-input strings.
 
 ```java
 Duration fromInput = Duration.parse("P1DT2H");
@@ -212,15 +212,15 @@ Duration fromOutput = Duration.parse(fromInput.toString());
 boolean same = fromInput.equals(fromOutput); // true
 ```
 
-Không giả định `Duration.parse("500ms")` hoặc `Duration.parse("1h")` sẽ hoạt động theo Java chuẩn. Một số framework có parser riêng cho chuỗi viết tắt; nếu dùng, phải ghi đúng contract và phạm vi phiên bản framework. Với chuỗi cấu hình di động, `"PT0.5S"` hoặc `"PT1H"` rõ ràng hơn.
+Do not assume `Duration.parse("500ms")` or `Duration.parse("1h")` will work in standard Java. Some frameworks have custom parsers for shorthand strings; if you use one, document the exact contract and framework version scope. For portable configuration strings, `"PT0.5S"` or `"PT1H"` is clearer.
 
-### 5.1. Biểu diễn âm trong chuỗi ISO
+### 5.1. Negative Representation in ISO Strings
 
-`Duration.parse("-PT1.5S")` là duration âm 1,5 giây. `toString` có thể in kiểu `PT-1.5S`. Đừng tự ghép chuỗi theo cách thay dấu trong trường `getSeconds`; phần nano không âm và có quy tắc chuẩn hóa riêng. Khi trao đổi qua API, dùng `Duration.parse` và `toString` để tránh các lỗi ký hiệu.
+`Duration.parse("-PT1.5S")` is a negative duration of 1.5 seconds. `toString` may print forms like `PT-1.5S`. Do not assemble strings manually by toggling the sign on the `getSeconds` field; the nanosecond part is non-negative and follows its own normalization rules. When exchanging over an API, use `Duration.parse` and `toString` to avoid sign bugs.
 
-## 6. Tính khoảng giữa hai thời điểm với `Duration.between`
+## 6. Computing the Interval Between Two Instants with `Duration.between`
 
-`Duration.between(startInclusive, endExclusive)` đo khoảng **từ start đến end**. Khi cả hai là `Instant`, kết quả phản ánh độ dài trên timeline:
+`Duration.between(startInclusive, endExclusive)` measures the interval **from start to end**. When both arguments are `Instant`, the result reflects the length on the timeline:
 
 ```java
 Instant start = Instant.parse(
@@ -237,11 +237,11 @@ Duration backward = Duration.between(end, start);
 boolean roundTrip = start.plus(forward).equals(end); // true
 ```
 
-Việc đi qua ngày mới hoặc năm nhuận không làm thay đổi phép trừ timeline. Kết quả chính xác theo độ phân giải có trong hai `Instant`. Không dùng số ngày chênh lịch nhân 86400 để thay cho hai timestamp tuyệt đối khi khu vực có DST.
+Crossing midnight or a leap year does not alter timeline subtraction. The result is exact to the resolution present in the two `Instant` values. Do not multiply a calendar day difference by 86400 as a substitute for two absolute timestamps when the region has DST.
 
-### 6.1. `LocalDateTime` không tự có múi giờ
+### 6.1. `LocalDateTime` Does Not Carry a Time Zone
 
-`Duration.between(LocalDateTime, LocalDateTime)` đo chênh lệch các **trường giờ đồng hồ**, vì `LocalDateTime` không có `ZoneId`. Nếu hai giá trị bao quanh bước nhảy DST, kết quả có thể khác thời gian thực trôi qua.
+`Duration.between(LocalDateTime, LocalDateTime)` measures the difference in **wall-clock fields**, because `LocalDateTime` has no `ZoneId`. If the two values span a DST transition, the result may differ from the actual elapsed time.
 
 ```java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -257,9 +257,9 @@ Duration realDifference = Duration.between(
 // PT1H
 ```
 
-Ngày 31/03/2024 tại Paris, đồng hồ chuyển từ giờ mùa đông sang giờ mùa hè, bỏ qua một khoảng giờ địa phương. “01:30 đến 03:30” trông giống 2 giờ nhưng hai instant thực chỉ cách **1 giờ**. Để đo elapsed time thực, hãy xác định đúng zone/offset của từng sự kiện trước khi tính `Duration.between`.
+On 2024-03-31 in Paris, the clocks transition from winter time to summer time, skipping one local hour. "01:30 to 03:30" looks like 2 hours, but the two actual instants are only **1 hour** apart. To measure true elapsed time, resolve the proper zone/offset of each event before calling `Duration.between`.
 
-### 6.2. Chiều âm của `between` hữu ích cho deadline
+### 6.2. Negative Direction of `between` Is Useful for Deadlines
 
 ```java
 Instant deadline = Instant.parse("2024-05-01T10:00:00Z");
@@ -272,29 +272,29 @@ boolean expired = remaining.isNegative() || remaining.isZero();
 // true
 ```
 
-Đừng lấy `remaining.abs()` trước khi kiểm tra hết hạn, vì khoảng âm sẽ bị biến thành số dương và làm mất dấu hiệu rằng deadline đã qua. Nếu bắt buộc hiển thị “quá hạn 2 giây”, chỉ khi đó mới lấy trị tuyệt đối cho mục đích trình bày.
+Do not take `remaining.abs()` before checking expiration, because a negative interval turns positive and loses the signal that the deadline has passed. If you need to display "overdue by 2 seconds", take the absolute value only for presentation.
 
-## 7. Cộng, trừ, nhân, chia và tính bất biến
+## 7. Addition, Subtraction, Multiplication, Division, and Immutability
 
-`Duration` là một lớp **immutable**, **thread-safe**, **value-based**. Các thao tác trả về giá trị mới; chúng không chỉnh sửa duration gốc:
+`Duration` is an **immutable**, **thread-safe**, **value-based** class. Operations return a new value; they do not mutate the original duration:
 
 ```java
 Duration base = Duration.ofSeconds(2);
 Duration longer = base.plusMillis(250);  // PT2.25S
 Duration shorter = base.minusNanos(1);  // PT1.999999999S
 
-// base vẫn là PT2S.
+// base is still PT2S.
 ```
 
-Nhóm API tính toán bao gồm:
+The arithmetic API group includes:
 
-- `plus(Duration)`, `minus(Duration)`: cộng/trừ hai duration.
-- `plusSeconds`, `plusMillis`, `plusNanos` và các biến thể cho phút, giờ, ngày chuẩn.
-- `multipliedBy(long)`: nhân với hệ số nguyên, có thể đổi dấu.
-- `dividedBy(long)`: chia thời lượng, độ phân giải thấp hơn một nano không thể biểu diễn và bị xử lý theo quy tắc chia.
-- `negated()`: đổi dấu.
-- `abs()`: độ lớn không âm, chỉ dùng khi thực sự cần.
-- `withSeconds(long)`, `withNanos(int)`: thay **thành phần** của một bản sao, không phải cộng thêm.
+- `plus(Duration)`, `minus(Duration)`: add/subtract two durations.
+- `plusSeconds`, `plusMillis`, `plusNanos`, and variants for minutes, hours, and standard days.
+- `multipliedBy(long)`: multiply by an integer factor, which can flip the sign.
+- `dividedBy(long)`: divide the duration; sub-nanosecond resolution cannot be represented and is handled according to division truncation rules.
+- `negated()`: flip the sign.
+- `abs()`: non-negative magnitude; use only when genuinely needed.
+- `withSeconds(long)`, `withNanos(int)`: replace a **component** in a copy, rather than adding to it.
 
 ```java
 Duration a = Duration.ofSeconds(3);
@@ -306,21 +306,21 @@ Duration triple = b.multipliedBy(3); // PT0.75S
 Duration neg = b.negated();       // PT-0.25S
 ```
 
-**`withNanos(500_000_000)` khác `plusNanos(500_000_000)`**: phương thức đầu thay thành phần nano, phương thức sau cộng lượng nano. Không đặt lại trường giây/nano khi bạn thực sự chỉ muốn cộng một thời lượng.
+**`withNanos(500_000_000)` differs from `plusNanos(500_000_000)`**: the former replaces the nanosecond component, whereas the latter adds the nanosecond amount. Do not overwrite the seconds/nanos fields when you actually intend to add a duration.
 
-Phép toán có thể thất bại nếu vượt dải biểu diễn, ví dụ cộng một giây vào duration đã ở giới hạn số giây kiểu `long`. Đừng nghĩ `Duration` không bao giờ tràn chỉ vì `getSeconds()` là `long`.
+Operations can fail if they exceed the representable range, for example adding one second to a duration already at the `long` seconds limit. Do not assume `Duration` can never overflow just because `getSeconds()` is a `long`.
 
-## 8. Đổi đơn vị, mất phần lẻ và giới hạn của `long`
+## 8. Unit Conversion, Fractional Loss, and `long` Limits
 
-| API | Kết quả | Điểm cần chú ý |
+| API | Result | Points to Note |
 | --- | --- | --- |
-| `toDays()` | Số ngày chuẩn 24h nguyên | Không phải tổng ngày lịch |
-| `toHours()` | Số giờ nguyên | Bỏ phần nhỏ hơn giờ |
-| `toMinutes()` | Số phút nguyên | Bỏ phần nhỏ hơn phút |
-| `toMillis()` | Tổng số mili giây `long` | Bỏ nano nhỏ hơn 1ms; có thể tràn |
-| `toNanos()` | Tổng nano giây `long` | Có thể tràn dù Duration hợp lệ |
-| `getSeconds()` | Thành phần giây đã chuẩn hóa | Không phải luôn là số giây cắt về 0 nếu âm |
-| `getNano()` | Phần nano trong một giây | Không phải tổng nano giây |
+| `toDays()` | Whole standard 24h days | Not total calendar days |
+| `toHours()` | Whole hours | Discards sub-hour portion |
+| `toMinutes()` | Whole minutes | Discards sub-minute portion |
+| `toMillis()` | Total milliseconds as `long` | Discards nanos under 1ms; can overflow |
+| `toNanos()` | Total nanoseconds as `long` | Can overflow even when Duration is valid |
+| `getSeconds()` | Normalized seconds component | Not always seconds truncated toward zero if negative |
+| `getNano()` | Nanosecond part within one second | Not total nanoseconds |
 
 ```java
 Duration value = Duration.ofSeconds(90, 123_456_789);
@@ -329,26 +329,26 @@ long millis = value.toMillis();   // 90123
 long nanos = value.toNanos();     // 90123456789
 ```
 
-Chuyển sang đơn vị nguyên có thể **đánh mất thông tin**. `Duration.ofNanos(1).toMillis()` bằng `0`; điều đó không làm duration gốc biến thành 0. Không chuyển duration cần chính xác tới nano sang milliseconds trước khi so sánh theo yêu cầu nghiệp vụ.
+Converting to whole units can **lose information**. `Duration.ofNanos(1).toMillis()` equals `0`; that does not turn the original duration into zero. Do not convert durations requiring nanosecond precision to milliseconds before comparing them for business requirements.
 
-### 8.1. `toNanos()` không bao phủ toàn miền `Duration`
+### 8.1. `toNanos()` Does Not Cover the Entire `Duration` Domain
 
-Một `long` chứa tối đa khoảng 9,22×10¹⁸. Tổng nano giây vượt giới hạn này khi duration dài hơn khoảng **292 năm**; trong khi `Duration` vẫn có thể lưu phần giây kiểu `long` lớn hơn rất nhiều.
+A `long` holds at most about 9.22×10¹⁸. Total nanoseconds exceed this limit when a duration is longer than roughly **292 years**, while `Duration` can still store much larger `long` seconds.
 
 ```java
 Duration huge = Duration.ofDays(200_000);
-// Duration hợp lệ.
+// Valid Duration.
 
-// huge.toNanos(); // ArithmeticException: tổng ns vượt long.
+// huge.toNanos(); // ArithmeticException: total ns exceeds long.
 ```
 
-Nếu cần lưu độ dài lớn với độ chính xác cao, dùng **cặp `getSeconds()` + `getNano()`**, hoặc biểu diễn `BigInteger` theo hợp đồng dữ liệu. Không tự nhân giây × 1_000_000_000 bằng `long` và mặc định giá trị không tràn.
+If you need to store large lengths with high precision, use **the `getSeconds()` + `getNano()` pair**, or a `BigInteger` representation per your data contract. Do not manually multiply `seconds × 1_000_000_000` using `long` and assume no overflow.
 
-### 8.2. `truncatedTo` và helper được bổ sung từ Java 9
+### 8.2. `truncatedTo` and Helpers Added in Java 9
 
-`Duration.truncatedTo(TemporalUnit)` **chỉ có từ Java 9**, tương tự `toSeconds()` và nhóm `toDaysPart()`, `toHoursPart()`, `toMinutesPart()`, `toSecondsPart()`, `toMillisPart()`, `toNanosPart()`. Đây là API **hiện hành**, không phải legacy, nhưng không được gọi trong chương trình yêu cầu tương thích Java 8 gốc.
+`Duration.truncatedTo(TemporalUnit)` **is only available from Java 9 onward**, as are `toSeconds()` and the `toDaysPart()`, `toHoursPart()`, `toMinutesPart()`, `toSecondsPart()`, `toMillisPart()`, `toNanosPart()` methods. These are **current** APIs, not legacy, but they must not be called in programs requiring native Java 8 compatibility.
 
-Ví dụ sau dành cho **Java 9+**, không phải phần của chương trình Java 8 ở mục 11:
+The following example is for **Java 9+**, not part of the Java 8 program in Section 11:
 
 ```java
 Duration positive = Duration.ofMillis(1_750);
@@ -361,14 +361,14 @@ Duration negativeWhole = negative.truncatedTo(
 // PT-1S
 ```
 
-`truncatedTo` cắt về 0 tới đơn vị yêu cầu. Với khoảng âm `-1,5` giây, kết quả `-1` giây chứ không phải `-2` giây. Nếu dự án biên dịch bằng `javac --release 8`, đừng lén dùng `truncatedTo` trong mã Java 8; phải nâng mức API hoặc diễn đạt thao tác theo API Java 8 với chính sách cắt rõ ràng.
+`truncatedTo` truncates toward zero to the requested unit. For a negative interval of `-1.5` seconds, the result is `-1` second rather than `-2` seconds. If a project compiles with `javac --release 8`, do not sneak `truncatedTo` into Java 8 code; either raise the target API level or express the operation in Java 8 APIs with an explicit truncation policy.
 
-## 9. `Duration.ofDays(1)` và `Period.ofDays(1)` khác nhau qua DST
+## 9. `Duration.ofDays(1)` and `Period.ofDays(1)` Differ Across DST
 
-- `Duration.ofDays(1)` = **86.400 giây**, tức 24 giờ chuẩn.
-- `Period.ofDays(1)` = **một ngày lịch** khi áp dụng vào kiểu ngày/giờ có ngữ cảnh.
+- `Duration.ofDays(1)` = **86,400 seconds**, i.e., 24 standard hours.
+- `Period.ofDays(1)` = **one calendar day** when applied to a contextual date/time type.
 
-Ở khu vực chuyển giờ mùa hè, hai phép có thể dẫn tới **cùng ngày nhưng giờ địa phương khác nhau**:
+In regions observing daylight saving time, the two operations can lead to the **same date but different local times**:
 
 ```java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -382,9 +382,9 @@ ZonedDateTime after24Hours = noon.plus(Duration.ofDays(1));
 // 2024-03-31T13:00+02:00[Europe/Paris]
 ```
 
-Đây là snippet trong method với import `java.time.*`. Paris chuyển DST ngày 31/03/2024; giữa **12:00 ngày 30/3** và **12:00 ngày 31/3** chỉ có 23 giờ tuyệt đối. Vì vậy “ngày mai cùng giờ địa phương” không đồng nghĩa “sau đúng 24 giờ”.
+This is a snippet inside a method with `import java.time.*`. Paris transitions to DST on 2024-03-31; between **12:00 on March 30** and **12:00 on March 31**, only 23 absolute hours elapse. Thus, "tomorrow at the same local time" is not synonymous with "after exactly 24 hours".
 
-### 9.1. Độ dài thực của một ngày lịch
+### 9.1. Actual Length of a Calendar Day
 
 ```java
 LocalDate date = LocalDate.of(2024, 3, 31);
@@ -399,46 +399,46 @@ long actualHours =
 // 23
 ```
 
-Một ngày địa phương cũng có thể dài 25 giờ khi DST kết thúc. Đối với báo cáo theo ngày của một địa điểm, tính ranh giới đầu ngày và đầu ngày tiếp theo theo zone, sử dụng khoảng nửa mở `[start, end)`. Không mặc định end = start + 24h.
+A local day can also be 25 hours long when DST ends. For daily reports in a specific location, compute the start-of-day and start-of-next-day boundaries in that zone using the half-open interval `[start, end)`. Do not assume `end = start + 24h`.
 
-### 9.2. `LocalDate` không phải timestamp để tính giây trực tiếp
+### 9.2. `LocalDate` Is Not a Timestamp for Direct Second Calculations
 
-`LocalDate` lưu ngày nhưng không lưu giờ/zone; `Duration.between(date1,date2)` không phải API thích hợp để lấy khoảng giây và có thể ném `UnsupportedTemporalTypeException`. Nếu cần **số ngày lịch**, dùng `Period.between` hoặc `ChronoUnit.DAYS.between` trên các ngày. Nếu cần **số giây thực**, xác định zone và ranh giới thành `Instant` trước khi dùng Duration.
+`LocalDate` stores a date without time-of-day or zone; `Duration.between(date1, date2)` is not an appropriate API for obtaining a seconds interval and will throw `UnsupportedTemporalTypeException`. If you need **calendar days**, use `Period.between` or `ChronoUnit.DAYS.between` on dates. If you need **actual elapsed seconds**, resolve the zone and boundaries into `Instant` values before using `Duration`.
 
-## 10. Đo thời gian xử lý và thiết kế timeout
+## 10. Measuring Execution Time and Designing Timeouts
 
-### 10.1. `System.nanoTime()` cho chênh lệch elapsed time
+### 10.1. `System.nanoTime()` for Elapsed Time Differences
 
-`System.nanoTime()` trả một số đếm có gốc tùy ý dành cho đo chênh lệch thời gian; không phải Unix timestamp. Chỉ sử dụng **hiệu số** giữa hai lần đọc:
+`System.nanoTime()` returns a tick count with an arbitrary origin meant for measuring elapsed time differences; it is not a Unix timestamp. Only use the **difference** between two readings:
 
 ```java
 long started = System.nanoTime();
 
-// Thực hiện một công việc ở đây.
+// Perform some work here.
 
 long elapsedNanos = System.nanoTime() - started;
 Duration elapsed = Duration.ofNanos(elapsedNanos);
 ```
 
-Đoạn code là snippet, không có stdout cố định. Mặc dù số đếm có đơn vị nano, điều đó **không đảm bảo** đồng hồ thực có độ phân giải 1 ns. Khi benchmark thao tác Java ngắn, JIT, warm-up, GC và compiler có thể làm nhiễu; dùng JMH khi muốn kết luận về hiệu năng.
+This code is a snippet with no fixed stdout. Although the counter has nanosecond units, this **does not guarantee** the underlying clock has 1 ns physical resolution. When benchmarking short Java operations, JIT, warm-up, GC, and compiler optimizations can introduce noise; use JMH when you need performance conclusions.
 
-`Instant.now()` phù hợp ghi timestamp sự kiện. Nó lấy đồng hồ wall-clock có thể được đồng bộ/điều chỉnh; không nên coi hai lời gọi `Instant.now()` là một nguồn monotonic chuyên dụng để đo benchmark hoặc deadline nội bộ độ chính xác cao.
+`Instant.now()` is appropriate for recording event timestamps. It reads the wall clock, which can be synchronized or adjusted; two calls to `Instant.now()` should not be treated as a dedicated monotonic source for benchmarks or high-precision internal deadlines.
 
-### 10.2. Đơn vị timeout và quy tắc số 0
+### 10.2. Timeout Units and the Zero Rule
 
-`Duration timeout = Duration.ofMillis(750)` rõ ý nghĩa hơn một số `long timeout=750` không có đơn vị. Nhưng khi truyền sang một thư viện chỉ nhận millis:
+`Duration timeout = Duration.ofMillis(750)` is clearer than a unitless `long timeout = 750`. However, when passing it to a library that only accepts milliseconds:
 
-- `timeout.toMillis()` có thể trả `0` nếu duration nhỏ hơn 1ms.
-- Một số API hiểu timeout `0` là **chờ vô hạn**, một số khác là **không chờ**, vì vậy phải xem contract cụ thể.
-- `toMillis()` có thể ném `ArithmeticException` nếu duration rất lớn.
-- Duration âm cần được validate hoặc xử lý theo quy định của API đích.
-- Nếu thư viện hỗ trợ overload nhận `Duration`, ưu tiên đường đó để tránh mất đơn vị và overflow khi tự đổi.
+- `timeout.toMillis()` can return `0` if the duration is smaller than 1 ms.
+- Some APIs interpret a `0` timeout as **wait forever**, while others interpret it as **do not wait**, so check the specific contract.
+- `toMillis()` can throw `ArithmeticException` if the duration is very large.
+- Negative durations must be validated or handled according to the target API's rules.
+- If the library supports an overload taking `Duration`, prefer that path to avoid unit loss and overflow during manual conversion.
 
-Không có một quy tắc timeout chung cho mọi JDBC, HTTP, executor hay network API; đây là trách nhiệm của lớp adapter gọi API cụ thể.
+There is no single universal timeout convention across all JDBC, HTTP, executor, or network APIs; handling it is the responsibility of the adapter layer calling the specific API.
 
-### 10.3. Deadline và thời lượng chờ không phải cùng kiểu dữ liệu
+### 10.3. Deadlines and Wait Durations Are Different Data Types
 
-`Instant deadline` là **đến lúc nào**, còn `Duration timeout` là **đợi tối đa bao lâu**. Ở tầng domain, để rõ nghĩa:
+`Instant deadline` is **until when**, whereas `Duration timeout` is **wait at most how long**. At the domain layer, for clarity:
 
 ```java
 Instant deadline = Instant.parse("2024-05-01T10:00:00Z");
@@ -448,13 +448,13 @@ Duration remaining = Duration.between(current, deadline);
 // PT3S
 ```
 
-Nếu deadline do ứng dụng tự tạo cho vòng chờ ngắn bên trong tiến trình, nên dùng cơ chế monotonic/deadline của API nếu có. Nếu deadline là thời điểm trong tương lai do người dùng hoặc giao thức đưa vào, cần giải nghĩa thành `Instant` đúng, không tự gắn múi giờ mặc định cho chuỗi ngày giờ chưa có zone.
+If a deadline is created internally by the application for a short wait loop within a process, use the API's monotonic/deadline mechanism if available. If a deadline is a future point in time provided by a user or protocol, resolve it accurately into an `Instant` without implicitly attaching a default time zone to a zoneless date-time string.
 
-## 11. Chương trình đầy đủ có thể biên dịch bằng Java 8
+## 11. Complete Program Compilable with Java 8
 
-Chương trình dưới đây kiểm tra trực tiếp các điểm then chốt: chuẩn hóa nano giây, duration âm, parse, khoảng `Instant`, sai khác DST, overflow và phép cộng bất biến. Nó dùng **chỉ API có từ Java 8**, không dùng `Duration.truncatedTo` (Java 9+), và không phụ thuộc ngày hiện tại hay timezone mặc định.
+The program below directly verifies the key points: nanosecond normalization, negative durations, parsing, `Instant` intervals, DST differences, overflow, and immutable addition. It uses **only APIs available since Java 8**, avoids `Duration.truncatedTo` (Java 9+), and does not depend on the current date or default time zone.
 
-Lưu vào **DurationSecondsNanosDemo.java**:
+Save as **DurationSecondsNanosDemo.java**:
 
 ```java
 import java.time.Duration;
@@ -536,14 +536,14 @@ public class DurationSecondsNanosDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 DurationSecondsNanosDemo.java
 java DurationSecondsNanosDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Base: PT1M30.123456789S
@@ -568,20 +568,20 @@ Zero is zero: true
 Plus millis: PT1.25S
 ```
 
-### 11.1. Giải thích từng nhóm kết quả
+### 11.1. Explanation of Each Result Group
 
-- `base` là 90,123456789 giây. `toMillis` bỏ phần lẻ nhỏ hơn 1 ms, còn `toNanos` giữ chính xác toàn bộ độ dài vì tổng này nằm trong `long`.
-- `ofSeconds(1,1_500_000_000)` tự chuẩn hóa thành 2,5 giây. Với âm 1 ns, `getSeconds==-1` và `getNano==999999999`, đúng theo công thức seconds+nanos.
-- `Duration.parse("P1DT2H")` tính một ngày 24 giờ cộng 2 giờ và in `PT26H`.
-- Hai `Instant` cố định cách nhau 2 giây + 1 ns; đảo chiều làm duration âm, và cộng khoảng vào mốc đầu cho đúng mốc cuối.
-- 36 giờ chỉ có **một ngày chuẩn 24h nguyên**; `toDays` không trả `1,5` vì kết quả kiểu `long`.
-- DST tại Paris tạo chênh lệch **2 giờ đồng hồ** nhưng **1 giờ thực**, đồng thời ngày địa phương 31/03/2024 chỉ dài 23 giờ.
-- Một duration rất dài vẫn hợp lệ nhưng `toNanos` có thể tràn; chương trình bắt ngoại lệ và in boolean, tránh phụ thuộc thông điệp ngoại lệ của runtime.
-- `Duration.ZERO` có độ dài 0, còn `plusMillis(250)` trên 1 giây tạo một đối tượng mới 1,25 giây.
+- `base` is 90.123456789 seconds. `toMillis` drops the fraction smaller than 1 ms, while `toNanos` preserves the full length accurately since the total fits in `long`.
+- `ofSeconds(1, 1_500_000_000)` automatically normalizes to 2.5 seconds. For minus 1 ns, `getSeconds == -1` and `getNano == 999999999`, matching the seconds+nanos formula.
+- `Duration.parse("P1DT2H")` computes one 24-hour day plus 2 hours and prints `PT26H`.
+- The two fixed `Instant` values are 2 seconds + 1 ns apart; reversing the order makes the duration negative, and adding the interval to the start yields the exact end instant.
+- 36 hours contains only **one whole standard 24h day**; `toDays` does not return `1.5` because the return type is `long`.
+- DST in Paris creates a **2-hour wall-clock difference** but **1 hour of real elapsed time**, while the local date 2024-03-31 is only 23 hours long.
+- A very long duration is valid, yet `toNanos` can overflow; the program catches the exception and prints a boolean, avoiding reliance on runtime exception messages.
+- `Duration.ZERO` has zero length, and `plusMillis(250)` on 1 second produces a new 1.25-second object.
 
-## 12. Value-based, so sánh và dùng làm khóa dữ liệu
+## 12. Value-Based Semantics, Comparison, and Use as Data Keys
 
-`Duration` là immutable và thread-safe. Hai duration có cùng độ dài là hai **giá trị có thể thay thế nhau**:
+`Duration` is immutable and thread-safe. Two durations with the same length are **interchangeable values**:
 
 ```java
 Duration first = Duration.ofMillis(1000);
@@ -592,105 +592,105 @@ boolean sameHash = first.hashCode() == second.hashCode();
 // true
 ```
 
-Không so bằng `==` để xác định hai duration có bằng nhau không, vì Java không cam kết object identity của value-based class. Không dùng `Duration` làm monitor `synchronized(duration)` hoặc dựa vào `System.identityHashCode(duration)`. `Duration.compareTo` và `equals` so **toàn bộ độ dài**, phù hợp việc xếp thứ tự/đặt ngưỡng.
+Do not compare with `==` to check whether two durations are equal, because Java makes no guarantees about object identity for value-based classes. Do not use `Duration` as a `synchronized(duration)` monitor or rely on `System.identityHashCode(duration)`. `Duration.compareTo` and `equals` compare **total length**, making them suitable for ordering and threshold checks.
 
-Có thể dùng một `Duration` bất biến làm khóa `Map` trong ứng dụng có lý do nghiệp vụ rõ ràng; nhưng không nên lạm dụng identity hoặc tạo cấu trúc phức tạp chỉ để thay một trường timeout có tên rõ.
+An immutable `Duration` can be used as a `Map` key when there is a clear business reason; however, do not abuse identity or build complex structures merely to replace a clearly named timeout field.
 
-## 13. Các lỗi thường gặp khi làm việc với giây/nano giây
+## 13. Common Mistakes When Working with Seconds/Nanoseconds
 
-### 13.1. `getNano()` không phải tổng nano giây
+### 13.1. `getNano()` Is Not Total Nanoseconds
 
-**Sai:** lấy `duration.getNano()` làm thời gian thực thi tổng, bỏ qua thành phần giây. **Đúng:** dùng `toNanos` khi biết không tràn hoặc dùng seconds+nanos.
+**Wrong:** taking `duration.getNano()` as total execution time and ignoring the seconds component. **Right:** use `toNanos` when known not to overflow, or use seconds+nanos.
 
-### 13.2. Tưởng duration âm phải có nano âm
+### 13.2. Assuming a Negative Duration Must Have Negative Nanoseconds
 
-**Sai:** kỳ vọng `Duration.ofNanos(-1).getNano() == -1`. **Đúng:** phần nano luôn không âm và được cộng với giây âm để tạo độ dài cuối.
+**Wrong:** expecting `Duration.ofNanos(-1).getNano() == -1`. **Right:** the nanosecond component is always non-negative and is added to the negative seconds to form the final length.
 
-### 13.3. Dùng `getSeconds()` để cắt về 0
+### 13.3. Using `getSeconds()` for Truncation Toward Zero
 
-**Sai:** suy ra `-1 ms` là `-1 giây nguyên đã cắt`. **Đúng:** `getSeconds` là thành phần chuẩn hóa; muốn cắt có chủ đích, dùng `truncatedTo` trên Java 9+ hoặc quy tắc khác được định nghĩa rõ.
+**Wrong:** concluding `-1 ms` means `-1 whole seconds truncated`. **Right:** `getSeconds` is the normalized component; to truncate intentionally, use `truncatedTo` in Java 9+ or another explicitly defined rule.
 
-### 13.4. Nhầm `Duration.ofDays(1)` với một ngày lịch
+### 13.4. Confusing `Duration.ofDays(1)` with a Calendar Day
 
-**Sai:** cộng 24 giờ qua DST rồi kỳ vọng cùng giờ địa phương ngày mai. **Đúng:** dùng `plusDays`/`Period` trên kiểu lịch có zone; Duration dùng cho 24 giờ thực.
+**Wrong:** adding 24 hours across DST and expecting the same local time tomorrow. **Right:** use `plusDays`/`Period` on a zoned calendar type; `Duration` is for 24 elapsed hours.
 
-### 13.5. Dùng `LocalDateTime` thiếu zone để tính elapsed time thực
+### 13.5. Using Zoneless `LocalDateTime` to Measure Real Elapsed Time
 
-**Sai:** lấy khoảng chênh giữa hai local time khác khu vực hoặc qua bước đổi DST rồi coi nó là chênh timeline. **Đúng:** đưa về `Instant` theo quy tắc zone rõ ràng.
+**Wrong:** taking the difference between two local times across regions or across a DST shift and treating it as a timeline difference. **Right:** convert to `Instant` using explicit zone rules.
 
-### 13.6. Dùng `LocalDate` để tính giây không có giờ/zone
+### 13.6. Using `LocalDate` to Compute Seconds Without Time or Zone
 
-**Sai:** giả định mỗi ngày lịch có 86400 giây. **Đúng:** dùng `Period`/`ChronoUnit.DAYS` cho ngày lịch, hoặc chuyển ranh giới theo zone sang instant khi tính elapsed seconds.
+**Wrong:** assuming every calendar day has 86400 seconds. **Right:** use `Period`/`ChronoUnit.DAYS` for calendar days, or convert zoned day boundaries to instants when calculating elapsed seconds.
 
-### 13.7. Cho rằng `toMillis()` không mất độ chính xác
+### 13.7. Assuming `toMillis()` Preserves Full Precision
 
-**Sai:** `Duration.ofNanos(1).toMillis() == 0` rồi suy ra duration bằng 0. **Đúng:** giữ độ chính xác phù hợp và so `Duration.equals`.
+**Wrong:** seeing `Duration.ofNanos(1).toMillis() == 0` and concluding the duration is zero. **Right:** keep appropriate precision and compare with `Duration.equals`.
 
-### 13.8. Không kiểm soát tràn số
+### 13.8. Failing to Control Numeric Overflow
 
-**Sai:** mọi duration hợp lệ đều chuyển được thành tổng `long nanos`. **Đúng:** giới hạn miền giá trị, xử lý `ArithmeticException`, hoặc dùng cặp seconds+nanos.
+**Wrong:** assuming every valid duration can be converted into a `long nanos` total. **Right:** constrain the value domain, handle `ArithmeticException`, or use the seconds+nanos pair.
 
-### 13.9. Timeout 0 không nhất thiết nghĩa là “không chờ”
+### 13.9. Zero Timeout Does Not Necessarily Mean "No Wait"
 
-Ý nghĩa số 0 phụ thuộc API; có API coi nó là **vô hạn**. Sau khi `toMillis()` làm khoảng rất ngắn về 0, có thể gây lỗi vận hành. Kiểm tra contract và chính sách rounding.
+The meaning of zero depends on the API; some APIs treat it as **infinite wait**. After `toMillis()` turns a sub-millisecond interval into 0, operational bugs can occur. Check the contract and rounding policy.
 
-### 13.10. Dùng `Instant.now()` như đồng hồ benchmark monotonic
+### 13.10. Using `Instant.now()` as a Monotonic Benchmark Clock
 
-`Instant.now()` là wall clock. `System.nanoTime()` có gốc tùy ý nhưng thích hợp tính elapsed; dùng hiệu số và tránh so trực tiếp với epoch. Với benchmark yêu cầu chính xác, dùng JMH.
+`Instant.now()` is a wall clock. `System.nanoTime()` has an arbitrary origin but is suited for elapsed time; take differences and avoid comparing directly with epoch time. For accurate benchmarks, use JMH.
 
-### 13.11. Dùng `truncatedTo` trong Java 8
+### 13.11. Using `truncatedTo` in Java 8
 
-`Duration.truncatedTo` **ra mắt Java 9**. Mã compile `--release 8` sẽ báo không có method. Đừng nhầm “API vẫn áp dụng trên JDK hiện đại” với “API đã có trong Java 8”.
+`Duration.truncatedTo` was **introduced in Java 9**. Code compiled with `--release 8` will fail with a missing method error. Do not confuse "the API still applies on modern JDKs" with "the API was already present in Java 8".
 
-### 13.12. So sánh chuỗi ISO thay vì giá trị thời lượng
+### 13.12. Comparing ISO Strings Instead of Duration Values
 
-`Duration.parse("P1DT2H")` và `Duration.parse("PT26H")` có cùng độ dài. So `String` theo mặt chữ sẽ cho khác nhau. So `Duration.equals`.
+`Duration.parse("P1DT2H")` and `Duration.parse("PT26H")` have the same length. Literal `String` comparison treats them as different. Compare with `Duration.equals`.
 
-## 14. Quyết định theo từng tình huống
+## 14. Scenario-by-Scenario Decisions
 
-| Trường hợp | Khuyến nghị | Tránh |
+| Scenario | Recommendation | Avoid |
 | --- | --- | --- |
-| Timeout HTTP là 750ms | `Duration.ofMillis(750)` | Số `750` không ghi đơn vị |
-| Tính 2,5 giây chính xác | `Duration.ofSeconds(2,500_000_000)` | `double` không có quy tắc làm tròn |
-| Đo elapsed ngắn | `System.nanoTime()` hiệu số → `Duration.ofNanos` | Lưu `nanoTime()` như timestamp |
-| Hai timestamp UTC | `Duration.between(Instant,Instant)` | Bỏ offset rồi tính local |
-| Thêm một ngày lịch | `ZonedDateTime.plusDays(1)` | `Duration.ofDays(1)` qua DST |
-| Tìm số tháng lịch | `Period`/`ChronoUnit.MONTHS` | Chia số giây theo 30 ngày |
-| Lưu duration dài và chính xác | Cặp seconds+nanos | Ép tổng nano vào `long` khi vượt giới hạn |
-| Chuỗi config portable | `PT0.75S` với `Duration.parse` | `750ms` nếu không có parser riêng |
-| Kiểm tra deadline đã qua | `Duration.between(now,deadline).isNegative()` | Luôn gọi `abs()` |
-| Chuyển xuống milliseconds | `toMillis` với kiểm tra độ chính xác/overflow | Tin rằng mọi nano được giữ |
-| Code nhắm Java 8 | `getSeconds`, `getNano`, `toMillis`, `toNanos` | `truncatedTo`, `toSeconds`, `to...Part` |
-| Code Java 17+ | Có thể dùng thêm `truncatedTo`, các helper Part | Quên kiểm tra phiên bản khi backport |
+| 750ms HTTP timeout | `Duration.ofMillis(750)` | Unitless number `750` |
+| Exact 2.5 seconds calculation | `Duration.ofSeconds(2,500_000_000)` | `double` without rounding rules |
+| Measure short elapsed time | `System.nanoTime()` difference → `Duration.ofNanos` | Storing `nanoTime()` as a timestamp |
+| Two UTC timestamps | `Duration.between(Instant,Instant)` | Stripping offset and doing local math |
+| Add one calendar day | `ZonedDateTime.plusDays(1)` | `Duration.ofDays(1)` across DST |
+| Find number of calendar months | `Period`/`ChronoUnit.MONTHS` | Dividing seconds by 30 days |
+| Store long and exact durations | `seconds+nanos` pair | Forcing total nanos into `long` when out of range |
+| Portable config string | `PT0.75S` with `Duration.parse` | `750ms` without a dedicated parser |
+| Check if deadline has passed | `Duration.between(now,deadline).isNegative()` | Always calling `abs()` |
+| Convert down to milliseconds | `toMillis` with precision/overflow checks | Trusting all nanos are retained |
+| Code targeting Java 8 | `getSeconds`, `getNano`, `toMillis`, `toNanos` | `truncatedTo`, `toSeconds`, `to...Part` |
+| Code targeting Java 17+ | Can additionally use `truncatedTo` and `Part` helpers | Forgetting version checks when backporting |
 
-## 15. Câu hỏi tự luyện và lời giải
+## 15. Self-Study Questions and Answers
 
-1. **`Duration.ofNanos(-1).getSeconds()` và `getNano()`?** → `-1` và `999999999`. Cặp này biểu diễn đúng âm 1 nano giây.
-2. **`Duration.ofSeconds(1,1_500_000_000L)` hợp lệ không?** → Có. Kết quả được chuẩn hóa thành `PT2.5S`.
-3. **`Duration.ofDays(1)` dài bao nhiêu giây?** → Chính xác `86400` giây, theo ngày chuẩn 24h.
-4. **`Duration.ofHours(36).toDays()`?** → `1` ngày nguyên theo quy tắc 24h/ngày.
-5. **`Duration.between(a,b)` đổi thứ tự thành `between(b,a)`?** → Đảo dấu, giữ độ lớn nếu tính được và không vượt miền.
-6. **`Duration.ofNanos(1).toMillis()`?** → `0`, vì độ dài nhỏ hơn mili giây.
-7. **Vì sao `toNanos` có thể ném exception?** → Tổng nano giây không luôn nằm trong `long` dù seconds+nanos hợp lệ.
-8. **Paris 01:30→03:30 ngày 31/03/2024, elapsed thực bao lâu?** → `1` giờ; nếu chỉ trừ `LocalDateTime` sẽ thấy `2` giờ.
-9. **Chọn Duration hay Period cho “một tháng nữa”?** → `Period.ofMonths(1)` hoặc `plusMonths` trên kiểu lịch thích hợp.
-10. **`Duration.parse("P1DT2H").toString()`?** → `PT26H`, vì ngày được tính thành 24 giờ.
-11. **Có được dùng `Duration.truncatedTo` khi compile `--release 8`?** → Không; method xuất hiện từ Java 9.
-12. **Duration có đảm bảo đồng hồ hệ thống chính xác 1 ns?** → Không; nó có độ phân giải biểu diễn tới 1ns, nguồn đo có thể kém chính xác hơn.
-13. **`System.nanoTime()` có phải Unix timestamp?** → Không; chỉ dùng hiệu số cho elapsed time.
-14. **`Duration.ZERO.isZero()` trả gì?** → `true`; `isNegative()` trả `false`.
-15. **Thiết kế API chờ 500ms sao cho không mơ hồ?** → Truyền `Duration.ofMillis(500)`, hoặc tham số số có tên `timeoutMillis` và contract rõ ràng.
+1. **`Duration.ofNanos(-1).getSeconds()` and `getNano()`?** → `-1` and `999999999`. This pair accurately represents minus 1 nanosecond.
+2. **Is `Duration.ofSeconds(1,1_500_000_000L)` valid?** → Yes. The result normalizes to `PT2.5S`.
+3. **How many seconds long is `Duration.ofDays(1)`?** → Exactly `86400` seconds, based on a standard 24h day.
+4. **`Duration.ofHours(36).toDays()`?** → `1` whole day under the 24h/day rule.
+5. **Reversing `Duration.between(a,b)` to `between(b,a)`?** → Flips the sign while keeping the magnitude, if computable within range.
+6. **`Duration.ofNanos(1).toMillis()`?** → `0`, because the length is smaller than one millisecond.
+7. **Why can `toNanos` throw an exception?** → Total nanoseconds do not always fit in a `long`, even when seconds+nanos are valid.
+8. **Paris 01:30→03:30 on 2024-03-31: what is the actual elapsed time?** → `1` hour; subtracting `LocalDateTime` alone gives `2` hours.
+9. **Choose `Duration` or `Period` for "one month from now"?** → `Period.ofMonths(1)` or `plusMonths` on the appropriate calendar type.
+10. **`Duration.parse("P1DT2H").toString()`?** → `PT26H`, because a day is counted as 24 hours.
+11. **Can `Duration.truncatedTo` be used when compiling with `--release 8`?** → No; the method appeared in Java 9.
+12. **Does `Duration` guarantee 1 ns system clock accuracy?** → No; it has representational resolution down to 1 ns, while the measurement source may be less accurate.
+13. **Is `System.nanoTime()` a Unix timestamp?** → No; only use differences for elapsed time.
+14. **What does `Duration.ZERO.isZero()` return?** → `true`; `isNegative()` returns `false`.
+15. **How to design a 500ms wait API unambiguously?** → Pass `Duration.ofMillis(500)`, or a numeric parameter named `timeoutMillis` with a clear contract.
 
-## 16. Tài liệu chính thức (các API còn được duy trì)
+## 16. Official Documentation (Maintained APIs)
 
-Những API có trong Java 8 và những API ra mắt Java 9+ đã được phân biệt rõ trong bài; các nguồn kiểm tra hiện hành:
+APIs available in Java 8 and APIs introduced in Java 9+ have been clearly distinguished in this article; current reference sources:
 
-- [`Duration` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html): seconds+nanos, số âm, `between`, `parse`, `truncatedTo` và phép đổi đơn vị.
-- [`Duration` — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/time/Duration.html): đối chiếu mốc `Since: 9` của `truncatedTo` và helper mới.
-- [`Instant` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html): mốc tuyệt đối trên timeline và phần nano giây.
-- [`Period` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Period.html): khoảng theo ngày-tháng-năm lịch.
-- [`ZonedDateTime` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html): cộng giờ thực và cộng ngày lịch theo zone.
-- [`LocalDateTime` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDateTime.html): giá trị ngày-giờ không chứa zone.
-- [`ChronoUnit` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html): các đơn vị thời gian chính xác và đơn vị ước lượng.
-- [`System.nanoTime()` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): phép đo chênh lệch có gốc tùy ý.
-- [JMH — OpenJDK Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): benchmark Java có warm-up và measurement đúng phương pháp.
+- [`Duration` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html): seconds+nanos, negative values, `between`, `parse`, `truncatedTo`, and unit conversions.
+- [`Duration` — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/time/Duration.html): verifying the `Since: 9` milestone of `truncatedTo` and new helpers.
+- [`Instant` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html): absolute points on the timeline and nanosecond fraction.
+- [`Period` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Period.html): calendar year-month-day intervals.
+- [`ZonedDateTime` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html): adding real hours vs. adding calendar days in a zone.
+- [`LocalDateTime` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDateTime.html): date-time values without a zone.
+- [`ChronoUnit` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html): exact-length and estimated time units.
+- [`System.nanoTime()` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): elapsed difference measurement with an arbitrary origin.
+- [JMH — OpenJDK Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): Java benchmarking with proper warm-up and measurement methodology.

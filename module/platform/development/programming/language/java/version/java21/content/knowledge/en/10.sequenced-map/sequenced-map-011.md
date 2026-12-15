@@ -1,28 +1,28 @@
-# Ứng dụng map có thứ tự vào lịch sử truy cập, hàng đợi và bộ nhớ đệm
+# Applying Ordered Maps to Access History, Queues, and Caches
 
-`SequencedMap<K, V>` trong Java 21 biểu diễn một map có thứ tự gặp (encounter order) xác định và hỗ trợ thao tác ở cả đầu lẫn cuối. Ngoài việc lưu ánh xạ key-value như `Map`, interface này cho phép đặt một mapping ở đầu hoặc cuối, đọc/xóa mapping ở hai đầu và tạo view có thứ tự ngược bằng `reversed()`.
+`SequencedMap<K, V>` in Java 21 represents a map with a well-defined encounter order and supports operations at both the beginning and the end. In addition to storing key-value mappings like `Map`, this interface lets you place a mapping at the beginning or end, read/remove mappings at both ends, and create a reverse-ordered view using `reversed()`.
 
-Những khả năng này phù hợp với các cấu trúc dữ liệu cần giữ thứ tự như lịch sử sự kiện, hàng đợi công việc có mã định danh và bộ nhớ đệm LRU (Least Recently Used). Mỗi bài toán có quy tắc thứ tự riêng: lịch sử thường giữ thứ tự phát sinh, hàng đợi thường lấy phần tử cũ nhất trước, còn LRU sắp xếp theo lần truy cập gần nhất. Cần chọn đúng chế độ của implementation và hiểu rằng map không lưu được nhiều mapping có cùng key.
+These capabilities fit data structures that must preserve order, such as event histories, keyed job queues, and LRU (Least Recently Used) caches. Each problem has its own ordering rules: histories typically keep chronological occurrence order, queues typically dequeue the oldest item first, and LRU orders by most recent access. You must choose the right implementation mode and understand that a map cannot store multiple mappings with the same key.
 
-## 1. SequencedMap và các thao tác theo thứ tự
+## 1. SequencedMap and Ordered Operations
 
-`SequencedMap<K, V>` thuộc package `java.util` và được bổ sung trong Java 21. Interface này mở rộng `Map<K, V>`, đồng thời cung cấp hợp đồng cho thứ tự gặp của các mapping.
+`SequencedMap<K, V>` belongs to the `java.util` package and was added in Java 21. This interface extends `Map<K, V>` while providing a contract for the encounter order of mappings.
 
-Các phương thức quan trọng:
+Key methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `putFirst(key, value)` | Thêm hoặc cập nhật mapping ở đầu thứ tự gặp |
-| `putLast(key, value)` | Thêm hoặc cập nhật mapping ở cuối thứ tự gặp |
-| `firstEntry()` | Đọc mapping đầu tiên mà không xóa |
-| `lastEntry()` | Đọc mapping cuối cùng mà không xóa |
-| `pollFirstEntry()` | Lấy và xóa mapping đầu tiên |
-| `pollLastEntry()` | Lấy và xóa mapping cuối cùng |
-| `reversed()` | Tạo view map có thứ tự gặp đảo ngược |
+| `putFirst(key, value)` | Inserts or updates a mapping at the beginning of the encounter order |
+| `putLast(key, value)` | Inserts or updates a mapping at the end of the encounter order |
+| `firstEntry()` | Reads the first mapping without removing it |
+| `lastEntry()` | Reads the last mapping without removing it |
+| `pollFirstEntry()` | Retrieves and removes the first mapping |
+| `pollLastEntry()` | Retrieves and removes the last mapping |
+| `reversed()` | Creates a map view with reversed encounter order |
 
-Ngoài ra, `sequencedKeySet()`, `sequencedValues()` và `sequencedEntrySet()` cung cấp các view theo đúng thứ tự của map. Chúng hữu ích khi muốn duyệt key, value hoặc entry mà vẫn giữ encounter order.
+Additionally, `sequencedKeySet()`, `sequencedValues()`, and `sequencedEntrySet()` provide views in the exact order of the map. They are useful when you want to iterate over keys, values, or entries while preserving encounter order.
 
-Ví dụ khai báo:
+Declaration example:
 
 ```java
 import java.util.LinkedHashMap;
@@ -43,11 +43,11 @@ class Main {
 }
 ```
 
-`LinkedHashMap` là implementation phổ biến khi cần thứ tự gặp có thể kiểm soát. Khi khai báo biến theo `SequencedMap`, mã nguồn phụ thuộc vào hợp đồng của interface thay vì phụ thuộc trực tiếp vào toàn bộ API riêng của một implementation.
+`LinkedHashMap` is a common implementation when controllable encounter order is needed. Declaring the variable as `SequencedMap` makes the source code depend on the interface's contract rather than depending directly on the full implementation-specific API.
 
-## 2. Dùng SequencedMap để lưu lịch sử truy cập
+## 2. Using SequencedMap to Store Access History
 
-Lịch sử truy cập thường cần giữ thứ tự các sự kiện xảy ra. Một mapping có thể dùng mã sự kiện làm key và nội dung hoặc thông tin sự kiện làm value. Khi sự kiện mới xuất hiện, thêm nó vào cuối bằng `putLast`.
+An access history typically needs to preserve the order in which events occurred. A mapping can use an event ID as the key and event details or information as the value. When a new event arrives, append it to the end using `putLast`.
 
 ```java
 import java.time.Instant;
@@ -78,18 +78,18 @@ class AccessHistory {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `putLast` thêm sự kiện mới ở cuối lịch sử.
-- `sequencedEntrySet()` duyệt từ sự kiện cũ đến mới.
-- `reversed().sequencedEntrySet()` duyệt từ mới đến cũ.
-- Key là mã sự kiện, do đó mỗi sự kiện cần có mã duy nhất nếu muốn giữ tất cả bản ghi.
+- `putLast` appends the new event at the end of the history.
+- `sequencedEntrySet()` iterates from oldest event to newest.
+- `reversed().sequencedEntrySet()` iterates from newest to oldest.
+- The key is the event ID, so each event needs a unique ID if you want to keep all records.
 
-Nếu gọi `putLast` với một key đã tồn tại, map vẫn chỉ có một mapping cho key đó; mapping hiện tại được đặt lại ở vị trí cuối theo hợp đồng của thao tác hai đầu. Vì vậy, không nên dùng key trùng nếu mục tiêu là lưu nhiều sự kiện độc lập.
+If you call `putLast` with an existing key, the map still holds only one mapping for that key; the existing mapping is repositioned to the end according to the two-ended operation contract. Therefore, do not reuse keys if the goal is to store multiple independent events.
 
-### 2.1. Giới hạn số lượng bản ghi lịch sử
+### 2.1. Limiting the Number of History Records
 
-Một số màn hình chỉ cần giữ N sự kiện gần nhất. Có thể giới hạn kích thước bằng cách thêm mapping mới rồi xóa mapping đầu tiên khi vượt quá giới hạn:
+Some screens only need to keep the N most recent events. You can bound the size by appending the new mapping and removing the first mapping when exceeding the limit:
 
 ```java
 import java.util.LinkedHashMap;
@@ -101,7 +101,7 @@ class RecentHistory<K, V> {
 
     RecentHistory(int limit) {
         if (limit < 1) {
-            throw new IllegalArgumentException("limit phải lớn hơn 0");
+            throw new IllegalArgumentException("limit must be greater than 0");
         }
         this.limit = limit;
     }
@@ -120,13 +120,13 @@ class RecentHistory<K, V> {
 }
 ```
 
-Cách làm này giữ tối đa `limit` mapping theo thứ tự ghi nhận. Nếu key đã tồn tại, `putLast` cập nhật và đưa mapping đó về cuối, vì vậy chính sách trên phù hợp với lịch sử có định danh duy nhất và muốn ghi nhận lại key như một hoạt động mới.
+This approach keeps at most `limit` mappings in recording order. If a key already exists, `putLast` updates and moves that mapping to the end, so this policy suits histories with unique identifiers where you want to re-record a key as a new activity.
 
-Nếu cần lưu nhiều lần truy cập tới cùng một tài nguyên, hãy dùng mã sự kiện riêng làm key hoặc dùng một cấu trúc dạng queue/list. Không dùng tên tài nguyên làm key nếu các lần truy cập lặp lại đều cần được lưu thành bản ghi riêng.
+If you need to store multiple accesses to the same resource, use a distinct event ID as the key or use a queue/list structure. Do not use the resource name as the key if repeated accesses must all be stored as separate records.
 
-## 3. Dùng SequencedMap làm hàng đợi có key
+## 3. Using SequencedMap as a Keyed Queue
 
-Một hàng đợi công việc thường xử lý theo FIFO: công việc được đưa vào cuối và lấy ra từ đầu. Có thể biểu diễn hàng đợi bằng `SequencedMap` khi mỗi công việc có một key duy nhất, ví dụ job ID.
+A job queue typically processes in FIFO order: jobs are enqueued at the back and dequeued from the front. You can represent a queue using `SequencedMap` when each job has a unique key, such as a job ID.
 
 ```java
 import java.util.LinkedHashMap;
@@ -154,18 +154,18 @@ class JobQueue {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `enqueue` thêm công việc vào cuối hàng đợi.
-- `peekNext` đọc công việc đầu tiên mà không xóa.
-- `dequeue` lấy và xóa công việc đầu tiên.
-- `firstEntry()` và `pollFirstEntry()` trả về `null` khi map rỗng.
+- `enqueue` adds a job to the back of the queue.
+- `peekNext` reads the first job without removing it.
+- `dequeue` retrieves and removes the first job.
+- `firstEntry()` and `pollFirstEntry()` return `null` when the map is empty.
 
-Các phương thức đọc/xóa entry ở hai đầu trả về một `Map.Entry` đại diện cho mapping tại thời điểm gọi; hãy xem entry này như dữ liệu đọc, không dùng `setValue` để cập nhật map. Nếu cần cập nhật value, gọi `put` với key tương ứng.
+The methods that read/remove entries at both ends return a `Map.Entry` representing the mapping at the time of the call; treat this entry as read-only data and do not use `setValue` to update the map. If you need to update the value, call `put` with the corresponding key.
 
-### 3.1. Đưa công việc ưu tiên lên đầu
+### 3.1. Moving Priority Jobs to the Front
 
-Có thể dùng `putFirst` để đặt một công việc ở đầu hàng đợi:
+You can use `putFirst` to place a job at the front of the queue:
 
 ```java
 jobs.putLast("job-101", new Job("job-101", "Generate report"));
@@ -173,39 +173,39 @@ jobs.putLast("job-102", new Job("job-102", "Send notification"));
 jobs.putFirst("job-urgent", new Job("job-urgent", "Restore service"));
 ```
 
-Khi lấy bằng `pollFirstEntry()`, công việc `job-urgent` sẽ được lấy trước. Cách này phù hợp với một mức ưu tiên đơn giản như đưa tác vụ khẩn cấp lên đầu.
+When dequeuing with `pollFirstEntry()`, `job-urgent` will be taken first. This approach fits a simple single-level priority such as pushing an urgent task to the front.
 
-Đây không phải một priority queue tổng quát. `putFirst` chỉ định vị trí ở đầu; nó không tự so sánh độ ưu tiên, deadline hoặc trọng số của các công việc. Nếu cần sắp xếp theo nhiều mức ưu tiên hoặc cập nhật ưu tiên liên tục, hãy thiết kế quy tắc đặt vị trí hoặc chọn cấu trúc dữ liệu chuyên biệt.
+This is not a general priority queue. `putFirst` only specifies placement at the front; it does not automatically compare job priorities, deadlines, or weights. If you need sorting across multiple priority levels or continuous priority updates, design explicit placement rules or choose a specialized data structure.
 
-### 3.2. Key trùng và giới hạn của mô hình hàng đợi
+### 3.2. Duplicate Keys and Queue Model Limitations
 
-Map chỉ chứa tối đa một mapping cho mỗi key. Nếu gọi `putLast` với key đã tồn tại, mapping cũ được cập nhật và định vị lại ở cuối; nó không tạo thêm một phần tử hàng đợi mới.
+A map holds at most one mapping per key. If you call `putLast` with an existing key, the old mapping is updated and repositioned at the end; it does not create an additional queue element.
 
-Điều này quan trọng khi có thể enqueue nhiều công việc cùng loại:
+This matters when multiple jobs of the same kind can be enqueued:
 
-- Nếu mỗi công việc có ID duy nhất, `SequencedMap` có thể biểu diễn hàng đợi theo ID.
-- Nếu key đại diện cho loại công việc và cùng loại có thể xuất hiện nhiều lần, các lần enqueue sẽ ghi đè mapping cùng key.
-- Nếu cần lưu các phần tử trùng lặp hoặc chỉ cần FIFO, `Queue`/`Deque` thường là mô hình phù hợp hơn.
+- If each job has a unique ID, `SequencedMap` can represent an ID-based queue.
+- If the key represents the job type and the same type can appear multiple times, enqueue calls will overwrite the mapping with the same key.
+- If you need to store duplicate elements or only need FIFO, `Queue`/`Deque` is usually a better model.
 
-`SequencedMap` phù hợp khi cần vừa duy trì thứ tự vừa tra cứu nhanh theo key, chẳng hạn hủy hoặc cập nhật công việc dựa trên ID.
+`SequencedMap` is suitable when you need both to maintain order and to perform fast lookups by key, such as canceling or updating a job by ID.
 
-## 4. Dùng LinkedHashMap làm bộ nhớ đệm LRU
+## 4. Using LinkedHashMap as an LRU Cache
 
-LRU (Least Recently Used) là chính sách loại bỏ mục ít được truy cập gần đây nhất khi bộ nhớ đệm vượt quá dung lượng. Trong LRU cache, thứ tự map thường được duy trì từ ít được dùng gần đây nhất ở đầu đến được dùng gần đây nhất ở cuối.
+LRU (Least Recently Used) is a policy that evicts the least-recently accessed item when the cache exceeds capacity. In an LRU cache, the map order is typically maintained from least-recently used at the beginning to most-recently used at the end.
 
-`LinkedHashMap` hỗ trợ thứ tự truy cập (access-order) thông qua constructor có tham số `accessOrder = true`:
+`LinkedHashMap` supports access order via the constructor with `accessOrder = true`:
 
 ```java
 new LinkedHashMap<K, V>(initialCapacity, loadFactor, true)
 ```
 
-Trong chế độ này, các thao tác truy cập mapping như `get` sẽ đưa mapping được truy cập về cuối thứ tự gặp. Do đó:
+In this mode, operations that access a mapping such as `get` move the accessed mapping to the end of the encounter order. Consequently:
 
-- `firstEntry()` là mapping ít được truy cập gần đây nhất.
-- `lastEntry()` là mapping được truy cập gần đây nhất.
-- `pollFirstEntry()` lấy và xóa mapping LRU.
+- `firstEntry()` is the least-recently accessed mapping.
+- `lastEntry()` is the most-recently accessed mapping.
+- `pollFirstEntry()` retrieves and removes the LRU mapping.
 
-Ví dụ cache giới hạn dung lượng:
+Capacity-bounded cache example:
 
 ```java
 import java.util.LinkedHashMap;
@@ -217,7 +217,7 @@ class LruCache<K, V> {
 
     LruCache(int capacity) {
         if (capacity < 1) {
-            throw new IllegalArgumentException("capacity phải lớn hơn 0");
+            throw new IllegalArgumentException("capacity must be greater than 0");
         }
 
         this.capacity = capacity;
@@ -242,53 +242,53 @@ class LruCache<K, V> {
 }
 ```
 
-Khi thêm mapping mới, nó xuất hiện ở cuối thứ tự truy cập. Nếu kích thước vượt quá `capacity`, `pollFirstEntry()` loại bỏ mapping ở đầu, tức mapping ít được truy cập gần đây nhất.
+When a new mapping is inserted, it appears at the end of the access order. If the size exceeds `capacity`, `pollFirstEntry()` evicts the mapping at the front, i.e., the least-recently accessed mapping.
 
-Đây là một ví dụ LRU đơn giản để minh họa cách dùng `SequencedMap` với access-order `LinkedHashMap`. Ứng dụng production còn cần cân nhắc đồng bộ đa luồng, tải dữ liệu khi cache miss, thời hạn hết hạn (TTL), giới hạn bộ nhớ theo kích thước value và thống kê hit/miss.
+This is a simple LRU example to illustrate using `SequencedMap` with an access-order `LinkedHashMap`. Production applications also need to consider multithreaded synchronization, loading data on cache miss, expiration (TTL), memory limits based on value size, and hit/miss statistics.
 
-### 4.1. Minh họa thứ tự LRU
+### 4.1. Illustrating LRU Ordering
 
-Giả sử cache có dung lượng 3 và lần lượt nhận các thao tác:
+Suppose a cache has capacity 3 and sequentially receives the following operations:
 
-| Thao tác | Thứ tự từ LRU đến MRU |
+| Operation | Order from LRU to MRU |
 |---|---|
-| Thêm A, B, C | A, B, C |
-| Truy cập A | B, C, A |
-| Thêm D | C, A, D |
-| Truy cập C | A, D, C |
-| Thêm E | D, C, E |
+| Add A, B, C | A, B, C |
+| Access A | B, C, A |
+| Add D | C, A, D |
+| Access C | A, D, C |
+| Add E | D, C, E |
 
-LRU là phần tử ở đầu. Sau khi thêm D, B bị loại bỏ vì nó là phần tử ít được truy cập gần đây nhất. Sau khi truy cập C và thêm E, A bị loại bỏ.
+LRU is the element at the front. After adding D, B is evicted because it is the least-recently accessed element. After accessing C and adding E, A is evicted.
 
-Có thể quan sát trạng thái bằng `firstEntry()` và `lastEntry()`:
+You can observe the state using `firstEntry()` and `lastEntry()`:
 
 ```java
 var leastRecent = entries.firstEntry();
 var mostRecent = entries.lastEntry();
 ```
 
-Lưu ý: ví dụ bảng mô tả chính sách LRU. Với cache thực tế, thao tác đọc hoặc ghi mapping phải được thiết kế nhất quán để mọi truy cập liên quan đều cập nhật thứ tự đúng như chính sách mong muốn.
+Note: the table example illustrates the LRU policy. In a real cache, mapping read or write operations must be designed consistently so every relevant access updates the order according to the desired policy.
 
-## 5. Phân biệt insertion-order và access-order
+## 5. Distinguishing Insertion-Order and Access-Order
 
-`LinkedHashMap` có hai chế độ encounter order phổ biến:
+`LinkedHashMap` has two common encounter-order modes:
 
-| Chế độ | Thứ tự | Ứng dụng |
+| Mode | Order | Use case |
 |---|---|---|
-| Insertion-order | Theo thứ tự mapping được chèn lần đầu | Lịch sử, cấu hình, danh sách kết quả |
-| Access-order | Theo thứ tự truy cập, từ ít gần đây nhất đến nhiều gần đây nhất | LRU cache |
+| Insertion-order | By the order mappings were first inserted | Histories, configurations, result lists |
+| Access-order | By access order, from least recent to most recent | LRU caches |
 
-Với insertion-order, cập nhật value của key đã tồn tại bằng `put` không tự động di chuyển mapping khỏi vị trí hiện tại. Nếu muốn chủ động di chuyển mapping đến một đầu, dùng `putFirst` hoặc `putLast`.
+With insertion-order, updating the value of an existing key with `put` does not automatically move the mapping out of its current position. If you want to explicitly move a mapping to one end, use `putFirst` or `putLast`.
 
-Với access-order, các thao tác truy cập mapping có thể làm thay đổi encounter order. Vì vậy, duyệt map trong lúc thực hiện `get` trên cùng map có thể làm thay đổi cấu trúc thứ tự và gây `ConcurrentModificationException` với iterator fail-fast. Nếu cần duyệt để xử lý, hãy tránh truy cập map theo cách làm thay đổi thứ tự trong chính vòng lặp đó hoặc duyệt trên bản sao phù hợp.
+With access-order, mapping access operations can alter the encounter order. Therefore, iterating over the map while performing `get` on the same map can alter the ordering structure and cause `ConcurrentModificationException` with fail-fast iterators. If you need to iterate for processing, avoid accessing the map in ways that alter order inside that loop, or iterate over an appropriate copy.
 
-Không nên chọn access-order cho mọi loại lịch sử. Nếu yêu cầu là lưu thứ tự phát sinh bất kể người dùng mở lại một mục, insertion-order thường dễ hiểu và đúng ý nghĩa hơn.
+Do not choose access-order for every kind of history. If the requirement is to preserve occurrence order regardless of whether a user reopens an item, insertion-order is usually clearer and semantically accurate.
 
-## 6. reversed() và các view có thứ tự
+## 6. reversed() and Ordered Views
 
-`SequencedMap.reversed()` trả về một view map có encounter order ngược với map gốc. View này được liên kết với map nền; các thay đổi qua view được phản ánh vào map gốc và ngược lại theo hợp đồng của SequencedMap.
+`SequencedMap.reversed()` returns a map view whose encounter order is the reverse of the original map. This view is linked to the backing map; changes through the view are reflected in the original map and vice versa according to the SequencedMap contract.
 
-Ví dụ đọc lịch sử mới nhất trước:
+Example reading newest history first:
 
 ```java
 SequencedMap<Long, String> history = new LinkedHashMap<>();
@@ -301,89 +301,89 @@ for (var entry : history.reversed().sequencedEntrySet()) {
 }
 ```
 
-Kết quả bắt đầu từ mapping có key `3`, sau đó `2` và `1`. Không cần tạo một map mới chỉ để đảo thứ tự duyệt.
+Output starts with the mapping with key `3`, then `2` and `1`. There is no need to create a new map just to reverse the iteration order.
 
-Các view theo thứ tự có thể dùng trực tiếp:
+Ordered views can be used directly:
 
-- `sequencedKeySet()`: tập key có thứ tự.
-- `sequencedValues()`: collection value có thứ tự.
-- `sequencedEntrySet()`: tập entry có thứ tự.
+- `sequencedKeySet()`: ordered set of keys.
+- `sequencedValues()`: ordered collection of values.
+- `sequencedEntrySet()`: ordered set of entries.
 
-Các view này gắn với map nền. Nếu cần snapshot để duyệt ổn định trong khi map tiếp tục thay đổi, hãy tạo bản sao phù hợp trước khi xử lý.
+These views are tied to the backing map. If you need a snapshot for stable iteration while the map continues to change, make an appropriate copy before processing.
 
-## 7. SequencedMap với SortedMap và TreeMap
+## 7. SequencedMap with SortedMap and TreeMap
 
-`TreeMap` cũng triển khai `SequencedMap`, nhưng encounter order của nó do natural ordering hoặc `Comparator` quyết định. `reversed()` tạo view theo thứ tự so sánh ngược.
+`TreeMap` also implements `SequencedMap`, but its encounter order is determined by natural ordering or a `Comparator`. `reversed()` creates a view in the reverse comparison order.
 
-Với sorted map, `putFirst` và `putLast` không thể ép một key vào vị trí tùy ý vì điều đó sẽ vi phạm thứ tự sắp xếp; các thao tác này ném `UnsupportedOperationException`. Việc chèn vẫn được thực hiện bằng `put`, và vị trí do comparator quyết định.
+With sorted maps, `putFirst` and `putLast` cannot force a key into an arbitrary position because doing so would violate sorted order; these operations throw `UnsupportedOperationException`. Insertion is still done with `put`, and the position is determined by the comparator.
 
-Do đó:
+Therefore:
 
-- Dùng `LinkedHashMap` khi ứng dụng cần điều khiển thứ tự chèn hoặc thứ tự truy cập.
-- Dùng `TreeMap` khi cần thứ tự theo key hoặc comparator.
-- Dùng `SequencedMap` làm kiểu tham chiếu khi chỉ cần thao tác theo thứ tự và không muốn phụ thuộc vào implementation cụ thể.
+- Use `LinkedHashMap` when the application needs to control insertion order or access order.
+- Use `TreeMap` when you need order by key or comparator.
+- Use `SequencedMap` as the reference type when you only need ordered operations and do not want to depend on a specific implementation.
 
-Không nên dùng `TreeMap` làm lịch sử theo thứ tự phát sinh nếu key không được thiết kế để sắp xếp theo đúng trình tự nghiệp vụ.
+Do not use `TreeMap` as a chronological occurrence history if keys are not designed to sort in the exact business sequence.
 
-## 8. Xử lý map rỗng, entry và khả năng sửa đổi
+## 8. Handling Empty Maps, Entries, and Modifiability
 
-Khác với `SequencedCollection.getFirst()`, các phương thức `SequencedMap.firstEntry()`, `lastEntry()`, `pollFirstEntry()` và `pollLastEntry()` trả về `null` khi map rỗng.
+Unlike `SequencedCollection.getFirst()`, `SequencedMap.firstEntry()`, `lastEntry()`, `pollFirstEntry()`, and `pollLastEntry()` return `null` when the map is empty.
 
 ```java
 Map.Entry<String, Integer> first = scores.firstEntry();
 
 if (first == null) {
-    System.out.println("Map chưa có dữ liệu");
+    System.out.println("Map has no data");
 } else {
     System.out.println(first.getKey() + " = " + first.getValue());
 }
 ```
 
-Các phương thức `pollFirstEntry()` và `pollLastEntry()` xóa mapping được trả về. Các phương thức `firstEntry()` và `lastEntry()` chỉ đọc mapping.
+`pollFirstEntry()` and `pollLastEntry()` remove the returned mapping. `firstEntry()` and `lastEntry()` only read the mapping.
 
-Khả năng sửa đổi còn phụ thuộc implementation. Một map không sửa đổi được có thể ném `UnsupportedOperationException` khi gọi `putFirst`, `putLast` hoặc các phương thức xóa. View đảo ngược cũng không tự làm cho map có thể sửa đổi.
+Modifiability also depends on the implementation. An unmodifiable map may throw `UnsupportedOperationException` when calling `putFirst`, `putLast`, or removal methods. A reversed view does not automatically make a map modifiable either.
 
-Các entry được trả về từ những phương thức đầu/cuối là snapshot không hỗ trợ cập nhật mapping qua `setValue`. Để thay đổi value, dùng `put(key, newValue)` hoặc API cập nhật tương ứng trên map.
+Entries returned from first/last methods are snapshots that do not support updating the mapping via `setValue`. To change a value, use `put(key, newValue)` or the corresponding update API on the map.
 
-## 9. Thread safety và tính nhất quán
+## 9. Thread Safety and Consistency
 
-`SequencedMap` chỉ quy định thứ tự và các thao tác hai đầu; interface không đảm bảo thread safety. `LinkedHashMap` và các view của nó không tự đồng bộ hóa khi nhiều luồng truy cập.
+`SequencedMap` only specifies ordering and two-ended operations; the interface does not guarantee thread safety. `LinkedHashMap` and its views are not automatically synchronized when accessed by multiple threads.
 
-Trong hàng đợi công việc hoặc cache chia sẻ giữa nhiều luồng, thao tác ghép như:
+In a job queue or cache shared across multiple threads, a compound operation such as:
 
-1. Đọc mapping đầu tiên.
-2. Xóa mapping đầu tiên.
-3. Cập nhật trạng thái xử lý.
+1. Read the first mapping.
+2. Remove the first mapping.
+3. Update processing state.
 
-cần được bảo vệ như một đơn vị nhất quán nếu ứng dụng yêu cầu không mất hoặc xử lý trùng công việc. Việc chỉ kiểm tra `isEmpty()` rồi gọi `pollFirstEntry()` không tạo thành thao tác nguyên tử.
+must be protected as a consistent unit if the application requires not losing or duplicating jobs. Merely checking `isEmpty()` and then calling `pollFirstEntry()` does not form an atomic operation.
 
-Có thể dùng một khóa đồng bộ chung quanh các thao tác trên map nếu tải và mô hình ứng dụng cho phép. Với hệ thống cần hàng đợi hoặc cache đồng thời ở quy mô lớn, nên cân nhắc các cấu trúc dữ liệu hoặc thư viện chuyên dụng có hợp đồng concurrency phù hợp. Không nên coi fail-fast iterator là cơ chế đồng bộ.
+You can use a shared synchronization lock around map operations if load and application architecture permit. For concurrent queues or caches at large scale, consider specialized data structures or libraries with appropriate concurrency contracts. Do not treat fail-fast iterators as a synchronization mechanism.
 
-## 10. Các lỗi thường gặp
+## 10. Common Errors
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | How to handle |
 |---|---|---|
-| Dùng map không có encounter order cho lịch sử | `Map` nói chung không cam kết thứ tự duyệt | Dùng implementation có thứ tự như `LinkedHashMap` |
-| Dùng key trùng để lưu nhiều sự kiện hoặc công việc | Map chỉ có một mapping cho mỗi key | Tạo ID riêng cho từng bản ghi hoặc dùng Queue/Deque |
-| Gọi `pollFirstEntry` mà không xử lý map rỗng | Map rỗng trả về `null` | Kiểm tra kết quả trước khi truy cập key/value |
-| Dùng insertion-order map làm LRU | Đọc key không tự chuyển mapping về cuối | Dùng access-order `LinkedHashMap` |
-| Dùng `putFirst`/`putLast` với `TreeMap` | Comparator quyết định vị trí key | Dùng `put` và để map sắp xếp |
-| Giả định reversed view là bản sao | Nhầm view với cấu trúc độc lập | Tạo map mới từ view nếu cần snapshot |
-| Cho rằng SequencedMap an toàn đa luồng | Interface không cung cấp đồng bộ hóa | Dùng khóa hoặc cấu trúc concurrency phù hợp |
+| Using a map without encounter order for history | `Map` in general does not guarantee iteration order | Use an ordered implementation such as `LinkedHashMap` |
+| Using duplicate keys to store multiple events or jobs | A map has only one mapping per key | Generate a separate ID per record or use Queue/Deque |
+| Calling `pollFirstEntry` without handling an empty map | An empty map returns `null` | Check the result before accessing key/value |
+| Using an insertion-order map as LRU | Reading a key does not move the mapping to the end | Use access-order `LinkedHashMap` |
+| Using `putFirst`/`putLast` with `TreeMap` | Comparator determines key positions | Use `put` and let the map sort |
+| Assuming a reversed view is a copy | Confusing a view with an independent structure | Create a new map from the view if a snapshot is needed |
+| Assuming SequencedMap is multithread-safe | The interface does not provide synchronization | Use a lock or appropriate concurrency structure |
 
-## 11. Chọn mô hình cho từng bài toán
+## 11. Choosing a Model for Each Problem
 
-| Bài toán | Cách tổ chức thứ tự | Phương thức tiêu biểu | Implementation gợi ý |
+| Problem | How order is organized | Typical methods | Suggested implementation |
 |---|---|---|---|
-| Lịch sử truy cập/sự kiện | Cũ ở đầu, mới ở cuối | `putLast`, `reversed()`, `pollFirstEntry()` để giới hạn lịch sử | `LinkedHashMap` insertion-order |
-| Hàng đợi công việc có ID duy nhất | Công việc mới ở cuối, lấy công việc đầu | `putLast`, `firstEntry`, `pollFirstEntry` | `LinkedHashMap` |
-| Tác vụ cần xử lý trước | Đưa tác vụ lên đầu | `putFirst`, `pollFirstEntry` | `LinkedHashMap` |
-| Cache LRU | Ít được truy cập ở đầu, mới truy cập ở cuối | `get`, `firstEntry`, `pollFirstEntry` | `LinkedHashMap` access-order |
-| Map sắp xếp theo key | Theo natural order hoặc comparator | `firstEntry`, `lastEntry`, `reversed()` | `TreeMap` |
+| Access/event history | Old at front, new at back | `putLast`, `reversed()`, `pollFirstEntry()` to cap history | Insertion-order `LinkedHashMap` |
+| Job queue with unique IDs | New jobs at back, take from front | `putLast`, `firstEntry`, `pollFirstEntry` | `LinkedHashMap` |
+| Task needing priority processing | Push task to front | `putFirst`, `pollFirstEntry` | `LinkedHashMap` |
+| LRU cache | Least recently accessed at front, most recently accessed at back | `get`, `firstEntry`, `pollFirstEntry` | Access-order `LinkedHashMap` |
+| Key-sorted map | By natural order or comparator | `firstEntry`, `lastEntry`, `reversed()` | `TreeMap` |
 
-Một map có thứ tự có thể phục vụ nhiều bài toán, nhưng chính sách của từng bài toán phải được xác định rõ. Lịch sử cần giữ thứ tự phát sinh; queue cần quy tắc enqueue/dequeue; LRU cần cập nhật thứ tự mỗi khi mapping được truy cập. Chọn đúng implementation và thao tác đầu/cuối sẽ giúp code thể hiện trực tiếp chính sách đó.
+An ordered map can serve many problems, but each problem's policy must be clearly defined. Histories need to preserve occurrence order; queues need enqueue/dequeue rules; LRU needs to update order whenever a mapping is accessed. Choosing the right implementation and two-ended operations lets the code express that policy directly.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — SequencedMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html)
 - [Oracle Java SE 21 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html)

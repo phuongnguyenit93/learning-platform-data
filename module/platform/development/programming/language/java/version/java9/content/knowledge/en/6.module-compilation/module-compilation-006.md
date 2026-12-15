@@ -1,35 +1,35 @@
-# Kiểm tra tập mô-đun bằng `--list-modules` và `--describe-module`
+# Inspecting Module Sets with `--list-modules` and `--describe-module`
 
-Java Platform Module System (JPMS) cung cấp các lệnh để xem những mô-đun mà runtime có thể quan sát và đọc descriptor của từng mô-đun. Hai lệnh quan trọng là:
+The Java Platform Module System (JPMS) provides commands to inspect the modules observable by the runtime and read the descriptor of each module. Two key commands are:
 
-- `java --list-modules`: liệt kê các mô-đun có thể quan sát trong runtime image và trên module path.
-- `java --describe-module <module-name>`: hiển thị mô tả của một mô-đun theo tên mô-đun.
+- `java --list-modules`: lists the observable modules in the runtime image and on the module path.
+- `java --describe-module <module-name>`: displays the description of a module by module name.
 
-Khi cần kiểm tra một JAR cụ thể mà không cần tra cứu mô-đun qua module path, dùng thêm `jar --describe-module --file <jar-file>`.
+When you need to inspect a specific JAR without looking up the module via the module path, also use `jar --describe-module --file <jar-file>`.
 
-## 1. Phân biệt module path, mô-đun có thể quan sát và mô-đun đã được resolve
+## 1. Distinguishing Module Path, Observable Modules, and Resolved Modules
 
-JPMS tìm mô-đun từ hai nguồn chính:
+JPMS searches for modules from two main sources:
 
-- **Runtime image**: các mô-đun đi kèm JDK/JRE đang chạy, thường có tên bắt đầu bằng `java.` hoặc `jdk.`.
-- **Module path**: các mô-đun ứng dụng hoặc thư viện được cung cấp qua tùy chọn `--module-path` (`-p`). Module path có thể chứa modular JAR và thư mục mô-đun đã giải nén (exploded module).
+- **Runtime image**: the modules bundled with the running JDK/JRE, typically starting with `java.` or `jdk.`.
+- **Module path**: application or library modules supplied via the `--module-path` (`-p`) option. The module path can contain modular JARs and exploded module directories.
 
-Khái niệm **observable module** có nghĩa là mô-đun mà hệ thống mô-đun có thể tìm thấy từ các nguồn đó. Một mô-đun xuất hiện trong `--list-modules` chưa chắc đã được resolve hoặc nạp vào ứng dụng hiện tại.
+The concept of an **observable module** means a module that the module system can find from those sources. A module appearing in `--list-modules` is not necessarily resolved or loaded into the current application.
 
-Ví dụ, một JAR mô-đun nằm trên module path có thể xuất hiện trong danh sách dù ứng dụng chưa khai báo `requires` tới nó. `--list-modules` giúp kiểm tra khả năng quan sát, không phải báo cáo đầy đủ đồ thị dependency đã resolve.
+For example, a modular JAR on the module path may appear in the list even if the application has not declared `requires` on it. `--list-modules` helps verify observability, not provide a full report of the resolved dependency graph.
 
-## 2. `java --list-modules` — liệt kê các mô-đun
+## 2. `java --list-modules` — Listing Modules
 
-Cú pháp:
+Syntax:
 
 ```bash
 java --list-modules
 java --module-path mods --list-modules
 ```
 
-Lệnh đầu liệt kê các mô-đun có thể quan sát từ runtime image. Lệnh thứ hai bổ sung các mô-đun có thể quan sát trong thư mục `mods` trên module path.
+The first command lists observable modules from the runtime image. The second adds observable modules in the `mods` directory on the module path.
 
-Ví dụ, runtime image có thể chứa các mô-đun như:
+For example, the runtime image might contain modules such as:
 
 ```text
 java.base@24.0.2
@@ -41,42 +41,42 @@ jdk.compiler@24.0.2
 jdk.jartool@24.0.2
 ```
 
-Phiên bản hiển thị phụ thuộc JDK đang chạy. Danh sách đầy đủ thường dài hơn nhiều; ví dụ trên chỉ trích một số dòng tiêu biểu.
+The displayed version depends on the running JDK. The full list is usually much longer; the example above only extracts a few representative lines.
 
-Nếu module path có mô-đun ứng dụng, phần tương ứng có thể xuất hiện như sau:
+If the module path contains an application module, the corresponding entry may appear as:
 
 ```text
 com.example.inventory file:///.../mods/com.example.inventory.jar
 ```
 
-JAR automatic module có thể được đánh dấu `automatic`:
+An automatic module JAR may be marked `automatic`:
 
 ```text
 legacy.utils@2.1 file:///.../mods/legacy-utils-2.1.jar automatic
 ```
 
-Để lọc một tên mô-đun khi dùng PowerShell:
+To filter for a module name in PowerShell:
 
 ```powershell
 java --module-path mods --list-modules | Select-String 'java.sql|com.example.inventory'
 ```
 
-Trên Bash hoặc shell tương tự:
+On Bash or a similar shell:
 
 ```bash
 java --module-path mods --list-modules | grep -E 'java.sql|com.example.inventory'
 ```
 
-### Điều cần nhớ về `--list-modules`
+### Things to Remember About `--list-modules`
 
-- Danh sách gồm các mô-đun có thể quan sát, không chỉ các mô-đun mà ứng dụng đang dùng.
-- Mô-đun trên module path có thể xuất hiện dù chưa được resolve.
-- JAR trên classpath thuộc unnamed module; nó không được liệt kê như một named module riêng.
-- Tên mô-đun và tên tệp JAR không nhất thiết giống nhau, đặc biệt với automatic module.
+- The list includes observable modules, not only the modules actively used by the application.
+- A module on the module path can appear even if it has not been resolved.
+- A JAR on the classpath belongs to the unnamed module; it is not listed as a separate named module.
+- The module name and JAR filename are not necessarily identical, especially for automatic modules.
 
-## 3. `java --describe-module` — xem descriptor của một mô-đun
+## 3. `java --describe-module` — Viewing a Module's Descriptor
 
-Cú pháp:
+Syntax:
 
 ```bash
 java --describe-module java.base
@@ -84,9 +84,9 @@ java --describe-module java.sql
 java --module-path mods --describe-module com.example.inventory
 ```
 
-Đối số là **tên mô-đun**, không phải đường dẫn JAR. Với mô-đun trên module path, truyền cùng module path khi tra cứu. Với mô-đun của runtime image như `java.sql`, không cần chỉ định module path.
+The argument is the **module name**, not the JAR path. For a module on the module path, pass the same module path when looking it up. For runtime image modules such as `java.sql`, there is no need to specify a module path.
 
-Ví dụ rút gọn khi chạy `java --describe-module java.sql`:
+Abbreviated example when running `java --describe-module java.sql`:
 
 ```text
 java.sql@24.0.2
@@ -99,36 +99,36 @@ requires java.transaction.xa transitive
 uses java.sql.Driver
 ```
 
-Kết quả giúp đọc các thành phần chính của descriptor:
+The output helps read the main components of the descriptor:
 
-| Dòng trong kết quả | Ý nghĩa |
+| Line in Output | Meaning |
 | --- | --- |
-| `java.sql@24.0.2` | Tên mô-đun và phiên bản (nếu có) |
-| `exports java.sql` | Package được export không giới hạn cho mô-đun khác |
-| `qualified exports ... to ...` | Package chỉ được export cho những mô-đun được chỉ định |
-| `requires other.module` | Dependency tới mô-đun khác |
-| `requires other.module transitive` | Dependency được truyền khả năng đọc tới mô-đun đọc mô-đun hiện tại |
-| `requires other.module static` | Dependency chỉ bắt buộc lúc biên dịch; có thể vắng mặt khi chạy nếu không được dùng |
-| `requires java.base mandated` | Dependency ngầm định do hệ thống mô-đun thêm vào |
-| `opens package.name` | Package được mở cho phản chiếu sâu ở runtime |
-| `uses service.Type` | Mô-đun sử dụng một service theo ServiceLoader |
-| `provides service.Type with Impl` | Mô-đun cung cấp implementation cho một service |
-| `contains package.name` | Package nằm trong mô-đun nhưng không được export như API công khai |
-| `main-class ...` | Lớp main được khai báo trong descriptor hoặc metadata của JAR |
+| `java.sql@24.0.2` | Module name and version (if present) |
+| `exports java.sql` | Package exported unconditionally to other modules |
+| `qualified exports ... to ...` | Package exported only to the specified modules |
+| `requires other.module` | Dependency on another module |
+| `requires other.module transitive` | Dependency whose readability is propagated to modules reading the current module |
+| `requires other.module static` | Dependency required only at compile time; may be absent at runtime if unused |
+| `requires java.base mandated` | Implicit dependency added by the module system |
+| `opens package.name` | Package opened for deep reflection at runtime |
+| `uses service.Type` | Module consumes a service via ServiceLoader |
+| `provides service.Type with Impl` | Module provides an implementation for a service |
+| `contains package.name` | Package resides in the module but is not exported as public API |
+| `main-class ...` | Main class declared in the descriptor or JAR metadata |
 
-Không phải mô-đun nào cũng có tất cả các dòng trên. Kết quả phản ánh descriptor thực tế và có thể khác giữa các phiên bản JDK.
+Not every module has all of the lines above. The output reflects the actual descriptor and may differ across JDK versions.
 
-`java --describe-module` tự hiển thị các directive cần thiết; không thêm tùy chọn `--verbose` vào lệnh này.
+`java --describe-module` displays the necessary directives on its own; do not add the `--verbose` option to this command.
 
-## 4. `jar --describe-module` — kiểm tra trực tiếp một JAR
+## 4. `jar --describe-module` — Inspecting a JAR Directly
 
-`java --describe-module` tìm mô-đun theo tên trong runtime image hoặc module path. Nếu muốn xem descriptor của đúng tệp JAR đang phát hành, dùng công cụ `jar`:
+`java --describe-module` looks up a module by name in the runtime image or on the module path. If you want to view the descriptor of the exact JAR file being released, use the `jar` tool:
 
 ```bash
 jar --describe-module --file mods/com.example.inventory.jar
 ```
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 com.example.inventory jar:file:///.../com.example.inventory.jar!/module-info.class
@@ -137,20 +137,20 @@ requires java.base mandated
 main-class com.example.inventory.Main
 ```
 
-Đầu ra cho biết JAR chứa `module-info.class`, tên mô-đun, package export, dependency và lớp main nếu có. Cách này hữu ích khi kiểm tra artifact sau khi build hoặc trước khi phát hành.
+The output indicates that the JAR contains `module-info.class`, the module name, exported packages, dependencies, and the main class if present. This approach is useful when verifying an artifact after building or before releasing.
 
-### So sánh hai lệnh describe
+### Comparing the Two Describe Commands
 
-| Lệnh | Tra cứu theo | Phù hợp khi |
+| Command | Looks up by | Suitable when |
 | --- | --- | --- |
-| `java --describe-module com.example.inventory` | Tên mô-đun có thể quan sát | Muốn xem mô-đun mà runtime tìm được trên module path hoặc runtime image |
-| `jar --describe-module --file mods/com.example.inventory.jar` | Tệp JAR cụ thể | Muốn xác minh descriptor thực sự được đóng gói trong artifact |
+| `java --describe-module com.example.inventory` | Observable module name | You want to see the module the runtime finds on the module path or runtime image |
+| `jar --describe-module --file mods/com.example.inventory.jar` | Specific JAR file | You want to verify the descriptor actually packaged inside the artifact |
 
-## 5. Ví dụ hoàn chỉnh: build và kiểm tra một modular JAR
+## 5. Complete Example: Building and Inspecting a Modular JAR
 
-Ta tạo mô-đun `com.example.inventory`, export package `com.example.inventory` và có lớp main để chạy thử.
+We create the `com.example.inventory` module, export the `com.example.inventory` package, and include a main class for testing.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 src/
@@ -195,29 +195,29 @@ public class Main {
 }
 ```
 
-### Biên dịch và đóng gói
+### Compiling and Packaging
 
-Tạo hai thư mục output `out` và `mods`. Với Windows PowerShell:
+Create two output directories `out` and `mods`. In Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Path out, mods -Force | Out-Null
 ```
 
-Với Bash:
+In Bash:
 
 ```bash
 mkdir -p out mods
 ```
 
-Biên dịch mô-đun:
+Compile the module:
 
 ```bash
 javac --module-source-path src -d out -m com.example.inventory
 ```
 
-`--module-source-path src` cho biết thư mục chứa các cây mã nguồn mô-đun; `-m` chọn mô-đun cần biên dịch. Kết quả được đặt trong `out/com.example.inventory`.
+`--module-source-path src` specifies the directory containing the module source trees; `-m` selects the module to compile. The output is placed in `out/com.example.inventory`.
 
-Đóng gói thành modular JAR:
+Package into a modular JAR:
 
 ```bash
 jar --create --file mods/com.example.inventory.jar \
@@ -225,37 +225,37 @@ jar --create --file mods/com.example.inventory.jar \
     -C out/com.example.inventory .
 ```
 
-`module-info.class` nằm ở gốc thư mục đầu vào `out/com.example.inventory`, nên được đóng gói ở gốc JAR.
+`module-info.class` resides at the root of the input directory `out/com.example.inventory`, so it is packaged at the root of the JAR.
 
-### Chạy mô-đun
+### Running the Module
 
 ```bash
 java --module-path mods --module com.example.inventory
 ```
 
-Kết quả:
+Result:
 
 ```text
 inventory status = ready
 ```
 
-### Liệt kê và mô tả mô-đun vừa tạo
+### Listing and Describing the Newly Created Module
 
-Liệt kê mô-đun trên module path:
+List modules on the module path:
 
 ```bash
 java --module-path mods --list-modules
 ```
 
-Trong danh sách, tìm dòng có `com.example.inventory` và đường dẫn tới JAR.
+In the list, look for the line containing `com.example.inventory` and the path to the JAR.
 
-Mô tả theo tên mô-đun:
+Describe by module name:
 
 ```bash
 java --module-path mods --describe-module com.example.inventory
 ```
 
-Kết quả tiêu biểu:
+Typical output:
 
 ```text
 com.example.inventory file:///.../mods/com.example.inventory.jar
@@ -263,13 +263,13 @@ exports com.example.inventory
 requires java.base mandated
 ```
 
-Kiểm tra trực tiếp JAR:
+Inspect the JAR directly:
 
 ```bash
 jar --describe-module --file mods/com.example.inventory.jar
 ```
 
-Kết quả tiêu biểu:
+Typical output:
 
 ```text
 com.example.inventory jar:file:///.../com.example.inventory.jar!/module-info.class
@@ -278,21 +278,21 @@ requires java.base mandated
 main-class com.example.inventory.Main
 ```
 
-Đường dẫn `file:///...` thay đổi theo máy. Điều quan trọng là tên mô-đun, directive và `module-info.class` được đọc đúng.
+The `file:///...` path varies by machine. What matters is that the module name, directives, and `module-info.class` are read properly.
 
-## 6. Automatic module: nhận diện JAR chưa có `module-info.class`
+## 6. Automatic Modules: Recognizing JARs Without `module-info.class`
 
-Một JAR chưa có module descriptor vẫn có thể được đưa lên module path như một **automatic module**. Cơ chế này giúp tích hợp thư viện JAR hiện có trong quá trình chuyển đổi sang JPMS.
+A JAR without a module descriptor can still be placed on the module path as an **automatic module**. This mechanism helps integrate existing library JARs during migration to JPMS.
 
-Nếu JAR không có `module-info.class` và không khai báo tên mô-đun trong manifest, runtime suy ra tên từ tên tệp. Ví dụ:
+If a JAR has no `module-info.class` and does not declare a module name in its manifest, the runtime derives the name from the filename. For example:
 
 ```text
 legacy-utils-2.1.jar
 ```
 
-Có thể được suy ra thành mô-đun `legacy.utils`, phiên bản `2.1`. Nếu manifest có thuộc tính `Automatic-Module-Name`, tên được khai báo ở đó được dùng thay cho tên suy ra từ tệp.
+can be derived as module `legacy.utils`, version `2.1`. If the manifest has the `Automatic-Module-Name` attribute, the name declared there is used instead of the filename-derived name.
 
-Đặt JAR trên module path:
+Place the JAR on the module path:
 
 ```text
 mods/
@@ -300,25 +300,25 @@ mods/
 └── legacy-utils-2.1.jar
 ```
 
-Liệt kê:
+List modules:
 
 ```bash
 java --module-path mods --list-modules
 ```
 
-Trong kết quả, automatic module được đánh dấu:
+In the output, the automatic module is marked:
 
 ```text
 legacy.utils@2.1 file:///.../mods/legacy-utils-2.1.jar automatic
 ```
 
-Mô tả bằng Java launcher:
+Describe using the Java launcher:
 
 ```bash
 java --module-path mods --describe-module legacy.utils
 ```
 
-Kết quả tiêu biểu:
+Typical output:
 
 ```text
 legacy.utils@2.1 file:///.../mods/legacy-utils-2.1.jar automatic
@@ -326,68 +326,68 @@ requires java.base mandated
 contains org.example.legacy
 ```
 
-Kiểm tra trực tiếp JAR:
+Inspect the JAR directly:
 
 ```bash
 jar --describe-module --file mods/legacy-utils-2.1.jar
 ```
 
-Đầu ra bắt đầu bằng thông báo:
+The output begins with the message:
 
 ```text
 No module descriptor found. Derived automatic module.
 ```
 
-Automatic module có các quy tắc tương thích riêng, trong đó các package của nó được export ngầm và mô-đun có thể đọc các mô-đun quan sát được. Khi có thể, thư viện nên cung cấp module descriptor tường minh để khai báo rõ dependency và API được export.
+Automatic modules have their own compatibility rules, in which their packages are implicitly exported and the module can read all observable modules. Whenever possible, libraries should provide an explicit module descriptor to clearly declare dependencies and exported APIs.
 
-## 7. Kiểm tra module graph khi chạy ứng dụng
+## 7. Inspecting the Module Graph When Running an Application
 
-`--list-modules` cho biết mô-đun nào có thể quan sát; `--describe-module` cho biết descriptor của một mô-đun. Nếu cần xem quá trình resolve dependency khi ứng dụng khởi chạy, dùng:
+`--list-modules` shows which modules are observable; `--describe-module` shows the descriptor of a module. If you need to observe the dependency resolution process when the application starts, use:
 
 ```bash
 java --show-module-resolution --module-path mods --module com.example.inventory
 ```
 
-Tùy chọn này in các dòng như `root`, `requires` và `binds` để cho thấy mô-đun gốc cùng những dependency được resolve hoặc liên kết trong lần chạy đó. Đầu ra có thể dài vì service binding.
+This option prints lines such as `root`, `requires`, and `binds` to show the root module and the dependencies resolved or bound during that run. The output can be lengthy due to service binding.
 
-Để kiểm tra tính nhất quán của cấu hình mô-đun trên module path:
+To verify the consistency of the module configuration on the module path:
 
 ```bash
 java --validate-modules --module-path mods
 ```
 
-Lệnh này kiểm tra cấu hình mô-đun và thoát; khi không có lỗi, thường không in thông báo. Nếu có xung đột hoặc cấu hình không hợp lệ, runtime in chẩn đoán để xử lý.
+This command checks the module configuration and exits; when there are no errors, it typically prints nothing. If there is a conflict or invalid configuration, the runtime prints diagnostics to address.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `Module ... not found` | Tên mô-đun sai hoặc mô-đun không nằm trong runtime image/module path | Kiểm tra tên trong `--list-modules`, đường dẫn `--module-path` và tên suy ra của automatic module |
-| JAR không xuất hiện trong `--list-modules` | Thư mục module path sai, JAR không phải mô-đun quan sát được hoặc JAR nằm trên classpath | Kiểm tra đường dẫn và thử `jar --describe-module --file ...` |
-| Tên mô-đun khác tên JAR | Tên trong `module-info.class`, `Automatic-Module-Name` hoặc quy tắc suy ra tên automatic module | Dùng `jar --describe-module --file ...` |
-| `No module descriptor found` | JAR không chứa `module-info.class` | Kiểm tra xem JAR được nhận diện là automatic module hay không |
-| Mô-đun xuất hiện trong danh sách nhưng ứng dụng không dùng được | Có thể mô-đun chỉ observable nhưng chưa được resolve; hoặc thiếu `requires`/export cần thiết | Đọc descriptor bằng `--describe-module`, xem resolution bằng `--show-module-resolution` |
-| Descriptor không như mong đợi | Đang kiểm tra nhầm JAR hoặc artifact cũ | Dùng `jar --describe-module --file` với đúng tệp vừa build |
+| `Module ... not found` | Wrong module name or module is not in the runtime image / module path | Check the name in `--list-modules`, the `--module-path` path, and the derived name of automatic modules |
+| JAR does not appear in `--list-modules` | Wrong module path directory, JAR is not an observable module, or JAR is on the classpath | Check the path and try `jar --describe-module --file ...` |
+| Module name differs from JAR name | Name in `module-info.class`, `Automatic-Module-Name`, or automatic module name derivation rules | Use `jar --describe-module --file ...` |
+| `No module descriptor found` | JAR does not contain `module-info.class` | Check whether the JAR is recognized as an automatic module |
+| Module appears in the list but the application cannot use it | The module may only be observable and not yet resolved; or required `requires`/exports are missing | Read the descriptor with `--describe-module`, view resolution with `--show-module-resolution` |
+| Descriptor is not as expected | Inspecting the wrong JAR or a stale artifact | Use `jar --describe-module --file` on the exact freshly built file |
 
-## 9. Quy trình kiểm tra thực tế
+## 9. Practical Verification Workflow
 
-1. Chạy `java --list-modules` để xem các mô-đun runtime cung cấp.
-2. Nếu ứng dụng dùng thư viện ngoài, thêm module path và chạy `java --module-path mods --list-modules`.
-3. Xác định đúng tên mô-đun từ danh sách; không suy đoán tên từ tên tệp JAR.
-4. Chạy `java --module-path mods --describe-module ten.module` để kiểm tra exports, requires, opens, uses và provides.
-5. Dùng `jar --describe-module --file path/to/library.jar` để xác minh descriptor trong artifact thực tế.
-6. Khi cần biết dependency nào được resolve lúc khởi chạy, dùng `--show-module-resolution`.
-7. Chạy `--validate-modules` nếu cần kiểm tra xung đột trong cấu hình module path.
+1. Run `java --list-modules` to view the modules provided by the runtime.
+2. If the application uses external libraries, add the module path and run `java --module-path mods --list-modules`.
+3. Determine the exact module name from the list; do not guess the name from the JAR filename.
+4. Run `java --module-path mods --describe-module module.name` to inspect `exports`, `requires`, `opens`, `uses`, and `provides`.
+5. Use `jar --describe-module --file path/to/library.jar` to verify the descriptor in the actual artifact.
+6. When you need to know which dependencies are resolved at startup, use `--show-module-resolution`.
+7. Run `--validate-modules` if you need to check for conflicts in the module path configuration.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `--list-modules` liệt kê mô-đun có thể quan sát; không đồng nghĩa tất cả đã được resolve hoặc nạp.
-- `--describe-module` tra cứu bằng tên mô-đun và hiển thị descriptor.
-- `jar --describe-module --file` kiểm tra trực tiếp một JAR.
-- Automatic module được đánh dấu `automatic`; tên có thể đến từ manifest hoặc được suy ra từ tên JAR.
-- `--show-module-resolution` dùng để quan sát đồ thị được resolve khi khởi chạy; `--validate-modules` dùng để kiểm tra cấu hình.
+- `--list-modules` lists observable modules; it does not mean all of them have been resolved or loaded.
+- `--describe-module` looks up by module name and displays its descriptor.
+- `jar --describe-module --file` inspects a JAR directly.
+- Automatic modules are marked `automatic`; their name can come from the manifest or be derived from the JAR filename.
+- `--show-module-resolution` is used to observe the resolved graph at startup; `--validate-modules` is used to validate configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Launcher — JDK 24 Tool Specification](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html)
 - [The `jar` Command — JDK 24 Tool Specification](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html)

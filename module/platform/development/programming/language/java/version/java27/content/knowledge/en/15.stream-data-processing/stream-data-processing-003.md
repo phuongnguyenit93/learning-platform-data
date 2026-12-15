@@ -1,6 +1,6 @@
-# `sorted`, `distinct`, `limit` và các thao tác có trạng thái trong Java 27
+# `sorted`, `distinct`, `limit`, and Stateful Operations in Java 27
 
-Trong chương **Xử lý dữ liệu bằng Stream**, nhiều pipeline trông giống một chuỗi phép biến đổi độc lập:
+In the **Stream Data Processing** chapter, many pipelines look like a chain of independent transformations:
 
 ```java
 var result = numbers.stream()
@@ -11,18 +11,18 @@ var result = numbers.stream()
     .toList();
 ```
 
-Tuy nhiên, `distinct()` phải nhận biết phần tử đã xuất hiện, `sorted()` phải xét thứ tự giữa các phần tử và `limit()` phải theo dõi số phần tử đã chọn. Đây là các **stateful intermediate operations** — thao tác trung gian có trạng thái. Chúng khác về ngữ nghĩa, chi phí bộ nhớ và cách phối hợp với **encounter order** (thứ tự duyệt phần tử), đặc biệt trên parallel stream.
+However, `distinct()` must recognize elements that have already appeared, `sorted()` must compare order among elements, and `limit()` must track how many elements have been selected. These are **stateful intermediate operations**. They differ in semantics, memory cost, and interaction with **encounter order**, especially on parallel streams.
 
-Bài học này dùng các API còn được hỗ trợ trong **Java 27**: `sorted`, `distinct`, `limit`, `skip`, `takeWhile` và `dropWhile`; phân tích cách đặt thứ tự thao tác, xử lý dữ liệu vô hạn, tối ưu có điều kiện và tránh lỗi khi thiết kế pipeline.
+This lesson uses APIs supported in **Java 27**: `sorted`, `distinct`, `limit`, `skip`, `takeWhile`, and `dropWhile`; analyzing operation ordering, handling infinite data, conditional optimizations, and avoiding mistakes when designing pipelines.
 
-> Các đoạn mã ngắn trong bài giả định bạn đặt chúng trong một phương thức Java hoặc dùng JShell với import tương ứng. Ví dụ tổng hợp cuối bài là một chương trình hoàn chỉnh.
+> Short code snippets in this lesson assume you place them inside a Java method or run them in JShell with the corresponding imports. The comprehensive example at the end is a complete program.
 
-## 1. Stateful operation là gì?
+## 1. What Is a Stateful Operation?
 
-Một stream pipeline có nguồn dữ liệu, các thao tác trung gian (*intermediate operations*) và một thao tác kết thúc (*terminal operation*):
+A stream pipeline consists of a data source, intermediate operations, and a terminal operation:
 
 ```text
-Nguồn List<Product>
+Source List<Product>
       |
       v
 filter(...)        stateless
@@ -43,24 +43,24 @@ limit(3)           stateful + short-circuiting
 toList()           terminal
 ```
 
-**Stateless intermediate operation** như `map` hay `filter` có thể xử lý mỗi phần tử mà không cần ghi nhớ kết quả xử lý các phần tử khác. **Stateful intermediate operation** có thể phải theo dõi tập phần tử đã gặp, vị trí hiện tại, điều kiện dừng hoặc trật tự của cả luồng.
+A **stateless intermediate operation** like `map` or `filter` can process each element without remembering results of other elements. A **stateful intermediate operation** may need to track the set of seen elements, current position, stopping condition, or ordering of the entire stream.
 
-| Thao tác | Chức năng | Loại | Có short-circuit theo đặc tả? |
+| Operation | Function | Category | Short-circuiting per spec? |
 | --- | --- | --- | --- |
-| `filter(predicate)` | Giữ phần tử thỏa điều kiện | Stateless | Không |
-| `map(function)` | Biến đổi từng phần tử | Stateless | Không |
-| `distinct()` | Loại phần tử trùng bằng `equals` | Stateful | Không |
-| `sorted()` / `sorted(comparator)` | Sắp xếp tăng dần hoặc theo comparator | Stateful | Không |
-| `limit(n)` | Giữ tối đa `n` phần tử đầu theo encounter order, nếu có | Stateful | **Có** |
-| `skip(n)` | Bỏ qua `n` phần tử đầu theo encounter order, nếu có | Stateful | Không |
-| `takeWhile(predicate)` | Lấy prefix thỏa predicate của ordered stream | Stateful | **Có** |
-| `dropWhile(predicate)` | Bỏ prefix thỏa predicate của ordered stream | Stateful | Không |
+| `filter(predicate)` | Keeps elements matching the condition | Stateless | No |
+| `map(function)` | Transforms each element | Stateless | No |
+| `distinct()` | Removes duplicates via `equals` | Stateful | No |
+| `sorted()` / `sorted(comparator)` | Sorts ascending or by comparator | Stateful | No |
+| `limit(n)` | Keeps at most the first `n` elements in encounter order, if present | Stateful | **Yes** |
+| `skip(n)` | Skips the first `n` elements in encounter order, if present | Stateful | No |
+| `takeWhile(predicate)` | Takes the prefix satisfying predicate on an ordered stream | Stateful | **Yes** |
+| `dropWhile(predicate)` | Drops the prefix satisfying predicate on an ordered stream | Stateful | No |
 
-Đây là phân loại về **ngữ nghĩa thao tác**, không có nghĩa programmer nên dùng biến mutable trong lambda. Các hàm hành vi đưa vào stream thông thường phải **không can thiệp nguồn** (*non-interfering*) và **không mang trạng thái thay đổi giữa các lần gọi** (*stateless*).
+This is a classification of **operation semantics**; it does not mean programmers should use mutable variables inside lambdas. Behavioral functions passed to ordinary streams must be **non-interfering** and **stateless** (holding no mutable state across invocations).
 
-### 1.1. Intermediate operations vẫn lazy
+### 1.1. Intermediate Operations Are Still Lazy
 
-Gọi `sorted()`, `distinct()` hoặc `limit()` chưa lập tức duyệt collection. Stream chỉ bắt đầu thực thi pipeline khi có terminal operation như `toList()`, `collect()`, `count()`, `findFirst()` hoặc `forEach()`.
+Calling `sorted()`, `distinct()`, or `limit()` does not immediately traverse the collection. The Stream only begins executing the pipeline when a terminal operation such as `toList()`, `collect()`, `count()`, `findFirst()`, or `forEach()` is invoked.
 
 ```java
 import java.util.List;
@@ -70,17 +70,17 @@ List<Integer> input = List.of(5, 1, 3, 1, 2);
 var pipeline = input.stream()
     .distinct()
     .sorted()
-    .limit(3);       // Chưa tính ra các phần tử
+    .limit(3);       // Elements not yet computed
 
 List<Integer> result = pipeline.toList();
 System.out.println(result); // [1, 2, 3]
 ```
 
-Vì pipeline được tiêu thụ chỉ một lần, không thể gọi `pipeline.toList()` thêm lần nữa một cách hợp lệ. Khi cần kết quả mới, hãy tạo stream mới từ nguồn.
+Because a pipeline is consumed only once, you cannot validly call `pipeline.toList()` a second time. When you need a new result, create a new stream from the source.
 
-### 1.2. Short-circuit không đồng nghĩa lúc nào cũng xử lý ít phần tử
+### 1.2. Short-Circuiting Does Not Always Mean Processing Few Elements
 
-Short-circuiting operation có thể cho phép xử lý hữu hạn từ một nguồn vô hạn, nhưng **không bảo đảm pipeline luôn kết thúc**. Thứ tự các công đoạn rất quan trọng.
+Short-circuiting operations can allow finite processing from an infinite source, but they **do not guarantee the pipeline always terminates**. Operation order matters greatly.
 
 ```java
 import java.util.stream.Stream;
@@ -93,18 +93,18 @@ var firstFive = Stream.iterate(0, n -> n + 1)
 System.out.println(firstFive); // [0, 1, 2, 3, 4]
 ```
 
-Ở đây `limit(5)` chặn nguồn vô hạn trước khi sắp xếp. Ngược lại, `Stream.iterate(...).sorted().limit(5).toList()` không có cách thu thập toàn bộ nguồn vô hạn để thực hiện sort; pipeline không thể hoàn thành bình thường theo cách này.
+Here `limit(5)` bounds the infinite source before sorting. Conversely, `Stream.iterate(...).sorted().limit(5).toList()` has no way to collect the entire infinite source to perform sorting; the pipeline cannot complete normally this way.
 
-## 2. Encounter order: thứ tự duyệt do nguồn và pipeline quy định
+## 2. Encounter Order: Traversal Order Defined by Source and Pipeline
 
-**Encounter order** là thứ tự phần tử được xác định bởi đặc tính của nguồn và các thao tác trên stream. Không phải mọi nguồn đều có một encounter order.
+**Encounter order** is the element ordering determined by the characteristics of the source and stream operations. Not every source has an encounter order.
 
-Ví dụ:
+Examples:
 
-- `List.stream()`, `Stream.of(...)`, `Arrays.stream(...)` và `IntStream.range(...)` có thứ tự xác định.
-- `HashSet.stream()` không hứa hẹn encounter order có ý nghĩa; không dựa vào thứ tự in ra dù thử vài lần thấy giống nhau.
-- `sorted(comparator)` thiết lập thứ tự sắp xếp theo comparator.
-- `unordered()` loại bỏ ràng buộc encounter order của pipeline khi logic không cần thứ tự.
+- `List.stream()`, `Stream.of(...)`, `Arrays.stream(...)`, and `IntStream.range(...)` have a defined order.
+- `HashSet.stream()` does not promise a meaningful encounter order; do not rely on printed order even if it appears consistent across a few runs.
+- `sorted(comparator)` establishes a sort order according to the comparator.
+- `unordered()` removes the pipeline's encounter-order constraint when logic does not require ordering.
 
 ```java
 import java.util.List;
@@ -112,20 +112,20 @@ import java.util.List;
 List<String> ids = List.of("B", "A", "B", "C");
 
 System.out.println(ids.stream().distinct().toList());
-// [B, A, C] — giữ lần xuất hiện đầu tiên của phần tử trùng
+// [B, A, C] — keeps first occurrence of duplicate elements
 ```
 
-Phân biệt **encounter order** với **thứ tự hoàn thành tác vụ song song**. Ví dụ `parallel().forEach(...)` có thể in phần tử theo thứ tự khác thứ tự duyệt; `forEachOrdered` có ràng buộc giữ encounter order.
+Distinguish **encounter order** from **parallel task completion order**. For example, `parallel().forEach(...)` can print elements in an order different from traversal order; `forEachOrdered` enforces preserving encounter order.
 
-### 2.1. Có thứ tự không có nghĩa mọi thao tác đều giữ nguyên thứ tự
+### 2.1. Having Order Does Not Mean Every Operation Preserves the Same Order
 
-`sorted()` cố tình thay encounter order thành thứ tự sắp xếp. Các thao tác như `filter` hay `map` thông thường giữ encounter order khi stream có thứ tự; `distinct` trên stream có thứ tự giữ lại bản xuất hiện **đầu tiên** của mỗi nhóm phần tử bằng nhau.
+`sorted()` intentionally changes encounter order to sorted order. Operations like `filter` or `map` normally preserve encounter order when the stream is ordered; `distinct` on an ordered stream retains the **first** occurrence of each group of equal elements.
 
-Không được nhầm `unordered()` với **xáo trộn ngẫu nhiên**. Nó chỉ bỏ cam kết về thứ tự, không bảo đảm trộn dữ liệu.
+Do not confuse `unordered()` with **random shuffling**. It only drops the ordering commitment; it does not guarantee mixing data.
 
-## 3. `sorted()`: sắp xếp theo natural order
+## 3. `sorted()`: Sorting by Natural Order
 
-Không truyền comparator thì `Stream<T>.sorted()` dùng thứ tự tự nhiên của các phần tử. Phần tử phải hỗ trợ `Comparable` và có thể so sánh được với nhau.
+Without a comparator, `Stream<T>.sorted()` uses the elements' natural ordering. Elements must support `Comparable` and be mutually comparable.
 
 ```java
 import java.util.List;
@@ -138,7 +138,7 @@ List<Integer> ascending = numbers.stream()
 System.out.println(ascending); // [1, 2, 5, 8]
 ```
 
-Với `String`, natural order là thứ tự của `String.compareTo`, không mặc nhiên là cách sắp xếp ngôn ngữ tự nhiên theo locale.
+For `String`, natural order is `String.compareTo` order, not automatically natural-language collation for a given locale.
 
 ```java
 List<String> words = List.of("z", "A", "a");
@@ -146,9 +146,9 @@ System.out.println(words.stream().sorted().toList());
 // [A, a, z]
 ```
 
-Nếu phần tử không triển khai `Comparable` phù hợp, terminal operation có thể phát sinh `ClassCastException`. Nếu comparator hoặc natural comparison không xử lý được phần tử `null`, phép sort có thể ném `NullPointerException`. Cần đặt quy tắc cho dữ liệu thiếu rõ ràng, thay vì chờ lỗi khi pipeline chạy.
+If elements do not implement a suitable `Comparable`, the terminal operation can throw `ClassCastException`. If the comparator or natural comparison cannot handle `null` elements, sorting can throw `NullPointerException`. Define explicit rules for missing data rather than waiting for runtime pipeline errors.
 
-### 3.1. `sorted(Comparator)`: sắp xếp object theo nghiệp vụ
+### 3.1. `sorted(Comparator)`: Sorting Objects by Business Rules
 
 ```java
 import java.util.Comparator;
@@ -174,22 +174,22 @@ System.out.println(ranking.stream().map(Product::sku).toList());
 // [P1, P2, P3]
 ```
 
-Đoạn mã chọn **giá giảm dần**, sau đó lấy **SKU tăng dần** để phá hòa khi hai sản phẩm cùng giá. `Comparator.comparingInt`, `reversed()` và `thenComparing` giúp mô tả quy tắc rõ ràng và tránh chi phí boxing không cần thiết khi so sánh số nguyên.
+The code sorts by **descending price**, then by **ascending SKU** to break ties when two products have the same price. `Comparator.comparingInt`, `reversed()`, and `thenComparing` express the rules clearly and avoid unnecessary boxing when comparing integers.
 
-Không nên viết:
+Avoid writing:
 
 ```java
-// Tránh phép trừ để so sánh số nguyên vì có thể tràn số:
+// Avoid subtraction to compare integers because it can overflow:
 // (a, b) -> b.price() - a.price()
 
-// Ưu tiên:
+// Prefer:
 Comparator<Product> byPriceDescending =
     Comparator.comparingInt(Product::price).reversed();
 ```
 
-Comparator được dùng trong stream phải tuân theo hợp đồng so sánh (phản đối xứng, bắc cầu, tính nhất quán của kết quả) và không bị thay đổi trong khi xử lý. Comparator phụ thuộc vào trạng thái mutable ngoài pipeline có thể gây kết quả không nhất quán hoặc lỗi.
+A comparator used in a stream must obey the comparison contract (antisymmetry, transitivity, consistency) and must not mutate during processing. A comparator depending on external mutable state can cause inconsistent results or errors.
 
-### 3.2. Sắp xếp nhiều khóa và null
+### 3.2. Sorting by Multiple Keys and Nulls
 
 ```java
 record Employee(String department, String name, int age) { }
@@ -200,7 +200,7 @@ Comparator<Employee> order = Comparator
     .thenComparingInt(Employee::age);
 ```
 
-Với trường tham chiếu có thể null, quy định rõ thứ tự của null:
+For nullable reference fields, specify null ordering explicitly:
 
 ```java
 import java.util.Comparator;
@@ -209,13 +209,13 @@ Comparator<String> nullableNames =
     Comparator.nullsLast(Comparator.naturalOrder());
 ```
 
-Như vậy `Stream.of("B", null, "A").sorted(nullableNames).toList()` cho kết quả `["A", "B", null]`. Một số terminal operation không cho phép kết quả null, nhưng `Stream.toList()` có thể chứa null; ở đây mã minh họa dùng `toList()`.
+Thus `Stream.of("B", null, "A").sorted(nullableNames).toList()` yields `["A", "B", null]`. Some terminal operations disallow null results, whereas `Stream.toList()` can contain nulls; the illustration here uses `toList()`.
 
-Nếu bài toán yêu cầu collation theo ngôn ngữ hoặc locale (ví dụ tiếng Việt), hãy nghiên cứu `Collator` của `java.text`, cấu hình mức so sánh và kiểm thử dữ liệu thực. Không coi `String.compareTo` là thứ tự từ điển chuẩn cho mọi ngôn ngữ.
+If the problem requires language- or locale-aware collation (for example Vietnamese), investigate `java.text.Collator`, configure the comparison strength, and test with real data. Do not treat `String.compareTo` as standard dictionary order for every language.
 
-### 3.3. Tính ổn định của sort
+### 3.3. Sort Stability
 
-Với **ordered stream**, `sorted()` và `sorted(comparator)` bảo đảm **stable sort**: các phần tử mà comparator coi là ngang nhau giữ thứ tự tương đối ban đầu.
+For an **ordered stream**, `sorted()` and `sorted(comparator)` guarantee a **stable sort**: elements considered equal by the comparator retain their initial relative order.
 
 ```java
 record Entry(String id, int score) { }
@@ -234,17 +234,17 @@ var ordered = entries.stream()
 System.out.println(ordered); // [A, C, B]
 ```
 
-Trong nhóm `score == 10`, A vẫn trước C. Với **unordered stream**, đặc tả không bảo đảm tính ổn định này. Nếu cần sắp xếp kết quả **có thể tái lập độc lập thứ tự nguồn**, đặt tie-breaker trên một khóa duy nhất, ví dụ `thenComparing(Entry::id)`.
+Within the `score == 10` group, A remains before C. For an **unordered stream**, the specification does not guarantee this stability. If you need **reproducible sorting independent of source order**, add a tie-breaker on a unique key, such as `thenComparing(Entry::id)`.
 
-### 3.4. Chi phí xử lý của `sorted`
+### 3.4. Processing Cost of `sorted`
 
-Sắp xếp nói chung phải xem được tất cả phần tử đầu vào của bước sort trước khi xác định kết quả cuối cùng. Với nguồn lớn, đây là **barrier** có thể cần lưu trữ đáng kể và thường có độ phức tạp kiểu `O(n log n)` cho sắp xếp so sánh. Chi tiết triển khai và tối ưu cụ thể do JDK quyết định.
+Sorting generally must see all input elements to the sort step before determining the final output. For large sources, this acts as a **barrier** that can require significant storage and typically has `O(n log n)` complexity for comparison sorting. Specific implementation and optimization details are decided by the JDK.
 
-Điều đó giải thích vì sao `sorted().findFirst()` hoặc `sorted().limit(3)` không đồng nghĩa với thao tác chỉ đọc ba phần tử đầu tiên từ nguồn. Muốn tối ưu bài toán lấy cực trị, hãy cân nhắc `min(comparator)` hoặc `max(comparator)` thay vì sort toàn bộ.
+This explains why `sorted().findFirst()` or `sorted().limit(3)` does not mean reading only the first three elements from the source. To optimize finding extrema, consider `min(comparator)` or `max(comparator)` instead of sorting everything.
 
-## 4. `distinct()`: loại trùng bằng `equals`, không theo comparator
+## 4. `distinct()`: Deduplicating by `equals`, Not by Comparator
 
-`Stream<T>.distinct()` giữ các phần tử **không trùng theo `Object.equals(Object)`**. Với stream có encounter order, phần tử đầu tiên của mỗi nhóm bằng nhau được giữ lại.
+`Stream<T>.distinct()` keeps elements that are **unique according to `Object.equals(Object)`**. On a stream with encounter order, the first element of each equal group is retained.
 
 ```java
 List<String> values = List.of("A", "B", "A", "C", "B");
@@ -252,9 +252,9 @@ System.out.println(values.stream().distinct().toList());
 // [A, B, C]
 ```
 
-Nếu kiểu phần tử không có định nghĩa `equals` theo giá trị nghiệp vụ (ví dụ class mutable chỉ kế thừa `Object.equals`), hai object có nội dung giống nhau vẫn có thể được coi là khác nhau. Records thường tiện cho dữ liệu giá trị vì trình biên dịch tạo `equals` và `hashCode` dựa trên component.
+If the element type lacks a value-based `equals` definition (for example, a mutable class inheriting only `Object.equals`), two objects with identical contents may still be treated as distinct. Records are often convenient for value data because the compiler generates `equals` and `hashCode` based on components.
 
-### 4.1. `distinct()` của record khác distinct theo một trường
+### 4.1. `distinct()` on a Record vs. Distinct by a Single Field
 
 ```java
 record Event(String eventId, String customerId) { }
@@ -269,9 +269,9 @@ System.out.println(events.stream().distinct().toList());
 // [Event[eventId=E1, customerId=C10], Event[eventId=E2, customerId=C10]]
 ```
 
-Hai event đầu có cùng `customerId` nhưng **khác `eventId`**, nên chúng không trùng theo `equals` của record. Nếu nghiệp vụ cần **một event cho mỗi customer**, `distinct()` trên `Stream<Event>` là sai về tiêu chí.
+The first two events share `customerId` but have **different `eventId`** values, so they are not duplicates under the record's `equals`. If business logic requires **one event per customer**, calling `distinct()` on `Stream<Event>` uses the wrong criterion.
 
-Khi chỉ cần danh sách customer ID duy nhất, **đổi sang khóa cần loại trùng trước**:
+When you only need the list of unique customer IDs, **map to the deduplication key first**:
 
 ```java
 List<String> customers = events.stream()
@@ -282,13 +282,13 @@ List<String> customers = events.stream()
 System.out.println(customers); // [C10]
 ```
 
-Khi cần **giữ nguyên cả object** nhưng chỉ giữ một object mỗi khóa, xem mục 9 về `Collectors.toMap` và quy tắc chọn bản đại diện.
+When you need to **keep the full object** but retain only one object per key, see Section 9 on `Collectors.toMap` and representative selection rules.
 
-### 4.2. `equals` và `hashCode` phải ổn định
+### 4.2. `equals` and `hashCode` Must Be Stable
 
-Với object thường, logic `distinct` dựa trên equality; nếu tùy chỉnh `equals` thì phải viết `hashCode` nhất quán. Đừng thay đổi các thuộc tính tham gia equality của phần tử trong khi pipeline đang xử lý.
+For ordinary objects, `distinct` relies on equality; if you customize `equals`, you must implement a consistent `hashCode`. Do not mutate fields participating in equality while the pipeline is processing elements.
 
-Một bất ngờ khác là `BigDecimal`: `compareTo` của hai giá trị số có thể trả 0 trong khi `equals` phân biệt scale.
+Another surprise is `BigDecimal`: `compareTo` on two numeric values can return 0 while `equals` distinguishes scale.
 
 ```java
 import java.math.BigDecimal;
@@ -302,22 +302,22 @@ System.out.println(amounts.stream().distinct().count()); // 2
 System.out.println(amounts.get(0).compareTo(amounts.get(1))); // 0
 ```
 
-Vì vậy `sorted().distinct()` **không** có nghĩa “loại các phần tử mà comparator coi là bằng nhau”. Nếu phải loại trùng theo so sánh nghiệp vụ, cần xác định khóa canonical hoặc chiến lược gom nhóm đúng.
+Therefore `sorted().distinct()` **does not** mean "remove elements that the comparator treats as equal." If you must deduplicate according to a business comparison, define a canonical key or proper grouping strategy.
 
-### 4.3. Độ ổn định của `distinct`
+### 4.3. Stability of `distinct`
 
-Với ordered stream, duplicate đầu tiên thắng:
+With an ordered stream, the first duplicate wins:
 
 ```java
 List<String> input = List.of("b", "a", "b", "c");
 System.out.println(input.stream().distinct().toList()); // [b, a, c]
 ```
 
-Với unordered stream, **không có bảo đảm chọn lần xuất hiện nào**, kể cả trong parallel pipeline. Nếu các object bằng nhau nhưng mang dữ liệu phụ khác, việc giữ object nào có thể ảnh hưởng kết quả. Trong trường hợp đó, hãy đưa quy tắc lựa chọn vào logic thu thập thay vì tùy tiện dùng `unordered()`.
+With an unordered stream, **there is no guarantee which occurrence is chosen**, including in parallel pipelines. If equal objects carry different auxiliary data, which object is kept can affect results. In that case, express selection rules in the collection logic rather than arbitrarily calling `unordered()`.
 
-## 5. `limit(n)`: lấy tối đa n phần tử, có short-circuit
+## 5. `limit(n)`: Taking at Most n Elements, with Short-Circuiting
 
-`limit(long maxSize)` tạo stream gồm nhiều nhất `maxSize` phần tử từ phần đầu của encounter order nếu nguồn có thứ tự. `limit(0)` trả về stream rỗng; truyền số âm ném `IllegalArgumentException`.
+`limit(long maxSize)` yields a stream of at most `maxSize` elements from the start of encounter order if the source is ordered. `limit(0)` returns an empty stream; passing a negative number throws `IllegalArgumentException`.
 
 ```java
 import java.util.stream.IntStream;
@@ -330,7 +330,7 @@ List<Integer> firstThree = IntStream.rangeClosed(1, 10)
 System.out.println(firstThree); // [1, 2, 3]
 ```
 
-Với nguồn vô hạn nhưng có khả năng sinh lần lượt các phần tử, `limit` có thể giúp terminal operation kết thúc:
+With an infinite source capable of generating elements sequentially, `limit` enables the terminal operation to finish:
 
 ```java
 List<Integer> firstFive = Stream.iterate(1, n -> n + 1)
@@ -339,9 +339,9 @@ List<Integer> firstFive = Stream.iterate(1, n -> n + 1)
 // [1, 2, 3, 4, 5]
 ```
 
-Tuy nhiên, có `limit` trong pipeline không bảo đảm toàn bộ pipeline hữu hạn nếu phía trước nó có một thao tác không thể kết thúc hoặc phải xét toàn bộ đầu vào như `sorted` trên nguồn vô hạn.
+However, having `limit` in a pipeline does not guarantee the whole pipeline is finite if preceded by an operation that cannot terminate or must examine all inputs, such as `sorted` on an infinite source.
 
-### 5.1. `limit` và `filter` không giao hoán
+### 5.1. `limit` and `filter` Do Not Commute
 
 ```java
 List<Integer> numbers = List.of(9, 2, 7, 4, 6);
@@ -350,18 +350,18 @@ var a = numbers.stream()
     .filter(n -> n % 2 == 0)
     .limit(2)
     .toList();
-// [2, 4] — hai số chẵn đầu tiên
+// [2, 4] — first two even numbers
 
 var b = numbers.stream()
     .limit(2)
     .filter(n -> n % 2 == 0)
     .toList();
-// [2] — chỉ xét hai phần tử đầu nguồn
+// [2] — examines only the first two elements of the source
 ```
 
-Đặt `limit` sớm có thể giảm lượng dữ liệu xử lý nhưng **đổi kết quả nghiệp vụ**. Chỉ di chuyển thao tác khi đã chứng minh hai biểu thức tương đương theo yêu cầu.
+Placing `limit` early can reduce processed data but **changes business results**. Only move operations when you have proven the two expressions are equivalent under your requirements.
 
-### 5.2. `limit` và `sorted`: top-k khác sắp xếp một mẫu đầu vào
+### 5.2. `limit` and `sorted`: Top-k vs. Sorting an Input Sample
 
 ```java
 List<Integer> scores = List.of(30, 90, 70, 80, 60);
@@ -379,11 +379,11 @@ var sortedFirstTwo = scores.stream()
 // [90, 30]
 ```
 
-Muốn **top 2 toàn bộ danh sách**, phải sort (hoặc dùng một thuật toán top-k chuyên dụng) trước khi lấy hai kết quả. `limit(2).sorted()` chỉ sort **hai phần tử đầu tiên của nguồn**, không phải hai phần tử tốt nhất toàn cục.
+To get the **top 2 of the entire list**, you must sort (or use a dedicated top-k algorithm) before taking two results. `limit(2).sorted()` only sorts **the first two elements of the source**, not the globally best two.
 
-### 5.3. `limit` không hứa hẹn chọn phần tử nào từ unordered stream
+### 5.3. `limit` Does Not Promise Which Elements Are Chosen from an Unordered Stream
 
-Nếu một stream không có encounter order, `limit(3)` chỉ cần trả **bất kỳ ba phần tử** phù hợp về số lượng, không hứa hẹn là ba phần tử nào. Đặc biệt với parallel stream, tập phần tử được lấy có thể thay đổi theo cách thực thi.
+If a stream has no encounter order, `limit(3)` only needs to return **any three elements** satisfying the count, with no promise of which three. Especially with parallel streams, the sampled subset may vary across executions.
 
 ```java
 var sample = IntStream.range(0, 1_000)
@@ -393,14 +393,14 @@ var sample = IntStream.range(0, 1_000)
     .boxed()
     .toList();
 
-// Không dựa vào việc kết quả luôn là [0, 1, 2].
+// Do not rely on the result always being [0, 1, 2].
 ```
 
-Nếu cần lấy **ba phần tử có ưu tiên rõ ràng**, hãy `sorted(comparator).limit(3)` hoặc dùng giải pháp khác có contract lựa chọn cụ thể.
+If you need **three elements with explicit priority**, use `sorted(comparator).limit(3)` or another approach with a specific selection contract.
 
-## 6. `skip(n)`: bỏ phần tử theo vị trí
+## 6. `skip(n)`: Skipping Elements by Position
 
-`skip(long n)` bỏ `n` phần tử đầu và trả các phần tử còn lại (với ordered stream). `skip(0)` không bỏ gì; `skip(n)` với `n < 0` ném `IllegalArgumentException`.
+`skip(long n)` discards the first `n` elements and returns the remaining ones (for ordered streams). `skip(0)` skips nothing; `skip(n)` with `n < 0` throws `IllegalArgumentException`.
 
 ```java
 var secondPage = IntStream.rangeClosed(1, 10)
@@ -412,9 +412,9 @@ var secondPage = IntStream.rangeClosed(1, 10)
 System.out.println(secondPage); // [4, 5, 6]
 ```
 
-Để phân trang ổn định, cần **thứ tự xác định** trước khi skip. Nếu nguồn có thứ tự không đáng tin cậy, cùng một `skip(3)` có thể bỏ những phần tử khác nhau giữa các lần chạy.
+For stable pagination, a **deterministic ordering** is needed before skipping. If the source order is unreliable, the same `skip(3)` may drop different elements across runs.
 
-### 6.1. Tránh tràn số khi tính offset
+### 6.1. Avoiding Overflow When Computing Offset
 
 ```java
 static <T> List<T> page(
@@ -436,11 +436,11 @@ static <T> List<T> page(
 }
 ```
 
-`Math.multiplyExact` tránh overflow âm thầm khi trang rất lớn. Phân trang bằng `skip` trên tập dữ liệu lớn thường không hiệu quả vì vẫn phải đi qua phần tử phía trước vị trí offset; nếu dữ liệu được lấy từ database, cân nhắc phân trang ở query và keyset/cursor pagination theo thứ tự có khóa ổn định.
+`Math.multiplyExact` prevents silent overflow on very large page numbers. Pagination via `skip` on large datasets is often inefficient because preceding elements before the offset still have to be traversed; if data resides in a database, consider query-level pagination and keyset/cursor pagination using a stable ordering key.
 
-## 7. `takeWhile` và `dropWhile`: thao tác trên prefix
+## 7. `takeWhile` and `dropWhile`: Prefix Operations
 
-Hai thao tác này được hỗ trợ từ Java 9 và vẫn là API hiện hành trong Java 27. Với **ordered stream**, chúng hoạt động trên **prefix liên tiếp**, không phải tất cả phần tử thỏa predicate ở mọi vị trí.
+These two operations have been supported since Java 9 and remain current APIs in Java 27. On an **ordered stream**, they operate on a **contiguous prefix**, not all elements matching the predicate anywhere in the stream.
 
 ```java
 List<Integer> values = List.of(2, 4, 5, 6, 8);
@@ -458,20 +458,20 @@ System.out.println(
 ); // [2, 4, 6, 8]
 ```
 
-Khi gặp phần tử `5` không thỏa điều kiện, `takeWhile` **dừng lấy prefix**; phần tử `6` và `8` thỏa predicate về sau vẫn không được đưa vào kết quả. Ngược lại, `dropWhile` bỏ `2` và `4` rồi giữ tất cả phần tử còn lại, bao gồm `6`, `8`.
+Upon encountering `5`, which fails the condition, `takeWhile` **stops taking the prefix**; later elements `6` and `8` that satisfy the predicate are still excluded from the result. Conversely, `dropWhile` drops `2` and `4` and keeps all remaining elements, including `6` and `8`.
 
-| Predicate | `takeWhile` trên ordered stream | `dropWhile` trên ordered stream |
+| Predicate | `takeWhile` on ordered stream | `dropWhile` on ordered stream |
 | --- | --- | --- |
-| Tất cả phần tử đều thỏa | Giữ tất cả | Bỏ tất cả |
-| Không phần tử nào thỏa | Trả rỗng | Giữ tất cả |
-| Prefix thỏa, phần sau không thỏa | Lấy prefix | Bỏ prefix |
-| Sau phần tử đầu tiên không thỏa lại có phần tử thỏa | Không lấy các phần tử thỏa ở phía sau | Vẫn giữ các phần tử phía sau |
+| All elements match | Keeps all | Drops all |
+| No elements match | Returns empty | Keeps all |
+| Prefix matches, rest does not | Takes prefix | Drops prefix |
+| Matching elements appear after the first non-match | Does not take later matching elements | Still keeps later elements |
 
-**`takeWhile` là short-circuiting stateful intermediate operation**, còn **`dropWhile` là stateful nhưng không được phân loại short-circuiting**. Đây là khác biệt quan trọng khi đánh giá chi phí xử lý và nguồn không giới hạn.
+**`takeWhile` is a short-circuiting stateful intermediate operation**, whereas **`dropWhile` is stateful but not classified as short-circuiting**. This is an important distinction when evaluating processing cost and unbounded sources.
 
-### 7.1. Khi nào phù hợp hơn `filter`?
+### 7.1. When Are They Better Than `filter`?
 
-`takeWhile` và `dropWhile` phù hợp khi input **đã có thứ tự hữu ích**, chẳng hạn các sự kiện được sắp theo thời gian và cần lấy phần trước một mốc:
+`takeWhile` and `dropWhile` fit when the input **already has a meaningful order**, such as events sorted chronologically where you need everything before a cutoff:
 
 ```java
 import java.time.Instant;
@@ -492,38 +492,38 @@ List<Event> beforeCutoff = chronological.stream()
 // [open, edit]
 ```
 
-Vì `chronological` được biết là tăng theo thời gian, khi bắt gặp một event sau cutoff thì không cần xét event phía sau để tìm thêm phần tử trước cutoff. **Nếu input không thực sự được sắp xếp**, hãy dùng `filter` để lấy mọi event trước cutoff, hoặc sắp xếp trước nếu logic yêu cầu prefix theo thời gian.
+Because `chronological` is known to increase in timestamp order, encountering an event after the cutoff means there is no need to check subsequent events for earlier timestamps. **If the input is not genuinely sorted**, use `filter` to get all events before the cutoff, or sort first if the logic requires a chronological prefix.
 
-### 7.2. Với unordered stream, kết quả có thể không xác định
+### 7.2. With Unordered Streams, Results Can Be Nondeterministic
 
-Khi stream unordered và chỉ một phần tử input thỏa predicate, `takeWhile` được phép lấy **một tập con bất kỳ của các phần tử thỏa** (kể cả tập rỗng); `dropWhile` được phép bỏ một tập con bất kỳ của các phần tử thỏa.
+When a stream is unordered and only some input elements match the predicate, `takeWhile` is permitted to take **any subset of matching elements** (including the empty set); `dropWhile` is permitted to drop any subset of matching elements.
 
-Do vậy `unordered().takeWhile(...) != filter(...)` về mặt contract. Không nên dùng `takeWhile` để thay thế `filter` khi muốn mọi phần tử thỏa predicate.
+Hence `unordered().takeWhile(...) != filter(...)` by contract. Do not use `takeWhile` as a drop-in replacement for `filter` when you want every element matching the predicate.
 
-## 8. Thứ tự thao tác là một phần của logic nghiệp vụ
+## 8. Operation Order Is Part of Business Logic
 
-Những chuỗi phép toán có cùng danh sách method nhưng khác vị trí thường **không tương đương**:
+Chains with the same set of methods in different positions are usually **not equivalent**:
 
-| Pipeline | Ý nghĩa |
+| Pipeline | Meaning |
 | --- | --- |
-| `filter(p).sorted(c).limit(k)` | Top k trong tập phần tử thỏa p |
-| `limit(k).filter(p).sorted(c)` | Lọc, sắp xếp trong k phần tử đầu của nguồn |
-| `map(key).distinct()` | Lấy các key khác nhau |
-| `distinct().map(key)` | Loại object trùng hoàn toàn trước, key có thể còn trùng |
-| `sorted(c).limit(k)` | Top k toàn cục theo c |
-| `limit(k).sorted(c)` | Sắp xếp chỉ k phần tử đầu |
-| `sorted(c).skip(a).limit(b)` | Phân trang trên một thứ tự xác định |
-| `takeWhile(p)` | Prefix thỏa p; không lấy phần tử thỏa p xuất hiện sau khi prefix kết thúc |
-| `filter(p)` | Tất cả phần tử thỏa p, không giới hạn vào prefix |
+| `filter(p).sorted(c).limit(k)` | Top k among elements matching p |
+| `limit(k).filter(p).sorted(c)` | Filter and sort within the first k elements of the source |
+| `map(key).distinct()` | Get distinct keys |
+| `distinct().map(key)` | Deduplicate whole objects first; keys may still repeat |
+| `sorted(c).limit(k)` | Global top k by c |
+| `limit(k).sorted(c)` | Sort only the first k elements |
+| `sorted(c).skip(a).limit(b)` | Pagination over a deterministic order |
+| `takeWhile(p)` | Prefix matching p; stops taking matching elements after the prefix ends |
+| `filter(p)` | All elements matching p, not restricted to a prefix |
 
-### 8.1. Ví dụ: lấy ba category có sản phẩm giá cao nhất
+### 8.1. Example: Finding the Three Categories with the Highest-Priced Products
 
-Yêu cầu: trên danh sách sản phẩm, ưu tiên category theo **sản phẩm đắt nhất** của category đó, và trả về ba category đầu tiên. Các bước phải là:
+Requirement: given a product list, rank categories by each category's **most expensive product**, and return the first three categories. The steps must be:
 
-1. Sắp xếp sản phẩm theo giá giảm dần; đặt tie-breaker rõ ràng.
-2. Chuyển mỗi sản phẩm thành `category`.
-3. `distinct()` trên category để giữ category xuất hiện lần đầu — tức category có sản phẩm giá cao nhất.
-4. `limit(3)` lấy ba category.
+1. Sort products by descending price; include a clear tie-breaker.
+2. Map each product to `category`.
+3. Call `distinct()` on categories to keep the first occurrence—the category with the highest-priced product.
+4. Call `limit(3)` to take three categories.
 
 ```java
 List<String> bestCategories = products.stream()
@@ -536,11 +536,11 @@ List<String> bestCategories = products.stream()
     .toList();
 ```
 
-Nếu chuyển `distinct()` lên trước `map(Product::category)`, nó sẽ loại trùng **Product** chứ không loại trùng **category**, dẫn đến kết quả sai.
+Moving `distinct()` before `map(Product::category)` would deduplicate **Product** objects instead of **category** strings, yielding the wrong result.
 
-### 8.2. Đưa `filter` lên trước sort khi tương đương
+### 8.2. Pushing `filter` Before Sort When Equivalent
 
-Đối với yêu cầu “top 10 sản phẩm có giá ít nhất 100”, việc lọc sản phẩm không đủ điều kiện trước khi sort thường cho kết quả giống việc sort toàn bộ rồi lọc (nếu comparator không phụ thuộc trạng thái bị thay đổi) nhưng giúp bước sort nhận ít phần tử hơn:
+For "top 10 products priced at least 100," filtering ineligible products before sorting typically produces the same result as sorting everything and then filtering (provided the comparator does not depend on mutated state) while giving the sort step fewer elements:
 
 ```java
 var top = products.stream()
@@ -550,11 +550,11 @@ var top = products.stream()
     .toList();
 ```
 
-Quy tắc tối ưu có điều kiện: đẩy bước lọc dữ liệu không cần thiết lên sớm **chỉ khi không thay đổi phép chọn và thứ tự kết quả**. Ví dụ `takeWhile` khác `filter` nên không thể đổi tùy ý.
+Conditional optimization rule: push unnecessary data filtering earlier **only when it preserves selection and result ordering**. For example, `takeWhile` differs from `filter` and cannot be moved arbitrarily.
 
-## 9. Loại trùng theo khóa: `distinct()` chưa đủ
+## 9. Deduplicating by Key: `distinct()` Is Not Enough
 
-Nếu cần giữ **đối tượng đầu tiên theo một khóa**, `distinct()` không có overload nhận key extractor. Một giải pháp minh bạch là `Collectors.toMap` với merge function, kết hợp `LinkedHashMap` để giữ thứ tự thêm khóa ở pipeline tuần tự:
+If you need to keep **the first object per key**, `distinct()` has no overload taking a key extractor. A transparent solution is `Collectors.toMap` with a merge function, combined with `LinkedHashMap` to preserve key insertion order in a sequential pipeline:
 
 ```java
 import java.util.ArrayList;
@@ -585,38 +585,38 @@ var firstByGroup = tickets.stream()
 
 List<Ticket> winners = new ArrayList<>(firstByGroup.values());
 System.out.println(winners.stream().map(Ticket::id).toList());
-// [C, B] — ưu tiên cao nhất từng group, theo thứ tự đã sắp
+// [C, B] — highest priority per group, in sorted order
 ```
 
-Lưu ý:
+Notes:
 
-- Pipeline trên là **sequential**, dùng encounter order của stream đã `sorted` để lựa chọn object đại diện. Đối với parallel execution, hãy kiểm tra và xác định rõ các bảo đảm collector/ordering thay vì mặc định mọi cách chia và gộp đều giữ ý định.
-- `LinkedHashMap` giữ thứ tự chèn của các key (theo iteration order mặc định); `HashMap` không cam kết điều đó.
-- `Collectors.toMap` không cho phép xây dựng kết quả có giá trị null một cách tùy tiện; nên validate key/value trước.
-- Nếu chỉ cần một **tập khóa** mà không cần cả object, `map(key).distinct()` đơn giản hơn và thường dễ đọc hơn.
+- The pipeline above is **sequential**, relying on the encounter order of the `sorted` stream to pick the representative object. For parallel execution, check and explicitly verify collector/ordering guarantees rather than assuming every split-and-merge preserves your intent.
+- `LinkedHashMap` preserves key insertion order (in default iteration order); `HashMap` makes no such guarantee.
+- `Collectors.toMap` does not allow building results with arbitrary null values; validate keys/values beforehand.
+- If you only need a **set of keys** rather than the full objects, `map(key).distinct()` is simpler and usually more readable.
 
-**Không dùng cách sau để giả lập distinct-by-key trong parallel stream:**
+**Do not use the following to simulate distinct-by-key in a parallel stream:**
 
 ```java
-// KHÔNG NÊN DÙNG:
+// DO NOT USE:
 // Set<String> seen = new HashSet<>();
 // stream.filter(item -> seen.add(item.group())).toList();
 ```
 
-Lambda ở trên phụ thuộc state bên ngoài, can thiệp vào collection chia sẻ và có nguy cơ race condition khi parallel. Ngay cả khi dùng collection concurrent, ý nghĩa “bản đầu tiên” có thể không còn rõ ràng do thứ tự thực thi. Dùng collector hoặc thuật toán xác định thứ tự dữ liệu ngay từ đầu.
+The lambda above relies on external state, interferes with a shared collection, and risks race conditions when parallel. Even with a concurrent collection, what counts as "the first occurrence" can become ambiguous due to execution order. Use a collector or an algorithm that defines data order upfront.
 
-## 10. Parallel stream: ràng buộc thứ tự làm tăng chi phí
+## 10. Parallel Streams: Ordering Constraints Increase Cost
 
-`parallel()` không tự động làm pipeline nhanh hơn. Stateful operations có thể phải phối hợp giữa các nhánh song song, đồng bộ, gom kết quả hoặc lưu dữ liệu trung gian. Theo ghi chú API của Stream Java 27:
+`parallel()` does not automatically make a pipeline faster. Stateful operations may have to coordinate across parallel branches, synchronize, merge results, or buffer intermediate data. Per the Java 27 Stream API documentation:
 
-- `distinct()` trên **ordered parallel stream** thường đắt do phải giữ bản xuất hiện đầu tiên theo encounter order; có thể cần full barrier và nhiều bộ đệm.
-- `limit()`/`skip()` trên **ordered parallel stream** khó hơn vì phải lấy/bỏ đúng phần tử ở vị trí đầu theo encounter order.
-- `takeWhile()`/`dropWhile()` trên **ordered parallel stream** có thể đắt vì phải xác định đúng prefix dài nhất.
-- `sorted()` vốn phải phối hợp nhiều phần tử và có thể tạo rào cản thực thi; parallel sort không loại bỏ nhu cầu tổ chức dữ liệu.
+- `distinct()` on an **ordered parallel stream** is often expensive because it must retain the first occurrence in encounter order; it can require a full barrier and heavy buffering.
+- `limit()`/`skip()` on an **ordered parallel stream** is harder because it must take/skip exact leading elements in encounter order.
+- `takeWhile()`/`dropWhile()` on an **ordered parallel stream** can be costly because the longest exact prefix must be determined.
+- `sorted()` inherently coordinates across multiple elements and can introduce an execution barrier; parallel sorting does not eliminate data organization overhead.
 
-### 10.1. Khi nào `unordered()` có thể giúp?
+### 10.1. When Can `unordered()` Help?
 
-Nếu yêu cầu chỉ là **lấy một số lượng phần tử bất kỳ**, **loại các giá trị trùng không quan tâm bản đại diện**, hoặc **tính toán không phụ thuộc thứ tự**, có thể cho phép unordered pipeline để giảm ràng buộc:
+If the requirement is merely to **take any number of elements**, **remove duplicate values without caring which representative is kept**, or **compute order-independent results**, you can allow an unordered pipeline to relax constraints:
 
 ```java
 var any100Unique = data.parallelStream()
@@ -626,13 +626,13 @@ var any100Unique = data.parallelStream()
     .toList();
 ```
 
-Kết quả có tối đa 100 giá trị duy nhất theo `equals`, nhưng không cam kết chính xác **những giá trị nào** sẽ được chọn khi có nhiều hơn 100 giá trị duy nhất. Chỉ dùng khi đây thực sự là contract mà ứng dụng chấp nhận.
+The result has at most 100 unique values under `equals`, with no promise of **which exact values** are chosen if more than 100 unique values exist. Only use this when that contract is genuinely acceptable to the application.
 
-Nếu `data` đã ít hơn 100 giá trị unique, kết quả có thể chứa tất cả unique dù thứ tự không được hứa hẹn. Không coi `unordered()` là một tối ưu an toàn với chức năng “trang đầu tiên”, “giao dịch mới nhất” hoặc “lần xuất hiện đầu tiên”.
+If `data` has fewer than 100 unique values, the result may contain all unique values even though order is unguaranteed. Do not treat `unordered()` as a safe optimization for "first page," "latest transaction," or "first occurrence" features.
 
-### 10.2. `sequential()` có thể tốt hơn `parallel()`
+### 10.2. `sequential()` Can Be Better Than `parallel()`
 
-Khi cần encounter order ổn định, ví dụ:
+When stable encounter order is required, for example:
 
 ```java
 var first100 = data.stream()
@@ -641,9 +641,9 @@ var first100 = data.stream()
     .toList();
 ```
 
-Thực thi tuần tự có thể nhanh hơn một parallel pipeline phải liên tục đồng bộ để bảo toàn thứ tự. Hiệu quả phụ thuộc số lượng phần tử, chi phí xử lý mỗi phần tử, loại nguồn, số core, tải máy và khả năng chia dữ liệu. Hãy đo bằng benchmark có warm-up và dữ liệu thực, tránh tuyên bố parallel luôn nhanh hơn.
+Sequential execution can outperform a parallel pipeline that must constantly synchronize to preserve order. Actual efficiency depends on element count, per-element processing cost, source type, core count, machine load, and split efficiency. Measure with warmed-up benchmarks on real data instead of claiming parallel is always faster.
 
-### 10.3. Đừng dùng side effect trong lambda để chứng minh thứ tự
+### 10.3. Do Not Use Side Effects in Lambdas to Prove Execution Order
 
 ```java
 var result = values.stream()
@@ -653,43 +653,43 @@ var result = values.stream()
     .toList();
 ```
 
-`peek` chủ yếu phục vụ quan sát/debug. JVM có quyền tối ưu bỏ các công đoạn hoặc lời gọi hàm hành vi nếu không ảnh hưởng kết quả. Với short-circuit, không phải mọi phần tử nguồn đều cần đi qua `peek`. Trong parallel execution, thứ tự in còn phụ thuộc scheduling. Vì vậy **không dựa vào `peek` hoặc log side effect để xác nhận pipeline xử lý chính xác mỗi phần tử một lần**.
+`peek` is primarily for observation/debugging. The JVM may optimize away stages or behavioral calls if they do not affect the result. With short-circuiting, not every source element needs to pass through `peek`. In parallel execution, print order also depends on scheduling. Therefore **do not rely on `peek` or side-effect logs to confirm a pipeline processed each element exactly once**.
 
-## 11. Các bẫy về dữ liệu lớn, vô hạn và tài nguyên
+## 11. Pitfalls with Large Data, Infinite Sources, and Resources
 
-### 11.1. Sắp xếp trước khi lấy ít phần tử
+### 11.1. Sorting Before Taking Few Elements
 
-`sorted().limit(10)` vẫn là **top 10 toàn cục**. Nếu nguồn chứa hàng triệu phần tử, sort có thể tốn bộ nhớ và CPU đáng kể. Các lựa chọn khác khi phù hợp:
+`sorted().limit(10)` is still **global top 10**. If the source contains millions of elements, sorting can consume significant memory and CPU. Alternatives when appropriate:
 
-- `max(comparator)` hoặc `min(comparator)` nếu chỉ cần một cực trị.
-- Dùng priority queue có kích thước k khi cần top-k với chi phí bộ nhớ có giới hạn theo k.
-- Nhờ hệ quản trị cơ sở dữ liệu thực hiện `ORDER BY ... LIMIT ...` nếu dữ liệu vốn nằm trong database và có chỉ mục phù hợp.
-- Dùng thuật toán domain chuyên biệt thay vì cố gắng diễn tả tất cả qua một stream.
+- `max(comparator)` or `min(comparator)` if only one extremum is needed.
+- A bounded priority queue of size k when top-k is needed with memory bounded by k.
+- Relying on the database engine for `ORDER BY ... LIMIT ...` if data already resides in a database with proper indexes.
+- A domain-specific algorithm instead of forcing everything through a single stream.
 
-Lưu ý: `priority queue` hoặc database có những trade-off và contract riêng; không có bảo đảm chúng luôn nhanh hơn ở mọi tải.
+Note: a `priority queue` or database brings its own trade-offs and contracts; neither is guaranteed to be faster under every load.
 
-### 11.2. `distinct()` trên nguồn không giới hạn
+### 11.2. `distinct()` on Unbounded Sources
 
-`distinct()` có thể cần lưu nhiều giá trị đã gặp; trên stream vô hạn có vô số giá trị phân biệt, việc nhớ các phần tử có thể tăng không giới hạn. `Stream.iterate(0, n -> n+1).distinct().limit(10)` có thể kết thúc nhờ `limit(10)` và không nhất thiết nhớ vô hạn dữ liệu; nhưng `distinct().count()` trên nguồn vô hạn không thể hoàn tất.
+`distinct()` may need to store many seen values; on an infinite stream with infinitely many distinct values, memory for remembered elements can grow without bound. `Stream.iterate(0, n -> n+1).distinct().limit(10)` can terminate thanks to `limit(10)` and does not necessarily store infinite data; however, `distinct().count()` on an infinite source cannot complete.
 
-Đối với luồng sự kiện lâu dài, hãy xem xét **cửa sổ thời gian**, giới hạn kích thước tập khóa, chính sách hết hạn hoặc xử lý theo batch bằng công cụ phù hợp — Stream API không tự cung cấp windowed deduplication cho nguồn vô hạn.
+For long-running event streams, consider **time windows**, key-set size limits, expiration policies, or batch processing with suitable tools—the Stream API does not provide built-in windowed deduplication for infinite sources.
 
-### 11.3. Không sửa nguồn khi đang duyệt
+### 11.3. Do Not Modify the Source During Traversal
 
 ```java
-// KHÔNG NÊN:
+// DO NOT:
 // List<Integer> items = new ArrayList<>(List.of(1, 2, 3));
 // items.stream().filter(n -> {
-//     items.add(99); // Can thiệp nguồn đang được duyệt
+//     items.add(99); // Interferes with the source being traversed
 //     return true;
 // }).toList();
 ```
 
-Hành vi như vậy có thể dẫn đến `ConcurrentModificationException`, kết quả sai hoặc hành vi không thể dự đoán tùy nguồn. Nếu cần biến đổi, hãy tạo kết quả mới từ stream rồi cập nhật cấu trúc nguồn sau khi terminal operation đã hoàn tất.
+Such behavior can lead to `ConcurrentModificationException`, wrong results, or unpredictable behavior depending on the source. If transformation is needed, build a new result from the stream and update the source structure only after the terminal operation finishes.
 
-### 11.4. Stream một lần và đóng tài nguyên
+### 11.4. Single-Use Streams and Resource Closing
 
-Stream đã được tiêu thụ thì không thể dùng lại. Với `Collection.stream()`, thường không cần `close`; với nguồn dùng tài nguyên hệ thống như `Files.lines(path)`, phải dùng **try-with-resources** để đóng stream.
+Once consumed, a Stream cannot be reused. With `Collection.stream()`, `close` is usually unnecessary; with system-resource sources like `Files.lines(path)`, you must use **try-with-resources** to close the stream.
 
 ```java
 import java.nio.file.Files;
@@ -705,11 +705,11 @@ try (var lines = Files.lines(Path.of("events.log"))) {
 }
 ```
 
-Đoạn ví dụ chỉ minh họa pattern quản lý tài nguyên; để dùng thật, xử lý `IOException` theo ngữ cảnh của ứng dụng.
+This snippet illustrates only the resource-management pattern; in production, handle `IOException` according to application context.
 
-## 12. Ví dụ tổng hợp chạy được với Java hiện đại
+## 12. Comprehensive Runnable Example in Modern Java
 
-Bài toán: lấy **ba nhóm sản phẩm có giá trị cao nhất**, ưu tiên mỗi nhóm theo sản phẩm đắt nhất; chỉ nhận giá hợp lệ và tạo kết quả theo thứ tự xác định.
+Problem: obtain the **three highest-value product categories**, ranking each category by its most expensive product; accept only valid prices and produce deterministic ordering.
 
 ```java
 import java.util.Comparator;
@@ -765,57 +765,57 @@ public class StatefulStreamExample {
 }
 ```
 
-Giải thích từng bước:
+Step-by-step explanation:
 
-1. `Product` kiểm tra dữ liệu đầu vào một lần khi được tạo; giá không âm và các khóa không rỗng.
-2. `sorted` xếp theo giá giảm dần và SKU tăng dần để phá hòa theo quy tắc xác định.
-3. `map(Product::category)` chuyển sang chính khóa cần loại trùng.
-4. `distinct()` giữ category đầu tiên, tương ứng với sản phẩm có thứ hạng tốt nhất trong category đó.
-5. `limit(count)` giữ tối đa ba category theo thứ tự vừa xác lập.
-6. `toList()` trả kết quả không thể sửa, phù hợp với API trả danh sách chỉ đọc.
+1. `Product` validates input data once upon construction; prices are non-negative and keys are non-blank.
+2. `sorted` orders by descending price and ascending SKU to break ties deterministically.
+3. `map(Product::category)` converts to the exact key needing deduplication.
+4. `distinct()` retains the first occurrence of each category, corresponding to that category's highest-ranked product.
+5. `limit(count)` keeps at most three categories in the newly established order.
+6. `toList()` returns an unmodifiable result, suitable for APIs returning read-only lists.
 
-Không nên đổi thứ tự `distinct` và `map` trong bài toán này. Cũng không nên đưa `limit` lên trước `sorted` vì sẽ đổi yêu cầu từ “top category toàn cục” thành “top category trong một prefix tùy ý”.
+Do not swap `distinct` and `map` in this problem. Nor should you move `limit` before `sorted`, as that would change the requirement from "global top categories" to "top categories from an arbitrary prefix."
 
-## 13. Các lỗi hay gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Hướng xử lý |
+| Mistake | Why It Is Wrong | Solution |
 | --- | --- | --- |
-| Dùng `distinct()` trên object nhưng muốn unique theo ID | `distinct` dựa vào `equals` của cả object | `map(ID).distinct()` hoặc collector chọn theo key |
-| Nghĩ `sorted().distinct()` loại phần tử comparator bằng 0 | `distinct` không dùng comparator | Định nghĩa equality/key phù hợp |
-| Viết `limit(n).sorted()` để lấy top-n | Chỉ sort n phần tử đầu nguồn | `sorted().limit(n)` hoặc thuật toán top-k |
-| Dùng `takeWhile` như `filter` | Nó xử lý prefix, dừng ở phần tử đầu tiên không thỏa trong ordered stream | Dùng `filter` để lấy mọi phần tử thỏa |
-| Dùng `skip(n)` trên nguồn unordered để phân trang | Không có thứ tự ổn định để xác định phần bị bỏ | Xác định sort key và thứ tự trước khi phân trang |
-| Cho rằng `parallel()` luôn nhanh | Stateful operations có thể tạo barrier và buffering | Đo benchmark, xem `sequential()`/tối ưu nguồn |
-| Gọi `unordered()` với logic “first”, “top”, “latest” | Bỏ ràng buộc encounter order | Giữ ordered stream hoặc sort theo tiêu chí rõ |
-| Sử dụng `filter(x -> seen.add(key(x)))` với set chia sẻ | Lambda mang trạng thái ngoài, có race khi parallel | Dùng collector hoặc thuật toán có contract rõ |
-| Thay đổi field tham gia `equals` trong `distinct` | Equality không ổn định | Dùng value object bất biến |
-| Dùng `peek` để thực thi nghiệp vụ quan trọng | Side effect có thể không được gọi cho tất cả phần tử | Dùng terminal operation/hàm thu thập có chủ đích |
-| `sorted` nguồn vô hạn rồi mới `limit` | Sort cần đủ dữ liệu đầu vào | Đặt giới hạn hợp lệ trước sort nếu bài toán cho phép |
-| Trừ hai số trong comparator | Có thể tràn số và sai thứ tự | Dùng `Comparator.comparingInt`, `Integer.compare` |
-| Sử dụng lại stream sau terminal operation | Stream chỉ được duyệt một lần | Lấy một stream mới từ nguồn |
+| Calling `distinct()` on objects when wanting uniqueness by ID | `distinct` uses `equals` of the whole object | `map(ID).distinct()` or a collector selecting by key |
+| Thinking `sorted().distinct()` removes elements where comparator returns 0 | `distinct` does not use the comparator | Define proper equality/keys |
+| Writing `limit(n).sorted()` to get top-n | Only sorts the first n elements of the source | `sorted().limit(n)` or a top-k algorithm |
+| Using `takeWhile` like `filter` | It processes a prefix, stopping at the first mismatch in an ordered stream | Use `filter` to get all matching elements |
+| Using `skip(n)` on an unordered source for pagination | No stable order to determine skipped elements | Define a sort key and ordering before paginating |
+| Assuming `parallel()` is always fast | Stateful operations can introduce barriers and buffering | Benchmark, consider `sequential()` or source optimization |
+| Calling `unordered()` with "first", "top", "latest" logic | Drops encounter-order constraints | Keep ordered stream or sort by explicit criteria |
+| Using `filter(x -> seen.add(key(x)))` with a shared set | Lambda holds external state, races when parallel | Use a collector or algorithm with a clear contract |
+| Mutating fields participating in `equals` during `distinct` | Unstable equality | Use immutable value objects |
+| Using `peek` to execute critical business logic | Side effects may not run for all elements | Use an intentional terminal operation/collection step |
+| `sorted` on an infinite source before `limit` | Sort requires full input | Place a valid bound before sorting if business logic permits |
+| Subtracting two numbers in a comparator | Can overflow and produce wrong ordering | Use `Comparator.comparingInt`, `Integer.compare` |
+| Reusing a stream after a terminal operation | A stream can only be traversed once | Obtain a new stream from the source |
 
-## 14. Checklist thiết kế pipeline có trạng thái
+## 14. Checklist for Designing Stateful Pipelines
 
-Trước khi triển khai hoặc tối ưu, hãy xác nhận:
+Before implementing or optimizing, confirm:
 
-1. **Nguồn có encounter order hay không?** Kết quả có cần một thứ tự xác định không?
-2. **Tiêu chí loại trùng là gì?** `equals` của cả object hay một khóa nghiệp vụ?
-3. **Comparator có thứ tự rõ và tie-breaker phù hợp không?** Có xử lý null, locale và tràn số đúng cách không?
-4. **`limit` đứng trước hay sau sort/filter có đúng nghiệp vụ không?**
-5. **`takeWhile`/`dropWhile` có thật sự cần prefix không?** Dữ liệu đã được sắp theo đúng tiêu chí chưa?
-6. **Nguồn có thể vô hạn không?** Bước nào bảo đảm đầu ra hữu hạn?
-7. **Bước nào có thể phải giữ nhiều phần tử?** Có nguy cơ quá tốn bộ nhớ không?
-8. **Có bắt buộc parallel không?** Nếu có, benchmark đã chứng minh lợi ích chưa?
-9. **Có side effect hoặc state chia sẻ trong lambda không?** Có thể chuyển sang collector thuần hoặc xử lý tuần tự rõ ràng không?
-10. **Kết quả trả về có contract hợp lý không?** Một lần duyệt, quản lý tài nguyên và thứ tự đã được mô tả chưa?
+1. **Does the source have encounter order?** Does the result require a deterministic order?
+2. **What is the deduplication criterion?** `equals` on the whole object, or a business key?
+3. **Does the comparator have a clear order and suitable tie-breaker?** Are nulls, locales, and integer overflow handled properly?
+4. **Is `limit` placed before or after sort/filter correctly for business logic?**
+5. **Do `takeWhile`/`dropWhile` truly require a prefix?** Is the data already sorted by the right criterion?
+6. **Can the source be infinite?** Which stage guarantees finite output?
+7. **Which stage might retain many elements?** Is there a risk of excessive memory usage?
+8. **Is parallelism strictly needed?** If so, have benchmarks proven a benefit?
+9. **Are there side effects or shared state inside lambdas?** Can they be replaced by pure collectors or clear sequential processing?
+10. **Does the returned result have a sound contract?** Single-pass traversal, resource management, and ordering documented?
 
-**Ghi nhớ:** `sorted`, `distinct`, `limit` cùng là stateful intermediate operations nhưng **không thể thay đổi vị trí tùy ý**. Encounter order, định nghĩa equality và yêu cầu chọn phần tử mới quyết định pipeline đúng hay sai. Tối ưu hiệu năng chỉ an toàn sau khi đã cố định các hợp đồng ngữ nghĩa đó.
+**Remember:** `sorted`, `distinct`, and `limit` are all stateful intermediate operations, yet **their positions cannot be swapped arbitrarily**. Encounter order, equality semantics, and element-selection rules determine whether a pipeline is right or wrong. Performance optimization is only safe after fixing those semantic contracts.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 27 API — Stream<T>](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): định nghĩa `distinct`, `sorted`, `limit`, `skip`, `takeWhile`, `dropWhile` và ghi chú về thứ tự/parallel.
-- [Java SE 27 API — java.util.stream package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/package-summary.html): stream pipeline, stateless/stateful, laziness, short-circuiting và side effects.
-- [Java SE 27 API — BaseStream<T,S>](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/BaseStream.html): `sequential`, `parallel`, `unordered` và quản lý stream.
-- [Java SE 27 API — IntStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/IntStream.html): `range`, `boxed` và các thao tác có trạng thái cho primitive stream.
+- [Java SE 27 API — Stream<T>](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): definitions of `distinct`, `sorted`, `limit`, `skip`, `takeWhile`, `dropWhile`, and notes on ordering/parallelism.
+- [Java SE 27 API — java.util.stream package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/package-summary.html): stream pipelines, stateless/stateful, laziness, short-circuiting, and side effects.
+- [Java SE 27 API — BaseStream<T,S>](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/BaseStream.html): `sequential`, `parallel`, `unordered`, and stream management.
+- [Java SE 27 API — IntStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/IntStream.html): `range`, `boxed`, and stateful operations on primitive streams.
 - [Java SE 27 API — Comparator<T>](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): `comparingInt`, `thenComparing`, `reversed`, `nullsFirst`/`nullsLast`.
-- [Java SE 27 API — Collectors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collectors.html): `toMap` với merge function và map supplier.
+- [Java SE 27 API — Collectors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collectors.html): `toMap` with merge function and map supplier.

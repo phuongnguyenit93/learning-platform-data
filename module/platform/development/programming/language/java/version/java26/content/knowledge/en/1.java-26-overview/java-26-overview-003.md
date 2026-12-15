@@ -1,35 +1,35 @@
-# Bản đồ tính năng Java 26 còn áp dụng trong JDK hiện hành
+# Map of Java 26 Features Still Applicable in the Current JDK
 
-> **Mốc cập nhật: 27-11-2026.** JDK 27 đã phát hành chính thức ngày 15-09-2026 và là feature release hiện hành; JDK 25 là bản LTS hiện hành theo roadmap Oracle. JDK 26 là bản non-LTS và đã được JDK 27 thay thế trong chu kỳ phát hành của Oracle. Bài này xem xét các cải tiến bắt đầu từ JDK 26 còn dùng được trong JDK 27, đồng thời cập nhật trạng thái API theo JDK 27. Bản vá Oracle JDK được công bố gần nhất tại thời điểm cập nhật là 27.0.1.1 ngày 17-11-2026; với Temurin, Corretto, Azul hoặc bản phân phối khác, hãy kiểm tra lịch cập nhật của chính nhà cung cấp.
+> **Update milestone: 2026-11-27.** JDK 27 was officially released on 2026-09-15 and is the current feature release; JDK 25 is the current LTS release according to the Oracle roadmap. JDK 26 is a non-LTS release and has been superseded by JDK 27 in Oracle's release cycle. This lesson examines improvements starting in JDK 26 that remain usable in JDK 27, while updating API statuses for JDK 27. The most recent Oracle JDK patch published at the time of update is 27.0.1.1 on 2026-11-17; for Temurin, Corretto, Azul, or other distributions, check each vendor's update schedule.
 
-## 1. Cách đọc bản đồ tính năng
+## 1. How to Read the Feature Map
 
-Ba trạng thái sau quyết định cách một tính năng nên được đưa vào dự án:
+The following three statuses determine how a feature should be introduced into a project:
 
-| Trạng thái | Ý nghĩa | Cách sử dụng |
+| Status | Meaning | How to Use |
 |---|---|---|
-| **Final / stable** | Đã trở thành API hoặc hành vi chính thức của JDK. | Có thể dùng trong ứng dụng thông thường sau khi kiểm tra phiên bản runtime và tương thích. |
-| **Preview** | Thiết kế đang được thử nghiệm công khai; API hoặc cú pháp có thể thay đổi hay bị loại bỏ. | Chỉ bật có chủ đích, khóa phiên bản JDK khi biên dịch và chạy, không xem là hợp đồng API ổn định. |
-| **Incubator** | API đang được phát triển trong module incubator; có thể thay đổi hoặc bị loại bỏ. | Thử nghiệm có kiểm soát, khai báo module rõ ràng và chuẩn bị phương án thay thế. |
+| **Final / stable** | Has become an official JDK API or behavior. | Can be used in standard applications after verifying the runtime version and compatibility. |
+| **Preview** | Design is under public trial; API or syntax may change or be removed. | Only enable intentionally, pin the JDK version when compiling and running, and do not treat as a stable API contract. |
+| **Incubator** | API is under development in an incubator module; may change or be removed. | Experiment under controlled conditions, declare the module explicitly, and prepare an alternative plan. |
 
-| Nhóm | Lần xuất hiện ở JDK 26 | Trạng thái tại JDK 27 |
+| Group | Introduced in JDK 26 | Status in JDK 27 |
 |---|---|---|
-| HTTP/3 trong HttpClient | JEP 517 | **Stable**; API HTTP_3 vẫn có trong Java 27. |
-| Primitive types trong patterns, instanceof và switch | JEP 530, preview lần 4 | **Preview lần 5**, JEP 532. |
-| Structured Concurrency | JEP 525, preview lần 6 | **Preview lần 7**, JEP 533; API đã tiếp tục thay đổi. |
-| Vector API | JEP 529, incubator lần 11 | **Incubator lần 12**, JEP 537. |
-| Lazy Constants | JEP 526, preview lần 2 | **Preview lần 3**, JEP 531. |
-| PEM Encodings | JEP 524, preview lần 2 | **Preview lần 3**, JEP 538; kiểu API đã đổi. |
-| G1 và AOT object cache | JEP 522 và JEP 516 | Các cải tiến từ JDK 26 vẫn có; JDK 27 bổ sung G1 mặc định trên mọi môi trường và compact object headers mặc định. |
-| Bảo mật | HPKE, ML-DSA cho chữ ký JAR, cảnh báo sửa final field | Các nền tảng này tiếp tục được dùng; JDK 27 bổ sung hybrid key exchange cho TLS 1.3 và JFR redaction. |
+| HTTP/3 in HttpClient | JEP 517 | **Stable**; the HTTP_3 API remains in Java 27. |
+| Primitive types in patterns, instanceof, and switch | JEP 530, 4th preview | **5th Preview**, JEP 532. |
+| Structured Concurrency | JEP 525, 6th preview | **7th Preview**, JEP 533; the API has continued to change. |
+| Vector API | JEP 529, 11th incubator | **12th Incubator**, JEP 537. |
+| Lazy Constants | JEP 526, 2nd preview | **3rd Preview**, JEP 531. |
+| PEM Encodings | JEP 524, 2nd preview | **3rd Preview**, JEP 538; API types have changed. |
+| G1 and AOT object cache | JEP 522 and JEP 516 | Improvements from JDK 26 remain; JDK 27 adds G1 as default across all environments and compact object headers by default. |
+| Security | HPKE, ML-DSA for JAR signing, final field mutation warnings | These foundations remain in use; JDK 27 adds hybrid key exchange for TLS 1.3 and JFR redaction. |
 
-Điểm cần nhớ: một tính năng được giới thiệu trong Java 26 không có nghĩa là trạng thái của nó đã ổn định. Primitive patterns, Structured Concurrency, Vector API, Lazy Constants và PEM vẫn chưa phải API ổn định trong JDK 27.
+Key point to remember: a feature being introduced in Java 26 does not mean its status is already stable. Primitive patterns, Structured Concurrency, Vector API, Lazy Constants, and PEM are still not stable APIs in JDK 27.
 
-## 2. HTTP/3 với HttpClient
+## 2. HTTP/3 with HttpClient
 
-JEP 517 bổ sung HTTP/3 vào HTTP Client API có sẵn trong module **java.net.http**. Từ JDK 26, enum **HttpClient.Version** có giá trị **HTTP_3**; giá trị này vẫn tồn tại trong JDK 27. Ứng dụng có thể dùng HTTP/1.1, HTTP/2 hoặc HTTP/3 qua cùng mô hình HttpClient.
+JEP 517 adds HTTP/3 to the built-in HTTP Client API in the **java.net.http** module. Starting in JDK 26, the **HttpClient.Version** enum has the value **HTTP_3**; this value still exists in JDK 27. Applications can use HTTP/1.1, HTTP/2, or HTTP/3 through the same HttpClient model.
 
-Ví dụ chọn HTTP/3 ở cấp client:
+Example selecting HTTP/3 at the client level:
 
 ```java
 import java.net.URI;
@@ -59,20 +59,20 @@ public class Http3Example {
 }
 ```
 
-**HTTP/3 không được chọn mặc định.** Đoạn code trên đặt phiên bản ưu tiên; phiên bản thực tế cần được xác nhận bằng **response.version()**. Khi kiểm thử, cần bảo đảm:
+**HTTP/3 is not selected by default.** The snippet above sets the preferred version; the actual version must be verified via **response.version()**. When testing, ensure:
 
-- URI dùng HTTPS. HTTP/3 không được dùng cho URI có scheme HTTP.
-- Máy chủ và mạng cho phép kết nối QUIC qua UDP; chỉ bật enum HTTP_3 không thể làm một máy chủ HTTP/1.1 hoặc HTTP/2 trở thành máy chủ HTTP/3.
-- Theo implementation mặc định của JDK, HTTP/3 không được sử dụng khi client đi qua proxy.
-- SSLContext hoặc SSLParameters tùy chỉnh có thể không tương thích với HTTP/3; trong một số cấu hình, JDK có thể ném UnsupportedProtocolVersionException.
+- The URI uses HTTPS. HTTP/3 is not used for URIs with the HTTP scheme.
+- The server and network allow QUIC connections over UDP; merely enabling the HTTP_3 enum cannot turn an HTTP/1.1 or HTTP/2 server into an HTTP/3 server.
+- According to the JDK's default implementation, HTTP/3 is not used when the client goes through a proxy.
+- Custom SSLContext or SSLParameters may be incompatible with HTTP/3; in some configurations, the JDK may throw UnsupportedProtocolVersionException.
 
-Không nên suy luận rằng mọi request sẽ luôn đi bằng HTTP/3 chỉ vì client đã đặt preferred version. Hãy kiểm thử cả môi trường có proxy, môi trường có firewall và endpoint thật. Nếu ứng dụng cần tương thích với nhiều server, ghi nhận phiên bản giao thức thực tế và xử lý lỗi kết nối theo chính sách của ứng dụng.
+Do not assume every request will always go over HTTP/3 just because the client set the preferred version. Test proxied environments, firewalled environments, and real endpoints. If the application needs compatibility across multiple servers, log the actual protocol version and handle connection errors per application policy.
 
-## 3. Primitive types trong pattern matching
+## 3. Primitive Types in Pattern Matching
 
-Pattern matching cho reference types, record patterns và switch patterns đã có các phần ổn định từ những bản Java trước. Phần mới của JDK 26 là mở rộng pattern matching sang **primitive types**. Tính năng này bắt đầu với JEP 530 ở preview lần 4 trong JDK 26 và tiếp tục là preview lần 5, JEP 532, trong JDK 27.
+Pattern matching for reference types, record patterns, and switch patterns already have stable parts from earlier Java releases. What is new in JDK 26 is extending pattern matching to **primitive types**. This feature began with JEP 530 in 4th preview in JDK 26 and continues as 5th preview, JEP 532, in JDK 27.
 
-Ví dụ dùng primitive type pattern và guard trong switch:
+Example using a primitive type pattern and guard in switch:
 
 ```java
 static String classify(float value) {
@@ -85,7 +85,7 @@ static String classify(float value) {
 }
 ```
 
-Primitive patterns cũng có thể dùng với instanceof và thành phần primitive của record:
+Primitive patterns can also be used with instanceof and primitive components of a record:
 
 ```java
 float value = 1000.01f;
@@ -102,15 +102,15 @@ if (measurement instanceof Measurement(float measured)) {
 }
 ```
 
-JDK 27 mở rộng switch để nhận tất cả primitive types, gồm boolean, long, float và double, cùng các kiểu boxed tương ứng. Với pattern conversion, điều kiện quan trọng là phép chuyển đổi phải an toàn: không làm mất thông tin và không phát sinh ngoại lệ. Ví dụ float có thể được mở rộng thành double, nhưng không thể coi việc chuyển float thành int là phép chuyển đổi an toàn trong pattern.
+JDK 27 extends switch to accept all primitive types, including boolean, long, float, and double, along with their corresponding boxed types. For pattern conversions, the crucial condition is that the conversion must be safe: without loss of information and without throwing exceptions. For instance, float can be widened to double, whereas converting float to int cannot be considered a safe conversion in a pattern.
 
-Đây vẫn là preview. Cú pháp, quy tắc chuyển đổi và kiểm tra dominance trong switch có thể tiếp tục được điều chỉnh. Không bật preview chỉ để dùng switch hoặc pattern matching đã ổn định từ các phiên bản trước; chỉ bật khi mã thực sự dùng primitive patterns mới.
+This is still a preview feature. Syntax, conversion rules, and dominance checks in switch may continue to be adjusted. Do not enable preview just to use switch or pattern matching stabilized in previous releases; only enable it when code actually uses the new primitive patterns.
 
 ## 4. Structured Concurrency
 
-Structured Concurrency gom các tác vụ con có quan hệ với nhau vào một phạm vi có vòng đời rõ ràng. Tác vụ cha tạo các tác vụ con, chờ kết quả và xử lý lỗi trong cùng một cấu trúc. Khi một tác vụ con thất bại, chính sách join có thể hủy các tác vụ còn lại; phạm vi được đóng khi các tác vụ con đã kết thúc.
+Structured Concurrency groups related subtasks into a scope with a clear lifecycle. The parent task creates subtasks, awaits results, and handles errors within the same structure. When one subtask fails, the join policy can cancel the remaining tasks; the scope closes once all subtasks have finished.
 
-JDK 26 có JEP 525, preview lần 6. Trong JDK 27, tính năng tiếp tục ở preview lần 7 với JEP 533. API đã thay đổi qua các lần preview, vì vậy ví dụ dưới đây dùng hình dạng API của JDK 27:
+JDK 26 had JEP 525, 6th preview. In JDK 27, the feature continues in 7th preview with JEP 533. The API has changed across preview rounds, so the example below uses the JDK 27 API shape:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -136,15 +136,15 @@ static Dashboard loadDashboard(String customerId)
 }
 ```
 
-Trong ví dụ, hai lời gọi service chạy đồng thời; luồng sở hữu scope chờ kết quả bằng join rồi tổng hợp kết quả. Với joiner mặc định của JDK 27, join hoàn tất khi tất cả tác vụ thành công và ném ExecutionException nếu có tác vụ thất bại. Scope hủy các tác vụ còn lại khi có lỗi. Việc đóng scope vẫn chờ các luồng con kết thúc, nên tác vụ con cần phản hồi interruption đúng cách.
+In the example, two service calls run concurrently; the thread owning the scope awaits results using join and then aggregates them. With JDK 27's default joiner, join completes when all tasks succeed and throws ExecutionException if a task fails. The scope cancels remaining tasks on error. Closing the scope still waits for child threads to terminate, so subtasks must respond properly to interruption.
 
-Virtual threads là tính năng ổn định từ Java 21; **StructuredTaskScope vẫn là preview**. Không nhầm trạng thái của hai tính năng này. Trong JDK 27, StructuredTaskScope có ba tham số kiểu và kiểu ngoại lệ của join; mã viết cho preview ở JDK 26 không nên được chép nguyên trạng sang JDK 27. Hãy đọc API docs đúng phiên bản và biên dịch lại.
+Virtual threads have been a stable feature since Java 21; **StructuredTaskScope is still in preview**. Do not confuse the statuses of these two features. In JDK 27, StructuredTaskScope has three type parameters and a different join exception type; code written for the preview in JDK 26 should not be copied verbatim to JDK 27. Read the API docs for the exact version and recompile.
 
 ## 5. Vector API
 
-Vector API biểu diễn phép toán trên nhiều phần tử cùng lúc theo mô hình SIMD (Single Instruction, Multiple Data). Khi phần cứng và JVM hỗ trợ, các phép toán vector có thể được biên dịch thành lệnh SIMD phù hợp. API nằm trong module **jdk.incubator.vector**.
+The Vector API expresses operations over multiple elements at once following the SIMD (Single Instruction, Multiple Data) model. When supported by the hardware and JVM, vector operations can be compiled into appropriate SIMD instructions. The API resides in the **jdk.incubator.vector** module.
 
-Vector API là incubator lần 11 trong JDK 26 và incubator lần 12 trong JDK 27. Nó chưa phải API Java SE ổn định. Ví dụ sau nhân hai mảng float, xử lý phần tử theo vector rồi xử lý phần dư bằng vòng lặp scalar:
+The Vector API is 11th incubator in JDK 26 and 12th incubator in JDK 27. It is not yet a stable Java SE API. The following example multiplies two float arrays, processing elements as vectors and handling the remainder with a scalar loop:
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -177,140 +177,139 @@ final class VectorMultiply {
 }
 ```
 
-Khi dùng classpath, thêm module trong cả bước compile và chạy:
+When using the classpath, add the module at both compile time and runtime:
 
 ```text
 javac --add-modules jdk.incubator.vector VectorMultiply.java
 java --add-modules jdk.incubator.vector Main
 ```
 
-Nếu ứng dụng dùng module system, khai báo **requires jdk.incubator.vector** trong module-info.java. Vector API không cần cờ **--enable-preview**; cờ cần thiết là **--add-modules jdk.incubator.vector**.
+If the application uses the module system, declare **requires jdk.incubator.vector** in module-info.java. The Vector API does not need the **--enable-preview** flag; the required flag is **--add-modules jdk.incubator.vector**.
 
-Dùng **SPECIES_PREFERRED** để JVM chọn kích thước vector phù hợp với nền tảng. Luôn có đường xử lý scalar cho phần tử còn dư. Vector API không bảo đảm mọi phép toán đều nhanh hơn: hiệu quả phụ thuộc CPU, kích thước dữ liệu, cách truy cập bộ nhớ và khả năng vector hóa của JIT. Hãy benchmark trên phần cứng triển khai. Vì đây là incubator, không nên để kiểu dữ liệu của module này trở thành hợp đồng công khai khó thay đổi của thư viện hoặc dịch vụ.
+Use **SPECIES_PREFERRED** so the JVM selects a vector size suited to the platform. Always provide a scalar path for remaining elements. The Vector API does not guarantee every operation will be faster: effectiveness depends on CPU, data size, memory access patterns, and JIT vectorization capabilities. Benchmark on deployment hardware. Because this is an incubator API, avoid letting types from this module become hard-to-change public contracts for libraries or services.
 
-## 6. Bảo mật và mã hóa
+## 6. Security and Cryptography
 
-### 6.1. HPKE, ML-DSA và TLS hậu lượng tử
+### 6.1. HPKE, ML-DSA, and Post-Quantum TLS
 
-JDK 26 bổ sung HPKE (Hybrid Public Key Encryption) và hỗ trợ ML-DSA trong chữ ký JAR. HPKE cung cấp cơ chế mã hóa thông điệp dựa trên khóa công khai ở tầng ứng dụng; nó không thay thế TLS. ML-DSA là thuật toán chữ ký hậu lượng tử, có thể dùng trong quy trình ký và xác minh JAR khi toàn bộ công cụ, runtime và hệ thống phân phối hỗ trợ.
+JDK 26 adds HPKE (Hybrid Public Key Encryption) and ML-DSA support in JAR signing. HPKE provides public-key-based message encryption at the application layer; it does not replace TLS. ML-DSA is a post-quantum signature algorithm that can be used in JAR signing and verification workflows when all tools, runtimes, and distribution systems support it.
 
-JDK 27 bổ sung hybrid key exchange cho TLS 1.3 qua JEP 527. Các nhóm được hỗ trợ gồm **X25519MLKEM768**, **SecP256r1MLKEM768** và **SecP384r1MLKEM1024**. X25519MLKEM768 được bật mặc định và ưu tiên cao nhất. Với ứng dụng sử dụng JSSE qua javax.net.ssl, cơ chế này có thể được thương lượng tự động khi cả hai đầu kết nối hỗ trợ nhóm tương ứng.
+JDK 27 adds hybrid key exchange for TLS 1.3 via JEP 527. Supported groups include **X25519MLKEM768**, **SecP256r1MLKEM768**, and **SecP384r1MLKEM1024**. X25519MLKEM768 is enabled by default with the highest priority. For applications using JSSE via javax.net.ssl, this mechanism can be negotiated automatically when both endpoints support the corresponding group.
 
-Để kiểm tra nhóm đã được thương lượng trong môi trường thử nghiệm, có thể bật JSSE handshake debug:
+To inspect the negotiated group in a test environment, you can enable JSSE handshake debugging:
 
 ```text
 -Djavax.net.debug=ssl:handshake
 ```
 
-Sau đó kiểm tra phần key_share trong log ServerHello. Không kết luận kết nối đã dùng hybrid key exchange chỉ từ việc ứng dụng chạy trên JDK 27; cần xác nhận kết quả thương lượng thực tế.
+Then inspect the key_share section in the ServerHello log. Do not conclude that a connection used hybrid key exchange merely because the application runs on JDK 27; verify the actual negotiation result.
 
-### 6.2. Tương thích định dạng khóa ML-KEM và ML-DSA
+### 6.2. ML-KEM and ML-DSA Key Format Compatibility
 
-JDK 27 cập nhật cách mã hóa private key ML-KEM và ML-DSA trong PKCS #8. Giá trị mặc định chuyển sang định dạng **seed**. Các JDK cũ có thể không đọc được private key được tạo theo định dạng mặc định mới, dù JDK 27 vẫn đọc được các định dạng cũ.
+JDK 27 updates how ML-KEM and ML-DSA private keys are encoded in PKCS #8. The default shifts to the **seed** format. Older JDKs may not be able to read private keys generated in the new default format, although JDK 27 can still read older formats.
 
-Khi phải trao đổi khóa với runtime cũ, kiểm tra các security properties:
+When exchanging keys with older runtimes, check the security properties:
 
 - **jdk.mlkem.pkcs8.encoding**
 - **jdk.mldsa.pkcs8.encoding**
 
-Các giá trị được hỗ trợ là **seed**, **expandedKey** và **both**. Có thể chọn expandedKey để tương thích với JDK cũ, sau đó kiểm thử việc import, export và ký/xác minh trên đúng phiên bản triển khai. Không thay đổi định dạng khóa trên hệ thống thật nếu chưa kiểm tra khả năng đọc của toàn bộ bên nhận.
+Supported values are **seed**, **expandedKey**, and **both**. You can select expandedKey for compatibility with older JDKs, then test importing, exporting, and signing/verifying on the exact deployment version. Do not change key formats in production without verifying readability by all recipients.
 
-### 6.3. PEM Encoder và Decoder
+### 6.3. PEM Encoder and Decoder
 
-API PEM trong JDK 26 là preview lần 2 theo JEP 524. Trong JDK 27, API tiếp tục là preview lần 3 theo JEP 538. **PEMEncoder**, **PEMDecoder** và **PEM** hỗ trợ chuyển đổi các đối tượng như certificate, CRL, public key và private key sang hoặc từ định dạng PEM.
+The PEM API in JDK 26 is in 2nd preview under JEP 524. In JDK 27, the API continues in 3rd preview under JEP 538. **PEMEncoder**, **PEMDecoder**, and **PEM** support converting objects such as certificates, CRLs, public keys, and private keys to or from PEM format.
 
-Một thay đổi cần lưu ý khi nâng cấp: API JDK 27 dùng **BinaryEncodable**; mã dựa trên kiểu **DEREncodable** của preview JDK 26 không nên được giả định là còn tương thích. Vì API vẫn preview, chỉ dùng sau khi khóa đúng JDK và chấp nhận chi phí cập nhật khi API đổi. Với phần tích hợp bảo mật cốt lõi, ưu tiên API ổn định đã được hỗ trợ trong runtime đang triển khai.
+One change to note when upgrading: the JDK 27 API uses **BinaryEncodable**; code relying on the **DEREncodable** type from the JDK 26 preview should not be assumed compatible. Because the API is still preview, only use it after pinning the exact JDK and accepting the cost of updates when the API changes. For core security integrations, prefer stable APIs already supported in the deployed runtime.
 
-### 6.4. Chính sách thuật toán và final fields
+### 6.4. Algorithm Policies and Final Fields
 
-JDK 26 bổ sung security property **jdk.crypto.disabledAlgorithms** để giới hạn thuật toán tại tầng JCE. Đây là điểm cấu hình bảo mật cần phối hợp với chính sách mật mã của tổ chức. Khi thêm hoặc siết danh sách thuật toán, phải kiểm thử các luồng TLS, ký số, mã hóa dữ liệu và tích hợp với provider bên ngoài.
+JDK 26 adds the **jdk.crypto.disabledAlgorithms** security property to restrict algorithms at the JCE layer. This is a security configuration point that should be coordinated with your organization's cryptographic policy. When adding or tightening the algorithm list, test TLS flows, digital signing, data encryption, and integrations with external providers.
 
-JEP 500 cảnh báo việc dùng deep reflection để sửa trường **final**. Cảnh báo bắt đầu từ JDK 26 và vẫn áp dụng trong JDK 27; mục tiêu là chuẩn bị cho việc siết chặt hành vi này ở các bản JDK tương lai. Mở package bằng **--add-opens** không tự loại bỏ cảnh báo. JDK cung cấp **--enable-final-field-mutation** và **--illegal-final-field-mutation** để hỗ trợ chuyển đổi có kiểm soát, nhưng không nên bật quyền sửa final field trên diện rộng. Hãy xác định thư viện gây cảnh báo, nâng cấp hoặc thay thế thư viện đó và loại bỏ cơ chế sửa final field nếu có thể.
+JEP 500 warns on using deep reflection to mutate **final** fields. Warnings start in JDK 26 and continue to apply in JDK 27; the goal is to prepare for tightening this behavior in future JDK releases. Opening a package with **--add-opens** does not eliminate the warning by itself. The JDK provides **--enable-final-field-mutation** and **--illegal-final-field-mutation** to support controlled transitions, but mutating final fields should not be enabled broadly. Identify the library causing the warning, upgrade or replace that library, and eliminate final field mutation if possible.
 
-JDK 27 còn bổ sung JFR in-process data redaction theo JEP 536. Các giá trị nhạy cảm trong command-line arguments, environment variables và system properties ban đầu được che trong bản ghi JFR theo mặc định. Khi vận hành hệ thống, kiểm tra cấu hình redaction và bảo đảm dữ liệu nhạy cảm không bị đưa vào log hoặc bản ghi chẩn đoán theo cách ngoài dự kiến.
+JDK 27 also adds JFR in-process data redaction under JEP 536. Sensitive values in command-line arguments, environment variables, and initial system properties are redacted in JFR recordings by default. When operating systems, check redaction settings and ensure sensitive data is not exposed unexpectedly in logs or diagnostic recordings.
 
-## 7. Tối ưu JVM và garbage collector
+## 7. JVM and Garbage Collector Optimizations
 
-### 7.1. G1 giảm đồng bộ và trở thành collector mặc định rộng hơn
+### 7.1. G1 Synchronization Reduction and Broader Default Collector Status
 
-JEP 522 trong JDK 26 giảm đồng bộ giữa application threads và các luồng tối ưu card table của G1. Thay đổi này giảm chi phí write barrier trong một số workload có nhiều cập nhật tham chiếu, từ đó có thể cải thiện throughput và đôi khi cả latency. Mức cải thiện phụ thuộc workload; không dùng một con số benchmark chung để dự đoán hiệu năng của mọi ứng dụng.
+JEP 522 in JDK 26 reduces synchronization between application threads and G1's card table refinement threads. This change reduces write barrier overhead in certain workloads with frequent reference updates, which can improve throughput and sometimes latency as well. The improvement depends on the workload; do not use a single general benchmark number to predict performance for all applications.
 
-JDK 27 tiếp tục với JEP 523: G1 trở thành garbage collector mặc định trong mọi môi trường, thay vì chỉ là mặc định ở môi trường server. Điều này giúp hành vi mặc định nhất quán hơn. Tuy vậy, ứng dụng vẫn cần đo pause time, throughput, heap occupancy và CPU trên dữ liệu tải thực tế trước khi thay đổi cấu hình GC.
+JDK 27 continues with JEP 523: G1 becomes the default garbage collector in all environments, rather than only in server environments. This yields more consistent default behavior. Still, applications must measure pause times, throughput, heap occupancy, and CPU on realistic load data before changing GC settings.
 
-### 7.2. Compact object headers
+### 7.2. Compact Object Headers
 
-JEP 534 đưa compact object headers thành bố cục mặc định của HotSpot trong JDK 27. Trên kiến trúc 64-bit, object header được rút từ 96 bit xuống 64 bit. Lợi ích kỳ vọng là giảm footprint heap, tăng mật độ triển khai và cải thiện locality khi ứng dụng tạo nhiều object.
+JEP 534 makes compact object headers the default layout in HotSpot in JDK 27. On 64-bit architectures, object headers are reduced from 96 bits to 64 bits. Expected benefits include reduced heap footprint, higher deployment density, and improved locality when applications allocate many objects.
 
-Đây là thay đổi ở runtime, không yêu cầu sửa code Java thông thường. Khi nâng cấp, đo lại heap usage và hành vi GC. Đặc biệt kiểm tra các agent, native integration hoặc công cụ chẩn đoán nếu chúng dựa vào chi tiết nội bộ của HotSpot; không nên phụ thuộc vào bố cục object header không thuộc API được hỗ trợ.
+This is a runtime change that does not require modifying ordinary Java code. When upgrading, re-measure heap usage and GC behavior. Specifically check agents, native integrations, or diagnostic tools if they rely on internal HotSpot details; do not depend on object header layouts outside supported APIs.
 
-### 7.3. Ahead-of-Time object caching với mọi GC
+### 7.3. Ahead-of-Time Object Caching with Any GC
 
-JEP 516 trong JDK 26 mở rộng AOT object cache để hoạt động với mọi garbage collector, bao gồm ZGC. Cache có thể giúp JVM giảm thời gian startup và warmup bằng cách tái sử dụng trạng thái đối tượng đã được chuẩn bị trước. Cải tiến này vẫn có giá trị trong JDK 27.
+JEP 516 in JDK 26 extends the AOT object cache to work with any garbage collector, including ZGC. The cache can help the JVM reduce startup and warmup times by reusing pre-prepared object state. This improvement remains valuable in JDK 27.
 
-AOT cache không phải cam kết ứng dụng sẽ khởi động nhanh hơn trong mọi tình huống. Hiệu quả phụ thuộc vào workload dùng để huấn luyện, filesystem cache, GC, heap và tài nguyên CPU. Khi triển khai, so sánh cold start và warm start, kiểm tra cache được tạo từ đúng phiên bản ứng dụng/JDK và đưa việc tái tạo cache vào quy trình phát hành.
+An AOT cache does not guarantee an application will start faster in every situation. Effectiveness depends on the training workload, filesystem cache, GC, heap, and CPU resources. When deploying, compare cold start and warm start, verify the cache is built from the exact application/JDK version, and include cache regeneration in the release pipeline.
 
-### 7.4. Virtual threads và class initialization
+### 7.4. Virtual Threads and Class Initialization
 
-JDK 26 cải thiện runtime để virtual thread có thể unmount khỏi carrier thread khi phải chờ một class khác hoàn tất khởi tạo. Trước thay đổi này, việc chờ class initialization trong một số tình huống có thể giữ carrier thread bận và làm giảm số carrier sẵn sàng chạy tác vụ khác. Cải tiến giúp giảm nguy cơ nghẽn scheduler ở ứng dụng dùng nhiều virtual threads.
+JDK 26 improves the runtime so that a virtual thread can unmount from its carrier thread when waiting for another thread to complete class initialization. Before this change, waiting on class initialization in some scenarios could keep the carrier thread busy and reduce the number of carriers available to run other tasks. The improvement helps reduce scheduler bottleneck risk in applications using many virtual threads.
 
-Đây là cải tiến runtime; không cần chuyển toàn bộ ứng dụng sang một mô hình thread mới để nhận lợi ích. Tuy nhiên, nó không làm mọi thao tác blocking đều trở nên miễn phí. Vẫn cần theo dõi thread dump, JFR và tải thực tế để xác định điểm nghẽn.
+This is a runtime improvement; there is no need to rewrite an entire application to a new threading model to receive the benefit. However, it does not make every blocking operation free. You still need to monitor thread dumps, JFR, and actual load to identify bottlenecks.
 
-## 8. Chọn cờ biên dịch và runtime đúng trạng thái
+## 8. Choosing Compile and Runtime Flags Matching Status
 
-Với preview features của JDK 27, dùng đúng JDK 27 ở cả bước compile và chạy:
+For JDK 27 preview features, use the exact JDK 27 at both compile and run steps:
 
 ```text
 javac --release 27 --enable-preview Example.java
 java --enable-preview Example
 ```
 
-Preview được gắn với major release. Không biên dịch bằng preview của JDK 26 rồi kỳ vọng chạy như preview của JDK 27. Khi đổi JDK, hãy đọc lại preview list, cập nhật code và biên dịch lại.
+Preview features are tied to a major release. Do not compile with JDK 26 preview features and expect them to run as JDK 27 preview features. When changing JDKs, re-read the preview list, update code, and recompile.
 
-Với Vector API, khai báo module incubator ở cả compile và runtime:
+For the Vector API, declare the incubator module at both compile time and runtime:
 
 ```text
 javac --add-modules jdk.incubator.vector Example.java
 java --add-modules jdk.incubator.vector Main
 ```
 
-Không dùng **--enable-preview** thay cho **--add-modules**. Hai cờ giải quyết hai trạng thái khác nhau. Nếu dự án dùng cả preview API và incubator API, cấu hình riêng hai yêu cầu trong build tool và kiểm tra command line thực tế mà build tool gọi.
+Do not use **--enable-preview** in place of **--add-modules**. The two flags address two different statuses. If a project uses both preview APIs and incubator APIs, configure both requirements separately in your build tool and verify the actual command line invoked by the build tool.
 
-## 9. Quy trình đánh giá khi nâng cấp
+## 9. Assessment Process When Upgrading
 
-1. **Xác nhận JDK thực tế.** Kiểm tra java -version và javac -version, đồng thời kiểm tra toolchain của IDE, build tool, CI, container image và môi trường production. Tránh trường hợp compile bằng một JDK nhưng chạy bằng JDK khác.
-2. **Chia API theo trạng thái.** Ghi rõ phần nào stable, preview và incubator. Preview/incubator phải có người sở hữu, phiên bản JDK được khóa và kế hoạch xử lý khi API thay đổi.
-3. **Kiểm tra HTTP và TLS.** Thử HTTP/3 trên endpoint HTTPS thật, có và không có proxy; kiểm tra response.version(). Với TLS 1.3, xác minh nhóm hybrid đã được thương lượng nếu đó là yêu cầu bảo mật.
-4. **Rà soát thư viện và reflection.** Thu thập cảnh báo sửa final field, nâng cấp framework và thư viện liên quan. Kiểm tra các agent hoặc native integration phụ thuộc chi tiết nội bộ của HotSpot.
-5. **Kiểm tra định dạng khóa.** Nếu dùng ML-KEM hoặc ML-DSA, xác minh PKCS #8 encoding giữa các JDK và các hệ thống nhận khóa.
-6. **Đo hiệu năng trước và sau.** Dùng workload đại diện để so sánh startup, warmup, throughput, latency, heap, GC pause và CPU. Không bật thêm các cờ GC chỉ vì một benchmark tổng quát.
-7. **Chọn nhánh JDK theo thời hạn hỗ trợ.** Theo roadmap Oracle cập nhật 20-10-2026, Java 25 là LTS; Java 26 và Java 27 là các bản non-LTS. Nếu cần vòng đời hỗ trợ dài, cân nhắc JDK 25 LTS. Nếu cần tính năng mới của 26/27, dùng bản cập nhật còn được nhà cung cấp hỗ trợ và lên kế hoạch nâng cấp tiếp theo. Lịch hỗ trợ của các vendor có thể khác nhau.
+1. **Verify the actual JDK.** Check java -version and javac -version, and inspect the toolchains of your IDE, build tool, CI, container images, and production environment. Avoid compiling with one JDK and running with another.
+2. **Classify APIs by status.** Clearly mark what is stable, preview, and incubator. Preview/incubator usage must have an owner, a pinned JDK version, and a plan for handling API changes.
+3. **Check HTTP and TLS.** Test HTTP/3 against real HTTPS endpoints, with and without a proxy; verify response.version(). For TLS 1.3, confirm the hybrid group is negotiated if required by security policy.
+4. **Audit libraries and reflection.** Collect final field mutation warnings and upgrade the relevant frameworks and libraries. Check agents or native integrations that depend on HotSpot internals.
+5. **Check key formats.** If using ML-KEM or ML-DSA, verify PKCS #8 encoding across JDKs and key-receiving systems.
+6. **Measure performance before and after.** Use representative workloads to compare startup, warmup, throughput, latency, heap, GC pauses, and CPU. Do not add GC flags merely because of a generic benchmark.
+7. **Select the JDK branch by support window.** Per the Oracle roadmap updated 2026-10-20, Java 25 is LTS; Java 26 and Java 27 are non-LTS releases. If a long support lifecycle is needed, consider JDK 25 LTS. If new 26/27 features are required, use a vendor-supported update and plan the next upgrade. Support schedules vary across vendors.
 
-**Không đưa API đã bị loại bỏ vào lộ trình học mới.** Applet API đã bị loại khỏi JDK 26; không xây dựng ứng dụng mới dựa trên Applet hoặc Java Plug-in. Nếu dự án cũ còn phụ thuộc, cần lập kế hoạch thay thế trước khi nâng cấp runtime.
+**Do not include removed APIs in new learning paths.** The Applet API was removed in JDK 26; do not build new applications based on Applets or Java Plug-in. If legacy projects still depend on it, plan a replacement before upgrading the runtime.
 
-## 10. Tự kiểm tra sau bài học
+## 10. Post-Lesson Self-Check
 
-- Vì sao HTTP_3 có thể được chọn làm preferred version nhưng response vẫn cần được kiểm tra bằng response.version()?
-- Primitive patterns trong JDK 27 đang ở trạng thái nào? Cờ nào cần dùng khi compile và chạy?
-- Virtual threads đã stable có đồng nghĩa StructuredTaskScope đã stable không?
-- Vì sao Vector API cần add-modules nhưng không cần enable-preview?
-- Khi nâng cấp từ JDK 26 lên 27, vì sao không nên giữ nguyên mã preview của Structured Concurrency hoặc PEM?
-- JDK 27 thay đổi gì về hybrid key exchange TLS 1.3 và định dạng private key ML-KEM/ML-DSA?
-- Những thay đổi nào của JDK 26/27 có thể ảnh hưởng đến throughput, heap footprint, startup và warmup?
-- Vì sao cần kiểm tra vendor support lifecycle trước khi chọn JDK 26 hoặc 27 cho production?
+- Why can HTTP_3 be selected as the preferred version while the response still needs to be checked via response.version()?
+- What status do primitive patterns have in JDK 27? Which flags must be used when compiling and running?
+- Does virtual threads being stable mean StructuredTaskScope is already stable?
+- Why does the Vector API require add-modules but not enable-preview?
+- When upgrading from JDK 26 to 27, why should you not keep preview code for Structured Concurrency or PEM unchanged?
+- What does JDK 27 change regarding TLS 1.3 hybrid key exchange and ML-KEM/ML-DSA private key formats?
+- Which JDK 26/27 changes can affect throughput, heap footprint, startup, and warmup?
+- Why should you check the vendor support lifecycle before choosing JDK 26 or 27 for production?
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
-- [Consolidated JDK 27 Release Notes và các bản cập nhật](https://www.oracle.com/java/technologies/javase/27all-relnotes.html)
+- [Consolidated JDK 27 Release Notes and updates](https://www.oracle.com/java/technologies/javase/27all-relnotes.html)
 - [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
 - [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html)
-- [HttpClient API trong Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [HttpClient API in Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html)
-- [StructuredTaskScope API trong Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html)
-- [Preview API List của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html)
-- [Vector API trong Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html)
-- [LazyConstant API trong Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html)
-- [PEMEncoder API trong Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/PEMEncoder.html)
+- [StructuredTaskScope API in Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html)
+- [Preview API List for Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html)
+- [Vector API in Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html)
+- [LazyConstant API in Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html)
+- [PEMEncoder API in Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/PEMEncoder.html)
 - [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
 - [Performance Improvements in JDK 26 — Inside Java](https://inside.java/2026/06/09/jdk-26-performance-improvements/)
-

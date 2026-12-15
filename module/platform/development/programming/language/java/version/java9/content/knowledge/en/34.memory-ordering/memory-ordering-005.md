@@ -1,21 +1,21 @@
-# Thiết kế vòng lặp cập nhật nguyên tử với VarHandle
+# Designing Atomic Update Loops with VarHandle
 
-Một vòng lặp cập nhật nguyên tử thường thực hiện bốn bước: đọc giá trị hiện tại, tính giá trị mới từ snapshot đó, thử cập nhật bằng compare-and-set (CAS), rồi thử lại nếu một thread khác đã thay đổi biến. Đây là mẫu optimistic update: nhiều thread có thể cùng tính candidate, nhưng chỉ một thread thắng cho một trạng thái kỳ vọng; các thread còn lại phải lấy giá trị mới và tính lại.
+An atomic update loop typically performs four steps: read the current value, compute a new value from that snapshot, attempt an update with compare-and-set (CAS), and retry if another thread has modified the variable. This is the optimistic update pattern: multiple threads may compute candidates concurrently, but only one thread wins for a given expected state; the remaining threads must fetch the new value and recompute.
 
-Với VarHandle, có thể dùng `compareAndSet` hoặc `compareAndExchange` để thực hiện bước cập nhật có điều kiện. `compareAndExchange` đặc biệt hữu ích trong vòng lặp vì nó trả về giá trị đã quan sát tại thời điểm thao tác nguyên tử. Khi thất bại, vòng lặp có thể dùng chính giá trị đó làm snapshot kế tiếp thay vì đọc lại field ngay lập tức.
+With `VarHandle`, you can use `compareAndSet` or `compareAndExchange` to perform the conditional update step. `compareAndExchange` is particularly useful in a loop because it returns the value observed at the time of the atomic operation. On failure, the loop can use that returned value directly as the next snapshot rather than immediately re-reading the field.
 
-## 1. Mẫu đọc – tính – CAS – thử lại
+## 1. The Read – Compute – CAS – Retry Pattern
 
-Giả sử một field đang có giá trị `current` và ta muốn cộng thêm `delta`. Không thể chỉ đọc rồi ghi:
+Suppose a field currently has value `current` and we want to add `delta`. We cannot simply read and write:
 
 ```java
 int current = readValue();
 writeValue(current + 1);
 ```
 
-Hai thread có thể cùng đọc 10, cùng tính 11, rồi cùng ghi 11. Kết quả cuối chỉ tăng một đơn vị dù có hai yêu cầu tăng.
+Two threads could both read 10, both compute 11, and both write 11. The final result increases by only one despite two increment requests.
 
-Vòng lặp CAS bảo đảm chỉ cập nhật nếu giá trị vẫn bằng snapshot đã đọc:
+A CAS loop ensures the update occurs only if the value still matches the snapshot read:
 
 ```java
 for (;;) {
@@ -26,25 +26,25 @@ for (;;) {
         return next;
     }
 
-    // Một thread khác đã thay đổi giá trị.
-    // Đọc lại và tính candidate mới.
+    // Another thread modified the value.
+    // Re-read and compute a new candidate.
 }
 ```
 
-CAS (compare-and-set) kiểm tra và cập nhật trong một thao tác nguyên tử. Nếu giá trị hiện tại vẫn bằng expected, nó ghi update và trả về `true`. Nếu giá trị không còn khớp, nó không ghi và trả về `false`.
+CAS (compare-and-set) checks and updates in a single atomic operation. If the current value still equals `expected`, it writes `update` and returns `true`. If the value no longer matches, it does not write and returns `false`.
 
-Điểm quyết định là candidate phải được tính từ snapshot mới nhất mà vòng lặp đang dùng. Khi CAS thất bại, không được tiếp tục thử cùng một expected/update cũ vô hạn; cần lấy giá trị mới và tính lại.
+The crucial point is that the candidate must be computed from the latest snapshot the loop is using. When CAS fails, do not keep retrying the same stale `expected`/`update` indefinitely; fetch the new value and recompute.
 
-## 2. compareAndSet và compareAndExchange trong vòng lặp
+## 2. compareAndSet and compareAndExchange in a Loop
 
-VarHandle cung cấp hai cách phổ biến để cập nhật có điều kiện:
+`VarHandle` provides two common ways to perform conditional updates:
 
-| API | Kết quả trả về | Cách tiếp tục khi thất bại |
+| API | Return Value | How to Continue on Failure |
 |---|---|---|
-| `compareAndSet(expected, update)` | `true` nếu cập nhật thành công, `false` nếu expected không khớp | Đọc lại giá trị hiện tại rồi tính candidate mới |
-| `compareAndExchange(expected, update)` | Giá trị witness được quan sát tại thời điểm thao tác nguyên tử | Nếu witness khác expected, dùng witness làm snapshot mới |
+| `compareAndSet(expected, update)` | `true` if update succeeded, `false` if `expected` did not match | Re-read current value and compute new candidate |
+| `compareAndExchange(expected, update)` | Witness value observed at the atomic operation | If witness differs from `expected`, use witness as the new snapshot |
 
-Với `compareAndSet`:
+With `compareAndSet`:
 
 ```java
 int current = (int) VALUE.getVolatile(this);
@@ -61,7 +61,7 @@ for (;;) {
 }
 ```
 
-Với `compareAndExchange`:
+With `compareAndExchange`:
 
 ```java
 int current = (int) VALUE.getVolatile(this);
@@ -74,52 +74,52 @@ for (;;) {
         return next;
     }
 
-    // CAS thất bại: witness là giá trị tại thời điểm kiểm tra.
+    // CAS failed: witness is the value at the check point.
     current = witness;
     Thread.onSpinWait();
 }
 ```
 
-Cả hai đều thực hiện so sánh và cập nhật nguyên tử. `compareAndSet` trả về boolean nên sau thất bại thường cần thêm một lần đọc. `compareAndExchange` trả witness, nhờ đó có thể tái sử dụng giá trị đã quan sát trong lần CAS thất bại.
+Both perform an atomic comparison and update. `compareAndSet` returns a boolean, so after a failure an additional read is typically needed. `compareAndExchange` returns the witness, allowing the value observed during the failed CAS to be reused.
 
-Witness là giá trị được quan sát tại điểm tuyến tính hóa của thao tác, không phải cam kết rằng field vẫn giữ nguyên giá trị đó khi thread tiếp tục chạy. Một thread khác vẫn có thể thay đổi field ngay sau đó; vòng lặp chỉ dùng witness làm expected cho lần thử tiếp theo.
+The witness is the value observed at the linearization point of the operation, not a commitment that the field still holds that value as the thread continues running. Another thread can still modify the field immediately afterward; the loop merely uses the witness as `expected` for the next attempt.
 
-## 3. Strong CAS, weak CAS và điều kiện kết thúc
+## 3. Strong CAS, Weak CAS, and Termination Conditions
 
-`compareAndSet` và `compareAndExchange` là các thao tác strong: nếu expected không khớp thì thất bại; chúng không được phép báo thất bại giả khi giá trị vẫn khớp. Vì thế, vòng lặp với các thao tác này chỉ lặp lại khi có tranh chấp thực tế.
+`compareAndSet` and `compareAndExchange` are strong operations: they fail if `expected` does not match; they are not allowed to report spurious failure when the value still matches. Therefore, loops using these operations only repeat under actual contention.
 
-Các biến thể weak CAS như `weakCompareAndSetPlain`, `weakCompareAndSetAcquire`, `weakCompareAndSetRelease` và `weakCompareAndSetVolatile` có thể thất bại giả (spurious failure) ngay cả khi giá trị vẫn khớp. Nếu chọn weak CAS để phù hợp với một thuật toán hoặc nền tảng cụ thể, vòng lặp phải chấp nhận thất bại giả và thử lại. Không dùng kết quả false của weak CAS như bằng chứng rằng một thread khác chắc chắn đã thay đổi field.
+Weak CAS variants such as `weakCompareAndSetPlain`, `weakCompareAndSetAcquire`, `weakCompareAndSetRelease`, and `weakCompareAndSetVolatile` can fail spuriously even when the value still matches. If weak CAS is chosen for a specific algorithm or platform, the loop must tolerate spurious failures and retry. Do not use a `false` result from weak CAS as proof that another thread definitely modified the field.
 
-Một vòng lặp cập nhật phải có điều kiện kết thúc rõ ràng:
+An update loop must have clear termination conditions:
 
-- Thành công: thao tác nguyên tử đã thay giá trị expected bằng update.
-- Lỗi nghiệp vụ: phép tính candidate thất bại, ví dụ `Math.addExact` ném `ArithmeticException` khi tràn số.
-- Hủy hoặc deadline: nếu nghiệp vụ có giới hạn thời gian, vòng lặp cần kiểm tra điều kiện hủy theo thiết kế.
-- Tranh chấp kéo dài: cân nhắc backoff hoặc một cơ chế đồng bộ khác thay vì quay vòng vô hạn trên CPU.
+- Success: the atomic operation replaced `expected` with `update`.
+- Business error: candidate computation fails, e.g., `Math.addExact` throws `ArithmeticException` on overflow.
+- Cancellation or deadline: if the operation has a time limit, the loop must check cancellation conditions by design.
+- Prolonged contention: consider backoff or another synchronization mechanism rather than spinning endlessly on the CPU.
 
-Không thêm side effect vào mỗi lần thử CAS. Một lần tính candidate có thể được thực hiện nhiều lần; chỉ thực hiện side effect sau khi CAS thành công.
+Do not place side effects inside each CAS attempt. Computing the candidate may run multiple times; perform side effects only after CAS succeeds.
 
-## 4. Memory ordering trong vòng lặp
+## 4. Memory Ordering in the Loop
 
-VarHandle tách thao tác truy cập biến khỏi mức memory ordering. Các access mode thông dụng gồm:
+`VarHandle` separates variable access operations from memory ordering levels. Common access modes include:
 
-| Mode | Ý nghĩa chính |
+| Mode | Primary Meaning |
 |---|---|
-| Plain (`get` / `set`) | Truy cập thông thường, không tạo thêm bảo đảm đồng bộ giữa thread |
-| Opaque (`getOpaque` / `setOpaque`) | Bảo đảm tính nhất quán/coherence ở mức opaque nhưng không cung cấp đầy đủ acquire/release |
-| Acquire (`getAcquire`) | Đọc với acquire semantics; các thao tác sau không được di chuyển trước lần đọc theo quy tắc bộ nhớ |
-| Release (`setRelease`) | Ghi với release semantics; các thao tác trước được công bố trước lần ghi theo quy tắc bộ nhớ |
-| Volatile (`getVolatile` / `setVolatile`) | Ngữ nghĩa volatile, có thứ tự đồng bộ phù hợp giữa các truy cập volatile |
+| Plain (`get` / `set`) | Ordinary access; provides no additional inter-thread synchronization guarantees |
+| Opaque (`getOpaque` / `setOpaque`) | Guarantees opaque-level consistency/coherence but does not provide full acquire/release |
+| Acquire (`getAcquire`) | Read with acquire semantics; subsequent operations cannot move before this read under memory rules |
+| Release (`setRelease`) | Write with release semantics; preceding operations are published before this write under memory rules |
+| Volatile (`getVolatile` / `setVolatile`) | Volatile semantics, with appropriate synchronization order across volatile accesses |
 
-Với CAS, cần chọn access mode phù hợp với dữ liệu được bảo vệ. `compareAndSet` và `compareAndExchange` có volatile memory effects. Các biến thể `compareAndExchangeAcquire` và `compareAndExchangeRelease` cung cấp semantics yếu hơn theo hướng acquire hoặc release; chỉ dùng khi đã chứng minh thuật toán cần đúng mức ordering đó.
+For CAS, choose the access mode matching the protected data. `compareAndSet` and `compareAndExchange` have volatile memory effects. Variants `compareAndExchangeAcquire` and `compareAndExchangeRelease` provide weaker ordering in the acquire or release direction; use them only when you have proven the algorithm needs that exact ordering level.
 
-Ví dụ trong bài dùng `getVolatile` kết hợp `compareAndExchange`. Đây là lựa chọn dễ kiểm chứng: lần đọc snapshot và thao tác cập nhật đều dùng volatile semantics. Khi tối ưu xuống acquire/release, phải xem cả đường thành công lẫn đường thất bại, dữ liệu nào được publish và thread khác đọc dữ liệu đó bằng mode nào.
+The example in this article uses `getVolatile` combined with `compareAndExchange`. This is easy to verify: both the snapshot read and the update operation use volatile semantics. When optimizing down to acquire/release, inspect both the success and failure paths, what data is published, and which mode other threads use to read that data.
 
-Không trộn tùy tiện truy cập plain với truy cập atomic/volatile lên cùng trạng thái được chia sẻ. Nếu một thread đọc field bằng plain trong khi thread khác thay đổi bằng CAS, chương trình có thể không có visibility/order mà thuật toán yêu cầu. Hãy quy định một chính sách truy cập nhất quán cho field đó.
+Do not arbitrarily mix plain accesses with atomic/volatile accesses on the same shared state. If one thread reads a field with plain while another updates it with CAS, the program may lack the visibility/ordering the algorithm requires. Establish a consistent access policy for that field.
 
-## 5. Ví dụ chạy được: bộ đếm tăng nguyên tử từ nhiều thread
+## 5. Runnable Example: Multi-Threaded Atomic Increment Counter
 
-Chương trình sau dùng một field int và VarHandle. Mỗi thread thực hiện 50.000 lần tăng. Bốn thread chạy đồng thời, nhưng tổng cuối cùng phải là 200.000 vì mỗi lần cập nhật chỉ thành công khi expected vẫn khớp.
+The program below uses an `int` field and a `VarHandle`. Each thread performs 50,000 increments. Four threads run concurrently, yet the final total must be 200,000 because each update succeeds only when `expected` still matches.
 
 **Main.java**
 
@@ -160,7 +160,7 @@ public class Main {
                     return next;
                 }
 
-                // Một cập nhật khác đã thắng. Dùng witness làm snapshot mới.
+                // Another update won. Use witness as the new snapshot.
                 current = witness;
                 Thread.onSpinWait();
             }
@@ -219,14 +219,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Expected: 200000
@@ -234,40 +234,40 @@ Actual: 200000
 Threads: 4
 ```
 
-Kết quả ổn định vì mỗi lần tăng là một thao tác đọc-modify-write nguyên tử. Nếu hai thread cùng đọc giá trị 100, chỉ một thread có thể đổi 100 thành 101. Thread còn lại nhận witness 101 từ `compareAndExchange`, tính lại candidate 102 và tiếp tục. Không có lần tăng nào bị ghi đè mất.
+The result is consistent because each increment is an atomic read-modify-write operation. If two threads both read `100`, only one thread can change `100` to `101`. The other thread receives witness `101` from `compareAndExchange`, recomputes candidate `102`, and continues. No increments are overwritten and lost.
 
-`Math.addExact` giúp ví dụ phát hiện overflow thay vì âm thầm quay vòng số nguyên. Nếu phép tính tràn, exception xảy ra trước CAS nên lần cập nhật đó không ghi giá trị mới.
+`Math.addExact` lets the example detect overflow instead of silently wrapping around the integer. If the calculation overflows, an exception is thrown before the CAS so that update writes no new value.
 
-## 6. Vì sao phải tính lại candidate sau mỗi lần thất bại?
+## 6. Why Must the Candidate Be Recomputed After Every Failure?
 
-Một lỗi phổ biến là giữ nguyên candidate cũ rồi thử CAS lại:
+A common mistake is keeping the old candidate and retrying CAS:
 
 ```java
 int current = (int) VALUE.getVolatile(this);
 int next = current + 1;
 
 while (!VALUE.compareAndSet(this, current, next)) {
-    // Sai: current và next không được cập nhật.
+    // Wrong: current and next are not updated.
 }
 ```
 
-Nếu một thread khác đã đổi current, expected cũ không còn khớp. Lặp lại cùng cặp expected/update không giúp tiến triển. Cần đọc lại giá trị hoặc lấy witness từ `compareAndExchange`, sau đó tính candidate mới từ snapshot mới.
+If another thread already changed `current`, the old `expected` no longer matches. Repeating the same `expected`/`update` pair makes no progress. You must re-read the value or take the witness from `compareAndExchange`, then compute a new candidate from the new snapshot.
 
-Cũng không được chỉ cập nhật expected mà giữ candidate cũ. Ví dụ current đổi từ 10 thành 15, candidate cũ là 11; nếu thử CAS expected=15, update=11 thì thuật toán có thể ghi lùi và làm mất cập nhật của thread khác. Candidate phải được tính lại từ current mới.
+You must also not update only `expected` while keeping the old candidate. For example, if `current` changes from `10` to `15` and the old candidate was `11`, trying CAS with `expected=15, update=11` could write backward and lose the other thread's update. The candidate must be recomputed from the new `current`.
 
-## 7. Tránh side effect trong vùng retry
+## 7. Avoiding Side Effects Inside the Retry Region
 
-Hàm cập nhật trong CAS loop có thể được gọi nhiều lần. Vì vậy phép tính candidate nên thuần (pure), hoặc ít nhất không tạo side effect không thể lặp lại.
+The update function in a CAS loop can be called multiple times. Therefore, the candidate computation should be pure, or at least produce no non-repeatable side effects.
 
-Không nên làm như sau:
+Avoid doing this:
 
 ```java
 for (;;) {
     int current = readValue();
     int next = current + 1;
 
-    auditLog("increment requested"); // Có thể chạy nhiều lần.
-    sendNotification(next);          // Có thể gửi trùng.
+    auditLog("increment requested"); // May run multiple times.
+    sendNotification(next);          // May send duplicates.
 
     if (compareAndSet(current, next)) {
         return next;
@@ -275,7 +275,7 @@ for (;;) {
 }
 ```
 
-Hãy chỉ commit side effect sau khi CAS thành công:
+Commit side effects only after CAS succeeds:
 
 ```java
 int updated = atomicAddAndGet(1);
@@ -283,61 +283,61 @@ auditLog("value updated to " + updated);
 sendNotification(updated);
 ```
 
-Nếu side effect cần cùng tính nguyên tử với cập nhật trạng thái, CAS đơn lẻ không thể tạo transaction xuyên qua hệ thống log, message broker hoặc database. Khi đó cần thiết kế idempotency, transactional outbox hoặc một giao dịch phù hợp.
+If a side effect must be atomic with the state update, a single CAS cannot create a transaction across a logging system, message broker, or database. In that case, design idempotency, a transactional outbox, or an appropriate transaction.
 
-Tương tự, nếu dùng `IntUnaryOperator` hoặc một hàm update truyền vào vòng lặp, hãy giả định hàm đó có thể được gọi nhiều lần do tranh chấp. Không tăng biến đếm bên ngoài, ghi file hoặc gửi message bên trong hàm tính candidate.
+Similarly, if passing an `IntUnaryOperator` or update function into a loop, assume that function can be invoked multiple times due to contention. Do not increment external counters, write files, or send messages inside the candidate-computing function.
 
-## 8. Tranh chấp, backoff và tiến triển
+## 8. Contention, Backoff, and Progress
 
-CAS loop không chờ bằng monitor, nhưng điều đó không có nghĩa mọi thread đều chắc chắn hoàn tất trong thời gian hữu hạn. Một thread có thể liên tục thua các thread khác. Đây là starvation ở mức thread; thuật toán vẫn có thể có tiến triển toàn cục trong khi một thread cụ thể không tiến triển.
+A CAS loop does not wait on a monitor, but that does not mean every thread is guaranteed to finish in bounded time. One thread can repeatedly lose to other threads. This is thread-level starvation; the algorithm can still make global progress while a specific thread makes no progress.
 
-`Thread.onSpinWait` (có từ Java 9) là một hint cho runtime/CPU rằng thread đang trong vòng spin. Nó không khóa thread khác, không nhường CPU theo một bảo đảm cụ thể và không thay thế cơ chế đồng bộ. Có thể đặt nó sau một lần CAS thất bại, nhưng không cần chèn một cách máy móc vào mọi vòng lặp.
+`Thread.onSpinWait` (since Java 9) is a hint to the runtime/CPU that the thread is inside a spin loop. It does not lock other threads, does not yield the CPU with a specific guarantee, and does not replace synchronization mechanisms. You can place it after a failed CAS, though there is no need to insert it mechanically into every loop.
 
-Khi contention cao:
+Under high contention:
 
-- Giảm số lần cập nhật bằng batching nếu nghiệp vụ cho phép.
-- Chia dữ liệu thành nhiều counter độc lập (striping) nếu không cần một thứ tự toàn cục.
-- Dùng backoff có giới hạn để giảm các lần thử đồng thời.
-- Cân nhắc lock hoặc queue nếu workload kéo dài, có nhiều side effect hoặc cần fairness.
-- Đo throughput và tail latency trên workload thực tế; không kết luận từ một microbenchmark đơn giản.
+- Reduce update frequency with batching if the business logic allows it.
+- Split data into multiple independent counters (striping) if a single global order is not required.
+- Use bounded backoff to reduce simultaneous retries.
+- Consider a lock or queue if work is long-running, has many side effects, or requires fairness.
+- Measure throughput and tail latency on realistic workloads; do not draw conclusions from a simple microbenchmark.
 
-CAS loop là công cụ cho cập nhật ngắn, có thể tính lại và có thể biểu diễn bằng một trạng thái nguyên tử. Nó không phải lựa chọn mặc định tốt nhất cho mọi cấu trúc dữ liệu.
+A CAS loop is a tool for short updates that can be recomputed and represented by a single atomic state. It is not the best default choice for every data structure.
 
-## 9. ABA và trạng thái gồm nhiều field
+## 9. ABA and Multi-Field State
 
-CAS so sánh giá trị hiện tại với expected. Nếu trạng thái đổi A → B → A giữa hai lần quan sát, CAS có thể thấy A và thành công dù đã có thay đổi trung gian. Đây là vấn đề ABA.
+CAS compares the current value with `expected`. If state changes A → B → A between two observations, CAS can observe A and succeed despite the intermediate change. This is the ABA problem.
 
-Với bộ đếm chỉ tăng và không cho phép quay vòng (ví dụ chỉ nhận delta dương và dùng `Math.addExact`), ABA thường không phải vấn đề thực tế. Nhưng với bộ đếm có thể tăng/giảm, stack, free list, con trỏ hoặc trạng thái có ý nghĩa lịch sử, việc giá trị quay lại giống hệt có thể làm thuật toán sai.
+For monotonically increasing counters that do not wrap around (e.g., accepting only positive deltas and using `Math.addExact`), ABA is usually not a practical issue. However, for counters that can increment and decrement, stacks, free lists, pointers, or states with historical significance, returning to an identical value can break the algorithm.
 
-Một cách xử lý là gắn version/stamp vào trạng thái. Mỗi lần cập nhật tăng version, để A ở version 1 khác A ở version 3. Với nhiều field cần thay đổi như một invariant, đóng gói chúng vào một object trạng thái bất biến rồi CAS trên tham chiếu đến object đó; không cập nhật từng field riêng lẻ nếu cần tính nguyên tử cho cả nhóm.
+One solution is to attach a version/stamp to the state. Increment the version on each update so that A at version 1 differs from A at version 3. For multiple fields that must change together as an invariant, encapsulate them into an immutable state object and CAS on the reference to that object; do not update individual fields separately if atomicity across the group is needed.
 
-Đối với reference VarHandle, so sánh CAS dựa trên identity của tham chiếu, không gọi `equals` để so sánh nội dung. Tạo một object mới có cùng dữ liệu không làm nó trở thành cùng expected reference.
+For a reference `VarHandle`, CAS compares by reference identity, not by calling `equals` to compare contents. Creating a new object with the same data does not make it the same expected reference.
 
-## 10. Các lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đọc rồi ghi trực tiếp | Mất cập nhật khi nhiều thread chạy đồng thời | Dùng thao tác RMW nguyên tử |
-| Retry với expected cũ | Vòng lặp có thể không tiến triển | Lấy giá trị mới hoặc dùng witness |
-| Cập nhật expected nhưng giữ candidate cũ | Có thể ghi đè giá trị mới bằng candidate lỗi thời | Tính lại candidate từ snapshot mới |
-| Side effect trước CAS | Log/message có thể bị lặp dù CAS thất bại | Chỉ thực hiện sau khi CAS thành công |
-| Bỏ qua overflow | Giá trị có thể quay vòng ngoài ý muốn | Xác định rõ semantics hoặc dùng phép tính kiểm tra overflow |
-| Dùng weak CAS như strong CAS | Có thể retry dù không có tranh chấp | Xử lý spurious failure trong vòng lặp |
-| Chọn memory mode quá yếu | Thiếu visibility/ordering cần thiết | Bắt đầu bằng volatile semantics rồi tối ưu có chứng minh |
-| Chia nhỏ invariant thành nhiều CAS độc lập | Người đọc có thể quan sát trạng thái nửa cũ nửa mới | CAS trên một object trạng thái bất biến |
-| Bỏ qua ABA | CAS thành công trên trạng thái đã đổi qua lại | Gắn version hoặc dùng thiết kế chống ABA |
+| Plain read then write | Lost updates when multiple threads run concurrently | Use an atomic RMW operation |
+| Retrying with stale `expected` | Loop may fail to make progress | Fetch new value or use witness |
+| Updating `expected` while keeping stale candidate | May overwrite newer values with an outdated candidate | Recompute candidate from the new snapshot |
+| Side effects before CAS | Logs/messages may repeat even when CAS fails | Execute only after CAS succeeds |
+| Ignoring overflow | Values may wrap around unexpectedly | Define semantics clearly or use overflow-checked math |
+| Treating weak CAS like strong CAS | May retry even without contention | Handle spurious failure in the loop |
+| Choosing too weak a memory mode | Missing required visibility/ordering | Start with volatile semantics and optimize with proof |
+| Splitting an invariant into multiple independent CAS calls | Readers may observe half-old, half-new state | CAS on a single immutable state object |
+| Ignoring ABA | CAS succeeds on state that changed back and forth | Attach a version or use an ABA-safe design |
 
-## 11. Checklist thiết kế CAS loop
+## 11. CAS Loop Design Checklist
 
-- Giá trị đọc ban đầu có đúng kiểu và đúng coordinate của VarHandle không?
-- Candidate có được tính hoàn toàn từ snapshot hiện tại không?
-- CAS có kiểm tra expected và cập nhật trong cùng một thao tác nguyên tử không?
-- Khi thất bại, vòng lặp có lấy giá trị mới hoặc witness không?
-- Có điều kiện kết thúc, xử lý overflow và chính sách hủy phù hợp không?
-- Side effect chỉ chạy sau khi cập nhật thành công chưa?
-- Memory mode có đáp ứng cả visibility và ordering của thuật toán không?
-- Các field thuộc cùng invariant có được đóng gói thành một trạng thái nguyên tử không?
-- ABA có thể xảy ra và có cần version/stamp không?
-- Đã đo contention, starvation, throughput và latency trên tải thực tế chưa?
+- Does the initial read have the right type and `VarHandle` coordinates?
+- Is the candidate computed entirely from the current snapshot?
+- Does CAS check `expected` and update in a single atomic operation?
+- On failure, does the loop obtain a new value or witness?
+- Are there proper termination conditions, overflow handling, and cancellation policies?
+- Do side effects run only after the update succeeds?
+- Does the memory mode satisfy both visibility and ordering requirements of the algorithm?
+- Are fields belonging to the same invariant encapsulated into a single atomic state?
+- Can ABA occur, and is a version/stamp needed?
+- Have contention, starvation, throughput, and latency been measured under realistic load?
 
-Một vòng lặp cập nhật nguyên tử đúng phải đọc snapshot, tính candidate từ snapshot đó, thực hiện CAS và tính lại sau khi thất bại. `compareAndExchange` giúp vòng lặp tận dụng witness trả về để tiếp tục nhanh hơn; memory mode quyết định bảo đảm thứ tự bộ nhớ; còn side effect, ABA, overflow và contention phải được xử lý như một phần của thiết kế thuật toán.
+A correct atomic update loop must read a snapshot, compute a candidate from that snapshot, perform CAS, and recompute after failure. `compareAndExchange` helps the loop leverage the returned witness to continue faster; the memory mode determines memory ordering guarantees; and side effects, ABA, overflow, and contention must be addressed as part of the algorithm design.

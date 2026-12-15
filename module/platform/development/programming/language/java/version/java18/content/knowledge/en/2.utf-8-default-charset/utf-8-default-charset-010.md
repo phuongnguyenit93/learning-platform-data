@@ -1,21 +1,21 @@
-# `Console.charset()`, `System.console()` và trường hợp chương trình không gắn với console
+# `Console.charset()`, `System.console()`, and When a Program Is Not Attached to a Console
 
-## 1. Vì sao console có charset riêng?
+## 1. Why Does the Console Have Its Own Charset?
 
-Một chương trình Java có thể chạy trực tiếp trong terminal, từ IDE, trong container, dưới dạng service nền hoặc với đầu vào/đầu ra được chuyển hướng qua file và pipe. Những môi trường này không cung cấp cùng một thiết bị console, và encoding của luồng chuẩn cũng không nhất thiết giống default charset của JVM.
+A Java program can run directly in a terminal, from an IDE, inside a container, as a background service, or with input/output redirected through files and pipes. These environments do not provide the same console device, and the encoding of standard streams is not necessarily the same as the JVM's default charset.
 
-Từ JDK 18, theo **JEP 400**, UTF-8 là default charset thông thường cho các API Java SE phụ thuộc default charset. Tuy nhiên, **các luồng chuẩn `System.in`, `System.out` và `System.err` có charset riêng**. Chúng sử dụng các system property `stdin.encoding`, `stdout.encoding` và `stderr.encoding` tương ứng. Charset của console cũng được xác định theo môi trường console.
+Since JDK 18, under **JEP 400**, UTF-8 is the typical default charset for Java SE APIs that depend on the default charset. However, **the standard streams `System.in`, `System.out`, and `System.err` have their own charsets**. They use the `stdin.encoding`, `stdout.encoding`, and `stderr.encoding` system properties respectively. The console's charset is also determined by the console environment.
 
-Java cung cấp hai API cần hiểu rõ:
+Java provides two APIs that must be clearly understood:
 
-- `System.console()` trả về đối tượng `Console` nếu JVM có console gắn với nó; nếu không có thì trả về `null`.
-- `Console.charset()` trả về `Charset` được console sử dụng cho thao tác **ghi ra console**. Phương thức này có từ **JDK 17**, nên có sẵn trên Java 18 và các JDK hiện đại.
+- `System.console()` returns the `Console` object if the JVM has a console attached to it; otherwise, it returns `null`.
+- `Console.charset()` returns the `Charset` used by the console for **write operations**. This method has existed since **JDK 17**, so it is available on Java 18 and modern JDKs.
 
-**Không được suy luận rằng console luôn dùng UTF-8 chỉ vì `Charset.defaultCharset()` trả về UTF-8.** Để đọc và ghi tương tác, hãy dùng API `Console` khi có console; nếu không có, chọn charset theo hợp đồng của nguồn hoặc đích dữ liệu.
+**Do not assume the console always uses UTF-8 just because `Charset.defaultCharset()` returns UTF-8.** For interactive reading and writing, use the `Console` API when a console is present; if none is present, select the charset per the data source or destination's contract.
 
-## 2. `System.console()` trả về gì?
+## 2. What Does `System.console()` Return?
 
-`System.console()` là phương thức tĩnh trả về đối tượng console duy nhất gắn với JVM hiện tại, nếu có. Phương thức đã có từ Java 6 và vẫn được hỗ trợ trên JDK hiện đại.
+`System.console()` is a static method returning the unique console object associated with the current JVM, if any. The method has existed since Java 6 and remains supported on modern JDKs.
 
 ```java
 import java.io.Console;
@@ -23,31 +23,31 @@ import java.io.Console;
 Console console = System.console();
 
 if (console == null) {
-    System.out.println("Không có console gắn với JVM");
+    System.out.println("No console attached to the JVM");
 } else {
-    System.out.println("Console sẵn sàng");
+    System.out.println("Console ready");
 }
 ```
 
-Console thường tồn tại khi chương trình được chạy từ dòng lệnh tương tác và đầu vào/đầu ra chuẩn không bị chuyển hướng. Console thường không tồn tại trong các tình huống sau:
+A console typically exists when the program is launched from an interactive command line and standard input/output are not redirected. A console is typically absent in the following situations:
 
-- JVM được khởi chạy từ một background job hoặc scheduler.
-- `System.in` hoặc `System.out` được chuyển hướng sang file hay pipe.
-- Ứng dụng chạy dưới môi trường IDE, test runner, service hoặc container không cấp terminal tương tác.
-- Nền tảng hoặc cách khởi chạy không cung cấp thiết bị console cho JVM.
+- The JVM is launched from a background job or scheduler.
+- `System.in` or `System.out` is redirected to a file or pipe.
+- The application runs under an IDE, test runner, service, or container without an allocated interactive terminal.
+- The platform or launch method does not provide a console device to the JVM.
 
-Đây là hành vi phụ thuộc môi trường và cách khởi chạy; không nên viết chương trình dựa trên giả định rằng một IDE hoặc một terminal cụ thể luôn có hoặc luôn không có console.
+This behavior depends on the environment and launch method; do not write programs assuming a specific IDE or terminal will always have or never have a console.
 
-### 2.1. Không gọi phương thức trên đối tượng `null`
+### 2.1. Do Not Invoke Methods on `null`
 
-Đoạn mã sau có thể gây `NullPointerException`:
+The following code can cause a `NullPointerException`:
 
 ```java
 Console console = System.console();
 String line = console.readLine("Tên của bạn: ");
 ```
 
-Nếu chương trình chạy từ IDE hoặc scheduler mà không có console, biến `console` là `null`. Hãy kiểm tra trước khi gọi các phương thức:
+If the program runs from an IDE or scheduler without a console, the `console` variable is `null`. Check before invoking methods:
 
 ```java
 Console console = System.console();
@@ -56,26 +56,26 @@ if (console != null) {
     String line = console.readLine("Tên của bạn: ");
     System.out.println("Xin chào " + line);
 } else {
-    System.err.println("Chương trình không có console tương tác.");
+    System.err.println("Program does not have an interactive console.");
 }
 ```
 
-Nếu tính năng yêu cầu tương tác trực tiếp với người dùng, có thể dừng với thông báo rõ ràng khi console không tồn tại. Nếu chương trình được thiết kế để chạy cả trong pipeline hoặc service, hãy cung cấp một đường đọc/ghi phù hợp với luồng chuẩn hoặc giao thức của ứng dụng.
+If a feature requires direct user interaction, you can exit with a clear message when no console exists. If the program is designed to run in pipelines or services as well, provide a read/write path suited to standard streams or the application's protocol.
 
-### 2.2. Không có console không đồng nghĩa không có standard streams
+### 2.2. Having No Console Does Not Mean Having No Standard Streams
 
-Ngay cả khi `System.console()` trả về `null`, các trường `System.in`, `System.out` và `System.err` vẫn là các luồng chuẩn của tiến trình. Chúng có thể được nối với bàn phím/màn hình, file, pipe hoặc một nguồn/đích do môi trường cung cấp.
+Even when `System.console()` returns `null`, `System.in`, `System.out`, and `System.err` remain the process's standard streams. They may be connected to a keyboard/screen, file, pipe, or an environment-provided source/destination.
 
-Vì vậy, hai câu hỏi phải được tách riêng:
+Therefore, two questions must be kept separate:
 
-- **Có console tương tác không?** Kiểm tra `System.console()`.
-- **Có thể đọc/ghi byte qua standard streams không?** Kiểm tra cách tiến trình được khởi chạy và hợp đồng của luồng đó.
+- **Is there an interactive console?** Check `System.console()`.
+- **Can bytes be read/written via standard streams?** Check how the process was launched and the contract of those streams.
 
-Không có console chỉ có nghĩa API `Console` không khả dụng; không có nghĩa ứng dụng không thể nhận input hoặc ghi output.
+Having no console only means the `Console` API is unavailable; it does not mean the application cannot receive input or write output.
 
-## 3. `Console.charset()` trả về charset nào?
+## 3. Which Charset Does `Console.charset()` Return?
 
-`Console.charset()` trả về đối tượng `Charset` được dùng cho **các thao tác ghi** của console. Phương thức này có từ **JDK 17**. Trên JDK 18+, có thể dùng nó để biết charset mà console sử dụng khi hiển thị văn bản.
+`Console.charset()` returns the `Charset` object used for the console's **write operations**. This method has existed since **JDK 17**. On JDK 18+, you can use it to see the charset the console uses when displaying text.
 
 ```java
 import java.io.Console;
@@ -90,44 +90,44 @@ if (console != null) {
 }
 ```
 
-Charset này được xác định theo môi trường console và mặc định dựa trên `stdout.encoding`. Nó **có thể khác** `Charset.defaultCharset()`.
+This charset is determined by the console environment and defaults to `stdout.encoding`. It **may differ** from `Charset.defaultCharset()`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Charset.defaultCharset() = UTF-8
 Console.charset()        = windows-1258
 ```
 
-Đây là tình huống có thể xảy ra khi JVM chọn UTF-8 làm default charset nhưng môi trường console dùng một encoding khác. Không nên ép kết luận rằng một trong hai giá trị là sai.
+This scenario can occur when the JVM selects UTF-8 as its default charset while the console environment uses another encoding. Do not force a conclusion that either value is wrong.
 
-### 3.1. `Console.charset()` là charset ghi, không phải cam kết charset đọc
+### 3.1. `Console.charset()` Is the Write Charset, Not a Guarantee of the Read Charset
 
-Một chi tiết quan trọng trong hợp đồng API hiện hành:
+An important detail in the current API contract:
 
-- Các thao tác **đọc** của `Console` sử dụng charset được chỉ định bởi `stdin.encoding`.
-- Các thao tác **ghi** của `Console` sử dụng charset được chỉ định bởi `stdout.encoding`.
-- `Console.charset()` trả về charset dùng cho thao tác **ghi**.
+- `Console` **read** operations use the charset specified by `stdin.encoding`.
+- `Console` **write** operations use the charset specified by `stdout.encoding`.
+- `Console.charset()` returns the charset used for **write** operations.
 
-Hai charset đọc và ghi thường giống nhau trên terminal tương tác, nhưng không được mặc định rằng chúng luôn giống nhau. Vì vậy, không dùng `console.charset()` làm charset đầu vào trong mọi trường hợp.
+The read and write charsets are usually the same on an interactive terminal, but you must not assume they are always identical. Therefore, do not use `console.charset()` as the input charset in every situation.
 
-Nếu cần dùng một `Reader` cho input console, hãy dùng `console.reader()`; API này được console tạo sẵn với quy tắc đọc tương ứng. Nếu chỉ cần đọc từng dòng, `console.readLine()` thường đơn giản và rõ ràng hơn.
+If you need a `Reader` for console input, use `console.reader()`; this API is pre-configured by the console with the corresponding reading rules. If you only need to read line by line, `console.readLine()` is usually simpler and clearer.
 
-## 4. Dùng `Console` cho chương trình tương tác
+## 4. Using `Console` for Interactive Programs
 
-`Console` cung cấp các phương thức làm việc với thiết bị console theo dạng ký tự. Các phương thức thường dùng:
+`Console` provides methods for working with the console device on a character basis. Common methods:
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `readLine()` | Đọc một dòng văn bản từ console |
-| `readLine(format, args...)` | Hiển thị prompt theo format rồi đọc một dòng |
-| `readPassword()` | Đọc mật khẩu với ký tự không được echo ra màn hình |
-| `reader()` | Lấy `Reader` gắn với console |
-| `writer()` | Lấy `PrintWriter` gắn với console |
-| `printf(format, args...)` / `format(...)` | Ghi văn bản đã định dạng ra console |
-| `charset()` | Lấy charset dùng cho thao tác ghi |
+| `readLine()` | Reads a line of text from the console |
+| `readLine(format, args...)` | Displays a formatted prompt and reads a line |
+| `readPassword()` | Reads a password without echoing characters to the screen |
+| `reader()` | Retrieves the `Reader` attached to the console |
+| `writer()` | Retrieves the `PrintWriter` attached to the console |
+| `printf(format, args...)` / `format(...)` | Writes formatted text to the console |
+| `charset()` | Retrieves the charset used for write operations |
 
-Ví dụ chương trình tương tác:
+Interactive program example:
 
 ```java
 import java.io.Console;
@@ -138,13 +138,13 @@ public class ConsoleGreeting {
 
         if (console == null) {
             System.err.println(
-                    "Hãy chạy chương trình trong terminal tương tác.");
+                    "Please run the program in an interactive terminal.");
             return;
         }
 
         String name = console.readLine("Tên của bạn: ");
         if (name == null) {
-            System.err.println("Đầu vào đã kết thúc.");
+            System.err.println("Input ended.");
             return;
         }
 
@@ -154,11 +154,11 @@ public class ConsoleGreeting {
 }
 ```
 
-`readLine()` trả về `null` khi gặp cuối luồng input. Vì vậy, ngay cả khi `console` khác `null`, chương trình vẫn cần xử lý trường hợp người dùng gửi EOF hoặc thiết bị đầu vào kết thúc.
+`readLine()` returns `null` when reaching the end of the input stream. Therefore, even when `console` is non-null, the program must handle the case where the user sends EOF or the input device closes.
 
-### 4.1. Đọc mật khẩu mà không hiển thị ký tự
+### 4.1. Reading Passwords Without Echoing Characters
 
-Khi cần nhận mật khẩu tương tác, dùng `readPassword()` thay vì `readLine()`. Phương thức này tắt echo trong lúc đọc và trả về `char[]`:
+When accepting an interactive password, use `readPassword()` instead of `readLine()`. This method disables echoing while reading and returns a `char[]`:
 
 ```java
 import java.io.Console;
@@ -168,29 +168,29 @@ Console console = System.console();
 
 if (console == null) {
     throw new IllegalStateException(
-            "Không thể đọc mật khẩu an toàn khi không có console.");
+            "Cannot read password securely without a console.");
 }
 
 char[] password = console.readPassword("Mật khẩu: ");
 if (password == null) {
-    throw new IllegalStateException("Không nhận được mật khẩu.");
+    throw new IllegalStateException("No password received.");
 }
 
 try {
-    // Chuyển giao password tới API xác thực phù hợp.
+    // Pass the password to the appropriate authentication API.
     authenticate(password);
 } finally {
     Arrays.fill(password, '\0');
 }
 ```
 
-Ví dụ giả định có phương thức `authenticate(char[])` của ứng dụng. Xóa nội dung mảng sau khi dùng giúp giảm thời gian dữ liệu nhạy cảm còn tồn tại trong bộ nhớ. Không chuyển mật khẩu thành `String` nếu không cần thiết vì `String` bất biến và không thể chủ động xóa nội dung của nó.
+This example assumes an application method `authenticate(char[])`. Clearing the array contents after use reduces how long sensitive data remains in memory. Do not convert the password to a `String` unnecessarily because `String` is immutable and its contents cannot be actively wiped.
 
-Nếu `System.console()` trả về `null`, không nên âm thầm thay `readPassword()` bằng `Scanner(System.in)` hoặc `BufferedReader` thông thường rồi tiếp tục nhận mật khẩu: cách đó thường echo dữ liệu nhập và không có bảo đảm tương đương. Hãy dùng cơ chế xác thực phù hợp với môi trường không tương tác, chẳng hạn secret được cấp qua kênh bảo mật của nền tảng triển khai.
+If `System.console()` returns `null`, do not silently substitute `Scanner(System.in)` or a regular `BufferedReader` to keep reading passwords: those approaches typically echo input and offer no equivalent guarantee. Use an authentication mechanism suited for non-interactive environments, such as secrets provisioned via a secure channel of the deployment platform.
 
-## 5. Dùng `Console.reader()` và `Console.writer()`
+## 5. Using `Console.reader()` and `Console.writer()`
 
-Đối với ứng dụng cần thao tác theo luồng ký tự, `Console` cung cấp một `Reader` và một `PrintWriter` gắn với console.
+For applications requiring character-stream operations, `Console` provides a `Reader` and a `PrintWriter` attached to the console.
 
 ```java
 import java.io.Console;
@@ -210,35 +210,35 @@ if (console != null) {
     int count = reader.read(buffer);
 
     if (count >= 0) {
-        writer.println("Đã nhận " + count + " UTF-16 code unit.");
+        writer.println("Received " + count + " UTF-16 code units.");
         writer.flush();
     }
 }
 ```
 
-`Console.reader()` được tạo cho việc đọc console và sử dụng encoding đầu vào theo `stdin.encoding`. `Console.writer()` ghi theo encoding đầu ra của console. Đóng `Reader` hoặc `PrintWriter` trả về từ các phương thức này không đóng luồng nền tảng của console.
+`Console.reader()` is created for console reading and uses the input encoding per `stdin.encoding`. `Console.writer()` writes using the console's output encoding. Closing the `Reader` or `PrintWriter` returned by these methods does not close the underlying console streams.
 
-Các thao tác đọc/ghi của `Console` được đồng bộ hóa. Trong chương trình nhiều luồng, các thao tác như `readLine()`, `readPassword()`, `format()`, `printf()` và thao tác trên reader/writer có thể block khi luồng khác đang tương tác với console. Hãy tổ chức việc đọc prompt tập trung, tránh nhiều thread cùng chờ input tương tác.
+`Console` read/write operations are synchronized. In multi-threaded programs, operations like `readLine()`, `readPassword()`, `format()`, `printf()`, and reader/writer calls may block while another thread interacts with the console. Centralize prompt reading and avoid having multiple threads wait for interactive input simultaneously.
 
-Với ứng dụng đơn giản chỉ cần đọc một dòng, ưu tiên `readLine()` để code ngắn gọn và thể hiện đúng mục đích.
+For simple applications that only need to read a single line, prefer `readLine()` for concise, self-explanatory code.
 
-## 6. JEP 400 không biến charset console thành UTF-8
+## 6. JEP 400 Does Not Turn the Console Charset into UTF-8
 
-JEP 400 chuẩn hóa **default charset** của các API phụ thuộc default charset từ JDK 18. Tuy nhiên, charset của các standard streams không lấy từ default charset này.
+JEP 400 standardizes the **default charset** of default-charset-dependent APIs starting in JDK 18. However, the charsets of standard streams do not come from this default charset.
 
-| Thành phần | Charset được sử dụng |
+| Component | Charset used |
 | --- | --- |
-| `Charset.defaultCharset()` | UTF-8 trong cấu hình JDK 18+ thông thường |
+| `Charset.defaultCharset()` | UTF-8 in normal JDK 18+ configurations |
 | `System.in` | `stdin.encoding` |
 | `System.out` | `stdout.encoding` |
 | `System.err` | `stderr.encoding` |
-| `Console` khi đọc | `stdin.encoding` |
-| `Console` khi ghi | `stdout.encoding` |
-| `Console.charset()` | Charset dùng cho thao tác ghi của console |
+| `Console` when reading | `stdin.encoding` |
+| `Console` when writing | `stdout.encoding` |
+| `Console.charset()` | Charset used for console write operations |
 
-Các property standard stream được thiết lập theo nền tảng và môi trường người dùng; chúng có thể khác `file.encoding` và `native.encoding`. Điều này giải thích tại sao chuỗi Java đúng vẫn có thể hiển thị sai khi in ra terminal.
+Standard stream properties are configured according to the platform and user environment; they can differ from `file.encoding` and `native.encoding`. This explains why a valid Java string can still display incorrectly when printed to a terminal.
 
-### 6.1. Kiểm tra charset khi có console
+### 6.1. Inspecting Charsets When a Console Exists
 
 ```java
 import java.io.Console;
@@ -259,15 +259,15 @@ if (console != null) {
 }
 ```
 
-Không giả định `console.charset()` luôn bằng `Charset.defaultCharset()`. Cũng không giả định `stdin.encoding` và `stdout.encoding` luôn giống nhau.
+Do not assume `console.charset()` always equals `Charset.defaultCharset()`. Nor assume `stdin.encoding` and `stdout.encoding` are always identical.
 
-## 7. Khi `System.console()` trả về `null`
+## 7. When `System.console()` Returns `null`
 
-Đây là tình huống phổ biến khi chương trình chạy trong IDE, CI, container không cấp TTY, service nền hoặc khi standard streams được chuyển hướng. Lúc đó, ứng dụng phải xác định input/output dựa trên hợp đồng của nguồn và đích.
+This is common when a program runs in an IDE, CI, a container without a TTY allocated, a background service, or when standard streams are redirected. In those cases, the application must determine input/output based on the source and destination contracts.
 
-### 7.1. Đầu vào được quy định là UTF-8
+### 7.1. Input Specified as UTF-8
 
-Nếu chương trình nhận dữ liệu từ pipe hoặc file được đặc tả UTF-8, hãy tạo reader với charset tường minh:
+If the program receives data from a pipe or file specified as UTF-8, create a reader with an explicit charset:
 
 ```java
 import java.io.BufferedReader;
@@ -280,13 +280,13 @@ BufferedReader input = new BufferedReader(
 String line = input.readLine();
 ```
 
-Ví dụ này phù hợp khi hợp đồng của standard input quy định UTF-8. Nó không tự đúng cho mọi terminal hoặc mọi pipeline; charset phải khớp với chương trình đã tạo dữ liệu đầu vào.
+This example fits when the standard input contract specifies UTF-8. It is not automatically right for every terminal or every pipeline; the charset must match the program that produced the input data.
 
-Không tạo nhiều reader độc lập cùng đọc `System.in`. Một reader có thể buffer byte vượt quá dòng hiện tại; việc đọc tiếp trực tiếp từ `System.in` hoặc tạo reader khác có thể làm dữ liệu bị tiêu thụ hoặc thứ tự đọc không xác định. Chọn một cách đọc duy nhất trong toàn bộ ứng dụng.
+Do not create multiple independent readers reading `System.in`. One reader may buffer bytes beyond the current line; reading directly from `System.in` or creating another reader can consume data out from under it or produce nondeterministic read order. Choose a single reading strategy across the entire application.
 
-### 7.2. Đầu vào tương ứng với encoding của standard input
+### 7.2. Input Matching Standard Input's Encoding
 
-Nếu ứng dụng cần đọc dữ liệu theo encoding mà runtime gắn với `System.in`, tài liệu Java khuyến nghị dùng property `stdin.encoding`:
+If an application needs to read data using the encoding the runtime attached to `System.in`, Java documentation recommends using the `stdin.encoding` property:
 
 ```java
 import java.io.BufferedReader;
@@ -296,7 +296,7 @@ import java.nio.charset.Charset;
 String inputEncoding = System.getProperty("stdin.encoding");
 if (inputEncoding == null) {
     throw new IllegalStateException(
-            "Không xác định được charset của standard input.");
+            "Unable to determine standard input charset.");
 }
 
 Charset inputCharset = Charset.forName(inputEncoding);
@@ -306,13 +306,13 @@ BufferedReader input = new BufferedReader(
 String line = input.readLine();
 ```
 
-Property này mô tả charset của standard input. Nếu nó không có, ứng dụng cần chọn charset theo hợp đồng đầu vào hoặc cấu hình triển khai; không tự suy ra từ `Console.charset()` vì console có thể không tồn tại và `charset()` là charset ghi.
+This property describes standard input's charset. If it is absent, the application must choose a charset based on the input contract or deployment configuration; do not infer it from `Console.charset()` because a console may not exist and `charset()` is the write charset.
 
-### 7.3. Ghi output khi không có console
+### 7.3. Writing Output When There Is No Console
 
-`System.out` và `System.err` vẫn là các `PrintStream` của tiến trình. Chúng dùng encoding riêng của standard output và standard error, tương ứng với `stdout.encoding` và `stderr.encoding`.
+`System.out` and `System.err` are still the process's `PrintStream`s. They use the separate encodings of standard output and standard error, corresponding to `stdout.encoding` and `stderr.encoding`.
 
-Nếu mục tiêu là ghi thông điệp thông thường ra standard output, có thể dùng `System.out.print/println`. Nếu chương trình tạo file hoặc payload cần byte UTF-8, hãy ghi bằng API file hoặc stream có charset tường minh thay vì giả định encoding của console:
+If the goal is to print ordinary messages to standard output, `System.out.print/println` can be used. If the program creates a file or payload requiring UTF-8 bytes, write using a file or stream API with an explicit charset instead of assuming the console's encoding:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -325,37 +325,37 @@ Files.writeString(
         StandardCharsets.UTF_8);
 ```
 
-Không nên tạo `OutputStreamWriter(System.out)` không truyền charset với giả định nó sẽ tự dùng charset của console. `OutputStreamWriter` không nhận biết `Console`; constructor đó dùng default charset của JVM. Nếu cần tự bọc một luồng byte, hãy chỉ định charset phù hợp với hợp đồng của đích.
+Do not construct `OutputStreamWriter(System.out)` without a charset assuming it will automatically use the console's charset. `OutputStreamWriter` is unaware of `Console`; that constructor uses the JVM's default charset. If you must wrap a byte stream yourself, specify the charset matching the destination's contract.
 
-## 8. Các cách chạy và kết quả mong đợi
+## 8. Execution Modes and Expected Results
 
-| Cách chạy | `System.console()` | Cách xử lý phù hợp |
+| Execution mode | `System.console()` | Appropriate handling |
 | --- | --- | --- |
-| Terminal tương tác, không chuyển hướng stdin/stdout | Thường khác `null` | Dùng `Console.readLine()`, `readPassword()` và `charset()` |
-| IDE hoặc test runner | Có thể `null` | Dùng test input, cấu hình charset hoặc stream được cấp bởi môi trường |
-| CI/background scheduler | Thường `null` | Đọc file, biến cấu hình hoặc pipe theo hợp đồng |
-| `java App < input.txt` | `null` trong trường hợp stdin bị chuyển hướng | Đọc `System.in` bằng charset của file input |
-| `java App > output.txt` | `null` trong trường hợp stdout bị chuyển hướng | Ghi standard output theo hợp đồng của tiến trình nhận file |
-| Container có cấp pseudo-terminal (TTY) | Có thể khác `null` | Phụ thuộc cấu hình cấp TTY và cách chạy container |
+| Interactive terminal, stdin/stdout unredirected | Usually non-`null` | Use `Console.readLine()`, `readPassword()`, and `charset()` |
+| IDE or test runner | May be `null` | Use test input, charset config, or environment-provided streams |
+| CI/background scheduler | Usually `null` | Read files, config variables, or pipes per contract |
+| `java App < input.txt` | `null` when stdin is redirected | Read `System.in` using the input file's charset |
+| `java App > output.txt` | `null` when stdout is redirected | Write standard output per the file-receiving process's contract |
+| Container with pseudo-terminal (TTY) | May be non-`null` | Depends on TTY allocation and container launch configuration |
 
-Có thể kiểm tra trên terminal:
+You can test in a terminal:
 
 ```bash
 java ConsoleProbe
 ```
 
-Chuyển hướng input/output để quan sát khác biệt:
+Redirect input/output to observe the difference:
 
 ```bash
 java ConsoleProbe < input.txt
 java ConsoleProbe > output.txt
 ```
 
-Không dùng kết quả từ một môi trường để kết luận tất cả môi trường khác sẽ có cùng trạng thái console. Chính sách cấp TTY, shell, IDE và scheduler đều có thể ảnh hưởng.
+Do not use results from one environment to conclude all other environments have the same console state. TTY allocation policies, shells, IDEs, and schedulers can all affect it.
 
-## 9. Ví dụ chương trình chạy được cả khi có và không có console
+## 9. Example Program That Works Both With and Without a Console
 
-Ví dụ sau chọn luồng tương tác nếu console tồn tại; nếu không có, nó đọc một dòng UTF-8 từ standard input theo hợp đồng đã xác định của ứng dụng:
+The following example chooses interactive streams if a console exists; otherwise, it reads a UTF-8 line from standard input per the application's defined contract:
 
 ```java
 import java.io.BufferedReader;
@@ -371,7 +371,7 @@ public class ConsoleOrPipe {
         if (console != null) {
             name = console.readLine("Tên của bạn: ");
         } else {
-            // Hợp đồng của ứng dụng quy định stdin không-console là UTF-8.
+            // The application's contract specifies non-console stdin is UTF-8.
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(
                             System.in, StandardCharsets.UTF_8));
@@ -379,7 +379,7 @@ public class ConsoleOrPipe {
         }
 
         if (name == null) {
-            System.err.println("Không có dữ liệu đầu vào.");
+            System.err.println("No input data.");
             return;
         }
 
@@ -388,56 +388,56 @@ public class ConsoleOrPipe {
 }
 ```
 
-Trong nhánh console, `Console` tự sử dụng encoding của luồng console. Trong nhánh không console, ứng dụng chọn UTF-8 vì ví dụ quy định standard input của nó là UTF-8. Nếu môi trường pipeline dùng charset khác, hãy thay charset theo hợp đồng thực tế.
+In the console branch, `Console` automatically uses the console stream's encoding. In the non-console branch, the application selects UTF-8 because the example specifies its standard input is UTF-8. If the pipeline environment uses a different charset, replace the charset per the actual contract.
 
-Ví dụ không dùng `console.charset()` để decode input vì phương thức đó trả charset cho thao tác ghi. Nếu cần dùng charset của standard input, hãy đọc `stdin.encoding` hoặc cấu hình cụ thể cho nguồn.
+The example does not use `console.charset()` to decode input because that method returns the charset for write operations. To use standard input's charset, read `stdin.encoding` or a source-specific configuration.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Không kiểm tra `System.console()`:** gọi `readLine()` trên `null` gây `NullPointerException` trong IDE hoặc service.
-2. **Cho rằng JEP 400 đổi charset console sang UTF-8:** JEP 400 không thay đổi charset của standard streams.
-3. **Dùng `Console.charset()` để đọc input:** phương thức trả charset dùng cho thao tác ghi; input sử dụng `stdin.encoding`.
-4. **Cho rằng không có console nghĩa là không có input/output:** standard streams vẫn có thể được kết nối với file, pipe hoặc nguồn khác.
-5. **Dùng default charset khi bọc `System.in`:** `InputStreamReader(System.in)` dùng default charset, không nhất thiết là charset của standard input.
-6. **Tạo nhiều reader trên `System.in`:** buffering có thể làm các reader tiêu thụ dữ liệu lẫn nhau.
-7. **Dùng `readLine()` để nhập mật khẩu:** ký tự thường được echo ra màn hình; dùng `readPassword()` khi có console.
-8. **Giả định IDE luôn cấp console:** trạng thái phụ thuộc cấu hình run/debug và cách IDE khởi chạy tiến trình.
-9. **Dùng `Console.charset()` như API mới riêng của Java 18:** phương thức có từ JDK 17 và vẫn dùng được trên JDK 18+.
+1. **Failing to check `System.console()`:** calling `readLine()` on `null` causes a `NullPointerException` in an IDE or service.
+2. **Assuming JEP 400 changed the console charset to UTF-8:** JEP 400 does not alter standard stream charsets.
+3. **Using `Console.charset()` to read input:** the method returns the charset for write operations; input uses `stdin.encoding`.
+4. **Assuming no console means no input/output:** standard streams can still be connected to files, pipes, or other sources.
+5. **Using the default charset when wrapping `System.in`:** `InputStreamReader(System.in)` uses the default charset, not necessarily standard input's charset.
+6. **Creating multiple readers on `System.in`:** buffering can cause readers to consume each other's data.
+7. **Using `readLine()` to enter passwords:** characters are usually echoed to the screen; use `readPassword()` when a console is available.
+8. **Assuming an IDE always provides a console:** availability depends on run/debug configuration and how the IDE launches processes.
+9. **Treating `Console.charset()` as a Java 18-only API:** the method was introduced in JDK 17 and continues to work on JDK 18+.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** `System.console()` trả về `null` khi ứng dụng chạy trong một IDE. Điều đó có nghĩa `System.in` không thể đọc dữ liệu không?
+**Exercise 1.** `System.console()` returns `null` when an application runs inside an IDE. Does that mean `System.in` cannot read data?
 
-*Đáp án:* Không. `System.console()` chỉ cho biết JVM không có đối tượng console. `System.in` vẫn có thể nhận dữ liệu từ IDE, file hoặc pipe; ứng dụng cần biết charset của nguồn.
+*Answer:* No. `System.console()` only indicates the JVM has no console object. `System.in` can still receive data from the IDE, a file, or a pipe; the application must know the source's charset.
 
-**Bài 2.** `Console.charset()` trả về charset dùng cho thao tác nào?
+**Exercise 2.** Which operation does the charset returned by `Console.charset()` apply to?
 
-*Đáp án:* Thao tác ghi ra console. Đọc từ console dùng charset `stdin.encoding`; ghi dùng `stdout.encoding`. Hai charset thường giống nhau nhưng không được giả định luôn giống.
+*Answer:* Console write operations. Reading from the console uses `stdin.encoding`; writing uses `stdout.encoding`. The two charsets are often identical, but must not be assumed always identical.
 
-**Bài 3.** JEP 400 có khiến `System.out` luôn dùng UTF-8 không?
+**Exercise 3.** Does JEP 400 cause `System.out` to always use UTF-8?
 
-*Đáp án:* Không. `System.out` sử dụng `stdout.encoding` theo môi trường. Default charset UTF-8 của JEP 400 không áp dụng để thay đổi charset của standard streams.
+*Answer:* No. `System.out` uses `stdout.encoding` per the environment. JEP 400's UTF-8 default charset does not apply to change standard stream charsets.
 
-**Bài 4.** Khi chương trình chạy nền và `System.console()` là `null`, một file input được quy định UTF-8. Nên tạo reader như thế nào?
+**Exercise 4.** When a program runs in the background and `System.console()` is `null`, an input file is specified as UTF-8. How should the reader be created?
 
-*Đáp án:* Bọc `System.in` bằng `InputStreamReader(System.in, StandardCharsets.UTF_8)` nếu byte đầu vào thật sự là nội dung file UTF-8 được chuyển qua stdin; hoặc dùng `Files.newBufferedReader(path, StandardCharsets.UTF_8)` nếu đọc file trực tiếp.
+*Answer:* Wrap `System.in` with `InputStreamReader(System.in, StandardCharsets.UTF_8)` if the input bytes are genuinely UTF-8 file contents piped via stdin; or use `Files.newBufferedReader(path, StandardCharsets.UTF_8)` if reading the file directly.
 
-**Bài 5.** Khi nhập mật khẩu trên terminal, vì sao nên dùng `Console.readPassword()` thay vì `Scanner(System.in)`?
+**Exercise 5.** When entering a password on a terminal, why should you use `Console.readPassword()` instead of `Scanner(System.in)`?
 
-*Đáp án:* `readPassword()` tắt echo ký tự khi nhập và trả về `char[]`. `Scanner` đọc input thông thường và không bảo đảm ẩn ký tự. Sau khi dùng mật khẩu, nên xóa mảng ký tự.
+*Answer:* `readPassword()` disables character echoing during input and returns a `char[]`. `Scanner` reads regular input and does not guarantee hiding characters. After using the password, clear the character array.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`System.console()` cho biết JVM có thiết bị console tương tác hay không; kết quả có thể là `null` khi chạy trong IDE, service nền hoặc khi standard streams bị chuyển hướng. Không có console không đồng nghĩa standard streams không hoạt động.
+`System.console()` indicates whether the JVM has an interactive console device; the result may be `null` when running in an IDE, background service, or when standard streams are redirected. Having no console does not mean standard streams are inactive.
 
-`Console.charset()` có từ JDK 17 và trả charset dùng cho thao tác ghi của console. Thao tác đọc và ghi console lần lượt sử dụng `stdin.encoding` và `stdout.encoding`. Các charset này không nhất thiết giống `Charset.defaultCharset()`, kể cả khi JDK 18+ mặc định UTF-8 theo JEP 400.
+`Console.charset()` was introduced in JDK 17 and returns the charset used for console write operations. Console read and write operations use `stdin.encoding` and `stdout.encoding` respectively. These charsets do not necessarily equal `Charset.defaultCharset()`, even when JDK 18+ defaults to UTF-8 under JEP 400.
 
-Khi có console, dùng `Console` để đọc prompt, hiển thị nội dung và nhập mật khẩu. Khi không có console, xác định charset theo nguồn/đích dữ liệu và chỉ định rõ tại API I/O. Đây là cách xây dựng chương trình Java hoạt động ổn định trong terminal, IDE, CI, container và service nền.
+When a console is available, use `Console` to read prompts, display output, and enter passwords. When no console is available, determine the charset from the data source/destination and specify it explicitly at I/O APIs. This builds Java programs that work reliably across terminals, IDEs, CI, containers, and background services.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Oracle Java SE 26 — Console](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Console.html).
-- [Oracle Java SE 26 — System.console() và standard streams](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html).
+- [Oracle Java SE 26 — System.console() and standard streams](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html).
 - [Oracle Java SE 26 — PrintStream.charset()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html).
 - [Oracle Java SE 27 — Supported Encodings: Standard input, output and error streams](https://docs.oracle.com/en/java/javase/27/intl/supported-encodings.html).
 - [Oracle Java SE 26 — Internationalization Guide: Default Charset](https://docs.oracle.com/en/java/javase/26/intl/internationalization-guide.pdf).

@@ -1,10 +1,10 @@
-# Cache metadata theo Class và chữ ký để tránh tra cứu lặp trong đường chạy thường xuyên
+# Caching Metadata by Class and Signature to Avoid Repeated Lookups on Hot Paths
 
-> **Phạm vi:** Bài thuộc chương **Reflection và hiệu năng**, module `JAVA_VERSION_JAVA18`. Trong Java 18, JEP 416 tái triển khai core reflection dựa trên method handles nhưng vẫn duy trì API `Method`, `Field` và `Constructor`. Với JDK hiện đại, khi cùng một method/field/constructor được dùng nhiều lần, có thể lưu metadata đã tìm để tránh lặp lại `Class.getMethod(...)` hay `getDeclaredMethod(...)` trên đường chạy nóng. Bài tập trung vào thiết kế key chính xác theo `Class` và chữ ký, quản lý class loader, tính an toàn luồng, phân biệt chi phí lookup với chi phí invoke và cách kiểm chứng hiệu năng có cơ sở. Không sử dụng API nội bộ hoặc kỹ thuật đã legacy.
+> **Scope:** This lesson belongs to the **Reflection and Performance** chapter of module `JAVA_VERSION_JAVA18`. In Java 18, JEP 416 reimplemented core reflection on top of method handles while preserving the `Method`, `Field`, and `Constructor` APIs. On modern JDKs, when the same method, field, or constructor is used repeatedly, you can cache the resolved metadata to avoid calling `Class.getMethod(...)` or `getDeclaredMethod(...)` on every hot-path execution. This lesson focuses on designing exact keys by `Class` and signature, managing class loaders, thread safety, separating lookup cost from invocation cost, and verifying performance empirically. Do not use internal APIs or legacy techniques.
 
-## 1. Metadata reflection là gì và tại sao không nên tra cứu trong mỗi lần gọi?
+## 1. What is reflection metadata and why should you avoid looking it up on every call?
 
-Reflection cho phép lấy thông tin về member của một lớp tại runtime:
+Reflection allows inspecting and retrieving member metadata of a class at runtime:
 
 ~~~java
 Class<?> type = service.getClass();
@@ -12,33 +12,33 @@ Method method = type.getMethod("process", String.class);
 Object result = method.invoke(service, "payload");
 ~~~
 
-Có hai thao tác khác nhau:
+Two distinct operations happen here:
 
-1. **Metadata lookup**: `type.getMethod("process", String.class)` tìm method theo tên và kiểu tham số, trả về đối tượng `Method`.
-2. **Invocation**: `method.invoke(service, "payload")` thực thi method trên đối tượng, với kiểm tra receiver/arguments/access và cách xử lý exception theo hợp đồng.
+1. **Metadata lookup**: `type.getMethod("process", String.class)` searches for the method by name and parameter types and returns a `Method` object.
+2. **Invocation**: `method.invoke(service, "payload")` executes the method on the instance, applying receiver/argument/access checks and exception-wrapping semantics per contract.
 
-Nếu đoạn code trên nằm trong vòng lặp xử lý sự kiện, lookup có thể bị làm đi làm lại dù lớp và chữ ký hoàn toàn không đổi:
-
-~~~text
-Sự kiện A -> getMethod("process", String) -> invoke
-Sự kiện B -> getMethod("process", String) -> invoke
-Sự kiện C -> getMethod("process", String) -> invoke
-                   ^ lặp lại cùng phép tra cứu
-~~~
-
-Cache metadata thay đổi đường đi:
+If this snippet runs inside an event-processing loop, the lookup repeats even though the class and signature never change:
 
 ~~~text
-Lần đầu  -> Class + Signature -> getMethod -> lưu Method -> invoke
-Lần sau  -> Class + Signature -> đọc cache -----------> invoke
-Lần sau  -> Class + Signature -> đọc cache -----------> invoke
+Event A -> getMethod("process", String) -> invoke
+Event B -> getMethod("process", String) -> invoke
+Event C -> getMethod("process", String) -> invoke
+                 ^ repeats the exact same lookup
 ~~~
 
-**Mục tiêu của cache:** giảm việc *tìm kiếm và tạo/lấy metadata lặp lại*, không mặc định biến `Method.invoke` thành lời gọi Java trực tiếp. Chi phí access check, đóng hộp tham số, chuyển đổi giá trị, thực thi thân method và các tối ưu JIT vẫn là những yếu tố riêng.
+Caching metadata changes the path:
 
-## 2. Vì sao key chỉ có tên method là sai?
+~~~text
+First time -> Class + Signature -> getMethod -> store Method -> invoke
+Subsequent -> Class + Signature -> read cache --------------> invoke
+Subsequent -> Class + Signature -> read cache --------------> invoke
+~~~
 
-Java hỗ trợ method overload:
+**Goal of caching:** eliminate repeated *member discovery and metadata retrieval*, not automatically turn `Method.invoke` into a direct Java call. Access checks, argument boxing, value conversions, target body execution, and JIT optimizations remain separate factors.
+
+## 2. Why is a key containing only the method name wrong?
+
+Java supports method overloading:
 
 ~~~java
 public String convert(int value) {
@@ -50,43 +50,43 @@ public String convert(String value) {
 }
 ~~~
 
-Hai method cùng tên `convert` nhưng có chữ ký khác nhau. Nếu cache chỉ dùng chuỗi `"convert"`, một lookup có thể ghi đè method của overload khác. Kết quả có thể là `IllegalArgumentException` lúc `invoke`, hoặc gọi nhầm member.
+Both methods share the name `convert` but have different signatures. If a cache keys solely on `"convert"`, one lookup overwrites the other overload. That can trigger `IllegalArgumentException` during `invoke` or call the wrong member.
 
-Một key phù hợp với `Class.getMethod(String, Class<?>...)` có ba yếu tố:
+A proper key for `Class.getMethod(String, Class<?>...)` has three components:
 
-- **Lớp dùng để lookup**: `Class<?>` thực tế, không chỉ tên lớp dạng chuỗi.
-- **Tên method**: `String` như `convert`.
-- **Danh sách kiểu tham số theo đúng thứ tự**: `List<Class<?>>`, chẳng hạn `[int.class]` hoặc `[String.class]`.
+- **Target lookup class**: the actual `Class<?>`, not just the class name as a string.
+- **Method name**: a `String` such as `convert`.
+- **Ordered parameter type list**: `List<Class<?>>`, such as `[int.class]` or `[String.class]`.
 
-| Lookup | Key hợp lý |
+| Lookup | Valid key |
 |---|---|
 | `Calculator.class.getMethod("add", int.class, int.class)` | (`Calculator.class`, `"add"`, `[int, int]`) |
 | `Calculator.class.getMethod("convert", int.class)` | (`Calculator.class`, `"convert"`, `[int]`) |
 | `Calculator.class.getMethod("convert", String.class)` | (`Calculator.class`, `"convert"`, `[String]`) |
 | `OtherCalculator.class.getMethod("convert", int.class)` | (`OtherCalculator.class`, `"convert"`, `[int]`) |
 
-**Không dùng `clazz.getName()` làm định danh duy nhất.** Hai class loader khác nhau có thể nạp hai `Class` riêng biệt nhưng cùng tên fully-qualified. `Class<?>` giữ đúng danh tính runtime của kiểu.
+**Do not use `clazz.getName()` as a unique identifier.** Two different class loaders can load two distinct `Class` objects with the same fully qualified name. `Class<?>` preserves the runtime identity of the type.
 
-### Có cần return type trong key không?
+### Should the return type be in the key?
 
-Đối với API `getMethod(name, parameterTypes)`, caller truyền **tên và các kiểu tham số**, không truyền kiểu kết quả. Java bytecode có thể có các method trùng tên/parameter types nhưng khác return type (ví dụ bridge methods). Javadoc quy định cách `getMethod` chọn method phù hợp trong trường hợp này.
+For `getMethod(name, parameterTypes)`, the caller supplies **the name and parameter types**, not the return type. Java bytecode can contain methods with the same name and parameter types but different return types (such as bridge methods). The Javadoc specifies how `getMethod` selects the appropriate method in those cases.
 
-Vì vậy, một cache **chỉ phục vụ đúng `getMethod`** nên dùng cùng khóa với API: tên + danh sách parameter types (và lớp). Nếu hệ thống tự phân tích toàn bộ `getDeclaredMethods()` để chọn method theo return type/bridge/synthetic status, đó là một **quy tắc lookup khác** và cần key/cơ chế chọn khác. Không áp đặt kết luận “mỗi tên + tham số luôn chỉ có một method ở bytecode”.
+Therefore, a cache **dedicated strictly to `getMethod`** should use the same key components as the API: name + parameter type list (and class). If your system scans `getDeclaredMethods()` directly and selects by return type or bridge/synthetic flags, that is a **different lookup rule** requiring its own key and selection logic. Do not assume "name + parameters always uniquely identifies one bytecode method."
 
-## 3. Chọn đúng API reflection trước khi nghĩ đến cache
+## 3. Pick the right reflection API before thinking about caching
 
-| API | Tìm gì? | Ý nghĩa đối với cache |
+| API | What does it find? | Implications for caching |
 |---|---|---|
-| `getMethod(name, parameterTypes)` | Public member method, kể cả thừa kế theo hợp đồng của `Class`. | Cache các lookup public, phù hợp ví dụ chính. |
-| `getDeclaredMethod(name, parameterTypes)` | Member do chính `Class` khai báo, có thể không public; không tìm member thừa kế. | Cần quy tắc cache khác và kiểm soát access. |
-| `getMethods()` | Mảng public methods, có cả thừa kế. | Nếu cần duyệt nhiều method, có thể lập chỉ mục một lần, nhưng đừng phụ thuộc thứ tự mảng. |
-| `getDeclaredMethods()` | Mảng methods khai báo trong lớp, không bao gồm inherited methods. | Cần lọc và xử lý bridge/synthetic method khi phù hợp. |
-| `getField/getDeclaredField` | Public/inherited field hoặc field khai báo trực tiếp. | Key thường là tên field + kiểu lookup + class. |
-| `getConstructor/getDeclaredConstructor` | Public hoặc constructor được khai báo với ordered parameter types. | Key thường là lớp + ordered parameter types. |
+| `getMethod(name, parameterTypes)` | Public member methods, including inherited ones per `Class` contract. | Caches public lookups, as in the main example below. |
+| `getDeclaredMethod(name, parameterTypes)` | Members declared directly by `Class`, possibly non-public; excludes inherited methods. | Needs a separate cache rule and access control. |
+| `getMethods()` | Array of public methods, including inherited ones. | If scanning many methods, you can index them once, but never rely on array order. |
+| `getDeclaredMethods()` | Array of methods declared in the class, excluding inherited ones. | Needs filtering and bridge/synthetic method handling where appropriate. |
+| `getField/getDeclaredField` | Public/inherited fields or directly declared fields. | Key typically includes field name + lookup kind + class. |
+| `getConstructor/getDeclaredConstructor` | Public or declared constructors with ordered parameter types. | Key typically includes class + ordered parameter types. |
 
-Không nên dùng chung một cache giữa `getMethod` và `getDeclaredMethod` mà chỉ dùng tên/chữ ký làm key: cùng tên và tham số nhưng **quy tắc tìm kiếm khác nhau**.
+Never share a single cache between `getMethod` and `getDeclaredMethod` keyed only by name and signature: even with identical names and parameters, **the lookup rules differ**.
 
-Ví dụ:
+For example:
 
 ~~~java
 class Parent {
@@ -97,17 +97,17 @@ class Parent {
 class Child extends Parent {
 }
 
-Child.class.getMethod("ping");         // Tìm thấy method public thừa kế.
-Child.class.getDeclaredMethod("ping"); // NoSuchMethodException.
+Child.class.getMethod("ping");         // Finds inherited public method.
+Child.class.getDeclaredMethod("ping"); // Throws NoSuchMethodException.
 ~~~
 
-Dù cache làm lookup nhanh hơn, nó không được phép thay đổi hợp đồng truy cập và tìm kiếm.
+While caching speeds up lookups, it must never alter lookup or access contracts.
 
-## 4. Hai chiến lược cache phổ biến
+## 4. Two common caching strategies
 
-### 4.1. Trường static final khi type và chữ ký biết trước
+### 4.1. `static final` field when type and signature are known beforehand
 
-Nếu ứng dụng chỉ gọi một method cố định, cách đơn giản nhất là lưu `Method` vào trường `static final`:
+If an application invokes one fixed method, the simplest approach is storing `Method` in a `static final` field:
 
 ~~~java
 private static final Method ADD_METHOD = findAddMethod();
@@ -121,21 +121,21 @@ private static Method findAddMethod() {
 }
 ~~~
 
-Lúc sử dụng:
+At the call site:
 
 ~~~java
 int sum = (int) ADD_METHOD.invoke(calculator, 3, 4);
 ~~~
 
-Đây là lựa chọn tốt khi số call site và chữ ký cố định. Nó tránh map lookup và tạo key trên hot path. Trong bối cảnh JEP 416, vị trí lưu metadata mà JIT nhận ra là hằng số (như `static final`) có thể thuận lợi cho tối ưu hóa. Tuy nhiên, **không có bảo đảm tốc độ cố định** giữa mọi workload/JDK, nên vẫn cần benchmark nếu hiệu năng là yêu cầu trọng yếu.
+This fits when the call site and signature are fixed. It avoids map lookups and key allocations on the hot path. In the context of JEP 416, metadata stored where the JIT can recognize it as constant (such as `static final`) can facilitate optimization. Still, **there is no fixed speed guarantee** across workloads/JDKs, so benchmark when performance is critical.
 
-### 4.2. ClassValue + cache theo chữ ký khi type động
+### 4.2. `ClassValue` + per-signature cache when types are dynamic
 
-Nếu một framework xử lý nhiều `Class<?>` runtime (serializer, router, mapper, plugin dispatcher), cần cache nhiều chữ ký cho từng lớp.
+When a framework handles arbitrary runtime `Class<?>` types (serializers, routers, mappers, plugin dispatchers), it needs to cache multiple signatures per class.
 
-Một `ConcurrentHashMap<Class<?>, Map<Signature, Method>>` toàn cục dễ sử dụng nhưng có thể **giữ tham chiếu mạnh** đến các `Class` và class loader của plugin ngay cả khi plugin đã ngừng hoạt động.
+A global `ConcurrentHashMap<Class<?>, Map<Signature, Method>>` is easy to write, yet can **hold strong references** to plugin `Class` objects and class loaders even after a plugin is shut down.
 
-`ClassValue<T>` là API công khai cho phép **gắn giá trị lazily với từng `Class`**. Dùng `ClassValue<ConcurrentHashMap<Signature, Method>>` để nhóm cache theo lớp:
+`ClassValue<T>` is a public API designed to **lazily associate a value with each `Class`**. Use `ClassValue<ConcurrentHashMap<Signature, Method>>` to scope caches per class:
 
 ~~~text
 ClassValue
@@ -148,20 +148,20 @@ ClassValue
          └── ("add", [int, int]) -> Method
 ~~~
 
-Thiết kế này tránh một map toàn cục trực tiếp dùng `Class<?>` làm key mạnh. Nó phù hợp hơn với hệ thống có class loader động, **nhưng không tự giải quyết mọi rò rỉ tài nguyên**: nếu code khác còn giữ `Class`, `Method`, object plugin hoặc key chứa `Class` từ loader khác, class loader vẫn có thể bị giữ sống.
+This design avoids a global map holding strong `Class<?>` keys directly. It suits dynamic class-loader systems better, **though it does not automatically prevent all resource leaks**: if other code retains `Class`, `Method`, plugin instances, or keys referencing another loader's `Class`, the class loader can still be kept alive.
 
-## 5. Ví dụ Java 18+: cache public Method bằng ClassValue và record
+## 5. Java 18+ example: caching public `Method`s with `ClassValue` and `record`
 
-Ví dụ hoàn chỉnh sau:
+The complete example below:
 
-- Dùng `record Signature` làm key bất biến gồm tên + danh sách parameter types theo thứ tự.
-- Dùng `ClassValue<ConcurrentMap<Signature, Method>>` để cô lập cache theo `Class`.
-- Dùng `ConcurrentHashMap` cho các lookup đồng thời.
-- Chỉ cache **lookup thành công**; không lưu `NoSuchMethodException`.
-- Dùng `get` + `putIfAbsent` để xử lý phương thức checked `NoSuchMethodException` mà không ép nó thành unchecked trong `computeIfAbsent`.
-- Đếm số lần thực hiện lookup thật nhằm **kiểm chứng cache về chức năng**, không dùng counter làm benchmark tốc độ.
+- Uses a `record Signature` as an immutable key combining name + ordered parameter types.
+- Uses `ClassValue<ConcurrentMap<Signature, Method>>` to isolate caches per `Class`.
+- Uses `ConcurrentHashMap` for concurrent lookups.
+- Caches **successful lookups only**; does not cache `NoSuchMethodException`.
+- Uses `get` + `putIfAbsent` to preserve the checked `NoSuchMethodException` without wrapping it into an unchecked exception inside `computeIfAbsent`.
+- Counts actual reflection lookups to **verify caching functionally**, not as a speed benchmark.
 
-Lưu toàn bộ vào `ReflectionCacheDemo.java`:
+Save everything into `ReflectionCacheDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -187,7 +187,7 @@ public final class ReflectionCacheDemo {
         }
     }
 
-    // Record (Java 16+) có equals/hashCode theo tất cả components.
+    // Record (Java 16+) provides equals/hashCode across all components.
     private record Signature(String name, List<Class<?>> parameters) {
         private Signature {
             Objects.requireNonNull(name, "name");
@@ -195,7 +195,7 @@ public final class ReflectionCacheDemo {
         }
     }
 
-    // Cache theo Class thực tế; không dùng tên class làm key.
+    // Cached per actual Class; never uses class name as key.
     private static final ClassValue<ConcurrentMap<Signature, Method>> CACHE =
             new ClassValue<>() {
                 @Override
@@ -215,7 +215,7 @@ public final class ReflectionCacheDemo {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(parameterTypes, "parameterTypes");
 
-        // Sao chép varargs để caller không thể làm thay đổi key sau đó.
+        // Defensive copy of varargs so the caller cannot mutate the key later.
         Class<?>[] types = parameterTypes.clone();
         for (Class<?> type : types) {
             Objects.requireNonNull(type, "parameter type");
@@ -229,16 +229,16 @@ public final class ReflectionCacheDemo {
             return hit;
         }
 
-        // Đường miss: vẫn giữ NoSuchMethodException là checked exception.
+        // Miss path: preserves NoSuchMethodException as a checked exception.
         REAL_LOOKUPS.incrementAndGet();
         Method found = owner.getMethod(name, types);
 
-        // Nếu luồng khác đã thêm cùng key, dùng giá trị đã có.
+        // If another thread inserted the same key concurrently, keep the existing value.
         Method previous = methods.putIfAbsent(signature, found);
         return previous != null ? previous : found;
     }
 
-    // API minh họa cách cache method với target có kiểu động.
+    // Helper illustrating method caching for dynamically typed targets.
     public static Object invokePublic(
             Object target, String name, Class<?>[] parameterTypes,
             Object... args)
@@ -259,8 +259,8 @@ public final class ReflectionCacheDemo {
     public static void main(String[] args) throws Exception {
         Calculator calculator = new Calculator();
 
-        // Hai lần tìm cùng class + chữ ký chỉ lookup thật lần đầu
-        // trong thử nghiệm đơn luồng.
+        // Two lookups of the same class + signature perform only one real lookup
+        // in a single-threaded run.
         Method first = publicMethod(
                 Calculator.class, "add", int.class, int.class);
         Method again = publicMethod(
@@ -276,7 +276,7 @@ public final class ReflectionCacheDemo {
         int sum = (int) again.invoke(calculator, 3, 4);
         System.out.println("ADD=" + sum);
 
-        // Hai overload có key khác nhau.
+        // Two overloads produce distinct keys.
         String fromInt = (String) invokePublic(
                 calculator, "convert",
                 new Class<?>[]{int.class}, 12);
@@ -289,7 +289,7 @@ public final class ReflectionCacheDemo {
         System.out.println("STRING=" + fromString);
         System.out.println("LOOKUPS=" + REAL_LOOKUPS.get());
 
-        // Invalidate và truy cập lại: lookup được thực hiện lại.
+        // Invalidate and re-access: lookup runs again.
         invalidate(Calculator.class);
         publicMethod(Calculator.class, "add", int.class, int.class);
         System.out.println("AFTER_INVALIDATE=" + REAL_LOOKUPS.get());
@@ -297,14 +297,14 @@ public final class ReflectionCacheDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 18 trở lên:
+Compile and run on JDK 18 or later:
 
 ~~~shell
 javac ReflectionCacheDemo.java
 java ReflectionCacheDemo
 ~~~
 
-Kết quả dự kiến khi chạy tuần tự:
+Expected output when run sequentially:
 
 ~~~text
 ADD=7
@@ -314,16 +314,16 @@ LOOKUPS=3
 AFTER_INVALIDATE=4
 ~~~
 
-Diễn giải:
+Explanation:
 
-- Lookup đầu tiên cho `add(int, int)` tìm method; lookup thứ hai cùng key lấy trực tiếp từ cache.
-- Hai overload `convert(int)` và `convert(String)` tạo thêm hai entry vì parameter types khác nhau.
-- `invalidate(Calculator.class)` gọi `ClassValue.remove`, nên lần truy cập sau phải tạo cache mới cho lớp này và tra lại `add`.
-- Đây là **kiểm chứng tính đúng của cache**, không chứng minh giảm thời gian ở một JDK cụ thể.
+- The first lookup for `add(int, int)` resolves the method; the second lookup with the same key returns it from the cache.
+- The two overloads `convert(int)` and `convert(String)` create two additional entries because their parameter types differ.
+- `invalidate(Calculator.class)` calls `ClassValue.remove`, so the next access creates a fresh cache map for the class and looks up `add` again.
+- This **verifies cache correctness**, not runtime speedup on a specific JDK.
 
-## 6. Chi tiết cần hiểu về tính đồng thời
+## 6. Concurrency details to understand
 
-Ví dụ dùng `ConcurrentHashMap` để nhiều thread có thể cùng đọc/thêm entry mà không làm hỏng map. Tuy nhiên, với đoạn:
+The example uses `ConcurrentHashMap` so multiple threads can safely read and insert entries without corrupting the map. However, in:
 
 ~~~java
 Method hit = methods.get(key);
@@ -334,119 +334,119 @@ if (hit == null) {
 }
 ~~~
 
-Hai thread đến **lần đầu** cùng lúc có thể đều chạy `getMethod(...)`, rồi chỉ một `Method` được giữ lại trong map. Tình huống này **đúng về kết quả**, nhưng không đạt “chính xác một lần lookup” trong mọi trường hợp đồng thời.
+two threads arriving **for the first time** simultaneously can both invoke `getMethod(...)`, after which only one `Method` is retained in the map. This behavior is **functionally correct**, though it does not guarantee "strictly once-per-key lookup" under concurrency.
 
-Nếu bắt buộc tính toán một lần cho mỗi key ở thời điểm cold cache, cần thiết kế đồng bộ chặt hơn, hoặc dùng `computeIfAbsent` kèm chiến lược xử lý checked exception. Tuy nhiên, khóa chặt quanh reflection có thể gây contention và rủi ro tái nhập: chỉ thêm phức tạp khi đo đạc cho thấy cần thiết.
+If computing strictly once per key on a cold cache is mandatory, add explicit synchronization or `computeIfAbsent` with checked-exception handling. Keep in mind that coarse locking around reflection can introduce contention and reentrancy hazards: add that complexity only when measurements show it is needed.
 
-`ClassValue.computeValue(Class<?>)` cũng **có thể được gọi nhiều lần khi các thread đua nhau**; Javadoc chỉ bảo đảm kết quả liên kết được chọn và trả về phù hợp. Do đó `computeValue` nên nhanh, không có side effect quan trọng, không mở network connection hoặc tạo tài nguyên cần đóng.
+`ClassValue.computeValue(Class<?>)` can also **be invoked multiple times when threads race**; the Javadoc guarantees only that one computed association is installed and returned consistently. Keep `computeValue` fast, free of significant side effects, and free of network connections or closeable external resources.
 
-### Ranh giới invalidate
+### Invalidation boundaries
 
-`CACHE.remove(owner)` loại bỏ giá trị đang liên kết cho `Class`, nhưng:
+`CACHE.remove(owner)` clears the association for `Class`, yet:
 
-- Thread đã lấy `Method` trước đó vẫn có thể dùng nó.
-- Thread đang giữ map cũ có thể tiếp tục làm việc với map đó.
-- Invalidate không phải cơ chế hủy các `Method`/`Class` đã được caller giữ.
-- `ClassValue` quản lý giá trị theo từng lớp, không thay thế một chiến lược quản trị version/config của ứng dụng.
+- Threads that already retrieved a `Method` can continue using it.
+- Threads already holding a reference to the old map can continue reading from that map.
+- Invalidation does not destroy `Method`/`Class` references already held by callers.
+- `ClassValue` manages per-class values, not an application-wide versioning/configuration manager.
 
-Với metadata Java thông thường, việc invalidate thường không cần thiết vì cấu trúc member của một `Class` ổn định trong một class loader. Dùng invalidate khi cache còn chứa thông tin phụ thuộc cấu hình hoặc vòng đời cụ thể.
+For standard Java metadata, invalidation is rarely needed because a `Class`'s member structure stays fixed within a class loader. Use invalidation when cached entries depend on external configuration or lifecycle state.
 
-## 7. Đừng làm thay đổi hợp đồng truy cập bằng cache
+## 7. Do not let caching alter access contracts
 
-Cache `Method` giúp tái sử dụng đối tượng metadata, **không cấp thêm quyền** cho caller.
+Caching a `Method` reuses metadata objects; it **does not grant extra privileges** to callers.
 
-- `Class.getMethod` có thể tìm public member được kế thừa, nhưng invoking method vẫn phải hợp lệ theo accessibility của class/member từ vị trí caller.
-- Với private members, `getDeclaredMethod` có thể tìm thấy metadata nhưng `invoke` vẫn có thể ném `IllegalAccessException`.
-- `trySetAccessible()` chỉ thành công khi quy tắc Java/JPMS cho phép; `setAccessible(true)` có thể ném `InaccessibleObjectException` đối với package không được mở.
-- Trạng thái accessible là trạng thái mutable của `AccessibleObject`. Chia sẻ một `Method` đã được bật suppress access check giữa các thành phần với policy truy cập khác nhau có thể làm mờ ranh giới bảo mật mà ứng dụng tự đặt.
+- `Class.getMethod` finds inherited public members, yet invocation must still satisfy access checks of the declaring class/member from the caller's context.
+- For private members, `getDeclaredMethod` can retrieve metadata while `invoke` still throws `IllegalAccessException`.
+- `trySetAccessible()` succeeds only when Java/JPMS rules permit; `setAccessible(true)` can throw `InaccessibleObjectException` on unopened packages.
+- Accessibility override state is mutable state on `AccessibleObject`. Sharing a `Method` with suppressed access checks across components with different trust policies blurs security boundaries.
 
-Vì vậy ví dụ trên **chỉ** dùng `getMethod` và không gọi `setAccessible(true)`. Nếu muốn cache private members trong framework, cần xác định rõ caller, module, package, permission và phạm vi mà member được phép truy cập. Không dùng cache để vượt qua tính đóng gói của JDK.
+For this reason, the example above uses **only** `getMethod` and never calls `setAccessible(true)`. If a framework must cache private members, explicitly define caller scope, modules, packages, and permissions. Never use caching to circumvent JDK encapsulation.
 
-Nếu dùng `MethodHandles.Lookup` hoặc `privateLookupIn` để tạo method handle, các quy tắc access của chúng cũng phải được tuân thủ. MethodHandle là một lựa chọn API cho call site cần tối ưu, không phải lối tắt bỏ kiểm tra quyền.
+If using `MethodHandles.Lookup` or `privateLookupIn` to create method handles, their access rules must likewise be respected. `MethodHandle` is an API choice for call sites needing optimization, not a shortcut around permission checks.
 
-## 8. Tránh giữ class loader quá lâu
+## 8. Avoid retaining class loaders longer than intended
 
-Một lỗi dễ xảy ra trong các hệ thống hot reload/plugin:
+A common bug in hot-reload/plugin systems:
 
 ~~~java
-// Cẩn trọng: map static này giữ Class key bằng tham chiếu mạnh.
+// Caution: this static map retains Class keys via strong references.
 static final ConcurrentMap<Class<?>, Method> CACHE =
         new ConcurrentHashMap<>();
 ~~~
 
-Một `Class<?>` tham chiếu tới class loader của nó. Nếu map static sống suốt JVM giữ key `Class<?>`, plugin class loader có thể không được thu hồi dù ứng dụng đã loại plugin.
+A `Class<?>` references its class loader. If a JVM-lifetime static map holds `Class<?>` keys, a plugin class loader may never be garbage-collected even after the plugin is unloaded.
 
-Các lựa chọn:
+Options:
 
-| Cách cache | Khi nào phù hợp | Lưu ý |
+| Caching approach | When appropriate | Notes |
 |---|---|---|
-| `static final Method` | Một lớp và một chữ ký cố định suốt vòng đời ứng dụng. | Cố ý giữ member trong vòng đời class chứa cache. |
-| `ClassValue<Map<Signature, Method>>` | Nhiều loại lớp động, cần giá trị gắn theo từng `Class`. | Phù hợp với quản lý theo lớp, tránh map global giữ Class key trực tiếp. |
-| Map theo lifecycle component/plugin | Có bộ quản lý plugin và giai đoạn unload rõ ràng. | Chủ động `clear` khi plugin dừng; phải chắc chắn mọi tham chiếu được thả. |
-| Cache theo tên lớp đơn thuần | Không khuyến nghị khi có nhiều class loader. | Tên bằng nhau không đồng nghĩa cùng `Class`. |
+| `static final Method` | One fixed class and signature for the entire application lifetime. | Intentionally retains the member as long as the holder class lives. |
+| `ClassValue<Map<Signature, Method>>` | Many dynamic classes, with metadata scoped to each `Class`. | Fits per-class lifecycle management; avoids global map strong `Class` keys. |
+| Plugin/component-scoped map | Explicit plugin manager with well-defined unload phase. | Explicitly `clear` on plugin stop; ensure all references are dropped. |
+| Caching purely by class name | Discouraged when multiple class loaders exist. | Equal names do not guarantee identical `Class` objects. |
 
-`ClassValue` không làm mọi cache “tự động an toàn bộ nhớ”. Ví dụ key có `Class<?>` tham số của class loader khác, giá trị lưu metadata của lớp khác, hoặc một cache ngoài vòng đời ứng dụng giữ tham chiếu lại thì vẫn có thể phát sinh retention. Với hệ thống plugin, theo dõi class unloading và tài nguyên trên workload thực tế.
+`ClassValue` does not make every cache "automatically memory-safe." For instance, if keys contain `Class<?>` parameter types from another class loader, values store metadata referencing other classes, or an outside cache holds references, retention can still occur. In plugin systems, monitor class unloading and memory usage under real workloads.
 
-## 9. Chi phí nào được giảm, chi phí nào vẫn còn?
+## 9. Which costs are reduced and which remain?
 
-| Chi phí | Cache metadata giúp gì? |
+| Cost | How does metadata caching help? |
 |---|---|
-| Tra cứu member theo tên/chữ ký | Giảm hoặc loại bỏ trên cache hit. |
-| Tạo key và hash map lookup | **Vẫn có** nếu dùng cache động theo chữ ký. |
-| Kiểm tra quyền của `Method.invoke` | Không mặc định loại bỏ. |
-| Chuẩn bị varargs/`Object[]` | Có thể vẫn cần cấp phát tùy call site và tối ưu JIT. |
-| Boxing/unboxing primitive | Có thể vẫn xảy ra; đo bằng profiler/benchmark. |
-| Chạy code mục tiêu | Vẫn phải chạy đầy đủ. |
-| Khởi tạo class lần đầu | Không bị triệt tiêu bằng việc cache method metadata. |
-| Xử lý exception của target | Vẫn tuân hợp đồng `InvocationTargetException`. |
+| Member lookup by name/signature | Reduced or eliminated on cache hits. |
+| Key creation and hash-map lookup | **Still present** when using a dynamic signature cache. |
+| `Method.invoke` access checks | Not automatically eliminated. |
+| Preparing `Object[]` varargs | May still allocate depending on call site and JIT optimizations. |
+| Primitive boxing/unboxing | May still occur; verify with profiler/benchmarks. |
+| Executing target code | Still executes in full. |
+| First-time class initialization | Not eliminated by caching method metadata. |
+| Target exception handling | Still obeys the `InvocationTargetException` contract. |
 
-**Không khẳng định “cache reflection giúp nhanh hơn X lần”** nếu chưa có benchmark đáng tin cho workload đang xét. Nếu ứng dụng chỉ lookup một lần trước khi chạy hàng triệu invocation, cache lookup sẽ giúp rất ít phần tổng thời gian so với tốc độ gọi target. Ngược lại, nếu mỗi sự kiện lại gọi `getMethod`, phần lookup có thể đáng kể.
+**Do not claim "caching reflection gives an Xx speedup"** without reliable benchmarks for the specific workload. If an application looks up once before running millions of invocations, lookup caching contributes little compared to target invocation speed. Conversely, if every event calls `getMethod`, lookup cost can be substantial.
 
-Trong một số tình huống, direct Java method call hoặc interface thông thường còn đơn giản, dễ kiểm thử và được JIT tối ưu tốt hơn. Đừng thêm reflection chỉ để dùng cache.
+In some scenarios, a direct Java method call or standard interface is simpler, easier to test, and better optimized by the JIT. Do not introduce reflection just to cache it.
 
-## 10. Java 18 / JEP 416: vì sao vị trí giữ Method quan trọng?
+## 10. Java 18 / JEP 416: why does `Method` storage location matter?
 
-JEP 416, được triển khai trong Java 18, tái triển khai core reflection dựa trên method handles. Các API `Method.invoke`, `Constructor.newInstance` và field access tiếp tục có hợp đồng Java công khai.
+JEP 416, delivered in Java 18, reimplemented core reflection on top of method handles. `Method.invoke`, `Constructor.newInstance`, and field access retain their public Java contracts.
 
-Thiết kế mới cho phép JIT tận dụng tốt hơn các trường hợp metadata phản chiếu được giữ dưới dạng **constant-like reference**, ví dụ trường `static final`. Vì thế:
+The new design allows the JIT to optimize better when reflective metadata is stored as a **constant-like reference**, such as a `static final` field. Consequently:
 
-- Nếu biết class/member từ trước, ưu tiên lưu `Method` trong `static final` và tái sử dụng.
-- Nếu member chỉ được biết ở runtime, `ClassValue`/map có ích để giảm lookup nhưng `Method` đọc từ map không mặc nhiên là hằng số đối với JIT.
-- Hiệu năng giữa các trường hợp này có thể khác nhau tùy JDK, compilation profile và tính đa hình của call site.
-- Không dựa vào các lớp triển khai nội bộ reflection trước JEP 416 như `MagicAccessorImpl` hoặc giả định cấu trúc private field của `Method`.
+- When class/member are known ahead of time, prefer storing `Method` in `static final` and reusing it.
+- When members are known only at runtime, `ClassValue`/maps help eliminate repeated lookups, though a `Method` retrieved from a map is not automatically a JIT constant.
+- Performance across these patterns can vary by JDK, compilation profile, and call-site polymorphism.
+- Do not rely on pre-JEP 416 internal reflection classes like `MagicAccessorImpl` or assumptions about private fields of `Method`.
 
-JEP 416 là thay đổi implementation, **không** có nghĩa phải thay mọi `Method.invoke` bằng method handle. Cần đo cả lookup overhead, invocation overhead và chi phí duy trì cache trước khi quyết định.
+JEP 416 is an implementation change; it does **not** imply replacing every `Method.invoke` with method handles. Measure lookup overhead, invocation overhead, and cache maintenance cost before deciding.
 
-## 11. Đo hiệu năng đúng cách: dùng JMH, không dựa vào một vòng nanoTime
+## 11. Measuring performance properly: use JMH, not a `nanoTime` loop
 
-Một phép đo vội:
+A hasty measurement:
 
 ~~~java
 long start = System.nanoTime();
 for (int i = 0; i < 1_000_000; i++) {
-    // lookup + invoke hoặc cache + invoke
+    // lookup + invoke or cache + invoke
 }
 System.out.println(System.nanoTime() - start);
 ~~~
 
-không đủ để rút ra kết luận ổn định vì:
+is insufficient to draw stable conclusions because:
 
-- JVM cần warmup và biên dịch JIT; kết quả có thể chứa thời gian khởi tạo.
-- Tối ưu escape analysis, inlining, constant folding và dead-code elimination có thể làm biến dạng bài đo.
-- GC, CPU frequency, thermal throttling, contention và background load gây nhiễu.
-- Đường cold lookup và warm cache có tỉ lệ khác hẳn ứng dụng thật.
-- Cache dynamic tạo object `Signature`, hash và map access; cần đo cả chi phí này.
-- Nếu không tiêu thụ kết quả, JVM có thể loại bỏ một phần công việc.
+- The JVM needs warmup and JIT compilation; timings may include startup initialization.
+- Escape analysis, inlining, constant folding, and dead-code elimination can distort the test.
+- GC, CPU frequency scaling, thermal throttling, contention, and background load add noise.
+- Cold lookups vs. warm cache hits have very different ratios than real applications.
+- Dynamic caches allocate `Signature` keys, compute hashes, and probe maps; those costs must be measured too.
+- If results are unconsumed, the JVM may eliminate part of the work.
 
-OpenJDK có **JMH (Java Microbenchmark Harness)** để tổ chức warmup, forks, measurement và xử lý kết quả benchmark. Nên so sánh ít nhất ba trường hợp:
+OpenJDK provides **JMH (Java Microbenchmark Harness)** to manage warmup, forks, measurement, and result consumption. Compare at least three cases:
 
-1. **Uncached**: `Class.getMethod` mỗi invocation, sau đó `invoke`.
+1. **Uncached**: `Class.getMethod` on every invocation followed by `invoke`.
 2. **Dynamic cached**: `ClassValue` + `Signature` + `ConcurrentHashMap` + `invoke`.
-3. **Known static final**: `static final Method` + `invoke`.
+3. **Known `static final`**: `static final Method` + `invoke`.
 
-Nếu thích hợp, thêm **direct call** làm baseline. Đảm bảo cùng method, cùng input, cùng policy và tiêu thụ output qua `Blackhole` hoặc cơ chế chống tối ưu hợp lệ.
+Where appropriate, add a **direct call** baseline. Keep the same target method, inputs, and access policies, and consume outputs via `Blackhole` or return values to prevent dead-code elimination.
 
-Đây là **khung minh họa** cho JMH; cần một dự án JMH đúng cấu hình, có `jmh-core` và annotation processor `jmh-generator-annprocess` theo hướng dẫn OpenJDK. Không chỉ copy một class rồi chạy bằng `javac` thuần khi chưa bổ sung dependency:
+The following is an **illustrative JMH skeleton**; it requires a properly configured JMH project with `jmh-core` and the `jmh-generator-annprocess` annotation processor per OpenJDK instructions. Do not copy a single class and run plain `javac` without adding the dependencies:
 
 ~~~java
 @State(Scope.Thread)
@@ -494,49 +494,49 @@ public class LookupBench {
 }
 ~~~
 
-Trong benchmark thực tế, đặt lớp trong package phù hợp, thêm imports của `org.openjdk.jmh.annotations.*`, `org.openjdk.jmh.infra.Blackhole`, `java.lang.reflect.Method` và thiết lập annotation processing bằng archetype/dự án JMH. Khung không được coi là benchmark đã chạy hoặc đã cho ra con số.
+In an actual benchmark, place the class in an appropriate package, add imports for `org.openjdk.jmh.annotations.*`, `org.openjdk.jmh.infra.Blackhole`, and `java.lang.reflect.Method`, and configure annotation processing using a JMH archetype/project. This skeleton must not be treated as an executed benchmark or empirical data.
 
-Khi báo cáo, ghi rõ JDK/vendor/version, hệ điều hành, CPU, flags JVM, số forks/warmups, tỉ lệ cache hit/miss, số type và số chữ ký, throughput hoặc time/op, độ phân tán, thay vì một con số tốc độ tuyệt đối không có ngữ cảnh.
+When reporting results, record JDK/vendor/version, OS, CPU, JVM flags, fork/warmup counts, cache hit/miss ratios, number of types and signatures, throughput or time/op, and dispersion—rather than an isolated absolute number without context.
 
-## 12. Checklist đưa cache metadata vào production
+## 12. Production checklist for metadata caching
 
-| Kiểm tra | Điều cần bảo đảm |
+| Check | What to ensure |
 |---|---|
-| Scope | Chỉ cache những member thực sự được lookup lặp lại trong đường chạy nóng. |
-| Correctness | Cache theo đúng `Class<?>`, tên và parameter types có thứ tự. |
-| Public/declared | Không trộn `getMethod` với `getDeclaredMethod` nếu key không chứa lookup mode. |
-| Null & overload | Kiểm tra key khi có overload, array, primitives và null tham số. |
-| Thread safety | Dùng cấu trúc concurrency phù hợp; không nhầm cache atomic với lookup đúng một lần. |
-| Class loaders | Không dùng tên class làm identity và tránh map static giữ Class key vĩnh viễn. |
-| Access | Cache metadata không làm tăng quyền; tôn trọng JPMS và access check. |
-| Failures | Giữ `NoSuchMethodException` đúng hợp đồng; có chủ đích nếu muốn cache misses. |
-| Invalidation | Có chiến lược clear/remove nếu vòng đời dữ liệu thực sự yêu cầu. |
-| Test | Xác minh kết quả invocation, overload và việc cache hit không tra lại. |
-| Benchmark | Dùng JMH hoặc đo workload đại diện có warmup, forks, GC và noise control. |
-| Tradeoff | Nếu chữ ký cố định, cân nhắc `static final Method`; nếu không cần reflection, cân nhắc direct call. |
+| Scope | Cache only members genuinely looked up repeatedly on hot paths. |
+| Correctness | Key accurately on `Class<?>`, method name, and ordered parameter types. |
+| Public/declared | Never mix `getMethod` and `getDeclaredMethod` unless lookup mode is in the key. |
+| Null & overloads | Test keys with overloads, arrays, primitives, and null arguments. |
+| Thread safety | Use thread-safe structures; do not confuse atomic cache updates with exactly-once lookup. |
+| Class loaders | Never use class name strings as class identity, and avoid static maps retaining `Class` keys forever. |
+| Access | Caching metadata grants no permissions; respect JPMS and access checks. |
+| Failures | Preserve `NoSuchMethodException` per contract; be deliberate if caching misses. |
+| Invalidation | Have a clear/remove strategy if data lifecycles genuinely require it. |
+| Testing | Verify invocation results, overloads, and that cache hits avoid repeated lookups. |
+| Benchmarking | Use JMH or representative workload tests with warmup, forks, GC, and noise control. |
+| Trade-offs | If signatures are fixed, consider `static final Method`; if reflection is unneeded, prefer direct calls. |
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-assessment questions
 
-1. Vì sao key chỉ có tên method `"convert"` là sai khi có overload?
-2. Tại sao `Class<?>` tốt hơn tên fully-qualified nếu ứng dụng dùng nhiều class loader?
-3. Vì sao các parameter types phải được lưu **theo thứ tự** và không được giữ mảng mutable của caller?
-4. `getMethod` và `getDeclaredMethod` khác nhau như thế nào khi method được thừa kế?
-5. `ClassValue.computeValue` có bảo đảm chỉ chạy đúng một lần dưới concurrency không?
-6. Vì sao `get` + `putIfAbsent` có thể thực hiện lookup thừa ở lần truy cập đồng thời đầu tiên nhưng vẫn đúng kết quả?
-7. Vì sao không nên lưu `Class<?>` của plugin trong map static toàn cục mà không có chiến lược dọn dẹp?
-8. Cache một `Method` có loại bỏ `IllegalAccessException` hay `InvocationTargetException` không?
-9. Trong trường hợp nào `static final Method` có lợi hơn map cache theo chữ ký?
-10. Tại sao cần JMH thay vì một phép đo đơn giản bằng `System.nanoTime()`?
-11. Khi `CACHE.remove(clazz)`, điều đó có vô hiệu hóa `Method` mà caller khác đang giữ không?
-12. Liên hệ JEP 416 với nhận định “metadata trong `static final` có thể thuận lợi hơn cho JIT” là gì?
+1. Why is a key using only the method name `"convert"` wrong when overloads exist?
+2. Why is `Class<?>` better than a fully qualified class name when an application uses multiple class loaders?
+3. Why must parameter types be stored **in order** and never hold the caller's mutable array directly?
+4. How do `getMethod` and `getDeclaredMethod` differ for inherited methods?
+5. Does `ClassValue.computeValue` guarantee running at most once under concurrency?
+6. Why can `get` + `putIfAbsent` perform redundant lookups on first concurrent access while still returning correct results?
+7. Why should plugin `Class<?>` objects not be stored in a global static map without a cleanup strategy?
+8. Does caching a `Method` eliminate `IllegalAccessException` or `InvocationTargetException`?
+9. When is `static final Method` preferable to a signature-keyed map cache?
+10. Why is JMH needed instead of a simple `System.nanoTime()` loop?
+11. When calling `CACHE.remove(clazz)`, does that invalidate a `Method` reference another caller already holds?
+12. How does JEP 416 relate to the observation that "metadata in `static final` can be more favorable to the JIT"?
 
-**Ghi nhớ:** Cache reflection metadata theo **đúng `Class<?>` và chữ ký** giúp tránh `getMethod` lặp lại trên hot path. Với method cố định, dùng `static final Method`; với nhiều type động, `ClassValue<ConcurrentMap<Signature, Method>>` là mô hình có thể kiểm soát concurrency và lifecycle tốt hơn map static giữ `Class` key. Cache không thay đổi access checks, không bảo đảm invocation nhanh hơn, và không thay thế benchmark dựa trên workload thực tế.
+**Key takeaway:** Caching reflection metadata by **exact `Class<?>` and signature** avoids repeated `getMethod` lookups on hot paths. For fixed methods, use `static final Method`; for dynamic types, `ClassValue<ConcurrentMap<Signature, Method>>` manages concurrency and lifecycles better than a static map holding `Class` keys. Caching does not alter access checks, does not guarantee faster invocation, and does not replace benchmarks on real workloads.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [OpenJDK JEP 416 – Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).
-- [Java SE 26: `Class` – `getMethod`, `getDeclaredMethod`, chữ ký và phương thức inherited](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html).
-- [Java SE 26: `ClassValue` – liên kết cache theo `Class` và `remove`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassValue.html).
-- [Java SE 26: `Method` – `invoke` và hợp đồng truy cập](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html).
-- [Java SE 26: `AccessibleObject` – `trySetAccessible`, giới hạn JPMS](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
-- [OpenJDK JMH – Java Microbenchmark Harness và hướng dẫn sử dụng](https://github.com/openjdk/jmh).
+- [Java SE 26: `Class` – `getMethod`, `getDeclaredMethod`, signatures, and inherited methods](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html).
+- [Java SE 26: `ClassValue` – per-`Class` value association and `remove`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassValue.html).
+- [Java SE 26: `Method` – `invoke` and access contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html).
+- [Java SE 26: `AccessibleObject` – `trySetAccessible` and JPMS boundaries](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
+- [OpenJDK JMH – Java Microbenchmark Harness and usage guide](https://github.com/openjdk/jmh).

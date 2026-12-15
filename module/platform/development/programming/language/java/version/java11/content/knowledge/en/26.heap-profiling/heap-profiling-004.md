@@ -1,115 +1,115 @@
-# Stack cấp phát, kích thước đối tượng và sai số — Heap profiling bằng JFR trong Java 11+
+# Allocation Stacks, Object Sizes, and Bias — Heap Profiling with JFR in Java 11+
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-**Heap allocation profiling** dùng để trả lời: ứng dụng Java đang tạo các đối tượng nào, những lệnh gọi nào dẫn tới cấp phát, và lượng cấp phát đó có làm tăng áp lực GC, latency hoặc CPU không?
+**Heap allocation profiling** answers: which objects is a Java application creating, which calls lead to allocations, and does that allocation volume increase GC pressure, latency, or CPU usage?
 
-**Java Flight Recorder (JFR)** ghi các sự kiện (*events*) của JVM và ứng dụng thành file `.jfr`. Trong **Java 11**, ta có thể dùng các allocation events theo TLAB để quan sát **allocation stack**, **kích thước object gắn với event**, **kích thước TLAB mới** và những giới hạn suy luận. API đọc file nằm trong module `jdk.jfr`.
+**Java Flight Recorder (JFR)** records JVM and application *events* into a `.jfr` file. In **Java 11**, we can use TLAB-based allocation events to observe **allocation stacks**, **object sizes associated with events**, **new TLAB sizes**, and the limits of inference. The file-reading API lives in the `jdk.jfr` module.
 
-Đề bài có ba trục:
+This topic has three axes:
 
-1. **Stack cấp phát:** call chain tại điểm allocation được JFR ghi nhận; không phải toàn bộ call stacks của tất cả object.
-2. **Kích thước đối tượng:** phân biệt `allocationSize`, `tlabSize`, kích thước mảng ở source, shallow size và retained size.
-3. **Sai số:** TLAB chỉ ghi một phần các allocation sites; JIT, lựa chọn event, stack depth, retention, thời gian recording và statistical sampling khiến kết luận có sai lệch.
+1. **Allocation stack:** the call chain at the allocation point recorded by JFR; not the full call stacks of every object.
+2. **Object size:** distinguishing `allocationSize`, `tlabSize`, source-level array size, shallow size, and retained size.
+3. **Bias:** TLAB events record only a subset of allocation sites; JIT, event selection, stack depth, retention, recording duration, and statistical sampling introduce bias into conclusions.
 
-**Quy tắc trọng tâm:** một bản ghi JFR về cấp phát **không đồng nghĩa một object duy nhất đã tồn tại trong toàn bộ heap**, và số lượng event **không phải** tổng số object do ứng dụng tạo.
+**Core rule:** a JFR allocation record **does not mean a single unique object existed across the entire heap**, and the event count **is not** the total number of objects created by the application.
 
-Bài ưu tiên **API Java 11 vẫn dùng được trên JDK hiện đại**. Cần phân biệt một cải tiến về sau: `jdk.ObjectAllocationSample` được giới thiệu ở **JDK 16**, nên không giả định có sẵn trong Java 11. Không dùng mẹo profiling lỗi thời hoặc công cụ không còn được hỗ trợ làm cách khuyến nghị.
+This lesson prioritizes **Java 11 APIs that remain usable on modern JDKs**. A later enhancement should be distinguished: `jdk.ObjectAllocationSample` was introduced in **JDK 16**, so do not assume it is available in Java 11. Do not use legacy profiling tricks or unsupported tools as recommended approaches.
 
-## 2. Allocation rate không phải heap size hay memory leak
+## 2. Allocation Rate Is Not Heap Size or a Memory Leak
 
-| Câu hỏi | Thuật ngữ | Cần quan sát |
+| Question | Term | What to Observe |
 | --- | --- | --- |
-| Ứng dụng cấp phát bao nhiêu byte mỗi giây? | **Allocation rate** | Allocation statistics, weighted samples hoặc metrics tương ứng |
-| Call chain nào thường gắn với nhiều allocations? | **Allocation hot spot** | JFR allocation events, stack và class |
-| Bao nhiêu byte heap còn sống sau GC? | **Live heap** | Heap/GC metrics, object liveness |
-| Một object đang giữ sống các object khác ra sao? | **Retained heap** | Heap dump, reference graph, dominator tree |
-| Object sống lâu không còn cần dùng ở đâu? | **Leak diagnosis** | `jdk.OldObjectSample`, GC roots, heap analysis |
+| How many bytes per second does the app allocate? | **Allocation rate** | Allocation statistics, weighted samples, or corresponding metrics |
+| Which call chain is frequently tied to many allocations? | **Allocation hot spot** | JFR allocation events, stacks, and classes |
+| How many heap bytes remain alive after GC? | **Live heap** | Heap/GC metrics, object liveness |
+| How does one object keep other objects alive? | **Retained heap** | Heap dump, reference graph, dominator tree |
+| Where are long-lived, no-longer-needed objects? | **Leak diagnosis** | `jdk.OldObjectSample`, GC roots, heap analysis |
 
-Một chương trình có thể tạo 100 MB đối tượng tạm mỗi giây, nhưng sau GC chỉ giữ vài MB. Đó là **áp lực cấp phát**, chưa đủ để kết luận leak.
+A program can create 100 MB of temporary objects per second while keeping only a few MB after GC. That is **allocation pressure**, not yet enough to conclude a leak.
 
-Ngược lại, cache hoặc listener giữ lại một số object nhỏ mỗi phút có thể gây leak chậm; nếu chỉ xem allocation hot spots của mảng lớn, bạn có thể bỏ qua nguyên nhân giữ tham chiếu.
+Conversely, a cache or listener retaining a few small objects per minute can cause a slow leak; if you only look at allocation hot spots for large arrays, you may miss the root cause holding references.
 
-**Khi phân tích:** dùng allocation stacks để tìm nơi tạo object, kết hợp GC events để xác minh tác động, và dùng công cụ liveness/retained heap khi cần xác định object không được thu hồi.
+**When analyzing:** use allocation stacks to locate where objects are created, combine with GC events to verify impact, and use liveness/retained-heap tools when you need to identify objects that are not being reclaimed.
 
-## 3. TLAB và vì sao số event không bằng số object
+## 3. TLABs and Why Event Count Does Not Equal Object Count
 
-**TLAB (Thread Local Allocation Buffer)** là một vùng bộ nhớ trong Java heap mà JVM dành cho một thread nhằm cấp phát các object nhỏ với chi phí đồng bộ thấp.
+**TLAB (Thread Local Allocation Buffer)** is a region of the Java heap reserved by the JVM for a single thread to allocate small objects with low synchronization cost.
 
-Mô hình:
+Model:
 
 ```text
 Thread A
    |
    | new Object(), new byte[1024], ...
    v
-TLAB hiện tại  [đã dùng................][còn trống]
+Current TLAB   [used................][free]
    |
-   | nhiều lần cấp phát nhỏ, không phát mỗi lần một event TLAB mới
+   | many small allocations, without emitting a new TLAB event each time
    v
-TLAB sắp hết [đã dùng........................][ít chỗ]
+TLAB nearly full [used........................][little space]
    |
-   | object tiếp theo cần TLAB khác
+   | next object needs a different TLAB
    v
-Nhận TLAB mới
+Acquire new TLAB
    |
    +-- jdk.ObjectAllocationInNewTLAB
    |
    v
-Tiếp tục cấp phát object trong TLAB mới
+Continue allocating objects in the new TLAB
 
-Một số object lớn:
+Some large objects:
    new byte[512 * 1024]
       |
-      +-- có thể cấp phát ngoài TLAB
+      +-- may be allocated outside TLAB
              |
              +-- jdk.ObjectAllocationOutsideTLAB
 ```
 
-**`ObjectAllocationInNewTLAB` không tạo một event cho mọi phép `new`.** Một thread có thể cấp phát hàng nghìn đối tượng nhỏ trong cùng TLAB. Sự kiện này gắn với lần cấp phát dẫn đến việc nhận TLAB mới, không ghi lại đầy đủ những cấp phát đã đi qua TLAB trước đó.
+**`ObjectAllocationInNewTLAB` does not emit an event for every `new`.** A thread can allocate thousands of small objects within the same TLAB. This event is tied to the allocation that triggers acquiring a new TLAB, and does not fully record all earlier allocations that went into the previous TLAB.
 
-Còn `ObjectAllocationOutsideTLAB` phản ánh những lần cấp phát ngoài TLAB. Object lớn thường đi theo đường này, nhưng ranh giới phụ thuộc JVM/GC/heap và cấu hình TLAB; không được tuyên bố rằng mọi object lớn hơn một số byte cố định đều outsideTLAB ở mọi runtime.
+Meanwhile, `ObjectAllocationOutsideTLAB` reflects allocations outside a TLAB. Large objects often follow this path, though the threshold depends on the JVM/GC/heap and TLAB configuration; do not claim that every object larger than a fixed byte threshold goes outside TLAB on all runtimes.
 
-**Quan trọng:** OutsideTLAB vẫn là cấp phát object trong Java heap theo cơ chế tương ứng; nó **không có nghĩa object được cấp phát native/off-heap** và **không đồng nghĩa OutOfMemoryError**.
+**Important:** OutsideTLAB is still an object allocation in the Java heap via its corresponding path; it **does not mean the object was allocated native/off-heap** and **does not mean `OutOfMemoryError`**.
 
-## 4. Những event liên quan đến heap profiling
+## 4. Events Related to Heap Profiling
 
-### 4.1. Event có trên HotSpot Java 11
+### 4.1. Events Available on HotSpot Java 11
 
-| Event | Trường cần đọc | Dùng để làm gì? |
+| Event | Fields to Read | Purpose |
 | --- | --- | --- |
-| `jdk.ObjectAllocationInNewTLAB` | `objectClass`, `allocationSize`, `tlabSize`, `eventThread`, `stackTrace` | Phân tích những lần allocation gắn với TLAB mới |
-| `jdk.ObjectAllocationOutsideTLAB` | `objectClass`, `allocationSize`, `eventThread`, `stackTrace` | Phân tích allocations ngoài TLAB |
-| `jdk.ThreadAllocationStatistics` | `thread`, `allocated`, thời điểm ghi | Đối chiếu xu hướng bytes cấp phát theo thread |
-| `jdk.OldObjectSample` | `object`, `objectAge`, `objectSize` cùng ngữ cảnh tùy recording | Điều tra những object sống lâu và nghi leak |
+| `jdk.ObjectAllocationInNewTLAB` | `objectClass`, `allocationSize`, `tlabSize`, `eventThread`, `stackTrace` | Analyze allocations associated with acquiring a new TLAB |
+| `jdk.ObjectAllocationOutsideTLAB` | `objectClass`, `allocationSize`, `eventThread`, `stackTrace` | Analyze allocations outside TLAB |
+| `jdk.ThreadAllocationStatistics` | `thread`, `allocated`, recording timestamp | Cross-check allocated-bytes trends per thread |
+| `jdk.OldObjectSample` | `object`, `objectAge`, `objectSize` and context depending on recording | Investigate long-lived objects and suspected leaks |
 
-Các tên trường được nêu với mục đích phân tích JFR Java 11/HotSpot. **JFR events và field set có thể khác theo bản JDK, vendor hoặc JVM**, nên consumer phải kiểm tra runtime metadata bằng `FlightRecorder.getFlightRecorder().getEventTypes()` hoặc `event.hasField(name)`.
+Field names are listed for Java 11/HotSpot JFR analysis. **JFR events and field sets can differ across JDK releases, vendors, or JVMs**, so consumers must inspect runtime metadata using `FlightRecorder.getFlightRecorder().getEventTypes()` or `event.hasField(name)`.
 
-Một recording bình thường **không nhất thiết bật sẵn** cả hai allocation event chi tiết. Muốn đo phải chủ động bật bằng `Recording.enable(eventName)` hoặc dùng cấu hình recording phù hợp.
+A standard recording **does not necessarily enable** both detailed allocation events by default. To measure them, explicitly enable them via `Recording.enable(eventName)` or use an appropriate recording configuration.
 
-### 4.2. ObjectAllocationSample chỉ có từ JDK 16
+### 4.2. ObjectAllocationSample Only Exists Since JDK 16
 
-Theo JDK 16 release notes, event **`jdk.ObjectAllocationSample`** được thêm để hỗ trợ **low-overhead sampled allocation profiling**. Các trường đáng chú ý có `objectClass`, `weight`, `eventThread` và `stackTrace`.
+Per the JDK 16 release notes, the **`jdk.ObjectAllocationSample`** event was added to support **low-overhead sampled allocation profiling**. Notable fields include `objectClass`, `weight`, `eventThread`, and `stackTrace`.
 
-- `weight` là **trọng số thống kê**, thể hiện lượng allocation pressure tương đối được sample đại diện.
-- **Không** được gọi `weight` là kích thước thật của object đang hiện trong mẫu.
-- Tổng hợp weights trên đủ nhiều sample theo class/thread/stack có thể ước lượng allocation pressure, với sai số chọn mẫu.
-- Runtime/phần mềm profiling có thể áp dụng throttling và settings khác nhau; số mẫu không cố định.
-- **Java 11 không có event này**. Không viết mã `recording.enable("jdk.ObjectAllocationSample")` trong ví dụ Java 11 rồi mặc định nó ghi dữ liệu.
+- `weight` is a **statistical weight**, representing the relative allocation pressure represented by the sample.
+- Do **not** call `weight` the actual size of the object appearing in the sample.
+- Aggregating weights across enough samples by class/thread/stack can estimate allocation pressure, subject to sampling error.
+- Runtimes/profilers may apply different throttling and settings; sample counts are not fixed.
+- **Java 11 does not have this event.** Do not write `recording.enable("jdk.ObjectAllocationSample")` in a Java 11 example and assume it records data.
 
-Đối với Java 11, các event `InNewTLAB` và `OutsideTLAB` vẫn là lựa chọn có ý nghĩa, nhưng thường phù hợp hơn cho **điều tra ngắn hạn** vì overhead và volume. Trên JDK 16+, nếu mục tiêu là profiling thường trực, cân nhắc allocation sampling thế hệ mới và kiểm chứng trên chính runtime.
+For Java 11, `InNewTLAB` and `OutsideTLAB` remain meaningful choices, though usually better suited for **short-term investigations** due to overhead and volume. On JDK 16+, if continuous profiling is the goal, consider next-generation allocation sampling and verify it on the actual runtime.
 
-### 4.3. Sự kiện cấp phát khác với sự kiện GC
+### 4.3. Allocation Events Differ from GC Events
 
-Một lần GC có thể thu hồi hàng triệu object được cấp phát trong nhiều giây trước đó. Event cấp phát ghi **vị trí và kích thước khi object xuất hiện**, không phải thời điểm object chết hoặc được thu hồi.
+A single GC cycle can reclaim millions of objects allocated over several prior seconds. Allocation events record **the site and size when an object appears**, not when the object dies or is reclaimed.
 
-Không cộng những `allocationSize` rồi tuyên bố đó là **used heap sau GC**. Nếu muốn biết leak, cần dữ liệu về liveness, reference graph, heap growth và đối chứng qua nhiều GC cycles.
+Do not sum `allocationSize` values and claim that is **used heap after GC**. To detect leaks, you need liveness data, reference graphs, heap growth, and cross-checks across multiple GC cycles.
 
-## 5. Stack cấp phát: đọc gì từ một RecordedEvent?
+## 5. Allocation Stack: What to Read from a `RecordedEvent`?
 
-JFR có thể gắn **stack trace** với allocation event, cho biết các method nằm trên đường gọi gần thời điểm ghi nhận allocation.
+JFR can attach a **stack trace** to an allocation event, showing the methods on the call path around the time the allocation was recorded.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 RequestHandler.handle()
@@ -118,11 +118,11 @@ RequestHandler.handle()
           -> new byte[...]
 ```
 
-Stack trace giúp đặt câu hỏi: chính serializer là nơi cần tối ưu, hay caller đã đưa dữ liệu vào serializer quá nhiều lần?
+Stack traces help pose the question: is the serializer itself what needs optimization, or did the caller pass data into the serializer too many times?
 
-Tuy nhiên **đừng coi stack của `ObjectAllocationInNewTLAB` là stack của mọi object nằm trong TLAB**. Nó chỉ gắn với object gây ra event khi TLAB mới được cấp. Rất nhiều allocations tiếp theo trong TLAB có thể đến từ các method khác.
+However, **do not treat the stack of `ObjectAllocationInNewTLAB` as the stack of every object inside that TLAB**. It only attaches to the object that triggered the event when the new TLAB was allocated. Many subsequent allocations in that TLAB may come from entirely different methods.
 
-### 5.1. Java 11 API đọc stack
+### 5.1. Java 11 API for Reading Stacks
 
 ```java
 import jdk.jfr.consumer.RecordedEvent;
@@ -141,16 +141,16 @@ if (stack != null) {
 }
 ```
 
-Đây là **mảnh code** với biến `RecordedEvent event` có sẵn. Nó không biên dịch độc lập nếu chưa được đặt vào một phương thức.
+This is a **code snippet** assuming a `RecordedEvent event` variable is available. It does not compile standalone unless placed inside a method.
 
-- `getStackTrace()` có thể là `null` nếu event không ghi stack.
-- `getFrames()` trả các Java frames được ghi lại.
-- `isTruncated()` phản ánh stack bị cắt vì giới hạn độ sâu.
-- Mỗi frame có metadata về method, line number và loại frame khi có dữ liệu tương ứng.
+- `getStackTrace()` can be `null` if the event did not record a stack.
+- `getFrames()` returns the recorded Java frames.
+- `isTruncated()` indicates whether the stack was cut off due to depth limits.
+- Each frame carries metadata about method, line number, and frame type when available.
 
-**Không mặc định top frame luôn là controller/service gốc.** Có thể thấy constructors, helpers, framework, method đã inline hoặc compiler-generated code. Để xác định nguyên nhân nghiệp vụ, xem call chain rộng hơn.
+**Do not assume the top frame is always the originating controller/service.** You may see constructors, helpers, frameworks, inlined methods, or compiler-generated code. To identify the business root cause, inspect the broader call chain.
 
-### 5.2. Bật/tắt stack trace
+### 5.2. Enabling/Disabling Stack Traces
 
 ```java
 Recording recording = new Recording();
@@ -160,78 +160,78 @@ recording.enable("jdk.ObjectAllocationOutsideTLAB")
         .withStackTrace();
 ```
 
-Đây là mảnh cấu hình Java, cần import `jdk.jfr.Recording` và quản lý vòng đời `start/stop/dump/close`.
+This is a Java configuration snippet requiring `import jdk.jfr.Recording` and proper `start/stop/dump/close` lifecycle management.
 
-Bật stack traces giúp phân tích allocation site nhưng tăng kích thước file và chi phí ghi. `withoutStackTrace()` giảm dữ liệu, đổi lại không còn call chain đầy đủ để chẩn đoán.
+Enabling stack traces helps analyze allocation sites but increases file size and recording overhead. `withoutStackTrace()` reduces data volume at the cost of losing the full diagnostic call chain.
 
-Độ sâu stack cũng có giới hạn. Trên HotSpot, nếu đã xác minh stack bị truncate, có thể cân nhắc tùy chọn JVM như:
+Stack depth is also bounded. On HotSpot, if you have confirmed stacks are being truncated, you may consider a JVM option such as:
 
 ```bash
 java -XX:FlightRecorderOptions=stackdepth=128 ...
 ```
 
-Đây là **mẫu lệnh**, dấu `...` chỉ command/arguments ứng dụng cần cung cấp, không phải một lệnh độc lập chạy được. Stack sâu hơn tăng overhead; không cấu hình quá sâu trên mọi hệ thống khi chưa có nhu cầu.
+This is a **command template**, where `...` denotes the application command/arguments you provide, not a standalone runnable command. Deeper stacks increase overhead; do not configure excessive depth across all systems unless needed.
 
-### 5.3. Nguyên nhân có stack thiếu hoặc khác dự kiến
+### 5.3. Reasons Stacks May Be Missing or Unexpected
 
-- Event bị disable hoặc `stackTrace` setting là false.
-- Call path quá sâu; `RecordedStackTrace.isTruncated()` là true.
-- JIT inlining, escape analysis hay optimized code làm frame khác source.
-- Allocation xảy ra trong helper, callback hoặc framework.
-- Thread khác tạo object, không phải thread đang đọc request.
-- File recording không bao trùm thời điểm cấp phát.
-- Chỉ có các mẫu gắn với thời điểm TLAB refill; không nhất thiết chọn đúng call site nhiều allocation nhất.
+- The event is disabled or its `stackTrace` setting is false.
+- The call path is too deep; `RecordedStackTrace.isTruncated()` is true.
+- JIT inlining, escape analysis, or optimized code makes frames differ from source.
+- The allocation occurs inside a helper, callback, or framework.
+- A different thread creates the object, not the thread reading the request.
+- The recording file does not cover the allocation time.
+- Only samples associated with TLAB refill moments are captured; this does not necessarily pick the call site with the highest allocation volume.
 
-Vì vậy stack trace là **tín hiệu phân tích**, không phải bảng thống kê exact byte attribution theo mọi method.
+Therefore, stack traces are an **analytical signal**, not an exact byte attribution table across every method.
 
-## 6. allocationSize, tlabSize và object layout
+## 6. `allocationSize`, `tlabSize`, and Object Layout
 
-### 6.1. allocationSize là kích thước object được báo trong event
+### 6.1. `allocationSize` Is the Object Size Reported in the Event
 
-Trong hai event TLAB của Java 11:
+In both Java 11 TLAB events:
 
 ```java
 long allocationBytes = event.getLong("allocationSize");
 ```
 
-Trường này biểu diễn số byte cấp phát cho **object gây sự kiện** theo JVM. Nó không phải số lần object được tạo, không phải toàn bộ heap và không phải retained size.
+This field represents the bytes allocated for **the object triggering the event** according to the JVM. It is not the number of objects created, not the entire heap, and not retained size.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] data = new byte[1024];
 System.out.println(data.length); // 1024
 ```
 
-`1024` là **số byte phần tử trong mảng**, không phải kích thước object thực tế trong heap. Array object còn có header, trường length và padding/alignment. Kích thước thực phụ thuộc JDK/JVM/architecture và compressed references; không tự gán một số header cố định cho mọi máy.
+`1024` is the **number of element bytes in the array**, not the actual object size on the heap. An array object also has a header, a length field, and padding/alignment. Actual size depends on JDK/JVM/architecture and compressed references; do not assume a fixed header byte size across all machines.
 
-### 6.2. tlabSize là kích thước buffer mới
+### 6.2. `tlabSize` Is the Size of the New Buffer
 
-Chỉ `jdk.ObjectAllocationInNewTLAB` có thêm:
+Only `jdk.ObjectAllocationInNewTLAB` also includes:
 
 ```java
 long newTlabBytes = event.getLong("tlabSize");
 ```
 
-Đây là kích thước **TLAB mới được cấp cho thread**, không phải kích thước object gây event.
+This is the size of the **new TLAB allocated to the thread**, not the size of the object triggering the event.
 
-Ví dụ **giá trị giả lập để giải thích**, không phải stdout:
+**Simulated illustrative values**, not stdout:
 
 ```text
 objectClass    = byte[]
-allocationSize = 1040 bytes      (minh họa)
-tlabSize       = 262144 bytes    (minh họa)
+allocationSize = 1040 bytes      (illustrative)
+tlabSize       = 262144 bytes    (illustrative)
 ```
 
-**Sai:** “Method tạo array trên stack này đã cấp phát đúng 262144 byte object vì `tlabSize` bằng con số đó.”
+**Wrong:** "The method creating the array on this stack allocated exactly 262,144 bytes of objects because `tlabSize` equals that number."
 
-**Đúng:** “Một event gắn với việc lấy TLAB mới; trường `tlabSize` mô tả kích thước buffer, còn `allocationSize` mô tả object kích hoạt event. Attribution byte theo site cần thêm nhiều mẫu và đối chứng.”
+**Right:** "An event is tied to acquiring a new TLAB; the `tlabSize` field describes the buffer size, while `allocationSize` describes the object that triggered the event. Byte attribution by site requires more samples and cross-checking."
 
-TLAB có thể còn phần trống chưa dùng. Nếu gán toàn bộ `tlabSize` cho call site khiến refill, bạn có thể đổ nhầm những bytes mà sau đó các method khác mới dùng.
+A TLAB may still have unused free space. If you attribute the entire `tlabSize` to the call site that triggered the refill, you may misattribute bytes that other methods later consume.
 
-### 6.3. OutsideTLAB không có tlabSize
+### 6.3. OutsideTLAB Does Not Have `tlabSize`
 
-`jdk.ObjectAllocationOutsideTLAB` có `allocationSize` nhưng **không có `tlabSize`**. Khi viết consumer tổng quát, phải kiểm tra:
+`jdk.ObjectAllocationOutsideTLAB` has `allocationSize` but **does not have `tlabSize`**. When writing a general consumer, check first:
 
 ```java
 if (event.hasField("tlabSize")) {
@@ -239,128 +239,128 @@ if (event.hasField("tlabSize")) {
 }
 ```
 
-Nếu gọi `getLong("tlabSize")` trên event không có field này, API có thể ném `IllegalArgumentException`. Đừng dùng cùng một schema cứng cho mọi JFR allocation event.
+Calling `getLong("tlabSize")` on an event lacking that field can throw `IllegalArgumentException`. Do not apply a single rigid schema to all JFR allocation events.
 
-### 6.4. Shallow size, retained size và sample weight
+### 6.4. Shallow Size, Retained Size, and Sample Weight
 
-| Loại size | Ý nghĩa |
+| Size Type | Meaning |
 | --- | --- |
-| **Shallow size** | Byte trực tiếp của bản thân object trong heap; không cộng object mà nó tham chiếu |
-| **Retained size** | Byte có thể được giải phóng theo reference/dominator model khi object không còn giữ một tập object khác |
-| **allocationSize** | Byte cấp phát của object gắn với event |
-| **tlabSize** | Kích thước TLAB mới của thread, không phải object |
-| **weight** (JDK 16+ sample) | Trọng số thống kê đại diện allocation pressure |
-| **OldObjectSample.objectSize** | Kích thước object sống lâu được lấy mẫu, không phải toàn bộ retained graph |
+| **Shallow size** | Direct bytes of the object itself on the heap; excludes objects it references |
+| **Retained size** | Bytes that would become reclaimable per the reference/dominator model if the object stopped holding another set of objects |
+| **allocationSize** | Allocated bytes of the object attached to the event |
+| **tlabSize** | Size of the thread's new TLAB, not the object |
+| **weight** (JDK 16+ sample) | Statistical weight representing allocation pressure |
+| **OldObjectSample.objectSize** | Size of the sampled long-lived object, not the entire retained graph |
 
-Ví dụ một `Order` có reference tới một `List<OrderItem>`. Cấp phát một `Order` không có nghĩa `allocationSize` của nó bằng tổng bytes của toàn bộ danh sách. Object graph có thể sống lâu hoặc ngắn độc lập với nơi object mẹ được tạo.
+For example, an `Order` holds a reference to a `List<OrderItem>`. Allocating an `Order` does not mean its `allocationSize` equals the total bytes of the entire list. The object graph may live longer or shorter independently of where the parent object was created.
 
-Java 11 **không có `Object.getSize()`**. `java.lang.instrument.Instrumentation.getObjectSize(Object)` cần Java agent và chỉ trả một **ước lượng implementation-specific của shallow size**, không tự đo retained graph.
+Java 11 **does not have `Object.getSize()`**. `java.lang.instrument.Instrumentation.getObjectSize(Object)` requires a Java agent and returns only an **implementation-specific approximation of shallow size**, without measuring the retained graph.
 
-## 7. Những nguồn sai số quan trọng
+## 7. Major Sources of Bias
 
-### 7.1. Sai số do sampling/TLAB refill
+### 7.1. Bias from Sampling / TLAB Refill
 
-`ObjectAllocationInNewTLAB` chỉ chọn những allocation gắn với TLAB mới. **Count event không bằng count object**. Trong cùng một TLAB, hàng trăm object có thể được cấp phát mà không phát thêm event.
+`ObjectAllocationInNewTLAB` only selects allocations tied to acquiring a new TLAB. **Event count does not equal object count**. Within the same TLAB, hundreds of objects can be allocated without emitting another event.
 
-Đặc biệt, **allocation kích hoạt refill có thể thuộc method khác** với các allocations đã lấp TLAB hoặc sẽ dùng TLAB sau đó. Vì vậy cộng toàn bộ `tlabSize` theo stack của event rồi gọi là “số byte chính xác do stack đó tạo” là sai.
+In particular, **the allocation triggering the refill may belong to a different method** from the allocations that filled the old TLAB or will use the new TLAB afterward. Therefore, summing `tlabSize` by the event's stack and calling it "exact bytes created by that stack" is wrong.
 
-Đối với `ObjectAllocationSample` JDK 16+, `weight` dùng cho ước lượng; cần đủ số mẫu và chấp nhận sampling variance. Một sample đơn lẻ không đại diện tuyệt đối cho một class, một request hay một method.
+For JDK 16+ `ObjectAllocationSample`, `weight` is used for estimation; sufficient sample counts and acceptance of sampling variance are required. A single sample never absolutely represents a class, request, or method.
 
-### 7.2. Sai số do JIT và runtime
+### 7.2. Bias from JIT and Runtime
 
-Một phép `new` trong source có thể bị JIT tối ưu, scalar replacement hoặc escape analysis; không phải mọi `new` đều tương ứng một object heap hiển thị trong JFR.
+A `new` expression in source code may undergo JIT optimization, scalar replacement, or escape analysis; not every `new` corresponds to a heap object visible in JFR.
 
-JIT inlining còn ảnh hưởng stack frames. Cùng source code nhưng ở hai giai đoạn warm-up khác nhau có thể cho profiler output khác biệt. GC, kích thước heap, TLAB resizing và collector cũng thay đổi số event.
+JIT inlining also alters stack frames. Identical source code at two different warm-up stages can yield different profiler outputs. GC, heap size, TLAB resizing, and collector choice also change event counts.
 
-**Không đếm keyword `new` trong source rồi coi là object count thật.**
+**Do not count `new` keywords in source code and treat that as the actual object count.**
 
-### 7.3. Sai số do recording window
+### 7.3. Bias from the Recording Window
 
-Nếu recording bắt đầu **sau khi cache được xây**, các allocation lúc khởi động không xuất hiện. Nếu chỉ ghi 1 giây trong workload có burst, kết quả dễ thiên lệch.
+If recording starts **after caches are built**, startup allocations do not appear. If you only record 1 second of a bursty workload, results are easily skewed.
 
-Để so sánh before/after, giữ cùng workload và khung thời gian, đo nhiều lượt. Trong dịch vụ, ghi rõ request rate, JDK, GC, heap, configs và thời điểm incident.
+To compare before/after, keep the same workload and time window and measure multiple runs. In services, document request rate, JDK, GC, heap, configs, and incident timing.
 
-### 7.4. Sai số do stack và dữ liệu thiếu
+### 7.4. Bias from Stacks and Missing Data
 
-- `getStackTrace() == null` vì không ghi stack.
-- Stack bị truncate hoặc không thấy caller do inlining.
-- Object class có nhiều classloaders khác nhau.
-- Event type không được bật hoặc runtime không phát event tương ứng.
-- JFR repository xóa chunk cũ do maxAge/maxSize, hoặc file dump thiếu cửa sổ quan sát.
-- Một số event bị sample/throttled hoặc có overhead giới hạn capture.
+- `getStackTrace() == null` because stacks were not recorded.
+- Stacks truncated or callers hidden by inlining.
+- Object classes loaded across multiple classloaders.
+- Event type disabled or runtime not emitting that event.
+- JFR repository drops old chunks due to `maxAge`/`maxSize`, or dump file misses the observation window.
+- Certain events sampled/throttled or capture capped due to overhead.
 
-**Sai số thống kê** khác với **nhầm định nghĩa**. Thu thêm dữ liệu không thể sửa lỗi lấy `tlabSize` làm object size.
+**Statistical error** differs from **definitional confusion**. Collecting more data cannot fix mistaking `tlabSize` for object size.
 
-### 7.5. So sánh môi trường phải có đối chứng
+### 7.5. Environment Comparisons Must Be Controlled
 
-Nếu lượng TLAB events giảm 20%, có thể do ít allocation hơn, **hoặc** TLAB lớn hơn/khác GC hoặc workload. Hãy đối chiếu với:
+If TLAB events drop by 20%, it might be due to fewer allocations, **or** larger TLABs, a different GC, or a changed workload. Cross-check against:
 
-- `jdk.ThreadAllocationStatistics` và các metrics thread allocation khi phù hợp.
-- GC frequency, pause time, heap used, throughput.
-- Allocation weighted sampling trên JDK mới nếu được hỗ trợ.
-- Benchmark/production workload được lặp lại với input và warm-up tương đương.
+- `jdk.ThreadAllocationStatistics` and per-thread allocation metrics where appropriate.
+- GC frequency, pause times, heap used, and throughput.
+- Weighted allocation sampling on newer JDKs if supported.
+- Repeatable benchmark/production workloads with equivalent input and warm-up.
 
-Không tuyên bố tiết kiệm chính xác X byte chỉ từ tỷ lệ event count giảm.
+Do not claim exact savings of X bytes solely from a drop in event count.
 
-## 8. Cách tổng hợp dữ liệu cho đúng
+## 8. How to Aggregate Data Properly
 
-### 8.1. Không cộng allocationSize của InNewTLAB để có toàn bộ bytes
+### 8.1. Do Not Sum `InNewTLAB` `allocationSize` for Total Bytes
 
-Ví dụ giả lập:
+Simulated example:
 
 ```text
-100 InNewTLAB events, mỗi allocationSize = 1 KiB
-10 OutsideTLAB events, mỗi allocationSize = 512 KiB
+100 InNewTLAB events, each allocationSize = 1 KiB
+10 OutsideTLAB events, each allocationSize = 512 KiB
 ```
 
-**Không kết luận** tổng cấp phát của ứng dụng là `100 KiB + 5 MiB`. Nhiều object nhỏ đã được cấp phát trong các TLAB nhưng không tạo event riêng.
+**Do not conclude** total application allocation is `100 KiB + 5 MiB`. Many small objects were allocated inside TLABs without emitting individual events.
 
-`sum(allocationSize)` khi đọc InNewTLAB là tổng size của **các object gây sự kiện đã được ghi**, không bao gồm toàn bộ object khác.
+`sum(allocationSize)` when reading `InNewTLAB` is the total size of **the recorded event-triggering objects**, excluding all other objects.
 
-### 8.2. Tổng tlabSize chỉ là tín hiệu áp lực TLAB
+### 8.2. Total `tlabSize` Is Only a Signal of TLAB Pressure
 
-Tổng `tlabSize` của những lần lấy TLAB mới có thể là một **chỉ báo ước lượng** về lượng buffer được cấp trong cửa sổ quan sát, nhưng không phải số byte object thực dùng tuyệt đối vì có waste, chunk/event coverage và TLAB adaptive sizing.
+Summing `tlabSize` across new TLAB acquisitions can be an **estimated indicator** of buffer capacity issued during the observation window, but it is not exact object bytes actually used because of waste, chunk/event coverage, and adaptive TLAB sizing.
 
-Đặc biệt, **không phân bổ toàn bộ tlabSize cho chính stack của object trigger** như số liệu exact về allocation site. Đây là vấn đề attribution bias.
+In particular, **do not attribute the entire `tlabSize` to the triggering object's stack** as exact per-site allocation bytes. That is an attribution bias problem.
 
-### 8.3. Weighted samples trên JDK 16+
+### 8.3. Weighted Samples on JDK 16+
 
-Nếu runtime có `jdk.ObjectAllocationSample` và đủ mẫu, thường có thể tính:
+If the runtime has `jdk.ObjectAllocationSample` and enough samples, you can often compute:
 
 ```text
-estimatedBytes(group) = sum(weight của các samples thuộc group)
+estimatedBytes(group) = sum(weight of samples in group)
 estimatedRate(group)  = estimatedBytes(group) / durationSeconds
 ```
 
-Đây là **ước lượng** theo điều kiện sampling; cần chú thích thời gian quan sát, độ phủ mẫu và sai số. **Không áp công thức `weight` này cho `allocationSize` của event TLAB Java 11**.
+This is an **estimate** under sampling conditions; annotate observation duration, sample coverage, and margin of error. **Do not apply this `weight` formula to `allocationSize` from Java 11 TLAB events.**
 
-### 8.4. Nhóm theo stack, class và thread
+### 8.4. Grouping by Stack, Class, and Thread
 
-Dữ liệu hữu ích khi nhóm theo:
+Data is useful when grouped by:
 
-- **objectClass:** loại object hay xuất hiện.
-- **top frame:** method gần điểm phát event.
-- **full stack/call path:** xác định đường nghiệp vụ tạo allocation.
-- **eventThread:** phân biệt các luồng cùng cấp phát loại object.
-- **time window:** xem allocation burst thay vì trung bình nhiều giờ.
+- **`objectClass`:** frequently appearing object types.
+- **top frame:** method closest to the event emission point.
+- **full stack/call path:** identifying the business path driving allocations.
+- **`eventThread`:** distinguishing threads allocating the same object type.
+- **time window:** viewing allocation bursts rather than multi-hour averages.
 
-Cần thận trọng: chỉ nhóm theo top frame có thể đổ mọi chi phí về helper như `Arrays.copyOf` dù caller nghiệp vụ mới là nguyên nhân. Chỉ nhóm theo class có thể trộn nhiều allocation sites.
+Be cautious: grouping solely by top frame can blame helpers like `Arrays.copyOf` even when business callers are the cause. Grouping solely by class can mix multiple allocation sites.
 
-## 9. Chương trình Java 11 độc lập: ghi JFR allocation events thật
+## 9. Standalone Java 11 Program: Recording Real JFR Allocation Events
 
-Chương trình sau **không cần dependency bên ngoài JDK**. Nó:
+The following program **requires no dependencies outside the JDK**. It:
 
-1. Xác minh `jdk.ObjectAllocationInNewTLAB` và `jdk.ObjectAllocationOutsideTLAB` có trên runtime, cùng các field cần thiết.
-2. Bật hai loại event với stack trace.
-3. Trong recording, tạo 40.000 mảng byte nhỏ (`1024` phần tử) và 128 mảng lớn (`512 * 1024` phần tử).
-4. Dùng `volatile` field `escape` để hạn chế JIT loại bỏ toàn bộ allocation như dead code.
-5. Stop/dump ra file `heap-allocations.jfr`.
-6. Đọc file tuần tự qua `RecordingFile`, kiểm tra event, size dương, tlabSize dương và stack có method `allocateSmall`/`allocateLarge`.
-7. **Không in số event như một con số bất biến** vì event count phụ thuộc JVM/GC/TLAB.
+1. Verifies `jdk.ObjectAllocationInNewTLAB` and `jdk.ObjectAllocationOutsideTLAB` exist on the runtime, along with required fields.
+2. Enables both event types with stack traces.
+3. Within the recording, creates 40,000 small byte arrays (`1024` elements) and 128 large arrays (`512 * 1024` elements).
+4. Uses a `volatile` field `escape` to limit the JIT from eliminating all allocations as dead code.
+5. Stops and dumps to `heap-allocations.jfr`.
+6. Reads the file sequentially via `RecordingFile`, verifying events, positive sizes, positive `tlabSize`, and stacks containing `allocateSmall`/`allocateLarge`.
+7. **Does not print event counts as invariant numbers** because event counts depend on JVM/GC/TLAB.
 
-Đây là demo cho **HotSpot JFR events có từ Java 11**; nếu JVM/vendor không hỗ trợ các event này, code báo lỗi cụ thể. Trên hệ thống có GC hoặc heap configuration khác, có thể cần điều chỉnh workload cho đủ mẫu.
+This is a demo for **HotSpot JFR events available since Java 11**; if a JVM/vendor does not support these events, the code reports a specific error. On systems with different GC or heap configurations, the workload may need adjustment to yield enough samples.
 
-Tạo file **`HeapAllocationProfileDemo.java`**:
+Create file **`HeapAllocationProfileDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -527,14 +527,14 @@ public class HeapAllocationProfileDemo {
 }
 ```
 
-Chạy trên JDK 11+ trong thư mục test có quyền ghi:
+Run on JDK 11+ in a writable test directory:
 
 ```bash
 javac --release 11 HeapAllocationProfileDemo.java
 java HeapAllocationProfileDemo .
 ```
 
-Dấu `.` truyền thư mục đầu ra, chương trình sẽ tạo `heap-allocations.jfr` ở đó. **Đầu ra đã kiểm chứng khi biên dịch `--release 11` và chạy với HotSpot JDK 21:**
+The `.` passes the output directory; the program will create `heap-allocations.jfr` there. **Verified output when compiled with `--release 11` and run on HotSpot JDK 21:**
 
 ```text
 JFR allocation schema = true
@@ -548,17 +548,17 @@ demo stack frame present = true
 ALL CHECKS PASSED
 ```
 
-Trong lần thử, file chứa cả event `InNewTLAB` và `OutsideTLAB`, và stack có frame từ chương trình. **Output chỉ báo true/false** thay vì đóng đinh số lượng event vào assertion của demo.
+In the test run, the file contained both `InNewTLAB` and `OutsideTLAB` events, and stacks included frames from the program. **Output reports only true/false** rather than hardcoding event counts into the demo's assertions.
 
-### 9.1. Tại sao dùng volatile escape?
+### 9.1. Why Use a `volatile` Escape?
 
-`escape` là một field `static volatile Object`. Việc gán mỗi mảng mới vào field này làm allocation có tác động quan sát được và hạn chế JIT loại bỏ hoàn toàn mảng.
+`escape` is a `static volatile Object` field. Assigning each new array to this field gives the allocation an observable effect and limits the JIT from eliminating the array completely.
 
-Đây **không phải** bằng chứng mọi mảng còn sống: những array cũ không còn được tham chiếu qua `escape` có thể bị GC thu hồi. Cũng không biến profiling thành phép đo exact bytes.
+This is **not** proof that every array stays alive: older arrays no longer referenced via `escape` can be reclaimed by GC. Nor does it turn profiling into an exact byte measurement.
 
-### 9.2. Đọc và kiểm tra file bằng jfr
+### 9.2. Reading and Inspecting the File with `jfr`
 
-Sau khi chạy:
+After running:
 
 ```bash
 jfr summary heap-allocations.jfr
@@ -566,46 +566,46 @@ jfr print --events jdk.ObjectAllocationInNewTLAB heap-allocations.jfr
 jfr print --events jdk.ObjectAllocationOutsideTLAB heap-allocations.jfr
 ```
 
-`jfr summary` cho biết event types/count; `jfr print` giúp xem fields và stack. Với file lớn, không in toàn bộ event ra terminal production; dùng JDK Mission Control hoặc chương trình tổng hợp streaming.
+`jfr summary` shows event types/counts; `jfr print` displays fields and stacks. For large files, do not print all events to a production terminal; use JDK Mission Control or a streaming aggregation program.
 
-**Ví dụ quan sát một lần chạy JDK 21:** có 157 InNewTLAB events và 129 OutsideTLAB events. Các con số này **không cố định**, cũng **không phải** count tất cả objects. Trên môi trường khác, heap/TLAB sizing và số lần GC sẽ ảnh hưởng tới số sự kiện.
+**Example observed in one JDK 21 run:** 157 `InNewTLAB` events and 129 `OutsideTLAB` events. These numbers are **not fixed**, nor are they **counts of all objects**. In other environments, heap/TLAB sizing and GC frequency will affect event counts.
 
-### 9.3. Giới hạn thực nghiệm
+### 9.3. Empirical Limitations
 
-- Chương trình kiểm thử **có event** và size/stack hợp lệ, không đo exact object bytes toàn heap.
-- Nó không xác minh mọi phép `new` đều có event.
-- Nó không đo retained heap, lifetime hay leak.
-- Nó không so sánh overhead dưới tải production.
-- Stack traces có thể khác khi JIT/GC/JDK thay đổi.
-- Nếu một provider không có những event đã nêu, chương trình dừng với thông báo thiếu event/schema thay vì hiển thị số liệu sai.
+- The program tests **event presence** and valid sizes/stacks, not exact object bytes across the heap.
+- It does not verify every `new` produces an event.
+- It does not measure retained heap, lifetime, or leaks.
+- It does not compare overhead under production load.
+- Stack traces can vary when JIT/GC/JDK change.
+- If a provider lacks the stated events, the program stops with a missing-event/schema message instead of showing misleading numbers.
 
-## 10. Phân tích hot spot theo stack, class và thread
+## 10. Analyzing Hot Spots by Stack, Class, and Thread
 
-Một số hướng nhóm dữ liệu:
+Several ways to group data:
 
-1. **Theo class** để tìm object family tạo áp lực.
-2. **Theo full stack** để thấy đường nghiệp vụ dẫn đến nơi tạo object.
-3. **Theo top frame** khi chỉ cần vị trí gần allocation, nhưng vẫn phải xem caller.
-4. **Theo thread** để phân biệt request threads, background jobs, GC helpers.
-5. **Theo thời gian** để xác định allocation bursts.
-6. **Theo cấu hình/môi trường** để kiểm chứng before/after tối ưu.
+1. **By class** to find the object family creating pressure.
+2. **By full stack** to see the business path leading to object creation.
+3. **By top frame** when only the immediate allocation site is needed, while still checking callers.
+4. **By thread** to distinguish request threads, background jobs, and GC helpers.
+5. **By time** to identify allocation bursts.
+6. **By config/environment** to verify before/after optimizations.
 
-Những helper như `Arrays.copyOf`, `StringBuilder` hoặc serializer có thể xuất hiện trong nhiều call chains. Nếu top frame của một allocation sample là thư viện, **nguyên nhân nghiệp vụ** có thể nằm ở caller cấp trên đã gọi thư viện quá thường xuyên.
+Helpers such as `Arrays.copyOf`, `StringBuilder`, or serializers can appear in many call chains. If the top frame of an allocation sample is a library method, the **business root cause** may lie in an upper caller invoking that library too frequently.
 
-**Đối với InNewTLAB, không coi ranking của `sum(tlabSize)` theo stack là exact allocation-by-site.** Nó chỉ là một cách nhìn sampling cần đối chứng. Với runtime hỗ trợ weighted sample, có thể kiểm tra tổng `weight` và độ ổn định khi lặp lại nhiều lần.
+**For `InNewTLAB`, do not treat a stack ranking of `sum(tlabSize)` as exact allocation-by-site.** It is only a sampling view requiring cross-checking. On runtimes supporting weighted samples, you can check total `weight` and stability across repeated runs.
 
-### 10.1. Quy trình so sánh before/after
+### 10.1. Before/After Comparison Workflow
 
-- Warm up JVM tương đương, giữ cùng input và request volume.
-- Giữ cùng JDK vendor/version, GC, heap size, stackdepth và JFR settings khi có thể.
-- Ghi tối thiểu vài runs để nhận diện biến động ngẫu nhiên.
-- So sánh **bytes allocated/thread**, GC behavior và application latency.
-- Đối chiếu stack/class hotspots; tránh kết luận từ một event hiếm.
-- Báo cáo xu hướng và giới hạn sai số, thay vì gán độ chính xác giả tạo.
+- Warm up the JVM equivalently, keeping input and request volume the same.
+- Keep JDK vendor/version, GC, heap size, stackdepth, and JFR settings consistent where possible.
+- Record at least several runs to recognize random variation.
+- Compare **bytes allocated/thread**, GC behavior, and application latency.
+- Cross-check stack/class hotspots; avoid concluding from a single rare event.
+- Report trends and margins of error rather than claiming false precision.
 
-## 11. Kiểm tra khả năng runtime và cấu hình an toàn
+## 11. Checking Runtime Capabilities and Safe Configuration
 
-Java 11 cho phép xem event types hiện hữu:
+Java 11 lets you inspect available event types:
 
 ```java
 for (EventType type :
@@ -616,9 +616,9 @@ for (EventType type :
 }
 ```
 
-Đây là mảnh code cần import `EventType` và `FlightRecorder`; nó in các tên event mà JVM thực có, không đảm bảo một danh sách giống nhau ở mọi JDK.
+This is a snippet requiring `EventType` and `FlightRecorder` imports; it prints event names actually present in the JVM, without guaranteeing an identical list across every JDK.
 
-Một đoạn cấu hình đơn giản:
+A simple configuration snippet:
 
 ```java
 try (Recording r = new Recording()) {
@@ -627,127 +627,127 @@ try (Recording r = new Recording()) {
     r.enable("jdk.ObjectAllocationOutsideTLAB").withStackTrace();
 
     r.start();
-    // Chạy workload cần quan sát.
+    // Run the workload to observe.
     r.stop();
     r.dump(Path.of("allocations.jfr"));
 }
 ```
 
-Đây là **mảnh code**, chưa có method main và cần import `jdk.jfr.Recording`, `java.nio.file.Path` cùng xử lý exception.
+This is a **code snippet**, lacking a `main` method and requiring `jdk.jfr.Recording`, `java.nio.file.Path`, and exception handling.
 
-**Trên production:** không bật mọi allocation event với stack traces vô thời hạn. Recording tần suất cao có thể gây overhead, file lớn hoặc chứa thông tin nhạy cảm. Ưu tiên cấu hình mặc định đã được kiểm chứng, chỉ bật profiling chi tiết trong cửa sổ ngắn khi cần, và đo tác động thực tế.
+**In production:** do not enable all allocation events with stack traces indefinitely. High-frequency recordings can cause overhead, large files, or contain sensitive information. Prefer verified default configurations, enable detailed profiling only in short windows when needed, and measure actual impact.
 
-Với `-XX:StartFlightRecording` hoặc `jcmd JFR.start`, event settings cụ thể cần đưa qua `.jfc` hoặc một công cụ cấu hình tương thích. Không tự suy ra rằng chỉ cần `settings=profile` sẽ bật đúng cả hai event TLAB trên mọi JDK; template đã thay đổi theo phiên bản.
+With `-XX:StartFlightRecording` or `jcmd JFR.start`, specific event settings must be provided via `.jfc` or a compatible configuration tool. Do not assume `settings=profile` alone enables both TLAB events identically on every JDK; templates have changed across versions.
 
-## 12. Bảo mật và vận hành file JFR
+## 12. Security and Operations for JFR Files
 
-JFR có thể chứa tên class/method, thread name, stack traces, đường dẫn, metadata JVM hoặc thông tin trong custom events. Vì vậy:
+JFR files can contain class/method names, thread names, stack traces, file paths, JVM metadata, or data in custom events. Therefore:
 
-- Lưu file `.jfr` ở thư mục hạn chế quyền đọc/ghi.
-- Không ghi credential, token hay dữ liệu cá nhân vào custom event fields.
-- Thiết lập retention và xóa/rotate file đã xuất; `setMaxAge` của repository không dọn tất cả file dump.
-- Không mở stackdepth tối đa khi chưa đo chi phí.
-- Tránh tải toàn bộ file lớn bằng `RecordingFile.readAllEvents`; dùng streaming.
-- Kiểm tra file có đủ khoảng thời gian trước/sau incident.
-- Nếu muốn điều tra leak, cân nhắc `OldObjectSample`, GC roots hoặc heap dump với quy trình có kiểm soát; thu GC root path có thể tốn tài nguyên.
-- Khi chia sẻ dữ liệu profiler, ghi kèm JDK version, settings, workload và số liệu kiểm chứng.
+- Store `.jfr` files in directories with restricted read/write permissions.
+- Never write credentials, tokens, or personal data into custom event fields.
+- Set retention policies and delete/rotate exported files; repository `setMaxAge` does not clean up all dumped files.
+- Do not set maximum stack depth without measuring cost.
+- Avoid loading entire large files with `RecordingFile.readAllEvents`; use streaming.
+- Ensure the file covers an adequate window before/after an incident.
+- When investigating leaks, consider `OldObjectSample`, GC roots, or heap dumps under controlled procedures; collecting GC root paths can be resource-intensive.
+- When sharing profiler data, include JDK version, settings, workload, and verification metrics.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Không có InNewTLAB event | Chưa enable, workload ít refill hoặc runtime khác | Kiểm tra event metadata, workload và recording lifecycle |
-| Không có OutsideTLAB event | Object không đi ngoài TLAB hoặc event chưa bật | Dùng workload phù hợp, kiểm tra JVM/GC |
-| `ObjectAllocationSample` không tồn tại trên Java 11 | Chỉ được giới thiệu từ JDK 16 | Dùng event Java 11 và ghi rõ giới hạn |
-| `getLong("tlabSize")` thất bại | OutsideTLAB không có trường này | Kiểm tra event name/`hasField` |
-| `allocationSize != array.length` | Header, alignment, object layout | Phân biệt payload size và heap allocation size |
-| `tlabSize` rất lớn so với `allocationSize` | TLAB là buffer, không phải object | Không gán toàn bộ TLAB cho stack này |
-| Event count thấp dù có nhiều `new` | Sampling theo TLAB refill, JIT | Không dùng count làm tổng số object |
-| Stack trace null | Stack bị tắt hoặc không được ghi | Bật `withStackTrace()`, kiểm tra config |
-| Không thấy business caller | Stack truncate, runtime/inlining/helper | Kiểm tra `isTruncated()` và call chain |
-| File lớn, ứng dụng chậm | Thu quá nhiều event/stack | Giới hạn cửa sổ profiling và event types |
-| Heap tăng mà allocation sample ít | Retained objects/leak không trùng allocation hot spots | Dùng heap dump/OldObjectSample |
-| Heap nhỏ nhưng allocation nhiều | Objects được GC thu hồi nhanh | Đánh giá allocation rate và GC overhead |
-| Kết quả khác giữa hai JVM | JIT, GC, TLAB sizing, settings, workload khác | Chuẩn hóa môi trường, đo nhiều lần |
-| Đọc file hết RAM | Nạp tất cả RecordedEvents vào List | Dùng `RecordingFile` theo streaming |
-| Kết luận exact allocation theo stack từ sum(tlabSize) | Attribution bias của TLAB event | Đối chiếu thống kê thread/GC và sampling khác |
+| No `InNewTLAB` events | Not enabled, workload had few refills, or different runtime | Check event metadata, workload, and recording lifecycle |
+| No `OutsideTLAB` events | Objects did not allocate outside TLAB or event not enabled | Use suitable workload, check JVM/GC |
+| `ObjectAllocationSample` absent on Java 11 | Only introduced in JDK 16 | Use Java 11 events and document the limitation |
+| `getLong("tlabSize")` fails | `OutsideTLAB` does not have this field | Check event name/`hasField` |
+| `allocationSize != array.length` | Header, alignment, object layout | Distinguish payload size from heap allocation size |
+| `tlabSize` very large compared to `allocationSize` | TLAB is a buffer, not the object | Do not attribute the entire TLAB to this stack |
+| Low event count despite many `new`s | Sampling via TLAB refills, JIT | Do not use event count as total object count |
+| Stack trace is null | Stack disabled or not recorded | Enable `withStackTrace()`, check config |
+| Business caller missing | Stack truncated, runtime/inlining/helper | Check `isTruncated()` and call chain |
+| Large file, slow application | Capturing too many events/stacks | Limit profiling window and event types |
+| Heap grows while allocation samples are few | Retained objects/leak do not match allocation hot spots | Use heap dump/`OldObjectSample` |
+| Heap small despite heavy allocations | Objects reclaimed quickly by GC | Evaluate allocation rate and GC overhead |
+| Results differ between two JVMs | Different JIT, GC, TLAB sizing, settings, workload | Standardize environment, measure multiple times |
+| Reading file exhausts RAM | Loading all `RecordedEvent`s into a `List` | Stream with `RecordingFile` |
+| Concluding exact per-stack allocation from `sum(tlabSize)` | Attribution bias of TLAB events | Cross-check thread/GC stats and other sampling |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `ObjectAllocationInNewTLAB` có một event cho mọi object Java không?  
-**Trả lời:** Không. Nó chỉ ghi các điểm cấp phát liên quan tới TLAB mới; nhiều object khác trong TLAB không sinh event riêng.
+**Question 1.** Does `ObjectAllocationInNewTLAB` emit one event for every Java object?  
+**Answer:** No. It only records allocation points associated with a new TLAB; many other objects in the TLAB generate no separate event.
 
-**Câu 2.** `allocationSize` khác `tlabSize` thế nào?  
-**Trả lời:** `allocationSize` là kích thước object gắn với event; `tlabSize` là kích thước TLAB mới, không phải object size.
+**Question 2.** How does `allocationSize` differ from `tlabSize`?  
+**Answer:** `allocationSize` is the size of the object tied to the event; `tlabSize` is the size of the new TLAB, not the object size.
 
-**Câu 3.** Vì sao `byte[1024]` có thể tốn nhiều hơn 1.024 byte trên heap?  
-**Trả lời:** Array object có header, length, alignment/padding và cấu trúc JVM phụ thuộc môi trường.
+**Question 3.** Why can `byte[1024]` take more than 1,024 bytes on the heap?  
+**Answer:** Array objects have a header, length, alignment/padding, and environment-dependent JVM layout.
 
-**Câu 4.** Có thể dùng số InNewTLAB events để đếm chính xác số objects được tạo không?  
-**Trả lời:** Không. TLAB events không ghi mọi allocation, còn JIT có thể tối ưu một số allocations.
+**Question 4.** Can you use the number of `InNewTLAB` events to count the exact number of objects created?  
+**Answer:** No. TLAB events do not record every allocation, and the JIT can optimize away some allocations.
 
-**Câu 5.** `getStackTrace() == null` có chứng minh object không có call site không?  
-**Trả lời:** Không. Stack có thể chưa được ghi hoặc bị vô hiệu hóa.
+**Question 5.** Does `getStackTrace() == null` prove an object has no call site?  
+**Answer:** No. The stack may not have been recorded or may have been disabled.
 
-**Câu 6.** Vì sao stack của event gây TLAB refill không phải stack của mọi byte trong TLAB đó?  
-**Trả lời:** TLAB được nhiều lần cấp phát sau đó sử dụng, có thể từ những method khác.
+**Question 6.** Why is the stack of the event triggering a TLAB refill not the stack of every byte in that TLAB?  
+**Answer:** The TLAB is used by many subsequent allocations, potentially from different methods.
 
-**Câu 7.** `jdk.ObjectAllocationSample` có trên Java 11 không?  
-**Trả lời:** Không; event được thêm từ JDK 16.
+**Question 7.** Is `jdk.ObjectAllocationSample` present in Java 11?  
+**Answer:** No; that event was added in JDK 16.
 
-**Câu 8.** `weight` của ObjectAllocationSample có phải object size chính xác không?  
-**Trả lời:** Không, đó là trọng số thống kê dùng cho ước lượng allocation pressure.
+**Question 8.** Is `weight` of `ObjectAllocationSample` an exact object size?  
+**Answer:** No, it is a statistical weight used to estimate allocation pressure.
 
-**Câu 9.** Allocation rate cao có nhất thiết là memory leak không?  
-**Trả lời:** Không. Objects tạm có thể được GC thu hồi nhanh; leak liên quan object sống không cần thiết và retained references.
+**Question 9.** Is a high allocation rate necessarily a memory leak?  
+**Answer:** No. Temporary objects can be reclaimed quickly by GC; a leak involves unneeded live objects and retained references.
 
-**Câu 10.** Khi nào dùng `OldObjectSample` và heap dump?  
-**Trả lời:** Khi cần xác định object sống lâu, reference chains và retained heap, không chỉ nơi object được cấp phát.
+**Question 10.** When should you use `OldObjectSample` and heap dumps?  
+**Answer:** When you need to identify long-lived objects, reference chains, and retained heap, not just where objects are allocated.
 
-**Câu 11.** Muốn phân tích stack của file JFR bằng Java 11, dùng API nào?  
-**Trả lời:** `RecordingFile`, `RecordedEvent.getStackTrace()`, `RecordedStackTrace.getFrames()` và `isTruncated()`.
+**Question 11.** Which API do you use to analyze stacks in a JFR file in Java 11?  
+**Answer:** `RecordingFile`, `RecordedEvent.getStackTrace()`, `RecordedStackTrace.getFrames()`, and `isTruncated()`.
 
-**Câu 12.** Cách báo cáo hiệu quả tối ưu allocation đáng tin là gì?  
-**Trả lời:** Giữ workload và JDK settings gần tương đương, đo nhiều lần, tổng hợp stack/class, đối chiếu bytes allocated/thread, GC và latency; công bố giới hạn sai số.
+**Question 12.** What is a trustworthy way to report allocation optimization effectiveness?  
+**Answer:** Keep workload and JDK settings closely equivalent, measure multiple runs, aggregate by stack/class, cross-check allocated bytes/thread, GC, and latency, and disclose error bounds.
 
-## 15. Tổng kết
+## 15. Summary
 
 ```text
-Java 11 heap allocation profiling qua JFR
+Java 11 heap allocation profiling via JFR
   |
   +-- jdk.ObjectAllocationInNewTLAB
-  |     allocationSize = size object kích hoạt event
-  |     tlabSize = size TLAB mới, KHÔNG phải object
-  |     stackTrace = stack gắn với event refill
+  |     allocationSize = size of object triggering event
+  |     tlabSize = size of new TLAB, NOT the object
+  |     stackTrace = stack attached to refill event
   |
   +-- jdk.ObjectAllocationOutsideTLAB
-  |     allocationSize = size object ngoài TLAB
-  |     KHÔNG có tlabSize
+  |     allocationSize = size of object outside TLAB
+  |     NO tlabSize
   |
-  +-- JDK 16+ (nếu runtime hỗ trợ)
+  +-- JDK 16+ (if runtime supports it)
   |     jdk.ObjectAllocationSample
-  |     weight = trọng số thống kê, KHÔNG là object size
+  |     weight = statistical weight, NOT object size
   |
-  +-- Phân tích
+  +-- Analysis
         class + stack + thread + time
-        đối chiếu GC, heap metrics, workload
-        leak/retained graph cần công cụ riêng
+        cross-check GC, heap metrics, workload
+        leak/retained graph needs separate tools
 ```
 
-**Ghi nhớ:** Stack cấp phát chỉ chỉ ra những điểm JVM **thực sự ghi sự kiện**; `allocationSize` không bằng payload array length, `tlabSize` không bằng object size, và event count không bằng object count. Muốn kết luận có trách nhiệm, phải đặt các con số trong **ngữ cảnh sampling, JIT, TLAB và recording window**.
+**Remember:** Allocation stacks only show points where the JVM **actually recorded events**; `allocationSize` does not equal array payload length, `tlabSize` does not equal object size, and event count does not equal object count. To draw responsible conclusions, place numbers in the **context of sampling, JIT, TLABs, and the recording window**.
 
-Tất cả API Java 11 chính của bài vẫn còn hữu ích hiện nay; khi sử dụng JDK mới, kiểm tra event set thực tế và lựa chọn cơ chế allocation sampling phù hợp.
+All primary Java 11 APIs in this lesson remain useful today; when using newer JDKs, inspect the actual event set and choose the appropriate allocation sampling mechanism.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Oracle Java 11 — Troubleshoot Memory Leaks, TLAB allocations và OldObjectSample](https://docs.oracle.com/en/java/javase/11/troubleshoot/troubleshooting-memory-leaks.html)
+- [Oracle Java 11 — Troubleshoot Memory Leaks, TLAB allocations and OldObjectSample](https://docs.oracle.com/en/java/javase/11/troubleshoot/troubleshooting-memory-leaks.html)
 - [Oracle Java 11 — JFR Recording API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html)
 - [Oracle Java 11 — FlightRecorder API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html)
 - [Oracle Java 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html)
 - [Oracle Java 11 — RecordedObject.getLong/getClass/hasField](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html)
 - [Oracle Java 11 — RecordedStackTrace.getFrames/isTruncated](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedStackTrace.html)
 - [Oracle Java 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
-- [Oracle JDK 16 release notes — ObjectAllocationSample ra mắt](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)
+- [Oracle JDK 16 release notes — ObjectAllocationSample introduced](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)
 - [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328)
-- [OpenJDK JFR metadata — kiểm tra đúng event/field trên runtime](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
-- [Dev.java — Configure Flight Recorder và stackdepth](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/)
+- [OpenJDK JFR metadata — verify exact events/fields on runtime](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
+- [Dev.java — Configure Flight Recorder and stackdepth](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/)

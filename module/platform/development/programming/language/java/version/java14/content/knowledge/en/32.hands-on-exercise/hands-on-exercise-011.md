@@ -1,63 +1,63 @@
-# Kiểm chứng API thư viện mới bằng dữ liệu lỗi và dữ liệu biên
+# Verifying New Library APIs with Invalid and Boundary Inputs
 
-> **Phạm vi bài học:** Java 14 → **Thực hành tổng hợp** → **Kiểm chứng API thư viện mới bằng dữ liệu lỗi và dữ liệu biên**. Trong Java 14, **JFR Event Streaming (JEP 349)** và **Non-Volatile Mapped Byte Buffers (JEP 352)** đem đến các API có giá trị kiểm thử cao. Bài dùng **Java 17+** để chạy các ví dụ vì đó là baseline ổn định: record được giới thiệu ở Java 14 dưới dạng preview nhưng **chính thức từ Java 16**. Các API minh họa vẫn được tài liệu JDK hiện đại hỗ trợ, không dùng preview/legacy.
+> **Lesson scope:** Java 14 → **Hands-On Practice** → **Verifying New Library APIs with Invalid and Boundary Inputs**. In Java 14, **JFR Event Streaming (JEP 349)** and **Non-Volatile Mapped Byte Buffers (JEP 352)** introduced APIs highly worthwhile to test thoroughly. This lesson uses **Java 17+** to run examples as a stable baseline: records were previewed in Java 14 and **standardized in Java 16**. The demonstrated APIs remain supported in modern JDK docs, with no preview or legacy flags.
 
-## 1. Điều cần chứng minh khi kiểm thử API
+## 1. What Must Be Proven When Testing an API
 
-Việc gọi một API với dữ liệu hợp lệ và thấy chương trình không lỗi chỉ kiểm tra **happy path**. Một bộ test có chất lượng phải xác nhận cả:
+Calling an API with valid inputs and seeing no errors tests only the **happy path**. A rigorous test suite must also verify:
 
-- **Dữ liệu bình thường:** tạo record, đọc/ghi mapped buffer, ghi JFR event.
-- **Dữ liệu lỗi:** `null`, chuỗi rỗng/whitespace, số âm, length quá lớn, quyền đọc/ghi không đủ.
-- **Dữ liệu biên:** giá trị nhỏ nhất/lớn nhất còn hợp lệ, ngay bên ngoài cận, empty buffer, index cuối.
-- **Trạng thái:** start stream một lần thì hợp lệ; start lần nữa bị từ chối.
-- **Năng lực hệ thống:** một mode mapping có thể hoàn toàn hợp lệ về cú pháp nhưng OS/filesystem không hỗ trợ.
-- **Bất đồng bộ:** sự kiện JFR có thể được flush sau một khoảng trễ, không nhất thiết tới callback ngay lập tức.
-- **Cleanup:** các file/channel/recording phải được đóng và xóa có kiểm soát.
+- **Valid data:** creating records, reading/writing mapped buffers, recording JFR events.
+- **Invalid data:** `null`, empty/whitespace strings, negative numbers, excessive lengths, insufficient read/write permissions.
+- **Boundary data:** minimum/maximum valid values, just outside bounds, empty buffers, final valid indices.
+- **State:** starting a stream once succeeds; starting it again is rejected.
+- **System capability:** a mapping mode may be syntactically valid yet unsupported by the OS or filesystem.
+- **Asynchrony:** JFR events may flush after a delay rather than reaching callbacks instantaneously.
+- **Cleanup:** files, channels, and recordings must be closed and removed cleanly.
 
-Từng test cần có **oracle**: bạn biết trước điều gì là đúng, sai hoặc **không thể sử dụng trên môi trường này**, rồi mới chạy code. Kết quả “có một exception bất kỳ” không đủ để gọi negative test là PASS.
+Every test needs an **oracle**: you know beforehand what is valid, invalid, or **unavailable in the current environment**, before running the code. Seeing "some exception occurred" is not enough to call a negative test PASS.
 
-### Những API dùng trong bài
+### APIs used in this lesson
 
-| API | Mốc xuất hiện | Chức năng | Rủi ro cần test |
+| API | Milestone | Purpose | Risks to test |
 | --- | --- | --- | --- |
-| `jdk.jfr.consumer.RecordingStream` | JDK 14, JEP 349 | Tiêu thụ JFR events từ JVM đang chạy | Giá trị cấu hình âm, start lặp, async |
-| `jdk.nio.mapmode.ExtendedMapMode` | JDK 14, JEP 352 | `READ_WRITE_SYNC` cho non-volatile mapped file | Platform/FS-DAX không hỗ trợ |
-| `FileChannel.map`, `MappedByteBuffer` | API NIO có từ trước, hiện hành | Ánh xạ file, truy cập byte vùng nhớ | Offset/length, buffer bounds, read-only |
-| `record` | Preview Java 14; **final Java 16** | Mô hình dữ liệu request bất biến nông | Null, blank, cận số, normalized equality |
-| `jdk.jfr.Recording`, `RecordingFile` | API JFR hiện hành | Ghi và đọc file JFR | Event payload/type, không nhầm với callback |
+| `jdk.jfr.consumer.RecordingStream` | JDK 14, JEP 349 | Consume JFR events from the running JVM | Negative config values, repeated start, async |
+| `jdk.nio.mapmode.ExtendedMapMode` | JDK 14, JEP 352 | `READ_WRITE_SYNC` for non-volatile mapped files | Unsupported platform/FS-DAX |
+| `FileChannel.map`, `MappedByteBuffer` | Pre-existing NIO API, current | Map files and access memory byte regions | Offset/length, buffer bounds, read-only |
+| `record` | Preview Java 14; **final Java 16** | Shallowly immutable request data model | Null, blank, numeric bounds, normalized equality |
+| `jdk.jfr.Recording`, `RecordingFile` | Current JFR API | Record and read JFR files | Event payload/type; do not confuse with callbacks |
 
-Đây là bài **kiểm chứng thư viện trong ứng dụng Java hiện đại**, không phải tuyên bố mọi API kể trên được tạo ra đúng năm Java 14.
+This is an exercise in **verifying libraries in modern Java applications**, not a claim that every API above originated strictly in Java 14.
 
-## 2. Phân lớp dữ liệu thử nghiệm
+## 2. Partitioning Test Data Classes
 
-Giả sử API của ứng dụng nhận `Request(String code,int size)`. Quy định:
+Suppose an application API accepts `Request(String code, int size)`. Rules:
 
-- `code` phải khác `null` và còn ít nhất một ký tự sau `strip()`.
-- `size` nằm trong đoạn đóng **[1,4096]**.
-- Nếu hợp lệ, constructor lưu code sau khi đã loại whitespace ở đầu/cuối.
+- `code` must be non-`null` and have at least one character after `strip()`.
+- `size` lies in the closed interval **[1, 4096]**.
+- When valid, the constructor stores `code` with leading/trailing whitespace stripped.
 
-| Input | Lớp dữ liệu | Kết quả kỳ vọng |
+| Input | Equivalence class | Expected outcome |
 | --- | --- | --- |
-| `("ABC",20)` | Hợp lệ thông thường | Tạo được record |
-| `(" A ",1)` | Biên dưới và normalization | `code="A", size=1` |
-| `("A",4096)` | Biên trên hợp lệ | Tạo được record |
-| `("A",0)` | Vừa ngoài cận dưới | `IllegalArgumentException` |
-| `("A",-1)` | Số âm | `IllegalArgumentException` |
-| `("A",4097)` | Vừa ngoài cận trên | `IllegalArgumentException` |
-| `("A",Integer.MAX_VALUE)` | Số cực lớn | `IllegalArgumentException` theo miền nghiệp vụ |
+| `("ABC",20)` | Normal valid input | Record created |
+| `(" A ",1)` | Lower bound and normalization | `code="A", size=1` |
+| `("A",4096)` | Valid upper bound | Record created |
+| `("A",0)` | Just below lower bound | `IllegalArgumentException` |
+| `("A",-1)` | Negative number | `IllegalArgumentException` |
+| `("A",4097)` | Just above upper bound | `IllegalArgumentException` |
+| `("A",Integer.MAX_VALUE)` | Extreme large value | `IllegalArgumentException` per domain rules |
 | `(null,1)` | Null reference | `NullPointerException` |
 | `("",1)` | Empty string | `IllegalArgumentException` |
 | `(" \t ",1)` | Whitespace-only | `IllegalArgumentException` |
 
-Các giá trị **cận - 1, cận, cận + 1** đặc biệt hữu ích để phát hiện lỗi off-by-one. Nhưng không nên chỉ thử các biên: thêm một số giá trị giữa miền, dữ liệu Unicode và nhiều kết hợp thuộc tính khi cần.
+Values **bound - 1, bound, bound + 1** are especially effective at catching off-by-one bugs. Still, do not test boundaries alone: include mid-range values, Unicode inputs, and multi-attribute combinations as needed.
 
-### Đừng dạy “số 0 luôn sai”
+### Never teach "zero is always invalid"
 
-Với `Request`, size0 sai do quy tắc của **ứng dụng**. Nhưng `FileChannel.map(...,0)` có thể hợp lệ và tạo buffer 0 bytes; `RecordingStream.setMaxSize(0)` có nghĩa **không giới hạn kích thước lưu trữ**. Một test chỉ được phép phán đoán dựa vào **hợp đồng của phương thức đang gọi**.
+For `Request`, size `0` is invalid due to **application rules**. Yet `FileChannel.map(..., 0)` can be valid and produce a 0-byte buffer; `RecordingStream.setMaxSize(0)` means **unlimited storage size**. A test may judge validity only against **the contract of the specific method called**.
 
-## 3. Negative tests phải nhận diện đúng loại lỗi
+## 3. Negative Tests Must Identify the Exact Error Type
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~java
 try {
@@ -67,84 +67,84 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa không độc lập**. Nó có thể báo PASS khi phát sinh một exception **không liên quan**, và không báo fail nếu lệnh bất ngờ chạy thành công.
+This is an **non-standalone illustrative snippet**. It can print PASS if an **unrelated** exception is thrown, and fails to report failure if the call unexpectedly succeeds.
 
-Test tốt phải:
+A sound test must:
 
-1. Thực thi một hành động được dự đoán là sẽ bị từ chối.
-2. Nếu **không có exception**, ném `AssertionError`.
-3. Nếu có exception **khác loại**, cũng fail và ghi nhận actual class.
-4. Chỉ chấp nhận đúng exception class (hoặc subtype được hợp đồng cho phép).
-5. Không assert nguyên văn message trừ khi message chính là API contract đã công bố.
+1. Execute an action predicted to be rejected.
+2. If **no exception** is thrown, throw `AssertionError`.
+3. If an exception of a **different type** is thrown, fail and report the actual class.
+4. Accept only the expected exception class (or contract-allowed subtype).
+5. Avoid asserting exact message wording unless the message itself is part of the published API contract.
 
-Bài dùng helper `expect(...)` để thực hiện việc này. Mọi kiểm tra invariant khác dùng `require(...)` ném `AssertionError`, **không phụ thuộc JVM flag `-ea`**. Java `assert` thường bị tắt mặc định khi không bật `java -ea`.
+This lesson uses `expect(...)` to enforce this. All other invariant checks use `require(...)`, throwing `AssertionError` **without depending on the `-ea` JVM flag**. Java `assert` is disabled by default unless `java -ea` is passed.
 
-## 4. Hiểu đúng ranh giới trước khi viết code
+## 4. Understanding Exact Boundaries Before Coding
 
-### 4.1. Record: validation do constructor thực thi
+### 4.1. Records: validation enforced by constructors
 
-Một `record Request(String code,int size)` không tự kiểm tra null/size. Phần compact canonical constructor viết:
+`record Request(String code, int size)` does not validate null/size automatically. Its compact canonical constructor writes:
 
-- `Objects.requireNonNull(code)` kiểm tra null.
-- `strip()` loại khoảng trắng được Java phân loại là whitespace ở hai đầu.
-- `code.isEmpty()` từ chối chuỗi sau normalize rỗng.
-- `size<1 || size>4096` từ chối số ngoài miền.
+- `Objects.requireNonNull(code)` checks for null.
+- `strip()` removes leading and trailing characters classified by Java as whitespace.
+- `code.isEmpty()` rejects strings that become empty after normalization.
+- `size < 1 || size > 4096` rejects out-of-range sizes.
 
-Bởi record giữ component fields sau normalization, `new Request(" X ",1)` và `new Request("X",1)` có equality và hash tương ứng. Đó là tác dụng của **constructor**, không phải tự động do mọi record.
+Because the record stores normalized component fields, `new Request(" X ", 1)` and `new Request("X", 1)` share equal equality and hash codes. That comes from the **constructor**, not automatically from every record.
 
-### 4.2. FileChannel mapping: size hợp lệ và byte width
+### 4.2. `FileChannel` mapping: valid sizes and byte widths
 
-Theo Javadoc hiện hành của `FileChannel.map(MapMode,long,long)`:
+Per current `FileChannel.map(MapMode, long, long)` Javadoc:
 
-- `position` không được âm.
-- `size` không được âm và không quá `Integer.MAX_VALUE` với overload trả `MappedByteBuffer`.
-- `READ_ONLY` cần channel đọc được; `READ_WRITE` cần **đọc và ghi**.
-- Buffer từ `READ_ONLY` không thể ghi.
-- `size=0` có thể tạo mapped buffer capacity 0.
-- Behavior khi map ra ngoài nội dung file **không được quy định portable**; tránh dùng làm oracle.
+- `position` must be non-negative.
+- `size` must be non-negative and at most `Integer.MAX_VALUE` for the overload returning `MappedByteBuffer`.
+- `READ_ONLY` requires a readable channel; `READ_WRITE` requires **readable and writable**.
+- Buffers from `READ_ONLY` cannot be written to.
+- `size = 0` can return a mapped buffer with capacity 0.
+- Behavior when mapping past EOF is **not specified portably**; avoid using it as a test oracle.
 
-Với một file **16 bytes**, `getInt(index)` đọc **4 bytes**. Index cuối hợp lệ là **12** vì cần các bytes 12,13,14,15. `getInt(13)` truy cập ra ngoài `limit=16` nên phải ném `IndexOutOfBoundsException`. Đây là test off-by-one có tính quyết định.
+On a **16-byte** file, `getInt(index)` reads **4 bytes**. The last valid index is **12** because bytes 12, 13, 14, and 15 are needed. `getInt(13)` reaches past `limit = 16` and must throw `IndexOutOfBoundsException`. This is a decisive off-by-one test.
 
-| Test | Kết quả |
+| Test | Outcome |
 | --- | --- |
-| `putInt(0,123)`, `putInt(12,456)` và đọc lại | PASS |
+| `putInt(0,123)`, `putInt(12,456)` and read back | PASS |
 | `map(...,-1,4)` | `IllegalArgumentException` |
 | `map(...,0,-1)` | `IllegalArgumentException` |
 | `map(...,0,(long)Integer.MAX_VALUE+1)` | `IllegalArgumentException` |
-| `getInt(13)` trên buffer limit16 | `IndexOutOfBoundsException` |
+| `getInt(13)` on a buffer with limit 16 | `IndexOutOfBoundsException` |
 | `map(READ_ONLY,16,0)` | `capacity=0` |
-| `put(0,byte)` trên read-only buffer | `ReadOnlyBufferException` |
-| Map `READ_WRITE` với channel chỉ `READ` | `NonWritableChannelException` |
+| `put(0,byte)` on read-only buffer | `ReadOnlyBufferException` |
+| Map `READ_WRITE` on `READ`-only channel | `NonWritableChannelException` |
 
-Chú ý hai lớp quyền: **channel không cho ghi** khác với **buffer read-only**. Dù cùng bị từ chối, hai trường hợp có hai exception classes khác nhau.
+Notice the two permission layers: a **non-writable channel** differs from a **read-only buffer**. Though both fail, they throw distinct exception classes.
 
-### 4.3. JFR RecordingStream: settings và lifecycle
+### 4.3. JFR `RecordingStream`: settings and lifecycle
 
-`RecordingStream` (JDK 14+) có:
+`RecordingStream` (JDK 14+) provides:
 
-- `setMaxAge(Duration)`: **Duration âm** không hợp lệ → `IllegalArgumentException`.
-- `setMaxSize(long)`: số âm không hợp lệ → `IllegalArgumentException`; `0` là unlimited.
-- `startAsync()`: khởi chạy bất đồng bộ; **gọi start lần hai** khi đang chạy → `IllegalStateException`.
-- `onEvent(name,callback)`: nhận events qua callback khi dữ liệu được xử lý.
-- `close()`/try-with-resources: đóng stream khi xong.
+- `setMaxAge(Duration)`: **negative `Duration`** is invalid → `IllegalArgumentException`.
+- `setMaxSize(long)`: negative values are invalid → `IllegalArgumentException`; `0` means unlimited.
+- `startAsync()`: starts asynchronously; **calling start a second time** while running → `IllegalStateException`.
+- `onEvent(name, callback)`: receives events when data is processed.
+- `close()`/try-with-resources: closes the stream when done.
 
-Không nên assert rằng callback chắc chắn đã chạy sau một `Thread.sleep(250)`: JFR events có batching/flush. Chương trình chính chỉ test **lifecycle** của stream; phần kiểm tra payload được thực hiện bằng `Recording`/`RecordingFile` riêng.
+Do not assert that a callback has definitely executed after `Thread.sleep(250)`: JFR events use batching and flushing. The main program tests stream **lifecycle**; payload verification is performed separately using `Recording`/`RecordingFile`.
 
-### 4.4. NVM: capability và lỗi dữ liệu không phải một
+### 4.4. NVM: capability limits vs. bad-data errors
 
-`ExtendedMapMode.READ_WRITE_SYNC` có trên API từ JDK 14 và yêu cầu môi trường hỗ trợ. Trên Linux, cơ chế SYNC map liên quan `MAP_SYNC`/`MAP_SHARED_VALIDATE`, DAX-capable backing storage, filesystem và file thực tế.
+`ExtendedMapMode.READ_WRITE_SYNC` exists in the API since JDK 14 and requires environment support. On Linux, SYNC mapping involves `MAP_SYNC`/`MAP_SHARED_VALIDATE`, DAX-capable backing storage, and a supporting filesystem and file.
 
-- `IllegalArgumentException` ở offset âm là **negative input test PASS**.
-- `UnsupportedOperationException` khi dùng `READ_WRITE_SYNC` có thể nghĩa là **mode không được implementation hỗ trợ**.
-- `IOException` có thể cho thấy filesystem/OS/device/I/O không thể đáp ứng, cần xem cause.
-- SYNC map thành công tại một file chỉ cho thấy **path đó hỗ trợ**, không chứng minh mọi file hoặc crash recovery.
-- Một ổ NVMe SSD thông thường không tự động có đặc tính **byte-addressable persistent memory**.
+- `IllegalArgumentException` on a negative offset is a **PASS negative input test**.
+- `UnsupportedOperationException` with `READ_WRITE_SYNC` typically means the **mode is unsupported by the implementation**.
+- `IOException` indicates filesystem/OS/device/I/O inability to fulfill the request; inspect the cause.
+- A successful SYNC map on one file proves only **that path supports it**, not all files or crash recovery.
+- An ordinary NVMe SSD does not automatically provide **byte-addressable persistent memory**.
 
-Khi `READ_WRITE_SYNC` không hỗ trợ, không được âm thầm dùng `MapMode.READ_WRITE` rồi gọi đó là “NVM-SYNC PASS”. Nếu nghiệp vụ cho phép fallback, phải báo rõ semantics khác và kiểm thử lại theo hợp đồng mới.
+When `READ_WRITE_SYNC` is unsupported, never silently fall back to `MapMode.READ_WRITE` and report "NVM-SYNC PASS". If business logic allows fallback, explicitly document the changed durability semantics and re-test against that contract.
 
-## 5. Chương trình Java 17+ chạy độc lập
+## 5. Standalone Runnable Java 17+ Program
 
-Bộ test tích hợp record validation, NIO boundary/permission, JFR settings/lifecycle và custom event payload. Dữ liệu thử nghiệm chỉ nằm ở **file tạm** của chính chương trình.
+This test suite integrates record validation, NIO boundary/permission checks, JFR settings/lifecycle, and custom event payloads. Test data resides strictly in **temporary files** created by the program itself.
 
 **File: `ApiBoundaryChecks.java`**
 
@@ -328,16 +328,16 @@ public class ApiBoundaryChecks {
 }
 ~~~
 
-### 5.1. Cách chạy
+### 5.1. How to run
 
 ~~~bash
 javac --release 17 --add-modules jdk.nio.mapmode -encoding UTF-8 ApiBoundaryChecks.java
 java --add-modules jdk.nio.mapmode ApiBoundaryChecks
 ~~~
 
-`--add-modules jdk.nio.mapmode` cần thiết với ví dụ classpath sử dụng `ExtendedMapMode` thuộc module **JDK-specific**. Khi sử dụng custom runtime image, xác nhận các modules `jdk.jfr` và `jdk.nio.mapmode` có thực sự được đóng gói. Không cần `--enable-preview`.
+`--add-modules jdk.nio.mapmode` is needed for classpath execution using `ExtendedMapMode` from the **JDK-specific** module. When building a custom runtime image, confirm both `jdk.jfr` and `jdk.nio.mapmode` are included. `--enable-preview` is not required.
 
-### 5.2. Stdout đã kiểm tra trên Windows/JDK 24
+### 5.2. Verified stdout on Windows/JDK 24
 
 ~~~text
 recordBoundaries=PASS
@@ -363,183 +363,183 @@ jfrRecordingData=PASS
 ALL_CHECKS_PASSED
 ~~~
 
-Trong lần chạy thực tế: **compile exit 0, run exit 0** và toàn bộ assertions PASS. Dòng `nvmSyncMap` **phụ thuộc thiết bị/OS/file**: trên môi trường khác có thể là `SUPPORTED`, `UNAVAILABLE:IOException` hoặc một diagnostic khác. Đừng assert nguyên văn toàn bộ stdout như một hợp đồng portable. Một số OS không cho xóa file đang mapped ngay, nên stderr có thể ghi `tempFileDeferredCleanup`; chương trình có `deleteOnExit()` để dọn sau khi process kết thúc.
+In actual execution: **compile exit 0, run exit 0**, and all assertions passed. The `nvmSyncMap` line is **device/OS/filesystem-dependent**: elsewhere it may read `SUPPORTED`, `UNAVAILABLE:IOException`, or another diagnostic. Do not assert the entire stdout verbatim as a portable contract. Some OSes disallow deleting still-mapped files immediately, so stderr may print `tempFileDeferredCleanup`; the program registers `deleteOnExit()` to clean up on process exit.
 
-## 6. Giải thích kết quả: bốn nhóm cần tách
+## 6. Explaining the Results: Four Distinct Groups
 
-### 6.1. Record và kiểu ngoại lệ
+### 6.1. Records and exception types
 
-- `recordBoundaries=PASS`: cận dưới 1 và cận trên 4096 hợp lệ, normalization tạo record tương đương.
-- `nullCode=NullPointerException`: `Objects.requireNonNull` xử lý thiếu reference.
-- `blankCode=IllegalArgumentException`: chuỗi không null nhưng trở thành rỗng sau `strip`.
-- `zeroSize`, `negativeSize`, `aboveMax`: đều từ điều kiện `size<1 || size>4096`.
+- `recordBoundaries=PASS`: lower bound 1 and upper bound 4096 succeed, normalization yields equal records.
+- `nullCode=NullPointerException`: `Objects.requireNonNull` catches missing reference.
+- `blankCode=IllegalArgumentException`: non-null string becomes empty after `strip`.
+- `zeroSize`, `negativeSize`, `aboveMax`: all trigger `size < 1 || size > 4096`.
 
-Việc có `record` không tự làm validation; các điều kiện thật trong compact constructor quyết định hành vi. Với dữ liệu Unicode, cần hiểu `String.strip()` chỉ dùng Unicode whitespace theo định nghĩa Java, không đồng nghĩa xóa mọi ký tự vô hình.
+Using `record` does not automate validation; explicit rules in the compact constructor govern behavior. With Unicode inputs, note that `String.strip()` uses Java's definition of whitespace and does not remove every invisible control character.
 
-### 6.2. Mapped file: đủ bytes và đủ quyền
+### 6.2. Mapped files: enough bytes and enough permissions
 
-- `mappedEdges=PASS`: test đọc/ghi bốn bytes đầu/cuối.
-- `pastLastInt` ném `IndexOutOfBoundsException` ở index 13 dù index ấy nhỏ hơn limit16; vì `getInt` đọc đến byte 16.
-- `negativeMapOffset`, `negativeMapLength` và `tooLargeMap` bị từ chối theo preconditions.
-- `emptyMapCapacity=0` cho thấy zero-length khác lỗi âm.
-- `modifyReadOnly` kiểm tra tính read-only của **buffer**.
-- `mapWriteOnReadOnly` kiểm tra quyền ghi của **channel**.
+- `mappedEdges=PASS`: tests reading and writing the first and last 4 bytes.
+- `pastLastInt` throws `IndexOutOfBoundsException` at index 13 even though 13 < limit 16, because `getInt` reads through byte 16.
+- `negativeMapOffset`, `negativeMapLength`, and `tooLargeMap` are rejected by preconditions.
+- `emptyMapCapacity=0` shows zero-length mappings differ from negative errors.
+- `modifyReadOnly` checks the **buffer's** read-only protection.
+- `mapWriteOnReadOnly` checks the **channel's** write permission.
 
-`MappedByteBuffer.force(12,4)` flush vùng đã thay đổi theo semantics mapping, không phải transaction atomic. Không thử truncate vùng đang mapped rồi gán một exception cố định cho mọi OS vì Javadoc mô tả nhiều hành vi dependent/unspecified.
+`MappedByteBuffer.force(12, 4)` flushes modifications per mapping semantics, not as an atomic transaction. Avoid truncating mapped regions and asserting a fixed OS-specific exception, as Javadoc notes platform-dependent/unspecified behavior.
 
-### 6.3. JFR: kết quả cấu hình khác callback delivery
+### 6.3. JFR: configuration validation vs. callback delivery
 
-`negativeMaxAge` và `negativeMaxSize` là các negative tests ổn định theo Javadoc. `startTwice` xác nhận lifecycle.
+`negativeMaxAge` and `negativeMaxSize` are stable negative tests per Javadoc. `startTwice` verifies lifecycle state.
 
-Nhưng `RecordingStream` là API streaming bất đồng bộ; **không** assert callback nhận đúng một event sau `Thread.sleep(250)`. Một JVM có thể flush event chậm hơn mà vẫn đúng. Test event payload bằng `Recording` + `RecordingFile` xác nhận một event có tên `lab.ValidationEvent` chứa field `size=4096`.
+However, `RecordingStream` is asynchronous; **do not** assert that a callback received an event right after `Thread.sleep(250)`. A JVM may flush slower while remaining compliant. Payload verification uses `Recording` + `RecordingFile` to confirm a `lab.ValidationEvent` with `size=4096`.
 
-Đừng kết luận “callback streaming đã chạy” chỉ từ `jfrRecordingData=PASS`: hai bài kiểm thử **khác nhau**. Muốn test callback thực, sử dụng `CountDownLatch`, timeout, ghi lỗi trong callback và đóng stream đúng vòng đời.
+Never conclude "the streaming callback ran" just from `jfrRecordingData=PASS`: those are **two separate tests**. To test live callbacks reliably, use `CountDownLatch`, a timeout, callback error capture, and proper stream closing.
 
-### 6.4. NVM: không khả dụng không đồng nghĩa dữ liệu sai
+### 6.4. NVM: unavailability does not mean invalid data
 
-Kết quả `nvmSyncMap=UNAVAILABLE:UnsupportedOperationException` xác nhận trên đường file của lần test **không hỗ trợ** mode `READ_WRITE_SYNC`. Code vẫn kiểm chứng đúng khả năng và không báo sai rằng NVM đã hoạt động.
+`nvmSyncMap=UNAVAILABLE:UnsupportedOperationException` confirms that the test file's path **does not support** `READ_WRITE_SYNC`. The code accurately reports the capability probe rather than falsely claiming NVM worked.
 
-Với yêu cầu nghiệp vụ **bắt buộc** SYNC mapping, trạng thái này phải làm **integration/release gate không đạt**. Với suite unit test portable, đó là capability result được ghi rõ, không phải lỗi của phép thử null/size/FileChannel.
+When business requirements **mandate** SYNC mapping, this status must **fail the integration/release gate**. In a portable unit test suite, it is a documented capability status, not a failure of null/size/`FileChannel` tests.
 
-Trên Linux muốn kiểm tra NVM thật cần tệp nằm trên **DAX-capable storage** và filesystem/file có DAX đang hoạt động. Vì ví dụ tạo file bằng `Files.createTempFile(prefix,suffix)` ở temporary directory mặc định, nó **không tự kiểm chứng một mount PMEM riêng**. Đối với test hardware, dùng `Files.createTempFile(targetDirectory,...)` đúng filesystem cần triển khai.
+On Linux, testing real NVM requires files placed on **DAX-capable storage** with DAX active on the filesystem/file. Because the example calls `Files.createTempFile(prefix, suffix)` in the default temporary directory, it **does not automatically test a dedicated PMEM mount**. For hardware tests, pass `Files.createTempFile(targetDirectory, ...)` targeting the actual deployment filesystem.
 
-## 7. Kiểm thử dữ liệu lỗi và API state khi phát triển thư viện
+## 7. Testing Bad Data and API States During Library Development
 
-Khi nhóm của bạn thiết kế API mới, trước tiên liệt kê **trạng thái và tiền điều kiện**:
+When your team designs a new API, first list **states and preconditions**:
 
-| Phạm vi | Test dương tính | Test âm tính |
+| Scope | Positive test | Negative test |
 | --- | --- | --- |
-| Giá trị chuỗi | Code hợp lệ sau normalization | `null`, rỗng, whitespace-only |
-| Số | 1, giữa miền, 4096 | 0, âm, 4097, cực lớn |
-| Buffer index | 0, index 12 cho `getInt` | Index -1, index13 ở limit16 |
-| File mapping | `READ_WRITE` trên READ+WRITE channel | `READ_WRITE` trên READ-only channel |
-| Buffer permission | Đọc buffer `READ_ONLY` | Ghi buffer `READ_ONLY` |
-| JFR configuration | `setMaxAge(5s)`, `setMaxSize(0)` | Duration âm, size âm |
-| JFR lifecycle | Start một lần, đóng đúng | Start hai lần |
-| JFR event payload | Ghi event rồi đọc lại đúng fields | Field/type sai; sự kiện không có |
-| SYNC NVM | Map trên file/FS thật có hỗ trợ | Unsupported implementation, permission/I/O |
+| String values | Valid code after normalization | `null`, empty, whitespace-only |
+| Numbers | 1, mid-range, 4096 | 0, negative, 4097, extreme values |
+| Buffer indices | 0, index 12 for `getInt` | Index -1, index 13 at limit 16 |
+| File mapping | `READ_WRITE` on READ+WRITE channel | `READ_WRITE` on READ-only channel |
+| Buffer permission | Read `READ_ONLY` buffer | Write `READ_ONLY` buffer |
+| JFR config | `setMaxAge(5s)`, `setMaxSize(0)` | Negative duration, negative size |
+| JFR lifecycle | Start once, close properly | Start twice |
+| JFR payload | Record event and read exact fields back | Wrong field/type; missing event |
+| SYNC NVM | Map on genuinely supporting file/FS | Unsupported implementation, permission/I/O |
 
-**Bẫy “bắt mọi Exception”:** âm tính `IllegalArgumentException` không được coi là PASS khi mã phát sinh `IOException` khác nguồn. Test phải phân biệt input violation, resource failure và environment limitation.
+**The "catch any Exception" trap:** a negative test expecting `IllegalArgumentException` must never PASS when an unrelated `IOException` occurs. Tests must separate input violations, resource failures, and environment limitations.
 
-**Bẫy “hardcode error message”:** Javadoc thường quy định class ngoại lệ, không quy định từng dấu câu trong message. So sánh nguyên văn message có thể làm test fail giả khi nâng JDK.
+**The "hardcode error message" trap:** Javadoc usually specifies the exception class, not exact punctuation in messages. Verbatim message comparisons cause false failures across JDK upgrades.
 
-**Bẫy “chỉ in console”:** những dòng println không tự đánh dấu failure. Phải có `require`/JUnit assertion và exit code khác 0 khi bất biến sai.
+**The "console print only" trap:** `println` lines do not mark failures. Use `require`/JUnit assertions and non-zero exit codes whenever invariants fail.
 
-**Bẫy “Java assert tự chạy”:** `assert` thường bị tắt theo mặc định. Demo dùng `require` ném `AssertionError` rõ ràng, không cần `-ea`.
+**The "Java `assert` always runs" trap:** `assert` is normally off by default. The demo uses `require`, explicitly throwing `AssertionError` without needing `-ea`.
 
-## 8. Test mở rộng: property-based và dữ liệu biên
+## 8. Extended Testing: Property-Based and Boundary Inputs
 
-Một số tính chất hữu ích:
+Useful invariants to check:
 
-1. Với mọi `size` trong `[1,4096]`, `Request("A",size)` tạo thành công và accessor trả đúng size.
-2. Với mọi `size<=0` hoặc `size>4096`, constructor từ chối đúng loại ngoại lệ.
-3. Với các cặp code hợp lệ có khoảng trắng hai đầu, normalized records có equality và hash nhất quán.
-4. Với mapped buffer limit16, `getInt(index)` hợp lệ cho index `0..12` và invalid cho index `13..16`.
-5. Với `RecordingStream.setMaxSize(0)`, API chấp nhận vì đây là cú pháp unlimited.
-6. Với `RecordingStream` đã start, `startAsync` lần hai phải từ chối.
-7. Với event JFR được ghi và đọc lại, field payload phải đúng tên/kiểu/giá trị.
-8. Với capability NVM, nếu không hỗ trợ thì không tự fallback và gọi tính năng được hỗ trợ.
+1. For every `size` in `[1, 4096]`, `Request("A", size)` succeeds and its accessor returns `size`.
+2. For every `size <= 0` or `size > 4096`, the constructor rejects with the exact exception type.
+3. For valid code pairs differing in outer whitespace, normalized records have consistent `equals` and `hashCode`.
+4. For a mapped buffer of limit 16, `getInt(index)` succeeds for `0..12` and fails for `13..16`.
+5. `RecordingStream.setMaxSize(0)` succeeds per its unlimited semantics.
+6. On an already-started `RecordingStream`, a second `startAsync` call is rejected.
+7. For recorded and read-back JFR events, payload field names, types, and values match.
+8. For NVM capability probes, unsupported modes never silently fall back and report supported.
 
-### Thử overflow mà không cần cấp phát file khổng lồ
+### Testing overflow without allocating gigantic files
 
-`(long) Integer.MAX_VALUE + 1` giúp test overload `FileChannel.map` trả `MappedByteBuffer`; giá trị này vi phạm size contract và bị từ chối trước khi cần cấp phát mapping lớn.
+`(long) Integer.MAX_VALUE + 1` tests the `FileChannel.map` overload returning `MappedByteBuffer`; this value violates the size contract and is rejected before allocating a huge mapping.
 
-Với API tự viết, tránh overflow ở biểu thức `offset+length`: sau khi kiểm tra không âm và `length<=capacity`, có thể kiểm tra `offset>capacity-length` thay vì chỉ dùng phép cộng có khả năng tràn.
+In custom APIs, avoid overflow in `offset + length`: after confirming non-negativity and `length <= capacity`, check `offset > capacity - length` instead of an addition that could overflow.
 
-### Sinh nhiều tổ hợp có kiểm soát
+### Generating controlled input combinations
 
-Các trường hợp bổ sung gồm `Integer.MIN_VALUE`/`MAX_VALUE`, Unicode whitespace, empty file, index -1, size0, directory vs regular file, no write permission, already-closed channel và callback timeout. Không phải mọi trường hợp đều có exception portable khi có OS involvement. Lựa chọn test **từ Javadoc của đúng overload** và ghi rõ giới hạn.
+Additional cases include `Integer.MIN_VALUE`/`MAX_VALUE`, Unicode whitespace, empty files, index -1, size 0, directories vs. regular files, missing write permissions, already-closed channels, and callback timeouts. Not all OS-involved cases have portable exceptions. Base assertions **on the exact overload's Javadoc** and document limitations.
 
-Không fuzz trên data file production; dùng sandbox, temp directories, timeout, kiểm soát RAM và teardown.
+Never fuzz against production data files; use sandboxes, temp directories, timeouts, RAM limits, and teardown cleanup.
 
-## 9. Phân loại kết quả trong CI/CD
+## 9. Classifying Results in CI/CD
 
-| Case | Runner | PASS nghĩa là gì? |
+| Case | Runner | What PASS means |
 | --- | --- | --- |
-| Record/exception/bounds | JDK 17+ | Kết quả và ngoại lệ đúng hợp đồng |
-| FileChannel/ByteBuffer | JDK + filesystem ghi được | Đúng bytes/index/permissions |
-| JFR lifecycle | Full JDK có `jdk.jfr` | Đúng start/settings behavior |
-| JFR payload | Full JDK có JFR | File đọc lại có đúng event và field |
-| SYNC capability probe | JDK có `jdk.nio.mapmode` | Báo đúng SUPPORTED/UNAVAILABLE |
-| NVM business integration | Máy có FS-DAX + PMEM thật | SUPPORTED là điều kiện bắt buộc |
-| Crash durability | Testbed riêng | Khôi phục dữ liệu đúng protocol |
+| Record/exception/bounds | JDK 17+ | Return values and exceptions match contract |
+| FileChannel/ByteBuffer | JDK + writable filesystem | Correct bytes, indices, and permissions |
+| JFR lifecycle | Full JDK with `jdk.jfr` | Proper start/settings behavior |
+| JFR payload | Full JDK with JFR | Read-back file has expected event and fields |
+| SYNC capability probe | JDK with `jdk.nio.mapmode` | Accurately reports SUPPORTED/UNAVAILABLE |
+| NVM business integration | Host with real FS-DAX + PMEM | SUPPORTED is mandatory |
+| Crash durability | Dedicated testbed | Data recovers properly per protocol |
 
-**Không gom tất cả vào một PASS duy nhất.** Chương trình in `ALL_CHECKS_PASSED` nghĩa là tất cả **assertions của suite** đã đạt; nó **không** khẳng định đường SYNC mapping hoạt động. Nếu sản phẩm cần NVM, một **release gate riêng** phải từ chối `UNAVAILABLE`.
+**Do not collapse everything into one PASS.** Printing `ALL_CHECKS_PASSED` means all **suite assertions** passed; it **does not** certify SYNC mapping works. If the product requires NVM, a **separate release gate** must reject `UNAVAILABLE`.
 
-Nên lưu `caseName`, `expectedClass`, `actualClass`, `jdkVersion`, `OS`, `filesystem`, `moduleFlags`, `elapsedTime`, `cleanupStatus` và trạng thái `PASS/FAIL/UNAVAILABLE/SKIPPED/BLOCKED`. Với callback test, ghi thêm event settings, timeout, số event nhận được và callback errors. Retry liên tục không làm một oracle thiếu đồng bộ trở nên đúng.
+Record `caseName`, `expectedClass`, `actualClass`, `jdkVersion`, `OS`, `filesystem`, `moduleFlags`, `elapsedTime`, `cleanupStatus`, and status `PASS/FAIL/UNAVAILABLE/SKIPPED/BLOCKED`. For callback tests, also log event settings, timeouts, observed counts, and callback errors. Endless retries do not fix an asynchronous oracle missing proper synchronization.
 
-### Không biến test thành rủi ro vận hành
+### Avoiding operational risks in tests
 
-- Dùng file tạm và `try-with-resources`, không truncate hoặc ghi đè file thật.
-- Không log credentials, tokens hay thông tin nhạy cảm vào JFR recording.
-- Không làm stress/power-fail tests trên production.
-- Khi file mapped còn sống và không xóa ngay được, ghi nhận deferred cleanup.
-- Không để JFR stream chạy vô hạn hoặc lưu recording không có giới hạn.
-- Không chạy `--add-modules`/cấu hình JVM tùy tiện trên môi trường không được phép.
-- Khi thay JDK, chạy lại đúng bộ negative/boundary assertions; không mặc định kết quả của hardware probe giống trước.
+- Use temporary files and `try-with-resources`; never truncate or overwrite real files.
+- Never log credentials, tokens, or sensitive data into JFR recordings.
+- Never run stress or power-fail tests on production hosts.
+- When mapped files remain alive and cannot delete immediately, log deferred cleanup.
+- Never leave JFR streams running unboundedly or storing unlimited recordings.
+- Never pass unauthorized `--add-modules` or JVM flags in restricted environments.
+- When upgrading JDKs, re-run the entire negative/boundary suite; do not assume hardware probe results stay identical.
 
-## 10. Lỗi phổ biến cần tránh
+## 10. Common Pitfalls to Avoid
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Có API trong JDK thì máy chắc chắn hỗ trợ SYNC NVM.” | Module tồn tại không đảm bảo OS/device/filesystem hỗ trợ. |
-| “Số 0 ở mọi method đều sai.” | Tùy hợp đồng; `setMaxSize(0)` hợp lệ. |
-| “Có exception bất kỳ thì negative test PASS.” | Chỉ đúng loại/cause được xác định trước. |
-| “Không ném exception tức là thành công.” | Còn phải assert return, side effects và state. |
-| “getInt(13) nằm trong 16 bytes.” | `getInt` cần bốn bytes; cận cuối là 12. |
-| “Channel READ-only giống buffer READ-only.” | Hai đối tượng và exception classes khác nhau. |
-| “Map vượt EOF tự tăng file trên mọi OS.” | Javadoc không bảo đảm chung. |
-| “JFR commit xong, callback nhận ngay.” | Có batching; test cần synchronization. |
-| “JFR recording file đúng nghĩa callback stream đã chạy.” | Chúng là hai test khác. |
-| “SYNC unavailable thì tất cả Java APIs đều hỏng.” | Có thể chỉ do không có DAX/PMEM. |
-| “`MapMode.READ_WRITE` fallback tương đương SYNC.” | Persistence semantics khác nhau. |
-| “Record final từ Java 14.” | Java 14 là preview, final từ Java 16. |
-| “`force()` tạo atomic transaction.” | Flush khác crash consistency. |
-| “Java `assert` mặc định luôn được bật.” | Phải dùng `-ea` hoặc check/JUnit. |
+| "The API exists in the JDK, so the machine supports SYNC NVM." | Module presence does not guarantee OS/device/filesystem support. |
+| "Zero is invalid in every method." | Depends on contract; `setMaxSize(0)` is valid. |
+| "Any exception means the negative test passed." | Only the predetermined exception class/cause counts. |
+| "No exception means success." | Also assert return values, side effects, and state. |
+| "`getInt(13)` fits in 16 bytes." | `getInt` reads four bytes; the last valid start is 12. |
+| "READ-only channel equals READ-only buffer." | Two distinct objects and exception classes. |
+| "Mapping past EOF grows files identically on all OSes." | Javadoc makes no portable guarantee. |
+| "Right after JFR commit, the callback has already received it." | Batching occurs; tests need synchronization. |
+| "JFR recording file presence proves the stream callback ran." | Those are two distinct tests. |
+| "SYNC unavailable means all Java APIs are broken." | It may simply mean no DAX/PMEM hardware/FS exists. |
+| "`MapMode.READ_WRITE` fallback equals SYNC." | Persistence semantics differ. |
+| "Records were final in Java 14." | Java 14 was preview; finalization was Java 16. |
+| "`force()` creates an atomic transaction." | Flushing differs from crash consistency. |
+| "Java `assert` is always enabled by default." | Requires `-ea`, or use `require`/JUnit. |
 
-## 11. Checklist QA và bài tập
+## 11. QA Checklist and Exercises
 
 **Checklist:**
 
-- [ ] Chỉ sử dụng API còn áp dụng trên các JDK hiện hành; biết chính xác mốc preview/final.
-- [ ] Có hợp đồng và **test oracle** rõ cho từng input.
-- [ ] Có happy path, null, blank, min/max, vừa ngoài cận, âm, zero và overflow nếu liên quan.
-- [ ] Negative tests khẳng định **đúng exception class**, không che lỗi khác.
-- [ ] Có test quyền FileChannel và mapped buffer.
-- [ ] Không dựa vào behavior unspecified như map vượt EOF.
-- [ ] Kiểm tra JFR settings/lifecycle và payload; không assert callback timing theo một sleep ngắn.
-- [ ] Phân biệt **capability unavailable** với **test thất bại**.
-- [ ] Nếu business cần NVM, có integration test trên FS-DAX thực.
-- [ ] Các resources được đóng, file test cleanup có kiểm soát.
-- [ ] CI lưu JDK/version/OS/module flags, exit code và lý do case fail.
-- [ ] Không dùng data thật hoặc gây power-fail trên production.
+- [ ] Use only APIs valid in modern JDKs; track exact preview/final milestones.
+- [ ] Define clear contracts and **test oracles** for every input.
+- [ ] Cover happy paths, null, blank, min/max, just-outside bounds, negatives, zero, and overflow where relevant.
+- [ ] Negative tests assert **exact exception classes** without masking unrelated errors.
+- [ ] Test both `FileChannel` and mapped buffer permissions.
+- [ ] Avoid relying on unspecified behavior like mapping past EOF.
+- [ ] Verify JFR settings/lifecycle and payloads; avoid asserting callback timing via short sleeps.
+- [ ] Distinguish **capability unavailable** from **test failure**.
+- [ ] If business logic mandates NVM, run integration tests on real FS-DAX.
+- [ ] Close resources and clean up test files cleanly.
+- [ ] CI logs JDK/version/OS/module flags, exit codes, and failure causes.
+- [ ] Never run against real data or induce power failures on production.
 
-**Bài tập:**
+**Exercises:**
 
-1. Bổ sung `new Request("",1)` và `new Request(null,1)`; giải thích khác biệt exception.
-2. Bổ sung test `size=2` và `size=4095`, rồi `size=Integer.MAX_VALUE`.
-3. Dùng `new Request(" A ",1)` và `new Request("A",1)` làm keys của `HashMap`; kiểm tra equality/hash.
-4. Thử `mapped.getInt(12)`, `getInt(13)` và giải thích off-by-one theo 4 bytes.
-5. Test `map(READ_ONLY,16,0)` và giải thích vì sao zero length hợp lệ.
-6. Test `READ_WRITE` trên channel chỉ đọc; phân biệt với `put` vào read-only mapped buffer.
-7. Thử `setMaxSize(0)` và `setMaxSize(-1)`, đối chiếu Javadoc.
-8. Viết JFR callback test dùng `CountDownLatch` và timeout thay sleep.
-9. Ghi hai custom events `size=1`, `size=4096` vào recording, đọc và xác minh payload.
-10. Trên Linux có FS-DAX, đổi `Files.createTempFile` sang directory DAX đã được phê duyệt rồi thử SYNC map.
-11. Phân tách suite thành portable tests và hardware-dependent tests; định nghĩa release gate không false-pass.
-12. Viết report `case,input,expected,actual,JDK,OS,capability,cleanup` cho nhóm.
+1. Add `new Request("", 1)` and `new Request(null, 1)`; explain the different exceptions.
+2. Add tests for `size=2` and `size=4095`, then `size=Integer.MAX_VALUE`.
+3. Use `new Request(" A ", 1)` and `new Request("A", 1)` as `HashMap` keys; verify equality and hash codes.
+4. Test `mapped.getInt(12)` and `getInt(13)`, explaining the 4-byte off-by-one boundary.
+5. Test `map(READ_ONLY, 16, 0)` and explain why zero length is valid.
+6. Test `READ_WRITE` on a read-only channel; distinguish it from `put` on a read-only mapped buffer.
+7. Test `setMaxSize(0)` and `setMaxSize(-1)` against the Javadoc.
+8. Write a JFR callback test using `CountDownLatch` and timeout instead of sleep.
+9. Record two custom events `size=1` and `size=4096` into a recording, read them back, and verify payloads.
+10. On Linux with FS-DAX, point `Files.createTempFile` at an approved DAX directory and test SYNC mapping.
+11. Split the suite into portable tests and hardware-dependent tests; define release gates preventing false passes.
+12. Write a report schema `case,input,expected,actual,JDK,OS,capability,cleanup` for your team.
 
-## 12. Tài liệu chính thức còn hiệu lực
+## 12. Current Official Documentation
 
-- [OpenJDK JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349): API streaming từ JDK 14.
+- [OpenJDK JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349): streaming API since JDK 14.
 - [Oracle Java SE 25 – RecordingStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `setMaxAge`, `setMaxSize`, `startAsync`.
-- [Oracle Java SE 25 – RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): kiểm tra payload sau recording.
-- [OpenJDK JEP 352 – Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): SYNC modes ở Java 14.
-- [Oracle Java SE 25 – ExtendedMapMode](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_WRITE_SYNC` và unsupported behavior.
-- [Oracle Java SE 25 – FileChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): preconditions của `map`.
+- [Oracle Java SE 25 – RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): verifying payloads from recordings.
+- [OpenJDK JEP 352 – Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): SYNC modes in Java 14.
+- [Oracle Java SE 25 – ExtendedMapMode](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_WRITE_SYNC` and unsupported behavior.
+- [Oracle Java SE 25 – FileChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): preconditions of `map`.
 - [Oracle Java SE 25 – ByteBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): absolute indexed `getInt`.
-- [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395): record final ở Java 16.
-- [Oracle Java SE 25 – Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): canonical constructor.
-- [Oracle Java downloads](https://www.oracle.com/java/technologies/downloads/): **JDK 27** là feature release mới nhất vào tháng 11/2026, trong khi **JDK 25** là bản LTS; các API của bài được dùng từ baseline Java 17 và còn có tài liệu Java 25.
+- [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395): records finalized in Java 16.
+- [Oracle Java SE 25 – Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): canonical constructors.
+- [Oracle Java downloads](https://www.oracle.com/java/technologies/downloads/): **JDK 27** is the latest feature release as of November 2026 while **JDK 25** is the LTS release; the lesson's APIs use a Java 17 baseline and remain documented in Java 25.
 
-**Kết luận:** khi kiểm chứng API thư viện, **đầu vào đúng, dữ liệu lỗi, dữ liệu biên, trạng thái bất hợp lệ và giới hạn OS** đều quan trọng. Test cần một oracle đủ chặt để không false-pass, nhưng không được ép những yếu tố như NVM/OS capability và JFR callback timing thành một giá trị cố định.
+**Conclusion:** When verifying library APIs, **valid inputs, invalid inputs, boundary values, illegal states, and OS limits** all matter. Tests need tight oracles to avoid false passes, without forcing hardware capabilities like NVM/OS support or asynchronous JFR callback timing into brittle fixed assertions.

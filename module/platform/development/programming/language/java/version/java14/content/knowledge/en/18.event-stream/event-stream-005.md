@@ -1,22 +1,22 @@
-# Đặt khoảng thời gian bằng setStartTime và setEndTime trong Java JFR EventStream
+# Setting Time Ranges with setStartTime and setEndTime in Java JFR EventStream
 
-## 1. Mục tiêu: đọc đúng phần sự kiện JFR cần phân tích
+## 1. Goal: Reading the Exact Portion of JFR Events Needed for Analysis
 
-**Java Flight Recorder (JFR)** thu thập sự kiện hoạt động của JVM và ứng dụng: GC, CPU, thread, cấp phát bộ nhớ, I/O và các **custom events**. API `jdk.jfr.consumer.EventStream` cho phép đăng ký callback xử lý sự kiện, đọc từ tệp recording `.jfr` hoặc từ JFR repository.
+**Java Flight Recorder (JFR)** collects JVM and application activity events: GC, CPU, threads, memory allocation, I/O, and **custom events**. The `jdk.jfr.consumer.EventStream` API allows registering callbacks to process events, reading from a `.jfr` recording file or a JFR repository.
 
-Khi ứng dụng chỉ cần phân tích một khoảng thời gian, chẳng hạn vài phút xảy ra lỗi, hai phương thức của `EventStream` rất hữu ích:
+When an application only needs to analyze a specific time range—such as a few minutes during an incident—two methods on `EventStream` are very useful:
 
 ~~~java
 void setStartTime(java.time.Instant startTime);
 void setEndTime(java.time.Instant endTime);
 ~~~
 
-- **`setStartTime(Instant)`** xác định **mốc bắt đầu** của luồng sự kiện được xử lý.
-- **`setEndTime(Instant)`** xác định **mốc kết thúc** của luồng; tài liệu Java quy định **đến end time, stream được đóng**.
-- Cả hai phải được gọi **trước khi `start()` hoặc `startAsync()`**. Gọi khi stream đã bắt đầu sẽ gây `IllegalStateException`.
-- `Instant` là mốc tuyệt đối trên timeline; không phải chuỗi thời gian cục bộ, thời lượng tương đối hay số phút tính từ lúc gọi API.
+- **`setStartTime(Instant)`** specifies the **start time** of the event stream to be processed.
+- **`setEndTime(Instant)`** specifies the **end time** of the stream; the Java documentation specifies that **at the end time, the stream is closed**.
+- Both must be called **before `start()` or `startAsync()`**. Calling them after the stream has started throws `IllegalStateException`.
+- `Instant` is an absolute point on the timeline; it is not a local time string, a relative duration, or a number of minutes from the API call.
 
-Mẫu sử dụng:
+Usage pattern:
 
 ~~~java
 try (EventStream stream = EventStream.openFile(path)) {
@@ -29,29 +29,29 @@ try (EventStream stream = EventStream.openFile(path)) {
 }
 ~~~
 
-Đây là **mảnh mã minh họa**: cần các import, `Path path` chỉ tới tệp JFR có thật và `Instant from/to` đã được tính. Chương trình **chạy độc lập hoàn chỉnh** nằm ở mục 6.
+This is an **illustrative code fragment**: it requires imports, a `Path path` pointing to a real JFR file, and computed `Instant from/to` values. The **complete standalone runnable program** is in Section 6.
 
-API `EventStream` có từ **Java 14** và tiếp tục được hỗ trợ trong các JDK hiện đại. Bài sử dụng **Java 17+**, không cần preview flag hoặc những cách viết đã lỗi thời.
+The `EventStream` API has existed since **Java 14** and continues to be supported in modern JDKs. This lesson uses **Java 17+**, requiring no preview flags or obsolete idioms.
 
-## 2. Phân biệt ba khái niệm thời gian
+## 2. Distinguishing Three Time Concepts
 
-| Khái niệm | Đại diện Java | Dùng để làm gì? |
+| Concept | Java Representation | What Is It Used For? |
 | --- | --- | --- |
-| Thời điểm muốn **bắt đầu đọc stream** | `Instant from` → `setStartTime(from)` | Chọn mốc bắt đầu tiêu thụ sự kiện |
-| Thời điểm muốn **kết thúc stream** | `Instant to` → `setEndTime(to)` | Giới hạn điểm cuối, stream tự đóng khi tới mốc |
-| Thời gian **của mỗi sự kiện** | `RecordedEvent.getStartTime()`, `getEndTime()`, `getDuration()` | Phân tích sự kiện xảy ra lúc nào và dài bao lâu |
+| Time to **start reading the stream** | `Instant from` → `setStartTime(from)` | Chooses the starting point for consuming events |
+| Time to **end the stream** | `Instant to` → `setEndTime(to)` | Bounds the endpoint; the stream closes when reached |
+| Time **of each event** | `RecordedEvent.getStartTime()`, `getEndTime()`, `getDuration()` | Analyzes when an event occurred and how long it lasted |
 
-**Không đồng nhất mốc của stream với timestamp của tất cả các sự kiện.**
+**Do not equate stream bounds with the timestamps of every event.**
 
-Một sự kiện kiểu duration có thể bắt đầu lúc `10:00:00` và kết thúc `10:00:05`. Nếu muốn tìm “mọi thao tác **chồng lấn** khoảng 10:00:02–10:00:04”, đó là **chính sách phân tích của ứng dụng** cần diễn đạt rõ bằng `getStartTime()` và `getEndTime()`. Không nên tự suy rằng chỉ gọi hai setter có nghĩa là mọi sự kiện được báo đều **bắt đầu và kết thúc hoàn toàn trong khoảng đó**.
+A duration event might start at `10:00:00` and end at `10:00:05`. If you want to find “all operations **overlapping** the interval 10:00:02–10:00:04,” that is an **application analysis policy** that must be expressed explicitly using `getStartTime()` and `getEndTime()`. Do not assume that merely calling both setters guarantees every reported event **both starts and ends entirely within that range**.
 
-Với **instant event** (sự kiện tức thời), tài liệu `RecordedEvent` cho biết `getStartTime()` bằng `getEndTime()`. Với duration event, hai mốc có thể khác nhau.
+For **instant events**, the `RecordedEvent` documentation notes that `getStartTime()` equals `getEndTime()`. For duration events, the two timestamps may differ.
 
-Trong ứng dụng có yêu cầu **chính xác ngữ nghĩa biên** (ví dụ [from, to) hay [from, to]), hãy bổ sung phép so sánh timestamp **tường minh trong callback**, đồng thời dùng `setStartTime/setEndTime` để giới hạn việc stream tiêu thụ dữ liệu. Các setter không phải hợp đồng truy vấn SQL bảo đảm mọi quy tắc nghiệp vụ về biên thời gian.
+In applications requiring **exact boundary semantics** (for example `[from, to)` vs `[from, to]`), add an **explicit timestamp comparison inside the callback**, while using `setStartTime/setEndTime` to bound how much data the stream consumes. The setters are not a SQL query contract guaranteeing all business rules on time boundaries.
 
-## 3. Cú pháp và vòng đời: phải đặt trước khi chạy
+## 3. Syntax and Lifecycle: Must Be Set Before Running
 
-Cách dùng đúng, theo thứ tự:
+Proper usage, in order:
 
 ~~~java
 EventStream stream = EventStream.openFile(file);
@@ -63,43 +63,43 @@ try (stream) {
 }
 ~~~
 
-Đây là ví dụ **mảnh mã**, với `file` là `Path`, `process` là hàm do ứng dụng định nghĩa.
+This is a **code fragment** example, where `file` is a `Path` and `process` is an application-defined function.
 
-Trình tự:
+Sequence:
 
-1. **Mở stream** phù hợp nguồn dữ liệu: `openFile`, `openRepository` hoặc loại stream chuyên dụng.
-2. **Thiết lập cửa sổ thời gian** trước khi stream bắt đầu.
-3. **Đăng ký callback** theo event name với `onEvent(String, Consumer)`.
-4. **Bắt đầu xử lý** bằng `start()` (đồng bộ) hoặc `startAsync()` (bất đồng bộ).
-5. **Đóng stream** bằng try-with-resources, hoặc cơ chế kết thúc thích hợp.
+1. **Open the stream** matching the data source: `openFile`, `openRepository`, or a specialized stream type.
+2. **Configure the time window** before the stream starts.
+3. **Register callbacks** by event name with `onEvent(String, Consumer)`.
+4. **Start processing** using `start()` (synchronous) or `startAsync()` (asynchronous).
+5. **Close the stream** using try-with-resources or an appropriate termination mechanism.
 
-### Sai: thay mốc thời gian sau khi start
+### Wrong: Changing the Time Range After Starting
 
 ~~~java
-// Cố ý sai về vòng đời:
+// Intentionally wrong lifecycle order:
 EventStream stream = EventStream.openFile(file);
 stream.startAsync();
 stream.setStartTime(from); // IllegalStateException.
 ~~~
 
-Hai phương thức `setStartTime` và `setEndTime` đều yêu cầu thiết lập trước khi stream chạy. Không thể dùng chúng để **“nhảy” sang một khoảng khác trong cùng một stream đang phát sự kiện**.
+Both `setStartTime` and `setEndTime` require configuration before the stream runs. They cannot be used to **“jump” to another range within the same running stream**.
 
-Nếu cần tra một cửa sổ khác trong **cùng tệp JFR**, đóng stream cũ rồi tạo **EventStream mới**, cấu hình mốc mới và khởi chạy. Với nguồn repository đang thay đổi, dữ liệu cũ có thể đã bị luân chuyển/xóa, nên việc mở stream mới **không bảo đảm** đọc lại toàn bộ lịch sử.
+If you need to inspect a different window in the **same JFR file**, close the old stream, create a **new `EventStream`**, configure the new timestamps, and start it. For an actively changing repository source, old data may have been rotated/deleted, so opening a new stream **does not guarantee** re-reading the entire history.
 
-### `start()` và `startAsync()`
+### `start()` vs. `startAsync()`
 
-| API | Cơ chế | Cách dùng phù hợp |
+| API | Mechanism | Appropriate Use |
 | --- | --- | --- |
-| `start()` | Dispatch các callback trong thread gọi; chạy cho tới khi nguồn kết thúc hoặc stream được đóng | Đọc hết một tệp `.jfr` hữu hạn, dễ kiểm thử và tổng hợp kết quả |
-| `startAsync()` | Dispatch callback trong một thread riêng | Quan sát nguồn đang chạy, GUI, service cần tiếp tục làm việc |
-| `awaitTermination(Duration)` | Chờ stream hoàn thành/đóng hoặc tới timeout/ngắt thread | Chờ nguồn bất đồng bộ một cách có giới hạn |
-| `close()` | Yêu cầu đóng/giải phóng tài nguyên, có thể dừng ở flush kế tiếp | Dọn dẹp khi không cần thêm dữ liệu |
+| `start()` | Dispatches callbacks on the calling thread; runs until the source ends or the stream is closed | Reading a finite `.jfr` file completely; easy to test and aggregate results |
+| `startAsync()` | Dispatches callbacks on a separate thread | Observing a live source, GUI, or service that must keep working |
+| `awaitTermination(Duration)` | Waits until the stream completes/closes or until timeout/thread interruption | Bounded waiting on an asynchronous source |
+| `close()` | Requests closing/releasing resources; may stop at the next flush | Cleanup when no further data is needed |
 
-Không gọi `start()` lần thứ hai trên cùng stream đã bắt đầu/đã đóng. Với callback bất đồng bộ, cần bảo vệ dữ liệu dùng chung theo quy tắc concurrency; `ArrayList` thông thường không nên được đọc/ghi đồng thời tùy ý. Ví dụ mục 6 cố ý dùng **`start()` đồng bộ** để dễ kiểm tra chính xác stdout.
+Do not call `start()` a second time on a stream that has already started or closed. With asynchronous callbacks, protect shared data according to concurrency rules; an ordinary `ArrayList` should not be read and written concurrently without synchronization. The example in Section 6 intentionally uses **synchronous `start()`** to make exact stdout verification straightforward.
 
-## 4. Mốc thời gian là `Instant`, không phải múi giờ hiển thị
+## 4. Timestamps Are `Instant`, Not Display Time Zones
 
-Kiểu đối số:
+Argument type:
 
 ~~~java
 import java.time.Instant;
@@ -108,9 +108,9 @@ Instant from = Instant.parse("2026-11-07T02:00:00Z");
 Instant to = Instant.parse("2026-11-07T02:05:00Z");
 ~~~
 
-Chữ `Z` chỉ **UTC offset +00:00**. Hai `Instant` là hai mốc tuyệt đối, không phụ thuộc vào múi giờ mặc định của máy chủ đang chạy.
+The `Z` denotes **UTC offset +00:00**. Both `Instant`s are absolute points in time, independent of the default time zone of the host machine.
 
-Nếu người dùng cung cấp thời gian địa phương (ví dụ `09:00` ở một khu vực), hãy **gắn ZoneId đúng** rồi chuyển sang `Instant`:
+If a user provides local time (for example, `09:00` in a region), **attach the right `ZoneId`** and convert to `Instant`:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -125,13 +125,13 @@ Instant to = LocalDateTime.of(2026, 11, 7, 9, 5)
         .atZone(zone).toInstant();
 ~~~
 
-Đây là **mảnh code độc lập về ý tưởng** (không cần nằm cùng ví dụ đầu). Với UTC+07:00 ngày đã nêu, hai mốc tương ứng là `2026-11-07T02:00:00Z` và `2026-11-07T02:05:00Z`.
+This is a **conceptually standalone code fragment** (it does not need to sit alongside the earlier snippet). With UTC+07:00 on that date, the two instants correspond to `2026-11-07T02:00:00Z` and `2026-11-07T02:05:00Z`.
 
-**Lỗi dễ gặp:** viết `Instant.parse("2026-11-07T09:00:00")` mà không có timezone/offset. `Instant.parse` cần định dạng mốc thời gian có offset/UTC thích hợp và không thể tự đoán `09:00` đó là múi giờ nào.
+**Common mistake:** writing `Instant.parse("2026-11-07T09:00:00")` without a time zone or offset. `Instant.parse` requires a timestamp format with an offset/UTC designator and cannot guess which time zone `09:00` belongs to.
 
-### Chọn cả ngày địa phương
+### Selecting an Entire Local Calendar Day
 
-Nếu muốn dữ liệu của **ngày 7/11/2026 theo một múi giờ cụ thể**, tạo hai mốc nửa mở từ **đầu ngày này** đến **đầu ngày sau**:
+If you want data for **November 7, 2026 in a specific time zone**, build a half-open interval from the **start of that day** to the **start of the next day**:
 
 ~~~java
 import java.time.LocalDate;
@@ -144,11 +144,11 @@ Instant from = day.atStartOfDay(zone).toInstant();
 Instant to = day.plusDays(1).atStartOfDay(zone).toInstant();
 ~~~
 
-Dùng `day.plusDays(1).atStartOfDay(zone)` thay vì mặc định cộng đúng 24 giờ cho mọi khu vực nếu ứng dụng có thể làm việc với vùng chuyển giờ mùa hè (DST). Một ngày lịch địa phương không luôn bằng 24 giờ tuyệt đối ở các time zones có DST.
+Use `day.plusDays(1).atStartOfDay(zone)` rather than assuming adding exactly 24 hours works in every region, if the application may handle Daylight Saving Time (DST) transitions. A local calendar day is not always 24 absolute hours in time zones with DST.
 
-### Kiểm tra thứ tự hai mốc
+### Validating the Order of the Two Timestamps
 
-Trước khi gọi setter, nên tự kiểm tra hợp đồng:
+Before calling the setters, validate the contract yourself:
 
 ~~~java
 if (!from.isBefore(to)) {
@@ -156,26 +156,26 @@ if (!from.isBefore(to)) {
 }
 ~~~
 
-Đây là kiểm tra **do ứng dụng chủ động áp dụng**, không phải lời khẳng định rằng `EventStream` luôn tự phát sinh đúng exception này cho mọi trường hợp `from >= to`. Một cửa sổ rỗng hoặc đảo ngược thường là lỗi đầu vào nên được phát hiện sớm.
+This is an **application-enforced check**, not a claim that `EventStream` always throws this exact exception for every `from >= to` case. An empty or inverted window is usually an input error that should be caught early.
 
-## 5. Chọn nguồn: tệp recording hay repository?
+## 5. Choosing the Source: Recording File or Repository?
 
-`EventStream` có các nhà máy tạo stream:
+`EventStream` provides stream factories:
 
-| Cách tạo | Dữ liệu đọc | Mặc định khi không đặt start time |
+| Creation Method | Data Read | Default When No Start Time Is Set |
 | --- | --- | --- |
-| `EventStream.openFile(Path file)` | File recording `.jfr` đã có | Bắt đầu từ sự kiện đầu tiên trong file |
-| `EventStream.openRepository()` | JFR repository của JVM hiện tại | Bắt đầu với sự kiện **tiếp theo được flush**, không tự đọc lại toàn bộ lịch sử |
-| `EventStream.openRepository(Path directory)` | JFR disk repository do người gọi chỉ định | Mặc định cũng bắt đầu với sự kiện mới được flush |
-| `RecordingStream` | Tự cấu hình và tạo recording của JVM hiện tại | Điều khiển recording và xử lý sự kiện trong cùng đối tượng |
+| `EventStream.openFile(Path file)` | Existing `.jfr` recording file | Starts from the first event in the file |
+| `EventStream.openRepository()` | Current JVM's JFR repository | Starts with the **next flushed** event, without re-reading full history |
+| `EventStream.openRepository(Path directory)` | Caller-specified JFR disk repository | Also starts by default with newly flushed events |
+| `RecordingStream` | Configures and creates a recording for the current JVM | Controls the recording and processes events in the same object |
 
-**Khác biệt then chốt:** File `.jfr` là **nguồn hữu hạn** đã có dữ liệu; repository là **nguồn có thể được bổ sung theo thời gian**. Đặt `setStartTime` trong quá khứ **không thể tạo lại các sự kiện chưa từng được ghi hoặc đã bị loại khỏi repository**.
+**Key difference:** A `.jfr` file is a **finite source** with already stored data; a repository is a **source that may receive new data over time**. Setting `setStartTime` in the past **cannot recreate events that were never recorded or have already been evicted from the repository**.
 
-Với file, đặt một khoảng nằm ngoài toàn bộ thời gian file thường dẫn tới **không có sự kiện phù hợp** và stream kết thúc khi duyệt xong nguồn; đừng xem đó là lỗi bắt buộc. Với repository, nguồn có thể tiếp tục có sự kiện mới, nên `start()` có thể chờ thêm dữ liệu, và việc đặt end time hoặc đóng stream giúp giới hạn vòng đời.
+For a file, setting a range completely outside the file's timespan normally yields **no matching events** and the stream ends when the source finishes; do not treat that as a mandatory error. For a repository, the source may keep producing new events, so `start()` may wait for more data, and setting an end time or closing the stream bounds its lifecycle.
 
-Khi mục tiêu là “đọc từ 10:00 đến 10:05 **hôm qua**”, lựa chọn an toàn, tái lập được thường là **một file `.jfr` đã được lưu** đúng khoảng thời gian. Không nên mở repository hiện tại rồi mặc định dữ liệu hôm qua vẫn còn.
+When the goal is “read from 10:00 to 10:05 **yesterday**,” the safe, reproducible choice is usually a **saved `.jfr` file** covering that timeframe. Do not open the current repository and assume yesterday's data is still there.
 
-### Có thể kết hợp tên sự kiện và khoảng thời gian
+### Combining Event Name and Time Range
 
 ~~~java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -188,21 +188,21 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ~~~
 
-Đây là **mảnh mã tích hợp**. `onEvent("jdk.GarbageCollection", ...)` chỉ dispatch cho **event type đó**, giúp giảm công việc trong callback. Còn `setStartTime/setEndTime` quyết định khoảng thời gian của stream. Hai loại lọc phục vụ các chiều **khác nhau**, và không thay thế cho nhau.
+This is an **integration snippet**. `onEvent("jdk.GarbageCollection", ...)` dispatches only for **that event type**, reducing work inside the callback. Meanwhile, `setStartTime/setEndTime` determines the stream's time range. The two filters serve **different** dimensions and do not replace one another.
 
-## 6. Ví dụ Java 17+ chạy được: chọn đúng sự kiện trong một khoảng
+## 6. Runnable Java 17+ Example: Selecting Exact Events in a Range
 
-Ví dụ sau minh họa trực tiếp cách dùng hai setter **mà không phụ thuộc thời gian đồng hồ thực tế**.
+The following example directly demonstrates using both setters **without depending on real-world wall-clock time**.
 
-Thay vì gán `Instant.now().minusSeconds(5)` khi không biết chính xác event xảy ra lúc nào, chương trình:
+Instead of hardcoding `Instant.now().minusSeconds(5)` without knowing exact event times, the program:
 
-1. Tạo một tệp JFR tạm chứa **ba custom instant events** có ID 1, 2, 3, cách nhau về thời gian.
-2. Đọc các timestamp thật từ tệp vừa tạo.
-3. Tính một `from` **ở giữa event 1 và event 2**, và một `to` **ở giữa event 2 và event 3**.
-4. Mở `EventStream` trên chính file đó, đặt start/end trước `start()`, chỉ nhận event type custom.
-5. Xác nhận chỉ nhận được **ID 2**, rồi xóa tệp tạm.
+1. Creates a temporary JFR file containing **three custom instant events** with IDs 1, 2, and 3 separated in time.
+2. Reads the real timestamps from the generated file.
+3. Computes a `from` timestamp **halfway between event 1 and event 2**, and a `to` timestamp **halfway between event 2 and event 3**.
+4. Opens an `EventStream` on that same file, sets start/end before `start()`, and listens only for the custom event type.
+5. Verifies that only **ID 2** is received, then deletes the temporary file.
 
-Tạo file **`EventStreamWindowDemo.java`**:
+Create the file **`EventStreamWindowDemo.java`**:
 
 ~~~java
 import java.nio.file.*;
@@ -219,8 +219,8 @@ public class EventStreamWindowDemo {
         int id;
     }
 
-    // Mốc nằm chính giữa hai event, tránh tranh luận
-    // sự kiện đúng bằng biên có được tính hay không.
+    // Midpoint between two events, avoiding ambiguity over
+    // whether an event exactly on a boundary is included.
     static Instant middle(Instant first, Instant second) {
         if (!first.isBefore(second)) {
             throw new IllegalArgumentException("events too close");
@@ -233,7 +233,7 @@ public class EventStreamWindowDemo {
     public static void main(String[] args) throws Exception {
         Path path = Files.createTempFile("event-window-", ".jfr");
         try {
-            // 1. Tạo dữ liệu mẫu trong một recording thật.
+            // 1. Generate sample data in a real recording.
             try (Recording rec = new Recording()) {
                 rec.setToDisk(true);
                 rec.enable(Point.class)
@@ -251,7 +251,7 @@ public class EventStreamWindowDemo {
                 rec.dump(path);
             }
 
-            // 2. Xác định mốc thực tế từ file mẫu.
+            // 2. Determine actual timestamps from the sample file.
             List<RecordedEvent> events =
                 RecordingFile.readAllEvents(path).stream()
                     .filter(e -> "demo.WindowPoint"
@@ -275,7 +275,7 @@ public class EventStreamWindowDemo {
                 events.get(2).getEndTime()
             );
 
-            // 3. Chọn một khoảng ở giữa 3 sự kiện.
+            // 3. Select a range in the middle of the 3 events.
             List<Integer> selected = new ArrayList<>();
 
             try (EventStream es = EventStream.openFile(path)) {
@@ -300,14 +300,14 @@ public class EventStreamWindowDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên (không cần thư viện ngoài):
+Compile and run with JDK 17 or newer (no external libraries needed):
 
 ~~~bash
 javac -encoding UTF-8 EventStreamWindowDemo.java
 java EventStreamWindowDemo
 ~~~
 
-**Đầu ra đã kiểm chứng bằng cách chạy trên OpenJDK 24:**
+**Verified output by running on OpenJDK 24:**
 
 ~~~text
 source-count=3
@@ -315,26 +315,26 @@ window-ids=[2]
 window-count=1
 ~~~
 
-### Giải thích kỹ cơ chế
+### Detailed Mechanism Explanation
 
-- `@Name("demo.WindowPoint")` đặt tên event type, dùng khi gọi `onEvent("demo.WindowPoint", ...)`.
-- `@StackTrace(false)` tránh ghi stack trace cho custom event không cần đường gọi; `withoutStackTrace()` bảo đảm cấu hình recording không ghi stack trace của loại event này.
-- `rec.enable(Point.class).withoutThreshold()` bật recording cho event type và không áp ngưỡng duration, phù hợp với các instant events trong ví dụ.
-- `Thread.sleep(180)` tạo khoảng cách đủ lớn cho ví dụ demo; **không** có nghĩa thời gian event được định nghĩa bằng đồng hồ sleep hoặc có độ chính xác 180 ms tuyệt đối.
-- `RecordingFile.readAllEvents` đọc tất cả event của file, sau đó code chỉ lấy những sự kiện của ví dụ và sắp xếp theo `getEndTime()`.
-- `middle(t1,t2)` tạo một mốc nằm giữa hai timestamp phân biệt, giúp tránh phụ thuộc quy tắc chính xác của sự kiện nằm **ngay trên ranh giới**. Nếu timestamp không tăng, chương trình báo lỗi rõ ràng thay vì cho kết quả mơ hồ.
-- `setStartTime(from)` và `setEndTime(to)` được gọi **trước `es.start()`**. Callback chỉ được đăng ký cho event `demo.WindowPoint` và lấy trường `id`.
-- Vì đây là các **instant events** với timestamp 1 < 2 < 3, cửa sổ từ midpoint(1,2) đến midpoint(2,3) chỉ bao gồm event 2. Do vậy output ID là `[2]`.
-- `es.start()` xử lý đồng bộ toàn bộ phần phù hợp của tệp rồi kết thúc; không cần `awaitTermination()`.
-- `Files.deleteIfExists(path)` trong `finally` giúp dọn dữ liệu demo. Với tệp sản xuất, **không tự xóa recording của người dùng**.
+- `@Name("demo.WindowPoint")` sets the event type name used when calling `onEvent("demo.WindowPoint", ...)`.
+- `@StackTrace(false)` avoids recording stack traces for a custom event that does not need call stacks; `withoutStackTrace()` ensures the recording configuration does not capture stack traces for this event type.
+- `rec.enable(Point.class).withoutThreshold()` enables recording for the event type without a duration threshold, suitable for the instant events in the example.
+- `Thread.sleep(180)` creates sufficient separation for the demo; it does **not** mean event timestamps are defined by sleep clocks or have exact 180 ms precision.
+- `RecordingFile.readAllEvents` reads all events in the file, and the code then filters for the demo's events and sorts by `getEndTime()`.
+- `middle(t1,t2)` computes a midpoint between two distinct timestamps, avoiding dependence on exact boundary rules when an event lies **directly on a boundary**. If timestamps do not increase, the program fails clearly instead of producing ambiguous results.
+- `setStartTime(from)` and `setEndTime(to)` are called **before `es.start()`**. The callback is registered only for `demo.WindowPoint` and extracts the `id` field.
+- Because these are **instant events** with timestamps 1 < 2 < 3, the window from midpoint(1,2) to midpoint(2,3) includes only event 2. Thus the output IDs are `[2]`.
+- `es.start()` synchronously processes the matching portion of the file and finishes; `awaitTermination()` is not needed.
+- `Files.deleteIfExists(path)` in `finally` cleans up demo data. For production files, **do not delete user recordings automatically**.
 
-Đây là ví dụ tạo data thật rồi đọc thật, không chỉ in giá trị tính tay. Tuy nhiên, cách tạo khoảng bằng hai mốc giữa event chỉ phục vụ kiểm thử; trong ứng dụng thật, `from/to` thường đến từ thời điểm sự cố, timestamp trong log hoặc input của người dùng.
+This example creates real data and reads real data rather than printing hardcoded values. However, computing a range from midpoints between events is only for testing; in real applications, `from/to` typically come from incident timestamps, log timestamps, or user input.
 
-## 7. Kiểm soát chính xác chính sách ranh giới thời gian
+## 7. Controlling Exact Time-Boundary Policies
 
-Tên setter `setStartTime/setEndTime` nghe giống bộ lọc `WHERE eventTime BETWEEN ...`. Nhưng tài liệu mô tả chúng là **mốc của stream**, không tuyên bố mọi chính sách nghiệp vụ về sự kiện kéo dài qua nhiều giây.
+The setter names `setStartTime/setEndTime` sound like a SQL `WHERE eventTime BETWEEN ...` filter. However, the documentation describes them as **stream bounds**, without claiming every business policy for multi-second duration events.
 
-Khi cần **cửa sổ nửa mở [from, to)** trên **thời điểm kết thúc event**, viết điều kiện rõ:
+When you need a **half-open window [from, to)** on **event end time**, write an explicit condition:
 
 ~~~java
 static boolean endsWithin(
@@ -344,72 +344,72 @@ static boolean endsWithin(
 }
 ~~~
 
-Đây là một **mảnh phương thức**; cần import `jdk.jfr.consumer.RecordedEvent` và `java.time.Instant`, có thể dùng bên trong callback nếu người viết cần chính sách [from, to) chính xác.
+This is a **method fragment**; it requires importing `jdk.jfr.consumer.RecordedEvent` and `java.time.Instant`, and can be used inside callbacks if exact `[from, to)` semantics are needed.
 
-- `!time.isBefore(from)` tương đương `time >= from`.
-- `time.isBefore(to)` tương đương `time < to`.
-- Do đó sự kiện kết thúc **đúng `from` được nhận**, đúng `to` bị loại theo chính sách tự chọn này.
+- `!time.isBefore(from)` corresponds to `time >= from`.
+- `time.isBefore(to)` corresponds to `time < to`.
+- Thus, an event ending **exactly at `from` is accepted**, while one ending exactly at `to` is excluded under this custom policy.
 
-Với event có thời lượng, có thể chọn một trong ba câu hỏi:
+For duration events, you can choose one of three questions:
 
-| Chính sách | Ý nghĩa | Điều kiện minh họa |
+| Policy | Meaning | Illustrative Condition |
 | --- | --- | --- |
-| End within | Event kết thúc trong [from, to) | `end >= from && end < to` |
-| Fully contained | Toàn bộ event nằm trong [from, to) | `start >= from && end < to` |
-| Overlaps | Event kéo dài có phần thời gian giao với [from, to) | `start < to && end > from` |
+| End within | Event ends in [from, to) | `end >= from && end < to` |
+| Fully contained | Entire event falls within [from, to) | `start >= from && end < to` |
+| Overlaps | Duration event intersects [from, to) | `start < to && end > from` |
 
-Điều kiện trong bảng là **biểu thức toán học**, cần chuyển thành các phép `Instant.isBefore/isAfter` trong Java.
+The conditions in the table are **mathematical expressions** and must be translated into `Instant.isBefore/isAfter` calls in Java.
 
-Cẩn thận: quy tắc **overlaps** `start < to && end > from` phù hợp với **event có thời lượng dương**. Một **instant event** có `start == end == from` sẽ không thỏa điều kiện đó, dù chính sách point-in-window [from,to) có thể muốn lấy nó. Với instant events, dùng phép kiểm tra timestamp điểm như `endsWithin`.
+Be careful: the **overlaps** rule `start < to && end > from` applies to **positive-duration events**. An **instant event** with `start == end == from` would not satisfy that condition, even though a point-in-window `[from, to)` policy might intend to include it. For instant events, use a point timestamp check such as `endsWithin`.
 
-**Không nên dùng setter làm thay thế tuyệt đối cho predicate của hệ thống kiểm tra ranh giới chính xác.** Tùy nguồn và cách JFR giao event theo flush/chunk, bộ lọc ở stream có thể mang ngữ nghĩa tiêu thụ/đóng stream chứ không phải chính sách dữ liệu nghiệp vụ.
+**Do not use the setters as an absolute substitute for an exact boundary-checking predicate.** Depending on the source and how JFR delivers events across flushes/chunks, stream-level filtering governs stream consumption/closing semantics rather than business data policies.
 
-## 8. EventStream theo thời gian không tạo hoặc khôi phục dữ liệu
+## 8. Time-Bounded EventStream Does Not Create or Recover Data
 
-`setStartTime(from)` **không**:
+`setStartTime(from)` **does not**:
 
-- Bật thu thập event mà recording/JVM chưa từng ghi.
-- Khôi phục những chunk đã bị JVM repository loại bỏ do retention.
-- Sửa timestamp của sự kiện.
-- Làm `Recording` bắt đầu ghi vào quá khứ.
-- Tự mở tệp `.jfr` khác hoặc hợp nhất nhiều file.
-- Thay thế việc xác định timezone và diễn giải ngày tháng ở đầu vào.
+- Enable collection for events the recording/JVM never recorded.
+- Recover chunks already evicted by the JVM repository due to retention.
+- Modify event timestamps.
+- Make a `Recording` start recording retroactively into the past.
+- Automatically open other `.jfr` files or merge multiple files.
+- Replace time zone resolution and date parsing on input.
 
-`setEndTime(to)` **không**:
+`setEndTime(to)` **does not**:
 
-- Tự đặt `Recording.setMaxAge/setMaxSize` hoặc `Recording.setDuration`.
-- Xóa file `.jfr` đã tạo.
-- Bảo đảm toàn bộ dữ liệu có timestamp trước to đã được flush nếu nguồn live đóng quá sớm hoặc mất dữ liệu.
-- Hủy mọi JFR recording khác đang chạy cùng JVM.
+- Automatically set `Recording.setMaxAge/setMaxSize` or `Recording.setDuration`.
+- Delete generated `.jfr` files.
+- Guarantee all data timestamped before `to` was flushed if a live source closes too early or loses data.
+- Cancel other JFR recordings running in the same JVM.
 
-Điều đặc biệt quan trọng khi phân tích production: nếu một instance ngừng trước khi recording được lưu, việc yêu cầu EventStream đọc “30 phút trước” không thể tái tạo các sự kiện không tồn tại trong nguồn.
+This is especially important in production diagnostics: if an instance stopped before a recording was saved, asking `EventStream` to read “30 minutes ago” cannot reconstruct events that do not exist in the source.
 
-### File đã kết thúc khác với live repository
+### Finished Files Differ from Live Repositories
 
-Khi xử lý file JFR, `EventStream.openFile(file)` sẽ dừng sau khi xử lý dữ liệu có sẵn; nếu cửa sổ kết thúc sau thời gian cuối file, không có dữ liệu bổ sung. Với repository đang được JVM cập nhật, stream có thể chờ events mới; `setEndTime` có thể dùng làm mốc tự đóng.
+When processing a JFR file, `EventStream.openFile(file)` stops after processing available data; if the end time lies after the end of the file, no extra data appears. For a repository actively updated by a JVM, the stream can wait for new events; `setEndTime` can serve as an auto-close bound.
 
-Do các events được flush theo batch/chunk, **thời điểm callback nhận được event không nhất thiết trùng thời điểm sự kiện xảy ra**. Không dùng `Instant.now()` bên trong callback làm thay thế cho `event.getStartTime()/getEndTime()` nếu cần phân tích lịch sử.
+Because events are flushed in batches/chunks, **the time a callback receives an event does not necessarily equal the time the event occurred**. Do not use `Instant.now()` inside a callback as a substitute for `event.getStartTime()/getEndTime()` when performing historical analysis.
 
-## 9. Sắp xếp và giao sự kiện: đừng suy ra thứ tự toàn cục
+## 9. Event Ordering and Delivery: Do Not Infer Global Ordering
 
-Tài liệu `EventStream` cho biết:
+The `EventStream` documentation states:
 
-- Events được giao **theo batch**.
-- Trong một batch, events được sắp theo **thời điểm kết thúc**.
-- Sự kiện ở batch sau có thể mang timestamp nhỏ hơn sự kiện ở batch trước, vì chỉ những event có sẵn tại thời điểm flush mới được sắp tương đối trong batch đó.
-- Có thể gọi `setOrdered(false)` khi không cần sắp để giảm công việc sắp xếp.
+- Events are delivered **in batches**.
+- Within a batch, events are sorted by **end time**.
+- An event in a later batch may carry an earlier timestamp than an event in an earlier batch, because only events available at flush time are sorted relative to that batch.
+- You can call `setOrdered(false)` when sorting is unnecessary to reduce sorting overhead.
 
-Vì vậy, với nguồn **live repository**, **không** khẳng định toàn bộ callback nhận event theo một thứ tự tăng tuyệt đối trên timeline. Nếu cần báo cáo thứ tự toàn cục sau thu thập, hãy lưu các trường cần thiết rồi sort lại theo timestamp trong phạm vi hữu hạn; đồng thời lưu ý đến độ trễ flush, dữ liệu đến muộn và chi phí bộ nhớ.
+Therefore, with a **live repository** source, **do not** assert that all callbacks receive events in strictly increasing timeline order. If a globally ordered report is needed after collection, store the required fields and re-sort by timestamp within a bounded scope; also account for flush latency, late-arriving data, and memory cost.
 
-### Tránh giữ `RecordedEvent` dài hơn callback nếu bật reuse
+### Avoid Retaining `RecordedEvent` Beyond the Callback When Reuse Is Enabled
 
-`EventStream.setReuse(boolean)` cho phép reuse cùng object `RecordedEvent` cho các lần dispatch. Nếu reuse là true, đừng giữ tham chiếu event sau khi callback kết thúc. Hãy **trích dữ liệu cần thiết ngay trong callback**, hoặc đặt `setReuse(false)` trước khi bắt đầu stream nếu muốn giữ objects riêng (đổi lại có thể tăng cấp phát bộ nhớ).
+`EventStream.setReuse(boolean)` allows reusing the same `RecordedEvent` object across dispatches. When reuse is `true`, do not keep references to the event after the callback finishes. **Extract needed data directly inside the callback**, or set `setReuse(false)` before starting the stream if you want distinct objects (at the cost of extra memory allocation).
 
-Trong ví dụ mục 6, callback chỉ lấy `int id` và thêm vào `List<Integer>`, không giữ `RecordedEvent`. Vì vậy không cần thay đổi reuse.
+In the Section 6 example, the callback extracts only `int id` and adds it to `List<Integer>`, without retaining `RecordedEvent`. Thus, changing reuse is unnecessary there.
 
-## 10. Sử dụng với nguồn repository đang chạy
+## 10. Usage with a Running Repository Source
 
-Một dạng minh họa cho JVM hiện tại:
+An illustrative pattern for the current JVM:
 
 ~~~java
 import java.time.Duration;
@@ -434,19 +434,19 @@ try (EventStream stream = EventStream.openRepository()) {
 }
 ~~~
 
-Đây là **mảnh mã đặt trong phương thức có xử lý `IOException/InterruptedException`**; không phải class chạy độc lập.
+This is a **code fragment inside a method handling `IOException/InterruptedException`**; it is not a standalone runnable class.
 
-Điều cần hiểu:
+Key points to understand:
 
-1. `openRepository()` dùng repository của chính JVM; **không tự tạo recording mới** chỉ vì stream được mở. Phải có sự kiện thực sự được thu thập/flush vào nguồn.
-2. `from` cách `Instant.now()` 30 giây chỉ yêu cầu bắt đầu tìm từ mốc đó **nếu dữ liệu còn hiện diện** trong repository.
-3. `to` là mốc 10 giây trong tương lai. Khi đến mốc kết thúc, stream được đóng; callback có thể nhận ít, nhiều hoặc **0** sự kiện `jdk.CPULoad` tùy recording, event settings và flush.
-4. `startAsync()` cho phép thread gọi tiếp tục. `awaitTermination(Duration.ofSeconds(15))` chỉ chờ **tối đa** khoảng đó; nó không tự chứng minh mọi event mong muốn đã được thu thập.
-5. Try-with-resources đóng stream kể cả khi bị lỗi; không nên để stream chạy vô hạn sau khi chức năng giám sát đã kết thúc.
+1. `openRepository()` uses the JVM's own repository; it **does not create a new recording** merely by opening the stream. Events must actually be collected/flushed into the source.
+2. `from` set 30 seconds before `Instant.now()` only asks to start looking from that point **if the data is still present** in the repository.
+3. `to` is 10 seconds in the future. Upon reaching the end time, the stream is closed; the callback may receive a few, many, or **0** `jdk.CPULoad` events depending on recordings, event settings, and flushes.
+4. `startAsync()` lets the calling thread continue. `awaitTermination(Duration.ofSeconds(15))` waits **at most** that duration; it does not prove all desired events were collected.
+5. Try-with-resources closes the stream even on errors; avoid leaving a stream running indefinitely after monitoring is finished.
 
-### Khi cần tạo recording cùng lúc
+### When You Need to Create a Recording Simultaneously
 
-`jdk.jfr.consumer.RecordingStream` triển khai `EventStream` và có thể bật các event cụ thể rồi bắt đầu recording của JVM hiện tại. Ví dụ:
+`jdk.jfr.consumer.RecordingStream` implements `EventStream` and can enable specific events and start a recording on the current JVM. Example:
 
 ~~~java
 import java.time.Duration;
@@ -464,52 +464,52 @@ try (RecordingStream stream = new RecordingStream()) {
 }
 ~~~
 
-Đây là **mảnh mã tích hợp**. Nó không cam kết số lượng event cố định vì periodic event phụ thuộc thời gian chạy và flush. `RecordingStream` phù hợp khi ứng dụng muốn **tạo và tiêu thụ** recording từ hiện tại. `EventStream.openFile` phù hợp khi cần **đọc lại lịch sử trong một tệp**.
+This is an **integration snippet**. It does not promise a fixed event count because periodic events depend on runtime execution and flushing. `RecordingStream` fits when an application wants to **create and consume** a recording from the present onward. `EventStream.openFile` fits when you need to **replay history in a file**.
 
-Đặt `setStartTime` về thời gian quá khứ trên RecordingStream **không thể làm nó tạo sự kiện trước khi recording bắt đầu**.
+Setting `setStartTime` to a past time on a `RecordingStream` **cannot make it generate events from before the recording started**.
 
-## 11. Những lỗi thường gặp và cách sửa
+## 11. Common Mistakes and Fixes
 
-| Lỗi hoặc hiểu nhầm | Vì sao sai | Cách làm đúng |
+| Mistake or Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Đặt `setStartTime` sau `startAsync()` | Stream đã bắt đầu; API ném `IllegalStateException` | Cấu hình từ trước khi start |
-| Truyền `LocalDateTime` trực tiếp | Setter yêu cầu `Instant` | Quy đổi qua `ZoneId` rồi `toInstant()` |
-| Dùng ngày/giờ địa phương nhưng giả định là UTC | Lệch nhiều giờ, chọn sai khoảng | Xác định zone/offset ở đầu vào |
-| Gọi `Instant.parse("2026-11-07T09:00")` | Thiếu offset/UTC phù hợp | Dùng `LocalDateTime + ZoneId` hoặc ISO-8601 có `Z` |
-| Để `from >= to` | Khoảng không hợp lý với nghiệp vụ | Tự kiểm tra `from.isBefore(to)` trước khi cấu hình |
-| Nghĩ setter lọc mọi event theo chính xác [from,to) nghiệp vụ | Setter đặt thời gian **của stream**, không mô tả đầy đủ mọi quy tắc cho duration event | Dùng predicate tường minh theo `getStartTime/getEndTime` |
-| Coi event kết thúc lúc nào là lúc callback chạy | Sự kiện có thể được giao khi batch/chunk flush | Đọc timestamp từ `RecordedEvent` |
-| Cho rằng setStartTime lấy lại lịch sử đã bị xóa | Dữ liệu không còn trong repository/tệp | Bảo đảm retention và recording từ trước |
-| Mở `openRepository()` rồi đợi có toàn bộ sự kiện | Mặc định là sự kiện flush tiếp theo; nguồn có thể không đang ghi | Kiểm tra recording/event settings |
-| Dùng `onEvent(event -> ...)` rồi xử lý mọi loại | Nhiều callback ngoài nhu cầu và chi phí phân loại | Dùng `onEvent("event.name", ...)` khi biết loại |
-| Giữ `RecordedEvent` khi reuse bật | Object có thể được dùng lại cho event khác | Trích dữ liệu trong callback hoặc `setReuse(false)` |
-| Mong `startAsync()` là đã xử lý hết | Callback chạy trong thread khác | Dùng `awaitTermination`/signal và lifecycle đúng |
-| Nghĩ `setEndTime` dừng mọi JFR trong JVM | Nó là mốc kết thúc của **stream**, không phải nút xóa các recording khác | Điều khiển recording qua API quản lý riêng |
-| Test số event trong nguồn live bằng một con số cố định | Phụ thuộc flush, event settings, tần suất | Tạo file fixture hữu hạn như mục 6 để kiểm tra |
-| Phân tích JFR file từ nơi không tin cậy | Tệp có thể chứa dữ liệu nhạy cảm hoặc không hợp lệ | Chỉ mở recording từ nguồn đáng tin và giới hạn quyền |
+| Calling `setStartTime` after `startAsync()` | The stream has already started; the API throws `IllegalStateException` | Configure before starting |
+| Passing `LocalDateTime` directly | The setter requires `Instant` | Convert via `ZoneId` then `toInstant()` |
+| Using local date/time while assuming UTC | Off by hours, selects the wrong window | Specify zone/offset on input |
+| Calling `Instant.parse("2026-11-07T09:00")` | Missing appropriate offset/UTC designator | Use `LocalDateTime + ZoneId` or ISO-8601 with `Z` |
+| Allowing `from >= to` | Nonsensical range for business logic | Check `from.isBefore(to)` before configuring |
+| Thinking setters filter every event by exact business `[from, to)` | Setters configure **stream** bounds, not all duration-event policies | Use an explicit predicate on `getStartTime/getEndTime` |
+| Assuming event end time equals callback execution time | Events may be delivered when a batch/chunk flushes | Read timestamps from `RecordedEvent` |
+| Assuming `setStartTime` recovers deleted history | Data is no longer in the repository/file | Ensure retention and recording beforehand |
+| Opening `openRepository()` and expecting all events | Defaults to next flushed event; source may not be recording | Check recording/event settings |
+| Using `onEvent(event -> ...)` and handling all types | Excessive unneeded callbacks and classification cost | Use `onEvent("event.name", ...)` when type is known |
+| Retaining `RecordedEvent` with reuse enabled | The object may be reused for another event | Extract data in the callback or call `setReuse(false)` |
+| Expecting `startAsync()` to have finished processing | Callbacks run on another thread | Use `awaitTermination`/signals and proper lifecycle |
+| Thinking `setEndTime` stops all JFR in the JVM | It is the end bound of **this stream**, not a kill switch for other recordings | Control recordings via dedicated management APIs |
+| Testing live-source event counts against a hardcoded number | Depends on flushing, event settings, and frequency | Create a finite fixture file like Section 6 for tests |
+| Analyzing JFR files from untrusted locations | Files may contain sensitive or malformed data | Open recordings only from trusted sources with restricted permissions |
 
-## 12. Checklist triển khai cho ứng dụng
+## 12. Application Implementation Checklist
 
-1. **Nguồn dữ liệu:** đọc file `.jfr`, repository JVM đang chạy hay tạo recording mới?
-2. **Mốc thời gian:** `from/to` là `Instant` UTC đúng chưa? Nếu đến từ ngày/giờ địa phương, zone đã đúng chưa?
-3. **Hợp lệ:** `from.isBefore(to)` có đúng không? Nếu cửa sổ rỗng là có chủ đích, ứng dụng sẽ báo gì?
-4. **Lifecycle:** đã gọi setters và đăng ký callback **trước** `start/startAsync` chưa?
-5. **Event types:** nên chọn rõ `onEvent("jdk.EventName", ...)` thay vì xử lý tất cả?
-6. **Điều kiện của event:** với duration event, ứng dụng muốn lấy event kết thúc, nằm trọn hay chồng lấn khoảng?
-7. **Ranh giới:** cần [from,to) hay [from,to]? Predicate bên trong callback có thể hiện chính xác không?
-8. **Availability:** nguồn có chứa dữ liệu trong khoảng đó không, hay repository đã hết retention?
-9. **Delivery:** xử lý sync hay async? Có thể trễ flush? Callback có thread safety và xử lý exception chưa?
-10. **Ordering:** có giả định sai về thứ tự toàn cục giữa các batch không?
-11. **Performance:** có giữ quá nhiều event trong RAM hoặc lọc quá rộng không?
-12. **Bảo mật:** `.jfr` có thể chứa class/thread/file/network metadata hoặc custom payload; đã quản lý quyền đọc/retention chưa?
+1. **Data source:** reading a `.jfr` file, a running JVM repository, or creating a new recording?
+2. **Timestamps:** are `from/to` accurate UTC `Instant`s? If derived from local date/time, is the zone right?
+3. **Validity:** does `from.isBefore(to)` hold? If an empty window is intentional, how will the application report it?
+4. **Lifecycle:** were setters called and callbacks registered **before** `start/startAsync`?
+5. **Event types:** should you specify `onEvent("jdk.EventName", ...)` instead of processing everything?
+6. **Event condition:** for duration events, does the app want events ending in, fully contained in, or overlapping the range?
+7. **Boundaries:** do you need `[from, to)` or `[from, to]`? Does the in-callback predicate express that accurately?
+8. **Availability:** does the source contain data for that range, or has repository retention expired?
+9. **Delivery:** sync or async? Possible flush delay? Are callbacks thread-safe and handling exceptions?
+10. **Ordering:** are there any false assumptions about global ordering across batches?
+11. **Performance:** are too many events held in RAM or filters set too broadly?
+12. **Security:** `.jfr` files can hold class/thread/file/network metadata or custom payloads; are read permissions and retention managed?
 
-## 13. Bài tập và đáp án gợi ý
+## 13. Exercises and Suggested Answers
 
-### Bài 1 — Đặt khoảng 5 phút
+### Exercise 1 — Setting a 5-Minute Window
 
-Có file recording và muốn đọc CPU load từ `09:00` đến `09:05` ngày 7/11/2026 tại Việt Nam. Hãy tạo hai `Instant` và đặt setter trước khi start.
+You have a recording file and want to read CPU load from `09:00` to `09:05` on November 7, 2026 in Vietnam. Create two `Instant`s and configure the setters before starting.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -528,45 +528,45 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ~~~
 
-Đây là **mảnh mã tích hợp** (cần import các type, `file` trỏ tới file có thật). Hai mốc UTC là `02:00:00Z` và `02:05:00Z`.
+This is an **integration snippet** (requires type imports and `file` pointing to a real file). The two UTC instants are `02:00:00Z` and `02:05:00Z`.
 
-### Bài 2 — Dùng startAsync rồi đổi khoảng
+### Exercise 2 — Calling `startAsync` Then Changing the Window
 
 ~~~java
 stream.startAsync();
 stream.setEndTime(Instant.now().plusSeconds(30));
 ~~~
 
-**Đáp án:** sai. `setEndTime` phải gọi **trước** khi stream bắt đầu; API có thể ném `IllegalStateException`. Sửa thứ tự: đặt end time, đăng ký callback, rồi gọi `startAsync()`.
+**Answer:** wrong. `setEndTime` must be called **before** the stream starts; the API may throw `IllegalStateException`. Fix the order: set the end time, register callbacks, then call `startAsync()`.
 
-### Bài 3 — Duration event chồng lấn cửa sổ
+### Exercise 3 — Duration Event Overlapping a Window
 
-Một event bắt đầu lúc 10:00:00 và kết thúc 10:00:05. Khoảng phân tích [10:00:02, 10:00:04) có chứa event đó không?
+An event starts at 10:00:00 and ends at 10:00:05. Does the analysis interval `[10:00:02, 10:00:04)` contain this event?
 
-**Đáp án:** theo chính sách **fully contained**, không; theo **overlaps**, có; theo chính sách **end within**, không. Vì vậy ứng dụng cần xác định rõ ngữ nghĩa trước khi lọc. Hai setter không thay thế quyết định này.
+**Answer:** under the **fully contained** policy, no; under **overlaps**, yes; under the **end within** policy, no. Therefore, the application must clarify the semantics before filtering. The two setters do not replace this decision.
 
-### Bài 4 — Không có sự kiện dù khoảng hợp lệ
+### Exercise 4 — No Events Despite a Valid Window
 
-`from` là 30 phút trước nhưng bạn mở `EventStream.openRepository()` và không nhận event nào của loại `jdk.CPULoad`. Hãy nêu ít nhất ba nguyên nhân có thể.
+`from` is 30 minutes ago, yet you open `EventStream.openRepository()` and receive zero `jdk.CPULoad` events. List at least three possible causes.
 
-**Đáp án gợi ý:** repository không còn dữ liệu cũ; không có recording/event type đang enabled; event chưa được flush; khoảng đã kết thúc; sự kiện trong khoảng không tồn tại. Đừng vội cho rằng setter bị lỗi.
+**Suggested answer:** the repository no longer retains older data; no recording or event type is enabled; events have not been flushed yet; the window has already ended; or no events existed in that window. Do not rush to blame the setters.
 
-### Bài 5 — Chứng minh lọc khoảng từ fixture
+### Exercise 5 — Proving Range Filtering from a Fixture
 
-Chạy `EventStreamWindowDemo.java`, quan sát `window-ids=[2]`. Sau đó chỉnh `from` nằm giữa event 2 và event 3; `to` là mốc sau event 3 một khoảng. Dự đoán event được chọn theo timestamp, rồi chạy và so sánh. Chú ý tránh đặt ranh giới đúng timestamp của event để không phụ thuộc chính sách ở biên.
+Run `EventStreamWindowDemo.java` and observe `window-ids=[2]`. Then adjust `from` to lie between event 2 and event 3, and `to` to be slightly after event 3. Predict which events will be selected by timestamp, then run and compare. Be careful not to place boundaries directly on event timestamps so results do not depend on boundary edge cases.
 
-### Bài 6 — Chọn đúng timestamp
+### Exercise 6 — Choosing the Right Timestamp
 
-Trong một event duration, `getStartTime()` nằm trước `from` và `getEndTime()` nằm trong [from,to). Hãy cho biết event được nhận theo ba chính sách ở mục 7.
+In a duration event, `getStartTime()` is before `from` and `getEndTime()` lies in `[from, to)`. State whether the event is accepted under the three policies in Section 7.
 
-**Đáp án:** `end within`: có; `fully contained`: không; `overlaps`: có (khi event duration dương và thời gian thực sự chồng lấn).
+**Answer:** `end within`: yes; `fully contained`: no; `overlaps`: yes (since the event has positive duration and actually overlaps the interval).
 
-## 14. Tài liệu chính thức còn áp dụng
+## 14. Applicable Official Documentation
 
-- [Oracle JDK 25 — EventStream API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `setStartTime`, `setEndTime`, `openFile`, `openRepository`, `start/startAsync`, flush, ordering, reuse và callback lifecycle.
-- [Oracle JDK 17 — EventStream API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): xác nhận các phương thức đã ổn định và có từ Java 14.
-- [Oracle JDK 17 — RecordedEvent API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): timestamp bắt đầu/kết thúc của event và `getDuration()`.
-- [Oracle JDK 17 — RecordingFile API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc recording đã lưu, `readAllEvents`.
-- [Oracle JDK 17 — Recording API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): cách tạo và dump recording dùng trong ví dụ.
-- [Oracle JDK 17 — Event API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events và `commit()`.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): cơ sở thiết kế cơ chế event streaming được đưa vào Java 14.
+- [Oracle JDK 25 — EventStream API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `setStartTime`, `setEndTime`, `openFile`, `openRepository`, `start/startAsync`, flush, ordering, reuse, and callback lifecycle.
+- [Oracle JDK 17 — EventStream API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): confirms methods are stable and available since Java 14.
+- [Oracle JDK 17 — RecordedEvent API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): event start/end timestamps and `getDuration()`.
+- [Oracle JDK 17 — RecordingFile API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading saved recordings, `readAllEvents`.
+- [Oracle JDK 17 — Recording API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): creating and dumping recordings used in examples.
+- [Oracle JDK 17 — Event API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events and `commit()`.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): design basis for event streaming introduced in Java 14.

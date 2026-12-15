@@ -1,57 +1,57 @@
-# Kiểm thử quá tải, timeout và ngắt khi chờ
+# Testing Overload, Timeouts, and Interruption While Waiting
 
-## 1. Mục tiêu: chứng minh hành vi và bảo vệ bộ kiểm thử khỏi bị treo
+## 1. Goal: prove behavior and protect the test suite from hanging
 
-Một bài kiểm thử cho `BlockingDeque` không chỉ cần xác nhận lấy ra đúng phần tử. Nó còn phải trả lời ba câu hỏi: khi không đủ điều kiện thì thao tác có kết thúc sai không; khi điều kiện được đáp ứng thì nó có tiếp tục không; khi bị ngắt thì tác vụ có thoát đúng cách không.
+A test for `BlockingDeque` must do more than verify the right element comes out. It must also answer three questions: when conditions are not met, does the operation avoid finishing incorrectly; when conditions are satisfied, does it proceed; and when interrupted, does the task exit properly?
 
-Trong chương trình đồng thời, một kết quả “chạy thành công trên máy tôi” có thể đến từ thứ tự chạy thuận lợi. Ngược lại, một bài kiểm thử chờ vô hạn có thể làm cả bộ kiểm thử ngừng tiến triển khi gặp lỗi. Vì thế phải kiểm tra cả **hợp đồng thao tác** và **giới hạn chờ của chính bộ kiểm thử**.
+In concurrent programs, a "works on my machine" result can come from a lucky execution order. Conversely, an infinitely waiting test can stall the entire test suite when a bug occurs. Therefore, you must verify both **the operation contract** and **wait bounds for the test suite itself**.
 
-Quá tải trong bài này là tình huống bên tạo muốn thêm công việc trong khi deque hữu hạn đã đầy. Nó khác với trường hợp bên lấy phải chờ vì deque rỗng, nhưng cả hai đều cần kiểm thử đường chờ và đường ngắt.
+Overload in this article refers to a producer trying to add work when a bounded deque is full. It differs from a consumer waiting because the deque is empty, though both require testing wait paths and interrupt paths.
 
-## 2. Lập ma trận hành vi trước khi viết mã
+## 2. Build a behavior matrix before writing code
 
-Với `BlockingDeque`, phương thức thêm/lấy có các dạng không chờ, chờ hoặc chờ có thời hạn. `takeFirst`/`takeLast` chờ dữ liệu; `putFirst`/`putLast` chờ chỗ; `poll` có thời hạn trả `null` nếu chưa lấy được; `offer` có thời hạn trả `false` nếu chưa thêm được. Các lời gọi chờ có thể ném `InterruptedException`. [Hợp đồng BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
+On `BlockingDeque`, add/remove methods have non-waiting, waiting, and timed-waiting forms. `takeFirst`/`takeLast` wait for data; `putFirst`/`putLast` wait for space; timed `poll` returns `null` if nothing is retrieved; timed `offer` returns `false` if nothing is inserted. Waiting calls can throw `InterruptedException`. [BlockingDeque contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
 
-| Tình huống | Kích thích do kiểm thử tạo ra | Điều phải kiểm tra |
+| Scenario | Stimulus created by test | What must be verified |
 | --- | --- | --- |
-| Deque đầy | Thử `offer` không chờ | Trả `false`, dữ liệu cũ còn nguyên |
-| Deque đầy | Dùng `add` | Ném `IllegalStateException`, không thêm phần tử |
-| Deque rỗng | Gọi `take`, sau đó thêm dữ liệu | Chưa hoàn thành trước lúc thêm; sau đó lấy đúng và xóa phần tử |
-| Deque đầy | Gọi `put`, sau đó lấy bớt | Chưa hoàn thành trước khi có chỗ; sau đó thêm thành công |
-| Không có dữ liệu/chỗ trong toàn bộ khoảng chờ | Gọi `poll`/`offer` có thời hạn | Nhận `null`/`false`, trạng thái không thay đổi |
-| Điều kiện vẫn chưa thỏa mãn | Ngắt luồng đang thực hiện lời gọi chờ | Nhận đúng `InterruptedException`; tác vụ kết thúc |
-| Có nhiều bên tạo/lấy | Chạy một đợt tải có định danh công việc | Không vượt giới hạn, không mất/trùng ngoài chính sách đã định |
+| Full deque | Try non-waiting `offer` | Returns `false`, existing data intact |
+| Full deque | Call `add` | Throws `IllegalStateException`, nothing added |
+| Empty deque | Call `take`, then add data | Has not completed before adding; then retrieves and removes item |
+| Full deque | Call `put`, then remove an item | Has not completed before space opens; then inserts successfully |
+| No data/space for entire wait | Call timed `poll`/`offer` | Returns `null`/`false`, state unchanged |
+| Condition still unmet | Interrupt thread executing waiting call | Throws `InterruptedException`; task exits |
+| Multiple producers/consumers | Run a bounded batch with job IDs | Capacity respected, no loss/duplication outside defined policy |
 
-Cần xét cả hai đầu. Nhưng không gộp quá nhiều điều kiện vào một ca: bài kiểm thử timeout không nên đồng thời có bên tạo ngẫu nhiên thêm dữ liệu, vì khi đó có phần tử và hết thời gian đều có thể là kết quả hợp lệ.
+Both ends should be covered. Do not pack too many conditions into one case: a timeout test should not simultaneously have a random producer inserting data, because then both getting an item and timing out would be valid outcomes.
 
-## 3. Ba loại thời hạn rất dễ nhầm
+## 3. Three distinct timeouts that are easy to confuse
 
-Ví dụ `queue.pollFirst(40, MILLISECONDS)` được quan sát bằng `future.get(5, SECONDS)`. Có ít nhất hai thời hạn độc lập:
+For example, `queue.pollFirst(40, MILLISECONDS)` observed via `future.get(5, SECONDS)` involves at least two independent timeouts:
 
-- **Thời hạn nghiệp vụ của thao tác:** 40 ms mà `pollFirst` dùng để chờ phần tử.
-- **Thời hạn của bộ kiểm thử:** 5 giây dành cho việc đợi tác vụ hoàn tất và báo lỗi nếu không tiến triển.
+- **Business timeout of the operation:** the 40 ms `pollFirst` uses to wait for an element.
+- **Guard timeout of the test suite:** the 5 seconds spent waiting for the task to finish and failing if it stalls.
 
-Ngoài ra còn có cửa sổ quan sát như `get(80, MILLISECONDS)` để kiểm tra tác vụ chưa thông báo hoàn thành trong một giai đoạn không có dữ liệu/chỗ trống.
+There is also an observation window such as `get(80, MILLISECONDS)` to verify a task has not reported completion during a period with no data/space.
 
-`Future.get` hết thời hạn ném `TimeoutException` ở luồng quan sát; việc đó không tự hủy tác vụ và không chứng minh lời gọi deque đã kết thúc. Hủy là một thao tác riêng. Lỗi phát sinh bên trong tác vụ được quan sát qua `ExecutionException`, với nguyên nhân gốc trong `getCause()`. [Tài liệu Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html)
+`Future.get` timing out throws `TimeoutException` on the observer thread; it does not cancel the task and does not prove the deque call returned. Cancellation is a separate operation. Exceptions thrown inside the task are observed via `ExecutionException`, with the root cause in `getCause()`. [Future documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html)
 
-Vì vậy không viết bài kiểm thử như “bắt được `TimeoutException` từ `Future.get` thì `poll` đã hết thời gian đúng”. Muốn kiểm tra timeout của `poll`, phải lấy được **kết quả `null` của tác vụ**; nếu thời hạn bảo vệ 5 giây hết trước thì bài kiểm thử thất bại.
+Therefore, never write a test saying "catching `TimeoutException` from `Future.get` means `poll` timed out properly." To test `poll`'s timeout, you must obtain **the task's `null` return value**; if the 5-second guard timeout expires first, the test fails.
 
-## 4. Điều phối thứ tự bằng tín hiệu, không phỏng đoán bằng sleep
+## 4. Coordinate ordering with signals, not sleep guesses
 
-Mẫu dễ hỏng là khởi động một luồng, `sleep(100)`, rồi mặc định rằng luồng đó đã vào `takeFirst()`. Máy tải nặng có thể chưa kịp chạy luồng mới. Máy nhanh cũng có thể hoàn thành một nhánh khác trước lúc ta quan sát.
+A fragile pattern is starting a thread, calling `sleep(100)`, and assuming it has entered `takeFirst()`. A heavily loaded machine might not have scheduled the new thread yet. A fast machine might complete another branch before you observe it.
 
-Sử dụng tín hiệu như `CountDownLatch` để biết tác vụ đã đến một điểm xác định. Tuy nhiên, latch đặt ngay trước lời gọi deque **chỉ xác nhận đã đến điểm đó**, không chứng minh tại đúng thời điểm khác luồng đang ở trạng thái `WAITING`.
+Use signals like `CountDownLatch` to know a task reached a specific point. However, a latch placed right before a deque call **only confirms that point was reached**, not that at some later instant the thread is in `WAITING` state.
 
-Cách kiểm tra hữu ích ở mức hợp đồng là giữ điều kiện không thể thành công: không có bên tạo khi đang kiểm tra `take` trên deque rỗng; không có bên lấy khi đang kiểm tra `put` trên deque đầy. Sau khi đã quan sát tác vụ chưa báo hoàn thành, bài kiểm thử chủ động thay đổi đúng một điều kiện rồi đợi kết quả với thời hạn bảo vệ.
+A sound contract-level test keeps the success condition impossible: no producer while testing `take` on an empty deque; no consumer while testing `put` on a full deque. After observing that the task has not reported completion, the test explicitly changes one condition and awaits the result with a guard timeout.
 
-Điều này kiểm tra hành vi có thể quan sát, không phụ thuộc tên luồng nội bộ, cách dùng khóa hoặc trạng thái JVM tại một thời điểm lấy mẫu. Một cửa sổ quan sát hữu hạn vẫn không phải bằng chứng toán học về mọi lịch chạy có thể có.
+This tests observable behavior without depending on internal thread names, lock implementation, or JVM thread states at a sampled moment. A finite observation window is still not a mathematical proof over every possible schedule.
 
-## 5. Bộ kiểm thử độc lập, chạy được trên Java 17+
+## 5. Standalone test suite runnable on Java 17+
 
-Lưu toàn bộ chương trình dưới đây thành `DequeWaitingTest.java`. Chương trình chỉ dùng JDK, không cần JUnit hoặc thư viện ngoài. Hàm `check` luôn hoạt động; không cần bật tùy chọn `-ea` như khi dùng từ khóa `assert`.
+Save the full program below as `DequeWaitingTest.java`. It uses only the JDK, requiring no JUnit or external libraries. The `check` helper always runs; there is no need for `-ea` as with the `assert` keyword.
 
-`Running` quản lý một tác vụ phụ: báo đã bắt đầu, giữ kết quả qua `FutureTask`, giới hạn mọi lần chờ kết quả và dọn luồng trong `close()`. Việc dùng `FutureTask` giúp ngoại lệ của tác vụ quay về luồng kiểm thử thay vì chỉ được in ra rồi bị bỏ qua. [Tài liệu FutureTask](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html)
+`Running` manages a worker task: signals start, captures the result via `FutureTask`, bounds every result wait, and cleans up the thread in `close()`. Using `FutureTask` brings task exceptions back to the test thread instead of merely printing and ignoring them. [FutureTask documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html)
 
 ```java
 import java.util.ArrayList;
@@ -218,14 +218,14 @@ public class DequeWaitingTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -encoding UTF-8 DequeWaitingTest.java
 java DequeWaitingTest
 ```
 
-Đầu ra khi mọi ca đạt:
+Output when all cases pass:
 
 ```text
 capacity PASS
@@ -237,53 +237,53 @@ interrupt-last PASS
 ALL PASS
 ```
 
-Nếu một điều kiện sai hoặc hết thời hạn bảo vệ, chương trình kết thúc bằng lỗi thay vì in `ALL PASS`. Các dòng đầu ra do luồng chính in sau khi kiểm tra xong, nên không cần dự đoán thứ tự những lệnh in đến từ nhiều luồng.
+If any check fails or a guard timeout expires, the program exits with an error rather than printing `ALL PASS`. Output lines are printed by the main thread after checks complete, so there is no need to predict interleaved print order across threads.
 
-## 6. Mỗi nhóm kiểm thử thực sự chứng minh điều gì?
+## 6. What does each test group actually prove?
 
-### 6.1. capacity: quá tải không làm hỏng dữ liệu đang đợi
+### 6.1. capacity: overload does not corrupt queued data
 
-Deque có dung lượng 2 và chứa `[1, 2]`. Thêm phần tử thứ ba ở đầu bằng `offerFirst` phải thất bại, còn `addLast` phải ném đúng ngoại lệ. Bài kiểm thử xác nhận nội dung vẫn là `[1, 2]`, không chỉ kiểm tra giá trị trả về.
+The deque has capacity 2 and holds `[1, 2]`. Adding a third element at the front via `offerFirst` must fail, and `addLast` must throw the right exception. The test verifies the contents remain `[1, 2]`, rather than checking only return values.
 
-Kiểm tra hậu trạng thái bắt được lỗi như vô tình loại phần tử cũ để nhường chỗ hoặc thêm ở sai nhánh xử lý. Việc lấy bản sao bằng `ArrayList` ở đây có ý nghĩa rõ ràng vì không có luồng nào khác đang thay đổi deque.
+Checking post-state catches bugs such as accidentally evicting an old element to make room or inserting in the wrong branch. Copying via `ArrayList` here is well-defined because no other thread is mutating the deque.
 
-Đây là ca quá tải chức năng có điều kiện kiểm soát. Nó không phải phép thử thông lượng và cũng không tạo áp lực bộ nhớ bằng cách thêm hàng triệu phần tử.
+This is a controlled functional overload case. It is neither a throughput benchmark nor a memory-pressure test adding millions of elements.
 
-### 6.2. timeouts: phải nhận kết quả từ chính thao tác có thời hạn
+### 6.2. timeouts: must retrieve the result from the timed operation itself
 
-Hai `poll` chạy trên deque rỗng mà không có bên tạo. Hai `offer` có thời hạn chạy trên deque đầy mà không có bên lấy. Bộ kiểm thử đợi kết quả thực sự qua `guarded`, rồi kiểm tra dữ liệu còn nguyên.
+Two `poll` calls run on an empty deque with no producer. Two timed `offer` calls run on a full deque with no consumer. The test suite awaits actual results via `guarded`, then checks that data remains untouched.
 
-Thời hạn 5 giây bảo vệ bài kiểm thử nếu một lời gọi có lỗi không kết thúc. Nó không thay đổi thời hạn 40 ms của thao tác đang được thử. Bài này kiểm tra kết quả và khả năng kết thúc; chưa kiểm tra độ chính xác thời gian ở mức mili giây.
+The 5-second timeout guards the test suite in case a buggy call hangs. It does not alter the 40 ms timeout of the operation under test. This verifies outcomes and termination; it does not test millisecond-level timing precision.
 
-### 6.3. unblock: điều kiện được đáp ứng thì lời gọi đi tiếp
+### 6.3. unblock: when the condition is satisfied, the call proceeds
 
-Với `take`, kiểm thử bắt đầu từ rỗng, quan sát chưa hoàn thành, rồi mới đưa vào 7. Với `put`, deque đã chứa 10; chỉ sau khi quan sát chưa hoàn thành mới lấy 10 ra để giải phóng chỗ.
+For `take`, the test starts empty, observes it is still pending, and only then supplies `7`. For `put`, the deque already holds `10`; only after observing it is still pending does it remove `10` to free space.
 
-Hai phần kiểm tra bổ sung cho nhau. Chỉ thử timeout/ngắt mà không thử tiếp tục thành công có thể bỏ sót một lớp lỗi khiến lời gọi không được đánh thức khi điều kiện đã thay đổi.
+These two checks complement each other. Testing only timeouts/interrupts without testing successful resumption can miss a class of bugs where a waiting call fails to wake when the condition changes.
 
-Trong deque dung lượng 1, kiểm thử này tập trung vào điều kiện chờ ở từng đầu. Nó không chứng minh thứ tự nhiều phần tử ở hai đầu; cần một ca riêng với dung lượng lớn hơn để phân biệt rõ `first` và `last` về thứ tự.
+With a capacity-1 deque, this test focuses on waiting conditions at each end. It does not prove multi-element ordering across both ends; a separate test with larger capacity is needed to distinguish `first` from `last` ordering.
 
-### 6.4. interrupts: kiểm tra nguyên nhân ngắt, không chỉ trạng thái Future
+### 6.4. interrupts: verify the interrupt cause, not just Future state
 
-Không có bên nào làm deque rỗng trở thành có dữ liệu hoặc deque đầy trở thành có chỗ trong ca này. Sau khi quan sát tác vụ chưa hoàn thành, luồng kiểm thử gọi `interrupt()` trực tiếp lên luồng phụ và đợi ngoại lệ được chuyển qua `FutureTask`.
+No side makes the empty deque non-empty or the full deque non-full in this case. After observing the task is still pending, the test thread calls `interrupt()` directly on the worker thread and awaits the exception forwarded by `FutureTask`.
 
-Không dùng `cancel(true)` ở đây, vì khi Future đã bị hủy, việc quan sát `CancellationException` chỉ xác nhận trạng thái Future bị hủy; nó chưa chứng minh đoạn mã bên trong đã phản ứng bằng đúng `InterruptedException`. Ca này cần nhìn nguyên nhân lỗi từ lời gọi deque.
+`cancel(true)` is not used here because once a `Future` is cancelled, observing `CancellationException` only confirms the `Future`'s cancelled state; it does not prove the inner code reacted with an `InterruptedException`. This test needs to inspect the failure cause from the deque call.
 
-Latch và cửa sổ quan sát không bảo đảm tín hiệu ngắt đến sau đúng một lệnh máy bên trong phương thức. Nó có thể đến ngay trước hoặc trong lúc chờ; điều kiện deque vẫn không thể thỏa mãn. Nếu cần kiểm tra chính xác một điểm nội bộ của lớp tự viết, phải thiết kế điểm điều phối chuyên dụng thay vì xem mẫu này như bằng chứng về lịch chạy nội bộ.
+The latch and observation window do not guarantee the interrupt signal arrives after a specific machine instruction inside the method. It may arrive right before or during the wait; the deque condition remains unsatisfiable either way. If you need to test an exact internal point of a custom class, design a dedicated coordination hook instead of treating this pattern as proof of internal scheduling.
 
-### 6.5. close: mọi nhánh đều phải thu dọn
+### 6.5. close: every branch must clean up
 
-`try-with-resources` gọi `close` cả khi assertion hoặc tác vụ thất bại. Luồng được ngắt, đợi tối đa 5 giây rồi kiểm tra còn sống hay không. Trong ứng dụng sản xuất, việc xử lý `InterruptedException` thường phải tuân thủ quy tắc truyền ngoại lệ/khôi phục cờ ngắt của tầng quản lý tác vụ; ở bộ kiểm thử này, nguyên nhân được chuyển về để kiểm tra.
+`try-with-resources` calls `close` even if an assertion or task fails. The thread is interrupted, joined for up to 5 seconds, and checked to ensure it is no longer alive. In production applications, handling `InterruptedException` usually follows the task-management layer's propagation/flag-restoration rules; in this test suite, the cause is forwarded for inspection.
 
-`setDaemon(true)` chỉ là lớp bảo vệ để một luồng lỗi không giữ JVM sống mãi sau khi bộ kiểm thử đã báo thất bại. Nó không thay cho việc dọn luồng: `close` vẫn bắt buộc kiểm tra không còn luồng phụ. Với mã bị treo không phản ứng ngắt, còn cần thời hạn ở cấp tiến trình/CI để chặn cả bộ kiểm thử.
+`setDaemon(true)` is only a safety net so a buggy thread does not keep the JVM alive after the test suite reports failure. It does not replace thread cleanup: `close` still enforces that no worker thread leaks. For hung code that ignores interruption, process/CI-level timeouts are also needed to stop the entire suite.
 
-## 7. Kiểm tra thời gian mà không tạo bài thử chập chờn
+## 7. Checking timing without creating flaky tests
 
-Không viết `elapsedMillis == 40`. Thời gian thực tế chịu tác động của độ phân giải đồng hồ, việc được cấp CPU, GC và môi trường chạy. Một thời hạn chờ không phải lời hứa rằng câu lệnh kế tiếp của bên gọi sẽ chạy đúng vào thời điểm đó.
+Never write `elapsedMillis == 40`. Actual elapsed time is affected by timer resolution, CPU scheduling, GC, and runtime environment. A wait timeout is not a promise that the caller's next statement runs at that exact instant.
 
-Nếu cần quan sát thời lượng, dùng hiệu của hai lần `System.nanoTime()`, phù hợp với đo khoảng thời gian; không dùng nó như ngày/giờ tuyệt đối. [Tài liệu System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime())
+If you need to observe duration, use the difference between two `System.nanoTime()` calls, suitable for elapsed intervals; do not use it as wall-clock date/time. [System.nanoTime documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime())
 
-Đoạn sau minh họa đo riêng một lời gọi; `q` là deque rỗng do ca kiểm thử sở hữu và phương thức chứa đoạn này phải xử lý `InterruptedException`:
+The snippet below illustrates measuring a single call; `q` is an empty deque owned by the test case and the enclosing method must handle `InterruptedException`:
 
 ```java
 long started = System.nanoTime();
@@ -292,50 +292,50 @@ long elapsedNanos = System.nanoTime() - started;
 if (item != null) {
     throw new AssertionError("Unexpected element");
 }
-// Ghi elapsedNanos để chẩn đoán hoặc đánh giá với ngân sách đã xác định.
+// Record elapsedNanos for diagnostics or evaluation against a defined budget.
 ```
 
-Nếu đặt giới hạn trên cho thời lượng trong CI, cần khoảng dự phòng theo môi trường và phân biệt lỗi tiến triển với máy kiểm thử quá tải. Không chọn một ngưỡng sát 40 ms rồi coi mọi lần vượt nhẹ là lỗi cấu trúc đồng thời.
+If setting an upper bound on duration in CI, leave environment headroom and distinguish progress failures from an overloaded test machine. Do not pick a tight threshold near 40 ms and treat minor overshoots as concurrency bugs.
 
-Cũng không để ngưỡng quá rộng che khuất lỗi cần phát hiện. Kiểm thử hợp đồng, kiểm tra ngân sách độ trễ của ứng dụng và đánh giá hiệu năng là ba mục đích khác nhau; mỗi mục đích cần điều kiện chạy và tiêu chí riêng.
+Conversely, do not make thresholds so wide that they hide real bugs. Contract testing, application latency-budget checks, and performance benchmarking are three distinct goals; each requires its own execution setup and criteria.
 
-## 8. Mở rộng thành kiểm thử tải có đối soát
+## 8. Scaling up to reconciled load tests
 
-Một deque đầy trong ca nhỏ không chứng minh toàn bộ hệ thống sẽ xử lý quá tải đúng. Để kiểm tra đường xử lý ứng dụng, có thể thiết kế đợt tải hữu hạn như sau:
+A full deque in a small unit test does not prove the whole system handles overload properly. To test an application pipeline, you can structure a bounded load run as follows:
 
-1. Mỗi công việc có một mã duy nhất; số bên tạo, bên lấy, tổng số công việc và dung lượng đều được cố định trong cấu hình ca.
-2. Giữ bên lấy ở một cổng bắt đầu do kiểm thử điều khiển. Cho bên tạo thử thêm bằng `offer` để tạo tình huống đầy mà không phụ thuộc tốc độ CPU.
-3. Ghi riêng mã được nhận và mã bị từ chối. Nếu chưa có bên lấy và dung lượng là 3, ba lần thêm đầu thành công, các lần tiếp theo phải theo chính sách đầy.
-4. Mở cổng cho bên lấy, xử lý tập đã được nhận, rồi chờ kết thúc với thời hạn tổng thể.
-5. Đối soát: mỗi mã được nhận đã đi đến một trạng thái cuối xác định, không xử lý trùng; mã bị từ chối chưa được xác nhận là thành công. Đối với chính sách cho phép bỏ/gộp, phải ghi được lý do tương ứng.
+1. Give every job a unique ID; fix producer count, consumer count, total job count, and capacity in the test configuration.
+2. Hold consumers behind a test-controlled start gate. Let producers attempt insertions via `offer` to reach fullness deterministically without depending on CPU speed.
+3. Record accepted IDs and rejected IDs separately. If no consumer has started and capacity is 3, the first three additions succeed and subsequent ones follow the full-queue policy.
+4. Open the gate for consumers, process the admitted set, and await completion under an overall timeout.
+5. Reconcile: every accepted ID reached a definite terminal state without duplicate processing; rejected IDs were never acknowledged as succeeded. For policies permitting dropping/coalescing, the corresponding reason must be recorded.
 
-Sau ca điều phối có kiểm soát, chạy thêm ca tranh chấp với nhiều bên tạo/lấy cùng hoạt động. Lặp lại có thể tăng khả năng gặp lịch chạy xấu, nhưng không biến kiểm thử tải thành chứng minh đầy đủ về tính đúng đồng thời.
+After the controlled gated test, run contention tests with producers and consumers active together. Repetition increases the odds of hitting bad schedules, though it does not turn a load test into a formal proof of concurrency correctness.
 
-Không khẳng định “không bao giờ vượt dung lượng” chỉ vì một bộ lấy mẫu thấy `size()` luôn nhỏ. Lấy mẫu có thể bỏ qua trạng thái ngắn; nó hữu ích cho quan sát, còn đối soát mã công việc và các bất biến cần kiểm tra độc lập.
+Do not claim "capacity was never exceeded" just because a sampler saw `size()` stay small. Sampling can miss brief states; it is useful for telemetry, while job-ID reconciliation and invariants must be checked independently.
 
-Khi đối soát một đường xử lý đầy đủ, nên phân biệt ít nhất: đã được tiếp nhận, đang đợi, đang chạy, thành công, thất bại và bị hủy theo chính sách. Deque rỗng không có nghĩa tất cả công việc đã hoàn tất: bên lấy có thể còn đang xử lý phần tử đã lấy ra.
+When reconciling a full pipeline, distinguish at least: admitted, waiting, running, succeeded, failed, and cancelled by policy. An empty deque does not mean all jobs finished: consumers may still be processing items already removed.
 
-## 9. Những ca biên đáng thêm vào bộ kiểm thử ứng dụng
+## 9. Edge cases worth adding to your application test suite
 
-| Ca bổ sung | Sai sót có thể phát hiện |
+| Additional case | Defect it can catch |
 | --- | --- |
-| Phần tử/chỗ xuất hiện trước khi thời hạn hết | Nhánh có thời hạn không tiếp tục dù đã đủ điều kiện |
-| Ngắt `poll`/`offer` có thời hạn | Bỏ qua ngắt ở biến thể có thời hạn |
-| Yêu cầu ngắt có sẵn trước lời gọi | Chỉ xử lý ngắt nếu tín hiệu đến sau khi bắt đầu chờ |
-| Hết thời gian rồi bên tạo mới thêm dữ liệu | Nhầm kết quả đã hết hạn với dữ liệu đến sau; hủy sai tác vụ khác |
-| Nhiều luồng bị dừng khi deque đầy | Bên tạo không thoát, làm quá trình dừng treo |
-| Tất cả bên xử lý cùng đưa việc lỗi trở lại deque đầy | Vòng phụ thuộc khiến không ai tạo chỗ trống |
-| Công việc mới và ngắt xảy ra gần nhau | Khẳng định quá mạnh về kết quả mà lịch chạy không bảo đảm |
+| Element/space appears before timeout expires | Timed branch fails to resume even though condition is met |
+| Interrupting timed `poll`/`offer` | Interrupts ignored in timed variants |
+| Interrupt already pending before call | Only handles interrupts arriving after waiting begins |
+| Timeout expires right before producer adds data | Confuses timed-out result with later data; cancels wrong task |
+| Multiple threads stopped while deque is full | Producers fail to exit, hanging shutdown |
+| All workers re-enqueue failed items into full deque | Dependency cycle leaves nobody freeing space |
+| New work and interrupt occur close together | Overly strict assertions about outcomes the schedule cannot guarantee |
 
-Với ca cạnh tranh giữa thêm dữ liệu và ngắt, không tự quy định một kết quả duy nhất nếu hợp đồng ứng dụng chưa đưa ra bảo đảm đó. Hãy kiểm tra tập kết quả được phép và đối soát dữ liệu: phần tử có thể đã được lấy thành công trước tín hiệu ngắt, hoặc tác vụ có thể thoát do ngắt. Chính sách cho công việc đã lấy ra phải do ứng dụng quyết định.
+For races between adding data and interruption, do not enforce a single outcome if the application contract makes no such guarantee. Check the set of allowed outcomes and reconcile data: the element may have been successfully taken before the interrupt signal, or the task may exit due to interruption. Policy for already-taken work must be defined by the application.
 
-Không dùng `Thread.stop`, cưỡng bức kết thúc luồng hay bỏ mặc luồng lỗi để làm bài kiểm thử “xanh”. Cũng không chỉ in stack trace trong luồng phụ rồi tiếp tục báo ca đạt; lỗi phải truyền về luồng điều khiển bộ kiểm thử.
+Never use `Thread.stop`, forcibly kill threads, or abandon failing threads to make a test suite "green." Also never merely print a stack trace on a worker thread and report the test passed; errors must propagate back to the thread driving the test suite.
 
-## 10. Bài tập củng cố
+## 10. Reinforcement exercises
 
-- Thêm ca `pollLast(1, SECONDS)` trên deque rỗng; bên kiểm thử thêm đúng một phần tử sau khi tác vụ báo bắt đầu. Xác nhận nhận phần tử trước thời hạn bảo vệ và không còn phần tử trong deque.
-- Thêm ca `offerFirst` có thời hạn trên deque đầy; giải phóng chỗ rồi kiểm tra thêm thành công. Giữ thời hạn của ca đủ rộng để không kiểm tra tốc độ máy thay cho hợp đồng.
-- Thêm hai ca ngắt cho `pollFirst` và `offerLast` có thời hạn, kiểm tra nguyên nhân `InterruptedException` qua Future như các ca ngắt hiện có.
-- Thay chính sách phản ứng với `false` của ứng dụng bằng một nhánh cố ý báo thành công. Thiết kế phép đối soát để bài kiểm thử phát hiện sai lệch này.
+- Add a `pollLast(1, SECONDS)` case on an empty deque; the test supplies exactly one element after the task signals start. Verify receiving the element before the guard timeout and an empty deque afterward.
+- Add a timed `offerFirst` case on a full deque; free space and verify insertion succeeds. Keep the operation timeout generous enough that you test the contract rather than machine speed.
+- Add two interrupt cases for timed `pollFirst` and `offerLast`, verifying the `InterruptedException` cause through `Future` like the existing interrupt cases.
+- Replace the application's response to `false` with a branch that intentionally reports success. Design the reconciliation check so the test suite catches that discrepancy.
 
-Một bộ kiểm thử hữu ích cho đường chờ phải có điều kiện vào rõ ràng, một tác nhân thay đổi điều kiện hoặc ngắt, kết quả được đối soát và đường dọn tài nguyên có thời hạn.
+A useful test suite for waiting paths needs a clear entry condition, an actor that changes the condition or interrupts, reconciled outcomes, and a bounded resource-cleanup path.

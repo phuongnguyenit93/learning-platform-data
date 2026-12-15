@@ -1,12 +1,12 @@
-# Phân biệt Object[] của Method.invoke() với một tham số đích có kiểu mảng hoặc varargs
+# Distinguishing Object[] of Method.invoke() from a Target Parameter of Array or Varargs Type
 
-> **Chương:** Hợp đồng reflection  
-> **Module học:** JAVA_VERSION_JAVA18 — học cách kiểm chứng hợp đồng API reflection trên JDK hiện đại. Java 18 có JEP 416, triển khai lại Core Reflection bằng Method Handle; quy tắc truyền đối số của `Method.invoke()` được giữ nguyên và vẫn hữu ích khi làm việc với JDK mới.  
-> **Mục tiêu:** Phân biệt mảng `Object[]` biểu diễn **danh sách tham số của lời gọi phản chiếu** với một mảng là **giá trị của một tham số đích**; truyền đúng vào method thường nhận mảng, method khai báo varargs, trường hợp `null` và mảng kiểu nguyên thủy.
+> **Chapter:** Reflection Contracts  
+> **Study module:** JAVA_VERSION_JAVA18 — learning how to verify reflection API contracts on modern JDKs. Java 18 introduced JEP 416, reimplementing Core Reflection with Method Handles; the argument-passing rules of `Method.invoke()` are preserved and remain useful when working with modern JDKs.  
+> **Objective:** Distinguish the `Object[]` array representing the **reflective call's parameter list** from an array that is the **value of a single target parameter**; pass values properly into regular methods taking arrays, varargs-declared methods, `null` cases, and primitive arrays.
 
-## 1. Tình huống dễ nhầm
+## 1. An easily confused scenario
 
-Giả sử một phương thức nhận đúng **một** mảng chuỗi:
+Suppose a method takes exactly **one** string array:
 
 ~~~java
 public static int count(String[] names) {
@@ -14,95 +14,95 @@ public static int count(String[] names) {
 }
 ~~~
 
-Gọi trực tiếp không có gì khó:
+Direct invocation is straightforward:
 
 ~~~java
-String[] names = {"An", "Bình"};
+String[] names = {"An", "Binh"};
 int count = count(names); // 2
 ~~~
 
-Nhưng khi gọi qua reflection:
+However, when invoking via reflection:
 
 ~~~java
 Method method = Demo.class.getMethod("count", String[].class);
-method.invoke(null, names); // Dễ gây nhầm và có thể ném IllegalArgumentException!
+method.invoke(null, names); // Confusing and can throw IllegalArgumentException!
 ~~~
 
-Vấn đề là `Method.invoke()` **cũng có tham số varargs `Object... args`**. Một `String[]` vừa là mảng dữ liệu của method đích, vừa tương thích với kiểu `Object[]` ở call site của `invoke`. Trình biên dịch Java có thể xem từng phần tử trong `names` là từng đối số để truyền vào reflection, thay vì xem cả `names` là **một** đối số.
+The issue is that `Method.invoke()` **also has a varargs parameter `Object... args`**. A `String[]` is both the target method's data array and compatible with `Object[]` at `invoke`'s call site. The Java compiler can interpret each element inside `names` as an individual argument passed to reflection, instead of treating all of `names` as **one** argument.
 
-Sửa bằng cách chỉ rõ mảng đích là một giá trị:
+Fix by stating explicitly that the target array is one value:
 
 ~~~java
 method.invoke(null, (Object) names);
-// Hoặc đóng gói bằng một Object[] ở tầng ngoài:
+// Or wrap in an outer Object[]:
 method.invoke(null, new Object[] { names });
 ~~~
 
-Cả hai cách đều khiến method đích nhận đúng một đối số kiểu `String[]`.
+Both forms cause the target method to receive exactly one argument of type `String[]`.
 
-## 2. Hai tầng đối số trong Method.invoke()
+## 2. Two argument layers in Method.invoke()
 
-Chữ ký chính thức:
+Official signature:
 
 ~~~java
 public Object invoke(Object obj, Object... args)
         throws IllegalAccessException, InvocationTargetException
 ~~~
 
-- `obj`: đối tượng nhận lời gọi nếu method đích là instance method; với static method có thể dùng `null`.
-- `args`: **mảng đối số của lời gọi phản chiếu**, mỗi phần tử tương ứng với một formal parameter của method đích.
-- Kiểu trả về của `invoke` là `Object`. Kết quả nguyên thủy được boxing; method đích `void` trả về `null`.
+- `obj`: the object receiving the call if the target method is an instance method; for static methods, `null` can be used.
+- `args`: the **reflective call's argument array**, each element corresponding to one formal parameter of the target method.
+- The return type of `invoke` is `Object`. Primitive results are boxed; a `void` target method returns `null`.
 
-Đừng đồng nhất hai ý nghĩa của mảng:
+Do not conflate the two meanings of an array:
 
 ~~~text
                                   Method.invoke(target, Object... args)
                                                |
                                                v
-                           Mảng Object[] ở tầng gọi reflection
+                           Object[] array at reflection call layer
                              [ argument0, argument1, ... ]
                                                |
                                                v
-                               Method đích nhận từng tham số
+                               Target method receives each parameter
 
-Đích: count(String[] names)    -->  [ String[]{"An", "Bình"} ]
-                                    ^ một phần tử, chính nó là mảng String[]
+Target: count(String[] names)  -->  [ String[]{"An", "Binh"} ]
+                                    ^ one element, itself the String[] array
 
-Sai: count(String[] names)     -->  [ "An", "Bình" ]
-                                    ^ hai phần tử, sai số tham số
+Wrong: count(String[] names)   -->  [ "An", "Binh" ]
+                                    ^ two elements, wrong parameter count
 ~~~
 
-**Quy tắc:** Nếu method đích có `N` formal parameters, mảng đối số thực tế của `invoke` phải có đúng `N` phần tử và từng phần tử phải tương thích với formal parameter tương ứng. Một formal parameter là mảng vẫn chỉ tính là **một** phần tử.
+**Rule:** If the target method has `N` formal parameters, `invoke`'s actual argument array must have exactly `N` elements, and each element must be compatible with the corresponding formal parameter. An array formal parameter still counts as **one** element.
 
-## 3. Compiler đóng gói Object... ở call site như thế nào?
+## 3. How does the compiler pack Object... at the call site?
 
-`Object... args` tương đương với `Object[] args` ở cấp khai báo phương thức. Khi gọi `invoke` bằng cú pháp Java, compiler có hai cách:
+`Object... args` is equivalent to `Object[] args` at the method declaration level. When calling `invoke` with Java syntax, the compiler has two modes:
 
-- **Fixed arity:** caller đã cung cấp trực tiếp một `Object[]` làm `args`. Các phần tử của nó là từng đối số reflection.
-- **Variable arity:** caller cung cấp các giá trị riêng lẻ; compiler tạo một `Object[]` để chứa chúng.
+- **Fixed arity:** the caller directly provides an `Object[]` as `args`. Its elements are the individual reflection arguments.
+- **Variable arity:** the caller provides individual values; the compiler creates an `Object[]` to hold them.
 
-Ví dụ:
+Example:
 
 ~~~java
 Object[] args = {"An", 23};
-method.invoke(target, args);        // Fixed arity: 2 đối số reflection.
-method.invoke(target, "An", 23);    // Variable arity: compiler tạo Object[]{"An", 23}.
+method.invoke(target, args);        // Fixed arity: 2 reflection arguments.
+method.invoke(target, "An", 23);    // Variable arity: compiler creates Object[]{"An", 23}.
 method.invoke(target, (Object) args);
-// Variable arity: compiler tạo Object[]{args}, chỉ có 1 đối số reflection.
+// Variable arity: compiler creates Object[]{args}, only 1 reflection argument.
 ~~~
 
-Vì `String[]` là kiểu con của `Object[]`, lệnh dưới đây chọn dạng fixed arity và dùng **các phần tử chuỗi** làm danh sách đối số:
+Because `String[]` is a subtype of `Object[]`, the statement below selects fixed-arity mode and treats **the string elements** as the argument list:
 
 ~~~java
 String[] values = {"A", "B"};
-method.invoke(target, values); // Tương tự truyền Object[] có 2 phần tử.
+method.invoke(target, values); // Equivalent to passing a 2-element Object[].
 ~~~
 
-Compiler có thể báo warning về lời gọi varargs không rõ ý định, gợi ý cast thành `Object` để truyền một đối số hoặc `Object[]` để truyền mảng argument list. Đây là warning cần giải quyết đúng ngữ nghĩa, không nên chỉ tắt warning.
+The compiler may emit a warning about an unclear varargs call, suggesting casting to `Object` to pass one argument or `Object[]` to pass an argument list array. That warning should be resolved with accurate semantics, not merely suppressed.
 
-## 4. Khác nhau giữa (Object) và (Object[])
+## 4. Difference between (Object) and (Object[])
 
-Giả sử:
+Suppose:
 
 ~~~java
 public static int count(String[] values) {
@@ -113,17 +113,17 @@ Method m = Example.class.getMethod("count", String[].class);
 String[] values = {"A", "B"};
 ~~~
 
-| Cách gọi | `args` mà Method.invoke nhận | Kết quả |
+| Call | `args` received by Method.invoke | Outcome |
 | --- | --- | --- |
-| `m.invoke(null, (Object) values)` | `new Object[]{values}` | Đúng: đích nhận một `String[]`. |
-| `m.invoke(null, new Object[]{values})` | `new Object[]{values}` | Đúng: outer array là argument list, phần tử thứ nhất là `String[]`. |
-| `m.invoke(null, values)` | `values` được dùng như argument list có 2 phần tử | Sai số đối số → `IllegalArgumentException`. |
-| `m.invoke(null, (Object[]) values)` | `values` được dùng làm argument list có 2 phần tử | Sai số đối số → `IllegalArgumentException`. |
-| `m.invoke(null, (Object) new Object[]{values})` | `new Object[]{new Object[]{values}}` | Sai kiểu: đích cần `String[]` nhưng nhận `Object[]`. |
+| `m.invoke(null, (Object) values)` | `new Object[]{values}` | Right: target receives one `String[]`. |
+| `m.invoke(null, new Object[]{values})` | `new Object[]{values}` | Right: outer array is argument list, first element is `String[]`. |
+| `m.invoke(null, values)` | `values` used as 2-element argument list | Wrong argument count → `IllegalArgumentException`. |
+| `m.invoke(null, (Object[]) values)` | `values` used as 2-element argument list | Wrong argument count → `IllegalArgumentException`. |
+| `m.invoke(null, (Object) new Object[]{values})` | `new Object[]{new Object[]{values}}` | Wrong type: target expects `String[]` but receives `Object[]`. |
 
-**Diễn giải chính xác:** Ép kiểu `(Object)` **không sửa hoặc sao chép mảng**; nó đổi kiểu tĩnh của biểu thức để compiler chọn cách đóng gói một phần tử. Ép kiểu `(Object[])` nói với compiler rằng chính mảng này là **argument list** cho `invoke`. Nếu cần một array argument ở bên trong, hãy tạo outer array chứa nó.
+**Exact interpretation:** Casting `(Object)` **does not modify or copy the array**; it changes the expression's static type so the compiler chooses single-element packing. Casting `(Object[])` tells the compiler that this array itself is the **argument list** for `invoke`. If an inner array argument is needed, create an outer array holding it.
 
-Đối với method đích nhận `Object[]` thay cho `String[]`, lỗi tương tự vẫn xảy ra:
+For a target method taking `Object[]` instead of `String[]`, the same bug still occurs:
 
 ~~~java
 public static int countObjects(Object[] values) {
@@ -133,16 +133,16 @@ public static int countObjects(Object[] values) {
 Object[] payload = {"A", "B"};
 Method m = Example.class.getMethod("countObjects", Object[].class);
 
-m.invoke(null, (Object) payload);       // Đúng: 1 tham số, chính là Object[].
-m.invoke(null, new Object[]{payload}); // Đúng: outer Object[] có 1 phần tử.
-m.invoke(null, payload);               // Sai: 2 tham số thay vì 1.
+m.invoke(null, (Object) payload);       // Right: 1 parameter, the Object[] itself.
+m.invoke(null, new Object[]{payload}); // Right: outer Object[] has 1 element.
+m.invoke(null, payload);               // Wrong: 2 parameters instead of 1.
 ~~~
 
-Nếu `payload.length == 1`, gọi sai bằng `m.invoke(null, payload)` có thể vẫn thất bại vì phần tử duy nhất không có kiểu `Object[]`; nếu phần tử đó lại là một `Object[]`, lời gọi có thể chạy nhưng truyền **sai tầng mảng**. Vì thế đừng dựa vào độ dài ngẫu nhiên của payload.
+If `payload.length == 1`, calling incorrectly via `m.invoke(null, payload)` can still fail because the single element is not of type `Object[]`; if that element happens to be an `Object[]`, the call could run yet pass the **wrong array level**. Thus never rely on payload's accidental length.
 
-## 5. Method đích khai báo varargs vẫn có formal parameter kiểu mảng
+## 5. A varargs-declared target method still has an array formal parameter
 
-Xét một method:
+Consider a method:
 
 ~~~java
 public static String format(String prefix, String... parts) {
@@ -150,7 +150,7 @@ public static String format(String prefix, String... parts) {
 }
 ~~~
 
-`String... parts` là cú pháp varargs tại **nơi gọi trực tiếp**. Ở cấp formal parameter, tham số cuối là `String[]`. Reflection nhìn thấy **hai** tham số:
+`String... parts` is varargs syntax at a **direct call site**. At the formal parameter level, the last parameter is `String[]`. Reflection sees **two** parameters:
 
 ~~~java
 Method format = Example.class.getMethod(
@@ -161,32 +161,32 @@ System.out.println(format.getParameterCount());   // 2
 System.out.println(format.getParameterTypes()[1] == String[].class); // true
 ~~~
 
-Gọi trực tiếp:
+Direct call:
 
 ~~~java
-format("v=", "A", "B"); // Compiler gộp các chuỗi vào một String[].
+format("v=", "A", "B"); // Compiler packs the strings into a String[].
 ~~~
 
-Gọi reflectively phải tự cung cấp mảng cuối:
+Reflective call must supply the trailing array explicitly:
 
 ~~~java
 String[] parts = {"A", "B"};
 Object answer = format.invoke(null, "v=", (Object) parts); // "v=A-B"
 
-// Tương đương: Object[] ở tầng ngoài có hai phần tử.
+// Equivalent: outer Object[] has two elements.
 answer = format.invoke(null, new Object[]{"v=", parts});
 ~~~
 
-Lời gọi sau **không tương đương**:
+The following call is **not equivalent**:
 
 ~~~java
 format.invoke(null, "v=", "A", "B");
-// IllegalArgumentException: đích chỉ có 2 formal parameters, không phải 3.
+// IllegalArgumentException: target has only 2 formal parameters, not 3.
 ~~~
 
-`Method.isVarArgs() == true` chỉ cho biết khai báo của method đích dùng varargs. Nó **không** khiến `Method.invoke()` tự động gom các phần tử dư thành `String[]`. Cơ chế varargs của method đích và cơ chế varargs của chính `Method.invoke()` là **hai tầng độc lập**.
+`Method.isVarArgs() == true` only indicates the target method declaration uses varargs. It **does not** cause `Method.invoke()` to pack trailing elements into a `String[]`. The target method's varargs mechanism and `Method.invoke()`'s own varargs mechanism are **two independent layers**.
 
-### Method đích varargs không có tham số đứng trước
+### Varargs target method with no preceding parameters
 
 ~~~java
 public static int size(String... items) {
@@ -196,37 +196,37 @@ public static int size(String... items) {
 Method size = Example.class.getMethod("size", String[].class);
 String[] items = {"A", "B"};
 
-size.invoke(null, (Object) items); // Đúng: một String[] với 2 phần tử.
-size.invoke(null, items);          // Sai: Method.invoke thấy 2 đối số.
-size.invoke(null, "A", "B");       // Sai tương tự.
+size.invoke(null, (Object) items); // Right: one String[] with 2 elements.
+size.invoke(null, items);          // Wrong: Method.invoke sees 2 arguments.
+size.invoke(null, "A", "B");       // Similarly wrong.
 ~~~
 
-**Kể cả khi method đích được khai báo varargs, lookup vẫn dùng kiểu mảng:** `getMethod("size", String[].class)`, không phải `getMethod("size", String.class)`.
+**Even when the target method is declared varargs, lookup still uses the array type:** `getMethod("size", String[].class)`, not `getMethod("size", String.class)`.
 
-## 6. Object[] ở tầng ngoài: một cách đóng gói rõ ràng
+## 6. Outer Object[]: a clear way to pack arguments
 
-Trong code quản lý reflection tổng quát, nên tạo argument list có cấu trúc tường minh:
+In general-purpose reflection management code, construct an explicit argument list:
 
 ~~~java
-String[] names = {"An", "Bình"};
-Object[] invokeArgs = { names }; // Một đối số: String[].
+String[] names = {"An", "Binh"};
+Object[] invokeArgs = { names }; // One argument: String[].
 Object result = method.invoke(receiver, invokeArgs);
 ~~~
 
-Nếu method đích có nhiều tham số:
+If the target method has multiple parameters:
 
 ~~~java
 Object[] invokeArgs = {
-    "Nhân viên: ",                 // Tham số 0: String
-    new String[]{"An", "Bình"}     // Tham số 1: String[]
+    "Employees: ",                 // Parameter 0: String
+    new String[]{"An", "Binh"}     // Parameter 1: String[]
 };
 
 Object result = method.invoke(null, invokeArgs);
 ~~~
 
-Không nên ép `invokeArgs` thành `Object` khi gọi `invoke`. Làm vậy sẽ đóng gói **cả argument list** vào thành một phần tử mới, khiến method đích nhận một `Object[]` thay vì hai tham số như mong đợi.
+Do not cast `invokeArgs` to `Object` when calling `invoke`. Doing so wraps **the entire argument list** as one new element, causing the target method to receive a single `Object[]` instead of the expected two parameters.
 
-Có thể viết helper chuyên dụng cho method nhận đúng một tham số mảng:
+You can write a dedicated helper for methods taking exactly one array parameter:
 
 ~~~java
 static Object invokeOneArray(
@@ -235,17 +235,17 @@ static Object invokeOneArray(
     if (method.getParameterCount() != 1
             || !method.getParameterTypes()[0].isArray()) {
         throw new IllegalArgumentException(
-                "Method đích phải nhận đúng một tham số mảng");
+                "Target method must take exactly one array parameter");
     }
     return method.invoke(receiver, new Object[]{array});
 }
 ~~~
 
-Helper này thể hiện rõ **một tham số đích** ngay cả khi `array` là `String[]`, `Object[]`, `int[]` hoặc `null`. Reflection vẫn kiểm tra khả năng gán kiểu của giá trị cho loại mảng mà method thực sự yêu cầu.
+This helper explicitly indicates **one target parameter** even when `array` is `String[]`, `Object[]`, `int[]`, or `null`. Reflection still checks type assignability of the value against the exact array kind the method requires.
 
-## 7. Trường hợp mảng nguyên thủy và mảng nhiều chiều
+## 7. Primitive arrays and multidimensional arrays
 
-`int[]` là một `Object`, nhưng **không phải** `Object[]`. Vì vậy:
+`int[]` is an `Object`, yet **is not** an `Object[]`. Therefore:
 
 ~~~java
 public static int sum(int[] values) {
@@ -253,37 +253,37 @@ public static int sum(int[] values) {
 }
 
 Method sum = Example.class.getMethod("sum", int[].class);
-sum.invoke(null, (Object) new int[]{1, 2, 3}); // Đúng, trả Integer(6).
-sum.invoke(null, new Object[]{new int[]{1, 2, 3}}); // Cũng đúng.
+sum.invoke(null, (Object) new int[]{1, 2, 3}); // Right, returns Integer(6).
+sum.invoke(null, new Object[]{new int[]{1, 2, 3}}); // Also right.
 ~~~
 
-Với `int[]` đơn chiều, viết `sum.invoke(null, new int[]{1, 2, 3})` cũng được compiler đóng thành một đối số vì `int[]` không phải `Object[]`. Tuy vậy, dùng `(Object)` hoặc outer `new Object[]{...}` giúp ý định luôn rõ.
+With a 1D `int[]`, writing `sum.invoke(null, new int[]{1, 2, 3})` is also packed by the compiler into a single argument because `int[]` is not `Object[]`. Nevertheless, using `(Object)` or outer `new Object[]{...}` keeps intent clear.
 
-Đừng suy rộng quy tắc này sang mảng nhiều chiều:
+Do not generalize this rule to multidimensional arrays:
 
 ~~~java
 int[][] matrix = {{1, 2}, {3, 4}};
-// int[][] là mảng của int[], nên bản thân nó cũng là Object[].
-// Nếu đích nhận int[][], cần:
+// int[][] is an array of int[], so it is itself an Object[].
+// If target expects int[][], use:
 matrixMethod.invoke(null, (Object) matrix);
 matrixMethod.invoke(null, new Object[]{matrix});
 ~~~
 
-Tương tự, `String[][]` và mọi mảng nhiều chiều có thể tương thích với `Object[]` ở tầng ngoài. Khi một mảng là **dữ liệu cho đúng một formal parameter**, cách đóng gói tường minh vẫn an toàn nhất.
+Similarly, `String[][]` and all multidimensional arrays are compatible with `Object[]` at the outer layer. Whenever an array is **data for one formal parameter**, explicit packing remains the safest approach.
 
-## 8. Null: không có đối số khác với một đối số có giá trị null
+## 8. Null: zero arguments vs. one null-valued argument
 
-Các cách viết sau có ý nghĩa khác nhau:
+The following expressions have different meanings:
 
-| Lời gọi | Ý nghĩa đối với `Method.invoke` |
+| Call | Meaning for `Method.invoke` |
 | --- | --- |
-| `m.invoke(receiver)` | Không có đối số nào, `args` là mảng rỗng. |
-| `m.invoke(receiver, new Object[0])` | Không có đối số nào. |
-| `m.invoke(receiver, (Object[]) null)` | `args` ở tầng reflection là null; hợp lệ nếu method đích không có formal parameter. |
-| `m.invoke(receiver, (Object) null)` | Có **một** đối số, giá trị của nó là null. |
-| `m.invoke(receiver, new Object[]{null})` | Có **một** đối số, giá trị của nó là null. |
+| `m.invoke(receiver)` | Zero arguments, `args` is an empty array. |
+| `m.invoke(receiver, new Object[0])` | Zero arguments. |
+| `m.invoke(receiver, (Object[]) null)` | `args` at the reflection layer is null; valid if the target method has no formal parameters. |
+| `m.invoke(receiver, (Object) null)` | **One** argument, whose value is null. |
+| `m.invoke(receiver, new Object[]{null})` | **One** argument, whose value is null. |
 
-Ví dụ với đích nhận `String[]`:
+Example with a target expecting `String[]`:
 
 ~~~java
 public static String inspect(String[] names) {
@@ -292,19 +292,19 @@ public static String inspect(String[] names) {
 
 Method m = Example.class.getMethod("inspect", String[].class);
 
-m.invoke(null, (Object) null);         // Đúng: "null-array".
-m.invoke(null, new Object[]{null});   // Đúng: "null-array".
-m.invoke(null, (Object[]) null);      // Sai: 0 đối số -> IllegalArgumentException.
-m.invoke(null, new Object[0]);        // Sai: 0 đối số -> IllegalArgumentException.
+m.invoke(null, (Object) null);         // Right: "null-array".
+m.invoke(null, new Object[]{null});   // Right: "null-array".
+m.invoke(null, (Object[]) null);      // Wrong: 0 arguments -> IllegalArgumentException.
+m.invoke(null, new Object[0]);        // Wrong: 0 arguments -> IllegalArgumentException.
 ~~~
 
-Trong lời gọi `m.invoke(receiver, null)` không ép kiểu, compiler có thể cảnh báo về cách hiểu varargs. Hãy viết `(Object) null` khi muốn **một đối số null**, hoặc `(Object[]) null` khi muốn **danh sách đối số null**. Cách viết tường minh loại bỏ sự nhập nhằng.
+In an uncast call `m.invoke(receiver, null)`, the compiler may warn about varargs interpretation. Write `(Object) null` when you want **one null argument**, or `(Object[]) null` when you want a **null argument list**. Explicit writing removes ambiguity.
 
-Với method không tham số, `m.invoke(receiver)` và `m.invoke(receiver, (Object[]) null)` đều hợp lệ. Với method có một tham số kiểu mảng, chỉ cách truyền **một phần tử null** mới đúng số đối số.
+For a zero-parameter method, both `m.invoke(receiver)` and `m.invoke(receiver, (Object[]) null)` are valid. For a method with one array parameter, only passing **one null element** provides the right argument count.
 
-## 9. Ví dụ Java hoàn chỉnh để tự kiểm chứng
+## 9. Complete Java example for self-verification
 
-Lưu đoạn sau thành `ReflectiveArrayArguments.java`. Ví dụ chỉ dùng API có trên Java 18 và chạy được trên JDK hiện đại:
+Save the following as `ReflectiveArrayArguments.java`. The example uses only APIs available on Java 18 and runs on modern JDKs:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -333,7 +333,7 @@ public class ReflectiveArrayArguments {
     }
 
     public static void failInside() {
-        throw new IllegalStateException("Lỗi từ method đích");
+        throw new IllegalStateException("Error from target method");
     }
 
     @FunctionalInterface
@@ -345,7 +345,7 @@ public class ReflectiveArrayArguments {
             throws Exception {
         try {
             call.run();
-            throw new AssertionError("Đáng lẽ phải có lỗi: " + label);
+            throw new AssertionError("Should have failed: " + label);
         } catch (IllegalArgumentException expected) {
             System.out.println(label + ": IllegalArgumentException");
         }
@@ -363,7 +363,7 @@ public class ReflectiveArrayArguments {
         Method ping = ReflectiveArrayArguments.class.getMethod("ping");
         Method fail = ReflectiveArrayArguments.class.getMethod("failInside");
 
-        String[] names = {"An", "Bình"};
+        String[] names = {"An", "Binh"};
         Object[] values = {"A", "B"};
 
         System.out.println("strings parameterCount = "
@@ -414,14 +414,14 @@ public class ReflectiveArrayArguments {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ReflectiveArrayArguments.java
 java ReflectiveArrayArguments
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 strings parameterCount = 1
@@ -433,8 +433,8 @@ String[] as one = 2
 String[] outer args = 2
 Object[] as one = 2
 int[] as one = 2
-varargs target = prefix=[An, Bình]
-varargs outer args = prefix=[An, Bình]
+varargs target = prefix=[An, Binh]
+varargs outer args = prefix=[An, Binh]
 single null array = -1
 no-arg null vector = pong
 spreading String[]: IllegalArgumentException
@@ -444,53 +444,53 @@ null args vector for 1 parameter: IllegalArgumentException
 target failure = IllegalStateException
 ~~~
 
-Đây là chương trình tự kiểm tra: nếu một ca lẽ ra lỗi nhưng không ném `IllegalArgumentException`, helper sẽ ném `AssertionError`. Ví dụ dùng method `public static` để tập trung vào cách đóng gói đối số, không cần xử lý quyền truy cập thành viên riêng tư.
+This is a self-checking program: if a case that ought to fail does not throw `IllegalArgumentException`, the helper throws `AssertionError`. The example uses `public static` methods to focus on argument packaging without needing to handle private member access permissions.
 
-## 10. Vì sao xuất hiện IllegalArgumentException?
+## 10. Why does IllegalArgumentException occur?
 
-Theo hợp đồng `Method.invoke`, `IllegalArgumentException` có thể xảy ra khi:
+Under the `Method.invoke` contract, `IllegalArgumentException` can occur when:
 
-- Số **đối số thực tế** khác số formal parameters của method đích.
-- Giá trị đối số không chuyển đổi được sang kiểu formal parameter tương ứng.
-- Với instance method, `obj` không phải instance của lớp/interface khai báo method.
-- Với kiểu nguyên thủy, chuyển đổi unboxing/widening không hợp lệ.
+- The number of **actual arguments** differs from the target method's formal parameters.
+- An argument value cannot be converted to the corresponding formal parameter type.
+- For an instance method, `obj` is not an instance of the declaring class/interface.
+- For primitive types, unboxing/widening conversion is invalid.
 
-Trong bài này, hai tình huống thường gặp nhất là:
+In this lesson, the two most common scenarios are:
 
 ~~~java
-// Đích có 1 tham số String[] nhưng reflection nhận 2 đối số String.
+// Target has 1 String[] parameter, yet reflection receives 2 String arguments.
 m.invoke(null, (Object[]) new String[]{"A", "B"});
 
-// Đích có 1 tham số String[] nhưng reflection nhận 1 String.
+// Target has 1 String[] parameter, yet reflection receives 1 String.
 m.invoke(null, (Object[]) new String[]{"A"});
 ~~~
 
-Ca đầu sai **số lượng**; ca sau đúng số lượng nhưng sai **kiểu của phần tử**. Cả hai đều có thể ném `IllegalArgumentException`.
+The first case has the wrong **count**; the second has the right count but wrong **element type**. Both can throw `IllegalArgumentException`.
 
-Phân biệt với các exception khác:
+Distinguish from other exceptions:
 
-| Exception | Nguồn gốc tiêu biểu | Cách chẩn đoán |
+| Exception | Typical origin | How to diagnose |
 | --- | --- | --- |
-| `IllegalArgumentException` | Sai số lượng/kiểu đối số, hoặc receiver không phù hợp | Kiểm tra outer `Object[]`, `getParameterCount()` và `getParameterTypes()`. |
-| `InvocationTargetException` | Code **bên trong method đích** ném exception | Đọc `getCause()` để lấy exception gốc. |
-| `IllegalAccessException` | Reflection không được phép truy cập method đích | Xem visibility và quy tắc truy cập module; không mặc định mở quyền tùy ý. |
-| `NullPointerException` | Gọi instance method với `obj == null` | Cung cấp receiver hợp lệ; `null` chỉ phù hợp với static method. |
+| `IllegalArgumentException` | Wrong argument count/type, or incompatible receiver | Inspect outer `Object[]`, `getParameterCount()`, and `getParameterTypes()`. |
+| `InvocationTargetException` | Code **inside the target method** threw an exception | Read `getCause()` to obtain the root exception. |
+| `IllegalAccessException` | Reflection is not permitted to access the target method | Check visibility and module access rules; do not enable permissions blindly. |
+| `NullPointerException` | Calling an instance method with `obj == null` | Supply a valid receiver; `null` only suits static methods. |
 
-Đừng gộp tất cả vào một `catch (Exception)` rồi kết luận lỗi là do varargs. Một lỗi trong method đích sẽ được bọc bằng `InvocationTargetException` và cần được xem xét riêng.
+Do not wrap everything in one `catch (Exception)` and conclude the error is due to varargs. An error inside the target method will be wrapped in `InvocationTargetException` and must be examined separately.
 
-## 11. Quy trình debug một lời gọi Method.invoke
+## 11. Workflow to debug a Method.invoke call
 
-Khi gặp lỗi `wrong number of arguments` hoặc `argument type mismatch`, làm theo thứ tự:
+When hitting `wrong number of arguments` or `argument type mismatch`, proceed in order:
 
-1. **Đọc chữ ký method đích:** xác định số formal parameters, nhớ `T...` tương ứng với một `T[]`.
-2. **Kiểm tra metadata reflection:** in `getParameterCount()`, `Arrays.toString(getParameterTypes())` và `isVarArgs()`.
-3. **Tạo outer argument list:** chuẩn bị `Object[] invokeArgs` mà độ dài đúng số formal parameters.
-4. **Xem từng phần tử:** nếu formal parameter là `String[]` thì phần tử tương ứng phải là `String[]` hoặc `null`, không phải một `String` lẻ.
-5. **Không nhầm varargs ở tầng invoke:** `m.invoke(target, array)` với `array` tĩnh là `Object[]` có thể bị hiểu thành toàn bộ argument list.
-6. **Kiểm tra receiver:** static method cho phép `target == null`; instance method cần đối tượng hợp lệ.
-7. **Phân loại exception:** `IllegalArgumentException` trước khi method đích chạy; `InvocationTargetException` cho exception do method đích ném.
+1. **Read target method signature:** determine formal parameter count, remembering `T...` corresponds to one `T[]`.
+2. **Check reflection metadata:** print `getParameterCount()`, `Arrays.toString(getParameterTypes())`, and `isVarArgs()`.
+3. **Build the outer argument list:** prepare `Object[] invokeArgs` whose length matches the formal parameter count.
+4. **Inspect each element:** if the formal parameter is `String[]`, the corresponding element must be `String[]` or `null`, not a lone `String`.
+5. **Do not confuse `invoke`-level varargs:** `m.invoke(target, array)` with static type `Object[]` can be treated as the whole argument list.
+6. **Check receiver:** static methods allow `target == null`; instance methods need a valid object.
+7. **Classify exceptions:** `IllegalArgumentException` before the target method runs; `InvocationTargetException` for exceptions thrown by the target method.
 
-Ví dụ in metadata và argument list để xác minh trước khi gọi:
+Example printing metadata and argument list to verify before calling:
 
 ~~~java
 System.out.println(Arrays.toString(method.getParameterTypes()));
@@ -505,48 +505,48 @@ System.out.println("Argument type = "
 Object result = method.invoke(null, invokeArgs);
 ~~~
 
-Chú ý: `Arrays.toString(invokeArgs)` khi chứa mảng lồng nhau không hiển thị nội dung sâu theo cách dễ đọc. Nếu cần xem cấu trúc mảng, dùng `Arrays.deepToString(invokeArgs)` cho debug; **đừng** dùng output debug để suy ra kiểu thực tế mà bỏ qua `getClass()`/`getParameterTypes()`.
+Note: `Arrays.toString(invokeArgs)` when containing nested arrays does not display deep contents legibly. If you need to view nested array structure, use `Arrays.deepToString(invokeArgs)` for debugging; **do not** use debug output to infer runtime types while skipping `getClass()`/`getParameterTypes()`.
 
-## 12. Phân biệt reflection varargs với MethodHandle
+## 12. Distinguishing reflection varargs from MethodHandle
 
-Trong Java 18, JEP 416 thay đổi cách Core Reflection được triển khai bên dưới bằng Method Handle. Đây là thay đổi ở implementation; nó **không thay đổi** ý nghĩa `Method.invoke(Object, Object...)`, số formal parameters của method đích hoặc nhu cầu đóng gói đối số thành `Object[]`.
+In Java 18, JEP 416 changed how Core Reflection is implemented internally using Method Handles. This is an implementation change; it **does not alter** the meaning of `Method.invoke(Object, Object...)`, the target method's formal parameter count, or the need to package arguments into `Object[]`.
 
-`MethodHandle.invoke`, `invokeExact` và `invokeWithArguments` có hợp đồng riêng liên quan đến kiểu ở call site và việc chuyển đổi/spread/collect đối số. Không suy diễn quy tắc của `MethodHandle.invokeWithArguments` để giải thích `Method.invoke`. Trong bài này, mọi ví dụ đều dùng **`java.lang.reflect.Method`**.
+`MethodHandle.invoke`, `invokeExact`, and `invokeWithArguments` have their own contracts regarding call-site types and argument conversion/spreading/collecting. Do not extrapolate rules of `MethodHandle.invokeWithArguments` to explain `Method.invoke`. In this lesson, all examples use **`java.lang.reflect.Method`**.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to avoid
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ method đích `String...` có thể nhận bao nhiêu đối số reflect cũng được | `IllegalArgumentException` do sai số đối số | Đóng gói các phần tử thành `String[]` ở formal parameter cuối. |
-| Truyền trực tiếp `String[]` vào `invoke` | Dễ bị compiler xem là `Object[]` argument list | Ép `(Object)` hoặc dùng `new Object[]{stringArray}`. |
-| Truyền trực tiếp `Object[]` là payload | Các phần tử payload bị trải thành từng đối số | Bọc payload bằng outer `Object[]` hoặc ép `(Object)`. |
-| Ép cả outer argument list thành `Object` | Biến nhiều tham số thành một tham số `Object[]` | Truyền outer `Object[]` trực tiếp. |
-| Dùng `getMethod("f", String.class)` cho `f(String...)` | Không tìm thấy method | Lookup bằng `String[].class`. |
-| Nghĩ `null` luôn là một đối số null | Có thể bị hiểu thành `args == null`, tương đương 0 đối số | Dùng `(Object)null` hoặc `new Object[]{null}`. |
-| Nhầm `int[]` với `Object[]` | Dự đoán sai quá trình đóng gói | Nhớ `int[]` không phải `Object[]`; mảng nhiều chiều lại có thể là `Object[]`. |
-| Coi `InvocationTargetException` là lỗi đóng gói mảng | Chẩn đoán nhầm lỗi bên trong method | Đọc `getCause()` và kiểm tra method đích. |
+| Thinking a `String...` target method accepts any number of reflective args directly | `IllegalArgumentException` due to wrong arg count | Pack elements into `String[]` at the last formal parameter. |
+| Passing `String[]` directly into `invoke` | Compiler treats it as `Object[]` argument list | Cast `(Object)` or use `new Object[]{stringArray}`. |
+| Passing payload `Object[]` directly | Payload elements get spread into separate args | Wrap payload in an outer `Object[]` or cast `(Object)`. |
+| Casting the entire outer argument list to `Object` | Turns multiple parameters into one `Object[]` parameter | Pass the outer `Object[]` directly. |
+| Using `getMethod("f", String.class)` for `f(String...)` | Method not found | Look up with `String[].class`. |
+| Thinking `null` is always one null argument | Can be treated as `args == null`, equal to 0 args | Use `(Object)null` or `new Object[]{null}`. |
+| Confusing `int[]` with `Object[]` | Wrong packing prediction | Remember `int[]` is not `Object[]`; multidimensional arrays can be `Object[]`. |
+| Treating `InvocationTargetException` as an array-packing error | Misdiagnosing an error inside the method | Read `getCause()` and inspect the target method. |
 
-## 14. Câu hỏi tự kiểm tra và bài thực hành
+## 14. Self-check questions and practice exercises
 
-1. Tham số `Object... args` của `Method.invoke` đại diện cho điều gì?
-2. Vì sao `String[]` có thể bị xem là argument list khi truyền trực tiếp vào `invoke`?
-3. `(Object) array` khác `(Object[]) array` như thế nào tại call site?
-4. Nếu method đích khai báo `f(String...)`, `getParameterCount()` trả về bao nhiêu khi method chỉ có tham số đó?
-5. Vì sao `f.invoke(null, "A", "B")` không tự đóng gói thành `String[]`?
-6. Cách an toàn để truyền một `Object[]` vào method đích nhận `Object[]` là gì?
-7. Vì sao `int[]` và `int[][]` có hành vi khác nhau liên quan đến `Object[]`?
-8. `m.invoke(null, (Object)null)` khác `m.invoke(null, (Object[])null)` thế nào?
-9. Hai nguyên nhân khác nhau nào có thể làm `Method.invoke` ném `IllegalArgumentException`?
-10. Lỗi được bọc trong `InvocationTargetException` đến từ đâu?
-11. Khi debug, dùng các API nào để xác định số lượng và loại formal parameters của method?
-12. JEP 416 thay đổi hợp đồng gọi phản chiếu hay chỉ thay đổi implementation?
+1. What does the `Object... args` parameter of `Method.invoke` represent?
+2. Why can a `String[]` be interpreted as the argument list when passed directly to `invoke`?
+3. How do `(Object) array` and `(Object[]) array` differ at the call site?
+4. If a target method declares `f(String...)`, what does `getParameterCount()` return when the method has only that parameter?
+5. Why does `f.invoke(null, "A", "B")` not auto-pack into `String[]`?
+6. What is the safe way to pass an `Object[]` to a target method taking `Object[]`?
+7. Why do `int[]` and `int[][]` behave differently with respect to `Object[]`?
+8. How does `m.invoke(null, (Object)null)` differ from `m.invoke(null, (Object[])null)`?
+9. What are two different causes that can make `Method.invoke` throw `IllegalArgumentException`?
+10. Where does an error wrapped inside `InvocationTargetException` come from?
+11. When debugging, which APIs identify the count and types of a method's formal parameters?
+12. Did JEP 416 change the reflective invocation contract or only the implementation?
 
-**Bài thực hành:** chạy `ReflectiveArrayArguments`, sau đó thử sửa `(Object) names` thành `(Object[]) names` và quan sát `IllegalArgumentException`. Đổi mảng `names` thành một phần tử để phân biệt lỗi sai số lượng với lỗi sai kiểu. Tạo method đích `report(String title, int... ids)`, tìm bằng `getMethod("report", String.class, int[].class)` và gọi với `new Object[]{"IDs: ", new int[]{1, 2, 3}}`. Cuối cùng kiểm thử các trường hợp mảng rỗng và `null` bằng một `Object[]` outer có đúng số phần tử.
+**Practice exercise:** run `ReflectiveArrayArguments`, then try changing `(Object) names` to `(Object[]) names` and observe `IllegalArgumentException`. Change the `names` array to a single element to distinguish wrong-count errors from wrong-type errors. Create target method `report(String title, int... ids)`, find it with `getMethod("report", String.class, int[].class)`, and invoke with `new Object[]{"IDs: ", new int[]{1, 2, 3}}`. Finally test empty-array and `null` cases using an outer `Object[]` with the exact element count.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 18 — `Method.invoke`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/reflect/Method.html): chữ ký `invoke(Object, Object...)`, lỗi số lượng/kiểu đối số và cách xử lý method tĩnh.
-- [Oracle JDK 26 — `Method.invoke`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html): xác nhận hợp đồng reflection vẫn được hỗ trợ trên JDK hiện đại.
-- [Oracle — Reflection Troubleshooting: `Method.invoke()`](https://docs.oracle.com/javase/tutorial/reflect/member/methodTrouble.html): ví dụ của Oracle về varargs, `null`, ép kiểu `Object` và `Object[]`.
-- [Java Language Specification — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): quy tắc compiler chọn fixed arity/variable arity khi gọi `invoke` bằng mã Java.
-- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai reflection trong JDK 18.
+- [Oracle JDK 18 — `Method.invoke`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/reflect/Method.html): `invoke(Object, Object...)` signature, argument count/type errors, and static method handling.
+- [Oracle JDK 26 — `Method.invoke`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html): confirms the reflection contract remains supported on modern JDKs.
+- [Oracle — Reflection Troubleshooting: `Method.invoke()`](https://docs.oracle.com/javase/tutorial/reflect/member/methodTrouble.html): Oracle's examples on varargs, `null`, `Object`, and `Object[]` casts.
+- [Java Language Specification — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): compiler rules choosing fixed-arity vs. variable-arity when calling `invoke` in Java code.
+- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): reflection implementation change in JDK 18.

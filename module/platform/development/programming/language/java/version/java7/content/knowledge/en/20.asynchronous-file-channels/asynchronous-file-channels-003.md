@@ -1,36 +1,36 @@
-# Kết quả `Future` và callback `CompletionHandler` khi dùng `AsynchronousFileChannel`
+# `Future` Results and `CompletionHandler` Callbacks When Using `AsynchronousFileChannel`
 
-## 1. Hai mô hình nhận kết quả bất đồng bộ
+## 1. Two Models for Receiving Asynchronous Results
 
-Đọc hoặc ghi file có thể mất thời gian vì tốc độ lưu trữ, cache, quyền truy cập, truy cập mạng hoặc các tiến trình khác. Với Java NIO.2, `AsynchronousFileChannel` cho phép **khởi tạo** một thao tác đọc/ghi tại vị trí file được chỉ định và **nhận kết quả sau khi thao tác hoàn tất**, theo hai mô hình:
+Reading or writing a file can take time due to storage speed, caching, permissions, network access, or other processes. With Java NIO.2, `AsynchronousFileChannel` lets you **initiate** a read/write operation at a specified file position and **receive the result after the operation completes**, using two models:
 
-- **`Future<Integer>`:** lời gọi trả về đối tượng đại diện kết quả đang chờ. Caller dùng `isDone()`, `get()` hoặc `get(timeout, unit)` để kiểm tra/chờ và nhận số byte đã truyền.
-- **`CompletionHandler<Integer, A>`:** caller truyền callback; Java gọi `completed(Integer result, A attachment)` khi I/O thành công hoặc `failed(Throwable error, A attachment)` khi nó thất bại.
+- **`Future<Integer>`:** the call returns an object representing the pending result. The caller uses `isDone()`, `get()`, or `get(timeout, unit)` to check/wait and obtain the number of bytes transferred.
+- **`CompletionHandler<Integer, A>`:** the caller passes a callback; Java invokes `completed(Integer result, A attachment)` when I/O succeeds or `failed(Throwable error, A attachment)` when it fails.
 
 ~~~java
-// Cách 1: trả về Future<Integer>.
+// Approach 1: returns Future<Integer>.
 Future<Integer> pendingRead = channel.read(readBuffer, 0L);
 
-// Cách 2: đăng ký callback, không trả Future.
+// Approach 2: registers a callback, does not return a Future.
 channel.read(readBuffer, 0L, attachment, handler);
 ~~~
 
-Đây là **hai ví dụ độc lập về chữ ký API**: không khởi tạo chúng đồng thời trên cùng `ByteBuffer`. Cần `AsynchronousFileChannel channel` đang mở để đọc, `ByteBuffer readBuffer`, `attachment` và `handler` có kiểu thích hợp. **Cả hai cách đều bất đồng bộ ở thời điểm khởi tạo**, nhưng caller chọn **cách tiêu thụ kết quả** khác nhau.
+These are **two independent API signature examples**: do not initiate them concurrently on the same `ByteBuffer`. You need an `AsynchronousFileChannel channel` open for reading, along with `ByteBuffer readBuffer`, `attachment`, and `handler` of appropriate types. **Both approaches are asynchronous at initiation time**, but the caller chooses different **ways to consume the result**.
 
-**Đề bài:** “Kết quả Future và callback CompletionHandler”, trong nhóm “Kênh tệp bất đồng bộ”. Bài tập trung vào kết quả, callback, luồng thực thi, partial I/O, offset và buffer. Các thao tác `AsynchronousFileChannel` được sử dụng đều thuộc API NIO.2 từ Java 7 và **vẫn được hỗ trợ trên Java 17/21 và những JDK hiện đại**. `CompletableFuture` được dùng như **adapter** trong ví dụ Java 21, không phải kiểu `read`/`write` mặc định trả về. Nội dung tuân thủ Special Note: chỉ trình bày API/quy tắc vẫn còn áp dụng, không đề xuất kiến thức legacy.
+**Topic:** "`Future` results and `CompletionHandler` callbacks", in the "Asynchronous File Channels" group. This lesson focuses on results, callbacks, execution threads, partial I/O, offsets, and buffers. The `AsynchronousFileChannel` operations used belong to the NIO.2 API introduced in Java 7 and **remain supported on Java 17/21 and modern JDKs**. `CompletableFuture` is used as an **adapter** in the Java 21 example, not as the default return type of `read`/`write`. Content adheres to the Special Note: presenting only still-applicable APIs/rules without recommending legacy knowledge.
 
-### Mục tiêu
+### Objectives
 
-1. Phân biệt chính xác overload `read`/`write` dạng Future và dạng callback.
-2. Hiểu `Integer` kết quả, `-1` khi đọc EOF, và vì sao một lần I/O có thể chỉ truyền một phần.
-3. Biết `Future.get` có thể chặn, timeout không hủy I/O, và các nhóm exception.
-4. Dùng `CompletionHandler.completed`/`failed` với `attachment` để xử lý nhiều request có ngữ cảnh riêng.
-5. Kiểm soát `ByteBuffer`, `position`, `limit`, `flip()` và thời gian sống buffer trong asynchronous I/O.
-6. Hiểu thread pool, không có thứ tự completion bảo đảm, cách đóng/cancel an toàn.
-7. Chạy được chương trình Java 21 ghi/đọc file bằng cả hai cách, có stdout xác minh trên hệ thống file thật.
-8. Biết lỗi thường gặp và thiết kế phù hợp khi cần độ bền dữ liệu, hiệu năng, bảo mật.
+1. Accurately distinguish Future-style and callback-style `read`/`write` overloads.
+2. Understand the `Integer` result, `-1` on EOF read, and why a single I/O may transfer only part of the data.
+3. Know that `Future.get` can block, timeouts do not cancel I/O, and exception categories.
+4. Use `CompletionHandler.completed`/`failed` with `attachment` to handle multiple requests with individual contexts.
+5. Control `ByteBuffer`, `position`, `limit`, `flip()`, and buffer lifetime in asynchronous I/O.
+6. Understand thread pools, lack of guaranteed completion ordering, and safe closing/cancellation.
+7. Run a Java 21 program writing/reading a file using both approaches, with verified stdout on a real filesystem.
+8. Recognize common mistakes and appropriate designs for data durability, performance, and security.
 
-## 2. Sơ đồ Future và CompletionHandler
+## 2. Diagram of Future and CompletionHandler
 
 ~~~text
                  AsynchronousFileChannel
@@ -41,32 +41,32 @@ channel.read(readBuffer, 0L, attachment, handler);
              |                                |
        Future<Integer>                 CompletionHandler<Integer,A>
              |                                |
-      caller làm việc khác            handler đã đăng ký
+      caller does other work          handler registered
              |                                |
         get()/isDone()               completed(count, attachment)
-             |                      hoặc failed(error, attachment)
+             |                      or failed(error, attachment)
              |                                |
-      nhận count hoặc lỗi             nhận count hoặc lỗi
+      receives count or error         receives count or error
              +----------------+---------------+
                               |
-            cập nhật offset, xử lý bytes/lỗi,
-               kết thúc hoặc submit tiếp
+            update offset, handle bytes/error,
+               finish or submit next
 ~~~
 
-| Tiêu chí | `Future<Integer>` | `CompletionHandler<Integer,A>` |
+| Criterion | `Future<Integer>` | `CompletionHandler<Integer,A>` |
 | --- | --- | --- |
-| Chữ ký chính | `read(buffer, position)` / `write(buffer, position)` | `read(buffer, position, attachment, handler)` / `write(...)` |
-| Kiểu trả về | `Future<Integer>` | `void` |
-| Khi nào có số byte? | Khi future hoàn tất, lấy bằng `get()` | Java gọi `completed(Integer count, A attachment)` |
-| Lỗi khi I/O pending thất bại | `ExecutionException.getCause()` sau `get` | `failed(Throwable error, A attachment)` |
-| Chờ với timeout | `get(timeout, unit)` | Phải tự thiết kế timeout/khóa trạng thái nếu cần |
-| Ngữ cảnh request | Lưu trong object/biến của caller | `attachment` đi tới callback |
-| Thread tiêu thụ kết quả | Thread gọi `get()` hoặc cơ chế phối hợp ngoài | Thread trong pool gắn với channel |
-| Rủi ro thường gặp | `get()` chặn caller, tưởng timeout đã hủy I/O | Callback làm việc nặng, không xử lý `failed` hoặc partial read/write |
+| Primary signature | `read(buffer, position)` / `write(buffer, position)` | `read(buffer, position, attachment, handler)` / `write(...)` |
+| Return type | `Future<Integer>` | `void` |
+| When is byte count available? | When future completes, retrieved via `get()` | Java calls `completed(Integer count, A attachment)` |
+| Error when pending I/O fails | `ExecutionException.getCause()` after `get` | `failed(Throwable error, A attachment)` |
+| Waiting with timeout | `get(timeout, unit)` | Must design own timeout/state lock if needed |
+| Request context | Stored in caller's object/variables | `attachment` passed into callback |
+| Thread consuming result | Thread calling `get()` or external coordination | Thread in the pool associated with the channel |
+| Common pitfalls | `get()` blocks caller, assuming timeout cancelled I/O | Heavy work in callback, failing to handle `failed` or partial read/write |
 
-**Không có `Future.get()` nào được gọi tự động trong overload handler.** Khi bạn muốn dùng cả callback và promise, phải tạo `CompletableFuture` hoặc một loại request-result khác trong code của ứng dụng.
+**No `Future.get()` is automatically called in the handler overload.** When you want to combine callbacks and promises, you must create a `CompletableFuture` or another request-result construct in application code.
 
-## 3. Mở kênh và các open options
+## 3. Opening a Channel and Open Options
 
 ~~~java
 try (AsynchronousFileChannel channel = AsynchronousFileChannel.open(
@@ -74,30 +74,30 @@ try (AsynchronousFileChannel channel = AsynchronousFileChannel.open(
         StandardOpenOption.READ,
         StandardOpenOption.WRITE,
         StandardOpenOption.CREATE_NEW)) {
-    // Khởi tạo Future hoặc callback trong vòng đời channel.
+    // Initiate Future or callback within channel lifetime.
 }
 ~~~
 
-Đây là ví dụ minh họa, với `Path file` được chọn an toàn; cần import `java.nio.channels.AsynchronousFileChannel`, `Path`, `StandardOpenOption` và xử lý `IOException`.
+This is an illustrative example, with a safely chosen `Path file`; requires importing `java.nio.channels.AsynchronousFileChannel`, `Path`, `StandardOpenOption`, and handling `IOException`.
 
-Những options được dùng phổ biến:
+Commonly used options:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `READ` | Mở kênh cho phép đọc |
-| `WRITE` | Mở kênh cho phép ghi |
-| `CREATE` | Tạo file nếu chưa có; nếu đã có thì mở file đang tồn tại |
-| `CREATE_NEW` | Tạo file mới và thất bại khi tên đã tồn tại |
-| `TRUNCATE_EXISTING` | Xóa nội dung đã có khi mở để ghi |
-| `DELETE_ON_CLOSE` | Provider cố gắng xóa khi đóng kênh |
-| `SYNC` / `DSYNC` | Yêu cầu đồng bộ cập nhật theo file system |
-| `SPARSE` | Gợi ý tạo sparse file khi được hỗ trợ |
+| `READ` | Opens channel allowing reads |
+| `WRITE` | Opens channel allowing writes |
+| `CREATE` | Creates file if missing; opens existing file if present |
+| `CREATE_NEW` | Creates new file and fails if name already exists |
+| `TRUNCATE_EXISTING` | Erases existing content when opening for write |
+| `DELETE_ON_CLOSE` | Provider attempts deletion when channel closes |
+| `SYNC` / `DSYNC` | Requests update synchronization per filesystem |
+| `SPARSE` | Hints creation of a sparse file where supported |
 
-Lưu ý `CREATE` và `TRUNCATE_EXISTING` có thể ảnh hưởng file đã tồn tại. Bài thực hành dùng `CREATE_NEW` trong thư mục tạm riêng. `AsynchronousFileChannel` **không có vị trí ghi chung để tự APPEND**; mỗi read/write nhận offset riêng. Không dùng `size()` cộng `write(...)` để coi đó là atomic append giữa nhiều writers.
+Note that `CREATE` and `TRUNCATE_EXISTING` can affect existing files. The hands-on example uses `CREATE_NEW` inside a dedicated temporary directory. `AsynchronousFileChannel` **has no shared write position for automatic `APPEND`**; every read/write receives an explicit offset. Do not use `size()` plus `write(...)` and treat it as an atomic append across multiple writers.
 
-### 3.1. Pool thực thi
+### 3.1. Execution pool
 
-Ngoài overload varargs đơn giản, Java có factory nhận `Set<? extends OpenOption>`, `ExecutorService` và thuộc tính tạo file tùy chọn:
+Besides the simple varargs overload, Java offers a factory taking `Set<? extends OpenOption>`, `ExecutorService`, and optional file creation attributes:
 
 ~~~java
 AsynchronousFileChannel channel = AsynchronousFileChannel.open(
@@ -106,57 +106,57 @@ AsynchronousFileChannel channel = AsynchronousFileChannel.open(
         executor);
 ~~~
 
-Đây là đoạn minh họa với `ExecutorService executor` đã được chuẩn bị; code cần quản lý vòng đời `channel` và `executor` riêng. Pool gắn với channel hỗ trợ xử lý I/O và gọi completion handlers. Nếu dùng overload đơn giản, JDK chọn **default pool phụ thuộc implementation**, có thể được chia sẻ.
+This is an illustrative snippet with a prepared `ExecutorService executor`; code must manage `channel` and `executor` lifecycles separately. The pool associated with the channel supports I/O processing and invokes completion handlers. With the simple overload, the JDK selects an **implementation-dependent default pool**, which may be shared.
 
-Theo Javadoc Java SE 21, **CompletionHandler của channel được gọi trên một thread thuộc pool gắn với channel**. Nếu request hoàn thành ngay và thread khởi tạo chính là một thread trong pool, callback có thể được gọi trực tiếp bởi thread đó. Không dựa vào việc callback luôn chạy trên thread main hoặc callback của hai thao tác chạy theo thứ tự khởi tạo.
+Per Java SE 21 Javadoc, **the channel's `CompletionHandler` is invoked on a thread from the pool associated with the channel**. If the request completes immediately and the initiating thread is already a thread in that pool, the callback may be invoked directly by that thread. Do not rely on callbacks always running on the `main` thread or callbacks of two operations running in initiation order.
 
-Mặc dù channel dùng được từ nhiều thread, **ByteBuffer không an toàn để dùng cho nhiều I/O đang pending đồng thời**. Luôn cấp buffer riêng theo request hoặc serialize những lần dùng một buffer.
+Although the channel can be used from multiple threads, **`ByteBuffer` is not safe for concurrent use across multiple pending I/O operations**. Always allocate a separate buffer per request or serialize uses of a single buffer.
 
-## 4. File offset không phải ByteBuffer position
+## 4. File Offset Is Not ByteBuffer Position
 
-`AsynchronousFileChannel` **không có current file position**. Mỗi thao tác yêu cầu một `long position`:
+`AsynchronousFileChannel` **has no current file position**. Each operation requires a `long position`:
 
 ~~~java
 Future<Integer> a = channel.read(bufferA, 0L);
 Future<Integer> b = channel.read(bufferB, 4096L);
 ~~~
 
-Đây là đoạn minh họa với hai buffer **khác nhau**, nếu cùng pending. `0L` là byte đầu file, `4096L` là byte ở index 4096.
+This is an illustrative snippet with two **distinct** buffers if both are pending simultaneously. `0L` is the first byte of the file, and `4096L` is the byte at index 4096.
 
-Với một write bắt đầu ở offset 100, còn 12 byte trong buffer, nếu lần đầu ghi được 5 byte:
+For a write starting at offset 100 with 12 bytes in the buffer, if the first write transfers 5 bytes:
 
 ~~~text
-Trước ghi:  fileOffset = 100, buffer.remaining = 12
-Sau ghi:    count = 5
-Tiếp theo:  fileOffset = 105, buffer.remaining = 7
+Before write: fileOffset = 100, buffer.remaining = 12
+After write:  count = 5
+Next:         fileOffset = 105, buffer.remaining = 7
 ~~~
 
-**Cả hai vị trí phải được xử lý đúng:**
+**Both positions must be handled accurately:**
 
-- `fileOffset` là vị trí byte trong file truyền cho `read/write`.
-- `buffer.position()` được cập nhật theo bytes đã truyền trong buffer.
-- Khi request hoàn tất một phần, tiếp tục từ `offset + count` và cùng buffer **sau khi completion của request trước**.
+- `fileOffset` is the byte position in the file passed to `read/write`.
+- `buffer.position()` advances by the bytes transferred within the buffer.
+- When a request completes partially, continue from `offset + count` with the same buffer **after completion of the previous request**.
 
-Đừng lặp lại write ở offset 100 với buffer đã tiến, vì như vậy có thể ghi đè vùng đã ghi. Đừng nghĩ một operation thành công đồng nghĩa toàn bộ buffer đã được truyền.
+Do not repeat the write at offset 100 with the already-advanced buffer, as that would overwrite already-written regions. Do not assume one successful operation means the entire buffer was transferred.
 
-Nếu write ở offset vượt quá file size, file có thể được mở rộng; các bytes nằm trong khoảng trống giữa EOF trước đó và bytes mới ghi có **giá trị không được API bảo đảm**. Không giả định gap luôn là bytes zero trên mọi provider.
+If writing at an offset beyond file size, the file may grow; bytes in the gap between the prior EOF and the newly written bytes have **values not guaranteed by the API**. Do not assume the gap is always zero bytes across all providers.
 
-## 5. `Future<Integer>`: nhận kết quả bằng get
+## 5. `Future<Integer>`: Receiving Results via get
 
-Hai overload:
+Two overloads:
 
 ~~~java
 Future<Integer> readFuture = channel.read(destination, filePosition);
 Future<Integer> writeFuture = channel.write(source, filePosition);
 ~~~
 
-`destination` và `source` là hai `ByteBuffer` thích hợp, `filePosition >= 0` và channel có quyền tương ứng. Các lệnh trả Future cho các thao tác đang chờ. Khi gọi:
+`destination` and `source` are appropriate `ByteBuffer`s, `filePosition >= 0`, and the channel has corresponding permissions. These calls return Futures for pending operations. When calling:
 
 ~~~java
 int count = readFuture.get();
 ~~~
 
-`get()` **có thể chặn thread gọi** cho tới khi I/O hoàn tất. API là asynchronous nhưng code gọi `get()` ngay có thể khiến caller chờ tương tự một thao tác đồng bộ.
+`get()` **may block the calling thread** until I/O completes. The API is asynchronous, but code calling `get()` immediately can cause the caller to wait similarly to a synchronous operation.
 
 ### 5.1. Timeout
 
@@ -164,74 +164,74 @@ int count = readFuture.get();
 int count = readFuture.get(5, TimeUnit.SECONDS);
 ~~~
 
-Nếu sau 5 giây chưa có kết quả, `get` ném `TimeoutException`. **Nó không tự gọi `cancel` và không bảo đảm I/O đã ngừng.** Vì vậy không tái dùng `ByteBuffer` đang pending ngay sau timeout.
+If no result is available after 5 seconds, `get` throws `TimeoutException`. **It does not call `cancel` automatically and does not guarantee I/O has stopped.** Therefore, do not immediately reuse a pending `ByteBuffer` right after a timeout.
 
-### 5.2. Các exception khi dùng Future
+### 5.2. Exceptions when using Future
 
-| Trạng thái | `get()` |
+| Status | `get()` |
 | --- | --- |
-| Hoàn tất thành công | Trả `Integer` (số bytes hoặc `-1` của read) |
-| Hoàn tất thất bại | `ExecutionException` chứa cause I/O thực |
-| Thread đang chờ bị interrupt | `InterruptedException` |
-| Đợi có timeout nhưng hết thời gian | `TimeoutException` |
-| Future đã bị hủy | `CancellationException` |
+| Completed successfully | Returns `Integer` (byte count or `-1` on read) |
+| Completed with failure | `ExecutionException` wrapping actual I/O cause |
+| Waiting thread interrupted | `InterruptedException` |
+| Timed wait expired | `TimeoutException` |
+| Future was cancelled | `CancellationException` |
 
-Ví dụ xử lý:
+Handling example:
 
 ~~~java
 try {
     int count = readFuture.get(5, TimeUnit.SECONDS);
-    // Xử lý count.
+    // Process count.
 } catch (TimeoutException ex) {
-    // Chờ quá lâu; I/O có thể vẫn đang chạy.
+    // Waited too long; I/O may still be running.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Thoát hoặc propagate interruption.
+    // Exit or propagate interruption.
 } catch (ExecutionException ex) {
     Throwable cause = ex.getCause();
-    // Xử lý lỗi thật, ví dụ IOException.
+    // Handle actual error, e.g., IOException.
 } catch (CancellationException ex) {
-    // Future bị hủy.
+    // Future was cancelled.
 }
 ~~~
 
-Đây là đoạn minh họa; cần import các lớp `java.util.concurrent` tương ứng, và thực hiện chính sách application trong từng nhánh. **Không âm thầm bắt exception rồi coi file không có nội dung**.
+This is an illustrative snippet; import the corresponding `java.util.concurrent` classes and apply application policy in each branch. **Do not silently catch exceptions and treat the file as empty**.
 
-`Future.isDone()` không chỉ báo “thành công”: nó true khi kết quả hoàn tất, thất bại hoặc bị hủy. `Future.isCancelled()` chỉ báo trạng thái hủy, không chứng minh bytes chưa được chuyển trong I/O thực.
+`Future.isDone()` does not exclusively mean "success": it is true when the result completed, failed, or was cancelled. `Future.isCancelled()` only reports cancellation state, not proof that no bytes were transferred in actual I/O.
 
-### 5.3. EOF và kết quả 0
+### 5.3. EOF and 0 result
 
-- `count > 0`: số bytes đã truyền trong read/write đó.
-- `count == 0`: không truyền byte; không được coi là EOF. Cần chính sách retry/backoff hoặc fail-fast nếu không tiến triển.
-- `count == -1` với **read**: đã tới cuối file tại vị trí được kiểm tra trong thao tác đó.
-- `write` không dùng `-1` như mã EOF thông thường.
+- `count > 0`: number of bytes transferred in that read/write.
+- `count == 0`: no bytes transferred; must not be treated as EOF. Needs a retry/backoff or fail-fast policy if no progress occurs.
+- `count == -1` on **read**: end of file reached at the position checked during that operation.
+- `write` does not use `-1` as a normal EOF code.
 
-Một buffer còn 100 byte có thể nhận ít hơn 100 byte ở **một** completion. Điều này cần được xử lý dù Future đã hoàn tất bình thường.
+A buffer with 100 bytes remaining may receive fewer than 100 bytes in **one** completion. This must be handled even though the Future completed normally.
 
-### 5.4. Future không mặc nhiên là CompletableFuture
+### 5.4. Future is not inherently a CompletableFuture
 
-`channel.read(buffer, offset)` chỉ hứa `Future<Integer>`. **Đừng ép kiểu** kết quả sang `CompletableFuture<Integer>` rồi gọi `thenApply`. Muốn composition, dùng executor/chức năng phù hợp hoặc **tự chuyển callback sang CompletableFuture**. Chương trình hoàn chỉnh sẽ làm việc này đúng cách.
+`channel.read(buffer, offset)` only promises `Future<Integer>`. **Do not cast** the result to `CompletableFuture<Integer>` to call `thenApply`. For composition, use an appropriate executor/utility or **wrap the callback into a `CompletableFuture` yourself**. The complete program demonstrates doing this properly.
 
-## 6. `CompletionHandler`: kết quả qua completed và failed
+## 6. `CompletionHandler`: Results via completed and failed
 
-API nhận callback:
+Callback-accepting API:
 
 ~~~java
 channel.read(destination, 0L, requestId,
         new CompletionHandler<Integer, String>() {
             @Override
             public void completed(Integer count, String attachment) {
-                // Thành công: count là số byte đọc (hoặc -1 khi EOF).
+                // Success: count is bytes read (or -1 on EOF).
             }
 
             @Override
             public void failed(Throwable error, String attachment) {
-                // Báo lỗi I/O với ngữ cảnh requestId.
+                // Report I/O error with requestId context.
             }
         });
 ~~~
 
-Đây là đoạn minh họa với `destination`, `requestId` và channel phù hợp. Chữ ký tổng quát:
+This is an illustrative snippet with suitable `destination`, `requestId`, and channel. General signatures:
 
 ~~~java
 <A> void read(ByteBuffer dst, long position,
@@ -243,18 +243,18 @@ channel.read(destination, 0L, requestId,
                CompletionHandler<Integer, ? super A> handler);
 ~~~
 
-Tham số `A attachment` là ngữ cảnh đi theo operation, giúp callback dùng chung nhận biết mỗi request: ID công việc, buffer, file offset tiếp theo, tổng bytes đã xử lý hoặc promise. Generic `V` của `CompletionHandler<V,A>` ở đây là `Integer`, còn `A` do ứng dụng chọn.
+The `A attachment` parameter is context traveling with the operation, letting a shared handler identify each request: job ID, buffer, next file offset, total processed bytes, or promise. Here the generic `V` of `CompletionHandler<V,A>` is `Integer`, and `A` is chosen by the application.
 
-### 6.1. Nghĩ đúng về callback
+### 6.1. Thinking rightly about callbacks
 
-- `completed(result, attachment)` nghĩa **một operation đã thành công**, không hứa toàn bộ logical file đã được truyền.
-- `failed(error, attachment)` nghĩa **operation thất bại**; phải báo/lưu lỗi để caller không chờ mãi.
-- Callback được thực hiện bởi thread trong pool, cần **hoàn thành nhanh**, không block lâu bằng việc đợi các Future khác trong chính pool.
-- Không dự đoán thứ tự callback nếu có nhiều operations pending.
-- Khi callback tạo operation tiếp theo trên cùng buffer, phải làm sau completion của lượt trước, và cập nhật file offset theo count.
-- Một handler được dùng chung nhiều request vẫn cần quản lý mutable attachment/thread-safety.
+- `completed(result, attachment)` means **one operation succeeded**, not a promise that the entire logical file has been transferred.
+- `failed(error, attachment)` means **the operation failed**; the error must be reported/stored so the caller does not wait forever.
+- Callbacks execute on a pool thread, so they must **finish quickly** and not block long waiting on other Futures in the same pool.
+- Do not predict callback order when multiple operations are pending.
+- When a callback initiates the next operation on the same buffer, it must do so after the previous turn's completion, updating the file offset by `count`.
+- A single handler shared across multiple requests must still manage mutable attachments/thread-safety.
 
-### 6.2. Ví dụ attachment riêng
+### 6.2. Dedicated attachment example
 
 ~~~java
 record Request(String id, long offset) {}
@@ -263,11 +263,11 @@ Request request = new Request("task-17", 0L);
 channel.read(buffer, request.offset(), request, handler);
 ~~~
 
-Đây là minh họa với Java hiện đại, `handler` có generic `CompletionHandler<Integer,Request>`. Record này chỉ chứa metadata; khi xử lý partial I/O, state thực còn có thể cần `ByteBuffer`, counter và kết quả cuối. Attachment **không tự động làm code thread-safe**.
+This is a modern Java illustration where `handler` has generic `CompletionHandler<Integer,Request>`. This record only holds metadata; when handling partial I/O, actual state may also need the `ByteBuffer`, counters, and final result. Attachment **does not automatically make code thread-safe**.
 
-## 7. Vòng đời của ByteBuffer
+## 7. ByteBuffer Lifecycle
 
-Để ghi:
+For writing:
 
 ~~~java
 byte[] bytes = "Hello".getBytes(StandardCharsets.UTF_8);
@@ -275,9 +275,9 @@ ByteBuffer source = ByteBuffer.wrap(bytes);
 Future<Integer> pending = channel.write(source, 0L);
 ~~~
 
-`ByteBuffer.wrap` dùng chính mảng byte. Sau khi initiate, **không sửa mảng, không đọc/chỉnh vị trí hay nội dung buffer** cho đến khi operation hoàn tất.
+`ByteBuffer.wrap` uses the byte array directly. After initiating, **do not modify the array, nor read/adjust the buffer's position or contents** until the operation completes.
 
-Để đọc:
+For reading:
 
 ~~~java
 ByteBuffer destination = ByteBuffer.allocate(5);
@@ -288,18 +288,18 @@ if (count >= 0) {
 }
 ~~~
 
-Đây là minh họa; phải xử lý exceptions `get`, trường hợp read không đủ 5 bytes và charset. Khi đọc:
+This is an illustration; must handle `get` exceptions, the case where read returns fewer than 5 bytes, and charset decoding. When reading:
 
-1. `allocate(5)` cho capacity 5, position ban đầu 0.
-2. I/O đặt bytes vào buffer và tăng position.
-3. `flip()` chuyển sang chế độ tiêu thụ: limit = position cũ, position = 0.
-4. `decode` diễn giải bytes thành text.
+1. `allocate(5)` gives capacity 5, initial position 0.
+2. I/O places bytes into the buffer and advances position.
+3. `flip()` switches to consumption mode: limit = old position, position = 0.
+4. `decode` interprets bytes as text.
 
-Với UTF-8, **số byte không nhất thiết bằng số ký tự Java**. Nếu giải mã nhiều chunk có ký tự nhiều byte bị chia tại ranh giới, cần dùng `CharsetDecoder` stateful hoặc ghép đủ bytes trước khi decode, không ép từng chunk thành chuỗi độc lập.
+With UTF-8, **byte count does not necessarily equal Java character count**. When decoding multiple chunks where a multi-byte character is split at a boundary, use a stateful `CharsetDecoder` or assemble sufficient bytes before decoding rather than forcing each chunk into an independent string.
 
-### 7.1. Partial I/O không hiếm về mặt hợp đồng
+### 7.1. Partial I/O is not rare by contract
 
-Ví dụ một write còn 12 bytes nhưng callback báo count 5. Cần ghi 7 bytes còn lại từ offset cũ + 5. Không dùng `ByteBuffer.clear()` giữa hai lượt để bắt đầu lại từ đầu. Mục tiêu là **hoàn thành một logical transfer** bằng nhiều operations nếu cần.
+For example, a write has 12 bytes remaining, but the callback reports count 5. You must write the remaining 7 bytes starting from old offset + 5. Do not call `ByteBuffer.clear()` between the two turns to restart from the beginning. The goal is to **complete one logical transfer** using multiple operations if necessary.
 
 ~~~java
 long offset = 0L;
@@ -312,23 +312,23 @@ while (source.hasRemaining()) {
 }
 ~~~
 
-Đây là helper minh họa có policy **fail fast khi 0 byte**; một ứng dụng lớn có thể thiết kế retry/backoff/deadline, không retry vô hạn. Quan trọng: mỗi operation được đợi hoàn tất trước khi tiếp tục dùng **cùng** source buffer.
+This is an illustrative helper with a **fail-fast on 0 bytes** policy; a larger application may design retry/backoff/deadlines without retrying infinitely. Crucially: each operation is awaited to completion before reusing the **same** source buffer.
 
-## 8. Chương trình Java 21 hoàn chỉnh có cả Future và CompletionHandler
+## 8. Complete Java 21 Program Using Both Future and CompletionHandler
 
-Bài thử tạo một thư mục tạm mới và file `message.txt` trong đó. Trình tự:
+The test creates a new temporary directory and a `message.txt` file inside it. Sequence:
 
-1. Mở `AsynchronousFileChannel` với `READ`, `WRITE`, `CREATE_NEW`.
-2. Dùng Future ghi chuỗi `"Future"` (6 byte) tại offset 0.
-3. Dùng Future đọc lại 6 byte, `flip()` và decode UTF-8.
-4. Dùng CompletionHandler ghi `"|Callback"` (9 byte) từ offset 6. Nếu ghi từng phần, handler tự submit tiếp từ offset mới.
-5. Dùng CompletionHandler đọc lại 9 byte từ offset 6.
-6. Kiểm tra EOF bằng Future read tại offset 15.
-7. Đóng channel, đọc lại file thật để kiểm chứng nội dung `Future|Callback`, rồi dọn file/thư mục tạm.
+1. Open `AsynchronousFileChannel` with `READ`, `WRITE`, `CREATE_NEW`.
+2. Use Future to write `"Future"` (6 bytes) at offset 0.
+3. Use Future to read back 6 bytes, `flip()`, and decode UTF-8.
+4. Use CompletionHandler to write `"|Callback"` (9 bytes) starting at offset 6. If written partially, the handler submits the continuation from the new offset.
+5. Use CompletionHandler to read back 9 bytes from offset 6.
+6. Check EOF using a Future read at offset 15.
+7. Close the channel, read back the real file to verify `"Future|Callback"`, then clean up the temporary file/directory.
 
-Để main test đợi callback hoàn tất **một cách có thời hạn**, code xây một adapter `CompletableFuture<Integer>` **riêng** rồi hoàn tất nó trong `completed`/`failed`. Đây không phải kiểu mặc định trả về từ overload handler.
+For `main` to wait for callbacks to complete **with a bounded timeout**, the code builds a **dedicated** `CompletableFuture<Integer>` adapter and completes it inside `completed`/`failed`. This is not the default return type of the handler overloads.
 
-Tạo file `src/main/java/demo/FutureAndHandlerExample.java`:
+Create file `src/main/java/demo/FutureAndHandlerExample.java`:
 
 ~~~java
 package demo;
@@ -510,14 +510,14 @@ public final class FutureAndHandlerExample {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa `src/` bằng JDK 21:
+Compile and run from the directory containing `src/` using JDK 21:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/FutureAndHandlerExample.java
 java -cp out demo.FutureAndHandlerExample
 ~~~
 
-**Stdout chính xác đã kiểm thử trên default Windows filesystem với Java 21:**
+**Exact stdout verified on the default Windows filesystem with Java 21:**
 
 ~~~text
 future-write=6
@@ -531,54 +531,54 @@ channel-size=15
 on-disk=Future|Callback
 ~~~
 
-### 8.1. Diễn giải stdout
+### 8.1. Interpreting stdout
 
-| Kết quả | Giải thích |
+| Output | Explanation |
 | --- | --- |
-| `future-write=6` | Future write và helper vòng lặp ghi đủ 6 bytes ở offset 0 |
-| `future-read-bytes=6` | Future read lấy đủ 6 bytes, không đọc sẵn từ `String` |
-| `future-text=Future` | `flip()` rồi UTF-8 decode cho nội dung phần thứ nhất |
-| `handler-write=9` | Callback write hoàn thành 9 bytes của `"|Callback"` ở offset 6 |
-| `handler-read-bytes=9` | Callback read lấy đủ 9 bytes ở offset 6 |
-| `handler-text=\|Callback` | Phần thứ hai đúng sau decode |
-| `eof=-1` | Thử đọc tại offset 15 khi file không thay đổi, nhận EOF |
-| `channel-size=15` | File có 15 bytes: 6 + 9 |
-| `on-disk=Future\|Callback` | Đóng kênh xong, đọc file thực xác nhận nội dung được ghi |
+| `future-write=6` | Future write and loop helper write all 6 bytes at offset 0 |
+| `future-read-bytes=6` | Future read retrieves all 6 bytes, not pre-read from `String` |
+| `future-text=Future` | `flip()` then UTF-8 decode yields the first part |
+| `handler-write=9` | Callback write completes 9 bytes of `"|Callback"` at offset 6 |
+| `handler-read-bytes=9` | Callback read retrieves all 9 bytes at offset 6 |
+| `handler-text=\|Callback` | Second part matches after decoding |
+| `eof=-1` | Attempting read at offset 15 when file is unchanged returns EOF |
+| `channel-size=15` | File has 15 bytes: 6 + 9 |
+| `on-disk=Future\|Callback` | After closing channel, reading the real file confirms written content |
 
-Đây là stdout **đã quan sát ở môi trường kiểm thử**, không là bảo đảm thời gian hoàn tất, số lần callback hoặc thứ tự thực thi bên trong cho mọi provider. Lớp adapter helper giúp kết quả logic đúng khi I/O có partial completion.
+This is stdout **observed in the test environment**, not a guarantee of completion timing, callback invocation counts, or internal execution order across all providers. The adapter helpers keep the logical result correct when I/O experiences partial completion.
 
-### 8.2. Đọc helper Future
+### 8.2. Reading the Future helpers
 
-`writeAllFuture` không coi một `Future.get()` thành công là toàn bộ buffer đã ghi. Mỗi lần trả count dương, nó tăng `total`, tự cập nhật file offset cho lần tiếp và chỉ dùng buffer sau completion. `readAllFuture` xử lý `-1` riêng và trả số bytes đã đọc nếu EOF đến sau một phần.
+`writeAllFuture` does not assume one successful `Future.get()` wrote the whole buffer. Each time a positive count is returned, it increments `total`, updates the file offset for the next call, and only touches the buffer after completion. `readAllFuture` handles `-1` specially and returns the bytes read if EOF arrives after a partial read.
 
-Cả hai helper trong ví dụ chọn **fail-fast khi count 0** để tránh vòng không tiến triển. Đối với hệ thống có provider trả 0 tạm thời, có thể dùng retry/backoff và deadline tổng; không nên spin vô hạn.
+Both helpers in the example choose **fail-fast when count is 0** to avoid a non-progressing loop. For systems whose provider temporarily returns 0, retry/backoff and an overall deadline can be used; avoid spinning infinitely.
 
-### 8.3. Đọc helper CompletionHandler
+### 8.3. Reading the CompletionHandler helper
 
-`Transfer` là **attachment/state** của một logical request, giữ:
+`Transfer` is the **attachment/state** of one logical request, holding:
 
-- Buffer chỉ thuộc request đó.
-- Offset trong file cho thao tác kế.
-- Tổng bytes đã hoàn thành.
-- Số completions không tiến triển để tránh retry vô hạn.
-- Một `CompletableFuture<Integer>` do **ứng dụng tạo** để truyền outcome cho main.
+- The buffer belonging exclusively to that request.
+- File offset for the next operation.
+- Total completed bytes.
+- Count of zero-progress completions to avoid infinite retries.
+- An **application-created** `CompletableFuture<Integer>` to pass the outcome to `main`.
 
-Handler gọi `completed` với một count; nếu còn bytes trong buffer, handler submit **operation tiếp theo** sau completion trước, và cập nhật offset. Khi đủ, gọi `completion.complete(total)`. Với `failed`, gọi `completeExceptionally(error)`; khi initiate operation ném `RuntimeException` ngay, code cũng chuyển thành lỗi để promise không treo.
+The handler invokes `completed` with a count; if bytes remain in the buffer, the handler submits the **next operation** after the prior completion, updating the offset. Once complete, it calls `completion.complete(total)`. On `failed`, it calls `completeExceptionally(error)`; if initiating the operation immediately throws a `RuntimeException`, the code also translates that into a failure so the promise never hangs.
 
-Chương trình thử chờ `completion.get(5, TimeUnit.SECONDS)` trong main để **đảm bảo ghi xong mới đọc**. Trong server không muốn chặn request thread, caller có thể dùng các phương thức `CompletableFuture.thenApply`/`thenCompose` hoặc send message khi completion tới. Việc adapter trả `CompletableFuture` **không biến chữ ký overload channel thành CompletableFuture**.
+The test program waits on `completion.get(5, TimeUnit.SECONDS)` in `main` to **ensure the write finishes before reading**. In a server that must not block request threads, callers can use `CompletableFuture.thenApply`/`thenCompose` or send messages when completion arrives. Having an adapter return `CompletableFuture` **does not turn the channel's overload signatures into `CompletableFuture`**.
 
-## 9. Thread pool và thứ tự completion
+## 9. Thread Pools and Completion Ordering
 
-Java SE 21 `AsynchronousFileChannel` nêu rõ:
+Java SE 21 `AsynchronousFileChannel` explicitly states:
 
-- Channel được gắn với pool phục vụ I/O và dispatch handler.
-- Handler chạy trên một thread trong pool gắn với channel.
-- Nếu operation hoàn tất ngay và thread khởi tạo cũng là thread của pool, callback có thể chạy trực tiếp từ thread đó.
-- Nhiều read/write có thể pending trên một channel.
-- **Không bảo đảm thứ tự I/O và thứ tự callback đúng thứ tự submit**.
-- ByteBuffers dùng cho concurrent I/O **không an toàn**; không truy cập buffer khi request còn pending.
+- The channel is associated with a pool serving I/O and dispatching handlers.
+- Handlers run on a thread in the pool associated with the channel.
+- If the operation completes immediately and the initiating thread is also a thread of the pool, the callback may execute directly on that thread.
+- Multiple reads/writes may be pending on a channel.
+- **Neither I/O order nor callback order is guaranteed to match submission order**.
+- ByteBuffers used for concurrent I/O are **not safe**; do not access a buffer while its request is pending.
 
-**Phản ví dụ:**
+**Anti-example:**
 
 ~~~java
 ByteBuffer shared = ByteBuffer.allocate(1024);
@@ -586,41 +586,41 @@ Future<Integer> a = channel.read(shared, 0L);
 Future<Integer> b = channel.read(shared, 4096L);
 ~~~
 
-Đây là code **không nên dùng**: hai outstanding operations cùng một ByteBuffer. Dù channel thread-safe, buffer không vì thế trở thành thread-safe.
+This is code **not to use**: two outstanding operations sharing one ByteBuffer. Even though the channel is thread-safe, the buffer does not become thread-safe as a result.
 
-Một handler xử lý lâu hoặc gọi `Future.get()` có thể giữ thread pool và gây nghẽn các handler khác. Nên xử lý completion ngắn, rồi chuyển việc nặng sang executor có giới hạn/backpressure. Nếu nhiều threads cùng thay state chung, đồng bộ thích hợp hoặc để mỗi request có attachment/state riêng.
+A handler that performs slow processing or calls `Future.get()` can tie up the thread pool and starve other handlers. Keep completion handling brief, then offload heavy work to a bounded/backpressured executor. If multiple threads update shared state, synchronize properly or give each request its own attachment/state.
 
-### 9.1. Vị trí ghi giao nhau
+### 9.1. Overlapping write positions
 
-Nếu hai writes vào cùng một vùng bytes đang pending đồng thời, kết quả cuối có thể phụ thuộc scheduling; không có cam kết operation khởi tạo trước sẽ hoàn thành trước. Thiết kế ghi tuần tự hoặc chia vùng offset **không chồng lấp**, rồi tổng hợp kết quả sau khi từng vùng hoàn tất.
+If two writes targeting the same byte range are concurrently pending, the final result may depend on scheduling; there is no guarantee that the earlier-initiated operation completes first. Design sequential writes or partition **non-overlapping** offset ranges, then aggregate results after each region completes.
 
-### 9.2. Bảo vệ tài nguyên
+### 9.2. Protecting resources
 
-Một ứng dụng có thể tạo quá nhiều Futures/buffers cùng lúc, làm tăng bộ nhớ và outstanding I/O. Giới hạn số requests pending và memory budget. Dùng executor riêng thì quản lý pool/handler shutdown; không gọi `shutdownNow` tùy ý khi còn dữ liệu cần ghi. Việc I/O bất đồng bộ có thể giúp tách công việc khỏi caller, **không đảm bảo throughput luôn cao hơn FileChannel tuần tự** trên mọi filesystem.
+An application can create too many simultaneous Futures/buffers, increasing memory usage and outstanding I/O. Limit pending requests and memory budget. When using a custom executor, manage pool/handler shutdown; do not call `shutdownNow` indiscriminately while data remains to be written. Asynchronous I/O helps decouple work from the caller, **not guarantee higher throughput than sequential `FileChannel` on every filesystem**.
 
-## 10. Timeout, cancellation, đóng channel
+## 10. Timeouts, Cancellation, and Closing the Channel
 
-### 10.1. Timeout không phải cancel
+### 10.1. Timeout is not cancel
 
-`future.get(5, SECONDS)` quá hạn ném `TimeoutException` nhưng I/O vẫn **có thể đang pending**. Đừng lập tức reuse buffer hoặc close/retry theo offset cũ nếu chưa có chính sách xác minh trạng thái. Một write có thể đã ghi một phần dù caller chờ thất bại.
+`future.get(5, SECONDS)` timing out throws `TimeoutException`, yet I/O **may still be pending**. Do not immediately reuse the buffer or close/retry at the old offset without a state-verification policy. A write may have partially written bytes even though the caller's wait failed.
 
-### 10.2. `Future.cancel(true)` không bảo đảm rollback
+### 10.2. `Future.cancel(true)` does not guarantee rollback
 
-Javadoc `AsynchronousChannel` cảnh báo:
+`AsynchronousChannel` Javadoc warns:
 
-- Hủy Future khiến `get()` có thể ném `CancellationException`.
-- Có hủy được I/O thực hay không **phụ thuộc implementation**.
-- `cancel(true)` **có thể đóng channel** để ngắt; các I/O khác đang pending có thể thất bại với `AsynchronousCloseException`.
-- Nếu implementation không thể bảo đảm một thao tác bị hủy chưa tác động bytes, channel có thể đi vào trạng thái lỗi không cho các thao tác tương tự.
-- Buffer liên quan operation bị hủy cần được xử lý thận trọng, không tái dùng khi còn nguy cơ I/O tiếp tục truy cập.
+- Cancelling the Future can cause `get()` to throw `CancellationException`.
+- Whether the underlying I/O can actually be cancelled is **implementation-dependent**.
+- `cancel(true)` **may close the channel** to interrupt; other pending I/O operations may fail with `AsynchronousCloseException`.
+- If the implementation cannot guarantee a cancelled operation has not affected bytes, the channel may enter an error state disallowing similar operations.
+- Buffers associated with cancelled operations must be handled cautiously; do not reuse them while there is still risk of I/O accessing them.
 
-Không dùng cancellation như transaction rollback hoặc làm bằng chứng “chưa ghi byte nào”.
+Do not treat cancellation as transactional rollback or proof that "no bytes were written".
 
-### 10.3. `close()` khi request còn pending
+### 10.3. `close()` while requests are pending
 
-`channel.close()` có thể được gọi khi có I/O outstanding, và contract khiến những operations đó thất bại với `AsynchronousCloseException`. Một operation mới trên channel đã đóng không thể tiếp tục bình thường.
+`channel.close()` can be called while I/O is outstanding, and the contract causes those operations to fail with `AsynchronousCloseException`. New operations on a closed channel cannot proceed normally.
 
-**Phản ví dụ:**
+**Anti-example:**
 
 ~~~java
 Future<Integer> pending;
@@ -628,166 +628,166 @@ try (AsynchronousFileChannel channel =
         AsynchronousFileChannel.open(file, StandardOpenOption.READ)) {
     pending = channel.read(buffer, 0L);
 }
-int n = pending.get(); // Channel đã đóng trước khi bảo đảm read xong.
+int n = pending.get(); // Channel closed before ensuring read finished.
 ~~~
 
-Không dùng kiểu này trong luồng thực tế. Giữ channel mở đến khi operations cần thiết có kết quả, rồi đóng. `isOpen()` chỉ là quan sát, không thay thế xử lý race nếu thread khác đang đóng channel.
+Do not write flows like this in real code. Keep the channel open until necessary operations produce results, then close it. `isOpen()` is only an observation, not a substitute for handling races if another thread is closing the channel.
 
-### 10.4. `force(boolean)` và durability
+### 10.4. `force(boolean)` and durability
 
-`AsynchronousFileChannel.force(boolean metaData)` yêu cầu đẩy cập nhật xuống thiết bị lưu trữ theo khả năng filesystem và contract, nhưng **không trả Future**. Đừng nhầm `Future<Integer>.get()` thành bảo đảm file đã fsync/crash-safe. Khi dữ liệu quan trọng, cần thiết kế thời điểm gọi `force` và quy trình lưu trữ/recovery phù hợp.
+`AsynchronousFileChannel.force(boolean metaData)` requests pushing updates to the storage device per filesystem capabilities and contract, but **does not return a Future**. Do not mistake `Future<Integer>.get()` for a guarantee that the file is fsynced/crash-safe. When data is critical, design the timing of `force` calls and appropriate storage/recovery procedures.
 
-## 11. Khi nào nên dùng Future, khi nào dùng CompletionHandler?
+## 11. When to Use Future vs CompletionHandler?
 
-| Tình huống | Hướng phù hợp |
+| Situation | Suitable Direction |
 | --- | --- |
-| Muốn submit I/O, làm việc độc lập một lúc rồi đợi kết quả | `Future<Integer>` |
-| Muốn timeout tiêu chuẩn khi chờ một operation | `Future.get(timeout, unit)`, nhưng nhớ I/O chưa chắc đã hủy |
-| Muốn callback xử lý ngay khi I/O hoàn tất | `CompletionHandler` |
-| Cần đính kèm ID/file offset/buffer cho từng request | `CompletionHandler` với attachment |
-| Muốn composition dạng `thenCompose` | Tạo `CompletableFuture` adapter từ handler |
-| Có nhiều I/O độc lập cần xử lý theo thứ tự nghiệp vụ | Mỗi buffer riêng, điều phối dependency và trạng thái |
-| Cần read/write đầy đủ một logical buffer | Lặp Future theo completion hoặc callback chain theo count |
-| Cần API phản hồi lỗi rõ ràng | Future qua `ExecutionException`; handler qua `failed` |
-| File quá lớn, nhiều operation cùng lúc | Giới hạn concurrency, buffer budget, offset tường minh |
-| File có thể thay đổi đồng thời | Version/locking/snapshot ngoài I/O result khi cần |
+| Want to submit I/O, do independent work briefly, then wait for result | `Future<Integer>` |
+| Want a standard timeout while waiting on an operation | `Future.get(timeout, unit)`, remembering I/O might not be cancelled |
+| Want a callback to process immediately when I/O completes | `CompletionHandler` |
+| Need to attach ID/file offset/buffer per request | `CompletionHandler` with attachment |
+| Want `thenCompose`-style composition | Create a `CompletableFuture` adapter from handler |
+| Multiple independent I/O operations needing business-order assembly | Separate buffers, coordinate dependencies and state |
+| Need full read/write of a logical buffer | Loop Futures on completion or chain callbacks by count |
+| Need clear error reporting API | Future via `ExecutionException`; handler via `failed` |
+| Very large files, many concurrent operations | Bound concurrency, buffer budget, explicit offsets |
+| File may be modified concurrently | Versioning/locking/snapshots beyond I/O results as needed |
 
-**Lựa chọn không phải “cái nào nhanh hơn chắc chắn”.** `Future` tiện cho code có thể chờ/điều phối, `CompletionHandler` tiện cho pipeline xử lý theo sự kiện. Tối ưu thực phụ thuộc provider, thiết bị, số operations, pool, buffer và xử lý phía ứng dụng.
+**The choice is not "which one is definitely faster".** `Future` is convenient for code that can wait/coordinate; `CompletionHandler` is convenient for event-driven pipelines. Actual performance depends on provider, device, operation count, pool, buffers, and application processing.
 
-## 12. EOF, partial I/O và filesystem đang thay đổi
+## 12. EOF, Partial I/O, and Changing Filesystems
 
 ### 12.1. EOF
 
-Read trả `-1` nếu vị trí đọc **lớn hơn hoặc bằng size file tại thời điểm thực hiện read**. Nếu có actor khác append/truncate cùng file, EOF ở một thời điểm không đồng nghĩa file sẽ không bao giờ có dữ liệu tại offset đó.
+Read returns `-1` if the read position is **greater than or equal to the file size at the time the read is performed**. If another actor appends/truncates the same file, EOF at one instant does not mean the file will never have data at that offset.
 
 ### 12.2. Partial read/write
 
-Một lần read thành công có thể đọc ít bytes hơn `buffer.remaining()` ban đầu. Tương tự write. Muốn truyền đầy đủ N bytes, phải quản lý offset, số lượng và buffer cho nhiều operations nối tiếp.
+A successful read may read fewer bytes than the initial `buffer.remaining()`. Same for write. To transfer a full N bytes, you must manage offsets, counts, and buffers across consecutive operations.
 
-Không dùng vòng lặp retry vô hạn khi count 0. Trong sản phẩm, xác định deadline tổng và backoff phù hợp; ví dụ cố tình fail-fast cho Future, callback cho phép tối đa vài completions bằng 0 rồi báo lỗi.
+Do not write an infinite retry loop when count is 0. In production, define an overall deadline and proper backoff; for example, the Future helper intentionally fails fast while the callback allows up to a few zero completions before failing.
 
-### 12.3. Unicode và kích thước file
+### 12.3. Unicode and file size
 
-`String.length()` đếm UTF-16 code units, không phải bytes ghi qua UTF-8. Với tiếng Việt, ký tự có dấu có thể chiếm nhiều bytes. Nếu muốn đọc đủ nội dung UTF-8, phải xác định byte length tương ứng, không dùng độ dài chuỗi Java như file byte length.
+`String.length()` counts UTF-16 code units, not bytes written in UTF-8. For Vietnamese, accented characters can take multiple bytes. To read complete UTF-8 content, determine the corresponding byte length rather than using Java string length as the file byte length.
 
-### 12.4. Thay file và dữ liệu đang đọc
+### 12.4. File replacement and concurrent data reads
 
-File có thể bị cắt, thay hoặc ghi đồng thời. Một read nhiều lượt có thể thấy nhiều trạng thái file khác nhau. `Future` hoàn tất chỉ bảo đảm operation cụ thể báo kết quả, **không tạo snapshot giao dịch**. Nếu yêu cầu dữ liệu nhất quán, cần thêm version, file identity, locking/snapshot phù hợp provider.
+A file may be truncated, replaced, or written concurrently. A multi-turn read can observe different file states. A completed `Future` only guarantees the specific operation reported a result, **not a transactional snapshot**. If consistent data is required, add versioning, file identity, or provider-appropriate locking/snapshots.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Điều sai | Cách đúng |
+| Mistake | What Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Gọi `get()` ngay và tưởng không chặn caller | `get()` đợi completion | Dời thời điểm đợi hoặc dùng handler |
-| Handler overload được giả định trả Future | Nó trả `void` | Xử lý trong callback hoặc adapter tự tạo |
-| Cast Future của channel thành CompletableFuture | API không hứa như vậy | Tạo promise riêng |
-| Coi `completed(n)` nghĩa đã truyền hết buffer | I/O có thể partial | Kiểm tra `hasRemaining()` |
-| Coi 0 là EOF | EOF read là `-1` | Có no-progress policy |
-| Đọc/ghi buffer khi operation pending | Có thể gây race | Đợi completion trước reuse |
-| Chia sẻ một buffer cho hai requests pending | Buffer không safe | Một buffer/request |
-| `flip` ngay sau khi gọi read | Chỉnh buffer lúc I/O chưa xong | Chỉ flip sau completion |
-| Quên tăng file offset theo count | Dữ liệu lặp/ghi đè | `offset += count` |
-| Coi hai callback đúng thứ tự submit | Không bảo đảm | Điều phối thứ tự nghiệp vụ |
-| Callback chặn lâu | Nghẽn pool | Callback ngắn, offload |
-| Không xử lý `failed` | Outcome bị mất | Propagate lỗi và cleanup |
-| Timeout rồi reuse buffer | I/O có thể còn chạy | Quản lý completion/cancellation |
-| Dùng `cancel(true)` như rollback | I/O có thể đã tác động bytes | Không bảo đảm atomicity |
-| Đóng channel trước Future/handler xong | Pending operation thất bại | Giữ channel đủ lâu |
-| Coi Future write thành công là fsync | Không phải durability contract | Xem `force`/OS policy |
-| Ghi ở offset `size()` để append đồng thời | Không atomic | Serialize/append có contract riêng |
-| Cho rằng mọi filesystem hỗ trợ I/O async như nhau | Provider có khác biệt | Bắt lỗi và test OS/provider đích |
-| Tự động mở `CREATE`/`TRUNCATE_EXISTING` trên file user | Dễ xóa nội dung cũ | Dùng CREATE_NEW hoặc policy rõ |
+| Calling `get()` immediately and thinking caller doesn't block | `get()` waits for completion | Defer waiting or use handler |
+| Assuming handler overload returns Future | It returns `void` | Handle inside callback or custom adapter |
+| Casting channel's Future to CompletableFuture | API makes no such promise | Create own promise |
+| Treating `completed(n)` as whole buffer transferred | I/O can be partial | Check `hasRemaining()` |
+| Treating 0 as EOF | Read EOF is `-1` | Have a no-progress policy |
+| Reading/writing buffer while operation pending | Can cause race conditions | Wait for completion before reuse |
+| Sharing one buffer across two pending requests | Buffer is not safe | One buffer per request |
+| Calling `flip` immediately after calling read | Mutates buffer while I/O unfinished | Only flip after completion |
+| Forgetting to advance file offset by count | Duplicate/overwritten data | `offset += count` |
+| Assuming two callbacks follow submission order | Not guaranteed | Coordinate business ordering |
+| Long blocking inside callback | Starves pool | Keep callbacks short, offload |
+| Ignoring `failed` | Outcome gets lost | Propagate errors and clean up |
+| Reusing buffer after timeout | I/O might still be running | Manage completion/cancellation |
+| Using `cancel(true)` as rollback | I/O may have modified bytes | No atomicity guarantee |
+| Closing channel before Future/handler finishes | Pending operations fail | Keep channel open long enough |
+| Treating Future write success as fsync | Not a durability contract | Review `force`/OS policy |
+| Writing at `size()` offset for concurrent append | Not atomic | Serialize or use append with proper contract |
+| Assuming every filesystem supports async I/O identically | Providers differ | Catch errors and test target OS/provider |
+| Blindly opening `CREATE`/`TRUNCATE_EXISTING` on user files | Easily wipes existing data | Use `CREATE_NEW` or explicit policy |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**Câu 1.** `channel.read(buffer, 0L)` trả về kiểu nào?
+**Q1.** What type does `channel.read(buffer, 0L)` return?
 
-**Đáp án:** `Future<Integer>`. `get()` cho số bytes đọc được, hoặc `-1` khi EOF.
+**Answer:** `Future<Integer>`. `get()` yields the byte count read, or `-1` on EOF.
 
-**Câu 2.** `channel.read(buffer, 0L, attachment, handler)` trả `Future` không?
+**Q2.** Does `channel.read(buffer, 0L, attachment, handler)` return a `Future`?
 
-**Đáp án:** Không. Nó trả `void`; outcome chuyển vào `completed` hoặc `failed`.
+**Answer:** No. It returns `void`; the outcome is passed to `completed` or `failed`.
 
-**Câu 3.** Một Future write đã hoàn tất với count 4 nhưng buffer ban đầu có 10 bytes. Có thể kết luận đã ghi 10 bytes chưa?
+**Q3.** A write Future completed with count 4, but the original buffer had 10 bytes. Can you conclude 10 bytes were written?
 
-**Đáp án:** Chưa. Còn 6 bytes; nếu cần ghi đủ, tiếp tục tại file offset ban đầu cộng 4, sau khi operation trước hoàn tất.
+**Answer:** Not yet. 6 bytes remain; if full write is required, continue at original file offset plus 4 after the previous operation completes.
 
-**Câu 4.** `Future.get()` có thể chặn không?
+**Q4.** Can `Future.get()` block?
 
-**Đáp án:** Có. API khởi tạo asynchronous nhưng `get()` chờ completion.
+**Answer:** Yes. The API initiates asynchronously, but `get()` waits for completion.
 
-**Câu 5.** `get(5, TimeUnit.SECONDS)` ném `TimeoutException` có phải I/O đã hủy?
+**Q5.** `get(5, TimeUnit.SECONDS)` throwing `TimeoutException` means I/O was cancelled?
 
-**Đáp án:** Không. Nó chỉ hạn chế thời gian đợi của caller.
+**Answer:** No. It only limits how long the caller waits.
 
-**Câu 6.** Khi đọc, `count == -1` nghĩa gì?
+**Q6.** When reading, what does `count == -1` mean?
 
-**Đáp án:** EOF ở vị trí đọc tại thời điểm thao tác đó được thực hiện; không phải `IOException`.
+**Answer:** EOF at the read position at the time that operation was performed; not an `IOException`.
 
-**Câu 7.** Vì sao không reuse một ByteBuffer cho hai read operations pending?
+**Q7.** Why not reuse a ByteBuffer for two pending read operations?
 
-**Đáp án:** Contract không bảo đảm buffer an toàn khi concurrent I/O và không được truy cập buffer trước completion.
+**Answer:** The contract does not guarantee buffer safety under concurrent I/O, and the buffer must not be accessed before completion.
 
-**Câu 8.** Attachment có vai trò gì?
+**Q8.** What is the role of `attachment`?
 
-**Đáp án:** Chứa ngữ cảnh riêng của request, ví dụ ID, offset, buffer và promise, để handler dùng chung vẫn phân biệt từng operation.
+**Answer:** Holds request-specific context, such as ID, offset, buffer, and promise, so a shared handler can still distinguish each operation.
 
-**Câu 9.** Có bảo đảm callback của hai read/write chạy đúng thứ tự khởi tạo?
+**Q9.** Are callbacks of two reads/writes guaranteed to run in initiation order?
 
-**Đáp án:** Không. Phải điều phối nếu có dependency.
+**Answer:** No. You must coordinate if dependencies exist.
 
-**Câu 10.** Nếu cancel Future với `true`, file chắc chắn chưa bị ghi bytes nào?
+**Q10.** If a Future is cancelled with `true`, is it certain no bytes were written to the file?
 
-**Đáp án:** Không. Việc cancel underlying I/O là implementation-specific; channel có thể đóng hoặc lỗi, bytes đã ghi không tự rollback.
+**Answer:** No. Cancelling underlying I/O is implementation-specific; the channel may close or error, and already-written bytes are not rolled back.
 
-**Câu 11.** `AsynchronousFileChannel.force(true)` có trả Future không?
+**Q11.** Does `AsynchronousFileChannel.force(true)` return a Future?
 
-**Đáp án:** Không. `force` là operation đồng bộ có contract riêng; không lẫn với kết quả read/write.
+**Answer:** No. `force` is a synchronous operation with its own contract; do not confuse it with read/write results.
 
-**Câu 12.** Trong demo vì sao file cuối có size 15?
+**Q12.** In the demo, why does the final file have size 15?
 
-**Đáp án:** `"Future"` 6 byte UTF-8 cộng `"|Callback"` 9 byte = 15. Không phải vì một callback nào bắt buộc chạy 9 lần.
+**Answer:** `"Future"` (6 UTF-8 bytes) plus `"|Callback"` (9 bytes) = 15. Not because any callback had to run 9 times.
 
-**Câu 13.** Muốn dùng `thenCompose` với callback I/O thì làm cách nào?
+**Q13.** How do you use `thenCompose` with callback I/O?
 
-**Đáp án:** Tạo `CompletableFuture` adapter của ứng dụng, hoàn tất bằng `complete` hoặc `completeExceptionally` trong handler. Không cast Future của channel.
+**Answer:** Create an application `CompletableFuture` adapter, completing it via `complete` or `completeExceptionally` inside the handler. Do not cast the channel's Future.
 
-**Câu 14.** Vì sao phải giữ channel mở khi còn I/O pending?
+**Q14.** Why must the channel remain open while I/O is pending?
 
-**Đáp án:** Close có thể làm các outstanding operations thất bại với `AsynchronousCloseException`; buffer/result chưa được đảm bảo an toàn nếu caller bỏ mặc.
+**Answer:** Closing can cause outstanding operations to fail with `AsynchronousCloseException`; buffer/result safety is not assured if the caller abandons it.
 
-**Câu 15.** Gọi `channel.write(buffer, channel.size())` có atomic append không?
+**Q15.** Is calling `channel.write(buffer, channel.size())` an atomic append?
 
-**Đáp án:** Không. Hai writers có thể cùng đọc size rồi ghi đè vùng nhau. Cần cơ chế serialize hoặc API append có contract phù hợp.
+**Answer:** No. Two writers can read the same size and overwrite each other's regions. You need serialization or an append API with the right contract.
 
-## 15. Checklist trước khi dùng trong ứng dụng thật
+## 15. Checklist Before Production Use
 
-- [ ] Chọn đúng overload Future hoặc CompletionHandler; không đoán kiểu trả về.
-- [ ] Mỗi operation truyền `filePosition >= 0`; channel không có current position chung.
-- [ ] Đảm bảo channel có `READ`/`WRITE` và open options không vô tình xóa file.
-- [ ] Mỗi pending I/O sở hữu buffer riêng; không chạm buffer tới khi completion.
-- [ ] Xử lý partial I/O, `-1` EOF, count 0 không tiến triển.
-- [ ] Dùng `flip()` đúng thời điểm trước khi decode read buffer.
-- [ ] Nếu dùng Future, hiểu `get` có thể block và timeout không hủy operation.
-- [ ] Bắt `InterruptedException`/`ExecutionException`/`TimeoutException`/`CancellationException`.
-- [ ] Nếu dùng handler, viết cả `completed` và `failed`, attachment rõ ràng.
-- [ ] Không dựa vào thứ tự completion của operations độc lập.
-- [ ] Không chặn lâu trong completion pool; có executor riêng/backpressure khi cần.
-- [ ] Không cast Future mặc định sang CompletableFuture.
-- [ ] Giữ channel mở tới khi đã xử lý các operations quan trọng.
-- [ ] Cẩn trọng khi cancel/close outstanding operations, nhất là buffer và dữ liệu có thể đã thay đổi.
-- [ ] Đừng coi completed bytes là bảo đảm durability; cân nhắc `force`.
-- [ ] Test trên provider đích; file thay đổi đồng thời có thể yêu cầu snapshot/locking.
-- [ ] Chỉ dùng NIO.2 và các API vẫn được hỗ trợ trên JDK hiện đại, đúng Special Note.
+- [ ] Choose the right Future or CompletionHandler overload; do not guess return types.
+- [ ] Every operation passes `filePosition >= 0`; the channel has no shared current position.
+- [ ] Ensure the channel has `READ`/`WRITE` and open options do not accidentally erase files.
+- [ ] Each pending I/O owns its own buffer; do not touch the buffer until completion.
+- [ ] Handle partial I/O, `-1` EOF, and zero-progress count 0.
+- [ ] Call `flip()` at the right time before decoding a read buffer.
+- [ ] When using Future, understand `get` can block and timeout does not cancel the operation.
+- [ ] Catch `InterruptedException`/`ExecutionException`/`TimeoutException`/`CancellationException`.
+- [ ] When using handler, implement both `completed` and `failed`, with clear attachment.
+- [ ] Do not rely on completion ordering of independent operations.
+- [ ] Do not block long inside the completion pool; use a separate executor/backpressure when needed.
+- [ ] Do not cast the default Future to CompletableFuture.
+- [ ] Keep the channel open until critical operations have been handled.
+- [ ] Exercise caution when cancelling/closing outstanding operations, especially regarding buffers and potentially modified data.
+- [ ] Do not treat completed bytes as a durability guarantee; consider `force`.
+- [ ] Test on the target provider; concurrently modified files may require snapshots/locking.
+- [ ] Use only NIO.2 and APIs still supported on modern JDKs, adhering to the Special Note.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Java SE 21 — AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): `read`/`write` dạng Future hoặc CompletionHandler, file positions, pool, buffer safety, close/force/size.
-- [Java SE 21 — AsynchronousChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): cancellation, `AsynchronousCloseException`, hai mô hình I/O.
-- [Java SE 21 — CompletionHandler](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/CompletionHandler.html): hai callback `completed` và `failed`, generic `V,A`.
-- [Java SE 21 — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, `isDone`, `isCancelled` và `cancel`.
-- [Java SE 21 — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html): adapter callback/composition do ứng dụng tự tạo.
+- [Java SE 21 — AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): Future or CompletionHandler `read`/`write`, file positions, pool, buffer safety, close/force/size.
+- [Java SE 21 — AsynchronousChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): cancellation, `AsynchronousCloseException`, two I/O models.
+- [Java SE 21 — CompletionHandler](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed` and `failed` callbacks, generics `V,A`.
+- [Java SE 21 — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, `isDone`, `isCancelled`, and `cancel`.
+- [Java SE 21 — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html): application-built callback/composition adapter.
 - [Java SE 21 — ByteBuffer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html): position/limit/remaining/flip/wrap/allocate.
-- [Java SE 21 — StandardOpenOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/StandardOpenOption.html): READ/WRITE/CREATE_NEW và options mở file.
+- [Java SE 21 — StandardOpenOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/StandardOpenOption.html): READ/WRITE/CREATE_NEW and file open options.
 
-**Kết luận:** `AsynchronousFileChannel` cung cấp hai cách tiêu thụ kết quả cùng một loại I/O: **Future** để kiểm tra/chờ kết quả khi caller quyết định, và **CompletionHandler** để nhận callback có attachment. Chọn cách nào cũng phải quản lý **offset, ByteBuffer, số bytes thực truyền, EOF, lỗi, cancellation và vòng đời channel**. Asynchronous API chỉ tạo khả năng phối hợp tốt hơn; độ đúng và hiệu năng vẫn phụ thuộc cách bạn điều phối request, provider và giới hạn tài nguyên.
+**Conclusion:** `AsynchronousFileChannel` offers two ways to consume results from the same kind of I/O: **Future** to check/wait for results when the caller decides, and **CompletionHandler** to receive callbacks with attachments. Whichever you choose, you must manage **offsets, ByteBuffers, actual bytes transferred, EOF, errors, cancellation, and channel lifecycle**. An asynchronous API only enables better coordination; correctness and performance still depend on how you orchestrate requests, the provider, and resource limits.

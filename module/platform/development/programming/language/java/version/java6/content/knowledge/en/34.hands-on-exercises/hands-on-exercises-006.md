@@ -1,25 +1,25 @@
-# Biên dịch mã sinh trong bộ nhớ và báo lỗi theo vị trí (Java 17+)
+# In-Memory Compilation of Generated Code and Positional Error Reporting (Java 17+)
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Goals
 
-Khi một ứng dụng cần tạo mã Java từ template, mô hình dữ liệu, DSL, metadata hoặc cấu hình, không nhất thiết phải ghi từng file `.java` và `.class` ra đĩa. **Java Compiler API** (`javax.tools`) cho phép truyền **Java source đang ở trong `String`**, ghi nhận class outputs thành `byte[]` trong RAM và thu lỗi biên dịch dưới dạng các `Diagnostic` có **source, dòng, cột và character offset**. Bài này ghép cả ba bước thành một ví dụ có thể biên dịch/chạy.
+When an application generates Java code from templates, data models, DSLs, metadata, or configuration, it does not necessarily have to write every `.java` and `.class` file to disk. The **Java Compiler API** (`javax.tools`) lets you pass **Java source held in a `String`**, capture compiled class outputs as `byte[]` in RAM, and collect compilation errors as `Diagnostic` objects carrying **source, line, column, and character offsets**. This lesson combines all three steps into a compilable, runnable example.
 
-Các mục tiêu cụ thể:
+Specific objectives:
 
-1. Tạo một `JavaFileObject` loại `SOURCE` từ `String` do trình sinh mã tạo.
-2. Lấy `JavaCompiler` bằng `ToolProvider.getSystemJavaCompiler()` và tạo một `CompilationTask` với `--release 17`.
-3. Viết `ForwardingJavaFileManager` chặn `getJavaFileForOutput` để nhận **mọi file class** vào `ByteArrayOutputStream` thay vì output directory mặc định.
-4. Dùng `DiagnosticCollector<JavaFileObject>`, phân loại `Diagnostic.Kind.ERROR`, hiển thị đúng tên nguồn, dòng/cột 1-based và offsets 0-based.
-5. Hiểu khi nào `getSource()==null` hoặc `getPosition()==Diagnostic.NOPOS`, tránh tính vị trí âm.
-6. Biết vì sao một source có thể tạo nhiều class files, và vì sao compile thất bại có thể vẫn có **partial outputs** không được dùng.
-7. Có thể nạp class sinh ra bằng `ClassLoader` **nếu source hoàn toàn do mình tin cậy và kiểm soát**, nhưng phân biệt rõ compile và execute.
-8. Quản lý compiler resources, dependency classpath, annotation processing và giới hạn bảo mật.
+1. Create a `JavaFileObject` of kind `SOURCE` from a generated `String`.
+2. Obtain a `JavaCompiler` via `ToolProvider.getSystemJavaCompiler()` and create a `CompilationTask` targeting `--release 17`.
+3. Write a `ForwardingJavaFileManager` overriding `getJavaFileForOutput` to capture **all class files** into `ByteArrayOutputStream`s instead of the default output directory.
+4. Use `DiagnosticCollector<JavaFileObject>`, filter `Diagnostic.Kind.ERROR`, and display accurate source names, 1-based line/column numbers, and 0-based offsets.
+5. Understand when `getSource()==null` or `getPosition()==Diagnostic.NOPOS`, avoiding negative array indices.
+6. Understand why one source can emit multiple class files, and why a failed compile may still produce **partial outputs** that must never be used.
+7. Optionally load generated classes with a `ClassLoader` **when the source is fully trusted and controlled by you**, distinguishing compilation from execution.
+8. Manage compiler resources, dependency classpaths, annotation processing, and security boundaries.
 
-**Kiến thức hiện hành:** các API dưới đây nằm trong module `java.compiler`, có trên Java 17, 21, **Java 25** khi runtime có compiler provider (thường là `jdk.compiler`). Không dùng compiler internal packages, API đã bị loại bỏ hoặc JavaScript scripting engine lịch sử. `--release 17` và `-proc:none` được sử dụng cho ví dụ.
+**Current knowledge:** these APIs reside in the `java.compiler` module and exist on Java 17, 21, and **Java 25** when the runtime includes a compiler provider (typically `jdk.compiler`). Compiler internal packages, removed APIs, and the historical JavaScript scripting engine are not used. `--release 17` and `-proc:none` are used in the example.
 
-**Giới hạn quan trọng:** “trong bộ nhớ” ở đây nói tới **source do chương trình sinh và generated class bytes**, không có nghĩa Java compiler không đọc file/module/JAR dependency nào trên máy. Ví dụ chính `InMemoryCompileDemo.java` vẫn được biên dịch từ file bằng `javac` như một ứng dụng Java bình thường; chỉ `demo.Greeting`/`demo.Greeting$Helper` bên trong nó được compile và lưu hoàn toàn trong memory manager.
+**Important scope note:** "In memory" here refers to **program-generated source and generated class bytes**, not that the Java compiler reads zero files, modules, or JAR dependencies from disk. The main example `InMemoryCompileDemo.java` is still compiled from disk with `javac` like a normal Java program; only `demo.Greeting`/`demo.Greeting$Helper` inside it are compiled and retained purely inside the memory manager.
 
-## 2. Kiến trúc từ Java String tới kết quả biên dịch
+## 2. Architecture from Java String to Compilation Result
 
 ```text
 Generated Java String
@@ -44,39 +44,39 @@ DiagnosticCollector       MemoryManager extends
         |                 ClassFile.openOutputStream()
         |                 ByteArrayOutputStream
         v                           |
-UI báo lỗi theo vị trí              v
+Positional error UI                 v
                            Map<String, byte[]>
                            "demo.Greeting"
                            "demo.Greeting$Helper"
                                      |
-                        Chỉ với source đã được tin
+                        Trusted source only
                                      v
                                 ClassLoader
 ```
 
-Có **hai nhóm kết quả độc lập**: diagnostics cho người dùng (có thể xuất hiện cả lúc compile thành công) và class bytes (chỉ publish nếu tác vụ thành công). Không coi `task.call()==false` là “lỗi không có vị trí”, cũng không coi việc map bytecode không rỗng là compiler đã thành công.
+There are **two independent result sets**: diagnostics for the user (which may also appear on successful builds) and class bytes (published only if the task succeeds). Never treat `task.call()==false` as "an error without location," and never assume a non-empty bytecode map means compilation succeeded.
 
-### 2.1. API nào làm gì?
+### 2.1. Which API Does What?
 
-| API | Vai trò | Lưu ý |
+| API | Role | Notes |
 | --- | --- | --- |
-| `ToolProvider.getSystemJavaCompiler()` | Tìm compiler hiện có của runtime. | Có thể trả `null` khi không có provider trong runtime image. |
-| `JavaCompiler.getTask(...)` | Khởi tạo tác vụ biên dịch. | `call()` mới thực thi; task không dùng lại để compile lần thứ hai. |
-| `SimpleJavaFileObject` | Base class cho source và class file object custom. | Source override `getCharContent`, class output override `openOutputStream`. |
-| `JavaFileObject.Kind.SOURCE` | Kiểu logical Java source. | URI có đuôi `.java` và package/binary name tương ứng. |
-| `JavaFileObject.Kind.CLASS` | Kiểu compiled class. | Output thường có đuôi `.class`; binary name có thể chứa `$`. |
-| `StandardJavaFileManager` | File manager chuẩn: classpath, modules, file resources. | Đóng sau tác vụ, có thể có cache/file handles. |
-| `ForwardingJavaFileManager` | Delegate mặc định, override chọn lọc. | Đỡ phải tự viết toàn bộ classpath/module resolution. |
-| `StandardLocation.CLASS_OUTPUT` | Logical location cho class outputs. | Intercept location này trong memory manager. |
-| `DiagnosticCollector` | Nhận danh sách diagnostics. | Cài đặt `DiagnosticListener` tiện cho UI/lint. |
-| `Diagnostic` | Kind, source, message, code, line, column, offsets. | Không phải mọi diagnostic đều có position. |
-| `ClassLoader.defineClass` | Tạo class từ bytes khi thực sự cần execute. | Không phải security sandbox. |
+| `ToolProvider.getSystemJavaCompiler()` | Locates the runtime's compiler. | May return `null` when no provider is present in the runtime image. |
+| `JavaCompiler.getTask(...)` | Creates a compilation task. | `call()` executes it; a task cannot be reused for a second compile. |
+| `SimpleJavaFileObject` | Base class for custom source and class file objects. | Source overrides `getCharContent`; class output overrides `openOutputStream`. |
+| `JavaFileObject.Kind.SOURCE` | Logical Java source kind. | URI ends with `.java` matching package/binary name. |
+| `JavaFileObject.Kind.CLASS` | Compiled class kind. | Output ends with `.class`; binary name may contain `$`. |
+| `StandardJavaFileManager` | Standard file manager: classpath, modules, file resources. | Close after the task; may hold caches/file handles. |
+| `ForwardingJavaFileManager` | Delegates by default, selectively overrides. | Avoids reimplementing full classpath/module resolution. |
+| `StandardLocation.CLASS_OUTPUT` | Logical location for class outputs. | Intercept this location in the memory manager. |
+| `DiagnosticCollector` | Collects diagnostics. | `DiagnosticListener` implementation convenient for UI/linting. |
+| `Diagnostic` | Kind, source, message, code, line, column, offsets. | Not every diagnostic carries a position. |
+| `ClassLoader.defineClass` | Defines a class from bytes when execution is actually needed. | Not a security sandbox. |
 
-`JavaCompiler` nằm trong `java.compiler`; implementation/compiler service trong JDK thường được cung cấp bởi `jdk.compiler`. Khi sử dụng một runtime tối giản (ví dụ `jlink` image đã bỏ compiler), hãy phát hiện `null` và báo lỗi rõ.
+`JavaCompiler` lives in `java.compiler`; the JDK compiler implementation/service is normally supplied by `jdk.compiler`. When running on a minimal runtime (such as a `jlink` image stripped of the compiler), detect `null` and report an explicit error.
 
-## 3. Tạo source JavaFileObject chỉ từ String
+## 3. Creating a Source JavaFileObject Purely from a String
 
-Đây là lớp nguồn được dùng trong chương trình hoàn chỉnh:
+This is the source class used in the complete program:
 
 ```java
 static final class SourceFile extends SimpleJavaFileObject {
@@ -95,20 +95,20 @@ static final class SourceFile extends SimpleJavaFileObject {
 }
 ```
 
-**Snippet**, cần `java.net.URI` và `javax.tools.SimpleJavaFileObject`. Với binary name `demo.Greeting`, URI là `mem:///demo/Greeting.java`. Đây là **logical URI**, không phải một file `/demo/Greeting.java` trên ổ đĩa.
+**Snippet**, requires `java.net.URI` and `javax.tools.SimpleJavaFileObject`. For binary name `demo.Greeting`, the URI is `mem:///demo/Greeting.java`. This is a **logical URI**, not a physical `/demo/Greeting.java` file on disk.
 
-Điểm cần nhớ:
-- `getCharContent` trả `CharSequence` của nguồn, ở đây là Java `String`.
-- `ignoreEncodingErrors` liên quan cách đọc bytes từ file object; String trong RAM không cần giải mã UTF-8.
-- URI cần khác nhau cho các compilation units và khớp với public top-level class/package.
-- Không dùng `StandardJavaFileManager.getJavaFileObjectsFromFiles` rồi tuyên bố nguồn không nằm trên disk: API đó mô tả file paths thật.
-- Nếu sinh nhiều top-level classes, tạo danh sách nhiều `SourceFile` rồi đưa vào `getTask`.
+Key points:
+- `getCharContent` returns the source `CharSequence`, here a Java `String`.
+- `ignoreEncodingErrors` relates to decoding bytes from a file object; an in-memory `String` requires no UTF-8 decoding.
+- URIs must be distinct across compilation units and match the public top-level class/package.
+- Never call `StandardJavaFileManager.getJavaFileObjectsFromFiles` and claim sources are diskless: that API describes real file paths.
+- When generating multiple top-level classes, create a list of `SourceFile` instances and pass them to `getTask`.
 
-**Bẫy:** không thể chỉ truyền source String trực tiếp vào `JavaCompiler.getTask` thay vì `JavaFileObject`. Compiler phải được cung cấp nguồn theo đúng abstraction `Iterable<? extends JavaFileObject>`.
+**Pitfall:** you cannot pass a source `String` directly to `JavaCompiler.getTask` instead of a `JavaFileObject`. The compiler requires sources wrapped in `Iterable<? extends JavaFileObject>`.
 
-## 4. Lưu class files trong RAM
+## 4. Storing Class Files in RAM
 
-### 4.1. ClassFile giữ ByteArrayOutputStream
+### 4.1. `ClassFile` Backed by `ByteArrayOutputStream`
 
 ```java
 static final class ClassFile extends SimpleJavaFileObject {
@@ -130,9 +130,9 @@ static final class ClassFile extends SimpleJavaFileObject {
 }
 ```
 
-**Snippet**, cần `java.io.ByteArrayOutputStream`/`OutputStream`, `java.net.URI` và `SimpleJavaFileObject`. Khi compiler cần ghi class bytes, nó gọi `openOutputStream()`. `ByteArrayOutputStream.toByteArray()` trả bản sao an toàn để lưu trong kết quả.
+**Snippet**, requires `java.io.ByteArrayOutputStream`/`OutputStream`, `java.net.URI`, and `SimpleJavaFileObject`. When the compiler writes class bytes, it calls `openOutputStream()`. `ByteArrayOutputStream.toByteArray()` returns a safe copy to store in the result.
 
-### 4.2. MemoryManager mở rộng ForwardingJavaFileManager
+### 4.2. `MemoryManager` Extending `ForwardingJavaFileManager`
 
 ```java
 static final class MemoryManager
@@ -166,20 +166,20 @@ static final class MemoryManager
 }
 ```
 
-**Snippet:** cần các imports `javax.tools.*`, `java.util.Map`/`TreeMap` và `java.io.IOException`. Dùng **một map theo binary name**, vì một source file có thể sinh nhiều class outputs như `Outer`, `Outer$Nested` hoặc các class khác.
+**Snippet:** requires `javax.tools.*`, `java.util.Map`/`TreeMap`, and `java.io.IOException`. Use **a map keyed by binary name**, because one source file can produce multiple class outputs such as `Outer`, `Outer$Nested`, or others.
 
-`ForwardingJavaFileManager` chuyển những calls không override tới `StandardJavaFileManager`. Đây là phương pháp đúng cho bài cơ bản, tránh tự viết lại toàn bộ classpath/module lookup. Nhưng nó **chưa** chặn mọi loại output: generated source từ annotation processors có thể dùng `SOURCE_OUTPUT`, resource outputs có thể đi qua `getFileForOutput`. Bài dùng `-proc:none` để không chạy annotation processors ngoài ý muốn; nếu bật processors thì phải thiết kế thêm để đáp ứng yêu cầu “mọi thứ trong memory”.
+`ForwardingJavaFileManager` delegates unoverridden calls to `StandardJavaFileManager`. This is the right pattern for a baseline implementation, avoiding reimplementing classpath and module lookups. However, it **does not yet** intercept every possible output kind: annotation processors generating source files may use `SOURCE_OUTPUT`, and resource outputs may use `getFileForOutput`. This lesson uses `-proc:none` to disable unintended annotation processors; if processors are enabled, you must extend the manager to keep all outputs in memory.
 
-### 4.3. Tại sao output bytes có thể tồn tại dù task thất bại?
+### 4.3. Why Can Output Bytes Exist Even When a Task Fails?
 
-Biên dịch nhiều source units là pipeline nhiều pha. Một compiler có thể tạo được một vài class bytes trước khi phát hiện lỗi ở source khác. Vì thế:
-- `MemoryManager.getClassBytes()` là **những bytes đã được ghi**, không thay thế `CompilationTask.call()`.
-- Khi `call()==false`, **discard toàn bộ generated classes**, không publish hay invoke chúng.
-- Không suy `failed compile ⇒ empty map` là contract. Input sai cú pháp cụ thể trong demo cho map rỗng, nhưng đó chỉ là kết quả thực nghiệm.
+Compiling multiple source units is a multi-phase pipeline. A compiler may emit some class bytes before detecting an error in another source. Therefore:
+- `MemoryManager.getClassBytes()` reflects **bytes written so far**, not a substitute for `CompilationTask.call()`.
+- When `call()==false`, **discard all generated classes**; never publish or invoke them.
+- Never assume `failed compile ⇒ empty map` is a contract. The specific syntax error in our demo produces an empty map, yet that is merely an observed outcome.
 
-## 5. Thu diagnostics và hiển thị vị trí
+## 5. Collecting Diagnostics and Rendering Locations
 
-### 5.1. DiagnosticCollector và Diagnostic.Kind
+### 5.1. `DiagnosticCollector` and `Diagnostic.Kind`
 
 ```java
 DiagnosticCollector<JavaFileObject> diagnostics =
@@ -190,34 +190,34 @@ if (compiler == null) {
 }
 ```
 
-**Snippet**, trong code đầy đủ có đóng manager. `DiagnosticCollector` thu `Diagnostic<? extends JavaFileObject>` mà compiler phát. `Diagnostic.Kind` có:
-- `ERROR` — lỗi biên dịch.
-- `WARNING` — cảnh báo.
-- `MANDATORY_WARNING` — cảnh báo bắt buộc.
-- `NOTE` — ghi chú.
-- `OTHER` — loại khác.
+**Snippet**; the complete code also closes the manager. `DiagnosticCollector` gathers `Diagnostic<? extends JavaFileObject>` emitted by the compiler. `Diagnostic.Kind` includes:
+- `ERROR` — compilation error.
+- `WARNING` — warning.
+- `MANDATORY_WARNING` — mandatory warning.
+- `NOTE` — note.
+- `OTHER` — other kind.
 
-Số diagnostics > 0 **không có nghĩa compile thất bại**. Một tác vụ compile thành công có thể phát WARNING/NOTE. Hãy dựa trên `Boolean.TRUE.equals(task.call())` và chính sách xử lý warnings (nếu muốn `-Werror`, phải lựa chọn rõ).
+Having diagnostics `> 0` **does not mean compilation failed**. A successful compilation task may still emit `WARNING` or `NOTE`. Always check `Boolean.TRUE.equals(task.call())` alongside your warning policy (enable `-Werror` explicitly if warnings should fail the build).
 
-### 5.2. Line, column, character offset: hai hệ đánh số
+### 5.2. Line, Column, Character Offset: Two Numbering Conventions
 
-| API | Ý nghĩa | Quy ước |
+| API | Meaning | Convention |
 | --- | --- | --- |
-| `getSource()` | JavaFileObject liên quan tới diagnostic. | Có thể null. |
-| `getLineNumber()` | Số dòng trong nguồn. | **1-based**; NOPOS nếu không có. |
-| `getColumnNumber()` | Cột trên dòng. | **1-based**; NOPOS nếu không có. |
-| `getPosition()` | Character offset từ đầu toàn bộ nguồn. | **0-based**; NOPOS nếu không có. |
-| `getStartPosition()` | Start của vùng lỗi. | Offset 0-based; NOPOS khi không có. |
-| `getEndPosition()` | End của vùng lỗi theo compiler. | Offset 0-based; NOPOS khi không có. |
-| `getKind()` | Severity/category. | Dùng enum `Diagnostic.Kind`. |
-| `getCode()` | Compiler diagnostic identifier. | Implementation-dependent, có thể null. |
-| `getMessage(Locale)` | Message đã localize. | Text có thể thay đổi theo JDK/provider/locale. |
+| `getSource()` | `JavaFileObject` associated with diagnostic. | May be `null`. |
+| `getLineNumber()` | Line number in source. | **1-based**; `NOPOS` if unavailable. |
+| `getColumnNumber()` | Column on the line. | **1-based**; `NOPOS` if unavailable. |
+| `getPosition()` | Character offset from start of entire source. | **0-based**; `NOPOS` if unavailable. |
+| `getStartPosition()` | Start of error span. | 0-based offset; `NOPOS` if unavailable. |
+| `getEndPosition()` | End of error span per compiler. | 0-based offset; `NOPOS` if unavailable. |
+| `getKind()` | Severity/category. | Use `Diagnostic.Kind` enum. |
+| `getCode()` | Compiler diagnostic identifier. | Implementation-dependent, may be `null`. |
+| `getMessage(Locale)` | Localized message. | Text may vary by JDK/provider/locale. |
 
-Vị trí có nghĩa theo Javadoc phải bảo đảm `start <= position <= end`. `Diagnostic.NOPOS` là sentinel cho **không có vị trí phù hợp**; không dùng nó làm index mảng. Với lỗi toàn cục, compiler options sai hoặc diagnostics không gắn một source cụ thể, `getSource()==null` và line/column NOPOS là tình huống hợp lệ.
+Valid positions per the Javadoc satisfy `start <= position <= end`. `Diagnostic.NOPOS` is the sentinel for **no position available**; never use it as an array index. For global errors, invalid compiler options, or diagnostics not tied to a source file, `getSource()==null` and `NOPOS` line/column are normal.
 
-**Character offset không phải UTF-8 byte offset.** Trong chương trình, `String` dùng các Java `char`/UTF-16 code units. Nếu trong source có emoji, ký tự supplementary hoặc tab, phải map tới visual editor columns cẩn thận. CRLF và newline normalization cũng ảnh hưởng tới offset từ đầu nguồn.
+**Character offsets are not UTF-8 byte offsets.** In Java, `String` uses UTF-16 `char` code units. If source contains emojis, supplementary characters, or tabs, map carefully to visual editor columns. CRLF and newline normalization also affect offsets from the start of the source.
 
-### 5.3. Ví dụ mã sai cú pháp
+### 5.3. Syntax Error Example
 
 ```java
 package demo;
@@ -228,34 +228,34 @@ public class Broken {
 }
 ```
 
-Trong chương trình, đoạn trên có đúng **8 spaces** trước `return`; dấu `;` ở dòng 4, cột 20. Với OpenJDK 24 đã kiểm chứng, `getPosition()==80`, start/end cũng là 80. Không tự động suy mọi compiler sẽ chọn cùng một token/caret: các compiler providers hoặc JDK releases có thể đưa spans/messages khác.
+In the program, the line above has exactly **8 spaces** before `return`; `;` is at line 4, column 20. On the verified OpenJDK 24 run, `getPosition()==80`, and start/end are also 80. Never assume all compilers select the exact same token or caret: different compiler providers or JDK releases may report different spans or messages.
 
-**Đối với UI**, nên lưu source gốc không đổi để kết hợp diagnostics:
-1. Kiểm tra `getSource()` có khớp compilation unit đang render.
-2. Kiểm tra `line>=1`/`column>=1` và khác NOPOS.
-3. Lấy `lines[line-1]`.
-4. Với ASCII spaces như ví dụ, đặt `column-1` spaces trước dấu `^`.
-5. Với tabs/Unicode/graphemes, chuyển từ character positions sang visual columns thay vì trực tiếp lặp spaces.
-6. Escape source/message trước khi render HTML, tránh XSS.
-7. Nếu thiếu position, hiển thị general error ở cấp task.
+**For a UI**, keep the exact original source unchanged when mapping diagnostics:
+1. Verify `getSource()` matches the compilation unit being rendered.
+2. Verify `line>=1`/`column>=1` and not `NOPOS`.
+3. Extract `lines[line-1]`.
+4. With ASCII spaces as in this example, place `column-1` spaces before `^`.
+5. With tabs/Unicode/graphemes, convert character positions to visual columns instead of naively repeating spaces.
+6. Escape source and messages before HTML rendering to prevent XSS.
+7. When positions are absent, display a task-level general error.
 
-### 5.4. Không parse lỗi bằng message text
+### 5.4. Never Parse Errors by Message Text
 
-`getMessage(Locale.ENGLISH)` có ích để hiển thị, nhưng wording có thể đổi theo compiler/JDK/locale. Mã `getCode()` cũng phụ thuộc implementation. Không viết logic ứng dụng dựa vào việc message phải chứa cụm tiếng Anh cụ thể. Trong stdout kiểm chứng, bài chỉ in `diagnosticMessagePresent=true` thay vì chép một error message không ổn định.
+`getMessage(Locale.ENGLISH)` is useful for human display, but wording can change across compilers, JDKs, and locales. `getCode()` is also implementation-dependent. Never write application logic asserting specific English phrases inside messages. In verified stdout, the demo prints `diagnosticMessagePresent=true` instead of asserting brittle message text.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: InMemoryCompileDemo.java
+## 6. Complete Java 17+ Program: InMemoryCompileDemo.java
 
-### 6.1. Ý tưởng của test
+### 6.1. Test Plan
 
-Chương trình thực hiện **hai compilation tasks**:
-- **Positive:** source Java `demo.Greeting` chứa nested helper; compiler tạo **hai class binaries** trong map; loader chỉ nạp *mã do bài tự kiểm soát* để gọi `Greeting.hello("Java 17")`.
-- **Negative:** `demo.Broken` chứa `return 1 + ;`; compiler trả `false`, `Diagnostic.Kind.ERROR` với source URI, dòng/cột và các offsets.
+The program runs **two compilation tasks**:
+- **Positive:** Java source `demo.Greeting` with a nested helper; the compiler emits **two class binaries** into the map; the loader loads only *code controlled by the demo itself* to invoke `Greeting.hello("Java 17")`.
+- **Negative:** `demo.Broken` containing `return 1 + ;`; the compiler returns `false` and emits `Diagnostic.Kind.ERROR` with source URI, line/column, and offsets.
 
-Bài dùng options `List.of("--release","17","-proc:none")` và `Locale.ENGLISH`. `--release` cố định Java language/API/bytecode target, `-proc:none` tắt annotation processing cho test này (không phải sandbox). Code chỉ dùng JDK standard library; không cần Maven/Gradle.
+Options used are `List.of("--release","17","-proc:none")` and `Locale.ENGLISH`. `--release` pins Java language/API/bytecode targets, while `-proc:none` disables annotation processing for this test (not a security sandbox). The code uses only the JDK standard library; no Maven/Gradle needed.
 
-### 6.2. Toàn bộ mã
+### 6.2. Complete Source Code
 
-Lưu file `InMemoryCompileDemo.java` bằng UTF-8:
+Save `InMemoryCompileDemo.java` in UTF-8:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -486,20 +486,20 @@ public final class InMemoryCompileDemo {
 }
 ```
 
-**Đây là một file Java độc lập, không phải pseudocode.** Các classes helper đều là nested types của `InMemoryCompileDemo`; mã nguồn `demo.Greeting` được tạo ở runtime từ String. Import `ArrayList` không được sử dụng và có thể bỏ, nhưng không ảnh hưởng compile.
+**This is a standalone Java file, not pseudocode.** The helper classes are nested types of `InMemoryCompileDemo`; the `demo.Greeting` source is generated at runtime from a `String`. The unused `ArrayList` import can be removed without affecting compilation.
 
-### 6.3. Biên dịch/chạy
+### 6.3. Compile and Run
 
 ```bash
 javac --release 17 -encoding UTF-8 InMemoryCompileDemo.java
 java InMemoryCompileDemo
 ```
 
-Kết quả biên dịch `InMemoryCompileDemo.java` thành .class trên disk là bình thường để chạy bản thân demo. **Hai .class thuộc package `demo` được sinh tại runtime đều được chặn bằng JavaFileManager vào memory.** Một compilation unit duy nhất sinh hai class binaries nhờ nested helper.
+Compiling `InMemoryCompileDemo.java` to a `.class` file on disk is normal in order to run the demo itself. **Both `.class` files in package `demo` generated at runtime are intercepted by `JavaFileManager` into memory.** A single compilation unit emits two class binaries due to the nested helper.
 
-### 6.4. Stdout thật đã kiểm chứng
+### 6.4. Verified Actual Stdout
 
-Chạy trên **OpenJDK 24**, code được biên dịch bằng `javac --release 17 -encoding UTF-8`; đúng **18 dòng stdout**:
+Run on **OpenJDK 24**, compiled with `javac --release 17 -encoding UTF-8`; exact **18 lines of stdout**:
 
 ```text
 goodSuccess=true
@@ -522,23 +522,23 @@ caret=                   ^
 diagnosticMessagePresent=true
 ```
 
-Giải thích:
-- `goodSuccess=true`, `goodClassCount=2`: compiler nhận source String và ghi hai class files vào RAM.
-- `goodGreeting=...`: class loader chỉ chạy **source do ví dụ sở hữu**; đây là hành động chủ động, không tự xảy ra khi `task.call()`.
-- `badSuccess=false`, `diagnosticCount=1`: source invalid bị compiler từ chối bằng `ERROR`.
-- `diagnosticFile` là URI của in-memory `JavaFileObject`.
-- `diagnosticLine=4`, `diagnosticColumn=20`: vị trí cho người đọc 1-based.
-- `diagnosticPosition=80`, start/end=80: offset characters 0-based của source String.
-- `caret=...^` chỉ hoạt động trực tiếp vì ví dụ sử dụng ASCII/spaces.
-- `diagnosticMessagePresent=true` tránh phụ thuộc wording lỗi tiếng Anh có thể thay đổi.
+Explanation:
+- `goodSuccess=true`, `goodClassCount=2`: the compiler accepted the source `String` and wrote two class files into RAM.
+- `goodGreeting=...`: the class loader only runs **source owned by the example**; this is an explicit action and never happens automatically during `task.call()`.
+- `badSuccess=false`, `diagnosticCount=1`: invalid source is rejected by the compiler with `ERROR`.
+- `diagnosticFile` is the URI of the in-memory `JavaFileObject`.
+- `diagnosticLine=4`, `diagnosticColumn=20`: 1-based human-readable position.
+- `diagnosticPosition=80`, start/end=80: 0-based character offset in the source `String`.
+- `caret=...^` works directly only because the example uses ASCII spaces.
+- `diagnosticMessagePresent=true` avoids depending on changeable English error wording.
 
-**Tính di động:** một số compiler/JDK versions có thể chọn span hoặc số diagnostics hơi khác. Các assertion về cột 20 và số ERROR=1 được cố tình xác minh cho fixture này trên compiler đã dùng; khi làm hệ thống tổng quát, đừng buộc mọi compiler/JDK phải trả cùng message, error code hoặc exact token span.
+**Portability:** some compiler/JDK versions may pick slightly different spans or diagnostic counts. Asserting column 20 and `ERROR` count = 1 is intentionally verified for this fixture on the tested compiler; in general-purpose systems, do not require every compiler/JDK to emit identical messages, error codes, or token spans.
 
-## 7. Nhiều compilation units, classpath và modules
+## 7. Multiple Compilation Units, Classpath, and Modules
 
-### 7.1. Biên dịch nhiều source files cùng lúc
+### 7.1. Compiling Multiple Source Files Together
 
-`JavaCompiler.getTask` nhận `Iterable<? extends JavaFileObject>`, không giới hạn một source. Có thể tạo:
+`JavaCompiler.getTask` accepts `Iterable<? extends JavaFileObject>`, not just one source. You can pass:
 
 ```java
 List<JavaFileObject> units = List.of(
@@ -553,236 +553,236 @@ JavaCompiler.CompilationTask task = compiler.getTask(
 boolean success = Boolean.TRUE.equals(task.call());
 ```
 
-**Snippet, không độc lập:** `modelSource`/`mapperSource`/`serviceSource` là các Strings tạo trước, `compiler`/`manager`/`diagnostics` đã khai báo. Cùng một task giúp compiler resolve references giữa các compilation units. `MemoryManager` phải giữ mọi outputs, không ghi đè map mỗi khi compiler sinh class thứ hai.
+**Non-standalone snippet:** `modelSource`/`mapperSource`/`serviceSource` are pre-built `String`s, and `compiler`/`manager`/`diagnostics` are already initialized. Compiling in one task lets the compiler resolve cross-references between compilation units. `MemoryManager` must store all outputs instead of overwriting the map on the second class.
 
-### 7.2. Dependencies và bộ phiên dịch mã
+### 7.2. Dependencies and Compiler Options
 
-- `--release 17` giới hạn syntax/standard APIs và classfile target theo Java 17.
-- `-classpath` cung cấp các dependencies nằm trên classpath, nếu generated source cần bên ngoài JDK.
-- `--module-path` hỗ trợ named modules/JPMS khi build đúng module graph.
-- `-proc:none` tắt annotation processors trong demo.
-- `-Xlint`, `-Werror` có thể dùng nếu cần warning policy rõ ràng và compiler có hỗ trợ.
+- `--release 17` restricts syntax, standard APIs, and classfile target to Java 17.
+- `-classpath` supplies classpath dependencies if generated sources reference external libraries outside the JDK.
+- `--module-path` supports named modules/JPMS when building a proper module graph.
+- `-proc:none` disables annotation processors in the demo.
+- `-Xlint` and `-Werror` can enforce explicit warning policies if supported by the compiler.
 
-`--release` không làm classpath dependencies tự trở nên tương thích, không xử lý version xung đột của external JARs và không thay security isolation. Nên cố định compiler options theo môi trường build, không lấy raw flags từ request người dùng mà không kiểm soát.
+`--release` does not make classpath dependencies compatible, resolve conflicting external JAR versions, or provide security isolation. Pin compiler options by build environment rather than accepting raw flags from user requests unchecked.
 
-Nếu muốn biên dịch source **sau** tham chiếu class bytes sinh từ một lần compile trước trong RAM, demo chưa đủ: còn phải triển khai input lookup trong `JavaFileManager` (như `getJavaFileForInput`, `list`, `inferBinaryName`, `contains` hoặc location handling phù hợp), hoặc xuất class bytes thành dependency artifact có kiểm soát.
+If you later compile **subsequent** source referencing class bytes emitted by an earlier in-memory compile, the demo manager is not enough: you must also implement input lookup in `JavaFileManager` (such as `getJavaFileForInput`, `list`, `inferBinaryName`, `contains`, or appropriate location handling), or export class bytes as controlled dependency artifacts.
 
-### 7.3. Tái sử dụng file manager
+### 7.3. Reusing the File Manager
 
-Theo JavaCompiler Javadoc, `StandardJavaFileManager` có thể được reuse để tận dụng caches JAR/file. Tuy nhiên, với multi-tenant hoặc concurrent jobs:
-- Bảo đảm lifecycle đóng đúng, không share mutable manager khi không thread-safe.
-- Isolate diagnostics/output maps giữa các tasks.
-- Có chính sách refresh nếu classpath JAR thay đổi.
-- Không giữ unbounded caches/byte arrays/classloaders.
-- Task mới cho source mới; đừng gọi `call()` lần hai trên cùng `CompilationTask`.
+Per the `JavaCompiler` Javadoc, `StandardJavaFileManager` can be reused to leverage JAR/file caches. However, in multi-tenant or concurrent jobs:
+- Ensure proper close lifecycles and never share a mutable non-thread-safe manager.
+- Isolate diagnostics and output maps per task.
+- Define a refresh policy if classpath JARs change.
+- Never retain unbounded caches, byte arrays, or class loaders.
+- Create a fresh task per compilation; never call `call()` twice on the same `CompilationTask`.
 
-## 8. Annotation processing và “mã sinh” hai nghĩa
+## 8. Annotation Processing and the Two Meanings of "Generated Code"
 
-“Mã sinh” đôi khi nói về source Strings được hệ thống tự dựng; đôi khi nói về **annotation processors** chạy trong compiler, ví dụ `javax.annotation.processing.Processor` tạo source qua `Filer`. Cả hai đều hợp lệ nhưng **khác pipeline**:
+"Generated code" sometimes refers to source `String`s constructed by the application, and sometimes to **annotation processors** running inside the compiler, such as a `javax.annotation.processing.Processor` generating sources via `Filer`. Both are valid, yet they follow **different pipelines**:
 
-| Trường hợp | Nguồn được tạo ở đâu? | File manager cần gì? |
+| Scenario | Where is source created? | What does the file manager need? |
 | --- | --- | --- |
-| Ứng dụng tạo `String` rồi gọi compiler | Runtime application; source đưa qua `getCharContent`. | SOURCE input và CLASS_OUTPUT output. |
-| Annotation processor sinh source trong compile rounds | Trong javac, processor gọi `Filer`. | Cần thêm SOURCE_OUTPUT, generated source/resources, class lookup và nhiều rounds. |
+| Application creates `String` and invokes compiler | Runtime application; passed via `getCharContent`. | `SOURCE` input and `CLASS_OUTPUT` output. |
+| Annotation processor emits source in compile rounds | Inside `javac`, processor calls `Filer`. | Must also support `SOURCE_OUTPUT`, generated source/resources, class lookup, and multiple rounds. |
 
-Trong bài dùng `-proc:none`, không chạy annotation processors ngoài ý muốn; vì vậy manager chỉ chặn class output có thể đáp ứng mục tiêu. Nếu bật processors, **không thể hứa mọi generated files vẫn ở RAM** với manager hiện tại; phải mở rộng đúng các callbacks/output kinds và kiểm thử.
+The lesson passes `-proc:none` so unintended annotation processors do not run; thus intercepting only class outputs meets the goal. If processors are enabled, **you cannot guarantee all generated files remain in RAM** with the current manager; you must extend the callbacks/output kinds and test thoroughly.
 
-**Bảo mật:** annotation processor là code chạy ngay trong compilation process, với quyền của process. Nếu source hoặc classpath đến từ bên không tin cậy, đừng nạp processors/plugins không xác minh. Tắt `-proc:none` không phải sandbox hoàn chỉnh, vì compiler và code khi được classload có những attack surfaces khác.
+**Security:** an annotation processor executes inside the compilation process with the process's permissions. If sources or classpaths come from untrusted parties, never load unverified processors or plugins. Turning on `-proc:none` is not a complete sandbox, since the compiler and any class-loaded code have other attack surfaces.
 
-## 9. Quản lý Diagnostic trong UI/editor thật
+## 9. Managing Diagnostics in a Real UI/Editor
 
-Một UI/IDE không nên lấy dòng/cột bằng cách parse `Diagnostic#getMessage`. Nên chuẩn hóa DTO:
+A UI/IDE should never extract line/column numbers by parsing `Diagnostic#getMessage`. Normalize into a DTO:
 
 ```text
 sourceUri
 kind
-lineNumber       (1-based hoặc NOPOS)
-columnNumber     (1-based hoặc NOPOS)
-position         (0-based hoặc NOPOS)
-startPosition    (0-based hoặc NOPOS)
-endPosition      (0-based hoặc NOPOS)
-code             (tùy compiler, có thể null)
-message          (localized, dùng để hiển thị)
+lineNumber       (1-based or NOPOS)
+columnNumber     (1-based or NOPOS)
+position         (0-based or NOPOS)
+startPosition    (0-based or NOPOS)
+endPosition      (0-based or NOPOS)
+code             (compiler-specific, may be null)
+message          (localized, for display)
 ```
 
-**Đây là mô tả schema**, không phải JSON literal. Chỉ lấy source đã gửi compiler để render context; source URI `mem:///...` không phải địa chỉ HTTP có thể click/download ngoài mạng.
+**This is a schema description**, not a JSON literal. Use only the exact source sent to the compiler when rendering context; a `mem:///...` URI is not an HTTP address you can click or download over the network.
 
-### 9.1. UTF-16, CRLF, tabs và Unicode
+### 9.1. UTF-16, CRLF, Tabs, and Unicode
 
-- Java `String` lập chỉ mục bằng UTF-16 code units; emoji có thể chiếm hai `char`.
-- UTF-8 bytes không dùng cùng offset; đừng lấy `getPosition` để index vào `byte[]` UTF-8.
-- `getColumnNumber` do compiler gán cho vị trí trong source, UI lại tính visual columns theo tab width và grapheme clusters.
-- Cùng source có `\r\n` hoặc `\n` thì offsets/dòng có thể khác; không normalize lại source sau khi compile rồi dùng offsets cũ.
-- Với highlight theo spans, xác nhận quy tắc end offset của compiler/provider và bảo vệ bounds trước khi tạo substring.
-- Với `NOPOS`, giữ diagnostic global thay vì highlight index âm.
+- Java `String` is indexed by UTF-16 code units; an emoji can occupy two `char`s.
+- UTF-8 bytes do not share the same offsets; never index a UTF-8 `byte[]` with `getPosition()`.
+- `getColumnNumber` is assigned by the compiler in source coordinates, whereas UIs compute visual columns using tab width and grapheme clusters.
+- `\r\n` vs `\n` changes offsets and line counts; do not normalize line endings after compiling and then apply old offsets.
+- When highlighting spans, verify the compiler/provider's end-offset convention and bounds-check before calling `substring`.
+- On `NOPOS`, treat the diagnostic as global instead of indexing with negative numbers.
 
-### 9.2. Messages và localization
+### 9.2. Messages and Localization
 
-Có thể dùng `getMessage(Locale.forLanguageTag("vi-VN"))` để yêu cầu locale, nhưng compiler provider **không bắt buộc** phải cung cấp bản dịch tiếng Việt; nó có thể trả chuỗi tiếng Anh hoặc khác version. Đừng coi diagnostic code/message là protocol public ổn định. Khi cần machine-readable classification, ưu tiên `Diagnostic.Kind`, source positions và domain logic riêng.
+You can pass `Locale.forLanguageTag("vi-VN")` to `getMessage(...)`, but a compiler provider is **not required** to supply Vietnamese translations; it may return English or version-specific wording. Never treat diagnostic codes or messages as a stable public protocol. For machine-readable classification, prefer `Diagnostic.Kind`, source positions, and your own domain logic.
 
-## 10. ClassLoader không phải sandbox
+## 10. ClassLoader Is Not a Sandbox
 
-`MemoryClassLoader` trong chương trình gọi `defineClass(binaryName,byte[],...)`. Việc đó cho phép test end-to-end **với source tự tạo**, nhưng không nên dùng để chạy arbitrary Java source nhận từ người dùng:
-- Class initialization, static initializers và invoked methods có thể chạy code thực sự.
-- Code có thể đọc file, gọi network, tạo threads, consume CPU/heap, load native libs… theo quyền process.
-- Parent-first class delegation có thể nạp class có cùng tên từ parent, gây version conflict.
-- Class unloading phụ thuộc garbage collection của classloader cùng mọi references; xóa byte[] trong Map **không bắt JVM unload class ngay**.
-- Java 17+ không cung cấp sandbox tổng quát chỉ bằng ClassLoader hoặc SecurityManager legacy.
+`MemoryClassLoader` calls `defineClass(binaryName,byte[],...)`. That enables end-to-end testing **on self-authored source**, yet must never be used to execute arbitrary user-submitted Java code:
+- Class initialization, static initializers, and invoked methods execute real code.
+- That code can read files, access networks, spawn threads, exhaust CPU/heap, load native libraries, etc., with the process's privileges.
+- Parent-first delegation can load a same-named class from the parent, causing version conflicts.
+- Class unloading depends on garbage collection of the class loader and all references; clearing `byte[]` from a `Map` **does not immediately unload classes from the JVM**.
+- Java 17+ provides no general-purpose sandbox via `ClassLoader` or legacy `SecurityManager`.
 
-Với untrusted source, nên **chỉ compile và trả diagnostics**, không execute. Nếu bắt buộc chạy, cần một environment cô lập ở cấp OS/process/container/VM, quyền filesystem/network tối thiểu, quotas/timeout, cách kill process và audit thích hợp. Không coi một regex allowlist imports hoặc `--release` là security boundary.
+For untrusted source, **only compile and return diagnostics**, without executing. If execution is mandatory, isolate it at the OS/process/container/VM level with minimal filesystem/network privileges, CPU/memory quotas, timeouts, process termination, and auditing. Never treat an import regex allowlist or `--release` as a security boundary.
 
-### 10.1. Các giới hạn tài nguyên
+### 10.1. Resource Limits
 
-Ứng dụng production nên giới hạn source length, số compilation units, số class outputs, số jobs đồng thời, heap, CPU/wall-clock, số file handles và TTL cho cached classes. `CompilationTask.call()` không có contract timeout/hủy cưỡng bức an toàn; nếu phải đảm bảo deadline với input không tin cậy, tách compiler sang process có thể dừng.
+Production services should bound source length, compilation unit count, class output count, concurrent jobs, heap, CPU/wall-clock time, file handles, and cached class TTLs. `CompilationTask.call()` has no safe forced timeout/cancellation contract; if strict deadlines are required on untrusted input, isolate compilation in a killable subprocess.
 
-### 10.2. Đóng file managers và giải phóng buffers
+### 10.2. Closing File Managers and Releasing Buffers
 
-Code mẫu dùng:
+The sample uses:
 
 ```java
 try (StandardJavaFileManager standard =
         compiler.getStandardFileManager(
             diagnostics, Locale.ENGLISH, StandardCharsets.UTF_8)) {
     MemoryManager manager = new MemoryManager(standard);
-    // Tạo và thực hiện task, lấy bản sao class bytes khi task hoàn tất.
+    // Create and run task, copy class bytes once task finishes.
 }
 ```
 
-**Snippet:** sau khi task kết thúc, đóng standard manager tránh giữ JAR handles/caches. Trong hệ thống phức tạp, manager wrapper/standard có owner và close semantics cần được thiết kế nhất quán, không dùng closed manager cho task sau.
+**Snippet:** once the task ends, closing the standard manager avoids leaking JAR handles/caches. In complex systems, ownership and close semantics of the wrapper and delegate must stay consistent; never reuse a closed manager for subsequent tasks.
 
-Class byte arrays và diagnostics cũng nên có vòng đời rõ; không cache theo tenant mãi mãi. Nếu chỉ trả lỗi, bỏ references tới classloader để có cơ hội GC.
+Class byte arrays and diagnostics should also have bounded lifetimes; do not cache per tenant forever. If compilation only reports errors, drop references to class loaders so GC can reclaim them.
 
-## 11. Lỗi phổ biến và chẩn đoán
+## 11. Common Errors and Diagnostics
 
-| Lỗi/hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Error / Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `getSystemJavaCompiler()==null` | Runtime thiếu `jdk.compiler`/provider. | Dùng JDK đầy đủ hoặc custom image có compiler. |
-| `class ... is public, should be declared in a file named ...` | Logical URI/binary name không đúng. | `mem:///demo/Greeting.java` khớp `demo.Greeting`. |
-| `cannot find symbol` | Thiếu source cùng task hoặc dependency. | Bổ sung compilation units/classpath/modulepath. |
-| `call()==false` nhưng không có ERROR có source | Diagnostic có thể global hoặc lỗi config/options. | Xử lý Kind và NOPOS, không suy lỗi phải gắn file. |
-| `getColumnNumber()==NOPOS` | Không có position phù hợp. | Hiển thị general error, không index vào lines. |
-| UI highlight lệch do emoji/tab | Nhầm byte/char/visual column. | Chuyển offset đúng với source đã gửi compiler. |
-| Chỉ thấy `Greeting.class` | Manager lưu một output thay vì nhiều class names. | Map theo binaryName, giữ nested/synthetic classes. |
-| Class bytes vẫn xuất ra đĩa | Dùng default output manager hoặc missed output kinds. | Chặn đúng CLASS_OUTPUT; kiểm tra processors/resources. |
-| Có bytecode dù compile thất bại | Một phần output đã sinh. | Discard khi result=false, không load. |
-| `ClassNotFoundException` khi invoke | Classloader không tìm thấy binaryName trong map. | Kiểm tra keys và parent delegation. |
-| `NoClassDefFoundError` | Thiếu nested class/runtime dependency. | Giữ tất cả generated binaries và classpath đúng. |
-| `LinkageError` khi compile lại cùng name | Class identity hoặc loader conflict. | Tạo classloader riêng, quản lý versions. |
-| `OutOfMemoryError` sau nhiều jobs | Lưu byte arrays/classloaders/diagnostics vô hạn. | Bounded caches, TTL, quotas. |
-| Warnings bị coi là fail | Chỉ đếm diagnostics thay vì `call()`. | So compiler result và Kind. |
-| Lỗi compile ở máy khác có message khác | Provider/JDK/locale khác. | Không parse message string; test portable. |
-| Processor sinh files ngoài RAM | Chưa intercept SOURCE_OUTPUT/resources. | Disable processors hoặc xây manager đầy đủ. |
-| “Biên dịch trong RAM” mà compiler vẫn đọc disk | Compiler delegate JDK/classpath to StandardJavaFileManager. | Phân biệt in-memory generated input/output với diskless toàn hệ thống. |
-| Classloader execute code nguy hiểm | Source chưa tin cậy. | Chỉ compile; nếu execute cần OS isolation. |
+| `getSystemJavaCompiler()==null` | Runtime lacks `jdk.compiler`/provider. | Use a full JDK or custom image containing the compiler. |
+| `class ... is public, should be declared in a file named ...` | Mismatched logical URI / binary name. | Match `mem:///demo/Greeting.java` to `demo.Greeting`. |
+| `cannot find symbol` | Missing sibling source or dependency. | Add compilation units, classpath, or modulepath. |
+| `call()==false` yet no file-bound `ERROR` | Global diagnostic or invalid config/options. | Handle `Kind` and `NOPOS`; do not assume all errors have a file. |
+| `getColumnNumber()==NOPOS` | No suitable source position. | Show as general error; do not index lines. |
+| Misaligned UI caret on emoji/tabs | Confused byte/char/visual columns. | Map offsets strictly against the compiled source. |
+| Only `Greeting.class` captured | Manager stored a single output instead of per-binary-name map. | Map by binary name, preserving nested/synthetic classes. |
+| `.class` files still written to disk | Default output manager used or output kinds missed. | Intercept `CLASS_OUTPUT`; check processors/resources. |
+| Bytecode present despite failed compile | Partial outputs emitted before error. | Discard when `result=false`; never load. |
+| `ClassNotFoundException` on invoke | Class loader cannot find `binaryName` in map. | Check map keys and parent delegation. |
+| `NoClassDefFoundError` | Missing nested class or runtime dependency. | Retain all generated binaries and proper classpath. |
+| `LinkageError` when recompiling same name | Class identity or loader conflict. | Create a fresh class loader; manage versions. |
+| `OutOfMemoryError` after many jobs | Retaining byte arrays/classloaders/diagnostics unboundedly. | Bounded caches, TTLs, quotas. |
+| Warnings treated as failures | Counting diagnostics instead of checking `call()`. | Check compiler return value and `Kind`. |
+| Different error wording on another machine | Different provider/JDK/locale. | Do not parse message text; write portable tests. |
+| Processor writes files outside RAM | `SOURCE_OUTPUT`/resources not intercepted. | Disable processors or build full memory manager. |
+| "In-memory compile" still hits disk | Compiler delegates JDK/classpath reads to `StandardJavaFileManager`. | Distinguish in-memory generated I/O from fully diskless runtime. |
+| ClassLoader runs dangerous code | Untrusted source executed. | Compile only; if running, isolate at OS level. |
 
-**Checklist debug nhanh:** kiểm tra JDK compiler → source URI/package/public name → compiler options → classpath/modulepath → manager intercept CLASS_OUTPUT → call() Boolean → diagnostics kinds/source/positions → partial outputs → optional classload/test khi source trusted.
+**Quick debug checklist:** verify JDK compiler → source URI/package/public name → compiler options → classpath/modulepath → manager intercepting `CLASS_OUTPUT` → `call()` Boolean → diagnostic kinds/source/positions → discard partial outputs → optional classload/run only for trusted sources.
 
-## 12. Ma trận kiểm thử
+## 12. Test Matrix
 
-| Trường hợp | Đầu vào | Kết quả nên xác nhận |
+| Case | Input | Expected Verification |
 | --- | --- | --- |
-| Source String hợp lệ | `demo.Greeting`. | `call()==true`, bytes tồn tại. |
-| Nested helper | `Greeting.Helper`. | Có `demo.Greeting$Helper` trong Map. |
-| Trusted execution | Gọi `hello("Java 17")`. | `Xin chao, Java 17`. |
-| Syntax error | `return 1 + ;`. | ERROR, source URI, line/column. |
-| Semantic error | Reference tên biến không khai báo. | ERROR; message tùy provider. |
-| Two source files | Model + Mapper. | Resolve types giữa units. |
-| Warning only | `-Xlint` case. | Kind.WARNING; compile có thể thành công. |
-| NOPOS | Diagnostic không liên kết source. | UI không crash. |
-| UTF-16/emoji | Unicode trước lỗi. | Caret xử lý code units/visual columns. |
-| CRLF | Source Windows line endings. | Vị trí khớp exact source. |
-| Multiple outputs | Inner/multiple classes. | Không overwrite map, đủ files. |
-| Partial output failure | Một source fail sau source khác. | Không publish bytes. |
-| Annotation processor | `-proc:none`. | Processor không được thực thi. |
-| Multi-tenant loads | Hai versions cùng binary name. | Classloader isolation và cache lifecycle. |
-| Missing compiler | Custom runtime image. | Message rõ, không NullPointerException. |
-| Security test | Input ngoài/đồ thị code quá lớn. | Resource isolation, không execute. |
-| Compatibility | JDK 17/21/25. | API hoạt động, diagnostics format có fallback. |
+| Valid source `String` | `demo.Greeting`. | `call()==true`, class bytes present. |
+| Nested helper | `Greeting.Helper`. | `demo.Greeting$Helper` present in `Map`. |
+| Trusted execution | Call `hello("Java 17")`. | `Xin chao, Java 17`. |
+| Syntax error | `return 1 + ;`. | `ERROR`, source URI, line/column. |
+| Semantic error | Reference undeclared variable. | `ERROR`; message varies by provider. |
+| Two source files | Model + Mapper. | Cross-unit type resolution succeeds. |
+| Warning only | `-Xlint` case. | `Kind.WARNING`; compile can still succeed. |
+| `NOPOS` | Diagnostic without source position. | UI does not crash. |
+| UTF-16/emoji | Unicode before error. | Caret accounts for code units/visual columns. |
+| CRLF | Windows line endings. | Positions match exact source. |
+| Multiple outputs | Inner/multiple classes. | Map does not overwrite; all files kept. |
+| Partial output failure | One source fails after another. | Zero bytes published. |
+| Annotation processor | `-proc:none`. | Processor does not execute. |
+| Multi-tenant loads | Two versions of same binary name. | ClassLoader isolation and cache lifecycle. |
+| Missing compiler | Custom runtime image. | Clear error message, no `NullPointerException`. |
+| Security test | External input / oversized AST. | Resource isolation, no execution. |
+| Compatibility | JDK 17/21/25. | APIs work; diagnostic formatting has fallbacks. |
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-1. **Nhiều source files:** Sinh ``demo.User`` và ``demo.UserMapper``, đưa cùng `getTask` và khẳng định có cả hai class outputs.
-2. **Semantic error:** Dùng `return unknownValue;` để tạo lỗi phân giải tên. Thu `Kind.ERROR`, line/column/offset, nhưng không assert message nguyên văn.
-3. **Diagnostics DTO:** Chuyển diagnostic thành record với `sourceUri`, `kind`, `line`, `column`, `start`, `end`, `message`; bỏ qua NOPOS hoặc render global errors.
-4. **Unicode tests:** Chèn emoji, tab và CRLF trước vị trí lỗi, so sánh compiler offset với editor visual columns.
-5. **Warning policy:** Dùng `-Xlint`, hiển thị warnings riêng; nếu cần fail-on-warning, cấu hình `-Werror` sau khi kiểm chứng compiler.
-6. **Cache:** Cache outputs theo hash source/options/dependencies, hạn chế bộ nhớ và tránh chia sẻ giữa tenants.
-7. **Compile only:** Bỏ `MemoryClassLoader` hoàn toàn, trả diagnostics và artifacts only; phù hợp service validate code.
-8. **In-memory dependency:** Mở rộng manager để compiler tìm class bytes từ lần compile trước qua input lookups đúng contract.
-9. **JPMS:** Tạo module với `requires java.compiler;`; bảo đảm runtime có compiler provider.
-10. **Annotation processing:** Thử processor được tin cậy sinh một source, xây SOURCE_OUTPUT/resource handling trong RAM và test rounds.
-11. **Resource limits:** Chạy compiler worker process tách biệt với giới hạn memory/time và cleanup.
-12. **Portability:** Chạy test trên Java 17, 21, 25; so ERROR/location semantics, không so hard-coded localized messages.
+1. **Multiple source files:** Generate `demo.User` and `demo.UserMapper`, pass both to `getTask`, and assert both class outputs exist.
+2. **Semantic error:** Use `return unknownValue;` to trigger name-resolution failure. Capture `Kind.ERROR`, line/column/offset without asserting verbatim wording.
+3. **Diagnostics DTO:** Map each diagnostic to a record with `sourceUri`, `kind`, `line`, `column`, `start`, `end`, `message`; handle `NOPOS` or render global errors.
+4. **Unicode tests:** Insert emojis, tabs, and CRLF before an error position and compare compiler offsets with editor visual columns.
+5. **Warning policy:** Enable `-Xlint`, display warnings separately; if fail-on-warning is required, configure `-Werror` after testing with the compiler.
+6. **Cache:** Cache outputs keyed by hash of source/options/dependencies with memory bounds and tenant isolation.
+7. **Compile only:** Remove `MemoryClassLoader` completely and return diagnostics and artifacts only — suited for a code-validation service.
+8. **In-memory dependency:** Extend the manager so the compiler can resolve class bytes from an earlier compile via proper input lookup methods.
+9. **JPMS:** Create a module with `requires java.compiler;` and verify the runtime has a compiler provider.
+10. **Annotation processing:** Test a trusted processor generating source, implement in-memory `SOURCE_OUTPUT`/resource handling, and observe rounds.
+11. **Resource limits:** Run the compiler inside an isolated worker process with memory/time limits and cleanup.
+12. **Portability:** Run tests on Java 17, 21, and 25; assert `ERROR`/location semantics rather than hardcoded localized messages.
 
 ## 14. FAQ
 
-**1. Có thể compile một String Java mà không tạo .java trên đĩa?** Có. Dùng `SimpleJavaFileObject.Kind.SOURCE` và `getCharContent` trả String.
+**1. Can you compile a Java `String` without creating `.java` on disk?** Yes. Use `SimpleJavaFileObject.Kind.SOURCE` and return the `String` from `getCharContent`.
 
-**2. Vì sao cần custom JavaFileManager?** Để `getJavaFileForOutput(CLASS_OUTPUT, ..., Kind.CLASS)` trả output stream ghi bytes vào RAM thay vì default output.
+**2. Why is a custom `JavaFileManager` needed?** So `getJavaFileForOutput(CLASS_OUTPUT, ..., Kind.CLASS)` returns an output stream writing bytes into RAM instead of the default disk output.
 
-**3. Chỉ DiagnosticCollector đã đủ chặn .class xuất ra disk chưa?** Không; nó chỉ nhận lỗi, còn FileManager quyết định class output.
+**3. Is `DiagnosticCollector` alone enough to stop `.class` files from hitting disk?** No; it only receives diagnostics, while `JavaFileManager` controls class output destination.
 
-**4. JavaCompiler có trong mọi JRE không?** Không bảo đảm. `ToolProvider.getSystemJavaCompiler` có thể null khi thiếu provider, thường cần đầy đủ JDK.
+**4. Does every JRE include `JavaCompiler`?** Not guaranteed. `ToolProvider.getSystemJavaCompiler` can return `null` when the provider is absent; a full JDK is usually needed.
 
-**5. `--release 17` có bảo đảm source an toàn để chạy?** Không. Nó điều khiển language/API/bytecode compatibility, không cấp sandbox.
+**5. Does `--release 17` make generated source safe to execute?** No. It governs language/API/bytecode compatibility, not sandboxing.
 
-**6. Dấu `$` trong `Greeting$Helper` nghĩa là gì?** Đây là binary name của nested class, thường có class output riêng.
+**6. What does `$` in `Greeting$Helper` mean?** It is the binary name of the nested class, which normally produces its own class output.
 
-**7. Khi compile failed mà memory manager còn bytes thì dùng được không?** Không nên; đó có thể là partial artifacts. Chỉ publish sau successful task.
+**7. When compilation fails but the memory manager has bytes, can they be used?** No; those may be partial artifacts. Publish only after a successful task.
 
-**8. getLineNumber/getColumnNumber bắt đầu từ 0 hay 1?** Từ **1**; `getPosition` là character offset từ **0**.
+**8. Are `getLineNumber`/`getColumnNumber` 0-based or 1-based?** **1-based**; `getPosition` is a **0-based** character offset.
 
-**9. getPosition có phải số bytes trong UTF-8 không?** Không, là character offset trong source; Java String dùng UTF-16 code units.
+**9. Is `getPosition` a UTF-8 byte count?** No, it is a character offset in the source; Java `String` uses UTF-16 code units.
 
-**10. Khi getSource null hoặc NOPOS phải làm gì?** Hiển thị một general diagnostic, không tính caret/mảng từ giá trị âm.
+**10. What should you do when `getSource` is `null` or `NOPOS`?** Display a general diagnostic without computing carets or array slices from negative values.
 
-**11. Có thể parse nguyên getMessage(Locale) để xác định loại lỗi?** Không ổn định; dùng `Diagnostic.Kind` và vị trí, message chỉ cho người dùng đọc.
+**11. Can you parse `getMessage(Locale)` verbatim to classify errors?** Unstable; rely on `Diagnostic.Kind` and positions, keeping messages for human reading.
 
-**12. Có thể nạp generated class luôn khi compile thành công?** Có thể về kỹ thuật, nhưng **không nên nạp code không tin cậy**. ClassLoader không là security sandbox.
+**12. Can you immediately load generated classes upon compile success?** Technically yes, yet **never load untrusted code**. `ClassLoader` is not a security sandbox.
 
-**13. Vì sao example dùng -proc:none?** Để không chạy annotation processors; nếu bật processors thì cần trust và quản lý file outputs bổ sung.
+**13. Why does the example pass `-proc:none`?** To avoid running annotation processors; enabling processors requires trust and managing additional file outputs.
 
-**14. JavaCompiler tự lưu bytecode vào ClassLoader không?** Không. Class bytes là outputs của file manager; nạp Class là bước riêng, tùy nhu cầu.
+**14. Does `JavaCompiler` load bytecode into a `ClassLoader` automatically?** No. Class bytes are file manager outputs; class loading is a separate, optional step.
 
-**15. Tại sao compiler vẫn truy cập disk dù nguồn/class outputs trong RAM?** Vì StandardJavaFileManager có thể truy cập JDK modules, classpath và JAR resources.
+**15. Why does the compiler still touch disk when sources and class outputs are in RAM?** Because `StandardJavaFileManager` reads JDK modules, classpath entries, and JAR resources.
 
-**16. Những API này còn được hỗ trợ ở Java 25 không?** Có, `javax.tools` JavaCompiler/Diagnostic/file managers là API được tài liệu hóa hiện nay.
+**16. Are these APIs still supported in Java 25?** Yes, `javax.tools` `JavaCompiler`, `Diagnostic`, and file managers are current documented APIs.
 
-**17. Có nên chia sẻ một StandardJavaFileManager cho nhiều threads cùng lúc?** Cần đồng bộ và thiết kế lifecycle phù hợp; không mặc định thread-safe cho mọi workload/provider.
+**17. Should one `StandardJavaFileManager` be shared concurrently across threads?** Requires explicit synchronization and lifecycle design; do not assume thread safety across workloads or providers.
 
-**18. Dòng/cột và span có chắc giống trên mọi JDK không?** Không. Contract đánh số giống nhau, nhưng vị trí parser chọn, số diagnostics và wording có thể khác.
+**18. Are line/column and spans guaranteed identical across all JDKs?** No. Numbering conventions match, while parser anchor choices, diagnostic counts, and wording can differ.
 
-## 15. Checklist triển khai an toàn
+## 15. Safe Implementation Checklist
 
-- [ ] JDK/compiler provider có mặt; xử lý `getSystemJavaCompiler()==null` rõ ràng.
-- [ ] Mỗi generated compilation unit có logical URI, package và public class name đúng.
-- [ ] `SourceFile` trả source nguyên văn từ `String` bằng `getCharContent`.
-- [ ] `MemoryManager` intercept `StandardLocation.CLASS_OUTPUT`/`Kind.CLASS` cho mọi binary names.
-- [ ] Byte streams được snapshot/copy và có memory limits.
-- [ ] `getTask` nhận đúng sources/options/file manager/diagnostic listener.
-- [ ] `CompilationTask.call()` được gọi một lần, Boolean thành công được kiểm tra trước publish.
-- [ ] Diagnostics được gom theo Kind; xử lý source null, line/column/positions = NOPOS.
-- [ ] UI biết line/column 1-based, offsets 0-based; xử lý Unicode/CRLF/tabs và HTML escaping.
-- [ ] Không dựa vào messages hoặc codes implementation-dependent như một protocol.
-- [ ] Nếu không cần processors thì `-proc:none`; nếu bật thì trust và mở rộng file manager.
-- [ ] Compiler options, classpath, modulepath do hệ thống kiểm soát.
-- [ ] Không nạp/chạy generated code không được tin; cần isolation OS-level nếu bắt buộc thực thi.
-- [ ] Có quotas, concurrency controls, cancellation strategy, bounded caches và cleanup.
-- [ ] File managers đóng đúng sau compile, không rò JAR handles/classloaders.
-- [ ] Kiểm thử trên Java 17/21/25 và compiler/runtime provider thực tế.
+- [ ] JDK/compiler provider available; handle `getSystemJavaCompiler()==null` explicitly.
+- [ ] Every generated compilation unit has a matching logical URI, package, and public class name.
+- [ ] `SourceFile` returns verbatim source from `String` via `getCharContent`.
+- [ ] `MemoryManager` intercepts `StandardLocation.CLASS_OUTPUT`/`Kind.CLASS` for all binary names.
+- [ ] Byte streams are snapshotted/copied with memory limits.
+- [ ] `getTask` receives correct sources, options, file manager, and diagnostic listener.
+- [ ] `CompilationTask.call()` is called once and its Boolean success checked before publishing.
+- [ ] Diagnostics are collected by `Kind`; handle `null` source and `NOPOS` lines/columns/positions.
+- [ ] UI treats lines/columns as 1-based and offsets as 0-based; handles Unicode/CRLF/tabs and HTML escaping.
+- [ ] Never depend on implementation-specific messages or codes as a protocol.
+- [ ] Pass `-proc:none` if processors are unneeded; if enabled, enforce trust and extend the file manager.
+- [ ] Compiler options, classpath, and modulepath are controlled by the system.
+- [ ] Never load/run untrusted generated code; use OS-level isolation if execution is required.
+- [ ] Enforce quotas, concurrency controls, cancellation strategy, bounded caches, and cleanup.
+- [ ] Close file managers properly after compilation, avoiding leaked JAR handles or class loaders.
+- [ ] Test on Java 17/21/25 and your actual compiler/runtime provider.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Java SE 17 — JavaCompiler](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html): getTask, StandardJavaFileManager, diagnostics.
-- [Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): API hiện hành.
-- [Java SE 17 — ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html): getSystemJavaCompiler.
+- [Java SE 17 — JavaCompiler](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, `StandardJavaFileManager`, diagnostics.
+- [Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): current API.
+- [Java SE 17 — ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html): `getSystemJavaCompiler`.
 - [Java SE 17 — SimpleJavaFileObject](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): in-memory source/output.
 - [Java SE 17 — JavaFileObject](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaFileObject.html): source/class file kinds.
 - [Java SE 17 — ForwardingJavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): output interception.
 - [Java SE 17 — StandardJavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): delegate, resources, lifecycle.
-- [Java SE 17 — Diagnostic](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/Diagnostic.html): 1-based lines/columns, 0-based positions, NOPOS, messages.
-- [Java SE 25 — Diagnostic](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html): contract tiếp tục áp dụng.
-- [Java SE 17 — DiagnosticCollector](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): nhận diagnostics.
-- [Java SE 17 — JavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaFileManager.html): standard locations và file abstractions.
-- [Java SE 17 — StandardLocation](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/StandardLocation.html): CLASS_OUTPUT, SOURCE_OUTPUT.
-- [Java SE 17 — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): nạp class bytes.
+- [Java SE 17 — Diagnostic](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/Diagnostic.html): 1-based lines/columns, 0-based positions, `NOPOS`, messages.
+- [Java SE 25 — Diagnostic](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html): continuing contract.
+- [Java SE 17 — DiagnosticCollector](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): collecting diagnostics.
+- [Java SE 17 — JavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaFileManager.html): standard locations and file abstractions.
+- [Java SE 17 — StandardLocation](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/StandardLocation.html): `CLASS_OUTPUT`, `SOURCE_OUTPUT`.
+- [Java SE 17 — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): defining classes from bytes.

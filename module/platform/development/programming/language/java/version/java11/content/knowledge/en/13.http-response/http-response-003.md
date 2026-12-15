@@ -1,12 +1,12 @@
-# HttpHeaders và truy vấn một, nhiều giá trị (Java 11+)
+# HttpHeaders and Querying Single or Multiple Values (Java 11+)
 
-**Chủ đề cha: HTTP Response.** Một HTTP response bao gồm status code, headers và body. Các headers như `Content-Type`, `Content-Length`, `Cache-Control`, `Set-Cookie` hoặc tên tùy biến cung cấp metadata về phản hồi. Từ Java 11, module chuẩn `java.net.http` dùng lớp `java.net.http.HttpHeaders` để đọc chúng: lấy **giá trị đầu tiên**, **mọi giá trị**, **giá trị số**, hoặc **toàn bộ map tên–danh sách giá trị**. API này vẫn được hỗ trợ trong Java hiện đại.
+**Parent topic: HTTP Response.** An HTTP response consists of a status code, headers, and a body. Headers such as `Content-Type`, `Content-Length`, `Cache-Control`, `Set-Cookie`, or custom names provide metadata about the response. Since Java 11, the standard `java.net.http` module uses the `java.net.http.HttpHeaders` class to read them: retrieving the **first value**, **all values**, a **numeric value**, or the **entire name-to-value-list map**. This API continues to be supported in modern Java.
 
-Bài học tập trung vào `firstValue`, `allValues`, `firstValueAsLong`, `map`, `HttpHeaders.of`, tra cứu tên không phân biệt chữ hoa/thường, tính bất biến, xử lý header lặp và chuỗi chứa dấu phẩy, kèm ví dụ Java 11 có thể chạy không cần Internet.
+This lesson focuses on `firstValue`, `allValues`, `firstValueAsLong`, `map`, `HttpHeaders.of`, case-insensitive name lookup, immutability, handling repeated headers and comma-containing strings, along with offline-runnable Java 11 examples.
 
-## 1. Vì sao header có thể có nhiều giá trị?
+## 1. Why can a header have multiple values?
 
-Xét response minh họa:
+Consider the illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -18,25 +18,25 @@ Cache-Control: max-age=60, private
 {"ok":true}
 ```
 
-Tên `X-Trace` xuất hiện hai lần. Trong khi đó `Cache-Control` xuất hiện một lần nhưng chứa dấu phẩy bên trong giá trị. Vì vậy cấu trúc `Map<String,String>` là không đủ; Java biểu diễn headers theo dạng:
+The name `X-Trace` appears twice. Meanwhile, `Cache-Control` appears once but contains a comma inside its value. Therefore, a `Map<String,String>` structure is insufficient; Java represents headers as:
 
 ```java
 Map<String, List<String>>
 ```
 
-Mỗi tên tương ứng với **một danh sách chuỗi giá trị**:
+Each name corresponds to **a list of string values**:
 
-- Mỗi lần một header cùng tên xuất hiện, giá trị đó là một phần tử của danh sách.
-- Với response, thứ tự giá trị trong danh sách là **thứ tự nhận được**.
-- Tên header **không phân biệt hoa/thường**: `Content-Type` và `content-type` trỏ đến cùng một header.
-- `HttpHeaders` **không tự tách hoặc ghép** chuỗi chứa dấu phẩy. Một giá trị `"max-age=60, private"` vẫn là một phần tử.
-- Thứ tự các **entry trong map** không được bảo đảm, dù thứ tự các **giá trị cùng tên** được bảo toàn theo hợp đồng API.
+- Each time a header with the same name appears, that value is an element of the list.
+- For a response, the order of values in the list is **the order received**.
+- Header names are **case-insensitive**: `Content-Type` and `content-type` point to the same header.
+- `HttpHeaders` **does not automatically split or join** comma-containing strings. A single value `"max-age=60, private"` remains a single element.
+- The order of **entries in the map** is not guaranteed, even though the order of **values sharing the same name** is preserved per the API contract.
 
-Đây là khác biệt giữa “một header có hai giá trị” và “một giá trị chứa dấu phân cách”. Hai tình huống có thể có cách xử lý nghiệp vụ rất khác nhau.
+This is the difference between "one header with two values" and "one value containing a delimiter." The two cases can require very different business handling.
 
-## 2. Lấy HttpHeaders từ HttpResponse
+## 2. Obtaining HttpHeaders from HttpResponse
 
-Cách dùng thông thường trong một ứng dụng HTTP Client:
+Typical usage in an HTTP Client application:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -44,54 +44,54 @@ HttpResponse<String> response = client.send(
 HttpHeaders headers = response.headers();
 ```
 
-Đây là **đoạn minh họa** bên trong phương thức có `HttpClient client`, `HttpRequest request`, các import `java.net.http` và xử lý `IOException`/`InterruptedException`.
+This is an **illustrative snippet** inside a method that has `HttpClient client`, `HttpRequest request`, `java.net.http` imports, and `IOException`/`InterruptedException` handling.
 
-- `response.headers()` trả về tập **response headers** đã nhận.
-- `response.statusCode()` là mã HTTP, không phải một header.
-- `response.body()` là body tương ứng với BodyHandler, không phải một header.
-- `request.headers()` cũng trả về `HttpHeaders` nhưng là tập **request headers** đã build, không phải metadata phản hồi từ server.
+- `response.headers()` returns the received **response headers**.
+- `response.statusCode()` is the HTTP status code, not a header.
+- `response.body()` is the body corresponding to the `BodyHandler`, not a header.
+- `request.headers()` also returns `HttpHeaders`, but it is the set of built **request headers**, not response metadata from the server.
 
-Một `HttpHeaders` là tập header **bất biến**, có thể tra cứu nhưng không sửa trực tiếp bằng cách thêm/bớt phần tử.
+An `HttpHeaders` instance is an **immutable** header collection that can be queried but not directly modified by adding or removing elements.
 
-### Bảng API chính
+### Main API table
 
-| API | Kiểu trả về | Nếu header không có | Khi nên dùng |
+| API | Return type | If header is absent | When to use |
 | --- | --- | --- | --- |
-| `firstValue(String name)` | `Optional<String>` | `Optional.empty()` | Chỉ cần giá trị đầu tiên |
-| `allValues(String name)` | `List<String>` | Danh sách rỗng | Cần các giá trị lặp |
-| `firstValueAsLong(String name)` | `OptionalLong` | `OptionalLong.empty()` | Giá trị đầu tiên dạng số long |
-| `map()` | `Map<String,List<String>>` | Trả toàn bộ map | Duyệt toàn bộ headers |
-| `HttpHeaders.of(map, filter)` | `HttpHeaders` | Không áp dụng | Tạo fixture cho test/framework |
+| `firstValue(String name)` | `Optional<String>` | `Optional.empty()` | Only the first value is needed |
+| `allValues(String name)` | `List<String>` | Empty list | Repeated values are needed |
+| `firstValueAsLong(String name)` | `OptionalLong` | `OptionalLong.empty()` | First value as a `long` number |
+| `map()` | `Map<String,List<String>>` | Returns full map | Iterating over all headers |
+| `HttpHeaders.of(map, filter)` | `HttpHeaders` | Not applicable | Creating fixtures for tests/frameworks |
 
-**Lưu ý:** chính `HttpHeaders` không có getter dạng `headers.get("X")`. Nếu cần đọc từ map, dùng `headers.map().get("X")`; đa số trường hợp, `firstValue`/`allValues` rõ nghĩa và an toàn hơn.
+**Note:** `HttpHeaders` itself does not have a getter like `headers.get("X")`. If you need to read from the map, use `headers.map().get("X")`; in most cases, `firstValue`/`allValues` are clearer and safer.
 
-## 3. firstValue: chỉ lấy giá trị đầu tiên
+## 3. firstValue: retrieving only the first value
 
-`headers.firstValue("Content-Type")` trả `Optional<String>`. Có thể dùng:
+`headers.firstValue("Content-Type")` returns `Optional<String>`. You can use:
 
 ```java
 String contentType = headers.firstValue("Content-Type")
         .orElse("application/octet-stream");
 ```
 
-Đây là đoạn minh họa với biến `headers`. `orElse(...)` là **giá trị dự phòng do ứng dụng lựa chọn**, không phải nội dung header tự phát sinh từ Java.
+This is an illustrative snippet with a `headers` variable. `orElse(...)` is a **fallback value chosen by the application**, not header content generated by Java itself.
 
-Nếu response có:
+If the response has:
 
 ```http
 X-Trace: alpha
 X-Trace: beta
 ```
 
-thì `firstValue("X-Trace")` trả `Optional.of("alpha")`, không trả `"alpha,beta"` và không tự lấy giá trị cuối. Chỉ dùng nó khi nghiệp vụ thật sự muốn giá trị đầu tiên.
+then `firstValue("X-Trace")` returns `Optional.of("alpha")`, not `"alpha,beta"` and not the last value. Use it only when your business logic genuinely wants the first value.
 
-Nếu header **vắng mặt**, kết quả là `Optional.empty()`, không phải `null` hoặc `""`. Không gọi `Optional.get()` khi chưa xác nhận tồn tại; dùng `orElse`, `ifPresent` hoặc nhánh `isPresent()/isEmpty()` thích hợp.
+If the header is **absent**, the result is `Optional.empty()`, not `null` or `""`. Do not call `Optional.get()` without confirming presence; use `orElse`, `ifPresent`, or appropriate `isPresent()/isEmpty()` checks.
 
-Đặc biệt, một header **có mặt với chuỗi rỗng** có thể trả `Optional.of("")`: hoàn toàn khác với header không có. Điều này quan trọng khi phân biệt “thiếu thuộc tính” và “thuộc tính được gửi nhưng rỗng”.
+In particular, a header **present with an empty string** can return `Optional.of("")`: completely different from an absent header. This is important when distinguishing "missing attribute" from "attribute sent as empty."
 
-## 4. allValues: một hoặc nhiều chuỗi giá trị
+## 4. allValues: one or many value strings
 
-`headers.allValues("X-Trace")` trả một `List<String>` chứa tất cả giá trị có tên này. Nếu thiếu header, kết quả là **danh sách rỗng**, không phải `null`. Danh sách không cho phép thay đổi.
+`headers.allValues("X-Trace")` returns a `List<String>` containing all values with that name. If the header is missing, the result is an **empty list**, not `null`. The list does not allow modification.
 
 ```java
 List<String> traces = headers.allValues("X-Trace");
@@ -100,19 +100,19 @@ for (String trace : traces) {
 }
 ```
 
-Đây là đoạn minh họa cần import `java.util.List` và có biến `headers`. Với hai giá trị `alpha` và `beta` như ví dụ, vòng lặp in hai dòng. Java giữ thứ tự giá trị khi nhận response.
+This is an illustrative snippet requiring `import java.util.List` and a `headers` variable. With the two values `alpha` and `beta` as in the example, the loop prints two lines. Java preserves the order of values when receiving the response.
 
-**Phân biệt thứ tự:**
+**Distinguishing ordering:**
 
-- `allValues("X-Trace").get(0)` là giá trị đầu tiên theo thứ tự tập header có được.
-- `headers.map().entrySet()` **không bảo đảm thứ tự tên header** khi duyệt.
-- Nếu cần tạo log/test output theo thứ tự cố định, nên tự sắp xếp **tên** header trước khi xuất. Không dùng thứ tự bất kỳ từ map làm yêu cầu nghiệp vụ.
+- `allValues("X-Trace").get(0)` is the first value in the order held by the header collection.
+- `headers.map().entrySet()` **does not guarantee header-name order** when iterating.
+- If you need to produce logs or test output in a deterministic order, sort the header **names** yourself before printing. Do not rely on arbitrary map iteration order as a business requirement.
 
-Khi cần những giá trị lặp như `Set-Cookie`, `Link` hoặc một header tùy biến, `allValues` thường phù hợp hơn `firstValue`, nhưng việc hiểu ngữ nghĩa từng chuỗi vẫn là trách nhiệm của ứng dụng.
+When repeated values such as `Set-Cookie`, `Link`, or a custom header are needed, `allValues` is usually more suitable than `firstValue`, though interpreting the semantics of each string remains the application's responsibility.
 
-## 5. Tên header tra cứu không phân biệt hoa/thường
+## 5. Header names are looked up case-insensitively
 
-Các phương thức nhận tên và map trả về từ `HttpHeaders.map()` đều hỗ trợ tra cứu **case-insensitive**:
+Methods taking a header name and the map returned by `HttpHeaders.map()` all support **case-insensitive** lookup:
 
 ```java
 headers.firstValue("Content-Type");
@@ -121,13 +121,13 @@ headers.firstValue("CONTENT-TYPE");
 headers.map().get("content-type");
 ```
 
-Đây là đoạn minh họa trong ngữ cảnh có biến `headers`. Nếu tập header chứa `Content-Type`, bốn cách tra cứu đều hướng đến cùng tên. Không cần tự thay đổi case trước khi gọi API.
+This is an illustrative snippet in a context with a `headers` variable. If the header collection contains `Content-Type`, all four lookups refer to the same name. You do not need to change casing yourself before calling the API.
 
-Trái lại, khi xây map để gọi `HttpHeaders.of(...)`, **hai khóa chỉ khác case** như `"X-Id"` và `"x-id"` là tên trùng theo HTTP; factory sẽ ném `IllegalArgumentException`. Để biểu diễn nhiều giá trị, phải dùng **một khóa duy nhất** với `List<String>` nhiều phần tử.
+By contrast, when building a map to call `HttpHeaders.of(...)`, **two keys differing only in case** such as `"X-Id"` and `"x-id"` are duplicate names per HTTP; the factory will throw `IllegalArgumentException`. To represent multiple values, use a **single key** with a multi-element `List<String>`.
 
-## 6. Ví dụ độc lập: giá trị đầu, tất cả giá trị, tên khác case
+## 6. Standalone example: first value, all values, different-case names
 
-Tệp **`HttpHeadersLookupDemo.java`**:
+File **`HttpHeadersLookupDemo.java`**:
 
 ```java
 import java.net.http.HttpHeaders;
@@ -188,25 +188,25 @@ comma value: red, blue
 map lookup count: 2
 ```
 
-Hàm `HttpHeaders.of` trong ví dụ là **công cụ tạo dữ liệu test**; trên HTTP response thật, hãy lấy headers bằng `response.headers()`. Tập `X-Trace` có hai phần tử; chuỗi `red, blue` của `X-Comma` không bị tách thành hai phần tử.
+The `HttpHeaders.of` method in the example is a **tool for constructing test data**; on a real HTTP response, retrieve headers via `response.headers()`. The `X-Trace` collection has two elements; the string `red, blue` of `X-Comma` is not split into two elements.
 
-## 7. Dấu phẩy trong giá trị: không được nhầm với số lần xuất hiện
+## 7. Commas inside values: do not confuse with number of occurrences
 
-| Dữ liệu HTTP | `allValues("X-List")` | Số phần tử |
+| HTTP data | `allValues("X-List")` | Element count |
 | --- | --- | :---: |
-| Hai dòng `X-List: a` và `X-List: b` | `["a", "b"]` | 2 |
-| Một dòng `X-List: a, b` | `["a, b"]` | 1 |
-| Một dòng `X-List: a` | `["a"]` | 1 |
-| Không có `X-List` | `[]` | 0 |
+| Two lines `X-List: a` and `X-List: b` | `["a", "b"]` | 2 |
+| One line `X-List: a, b` | `["a, b"]` | 1 |
+| One line `X-List: a` | `["a"]` | 1 |
+| No `X-List` | `[]` | 0 |
 
-`HttpHeaders` lưu các **chuỗi header value**, không parse grammar chuyên biệt của từng loại. Không nên tự động gọi `value.split(",")` đối với mọi header:
+`HttpHeaders` stores **header value strings**; it does not parse the specialized grammar of each header type. You should not automatically call `value.split(",")` on every header:
 
-- `Cache-Control` có cú pháp chỉ thị, có thể chứa danh sách; muốn phân tích đúng cần parser theo quy tắc của header đó.
-- `Set-Cookie` có thể xuất hiện nhiều lần và có thuộc tính ngày hết hạn `Expires` chứa dấu phẩy. Việc nối/tách bằng dấu phẩy tùy tiện dễ làm hỏng cookie.
-- Header tùy biến có thể coi dấu phẩy là dữ liệu thông thường; phải dựa trên **hợp đồng của chính header**.
-- Kết quả in `List.toString()` đôi khi khó phân biệt một phần tử `"a, b"` và hai phần tử `"a"`, `"b"`. Kiểm tra `size()` và giá trị từng phần tử trong test.
+- `Cache-Control` has directive syntax and may contain a list; parsing it accurately requires a parser following that header's rules.
+- `Set-Cookie` can appear multiple times and has an `Expires` date attribute containing a comma. Arbitrarily joining or splitting by commas easily corrupts cookies.
+- Custom headers may treat commas as ordinary data; rely on **the contract of the header itself**.
+- Printed `List.toString()` output can sometimes make it hard to distinguish one element `"a, b"` from two elements `"a"` and `"b"`. Check `size()` and each individual element in tests.
 
-### Tệp `RepeatedAndCommaDemo.java`
+### File `RepeatedAndCommaDemo.java`
 
 ```java
 import java.net.http.HttpHeaders;
@@ -247,17 +247,17 @@ cache values: 1
 cache text: max-age=60, private
 ```
 
-Đây là một fixture chỉ nhằm minh họa cách `HttpHeaders` lưu giá trị. Nó không thực hiện parse cookie hay áp dụng logic caching.
+This is solely a fixture to illustrate how `HttpHeaders` stores values. It does not parse cookies or apply caching logic.
 
-## 8. firstValueAsLong: giá trị số và lỗi cần xử lý
+## 8. firstValueAsLong: numeric values and errors to handle
 
-`firstValueAsLong(name)` trả `OptionalLong` theo kết quả chuyển **giá trị đầu tiên** của header tương ứng thành số nguyên 64 bit. Ba tình huống:
+`firstValueAsLong(name)` returns `OptionalLong` from converting the **first value** of the corresponding header into a 64-bit integer. Three situations:
 
-1. Header **không tồn tại** → `OptionalLong.empty()`.
-2. Header tồn tại và giá trị đầu tiên **parse được thành `long`** → `OptionalLong.of(number)`.
-3. Header tồn tại nhưng giá trị đầu tiên **không parse được thành `long`** → ném `NumberFormatException` (bao gồm giá trị vượt phạm vi).
+1. Header **does not exist** → `OptionalLong.empty()`.
+2. Header exists and the first value **can be parsed as `long`** → `OptionalLong.of(number)`.
+3. Header exists but the first value **cannot be parsed as `long`** → throws `NumberFormatException` (including out-of-range values).
 
-Ví dụ dùng với `Content-Length`:
+Example usage with `Content-Length`:
 
 ```java
 long declaredLength = headers
@@ -265,9 +265,9 @@ long declaredLength = headers
         .orElse(-1L);
 ```
 
-Đây là đoạn minh họa. Giá trị `-1` là quy ước của **ứng dụng** khi không có header, không phải một HTTP content length hợp lệ được Java tự cấp. Nếu không muốn đặt sentinel, giữ `OptionalLong` và xử lý sự thiếu vắng rõ ràng.
+This is an illustrative snippet. The value `-1` is an **application convention** when the header is absent, not a valid HTTP content length supplied by Java. If you do not want a sentinel, keep the `OptionalLong` and handle absence explicitly.
 
-### Tệp `NumericHeaderDemo.java`
+### File `NumericHeaderDemo.java`
 
 ```java
 import java.net.http.HttpHeaders;
@@ -308,30 +308,30 @@ missing: false
 invalid number: NumberFormatException
 ```
 
-Đối với một HTTP response thực, `Content-Length` **có thể không tồn tại**, vì không phải mọi phản hồi đều khai báo độ dài. Phương thức `firstValueAsLong` kiểm tra chuyển số, chứ không tự bảo đảm con số phù hợp với số byte body đã nhận, quy tắc protocol hoặc giới hạn tài nguyên của ứng dụng.
+For a real HTTP response, `Content-Length` **may not exist**, because not every response declares a length. `firstValueAsLong` checks numeric conversion, not whether the number matches the received body bytes, protocol rules, or the application's resource limits.
 
-## 9. map(): truy vấn toàn bộ nhưng không được sửa
+## 9. map(): querying everything without modifying it
 
-`headers.map()` trả `Map<String,List<String>>` **unmodifiable**; các danh sách giá trị cũng không sửa được. Đây là view read-only.
+`headers.map()` returns an **unmodifiable** `Map<String,List<String>>`; the value lists are also unmodifiable. It is a read-only view.
 
 ```java
 Map<String, List<String>> asMap = headers.map();
 List<String> values = asMap.get("x-trace");
 ```
 
-Đây là đoạn minh họa với biến `headers`. Tra cứu tên trên map cũng **case-insensitive**. Tuy nhiên, không bảo đảm thứ tự `entrySet()`; nếu cần log theo thứ tự, tự trích tên và sắp xếp.
+This is an illustrative snippet with a `headers` variable. Name lookups on the map are also **case-insensitive**. However, `entrySet()` iteration order is not guaranteed; if you need ordered logging, extract and sort the names yourself.
 
-Các thao tác sau **không hợp lệ theo hợp đồng** và gây `UnsupportedOperationException`:
+The following operations are **invalid per contract** and cause `UnsupportedOperationException`:
 
 ```java
-// Ví dụ sai cố ý, không chạy thành công:
+// Intentionally wrong examples, will not succeed at runtime:
 // headers.map().put("X-New", List.of("value"));
 // headers.allValues("X-Trace").add("gamma");
 ```
 
-Muốn thêm header vào một **request mới**, hãy dùng `HttpRequest.Builder.header(...)` hoặc `setHeader(...)` trước khi `build()`, không sửa `HttpHeaders` của response.
+To add headers to a **new request**, use `HttpRequest.Builder.header(...)` or `setHeader(...)` before `build()`; do not mutate the response's `HttpHeaders`.
 
-### Tệp `HeadersReadOnlyDemo.java`
+### File `HeadersReadOnlyDemo.java`
 
 ```java
 import java.net.http.HttpHeaders;
@@ -373,11 +373,11 @@ map: unmodifiable
 list: unmodifiable
 ```
 
-Bất biến của `HttpHeaders` không đồng nghĩa **dữ liệu header từ server là đáng tin**. Ứng dụng vẫn phải xác thực header theo nhu cầu và không sử dụng giá trị đầu vào chưa kiểm tra trong ngữ cảnh nhạy cảm.
+The immutability of `HttpHeaders` does not mean **header data from the server is trustworthy**. Applications must still validate headers as needed and avoid using unvalidated input values in sensitive contexts.
 
-## 10. HttpHeaders.of: tạo fixture, lọc và xử lý khoảng trắng
+## 10. HttpHeaders.of: creating fixtures, filtering, and whitespace handling
 
-Phương thức static có từ Java 11:
+Static method available since Java 11:
 
 ```java
 static HttpHeaders of(
@@ -385,17 +385,17 @@ static HttpHeaders of(
         BiPredicate<String, String> filter)
 ```
 
-`HttpHeaders.of` chủ yếu được dùng trong **test/framework**, không phải cách điển hình để lấy response headers. Nó xây tập read-only từ map và một predicate quyết định giữ/bỏ mỗi cặp tên–giá trị.
+`HttpHeaders.of` is mainly used in **tests and frameworks**, not as the typical way to obtain response headers. It builds a read-only collection from a map and a predicate deciding whether to keep or drop each name–value pair.
 
-Những điều cần nhớ theo Javadoc:
+Things to remember from the Javadoc:
 
-- Hai khóa nguồn chỉ khác chữ hoa/thường như `X-Tag` và `x-tag` gây `IllegalArgumentException` vì cùng tên header.
-- Khoảng trắng ở **đầu/cuối** mỗi chuỗi giá trị được loại bỏ trước khi xử lý.
-- Chỉ thêm header nếu sau lọc còn ít nhất một giá trị; **một chuỗi rỗng vẫn có thể là giá trị hiện diện**.
-- Map, filter, tên, danh sách hoặc phần tử giá trị `null` gây `NullPointerException`.
-- Factory này không có tác dụng sửa `response.headers()` đã nhận.
+- Two source keys differing only in case such as `X-Tag` and `x-tag` cause `IllegalArgumentException` because they refer to the same header name.
+- **Leading and trailing** whitespace on each value string is stripped before processing.
+- A header is only added if at least one value remains after filtering; **an empty string can still be a present value**.
+- A `null` map, filter, name, list, or value element causes `NullPointerException`.
+- This factory has no effect for modifying an already-received `response.headers()`.
 
-### Tệp `HeadersFilterDemo.java`
+### File `HeadersFilterDemo.java`
 
 ```java
 import java.net.http.HttpHeaders;
@@ -438,9 +438,9 @@ blank present: true
 blank length: 0
 ```
 
-`X-Drop` bị loại hoàn toàn. `X-Blank` vẫn **hiện diện** nhưng chứa một giá trị chuỗi rỗng sau khi loại bỏ khoảng trắng. Điều này xác nhận khác biệt giữa `firstValue(...).isPresent()` và kiểm tra `firstValue(...).orElse("").isEmpty()`.
+`X-Drop` is completely removed. `X-Blank` remains **present** but holds an empty string value after whitespace trimming. This confirms the difference between `firstValue(...).isPresent()` and checking `firstValue(...).orElse("").isEmpty()`.
 
-### Dữ liệu đầu vào có hai tên trùng nhau khác case
+### Input data with two duplicate names differing in case
 
 ```java
 Map<String, List<String>> bad = new LinkedHashMap<>();
@@ -448,16 +448,16 @@ bad.put("X-Trace", List.of("one"));
 bad.put("x-trace", List.of("two"));
 
 // HttpHeaders.of(bad, (name, value) -> true)
-// ném IllegalArgumentException.
+// throws IllegalArgumentException.
 ```
 
-Đoạn này minh họa trong ngữ cảnh có import `Map`, `List` và `LinkedHashMap`. Hãy biểu diễn nhiều giá trị bằng một khóa `"X-Trace"` với `List.of("one", "two")` thay vì tạo hai khóa không phân biệt case.
+This snippet is illustrative in a context that imports `Map`, `List`, and `LinkedHashMap`. Represent multiple values using a single key `"X-Trace"` with `List.of("one", "two")` rather than creating two case-variant keys.
 
-## 11. Đọc response thật với localhost, không cần Internet
+## 11. Reading a real response on localhost, without Internet
 
-Để minh họa đường thực `HttpResponse.headers()`, ví dụ này tạo HTTP server test trên `127.0.0.1` bằng module `jdk.httpserver` của JDK. Server trả hai lần `X-Tag`, một `X-Memo` chứa dấu phẩy và một số ở `X-Count`. Client nhận response rồi đọc headers.
+To demonstrate the real `HttpResponse.headers()` path, this example creates a test HTTP server on `127.0.0.1` using the JDK's `jdk.httpserver` module. The server returns `X-Tag` twice, an `X-Memo` containing a comma, and a number in `X-Count`. The client receives the response and reads the headers.
 
-### Tệp `HttpResponseHeadersDemo.java`
+### File `HttpResponseHeadersDemo.java`
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -535,7 +535,7 @@ javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 HttpResponseHead
 java --add-modules jdk.httpserver HttpResponseHeadersDemo
 ```
 
-Stdout khi server loopback hoạt động:
+Stdout when the loopback server runs:
 
 ```text
 status: 200
@@ -547,11 +547,11 @@ memo: red, blue
 count: 7
 ```
 
-Chương trình chỉ in các header do server test tự đặt, không phụ thuộc thứ tự của `Date` hoặc các header mặc định. Vì server lấy cổng động, không cần đặt cổng cố định. Nếu môi trường sandbox không cho mở socket loopback, ví dụ có thể thất bại do chính sách môi trường; các test `HttpHeaders.of` phía trên không dùng network.
+The program only prints the headers set by the test server, independent of the order of `Date` or default headers. Because the server allocates a dynamic port, no fixed port needs to be configured. If a sandboxed environment disallows opening loopback sockets, the example may fail due to environment policy; the `HttpHeaders.of` tests above do not use networking.
 
-## 12. Các mẫu truy vấn theo nghiệp vụ
+## 12. Query patterns for business logic
 
-### Chỉ cần Content-Type
+### Only Content-Type is needed
 
 ```java
 String contentType = response.headers()
@@ -559,17 +559,17 @@ String contentType = response.headers()
         .orElse("application/octet-stream");
 ```
 
-Đoạn minh họa: giá trị fallback do ứng dụng chọn. Khi quyết định cách đọc body, cần parse MIME type và các tham số (ví dụ charset) theo hợp đồng, đừng chỉ so sánh chính xác chuỗi `"application/json"` khi header có thể kèm tham số.
+Illustrative snippet: the fallback value is chosen by the application. When deciding how to read the body, parse the MIME type and parameters (such as charset) per the contract rather than comparing strictly against `"application/json"` when the header may include parameters.
 
-### Cần toàn bộ Set-Cookie
+### All Set-Cookie headers are needed
 
 ```java
 List<String> cookies = response.headers().allValues("Set-Cookie");
 ```
 
-Đoạn minh họa: giữ từng giá trị riêng; dùng `CookieManager/CookieHandler` hoặc parser chuyên biệt nếu phải xử lý cookie. Không gộp các giá trị thành một chuỗi nối bằng dấu phẩy.
+Illustrative snippet: keep each value separate; use `CookieManager`/`CookieHandler` or a dedicated parser if cookies must be processed. Do not merge values into a single comma-joined string.
 
-### Cần độ dài khai báo nếu có
+### Declared length if present
 
 ```java
 long declaredBytes = response.headers()
@@ -577,9 +577,9 @@ long declaredBytes = response.headers()
         .orElse(-1L);
 ```
 
-Đoạn minh họa: `-1` là sentinel do ứng dụng đặt, không phải giá trị Content-Length hợp lệ; header có thể thiếu và dữ liệu có thể sai định dạng. Nên kiểm tra kích thước thực nhận nếu có yêu cầu hạn chế tài nguyên hay bảo toàn dữ liệu.
+Illustrative snippet: `-1` is an application-defined sentinel, not a valid `Content-Length` value; the header may be missing and the data may be malformed. Check actual received size if resource limits or data integrity are required.
 
-### Tìm một giá trị đúng nguyên chuỗi
+### Finding an exact matching string value
 
 ```java
 boolean enabled = response.headers()
@@ -588,22 +588,22 @@ boolean enabled = response.headers()
         .anyMatch("beta"::equals);
 ```
 
-Đoạn minh họa: trả `true` khi một **phần tử trong danh sách** đúng bằng `"beta"`. Nếu server gửi duy nhất một giá trị `"alpha, beta"`, biểu thức sẽ trả `false`; khi cần parse một header dạng list, phải làm theo cú pháp riêng của header đó.
+Illustrative snippet: returns `true` when an **element in the list** equals `"beta"`. If the server sends a single value `"alpha, beta"`, the expression returns `false`; when you need to parse a list-formatted header, do so according to that header's specific syntax.
 
-## 13. An toàn dữ liệu và các giới hạn cần hiểu
+## 13. Data safety and limits to understand
 
-- `HttpHeaders` immutable nhưng **giá trị server gửi chưa chắc đáng tin**. Nếu dùng header để tính kích thước tải, điều hướng, quyền truy cập hay cache, cần validate theo chuẩn và yêu cầu nghiệp vụ.
-- Không log toàn bộ response headers một cách vô điều kiện. `Set-Cookie`, token hoặc header tùy chỉnh có thể chứa dữ liệu nhạy cảm; ẩn hoặc loại trước khi ghi log.
-- `firstValueAsLong` parse được số không đồng nghĩa số đó hợp lệ về mặt protocol hay đủ an toàn về giới hạn kích thước.
-- Không giả định toàn bộ headers từ mạng sẽ có trong map đúng một thứ tự cố định. Dùng truy vấn theo tên; nếu phải duyệt, hãy sắp xếp tên trước khi xuất log hoặc kiểm thử.
-- Không đồng nhất `java.net.http.HttpHeaders` (HTTP Client) với `com.sun.net.httpserver.Headers` (fixture server) hay các lớp headers của thư viện web khác; mỗi API có hợp đồng riêng.
-- Nếu chuyển headers giữa thư viện, kiểm tra cách thư viện kia biểu diễn tên không phân biệt case và giá trị lặp, đừng làm mất cấu trúc chỉ vì chuyển thành `Map<String,String>`.
+- `HttpHeaders` is immutable, but **values sent by the server are not guaranteed to be trustworthy**. If using headers to compute download sizes, routing, access control, or caching, validate them according to standards and business requirements.
+- Do not log all response headers unconditionally. `Set-Cookie`, tokens, or custom headers can contain sensitive data; mask or strip them before logging.
+- `firstValueAsLong` successfully parsing a number does not mean the number is protocol-valid or safe within size limits.
+- Do not assume all headers from the network will appear in the map in a fixed order. Query by name; if iterating is necessary, sort names before outputting logs or test assertions.
+- Do not conflate `java.net.http.HttpHeaders` (HTTP Client) with `com.sun.net.httpserver.Headers` (server fixture) or header classes from other web libraries; each API has its own contract.
+- When transferring headers between libraries, check how the other library represents case-insensitive names and repeated values so you do not lose structure by flattening into `Map<String,String>`.
 
-## 14. Bộ regression test chạy độc lập
+## 14. Standalone regression test suite
 
-Các test sau xác nhận tên không phân biệt hoa/thường, một/nhiều giá trị, header thiếu, chuỗi rỗng, số hợp lệ/sai, dấu phẩy, tính bất biến, filter và tên trùng. Sử dụng `AssertionError` thay vì câu lệnh `assert` vì `assert` của Java có thể bị tắt khi JVM không bật `-ea`.
+The following tests verify case-insensitive names, single/multiple values, missing headers, empty strings, valid/invalid numbers, commas, immutability, filtering, and duplicate names. It uses `AssertionError` instead of Java's `assert` statement because `assert` can be disabled when the JVM runs without `-ea`.
 
-### Tệp `HttpHeadersRegression.java`
+### File `HttpHeadersRegression.java`
 
 ```java
 import java.net.http.HttpHeaders;
@@ -721,43 +721,43 @@ java HttpHeadersRegression
 PASS: 20 checks
 ```
 
-**Đếm test:** 6 cho tra cứu giá trị và case, 2 cho header thiếu, 3 cho giá trị số, 2 cho dấu phẩy, 2 cho giá trị rỗng, 2 cho map/list bất biến, 2 cho filter và 1 cho tên trùng khác case: **20**. Nếu trường hợp nào sai, chương trình ném `AssertionError` với tên điều kiện.
+**Test count:** 6 for value and case lookup, 2 for missing headers, 3 for numeric values, 2 for commas, 2 for empty values, 2 for map/list immutability, 2 for filtering, and 1 for duplicate keys differing by case: **20**. If any case fails, the program throws `AssertionError` with the condition name.
 
-Khi cần kiểm tra HTTP response của backend thật, bổ sung integration test với server do dự án kiểm soát và trường hợp server/proxy thêm hoặc lặp header. Test dùng `HttpHeaders.of` kiểm tra **hợp đồng API**, còn test qua mạng kiểm tra **cách dữ liệu được nhận**.
+When testing HTTP responses from a real backend, add integration tests against a project-controlled server and cases where the server/proxy adds or repeats headers. Tests using `HttpHeaders.of` verify the **API contract**, while tests over the network verify **how data is received**.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Right approach |
 | --- | --- | --- |
-| Dùng `firstValue` dù cần nhiều giá trị | Bỏ mất phần tử sau phần tử đầu | Dùng `allValues` |
-| Nghĩ header thiếu làm `allValues` trả null | API trả danh sách rỗng | Dùng `isEmpty()` |
-| Gọi `firstValue(...).get()` khi thiếu | Optional có thể rỗng | Dùng `orElse`/kiểm tra tồn tại |
-| Nhầm `"a, b"` với hai lần xuất hiện header | HttpHeaders không tự split | Xem `size()` và parse theo grammar |
-| Tách `Set-Cookie` bằng dấu phẩy tùy tiện | Có thể phá cookie | Cookie parser thích hợp |
-| Sửa `headers.map()` | Map unmodifiable | Xử lý trên cấu trúc dữ liệu mới |
-| Dựa vào thứ tự duyệt tên từ `map()` | API không bảo đảm thứ tự | Sắp xếp tên |
-| Không xử lý `NumberFormatException` | Header số có thể sai | Xử lý lỗi dữ liệu |
-| Tạo hai khóa khác case ở `HttpHeaders.of` | Cùng một tên header | Một khóa, danh sách nhiều giá trị |
-| Coi headers immutable là trusted | Chuỗi giá trị vẫn là dữ liệu bên ngoài | Validate trước khi sử dụng |
+| Using `firstValue` when multiple values are needed | Drops elements after the first | Use `allValues` |
+| Thinking a missing header makes `allValues` return `null` | API returns an empty list | Use `isEmpty()` |
+| Calling `firstValue(...).get()` when absent | `Optional` can be empty | Use `orElse` or check presence |
+| Confusing `"a, b"` with two header occurrences | `HttpHeaders` does not auto-split | Check `size()` and parse per grammar |
+| Splitting `Set-Cookie` on commas arbitrarily | Can break cookies | Use an appropriate cookie parser |
+| Modifying `headers.map()` | Map is unmodifiable | Work on a new data structure |
+| Relying on iteration order of names from `map()` | API does not guarantee order | Sort names |
+| Not handling `NumberFormatException` | Numeric headers may be malformed | Handle data errors |
+| Creating two differently cased keys in `HttpHeaders.of` | Same header name | One key, multi-value list |
+| Treating immutable headers as trusted | Value strings are still external data | Validate before using |
 
-## 16. Câu hỏi tự luyện
+## 16. Self-practice questions
 
-**A.** Response có `X-Id: a` và `X-Id: b`. `firstValue("x-id")` và `allValues("X-ID")` trả gì?
+**A.** A response has `X-Id: a` and `X-Id: b`. What do `firstValue("x-id")` and `allValues("X-ID")` return?
 
-**B.** Response chỉ có một lần xuất hiện `X-Id: a, b`. `allValues("X-Id").size()` bằng mấy?
+**B.** A response has only one occurrence `X-Id: a, b`. What is `allValues("X-Id").size()`?
 
-**C.** Nếu không có header `X-Count` thì `firstValueAsLong("X-Count")` trả gì? Nếu giá trị là `"bad"` thì sao?
+**C.** If the `X-Count` header is absent, what does `firstValueAsLong("X-Count")` return? What if the value is `"bad"`?
 
-**D.** Vì sao `HttpHeaders.of` từ chối map có `"X-Id"` và `"x-id"` làm hai khóa?
+**D.** Why does `HttpHeaders.of` reject a map containing `"X-Id"` and `"x-id"` as two keys?
 
-**E.** Có thể thay đổi một response header bằng `response.headers().map().put(...)` không?
+**E.** Can a response header be modified using `response.headers().map().put(...)`?
 
-**Đáp án:** A. `Optional.of("a")` và danh sách `["a","b"]`. B. **1**, vì dấu phẩy không tạo phần tử thứ hai. C. `OptionalLong.empty()` khi thiếu; `NumberFormatException` khi không parse được. D. Vì tên header không phân biệt case; dùng một khóa chứa nhiều giá trị. E. Không; map không sửa được và ném `UnsupportedOperationException`.
+**Answers:** A. `Optional.of("a")` and the list `["a","b"]`. B. **1**, because a comma does not create a second element. C. `OptionalLong.empty()` when absent; `NumberFormatException` when unparseable. D. Because header names are case-insensitive; use one key holding multiple values. E. No; the map is unmodifiable and throws `UnsupportedOperationException`.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Java SE 11 — HttpHeaders: firstValue, allValues, firstValueAsLong, map, of](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html).
-- [Java SE 26 — HttpHeaders vẫn được hỗ trợ trong Java hiện đại](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpHeaders.html).
+- [Java SE 26 — HttpHeaders remains supported in modern Java](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpHeaders.html).
 - [Java SE 11 — HttpResponse.headers()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html).
 - [Java SE 11 — HttpRequest.headers()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
-- [Java SE 11 — HttpClient.send() và BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Java SE 11 — HttpClient.send() and BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).

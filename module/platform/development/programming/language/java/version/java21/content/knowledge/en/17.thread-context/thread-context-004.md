@@ -1,14 +1,14 @@
-# Dọn dữ liệu bằng `remove()` trong `finally` khi có nhu cầu
+# Cleaning Up Data with `remove()` in `finally` When Needed
 
-## Mục tiêu
+## Goal
 
-`ThreadLocal` lưu một giá trị riêng cho từng thread. Cơ chế này hữu ích khi nhiều tầng xử lý cần đọc cùng một ngữ cảnh như request ID, người dùng hiện tại hoặc locale mà không phải truyền tham số qua mọi method. Tuy nhiên, một thread có thể được tái sử dụng để chạy nhiều task khác nhau. Nếu task đặt dữ liệu vào `ThreadLocal` rồi kết thúc mà không dọn, task tiếp theo trên cùng worker thread có thể đọc nhầm dữ liệu cũ.
+`ThreadLocal` stores a separate value for each thread. This mechanism is useful when multiple processing layers need to read the same context—such as a request ID, current user, or locale—without passing parameters through every method. However, a thread may be reused to run many different tasks. If a task places data into a `ThreadLocal` and finishes without cleaning it up, the next task on the same worker thread may mistakenly read the stale data.
 
-Java cung cấp `ThreadLocal.remove()` để xóa giá trị gắn với `ThreadLocal` trên **thread hiện tại**. Khi dữ liệu chỉ có ý nghĩa trong một request hoặc task, hãy đặt giá trị và dọn trong `finally` để việc dọn diễn ra cả khi xử lý thành công lẫn khi có exception. Bài học này giải thích khi nào cần `remove()`, cách xử lý thread pool, context lồng nhau, virtual threads và các lỗi thường gặp.
+Java provides `ThreadLocal.remove()` to delete the value associated with the `ThreadLocal` on the **current thread**. When data is only meaningful within a single request or task, set the value and clean it up inside `finally` so cleanup runs both on successful completion and when an exception occurs. This lesson explains when `remove()` is needed, how to handle thread pools, nested contexts, virtual threads, and common pitfalls.
 
-## 1. `ThreadLocal` gắn dữ liệu với thread
+## 1. `ThreadLocal` Binds Data to a Thread
 
-Mỗi thread có giá trị riêng cho một đối tượng `ThreadLocal`. Hai thread gọi `get()` trên cùng một `ThreadLocal` không nhất thiết nhận cùng một giá trị:
+Each thread has its own value for a `ThreadLocal` object. Two threads calling `get()` on the same `ThreadLocal` do not necessarily receive the same value:
 
 ```java
 class ThreadLocalBasicExample {
@@ -30,13 +30,13 @@ class ThreadLocalBasicExample {
 }
 ```
 
-`CURRENT_USER` là một đối tượng `ThreadLocal` dùng chung, nhưng giá trị được lưu riêng theo từng thread. Việc thread thứ nhất đặt `alice` không làm thread thứ hai nhìn thấy giá trị đó.
+`CURRENT_USER` is a shared `ThreadLocal` object, yet values are stored separately per thread. Having the first thread set `alice` does not make that value visible to the second thread.
 
-`ThreadLocal` không tự động truyền context từ thread gọi sang thread khác. Nếu một request đặt giá trị trên thread xử lý request rồi submit task sang executor, task chạy trên worker thread khác sẽ không tự nhận giá trị đó. Cần truyền dữ liệu tường minh hoặc thiết lập context bên trong task thực thi.
+`ThreadLocal` does not automatically propagate context from the calling thread to another thread. If a request sets a value on the request-handling thread and then submits a task to an executor, the task running on a different worker thread will not automatically inherit that value. You must pass the data explicitly or set up the context inside the executing task.
 
-## 2. Vì sao cần dọn trong thread pool?
+## 2. Why Clean Up in a Thread Pool?
 
-Thread pool tái sử dụng worker thread cho nhiều task. Nếu task A đặt một giá trị vào `ThreadLocal` nhưng không xóa, task B chạy sau đó trên cùng worker có thể đọc giá trị của task A.
+A thread pool reuses worker threads across many tasks. If task A puts a value into a `ThreadLocal` without removing it, task B running later on the same worker can read task A's value.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -51,26 +51,26 @@ class ThreadLocalLeakExample {
             Future<?> first = executor.submit(() -> {
                 CURRENT_USER.set("alice");
                 System.out.println("Task A: " + CURRENT_USER.get());
-                // Thiếu remove(): worker giữ lại alice sau khi task kết thúc.
+                // Missing remove(): the worker retains alice after the task finishes.
             });
 
             first.get();
 
             Future<?> second = executor.submit(() ->
                     System.out.println("Task B: " + CURRENT_USER.get()));
-            second.get(); // Có thể in alice vì cùng worker thread.
+            second.get(); // May print alice because it is the same worker thread.
         }
     }
 }
 ```
 
-Ví dụ cố ý thể hiện lỗi: executor chỉ có một worker nên hai task được chạy lần lượt trên cùng thread. Task B có thể đọc `alice`, dù người dùng của task B không phải Alice.
+This example intentionally demonstrates the bug: the executor has only one worker, so both tasks run sequentially on the same thread. Task B can read `alice`, even though task B's user is not Alice.
 
-Rủi ro không chỉ là dữ liệu hiển thị sai. Nếu `ThreadLocal` giữ request context, security principal, tenant ID hoặc thông tin giao dịch, dữ liệu cũ có thể ảnh hưởng đến logic xử lý task sau. Nếu value giữ một object lớn, nó còn có thể kéo dài thời gian giữ bộ nhớ.
+The risk goes beyond displaying wrong data. If `ThreadLocal` holds request context, security principal, tenant ID, or transaction information, stale data can affect the logic of subsequent tasks. If the value holds a large object, it can also prolong memory retention.
 
-## 3. Dùng `remove()` trong `finally`
+## 3. Using `remove()` in `finally`
 
-Khi giá trị chỉ có ý nghĩa trong một task, hãy đặt nó trước phần xử lý và xóa trong `finally`:
+When a value is meaningful only within a single task, set it before processing and delete it inside `finally`:
 
 ```java
 class ThreadLocalCleanupExample {
@@ -86,19 +86,19 @@ class ThreadLocalCleanupExample {
     }
 
     private static void processRequest() {
-        System.out.println("Đang xử lý cho " + CURRENT_USER.get());
-        // Các tầng xử lý trong cùng thread có thể đọc CURRENT_USER.
+        System.out.println("Processing for " + CURRENT_USER.get());
+        // Processing layers on the same thread can read CURRENT_USER.
     }
 }
 ```
 
-`finally` chạy khi khối `try` kết thúc bình thường hoặc do exception được ném ra. Nhờ đó, giá trị được dọn ngay cả khi `processRequest()` thất bại.
+The `finally` block runs whether the `try` block completes normally or throws an exception. As a result, the value is cleaned up even when `processRequest()` fails.
 
-Đặt `remove()` sau `try/catch` mà không có `finally` dễ bỏ sót các đường thoát bất thường. Cũng không nên chỉ dọn ở cuối nhánh thành công, vì exception có thể khiến worker giữ context cũ.
+Placing `remove()` after a `try/catch` without `finally` easily misses abnormal exit paths. Nor should cleanup happen only at the end of the success branch, because an exception can leave the worker holding the old context.
 
-### Dọn cả khi task chạy qua executor
+### Clean Up When Tasks Run via an Executor
 
-Nếu task chạy trên worker thread, phải đặt và xóa `ThreadLocal` ngay bên trong task đó:
+If a task runs on a worker thread, you must set and remove the `ThreadLocal` directly inside that task:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -128,11 +128,11 @@ class ExecutorThreadLocalCleanup {
 }
 ```
 
-Gọi `REQUEST_ID.remove()` ở thread gửi task chỉ xóa giá trị của thread gửi; nó không xóa giá trị trên worker thread. Việc dọn phải diễn ra trên chính thread đã đặt giá trị.
+Calling `REQUEST_ID.remove()` on the submitting thread only removes the submitting thread's value; it does not clear the value on the worker thread. Cleanup must happen on the exact thread that set the value.
 
-## 4. Phân biệt `remove()` với `set(null)`
+## 4. Distinguishing `remove()` from `set(null)`
 
-`set(null)` đặt giá trị hiện tại thành `null`; `remove()` xóa entry của thread hiện tại khỏi map nội bộ của `ThreadLocal`. Hai thao tác này có thể cho kết quả khác nhau khi `ThreadLocal` được tạo bằng `withInitial()`.
+`set(null)` sets the current value to `null`; `remove()` deletes the current thread's entry from the `ThreadLocal`'s internal map. These two operations can behave differently when the `ThreadLocal` is created with `withInitial()`.
 
 ```java
 class RemoveVersusSetNullExample {
@@ -151,15 +151,15 @@ class RemoveVersusSetNullExample {
 }
 ```
 
-Sau `set(null)`, lần `get()` tiếp theo trả về `null`; giá trị khởi tạo không được gọi lại vì entry vẫn tồn tại. Sau `remove()`, lần `get()` kế tiếp xem như chưa có giá trị và gọi lại `initialValue()` do `withInitial()` cung cấp.
+After `set(null)`, the next `get()` returns `null`; the initial value supplier is not invoked again because the entry still exists. After `remove()`, the next `get()` sees no entry and re-invokes `initialValue()` provided by `withInitial()`.
 
-Vì vậy, nếu mục tiêu là dọn giá trị task-scoped và để thread trở về trạng thái chưa có binding, hãy dùng `remove()`. `set(null)` chỉ phù hợp khi `null` thực sự là một giá trị mà hợp đồng dữ liệu cần lưu.
+Therefore, if the goal is to clear a task-scoped value and return the thread to an unbound state, use `remove()`. `set(null)` is only appropriate when `null` is genuinely a value required by the data contract.
 
-## 5. Khôi phục context trước đó khi có phạm vi lồng nhau
+## 5. Restoring Previous Context in Nested Scopes
 
-Không phải mọi lần thiết lập `ThreadLocal` đều nên kết thúc bằng `remove()`. Nếu một thao tác lồng nhau tạm thời thay context bên ngoài, việc xóa vô điều kiện sẽ làm mất context của phạm vi gọi.
+Not every `ThreadLocal` assignment should end with `remove()`. If a nested operation temporarily overrides an outer context, unconditional removal will wipe out the caller's context.
 
-Ví dụ, request ngoài có trace ID `outer`, sau đó gọi một thao tác lồng nhau dùng trace ID `inner`. Khi thao tác trong kết thúc, cần khôi phục `outer`:
+For example, an outer request has trace ID `outer` and invokes a nested operation using trace ID `inner`. When the inner operation finishes, `outer` must be restored:
 
 ```java
 import java.util.Objects;
@@ -198,22 +198,22 @@ class NestedThreadLocalContext {
                 return null;
             });
 
-            System.out.println(currentTraceId()); // outer được khôi phục
+            System.out.println(currentTraceId()); // outer is restored
             return null;
         });
 
-        System.out.println(currentTraceId()); // null, không còn context
+        System.out.println(currentTraceId()); // null, no remaining context
     }
 }
 ```
 
-Ví dụ quy ước không dùng `null` làm một context hợp lệ: `null` có nghĩa là trước khi vào phạm vi hiện tại không có trace ID. Vì thế, `finally` gọi `remove()` khi không có context cũ, còn nếu có thì khôi phục giá trị trước đó.
+This example follows the convention of not treating `null` as a valid context: `null` means there was no trace ID before entering the current scope. Thus, `finally` calls `remove()` when there was no prior context, and restores the previous value otherwise.
 
-Nếu code luôn gọi `remove()` khi thoát khỏi phạm vi lồng nhau, context của caller sẽ bị mất. Với API hỗ trợ phạm vi lồng nhau, hãy thiết kế rõ quy tắc restore trước đó thay vì chỉ xóa.
+If code always calls `remove()` upon exiting a nested scope, the caller's context is lost. For APIs supporting nested scopes, explicitly design a rule to restore the previous value rather than just deleting it.
 
-## 6. Kiểm thử không rò rỉ giá trị giữa các task
+## 6. Testing That Values Do Not Leak Between Tasks
 
-Có thể dùng một executor chỉ có một worker để chứng minh hai task dùng lại cùng thread và kiểm tra task thứ hai không đọc được dữ liệu của task thứ nhất:
+You can use a single-worker executor to prove that two tasks reuse the same thread and verify that the second task cannot read the first task's data:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -248,62 +248,62 @@ class ThreadLocalCleanupTest {
 }
 ```
 
-Test này kiểm tra kết quả quan sát được từ task thứ hai, không chỉ kiểm tra rằng `remove()` đã được gọi. Vì executor dùng một worker, task thứ hai được thực thi trên cùng thread sau task thứ nhất; nếu bỏ `remove()`, assertion `assertNull` sẽ thất bại.
+This test verifies the observable outcome from the second task, not merely that `remove()` was invoked. Because the executor uses a single worker, the second task runs on the same thread after the first; if `remove()` is omitted, the `assertNull` assertion fails.
 
-Nên bổ sung test cho đường exception: đặt giá trị, ném exception trong phần xử lý, rồi submit task kế tiếp để xác nhận giá trị vẫn đã được dọn. Cách đó kiểm tra rằng cleanup thực sự nằm trong `finally`.
+You should also add a test for the exception path: set a value, throw an exception during processing, and submit a subsequent task to confirm the value was still cleaned up. This verifies that cleanup actually resides in `finally`.
 
-## 7. `ThreadLocal` và virtual threads
+## 7. `ThreadLocal` and Virtual Threads
 
-Virtual thread cũng hỗ trợ `ThreadLocal`. Tuy nhiên, cần phân biệt vòng đời của chúng với worker thread trong pool:
+Virtual threads also support `ThreadLocal`. However, distinguish their lifecycle from that of pool worker threads:
 
-- Platform thread trong pool thường được tái sử dụng cho nhiều task. Giá trị task-scoped phải được dọn trước khi worker nhận task tiếp theo.
-- Virtual thread thường được tạo riêng cho một task và kết thúc khi task hoàn tất, nên không có việc tái sử dụng cùng virtual thread cho task tiếp theo theo mô hình này.
-- Trong một virtual thread còn sống lâu, `ThreadLocal` vẫn giữ giá trị cho đến khi được thay thế, xóa hoặc thread kết thúc. `remove()` hữu ích nếu context không còn cần thiết trước khi thread kết thúc.
-- Tạo rất nhiều virtual thread với nhiều `ThreadLocal` chứa object lớn có thể làm tăng đáng kể bộ nhớ sử dụng.
+- Platform threads in a pool are typically reused for many tasks. Task-scoped values must be cleaned up before the worker picks up the next task.
+- A virtual thread is usually created for a single task and terminates when the task finishes, so the same virtual thread is not reused for subsequent tasks under this model.
+- Within a long-lived virtual thread, `ThreadLocal` retains its value until replaced, removed, or the thread ends. `remove()` is useful if the context is no longer needed before the thread terminates.
+- Creating a huge number of virtual threads with many `ThreadLocal`s holding large objects can significantly increase memory usage.
 
-Không nên dùng `ThreadLocal` để giả định dữ liệu sẽ tự truyền sang mọi virtual thread hoặc task con. Khi tạo task mới, hãy xác định rõ context cần được truyền qua tham số, cơ chế context propagation của framework hoặc một API phù hợp với phạm vi chia sẻ.
+Do not rely on `ThreadLocal` assuming data will automatically propagate to all virtual threads or child tasks. When spawning new tasks, specify clearly whether context should be passed via parameters, a framework context-propagation mechanism, or an API suited to the shared scope.
 
-## 8. Khi nào nên dùng cơ chế context khác?
+## 8. When Should You Use Another Context Mechanism?
 
-`ThreadLocal` phù hợp khi dữ liệu thực sự gắn với thread hiện tại và có quy tắc cleanup rõ ràng. Nếu mục tiêu chỉ là truyền dữ liệu bất biến trong một phạm vi gọi có giới hạn, `ScopedValue` là một lựa chọn hiện đại hơn ở các JDK đã hỗ trợ API ổn định.
+`ThreadLocal` is suitable when data is genuinely bound to the current thread and has clear cleanup rules. If the goal is simply to pass immutable data within a bounded call scope, `ScopedValue` is a more modern option on JDKs where the API is stable.
 
-Lưu ý theo phiên bản: trong Java 21, `ScopedValue` là preview API, cần bật preview khi biên dịch và chạy. API này được hoàn thiện ở Java 25. Vì vậy, với code phải chạy đúng trên Java 21, không được dùng `ScopedValue` như API Java 21 ổn định; khi nâng JDK lên phiên bản đã final, có thể đánh giá lại việc thay context chỉ đọc bằng scoped values.
+Version note: in Java 21, `ScopedValue` is a preview API, requiring preview features to be enabled at compile and runtime. This API was finalized in Java 25. Therefore, for code that must run properly on Java 21, do not use `ScopedValue` as a stable Java 21 API; when upgrading to a JDK version where it is final, you can revisit replacing read-only context with scoped values.
 
-Việc chọn cơ chế nên dựa trên đặc tính dữ liệu:
+Choosing a mechanism should be based on the characteristics of the data:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Giá trị mutable gắn với thread hiện tại, cần cập nhật trong quá trình xử lý | `ThreadLocal`, kèm cleanup hoặc restore rõ ràng |
-| Context chỉ đọc, có phạm vi lồng nhau và cần chia sẻ có kiểm soát | `ScopedValue` trên JDK có API final; Java 21 chỉ có bản preview |
-| Truyền dữ liệu qua executor hoặc ranh giới bất đồng bộ | Truyền context tường minh hoặc dùng cơ chế propagation được framework hỗ trợ |
-| Giữ dữ liệu nghiệp vụ lâu dài | Đối tượng hoặc kho lưu trữ có vòng đời rõ ràng, không dùng `ThreadLocal` làm nơi lưu trữ lâu dài |
+| Mutable value bound to the current thread, updated during processing | `ThreadLocal`, with explicit cleanup or restoration |
+| Read-only context with nested scopes needing controlled sharing | `ScopedValue` on a JDK with the final API; Java 21 only has preview |
+| Passing data across executors or asynchronous boundaries | Explicit context passing or framework-supported propagation |
+| Holding long-lived business data | Objects or stores with explicit lifecycles; do not use `ThreadLocal` for long-term storage |
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không gọi `remove()` trên worker thread dùng lại | Task sau có thể đọc context của task trước | Đặt `remove()` trong `finally` của task sở hữu giá trị |
-| Gọi `remove()` trên thread gửi task | Không xóa được giá trị ở worker thread | Cleanup trên đúng thread đã gọi `set()` |
-| Chỉ cleanup khi xử lý thành công | Exception để lại giá trị cũ | Dùng `try/finally` |
-| Dùng `set(null)` với mục đích xóa entry | Entry vẫn tồn tại và `withInitial()` không chạy lại | Dùng `remove()` khi cần xóa binding |
-| Xóa vô điều kiện trong phạm vi lồng nhau | Làm mất context của caller | Lưu và khôi phục giá trị trước đó |
-| Nghĩ `ThreadLocal` tự truyền qua executor | Worker có thể không nhận context của request | Truyền tường minh hoặc thiết lập context trong task |
-| Giữ object lớn trong `ThreadLocal` lâu hơn cần thiết | Tăng thời gian giữ bộ nhớ | Dọn ngay khi kết thúc phạm vi sử dụng |
+| Not calling `remove()` on reused worker threads | Later tasks can read the previous task's context | Put `remove()` in `finally` of the task owning the value |
+| Calling `remove()` on the task-submitting thread | Fails to remove the value on the worker thread | Clean up on the same thread that called `set()` |
+| Cleaning up only on success | Exceptions leave stale values behind | Use `try/finally` |
+| Using `set(null)` intending to delete the entry | The entry remains and `withInitial()` does not re-run | Use `remove()` when you need to clear the binding |
+| Unconditionally removing in nested scopes | Loses the caller's context | Save and restore the previous value |
+| Assuming `ThreadLocal` propagates across executors | Workers may not receive the request context | Pass explicitly or set context inside the task |
+| Keeping large objects in `ThreadLocal` longer than needed | Prolongs memory retention | Clean up immediately when the usage scope ends |
 
-## 10. Checklist cleanup `ThreadLocal`
+## 10. `ThreadLocal` Cleanup Checklist
 
-Khi review một `ThreadLocal`, hãy kiểm tra:
+When reviewing a `ThreadLocal`, check:
 
-1. Giá trị là thread-scoped hay chỉ có ý nghĩa trong một task/request?
-2. Thread có được tái sử dụng bởi executor hoặc server worker không?
-3. Mọi đường thoát khỏi phần xử lý có chạy cleanup không?
-4. `remove()` được gọi trên đúng thread đã đặt giá trị chưa?
-5. Có phạm vi lồng nhau cần khôi phục giá trị trước đó không?
-6. Có nhầm `set(null)` với việc xóa entry không?
-7. Context có đi qua executor hoặc callback bất đồng bộ không, và cơ chế truyền context đã rõ chưa?
-8. Với virtual threads, có đang giữ object lớn trong `ThreadLocal` lâu hơn cần thiết không?
-9. Dữ liệu chỉ đọc có phù hợp hơn với `ScopedValue` trên JDK đã hỗ trợ API final không?
+1. Is the value thread-scoped or only meaningful within a single task/request?
+2. Is the thread reused by an executor or server worker?
+3. Do all exit paths from processing execute cleanup?
+4. Is `remove()` called on the same thread that set the value?
+5. Are there nested scopes requiring restoration of the previous value?
+6. Is `set(null)` being confused with deleting the entry?
+7. Does the context cross executor or asynchronous callback boundaries, and is the propagation mechanism clear?
+8. With virtual threads, are large objects kept in `ThreadLocal` longer than necessary?
+9. Would read-only data be better served by `ScopedValue` on a JDK that supports the final API?
 
-## Kết luận
+## Conclusion
 
-`ThreadLocal.remove()` cần được dùng khi giá trị chỉ có ý nghĩa trong một phạm vi task hoặc request và thread có thể tiếp tục được sử dụng cho công việc khác. Đặt cleanup trong `finally` để xử lý cả đường thành công lẫn exception, và luôn gọi trên chính thread đã lưu giá trị. Với context lồng nhau, khôi phục giá trị trước đó thay vì xóa vô điều kiện. Virtual threads cũng hỗ trợ `ThreadLocal`, nhưng không tự truyền context qua ranh giới task và vẫn có thể giữ dữ liệu trong suốt vòng đời thread. Khi cần context chỉ đọc với phạm vi rõ ràng, hãy cân nhắc `ScopedValue` trên JDK có API final; riêng Java 21, API này vẫn ở trạng thái preview.
+`ThreadLocal.remove()` should be used whenever a value is meaningful only within a task or request scope and the thread may go on to execute other work. Put cleanup in `finally` to cover both normal and exception paths, and always invoke it on the same thread that stored the value. For nested contexts, restore the previous value instead of clearing unconditionally. Virtual threads also support `ThreadLocal`, but they do not automatically propagate context across task boundaries and can still retain data for the lifetime of the thread. When read-only context with clear scoping is needed, consider `ScopedValue` on a JDK with the final API; in Java 21 specifically, that API remains in preview.

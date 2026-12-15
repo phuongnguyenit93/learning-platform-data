@@ -1,21 +1,21 @@
-# Kiểm thử exhaustive switch, guard và các nhánh nghiệp vụ
+# Testing Exhaustive Switches, Guards, and Business Branches
 
-Java 21 hoàn thiện Pattern Matching for `switch`, cho phép dùng type pattern, record pattern, sealed hierarchy và guard `when` trong `switch` expression hoặc enhanced `switch` statement. Khi kiểm thử, cần xác nhận từng kiểu con và từng nhánh nghiệp vụ được xử lý đúng, đồng thời kiểm tra các giá trị biên như `null`, guard đúng/sai và component null trong nested record pattern.
+Java 21 finalizes Pattern Matching for `switch`, allowing type patterns, record patterns, sealed hierarchies, and `when` guards inside `switch` expressions or enhanced `switch` statements. When testing, you need to verify that every subtype and business branch is handled properly, while also testing boundary values such as `null`, true/false guards, and null components inside nested record patterns.
 
-Một điểm quan trọng: tính *exhaustive* của switch được compiler kiểm tra ở thời điểm biên dịch. Unit test không thể chạy một switch thiếu nhánh vì source đó không biên dịch được. Unit test xác nhận hành vi của các nhánh hợp lệ; build/compile trong CI xác nhận switch vẫn exhaustive khi domain model thay đổi.
+An important point: switch *exhaustiveness* is checked by the compiler at compile time. Unit tests cannot execute a switch with a missing branch because that source code fails to compile. Unit tests verify the behavior of valid branches; compiling/building in CI verifies that switches remain exhaustive as the domain model evolves.
 
-Các ví dụ dùng cú pháp Pattern Matching for `switch` chính thức của Java 21, không cần bật preview feature. Phần test minh họa dùng JUnit Jupiter.
+The examples use standard Pattern Matching for `switch` syntax in Java 21, with no preview features enabled. The test examples use JUnit Jupiter.
 
-## 1. Phân biệt compile-time exhaustiveness và runtime behavior
+## 1. Distinguishing Compile-Time Exhaustiveness and Runtime Behavior
 
-Switch expression phải exhaustive: mọi giá trị thuộc miền kiểu mà compiler xét phải được bao phủ bởi các nhãn `case`. Enhanced switch statement cũng phải exhaustive. Compiler có thể chứng minh tính exhaustive từ:
+A switch expression must be exhaustive: every value in the type domain examined by the compiler must be covered by `case` labels. Enhanced switch statements must also be exhaustive. The compiler can prove exhaustiveness from:
 
-- Tất cả constant của một enum.
-- Các permitted subtype của sealed class hoặc sealed interface.
-- Pattern unconditional bao phủ kiểu selector.
-- Nhãn `default` bao phủ các giá trị còn lại.
+- All constants of an enum.
+- The permitted subtypes of a sealed class or sealed interface.
+- An unconditional pattern covering the selector type.
+- A `default` label covering remaining values.
 
-Ví dụ sealed hierarchy:
+Example sealed hierarchy:
 
 ```java
 sealed interface PaymentResult
@@ -49,32 +49,32 @@ final class PaymentRouter {
 }
 ```
 
-Compiler biết `PaymentResult` chỉ có ba permitted subtype là `Paid`, `Declined` và `Pending`. Các pattern tương ứng bao phủ toàn bộ ba kiểu này; `case null` xử lý thêm giá trị null của selector.
+The compiler knows `PaymentResult` has only three permitted subtypes: `Paid`, `Declined`, and `Pending`. The corresponding patterns cover all three types; `case null` additionally handles a null selector value.
 
-Nếu sau này thêm `Refunded implements PaymentResult` vào `permits` mà không thêm nhánh tương ứng, switch expression trên sẽ không còn exhaustive và quá trình biên dịch thất bại. Đây là kiểm tra compile-time; không có input runtime nào có thể làm unit test đi vào một nhánh còn thiếu trong source không biên dịch.
+If `Refunded implements PaymentResult` is later added to `permits` without adding a corresponding branch, the switch expression above will no longer be exhaustive and compilation will fail. This is a compile-time check; no runtime input can make a unit test enter a missing branch in uncompilable source code.
 
-## 2. Tạo ma trận test cho mọi subtype và nhánh guard
+## 2. Building a Test Matrix for Every Subtype and Guard Branch
 
-Đừng chỉ tạo một test cho mỗi kiểu con. Một subtype có thể có nhiều nhánh nghiệp vụ được chia bởi guard. Với `Paid`, ví dụ trên có ba trường hợp: amount âm, amount bằng zero và amount dương. Với `Declined`, reason null/rỗng và reason có nội dung đi vào hai nhánh khác nhau.
+Do not write just one test per subtype. A single subtype can have multiple business branches split by guards. For `Paid`, the example above has three cases: negative amount, zero amount, and positive amount. For `Declined`, a null/blank reason and a non-blank reason enter two different branches.
 
-Ma trận đầu vào nên ghi rõ subtype, dữ liệu biên, guard được kỳ vọng và kết quả:
+The input matrix should explicitly record the subtype, boundary data, expected guard evaluation, and outcome:
 
-| Subtype/đầu vào | Điều kiện | Nhánh mong đợi |
+| Subtype/Input | Condition | Expected branch |
 |---|---|---|
-| `null` | Selector không có giá trị | `case null` |
+| `null` | Selector has no value | `case null` |
 | `Paid("tx-1", -1)` | `amount < 0` | `invalid` |
 | `Paid("tx-2", 0)` | `amount == 0` | `free` |
-| `Paid("tx-3", 100)` | Cả hai guard trên đều false | Nhánh `Paid` không guard |
+| `Paid("tx-3", 100)` | Both guards above are false | Unguarded `Paid` branch |
 | `Declined(null)` | `reason == null` | `declined:unknown` |
 | `Declined(" ")` | `reason.isBlank()` | `declined:unknown` |
-| `Declined("fraud")` | Guard null/blank false | Nhánh `Declined` không guard |
-| `Pending("p-1")` | Không có guard | Nhánh `Pending` |
+| `Declined("fraud")` | Null/blank guard is false | Unguarded `Declined` branch |
+| `Pending("p-1")` | No guard | `Pending` branch |
 
-Các test cần có ít nhất một trường hợp cho mỗi permitted subtype và mỗi nhánh guard. Với guard dựa trên ngưỡng, thêm giá trị ngay dưới, đúng bằng và ngay trên ngưỡng để xác nhận điều kiện biên.
+Tests should include at least one case for each permitted subtype and each guard branch. For threshold-based guards, include values just below, equal to, and just above the threshold to verify boundary conditions.
 
-## 3. Dùng JUnit Jupiter parameterized test
+## 3. Using JUnit Jupiter Parameterized Tests
 
-`@ParameterizedTest` kết hợp `@MethodSource` phù hợp khi mỗi test case cần truyền một record hoặc object domain cùng với kết quả mong đợi:
+`@ParameterizedTest` combined with `@MethodSource` works well when each test case passes a domain record or object along with an expected result:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -109,15 +109,15 @@ class PaymentRouterTest {
 }
 ```
 
-Mỗi phần tử trong `routeCases()` là một test riêng. Khi một trường hợp thất bại, JUnit hiển thị index và expected value, giúp xác định subtype hoặc nhánh nghiệp vụ cần điều tra.
+Each element in `routeCases()` runs as a separate test. When a case fails, JUnit displays the index and expected value, helping identify which subtype or business branch needs investigation.
 
-Có thể dùng `@CsvSource` cho đầu vào đơn giản như chuỗi và số. Với sealed hierarchy, record, collection hoặc giá trị null, `@MethodSource` thường dễ đọc và an toàn kiểu hơn. JUnit Jupiter không thuộc JDK; thêm dependency JUnit Jupiter tương thích với build hiện tại của dự án và chạy test bằng test engine tương ứng.
+You can use `@CsvSource` for simple inputs such as strings and numbers. For sealed hierarchies, records, collections, or null values, `@MethodSource` is usually more readable and type-safe. JUnit Jupiter is not part of the JDK; add a JUnit Jupiter dependency compatible with your project's current build and run tests with the corresponding test engine.
 
-## 4. Kiểm thử guard true, guard false và thứ tự ưu tiên
+## 4. Testing True Guards, False Guards, and Precedence Order
 
-Guard `when` chỉ được đánh giá sau khi pattern bên trái khớp. Nếu pattern khớp nhưng guard trả `false`, nhãn đó không được chọn và switch tiếp tục xét các nhãn sau.
+A `when` guard is evaluated only after the pattern on the left matches. If the pattern matches but the guard returns `false`, that label is not selected and the switch continues evaluating subsequent labels.
 
-Ví dụ có hai guard cho cùng kiểu `String`:
+Example with two guards for the same `String` type:
 
 ```java
 final class TextClassifier {
@@ -132,7 +132,7 @@ final class TextClassifier {
 }
 ```
 
-Kiểm thử các trường hợp guard true/false và guard chồng lấn:
+Testing true/false guard cases and overlapping guards:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -154,23 +154,23 @@ class TextClassifierTest {
 }
 ```
 
-`"go!"` thỏa cả `contains("!")` và `length() >= 3`; kết quả `marked` xác nhận nhãn đầu tiên được chọn. `"java"` làm guard thứ nhất false nhưng guard thứ hai true. `"io"` làm cả hai guard false và đi tới pattern `String text` không guard.
+`"go!"` satisfies both `contains("!")` and `length() >= 3`; the `marked` result confirms the first label is chosen. `"java"` makes the first guard false and the second guard true. `"io"` makes both guards false and falls through to the unguarded `String text` pattern.
 
-Khi thiết kế test guard, hãy kiểm tra:
+When designing guard tests, verify:
 
-- Điều kiện đúng và sai.
-- Giá trị biên như độ dài 0, 1, ngưỡng - 1, ngưỡng và ngưỡng + 1.
-- Hai guard cùng đúng để xác nhận thứ tự ưu tiên.
-- Dữ liệu null ở component mà guard truy cập.
-- Guard có gọi code có thể ném exception hay không.
+- Both true and false conditions.
+- Boundary values such as lengths 0, 1, threshold - 1, threshold, and threshold + 1.
+- Two overlapping guards both evaluating to true to confirm precedence order.
+- Null data in components accessed by the guard.
+- Whether the guard calls code that can throw exceptions.
 
-Guard nên thuần, nhanh và không có side effect. Không nên cập nhật database, ghi trạng thái hoặc tiêu thụ dữ liệu bên trong guard, vì compiler/runtime có thể đánh giá điều kiện khi pattern đã khớp và logic side effect sẽ làm thứ tự thực thi khó kiểm soát.
+Guards should be pure, fast, and free of side effects. Do not update a database, mutate state, or consume data inside a guard, because the compiler/runtime may evaluate conditions once the pattern matches and side-effect logic makes execution order hard to control.
 
-## 5. Kiểm thử null riêng với tính exhaustive
+## 5. Testing Null Separately from Exhaustiveness
 
-`case null` là nhãn riêng. `default` và type pattern như `case Object value` không tự khớp selector null. Vì thế, tính exhaustive theo miền kiểu không có nghĩa switch đã xử lý null.
+`case null` is a distinct label. `default` and type patterns such as `case Object value` do not automatically match a null selector. Therefore, exhaustiveness over the type domain does not mean the switch handles null.
 
-Nếu switch có `case null`, kiểm thử nhánh đó trực tiếp như test case đầu tiên trong `routeCases()`. Nếu API cố ý không hỗ trợ null, có thể kiểm thử hợp đồng ném `NullPointerException`:
+If a switch includes `case null`, test that branch directly as in the first test case of `routeCases()`. If the API intentionally does not support null, you can test the contract throwing `NullPointerException`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -187,15 +187,15 @@ class PaymentRouterNullTest {
 }
 ```
 
-`routeWithoutNullLabel` cần là một switch exhaustive theo các subtype nhưng không có `case null`. Test này xác nhận hành vi runtime của selector null. Nếu nghiệp vụ định nghĩa null là input hợp lệ, hãy dùng `case null` và kiểm thử kết quả nghiệp vụ thay vì kỳ vọng exception.
+`routeWithoutNullLabel` must be a switch that is exhaustive over its subtypes but has no `case null`. This test confirms the runtime behavior of a null selector. If business rules define null as a valid input, use `case null` and test the business result rather than expecting an exception.
 
-Không gộp `default` với xử lý null trong suy nghĩ hoặc trong test. Nếu dùng `case null, default`, hãy có test riêng cho cả null và một giá trị khác không được các nhánh trước nhận.
+Do not conflate `default` with null handling mentally or in tests. If you use `case null, default`, write separate tests for both null and another value not matched by earlier branches.
 
-## 6. Kiểm thử nested record pattern và component null
+## 6. Testing Nested Record Patterns and Null Components
 
-Khi switch phân rã record nhiều tầng, một record component có thể null dù record bên ngoài hợp lệ. Nested record pattern không khớp component null. Trong một switch expression được compiler xem là exhaustive theo cấu trúc record, trường hợp không khớp ngoài dự kiến có thể dẫn đến `MatchException`.
+When a switch deconstructs multi-level records, a record component may be null even when the outer record is valid. A nested record pattern does not match a null component. In a switch expression considered exhaustive by the compiler based on record structure, an unexpected non-match can result in a `MatchException`.
 
-Ví dụ:
+Example:
 
 ```java
 record Coordinates(String city) {}
@@ -211,7 +211,7 @@ final class AddressView {
 }
 ```
 
-Kiểm thử riêng record ngoài null, component null và dữ liệu đầy đủ:
+Test a null outer record, a null component, and complete data separately:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -240,7 +240,7 @@ class AddressViewTest {
 }
 ```
 
-Nếu component có thể null theo nghiệp vụ, thiết kế switch để bắt component ở tầng ngoài rồi xử lý null rõ ràng trước khi phân rã tiếp:
+If a component can be null according to business rules, design the switch to capture the component at the outer level and handle null explicitly before further deconstruction:
 
 ```java
 static String citySafely(Address address) {
@@ -252,13 +252,13 @@ static String citySafely(Address address) {
 }
 ```
 
-Sau khi thêm nhánh xử lý component null, test phải xác nhận kết quả fallback thay vì mong đợi `MatchException`. Đây là ví dụ cho thấy test matrix cần bao phủ cấu trúc dữ liệu, không chỉ subtype bên ngoài.
+After adding the branch handling a null component, tests must assert the fallback result rather than expecting `MatchException`. This example shows why the test matrix must cover data structure as well as outer subtypes.
 
-## 7. Kiểm thử enum và sealed hierarchy khi domain thay đổi
+## 7. Testing Enums and Sealed Hierarchies When the Domain Evolves
 
 ### Enum
 
-Nếu switch expression liệt kê đầy đủ enum constant mà không có `default`, compiler sẽ báo lỗi khi một constant mới được thêm và source được biên dịch lại nhưng chưa có nhánh tương ứng.
+If a switch expression lists all enum constants without `default`, the compiler reports an error when a new constant is added and the source is recompiled without adding a corresponding branch.
 
 ```java
 enum DeliveryState {
@@ -267,112 +267,112 @@ enum DeliveryState {
 
 static String label(DeliveryState state) {
     return switch (state) {
-        case QUEUED -> "Đang chờ";
-        case SENT -> "Đã gửi";
-        case FAILED -> "Thất bại";
+        case QUEUED -> "Pending";
+        case SENT -> "Sent";
+        case FAILED -> "Failed";
     };
 }
 ```
 
-Có thể dùng `@EnumSource(DeliveryState.class)` để chạy test trên toàn bộ constant hiện tại. Nếu mỗi constant có kết quả riêng, dùng `@MethodSource` để ánh xạ constant sang expected value. Vẫn cần kiểm thử null riêng nếu selector có thể null.
+You can use `@EnumSource(DeliveryState.class)` to run tests across all current constants. If each constant has a distinct result, use `@MethodSource` to map constants to expected values. You still need to test null separately if the selector can be null.
 
-### Sealed hierarchy
+### Sealed Hierarchy
 
-Với sealed type, ưu tiên switch expression không có `default` nếu muốn compiler buộc cập nhật khi thêm permitted subtype. Unit test nên tạo ít nhất một instance đại diện cho mỗi subtype và mỗi nhánh guard.
+For sealed types, prefer a switch expression without `default` if you want the compiler to enforce updates when a new permitted subtype is added. Unit tests should instantiate at least one representative instance for each subtype and each guard branch.
 
-Nếu thêm subtype mới:
+When adding a new subtype:
 
-1. Cập nhật `permits` và khai báo subtype.
-2. Thêm nhánh switch cho subtype mới.
-3. Thêm test case tương ứng.
-4. Chạy compile và toàn bộ test suite.
+1. Update `permits` and declare the subtype.
+2. Add the switch branch for the new subtype.
+3. Add corresponding test cases.
+4. Compile and run the full test suite.
 
-Một switch có `default` vẫn exhaustive sau khi subtype mới được thêm, nhưng compiler không buộc người viết cập nhật logic riêng cho subtype đó. Điều này có thể làm một loại nghiệp vụ mới vô tình đi vào fallback chung. Với domain đóng và cần xử lý tường minh, không dùng `default` chỉ để tránh lỗi biên dịch.
+A switch with `default` remains exhaustive after a new subtype is added, so the compiler will not force authors to update specific logic for that subtype. This can cause a new business case to fall into the generic fallback unintentionally. For closed domains requiring explicit handling, avoid adding `default` solely to suppress compile errors.
 
-## 8. Kiểm thử dominance và lỗi biên dịch
+## 8. Testing Dominance and Compilation Errors
 
-Dominance là quy tắc compile-time: một pattern label không được đặt sau nhãn không guard đã bao phủ mọi giá trị mà pattern sau có thể khớp.
+Dominance is a compile-time rule: a pattern label cannot be placed after an unguarded label that already covers every value the later pattern could match.
 
-Ví dụ sau không biên dịch vì mọi `String` đều là `CharSequence`, nên nhánh đầu đã dominate nhánh sau:
+The following example fails to compile because every `String` is a `CharSequence`, so the first branch dominates the second:
 
 ```java
-// Ví dụ lỗi biên dịch — không đưa vào source test đang chạy.
+// Compilation error example — do not place in active test sources.
 static String invalidOrder(Object value) {
     return switch (value) {
         case CharSequence chars -> "text";
-        case String text -> "string"; // Bị dominate
+        case String text -> "string"; // Dominated
         default -> "other";
     };
 }
 ```
 
-Unit test thông thường không thể gọi phương thức này để kiểm tra exception vì compiler từ chối toàn bộ source trước khi test chạy. Hãy xử lý dominance bằng code review và compile trong CI. Nếu dự án đang phát triển compiler, static analyzer hoặc công cụ kiểm tra source, khi đó mới cần negative compilation test dùng Java Compiler API hoặc framework chuyên dụng để xác nhận diagnostic.
+Ordinary unit tests cannot call this method to assert an exception because the compiler rejects the entire source file before any test runs. Handle dominance through code reviews and CI compilation. Only if your project is building a compiler, static analyzer, or source-checking tool would you write negative compilation tests using the Java Compiler API or a dedicated framework to assert diagnostics.
 
-Với code ứng dụng, điều cần test là thứ tự các nhánh hợp lệ và kết quả khi guard true/false; không cố biến lỗi biên dịch thành một test runtime.
+For application code, what needs testing is the ordering of valid branches and the outcomes when guards evaluate to true or false; do not try to turn a compile error into a runtime test.
 
-## 9. Kiểm thử behavior khi hierarchy thay đổi sau separate compilation
+## 9. Testing Behavior When a Hierarchy Changes After Separate Compilation
 
-Compiler kiểm tra exhaustiveness dựa trên hierarchy mà nó nhìn thấy khi biên dịch. Nếu sealed hierarchy hoặc enum trong một thư viện được thay đổi rồi triển khai riêng mà consumer không được biên dịch lại, một switch đã biên dịch trước đó có thể gặp giá trị runtime không được các nhánh cũ bao phủ. Java 21 có thể ném `MatchException` trong tình huống này.
+The compiler checks exhaustiveness against the hierarchy visible at compile time. If a sealed hierarchy or enum in a library is modified and deployed separately without recompiling consumers, a previously compiled switch may encounter a runtime value not covered by the older branches. Java 21 can throw `MatchException` in this situation.
 
-Trong quy trình build bình thường, compile lại toàn bộ module phụ thuộc là biện pháp chính. Unit test không thay thế compile-time exhaustiveness. Với hệ thống plugin hoặc thư viện được triển khai độc lập, cần có kiểm thử tương thích phiên bản và kiểm soát việc nâng cấp dependency; chỉ thêm `default` để che lỗi có thể làm mất tín hiệu khi domain thay đổi.
+In normal build pipelines, recompiling all dependent modules is the primary safeguard. Unit tests do not replace compile-time exhaustiveness. For plugin systems or independently deployed libraries, perform version-compatibility testing and control dependency upgrades; adding `default` merely to mask errors can hide signals when the domain changes.
 
-## 10. Đo branch coverage có mục tiêu
+## 10. Measuring Targeted Branch Coverage
 
-Coverage tool cho biết nhánh code nào đã được thực thi, nhưng không tự chứng minh test matrix đầy đủ về mặt nghiệp vụ. Một test có thể chạy qua một dòng switch nhưng không bao phủ cả hai kết quả của guard.
+Coverage tools show which lines/branches of code were executed, but they do not prove the test matrix is complete from a business standpoint. A single test might execute a switch line without covering both outcomes of a guard.
 
-Khi đánh giá coverage, xem xét:
+When reviewing coverage, check that:
 
-- Mỗi permitted subtype có ít nhất một test.
-- Mỗi guard có test true và false.
-- Các guard chồng lấn có test xác nhận thứ tự ưu tiên.
-- Các biên số học và chuỗi rỗng/null được kiểm tra.
-- Nhánh `default` có test với một kiểu thực sự chưa được xử lý.
-- `case null` có test riêng.
-- Nested record component nullable có test riêng nếu domain cho phép null.
-- Các ngoại lệ từ nghiệp vụ/guard được kiểm tra nếu chúng là một phần của hợp đồng API.
+- Every permitted subtype has at least one test.
+- Every guard has both true and false tests.
+- Overlapping guards have tests confirming precedence order.
+- Arithmetic boundaries and empty/null strings are tested.
+- The `default` branch is tested with a genuinely unhandled type.
+- `case null` has a dedicated test.
+- Nullable nested record components have dedicated tests if the domain permits null.
+- Business/guard exceptions are tested if they are part of the API contract.
 
-Đối với switch dựa trên sealed hierarchy, việc không có `default` giúp compiler hỗ trợ completeness. Coverage vẫn cần để chứng minh kết quả nghiệp vụ của từng nhánh là đúng.
+For switches over sealed hierarchies, omitting `default` enables the compiler to help verify completeness. Coverage is still necessary to prove each branch produces the right business outcome.
 
-## 11. Chạy kiểm thử trên Java 21 trong CI
+## 11. Running Tests on Java 21 in CI
 
-Pattern Matching for `switch` đã là tính năng chính thức trong Java 21. Với compiler và runtime Java 21, không cần `--enable-preview` cho các ví dụ switch pattern/guard trong bài.
+Pattern Matching for `switch` is a standard feature in Java 21. With a Java 21 compiler and runtime, `--enable-preview` is not needed for the switch pattern/guard examples in this lesson.
 
-Nếu dùng `javac` trực tiếp:
+If invoking `javac` directly:
 
 ```bash
 javac --release 21 -d out src/main/java/*.java
 ```
 
-Sau đó compile và chạy test với JUnit Jupiter theo build tool của dự án. Với Maven hoặc Gradle, cấu hình toolchain/release ở mức Java 21 và chạy task test tương ứng. Điều quan trọng là CI phải compile source chính sau khi domain sealed/enum thay đổi; chỉ chạy test trên bytecode cũ không xác nhận source switch còn exhaustive.
+Then compile and run tests with JUnit Jupiter using your project's build tool. With Maven or Gradle, configure the toolchain/release at Java 21 and run the corresponding test task. Crucially, CI must recompile the main sources after a sealed/enum domain changes; running tests against stale bytecode will not verify that switch sources remain exhaustive.
 
-Nên tách rõ ba loại kiểm tra:
+Separate three categories of checks:
 
-| Loại kiểm tra | Điều cần xác nhận | Công cụ |
+| Check type | What to verify | Tool |
 |---|---|---|
-| Compile-time | Switch exhaustive, pattern applicable, không dominance | `javac`/compiler trong build |
-| Unit test | Kết quả từng subtype, guard, null và business branch | JUnit Jupiter |
-| Integration/contract test | Dữ liệu thật từ API, serialization, versioning và dependency | Test tích hợp theo hệ thống |
+| Compile-time | Exhaustive switch, applicable patterns, no dominance | `javac`/compiler in the build |
+| Unit test | Outcome per subtype, guard, null, and business branch | JUnit Jupiter |
+| Integration/contract test | Real API data, serialization, versioning, and dependencies | System-level integration tests |
 
-## 12. Checklist kiểm thử exhaustive switch
+## 12. Exhaustive Switch Testing Checklist
 
-- [ ] Source được compile bằng Java 21, không bật preview cho pattern switch.
-- [ ] Switch expression hoặc enhanced switch statement đã exhaustive ở compile time.
-- [ ] Với sealed hierarchy, có test cho mọi permitted subtype.
-- [ ] Với enum, có test cho mọi constant hiện tại.
-- [ ] Không thêm `default` vào domain đóng nếu cần compiler cảnh báo subtype mới.
-- [ ] Mỗi guard có test true và false.
-- [ ] Guard chồng lấn có test xác nhận thứ tự ưu tiên.
-- [ ] Có test cho giá trị biên, null, chuỗi rỗng và component null phù hợp domain.
-- [ ] Phân biệt NPE của selector null với MatchException do nested pattern không khớp.
-- [ ] Không dùng unit test runtime để kiểm tra source không biên dịch vì dominance/exhaustiveness.
-- [ ] CI compile lại tất cả consumer khi sealed hierarchy hoặc enum thay đổi.
-- [ ] Coverage được xem cùng test matrix nghiệp vụ, không dùng một con số coverage làm bằng chứng duy nhất.
+- [ ] Sources are compiled with Java 21, without preview enabled for pattern switches.
+- [ ] Switch expressions or enhanced switch statements are exhaustive at compile time.
+- [ ] For sealed hierarchies, tests cover every permitted subtype.
+- [ ] For enums, tests cover every current constant.
+- [ ] `default` is not added to closed domains when compiler warnings for new subtypes are desired.
+- [ ] Every guard has both true and false tests.
+- [ ] Overlapping guards have tests verifying precedence order.
+- [ ] Tests cover boundary values, null, empty strings, and domain-permitted null components.
+- [ ] Null-selector NPE is distinguished from `MatchException` caused by an unmatched nested pattern.
+- [ ] Runtime unit tests are not used to check sources that fail to compile due to dominance/exhaustiveness.
+- [ ] CI recompiles all consumers whenever a sealed hierarchy or enum changes.
+- [ ] Coverage is reviewed alongside the business test matrix rather than relying on a single coverage number as sole proof.
 
-## Tài liệu tham khảo
+## References
 
-- [Pattern Matching for switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): pattern label, record pattern, guard `when`, dominance, exhaustiveness và null label.
-- [Java Language Specification, Java SE 21 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): switch expression/statement, type coverage và exhaustive switch block.
-- [Java Language Specification, Java SE 21 — §14.30 Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): pattern applicability, total pattern, record pattern và dominance.
-- [MatchException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/MatchException.html): lỗi runtime khi switch được xem là exhaustive nhưng không tìm thấy nhãn khớp.
-- [JUnit 5 User Guide — Parameterized Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parameterized-tests): `@ParameterizedTest`, `@MethodSource`, `@CsvSource` và `@EnumSource`.
-- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441): tính năng switch pattern hoàn thiện trong Java 21 và quy tắc thiết kế liên quan.
+- [Pattern Matching for switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): pattern labels, record patterns, `when` guards, dominance, exhaustiveness, and null labels.
+- [Java Language Specification, Java SE 21 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): switch expressions/statements, type coverage, and exhaustive switch blocks.
+- [Java Language Specification, Java SE 21 — §14.30 Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): pattern applicability, total patterns, record patterns, and dominance.
+- [MatchException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/MatchException.html): runtime error when a switch is considered exhaustive but finds no matching label.
+- [JUnit 5 User Guide — Parameterized Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parameterized-tests): `@ParameterizedTest`, `@MethodSource`, `@CsvSource`, and `@EnumSource`.
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441): finalized switch pattern matching feature in Java 21 and related design rules.

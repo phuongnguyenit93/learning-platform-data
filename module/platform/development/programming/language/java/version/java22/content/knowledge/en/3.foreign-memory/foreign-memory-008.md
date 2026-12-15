@@ -1,24 +1,24 @@
-# Layout path và VarHandle để truy cập thành phần trong cấu trúc lồng nhau
+# Layout Paths and VarHandles for Accessing Components in Nested Structures
 
-Foreign Function & Memory API (FFM API) cho phép Java mô tả vùng nhớ bằng `MemoryLayout`, đại diện vùng nhớ bằng `MemorySegment` và truy cập dữ liệu thông qua các API có kiểm tra giới hạn, căn chỉnh và vòng đời. Khi dữ liệu có cấu trúc nhiều tầng, chẳng hạn một hình chữ nhật chứa hai điểm hoặc một đa giác chứa mảng điểm, ta không cần tự cộng từng offset để tìm một trường nằm sâu bên trong.
+The Foreign Function & Memory API (FFM API) allows Java to describe memory with `MemoryLayout`, represent memory with `MemorySegment`, and access data through APIs that enforce bounds, alignment, and lifetime checks. When data has multi-level structure—such as a rectangle containing two points or a polygon containing an array of points—we do not need to manually add offsets to locate a deeply nested field.
 
-**Layout path** mô tả đường đi từ layout gốc tới layout thành phần. Từ đường đi đó, `MemoryLayout` có thể chọn layout con, tính offset hoặc tạo một `VarHandle` để đọc và ghi giá trị. Cách này giúp mã Java thể hiện cấu trúc dữ liệu rõ ràng và giảm lỗi khi layout thay đổi.
+A **layout path** describes the path from a root layout to a component layout. From that path, `MemoryLayout` can select a sub-layout, compute an offset, or create a `VarHandle` to read and write values. This lets Java code express data structures clearly and reduces errors when layouts change.
 
-Các ví dụ trong bài dùng FFM API chính thức từ JDK 22, được chuẩn hóa qua JEP 454. Đây là API trong `java.lang.foreign`, không phải các API incubator hoặc preview của những JDK cũ. Cách tiếp cận này vẫn áp dụng trên các phiên bản Java hiện đại.
+The examples in this article use the official FFM API from JDK 22, standardized through JEP 454. This is the API in `java.lang.foreign`, not the incubator or preview APIs of older JDKs. This approach continues to apply in modern Java versions.
 
-## 1. Mô hình dữ liệu: MemoryLayout và cấu trúc lồng nhau
+## 1. Data Model: MemoryLayout and Nested Structures
 
-`MemoryLayout` mô tả hình dạng dữ liệu trong bộ nhớ: kích thước, căn chỉnh, thứ tự byte và cách các thành phần được tổ chức. Các layout thường gặp gồm:
+`MemoryLayout` describes the shape of data in memory: size, alignment, byte order, and how components are organized. Common layouts include:
 
-| Loại layout | Vai trò |
+| Layout type | Role |
 | --- | --- |
-| `ValueLayout` | Mô tả giá trị nguyên thủy như `int`, `long`, `float`, `double` hoặc địa chỉ. |
-| `StructLayout` | Mô tả các thành phần được đặt nối tiếp nhau, tương tự `struct` trong C. |
-| `UnionLayout` | Mô tả các thành phần dùng chung vị trí bắt đầu, tương tự `union` trong C. |
-| `SequenceLayout` | Mô tả một dãy phần tử có cùng layout, tương tự mảng. |
-| `PaddingLayout` | Mô tả vùng đệm được thêm để đạt bố cục hoặc căn chỉnh mong muốn. |
+| `ValueLayout` | Describes a primitive value such as `int`, `long`, `float`, `double`, or an address. |
+| `StructLayout` | Describes components placed sequentially, similar to a `struct` in C. |
+| `UnionLayout` | Describes components sharing the same starting position, similar to a `union` in C. |
+| `SequenceLayout` | Describes a sequence of elements with the same layout, similar to an array. |
+| `PaddingLayout` | Describes padding added to achieve a desired layout or alignment. |
 
-Ví dụ, một điểm hai chiều có hai trường `x` và `y` kiểu `double`:
+For example, a two-dimensional point has two `double` fields `x` and `y`:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -31,7 +31,7 @@ static final StructLayout POINT = MemoryLayout.structLayout(
 );
 ```
 
-Một hình chữ nhật có thể chứa hai điểm, góc trên trái và góc dưới phải:
+A rectangle can contain two points, top-left and bottom-right:
 
 ```java
 static final StructLayout RECTANGLE = MemoryLayout.structLayout(
@@ -40,7 +40,7 @@ static final StructLayout RECTANGLE = MemoryLayout.structLayout(
 );
 ```
 
-`RECTANGLE` là một group layout chứa hai group layout `POINT`. Mỗi `POINT` lại chứa hai value layout có tên. Cấu trúc này có thể hình dung như sau:
+`RECTANGLE` is a group layout containing two `POINT` group layouts. Each `POINT` in turn contains two named value layouts. This structure can be visualized as follows:
 
 ```text
 RECTANGLE
@@ -52,42 +52,42 @@ RECTANGLE
     `-- y: double
 ```
 
-Tên được gắn bằng `withName(...)` là cơ sở để chọn thành phần bằng `PathElement.groupElement(String)`. Nên đặt tên rõ ràng cho các trường cần truy cập để layout path dễ đọc và ít phụ thuộc vào thứ tự khai báo.
+Names attached via `withName(...)` form the basis for selecting components with `PathElement.groupElement(String)`. Give clear names to fields that need to be accessed so layout paths are readable and less dependent on declaration order.
 
-## 2. Layout path là gì?
+## 2. What Is a Layout Path?
 
-Layout path là một chuỗi `MemoryLayout.PathElement` dùng để chọn một layout con bên trong layout gốc. Mỗi phần tử của đường đi chọn một thành phần thuộc layout hiện tại, sau đó việc chọn tiếp tục trên layout con vừa tìm được.
+A layout path is a sequence of `MemoryLayout.PathElement` instances used to select a sub-layout inside a root layout. Each element in the path selects a component belonging to the current layout, after which selection continues on the newly located sub-layout.
 
-Ba nhóm path element chính:
+Three main groups of path elements:
 
-| Path element | Công dụng |
+| Path element | Purpose |
 | --- | --- |
-| `groupElement("name")` | Chọn thành phần có tên trong `GroupLayout` (`StructLayout` hoặc `UnionLayout`). |
-| `groupElement(index)` | Chọn thành phần theo vị trí trong group layout. |
-| `sequenceElement()` | Chọn một phần tử bất kỳ trong `SequenceLayout`; chỉ số được truyền khi gọi handle. |
-| `sequenceElement(index)` | Chọn một phần tử cụ thể của sequence ngay khi tạo path. |
-| `sequenceElement(start, step)` | Chọn một dãy vị trí theo điểm bắt đầu và bước nhảy. |
-| `dereferenceElement()` | Đi theo địa chỉ được mô tả bởi `AddressLayout` có target layout. |
+| `groupElement("name")` | Selects a named member in a `GroupLayout` (`StructLayout` or `UnionLayout`). |
+| `groupElement(index)` | Selects a member by position in a group layout. |
+| `sequenceElement()` | Selects an arbitrary element in a `SequenceLayout`; the index is supplied when invoking the handle. |
+| `sequenceElement(index)` | Selects a specific element of a sequence when constructing the path. |
+| `sequenceElement(start, step)` | Selects a sequence of positions by starting index and step. |
+| `dereferenceElement()` | Follows an address described by an `AddressLayout` that has a target layout. |
 
-Ví dụ đường đi tới trường `y` của điểm `bottomRight` trong hình chữ nhật:
+Example path to the `y` field of the `bottomRight` point in a rectangle:
 
 ```java
 MemoryLayout.PathElement.groupElement("bottomRight"),
 MemoryLayout.PathElement.groupElement("y")
 ```
 
-Đường đi có hai bước:
+The path has two steps:
 
-1. Từ `RECTANGLE`, chọn group có tên `bottomRight`.
-2. Từ group `POINT` vừa chọn, chọn value layout có tên `y`.
+1. From `RECTANGLE`, select the group named `bottomRight`.
+2. From the selected `POINT` group, select the value layout named `y`.
 
-Đường đi phải phù hợp với cấu trúc layout. Ví dụ, `groupElement(...)` chỉ áp dụng cho group layout; `sequenceElement(...)` chỉ áp dụng cho sequence layout. Nếu một thành phần không tồn tại hoặc path không hợp lệ, API ném `IllegalArgumentException` khi tạo kết quả tương ứng.
+The path must match the layout structure. For instance, `groupElement(...)` applies only to group layouts; `sequenceElement(...)` applies only to sequence layouts. If a component does not exist or the path is invalid, the API throws `IllegalArgumentException` when constructing the corresponding result.
 
-## 3. Dùng layout path để chọn layout con và tính offset
+## 3. Using Layout Paths to Select Sub-Layouts and Compute Offsets
 
-Không phải lúc nào cũng cần đọc hoặc ghi giá trị. Có lúc ta chỉ cần biết layout con là kiểu gì hoặc nó bắt đầu ở byte thứ mấy trong layout gốc.
+We do not always need to read or write a value. Sometimes we only need to know what type a sub-layout is or which byte offset it starts at within the root layout.
 
-### Chọn layout con với `select(...)`
+### Selecting a Sub-Layout with `select(...)`
 
 ```java
 MemoryLayout bottomRightYLayout = RECTANGLE.select(
@@ -98,9 +98,9 @@ MemoryLayout bottomRightYLayout = RECTANGLE.select(
 System.out.println(bottomRightYLayout);
 ```
 
-`select(...)` trả về layout tại cuối đường đi. Trong ví dụ này, kết quả là layout mô tả một giá trị `double`.
+`select(...)` returns the layout at the end of the path. In this example, the result is the layout describing a `double` value.
 
-### Tính vị trí với `byteOffset(...)`
+### Computing Position with `byteOffset(...)`
 
 ```java
 long bottomRightYOffset = RECTANGLE.byteOffset(
@@ -111,15 +111,15 @@ long bottomRightYOffset = RECTANGLE.byteOffset(
 System.out.println("Offset: " + bottomRightYOffset);
 ```
 
-`byteOffset(...)` trả về offset tính bằng byte so với đầu layout gốc. Với hai điểm gồm các trường `double`, mỗi điểm có kích thước 16 byte; `y` của điểm `bottomRight` bắt đầu tại offset 24.
+`byteOffset(...)` returns the offset in bytes relative to the start of the root layout. With two points consisting of `double` fields, each point has size 16 bytes; `y` of `bottomRight` starts at offset 24.
 
-Không nên tự ghi cứng con số offset vào nhiều vị trí trong chương trình. Nếu cấu trúc thay đổi, hãy tính offset từ layout hoặc tạo handle từ layout path để mã tự theo bố cục đã mô tả.
+Do not hardcode offset numbers in multiple places in a program. If the structure changes, compute offsets from the layout or build handles from layout paths so code automatically follows the described layout.
 
-## 4. Tạo VarHandle từ layout path
+## 4. Creating a VarHandle from a Layout Path
 
-`VarHandle` là một đối tượng truy cập biến có kiểu được kiểm tra động. Với FFM API, `MemoryLayout.varHandle(...)` tạo một handle để đọc hoặc ghi value layout được chọn bởi đường đi.
+A `VarHandle` is a dynamically strongly typed variable-access object. In the FFM API, `MemoryLayout.varHandle(...)` creates a handle to read or write the value layout selected by a path.
 
-Ví dụ tạo handle truy cập trường `y` của điểm `bottomRight`:
+Example creating a handle to access field `y` of `bottomRight`:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -131,28 +131,28 @@ static final VarHandle BOTTOM_RIGHT_Y = RECTANGLE.varHandle(
 );
 ```
 
-Đường đi kết thúc tại `ValueLayout`, nên có thể tạo `VarHandle`. Nếu đường đi kết thúc tại một group hoặc sequence layout thay vì một value layout, `varHandle(...)` không thể tạo handle đọc/ghi giá trị và sẽ ném `IllegalArgumentException`.
+The path ends at a `ValueLayout`, so a `VarHandle` can be created. If a path ends at a group or sequence layout rather than a value layout, `varHandle(...)` cannot create a value read/write handle and throws `IllegalArgumentException`.
 
-### Các coordinate của VarHandle
+### VarHandle Coordinates
 
-Một điểm quan trọng là handle được tạo từ `MemoryLayout.varHandle(...)` có các coordinate sau:
+An important point is that a handle created from `MemoryLayout.varHandle(...)` takes the following coordinates:
 
-- `MemorySegment`: vùng nhớ sẽ được truy cập.
-- `long`: offset gốc bên trong segment.
-- Một `long` bổ sung cho mỗi open path element, ví dụ mỗi `sequenceElement()` không cố định chỉ số.
+- `MemorySegment`: the memory region to be accessed.
+- `long`: the base offset within the segment.
+- An additional `long` for each open path element, such as each unindexed `sequenceElement()`.
 
-Với path chỉ gồm hai `groupElement(...)` như `BOTTOM_RIGHT_Y`, handle có dạng khái niệm `(MemorySegment, long) -> double`. Vì vậy, lời gọi `get` hoặc `set` cần cả segment và offset gốc:
+For a path consisting only of two `groupElement(...)` calls like `BOTTOM_RIGHT_Y`, the handle has the conceptual signature `(MemorySegment, long) -> double`. Therefore, calling `get` or `set` requires both the segment and a base offset:
 
 ```java
 double y = (double) BOTTOM_RIGHT_Y.get(segment, 0L);
 BOTTOM_RIGHT_Y.set(segment, 0L, 42.5d);
 ```
 
-Coordinate `0L` có nghĩa là bắt đầu tính đường đi từ byte đầu tiên của segment. Có thể truyền offset khác nếu dữ liệu cần truy cập nằm trong một vùng con của segment lớn hơn.
+Coordinate `0L` means starting the path calculation from the first byte of the segment. You can pass another offset if the data to be accessed lies in a sub-region of a larger segment.
 
-## 5. Ví dụ đầy đủ: đọc và ghi trường trong struct lồng nhau
+## 5. Complete Example: Reading and Writing Fields in a Nested Struct
 
-Ví dụ sau cấp phát bộ nhớ cho hình chữ nhật, ghi tọa độ qua `VarHandle`, rồi đọc lại giá trị:
+The following example allocates memory for a rectangle, writes a coordinate via `VarHandle`, and reads the value back:
 
 ```java
 import java.lang.foreign.Arena;
@@ -191,19 +191,19 @@ public class NestedStructAccess {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 bottomRight.y = 42.5
 ```
 
-`Arena.ofConfined()` tạo một arena có vòng đời được giới hạn trong thread tạo ra nó. `arena.allocate(RECTANGLE)` cấp phát vùng nhớ đủ kích thước và căn chỉnh theo layout. Khi thoát khỏi khối `try`, arena được đóng và segment gắn với arena không còn được truy cập.
+`Arena.ofConfined()` creates an arena whose lifetime is confined to the thread that created it. `arena.allocate(RECTANGLE)` allocates memory with sufficient size and alignment according to the layout. Upon exiting the `try` block, the arena is closed and segments attached to it can no longer be accessed.
 
-Việc khai báo layout và `VarHandle` ở dạng `static final` giúp tái sử dụng cấu trúc và tránh tạo lại handle trong mỗi lần đọc/ghi. Segment vẫn cần được truyền vào từng lần truy cập.
+Declaring layouts and `VarHandle` instances as `static final` helps reuse the structure and avoids recreating handles on every read/write. The segment still needs to be passed on each access.
 
-## 6. Truy cập phần tử trong sequence lồng trong struct
+## 6. Accessing Elements in a Sequence Nested Inside a Struct
 
-Một cấu trúc phổ biến khác là một đối tượng chứa mảng các phần tử. Ví dụ, đa giác có trường `count` và một dãy điểm `points`, mỗi điểm có `x` và `y`.
+Another common structure is an object containing an array of elements. For example, a polygon has a `count` field and a sequence of `points`, each having `x` and `y`.
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -225,9 +225,9 @@ static final StructLayout POLYGON = MemoryLayout.structLayout(
 );
 ```
 
-`POLYGON` có một số nguyên 4 byte, tiếp theo là 4 byte padding, rồi đến ba điểm. Padding được khai báo tường minh để trường `points` bắt đầu tại offset 8, phù hợp với căn chỉnh 8 byte của `POINT`. `structLayout(...)` bố trí các member theo thứ tự được cung cấp; khi cần mô tả ABI của cấu trúc native, phải khai báo padding và alignment phù hợp với ABI đó.
+`POLYGON` has a 4-byte integer, followed by 4 bytes of padding, and then three points. The padding is declared explicitly so that `points` begins at offset 8, matching the 8-byte alignment of `POINT`. `structLayout(...)` places members in the order supplied; when describing the ABI of a native structure, you must declare padding and alignment matching that ABI.
 
-Tạo handle truy cập `y` của một phần tử bất kỳ trong mảng:
+Creating a handle to access `y` of any element in the array:
 
 ```java
 import java.lang.foreign.MemoryLayout.PathElement;
@@ -240,7 +240,7 @@ static final VarHandle POINT_Y = POLYGON.varHandle(
 );
 ```
 
-`sequenceElement()` là một **open path element**: nó chọn phần tử theo chỉ số được cung cấp lúc gọi `VarHandle`. Do path có một open element, handle có coordinate `(MemorySegment, long, long)`, lần lượt là segment, offset gốc và chỉ số phần tử.
+`sequenceElement()` is an **open path element**: it selects an element using an index supplied when invoking the `VarHandle`. Because the path has one open element, the handle takes coordinates `(MemorySegment, long, long)`, which are the segment, base offset, and element index respectively.
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -258,7 +258,7 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 points[0].y = 0.0
@@ -266,19 +266,19 @@ points[1].y = 10.0
 points[2].y = 20.0
 ```
 
-Chỉ số `i` được truyền dưới dạng `long`, đúng với coordinate mà open path element yêu cầu. Chỉ số nằm ngoài số phần tử của sequence hoặc offset vượt giới hạn segment sẽ dẫn tới lỗi truy cập thay vì âm thầm đọc vùng nhớ ngoài phạm vi.
+The index `i` is passed as a `long`, matching the coordinate required by the open path element. An index beyond the sequence's element count or an offset exceeding segment bounds results in an access error rather than silently reading out-of-bounds memory.
 
-## 7. Open path và fixed path
+## 7. Open Paths and Fixed Paths
 
-`sequenceElement()` và `sequenceElement(index)` có ý nghĩa khác nhau:
+`sequenceElement()` and `sequenceElement(index)` have different meanings:
 
-| Cách khai báo | Ý nghĩa | Coordinate chỉ số lúc gọi handle |
+| Declaration | Meaning | Index coordinate when invoking handle |
 | --- | --- | --- |
-| `sequenceElement()` | Chọn phần tử tùy theo lần truy cập. | Có thêm một `long`. |
-| `sequenceElement(2)` | Chọn cố định phần tử thứ ba ngay trong layout path. | Không có coordinate cho chỉ số này. |
-| `sequenceElement(1, 2)` | Chọn dãy phần tử bắt đầu ở chỉ số 1, bước 2. | Có thêm một `long` để chọn vị trí trong dãy đã chọn. |
+| `sequenceElement()` | Selects the element dynamically per access. | Adds an extra `long`. |
+| `sequenceElement(2)` | Permanently selects the third element right inside the layout path. | No coordinate for this index. |
+| `sequenceElement(1, 2)` | Selects a range of elements starting at index 1, step 2. | Adds an extra `long` to select a position within the selected range. |
 
-Ví dụ, nếu chỉ muốn truy cập trường `y` của điểm thứ ba:
+For example, if you only want to access the `y` field of the third point:
 
 ```java
 VarHandle THIRD_POINT_Y = POLYGON.varHandle(
@@ -287,19 +287,19 @@ VarHandle THIRD_POINT_Y = POLYGON.varHandle(
         PathElement.groupElement("y")
 );
 
-// Path đã cố định phần tử thứ ba nên chỉ còn segment và base offset.
+// The path fixes the third element, leaving only segment and base offset.
 double y = (double) THIRD_POINT_Y.get(polygon, 0L);
 ```
 
-Open path phù hợp khi chỉ số thay đổi trong vòng lặp hoặc được xác định khi chạy. Fixed path hữu ích khi một vị trí cụ thể có ý nghĩa cố định trong cấu trúc.
+Open paths fit when the index changes inside a loop or is determined at runtime. Fixed paths are useful when a specific position has a fixed meaning in the structure.
 
-Nếu một layout path chứa nhiều open path element, mỗi phần tử mở tạo thêm một coordinate `long`. Thứ tự coordinate tương ứng với thứ tự các open element xuất hiện trong path. Cần ghi nhớ điều này khi xây dựng handle cho cấu trúc nhiều chiều hoặc lồng nhiều sequence.
+If a layout path contains multiple open path elements, each open element adds a `long` coordinate. The order of coordinates corresponds to the order in which open elements appear in the path. Keep this in mind when building handles for multi-dimensional structures or deeply nested sequences.
 
-## 8. Mảng có độ dài thay đổi và `arrayElementVarHandle(...)`
+## 8. Variable-Length Arrays and `arrayElementVarHandle(...)`
 
-Một mảng có kích thước cố định có thể được mô tả bằng `sequenceLayout(count, elementLayout)`. Nhưng trong một số cấu trúc native, số phần tử chỉ được biết khi chạy. Ví dụ, một polygon có trường `count` và flexible array member `points[]` trong C.
+A fixed-size array can be described with `sequenceLayout(count, elementLayout)`. However, in some native structures, the number of elements is known only at runtime. For instance, a polygon has a `count` field and a C flexible array member `points[]`.
 
-Trong trường hợp đó, có thể mô tả phần đuôi bằng sequence có số lượng phần tử bằng 0, tính offset bắt đầu của mảng, rồi dùng `arrayElementVarHandle(...)` trên layout của phần tử:
+In that case, you can describe the trailing part with a sequence of element count 0, compute the array's starting offset, and then use `arrayElementVarHandle(...)` on the element layout:
 
 ```java
 static final StructLayout POLYGON_HEADER = MemoryLayout.structLayout(
@@ -317,21 +317,21 @@ static final VarHandle POINT_ARRAY_Y = POINT.arrayElementVarHandle(
 );
 ```
 
-`arrayElementVarHandle(...)` tạo handle truy cập các phần tử liên tiếp có layout gốc là `POINT`. Handle này có coordinate `MemorySegment`, `long` offset cơ sở, `long` chỉ số mảng, sau đó là các coordinate của open path element bên trong layout phần tử (nếu có). Ở ví dụ trên, path bên trong `POINT` chỉ chọn member `y`, nên lời gọi có dạng:
+`arrayElementVarHandle(...)` creates a handle to access consecutive elements whose root layout is `POINT`. This handle takes coordinates `MemorySegment`, `long` base offset, `long` array index, followed by coordinates for any open path elements inside the element layout (if present). In the example above, the path inside `POINT` only selects member `y`, so the invocation takes the form:
 
 ```java
 double y = (double) POINT_ARRAY_Y.get(polygon, POINTS_OFFSET, (long) i);
 ```
 
-Offset cơ sở là `POINTS_OFFSET`, chỉ tới đầu mảng flexible. Chỉ số `i` xác định phần tử nào trong mảng cần truy cập. Segment phải đủ lớn để chứa toàn bộ phần header và số phần tử thực tế; `arrayElementVarHandle` không tự cấp phát hoặc tự mở rộng vùng nhớ.
+The base offset is `POINTS_OFFSET`, pointing to the start of the flexible array. Index `i` specifies which element in the array to access. The segment must be large enough to hold the entire header and the actual number of elements; `arrayElementVarHandle` does not automatically allocate or expand memory.
 
-Với dữ liệu native thực tế, cần biết số phần tử, kích thước vùng nhớ và quy tắc căn chỉnh từ hợp đồng của thư viện native. Không được suy ra rằng một flexible array có thể truy cập an toàn chỉ vì layout header mô tả được offset của nó.
+With real native data, obtain the element count, memory size, and alignment rules from the native library's contract. Never deduce that a flexible array can be accessed safely merely because a header layout describes its offset.
 
-## 9. Layout path có con trỏ và `dereferenceElement()`
+## 9. Layout Paths with Pointers and `dereferenceElement()`
 
-Một cấu trúc native có thể chứa trường địa chỉ trỏ tới một cấu trúc khác. Nếu `AddressLayout` có target layout, path element `dereferenceElement()` có thể đi theo địa chỉ đó để chọn trường bên trong đối tượng được trỏ tới.
+A native structure may contain an address field pointing to another structure. If an `AddressLayout` has a target layout, the `dereferenceElement()` path element can follow that address to select fields inside the pointed-to object.
 
-Ví dụ sau khai báo một trường địa chỉ trỏ tới `POINT`, rồi tạo handle để đọc trường `y` của điểm được trỏ tới:
+The following example declares an address field pointing to `POINT`, then creates a handle to read the `y` field of the pointed-to point:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -351,76 +351,76 @@ static final VarHandle POINTED_Y = RECTANGLE_WITH_POINTER.varHandle(
 );
 ```
 
-Ở đây, `pointAddress` là một `AddressLayout` có target layout `POINT`. `withTargetLayout(...)` là restricted method vì việc diễn giải một địa chỉ thô thành segment có thể gây mất an toàn bộ nhớ. Khi chạy mã dùng phương thức này, cần cấp quyền native access, ví dụ `--enable-native-access=ALL-UNNAMED` cho mã trong unnamed module. Khi truy cập, FFM API đọc địa chỉ, tạo segment tương ứng với target layout rồi tiếp tục chọn member `y`.
+Here, `pointAddress` is an `AddressLayout` with target layout `POINT`. `withTargetLayout(...)` is a restricted method because interpreting a raw address as a segment can break memory safety. When running code that uses this method, native access permission must be granted, such as `--enable-native-access=ALL-UNNAMED` for code in the unnamed module. On access, the FFM API reads the address, constructs a segment matching the target layout, and continues selecting member `y`.
 
-Việc dereference không xác minh rằng con trỏ native đang trỏ tới vùng nhớ hợp lệ theo hợp đồng nghiệp vụ. Chương trình vẫn phải bảo đảm địa chỉ có thể truy cập, vùng đích còn tồn tại và kích thước target layout mô tả đúng dữ liệu. Khi làm việc với con trỏ không đáng tin cậy hoặc thư viện native có vòng đời riêng, cần kiểm tra quyền sở hữu và thời gian tồn tại của vùng nhớ.
+Dereferencing does not verify that the native pointer actually points to valid memory under the business contract. The program must still guarantee that the address is accessible, the target region is still alive, and the target layout size accurately describes the data. When working with untrusted pointers or native libraries with their own lifetimes, verify ownership and memory lifespan.
 
-## 10. Căn chỉnh, giới hạn và vòng đời bộ nhớ
+## 10. Alignment, Bounds, and Memory Lifetime
 
-Layout path giúp tính vị trí, nhưng một `VarHandle` truy cập thành công chỉ khi các điều kiện bộ nhớ được thỏa mãn:
+Layout paths help compute locations, but a `VarHandle` access succeeds only when memory conditions are satisfied:
 
-- Segment phải có đủ kích thước cho vùng giá trị tại offset đã tính.
-- Địa chỉ truy cập phải thỏa căn chỉnh mà layout gốc yêu cầu.
-- Thread hiện tại phải được phép truy cập segment theo scope của nó.
-- Scope của segment phải còn sống; segment gắn với arena đã đóng không còn dùng được.
-- Khi ghi, segment không được ở chế độ chỉ đọc.
-- Các coordinate chỉ số phải chọn đúng phần tử và không làm phép tính offset bị tràn.
+- The segment must be large enough to hold the value region at the computed offset.
+- The access address must satisfy the alignment required by the root layout.
+- The current thread must be permitted to access the segment according to its scope.
+- The segment's scope must still be alive; segments attached to a closed arena can no longer be used.
+- When writing, the segment must not be read-only.
+- Index coordinates must select valid elements and not cause offset arithmetic overflow.
 
-Những lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân thường gặp |
+| Error | Common cause |
 | --- | --- |
-| `IllegalArgumentException` khi tạo handle | Path không hợp lệ hoặc path không kết thúc ở `ValueLayout`. |
-| `IndexOutOfBoundsException` | Offset hoặc chỉ số dẫn tới vùng ngoài giới hạn segment. |
-| `IllegalStateException` | Arena hoặc scope đã đóng. |
-| `WrongThreadException` | Truy cập segment confined từ thread không sở hữu nó. |
-| `IllegalArgumentException` khi ghi | Segment chỉ đọc hoặc địa chỉ truy cập không thỏa alignment. |
+| `IllegalArgumentException` when creating handle | Invalid path or path does not end at a `ValueLayout`. |
+| `IndexOutOfBoundsException` | Offset or index leads outside segment bounds. |
+| `IllegalStateException` | Arena or scope is closed. |
+| `WrongThreadException` | Accessing a confined segment from a thread that does not own it. |
+| `IllegalArgumentException` when writing | Read-only segment or access address does not satisfy alignment. |
 
-Không nên dùng `VarHandle` như cách thay thế cho việc xác định ABI. `MemoryLayout` cần mô tả đúng thứ tự trường, kích thước, byte order và alignment của cấu trúc mà dữ liệu thực tế tuân theo. Với struct C, có thể phải thêm `paddingLayout(...)`, đặt `withByteAlignment(...)` hoặc chọn `ValueLayout` có byte order thích hợp. Đối chiếu với header và quy tắc ABI của nền tảng trước khi truy cập dữ liệu native.
+Do not use `VarHandle` as a substitute for determining the ABI. `MemoryLayout` must accurately describe the field order, size, byte order, and alignment of the structure that the actual data follows. For C structs, it may be necessary to add `paddingLayout(...)`, set `withByteAlignment(...)`, or pick a `ValueLayout` with the appropriate byte order. Cross-check against headers and platform ABI rules before accessing native data.
 
-## 11. Khi nào dùng `byteOffset`, `select`, `varHandle` hay `sliceHandle`?
+## 11. When to Use `byteOffset`, `select`, `varHandle`, or `sliceHandle`?
 
-Các phương thức trên giải quyết những nhu cầu khác nhau:
+These methods address different needs:
 
-| Phương thức | Khi nên dùng |
+| Method | When to use |
 | --- | --- |
-| `select(path...)` | Cần lấy layout con để kiểm tra kích thước, alignment, tên hoặc kiểu. |
-| `byteOffset(path...)` | Cần tính offset cố định của một thành phần. |
-| `byteOffsetHandle(path...)` | Cần tính offset với chỉ số sequence được truyền động khi chạy. |
-| `varHandle(path...)` | Cần đọc/ghi một giá trị tại vị trí được chọn trong layout. |
-| `sliceHandle(path...)` | Cần lấy một `MemorySegment` con tương ứng với layout được chọn. |
-| `arrayElementVarHandle(path...)` | Cần truy cập các phần tử liên tiếp có cùng layout, đặc biệt hữu ích với mảng độ dài thay đổi. |
+| `select(path...)` | Need to retrieve a sub-layout to inspect its size, alignment, name, or type. |
+| `byteOffset(path...)` | Need to compute the fixed offset of a component. |
+| `byteOffsetHandle(path...)` | Need to compute an offset with sequence indices passed dynamically at runtime. |
+| `varHandle(path...)` | Need to read/write a value at the position selected in the layout. |
+| `sliceHandle(path...)` | Need to obtain a sub-`MemorySegment` corresponding to the selected layout. |
+| `arrayElementVarHandle(path...)` | Need to access consecutive elements sharing the same layout, especially useful for variable-length arrays. |
 
-Nếu mục tiêu là đọc một trường nguyên thủy trong cấu trúc lồng nhau, `varHandle(...)` thường là lựa chọn trực tiếp. Nếu cần truyền cả một cấu trúc con cho hàm khác, `sliceHandle(...)` có thể phù hợp hơn vì nó tạo segment con thay vì đọc một giá trị đơn.
+If the goal is to read a primitive field inside a nested structure, `varHandle(...)` is usually the direct choice. If you need to pass an entire sub-structure to another function, `sliceHandle(...)` may be more appropriate because it produces a sub-segment rather than reading a single value.
 
-## 12. Quy trình áp dụng trong dự án
+## 12. Project Integration Workflow
 
-Khi tích hợp dữ liệu native hoặc định dạng nhị phân vào Java, có thể thực hiện theo các bước:
+When integrating native data or binary formats into Java, you can follow these steps:
 
-1. **Xác định cấu trúc nguồn**: đọc header C, đặc tả file hoặc hợp đồng dữ liệu để biết thứ tự trường, kiểu, kích thước và alignment.
-2. **Mô tả layout từ trong ra ngoài**: tạo `ValueLayout`, ghép thành `StructLayout`/`UnionLayout`, rồi tạo `SequenceLayout` cho các dãy.
-3. **Đặt tên member cần truy cập**: dùng `withName(...)` để layout path có thể chọn bằng tên.
-4. **Xây dựng path**: kết hợp `groupElement(...)`, `sequenceElement(...)` và `dereferenceElement()` khi cấu trúc yêu cầu.
-5. **Tạo handle dùng lại**: khai báo `VarHandle` ở nơi phù hợp, thường là `static final`.
-6. **Truyền đúng coordinate**: segment, base offset và chỉ số cho từng open path element.
-7. **Quản lý vòng đời**: chỉ truy cập segment khi arena/scope còn sống và thread được phép truy cập.
-8. **Kiểm thử với dữ liệu thật**: đối chiếu offset, giá trị đọc/ghi với cấu trúc native hoặc byte sequence đã biết.
+1. **Identify the source structure**: read the C header, file specification, or data contract to learn field order, types, sizes, and alignments.
+2. **Describe layouts from the inside out**: create `ValueLayout`s, combine them into `StructLayout`/`UnionLayout`, and create `SequenceLayout`s for sequences.
+3. **Name members to be accessed**: use `withName(...)` so layout paths can select by name.
+4. **Build paths**: combine `groupElement(...)`, `sequenceElement(...)`, and `dereferenceElement()` as the structure requires.
+5. **Create reusable handles**: declare `VarHandle` instances in an appropriate place, usually `static final`.
+6. **Pass exact coordinates**: segment, base offset, and indices for each open path element.
+7. **Manage lifetimes**: access segments only while the arena/scope is alive and the thread is allowed access.
+8. **Test with real data**: verify offsets and read/written values against native structures or known byte sequences.
 
-## 13. Kiến thức cần nhớ
+## 13. Key Points to Remember
 
-- `MemoryLayout` mô tả cấu trúc bộ nhớ; layout path chọn một layout con bên trong cấu trúc đó.
-- `groupElement(...)` đi qua member của struct/union; `sequenceElement(...)` đi qua phần tử của sequence.
-- `sequenceElement()` là open path element và tạo thêm coordinate chỉ số kiểu `long` cho `VarHandle`.
-- `MemoryLayout.varHandle(...)` tạo handle đọc/ghi value layout được chọn; coordinate cơ bản gồm segment và base offset.
-- `byteOffset(...)`, `select(...)` và `sliceHandle(...)` giải quyết nhu cầu tính offset, chọn layout và lấy segment con.
-- `arrayElementVarHandle(...)` hữu ích khi truy cập các phần tử liên tiếp, nhất là flexible array member.
-- Cần mô tả đúng alignment, padding, byte order và kích thước; đồng thời quản lý giới hạn và vòng đời của `MemorySegment`.
-- FFM API là API chính thức từ JDK 22 qua JEP 454 và vẫn là nền tảng hiện hành để làm việc với foreign memory trong Java.
+- `MemoryLayout` describes memory structure; a layout path selects a sub-layout inside that structure.
+- `groupElement(...)` traverses struct/union members; `sequenceElement(...)` traverses sequence elements.
+- `sequenceElement()` is an open path element and adds a `long` index coordinate to the `VarHandle`.
+- `MemoryLayout.varHandle(...)` creates a handle to read/write the selected value layout; basic coordinates include the segment and base offset.
+- `byteOffset(...)`, `select(...)`, and `sliceHandle(...)` address offset calculation, layout selection, and retrieving sub-segments.
+- `arrayElementVarHandle(...)` is useful when accessing consecutive elements, especially flexible array members.
+- Alignment, padding, byte order, and sizes must be described accurately, while also managing `MemorySegment` bounds and lifetimes.
+- The FFM API has been an official API since JDK 22 via JEP 454 and remains the current foundation for working with foreign memory in Java.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — chuẩn hóa FFM API trong JDK 22.
-- [MemoryLayout — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemoryLayout.html) — layout path, `select`, `byteOffset`, `varHandle`, `sliceHandle` và `arrayElementVarHandle`.
-- [MemoryLayout.PathElement — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemoryLayout.PathElement.html) — các path element cho group, sequence và dereference.
-- [Package `java.lang.foreign` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/package-summary.html) — API FFM hiện hành.
-- [Core Libraries Developer Guide, Chapter 12: Memory Layouts and Structured Access](https://docs.oracle.com/en/java/javase/26/core/java-core-libraries-developer-guide.pdf) — ví dụ thực tế dùng layout path và VarHandle.
+- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — standardization of the FFM API in JDK 22.
+- [MemoryLayout — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemoryLayout.html) — layout paths, `select`, `byteOffset`, `varHandle`, `sliceHandle`, and `arrayElementVarHandle`.
+- [MemoryLayout.PathElement — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemoryLayout.PathElement.html) — path elements for groups, sequences, and dereferencing.
+- [Package `java.lang.foreign` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/package-summary.html) — current FFM API.
+- [Core Libraries Developer Guide, Chapter 12: Memory Layouts and Structured Access](https://docs.oracle.com/en/java/javase/26/core/java-core-libraries-developer-guide.pdf) — practical examples using layout paths and VarHandles.

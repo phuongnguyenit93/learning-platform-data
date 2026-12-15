@@ -1,108 +1,108 @@
-# Kiểm thử đầu vào đa ngôn ngữ và mẫu regex không hợp lệ trong Java
+# Testing Multilingual Inputs and Malformed Regex Patterns in Java
 
-**Chủ đề:** Regex Unicode · **Bài học:** Kiểm thử đầu vào đa ngôn ngữ và mẫu không hợp lệ. Các ví dụ dùng Java 17+ và các API hiện hành của `java.util.regex`, `java.text.Normalizer` và `java.lang.String`.
+**Topic:** Unicode Regex · **Lesson:** Testing multilingual inputs and invalid patterns. The examples use Java 17+ and current APIs from `java.util.regex`, `java.text.Normalizer`, and `java.lang.String`.
 
-Một hệ thống nhận dữ liệu bằng nhiều ngôn ngữ có thể gặp hai loại lỗi **khác nhau**:
+A system accepting multilingual input can encounter two **distinct** classes of failures:
 
-1. **Đầu vào không thỏa chính sách**: regex biên dịch hợp lệ, nhưng nội dung chứa ký tự, độ dài, khoảng trắng hoặc tổ hợp Unicode không được chấp nhận. Khi đó `Matcher.matches()` trả `false`.
-2. **Biểu thức regex bị sai cú pháp**: `Pattern.compile(regex)` ném `PatternSyntaxException` **trước khi** kiểm tra dữ liệu. Một biểu thức hợp lệ về cú pháp vẫn có thể sai yêu cầu nghiệp vụ hoặc chạy quá chậm.
+1. **Input violates policy**: the regex compiles cleanly, but the content contains disallowed characters, length, whitespace, or Unicode sequences. In this case `Matcher.matches()` returns `false`.
+2. **Malformed regex syntax**: `Pattern.compile(regex)` throws `PatternSyntaxException` **before** checking any input. A syntactically valid regex can still violate business requirements or run too slowly.
 
-Muốn kiểm thử đúng, phải xây dựng hai bộ ca riêng: **ca dữ liệu** và **ca biên dịch mẫu**, rồi bổ sung kiểm thử hiệu năng và an toàn với dữ liệu không tin cậy.
+To test thoroughly, build two separate test suites: **input test cases** and **pattern-compilation test cases**, then add performance and safety tests for untrusted data.
 
-## 1. Định nghĩa chính sách đầu vào trước khi viết test
+## 1. Define the Input Policy Before Writing Tests
 
-Không có một regex “hỗ trợ mọi ngôn ngữ” phù hợp với mọi trường. Với từng trường dữ liệu, cần xác định:
+No single regex "supports all languages" for every field. For each field, decide:
 
-| Quyết định | Câu hỏi phải trả lời |
+| Decision | Questions to Answer |
 |---|---|
-| Phạm vi ký tự | Chấp nhận mọi chữ thuộc Unicode (`\p{L}`) hay chỉ một tập script được phép? Có cho dấu kết hợp (`\p{M}`), chữ số (`\p{Nd}`), dấu câu, emoji? |
-| Chuẩn hóa | So sánh theo NFC hay giữ nguyên từng mã Unicode? Có được phép biến đổi đầu vào trước khi lưu/tìm kiếm? |
-| Khoảng trắng | Chỉ cho U+0020, hay chấp nhận thêm tab, xuống dòng, NBSP? Cho một hay nhiều khoảng trắng? |
-| Độ dài | Giới hạn theo UTF-16 code unit, Unicode code point, hay grapheme cluster hiển thị? |
-| Khớp toàn bộ | Cần kiểm tra **toàn chuỗi** hay chỉ tìm một đoạn trong văn bản? |
-| Chữ hoa/thường | Có so khớp không phân biệt hoa/thường không? Quy tắc ngôn ngữ/locale có quan trọng không? |
-| Lỗi và tài nguyên | Khi regex do người dùng/cấu hình đưa vào bị sai thì trả lỗi gì? Có giới hạn kích thước đầu vào và thời gian xử lý không? |
+| Character scope | Accept all Unicode letters (`\p{L}`) or only an allowed set of scripts? Permit combining marks (`\p{M}`), digits (`\p{Nd}`), punctuation, emoji? |
+| Normalization | Compare in NFC or preserve exact Unicode code points? Is transforming input before storage/search allowed? |
+| Whitespace | Allow only U+0020, or also tabs, newlines, NBSP? Allow single or multiple spaces? |
+| Length | Limit by UTF-16 code units, Unicode code points, or visible grapheme clusters? |
+| Full match | Must the **entire string** match, or only a substring within text? |
+| Casing | Is matching case-insensitive? Do language/locale rules matter? |
+| Errors and resources | What error should be returned if a user/config-supplied regex is invalid? Are input size and execution time bounded? |
 
-**Chính sách minh họa cho phần thực hành:** một *tên hiển thị đơn giản* gồm 1–40 Unicode code point sau chuẩn hóa NFC; mỗi từ bắt đầu bằng chữ Unicode, sau đó là chữ hoặc dấu kết hợp; các từ phân tách bằng đúng một dấu cách ASCII; không chấp nhận chữ số, emoji, ký tự điều khiển, dấu câu hoặc khoảng trắng ở hai đầu. Đây là chính sách **cụ thể để kiểm thử**, không phải tiêu chuẩn tên người toàn cầu. Tên thực tế có thể cần dấu gạch nối, dấu nháy, ký tự nối đặc thù từng script và quy tắc sản phẩm riêng.
+**Illustrative policy for the hands-on section:** a *simple display name* consists of 1–40 Unicode code points after NFC normalization; each word starts with a Unicode letter followed by letters or combining marks; words are separated by exactly one ASCII space; digits, emoji, control characters, punctuation, and leading/trailing spaces are rejected. This is a **concrete policy for testing**, not a universal standard for personal names. Real names may need hyphens, apostrophes, script-specific joiners, and product-specific rules.
 
-Regex cho chính sách đó:
+Regex for that policy:
 
 ```regex
 \p{L}[\p{L}\p{M}]*(?: \p{L}[\p{L}\p{M}]*)*
 ```
 
-Trong Java string literal, phải viết dấu gạch chéo ngược thành `\\`, ví dụ `"\\p{L}"`. `\p{L}` nhận chữ thuộc các hệ chữ Unicode, `\p{M}` nhận dấu kết hợp; dấu cách trong mẫu ở trên là **U+0020 đúng một lần**, không phải `\s`. Lớp ký tự Unicode chỉ mô tả cấu trúc, **không bảo đảm** chính tả hay tính hợp lệ của mọi tên trong mọi ngôn ngữ.
+In a Java string literal, backslashes must be doubled to `\\`, e.g., `"\\p{L}"`. `\p{L}` matches letters across Unicode scripts and `\p{M}` matches combining marks; the space in the pattern above is **exactly one U+0020**, not `\s`. Unicode character classes describe structure only; they **do not guarantee** spelling or validity of all names across all languages.
 
-## 2. Những đặc điểm Unicode phải đưa vào bộ kiểm thử
+## 2. Unicode Characteristics to Include in Your Test Suite
 
-### 2.1. NFC, NFD và dấu kết hợp
+### 2.1. NFC, NFD, and Combining Marks
 
-Hai chuỗi trông giống nhau có thể dùng mã khác nhau: `"Hà"` chứa ký tự `à` dựng sẵn (NFC), còn `"Ha\u0300"` có `a` rồi dấu huyền kết hợp U+0300 (NFD). So sánh chuỗi trực tiếp hoặc regex trên chuỗi chưa chuẩn hóa có thể cho kết quả khác mong đợi. Khi hợp đồng dữ liệu cho phép, chuẩn hóa đầu vào với `Normalizer.normalize(input, Normalizer.Form.NFC)` **trước** khi kiểm thử regex, so sánh, lập chỉ mục hoặc lưu trữ; áp dụng nhất quán ở các bước.
+Two visually identical strings can use different code sequences: `"Hà"` contains precomposed `à` (NFC), whereas `"Ha\u0300"` has `a` followed by combining grave accent U+0300 (NFD). Direct string comparison or regex on unnormalized strings can behave unexpectedly. When the data contract permits, normalize input with `Normalizer.normalize(input, Normalizer.Form.NFC)` **before** regex validation, comparison, indexing, or storage, and apply it consistently across stages.
 
-NFC bảo toàn tương đương chuẩn tắc; **NFKC có thể gộp các ký tự tương thích** và làm thay đổi ý nghĩa nhận diện, nên không tự chuyển sang NFKC. Không tự chuẩn hóa mật khẩu, chữ ký, token, mã định danh không cho phép biến đổi hoặc dữ liệu đã có hợp đồng so sánh byte riêng.
+NFC preserves canonical equivalence; **NFKC can merge compatibility characters** and alter identifying meaning, so do not switch to NFKC automatically. Never normalize passwords, signatures, tokens, immutable identifiers, or data governed by a raw byte-comparison contract.
 
-### 2.2. Unicode class, chữ số và cờ regex
+### 2.2. Unicode Classes, Digits, and Regex Flags
 
-- `\p{L}` là category chữ; `\p{M}` là các dấu kết hợp; `\p{Nd}` là chữ số thập phân Unicode. Các lớp này rõ ý định hơn `[A-Za-z]` khi dữ liệu đa ngôn ngữ.
-- Theo cấu hình mặc định của Java `Pattern`, các lớp viết tắt như `\d`, `\w` và `\s` có phạm vi ASCII. `Pattern.UNICODE_CHARACTER_CLASS` (hoặc `(?U)`) làm chúng dùng quy tắc Unicode; vì vậy phải kiểm thử **cả có và không có cờ**. Ví dụ `[0-9]+` chỉ nhận số ASCII, `\p{Nd}+` nhận cả chữ số Arabic-Indic `١٢٣`.
-- `Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE` hỗ trợ đối chiếu hoa/thường theo Unicode. Điều đó **không thay thế** quy tắc biến đổi chữ theo locale, so sánh ngôn ngữ tự nhiên, hoặc chuẩn hóa Unicode.
-- `Pattern.CANON_EQ` có hỗ trợ tương đương chuẩn tắc nhưng có chi phí; với bài toán có hợp đồng NFC, thường rõ ràng hơn khi chuẩn hóa đầu vào một lần và kiểm thử dữ liệu sau chuẩn hóa.
-- Với kiểm tra toàn bộ dữ liệu, dùng `matcher.matches()`; `find()` chỉ cần tìm **một đoạn** trùng. Ví dụ `find()` có thể thấy `Alice` trong `Alice🙂`, dù toàn chuỗi không hợp lệ.
+- `\p{L}` is the letter category; `\p{M}` is combining marks; `\p{Nd}` is Unicode decimal digits. These classes express intent more clearly than `[A-Za-z]` for multilingual data.
+- By default in Java `Pattern`, shorthand classes such as `\d`, `\w`, and `\s` are ASCII-scoped. `Pattern.UNICODE_CHARACTER_CLASS` (or `(?U)`) switches them to Unicode rules; therefore test **both with and without the flag**. For example, `[0-9]+` accepts only ASCII digits, while `\p{Nd}+` also accepts Arabic-Indic digits `١٢٣`.
+- `Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE` enables Unicode-aware case matching. It **does not replace** locale-specific case transformations, natural-language collation, or Unicode normalization.
+- `Pattern.CANON_EQ` supports canonical equivalence matching at a performance cost; when an NFC contract applies, it is usually clearer to normalize the input once and test normalized data.
+- For full-input validation, use `matcher.matches()`; `find()` only requires **one matching subsequence**. For example, `find()` finds `Alice` inside `Alice🙂` even though the whole string is invalid.
 
-### 2.3. UTF-16, code point và grapheme cluster
+### 2.3. UTF-16, Code Points, and Grapheme Clusters
 
-`String.length()` trả số **UTF-16 code unit**, không phải số “ký tự nhìn thấy”. `codePointCount(0, s.length())` đếm Unicode code point. Ví dụ chuỗi emoji `👩‍💻` gồm **5** UTF-16 code unit, **3** code point (người phụ nữ + zero-width joiner + laptop), nhưng thường hiển thị như **một** grapheme cluster. Java `Pattern` hỗ trợ `\X` để khớp một Unicode extended grapheme cluster.
+`String.length()` returns the number of **UTF-16 code units**, not "visible characters". `codePointCount(0, s.length())` counts Unicode code points. For example, the emoji sequence `👩‍💻` has **5** UTF-16 code units, **3** code points (woman + zero-width joiner + laptop), yet typically renders as **one** grapheme cluster. Java `Pattern` supports `\X` to match a single Unicode extended grapheme cluster.
 
-Khi thiết kế giới hạn, chọn đơn vị theo nhu cầu: giới hạn xử lý/bộ nhớ theo byte hoặc code unit, giới hạn dữ liệu logic theo code point, độ dài mà người dùng nhìn thấy theo grapheme. Không tự cắt chuỗi bằng `substring` tại vị trí UTF-16 tùy ý vì có thể tách surrogate pair; khi cần, sử dụng API code point và kiểm thử ký tự nằm ngoài BMP.
+When setting limits, choose the unit to match the goal: bytes or code units for processing/memory limits, code points for logical data limits, and grapheme clusters for user-visible length. Do not slice strings with `substring` at arbitrary UTF-16 offsets, as that can split a surrogate pair; use code-point APIs when needed and test supplementary characters outside the BMP.
 
-### 2.4. Script trộn và ký tự vô hình
+### 2.4. Mixed Scripts and Invisible Characters
 
-`\p{L}` có thể nhận cả chữ Latin “a” lẫn chữ Cyrillic “а” (hai code point khác nhau nhưng nhìn tương tự). **NFC không phát hiện confusable/homograph**. Với username, domain label hoặc định danh nhạy cảm, cần chính sách script, cơ chế phát hiện confusable theo Unicode UTS #39 và kiểm thử riêng; không tùy tiện cấm trộn script đối với tên người dùng thật. Kiểm thử cả `U+200D` (zero-width joiner), `U+202E` (bidi override), `U+00A0` (non-breaking space), ký tự điều khiển và newline theo chính sách trường dữ liệu.
+`\p{L}` matches both Latin "a" and Cyrillic "а" (distinct code points that look alike). **NFC does not detect confusables/homographs**. For usernames, domain labels, or sensitive identifiers, apply script policies, confusable detection per Unicode UTS #39, and dedicated tests; do not arbitrarily ban mixed scripts for real personal names. Also test `U+200D` (zero-width joiner), `U+202E` (bidi override), `U+00A0` (non-breaking space), control characters, and newlines according to field policy.
 
-## 3. Ma trận kiểm thử đầu vào: dương, âm và biên
+## 3. Input Test Matrix: Positive, Negative, and Boundary Cases
 
-Các kỳ vọng trong bảng **chỉ áp dụng cho chính sách tên minh họa ở mục 1**. Trong test, hiển thị hoặc tạo chính xác các code point; hai chuỗi nhìn giống nhau có thể khác nhau về mã.
+The expectations in this table **apply only to the illustrative name policy from Section 1**. In tests, write or construct exact code points explicitly; two visually identical strings can differ in underlying codes.
 
-| Nhóm | Đầu vào | Kỳ vọng | Điều cần xác nhận |
+| Category | Input | Expected | What to Verify |
 |---|---|---|---|
-| Cơ bản | `Alice`, `A` | Hợp lệ | Một từ, biên dưới độ dài |
-| Tiếng Việt NFC | `Đặng Thị Hà` | Hợp lệ | Chữ có dấu dựng sẵn |
-| Tiếng Việt NFD | `Ha` + U+0300 | Hợp lệ sau NFC | Dấu huyền tách rời vẫn tương đương chuẩn tắc |
-| Cyrillic | `Мария` | Hợp lệ | Không giới hạn ASCII |
-| Arabic | `فاطمة` | Hợp lệ | Script khác Latin |
-| Han | `李雷` | Hợp lệ | Chữ Hán không có dấu cách |
-| Devanagari | `हिन्दी` | Hợp lệ | Dấu kết hợp trong chữ |
-| Trống hoặc null | `""`, `null` | Không hợp lệ | Không ném lỗi ngoài ý muốn |
-| Dấu đứng đầu | U+0301 + `A` | Không hợp lệ | Dấu kết hợp không được đứng đầu từ |
-| Khoảng trắng | `An  Bình`, ` Alice` | Không hợp lệ | Không tự trim nếu hợp đồng yêu cầu nguyên trạng |
-| Ký tự cấm | `A9`, `A🙂` | Không hợp lệ | Chính sách không nhận số, emoji |
-| Ký tự vô hình | `A` + U+200D + `B`; `A` + U+202E + `B` | Không hợp lệ | ZWJ, bidi control |
-| Xuống dòng | `A\nB` | Không hợp lệ | Không nhầm `find()` với `matches()` |
-| Quá dài | 41 lần `A` | Không hợp lệ | Biên trên theo code point |
+| Basic | `Alice`, `A` | Valid | Single word, lower length boundary |
+| Vietnamese NFC | `Đặng Thị Hà` | Valid | Precomposed accented letters |
+| Vietnamese NFD | `Ha` + U+0300 | Valid after NFC | Detached grave mark remains canonically equivalent |
+| Cyrillic | `Мария` | Valid | Not restricted to ASCII |
+| Arabic | `فاطمة` | Valid | Non-Latin script |
+| Han | `李雷` | Valid | Han characters without spaces |
+| Devanagari | `हिन्दी` | Valid | Combining marks within script |
+| Empty or null | `""`, `null` | Invalid | Does not throw unexpected exceptions |
+| Leading mark | U+0301 + `A` | Invalid | Combining mark cannot start a word |
+| Whitespace | `An  Bình`, ` Alice` | Invalid | Do not auto-trim if contract requires exact input |
+| Disallowed chars | `A9`, `A🙂` | Invalid | Policy rejects digits and emoji |
+| Invisible chars | `A` + U+200D + `B`; `A` + U+202E + `B` | Invalid | ZWJ, bidi control |
+| Newline | `A\nB` | Invalid | Do not confuse `find()` with `matches()` |
+| Too long | 41 repetitions of `A` | Invalid | Upper boundary in code points |
 
-Ngoài bảng, nên kiểm tra: chuỗi **đúng 40 code point**, một code point ngoài BMP, dấu kết hợp lặp bất thường, `\r\n`/`\u2028`, NBSP, surrogate lẻ trong Java string, biến thể emoji ZWJ, script trộn và dữ liệu được decode từ UTF-8. **Byte UTF-8 sai định dạng là lỗi ở bước giải mã**, không phải lỗi cú pháp regex; cấu hình decoder nghiêm ngặt nếu cần từ chối dữ liệu hỏng.
+Beyond the table, also test: a string of **exactly 40 code points**, a supplementary code point outside the BMP, unusual repeated combining marks, `\r\n`/`\u2028`, NBSP, lone surrogates in Java strings, ZWJ emoji sequences, mixed scripts, and UTF-8 decoded data. **Malformed UTF-8 byte sequences fail during decoding**, not regex parsing; configure a strict decoder if corrupted bytes must be rejected.
 
-## 4. Kiểm thử regex không hợp lệ và mẫu động
+## 4. Testing Invalid Regexes and Dynamic Patterns
 
-Sai cú pháp phải được phát hiện ngay khi gọi `Pattern.compile(...)`. Ví dụ chắc chắn lỗi:
+Syntax errors must be caught immediately when calling `Pattern.compile(...)`. Guaranteed invalid examples:
 
-| Biểu thức | Loại lỗi |
+| Expression | Error Type |
 |---|---|
-| `[` | Character class không đóng |
-| `(` | Nhóm không đóng |
-| `*abc` | Toán tử lặp thiếu biểu thức đứng trước |
-| `\p{NoSuchProperty}` | Tên thuộc tính Unicode không được hỗ trợ |
+| `[` | Unclosed character class |
+| `(` | Unclosed group |
+| `*abc` | Quantifier missing a preceding expression |
+| `\p{NoSuchProperty}` | Unsupported Unicode property name |
 
-Bắt **đúng** `PatternSyntaxException`; các thông tin `getPattern()`, `getDescription()` và `getIndex()` hữu ích cho chẩn đoán. `getIndex()` có thể là `-1` nếu không xác định vị trí. Không kiểm tra cứng nội dung `getMessage()` hay vị trí chính xác của mọi lỗi vì thông điệp/chi tiết có thể khác theo JDK. `Pattern.compile(null)` là lỗi đối số null (không cùng loại với regex sai cú pháp).
+Catch **specifically** `PatternSyntaxException`; `getPattern()`, `getDescription()`, and `getIndex()` are useful for diagnostics. `getIndex()` may be `-1` if the position is unknown. Do not assert exact `getMessage()` text or exact indices for every error, as message details can vary across JDKs. `Pattern.compile(null)` is a null-argument failure (not the same class of error as malformed regex syntax).
 
-Có hai trường hợp dữ liệu bên ngoài:
+There are two cases for external input:
 
-1. **Văn bản do người dùng nhập để tìm kiếm theo nghĩa đen:** dùng `Pattern.quote(userText)`, tránh việc `.`, `+`, `[` hoặc `(?i)` biến thành cú pháp regex. Nếu văn bản được chèn vào chuỗi thay thế của `replaceAll`, dùng `Matcher.quoteReplacement(replacementText)` để `$` và `\` được giữ nguyên.
-2. **Regex có chủ đích do người quản trị/cấu hình cung cấp:** xác thực và biên dịch trước khi áp dụng; giới hạn độ dài, các đặc tính cho phép và mức tài nguyên. Regex **biên dịch thành công vẫn có thể nguy hiểm**: mẫu có lặp lồng nhau trên đầu vào đối kháng có thể gây backtracking rất lớn. Không thử tải đối kháng không giới hạn trên luồng xử lý sản xuất; đặt ngân sách thực thi/cô lập thích hợp, dùng mẫu tuyến tính hoặc parser cụ thể nếu bài toán phù hợp hơn. `Matcher` không cung cấp API timeout tích hợp.
+1. **User-supplied text for literal search:** use `Pattern.quote(userText)` so `.`, `+`, `[`, or `(?i)` are not treated as regex syntax. When inserting text into a `replaceAll` replacement string, use `Matcher.quoteReplacement(replacementText)` so `$` and `\` stay literal.
+2. **Intentional regexes supplied by admins/config:** validate and compile up front; restrict length, allowed features, and resource usage. A regex that **compiles successfully can still be dangerous**: patterns with nested quantifiers on adversarial input can trigger massive backtracking. Do not run unbounded adversarial loads on production threads; set appropriate execution budgets or isolation, and prefer linear patterns or dedicated parsers where appropriate. `Matcher` does not provide a built-in timeout API.
 
-## 5. Chương trình Java 17+ chạy độc lập: 34 kiểm tra
+## 5. Standalone Java 17+ Program: 34 Checks
 
-Tạo tệp UTF-8 `UnicodeRegexInputTest.java`. Chương trình dùng kiểm tra assertion chủ động (không phụ thuộc cờ `-ea`), nên chạy được bằng JDK mà không cần thư viện test bên ngoài. `Pattern` được tái sử dụng; mỗi lần kiểm tra tạo một `Matcher` mới.
+Create the UTF-8 file `UnicodeRegexInputTest.java`. The program uses explicit assertion checks (independent of the `-ea` flag), so it runs with just the JDK without external test libraries. `Pattern` is reused; each check creates a new `Matcher`.
 
 ```java
 import java.text.Normalizer;
@@ -199,51 +199,51 @@ public class UnicodeRegexInputTest {
 }
 ```
 
-Biên dịch và chạy (với JDK 17 trở lên):
+Compile and run (on JDK 17 or later):
 
 ```bash
 javac --release 17 -encoding UTF-8 UnicodeRegexInputTest.java
 java UnicodeRegexInputTest
 ```
 
-Kết quả chuẩn khi mọi kiểm tra đều đạt:
+Standard output when all checks pass:
 
 ```text
 PASS: 34 checks
 ```
 
-Nếu có sai lệch, chương trình ném `AssertionError` với nhãn ca thất bại. Ví dụ này **chủ động** chỉ nhận tên không có dấu nháy/gạch nối, giới hạn 40 code point và không làm phép phân tích chính tả đa ngôn ngữ. Khi thay chính sách, cập nhật đồng thời matcher **và** các kỳ vọng trong bộ test.
+If any check fails, the program throws `AssertionError` with the failing case label. This example **intentionally** accepts only names without apostrophes or hyphens, limits length to 40 code points, and performs no multilingual spelling analysis. Whenever the policy changes, update both the matcher **and** the test expectations.
 
-## 6. Quy trình kiểm thử thực tế trong dự án
+## 6. Practical Testing Workflow in Projects
 
-1. **Lập bảng hợp đồng dữ liệu** cho từng trường: mã Unicode được phép, normalization, chiều dài, dấu cách, quy tắc locale, mức nhạy cảm bảo mật; tách trường tên người, tên tài khoản và mã định danh.
-2. **Xây corpus nhiều script**: dữ liệu NFC/NFD, chữ có dấu, chữ không dùng Latin, chữ số nhiều hệ, emoji, dấu kết hợp, ký tự vô hình, newline và dữ liệu rỗng. Ghi rõ kỳ vọng; tránh chỉ dùng ví dụ ASCII.
-3. **Kiểm tra các biên**: 0, 1, max, max+1 code point; cùng một từ ở NFC/NFD; ký tự ngoài BMP; khoảng trắng đầu/cuối; dãy dấu kết hợp. Với regex tìm kiếm, kiểm cả `matches()`/`find()` theo đúng nghiệp vụ.
-4. **Kiểm thử lỗi compile** độc lập với lỗi dữ liệu. Duy trì danh sách biểu thức lỗi và bảo đảm hệ thống báo lỗi cấu hình ở vị trí phù hợp mà không làm sập luồng xử lý.
-5. **Kiểm thử literal injection** bằng dữ liệu chứa `[](){}.*+?$^\`. Dùng `Pattern.quote` / `Matcher.quoteReplacement` khi người dùng cung cấp **văn bản** thay vì biểu thức.
-6. **Kiểm thử tài nguyên với giới hạn rõ ràng**: đặt trần kích thước chuỗi/regex, kiểm thử timeout trong môi trường cô lập có thể dừng tiến trình, tránh tạo mẫu backtracking nặng trong test thông thường. Không dùng kết quả biên dịch thành công làm bằng chứng an toàn.
-7. **Tích hợp CI và tái kiểm sau nâng JDK**: khóa bộ fixture gồm chính các code point (`U+...`), dùng test tham số hoặc test sinh dữ liệu có seed cố định, kiểm lại những phân loại có thể thay đổi theo phiên bản bảng Unicode của JDK.
+1. **Create a data contract table** for each field: allowed Unicode points, normalization, length, spaces, locale rules, security sensitivity; separate person names, account usernames, and identifiers.
+2. **Build a multi-script corpus**: NFC/NFD data, accented letters, non-Latin scripts, multi-script digits, emoji, combining marks, invisible characters, newlines, and empty inputs. Record explicit expectations; avoid ASCII-only examples.
+3. **Check boundaries**: 0, 1, max, and max+1 code points; the same word in NFC/NFD; non-BMP characters; leading/trailing whitespace; runs of combining marks. For search regexes, verify `matches()` vs. `find()` as required.
+4. **Test compile errors** independently of data errors. Maintain a list of invalid patterns and ensure configuration errors are reported at the right boundary without crashing request threads.
+5. **Test literal injection** using inputs containing `[](){}.*+?$^\`. Use `Pattern.quote` / `Matcher.quoteReplacement` whenever users provide **literal text** instead of expressions.
+6. **Test resource usage with clear limits**: cap string/regex lengths, run timeout tests in an isolated process-killable environment, and avoid generating pathological backtracking patterns in routine tests. Do not treat successful compilation as proof of safety.
+7. **Integrate into CI and re-verify on JDK upgrades**: pin fixtures using explicit code points (`U+...`), use parameterized or fixed-seed generative tests, and re-check character classifications that may shift across JDK Unicode table versions.
 
-Đối với đầu vào dạng byte, cần test riêng lớp decoding (UTF-8 không hợp lệ, byte cắt giữa ký tự); đối với kho dữ liệu cần test cả chuẩn hóa trước lưu và truy vấn lại. Regex **không** thay thế kiểm tra ngữ nghĩa như email, số điện thoại quốc gia, tên miền quốc tế hay định danh bảo mật.
+For byte-level inputs, test the decoding layer separately (invalid UTF-8 bytes, truncated multi-byte sequences); for data stores, test both pre-storage normalization and subsequent querying. Regex **does not** replace semantic validation such as email addresses, national phone numbers, internationalized domain names, or security identifiers.
 
-## 7. Các lỗi phổ biến cần phát hiện trong review
+## 7. Common Mistakes to Catch in Code Reviews
 
-- Viết `[A-Za-z]+` hoặc mặc định `\w+` rồi kết luận mọi tiếng Việt, Arabic, Devanagari đều hợp lệ.
-- Chỉ test chữ dựng sẵn mà bỏ chuỗi NFD; hoặc dùng NFKC mà không có yêu cầu thay đổi tương đương tương thích.
-- Lấy `String.length()` làm số ký tự người dùng nhìn thấy, cắt giữa surrogate pair, hoặc giả định `\X` và một code point luôn tương đương.
-- Dùng `find()` để kiểm tra dữ liệu phải khớp toàn bộ; sử dụng `\d` mà không xác định ASCII hay Unicode.
-- Chỉ test regex cú pháp sai mà không test regex đúng cú pháp nhưng sai phạm vi hoặc có chi phí không kiểm soát.
-- Ghép văn bản do người dùng nhập trực tiếp vào pattern hoặc replacement; xem mọi `PatternSyntaxException` như lỗi của dữ liệu đầu vào.
-- Áp quy tắc một script hoặc cấm mọi ký tự nối cho **tất cả** tên người, dù dữ liệu quốc tế của sản phẩm cần các hệ chữ phức tạp.
-- Viết assertion dựa vào nguyên văn `PatternSyntaxException.getMessage()`, khiến test phụ thuộc chi tiết hiển thị thay vì hành vi.
+- Writing `[A-Za-z]+` or default `\w+` and assuming Vietnamese, Arabic, and Devanagari are handled properly.
+- Testing only precomposed letters while skipping NFD strings; or using NFKC without a requirement for compatibility equivalence.
+- Treating `String.length()` as visible character count, slicing inside a surrogate pair, or assuming `\X` and one code point are always equivalent.
+- Using `find()` to validate inputs that must match in full; using `\d` without specifying ASCII vs. Unicode.
+- Testing only malformed regex syntax without testing syntactically valid regexes that have the wrong scope or unbounded cost.
+- Concatenating user-entered text directly into patterns or replacements; treating every `PatternSyntaxException` as an end-user input error.
+- Enforcing a single-script rule or banning all joiners for **every** person name, even when international product data requires complex scripts.
+- Writing assertions against exact `PatternSyntaxException.getMessage()` text, coupling tests to formatting details rather than behavior.
 
-## 8. Checklist hoàn thành bài
+## 8. Lesson Completion Checklist
 
-- [ ] Có ca dương và âm cho ít nhất tiếng Việt (NFC/NFD), chữ Latin mở rộng, Cyrillic, Arabic/Han và một hệ chữ dùng dấu kết hợp.
-- [ ] Có ca biên về độ dài code point, ký tự ngoài BMP, tổ hợp emoji, khoảng trắng và ký tự vô hình.
-- [ ] Có kiểm tra khác biệt `matches()`/`find()`, `\d` ASCII/Unicode, cờ so khớp chữ hoa/thường và quá trình normalization.
-- [ ] Có kiểm tra độc lập cho regex compile lỗi và xử lý `PatternSyntaxException`.
-- [ ] Dữ liệu literal được escape đúng; regex động có chính sách tài nguyên và phạm vi rõ ràng.
-- [ ] Ví dụ biên dịch với JDK mục tiêu, stdout khớp và CI theo dõi thay đổi phiên bản Unicode/JDK.
+- [ ] Positive and negative cases exist for at least Vietnamese (NFC/NFD), extended Latin, Cyrillic, Arabic/Han, and a script using combining marks.
+- [ ] Boundary cases cover code point length, supplementary characters outside the BMP, emoji sequences, whitespace, and invisible characters.
+- [ ] Tests verify `matches()` vs. `find()`, ASCII vs. Unicode `\d`, case-matching flags, and normalization steps.
+- [ ] Independent tests verify invalid regex compilation and `PatternSyntaxException` handling.
+- [ ] Literal data is properly escaped; dynamic regexes have explicit resource and scope policies.
+- [ ] Examples compile on the target JDK, stdout matches, and CI tracks JDK/Unicode version updates.
 
-**Tài liệu API và Unicode hiện hành:** [Java Pattern](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html), [Java PatternSyntaxException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/PatternSyntaxException.html), [Java Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html), [Unicode UAX #15 — Normalization](https://www.unicode.org/reports/tr15/), [Unicode UAX #29 — Text Segmentation](https://www.unicode.org/reports/tr29/), [Unicode UTS #39 — Security Mechanisms](https://www.unicode.org/reports/tr39/).
+**Current API and Unicode documentation:** [Java Pattern](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html), [Java PatternSyntaxException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/PatternSyntaxException.html), [Java Normalizer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html), [Unicode UAX #15 — Normalization](https://www.unicode.org/reports/tr15/), [Unicode UAX #29 — Text Segmentation](https://www.unicode.org/reports/tr29/), [Unicode UTS #39 — Security Mechanisms](https://www.unicode.org/reports/tr39/).

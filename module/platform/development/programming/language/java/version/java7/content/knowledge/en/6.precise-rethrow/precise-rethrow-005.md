@@ -1,22 +1,22 @@
-# Ném lại ngoại lệ trong Java: Ảnh hưởng của việc thay đổi biến ngoại lệ
+# Rethrowing Exceptions in Java: Impact of Modifying the Exception Variable
 
-## 1. Vấn đề cần hiểu
+## 1. The Issue to Understand
 
-Trong Java, biến khai báo tại `catch` là một **tham chiếu đến đối tượng exception vừa được bắt**. Khi ta dùng `throw e;`, Java ném đối tượng mà `e` đang tham chiếu tại thời điểm đó. Vì vậy, **việc gán lại biến ngoại lệ có thể thay đổi đối tượng thực sự được ném, làm mất hoặc thay đổi thông tin chẩn đoán và ảnh hưởng đến việc kiểm tra checked exception lúc biên dịch**.
+In Java, the variable declared in `catch` is a **reference to the exception object just caught**. When we use `throw e;`, Java throws the object that `e` currently references at that moment. Therefore, **reassigning the exception variable can change the object actually thrown, lose or alter diagnostic information, and affect compile-time checked exception checking**.
 
-Đặc biệt, từ **Java 7**, Java hỗ trợ **precise rethrow** (phân tích kiểu ngoại lệ chính xác khi ném lại). Tính năng này có liên hệ trực tiếp với việc biến `catch` có bị gán lại hay không.
+In particular, since **Java 7**, Java supports **precise rethrow** (accurate exception type analysis when rethrowing). This feature is directly linked to whether the `catch` variable is reassigned.
 
-Có ba tình huống khác nhau cần phân biệt:
+There are three distinct scenarios to tell apart:
 
-1. `catch (Exception e)` và **không gán lại `e`**: `e` là *effectively final*. Trong điều kiện thích hợp, trình biên dịch phân tích `throw e;` dựa trên các checked exception có thể phát sinh từ `try` thay vì luôn coi nó là `Exception` chung chung.
-2. `catch (Exception e)` và **gán lại `e`**: biến không còn *effectively final*. `throw e;` được xét theo kiểu khai báo của biến trong tình huống này; ví dụ, phương thức có thể phải khai báo `throws Exception` rộng hơn.
-3. `catch (IOException | ParseException e)` (multi-catch): biến `e` **ngầm `final`**, nên **không được gán lại**. Có thể ném lại đối tượng gốc bằng `throw e;` hoặc tạo exception mới trong **biến khác**.
+1. `catch (Exception e)` and **not reassigning `e`**: `e` is *effectively final*. Under the right conditions, the compiler analyzes `throw e;` based on the checked exceptions that can arise from `try` instead of always treating it as a generic `Exception`.
+2. `catch (Exception e)` and **reassigning `e`**: the variable is no longer *effectively final*. `throw e;` is evaluated according to the variable's declared type in this case; for example, the method may have to declare a broader `throws Exception`.
+3. `catch (IOException | ParseException e)` (multi-catch): variable `e` is **implicitly `final`**, so it **cannot be reassigned**. You can rethrow the original object with `throw e;` or create a new exception in **another variable**.
 
-Các quy tắc này vẫn được Java hiện đại áp dụng, bao gồm Java 17+.
+These rules still apply in modern Java, including Java 17+.
 
-## 2. Đối tượng exception và biến tham chiếu là hai thứ khác nhau
+## 2. The Exception Object and the Reference Variable Are Two Different Things
 
-Xét đoạn minh họa nằm bên trong một phương thức:
+Consider an illustrative snippet inside a method:
 
 ```java
 try {
@@ -26,26 +26,26 @@ try {
     e = new IOException("another failure");
 
     System.out.println(e == original); // false
-    throw e; // ném IOException mới, không còn ném original
+    throw e; // throws the new IOException, no longer throws original
 }
 ```
 
-Giả sử `readData()` có thể ném `IOException`. Khi một `IOException` bị bắt:
+Suppose `readData()` can throw `IOException`. When an `IOException` is caught:
 
-- `original` giữ tham chiếu đến **đối tượng exception gốc**.
-- Phép gán `e = new IOException(...)` chỉ đổi **tham chiếu nằm trong biến `e`**; nó không tự chỉnh sửa đối tượng mà `original` đang giữ.
-- Sau phép gán, `throw e;` ném **đối tượng mới**, có message và stack trace được tạo tại vị trí mới.
-- Nếu đối tượng mới không được liên kết với `original` qua `cause`, chuỗi nguyên nhân gốc bị mất khỏi exception được truyền lên.
+- `original` holds a reference to **the original exception object**.
+- The assignment `e = new IOException(...)` only changes **the reference stored in variable `e`**; it does not modify the object that `original` holds.
+- After the assignment, `throw e;` throws **the new object**, with a message and stack trace created at the new site.
+- If the new object is not linked to `original` via `cause`, the original cause chain is lost from the exception propagated upward.
 
-Đoạn trên là **minh họa**, không phải tệp Java độc lập. Trong ví dụ này, kiểu khai báo của `e` vẫn là `IOException`, nên bản thân việc gán lại **không buộc `throws` trở thành `Exception`**. Tuy nhiên, thay đổi đối tượng vẫn ảnh hưởng rõ rệt đến dữ liệu lỗi.
+The snippet above is **illustrative**, not a standalone Java file. In this example, the declared type of `e` is still `IOException`, so the reassignment itself **does not force `throws` to become `Exception`**. Nevertheless, changing the object still clearly affects error data.
 
-**Ghi nhớ:** “Thay đổi biến ngoại lệ” có ít nhất hai nghĩa cần tách bạch: **gán tham chiếu khác cho `e`** và **gọi phương thức làm thay đổi trạng thái của chính đối tượng exception**. Chúng là hai thao tác khác nhau.
+**Key takeaway:** "Modifying the exception variable" has at least two meanings to keep separate: **assigning a different reference to `e`** and **calling methods that mutate the state of the exception object itself**. Those are two different operations.
 
-## 3. Java 7 precise rethrow hoạt động thế nào?
+## 3. How Does Java 7 Precise Rethrow Work?
 
-### 3.1. Trước hết: checked exception và khai báo `throws`
+### 3.1. First: Checked Exceptions and `throws` Declarations
 
-Checked exception như `IOException` hoặc `ParseException` phải được bắt hoặc khai báo theo quy tắc kiểm tra ngoại lệ của Java. Một phương thức có thể khai báo nhiều kiểu cụ thể:
+Checked exceptions like `IOException` or `ParseException` must be caught or declared under Java's exception-checking rules. A method can declare multiple specific types:
 
 ```java
 static void load(boolean invalidFormat)
@@ -57,11 +57,11 @@ static void load(boolean invalidFormat)
 }
 ```
 
-Đây là **phương thức minh họa nằm trong một lớp** có import `java.io.IOException` và `java.text.ParseException`. Khi biên dịch, Java biết rằng thao tác `load(...)` có thể ném hai checked exception nêu trong chữ ký.
+This is an **illustrative method inside a class** importing `java.io.IOException` and `java.text.ParseException`. When compiling, Java knows that calling `load(...)` can throw the two checked exceptions listed in its signature.
 
-### 3.2. Single-catch với biến *effectively final*
+### 3.2. Single-Catch with an *Effectively Final* Variable
 
-Đoạn sau hợp lệ trên Java hiện đại:
+The following snippet is valid on modern Java:
 
 ```java
 static void precise(boolean invalidFormat)
@@ -76,59 +76,59 @@ static void precise(boolean invalidFormat)
 }
 ```
 
-Mặc dù biến `e` được **khai báo là `Exception`** (rộng hơn `IOException` và `ParseException`), phương thức **không cần** `throws Exception`. Lý do:
+Even though `e` is **declared as `Exception`** (broader than `IOException` and `ParseException`), the method **does not need** `throws Exception`. Reasons:
 
-- Phân tích checked exception của khối `try` cho thấy `load(...)` có thể ném `IOException` và `ParseException`.
-- `catch (Exception e)` bắt cả hai loại.
-- `e` **không bị gán lại** trong thân `catch`, nên nó là biến **effectively final**.
-- `throw e;` đủ điều kiện cho **precise rethrow**; trình biên dịch phân tích các kiểu ngoại lệ có thể thực sự được ném từ khối `try`, phù hợp với `throws IOException, ParseException`.
+- Checked exception analysis of the `try` block shows `load(...)` can throw `IOException` and `ParseException`.
+- `catch (Exception e)` catches both types.
+- `e` **is not reassigned** inside the `catch` body, so it is an **effectively final** variable.
+- `throw e;` qualifies for **precise rethrow**; the compiler analyzes the exception types that can actually be thrown from the `try` block, matching `throws IOException, ParseException`.
 
-Việc đọc `e.getMessage()`, truyền `e` vào hàm ghi log hoặc tạo biến khác tham chiếu tới `e` **không tự làm mất effectively final**, miễn bản thân `e` không được gán lại.
+Reading `e.getMessage()`, passing `e` to a logger, or creating another variable referencing `e` **does not forfeit effectively final status**, as long as `e` itself is not reassigned.
 
-**Không hiểu sai:** Precise rethrow là quy tắc **phân tích tại lúc biên dịch**. Ở runtime, `throw e;` vẫn ném **chính đối tượng đang được tham chiếu**, với loại, message, cause và stack trace thực tế của nó.
+**Do not misunderstand:** Precise rethrow is a **compile-time analysis rule**. At runtime, `throw e;` still throws **the exact object currently referenced**, with its actual type, message, cause, and stack trace.
 
-### 3.3. Vì sao “effectively final” quan trọng?
+### 3.3. Why Does "Effectively Final" Matter?
 
-Một biến local/parameter được coi là *effectively final* khi theo quy tắc ngôn ngữ nó không bị gán lại sau khi được khởi tạo. Với biến `catch (Exception e)`, chỉ cần để nguyên tham chiếu là được; **không bắt buộc viết từ khóa `final`**.
+A local variable or parameter is considered *effectively final* when under language rules it is never reassigned after initialization. For `catch (Exception e)`, leaving the reference untouched is enough; **writing the `final` keyword is not mandatory**.
 
 ```java
 try {
     load(true);
 } catch (Exception e) {
-    Exception same = e;              // hợp lệ; e không bị gán lại
+    Exception same = e;              // valid; e is not reassigned
     System.out.println(same.getMessage());
-    throw e;                         // vẫn đủ điều kiện precise rethrow
+    throw e;                         // still qualifies for precise rethrow
 }
 ```
 
-Đoạn trên là minh họa trong một phương thức có `throws` phù hợp. Biến `same` được tạo mới, còn `e` giữ nguyên. Ngược lại, phép gán dù trông “vô hại” như `e = e;` cũng khiến `e` không còn thỏa điều kiện *effectively final*.
+The snippet above is an illustration inside a method with an appropriate `throws`. A new variable `same` is created, while `e` stays untouched. Conversely, even an assignment that looks "harmless" such as `e = e;` makes `e` no longer satisfy the *effectively final* condition.
 
-## 4. Điều gì xảy ra khi gán lại `e` trong một single-catch?
+## 4. What Happens When `e` Is Reassigned in a Single-Catch?
 
-Trong **single-catch** như `catch (Exception e)`, Java **cho phép** gán lại biến nếu không khai báo `final`. Nhưng khi đã gán lại, compiler không thể áp dụng quy tắc precise rethrow như ở mục trước.
+In a **single-catch** such as `catch (Exception e)`, Java **allows** reassigning the variable if it is not declared `final`. But once reassigned, the compiler cannot apply the precise rethrow rule from the previous section.
 
-### 4.1. Ví dụ lỗi biên dịch vì mất precise rethrow
+### 4.1. Compile Error Example Due to Losing Precise Rethrow
 
 ```java
-// Minh họa CỐ Ý KHÔNG BIÊN DỊCH:
+// Illustration INTENTIONALLY DOES NOT COMPILE:
 static void invalid(boolean invalidFormat)
         throws IOException, ParseException {
     try {
         load(invalidFormat);
     } catch (Exception e) {
         e = new Exception("translated failure", e);
-        throw e; // lỗi: Exception rộng hơn throws đã khai báo
+        throw e; // error: Exception is broader than declared throws
     }
 }
 ```
 
-Điểm quyết định nằm ở dòng **`e = new Exception(...)`**. Vì `e` đã bị gán lại, kiểu checked exception được xét tại `throw e;` là kiểu khai báo `Exception`, không còn bộ kiểu chính xác `IOException`/`ParseException` từ `try`.
+The decisive point is at the line **`e = new Exception(...)`**. Because `e` has been reassigned, the checked exception type evaluated at `throw e;` is the declared type `Exception`, no longer the exact set `IOException`/`ParseException` from `try`.
 
-Nếu khai báo chỉ `throws IOException, ParseException`, `javac` báo lỗi checked exception `Exception` chưa được xử lý hoặc khai báo, thường có dạng `unreported exception java.lang.Exception; must be caught or declared to be thrown`.
+If declaring only `throws IOException, ParseException`, `javac` reports an unhandled/undeclared checked exception `Exception` error, typically shaped like `unreported exception java.lang.Exception; must be caught or declared to be thrown`.
 
-**Đây là lỗi compile-time**, ngay cả khi điều kiện chạy thực tế của chương trình có vẻ chỉ phát sinh hai exception ban đầu. Java không suy luận lại precise rethrow từ giá trị sau phép gán.
+**This is a compile-time error**, even if the program's runtime conditions appear to produce only the two original exceptions. Java does not re-infer precise rethrow from the post-assignment value.
 
-### 4.2. Có thể khai báo `throws Exception`, nhưng phải hiểu hệ quả
+### 4.2. You Can Declare `throws Exception`, but Understand the Consequences
 
 ```java
 static void changed(boolean invalidFormat) throws Exception {
@@ -141,18 +141,18 @@ static void changed(boolean invalidFormat) throws Exception {
 }
 ```
 
-Đoạn này hợp lệ vì phương thức khai báo `throws Exception`. Tuy nhiên:
+This snippet is valid because the method declares `throws Exception`. However:
 
-- API của phương thức nay khai báo một loại checked exception **rộng hơn**, nên caller có thể phải xử lý `Exception` thay vì chỉ hai loại gốc.
-- Đối tượng được ném ra là **`Exception` mới**, không còn đối tượng gốc.
-- Vì constructor được gọi bằng `new Exception(message, e)`, exception gốc **được giữ làm cause**, nên vẫn có thể truy cập qua `getCause()`.
-- Stack trace của exception mới đánh dấu **vị trí tạo wrapper**; stack trace của cause vẫn cho biết điểm phát sinh lỗi cũ.
+- The method's API now declares a **broader** checked exception type, so callers may have to handle `Exception` rather than just the two original types.
+- The thrown object is **the new `Exception`**, no longer the original object.
+- Because the constructor was invoked with `new Exception(message, e)`, the original exception **is preserved as the cause**, so it can still be accessed via `getCause()`.
+- The new exception's stack trace marks **where the wrapper was created**; the cause's stack trace still shows where the old error originated.
 
-Nếu viết `e = new Exception("translated failure");` mà **không truyền `e` làm cause**, bạn sẽ đánh mất quan hệ nguyên nhân trên exception được ném ra.
+If you write `e = new Exception("translated failure");` **without passing `e` as the cause**, you lose the causal link on the thrown exception.
 
-Đôi khi hợp đồng API có lý do chính đáng để khai báo một exception chung. Tuy nhiên, **gán lại biến catch không phải cách cần thiết để bọc exception**.
+Sometimes an API contract has a legitimate reason to declare a general exception. However, **reassigning the catch variable is not a necessary way to wrap an exception**.
 
-### 4.3. Tình huống tinh tế: kiểu catch đã hẹp sẵn
+### 4.3. Subtle Case: The Catch Type Is Already Narrow
 
 ```java
 static void handleIo() throws IOException {
@@ -165,11 +165,11 @@ static void handleIo() throws IOException {
 }
 ```
 
-Đoạn này vẫn biên dịch với `throws IOException` bởi vì kiểu khai báo của `e` **đã là `IOException`**. Điều mất đi ở đây là **đối tượng lỗi gốc**, không phải tính hợp lệ của chữ ký `throws`. Do đó không thể nói “cứ gán lại exception là chương trình không biên dịch”: **tác động đến kiểm tra kiểu phụ thuộc kiểu khai báo và các exception được ném**.
+This snippet still compiles with `throws IOException` because the declared type of `e` **is already `IOException`**. What is lost here is **the original error object**, not the validity of the `throws` signature. Therefore, you cannot claim "reassigning an exception always prevents compilation": **the effect on type checking depends on the declared type and the thrown exceptions**.
 
-## 5. Multi-catch: không thể gán lại biến ngoại lệ
+## 5. Multi-Catch: Cannot Reassign the Exception Variable
 
-Từ Java 7, một multi-catch gom các kiểu exception có chính sách xử lý chung:
+Since Java 7, a multi-catch groups exception types sharing a handling policy:
 
 ```java
 static void handleBoth(boolean invalidFormat)
@@ -183,31 +183,31 @@ static void handleBoth(boolean invalidFormat)
 }
 ```
 
-Ở đây, `e` được **ngầm khai báo `final`**. Điều đó có nghĩa:
+Here, `e` is **implicitly declared `final`**. That means:
 
 ```java
-// Minh họa CỐ Ý KHÔNG BIÊN DỊCH:
+// Illustration INTENTIONALLY DOES NOT COMPILE:
 static void invalidMulti(boolean invalidFormat)
         throws IOException, ParseException {
     try {
         load(invalidFormat);
     } catch (IOException | ParseException e) {
-        e = new IOException("replacement"); // lỗi biên dịch
+        e = new IOException("replacement"); // compile error
         throw e;
     }
 }
 ```
 
-Trình biên dịch sẽ báo đại ý **`multi-catch parameter e may not be assigned`**. Điều cấm này áp dụng cho **mọi phép gán lại biến `e`**, kể cả `e = e;`; không phụ thuộc việc exception mới có cùng loại hay không.
+The compiler will report something like **`multi-catch parameter e may not be assigned`**. This prohibition applies to **every reassignment of variable `e`**, including `e = e;`, regardless of whether the new exception has the same type or not.
 
-Lý do cần phân biệt:
+Why distinguish them:
 
-- **Single-catch `catch (Exception e)`:** biến **không tự động `final`**, có thể gán lại nhưng mất *effectively final*.
-- **Multi-catch `catch (IOException | ParseException e)`:** biến **ngầm `final`**, gán lại là lỗi biên dịch.
-- Trong cả hai trường hợp, `throw e;` khi `e` chưa bị gán lại vẫn có thể giữ nguyên đối tượng lỗi.
-- Không nên dùng từ “effectively final” để mô tả chính xác bản chất khai báo của biến multi-catch: theo đặc tả nó là **implicitly final**.
+- **Single-catch `catch (Exception e)`:** the variable is **not automatically `final`**; it can be reassigned, losing *effectively final*.
+- **Multi-catch `catch (IOException | ParseException e)`:** the variable is **implicitly `final`**; reassigning it is a compile error.
+- In both cases, `throw e;` when `e` has not been reassigned preserves the original error object.
+- Do not use the phrase "effectively final" to accurately describe a multi-catch variable's declaration nature: per the specification, it is **implicitly final**.
 
-Bên trong multi-catch, có thể **tạo biến khác** để lưu wrapper:
+Inside a multi-catch, you can **create another variable** to hold a wrapper:
 
 ```java
 try {
@@ -219,28 +219,28 @@ try {
 }
 ```
 
-Đây là minh họa trong một phương thức có `load(...)` và các import phù hợp. `e` không bị gán lại; cause của `wrapped` giữ thông tin gốc. Vì `IllegalStateException` là unchecked exception, phương thức không bắt buộc thêm `throws` chỉ để ném wrapper này.
+This is an illustration inside a method with `load(...)` and appropriate imports. `e` is not reassigned; the `cause` of `wrapped` retains the original information. Because `IllegalStateException` is an unchecked exception, the method is not forced to add `throws` just to throw this wrapper.
 
-## 6. So sánh ba chiến lược ném lại
+## 6. Comparing Three Rethrow Strategies
 
-| Cách xử lý | Đối tượng đi lên caller | Thông tin lỗi gốc | Ảnh hưởng đến checked exception |
+| Approach | Object Sent Up to Caller | Original Error Information | Impact on Checked Exceptions |
 | --- | --- | --- | --- |
-| `throw e;`, `e` không bị gán lại | Chính đối tượng đã bắt | Giữ đầy đủ object/cause/stack trace ban đầu | Có thể dùng precise rethrow nếu đủ điều kiện |
-| `e = new Exception("context", e); throw e;` | Exception mới | Giữ qua `getCause()` do đã truyền `e` cũ làm cause | Mất precise rethrow với catch `Exception`; có thể cần `throws Exception` |
-| `throw new IllegalStateException("context", e);` | Wrapper unchecked mới | Giữ qua `getCause()` | Không cần khai báo wrapper unchecked; các exception trong `try` vẫn cần xử lý đúng |
-| `throw new Exception("context");` | Exception mới | **Mất cause** nếu không liên kết lỗi cũ | Checked exception mới cần `throws`/`catch` thích hợp |
-| `catch (A | B e) { e = ...; }` | Không có kết quả runtime | Không chạy vì lỗi biên dịch | Biến multi-catch ngầm final nên không gán được |
+| `throw e;`, `e` not reassigned | The exact caught object | Retains full original object/cause/stack trace | Can use precise rethrow if eligible |
+| `e = new Exception("context", e); throw e;` | New `Exception` | Retained via `getCause()` because old `e` was passed as cause | Loses precise rethrow with `Exception` catch; may need `throws Exception` |
+| `throw new IllegalStateException("context", e);` | New unchecked wrapper | Retained via `getCause()` | No need to declare unchecked wrapper; exceptions in `try` still need proper handling |
+| `throw new Exception("context");` | New `Exception` | **Loses cause** if old error is not linked | New checked exception needs appropriate `throws`/`catch` |
+| `catch (A | B e) { e = ...; }` | No runtime result | Does not run due to compile error | Multi-catch variable is implicitly final so cannot be assigned |
 
-**Lời khuyên:** Với mục đích giữ nguyên lỗi, dùng `throw e;`. Nếu tầng hiện tại cần diễn đạt lại lỗi dưới khái niệm khác, tạo **wrapper mới** bằng constructor nhận `cause`, chẳng hạn `new ServiceException("...", e)`. Không cần sửa tham chiếu `e` chỉ để đổi loại exception.
+**Advice:** When aiming to preserve the error, use `throw e;`. If the current layer needs to re-express the error under a different concept, create a **new wrapper** using a constructor taking `cause`, such as `new ServiceException("...", e)`. There is no need to mutate the `e` reference just to change the exception type.
 
-## 7. Ví dụ Java 17+ đầy đủ: chính xác khi ném lại và thay biến
+## 7. Complete Java 17+ Example: Precise Rethrow vs. Replacing the Variable
 
-Chương trình sau cho thấy sự khác biệt giữa hai hàm:
+The following program demonstrates the difference between the two methods:
 
-- `precise` dùng `catch (Exception error)` nhưng **không gán lại** `error`; phương thức chỉ cần khai báo hai checked exception cụ thể.
-- `changed` **gán lại** `error` thành một đối tượng `Exception` mới nên có chữ ký `throws Exception`. Constructor wrapper vẫn giữ nguyên lỗi ban đầu làm `cause`.
+- `precise` uses `catch (Exception error)` but **does not reassign** `error`; the method only needs to declare the two specific checked exceptions.
+- `changed` **reassigns** `error` to a new `Exception` object, so it has signature `throws Exception`. The wrapper constructor still preserves the original error as `cause`.
 
-Tạo tệp **`RethrowVariableDemo.java`**:
+Create the file **`RethrowVariableDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -306,14 +306,14 @@ public final class RethrowVariableDemo {
 }
 ```
 
-Biên dịch, chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac RethrowVariableDemo.java
 java RethrowVariableDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 captured=IOException
@@ -326,28 +326,28 @@ cause=ParseException
 causeMessage=bad input
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `precise(false)` bắt một `IOException`. Biến `error` không bị gán lại, nên `throw error;` ném chính exception gốc, và caller bắt được bằng `IOException | ParseException`.
-2. `precise(true)` bắt `ParseException`, cũng giữ đúng loại runtime khi ném lại.
-3. `changed(true)` ban đầu bắt `ParseException`, nhưng sau `error = new Exception(...)` thì `error` chỉ đến wrapper mới. Caller nhận đối tượng có loại runtime là `Exception`.
-4. Vì wrapper được tạo bằng `new Exception("translated failure", error)`, `getCause()` trả `ParseException` gốc và `getMessage()` của cause vẫn là `"bad input"`.
-5. `throws Exception` của `changed` là hệ quả của cách khai báo/ném lại biến rộng; nó không nói rằng exception gốc đã mất. Cause và kiểu kiểm tra compile-time là **hai trục độc lập**.
+1. `precise(false)` catches an `IOException`. Variable `error` is not reassigned, so `throw error;` throws the original exception itself, and the caller catches it with `IOException | ParseException`.
+2. `precise(true)` catches `ParseException`, also keeping the exact runtime type when rethrown.
+3. `changed(true)` initially catches `ParseException`, but after `error = new Exception(...)`, `error` points to the new wrapper. The caller receives an object whose runtime type is `Exception`.
+4. Because the wrapper was created with `new Exception("translated failure", error)`, `getCause()` returns the original `ParseException` and the cause's `getMessage()` remains `"bad input"`.
+5. `throws Exception` on `changed` is a consequence of declaring/rethrowing a broad variable; it does not mean the original exception was lost. Cause and compile-time type checking are **two independent axes**.
 
-Chương trình này cho đầu ra ổn định, không cần thư viện ngoài, và minh họa riêng hành vi của **việc đổi tham chiếu `catch`**.
+This program yields deterministic output, needs no external libraries, and specifically illustrates the behavior of **changing the `catch` reference**.
 
-## 8. Đổi biến và chỉnh sửa chính đối tượng exception không giống nhau
+## 8. Changing the Variable vs. Mutating the Exception Object Itself Are Not the Same
 
-### 8.1. Gán lại tham chiếu `e`
+### 8.1. Reassigning Reference `e`
 
 ```java
 Exception original = e;
 e = new Exception("new error", original);
 ```
 
-Dòng thứ hai làm `e` tham chiếu exception **khác**. Đối tượng cũ vẫn có thể truy cập qua `original` hoặc `e.getCause()` nếu wrapper được tạo đúng.
+The second line makes `e` reference a **different** exception. The old object can still be accessed via `original` or `e.getCause()` if the wrapper was constructed properly.
 
-### 8.2. Đọc thông tin không làm mất effectively final
+### 8.2. Reading Information Does Not Forfeit Effectively Final
 
 ```java
 String message = e.getMessage();
@@ -355,21 +355,21 @@ Throwable cause = e.getCause();
 StackTraceElement[] frames = e.getStackTrace();
 ```
 
-Các dòng này không gán lại `e`, nên **không tự vô hiệu hóa precise rethrow**. Chúng chỉ đọc thông tin. Tuy nhiên, đọc một số trường chẩn đoán khác với đảm bảo chúng luôn khác `null`: chẳng hạn `getCause()` có thể `null`, stack trace có thể rỗng.
+These lines do not reassign `e`, so they **do not invalidate precise rethrow**. They only read information. However, reading diagnostic fields differs from guaranteeing they are always non-`null`: for example, `getCause()` can be `null`, and the stack trace can be empty.
 
-### 8.3. Gọi phương thức làm thay đổi trạng thái Throwable
+### 8.3. Calling Methods That Mutate `Throwable` State
 
-Một số phương thức có thể tác động đến **chính đối tượng exception**:
+Some methods can affect **the exception object itself**:
 
-- `e.addSuppressed(another)` gắn thêm exception phụ nếu được phép; không đổi tham chiếu `e`, nhưng thay đổi thông tin được báo cáo.
-- `e.fillInStackTrace()` ghi lại stack trace theo điểm gọi hiện tại, có thể che đi vị trí exception ban đầu; cần tránh khi mục tiêu là giữ nguyên chẩn đoán.
-- `e.initCause(cause)` cố thiết lập cause và có ràng buộc nghiêm ngặt; nếu cause đã được khởi tạo, có thể ném `IllegalStateException`. Thay vì sửa cause trên exception gốc, thường nên tạo wrapper mới bằng constructor nhận `cause`.
+- `e.addSuppressed(another)` attaches an auxiliary exception if allowed; it does not change reference `e`, but alters the reported information.
+- `e.fillInStackTrace()` re-records the stack trace at the current call point, which can obscure the original exception location; avoid it when the goal is preserving diagnostics.
+- `e.initCause(cause)` attempts to set the cause and has strict constraints; if the cause is already initialized, it can throw `IllegalStateException`. Rather than mutating the cause on the original exception, usually create a new wrapper with a constructor taking `cause`.
 
-**Điểm then chốt:** Precise rethrow chủ yếu phụ thuộc điều kiện **biến bắt lỗi có bị gán lại hay không**. Việc gọi method trên `e` có thể không làm biến mất *effectively final*, nhưng vẫn có thể **làm thay đổi chẩn đoán runtime**. Đừng đồng nhất hai vấn đề.
+**Key point:** Precise rethrow primarily depends on whether **the caught variable is reassigned or not**. Calling methods on `e` may not make the variable lose *effectively final* status, yet it can still **alter runtime diagnostics**. Do not conflate the two issues.
 
-## 9. Giữ nguyên nguyên nhân khi chuyển đổi lỗi theo tầng
+## 9. Preserving the Cause When Translating Errors Across Layers
 
-Ở ranh giới giữa các tầng (ví dụ đọc dữ liệu → xử lý nghiệp vụ), đôi khi cần đổi loại exception để API không phụ thuộc vào chi tiết của thư viện bên dưới. Hãy tạo loại exception nghiệp vụ rõ nghĩa:
+At boundaries between layers (e.g., data reading → business processing), it is sometimes necessary to change the exception type so the API does not depend on details of underlying libraries. Create a meaningful business exception type:
 
 ```java
 final class ImportFailure extends RuntimeException {
@@ -387,16 +387,16 @@ static void importFile(boolean invalidFormat) {
 }
 ```
 
-Đây là **đoạn minh họa trong cùng một lớp** có phương thức `load(...)` đã giới thiệu. Cách viết này:
+This is an **illustrative snippet in the same class** as the `load(...)` method introduced earlier. This style:
 
-- Không gán lại biến multi-catch `e` nên không vi phạm quy tắc ngầm final.
-- Tạo lỗi tầng nghiệp vụ chứa **ngữ cảnh mới** và vẫn giữ cause là exception gốc.
-- Cho phép công cụ log in được cả stack trace của wrapper và cause.
-- Không cần nới chữ ký `throws` của `importFile` chỉ vì `ImportFailure` là unchecked exception.
+- Does not reassign multi-catch variable `e`, so it does not violate the implicit final rule.
+- Creates a business-layer error containing **new context** while preserving the original exception as `cause`.
+- Enables logging tools to print both the wrapper's stack trace and the cause's.
+- Does not require widening `importFile`'s `throws` signature simply because `ImportFailure` is an unchecked exception.
 
-Nếu chính sách API yêu cầu exception checked riêng, có thể thiết kế `ImportFailure extends Exception` rồi khai báo `throws ImportFailure` phù hợp. **Đừng chọn checked hay unchecked chỉ để né quy tắc ngôn ngữ; hãy dựa trên hợp đồng xử lý lỗi của tầng gọi.**
+If the API policy requires a dedicated checked exception, you can design `ImportFailure extends Exception` and declare `throws ImportFailure` accordingly. **Do not choose checked or unchecked just to evade language rules; base it on the caller's error-handling contract.**
 
-### 9.1. Không nên log rồi ném lại ở mọi tầng
+### 9.1. Avoid Logging and Rethrowing at Every Layer
 
 ```java
 catch (IOException | ParseException e) {
@@ -405,68 +405,68 @@ catch (IOException | ParseException e) {
 }
 ```
 
-Đoạn này hợp lệ trong phương thức có chữ ký `throws` phù hợp, nhưng nếu caller cũng ghi log cùng exception, bạn có thể tạo nhiều log trùng. Thường nên giữ exception/cause trong các tầng trung gian và ghi log đầy đủ tại ranh giới nơi lỗi được xử lý cuối cùng.
+This snippet is valid in a method with a matching `throws` signature, but if the caller also logs the same exception, you can create duplicate logs. Usually it is better to preserve the exception/cause in intermediate layers and log fully at the boundary where the error is finally handled.
 
-Với logger, truyền **đối tượng `Throwable`** quan trọng hơn việc chỉ ghi `e.getMessage()`. Đồng thời tránh đưa secret, token, mật khẩu hoặc dữ liệu nhạy cảm vào message khi thêm ngữ cảnh.
+With loggers, passing **the `Throwable` object** is more important than logging only `e.getMessage()`. Also avoid putting secrets, tokens, passwords, or sensitive data into messages when adding context.
 
-## 10. Bảng quy tắc kiểm tra lúc biên dịch
+## 10. Compile-Time Checking Rules Table
 
-| Trường hợp | Có thể gán lại biến `catch`? | `throw e;` có thể precise rethrow? |
+| Case | Can the `catch` Variable Be Reassigned? | Can `throw e;` Use Precise Rethrow? |
 | --- | --- | --- |
-| `catch (Exception e)` không gán lại | **Có thể** theo cú pháp, nhưng thực tế **không gán** | **Có**, khi đủ điều kiện phân tích các kiểu ném từ `try` |
-| `catch (Exception e)` đã có `e = ...` | **Có**, vì single-catch không ngầm final | **Không** theo điều kiện biến effectively final; xét kiểu khai báo của `e` |
-| `catch (final Exception e)` | **Không** | **Có**, nếu điều kiện về các kiểu trong `try` phù hợp |
-| `catch (IOException e)` với `e = new IOException(...)` | **Có** nếu không `final` | Không áp dụng precise rethrow theo cùng điều kiện, nhưng `throws IOException` vẫn đủ nếu ném lại một `IOException` |
-| `catch (IOException | ParseException e)` | **Không**, biến ngầm final | **Có**, với các checked exception thực sự có thể được ném |
-| `catch (IOException | ParseException e)` với `e = ...` | **Không hợp lệ khi biên dịch** | Không có hành vi runtime để đánh giá |
+| `catch (Exception e)` not reassigned | **Syntactically yes**, though **not assigned** in practice | **Yes**, when eligible under `try` throw analysis |
+| `catch (Exception e)` with `e = ...` | **Yes**, because single-catch is not implicitly final | **No** under the effectively final variable condition; uses declared type of `e` |
+| `catch (final Exception e)` | **No** | **Yes**, if conditions on `try` types fit |
+| `catch (IOException e)` with `e = new IOException(...)` | **Yes** if not `final` | Does not apply precise rethrow under the same condition, though `throws IOException` still suffices if throwing an `IOException` |
+| `catch (IOException | ParseException e)` | **No**, variable is implicitly final | **Yes**, for the checked exceptions that can actually be thrown |
+| `catch (IOException | ParseException e)` with `e = ...` | **Invalid at compile time** | No runtime behavior to evaluate |
 
-Một lỗi thực tế là nhìn thấy `throws Exception` xuất hiện sau khi sửa code rồi nghĩ rằng “compiler phân tích ngoại lệ kém hơn phiên bản cũ”. Thực ra **việc gán lại biến** đã thay đổi cơ sở để compiler sử dụng precise rethrow.
+A real-world mistake is seeing `throws Exception` appear after editing code and thinking "the compiler's exception analysis got worse than an older version." In reality, **reassigning the variable** removed the basis for the compiler to use precise rethrow.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-1. **“Biến `catch` luôn là final.”** Sai: single-catch thông thường không ngầm final; multi-catch có nhiều lựa chọn kiểu `A | B` mới ngầm final.
-2. **“Không viết `final` thì không thể precise rethrow.”** Sai: single-catch biến **effectively final** cũng được áp dụng.
-3. **“Gán lại exception chỉ là thay message, không ảnh hưởng gì khác.”** Sai: khi gán đối tượng mới, kiểu runtime, stack trace, cause và yêu cầu checked exception có thể thay đổi.
-4. **“Gán lại biến trong multi-catch được nếu cùng loại.”** Sai: biến multi-catch ngầm final, cấm mọi phép gán.
-5. **“`throw e;` luôn yêu cầu `throws Exception` khi `e` khai báo `Exception`.”** Sai: precise rethrow có thể giới hạn các checked exception theo `try` nếu biến đủ điều kiện.
-6. **“Nếu `e = new Exception("failed", e)` thì chắc chắn mất lỗi gốc.”** Sai: lỗi gốc vẫn có trong `getCause()`. Nó chỉ mất khi không được giữ lại qua cause hoặc cơ chế tương đương.
-7. **“`e.addSuppressed(x)` giống `e = x`.”** Sai: lời gọi thứ nhất thay đổi đối tượng; câu lệnh thứ hai thay tham chiếu của biến.
-8. **“`e.fillInStackTrace()` vô hại khi cần giữ dấu vết ban đầu.”** Không đúng: nó có thể ghi lại stack trace tại vị trí khác.
-9. **“Bọc exception luôn cần gán `e = new ...`.”** Sai: có thể `throw new ServiceException("context", e);` trực tiếp.
-10. **“Chỉ cần lưu `e.getMessage()` là đủ để điều tra.”** Sai: thông điệp có thể thiếu loại lỗi, stack trace, nguyên nhân và suppressed exceptions.
+1. **"A `catch` variable is always final."** False: ordinary single-catch is not implicitly final; only multi-catch with multiple alternatives `A | B` is implicitly final.
+2. **"Without writing `final`, precise rethrow is impossible."** False: an **effectively final** single-catch variable also qualifies.
+3. **"Reassigning an exception only changes the message and affects nothing else."** False: when assigning a new object, the runtime type, stack trace, cause, and checked exception requirements can all change.
+4. **"Reassigning a variable in multi-catch is allowed if it is the same type."** False: a multi-catch variable is implicitly final, forbidding all assignments.
+5. **"`throw e;` always requires `throws Exception` when `e` is declared `Exception`."** False: precise rethrow can restrict checked exceptions based on `try` if the variable qualifies.
+6. **"If `e = new Exception("failed", e)`, the original error is definitely lost."** False: the original error remains in `getCause()`. It is lost only when not preserved via cause or an equivalent mechanism.
+7. **"`e.addSuppressed(x)` is the same as `e = x`."** False: the first call mutates the object; the second statement changes the variable's reference.
+8. **"`e.fillInStackTrace()` is harmless when preserving original diagnostics."** Incorrect: it can overwrite the stack trace at a different site.
+9. **"Wrapping an exception always requires assigning `e = new ...`."** False: you can execute `throw new ServiceException("context", e);` directly.
+10. **"Saving only `e.getMessage()` is enough for investigation."** False: the message can lack the error type, stack trace, cause, and suppressed exceptions.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Với `catch (Exception e) { throw e; }`, phương thức có bắt buộc phải khai báo `throws Exception` không?  
-**Đáp án:** Không nhất thiết. Nếu `e` không bị gán lại và khối `try` chỉ có thể ném những checked exception cụ thể được phân tích, precise rethrow có thể cho phép khai báo đúng các loại đó.
+**Question 1.** With `catch (Exception e) { throw e; }`, is the method forced to declare `throws Exception`?  
+**Answer:** Not necessarily. If `e` is not reassigned and the `try` block can only throw specific analyzed checked exceptions, precise rethrow can permit declaring just those types.
 
-**Câu 2.** Nếu thêm `e = new Exception("context", e);` ngay trước `throw e;` thì điều gì đổi?  
-**Đáp án:** Biến `e` mất trạng thái effectively final, precise rethrow không còn áp dụng; đối tượng được ném là wrapper mới, và có thể cần khai báo `throws Exception`. Nếu đã truyền `e` cũ làm cause, thông tin gốc vẫn được giữ.
+**Question 2.** If `e = new Exception("context", e);` is added right before `throw e;`, what changes?  
+**Answer:** Variable `e` loses effectively final status, and precise rethrow no longer applies; the thrown object is the new wrapper, and `throws Exception` may be required. If the old `e` was passed as cause, original information is still preserved.
 
-**Câu 3.** Có thể dùng `catch (IOException | ParseException e) { e = new IOException(); }` không?  
-**Đáp án:** Không. Biến của multi-catch được ngầm khai báo `final`; phép gán trực tiếp là lỗi biên dịch.
+**Question 3.** Can you write `catch (IOException | ParseException e) { e = new IOException(); }`?  
+**Answer:** No. A multi-catch variable is implicitly declared `final`; direct assignment is a compile error.
 
-**Câu 4.** Tại sao `catch (IOException e) { e = new IOException("x"); throw e; }` có thể hợp lệ với `throws IOException`?  
-**Đáp án:** Vì kiểu tĩnh của `e` vẫn là `IOException`, nhưng exception gốc không còn là đối tượng được ném.
+**Question 4.** Why can `catch (IOException e) { e = new IOException("x"); throw e; }` be valid with `throws IOException`?  
+**Answer:** Because the static type of `e` is still `IOException`, though the original exception is no longer the object thrown.
 
-**Câu 5.** Nếu cần thêm ngữ cảnh nghiệp vụ và bảo tồn nguyên nhân, viết thế nào?  
-**Đáp án:** Tạo exception mới bằng constructor nhận cause, ví dụ `throw new ServiceException("Cannot import record", e);`, thay vì thay đổi biến `e` và đánh mất precise rethrow.
+**Question 5.** If you need to add business context and preserve the cause, how should you write it?  
+**Answer:** Create a new exception via a constructor accepting cause, such as `throw new ServiceException("Cannot import record", e);`, instead of mutating `e` and forfeiting precise rethrow.
 
-**Câu 6.** Gọi `e.getMessage()` và `logger.log(..., e)` có làm `e` không còn effectively final không?  
-**Đáp án:** Không, các lệnh đó không gán lại biến `e`. Việc biến được dùng làm đối số của phương thức không đồng nghĩa gán lại.
+**Question 6.** Do calling `e.getMessage()` and `logger.log(..., e)` make `e` no longer effectively final?  
+**Answer:** No, those statements do not reassign `e`. Passing a variable as a method argument is not reassignment.
 
-## 13. Tóm tắt và tài liệu chính thức
+## 13. Summary and Official Documentation
 
-**Kết luận thực hành:**
+**Practical conclusions:**
 
-- **Để nguyên tham chiếu của biến `catch`** khi muốn ném lại exception gốc. Với single-catch đủ điều kiện, Java 7+ có thể phân tích precise rethrow và giữ chữ ký `throws` cụ thể.
-- **Không gán lại biến trong multi-catch**: Java ngầm coi nó là `final`.
-- **Chọn wrapper có cause** khi cần dịch ngoại lệ qua ranh giới nghiệp vụ; điều đó giữ stack trace và thông tin nguyên nhân trong exception chain.
-- **Hiểu rõ sự khác nhau giữa compile-time và runtime**: phân tích checked exception không quyết định nội dung của đối tượng Throwable, còn đổi tham chiếu thì có thể đổi đối tượng thực sự được ném.
-- **Tránh thao tác phá hủy chẩn đoán** như chỉ lưu message, tạo exception mới không có cause hoặc ghi lại stack trace gốc khi không cần.
+- **Leave the `catch` variable's reference untouched** when you want to rethrow the original exception. With an eligible single-catch, Java 7+ can analyze precise rethrow and keep a specific `throws` signature.
+- **Do not reassign a variable in multi-catch**: Java treats it as implicitly `final`.
+- **Choose a wrapper with a cause** when you need to translate exceptions across business boundaries; that preserves stack traces and causal information in the exception chain.
+- **Understand the difference between compile-time and runtime**: checked exception analysis does not determine the contents of the `Throwable` object, whereas changing the reference can change the object actually thrown.
+- **Avoid diagnostic-destroying actions** such as storing only the message, creating a new exception without a cause, or overwriting the original stack trace unnecessarily.
 
-Tài liệu chính thức còn hiệu lực:
+Still-applicable official documentation:
 
-- [Java Language Specification, `11.2.2 — Exception Analysis of Statements and Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html#jls-11.2.2): cách phân tích kiểu ngoại lệ của `throw` và precise rethrow.
-- [Java Language Specification, `14.20 — The `try` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20): single-catch, multi-catch, biến ngoại lệ ngầm final và effectively final.
+- [Java Language Specification, §11.2.2 — Exception Analysis of Statements and Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html#jls-11.2.2): how exception types of `throw` and precise rethrow are analyzed.
+- [Java Language Specification, §14.20 — The `try` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20): single-catch, multi-catch, implicitly final and effectively final exception variables.
 - [Java SE 17 API — `Throwable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getCause`, `getStackTrace`, `addSuppressed`, `fillInStackTrace`.

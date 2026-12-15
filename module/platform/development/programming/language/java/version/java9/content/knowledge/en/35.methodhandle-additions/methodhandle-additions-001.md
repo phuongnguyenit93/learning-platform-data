@@ -1,26 +1,26 @@
-# `privateLookupIn` và điều kiện truy cập qua mô-đun
+# `privateLookupIn` and Cross-Module Access Conditions
 
-`MethodHandles.privateLookupIn(targetClass, callerLookup)` được bổ sung trong Java 9 để tạo một `MethodHandles.Lookup` có quyền truy cập private vào một lớp đích. API này hữu ích khi một thư viện hoặc framework cần thao tác với thành viên private bằng Method Handle hoặc VarHandle, trong khi ứng dụng chạy trên Java Platform Module System (JPMS).
+`MethodHandles.privateLookupIn(targetClass, callerLookup)` was added in Java 9 to create a `MethodHandles.Lookup` with private access to a target class. This API is useful when a library or framework needs to operate on private members using a Method Handle or VarHandle while the application runs on the Java Platform Module System (JPMS).
 
-`privateLookupIn` tuân theo ranh giới mô-đun. Quyền truy cập private chỉ được cấp khi lookup gọi có đủ quyền, mô-đun gọi đọc được mô-đun đích và package chứa lớp đích được mở cho mô-đun gọi khi hai lớp nằm ở hai mô-đun khác nhau. Một package được `exports` chưa chắc đã được `opens`.
+`privateLookupIn` respects module boundaries. Private access is granted only when the caller lookup has sufficient privileges, the caller module reads the target module, and the package containing the target class is opened to the caller module when the two classes reside in different modules. A package that is `exports` is not necessarily `opens`.
 
-## 1. `MethodHandles.Lookup` là gì?
+## 1. What is `MethodHandles.Lookup`?
 
-`MethodHandles.Lookup` là đối tượng đại diện cho quyền truy cập mà một đoạn mã có thể sử dụng để tìm hoặc tạo Method Handle. Nó hoạt động như một capability: quyền của lookup được xác định tại nơi lookup được tạo và được giới hạn bởi lớp, package, mô-đun cùng các lookup modes.
+`MethodHandles.Lookup` is an object representing the access rights that a piece of code can use to look up or create a Method Handle. It acts as a capability: the lookup's privileges are determined at the point where the lookup is created and are constrained by the class, package, module, and lookup modes.
 
-`MethodHandles.lookup()` tạo lookup gắn với lớp gọi hiện tại. Vì vậy, vị trí gọi phương thức này rất quan trọng:
+`MethodHandles.lookup()` creates a lookup bound to the current calling class. Therefore, the location where this method is called is critical:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 ```
 
-Nếu dòng trên nằm trong `com.example.Service`, lookup được gắn với `Service` và các quyền mà lớp đó có. Một helper ở mô-đun khác tạo `MethodHandles.lookup()` sẽ nhận quyền của helper, không tự động thừa hưởng quyền của nơi gọi helper.
+If the line above resides in `com.example.Service`, the lookup is bound to `Service` and the privileges that class possesses. A helper in another module that calls `MethodHandles.lookup()` receives the helper's privileges, and does not automatically inherit the privileges of the helper's caller.
 
-`MethodHandles.publicLookup()` chỉ cung cấp quyền public rộng rãi. Nó không có quyền private để dùng làm caller lookup cho `privateLookupIn`.
+`MethodHandles.publicLookup()` only provides broad public access. It does not have private privileges to serve as the caller lookup for `privateLookupIn`.
 
-## 2. `privateLookupIn` thực hiện điều gì?
+## 2. What does `privateLookupIn` do?
 
-Chữ ký:
+Signature:
 
 ```java
 public static MethodHandles.Lookup privateLookupIn(
@@ -29,9 +29,9 @@ public static MethodHandles.Lookup privateLookupIn(
 ) throws IllegalAccessException
 ```
 
-Phương thức tạo một lookup mới có `lookupClass()` là `targetClass`. Lookup mới cho phép truy cập các thành viên private của lớp đích, trong phạm vi các quyền mà Java module system cho phép.
+The method creates a new lookup whose `lookupClass()` is `targetClass`. The new lookup allows access to the private members of the target class, within the bounds of the privileges permitted by the Java module system.
 
-Ví dụ khi lớp đích và lớp gọi nằm trong cùng một mô-đun:
+Example when the target class and calling class are in the same module:
 
 ```java
 MethodHandles.Lookup privateLookup =
@@ -41,18 +41,18 @@ VarHandle value = privateLookup.findVarHandle(
     Target.class, "value", int.class);
 ```
 
-Trong trường hợp này, package không cần khai báo `opens` cho chính mô-đun của nó. Tuy vậy, caller lookup vẫn phải có cả quyền `PRIVATE` và `MODULE`.
+In this case, the package does not need to declare `opens` to its own module. However, the caller lookup must still have both `PRIVATE` and `MODULE` privileges.
 
-Khi lớp đích nằm trong một mô-đun khác, các điều kiện bổ sung về readability và package openness sẽ được áp dụng.
+When the target class is in another module, additional conditions regarding readability and package openness apply.
 
-## 3. Các điều kiện bắt buộc của caller lookup
+## 3. Required conditions for the caller lookup
 
-Caller lookup truyền vào `privateLookupIn` phải có cả hai lookup modes:
+The caller lookup passed to `privateLookupIn` must have both lookup modes:
 
-- `MethodHandles.Lookup.PRIVATE`: cho phép lookup đại diện cho quyền truy cập private của lớp gọi.
-- `MethodHandles.Lookup.MODULE`: cho phép lookup thực hiện việc chuyển quyền qua ranh giới mô-đun theo quy tắc của API.
+- `MethodHandles.Lookup.PRIVATE`: allows the lookup to represent the private access rights of the calling class.
+- `MethodHandles.Lookup.MODULE`: allows the lookup to perform privilege transfer across module boundaries according to the API's rules.
 
-Kiểm tra nhanh:
+Quick check:
 
 ```java
 MethodHandles.Lookup caller = MethodHandles.lookup();
@@ -64,15 +64,15 @@ boolean hasModule =
     (modes & MethodHandles.Lookup.MODULE) != 0;
 ```
 
-Nếu thiếu một trong hai quyền, `privateLookupIn` ném `IllegalAccessException`. `publicLookup()` không đáp ứng điều kiện này. Một lookup đã bị giảm quyền bằng `dropLookupMode(...)` cũng có thể không còn đủ điều kiện.
+If either privilege is missing, `privateLookupIn` throws `IllegalAccessException`. `publicLookup()` does not satisfy this requirement. A lookup whose privileges have been reduced via `dropLookupMode(...)` may also no longer qualify.
 
-Không nên tạo caller lookup từ một vị trí không có quyền phù hợp rồi mong `privateLookupIn` nâng quyền cho nó. Phương thức này không phải cơ chế vượt qua access control.
+Do not create a caller lookup from a location without appropriate privileges and expect `privateLookupIn` to elevate its privileges. This method is not a mechanism to bypass access control.
 
-## 4. Readability: mô-đun gọi phải đọc được mô-đun đích
+## 4. Readability: the caller module must read the target module
 
-Khi hai lớp nằm trong các named module khác nhau, mô-đun chứa caller lookup phải đọc được mô-đun chứa target class.
+When the two classes reside in different named modules, the module containing the caller lookup must read the module containing the target class.
 
-Thông thường, tạo quan hệ đọc bằng `requires` trong `module-info.java`:
+Typically, a read relationship is established with `requires` in `module-info.java`:
 
 ```java
 module caller.mod {
@@ -80,9 +80,9 @@ module caller.mod {
 }
 ```
 
-`requires target.mod` tạo quan hệ readability từ `caller.mod` đến `target.mod`. Nếu không có quan hệ đọc, `privateLookupIn` ném `IllegalAccessException`, ngay cả khi package đích đã được mở cho caller.
+`requires target.mod` creates a readability relationship from `caller.mod` to `target.mod`. Without a read relationship, `privateLookupIn` throws `IllegalAccessException`, even if the target package has been opened to the caller.
 
-Có thể quan sát quan hệ này bằng API mô-đun:
+This relationship can be observed using the module API:
 
 ```java
 Module callerModule = caller.lookupClass().getModule();
@@ -91,26 +91,26 @@ Module targetModule = targetClass.getModule();
 boolean canRead = callerModule.canRead(targetModule);
 ```
 
-Ở runtime, có thể thêm một read edge bằng tùy chọn:
+At runtime, a read edge can be added using the option:
 
 ```bash
 --add-reads caller.mod=target.mod
 ```
 
-Tùy chọn này chỉ bổ sung readability. Nó không tự mở package private của mô-đun đích.
+This option only adds readability. It does not automatically open private packages of the target module.
 
-## 5. Package openness: `opens` khác `exports`
+## 5. Package openness: `opens` differs from `exports`
 
-Đây là điểm dễ nhầm nhất khi dùng `privateLookupIn` qua mô-đun.
+This is the most common point of confusion when using `privateLookupIn` across modules.
 
-| Khai báo | Cho phép | Không tự cho phép |
+| Declaration | Permits | Does not automatically permit |
 | --- | --- | --- |
-| `exports p` | Mô-đun khác truy cập các kiểu public và thành viên public được export trong package `p`, theo quy tắc truy cập Java. | Truy cập private vào lớp trong package. |
-| `opens p` | Mở package `p` cho deep reflection/runtime access của các mô-đun khác. | Làm package trở thành package có thể import ở compile time. |
-| `opens p to caller.mod` | Chỉ mở package `p` cho mô-đun `caller.mod`. | Mở package cho mọi mô-đun. |
-| `open module target.mod` | Mở tất cả package của mô-đun cho deep reflection. | Tự động export tất cả package ở compile time. |
+| `exports p` | Other modules access exported public types and public members in package `p`, following Java access rules. | Private access to classes in the package. |
+| `opens p` | Opens package `p` for deep reflection/runtime access by other modules. | Making the package importable at compile time. |
+| `opens p to caller.mod` | Opens package `p` only to module `caller.mod`. | Opening the package to all modules. |
+| `open module target.mod` | Opens all packages of the module for deep reflection. | Automatically exporting all packages at compile time. |
 
-Ví dụ một mô-đun export API công khai nhưng chỉ mở package nội bộ cho một caller:
+Example of a module exporting a public API while opening an internal package only to one caller:
 
 ```java
 module target.mod {
@@ -119,50 +119,50 @@ module target.mod {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Caller có thể import các kiểu public trong `target.api`.
-- Caller không được truy cập private trong `target.api` chỉ vì package đã export.
-- Caller có thể dùng `privateLookupIn` với lớp thuộc `target.internal` nếu caller có readability và đủ lookup modes.
-- `target.internal` vẫn không trở thành package có thể import trực tiếp từ mã nguồn của `caller.mod`, vì nó chưa được export.
+- The caller can import public types in `target.api`.
+- The caller cannot obtain private access in `target.api` merely because the package is exported.
+- The caller can use `privateLookupIn` with classes in `target.internal` if the caller has readability and sufficient lookup modes.
+- `target.internal` still does not become a package that can be imported directly from the source code of `caller.mod`, because it has not been exported.
 
-Vì vậy, một package có thể được mở cho private lookup nhưng không được export. Khi không thể import kiểu đích, ứng dụng có thể nhận `Class<?>` bằng cơ chế tải lớp phù hợp, rồi dùng lookup để tìm constructor hoặc thành viên.
+Therefore, a package can be opened for private lookup without being exported. When the target type cannot be imported, the application can obtain `Class<?>` through an appropriate class-loading mechanism, and then use the lookup to find constructors or members.
 
-## 6. Điều kiện đầy đủ khi đi qua ranh giới mô-đun
+## 6. Complete conditions when crossing module boundaries
 
-Với caller và target ở hai named module khác nhau, cần đồng thời thỏa mãn:
+With caller and target in two different named modules, the following must be satisfied simultaneously:
 
-1. Caller lookup có `PRIVATE` và `MODULE` modes.
-2. Mô-đun của caller lookup đọc được mô-đun chứa target class.
-3. Mô-đun đích mở package chứa target class cho mô-đun caller.
+1. The caller lookup has `PRIVATE` and `MODULE` modes.
+2. The module of the caller lookup reads the module containing the target class.
+3. The target module opens the package containing the target class to the caller module.
 
-Nếu một điều kiện không thỏa, `privateLookupIn` ném `IllegalAccessException`.
+If any condition is not met, `privateLookupIn` throws `IllegalAccessException`.
 
-Package openness có thể được kiểm tra bằng:
+Package openness can be checked with:
 
 ```java
 String packageName = targetClass.getPackageName();
 boolean isOpen = targetModule.isOpen(packageName, callerModule);
 ```
 
-Đừng dùng `targetModule.isExported(packageName, callerModule)` để thay thế phép kiểm tra `isOpen`. Export và open là hai quyền khác nhau.
+Do not use `targetModule.isExported(packageName, callerModule)` as a substitute for the `isOpen` check. Export and open are two different permissions.
 
-## 7. Quyền của lookup trả về
+## 7. Privileges of the returned lookup
 
-`privateLookupIn` trả về một lookup mới gắn với lớp đích. Lookup của caller không bị thay đổi.
+`privateLookupIn` returns a new lookup bound to the target class. The caller's lookup is not modified.
 
-Khi hai lớp ở cùng mô-đun, lookup mới có full privilege access trong mô-đun đó, nếu caller lookup đáp ứng điều kiện.
+When the two classes are in the same module, the new lookup has full privilege access within that module, provided the caller lookup meets the requirements.
 
-Khi chuyển qua mô-đun khác, lookup mới giữ quyền `PRIVATE` đối với lớp đích nhưng mất quyền `MODULE`. Vì vậy:
+When crossing to another module, the new lookup retains `PRIVATE` privilege for the target class but loses `MODULE` privilege. Therefore:
 
-- `lookupClass()` là lớp đích.
-- `PRIVATE` mode vẫn hiện diện.
-- `MODULE` mode không còn hiện diện.
-- `hasFullPrivilegeAccess()` trả `false` cho lookup cross-module.
+- `lookupClass()` is the target class.
+- `PRIVATE` mode is still present.
+- `MODULE` mode is no longer present.
+- `hasFullPrivilegeAccess()` returns `false` for a cross-module lookup.
 
-Điều này có nghĩa lookup mới có thể truy cập thành viên private của lớp đích, nhưng không có toàn bộ quyền đặc biệt mà một lookup full-privilege trong mô-đun đích có. Không nên nhầm private access vào một lớp với full privilege access trong toàn bộ mô-đun.
+This means the new lookup can access private members of the target class, but does not have all the special privileges that a full-privilege lookup within the target module has. Do not confuse private access to a single class with full privilege access across the entire module.
 
-Kiểm tra:
+Check:
 
 ```java
 System.out.println(privateLookup.lookupClass());
@@ -173,17 +173,17 @@ System.out.println(
 System.out.println(privateLookup.hasFullPrivilegeAccess());
 ```
 
-`hasFullPrivilegeAccess()` có trong các JDK hiện hành như Java 17. Khi viết mã tương thích với Java 9, cần lưu ý API kiểm tra quyền đã thay đổi qua các phiên bản JDK.
+`hasFullPrivilegeAccess()` is available in current JDKs such as Java 17. When writing code compatible with Java 9, note that the privilege-checking API has evolved across JDK versions.
 
-## 8. Ví dụ hoàn chỉnh với ba mô-đun
+## 8. Complete example with three modules
 
-Ví dụ này tạo ba mô-đun:
+This example creates three modules:
 
-- `target.mod` chứa lớp có field private. Package `target.internal` được mở có chọn lọc cho `caller.mod` và `caller.noread`, nhưng không export.
-- `caller.mod` có `requires target.mod`, nên đọc được mô-đun đích.
-- `caller.noread` không khai báo `requires target.mod`, nên không có readability.
+- `target.mod` contains a class with a private field. Package `target.internal` is selectively opened to `caller.mod` and `caller.noread`, but not exported.
+- `caller.mod` has `requires target.mod`, so it reads the target module.
+- `caller.noread` does not declare `requires target.mod`, so it has no readability.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 src/
@@ -258,7 +258,7 @@ public class SameModuleProbe {
 }
 ```
 
-Đoạn mã này chạy bên trong `target.mod`, vì vậy nó có thể mở private lookup vào package khác cùng mô-đun mà không cần khai báo `opens target.internal` cho chính nó.
+This code runs inside `target.mod`, so it can open a private lookup into another package in the same module without needing `opens target.internal` declared to itself.
 
 **`src/caller.mod/module-info.java`**
 
@@ -320,7 +320,7 @@ public class Main {
 }
 ```
 
-Caller không import `target.internal.SecretBox`, vì package đó không export. `Class.forName` lấy `Class<?>`; lookup có quyền private sau đó tìm constructor và field.
+The caller does not import `target.internal.SecretBox`, because that package is not exported. `Class.forName` obtains `Class<?>`; the lookup with private privileges then finds the constructor and field.
 
 **`src/caller.noread/module-info.java`**
 
@@ -349,25 +349,25 @@ public class Main {
 }
 ```
 
-Biên dịch cả ba mô-đun bằng JDK 17:
+Compile all three modules with JDK 17:
 
 ```bash
 javac --release 17 -Xlint:all -d out --module-source-path src -m target.mod,caller.mod,caller.noread
 ```
 
-Chạy mô-đun có readability:
+Run the module with readability:
 
 ```bash
 java --module-path out -m caller.mod/caller.app.Main
 ```
 
-Chạy mô-đun không có readability:
+Run the module without readability:
 
 ```bash
 java --module-path out --add-modules target.mod -m caller.noread/caller.noread.Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 same-module private access: 42
@@ -382,52 +382,52 @@ lookup without PRIVATE: IllegalAccessException
 module without readability: IllegalAccessException
 ```
 
-Ví dụ xác nhận ba điểm: cùng mô-đun không cần `opens`; khác mô-đun cần cả readability và qualified `opens`; package chỉ `exports` không đủ cho private lookup.
+The example confirms three points: same-module does not require `opens`; cross-module requires both readability and qualified `opens`; an `exports`-only package is insufficient for private lookup.
 
-## 9. Mở package bằng tùy chọn runtime
+## 9. Opening a package with runtime options
 
-Nếu không thể sửa `module-info.java` của mô-đun đích, môi trường chạy có thể mở package cụ thể bằng `--add-opens`: 
+If `module-info.java` of the target module cannot be modified, the runtime environment can open a specific package using `--add-opens`:
 
 ```bash
 java --module-path out --add-opens target.mod/target.internal=caller.mod -m caller.mod/caller.app.Main
 ```
 
-Nếu caller cũng chưa đọc mô-đun đích, có thể bổ sung read edge:
+If the caller also does not yet read the target module, a read edge can be added:
 
 ```bash
 java --module-path out --add-reads caller.mod=target.mod --add-opens target.mod/target.internal=caller.mod -m caller.mod/caller.app.Main
 ```
 
-`--add-opens` và `--add-reads` giải quyết hai điều kiện khác nhau. `--add-exports` chỉ mở quyền truy cập public ở cấp package; nó không thay thế `--add-opens` khi cần private lookup.
+`--add-opens` and `--add-reads` address two different conditions. `--add-exports` only opens public access at the package level; it does not replace `--add-opens` when private lookup is needed.
 
-Với ứng dụng production, ưu tiên khai báo `opens p to caller.mod` rõ ràng trong module descriptor nếu mô-đun đích do mình kiểm soát. Dùng tùy chọn command line khi cần cấu hình triển khai, kiểm thử hoặc tích hợp với mô-đun bên ngoài.
+For production applications, prefer declaring `opens p to caller.mod` explicitly in the module descriptor if you control the target module. Use command-line options when needed for deployment configuration, testing, or integration with external modules.
 
-## 10. Phân biệt lỗi truy cập với lỗi tìm thành viên
+## 10. Distinguishing access errors from member-lookup errors
 
-`privateLookupIn` có thể thành công nhưng thao tác tìm thành viên sau đó vẫn thất bại. Cần phân biệt các bước:
+`privateLookupIn` may succeed while the subsequent member lookup still fails. Distinguish the steps:
 
-| Bước | Lỗi có thể gặp | Ý nghĩa |
+| Step | Possible error | Meaning |
 | --- | --- | --- |
-| Tạo private lookup | `IllegalAccessException` | Thiếu PRIVATE/MODULE, thiếu readability hoặc package chưa mở. |
-| Tìm field/method/constructor | `NoSuchFieldException`, `NoSuchMethodException` | Tên hoặc kiểu thành viên không khớp. |
-| Tìm thành viên nhưng không có quyền tương ứng | `IllegalAccessException` | Lookup không đủ quyền đối với thành viên đó. |
-| Gọi MethodHandle với descriptor sai | `WrongMethodTypeException` | Kiểu đối số hoặc kiểu trả về không khớp MethodType. |
-| Gọi handle với object runtime sai kiểu | `ClassCastException` | Reference cast thất bại tại runtime. |
+| Create private lookup | `IllegalAccessException` | Missing PRIVATE/MODULE, missing readability, or package not opened. |
+| Find field/method/constructor | `NoSuchFieldException`, `NoSuchMethodException` | Member name or type does not match. |
+| Find member without corresponding privilege | `IllegalAccessException` | Lookup lacks sufficient privilege for that member. |
+| Invoke MethodHandle with wrong descriptor | `WrongMethodTypeException` | Argument types or return type do not match MethodType. |
+| Invoke handle with wrong runtime object type | `ClassCastException` | Reference cast failed at runtime. |
 
-Ví dụ, `privateLookupIn` mở quyền vào lớp đích nhưng không tự xác nhận tên field `value` tồn tại. `findVarHandle(targetClass, "value", int.class)` vẫn cần đúng tên và đúng kiểu field.
+For example, `privateLookupIn` grants access to the target class but does not itself verify that a field named `value` exists. `findVarHandle(targetClass, "value", int.class)` still requires the correct field name and type.
 
-## 11. Chẩn đoán `IllegalAccessException`
+## 11. Diagnosing `IllegalAccessException`
 
-Khi `privateLookupIn` ném `IllegalAccessException`, kiểm tra lần lượt:
+When `privateLookupIn` throws `IllegalAccessException`, check in order:
 
-1. `callerLookup.lookupModes()` có cả `PRIVATE` và `MODULE` không?
-2. `callerLookup.lookupClass().getModule()` có đọc được `targetClass.getModule()` không?
-3. Package của `targetClass` có được mở cho chính mô-đun của caller lookup không?
-4. Tên package trong `opens` có đúng package của target class không?
-5. Qualified `opens` có chỉ đúng tên mô-đun caller không?
-6. Nếu dùng `--add-opens` hoặc `--add-reads`, các tùy chọn có được truyền vào đúng tiến trình JVM đang chạy không?
+1. Does `callerLookup.lookupModes()` have both `PRIVATE` and `MODULE`?
+2. Does `callerLookup.lookupClass().getModule()` read `targetClass.getModule()`?
+3. Is the package of `targetClass` opened specifically to the module of the caller lookup?
+4. Does the package name in `opens` match the target class's package?
+5. Does the qualified `opens` specify the exact caller module name?
+6. If using `--add-opens` or `--add-reads`, are the options being passed to the actual running JVM process?
 
-Đoạn chẩn đoán:
+Diagnostic snippet:
 
 ```java
 MethodHandles.Lookup caller = MethodHandles.lookup();
@@ -442,41 +442,41 @@ System.out.println("target package open: "
     + targetModule.isOpen(packageName, callerModule));
 ```
 
-Không chỉ nhìn vào `exports` khi chẩn đoán. Một package có thể export public API nhưng vẫn đóng đối với private lookup.
+Do not look only at `exports` when diagnosing. A package can export a public API while remaining closed to private lookup.
 
-## 12. Nguyên tắc thiết kế và bảo mật
+## 12. Design and security principles
 
-- **Tạo lookup ở đúng ranh giới tin cậy:** gọi `MethodHandles.lookup()` trong lớp có quyền hợp lệ và truyền lookup đến đúng thành phần cần dùng.
-- **Không phát tán private lookup tùy tiện:** lookup là capability; người nhận có thể dùng nó để tìm các thành viên private mà lookup cho phép.
-- **Mở package có chọn lọc:** ưu tiên `opens package.name to trusted.module` thay vì mở toàn bộ mô-đun.
-- **Giữ module descriptor rõ ràng:** ghi lại mô-đun nào cần đọc và package nào được mở cho nó.
-- **Không coi `exports` là quyền deep reflection:** public API và private access có mục đích khác nhau.
-- **Kiểm tra quyền trước khi tạo handle:** phân biệt lỗi tại bước lookup với lỗi lúc gọi handle.
-- **Không dùng private lookup để thay thế thiết kế API:** nếu nhiều mô-đun thường xuyên cần truy cập trạng thái private, cân nhắc cung cấp API công khai có hợp đồng ổn định.
-- **Tránh lưu lookup quyền cao trong vùng dùng chung không tin cậy:** giới hạn vòng đời và phạm vi chia sẻ của capability.
+- **Create the lookup at the right trust boundary:** call `MethodHandles.lookup()` in a class with valid privileges and pass the lookup to the exact component that needs it.
+- **Do not distribute private lookups indiscriminately:** a lookup is a capability; the recipient can use it to find private members permitted by the lookup.
+- **Open packages selectively:** prefer `opens package.name to trusted.module` instead of opening the entire module.
+- **Keep module descriptors explicit:** document which module needs to read and which package is opened to it.
+- **Do not treat `exports` as deep reflection permission:** public API and private access serve different purposes.
+- **Check privileges before creating handles:** distinguish errors at the lookup step from errors when invoking handles.
+- **Do not use private lookup as a substitute for API design:** if multiple modules frequently need access to private state, consider providing a public API with a stable contract.
+- **Avoid storing high-privilege lookups in untrusted shared areas:** limit the lifetime and sharing scope of the capability.
 
-`privateLookupIn` là công cụ cho framework, adapter và tích hợp cần truy cập có kiểm soát. Nó không nên trở thành cách truy cập nội bộ mặc định giữa mọi mô-đun.
+`privateLookupIn` is a tool for frameworks, adapters, and integrations that need controlled access. It should not become the default way to access internals across every module.
 
-## 13. Lỗi thường gặp
+## 13. Common mistakes
 
-1. **Nhầm `exports` với `opens`.** Export public API không cho phép private lookup; cần mở package.
-2. **Chỉ khai báo `opens` mà quên readability.** Mô-đun caller vẫn phải đọc được mô-đun đích.
-3. **Chỉ thêm `--add-reads`.** Readability không tự mở package; cần `opens` hoặc `--add-opens`.
-4. **Dùng `publicLookup()`.** Lookup này không có `PRIVATE` và `MODULE` modes cần thiết.
-5. **Tạo lookup trong helper không có quyền.** Quyền gắn với lớp thực hiện `MethodHandles.lookup()`, không tự động lấy từ caller bên ngoài.
-6. **Cho rằng private lookup cross-module có full privilege.** Lookup trả về mất `MODULE`, nên `hasFullPrivilegeAccess()` là `false`.
-7. **Import package chỉ được mở.** `opens` cho phép deep access ở runtime nhưng không cho phép import package ở compile time.
-8. **Cho rằng `privateLookupIn` sửa caller lookup.** Phương thức trả về lookup mới; lookup ban đầu không bị thay đổi.
-9. **Nhầm lỗi tạo lookup với lỗi tìm field.** `IllegalAccessException` tại `privateLookupIn` khác `NoSuchFieldException` từ `findVarHandle`.
-10. **Mở toàn bộ module khi chỉ cần một package.** Dùng qualified `opens` để giới hạn quyền.
+1. **Confusing `exports` with `opens`.** Exporting a public API does not permit private lookup; the package must be opened.
+2. **Declaring only `opens` and forgetting readability.** The caller module must still read the target module.
+3. **Adding only `--add-reads`.** Readability does not automatically open packages; `opens` or `--add-opens` is required.
+4. **Using `publicLookup()`.** This lookup lacks the required `PRIVATE` and `MODULE` modes.
+5. **Creating the lookup in an unprivileged helper.** Privileges are tied to the class that executes `MethodHandles.lookup()`, not automatically taken from an external caller.
+6. **Assuming a cross-module private lookup has full privilege.** The returned lookup loses `MODULE`, so `hasFullPrivilegeAccess()` is `false`.
+7. **Importing a package that is only opened.** `opens` permits deep access at runtime but does not allow importing the package at compile time.
+8. **Assuming `privateLookupIn` mutates the caller lookup.** The method returns a new lookup; the original lookup is unchanged.
+9. **Confusing lookup creation errors with field-lookup errors.** `IllegalAccessException` at `privateLookupIn` differs from `NoSuchFieldException` from `findVarHandle`.
+10. **Opening an entire module when only one package is needed.** Use qualified `opens` to limit privileges.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-1. `MethodHandles.privateLookupIn` được giới thiệu trong Java 9 để tạo lookup có quyền private vào một lớp đích.
-2. Caller lookup cần cả `PRIVATE` và `MODULE` modes.
-3. Khi caller và target khác mô-đun, caller module phải đọc target module.
-4. Package chứa target class phải được mở cho caller module; `exports` không thay thế `opens`.
-5. Cùng mô-đun không cần mở package cho chính nó, nhưng caller lookup vẫn cần đủ modes.
-6. Lookup cross-module giữ `PRIVATE` nhưng mất `MODULE`, vì vậy `hasFullPrivilegeAccess()` trả `false`.
-7. `--add-opens` mở package; `--add-reads` thêm readability; hai tùy chọn không thay thế nhau.
-8. Lookup là capability nhạy cảm; chỉ chia sẻ cho thành phần tin cậy và mở package ở phạm vi cần thiết.
+1. `MethodHandles.privateLookupIn` was introduced in Java 9 to create a lookup with private access to a target class.
+2. The caller lookup requires both `PRIVATE` and `MODULE` modes.
+3. When caller and target are in different modules, the caller module must read the target module.
+4. The package containing the target class must be opened to the caller module; `exports` does not substitute for `opens`.
+5. Within the same module, opening the package to itself is not required, but the caller lookup still needs sufficient modes.
+6. A cross-module lookup retains `PRIVATE` but loses `MODULE`, so `hasFullPrivilegeAccess()` returns `false`.
+7. `--add-opens` opens packages; `--add-reads` adds readability; the two options do not replace each other.
+8. A lookup is a sensitive capability; share it only with trusted components and open packages only to the extent necessary.

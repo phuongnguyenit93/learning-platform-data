@@ -1,15 +1,15 @@
-# Collectors.partitioningBy và hai nhánh boolean trong Java Stream
+# Collectors.partitioningBy and two boolean branches in Java Stream
 
-## 1. Bài toán: phân dữ liệu theo một điều kiện đúng/sai
+## 1. Problem: splitting data by a true/false condition
 
-Trong một pipeline Stream, nhiều bài toán yêu cầu **chia toàn bộ phần tử thành hai nhóm**: đạt/không đạt, hợp lệ/không hợp lệ, đang hoạt động/không hoạt động, số chẵn/số lẻ. Từ Java 8 đến các JDK hiện hành, `Collectors.partitioningBy` là collector tiêu chuẩn cho trường hợp này.
+In a Stream pipeline, many tasks require **dividing all elements into two groups**: passed/failed, valid/invalid, active/inactive, even/odd. From Java 8 through current JDKs, `Collectors.partitioningBy` is the standard collector for this case.
 
-Ví dụ, với các điểm số `[8, 5, 9, 4, 6]` và điều kiện `score >= 6`, ta cần:
+For example, given scores `[8, 5, 9, 4, 6]` and the condition `score >= 6`, we want:
 
-- Nhánh **`true`**: `[8, 9, 6]` — các phần tử thỏa điều kiện.
-- Nhánh **`false`**: `[5, 4]` — các phần tử không thỏa điều kiện.
+- **`true` branch**: `[8, 9, 6]` — elements satisfying the condition.
+- **`false` branch**: `[5, 4]` — elements not satisfying the condition.
 
-`partitioningBy` dùng một **`Predicate<T>`**, tức hàm nhận một phần tử `T` và trả về `boolean`. Khi gọi `stream.collect(...)`, Stream duyệt dữ liệu, đánh giá điều kiện và gom phần tử vào nhánh tương ứng.
+`partitioningBy` takes a **`Predicate<T>`**, i.e., a function taking an element `T` and returning `boolean`. When calling `stream.collect(...)`, the Stream traverses the data, evaluates the condition, and puts elements into the corresponding branch.
 
 ~~~java
 Map<Boolean, List<Integer>> parts = scores.stream()
@@ -19,66 +19,66 @@ List<Integer> passed = parts.get(true);
 List<Integer> failed = parts.get(false);
 ~~~
 
-Đoạn trên là **mã minh họa**, giả định `scores` là `List<Integer>` và đã import `Map`, `List`, `Collectors`. Cả hai danh sách được tạo ra trong **một lần collect**. Với nguồn có encounter order như `List.stream()`, thứ tự các phần tử bên trong mỗi `List` được giữ theo thứ tự xuất hiện của nguồn.
+This is **illustrative code**, assuming `scores` is a `List<Integer>` and `Map`, `List`, `Collectors` are imported. Both lists are created in **a single collect**. With a source having encounter order such as `List.stream()`, the order of elements inside each `List` follows their appearance order in the source.
 
-**Không được hiểu nhầm:** `true`/`false` là kết quả của predicate, không phải nhãn có sẵn của dữ liệu. Nếu predicate là `score < 6` thì ý nghĩa hai nhánh sẽ **đảo ngược**.
+**Do not misunderstand:** `true`/`false` are outcomes of the predicate, not built-in labels of the data. If the predicate is `score < 6`, the meanings of the two branches are **reversed**.
 
-## 2. Hai overload và kiểu trả về
+## 2. Two overloads and return types
 
-Trong `java.util.stream.Collectors` có hai overload áp dụng cho chủ đề này:
+In `java.util.stream.Collectors`, there are two overloads applicable to this topic:
 
 ~~~java
-// 1. Không truyền downstream:
+// 1. Without a downstream:
 static <T> Collector<T, ?, Map<Boolean, List<T>>>
     partitioningBy(Predicate<? super T> predicate)
 
-// 2. Có downstream để giảm/gom riêng từng nhánh:
+// 2. With a downstream to reduce/collect each branch separately:
 static <T, D, A> Collector<T, ?, Map<Boolean, D>>
     partitioningBy(
         Predicate<? super T> predicate,
         Collector<? super T, A, D> downstream)
 ~~~
 
-Đây là **khai báo API minh họa**, không phải hai phương thức độc lập có thể dán vào một lớp để chạy. Hai overload đều có từ Java 8 và tiếp tục được hỗ trợ trong Java hiện đại.
+These are **illustrative API declarations**, not two standalone methods you can paste into a class to run. Both overloads have existed since Java 8 and continue to be supported in modern Java.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Predicate<? super T>` | Phân loại mỗi phần tử vào nhánh `true` hoặc `false`. |
-| `Map<Boolean, List<T>>` | Kết quả của overload một tham số: mỗi nhánh chứa một danh sách phần tử gốc. |
-| `Collector<? super T, A, D> downstream` | Phép tích lũy riêng trên các phần tử của từng nhánh: đếm, tính tổng, lấy tên, tìm max, v.v. |
-| `Map<Boolean, D>` | Kết quả của overload hai tham số: mỗi nhánh mang giá trị `D` do downstream tạo, không nhất thiết là `List`. |
-| `collect(...)` | Terminal operation kích hoạt việc duyệt nguồn và thực hiện phép phân nhóm. |
+| `Predicate<? super T>` | Classifies each element into the `true` or `false` branch. |
+| `Map<Boolean, List<T>>` | Result of the one-argument overload: each branch holds a list of original elements. |
+| `Collector<? super T, A, D> downstream` | Separate accumulation over elements of each branch: counting, summing, extracting names, finding max, etc. |
+| `Map<Boolean, D>` | Result of the two-argument overload: each branch holds a value `D` produced by the downstream, not necessarily a `List`. |
+| `collect(...)` | Terminal operation triggering source traversal and executing the partitioning. |
 
-Giả sử `Stream<Student>` với điều kiện `Student::isPassed`:
+Suppose `Stream<Student>` with condition `Student::isPassed`:
 
 ~~~java
-// Lấy các Student thuộc từng nhánh.
+// Get the Student objects in each branch.
 Map<Boolean, List<Student>> byStatus = students.stream()
         .collect(Collectors.partitioningBy(Student::isPassed));
 
-// Đếm số Student của từng nhánh.
+// Count the Students in each branch.
 Map<Boolean, Long> countByStatus = students.stream()
         .collect(Collectors.partitioningBy(
                 Student::isPassed,
                 Collectors.counting()));
 ~~~
 
-Hai phép `collect` ở đây dùng **hai stream mới** được tạo riêng từ collection `students`. Không được tái sử dụng cùng một đối tượng `Stream` sau khi đã có terminal operation.
+The two `collect` calls here use **two new streams** created separately from the `students` collection. You must not reuse the same `Stream` object after a terminal operation.
 
-## 3. Hợp đồng cốt lõi: luôn có cả hai khóa boolean
+## 3. Core contract: both boolean keys are always present
 
-Đây là điểm khác biệt quan trọng nhất khi dùng `partitioningBy`:
+This is the most important distinction when using `partitioningBy`:
 
-**Map kết quả luôn có ánh xạ cho cả `Boolean.TRUE` và `Boolean.FALSE`**, kể cả khi nguồn trống hoặc khi mọi phần tử chỉ vào một nhánh. Hợp đồng này được ghi rõ trong Javadoc Java hiện hành.
+**The result Map always contains mappings for both `Boolean.TRUE` and `Boolean.FALSE`**, even when the source is empty or when all elements go into only one branch. This contract is explicitly stated in current Java Javadoc.
 
-| Nguồn/điều kiện | `result.get(true)` khi dùng overload mặc định | `result.get(false)` |
+| Source / condition | `result.get(true)` with default overload | `result.get(false)` |
 | --- | --- | --- |
 | `[2, 3, 4]`, predicate `n % 2 == 0` | `[2, 4]` | `[3]` |
 | `[2, 4]`, predicate `n % 2 == 0` | `[2, 4]` | `[]` |
 | `[1, 3]`, predicate `n % 2 == 0` | `[]` | `[1, 3]` |
-| Stream rỗng | `[]` | `[]` |
+| Empty Stream | `[]` | `[]` |
 
-Bảng mô tả **giá trị danh sách**, không mô tả thứ tự duyệt các entry của `Map`. Để biết nhánh nào là nhánh nào, hãy truy cập bằng `get(true)` hoặc `get(false)`.
+The table describes **list values**, not the iteration order of `Map` entries. To tell which branch is which, access them via `get(true)` or `get(false)`.
 
 ~~~java
 Map<Boolean, List<Integer>> emptyParts =
@@ -91,29 +91,29 @@ System.out.println(emptyParts.get(true).isEmpty()); // true
 System.out.println(emptyParts.get(false).isEmpty());// true
 ~~~
 
-Đoạn này chỉ minh họa; đầy đủ import nằm ở chương trình chạy được trong mục 5.
+This snippet is illustrative only; full imports appear in the runnable program in Section 5.
 
-**Hệ quả thực dụng:** Với collector mặc định, ta có thể truy cập `result.get(true)` và `result.get(false)` rồi duyệt hai danh sách mà **không cần tự bổ sung khóa bị thiếu**. Tuy nhiên, chỉ nên phụ thuộc vào hợp đồng hai khóa và kiểu `List`, không phụ thuộc lớp triển khai cụ thể của `Map`/`List`.
+**Practical consequence:** With the default collector, you can access `result.get(true)` and `result.get(false)` and iterate both lists **without manually filling in a missing key**. However, rely only on the two-key contract and `List` type, not on a specific `Map`/`List` implementation class.
 
-### 3.1. Nhánh trống khi có downstream
+### 3.1. Empty branch when a downstream is used
 
-Với overload `partitioningBy(predicate, downstream)`, Map vẫn luôn có hai khóa, nhưng giá trị cho một nhánh trống **phụ thuộc downstream**. Javadoc hiện hành giải thích: đối với nhánh không có phần tử, giá trị được tạo bằng **supplier** của downstream, sau đó áp dụng **finisher** của downstream.
+With `partitioningBy(predicate, downstream)`, the `Map` still always has both keys, while the value for an empty branch **depends on the downstream**. Current Javadoc explains: for a branch with no elements, the value is created by the downstream's **supplier**, followed by applying the downstream's **finisher**.
 
-| Downstream | Giá trị khi nhánh không có phần tử |
+| Downstream | Value when a branch has no elements |
 | --- | --- |
-| `Collectors.toList()` | Danh sách rỗng `[]` |
-| `Collectors.toSet()` | Set rỗng; không được suy ra thứ tự in |
+| `Collectors.toList()` | Empty list `[]` |
+| `Collectors.toSet()` | Empty `Set`; do not infer print order |
 | `Collectors.counting()` | `0L` |
 | `Collectors.summingInt(mapper)` | `0` |
 | `Collectors.averagingInt(mapper)` | `0.0` |
 | `Collectors.maxBy(comparator)` | `Optional.empty()` |
-| `Collectors.mapping(mapper, toList())` | Danh sách rỗng |
+| `Collectors.mapping(mapper, toList())` | Empty list |
 
-Không nên khẳng định rằng **mọi** downstream đều có giá trị rỗng “hợp lệ” theo nghiệp vụ. Một custom downstream hoặc finisher như `Optional::get` có thể **ném exception khi nhánh trống**. Thiết kế downstream để xử lý trường hợp rỗng ngay từ đầu.
+Do not assume that **every** downstream produces a business-valid "empty" value. A custom downstream or finisher like `Optional::get` can **throw an exception on an empty branch**. Design the downstream to handle empty cases upfront.
 
-## 4. Vì sao hai nhánh phù hợp với predicate hơn việc lọc hai lần?
+## 4. Why two-branch partitioning beats filtering twice
 
-Có thể viết hai lần `filter` trên một collection:
+You could write two `filter` passes over a collection:
 
 ~~~java
 List<Integer> passed = scores.stream()
@@ -125,20 +125,20 @@ List<Integer> failed = scores.stream()
         .collect(Collectors.toList());
 ~~~
 
-Đây là **mã minh họa**. Cách trên tạo **hai pipeline**, mỗi pipeline duyệt dữ liệu từ đầu. Với nguồn lớn, phép kiểm tra tốn chi phí hoặc nguồn chỉ được duyệt một lần, sử dụng `partitioningBy` giúp diễn đạt rõ ý định **chia cùng một tập đầu vào thành hai nhánh bổ sung cho nhau trong một lần collect**:
+This is **illustrative code**. It creates **two pipelines**, each traversing the data from the beginning. For large sources, expensive checks, or single-pass sources, `partitioningBy` clearly expresses the intent to **split the same input into two complementary branches in one collect**:
 
 ~~~java
 Map<Boolean, List<Integer>> parts = scores.stream()
         .collect(Collectors.partitioningBy(n -> n >= 6));
 ~~~
 
-Khi phân nhánh, một phần tử đi vào **đúng một trong hai nhánh** dựa trên giá trị predicate tại thời điểm xử lý. Do đó, với dữ liệu đầu vào thông thường, nếu `trueCount` và `falseCount` là số phần tử hai danh sách thì `trueCount + falseCount` bằng tổng số phần tử được collect (kể cả các phần tử có giá trị bằng nhau).
+During partitioning, each element enters **exactly one of the two branches** based on the predicate value at evaluation time. Thus, for normal input data, if `trueCount` and `falseCount` are the sizes of the two lists, then `trueCount + falseCount` equals the total number of collected elements (including elements with equal values).
 
-`partitioningBy` **không loại trùng**, **không sắp xếp** và **không tự lọc bỏ** phần tử. Muốn loại trùng hay chuyển đổi dữ liệu, hãy áp dụng các thao tác phù hợp trước khi collect hoặc dùng downstream có chủ đích.
+`partitioningBy` **does not deduplicate**, **does not sort**, and **does not filter out** elements. If deduplication or transformation is needed, apply appropriate operations before collecting or use an intentional downstream.
 
-## 5. Chương trình Java hoàn chỉnh: phân nhóm, đếm, ánh xạ và nhánh trống
+## 5. Complete Java program: partitioning, counting, mapping, and empty branches
 
-Lưu mã sau thành **PartitioningByDemo.java**. Chương trình sử dụng API Java 8, chạy được bằng JDK 17+ và không dựa vào thứ tự lặp của `Map`.
+Save the code below as **PartitioningByDemo.java**. The program uses Java 8 APIs, runs on JDK 17+, and does not depend on `Map` iteration order.
 
 ~~~java
 import java.util.Arrays;
@@ -182,7 +182,7 @@ public class PartitioningByDemo {
                 new Student("Dung", 4),
                 new Student("Em", 6));
 
-        // Mặc định: hai danh sách giữ các Student gốc.
+        // Default: two lists hold the original Student objects.
         Map<Boolean, List<Student>> byPass = students.stream()
                 .collect(Collectors.partitioningBy(Student::isPassed));
 
@@ -196,7 +196,7 @@ public class PartitioningByDemo {
         System.out.println("pass names = " + passing);
         System.out.println("fail names = " + failing);
 
-        // Downstream đếm phần tử của từng nhánh.
+        // Downstream counts elements in each branch.
         Map<Boolean, Long> counts = students.stream()
                 .collect(Collectors.partitioningBy(
                         Student::isPassed,
@@ -204,7 +204,7 @@ public class PartitioningByDemo {
         System.out.println("pass count = " + counts.get(true)
                 + ", fail count = " + counts.get(false));
 
-        // Downstream chuyển Student thành tên ở từng nhánh.
+        // Downstream maps Student to name in each branch.
         Map<Boolean, List<String>> names = students.stream()
                 .collect(Collectors.partitioningBy(
                         Student::isPassed,
@@ -214,7 +214,7 @@ public class PartitioningByDemo {
         System.out.println("mapped pass = " + names.get(true));
         System.out.println("mapped fail = " + names.get(false));
 
-        // Downstream thống kê trung bình riêng từng nhánh.
+        // Downstream computes separate averages for each branch.
         Map<Boolean, Double> averages = students.stream()
                 .collect(Collectors.partitioningBy(
                         Student::isPassed,
@@ -224,7 +224,7 @@ public class PartitioningByDemo {
         System.out.println("fail average = "
                 + String.format(Locale.ROOT, "%.2f", averages.get(false)));
 
-        // Downstream chọn người có điểm cao nhất trong mỗi nhánh.
+        // Downstream picks the highest-scoring student in each branch.
         Map<Boolean, Optional<Student>> best = students.stream()
                 .collect(Collectors.partitioningBy(
                         Student::isPassed,
@@ -235,14 +235,14 @@ public class PartitioningByDemo {
         System.out.println("best fail = "
                 + best.get(false).map(Student::getName).orElse("none"));
 
-        // Cả hai khóa luôn tồn tại dù nguồn hoàn toàn rỗng.
+        // Both keys always exist even when the source is completely empty.
         Map<Boolean, List<Integer>> empty = Stream.<Integer>empty()
                 .collect(Collectors.partitioningBy(n -> n % 2 == 0));
         System.out.println("empty keys = " + empty.keySet().size()
                 + "; true = " + empty.get(true).size()
                 + "; false = " + empty.get(false).size());
 
-        // Một nhánh rỗng với downstream counting() có giá trị 0L.
+        // An empty branch with counting() downstream has value 0L.
         Map<Boolean, Long> allPassed = Arrays.asList(7, 8).stream()
                 .collect(Collectors.partitioningBy(
                         n -> n >= 6,
@@ -253,14 +253,14 @@ public class PartitioningByDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy bằng JDK 17+ (kiểm tra khả năng tương thích với Java 8):
+Compile and run with JDK 17+ (verifying Java 8 compatibility):
 
 ~~~bash
 javac --release 8 PartitioningByDemo.java
 java PartitioningByDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 pass names = [An, Chi, Em]
@@ -276,33 +276,33 @@ empty keys = 2; true = 0; false = 0
 onlyPassed count = 2, noPassed count = 0
 ~~~
 
-Khi đọc kết quả, chú ý:
+When reading the output, note:
 
-1. Nguồn là `List` có encounter order, nên thứ tự tên trong mỗi danh sách phản ánh thứ tự đầu vào. Đoạn code **không in `Map` nguyên khối**, vì thứ tự duyệt khóa của `Map` không được hứa.
-2. `passing` và `failing` là hai danh sách được tạo từ kết quả phân nhóm; chúng chỉ chứa tên để in, trong khi `byPass` giữ chính các đối tượng `Student`.
-3. `counting()` tạo `Long`; đếm `3L` và `2L`, in thành `3` và `2`.
-4. `mapping(Student::getName, toList())` tạo trực tiếp `Map<Boolean, List<String>>`. Khi chỉ cần tên, có thể tránh bước duyệt lại các danh sách `Student`.
-5. `averagingInt` cho kết quả `Double` và `String.format(Locale.ROOT, "%.2f", ...)` cố định dấu thập phân là dấu chấm trong output.
-6. `maxBy` trả `Optional<Student>` cho cả hai nhánh; nếu một nhánh rỗng, `Optional.empty()` là trường hợp cần xử lý, ví dụ bằng `orElse`.
-7. Nguồn rỗng vẫn tạo Map với đúng hai khóa và hai danh sách rỗng. Trường hợp chỉ có dữ liệu đạt, nhánh không đạt có giá trị `0L` khi dùng `counting()`.
+1. The source is a `List` with encounter order, so the order of names in each list reflects input order. The code **does not print the whole `Map`**, because `Map` key iteration order is not promised.
+2. `passing` and `failing` are two lists created from the partitioned results; they contain only names for printing, while `byPass` holds the `Student` objects themselves.
+3. `counting()` produces `Long`; counts `3L` and `2L` print as `3` and `2`.
+4. `mapping(Student::getName, toList())` directly produces `Map<Boolean, List<String>>`. When only names are needed, you can avoid re-iterating the `Student` lists.
+5. `averagingInt` returns `Double`, and `String.format(Locale.ROOT, "%.2f", ...)` fixes the decimal separator as a period in output.
+6. `maxBy` returns `Optional<Student>` for both branches; if a branch is empty, `Optional.empty()` must be handled, e.g., with `orElse`.
+7. An empty source still produces a `Map` with both keys and two empty lists. When only passing data exists, the failing branch has value `0L` with `counting()`.
 
-## 6. So sánh partitioningBy với groupingBy
+## 6. Comparing partitioningBy and groupingBy
 
-Cả hai đều phân nhóm dữ liệu nhưng có mục đích và **hợp đồng về khóa** khác nhau.
+Both group data, yet they differ in purpose and **key contract**.
 
-| Tiêu chí | `partitioningBy(predicate)` | `groupingBy(classifier)` |
+| Criterion | `partitioningBy(predicate)` | `groupingBy(classifier)` |
 | --- | --- | --- |
-| Hàm nhận | `Predicate<T>` → `boolean` | `Function<T, K>` → khóa `K` |
-| Loại nhánh | **Chính xác hai nhánh logic:** `true`/`false` | Một hoặc nhiều nhóm tùy kết quả classifier |
-| Khi một nhánh không có phần tử | **Vẫn có khóa** với danh sách rỗng | **Không tạo khóa** nếu không phần tử nào được phân vào khóa đó |
-| Khi toàn bộ nguồn rỗng | Map có cả hai khóa boolean | Map không có nhóm nào |
-| Kiểu thường gặp | `Map<Boolean, List<T>>` | `Map<K, List<T>>` |
-| Khi nên dùng | Một điều kiện đúng/sai, cần đọc rõ cả hai nhánh | Phân theo nhiều giá trị như phòng ban, trạng thái hoặc loại sản phẩm |
+| Function accepted | `Predicate<T>` → `boolean` | `Function<T, K>` → key `K` |
+| Branch structure | **Strictly two logical branches:** `true`/`false` | One or more groups depending on classifier output |
+| When a branch has no elements | **Key still exists** with empty list | **Does not create a key** if no element maps to that key |
+| When entire source is empty | `Map` has both boolean keys | `Map` has no groups |
+| Common type | `Map<Boolean, List<T>>` | `Map<K, List<T>>` |
+| When to use | One true/false condition where both branches must be read clearly | Grouping by multiple values such as department, status, or product type |
 
-Ví dụ khác biệt chính xác về nhánh rỗng:
+Exact example of the empty-branch difference:
 
 ~~~java
-// Đoạn minh họa: chỉ có số chẵn.
+// Illustrative snippet: only even numbers.
 List<Integer> values = Arrays.asList(2, 4);
 
 Map<Boolean, List<Integer>> partitioned = values.stream()
@@ -311,63 +311,63 @@ Map<Boolean, List<Integer>> partitioned = values.stream()
 Map<Boolean, List<Integer>> grouped = values.stream()
         .collect(Collectors.groupingBy(n -> n % 2 == 0));
 
-// partitioned.get(false) là danh sách rỗng.
-// grouped.containsKey(false) là false; grouped.get(false) là null.
+// partitioned.get(false) is an empty list.
+// grouped.containsKey(false) is false; grouped.get(false) is null.
 ~~~
 
-Vì `groupingBy` tạo khóa khi classifier thực sự trả về khóa đó, không nên coi `groupingBy(n -> predicate)` là thay thế hoàn toàn tương đương với `partitioningBy(predicate)`. Nếu nghiệp vụ có **ba trạng thái** như `PENDING`, `APPROVED`, `REJECTED`, dùng `groupingBy` theo status sẽ đúng mô hình hơn; ép ba trạng thái vào boolean có thể làm mất ý nghĩa.
+Because `groupingBy` creates a key only when the classifier actually returns that key, `groupingBy(n -> predicate)` should not be treated as a fully equivalent replacement for `partitioningBy(predicate)`. If the business domain has **three statuses** like `PENDING`, `APPROVED`, `REJECTED`, using `groupingBy` on status models it more accurately; forcing three states into a boolean can lose meaning.
 
-### 6.1. Thứ tự phần tử và thứ tự khóa không phải một
+### 6.1. Element order vs. key order
 
-Trong pipeline có **encounter order** và downstream `toList()`, các phần tử trong **mỗi danh sách** giữ thứ tự xuất hiện tương đối của nhánh. Ví dụ đầu vào `[8, 5, 9, 4, 6]` cho danh sách `[8, 9, 6]` ở nhánh đúng và `[5, 4]` ở nhánh sai.
+In a pipeline with **encounter order** and a `toList()` downstream, elements within **each list** preserve their relative appearance order in that branch. For example, input `[8, 5, 9, 4, 6]` yields `[8, 9, 6]` in the `true` branch and `[5, 4]` in the `false` branch.
 
-Điều này **không** có nghĩa Map sẽ duyệt `false` trước `true` hoặc ngược lại. Không viết logic kiểu “entry đầu tiên là nhóm đạt”. Nếu cần thứ tự hiển thị ổn định, hãy đặt nhãn và truy cập hai khóa rõ ràng:
+This does **not** mean the `Map` will iterate `false` before `true` or vice versa. Do not write logic like "the first entry is the passing group." If stable display order is needed, label and access both keys explicitly:
 
 ~~~java
-System.out.println("Đạt: " + parts.get(true));
-System.out.println("Chưa đạt: " + parts.get(false));
+System.out.println("Passed: " + parts.get(true));
+System.out.println("Not passed: " + parts.get(false));
 ~~~
 
-Đoạn trên minh họa giả định biến `parts` đã được tạo. Nếu nguồn Stream **unordered**, việc dựa vào thứ tự phần tử trong List cũng không có cơ sở.
+The snippet above assumes `parts` has already been created. If the source Stream is **unordered**, relying on element order within the `List` is also unfounded.
 
-## 7. Các downstream hữu ích và nguyên tắc chọn
+## 7. Useful downstreams and selection rules
 
-Downstream chạy **riêng cho mỗi nhánh**. Chọn nó theo kiểu dữ liệu đầu ra mà bài toán thật sự cần, thay vì luôn giữ toàn bộ phần tử trong `List` rồi mới xử lý lại.
+The downstream runs **separately for each branch**. Choose it based on the output data type the problem genuinely needs, rather than always keeping every element in a `List` and post-processing afterward.
 
-| Nhu cầu | Collector | Kết quả |
+| Need | Collector | Result |
 | --- | --- | --- |
-| Lấy toàn bộ đối tượng từng nhánh | `partitioningBy(p)` | `Map<Boolean, List<T>>` |
-| Đếm từng nhánh | `partitioningBy(p, counting())` | `Map<Boolean, Long>` |
-| Tổng doanh số mỗi nhánh | `partitioningBy(p, summingLong(Order::getAmount))` | `Map<Boolean, Long>` |
-| Trung bình mỗi nhánh | `partitioningBy(p, averagingInt(Item::getScore))` | `Map<Boolean, Double>` |
-| Chỉ lấy trường tên | `partitioningBy(p, mapping(User::getName, toList()))` | `Map<Boolean, List<String>>` |
-| Loại giá trị trùng trong mỗi nhánh | `partitioningBy(p, mapping(User::getRole, toSet()))` | `Map<Boolean, Set<Role>>` |
-| Lấy phần tử lớn nhất | `partitioningBy(p, maxBy(comparator))` | `Map<Boolean, Optional<T>>` |
-| Thống kê min/max/sum/count/average của `int` | `partitioningBy(p, summarizingInt(mapper))` | `Map<Boolean, IntSummaryStatistics>` |
+| Keep all objects in each branch | `partitioningBy(p)` | `Map<Boolean, List<T>>` |
+| Count each branch | `partitioningBy(p, counting())` | `Map<Boolean, Long>` |
+| Total sales per branch | `partitioningBy(p, summingLong(Order::getAmount))` | `Map<Boolean, Long>` |
+| Average per branch | `partitioningBy(p, averagingInt(Item::getScore))` | `Map<Boolean, Double>` |
+| Extract only name field | `partitioningBy(p, mapping(User::getName, toList()))` | `Map<Boolean, List<String>>` |
+| Deduplicate values in each branch | `partitioningBy(p, mapping(User::getRole, toSet()))` | `Map<Boolean, Set<Role>>` |
+| Get maximum element | `partitioningBy(p, maxBy(comparator))` | `Map<Boolean, Optional<T>>` |
+| Min/max/sum/count/average stats of `int` | `partitioningBy(p, summarizingInt(mapper))` | `Map<Boolean, IntSummaryStatistics>` |
 
-Các biểu thức ở bảng là **mẫu rút gọn**, giả định đã có kiểu miền `Order`/`Item`/`User`, biến `p` là predicate hợp lệ, `comparator` phù hợp và đã `import static java.util.stream.Collectors.*;`. Đây không phải những chương trình độc lập.
+The expressions in the table are **abbreviated templates**, assuming domain types `Order`/`Item`/`User`, a valid predicate `p`, an appropriate `comparator`, and `import static java.util.stream.Collectors.*;`. These are not standalone programs.
 
-### 7.1. Cách đọc nhánh trống khi downstream không trả List
+### 7.1. Reading an empty branch when the downstream does not return a List
 
-Không viết:
+Do not write:
 
 ~~~java
 Map<Boolean, Long> counts = numbers.stream()
         .collect(Collectors.partitioningBy(
                 n -> n > 0, Collectors.counting()));
 
-// Sai kiểu: counts.get(true).size()
+// Type error: counts.get(true).size()
 ~~~
 
-`counts.get(true)` có kiểu `Long`, không có `size()`. Khi dùng `counting()`, kiểm tra bằng `counts.get(true)` hoặc so sánh với `0L`.
+`counts.get(true)` has type `Long`, which has no `size()`. When using `counting()`, check via `counts.get(true)` or compare against `0L`.
 
-Tương tự, khi downstream là `maxBy`, dữ liệu mỗi nhánh là một `Optional<T>`; gọi `get()` trên `Optional.empty()` sẽ gây `NoSuchElementException`. Dùng `ifPresent`, `map`, `orElse` hoặc xử lý vắng mặt có chủ đích.
+Similarly, when the downstream is `maxBy`, each branch holds an `Optional<T>`; calling `get()` on `Optional.empty()` throws `NoSuchElementException`. Use `ifPresent`, `map`, `orElse`, or intentional absence handling.
 
-### 7.2. Downstream cũng có giới hạn hợp đồng
+### 7.2. Downstreams also have contract limits
 
-`Collectors.toList()` không hứa kết quả là `ArrayList` hay luôn sửa được; `Collectors.toSet()` không hứa thứ tự duyệt, lớp triển khai hay khả năng chỉnh sửa. Khi có downstream `toList()/toSet()` trong `partitioningBy`, các giới hạn này **vẫn còn nguyên**.
+`Collectors.toList()` does not promise an `ArrayList` or mutability; `Collectors.toSet()` does not promise iteration order, implementation class, or mutability. When `toList()/toSet()` are used as downstreams in `partitioningBy`, those limitations **still apply**.
 
-Nếu cần danh sách cụ thể có thể thêm/xóa, có thể yêu cầu collector rõ ràng:
+If you need a specific list type supporting add/remove, request the collector explicitly:
 
 ~~~java
 Map<Boolean, java.util.ArrayList<Integer>> parts = numbers.stream()
@@ -376,13 +376,13 @@ Map<Boolean, java.util.ArrayList<Integer>> parts = numbers.stream()
                 Collectors.toCollection(java.util.ArrayList::new)));
 ~~~
 
-Đây là **đoạn minh họa** với `numbers` kiểu `Collection<Integer>`. Nó cam kết mỗi nhánh là `ArrayList` theo loại downstream đã yêu cầu. Đừng dùng phép ép kiểu `(ArrayList<T>) result.get(true)` chỉ vì implementation quan sát được tại một bản JDK cụ thể.
+This is an **illustrative snippet** with `numbers` of type `Collection<Integer>`. It guarantees each branch is an `ArrayList` per the requested downstream. Do not cast `(ArrayList<T>) result.get(true)` merely because an implementation was observed on a specific JDK version.
 
-## 8. Predicate chính xác, ổn định và xử lý null
+## 8. Accurate, stable predicates and null handling
 
-### 8.1. Viết predicate theo đúng ý nghĩa nghiệp vụ
+### 8.1. Write predicates matching exact business meaning
 
-Xác định điều kiện một lần, có tên rõ ràng khi logic phức tạp:
+Define the condition once, with a clear name when logic is complex:
 
 ~~~java
 java.util.function.Predicate<Order> isOverdue =
@@ -392,130 +392,130 @@ Map<Boolean, List<Order>> byOverdue = orders.stream()
         .collect(Collectors.partitioningBy(isOverdue));
 ~~~
 
-Đoạn trên là **minh họa trong hệ thống có kiểu `Order`, `today` và `orders` phù hợp**. Nhánh `true` là các đơn vừa chưa thanh toán vừa quá hạn; nhánh `false` bao gồm **mọi trường hợp còn lại**, kể cả đơn đã thanh toán hoặc đơn chưa đến hạn. Nhánh `false` không nhất thiết chỉ gồm đơn “đang còn hạn”.
+This is an **illustration in a system having appropriate `Order`, `today`, and `orders` types**. The `true` branch holds unpaid and overdue orders; the `false` branch holds **all remaining cases**, including already-paid orders and orders not yet due. The `false` branch does not necessarily consist solely of "unpaid and not yet due" orders.
 
-Nếu muốn ba trạng thái “đã trả / chưa trả và quá hạn / chưa trả và còn hạn”, hãy biểu diễn bằng enum và dùng `groupingBy`; một predicate boolean không thể giữ đủ ba trạng thái độc lập.
+If you want three states—"paid / unpaid and overdue / unpaid and not yet due"—represent them with an enum and use `groupingBy`; a boolean predicate cannot preserve three independent states.
 
-### 8.2. Null trong nguồn
+### 8.2. Nulls in the source
 
-`partitioningBy` không tự động loại phần tử `null`. Nếu Stream có `null` và predicate dereference phần tử, chẳng hạn `s -> s.length() > 3`, phép thu thập sẽ ném `NullPointerException`. Cần định nghĩa rõ ý nghĩa nghiệp vụ của null:
+`partitioningBy` does not automatically skip `null` elements. If the Stream contains `null` and the predicate dereferences the element, such as `s -> s.length() > 3`, collection will throw `NullPointerException`. Define the business meaning of null clearly:
 
 ~~~java
-// Cách 1: bỏ null trước khi phân nhóm.
+// Approach 1: discard null before partitioning.
 Map<Boolean, List<String>> nonNullParts = values.stream()
         .filter(java.util.Objects::nonNull)
         .collect(Collectors.partitioningBy(s -> s.length() > 3));
 
-// Cách 2: coi null là trường hợp không đạt điều kiện.
-// Nhánh false sẽ chứa cả null.
+// Approach 2: treat null as failing the condition.
+// The false branch will also contain nulls.
 Map<Boolean, List<String>> includingNull = values.stream()
         .collect(Collectors.partitioningBy(
                 s -> s != null && s.length() > 3));
 ~~~
 
-Hai ví dụ trên **không tương đương**: cách đầu giảm số phần tử cần phân, cách sau vẫn phân mọi phần tử vào một trong hai nhánh. Với nghiệp vụ cần phân biệt `null` như trạng thái thứ ba, một Map khóa boolean không đủ biểu diễn.
+These two examples are **not equivalent**: the first reduces the number of elements partitioned, while the second assigns every element to one of the two branches. If business rules require distinguishing `null` as a third state, a boolean-keyed `Map` cannot represent it.
 
-### 8.3. Predicate nên không có tác dụng phụ
+### 8.3. Predicates should have no side effects
 
-Không dùng predicate để ghi log nghiệp vụ bắt buộc, tăng biến đếm ngoài, sửa nguồn hoặc phụ thuộc thứ tự thực thi. Khi chạy `parallelStream()`, việc đánh giá có thể xảy ra trên nhiều thread và không theo thứ tự quan sát mong đợi.
+Do not use predicates to write required business logs, increment external counters, modify the source, or depend on execution order. When running `parallelStream()`, evaluation can occur across multiple threads and not in an expected observed order.
 
-Một predicate thuần như `student -> student.getScore() >= 6` giúp kết quả có ý nghĩa và dễ kiểm thử. Nếu điểm số thay đổi trong khi Stream đang chạy, việc phân loại có thể trở nên không xác định hoặc vi phạm yêu cầu không can thiệp vào nguồn.
+A pure predicate like `student -> student.getScore() >= 6` keeps results meaningful and easy to test. If scores change while the Stream runs, classification can become non-deterministic or violate non-interference with the source.
 
-## 9. Đặc tính hiệu năng và hợp đồng collection trả về
+## 9. Performance characteristics and returned collection contracts
 
-### 9.1. Collect tiêu thụ dữ liệu
+### 9.1. Collect consumes the data
 
-`partitioningBy` **không phải phép short-circuit**: để tạo ra hai nhóm đầy đủ, terminal `collect` thường phải đi qua toàn bộ phần tử còn lại của pipeline. Với stream vô hạn mà không có bước giới hạn hợp lý, collect sẽ không hoàn thành. Nếu chỉ cần biết “có phần tử nào đạt không”, dùng `anyMatch(predicate)` phù hợp hơn vì có thể dừng sớm.
+`partitioningBy` **is not a short-circuiting operation**: to build both complete groups, terminal `collect` generally must traverse all remaining elements in the pipeline. On an infinite stream without an appropriate limit, `collect` will never complete. If you only need to know "whether any element matches," `anyMatch(predicate)` is more suitable because it can stop early.
 
-Khi dùng overload mặc định, toàn bộ phần tử đầu ra được giữ trong hai danh sách, do đó bộ nhớ cần thiết tăng theo kích thước dữ liệu. Khi chỉ cần số lượng, `partitioningBy(predicate, counting())` tránh phải giữ danh sách đầy đủ; phép collect vẫn duyệt nguồn nhưng bộ nhớ tích lũy nhỏ hơn đáng kể.
+With the default overload, all output elements are stored in two lists, so memory grows with input size. When only counts are needed, `partitioningBy(predicate, counting())` avoids holding full lists; `collect` still traverses the source, but accumulated memory is significantly smaller.
 
-### 9.2. Sequential, parallel và thread safety
+### 9.2. Sequential, parallel, and thread safety
 
-`partitioningBy` dùng được với `stream().collect(...)` lẫn `parallelStream().collect(...)`. Stream framework có thể dùng bộ tích lũy cục bộ rồi kết hợp kết quả. Điều này **không có nghĩa** Map và List sau khi trả về an toàn cho nhiều thread cùng chỉnh sửa.
+`partitioningBy` works with both `stream().collect(...)` and `parallelStream().collect(...)`. The Stream framework may use thread-local accumulators and combine results. This **does not mean** the returned `Map` and `List`s are safe for concurrent modification by multiple threads afterward.
 
-Theo Javadoc, **không có bảo đảm về**:
+According to Javadoc, **there are no guarantees about**:
 
-- Lớp `Map` hay `List` cụ thể được dùng làm kết quả.
-- Khả năng sửa đổi các collection sau khi collect.
-- Khả năng serialization.
-- Thread safety của Map/List kết quả.
+- The concrete `Map` or `List` class used for the result.
+- Mutability of collections after `collect`.
+- Serializability.
+- Thread safety of the returned `Map`/`List`.
 
-Nếu cần thay đổi hoặc chia sẻ kết quả, quyết định dựa trên hợp đồng cụ thể của collection hoặc tạo bản sao/biện pháp đồng bộ phù hợp. Không nên ép kết quả vào `HashMap`/`ArrayList` rồi coi đó là bảo đảm API.
+If you need to mutate or share results, make decisions based on explicit collection contracts or apply appropriate copying/synchronization. Do not cast results to `HashMap`/`ArrayList` and treat that as an API guarantee.
 
-### 9.3. Không phụ thuộc thứ tự duyệt của Map
+### 9.3. Do not rely on Map iteration order
 
-Chương trình có thể thấy `{false=[...], true=[...]}` trên một JDK và nghĩ đó là thứ tự cố định. Hợp đồng chỉ hứa **có hai khóa**, không hứa thứ tự `entrySet()`, `keySet()` hay `toString()`. Khi xuất báo cáo, hiển thị hai nhóm bằng cách truy cập `get(false)` và `get(true)` theo thứ tự mong muốn.
+A program might observe `{false=[...], true=[...]}` on one JDK and assume that order is fixed. The contract promises only **two keys**, not the order of `entrySet()`, `keySet()`, or `toString()`. When printing reports, display the two groups by accessing `get(false)` and `get(true)` in the desired order.
 
-### 9.4. Không coi boolean là mô hình cho mọi bài toán
+### 9.4. Do not force boolean as a model for every problem
 
-Hai nhánh boolean phù hợp khi hai điều kiện bù nhau hoàn toàn. Nếu logic cần nhiều nhãn, thứ tự mức độ ưu tiên, trạng thái “không biết”, hoặc lý do không đạt, nên dùng kiểu dữ liệu mô tả trạng thái rồi `groupingBy`, thay vì chồng nhiều phân nhánh boolean gây mất thông tin.
+Two boolean branches work when two conditions are exact complements. If logic needs multiple labels, priority levels, an "unknown" state, or failure reasons, use a status type and `groupingBy` rather than layering boolean partitions that lose information.
 
-## 10. Lỗi phổ biến và cách sửa
+## 10. Common mistakes and fixes
 
-**Lỗi 1 — Tưởng một nhánh không có dữ liệu sẽ không xuất hiện.** Với `partitioningBy`, `containsKey(true)` và `containsKey(false)` luôn đúng. Với overload mặc định, nhánh không có phần tử là danh sách rỗng. Đừng dùng `null` để kiểm tra nhánh rỗng; dùng `isEmpty()`.
+**Mistake 1 — Assuming an empty branch will not appear.** With `partitioningBy`, `containsKey(true)` and `containsKey(false)` are always true. With the default overload, a branch with no elements is an empty list. Do not check for `null` to detect an empty branch; use `isEmpty()`.
 
-**Lỗi 2 — Nhầm `true` là “nhóm đạt” bất kể predicate.** Khóa `true` chỉ nghĩa là predicate trả `true`. Đặt tên rõ predicate và kiểm tra đầu vào biên; đảo dấu so sánh có thể đổi ý nghĩa hai nhánh.
+**Mistake 2 — Confusing `true` with "passing group" regardless of predicate.** The `true` key only means the predicate returned `true`. Name predicates clearly and test boundary inputs; flipping a comparison sign swaps the meaning of the two branches.
 
-**Lỗi 3 — Dùng `groupingBy` rồi phụ thuộc đủ hai khóa.** `groupingBy` chỉ tạo khóa có dữ liệu; khác biệt thể hiện rõ trên nguồn rỗng và nguồn chỉ có một loại. Chọn `partitioningBy` khi cần hợp đồng hai khóa.
+**Mistake 3 — Using `groupingBy` and assuming both keys exist.** `groupingBy` creates keys only when data exists; the difference shows clearly on empty inputs and single-outcome inputs. Choose `partitioningBy` when the two-key contract is needed.
 
-**Lỗi 4 — Giả định thứ tự lặp của Map.** Không dựa vào `Map.toString()` hoặc vị trí entry; truy cập trực tiếp bằng Boolean key.
+**Mistake 4 — Assuming Map iteration order.** Do not depend on `Map.toString()` or entry positions; access directly using the `Boolean` key.
 
-**Lỗi 5 — Tưởng `partitioningBy` tự loại trùng hoặc sắp xếp.** Nó chỉ chia theo predicate. Nếu cần loại trùng hoặc sort, thiết kế thao tác riêng và xét encounter order.
+**Mistake 5 — Thinking `partitioningBy` automatically deduplicates or sorts.** It only splits by predicate. If deduplication or sorting is needed, design separate operations and consider encounter order.
 
-**Lỗi 6 — Quên kiểu của downstream.** Với `counting()` nhánh có kiểu `Long`, không phải `List`; với `maxBy` là `Optional<T>` và có thể rỗng; với `mapping(..., toSet())` là `Set` chứ không có index.
+**Mistake 6 — Forgetting the downstream type.** With `counting()`, each branch has type `Long`, not `List`; with `maxBy`, it is `Optional<T>` and can be empty; with `mapping(..., toSet())`, it is a `Set` with no index access.
 
-**Lỗi 7 — Không xử lý nhánh rỗng khi dùng finisher.** Downstream phải tạo được kết quả từ một nhánh không chứa phần tử. Các phép như `Optional::get` trên `Optional.empty()` sẽ ném lỗi; hãy xử lý thiếu dữ liệu bằng một kết quả có ý nghĩa.
+**Mistake 7 — Not handling empty branches when using a finisher.** A downstream must produce a valid result from a branch with zero elements. Operations like `Optional::get` on `Optional.empty()` will throw an exception; handle missing data with a meaningful result.
 
-**Lỗi 8 — Dùng boolean để che giấu trạng thái thứ ba.** Nhánh `false` gom mọi trường hợp không thỏa predicate. Khi có `UNKNOWN`/`PENDING` cần phân biệt, dùng một kiểu trạng thái nhiều giá trị.
+**Mistake 8 — Using boolean to hide a third state.** The `false` branch collects every case failing the predicate. When `UNKNOWN`/`PENDING` must be distinguished, use a multi-valued status type.
 
-**Lỗi 9 — Mong collect dừng sớm trên nguồn vô hạn.** `collect` cần đủ đầu ra của cả hai nhánh; giới hạn nguồn hợp lý hoặc dùng terminal short-circuit nếu chỉ cần một câu trả lời.
+**Mistake 9 — Expecting collect to short-circuit on an infinite source.** `collect` needs full output for both branches; bound the source appropriately or use a short-circuiting terminal operation if only a yes/no answer is needed.
 
-**Lỗi 10 — Sửa dữ liệu đầu vào hoặc cập nhật biến chia sẻ trong predicate.** Vi phạm nguyên tắc stateless/non-interfering, dễ phát sinh lỗi khi parallel. Để collector đảm nhiệm tích lũy.
+**Mistake 10 — Mutating input data or updating shared variables in the predicate.** Violates stateless/non-interfering rules and causes bugs under parallel execution. Let the collector handle accumulation.
 
-## 11. Câu hỏi kiểm tra
+## 11. Check-your-understanding questions
 
-**Câu 1.** `Stream.of(1, 2, 3, 4).collect(partitioningBy(n -> n % 2 == 0))` có những nhánh nào?
+**Question 1.** What branches does `Stream.of(1, 2, 3, 4).collect(partitioningBy(n -> n % 2 == 0))` have?
 
-**Đáp án:** `true → [2, 4]`, `false → [1, 3]` nếu nguồn ordered như `Stream.of`. Map có cả hai Boolean key; không suy ra thứ tự hiển thị Map.
+**Answer:** `true → [2, 4]`, `false → [1, 3]` if the source is ordered such as `Stream.of`. The `Map` contains both `Boolean` keys; do not infer `Map` display order.
 
-**Câu 2.** Với `Stream.of(2, 4)`, `partitioningBy(n -> n % 2 == 0)` trả `get(false)` là gì?
+**Question 2.** With `Stream.of(2, 4)`, what does `partitioningBy(n -> n % 2 == 0)` return for `get(false)`?
 
-**Đáp án:** Danh sách rỗng `[]`, **không phải `null`**.
+**Answer:** An empty list `[]`, **not `null`**.
 
-**Câu 3.** Với Stream rỗng, `partitioningBy(p, counting())` trả `get(true)` và `get(false)` là gì?
+**Question 3.** With an empty Stream, what does `partitioningBy(p, counting())` return for `get(true)` and `get(false)`?
 
-**Đáp án:** Cả hai bằng `0L`. Hai khóa đều tồn tại dù predicate không được áp dụng cho phần tử nào.
+**Answer:** Both equal `0L`. Both keys exist even though the predicate was never applied to any element.
 
-**Câu 4.** Vì sao `groupingBy(n -> n % 2 == 0)` không thay thế hoàn toàn `partitioningBy(n -> n % 2 == 0)`?
+**Question 4.** Why does `groupingBy(n -> n % 2 == 0)` not completely replace `partitioningBy(n -> n % 2 == 0)`?
 
-**Đáp án:** `groupingBy` không tạo khóa cho nhánh vắng dữ liệu; `partitioningBy` luôn có đủ hai khóa.
+**Answer:** `groupingBy` does not create a key for a branch with no data; `partitioningBy` always has both keys.
 
-**Câu 5.** Khi cần `Map<Boolean, List<String>>` từ `Stream<Student>`, chọn collector nào?
+**Question 5.** When needing `Map<Boolean, List<String>>` from `Stream<Student>`, which collector should be chosen?
 
-**Đáp án:** `partitioningBy(Student::isPassed, mapping(Student::getName, toList()))` với các static import tương ứng. Downstream tạo trực tiếp danh sách tên cho mỗi nhánh.
+**Answer:** `partitioningBy(Student::isPassed, mapping(Student::getName, toList()))` with appropriate static imports. The downstream directly builds the name list for each branch.
 
-**Câu 6.** Có thể dùng `parallelStream().collect(partitioningBy(p))` không, và kết quả có thread-safe để sửa đồng thời không?
+**Question 6.** Can `parallelStream().collect(partitioningBy(p))` be used, and is the result thread-safe for concurrent writes?
 
-**Đáp án:** Có thể dùng parallel stream. Nhưng Map/List trả về **không có bảo đảm thread-safe** cho việc sửa đồng thời.
+**Answer:** It can be used on a parallel stream. However, the returned `Map`/`List` has **no thread-safety guarantee** for concurrent modification.
 
-**Câu 7.** `partitioningBy(p)` có phải cách nhanh nhất để chỉ biết có phần tử nào thỏa `p` không?
+**Question 7.** Is `partitioningBy(p)` the fastest way just to know whether any element satisfies `p`?
 
-**Đáp án:** Thường không đúng mục đích. `anyMatch(p)` có thể dừng khi phát hiện một phần tử thỏa; `partitioningBy` phải gom đủ hai nhánh.
+**Answer:** Usually not the right tool. `anyMatch(p)` can stop as soon as one matching element is found; `partitioningBy` must collect both branches completely.
 
-## 12. Ghi nhớ
+## 12. Summary
 
-- `partitioningBy(predicate)` tạo **`Map<Boolean, List<T>>`**, đưa mỗi phần tử vào nhánh `true` hoặc `false` theo kết quả predicate.
-- **Cả hai Boolean key luôn tồn tại**, kể cả nguồn rỗng hoặc một nhánh không có dữ liệu.
-- `partitioningBy(predicate, downstream)` tạo **`Map<Boolean, D>`**; nhánh rỗng nhận kết quả do downstream tạo từ trạng thái tích lũy rỗng.
-- **`partitioningBy` khác `groupingBy`** chủ yếu ở loại điều kiện và cam kết về hai khóa, đặc biệt trên dữ liệu rỗng.
-- Không dựa vào lớp triển khai, khả năng sửa đổi, serialization, thread safety hoặc thứ tự duyệt của Map; hãy truy cập `get(true)`/`get(false)`.
-- Chọn downstream cho **dữ liệu thực sự cần giữ**: `counting` nếu chỉ cần đếm; `mapping` nếu chỉ cần trường; `maxBy` nếu chỉ cần phần tử lớn nhất.
-- Predicate nên rõ nghĩa, không có tác dụng phụ và xử lý null/trạng thái chưa xác định theo hợp đồng nghiệp vụ.
-- Tất cả ví dụ API cốt lõi trong bài đều có từ Java 8 và vẫn còn được sử dụng trong các JDK hiện hành.
+- `partitioningBy(predicate)` produces **`Map<Boolean, List<T>>`**, placing each element into the `true` or `false` branch based on the predicate result.
+- **Both Boolean keys always exist**, even for an empty source or when one branch has no data.
+- `partitioningBy(predicate, downstream)` produces **`Map<Boolean, D>`**; an empty branch receives the result produced by the downstream from an empty accumulation state.
+- **`partitioningBy` differs from `groupingBy`** primarily in predicate type and the two-key guarantee, especially on empty data.
+- Do not rely on implementation classes, mutability, serialization, thread safety, or `Map` iteration order; access `get(true)`/`get(false)`.
+- Choose the downstream for **the data actually needed**: `counting` when only counts are needed; `mapping` when only fields are needed; `maxBy` when only the maximum element is needed.
+- Predicates should have clear semantics, no side effects, and handle null/unknown states according to business contracts.
+- All core API examples in this lesson have existed since Java 8 and remain in use on current JDKs.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Oracle Java SE 8 — Collectors, partitioningBy và downstream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html)
-- [Oracle Java SE 26 — Collectors, hợp đồng hai khóa và nhánh rỗng](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle Java SE 26 — Stream, collect và encounter order](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 8 — Collectors, partitioningBy and downstreams](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html)
+- [Oracle Java SE 26 — Collectors, two-key contract and empty branches](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Oracle Java SE 26 — Stream, collect and encounter order](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 8 — Predicate](https://docs.oracle.com/javase/8/docs/api/java/util/function/Predicate.html)

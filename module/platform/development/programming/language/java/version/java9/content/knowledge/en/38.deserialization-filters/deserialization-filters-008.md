@@ -1,74 +1,74 @@
-# Từ chối dữ liệu ngoài hợp đồng
+# Rejecting Out-of-Contract Data
 
-Khi xử lý dữ liệu bằng Stream tuần tự, cần phân biệt **một phần tử không đạt điều kiện lọc nghiệp vụ** với **dữ liệu vi phạm hợp đồng đầu vào**. `filter()` dùng để chọn phần tử phù hợp: predicate trả `false` thì phần tử không đi tiếp trong pipeline. Việc đó không tự động có nghĩa dữ liệu đầu vào hợp lệ. Nếu một bản ghi vi phạm tiền điều kiện của API hoặc quy tắc cấu trúc bắt buộc, ứng dụng cần từ chối rõ ràng bằng exception hoặc trả về kết quả validation có lỗi.
+When processing data with a sequential Stream, you must distinguish **an element that fails a business filter condition** from **data that violates the input contract**. `filter()` is used to select matching elements: if the predicate returns `false`, the element does not continue down the pipeline. That does not automatically mean the input data is valid. If a record violates an API precondition or mandatory structural rule, the application must reject it explicitly by throwing an exception or returning a validation error result.
 
-Mẫu an toàn cho một batch hữu hạn là kiểm tra toàn bộ đầu vào trước, sau đó mới chạy pipeline lọc tuần tự. Cách này tận dụng tính lazy của Stream mà không để phần tử lỗi bị một `filter()` hoặc thao tác short-circuit bỏ qua. Nó cũng ngăn phần xử lý phía sau bắt đầu trên một batch mà về sau mới phát hiện có dữ liệu sai hợp đồng.
+A safe pattern for a finite batch is to validate the entire input first, and only then run the sequential filtering pipeline. This approach takes advantage of Stream laziness without letting an invalid element be skipped by a `filter()` or short-circuiting operation. It also prevents downstream processing from starting on a batch that is later discovered to contain out-of-contract data.
 
-## Mục tiêu
+## Objectives
 
-- Phân biệt contract validation với business filtering.
-- Chọn đúng cách từ chối: ném exception, trả lỗi validation, hoặc loại phần tử theo chính sách nghiệp vụ.
-- Kiểm tra null, chuỗi rỗng, miền giá trị và bất biến của bản ghi.
-- Hiểu vì sao validation đặt trong pipeline lazy có thể không chạy cho mọi phần tử.
-- Validate toàn bộ batch trước khi lọc hoặc thực hiện side effect.
-- Dùng Stream tuần tự có thứ tự xử lý rõ ràng.
-- Viết predicate thuần, không dùng `filter()` như nơi giấu lỗi.
-- Thiết kế thông báo lỗi có vị trí và trường vi phạm để dễ sửa dữ liệu.
+- Distinguish contract validation from business filtering.
+- Choose the right rejection mechanism: throwing an exception, returning validation errors, or dropping an element per business policy.
+- Check for null, blank strings, value ranges, and record invariants.
+- Understand why validation placed inside a lazy pipeline might not run for every element.
+- Validate an entire batch before filtering or executing side effects.
+- Use sequential Streams with a clear processing order.
+- Write pure predicates rather than using `filter()` as a place to hide errors.
+- Design error messages with element position and violating field for easy data correction.
 
-## 1. Hợp đồng đầu vào là gì?
+## 1. What Is an Input Contract?
 
-Hợp đồng đầu vào (*input contract*) mô tả điều kiện mà caller phải đáp ứng khi gọi một API hoặc gửi dữ liệu vào một quy trình. Hợp đồng có thể quy định:
+An *input contract* describes the conditions a caller must satisfy when invoking an API or submitting data to a workflow. A contract may specify:
 
-- Collection đầu vào không được `null`.
-- Mỗi phần tử phải tồn tại, không được `null`.
-- Mã định danh phải có nội dung và đúng định dạng.
-- Số lượng, giá tiền, chỉ số hoặc thời gian phải nằm trong miền hợp lệ.
-- Các trường có quan hệ với nhau phải thỏa một bất biến, ví dụ ngày kết thúc không trước ngày bắt đầu.
-- Giá trị enum hoặc trạng thái phải thuộc tập mà hệ thống hỗ trợ.
+- The input collection must not be `null`.
+- Every element must exist and must not be `null`.
+- Identifiers must have non-empty content and a valid format.
+- Quantities, prices, indices, or timestamps must fall within a valid range.
+- Related fields must satisfy an invariant—for example, the end date is not before the start date.
+- Enum or status values must belong to the set supported by the system.
 
-Ví dụ, một batch `Item` có thể yêu cầu `code` không rỗng và `quantity` lớn hơn 0. Đây là điều kiện hợp lệ của dữ liệu. Một điều kiện như `enabled == true` hoặc `quantity >= 5` có thể chỉ là tiêu chí chọn những item cần xử lý ở bước hiện tại.
+For instance, an `Item` batch might require `code` to be non-blank and `quantity` to be greater than 0. These are data validity conditions. A condition such as `enabled == true` or `quantity >= 5` might merely be selection criteria for which items to process in the current step.
 
-Không nên gộp hai nhóm điều kiện thành một predicate duy nhất. Khi một bản ghi có `quantity == 2`, bản ghi đó có thể hợp lệ theo hợp đồng nhưng không đủ điều kiện cho một chiến dịch cần tối thiểu 5 sản phẩm. Ngược lại, `code` rỗng có thể làm bản ghi không hợp lệ dù số lượng của nó có đáp ứng tiêu chí lọc.
+Do not merge both groups of conditions into a single predicate. When a record has `quantity == 2`, that record may be contract-valid yet ineligible for a campaign requiring at least 5 units. Conversely, a blank `code` makes the record invalid even if its quantity satisfies the filter criteria.
 
-## 2. Từ chối hợp đồng và loại khỏi kết quả lọc
+## 2. Contract Rejection vs. Filtering Out of Results
 
-Hãy quyết định rõ ý nghĩa của từng điều kiện:
+Decide clearly what each condition means:
 
-| Trường hợp | Hành vi phù hợp | Ý nghĩa |
+| Case | Appropriate Behavior | Meaning |
 | --- | --- | --- |
-| Dữ liệu vi phạm tiền điều kiện của API | Ném exception hoặc trả validation errors | Caller đã cung cấp dữ liệu không được phép |
-| Bản ghi hợp lệ nhưng không phù hợp nghiệp vụ hiện tại | `filter()` loại khỏi kết quả | Bản ghi vẫn hợp lệ, chỉ không được chọn |
-| Dữ liệu hợp lệ nhưng cần chờ xử lý | Giữ lại hoặc đưa vào queue theo chính sách | Không phải lỗi hợp đồng |
-| Dữ liệu có thể sửa và cần phản hồi từng trường | Trả danh sách lỗi validation | Caller có thể sửa nhiều lỗi cùng lúc |
+| Data violates API preconditions | Throw an exception or return validation errors | The caller supplied disallowed data |
+| Valid record not matching current business criteria | `filter()` excludes it from results | The record is still valid, just not selected |
+| Valid data waiting to be processed | Retain or enqueue per policy | Not a contract error |
+| Correctable data needing per-field feedback | Return a list of validation errors | The caller can fix multiple errors at once |
 
-Ví dụ:
+Example:
 
 ~~~java
-// Contract: quantity phải lớn hơn 0.
+// Contract: quantity must be greater than 0.
 if (item.getQuantity() <= 0) {
     throw new IllegalArgumentException("quantity must be positive");
 }
 
-// Business rule: chỉ chọn item đang bật và có ít nhất 5 đơn vị.
+// Business rule: select only enabled items with at least 5 units.
 boolean eligible = item.isEnabled() && item.getQuantity() >= 5;
 ~~~
 
-Không dùng `filter(item -> item.getQuantity() > 0)` để che giấu dữ liệu vi phạm hợp đồng nếu caller cần biết rằng batch bị sai. Phần tử biến mất khỏi kết quả nhưng nguyên nhân không được báo, khiến lỗi dữ liệu khó phát hiện và thống kê đầu vào có thể sai.
+Do not use `filter(item -> item.getQuantity() > 0)` to hide contract-violating data if the caller needs to know the batch was invalid. The element vanishes from the result without reporting the cause, making data errors hard to spot and potentially skewing input statistics.
 
-Ngược lại, không ném exception cho mọi phần tử không đạt tiêu chí nghiệp vụ. Một phần tử hợp lệ nhưng không được chọn thường chỉ cần bị loại khỏi kết quả lọc.
+Conversely, do not throw an exception for every element that fails business selection criteria. A valid but unselected element usually just needs to be excluded from the filtered result.
 
-## 3. Chọn exception phù hợp
+## 3. Choosing the Appropriate Exception
 
-Với API nhận dữ liệu trực tiếp từ caller, các kiểu lỗi thường dùng gồm:
+For APIs receiving data directly from callers, common error types include:
 
-| API/exception | Dùng khi |
+| API/exception | When to Use |
 | --- | --- |
-| `Objects.requireNonNull(value, message)` | Một tham số bắt buộc không được `null` |
-| `IllegalArgumentException` | Giá trị được truyền vào không thỏa miền hoặc định dạng được phép |
-| `DateTimeParseException` | Chuỗi ngày giờ không thể phân tích theo formatter đã chọn |
-| Exception validation riêng | Cần mang nhiều lỗi, mã lỗi hoặc vị trí trường có cấu trúc |
+| `Objects.requireNonNull(value, message)` | A mandatory parameter must not be `null` |
+| `IllegalArgumentException` | A passed value fails the allowed range or format |
+| `DateTimeParseException` | A date/time string cannot be parsed with the chosen formatter |
+| Custom validation exception | Needs to carry multiple errors, error codes, or structured field locations |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Item> items = Objects.requireNonNull(input, "input must not be null");
@@ -78,15 +78,15 @@ if (item.getQuantity() <= 0) {
 }
 ~~~
 
-Thông báo nên nói rõ trường nào sai và điều kiện cần thỏa. Nếu dữ liệu đến từ file hoặc API bên ngoài, nên thêm chỉ số bản ghi, ID nguồn hoặc đường dẫn trường để caller có thể tìm đúng vị trí.
+Messages should clearly state which field is wrong and what condition must be met. If data comes from a file or external API, include the record index, source ID, or field path so the caller can locate the exact spot.
 
-Không bắt `Exception` hoặc `Throwable` rồi bỏ qua lỗi validation. Nếu caller cần tiếp tục xử lý những bản ghi hợp lệ còn lại, hãy thể hiện đó là chính sách import có partial acceptance và trả cả danh sách accepted/rejected cùng lý do; đừng âm thầm nuốt lỗi.
+Do not catch `Exception` or `Throwable` and ignore validation errors. If the caller needs to continue processing remaining valid records, model that as an import policy with partial acceptance and return both accepted and rejected lists with reasons; never silently swallow errors.
 
-## 4. Vì sao không nên chỉ validate bên trong filter?
+## 4. Why Should You Not Validate Only Inside filter?
 
-Stream xử lý lazy. Các thao tác trung gian như `filter()`, `map()` và `peek()` chỉ tạo pipeline. Chúng chạy khi có terminal operation như `collect()`, `forEach()`, `count()` hoặc `findFirst()`.
+Streams process lazily. Intermediate operations such as `filter()`, `map()`, and `peek()` only construct the pipeline. They execute when a terminal operation such as `collect()`, `forEach()`, `count()`, or `findFirst()` runs.
 
-Đoạn sau có thể không kiểm tra mọi phần tử:
+The following snippet might not check every element:
 
 ~~~java
 Optional<Item> first = items.stream()
@@ -97,55 +97,55 @@ Optional<Item> first = items.stream()
     .findFirst();
 ~~~
 
-`findFirst()` là thao tác short-circuit. Khi đã tìm thấy phần tử phù hợp đầu tiên, stream có thể dừng. Những phần tử ở phía sau chưa chắc được kiểm tra; một dữ liệu vi phạm hợp đồng ở cuối collection có thể không bao giờ bị phát hiện.
+`findFirst()` is a short-circuiting operation. Once the first matching element is found, the stream can stop. Subsequent elements might never be inspected; contract-violating data at the end of the collection could go completely undetected.
 
-Tương tự, `limit()`, `anyMatch()`, `noneMatch()` và `findAny()` có thể dừng pipeline trước khi tất cả dữ liệu được thăm. `count()` hoặc `collect()` thường duyệt toàn bộ với pipeline thông thường, nhưng không nên dựa vào một terminal operation cụ thể để bảo đảm validation nếu luồng có thể thay đổi thành short-circuit trong tương lai.
+Similarly, `limit()`, `anyMatch()`, `noneMatch()`, and `findAny()` can stop the pipeline before all data is visited. `count()` or `collect()` usually traverses the entire stream for normal pipelines, but you should not rely on a specific terminal operation to guarantee validation if the stream could later be changed to short-circuit.
 
-Đặt validation trong `peek()` còn dễ gây hiểu nhầm hơn: `peek()` được thiết kế chủ yếu để quan sát phần tử khi pipeline chạy, không phải làm ranh giới kiểm tra hợp đồng. Tác dụng phụ trong pipeline lazy phụ thuộc vào phần dữ liệu thực sự được tiêu thụ.
+Placing validation inside `peek()` is even more misleading: `peek()` is primarily designed to observe elements as the pipeline runs, not to act as a contract-checking boundary. Side effects in a lazy pipeline depend on how much data is actually consumed.
 
-## 5. Validate toàn bộ batch trước khi lọc
+## 5. Validating the Entire Batch Before Filtering
 
-Với một collection hữu hạn, cách rõ ràng là:
+For a finite collection, the clear approach is:
 
-1. Kiểm tra collection và tạo snapshot các phần tử.
-2. Duyệt hết snapshot để xác nhận mọi phần tử thỏa hợp đồng.
-3. Nếu có lỗi, dừng và báo lỗi trước khi bắt đầu xử lý nghiệp vụ.
-4. Nếu toàn bộ hợp lệ, tạo sequential stream và lọc theo tiêu chí nghiệp vụ.
+1. Check the collection and create a snapshot of the elements.
+2. Iterate through the entire snapshot to verify every element satisfies the contract.
+3. If an error occurs, stop and report it before beginning business processing.
+4. If all are valid, create a sequential stream and filter by business criteria.
 
 ~~~text
 Input collection
       |
       v
-Kiểm tra null và hợp đồng của mọi phần tử
+Check null and contract for all elements
       |
-      +---- Có vi phạm ----> Reject batch / trả validation errors
+      +---- Violation found ----> Reject batch / return validation errors
       |
       v
-Tất cả phần tử hợp lệ
+All elements valid
       |
       v
 Sequential stream.filter(businessPredicate)
       |
       v
-Kết quả được chọn
+Selected results
 ~~~
 
-Cách làm này bảo đảm một phần tử không hợp lệ ở cuối batch vẫn được phát hiện trước khi predicate nghiệp vụ hoặc side effect phía sau bắt đầu.
+This approach ensures that an invalid element at the end of the batch is still detected before any business predicates or downstream side effects begin.
 
-Snapshot bằng `new ArrayList<>(input)` giúp pipeline xử lý cùng một danh sách tham chiếu đã được chụp tại ranh giới hàm. Nếu caller có thể sửa collection đồng thời, cần quy định ownership hoặc đồng bộ lúc tạo snapshot; bản thân việc sao chép không làm các object mutable bên trong trở nên immutable.
+Snapshotting with `new ArrayList<>(input)` ensures the pipeline processes the same list of references captured at the method boundary. If the caller can modify the collection concurrently, establish ownership or synchronize while creating the snapshot; copying the list itself does not make mutable objects inside it immutable.
 
-## 6. Ví dụ Java 9: validate rồi mới lọc tuần tự
+## 6. Java 9 Example: Validate First, Then Filter Sequentially
 
-Ví dụ dưới đây quy định hợp đồng:
+The example below defines the contract:
 
-- Collection đầu vào không được null.
-- Phần tử không được null.
-- `code` phải có nội dung sau khi trim.
-- `quantity` phải lớn hơn 0.
+- The input collection must not be `null`.
+- Elements must not be `null`.
+- `code` must have content after trimming.
+- `quantity` must be greater than 0.
 
-Tiêu chí lọc nghiệp vụ sau khi validation hoàn tất là item đang bật và có `quantity >= 5`. Item có `quantity == 2` vẫn hợp lệ nhưng không được chọn. Item có `code` chỉ chứa khoảng trắng vi phạm hợp đồng và làm cả batch bị từ chối.
+The business filter criteria after validation completes are that the item is enabled and has `quantity >= 5`. An item with `quantity == 2` is still valid but is not selected. An item whose `code` contains only whitespace violates the contract and causes the entire batch to be rejected.
 
-**Tệp:** `ContractFilteringDemo.java`
+**File:** `ContractFilteringDemo.java`
 
 ~~~java
 import java.util.ArrayList;
@@ -235,7 +235,7 @@ public class ContractFilteringDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 ContractFilteringDemo.java
@@ -249,19 +249,19 @@ eligible: [A-100, D-400]
 rejected: input[1].code must not be blank
 ~~~
 
-### 6.1. Giải thích
+### 6.1. Explanation
 
-`validateContract()` kiểm tra collection, tạo snapshot rồi duyệt tất cả phần tử theo thứ tự index. Nếu một phần tử null hoặc có trường sai, phương thức ném exception kèm vị trí và tên trường.
+`validateContract()` checks the collection, creates a snapshot, and iterates over all elements by index order. If an element is `null` or has an invalid field, the method throws an exception including the index and field name.
 
-`selectEligible()` chỉ tạo Stream sau khi `validateContract()` trả về thành công. `.stream()` tạo stream tuần tự; `.sequential()` thể hiện rõ pipeline được xử lý tuần tự. Hai `filter()` sau đó là tiêu chí nghiệp vụ, không còn mang trách nhiệm kiểm tra hợp đồng.
+`selectEligible()` creates a Stream only after `validateContract()` returns successfully. `.stream()` creates a sequential stream; `.sequential()` explicitly indicates the pipeline is processed sequentially. The two subsequent `filter()` calls are business criteria and no longer carry contract-checking responsibility.
 
-Trong batch lỗi, phần tử `E-500` đứng trước bản ghi có code rỗng. Tuy nhiên, không có kết quả lọc nào được trả về và không có hành động nghiệp vụ nào chạy trước khi validation hoàn tất. Lỗi ở phần tử thứ hai được phát hiện trước pipeline.
+In the invalid batch, element `E-500` precedes the record with a blank code. However, no filter results are returned and no business actions execute before validation completes. The error in the second element is caught before the pipeline.
 
-## 7. Khi nào nên trả danh sách validation errors thay vì fail-fast?
+## 7. When to Return a List of Validation Errors Instead of Failing Fast?
 
-Ném exception ngay ở lỗi đầu tiên là phù hợp với API cần dừng khi tiền điều kiện sai, ví dụ một method nhận một cấu hình duy nhất. Với import file hoặc form có nhiều trường, caller thường muốn biết tất cả lỗi trong một lần gửi.
+Throwing an exception immediately at the first error suits APIs that should stop when a precondition fails, such as a method accepting a single configuration. For file imports or multi-field forms, callers often want to know all errors in a single submission.
 
-Có thể dùng một kiểu kết quả riêng:
+A dedicated result type can be used:
 
 ~~~java
 final class ValidationError {
@@ -269,32 +269,32 @@ final class ValidationError {
     private final String field;
     private final String message;
 
-    // Constructor và getter được lược bỏ trong ví dụ cấu trúc.
+    // Constructor and getters omitted in this structural example.
 }
 ~~~
 
-Quy trình khi cần thu thập tất cả lỗi:
+Workflow when collecting all errors:
 
-1. Duyệt toàn bộ input.
-2. Với mỗi phần tử, kiểm tra tất cả điều kiện độc lập.
-3. Thêm lỗi vào danh sách khi có vi phạm.
-4. Chỉ chạy business filtering nếu danh sách lỗi rỗng, hoặc trả rõ accepted/rejected theo chính sách partial import.
+1. Iterate through the entire input.
+2. For each element, check all independent conditions.
+3. Add errors to the list when violations occur.
+4. Run business filtering only if the error list is empty, or explicitly return accepted/rejected items per a partial import policy.
 
-Không được trả một danh sách kết quả thành công mà bỏ mất các bản ghi sai nếu caller cần biết dữ liệu đã bị từ chối. Kết quả nên thể hiện số lượng nhận, số lượng từ chối và lý do.
+Never return a success list while silently dropping invalid records if the caller needs to know that data was rejected. Results should show the accepted count, rejected count, and reasons.
 
-### 7.1. Fail-fast và aggregate validation
+### 7.1. Fail-Fast vs. Aggregate Validation
 
-| Cách | Ưu điểm | Đổi lại |
+| Approach | Advantage | Trade-off |
 | --- | --- | --- |
-| Fail-fast exception | Luồng điều khiển đơn giản, dừng ngay khi hợp đồng sai | Caller thường chỉ thấy lỗi đầu tiên |
-| Aggregate validation | Caller có thể sửa nhiều lỗi cùng lúc | Cần kiểu kết quả, mã lỗi và cấu trúc báo lỗi rõ ràng |
-| Partial acceptance | Có thể xử lý bản ghi hợp lệ còn lại | Phải công bố rõ tính chất partial và lưu lỗi của từng bản ghi |
+| Fail-fast exception | Simple control flow, stops immediately when contract fails | Caller usually sees only the first error |
+| Aggregate validation | Caller can fix multiple errors at once | Requires result types, error codes, and clear error reporting structure |
+| Partial acceptance | Can process remaining valid records | Must clearly declare partial semantics and record errors per item |
 
-Chọn chính sách theo hợp đồng API. Không biến fail-fast thành partial acceptance bằng cách catch exception trong `filter()`.
+Choose the policy based on the API contract. Do not turn fail-fast into partial acceptance by catching exceptions inside `filter()`.
 
-## 8. Sequential stream và thứ tự xử lý
+## 8. Sequential Streams and Processing Order
 
-`Collection.stream()` tạo sequential stream. Với nguồn có encounter order như `List`, các phần tử được duyệt theo thứ tự encounter order khi pipeline tuần tự.
+`Collection.stream()` creates a sequential stream. With sources that have an encounter order like `List`, elements are traversed in encounter order when the pipeline is sequential.
 
 ~~~java
 List<String> result = items.stream()
@@ -304,13 +304,13 @@ List<String> result = items.stream()
     .collect(Collectors.toList());
 ~~~
 
-Sequential stream phù hợp khi thứ tự đầu vào có ý nghĩa hoặc pipeline đơn giản cần xử lý tuần tự. Tuy nhiên, tuần tự không tự tạo transaction, không rollback side effect và không làm dữ liệu hợp lệ hơn. Nếu pipeline ghi database hoặc gửi message, lỗi ở phần tử sau có thể xảy ra sau khi phần tử trước đã được xử lý.
+Sequential streams fit when input order matters or a simple pipeline needs sequential processing. However, sequential execution does not automatically create a transaction, does not roll back side effects, and does not make data valid. If a pipeline writes to a database or sends messages, a failure on a later element can happen after earlier elements have already been processed.
 
-Đó là lý do cần validate batch trước mọi side effect khi hợp đồng yêu cầu từ chối toàn bộ batch nếu có bất kỳ phần tử sai nào.
+That is why you must validate the batch before any side effect when the contract requires rejecting the entire batch if any element is invalid.
 
-## 9. Predicate nên thuần và chỉ biểu diễn điều kiện lọc
+## 9. Predicates Should Be Pure and Express Only Filter Conditions
 
-Predicate trong `filter()` nên trả lời một câu hỏi rõ ràng: phần tử hợp lệ theo nghiệp vụ hiện tại có được giữ lại không?
+A predicate in `filter()` should answer one clear question: should this contract-valid element be kept under current business rules?
 
 ~~~java
 Predicate<Item> eligible = item ->
@@ -321,13 +321,13 @@ List<Item> selected = validatedItems.stream()
     .collect(Collectors.toList());
 ~~~
 
-Tránh các predicate có side effect như ghi log đồng bộ, cập nhật biến đếm dùng chung hoặc sửa phần tử đầu vào. Tránh ném exception cho điều kiện chỉ có nghĩa là “không chọn”; dùng `false` cho trường hợp loại bình thường.
+Avoid predicates with side effects such as synchronous logging, updating shared counters, or mutating input elements. Avoid throwing exceptions for conditions that merely mean "not selected"; use `false` for normal exclusion.
 
-Nếu predicate cần parse hoặc chuyển đổi dữ liệu có thể thất bại, hãy parse và validate ở ranh giới trước khi tạo pipeline, hoặc dùng kiểu kết quả thể hiện rõ lỗi. Không để một phép parse ngầm trong predicate khiến người đọc khó biết vì sao filter có thể ném exception.
+If a predicate needs to parse or convert data that can fail, parse and validate at the boundary before creating the pipeline, or use a result type that explicitly represents errors. Do not hide an implicit parse inside a predicate where readers cannot easily tell why a filter might throw an exception.
 
-## 10. Dữ liệu từ chuỗi, file hoặc API bên ngoài
+## 10. Data From Strings, Files, or External APIs
 
-Dữ liệu bên ngoài thường có dạng chuỗi và cần được chuyển sang kiểu miền trước khi lọc. Ví dụ:
+External data often arrives as strings and must be converted to domain types before filtering. Example:
 
 ~~~java
 int quantity;
@@ -343,60 +343,60 @@ if (quantity <= 0) {
 }
 ~~~
 
-Không dùng `filter(raw -> canParse(raw))` nếu dữ liệu không parse được phải được báo cho caller. Nếu nghiệp vụ cho phép bỏ qua các dòng không parse được, đó là một chính sách import riêng; cần đếm và báo các dòng bị loại thay vì im lặng.
+Do not use `filter(raw -> canParse(raw))` if unparseable data must be reported to the caller. If business rules allow skipping unparseable lines, that is a separate import policy; count and report the dropped lines instead of staying silent.
 
-Với ngày giờ, dùng `java.time` và formatter được quy định; với enum, xác định tập giá trị được hỗ trợ; với số tiền, dùng `BigDecimal` và quy tắc scale/rounding rõ ràng. Không tự chuyển giá trị sai thành 0 hoặc null vì điều đó làm sai lệch ý nghĩa dữ liệu.
+For dates and times, use `java.time` and specified formatters; for enums, validate against supported values; for monetary amounts, use `BigDecimal` and explicit scale/rounding rules. Do not coerce invalid values into `0` or `null`, because that distorts data semantics.
 
-## 11. Short-circuit và nguồn dữ liệu không hữu hạn
+## 11. Short-Circuiting and Unbounded Data Sources
 
-Validate toàn bộ trước khi lọc phù hợp với batch hữu hạn. Với Stream vô hạn, iterator mạng hoặc nguồn dữ liệu rất lớn, không thể chờ toàn bộ nguồn rồi mới bắt đầu xử lý.
+Validating everything before filtering works for finite batches. For infinite Streams, network iterators, or very large data sources, you cannot wait for the entire source before starting processing.
 
-Trong trường hợp streaming, xác định contract theo từng phần tử và validate ngay trước khi phần tử đi vào phần xử lý. Cần hiểu rằng terminal operation short-circuit có thể dừng trước khi nguồn được đọc hết; do đó không thể tuyên bố toàn bộ nguồn đã được kiểm tra nếu pipeline chưa tiêu thụ toàn bộ.
+In streaming cases, define a per-element contract and validate immediately before an element enters processing. Understand that short-circuiting terminal operations may stop before the source is exhausted; thus you cannot claim the entire source was validated if the pipeline did not consume it all.
 
-Ví dụ, `findFirst()` chỉ cần phần tử đầu tiên thỏa predicate. Nó không xác nhận các phần tử sau không vi phạm hợp đồng. Nếu hệ thống cần đảm bảo toàn bộ file hoặc batch không có lỗi trước khi commit, hãy dùng giai đoạn validation riêng hoặc staging rồi commit sau khi xác nhận hoàn tất.
+For example, `findFirst()` only needs the first element satisfying the predicate. It does not verify that subsequent elements do not violate the contract. If the system must guarantee an entire file or batch is error-free before committing, use a dedicated validation pass or staging followed by commit once verified.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng `filter()` để âm thầm loại bản ghi sai hợp đồng | Caller không biết dữ liệu đã bị từ chối | Validate và báo lỗi rõ ràng trước lọc |
-| Ném exception cho mọi phần tử không đạt tiêu chí nghiệp vụ | Nhầm loại bình thường với vi phạm contract | Predicate trả false cho trường hợp hợp lệ nhưng không được chọn |
-| Đặt validation trong pipeline rồi gọi `findFirst()` | Short-circuit có thể bỏ qua phần tử lỗi ở phía sau | Validate toàn bộ batch trước pipeline |
-| Dùng `peek()` để kiểm tra hợp đồng | `peek()` lazy và chỉ chạy khi phần tử được tiêu thụ | Dùng bước validation tường minh |
-| Bắt exception rồi tiếp tục như không có lỗi | Dữ liệu sai bị mất dấu và kết quả không phản ánh batch | Fail-fast hoặc trả rejected items kèm lý do |
-| Chỉ kiểm tra phần tử được filter giữ lại | Bản ghi bị loại có thể vẫn vi phạm contract | Validate trước khi áp dụng business predicate |
-| Cho rằng stream tuần tự bảo đảm rollback | Sequential chỉ nói về cách xử lý, không phải transaction | Validate trước side effect; dùng transaction/staging khi cần atomic batch |
-| Dùng mutable object rồi sửa trong lúc lọc | Kết quả phụ thuộc thời điểm và có thể gây race | Dùng immutable DTO hoặc đồng bộ ownership |
-| Chuyển dữ liệu sai thành giá trị mặc định | Che giấu lỗi nguồn và làm sai nghĩa nghiệp vụ | Giữ nguyên lỗi parse/validation và báo vị trí |
-| Giả định `findFirst()` đã kiểm tra toàn bộ nguồn | Đây là thao tác short-circuit | Chỉ tuyên bố full validation sau khi duyệt hết nguồn |
+| Using `filter()` to silently drop out-of-contract records | Caller does not know data was rejected | Validate and report errors clearly before filtering |
+| Throwing exceptions for every element failing business criteria | Confuses normal exclusion with contract violations | Predicate returns `false` for valid-but-unselected items |
+| Placing validation in the pipeline then calling `findFirst()` | Short-circuiting may skip invalid elements later in the source | Validate the entire batch before the pipeline |
+| Using `peek()` to check contracts | `peek()` is lazy and runs only when elements are consumed | Use an explicit validation step |
+| Catching exceptions and continuing as if no error occurred | Invalid data disappears and results misrepresent the batch | Fail-fast or return rejected items with reasons |
+| Checking only elements retained by the filter | Excluded records may still violate the contract | Validate before applying business predicates |
+| Assuming sequential streams guarantee rollback | Sequential refers only to execution order, not transactions | Validate before side effects; use transactions/staging for atomic batches |
+| Using mutable objects and mutating them during filtering | Results depend on timing and can cause races | Use immutable DTOs or synchronize ownership |
+| Turning invalid data into default values | Hides source errors and corrupts business meaning | Preserve parse/validation errors and report position |
+| Assuming `findFirst()` validated the entire source | It is a short-circuiting operation | Claim full validation only after traversing the entire source |
 
-## 13. Quy tắc thực hành
+## 13. Best Practices
 
-1. Viết rõ contract của collection và từng phần tử tại ranh giới API.
-2. Dùng `Objects.requireNonNull()` cho tham số bắt buộc không được null.
-3. Dùng `IllegalArgumentException` hoặc lỗi domain có cấu trúc cho giá trị ngoài miền cho phép.
-4. Phân biệt contract violation với điều kiện nghiệp vụ dùng để chọn phần tử.
-5. Với batch hữu hạn, validate toàn bộ trước khi tạo pipeline lọc.
-6. Dùng `.stream()` hoặc `.sequential()` khi cần xử lý tuần tự theo encounter order.
-7. Giữ predicate thuần, không có side effect và không giấu lỗi parse.
-8. Không dựa vào `peek()` hoặc short-circuit operation để xác nhận toàn bộ batch.
-9. Nếu cần báo nhiều lỗi, trả aggregate validation result; nếu partial acceptance, công bố rõ các bản ghi bị từ chối.
-10. Validate trước khi ghi database, gửi message hoặc thực hiện side effect không thể rollback.
-11. Dùng immutable input hoặc snapshot ổn định khi xử lý batch.
-12. Ghi vị trí và tên trường trong thông báo lỗi để caller sửa đúng dữ liệu.
+1. Explicitly document the contract of the collection and each element at the API boundary.
+2. Use `Objects.requireNonNull()` for mandatory non-null parameters.
+3. Use `IllegalArgumentException` or structured domain errors for out-of-range values.
+4. Distinguish contract violations from business conditions used to select elements.
+5. For finite batches, validate everything before constructing the filtering pipeline.
+6. Use `.stream()` or `.sequential()` when sequential processing in encounter order is required.
+7. Keep predicates pure, side-effect-free, and free of hidden parse failures.
+8. Do not rely on `peek()` or short-circuiting operations to verify an entire batch.
+9. When multiple errors must be reported, return an aggregate validation result; for partial acceptance, clearly report rejected records.
+10. Validate before writing to databases, sending messages, or performing non-rollbackable side effects.
+11. Use immutable inputs or stable snapshots when processing batches.
+12. Include position and field names in error messages so callers can fix the right data.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-- `filter()` làm gì khi predicate trả `false`? Loại phần tử khỏi kết quả pipeline.
-- Một bản ghi hợp lệ nhưng không đạt tiêu chí nghiệp vụ có nên ném exception không? Thông thường không; predicate trả false.
-- Khi nào cần từ chối bằng exception? Khi dữ liệu vi phạm tiền điều kiện hoặc invariant của hợp đồng.
-- Vì sao validation trong `filter()` có thể bỏ sót lỗi? Pipeline lazy và terminal operation short-circuit có thể dừng sớm.
-- Làm sao bảo đảm mọi phần tử của batch hữu hạn đều được kiểm tra trước khi lọc? Duyệt và validate toàn bộ batch trước khi tạo pipeline nghiệp vụ.
-- `.stream()` của List có phải parallel không? Không, đó là sequential stream.
-- Sequential stream có tự rollback side effect không? Không.
-- `peek()` có phù hợp làm validation boundary không? Không; nó là thao tác trung gian phục vụ quan sát.
-- Khi cần báo tất cả lỗi thì dùng cách nào? Aggregate validation result với vị trí/trường/mã lỗi.
-- Khi nào partial acceptance phù hợp? Khi hợp đồng import công bố rõ việc nhận bản ghi hợp lệ và trả đầy đủ rejected items cùng lý do.
-- Có thể khẳng định một nguồn vô hạn đã được validate toàn bộ sau `findFirst()` không? Không.
+- What does `filter()` do when a predicate returns `false`? Removes the element from the pipeline results.
+- Should a valid record that fails business selection criteria throw an exception? Usually no; the predicate returns `false`.
+- When should you reject with an exception? When data violates contract preconditions or invariants.
+- Why can validation inside `filter()` miss errors? Pipelines are lazy and short-circuiting terminal operations can stop early.
+- How do you ensure every element of a finite batch is checked before filtering? Iterate and validate the entire batch before creating the business pipeline.
+- Is `List.stream()` parallel? No, it is a sequential stream.
+- Does a sequential stream automatically roll back side effects? No.
+- Is `peek()` appropriate as a validation boundary? No; it is an intermediate operation intended for observation.
+- What approach should be used when all errors need to be reported? Aggregate validation results with position/field/error codes.
+- When is partial acceptance appropriate? When the import contract explicitly declares accepting valid records and returns full rejected items with reasons.
+- Can you assert an infinite source was completely validated after `findFirst()`? No.
 
-Điểm cốt lõi: **`filter()` chọn dữ liệu hợp lệ theo nghiệp vụ; validation từ chối dữ liệu vi phạm hợp đồng.** Với batch hữu hạn, hãy validate toàn bộ trước rồi mới lọc tuần tự để không che giấu lỗi ở những phần tử phía sau.
+Key takeaway: **`filter()` selects business-eligible data; validation rejects out-of-contract data.** For finite batches, validate everything first and then filter sequentially so errors in later elements are never hidden.

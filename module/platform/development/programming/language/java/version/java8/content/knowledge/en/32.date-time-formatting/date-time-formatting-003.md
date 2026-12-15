@@ -1,43 +1,43 @@
-# Phân biệt năm u, y và năm theo tuần Y trong Java DateTimeFormatter
+# Distinguishing Year `u`, `y`, and Week-Based Year `Y` in Java `DateTimeFormatter`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Java, ba ký tự pattern **u**, **y** và **Y** của DateTimeFormatter **không đồng nghĩa**. Với phần lớn ngày hiện đại thuộc Công nguyên, hai mẫu uuuu và yyyy thường in cùng một con số; nhưng khi xử lý năm 0, năm trước Công nguyên, parsing nghiêm ngặt hoặc lịch dựa trên tuần, khác biệt của chúng trở nên rất quan trọng. Chỉ cần viết hoa nhầm một chữ cái, hệ thống có thể gắn **31/12/2020** với một năm khác trong báo cáo, khóa dữ liệu hoặc chuỗi ngày được xuất.
+In Java, the three pattern letters **`u`**, **`y`**, and **`Y`** in `DateTimeFormatter` are **not synonymous**. For most modern Common Era dates, `uuuu` and `yyyy` print the same number; however, when handling year 0, BCE years, strict parsing, or week-based calendars, their differences become critical. Capitalizing a single letter by mistake can cause a system to tag **2020-12-31** with a different year in reports, data keys, or exported date strings.
 
-Bài thuộc chủ đề **Định dạng ngày giờ** của Java 8, tập trung vào những API **vẫn còn áp dụng hiện nay** trong java.time. Sau khi học, bạn có thể:
+This lesson belongs to the **Date-Time Formatting** topic of Java 8, focusing on APIs **that remain applicable today** in `java.time`. After studying it, you will be able to:
 
-1. Giải thích **u = proleptic year (YEAR)**, **y = year-of-era (YEAR_OF_ERA)**, **Y = localized week-based-year**.
-2. Dùng đúng **uuuu-MM-dd** cho ngày lịch ISO theo kiểu năm có thể đi qua mốc 1 BCE/1 CE; dùng **G** khi cần biểu thị era cùng year-of-era.
-3. Biết vì sao Java sử dụng **năm 0** cho 1 BCE và **năm -1** cho 2 BCE trong mô hình proleptic ISO.
-4. Phân biệt **năm của ngày lịch** với **năm chứa tuần được tính theo quy tắc tuần**, đặc biệt quanh 29–31/12 và 1–3/1.
-5. Hiểu **WeekFields**, ngày bắt đầu tuần, số ngày tối thiểu của tuần đầu tiên, và lý do **Y phụ thuộc Locale**.
-6. Dùng **w** (số tuần của week-based-year), **e** (ngày trong tuần theo Locale) đúng với Y; không lẫn với **W** (week-of-month).
-7. Parse ngày ISO với **ResolverStyle.STRICT** một cách có chủ đích; nhận biết vì sao yyyy-MM-dd không có era có thể thất bại dưới STRICT.
-8. Dùng **DateTimeFormatter.ISO_LOCAL_DATE**, **ISO_WEEK_DATE**, **IsoFields** hoặc **WeekFields.ISO** cho API/báo cáo cần quy tắc ISO ổn định.
-9. Tránh lỗi gắn năm sai khi làm báo cáo tuần, khóa lưu trữ, phân vùng dữ liệu, xử lý lịch qua múi giờ và đổi Locale.
-10. Chạy các chương trình Java 17+ minh họa kết quả, parsing và kiểm thử tại ranh giới năm.
+1. Explain **`u` = proleptic year (`YEAR`)**, **`y` = year-of-era (`YEAR_OF_ERA`)**, and **`Y` = localized week-based-year**.
+2. Use **`uuuu-MM-dd`** properly for ISO calendar dates where years can cross the 1 BCE/1 CE boundary; use **`G`** when an era must be expressed alongside year-of-era.
+3. Understand why Java uses **year 0** for 1 BCE and **year -1** for 2 BCE in the ISO proleptic model.
+4. Distinguish **the year of a calendar date** from **the year containing a week computed under week rules**, especially around Dec 29–31 and Jan 1–3.
+5. Understand **`WeekFields`**, first day of week, minimal days in the first week, and why **`Y` depends on `Locale`**.
+6. Use **`w`** (week of week-based-year) and **`e`** (localized day of week) properly with `Y`; do not confuse `w` with **`W`** (week-of-month).
+7. Parse ISO dates with **`ResolverStyle.STRICT`** intentionally; recognize why `yyyy-MM-dd` without an era can fail under STRICT.
+8. Use **`DateTimeFormatter.ISO_LOCAL_DATE`**, **`ISO_WEEK_DATE`**, **`IsoFields`**, or **`WeekFields.ISO`** for APIs/reports requiring stable ISO rules.
+9. Avoid mislabeling years in weekly reports, storage keys, data partitioning, cross-timezone calendar handling, and `Locale` changes.
+10. Run Java 17+ programs demonstrating outputs, parsing, and tests at year boundaries.
 
-**Phiên bản:** DateTimeFormatter, WeekFields, IsoFields, ResolverStyle và LocalDate là API từ Java 8, vẫn được hỗ trợ trong JDK hiện đại. Ví dụ dùng các API đó, biên dịch với **javac --release 17**; không cần giải pháp định dạng ngày giờ đã legacy.
+**Version:** `DateTimeFormatter`, `WeekFields`, `IsoFields`, `ResolverStyle`, and `LocalDate` are Java 8 APIs that remain supported in modern JDKs. Examples use these APIs and compile with **`javac --release 17`**; no legacy date-time formatting solutions are needed.
 
-## 1. Bảng phân biệt nhanh: chữ thường và chữ hoa mang ý nghĩa khác nhau
+## 1. Quick comparison table: lowercase and uppercase carry different meanings
 
-| Ký tự pattern | Trường thời gian | Ý nghĩa | Câu hỏi nó trả lời |
+| Pattern letter | Temporal field | Meaning | Question it answers |
 |---|---|---|---|
-| **u** | ChronoField.YEAR | Proleptic year (năm theo trục liên tục) | Ngày đó thuộc năm ISO nào, kể cả năm 0 và số âm? |
-| **y** | ChronoField.YEAR_OF_ERA | Year-of-era | Đang là năm thứ mấy trong một era? |
-| **Y** | WeekFields.weekBasedYear() theo Locale | Week-based-year | Tuần chứa ngày đó được gắn vào năm tuần nào? |
-| **G** | ChronoField.ERA | Era | BC hay AD, hoặc tên era theo chronology? |
-| **w** | Week-of-week-based-year theo Locale | Số tuần thuộc năm theo tuần | Tuần số mấy trong week-based-year? |
-| **W** | Week-of-month theo Locale | Tuần của tháng | Tuần số mấy theo quy tắc tháng? |
-| **e** | Localized day-of-week | Ngày trong tuần theo Locale | Ngày thứ mấy nếu tuần bắt đầu theo Locale đó? |
-| **E** | Text day-of-week | Tên thứ trong tuần | Mon, Tue hoặc tên tương ứng Locale |
+| **`u`** | `ChronoField.YEAR` | Proleptic year (year on a continuous axis) | Which ISO year does the date belong to, including year 0 and negatives? |
+| **`y`** | `ChronoField.YEAR_OF_ERA` | Year-of-era | Which year number is it within an era? |
+| **`Y`** | `WeekFields.weekBasedYear()` per `Locale` | Week-based-year | Which week-year is the week containing this date assigned to? |
+| **`G`** | `ChronoField.ERA` | Era | BC or AD, or era name per chronology? |
+| **`w`** | Week-of-week-based-year per `Locale` | Week number within week-based-year | Which week number is it in the week-based-year? |
+| **`W`** | Week-of-month per `Locale` | Week of month | Which week number is it according to month rules? |
+| **`e`** | Localized day-of-week | Day of week per `Locale` | Which day number is it if the week starts per that `Locale`? |
+| **`E`** | Text day-of-week | Weekday name | Mon, Tue, or localized equivalent |
 
-Hai chữ **Y** và **y** khác nhau hoàn toàn: **Y** không có nghĩa “YEAR viết hoa để in bốn chữ số đẹp hơn”; nó là **năm theo tuần**. Cũng vậy, **u** không phải phiên bản mới của **Y**. Mỗi chữ chọn một trường thời gian khác nhau.
+**`Y`** and **`y`** are completely different: **`Y`** does not mean "uppercase YEAR to print four prettier digits"; it is the **week-based year**. Likewise, **`u`** is not a newer version of **`Y`**. Each letter selects a different temporal field.
 
-Các chuỗi pattern:
+Pattern strings:
 
 ~~~java
-// Mảnh mã, cần import java.time.format.DateTimeFormatter.
+// Code snippet; requires importing java.time.format.DateTimeFormatter.
 DateTimeFormatter calendar =
         DateTimeFormatter.ofPattern("uuuu-MM-dd");
 DateTimeFormatter eraYear =
@@ -46,16 +46,16 @@ DateTimeFormatter weekDate =
         DateTimeFormatter.ofPattern("YYYY-'W'ww-e");
 ~~~
 
-Dòng đầu format một **ngày lịch**; dòng hai format **era + năm trong era**; dòng ba format **năm theo tuần + tuần + ngày trong tuần theo Locale**. Khi dùng Y/w/e, phải xác định Locale hoặc quy tắc tuần rõ ràng.
+The first line formats a **calendar date**; the second formats **era + year-of-era**; the third formats **week-based-year + week + localized day-of-week**. When using `Y`/`w`/`e`, you must explicitly specify the `Locale` or week rules.
 
-### Một ngày có thể có hai con số năm khác nhau mà không hề mâu thuẫn
+### One date can have two different year numbers with zero contradiction
 
-Ngày **2019-12-30** thuộc năm lịch 2019 nhưng là **thứ Hai của tuần 1, week-based-year ISO 2020**:
+The date **2019-12-30** is in calendar year 2019, yet it is **Monday of week 1 of ISO week-based-year 2020**:
 
 ~~~text
-Ngày lịch ISO:          2019-12-30
-Năm lịch (u):           2019
-Năm trong era (y):      2019 AD
+ISO calendar date:      2019-12-30
+Calendar year (u):      2019
+Year in era (y):        2019 AD
 ISO week-based-year:    2020
 ISO week number:        01
 ISO day-of-week:        1 (Monday)
@@ -63,78 +63,78 @@ ISO day-of-week:        1 (Monday)
 ISO week date:          2020-W01-1
 ~~~
 
-Ngày thực vẫn là **30/12/2019**. Giá trị 2020 trong week date chỉ định **năm của tuần**, không phải lịch chuyển sang ngày 30/12/2020.
+The actual date is still **December 30, 2019**. The value `2020` in the week date specifies **the year of the week**, not that the calendar jumped to December 30, 2020.
 
-## 2. u — proleptic year trong lịch ISO
+## 2. `u` — proleptic year in the ISO calendar
 
-**u** là năm proleptic, tương ứng **ChronoField.YEAR**. Trong chronology ISO mặc định:
+**`u`** is the proleptic year, corresponding to **`ChronoField.YEAR`**. In the default ISO chronology:
 
-- 2024 CE là năm u=2024.
-- 1 CE là u=1.
-- 1 BCE là u=0.
-- 2 BCE là u=-1.
-- 3 BCE là u=-2.
+- 2024 CE is year `u=2024`.
+- 1 CE is `u=1`.
+- 1 BCE is `u=0`.
+- 2 BCE is `u=-1`.
+- 3 BCE is `u=-2`.
 
-Từ **proleptic** nghĩa là trục năm được mở rộng liên tục khi đi về quá khứ; nó có một **năm 0** trong hệ thống đánh số ISO của java.time. Điều này hữu ích cho tính toán lịch và ánh xạ ngày trước Công nguyên, nhưng khác cách ghi “1 BCE” truyền thống.
+**Proleptic** means the year axis extends continuously backward into the past; it includes a **year 0** in `java.time`'s ISO numbering system. This is useful for calendar arithmetic and mapping BCE dates, though it differs from the traditional "1 BCE" notation.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã: cần import java.time.LocalDate.
+// Code snippet: requires importing java.time.LocalDate.
 LocalDate oneBce = LocalDate.of(0, 1, 1);
 LocalDate twoBce = LocalDate.of(-1, 1, 1);
 ~~~
 
-Hai giá trị này **không phải lỗi**, vì LocalDate hỗ trợ proleptic ISO calendar theo phạm vi API. Nếu dùng **uuuu-MM-dd**, năm 0 in dưới dạng **0000**, năm -1 in dưới dạng **-0001**.
+These two values are **not errors**, because `LocalDate` supports the proleptic ISO calendar within its API range. With **`uuuu-MM-dd`**, year 0 prints as **`0000`**, and year -1 prints as **`-0001`**.
 
-### Khi nào dùng uuuu?
+### When should you use `uuuu`?
 
-- Khi tạo một định dạng **ngày lịch ISO** có năm đầy đủ.
-- Khi parse với **ResolverStyle.STRICT** và không dùng era.
-- Khi cần phân biệt ngày có proleptic year 0/âm một cách nhất quán.
-- Khi tạo khóa lưu trữ “ngày lịch” của LocalDate, thay vì khóa “năm theo tuần”.
+- When creating a **full-year ISO calendar date** format.
+- When parsing with **`ResolverStyle.STRICT`** without an era.
+- When needing to consistently distinguish dates with proleptic year 0 or negative years.
+- When building a `LocalDate` "calendar date" storage key rather than a "week-based-year" key.
 
-Một lựa chọn an toàn hơn pattern thủ công cho ngày ISO là **DateTimeFormatter.ISO_LOCAL_DATE** hoặc **LocalDate.toString()**. Chúng diễn đạt đúng semantics ISO calendar-date và tránh lỗi gõ nhầm Y thành y/u.
+An even safer choice than manual patterns for ISO dates is **`DateTimeFormatter.ISO_LOCAL_DATE`** or **`LocalDate.toString()`**. They express ISO calendar-date semantics directly and avoid mistyping `Y` for `y`/`u`.
 
-**Lưu ý:** Bốn chữ **uuuu** không có nghĩa giới hạn năm trong 0000..9999; một proleptic year có độ lớn hơn bốn chữ số có thể được format với dấu và thêm chữ số theo quy tắc DateTimeFormatter. Đừng dùng regex ép bốn chữ số nếu phạm vi nghiệp vụ cần năm rất xa.
+**Note:** Four letters **`uuuu`** do not restrict years to `0000..9999`; a proleptic year with magnitude larger than four digits can be formatted with a sign and extra digits per `DateTimeFormatter` rules. Do not enforce a four-digit regex if your business range requires very distant years.
 
-## 3. y — year-of-era cần hiểu cùng G
+## 3. `y` — year-of-era must be understood alongside `G`
 
-**y** là **year-of-era**, tương ứng ChronoField.YEAR_OF_ERA. Nó trả lời “năm thứ mấy trong era này?”, **không** phải năm có dấu qua trục BCE/CE.
+**`y`** is **year-of-era**, corresponding to `ChronoField.YEAR_OF_ERA`. It answers "which year number within this era?", **not** a signed year across the BCE/CE axis.
 
-Trong ISO chronology:
+In the ISO chronology:
 
-| LocalDate | u (YEAR) | y (YEAR_OF_ERA) | G (ERA với English locale) |
+| `LocalDate` | `u` (`YEAR`) | `y` (`YEAR_OF_ERA`) | `G` (`ERA` with English locale) |
 |---|---:|---:|---|
 | 2024-01-01 | 2024 | 2024 | AD |
 | 0001-01-01 | 1 | 1 | AD |
 | 0000-01-01 | 0 | 1 | BC |
 | -0001-01-01 | -1 | 2 | BC |
 
-Thế nên cả **1 CE** và **1 BCE** đều có y=1. Nếu chỉ lưu hoặc hiển thị **yyyy** mà không có **G** trong bài toán hỗ trợ BCE, thông tin era bị mất. Mẫu **G yyyy-MM-dd** sẽ phân biệt BC 0001-01-01 với AD 0001-01-01.
+Thus both **1 CE** and **1 BCE** have `y=1`. If you only store or display **`yyyy`** without **`G`** in a domain supporting BCE, era information is lost. The pattern **`G yyyy-MM-dd`** distinguishes `BC 0001-01-01` from `AD 0001-01-01`.
 
-### y và u thường trùng nhau với dữ liệu hiện đại
+### `y` and `u` usually match for modern data
 
-Với các ngày như 2024-01-01 ở ISO/AD, **yyyy** và **uuuu** đều in 2024. Đây là lý do lỗi dễ lọt qua unit test chỉ chứa ngày hiện đại. Nhưng một formatter trùng nhau ở dữ liệu dương **không chứng minh** hai pattern tương đương trong mọi ngữ cảnh.
+For dates like `2024-01-01` in ISO/AD, both **`yyyy`** and **`uuuu`** print `2024`. That is why mistakes easily slip past unit tests that only use modern dates. However, two formatters producing identical output on positive modern dates **does not prove** the two patterns are equivalent in every context.
 
-### Tại sao Java cho năm 0 nhưng era BC bắt đầu từ 1?
+### Why does Java have year 0 while the BC era starts at 1?
 
-Proleptic year là một trục có số âm/0/dương giúp thuật toán tính theo năm. Year-of-era là cách người đọc gắn năm với tên era; hệ thống BCE/CE không có năm “0 BCE”. Công thức dưới ISO chronology có thể hiểu là:
+Proleptic year is a signed/zero/positive axis that simplifies year-based algorithms. Year-of-era is how human readers pair a year with an era name; the BCE/CE system has no "0 BCE." Under the ISO chronology, the relationship can be understood as:
 
 ~~~text
 Proleptic YEAR >= 1: era AD, YEAR_OF_ERA = YEAR
 
 Proleptic YEAR <= 0: era BC, YEAR_OF_ERA = 1 - YEAR
 
-Ví dụ YEAR =  0 => 1 BCE
-       YEAR = -1 => 2 BCE
+Example YEAR =  0 => 1 BCE
+        YEAR = -1 => 2 BCE
 ~~~
 
-**Không áp dụng mù quáng công thức ISO** cho mọi chronology. DateTimeFormatter có thể dùng chronology khác; khi hiển thị một hệ lịch khác, ý nghĩa era và cách đếm year-of-era cần theo chronology đó.
+**Do not blindly apply the ISO formula** to every chronology. `DateTimeFormatter` can use another chronology; when displaying a different calendar system, era meaning and year-of-era numbering follow that chronology.
 
-## 4. Ví dụ hoàn chỉnh 1 — u và y qua mốc BCE/CE
+## 4. Complete example 1 — `u` and `y` across the BCE/CE boundary
 
-Tạo file **YearLettersDemo.java**:
+Create **`YearLettersDemo.java`**:
 
 ~~~java
 import java.time.LocalDate;
@@ -160,7 +160,7 @@ public class YearLettersDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~text
 javac --release 17 YearLettersDemo.java
@@ -176,33 +176,33 @@ firstBCE=0000 | 0001 | BC 0001
 secondBCE=-0001 | 0002 | BC 0002
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Với năm hiện đại, u và y in cùng con số.
-2. Năm proleptic 0 (1 BCE) được in bởi uuuu là 0000, còn yyyy là 0001; phải dùng G mới biết 0001 này thuộc BC.
-3. Năm proleptic -1 là 2 BCE nên yyyy ra 0002.
-4. Locale.ENGLISH chỉ được dùng để cố định chữ AD/BC trong stdout; năm proleptic và logic era do chronology quyết định.
+1. For modern years, `u` and `y` print the same number.
+2. Proleptic year 0 (1 BCE) is printed by `uuuu` as `0000`, whereas `yyyy` prints `0001`; `G` is required to know this `0001` is BC.
+3. Proleptic year -1 is 2 BCE, so `yyyy` produces `0002`.
+4. `Locale.ENGLISH` is used solely to fix the `AD`/`BC` text in stdout; proleptic year and era logic are determined by the chronology.
 
-**Ứng dụng:** Nếu dữ liệu chỉ có ngày ISO và muốn round-trip đầy đủ, chọn **uuuu-MM-dd**. Nếu muốn in theo cách nói của lịch sử BCE/CE, chọn **G yyyy-MM-dd** cùng một Locale rõ ràng.
+**Application:** If data only has ISO dates and needs a full round-trip, pick **`uuuu-MM-dd`**. If you want to print dates in historical BCE/CE phrasing, pick **`G yyyy-MM-dd`** with an explicit `Locale`.
 
-## 5. Y — week-based-year không phải năm lịch
+## 5. `Y` — week-based-year is not the calendar year
 
-**Y viết hoa** đại diện cho **năm theo tuần** (week-based-year). Một tuần phải thuộc về **một** năm tuần, dù bảy ngày của nó có thể nằm ở hai năm lịch khác nhau.
+**Uppercase `Y`** represents the **week-based-year**. A week must belong to **a single** week-year, even if its seven days span two different calendar years.
 
-Để xác định tuần 1 và năm theo tuần, cần hai quy tắc:
+To determine week 1 and the week-based-year, two rules are required:
 
-1. **Ngày bắt đầu tuần** là thứ mấy?
-2. **Tuần đầu tiên của năm** cần tối thiểu bao nhiêu ngày nằm trong năm lịch mới?
+1. **Which day of the week** does the week start on?
+2. **At least how many days** of the first week must fall in the new calendar year?
 
-Java biểu diễn chúng qua **WeekFields**. Với **WeekFields.ISO**:
+Java represents these via **`WeekFields`**. For **`WeekFields.ISO`**:
 
-- Tuần bắt đầu vào **thứ Hai**.
-- Tuần đầu tiên phải có **ít nhất 4 ngày** trong năm mới.
-- Đây là quy tắc ISO-8601; thường được mô tả bằng “tuần chứa ngày 4/1” hoặc “tuần chứa thứ Năm đầu năm”.
-- Một tuần ISO có bảy ngày, đánh số thứ Hai=1 đến Chủ nhật=7.
-- Có các năm tuần gồm **52** tuần, một số có **53** tuần.
+- Weeks start on **Monday**.
+- The first week must have **at least 4 days** in the new year.
+- This is the ISO-8601 rule; often described as "the week containing January 4" or "the week containing the first Thursday of the year."
+- An ISO week has seven days, numbered Monday=1 through Sunday=7.
+- Some week-years have **52** weeks, and some have **53** weeks.
 
-Ví dụ ở cuối năm:
+Year-end examples:
 
 ~~~text
 2019-12-29 (Sun) -> 2019-W52-7
@@ -216,34 +216,34 @@ Ví dụ ở cuối năm:
 2021-01-04 (Mon) -> 2021-W01-1
 ~~~
 
-Ngày **01/01/2021** có u=2021 nhưng ISO week-based-year=2020. Vì vậy dùng Y để xuất dữ liệu **ngày lịch** dễ gắn sai nhãn năm; nó chỉ đúng khi bạn thực sự làm việc với **tuần**.
+**2021-01-01** has `u=2021`, yet ISO week-based-year=`2020`. Therefore, using `Y` to output **calendar date** data easily attaches the wrong year label; it is only right when you are genuinely working with **weeks**.
 
-### Y không mặc định là ISO ở mọi Locale
+### `Y` does not default to ISO in every `Locale`
 
-Trong DateTimeFormatter.ofPattern, các field week-based-year **theo Locale**. Nhiều thiết lập tại Hoa Kỳ dùng:
+In `DateTimeFormatter.ofPattern`, week-based-year fields **follow the `Locale`**. Many setups in the United States use:
 
-- Chủ nhật là ngày đầu tuần.
-- Tuần đầu tiên chỉ cần tối thiểu 1 ngày thuộc năm mới.
+- Sunday as the first day of the week.
+- Only 1 minimal day in the new year required for the first week.
 
-Đó là quy tắc **WeekFields.SUNDAY_START** (Sunday, minimalDays=1), khác ISO. Locale.US thường dùng chính quy tắc đó; Locale.UK thường dùng Monday/minimalDays=4. Điều này có thể đổi Y và w ở ngày giáp năm.
+That is the **`WeekFields.SUNDAY_START`** rule (Sunday, `minimalDays=1`), different from ISO. `Locale.US` typically uses that rule; `Locale.UK` typically uses Monday/`minimalDays=4`. This can change `Y` and `w` on dates around the turn of the year.
 
-**Lưu ý tính tái lập:** Cấu hình tuần cho Locale được lấy từ dữ liệu locale của JDK/provider và có thể cập nhật. Nếu hệ thống cần **hợp đồng ISO không thay đổi theo máy**, ưu tiên **WeekFields.ISO, IsoFields hoặc DateTimeFormatter.ISO_WEEK_DATE** thay vì ngầm phụ thuộc Locale mặc định.
+**Reproducibility note:** Week configuration for a `Locale` comes from JDK/provider locale data and can be updated. If a system requires an **ISO contract invariant across machines**, prefer **`WeekFields.ISO`, `IsoFields`, or `DateTimeFormatter.ISO_WEEK_DATE`** rather than implicitly relying on the default `Locale`.
 
-## 6. WeekFields, IsoFields và các field số tuần
+## 6. `WeekFields`, `IsoFields`, and week-number fields
 
-Đừng đánh đồng các field sau:
+Do not equate the following fields:
 
-- **WeekFields.ISO.weekBasedYear()**: năm theo tuần ISO.
-- **WeekFields.ISO.weekOfWeekBasedYear()**: số tuần **trong năm theo tuần**, từ 1 đến 52/53.
-- **WeekFields.ISO.weekOfYear()**: số tuần **bên trong năm lịch**, có thể là tuần 0 đầu năm; **khác** weekOfWeekBasedYear.
-- **WeekFields.ISO.dayOfWeek()**: ngày trong tuần theo quy tắc ISO.
-- **IsoFields.WEEK_BASED_YEAR** và **IsoFields.WEEK_OF_WEEK_BASED_YEAR**: các field ISO-8601 cố định, tiện cho code tính báo cáo.
-- **ChronoField.DAY_OF_WEEK**: thứ trong tuần theo ISO, Monday=1 đến Sunday=7.
+- **`WeekFields.ISO.weekBasedYear()`**: ISO week-based year.
+- **`WeekFields.ISO.weekOfWeekBasedYear()`**: week number **within the week-based-year**, from 1 to 52/53.
+- **`WeekFields.ISO.weekOfYear()`**: week number **inside the calendar year**, which can be week 0 at the start of the year; **different** from `weekOfWeekBasedYear`.
+- **`WeekFields.ISO.dayOfWeek()`**: day of week under ISO rules.
+- **`IsoFields.WEEK_BASED_YEAR`** and **`IsoFields.WEEK_OF_WEEK_BASED_YEAR`**: fixed ISO-8601 fields, convenient for reporting code.
+- **`ChronoField.DAY_OF_WEEK`**: ISO day of week, Monday=1 to Sunday=7.
 
-Các cách lấy field:
+Ways to read the fields:
 
 ~~~java
-// Mảnh mã, cần import java.time.temporal.*.
+// Code snippet; requires importing java.time.temporal.*.
 LocalDate date = LocalDate.of(2021, 1, 1);
 
 int calendarYear = date.getYear();
@@ -254,15 +254,15 @@ int isoDayNumber =
         date.get(ChronoField.DAY_OF_WEEK);
 ~~~
 
-Giá trị là calendarYear=2021, isoWeekYear=2020, isoWeekNumber=53, isoDayNumber=5.
+The values are `calendarYear=2021`, `isoWeekYear=2020`, `isoWeekNumber=53`, `isoDayNumber=5`.
 
-### Một bẫy tên giống nhau
+### A look-alike name trap
 
-**weekOfYear()** trong WeekFields **không phải** weekOfWeekBasedYear(). Week-of-year cố chia các tuần trong ranh giới của năm lịch, nên có thể xuất hiện **tuần 0**; còn week-of-week-based-year tính theo năm tuần có thể chạy xuyên ranh giới 31/12. Với báo cáo theo ISO week date, phải dùng đúng **weekOfWeekBasedYear** hoặc **IsoFields.WEEK_OF_WEEK_BASED_YEAR**.
+**`weekOfYear()`** in `WeekFields` is **not** `weekOfWeekBasedYear()`. `weekOfYear` tries to divide weeks inside calendar-year boundaries, so **week 0** can appear; whereas `weekOfWeekBasedYear` computes by week-year and can span across the Dec 31 boundary. For ISO week-date reporting, you must use **`weekOfWeekBasedYear`** or **`IsoFields.WEEK_OF_WEEK_BASED_YEAR`**.
 
-## 7. Ví dụ hoàn chỉnh 2 — so năm tuần ISO và US ở ranh giới năm
+## 7. Complete example 2 — comparing ISO and US week-years at year boundaries
 
-Tạo file **WeekBoundaryDemo.java**:
+Create **`WeekBoundaryDemo.java`**:
 
 ~~~java
 import java.time.LocalDate;
@@ -294,14 +294,14 @@ public class WeekBoundaryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 WeekBoundaryDemo.java
 java WeekBoundaryDemo
 ~~~
 
-Stdout (theo quy tắc locale của JDK 17 đã kiểm thử):
+Stdout (under tested JDK 17 locale rules):
 
 ~~~text
 2018-12-30 ISO=2018-W52-7 US=2019-W01-1
@@ -313,87 +313,87 @@ Stdout (theo quy tắc locale của JDK 17 đã kiểm thử):
 2022-01-01 ISO=2021-W52-6 US=2022-W01-7
 ~~~
 
-Điểm cần rút ra:
+Key takeaways:
 
-1. Ngày **30/12/2018** có ISO week-year 2018 nhưng US week-year 2019.
-2. Ngày **29/12/2019** thuộc ISO 2019-W52 nhưng US 2020-W01.
-3. Ngày **31/12/2020** thuộc ISO 2020-W53 nhưng US 2021-W01.
-4. Ngày **01/01/2021** thuộc ISO tuần 53 của năm 2020, trong khi tuần kiểu US đã thuộc năm 2021.
-5. Trong US, pattern e có giá trị Chủ nhật=1; trong ISO, thứ Hai=1. Vì vậy hai chuỗi không chỉ khác Y/w, chúng còn khác cách đánh số ngày e.
+1. **2018-12-30** has ISO week-year 2018, yet US week-year 2019.
+2. **2019-12-29** belongs to ISO `2019-W52`, yet US `2020-W01`.
+3. **2020-12-31** belongs to ISO `2020-W53`, yet US `2021-W01`.
+4. **2021-01-01** belongs to ISO week 53 of 2020, whereas the US week already belongs to 2021.
+5. In US rules, pattern `e` has Sunday=1; in ISO, Monday=1. Thus the two strings do not just differ in `Y`/`w`—they also differ in weekday numbering `e`.
 
-**Không trộn** năm của một locale với số tuần của một locale khác: chẳng hạn lấy Y từ US nhưng w từ ISO sẽ tạo một bộ khóa sai hoặc không nhất quán.
+**Do not mix** the year from one locale with the week number from another locale: for example, taking `Y` from US and `w` from ISO produces an incorrect or inconsistent key.
 
-## 8. Vì sao YYYY-MM-dd là một lỗi nghiêm trọng?
+## 8. Why is `YYYY-MM-dd` a serious bug?
 
-Một anti-pattern phổ biến khi muốn định dạng **ngày lịch** là:
+A common anti-pattern when intending to format a **calendar date** is:
 
 ~~~java
-// PHẢN VÍ DỤ nếu ý định là calendar date:
+// COUNTER-EXAMPLE if the intent is a calendar date:
 DateTimeFormatter wrong = DateTimeFormatter.ofPattern(
         "YYYY-MM-dd", Locale.US);
 String printed = LocalDate.of(2020, 12, 31).format(wrong);
 ~~~
 
-Với quy tắc tuần kiểu US, **printed là 2021-12-31**, dù LocalDate gốc là 2020-12-31. Dữ liệu tháng và ngày được lấy từ năm lịch gốc, **nhưng Y lấy năm theo tuần**. Chuỗi là một tổ hợp các field khác hệ tọa độ thời gian.
+Under US week rules, **`printed` is `2021-12-31`**, even though the original `LocalDate` is `2020-12-31`. The month and day come from the original calendar date, **while `Y` takes the week-based year**. The string is a mix of fields from different temporal coordinate systems.
 
-Nếu sử dụng nó để đặt tên file, phân vùng bảng, lập khóa Redis, ký số, tạo URL hay ghi log, cùng một ngày có thể bị gán năm sai tại ranh giới. Khi parse ngược, một tổ hợp Y với M/d cũng **không phải bộ field chuẩn** để khôi phục calendar date bằng resolver; đừng dựa vào sự “chạy được” của format mà tưởng round-trip sẽ đúng.
+If used to name files, partition tables, build Redis keys, compute digital signatures, generate URLs, or write logs, the same date can get tagged with the wrong year at the boundary. When parsing back, combining `Y` with `M`/`d` is also **not a valid set of fields** to recover a calendar date via the resolver; do not rely on formatting "working" and assume round-tripping will be right.
 
-**Đúng khi cần ngày lịch:**
+**Right when needing a calendar date:**
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 String safe = LocalDate.of(2020, 12, 31)
         .format(DateTimeFormatter.ISO_LOCAL_DATE);
 // "2020-12-31"
 ~~~
 
-Hoặc dùng pattern uuuu-MM-dd với chronology ISO và quy tắc parse phù hợp.
+Or use the pattern `uuuu-MM-dd` with ISO chronology and appropriate parsing rules.
 
-**Đúng khi cần một ngày theo tuần ISO:**
+**Right when needing an ISO week date:**
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 String weekDate = LocalDate.of(2020, 12, 31)
         .format(DateTimeFormatter.ISO_WEEK_DATE);
 // "2020-W53-4"
 ~~~
 
-**Không coi hai chuỗi có cùng mục đích.** Calendar date trả lời năm-tháng-ngày; ISO week date trả lời năm tuần-tuần-thứ.
+**Do not treat the two strings as serving the same purpose.** A calendar date gives year-month-day; an ISO week date gives week-year, week, and weekday.
 
-## 9. Các pattern liên quan: Y, w, W, e, E và G
+## 9. Related patterns: `Y`, `w`, `W`, `e`, `E`, and `G`
 
-Một số lỗi liên quan tới chữ hoa/chữ thường:
+Some mistakes related to letter casing:
 
-| Pattern | Ý nghĩa | Cảnh báo |
+| Pattern | Meaning | Warning |
 |---|---|---|
-| uuuu-MM-dd | Proleptic calendar year + month + day | Phù hợp ISO LocalDate |
-| yyyy-MM-dd | Year-of-era + month + day | Không có G có thể không resolve trong STRICT |
-| G yyyy-MM-dd | Era + year-of-era + month + day | Có thể phân biệt BCE/CE |
-| YYYY-'W'ww-e | Localized week-year + tuần + localized day-of-week | Cần Locale xác định |
-| YYYY-'W'ww | Year + tuần, nhưng không có thứ | Không định danh một ngày đơn lẻ |
-| YYYY-MM-dd | Week-year kết hợp month/day của calendar | Sai ý định nếu chỉ cần calendar date |
-| W | Week-of-month | Không thay thế được w |
-| w | Week-of-week-based-year | Phải gắn đúng week-year |
-| e | Localized weekday number | Sunday có thể là 1 với US |
-| E | Tên thứ trong tuần | Mon, Tue, ... theo Locale |
-| G | Era | BC/AD với ISO + English |
+| `uuuu-MM-dd` | Proleptic calendar year + month + day | Appropriate for ISO `LocalDate` |
+| `yyyy-MM-dd` | Year-of-era + month + day | Without `G`, may fail to resolve in STRICT |
+| `G yyyy-MM-dd` | Era + year-of-era + month + day | Can distinguish BCE/CE |
+| `YYYY-'W'ww-e` | Localized week-year + week + localized day-of-week | Requires explicit `Locale` |
+| `YYYY-'W'ww` | Year + week, without weekday | Does not identify a single day |
+| `YYYY-MM-dd` | Week-year combined with calendar month/day | Wrong intent if only a calendar date is needed |
+| `W` | Week-of-month | Cannot substitute for `w` |
+| `w` | Week-of-week-based-year | Must be paired with the matching week-year |
+| `e` | Localized weekday number | Sunday can be 1 in US |
+| `E` | Day-of-week name | Mon, Tue, ... per `Locale` |
+| `G` | Era | BC/AD with ISO + English |
 
-### Chữ Y không phải ký hiệu năm ISO tự động trong mọi môi trường
+### `Y` is not automatically the ISO year in every environment
 
-Một formatter như DateTimeFormatter.ofPattern("YYYY-'W'ww-e") **không truyền Locale** sẽ lấy Locale mặc định của môi trường. Chạy trên máy cấu hình Locale.US và Locale.UK có thể tạo năm tuần hoặc số thứ khác nhau.
+A formatter like `DateTimeFormatter.ofPattern("YYYY-'W'ww-e")` **without passing a `Locale`** picks up the environment's default `Locale`. Running on machines configured with `Locale.US` and `Locale.UK` can produce different week-years or weekday numbers.
 
-Khi cần dữ liệu trao đổi cố định giữa hệ thống, dùng **DateTimeFormatter.ISO_WEEK_DATE**. Nếu cần chính sách khác, dùng **WeekFields.of(DayOfWeek, minimalDays)** để quy tắc đó là quyết định của ứng dụng, không phải sự tình cờ của môi trường.
+When needing fixed data exchange between systems, use **`DateTimeFormatter.ISO_WEEK_DATE`**. If a different policy is needed, use **`WeekFields.of(DayOfWeek, minimalDays)`** so the rule is an application decision rather than an accident of the environment.
 
-## 10. Parse khác format: uuuu và yyyy dưới STRICT
+## 10. Parsing vs. formatting: `uuuu` and `yyyy` under STRICT
 
-DateTimeFormatter thực hiện cả **parse text thành các field** và **resolve field thành ngày có nghĩa**. Hai bước này không giống nhau.
+`DateTimeFormatter` performs both **parsing text into fields** and **resolving fields into a meaningful date**. These two steps are not the same.
 
-**u = YEAR** có thể trực tiếp cung cấp năm proleptic cho LocalDate. **y = YEAR_OF_ERA** đưa ra năm trong era, nhưng nếu **G/ERA không có trong input**, ở chế độ STRICT, resolver chưa biết đó là BCE hay CE.
+**`u` = `YEAR`** can directly provide the proleptic year for `LocalDate`. **`y` = `YEAR_OF_ERA`** supplies the year within an era, so if **`G`/`ERA` is absent from the input**, under `STRICT` mode the resolver does not know whether it is BCE or CE.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã, cần import java.time.format.* và java.util.Locale.
+// Code snippet; requires importing java.time.format.* and java.util.Locale.
 DateTimeFormatter strictU = DateTimeFormatter
         .ofPattern("uuuu-MM-dd", Locale.ENGLISH)
         .withResolverStyle(ResolverStyle.STRICT);
@@ -403,23 +403,23 @@ DateTimeFormatter strictY = DateTimeFormatter
         .withResolverStyle(ResolverStyle.STRICT);
 ~~~
 
-Với input **2024-02-29**:
+With input **`2024-02-29`**:
 
-- LocalDate.parse(input, strictU) **thành công** vì YEAR=2024 và ngày hợp lệ.
-- LocalDate.parse(input, strictY) **thất bại** khi resolve thành LocalDate vì YEAR_OF_ERA=2024 nhưng không có ERA dưới STRICT.
-- Dùng mẫu **G yyyy-MM-dd** và input có era, ví dụ **BC 0001-01-01**, có đủ dữ liệu để resolve thành proleptic year 0.
+- `LocalDate.parse(input, strictU)` **succeeds** because `YEAR=2024` and the date is valid.
+- `LocalDate.parse(input, strictY)` **fails** when resolving to `LocalDate` because `YEAR_OF_ERA=2024` has no `ERA` under STRICT.
+- Using **`G yyyy-MM-dd`** and an input with an era, such as **`BC 0001-01-01`**, supplies enough data to resolve to proleptic year 0.
 
-### Default ResolverStyle.SMART có thể che khuất sự khác biệt
+### Default `ResolverStyle.SMART` can mask the difference
 
-DateTimeFormatter.ofPattern mặc định có **ResolverStyle.SMART**. Với chronology ISO, SMART có thể suy luận AD khi year-of-era dương thiếu era; do đó nhiều ứng dụng parse yyyy-MM-dd thành công trong ngày hiện đại.
+`DateTimeFormatter.ofPattern` defaults to **`ResolverStyle.SMART`**. In the ISO chronology, SMART can infer AD when a positive year-of-era lacks an era; hence many applications parse `yyyy-MM-dd` successfully for modern dates.
 
-SMART cũng có thể **điều chỉnh ngày không tồn tại**. Ví dụ 2023-02-29 có thể được đưa về 2023-02-28 khi parse theo mẫu year/month/day với SMART. Nếu hợp đồng API đòi ngày hợp lệ chính xác, cần STRICT và pattern trường năm đúng.
+SMART can also **adjust nonexistent dates**. For instance, `2023-02-29` can be adjusted to `2023-02-28` when parsed with a year/month/day pattern under SMART. If the API contract demands strictly valid dates, you need STRICT and the right year field letter.
 
-**Khuyến nghị:** Khi kiểm tra input ngày lịch ISO nghiêm ngặt, dùng **DateTimeFormatter.ISO_LOCAL_DATE**, hoặc **uuuu-MM-dd** kết hợp ResolverStyle.STRICT. Dùng **G yyyy-MM-dd** khi input thực sự biểu diễn year-of-era có tên era.
+**Recommendation:** When strictly validating ISO calendar date inputs, use **`DateTimeFormatter.ISO_LOCAL_DATE`**, or **`uuuu-MM-dd`** with `ResolverStyle.STRICT`. Use **`G yyyy-MM-dd`** when the input genuinely expresses year-of-era with an era name.
 
-## 11. Ví dụ hoàn chỉnh 3 — parsing nghiêm ngặt, SMART và era
+## 11. Complete example 3 — strict parsing, SMART, and era
 
-Tạo file **StrictYearParsingDemo.java**:
+Create **`StrictYearParsingDemo.java`**:
 
 ~~~java
 import java.time.LocalDate;
@@ -471,7 +471,7 @@ public class StrictYearParsingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 StrictYearParsingDemo.java
@@ -489,45 +489,45 @@ bce=0000-01-01
 badLeap=DateTimeParseException
 ~~~
 
-**Đọc kỹ:**
+**Read closely:**
 
-1. uuuu kết hợp STRICT cung cấp YEAR và xác nhận năm nhuận 2024.
-2. yyyy kết hợp STRICT không có era nên không đủ để tạo LocalDate.
-3. Default SMART của yyyy chấp nhận ngày hợp lệ và có thể **điều chỉnh** ngày không tồn tại 29/02/2023 về 28/02/2023.
-4. G + yyyy cung cấp cả BC và year-of-era=1, khôi phục năm proleptic 0.
-5. STRICT với uuuu từ chối 29/02/2023.
+1. `uuuu` with STRICT supplies `YEAR` and verifies leap year 2024.
+2. `yyyy` with STRICT lacks an era, so it is insufficient to construct a `LocalDate`.
+3. Default SMART with `yyyy` accepts valid dates and can **adjust** nonexistent `2023-02-29` to `2023-02-28`.
+4. `G` + `yyyy` provides both BC and `year-of-era=1`, recovering proleptic year 0.
+5. STRICT with `uuuu` rejects `2023-02-29`.
 
-Điều cần quyết định là **loại dữ liệu muốn chấp nhận**, không phải “uuuu lúc nào cũng tốt hơn yyyy”. Khi domain thực sự là era-based chronology, y và G có ý nghĩa đúng. Với LocalDate ISO không có era, uuuu phù hợp hơn.
+The decision is about **what kind of data you want to accept**, not that "`uuuu` is always better than `yyyy`." When the domain genuinely uses an era-based chronology, `y` and `G` carry the right meaning. For ISO `LocalDate` without an era, `uuuu` is more suitable.
 
-## 12. Parsing week date: cùng text có thể là hai ngày khác nhau
+## 12. Parsing week dates: identical text can mean two different dates
 
-Pattern **YYYY-'W'ww-e** dùng year, week và day-of-week **theo Locale**. Vì e cũng phụ thuộc Locale, cùng một chuỗi **2020-W01-1** có thể được giải thích khác nhau:
+The pattern **`YYYY-'W'ww-e`** uses year, week, and day-of-week **by `Locale`**. Since `e` also depends on `Locale`, the exact same string **`2020-W01-1`** can be interpreted differently:
 
-- Theo quy tắc ISO/UK: tuần 1 năm 2020 bắt đầu **thứ Hai 30/12/2019**; e=1 là thứ Hai.
-- Theo US: tuần 1 năm 2020 bắt đầu **Chủ nhật 29/12/2019**; e=1 là Chủ nhật.
+- Under ISO/UK rules: week 1 of 2020 starts **Monday 2019-12-30**; `e=1` is Monday.
+- Under US rules: week 1 of 2020 starts **Sunday 2019-12-29**; `e=1` is Sunday.
 
-Vì vậy, không serialize localized week date mà không ghi **quy tắc tuần đã được áp dụng**.
+Therefore, never serialize a localized week date without documenting **which week rules were applied**.
 
-### Giải pháp an toàn với tuần ISO
+### Safe solution for ISO weeks
 
-DateTimeFormatter.ISO_WEEK_DATE hỗ trợ format và parse ISO week date. Ví dụ:
+`DateTimeFormatter.ISO_WEEK_DATE` supports formatting and parsing ISO week dates. Example:
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 LocalDate date = LocalDate.parse(
         "2020-W01-1", DateTimeFormatter.ISO_WEEK_DATE);
-// Kết quả LocalDate là 2019-12-30.
+// Resulting LocalDate is 2019-12-30.
 ~~~
 
-Formatter này dùng hệ thống tuần ISO chứ không phụ thuộc mặc định US/UK. Nó được thiết kế để giữ year-of-week, week number và ISO day-of-week nhất quán.
+This formatter uses the ISO week system rather than US/UK defaults. It is designed to keep year-of-week, week number, and ISO day-of-week consistent.
 
-### Chế độ STRICT cho tuần 53
+### STRICT mode for week 53
 
-Không phải week-based-year nào cũng có tuần 53. ISO week-based-year 2020 có tuần 53, nhưng 2021 không có tuần 53. Parse strict một chuỗi kiểu **2021-W53-1** theo ISO_WEEK_DATE sẽ thất bại. Không nên tùy tiện cho tuần 53 lăn sang năm tiếp theo nếu dữ liệu là khóa báo cáo hoặc lịch nghiệp vụ.
+Not every week-based-year has week 53. ISO week-based-year 2020 has week 53, whereas 2021 does not. Strict parsing of a string like **`2021-W53-1`** with `ISO_WEEK_DATE` will fail. Do not arbitrarily allow week 53 to roll over into the next year if the data represents a reporting key or business schedule.
 
-## 13. Ví dụ hoàn chỉnh 4 — cùng week date string, hai Locale
+## 13. Complete example 4 — same week-date string, two Locales
 
-Tạo file **LocaleWeekParsingDemo.java**:
+Create **`LocaleWeekParsingDemo.java`**:
 
 ~~~java
 import java.time.LocalDate;
@@ -562,7 +562,7 @@ public class LocaleWeekParsingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 LocaleWeekParsingDemo.java
@@ -578,29 +578,29 @@ US=2019-12-29
 invalidISOWeek=DateTimeParseException
 ~~~
 
-Dòng ISO/UK và dòng US khác nhau **một ngày** dù chuỗi input giống hệt. Điều này đặc biệt nguy hiểm khi một service format với Locale.US nhưng service khác parse với Locale.UK. Nếu giao thức cần week date có thể trao đổi tin cậy, hãy thống nhất ISO_WEEK_DATE hoặc công bố quy tắc WeekFields riêng của giao thức.
+The ISO/UK lines and the US line differ by **one day** despite identical input strings. This is especially hazardous when one service formats with `Locale.US` while another parses with `Locale.UK`. If a protocol needs reliably exchangeable week dates, standardize on `ISO_WEEK_DATE` or publish the protocol's explicit `WeekFields` rules.
 
-## 14. Week-based-year ISO có thể có tuần 53
+## 14. ISO week-based years can have week 53
 
-Nhiều người giả định mỗi năm có 52 tuần. Nhưng trong ISO week-based calendar, một số năm có **53** tuần.
+Many people assume every year has 52 weeks. In the ISO week-based calendar, however, some years have **53** weeks.
 
-Ví dụ:
+Examples:
 
-- ISO week-year 2019 có 52 tuần.
-- ISO week-year 2020 có 53 tuần.
-- ISO week-year 2021 có 52 tuần.
-- 31/12/2020 thuộc 2020-W53.
-- 01/01/2021 vẫn thuộc 2020-W53.
-- 04/01/2021 mới là 2021-W01.
+- ISO week-year 2019 has 52 weeks.
+- ISO week-year 2020 has 53 weeks.
+- ISO week-year 2021 has 52 weeks.
+- 2020-12-31 belongs to `2020-W53`.
+- 2021-01-01 still belongs to `2020-W53`.
+- 2021-01-04 is `2021-W01`.
 
-**Không hardcode số tuần tối đa = 52** khi validate week-based-year. Đọc trường số tuần từ LocalDate/IsoFields, hoặc dùng ISO_WEEK_DATE với resolver STRICT để validate tuần hợp lệ của năm.
+**Do not hardcode maximum weeks = 52** when validating a week-based-year. Read the week number field from `LocalDate`/`IsoFields`, or use `ISO_WEEK_DATE` with a STRICT resolver to validate valid weeks of the year.
 
-### WeekFields.ISO so với IsoFields
+### `WeekFields.ISO` vs. `IsoFields`
 
-Hai cách trực tiếp tính ISO week year/week:
+Two direct ways to compute ISO week year/week:
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 int yearA = date.get(IsoFields.WEEK_BASED_YEAR);
 int weekA = date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
 
@@ -608,12 +608,12 @@ int yearB = date.get(WeekFields.ISO.weekBasedYear());
 int weekB = date.get(WeekFields.ISO.weekOfWeekBasedYear());
 ~~~
 
-Với LocalDate và quy tắc ISO, hai cặp tương ứng cùng thông tin năm tuần và số tuần. **IsoFields** biểu thị các trường ISO trực tiếp; **WeekFields** còn cho phép những quy tắc khác, ví dụ bắt đầu tuần vào Chủ nhật và yêu cầu 1 ngày tối thiểu.
+For `LocalDate` and ISO rules, the two pairs yield the same week-year and week-number information. **`IsoFields`** expresses ISO fields directly; **`WeekFields`** also permits other rules, such as starting the week on Sunday and requiring 1 minimal day.
 
-### Quy tắc tuần tùy chỉnh minh bạch
+### Transparent custom week rules
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 WeekFields sundayRules = WeekFields.of(
         DayOfWeek.SUNDAY, 1);
 
@@ -621,29 +621,29 @@ int customWeekYear = date.get(sundayRules.weekBasedYear());
 int customWeekNo = date.get(sundayRules.weekOfWeekBasedYear());
 ~~~
 
-Cách này thể hiện rõ điều kiện của hệ thống, không phụ thuộc Locale mặc định trong runtime.
+This approach makes the system's conditions explicit rather than depending on the runtime's default `Locale`.
 
-## 15. Ứng dụng: tạo khóa nhóm theo tuần mà không làm hỏng ngày lịch
+## 15. Application: creating weekly grouping keys without corrupting calendar dates
 
-Một lỗi phổ biến trong báo cáo là tạo khóa tuần bằng **yyyy-ww**. Year-of-era là năm lịch, trong khi w là số tuần của week-based-year; hai trường có thể mâu thuẫn quanh năm mới. Lỗi khác là dùng **YYYY-MM-dd** như khóa ngày.
+A common reporting mistake is building a week key using **`yyyy-ww`**. Year-of-era is a calendar year, whereas `w` is the week number of the week-based-year; the two fields can conflict around New Year. Another mistake is using **`YYYY-MM-dd`** as a date key.
 
-**Mẫu đúng nếu cần nhóm tuần ISO:**
+**Proper pattern when ISO weekly grouping is needed:**
 
-1. Mỗi event được xác định thành **LocalDate theo múi giờ báo cáo**.
-2. Từ LocalDate ấy, lấy **IsoFields.WEEK_BASED_YEAR** và **IsoFields.WEEK_OF_WEEK_BASED_YEAR**.
-3. Ghép thành khóa có cấu trúc hoặc format thống nhất: ví dụ 2020-W53.
-4. Không đưa month/day từ calendar vào một khóa có Y.
-5. Không dùng WeekFields của một Locale này rồi ghép với e/w từ một Locale khác.
+1. Resolve each event into a **`LocalDate` in the reporting time zone**.
+2. From that `LocalDate`, extract **`IsoFields.WEEK_BASED_YEAR`** and **`IsoFields.WEEK_OF_WEEK_BASED_YEAR`**.
+3. Combine them into a structured key or consistent format: e.g., `2020-W53`.
+4. Do not mix calendar month/day into a key containing `Y`.
+5. Do not take `WeekFields` from one `Locale` and combine it with `e`/`w` from another `Locale`.
 
-Nếu một event được lưu là Instant, phải quyết định **ZoneId của doanh nghiệp** trước khi lấy LocalDate. Báo cáo theo ngày của cửa hàng tại Việt Nam không nhất thiết dùng cùng LocalDate với UTC, vì một số Instant nằm sát thời điểm chuyển ngày.
+If an event is stored as an `Instant`, you must decide the **business `ZoneId`** before obtaining a `LocalDate`. Daily reporting for a store in Vietnam does not necessarily share the same `LocalDate` as UTC, because some instants fall near day transitions.
 
-### Tính nhất quán khi nhóm
+### Consistency when grouping
 
-Nếu lưu hai field int **weekYear** và **weekNumber** thay cho chuỗi, nên coi chúng là một cặp. Chẳng hạn 2020-W53 hợp lệ nhưng 2021-W53 không hợp lệ trong ISO. Khi nhận input từ API, phải validate cả hai dựa trên quy tắc đúng, chứ không chỉ kiểm tra 1<=week<=53.
+If storing two `int` fields **`weekYear`** and **`weekNumber`** instead of a string, treat them as a pair. For example, `2020-W53` is valid whereas `2021-W53` is invalid in ISO. When receiving API input, validate both together against the proper rules rather than merely checking `1 <= week <= 53`.
 
-## 16. Ví dụ hoàn chỉnh 5 — báo cáo theo tuần ISO
+## 16. Complete example 5 — ISO weekly reporting
 
-Tạo file **IsoWeekReportingDemo.java**:
+Create **`IsoWeekReportingDemo.java`**:
 
 ~~~java
 import java.time.LocalDate;
@@ -690,7 +690,7 @@ public class IsoWeekReportingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 IsoWeekReportingDemo.java
@@ -706,31 +706,31 @@ weekDate=2020-W53-4
 badMixedPattern=2021-12-31
 ~~~
 
-**Tại sao báo cáo đúng?**
+**Why is the report correct?**
 
-- Ba ngày 30/12/2020, 31/12/2020 và 01/01/2021 đều thuộc ISO week-year 2020, tuần 53.
-- Ngày 04/01/2021 thuộc ISO 2021-W01.
-- Ngày 01/01/2022 thuộc ISO 2021-W52.
-- TreeMap đảm bảo thứ tự khóa để stdout xác định.
-- Mẫu **YYYY-MM-dd** trong Locale.US tạo một chuỗi trông như ngày lịch **2021-12-31** từ LocalDate thực **2020-12-31**. Đây là minh chứng cụ thể cho lỗi chữ hoa.
+- All three dates 2020-12-30, 2020-12-31, and 2021-01-01 belong to ISO week-year 2020, week 53.
+- 2021-01-04 belongs to ISO `2021-W01`.
+- 2022-01-01 belongs to ISO `2021-W52`.
+- `TreeMap` guarantees key ordering for deterministic stdout.
+- The pattern **`YYYY-MM-dd`** under `Locale.US` produces a string looking like calendar date **`2021-12-31`** from an actual `LocalDate` of **`2020-12-31`**. This is a concrete demonstration of the uppercase letter bug.
 
-**Lưu ý:** String.format với bốn chữ số là mẫu trình bày cho các năm hiện đại trong ví dụ. Nếu miền nghiệp vụ trải sang năm âm hoặc trên 9999, nên dùng formatter ISO thích hợp hoặc một value object cho cặp weekYear/weekNumber thay vì giả định năm luôn đúng bốn chữ số.
+**Note:** `String.format` with four digits is a presentation sample for modern years in the example. If the business domain spans negative years or years above 9999, use an appropriate ISO formatter or a value object for the `weekYear`/`weekNumber` pair instead of assuming the year is always four digits.
 
-## 17. Từ Instant sang LocalDate: chọn ZoneId trước khi tính u/y/Y
+## 17. From `Instant` to `LocalDate`: pick `ZoneId` before computing `u`/`y`/`Y`
 
-Pattern u/y/Y đều có ý nghĩa trên **ngày lịch đã được xác định**. Một Instant gần nửa đêm có thể thuộc hai LocalDate khác nhau khi nhìn từ hai ZoneId.
+Patterns `u`/`y`/`Y` are meaningful on **a resolved calendar date**. An `Instant` near midnight can fall on two different `LocalDate` values when viewed from two `ZoneId`s.
 
-Ví dụ Instant **2021-01-01T00:30:00Z**:
+For example, `Instant` **`2021-01-01T00:30:00Z`**:
 
-- Theo UTC, LocalDate là **2021-01-01**, năm lịch 2021.
-- Theo America/Los_Angeles (mùa đông 2020), LocalDate là **2020-12-31**, năm lịch 2020.
-- Cả hai ngày này đều thuộc **ISO week-year 2020, week 53**.
+- In UTC, `LocalDate` is **`2021-01-01`**, calendar year 2021.
+- In `America/Los_Angeles` (winter 2020), `LocalDate` is **`2020-12-31`**, calendar year 2020.
+- Both dates belong to **ISO week-year 2020, week 53**.
 
-Vì vậy trước khi chọn calendar-year, week-year hay reporting period của một event, cần quyết định **múi giờ báo cáo**. Chọn uuuu thay vì YYYY chỉ sửa đúng loại năm; nó không sửa được lỗi lấy ngày theo nhầm ZoneId.
+Therefore, before choosing calendar-year, week-year, or reporting period for an event, you must decide on the **reporting time zone**. Choosing `uuuu` instead of `YYYY` only fixes the year type; it does not fix deriving the date in the wrong `ZoneId`.
 
-## 18. Ví dụ hoàn chỉnh 6 — timezone và hai loại năm
+## 18. Complete example 6 — time zone and both year types
 
-Tạo file **InstantCalendarWeekDemo.java**:
+Create **`InstantCalendarWeekDemo.java`**:
 
 ~~~java
 import java.time.Instant;
@@ -766,7 +766,7 @@ public class InstantCalendarWeekDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 InstantCalendarWeekDemo.java
@@ -786,177 +786,177 @@ UTC.weekDate=2020-W53-5
 LA.weekDate=2020-W53-4
 ~~~
 
-**Giải thích:** Một Instant có thể là ngày 1/1 ở UTC nhưng vẫn là 31/12 ở Los Angeles. Sau khi xác định LocalDate theo từng vùng, quy tắc năm lịch và năm ISO theo tuần được áp dụng nhất quán. Dùng LocalDate của vùng business thực sự khi tính báo cáo, không mặc định zone của máy chủ.
+**Explanation:** One `Instant` can be Jan 1 in UTC while still Dec 31 in Los Angeles. Once `LocalDate` is resolved per region, calendar-year and ISO week-year rules apply consistently. Use the `LocalDate` of the actual business region when computing reports, rather than defaulting to the server's zone.
 
-## 19. Định dạng, parsing, Locale và chronology
+## 19. Formatting, parsing, `Locale`, and chronology
 
-Một formatter có thể có nhiều thành phần ảnh hưởng ngữ nghĩa:
+A formatter has several components that affect semantics:
 
-- **Pattern**: chọn các field cần format/parse, như u, y, Y, w, e, G.
-- **Locale**: ảnh hưởng chữ tên era/thứ và **định nghĩa tuần khi dùng Y/w/e**.
-- **Chronology**: quy tắc lịch và era; các ví dụ BCE/CE trong bài dùng chronology ISO mặc định.
-- **ResolverStyle**: điều khiển quá trình kiểm tra/resolve từ field sang ngày.
-- **ZoneId**: khi format/parse một thời điểm có zone, điều khiển phép biểu diễn địa phương theo contract.
-- **DecimalStyle**: các ký hiệu chữ số và dấu; không phải yếu tố thay đổi loại năm.
+- **Pattern**: selects fields to format/parse, such as `u`, `y`, `Y`, `w`, `e`, `G`.
+- **`Locale`**: affects era/weekday text and **week definitions when using `Y`/`w`/`e`**.
+- **Chronology**: calendar and era rules; BCE/CE examples in this article use the default ISO chronology.
+- **`ResolverStyle`**: controls field-to-date verification and resolution.
+- **`ZoneId`**: when formatting/parsing a zoned instant, controls the local representation per contract.
+- **`DecimalStyle`**: digit symbols and signs; does not change the year type.
 
-DateTimeFormatter **immutable** và **thread-safe**, nên có thể tái sử dụng formatter đã xác định pattern/Locale/resolver style. Không dựa vào thay đổi Locale mặc định của request hoặc máy chủ để điều chỉnh đầu ra tùy hứng.
+`DateTimeFormatter` is **immutable** and **thread-safe**, so a formatter with a defined pattern/`Locale`/resolver style can be reused. Do not rely on changing the default `Locale` per request or on the server to tweak output arbitrarily.
 
-### Khi viết API hoặc schema
+### When designing an API or schema
 
-Cần định nghĩa rõ:
+Clearly define:
 
-1. Dữ liệu là **calendar date** hay **week date**?
-2. Nếu calendar date, có cần BCE/CE không? Dùng proleptic ISO hay year-of-era + era?
-3. Nếu week date, tuần theo ISO hay quy tắc vùng? Ngày bắt đầu tuần, minimal days?
-4. Locale của formatter có được truyền rõ không?
-5. Input có được parse theo STRICT không? Ngày không hợp lệ có bị từ chối?
-6. Có chuyển Instant sang LocalDate theo ZoneId đúng trước khi nhóm không?
-7. Có kiểm thử ranh giới tháng 12 và tháng 1, năm 52/53 tuần không?
+1. Is the data a **calendar date** or a **week date**?
+2. If a calendar date, is BCE/CE needed? Use proleptic ISO or year-of-era + era?
+3. If a week date, are weeks ISO or regional rules? First day of week, minimal days?
+4. Is the formatter's `Locale` passed explicitly?
+5. Is input parsed with STRICT? Are invalid dates rejected?
+6. Is `Instant` converted to `LocalDate` using the right `ZoneId` before grouping?
+7. Are December/January boundaries and 52/53-week years tested?
 
-Các câu hỏi này là **hợp đồng dữ liệu**, không phải lựa chọn trang trí của mẫu hiển thị.
+These questions are **data contracts**, not decorative choices of display templates.
 
-## 20. Những lỗi phổ biến
+## 20. Common mistakes
 
-### 20.1. Dùng YYYY-MM-dd để in ngày
+### 20.1. Using `YYYY-MM-dd` to print a date
 
-Đây là lỗi nguy hiểm nhất: Y chọn năm theo tuần, còn MM/dd chọn tháng/ngày lịch. Một số ngày cuối năm bị in với năm khác. Dùng ISO_LOCAL_DATE hoặc uuuu-MM-dd.
+This is the most dangerous mistake: `Y` picks week-based-year while `MM`/`dd` pick calendar month/day. Certain year-end dates get printed with the wrong year. Use `ISO_LOCAL_DATE` or `uuuu-MM-dd`.
 
-### 20.2. Dùng yyyy-ww cho khóa tuần
+### 20.2. Using `yyyy-ww` for a week key
 
-yyyy là year-of-era của calendar; ww là tuần của week-based-year. Chúng không phải một cặp thuộc cùng hệ thống. Dùng Y với w theo quy tắc xác định, hoặc tốt nhất dùng IsoFields với ISO.
+`yyyy` is the calendar year-of-era; `ww` is the week of the week-based-year. They are not a pair from the same system. Use `Y` with `w` under explicit rules, or ideally use `IsoFields` with ISO.
 
-### 20.3. Nghĩ yyyy và uuuu tương đương mọi lúc
+### 20.3. Thinking `yyyy` and `uuuu` are equivalent at all times
 
-Chúng chỉ thường in cùng số khi ngày nằm trong era AD. Năm 0, năm âm và parsing STRICT có kết quả khác. Nếu dùng y cho BCE, phải có G.
+They only print the same digits for dates in the AD era. Year 0, negative years, and STRICT parsing produce different outcomes. If using `y` for BCE, `G` must be included.
 
-### 20.4. Nghĩ Y là năm ISO tự động
+### 20.4. Thinking `Y` is automatically the ISO year
 
-Trong pattern DateTimeFormatter, Y/w/e dựa vào locale week fields; US có thể khác ISO. Dùng ISO_WEEK_DATE hoặc IsoFields/WeekFields.ISO để cố định chuẩn.
+In `DateTimeFormatter` patterns, `Y`/`w`/`e` rely on locale week fields; US can differ from ISO. Use `ISO_WEEK_DATE` or `IsoFields`/`WeekFields.ISO` to pin the standard.
 
-### 20.5. Không chọn Locale rõ ràng
+### 20.5. Not choosing `Locale` explicitly
 
-Định dạng YYYY-'W'ww-e với Locale mặc định có thể khác giữa máy dev và production. Cố định Locale hoặc WeekFields theo nghiệp vụ.
+Formatting `YYYY-'W'ww-e` with the default `Locale` can differ between dev and production machines. Pin the `Locale` or `WeekFields` according to business logic.
 
-### 20.6. Dùng w thay cho W hoặc ngược lại
+### 20.6. Using `w` instead of `W` or vice versa
 
-w là tuần của week-based-year, W là tuần của tháng. Nếu gọi W thay vì w, số có thể chỉ 0..5/6 chứ không phải 1..52/53. Đọc đúng bảng pattern.
+`w` is week-of-week-based-year; `W` is week-of-month. Calling `W` instead of `w` yields numbers like `0..5/6` instead of `1..52/53`. Read the pattern table carefully.
 
-### 20.7. Dùng e rồi suy ra thứ Hai luôn bằng 1
+### 20.7. Using `e` and assuming Monday is always 1
 
-e là localized day-of-week. Với US, Chủ nhật thường bằng 1. Nếu cần ISO day-of-week Monday=1, dùng ChronoField.DAY_OF_WEEK hoặc ISO_WEEK_DATE.
+`e` is localized day-of-week. In US, Sunday is typically 1. If you need ISO day-of-week Monday=1, use `ChronoField.DAY_OF_WEEK` or `ISO_WEEK_DATE`.
 
-### 20.8. Tưởng một năm ISO luôn có 52 tuần
+### 20.8. Assuming an ISO year always has 52 weeks
 
-Năm theo tuần ISO 2020 có tuần 53. Không hardcode tuần tối đa=52. Cần validate theo năm cụ thể.
+ISO week-year 2020 has week 53. Do not hardcode max weeks = 52. Validate against the specific year.
 
-### 20.9. Parse yyyy-MM-dd bằng STRICT nhưng bỏ G
+### 20.9. Parsing `yyyy-MM-dd` with STRICT while omitting `G`
 
-YEAR_OF_ERA không có ERA có thể không resolve thành LocalDate. Dùng uuuu hoặc cung cấp G đúng khi cần era.
+`YEAR_OF_ERA` without `ERA` may fail to resolve to `LocalDate`. Use `uuuu` or supply `G` properly when an era is needed.
 
-### 20.10. Chỉ test các ngày giữa năm
+### 20.10. Only testing mid-year dates
 
-Trong khoảng tháng 3 tới tháng 10 của các năm AD, u/y/Y thường cho số năm giống nhau. Phải test **cuối tháng 12/đầu tháng 1**, ngày BCE, leap day và năm 53 tuần.
+Between March and October of AD years, `u`/`y`/`Y` usually yield the same year number. You must test **late December/early January**, BCE dates, leap days, and 53-week years.
 
-### 20.11. Sửa được format nhưng vẫn tính LocalDate sai ZoneId
+### 20.11. Fixing the format but still computing `LocalDate` in the wrong `ZoneId`
 
-Báo cáo event theo một ZoneId nghiệp vụ. Một Instant có thể thuộc ngày 31/12 ở vùng này nhưng 1/1 ở vùng khác; việc chọn uuuu không sửa lỗi vùng.
+Report events in a business `ZoneId`. One `Instant` can fall on Dec 31 in one region and Jan 1 in another; choosing `uuuu` does not fix a wrong zone.
 
-### 20.12. Ghi week-year nhưng gọi field là calendarYear
+### 20.12. Writing week-year while naming the field `calendarYear`
 
-Tên field hoặc column sai nghĩa dẫn đến lỗi downstream. Đặt tên **calendarYear**, **yearOfEra**, **isoWeekYear**, **isoWeekNo** rõ ràng.
+Misleading field or column names cause downstream bugs. Name fields clearly: **`calendarYear`**, **`yearOfEra`**, **`isoWeekYear`**, **`isoWeekNo`**.
 
-### 20.13. Cho rằng 2-digit YY phù hợp với mọi năm
+### 20.13. Thinking 2-digit `YY` suits every year
 
-Hai chữ Y vẫn chỉ week-based-year, không trở thành calendar year. Các year pattern rút gọn có quy tắc parse riêng cho năm hai chữ số. Với dữ liệu cần bảo toàn năm đầy đủ và thời gian dài, dùng format có năm đầy đủ hoặc type có cấu trúc.
+Two `Y` letters still mean week-based-year, not calendar year. Abbreviated year patterns have special parsing rules for two-digit years. For data needing full year preservation over long spans, use a full-year format or structured type.
 
-### 20.14. Ghép số tuần với số năm từ hai quy tắc khác nhau
+### 20.14. Combining a week number from one rule with a year from another
 
-Một phần được tính theo Locale.US, phần kia theo ISO; chuỗi có thể biểu diễn tuần sai hoặc không thể round-trip. Chọn cùng WeekFields cho tất cả field.
+Computing one part with `Locale.US` and the other with ISO can produce invalid weeks or strings that fail round-trips. Choose the same `WeekFields` for all fields.
 
-## 21. Checklist QA cho hệ thống ngày giờ
+## 21. QA checklist for date-time systems
 
-- Dữ liệu cần **calendar year**, **year-of-era** hay **week-based-year**?
-- Nếu cần LocalDate ISO, đã dùng ISO_LOCAL_DATE/uuuu-MM-dd chưa?
-- Nếu cần era, đã có G và YEAR_OF_ERA đúng chưa?
-- Khi parse nghiêm ngặt, đã thử trường hợp yyyy thiếu era chưa?
-- Có nhận nhầm SMART normalization thành input hợp lệ không?
-- Nếu dùng Y, đã xác định Locale hoặc WeekFields rõ chưa?
-- Nếu dùng w, có gắn đúng weekBasedYear từ cùng bộ quy tắc không?
-- Đã phân biệt w và W, e và E chưa?
-- Đã test 2019-12-30, 2020-12-31, 2021-01-01 và một năm có tuần 53?
-- Đã test cả US và ISO nếu phần mềm chạy ở nhiều locale?
-- Nếu dữ liệu gốc là Instant, đã chọn ZoneId business trước khi lấy LocalDate?
-- Có dùng STRICT/ISO_WEEK_DATE khi validate input week date không?
-- Các formatter có được tái sử dụng dưới dạng immutable và không dựa vào default Locale ngầm định không?
+- Does the data need **calendar year**, **year-of-era**, or **week-based-year**?
+- If an ISO `LocalDate` is needed, are `ISO_LOCAL_DATE`/`uuuu-MM-dd` used?
+- If an era is needed, are `G` and `YEAR_OF_ERA` handled properly?
+- When parsing strictly, has the case of `yyyy` without an era been tested?
+- Is SMART normalization being mistaken for valid input?
+- If using `Y`, are `Locale` or `WeekFields` explicitly specified?
+- If using `w`, is the matching `weekBasedYear` from the same rule set attached?
+- Have `w` and `W`, `e` and `E` been properly distinguished?
+- Have `2019-12-30`, `2020-12-31`, `2021-01-01`, and a 53-week year been tested?
+- Have both US and ISO been tested if the software runs across multiple locales?
+- If the raw data is `Instant`, is the business `ZoneId` chosen before extracting `LocalDate`?
+- Are `STRICT`/`ISO_WEEK_DATE` used when validating week-date inputs?
+- Are formatters reused as immutable objects without relying on an implicit default `Locale`?
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Câu 1.** u, y và Y khác nhau thế nào?
+**Q1.** How do `u`, `y`, and `Y` differ?
 
-*Đáp án:* u là proleptic YEAR; y là YEAR_OF_ERA; Y là localized week-based-year.
+*Answer:* `u` is proleptic `YEAR`; `y` is `YEAR_OF_ERA`; `Y` is localized week-based-year.
 
-**Câu 2.** Tại sao yyyy và uuuu thường giống nhau với năm 2024?
+**Q2.** Why are `yyyy` and `uuuu` usually the same for year 2024?
 
-*Đáp án:* Trong chronology ISO và era AD, year-of-era bằng proleptic year; chúng khác nhau ở BCE/year 0 hoặc khi parse STRICT không có era.
+*Answer:* In the ISO chronology and AD era, year-of-era equals proleptic year; they differ in BCE/year 0 or when strictly parsing without an era.
 
-**Câu 3.** LocalDate.of(0,1,1) ứng với năm nào?
+**Q3.** Which year does `LocalDate.of(0, 1, 1)` correspond to?
 
-*Đáp án:* Proleptic year 0, tương ứng **1 BCE** trong ISO chronology; y=1, G=BC.
+*Answer:* Proleptic year 0, corresponding to **1 BCE** in the ISO chronology; `y=1`, `G=BC`.
 
-**Câu 4.** 2019-12-30 thuộc ISO week-based-year nào?
+**Q4.** Which ISO week-based-year does `2019-12-30` belong to?
 
-*Đáp án:* 2020, tuần 1, thứ Hai (2020-W01-1). Calendar year vẫn là 2019.
+*Answer:* `2020`, week 1, Monday (`2020-W01-1`). The calendar year is still `2019`.
 
-**Câu 5.** 2021-01-01 thuộc ISO tuần nào?
+**Q5.** Which ISO week does `2021-01-01` belong to?
 
-*Đáp án:* 2020-W53-5, không phải 2021-W01.
+*Answer:* `2020-W53-5`, not `2021-W01`.
 
-**Câu 6.** YYYY-MM-dd có phù hợp để làm khóa ngày lịch không?
+**Q6.** Is `YYYY-MM-dd` suitable as a calendar date key?
 
-*Đáp án:* Không. Nó trộn năm theo tuần với tháng/ngày của calendar. Dùng ISO_LOCAL_DATE hoặc uuuu-MM-dd.
+*Answer:* No. It mixes week-based-year with calendar month/day. Use `ISO_LOCAL_DATE` or `uuuu-MM-dd`.
 
-**Câu 7.** Tại sao Locale.US có thể cho year Y khác Locale.UK?
+**Q7.** Why can `Locale.US` produce a different year `Y` than `Locale.UK`?
 
-*Đáp án:* Vì quy tắc tuần khác nhau về ngày bắt đầu tuần và số ngày tối thiểu của tuần 1.
+*Answer:* Because their week rules differ in the first day of the week and minimal days in week 1.
 
-**Câu 8.** Pattern W khác w thế nào?
+**Q8.** How does pattern `W` differ from `w`?
 
-*Đáp án:* W là week-of-month; w là week-of-week-based-year.
+*Answer:* `W` is week-of-month; `w` is week-of-week-based-year.
 
-**Câu 9.** Parse 2024-02-29 bằng yyyy-MM-dd với STRICT và thiếu G có chắc thành công không?
+**Q9.** Will parsing `2024-02-29` with `yyyy-MM-dd` under STRICT and without `G` necessarily succeed?
 
-*Đáp án:* Không. YEAR_OF_ERA thiếu ERA nên không đủ để resolve thành LocalDate theo STRICT; dùng uuuu-MM-dd hoặc cung cấp G.
+*Answer:* No. `YEAR_OF_ERA` without `ERA` is insufficient to resolve to `LocalDate` under STRICT; use `uuuu-MM-dd` or supply `G`.
 
-**Câu 10.** Muốn trao đổi ISO week date giữa hệ thống, dùng gì?
+**Q10.** What should be used to exchange ISO week dates between systems?
 
-*Đáp án:* DateTimeFormatter.ISO_WEEK_DATE, hoặc IsoFields/WeekFields.ISO nhất quán; không phụ thuộc default Locale.
+*Answer:* `DateTimeFormatter.ISO_WEEK_DATE`, or consistent `IsoFields`/`WeekFields.ISO`; do not rely on the default `Locale`.
 
-**Câu 11.** Vì sao 2023-02-29 với SMART có thể biến thành 2023-02-28?
+**Q11.** Why can `2023-02-29` under SMART turn into `2023-02-28`?
 
-*Đáp án:* SMART có chính sách resolve điều chỉnh ngày không tồn tại; nếu cần từ chối, dùng STRICT với bộ field phù hợp.
+*Answer:* SMART has a resolution policy that adjusts nonexistent dates; if rejection is needed, use STRICT with the appropriate field set.
 
-**Câu 12.** Một Instant có thể cho calendar year khác nhau theo hai vùng không?
+**Q12.** Can a single `Instant` produce different calendar years in two regions?
 
-*Đáp án:* Có. Khi đổi sang LocalDate ở các ZoneId khác nhau sát nửa đêm, ngày và năm lịch có thể khác.
+*Answer:* Yes. When converted to `LocalDate` in different `ZoneId`s near midnight, the date and calendar year can differ.
 
-## 23. Thực hành nâng cao và hướng mở rộng
+## 23. Advanced practice and extensions
 
-- Thiết kế type **IsoWeekKey(int weekYear, int weekNumber)**, validate rằng weekNumber có tồn tại trong weekYear theo ISO; không dùng riêng calendarYear.
-- Với JSON/DB, đặt tên trường **date** (ISO calendar date) khác **isoWeekYear** và **isoWeekNumber**; đảm bảo migration không âm thầm chuyển năm theo tuần thành năm lịch.
-- Khi hiển thị cho người dùng, có thể chọn localized week notation, nhưng **đừng dùng cùng chuỗi làm khóa trao đổi** nếu hai bên có Locale khác nhau.
-- Trong report theo thị trường, quyết định ZoneId của thị trường và quy tắc tuần phù hợp trước khi chuyển Instant thành LocalDate, rồi mới nhóm.
-- Nếu ứng dụng hỗ trợ chronology khác ISO, kiểm tra lại ý nghĩa G/y; không mặc nhiên áp công thức BCE của ISO cho mọi hệ lịch.
-- Với hệ thống đa ngôn ngữ, thêm các regression test cuối năm, không chỉ snapshot mẫu từ tháng 6.
-- Một báo cáo chạy lại bằng JDK/tzdb/locale data mới có thể khác về quy tắc localized week nếu dùng Locale ngầm định; để reproducibility, lưu và công bố quy tắc ISO hoặc WeekFields cụ thể.
+- Design an **`IsoWeekKey(int weekYear, int weekNumber)`** type validating that `weekNumber` exists in `weekYear` per ISO; do not use `calendarYear` separately.
+- In JSON/DB schemas, name the **`date`** field (ISO calendar date) distinctly from **`isoWeekYear`** and **`isoWeekNumber`**; ensure migrations do not silently convert week-based-year into calendar year.
+- When displaying to users, localized week notation may be chosen, **but do not use the same string as an exchange key** if the two sides have different `Locale`s.
+- In market-based reports, determine the market's `ZoneId` and appropriate week rules before converting `Instant` to `LocalDate`, and only then group.
+- If an application supports non-ISO chronologies, re-verify the meaning of `G`/`y`; do not assume the ISO BCE formula applies to every calendar system.
+- For multilingual systems, add year-end regression tests rather than only sampling dates in June.
+- Re-running a report with newer JDK/tzdb/locale data can alter localized week rules if an implicit `Locale` is used; for reproducibility, store and publish explicit ISO rules or specific `WeekFields`.
 
-## Tài liệu API chính thức, còn được duy trì
+## Official, actively maintained API documentation
 
-- Oracle Java SE 25 — DateTimeFormatter, bảng ký hiệu pattern và ISO_WEEK_DATE: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html
-- Oracle Java SE 25 — ResolverStyle (STRICT, SMART, LENIENT): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/ResolverStyle.html
-- Oracle Java SE 25 — WeekFields, first day-of-week và minimal days: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html
-- Oracle Java SE 25 — IsoFields, WEEK_BASED_YEAR, WEEK_OF_WEEK_BASED_YEAR: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/IsoFields.html
-- Oracle Java SE 25 — ChronoField, YEAR, YEAR_OF_ERA, ERA, DAY_OF_WEEK: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/ChronoField.html
-- Oracle Java SE 25 — LocalDate và proleptic ISO calendar: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
-- Oracle Java SE 25 — DateTimeFormatterBuilder cho formatter với các field được chỉ định tường minh: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html
+- Oracle Java SE 25 — `DateTimeFormatter`, pattern symbol table and `ISO_WEEK_DATE`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html
+- Oracle Java SE 25 — `ResolverStyle` (`STRICT`, `SMART`, `LENIENT`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/ResolverStyle.html
+- Oracle Java SE 25 — `WeekFields`, first day-of-week and minimal days: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html
+- Oracle Java SE 25 — `IsoFields`, `WEEK_BASED_YEAR`, `WEEK_OF_WEEK_BASED_YEAR`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/IsoFields.html
+- Oracle Java SE 25 — `ChronoField`, `YEAR`, `YEAR_OF_ERA`, `ERA`, `DAY_OF_WEEK`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/ChronoField.html
+- Oracle Java SE 25 — `LocalDate` and proleptic ISO calendar: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
+- Oracle Java SE 25 — `DateTimeFormatterBuilder` for formatters with explicitly specified fields: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html
 
-**Kết luận:** **u** là năm lịch proleptic; **y** là năm trong era, nên cần **G** nếu phải phân biệt BCE/CE; **Y** là năm theo tuần và phụ thuộc quy tắc tuần của Locale. Dùng **uuuu-MM-dd** hoặc **ISO_LOCAL_DATE** cho ngày ISO, và **ISO_WEEK_DATE/WeekFields.ISO/IsoFields** cho dữ liệu theo tuần ISO. Không dùng **YYYY-MM-dd** để xuất ngày lịch, đặc biệt khi dữ liệu nằm sát giao thừa.
+**Conclusion:** **`u`** is the proleptic calendar year; **`y`** is the year-of-era, so **`G`** is needed to distinguish BCE/CE; **`Y`** is the week-based year and depends on the `Locale`'s week rules. Use **`uuuu-MM-dd`** or **`ISO_LOCAL_DATE`** for ISO dates, and **`ISO_WEEK_DATE`/`WeekFields.ISO`/`IsoFields`** for ISO week-based data. Never use **`YYYY-MM-dd`** to output calendar dates, especially when data falls near New Year's Eve.

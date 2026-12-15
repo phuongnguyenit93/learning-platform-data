@@ -1,39 +1,39 @@
-# Phân biệt monitor với ownable synchronizer khi theo dõi luồng Java
+# Distinguishing Monitors from Ownable Synchronizers When Monitoring Java Threads
 
-Khi phân tích một ứng dụng Java có nhiều luồng, bạn có thể thấy hai nhóm tài nguyên đồng bộ trong `ThreadInfo`: **object monitors** và **ownable synchronizers**. Cả hai đều có thể bảo đảm truy cập loại trừ tương hỗ, nhưng chúng là **hai loại đối tượng đồng bộ khác nhau**; cách chúng được sử dụng, cách luồng chờ, và cách JVM báo cáo thông tin lock cũng khác nhau.
+When analyzing a multithreaded Java application, you may encounter two categories of synchronization resources in `ThreadInfo`: **object monitors** and **ownable synchronizers**. Both can guarantee mutually exclusive access, yet they are **two distinct kinds of synchronization objects**; how they are acquired, how threads wait on them, and how the JVM reports lock details all differ.
 
-- **Object monitor** là khóa nội tại (*intrinsic monitor*) gắn với một đối tượng Java, điển hình được lấy khi vào `synchronized (someObject)` hoặc một `synchronized` method. Luồng đang chờ **vào** monitor thường có trạng thái **`BLOCKED`**.
-- **Ownable synchronizer** là synchronizer có khái niệm **một luồng đang sở hữu độc quyền**. Java có cơ sở `java.util.concurrent.locks.AbstractOwnableSynchronizer`; ví dụ quen thuộc nhất trong bài là **`ReentrantLock`** (bên trong sử dụng AbstractQueuedSynchronizer/AQS). Luồng tranh chấp `ReentrantLock.lock()` thường **park** và xuất hiện ở trạng thái **`WAITING`** chứ không phải `BLOCKED`.
-- **`ThreadInfo.getLockedMonitors()`** trả về `MonitorInfo[]` cho object monitors **luồng đang sở hữu**.
-- **`ThreadInfo.getLockedSynchronizers()`** trả về `LockInfo[]` cho ownable synchronizers **luồng đang sở hữu**.
-- **`ThreadInfo.getLockInfo()`** mô tả đối tượng mà luồng **đang đợi**, có thể là monitor, synchronizer/parking blocker hoặc một đối tượng dùng để chờ. Không nhầm với **danh sách khóa luồng đã sở hữu**.
+- An **object monitor** is an intrinsic lock (*intrinsic monitor*) associated with a Java object, typically acquired when entering `synchronized (someObject)` or a `synchronized` method. A thread waiting **to enter** a monitor usually has state **`BLOCKED`**.
+- An **ownable synchronizer** is a synchronizer with the concept of **a single exclusive owner thread**. Java provides `java.util.concurrent.locks.AbstractOwnableSynchronizer` as its base; the most familiar example in this lesson is **`ReentrantLock`** (internally backed by `AbstractQueuedSynchronizer`/AQS). A thread contending on `ReentrantLock.lock()` typically **parks** and appears in state **`WAITING`** rather than `BLOCKED`.
+- **`ThreadInfo.getLockedMonitors()`** returns `MonitorInfo[]` for object monitors **currently owned by the thread**.
+- **`ThreadInfo.getLockedSynchronizers()`** returns `LockInfo[]` for ownable synchronizers **currently owned by the thread**.
+- **`ThreadInfo.getLockInfo()`** describes the object the thread **is waiting on**, which may be a monitor, synchronizer/parking blocker, or another wait target. Do not confuse it with **the list of locks the thread owns**.
 
-Đặc biệt, `ThreadMXBean` trong **Java SE 26 chỉ giám sát platform threads**; các API này **không hỗ trợ lấy thông tin từng virtual thread**. Nếu ứng dụng dùng virtual threads, hãy dùng công cụ và API quan sát phù hợp phiên bản như `jcmd Thread.dump_to_file` và khả năng quan sát scheduler, không giả định `ThreadMXBean.dumpAllThreads` đã chứa mọi virtual thread.
+In particular, `ThreadMXBean` in **Java SE 26 monitors platform threads only**; these APIs **do not support retrieving information about individual virtual threads**. If an application uses virtual threads, use version-appropriate observability tools and APIs such as `jcmd Thread.dump_to_file` and scheduler monitoring—never assume `ThreadMXBean.dumpAllThreads` includes virtual threads.
 
-Bài thuộc nhóm **Theo dõi luồng**, tập trung vào đề bài **“Phân biệt monitor với ownable synchronizer”**. Chỉ dùng Java APIs còn áp dụng trên **Java 17+ / Java SE 26**, tránh kiến thức và kỹ thuật đồng bộ lỗi thời. Ví dụ Java 17+ hoàn chỉnh tạo 4 **platform threads**, mô phỏng tranh chấp `synchronized` và `ReentrantLock`, dùng `ThreadMXBean` lấy snapshot chi tiết, kiểm chứng **23/23 assertions PASS** trên JDK trong môi trường làm việc. Chương trình không tạo deadlock không phục hồi, không mở network port, và có cleanup trong `finally`.
+This lesson belongs to the **Thread Monitoring** group and focuses on **"Distinguishing Monitors from Ownable Synchronizers"**. Only currently valid Java APIs for **Java 17+ / Java SE 26** are used, avoiding obsolete synchronization techniques. The complete Java 17+ example spawns 4 **platform threads**, simulates contention on `synchronized` and `ReentrantLock`, uses `ThreadMXBean` to take detailed snapshots, and verifies **23/23 assertions PASS** on the JDK in the working environment. The program creates no unrecoverable deadlock, opens no network ports, and cleans up in `finally`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Diễn giải monitor nội tại và ownable synchronizer theo đúng khái niệm Java Management.
-2. Phân biệt `synchronized`/`Object.wait()` với `ReentrantLock`/`Condition.await()`.
-3. Dùng `ManagementFactory.getThreadMXBean()` và kiểm tra `isObjectMonitorUsageSupported()`, `isSynchronizerUsageSupported()`.
-4. Hiểu `Thread.State.BLOCKED` (chờ vào monitor) khác `WAITING`/`TIMED_WAITING` (đợi notification, join, park, timed waits).
-5. Đọc `getLockedMonitors`/`getLockedSynchronizers` để xác định **khóa đã giữ**.
-6. Đọc `getLockInfo`/`getLockOwnerId`/`getLockOwnerName` để xác định **khóa đang chờ** và **luồng chủ sở hữu**, khi JVM cung cấp được.
-7. Hiểu `MonitorInfo` là subclass của `LockInfo`, bổ sung `getLockedStackDepth` và `getLockedStackFrame`.
-8. Biết `LockInfo.getClassName` và `getIdentityHashCode` mô tả đối tượng khóa, không phải business identifier.
-9. Giải thích vì sao `ReentrantLock` có ownable synchronizer nội bộ, còn `Semaphore`/shared read locks không tự động có một owner độc quyền.
-10. Phân biệt `findMonitorDeadlockedThreads` với `findDeadlockedThreads`.
-11. Biết thread contention monitoring là chức năng **khác** với thu thập lock ownership.
-12. Không dùng snapshot `ThreadInfo` làm cơ chế ra quyết định đồng bộ đang chạy (TOCTOU).
-13. Đánh giá tác động snapshot/dump khi nhiều threads và giới hạn của virtual threads.
-14. Chạy chương trình kiểm thử minh bạch, đọc đúng 23 PASS labels và áp dụng vào troubleshooting.
+1. Explain intrinsic monitors and ownable synchronizers according to Java Management concepts.
+2. Distinguish `synchronized`/`Object.wait()` from `ReentrantLock`/`Condition.await()`.
+3. Use `ManagementFactory.getThreadMXBean()` and check `isObjectMonitorUsageSupported()` and `isSynchronizerUsageSupported()`.
+4. Understand how `Thread.State.BLOCKED` (waiting to enter a monitor) differs from `WAITING`/`TIMED_WAITING` (waiting for notification, join, park, or timed waits).
+5. Read `getLockedMonitors`/`getLockedSynchronizers` to identify **held locks**.
+6. Read `getLockInfo`/`getLockOwnerId`/`getLockOwnerName` to identify **waited-on locks** and **owner threads**, when supplied by the JVM.
+7. Understand that `MonitorInfo` is a subclass of `LockInfo` adding `getLockedStackDepth` and `getLockedStackFrame`.
+8. Know that `LockInfo.getClassName` and `getIdentityHashCode` describe the lock object, not a business identifier.
+9. Explain why `ReentrantLock` has an internal ownable synchronizer, while `Semaphore` and shared read locks do not automatically have a single exclusive owner.
+10. Distinguish `findMonitorDeadlockedThreads` from `findDeadlockedThreads`.
+11. Recognize that thread contention monitoring is **distinct** from collecting lock ownership.
+12. Avoid using `ThreadInfo` snapshots for runtime synchronization decisions (TOCTOU).
+13. Evaluate snapshot/dump impact with many threads and the virtual-thread limitations.
+14. Run the verified test program, interpret all 23 `PASS` labels, and apply the concepts to troubleshooting.
 
-## 2. Monitor là gì?
+## 2. What Is a Monitor?
 
-Mỗi đối tượng Java có thể được dùng làm intrinsic lock khi vào một khối `synchronized`:
+Every Java object can act as an intrinsic lock when entering a `synchronized` block:
 
 ```java
 private final Object guard = new Object();
@@ -45,21 +45,21 @@ void increment() {
 }
 ```
 
-Đây là mảnh code, cần có biến `count` và class. Khi một luồng đã vào khối `synchronized (guard)`, nó sở hữu **monitor gắn với chính object `guard`**. Một luồng khác muốn vào cùng monitor phải đợi. Nếu không lấy được monitor ngay, luồng cạnh tranh được JVM biểu diễn là **`BLOCKED`**.
+This is a code snippet requiring a `count` field and enclosing class. When a thread enters `synchronized (guard)`, it owns **the monitor attached to the `guard` object**. Another thread trying to enter the same monitor must wait. If it cannot acquire the monitor immediately, the contending thread is reported by the JVM as **`BLOCKED`**.
 
-Monitor cũng được lấy cho `synchronized` instance method, với monitor của `this`, hoặc `static synchronized` method, với monitor của `Class` object tương ứng.
+Monitors are also acquired for `synchronized` instance methods (using `this`'s monitor) or `static synchronized` methods (using the corresponding `Class` object's monitor).
 
-**Monitor là khái niệm ở cấp object**, không nhất thiết có một đối tượng `Lock` hay `ReentrantLock` do lập trình viên tạo. Một object bình thường, chẳng hạn `new Object()`, đã có thể làm monitor lock.
+**A monitor is an object-level concept**—it does not require a programmer-created `Lock` or `ReentrantLock` object. A plain object such as `new Object()` can serve as a monitor lock.
 
-### 2.1. Một monitor có thể được giữ đệ quy
+### 2.1. A Monitor Can Be Acquired Reentrantly
 
-`synchronized` là **reentrant**: cùng một thread có thể vào nhiều khối synchronized trên cùng một monitor mà không tự chặn mình. JVM theo dõi ownership/entry count. Khi thoát toàn bộ các khối/method tương ứng, monitor mới được thả để thread khác có thể vào.
+`synchronized` is **reentrant**: the same thread can enter multiple `synchronized` blocks on the same monitor without blocking itself. The JVM tracks ownership and entry count. Only when exiting all corresponding blocks/methods is the monitor released for another thread to enter.
 
-Đây là điểm tương đồng với `ReentrantLock`, nhưng **reentrant behavior không biến intrinsic monitor thành AQS synchronizer**.
+This resembles `ReentrantLock` in reentrancy, yet **reentrant behavior does not turn an intrinsic monitor into an AQS synchronizer**.
 
-### 2.2. Khi một thread chờ monitor
+### 2.2. When a Thread Waits on a Monitor
 
-Ví dụ:
+Example:
 
 ```text
 Thread A                       Thread B
@@ -67,30 +67,30 @@ Thread A                       Thread B
 synchronized (guard) {             |
     ...                            |
     hold guard                    synchronized (guard) {
-    ...                            ^ chờ vào monitor -> BLOCKED
+    ...                            ^ waits to enter monitor -> BLOCKED
 }                                  |
     |                            acquired guard
 ```
 
-Trạng thái `BLOCKED` nghĩa thread chờ **monitor lock**, không phải một nhãn tổng quát cho mọi kiểu “không làm việc”. Một thread bị giữ bởi file I/O, `LockSupport.park` hoặc `ReentrantLock.lock` thường không thuộc `BLOCKED` chỉ vì nó đang phải đợi.
+The `BLOCKED` state means the thread is waiting on a **monitor lock**, not a generic label for every kind of "not working". A thread waiting on file I/O, `LockSupport.park`, or `ReentrantLock.lock` does not normally enter `BLOCKED` merely because it is waiting.
 
-### 2.3. Object.wait khác chờ vào synchronized
+### 2.3. `Object.wait` vs. Waiting to Enter `synchronized`
 
-Khi thread đã sở hữu monitor `guard` và gọi `guard.wait()`, nó **tạm thời nhả monitor đó** và chuyển vào **`WAITING`** (hoặc `TIMED_WAITING` nếu có timeout) để chờ notify/interrupt/spurious wakeup. Khi thức dậy, nó phải lấy lại monitor trước khi tiếp tục.
+When a thread owning monitor `guard` calls `guard.wait()`, it **temporarily releases that monitor** and moves into **`WAITING`** (or `TIMED_WAITING` with a timeout) awaiting notify, interrupt, or spurious wakeup. Once awakened, it must re-acquire the monitor before continuing.
 
-Vì vậy:
+Therefore:
 
-- **Chờ vào monitor**: `BLOCKED`.
-- **Chờ trong `Object.wait()`**: `WAITING`/`TIMED_WAITING`, monitor dùng để wait đã được nhả.
-- **Chờ để lấy lại monitor sau wait**: có thể chuyển sang `BLOCKED`.
+- **Waiting to enter a monitor**: `BLOCKED`.
+- **Waiting inside `Object.wait()`**: `WAITING`/`TIMED_WAITING`, and the waited-on monitor has been released.
+- **Waiting to re-acquire the monitor after wait**: may transition to `BLOCKED`.
 
-Một thread có thể vẫn sở hữu **những monitor khác** khi nó gọi `wait` trên một monitor riêng; không suy ra từ trạng thái WAITING rằng thread không giữ bất cứ khóa nào.
+A thread can still own **other monitors** while calling `wait` on a separate monitor; do not infer from `WAITING` that a thread holds no locks at all.
 
-## 3. Ownable synchronizer là gì?
+## 3. What Is an Ownable Synchronizer?
 
-Theo Java SE 26, `AbstractOwnableSynchronizer` là cơ sở cho synchronizers có thể thuộc **sở hữu độc quyền** của một thread. Nó cung cấp khả năng lưu thông tin owner để các lớp con/công cụ quản lý và chẩn đoán. **Bản thân `AbstractOwnableSynchronizer` không tự quản lý lock, không tự bảo đảm mutex**; subclass phải cập nhật owner phù hợp.
+Per Java SE 26, `AbstractOwnableSynchronizer` is the base class for synchronizers that can be **exclusively owned** by a single thread. It provides owner tracking for subclasses and management/diagnostic tools. **`AbstractOwnableSynchronizer` itself does not manage locking or enforce mutual exclusion**; subclasses must update owner state appropriately.
 
-`AbstractQueuedSynchronizer` (AQS) và `AbstractQueuedLongSynchronizer` kế thừa cơ sở này. Một `ReentrantLock` dùng một synchronizer nội bộ kế thừa AQS; khi thread đã lấy lock ở chế độ độc quyền, monitoring có thể báo **đối tượng synchronizer nội bộ** là thứ thread sở hữu.
+`AbstractQueuedSynchronizer` (AQS) and `AbstractQueuedLongSynchronizer` extend this base. A `ReentrantLock` uses an internal synchronizer extending AQS; when a thread acquires the lock exclusively, monitoring can report **that internal synchronizer object** as what the thread owns.
 
 ```java
 ReentrantLock lock = new ReentrantLock();
@@ -103,215 +103,215 @@ try {
 }
 ```
 
-Đây là mảnh code độc lập về cú pháp khi có import `java.util.concurrent.locks.ReentrantLock` và nằm trong method. Mẫu `lock()/try/finally/unlock()` là thực hành hiện hành; không để `unlock()` bị bỏ qua khi xảy ra exception.
+This is a syntactically complete snippet when placed inside a method with `import java.util.concurrent.locks.ReentrantLock`. The `lock()/try/finally/unlock()` pattern is standard current practice; never allow `unlock()` to be skipped on an exception.
 
-### 3.1. Ownable không chỉ đơn giản là “một object Lock”
+### 3.1. Ownable Is Not Simply "Any Lock Object"
 
-Một Java object bất kỳ đều có thể dùng làm `synchronized (object)`, **kể cả một instance `ReentrantLock`**. Nhưng điều này dùng **monitor của ReentrantLock object**, không phải acquisition bằng `lock.lock()` trên synchronizer nội bộ.
+Any Java object can be used in `synchronized (object)`, **including a `ReentrantLock` instance**. However, that uses **the `ReentrantLock` object's intrinsic monitor**, not `lock.lock()` acquisition on the internal synchronizer.
 
-Hai đoạn code sau **không khóa lẫn nhau theo cùng một cơ chế**:
+These two blocks **do not lock against each other under the same mechanism**:
 
 ```java
 ReentrantLock lock = new ReentrantLock();
 
-// Lấy intrinsic monitor của Java object "lock".
+// Acquires the intrinsic monitor of the Java object "lock".
 synchronized (lock) {
-    // Chỉ tương tranh với những code synchronized (lock).
+    // Contends only with code using synchronized (lock).
 }
 
-// Lấy exclusive lock của AQS synchronizer bên trong ReentrantLock.
+// Acquires the exclusive lock of the AQS synchronizer inside ReentrantLock.
 lock.lock();
 try {
-    // Chỉ tương tranh với các lần lock()/tryLock()/lockInterruptibly().
+    // Contends only with lock()/tryLock()/lockInterruptibly().
 } finally {
     lock.unlock();
 }
 ```
 
-Đây là đoạn minh họa; không dùng lẫn hai cơ chế để bảo vệ cùng shared state. Nếu thread A `synchronized(lock)`, thread B vẫn có thể `lock.lock()`; chúng không cùng bảo vệ critical section.
+This is an illustrative snippet; never mix the two mechanisms to guard the same shared state. If thread A runs `synchronized(lock)`, thread B can still call `lock.lock()`; they do not mutually protect the critical section.
 
-### 3.2. Các công cụ java.util.concurrent liên quan
+### 3.2. Related `java.util.concurrent` Mechanisms
 
-| Cơ chế | Có khái niệm owner độc quyền không? | JVM ThreadMXBean có thể báo gì? |
+| Mechanism | Concept of exclusive owner? | What JVM `ThreadMXBean` may report |
 | --- | --- | --- |
-| `synchronized (obj)` | Có owner của intrinsic object monitor. | `MonitorInfo` trong `getLockedMonitors()`. |
-| `ReentrantLock.lock()` | Có một thread owner độc quyền. | `LockInfo` của AQS synchronizer nội bộ trong `getLockedSynchronizers()`. |
-| `ReentrantReadWriteLock.WriteLock` | Exclusive writer có owner. | Có thể hiển thị ownable synchronizer khi đang giữ write lock. |
-| `ReentrantReadWriteLock.ReadLock` | Nhiều readers có thể cùng giữ; không có một exclusive owner theo cùng mô hình. | Đừng mặc định mỗi reader xuất hiện như một ownable lock. |
-| `Semaphore` | Quản lý permits, thường không gắn với một owner thread độc quyền. | Không đánh đồng permits đang giữ với ownable synchronizer owner. |
-| `CountDownLatch` | Chờ count xuống 0, không theo mô hình một owner độc quyền. | Waiter có thể park trên internal synchronizer; không vì thế latch “được sở hữu” như ReentrantLock. |
-| `Condition.await()` | Waiter thường nhả associated lock khi chờ. | Có thể WAITING với parking blocker; không nhất thiết giữ ownable lock trong thời gian await. |
-| `LockSupport.park()` | Chỉ là primitive chờ/đánh thức. | WAITING/TIMED_WAITING, không tự có exclusive owner. |
+| `synchronized (obj)` | Has an intrinsic object monitor owner. | `MonitorInfo` in `getLockedMonitors()`. |
+| `ReentrantLock.lock()` | Has a single exclusive owner thread. | `LockInfo` for the internal AQS synchronizer in `getLockedSynchronizers()`. |
+| `ReentrantReadWriteLock.WriteLock` | Exclusive writer has an owner. | Can appear as an ownable synchronizer while the write lock is held. |
+| `ReentrantReadWriteLock.ReadLock` | Multiple readers may hold concurrently; no single exclusive owner in the same model. | Do not assume each reader appears as an ownable lock. |
+| `Semaphore` | Manages permits; typically not tied to one exclusive owner thread. | Do not equate held permits with ownable synchronizer ownership. |
+| `CountDownLatch` | Waits for count to reach 0; not an exclusive-owner model. | Waiters may park on an internal synchronizer; that does not mean the latch is "owned" like `ReentrantLock`. |
+| `Condition.await()` | Waiter normally releases its associated lock while waiting. | May be `WAITING` with a parking blocker; does not hold the ownable lock while awaiting. |
+| `LockSupport.park()` | Pure park/unpark primitive. | `WAITING`/`TIMED_WAITING`; has no automatic exclusive owner. |
 
-**Không phải mọi subclass AQS hoặc mọi `Lock` implementation đều mặc nhiên là một ownable synchronizer theo cách ThreadMXBean có thể báo.** Thông tin owner phụ thuộc thiết kế và việc cập nhật owner state của synchronizer.
+**Not every AQS subclass or `Lock` implementation is automatically an ownable synchronizer reportable by `ThreadMXBean`.** Owner reporting depends on the design and whether the synchronizer updates its owner state.
 
-### 3.3. Tại sao ReentrantLock waiter thường WAITING?
+### 3.3. Why Are `ReentrantLock` Waiters Usually `WAITING`?
 
-`ReentrantLock` có cơ chế xếp hàng/park cho thread không lấy được lock. Khi luồng bị park, trạng thái trong `Thread.State` thường là **`WAITING`** (hoặc `TIMED_WAITING` khi dùng timed waits), không phải `BLOCKED`, bởi `BLOCKED` dành cho **monitor acquisition**.
+`ReentrantLock` queues and parks threads that fail to acquire the lock. When a thread is parked, its `Thread.State` is typically **`WAITING`** (or `TIMED_WAITING` for timed waits) rather than `BLOCKED`, because `BLOCKED` is reserved for **monitor acquisition**.
 
-Đây là khác biệt có ích khi xem thread dump:
+This difference is helpful when reading thread dumps:
 
 ```text
-synchronized (monitor) tranh chấp
+synchronized (monitor) contention
     -> Thread.State.BLOCKED
     -> waiting for object monitor
     -> owner holds object monitor
 
-ReentrantLock.lock() tranh chấp
+ReentrantLock.lock() contention
     -> usually Thread.State.WAITING
     -> parking on AQS sync
     -> owner holds ownable synchronizer
 ```
 
-Đừng biến “WAITING nghĩa là ReentrantLock” thành quy tắc chắc chắn: `Object.wait()`, `Thread.join()` và `LockSupport.park()` cũng có thể khiến thread WAITING.
+Do not turn "WAITING means ReentrantLock" into an absolute rule: `Object.wait()`, `Thread.join()`, and `LockSupport.park()` also put threads into `WAITING`.
 
-## 4. ThreadMXBean: quan sát cả hai loại khóa
+## 4. `ThreadMXBean`: Observing Both Lock Types
 
-`ThreadMXBean` là management interface từ module `java.management`. Đối tượng platform MXBean lấy bằng:
+`ThreadMXBean` is the management interface from the `java.management` module. Obtain the platform MXBean via:
 
 ```java
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
 ```
 
-Hai lớp nằm trong `java.lang.management`. Trong JMX platform MBeanServer, ObjectName chuẩn cho threading bean là `java.lang:type=Threading`.
+Both classes are in `java.lang.management`. In the JMX platform `MBeanServer`, the standard `ObjectName` for the threading bean is `java.lang:type=Threading`.
 
-**Kiểm tra capability trước khi yêu cầu snapshot chi tiết**:
+**Check capabilities before requesting detailed snapshots**:
 
 ```java
 boolean monitors = bean.isObjectMonitorUsageSupported();
 boolean synchronizers = bean.isSynchronizerUsageSupported();
 ```
 
-Nếu không hỗ trợ mà bạn gọi `getThreadInfo(ids, true, true)`, Javadoc cho phép `UnsupportedOperationException` tương ứng. Không hardcode rằng mọi JVM/provider luôn hỗ trợ. Ví dụ runnable ở mục 9 có nhánh `SKIPPED` rõ ràng khi thiếu capability, thay vì đưa ra thông tin khóa sai.
+If unsupported and you still call `getThreadInfo(ids, true, true)`, Javadoc permits throwing `UnsupportedOperationException`. Never hardcode that every JVM/provider supports them. The runnable example in Section 9 has an explicit `SKIPPED` branch when capabilities are absent instead of reporting misleading lock data.
 
-### 4.1. Lấy snapshot đầy đủ
+### 4.1. Capturing a Detailed Snapshot
 
 ```java
 long[] threadIds = {ownerId, waiterId};
 ThreadInfo[] infos = bean.getThreadInfo(threadIds, true, true);
 ```
 
-Trong overload này:
+In this overload:
 
-- `true` thứ nhất: yêu cầu danh sách **monitors** đang giữ.
-- `true` thứ hai: yêu cầu danh sách **ownable synchronizers** đang giữ.
-- Kết quả ánh xạ theo **thứ tự IDs đầu vào**, nhưng mỗi entry có thể là `null` nếu thread đã kết thúc/không tồn tại/không thuộc nhóm được hỗ trợ.
-- Bản này lấy stack traces và synchronization info; có thể gây chi phí đáng kể khi hệ thống có nhiều threads.
-- Overload `getThreadInfo(ids, true, true, maxDepth)` trên Java 17+ giới hạn stack depth nhưng vẫn cần capability support.
+- First `true`: requests the list of held **monitors**.
+- Second `true`: requests the list of held **ownable synchronizers**.
+- Results align with the **input ID order**, though any slot may be `null` if the thread terminated, does not exist, or is unsupported.
+- This call captures stack traces and synchronization info; it can be costly when many threads exist.
+- The `getThreadInfo(ids, true, true, maxDepth)` overload on Java 17+ bounds stack depth, though it still requires capability support.
 
-Nếu chỉ gọi `getThreadInfo(id)` hoặc `getThreadInfo(ids,false,false)`, các mảng locked monitors/synchronizers **đều rỗng**, **kể cả khi thread đang giữ khóa**. Điều này không chứng minh ứng dụng không dùng locks: bạn **chưa yêu cầu** metadata ownership.
+If you call `getThreadInfo(id)` or `getThreadInfo(ids, false, false)`, both locked monitor and synchronizer arrays **are empty**, **even when the thread holds locks**. That does not prove the app uses no locks—you simply **did not request** ownership metadata.
 
-### 4.2. Bảng API để đọc đúng
+### 4.2. API Reference Table for Accurate Reading
 
-| API | Trả về | Trả lời câu hỏi |
+| API | Return type | Question answered |
 | --- | --- | --- |
-| `ThreadInfo.getThreadState()` | `Thread.State` | Thread đang ở trạng thái JVM nào? |
-| `ThreadInfo.getLockedMonitors()` | `MonitorInfo[]` | Thread đang **sở hữu** object monitors nào? |
-| `ThreadInfo.getLockedSynchronizers()` | `LockInfo[]` | Thread đang **sở hữu** ownable synchronizers nào? |
-| `ThreadInfo.getLockInfo()` | `LockInfo` hoặc null | Thread đang **chờ** khóa/blocker nào? |
-| `ThreadInfo.getLockOwnerId()` | ID hoặc `-1` | Owner của đối tượng thread đang đợi, nếu xác định được? |
-| `ThreadInfo.getLockOwnerName()` | Tên hoặc null | Tên owner, nếu xác định được? |
-| `ThreadInfo.getStackTrace()` | `StackTraceElement[]` | Thread đang thực hiện/chờ ở lời gọi nào? |
-| `MonitorInfo.getLockedStackDepth()` | int | Frame index nơi monitor được lấy, nếu có. |
-| `MonitorInfo.getLockedStackFrame()` | StackTraceElement hoặc null | Frame nơi monitor được lấy. |
-| `LockInfo.getClassName()` | String | Runtime class của lock/blocker được báo. |
-| `LockInfo.getIdentityHashCode()` | int | `System.identityHashCode` của lock/blocker. |
+| `ThreadInfo.getThreadState()` | `Thread.State` | What JVM state is the thread in? |
+| `ThreadInfo.getLockedMonitors()` | `MonitorInfo[]` | Which object monitors does the thread **own**? |
+| `ThreadInfo.getLockedSynchronizers()` | `LockInfo[]` | Which ownable synchronizers does the thread **own**? |
+| `ThreadInfo.getLockInfo()` | `LockInfo` or `null` | Which lock/blocker is the thread **waiting on**? |
+| `ThreadInfo.getLockOwnerId()` | ID or `-1` | Owner of the object the thread waits on, if known? |
+| `ThreadInfo.getLockOwnerName()` | Name or `null` | Owner name, if known? |
+| `ThreadInfo.getStackTrace()` | `StackTraceElement[]` | Which call is the thread executing or waiting in? |
+| `MonitorInfo.getLockedStackDepth()` | `int` | Frame index where the monitor was acquired, if available. |
+| `MonitorInfo.getLockedStackFrame()` | `StackTraceElement` or `null` | Frame where the monitor was acquired. |
+| `LockInfo.getClassName()` | `String` | Runtime class of the reported lock/blocker. |
+| `LockInfo.getIdentityHashCode()` | `int` | `System.identityHashCode` of the lock/blocker. |
 
-**Cẩn thận về getLockInfo:** nó mô tả đối tượng **đang chờ**, không phải “khóa duy nhất thread sở hữu”. Một owner thread có thể đang sở hữu `ReentrantLock` nhưng lại đồng thời WAITING trên `CountDownLatch`; khi đó `getLockInfo()` có thể trỏ tới internal latch synchronizer, trong khi `getLockedSynchronizers()` cho biết lock riêng đang giữ.
+**Be careful with `getLockInfo`:** it describes the object **being waited on**, not "the only lock the thread owns". An owner thread can hold a `ReentrantLock` while simultaneously `WAITING` on a `CountDownLatch`; in that case `getLockInfo()` may point to the internal latch synchronizer while `getLockedSynchronizers()` shows the held lock.
 
-### 4.3. MonitorInfo mở rộng LockInfo
+### 4.3. `MonitorInfo` Extends `LockInfo`
 
-`MonitorInfo extends LockInfo`, nên nó có các trường `className` và `identityHashCode`, cùng metadata riêng:
+`MonitorInfo extends LockInfo`, so it includes `className` and `identityHashCode` plus its own metadata:
 
-- `getLockedStackDepth()`: vị trí frame trong `ThreadInfo.getStackTrace()` nơi monitor được lấy.
-- `getLockedStackFrame()`: frame acquisition tương ứng nếu có.
+- `getLockedStackDepth()`: frame index in `ThreadInfo.getStackTrace()` where the monitor was acquired.
+- `getLockedStackFrame()`: the corresponding acquisition frame if available.
 
-`LockInfo` của ownable synchronizer chỉ cung cấp **tên class và identity hash** theo hợp đồng chung, không có `getLockedStackFrame()` như `MonitorInfo`. Vì vậy đừng giả định hai arrays có cùng cấu trúc.
+An ownable synchronizer's `LockInfo` provides only **class name and identity hash** under the general contract, with no `getLockedStackFrame()` like `MonitorInfo`. Do not assume both arrays share the same structure.
 
-### 4.4. Tên ReentrantLock và đối tượng AQS bên trong
+### 4.4. `ReentrantLock` Name and Internal AQS Object
 
-Với `ReentrantLock`, `getLockedSynchronizers()` thường chứa một `LockInfo` có class name liên quan **`ReentrantLock$NonfairSync`/`ReentrantLock$FairSync`** hoặc subclass AQS tương ứng, **không nhất thiết class name đúng bằng `java.util.concurrent.locks.ReentrantLock`**.
+For `ReentrantLock`, `getLockedSynchronizers()` typically contains a `LockInfo` whose class name relates to **`ReentrantLock$NonfairSync`/`ReentrantLock$FairSync`** or a corresponding AQS subclass—**not necessarily the exact class name `java.util.concurrent.locks.ReentrantLock`**.
 
-Đó là **synchronizer internal owner**, không phải API public để cast sang `ReentrantLock`. Đừng hardcode chính xác private nested class name làm application logic: implementation details có thể đổi theo phiên bản JDK.
+That is the **internal synchronizer owner**, not a public API to cast to `ReentrantLock`. Never hardcode exact private nested class names in application logic: implementation details can change across JDK versions.
 
-Ví dụ kiểm thử chỉ xác nhận tên class có chứa `ReentrantLock` và identity của `LockInfo` ở owner trùng với `getLockInfo()` của waiter trong **cùng snapshot**.
+The test example only verifies that the class name contains `ReentrantLock` and that the owner's `LockInfo` identity matches the waiter's `getLockInfo()` within the **same snapshot**.
 
-## 5. Thread states: đọc đúng, không suy đoán quá mức
+## 5. Thread States: Read Accurately Without Over-Inferring
 
-Theo `Thread.State`:
+Per `Thread.State`:
 
-| Trạng thái | Khi nào phổ biến | Lock tương ứng trong bài |
+| State | When common | Corresponding lock in this lesson |
 | --- | --- | --- |
-| `NEW` | Thread chưa bắt đầu. | Chưa có contention. |
-| `RUNNABLE` | Có thể chạy trong JVM; không nhất thiết đang dùng CPU liên tục. | Có thể đang giữ monitor/ownable lock. |
-| `BLOCKED` | Đợi lấy/re-lấy một **object monitor**. | `synchronized`; không phải mọi kiểu chờ. |
-| `WAITING` | Đợi vô thời hạn do `Object.wait`, `Thread.join`, `LockSupport.park`, v.v. | `ReentrantLock.lock()` contested thường WAITING. |
-| `TIMED_WAITING` | Chờ có giới hạn do `sleep`, timed `wait/join/park`. | `tryLock(timeout)`/`Condition.await(timeout)` có thể ở đây. |
-| `TERMINATED` | Thread đã hoàn thành. | Snapshot có thể không còn ThreadInfo. |
+| `NEW` | Thread has not started. | No contention yet. |
+| `RUNNABLE` | Runnable in the JVM; not necessarily burning CPU continuously. | May still hold a monitor or ownable lock. |
+| `BLOCKED` | Waiting to acquire or re-acquire an **object monitor**. | `synchronized`; not every kind of wait. |
+| `WAITING` | Waiting indefinitely due to `Object.wait`, `Thread.join`, `LockSupport.park`, etc. | Contended `ReentrantLock.lock()` is typically `WAITING`. |
+| `TIMED_WAITING` | Bounded wait due to `sleep`, timed `wait`/`join`/`park`. | `tryLock(timeout)`/`Condition.await(timeout)` may appear here. |
+| `TERMINATED` | Thread has finished. | `ThreadInfo` may no longer exist in snapshots. |
 
-**Thread state là trạng thái tức thời**, không chứng minh mức độ contention theo thời gian. Một thread có thể vừa ở `BLOCKED`, ngay sau đó được owner nhả lock và chuyển `RUNNABLE`. Hãy kết hợp snapshot, timing, stack trace, owner chain, metrics và repeated observations.
+**Thread state is instantaneous**, not proof of contention severity over time. A thread might be `BLOCKED` and immediately become `RUNNABLE` once the owner releases the lock. Combine snapshots, timing, stack traces, owner chains, metrics, and repeated observations.
 
-### 5.1. BLOCKED không đồng nghĩa deadlock
+### 5.1. `BLOCKED` Is Not Synonymous with Deadlock
 
-Nếu thread A giữ monitor để làm việc 20 ms còn B đang `BLOCKED` chờ, đó là contention bình thường. Deadlock đòi hỏi **chu trình chờ lẫn nhau** không thể tiến triển theo mô hình khóa liên quan.
+If thread A holds a monitor for 20 ms of work while B is `BLOCKED` waiting, that is normal contention. Deadlock requires a **mutual wait cycle** unable to progress under the lock model involved.
 
-Một thread WAITING trên ReentrantLock cũng không tự tạo deadlock. Nó có thể nhận lock sau khi owner hoàn tất công việc.
+A thread `WAITING` on `ReentrantLock` also does not imply deadlock by itself. It can acquire the lock once the owner finishes.
 
-### 5.2. Một thread có thể sở hữu cả hai loại khóa
+### 5.2. One Thread Can Hold Both Lock Types
 
-`ThreadInfo.getLockedMonitors()` và `getLockedSynchronizers()` không phân hoạch threads thành hai loại cố định. Cùng một thread có thể:
+`ThreadInfo.getLockedMonitors()` and `getLockedSynchronizers()` do not partition threads into two disjoint sets. The same thread can do:
 
 ```java
 synchronized (guard) {
     reentrant.lock();
     try {
-        // Thread đang giữ object monitor và ownable synchronizer.
+        // Thread holds both an object monitor and an ownable synchronizer.
     } finally {
         reentrant.unlock();
     }
 }
 ```
 
-Đây là mảnh code; cần `guard`/`reentrant`, imports và object lifecycle. Trong trường hợp đó **hai arrays đều có thể không rỗng**. Nếu một thread lại chờ trên condition/latch trong khi giữ một lock khác, cần phân tích đầy đủ lock order để tránh deadlock.
+This is a snippet requiring `guard`/`reentrant`, imports, and object lifecycle. In that case **both arrays can be non-empty**. If a thread then waits on a condition/latch while holding another lock, carefully analyze full lock ordering to prevent deadlocks.
 
-## 6. ThreadMXBean không thay công cụ synchronization
+## 6. `ThreadMXBean` Does Not Replace Synchronization Tools
 
-Thông tin `ThreadInfo` là snapshot dùng cho **diagnostics**, không phải primitive để quyết định:
+`ThreadInfo` data is a snapshot for **diagnostics**, not a primitive for making runtime decisions:
 
 ```text
 if (threadInfo.getLockedMonitors().length == 0) {
-    // Sai: kết luận an toàn để truy cập shared data không khóa.
+    // Wrong: concluding it is safe to access shared data unlocked.
 }
 ```
 
-Snapshot có thể đã lỗi thời ngay khi trả về. Ngay cả khi không thấy khóa, thread khác vẫn có thể lấy lock ngay sau đó. Điều khiển tính đúng của concurrency phải dùng primitives như `synchronized`, `Lock`, concurrent collections, atomics, semaphores, conditions... chứ không dựa vào management metadata.
+A snapshot can be stale the moment it returns. Even if no locks appear, another thread can acquire one immediately afterward. Concurrency correctness must use primitives like `synchronized`, `Lock`, concurrent collections, atomics, semaphores, and conditions—never management metadata.
 
-**Đặc biệt quan trọng:** `ThreadMXBean.getThreadInfo` và `ThreadInfo.getLockOwnerId` không phải access control. Không dùng nó để xác định user/tenant hoặc phân quyền business operations.
+**Especially important:** `ThreadMXBean.getThreadInfo` and `ThreadInfo.getLockOwnerId` are not access control mechanisms. Never use them to identify users/tenants or authorize business operations.
 
-### 6.1. Thread contention monitoring là tính năng riêng
+### 6.1. Thread Contention Monitoring Is a Separate Feature
 
-`ThreadMXBean.isThreadContentionMonitoringSupported()` cho biết có thể đo thời gian/counters contention hay không. Nếu có, `setThreadContentionMonitoringEnabled(true)` bật thống kê có thể tốn chi phí.
+`ThreadMXBean.isThreadContentionMonitoringSupported()` reports whether contention timing/counters can be measured. When supported, `setThreadContentionMonitoringEnabled(true)` enables statistics that may incur overhead.
 
-- `ThreadInfo.getBlockedCount()/getBlockedTime()` chủ yếu đo việc chờ **monitor acquisition/reentry**.
-- `ThreadInfo.getWaitedCount()/getWaitedTime()` liên quan thời gian thread ở **WAITING/TIMED_WAITING** theo API.
-- `getBlockedTime()/getWaitedTime()` có thể trả `-1` khi monitoring không bật/không hỗ trợ.
-- Đừng dùng `blockedTime` như một thước đo duy nhất cho `ReentrantLock` contention; ReentrantLock có thể park WAITING chứ không phải monitor BLOCKED.
-- Tách CPU time monitoring (`isThreadCpuTimeSupported`) khỏi lock ownership; CPU clock không tự nói thread đang chờ lock nào.
+- `ThreadInfo.getBlockedCount()`/`getBlockedTime()` primarily measure waiting on **monitor acquisition/re-entry**.
+- `ThreadInfo.getWaitedCount()`/`getWaitedTime()` cover time spent in **`WAITING`/`TIMED_WAITING`** per the API.
+- `getBlockedTime()`/`getWaitedTime()` may return `-1` when monitoring is disabled or unsupported.
+- Never use `blockedTime` as the sole gauge for `ReentrantLock` contention; `ReentrantLock` typically parks in `WAITING` rather than monitor `BLOCKED`.
+- Keep CPU time monitoring (`isThreadCpuTimeSupported`) separate from lock ownership; a CPU clock does not tell you which lock a thread awaits.
 
-Trong bài demo, **không bật contention monitoring** để tránh thay đổi cấu hình JVM toàn cục; nó chỉ chụp trạng thái/sở hữu khóa và kiểm tra các dữ kiện trực tiếp.
+In the demo, **contention monitoring is not enabled** to avoid mutating global JVM configuration; it captures states/lock ownership and checks those facts directly.
 
-## 7. Nhận biết deadlock: monitor-only vs cả ownable synchronizers
+## 7. Detecting Deadlocks: Monitor-Only vs. Including Ownable Synchronizers
 
-`ThreadMXBean` cung cấp hai method **không đồng nhất**:
+`ThreadMXBean` provides two **non-equivalent** methods:
 
-| Method | Phạm vi phát hiện | Điều không đảm bảo |
+| Method | Detection scope | What is NOT guaranteed |
 | --- | --- | --- |
-| `findMonitorDeadlockedThreads()` | Chu trình chờ **object monitors** giữa platform threads. | Không phát hiện chu trình dùng ownable synchronizers. |
-| `findDeadlockedThreads()` | Chu trình chờ **object monitors hoặc ownable synchronizers** giữa platform threads. | Không phải phát hiện mọi kiểu resource deadlock; không phát hiện chu trình có virtual threads theo Java SE 26 API. |
+| `findMonitorDeadlockedThreads()` | Cycles waiting on **object monitors** among platform threads. | Does not detect cycles using ownable synchronizers. |
+| `findDeadlockedThreads()` | Cycles waiting on **object monitors or ownable synchronizers** among platform threads. | Does not detect every kind of resource deadlock; does not detect cycles involving virtual threads per Java SE 26 API. |
 
-Nếu JVM không hỗ trợ ownable synchronizer monitoring, `findDeadlockedThreads()` có thể ném `UnsupportedOperationException`. Cả hai API được thiết kế cho troubleshooting và có thể tốn chi phí.
+If the JVM does not support ownable synchronizer monitoring, `findDeadlockedThreads()` may throw `UnsupportedOperationException`. Both APIs are designed for troubleshooting and can be expensive.
 
-### 7.1. Ví dụ lý thuyết của monitor deadlock
+### 7.1. Theoretical Example of a Monitor Deadlock
 
 ```text
 Platform Thread A
@@ -322,11 +322,11 @@ Platform Thread B
   owns monitor Y
   waits to acquire monitor X
 
-=> findMonitorDeadlockedThreads có thể phát hiện chu trình.
-=> findDeadlockedThreads cũng có thể phát hiện.
+=> findMonitorDeadlockedThreads can detect the cycle.
+=> findDeadlockedThreads can also detect it.
 ```
 
-### 7.2. Ví dụ deadlock qua ReentrantLock
+### 7.2. Example of a `ReentrantLock` Deadlock
 
 ```text
 Platform Thread A
@@ -337,30 +337,30 @@ Platform Thread B
   owns ReentrantLock L2 (ownable)
   waits to acquire ReentrantLock L1
 
-=> findMonitorDeadlockedThreads không đủ phạm vi.
-=> findDeadlockedThreads có thể phát hiện chu trình.
+=> findMonitorDeadlockedThreads lacks sufficient scope.
+=> findDeadlockedThreads can detect the cycle.
 ```
 
-Đó là **sơ đồ**, không phải code thực thi. Chương trình demo bên dưới **cố ý không tạo deadlock thật** để tránh treo JVM hoặc để lại threads không thể phục hồi; nó kiểm tra ownership/waiting bằng latches có timeout và `finally` release.
+These are **diagrams**, not executable code. The demo program below **intentionally avoids creating a real deadlock** to prevent hanging the JVM or leaving unrecoverable threads; it verifies ownership/waiting using bounded latches and `finally` release.
 
-### 7.3. Phòng tránh deadlock thay vì chỉ phát hiện
+### 7.3. Prevent Deadlocks Instead of Only Detecting Them
 
-Các biện pháp:
+Measures:
 
-- Chốt **thứ tự lấy khóa nhất quán** trên mọi code paths.
-- Giảm số locks giữ đồng thời và thời gian critical sections.
-- Không gọi I/O lâu trong `synchronized` hoặc `ReentrantLock` khi có thể tránh.
-- Dùng `tryLock(timeout)`/`lockInterruptibly` nếu thiết kế cần hủy/từ bỏ chờ.
-- Đảm bảo mọi `lock()` có `unlock()` trong `finally`.
-- Không dùng `Thread.stop`, `Thread.suspend` hoặc các kỹ thuật deprecated/unsafe để “giải quyết” deadlock.
-- Đánh giá mixed monitor+ownable order ở code reviews.
-- Có thread dumps và metrics khi gặp sự cố.
+- Establish a **consistent lock ordering** across all code paths.
+- Minimize the number of locks held simultaneously and shorten critical sections.
+- Avoid slow I/O inside `synchronized` or `ReentrantLock` whenever possible.
+- Use `tryLock(timeout)`/`lockInterruptibly` when design requires cancellation or giving up on waits.
+- Ensure every `lock()` has a matching `unlock()` in `finally`.
+- Never use `Thread.stop`, `Thread.suspend`, or deprecated/unsafe techniques to "solve" deadlocks.
+- Review mixed monitor + ownable lock ordering in code reviews.
+- Collect thread dumps and metrics during incidents.
 
-## 8. Công cụ chẩn đoán thực tế
+## 8. Practical Diagnostic Tools
 
-**Trong code**: dùng `ManagementFactory.getThreadMXBean()`, kiểm tra support flags, lấy snapshots theo thread IDs cụ thể thay vì dump mọi thread liên tục.
+**In code**: use `ManagementFactory.getThreadMXBean()`, check support flags, and snapshot targeted thread IDs rather than continuously dumping every thread.
 
-**Trên hệ thống**: `jcmd` của JDK có các lệnh để lấy thread dump, nhưng tên command/capabilities phụ thuộc phiên bản JVM; kiểm tra:
+**On the system**: the JDK's `jcmd` provides commands for thread dumps, though command names and capabilities depend on JVM version; verify with:
 
 ```bash
 jcmd -l
@@ -368,50 +368,50 @@ jcmd <pid> help
 jcmd <pid> Thread.print -l
 ```
 
-`<pid>` ở trên là placeholder của lệnh mẫu, không phải nội dung README sẽ chạy nguyên xi. `Thread.print -l` được tài liệu Java SE 26 mô tả là in **platform threads và mounted virtual threads** cùng `java.util.concurrent` locks. Trên JDK hiện hành, `Thread.dump_to_file` hỗ trợ xuất toàn bộ threads ra file ở dạng plain/JSON, hữu ích khi phân tích virtual threads quy mô lớn:
+`<pid>` above is a placeholder in sample commands, not a literal README command. `Thread.print -l` is documented in Java SE 26 as printing **platform threads and mounted virtual threads** along with `java.util.concurrent` locks. On current JDKs, `Thread.dump_to_file` supports exporting all threads to a file in plain or JSON format, useful for analyzing virtual threads at scale:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=json /tmp/threads.json
 ```
 
-**Đường dẫn và PID ở các lệnh này cần thay theo máy, hệ điều hành và quyền**. Không chạy lệnh trên môi trường không có quyền, và không lộ thread dumps có thể chứa thông tin nhạy cảm (class names, stack frames, arguments và references). Trên Windows, dùng đường dẫn file thực theo chuẩn Windows; `/tmp` chỉ là ví dụ Linux.
+**Paths and PIDs in these commands must be adapted to your machine, OS, and permissions.** Never run commands where you lack authorization, and never expose thread dumps that may contain sensitive data (class names, stack frames, arguments, and references). On Windows, use a valid Windows file path; `/tmp` is only a Linux example.
 
-### 8.1. Giới hạn quan trọng với virtual threads
+### 8.1. Important Limitations with Virtual Threads
 
-Trên Java 21+ có virtual threads. Tài liệu `ThreadMXBean` Java SE 26 nhấn mạnh **không hỗ trợ monitoring/management của virtual threads**; `getAllThreadIds()` chỉ có platform thread IDs; `getThreadInfo(virtualThreadId)` trả null. `dumpAllThreads(...)` và `findDeadlockedThreads()` trong MXBean không phát hiện đầy đủ virtual threads.
+Java 21+ provides virtual threads. Java SE 26 `ThreadMXBean` documentation emphasizes that it **does not support monitoring/management of virtual threads**; `getAllThreadIds()` includes only platform thread IDs, and `getThreadInfo(virtualThreadId)` returns `null`. `dumpAllThreads(...)` and `findDeadlockedThreads()` in the MXBean do not fully capture virtual threads.
 
-Vì vậy:
+Therefore:
 
-- Demo dùng `new Thread(...)` kiểu platform phù hợp Java 17.
-- Đừng lấy `ThreadMXBean.getThreadCount()` làm tổng số **platform + virtual** threads trên JDK hiện đại.
-- Khi điều tra virtual thread contention, dùng công cụ có hỗ trợ như `jcmd Thread.dump_to_file`, JFR events và observability phù hợp.
-- Đừng lặp lại lời khẳng định lỗi thời rằng **mọi synchronized đều gây virtual-thread pinning**; hành vi đã thay đổi qua các phiên bản JVM hiện hành, cần kiểm tra JDK mục tiêu. Bài này không dùng pinning như tiêu chí phân biệt monitor/ownable.
+- The demo uses platform-style `new Thread(...)` compatible with Java 17.
+- Do not treat `ThreadMXBean.getThreadCount()` as the total of **platform + virtual** threads on modern JDKs.
+- When investigating virtual thread contention, use supported tools such as `jcmd Thread.dump_to_file`, JFR events, and suitable observability.
+- Do not repeat outdated claims that **every `synchronized` block causes virtual-thread pinning**; behavior has changed across recent JVM versions, so check your target JDK. This lesson does not use pinning as the criterion to distinguish monitors from ownable synchronizers.
 
-## 9. Ví dụ hoàn chỉnh: MonitorVsOwnableDemo.java
+## 9. Complete Example: `MonitorVsOwnableDemo.java`
 
-Chương trình tạo hai tình huống tranh chấp:
+The program sets up two contention scenarios:
 
-**Tình huống A — monitor:**
+**Scenario A — monitor:**
 
-- `monOwner` vào `synchronized (monitor)` và giữ object monitor.
-- `monWaiter` cố vào cùng khối, trở thành `BLOCKED`.
-- Snapshot: `monOwner.getLockedMonitors` chứa đúng identity hash của `monitor`; `monWaiter.getLockInfo` trỏ tới monitor đó và `getLockOwnerId` trỏ về `monOwner`.
-- `MonitorInfo` có acquisition stack frame/depth.
+- `monOwner` enters `synchronized (monitor)` and holds the object monitor.
+- `monWaiter` tries to enter the same block and becomes `BLOCKED`.
+- Snapshot: `monOwner.getLockedMonitors` contains the exact identity hash of `monitor`; `monWaiter.getLockInfo` points to that monitor and `getLockOwnerId` points to `monOwner`.
+- `MonitorInfo` carries the acquisition stack frame and depth.
 
-**Tình huống B — ownable synchronizer:**
+**Scenario B — ownable synchronizer:**
 
-- `synOwner` lấy `ReentrantLock` và giữ nó.
-- `synWaiter` gọi `lock()` và park vì lock đã bị giữ; trạng thái `WAITING`/`TIMED_WAITING` theo thời điểm.
-- Snapshot: `synOwner.getLockedSynchronizers` chứa AQS `LockInfo`; `synWaiter.getLockInfo` trùng class/identity và `getLockOwnerId` trỏ về `synOwner`.
-- Không nhầm AQS internal sync với intrinsic monitor; `synOwner.getLockedMonitors()` rỗng trong trường hợp kiểm thử.
+- `synOwner` acquires `ReentrantLock` and holds it.
+- `synWaiter` calls `lock()` and parks because the lock is held; its state is `WAITING`/`TIMED_WAITING` depending on timing.
+- Snapshot: `synOwner.getLockedSynchronizers` contains the AQS `LockInfo`; `synWaiter.getLockInfo` matches its class/identity and `getLockOwnerId` points to `synOwner`.
+- Do not confuse the internal AQS sync with an intrinsic monitor; `synOwner.getLockedMonitors()` is empty in this test case.
 
-`CountDownLatch` giữ owners tại critical sections trong khoảng thời gian có kiểm soát. Main chờ hai waiters vào trạng thái tranh chấp (có deadline 5 giây) trước khi chụp snapshot. Cuối cùng `release.countDown()` đánh thức owners, các threads thoát và được `join`.
+`CountDownLatch` holds the owners inside their critical sections for a controlled duration. `main` waits for both waiters to reach contention states (5-second deadline) before taking the snapshot. Finally `release.countDown()` wakes the owners, the threads exit, and they are joined.
 
-**Không cần dependency ngoài JDK. Không tạo network connection. Không có locks vĩnh viễn hoặc deadlock không thể dọn.**
+**Requires no dependencies outside the JDK. Opens no network connections. Leaves no permanent locks or unrecoverable deadlocks.**
 
-### 9.1. Source đầy đủ
+### 9.1. Complete Source
 
-Lưu đúng tên file **`MonitorVsOwnableDemo.java`**, mã hóa UTF-8:
+Save as **`MonitorVsOwnableDemo.java`**, UTF-8 encoded:
 
 ```java
 import java.lang.management.LockInfo;
@@ -514,7 +514,7 @@ public final class MonitorVsOwnableDemo {
         Thread monWaiter = new Thread(() -> {
             monitorAttempt.countDown();
             synchronized (monitor) {
-                // Monitor được lấy sau khi owner nhả.
+                // Monitor is acquired after the owner releases it.
             }
         }, "demo-monitor-waiter");
 
@@ -522,7 +522,7 @@ public final class MonitorVsOwnableDemo {
             explicitAttempt.countDown();
             explicit.lock();
             try {
-                // Ownable synchronizer được lấy sau khi owner nhả.
+                // Ownable synchronizer is acquired after the owner releases it.
             } finally {
                 explicit.unlock();
             }
@@ -636,24 +636,24 @@ public final class MonitorVsOwnableDemo {
 }
 ```
 
-### 9.2. Lệnh biên dịch và chạy
+### 9.2. Compiling and Running
 
 ```bash
 javac --release 17 -encoding UTF-8 MonitorVsOwnableDemo.java
 java MonitorVsOwnableDemo
 ```
 
-Không cần Maven, Gradle hoặc thư viện bên ngoài. `ThreadMXBean` và `ThreadInfo` thuộc module chuẩn `java.management`; `ReentrantLock`, `CountDownLatch` thuộc `java.base`. Nếu dùng named module, khai báo `requires java.management;`. Java 17 chưa có virtual thread API chính thức nên code chỉ dùng platform threads.
+No Maven, Gradle, or external libraries are needed. `ThreadMXBean` and `ThreadInfo` belong to the standard `java.management` module; `ReentrantLock` and `CountDownLatch` belong to `java.base`. If using a named module, declare `requires java.management;`. Java 17 lacks stable virtual thread APIs, so the code uses platform threads only.
 
-**Điều kiện capability:** trên JVM không hỗ trợ monitor/synchronizer ownership introspection, chương trình in một dòng:
+**Capability condition:** on a JVM that does not support monitor/synchronizer ownership introspection, the program prints a single line:
 
 ```text
 SKIPPED: JVM lacks detailed lock monitoring
 ```
 
-và không chạy assertions, để tránh thông tin sai. Trên JDK đã thử, cả hai capability flags đều `true` và toàn bộ 23 assertions chạy.
+and skips the assertions to avoid misleading results. On the tested JDK, both capability flags were `true` and all 23 assertions ran.
 
-### 9.3. Stdout chính xác đã kiểm chứng trên JDK chạy thử
+### 9.3. Verified Exact Stdout on the Test JDK
 
 ```text
 platformThreadsVisible=PASS
@@ -682,224 +682,224 @@ lightweightSnapshotNoOwnedLocks=PASS
 checks=23/23
 ```
 
-**23 dòng PASS và một dòng tổng kết.** Chương trình không in giá trị thread IDs, identity hash hoặc thời điểm nên output có thể so khớp chính xác trên JVM hỗ trợ tính năng. Vì scheduler/runtime khác nhau, có thể cần tăng deadline test trên máy CI quá tải, không coi timing trong test như benchmark throughput.
+**23 `PASS` lines and one summary line.** The program prints no thread IDs, identity hashes, or timestamps, so the output matches deterministically on supporting JVMs. Because schedulers/runtimes differ, overloaded CI machines might require a longer test deadline; never treat test timing as a throughput benchmark.
 
-## 10. Giải thích kết quả của chương trình
+## 10. Explaining the Program Output
 
-### 10.1. Giai đoạn thiết lập threads
+### 10.1. Thread Setup Phase
 
-Hai owners được khởi động trước và `CountDownLatch` xác nhận họ đã giữ khóa tương ứng. Sau đó mới khởi động hai waiters. `untilBlocked(...)` đợi tới khi một waiter ở `BLOCKED` và waiter kia ở `WAITING`/`TIMED_WAITING`.
+The two owners start first and `CountDownLatch` confirms each holds its respective lock. Only then are the two waiters started. `untilBlocked(...)` waits until one waiter enters `BLOCKED` and the other enters `WAITING`/`TIMED_WAITING`.
 
-Bởi vậy snapshot có điều kiện rõ ràng, không phụ thuộc việc `Thread.sleep(100)` tình cờ cho thread chạy đúng lịch. Có deadline 5 giây để fail thay vì treo vĩnh viễn.
+Thus the snapshot has deterministic preconditions rather than relying on `Thread.sleep(100)` happening to schedule threads right. A 5-second deadline ensures it fails instead of hanging forever.
 
-### 10.2. Các checks của monitor
+### 10.2. Monitor Checks
 
-- `monitorWaiterBlocked`: `monWaiter` đang đợi intrinsic monitor.
-- `monitorOwnerId` và `monitorOwnerName`: JMX cho biết đúng luồng đang sở hữu monitor.
-- `monitorOwnerHasMonitor`: `getLockedMonitors()` của owner có khóa `java.lang.Object` cùng `System.identityHashCode(monitor)`.
-- `monitorHasAcquisitionFrame`: `MonitorInfo` có frame nơi monitor được lấy.
-- `monitorWaiterTargetSameObject`: `getLockInfo()` của waiter trùng với `MonitorInfo` của owner theo class/identity.
-- `monitorOwnerHasNoExclusiveAQS`: monitor owner trong tình huống này không sở hữu ownable synchronizer nào.
-- `monitorWaiterOwnsNoMonitors`: waiter chưa lấy được monitor đang tranh chấp.
+- `monitorWaiterBlocked`: `monWaiter` is waiting on an intrinsic monitor.
+- `monitorOwnerId` and `monitorOwnerName`: JMX identifies the exact thread owning the monitor.
+- `monitorOwnerHasMonitor`: the owner's `getLockedMonitors()` holds a `java.lang.Object` lock with `System.identityHashCode(monitor)`.
+- `monitorHasAcquisitionFrame`: `MonitorInfo` carries the frame where the monitor was acquired.
+- `monitorWaiterTargetSameObject`: the waiter's `getLockInfo()` matches the owner's `MonitorInfo` in class and identity.
+- `monitorOwnerHasNoExclusiveAQS`: the monitor owner in this scenario owns no ownable synchronizers.
+- `monitorWaiterOwnsNoMonitors`: the waiter has not acquired the contested monitor.
 
-**Đừng áp dụng `getLockedMonitors().length==0` cho một thread vừa chưa yêu cầu monitor metadata**, bởi overload `getThreadInfo(..., false, false)` luôn bỏ các arrays ownership.
+**Never apply `getLockedMonitors().length == 0` to a thread without having requested monitor metadata**, because `getThreadInfo(..., false, false)` always leaves ownership arrays empty.
 
-### 10.3. Các checks của ownable synchronizer
+### 10.3. Ownable Synchronizer Checks
 
-- `ownableWaiterParked`: `synWaiter` đợi `ReentrantLock`, thường `WAITING`/`TIMED_WAITING`.
-- `ownableOwnerId`/`ownableOwnerName`: owner của synchronizer là `synOwner`.
-- `ownableOwnerHasNoMonitors`: thread này không lấy intrinsic monitor nào trong test.
-- `ownableOwnerHasSynchronizer`: `getLockedSynchronizers()` có `LockInfo` đại diện AQS state.
-- `ownableLockIsAQS`: class name của synchronizer liên quan đến ReentrantLock, chứ không phải `Object` intrinsic monitor.
-- `ownableWaiterTargetSameSynchronizer`: `getLockInfo` của waiter khớp class/identity của synchronizer do owner giữ.
-- `ownableWaiterOwnsNoSynchronizers`: waiter chưa có exclusive ownership.
-- `ownableWaiterNotMonitorBlocked`: không ở `BLOCKED` chỉ vì không lấy được ReentrantLock.
-- `twoLockClassesDiffer`: monitor object và ReentrantLock internal synchronizer là hai loại lock khác nhau.
-- `lockedMonitorsSubclassLockInfo`: `MonitorInfo` kế thừa `LockInfo`.
+- `ownableWaiterParked`: `synWaiter` waits on `ReentrantLock`, typically `WAITING`/`TIMED_WAITING`.
+- `ownableOwnerId`/`ownableOwnerName`: the synchronizer's owner is `synOwner`.
+- `ownableOwnerHasNoMonitors`: this thread acquired no intrinsic monitors in the test.
+- `ownableOwnerHasSynchronizer`: `getLockedSynchronizers()` contains a `LockInfo` representing AQS state.
+- `ownableLockIsAQS`: the synchronizer's class name relates to `ReentrantLock`, not an `Object` intrinsic monitor.
+- `ownableWaiterTargetSameSynchronizer`: the waiter's `getLockInfo` matches the class/identity of the synchronizer held by the owner.
+- `ownableWaiterOwnsNoSynchronizers`: the waiter does not yet have exclusive ownership.
+- `ownableWaiterNotMonitorBlocked`: not in `BLOCKED` merely because it could not acquire `ReentrantLock`.
+- `twoLockClassesDiffer`: the monitor object and the `ReentrantLock` internal synchronizer are two distinct lock types.
+- `lockedMonitorsSubclassLockInfo`: `MonitorInfo` inherits from `LockInfo`.
 
-### 10.4. Lightweight snapshot không nói điều gì?
+### 10.4. What Does a Lightweight Snapshot Not Tell You?
 
-`lightweightSnapshotNoOwnedLocks` gọi overload `getThreadInfo(ids,false,false)`. Các arrays ownership rỗng **dù owner vẫn đang giữ monitor/ReentrantLock**. Đây là bằng chứng rằng **“array rỗng” chưa đủ kết luận không có khóa**: phải xem capabilities, overload flags, thread lifecycle và thời điểm snapshot.
+`lightweightSnapshotNoOwnedLocks` calls `getThreadInfo(ids, false, false)`. Both ownership arrays are empty **even though the owners still hold the monitor and `ReentrantLock`**. This proves **"empty array" is not enough to conclude no locks exist**: check capabilities, overload flags, thread lifecycle, and snapshot timing.
 
 ### 10.5. Cleanup
 
-`finally` gọi `release.countDown()` để hai owner tiếp tục và thả lock; sau đó `join` những threads còn sống, và interrupt nếu cần. Không có deadlock không thể phục hồi. Đoạn cleanup phù hợp môi trường học tập, không phải engine đảm bảo dừng mọi user-supplied blocking operation trong production.
+`finally` calls `release.countDown()` so both owners proceed and unlock; afterward it joins live threads and interrupts if needed. There is no unrecoverable deadlock. This cleanup is suited to a learning environment, not an engine guaranteed to stop arbitrary user-supplied blocking operations in production.
 
-## 11. So sánh trực tiếp hai cơ chế
+## 11. Direct Comparison of the Two Mechanisms
 
-| Câu hỏi | Object monitor | Ownable synchronizer |
+| Question | Object monitor | Ownable synchronizer |
 | --- | --- | --- |
-| Tạo bằng gì? | Mọi object dùng trong `synchronized`. | Synchronizer độc quyền, ví dụ AQS bên trong `ReentrantLock`. |
-| Lấy khóa bằng gì? | `monitorenter` / vào `synchronized`. | `lock()`/`tryLock()`/`lockInterruptibly()` của API Lock. |
-| Trả khóa bằng gì? | Ra khối `synchronized`, JVM tự thoát monitor. | `unlock()` trong `finally`; cần đúng owner. |
-| Waiter bị tranh chấp thường ở state nào? | `BLOCKED`. | `WAITING` hoặc `TIMED_WAITING` do park. |
-| Owner được ghi ở đâu? | JVM monitor ownership. | AQS/AbstractOwnableSynchronizer owner state. |
+| Created by? | Any object used in `synchronized`. | Exclusive synchronizer, e.g., AQS inside `ReentrantLock`. |
+| Acquired by? | `monitorenter` / entering `synchronized`. | `lock()`/`tryLock()`/`lockInterruptibly()` on `Lock` API. |
+| Released by? | Exiting `synchronized`; JVM exits monitor automatically. | `unlock()` in `finally`; must be the owning thread. |
+| Typical state of contending waiter? | `BLOCKED`. | `WAITING` or `TIMED_WAITING` due to parking. |
+| Where is owner recorded? | JVM monitor ownership. | AQS/`AbstractOwnableSynchronizer` owner state. |
 | JMX locked array | `getLockedMonitors()`. | `getLockedSynchronizers()`. |
-| Loại item | `MonitorInfo`. | `LockInfo`. |
-| Stack frame acquisition? | `MonitorInfo.getLockedStackFrame()` nếu có. | Không có MonitorInfo acquisition-frame API tương đương. |
-| Waiting target | `ThreadInfo.getLockInfo()`. | `ThreadInfo.getLockInfo()` có thể là AQS sync/parking blocker. |
-| Deadlock monitor-only API | `findMonitorDeadlockedThreads`. | Không đủ phạm vi khi có ownable lock. |
-| Deadlock rộng hơn | `findDeadlockedThreads`. | `findDeadlockedThreads` trên platform threads. |
-| Có timeout lấy khóa không? | Không có timeout acquisition gắn trực tiếp với `synchronized`. | `tryLock(timeout, unit)` với ReentrantLock. |
-| Có interruptible acquisition không? | Không có `synchronized.lockInterruptibly`. | `lockInterruptibly()` hỗ trợ. |
-| Có điều kiện đợi? | `Object.wait/notify/notifyAll`. | `Condition.await/signal/signalAll`. |
-| Có tự giải quyết deadlock không? | Không. | Không. |
+| Item type | `MonitorInfo`. | `LockInfo`. |
+| Stack frame acquisition? | `MonitorInfo.getLockedStackFrame()` if available. | No equivalent `MonitorInfo` acquisition-frame API. |
+| Waiting target | `ThreadInfo.getLockInfo()`. | `ThreadInfo.getLockInfo()` may be AQS sync/parking blocker. |
+| Monitor-only deadlock API | `findMonitorDeadlockedThreads`. | Insufficient scope when ownable locks are involved. |
+| Broader deadlock API | `findDeadlockedThreads`. | `findDeadlockedThreads` on platform threads. |
+| Timed lock acquisition? | No built-in acquisition timeout on `synchronized`. | `tryLock(timeout, unit)` on `ReentrantLock`. |
+| Interruptible acquisition? | No `synchronized.lockInterruptibly`. | Supported via `lockInterruptibly()`. |
+| Wait conditions? | `Object.wait`/`notify`/`notifyAll`. | `Condition.await`/`signal`/`signalAll`. |
+| Automatically resolves deadlocks? | No. | No. |
 
-Đừng nói monitor “đã lỗi thời” chỉ vì có `ReentrantLock`. Cả `synchronized` và `ReentrantLock` đều là công cụ hiện hành; lựa chọn phụ thuộc nhu cầu về interruptibility, timed acquisition, conditions, độ dễ đọc và contention/performance đo được.
+Do not call monitors "obsolete" simply because `ReentrantLock` exists. Both `synchronized` and `ReentrantLock` are current tools; choosing between them depends on needs for interruptibility, timed acquisition, conditions, readability, and measured contention/performance.
 
-## 12. Sai lầm thường gặp khi xem thread dumps
+## 12. Common Mistakes When Reading Thread Dumps
 
-| Sai lầm | Hậu quả | Cách hiểu đúng |
+| Mistake | Consequence | Correct understanding |
 | --- | --- | --- |
-| “Bất cứ thread nào phải chờ đều BLOCKED.” | Bỏ sót ReentrantLock/park waits. | BLOCKED chủ yếu là chờ monitor; WAITING cũng có thể là lock contention. |
-| “WAITING là không giữ khóa.” | Bỏ sót owner đang giữ lock khác trong khi đợi latch/condition. | Xem cả lockedMonitors và lockedSynchronizers. |
-| “getLockInfo là lock thread đã giữ.” | Nhầm waiting target và ownership. | getLockInfo cho đối tượng đang chờ. |
-| “getLockedMonitors rỗng nghĩa không có khóa.” | Bỏ qua ownable synchronizers hoặc snapshot flags=false. | Kiểm tra hai arrays và flags. |
-| “ReentrantLock hiện dưới class ReentrantLock.” | Không tìm thấy đúng khóa. | Có thể là AQS internal sync LockInfo. |
-| “Mọi AQS đều có một owner.” | Đọc sai Semaphore/ReadLock/latch. | Ownable là ownership độc quyền đúng contract. |
-| “MonitorInfo và LockInfo có cùng API stack frame.” | Không thể đọc acquisition stack của ownable như monitor. | MonitorInfo bổ sung frame/depth. |
-| “ThreadInfo là snapshot hoàn toàn nhất quán mãi mãi.” | Quyết định dựa trên dữ liệu đã đổi. | Dùng cho diagnostic, không điều khiển synchronization. |
-| “findMonitorDeadlockedThreads tìm mọi deadlock.” | Không thấy chu trình ReentrantLock. | Dùng findDeadlockedThreads khi hỗ trợ. |
-| “findDeadlockedThreads tìm deadlock virtual threads.” | Bỏ sót issue trên Java 21+. | ThreadMXBean chỉ platform threads; dùng tools cho virtual. |
-| “ThreadMXBean.getThreadCount là toàn bộ platform + virtual.” | Metrics sai khi có nhiều virtual threads. | Theo Java SE 26, chỉ đếm platform threads. |
-| “BlockedTime đo mọi lần chờ ReentrantLock.” | Sai số liệu contention. | BlockedTime chủ yếu monitor; thêm JFR/lock metrics. |
-| “Một WAITING thread đồng nghĩa deadlock.” | Báo động giả với latch/queue/sleep. | Tìm owner chain và cycles. |
-| “Synchronized trên ReentrantLock object == gọi lock.lock.” | Critical sections không bảo vệ lẫn nhau. | Intrinsic monitor và AQS lock tách biệt. |
-| “Dùng Thread.stop/suspend để giải deadlock.” | Rất nguy hiểm, deprecated. | Thiết kế lock order, cancel/restart có kiểm soát. |
-| “Dump tất cả threads mỗi giây không tốn gì.” | Có thể ảnh hưởng latency/overhead. | Lấy mẫu có kiểm soát, scope hẹp. |
-| “Tên thread và stack trace là dữ liệu công khai.” | Có thể rò thông tin nội bộ. | Giới hạn quyền truy cập, bảo vệ dumps. |
+| "Any thread that has to wait is `BLOCKED`." | Misses `ReentrantLock`/park waits. | `BLOCKED` is mainly monitor waiting; `WAITING` can also be lock contention. |
+| "`WAITING` means holding no locks." | Overlooks owners holding locks while awaiting a latch/condition. | Check both `lockedMonitors` and `lockedSynchronizers`. |
+| "`getLockInfo` is the lock the thread holds." | Confuses waiting target with ownership. | `getLockInfo` gives the object being waited on. |
+| "Empty `getLockedMonitors` means no locks." | Misses ownable synchronizers or `flags=false` snapshots. | Check both arrays and request flags. |
+| "`ReentrantLock` appears under class `ReentrantLock`." | Fails to find the matching lock. | May appear as an internal AQS sync `LockInfo`. |
+| "Every AQS has a single owner." | Misreads `Semaphore`/`ReadLock`/latch. | Ownable means exclusive ownership per contract. |
+| "`MonitorInfo` and `LockInfo` share the same stack-frame API." | Cannot read an ownable acquisition stack like a monitor. | `MonitorInfo` adds frame/depth. |
+| "`ThreadInfo` is a permanently consistent snapshot." | Decisions rely on stale data. | Use for diagnostics, never synchronization control. |
+| "`findMonitorDeadlockedThreads` finds every deadlock." | Misses `ReentrantLock` cycles. | Use `findDeadlockedThreads` when supported. |
+| "`findDeadlockedThreads` finds virtual-thread deadlocks." | Misses issues on Java 21+. | `ThreadMXBean` is platform-threads-only; use virtual-aware tools. |
+| "`ThreadMXBean.getThreadCount` is total platform + virtual." | Misleading metrics with many virtual threads. | Per Java SE 26, counts platform threads only. |
+| "`BlockedTime` measures all `ReentrantLock` waits." | Inaccurate contention metrics. | `BlockedTime` is mainly monitors; add JFR/lock metrics. |
+| "A `WAITING` thread means deadlock." | False alarms on latches/queues/sleeps. | Trace owner chains and cycles. |
+| "`synchronized` on a `ReentrantLock` object == calling `lock.lock`." | Critical sections do not protect each other. | Intrinsic monitor and AQS lock are separate. |
+| "Use `Thread.stop`/`suspend` to resolve deadlocks." | Highly dangerous, deprecated. | Fix lock ordering, controlled cancellation/restart. |
+| "Dumping all threads every second costs nothing." | Can impact latency and overhead. | Use controlled sampling and narrow scope. |
+| "Thread names and stack traces are public data." | Can leak internal information. | Restrict access and protect dumps. |
 
-## 13. Hướng dẫn chẩn đoán một ứng dụng chậm
+## 13. Guide to Diagnosing a Slow Application
 
-**Bước 1 — Xác định hiện tượng.** Latency cao, thread pool không tiến triển, requests treo hay CPU cao? Không mặc định lỗi do monitor.
+**Step 1 — Identify the symptom.** High latency, stalled thread pool, hanging requests, or high CPU? Do not assume the monitor is at fault.
 
-**Bước 2 — Lấy snapshot đúng phạm vi.** Trên platform threads, kiểm tra `ThreadMXBean` support flags và lấy `getThreadInfo(ids,true,true)` cho nhóm thread nghi ngờ. Nếu nhiều virtual threads, chọn tool có hỗ trợ virtual threads.
+**Step 2 — Take a properly scoped snapshot.** For platform threads, check `ThreadMXBean` support flags and call `getThreadInfo(ids, true, true)` for suspicious threads. If many virtual threads exist, choose a virtual-thread-aware tool.
 
-**Bước 3 — Phân loại state.** BLOCKED monitor entry, WAITING park/join/condition, TIMED_WAITING có deadline, RUNNABLE nhưng có thể chờ native I/O. Đọc stack trace song song với state.
+**Step 3 — Classify states.** `BLOCKED` is monitor entry, `WAITING` is park/join/condition, `TIMED_WAITING` has a deadline, and `RUNNABLE` could be waiting on native I/O. Read stack traces alongside states.
 
-**Bước 4 — Kiểm tra waiting target.** `getLockInfo()` và `getLockOwnerId()` nếu có, không dựa vào tên method duy nhất. Với parked AQS, xác minh internal synchronizer/owner.
+**Step 4 — Inspect the waiting target.** Check `getLockInfo()` and `getLockOwnerId()` if available, rather than relying solely on method names. For parked AQS threads, verify the internal synchronizer and owner.
 
-**Bước 5 — Kiểm tra locks đã giữ.** `getLockedMonitors()` và `getLockedSynchronizers()` của owner. Nếu một thread đang giữ monitor rồi chờ ownable lock, vẽ dependency chain.
+**Step 5 — Inspect held locks.** Check the owner's `getLockedMonitors()` and `getLockedSynchronizers()`. If a thread holds a monitor and then waits on an ownable lock, map out the dependency chain.
 
-**Bước 6 — Tìm cycles.** Nếu nghi deadlock platform threads, dùng `findDeadlockedThreads()` khi supported; monitor-only API không đủ cho mixed locks.
+**Step 6 — Search for cycles.** If a platform-thread deadlock is suspected, call `findDeadlockedThreads()` when supported; the monitor-only API is insufficient for mixed locks.
 
-**Bước 7 — Tìm nguyên nhân giữ khóa lâu.** I/O dưới critical section, nhiều work trong synchronized, missed unlock, await/notify sai, lock order ngược, excessive contention hay thread starvation.
+**Step 7 — Find why locks are held too long.** I/O inside critical sections, heavy work in `synchronized`, missed unlocks, broken `await`/`notify`, inverted lock orders, excessive contention, or thread starvation.
 
-**Bước 8 — Sửa và kiểm thử.** Giảm lock scope, nhất quán lock order, bounded waits, try/finally, load test và regression tests. Dùng snapshot để xác minh thay đổi, không đưa code management API vào đường critical path.
+**Step 8 — Fix and verify.** Shrink lock scope, standardize lock ordering, add bounded waits, use `try`/`finally`, run load tests and regression tests. Use snapshots to verify the fix without putting management API code on the critical path.
 
-## 14. Checklist thực hành hiện hành
+## 14. Current Practical Checklist
 
-- [ ] Đã xác định luồng là platform hay virtual?
-- [ ] Đã kiểm tra `isObjectMonitorUsageSupported` và `isSynchronizerUsageSupported`?
-- [ ] Có dùng đúng overload `getThreadInfo(ids,true,true)` khi muốn ownership?
-- [ ] Có kiểm tra entry `null` khi thread biến mất?
-- [ ] Có phân biệt `getLockInfo` (đang đợi) với `getLockedMonitors`/`getLockedSynchronizers` (đang giữ)?
-- [ ] Có xem `Thread.State.BLOCKED` đúng là monitor entry?
-- [ ] Có xem WAITING/PARKED và call stacks thay vì kết luận “luồng rảnh”?
-- [ ] Có kiểm tra `MonitorInfo.getLockedStackFrame` nếu được JVM hỗ trợ?
-- [ ] Có đọc class/identity của LockInfo mà không phụ thuộc private AQS class name cứng?
-- [ ] Có kiểm tra waiting owner ID/name theo snapshot?
-- [ ] Có nhớ thread có thể sở hữu monitor và ownable synchronizer cùng lúc?
-- [ ] Có phân biệt `Object.wait`, `Condition.await` và `ReentrantLock.lock`?
-- [ ] Có nhớ shared read locks/semaphores không nhất thiết có exclusive owner?
-- [ ] Có dùng `findDeadlockedThreads` khi suspect mixed lock cycles?
-- [ ] Có tránh dùng `ThreadMXBean` để ra quyết định synchronization lúc runtime?
-- [ ] Có bảo vệ thread dump/logs và hạn chế tần suất snapshot nặng?
-- [ ] Có kiểm tra contention counters chỉ khi contention monitoring supported/enabled?
-- [ ] Có dùng tools cho virtual threads vì `ThreadMXBean` không hỗ trợ?
-- [ ] Có lock ordering và `try/finally/unlock` được review?
-- [ ] Có test timeout/cleanup để không tạo deadlocks không thể dọn trong CI?
+- [ ] Determined whether threads are platform or virtual?
+- [ ] Checked `isObjectMonitorUsageSupported` and `isSynchronizerUsageSupported`?
+- [ ] Used `getThreadInfo(ids, true, true)` when ownership info is needed?
+- [ ] Checked for `null` entries when a thread vanishes?
+- [ ] Distinguished `getLockInfo` (waiting on) from `getLockedMonitors`/`getLockedSynchronizers` (holding)?
+- [ ] Interpreted `Thread.State.BLOCKED` specifically as monitor entry?
+- [ ] Inspected `WAITING`/parked states and call stacks instead of assuming "idle thread"?
+- [ ] Checked `MonitorInfo.getLockedStackFrame` when supported by the JVM?
+- [ ] Read `LockInfo` class/identity without depending on hardcoded private AQS class names?
+- [ ] Checked waiting owner ID/name in the snapshot?
+- [ ] Remembered a thread can hold a monitor and an ownable synchronizer simultaneously?
+- [ ] Distinguished `Object.wait`, `Condition.await`, and `ReentrantLock.lock`?
+- [ ] Remembered shared read locks/semaphores need not have an exclusive owner?
+- [ ] Used `findDeadlockedThreads` when mixed lock cycles are suspected?
+- [ ] Avoided using `ThreadMXBean` to make runtime synchronization decisions?
+- [ ] Protected thread dumps/logs and throttled heavy snapshots?
+- [ ] Checked contention counters only when contention monitoring is supported/enabled?
+- [ ] Used virtual-aware tools since `ThreadMXBean` excludes virtual threads?
+- [ ] Reviewed lock ordering and `try`/`finally`/`unlock`?
+- [ ] Added test timeouts/cleanup so CI never ends up with unrecoverable deadlocks?
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**A — Monitor contention.** Chạy `MonitorVsOwnableDemo`, tìm `monitorWaiterBlocked=PASS` và giải thích vì sao thread A giữ monitor còn B ở BLOCKED.
+**A — Monitor contention.** Run `MonitorVsOwnableDemo`, locate `monitorWaiterBlocked=PASS`, and explain why thread A holds the monitor while B is `BLOCKED`.
 
-**B — ReentrantLock contention.** Tìm `ownableWaiterParked=PASS`; tại sao thread tranh chấp không thuộc BLOCKED mặc dù chưa có khóa?
+**B — `ReentrantLock` contention.** Locate `ownableWaiterParked=PASS`; why is the contending thread not `BLOCKED` even though it lacks the lock?
 
-**C — Hai arrays.** In số `getLockedMonitors`/`getLockedSynchronizers` của hai owners trong lab, không in dữ liệu nhạy cảm. Giải thích sự khác nhau.
+**C — Both arrays.** Print the counts of `getLockedMonitors`/`getLockedSynchronizers` for both owners in the lab without printing sensitive data. Explain the difference.
 
-**D — Waiting target.** So `mw.getLockInfo()` với MonitorInfo của owner, `sw.getLockInfo()` với ownable LockInfo của owner.
+**D — Waiting target.** Compare `mw.getLockInfo()` with the owner's `MonitorInfo`, and `sw.getLockInfo()` with the owner's ownable `LockInfo`.
 
-**E — Thread IDs.** So `getLockOwnerId()` với `Thread.getId()` trong Java17; vì sao không hardcode thread IDs trong expected stdout?
+**E — Thread IDs.** Compare `getLockOwnerId()` with `Thread.getId()` in Java 17; why shouldn't thread IDs be hardcoded in expected stdout?
 
-**F — Stack acquisition.** In `MonitorInfo.getLockedStackDepth()/getLockedStackFrame()`. Trong trường hợp thiếu stack metadata, nên làm gì?
+**F — Stack acquisition.** Print `MonitorInfo.getLockedStackDepth()`/`getLockedStackFrame()`. When stack metadata is unavailable, what should you do?
 
-**G — Lightweight snapshot.** Gọi `getThreadInfo(ids,false,false)` rồi giải thích vì sao ownership arrays rỗng dù threads vẫn giữ khóa.
+**G — Lightweight snapshot.** Call `getThreadInfo(ids, false, false)` and explain why the ownership arrays are empty even while threads still hold locks.
 
-**H — Mixed locks.** Viết ví dụ giữ monitor A rồi ReentrantLock B. Chỉ chạy với timeout/cleanup; dự đoán hai locked arrays của owner.
+**H — Mixed locks.** Write an example holding monitor A and then `ReentrantLock` B. Run only with timeouts/cleanup; predict both locked arrays for the owner.
 
-**I — Object.wait.** Thread giữ monitor rồi gọi `wait`, thread khác notify. Phân biệt WAITING, BLOCKED khi reentry và monitor ownership.
+**I — `Object.wait`.** Have a thread hold a monitor and call `wait`, while another calls `notify`. Distinguish `WAITING`, `BLOCKED` on re-entry, and monitor ownership.
 
-**J — Condition.await.** Tạo `Condition` từ ReentrantLock và cho thread await. Kiểm tra lock được nhả khi đợi và lấy lại trước khi tiếp tục.
+**J — `Condition.await`.** Create a `Condition` from `ReentrantLock` and have a thread `await`. Verify the lock is released while waiting and re-acquired before continuing.
 
-**K — Semaphore.** Dùng `Semaphore` cho 3 workers. Vì sao không thể suy 3 permits đang giữ thành 3 exclusive ownable synchronizers?
+**K — `Semaphore`.** Use a `Semaphore` with 3 workers. Why can't 3 held permits be treated as 3 exclusive ownable synchronizers?
 
-**L — ReadWriteLock.** So owner của writer với nhiều read lock holders, phân biệt exclusive vs shared mode.
+**L — `ReadWriteLock`.** Compare a writer's owner with multiple read lock holders, distinguishing exclusive vs. shared mode.
 
-**M — Deadlock lý thuyết.** Vẽ chu trình A giữ monitor X chờ ReentrantLock Y, B giữ Y chờ X; chọn API chẩn đoán và cách sửa lock order.
+**M — Theoretical deadlock.** Draw a cycle where A holds monitor X waiting on `ReentrantLock` Y, and B holds Y waiting on X; pick the right diagnostic API and lock-order fix.
 
-**N — Instrumentation.** Khi JVM hỗ trợ, bật contention monitoring trong môi trường kiểm thử, so blockedTime và waitedTime. Không bật bừa trên production.
+**N — Instrumentation.** On a supporting JVM, enable contention monitoring in a test environment and compare `blockedTime` vs. `waitedTime`. Never toggle casually in production.
 
-**O — Virtual threads.** Trên JDK21+, tạo virtual thread riêng và tra `ThreadMXBean.getThreadInfo`; so với tool hỗ trợ virtual threads, không dùng source Java17 của bài để gọi API không có.
+**O — Virtual threads.** On JDK 21+, spawn a virtual thread and query `ThreadMXBean.getThreadInfo`; compare with a virtual-aware tool without putting unavailable APIs into this lesson's Java 17 source.
 
-**P — Operations.** Lấy thread dump theo yêu cầu, kiểm tra quyền truy cập, thông tin nhạy cảm, snapshot overhead và retention policy.
+**P — Operations.** Take a thread dump on demand and review access control, sensitive data, snapshot overhead, and retention policy.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Object monitor được lấy bằng gì?** — `synchronized` statement/method trên object.
+**1. How is an object monitor acquired?** — A `synchronized` statement or method on an object.
 
-**2. Ownable synchronizer có nghĩa gì?** — Synchronizer có thể được sở hữu độc quyền bởi một thread; ví dụ AQS bên trong ReentrantLock.
+**2. What does ownable synchronizer mean?** — A synchronizer that can be exclusively owned by a single thread; e.g., AQS inside `ReentrantLock`.
 
-**3. AbstractOwnableSynchronizer tự triển khai mutual exclusion?** — Không; nó cung cấp khái niệm owner cho subclasses/tools.
+**3. Does `AbstractOwnableSynchronizer` implement mutual exclusion itself?** — No; it provides the owner concept for subclasses and tools.
 
-**4. `Thread.State.BLOCKED` thường là khi nào?** — Chờ monitor lock khi vào/reenter synchronized.
+**4. When does `Thread.State.BLOCKED` typically occur?** — Waiting on a monitor lock to enter or re-enter `synchronized`.
 
-**5. ReentrantLock tranh chấp thường đưa waiter tới state gì?** — `WAITING` do park, hoặc `TIMED_WAITING` với timed operations.
+**5. Which state does contention on `ReentrantLock` usually put a waiter into?** — `WAITING` via parking, or `TIMED_WAITING` for timed operations.
 
-**6. `getLockedMonitors()` trả gì?** — `MonitorInfo[]` của monitors thread đang sở hữu, khi requested/supported.
+**6. What does `getLockedMonitors()` return?** — `MonitorInfo[]` of monitors the thread owns, when requested and supported.
 
-**7. `getLockedSynchronizers()` trả gì?** — `LockInfo[]` của ownable synchronizers thread đang sở hữu, khi requested/supported.
+**7. What does `getLockedSynchronizers()` return?** — `LockInfo[]` of ownable synchronizers the thread owns, when requested and supported.
 
-**8. `getLockInfo()` là ownership array?** — Không; thông tin đối tượng thread đang chờ.
+**8. Is `getLockInfo()` an ownership array?** — No; it describes the object the thread is waiting on.
 
-**9. MonitorInfo hơn LockInfo ở metadata nào?** — `getLockedStackDepth/getLockedStackFrame` nơi monitor được lấy.
+**9. What extra metadata does `MonitorInfo` have over `LockInfo`?** — `getLockedStackDepth`/`getLockedStackFrame` indicating where the monitor was acquired.
 
-**10. LockInfo của ReentrantLock phải class name đúng `ReentrantLock`?** — Không; thường là internal AQS sync class.
+**10. Must the `LockInfo` class name of `ReentrantLock` be literally `ReentrantLock`?** — No; it is usually the internal AQS sync class.
 
-**11. Thread vừa WAITING có thể vẫn giữ lock khác?** — Có.
+**11. Can a `WAITING` thread still hold other locks?** — Yes.
 
-**12. Vì sao `getThreadInfo(ids,false,false)` trả ownership arrays rỗng?** — Vì caller không yêu cầu metadata locked monitors/synchronizers.
+**12. Why does `getThreadInfo(ids, false, false)` return empty ownership arrays?** — Because the caller did not request locked monitor/synchronizer metadata.
 
-**13. `findMonitorDeadlockedThreads` có phát hiện ReentrantLock deadlock?** — Không đủ phạm vi; `findDeadlockedThreads` mở rộng sang ownable synchronizers.
+**13. Does `findMonitorDeadlockedThreads` detect `ReentrantLock` deadlocks?** — Its scope is insufficient; `findDeadlockedThreads` extends to ownable synchronizers.
 
-**14. ThreadMXBean Java SE26 có giám sát virtual threads không?** — Không; chỉ platform threads.
+**14. Does Java SE 26 `ThreadMXBean` monitor virtual threads?** — No; platform threads only.
 
-**15. CountDownLatch có phải exclusive ownable lock?** — Không; dù implementation sử dụng AQS trong cơ chế chờ.
+**15. Is `CountDownLatch` an exclusive ownable lock?** — No; even though its implementation uses AQS internally for waiting.
 
-**16. synchronized trên object ReentrantLock có đồng nghĩa lock.lock không?** — Không, là hai khóa khác nhau.
+**16. Is `synchronized` on a `ReentrantLock` object equivalent to `lock.lock`?** — No, they are two separate locks.
 
-**17. Ownership snapshot có thể dùng thay lock để đồng bộ không?** — Không, chỉ dành diagnostics.
+**17. Can an ownership snapshot replace locks for synchronization?** — No, it is for diagnostics only.
 
-**18. Java code ví dụ có cần mở remote JMX không?** — Không. `ManagementFactory.getThreadMXBean()` dùng platform MXBean cục bộ.
+**18. Does the example Java code need to open remote JMX?** — No. `ManagementFactory.getThreadMXBean()` uses the local platform MXBean.
 
-**19. Vì sao kiểm tra support flags trước introspection?** — Các tính năng monitor/synchronizer usage có thể không được JVM hỗ trợ.
+**19. Why check support flags before introspection?** — Monitor/synchronizer usage tracking may not be supported by every JVM.
 
-**20. Demo đã kiểm chứng bao nhiêu assertions?** — 23/23 trên JDK hỗ trợ, biên dịch với `--release 17`.
+**20. How many assertions did the demo verify?** — 23/23 on a supporting JDK, compiled with `--release 17`.
 
-## 17. Nguồn chính thức, còn áp dụng
+## 17. Current, Applicable Official Sources
 
-- [Oracle Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): monitoring platform threads, support flags, getThreadInfo, dumpAllThreads, findMonitorDeadlockedThreads và findDeadlockedThreads, virtual thread limitations.
-- [Oracle Java SE 26 — ThreadInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadInfo.html): state, waiting LockInfo, owner ID/name, lockedMonitors, lockedSynchronizers, contention counts/times.
-- [Oracle Java SE 26 — MonitorInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MonitorInfo.html): intrinsic object monitor, acquisition frame/depth, subclass của LockInfo.
-- [Oracle Java SE 26 — LockInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/LockInfo.html): class name và identity hash của lock object.
-- [Oracle Java SE 26 — AbstractOwnableSynchronizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/AbstractOwnableSynchronizer.html): single-thread exclusive ownership model, base cho AQS/AbstractQueuedLongSynchronizer.
-- [Oracle Java SE 26 — AbstractQueuedSynchronizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html): cơ chế xếp hàng/đồng bộ, support exclusive/shared modes.
-- [Oracle Java SE 26 — ReentrantLock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): mutual exclusion, ownership, lock/unlock/tryLock/lockInterruptibly và metrics.
-- [Oracle Java SE 26 — Thread.State](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.State.html): ý nghĩa BLOCKED, WAITING, TIMED_WAITING.
-- [Oracle Java SE 26 — LockSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): park/unpark và blocker instrumentation.
-- [Oracle Java SE 26 — The jcmd Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): Thread.print -l, Thread.dump_to_file và diagnostics.
-- [Oracle Java SE 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): virtual threads monitoring và scheduler.
-- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): kiểm chứng API tương thích Java 17.
-- [Oracle Java SE 17 — MonitorInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MonitorInfo.html): metadata monitor ở Java17.
+- [Oracle Java SE 26 — ThreadMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html): monitoring platform threads, support flags, `getThreadInfo`, `dumpAllThreads`, `findMonitorDeadlockedThreads`, and `findDeadlockedThreads`, virtual thread limitations.
+- [Oracle Java SE 26 — ThreadInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadInfo.html): state, waiting `LockInfo`, owner ID/name, `lockedMonitors`, `lockedSynchronizers`, contention counts/times.
+- [Oracle Java SE 26 — MonitorInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MonitorInfo.html): intrinsic object monitor, acquisition frame/depth, subclass of `LockInfo`.
+- [Oracle Java SE 26 — LockInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/LockInfo.html): class name and identity hash of a lock object.
+- [Oracle Java SE 26 — AbstractOwnableSynchronizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/AbstractOwnableSynchronizer.html): single-thread exclusive ownership model, base for AQS/`AbstractQueuedLongSynchronizer`.
+- [Oracle Java SE 26 — AbstractQueuedSynchronizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html): queuing/synchronization mechanism supporting exclusive and shared modes.
+- [Oracle Java SE 26 — ReentrantLock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): mutual exclusion, ownership, `lock`/`unlock`/`tryLock`/`lockInterruptibly`, and metrics.
+- [Oracle Java SE 26 — Thread.State](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.State.html): meanings of `BLOCKED`, `WAITING`, `TIMED_WAITING`.
+- [Oracle Java SE 26 — LockSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): `park`/`unpark` and blocker instrumentation.
+- [Oracle Java SE 26 — The jcmd Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html): `Thread.print -l`, `Thread.dump_to_file`, and diagnostics.
+- [Oracle Java SE 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): virtual thread monitoring and scheduler.
+- [Oracle Java SE 17 — ThreadMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html): verifying Java 17 API compatibility.
+- [Oracle Java SE 17 — MonitorInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MonitorInfo.html): monitor metadata in Java 17.
 
-**Kết luận:** Intrinsic **monitor** và **ownable synchronizer** đều có thể đồng bộ độc quyền, nhưng chúng không phải cùng một đối tượng/primitive. **`BLOCKED` thường chỉ chờ monitor**, còn tranh chấp `ReentrantLock` thường **park ở WAITING**. Đọc **`getLockedMonitors()`** cho monitors đã giữ và **`getLockedSynchronizers()`** cho ownable synchronizers đã giữ, kết hợp `getLockInfo()/getLockOwnerId()` để truy theo đối tượng đang đợi. Luôn kiểm tra JVM support flags, snapshot flags, thread lifecycle và giới hạn platform-vs-virtual threads của ThreadMXBean hiện hành.
+**Conclusion:** Intrinsic **monitors** and **ownable synchronizers** both provide exclusive synchronization, yet they are not the same object or primitive. **`BLOCKED` typically indicates waiting for a monitor**, whereas `ReentrantLock` contention usually **parks in `WAITING`**. Read **`getLockedMonitors()`** for held monitors and **`getLockedSynchronizers()`** for held ownable synchronizers, combining `getLockInfo()`/`getLockOwnerId()` to trace the waited-on object. Always check JVM support flags, snapshot flags, thread lifecycles, and the platform-vs-virtual thread boundary of current `ThreadMXBean`.

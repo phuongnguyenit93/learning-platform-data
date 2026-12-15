@@ -1,12 +1,12 @@
-# Annotation áp dụng cho khai báo mô-đun
+# Annotations Applied to Module Declarations
 
-Annotation trên khai báo mô-đun là metadata gắn trực tiếp với một module được khai báo trong tệp `module-info.java`. Java hỗ trợ vị trí annotation này từ Java 9 thông qua `ElementType.MODULE`. Tính năng vẫn có trong các JDK hiện đại và hữu ích khi cần mô tả module cho annotation processor, công cụ build, công cụ kiểm tra kiến trúc hoặc mã chạy cần đọc metadata.
+Annotations on module declarations are metadata attached directly to a module declared in `module-info.java`. Java has supported this annotation target since Java 9 via `ElementType.MODULE`. The feature remains available in modern JDKs and is useful when describing a module for annotation processors, build tools, architecture verification tools, or runtime code that needs to read metadata.
 
-Điểm quan trọng là annotation chỉ cung cấp thông tin cho công cụ hoặc chương trình chủ động đọc nó. Annotation không thay đổi đồ thị module, không tự thêm dependency và không mở package cho reflection. Những hành vi đó vẫn được khai báo bằng các directive của JPMS.
+The important point is that annotations only provide information for tools or programs that actively read them. Annotations do not alter the module graph, do not automatically add dependencies, and do not open packages for reflection. Those behaviors are still declared using JPMS directives.
 
-## 1. Vị trí cú pháp của annotation
+## 1. Syntactic placement of annotations
 
-Một module được khai báo trong `module-info.java`. Annotation đặt ngay trước từ khóa `module` hoặc trước cặp từ khóa `open module`:
+A module is declared in `module-info.java`. Annotations are placed immediately before the `module` keyword or before the `open module` keyword pair:
 
 ~~~java
 @com.example.ModuleMetadata(owner = "platform-team")
@@ -16,7 +16,7 @@ module com.example.orders {
 }
 ~~~
 
-Với module mở:
+With an open module:
 
 ~~~java
 @com.example.ModuleMetadata(owner = "platform-team")
@@ -25,9 +25,9 @@ open module com.example.legacyadapter {
 }
 ~~~
 
-Cả hai cách đều là annotation trên module declaration. Từ khóa `open` vẫn là modifier của JPMS; annotation không tạo ra trạng thái mở đó.
+Both are annotations on a module declaration. The `open` keyword remains a JPMS modifier; the annotation does not create that open state.
 
-Một annotation type muốn chỉ áp dụng cho module nên khai báo:
+An annotation type intended to apply only to modules should declare:
 
 ~~~java
 @Target(ElementType.MODULE)
@@ -37,33 +37,33 @@ public @interface ModuleMetadata {
 }
 ~~~
 
-`ElementType.MODULE` được bổ sung trong Java 9. Nếu dùng annotation type có `@Target` không cho phép `MODULE`, trình biên dịch sẽ báo lỗi khi annotation được đặt trên module declaration. Khai báo target rõ ràng giúp giới hạn cách sử dụng và giúp người đọc hiểu ý nghĩa của annotation.
+`ElementType.MODULE` was added in Java 9. If an annotation type whose `@Target` does not allow `MODULE` is placed on a module declaration, the compiler reports an error. Declaring the target explicitly helps restrict usage and clarifies the annotation's meaning for readers.
 
-Các giá trị annotation phải là biểu thức hằng hợp lệ theo quy tắc của Java annotation, ví dụ primitive, String, enum constant, class literal, annotation lồng nhau hoặc mảng các giá trị hợp lệ. Không thể truyền một object được tạo lúc chạy, đọc trực tiếp biến môi trường hay gọi một phương thức để tính giá trị.
+Annotation element values must be valid constant expressions according to Java annotation rules, such as primitives, Strings, enum constants, class literals, nested annotations, or arrays of valid values. You cannot pass an object instantiated at runtime, read an environment variable directly, or call a method to compute a value.
 
-## 2. Retention quyết định annotation còn ở đâu
+## 2. Retention determines where the annotation remains
 
-`@Retention` quyết định annotation được giữ đến giai đoạn nào. Quy tắc này áp dụng cho annotation trên module giống như annotation trên class, method hoặc field.
+`@Retention` determines up to which stage an annotation is retained. This rule applies to module annotations just as it does to annotations on classes, methods, or fields.
 
-| Retention | Sau khi biên dịch | Đọc bằng reflection lúc chạy |
+| Retention | After compilation | Readable via reflection at runtime |
 |---|---|---|
-| `SOURCE` | Không được lưu trong file class | Không |
-| `CLASS` | Được lưu trong file class; đây là mặc định nếu không khai báo `@Retention` | Không |
-| `RUNTIME` | Được lưu trong file class | Có |
+| `SOURCE` | Not stored in the class file | No |
+| `CLASS` | Stored in the class file; this is the default if `@Retention` is omitted | No |
+| `RUNTIME` | Stored in the class file | Yes |
 
-Chọn retention theo nơi cần dùng:
+Choose retention according to where it is needed:
 
-- Chọn `SOURCE` khi annotation chỉ phục vụ kiểm tra hoặc sinh mã trong lúc biên dịch và không cần giữ lại trong artifact.
-- Chọn `CLASS` khi công cụ đọc bytecode cần metadata sau khi biên dịch nhưng ứng dụng không cần reflection lúc chạy.
-- Chọn `RUNTIME` khi chương trình cần truy vấn metadata của module lúc chạy.
+- Choose `SOURCE` when the annotation only serves compile-time checking or code generation and does not need to be kept in the artifact.
+- Choose `CLASS` when bytecode-reading tools need metadata after compilation but the application does not need runtime reflection.
+- Choose `RUNTIME` when the program needs to query module metadata at runtime.
 
-Annotation processor hoạt động trong quá trình biên dịch có thể đọc annotation từ mô hình mã nguồn; không cần đặt retention là `RUNTIME` chỉ để processor nhìn thấy annotation. Ngược lại, nếu chương trình gọi `Module.getAnnotation(...)`, annotation phải có retention `RUNTIME`.
+Annotation processors running during compilation can read annotations from the source model; `RUNTIME` retention is not required just for a processor to see the annotation. Conversely, if a program calls `Module.getAnnotation(...)`, the annotation must have `RUNTIME` retention.
 
-## 3. Đọc annotation bằng annotation processor
+## 3. Reading annotations with an annotation processor
 
-Trong Java Compiler API, khai báo module được biểu diễn bằng `ModuleElement` thuộc package `javax.lang.model.element`. Một annotation processor có thể nhận diện module bằng `ElementKind.MODULE`, sau đó đọc annotation mirrors và các directive của module.
+In the Java Compiler API, a module declaration is represented by `ModuleElement` in the `javax.lang.model.element` package. An annotation processor can identify a module via `ElementKind.MODULE`, then read annotation mirrors and the module's directives.
 
-Ví dụ dưới đây là phần xử lý minh họa bên trong phương thức `process` của annotation processor; đây không phải chương trình độc lập:
+The example below illustrates processing logic inside an annotation processor's `process` method; it is not a standalone program:
 
 ~~~java
 TypeElement marker = processingEnv.getElementUtils()
@@ -82,51 +82,51 @@ if (marker != null) {
 }
 ~~~
 
-Processor cần được đăng ký và cấu hình trong quy trình biên dịch như các annotation processor khác. Khi xử lý module declaration, có thể dùng `ModuleElement.getQualifiedName()` để lấy tên module, `getDirectives()` để kiểm tra các directive, và `getAnnotationMirrors()` để đọc metadata đã khai báo.
+The processor must be registered and configured in the compilation pipeline like any other annotation processor. When processing a module declaration, you can use `ModuleElement.getQualifiedName()` to get the module name, `getDirectives()` to inspect directives, and `getAnnotationMirrors()` to read declared metadata.
 
-Cách này hữu ích khi nhóm muốn áp dụng quy tắc kiến trúc tự động, ví dụ kiểm tra mọi module sản phẩm đều khai báo owner, xác nhận tên module tuân theo quy ước, hoặc sinh tài liệu module từ metadata. Annotation không tự chạy processor; build phải cấu hình processor và nhóm phải viết logic xử lý tương ứng.
+This approach is useful when a team wants to enforce architectural rules automatically, such as verifying every product module declares an owner, checking that module names follow conventions, or generating module documentation from metadata. Annotations do not invoke processors on their own; the build must configure the processor and the team must write the corresponding processing logic.
 
-## 4. Đọc annotation lúc chạy bằng Module API
+## 4. Reading annotations at runtime with the Module API
 
-Từ Java 9, `java.lang.Module` triển khai `java.lang.reflect.AnnotatedElement`. Vì vậy, mã chạy có thể lấy module của một class rồi đọc annotation có retention `RUNTIME`:
+Since Java 9, `java.lang.Module` implements `java.lang.reflect.AnnotatedElement`. Therefore, runtime code can obtain the module of a class and read annotations with `RUNTIME` retention:
 
 ~~~java
 Module module = SomeService.class.getModule();
 ModuleMetadata metadata = module.getAnnotation(ModuleMetadata.class);
 ~~~
 
-Các phương thức thường dùng gồm:
+Commonly used methods include:
 
-- `getAnnotation(Class<T>)`: lấy annotation được chỉ định, hoặc trả về `null` nếu không có annotation phù hợp.
-- `getAnnotations()`: lấy các annotation runtime có trên module.
-- `getDeclaredAnnotations()`: lấy các annotation được khai báo trực tiếp trên module.
+- `getAnnotation(Class<T>)`: retrieves the specified annotation, or returns `null` if no matching annotation is present.
+- `getAnnotations()`: retrieves runtime annotations present on the module.
+- `getDeclaredAnnotations()`: retrieves annotations declared directly on the module.
 
-Hãy kiểm tra kết quả `null` trước khi sử dụng. Nếu annotation type nằm trong một module khác, module chứa mã đọc annotation phải có khả năng đọc module đó và truy cập được package chứa annotation type. Trong ví dụ ở phần sau, annotation type nằm cùng module với class đọc nó nên không cần dependency bổ sung.
+Check for `null` before using the result. If the annotation type resides in another module, the module containing the reading code must be able to read that module and access the package containing the annotation type. In the example below, the annotation type is in the same module as the class reading it, so no extra dependency is needed.
 
-Lưu ý: `Class.getAnnotations()` trả về annotation của class, không phải annotation của module chứa class. Muốn đọc metadata module, phải truy vấn `SomeService.class.getModule()` rồi gọi API trên đối tượng `Module`.
+Note: `Class.getAnnotations()` returns annotations on the class, not annotations on the module containing the class. To read module metadata, query `SomeService.class.getModule()` and invoke the API on the `Module` object.
 
-## 5. Annotation không thay thế directive của JPMS
+## 5. Annotations do not replace JPMS directives
 
-Annotation và module directive giải quyết hai mục đích khác nhau:
+Annotations and module directives serve two different purposes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Annotation trên module | Metadata do processor, build tool hoặc ứng dụng chủ động đọc |
-| `requires` | Khai báo dependency và quan hệ đọc module |
-| `exports` | Cho module khác truy cập các kiểu public trong package được export |
-| `opens` | Cho phép truy cập phản chiếu sâu vào package được mở theo phạm vi khai báo |
-| `open module` | Mở tất cả package của module cho deep reflection |
-| `uses` / `provides` | Khai báo nhu cầu và implementation của Java Service Provider |
+| Annotation on module | Metadata actively read by processors, build tools, or applications |
+| `requires` | Declares dependencies and module readability relationships |
+| `exports` | Allows other modules to access public types in the exported package |
+| `opens` | Permits deep reflective access to the opened package according to the declared scope |
+| `open module` | Opens all packages of the module for deep reflection |
+| `uses` / `provides` | Declares Java Service Provider consumption and implementations |
 
-Ví dụ, `@OpenModule` tự định nghĩa không làm module trở thành open module. Nếu cần mở toàn bộ package, phải dùng từ khóa `open module`. Nếu chỉ cần mở một package cho một module framework cụ thể, dùng directive `opens package.name to framework.module;`.
+For example, a custom `@OpenModule` annotation does not turn a module into an open module. If all packages need to be opened, the `open module` keywords must be used. If only one package needs to be opened to a specific framework module, use the `opens package.name to framework.module;` directive.
 
-Tương tự, annotation tên `@Requires` không thêm dependency vào đồ thị module. Dependency phải được khai báo bằng directive `requires` trong `module-info.java`. JPMS chỉ áp dụng các directive hợp lệ của module descriptor; nó không suy diễn hành vi từ tên hoặc nội dung tùy ý của annotation.
+Similarly, an annotation named `@Requires` does not add a dependency to the module graph. Dependencies must be declared with the `requires` directive in `module-info.java`. JPMS only applies valid directives of the module descriptor; it does not infer behavior from arbitrary annotation names or contents.
 
-## 6. Ví dụ hoàn chỉnh: gắn metadata và đọc lúc chạy
+## 6. Complete example: attaching metadata and reading it at runtime
 
-Ví dụ tạo một module có annotation mô tả nhóm sở hữu và mục đích. Annotation dùng `RUNTIME` để chương trình đọc được sau khi chạy.
+This example creates a module with an annotation describing the owning team and purpose. The annotation uses `RUNTIME` retention so the program can read it when running.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -136,7 +136,7 @@ src/
     Main.java
 ~~~
 
-**Tệp `src/demo/ModuleMetadata.java`:**
+**File `src/demo/ModuleMetadata.java`:**
 
 ~~~java
 package demo;
@@ -154,7 +154,7 @@ public @interface ModuleMetadata {
 }
 ~~~
 
-**Tệp `src/module-info.java`:**
+**File `src/module-info.java`:**
 
 ~~~java
 @demo.ModuleMetadata(
@@ -166,7 +166,7 @@ module demo.module {
 }
 ~~~
 
-**Tệp `src/demo/Main.java`:**
+**File `src/demo/Main.java`:**
 
 ~~~java
 package demo;
@@ -187,7 +187,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch bằng JDK 17 trở lên. Tạo thư mục output nếu chưa có, sau đó chạy từ thư mục gốc của dự án:
+Compile with JDK 17 or later. Create the output directory if it does not already exist, then run from the project root directory:
 
 ~~~bash
 mkdir out
@@ -195,7 +195,7 @@ javac --release 17 -d out src/module-info.java src/demo/ModuleMetadata.java src/
 java --module-path out -m demo.module/demo.Main
 ~~~
 
-Nếu thư mục `out` đã tồn tại, có thể dùng lại thư mục đó. Kết quả chương trình:
+If the `out` directory already exists, it can be reused. Program output:
 
 ~~~text
 Module: demo.module
@@ -203,42 +203,42 @@ Owner: platform-team
 Purpose: Attach metadata to the module descriptor
 ~~~
 
-Ở ví dụ này, `Main.class.getModule()` trả về module chứa class `Main`. `Module.getAnnotation(ModuleMetadata.class)` đọc metadata được giữ lại nhờ `RetentionPolicy.RUNTIME`. Nếu bỏ `@Retention(RetentionPolicy.RUNTIME)`, retention mặc định là `CLASS`; chương trình không thể đọc annotation bằng reflection và nhánh kiểm tra sẽ báo lỗi.
+In this example, `Main.class.getModule()` returns the module containing class `Main`. `Module.getAnnotation(ModuleMetadata.class)` reads the metadata retained via `RetentionPolicy.RUNTIME`. If `@Retention(RetentionPolicy.RUNTIME)` is omitted, the default retention is `CLASS`; the program cannot read the annotation via reflection and the check throws an error.
 
-## 7. Lưu ý khi thiết kế và bảo trì
+## 7. Design and maintenance considerations
 
-- **Dùng annotation có mục đích rõ ràng.** Chỉ tạo annotation module khi có processor, build tool, tài liệu hoặc mã chạy thực sự tiêu thụ metadata đó. Annotation không có consumer chỉ làm descriptor khó đọc hơn.
-- **Chọn retention theo nhu cầu.** Không mặc định dùng `RUNTIME` cho mọi annotation. Metadata chỉ dùng lúc biên dịch nên cân nhắc `SOURCE`; metadata dành cho bytecode tooling có thể dùng `CLASS`.
-- **Giữ annotation type ổn định.** Nếu nhiều module cùng dùng một annotation, đặt nó trong một thư viện metadata nhỏ, có version và API rõ ràng. Khi đổi tên package hoặc element, kiểm tra các module và processor phụ thuộc.
-- **Cấu hình toolchain đúng phiên bản.** Module declaration và `ElementType.MODULE` yêu cầu Java 9 trở lên. Build cần dùng JDK phù hợp; không thể biên dịch source này với `--release 8`.
-- **Không lưu bí mật hoặc cấu hình môi trường.** Giá trị annotation được đóng gói trong artifact và có thể được đọc từ bytecode hoặc lúc chạy. Chỉ lưu metadata không nhạy cảm, ổn định theo bản build.
-- **Không dùng annotation làm ranh giới bảo mật.** Quyền đọc module, export package và mở reflection phải được kiểm soát bằng JPMS và cấu hình runtime thích hợp.
-- **Kiểm tra module thực tế khi chạy.** Code trong classpath thuộc unnamed module; module annotation cần được khai báo trên named module có `module-info.java`.
-- **Kiểm thử processor như một phần của build.** Kiểm tra module không có annotation, annotation sai giá trị, module name không hợp lệ và nhiều module cùng được xử lý. Với reflection, kiểm tra annotation thiếu hoặc annotation type không khả dụng ở runtime.
+- **Use annotations with a clear purpose.** Only create module annotations when a processor, build tool, documentation tool, or runtime code actually consumes that metadata. Annotations without a consumer only make descriptors harder to read.
+- **Choose retention based on need.** Do not default to `RUNTIME` for every annotation. Metadata only used at compile time should consider `SOURCE`; metadata intended for bytecode tooling can use `CLASS`.
+- **Keep annotation types stable.** If multiple modules share an annotation, place it in a small, versioned metadata library with a clear API. When renaming packages or elements, inspect dependent modules and processors.
+- **Configure the toolchain to the proper version.** Module declarations and `ElementType.MODULE` require Java 9 or later. The build must use an appropriate JDK; these sources cannot be compiled with `--release 8`.
+- **Do not store secrets or environment configuration.** Annotation values are packaged in the artifact and can be read from bytecode or at runtime. Store only non-sensitive metadata that is stable per build.
+- **Do not use annotations as security boundaries.** Module readability, package exports, and reflection opening must be enforced with JPMS and appropriate runtime configurations.
+- **Verify the actual module at runtime.** Code on the classpath belongs to the unnamed module; module annotations must be declared on a named module with `module-info.java`.
+- **Test processors as part of the build.** Test modules without annotations, annotations with invalid values, invalid module names, and multiple modules processed together. For reflection, test missing annotations or annotation types unavailable at runtime.
 
-## 8. Lỗi thường gặp
+## 8. Common errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Compiler từ chối annotation trên module | Annotation type không cho phép `ElementType.MODULE` hoặc toolchain quá cũ | Thêm `@Target(ElementType.MODULE)` và biên dịch bằng JDK 9+ |
-| `getAnnotation` trả về `null` | Annotation không có retention `RUNTIME`, hoặc annotation không được khai báo trên module đang truy vấn | Kiểm tra `@Retention`, `module-info.java` và class dùng để lấy module |
-| Processor không thấy module annotation | Processor chưa được cấu hình, chưa hỗ trợ annotation hoặc chỉ xử lý loại element khác | Kiểm tra cấu hình processor, `ElementKind.MODULE` và `ModuleElement` |
-| Package vẫn không mở cho reflection | Nhầm annotation metadata với directive `opens` hoặc `open module` | Khai báo đúng directive trong `module-info.java` |
-| Annotation type không tải được ở runtime | Module đọc annotation thiếu dependency hoặc package chứa annotation type không truy cập được | Bảo đảm annotation type có mặt và module chứa mã đọc có quyền đọc/truy cập nó |
-| Metadata chứa giá trị cũ sau khi đổi cấu hình | Annotation được đóng gói tại thời điểm biên dịch | Build lại artifact với metadata mới; không xem annotation là cấu hình runtime |
+| Compiler rejects annotation on module | Annotation type does not allow `ElementType.MODULE` or toolchain is too old | Add `@Target(ElementType.MODULE)` and compile with JDK 9+ |
+| `getAnnotation` returns `null` | Annotation does not have `RUNTIME` retention, or annotation is not declared on the queried module | Check `@Retention`, `module-info.java`, and the class used to retrieve the module |
+| Processor does not see module annotation | Processor is not configured, does not support the annotation, or only handles other element kinds | Check processor configuration, `ElementKind.MODULE`, and `ModuleElement` |
+| Package is still not open for reflection | Confusing annotation metadata with `opens` or `open module` directives | Declare the proper directive in `module-info.java` |
+| Annotation type cannot be loaded at runtime | Reading module lacks a dependency or the package containing the annotation type is inaccessible | Ensure the annotation type is present and the reading module can read/access it |
+| Metadata contains stale values after config changes | Annotations are compiled into the artifact at build time | Rebuild the artifact with new metadata; do not treat annotations as runtime configuration |
 
-## 9. Checklist áp dụng
+## 9. Adoption checklist
 
-- [ ] Annotation type có `@Target(ElementType.MODULE)`.
-- [ ] `@Retention` phù hợp với nơi sử dụng metadata.
-- [ ] Annotation được đặt trước `module` hoặc `open module` trong đúng `module-info.java`.
-- [ ] Build toolchain và annotation processor hỗ trợ Java 9+.
-- [ ] Processor hoặc mã chạy có consumer cụ thể cho metadata.
-- [ ] Nếu dùng reflection, annotation có retention `RUNTIME` và annotation type khả dụng lúc chạy.
-- [ ] Các yêu cầu dependency, export và reflection vẫn được khai báo bằng module directive.
-- [ ] Metadata không chứa bí mật hoặc dữ liệu thay đổi theo môi trường.
+- [ ] Annotation type has `@Target(ElementType.MODULE)`.
+- [ ] `@Retention` matches where the metadata is used.
+- [ ] Annotation is placed before `module` or `open module` in the right `module-info.java`.
+- [ ] Build toolchain and annotation processors support Java 9+.
+- [ ] Processors or runtime code have a concrete consumer for the metadata.
+- [ ] If using reflection, the annotation has `RUNTIME` retention and the annotation type is available at runtime.
+- [ ] Dependency, export, and reflection requirements are still declared via module directives.
+- [ ] Metadata contains no secrets or environment-varying data.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
 - [Java Language Specification — Module Declarations (JLS §7.7)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html#jls-7.7)
 - [Java SE API — ElementType.MODULE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html)

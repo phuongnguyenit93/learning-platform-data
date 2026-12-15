@@ -1,67 +1,67 @@
-# Đọc GC log và đánh giá pause time, throughput cùng mức dùng bộ nhớ
+# Reading GC Logs and Evaluating Pause Time, Throughput, and Memory Usage
 
-> **Chương:** Generational Shenandoah · **Module:** `JAVA_VERSION_JAVA24` · **Cập nhật:** 29/11/2026.  
-> Mục tiêu của bài là đọc được dấu hiệu **young/old collection, stop-the-world pause, concurrent work, thất bại thu gom và mức dùng heap** trong log Generational Shenandoah; thiết kế phép so sánh có đối chứng; và chọn GC theo **SLO độ trễ, throughput, CPU và giới hạn bộ nhớ** của ứng dụng. Phạm vi ưu tiên kiến thức còn áp dụng trên **JDK 25–27**, đồng thời phân biệt chính xác trạng thái experimental của **JDK 24**.
+> **Chapter:** Generational Shenandoah · **Module:** `JAVA_VERSION_JAVA24` · **Updated:** 29/11/2026.  
+> The goal of this lesson is to read indicators of **young/old collection, stop-the-world pauses, concurrent work, collection failures, and heap usage** in Generational Shenandoah logs; design controlled comparisons; and choose a GC according to the application's **latency SLO, throughput, CPU, and memory limits**. Scope prioritizes knowledge still applicable on **JDK 25–27**, while accurately distinguishing the experimental status of **JDK 24**.
 
-## 1. Trạng thái hiện hành và cờ bật đúng theo JDK
+## 1. Current Status and Correct Flags per JDK
 
-**Generational Shenandoah không còn là tính năng experimental từ JDK 25**, nhưng **chưa phải chế độ mặc định của Shenandoah trên JDK 27**. Ba mốc phải được giữ riêng:
+**Generational Shenandoah is no longer experimental starting in JDK 25**, yet it **is not Shenandoah's default mode on JDK 27**. Three milestones must be kept distinct:
 
-| JDK | JEP | Trạng thái của Generational Shenandoah | Cách dùng |
+| JDK | JEP | Status of Generational Shenandoah | Usage |
 | --- | --- | --- | --- |
 | **24** | [JEP 404 — Generational Shenandoah (Experimental)](https://openjdk.org/jeps/404) | **Experimental**, opt-in; JDK 24 non-LTS | `-XX:+UnlockExperimentalVMOptions -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational` |
-| **25 (LTS)** | [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521) | **Product feature**, opt-in; không cần unlock experimental | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational` |
-| **26–27** | Tiếp nối JEP 521 | **Product feature**, opt-in | Giống JDK 25 |
-| **28 — chưa phát hành tính đến 11/2026** | [JEP 535 — Generational Mode by Default](https://openjdk.org/jeps/535) | Dự kiến đổi mặc định và deprecate non-generational | **Không coi là hành vi đã áp dụng trên JDK 27** |
+| **25 (LTS)** | [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521) | **Product feature**, opt-in; no experimental unlock needed | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational` |
+| **26–27** | Continues JEP 521 | **Product feature**, opt-in | Same as JDK 25 |
+| **28 — unreleased as of 11/2026** | [JEP 535 — Generational Mode by Default](https://openjdk.org/jeps/535) | Planned to change default and deprecate non-generational | **Do not treat as behavior already active on JDK 27** |
 
-[Oracle Java Command JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) nêu rõ `ShenandoahGCMode` có hai giá trị:
+[Oracle Java Command JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) states that `ShenandoahGCMode` has two values:
 
-- `satb`: chế độ **một thế hệ**, dùng snapshot-at-the-beginning; **mặc định trên JDK 27** nếu đã chọn Shenandoah mà không chỉ định mode.
-- `generational`: chế độ **hai thế hệ young/old**, vẫn thu gom chủ yếu concurrent với ứng dụng; muốn dùng phải chọn **tường minh**.
+- `satb`: **single-generation** mode using snapshot-at-the-beginning; **default on JDK 27** if Shenandoah is selected without specifying a mode.
+- `generational`: **two-generation young/old** mode, still collecting mostly concurrently with the application; must be chosen **explicitly** to use.
 
-**Cẩn trọng:** Mặc định GC của nhiều bản HotSpot phổ biến là **G1**, không phải Shenandoah. Lệnh `java -jar app.jar` chưa chắc dùng Shenandoah; lệnh `java -XX:+UseShenandoahGC -jar app.jar` chọn Shenandoah nhưng trên JDK 27 **vẫn là `satb`**. Vì thế phải kiểm tra **cả collector và mode** trước khi đọc số liệu.
+**Caution:** The default GC of many common HotSpot builds is **G1**, not Shenandoah. `java -jar app.jar` does not automatically use Shenandoah; `java -XX:+UseShenandoahGC -jar app.jar` picks Shenandoah, yet on JDK 27 **it is still `satb`**. Always verify **both collector and mode** before interpreting numbers.
 
-`ShenandoahGCHeuristics=adaptive` là heuristics mặc định và **là lựa chọn duy nhất được hỗ trợ khi `ShenandoahGCMode=generational`** ở JDK 27. Không sao chép các mẹo của Shenandoah `satb` dùng `static`/`compact` sang generational. Cũng không coi `-XX:MaxGCPauseMillis` là một cam kết thời gian pause cứng; SLO được xác minh bằng dữ liệu thực.
+`ShenandoahGCHeuristics=adaptive` is the default heuristic and **the only supported option when `ShenandoahGCMode=generational`** on JDK 27. Do not copy Shenandoah `satb` tips using `static`/`compact` onto generational mode. Nor should `-XX:MaxGCPauseMillis` be treated as a hard pause-time guarantee; SLOs must be verified with real measurements.
 
-Nguồn: [Oracle JDK 27 `java` manual](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Red Hat OpenJDK 25 release notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html-single/release_notes_for_red_hat_build_of_openjdk_25.0.1/index), [JEP 404](https://openjdk.org/jeps/404), [JEP 521](https://openjdk.org/jeps/521), [JEP 535 — kế hoạch JDK 28](https://openjdk.org/jeps/535).
+Sources: [Oracle JDK 27 `java` manual](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Red Hat OpenJDK 25 release notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html-single/release_notes_for_red_hat_build_of_openjdk_25.0.1/index), [JEP 404](https://openjdk.org/jeps/404), [JEP 521](https://openjdk.org/jeps/521), [JEP 535 — JDK 28 plan](https://openjdk.org/jeps/535).
 
-## 2. Cơ chế: hai thế hệ nhưng vẫn ưu tiên pause ngắn
+## 2. Mechanism: Two Generations While Still Prioritizing Short Pauses
 
-Shenandoah là **concurrent garbage collector**: nhiều bước như marking và evacuation chạy đồng thời với Java application threads (*mutators*), giảm nhu cầu dừng toàn bộ ứng dụng trong các pha dài. Generational mode bổ sung phân loại theo **tuổi thọ object**, phù hợp thực tế phần lớn object mới được cấp phát chết sớm.
+Shenandoah is a **concurrent garbage collector**: steps such as marking and evacuation run concurrently with Java application threads (*mutators*), reducing the need to pause the entire application for long phases. Generational mode adds classification by **object age/lifetime**, matching the reality that most newly allocated objects die early.
 
 ```mermaid
 flowchart TD
-    A["Application cấp phát object"] --> B["Young generation: object mới"]
-    B --> C{"Object còn sống sau các lần young GC?"}
-    C -- "Không" --> D["Thu hồi vùng nhớ ngắn hạn"]
-    C -- "Có đủ tuổi" --> E["Được chuyển/promote sang old"]
-    E --> F["Old generation: object sống lâu"]
-    F --> G["Old/global collection khi cần"]
-    B --> H["Concurrent GC phases + những STW pauses ngắn"]
+    A["Application allocates objects"] --> B["Young generation: new objects"]
+    B --> C{"Object survives young GCs?"}
+    C -- "No" --> D["Reclaim short-lived memory"]
+    C -- "Yes, old enough" --> E["Promoted to old"]
+    E --> F["Old generation: long-lived objects"]
+    F --> G["Old/global collection when needed"]
+    B --> H["Concurrent GC phases + brief STW pauses"]
     F --> H
-    H --> I["Mutators vẫn dùng CPU cùng GC, trừ lúc pause"]
+    H --> I["Mutators share CPU with GC except during pauses"]
 ```
 
-**Lý do có thể cải thiện throughput:** Nếu phần lớn allocation là tạm thời, GC có thể thu dọn phần young mà không phải lặp lại cùng lượng công việc trên toàn bộ heap ở mỗi cycle. Nhưng generational mode có **write barriers, remembered-set/cross-generation tracking và promotion costs**; nó không mặc nhiên nhanh hơn một thế hệ ở mọi workload.
+**Why throughput can improve:** When most allocations are temporary, the GC can clean up the young generation without repeating the same volume of work over the entire heap on every cycle. However, generational mode carries **write barriers, remembered-set/cross-generation tracking, and promotion costs**; it is not automatically faster than single-generation on every workload.
 
-| Thành phần | Ý nghĩa đối với log và hiệu năng |
+| Component | Meaning for logs and performance |
 | --- | --- |
-| **Young** | Thu hồi nhiều object ngắn hạn; có thể có nhiều young cycles trong một quãng đo |
-| **Old** | Chứa object sống lâu; nếu old tăng liên tục cần xem retention, promotion, fragmentation và chu kỳ old/global |
-| **Global** | Thu gom trên phạm vi rộng hơn young; chú ý điều kiện và nguyên nhân kích hoạt |
-| **Concurrent marking** | Đánh dấu reachable objects trong khi ứng dụng vẫn chạy; **thời lượng không phải toàn bộ STW pause** |
-| **Concurrent evacuation/update references** | Di chuyển object/cập nhật tham chiếu đồng thời; có thể tiêu thụ CPU, memory bandwidth |
-| **Pause Init/Final ...** | Điểm đồng bộ **stop-the-world**; đọc thời lượng cuối dòng với đơn vị `ms` |
-| **Degenerated GC** | Cơ chế fallback khi không duy trì được vòng concurrent bình thường; thường gây pause dài hơn |
-| **Full GC** | Đường cứu hộ/thu gom toàn heap, có thể stop-the-world nặng; sự kiện đáng điều tra ngay cả nếu ít xảy ra |
+| **Young** | Reclaims many short-lived objects; there may be many young cycles in a measurement window |
+| **Old** | Holds long-lived objects; steady old growth calls for inspecting retention, promotion, fragmentation, and old/global cycles |
+| **Global** | Collects across a wider scope than young; check triggers and causes |
+| **Concurrent marking** | Marks reachable objects while the application continues running; **its duration is not total STW pause time** |
+| **Concurrent evacuation/update references** | Relocates objects/updates references concurrently; can consume CPU and memory bandwidth |
+| **Pause Init/Final ...** | **Stop-the-world** synchronization points; read durations at the end of the line in `ms` |
+| **Degenerated GC** | Fallback when a normal concurrent cycle cannot be sustained; typically causes longer pauses |
+| **Full GC** | Whole-heap rescue/collection path, potentially heavy stop-the-world; worth investigating even if rare |
 
-**Không đánh đồng** “nhiều young GCs” với “rất chậm”: có thể có nhiều pha young ngắn, giảm tổng CPU GC, ít full GC và tăng throughput. Cũng không suy rằng “ít full GC” chắc chắn tốt: concurrent CPU cao hoặc latency p99 kém vẫn là vấn đề.
+**Do not equate** “many young GCs” with “very slow”: you can have many brief young phases, lower total GC CPU, fewer full GCs, and higher throughput. Conversely, do not assume “few full GCs” is automatically good: high concurrent CPU or poor p99 latency remains a problem.
 
-## 3. Bật đúng mode và xác minh JVM thực sự sử dụng
+## 3. Enabling the Right Mode and Verifying the JVM Actually Uses It
 
-### 3.1. Java 25–27: cấu hình được khuyến nghị cho phép thử
+### 3.1. Java 25–27: Recommended Configuration for Trials
 
-Ví dụ trên JDK 25 LTS hoặc JDK 27 có tích hợp Shenandoah:
+Example on JDK 25 LTS or JDK 27 with Shenandoah included:
 
 ```bash
 java \
@@ -72,15 +72,15 @@ java \
   -jar app.jar
 ```
 
-Dùng **Windows PowerShell** thì đặt cùng một dòng, hoặc dùng cú pháp nối dòng PowerShell thay vì backslash của shell POSIX:
+On **Windows PowerShell**, place it on a single line or use PowerShell line-continuation syntax instead of POSIX shell backslashes:
 
 ```powershell
 java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -Xms1g -Xmx1g "-Xlog:gc*:file=gc-gen.log:time,uptime,level,tags:filecount=5,filesize=20M" -jar app.jar
 ```
 
-`-Xlog:gc*` lấy các messages có ít nhất tag `gc` ở cấp `info`, kể cả kết hợp `gc,heap`/`gc,ergo`; output được xoay tối đa năm file cỡ ~20 MiB mỗi file. Dùng `time` và `uptime` để đối chiếu timestamp với log ứng dụng. Vị trí `app.jar` chỉ là ví dụ: thay bằng artifact có thể chạy trên đúng JDK.
+`-Xlog:gc*` captures messages having at least the `gc` tag at `info` level, including combinations like `gc,heap`/`gc,ergo`; output rotates across up to five files of ~20 MiB each. Use `time` and `uptime` to correlate timestamps with application logs. `app.jar` is only an example: substitute an artifact runnable on your target JDK.
 
-### 3.2. Java 24: chỉ để tái hiện experimental feature
+### 3.2. Java 24: Only to Reproduce the Experimental Feature
 
 ```bash
 java \
@@ -92,9 +92,9 @@ java \
   -jar app.jar
 ```
 
-Đây là **cấu hình lịch sử của JDK 24**, không cần áp dụng `UnlockExperimentalVMOptions` khi dùng **product mode từ JDK 25**. Không duy trì JDK 24 non-LTS cho production mới vào cuối 2026 chỉ vì muốn thử Generational Shenandoah.
+This is the **historical JDK 24 configuration**; `UnlockExperimentalVMOptions` is unnecessary when using **product mode from JDK 25**. Do not stay on non-LTS JDK 24 for new production deployments in late 2026 just to try Generational Shenandoah.
 
-### 3.3. Kiểm tra trước khi so sánh hiệu năng
+### 3.3. Checks Before Comparing Performance
 
 ```bash
 java -version
@@ -103,9 +103,9 @@ java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational \
 java -Xlog:help
 ```
 
-Lệnh chạy phiên bản trên chỉ chứng minh bản VM **chấp nhận flag và có collector**, chưa cho phép kết luận GC sẽ nhanh hơn. Một số vendor/runtime image hoặc platform có thể thiếu Shenandoah; nếu nhận lỗi kiểu `Unrecognized VM option` hoặc `Shenandoah GC is not supported`, phải chọn build hỗ trợ và kiểm tra quyền hạn/configuration, không cố ép flag khác.
+Running `-version` above only proves the VM **accepts the flags and includes the collector**, not that GC will be faster. Some vendors, runtime images, or platforms lack Shenandoah; if you get errors like `Unrecognized VM option` or `Shenandoah GC is not supported`, pick a supported build and check permissions/configuration rather than forcing other flags.
 
-Khi ứng dụng đang chạy:
+While the application is running:
 
 ```text
 jcmd <PID> VM.version
@@ -114,47 +114,47 @@ jcmd <PID> VM.flags -all
 jcmd <PID> GC.heap_info
 ```
 
-Thay `<PID>` bằng process ID thực, chỉ dùng trên tiến trình có quyền attach; kiểm tra `ShenandoahGCMode`, `UseShenandoahGC`, kích thước heap/GC và phiên bản JDK. Một số cấu hình container vô hiệu hóa attach; có thể dựa vào GC startup log và các startup flags được quản lý tập trung.
+Replace `<PID>` with the actual process ID, only on processes you are permitted to attach to; check `ShenandoahGCMode`, `UseShenandoahGC`, heap/GC sizing, and JDK version. Some container setups disable attach; in those cases rely on startup GC logs and centrally managed launch flags.
 
-**Cảnh báo về log:** Có sự khác nhau về tên pha, level, dấu `Young`/`Old`, và lượng thông tin giữa JDK 24, 25, 27. **Đừng chỉ grep từ “Shenandoah” rồi cho rằng generational đã bật**, vì cả mode `satb` cũng dùng Shenandoah. Hãy đối chiếu cờ thực và các event young/old.
+**Log warning:** Phase names, log levels, `Young`/`Old` markers, and verbosity differ among JDK 24, 25, and 27. **Do not grep only for “Shenandoah” and assume generational is active**, because `satb` mode uses Shenandoah too. Cross-check active flags and young/old events.
 
-## 4. Unified GC Logging: đọc đúng cú pháp và mức độ chi tiết
+## 4. Unified GC Logging: Reading Syntax and Detail Levels Accurately
 
-JDK 24–27 dùng hệ thống **Unified Logging** của HotSpot, có định dạng tổng quát:
+JDK 24–27 use HotSpot **Unified Logging**, with the general format:
 
 ```text
 [time][uptime][level][tags] GC(n) <description / phase> <elapsed>
 ```
 
-| Thành phần | Ý nghĩa thực tế |
+| Field | Practical meaning |
 | --- | --- |
-| `time` | Wall-clock timestamp; đối chiếu với request latency, CPU/cgroup metrics |
-| `uptime` | Thời gian từ khi JVM khởi động; phù hợp ghép chuỗi events của một process |
-| `level` | `info`, `debug`, `trace`...; verbosity tăng có thể làm thay đổi overhead |
-| `tags` | `gc`, `gc,start`, `gc,heap`, `gc,ergo`, `safepoint`...; một dòng có thể có nhiều tag |
-| `GC(n)` | ID của GC cycle/event group, giúp ghép các phase có liên quan |
-| `Pause` | Dấu hiệu phần dừng toàn bộ Java mutators (*STW*) trong Shenandoah; chỉ tính duration của dòng hoàn thành |
-| `Concurrent` | Việc collector chạy cùng ứng dụng; thời lượng **không phải STW pause** |
-| `xxxM->yyyM(zzzM)` | Dung lượng trước→sau (trong capacity), **phạm vi có thể là toàn heap hoặc generation tùy dòng** |
+| `time` | Wall-clock timestamp; correlate with request latency and CPU/cgroup metrics |
+| `uptime` | Seconds since JVM start; handy for ordering events within one process |
+| `level` | `info`, `debug`, `trace`...; higher verbosity can alter overhead |
+| `tags` | `gc`, `gc,start`, `gc,heap`, `gc,ergo`, `safepoint`...; one line may have multiple tags |
+| `GC(n)` | ID of the GC cycle/event group, linking related phases |
+| `Pause` | Indicates a full pause of Java mutators (*STW*) in Shenandoah; count duration only on completed lines |
+| `Concurrent` | Collector running alongside the application; its duration **is not an STW pause** |
+| `xxxM->yyyM(zzzM)` | Before→after occupancy (out of capacity); **scope may be whole-heap or per-generation depending on the line** |
 
-### 4.1. Mức log khuyến nghị
+### 4.1. Recommended Log Levels
 
 ```bash
-# Baseline vừa đủ để tính phần lớn GC pause/cycle:
+# Baseline sufficient to compute most GC pauses/cycles:
 -Xlog:gc:file=gc-simple.log:time,uptime,level,tags
 
-# Quan sát toàn bộ nhóm gc, phù hợp thử tải:
+# Observe the full gc tag group, suited for load tests:
 -Xlog:gc*:file=gc-detailed.log:time,uptime,level,tags:filecount=5,filesize=20M
 
-# Thêm quyết định heuristics, heap, safepoints khi điều tra:
+# Add heuristic decisions, heap, and safepoints during investigation:
 -Xlog:gc*=info,gc+ergo=debug,gc+heap=debug,safepoint=info:file=gc-debug.log:time,uptime,level,tags:filecount=5,filesize=20M
 ```
 
-Các dòng trên là **JVM options**, dùng **một cấu hình ở mỗi lần chạy**, không phải lệnh shell độc lập. Nếu một tag combination cụ thể không tồn tại trong bản JDK, xem `java -Xlog:help` và điều chỉnh. Bật `debug/trace` trên workload nóng có thể tăng kích thước log, I/O và overhead; giữ cấu hình giống nhau trong phép đo đối chứng.
+The lines above are **JVM options**—use **one configuration per run**, not standalone shell commands. If a particular tag combination does not exist in your JDK build, check `java -Xlog:help` and adjust. Enabling `debug/trace` on hot workloads increases log size, I/O, and overhead; keep logging identical across comparison runs.
 
-**Không áp dụng các cờ log đời Java 8** như `-XX:+PrintGCDetails`, `-XX:+PrintGCTimeStamps`, `-XX:+PrintTenuringDistribution` làm cách chuẩn cho JDK mới. Dùng `-Xlog` và kiểm tra tags theo VM. Nguồn: [Oracle Java 27 — Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Oracle Java 27 — Migration GC Logging](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html).
+**Do not use legacy Java 8 logging flags** such as `-XX:+PrintGCDetails`, `-XX:+PrintGCTimeStamps`, or `-XX:+PrintTenuringDistribution` as your standard on modern JDKs. Use `-Xlog` and verify tags against the VM. Sources: [Oracle Java 27 — Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Oracle Java 27 — Migration GC Logging](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html).
 
-### 4.2. Ví dụ đọc log — **minh họa, không phải log đã đo**
+### 4.2. Log-Reading Example — **Illustrative, Not Measured Output**
 
 ```text
 [0.025s][info][gc] Using Shenandoah
@@ -165,54 +165,54 @@ Các dòng trên là **JVM options**, dùng **một cấu hình ở mỗi lần 
 [3.195s][info][gc] GC(7) Pause Final Update Refs (Young) 0.50ms
 ```
 
-Những dòng trên là **mẫu tổng hợp để đọc khái niệm**; tên pha, heap values, thứ tự và mức log **không đại diện đầu ra chính xác mọi build JDK**. Trong ứng dụng thật, chỉ dùng log được ghi bởi JVM đích, không lấy mẫu minh họa để kiểm định parser.
+The lines above are a **synthetic sample for conceptual reading**; exact phase names, heap numbers, ordering, and log levels **do not represent exact output across all JDK builds**. In real systems, rely only on logs written by your target JVM, and never validate parsers against illustrative examples.
 
-Cách diễn giải:
+How to interpret:
 
-- `GC(7)` nối các pha của một chu kỳ (ví dụ young).
-- `Pause Init Mark 0.45ms`, `Pause Final Mark 0.90ms` và `Pause Final Update Refs 0.50ms` là **ba STW pauses tách biệt**. Tổng minh họa = **1.85 ms** (chỉ cho ba dòng đã liệt kê).
-- `Concurrent marking ... 46.50ms` và `Concurrent evacuation ... 23.40ms` là công việc chạy song song với mutator. **Không cộng 46.50 + 23.40 vào STW pause time**.
-- `220M->245M(512M)` không phải “GC bị lỗi vì heap tăng”: ứng dụng có thể **vẫn cấp phát trong giai đoạn concurrent**, và dòng này mô tả mức occupancy ở hai thời điểm.
-- `(Young)` trong nhãn pha minh họa cho **phạm vi thế hệ**; nếu log là `Old`/`Global`, không áp dụng cùng giả định về tập object được xử lý.
+- `GC(7)` links the phases of one cycle (e.g., young).
+- `Pause Init Mark 0.45ms`, `Pause Final Mark 0.90ms`, and `Pause Final Update Refs 0.50ms` are **three separate STW pauses**. Illustrative total = **1.85 ms** (for those three lines alone).
+- `Concurrent marking ... 46.50ms` and `Concurrent evacuation ... 23.40ms` are work running in parallel with mutators. **Do not add 46.50 + 23.40 into STW pause time**.
+- `220M->245M(512M)` does not mean “GC broke because heap grew”: the application can **keep allocating during the concurrent phase**, and this line reports occupancy at two points in time.
+- `(Young)` in the phase label illustrates the **generational scope**; if the log says `Old`/`Global`, do not apply the same assumption about which object set was processed.
 
-Không cộng **một dòng tổng hợp cycle** và **các phase con của cùng cycle** như những khoản thời gian độc lập; việc này thường khiến biểu đồ GC duration sai.
+Do not sum **a cycle summary line** and **sub-phases of that same cycle** as independent durations; doing so frequently corrupts GC duration charts.
 
-## 5. Phân biệt pause time, GC cycle duration và latency của request
+## 5. Distinguishing Pause Time, GC Cycle Duration, and Request Latency
 
-Đối với low-latency GC, ít nhất có **ba đại lượng khác nhau**:
+For low-latency GCs, there are at least **three distinct quantities**:
 
-1. **STW pause duration**: thời gian mutators bị dừng tại một điểm GC cụ thể. Dòng `Pause ... <ms>` hoặc JFR `jdk.GCPhasePause` giúp đánh giá.
-2. **Concurrent GC duration**: thời gian một hoạt động GC diễn ra cùng ứng dụng. Nó có thể dùng CPU và memory bandwidth trong thời gian dài **mà không dừng hoàn toàn Java threads**.
-3. **Application response latency**: thời gian request từ lúc nhận đến lúc hoàn thành; chịu tác động của GC, CPU, lock, thread scheduling, I/O và tài nguyên downstream.
+1. **STW pause duration**: how long mutators are paused at a specific GC safepoint. Lines with `Pause ... <ms>` or JFR `jdk.GCPhasePause` help measure this.
+2. **Concurrent GC duration**: how long a GC activity runs alongside the application. It can consume CPU and memory bandwidth over longer spans **without completely stopping Java threads**.
+3. **Application response latency**: time from request arrival to completion; affected by GC, CPU, locks, thread scheduling, I/O, and downstream resources.
 
-**Không nói “p99 request latency = p99 GC pause”**. Một GC pause 1 ms có thể trùng request đang chờ DB 100 ms; một GC phase concurrent kéo dài cũng có thể gián tiếp tăng tail latency vì tranh CPU. Phân tích SLO cần kết hợp **GC logs + request metrics + CPU/network/DB**.
+**Do not say “p99 request latency = p99 GC pause”**. A 1 ms GC pause may coincide with a request waiting 100 ms on a DB; a long concurrent GC phase can also indirectly raise tail latency via CPU contention. SLO analysis requires combining **GC logs + request metrics + CPU/network/DB**.
 
-### 5.1. Những thống kê pause có ý nghĩa
+### 5.1. Meaningful Pause Statistics
 
-| Metric | Công thức / cách diễn giải | Cách sử dụng |
+| Metric | Formula / interpretation | Usage |
 | --- | --- | --- |
-| **Pause count** | Số **sự kiện STW pause kết thúc** trong cửa sổ đo | Cùng độ dài test để so tần suất |
-| **Maximum pause** | `max(pause_ms)` | Đánh giá ca xấu nhất, dễ bị nhiễu bởi một outlier |
-| **p50/p95/p99 GC pause** | Percentile của **các event pause** đã lọc đúng | Không đồng nghĩa percentile request |
-| **Total STW wall time** | Tổng duration các pause STW **không trùng/đếm lặp** trong khoảng đo | Tỷ lệ thời gian JVM bị dừng |
-| **STW fraction** | `total_stw_ms / wall_elapsed_ms` | Thước đo mất thời gian vì STW, **không phải toàn GC overhead** |
-| **Concurrent cycle duration** | Từ khi chu kỳ/phase bắt đầu đến khi kết thúc | Phân tích tiến độ GC, không cộng vào STW |
-| **Degenerated/Full count & time** | Số lần fallback và độ dài pause liên quan | Tín hiệu heap/headroom không đủ hoặc GC bị trễ |
+| **Pause count** | Number of **completed STW pause events** in the window | Compare frequency over equal test lengths |
+| **Maximum pause** | `max(pause_ms)` | Worst-case check; sensitive to single outliers |
+| **p50/p95/p99 GC pause** | Percentiles of properly filtered **pause events** | Not synonymous with request percentiles |
+| **Total STW wall time** | Sum of **non-overlapping/non-double-counted** STW pause durations in the window | Fraction of time the JVM was paused |
+| **STW fraction** | `total_stw_ms / wall_elapsed_ms` | Measures time lost to STW, **not total GC overhead** |
+| **Concurrent cycle duration** | From cycle/phase start to finish | Analyzes GC progress; do not add into STW |
+| **Degenerated/Full count & time** | Number of fallbacks and associated pause lengths | Signal of insufficient heap/headroom or GC falling behind |
 
-Ví dụ có **4 pauses**: `[0.4, 0.7, 1.2, 6.0] ms`. `max=6.0ms` và `total=8.3ms`. Với chỉ bốn mẫu, **p99 không ổn định** và phụ thuộc định nghĩa percentile/interpolation của công cụ: đừng dựa vào một vài chục events để cam kết một SLO p99 GC nghiêm ngặt.
+Suppose you observe **4 pauses**: `[0.4, 0.7, 1.2, 6.0] ms`. Here `max=6.0ms` and `total=8.3ms`. With only four samples, **p99 is unstable** and depends on a tool's percentile/interpolation rule: do not commit to a strict p99 GC SLO based on just a few dozen events.
 
-**Lưu ý chọn dữ liệu:**
+**Data selection cautions:**
 
-- Không tính các dòng `[gc,start]` báo bắt đầu pha như một pause hoàn tất; nhiều dòng chỉ có tên phase **chưa có duration**.
-- Không cộng các subphase `gc,phases` vào pause tổng của chúng; điều đó **double count**.
-- Không xem `Full GC` là một event bình thường nếu mục tiêu là collector concurrent; phân tích riêng nguyên nhân và tác động.
-- Khi GC log bị rotate hoặc mất file, không tính metric trên tập thiếu dữ liệu mà vẫn ghi “toàn thời gian”.
+- Do not count `[gc,start]` lines announcing a phase start as a completed pause; many lines carry only a phase name **without a duration**.
+- Do not add `gc,phases` subphases on top of their parent total pause; that **double-counts**.
+- Do not treat `Full GC` as a normal event when targeting a concurrent collector; analyze its cause and impact separately.
+- If GC logs rotated or lost files, do not compute metrics over incomplete data while still labeling it “the full period”.
 
-### 5.2. Tính p95/p99 application latency đúng cách
+### 5.2. Computing Application p95/p99 Latency Properly
 
-SLO ứng dụng có thể là: *“99% request HTTP hoàn thành dưới 80 ms tại tải 2.000 req/s”*. Đo bằng client/load generator hoặc telemetry đầu-cuối, không bằng số `Pause Final Mark` trong GC log. Ghép timestamps của latency spikes với các event `Pause`, `Full/Degenerated`, CPU throttling, DB pool wait và network errors.
+An application SLO might be: *“99% of HTTP requests finish under 80 ms at 2,000 req/s”*. Measure this via a client/load generator or end-to-end telemetry, not from `Pause Final Mark` numbers in GC logs. Correlate timestamps of latency spikes with `Pause` events, `Full/Degenerated`, CPU throttling, DB pool waits, and network errors.
 
-Cùng một vùng quan sát nên có:
+One observation window should capture:
 
 ```text
 wall_clock:     2026-11-29 09:00:00 -> 09:10:00 (+0700)
@@ -223,89 +223,89 @@ CPU/system:     user/sys CPU time, throttling, RSS, GC worker utilization
 memory:         heap used after GC, heap committed, old occupancy, OOMs
 ```
 
-Dù GC pause ngắn, nếu **application p99 vượt SLO**, không kết luận cấu hình tốt chỉ vì vài dòng GC log đẹp.
+Even with short GC pauses, if **application p99 misses the SLO**, never conclude a configuration is good just because a few GC log lines look clean.
 
-## 6. Throughput: GC chạy concurrent vẫn có thể làm ứng dụng chậm
+## 6. Throughput: Concurrent GC Can Still Slow the Application Down
 
-**Throughput hữu ích** thường là số công việc hoàn tất trong một đơn vị thời gian (*requests/s*, transactions/s, records/s), không phải “tổng thời gian GC ít nhất”.
+**Useful throughput** is normally completed business work per unit time (*requests/s*, transactions/s, records/s), not “lowest total GC time”.
 
 ```text
-throughput = số request thành công / thời gian đo thực tế (giây)
-error_rate = request lỗi / tổng request (cùng cửa sổ)
+throughput = successful requests / actual measurement duration (seconds)
+error_rate = failed requests / total requests (same window)
 ```
 
-Chẳng hạn kết quả minh họa:
+For an illustrative example:
 
-| Cấu hình | Completed rps | p99 request | Max STW pause | CPU process | Degenerated/Full |
+| Configuration | Completed rps | Request p99 | Max STW pause | Process CPU | Degenerated/Full |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Shenandoah `satb` | 1.850 | 92 ms | 7 ms | 75% quota | 0 |
-| **Shenandoah generational** | **1.970** | **79 ms** | 8 ms | 77% quota | 0 |
-| G1 | 2.010 | 103 ms | 45 ms | 70% quota | 0 |
+| Shenandoah `satb` | 1,850 | 92 ms | 7 ms | 75% quota | 0 |
+| **Shenandoah generational** | **1,970** | **79 ms** | 8 ms | 77% quota | 0 |
+| G1 | 2,010 | 103 ms | 45 ms | 70% quota | 0 |
 
-**Các số trong bảng hoàn toàn giả định để minh họa quyết định, không phải benchmark thực hiện ở đây.** Nếu yêu cầu là p99 dưới 80 ms, cấu hình generational có thể đạt trong ví dụ này, G1 không; nếu SLO cho phép 120 ms và tối ưu chi phí CPU, kết luận có thể khác.
+**Numbers in this table are completely hypothetical to illustrate decision-making, not a benchmark executed here.** If the requirement is p99 under 80 ms, generational meets it in this example while G1 does not; if the SLO allows 120 ms and prioritizes CPU cost efficiency, the conclusion may reverse.
 
-### 6.1. Vì sao chỉ lấy “GC time / wall time” sẽ sai?
+### 6.1. Why Taking “GC Time / Wall Time” Is Wrong
 
-Trong collector STW thuần, người ta đôi khi ước lượng *mutator utilization* qua tỷ lệ thời gian không GC. Nhưng Shenandoah có nhiều **concurrent phases**, nên:
+In purely STW collectors, people sometimes estimate *mutator utilization* from the fraction of non-GC time. Because Shenandoah has many **concurrent phases**, however:
 
-- Các pha concurrent **chồng lấn với thời gian ứng dụng đang chạy**.
-- Tính `1 - (tổng duration của mọi GC phase) / wall time` có thể cho kết quả sai, thậm chí âm, vì cộng thời gian đồng thời.
-- **STW fraction** chỉ đo phần ứng dụng dừng hoàn toàn; nó không đo CPU bị collector lấy đi **trong thời gian chạy song song**.
-- Muốn ước lượng chi phí GC, cần **CPU time**, tình trạng cgroup quota/throttling, GC worker time nếu có, đồng thời đo **throughput thực tế**.
+- Concurrent phases **overlap with application runtime**.
+- Computing `1 - (sum of all GC phase durations) / wall time` can yield wrong or even negative numbers due to summing concurrent intervals.
+- **STW fraction** measures only full application stops; it does not capture CPU taken by the collector **while running in parallel**.
+- Estimating GC cost requires **CPU time**, cgroup quota/throttling status, GC worker time if available, alongside measuring **actual throughput**.
 
-Một cấu hình có max pause 1 ms vẫn có thể làm throughput giảm nếu GC threads chiếm CPU thường xuyên. Ngược lại, mức chi phí CPU nhất định có thể đáng đánh đổi để đạt p99 latency thấp và tránh full GC.
+A configuration with a 1 ms max pause can still hurt throughput if GC threads saturate CPU frequently. Conversely, a modest CPU cost may be a worthwhile tradeoff to achieve low p99 latency and avoid full GCs.
 
-## 7. Phân tích mức dùng bộ nhớ đúng cấp độ
+## 7. Analyzing Memory Usage at the Right Level
 
-**Java heap occupancy không phải process RSS**. Trong Shenandoah generational, còn cần phân biệt **young**, **old**, **free/reserve/headroom**, **committed** và **live**.
+**Java heap occupancy is not process RSS**. In Generational Shenandoah, you must also distinguish **young**, **old**, **free/reserve/headroom**, **committed**, and **live**.
 
-| Khái niệm | Diễn giải | Bẫy thường gặp |
+| Concept | Interpretation | Common pitfalls |
 | --- | --- | --- |
-| `-Xmx` | Giới hạn heap tối đa | Không có nghĩa JVM đã commit hoặc dùng hết |
-| `-Xms` | Heap khởi tạo theo cấu hình | Dùng `Xms=Xmx` có thể che khác biệt RSS khi so GC |
-| **Used heap** | Dung lượng đang dùng tại một điểm đo | Đang có concurrent GC nên có thể tăng giữa các log lines |
-| **Live heap after collection** | Lượng object còn reachable sau phase GC thích hợp | Phải đo sau thời điểm đồng nhất, không lấy một dòng tùy ý |
-| **Young occupancy** | Object trong young và vùng dành cho thế hệ trẻ | Thay đổi nhanh; cần hiểu nhãn event và GC mode |
-| **Old occupancy** | Object sống lâu, promotion, large objects tùy quy tắc collector | Tăng mãi có thể là retention, thiếu old reclamation hoặc leak |
-| **Committed heap** | Bộ nhớ VM đã commit | Có thể lớn hơn live heap đáng kể |
-| **RSS / cgroup memory** | Bộ nhớ cư trú toàn tiến trình/container | Bao gồm heap + metaspace + threads + code cache + native memory |
-| **Allocation rate** | Bytes cấp phát trên đơn vị thời gian | Cao không tự chứng minh leak; xem tỷ lệ sống sót |
+| `-Xmx` | Maximum heap limit | Does not mean the JVM has committed or used all of it |
+| `-Xms` | Configured initial heap | Setting `Xms=Xmx` can mask RSS differences when comparing GCs |
+| **Used heap** | Space in use at a measurement point | With concurrent GC active, this can rise between log lines |
+| **Live heap after collection** | Reachable object volume after a suitable GC phase | Must be sampled at consistent post-GC points, not arbitrary lines |
+| **Young occupancy** | Objects in young and regions assigned to the young generation | Changes rapidly; understand event labels and GC mode |
+| **Old occupancy** | Long-lived objects, promotions, large objects per collector rules | Steady growth can mean retention, insufficient old reclamation, or a leak |
+| **Committed heap** | Memory committed by the VM | Can be substantially larger than live heap |
+| **RSS / cgroup memory** | Resident memory of the entire process/container | Includes heap + metaspace + threads + code cache + native memory |
+| **Allocation rate** | Bytes allocated per unit time | High rate alone does not prove a leak; inspect survival rate |
 
-### 7.1. Đọc số kiểu `220M->173M(512M)`
+### 7.1. Reading Numbers Like `220M->173M(512M)`
 
-Dòng `before->after(capacity)` mô tả một mốc occupancy; phạm vi có thể là heap tổng hoặc thế hệ riêng tùy tag và loại thông điệp. **Không** tính `220-173=47M` rồi nói “đã giải phóng 47M từ young” nếu log là **whole-heap occupancy** của concurrent phase.
+A `before->after(capacity)` figure describes an occupancy snapshot; scope may be the total heap or a specific generation depending on tags and message type. **Do not** compute `220-173=47M` and claim “47M was freed from young” if the log line reports **whole-heap occupancy** for a concurrent phase.
 
-Cũng không nhất thiết `before > after`. Trong concurrent marking/evacuation, ứng dụng vẫn allocate, nên số `after` có thể tăng. Nhìn thêm `[gc,heap]`, tên generation, thời điểm collection hoàn thành và ảnh snapshot sau một GC đủ điều kiện.
+Nor is `before > after` guaranteed. During concurrent marking/evacuation, the application keeps allocating, so `after` can actually increase. Look further at `[gc,heap]`, generation names, collection completion timestamps, and snapshots after a qualifying GC.
 
-### 7.2. Bộ nhớ dư quyết định khả năng tránh fallback
+### 7.2. Headroom Determines Whether Fallbacks Are Avoided
 
-Shenandoah cần đủ **headroom** để hoàn tất các concurrent cycles **trong lúc mutators vẫn cấp phát**. Nếu heap quá chật hoặc allocation spike quá nhanh, GC có thể không kịp thu hồi/evacuate, dẫn đến **Degenerated** hoặc **Full** fallback. Cơ chế generational cải thiện cơ hội thu hồi object ngắn hạn nhưng **không biến heap thiếu headroom thành vô hạn**.
+Shenandoah needs sufficient **headroom** to finish concurrent cycles **while mutators continue allocating**. If the heap is too tight or an allocation spike arrives too fast, GC may fail to reclaim/evacuate in time, triggering a **Degenerated** or **Full** fallback. Generational mechanics improve the odds of reclaiming short-lived garbage, yet **do not turn an under-provisioned heap into infinite headroom**.
 
-Đọc GC logs để xem chuỗi nhân quả:
+Read GC logs to trace the causal chain:
 
 ```text
-Allocation tăng mạnh
+Allocation surges
     ↓
-Available/free heap hoặc generation reserve thấp
+Available/free heap or generation reserve drops low
     ↓
-Heuristics kích hoạt Young/Old/Global cycle
+Heuristics trigger Young/Old/Global cycle
     ↓
-GC có kịp reclaim và để lại headroom?
-    ├─ Có: trở lại chu kỳ bình thường
-    └─ Không: Degenerated / Full GC → pause lớn, ảnh hưởng SLO
+Can GC reclaim in time and leave headroom?
+    ├─ Yes: returns to normal cycles
+    └─ No: Degenerated / Full GC → large pauses, SLO impact
 ```
 
-Điều tra các dấu hiệu `Allocation Failure`, `Degenerated GC`, `Full GC`, `OutOfMemoryError`, số lượng promotion, old growth, và tỉ lệ heap sau collection. Việc thấy **một** full GC khi startup/diagnostic không nhất thiết cùng mức độ nghiêm trọng với **full GC liên tiếp dưới tải ổn định**; phải phân tích nguyên nhân và frequency.
+Investigate signs such as `Allocation Failure`, `Degenerated GC`, `Full GC`, `OutOfMemoryError`, promotion volumes, old growth, and post-collection heap ratios. Seeing **one** full GC during startup/diagnostics does not carry the same severity as **repeated full GCs under steady load**; analyze root causes and frequency.
 
-### 7.3. Memory metrics trong container
+### 7.3. Memory Metrics in Containers
 
-Chọn cùng cgroup limit, `-Xms/-Xmx`, JVM update, GC, CPU quota và native memory usage khi đo. **Heap used nhỏ hơn chưa chắc RSS nhỏ hơn**, nhất là khi `Xms=Xmx`, pre-touch hoặc page retention làm committed memory tương tự nhau. Trong production, theo dõi `container_memory_working_set` / cgroup `memory.current` và OOM kill tách biệt với Java `OutOfMemoryError`.
+Keep cgroup limits, `-Xms/-Xmx`, JVM update level, GC, CPU quota, and native memory usage identical when measuring. **Lower heap used does not automatically mean lower RSS**, especially when `Xms=Xmx`, pre-touch, or page retention keeps committed memory similar. In production, track `container_memory_working_set` / cgroup `memory.current` and OOM kills separately from Java `OutOfMemoryError`.
 
-Với native memory nghi ngờ tăng, bật **Native Memory Tracking** có cân nhắc overhead (`-XX:NativeMemoryTracking=summary`) và xem `jcmd <PID> VM.native_memory summary`; **NMT không mặc định bật**, và NMT không giải thích toàn bộ bộ nhớ do native libraries ngoài sự theo dõi của VM.
+When native memory growth is suspected, enable **Native Memory Tracking** mindful of its overhead (`-XX:NativeMemoryTracking=summary`) and inspect `jcmd <PID> VM.native_memory summary`; **NMT is not enabled by default**, and NMT does not account for all memory allocated by native libraries outside VM tracking.
 
-## 8. JFR để kiểm chứng GC pause và lý do latency tăng
+## 8. JFR to Verify GC Pauses and Causes of Latency Spikes
 
-GC log text nhanh để tra nguyên nhân, nhưng **JFR (Java Flight Recorder)** cung cấp dữ liệu sự kiện chuẩn và có thể đối chiếu CPU, allocation, safepoints.
+Text GC logs are fast for quick inspection, while **JFR (Java Flight Recorder)** provides structured event data that can be correlated with CPU, allocations, and safepoints.
 
 ```bash
 java \
@@ -317,89 +317,89 @@ java \
   -jar app.jar
 ```
 
-Đọc bằng `jfr` nếu bản JDK có công cụ:
+Inspect using `jfr` if your JDK includes the tool:
 
 ```text
 jfr summary shenandoah.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause shenandoah.jfr
 ```
 
-Event names và fields được cung cấp theo bản JDK/JFR configuration; nếu một event không có, kiểm tra recording settings, ngưỡng event và bản build. `jdk.GarbageCollection` đại diện cho thông tin về collection, **không tự đồng nghĩa một lần stop-the-world**; `jdk.GCPhasePause` dành cho phase pause. Không cộng một summary event và các phase pause của cùng cycle.
+Event names and fields depend on the JDK and JFR configuration; if an event is absent, check recording settings, event thresholds, and build version. `jdk.GarbageCollection` represents collection summary data and **does not automatically mean a single stop-the-world pause**; `jdk.GCPhasePause` captures pause phases. Do not sum a summary event together with phase pauses from the same cycle.
 
-Để phân tích production:
+For production analysis:
 
-- Tìm GC pause dài và đồng bộ với **p99 latency spike**.
-- Nhìn `GCPhasePause` song song với **CPU load, allocation rate, thread states, class loading**.
-- Nếu GC pauses không trùng tail latency, điều tra **concurrent CPU saturation, I/O, lock contention, throttling**.
-- Chạy recording với **cùng cấu hình** trên hai nhánh A/B và xác nhận profiler overhead không làm lệch kết quả.
+- Find long GC pauses and align them with **p99 latency spikes**.
+- Inspect `GCPhasePause` alongside **CPU load, allocation rate, thread states, and class loading**.
+- If GC pauses do not align with tail latency, investigate **concurrent CPU saturation, I/O, lock contention, and throttling**.
+- Run recordings with **identical configuration** across A/B branches and verify profiler overhead does not skew results.
 
-Nguồn: [Oracle JDK 27 — JFR & Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html), [Oracle Java 27 — Flight Recorder](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Sources: [Oracle JDK 27 — JFR & Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html), [Oracle Java 27 — Flight Recorder](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-## 9. Thiết kế phép thử A/B công bằng trên cùng JDK
+## 9. Designing a Fair A/B Test on the Same JDK
 
-Mục tiêu khoa học: đánh giá **Generational Shenandoah có cải thiện workload của hệ thống không**, chứ không chỉ tìm GC log đẹp. Cần ít nhất **hai cấu hình Shenandoah trên cùng binary JDK**; có thể bổ sung G1/ZGC nếu muốn chọn collector.
+Scientific goal: evaluate **whether Generational Shenandoah improves your system's workload**, not merely find pretty GC logs. You need at least **two Shenandoah configurations on the same JDK binary**; optionally add G1/ZGC when selecting a collector.
 
-| Nhánh | GC mode | Flags riêng | Mục tiêu |
+| Branch | GC mode | Specific flags | Purpose |
 | --- | --- | --- | --- |
-| **A — baseline** | Shenandoah single generation `satb` | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=satb` | So với thuật toán Shenandoah trước generational |
-| **B — treatment** | Generational Shenandoah | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational` | Đo lợi ích hai thế hệ trên cùng JVM |
-| **C — tùy chọn** | G1 | `-XX:+UseG1GC` | Biết trade-off với collector mặc định |
-| **D — tùy chọn** | ZGC | `-XX:+UseZGC` | So latency/CPU/memory với low-latency collector khác |
+| **A — baseline** | Single-generation Shenandoah `satb` | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=satb` | Compare against Shenandoah's pre-generational algorithm |
+| **B — treatment** | Generational Shenandoah | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational` | Measure two-generation benefits on the same JVM |
+| **C — optional** | G1 | `-XX:+UseG1GC` | Understand tradeoffs against the default collector |
+| **D — optional** | ZGC | `-XX:+UseZGC` | Compare latency/CPU/memory with another low-latency collector |
 
-Trên **JDK 25–27**, **A/B** không cần `UnlockExperimentalVMOptions`. Trên **JDK 24** phải thêm unlock **chỉ cho B** vì B experimental; bản 24 chỉ để khảo sát lịch sử. Không lấy **JDK 24 A vs JDK 27 B** để kết luận Generational Shenandoah tốt hơn: khác JDK còn có JIT, GC, CDS, compact object headers, compiler và thư viện.
+On **JDK 25–27**, **A/B** require no `UnlockExperimentalVMOptions`. On **JDK 24**, add unlock **only for B** since B is experimental; release 24 is only for historical study. Do not compare **JDK 24 A vs JDK 27 B** to conclude Generational Shenandoah is better: different JDKs also change JIT, GC, CDS, compact object headers, compiler, and libraries.
 
-### 9.1. Các yếu tố phải giữ cố định
+### 9.1. Factors That Must Stay Fixed
 
-- **JDK vendor/build/update, OS/arch, CPU model, CPU quota/vCPU, cgroup limit**; sử dụng image/container cùng cấu hình.
-- **Application artifact**, classpath/module path, request distribution, tỉ lệ đọc/ghi, kích cỡ dữ liệu, live set, các bước warm-up.
-- **`-Xms/-Xmx`**, compact headers, compressed oops, large pages, memory pre-touch, GC log/JFR settings; nếu một lựa chọn GC không hỗ trợ flag đặc thù thì ghi rõ khác biệt.
-- **Client concurrency, request arrival rate, duration** và seed dữ liệu; dùng nhiều vòng lặp và randomize thứ tự A/B để giảm lệch do cache/host.
-- Các điều kiện **downstream**: DB connection pool, API rate limiting, I/O, mạng và các dịch vụ phụ trợ; nếu chúng là bottleneck thì không thể suy từ throughput về GC.
+- **JDK vendor/build/update, OS/arch, CPU model, CPU quota/vCPU, cgroup limit**; use identically configured images/containers.
+- **Application artifact**, classpath/module path, request distribution, read/write ratio, payload sizes, live set, and warm-up steps.
+- **`-Xms/-Xmx`**, compact headers, compressed oops, large pages, memory pre-touch, GC log/JFR settings; if a GC option does not support a specific flag, document the difference clearly.
+- **Client concurrency, request arrival rate, duration**, and data seeds; repeat multiple runs and randomize A/B order to reduce cache/host bias.
+- **Downstream** conditions: DB connection pools, API rate limits, I/O, network, and auxiliary services; if those are the bottleneck, throughput cannot reflect GC differences.
 
-### 9.2. Cần thử nhiều dạng workload
+### 9.2. Test Multiple Workload Shapes
 
-| Workload | Điểm muốn kiểm tra |
+| Workload | What to verify |
 | --- | --- |
-| **Short-lived allocations** nhiều | Young reclamation, allocation throughput và CPU GC |
-| **Live set lớn** / cache giữ lâu | Old cycles, old occupancy, promotion, memory overhead |
-| **Burst allocation** bất ngờ | Khả năng tránh Degenerated/Full, p99 latency spike |
-| **Heap sát giới hạn** | Headroom, OOM, degraded GC, throughput |
-| **Stable throughput** 15–30 phút hoặc lâu hơn | GC ergonomics sau warm-up, steady state |
-| **Cold startup/scale-up** | Khởi động, CDS/AOT và JIT (đo riêng steady state) |
-| **Mix đọc/ghi/số lượng threads** giống production | Cross-generation references và write barrier costs |
+| Heavy **short-lived allocations** | Young reclamation, allocation throughput, and GC CPU |
+| **Large live set** / long-lived caches | Old cycles, old occupancy, promotion, memory overhead |
+| Sudden **allocation bursts** | Ability to avoid Degenerated/Full GCs, p99 latency spikes |
+| **Heap near limits** | Headroom, OOM, degraded GC, throughput |
+| **Steady throughput** for 15–30 minutes or longer | Post-warmup GC ergonomics, steady state |
+| **Cold startup/scale-up** | Startup, CDS/AOT, and JIT (measure separately from steady state) |
+| **Production-like read/write/thread mix** | Cross-generation references and write-barrier costs |
 
-Chạy đủ lâu để **xuất hiện young và old/global cycles** nếu cần đánh giá old footprint; một test chỉ chạy vài giây rồi kết luận chưa phản ánh bền vững của collector. Nếu không có events, đừng tự suy “không có GC tức nhanh hơn”; hãy xem allocation volume và window đo.
+Run long enough for **both young and old/global cycles to appear** if evaluating old footprint; drawing conclusions from a few-second test does not reflect sustained collector behavior. If no events appear, do not assume “no GC means faster”; inspect allocation volume and the measurement window.
 
-### 9.3. Bộ chỉ số quyết định
+### 9.3. Decision Metrics Framework
 
 ```mermaid
 flowchart TD
-    A["A/B trên cùng JDK và cùng workload"] --> B["Đọc GC log/JFR"]
+    A["A/B on same JDK and same workload"] --> B["Read GC log/JFR"]
     B --> C["GC: max/p99 pause, Full/Degenerated, concurrent CPU"]
-    B --> D["Heap: live set, occupancy young/old, headroom"]
-    A --> E["Ứng dụng: completed rps, p99 latency, error rate"]
-    A --> F["Hệ thống: CPU, cgroup RSS, throttling, OOM"]
-    C --> G{"SLO + tài nguyên + độ ổn định đều đạt?"}
+    B --> D["Heap: live set, young/old occupancy, headroom"]
+    A --> E["Application: completed rps, p99 latency, error rate"]
+    A --> F["System: CPU, cgroup RSS, throttling, OOM"]
+    C --> G{"SLO + resources + stability all met?"}
     D --> G
     E --> G
     F --> G
-    G -- "Có" --> H["Canary và triển khai có giám sát"]
-    G -- "Không" --> I["Chẩn đoán bottleneck trước khi tuning"]
+    G -- "Yes" --> H["Canary and monitored rollout"]
+    G -- "No" --> I["Diagnose bottlenecks before tuning"]
 ```
 
-**Quyết định phải là một trade-off có số liệu**. Ví dụ: generational tăng throughput 9% nhưng memory RSS tăng 12% trong container đã gần OOM: cần đánh giá rủi ro chi phí/ổn định trước khi chọn. Ngược lại, nếu p99 request và allocation failures tốt hơn rõ rệt với cùng footprint, đó là bằng chứng có giá trị hơn số lượng young cycles.
+**The decision must be a data-backed tradeoff**. For example, if generational raises throughput by 9% while raising RSS by 12% inside a container already near OOM, weigh the cost/stability risk before choosing it. Conversely, if request p99 and allocation failures improve markedly at the same footprint, that evidence matters far more than young cycle counts.
 
-## 10. Ví dụ tải thực nghiệm có kiểm soát bằng Java chuẩn
+## 10. Controlled Experimental Load Example in Standard Java
 
-Ví dụ dưới tạo **nhiều object ngắn hạn** và một tập **object còn sống tạm thời**. Nó hữu ích để làm xuất hiện GC logs trong môi trường học, **không thay thế benchmark của service thật**.
+The example below allocates **many short-lived objects** alongside a set of **temporarily retained objects**. It is useful for producing GC logs in a learning environment, **not as a replacement for real service benchmarks**.
 
-Tạo file `ShenandoahLoad.java`:
+Create `ShenandoahLoad.java`:
 
 ```java
 import java.util.concurrent.TimeUnit;
 
 public class ShenandoahLoad {
-    // Tham chiếu còn sống đến cuối bài thử để quan sát live-set ổn định.
+    // Kept alive until the end of the run to observe a steady live set.
     static volatile byte[][] retained;
     static volatile long sink;
 
@@ -424,7 +424,7 @@ public class ShenandoahLoad {
             operations++;
 
             if ((operations & 8191L) == 0) {
-                // Quan sát được để giảm nguy cơ JIT loại bỏ toàn bộ workload.
+                // Observable write to reduce risk of JIT eliminating the workload.
                 sink = checksum;
             }
         }
@@ -438,148 +438,148 @@ public class ShenandoahLoad {
 }
 ```
 
-Biên dịch trên JDK 25/27:
+Compile on JDK 25/27:
 
 ```bash
 javac ShenandoahLoad.java
 
-# A: Shenandoah một thế hệ, có mode rõ ràng
+# A: Single-generation Shenandoah, explicit mode
 java -Xms256m -Xmx256m \
   -XX:+UseShenandoahGC -XX:ShenandoahGCMode=satb \
   -Xlog:gc*:file=run-satb.log:time,uptime,level,tags \
   ShenandoahLoad 60
 
-# B: Generational Shenandoah, cùng JDK/heap/input
+# B: Generational Shenandoah, same JDK/heap/input
 java -Xms256m -Xmx256m \
   -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational \
   -Xlog:gc*:file=run-gen.log:time,uptime,level,tags \
   ShenandoahLoad 60
 ```
 
-Thử nghiệm này có độ biến thiên do JIT, runtime và CPU scheduler; `ops_per_sec` chỉ là **throughput nội bộ của workload mô phỏng**, không phải số request HTTP hay khả năng thực tế của ứng dụng. Mảng `ring` chiếm khoảng 8 MiB dữ liệu còn sống, cùng overhead của các mảng con; `temporary` có thể bị tối ưu bởi JIT tùy trường hợp. Muốn đo allocation behavior cụ thể, dùng **JFR allocation samples/GC logs**, tránh cho rằng số byte cấp phát bằng phép nhân lý thuyết của nguồn Java.
+This experiment exhibits variability from JIT, runtime, and CPU scheduler; `ops_per_sec` is only **internal throughput of the synthetic loop**, not HTTP requests or real application capacity. The `ring` array holds roughly 8 MiB of live data plus sub-array overhead; `temporary` may be optimized away by the JIT in some cases. To measure actual allocation behavior, use **JFR allocation samples/GC logs** instead of assuming allocated bytes equal a theoretical multiplication of Java source lines.
 
-**Không cố tình gây `OutOfMemoryError` trên production** để tạo full GC. Nếu dùng bài thử để khảo sát heap pressure, chạy trên máy test có cgroup/heap giới hạn và thu thập log/traces đầy đủ.
+**Do not intentionally trigger `OutOfMemoryError` in production** to force full GCs. If using a test program to explore heap pressure, run it in a test environment with bounded cgroup/heap limits and capture full logs/traces.
 
-## 11. Cách tổng hợp kết quả GC log để không đọc nhầm
+## 11. Aggregating GC Log Results Without Misreading Them
 
-### 11.1. Bước xử lý đúng
+### 11.1. Proper Processing Steps
 
-1. **Xác định config**: JDK/vender/VM version, ShenandoahGCMode, GC heuristics, `-Xms/-Xmx`; xác nhận event có young/old.
-2. **Chọn cửa sổ steady state**: tách JVM startup/warm-up và shutdown; giữ timestamp đồng nhất với load test.
-3. **Nhóm theo `GC(n)`** nhưng không giả định một dòng đồng nghĩa một cycle hoàn chỉnh.
-4. **Lọc STW pauses kết thúc**: event có `Pause` và duration `ms`; bỏ `gc,start` và các subphase lồng khi tính tổng.
-5. **Tách concurrent phases**: tính duration riêng để xem progress/GC CPU work; không đưa vào p99 STW.
-6. **Đếm fallback**: Degenerated, Full GC, allocation failures, OOM; ghi thời điểm và heap pressure trước đó.
-7. **Tính distribution**: count, max, p50/p95/p99 và tổng STW với số lượng mẫu đủ lớn.
-8. **Đọc heap ở mốc nhất quán**: trước/sau collection và generation rõ ràng, không coi mọi `M->M` là live-set.
-9. **Kết hợp request throughput/latency + CPU + RSS** để đánh giá kết quả.
-10. **Lưu log gốc, cấu hình parser, JDK version** để tái hiện; kết quả của tool phân tích cần cross-check với JFR/nhãn log.
+1. **Identify config**: JDK/vendor/VM version, `ShenandoahGCMode`, GC heuristics, `-Xms/-Xmx`; confirm young/old events exist.
+2. **Select the steady-state window**: exclude JVM startup/warm-up and shutdown; align timestamps with the load test.
+3. **Group by `GC(n)`** without assuming one line equals an entire cycle.
+4. **Filter completed STW pauses**: events with `Pause` and an `ms` duration; exclude `gc,start` and nested subphases when summing.
+5. **Separate concurrent phases**: compute durations separately to inspect GC progress/CPU work; do not include them in STW p99.
+6. **Count fallbacks**: Degenerated, Full GC, allocation failures, OOMs; note timestamps and preceding heap pressure.
+7. **Compute distributions**: count, max, p50/p95/p99, and total STW with an adequate sample size.
+8. **Read heap at consistent points**: clear before/after collection and generation scope; do not treat every `M->M` as live set.
+9. **Combine request throughput/latency + CPU + RSS** to judge results.
+10. **Archive raw logs, parser config, and JDK version** for reproducibility; cross-check analysis tool outputs against JFR and log labels.
 
-### 11.2. Ví dụ bảng tóm tắt sau khi phân tích
+### 11.2. Example Summary Table After Analysis
 
-Bảng dưới là **mẫu báo cáo cần điền từ dữ liệu đo**, không phải số liệu do bài học đã chạy:
+The table below is a **report template to populate from measured data**, not numbers produced by a run in this lesson:
 
-| Metric | Shenandoah `satb` | Shenandoah `generational` | Hướng đánh giá |
+| Metric | Shenandoah `satb` | Shenandoah `generational` | Evaluation direction |
 | --- | --- | --- | --- |
-| Actual completed rps | … | … | Cao hơn nếu error rate không tăng |
-| HTTP p99 latency (ms) | … | … | Phải dưới ngưỡng SLO |
-| GC STW p99 / max (ms) | … | … | Thấp hơn có lợi, nhưng chưa đủ |
-| Total STW / 10 min (ms) | … | … | Không double count phases |
-| Young cycle count | N/A | … | So đúng cơ chế, không lấy nhiều hơn là xấu |
-| Old/global cycle count | … | … | Xem old reclamation và cause |
-| Degenerated GC count | … | … | Thường kỳ vọng rất ít/0 |
-| Full GC count | … | … | Thường kỳ vọng rất ít/0 |
-| Live heap sau GC (MiB) | … | … | Cùng dữ liệu đầu vào |
-| Process RSS / cgroup peak (MiB) | … | … | Phản ánh tổng RAM vận hành |
+| Actual completed rps | … | … | Higher without increasing error rate |
+| HTTP p99 latency (ms) | … | … | Must stay below SLO threshold |
+| GC STW p99 / max (ms) | … | … | Lower is helpful, though not sufficient alone |
+| Total STW / 10 min (ms) | … | … | Avoid double-counting phases |
+| Young cycle count | N/A | … | Compare mechanisms properly; more cycles is not inherently bad |
+| Old/global cycle count | … | … | Inspect old reclamation and causes |
+| Degenerated GC count | … | … | Usually expected to be very low / 0 |
+| Full GC count | … | … | Usually expected to be very low / 0 |
+| Live heap after GC (MiB) | … | … | Under identical input data |
+| Process RSS / cgroup peak (MiB) | … | … | Reflects total operational RAM |
 | Process CPU / GC CPU | … | … | Cost/performance |
-| OOM, errors, timeouts | … | … | Không chấp nhận hồi quy độ đúng |
+| OOM, errors, timeouts | … | … | No correctness regressions acceptable |
 
-### 11.3. Chú ý khi dùng GCViewer/GCEasy và parser tự viết
+### 11.3. Notes on GCViewer/GCEasy and Custom Parsers
 
-Không phải parser GC logs nào cũng hiểu **Generational Shenandoah trong JDK 25–27**. Một parser dành cho Shenandoah `satb` (chỉ một thế hệ) có thể:
+Not every GC log parser understands **Generational Shenandoah in JDK 25–27**. A parser written for single-generation Shenandoah `satb` may:
 
-- Không nhận ra `Young`/`Old` và coi tất cả là global.
-- Tính đồng thời `Concurrent` thành `Pause`, làm max GC pause cao giả tạo.
-- Không phân biệt một line `gc,start` với line completed.
-- Cộng duration các subphases với phase tổng, dẫn đến double count.
-- Không nhận `Degenerated` / `Full` hoặc phân loại sai.
+- Fail to recognize `Young`/`Old` and classify everything as global.
+- Count `Concurrent` durations as `Pause`, artificially inflating max GC pause.
+- Fail to distinguish a `gc,start` line from a completed line.
+- Sum subphase durations with parent phase totals, causing double-counting.
+- Fail to recognize or misclassify `Degenerated` / `Full`.
 
-Khi cần tự viết parser, dùng test input **từ đúng bản JDK**; nên dựa trên **tag/level, GC ID, loại event và JFR metadata** thay vì chỉ regex tìm số cuối dòng. Một dashboard không nhận diện được generational Shenandoah **không phải bằng chứng GC không hoạt động**.
+When writing a custom parser, use test inputs **from your exact JDK build**; rely on **tags/levels, GC IDs, event types, and JFR metadata** rather than a naive regex grabbing the trailing number on every line. A dashboard failing to recognize Generational Shenandoah **is not proof that GC isn't working**.
 
-## 12. Chẩn đoán các trường hợp quan trọng
+## 12. Diagnosing Critical Cases
 
-| Triệu chứng quan sát | Cách diễn giải đúng | Hành động tiếp theo |
+| Observed symptom | Proper interpretation | Next action |
 | --- | --- | --- |
-| Startup ghi `Using Shenandoah` nhưng không có Young/Old | Có thể đang ở mode **`satb`** | Xem `ShenandoahGCMode` trong `VM.flags -all` |
-| `ShenandoahGCMode=generational` bị từ chối trên JDK 24 | Quên `UnlockExperimentalVMOptions` hoặc build thiếu mode | Dùng đúng flags JDK 24; không chọn JDK 24 non-LTS cho production mới |
-| Nhiều `Pause ... (Young)` ngắn | Young cycles đang làm nhiệm vụ; không mặc định là vấn đề | Xem tổng STW, allocation rate và request throughput |
-| Concurrent marking/evacuation kéo dài | Collector làm việc đồng thời; duration không đồng nghĩa STW | Xem CPU quota, GC workers, allocation và ứng dụng |
-| Heap occupancy tăng dù concurrent GC chạy | Mutators vẫn cấp phát; line là snapshot của một pha | Đọc heap sau complete collection, old live set và headroom |
-| Old occupancy tăng dần nhiều giờ | Cache giữ lâu, promotion, rò rỉ hoặc old collection không đủ | Heap dump/JFR ở staging, kiểm tra allocation-retention |
-| `Degenerated GC` lặp lại | Concurrent collection không kịp đối phó áp lực | Xem `-Xmx`, allocation bursts, CPU contention, free reserve |
-| `Full GC` gây p99 spike | Fallback tốn pause; ưu tiên điều tra | Phân tích nguyên nhân, heap/live set, scale và GC logs |
-| GC pause rất thấp nhưng p99 request cao | Có thể I/O, lock, CPU throttling, GC concurrent cạnh tranh CPU | Ghép JFR, request traces, CPU and DB metrics |
-| Throughput tăng nhưng RSS/cgroup peak tăng nhiều | Trade-off memory versus CPU/time | Đánh giá RAM budget, OOM risk, deployment density |
-| Gen mode chạy với `ShenandoahGCHeuristics=compact` thất bại | Generational chỉ hỗ trợ `adaptive` theo JDK 27 man page | Bỏ heuristics không tương thích |
-| GC log parser cho p99 pause 1 giây nhưng JFR chỉ vài ms | Có thể đếm concurrent cycle là STW hoặc double count | Kiểm tra nhãn `Pause`/`Concurrent` và JFR phase pause |
-| Chạy benchmark trên Java 27 mặc định và thấy không có Shenandoah | Default collector không phải Shenandoah | Bật `-XX:+UseShenandoahGC`, xác nhận collector/mode |
-| Kết quả Java 24 vs Java 27 thay đổi mạnh | Nhiều đổi khác ngoài GC | A/B trên **cùng JDK** trước khi so phiên bản |
+| Startup logs `Using Shenandoah` with no Young/Old | Likely running in **`satb`** mode | Check `ShenandoahGCMode` in `VM.flags -all` |
+| `ShenandoahGCMode=generational` rejected on JDK 24 | Forgot `UnlockExperimentalVMOptions` or build lacks mode | Use proper JDK 24 flags; avoid non-LTS JDK 24 for new production |
+| Many short `Pause ... (Young)` events | Young cycles are doing their job; not inherently a problem | Check total STW, allocation rate, and request throughput |
+| Concurrent marking/evacuation takes long | Collector is working concurrently; duration is not STW | Check CPU quota, GC workers, allocations, and application behavior |
+| Heap occupancy rises while concurrent GC runs | Mutators keep allocating; line is a phase snapshot | Read post-complete-collection heap, old live set, and headroom |
+| Old occupancy climbs steadily over hours | Long-lived cache growth, promotion, leak, or insufficient old collections | Heap dump/JFR in staging; check allocation-retention |
+| Repeated `Degenerated GC` | Concurrent collection cannot keep pace with pressure | Inspect `-Xmx`, allocation bursts, CPU contention, free reserve |
+| `Full GC` causes p99 spikes | Expensive fallback; prioritize investigation | Analyze root causes, heap/live set, scaling, and GC logs |
+| Very low GC pauses yet high request p99 | Likely I/O, locks, CPU throttling, or concurrent GC CPU contention | Correlate JFR, request traces, CPU, and DB metrics |
+| Throughput rises, yet RSS/cgroup peak rises sharply | Memory-versus-CPU/time tradeoff | Evaluate RAM budget, OOM risk, deployment density |
+| Gen mode with `ShenandoahGCHeuristics=compact` fails | Generational supports only `adaptive` per JDK 27 man page | Remove incompatible heuristics |
+| GC log parser reports 1 s p99 pause while JFR shows a few ms | Probably counting concurrent cycles as STW or double-counting | Verify `Pause`/`Concurrent` labels and JFR phase pauses |
+| Benchmark on default Java 27 shows no Shenandoah | Default collector is not Shenandoah | Enable `-XX:+UseShenandoahGC`, verify collector/mode |
+| Java 24 vs Java 27 results shift dramatically | Many non-GC changes across versions | Run A/B on the **same JDK** before comparing versions |
 
-### Có nên chuyển ngay sang G1 hoặc ZGC?
+### Should You Immediately Switch to G1 or ZGC?
 
-Không có GC nào thắng cho mọi workload. **G1** thường là baseline hợp lý cho ứng dụng phổ thông; **ZGC** cũng nhắm mục tiêu low latency; **Generational Shenandoah** có thể hấp dẫn khi allocation cao, muốn pause ngắn và cải thiện throughput với heap bị giới hạn. So sánh phải đặt trên **yêu cầu request SLO, RAM/cgroup, CPU quota và cost**, không chỉ tuyên bố “Shenandoah là low-pause GC nên luôn tốt nhất”.
+No single GC wins every workload. **G1** is often a solid baseline for general applications; **ZGC** also targets low latency; **Generational Shenandoah** can be attractive with high allocation rates, short pause goals, and improved throughput under bounded heaps. Comparisons must rest on **request SLOs, RAM/cgroup limits, CPU quotas, and cost**, not a blanket claim that “Shenandoah is a low-pause GC so it's always best”.
 
-Lưu ý khi đối chiếu logs: **G1 dùng thuật ngữ Young/Mixed STW evacuation**, còn **Generational Shenandoah kết hợp nhiều phần concurrent**. Parser và công thức tính “GC time” cần tôn trọng thiết kế collector. **ZGC từ JDK 24 không còn non-generational mode** (JEP 490), nên cũng không bê nguyên cấu hình ZGC cũ khi làm phép so sánh trên JDK 25/27.
+When comparing logs, remember: **G1 uses Young/Mixed STW evacuation terminology**, whereas **Generational Shenandoah combines many concurrent parts**. Parsers and “GC time” formulas must respect each collector's design. **Since JDK 24, ZGC no longer has a non-generational mode** (JEP 490), so do not carry over old ZGC flags when comparing on JDK 25/27.
 
-## 13. Checklist vận hành và nâng cấp
+## 13. Operations and Upgrade Checklist
 
-- [ ] Dùng **JDK vendor/binary còn được cập nhật**, ưu tiên JDK 25 LTS khi hệ thống cần chính sách LTS; không duy trì JDK 24 non-LTS làm production mới.
-- [ ] Nhớ **JEP 404 experimental JDK 24** và **JEP 521 product từ JDK 25**; không thêm unlock flag theo hướng dẫn cũ nếu đang trên JDK 25–27.
-- [ ] Xác nhận **JDK 27 mặc định ShenandoahGCMode=satb**, JEP 535 nhắm JDK 28 và chưa phải hành vi ổn định của JDK 27.
-- [ ] Bật chính xác **`-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational`** và kiểm tra flag qua `VM.flags -all`; không suy từ tên collector.
-- [ ] Giữ `ShenandoahGCHeuristics=adaptive` trong generational mode trừ khi tài liệu bản JDK mới xác nhận thay đổi.
-- [ ] Ghi log `-Xlog:gc*` với timestamp và uptime; kiểm soát số file rotation, overhead và quyền truy cập.
-- [ ] Phân loại `Pause` vs `Concurrent`, young/old/global, bình thường vs Degenerated/Full; không double count phase/cycle.
-- [ ] Tách **GC pause p99** khỏi **HTTP p99** và **GC CPU time** khỏi **GC wall-clock duration**.
-- [ ] Đánh giá throughput bằng **successful completed requests/s** tại error rate và arrival rate tương đương.
-- [ ] Theo dõi live heap, young/old occupancy, allocation/promotion, RSS/cgroup memory và OOM độc lập.
-- [ ] Thử allocation bursts, live set lớn, heap pressure và steady state đủ lâu để có old cycles.
-- [ ] A/B **trên cùng JDK, cùng workload, heap, CPU quota, GC log/JFR settings**, lặp nhiều lần và ghi số liệu phân tán.
-- [ ] Nếu full/degenerated xảy ra, giải quyết thiếu headroom/CPU/retention trước khi chỉnh các cờ tuning không có bằng chứng.
-- [ ] Không giả định các GC log parsers cũ hỗ trợ Shenandoah generational; đối chiếu với JFR và raw logs.
-- [ ] Canary trên production, đặt cảnh báo p99 latency, full/degenerated rate, cgroup memory và CPU throttling; có kế hoạch rollback collector.
-- [ ] Khi nâng từ JDK 25/27 lên JDK 28 về sau, kiểm tra lại default Shenandoah mode theo JEP 535, không tự coi việc đổi mặc định đã xảy ra ở 27.
+- [ ] Use a **currently updated JDK vendor/binary**, preferring JDK 25 LTS where LTS policy applies; do not keep non-LTS JDK 24 for new production.
+- [ ] Remember **JEP 404 experimental in JDK 24** and **JEP 521 product from JDK 25**; omit legacy unlock flags on JDK 25–27.
+- [ ] Confirm **JDK 27 defaults to `ShenandoahGCMode=satb`**; JEP 535 targets JDK 28 and is not stable JDK 27 behavior.
+- [ ] Explicitly enable **`-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational`** and verify flags via `VM.flags -all`; do not infer from collector name.
+- [ ] Keep `ShenandoahGCHeuristics=adaptive` in generational mode unless newer JDK docs confirm a change.
+- [ ] Log with `-Xlog:gc*` including timestamp and uptime; manage rotation count, overhead, and access permissions.
+- [ ] Separate `Pause` vs `Concurrent`, young/old/global, and normal vs Degenerated/Full; avoid double-counting phases/cycles.
+- [ ] Separate **GC pause p99** from **HTTP p99**, and **GC CPU time** from **GC wall-clock duration**.
+- [ ] Evaluate throughput by **successful completed requests/s** at comparable error rates and arrival rates.
+- [ ] Track live heap, young/old occupancy, allocation/promotion, RSS/cgroup memory, and OOMs independently.
+- [ ] Test allocation bursts, large live sets, heap pressure, and steady state long enough to observe old cycles.
+- [ ] Run A/B **on the same JDK, workload, heap, CPU quota, and GC log/JFR settings**, repeating runs and reporting dispersion.
+- [ ] When full/degenerated cycles happen, address headroom/CPU/retention shortfalls before tweaking obscure tuning flags without evidence.
+- [ ] Do not assume legacy GC log parsers understand Generational Shenandoah; cross-check with JFR and raw logs.
+- [ ] Canary in production, alert on p99 latency, full/degenerated rate, cgroup memory, and CPU throttling; keep a collector rollback plan.
+- [ ] When later upgrading from JDK 25/27 to JDK 28, re-verify the default Shenandoah mode under JEP 535 rather than assuming the default switch already occurred in 27.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-**1. Trên JDK 27, chỉ bật `-XX:+UseShenandoahGC` có dùng generational không?** Không. Mặc định mode vẫn `satb`; thêm `-XX:ShenandoahGCMode=generational` và kiểm tra cờ thực.
+**1. On JDK 27, does enabling only `-XX:+UseShenandoahGC` activate generational mode?** No. The default mode remains `satb`; add `-XX:ShenandoahGCMode=generational` and verify effective flags.
 
-**2. `Concurrent marking 60ms` có được cộng vào `total STW pause time` không?** Không. Nó phản ánh pha concurrent. Chỉ tính các STW `Pause` events đã hoàn tất; dùng JFR để xác nhận loại event.
+**2. Should `Concurrent marking 60ms` be added to `total STW pause time`?** No. That reflects a concurrent phase. Count only completed STW `Pause` events; use JFR to verify event types.
 
-**3. Tại sao log `180M->200M` trong một concurrent phase không chứng minh memory leak?** Mutators vẫn allocate trong lúc collector làm việc. Leak cần chứng minh live set/retention tăng theo nhiều complete collections và thời gian thực tế.
+**3. Why does a log entry `180M->200M` during a concurrent phase not prove a memory leak?** Mutators continue allocating while the collector runs. Confirming a leak requires showing live-set/retention growth across multiple completed collections over real time.
 
-**4. Thấy nhiều young cycles nhưng throughput tăng, p99 request tốt và full GC giảm, nên kết luận gì?** Nhiều young cycles tự nó không xấu. Đánh giá theo throughput/latency/memory/CPU và cost tổng thể.
+**4. If you see many young cycles yet throughput rises, request p99 improves, and full GCs drop, what should you conclude?** Many young cycles by themselves are not bad. Evaluate overall throughput, latency, memory, CPU, and cost.
 
-**5. Khi nào `Degenerated` hoặc `Full GC` đáng lo nhất?** Khi lặp lại dưới tải ổn định, làm p99 latency xấu hoặc dẫn tới OOM; cần phân tích headroom, CPU, old occupancy và allocation spikes.
+**5. When are `Degenerated` or `Full GC` events most concerning?** When they repeat under steady load, degrade p99 latency, or lead to OOM; investigate headroom, CPU, old occupancy, and allocation spikes.
 
-**6. Vì sao không thể lấy `1 − tổng concurrent GC seconds / wall seconds` làm mutator utilization?** Vì GC chạy **đồng thời** với ứng dụng; cộng thời lượng concurrent và trừ khỏi wall-clock là sai mô hình.
+**6. Why can't you compute mutator utilization as `1 − total concurrent GC seconds / wall seconds`?** Because GC runs **concurrently** with the application; summing concurrent durations and subtracting from wall-clock time mismodels the execution.
 
-**7. Có nên dùng `ShenandoahGCHeuristics=static` khi chạy generational trên JDK 27 không?** Không. Tài liệu `java` JDK 27 chỉ hỗ trợ **`adaptive`** cho generational mode.
+**7. Should you use `ShenandoahGCHeuristics=static` when running generational mode on JDK 27?** No. The JDK 27 `java` documentation supports only **`adaptive`** for generational mode.
 
-**8. JEP 535 đã khiến JDK 27 dùng generational mặc định chưa?** Chưa. Đây là thay đổi được đưa vào kế hoạch **JDK 28**, không áp dụng hồi tố cho bản JDK 27 đã phát hành.
+**8. Did JEP 535 already make generational the default in JDK 27?** No. That change is targeted for **JDK 28** and does not apply retroactively to shipped JDK 27 releases.
 
-## 15. Tài liệu tham khảo còn hiệu lực
+## 15. Still-Valid References
 
-1. [JEP 404 — Generational Shenandoah (Experimental)](https://openjdk.org/jeps/404): thiết kế và cách opt-in trong **JDK 24**.
-2. [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): chuyển thành **product feature trong JDK 25**, mục tiêu throughput, memory và resilience.
-3. [JEP 535 — Shenandoah GC: Generational Mode by Default](https://openjdk.org/jeps/535): **kế hoạch cho JDK 28**, không dùng để suy mặc định trên JDK 27.
+1. [JEP 404 — Generational Shenandoah (Experimental)](https://openjdk.org/jeps/404): design and opt-in usage in **JDK 24**.
+2. [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): promotion to a **product feature in JDK 25**, targeting throughput, memory, and resilience.
+3. [JEP 535 — Shenandoah GC: Generational Mode by Default](https://openjdk.org/jeps/535): **plan for JDK 28**, not to be used to assume defaults on JDK 27.
 4. [Oracle — The java Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `UseShenandoahGC`, `ShenandoahGCMode=satb/generational`, `ShenandoahGCHeuristics=adaptive`, Unified Logging/rotation.
-5. [Red Hat — OpenJDK 25 Release Notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html-single/release_notes_for_red_hat_build_of_openjdk_25.0.1/index): xác nhận mode generational product ở JDK 25 và bỏ requirement `UnlockExperimentalVMOptions`.
-6. [Oracle — JDK 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/): nguyên tắc chọn collector, đánh giá throughput, pause, heap.
-7. [Oracle — JDK 27 Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xlog:gc*`, levels, decorators, file rotation, hạn chế parser cũ.
-8. [Oracle — Migrating from JDK 8 to Later Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): thay thế `PrintGCDetails` và các flag logging cũ.
-9. [Oracle — JDK 27 Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): JFR, jcmd, heap, phương pháp chẩn đoán.
-10. [OpenJDK JEP 271 — Unified GC Logging](https://openjdk.org/jeps/271): cấu trúc logging chuẩn còn dùng ở JDK hiện hành.
-11. [Red Hat Developer — A Beginner's Guide to Shenandoah GC](https://developers.redhat.com/articles/2024/05/28/beginners-guide-shenandoah-garbage-collector): **tham khảo khái niệm concurrent Shenandoah**, nhưng bài này mô tả **chế độ cũ chỉ một thế hệ**, không được dùng để phủ nhận generational trong JDK 25–27.
+5. [Red Hat — OpenJDK 25 Release Notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html-single/release_notes_for_red_hat_build_of_openjdk_25.0.1/index): confirms generational mode as product in JDK 25 and removal of the `UnlockExperimentalVMOptions` requirement.
+6. [Oracle — JDK 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/): principles for choosing collectors and evaluating throughput, pauses, and heap.
+7. [Oracle — JDK 27 Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xlog:gc*`, levels, decorators, file rotation, legacy parser limitations.
+8. [Oracle — Migrating from JDK 8 to Later Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): replacing `PrintGCDetails` and legacy logging flags.
+9. [Oracle — JDK 27 Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): JFR, jcmd, heap diagnostics, and troubleshooting methodologies.
+10. [OpenJDK JEP 271 — Unified GC Logging](https://openjdk.org/jeps/271): standard logging structure still used in current JDKs.
+11. [Red Hat Developer — A Beginner's Guide to Shenandoah GC](https://developers.redhat.com/articles/2024/05/28/beginners-guide-shenandoah-garbage-collector): **conceptual reference for concurrent Shenandoah**, though that article describes the **older single-generation mode** and must not be used to deny generational mode in JDK 25–27.
 
-> **Ghi nhớ:** Đọc Generational Shenandoah phải bắt đầu từ **JDK + GC mode đã xác nhận**, sau đó **tách stop-the-world pauses khỏi các concurrent phases** và đánh giá **throughput ứng dụng, request p99, CPU, live heap, RSS và sự kiện Degenerated/Full** trong cùng workload. Từ **JDK 25**, chế độ generational là product feature nhưng vẫn **opt-in đến JDK 27**; default mới theo JEP 535 thuộc JDK 28 trong tương lai.
+> **Takeaway:** Reading Generational Shenandoah logs must start with a **confirmed JDK + GC mode**, then **separate stop-the-world pauses from concurrent phases** and evaluate **application throughput, request p99, CPU, live heap, RSS, and Degenerated/Full events** on the same workload. Starting in **JDK 25**, generational mode is a product feature yet remains **opt-in through JDK 27**; the new default under JEP 535 belongs to future JDK 28.

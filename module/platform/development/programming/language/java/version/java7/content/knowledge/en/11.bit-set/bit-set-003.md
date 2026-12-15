@@ -1,10 +1,10 @@
-# Chuyển từ mảng byte hoặc long bằng `BitSet.valueOf` (Java 7+)
+# Converting from Byte or Long Arrays Using `BitSet.valueOf` (Java 7+)
 
-> **Chủ đề:** Chuyển dữ liệu bit đang nằm trong `byte[]` hoặc `long[]` thành `java.util.BitSet` bằng các phương thức static `BitSet.valueOf(...)`. Trọng tâm là quy tắc **least-significant bit trước (little-endian theo thứ tự bit trong mỗi phần tử và phần tử có chỉ số thấp trước)**, cách xác định bit index, sự khác nhau giữa dấu của số nguyên và mẫu bit, chuyển ngược bằng `toByteArray()`/`toLongArray()`, dữ liệu zero ở cuối, và bẫy khi truyền/lưu dữ liệu nhị phân. Các phương thức này có từ Java 7 và **vẫn dùng được trong Java 17+**.
+> **Topic:** Converting bit data stored in `byte[]` or `long[]` into `java.util.BitSet` using the static `BitSet.valueOf(...)` methods. The focus is on the **least-significant bit first rule (little-endian bit order within each element and lowest-index element first)**, how to compute bit indices, the difference between integer sign and bit patterns, converting back with `toByteArray()`/`toLongArray()`, trailing zero data, and pitfalls when transmitting/storing binary data. These methods were added in Java 7 and **still work in Java 17+**.
 
-## 1. Vì sao cần `BitSet.valueOf`?
+## 1. Why Do We Need `BitSet.valueOf`?
 
-`BitSet` là một cấu trúc lưu một tập hợp các **vị trí bit bật/tắt** (true/false) có chỉ số không âm. Thay vì tạo hàng trăm biến `boolean`, ứng dụng có thể dùng:
+`BitSet` is a structure storing a set of **on/off bit positions** (true/false) with non-negative indices. Instead of creating hundreds of `boolean` variables, an application can use:
 
 ```java
 BitSet flags = new BitSet();
@@ -13,22 +13,22 @@ flags.set(9);
 System.out.println(flags.get(9)); // true
 ```
 
-Đây là snippet trong class/method đã import `java.util.BitSet`. Một vị trí bit có thể biểu diễn quyền truy cập, trạng thái đã xử lý hoặc một cờ dữ liệu.
+This is a snippet in a class/method that has imported `java.util.BitSet`. A bit position can represent an access permission, a processed status, or a data flag.
 
-Trong thực tế, các bit thường **đã có sẵn** trong một mảng byte hoặc một dãy word 64-bit từ API khác, file nhị phân hoặc giao thức do ứng dụng định nghĩa. Việc gọi `set(index)` cho từng bit vừa dài dòng vừa dễ sai thứ tự. `BitSet.valueOf` chuyển **mẫu bit đã có** thành một `BitSet` mới theo quy tắc thống nhất.
+In practice, bits are often **already present** in a byte array or a sequence of 64-bit words from another API, a binary file, or an application-defined protocol. Calling `set(index)` bit by bit is both verbose and prone to ordering mistakes. `BitSet.valueOf` converts an **existing bit pattern** into a new `BitSet` according to a uniform rule.
 
-Các trường hợp sử dụng:
+Use cases:
 
-- Đọc một bitmap quyền hoặc tập cờ từ `byte[]` do hệ thống đưa vào.
-- Chuyển các word `long[]` thành tập vị trí bit để gọi `get`, `set`, `clear`, `cardinality`.
-- Phân tích một vùng `ByteBuffer`/`LongBuffer` với cùng quy tắc bit, khi source đã ở dạng buffer.
-- Xuất ngược bitmap sang các phần tử nguyên thủy để lưu/trao đổi dữ liệu **khi hai phía cùng thống nhất quy ước**.
+- Reading a permission bitmap or flag set from a `byte[]` passed in by the system.
+- Converting `long[]` words into a set of bit positions to call `get`, `set`, `clear`, `cardinality`.
+- Parsing a `ByteBuffer`/`LongBuffer` region with the same bit rules when the source is already in buffer form.
+- Exporting the bitmap back to primitive elements for storing/exchanging data **when both sides agree on the convention**.
 
-**Giới hạn trách nhiệm:** `BitSet.valueOf` diễn giải **bit pattern**. Nó không xác minh dữ liệu có đúng phiên bản protocol, số lượng cờ hợp lệ hay quyền truy cập nào được phép. Những quy tắc này vẫn phải do ứng dụng kiểm tra.
+**Scope of responsibility:** `BitSet.valueOf` interprets a **bit pattern**. It does not verify whether the data matches a protocol version, valid flag count, or allowed permissions. Those rules must still be checked by the application.
 
-## 2. Những overload cần biết và phiên bản
+## 2. Overloads to Know and Versions
 
-Trong Java SE 17, các overload liên quan gồm:
+In Java SE 17, the relevant overloads include:
 
 ```java
 public static BitSet valueOf(byte[] bytes);
@@ -37,36 +37,36 @@ public static BitSet valueOf(ByteBuffer bb);
 public static BitSet valueOf(LongBuffer lb);
 ```
 
-Đây là **chữ ký rút gọn từ API**, không phải code định nghĩa lại các method. Cả bốn phương thức đều có từ **Java 7**. Hai overload dùng buffer nhận kiểu trong `java.nio`.
+These are **abbreviated signatures from the API**, not code redefining the methods. All four methods have existed since **Java 7**. The two buffer overloads accept types from `java.nio`.
 
-| Phương thức | Dữ liệu đầu vào | Quy tắc chia nhóm | Kết quả |
+| Method | Input data | Grouping rule | Result |
 | --- | --- | --- | --- |
-| `BitSet.valueOf(byte[])` | Mỗi phần tử 8 bit | Bit thấp trong byte trước, phần tử `[0]` trước | `BitSet` mới |
-| `BitSet.valueOf(long[])` | Mỗi phần tử 64 bit | Bit thấp trong long trước, phần tử `[0]` trước | `BitSet` mới |
-| `BitSet.valueOf(ByteBuffer)` | Các byte còn lại từ `position` đến `limit` | Giống `byte[]` | `BitSet` mới |
-| `BitSet.valueOf(LongBuffer)` | Các long còn lại từ `position` đến `limit` | Giống `long[]` | `BitSet` mới |
+| `BitSet.valueOf(byte[])` | 8 bits per element | Low bit in byte first, element `[0]` first | New `BitSet` |
+| `BitSet.valueOf(long[])` | 64 bits per element | Low bit in long first, element `[0]` first | New `BitSet` |
+| `BitSet.valueOf(ByteBuffer)` | Remaining bytes from `position` to `limit` | Same as `byte[]` | New `BitSet` |
+| `BitSet.valueOf(LongBuffer)` | Remaining longs from `position` to `limit` | Same as `long[]` | New `BitSet` |
 
-**Lưu ý cú pháp:** `valueOf` ở đây là **static factory method** của `BitSet`, không phải `byte[].valueOf(...)` hoặc method trên một instance. Muốn gọi cần import:
+**Syntax note:** `valueOf` here is a **static factory method** on `BitSet`, not `byte[].valueOf(...)` or an instance method. To call it, import:
 
 ```java
 import java.util.BitSet;
 ```
 
-Khi đầu vào hợp lệ, phương thức tạo ra một đối tượng `BitSet` **độc lập với mảng/buffer đầu vào** về mặt trạng thái các bit. Việc thay đổi mảng/buffer sau đó không làm những bit đã chuyển đổi thay đổi theo.
+When the input is valid, the method creates a `BitSet` object **independent of the input array/buffer** with respect to bit state. Modifying the array/buffer afterward does not alter the converted bits.
 
-## 3. Công thức chuyển `byte[]` sang bit index
+## 3. Formula for Converting `byte[]` to Bit Index
 
-Java `byte` có **8 bit** nhưng là số có dấu ở mức biểu diễn giá trị (`-128` đến `127`). `BitSet.valueOf(byte[])` không quan tâm đó là số dương hay âm: nó đọc **8 bit của từng phần tử**.
+A Java `byte` has **8 bits** but is a signed number at the value representation level (`-128` to `127`). `BitSet.valueOf(byte[])` does not care whether it is positive or negative: it reads **the 8 bits of each element**.
 
-Với phần tử `bytes[i]`:
+For element `bytes[i]`:
 
-- Các bit trong phần tử có offset `k = 0..7`, trong đó `k=0` là bit có trọng số `2^0`, `k=7` là bit có trọng số `2^7`.
-- Nếu bit `k` của `bytes[i]` bật, `BitSet` sẽ có bit toàn cục ở chỉ số **`8 * i + k`**.
-- Phần tử `bytes[0]` giữ các vị trí `0..7`, `bytes[1]` giữ `8..15`, `bytes[2]` giữ `16..23`…
+- Bits within the element have offset `k = 0..7`, where `k=0` has weight `2^0` and `k=7` has weight `2^7`.
+- If bit `k` of `bytes[i]` is set, `BitSet` will have a global bit at index **`8 * i + k`**.
+- Element `bytes[0]` holds positions `0..7`, `bytes[1]` holds `8..15`, `bytes[2]` holds `16..23`…
 
-Biểu diễn cùng quy tắc bằng một bảng:
+Expressing the same rule in a table:
 
-| Phần tử | Vị trí tương ứng trong BitSet |
+| Element | Corresponding positions in BitSet |
 | --- | --- |
 | `bytes[0]` | `0..7` |
 | `bytes[1]` | `8..15` |
@@ -74,38 +74,38 @@ Biểu diễn cùng quy tắc bằng một bảng:
 | `bytes[3]` | `24..31` |
 | `bytes[i]` | `8*i..8*i+7` |
 
-Điều này thường được mô tả là **little-endian** đối với cách chuyển bit. Nó không có nghĩa `BitSet` dự đoán “endianness của một giao thức” từ dữ liệu; bạn phải **xác nhận giao thức ngoài** đang dùng cùng quy ước.
+This is often described as **little-endian** with respect to bit conversion. It does not mean `BitSet` guesses "the endianness of a protocol" from the data; you must **confirm the external protocol** uses the same convention.
 
-### 3.1. Ví dụ với một byte
+### 3.1. Single-Byte Example
 
 ```java
 BitSet bits = BitSet.valueOf(new byte[] {0x05});
 System.out.println(bits); // {0, 2}
 ```
 
-Đây là snippet với import `java.util.BitSet`. `0x05 = 0000_0101` có bit `0` và bit `2` bật. `BitSet` đánh số từ bit có trọng số nhỏ nhất, nên in `{0, 2}`.
+This is a snippet with `import java.util.BitSet`. `0x05 = 0000_0101` has bit `0` and bit `2` set. `BitSet` numbers from the least significant bit, so it prints `{0, 2}`.
 
-Với bit dấu của byte:
+With the sign bit of a byte:
 
 ```java
 BitSet signBit = BitSet.valueOf(new byte[] {(byte) 0x80});
 System.out.println(signBit); // {7}
 ```
 
-`0x80` có bit `7` bật, nhưng literal số nguyên `0x80` là `128`, vượt phạm vi của `byte`. Cast `(byte)` có chủ đích biểu diễn đúng mẫu 8 bit. Đó là lý do giá trị `(byte) 0x80` được in như `-128` khi chuyển sang dạng số có dấu, nhưng `BitSet` vẫn bật bit `7`, **không có khái niệm “bit âm”**.
+`0x80` has bit `7` set, but the integer literal `0x80` is `128`, exceeding the range of `byte`. The `(byte)` cast intentionally represents that exact 8-bit pattern. That is why `(byte) 0x80` prints as `-128` when viewed as a signed number, yet `BitSet` still sets bit `7`, with **no concept of a "negative bit"**.
 
-### 3.2. Hai byte không phải hai bit
+### 3.2. Two Bytes Are Not Two Bits
 
 ```java
 BitSet bits = BitSet.valueOf(new byte[] {0x01, 0x02});
 System.out.println(bits); // {0, 9}
 ```
 
-`bytes[0] = 0x01` bật chỉ số 0. `bytes[1] = 0x02` bật bit offset 1 của byte thứ hai, nên chỉ số toàn cục là `8 + 1 = 9`. Một lỗi rất phổ biến là tưởng hai phần tử mảng tương ứng đúng hai vị trí 0 và 1 trong `BitSet`; thực tế mỗi phần tử chứa **8 vị trí**.
+`bytes[0] = 0x01` sets index 0. `bytes[1] = 0x02` sets bit offset 1 of the second byte, so the global index is `8 + 1 = 9`. A very common mistake is thinking two array elements correspond to positions 0 and 1 in `BitSet`; in reality, each element holds **8 positions**.
 
-## 4. Chương trình đầy đủ: `valueOf(byte[])` với byte có dấu
+## 4. Complete Program: `valueOf(byte[])` with Signed Bytes
 
-Lưu thành `BitSetBytesDemo.java`:
+Save as `BitSetBytesDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -127,14 +127,14 @@ public class BitSetBytesDemo {
 }
 ```
 
-Biên dịch và chạy JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 --release 17 BitSetBytesDemo.java
 java BitSetBytesDemo
 ```
 
-Stdout đã được kiểm tra bằng `javac`/`java`:
+Stdout verified with `javac`/`java`:
 
 ```text
 bits={0, 7, 9, 23}
@@ -144,59 +144,59 @@ bytes=[-127, 2, -128]
 copied=true
 ```
 
-**Giải từng phần:**
+**Part-by-part breakdown:**
 
-- `input[0] = (byte) 0x81`, nhị phân `1000_0001`, nên bật các bit **0, 7**.
-- `input[1] = (byte) 0x02`, nhị phân `0000_0010`, nên bật chỉ số `8+1 = 9`.
-- `input[2] = (byte) 0x80`, nhị phân `1000_0000`, nên bật chỉ số `16+7 = 23`.
-- `flags.length()` bằng **24**, bởi bit cao nhất đang bật là 23 và `length()` trả vị trí cao nhất + 1.
-- `flags.cardinality()` bằng **4**, vì có đúng bốn bit bật. `length` không phải số lượng bit bật.
-- `flags.toByteArray()` tạo mảng mới có mẫu bit tương ứng; Java in `0x81` thành `-127` và `0x80` thành `-128` do `byte` có dấu.
-- Sau `input[0] = 0`, bit 0 trong `flags` vẫn bật, nên `copied=true`. `valueOf` không duy trì một view sống cùng mảng gốc.
+- `input[0] = (byte) 0x81`, binary `1000_0001`, so it sets bits **0, 7**.
+- `input[1] = (byte) 0x02`, binary `0000_0010`, so it sets index `8+1 = 9`.
+- `input[2] = (byte) 0x80`, binary `1000_0000`, so it sets index `16+7 = 23`.
+- `flags.length()` is **24**, because the highest set bit is 23 and `length()` returns the highest position + 1.
+- `flags.cardinality()` is **4**, because there are exactly four set bits. `length` is not the count of set bits.
+- `flags.toByteArray()` creates a new array with the corresponding bit pattern; Java prints `0x81` as `-127` and `0x80` as `-128` because `byte` is signed.
+- After `input[0] = 0`, bit 0 in `flags` remains set, so `copied=true`. `valueOf` does not maintain a live view over the source array.
 
-Dù mảng nguồn chứa số âm, dữ liệu bitmap **không hề bị từ chối**. Các bit vẫn được nhận đầy đủ, kể cả bit dấu của byte cuối.
+Even though the source array contains negative numbers, the bitmap data **is not rejected**. All bits are read completely, including the sign bit of the last byte.
 
-## 5. Công thức chuyển `long[]` sang bit index
+## 5. Formula for Converting `long[]` to Bit Index
 
-Với `long[]`, mỗi phần tử là một **word 64 bit**:
+For `long[]`, each element is a **64-bit word**:
 
-- `longs[0]` giữ các vị trí bit `0..63`.
-- `longs[1]` giữ `64..127`.
-- `longs[2]` giữ `128..191`.
-- Bit ở offset `k = 0..63` trong `longs[i]` ánh xạ vào **`64*i+k`**.
+- `longs[0]` holds bit positions `0..63`.
+- `longs[1]` holds `64..127`.
+- `longs[2]` holds `128..191`.
+- The bit at offset `k = 0..63` in `longs[i]` maps to **`64*i+k`**.
 
-| Phần tử | Vùng vị trí trong BitSet |
+| Element | Position range in BitSet |
 | --- | --- |
 | `longs[0]` | `0..63` |
 | `longs[1]` | `64..127` |
 | `longs[2]` | `128..191` |
 | `longs[i]` | `64*i..64*i+63` |
 
-Cũng như `byte[]`, Java `long` là kiểu có dấu, nhưng `BitSet` dùng **mẫu 64 bit** chứ không xem một số âm là dữ liệu không hợp lệ.
+Just like `byte[]`, Java `long` is a signed type, yet `BitSet` uses the **64-bit pattern** rather than treating a negative number as invalid data.
 
-Ví dụ:
+Example:
 
 ```java
 BitSet flags = BitSet.valueOf(new long[] {1L, 2L});
 System.out.println(flags); // {0, 65}
 ```
 
-`longs[0]=1L` bật bit 0; `longs[1]=2L` bật bit offset 1 của word thứ hai, tức **bit toàn cục 65**.
+`longs[0]=1L` sets bit 0; `longs[1]=2L` sets bit offset 1 of the second word, which is **global bit 65**.
 
-### 5.1. `Long.MIN_VALUE` là bit nào?
+### 5.1. Which Bit Is `Long.MIN_VALUE`?
 
-`Long.MIN_VALUE` có mẫu bit 64-bit mà chỉ **bit 63** bật (bit dấu). Vì vậy:
+`Long.MIN_VALUE` has a 64-bit pattern where only **bit 63** (the sign bit) is set. Therefore:
 
 ```java
 BitSet oneWord = BitSet.valueOf(new long[] {Long.MIN_VALUE});
 System.out.println(oneWord); // {63}
 ```
 
-Đây là snippet. Nếu `Long.MIN_VALUE` nằm tại `longs[1]`, bit bật sẽ là **64 + 63 = 127**. Không có chỉ số âm.
+This is a snippet. If `Long.MIN_VALUE` is at `longs[1]`, the set bit will be **64 + 63 = 127**. There are no negative indices.
 
-### 5.2. `-1L` chứa 64 bit bật
+### 5.2. `-1L` Contains 64 Set Bits
 
-Biểu diễn bù hai của `-1L` gồm 64 bit 1:
+The two's-complement representation of `-1L` consists of 64 one-bits:
 
 ```java
 BitSet all = BitSet.valueOf(new long[] {-1L});
@@ -205,11 +205,11 @@ System.out.println(all.get(63));       // true
 System.out.println(all.get(64));       // false
 ```
 
-Đây là snippet. Bit 64 không thuộc word đầu (chỉ có các chỉ số 0..63), nên false. Đừng nhầm phép diễn giải bit thành phép diễn giải dấu/độ lớn của số nguyên.
+This is a snippet. Bit 64 does not belong to the first word (which only covers indices 0..63), so it is false. Do not confuse bit-pattern interpretation with signed/magnitude integer interpretation.
 
-## 6. Chương trình đầy đủ: nhiều word và bit dấu của `long`
+## 6. Complete Program: Multiple Words and the Sign Bit of `long`
 
-Lưu thành `BitSetLongsDemo.java`:
+Save as `BitSetLongsDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -239,7 +239,7 @@ javac -encoding UTF-8 --release 17 BitSetLongsDemo.java
 java BitSetLongsDemo
 ```
 
-Stdout đã xác minh:
+Verified stdout:
 
 ```text
 bits={0, 5, 127}
@@ -252,31 +252,31 @@ contains63=true
 contains64=false
 ```
 
-Giải thích:
+Explanation:
 
-- `(1L << 5) | 1L` bật bit 5 và bit 0 trong word thứ nhất; giá trị word bằng **33**.
-- `Long.MIN_VALUE` ở `input[1]` bật bit 63 của **word thứ hai**, tương ứng vị trí toàn cục **127**.
-- Vì bit lớn nhất là 127, `length() = 128`; có ba bit bật nên `cardinality() = 3`.
-- `toLongArray()` trả lại biểu diễn theo các word: `33` và số âm `Long.MIN_VALUE`. Dấu âm chỉ là cách Java hiển thị giá trị `long`.
-- `BitSet.valueOf(new long[]{-1L})` bật chính xác các vị trí `0..63`, tổng cộng 64.
+- `(1L << 5) | 1L` sets bit 5 and bit 0 in the first word; the word's value is **33**.
+- `Long.MIN_VALUE` in `input[1]` sets bit 63 of **the second word**, corresponding to global position **127**.
+- Since the highest bit is 127, `length() = 128`; there are three set bits, so `cardinality() = 3`.
+- `toLongArray()` returns the word-based representation: `33` and the negative number `Long.MIN_VALUE`. The minus sign is merely how Java displays the `long` value.
+- `BitSet.valueOf(new long[]{-1L})` sets exactly positions `0..63`, 64 in total.
 
-**Đặc điểm phiên bản:** `BitSet.valueOf(long[])` đã được bổ sung từ Java 7 và không cần thư viện ngoài JDK. Các phép `<<` và `|` dùng ở đây là phép toán dịch bit/bitwise OR trên `long`, **khác với ký hiệu `|` dùng trong cú pháp multi-catch**.
+**Version note:** `BitSet.valueOf(long[])` was added in Java 7 and requires no external libraries outside the JDK. The `<<` and `|` operators used here are bit-shift and bitwise OR on `long`, **different from the `|` symbol used in multi-catch syntax**.
 
-## 7. Liên hệ giữa mảng byte và mảng long
+## 7. Relationship Between Byte Arrays and Long Arrays
 
-Một word `long` chứa **64 bit = 8 byte**. Nếu cả hai loại mảng dùng **cùng quy ước little-endian**, chúng có thể biểu diễn cùng một `BitSet`.
+One `long` word contains **64 bits = 8 bytes**. If both array types use **the same little-endian convention**, they can represent the exact same `BitSet`.
 
-Ví dụ một tập cờ bật vị trí **0, 9, 70**:
+For example, a flag set with positions **0, 9, 70** enabled:
 
-- Vị trí 0: byte thứ 0, offset 0; long thứ 0, offset 0.
-- Vị trí 9: byte thứ 1, offset 1; long thứ 0, offset 9.
-- Vị trí 70: byte thứ 8, offset 6; long thứ 1, offset 6.
+- Position 0: byte 0, offset 0; long 0, offset 0.
+- Position 9: byte 1, offset 1; long 0, offset 9.
+- Position 70: byte 8, offset 6; long 1, offset 6.
 
-Khi xuất bằng `toByteArray()`, byte thứ 8 sẽ chứa `0x40` (64), còn byte thứ 1 là `0x02` và byte thứ 0 là `0x01`. Khi xuất bằng `toLongArray()`, word thứ nhất là `2^0 + 2^9 = 513`, word thứ hai là `2^6 = 64`.
+When exported with `toByteArray()`, byte 8 contains `0x40` (64), byte 1 is `0x02`, and byte 0 is `0x01`. When exported with `toLongArray()`, the first word is `2^0 + 2^9 = 513` and the second word is `2^6 = 64`.
 
-**Bảng đối chiếu nhanh:**
+**Quick reference table:**
 
-| Bit index | `byte[]`: phần tử / offset | `long[]`: phần tử / offset |
+| Bit index | `byte[]`: element / offset | `long[]`: element / offset |
 | --- | --- | --- |
 | 0 | `[0]` / 0 | `[0]` / 0 |
 | 7 | `[0]` / 7 | `[0]` / 7 |
@@ -287,22 +287,22 @@ Khi xuất bằng `toByteArray()`, byte thứ 8 sẽ chứa `0x40` (64), còn by
 | 70 | `[8]` / 6 | `[1]` / 6 |
 | 127 | `[15]` / 7 | `[1]` / 63 |
 
-Điều này cũng giải thích tại sao **thứ tự word** khác với **thứ tự byte**: tăng một phần tử `long[]` nhảy qua 64 bit, còn tăng một phần tử `byte[]` nhảy qua 8 bit.
+This also explains why **word order** differs from **byte order**: advancing one `long[]` element jumps 64 bits, whereas advancing one `byte[]` element jumps 8 bits.
 
-Không tự làm phép chuyển dựa trên **giá trị thập phân có dấu** của từng byte/long. Mục tiêu là bảo toàn **mẫu bit**.
+Do not perform conversions manually based on **signed decimal values** of individual bytes/longs. The goal is to preserve the **bit pattern**.
 
-## 8. Chuyển ngược và kiểm chứng round-trip
+## 8. Converting Back and Verifying Round-Trip
 
-Hai API đi cùng `valueOf` là:
+Two APIs paired with `valueOf` are:
 
 ```java
 byte[] bytes = flags.toByteArray();
 long[] words = flags.toLongArray();
 ```
 
-Đây là snippet với `BitSet flags` đã định nghĩa. Các array được tạo mới theo thứ tự **little-endian** tương ứng.
+This is a snippet with an already-defined `BitSet flags`. The arrays are newly created in the corresponding **little-endian** order.
 
-Nếu bắt đầu từ một `BitSet` rồi xuất thành `byte[]` hoặc `long[]`, dùng `valueOf` để nhập lại, ta nên nhận được **cùng tập bit bật**:
+If you start from a `BitSet`, export it to `byte[]` or `long[]`, and re-import with `valueOf`, you should get **the same set of enabled bits**:
 
 ```java
 BitSet a = BitSet.valueOf(original.toByteArray());
@@ -312,11 +312,11 @@ boolean sameBytes = a.equals(original);
 boolean sameLongs = b.equals(original);
 ```
 
-Đây là snippet. `equals` so sánh nội dung bit theo logic, không so sánh danh tính đối tượng.
+This is a snippet. `equals` compares logical bit content, not object identity.
 
-### 8.1. Chương trình chạy được: round-trip và bỏ số 0 ở cuối
+### 8.1. Runnable Program: Round-Trip and Trailing-Zero Stripping
 
-Lưu thành `BitSetRoundTripDemo.java`:
+Save as `BitSetRoundTripDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -354,7 +354,7 @@ javac -encoding UTF-8 --release 17 BitSetRoundTripDemo.java
 java BitSetRoundTripDemo
 ```
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ```text
 bytes=[1, 2, 0, 0, 0, 0, 0, 0, 64]
@@ -367,44 +367,44 @@ trailingZerosSame=true
 zeroWords=[]
 ```
 
-**Những điều bắt buộc hiểu:**
+**Key takeaways:**
 
-- `toByteArray` cần 9 byte để chứa vị trí bit cao nhất 70 (byte thứ 8), nên output có các byte zero nằm **ở giữa**.
-- `toLongArray` chỉ cần hai word, với giá trị `513` và `64`.
-- `fromBytes=true` và `fromLongs=true` chứng minh cả hai biểu diễn tái tạo cùng **tập bit**, không nhất thiết cùng metadata/độ dài mảng nguồn gốc.
-- Xóa bit 70 khiến bit cao nhất còn bật là 9; do đó `toByteArray()` rút còn hai byte `[1, 2]`, `toLongArray()` còn một word `[513]`.
-- `new byte[]{1,0,0}` và `new byte[]{1}` có cùng nội dung bit bật: bit 0. `BitSet` không lưu thông tin “đã có ba byte nguồn”.
-- `new long[]{0L,0L}` tạo tập bit trống; `toLongArray()` trả mảng rỗng `[]`.
+- `toByteArray` needs 9 bytes to reach the highest bit position 70 (byte 8), so the output contains **interior** zero bytes.
+- `toLongArray` only needs two words, with values `513` and `64`.
+- `fromBytes=true` and `fromLongs=true` prove both representations reconstruct the same **bit set**, not necessarily the same original source array metadata/length.
+- Clearing bit 70 leaves 9 as the highest set bit; therefore `toByteArray()` shrinks to two bytes `[1, 2]` and `toLongArray()` shrinks to one word `[513]`.
+- `new byte[]{1,0,0}` and `new byte[]{1}` have the same set bit content: bit 0. `BitSet` does not store information saying "there were three source bytes".
+- `new long[]{0L,0L}` produces an empty bit set; `toLongArray()` returns an empty array `[]`.
 
-**Điểm dễ nhầm:** round-trip `BitSet → byte[] → BitSet` bảo toàn **các bit bật**, nhưng round-trip `byte[] gốc → BitSet → byte[]` **không nhất thiết bảo toàn số byte ban đầu** nếu byte cuối toàn 0. `BitSet` là tập bit, không phải container nguyên xi của độ dài buffer nguồn.
+**Easy-to-miss point:** the round-trip `BitSet → byte[] → BitSet` preserves **the set bits**, whereas the round-trip `original byte[] → BitSet → byte[]` **does not necessarily preserve the original byte count** if trailing bytes are all zero. `BitSet` is a set of bits, not a verbatim container for source buffer length.
 
-## 9. `length()`, `cardinality()`, `size()` và độ dài mảng khác nhau
+## 9. `length()`, `cardinality()`, `size()`, and Array Lengths Differ
 
-Để tránh sai khi chuyển đổi, cần phân biệt:
+To avoid errors when converting, distinguish:
 
-- `length()`: **vị trí bit cao nhất đang bật + 1**; nếu không có bit nào bật, trả 0.
-- `cardinality()`: số lượng bit có giá trị true.
-- `size()`: số bit mà **biểu diễn nội bộ** hiện có thể chứa; không phải số bit đang bật, cũng không phải cam kết định dạng dữ liệu.
-- `toByteArray().length`: số byte tối thiểu để chứa vị trí bit cao nhất bật, bằng `ceil(length()/8)` nếu có bit bật.
-- `toLongArray().length`: số word tối thiểu để chứa vị trí bit cao nhất bật, bằng `ceil(length()/64)` nếu có bit bật.
+- `length()`: **highest set bit position + 1**; returns 0 if no bits are set.
+- `cardinality()`: number of bits with value true.
+- `size()`: number of bits the **internal representation** can currently hold; not the count of set bits, and not a data-format guarantee.
+- `toByteArray().length`: minimum number of bytes to hold the highest set bit position, equal to `ceil(length()/8)` if any bit is set.
+- `toLongArray().length`: minimum number of words to hold the highest set bit position, equal to `ceil(length()/64)` if any bit is set.
 
-Nếu tập bit rỗng, cả `toByteArray()` và `toLongArray()` trả array **độ dài 0**; không nhất thiết trả một array gồm toàn zero với độ dài mà bạn đã cấp ở input.
+If the bit set is empty, both `toByteArray()` and `toLongArray()` return a **0-length array**; they do not return an all-zero array of whatever length you originally supplied on input.
 
-**Hệ quả thực tế:** không dùng `BitSet.size()` để làm số byte phải ghi ra file hay network. Đây là chi tiết capacity của implementation, còn dữ liệu serialize theo `toByteArray()`/`toLongArray()` dựa trên bit thực sự bật.
+**Practical consequence:** do not use `BitSet.size()` as the number of bytes to write to a file or network. That is an implementation capacity detail, whereas serialized data from `toByteArray()`/`toLongArray()` depends on which bits are actually set.
 
-### 9.1. Những số 0 bị “mất” ở đâu?
+### 9.1. Where Do the Zeros "Disappear"?
 
-Mảng nguồn `new byte[]{1, 0, 0}` có thêm hai byte zero ở **cuối dãy**. Sau khi nhập vào BitSet, cả hai byte này không chứa bit bật nào; khi xuất ngược, chúng không được giữ lại. Nhưng với `new byte[]{1, 0, 2}`, byte zero **ở giữa** vẫn xuất hiện nếu xuất mảng bởi byte thứ ba có bit bật.
+The source array `new byte[]{1, 0, 0}` has two extra zero bytes at the **end of the array**. Once imported into BitSet, neither of those bytes holds any set bit; when exported back, they are omitted. However, with `new byte[]{1, 0, 2}`, the **middle** zero byte still appears on export because the third byte has a set bit.
 
-Đây là lý do phải tách biệt giữa **nội dung bitmap logic** và **chiều dài khung dữ liệu ngoài**.
+This is why you must separate **logical bitmap content** from **outer data frame length**.
 
-## 10. Xuất mảng cố định độ dài khi giao thức yêu cầu
+## 10. Exporting a Fixed-Length Array When a Protocol Requires It
 
-Nếu hệ thống gửi đúng 4 byte hoặc 16 byte cho một trường bitmap, `toByteArray()` không tự giữ chiều dài ấy. Bạn cần **quy định số byte cố định ở tầng serialization**, đồng thời kiểm tra bitset không vượt phạm vi.
+If a system transmits exactly 4 bytes or 16 bytes for a bitmap field, `toByteArray()` does not automatically maintain that length. You must **enforce the fixed byte count at the serialization layer** while also checking that the bitset does not exceed bounds.
 
-Một ví dụ nhỏ có kiểm tra lỗi rõ ràng:
+A small example with explicit error checking:
 
-Lưu thành `BitSetFixedWidthDemo.java`:
+Save as `BitSetFixedWidthDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -444,7 +444,7 @@ javac -encoding UTF-8 --release 17 BitSetFixedWidthDemo.java
 java BitSetFixedWidthDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 fixed=[1, 0, 0, 0]
@@ -452,49 +452,49 @@ error=bit set does not fit
 nullInput=NullPointerException
 ```
 
-**Phân tích:**
+**Analysis:**
 
-1. `flags` chỉ bật bit 0. `toByteArray()` là `[1]`, nhưng `Arrays.copyOf(..., 4)` **đệm ba byte 0** vào cuối để khớp chiều dài protocol.
-2. Nếu bật bit 32, không thể chứa trong bốn byte (chỉ đủ vị trí 0..31). `encode` từ chối thay vì âm thầm cắt mất bit.
-3. So sánh sử dụng `(long) widthBytes * Byte.SIZE` để tránh overflow khi nhân hai giá trị `int` lớn. `Byte.SIZE` là hằng số 8.
-4. `BitSet.valueOf((byte[]) null)` ném NPE. Phải cast kiểu khi minh họa với null vì có **nhiều overload `valueOf`**; biểu thức `valueOf(null)` không đủ chỉ rõ lựa chọn nào.
+1. `flags` only has bit 0 set. `toByteArray()` is `[1]`, but `Arrays.copyOf(..., 4)` **pads three 0 bytes** at the end to match the protocol length.
+2. If bit 32 is set, it cannot fit in four bytes (which only cover positions 0..31). `encode` rejects it instead of silently truncating bits.
+3. The comparison uses `(long) widthBytes * Byte.SIZE` to prevent overflow when multiplying large `int` values. `Byte.SIZE` is the constant 8.
+4. `BitSet.valueOf((byte[]) null)` throws NPE. You must cast when demonstrating with null because there are **multiple `valueOf` overloads**; `valueOf(null)` is ambiguous.
 
-**Không lấy chương trình này làm định dạng protocol mặc định** nếu một phía dùng big-endian hoặc có header/version/checksum riêng. Đây là kỹ thuật xuất **đúng chiều dài**, không tự thay thế tài liệu đặc tả nhị phân giữa các hệ thống.
+**Do not treat this program as a default protocol format** if one side uses big-endian or has its own header/version/checksum. This is a technique for exporting an **exact length**, not a substitute for a binary specification between systems.
 
-### 10.1. Mỗi bên cần thống nhất thêm điều gì?
+### 10.1. What Else Must Both Sides Agree On?
 
-Khi lưu/truyền bitmap, hãy xác nhận rõ:
+When storing/transmitting bitmaps, explicitly confirm:
 
-- Số bit tối đa và số byte/word được phép.
-- Cách đánh số bit: bit 0 là cờ nào, bit 7 là cờ nào, bit 64 là cờ nào.
-- Byte order/word order và cách đóng gói từ dữ liệu bên ngoài.
-- Định dạng có giữ zero ở cuối không, hoặc truyền riêng chiều dài gốc?
-- Cách xử lý byte thừa, bit ngoài phạm vi và dữ liệu null.
-- Giới hạn kích thước đầu vào trước khi cấp phát memory từ nguồn không tin cậy.
-- Tính tương thích khi nâng phiên bản giao thức hoặc thêm cờ mới.
+- Maximum bit count and allowed byte/word count.
+- Bit numbering: which flag is bit 0, bit 7, bit 64.
+- Byte order/word order and how external data is packed.
+- Whether the format preserves trailing zeros or transmits original length separately.
+- How to handle extra bytes, out-of-range bits, and null data.
+- Input size limits before allocating memory from untrusted sources.
+- Compatibility when upgrading protocol versions or adding new flags.
 
-`BitSet.valueOf` giúp thực hiện **bước chuyển bit**, không thay việc thiết kế và xác nhận protocol.
+`BitSet.valueOf` handles the **bit conversion step**; it does not replace designing and validating the protocol.
 
-## 11. Ngoài mảng: `valueOf(ByteBuffer)` và `valueOf(LongBuffer)`
+## 11. Beyond Arrays: `valueOf(ByteBuffer)` and `valueOf(LongBuffer)`
 
-Khi làm việc với NIO, bạn có thể đang có `ByteBuffer` hoặc `LongBuffer` thay vì array. Hai overload:
+When working with NIO, you may have a `ByteBuffer` or `LongBuffer` instead of an array. The two overloads:
 
 ```java
 BitSet fromBytes = BitSet.valueOf(byteBuffer);
 BitSet fromWords = BitSet.valueOf(longBuffer);
 ```
 
-Đây là snippet với hai biến buffer đã có. Các giá trị **được lấy trong phần còn lại của buffer** — khoảng từ `position` đến `limit`, không tự đọc mọi phần tử trong toàn bộ capacity.
+This is a snippet with two existing buffer variables. Values **are taken from the remaining portion of the buffer** — the range from `position` to `limit`, rather than reading every element across the entire capacity.
 
-- `BitSet.valueOf(ByteBuffer)` coi mỗi byte còn lại là 8 bit, byte đầu tiên trong vùng remaining có các bit `0..7`.
-- `BitSet.valueOf(LongBuffer)` coi mỗi long còn lại là 64 bit, word đầu tiên có các bit `0..63`.
-- Các method này **không thay đổi `position`/`limit`** của buffer đầu vào.
-- Các bit được sao chép vào BitSet mới; không duy trì live view của buffer.
-- `BitSet.valueOf(ByteBuffer)` xác định thứ tự bit **bên trong các byte** theo quy tắc như byte[], không để thuộc tính `ByteBuffer.order()` tự diễn dịch thành big-endian bitmap.
+- `BitSet.valueOf(ByteBuffer)` treats each remaining byte as 8 bits, with the first byte in the remaining region holding bits `0..7`.
+- `BitSet.valueOf(LongBuffer)` treats each remaining long as 64 bits, with the first word holding bits `0..63`.
+- These methods **do not modify `position` or `limit`** of the input buffer.
+- Bits are copied into the new BitSet; no live view of the buffer is kept.
+- `BitSet.valueOf(ByteBuffer)` determines bit ordering **within bytes** using the same rules as `byte[]`, without letting `ByteBuffer.order()` reinterpret it as a big-endian bitmap.
 
-### 11.1. Ví dụ có thể chạy: region, position, limit và copy
+### 11.1. Runnable Example: Region, Position, Limit, and Copy
 
-Lưu thành `BitSetBuffersDemo.java`:
+Save as `BitSetBuffersDemo.java`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -533,7 +533,7 @@ javac -encoding UTF-8 --release 17 BitSetBuffersDemo.java
 java BitSetBuffersDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 byteBits={0, 9}
@@ -545,69 +545,69 @@ longPosition=1
 longLimit=3
 ```
 
-**Đọc ví dụ:**
+**Reading the example:**
 
-- `ByteBuffer` ban đầu có bốn byte, nhưng `position=1` và `limit=3` nghĩa là chỉ hai byte ở vị trí **1, 2** tham gia chuyển đổi, có giá trị `1, 2`. Vì vậy bit bật là `0` và `9`. Byte `99` ở trước position và byte `4` ở sau limit không tham gia.
-- `order(ByteOrder.BIG_ENDIAN)` ở ví dụ giúp chứng minh rằng `valueOf(ByteBuffer)` không đảo cách đánh số bit theo “big-endian mode” của buffer.
-- Sau khi chuyển, `position` vẫn là 1, `limit` vẫn là 3; đồng thời sửa phần tử byte nguồn tại index 1 không làm tắt bit 0 đã chuyển vào BitSet (`byteCopied=true`).
-- `LongBuffer` chọn hai word tại vị trí 1 và 2, tương ứng `1L` và `Long.MIN_VALUE`. Hai bit bật là **0** và **127**. Position và limit giữ nguyên.
+- `ByteBuffer` initially has four bytes, but `position=1` and `limit=3` mean only two bytes at indices **1, 2** participate in conversion, with values `1, 2`. Therefore, the set bits are `0` and `9`. Byte `99` before position and byte `4` at/after limit do not participate.
+- `order(ByteOrder.BIG_ENDIAN)` in the example proves that `valueOf(ByteBuffer)` does not reverse bit numbering according to the buffer's "big-endian mode".
+- After conversion, `position` is still 1 and `limit` is still 3; furthermore, modifying the source byte at index 1 does not clear bit 0 already copied into BitSet (`byteCopied=true`).
+- `LongBuffer` selects two words at indices 1 and 2, corresponding to `1L` and `Long.MIN_VALUE`. The two set bits are **0** and **127**. Position and limit remain unchanged.
 
-### 11.2. Khác biệt với việc đọc một giá trị `long` từ byte buffer
+### 11.2. Difference from Reading a `long` Value from a ByteBuffer
 
-`ByteBuffer.getLong()` diễn giải **tám byte** thành một giá trị `long` theo byte order cấu hình của buffer. `BitSet.valueOf(ByteBuffer)` lại coi **từng byte** như những nhóm 8 bit riêng theo quy tắc `BitSet`.
+`ByteBuffer.getLong()` interprets **eight bytes** as a single `long` value according to the buffer's configured byte order. `BitSet.valueOf(ByteBuffer)`, by contrast, treats **each byte** as its own 8-bit group according to `BitSet` rules.
 
-Nếu ứng dụng chủ động parse `long` từ một `ByteBuffer` big-endian rồi đưa nó vào `BitSet.valueOf(long[])`, kết quả có thể khác với việc đưa trực tiếp tám byte vào `BitSet.valueOf(byte[])`. Muốn hai cách phù hợp, phải chuẩn hóa byte/word order theo protocol trước khi chuyển đổi.
+If an application explicitly parses a `long` from a big-endian `ByteBuffer` and then passes it to `BitSet.valueOf(long[])`, the result may differ from passing eight bytes directly to `BitSet.valueOf(byte[])`. To make the two approaches match, normalize byte/word order per protocol before converting.
 
-Đừng dựa vào byte order mặc định của một runtime hoặc định dạng binary để suy đoán. Hãy viết test với các byte **không đối xứng** (ví dụ `1, 2` thay vì toàn 0) để bắt lỗi đảo thứ tự.
+Do not guess based on a runtime's or binary format's default byte order. Write tests with **asymmetric** bytes (for example `1, 2` instead of all 0s) to catch order-reversal bugs.
 
-## 12. Snapshot và tính độc lập của dữ liệu đầu vào
+## 12. Snapshot and Input Independence
 
-`valueOf` không “gắn” `BitSet` vào mảng nguồn. Trong `BitSetBytesDemo`, sau khi gọi `valueOf(input)` rồi sửa `input[0]`, nội dung `flags` không đổi.
+`valueOf` does not "attach" the `BitSet` to the source array. In `BitSetBytesDemo`, after calling `valueOf(input)` and mutating `input[0]`, the contents of `flags` did not change.
 
-Điều ngược lại cũng quan trọng: `toByteArray()` và `toLongArray()` trả về **mảng chứa dữ liệu biểu diễn được tạo cho lời gọi**, không phải một cơ chế để bạn sửa live state của BitSet qua array đó. Nếu muốn bật/tắt bit, hãy gọi `set`/`clear`/`flip` trên chính `BitSet`.
+The reverse is also important: `toByteArray()` and `toLongArray()` return **an array containing the bit representation generated for that call**, not a mechanism to mutate live BitSet state through that array. To set or clear bits, call `set`/`clear`/`flip` on the `BitSet` itself.
 
-### 12.1. Tại sao cần chú ý trong code nhiều thread?
+### 12.1. Why Does This Matter in Multithreaded Code?
 
-`BitSet` là **mutable** và không có cam kết thread-safe cho các thay đổi đồng thời không được đồng bộ. Việc factory trả một snapshot độc lập với array nguồn **không** khiến mọi thao tác cập nhật BitSet từ nhiều thread đều an toàn. Nếu chia sẻ một BitSet đang bị sửa giữa các thread, dùng đồng bộ hoặc thiết kế chia sẻ phù hợp với yêu cầu nhất quán.
+`BitSet` is **mutable** and provides no thread-safety guarantees for unsynchronized concurrent modifications. The fact that the factory returns a snapshot independent of the source array **does not** make concurrent updates to a BitSet from multiple threads safe. If sharing a mutated BitSet across threads, use synchronization or a sharing design appropriate for your consistency requirements.
 
-Ở đầu vào không tin cậy, cũng cần giới hạn kích thước mảng/buffer trước khi tạo BitSet để tránh mức sử dụng bộ nhớ ngoài dự kiến. `valueOf` không là một bộ kiểm tra an ninh cho data format.
+For untrusted inputs, also cap array/buffer sizes before constructing a BitSet to avoid unexpected memory consumption. `valueOf` is not a security validator for data formats.
 
-## 13. Lỗi thường gặp với byte có dấu
+## 13. Common Pitfalls with Signed Bytes
 
-Java `byte` chỉ biểu diễn trực tiếp các giá trị `-128..127`. Một số byte trong định dạng binary có bit cao nhất bật nên in ra thành số âm.
+Java `byte` only directly represents values `-128..127`. Some bytes in binary formats have the highest bit set and thus print as negative numbers.
 
-Ví dụ:
+Example:
 
 ```java
-byte signed = (byte) 0xFF; // Giá trị Java là -1.
+byte signed = (byte) 0xFF; // Java value is -1.
 int unsigned = signed & 0xFF; // 255.
 BitSet bits = BitSet.valueOf(new byte[] {signed});
 ```
 
-Đây là snippet. `0xFF` có đủ tám bit bật nên kết quả có các vị trí `0..7`. Phép `& 0xFF` có ích nếu cần **hiển thị hoặc xử lý byte như số nguyên không dấu**, nhưng **không bắt buộc** để `BitSet.valueOf` đọc đúng bit: factory đã định nghĩa ánh xạ qua mẫu 8 bit.
+This is a snippet. `0xFF` has all eight bits set, so the result contains positions `0..7`. `& 0xFF` is useful if you need to **display or process the byte as an unsigned integer**, but it is **not required** for `BitSet.valueOf` to read bits properly: the factory defines its mapping over the 8-bit pattern.
 
-Đừng chuyển một byte âm thành chuỗi thập phân rồi parse ngược và kỳ vọng bảo toàn protocol nếu không có định dạng rõ. Hãy giữ dữ liệu ở dạng `byte[]`/`ByteBuffer` và dùng bitwise operations đúng chỗ.
+Do not convert a negative byte to a decimal string, parse it back, and expect to preserve protocol semantics without an explicit format. Keep data in `byte[]`/`ByteBuffer` form and use bitwise operations in the right places.
 
-### 13.1. Dịch bit trên byte cần nhớ phép nâng kiểu
+### 13.1. Bit Shifting on Bytes Requires Remembering Type Promotion
 
-Trong Java, toán tử dịch trên `byte` thường nâng toán hạng thành `int`. Khi viết tiện ích tự đọc từng bit, một cách minh bạch là:
+In Java, shift operators on `byte` normally promote the operand to `int`. When writing a utility to read individual bits manually, a clear pattern is:
 
 ```java
 int unsigned = bytes[i] & 0xFF;
 boolean set = (unsigned & (1 << offset)) != 0;
 ```
 
-Đây là snippet với `byte[] bytes`, `i` là chỉ số phần tử hợp lệ và `offset = 0..7`. Nhưng nếu mục tiêu chỉ là chuyển **toàn bộ mảng**, dùng `BitSet.valueOf(bytes)` đơn giản và ít sai hơn.
+This is a snippet with `byte[] bytes`, a valid element index `i`, and `offset = 0..7`. However, if the goal is simply to convert the **entire array**, calling `BitSet.valueOf(bytes)` is simpler and less error-prone.
 
-### 13.2. Đọc little-endian không phải đảo tất cả bit
+### 13.2. Little-Endian Reading Does Not Mean Reversing All Bits
 
-“Little-endian” ở đây có nghĩa byte đầu chứa các chỉ số thấp và bit thấp trong mỗi byte ứng với chỉ số thấp. Nó **không** yêu cầu dùng `Integer.reverse` hay đảo chuỗi nhị phân của từng phần tử trước khi gọi `valueOf`. Tự đảo thêm một lần thường khiến bit 0 trở thành bit 7 hoặc đổi thứ tự nhóm, tạo lỗi rất khó thấy khi dữ liệu chỉ toàn 0.
+"Little-endian" here means the first byte holds the lower indices and the lower bits in each byte correspond to lower indices. It does **not** require calling `Integer.reverse` or reversing the binary string of each element before calling `valueOf`. Reversing bits manually a second time typically turns bit 0 into bit 7 or swaps group order, creating subtle bugs that are hard to notice when data is mostly zeros.
 
-## 14. Lỗi thường gặp với `long` có dấu và dịch bit
+## 14. Common Pitfalls with Signed `long` and Bit Shifting
 
-`Long.MIN_VALUE` là mẫu có bit dấu bật; `-1L` là mẫu toàn bit 1. `BitSet` đánh số bit từ 0, nên không có bit “-63” hoặc “bit âm”.
+`Long.MIN_VALUE` is the pattern with the sign bit set; `-1L` is the all-ones pattern. `BitSet` numbers bits from 0, so there is no bit "-63" or "negative bit".
 
-Ví dụ:
+Example:
 
 ```java
 long word = 1L << 63; // Long.MIN_VALUE.
@@ -615,134 +615,134 @@ BitSet flags = BitSet.valueOf(new long[] {word});
 System.out.println(flags.get(63)); // true
 ```
 
-Đây là snippet. Về biểu diễn số, word là số âm; về biểu diễn bit, nó có đúng bit 63 bật.
+This is a snippet. Numerically, `word` is negative; as a bit representation, it has bit 63 set.
 
-**Cẩn thận khi tạo mask:** sử dụng `1L << k` để thao tác với word 64-bit, không dùng `1 << k` khi `k` có thể đến 63. `1` là `int` 32-bit; ngữ nghĩa số bit dịch của `int` khác `long` và sẽ tạo mask sai khi tính bit cao.
+**Be careful when creating masks:** use `1L << k` when manipulating 64-bit words, not `1 << k` when `k` can reach 63. `1` is a 32-bit `int`; `int` shift-count semantics differ from `long` and will produce the wrong mask when computing high bits.
 
-Tuy nhiên, nếu đã có cả mảng `long[]`, không cần tự tách từng mask rồi gọi `BitSet.set` — `valueOf(longs)` thực hiện chuyển đổi cho toàn bộ mẫu bit.
+However, if you already have an entire `long[]` array, there is no need to extract masks manually and call `BitSet.set` — `valueOf(longs)` performs the conversion for the whole bit pattern.
 
-## 15. `BitSet` có giống một mảng `boolean[]` cố định không?
+## 15. Is `BitSet` Just Like a Fixed `boolean[]` Array?
 
-Không hoàn toàn.
+Not quite.
 
-- `boolean[]` giữ **độ dài do caller cấp** ngay cả nếu tất cả phần tử false.
-- `BitSet` lưu tập vị trí true với khả năng mở rộng. `length()` gắn với bit cao nhất true, **không phải độ dài logic ban đầu của bài toán**.
-- `BitSet` rất hữu ích cho các tập bit tương đối lớn, phép tập hợp như `and`, `or`, `xor` hoặc duyệt bit bật bằng `nextSetBit`.
-- Một `BitSet` tạo từ `byte[]`/`long[]` không lưu độ dài gốc của array trong một trường contract có thể truy xuất; số zero ở cuối không được phân biệt.
+- `boolean[]` keeps **the caller-supplied length** even if every element is false.
+- `BitSet` stores the set of true positions with dynamic growth. `length()` is tied to the highest true bit, **not the problem's original logical length**.
+- `BitSet` is very useful for fairly large bit sets, set operations like `and`, `or`, `xor`, or iterating set bits with `nextSetBit`.
+- A `BitSet` created from `byte[]`/`long[]` does not store the original array length in any queryable contract field; trailing zeros are not distinguished.
 
-Nếu bài toán cần đúng 128 cờ (kể cả tất cả đều false), ứng dụng phải giữ **độ dài 128** như một thông tin riêng hoặc theo đặc tả protocol, không suy ra từ `flags.length()`.
+If a problem requires exactly 128 flags (even when all are false), the application must retain **length 128** as separate information or per protocol specification, rather than inferring it from `flags.length()`.
 
-Nếu mỗi bit biểu diễn một **trạng thái đa giá trị** hoặc cần giữ metadata riêng, dùng BitSet có thể không phù hợp. Lựa chọn cấu trúc dữ liệu theo hợp đồng hơn là chỉ tối ưu vài byte bộ nhớ.
+If each bit represents a **multi-valued state** or needs per-item metadata, `BitSet` may not be appropriate. Choose data structures based on the contract rather than merely optimizing a few bytes of memory.
 
-## 16. Bảng nhận diện nhanh các sai lầm
+## 16. Quick Mistake Identification Table
 
-| Hiểu hoặc viết sai | Vì sao không đúng | Hướng đúng |
+| Misconception or wrong code | Why it is incorrect | Right direction |
 | --- | --- | --- |
-| `bytes[1]` là bit 1 | Mỗi byte chứa 8 bit | Byte 1 ánh xạ vào bit 8..15 |
-| `longs[1]` là bit 1 | Mỗi long chứa 64 bit | Long 1 ánh xạ vào bit 64..127 |
-| `0x80` là byte dương 128 | Java byte là signed | Dùng `(byte) 0x80`; bit 7 vẫn bật |
-| `Long.MIN_VALUE` biểu diễn “bit âm” | BitSet có chỉ số không âm | Mẫu bit Long.MIN_VALUE bật bit 63 |
-| `valueOf` thay đổi mảng đầu vào | Factory tạo BitSet độc lập | Mảng đầu vào không trở thành live view |
-| Sửa `toByteArray()[i]` là sửa BitSet | Mảng xuất ra không phải view cập nhật trực tiếp | Dùng `set`/`clear`/`flip` |
-| `length() == cardinality()` | Một cái là bit cao nhất + 1, một cái đếm bit true | Dùng đúng method |
-| `size()` bằng kích thước dữ liệu serialize | `size` nói về capacity nội bộ | Dùng output array length và protocol |
-| Xuất ngược phải giữ mọi byte zero cuối | BitSet không lưu độ dài input | Truyền length riêng hoặc pad đúng width |
-| `ByteBuffer.valueOf` đọc toàn bộ capacity | Chỉ đọc vùng remaining | Kiểm tra `position` và `limit` |
-| `ByteBuffer.order(BIG_ENDIAN)` đảo bit của BitSet | `valueOf(ByteBuffer)` có quy tắc byte/bit riêng | Chuyển byte order chủ động ở tầng protocol |
-| Dùng `1 << 63` tạo bit cao trên long | `1` là int 32-bit | Dùng `1L << 63` |
-| Đọc dữ liệu nhị phân ngoài không kiểm tra độ dài | Dễ lỗi dữ liệu, lãng phí RAM hoặc sai schema | Validate kích thước/range/version trước |
-| Dùng BitSet mutable đồng thời không đồng bộ | Không có bảo đảm mọi mutation thread-safe | Đồng bộ hoặc dùng thiết kế bất biến/chia ownership |
-| Truyền `BitSet.valueOf(null)` để thử null | Có nhiều overload nên lời gọi mơ hồ | Cast rõ kiểu như `(byte[]) null` |
-| Tự tin rằng mọi protocol bitmap đều little-endian | Protocol bên ngoài có thể khác | Chuẩn hóa endian theo đặc tả trước |
+| `bytes[1]` is bit 1 | Each byte holds 8 bits | Byte 1 maps to bits 8..15 |
+| `longs[1]` is bit 1 | Each long holds 64 bits | Long 1 maps to bits 64..127 |
+| `0x80` is positive byte 128 | Java byte is signed | Use `(byte) 0x80`; bit 7 is still set |
+| `Long.MIN_VALUE` represents a "negative bit" | BitSet uses non-negative indices | The Long.MIN_VALUE bit pattern sets bit 63 |
+| `valueOf` mutates the input array | Factory creates an independent BitSet | Input array does not become a live view |
+| Editing `toByteArray()[i]` edits the BitSet | Exported array is not a direct update view | Use `set`/`clear`/`flip` |
+| `length() == cardinality()` | One is highest bit + 1, the other counts true bits | Use the right method |
+| `size()` equals serialized data size | `size` describes internal capacity | Use output array length and protocol |
+| Exporting back must preserve all trailing zero bytes | BitSet does not store input length | Pass length separately or pad to width |
+| `ByteBuffer.valueOf` reads full capacity | Only reads the remaining region | Check `position` and `limit` |
+| `ByteBuffer.order(BIG_ENDIAN)` reverses BitSet bits | `valueOf(ByteBuffer)` has its own byte/bit rule | Convert byte order explicitly at protocol layer |
+| Using `1 << 63` to create a high bit on long | `1` is a 32-bit int | Use `1L << 63` |
+| Reading external binary data without length checks | Risks bad data, wasted RAM, or schema mismatch | Validate size/range/version first |
+| Using mutable BitSet concurrently without sync | No guarantee that mutations are thread-safe | Synchronize or use immutable/ownership design |
+| Passing `BitSet.valueOf(null)` to test null | Multiple overloads make the call ambiguous | Cast explicitly, e.g., `(byte[]) null` |
+| Assuming all bitmap protocols are little-endian | External protocols may differ | Normalize endianness per specification first |
 
-## 17. Checklist trước khi dùng `valueOf` trong sản phẩm
+## 17. Checklist Before Using `valueOf` in Production
 
-1. **Dữ liệu gốc là gì?** `byte[]`, `long[]`, `ByteBuffer`, `LongBuffer` hay một định dạng file/network khác?
-2. **Bit numbering có thống nhất không?** Bit 0 tương ứng cờ nào; offset trong byte/long được đánh theo thứ tự nào?
-3. **Nguồn có big-endian không?** Nếu có, chuyển sang thứ tự mong muốn trước khi dùng `BitSet.valueOf`.
-4. **Số bit logic là bao nhiêu?** Có cần lưu riêng chiều dài kể cả các bit cuối đều 0?
-5. **Phương thức xuất nào đúng?** `toByteArray` hay `toLongArray`, và có cần pad đúng size không?
-6. **Giới hạn dữ liệu đã được kiểm tra chưa?** Không để input quá lớn hoặc bật bit vượt phạm vi mà protocol không cho phép.
-7. **Có cần kiểm tra giá trị null không?** `valueOf` không dùng null làm mã hóa cho “tập rỗng”.
-8. **Có coi âm là lỗi không?** Với bit pattern, byte/long âm vẫn hợp lệ; đừng tự từ chối.
-9. **Có chia sẻ BitSet mutable cho nhiều luồng không?** Cần cơ chế đồng bộ thích hợp.
-10. **Đã có test cho các ranh giới 7/8, 63/64, 127/128 và trailing zero chưa?**
-11. **Đã test round-trip theo chuẩn ngoài chưa?** `BitSet` có thể round-trip logic nhưng không giữ nguyên frame length.
-12. **Phiên bản Java có đúng không?** Các overload valueOf trong bài có từ Java 7, chạy được trên JDK 17+; lệnh biên dịch các demo đặt `--release 17` rõ ràng.
+1. **What is the source data?** `byte[]`, `long[]`, `ByteBuffer`, `LongBuffer`, or another file/network format?
+2. **Is bit numbering consistent?** Which flag corresponds to bit 0; in what order are offsets within a byte/long numbered?
+3. **Is the source big-endian?** If so, convert to the expected order before calling `BitSet.valueOf`.
+4. **How many logical bits are there?** Do you need to store length separately even if trailing bits are 0?
+5. **Which export method is right?** `toByteArray` or `toLongArray`, and do you need to pad to exact size?
+6. **Are data bounds checked?** Prevent oversized inputs or setting bits outside the protocol's allowed range.
+7. **Is null checking needed?** `valueOf` does not use null as an encoding for an "empty set".
+8. **Are negative numbers treated as errors?** For bit patterns, negative bytes/longs are valid; do not reject them.
+9. **Is a mutable BitSet shared across threads?** Appropriate synchronization is needed.
+10. **Are boundary tests in place for 7/8, 63/64, 127/128, and trailing zeros?**
+11. **Have round-trips been tested against the external spec?** `BitSet` round-trips logically, but does not preserve frame length.
+12. **Is the Java version right?** The `valueOf` overloads in this lesson exist since Java 7 and run on JDK 17+; demo compile commands set `--release 17` explicitly.
 
-## 18. Bài tập thực hành có đáp án
+## 18. Practice Exercises with Answers
 
-**Bài 1.** `BitSet.valueOf(new byte[]{0x01, 0x02})` bật các vị trí nào?  
-**Đáp án:** `0` và `9`, không phải 0 và 1.
+**Exercise 1.** Which positions does `BitSet.valueOf(new byte[]{0x01, 0x02})` turn on?  
+**Answer:** `0` and `9`, not 0 and 1.
 
-**Bài 2.** `BitSet.valueOf(new byte[]{(byte)0x80})` có `cardinality` và `length` bằng bao nhiêu?  
-**Đáp án:** `cardinality() = 1`, `length() = 8`, vì bit 7 bật.
+**Exercise 2.** What are `cardinality` and `length` for `BitSet.valueOf(new byte[]{(byte)0x80})`?  
+**Answer:** `cardinality() = 1`, `length() = 8`, because bit 7 is set.
 
-**Bài 3.** `BitSet.valueOf(new long[]{0L, 1L})` bật bit nào?  
-**Đáp án:** Chỉ bit `64`; word thứ hai bắt đầu từ bit 64.
+**Exercise 3.** Which bit does `BitSet.valueOf(new long[]{0L, 1L})` turn on?  
+**Answer:** Only bit `64`; the second word starts at bit 64.
 
-**Bài 4.** `BitSet.valueOf(new long[]{Long.MIN_VALUE})` bật bit nào?  
-**Đáp án:** Bit `63`; nếu từ `longs[1]` thì là bit `127`.
+**Exercise 4.** Which bit does `BitSet.valueOf(new long[]{Long.MIN_VALUE})` turn on?  
+**Answer:** Bit `63`; if from `longs[1]`, it is bit `127`.
 
-**Bài 5.** `BitSet.valueOf(new long[]{-1L}).cardinality()` bằng bao nhiêu?  
-**Đáp án:** `64`, do 64 bit của `-1L` đều là 1.
+**Exercise 5.** What is `BitSet.valueOf(new long[]{-1L}).cardinality()`?  
+**Answer:** `64`, because all 64 bits of `-1L` are 1.
 
-**Bài 6.** `new byte[]{1, 0, 0}` được chuyển thành BitSet rồi xuất `toByteArray()` còn bao nhiêu byte?  
-**Đáp án:** Một byte `[1]`, vì hai byte 0 ở cuối không đóng góp bit bật.
+**Exercise 6.** `new byte[]{1, 0, 0}` is converted to BitSet and exported via `toByteArray()`. How many bytes remain?  
+**Answer:** One byte `[1]`, because the two trailing zero bytes contribute no set bits.
 
-**Bài 7.** Một BitSet bật bit `0, 9, 70` có `toLongArray()` như thế nào?  
-**Đáp án:** `[513, 64]`. Word đầu bật bit 0 và 9; word thứ hai bật bit offset 6.
+**Exercise 7.** What does `toLongArray()` return for a BitSet with bits `0, 9, 70` set?  
+**Answer:** `[513, 64]`. The first word sets bits 0 and 9; the second word sets bit offset 6.
 
-**Bài 8.** Tại sao `length()` của trường hợp trên là 71 chứ không phải 3?  
-**Đáp án:** `length()` là bit index cao nhất bật + 1 (`70 + 1 = 71`); số bit bật là `cardinality() = 3`.
+**Exercise 8.** Why is `length()` in the case above 71 rather than 3?  
+**Answer:** `length()` is highest set bit index + 1 (`70 + 1 = 71`); the number of set bits is `cardinality() = 3`.
 
-**Bài 9.** Buffer có capacity 100 nhưng `position=10`, `limit=12`. `valueOf(ByteBuffer)` đọc bao nhiêu byte?  
-**Đáp án:** Hai byte (`10` và `11`), không phải 100 byte. Position/limit không bị thay bởi lời gọi.
+**Exercise 9.** A buffer has capacity 100, with `position=10`, `limit=12`. How many bytes does `valueOf(ByteBuffer)` read?  
+**Answer:** Two bytes (`10` and `11`), not 100 bytes. Position/limit are not changed by the call.
 
-**Bài 10.** Một giao thức yêu cầu 16 byte bitmap, nhưng `toByteArray()` trả chỉ một byte. Có phải Java mất dữ liệu?  
-**Đáp án:** Không nhất thiết. Nó dùng biểu diễn tối thiểu chứa bit bật. Phải pad byte zero đến 16 byte và giữ quy tắc kiểm tra bit index giới hạn.
+**Exercise 10.** A protocol requires a 16-byte bitmap, yet `toByteArray()` returns only one byte. Did Java lose data?  
+**Answer:** Not necessarily. It uses the minimal representation containing set bits. You must pad with zero bytes up to 16 bytes and enforce the bit-index bounds rule.
 
-**Bài 11.** Có nên sử dụng `BitSet.size()` để xác định độ dài frame xuất network không?  
-**Đáp án:** Không. `size()` là storage capacity nội bộ, không định nghĩa độ dài khung dữ liệu.
+**Exercise 11.** Should `BitSet.size()` be used to determine outgoing network frame length?  
+**Answer:** No. `size()` is internal storage capacity and does not define data frame length.
 
-**Bài 12.** Nếu input array thay đổi sau `valueOf`, BitSet có đổi theo không?  
-**Đáp án:** Không. Factory tạo nội dung bit mới, không giữ live view.
+**Exercise 12.** If the input array changes after `valueOf`, does the BitSet change too?  
+**Answer:** No. The factory creates new bit content and does not keep a live view.
 
-**Bài 13.** `BitSet.valueOf((byte[])null)` trả tập rỗng hay gây lỗi?  
-**Đáp án:** Gây `NullPointerException`. Tập rỗng có thể tạo bằng `new BitSet()` hoặc `BitSet.valueOf(new byte[0])`.
+**Exercise 13.** Does `BitSet.valueOf((byte[])null)` return an empty set or throw an error?  
+**Answer:** Throws `NullPointerException`. An empty set can be created with `new BitSet()` or `BitSet.valueOf(new byte[0])`.
 
-**Bài 14.** Đầu vào là long `1L << 63`. Tại sao không được thay bằng `1 << 63`?  
-**Đáp án:** Literal `1` là `int`; dịch bit trong `int` không tương đương dịch bit của `long` 64-bit. Dùng `1L` để tạo mask trên long.
+**Exercise 14.** Input is long `1L << 63`. Why must it not be replaced with `1 << 63`?  
+**Answer:** Literal `1` is `int`; bit shifting in `int` is not equivalent to shifting a 64-bit `long`. Use `1L` to build masks on long.
 
-**Bài 15.** `BitSet.valueOf(ByteBuffer)` có bắt buộc dùng `ByteOrder.LITTLE_ENDIAN` mới đúng không?  
-**Đáp án:** Không. Phương thức diễn giải từng byte theo quy tắc `BitSet`. Byte order của buffer quan trọng với các lệnh đọc số nhiều byte như `getLong()`, không làm `valueOf(ByteBuffer)` tự đảo hướng đánh số bit.
+**Exercise 15.** Does `BitSet.valueOf(ByteBuffer)` require `ByteOrder.LITTLE_ENDIAN` to be correct?  
+**Answer:** No. The method interprets individual bytes according to `BitSet` rules. Buffer byte order matters for multi-byte numeric reads like `getLong()`, and does not cause `valueOf(ByteBuffer)` to invert bit numbering direction.
 
-### Thực hành A — Ranh giới 7/8
+### Practice A — 7/8 Boundary
 
-Tạo các `byte[]` lần lượt là `{(byte)0x80}` và `{0, 1}`. Dự đoán `get(7)`, `get(8)`, `length()` và `cardinality()`. Xác minh bằng chương trình Java 17.
+Create `byte[]` arrays `{(byte)0x80}` and `{0, 1}` respectively. Predict `get(7)`, `get(8)`, `length()`, and `cardinality()`. Verify with a Java 17 program.
 
-### Thực hành B — Ranh giới 63/64
+### Practice B — 63/64 Boundary
 
-Tạo `long[]{Long.MIN_VALUE, 1L}`, sau đó xác nhận `get(63)==true`, `get(64)==true` và `cardinality()==2`. So sánh với mảng `byte[]` tương đương bằng round-trip.
+Create `long[]{Long.MIN_VALUE, 1L}`, then verify `get(63)==true`, `get(64)==true`, and `cardinality()==2`. Compare with the equivalent `byte[]` array via round-trip.
 
-### Thực hành C — Trailing zeros
+### Practice C — Trailing Zeros
 
-Tạo `new byte[]{0,0,1,0,0}`, nhập vào BitSet rồi xuất ra byte array. Giải thích tại sao các byte 0 **đầu mảng** vẫn cần có khi dữ liệu có bit bật ở byte thứ ba, còn zero **cuối mảng** bị lược bỏ.
+Create `new byte[]{0,0,1,0,0}`, import into BitSet, and export back to a byte array. Explain why the **leading** zero bytes must still be kept when data has a set bit in the third byte, whereas **trailing** zeros are stripped.
 
-### Thực hành D — Buffer range
+### Practice D — Buffer Range
 
-Dùng `ByteBuffer.wrap` với nhiều byte, thay đổi position/limit rồi gọi `valueOf`. Assert `position`/`limit` không thay đổi; thử thay đổi buffer sau conversion và xác nhận BitSet không thay đổi.
+Use `ByteBuffer.wrap` with multiple bytes, adjust position/limit, and call `valueOf`. Assert `position`/`limit` are unchanged; try modifying the buffer after conversion and verify BitSet does not change.
 
-### Thực hành E — Export đúng width
+### Practice E — Exporting Exact Width
 
-Sửa `BitSetFixedWidthDemo.encode` để nhận số **bit logic** thay vì số byte. Từ số bit, tính số byte cần thiết, bảo vệ overflow và kiểm tra mọi bit bật có nằm trong vùng hợp lệ. Đối chiếu với wire format mà ứng dụng định nghĩa.
+Modify `BitSetFixedWidthDemo.encode` to accept a **logical bit** count instead of a byte count. From the bit count, compute the required byte count, guard against overflow, and verify all set bits lie within the valid range. Cross-check against the application's wire format.
 
-## 19. Tài liệu chuẩn
+## 19. Reference Documentation
 
-- [Oracle Java SE 17 — java.util.BitSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/BitSet.html): `valueOf(byte[])`, `valueOf(long[])`, overload nhận buffer, `toByteArray`, `toLongArray`, `length`, `cardinality` và `size`.
-- [Oracle Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): position, limit, remaining và byte order.
-- [Oracle Java SE 17 — LongBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/LongBuffer.html): dữ liệu long ở vùng remaining.
-- [Oracle Java SE 17 — Byte](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Byte.html) và [Long](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Long.html): độ rộng bit và cách Java thể hiện kiểu nguyên thủy có dấu.
-- [Java Language Specification 17 — `15.19, Shift Operators](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.19): toán tử dịch bit và ảnh hưởng của kiểu `int`/`long`.
+- [Oracle Java SE 17 — java.util.BitSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/BitSet.html): `valueOf(byte[])`, `valueOf(long[])`, buffer overloads, `toByteArray`, `toLongArray`, `length`, `cardinality`, and `size`.
+- [Oracle Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): position, limit, remaining, and byte order.
+- [Oracle Java SE 17 — LongBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/LongBuffer.html): long data in the remaining region.
+- [Oracle Java SE 17 — Byte](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Byte.html) and [Long](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Long.html): bit widths and how Java represents signed primitive types.
+- [Java Language Specification 17 — `15.19, Shift Operators](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.19): shift operators and effects of `int`/`long` types.
 
-**Ghi nhớ cốt lõi:** `BitSet.valueOf(byte[])` đánh số các bit theo **8*i + k**, `BitSet.valueOf(long[])` theo **64*i + k**, với `k` là vị trí bit từ thấp lên cao. Giá trị `byte`/`long` âm **không làm mất bit dấu**. `toByteArray()`/`toLongArray()` giúp round-trip tập bit, nhưng **không bảo toàn độ dài mảng đầu vào khi cuối dãy toàn zero**. Khi cần một định dạng binary cố định, giữ chiều dài và quy ước byte order ở tầng giao thức, kiểm tra giới hạn rồi mới xuất dữ liệu.
+**Core takeaway:** `BitSet.valueOf(byte[])` numbers bits as **8*i + k** and `BitSet.valueOf(long[])` as **64*i + k**, where `k` is the bit position from low to high. Negative `byte`/`long` values **do not lose the sign bit**. `toByteArray()`/`toLongArray()` support round-tripping the bit set, but **do not preserve input array length when trailing elements are all zeros**. When a fixed binary format is needed, maintain length and byte order conventions at the protocol layer, validate bounds, and only then export the data.

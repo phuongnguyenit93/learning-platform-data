@@ -1,22 +1,22 @@
-# Type annotation trong generic argument, array và cast (Java 8 → Java hiện đại)
+# Type Annotations in Generic Arguments, Arrays, and Casts (Java 8 → Modern Java)
 
-## 1. Mục tiêu và tư duy cốt lõi
+## 1. Objectives and Core Mindset
 
-Kể từ Java 8, Java hỗ trợ **type-use annotations**: đặt annotation lên **một lần sử dụng kiểu dữ liệu** thay vì chỉ gắn annotation vào khai báo class, method hoặc field. Ba vị trí rất dễ nhầm nhưng có giá trị thực tế là:
+Since Java 8, Java supports **type-use annotations**: placing an annotation on **a use of a data type** rather than attaching an annotation only to a class, method, or field declaration. Three positions that are very easy to confuse yet practically valuable are:
 
-1. **Generic type argument:** `List<@Label String>`, `Map<String, List<@Label Integer>>` hoặc bound trong wildcard.
-2. **Array và từng chiều mảng:** `String @Label []`; với mảng nhiều chiều, annotation trước từng cặp `[]` có thể mô tả một **tầng kiểu mảng khác nhau**.
-3. **Cast expression:** `(@Label String) value`, annotation áp dụng cho kiểu đích của phép ép kiểu.
+1. **Generic type arguments:** `List<@Label String>`, `Map<String, List<@Label Integer>>`, or bounds in wildcards.
+2. **Arrays and each array dimension:** `String @Label []`; with multidimensional arrays, an annotation before each `[]` pair can describe a **different array type level**.
+3. **Cast expressions:** `(@Label String) value`, where the annotation applies to the target type of the cast.
 
-Các quy tắc này vẫn nằm trong Java Language Specification hiện hành, không phải cú pháp legacy. Nhưng điểm quan trọng nhất là: **Java compiler/JVM mặc định không suy ra chính sách nullness, bảo mật hoặc validation từ một type annotation tùy ý**. Annotation là metadata để công cụ kiểm tra tĩnh, annotation processor, thư viện/framework hoặc code reflection có thể diễn giải theo **hợp đồng riêng**.
+These rules remain in the current Java Language Specification and are not legacy syntax. However, the most important point is: **the Java compiler/JVM does not by default infer nullness, security, or validation policies from an arbitrary type annotation**. An annotation is metadata that a static checking tool, annotation processor, library/framework, or reflection code can interpret according to its **own contract**.
 
-Sau bài học, bạn sẽ biết khai báo `@Target(ElementType.TYPE_USE)`, đặt annotation đúng cấp độ kiểu, so sánh `TYPE_USE` và `TYPE_PARAMETER`, dùng reflection đọc metadata còn giữ ở runtime, hiểu hạn chế của type erasure/cast và viết test cho các vị trí này.
+After this lesson, you will know how to declare `@Target(ElementType.TYPE_USE)`, place annotations at the right type level, compare `TYPE_USE` and `TYPE_PARAMETER`, use reflection to read metadata retained at runtime, understand the limits of type erasure/casts, and write tests for these positions.
 
-Các ví dụ chỉ dùng tính năng **còn áp dụng trên JDK hiện đại được nhà cung cấp duy trì**. Mã ví dụ là cú pháp Java 8 gốc và tương thích mức ngôn ngữ đó; có thể biên dịch trên JDK mới với `javac --release 8` nếu compiler hỗ trợ. Không yêu cầu chạy JDK 8 cũ.
+The examples only use features that **still apply on modern vendor-maintained JDKs**. The example code uses original Java 8 syntax and is compatible with that language level; it can be compiled on a newer JDK with `javac --release 8` if the compiler supports it. Running an old JDK 8 is not required.
 
-## 2. Khai báo annotation hợp lệ cho vị trí kiểu
+## 2. Declaring a Valid Annotation for Type Positions
 
-Annotation dùng ở vị trí type use phải có target phù hợp:
+An annotation used at a type-use position must have an appropriate target:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -31,13 +31,13 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-- `@Target(ElementType.TYPE_USE)` cho phép annotation trên những **lần dùng kiểu**, bao gồm generic argument, array component/dimension và cast type.
-- `@Retention(RetentionPolicy.RUNTIME)` giữ annotation để các API reflection hỗ trợ có thể đọc metadata ở runtime **tại vị trí được reflection biểu diễn**. Không có nghĩa mọi vị trí như cast/local expression đều được core reflection duyệt trực tiếp.
-- Nếu chỉ cần công cụ build phân tích bytecode mà không cần Java reflection, `RetentionPolicy.CLASS` có thể đủ; nếu chỉ cần công cụ xử lý source, `SOURCE` có thể phù hợp.
-- `String value();` là thành phần của annotation: `@Label("name")` là dạng viết gọn tương ứng `@Label(value = "name")`.
-- Một annotation với `@Target(ElementType.METHOD)` chỉ cho khai báo method sẽ **không** hợp lệ khi dùng như `List<@Marker String>`.
+- `@Target(ElementType.TYPE_USE)` allows the annotation on **type uses**, including generic arguments, array components/dimensions, and cast types.
+- `@Retention(RetentionPolicy.RUNTIME)` preserves the annotation so supporting reflection APIs can read metadata at runtime **at positions represented by reflection**. This does not mean every position such as casts/local expressions can be traversed directly by core reflection.
+- If only a build tool needs to analyze bytecode without Java reflection, `RetentionPolicy.CLASS` may suffice; if only a source-processing tool needs it, `SOURCE` may be suitable.
+- `String value();` is an element of the annotation: `@Label("name")` is shorthand for `@Label(value = "name")`.
+- An annotation with `@Target(ElementType.METHOD)` solely for method declarations will **not** be valid when written as `List<@Marker String>`.
 
-**`TYPE_USE` khác `TYPE_PARAMETER` như thế nào?** `TYPE_PARAMETER` hướng đến chỗ **khai báo type parameter**, ví dụ:
+**How does `TYPE_USE` differ from `TYPE_PARAMETER`?** `TYPE_PARAMETER` targets the **declaration of a type parameter**, for example:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -51,9 +51,9 @@ class Holder<@TypeVariableNote T> {
 }
 ~~~
 
-Còn `List<@Label String>` không khai báo một biến kiểu `T` nào cả: nó dùng `String` làm **type argument** trong một parameterized type. Để viết annotation tại đây, `TYPE_USE` là mục tiêu đúng. `TYPE_USE` có phạm vi rộng và có thể áp dụng ở vị trí khai báo type parameter theo quy tắc Java; nhưng `TYPE_PARAMETER` riêng **không đủ** cho mọi vị trí sử dụng kiểu.
+Meanwhile, `List<@Label String>` does not declare a type variable `T` at all: it uses `String` as a **type argument** in a parameterized type. To write an annotation here, `TYPE_USE` is the right target. `TYPE_USE` has broad scope and can apply at type parameter declaration positions under Java's rules; however, `TYPE_PARAMETER` alone is **not sufficient** for all type-use positions.
 
-### Declaration annotation và type annotation không đồng nhất
+### Declaration annotations and type annotations are not identical
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -67,39 +67,39 @@ import java.lang.annotation.Target;
 @interface TypeNote {
 }
 
-// Trong một class:
+// Inside a class:
 @ColumnInfo
 @TypeNote
 String value;
 ~~~
 
-`@ColumnInfo` gắn vào **declaration của field**; `@TypeNote` mô tả **type use `String`** trong khai báo field. Vì vị trí cú pháp có thể chồng lên nhau, phải nhìn **`@Target`** để hiểu annotation đang áp dụng vào đâu. `Field.getDeclaredAnnotations()` và `Field.getAnnotatedType()` không phải hai API tương đương.
+`@ColumnInfo` attaches to the **declaration of the field**; `@TypeNote` describes the **type use `String`** in the field declaration. Because syntactic positions can overlap, you must look at **`@Target`** to understand what the annotation applies to. `Field.getDeclaredAnnotations()` and `Field.getAnnotatedType()` are not equivalent APIs.
 
-Không nên đặt tên annotation như `@NonNull` rồi kỳ vọng javac tự cấm null. Muốn kiểm soát nullness tại compile-time, cần chọn một công cụ/library có hợp đồng annotation và cấu hình phân tích cụ thể; muốn kiểm runtime, dùng validation/các precondition rõ ràng.
+Do not name an annotation `@NonNull` and expect `javac` to forbid null automatically. To enforce nullness at compile time, choose a tool/library with a specific annotation contract and analysis configuration; to check at runtime, use explicit validation/preconditions.
 
-## 3. Type annotation trong generic type argument
+## 3. Type Annotations in Generic Type Arguments
 
-### 3.1. Chỗ đặt annotation quan trọng
+### 3.1. Annotation placement matters
 
 ~~~java
 import java.util.List;
 import java.util.Map;
 
-// Với @Label đã khai báo:
+// With @Label already declared:
 List<@Label("element") String> names;
 
 Map<@Label("key") String,
     @Label("value-list") List<@Label("item") Integer>> catalog;
 ~~~
 
-Giải thích theo cấu trúc:
+Structural explanation:
 
-- `@Label("element")` áp dụng cho lần sử dụng `String` làm type argument của `List`.
-- `@Label("key")` áp dụng cho `String` làm key type của `Map`.
-- `@Label("value-list")` áp dụng cho toàn bộ kiểu `List<Integer>` ở vị trí value type của `Map`, còn `@Label("item")` áp dụng riêng lên `Integer` ở **type argument bên trong**.
-- Thứ tự và vị trí annotation có ý nghĩa: nhãn trên `List<Integer>` khác nhãn trên `Integer`.
+- `@Label("element")` applies to the use of `String` as the type argument of `List`.
+- `@Label("key")` applies to `String` as the key type of `Map`.
+- `@Label("value-list")` applies to the entire `List<Integer>` type in the value position of `Map`, whereas `@Label("item")` applies specifically to `Integer` in the **inner type argument**.
+- The order and position of annotations have meaning: the label on `List<Integer>` differs from the label on `Integer`.
 
-Có thể hình dung cây kiểu:
+You can visualize the type tree:
 
 ~~~text
 Map
@@ -108,11 +108,11 @@ Map
     └── Integer                   @Label("item")
 ~~~
 
-Type annotation mô tả **vị trí trong cây kiểu**, không phải chú thích trực tiếp vào từng object phần tử đang nằm trong collection. Một `List<@Label String>` không làm JVM đi qua list và kiểm tra nội dung string ở runtime.
+A type annotation describes a **position in the type tree**, not a direct annotation on each element object currently held in the collection. A `List<@Label String>` does not make the JVM walk through the list and validate string contents at runtime.
 
-### 3.2. Wildcard bound và generic method
+### 3.2. Wildcard bounds and generic methods
 
-Một annotation TYPE_USE cũng có thể áp dụng trên kiểu bound:
+A `TYPE_USE` annotation can also apply to a bound type:
 
 ~~~java
 import java.util.List;
@@ -120,9 +120,9 @@ import java.util.List;
 List<? extends @Label("bound") Number> measurements;
 ~~~
 
-Ở đây annotation gắn lên `Number` là **upper bound của wildcard**. Nó không biến wildcard thành một concrete type mới, không đổi quy tắc variance, và không nới giới hạn generic type checking.
+Here the annotation attaches to `Number`, which is the **upper bound of the wildcard**. It does not turn the wildcard into a new concrete type, does not change variance rules, and does not relax generic type-checking limits.
 
-Ví dụ với generic method:
+Example with a generic method:
 
 ~~~java
 import java.util.List;
@@ -132,52 +132,52 @@ static <T> List<@Label("result-item") T> echo(List<T> input) {
 }
 ~~~
 
-Đây là **một method declaration minh họa**, không phải file Java độc lập. Annotation ở `List<@Label T>` gắn lên **type use của T** trong giá trị trả về, không gắn lên chỗ khai báo `<T>`. Để gắn trực tiếp khai báo type parameter, viết `<@TypeVariableNote T>` với annotation có target thích hợp.
+This is an **illustrative method declaration**, not a standalone Java file. The annotation in `List<@Label T>` attaches to the **type use of T** in the return value, not to the `<T>` declaration site. To attach directly to the type parameter declaration, write `<@TypeVariableNote T>` with an annotation carrying the appropriate target.
 
-### 3.3. Erasure: type annotation không đổi phép kiểm runtime mặc định
+### 3.3. Erasure: type annotations do not change default runtime checks
 
 ~~~java
 List<@Label("a") String> a;
 List<@Label("b") String> b;
 ~~~
 
-Hai type argument ở trên đều là `String` trong hệ generic thông thường. Label khác nhau **không biến chúng thành hai kiểu Java khác nhau** dưới compiler chuẩn; các annotation này dành cho tooling. Java generic **type erasure** vẫn áp dụng; bạn không nhận được runtime kiểm tra từng phần tử chỉ vì viết `@Label`.
+Both type arguments above are `String` in the standard generic system. Different labels **do not turn them into two different Java types** under the standard compiler; these annotations are meant for tooling. Java generic **type erasure** still applies; you do not get runtime checking of each element just by writing `@Label`.
 
-Không thể dùng `instanceof List<@Label String>` như một phép kiểm sâu cho generic argument; kiểu generic parameterized non-reifiable như `List<String>` không thể được kiểm theo cách đó. Nếu cần đảm bảo phần tử thỏa một ràng buộc nghiệp vụ, sử dụng validation hoặc công cụ type-checking được cấu hình.
+You cannot use `instanceof List<@Label String>` as a deep check for generic arguments; a non-reifiable parameterized generic type like `List<String>` cannot be checked that way. If you need to ensure elements satisfy a business constraint, use validation or a configured type-checking tool.
 
-## 4. Annotation trên mảng: phân biệt phần tử và từng chiều
+## 4. Annotations on Arrays: Distinguishing Elements and Each Dimension
 
-Mảng là nơi cú pháp `TYPE_USE` dễ gây nhầm nhất. Theo JLS `9.7.4` và `10.1`, annotation có thể đứng **trước kiểu phần tử** hoặc **trước cặp ngoặc vuông** của một chiều mảng:
+Arrays are where `TYPE_USE` syntax is easiest to misread. Under JLS `9.7.4` and `10.1`, an annotation can appear **before the element type** or **before the square brackets** of an array dimension:
 
 ~~~java
 @Label("element") String[] words;
 String @Label("array") [] words2;
 ~~~
 
-Hai khai báo **không mang cùng vị trí metadata**:
+The two declarations **do not carry the same metadata position**:
 
-- `@Label("element") String[]`: annotation ở `String`, tức **kiểu phần tử**.
-- `String @Label("array") []`: annotation ở **kiểu mảng** mà cặp `[]` đó biểu thị.
+- `@Label("element") String[]`: annotation on `String`, i.e., the **element type**.
+- `String @Label("array") []`: annotation on the **array type** denoted by that `[]` pair.
 
-### 4.1. Mảng hai chiều và đường đi từ ngoài vào trong
+### 4.1. Two-dimensional arrays and traversing from outside to inside
 
 ~~~java
 @Label("leaf") String @Label("outer") [] @Label("inner") [] matrix;
 ~~~
 
-Cấu trúc:
+Structure:
 
 ~~~text
-String[][]                            @Label("outer")  (mảng ngoài)
-└── String[]                         @Label("inner")  (mảng thành phần)
-    └── String                       @Label("leaf")   (kiểu phần tử)
+String[][]                            @Label("outer")  (outer array)
+└── String[]                         @Label("inner")  (component array)
+    └── String                       @Label("leaf")   (element type)
 ~~~
 
-Hãy nhớ quy tắc: với hai cặp `[]`, annotation nằm trước **cặp thứ nhất** ở mức outermost array; annotation nằm trước **cặp thứ hai** ở mức component array. Annotation viết trước `String` mô tả element type. Dấu cách giữa kiểu và `[]` cũng giúp biểu đạt vị trí rõ ràng.
+Remember the rule: with two `[]` pairs, the annotation before the **first pair** is at the outermost array level; the annotation before the **second pair** is at the component array level. The annotation written before `String` describes the element type. Spaces between the type and `[]` also help express the position clearly.
 
-Tại sao phải quan tâm? Một công cụ kiểm tra nullness hoặc ownership có thể muốn phân biệt **mảng ngoài có thể null**, **mảng con có thể null**, và **phần tử có thể null**. Các ý nghĩa cụ thể này **do công cụ quyết định**, không có sẵn chỉ từ tên annotation.
+Why care? A nullness or ownership checking tool might want to distinguish **whether the outer array can be null**, **whether the inner arrays can be null**, and **whether elements can be null**. These concrete meanings **are decided by the tool**, not inherently provided by the annotation name alone.
 
-### 4.2. Generic argument chứa array type
+### 4.2. Generic arguments containing an array type
 
 ~~~java
 import java.util.List;
@@ -186,20 +186,20 @@ List<String @Label("array-argument") []> rows;
 List<@Label("element") String[]> items;
 ~~~
 
-Vế đầu đánh dấu **array type `String[]`** dùng làm generic argument, vế sau đánh dấu **String element type** của array trong type argument. Khi đọc code, đừng gom chúng thành cùng một annotation “trên List”; chúng ở hai vị trí khác nhau trong cây kiểu.
+The first marks the **array type `String[]`** used as the generic argument; the second marks the **`String` element type** of the array inside the type argument. When reading code, do not lump them together as the same annotation "on List"; they are at two distinct positions in the type tree.
 
-### 4.3. Dùng array annotation không phân bổ dữ liệu
+### 4.3. Using array annotations does not allocate data
 
 ~~~java
-String @Label("array") [] values; // Mới khai báo biến, chưa tạo mảng.
+String @Label("array") [] values; // Only declares the variable; no array created yet.
 values = new String[] {"A", "B"};
 ~~~
 
-Annotation không tự cấp phát mảng, không đặt giá trị mặc định mới và không làm thay đổi thời gian sống hay khả năng mutate. Ngôn ngữ Java vẫn áp dụng các quy tắc bình thường về `null`, chỉ số, covariance và `ArrayStoreException`.
+An annotation does not allocate the array, set new default values, or change lifetime or mutability. The Java language still applies its normal rules regarding `null`, indices, covariance, and `ArrayStoreException`.
 
-## 5. Annotation trên kiểu đích của cast
+## 5. Annotations on the Target Type of a Cast
 
-Type annotation có thể nằm **bên trong dấu ngoặc của cast**:
+A type annotation can be placed **inside the parentheses of a cast**:
 
 ~~~java
 Object raw = "Java";
@@ -207,29 +207,29 @@ String name = (@Label("cast-target") String) raw;
 System.out.println(name);  // Java
 ~~~
 
-`@Label("cast-target")` mô tả **type use `String` của biểu thức cast**. Về phép ép kiểu Java thông thường:
+`@Label("cast-target")` describes the **type use `String` of the cast expression**. Regarding ordinary Java casting:
 
-- Cast vẫn được compiler/JVM kiểm theo **quan hệ kiểu Java**, không theo chuỗi `"cast-target"`.
-- Nếu `raw` chứa một `Integer`, cast sang `String` vẫn ném `ClassCastException`.
-- Nếu `raw == null`, cast sang reference type `String` cho kết quả `null`; annotation có tên gợi nullness **không tự biến cast thành null check**.
-- Type annotation tại cast có thể được ghi ở metadata classfile khi retention phù hợp, để tool phân tích bytecode sử dụng. Tuy nhiên core reflection `java.lang.reflect` **không có API liệt kê mọi cast expression trong method body** như `Field.getAnnotatedType()` cho khai báo field.
+- The cast is still checked by the compiler/JVM according to **Java type relationships**, not the `"cast-target"` string.
+- If `raw` holds an `Integer`, casting to `String` still throws `ClassCastException`.
+- If `raw == null`, casting to reference type `String` yields `null`; an annotation whose name suggests nullness **does not automatically turn a cast into a null check**.
+- Type annotations at casts can be recorded in classfile metadata when retention allows, for bytecode analysis tools to use. However, core reflection `java.lang.reflect` **has no API to list every cast expression inside a method body** the way `Field.getAnnotatedType()` works for field declarations.
 
-Đây là khác biệt lớn giữa type annotation **ở chỗ khai báo dễ phản chiếu** (field, method return/parameter...) và **ở vị trí biểu thức** (cast).
+This is a major difference between type annotations **at easily reflected declarations** (fields, method returns/parameters, etc.) and **at expression positions** (casts).
 
-### Lưu ý “annotated cast” không phải “validated cast”
+### Note: an "annotated cast" is not a "validated cast"
 
 ~~~java
 Object source = Integer.valueOf(42);
 
-// Java vẫn ném ClassCastException khi thực thi câu lệnh:
+// Java still throws ClassCastException when executing this statement:
 // String text = (@Label("must-be-string") String) source;
 ~~~
 
-Một checker có thể dùng annotation để báo lỗi hoặc cảnh báo trước khi chạy nếu được tích hợp đúng. Nếu không có checker, `@Label` chỉ là metadata, không can thiệp vào hoạt động của cast.
+A checker can use the annotation to report an error or warning before execution if properly integrated. Without a checker, `@Label` is only metadata and does not interfere with cast execution.
 
-## 6. Chương trình hoàn chỉnh: generic argument, array và cast + reflection
+## 6. Complete Program: Generic Argument, Array, and Cast + Reflection
 
-Tạo file **`TypeUseLocationsDemo.java`** dưới encoding UTF-8. Ví dụ không dùng thư viện ngoài và có output xác định; sử dụng một annotation `Tag` có `RUNTIME` retention để đọc metadata trên field. Phép cast vẫn được thực thi theo luật Java thông thường.
+Create the file **`TypeUseLocationsDemo.java`** with UTF-8 encoding. The example uses no external libraries and has deterministic output; it uses a `Tag` annotation with `RUNTIME` retention to read metadata on fields. The cast still executes under ordinary Java rules.
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -295,16 +295,16 @@ public class TypeUseLocationsDemo {
 }
 ~~~
 
-Biên dịch bằng JDK hiện đại hỗ trợ `--release 8`:
+Compile with a modern JDK supporting `--release 8`:
 
 ~~~text
 javac --release 8 -encoding UTF-8 TypeUseLocationsDemo.java
 java TypeUseLocationsDemo
 ~~~
 
-Nếu dự án chỉ hỗ trợ một mức JDK mới cụ thể, dùng `--release <phiên_bản_được_hỗ_trợ>` hoặc cấu hình build chính thức của dự án; không ép mọi dự án mới giữ bytecode Java 8.
+If a project only targets a specific newer JDK level, use `--release <supported_version>` or the project's official build configuration; do not force every new project to target Java 8 bytecode.
 
-**Stdout chính xác, bốn dòng:**
+**Exact stdout, four lines:**
 
 ~~~text
 generic: argument
@@ -313,75 +313,75 @@ cast: JAVA
 cast error: ClassCastException
 ~~~
 
-**Phân tích kết quả:**
+**Result breakdown:**
 
-1. Field `labels` có type `List<@Tag("argument") String>`. `Field.getAnnotatedType()` trả một `AnnotatedParameterizedType`; `getAnnotatedActualTypeArguments()[0]` trỏ tới annotated use của `String` và đọc được `Tag("argument")`.
-2. Field `grid` có mảng hai chiều. `AnnotatedArrayType` ngoài chứa annotation `outer`; đi một bước `getAnnotatedGenericComponentType()` nhận mảng bên trong có `inner`; bước tiếp theo nhận `String` có `leaf`.
-3. Cast `(@Tag("cast") String) source` thành công vì object thực tế là `String`. `toUpperCase(Locale.ROOT)` tạo kết quả `"JAVA"` ổn định, không phụ thuộc locale người chạy.
-4. `wrong` là `Integer` nên phép cast sang `String` ném `ClassCastException`. Annotation `@Tag("cast")` không tạo exemption hay runtime validation đặc biệt.
+1. Field `labels` has type `List<@Tag("argument") String>`. `Field.getAnnotatedType()` returns an `AnnotatedParameterizedType`; `getAnnotatedActualTypeArguments()[0]` points to the annotated use of `String` and reads `Tag("argument")`.
+2. Field `grid` is a two-dimensional array. The outer `AnnotatedArrayType` holds annotation `outer`; stepping once via `getAnnotatedGenericComponentType()` retrieves the inner array holding `inner`; the next step retrieves `String` holding `leaf`.
+3. Cast `(@Tag("cast") String) source` succeeds because the actual object is a `String`. `toUpperCase(Locale.ROOT)` produces a stable `"JAVA"` result independent of the runner's locale.
+4. `wrong` is an `Integer`, so casting to `String` throws `ClassCastException`. The `@Tag("cast")` annotation creates no exemption or special runtime validation.
 
-**Tại sao chương trình có thể đọc annotation trên field?** Vì `@Retention(RUNTIME)` và reflection cung cấp các interface `AnnotatedType`, `AnnotatedParameterizedType`, `AnnotatedArrayType`. Điều này **không** có nghĩa có thể dùng các method đó để tra annotation của mọi cast expression đã chạy.
+**Why can the program read annotations on fields?** Because of `@Retention(RUNTIME)` and because reflection provides `AnnotatedType`, `AnnotatedParameterizedType`, and `AnnotatedArrayType`. This does **not** mean you can use those methods to query annotations of every executed cast expression.
 
-## 7. Đọc metadata chính xác bằng reflection
+## 7. Reading Metadata Accurately with Reflection
 
-### 7.1. Đừng dùng nhầm API bỏ mất cấu trúc type
+### 7.1. Do not mistakenly use an API that drops type structure
 
 ~~~java
-// Khi đã có Field labels như ví dụ hoàn chỉnh:
+// Given Field labels as in the complete example:
 java.lang.reflect.Type generic = labels.getGenericType();
 java.lang.reflect.AnnotatedType annotated = labels.getAnnotatedType();
 ~~~
 
-- `getGenericType()` trả mô tả kiểu `Type`, hữu ích để phân tích parameterized type, nhưng **không phải API trả trực tiếp annotation của từng type use**.
-- `getAnnotatedType()` trả `AnnotatedType`, điểm bắt đầu để đọc annotation và đi sâu xuống các thành phần của kiểu.
-- Với kiểu `List<String>`, cast phù hợp sang `AnnotatedParameterizedType` và dùng `getAnnotatedActualTypeArguments()`.
-- Với mảng, đi xuống từng tầng `AnnotatedArrayType.getAnnotatedGenericComponentType()`; annotation của dimension ngoài **không tự thay thế** annotation của element type.
+- `getGenericType()` returns a `Type` descriptor, useful for analyzing parameterized types, but it is **not the API that directly returns annotations for each type use**.
+- `getAnnotatedType()` returns an `AnnotatedType`, the starting point for reading annotations and descending into the type's components.
+- For `List<String>`, cast appropriately to `AnnotatedParameterizedType` and use `getAnnotatedActualTypeArguments()`.
+- For arrays, descend level by level via `AnnotatedArrayType.getAnnotatedGenericComponentType()`; an annotation on the outer dimension **does not automatically substitute for** an annotation on the element type.
 
-Với code introspection tổng quát, không cast tất cả `AnnotatedType` thành `AnnotatedParameterizedType`; trước tiên kiểm `instanceof` và xử lý `AnnotatedArrayType`, `AnnotatedWildcardType`, `AnnotatedTypeVariable` khi phù hợp.
+In general introspection code, do not cast every `AnnotatedType` to `AnnotatedParameterizedType`; check `instanceof` first and handle `AnnotatedArrayType`, `AnnotatedWildcardType`, and `AnnotatedTypeVariable` as appropriate.
 
-### 7.2. Wildcard và type variable cần nhánh riêng
+### 7.2. Wildcards and type variables require separate branches
 
-Nếu gặp `List<? extends @Tag Number>`, đường đi reflection đi qua `AnnotatedWildcardType`, sau đó tới các annotated upper bounds. Nếu annotation nằm trên declaration của generic type parameter, `TypeVariable.getAnnotations()`/`getAnnotatedBounds()` có vai trò khác so với đọc actual type argument tại một field hoặc return type.
+When encountering `List<? extends @Tag Number>`, the reflection path goes through `AnnotatedWildcardType`, then to the annotated upper bounds. If an annotation is on the declaration of a generic type parameter, `TypeVariable.getAnnotations()`/`getAnnotatedBounds()` serve a different role from reading an actual type argument on a field or return type.
 
-Không tự viết parser bằng cách split chuỗi từ `Type.getTypeName()`: chuỗi hiển thị không thay thế được cây metadata và các vị trí `type_path` trong bytecode.
+Do not write a custom parser by splitting the string from `Type.getTypeName()`: the display string cannot replace the metadata tree and `type_path` locations in bytecode.
 
-### 7.3. Retention và khả năng truy xuất
+### 7.3. Retention and accessibility
 
-| Retention | Còn ở đâu? | Đọc bằng core reflection khi type use được hỗ trợ? |
+| Retention | Where does it remain? | Readable by core reflection when the type use is supported? |
 | --- | --- | --- |
-| `SOURCE` | Trong quá trình xử lý source | Không |
-| `CLASS` | Metadata trong classfile | Không, thông thường không được reflection expose |
-| `RUNTIME` | Metadata runtime tương ứng | Có với các vị trí có API reflection thích hợp như annotated field/return/parameter types |
+| `SOURCE` | During source processing | No |
+| `CLASS` | Metadata in the classfile | No, normally not exposed by reflection |
+| `RUNTIME` | Corresponding runtime metadata | Yes, for positions with appropriate reflection APIs such as annotated field/return/parameter types |
 
-Các chú thích trên biểu thức như **cast** có thể được mã hóa trong cấu trúc annotation của classfile, nhưng **không có nghĩa** một call `Class.getAnnotations()` hoặc `Field.getAnnotations()` sẽ liệt kê chúng. Để phân tích expression-level metadata, chọn công cụ compiler/bytecode phù hợp (annotation processing, AST tools, class-file API hoặc bytecode libraries đang được duy trì) với kiểm thử trên JDK mục tiêu.
+Annotations on expressions such as **casts** can be encoded in classfile annotation structures, yet that **does not mean** calling `Class.getAnnotations()` or `Field.getAnnotations()` will list them. To analyze expression-level metadata, choose an appropriate compiler/bytecode tool (annotation processing, AST tools, the class-file API, or actively maintained bytecode libraries) and test it on your target JDK.
 
-## 8. Annotation và việc thực thi quy tắc nghiệp vụ
+## 8. Annotations and Business Rule Enforcement
 
-Một type-use annotation được đặt tên `@NonNull`, `@ReadOnly` hoặc `@Sensitive` có thể có **ý nghĩa do công cụ định nghĩa**, nhưng Java SE không mặc nhiên gắn các tên này với cơ chế chặn null hoặc phân quyền. Phải phân biệt ba mức:
+A type-use annotation named `@NonNull`, `@ReadOnly`, or `@Sensitive` may have **tool-defined meaning**, but Java SE does not automatically bind these names to null blocking or authorization checks. Three levels must be distinguished:
 
-1. **Cú pháp hợp lệ:** compiler chấp nhận vị trí annotation vì `@Target(TYPE_USE)` và các rule ngôn ngữ.
-2. **Metadata tồn tại:** retention quyết định annotation còn lại trong source/classfile/runtime ở mức tương ứng.
-3. **Quy tắc được thực thi:** chỉ xảy ra nếu bạn đã cấu hình checker/framework hoặc viết code validation sử dụng annotation theo hợp đồng.
+1. **Valid syntax:** the compiler accepts the annotation position because of `@Target(TYPE_USE)` and language rules.
+2. **Metadata exists:** retention determines whether the annotation remains in source/classfile/runtime at the corresponding level.
+3. **Rule enforced:** occurs only if you have configured a checker/framework or written validation code that uses the annotation per its contract.
 
-Ví dụ, với một annotation riêng `@Label("non-null")`, câu lệnh bên dưới vẫn có thể được compiler Java thông thường chấp nhận:
+For example, with a custom annotation `@Label("non-null")`, the statement below is still accepted by the standard Java compiler:
 
 ~~~java
 @Label("non-null") String name = null;
 ~~~
 
-Điều này **không** chứng minh annotation “không hữu ích”; nó có thể là một phần của static-analysis system. Nhưng không được bảo đảm an toàn null chỉ nhờ tên annotation.
+This does **not** prove the annotation is "useless"; it may be part of a static-analysis system. However, null safety cannot be guaranteed solely by the annotation's name.
 
-Nếu bạn cần check runtime bằng API hiện có:
+If you need a runtime check using built-in APIs:
 
 ~~~java
 String safeName = java.util.Objects.requireNonNull(name, "name");
 ~~~
 
-`Objects.requireNonNull` thực sự ném `NullPointerException` khi `name` null. Nó độc lập với một type-use annotation tùy ý và dễ được kiểm thử. Với thư viện checker bên ngoài, phải theo đúng version, scope, build plugin và rule set đang được bảo trì; không trình bày tên annotation không có chuẩn chung như thể chúng là một phần built-in của Java.
+`Objects.requireNonNull` actually throws `NullPointerException` when `name` is null. It is independent of any custom type-use annotation and easy to test. With external checker libraries, follow the exact version, scope, build plugin, and actively maintained rule set; do not treat non-standardized annotation names as if they were a built-in part of Java.
 
-## 9. Những lỗi phổ biến trong generic, array và cast
+## 9. Common Mistakes in Generics, Arrays, and Casts
 
-### Lỗi 1 — Dùng sai `@Target`
+### Mistake 1 — Using the wrong `@Target`
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -391,111 +391,111 @@ import java.lang.annotation.Target;
 @interface MethodOnly {
 }
 
-// Không biên dịch:
+// Does not compile:
 // java.util.List<@MethodOnly String> wrong;
 ~~~
 
-`MethodOnly` được giới hạn cho method declaration, không được gắn lên generic argument. Thêm `ElementType.TYPE_USE` nếu annotation thật sự được thiết kế để dùng ở vị trí kiểu và điều đó phù hợp với hợp đồng.
+`MethodOnly` is restricted to method declarations and cannot attach to a generic argument. Add `ElementType.TYPE_USE` if the annotation is truly designed for type positions and fits the contract.
 
-### Lỗi 2 — Hiểu nhầm `@Label String[]` với `String @Label []`
+### Mistake 2 — Confusing `@Label String[]` with `String @Label []`
 
 ~~~java
 @Label("element") String[] a;
 String @Label("array") [] b;
 ~~~
 
-Cả hai có thể compile, nhưng annotation nhắm vào **hai vị trí type use khác nhau**. Nếu một thư viện/checker kỳ vọng annotation ở cấp độ array reference, viết trước `String` thay vì trước `[]` có thể khiến checker diễn giải khác. Test vị trí bằng reflection như mục 6, không chỉ kiểm có annotation nào đó tồn tại.
+Both may compile, but the annotations target **two different type-use positions**. If a library/checker expects the annotation at the array reference level, writing it before `String` instead of before `[]` can make the checker interpret it differently. Test placement via reflection as in Section 6, rather than merely checking that some annotation exists.
 
-### Lỗi 3 — Dùng `getDeclaredAnnotations()` của Field để đọc nested type-use
+### Mistake 3 — Using Field's `getDeclaredAnnotations()` to read nested type-uses
 
 ~~~java
-// Đối với field List<@Tag String>:
+// For field List<@Tag String>:
 java.lang.annotation.Annotation[] declared =
     Sample.class.getDeclaredField("labels").getDeclaredAnnotations();
 ~~~
 
-Method này trả **declaration annotations trên field**, không phải tất cả annotation nested trên `String` bên trong `List`. Dùng `getAnnotatedType()` rồi duyệt `AnnotatedParameterizedType`.
+This method returns **declaration annotations on the field**, not all annotations nested on `String` inside `List`. Use `getAnnotatedType()` and traverse `AnnotatedParameterizedType`.
 
-### Lỗi 4 — Cho rằng cast annotation ngăn ClassCastException
+### Mistake 4 — Assuming a cast annotation prevents ClassCastException
 
 ~~~java
 Object value = Integer.valueOf(10);
 // String s = (@Label("string") String) value; // Runtime ClassCastException.
 ~~~
 
-Annotation không chuyển object sang kiểu `String` và cũng không làm mất quy tắc cast của JVM. Nếu cần chuyển dữ liệu, dùng API chuyển đổi hoặc validate kiểu đúng cách.
+Annotations do not convert an object to `String` and do not disable JVM cast rules. If data conversion is needed, use proper conversion APIs or type validation.
 
-### Lỗi 5 — Cho rằng type-use annotation sửa type erasure
+### Mistake 5 — Thinking type-use annotations change type erasure
 
-Hai biểu thức `List<@Label("one") String>` và `List<@Label("two") String>` không tạo hai class runtime khác nhau. Metadata annotation và kiểu generic là hai khía cạnh tách biệt. Runtime kiểm kiểu phần tử trong collection phải được thiết kế rõ nếu thực sự cần.
+The two expressions `List<@Label("one") String>` and `List<@Label("two") String>` do not create two different runtime classes. Annotation metadata and generic types are two separate aspects. Runtime element-type checks inside collections must be designed explicitly if actually needed.
 
-### Lỗi 6 — Mong nhìn thấy cast/local annotation qua Field reflection
+### Mistake 6 — Expecting to see cast/local annotations via Field reflection
 
-Chỉ những loại khai báo và đường đi được reflection API biểu diễn mới có thể được đọc trực tiếp theo cách đó. Cast thuộc expression trong method body: cần công cụ phân tích compiler/bytecode, không phải `Field.getAnnotatedType()`.
+Only declarations and paths represented by the reflection API can be read directly that way. Casts belong to expressions inside method bodies: they require compiler/bytecode analysis tools, not `Field.getAnnotatedType()`.
 
-### Lỗi 7 — Đọc sai từng cấp array
+### Mistake 7 — Reading array levels incorrectly
 
-Với `String @A [] @B []`, `@A` gắn ở mảng ngoài, `@B` gắn ở mảng thành phần. Nếu code reflection chỉ gọi `getAnnotation(A.class)` ở leaf component type, kết quả có thể null dù annotation đã được lưu đúng ở outer dimension.
+With `String @A [] @B []`, `@A` attaches to the outer array and `@B` attaches to the component array. If reflection code only calls `getAnnotation(A.class)` on the leaf component type, the result can be null even though the annotation was properly stored on the outer dimension.
 
-### Lỗi 8 — Đồng nhất annotation type-use với validation “đã bật”
+### Mistake 8 — Equating type-use annotations with validation being "enabled"
 
-Một project có thể chứa hàng trăm `@NonNull` mà static checker chưa được chạy ở CI. Lúc đó các annotation chỉ mang metadata/tài liệu, không hình thành bằng chứng an toàn. Định nghĩa và kiểm thử cả *tooling*, không chỉ kiểm cú pháp.
+A project may contain hundreds of `@NonNull` annotations while the static checker is not even running in CI. In that case, the annotations only carry metadata/documentation and provide no safety guarantee. Define and test the *tooling* as well, not just syntax checks.
 
-## 10. Kiểm thử annotation ở từng vị trí trong CI
+## 10. Testing Annotations at Each Position in CI
 
-Một bộ test tối thiểu cho thư viện tự định nghĩa type-use annotations nên gồm:
+A minimal test suite for a custom type-use annotation library should include:
 
-| Kiểm tra | Bằng chứng |
+| Check | Evidence |
 | --- | --- |
-| Biên dịch type argument | `List<@Tag String>`, nested generic argument và wildcard bound đều compile |
-| Biên dịch array levels | `@Tag String @Tag [] @Tag [][]` được phân tích đúng từng cấp |
-| Biên dịch cast | `(@Tag String) raw` compile và giữ luật `ClassCastException` |
-| Negative compile test | Annotation thiếu `TYPE_USE` bị compiler từ chối tại type-use |
-| Runtime reflection test | `getAnnotatedActualTypeArguments()` và `getAnnotatedGenericComponentType()` trả đúng tag |
-| Retention test | `RUNTIME` đọc được; `SOURCE`/`CLASS` không được dùng sai qua core reflection |
-| Tooling test | Checker được bật thật sự, nhận đúng đường đi kiểu và làm build fail khi vi phạm |
-| Runtime behavior test | Null/cast/array vẫn theo luật Java khi annotation không có checker bổ sung |
+| Type argument compilation | `List<@Tag String>`, nested generic arguments, and wildcard bounds all compile |
+| Array level compilation | `@Tag String @Tag [] @Tag [][]` parses properly at each level |
+| Cast compilation | `(@Tag String) raw` compiles and preserves `ClassCastException` rules |
+| Negative compile test | An annotation lacking `TYPE_USE` is rejected by the compiler at a type-use |
+| Runtime reflection test | `getAnnotatedActualTypeArguments()` and `getAnnotatedGenericComponentType()` return the right tags |
+| Retention test | `RUNTIME` is readable; `SOURCE`/`CLASS` are not misused via core reflection |
+| Tooling test | The checker is genuinely enabled, inspects the right type path, and fails the build on violations |
+| Runtime behavior test | Null/cast/array still follow Java rules when annotations have no additional checker |
 
-**Thực hành tốt:** Với compiler thử nghiệm hoặc các version checker khác nhau, test **cả thành công lẫn thất bại mong đợi**. Đừng phụ thuộc chính xác câu chữ thông báo lỗi (có thể đổi theo locale/JDK), chỉ cần xác minh exit code và diagnostics trọng tâm.
+**Good practice:** Across experimental compilers or different checker versions, test **both expected successes and expected failures**. Do not rely on exact error message phrasing (which can vary by locale/JDK); instead verify the exit code and key diagnostics.
 
-Nếu ứng dụng dùng code generation, serialization hoặc bytecode transformation, bổ sung integration test để xác nhận những công cụ đó **có giữ hoặc diễn giải annotation trên generic arguments và array dimensions** đúng cách hay không. Đừng ngầm giả định mọi thư viện serialize `AnnotatedType` như nhau.
+If an application uses code generation, serialization, or bytecode transformation, add integration tests to confirm whether those tools **preserve or interpret annotations on generic arguments and array dimensions** properly. Do not implicitly assume every library serializes `AnnotatedType` the same way.
 
-### Checklist review code
+### Code review checklist
 
-- [ ] Annotation được khai báo với đúng `@Target`, retention và ý nghĩa semantically documented.
-- [ ] Type argument ở đúng vị trí, kể cả nested generic/wildcard khi liên quan.
-- [ ] Annotation trước `String` hay trước `[]` là lựa chọn **có chủ đích**, không phải lệch chỗ do style formatter.
-- [ ] Cast annotation không bị hiểu thành runtime validation.
-- [ ] Code reflection dùng `AnnotatedType` đúng loại và không bỏ sót array levels.
-- [ ] Hành vi ngăn null/kiểm bảo mật có test và công cụ thực thi rõ, không chỉ là tên annotation.
-- [ ] Runtime/toolchain được bảo trì; phiên bản Java target được kiểm bằng build và test thực.
-- [ ] Negative tests được tách rõ khỏi chương trình runnable để không làm hỏng build chính.
+- [ ] Annotation is declared with the right `@Target`, retention, and semantically documented meaning.
+- [ ] Type arguments are in the right position, including nested generics/wildcards where relevant.
+- [ ] Placing an annotation before `String` vs. before `[]` is an **intentional** choice, not a shift caused by a style formatter.
+- [ ] Cast annotations are not mistaken for runtime validation.
+- [ ] Reflection code uses the right `AnnotatedType` subtype and does not miss array levels.
+- [ ] Null prevention / security checking behavior has explicit tests and enforcement tooling, not just annotation names.
+- [ ] Runtime/toolchain is actively maintained; target Java version is verified with real builds and tests.
+- [ ] Negative tests are clearly separated from runnable programs so they do not break the main build.
 
-## 11. Bài tập thực hành và đáp án định hướng
+## 11. Practice Exercises and Guided Answers
 
-**Bài 1 — Generic argument:** Định nghĩa `@Tag` như mục 6, khai báo `List<@Tag("name") String> names;`. Dùng reflection lấy annotated actual type argument và in `name`. Giải thích tại sao `Field.getDeclaredAnnotations()` không trả đúng nested annotation đó.
+**Exercise 1 — Generic argument:** Define `@Tag` as in Section 6 and declare `List<@Tag("name") String> names;`. Use reflection to obtain the annotated actual type argument and print `name`. Explain why `Field.getDeclaredAnnotations()` does not return that nested annotation.
 
-**Bài 2 — Nested generic:** Khai báo `Map<String, List<@Tag("count") Integer>> data;`. Vẽ cây kiểu và chỉ đường đi reflection đến `Integer`. Đáp án: đi qua outer `AnnotatedParameterizedType` của `Map`, lấy argument 1 là `List<Integer>`, rồi `getAnnotatedActualTypeArguments()[0]` ở nested parameterized type để lấy `Tag("count")`.
+**Exercise 2 — Nested generic:** Declare `Map<String, List<@Tag("count") Integer>> data;`. Draw the type tree and trace the reflection path to `Integer`. Answer: go through the outer `AnnotatedParameterizedType` of `Map`, take argument 1 which is `List<Integer>`, then call `getAnnotatedActualTypeArguments()[0]` on the nested parameterized type to obtain `Tag("count")`.
 
-**Bài 3 — Array một chiều:** So sánh `@Tag("element") String[]` và `String @Tag("array") []`. Dùng `AnnotatedArrayType` kiểm annotation ở root và component. Đáp án: label `array` ở root array; `element` ở component `String`.
+**Exercise 3 — One-dimensional array:** Compare `@Tag("element") String[]` and `String @Tag("array") []`. Use `AnnotatedArrayType` to inspect annotations at the root and component. Answer: label `array` is on the root array; `element` is on the `String` component.
 
-**Bài 4 — Array hai chiều:** Tạo `@Tag("leaf") String @Tag("first") [] @Tag("second") [] matrix;`. Truy xuất từ outer xuống leaf; dự kiến `first/second/leaf`. Nêu vì sao đây không phải ba field annotations khác nhau.
+**Exercise 4 — Two-dimensional array:** Create `@Tag("leaf") String @Tag("first") [] @Tag("second") [] matrix;`. Traverse from outer to leaf; expect `first/second/leaf`. State why these are not three different field annotations.
 
-**Bài 5 — Cast:** Với `Object source = "ok"`, thực hiện `(@Tag("cast") String) source`; sau đó đổi source thành `Integer.valueOf(1)`. Dự đoán trường hợp sau vẫn ném `ClassCastException`.
+**Exercise 5 — Cast:** With `Object source = "ok"`, perform `(@Tag("cast") String) source`; then change `source` to `Integer.valueOf(1)`. Predict that the latter case still throws `ClassCastException`.
 
-**Bài 6 — Target sai:** Định nghĩa annotation chỉ có `@Target(METHOD)` và đặt vào `List<@YourAnnotation String>`. Dự đoán compiler từ chối; sửa bằng `TYPE_USE` khi phù hợp.
+**Exercise 6 — Wrong target:** Define an annotation with only `@Target(METHOD)` and place it in `List<@YourAnnotation String>`. Expect the compiler to reject it; fix it using `TYPE_USE` where appropriate.
 
-**Bài 7 — Retention:** Đổi `@Tag` từ `RUNTIME` sang `CLASS` và chạy lại reflection test. Thấy metadata không còn được trả qua `AnnotatedType.getAnnotation(Tag.class)`; giải thích tại sao classfile vẫn có thể chứa metadata cho tool khác.
+**Exercise 7 — Retention:** Change `@Tag` from `RUNTIME` to `CLASS` and rerun the reflection test. Observe that metadata is no longer returned by `AnnotatedType.getAnnotation(Tag.class)`; explain why the classfile can still contain metadata for other tools.
 
-**Bài 8 — Contract nullness:** Tạo `@Tag("nonnull") String value = null;` và quan sát compiler chuẩn không báo lỗi chỉ vì nhãn đó. Thêm `Objects.requireNonNull` hoặc một checker đã cấu hình; mô tả bằng chứng mới có giá trị.
+**Exercise 8 — Nullness contract:** Write `@Tag("nonnull") String value = null;` and observe that the standard compiler reports no error for that label alone. Add `Objects.requireNonNull` or a configured checker; describe the new valid evidence.
 
-**Bài 9 — Reflection tool:** Viết helper `String show(AnnotatedType type)` đọc `@Tag` khi có, rồi viết visitor xử lý `AnnotatedArrayType` và `AnnotatedParameterizedType`. Dùng dữ liệu chương trình mục 6 và kiểm chuỗi output ổn định.
+**Exercise 9 — Reflection utility:** Write a helper `String show(AnnotatedType type)` that reads `@Tag` when present, then write a visitor handling `AnnotatedArrayType` and `AnnotatedParameterizedType`. Use data from the program in Section 6 and verify stable output strings.
 
-**Bài 10 — Review thư viện:** Bạn định public một annotation dùng trên generic arguments trong một API. Lập ma trận target/retention/tooling/backward compatibility và xác định ai chịu trách nhiệm enforce semantics, source hay runtime.
+**Exercise 10 — Library review:** You plan to publish an annotation for generic arguments in an API. Build a matrix covering target/retention/tooling/backward compatibility and identify who is responsible for enforcing semantics, at source or runtime.
 
-**Tiêu chí đạt:** Bạn tự viết đúng syntax cho ba vị trí; phân biệt annotation element type với array dimension, type argument với type parameter declaration; giải thích được annotation không tự thực thi validation; đọc metadata đúng bằng reflection và chạy `TypeUseLocationsDemo.java` với bốn dòng stdout.
+**Success criteria:** You write the syntax correctly for all three positions; distinguish element type annotations from array dimensions and type arguments from type parameter declarations; explain why annotations do not self-enforce validation; read metadata accurately via reflection; and run `TypeUseLocationsDemo.java` with its four lines of stdout.
 
-## 12. Tài liệu chính thức, còn áp dụng trên JDK hiện đại
+## 12. Official Documentation Applicable to Modern JDKs
 
 - **JLS Java SE 27, `9.7.4 — Where Annotations May Appear:** https://docs.oracle.com/javase/specs/jls/se27/html/jls-9.html#jls-9.7.4
 - **JLS Java SE 27, `4.11 — Where Types Are Used:** https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.11
@@ -504,6 +504,6 @@ Nếu ứng dụng dùng code generation, serialization hoặc bytecode transfor
 - **Java SE 27, java.lang.reflect AnnotatedType/AnnotatedArrayType/AnnotatedParameterizedType:** https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/package-summary.html
 - **Java SE specifications index:** https://docs.oracle.com/javase/specs/
 
-Tài liệu Java SE 27 được dùng để đối chiếu luật ngôn ngữ và APIs hiện hành; ví dụ cú pháp `TYPE_USE` và `AnnotatedType` đã được hỗ trợ từ Java 8. Dù code được kiểm ở mức tương thích Java 8, khi xây ứng dụng mới hãy dùng bản JDK và công cụ phân tích **còn nhận cập nhật bảo mật** theo yêu cầu dự án.
+Java SE 27 documentation is referenced to verify current language rules and APIs; the `TYPE_USE` and `AnnotatedType` syntax examples have been supported since Java 8. Even when checking code for Java 8 compatibility, when building new applications use a JDK version and analysis tools that **still receive security updates** as required by your project.
 
-**Ghi nhớ:** `List<@Tag String>`, `String @Tag []` và `(@Tag String) source` đều gắn annotation vào **lần dùng kiểu**, nhưng ở ba cấu trúc rất khác nhau. Đặt annotation đúng vị trí, cấu hình công cụ diễn giải nó, và kiểm tra runtime/compile-time bằng test thay vì giả định annotation tự thay đổi hành vi Java.
+**Remember:** `List<@Tag String>`, `String @Tag []`, and `(@Tag String) source` all attach annotations to **type uses**, but in three very different structural positions. Place annotations at the right position, configure a tool to interpret them, and verify runtime/compile-time behavior with tests instead of assuming annotations automatically alter Java behavior.

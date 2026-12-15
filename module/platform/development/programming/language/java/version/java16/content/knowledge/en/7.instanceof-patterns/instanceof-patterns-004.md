@@ -1,22 +1,22 @@
-# Hành vi khi đối tượng nguồn là `null`
+# Behavior when the source object is `null`
 
-## 1. `null` không khớp với type pattern
+## 1. `null` does not match a type pattern
 
-Trong Java, một biến tham chiếu có thể không trỏ đến đối tượng nào mà mang giá trị `null`. Khi dùng pattern matching for `instanceof` được chuẩn hóa từ Java 16, giá trị `null` **không khớp với bất kỳ type pattern nào**:
+In Java, a reference variable can point to no object and hold the value `null`. When using pattern matching for `instanceof` standardized since Java 16, the value `null` **does not match any type pattern**:
 
 ~~~java
 Object value = null;
 
 if (value instanceof String text) {
-    System.out.println(text.length()); // Không được thực thi
+    System.out.println(text.length()); // Not executed
 } else {
-    System.out.println("Không khớp");
+    System.out.println("No match");
 }
 ~~~
 
-Biểu thức `value instanceof String text` cho kết quả `false`. Nhánh `else` được thực thi và biến `text` không được ràng buộc. Phép kiểm tra tự nó không ném `NullPointerException`.
+The expression `value instanceof String text` evaluates to `false`. The `else` branch is executed and the variable `text` is not bound. The check itself does not throw `NullPointerException`.
 
-Quy tắc này cũng giống phép kiểm tra `instanceof` truyền thống:
+This rule is the same as the traditional `instanceof` check:
 
 ~~~java
 Object value = null;
@@ -24,11 +24,11 @@ Object value = null;
 System.out.println(value instanceof String); // false
 ~~~
 
-Điều quan trọng là không nhầm việc kiểm tra kiểu với việc gọi phương thức trên biến nguồn. `instanceof` xử lý được `null`, nhưng biểu thức như `value.toString()` hoặc `value.getClass()` vẫn ném `NullPointerException` nếu `value` là `null`.
+It is important not to confuse checking the type with calling a method on the source variable. `instanceof` handles `null`, whereas expressions such as `value.toString()` or `value.getClass()` still throw `NullPointerException` if `value` is `null`.
 
-## 2. Pattern variable chỉ tồn tại khi phép khớp thành công
+## 2. A pattern variable exists only when the match succeeds
 
-Trong biểu thức:
+In the expression:
 
 ~~~java
 if (value instanceof String text) {
@@ -36,15 +36,15 @@ if (value instanceof String text) {
 }
 ~~~
 
-Java chỉ cho phép dùng `text` ở nơi luồng điều khiển bảo đảm pattern đã khớp. Điều đó đồng thời bảo đảm:
+Java allows using `text` only where control flow guarantees the pattern has matched. That simultaneously guarantees:
 
-- `value` không phải `null`.
-- Đối tượng được tham chiếu khớp với kiểu `String`.
-- `text` có kiểu tĩnh `String` và tham chiếu đến đối tượng đã khớp.
+- `value` is not `null`.
+- The referenced object matches the `String` type.
+- `text` has static type `String` and refers to the matched object.
 
-Vì thế, trong nhánh `if`, không cần kiểm tra `text != null` thêm lần nữa. Nếu nguồn là `null`, điều kiện đã sai và phần thân không chạy.
+Therefore, inside the `if` branch, there is no need to check `text != null` again. If the source is `null`, the condition is already false and the body does not run.
 
-Ví dụ sau là không hợp lệ vì `text` không nằm trong phạm vi sử dụng sau câu lệnh `if`:
+The following example is invalid because `text` is not in scope after the `if` statement:
 
 ~~~java
 Object value = null;
@@ -53,71 +53,71 @@ if (value instanceof String text) {
     System.out.println(text.length());
 }
 
-// Không hợp lệ: text không được khai báo trên đường đi này.
+// Invalid: text is not declared on this path.
 // System.out.println(text);
 ~~~
 
-Không có một biến `text` mang giá trị `null` được tạo ra khi pattern thất bại. Biến pattern chỉ có ý nghĩa trên những đường đi mà phép khớp đã được xác nhận.
+No `text` variable holding `null` is created when the pattern fails. A pattern variable has meaning only on paths where the match has been confirmed.
 
-## 3. Phân biệt `null` với một đối tượng sai kiểu
+## 3. Distinguishing `null` from an object of the wrong type
 
-Nếu chỉ cần kiểm tra đầu vào có phải chuỗi hay không, một pattern đã đủ:
+If you only need to check whether the input is a string, a single pattern is enough:
 
 ~~~java
 static void printText(Object value) {
     if (value instanceof String text) {
         System.out.println(text);
     } else {
-        System.out.println("Không phải String");
+        System.out.println("Not a String");
     }
 }
 ~~~
 
-Ở ví dụ này, nhánh `else` có thể xảy ra vì hai nguyên nhân: nguồn là `null`, hoặc nguồn là một đối tượng thuộc kiểu khác. Nếu nghiệp vụ cần phân biệt hai trường hợp, hãy kiểm tra `null` riêng:
+In this example, the `else` branch can be reached for two reasons: the source is `null`, or the source is an object of another type. If business logic needs to distinguish the two cases, check `null` separately:
 
 ~~~java
 static String describe(Object value) {
     if (value == null) {
-        return "Không có giá trị";
+        return "No value";
     }
 
     if (value instanceof String text) {
-        return "Chuỗi: " + text;
+        return "String: " + text;
     }
 
-    return "Kiểu khác: " + value.getClass().getSimpleName();
+    return "Other type: " + value.getClass().getSimpleName();
 }
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~java
-System.out.println(describe(null));       // Không có giá trị
-System.out.println(describe("Java"));     // Chuỗi: Java
-System.out.println(describe(16));         // Kiểu khác: Integer
+System.out.println(describe(null));       // No value
+System.out.println(describe("Java"));     // String: Java
+System.out.println(describe(16));         // Other type: Integer
 ~~~
 
-Thứ tự này giúp mã thể hiện rõ ba trường hợp: không có dữ liệu, dữ liệu đúng kiểu và dữ liệu có kiểu khác. Sau nhánh kiểm tra `null`, lời gọi `value.getClass()` an toàn trên đường đi còn lại.
+This ordering makes the code clearly show three cases: no data, data of the expected type, and data of another type. After the `null` check branch, calling `value.getClass()` is safe on the remaining path.
 
-Có thể viết theo thứ tự pattern trước rồi mới xét `null`:
+You can also place the pattern check before checking `null`:
 
 ~~~java
 static String describe(Object value) {
     if (value instanceof String text) {
-        return "Chuỗi: " + text;
+        return "String: " + text;
     }
     if (value == null) {
-        return "Không có giá trị";
+        return "No value";
     }
-    return "Kiểu khác: " + value.getClass().getSimpleName();
+    return "Other type: " + value.getClass().getSimpleName();
 }
 ~~~
 
-Thứ tự nào dễ đọc hơn phụ thuộc vào mục tiêu xử lý. Cả hai đều an toàn vì phép `instanceof` không ném ngoại lệ với nguồn `null`.
+Which order is easier to read depends on the processing goal. Both are safe because `instanceof` does not throw an exception on a `null` source.
 
-## 4. Dùng pattern để từ chối cả `null` lẫn sai kiểu
+## 4. Using a pattern to reject both `null` and wrong types
 
-Khi một phương thức chỉ chấp nhận một kiểu đầu vào, có thể dùng phủ định pattern để thoát sớm:
+When a method accepts only one input type, you can negate the pattern for an early return:
 
 ~~~java
 static int countCharacters(Object value) {
@@ -129,36 +129,36 @@ static int countCharacters(Object value) {
 }
 ~~~
 
-Điều kiện phủ định đúng khi:
+The negated condition is true when:
 
-- `value` là `null`, vì `null instanceof CharSequence text` là `false`.
-- `value` là một đối tượng không triển khai `CharSequence`.
+- `value` is `null`, because `null instanceof CharSequence text` is `false`.
+- `value` is an object that does not implement `CharSequence`.
 
-Trong cả hai trường hợp, phương thức trả về trước. Nếu chương trình đi tiếp đến `text.length()`, pattern chắc chắn đã khớp. Đây là cách viết gọn khi hai trường hợp `null` và sai kiểu có cùng cách xử lý.
+In both cases, the method returns early. If execution proceeds to `text.length()`, the pattern has definitely matched. This is a concise style when `null` and the wrong type are handled identically.
 
-Nếu hai trường hợp cần thông báo khác nhau, hãy tách nhánh:
+If the two cases require different messages, split the branches:
 
 ~~~java
 static int countCharacters(Object value) {
     if (value == null) {
-        throw new IllegalArgumentException("Giá trị không được null");
+        throw new IllegalArgumentException("Value must not be null");
     }
 
     if (!(value instanceof CharSequence text)) {
-        throw new IllegalArgumentException("Giá trị phải là văn bản");
+        throw new IllegalArgumentException("Value must be text");
     }
 
     return text.length();
 }
 ~~~
 
-Sau câu lệnh kiểm tra thứ hai, mọi đường đi tiếp tục đều có một biến `text` hợp lệ. Cách này hữu ích khi API cần nêu rõ lý do đầu vào không được chấp nhận.
+After the second check, every continuing path has a valid `text` variable. This approach is helpful when an API needs to state clearly why an input was rejected.
 
-## 5. Kết hợp với toán tử logic và đánh giá ngắn mạch
+## 5. Combining with logical operators and short-circuit evaluation
 
-### 5.1. Dùng `&&`
+### 5.1. Using `&&`
 
-Vế phải của `&&` chỉ được đánh giá khi vế trái đúng. Vì vậy, pattern variable có thể được sử dụng an toàn trong điều kiện tiếp theo:
+The right-hand side of `&&` is evaluated only when the left-hand side is true. Therefore, the pattern variable can be used safely in the subsequent condition:
 
 ~~~java
 static boolean isUsefulText(Object value) {
@@ -168,11 +168,11 @@ static boolean isUsefulText(Object value) {
 }
 ~~~
 
-Nếu `value` là `null`, vế đầu tiên trả về `false`; các vế còn lại không được đánh giá. Không có lời gọi `isBlank()` trên một tham chiếu null.
+If `value` is `null`, the first operand returns `false`; the remaining operands are not evaluated. There is no `isBlank()` call on a null reference.
 
-### 5.2. Dùng `||` với phủ định
+### 5.2. Using `||` with negation
 
-Có thể từ chối nguồn null, sai kiểu hoặc chuỗi rỗng trong một điều kiện:
+You can reject a null source, wrong type, or blank string in a single condition:
 
 ~~~java
 static boolean isAcceptedText(Object value) {
@@ -183,57 +183,57 @@ static boolean isAcceptedText(Object value) {
 }
 ~~~
 
-Khi `value` là `null`, pattern thất bại, biểu thức phủ định thành `true`, và vế phải của `||` không được đánh giá. Khi pattern khớp, vế trái thành `false`, nên Java mới đánh giá `text.isBlank()`. Ở điểm đó, `text` chắc chắn không null.
+When `value` is `null`, the pattern fails, the negated expression becomes `true`, and the right-hand side of `||` is not evaluated. When the pattern matches, the left-hand side becomes `false`, so Java evaluates `text.isBlank()`. At that point, `text` is guaranteed not to be null.
 
-Không viết điều kiện sau:
+Do not write the following condition:
 
 ~~~java
-// Không hợp lệ: nếu phép kiểm tra bên trái thất bại,
-// vế phải vẫn có thể được đánh giá khi pattern chưa khớp.
+// Invalid: if the check on the left fails,
+// the right-hand side could still be evaluated when the pattern has not matched.
 if (value instanceof String text || text.isBlank()) {
     // ...
 }
 ~~~
 
-Khi dùng `||`, phải xem xét đường đi mà vế trái sai. Chỉ được dùng pattern variable ở vế phải nếu chính điều kiện đó chứng minh pattern đã khớp.
+When using `||`, you must examine the path where the left-hand side is false. You may use the pattern variable on the right-hand side only if that condition itself proves the pattern matched.
 
-## 6. So sánh type pattern với ép kiểu truyền thống khi nguồn là `null`
+## 6. Comparing type patterns with traditional casting when the source is `null`
 
-Ép kiểu một giá trị `null` sang kiểu tham chiếu tương thích không tự ném ngoại lệ:
+Casting a `null` value to a compatible reference type does not throw an exception by itself:
 
 ~~~java
 Object value = null;
 String text = (String) value;
 
 System.out.println(text == null); // true
-// text.length();                // Ném NullPointerException
+// text.length();                // Throws NullPointerException
 ~~~
 
-Điều này khác với type pattern:
+This differs from a type pattern:
 
 ~~~java
 Object value = null;
 
 if (value instanceof String text) {
-    // Không chạy; pattern không tạo biến text có giá trị null.
+    // Does not run; the pattern does not create a text variable with value null.
     System.out.println(text.length());
 }
 ~~~
 
-Hai cách có mục đích khác nhau:
+The two approaches serve different purposes:
 
-| Cách viết | Hành vi khi nguồn là `null` |
+| Syntax | Behavior when the source is `null` |
 | --- | --- |
-| `value instanceof String` | Trả về `false` |
-| `value instanceof String text` | Trả về `false`; pattern variable không được ràng buộc |
-| `String text = (String) value` | Ép kiểu thành công và gán `null` cho `text` |
-| `text.length()` khi `text == null` | Ném `NullPointerException` |
+| `value instanceof String` | Returns `false` |
+| `value instanceof String text` | Returns `false`; the pattern variable is not bound |
+| `String text = (String) value` | Cast succeeds and assigns `null` to `text` |
+| `text.length()` when `text == null` | Throws `NullPointerException` |
 
-Type pattern thuận tiện khi chỉ muốn xử lý giá trị sau khi đã xác nhận vừa đúng kiểu vừa khác null. Nếu cần giữ nguyên một giá trị có thể null để xử lý sau, ép kiểu tham chiếu có thể vẫn hợp lệ, nhưng phải kiểm tra null trước khi gọi thành viên.
+A type pattern is convenient when you only want to process a value after confirming it is both the right type and non-null. If you need to keep a nullable value for later handling, a reference cast may still be valid, but you must check for null before calling members.
 
-## 7. Tránh gọi lại biểu thức nguồn có thể trả về `null`
+## 7. Avoid re-invoking a source expression that may return `null`
 
-Pattern chỉ đánh giá biểu thức nguồn tại vị trí xuất hiện của nó. Nếu nguồn là lời gọi phương thức, hãy lưu kết quả khi cần sử dụng lại:
+A pattern evaluates the source expression only at the point where it appears. If the source is a method call, store its result when you need to reuse it:
 
 ~~~java
 static Object loadValue() {
@@ -246,19 +246,19 @@ static void printLoadedValue() {
     if (value instanceof String text) {
         System.out.println(text.toUpperCase());
     } else {
-        System.out.println("Không có chuỗi để xử lý");
+        System.out.println("No string to process");
     }
 }
 ~~~
 
-Biến `value` giữ đúng kết quả đã nhận được. Nếu viết `loadValue() instanceof String text` rồi gọi lại `loadValue()` ở nơi khác, lần gọi sau có thể trả về một kết quả khác, đặc biệt khi phương thức đọc dữ liệu thay đổi hoặc có tác dụng phụ. Lưu kết quả giúp điều kiện kiểm tra và dữ liệu được xử lý thuộc cùng một lần lấy giá trị.
+The variable `value` preserves the exact result that was received. If you write `loadValue() instanceof String text` and call `loadValue()` again elsewhere, the subsequent call may return a different result, especially when the method reads changing data or has side effects. Saving the result ensures the check and the processed data belong to the same retrieval.
 
-## 8. Những điểm cần nhớ khi xử lý null
+## 8. Key points to remember when handling null
 
-- `null instanceof T variable` luôn cho kết quả `false`; phép kiểm tra không ném `NullPointerException`.
-- Pattern variable chỉ được sử dụng trên đường đi mà phép khớp thành công, vì vậy biến đó không thể là `null` trong phạm vi được bảo đảm.
-- Nếu `null` và sai kiểu có cùng cách xử lý, một pattern hoặc guard clause có thể xử lý cả hai.
-- Nếu cần thông báo hay hành vi riêng cho `null`, hãy kiểm tra `value == null` tường minh.
-- `instanceof` an toàn với nguồn null, nhưng gọi phương thức hoặc truy cập thành viên trên chính nguồn null vẫn có thể ném `NullPointerException`.
+- `null instanceof T variable` always evaluates to `false`; the check does not throw `NullPointerException`.
+- A pattern variable can only be used on paths where the match succeeded, so that variable cannot be `null` within the guaranteed scope.
+- If `null` and the wrong type share the same handling, a single pattern or guard clause can cover both.
+- If you need a separate message or behavior for `null`, check `value == null` explicitly.
+- `instanceof` is safe with a null source, but calling methods or accessing members directly on a null source can still throw `NullPointerException`.
 
-Hiểu đúng hành vi này giúp dùng pattern matching cho `instanceof` an toàn ở ranh giới nhận dữ liệu, nơi giá trị có thể null hoặc có kiểu không như mong đợi. Các quy tắc trên thuộc cú pháp ổn định từ Java 16 và tiếp tục áp dụng trong Java hiện đại.
+Understanding this behavior helps you use pattern matching for `instanceof` safely at data-entry boundaries, where values may be null or have unexpected types. The rules above belong to the stable syntax introduced in Java 16 and continue to apply in modern Java.

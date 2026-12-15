@@ -1,51 +1,51 @@
-# Reader.nullReader và Writer.nullWriter (Java 11+)
+# Reader.nullReader and Writer.nullWriter (Java 11+)
 
-## 1. Bối cảnh: nguồn ký tự rỗng và nơi nhận ký tự không lưu dữ liệu
+## 1. Context: Empty Character Sources and Non-Storing Character Sinks
 
-Khi xây dựng một luồng xử lý văn bản, đôi khi ứng dụng cần truyền vào một đối tượng `Reader` dù không có dữ liệu để đọc, hoặc một đối tượng `Writer` dù kết quả chủ động không cần được lưu. Từ **Java 11**, Java SE cung cấp trực tiếp hai phương thức tĩnh:
+When building a text-processing pipeline, an application sometimes needs to pass a `Reader` object even when there is no data to read, or a `Writer` object when the output intentionally does not need to be saved. Starting in **Java 11**, Java SE directly provides two static factory methods:
 
 ```java
 Reader.nullReader()
 Writer.nullWriter()
 ```
 
-Chúng nằm trong gói `java.io` và vẫn là API phù hợp ở Java hiện đại:
+They live in package `java.io` and remain appropriate APIs in modern Java:
 
-- **`Reader.nullReader()`** trả về một `Reader` **không có ký tự nào**. Mọi lần đọc hợp lệ khi còn mở đều gặp *end of stream* (EOF) ngay.
-- **`Writer.nullWriter()`** trả về một `Writer` **bỏ đi tất cả ký tự được ghi**. Lúc còn mở, những lời gọi ghi, thêm ký tự và flush hợp lệ không lưu bất kỳ nội dung nào.
-- Dù tên chứa chữ `null`, cả hai **trả về một đối tượng thực sự, khác tham chiếu `null`**. Chúng có thể truyền cho API nhận `Reader`/`Writer` và có vòng đời `close()`.
+- **`Reader.nullReader()`** returns a `Reader` **containing no characters**. Every valid read while open encounters *end of stream* (EOF) immediately.
+- **`Writer.nullWriter()`** returns a `Writer` **that discards all written characters**. While open, valid write, append, and flush calls retain no content.
+- Although their names contain the word `null`, both **return a real object, distinct from a `null` reference**. They can be passed to APIs expecting `Reader`/`Writer` and have a `close()` lifecycle.
 
-Lưu ý quan trọng về ngữ cảnh **byte stream**: `Reader`/`Writer` làm việc với **ký tự** (các giá trị `char` UTF-16), trong khi `InputStream`/`OutputStream` làm việc với **byte**. Java 11 cũng có `InputStream.nullInputStream()` và `OutputStream.nullOutputStream()` cho byte stream. Không thay thế hai họ cho nhau khi kiểu tham số API yêu cầu khác nhau.
+Important note regarding the **byte stream** context: `Reader`/`Writer` operate on **characters** (UTF-16 `char` values), whereas `InputStream`/`OutputStream` operate on **bytes**. Java 11 also provides `InputStream.nullInputStream()` and `OutputStream.nullOutputStream()` for byte streams. Do not interchange the two families when API parameter types differ.
 
-Mục tiêu bài học: hiểu đúng hợp đồng EOF và đầu ra bị bỏ đi, chọn tình huống sử dụng hợp lý, quản lý đóng luồng và chạy được một chương trình minh họa có kết quả xác định.
+Lesson goal: accurately understand the EOF and discarded-output contracts, pick appropriate use cases, manage stream closing, and run an illustrative program with deterministic output.
 
-## 2. `Reader.nullReader()`: nguồn ký tự luôn hết dữ liệu
+## 2. `Reader.nullReader()`: An Always-Exhausted Character Source
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 public static Reader nullReader()
 ```
 
-Đối tượng trả về ở trạng thái **đang mở**. Nó hoạt động như một nguồn đã hết ký tự ngay từ đầu, không phải nguồn trả về ký tự `'\0'`, chuỗi `"null"` hoặc một đối tượng Java `null`.
+The returned object is in the **open** state. It behaves as a source that has no characters from the very beginning—not a source returning `'\0'`, the string `"null"`, or a Java `null` object.
 
-### 2.1. Giá trị trả về của các thao tác đọc
+### 2.1. Return Values of Read Operations
 
-| Phương thức khi Reader đang mở | Kết quả hoặc ý nghĩa |
+| Method when Reader is open | Result or meaning |
 | --- | --- |
-| `read()` | Trả `-1`: đã EOF, không có ký tự để đọc. |
-| `read(char[] buffer)` với buffer dài hơn 0 | Trả `-1`: không đọc được ký tự nào vì EOF. |
-| `read(buffer, off, len)` với `len > 0` hợp lệ | Trả `-1`. |
-| `read(buffer, off, 0)` với tham số hợp lệ | Trả `0` vì yêu cầu đọc **0** ký tự. |
-| `read(CharBuffer)` với vùng đệm còn chỗ | Thể hiện EOF, thường trả `-1`. |
-| `ready()` | Trả `false`. |
-| `skip(n)` với `n >= 0` | Trả `0`: không có ký tự để bỏ qua. |
-| `transferTo(Writer)` | Trả `0L`: không có ký tự nào được chuyển. |
-| `markSupported()` | Trả `false`. |
+| `read()` | Returns `-1`: at EOF, no character to read. |
+| `read(char[] buffer)` with buffer length > 0 | Returns `-1`: no characters read due to EOF. |
+| `read(buffer, off, len)` with valid `len > 0` | Returns `-1`. |
+| `read(buffer, off, 0)` with valid arguments | Returns `0` because **0** characters were requested. |
+| `read(CharBuffer)` with remaining space | Signals EOF, typically returning `-1`. |
+| `ready()` | Returns `false`. |
+| `skip(n)` with `n >= 0` | Returns `0`: no characters to skip. |
+| `transferTo(Writer)` | Returns `0L`: no characters transferred. |
+| `markSupported()` | Returns `false`. |
 
-Đây là hành vi của **reader đặc biệt** tạo bởi `nullReader()`. Không được suy rộng rằng `ready() == false` của mọi `Reader` đều tương đương EOF; trên các reader khác, `ready()` chỉ cho biết liệu lần đọc tiếp theo có chắc chắn không phải đợi dữ liệu hay không.
+This is the behavior of the **specialized reader** created by `nullReader()`. Never generalize that `ready() == false` on any `Reader` equals EOF; on other readers, `ready()` only tells whether the next read is guaranteed not to wait for data.
 
-Để phân biệt EOF và ký tự hợp lệ trong chương trình đọc một ký tự:
+To distinguish EOF from a valid character when reading one character at a time:
 
 ```java
 try (Reader source = Reader.nullReader()) {
@@ -56,32 +56,32 @@ try (Reader source = Reader.nullReader()) {
 }
 ```
 
-Đây là đoạn minh họa cần import `java.io.Reader` và được đặt trong phương thức có khai báo/xử lý `IOException`. `read()` trả về `int` để biểu diễn cả các giá trị ký tự hợp lệ và giá trị đặc biệt `-1` chỉ EOF.
+This is an illustrative snippet requiring `import java.io.Reader` and placed inside a method declaring/handling `IOException`. `read()` returns `int` so it can represent both valid character values and the special `-1` EOF marker.
 
-### 2.2. EOF không có nghĩa Java trả về null
+### 2.2. EOF Does Not Mean Java Returns `null`
 
-Hai cách hiểu sai thường gặp:
+Two common misunderstandings:
 
 ```java
 Reader source = Reader.nullReader(); // source != null
-int code = source.read();             // code == -1, KHÔNG phải 0 hay null
+int code = source.read();             // code == -1, NOT 0 or null
 ```
 
-Biến `source` không phải `null`. Điều này tránh việc phải kiểm tra null khi API yêu cầu một nguồn đã đóng/mở theo hợp đồng `Reader`. Nhưng nếu nghiệp vụ **bắt buộc phải có dữ liệu đầu vào**, việc âm thầm thay nguồn bị thiếu bằng `nullReader` có thể che giấu lỗi; lúc đó nên báo lỗi rõ ràng.
+The variable `source` is non-`null`. This avoids null checks when an API expects an open/closeable object adhering to the `Reader` contract. However, if business logic **requires input data**, silently substituting a missing source with `nullReader` can mask errors; report an explicit error instead.
 
-### 2.3. `mark` và `reset` không được hỗ trợ
+### 2.3. `mark` and `reset` Are Unsupported
 
-`Reader.nullReader()` báo `markSupported() == false`. Gọi `mark(int)` hoặc `reset()` sẽ ném `IOException`; không thể đánh dấu vị trí hay quay lại, vì nguồn này không chứa dữ liệu. Không chọn `nullReader` cho code bắt buộc hỗ trợ `mark/reset`.
+`Reader.nullReader()` reports `markSupported() == false`. Calling `mark(int)` or `reset()` throws `IOException`; you cannot mark a position or rewind because this source contains no data. Do not pick `nullReader` for code that requires `mark/reset` support.
 
-## 3. `Writer.nullWriter()`: nơi ghi ký tự và chủ động bỏ dữ liệu
+## 3. `Writer.nullWriter()`: Writing Characters and Intentionally Discarding Data
 
-Chữ ký:
+Signature:
 
 ```java
 public static Writer nullWriter()
 ```
 
-`Writer` trả về ở trạng thái **đang mở**. Những thao tác hợp lệ như `write(...)`, `append(...)` và `flush()` **không ghi nội dung vào tệp, buffer hay thiết bị nào**:
+The returned `Writer` is in the **open** state. Valid operations such as `write(...)`, `append(...)`, and `flush()` **do not write content to any file, buffer, or device**:
 
 ```java
 try (Writer sink = Writer.nullWriter()) {
@@ -92,55 +92,55 @@ try (Writer sink = Writer.nullWriter()) {
 }
 ```
 
-Đây là một đối tượng `Writer` hợp lệ cho pipeline cần một đích ghi mà kết quả được **chủ động bỏ qua**. `flush()` không thể đẩy dữ liệu ra ngoài vì không có dữ liệu được lưu.
+This is a valid `Writer` object for a pipeline needing a write destination whose result is **intentionally discarded**. `flush()` cannot push data outward because no data is stored.
 
-Không đồng nhất nó với:
-- `StringWriter`: ghi ký tự vào vùng nhớ để sau đó gọi `toString()` lấy văn bản.
-- `BufferedWriter`: lưu đệm rồi chuyển ký tự sang một writer khác.
-- `FileWriter` hoặc `Files.newBufferedWriter`: ghi tệp thật.
-- `PrintWriter`: wrapper cung cấp các phương thức `print/println/format` trên writer/stream khác; hành vi xử lý lỗi khác với `Writer` cơ bản.
+Do not confuse it with:
+- `StringWriter`: writes characters into memory so `toString()` can retrieve the text later.
+- `BufferedWriter`: buffers and forwards characters to another writer.
+- `FileWriter` or `Files.newBufferedWriter`: writes to a real file.
+- `PrintWriter`: a wrapper providing `print/println/format` methods over another writer/stream; error-handling behavior differs from basic `Writer`.
 
-`nullWriter()` không cung cấp `toString()` để lấy nội dung đã ghi. Khi bạn cần kiểm tra nội dung đầu ra trong test, `StringWriter` thường là lựa chọn phù hợp hơn.
+`nullWriter()` provides no `toString()` to retrieve written content. When you need to inspect output text in tests, `StringWriter` is usually the right choice.
 
-### 3.1. Nơi nên dùng
+### 3.1. Where to Use It
 
-- **Một nhánh đầu ra tùy chọn:** ứng dụng có giao diện yêu cầu `Writer` nhưng người dùng đã chọn tắt kênh xuất.
-- **Đo hiệu năng một phần pipeline:** vẫn cho chạy logic tạo dữ liệu ký tự trong khi bỏ chi phí lưu vào tệp hoặc buffer đầu ra; kết quả đo chỉ có ý nghĩa khi bạn biết phần nào đang được đo.
-- **Test đơn giản về luồng điều khiển và xử lý ngoại lệ:** code có thể nhận một writer hợp lệ và gọi `write` mà không sinh file.
-- **Ghép nối code nhận `Reader`/`Writer`:** tránh dùng `null` khi bạn có chủ đích muốn đầu vào rỗng hoặc đầu ra bỏ qua.
+- **An optional output branch:** the application has an interface expecting a `Writer`, yet the user opted to disable the export channel.
+- **Benchmarking part of a pipeline:** runs character-generation logic while omitting file or output-buffer storage cost; benchmark results are meaningful only when you know which part is measured.
+- **Simple control-flow and exception-handling tests:** code receives a valid writer and calls `write` without creating files.
+- **Adapting code taking `Reader`/`Writer`:** avoids `null` when you intentionally want empty input or discarded output.
 
-Một cảnh báo thiết thực: **việc ghi thành công vào `Writer.nullWriter()` không chứng minh nội dung đã được lưu**. Đừng dùng nó cho dữ liệu bắt buộc phải ghi như log kiểm toán, kết quả nghiệp vụ, thông tin cần phục hồi hay tài liệu xuất cho người dùng. Nếu một kênh bắt buộc bị thiếu, phải xử lý lỗi thay vì âm thầm bỏ dữ liệu.
+A practical warning: **writing successfully to `Writer.nullWriter()` does not prove content was saved**. Never use it for mandatory persisted data such as audit logs, business results, recovery data, or user-exported documents. If a required channel is missing, handle the error rather than silently discarding data.
 
-## 4. Vòng đời: mở, `close()` và try-with-resources
+## 4. Lifecycle: Open, `close()`, and `try-with-resources`
 
-Cả hai factory đều tạo đối tượng **đang mở**. Chúng triển khai `Closeable`/`AutoCloseable` thông qua `Reader` và `Writer`, nên dùng được với `try-with-resources`:
+Both factories create objects in the **open** state. They implement `Closeable`/`AutoCloseable` via `Reader` and `Writer`, so they work with `try-with-resources`:
 
 ```java
 try (Reader input = Reader.nullReader();
      Writer output = Writer.nullWriter()) {
-    // Hai đối tượng hợp lệ trong vùng try.
+    // Both objects are valid inside the try block.
 }
 ```
 
-Khi thoát khối `try`, Java tự gọi `close()` theo thứ tự ngược lại. Gọi `close()` lần hai hoặc nhiều lần không gây tác dụng bổ sung (*idempotent close*).
+Upon exiting the `try` block, Java automatically calls `close()` in reverse order. Calling `close()` a second or multiple times has no extra effect (*idempotent close*).
 
-Sau khi một `nullReader` bị đóng, các lời gọi như `read()`, `ready()`, `skip()` và `transferTo()` ném `IOException`. Sau khi `nullWriter` bị đóng, các phương thức ghi, `append` và `flush()` ném `IOException`. **Đừng hiểu rằng “không có dữ liệu thật” thì trạng thái đóng/mở không quan trọng.**
+Once a `nullReader` is closed, calls like `read()`, `ready()`, `skip()`, and `transferTo()` throw `IOException`. Once `nullWriter` is closed, write methods, `append`, and `flush()` throw `IOException`. **Do not assume "no real data" means open/closed state does not matter.**
 
 ```java
 Reader source = Reader.nullReader();
 source.close();
-// source.read(); // IOException: source đã đóng.
+// source.read(); // IOException: source is closed.
 
 Writer sink = Writer.nullWriter();
 sink.close();
-// sink.write("x"); // IOException: sink đã đóng.
+// sink.write("x"); // IOException: sink is closed.
 ```
 
-Hai dấu comment minh họa **lời gọi có thể biên dịch nhưng sẽ lỗi lúc chạy** nếu bỏ comment và có khai báo/xử lý ngoại lệ. Đây không phải lỗi cú pháp Java. Nếu chỉ cần viết mã dùng một lần, `try-with-resources` dễ đọc và tránh bỏ quên đóng luồng.
+The two comments illustrate **calls that compile yet fail at runtime** if uncommented with exception handling/declaration. That is not a Java syntax error. For single-use code, `try-with-resources` is readable and prevents forgetting to close streams.
 
-## 5. Ví dụ chạy được bằng Java 11+: đọc rỗng, ghi bỏ qua, sao chép
+## 5. Runnable Java 11+ Example: Empty Read, Discard Write, Copy
 
-Tạo tệp **`NullCharacterStreamsDemo.java`**:
+Create the file **`NullCharacterStreamsDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -223,14 +223,14 @@ public class NullCharacterStreamsDemo {
 }
 ```
 
-Biên dịch với compiler hỗ trợ Java 11; tên tệp phải trùng tên `public class`:
+Compile with a compiler supporting Java 11; the filename must match the `public class` name:
 
 ```bash
 javac -encoding UTF-8 --release 11 NullCharacterStreamsDemo.java
 java NullCharacterStreamsDemo
 ```
 
-**Kết quả đã kiểm chứng trên JDK 24 với `javac --release 11`:**
+**Output verified on JDK 24 with `javac --release 11`:**
 
 ```text
 single=-1
@@ -250,20 +250,20 @@ writerAfterClose=IOException
 flushAfterClose=IOException
 ```
 
-Giải thích kết quả theo thứ tự:
+Explanation of output in order:
 
-1. `single=-1` và `array=-1` xác nhận nguồn đã EOF ngay. `zeroLength=0` là **lời gọi yêu cầu đọc 0 phần tử**, không mâu thuẫn với EOF. Vòng lặp đọc nên kiểm tra `-1` và chỉ xử lý dữ liệu khi có số ký tự thực sự được đọc.
-2. `ready=false`, `skip=0`, `markSupported=false` là đặc tính của reader rỗng này. `transferTo` không chuyển ký tự nào nên `emptyTransfer=0`, `capturedLength=0`.
-3. `discardWrite=ok` chỉ xác nhận các lời gọi trên writer mở đã thực thi, **không có output được lưu**.
-4. Trong `copy`, chuỗi `"Hi!\n"` gồm **4 đơn vị `char`**: `H`, `i`, `!` và xuống dòng `\n`. `discardCount=4` là số ký tự pipeline đã chuyển cho sink; nó không nói rằng writer đã lưu 4 ký tự.
-5. Khi nguồn là `Reader.nullReader()`, `copy` dừng ngay vì EOF: `emptyCopy=0`, `emptyOutput=0`.
-6. Sau `close()`, cả việc đọc và ghi/flush đều ném `IOException`. Việc gọi `close()` nhiều lần không làm thay đổi kết quả.
+1. `single=-1` and `array=-1` confirm the source is immediately at EOF. `zeroLength=0` is a **call requesting 0 elements**, not a contradiction of EOF. Read loops should check `-1` and process data only when actual characters are read.
+2. `ready=false`, `skip=0`, `markSupported=false` are properties of this empty reader. `transferTo` moves zero characters so `emptyTransfer=0`, `capturedLength=0`.
+3. `discardWrite=ok` only confirms the calls on the open writer executed; **no output was stored**.
+4. In `copy`, the string `"Hi!\n"` has **4 `char` units**: `H`, `i`, `!`, and newline `\n`. `discardCount=4` is the number of characters the pipeline passed to the sink; it does not mean the writer saved 4 characters.
+5. When the source is `Reader.nullReader()`, `copy` stops immediately on EOF: `emptyCopy=0`, `emptyOutput=0`.
+6. After `close()`, both reading and writing/flushing throw `IOException`. Calling `close()` multiple times does not change the result.
 
-Phương thức `copy` là một ví dụ tổng quát đơn giản: đọc lần lượt vào `char[]`, viết đúng số ký tự thực sự đọc được, cộng dồn và flush. Trong dự án thật, nếu chỉ cần sao chép nội dung ký tự, Java đã có `Reader.transferTo(Writer)`, cũng dùng được từ Java 10; với `nullReader` nó trả `0`. `transferTo` **không tự đóng** source hay destination, nên caller cần quản lý vòng đời.
+The `copy` method is a simple general example: read into `char[]` chunks, write the exact number of characters actually read, accumulate, and flush. In real projects, to simply copy character content, Java already offers `Reader.transferTo(Writer)`, also available since Java 10; with `nullReader`, it returns `0`. `transferTo` **does not close** source or destination, so the caller manages their lifecycles.
 
-## 6. Cách dùng trong API nhận Reader/Writer
+## 6. Using in APIs That Accept `Reader`/`Writer`
 
-Giả sử có một hàm phân tích văn bản nhận `Reader`:
+Suppose there is a text-analysis function accepting a `Reader`:
 
 ```java
 static long countCharacters(Reader in) throws IOException {
@@ -277,7 +277,7 @@ static long countCharacters(Reader in) throws IOException {
 }
 ```
 
-Khi **nghiệp vụ chủ động quy định “không có nội dung” là đầu vào hợp lệ**, caller có thể dùng:
+When **business logic explicitly defines "no content" as valid input**, the caller can use:
 
 ```java
 try (Reader in = Reader.nullReader()) {
@@ -285,9 +285,9 @@ try (Reader in = Reader.nullReader()) {
 }
 ```
 
-Cả hai là **đoạn mã minh họa bên trong lớp**, cần import `java.io.Reader` và `java.io.IOException`. Hàm đếm số **đơn vị mã UTF-16** được đọc, không phải số Unicode code point hay số ký tự hiển thị. Đối với các yêu cầu đếm code point hoặc grapheme cluster, phải xử lý ở mức phù hợp.
+Both are **illustrative snippets inside a class**, needing `import java.io.Reader` and `java.io.IOException`. The function counts **UTF-16 code units** read, not Unicode code points or displayed characters. For counting code points or grapheme clusters, process at the appropriate abstraction level.
 
-Với đầu ra tùy chọn:
+For optional output:
 
 ```java
 static void writeReport(Writer out) throws IOException {
@@ -295,13 +295,13 @@ static void writeReport(Writer out) throws IOException {
     out.flush();
 }
 
-// Chỉ khi yêu cầu nghiệp vụ nói rõ "bỏ output".
+// Only when business requirements explicitly specify "discard output".
 try (Writer out = Writer.nullWriter()) {
     writeReport(out);
 }
 ```
 
-Các đoạn này cũng là **mảnh mã minh họa** trong lớp và không phải chương trình hoàn chỉnh độc lập. Một `Writer.nullWriter()` không giúp xác nhận output đúng nội dung. Nếu bạn cần kiểm tra văn bản trong unit test, đổi sang:
+These snippets are also **illustrative code** inside a class and not a standalone complete program. A `Writer.nullWriter()` does not help verify that output content is right. When you need to check text in unit tests, switch to:
 
 ```java
 try (StringWriter output = new StringWriter()) {
@@ -310,22 +310,22 @@ try (StringWriter output = new StringWriter()) {
 }
 ```
 
-Tùy tình huống, còn có thể sử dụng `new StringReader("nội dung")` để mô phỏng input có ký tự thay vì nguồn EOF.
+Depending on the scenario, you can also use `new StringReader("content")` to simulate character-bearing input instead of an EOF source.
 
-## 7. So sánh với byte stream và các lớp liên quan
+## 7. Comparison with Byte Streams and Related Classes
 
-Do bài học đặt trong ngữ cảnh byte stream, cần phân biệt **đơn vị xử lý** khi chọn sink/source:
+Because this lesson sits in the byte-stream context, distinguish the **unit of processing** when picking a sink/source:
 
-| API | Đơn vị dữ liệu | Hành vi | Bắt đầu có từ |
+| API | Data unit | Behavior | Available since |
 | --- | --- | --- | --- |
-| `Reader.nullReader()` | Ký tự (`char`) | EOF ngay. | Java 11 |
-| `Writer.nullWriter()` | Ký tự (`char`) | Bỏ mọi ký tự ghi vào. | Java 11 |
-| `InputStream.nullInputStream()` | Byte | EOF ngay cho byte stream. | Java 11 |
-| `OutputStream.nullOutputStream()` | Byte | Bỏ mọi byte ghi vào. | Java 11 |
-| `StringReader(String)` | Ký tự (`char`) | Đọc từ nội dung chuỗi đã cấp. | API Java hiện hành |
-| `StringWriter` | Ký tự (`char`) | Tích lũy output trong bộ nhớ để xem lại. | API Java hiện hành |
+| `Reader.nullReader()` | Character (`char`) | Immediate EOF. | Java 11 |
+| `Writer.nullWriter()` | Character (`char`) | Discards every character written. | Java 11 |
+| `InputStream.nullInputStream()` | Byte | Immediate EOF for byte streams. | Java 11 |
+| `OutputStream.nullOutputStream()` | Byte | Discards every byte written. | Java 11 |
+| `StringReader(String)` | Character (`char`) | Reads from the supplied string content. | Current Java API |
+| `StringWriter` | Character (`char`) | Accumulates output in memory for later inspection. | Current Java API |
 
-Ví dụ Java khi API yêu cầu byte stream:
+Java example when the API requires byte streams:
 
 ```java
 import java.io.InputStream;
@@ -334,108 +334,108 @@ import java.io.OutputStream;
 try (InputStream in = InputStream.nullInputStream();
      OutputStream out = OutputStream.nullOutputStream()) {
     System.out.println(in.read()); // -1
-    out.write(65);                  // Bỏ byte 65
+    out.write(65);                  // Discards byte 65
 }
 ```
 
-Đây là **mảnh mã minh họa** và cần đặt trong một phương thức có xử lý `IOException`. Đừng truyền một `Reader` vào nơi cần `InputStream`; compiler sẽ báo không tương thích kiểu. Khi thực sự cần chuyển từ byte sang ký tự hoặc ngược lại, chọn lớp cầu nối như `InputStreamReader`/`OutputStreamWriter` và **charset rõ ràng** (thường là `StandardCharsets.UTF_8`). Hai null factory không tự thực hiện mã hóa hay giải mã văn bản.
+This is an **illustrative snippet** and must be placed inside a method handling `IOException`. Never pass a `Reader` where an `InputStream` is expected; the compiler will report a type mismatch. When actually converting bytes to characters or vice versa, choose bridge classes like `InputStreamReader`/`OutputStreamWriter` with an **explicit charset** (commonly `StandardCharsets.UTF_8`). Neither null factory encodes or decodes text itself.
 
-Đặc biệt, một ký tự Unicode ngoài BMP có thể được biểu diễn bởi **hai `char` UTF-16**, còn ở UTF-8 có thể gồm nhiều byte. Số ký tự `copy` trả về không phải số byte trên đĩa hay số *user-perceived characters*. Bản chất của `Reader`/`Writer` vẫn là **character streams**.
+In particular, a Unicode character outside the BMP may be represented by **two UTF-16 `char`s**, while in UTF-8 it may take multiple bytes. The character count `copy` returns is neither bytes on disk nor *user-perceived characters*. `Reader`/`Writer` remain inherently **character streams**.
 
-## 8. Hạn chế và điều kiện sử dụng an toàn
+## 8. Limitations and Safe Usage Conditions
 
-### 8.1. Không suy luận có dữ liệu được lưu
+### 8.1. Do Not Infer Data Was Saved
 
-`sink.write("abc")` chạy xong không có nghĩa `"abc"` được ghi vào tệp hay buffer. `Writer.nullWriter` là **đích hủy dữ liệu có chủ đích**. Nếu API trả về “xuất báo cáo thành công” sau khi dùng null writer mà nghiệp vụ cần file thật, đó là lỗi thiết kế nghiệp vụ, không phải lỗi Java.
+`sink.write("abc")` finishing without error does not mean `"abc"` was written to a file or buffer. `Writer.nullWriter` is an **intentional data-discarding sink**. If an API returns "report exported successfully" after using a null writer when the business needs a real file, that is a business-design bug, not a Java bug.
 
-Tương tự, `Reader.nullReader` đại diện **dòng đầu vào rỗng**, không phải một cách đọc file bị thiếu mà vẫn giữ ý nghĩa nghiệp vụ. Nếu file bắt buộc phải tồn tại, hãy dùng I/O thật và xử lý trường hợp không mở được.
+Similarly, `Reader.nullReader` represents an **empty input stream**, not a way to read a missing file while preserving business semantics. If a file must exist, use real I/O and handle failure to open.
 
-### 8.2. Vẫn có chi phí xử lý trước khi ghi
+### 8.2. Processing Costs Before Writing Still Occur
 
-Dù sink bỏ dữ liệu, các biểu thức chuẩn bị nội dung có thể vẫn được đánh giá:
+Even though the sink drops data, expressions preparing the content may still be evaluated:
 
 ```java
-String expensive = buildText(); // Tạo dữ liệu trước khi gọi writer
-sink.write(expensive);          // Sink bỏ nội dung, nhưng buildText vẫn đã chạy
+String expensive = buildText(); // Builds data before calling writer
+sink.write(expensive);          // Sink discards content, yet buildText still ran
 ```
 
-Đây là **mã minh họa** với `buildText` và `sink` do ứng dụng cung cấp. Không coi `nullWriter` là công tắc tắt mọi chi phí CPU, format, truy vấn dữ liệu hoặc logging. Muốn tránh tạo dữ liệu khi tắt đầu ra, phải thiết kế nhánh điều khiển ở tầng gọi phù hợp.
+This is **illustrative code** with application-provided `buildText` and `sink`. Do not treat `nullWriter` as a switch disabling all CPU work, formatting, database queries, or logging. To skip generating data when output is disabled, put conditional logic in the calling layer.
 
-### 8.3. Không dùng luồng sau khi đã đóng
+### 8.3. Do Not Use Streams After Closing
 
-Khi dùng chung một `Reader`/`Writer` giữa các lớp, phải xác định **ai sở hữu quyền đóng**. Nếu một hàm nhận writer do caller tạo rồi tự đóng, caller có thể gặp `IOException` khi tiếp tục ghi. Quy tắc đóng luồng đúng với cả null streams, vì chúng có trạng thái đóng/mở theo hợp đồng.
+When sharing a `Reader`/`Writer` across classes, define **who owns closing responsibility**. If a function receives a caller-created writer and closes it itself, the caller may hit `IOException` when continuing to write. Stream-closing rules apply to null streams as well, since they maintain open/closed state per contract.
 
-### 8.4. Không giả định chúng là singleton hoặc buffer
+### 8.4. Do Not Assume Singletons or Buffers
 
-Mỗi factory được mô tả là trả về một stream mới. Không dùng `==` để biểu đạt “hai nguồn rỗng giống nhau”, không tìm dữ liệu đã ghi bằng `getBuffer()`/`toString()`, và không trông chờ vào các chi tiết nội bộ, tên lớp cụ thể hoặc đối tượng `lock` được trả về. Chỉ dựa vào hợp đồng của API.
+Each factory is documented to return a new stream. Do not use `==` to mean "two empty sources are the same", do not look for written data via `getBuffer()`/`toString()`, and do not rely on internal details, concrete class names, or the `lock` object returned. Rely solely on the API contract.
 
-### 8.5. Không nhầm `Reader.nullReader()` với `StringReader("")`
+### 8.5. Do Not Confuse `Reader.nullReader()` with `StringReader("")`
 
-Cả hai có thể cho EOF khi đọc một nguồn rỗng, nhưng mục đích và API bổ trợ không giống nhau:
-- `Reader.nullReader()` nói rõ ý định **không có input** và không hỗ trợ `mark/reset`.
-- `new StringReader("")` là reader trên một chuỗi có nội dung rỗng, với tập hành vi riêng (ví dụ `mark/reset` được hỗ trợ).
-- Cần **dữ liệu thử nghiệm cụ thể** thì dùng `StringReader("sample")`; cần **đầu vào rỗng theo hợp đồng** thì dùng `Reader.nullReader()`.
+Both can yield EOF when reading an empty source, yet their intent and supporting APIs differ:
+- `Reader.nullReader()` explicitly expresses **no input** and does not support `mark/reset`.
+- `new StringReader("")` is a reader over an empty string, with its own behaviors (for instance, `mark/reset` is supported).
+- Use `StringReader("sample")` when you need **specific test data**; use `Reader.nullReader()` when you want **contractually empty input**.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Fixes
 
-| Lỗi | Vì sao sai | Cách dùng đúng |
+| Error | Why it is wrong | Right usage |
 | --- | --- | --- |
-| `Reader in = null; in.read();` | Gọi phương thức trên tham chiếu `null` gây `NullPointerException`. | Nếu nguồn rỗng hợp lệ, dùng `Reader.nullReader()`. |
-| Đợi `nullReader.read()` trả `0` cho lần đọc một ký tự | `read()` dùng `-1` báo EOF. | Kiểm tra `-1`; riêng lời gọi đọc `0` ký tự có thể trả `0`. |
-| Dùng `ready()==false` như quy tắc EOF cho mọi reader | `ready` không phải phép thử EOF tổng quát. | Dựa vào `read()==-1` hoặc số đọc `-1`. |
-| Gọi `mark/reset` trên `nullReader` | Loại reader này không hỗ trợ đánh dấu. | Kiểm tra `markSupported` hoặc chọn reader hỗ trợ. |
-| Cho rằng `nullWriter.write(...)` lưu nội dung | Nó cố ý bỏ ký tự. | Dùng `StringWriter` nếu cần kiểm tra output, hoặc writer thật để lưu. |
-| Gọi `flush` hay `write` sau `close` | Null writer vẫn có trạng thái đóng. | Dùng writer trong phạm vi còn mở, ưu tiên `try-with-resources`. |
-| Dùng `nullWriter` khi ghi tệp là bắt buộc | Âm thầm mất dữ liệu nghiệp vụ. | Dùng writer thật và xử lý lỗi I/O đúng mức. |
-| Truyền `Reader` thay cho `InputStream` | Khác kiểu và đơn vị dữ liệu. | Chọn họ API phù hợp hoặc bộ chuyển byte/ký tự có charset. |
-| Dùng số đếm `char` làm số byte/Unicode code point | `char` là đơn vị mã UTF-16. | Xác định đại lượng cần đếm trước khi chọn thuật toán. |
-| Nghĩ bỏ output nghĩa là mọi xử lý trước `write` bị bỏ qua | Chuẩn bị dữ liệu vẫn diễn ra. | Đặt điều kiện ở tầng tạo dữ liệu khi cần tránh công việc đó. |
+| `Reader in = null; in.read();` | Calling a method on `null` reference causes `NullPointerException`. | If an empty source is valid, use `Reader.nullReader()`. |
+| Expecting `nullReader.read()` to return `0` for single-char read | `read()` uses `-1` for EOF. | Check `-1`; only 0-char read requests can return `0`. |
+| Using `ready()==false` as EOF rule for all readers | `ready` is not a general EOF check. | Rely on `read()==-1` or read count `-1`. |
+| Calling `mark/reset` on `nullReader` | This reader does not support marking. | Check `markSupported` or pick a reader that supports it. |
+| Assuming `nullWriter.write(...)` saves content | It intentionally drops characters. | Use `StringWriter` to inspect output, or a real writer to persist. |
+| Calling `flush` or `write` after `close` | Null writer still tracks closed state. | Use writer only while open, preferring `try-with-resources`. |
+| Using `nullWriter` when file output is mandatory | Silently loses business data. | Use a real writer and handle I/O errors properly. |
+| Passing `Reader` instead of `InputStream` | Different types and data units. | Pick the right API family or byte/char bridge with a charset. |
+| Using `char` count as byte or Unicode code point count | `char` is a UTF-16 code unit. | Identify the quantity to count before choosing an algorithm. |
+| Thinking discarding output skips all work before `write` | Data preparation still executes. | Guard the data-generation layer when avoiding that work. |
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-**Câu 1.** Đoạn dưới đây có ném `NullPointerException` không?
+**Question 1.** Does the snippet below throw `NullPointerException`?
 
 ```java
 Reader r = Reader.nullReader();
 System.out.println(r.read());
 ```
 
-**Trả lời:** Không, nếu đặt trong ngữ cảnh có import và xử lý `IOException`. `r` là đối tượng hợp lệ. Lời gọi `read()` trả `-1`.
+**Answer:** No, if placed in a context with imports and `IOException` handling. `r` is a valid object. `read()` returns `-1`.
 
-**Câu 2.** Đang mở `Writer w = Writer.nullWriter();`, gọi `w.write("Hello"); w.flush();` có tạo tệp `Hello` hay buffer trong bộ nhớ không?
+**Question 2.** Given open `Writer w = Writer.nullWriter();`, does calling `w.write("Hello"); w.flush();` create a file `Hello` or an in-memory buffer?
 
-**Trả lời:** Không. Các ký tự bị bỏ đi. Muốn lưu chuỗi để test, dùng `StringWriter`; muốn tạo tệp, dùng file writer hoặc `Files`.
+**Answer:** No. The characters are discarded. To save strings for testing, use `StringWriter`; to create a file, use a file writer or `Files`.
 
-**Câu 3.** Vì sao `Reader.nullReader().read(new char[10], 0, 0)` có thể trả `0` trong khi một lời gọi đọc buffer có độ dài dương trả `-1`?
+**Question 3.** Why can `Reader.nullReader().read(new char[10], 0, 0)` return `0` while a positive-length buffer read returns `-1`?
 
-**Trả lời:** Lần thứ nhất yêu cầu đọc đúng **0** ký tự, nên thành công mà không đọc. Lần thứ hai muốn đọc dữ liệu nhưng gặp EOF ngay.
+**Answer:** The first requests reading exactly **0** characters, so it succeeds without reading. The second tries to read data and immediately hits EOF.
 
-**Câu 4.** Dùng `Reader.nullReader().transferTo(Writer.nullWriter())` sẽ trả số lượng bao nhiêu khi hai luồng đang mở?
+**Question 4.** What does `Reader.nullReader().transferTo(Writer.nullWriter())` return when both streams are open?
 
-**Trả lời:** `0L`, vì nguồn không có ký tự nào để chuyển. Khi viết mã thật, cần quản lý đóng cả hai stream theo quyền sở hữu.
+**Answer:** `0L`, because the source has no characters to transfer. In real code, manage closing both streams according to ownership.
 
-**Câu 5.** Có thể dùng `Writer.nullWriter()` như một kênh output của pipeline khi người dùng chọn “không xuất file” không?
+**Question 5.** Can `Writer.nullWriter()` be used as a pipeline output channel when the user chooses "do not export file"?
 
-**Trả lời:** Có, **nếu việc bỏ output là một trạng thái nghiệp vụ được chủ động chấp nhận và thể hiện rõ**. Nếu output bắt buộc hoặc liên quan lưu trữ quan trọng, không được âm thầm thay writer thật bằng null writer.
+**Answer:** Yes, **if discarding output is an intentionally accepted and explicitly modeled business state**. If output is mandatory or involves critical persistence, never silently replace a real writer with a null writer.
 
-**Câu 6.** Để bỏ 100 byte khi ghi dữ liệu nhị phân, dùng `Writer.nullWriter()` hay `OutputStream.nullOutputStream()`?
+**Question 6.** To discard 100 bytes when writing binary data, use `Writer.nullWriter()` or `OutputStream.nullOutputStream()`?
 
-**Trả lời:** `OutputStream.nullOutputStream()` vì đó là byte stream. `Writer.nullWriter()` dành cho ký tự; không cùng đơn vị dữ liệu.
+**Answer:** `OutputStream.nullOutputStream()` because it is a byte stream. `Writer.nullWriter()` is for characters; different data unit.
 
-**Câu 7.** Sau `Reader r = Reader.nullReader(); r.close();`, gọi `r.read()` có còn trả `-1` nữa không?
+**Question 7.** After `Reader r = Reader.nullReader(); r.close();`, does calling `r.read()` still return `-1`?
 
-**Trả lời:** Không. Khi đã đóng, `read()` ném `IOException`. EOF là kết quả khi reader **còn mở**.
+**Answer:** No. Once closed, `read()` throws `IOException`. EOF is the result while the reader is **still open**.
 
-## 11. Ghi nhớ và tài liệu chuẩn
+## 11. Takeaways and Standard References
 
-- Hai factory `Reader.nullReader()` và `Writer.nullWriter()` được bổ sung từ **Java 11**, vẫn dùng được với Java hiện đại.
-- `nullReader`: nguồn ký tự rỗng hợp lệ; khi đang mở, đọc gặp EOF, `read() == -1`; `markSupported() == false`.
-- `nullWriter`: đích ghi ký tự hợp lệ nhưng **không giữ dữ liệu**; ghi/append/flush khi đang mở không sinh output.
-- Cả hai có trạng thái đóng/mở: `close()` có thể gọi lặp lại; sử dụng sau khi đóng gây `IOException` trong các thao tác I/O.
-- `Reader`/`Writer` xử lý **ký tự UTF-16**; `InputStream`/`OutputStream` xử lý **byte**. Chọn đúng kiểu API nhận dữ liệu.
-- Sử dụng khi đầu vào rỗng hoặc đầu ra bị loại bỏ là **chủ ý**. Khi muốn kiểm chứng nội dung, chọn `StringReader`/`StringWriter` hoặc luồng thật phù hợp.
+- The two factories `Reader.nullReader()` and `Writer.nullWriter()` were added in **Java 11** and remain usable in modern Java.
+- `nullReader`: valid empty character source; while open, reads hit EOF, `read() == -1`; `markSupported() == false`.
+- `nullWriter`: valid character write destination that **retains no data**; write/append/flush while open produce no output.
+- Both track open/closed state: `close()` can be called repeatedly; using after closing causes `IOException` on I/O operations.
+- `Reader`/`Writer` handle **UTF-16 characters**; `InputStream`/`OutputStream` handle **bytes**. Pick the API family matching the data type.
+- Use them when empty input or discarded output is **intentional**. When verifying content, choose `StringReader`/`StringWriter` or an appropriate real stream.
 
-Tài liệu API chính thức:
+Official API documentation:
 - [Java SE 11 — Reader.nullReader()](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/Reader.html#nullReader()).
 - [Java SE 11 — Writer.nullWriter()](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/Writer.html#nullWriter()).
 - [Java SE 11 — InputStream.nullInputStream()](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html#nullInputStream()).

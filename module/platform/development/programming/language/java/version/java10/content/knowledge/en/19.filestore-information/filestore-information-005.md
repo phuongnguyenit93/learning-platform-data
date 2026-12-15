@@ -1,32 +1,32 @@
-# UnsupportedOperationException khi nhà cung cấp FileStore không hỗ trợ (Java 10+)
+# UnsupportedOperationException When a FileStore Provider Does Not Support an Operation (Java 10+)
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-`java.nio.file.FileStore` là abstraction của Java NIO.2 đại diện cho một vùng lưu trữ: ổ đĩa, phân vùng, volume, storage pool, hệ thống tệp gắn kết hoặc một loại storage do nhà cung cấp (*file system provider*) triển khai. Ứng dụng có thể dùng nó để đọc thông tin dung lượng, loại vùng lưu trữ, khả năng chỉ đọc và một số thuộc tính riêng của hệ thống tệp.
+`java.nio.file.FileStore` is the Java NIO.2 abstraction representing a storage region: a drive, partition, volume, storage pool, mounted file system, or a type of storage implemented by a *file system provider*. Applications can use it to read capacity information, storage type, read-only status, and certain file-system-specific attributes.
 
-Từ **Java 10**, `FileStore` có thêm `getBlockSize()` để hỏi **số byte trong một block** của vùng lưu trữ. Tuy nhiên, một `FileStore` hợp lệ **không bắt buộc** phải hỗ trợ truy vấn này. Nếu provider không triển khai chức năng, lời gọi có thể ném:
+Since **Java 10**, `FileStore` includes `getBlockSize()` to query the **number of bytes in one block** of the storage region. However, a valid `FileStore` is **not required** to support this query. If the provider does not implement the feature, the call can throw:
 
 ```text
 java.lang.UnsupportedOperationException
 ```
 
-Đây không nhất thiết là một lỗi Java hay tình huống hỏng ổ đĩa: nó có thể đơn giản nghĩa là **khả năng đang hỏi không có trong provider này**. Hợp đồng Java SE hiện hành cho phép hành vi đó.
+This is not necessarily a Java bug or a failing drive: it may simply mean **the queried capability does not exist in this provider**. The current Java SE contract permits that behavior.
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-1. Vì sao `FileStore.getBlockSize()` có thể ném `UnsupportedOperationException`, kể cả trên JDK mới.
-2. Những trường hợp tương tự khi đọc thuộc tính tùy chọn qua `FileStore.getAttribute(String)`.
-3. Cách phân biệt **không hỗ trợ tính năng** với **I/O thất bại**, **không tồn tại thuộc tính** hoặc **view không khả dụng**.
-4. Dùng đúng `supportsFileAttributeView(...)` và `getFileStoreAttributeView(...)`, không nhầm chúng với khả năng hỗ trợ `getBlockSize()`.
-5. Thiết kế API có kết quả “không biết/không hỗ trợ” thay vì đoán số block size hoặc che giấu lỗi.
-6. Viết ví dụ Java 10+ **chạy nhất quán trên mọi hệ điều hành** bằng FileStore mô phỏng, rồi áp dụng thật với `Files.getFileStore(path)`.
-7. Kiểm thử các nhánh success, unsupported và I/O error; xử lý khả năng khác nhau giữa local disk, network filesystem, in-memory filesystem và provider tùy biến.
+1. Why `FileStore.getBlockSize()` can throw `UnsupportedOperationException`, even on recent JDKs.
+2. Similar situations when reading optional attributes via `FileStore.getAttribute(String)`.
+3. How to distinguish **unsupported feature** from **I/O failure**, **non-existent attribute**, or **unavailable view**.
+4. Using `supportsFileAttributeView(...)` and `getFileStoreAttributeView(...)` properly without confusing them with `getBlockSize()` support.
+5. Designing APIs with an "unknown/unsupported" outcome instead of guessing a block size or hiding errors.
+6. Writing Java 10+ examples that **run consistently across all operating systems** using a simulated FileStore, then applying them to real `Files.getFileStore(path)` calls.
+7. Testing success, unsupported, and I/O error branches; handling capability differences across local disks, network filesystems, in-memory filesystems, and custom providers.
 
-Mọi kiến thức trong bài dựa trên API **vẫn còn áp dụng trong Java hiện đại**. Không cần API đã lỗi thời hoặc cách làm legacy.
+All knowledge in this lesson relies on APIs **still applicable in modern Java**. No obsolete APIs or legacy workarounds are needed.
 
-## 2. FileStore liên hệ với FileSystemProvider như thế nào?
+## 2. How Does FileStore Relate to FileSystemProvider?
 
-Một `Path` thuộc về một `FileSystem`, và một `FileSystem` có provider điều phối hành vi I/O. FileStore tương ứng với vùng lưu trữ chứa đường dẫn đó:
+A `Path` belongs to a `FileSystem`, and a `FileSystem` has a provider coordinating I/O behavior. A FileStore corresponds to the storage region containing that path:
 
 ```java
 import java.nio.file.Files;
@@ -38,70 +38,70 @@ Path location = Paths.get(".").toAbsolutePath().normalize();
 FileStore store = Files.getFileStore(location);
 ```
 
-Đây là đoạn để đặt trong một phương thức có xử lý `IOException`; không phải file Java độc lập.
+This is a snippet to place inside a method that handles `IOException`; it is not a standalone Java file.
 
-Có nhiều loại implementation hợp lệ:
+There are many valid implementation types:
 
-- Provider của hệ thống tệp mặc định trên các môi trường khác nhau.
-- Volume cục bộ, ổ đĩa mạng hoặc vùng lưu trữ được mount qua hệ điều hành.
-- Filesystem do thư viện hoặc ứng dụng triển khai, chẳng hạn filesystem trong bộ nhớ.
-- Provider chỉ cung cấp một phần metadata mà hệ điều hành hoặc hệ thống phía dưới cho phép truy vấn.
+- The default file system provider on various environments.
+- Local volumes, network drives, or storage regions mounted through the OS.
+- Filesystems implemented by libraries or applications, such as an in-memory filesystem.
+- Providers exposing only a subset of metadata that the OS or underlying system allows querying.
 
-Do vậy **cùng một chương trình** có thể nhận thông tin block size trên môi trường A, nhưng gặp `UnsupportedOperationException` trên môi trường B. Không viết code dựa vào giả định “đã chạy được ở máy của tôi thì mọi FileStore đều có block size”.
+Hence **the very same program** may receive block size information in environment A, yet encounter `UnsupportedOperationException` in environment B. Do not write code based on the assumption "it worked on my machine so every FileStore has a block size".
 
-`Files.getFileStore(path)` cũng có thể thất bại vì I/O, permission hoặc tình trạng storage. Việc **lấy được một object FileStore** không đồng nghĩa mọi metadata tùy chọn đều có thể đọc.
+`Files.getFileStore(path)` can also fail due to I/O, permissions, or storage state. Simply **obtaining a FileStore object** does not mean every optional piece of metadata can be read.
 
-### Những phương thức cơ bản cần nhận diện
+### Core Methods to Recognize
 
-| Phương thức | Ý nghĩa | Điểm cần nhớ |
+| Method | Meaning | Key Points |
 | --- | --- | --- |
-| `name()` | Tên vùng lưu trữ | Nội dung phụ thuộc implementation |
-| `type()` | Loại vùng lưu trữ | Không coi chuỗi này là feature flag chính thức |
-| `isReadOnly()` | Khả năng chỉ đọc | Không đoán block size từ đó |
-| `getTotalSpace()` | Tổng dung lượng, đơn vị byte | Có thể ném `IOException` |
-| `getUsableSpace()` | Số byte có thể sử dụng theo góc nhìn JVM | Chỉ là số liệu gợi ý tại một thời điểm |
-| `getUnallocatedSpace()` | Số byte chưa phân bổ | Cũng là số liệu gợi ý, có thể nhanh chóng thay đổi |
-| `getBlockSize()` | Số byte mỗi block | **Có thể ném `UnsupportedOperationException`** |
-| `supportsFileAttributeView(...)` | Có hỗ trợ một loại **file attribute view** không? | Không phải phép thử `getBlockSize` |
-| `getFileStoreAttributeView(Class)` | Lấy view thuộc tính **của FileStore** | Trả `null` nếu view không có |
-| `getAttribute(String)` | Đọc một thuộc tính FileStore theo tên | Có thể ném `UnsupportedOperationException` |
+| `name()` | Storage region name | Content is implementation-dependent |
+| `type()` | Storage region type | Do not treat this string as an official feature flag |
+| `isReadOnly()` | Read-only status | Do not infer block size from it |
+| `getTotalSpace()` | Total capacity, in bytes | May throw `IOException` |
+| `getUsableSpace()` | Bytes usable from the JVM's perspective | Only an advisory metric at a point in time |
+| `getUnallocatedSpace()` | Unallocated bytes | Also an advisory metric that can change quickly |
+| `getBlockSize()` | Bytes per block | **May throw `UnsupportedOperationException`** |
+| `supportsFileAttributeView(...)` | Does it support a **file attribute view**? | Not a test for `getBlockSize` |
+| `getFileStoreAttributeView(Class)` | Retrieves a **FileStore attribute view** | Returns `null` if the view is absent |
+| `getAttribute(String)` | Reads a FileStore attribute by name | May throw `UnsupportedOperationException` |
 
-Cần đọc Javadoc của **từng phương thức**, không áp dụng một quy tắc ngoại lệ cho cả class.
+Read the Javadoc of **each method** individually rather than applying one exception rule to the whole class.
 
-## 3. Cơ chế đặc biệt của getBlockSize() từ Java 10
+## 3. Special Mechanism of getBlockSize() Since Java 10
 
-Chữ ký:
+Signature:
 
 ```java
 public long getBlockSize() throws java.io.IOException
 ```
 
-Hợp đồng:
+Contract:
 
-- Nếu được hỗ trợ và đọc thành công, trả một giá trị **dương** biểu diễn số **byte mỗi block** của FileStore.
-- Nếu I/O gặp lỗi, có thể ném `IOException`.
-- Nếu thao tác không được hỗ trợ, ném `UnsupportedOperationException`.
-- Phương thức được đưa vào **Java 10**. Đây vẫn là API hợp lệ trong Java SE hiện hành.
+- If supported and read successfully, returns a **positive** value representing the number of **bytes per block** of the FileStore.
+- If an I/O error occurs, may throw `IOException`.
+- If the operation is not supported, throws `UnsupportedOperationException`.
+- The method was introduced in **Java 10**. It remains a valid API in current Java SE.
 
-Chi tiết rất quan trọng trong Javadoc chính thức:
+A crucial detail in the official Javadoc:
 
 > The implementation in this class throws UnsupportedOperationException.
 
-Có nghĩa là **implementation mặc định tại chính lớp FileStore** ném `UnsupportedOperationException`. Một subclass/provider muốn cung cấp block size phải override phương thức theo hợp đồng phù hợp. Vì đây là một phương thức concrete có implementation mặc định, một provider không override vẫn có thể là một implementation FileStore hợp lệ, nhưng **không thể hỏi block size bằng phương thức đó**.
+This means the **default implementation in the FileStore class itself** throws `UnsupportedOperationException`. A subclass/provider wishing to expose block size must override the method according to the appropriate contract. Because it is a concrete method with a default implementation, a provider that does not override it can still be a valid FileStore implementation, yet **block size cannot be queried through that method**.
 
-Đây là lý do không nên suy luận rằng:
+That is why you should not infer that:
 
-- “JDK đã nâng cấp lên phiên bản mới thì provider tự hỗ trợ.”
-- “`getTotalSpace()` chạy được, nên `getBlockSize()` chắc chắn chạy.”
-- “`supportsFileAttributeView("basic")` trả true, nên mọi thông tin FileStore đều có.”
-- “FileStore trên Linux/Windows/macOS luôn phải trả `4096`.”
-- “Nếu `getBlockSize()` thất bại thì filesystem đã hỏng.”
+- "Upgrading the JDK automatically makes providers support it."
+- "`getTotalSpace()` works, so `getBlockSize()` definitely works."
+- "`supportsFileAttributeView("basic")` returns true, so all FileStore info is available."
+- "FileStores on Linux/Windows/macOS must always return `4096`."
+- "If `getBlockSize()` fails, the filesystem is broken."
 
-Thay vào đó, coi block size là **metadata tùy chọn**. Việc không có metadata đó phải được diễn đạt như “unsupported/unknown”, không ghi một con số thiếu cơ sở.
+Instead, treat block size as **optional metadata**. The absence of that metadata should be expressed as "unsupported/unknown", never by recording an unsubstantiated number.
 
-## 4. UnsupportedOperationException không giống IOException
+## 4. UnsupportedOperationException Is Not Like IOException
 
-Hai tình huống này khác nhau về **ý nghĩa**, cách thử lại và cách báo cáo:
+These two situations differ in **meaning**, retry behavior, and reporting:
 
 ### UnsupportedOperationException
 
@@ -114,11 +114,11 @@ try {
 }
 ```
 
-Đoạn này giả định `store` đã được khai báo và phương thức chứa nó xử lý `IOException`.
+This snippet assumes `store` is already declared and the enclosing method handles `IOException`.
 
-- `UnsupportedOperationException` là **unchecked exception** thuộc nhánh `RuntimeException`.
-- Nó báo **operation không được hỗ trợ**, không tự động chứng minh có sự cố vật lý của storage.
-- Gọi lại liên tục trên cùng provider và cùng cấu hình **thường không tự làm tính năng xuất hiện**. Chỉ retry khi có lý do rõ ràng về thay đổi provider/môi trường hoặc theo chiến lược đã xác định.
+- `UnsupportedOperationException` is an **unchecked exception** under `RuntimeException`.
+- It reports that **the operation is not supported**; it does not automatically prove physical storage failure.
+- Retrying repeatedly on the same provider and configuration **usually will not make the feature appear**. Retry only when there is a clear reason involving a provider/environment change or a defined strategy.
 
 ### IOException
 
@@ -133,26 +133,26 @@ try {
 }
 ```
 
-- `IOException` là **checked exception**.
-- Nó nói có lỗi ở quá trình truy vấn I/O, chứ không nói tính năng chắc chắn không tồn tại.
-- Nếu dữ liệu cần thiết để thực hiện nghiệp vụ, thường phải **báo lỗi lên caller** hoặc để boundary quản lý retry theo chính sách. Không âm thầm trả số giả.
+- `IOException` is a **checked exception**.
+- It indicates an error occurred during the I/O query itself, not necessarily that the feature does not exist.
+- If the data is required for business logic, usually **propagate the error to the caller** or let a boundary manage policy-driven retries. Never silently return a fake number.
 
-**Không nên bắt chung `Exception`, ghi log rồi dùng `4096` hoặc `0` cho mọi trường hợp.** Làm vậy mất phân loại “không hỗ trợ” và “đang lỗi”, khiến monitoring và quyết định phân bổ dữ liệu sai.
+**Do not catch generic `Exception`, log it, and return `4096` or `0` for all cases.** Doing so loses the distinction between "unsupported" and "currently failing", corrupting monitoring and data-allocation decisions.
 
-Một bảng phân loại:
+A classification table:
 
-| Tình huống | Java signal | Nên xử lý |
+| Situation | Java Signal | Recommended Handling |
 | --- | --- | --- |
-| Provider có block size | Trả `long > 0` | Dùng dữ liệu như metadata hiện tại |
-| Provider không có chức năng | `UnsupportedOperationException` | Ghi nhận `UNKNOWN/UNSUPPORTED` hoặc bỏ tính năng tùy chọn |
-| I/O thất bại | `IOException` | Báo lỗi hoặc retry có chính sách |
-| Lấy FileStore từ Path lỗi | `Files.getFileStore` có thể ném `IOException` | Chẩn đoán đường dẫn/FS/permission |
-| Tên attribute không hỗ trợ | `getAttribute` có thể ném `UnsupportedOperationException` | Không đoán giá trị attribute |
-| FileStoreAttributeView không khả dụng | `getFileStoreAttributeView` trả `null` | Kiểm tra null trước khi sử dụng |
+| Provider has block size | Returns `long > 0` | Use the data as current metadata |
+| Provider lacks the feature | `UnsupportedOperationException` | Record `UNKNOWN/UNSUPPORTED` or skip optional feature |
+| I/O failure | `IOException` | Report error or apply policy-based retry |
+| Getting FileStore from Path fails | `Files.getFileStore` may throw `IOException` | Diagnose path/FS/permissions |
+| Attribute name unsupported | `getAttribute` may throw `UnsupportedOperationException` | Do not guess attribute value |
+| FileStoreAttributeView unavailable | `getFileStoreAttributeView` returns `null` | Check for null before using |
 
-## 5. Đọc metadata tùy chọn bằng OptionalLong
+## 5. Reading Optional Metadata with OptionalLong
 
-Một cách thiết kế hợp đồng có chủ đích cho thông tin có thể vắng mặt là `OptionalLong`:
+A deliberate way to design a contract for potentially absent information is `OptionalLong`:
 
 ```java
 import java.io.IOException;
@@ -168,17 +168,17 @@ static OptionalLong readBlockSize(FileStore fileStore) throws IOException {
 }
 ```
 
-Đây là một phương thức có thể đặt trong class Java; bản chạy đầy đủ ở mục 11.
+This is a method that can be placed in a Java class; a full runnable version is in Section 11.
 
-Ưu điểm:
+Benefits:
 
-1. Giá trị dương được trả khi provider hỗ trợ.
-2. Trường hợp **không hỗ trợ** trở thành `OptionalLong.empty()`.
-3. `IOException` **được giữ nguyên và chuyển lên caller**, không bị ngụy trang thành “không hỗ trợ”.
-4. Không cần dùng `0`, `-1` hoặc số block size giả định làm sentinel.
-5. Caller quyết định liệu metadata này có bắt buộc đối với chức năng của họ hay không.
+1. A positive value is returned when supported by the provider.
+2. The **unsupported** case becomes `OptionalLong.empty()`.
+3. `IOException` **is preserved and propagated to the caller**, rather than disguised as "unsupported".
+4. No need to use `0`, `-1`, or a guessed block size as a sentinel.
+5. The caller decides whether this metadata is mandatory for its functionality.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 OptionalLong blockSize = readBlockSize(store);
@@ -190,13 +190,13 @@ if (blockSize.isPresent()) {
 }
 ```
 
-Đoạn này giả định `store` và phương thức `readBlockSize` có sẵn; code đặt trong một phương thức có khai báo/bao bắt `IOException`.
+This snippet assumes `store` and `readBlockSize` are available; the code sits inside a method declaring/catching `IOException`.
 
-**Quan trọng về ý nghĩa:** `OptionalLong.empty()` ở ví dụ này được định nghĩa là “không hỗ trợ”, vì wrapper chỉ bắt ngoại lệ đó. Nếu ứng dụng muốn phân biệt nhiều trạng thái như “chưa thử”, “bị từ chối do permission”, “không hỗ trợ”, “I/O failure”, nên thiết kế một result type có enum trạng thái và cause rõ ràng, thay vì đẩy mọi trường hợp vào `OptionalLong.empty()`.
+**Important note on semantics:** `OptionalLong.empty()` in this example is defined specifically as "unsupported" because the wrapper catches only that exception. If an application wants to distinguish multiple states such as "not attempted", "denied by permissions", "unsupported", and "I/O failure", design a result type with an explicit status enum and cause rather than collapsing every case into `OptionalLong.empty()`.
 
-## 6. Phân biệt khả năng hỗ trợ FileAttributeView và block size
+## 6. Distinguishing FileAttributeView Support from Block Size
 
-`FileStore` có hai overload:
+`FileStore` has two overloads:
 
 ```java
 boolean supportsFileAttributeView(
@@ -205,102 +205,102 @@ boolean supportsFileAttributeView(
 boolean supportsFileAttributeView(String name);
 ```
 
-Chúng hỏi về **file attribute view**, chẳng hạn `BasicFileAttributeView` hoặc tên `"basic"`, không phải khả năng của mọi phương thức `FileStore`.
+They query support for a **file attribute view**, such as `BasicFileAttributeView` or the name `"basic"`, not the capability of every `FileStore` method.
 
-Theo đặc tả, phép kiểm tra đối với `BasicFileAttributeView` hoặc tên `"basic"` trả `true`. Nhưng **điều đó không bảo đảm `getBlockSize()` được hỗ trợ**.
+Per specification, checking `BasicFileAttributeView` or `"basic"` returns `true`. Yet **that does not guarantee `getBlockSize()` is supported**.
 
 ```java
 boolean basicAvailable =
         store.supportsFileAttributeView(
                 java.nio.file.attribute.BasicFileAttributeView.class);
 
-// Không suy luận:
-// if (basicAvailable) store.getBlockSize(); // Chưa được bảo đảm.
+// Do not infer:
+// if (basicAvailable) store.getBlockSize(); // Not guaranteed.
 ```
 
-Trên một số filesystem không cục bộ, Javadoc còn lưu ý khả năng phát hiện file attribute view của default provider có thể có giới hạn về độ chính xác. Vì vậy, kiểm tra view chỉ thích hợp cho **chức năng của view đó**, không phải một lời hứa thay thế cho `try/catch` khi gọi metadata tùy chọn.
+On some non-local filesystems, the Javadoc also notes that the default provider's ability to detect file attribute views may have accuracy limitations. Thus checking a view is only appropriate for **that view's functionality**, not a promise replacing `try/catch` around optional metadata calls.
 
-**Không có một phương thức `FileStore.supportsGetBlockSize()` chuẩn.** Khi ứng dụng cần thử khả năng này, hãy gọi `getBlockSize()` ở một ranh giới được kiểm soát và xử lý riêng `UnsupportedOperationException`.
+**There is no standard `FileStore.supportsGetBlockSize()` method.** When an application needs to probe this capability, call `getBlockSize()` at a controlled boundary and handle `UnsupportedOperationException` explicitly.
 
-## 7. FileStoreAttributeView và getAttribute(String) là hai cơ chế khác
+## 7. FileStoreAttributeView and getAttribute(String) Are Two Different Mechanisms
 
-Ngoài file attribute view dành cho tệp, FileStore còn có **store attribute view**:
+Besides file attribute views for files, FileStore also has **store attribute views**:
 
 ```java
 <V extends java.nio.file.attribute.FileStoreAttributeView> V
         getFileStoreAttributeView(Class<V> type)
 ```
 
-Theo Javadoc, nó trả **một object view** nếu khả dụng, hoặc **`null`** khi view yêu cầu không tồn tại.
+According to the Javadoc, it returns **a view object** if available, or **`null`** when the requested view does not exist.
 
-Vì vậy:
+Hence:
 
 ```java
-// Giả định VendorStoreView là kiểu FileStoreAttributeView của provider.
+// Assumes VendorStoreView is a provider's FileStoreAttributeView subtype.
 VendorStoreView view = store.getFileStoreAttributeView(
         VendorStoreView.class);
 
 if (view == null) {
-    // Không có view này; không dereference.
+    // View absent; do not dereference.
 }
 ```
 
-Đoạn code này là **minh họa** với một interface `VendorStoreView` riêng, không có sẵn trong Java SE. Ở mục 11 có định nghĩa interface mô phỏng để chạy.
+This code is **illustrative** with a custom `VendorStoreView` interface not built into Java SE. Section 11 defines a simulated interface so it compiles and runs.
 
-Cơ chế khác là:
+The other mechanism is:
 
 ```java
 Object value = store.getAttribute("view-name:attribute-name");
 ```
 
-Tên thuộc tính có dạng `view-name:attribute-name`. Với view không khả dụng hoặc thuộc tính không thể đọc, `getAttribute` có thể ném **`UnsupportedOperationException`**; với lỗi I/O, có thể ném **`IOException`**. Kết quả đọc attribute cũng có thể là `null` nếu **attribute thực sự có giá trị null** theo hợp đồng provider.
+Attribute names have the form `view-name:attribute-name`. When the view is unavailable or the attribute cannot be read, `getAttribute` may throw **`UnsupportedOperationException`**; on I/O errors, it may throw **`IOException`**. Reading an attribute can also return `null` if the **attribute actually has a null value** under the provider contract.
 
-Ví dụ của Javadoc là một attribute dành cho ZFS nếu view tương ứng có hỗ trợ:
+The Javadoc's example is a ZFS attribute if the corresponding view is supported:
 
 ```java
-// Chỉ minh họa cho provider thực sự hỗ trợ attribute:
+// Illustrative only for a provider that genuinely supports the attribute:
 // boolean compression = (Boolean) store.getAttribute("zfs:compression");
 ```
 
-Không copy dòng này vào một ứng dụng đa nền tảng rồi giả định mọi FileStore đều hiểu `"zfs:compression"`. Những attribute riêng phải được đặt dưới hợp đồng provider/OS; và cần kiểm tra kiểu trả về trước khi cast khi giá trị đến từ provider không được kiểm soát.
+Do not copy this line into a cross-platform application and assume every FileStore understands `"zfs:compression"`. Custom attributes must be governed by the provider/OS contract, and return types should be checked before casting when values come from an uncontrolled provider.
 
-**Đừng đánh đồng ba cách diễn đạt không hỗ trợ:**
+**Do not equate the three ways of signaling unavailability:**
 
-| Cơ chế | Phương thức | Khi không khả dụng |
+| Mechanism | Method | When Unavailable |
 | --- | --- | --- |
 | Block size | `getBlockSize()` | `UnsupportedOperationException` |
-| Store attribute đọc theo tên | `getAttribute("view:attr")` | `UnsupportedOperationException` |
-| Store attribute view kiểu mạnh | `getFileStoreAttributeView(View.class)` | `null` |
-| File attribute view capability | `supportsFileAttributeView(...)` | `false` nếu view không được hỗ trợ; riêng basic được bảo đảm true |
+| Store attribute read by name | `getAttribute("view:attr")` | `UnsupportedOperationException` |
+| Strongly typed store attribute view | `getFileStoreAttributeView(View.class)` | `null` |
+| File attribute view capability | `supportsFileAttributeView(...)` | `false` if unsupported; `basic` is guaranteed true |
 
-`getFileStoreAttributeView` và `supportsFileAttributeView` nói về **hai loại view khác nhau**. Không dùng cái này làm phép kiểm tra tổng quát cho cái kia.
+`getFileStoreAttributeView` and `supportsFileAttributeView` refer to **two different kinds of views**. Do not use one as a general probe for the other.
 
-## 8. Không dùng unsupported block size để đoán allocation hoặc quota
+## 8. Do Not Use Unsupported Block Size to Guess Allocation or Quotas
 
-Một số chương trình tính toán nhầm:
+Some programs miscalculate:
 
 ```java
 long block = store.getBlockSize();
 long estimatedAllocated = (fileSize + block - 1) / block * block;
 ```
 
-Đây **không phải** một công thức phân bổ dung lượng được Java SE bảo đảm cho mọi filesystem. Ngoài nguy cơ `getBlockSize()` không được hỗ trợ, cách tính này còn có thể sai vì:
+This is **not** an allocation formula guaranteed by Java SE across all filesystems. Beyond the risk that `getBlockSize()` is unsupported, this calculation can also be wrong because:
 
-- **Sparse files** có lỗ trống không chiếm block vật lý tương ứng với kích thước logic.
-- Compression, deduplication, copy-on-write, metadata và các cơ chế phân bổ riêng.
-- Kích thước dữ liệu vật lý có thể khác logical file size và đơn vị block báo cáo.
-- Filesystem có nhiều tầng lưu trữ hay quy tắc phân bổ phức tạp.
-- Công thức cộng `fileSize + block - 1` còn có thể **overflow long** khi số rất lớn.
+- **Sparse files** have holes that do not occupy physical blocks matching their logical size.
+- Compression, deduplication, copy-on-write, metadata, and custom allocation mechanisms.
+- Physical data size may differ from logical file size and reported block units.
+- Filesystems may have multiple storage layers or complex allocation rules.
+- The addition `fileSize + block - 1` can also **overflow `long`** for very large values.
 
-Block size chỉ là **một loại metadata của FileStore**, không phải hợp đồng dự đoán chính xác số byte sử dụng bởi một tệp.
+Block size is only **one kind of FileStore metadata**, not a contract accurately predicting the exact bytes used by a file.
 
-Tương tự, `getUsableSpace()` và `getUnallocatedSpace()` trả về các **số liệu gợi ý tại thời điểm truy vấn**, không đảm bảo rằng một phép ghi tương lai sẽ thành công. Dung lượng có thể đổi do tiến trình khác, quota, permission hoặc lỗi I/O. Đừng ép các API đó thành “đảm bảo ghi được N byte”.
+Similarly, `getUsableSpace()` and `getUnallocatedSpace()` return **advisory hints at query time**, with no guarantee that a future write will succeed. Space can change due to other processes, quotas, permissions, or I/O errors. Do not treat those APIs as "guaranteed writable N bytes".
 
-Nếu mục tiêu là kiểm tra quota hay khả năng tạo tệp, cần thiết kế kiểm tra cụ thể và **vẫn xử lý lỗi của thao tác ghi thực tế**.
+If the goal is checking quotas or file-creation ability, design specific checks and **still handle errors from the actual write operation**.
 
-## 9. Truy cập FileStore thực tế: code theo hợp đồng, không đoán môi trường
+## 9. Accessing a Real FileStore: Code to Contract, Not by Guessing the Environment
 
-Ví dụ đọc block size của vùng lưu trữ chứa thư mục làm việc:
+Example reading the block size of the storage region containing the working directory:
 
 ```java
 import java.io.IOException;
@@ -323,13 +323,13 @@ try {
 }
 ```
 
-Đoạn này minh họa các câu lệnh trong một phương thức; không phải một file chạy độc lập.
+This snippet illustrates statements inside a method; it is not a standalone runnable file.
 
-**Không công bố stdout cố định** cho ví dụ chạy trên FileStore thật: tên, loại và block size phụ thuộc filesystem/provider/OS. Với một volume thực tế, `getBlockSize()` có thể trả một số dương; với provider khác, có thể ném `UnsupportedOperationException`.
+**Do not publish fixed stdout** for an example running against a real FileStore: name, type, and block size depend on the filesystem/provider/OS. On a real volume, `getBlockSize()` might return a positive number; on another provider, it might throw `UnsupportedOperationException`.
 
-Ở ứng dụng phân quyền hạn chế, thao tác cũng có thể bị từ chối theo cơ chế security của môi trường. Không đánh đồng vấn đề quyền với việc một metadata không được provider triển khai.
+In restricted-permission applications, the operation may also be denied by the environment's security mechanisms. Do not equate permission issues with a metadata feature not being implemented by the provider.
 
-Nếu muốn in thêm:
+If you want to print additional diagnostics:
 
 ```java
 System.out.println("name=" + store.name());
@@ -337,15 +337,15 @@ System.out.println("type=" + store.type());
 System.out.println("readOnly=" + store.isReadOnly());
 ```
 
-Những thông tin này phục vụ chẩn đoán nhưng **không được dùng làm feature detector chính thức của getBlockSize()**. Code review nên yêu cầu xử lý ngoại lệ dựa vào chính hợp đồng của lời gọi cần dùng.
+These details serve diagnostics, yet **must not be used as an official feature detector for getBlockSize()**. Code reviews should require exception handling grounded in the contract of the specific call used.
 
-## 10. Thiết kế hành vi fallback có trách nhiệm
+## 10. Designing Responsible Fallback Behavior
 
-Cần tách hai nhóm nhu cầu.
+Separate two categories of needs.
 
-### Nhóm A — block size chỉ để hiển thị/quan sát
+### Category A — Block Size Only for Display/Observation
 
-Ứng dụng quản lý storage hiển thị các thông tin như:
+A storage management application displays fields such as:
 
 ```text
 Capacity: 1 TB
@@ -353,9 +353,9 @@ Usable: 250 GB
 Block size: UNKNOWN
 ```
 
-Khi không hỗ trợ, việc hiển thị `UNKNOWN` hoặc `Unsupported` là phù hợp. **Không hiển thị `0 B`**, vì `getBlockSize()` được hỗ trợ phải trả số dương và `0` dễ bị hiểu như một dữ kiện thực.
+When unsupported, displaying `UNKNOWN` or `Unsupported` is appropriate. **Do not display `0 B`**, because a supported `getBlockSize()` must return a positive number and `0` looks like a real measurement.
 
-Có thể thiết kế:
+You can design:
 
 ```java
 static java.util.OptionalLong optionalBlockSize(FileStore store)
@@ -368,13 +368,13 @@ static java.util.OptionalLong optionalBlockSize(FileStore store)
 }
 ```
 
-Nếu truy vấn I/O thất bại, ngoại lệ tiếp tục nổi lên để dashboard phân loại là **ERROR** thay vì hiển thị `UNKNOWN`.
+If the I/O query fails, the exception propagates so the dashboard classifies it as **ERROR** instead of showing `UNKNOWN`.
 
-### Nhóm B — block size là điều kiện bắt buộc của thuật toán
+### Category B — Block Size Is a Mandatory Precondition of an Algorithm
 
-Nếu một operation **thực sự cần block size chính xác**, việc nhận `UnsupportedOperationException` nên dẫn đến **từ chối operation hoặc chuyển sang thuật toán khác có hợp đồng phù hợp**. Không im lặng dùng `4096` như một hằng số phổ quát.
+If an operation **genuinely requires exact block size**, receiving `UnsupportedOperationException` should lead to **rejecting the operation or switching to an alternative algorithm with an appropriate contract**. Do not silently use `4096` as a universal constant.
 
-Ví dụ chính sách:
+Policy example:
 
 ```java
 static long requiredBlockSize(FileStore store)
@@ -388,23 +388,23 @@ static long requiredBlockSize(FileStore store)
 }
 ```
 
-Đoạn này đổi ngoại lệ thành lỗi nghiệp vụ được mô tả, đồng thời **giữ cause ban đầu**. Chỉ nên làm khi thật sự có một precondition không thể bỏ qua.
+This turns the exception into a descriptive business-level failure while **preserving the original cause**. Only do this when an unskippable precondition truly exists.
 
-**Lưu ý:** Nếu thuật toán có thể hoạt động đúng mà không biết block size, tốt hơn nên thiết kế đường fallback độc lập với metadata này, thay vì tạo một exception không cần thiết.
+**Note:** If the algorithm can operate correctly without knowing block size, it is better to design a fallback path independent of this metadata rather than throwing an unnecessary exception.
 
-## 11. Chương trình Java 10+ hoàn chỉnh: kiểm chứng có/không hỗ trợ và I/O lỗi
+## 11. Complete Java 10+ Program: Verifying Supported/Unsupported and I/O Errors
 
-Không nên viết bài test phụ thuộc vào việc máy CI có FileStore nào ném `UnsupportedOperationException`. Một số máy trả block size, máy khác không; test kiểu đó sẽ không ổn định.
+Do not write tests that rely on whether a CI machine happens to have a FileStore throwing `UnsupportedOperationException`. Some machines return block size, others do not; such tests are flaky.
 
-Thay vào đó, tạo một **FileStore mô phỏng có chủ đích**:
+Instead, create a **purpose-built simulated FileStore**:
 
-- `SyntheticStore` chỉ triển khai các thành viên abstract; **không override** `getBlockSize()`, nên kế thừa implementation mặc định ném `UnsupportedOperationException`.
-- `SupportedStore` override để trả block size dương.
-- `FailingStore` override để ném `IOException` nhằm kiểm tra nhánh lỗi.
-- `getAttribute` mô phỏng một attribute hợp lệ và một attribute không được hỗ trợ.
-- `getFileStoreAttributeView` trả `null` theo hợp đồng khi view không khả dụng.
+- `SyntheticStore` implements only the abstract members; it **does not override** `getBlockSize()`, thereby inheriting the default implementation that throws `UnsupportedOperationException`.
+- `SupportedStore` overrides it to return a positive block size.
+- `FailingStore` overrides it to throw `IOException` to test the error branch.
+- `getAttribute` simulates one valid attribute and one unsupported attribute.
+- `getFileStoreAttributeView` returns `null` per contract when a view is unavailable.
 
-Tạo file **`FileStoreUnsupportedDemo.java`**:
+Create **`FileStoreUnsupportedDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -450,7 +450,7 @@ public final class FileStoreUnsupportedDemo {
             throw new UnsupportedOperationException("Unknown store attribute");
         }
 
-        // Không override getBlockSize(): thừa hưởng mặc định của FileStore.
+        // Does not override getBlockSize(): inherits FileStore's default.
     }
 
     static final class SupportedStore extends SyntheticStore {
@@ -506,14 +506,14 @@ public final class FileStoreUnsupportedDemo {
 }
 ```
 
-Chạy với JDK có hỗ trợ biên dịch Java 10:
+Run with a JDK supporting Java 10 compilation:
 
 ```bash
 javac --release 10 FileStoreUnsupportedDemo.java
 java FileStoreUnsupportedDemo
 ```
 
-**Stdout chính xác đã được biên dịch và chạy kiểm chứng:**
+**Exact stdout verified by compiling and running:**
 
 ```text
 basicView=true
@@ -526,24 +526,24 @@ supportedBlockSize=4096 bytes
 blockIoError=simulated I/O error
 ```
 
-### Phân tích từng phần đầu ra
+### Analysis of Each Output Line
 
-1. `basicView=true` minh họa FileStore có thể hỗ trợ `BasicFileAttributeView`. Điều này **không ngụ ý** nó hỗ trợ block size.
-2. `unsupportedBlockSize=UNKNOWN` là nhánh `SyntheticStore` không override `getBlockSize()`; hành vi ném `UnsupportedOperationException` đến từ **implementation mặc định của FileStore**.
-3. `totalSpace=1000000` cho thấy một provider có thể trả số liệu dung lượng nhưng vẫn **không hỗ trợ** block size.
-4. `supportedCustomAttribute=test-only` là một thuộc tính `demo:mode` do provider **mô phỏng** định nghĩa, không phải attribute chung của Java SE.
-5. `unsupportedAttribute=UnsupportedOperationException` minh họa `getAttribute` có thể từ chối tên view/attribute mà provider không hỗ trợ.
-6. `missingStoreView=true` thể hiện API dạng `getFileStoreAttributeView` trả `null` khi view không có, **khác** nhánh exception của `getAttribute`.
-7. `supportedBlockSize=4096 bytes` là trường hợp subclass override và trả dữ liệu. **4096 chỉ là giá trị fixture**, không phải giá trị bắt buộc của mọi filesystem.
-8. `blockIoError=simulated I/O error` chứng minh wrapper không nuốt `IOException`. Nếu provider hỗ trợ truy vấn nhưng thực thi thất bại, caller vẫn nhìn thấy lỗi đó.
+1. `basicView=true` illustrates that a FileStore can support `BasicFileAttributeView`. This **does not imply** it supports block size.
+2. `unsupportedBlockSize=UNKNOWN` is the `SyntheticStore` branch that did not override `getBlockSize()`; throwing `UnsupportedOperationException` comes from **FileStore's default implementation**.
+3. `totalSpace=1000000` shows a provider can return space metrics while still **not supporting** block size.
+4. `supportedCustomAttribute=test-only` is a `demo:mode` attribute defined by the **simulated** provider, not a universal Java SE attribute.
+5. `unsupportedAttribute=UnsupportedOperationException` illustrates that `getAttribute` can reject view/attribute names unsupported by the provider.
+6. `missingStoreView=true` shows `getFileStoreAttributeView`-style APIs returning `null` when a view is absent, **distinct from** `getAttribute`'s exception path.
+7. `supportedBlockSize=4096 bytes` is the case where a subclass overrides and returns data. **4096 is only a fixture value**, not a mandatory value across all filesystems.
+8. `blockIoError=simulated I/O error` proves the wrapper does not swallow `IOException`. If a provider supports the query yet execution fails, the caller still sees that error.
 
-**Tại sao demo mô phỏng lại đáng tin?** Vì nó kiểm tra nhánh được định nghĩa trong API mà **không phụ thuộc vào máy chạy test**. Một bài test tích hợp bổ sung trên filesystem thật nên kiểm tra rằng code xử lý đúng một trong hai tình huống block size hợp lệ hoặc UnsupportedOperationException, thay vì assert cứng một con số.
+**Why is the simulated demo reliable?** Because it tests the branches defined by the API **without depending on the machine running the test**. A complementary integration test on a real filesystem should verify that the code handles either a valid block size or `UnsupportedOperationException`, rather than hardcoding an exact number.
 
-Tất cả API trong chương trình đã có từ Java 10 hoặc trước đó và vẫn tồn tại trên JDK hiện đại.
+All APIs in the program have existed since Java 10 or earlier and remain present on modern JDKs.
 
-## 12. Kiểm thử provider thực: đừng khẳng định kết quả cụ thể
+## 12. Testing Real Providers: Do Not Assert Specific Values
 
-Trong test tích hợp hoặc công cụ chẩn đoán, có thể lấy FileStore từ một `Path` thực:
+In integration tests or diagnostics tools, you can retrieve a FileStore from a real `Path`:
 
 ```java
 var store = java.nio.file.Files.getFileStore(
@@ -560,33 +560,33 @@ try {
 }
 ```
 
-Đoạn này đặt trong một phương thức xử lý `IOException`. Nó có output **phụ thuộc môi trường**, nên bài này **không** tuyên bố stdout của phần này là cố định.
+This snippet is placed inside a method handling `IOException`. Its output is **environment-dependent**, so this lesson **does not** claim this part's stdout is fixed.
 
-Thực hành kiểm thử đúng:
+Proper testing practices:
 
-- Nhánh **supported**: chỉ kiểm tra block size dương, không assert luôn bằng `4096` hay `512`.
-- Nhánh **unsupported**: xác nhận ứng dụng báo `UNKNOWN` và không thực hiện tính toán phụ thuộc block size.
-- Nhánh **I/O failure**: nên mô phỏng để xác minh code không nuốt lỗi; khó và không cần tạo hỏng hóc storage thật.
-- Provider đa nền tảng: chạy trên các loại filesystem quan trọng của sản phẩm nếu có thể; không coi test trên một máy là bằng chứng mọi provider giống nhau.
+- **Supported** branch: check only that block size is positive; do not assert it always equals `4096` or `512`.
+- **Unsupported** branch: confirm the application reports `UNKNOWN` and skips block-size-dependent calculations.
+- **I/O failure** branch: simulate it to verify code does not swallow errors; simulating real storage failure is hard and unnecessary.
+- Cross-platform providers: run on the product's important filesystem types if possible; do not treat tests on one machine as proof that all providers behave identically.
 
-Nếu cần kiểm tra attribute riêng của hệ thống tệp, chỉ chạy ca đó trên provider đã công bố hỗ trợ; các hệ thống tệp không có attribute là **tình huống không hỗ trợ bình thường** trong phạm vi API tùy chọn.
+If you need to test filesystem-specific attributes, run those cases only on providers documented to support them; filesystems lacking the attribute represent a **normal unsupported case** within optional APIs.
 
-## 13. Hỗ trợ tính năng không phải thông tin vĩnh viễn của toàn bộ hệ thống
+## 13. Feature Support Is Not a Permanent System-Wide Flag
 
-Không được gắn một cờ toàn cục kiểu `BLOCK_SIZE_SUPPORTED=true` chỉ vì truy vấn trên một FileStore thành công. Cùng ứng dụng có thể làm việc với:
+Do not set a global flag like `BLOCK_SIZE_SUPPORTED=true` merely because querying one FileStore succeeded. The same application may interact with:
 
-- Nhiều ổ đĩa hoặc mount point.
-- Nhiều provider khác nhau trong cùng một JVM.
-- Tệp nằm trên hệ thống mạng hoặc filesystem ảo.
-- Cấu hình runtime thay đổi sau khi mount/unmount hoặc khi chuyển môi trường.
+- Multiple drives or mount points.
+- Multiple different providers inside one JVM.
+- Files on network or virtual filesystems.
+- Runtime configurations changing after mount/unmount or environment switches.
 
-Khả năng đọc metadata là **đặc tính của FileStore/provider và bối cảnh truy vấn**, không phải tất cả `Path` trong ứng dụng đều giống nhau.
+Metadata readability is a **property of the FileStore/provider and query context**, not identical across all `Path`s in an application.
 
-Nếu cache, cần chọn scope theo đối tượng FileStore/đường dẫn hoặc danh tính lưu trữ phù hợp, có chiến lược refresh nếu môi trường có thay đổi. Không dùng `name()`/`type()` như một khóa cache tuyệt đối trên mọi provider vì định dạng và tính duy nhất của các chuỗi này không được Java SE bảo đảm phổ quát.
+If caching, scope the cache to the FileStore/path object or appropriate storage identity, with a refresh strategy if the environment changes. Do not use `name()`/`type()` as an absolute cache key across all providers because formatting and uniqueness of those strings are not universally guaranteed by Java SE.
 
-Đối với một dashboard quan sát nhiều volume, việc volume A không có block size không nên làm toàn bộ bảng điều khiển thất bại khi metadata đó chỉ mang tính bổ sung. Nhưng nếu một thao tác nghiệp vụ **cần** block size, phải dừng chức năng phụ thuộc một cách rõ ràng.
+For a dashboard observing multiple volumes, one volume A lacking block size should not cause the whole dashboard to fail when that metadata is merely supplemental. However, if a business operation **requires** block size, halt the dependent feature explicitly.
 
-## 14. Đừng che giấu lỗi bằng catch quá rộng
+## 14. Do Not Hide Errors with an Overly Broad Catch
 
 Anti-pattern:
 
@@ -598,17 +598,17 @@ try {
 }
 ```
 
-Đây là đoạn minh họa đặt trong một phương thức có kiểu trả về `long` và biến `store` được khai báo.
+This is an illustrative snippet placed inside a method returning `long` with `store` declared.
 
-Vấn đề:
+Problems:
 
-1. `Exception` bắt cả `IOException` và `UnsupportedOperationException`, khiến hai nguyên nhân bị gộp thành một.
-2. Giá trị `4096` chỉ là **giả định**; không bảo đảm đúng.
-3. Log/metrics không còn phân biệt provider thiếu chức năng với storage đang lỗi.
-4. Phép tính dùng block size giả có thể đưa ra quyết định sai, nhất là về performance, allocation hoặc quota.
-5. Nếu tiến trình cần fail-fast, default ngầm khiến lỗi đi xa hơn mới phát hiện.
+1. `Exception` catches both `IOException` and `UnsupportedOperationException`, conflating two distinct causes.
+2. `4096` is merely an **assumption**, with no guarantee of accuracy.
+3. Logs/metrics can no longer separate a provider lacking a feature from failing storage.
+4. Calculations using a fake block size can make wrong decisions, especially regarding performance, allocation, or quotas.
+5. If a process needs fail-fast behavior, a silent default lets errors propagate further before discovery.
 
-Cách tốt hơn:
+Better approach:
 
 ```java
 static java.util.OptionalLong blockSizeIfAvailable(
@@ -621,146 +621,146 @@ static java.util.OptionalLong blockSizeIfAvailable(
 }
 ```
 
-Và tại nơi gọi:
+And at the call site:
 
 ```java
 var blockSize = blockSizeIfAvailable(store);
 
 if (blockSize.isPresent()) {
-    // Sử dụng giá trị được provider trả.
+    // Use the value returned by the provider.
 } else {
-    // Bỏ qua tùy chọn hoặc báo unknown; không đoán.
+    // Skip optional work or report unknown; do not guess.
 }
 ```
 
-**Lưu ý về ranh giới catch:** Đặt `try/catch` bao quanh **đúng lời gọi có khả năng ném UnsupportedOperationException**. Không bao trùm một đoạn xử lý nghiệp vụ dài, vì `UnsupportedOperationException` phát sinh từ một chỗ khác có thể báo lỗi lập trình thật sự, không phải “metadata chưa có”.
+**Note on catch boundaries:** Place `try/catch` tightly around **the exact call that can throw UnsupportedOperationException**. Do not wrap a long block of business logic, because an `UnsupportedOperationException` thrown elsewhere may indicate a genuine programming bug rather than "missing metadata".
 
-## 15. Metrics, logging và phản ứng của API
+## 15. Metrics, Logging, and API Responses
 
-Trong hệ thống quan sát storage, các trạng thái nên được ghi rõ:
+In storage observability systems, states should be recorded clearly:
 
-| Trạng thái đo block size | Ý nghĩa | Gợi ý hiển thị |
+| Block Size Measurement Status | Meaning | Suggested Display |
 | --- | --- | --- |
-| `AVAILABLE` | Đọc được block size dương | “4096 B” hoặc giá trị được trả thật |
-| `UNSUPPORTED` | Provider không hỗ trợ operation | “N/A — unsupported” |
-| `ERROR` | I/O thất bại khi truy vấn | “Query failed” cùng nguyên nhân được log |
-| `NOT_QUERIED` | Chưa có yêu cầu truy vấn | “Not measured” |
+| `AVAILABLE` | Read a positive block size | "4096 B" or the actual returned value |
+| `UNSUPPORTED` | Provider does not support the operation | "N/A — unsupported" |
+| `ERROR` | I/O failure during query | "Query failed" with logged cause |
+| `NOT_QUERIED` | No query requested yet | "Not measured" |
 
-Không dùng `0` cho cả ba trạng thái chưa có dữ liệu, vì số 0 trông như một phép đo hợp lệ. Có thể dùng `OptionalLong` cho supported/unsupported và kênh exception riêng cho error. Nếu cần đủ bốn trạng thái, định nghĩa một kiểu kết quả có enum và trường dữ liệu thích hợp.
+Do not use `0` for all three data-absent states, because 0 looks like a valid measurement. You can use `OptionalLong` for supported/unsupported and a separate exception channel for errors. If all four states are needed, define a result type with an appropriate enum and fields.
 
-Nguyên tắc logging:
+Logging principles:
 
-- Không spam log ở mỗi vòng refresh khi provider luôn unsupported; đây có thể là đặc điểm bình thường của hệ thống.
-- Ghi exception I/O với bối cảnh đủ dùng để chẩn đoán, không xuất thông tin nhạy cảm tùy tiện.
-- Nếu hệ thống yêu cầu tuân thủ SLA về metadata, phát tín hiệu tương ứng với tính năng quan trọng; không đánh đồng unsupported với hỏng volume.
-- Không xây dựng vòng retry dày đặc cho một operation không hỗ trợ.
+- Do not spam logs on every refresh cycle when a provider is consistently unsupported; that may be a normal system characteristic.
+- Log I/O exceptions with sufficient diagnostic context without arbitrarily exposing sensitive information.
+- If the system requires metadata SLAs, alert proportionately to feature criticality; do not equate unsupported with a broken volume.
+- Do not build tight retry loops for an unsupported operation.
 
-## 16. Lỗi thường gặp trong bài và trong code review
+## 16. Common Mistakes in Lessons and Code Reviews
 
-**Lỗi 1 — Cho rằng `getBlockSize()` tồn tại từ Java 10 thì mọi provider phải hỗ trợ.** Sai. Implementation mặc định của `FileStore` ném `UnsupportedOperationException`; provider có thể không override.
+**Mistake 1 — Assuming that because `getBlockSize()` has existed since Java 10, every provider must support it.** Wrong. The default implementation of `FileStore` throws `UnsupportedOperationException`; providers do not have to override it.
 
-**Lỗi 2 — Bắt `IOException` nhưng quên `UnsupportedOperationException`.** Sai. `UnsupportedOperationException` là unchecked; khai báo `throws IOException` không tự bắt loại này.
+**Mistake 2 — Catching `IOException` while forgetting `UnsupportedOperationException`.** Wrong. `UnsupportedOperationException` is unchecked; declaring `throws IOException` does not handle it automatically.
 
-**Lỗi 3 — Bắt mọi exception rồi trả `4096`.** Sai. Đó là số giả định, không phải hợp đồng của mọi filesystem.
+**Mistake 3 — Catching every exception and returning `4096`.** Wrong. That is an assumed number, not a universal filesystem contract.
 
-**Lỗi 4 — Dùng `supportsFileAttributeView("basic")` làm phép kiểm tra block size.** Sai. Đây là capability của file attribute view, không phải của `getBlockSize`.
+**Mistake 4 — Using `supportsFileAttributeView("basic")` as a check for block size.** Wrong. That is a capability of file attribute views, not `getBlockSize`.
 
-**Lỗi 5 — Gọi `getFileStoreAttributeView(...)` rồi không kiểm tra null.** Sai. API cho phép trả null khi view không có; không nên truy cập method trên null.
+**Mistake 5 — Calling `getFileStoreAttributeView(...)` without checking for null.** Wrong. The API explicitly returns null when the view is absent; do not invoke methods on null.
 
-**Lỗi 6 — Gọi `getAttribute("zfs:compression")` trên mọi volume.** Sai. Attribute và view đó là phụ thuộc provider, không phải tính năng chung của Java.
+**Mistake 6 — Calling `getAttribute("zfs:compression")` on every volume.** Wrong. That attribute and view are provider-dependent, not a universal Java feature.
 
-**Lỗi 7 — Coi `getAttribute` trả null và ném UnsupportedOperationException là một nghĩa.** Không hẳn: null có thể là **giá trị hợp lệ** của attribute; exception biểu thị view/attribute không hỗ trợ đọc.
+**Mistake 7 — Treating `getAttribute` returning null and throwing UnsupportedOperationException as the same.** Not necessarily: null can be a **valid value** of an attribute; the exception indicates reading the view/attribute is unsupported.
 
-**Lỗi 8 — Tưởng block size là số byte mà một tệp nhất định chiếm trên đĩa.** Sai. Sparse files, compression và filesystem metadata có thể làm khác biệt lớn.
+**Mistake 8 — Thinking block size is the number of bytes a specific file occupies on disk.** Wrong. Sparse files, compression, and filesystem metadata can create large differences.
 
-**Lỗi 9 — Cho rằng `getUsableSpace()` bảo đảm có thể ghi từng ấy byte.** Sai. Đây là thông tin gợi ý có thể thay đổi ngay sau khi đọc.
+**Mistake 9 — Assuming `getUsableSpace()` guarantees that many bytes can be written.** Wrong. It is an advisory hint that can change immediately after reading.
 
-**Lỗi 10 — Kiểm thử block size theo con số trên máy phát triển.** Sai. Integration tests phải chấp nhận cả nhánh unsupported, còn unit tests dùng mô phỏng.
+**Mistake 10 — Testing block size against the number on a developer's machine.** Wrong. Integration tests must allow the unsupported branch, while unit tests use simulation.
 
-**Lỗi 11 — Dùng `store.name()` hoặc `store.type()` để suy ra provider có hỗ trợ chức năng.** Sai. Các chuỗi phụ thuộc implementation và không tạo một API phát hiện block size chính thức.
+**Mistake 11 — Using `store.name()` or `store.type()` to infer whether a provider supports the feature.** Wrong. Those strings are implementation-dependent and do not form an official block-size detection API.
 
-**Lỗi 12 — Dùng một `catch (UnsupportedOperationException)` rộng quanh cả luồng xử lý.** Sai. Ngoại lệ của bước nghiệp vụ khác có thể bị nuốt, che giấu lỗi lập trình.
+**Mistake 12 — Putting a broad `catch (UnsupportedOperationException)` around an entire workflow.** Wrong. Exceptions from other business steps may be swallowed, masking programming bugs.
 
-**Lỗi 13 — Coi unsupported là lỗi quyền truy cập.** Không mặc định vậy. Unsupported báo thao tác không được cung cấp; permission/I/O phải được phân loại riêng theo hợp đồng từng API.
+**Mistake 13 — Treating unsupported as an access permission error.** Do not assume that. Unsupported indicates the operation is not provided; permission/I/O errors must be classified separately per each API's contract.
 
-**Lỗi 14 — Đóng hoặc hủy một FileStore như resource.** `FileStore` là object mô tả lưu trữ, không phải stream cần `close()`. Tài nguyên cụ thể như `FileChannel`/`InputStream` phải được quản lý theo hợp đồng riêng.
+**Mistake 14 — Closing or disposing of a FileStore like a resource.** `FileStore` is a storage descriptor object, not a stream needing `close()`. Concrete resources like `FileChannel`/`InputStream` must be managed under their own contracts.
 
-## 17. Checklist trước khi triển khai
+## 17. Pre-Deployment Checklist
 
-- [ ] Đã xác định **metadata nào là tùy chọn** và metadata nào là bắt buộc.
-- [ ] `getBlockSize` được gọi trong `try` đủ hẹp, có `catch UnsupportedOperationException` riêng.
-- [ ] `IOException` không bị ép thành “unsupported”; caller/handler có chính sách rõ ràng.
-- [ ] Kết quả unsupported được biểu diễn bằng `OptionalLong.empty()` hoặc trạng thái explicit, không phải số block size giả.
-- [ ] Không dựa vào `supportsFileAttributeView` để suy ra khả năng đọc block size.
-- [ ] Kiểm tra `null` khi dùng `getFileStoreAttributeView`.
-- [ ] Kiểm tra hợp đồng riêng khi dùng `getAttribute("view:attribute")`.
-- [ ] Không lấy attribute provider-specific làm điều kiện chạy chung trên mọi filesystem.
-- [ ] Không suy ra actual disk allocation, quota hay guarantee ghi từ block size.
-- [ ] Có test success, UOE và IOException trong một mock/synthetic provider ổn định.
-- [ ] Có integration test đa nền tảng khi ứng dụng triển khai nhiều loại FileStore.
-- [ ] Observability phân biệt supported, unsupported và error, tránh retry/log spam không cần thiết.
-- [ ] Không chỉnh behavior dựa vào chuỗi `name/type` không được chuẩn hóa.
-- [ ] Các test không assert cứng `4096` trên provider thực.
+- [ ] Identified which **metadata is optional** and which is mandatory.
+- [ ] `getBlockSize` is called in a tight `try` block with a dedicated `catch UnsupportedOperationException`.
+- [ ] `IOException` is not coerced into "unsupported"; callers/handlers have a clear policy.
+- [ ] Unsupported results are represented with `OptionalLong.empty()` or an explicit status, never a fake block size.
+- [ ] Not relying on `supportsFileAttributeView` to infer block-size readability.
+- [ ] Checking for `null` when using `getFileStoreAttributeView`.
+- [ ] Checking specific contracts when using `getAttribute("view:attribute")`.
+- [ ] Not making provider-specific attributes a universal prerequisite across all filesystems.
+- [ ] Not inferring actual disk allocation, quotas, or write guarantees from block size.
+- [ ] Unit tests cover success, UOE, and IOException using a deterministic mock/synthetic provider.
+- [ ] Cross-platform integration tests exist when the application targets multiple FileStore types.
+- [ ] Observability distinguishes supported, unsupported, and error, avoiding unnecessary retries/log spam.
+- [ ] Behavior is not branched on unstandardized `name/type` strings.
+- [ ] Tests do not hardcode asserting `4096` on real providers.
 
-## 18. Câu hỏi tự kiểm tra và đáp án
+## 18. Self-Check Questions and Answers
 
-**Câu 1.** Trên Java 10+, `FileStore.getBlockSize()` có luôn trả số dương không?
+**Question 1.** On Java 10+, does `FileStore.getBlockSize()` always return a positive number?
 
-**Đáp án:** Không. Khi được hỗ trợ và thành công, nó trả số dương theo byte; nếu không hỗ trợ thì `UnsupportedOperationException`, còn lỗi I/O có thể gây `IOException`.
+**Answer:** No. When supported and successful, it returns a positive byte count; if unsupported, it throws `UnsupportedOperationException`, and I/O errors can cause `IOException`.
 
-**Câu 2.** Vì sao một subclass FileStore không override getBlockSize vẫn có thể hợp lệ?
+**Question 2.** Why can a FileStore subclass that does not override `getBlockSize` still be valid?
 
-**Đáp án:** `getBlockSize()` có implementation mặc định trong `FileStore` và implementation ấy ném `UnsupportedOperationException`. Provider không nhất thiết triển khai metadata tùy chọn này.
+**Answer:** `getBlockSize()` has a default implementation in `FileStore` that throws `UnsupportedOperationException`. Providers are not required to implement this optional metadata.
 
-**Câu 3.** `supportsFileAttributeView("basic") == true` có bảo đảm đọc được block size không?
+**Question 3.** Does `supportsFileAttributeView("basic") == true` guarantee `getBlockSize()` can be read?
 
-**Đáp án:** Không. Basic view thuộc file attributes; nó không chứng minh `getBlockSize()` được provider hỗ trợ.
+**Answer:** No. The basic view belongs to file attributes; it does not prove `getBlockSize()` is supported by the provider.
 
-**Câu 4.** Làm sao phân biệt không hỗ trợ và I/O failure?
+**Question 4.** How do you distinguish unsupported from I/O failure?
 
-**Đáp án:** Bắt `UnsupportedOperationException` tại lời gọi tương ứng để biểu diễn unavailable, và bắt/lan truyền `IOException` theo chính sách lỗi. Không gộp chúng bằng `catch Exception` rồi trả số cố định.
+**Answer:** Catch `UnsupportedOperationException` at the corresponding call to represent unavailable, and catch/propagate `IOException` per error policy. Do not lump them together with `catch Exception` and return a fixed number.
 
-**Câu 5.** Vì sao không dùng `0` làm block size khi không hỗ trợ?
+**Question 5.** Why shouldn't `0` be used as the block size when unsupported?
 
-**Đáp án:** Hợp đồng thành công trả số dương; dùng 0 dễ tạo thông tin đo sai, dẫn đến phép tính sai hoặc hiểu nhầm. Dùng “unknown/unsupported” hoặc OptionalLong.
+**Answer:** The success contract returns a positive number; using 0 easily creates misleading measurements, leading to bad math or confusion. Use "unknown/unsupported" or `OptionalLong`.
 
-**Câu 6.** Khi `getFileStoreAttributeView(MyView.class)` trả `null`, điều đó nghĩa gì?
+**Question 6.** When `getFileStoreAttributeView(MyView.class)` returns `null`, what does it mean?
 
-**Đáp án:** View đó không có sẵn theo hợp đồng phương thức. Không dereference; chọn tính năng khác hoặc báo unavailable.
+**Answer:** That view is unavailable under the method's contract. Do not dereference; choose another feature or report unavailable.
 
-**Câu 7.** `getAttribute("vendor:feature")` có thể ném loại ngoại lệ nào khi view hoặc attribute không khả dụng?
+**Question 7.** What exception can `getAttribute("vendor:feature")` throw when a view or attribute is unavailable?
 
-**Đáp án:** `UnsupportedOperationException`. Lỗi I/O là `IOException`; một số attribute có thể trả giá trị null hợp lệ.
+**Answer:** `UnsupportedOperationException`. I/O errors throw `IOException`; some attributes may legitimately return `null`.
 
-**Câu 8.** Khi FileStore trả `4096` block size, có thể kết luận mọi tệp nhỏ hơn 4096 byte chiếm đúng 4096 byte vật lý không?
+**Question 8.** When a FileStore returns a `4096` block size, can you conclude every file smaller than 4096 bytes occupies exactly 4096 physical bytes?
 
-**Đáp án:** Không. Cách phân bổ phụ thuộc filesystem: sparse, compression, metadata, CoW và nhiều yếu tố khác. Block size không phải số byte cấp phát chính xác của từng file.
+**Answer:** No. Allocation depends on the filesystem: sparse files, compression, metadata, CoW, and many other factors. Block size is not the exact allocated byte count of an individual file.
 
-**Câu 9.** Unit test chạy trên Linux và CI chạy trên filesystem ảo có thể có kết quả getBlockSize khác nhau không?
+**Question 9.** Can a unit test on Linux and CI on a virtual filesystem produce different `getBlockSize` results?
 
-**Đáp án:** Có. Đây là khác biệt provider được hợp đồng cho phép. Unit test nên dùng synthetic FileStore, còn integration test nên kiểm tra cả nhánh supported/unsupported mà không chốt giá trị cố định.
+**Answer:** Yes. This is a provider difference permitted by the contract. Unit tests should use a synthetic FileStore, while integration tests should handle both supported and unsupported branches without pinning a fixed number.
 
-**Câu 10.** Nếu ứng dụng chỉ hiển thị block size trong dashboard, xử lý UnsupportedOperationException thế nào?
+**Question 10.** If an application only displays block size on a dashboard, how should `UnsupportedOperationException` be handled?
 
-**Đáp án:** Hiển thị “N/A/unsupported” hoặc trạng thái tương đương; giữ thông tin còn lại. Không nhất thiết làm toàn bộ dashboard lỗi.
+**Answer:** Display "N/A/unsupported" or an equivalent status and keep the remaining information. There is no need to fail the entire dashboard.
 
-**Câu 11.** Nếu thuật toán bắt buộc biết block size, có nên fallback 4096 khi unsupported không?
+**Question 11.** If an algorithm strictly requires knowing block size, should it fall back to `4096` when unsupported?
 
-**Đáp án:** Không. Phải từ chối thao tác với lý do rõ ràng hoặc có một thuật toán độc lập không cần metadata. Không tạo số đo giả.
+**Answer:** No. Reject the operation with a clear reason or use an independent algorithm that does not need that metadata. Do not fabricate measurements.
 
-**Câu 12.** Có được coi `IOException` của getBlockSize là dấu hiệu vĩnh viễn không hỗ trợ không?
+**Question 12.** Should an `IOException` from `getBlockSize` be treated as a permanent sign of being unsupported?
 
-**Đáp án:** Không. IOException là lỗi thực thi truy vấn, có thể cần chẩn đoán hoặc retry theo policy; UnsupportedOperationException biểu thị thiếu khả năng theo hợp đồng.
+**Answer:** No. `IOException` is a query execution error that may warrant diagnostics or policy-based retry; `UnsupportedOperationException` indicates a contractual lack of capability.
 
-## 19. Tài liệu tham khảo chính thức còn hiệu lực
+## 19. Still-Applicable Official References
 
-- [Java SE 25 — FileStore.getBlockSize()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#getBlockSize()): giá trị block size, yêu cầu implementation mặc định ném UnsupportedOperationException, IOException và Since 10.
-- [Java SE 25 — FileStore.getAttribute(String)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#getAttribute(java.lang.String)): attribute provider-specific, UnsupportedOperationException khi view/attribute không hỗ trợ và IOException.
-- [Java SE 25 — FileStore.supportsFileAttributeView](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#supportsFileAttributeView(java.lang.String)): kiểm tra file attribute view, không phải getBlockSize.
-- [Java SE 25 — FileStore.getFileStoreAttributeView](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#getFileStoreAttributeView(java.lang.Class)): trả một FileStoreAttributeView hoặc null khi không khả dụng.
-- [Java SE 25 — Files.getFileStore(Path)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): tìm FileStore chứa một đường dẫn.
-- [Java SE 25 — UnsupportedOperationException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/UnsupportedOperationException.html): unchecked exception thể hiện một operation không được hỗ trợ.
-- [Java SE 25 — OptionalLong](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalLong.html): biểu diễn có/không có giá trị long không cần sentinel.
-- [Java SE 25 — FileAttributeView và FileStoreAttributeView](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/package-summary.html): phân biệt metadata của file với metadata của storage.
+- [Java SE 25 — FileStore.getBlockSize()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#getBlockSize()): block size value, requirement that default implementation throws UnsupportedOperationException, IOException, and Since 10.
+- [Java SE 25 — FileStore.getAttribute(String)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#getAttribute(java.lang.String)): provider-specific attributes, UnsupportedOperationException when view/attribute unsupported, and IOException.
+- [Java SE 25 — FileStore.supportsFileAttributeView](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#supportsFileAttributeView(java.lang.String)): checking file attribute views, not getBlockSize.
+- [Java SE 25 — FileStore.getFileStoreAttributeView](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html#getFileStoreAttributeView(java.lang.Class)): returns a FileStoreAttributeView or null when unavailable.
+- [Java SE 25 — Files.getFileStore(Path)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): locating the FileStore containing a path.
+- [Java SE 25 — UnsupportedOperationException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/UnsupportedOperationException.html): unchecked exception representing an unsupported operation.
+- [Java SE 25 — OptionalLong](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalLong.html): representing presence/absence of a long value without a sentinel.
+- [Java SE 25 — FileAttributeView and FileStoreAttributeView](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/package-summary.html): distinguishing file metadata from storage metadata.
 
-**Kết luận:** `UnsupportedOperationException` từ `FileStore.getBlockSize()` hoặc `getAttribute(...)` có thể chỉ nghĩa là provider **không cung cấp metadata được hỏi**. Thiết kế Java 10+ đúng phải **phân biệt unsupported với IOException**, không suy ra block size từ khả năng khác, và dùng fallback rõ ràng theo hợp đồng ứng dụng. Khi nào cần giá trị thật, hãy đọc từ provider hỗ trợ; khi không có, hãy báo **unknown**, không tự bịa một con số.
+**Conclusion:** `UnsupportedOperationException` from `FileStore.getBlockSize()` or `getAttribute(...)` can simply mean the provider **does not supply the requested metadata**. Proper Java 10+ design must **distinguish unsupported from IOException**, avoid inferring block size from other capabilities, and use explicit fallbacks per application contract. When real values are needed, read from a supporting provider; when absent, report **unknown** rather than making up a number.

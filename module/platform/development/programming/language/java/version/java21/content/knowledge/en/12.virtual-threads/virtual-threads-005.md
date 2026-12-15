@@ -1,12 +1,12 @@
-# Khả năng tương thích với Thread API và mã blocking hiện có
+# Compatibility with the Thread API and existing blocking code
 
-Virtual thread trong Java 21 là một đối tượng **java.lang.Thread**. Vì vậy, phần lớn mã ứng dụng đang dùng Thread, Runnable, ExecutorService, ThreadLocal và các API I/O blocking có thể tiếp tục hoạt động khi tác vụ được chạy trên virtual thread. Điểm cần rà soát nằm ở những giả định gắn với platform thread, chẳng hạn thread pool tái sử dụng worker, ThreadLocal dùng làm cache, daemon/priority và các đoạn blocking giữ monitor.
+A virtual thread in Java 21 is a **java.lang.Thread** object. Therefore, most application code using Thread, Runnable, ExecutorService, ThreadLocal, and blocking I/O APIs can continue operating when tasks run on virtual threads. The areas needing review lie in assumptions tied to platform threads, such as thread pools reusing workers, ThreadLocal used as a cache, daemon/priority settings, and blocking sections that hold monitors.
 
-Virtual thread phù hợp với tác vụ có nhiều thời gian chờ I/O hoặc chờ tài nguyên. Nó giúp tăng khả năng xử lý đồng thời; bản thân nó không làm một phép tính CPU chạy nhanh hơn. Khi chuyển mã hiện có, hãy giữ nguyên logic nghiệp vụ trước, sau đó kiểm tra những nơi dựa vào hành vi riêng của platform thread.
+Virtual threads are suited for tasks with significant time spent waiting on I/O or waiting for resources. They help increase concurrency capacity; by themselves, they do not make a CPU computation run faster. When migrating existing code, keep business logic unchanged first, then inspect places that rely on platform-thread-specific behavior.
 
-## 1. Virtual thread vẫn là Thread
+## 1. A virtual thread is still a Thread
 
-Virtual thread là một instance của Thread và dùng cùng mô hình lập trình cơ bản. Mã đang gọi **Thread.currentThread()**, **Thread.interrupt()**, **Thread.join()**, **Thread.sleep()** hoặc dùng Runnable vẫn có thể chạy trên virtual thread.
+A virtual thread is an instance of Thread and uses the same fundamental programming model. Code calling **Thread.currentThread()**, **Thread.interrupt()**, **Thread.join()**, **Thread.sleep()**, or using Runnable can still run on virtual threads.
 
 ~~~java
 class ThreadCompatibility {
@@ -21,9 +21,9 @@ class ThreadCompatibility {
 }
 ~~~
 
-**Thread.currentThread()** trả về đối tượng Thread đại diện cho virtual thread đang thực thi. Phương thức **isVirtual()** cho phép kiểm tra loại thread khi thực sự cần phân nhánh hành vi. Không nên dùng kiểm tra này để viết hai phiên bản logic nghiệp vụ nếu không có yêu cầu kỹ thuật cụ thể.
+**Thread.currentThread()** returns the Thread object representing the executing virtual thread. The **isVirtual()** method lets you check the thread type when branching behavior is genuinely needed. Avoid using this check to maintain two versions of business logic unless there is a specific technical requirement.
 
-Có thể tạo virtual thread bằng Thread Builder:
+You can create a virtual thread using the Thread Builder:
 
 ~~~java
 class StartVirtualThread {
@@ -35,9 +35,9 @@ class StartVirtualThread {
 }
 ~~~
 
-Hoặc dùng phương thức tiện ích **Thread.startVirtualThread(task)** khi không cần cấu hình thêm. Các constructor công khai như **new Thread(task)** vẫn tạo platform thread; chúng không tự chuyển sang virtual thread.
+Or use the convenience method **Thread.startVirtualThread(task)** when no extra configuration is needed. Public constructors such as **new Thread(task)** still create platform threads; they do not automatically switch to virtual threads.
 
-Nếu một API hiện có yêu cầu **ThreadFactory**, có thể cung cấp factory tạo virtual thread:
+If an existing API requires a **ThreadFactory**, you can supply a factory that creates virtual threads:
 
 ~~~java
 import java.util.concurrent.ThreadFactory;
@@ -51,9 +51,9 @@ class VirtualThreadFactoryExample {
 }
 ~~~
 
-## 2. Dùng ExecutorService để chạy mã blocking hiện có
+## 2. Using ExecutorService to run existing blocking code
 
-Một cách chuyển đổi ít ảnh hưởng đến mã hiện có là giữ API **ExecutorService**, thay executor tạo platform thread bằng **Executors.newVirtualThreadPerTaskExecutor()**. Mỗi tác vụ được submit sẽ chạy trên một virtual thread riêng.
+A low-impact way to migrate existing code is to keep the **ExecutorService** API and replace the platform-thread executor with **Executors.newVirtualThreadPerTaskExecutor()**. Each submitted task will run on its own virtual thread.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -62,9 +62,9 @@ import java.util.concurrent.Future;
 
 class VirtualThreadExecutorExample {
     static String loadProfile(String userId) throws InterruptedException {
-        // Đại diện cho một lời gọi I/O blocking.
+        // Represents a blocking I/O call.
         Thread.sleep(100);
-        return "Profile của " + userId;
+        return "Profile of " + userId;
     }
 
     public static void main(String[] args) throws Exception {
@@ -79,17 +79,17 @@ class VirtualThreadExecutorExample {
 }
 ~~~
 
-Các phương thức quen thuộc như **submit()**, **invokeAll()**, **Future.get()**, **shutdown()** và **awaitTermination()** vẫn thuộc hợp đồng ExecutorService. Vì vậy, mã phụ thuộc vào interface này thường có thể chuyển executor mà không phải viết lại cách submit task.
+Familiar methods like **submit()**, **invokeAll()**, **Future.get()**, **shutdown()**, and **awaitTermination()** remain part of the ExecutorService contract. Hence, code depending on this interface can often switch executors without rewriting task submission.
 
-Executor được tạo bởi **newVirtualThreadPerTaskExecutor()** tạo một virtual thread mới cho mỗi task và không giới hạn số thread được tạo. Đây không phải thread pool tái sử dụng worker. Nếu mã hiện tại ép kiểu executor sang ThreadPoolExecutor, đọc queue nội bộ hoặc dựa vào số lượng worker cố định, phần đó cần được thiết kế lại theo hợp đồng mới.
+The executor created by **newVirtualThreadPerTaskExecutor()** creates a new virtual thread for every task and places no limit on the number of threads created. It is not a thread pool that reuses workers. If existing code casts the executor to ThreadPoolExecutor, inspects an internal queue, or relies on a fixed worker count, that portion must be redesigned to match the new contract.
 
-Không tạo pool để tái sử dụng virtual thread. Mô hình khuyến nghị là tạo một virtual thread cho mỗi tác vụ; hãy giới hạn tài nguyên mà tác vụ sử dụng thay vì giới hạn số virtual thread.
+Do not create pools to reuse virtual threads. The recommended model is creating one virtual thread per task; limit the resources that tasks consume rather than limiting the number of virtual threads.
 
-## 3. Blocking I/O thường có thể giữ nguyên cách viết
+## 3. Blocking I/O can usually keep its writing style
 
-Virtual thread có thể tạm dừng khi gọi một thao tác blocking được runtime hỗ trợ. Khi đó, virtual thread được tháo khỏi carrier platform thread trong lúc chờ; carrier có thể chạy một virtual thread khác. Khi thao tác hoàn tất, runtime lên lịch để virtual thread tiếp tục.
+A virtual thread can suspend when calling a blocking operation supported by the runtime. When that happens, the virtual thread is detached from its carrier platform thread while waiting; the carrier can run another virtual thread. When the operation finishes, the runtime schedules the virtual thread to continue.
 
-Điều này cho phép giữ phong cách lập trình tuần tự quen thuộc:
+This allows retaining the familiar sequential programming style:
 
 ~~~java
 import java.io.BufferedReader;
@@ -113,13 +113,13 @@ class BlockingClient {
 }
 ~~~
 
-Khi **readLine()** phải chờ dữ liệu từ socket, virtual thread có thể nhường carrier để tác vụ khác tiếp tục. Không cần biến mọi lời gọi blocking thành callback hoặc chuỗi CompletableFuture chỉ để đạt khả năng đồng thời cao.
+When **readLine()** has to wait for data from the socket, the virtual thread can yield its carrier so another task can proceed. There is no need to turn every blocking call into callbacks or CompletableFuture chains solely to achieve high concurrency.
 
-Nhiều API blocking trong JDK, bao gồm các thao tác socket, được tích hợp để phối hợp với virtual thread. Với thư viện bên thứ ba, driver cơ sở dữ liệu hoặc thư viện gọi native code, cần kiểm tra tài liệu và đo kiểm trên workload thực tế. Một lời gọi được quảng cáo là blocking không tự động có nghĩa nó luôn nhường carrier.
+Many blocking APIs in the JDK, including socket operations, are integrated to cooperate with virtual threads. For third-party libraries, database drivers, or libraries calling native code, check documentation and test under realistic workloads. A call advertised as blocking does not automatically mean it always yields the carrier.
 
-## 4. Interrupt và cancellation vẫn dùng mô hình Thread
+## 4. Interrupts and cancellation still use the Thread model
 
-Virtual thread hỗ trợ interrupt. Mã đang dùng **Thread.interrupt()**, **Thread.isInterrupted()** và **InterruptedException** có thể tiếp tục dùng. Các phương thức blocking như sleep, join và wait phản ứng với interrupt theo hợp đồng của Thread.
+Virtual threads support interruption. Code using **Thread.interrupt()**, **Thread.isInterrupted()**, and **InterruptedException** can continue to be used. Blocking methods such as sleep, join, and wait respond to interrupts according to the Thread contract.
 
 ~~~java
 class InterruptibleTask {
@@ -129,7 +129,7 @@ class InterruptibleTask {
                 performBlockingStep();
             }
         } catch (InterruptedException e) {
-            // Khôi phục trạng thái interrupt trước khi kết thúc.
+            // Restore interrupt status before exiting.
             Thread.currentThread().interrupt();
         }
     }
@@ -140,15 +140,15 @@ class InterruptibleTask {
 }
 ~~~
 
-Khi bắt InterruptedException, hãy quyết định rõ tác vụ sẽ kết thúc, thử lại hay truyền trạng thái interrupt cho tầng gọi. Không nuốt exception rồi tiếp tục chạy vô hạn; điều đó làm mất tín hiệu hủy tác vụ.
+When catching InterruptedException, decide explicitly whether the task will exit, retry, or propagate interrupt status to the caller. Do not swallow the exception and continue running indefinitely; doing so loses the task cancellation signal.
 
-Với ExecutorService, gọi **Future.cancel(true)** yêu cầu interrupt thread đang thực hiện task. Task chỉ dừng đúng cách nếu các đoạn mã của nó phản hồi interrupt hoặc API blocking đang dùng có hợp đồng hủy phù hợp. Interrupt không bảo đảm dừng tức thời một lời gọi native hoặc thư viện không hỗ trợ hủy.
+With ExecutorService, calling **Future.cancel(true)** requests interrupting the thread executing the task. The task stops cleanly only if its code responds to interrupts or the blocking API in use has an appropriate cancellation contract. Interrupting does not guarantee immediately stopping a native call or a library that does not support cancellation.
 
-## 5. ThreadLocal vẫn hoạt động, nhưng cách dùng cache có thể thay đổi
+## 5. ThreadLocal still works, but cache usage may change
 
-Virtual thread hỗ trợ **ThreadLocal** và **InheritableThreadLocal** như platform thread. Mỗi virtual thread có giá trị thread-local riêng; giá trị từ thread tạo có thể được kế thừa khi tạo thread con nếu cấu hình kế thừa được bật.
+Virtual threads support **ThreadLocal** and **InheritableThreadLocal** just like platform threads. Each virtual thread has its own thread-local values; values from the creating thread can be inherited when creating a child thread if inheritance is enabled.
 
-Tuy nhiên, mô hình một task một virtual thread làm thay đổi giả định thường gặp trong ứng dụng dùng thread pool. Với pool platform thread, một worker có thể xử lý nhiều task nối tiếp nên ThreadLocal đôi khi được dùng để cache đối tượng đắt tiền. Với virtual thread, mỗi task thường nhận thread mới; cache theo ThreadLocal không được tái sử dụng giữa các task và có thể tạo rất nhiều bản sao.
+However, the one-task-per-virtual-thread model changes a common assumption in applications using thread pools. With a platform thread pool, one worker may process many sequential tasks, so ThreadLocal is sometimes used to cache expensive objects. With virtual threads, each task typically gets a new thread; ThreadLocal-based caches are not reused across tasks and can create very many copies.
 
 ~~~java
 class RequestContext {
@@ -170,15 +170,15 @@ class RequestContext {
 }
 ~~~
 
-ThreadLocal vẫn hữu ích cho dữ liệu ngữ cảnh gắn với một lần thực thi, chẳng hạn request identifier hoặc thông tin phục vụ logging. Với cache dùng chung, hãy cân nhắc cache có phạm vi ứng dụng, object immutable hoặc cơ chế quản lý tài nguyên chuyên dụng thay vì tạo cache trên mỗi virtual thread.
+ThreadLocal remains useful for context data bound to a single execution, such as a request identifier or logging metadata. For shared caches, consider application-scoped caches, immutable objects, or dedicated resource management mechanisms instead of creating a cache per virtual thread.
 
-Nếu không muốn virtual thread kế thừa giá trị InheritableThreadLocal từ thread tạo, Thread Builder cung cấp **inheritInheritableThreadLocals(false)**. Hãy xác định rõ dữ liệu context nào cần truyền qua ranh giới tạo thread và tránh kế thừa những object lớn hoặc tham chiếu không cần thiết.
+If you do not want virtual threads to inherit InheritableThreadLocal values from the creating thread, the Thread Builder provides **inheritInheritableThreadLocals(false)**. Explicitly identify which context data needs to cross thread creation boundaries and avoid inheriting large objects or unnecessary references.
 
-## 6. Daemon và priority có hành vi cố định
+## 6. Daemon and priority have fixed behavior
 
-Virtual thread luôn là daemon thread và có priority cố định **Thread.NORM_PRIORITY**. Gọi **setDaemon()** không thể biến virtual thread thành non-daemon; gọi **setPriority()** không thay đổi mức ưu tiên của nó.
+A virtual thread is always a daemon thread and has a fixed priority of **Thread.NORM_PRIORITY**. Calling **setDaemon()** cannot turn a virtual thread into a non-daemon thread; calling **setPriority()** does not change its priority level.
 
-Điều này quan trọng với ứng dụng cũ dựa vào một worker non-daemon để giữ JVM sống. Nếu chỉ còn virtual thread đang chạy, chúng không ngăn JVM bắt đầu quá trình shutdown. Hãy quản lý vòng đời tác vụ bằng ExecutorService, Future hoặc cơ chế điều phối phù hợp; đừng dựa vào daemon status của virtual thread để giữ tiến trình.
+This matters for legacy applications that rely on a non-daemon worker to keep the JVM alive. If only virtual threads remain running, they do not prevent the JVM from starting the shutdown sequence. Manage task lifecycles with ExecutorService, Future, or an appropriate coordination mechanism; do not rely on a virtual thread's daemon status to keep the process alive.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -189,7 +189,7 @@ class ManagedVirtualTasks {
         try (ExecutorService executor =
                      Executors.newVirtualThreadPerTaskExecutor()) {
             executor.submit(() -> doWork());
-        } // close() chờ các task đã submit hoàn tất
+        } // close() waits for submitted tasks to complete
     }
 
     private static void doWork() {
@@ -198,13 +198,13 @@ class ManagedVirtualTasks {
 }
 ~~~
 
-Thread Builder cho phép đặt tên virtual thread để hỗ trợ log và chẩn đoán. Không dùng priority như một cơ chế điều khiển thứ tự xử lý giữa các virtual thread.
+Thread Builder allows naming virtual threads to aid logging and diagnostics. Do not use priority as a mechanism to control processing order among virtual threads.
 
-## 7. Lưu ý về synchronized và pinning theo phiên bản JDK
+## 7. Notes on synchronized and pinning by JDK version
 
-Từ góc nhìn đồng bộ hóa, virtual thread vẫn dùng được **synchronized**, monitor và các API khóa hiện có. Pinning là vấn đề về khả năng nhường carrier trong một số tình huống blocking, không phải lỗi về tính đúng đắn của khóa.
+From a synchronization perspective, virtual threads can still use **synchronized**, monitors, and existing locking APIs. Pinning is an issue regarding the ability to yield a carrier in certain blocking situations, not a lock-correctness bug.
 
-**Nếu chạy trên JDK 21:** khi virtual thread thực hiện thao tác blocking trong lúc đang giữ monitor của một synchronized block hoặc method, virtual thread có thể bị pin vào carrier. Carrier không được giải phóng để chạy virtual thread khác trong thời gian đó. Nếu tình huống này xảy ra thường xuyên và kéo dài, throughput có thể giảm.
+**When running on JDK 21:** when a virtual thread performs a blocking operation while holding the monitor of a synchronized block or method, the virtual thread can be pinned to its carrier. The carrier is not freed to run other virtual threads during that time. If this situation occurs frequently and lasts long, throughput may drop.
 
 ~~~java
 class LegacyMonitor {
@@ -212,39 +212,39 @@ class LegacyMonitor {
 
     void updateAndWait() throws InterruptedException {
         synchronized (lock) {
-            // Nếu thao tác này blocking lâu trên JDK 21,
-            // virtual thread có thể pin carrier trong khi giữ monitor.
+            // If this operation blocks for a long time on JDK 21,
+            // the virtual thread may pin the carrier while holding the monitor.
             Thread.sleep(500);
         }
     }
 }
 ~~~
 
-Không cần thay tất cả synchronized bằng ReentrantLock. Với JDK 21, chỉ xem xét thay đổi những vùng vừa giữ monitor vừa thực hiện blocking lâu và thường xuyên, sau khi đo được ảnh hưởng. Các đoạn synchronized ngắn chỉ bảo vệ thao tác trong bộ nhớ thường không phải vấn đề.
+There is no need to replace every synchronized with ReentrantLock. For JDK 21, only consider changing regions that both hold a monitor and perform long, frequent blocking operations, after measuring the impact. Short synchronized blocks protecting only in-memory operations are usually not a problem.
 
-**Từ JDK 24:** JEP 491 thay đổi cách runtime quản lý monitor để virtual thread có thể nhường carrier khi blocking trong synchronized. Vì vậy, pinning do giữ monitor không còn là giới hạn như trên JDK 21. Native method và foreign function vẫn có thể pin virtual thread khi runtime không thể tháo nó khỏi carrier.
+**Starting in JDK 24:** JEP 491 changes how the runtime manages monitors so virtual threads can yield the carrier when blocking inside synchronized. Therefore, pinning caused by holding a monitor is no longer a limitation as on JDK 21. Native methods and foreign functions can still pin a virtual thread when the runtime cannot detach it from its carrier.
 
-Khi đọc mã hoặc tài liệu cho module Java 21, hãy ghi rõ phiên bản runtime đang xét. Nếu ứng dụng biên dịch theo Java 21 nhưng chạy bằng JDK 24 hoặc mới hơn, hành vi monitor pinning được quyết định bởi runtime mới hơn, không phải chỉ bởi mức source/target.
+When reading code or documentation for the Java 21 module, clearly note the runtime version under consideration. If an application is compiled for Java 21 but runs on JDK 24 or later, monitor pinning behavior is governed by the newer runtime, not solely by the source/target level.
 
-## 8. Kiểm tra pinning và hành vi của thư viện
+## 8. Inspecting pinning and library behavior
 
-Trên JDK 21, có thể dùng JDK Flight Recorder để quan sát event **jdk.VirtualThreadPinned**. Event này giúp tìm những lần virtual thread bị pin lâu; ngưỡng mặc định được tài liệu JDK 21 mô tả là 20 ms. Cần xem stack trace và tần suất, không chỉ nhìn thấy một event đơn lẻ rồi thay toàn bộ cơ chế khóa.
+On JDK 21, JDK Flight Recorder can be used to observe the **jdk.VirtualThreadPinned** event. This event helps locate instances where a virtual thread is pinned for a long duration; the default threshold documented for JDK 21 is 20 ms. Look at stack traces and frequency rather than seeing a single event and rewriting all locking mechanisms.
 
-Khi chuyển một thư viện blocking hiện có, hãy kiểm tra:
+When migrating an existing blocking library, verify:
 
-1. Thư viện dùng API blocking của JDK hay gọi native/foreign function.
-2. Lời gọi có thực sự nhường carrier trên runtime đang triển khai hay không.
-3. Có giữ synchronized monitor trong lúc chờ I/O hoặc chờ tài nguyên không, đặc biệt khi chạy JDK 21.
-4. Cancellation và interrupt có được thư viện xử lý đúng không.
-5. ThreadLocal, context class loader hoặc thread identity có được dùng làm cache hay trạng thái dùng chung không.
+1. Whether the library uses JDK blocking APIs or calls native/foreign functions.
+2. Whether calls actually yield the carrier on the deployed runtime.
+3. Whether synchronized monitors are held while waiting for I/O or resources, especially when running JDK 21.
+4. Whether cancellation and interrupts are handled properly by the library.
+5. Whether ThreadLocal, context class loader, or thread identity is used as a cache or shared state.
 
-Debugger vẫn có thể làm việc với virtual thread. JFR và công cụ chẩn đoán JDK hiện hành có hỗ trợ quan sát virtual thread; hãy dùng công cụ phù hợp với phiên bản runtime triển khai.
+Debuggers can still work with virtual threads. JFR and current JDK diagnostic tools support observing virtual threads; use tools matching the deployed runtime version.
 
-## 9. Giới hạn concurrency ở tài nguyên thực
+## 9. Limiting concurrency at real resources
 
-Virtual thread cho phép tạo nhiều tác vụ đồng thời, nhưng không làm tăng vô hạn số kết nối cơ sở dữ liệu, socket, file descriptor hoặc quota của dịch vụ bên ngoài. Executor per-task không giới hạn số task được tạo, vì vậy ứng dụng vẫn phải kiểm soát những tài nguyên có giới hạn.
+Virtual threads allow creating many concurrent tasks, but do not infinitely increase database connections, sockets, file descriptors, or external service quotas. The per-task executor does not cap the number of tasks created, so the application must still control finite resources.
 
-Có thể dùng **Semaphore** để giới hạn số lời gọi đồng thời tới một dịch vụ:
+**Semaphore** can be used to limit concurrent calls to a service:
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -268,24 +268,24 @@ class DownstreamLimiter {
 }
 ~~~
 
-Virtual thread chờ permit có thể nhường carrier. Semaphore giới hạn số task được vào vùng gọi dịch vụ tại cùng thời điểm; nó không giới hạn tổng số virtual thread đã được tạo. Với database, hãy cấu hình connection pool theo năng lực database và để các task chờ connection theo chính sách phù hợp.
+A virtual thread waiting for a permit can yield its carrier. The semaphore limits the number of tasks entering the service-call region at the same time; it does not limit the total number of virtual threads created. For databases, configure the connection pool according to database capacity and let tasks wait for connections under an appropriate policy.
 
-Đối với công việc CPU-bound kéo dài, virtual thread không tạo thêm năng lực xử lý CPU. Hãy dùng một executor có parallelism phù hợp với số lõi và đo tải thực tế.
+For prolonged CPU-bound work, virtual threads do not create extra CPU processing capacity. Use an executor with parallelism matched to the core count and measure under realistic load.
 
-## 10. Checklist khi chuyển mã Thread và blocking sang virtual thread
+## 10. Checklist when migrating Thread and blocking code to virtual threads
 
-- [ ] Mã dùng Thread API, Runnable và ExecutorService có thể chạy với virtual thread mà không dựa vào chi tiết riêng của platform thread.
-- [ ] Dùng Thread.ofVirtual() hoặc Executors.newVirtualThreadPerTaskExecutor(); new Thread(task) vẫn tạo platform thread.
-- [ ] Không ép kiểu executor per-task sang ThreadPoolExecutor hoặc dựa vào worker được tái sử dụng.
-- [ ] Kiểm tra interrupt, Future.cancel(true) và cách thư viện phản hồi cancellation.
-- [ ] Rà soát ThreadLocal cache vì mỗi task thường có một virtual thread riêng.
-- [ ] Không dựa vào daemon status hoặc priority để điều phối virtual thread.
-- [ ] Kiểm tra blocking trong synchronized khi chạy JDK 21; phân biệt thay đổi JEP 491 từ JDK 24.
-- [ ] Kiểm tra thư viện gọi native/foreign code và hành vi I/O trên runtime thật.
-- [ ] Giới hạn kết nối và tài nguyên downstream bằng semaphore, connection pool hoặc rate limiter phù hợp.
-- [ ] Dùng virtual thread cho tác vụ chủ yếu chờ; dùng executor có giới hạn phù hợp cho CPU-bound work.
+- [ ] Code using the Thread API, Runnable, and ExecutorService can run with virtual threads without relying on platform-thread-specific details.
+- [ ] Use Thread.ofVirtual() or Executors.newVirtualThreadPerTaskExecutor(); new Thread(task) still creates a platform thread.
+- [ ] Do not cast the per-task executor to ThreadPoolExecutor or rely on reused workers.
+- [ ] Check interrupts, Future.cancel(true), and how libraries respond to cancellation.
+- [ ] Review ThreadLocal caches since each task typically gets its own virtual thread.
+- [ ] Do not rely on daemon status or priority to coordinate virtual threads.
+- [ ] Check blocking inside synchronized when running JDK 21; distinguish JEP 491 changes starting in JDK 24.
+- [ ] Check libraries calling native/foreign code and I/O behavior on the real runtime.
+- [ ] Limit downstream connections and resources using semaphores, connection pools, or appropriate rate limiters.
+- [ ] Use virtual threads for mostly waiting tasks; use an appropriately bounded executor for CPU-bound work.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21: Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Java SE 21 API: Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html)

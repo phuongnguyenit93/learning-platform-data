@@ -1,22 +1,22 @@
-# Text blocks: Dòng mới bắt buộc sau dấu mở `"""` trong Java
+# Text Blocks: Mandatory Newline After Opening `"""` in Java
 
-> **Ngữ cảnh:** Java 14 → **Text blocks** → **Dòng mới bắt buộc sau dấu mở**. Text blocks được thử nghiệm tại Java 13 (JEP 355), thử nghiệm lần hai ở Java 14 (JEP 368), và **chính thức từ Java 15** (JEP 378). Bài này chỉ sử dụng cú pháp chính thức vẫn áp dụng trong Java hiện đại. Ví dụ dùng JDK còn được cập nhật (chẳng hạn JDK 21/25), biên dịch với `--release 17`; không cài JDK 14 cũ và không bật `--enable-preview`.
+> **Context:** Java 14 → **Text blocks** → **Mandatory newline after opening delimiter**. Text blocks were previewed in Java 13 (JEP 355), previewed a second time in Java 14 (JEP 368), and became **official in Java 15** (JEP 378). This article uses only the official syntax that still applies in modern Java. Examples use a currently supported JDK (such as JDK 21/25), compiled with `--release 17`; do not install old JDK 14 and do not enable `--enable-preview`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu chính xác quy tắc: **sau ba dấu nháy kép mở `"""` phải có ký tự kết thúc dòng**, có thể có một số ký tự khoảng trắng được cho phép ở giữa.
-2. Giải thích vì sao `String s = """Hello""";` là **lỗi biên dịch**, dù chuỗi muốn lưu chỉ có một dòng.
-3. Viết đúng text block nhiều dòng và text block lưu một chuỗi không có dấu xuống dòng.
-4. Phân biệt **ký tự xuống dòng bắt buộc trong mã nguồn sau dấu mở** với **ký tự xuống dòng thực sự trong giá trị `String`**.
-5. Hiểu vị trí dấu đóng `"""` ảnh hưởng thế nào đến **dấu xuống dòng ở cuối chuỗi**.
-6. Biết cách xử lý dòng trống cố ý, thụt lề (*incidental indentation*), chuẩn hóa kết thúc dòng và escape `\` ở cuối dòng.
-7. Dùng chương trình Java độc lập để kiểm chứng giá trị thực tế, thay vì đoán từ cách IDE hiển thị.
+1. State the exact rule: **after the opening triple double quotes `"""` there must be a line terminator**, optionally with permitted whitespace characters in between.
+2. Explain why `String s = """Hello""";` is a **compilation error**, even when the desired string has only one line.
+3. Properly write multiline text blocks and text blocks storing a string with no newlines.
+4. Distinguish between the **mandatory newline in source code after the opening delimiter** and an **actual newline in the `String` value**.
+5. Understand how the position of the closing `"""` affects the **trailing newline of the string**.
+6. Know how to handle intentional blank lines, indentation (*incidental indentation*), line-ending normalization, and the `\` escape at the end of a line.
+7. Use a standalone Java program to verify the actual value instead of guessing from how an IDE displays it.
 
-## 2. Quy tắc cú pháp chính thức
+## 2. Official Syntax Rules
 
-Một text block là một cách viết **giá trị `String`** bằng cặp dấu phân cách ba nháy kép:
+A text block is a way to write a **`String` value** using triple double-quote delimiters:
 
 ~~~java
 String message = """
@@ -25,13 +25,13 @@ String message = """
     """;
 ~~~
 
-Phần mở không chỉ là `"""` đứng riêng lẻ theo nghĩa đầy đủ. Theo Java Language Specification, **opening delimiter** gồm:
+The opening part is not merely `"""` on its own in the full grammatical sense. According to the Java Language Specification, the **opening delimiter** consists of:
 
-1. **Ba ký tự nháy kép liên tiếp:** `"""`.
-2. **Không hoặc một số ký tự khoảng trắng cho phép:** space (dấu cách ASCII), tab, form feed.
-3. **Bắt buộc một line terminator:** LF (`\n`), CR (`\r`), hoặc cặp CRLF (`\r\n`) trong văn bản mã nguồn.
+1. **Three consecutive double-quote characters:** `"""`.
+2. **Zero or more permitted whitespace characters:** space (ASCII space), tab, form feed.
+3. **One mandatory line terminator:** LF (`\n`), CR (`\r`), or CRLF (`\r\n`) in the source text.
 
-Biểu diễn ngữ pháp rút gọn, chỉ để đọc:
+Abbreviated grammar representation, for reading only:
 
 ~~~text
 """ [space/tab/form-feed]* <line-terminator>
@@ -39,16 +39,16 @@ Biểu diễn ngữ pháp rút gọn, chỉ để đọc:
 """
 ~~~
 
-Trong sơ đồ, dấu ngoặc vuông và dấu `*` diễn tả tùy chọn/lặp theo ngữ pháp, **không phải Java code**. Phần nội dung bắt đầu **sau line terminator của dấu mở**, không được viết ngay sau `"""` trên cùng dòng.
+In the diagram, square brackets and `*` denote optional/repeated grammar items, **not Java code**. The content starts **after the opening delimiter's line terminator**, and must not be written right after `"""` on the same line.
 
-Cần phân biệt rõ hai câu:
+Distinguish clearly between these two statements:
 
-- **Đúng:** ngay sau `"""` có thể có *một ít khoảng trắng hợp lệ* rồi mới tới dấu kết thúc dòng.
-- **Sai:** bắt buộc ngay lập tức là ký tự `\n` và không được có bất kỳ khoảng trắng nào; đặc tả không quy định như vậy.
+- **True:** immediately after `"""` there may be *some permitted whitespace* before the line terminator.
+- **False:** an immediate `\n` with no whitespace at all is required; the specification does not mandate that.
 
-Về cách trình bày, **nên đặt dấu xuống dòng ngay sau `"""`**, không thêm khoảng trắng cuối dòng vì chúng không mang lợi ích đọc mã và dễ bị formatter xóa.
+As a formatting practice, **place the line break immediately after `"""`**, without adding trailing spaces since they offer no readability benefit and are easily stripped by formatters.
 
-### Mã đúng
+### Valid Code
 
 ~~~java
 String name = """
@@ -56,19 +56,19 @@ String name = """
     """;
 ~~~
 
-### Mã sai
+### Invalid Code
 
 ~~~java
-String name = """Java"""; // LỖI: nội dung bắt đầu ngay sau dấu mở
+String name = """Java"""; // ERROR: content starts immediately after the opening delimiter
 ~~~
 
-Đây là **mảnh minh họa cố ý không biên dịch**. Trình biên dịch báo lỗi do thiếu line terminator trong opening delimiter. Một text block Java **không thể có dấu mở, nội dung và dấu đóng tất cả trên cùng một dòng nguồn**.
+This is an **intentionally non-compilable illustrative snippet**. The compiler reports an error due to a missing line terminator in the opening delimiter. A Java text block **cannot have its opening delimiter, content, and closing delimiter all on the same source line**.
 
-## 3. Sau dấu mở phải xuống dòng để làm gì?
+## 3. Why Is a Newline Required After the Opening Delimiter?
 
-Quy tắc mở ở một dòng và nội dung bắt đầu sau đó giúp Java xử lý **thụt lề** của chuỗi nhiều dòng một cách nhất quán. Nó cũng phân biệt rõ text block với chuỗi truyền thống `"..."`.
+The rule of opening on one line and starting content on the next allows Java to handle **indentation** of multiline strings consistently. It also clearly separates text blocks from traditional `"..."` strings.
 
-Xét:
+Consider:
 
 ~~~java
 String greeting = """
@@ -77,26 +77,26 @@ String greeting = """
     """;
 ~~~
 
-Dấu xuống dòng nằm **ngay sau dấu mở** thuộc về cú pháp của opening delimiter. Dấu đó **không tự tạo ra một ký tự `\n` ở đầu giá trị `greeting`**.
+The newline located **immediately after the opening delimiter** belongs to the opening delimiter's syntax. That newline **does not by itself produce a `\n` character at the start of `greeting`**.
 
-Sau bước chuẩn hóa dòng và xử lý thụt lề, giá trị của `greeting` trong ví dụ tương đương:
+After line normalization and indentation stripping, the value of `greeting` in the example is equivalent to:
 
 ~~~java
 String greeting = "Xin chào\nJava\n";
 ~~~
 
-Bởi vậy:
+Therefore:
 
-- Giá trị bắt đầu bằng `X`, **không** bắt đầu bằng `\n`.
-- Có một `\n` giữa `Xin chào` và `Java`.
-- Có một `\n` ở cuối vì **dòng chứa `Java` kết thúc bằng dấu xuống dòng trước dấu đóng đặt trên dòng riêng**.
-- Những khoảng trắng đầu dòng dùng để thụt lề mã Java ở đây được xem là *incidental indentation* nên đã được loại bỏ khỏi giá trị.
+- The value starts with `X`, **not** `\n`.
+- There is a `\n` between `Xin chào` and `Java`.
+- There is a `\n` at the end because **the line containing `Java` ends with a newline before the closing delimiter on its own line**.
+- The leading spaces used to indent Java code here are treated as *incidental indentation* and stripped from the value.
 
-**Điểm dễ nhầm:** “Bắt buộc xuống dòng sau dấu mở” là **quy tắc tạo token trong mã nguồn**; “giá trị `String` có xuống dòng ở đầu/cuối không?” là **vấn đề nội dung và vị trí dấu đóng**. Hai câu hỏi không thể coi là một.
+**Common confusion:** "A mandatory newline after the opening delimiter" is a **source-code tokenization rule**; "does the `String` value have a leading or trailing newline?" is a **question of content and closing delimiter placement**. The two questions cannot be treated as the same.
 
-## 4. Ví dụ độc lập: quan sát dòng mới bắt buộc nhưng không có `\n` ở đầu giá trị
+## 4. Standalone Example: Observing the Mandatory Newline Without a Leading `\n`
 
-Tạo tệp **`TextBlockOpeningDemo.java`**:
+Create a file named **`TextBlockOpeningDemo.java`**:
 
 ~~~java
 public class TextBlockOpeningDemo {
@@ -114,14 +114,14 @@ public class TextBlockOpeningDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK hiện hành có hỗ trợ target 17:
+Compile and run with a current JDK supporting target 17:
 
 ~~~bash
 javac --release 17 TextBlockOpeningDemo.java
 java TextBlockOpeningDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -129,44 +129,44 @@ false
 Xin chào|Java|
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `equals("Xin chào\nJava\n")` là `true` vì hai cách viết tạo cùng các ký tự.
-2. `startsWith("\n")` là `false`: dấu xuống dòng sau dấu mở **không trở thành dấu xuống dòng đầu chuỗi**.
-3. `replace("\n", "|")` biến những dấu xuống dòng **thật sự có trong giá trị** thành ký hiệu dễ quan sát `|`.
+1. `equals("Xin chào\nJava\n")` is `true` because both forms produce the exact same characters.
+2. `startsWith("\n")` is `false`: the newline after the opening delimiter **does not become a leading newline in the string**.
+3. `replace("\n", "|")` turns the newlines **actually present in the value** into a clearly visible `|` symbol.
 
-Ví dụ không phụ thuộc cách terminal trình bày dòng trống; các kiểm tra `equals` và `startsWith` làm rõ đúng nội dung `String`.
+The example does not depend on how the terminal renders blank lines; the `equals` and `startsWith` checks clarify the exact `String` content.
 
-## 5. Không phải text block nào cũng lưu chuỗi nhiều dòng
+## 5. Not Every Text Block Stores a Multiline String
 
-Một text block **phải có dấu kết thúc dòng sau dấu mở trong mã nguồn**, nhưng **giá trị của nó** không nhất thiết phải chứa ký tự `\n`. Dấu đóng có thể đặt ngay sau ký tự cuối của nội dung, trên **dòng nội dung cuối**:
+A text block **must have a line terminator after the opening delimiter in source code**, yet **its value** does not necessarily contain a `\n` character. The closing delimiter can be placed right after the last content character, on the **last content line**:
 
 ~~~java
 String oneLine = """
     Java""";
 ~~~
 
-Giá trị tương đương:
+Equivalent value:
 
 ~~~java
 String oneLine = "Java";
 ~~~
 
-Đặt `"""` đóng ngay sau `Java` có nghĩa là **không có dấu xuống dòng ở cuối**. Mặc dù chuỗi chỉ có một dòng, dấu mở vẫn phải có line terminator trước khi nội dung bắt đầu.
+Placing the closing `"""` immediately after `Java` means **there is no trailing newline**. Even though the string has only one line, the opening delimiter must still have a line terminator before content begins.
 
-Nếu mục đích là lưu một từ đơn giản như `"Java"`, hãy ưu tiên **string literal thông thường** để mã gọn hơn:
+If the goal is to store a simple word like `"Java"`, prefer a **regular string literal** for cleaner code:
 
 ~~~java
 String language = "Java";
 ~~~
 
-Text block phát huy tác dụng lớn hơn khi lưu SQL nhiều dòng, HTML, JSON mẫu, đoạn mã hoặc nội dung có nhiều dấu nháy kép. **Không dùng text block chỉ để thay mọi `"..."` bất kể nhu cầu.**
+Text blocks provide much greater value when storing multiline SQL, HTML, sample JSON, code snippets, or content with many double quotes. **Do not use text blocks just to replace every `"..."` regardless of need.**
 
-## 6. Vị trí dấu đóng quyết định dấu `\n` cuối chuỗi
+## 6. Closing Delimiter Position Determines the Trailing `\n`
 
-Cả hai dạng dưới đây đều có **line terminator bắt buộc sau dấu mở**. Điểm khác nhau nằm ở vị trí `"""` **đóng**.
+Both forms below have the **mandatory line terminator after the opening delimiter**. The difference lies in where the **closing** `"""` is placed.
 
-### Dấu đóng trên dòng riêng: có `\n` cuối
+### Closing Delimiter on Its Own Line: Has Trailing `\n`
 
 ~~~java
 String withFinalNewline = """
@@ -175,9 +175,9 @@ String withFinalNewline = """
     """;
 ~~~
 
-Giá trị: `"A\nB\n"`.
+Value: `"A\nB\n"`.
 
-### Dấu đóng ngay sau dòng cuối: không có `\n` cuối
+### Closing Delimiter Immediately After the Last Line: No Trailing `\n`
 
 ~~~java
 String withoutFinalNewline = """
@@ -185,13 +185,13 @@ String withoutFinalNewline = """
     B""";
 ~~~
 
-Giá trị: `"A\nB"`.
+Value: `"A\nB"`.
 
-Hai dạng đều hợp lệ. Việc chọn dạng nào tùy dữ liệu cần tạo. Ví dụ một file văn bản chuẩn thường có newline cuối, còn một giá trị dùng so sánh hoặc một đoạn JSON đơn dòng được ghép với nội dung khác có thể không cần dấu này.
+Both forms are valid. Which one to choose depends on the data being produced. For example, a standard text file usually has a trailing newline, whereas a value used for comparison or a single-line JSON fragment concatenated with other content may not need one.
 
-### Ví dụ độc lập: so sánh giá trị thực
+### Standalone Example: Comparing Actual Values
 
-Tạo tệp **`TextBlockClosingDemo.java`**:
+Create a file named **`TextBlockClosingDemo.java`**:
 
 ~~~java
 public class TextBlockClosingDemo {
@@ -217,14 +217,14 @@ public class TextBlockClosingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 TextBlockClosingDemo.java
 java TextBlockClosingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -234,13 +234,13 @@ A|B|
 A|B
 ~~~
 
-Một lỗi hay gặp là viết dấu đóng ở dòng riêng rồi ngạc nhiên khi chuỗi có `\n` cuối. Muốn kiểm tra, dùng `equals`, `endsWith("\n")`, hoặc hiển thị theo cách thay `\n` thành ký hiệu như ví dụ.
+A frequent mistake is putting the closing delimiter on its own line and then being surprised that the string has a trailing `\n`. To check, use `equals`, `endsWith("\n")`, or display it by replacing `\n` with a marker as in the example.
 
-## 7. Muốn thật sự có dòng trống ở đầu chuỗi thì làm sao?
+## 7. How Do You Actually Get a Blank Line at the Start of a String?
 
-Để chuỗi bắt đầu bằng newline, hãy thêm **một dòng trống sau dòng mở**. Dòng mới bắt buộc của opening delimiter **không đủ** để tạo newline đầu chuỗi.
+To make a string begin with a newline, add **a blank line after the opening line**. The mandatory newline of the opening delimiter is **not enough** to create a leading newline in the string.
 
-Ví dụ:
+Example:
 
 ~~~java
 String withLeadingBlank = """
@@ -249,18 +249,18 @@ String withLeadingBlank = """
     """;
 ~~~
 
-Trong nội dung mã này:
+In this source code:
 
-- Dòng 1: `String ... = """`, kết thúc bằng newline bắt buộc.
-- Dòng 2: dòng trống **thuộc nội dung**.
-- Dòng 3: `Dữ liệu`.
-- Dòng 4: dấu đóng.
+- Line 1: `String ... = """`, ending with the mandatory newline.
+- Line 2: a blank line **belonging to the content**.
+- Line 3: `Dữ liệu`.
+- Line 4: closing delimiter.
 
-Giá trị tương đương `"\nDữ liệu\n"`. Như vậy **dòng trống thực** tạo ra `\n` đầu chuỗi, còn line terminator ngay sau dấu mở chỉ có tác dụng kết thúc opening delimiter.
+The value is equivalent to `"\nDữ liệu\n"`. Thus an **actual blank line** produces the leading `\n` in the string, whereas the line terminator right after the opening delimiter only serves to terminate the opening delimiter.
 
-### Ví dụ độc lập: dòng trống là nội dung
+### Standalone Example: A Blank Line as Content
 
-Tạo tệp **`LeadingBlankLineDemo.java`**:
+Create a file named **`LeadingBlankLineDemo.java`**:
 
 ~~~java
 public class LeadingBlankLineDemo {
@@ -281,14 +281,14 @@ public class LeadingBlankLineDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 LeadingBlankLineDemo.java
 java LeadingBlankLineDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 false
@@ -296,13 +296,13 @@ true
 true
 ~~~
 
-Trong code review, phân biệt **dòng trống chủ ý trong nội dung** và **dòng trống do formatter/chỉnh sửa vô tình thêm vào**. Với chuỗi có yêu cầu định dạng chính xác, test nội dung thực để ngăn thay đổi ngoài ý muốn.
+During code review, distinguish between **an intentional blank line in content** and **a blank line accidentally added by a formatter or edit**. For strings with exact formatting requirements, test the actual content to prevent unintended changes.
 
-## 8. Thụt lề và xuống dòng: hai quy tắc liên quan nhưng khác nhau
+## 8. Indentation and Line Breaks: Related Rules That Differ
 
-Text block thường được đặt trong class/method và phải thụt lề để Java code dễ đọc. Trình biên dịch xử lý khoảng trắng dư dùng cho thụt lề theo **incidental indentation**, giúp giá trị chuỗi không mang tất cả khoảng trắng dùng để căn chỉnh mã nguồn.
+Text blocks are usually placed inside a class or method and must be indented to keep Java code readable. The compiler strips excess indentation whitespace as **incidental indentation**, so the string value does not carry all the spaces used to align source code.
 
-Ví dụ:
+Example:
 
 ~~~java
 String html = """
@@ -312,7 +312,7 @@ String html = """
         """;
 ~~~
 
-Giá trị được tạo:
+Generated value:
 
 ~~~text
 <main>
@@ -320,23 +320,23 @@ Giá trị được tạo:
 </main>
 ~~~
 
-và có một `\n` cuối cùng (khó nhìn thấy trong block output, nhưng có thể kiểm tra bằng `endsWith("\n")`). Phần khoảng trắng chung trước các dòng không được giữ nguyên thành nội dung; phần thụt vào thêm trước `<h1>` được giữ, vì nó mang ý nghĩa trong nội dung.
+with a final `\n` at the end (hard to spot in a plain output block, but checkable via `endsWith("\n")`). The common leading spaces before the lines are not kept as content; the extra indentation before `<h1>` is preserved because it is meaningful in the content.
 
-Các quy tắc cần phân biệt:
+Rules to distinguish:
 
-| Khía cạnh | Hành vi |
+| Aspect | Behavior |
 | --- | --- |
-| Line terminator sau dấu mở `"""` | **Bắt buộc để cú pháp hợp lệ**, không tự thành `\n` đầu chuỗi. |
-| Ký tự xuống dòng giữa các dòng nội dung | Trở thành `\n` trong giá trị sau chuẩn hóa. |
-| Khoảng trắng đầu dòng phục vụ thụt lề mã | Có thể bị loại theo thuật toán incidental indentation. |
-| Khoảng trắng cuối mỗi dòng nội dung | Thông thường bị coi là incidental và loại bỏ; có thể giữ theo chính sách bằng escape `\s`. |
-| Vị trí dấu đóng `"""` | Quyết định có ký tự xuống dòng cuối và có thể ảnh hưởng mức incidental indentation. |
+| Line terminator after opening `"""` | **Mandatory for valid syntax**, does not become a leading `\n`. |
+| Line breaks between content lines | Become `\n` in the value after normalization. |
+| Leading spaces used for code indentation | May be stripped by the incidental indentation algorithm. |
+| Trailing spaces at the end of each content line | Normally treated as incidental and stripped; can be kept intentionally using the `\s` escape. |
+| Position of closing `"""` | Determines whether there is a trailing newline and can affect the incidental indentation level. |
 
-**Mức thụt lề không bị quyết định bởi dấu mở nằm ở cột nào.** Các dòng nội dung và vị trí dấu đóng tác động đến cách Java loại khoảng trắng không thiết yếu. Nếu muốn giữ chính xác khoảng trắng, hãy dùng test giá trị `String`; đừng chỉ nhìn căn lề trong IDE.
+**The indentation level is not determined by which column the opening delimiter sits in.** The content lines and the closing delimiter position govern how Java strips non-essential whitespace. If you need exact whitespace preservation, write tests on the `String` value rather than relying on visual alignment in the IDE.
 
-### Ví dụ độc lập: nguồn JSON đọc được
+### Standalone Example: Readable JSON Source
 
-Tạo tệp **`TextBlockIndentationDemo.java`**:
+Create a file named **`TextBlockIndentationDemo.java`**:
 
 ~~~java
 public class TextBlockIndentationDemo {
@@ -360,14 +360,14 @@ public class TextBlockIndentationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 TextBlockIndentationDemo.java
 java TextBlockIndentationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -375,19 +375,19 @@ true
 4
 ~~~
 
-`String.lines()` đếm bốn dòng văn bản trong ví dụ; newline cuối không tạo một dòng thứ năm rỗng theo hợp đồng của phương thức này. Text block là **`String` thông thường**, không tự phân tích/công nhận JSON hợp lệ. Khi phải đưa dữ liệu không tin cậy vào JSON thật, nên dùng thư viện JSON thích hợp để mã hóa và validation, không nối raw input vào một mẫu văn bản.
+`String.lines()` counts four lines of text in the example; the trailing newline does not produce a fifth empty line under this method's contract. A text block is a **regular `String`**, and does not automatically parse or validate JSON. When inserting untrusted data into real JSON, use a proper JSON library for encoding and validation instead of concatenating raw input into a text template.
 
-## 9. Line terminator của mã nguồn và giá trị chuỗi
+## 9. Source-Code Line Terminators and String Value
 
-Trong mã nguồn Java, một dòng có thể kết thúc bằng:
+In Java source code, a line can end with:
 
-- LF (phổ biến trên Linux/macOS và trong repository);
-- CRLF (thường gặp trong một số file trên Windows);
-- CR (ít gặp hơn nhưng vẫn được đặc tả).
+- LF (common on Linux/macOS and in repositories);
+- CRLF (often seen in some files on Windows);
+- CR (less common, though still specified).
 
-**Mọi trường hợp đều có thể đáp ứng line terminator bắt buộc sau dấu mở.** Khi tạo giá trị text block, Java chuẩn hóa line terminator trong nội dung thành **LF `\n`**, kể cả mã nguồn có dòng CRLF.
+**All of these can satisfy the mandatory line terminator after the opening delimiter.** When producing a text block value, Java normalizes line terminators in content to **LF `\n`**, even if the source file uses CRLF lines.
 
-Ví dụ, nếu file mã nguồn dùng CRLF, text block:
+For instance, if the source file uses CRLF, the text block:
 
 ~~~java
 String s = """
@@ -396,13 +396,13 @@ String s = """
     """;
 ~~~
 
-vẫn có giá trị `"A\nB\n"`. Nó **không tự tạo `"A\r\nB\r\n"`** chỉ vì file nguồn trên Windows.
+still has the value `"A\nB\n"`. It **does not produce `"A\r\nB\r\n"`** just because the source file is on Windows.
 
-Đây là lý do kết quả đọc/ghi text block nên được so sánh với `\n` khi chưa có yêu cầu khác. Khi cần tạo file có line ending cụ thể của một giao thức hoặc môi trường, hãy chủ động xử lý tại bước ghi/xuất file; đừng phụ thuộc vào line ending của mã nguồn Java.
+This is why text block results should be compared against `\n` unless another requirement applies. When you need to output a file with a specific protocol or OS line ending, handle it explicitly when writing/exporting the file rather than relying on Java source line endings.
 
-### Ví dụ độc lập: kiểm tra LF trong giá trị
+### Standalone Example: Checking LF in the Value
 
-Tạo tệp **`TextBlockLineEndingDemo.java`**:
+Create a file named **`TextBlockLineEndingDemo.java`**:
 
 ~~~java
 public class TextBlockLineEndingDemo {
@@ -419,14 +419,14 @@ public class TextBlockLineEndingDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 TextBlockLineEndingDemo.java
 java TextBlockLineEndingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -434,13 +434,13 @@ true
 true
 ~~~
 
-Nếu lấy mã nguồn này và đổi toàn bộ line ending giữa LF/CRLF, ý nghĩa `String` được tạo vẫn không đổi theo quy tắc text block.
+If you take this source file and convert all line endings between LF and CRLF, the meaning of the generated `String` remains unchanged under text block rules.
 
-## 10. Escape `\` ở cuối dòng: nối nội dung mà không tạo `\n`
+## 10. Trailing `\` Escape: Joining Content Without Producing `\n`
 
-Java text block hỗ trợ escape đặc biệt **backslash + line terminator**. Đặt `\` ngay cuối một dòng nội dung sẽ **ngăn dòng đó đưa ký tự xuống dòng vào giá trị**. Đây là cách kiểm soát nội dung, **không loại bỏ quy tắc xuống dòng bắt buộc sau dấu mở**.
+Java text blocks support the special **backslash + line terminator** escape. Placing `\` right at the end of a content line **prevents that line from contributing a newline to the value**. This is a content-control mechanism and **does not remove the mandatory newline rule after the opening delimiter**.
 
-Ví dụ:
+Example:
 
 ~~~java
 String joined = """
@@ -449,21 +449,21 @@ String joined = """
     """;
 ~~~
 
-Giá trị tương đương `"HelloWorld"`: cả dấu xuống dòng sau `Hello` và sau `World` đều bị loại ở thời điểm xử lý escape.
+The value is equivalent to `"HelloWorld"`: both the newline after `Hello` and the one after `World` are removed during escape processing.
 
-Lưu ý:
+Notes:
 
-- Dấu `\` phải trực tiếp đứng trước line terminator để là escape nối dòng này; thêm một dấu cách sau `\` sẽ làm thay đổi cú pháp/ý nghĩa.
-- Không đặt `\` sau **dấu mở `"""`** để “bỏ” yêu cầu xuống dòng; opening delimiter **vẫn phải có** line terminator hợp lệ.
-- Chỉ dùng nối dòng khi dữ liệu thực sự cần một dòng. Với câu SQL, JSON hoặc nội dung phân biệt khoảng trắng, nối dòng có thể vô tình dính các từ/ký hiệu vào nhau.
+- `\` must immediately precede the line terminator to act as this line-continuation escape; adding a space after `\` changes the syntax/meaning.
+- Do not place `\` after the **opening `"""`** to "skip" the newline requirement; the opening delimiter **must still have** a valid line terminator.
+- Use line continuation only when the data genuinely needs a single line. For SQL, JSON, or whitespace-sensitive content, line continuation can accidentally glue words or tokens together.
 
-### Escape `\s` để giữ dấu cách cuối dòng
+### The `\s` Escape to Preserve Trailing Spaces
 
-Text blocks có quy tắc loại khoảng trắng thừa cuối dòng. Nếu cần giữ một dấu cách cuối dòng theo đúng hợp đồng dữ liệu, có thể dùng `\s` (tương đương một dấu cách ASCII). Khác với newline sau dấu mở, `\s` là **escape trong nội dung**.
+Text blocks have a rule that strips trailing spaces at the end of lines. If you need to preserve a trailing space per the data contract, you can use `\s` (equivalent to an ASCII space). Unlike the newline after the opening delimiter, `\s` is an **in-content escape**.
 
-### Ví dụ độc lập: hai kiểu escape còn dùng hiện nay
+### Standalone Example: Two Escapes Still Used Today
 
-Tạo tệp **`TextBlockEscapeDemo.java`**:
+Create a file named **`TextBlockEscapeDemo.java`**:
 
 ~~~java
 public class TextBlockEscapeDemo {
@@ -484,14 +484,14 @@ public class TextBlockEscapeDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 TextBlockEscapeDemo.java
 java TextBlockEscapeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -499,49 +499,49 @@ true
 true
 ~~~
 
-Trong chuỗi `trailingSpace`, `\s` được xử lý sau bước bỏ incidental whitespace nên giữ một dấu cách trước `\n`. Không dựa vào việc editor bảo tồn những dấu cách vô hình cuối dòng mã nguồn.
+In `trailingSpace`, `\s` is processed after incidental whitespace stripping, so it preserves a space before `\n`. Do not rely on the editor preserving invisible spaces at the end of source lines.
 
-## 11. Text block khác chuỗi thường ở đâu?
+## 11. How Do Text Blocks Differ from Regular Strings?
 
-| Thuộc tính | Chuỗi thường `"..."` | Text block `"""` |
+| Property | Regular String `"..."` | Text Block `"""` |
 | --- | --- | --- |
-| Mở nội dung ngay sau dấu nháy mở | Có | **Không**: phải có line terminator sau dấu mở. |
-| Nhiều dòng mã nguồn chưa escape | Không dùng line terminator trực tiếp trong literal thường | Cho phép các dòng nội dung thực. |
-| Kiểu runtime | `String` | **`String`**, không phải loại dữ liệu mới. |
-| Dấu nháy kép `"` trong nội dung | Thường escape `\"` | Dấu nháy kép đơn lẻ thường viết trực tiếp; chuỗi ba dấu liên tiếp cần escape để tránh kết thúc text block. |
-| Dấu xuống dòng trong giá trị | Thường viết `\n` | Có thể đến từ các dòng nội dung, sau chuẩn hóa thành `\n`. |
-| Thụt lề | Mỗi khoảng trắng viết trong literal là nội dung | Java có cơ chế loại incidental indentation. |
-| Dấu xuống dòng cuối | Theo `\n` người viết thêm | Phụ thuộc vị trí dấu đóng hoặc escape nối dòng. |
-| Trường hợp phù hợp | Chuỗi ngắn/một dòng, ít dấu nháy | HTML/JSON/SQL tĩnh/đoạn văn bản nhiều dòng. |
+| Start content right after opening quote | Yes | **No**: must have a line terminator after the opening delimiter. |
+| Unescaped multiline source | Literal line terminators cannot appear directly in regular literals | Allows actual content lines. |
+| Runtime type | `String` | **`String`**, not a new data type. |
+| Double quote `"` in content | Usually escaped as `\"` | Individual double quotes are usually written directly; three consecutive quotes must be escaped to avoid closing the text block. |
+| Newlines in value | Usually written as `\n` | Can come from content lines, normalized to `\n`. |
+| Indentation | Every space written in the literal is content | Java has an incidental indentation stripping mechanism. |
+| Trailing newline | Depends on `\n` added by the author | Depends on closing delimiter placement or line-continuation escape. |
+| Suitable cases | Short/single-line strings, few quotes | Static HTML/JSON/SQL or multiline text paragraphs. |
 
-**Quan trọng:** text block không tự bảo vệ SQL injection, HTML injection hay JSON escaping. Dù biểu diễn nguồn rõ ràng hơn, dữ liệu do người dùng cung cấp vẫn cần được xử lý bằng prepared statement, encoder hoặc serializer thích hợp. Ở bài này, ví dụ chỉ dùng dữ liệu tĩnh nhằm làm rõ **cú pháp và nội dung chuỗi**.
+**Important:** text blocks do not automatically protect against SQL injection, HTML injection, or JSON escaping issues. Even though the source representation is cleaner, user-supplied data still needs to be handled using prepared statements, encoders, or appropriate serializers. In this article, examples use static data solely to clarify **syntax and string content**.
 
-## 12. Lỗi biên dịch và lỗi nội dung thường gặp
+## 12. Common Compilation and Content Errors
 
-| Viết hoặc hành vi | Kết quả | Cách sửa |
+| Code or Behavior | Result | Fix |
 | --- | --- | --- |
-| `String s = """hello""";` | **Lỗi biên dịch**: thiếu line terminator sau dấu mở. | Đặt newline ngay sau `"""` rồi mới viết `hello`, hoặc dùng `"hello"`. |
-| `String s = """hello` rồi xuống dòng | **Lỗi**: ký tự `h` xuất hiện trước line terminator của dấu mở. | Dời `hello` xuống dòng sau. |
-| Đặt dấu đóng trên dòng riêng nhưng mong không có `\n` cuối | Giá trị có thêm newline cuối | Đặt dấu đóng cùng dòng với ký tự nội dung cuối, hoặc dùng escape nối dòng khi phù hợp. |
-| Thấy newline sau `"""` rồi đoán chuỗi bắt đầu bằng `\n` | **Sai về nội dung** | Nhớ dòng đó thuộc opening delimiter; thêm **dòng trống nội dung** nếu cần `\n` đầu. |
-| Tưởng text block phải có nhiều ký tự `\n` trong giá trị | **Sai** | Có thể lưu `"Java"` với text block mở rồi xuống dòng và đóng ngay sau `Java`. |
-| Đổi CRLF/LF của file và kỳ vọng `String` đổi theo | **Sai** | Text block chuẩn hóa line terminators trong nội dung thành LF. |
-| Căn lề trong IDE rồi đoán đúng khoảng trắng trong giá trị | Có thể sai do incidental indentation | Kiểm tra bằng `equals`, `length`, `replace`, test. |
-| Trộn tab và space khi căn lề text block | Khó thấy khác biệt; giá trị dễ sai | Chọn một kiểu indent nhất quán, kiểm thử nội dung. |
-| Muốn giữ dấu cách cuối dòng nhưng chỉ gõ space | Có thể bị loại là incidental trailing space | Dùng `\s` khi thật sự cần. |
-| Dùng `\` nối dòng khi nội dung cần newline | Các đoạn có thể bị dính nhau | Chỉ nối khi hợp đồng yêu cầu; đối chiếu giá trị sau khi biên dịch. |
-| Giữ dấu `"""` bên trong nội dung mà không escape phù hợp | Có thể đóng text block sớm | Escape một dấu nháy trong chuỗi ba nháy liên tục theo hướng dẫn text blocks. |
-| Bật `--enable-preview` để dùng text blocks trên JDK mới | Không cần và có thể gây sai quy trình build | Text blocks chính thức từ Java 15; chọn mức đích hiện hành, ví dụ `--release 17`. |
+| `String s = """hello""";` | **Compilation error**: missing line terminator after opening delimiter. | Put a newline right after `"""` before writing `hello`, or use `"hello"`. |
+| `String s = """hello` followed by a newline | **Error**: character `h` appears before the opening delimiter's line terminator. | Move `hello` onto the next line. |
+| Placing the closing delimiter on its own line while expecting no trailing `\n` | Value includes a trailing newline | Place the closing delimiter on the same line as the final content character, or use line continuation when appropriate. |
+| Seeing the newline after `"""` and assuming the string starts with `\n` | **Wrong content** | Remember that line belongs to the opening delimiter; add a **blank content line** if a leading `\n` is needed. |
+| Thinking a text block must contain multiple `\n` characters in its value | **Wrong** | You can store `"Java"` with an opening text block, a newline, and closing right after `Java`. |
+| Changing a file between CRLF/LF and expecting `String` to change accordingly | **Wrong** | Text blocks normalize line terminators in content to LF. |
+| Aligning in the IDE and guessing the exact spaces in the value | Can be wrong due to incidental indentation | Verify with `equals`, `length`, `replace`, and tests. |
+| Mixing tabs and spaces when indenting a text block | Hard to spot differences; value easily becomes wrong | Choose one consistent indentation style and test content. |
+| Trying to keep a trailing space by typing only a space | May be stripped as an incidental trailing space | Use `\s` when genuinely needed. |
+| Using `\` line continuation when content needs a newline | Segments may stick together | Use continuation only when the contract requires it; verify the compiled value. |
+| Keeping `"""` inside content without proper escaping | Can close the text block prematurely | Escape one quote in the triple-quote sequence as recommended for text blocks. |
+| Enabling `--enable-preview` to use text blocks on modern JDKs | Unnecessary and can misconfigure the build | Text blocks have been official since Java 15; target a current level such as `--release 17`. |
 
-### Hai ví dụ sai để nhận diện ngay
+### Two Invalid Examples to Recognize Immediately
 
-**Sai 1 — toàn bộ literal trên một dòng:**
+**Error 1 — entire literal on one line:**
 
 ~~~java
 String x = """abc""";
 ~~~
 
-**Sai 2 — nội dung bắt đầu trên dòng dấu mở:**
+**Error 2 — content starts on the opening delimiter line:**
 
 ~~~java
 String x = """abc
@@ -549,52 +549,52 @@ String x = """abc
     """;
 ~~~
 
-Hai khối mã này **cố ý không biên dịch**, không được trộn vào file chạy. Cùng một lỗi gốc: **không có line terminator ngay sau dấu mở (sau phần khoảng trắng tùy chọn)**.
+Both code blocks are **intentionally non-compilable** and must not be mixed into runnable files. Both share the same root error: **no line terminator immediately after the opening delimiter (following optional whitespace)**.
 
-**Đúng, dù chuỗi chỉ là một từ:**
+**Valid, even when the string is just one word:**
 
 ~~~java
 String x = """
     abc""";
 ~~~
 
-Giá trị là `"abc"`; mở ở dòng trước, đóng cùng dòng nội dung.
+The value is `"abc"`; opened on the previous line and closed on the content line.
 
-## 13. Quy trình kiểm tra khi IDE báo lỗi ở dấu mở `"""`
+## 13. Checklist When the IDE Reports an Error on the Opening `"""`
 
-1. **Xem đúng phiên bản đích:** text blocks chính thức từ Java 15; target Java 17/21/25 đều sử dụng được. Dùng `javac --version` và `javac --help` để xem compiler, kiểm tra cấu hình `--release`/language level trong IDE.
-2. **Kiểm tra ba dấu nháy mở:** có đúng ba ký tự `"` liên tiếp, không phải dấu nháy kiểu typography hay thiếu dấu?
-3. **Kiểm tra phần ngay sau dấu mở:** chỉ cho phép space/tab/form feed rồi **line terminator**. Có text, comment hoặc ký tự không hợp lệ trên cùng dòng sau `"""` sẽ khiến dấu mở sai.
-4. **Kiểm tra nội dung ở dòng kế:** nội dung thực phải bắt đầu sau line terminator; đừng viết ký tự đầu tiên liền sau dấu mở.
-5. **Kiểm tra dấu đóng:** cần đúng `"""` và cân nhắc đặt trên dòng riêng hoặc cuối dòng nội dung theo mục đích có/không có newline cuối.
-6. **Đối chiếu giá trị:** so `equals` với chuỗi literal có `\n`, hoặc in chuỗi sau `replace("\n", "|")` để quan sát vị trí newline.
-7. **Xem indent và escape:** nếu cú pháp đã đúng mà kết quả sai, kiểm tra incidental spaces, tab/space, `\s` và escape nối dòng `\`.
-8. **Tránh cách chữa lỗi không liên quan:** không cài Java 14, không bật preview, không chỉnh ngẫu nhiên mã nguồn cho đến khi hiểu lỗi dấu mở.
+1. **Check the target version:** text blocks have been official since Java 15; Java 17/21/25 targets all support them. Run `javac --version` and `javac --help` to check the compiler, and check `--release` / language level settings in your IDE.
+2. **Inspect the opening triple quotes:** are there exactly three consecutive `"` characters, not typographic quotes or a missing quote?
+3. **Inspect what immediately follows the opening delimiter:** only space/tab/form feed and then a **line terminator** are allowed. Any text, comment, or invalid character on the same line after `"""` makes the opening delimiter invalid.
+4. **Inspect the content on the next line:** actual content must begin after the line terminator; do not put the first character immediately after the opening delimiter.
+5. **Inspect the closing delimiter:** must be exact `"""`, and decide whether to place it on its own line or at the end of the content line depending on whether a trailing newline is desired.
+6. **Compare the resulting value:** check `equals` against an explicit literal with `\n`, or print the string after `replace("\n", "|")` to observe newline positions.
+7. **Inspect indentation and escapes:** if the syntax is valid yet the result is wrong, check incidental spaces, tabs/spaces, `\s`, and line-continuation `\`.
+8. **Avoid unrelated fixes:** do not install Java 14, do not enable preview flags, and do not tweak source blindly until you understand the opening-delimiter error.
 
-Một test nội dung tốt nên kiểm tra **dữ liệu mà ứng dụng cần**, không chỉ rằng mã đã biên dịch thành công.
+A good content test should verify **the data your application actually needs**, not merely that the code compiles.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-### Bài 1 — Sửa dòng mở không hợp lệ
+### Exercise 1 — Fix an Invalid Opening Line
 
-Đầu vào lỗi:
+Erroneous input:
 
 ~~~java
 String title = """Learning Java""";
 ~~~
 
-Hãy viết lại thành một text block hợp lệ, có giá trị chính xác `"Learning Java"` **không kèm `\n`**. Gợi ý: dấu mở trên dòng trước, sau đó `Learning Java"""`.
+Rewrite it as a valid text block whose exact value is `"Learning Java"` **without `\n`**. Hint: opening delimiter on the previous line, then `Learning Java"""`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ~~~java
 String title = """
     Learning Java""";
 ~~~
 
-### Bài 2 — Có bao nhiêu `\n`?
+### Exercise 2 — How Many `\n` Characters?
 
-Cho:
+Given:
 
 ~~~java
 String s = """
@@ -604,27 +604,27 @@ String s = """
     """;
 ~~~
 
-Giá trị tương đương `"red\ngreen\nblue\n"`, chứa **3** ký tự `\n`. Vì sao không phải 4? **Vì line terminator ngay sau dấu mở không nằm trong nội dung**.
+The value is equivalent to `"red\ngreen\nblue\n"`, containing **3** `\n` characters. Why not 4? **Because the line terminator right after the opening delimiter is not part of the content**.
 
-### Bài 3 — Bỏ newline cuối
+### Exercise 3 — Remove the Trailing Newline
 
-Sửa khối ở bài 2 để tạo chính xác `"red\ngreen\nblue"`. Đặt dấu đóng cùng dòng `blue"""`, hoặc dùng cách nối dòng phù hợp. Kiểm tra `endsWith("\n")` trả `false`.
+Modify the block in Exercise 2 to produce exactly `"red\ngreen\nblue"`. Place the closing delimiter on the same line `blue"""`, or use appropriate line continuation. Verify `endsWith("\n")` returns `false`.
 
-### Bài 4 — Dòng trống đầu có chủ đích
+### Exercise 4 — Intentional Leading Blank Line
 
-Viết text block có giá trị đúng `"\nHeader\n"`. Hãy thêm một **dòng trống thật** giữa dòng dấu mở và dòng `Header`. Kiểm tra `startsWith("\n")` là `true`.
+Write a text block whose exact value is `"\nHeader\n"`. Add an **actual blank line** between the opening delimiter line and the `Header` line. Verify `startsWith("\n")` is `true`.
 
-### Bài 5 — Chuỗi trên Windows
+### Exercise 5 — String on Windows
 
-Một file `.java` được lưu với line ending CRLF. Tạo text block gồm hai dòng `A`, `B` với dấu đóng ở dòng riêng. Dự đoán giá trị: **`"A\nB\n"`**, không phải `"A\r\nB\r\n"`. Giải thích bước chuẩn hóa line terminators.
+A `.java` file is saved with CRLF line endings. Create a text block containing two lines `A`, `B` with the closing delimiter on its own line. Predict the value: **`"A\nB\n"`**, not `"A\r\nB\r\n"`. Explain the line-terminator normalization step.
 
-### Bài 6 — Dấu cách cuối dòng
+### Exercise 6 — Trailing Space
 
-Tạo text block mà giá trị kết thúc bằng `"X \n"` (có **một dấu cách** sau `X` trước newline). Dùng `X\s` trong nội dung rồi kiểm chứng `equals("X \n")`.
+Create a text block whose value ends with `"X \n"` (with **one space** after `X` before the newline). Use `X\s` in the content and verify `equals("X \n")`.
 
-### Bài 7 — Biên dịch và đối chiếu output
+### Exercise 7 — Compile and Compare Outputs
 
-Chạy từng chương trình độc lập:
+Run each standalone program:
 
 ~~~bash
 javac --release 17 TextBlockOpeningDemo.java
@@ -646,16 +646,16 @@ javac --release 17 TextBlockEscapeDemo.java
 java TextBlockEscapeDemo
 ~~~
 
-Các tên tệp phải trùng với tên `public class` tương ứng. Chỉ đưa **ví dụ hợp lệ** vào file biên dịch; các ví dụ được đánh dấu “Sai” dùng để nhận biết lỗi.
+Each filename must match its corresponding `public class` name. Put only **valid examples** into compilable files; examples marked "Error" are for recognizing mistakes.
 
-**Tiêu chí hoàn thành:** bạn có thể nhìn một text block và trả lời chính xác (a) opening delimiter đã có line terminator chưa; (b) giá trị có newline ở đầu không; (c) có newline ở cuối không; (d) indent/escape có làm đổi nội dung không; (e) vì sao văn bản source dùng CRLF vẫn tạo `\n`.
+**Completion criteria:** you can look at a text block and accurately answer (a) whether the opening delimiter has a line terminator; (b) whether the value has a leading newline; (c) whether it has a trailing newline; (d) whether indentation/escapes alter the content; (e) why source text using CRLF still produces `\n`.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Official and Current References
 
-1. [Java Language Specification 26 — `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.10.6): ngữ pháp chính thức của opening delimiter, line terminator, nội dung và xử lý khoảng trắng.
-2. [Oracle — Text Blocks (Java SE 26)](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html): ví dụ lỗi khi không có dòng mới sau dấu mở, hướng dẫn dấu đóng, indent, trailing newline.
-3. [Oracle — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): giải thích thực tế về newline đầu/cuối, indentation, line terminator normalization và escape `\`/`\s`.
-4. [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks được chính thức hóa ở Java 15.
-5. [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): đối chiếu Java 13 preview, Java 14 second preview và Java 15 final.
+1. [Java Language Specification 26 — `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.10.6): formal grammar of the opening delimiter, line terminators, content, and whitespace processing.
+2. [Oracle — Text Blocks (Java SE 26)](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html): error example when no newline follows the opening delimiter, closing delimiter guidance, indentation, trailing newlines.
+3. [Oracle — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): practical explanation of leading/trailing newlines, indentation, line terminator normalization, and `\`/`\s` escapes.
+4. [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks finalized in Java 15.
+5. [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): comparison of Java 13 preview, Java 14 second preview, and Java 15 final.
 
-**Ghi nhớ:** Cú pháp text block **luôn yêu cầu line terminator sau ba dấu nháy kép mở**; các ký tự nội dung bắt đầu sau terminator đó. **Dấu xuống dòng bắt buộc này không phải ký tự `\n` đầu chuỗi.** Newline trong giá trị được quyết định bởi các dòng nội dung, dòng trống chủ ý, vị trí dấu đóng và escape. Đây là quy tắc Java chính thức từ Java 15 và vẫn hữu ích trên JDK hiện đại.
+**Key takeaway:** Text block syntax **always requires a line terminator after the opening triple double quotes**; content characters begin after that terminator. **This mandatory newline is not a leading `\n` in the string.** Newlines in the value are determined by content lines, intentional blank lines, closing delimiter placement, and escapes. This has been an official Java rule since Java 15 and remains applicable on modern JDKs.

@@ -1,121 +1,121 @@
-# Chọn mô-đun cùng lớp khởi chạy của ứng dụng mô-đun khi tạo App Image
+# Selecting the Module and Entry-Point Class of a Modular Application When Creating an App Image
 
-> **Java 14 → App image.** Trong Java 14, công cụ **`jpackage`** được giới thiệu ở trạng thái *incubating* (JEP 343); đến **Java 16 (JEP 392)**, `jpackage` trở thành công cụ chính thức. Vì vậy, bài học sử dụng **cú pháp `jpackage` hiện hành**, không hướng dẫn module `jdk.incubator.jpackage` hay quy trình cũ. Đề bài tập trung vào việc chỉ định **mô-đun chứa điểm vào** và **lớp `main`** khi tạo một **application image** bằng `--type app-image`, với lệnh Java/JDK 17+ và tài liệu JDK 25.
+> **Java 14 → App image.** In Java 14, the **`jpackage`** tool was introduced in *incubating* state (JEP 343); by **Java 16 (JEP 392)**, `jpackage` became an official tool. Therefore, this lesson uses the **current `jpackage` syntax**, and does not teach the `jdk.incubator.jpackage` module or legacy workflows. The topic focuses on specifying the **entry-point module** and the **`main` class** when creating an **application image** with `--type app-image`, using Java/JDK 17+ commands and JDK 25 documentation.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Java module**, **module path**, **main module**, **main class**, **application image** và **runtime image**.
-2. Viết đúng lệnh `jpackage --type app-image --module-path <path> --module <module>/<main-class>` cho ứng dụng Java modular.
-3. Biết khi nào có thể **bỏ phần `/main-class`**, khi nào phải **chỉ rõ lớp khởi chạy**.
-4. Hiểu tại sao **`--main-class` đơn lẻ không phải cách khai báo main class của ứng dụng modular** với `jpackage`.
-5. Tạo một dự án Java 17 gồm **hai mô-đun có `requires`/`exports`**, biên dịch, đóng gói modular JAR, chạy thử và tạo app image.
-6. Kiểm tra tên mô-đun và điểm vào bằng `jar --describe-module` cùng `java --module-path ... --module ...` trước khi đóng gói.
-7. Khởi chạy ứng dụng từ app image trên Linux, Windows và macOS; biết lý do **không build chéo native image/installer** cho OS khác.
-8. Chẩn đoán lỗi thường gặp: sai module path, sai tên module, nhập nhầm tên package, thiếu `main`, thiếu dependency hoặc trộn hai chế độ modular/non-modular.
-9. Áp dụng quy trình QA thực tế, tránh phụ thuộc tính năng incubating đã lỗi thời.
+1. Distinguish **Java module**, **module path**, **main module**, **main class**, **application image**, and **runtime image**.
+2. Write the correct `jpackage --type app-image --module-path <path> --module <module>/<main-class>` command for a modular Java application.
+3. Know when you can **omit the `/main-class` part** and when you must **explicitly specify the startup class**.
+4. Understand why **`--main-class` alone is not how you declare the main class of a modular application** with `jpackage`.
+5. Create a Java 17 project with **two modules using `requires`/`exports`**, compile, package modular JARs, test run, and build an app image.
+6. Inspect module names and entry points using `jar --describe-module` and `java --module-path ... --module ...` before packaging.
+7. Launch the application from the app image on Linux, Windows, and macOS; know why you **do not cross-build native images/installers** for another OS.
+8. Diagnose common errors: wrong module path, wrong module name, confusing package names, missing `main`, missing dependencies, or mixing modular/non-modular modes.
+9. Apply practical QA procedures and avoid relying on obsolete incubating features.
 
-## 2. App image là gì, và khác “runtime image” ra sao?
+## 2. What is an app image, and how does it differ from a "runtime image"?
 
-Trong `jpackage`, **application image (app image)** là cây thư mục/ứng dụng đã được bố trí sẵn để chạy trên **hệ điều hành đích**, gồm launcher và Java runtime phù hợp. Nó được tạo bởi:
+In `jpackage`, an **application image (app image)** is an application directory tree laid out to run on the **target operating system**, consisting of a launcher and a suitable Java runtime. It is created by:
 
 ~~~bash
 jpackage --type app-image ...
 ~~~
 
-Đây là **mảnh câu lệnh**; dấu `...` biểu thị các tham số còn phải cung cấp, không phải lệnh thực thi hoàn chỉnh.
+This is a **command fragment**; the `...` represents remaining parameters that must be supplied, not a complete executable command.
 
-Những khái niệm dễ nhầm:
+Easily confused concepts:
 
-| Khái niệm | Ý nghĩa | Được chọn bằng |
+| Concept | Meaning | Selected by |
 | --- | --- | --- |
-| **Named module** | Mô-đun có tên, khai báo trong `module-info.java`, ví dụ `org.acme.app` | Cấu trúc dự án, `module-info.java` |
-| **Main module** | Mô-đun chứa điểm bắt đầu ứng dụng | `--module org.acme.app` |
-| **Main class** | Lớp chứa phương thức khởi chạy, ví dụ `org.acme.app.Main` | Phần `/org.acme.app.Main` của `--module`, hoặc main class đã ghi trong modular JAR |
-| **Module path** | Vị trí chứa modular JAR/mô-đun để công cụ tìm và phân giải dependency | `--module-path mlib` |
-| **Runtime image** | Java runtime được `jlink` tạo để chạy tập mô-đun cần thiết | `jpackage` thường tạo tự động bằng `jlink`, hoặc dùng `--runtime-image` |
-| **Application image** | Bundle chứa launcher, ứng dụng và runtime | `--type app-image` |
-| **Native installer** | Gói cài đặt theo OS như `exe`, `msi`, `deb`, `rpm`, `pkg`, `dmg` | Kiểu `--type` khác `app-image` |
+| **Named module** | A named module declared in `module-info.java`, e.g., `org.acme.app` | Project structure, `module-info.java` |
+| **Main module** | Module containing the application's starting point | `--module org.acme.app` |
+| **Main class** | Class containing the startup method, e.g., `org.acme.app.Main` | The `/org.acme.app.Main` part of `--module`, or the main class recorded in the modular JAR |
+| **Module path** | Location containing modular JARs/modules so tools can find and resolve dependencies | `--module-path mlib` |
+| **Runtime image** | Java runtime created by `jlink` to run the required set of modules | Usually created automatically by `jpackage` via `jlink`, or passed with `--runtime-image` |
+| **Application image** | Bundle containing the launcher, application, and runtime | `--type app-image` |
+| **Native installer** | OS-specific installer package such as `exe`, `msi`, `deb`, `rpm`, `pkg`, `dmg` | A `--type` value other than `app-image` |
 
-**App image không đồng nghĩa installer.** Tạo `--type app-image` cho phép bạn chạy thử bundle trước khi làm gói cài đặt. Lệnh này không tự tạo file `.msi` hay `.dmg`.
+**An app image is not an installer.** Creating `--type app-image` lets you test running the bundle before building an installer package. This command does not automatically produce a `.msi` or `.dmg` file.
 
-**Đừng nhầm `--type app-image` với `--app-image`.** `--type app-image` yêu cầu **tạo** app image mới; `--app-image <đường-dẫn>` là đầu vào **app image đã có** khi muốn xây dựng gói phân phối ở lượt `jpackage` tiếp theo. Bài này chủ yếu dùng dạng tạo mới.
+**Do not confuse `--type app-image` with `--app-image`.** `--type app-image` requests **creating** a new app image; `--app-image <path>` is an input of an **already existing app image** when building a distribution package in a subsequent `jpackage` run. This lesson mainly uses the creation form.
 
-## 3. Cú pháp chính xác để chọn mô-đun và lớp khởi chạy
+## 3. Exact syntax for choosing the module and startup class
 
-Theo tài liệu `jpackage` hiện hành, phần quan trọng nhất là:
+According to current `jpackage` documentation, the most important parts are:
 
 ~~~text
 --module-path <module-path>
 --module <module-name>[/<fully-qualified-main-class>]
 ~~~
 
-Trong đó:
+Where:
 
-- `--module-path`, viết ngắn `-p`: đường dẫn tới thư mục chứa module hoặc tới modular JAR. Đây là **nơi tìm**, **không phải tên main module**.
-- `--module`, viết ngắn `-m`: nhận **tên mô-đun chính** và tùy chọn **tên lớp khởi chạy đầy đủ** sau ký tự `/`.
-- Tên mô-đun ví dụ `org.acme.app` được lấy từ `module-info.java`, **không phải tên file JAR** và không phải tên thư mục chứa dự án.
-- Lớp main ví dụ `org.acme.app.Main` là **fully qualified class name** (bao gồm package), **không phải** chỉ `Main` khi lớp thuộc package.
+- `--module-path`, short form `-p`: path to a directory containing modules or to a modular JAR. This is **where to search**, **not the main module name**.
+- `--module`, short form `-m`: takes the **main module name** and optionally the **fully qualified startup class name** after the `/` character.
+- A module name such as `org.acme.app` is taken from `module-info.java`, **not from the JAR filename** and not from the project directory name.
+- A main class such as `org.acme.app.Main` is a **fully qualified class name** (including its package), **not** just `Main` when the class belongs to a package.
 
-Lệnh hoàn chỉnh mẫu:
+Complete sample command:
 
 ~~~bash
 jpackage --type app-image --name ModularDemo --dest out --module-path mlib --module org.acme.app/org.acme.app.Main
 ~~~
 
-Lệnh này nói với `jpackage`:
+This command tells `jpackage`:
 
-1. Tạo **app image**, không phải installer.
-2. Đặt tên ứng dụng/launcher là `ModularDemo`.
-3. Ghi kết quả vào thư mục `out`.
-4. Tìm mô-đun trong thư mục `mlib`.
-5. Dùng `org.acme.app` làm **main module**.
-6. Gọi `org.acme.app.Main` làm **main class** khi launcher chạy.
+1. Create an **app image**, not an installer.
+2. Name the application/launcher `ModularDemo`.
+3. Write the output to the `out` directory.
+4. Search for modules in the `mlib` directory.
+5. Use `org.acme.app` as the **main module**.
+6. Invoke `org.acme.app.Main` as the **main class** when the launcher runs.
 
-Lệnh có thể dùng trên Linux/macOS và Windows trong terminal tương ứng nếu thư mục đầu vào đã được tạo và JDK có `jpackage`.
+This command can be used on Linux/macOS and Windows in the respective terminal if the input directory has been created and the JDK includes `jpackage`.
 
-### So với lệnh `java`
+### Comparison with the `java` command
 
-Trước khi chạy `jpackage`, nên kiểm chứng cùng một điểm vào bằng:
+Before running `jpackage`, you should verify the exact same entry point with:
 
 ~~~bash
 java --module-path mlib --module org.acme.app/org.acme.app.Main
 ~~~
 
-Cặp `--module-path`/`--module` có cùng cách chọn main module và main class. Nếu lệnh `java` còn chưa chạy được, nên sửa module graph/điểm vào **trước khi** thử đóng gói.
+The `--module-path`/`--module` pair selects the main module and main class the exact same way. If the `java` command does not even run yet, fix the module graph/entry point **before** attempting to package.
 
-## 4. Đừng dùng nhầm `--main-class` của chế độ non-modular
+## 4. Do not misuse `--main-class` from non-modular mode
 
-Hai chế độ `jpackage` chọn điểm vào khác nhau:
+The two `jpackage` modes select the entry point differently:
 
-| Ứng dụng | Cú pháp đúng | Điều cần tránh |
+| Application | Correct syntax | What to avoid |
 | --- | --- | --- |
-| **Modular** (named module trong module path) | `--module-path mlib --module org.acme.app/org.acme.app.Main` | Đừng dùng `--main-class org.acme.app.Main` thay `/Main`. |
-| **Modular, JAR đã ghi main class** | `--module-path mlib --module org.acme.app` | Chỉ bỏ `/Main` khi module thật sự khai báo điểm vào. |
-| **Non-modular** (JAR classpath) | `--input input --main-jar app.jar --main-class org.acme.app.Main` | Không trộn `--main-jar` với `--module`. |
+| **Modular** (named module on module path) | `--module-path mlib --module org.acme.app/org.acme.app.Main` | Do not use `--main-class org.acme.app.Main` instead of `/Main`. |
+| **Modular, JAR already has recorded main class** | `--module-path mlib --module org.acme.app` | Omit `/Main` only when the module actually declares its entry point. |
+| **Non-modular** (classpath JAR) | `--input input --main-jar app.jar --main-class org.acme.app.Main` | Do not mix `--main-jar` with `--module`. |
 
-Tài liệu `jpackage` quy định **`--main-class` chỉ được dùng nếu có `--main-jar`**. `--main-jar` và `--module` là **hai lựa chọn loại trừ nhau**.
+`jpackage` documentation specifies that **`--main-class` is only valid when `--main-jar` is present**. `--main-jar` and `--module` are **mutually exclusive options**.
 
-Đây là mảnh lệnh **cố ý sai với ứng dụng modular**:
+Here is an **intentionally invalid snippet for a modular application**:
 
 ~~~bash
 jpackage --type app-image --name ModularDemo --module-path mlib --module org.acme.app --main-class org.acme.app.Main
 ~~~
 
-Hãy thay bằng:
+Replace it with:
 
 ~~~bash
 jpackage --type app-image --name ModularDemo --module-path mlib --module org.acme.app/org.acme.app.Main
 ~~~
 
-Hoặc ghi sẵn main class trong **modular JAR**, rồi chỉ định `--module org.acme.app` như phần sau.
+Or embed the main class in the **modular JAR**, and then specify `--module org.acme.app` as shown later.
 
-**Lưu ý quan trọng:** `--module-path` của ứng dụng named-module khác với `--input` của đóng gói JAR theo classpath. Với một ví dụ **thuần modular**, đưa modular JAR vào `mlib` và cung cấp `--module-path mlib`; không cần thêm `--input` chỉ để xác định entry point.
+**Important note:** `--module-path` for a named-module application differs from `--input` for classpath JAR packaging. For a **purely modular** example, put the modular JARs in `mlib` and supply `--module-path mlib`; there is no need to add `--input` just to specify the entry point.
 
-## 5. Điều kiện để một lớp làm điểm vào
+## 5. Requirements for a class to serve as an entry point
 
-Trong các ví dụ Java 17 của bài học, lớp main dùng dạng kinh điển, ổn định:
+In the Java 17 examples in this lesson, the main class uses the classic, stable form:
 
 ~~~java
 package org.acme.app;
@@ -127,26 +127,26 @@ public class Main {
 }
 ~~~
 
-Đây là một **file `Main.java` hợp lệ khi đặt trong package phù hợp**, nhưng để chạy như named module vẫn cần `module-info.java` và bước compile/module path.
+This is a **valid `Main.java` file when placed in the appropriate package**, though to run as a named module it still requires `module-info.java` and compilation/module path steps.
 
-Những điều nên kiểm tra:
+Things to check:
 
-- Tên lớp đầy đủ là **`org.acme.app.Main`**, không chỉ `Main`.
-- `main` được khai báo `public static void main(String[] args)`, là điểm vào phù hợp với Java 17.
-- Main class phải **thuộc main module** mà `--module` chỉ tới.
-- Với ví dụ đơn giản, package chứa `Main` **không cần `exports`** chỉ để Java launcher gọi `main`. Export là cơ chế API giữa mô-đun, không phải bước bắt buộc để chọn điểm vào.
-- Nếu main module cần sử dụng API từ mô-đun khác, `module-info.java` phải có `requires` tương ứng; mô-đun thư viện phải `exports` package API cần truy cập.
-- Dùng tên module từ `module-info.java` hoặc metadata của JAR, **không suy đoán theo tên JAR**: file có thể tên `desktop-1.0.jar` nhưng module là `org.acme.app`.
+- The fully qualified class name is **`org.acme.app.Main`**, not just `Main`.
+- `main` is declared as `public static void main(String[] args)`, which is a valid entry point for Java 17.
+- The main class must **belong to the main module** pointed to by `--module`.
+- For a simple example, the package containing `Main` **does not need `exports`** just for the Java launcher to invoke `main`. Exporting is an inter-module API mechanism, not a prerequisite for selecting an entry point.
+- If the main module needs to use APIs from another module, `module-info.java` must have the corresponding `requires`; the library module must `exports` the API package to be accessed.
+- Use the module name from `module-info.java` or JAR metadata, **do not guess from the JAR filename**: a file might be named `desktop-1.0.jar` while its module is `org.acme.app`.
 
-Không sử dụng các dạng điểm vào mới ở mức preview hoặc phụ thuộc phiên bản cao hơn để giải thích một quy trình build `--release 17`. Phương thức `public static void main(String[] args)` đủ rõ và chạy ổn định.
+Do not use newer preview entry point forms or higher-version features to explain a `--release 17` build process. The `public static void main(String[] args)` method is clear enough and runs reliably.
 
-## 6. Ví dụ end-to-end: hai mô-đun, một main class
+## 6. End-to-end example: two modules, one main class
 
-Ví dụ này dùng **hai named modules** để thấy rõ khái niệm **main module** khác **module thư viện**. Lệnh compile, modular JAR, `java --module` và `jpackage --type app-image` đã được kiểm chứng trên OpenJDK 21, với `--release 17`.
+This example uses **two named modules** to clearly illustrate how a **main module** differs from a **library module**. Compilation, modular JARs, `java --module`, and `jpackage --type app-image` commands were verified on OpenJDK 21 with `--release 17`.
 
-### 6.1. Cấu trúc thư mục nguồn
+### 6.1. Source directory structure
 
-Tạo các file với cấu trúc:
+Create files with the structure:
 
 ~~~text
 project/
@@ -165,11 +165,11 @@ project/
                     └── Main.java
 ~~~
 
-Lưu ý đoạn trên là **cây thư mục**, không phải code cần biên dịch. Có hai file `module-info.java` vì có hai module. Mỗi thư mục module mang đúng tên khai báo của module để dùng với `--module-source-path src`.
+Note that the block above is a **directory tree**, not code to compile. There are two `module-info.java` files because there are two modules. Each module directory carries the exact declared module name for use with `--module-source-path src`.
 
-### 6.2. Module thư viện: `org.acme.message`
+### 6.2. Library module: `org.acme.message`
 
-Tệp **`src/org.acme.message/module-info.java`**:
+File **`src/org.acme.message/module-info.java`**:
 
 ~~~java
 module org.acme.message {
@@ -177,7 +177,7 @@ module org.acme.message {
 }
 ~~~
 
-Tệp **`src/org.acme.message/org/acme/message/Texts.java`**:
+File **`src/org.acme.message/org/acme/message/Texts.java`**:
 
 ~~~java
 package org.acme.message;
@@ -192,11 +192,11 @@ public final class Texts {
 }
 ~~~
 
-Tại sao `exports org.acme.message`? Vì module ứng dụng cần gọi `Texts.greeting()` từ **module khác**. Nếu không xuất package này, code bên module ứng dụng không thể sử dụng công khai lớp `Texts` theo module access rules.
+Why `exports org.acme.message`? Because the application module needs to call `Texts.greeting()` from **another module**. Without exporting this package, code in the application module cannot publicly access the `Texts` class under module access rules.
 
-### 6.3. Module ứng dụng: `org.acme.app`
+### 6.3. Application module: `org.acme.app`
 
-Tệp **`src/org.acme.app/module-info.java`**:
+File **`src/org.acme.app/module-info.java`**:
 
 ~~~java
 module org.acme.app {
@@ -204,7 +204,7 @@ module org.acme.app {
 }
 ~~~
 
-Tệp **`src/org.acme.app/org/acme/app/Main.java`**:
+File **`src/org.acme.app/org/acme/app/Main.java`**:
 
 ~~~java
 package org.acme.app;
@@ -219,27 +219,27 @@ public class Main {
 }
 ~~~
 
-Có **một main module** là `org.acme.app`, nhưng **hai module tham gia runtime**: `org.acme.app` và `org.acme.message`. Đó là điều bình thường: `--module` chọn **module khởi chạy**, không có nghĩa runtime chỉ chứa đúng một module.
+There is **one main module**, `org.acme.app`, yet **two modules participate at runtime**: `org.acme.app` and `org.acme.message`. That is normal: `--module` selects the **startup module**, not that the runtime contains only a single module.
 
-`module org.acme.app { requires org.acme.message; }` tạo quan hệ phụ thuộc giữa các module; công cụ `jlink` sẽ phải phân giải cả mô-đun phụ thuộc khi đóng gói.
+`module org.acme.app { requires org.acme.message; }` creates a dependency relationship between the modules; the `jlink` tool will have to resolve the dependency module too when packaging.
 
-### 6.4. Biên dịch cả hai module
+### 6.4. Compile both modules
 
-Từ thư mục `project`, chạy:
+From the `project` directory, run:
 
 ~~~bash
 javac --release 17 --module-source-path src -d mods -m org.acme.message,org.acme.app
 ~~~
 
-Giải thích:
+Explanation:
 
-- `--release 17`: dùng API/ngôn ngữ mục tiêu Java 17.
-- `--module-source-path src`: nguồn được tổ chức theo thư mục tên module dưới `src`.
-- `-d mods`: output class/module descriptor vào thư mục `mods`.
-- `-m org.acme.message,org.acme.app`: yêu cầu compiler biên dịch hai module.
-- Dấu phẩy phân cách **tên module** trong tham số javac; không phải dấu phân cách của filesystem path.
+- `--release 17`: target Java 17 API/language level.
+- `--module-source-path src`: sources are organized by module-named directories under `src`.
+- `-d mods`: output classes/module descriptors into the `mods` directory.
+- `-m org.acme.message,org.acme.app`: tell the compiler to compile both modules.
+- The comma separates **module names** in the javac argument; it is not a filesystem path separator.
 
-Sau bước biên dịch, kết quả điển hình:
+After compilation, the typical output is:
 
 ~~~text
 mods/
@@ -251,76 +251,76 @@ mods/
     └── org/acme/app/Main.class
 ~~~
 
-Đó là các **mô-đun biên dịch dạng thư mục (exploded modules)**. Để đóng gói phân phối, bài này tạo **modular JAR** và đưa vào thư mục `mlib`.
+These are **compiled modules in directory form (exploded modules)**. To package for distribution, this lesson creates **modular JARs** and places them in the `mlib` directory.
 
-### 6.5. Tạo modular JAR
+### 6.5. Create modular JARs
 
-Tạo thư mục `mlib` trước (bằng trình quản lý file hoặc lệnh thích hợp với OS). Sau đó:
+Create the `mlib` directory first (using a file manager or OS-appropriate command). Then:
 
 ~~~bash
 jar --create --file mlib/org.acme.message.jar -C mods/org.acme.message .
 jar --create --file mlib/org.acme.app.jar -C mods/org.acme.app .
 ~~~
 
-Cả hai JAR chứa `module-info.class`, vì thế vẫn là **explicit named modules**. Hai dấu `.` cuối lệnh là thư mục nội dung cần đóng gói sau khi công cụ chuyển tới thư mục được chỉ định bởi `-C`.
+Both JARs contain `module-info.class`, so they remain **explicit named modules**. The two trailing `.` in the commands denote the contents of the directory to archive after the tool changes to the directory specified by `-C`.
 
-**Tại sao không ghi sẵn main class ở bước này?** Để minh họa trường hợp `jpackage` phải được chỉ định **rõ ràng** bằng `--module org.acme.app/org.acme.app.Main`. Chúng ta sẽ xem biến thể ghi main class vào JAR ở phần 8.
+**Why not record the main class at this step?** To illustrate the case where `jpackage` must be specified **explicitly** with `--module org.acme.app/org.acme.app.Main`. We will see the variant that records the main class inside the JAR in section 8.
 
-**Lệnh `jar` không tự tạo thư mục `mlib` nếu thư mục cha chưa có.** Đây là bước chuẩn bị cụ thể, tránh nhầm với lỗi tên module.
+**The `jar` command does not automatically create the `mlib` directory if the parent directory does not exist.** This is an explicit preparation step to avoid confusing it with a module name error.
 
-### 6.6. Chạy thử trước khi đóng gói
+### 6.6. Test run before packaging
 
 ~~~bash
 java --module-path mlib --module org.acme.app/org.acme.app.Main
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello from modules
 args=0
 ~~~
 
-Có thể thử truyền hai tham số:
+You can test passing two arguments:
 
 ~~~bash
 java --module-path mlib --module org.acme.app/org.acme.app.Main first second
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello from modules
 args=2
 ~~~
 
-Giá trị `args.length` do Java launcher truyền qua tham số sau `--module`, nên đây là cách kiểm thử ý nghĩa của điểm vào mà không cần dùng các tùy chọn riêng của `jpackage`.
+The `args.length` value comes from the Java launcher passing arguments after `--module`, so this is a meaningful way to test the entry point without using `jpackage`-specific options.
 
-Nếu `java --module-path ... --module ...` đã báo thiếu module, thiếu dependency hoặc không tìm thấy main class, **đừng chuyển ngay sang jpackage**: cần sửa cấu trúc module/JAR trước.
+If `java --module-path ... --module ...` already reports a missing module, missing dependency, or main class not found, **do not jump straight to jpackage**: fix the module/JAR structure first.
 
-### 6.7. Tạo application image bằng `jpackage`
+### 6.7. Create the application image with `jpackage`
 
-Sau khi các JAR đã có trong `mlib`:
+Once the JARs are in `mlib`:
 
 ~~~bash
 jpackage --type app-image --name ModularDemo --dest out --module-path mlib --module org.acme.app/org.acme.app.Main
 ~~~
 
-Các cờ quyết định đề bài:
+The key flags for the task:
 
-- `--module-path mlib`: module path chứa **cả app module và dependency module**.
-- `--module org.acme.app/org.acme.app.Main`: chọn **đúng một main module và một main class**.
-- `--type app-image`: tạo app image, không tạo installer.
-- `--name ModularDemo`: tên app/launcher.
-- `--dest out`: thư mục chứa kết quả.
+- `--module-path mlib`: module path containing **both the app module and dependency module**.
+- `--module org.acme.app/org.acme.app.Main`: select **one main module and one main class**.
+- `--type app-image`: create an app image, not an installer.
+- `--name ModularDemo`: app/launcher name.
+- `--dest out`: output directory.
 
-Trong quá trình tạo app image, `jpackage` thường dùng **`jlink`** để tạo runtime phù hợp khi bạn **không** cung cấp `--runtime-image`. Runtime bao gồm main module và các dependency được giải quyết, không phải tự sao chép toàn bộ thư mục JDK bằng tay.
+During app image creation, `jpackage` usually uses **`jlink`** to build a suitable runtime when you **do not** provide `--runtime-image`. The runtime includes the main module and resolved dependencies, rather than manually copying the entire JDK directory.
 
-Khi thành công, công cụ tạo app image theo cấu trúc dành cho **OS đang build**.
+Upon success, the tool produces an app image structured for the **OS on which it was built**.
 
-### 6.8. Chạy thử launcher của app image
+### 6.8. Test running the app image launcher
 
-Với ví dụ đặt `--name ModularDemo --dest out`, launcher điển hình là:
+With the example setting `--name ModularDemo --dest out`, typical launchers are:
 
 **Linux:**
 
@@ -328,51 +328,51 @@ Với ví dụ đặt `--name ModularDemo --dest out`, launcher điển hình l�
 ./out/ModularDemo/bin/ModularDemo
 ~~~
 
-**Windows PowerShell** (nếu tạo image trên Windows):
+**Windows PowerShell** (if the image is created on Windows):
 
 ~~~powershell
 .\out\ModularDemo\ModularDemo.exe
 ~~~
 
-**macOS** (nếu tạo image trên macOS):
+**macOS** (if the image is created on macOS):
 
 ~~~bash
 ./out/ModularDemo.app/Contents/MacOS/ModularDemo
 ~~~
 
-**Stdout mong đợi của cùng chương trình, nếu chạy launcher trong môi trường console hiển thị stdout:**
+**Expected stdout of the same program when running the launcher in a console environment that displays stdout:**
 
 ~~~text
 Hello from modules
 args=0
 ~~~
 
-Trên Windows, launcher mặc định có thể không kết nối với console như một console application. Khi muốn kiểm thử chương trình in ra terminal, hãy **thêm `--win-console` vào lệnh `jpackage` chạy trên Windows**. Tùy chọn đó **chỉ dành cho Windows**; không thêm nó vào lệnh Linux/macOS.
+On Windows, the default launcher may not attach to a console like a console application. When you want to test a program printing to a terminal, **add `--win-console` to the `jpackage` command run on Windows**. That option is **Windows-only**; do not add it to Linux/macOS commands.
 
-Đường dẫn thực tế có thể khác chút ít theo quy ước nền tảng/phiên bản/tùy biến image; hãy **kiểm tra thư mục kết quả** nếu launcher không ở vị trí mong đợi. Quan trọng nhất là chạy **launcher trong app image**, không chỉ lặp lại `java --module` bằng JDK cài sẵn.
+Actual paths may vary slightly by platform/version/image customization conventions; **inspect the output directory** if the launcher is not in the expected spot. Most importantly, run the **launcher inside the app image**, rather than merely repeating `java --module` using the pre-installed JDK.
 
-### 6.9. Bảng kiểm thử cho ví dụ
+### 6.9. Verification table for the example
 
-| Bước | Kết quả cần thấy |
+| Step | Expected result |
 | --- | --- |
-| `javac --release 17 ...` | Không lỗi compile; hai thư mục module xuất hiện dưới `mods`. |
-| `jar --create ...` | Hai modular JAR có `module-info.class` trong `mlib`. |
-| `java --module-path mlib --module org.acme.app/org.acme.app.Main` | `Hello from modules` và `args=0`. |
-| `jpackage --type app-image ...` | Image `ModularDemo` cho OS đang build được tạo. |
-| Launcher trong app image | Cùng logic/đầu ra ứng dụng nếu console hiển thị stdout. |
-| `java ... first second` | `args=2`, xác nhận main class nhận tham số. |
+| `javac --release 17 ...` | No compile errors; two module directories appear under `mods`. |
+| `jar --create ...` | Two modular JARs containing `module-info.class` in `mlib`. |
+| `java --module-path mlib --module org.acme.app/org.acme.app.Main` | `Hello from modules` and `args=0`. |
+| `jpackage --type app-image ...` | Image `ModularDemo` for the build OS is created. |
+| Launcher in the app image | Same application logic/output if console displays stdout. |
+| `java ... first second` | `args=2`, confirming the main class receives arguments. |
 
-Đây là một dự án **tự chứa, không có dependency bên thứ ba** nên phù hợp làm ví dụ nền tảng về module/entry point. Với ứng dụng thật có JavaFX hoặc thư viện khác, module path và runtime dependencies sẽ cần cấu hình tương ứng.
+This is a **self-contained project with no third-party dependencies**, making it suitable as a foundational example for modules and entry points. For real applications using JavaFX or other libraries, the module path and runtime dependencies will need corresponding configuration.
 
-## 7. Kiểm tra tên module và mô tả module trước khi chọn
+## 7. Checking the module name and module descriptor before selecting
 
-Bạn không nên đoán main module từ tên file JAR. Công cụ `jar` có khả năng xem descriptor của một modular JAR:
+You should not guess the main module from the JAR filename. The `jar` tool can inspect the descriptor of a modular JAR:
 
 ~~~bash
 jar --describe-module --file mlib/org.acme.app.jar
 ~~~
 
-Ví dụ nội dung **có ý nghĩa** bạn sẽ thấy (thứ tự, vị trí dòng có thể thay đổi):
+Example of the **meaningful content** you will see (order and line placement may vary):
 
 ~~~text
 org.acme.app
@@ -380,197 +380,197 @@ requires java.base mandated
 requires org.acme.message
 ~~~
 
-Điều quan trọng là xác định **`org.acme.app`** là tên module thật và có quan hệ `requires org.acme.message`. Dòng có thể chứa đường dẫn JAR hoặc metadata bổ sung; không coi block trên là stdout nguyên văn bắt buộc của mọi JDK.
+What matters is confirming **`org.acme.app`** is the true module name and that it has a `requires org.acme.message` relationship. Lines may include the JAR path or additional metadata; do not treat the block above as mandatory verbatim stdout across every JDK.
 
-Tương tự:
+Similarly:
 
 ~~~bash
 jar --describe-module --file mlib/org.acme.message.jar
 ~~~
 
-Module thư viện sẽ có `exports org.acme.message` và không có nghĩa nó là **module khởi chạy**. Đường dẫn tới JAR thư viện vẫn nằm trên **module path**, nhưng `--module` phải chọn `org.acme.app`.
+The library module will show `exports org.acme.message`, which does not mean it is the **startup module**. The path to the library JAR still belongs on the **module path**, while `--module` must select `org.acme.app`.
 
-### Module path có thể có nhiều vị trí
+### The module path can have multiple locations
 
-Nếu dự án chia các module ra nhiều thư mục:
+If a project splits modules across multiple directories:
 
-- Linux/macOS sử dụng dấu **`:`** trong một `--module-path` gồm nhiều đường dẫn.
-- Windows sử dụng dấu **`;`**.
-- Hoặc dùng **nhiều lần `--module-path`** theo tài liệu `jpackage`.
+- Linux/macOS uses **`:`** in a multi-path `--module-path`.
+- Windows uses **`;`**.
+- Or pass **`--module-path` multiple times** per `jpackage` documentation.
 
-Ví dụ một danh sách path đơn giản trong một lệnh Linux/macOS:
+Example of a simple path list in a Linux/macOS command:
 
 ~~~bash
 jpackage --type app-image --name ModularDemo --module-path mlib:thirdparty --module org.acme.app/org.acme.app.Main
 ~~~
 
-Mảnh này chỉ dùng trên hệ thống dùng dấu `:` làm path separator và giả định thư mục `thirdparty` tồn tại. Với Windows, thay bằng `mlib;thirdparty`, nhớ **đặt trong dấu nháy khi dùng PowerShell** để tránh `;` bị hiểu là dấu ngăn câu lệnh.
+This snippet works only on systems using `:` as the path separator and assumes the `thirdparty` directory exists. On Windows, replace with `mlib;thirdparty`, remembering to **enclose it in quotes in PowerShell** so `;` is not interpreted as a command separator.
 
-**Đơn giản hơn cho bài học:** đặt tất cả modular JAR vào `mlib` như ví dụ end-to-end, để không phải xử lý khác biệt của path separator.
+**Simpler for this lesson:** put all modular JARs into `mlib` as in the end-to-end example, so you do not have to handle path separator differences.
 
-## 8. Khi nào có thể bỏ `/main-class`?
+## 8. When can `/main-class` be omitted?
 
-Tài liệu `jpackage` cho phép:
+Current `jpackage` documentation allows:
 
 ~~~bash
 jpackage --type app-image --name ModularDemo --module-path mlib --module org.acme.app
 ~~~
 
-**Chỉ dùng khi main module đã chứa thông tin main class** trong descriptor của modular JAR (hoặc module có main class được xác định hợp lệ theo cơ chế tương ứng). Nếu main class **chưa được xác định**, hãy viết rõ `/org.acme.app.Main`.
+**Use this only when the main module already stores main class information** in the modular JAR's descriptor (or the module has a main class validly defined via the corresponding mechanism). If the main class **has not been specified**, write `/org.acme.app.Main` explicitly.
 
-### Cách đưa main class vào modular JAR hiện hành
+### How to record the main class into a modern modular JAR
 
-Sau khi đã biên dịch lớp và `module-info.class`, có thể tạo lại JAR ứng dụng bằng `jar --main-class`:
+After compiling classes and `module-info.class`, you can recreate the application JAR using `jar --main-class`:
 
 ~~~bash
 jar --create --file mlib/org.acme.app.jar --main-class org.acme.app.Main -C mods/org.acme.app .
 ~~~
 
-`jar --main-class` khi tạo **modular JAR** lưu thông tin điểm vào để các công cụ module biết lớp khởi chạy. Lúc này, kiểm tra:
+`jar --main-class` when creating a **modular JAR** stores the entry-point information so module tools know the startup class. At that point, inspect:
 
 ~~~bash
 jar --describe-module --file mlib/org.acme.app.jar
 ~~~
 
-Trong phần mô tả module, bạn sẽ thấy thông tin có ý nghĩa như:
+In the module description, you will see meaningful information such as:
 
 ~~~text
 main-class org.acme.app.Main
 ~~~
 
-Đây là **trích yếu dòng quan trọng**, không phải toàn bộ output của `jar --describe-module`.
+This is an **excerpt of the key line**, not the full output of `jar --describe-module`.
 
-Chạy không cần phần `/main-class`:
+Run without the `/main-class` part:
 
 ~~~bash
 java --module-path mlib --module org.acme.app
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello from modules
 args=0
 ~~~
 
-Tương tự, có thể dùng:
+Similarly, you can use:
 
 ~~~bash
 jpackage --type app-image --name ModularDemoWithEntry --dest out2 --module-path mlib --module org.acme.app
 ~~~
 
-Hai cách sau đều hợp lệ khi mô-đun có điểm vào:
+Both of the following approaches are valid when the module has an entry point:
 
-- `--module org.acme.app/org.acme.app.Main`: **chỉ rõ** lớp main tại lệnh `jpackage`.
-- `--module org.acme.app`: để công cụ lấy **main class đã ghi trong module**.
+- `--module org.acme.app/org.acme.app.Main`: **explicitly specify** the main class in the `jpackage` command.
+- `--module org.acme.app`: let the tool pick up the **main class recorded in the module**.
 
-**Không cần ghi main class ở hai nơi** để bài học chạy được. Tuy nhiên chỉ định tường minh `/org.acme.app.Main` thường giúp reviewer hiểu rõ điểm vào và dễ rà lỗi khi dự án có nhiều lớp mang phương thức `main`.
+**You do not need to specify the main class in both places** for the lesson to work. However, specifying `/org.acme.app.Main` explicitly often helps reviewers clearly see the entry point and makes troubleshooting easier when a project has multiple classes with a `main` method.
 
-### Một module có nhiều lớp `main` thì sao?
+### What if one module has multiple `main` classes?
 
-Giả sử cùng module có `org.acme.app.Main` và `org.acme.app.AdminTool`, cả hai có `public static void main(String[] args)`. `jpackage` không tự suy đoán “lớp đúng” từ số lượng lớp:
+Suppose the same module has `org.acme.app.Main` and `org.acme.app.AdminTool`, both containing `public static void main(String[] args)`. `jpackage` does not guess the "right class" from the number of classes:
 
 ~~~bash
 jpackage --type app-image --name AdminTool --module-path mlib --module org.acme.app/org.acme.app.AdminTool
 ~~~
 
-Lệnh này yêu cầu launcher dùng `AdminTool`, **không phải `Main`**. Nếu đã lưu main class trong modular JAR, việc chỉ định `/AdminTool` sẽ chọn lớp được nêu tường minh cho launcher. Cần đảm bảo lớp tồn tại, thuộc đúng module và có phương thức khởi chạy hợp lệ.
+This command tells the launcher to use `AdminTool`, **not `Main`**. Even if a main class is already saved in the modular JAR, specifying `/AdminTool` explicitly selects that class for the launcher. Make sure the class exists, belongs to the right module, and has a valid startup method.
 
-## 9. Chọn sai: lỗi gì và sửa ở đâu?
+## 9. Wrong selection: what errors occur and where to fix them?
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| `Module org.acme.app not found` | `--module-path` không chứa module đó, trỏ sai thư mục hoặc JAR chưa build | Kiểm tra `mlib` và `jar --describe-module --file ...`; thử `java --module-path mlib --module ...`. |
-| `Could not find or load main class` | Phần sau `/` sai package/class hoặc class không được đóng gói | Kiểm tra cấu trúc JAR và tên `package` thực tế. |
-| Main class không được chỉ rõ | Dùng `--module org.acme.app` nhưng modular JAR chưa khai báo main class | Thêm `/org.acme.app.Main` hoặc tạo JAR với `jar --main-class`. |
-| `Module org.acme.message not found` | Main module `requires` dependency nhưng module path thiếu module thư viện | Đưa modular JAR phụ thuộc vào module path. |
-| Không truy cập được `Texts` từ module app | Thiếu `requires` hoặc `exports`, không phải lỗi `jpackage` | Sửa `module-info.java`, biên dịch lại. |
-| Dùng `--main-class` với `--module` | Hai cơ chế chọn điểm vào khác nhau | Với modular app, dùng `--module module/mainClass`. |
-| Dùng cùng lúc `--main-jar` và `--module` | Hai chế độ đóng gói loại trừ nhau | Chọn rõ modular hoặc non-modular. |
-| Module path chứa source `.java` | `jpackage` cần mô-đun đã biên dịch/JAR hợp lệ | Biên dịch và tạo modular JAR trước. |
-| Tên module và tên JAR không giống nhau | Đoán module từ tên file | Đọc `module-info.java` hoặc `jar --describe-module`. |
-| Package của main không được `exports` | Thường **không phải lý do launcher không tìm main** | Export dành cho API giữa module; kiểm tra main class và descriptor thật. |
-| Runtime thiếu module dùng qua reflection/service | Module chưa nằm trong dependency graph của `jlink` | Kiểm tra module/service dependencies, thêm `--add-modules` khi có lý do đúng. |
-| File launcher chạy trên Linux nhưng không mở trên Windows | App image có cấu trúc/định dạng **phụ thuộc OS** | Build/kiểm thử app image riêng trên Windows. |
-| Trên Windows chạy launcher không thấy stdout | Launcher mặc định là GUI, không có console attach | Tạo image trên Windows với `--win-console` nếu cần ứng dụng console. |
-| `jpackage` không tồn tại | Đang dùng JRE tùy biến thay vì JDK phù hợp | Dùng JDK có công cụ `jpackage`, kiểm tra `jpackage --version`. |
+| `Module org.acme.app not found` | `--module-path` does not contain that module, points to the wrong directory, or the JAR is not built | Check `mlib` and `jar --describe-module --file ...`; try `java --module-path mlib --module ...`. |
+| `Could not find or load main class` | Part after `/` has wrong package/class or the class was not packaged | Check JAR contents and the actual `package` name. |
+| Main class not specified | Used `--module org.acme.app` but the modular JAR did not declare a main class | Add `/org.acme.app.Main` or build the JAR with `jar --main-class`. |
+| `Module org.acme.message not found` | Main module `requires` the dependency, but module path is missing the library module | Put the dependency modular JAR on the module path. |
+| Cannot access `Texts` from the app module | Missing `requires` or `exports`, not a `jpackage` bug | Fix `module-info.java` and recompile. |
+| Using `--main-class` with `--module` | Two different entry-point selection mechanisms | For modular apps, use `--module module/mainClass`. |
+| Using both `--main-jar` and `--module` together | Mutually exclusive packaging modes | Choose clearly between modular and non-modular. |
+| Module path contains `.java` sources | `jpackage` requires compiled modules/valid JARs | Compile and create modular JARs first. |
+| Module name and JAR filename differ | Guessed the module from the filename | Read `module-info.java` or run `jar --describe-module`. |
+| Main's package is not `exports`ed | Usually **not the reason the launcher fails to find main** | Exports are for inter-module APIs; check the actual main class and descriptor. |
+| Runtime missing module used via reflection/services | Module is not in `jlink`'s dependency graph | Check module/service dependencies, add `--add-modules` when justified. |
+| Launcher file runs on Linux but does not open on Windows | App image structure/format is **OS-dependent** | Build/test the app image separately on Windows. |
+| On Windows, running launcher shows no stdout | Default launcher is GUI, without an attached console | Build the image on Windows with `--win-console` if a console app is needed. |
+| `jpackage` does not exist | Using a custom JRE instead of a suitable JDK | Use a JDK with `jpackage`, check `jpackage --version`. |
 
-Một nguyên tắc debug hiệu quả: **kiểm tra module graph và lệnh `java --module` trước**, sau đó mới kiểm tra `jpackage` và launcher của app image. Tránh sửa nhiều cờ ngẫu nhiên cùng lúc.
+An effective debugging rule: **verify the module graph and `java --module` command first**, then inspect `jpackage` and the app image launcher. Avoid tweaking multiple flags at random simultaneously.
 
-## 10. `jpackage`, `jlink` và tập mô-đun được đóng gói
+## 10. `jpackage`, `jlink`, and the packaged set of modules
 
-Với một ứng dụng modular, khi **không** chỉ định `--runtime-image`, `jpackage` thường gọi `jlink` để tạo runtime phù hợp với module graph. Main module được chỉ định bởi `--module` sẽ là một trong các module được liên kết vào runtime; các module được `requires` sẽ được phân giải theo module graph.
+For a modular application, when `--runtime-image` is **not** specified, `jpackage` typically invokes `jlink` to create a runtime tailored to the module graph. The main module specified by `--module` will be one of the modules linked into the runtime; modules referenced via `requires` will be resolved along the module graph.
 
-Ví dụ của bài có:
+The lesson's example has:
 
 ~~~text
 org.acme.app
     └── requires org.acme.message
-            └── requires java.base (ngầm định)
+            └── requires java.base (implicit)
 ~~~
 
-Do đó **main module** là `org.acme.app`, nhưng nó cần cả `org.acme.message` và `java.base` để chạy.
+Therefore the **main module** is `org.acme.app`, yet it needs both `org.acme.message` and `java.base` to run.
 
-### Khi cần thêm module không được suy ra trực tiếp
+### When you need to add modules not inferred directly
 
-`jpackage` hỗ trợ `--add-modules module1,module2` để chuyển danh sách module bổ sung cho bước tạo runtime:
+`jpackage` supports `--add-modules module1,module2` to pass an additional module list to the runtime creation step:
 
 ~~~bash
 jpackage --type app-image --name ModularDemo --dest out --module-path mlib --module org.acme.app/org.acme.app.Main --add-modules java.logging
 ~~~
 
-Đây là ví dụ cú pháp; với chính ví dụ `ModularDemo` ở trên **không cần** thêm `java.logging`. Chỉ thêm module khi dependency thực tế của ứng dụng yêu cầu (ví dụ dùng dịch vụ, reflection hay cơ chế tải module động) và đã kiểm tra bằng test.
+This is a syntax example; for the `ModularDemo` example above, adding `java.logging` is **not needed**. Only add modules when the application's actual dependencies require them (such as services, reflection, or dynamic module loading) and verify with tests.
 
-**Đừng coi `--add-modules` là cách sửa main class sai.** Nó quyết định module bổ sung trong runtime, không thay đổi `org.acme.app.Main` thành lớp khác.
+**Do not treat `--add-modules` as a fix for a wrong main class.** It determines extra modules in the runtime, and does not change `org.acme.app.Main` into another class.
 
-### Tự tạo runtime bằng `jlink`
+### Building a runtime manually with `jlink`
 
-Với trường hợp cần runtime được kiểm soát riêng, có thể dùng `jlink` trước rồi cung cấp `--runtime-image` cho `jpackage`. Cơ chế đó **khác** việc chọn main class và không cần trong bài end-to-end cơ bản. Hãy bắt đầu bằng `jpackage` tự tạo runtime, sau đó mới tối ưu khi có yêu cầu cụ thể.
+In cases requiring a separately controlled runtime, you can run `jlink` first and then provide `--runtime-image` to `jpackage`. That mechanism is **distinct** from selecting the main class and is unnecessary for the basic end-to-end example. Start by letting `jpackage` generate the runtime, and only optimize when a specific requirement calls for it.
 
-**Lưu ý về hệ điều hành:** application image và native installer được đóng gói cho **OS nơi công cụ chạy**. Không dùng một image Linux như ứng dụng Windows; cần build trên từng OS đích, kèm JDK/toolchain phù hợp.
+**OS note:** application images and native installers are packaged for the **OS on which the tool runs**. Do not treat a Linux image as a Windows application; build on each target OS with the matching JDK/toolchain.
 
-## 11. App image không phải file installer
+## 11. An app image is not an installer file
 
-Khi dùng `--type app-image`, kết quả dùng để **kiểm thử launcher và runtime được bundle**, chưa phải bộ cài native. Điều đó có ích vì:
+When using `--type app-image`, the result is meant for **testing the bundled launcher and runtime**, not yet a native installer package. This is useful because:
 
-- Có thể chạy thử ứng dụng bằng **launcher của bundle**, không dựa vào JDK trên máy developer.
-- Có thể kiểm tra tài nguyên, dependency, JVM options và cấu trúc ứng dụng sau khi đóng gói.
-- Có thể kiểm tra hành vi chạy trên từng OS trước khi tạo installer.
-- Khi cần tùy biến image, tài liệu Oracle cho phép chỉnh sửa image rồi chạy `jpackage` lần nữa với `--app-image` để tạo installer.
+- You can test the application using the **bundle's launcher**, without relying on a JDK installed on a developer's machine.
+- You can inspect resources, dependencies, JVM options, and application layout after packaging.
+- You can verify runtime behavior on each OS before building an installer.
+- When image customization is needed, Oracle documentation allows modifying the image and then running `jpackage` again with `--app-image` to produce an installer.
 
-Nhưng cần nhớ:
+Remember, however:
 
-- Linux tạo cấu trúc launcher/ELF riêng của Linux; Windows tạo `.exe`; macOS tạo `.app`.
-- `jpackage` **không hỗ trợ cross-platform packaging** từ một OS sang OS khác.
-- Runtime trong app image do JDK dùng để build tạo ra; `--release 17` chỉ ràng buộc API/bytecode lúc compile, **không tự biến runtime được bundle thành Java 17**.
-- Khi phát hành thật, cần kiểm thử trên OS/kiến trúc mục tiêu, kiểm tra bản quyền và dependency, và thực hiện ký/notarize/installer theo chính sách hiện hành. Đó là bước phân phối sau khi đã chọn main module/class đúng.
+- Linux creates Linux-specific launcher/ELF structures; Windows creates `.exe`; macOS creates `.app`.
+- `jpackage` **does not support cross-platform packaging** from one OS to another.
+- The runtime inside the app image is generated by the JDK used for building; `--release 17` only constrains APIs/bytecode at compile time and **does not turn the bundled runtime into Java 17**.
+- For actual distribution, test on the target OS/architecture, audit licenses and dependencies, and perform signing/notarization/installer steps per current policy. Those are distribution steps after selecting the right main module/class.
 
-## 12. Checklist QA có thể dùng trong dự án
+## 12. QA checklist for projects
 
-| Kiểm tra | Lệnh hoặc bằng chứng | Mục đích |
+| Check | Command or evidence | Purpose |
 | --- | --- | --- |
-| Có JDK và công cụ `jpackage`? | `java --version`, `javac --version`, `jpackage --version` | Không dùng JRE thiếu công cụ build. |
-| Đúng mô-đun nguồn? | `module-info.java` khai báo `org.acme.app` | Không suy đoán theo file JAR. |
-| Main class có phương thức đúng? | `public static void main(String[] args)` | Điểm vào tương thích Java 17. |
-| Module graph hợp lệ? | `requires org.acme.message` và `exports org.acme.message` | App dùng được API thư viện. |
-| Compile có thành công? | `javac --release 17 --module-source-path src ...` | Tạo module descriptor và class file đúng. |
-| Modular JAR chứa module descriptor? | `jar --describe-module --file ...` | Phân biệt named module với JAR thường. |
-| Lệnh Java modular chạy? | `java --module-path mlib --module org.acme.app/org.acme.app.Main` | Xác nhận module path + entry point trước packaging. |
-| Chọn main module/class đúng? | `--module org.acme.app/org.acme.app.Main` | Không chọn nhầm module thư viện hoặc package. |
-| Tạo đúng loại đầu ra? | `--type app-image` | Không bất ngờ tạo installer mặc định. |
-| Launcher từ image chạy? | Chạy launcher trong `out` trên OS đích | Xác nhận chính bundle được tạo. |
-| Thiếu dependency runtime? | Chạy các tính năng chính, quan sát module/service loading | Không chỉ kiểm tra `main` in Hello. |
-| Windows console? | `--win-console` khi cần terminal | Tránh tưởng launcher không chạy vì stdout ẩn. |
-| Cross-OS? | Build/test riêng Windows/Linux/macOS | App image là native theo OS. |
-| An toàn phát hành? | Kiểm tra version/runtime, provenance, binary signing cần thiết | Không phân phối image chưa được xác minh. |
+| JDK and `jpackage` tool available? | `java --version`, `javac --version`, `jpackage --version` | Avoid using a JRE lacking build tools. |
+| Right source module? | `module-info.java` declares `org.acme.app` | Do not guess from JAR filenames. |
+| Main class has valid method? | `public static void main(String[] args)` | Entry point compatible with Java 17. |
+| Valid module graph? | `requires org.acme.message` and `exports org.acme.message` | App can use library APIs. |
+| Compilation succeeds? | `javac --release 17 --module-source-path src ...` | Produces valid module descriptors and class files. |
+| Modular JAR contains module descriptor? | `jar --describe-module --file ...` | Distinguishes named modules from plain JARs. |
+| Modular Java command runs? | `java --module-path mlib --module org.acme.app/org.acme.app.Main` | Verifies module path + entry point before packaging. |
+| Correct main module/class chosen? | `--module org.acme.app/org.acme.app.Main` | Avoids picking the library module or wrong package. |
+| Correct output type created? | `--type app-image` | Avoids unexpectedly creating the default installer. |
+| Image launcher runs? | Run the launcher in `out` on target OS | Verifies the generated bundle itself. |
+| Missing runtime dependency? | Exercise main features, watch module/service loading | Do not only test `main` printing Hello. |
+| Windows console? | `--win-console` when terminal output is needed | Avoid thinking the launcher failed because stdout is hidden. |
+| Cross-OS? | Build/test separately on Windows/Linux/macOS | App image is native per OS. |
+| Release safety? | Verify version/runtime, provenance, necessary binary signing | Do not distribute unverified images. |
 
-**Quan trọng:** việc `jpackage` trả exit code 0 mới chứng minh quá trình tạo image thành công ở mức công cụ. Một bài QA tốt vẫn phải **chạy launcher từ image** và kiểm tra logic ứng dụng.
+**Important:** `jpackage` exiting with code 0 only proves that image creation succeeded at the tool level. Good QA must still **run the launcher from the image** and verify application logic.
 
-## 13. Bài tập thực hành và đáp án
+## 13. Practice exercises and answers
 
-### Bài 1 — Chọn đúng module/class
+### Exercise 1 — Choose the right module/class
 
-Một dự án có:
+A project has:
 
 ~~~java
 module org.acme.app {
@@ -578,76 +578,76 @@ module org.acme.app {
 }
 ~~~
 
-và lớp `package org.acme.app; public class Main` có phương thức `main`. Hãy viết cờ chọn entry point.
+and class `package org.acme.app; public class Main` containing a `main` method. Write the flag to select the entry point.
 
-**Đáp án:** `--module org.acme.app/org.acme.app.Main`.
+**Answer:** `--module org.acme.app/org.acme.app.Main`.
 
-### Bài 2 — Sai ở đâu?
+### Exercise 2 — What is wrong here?
 
 ~~~bash
 jpackage --type app-image --module-path mlib --module org.acme.app --main-class org.acme.app.Main
 ~~~
 
-**Đáp án:** `--main-class` không được dùng thay phần lớp của `--module` trong chế độ modular. Viết `--module org.acme.app/org.acme.app.Main`.
+**Answer:** `--main-class` must not be used in place of the class part of `--module` in modular mode. Write `--module org.acme.app/org.acme.app.Main`.
 
-### Bài 3 — Vì sao main module không phải module thư viện?
+### Exercise 3 — Why is the main module not the library module?
 
-`org.acme.message` có class `Texts` để trả chuỗi nhưng **không có `main`**. `org.acme.app` chứa class `Main` và `requires org.acme.message`. Tại sao không chọn `--module org.acme.message`?
+`org.acme.message` contains the `Texts` class returning a string, but **has no `main`**. `org.acme.app` contains `Main` and `requires org.acme.message`. Why not select `--module org.acme.message`?
 
-**Đáp án:** module thư viện không khai báo điểm vào mong muốn; module ứng dụng mới là nơi chứa `Main.main(String[])`. `--module` chọn **module khởi chạy**, còn `--module-path` cho phép phân giải cả ứng dụng và dependency.
+**Answer:** the library module does not declare the intended entry point; the application module is the one containing `Main.main(String[])`. `--module` selects the **startup module**, while `--module-path` lets both the app and dependencies resolve.
 
-### Bài 4 — Bỏ phần `/main-class`
+### Exercise 4 — Omitting `/main-class`
 
-Nếu tạo lại JAR ứng dụng bằng:
+If the application JAR is recreated using:
 
 ~~~bash
 jar --create --file mlib/org.acme.app.jar --main-class org.acme.app.Main -C mods/org.acme.app .
 ~~~
 
-hãy viết lệnh chạy và lệnh packaging không có `/main-class`.
+write the run command and packaging command without `/main-class`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~bash
 java --module-path mlib --module org.acme.app
 jpackage --type app-image --name ModularDemoWithEntry --module-path mlib --module org.acme.app
 ~~~
 
-### Bài 5 — Hai lớp có `main`
+### Exercise 5 — Two classes with `main`
 
-Một module chứa `org.acme.app.Main` và `org.acme.app.AdminTool`. Nếu muốn launcher dành cho công cụ quản trị, chọn:
+A module contains `org.acme.app.Main` and `org.acme.app.AdminTool`. To create a launcher for the admin tool, choose:
 
 ~~~text
 --module org.acme.app/org.acme.app.AdminTool
 ~~~
 
-Không đặt tên ngắn `AdminTool` khi lớp thuộc package `org.acme.app`.
+Do not use the short name `AdminTool` when the class belongs to package `org.acme.app`.
 
-### Bài 6 — Windows không thấy stdout
+### Exercise 6 — Windows shows no stdout
 
-Bạn tạo image thành công trên Windows, chạy `ModularDemo.exe` nhưng terminal không hiện output. Lý do khả dĩ và cách xử lý?
+You create an image successfully on Windows and run `ModularDemo.exe`, but the terminal shows no output. Possible reason and fix?
 
-**Đáp án:** launcher mặc định có thể không phải console launcher. Dùng `--win-console` **khi build image trên Windows** nếu ứng dụng cần xuất console. Đồng thời kiểm tra mã thoát/log, không chỉ quan sát cửa sổ terminal.
+**Answer:** the default launcher may not be a console launcher. Use `--win-console` **when building the image on Windows** if the app needs console output. Also check the exit code/logs rather than only watching the terminal window.
 
-### Bài 7 — Module dependency vắng mặt
+### Exercise 7 — Missing dependency module
 
-`java --module-path mlib --module org.acme.app/org.acme.app.Main` báo không tìm thấy `org.acme.message`.
+`java --module-path mlib --module org.acme.app/org.acme.app.Main` reports that `org.acme.message` cannot be found.
 
-**Đáp án:** đảm bảo `mlib/org.acme.message.jar` được tạo từ module đã compile và nằm trong module path, rồi kiểm tra `module-info.java` bằng `jar --describe-module`. Không giải quyết bằng cách thay main module thành module thư viện.
+**Answer:** ensure `mlib/org.acme.message.jar` is built from the compiled module and resides on the module path, then inspect `module-info.java` via `jar --describe-module`. Do not try to fix this by changing the main module to the library module.
 
-### Bài 8 — Runtime build với JDK 25, bytecode target 17
+### Exercise 8 — Runtime built with JDK 25, bytecode target 17
 
-`javac --release 17` tạo class tương thích Java 17, nhưng khi `jpackage` chạy bằng JDK 25 thì runtime trong app image thường do JDK 25 tạo. **Đừng** diễn giải `--release 17` là ép app image chứa JDK 17. Muốn kiểm soát phiên bản runtime phải chọn **JDK build** hoặc cung cấp runtime image theo quy trình được phê duyệt.
+`javac --release 17` produces Java 17-compatible classes, yet when `jpackage` runs with JDK 25 the runtime in the app image is typically built from JDK 25. **Do not** interpret `--release 17` as forcing the app image to contain JDK 17. To control the runtime version, choose the **build JDK** or supply a runtime image following an approved process.
 
-## 14. Các nguồn kỹ thuật còn áp dụng
+## 14. Current technical sources
 
-1. [Oracle Java SE 25 — `jpackage` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): cú pháp `--module module-name[/main-class]`, `--module-path`, `--type app-image` và việc `--main-class` chỉ dùng khi `--main-jar`.
-2. [Oracle Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): chọn main module/class trong ứng dụng modular, default package format, tạo runtime bằng `jlink`.
-3. [Oracle Java SE 25 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): tạo app image, kiểm thử/tùy biến rồi đóng gói installer.
+1. [Oracle Java SE 25 — `jpackage` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): syntax for `--module module-name[/main-class]`, `--module-path`, `--type app-image`, and the rule that `--main-class` is only used with `--main-jar`.
+2. [Oracle Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): selecting main module/class in modular apps, default package format, creating runtimes with `jlink`.
+3. [Oracle Java SE 25 — Image and Runtime Modifications](https://docs.oracle.com/en/java/javase/25/jpackage/image-and-runtime-modifications.html): creating an app image, testing/customizing, and then packaging an installer.
 4. [Oracle Java SE 25 — `java` launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `java --module-path ... --module module[/mainclass]`.
-5. [Oracle Java SE 25 — `javac`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--module`/`-m`, `--release`, biên dịch named modules.
-6. [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` trở thành công cụ chính thức từ Java 16, sau hai lần incubation tại Java 14/15.
-7. [Oracle JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): thay module `jdk.incubator.jpackage` thành công cụ production `jdk.jpackage`, tránh tài liệu cũ.
-8. [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): cấu trúc app image trên Linux/macOS/Windows và yêu cầu build trên từng hệ điều hành đích.
+5. [Oracle Java SE 25 — `javac`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--module`/`-m`, `--release`, compiling named modules.
+6. [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` becoming an official tool in Java 16, after two incubations in Java 14/15.
+7. [Oracle JDK 16 Release Notes](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): replacing the `jdk.incubator.jpackage` module with the production `jdk.jpackage` tool, avoiding outdated documentation.
+8. [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html): app image layout on Linux/macOS/Windows and the requirement to build on each target OS.
 
-**Ghi nhớ:** với ứng dụng modular, **`--module-path` cho biết nơi tìm các module**, còn **`--module moduleName[/fully.qualified.Main]` chọn mô-đun khởi chạy và lớp `main`**. Nếu modular JAR đã ghi main class, có thể bỏ phần `/mainClass`; nếu chưa, hãy chỉ rõ. Dùng `--type app-image` để tạo bundle có launcher/runtime, kiểm chứng bằng `java --module` trước và chạy launcher trong app image sau. Đây là cách dùng `jpackage` chính thức còn áp dụng, không sử dụng cơ chế incubating cũ.
+**Remember:** for modular applications, **`--module-path` specifies where to find the modules**, while **`--module moduleName[/fully.qualified.Main]` selects the startup module and `main` class**. If the modular JAR already records the main class, `/mainClass` can be omitted; if not, specify it explicitly. Use `--type app-image` to create a bundle with launcher/runtime, verify with `java --module` first, and run the launcher inside the app image afterward. This is the official `jpackage` usage applicable today, without using the old incubating mechanism.

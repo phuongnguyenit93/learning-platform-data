@@ -1,17 +1,17 @@
-# Ghép các yêu cầu HTTP độc lập bằng `CompletableFuture.allOf` (Java 11 trở lên)
+# Combining Independent HTTP Requests with `CompletableFuture.allOf` (Java 11 and Later)
 
-## 1. Bài toán: gọi nhiều endpoint độc lập mà không đợi tuần tự
+## 1. Problem: Calling Multiple Independent Endpoints Without Waiting Sequentially
 
-Giả sử màn hình tổng quan cần ba nguồn dữ liệu:
+Suppose an overview screen needs three data sources:
 
-- `GET /profile` — hồ sơ người dùng;
-- `GET /orders` — danh sách đơn hàng;
-- `GET /settings` — cấu hình hiển thị.
+- `GET /profile` — user profile;
+- `GET /orders` — order list;
+- `GET /settings` — display settings.
 
-Ba endpoint này **không cần kết quả của nhau** để tạo request. Nếu thực hiện tuần tự bằng `HttpClient.send(...)`, ứng dụng phải hoàn thành request trước rồi mới gửi request sau:
+These three endpoints **do not depend on each other's results** to construct their requests. If executed sequentially with `HttpClient.send(...)`, the application must finish each request before sending the next:
 
 ```java
-// Cách đồng bộ, tuần tự: mỗi send(...) chờ phản hồi.
+// Synchronous, sequential approach: each send(...) waits for a response.
 HttpResponse<String> profile = client.send(
         profileRequest, HttpResponse.BodyHandlers.ofString());
 HttpResponse<String> orders = client.send(
@@ -20,22 +20,22 @@ HttpResponse<String> settings = client.send(
         settingsRequest, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đoạn mã trên là **minh họa đặt trong phương thức có khai báo exception**, không phải một chương trình độc lập. Thời gian chờ end-to-end có thể gần tổng các lần gọi mạng, cộng thời gian xử lý.
+The code snippet above is **an illustration inside a method declaring exceptions**, not a standalone program. End-to-end wait time can approach the sum of all network calls plus processing time.
 
-Trong Java 11, `HttpClient.sendAsync(...)` trả về `CompletableFuture<HttpResponse<T>>`. Ta có thể khởi phát ba request **trước khi chờ kết quả**, rồi ghép các future bằng:
+In Java 11, `HttpClient.sendAsync(...)` returns a `CompletableFuture<HttpResponse<T>>`. You can launch all three requests **before waiting for results**, then combine the futures with:
 
 ```java
 CompletableFuture<Void> all = CompletableFuture.allOf(
         profileFuture, ordersFuture, settingsFuture);
 ```
 
-`allOf` tạo một **điểm đồng bộ hóa**: future tổng hợp hoàn thành khi **tất cả** các future đầu vào hoàn thành. Nếu không có lỗi, từ thời điểm đó có thể lấy từng kết quả riêng lẻ để tạo DTO, danh sách hoặc phản hồi tổng hợp.
+`allOf` creates a **synchronization point**: the composite future completes when **all** input futures complete. If there are no errors, from that point on you can retrieve each individual result to construct a DTO, list, or aggregated response.
 
-**Mấu chốt:** `allOf` không tự gửi HTTP request, không tự chạy song song bằng cách tạo thread và **không tự trả một danh sách kết quả**. Tính bất đồng bộ đến từ những request đã được khởi phát bằng `sendAsync`; `allOf` chỉ kết hợp trạng thái hoàn thành của chúng.
+**Key takeaway:** `allOf` does not itself send HTTP requests, does not create threads to force parallelism, and **does not return a list of results**. Asynchrony comes from initiating the requests with `sendAsync`; `allOf` only combines their completion status.
 
-## 2. Phân biệt ba việc: khởi phát, chờ đủ, lấy kết quả
+## 2. Separating Three Actions: Initiate, Await All, Retrieve Results
 
-Có thể mô tả luồng như sau:
+The flow can be illustrated as:
 
 ```text
                  ┌── sendAsync(GET /profile) ── futureProfile ─┐
@@ -48,18 +48,18 @@ Main thread ─────┼── sendAsync(GET /orders)  ── futureOrders
                                                           thenApply / results
 ```
 
-Các bước đúng:
+Correct steps:
 
-1. Xây `HttpRequest` cho từng endpoint.
-2. Gọi `sendAsync(...)` cho **tất cả** request độc lập. Mỗi lời gọi trả một `CompletableFuture` tương ứng.
-3. Gọi `CompletableFuture.allOf(...)` với những future đã được tạo.
-4. Xây một dependent stage bằng `thenApply`, `thenAccept` hoặc `thenRun` để xử lý khi cả nhóm hoàn tất.
-5. Chỉ ở ranh giới cần chờ trong ứng dụng CLI/test, gọi `join()` hoặc `get()` trên future tổng hợp. Trong ứng dụng bất đồng bộ thuần túy, nên trả về stage thay vì chặn thread hiện tại.
+1. Build an `HttpRequest` for each endpoint.
+2. Call `sendAsync(...)` for **all** independent requests. Each call returns a corresponding `CompletableFuture`.
+3. Call `CompletableFuture.allOf(...)` with the created futures.
+4. Build a dependent stage using `thenApply`, `thenAccept`, or `thenRun` to process once the entire group completes.
+5. Only at a boundary requiring waiting in a CLI/test application, call `join()` or `get()` on the composite future. In a purely asynchronous application, return the stage instead of blocking the current thread.
 
-Đừng làm thế này:
+Do not do this:
 
 ```java
-// SAI mục tiêu song hành: join ngay sau mỗi sendAsync.
+// WRONG for concurrency goals: joining right after each sendAsync.
 String profile = client.sendAsync(profileRequest, textHandler)
         .thenApply(HttpResponse::body).join();
 
@@ -67,9 +67,9 @@ String orders = client.sendAsync(ordersRequest, textHandler)
         .thenApply(HttpResponse::body).join();
 ```
 
-Bởi vì lời gọi `join()` đầu tiên chặn luồng hiện tại trước khi `sendAsync` thứ hai được thực hiện. Nếu yêu cầu độc lập, cách này làm mất lợi ích của việc khởi phát chúng sớm.
+Because the first `join()` call blocks the current thread before the second `sendAsync` is even executed. When requests are independent, this forfeits the benefit of starting them early.
 
-Một phiên bản đúng ở mức ý tưởng:
+A conceptually correct version:
 
 ```java
 CompletableFuture<HttpResponse<String>> profileFuture =
@@ -85,41 +85,41 @@ CompletableFuture<String> combined = both.thenApply(ignored ->
         ordersFuture.join().body());
 ```
 
-Phần trên sử dụng các biến đã khởi tạo (client, request, handler), nên là **code minh họa**. Đọc `join()` trong `thenApply` của một `allOf` đã hoàn thành **bình thường** là phù hợp, vì lúc đó các future thành phần đều đã hoàn tất bình thường; không có bước chờ mạng tuần tự mới.
+The snippet above uses pre-initialized variables (`client`, `request`, `handler`), so it is **illustrative code**. Calling `join()` inside `thenApply` of an `allOf` that has completed **normally** is appropriate, because all component futures have already completed normally at that point; there is no new sequential network wait.
 
-## 3. Hợp đồng `CompletableFuture.allOf` trong Java 11
+## 3. The `CompletableFuture.allOf` Contract in Java 11
 
-Chữ ký API:
+API signature:
 
 ```java
 public static CompletableFuture<Void> allOf(
         CompletableFuture<?>... cfs)
 ```
 
-| Trường hợp | Hành vi chính thức |
+| Case | Official behavior |
 | --- | --- |
-| Tất cả các future đầu vào hoàn thành bình thường | Future do `allOf` trả về hoàn thành bình thường, giá trị là `null` vì kiểu `Void` |
-| Có ít nhất một future hoàn thành exceptionally | Future tổng hợp hoàn thành exceptionally; `join()` thường ném `CompletionException` chứa nguyên nhân |
-| Một future vẫn đang chạy | `allOf` chưa hoàn thành theo hợp đồng "khi tất cả hoàn thành" |
-| Mảng đầu vào rỗng | Trả một future **đã hoàn thành bình thường** với `null` |
-| Mảng đầu vào hoặc một phần tử là `null` | Ném `NullPointerException` |
-| Các future có kiểu kết quả khác nhau | Được chấp nhận qua `CompletableFuture<?>...`; vẫn cần lấy kết quả từ từng future |
+| All input futures complete normally | The future returned by `allOf` completes normally with `null` because its type is `Void` |
+| At least one future completes exceptionally | The composite future completes exceptionally; `join()` typically throws `CompletionException` wrapping the cause |
+| One future is still running | `allOf` is not yet complete under the "when all complete" contract |
+| Empty input array | Returns a future **already completed normally** with `null` |
+| Input array or any element is `null` | Throws `NullPointerException` |
+| Futures have different result types | Accepted via `CompletableFuture<?>...`; results must still be extracted from each future |
 
-Theo Javadoc, **kết quả của các future thành phần không xuất hiện trong kết quả của `allOf`**. Vì vậy không thể gán:
+Per the Javadoc, **the results of the component futures are not included in the result of `allOf`**. Therefore you cannot write:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // CompletableFuture<List<String>> results =
 //         CompletableFuture.allOf(futureA, futureB);
 ```
 
-`allOf` chỉ cho ta `CompletableFuture<Void>`. Nếu cần `List<String>`, phải tạo thêm stage chuyển các future thành phần thành danh sách **sau khi tất cả đã hoàn tất**.
+`allOf` only gives `CompletableFuture<Void>`. If you need `List<String>`, you must add a stage that collects the component futures into a list **after all have completed**.
 
-### `allOf` không có nghĩa là "thành công HTTP"
+### `allOf` Does Not Mean "HTTP Success"
 
-`HttpClient.sendAsync` hoàn thành **bình thường** khi nhận một `HttpResponse<T>` hợp lệ, ngay cả khi server trả status `404` hoặc `500`. HTTP status không tự động biến thành exception Java.
+`HttpClient.sendAsync` completes **normally** upon receiving a valid `HttpResponse<T>`, even if the server returns status `404` or `500`. HTTP statuses do not automatically turn into Java exceptions.
 
-Do đó phải định nghĩa thế nào là response hợp lệ cho nghiệp vụ:
+Therefore you must define what constitutes a valid response for business logic:
 
 ```java
 CompletableFuture<String> task =
@@ -135,13 +135,13 @@ CompletableFuture<String> task =
         });
 ```
 
-Trong ví dụ, response khác `200` khiến future kết quả hoàn thành exceptionally. Nếu chỉ ghép các future `sendAsync` gốc mà **không kiểm tra status**, `allOf` có thể hoàn thành bình thường dù một endpoint trả `404`.
+In this example, any response other than `200` causes the resulting future to complete exceptionally. If you only combine raw `sendAsync` futures **without checking status**, `allOf` can complete normally even when an endpoint returns `404`.
 
-Cũng cần phân biệt **lỗi transport** (DNS, timeout, kết nối, TLS, I/O...) với **status HTTP do server trả**. Lỗi transport có thể khiến future `sendAsync` hoàn thành exceptionally; status `4xx/5xx` chỉ là dữ liệu của response cho đến khi code chủ động diễn giải nó.
+Also distinguish **transport errors** (DNS, timeout, connection, TLS, I/O, etc.) from **HTTP statuses returned by the server**. Transport errors cause the `sendAsync` future to complete exceptionally; `4xx/5xx` statuses are merely response data until code actively interprets them.
 
-## 4. Mẫu triển khai chuẩn: `sendAsync` + kiểm tra status + `allOf` + `thenApply`
+## 4. Standard Implementation Pattern: `sendAsync` + Status Check + `allOf` + `thenApply`
 
-Một phương thức gọi API trả `CompletableFuture<String>` có thể được viết như sau (đây là **method đặt trong một lớp**, đã import các API cần dùng):
+An API-calling helper method returning `CompletableFuture<String>` can be written as follows (this is a **method inside a class** with required APIs imported):
 
 ```java
 static CompletableFuture<String> fetch(
@@ -166,9 +166,9 @@ static CompletableFuture<String> fetch(
 }
 ```
 
-`HttpClient` là đối tượng có thể tái sử dụng cho nhiều request; Java 11 không yêu cầu phải tạo client mới cho mỗi endpoint. Builder nhận URI đã xác định, timeout và phương thức HTTP. `BodyHandlers.ofString(StandardCharsets.UTF_8)` giải mã response body bằng UTF-8 theo hợp đồng của ví dụ.
+`HttpClient` is reusable across multiple requests; Java 11 does not require creating a new client per endpoint. The builder takes the resolved URI, timeout, and HTTP method. `BodyHandlers.ofString(StandardCharsets.UTF_8)` decodes the response body as UTF-8 per the example's contract.
 
-Sau đó tạo ba request độc lập:
+Then create three independent requests:
 
 ```java
 CompletableFuture<String> profile = fetch(
@@ -187,15 +187,15 @@ CompletableFuture<String> dashboard = all.thenApply(ignored ->
         + ", settings=" + settings.join());
 ```
 
-Ở đây `dashboard` là một future mới chứa **kết quả ứng dụng**, không phải future mà `allOf` trực tiếp trả về. Khi tất cả thành công, thứ tự hiển thị `profile, orders, settings` do **code ghép chuỗi** quyết định, không phải thứ tự hoàn thành trên mạng.
+Here `dashboard` is a new future containing the **application result**, not the future returned directly by `allOf`. When all succeed, the display order `profile, orders, settings` is determined by **the string-joining code**, not the completion order on the network.
 
-Nếu một request lỗi, `all` hoàn thành exceptionally và `thenApply` của nó **không được chạy**. Tùy hợp đồng của ứng dụng, bạn có thể để lỗi lan truyền hoặc chuyển từng lỗi thành một kết quả fallback trước khi ghép. Hai chiến lược có ngữ nghĩa khác nhau, sẽ được phân tích bên dưới.
+If one request fails, `all` completes exceptionally and its `thenApply` **is not executed**. Depending on the application contract, you may let the error propagate or convert each error into a fallback result before combining. The two strategies have different semantics and will be analyzed below.
 
-## 5. Chương trình đầy đủ, chạy được trên Java 11: ba request độc lập và một request lỗi
+## 5. Complete Runnable Java 11 Program: Three Independent Requests and One Failing Request
 
-Ví dụ tạo một HTTP server **nội bộ** bằng module `jdk.httpserver` để bảo đảm có thể chạy/test mà không cần Internet. Nó không phải lời khuyên dùng `HttpServer` làm production server; mục đích chỉ là có endpoint deterministic.
+The example creates an **internal** HTTP server using the `jdk.httpserver` module so it can run and be tested without Internet access. It is not a recommendation to use `HttpServer` as a production server; the goal is simply deterministic endpoints.
 
-Tạo file **`AllOfIndependentRequestsDemo.java`**:
+Create the file **`AllOfIndependentRequestsDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -263,7 +263,7 @@ public class AllOfIndependentRequestsDemo {
                     server.getAddress().getPort() + "/");
             HttpClient client = HttpClient.newHttpClient();
 
-            // Khởi phát cả ba request mà không join từng request.
+            // Launch all three requests without joining each request individually.
             CompletableFuture<String> profile =
                     fetch(client, base, "/profile");
             CompletableFuture<String> orders =
@@ -284,7 +284,7 @@ public class AllOfIndependentRequestsDemo {
                     (all.join() == null));
             System.out.println(summary.join());
 
-            // Trường hợp một HTTP response có status 404.
+            // Case where one HTTP response has status 404.
             CompletableFuture<String> missing =
                     fetch(client, base, "/missing");
             CompletableFuture<String> sibling =
@@ -309,14 +309,14 @@ public class AllOfIndependentRequestsDemo {
 }
 ```
 
-Biên dịch bằng JDK 11 hoặc mới hơn:
+Compile with JDK 11 or newer:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver AllOfIndependentRequestsDemo.java
 java --add-modules jdk.httpserver AllOfIndependentRequestsDemo
 ```
 
-**Kết quả stdout đã kiểm tra:**
+**Verified stdout output:**
 
 ```text
 allOfIsVoid=true
@@ -327,44 +327,44 @@ sibling=PROFILE
 emptyAllOfDone=true
 ```
 
-### Giải thích từng kết quả
+### Explaining Each Output
 
-- `allOfIsVoid=true`: giá trị trả về của `all.join()` là `null` vì future tổng hợp có kiểu `Void`. Đây **không** phải mất dữ liệu: dữ liệu vẫn nằm trong `profile`, `orders`, `settings`.
-- Dòng `profile=...` in theo **thứ tự ghép trong `thenApply`**, không phụ thuộc request nào nhận được response trước.
-- `failure=IllegalStateException`: `fetch` chủ động biến HTTP `404` thành lỗi nghiệp vụ; `allOf(...).join()` ném `CompletionException` bọc nguyên nhân.
-- `message=/missing: HTTP 404`: message của exception gốc. Nếu không kiểm tra status trong `fetch`, một `HttpResponse` với status `404` có thể vẫn hoàn thành bình thường.
-- `sibling=PROFILE`: request độc lập còn lại vẫn có thể hoàn thành dù request cùng batch lỗi. `allOf` không tự "undo" request đã hoàn thành.
-- `emptyAllOfDone=true`: `allOf()` không có phần tử trả về một future đã hoàn thành bình thường theo Javadoc.
+- `allOfIsVoid=true`: the return value of `all.join()` is `null` because the composite future has type `Void`. This is **not** data loss: the data remains inside `profile`, `orders`, and `settings`.
+- The `profile=...` line prints in **the merge order inside `thenApply`**, regardless of which request received its response first.
+- `failure=IllegalStateException`: `fetch` explicitly turns HTTP `404` into a business error; `allOf(...).join()` throws `CompletionException` wrapping the cause.
+- `message=/missing: HTTP 404`: the message of the underlying exception. Without checking status in `fetch`, an `HttpResponse` with status `404` would still complete normally.
+- `sibling=PROFILE`: the other independent request can still complete even when a sibling in the same batch fails. `allOf` does not automatically "undo" completed requests.
+- `emptyAllOfDone=true`: `allOf()` with zero arguments returns a future that is already completed normally per the Javadoc.
 
-Chương trình không in log từ các request khi chúng hoàn thành vì thứ tự callback có thể thay đổi giữa các lần chạy. Các dòng stdout ở trên **ổn định** do kết quả được lấy sau barrier và in theo một thứ tự xác định.
+The program does not print logs from requests as they complete because callback order can vary across runs. The stdout lines above are **deterministic** because results are read after the barrier and printed in a fixed order.
 
-## 6. `allOf` có tạo song song thật không?
+## 6. Does `allOf` Create Real Parallelism?
 
-`CompletableFuture.allOf` **không phải bộ lập lịch** và không trực tiếp tạo HTTP request. `sendAsync` trả future cho thao tác I/O bất đồng bộ; ba lời gọi được khởi phát trước khi chờ, nên các thao tác có cơ hội **overlap** về thời gian.
+`CompletableFuture.allOf` **is not a scheduler** and does not directly issue HTTP requests. `sendAsync` returns a future for an asynchronous I/O operation; three calls are initiated before waiting, giving the operations the opportunity to **overlap** in time.
 
-So sánh sơ đồ thời gian giả định:
+Hypothetical timeline comparison:
 
 ```text
-CÁCH TUẦN TỰ
+SEQUENTIAL APPROACH
 GET A [------] GET B [------] GET C [------]
-Tổng thời gian xấp xỉ tổng các độ trễ
+Total time roughly equals sum of latencies
 
-CÁCH ASYNC ĐỘC LẬP
+INDEPENDENT ASYNC APPROACH
 GET A [-------]
 GET B [-----------]
 GET C [-----]
                   ^
               allOf completed
-Tổng thời gian có thể gần độ trễ của request chậm nhất
+Total time can approach latency of slowest request
 ```
 
-Đây chỉ là hình minh họa, **không phải cam kết thời gian thực thi**. Thời gian thực tế còn phụ thuộc DNS/TLS, connection pool, HTTP/1.1 hay HTTP/2, giới hạn máy chủ, băng thông, thread/executor, server xử lý song song hay tuần tự, tải máy và chính sách retry.
+This is only an illustration, **not a timing guarantee**. Actual duration depends on DNS/TLS, connection pools, HTTP/1.1 vs HTTP/2, server limits, bandwidth, threads/executors, whether the server processes requests in parallel or sequentially, machine load, and retry policies.
 
-Mục tiêu của `allOf` là diễn đạt **"cần tất cả"**. Nó không làm những tác vụ phụ thuộc nhau trở thành độc lập, không bảo đảm giảm latency trong mọi tình huống và không thay thế giới hạn số request đồng thời.
+The purpose of `allOf` is to express **"need all"**. It does not make dependent tasks independent, does not guarantee lower latency in all scenarios, and does not substitute for limiting concurrent requests.
 
-## 7. Tập số lượng yêu cầu động: dùng `List` và `CompletableFuture<?>[]`
+## 7. Dynamic Number of Requests: Using `List` and `CompletableFuture<?>[]`
 
-Khi số endpoint thay đổi theo cấu hình, thay vì truyền thủ công ba biến:
+When the number of endpoints varies by configuration, instead of manually passing three variables:
 
 ```java
 import java.util.List;
@@ -386,19 +386,19 @@ CompletableFuture<List<String>> results = all.thenApply(ignored ->
                 .collect(Collectors.toList()));
 ```
 
-Đây là **đoạn trong phương thức** đã có `client` và `base`. Ý nghĩa:
+This is a **snippet inside a method** where `client` and `base` already exist. Meaning:
 
-1. `List.of(...)` giữ ba future. Tất cả đã được tạo qua `fetch/sendAsync` trước khi gọi `allOf`.
-2. `toArray(new CompletableFuture<?>[0])` đưa chúng về varargs array mà `allOf` yêu cầu.
-3. `all.thenApply(...)` chỉ chạy khi tất cả hoàn thành **bình thường**.
-4. `join()` lúc đó lấy dữ liệu của các future đã xong, không khởi phát thêm request.
-5. `Collectors.toList()` tạo `List<String>` có kết quả theo thứ tự của danh sách `futures`, **không theo thứ tự response đến**.
+1. `List.of(...)` holds three futures. All were created via `fetch/sendAsync` before calling `allOf`.
+2. `toArray(new CompletableFuture<?>[0])` converts them to the varargs array required by `allOf`.
+3. `all.thenApply(...)` runs only when all complete **normally**.
+4. `join()` at that moment retrieves the values of already-completed futures without initiating more requests.
+5. `Collectors.toList()` builds a `List<String>` containing results in the order of the `futures` list, **not in response arrival order**.
 
-Trong Java 11, dùng `collect(Collectors.toList())`. `Stream.toList()` là API được thêm ở Java 16, nên **không dùng nếu cần biên dịch `--release 11`**.
+In Java 11, use `collect(Collectors.toList())`. `Stream.toList()` was added in Java 16, so **do not use it if compiling with `--release 11`**.
 
-Với danh sách đã biết số lượng lớn, cần kiểm soát concurrency thay vì tạo hàng nghìn request cùng lúc. `allOf` bản thân không có mức giới hạn số future hay semaphore.
+When a list can be large, control concurrency rather than creating thousands of requests at once. `allOf` itself has no cap on the number of futures or semaphore.
 
-### Tập rỗng
+### Empty Collection
 
 ```java
 List<CompletableFuture<String>> futures = List.of();
@@ -409,13 +409,13 @@ CompletableFuture<Void> all = CompletableFuture.allOf(
 System.out.println(all.isDone()); // true
 ```
 
-Nếu ứng dụng cần một danh sách kết quả rỗng, có thể tạo tiếp stage `thenApply` trả `List.of()`; không cần coi tập rỗng là lỗi trừ khi **nghiệp vụ** yêu cầu ít nhất một endpoint.
+If the application needs an empty result list, you can chain a `thenApply` returning `List.of()`; an empty collection need not be treated as an error unless **business rules** require at least one endpoint.
 
-## 8. Lỗi và cách tổng hợp: fail batch hay cho phép kết quả từng phần?
+## 8. Errors and Aggregation Strategies: Fail Batch or Allow Partial Results?
 
-### 8.1. Khi một future lỗi, `allOf` cũng lỗi
+### 8.1. When One Future Fails, `allOf` Also Fails
 
-`allOf` hoàn thành **sau khi tất cả future thành phần hoàn thành**, nhưng nếu ít nhất một thành phần hoàn thành exceptionally, future tổng hợp cũng exceptionally. Khi gọi `join()`:
+`allOf` completes **after all component futures complete**, but if at least one component completes exceptionally, the composite future also completes exceptionally. When calling `join()`:
 
 ```java
 try {
@@ -426,15 +426,15 @@ try {
 }
 ```
 
-`join()` sử dụng exception không checked; trong các tình huống bị hủy có thể gặp `CancellationException`, nên luồng xử lý lỗi thực tế cũng cần chính sách cancellation. `get()` là phương án khác nhưng ném `InterruptedException` và `ExecutionException` (checked), cần xử lý khác.
+`join()` uses an unchecked exception; in cancellation scenarios you may encounter `CancellationException`, so real error-handling flows also need a cancellation policy. `get()` is an alternative, throwing checked `InterruptedException` and `ExecutionException`, requiring different handling.
 
-Nếu nhiều thành phần cùng lỗi, `allOf` **không tự tạo một danh sách đầy đủ tất cả lỗi**. Nguyên nhân xuất hiện trên future tổng hợp chỉ phản ánh một lỗi; khi cần chẩn đoán đầy đủ, kiểm tra outcome của **từng future**.
+If multiple components fail together, `allOf` **does not automatically produce a complete list of all errors**. The cause exposed on the composite future reflects only one failure; when full diagnostics are needed, inspect the outcome of **each individual future**.
 
-Không nhầm `allOf` với hệ thống transaction: request đã thành công không tự rollback khi request khác lỗi. HTTP POST/PUT có side effect càng cần cơ chế idempotency/compensation riêng do hệ thống thiết kế.
+Do not confuse `allOf` with a transaction system: a succeeded request is not automatically rolled back when another request fails. HTTP POST/PUT requests with side effects especially require dedicated idempotency/compensation mechanisms designed by the system.
 
-### 8.2. Ngăn HTTP status xấu đi qua nhánh thành công
+### 8.2. Preventing Bad HTTP Statuses from Entering the Success Path
 
-`sendAsync` hoàn thành bình thường với `HttpResponse<String>` cả khi response status `404`. Để "batch thành công" có nghĩa tất cả API trả status được chấp nhận, hãy thực hiện chuyển đổi ở **mỗi request** trước `allOf`:
+`sendAsync` completes normally with `HttpResponse<String>` even on status `404`. For "batch succeeded" to mean every API returned an acceptable status, apply the check on **each request** before `allOf`:
 
 ```java
 CompletableFuture<String> profile = fetch(...);
@@ -444,11 +444,11 @@ CompletableFuture<Void> all =
         CompletableFuture.allOf(profile, orders);
 ```
 
-`fetch(...)` ở ví dụ trên kiểm tra `statusCode()` và throw nếu != 200. Với API có status hợp lệ khác (201, 204, 206...), điều chỉnh điều kiện theo contract. Ví dụ `204 No Content` thường không có body; đừng áp logic `200 + body phải có` lên tất cả HTTP endpoint.
+`fetch(...)` in the earlier example checks `statusCode()` and throws if != 200. For APIs with other valid statuses (201, 204, 206, etc.), adjust the condition to match the contract. For instance, `204 No Content` typically has no body; do not apply `200 + body must be present` blindly to every HTTP endpoint.
 
-### 8.3. Kết quả từng phần bằng `exceptionally`
+### 8.3. Partial Results with `exceptionally`
 
-Nếu màn hình cho phép một phần dữ liệu thiếu nhưng vẫn hiển thị phần còn lại, chuyển lỗi của **mỗi request** thành một giá trị dự phòng:
+If a screen allows some data to be missing while displaying the rest, convert errors on **each request** into a fallback value:
 
 ```java
 CompletableFuture<String> profile = fetch(
@@ -465,29 +465,29 @@ CompletableFuture<String> overview = all.thenApply(ignored ->
         profile.join() + " | " + optionalOrders.join());
 ```
 
-Khi `fetch("/missing")` hoàn thành exceptionally, `exceptionally(...)` chạy và tạo future tiếp theo **hoàn thành bình thường** với giá trị `"ORDERS_UNAVAILABLE"`. Vì thế `allOf(profile, optionalOrders)` có thể thành công.
+When `fetch("/missing")` completes exceptionally, `exceptionally(...)` runs and yields a subsequent future that **completes normally** with `"ORDERS_UNAVAILABLE"`. Thus `allOf(profile, optionalOrders)` can succeed.
 
-Phải chọn rõ ngữ nghĩa:
+Choose the semantics explicitly:
 
-- **Tất cả bắt buộc:** để exception lan truyền; không tạo dashboard giả đủ dữ liệu.
-- **Một số nguồn tùy chọn:** dùng fallback từng nguồn, có biểu diễn rõ `unavailable`.
-- **Cần biết nguồn nào lỗi và nguyên nhân:** dùng `handle((value, error) -> ...)` để chuyển mỗi future thành một đối tượng kết quả có `success/error`, rồi tổng hợp chúng.
+- **All required:** let exceptions propagate; do not fabricate a dashboard pretending all data is present.
+- **Some optional sources:** apply per-source fallbacks, clearly indicating `unavailable`.
+- **Need to know which source failed and why:** use `handle((value, error) -> ...)` to turn each future into a result object carrying `success/error`, then aggregate them.
 
-Không nên dùng `allOf(...).exceptionally(error -> null)` và ngay sau đó `join()` toàn bộ future thành phần: bước "nuốt" lỗi của `allOf` không biến các future lỗi thành thành công; `join()` trên future lỗi vẫn ném exception.
+Do not use `allOf(...).exceptionally(error -> null)` and then immediately `join()` all component futures: swallowing the error on `allOf` does not turn failed child futures into successes; `join()` on a failed child future will still throw an exception.
 
-### 8.4. Không tự động hủy request độc lập còn lại
+### 8.4. Remaining Independent Requests Are Not Automatically Cancelled
 
-`allOf` không tự động dừng/cancel những future HTTP đang chạy khi một thành phần gặp exception. Các request độc lập có thể tiếp tục và hoàn thành, như `sibling=PROFILE` trong chương trình mẫu.
+`allOf` does not automatically stop or cancel running HTTP futures when one component throws an exception. Independent requests can continue and finish, as shown by `sibling=PROFILE` in the sample program.
 
-Nếu chính sách nghiệp vụ là dừng các request không còn cần thiết, ứng dụng phải thiết kế logic cancellation/timeout phù hợp. Lưu ý cancellation của `CompletableFuture` và việc hủy I/O HTTP thực tế **không phải một transaction rollback bảo đảm**: một request có thể đã được server nhận hoặc xử lý trước thời điểm hủy.
+If business policy dictates stopping no-longer-needed requests, the application must design appropriate cancellation/timeout logic. Note that `CompletableFuture` cancellation and actual HTTP I/O cancellation **are not a guaranteed transaction rollback**: a request may already have been received or processed by the server before cancellation.
 
-## 9. Timeout: tổng thể batch khác timeout của từng request
+## 9. Timeouts: Overall Batch Timeout vs Individual Request Timeout
 
-Một request có thể bị treo hoặc phản hồi rất chậm. Nếu không giới hạn chờ, `allOf` cũng có thể chưa hoàn thành trong thời gian không mong muốn.
+A request can hang or respond very slowly. Without a wait limit, `allOf` may remain incomplete indefinitely.
 
-Có hai cấp timeout thường thấy.
+Two timeout levels are commonly seen.
 
-**Timeout của mỗi HTTP request:**
+**Per-HTTP-request timeout:**
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -496,9 +496,9 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-`HttpRequest.Builder.timeout(Duration)` thiết lập giới hạn thời gian của request theo API Java. Với lỗi timeout, future `sendAsync` hoàn thành exceptionally (ví dụ `HttpTimeoutException`).
+`HttpRequest.Builder.timeout(Duration)` sets the time limit of the request per the Java API. On timeout, the `sendAsync` future completes exceptionally (e.g., `HttpTimeoutException`).
 
-**Timeout của bước chờ batch:**
+**Batch-waiting timeout:**
 
 ```java
 CompletableFuture<Void> all =
@@ -508,17 +508,17 @@ CompletableFuture<Void> bounded =
         all.orTimeout(15, TimeUnit.SECONDS);
 ```
 
-`orTimeout` đã có trong Java 11. Nó có thể làm future được gọi hoàn thành exceptionally với `TimeoutException` nếu chưa xong sau thời hạn; **không đảm bảo mọi request HTTP nền đã bị hủy**. Đây là timeout ở mức future/chính sách chờ, khác với timeout vận hành của từng request.
+`orTimeout` is available in Java 11. It completes the target future exceptionally with `TimeoutException` if not done by the deadline; **it does not guarantee all underlying HTTP requests are cancelled**. This is a timeout at the future/wait-policy level, distinct from the operational timeout of each request.
 
-`orTimeout` **thay đổi chính future được gọi** rồi trả lại nó; nếu muốn tạo stage có hành vi thời hạn riêng mà không chủ ý thay đổi future gốc, hãy cân nhắc thiết kế bao quanh có kiểm soát thay vì mặc định đây là phép copy.
+`orTimeout` **mutates the future it is called on** and returns it; if you want a stage with its own deadline behavior without intentionally altering the original future, consider a controlled wrapper design rather than assuming it makes a copy.
 
-Không áp thời hạn bất kỳ chỉ để tránh chờ: timeout phải phù hợp SLA, kích thước payload, hành vi retry và điều kiện kết nối. Với hàng nghìn request, nên giới hạn concurrency (ví dụ semaphore, bounded worker pool hoặc batching) để tránh gây tải đột biến cho client/server.
+Do not pick arbitrary deadlines merely to avoid waiting: timeouts must match SLAs, payload sizes, retry behavior, and network conditions. For thousands of requests, limit concurrency (e.g., semaphore, bounded worker pool, or batching) to avoid overwhelming client or server.
 
-## 10. Thread, callback và lý do không block trong pipeline bất đồng bộ
+## 10. Threads, Callbacks, and Why Not to Block Inside an Async Pipeline
 
-Các phương thức `thenApply`, `thenAccept`, `thenRun` không có hậu tố `Async` có thể được thực thi trên thread hoàn tất stage trước đó hoặc một thread gọi hành động hoàn tất. Vì vậy, **không nên đặt công việc dài hoặc blocking I/O tùy tiện trong callback của HTTP response**.
+Methods `thenApply`, `thenAccept`, and `thenRun` without the `Async` suffix may execute on the thread that completed the previous stage or a thread invoking the completion action. Therefore, **do not arbitrarily place long tasks or blocking I/O inside HTTP response callbacks**.
 
-Trong ví dụ:
+In the example:
 
 ```java
 CompletableFuture<String> summary =
@@ -527,38 +527,38 @@ CompletableFuture<String> summary =
                         profile.join() + orders.join() + settings.join());
 ```
 
-Các lời gọi `join()` trong callback là hợp lý vì **barrier đã hoàn thành bình thường** và các future thành phần đã có kết quả. Callback chỉ ghép dữ liệu nhỏ, không chặn chờ request còn thiếu.
+The `join()` calls inside the callback are appropriate because **the barrier has already completed normally** and the component futures already hold results. The callback only concatenates small data without blocking for unfinished requests.
 
-Nếu sau khi nhận dữ liệu cần parse JSON rất lớn, tính toán nặng hoặc truy cập blocking service khác, hãy cân nhắc `thenApplyAsync(..., executor)` với một `Executor` được cấu hình/bounded đúng nhu cầu.
+If after receiving data you must parse huge JSON payloads, run heavy computations, or access another blocking service, consider `thenApplyAsync(..., executor)` with an `Executor` sized and bounded for the workload.
 
 ```java
-// Phần minh họa: executor do ứng dụng sở hữu và quản lý.
+// Illustrative snippet: executor is owned and managed by the application.
 CompletableFuture<Result> mapped = all.thenApplyAsync(
         ignored -> transform(profile.join(), orders.join()),
         executor);
 ```
 
-`Result` và `transform` ở đây là **ký hiệu minh họa**, không phải code compile độc lập. `thenApplyAsync` không làm kết quả đúng hơn; nó đổi nơi chạy callback để quản lý tải, còn việc chọn executor, đóng tài nguyên và giới hạn work queue là trách nhiệm ứng dụng.
+`Result` and `transform` here are **illustrative symbols**, not standalone compilable code. `thenApplyAsync` does not make the result more accurate; it changes where the callback runs to manage load, while choosing the executor, closing resources, and bounding the work queue remain the application's responsibility.
 
-### Trong web framework hoặc UI
+### In Web Frameworks or UIs
 
-Nếu API của ứng dụng hỗ trợ async, thường nên **trả về `CompletionStage`/`CompletableFuture`** thay vì gọi `all.join()` bên trong thread xử lý request/UI. `join()` chỉ hợp lý ở ranh giới đồng bộ rõ ràng (lệnh CLI, test, job đồng bộ) hoặc khi các future đã biết hoàn tất.
+If your application API supports async, it is usually better to **return `CompletionStage`/`CompletableFuture`** instead of calling `all.join()` inside a request-handling or UI thread. `join()` makes sense only at clear synchronous boundaries (CLI commands, tests, synchronous jobs) or when futures are known to be finished.
 
-Nếu gọi `join()` trên UI thread, có thể làm giao diện đóng băng. Nếu gọi `join()` bên trong thread pool quá nhỏ đang thực hiện chính các tác vụ cần được chờ, có thể gây nghẽn hoặc deadlock ở cấp ứng dụng.
+Calling `join()` on a UI thread can freeze the interface. Calling `join()` inside a too-small thread pool that also executes the tasks being awaited can cause application-level starvation or deadlock.
 
-## 11. `allOf`, `thenCombine`, `thenCompose` và `anyOf`: chọn đúng mối quan hệ
+## 11. `allOf`, `thenCombine`, `thenCompose`, and `anyOf`: Choosing the Right Relationship
 
-| API | Quan hệ giữa các tác vụ | Đầu ra | Khi chọn |
+| API | Relationship between tasks | Output | When to choose |
 | --- | --- | --- | --- |
-| `CompletableFuture.allOf(a,b,c)` | Cần **tất cả** hoàn thành; không tự truyền kết quả | `CompletableFuture<Void>` | Gom 3+ tác vụ độc lập hoặc tập động |
-| `a.thenCombine(b, fn)` | Hai tác vụ có thể chạy độc lập; cần cả hai kết quả | `CompletableFuture<R>` | Ghép trực tiếp kết quả của đúng hai tác vụ |
-| `a.thenCompose(fn)` | Tác vụ B phụ thuộc **kết quả của A** | `CompletableFuture<R>` | Phải lấy token/id ở A mới xây request B |
-| `CompletableFuture.anyOf(a,b,...)` | Chỉ cần **một** future hoàn thành | `CompletableFuture<Object>` | Race/first completion theo ngữ nghĩa API; cần xử lý kiểu và exception |
-| `a.thenApply(fn)` | Chuyển đổi kết quả của **một** tác vụ | `CompletableFuture<R>` | Parse body hoặc validate response của request đó |
+| `CompletableFuture.allOf(a,b,c)` | Needs **all** to complete; does not forward results itself | `CompletableFuture<Void>` | Grouping 3+ independent tasks or a dynamic collection |
+| `a.thenCombine(b, fn)` | Two tasks can run independently; both results needed | `CompletableFuture<R>` | Directly combining the results of exactly two tasks |
+| `a.thenCompose(fn)` | Task B depends on **the result of A** | `CompletableFuture<R>` | Must obtain token/id from A before building request B |
+| `CompletableFuture.anyOf(a,b,...)` | Needs only **one** future to complete | `CompletableFuture<Object>` | Racing/first-completion per API semantics; requires type and exception handling |
+| `a.thenApply(fn)` | Transforms the result of **one** task | `CompletableFuture<R>` | Parsing body or validating that request's response |
 
-### Độc lập: dùng `allOf`
+### Independent: Use `allOf`
 
-Ba request tìm hồ sơ, cấu hình, thống kê không phụ thuộc dữ liệu nhau:
+Three requests fetching profile, configuration, and statistics have no data dependency on one another:
 
 ```text
 profile ───┐
@@ -566,141 +566,141 @@ orders  ───┼─ allOf ── combine
 settings───┘
 ```
 
-### Phụ thuộc: dùng `thenCompose`
+### Dependent: Use `thenCompose`
 
-Request B phải biết ID trả về từ request A:
+Request B must know the ID returned by request A:
 
 ```java
 CompletableFuture<String> result = fetchUserId(client)
         .thenCompose(id -> fetchOrdersForUser(client, id));
 ```
 
-Đoạn trên **minh họa pseudocode ở cấp method**; `fetchUserId`/`fetchOrdersForUser` là các hàm ứng dụng tự định nghĩa. `thenCompose` bảo đảm request thứ hai chỉ được khởi phát sau khi có ID. Nếu cố dùng `allOf` cho hai request phụ thuộc nhau, có thể chưa có đủ dữ liệu để xây request B hoặc phải làm workaround không cần thiết.
+The snippet above is **method-level illustrative pseudocode**; `fetchUserId`/`fetchOrdersForUser` are application-defined methods. `thenCompose` guarantees the second request starts only after the ID is available. Trying to use `allOf` for two dependent requests means you lack the input to build request B or have to resort to unnecessary workarounds.
 
-### Hai tác vụ độc lập: `thenCombine` tiện hơn
+### Two Independent Tasks: `thenCombine` Is More Concise
 
 ```java
 CompletableFuture<String> combined =
         futureA.thenCombine(futureB, (a, b) -> a + " / " + b);
 ```
 
-Ở đây kết quả `a`, `b` đi thẳng vào function; không cần gọi `join()` thủ công. Khi số future lớn hoặc thay đổi động, `allOf` cùng bước gom `List` thường rõ ràng hơn.
+Here results `a` and `b` pass directly into the function; no manual `join()` is required. When the number of futures is large or dynamic, `allOf` plus a `List`-collecting step is usually clearer.
 
-### `anyOf` không có nghĩa "chỉ cần một request thành công"
+### `anyOf` Does Not Mean "Just One Request Succeeds"
 
-`anyOf` hoàn thành khi **một future bất kỳ hoàn thành** (bình thường hoặc exceptionally). Nếu future đầu tiên hoàn thành lỗi, `anyOf` cũng có thể hoàn thành lỗi dù những future khác sau đó thành công. Nếu nghiệp vụ yêu cầu "kết quả thành công đầu tiên", phải viết cơ chế riêng để bỏ qua lỗi và xử lý cancellation thích hợp; không nhầm nó với `anyOf` mặc định.
+`anyOf` completes when **any single future completes** (normally or exceptionally). If the first future to finish fails, `anyOf` may also complete exceptionally even if the others succeed later. If business rules require the "first successful result", you must write dedicated logic to ignore failures and handle cancellation appropriately; do not confuse that with default `anyOf`.
 
-## 12. Thiết kế aggregator HTTP đủ tin cậy
+## 12. Designing a Reliable HTTP Aggregator
 
-Một service tổng hợp nhiều API không chỉ cần `allOf`. Cần xác định contract tại từng tầng:
+A service aggregating multiple APIs needs more than `allOf`. Define contracts at every layer:
 
 ### Request
 
-- Endpoint/URI được phép; không ghép URL từ dữ liệu không tin cậy nếu thiếu validation, tránh SSRF.
-- Tái sử dụng `HttpClient` thay vì tạo một client cho từng request.
-- Dùng timeout/retry phù hợp. Với request có side effect (POST/PUT), retry phải xét idempotency.
-- Giới hạn request đồng thời; không gửi cùng lúc hàng chục nghìn HTTP request chỉ vì `sendAsync` hỗ trợ async.
+- Allowed endpoints/URIs; never build URLs from untrusted input without validation, to prevent SSRF.
+- Reuse `HttpClient` rather than creating a client per request.
+- Use appropriate timeouts/retries. For requests with side effects (POST/PUT), retries must account for idempotency.
+- Limit concurrent requests; do not fire tens of thousands of HTTP requests at once merely because `sendAsync` is asynchronous.
 
 ### Response
 
-- Đọc status code và phân biệt success/expected not-found/server failure theo từng API.
-- Chọn `BodyHandler<T>` theo kiểu dữ liệu thực; `ofString(UTF_8)` chỉ dùng khi server thực sự gửi body text UTF-8.
-- Giới hạn kích thước body, xử lý JSON/media type, điều kiện response rỗng.
-- Không coi body được trả về là dữ liệu đã tin cậy; validate schema và quyền dữ liệu.
+- Inspect status codes and distinguish success, expected not-found, and server failure per API.
+- Choose `BodyHandler<T>` according to actual data type; use `ofString(UTF_8)` only when the server actually returns UTF-8 text bodies.
+- Cap body sizes, handle JSON/media types, and handle empty responses.
+- Never treat returned bodies as trusted data; validate schemas and data permissions.
 
 ### Aggregation
 
-- Xác định **all-required** hay **partial success**.
-- Nếu all-required: giữ future lỗi, cho allOf lỗi, báo thông tin hữu ích.
-- Nếu partial success: chuyển từng future thành outcome có success/failure và nguyên nhân, không âm thầm hợp thức hóa dữ liệu bị thiếu.
-- Giữ thứ tự kết quả theo danh sách yêu cầu, không theo thời điểm hoàn thành nếu business contract cần thứ tự.
-- Với nhiều lỗi, ghi nhận từng failure thay vì chỉ lấy `allOf.join().getCause()`.
-- Tránh blocking trong callback; chọn executor riêng cho CPU-bound parsing nếu cần.
+- Decide between **all-required** and **partial success**.
+- If all-required: keep error futures, let `allOf` fail, and report useful diagnostics.
+- If partial success: transform each future into an outcome containing success/failure and cause, without silently treating missing data as valid.
+- Preserve result order according to the request list, not completion timing, if the business contract requires order.
+- With multiple errors, record each failure rather than inspecting only `allOf.join().getCause()`.
+- Avoid blocking in callbacks; choose a dedicated executor for CPU-bound parsing when needed.
 
-### Monitoring và cancellation
+### Monitoring and Cancellation
 
-- Đo latency từng endpoint, tổng latency, tỉ lệ lỗi, timeouts; dữ liệu quan sát phải không lộ token/body nhạy cảm.
-- Không cho rằng cancel một `CompletableFuture` có thể quay ngược request đã được server xử lý.
-- Dừng/cleanup tài nguyên của ứng dụng theo vòng đời; phát hành kết quả tổng hợp sau khi đã xác định outcome toàn bộ các nhánh cần thiết.
+- Measure per-endpoint latency, total latency, error rates, and timeouts; observability data must not expose tokens or sensitive bodies.
+- Do not assume cancelling a `CompletableFuture` reverses a request already processed by the server.
+- Stop/clean up application resources per lifecycle; publish the aggregated result only after determining the outcomes of all required branches.
 
-## 13. Những lỗi hay gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Các request vẫn chạy tuần tự | Gọi `join`/`get` ngay sau mỗi `sendAsync` | Khởi phát tất cả request trước; dùng `allOf` làm barrier |
-| Biến `results` không thể nhận `List` từ `allOf` | Kiểu trả về là `CompletableFuture<Void>` | Sau `allOf` dùng `thenApply` để lấy kết quả từng future |
-| Batch "thành công" dù một API trả 500 | `sendAsync` vẫn trả `HttpResponse` bình thường khi có status HTTP lỗi | Xác thực status của mỗi future bằng `thenApply` trước khi `allOf` |
-| `allOf.join()` ném `CompletionException` | Ít nhất một future hoàn thành exceptionally | Bắt và xử lý nguyên nhân; xác định có cho phép partial success hay không |
-| Cố `join()` từng future sau khi "nuốt" lỗi của allOf | `allOf.exceptionally(...)` không biến future con thành success | Dùng `handle`/`exceptionally` trên từng thành phần trước `allOf` |
-| Chỉ log một lỗi dù nhiều endpoint lỗi | Future tổng hợp không là danh sách exceptions | Thu thập outcome từng future để chẩn đoán toàn bộ |
-| Chờ batch quá lâu | Một request chưa hoàn thành hoặc timeout thiếu | Đặt request timeout và batch deadline theo SLA |
-| Timeout batch nhưng request vẫn hoạt động | Timeout stage không nhất thiết hủy tác vụ I/O | Thiết kế cancellation/lifecycle riêng |
-| UI bị đơ | Gọi `join()` trên UI thread | Trả future và cập nhật UI trong callback phù hợp |
-| CPU xử lý kết quả làm chậm I/O | Callback `thenApply` nặng trên thread hoàn tất stage | Chuyển CPU-bound work sang `thenApplyAsync` với executor kiểm soát |
-| Kết quả ghép thứ tự bất định | Gom theo thứ tự callback hoàn thành | Giữ danh sách future theo thứ tự đầu vào, lấy result sau barrier |
-| Chạy cùng lúc quá nhiều requests | `allOf` không giới hạn concurrency | Batching, semaphore, rate limiter, queue/executor bounded |
-| Gọi `Stream.toList()` không biên dịch với Java 11 | API chỉ có từ Java 16 | Dùng `collect(Collectors.toList())` |
-| Dùng `allOf` cho request phụ thuộc nhau | Request thứ hai chưa có input từ request thứ nhất | Dùng `thenCompose` |
-| Nghĩ `anyOf` trả về success đầu tiên | `anyOf` trả completion đầu tiên kể cả lỗi | Viết first-success logic riêng theo business |
-| Gọi `allOf` với null | Một future/mảng đầu vào là `null` | Đảm bảo mọi future được tạo hợp lệ, validate dữ liệu đầu vào |
+| Requests still run sequentially | Calling `join`/`get` immediately after each `sendAsync` | Start all requests first; use `allOf` as a barrier |
+| Variable `results` cannot receive `List` from `allOf` | Return type is `CompletableFuture<Void>` | After `allOf`, use `thenApply` to extract each future's result |
+| Batch "succeeds" even though one API returned 500 | `sendAsync` still returns `HttpResponse` normally on HTTP error statuses | Validate status on each future via `thenApply` before `allOf` |
+| `allOf.join()` throws `CompletionException` | At least one future completed exceptionally | Catch and handle cause; decide whether partial success is allowed |
+| Trying to `join()` each future after swallowing `allOf` error | `allOf.exceptionally(...)` does not turn failed child futures into successes | Use `handle`/`exceptionally` on each component before `allOf` |
+| Logging only one error when multiple endpoints failed | Composite future is not a list of exceptions | Collect outcomes of individual futures for full diagnostics |
+| Batch waits too long | One request stalled or timeout missing | Set per-request timeouts and batch deadline per SLA |
+| Batch times out but requests keep running | Stage timeout does not necessarily cancel I/O tasks | Design explicit cancellation/lifecycle handling |
+| UI freezes | Calling `join()` on the UI thread | Return the future and update UI in an appropriate callback |
+| Result-processing CPU slows down I/O | Heavy `thenApply` callback on stage-completing thread | Offload CPU-bound work to `thenApplyAsync` with a controlled executor |
+| Merged results appear in random order | Collecting in callback completion order | Keep input-ordered list of futures and read results after barrier |
+| Too many requests fired simultaneously | `allOf` does not limit concurrency | Batching, semaphore, rate limiter, bounded queue/executor |
+| Calling `Stream.toList()` fails to compile on Java 11 | API added in Java 16 | Use `collect(Collectors.toList())` |
+| Using `allOf` for dependent requests | Second request lacks input from first request | Use `thenCompose` |
+| Thinking `anyOf` returns the first success | `anyOf` returns first completion including errors | Implement custom first-success logic per business needs |
+| Calling `allOf` with null | Input array or a future element is `null` | Ensure all futures are validly created and validate inputs |
 
-## 14. Câu hỏi tự kiểm tra (kèm đáp án)
+## 14. Self-Check Questions (with Answers)
 
-**1.** Tại sao ba `sendAsync` nên được gọi trước khi `join`?
+**1.** Why should three `sendAsync` calls be invoked before `join`?
 
-**Đáp án:** Vì chúng độc lập. Khởi phát cả ba trước cho phép các hoạt động mạng overlap; `join` ngay sau request đầu sẽ chặn việc khởi phát request tiếp theo.
+**Answer:** Because they are independent. Initiating all three first allows network operations to overlap; calling `join` immediately after the first request blocks initiating the remaining ones.
 
-**2.** `CompletableFuture.allOf(a, b, c)` trả kiểu gì?
+**2.** What type does `CompletableFuture.allOf(a, b, c)` return?
 
-**Đáp án:** `CompletableFuture<Void>`. Khi thành công, giá trị của nó là `null`; kết quả riêng nằm trong `a`, `b`, `c`.
+**Answer:** `CompletableFuture<Void>`. On success, its value is `null`; individual results remain in `a`, `b`, and `c`.
 
-**3.** Một future trả `HttpResponse<String>` với status 404. `allOf` có tự lỗi không?
+**3.** One future returns an `HttpResponse<String>` with status 404. Does `allOf` automatically fail?
 
-**Đáp án:** Không, nếu future thành phần hoàn thành bình thường. Phải chủ động kiểm tra status, ví dụ `thenApply` throw exception khi status không hợp lệ.
+**Answer:** No, if that component future completes normally. You must actively check the status, e.g., using `thenApply` to throw an exception on invalid statuses.
 
-**4.** Nếu `b` lỗi, `allOf(a,b,c)` có tự hủy `a` và `c` không?
+**4.** If `b` fails, does `allOf(a,b,c)` automatically cancel `a` and `c`?
 
-**Đáp án:** Không. `allOf` chỉ tổng hợp hoàn thành; cancellation/rollback phải được ứng dụng thiết kế riêng.
+**Answer:** No. `allOf` only aggregates completion; cancellation/rollback must be designed explicitly by the application.
 
-**5.** Sau khi `allOf(a,b,c)` hoàn thành bình thường, dùng `a.join()` bên trong `thenApply` có làm chờ mạng lâu nữa không?
+**5.** After `allOf(a,b,c)` completes normally, does calling `a.join()` inside `thenApply` wait on the network again?
 
-**Đáp án:** Không cần chờ một request chưa hoàn thành nữa, vì barrier đã chứng minh tất cả thành phần hoàn thành bình thường. `join()` chỉ truy xuất kết quả.
+**Answer:** No waiting for an incomplete request is needed, because the barrier proves all components have completed normally. `join()` only retrieves the result.
 
-**6.** Với một `List<CompletableFuture<String>>` có số phần tử động, truyền gì vào `allOf`?
+**6.** Given a `List<CompletableFuture<String>>` of dynamic size, what do you pass to `allOf`?
 
-**Đáp án:** `CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]))`.
+**Answer:** `CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]))`.
 
-**7.** Khi một request lỗi nhưng các request khác vẫn có dữ liệu hữu ích, chọn hướng nào?
+**7.** When one request fails but the other requests still hold useful data, which approach should you choose?
 
-**Đáp án:** Xác định contract partial success. Dùng `handle` hoặc `exceptionally` **trên từng future** để biến lỗi thành outcome/fallback có thể nhận diện, rồi `allOf` trên các future đã được xử lý.
+**Answer:** Define a partial-success contract. Use `handle` or `exceptionally` **on each individual future** to convert errors into identifiable outcomes/fallbacks, then run `allOf` on the processed futures.
 
-**8.** `allOf(...).orTimeout(...)` có bảo đảm server đã ngừng xử lý request không?
+**8.** Does `allOf(...).orTimeout(...)` guarantee the server stopped processing the requests?
 
-**Đáp án:** Không. Timeout/cancel của future không đồng nghĩa thu hồi thao tác HTTP đã tới server. Cần chính sách cancellation/idempotency rõ ràng.
+**Answer:** No. Future timeout/cancellation does not equate to revoking an HTTP operation that already reached the server. Clear cancellation/idempotency policies are required.
 
-**9.** Hai request độc lập cần ghép trực tiếp kết quả bằng hàm `f(a,b)`, API nào gọn hơn?
+**9.** Two independent requests need their results merged directly with a function `f(a,b)`; which API is cleaner?
 
-**Đáp án:** `thenCombine`. Với nhiều request hoặc tập động, `allOf` kết hợp bước gom kết quả phù hợp hơn.
+**Answer:** `thenCombine`. For more requests or dynamic collections, `allOf` paired with a result-collecting step is clearer.
 
-**10.** Request B cần ID do request A trả về. Có nên gửi B đồng thời với A bằng `allOf` không?
+**10.** Request B requires an ID returned by request A. Should B be sent concurrently with A using `allOf`?
 
-**Đáp án:** Không, vì B phụ thuộc A. Dùng `thenCompose` để xây và gửi B sau khi A trả ID.
+**Answer:** No, because B depends on A. Use `thenCompose` to build and send B after A returns the ID.
 
-**11.** `CompletableFuture.allOf()` không có đối số sẽ treo hay hoàn thành?
+**11.** Does `CompletableFuture.allOf()` with no arguments hang or complete?
 
-**Đáp án:** Hoàn thành ngay, bình thường, với giá trị `null`.
+**Answer:** It completes immediately and normally with the value `null`.
 
-**12.** Dùng `allOf` cho 10.000 requests có bảo đảm hệ thống tự giới hạn request đồng thời không?
+**12.** Does calling `allOf` on 10,000 requests guarantee the system automatically limits concurrent requests?
 
-**Đáp án:** Không. `allOf` chỉ là barrier. Cần batching, semaphore/rate limiter hoặc scheduler giới hạn concurrency.
+**Answer:** No. `allOf` is only a barrier. You need batching, a semaphore/rate limiter, or a concurrency-limiting scheduler.
 
-## Tài liệu chuẩn còn áp dụng
+## Still-Applicable Standard References
 
-- [Oracle Java SE 11 — `CompletableFuture`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `allOf`, `join`, `get`, `exceptionally`, `handle`, `thenApply`, `thenCombine`, `thenCompose`, `orTimeout` và định nghĩa exceptional completion.
-- [Oracle Java SE 26 — `CompletableFuture`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): các hợp đồng cốt lõi của `allOf` tiếp tục được duy trì ở Java hiện hành.
-- [Oracle Java SE 11 — `HttpClient`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `sendAsync` trả `CompletableFuture<HttpResponse<T>>`; reuse client và xử lý response.
-- [Oracle Java SE 11 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): xây request, `timeout(Duration)`, `GET()` và `build()`.
-- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofString(Charset)` và các cách nhận body.
-- [Oracle Java SE 11 — `HttpResponse`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html): `statusCode()`, `body()` và headers.
+- [Oracle Java SE 11 — `CompletableFuture`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `allOf`, `join`, `get`, `exceptionally`, `handle`, `thenApply`, `thenCombine`, `thenCompose`, `orTimeout`, and definition of exceptional completion.
+- [Oracle Java SE 26 — `CompletableFuture`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): the core contracts of `allOf` continue to be maintained in current Java.
+- [Oracle Java SE 11 — `HttpClient`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `sendAsync` returns `CompletableFuture<HttpResponse<T>>`; client reuse and response handling.
+- [Oracle Java SE 11 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): building requests, `timeout(Duration)`, `GET()`, and `build()`.
+- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofString(Charset)` and body-handling strategies.
+- [Oracle Java SE 11 — `HttpResponse`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html): `statusCode()`, `body()`, and headers.
 
-**Ghi nhớ:** Với các HTTP request **độc lập**, hãy khởi phát tất cả bằng `sendAsync` trước khi chờ, dùng `CompletableFuture.allOf(...)` làm điểm đồng bộ, sau đó lấy kết quả từ từng future trong `thenApply`/`handle` theo đúng contract. `allOf` không gom kết quả, không tự kiểm tra status HTTP, không tự retry/cancel và không giới hạn concurrency.
+**Remember:** For **independent** HTTP requests, launch all of them with `sendAsync` before waiting, use `CompletableFuture.allOf(...)` as a synchronization barrier, and then extract results from each future in `thenApply`/`handle` according to contract. `allOf` does not collect results automatically, does not inspect HTTP statuses automatically, does not retry/cancel automatically, and does not limit concurrency.

@@ -1,70 +1,70 @@
-# Lựa chọn ngoại lệ mặc định hoặc ngoại lệ nghiệp vụ với `Optional.orElseThrow` (Java 10+)
+# Choosing a Default Exception or Domain Exception with `Optional.orElseThrow` (Java 10+)
 
-## 1. Tại sao cần lựa chọn ngoại lệ?
+## 1. Why Choose the Exception Deliberately?
 
-`Optional<T>` biểu diễn một giá trị **có thể hiện diện hoặc vắng mặt**. Trong Java hiện đại, đây là kiểu hữu ích để một API tìm kiếm nói rõ rằng “không có kết quả” là một khả năng hợp lệ. Nhưng đến một điểm trong luồng xử lý, ứng dụng có thể **bắt buộc phải có giá trị** mới tiếp tục được. Khi ấy, `Optional.orElseThrow` giúp chuyển trạng thái rỗng thành một ngoại lệ.
+`Optional<T>` represents a value that **may be present or absent**. In modern Java, it is a useful type for a lookup API to state clearly that "no result" is a valid possibility. Yet at some point in the processing flow, the application may **require a value** to continue. At that point, `Optional.orElseThrow` converts an empty state into an exception.
 
-Vấn đề cần quyết định không chỉ là **có ném ngoại lệ hay không**, mà là **ném loại ngoại lệ nào, ở tầng nào, với thông tin gì**. Có hai dạng chính:
+The decision to make is not merely **whether to throw an exception or not**, but **which exception type to throw, at which layer, and with what information**. There are two main forms:
 
 ```java
-T value = optional.orElseThrow(); // Java 10+: ngoại lệ mặc định.
+T value = optional.orElseThrow(); // Java 10+: default exception.
 
 T value = optional.orElseThrow(
-        () -> new SomeException("reason")); // Ngoại lệ do caller lựa chọn.
+        () -> new SomeException("reason")); // Caller-chosen exception.
 ```
 
-Đây là dạng chữ ký minh họa: `T`, `optional` và `SomeException` cần được khai báo phù hợp trong chương trình. Cả hai cách đều trả cùng **giá trị kiểu `T`** khi `Optional` có giá trị; khác biệt chỉ xảy ra khi `Optional` rỗng.
+These are illustrative signature forms: `T`, `optional`, and `SomeException` must be declared appropriately in a program. Both forms return the same **value of type `T`** when `Optional` has a value; the difference occurs only when `Optional` is empty.
 
-- **Không truyền tham số:** khi rỗng, ném `java.util.NoSuchElementException`. Dạng này được bổ sung trong **Java 10**.
-- **Truyền `Supplier<? extends X>`:** khi rỗng, gọi supplier để lấy một đối tượng ngoại lệ `X extends Throwable` và ném chính ngoại lệ đó. Dạng này đã tồn tại từ **Java 8** và vẫn được sử dụng bình thường trong Java hiện đại.
+- **No argument passed:** when empty, throws `java.util.NoSuchElementException`. This form was added in **Java 10**.
+- **`Supplier<? extends X>` passed:** when empty, invokes the supplier to obtain an exception object `X extends Throwable` and throws that exception. This form has existed since **Java 8** and continues to be used normally in modern Java.
 
-Điểm quan trọng: `orElseThrow` **không thay đổi Optional gốc**, không bổ sung fallback và không tự biết ngữ nghĩa nghiệp vụ. Loại ngoại lệ được chọn là một phần **hợp đồng của API hoặc tầng xử lý sử dụng giá trị**.
+Key point: `orElseThrow` **does not modify the original Optional**, adds no fallback, and has no built-in knowledge of business semantics. The chosen exception type is part of the **contract of the API or layer consuming the value**.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt chính xác `orElseThrow()` và `orElseThrow(exceptionSupplier)`.
-2. Chọn `NoSuchElementException` khi phù hợp và tạo exception riêng khi thiếu dữ liệu có ý nghĩa nghiệp vụ.
-3. Hiểu checked và unchecked exception khi truyền supplier.
-4. Giải thích tại sao supplier chỉ được đánh giá khi rỗng, tránh tạo ngoại lệ không cần thiết.
-5. Đặt điểm ném lỗi ở boundary phù hợp: repository, service, API/controller hoặc xử lý dữ liệu nội bộ.
-6. Không lạm dụng exception khi “không có giá trị” vốn là một nhánh bình thường.
-7. Viết mã Java 10+ rõ ràng, kiểm thử được và không phụ thuộc vào chi tiết thông điệp ngoại lệ không được đặc tả.
+1. Accurately distinguish `orElseThrow()` and `orElseThrow(exceptionSupplier)`.
+2. Choose `NoSuchElementException` when appropriate and create custom exceptions when missing data carries business meaning.
+3. Understand checked and unchecked exceptions when passing a supplier.
+4. Explain why the supplier is evaluated only when empty, avoiding unnecessary exception creation.
+5. Place the throwing point at the right boundary: repository, service, API/controller, or internal processing.
+6. Avoid overusing exceptions when "no value" is actually a normal branch.
+7. Write clear, testable Java 10+ code that does not rely on unspecified exception message details.
 
-Bài tập trung vào các API **vẫn được hỗ trợ hiện nay**, không dựa vào kỹ thuật đã lỗi thời hay legacy.
+This lesson focuses on APIs **still supported today**, without relying on obsolete or legacy techniques.
 
-## 2. Hai overload và hợp đồng tại thời điểm biên dịch
+## 2. Two Overloads and Their Compile-Time Contracts
 
-Về ý nghĩa, `Optional<T>` cung cấp hai dạng:
+Conceptually, `Optional<T>` provides two forms:
 
 ```java
-// Dạng Java 10+:
+// Java 10+ form:
 public T orElseThrow()
 
-// Dạng tổng quát, có từ Java 8:
+// General form, present since Java 8:
 public <X extends Throwable> T orElseThrow(
         java.util.function.Supplier<? extends X> exceptionSupplier)
         throws X
 ```
 
-Đây là chữ ký API minh họa, không phải hai phương thức để sao chép vào class của bạn.
+These are illustrative API signatures, not two methods to copy into your own class.
 
-| Trạng thái Optional | `orElseThrow()` | `orElseThrow(supplier)` |
+| Optional State | `orElseThrow()` | `orElseThrow(supplier)` |
 | --- | --- | --- |
-| Có giá trị | Trả chính giá trị `T` | Trả chính giá trị `T`; không gọi supplier |
-| Rỗng | Ném `NoSuchElementException` | Gọi supplier và ném ngoại lệ được trả về |
-| Ngoại lệ checked? | Không; `NoSuchElementException` là unchecked | Có thể checked hoặc unchecked, tùy loại `X` |
-| Thông tin lỗi | Loại ngoại lệ mặc định, không mang context nghiệp vụ từ caller | Có thể truyền ID, mã lỗi, tên field, ngữ cảnh an toàn |
-| Phù hợp | Điểm cần một giá trị và `NoSuchElementException` truyền tải đủ ý định | Boundary cần hợp đồng lỗi riêng, chẩn đoán rõ hoặc chính sách xử lý cụ thể |
+| Has value | Returns the value `T` itself | Returns the value `T` itself; does not call supplier |
+| Empty | Throws `NoSuchElementException` | Calls supplier and throws returned exception |
+| Checked exception? | No; `NoSuchElementException` is unchecked | Can be checked or unchecked, depending on type `X` |
+| Error information | Default exception type, no business context from caller | Can pass ID, error code, field name, safe context |
+| Suitable for | Point where a value is needed and `NoSuchElementException` conveys enough intent | Boundaries needing a custom error contract, clear diagnostics, or specific handling policy |
 
-Trong cả hai trường hợp, nếu `Optional` có giá trị, phương thức trả về **giá trị**, không trả về một `Optional<T>` mới.
+In both cases, if `Optional` has a value, the method returns **the value**, not a new `Optional<T>`.
 
-Ngoại lệ mặc định là `java.util.NoSuchElementException`, một subclass của `RuntimeException`, nên không phải khai báo `throws NoSuchElementException` ở chữ ký. Dạng nhận supplier là generic: compiler có thể suy luận ra loại exception mà supplier tạo và áp dụng quy tắc **checked exception** thông thường.
+The default exception is `java.util.NoSuchElementException`, a subclass of `RuntimeException`, so `throws NoSuchElementException` does not need to be declared in signatures. The supplier form is generic: the compiler infers the exception type produced by the supplier and applies standard **checked exception** rules.
 
-## 3. Dùng ngoại lệ mặc định: `orElseThrow()`
+## 3. Using the Default Exception: `orElseThrow()`
 
-Giả sử bạn đã có một `Optional<String>`:
+Suppose you already have an `Optional<String>`:
 
 ```java
 var present = java.util.Optional.of("READY");
@@ -73,15 +73,15 @@ String state = present.orElseThrow();
 System.out.println(state); // READY
 ```
 
-Khi có giá trị, không có ngoại lệ.
+When a value is present, no exception occurs.
 
 ```java
 var empty = java.util.Optional.<String>empty();
 
-// empty.orElseThrow(); // Khi chạy sẽ ném NoSuchElementException.
+// empty.orElseThrow(); // At runtime, throws NoSuchElementException.
 ```
 
-Một cách xử lý minh họa:
+An illustrative handling example:
 
 ```java
 try {
@@ -91,11 +91,11 @@ try {
 }
 ```
 
-Điều này hữu ích khi **lời gọi đã mang ngữ nghĩa đòi hỏi phần tử tồn tại** và việc thiếu phần tử là lỗi không nên bị xử lý bằng fallback tùy tiện.
+This is useful when **the call already carries the semantics of requiring the element to exist** and absence is an error that should not be handled with an arbitrary fallback.
 
-### Khi nào ngoại lệ mặc định đủ rõ?
+### When Is the Default Exception Clear Enough?
 
-Ví dụ: một bước xử lý nội bộ xác nhận đã có ít nhất một phần tử đáp ứng điều kiện và chuyển từ `Optional` sang giá trị bắt buộc:
+For instance, an internal step confirms at least one element satisfies a condition and transitions from `Optional` to a required value:
 
 ```java
 var firstPositive = java.util.stream.Stream.of(3, 5, 8)
@@ -106,17 +106,17 @@ var firstPositive = java.util.stream.Stream.of(3, 5, 8)
 System.out.println(firstPositive); // 3
 ```
 
-Nếu stream trống hoặc không có phần tử phù hợp, việc thiếu giá trị có thể được biểu diễn bằng `NoSuchElementException`. Lựa chọn này hợp lý **nếu hợp đồng code cho phép đúng loại ngoại lệ đó**.
+If the stream is empty or no element matches, the missing value can be represented by `NoSuchElementException`. This choice is reasonable **if the code contract permits that exact exception type**.
 
-Tuy nhiên, một API công khai như `requireCustomer(42)` thường cần cung cấp ngữ nghĩa **“không tìm thấy khách hàng”** thay vì một ngoại lệ quá chung chung. Khi đó nên cân nhắc loại ngoại lệ nghiệp vụ.
+However, a public API like `requireCustomer(42)` typically needs to convey **"customer not found"** rather than an overly generic exception. In that case, consider a domain exception type.
 
-### Không phụ thuộc chuỗi thông điệp mặc định
+### Do Not Rely on the Default Message String
 
-Trong ví dụ chạy trên một JDK cụ thể, `NoSuchElementException.getMessage()` có thể là `"No value present"`. Nhưng điều nên dùng để xác định hợp đồng là **loại ngoại lệ**; không xây dựng logic nghiệp vụ dựa vào một chuỗi thông điệp do JDK phát sinh. Muốn có mã lỗi hoặc thông điệp ổn định, hãy chọn một exception do ứng dụng kiểm soát.
+When running on a specific JDK, `NoSuchElementException.getMessage()` may be `"No value present"`. Yet what defines the contract is the **exception type**; do not build business logic on a JDK-generated message string. If you want a stable error code or message, choose an exception controlled by the application.
 
-## 4. Ngoại lệ nghiệp vụ: `orElseThrow(() -> new ...)`
+## 4. Domain Exceptions: `orElseThrow(() -> new ...)`
 
-Giả sử tầng lưu trữ trả về `Optional<Customer>` khi tìm khách hàng theo mã. Với API yêu cầu chắc chắn có khách hàng, service có thể chuyển kết quả rỗng thành ngoại lệ riêng:
+Suppose the persistence layer returns `Optional<Customer>` when looking up a customer by ID. For an API requiring the customer to exist, the service can turn an empty result into a custom exception:
 
 ```java
 static Customer requireCustomer(long id) {
@@ -125,9 +125,9 @@ static Customer requireCustomer(long id) {
 }
 ```
 
-Đây là **đoạn minh họa cần class `Customer`, hàm `findCustomer` và `CustomerNotFoundException` tương ứng**; chương trình hoàn chỉnh ở mục 11.
+This is an **illustrative snippet requiring a `Customer` class, `findCustomer` method, and `CustomerNotFoundException`**; the complete program appears in section 11.
 
-Loại ngoại lệ riêng:
+Custom exception type:
 
 ```java
 static final class CustomerNotFoundException extends RuntimeException {
@@ -140,72 +140,72 @@ static final class CustomerNotFoundException extends RuntimeException {
 }
 ```
 
-Khi tìm được khách hàng:
+When the customer is found:
 
-- `orElseThrow` trả giá trị `Customer`.
-- Không xây dựng `CustomerNotFoundException`.
-- Không có công việc phụ thuộc vào supplier được thực thi.
+- `orElseThrow` returns the `Customer` value.
+- `CustomerNotFoundException` is not constructed.
+- No work inside the supplier is executed.
 
-Khi không tìm được:
+When not found:
 
-- `Optional.empty()` khiến supplier chạy.
-- Supplier tạo `CustomerNotFoundException(id)`.
-- Exception được ném ra và có thể được bắt ở tầng quản lý lỗi phù hợp.
+- `Optional.empty()` triggers the supplier.
+- The supplier creates `CustomerNotFoundException(id)`.
+- The exception is thrown and can be caught at the appropriate error-handling layer.
 
-### Lợi ích của exception riêng
+### Benefits of Custom Exceptions
 
-1. **Diễn đạt nguyên nhân**: `CustomerNotFoundException` rõ nghĩa hơn `NoSuchElementException` chung chung.
-2. **Có dữ liệu xử lý**: có thể lưu mã khách hàng, mã lỗi có cấu trúc hoặc nguyên nhân (cause) khi thích hợp.
-3. **Phân loại ở boundary**: REST/controller có thể được thiết kế để ánh xạ loại lỗi này thành HTTP 404; xử lý HTTP là công việc **của tầng HTTP**, không tự xảy ra chỉ vì ném exception Java.
-4. **Test rõ ràng**: test kiểm tra **loại lỗi** và các thuộc tính phù hợp, không cần dựa vào thông điệp của JDK.
-5. **Tách trách nhiệm**: repository có thể vẫn trả `Optional.empty()` theo hợp đồng truy vấn, còn service áp dụng quy tắc “bắt buộc phải tìm thấy”.
+1. **Expresses cause**: `CustomerNotFoundException` is clearer than generic `NoSuchElementException`.
+2. **Carries handling data**: can store the customer ID, structured error code, or cause when appropriate.
+3. **Boundary classification**: REST/controllers can be designed to map this error type to HTTP 404; HTTP handling is the responsibility **of the HTTP layer**, not something that happens automatically from throwing a Java exception.
+4. **Clear tests**: tests assert the **error type** and relevant properties rather than relying on JDK messages.
+5. **Separation of concerns**: the repository can continue returning `Optional.empty()` per its query contract, while the service enforces the "must be found" rule.
 
-Ngoại lệ nghiệp vụ cần được đặt tên có ý nghĩa, tránh tạo quá nhiều class không cung cấp giá trị chẩn đoán hoặc xử lý.
+Domain exceptions should be meaningfully named, avoiding creating excessive classes that offer no diagnostic or handling value.
 
-## 5. Đặt quyết định ném ngoại lệ ở đúng tầng
+## 5. Placing the Throw Decision at the Right Layer
 
-Một thiết kế thông thường có hai cấp API:
+A common design has two API levels:
 
 ```java
-// Tầng truy vấn: không tìm thấy là một kết quả hợp lệ.
+// Query layer: not found is a valid outcome.
 Optional<Customer> findCustomer(long id);
 
-// Tầng nghiệp vụ: không tìm thấy ở đây là lỗi.
+// Business layer: not found here is an error.
 Customer requireCustomer(long id);
 ```
 
-Ở tầng repository, `Optional.empty()` cho phép caller quyết định: hiển thị “chưa có dữ liệu”, dùng fallback, hoặc báo lỗi.
+At the repository layer, `Optional.empty()` lets callers decide: display "no data yet," apply a fallback, or report an error.
 
-Ở tầng nghiệp vụ, `requireCustomer` bảo đảm trả `Customer` khi thành công; nếu thiếu thì ném `CustomerNotFoundException`. Tên phương thức và hợp đồng thông báo rõ ý định.
+At the business layer, `requireCustomer` guarantees returning `Customer` on success; if missing, it throws `CustomerNotFoundException`. The method name and contract state the intent clearly.
 
-Ví dụ trong service:
+Example inside a service:
 
 ```java
 Customer customer = repository.findCustomer(id)
         .orElseThrow(() -> new CustomerNotFoundException(id));
 ```
 
-Đoạn này giả định `repository` có phương thức `findCustomer` trả `Optional<Customer>`. Không cần ép repository phải ném ngoại lệ cho mọi truy vấn rỗng.
+This snippet assumes `repository` has a `findCustomer` method returning `Optional<Customer>`. There is no need to force the repository to throw exceptions for every empty query.
 
-### Phân loại một số tình huống
+### Classifying Common Situations
 
-| Tình huống | Lựa chọn thường phù hợp | Vì sao |
+| Situation | Usually Appropriate Choice | Why |
 | --- | --- | --- |
-| Dữ liệu không có là trường hợp bình thường | Tiếp tục dùng `Optional`, hoặc fallback hợp lệ | Không nên biến nhánh bình thường thành lỗi |
-| Bước nội bộ yêu cầu ít nhất một phần tử, thiếu là vi phạm tiền đề | `orElseThrow()` | `NoSuchElementException` có thể đủ rõ |
-| Thực thể được yêu cầu bắt buộc phải tồn tại theo nghiệp vụ | `orElseThrow(() -> new EntityNotFoundException(id))` | Có loại lỗi và context xác định |
-| Không có cấu hình bắt buộc | Ngoại lệ cấu hình riêng hoặc `IllegalStateException` nếu đó là invariant thất bại | Phân biệt lỗi cấu hình với “not found” |
-| Caller bắt buộc xử lý thiếu dữ liệu theo hợp đồng | Checked exception riêng | Compiler buộc khai báo hoặc xử lý |
-| Cần một giá trị mặc định hợp lệ | `orElse` / `orElseGet` | Không có lý do để throw |
-| Hàm chỉ là truy vấn tìm kiếm | Giữ `Optional<T>` | Cho caller lựa chọn chính sách |
+| Absent data is a normal case | Keep using `Optional`, or a valid fallback | Do not turn a normal branch into an error |
+| Internal step requires at least one element; missing violates a premise | `orElseThrow()` | `NoSuchElementException` may be clear enough |
+| Entity is strictly required to exist by business rules | `orElseThrow(() -> new EntityNotFoundException(id))` | Has an explicit error type and context |
+| Required configuration is missing | Custom configuration exception or `IllegalStateException` if it is a failed invariant | Distinguishes config error from "not found" |
+| Caller must handle missing data by contract | Custom checked exception | Compiler forces declaration or handling |
+| Need a valid default value | `orElse` / `orElseGet` | No reason to throw |
+| Function is purely a search query | Keep `Optional<T>` | Lets the caller choose the policy |
 
-**Không có quy tắc “luôn dùng exception riêng” hoặc “luôn dùng mặc định” cho mọi hệ thống.** Điều quan trọng là loại ngoại lệ phản ánh đúng **hợp đồng tại điểm chuyển từ Optional sang giá trị bắt buộc**.
+**There is no universal "always use a custom exception" or "always use the default" rule for every system.** What matters is that the exception type accurately reflects **the contract at the point where Optional transitions into a mandatory value**.
 
-## 6. Checked exception hay unchecked exception?
+## 6. Checked Exception or Unchecked Exception?
 
-Overload nhận supplier cho phép tạo ngoại lệ kiểu `X extends Throwable`, kể cả **checked exception**.
+The supplier overload allows creating exceptions of type `X extends Throwable`, including **checked exceptions**.
 
-### 6.1. Unchecked: lỗi nghiệp vụ có handler tập trung
+### 6.1. Unchecked: Business Errors with Centralized Handlers
 
 ```java
 static Customer requireCustomer(long id) {
@@ -214,13 +214,13 @@ static Customer requireCustomer(long id) {
 }
 ```
 
-Vì `CustomerNotFoundException extends RuntimeException`, phương thức không buộc phải khai báo `throws CustomerNotFoundException`. Một API cũng có thể tài liệu hóa ngoại lệ này bằng Javadoc, đặc biệt nếu caller cần phân loại lỗi.
+Because `CustomerNotFoundException extends RuntimeException`, the method is not forced to declare `throws CustomerNotFoundException`. An API can still document this exception in Javadoc, especially if callers need to classify errors.
 
-Unchecked exception phù hợp nếu ứng dụng đã có policy xử lý lỗi tại một boundary, hoặc nếu lỗi thiếu dữ liệu tại đây vi phạm hợp đồng của operation.
+Unchecked exceptions fit when the application already has an error-handling policy at a boundary, or when missing data here violates the operation's contract.
 
-### 6.2. Checked: caller bắt buộc đối diện khả năng thiếu dữ liệu
+### 6.2. Checked: Caller Must Confront the Possibility of Missing Data
 
-Giả sử cấu hình bắt buộc phải có một key:
+Suppose configuration requires a key to exist:
 
 ```java
 static final class MissingSettingException extends Exception {
@@ -238,33 +238,33 @@ static String requireSetting(
 }
 ```
 
-Đoạn này gồm các thành viên của một class, không phải file Java độc lập.
+This snippet consists of members of a class, not a standalone Java file.
 
-`MissingSettingException` là checked exception vì kế thừa `Exception` mà không kế thừa `RuntimeException`. Tại call site, Java yêu cầu:
+`MissingSettingException` is a checked exception because it extends `Exception` without extending `RuntimeException`. At the call site, Java requires either:
 
-- **Bắt** ngoại lệ bằng `try/catch`; hoặc
-- **Khai báo** `throws MissingSettingException` ở phương thức gọi.
+- **Catching** the exception with `try/catch`; or
+- **Declaring** `throws MissingSettingException` on the calling method.
 
-Đây không phải lỗi của `Optional`, mà chính là quy tắc checked exceptions của Java áp dụng thông qua chữ ký generic `throws X` của `orElseThrow`.
+This is not a quirk of `Optional`, but Java's standard checked-exception rules applied through `orElseThrow`'s generic `throws X` signature.
 
-Không được “chuyển sang unchecked để khỏi viết `throws`” một cách máy móc. Chọn checked hay unchecked theo hợp đồng API, khả năng phục hồi và chính sách xử lý lỗi của hệ thống.
+Do not mechanically "switch to unchecked just to avoid writing `throws`." Choose checked or unchecked based on the API contract, recoverability, and the system's error-handling policy.
 
-### 6.3. Không có cơ chế tự bọc exception
+### 6.3. No Automatic Exception Wrapping
 
-Khi supplier tạo ra `MissingSettingException`, `orElseThrow` ném **chính instance exception ấy**, không tự chuyển nó thành `NoSuchElementException` hoặc `RuntimeException`. Nếu code cần giữ original cause, hãy tạo ngoại lệ phù hợp có constructor nhận cause và cung cấp cause một cách có chủ đích.
+When the supplier creates `MissingSettingException`, `orElseThrow` throws **that exact exception instance**—it does not convert it into `NoSuchElementException` or `RuntimeException`. If code needs to preserve an original cause, create an appropriate exception with a constructor accepting a cause and provide the cause intentionally.
 
-## 7. Supplier là lazy: chỉ tạo ngoại lệ khi Optional rỗng
+## 7. The Supplier Is Lazy: Only Creates the Exception When Optional Is Empty
 
-Với overload có tham số:
+With the parameterized overload:
 
 ```java
 String result = optional.orElseThrow(
         () -> new CustomerNotFoundException(id));
 ```
 
-Hàm lambda có vai trò **cung cấp ngoại lệ** chứ không chạy ngay lúc biểu thức được tạo. Nếu `optional` có giá trị, supplier **không được gọi**.
+The lambda serves to **supply the exception** rather than executing immediately when the expression is constructed. If `optional` has a value, the supplier **is not called**.
 
-Ví dụ:
+Example:
 
 ```java
 var calls = new java.util.concurrent.atomic.AtomicInteger();
@@ -279,13 +279,13 @@ System.out.println(value);       // cached
 System.out.println(calls.get()); // 0
 ```
 
-Tại sao quan trọng?
+Why does this matter?
 
-- Không tạo exception và stack trace khi đường đi thành công.
-- Không thực hiện truy vấn hoặc tính toán chỉ dùng để tạo thông điệp lỗi.
-- Không phát sinh side effect nằm bên trong supplier nếu giá trị đã tồn tại.
+- No exception object or stack trace is created on the success path.
+- No queries or computations used only to build error messages are executed.
+- No side effects inside the supplier occur when a value already exists.
 
-Khi `Optional.empty()`, supplier được gọi để tạo exception:
+When `Optional.empty()`, the supplier is invoked to create the exception:
 
 ```java
 try {
@@ -296,50 +296,50 @@ try {
 }
 ```
 
-### Supplier phải trả một exception, không phải giá trị dự phòng
+### Supplier Must Return an Exception, Not a Fallback Value
 
-Cú pháp đúng:
+Correct syntax:
 
 ```java
 optional.orElseThrow(() -> new IllegalStateException("missing"));
 ```
 
-Cú pháp sai:
+Incorrect syntax:
 
 ```java
 // optional.orElseThrow(new IllegalStateException("missing"));
-// Sai kiểu tham số: phương thức yêu cầu Supplier chứ không nhận Exception trực tiếp.
+// Wrong parameter type: the method expects a Supplier, not an Exception directly.
 ```
 
-Không viết mã cố tình có side effect lớn trong supplier chỉ để tận dụng laziness. Exception supplier nên đơn giản: dựng thông điệp, tạo loại exception đúng và trả về.
+Do not write code with major side effects inside the supplier just to take advantage of laziness. An exception supplier should stay simple: construct the message, create the right exception type, and return it.
 
-Một method reference tới constructor không tham số cũng hợp lệ:
+A method reference to a no-arg constructor is also valid:
 
 ```java
 var value = java.util.Optional.of("ok")
         .orElseThrow(IllegalStateException::new);
 ```
 
-Nhưng khi cần đưa `id` hoặc context vào thông điệp, lambda thường rõ ràng hơn:
+However, when you need to include an `id` or context in the message, a lambda is usually clearer:
 
 ```java
 .orElseThrow(() -> new CustomerNotFoundException(id))
 ```
 
-Dòng này là **phần đuôi của một expression**, không phải câu lệnh Java độc lập.
+This line is **the tail of an expression**, not a standalone Java statement.
 
-## 8. Những lựa chọn dễ nhầm: `orElse`, `orElseGet` và `orElseThrow`
+## 8. Commonly Confused Options: `orElse`, `orElseGet`, and `orElseThrow`
 
-Ba nhóm phương thức có hợp đồng khác nhau:
+Three groups of methods have distinct contracts:
 
-| Phương thức | Khi Optional có giá trị | Khi Optional rỗng | Tình huống |
+| Method | When Optional Has Value | When Optional Is Empty | Scenario |
 | --- | --- | --- | --- |
-| `orElse(T other)` | Trả giá trị trong Optional | Trả `other` | Có fallback sẵn, chấp nhận được |
-| `orElseGet(Supplier<? extends T>)` | Trả giá trị trong Optional | Gọi supplier để **tạo giá trị T** | Fallback cần tính toán khi thiếu |
-| `orElseThrow()` | Trả giá trị trong Optional | Ném `NoSuchElementException` | Thiếu giá trị là lỗi chung |
-| `orElseThrow(Supplier<? extends X>)` | Trả giá trị trong Optional | Gọi supplier để **tạo exception X**, rồi ném | Cần lỗi nghiệp vụ rõ ràng |
+| `orElse(T other)` | Returns value in Optional | Returns `other` | Have an acceptable ready-made fallback |
+| `orElseGet(Supplier<? extends T>)` | Returns value in Optional | Calls supplier to **produce value T** | Fallback needs to be computed only when missing |
+| `orElseThrow()` | Returns value in Optional | Throws `NoSuchElementException` | Missing value is a generic error |
+| `orElseThrow(Supplier<? extends X>)` | Returns value in Optional | Calls supplier to **create exception X**, then throws | Need a clear domain error |
 
-Ví dụ giá trị fallback hợp lệ:
+Examples of valid fallback values:
 
 ```java
 String displayName = optionalName.orElse("Anonymous");
@@ -347,23 +347,23 @@ String generatedName = optionalName.orElseGet(
         () -> generateDisplayName());
 ```
 
-Đoạn này giả định có `optionalName` kiểu `Optional<String>` và hàm `generateDisplayName()`.
+This snippet assumes `optionalName` of type `Optional<String>` and a `generateDisplayName()` method exist.
 
-Nếu `optionalName` rỗng **không phải lỗi**, sử dụng `orElseThrow` có thể làm luồng xử lý phức tạp không cần thiết.
+If an empty `optionalName` **is not an error**, using `orElseThrow` can add unnecessary complexity to control flow.
 
-### Khác biệt eager vs lazy trong fallback
+### Eager vs. Lazy Difference in Fallbacks
 
 ```java
 var name = optionalName.orElse(expensiveDefault());
 ```
 
-Với `orElse`, biểu thức tham số `expensiveDefault()` được Java đánh giá khi gọi phương thức, **ngay cả khi Optional có giá trị**. Với `orElseGet(() -> expensiveDefault())`, fallback chỉ được tính khi rỗng.
+With `orElse`, the argument expression `expensiveDefault()` is evaluated by Java when calling the method, **even if the Optional already has a value**. With `orElseGet(() -> expensiveDefault())`, the fallback is computed only when empty.
 
-`orElseThrow(() -> new SomeException())` cũng lazy nhưng supplier của nó phải trả **ngoại lệ**, không phải giá trị fallback. Không thay `orElseGet` bằng `orElseThrow` khi thiếu giá trị thực sự có thể được phục hồi.
+`orElseThrow(() -> new SomeException())` is also lazy, but its supplier must return **an exception**, not a fallback value. Do not replace `orElseGet` with `orElseThrow` when missing data can genuinely be recovered.
 
-## 9. Chuỗi xử lý Optional: lỗi thuộc về điều kiện rỗng cuối cùng
+## 9. `Optional` Chains: Errors Belong to the Final Empty Condition
 
-Nhiều đoạn xử lý dùng `map`, `filter` hoặc `flatMap` trước khi gọi `orElseThrow`:
+Many code paths use `map`, `filter`, or `flatMap` before calling `orElseThrow`:
 
 ```java
 String normalized = findCustomer(id)
@@ -373,17 +373,17 @@ String normalized = findCustomer(id)
                 "Customer name is missing or blank"));
 ```
 
-Đây là code minh họa sử dụng `Customer.name` và `findCustomer` từ chương trình hoàn chỉnh.
+This is illustrative code using `Customer.name` and `findCustomer` from the complete program.
 
-Cần chú ý: sau pipeline, `Optional.empty()` **có thể đến từ nhiều nguyên nhân**:
+Be aware: after a pipeline, `Optional.empty()` **can stem from multiple causes**:
 
-1. `findCustomer(id)` không tìm thấy khách hàng.
-2. Tên khách hàng rỗng hoặc chỉ chứa khoảng trắng, nên `filter` loại phần tử.
-3. Một `map` trả `null` có thể biến kết quả thành Optional rỗng theo quy tắc `Optional.map`.
+1. `findCustomer(id)` did not find the customer.
+2. The customer's name was empty or whitespace-only, so `filter` removed the element.
+3. A `map` returning `null` turned the result into an empty Optional per `Optional.map` rules.
 
-Khi các nguyên nhân cần được phân biệt bằng mã lỗi khác nhau, **không gom mọi nguyên nhân vào một lần `orElseThrow` cuối**.
+When causes must be distinguished by different error codes, **do not collapse all causes into a single trailing `orElseThrow`**.
 
-Cách tách rõ:
+Clear separation:
 
 ```java
 Customer customer = findCustomer(id)
@@ -395,49 +395,49 @@ String name = java.util.Optional.ofNullable(customer.name)
                 "Customer name is missing or blank"));
 ```
 
-Khi đó thiếu customer được phân loại khác với lỗi dữ liệu customer không hợp lệ. Thời điểm đặt `orElseThrow` quyết định ý nghĩa của ngoại lệ được ném.
+Now a missing customer is classified differently from invalid customer data. Where `orElseThrow` is placed determines the meaning of the thrown exception.
 
-### Optional rỗng không thể cho biết nguyên nhân
+### An Empty `Optional` Cannot Tell You the Reason
 
-`Optional.empty()` chỉ nói **không có giá trị**, không mang sẵn mã lý do. Nếu API cần phân biệt “không tồn tại”, “không được phép”, “tạm không khả dụng” và “hệ thống lỗi”, đừng nhồi tất cả vào cùng `Optional.empty()` rồi cố suy luận tại caller. Hãy thiết kế hợp đồng khác (loại kết quả có trạng thái, ngoại lệ có phân loại, hoặc các operation riêng) cho những tình huống cần biết nguyên nhân.
+`Optional.empty()` only says **there is no value**; it carries no built-in reason code. If an API must distinguish "does not exist," "unauthorized," "temporarily unavailable," and "system error," do not stuff all of them into `Optional.empty()` and try to guess at the caller. Design another contract (a result type with status, categorized exceptions, or separate operations) when the reason is needed.
 
-## 10. Chọn exception theo hợp đồng của API, không theo HTTP hay framework tự động
+## 10. Choose Exceptions by API Contract, Not Automatically by HTTP or Framework
 
-Một số mô hình hợp lý:
+Several sound patterns:
 
-**Truy vấn không bắt buộc:**
+**Optional query:**
 
 ```java
 Optional<Customer> findCustomer(long id);
 ```
 
-Caller có thể dùng `ifPresent`, `map`, fallback hoặc chủ động throw.
+The caller can use `ifPresent`, `map`, a fallback, or intentionally throw.
 
-**Lấy dữ liệu bắt buộc:**
+**Mandatory data retrieval:**
 
 ```java
 Customer requireCustomer(long id);
 ```
 
-Chữ ký này có thể công bố rằng trường hợp không tìm thấy sẽ ném `CustomerNotFoundException`. Tại tầng service, dùng `orElseThrow(() -> ...)` để thực thi hợp đồng.
+This signature can document that not finding the customer throws `CustomerNotFoundException`. In the service layer, use `orElseThrow(() -> ...)` to enforce the contract.
 
-**Truy vấn với lý do lỗi nghiệp vụ riêng:**
+**Query with specific business failure reasons:**
 
 ```java
 Customer requireActiveCustomer(long id);
 ```
 
-Nếu cần phân biệt *không tồn tại* với *đã bị vô hiệu hóa*, nên kiểm tra ở các bước tương ứng và ném loại exception phản ánh từng lý do. Không dùng cùng `NoSuchElementException` cho mọi nguyên nhân nếu caller phải xử lý khác nhau.
+If you need to distinguish *does not exist* from *deactivated*, check at the corresponding steps and throw exception types reflecting each reason. Do not use the same `NoSuchElementException` for every cause if callers must handle them differently.
 
-**REST controller:** một exception nghiệp vụ có thể được tầng HTTP **ánh xạ** sang 404/409/422 tùy thiết kế. Bản thân `orElseThrow` không có tri thức HTTP và **không tự trả status**. Mã lỗi HTTP, logging và thông báo dành cho client thuộc về cơ chế xử lý ở boundary của ứng dụng.
+**REST controller:** a domain exception can be **mapped** by the HTTP layer to 404/409/422 depending on design. `orElseThrow` itself has no HTTP awareness and **does not automatically return a status**. HTTP status codes, logging, and client-facing messages belong to the application's boundary handling.
 
-**Tích hợp nội bộ:** khi không có giá trị là một lỗi cấu hình, `IllegalStateException` hoặc ngoại lệ cấu hình chuyên biệt có thể đúng hơn `CustomerNotFoundException`.
+**Internal integration:** when a missing value is a configuration error, `IllegalStateException` or a dedicated configuration exception may be more accurate than `CustomerNotFoundException`.
 
-Lỗi API nên mang đủ context giúp chẩn đoán, nhưng **không tự động đưa dữ liệu nhạy cảm, thông tin bí mật, token hoặc toàn bộ object vào exception message**. Chọn ID/mã đã được phép ghi log và tách message nội bộ khỏi thông điệp trả cho người dùng cuối khi cần.
+API errors should carry enough context to aid diagnosis, yet **never automatically dump sensitive data, secrets, tokens, or entire objects into exception messages**. Pick loggable IDs/codes and separate internal messages from end-user messages when needed.
 
-## 11. Chương trình Java 10+ đầy đủ, đã biên dịch và chạy
+## 11. Complete Java 10+ Program, Compiled and Executed
 
-Tạo tệp **`OptionalOrElseThrowDemo.java`**:
+Create the file **`OptionalOrElseThrowDemo.java`**:
 
 ```java
 import java.util.Map;
@@ -545,14 +545,14 @@ public final class OptionalOrElseThrowDemo {
 }
 ```
 
-Biên dịch bằng một JDK có hỗ trợ `--release 10` rồi chạy:
+Compile with a JDK supporting `--release 10` and run:
 
 ```bash
 javac --release 10 OptionalOrElseThrowDemo.java
 java OptionalOrElseThrowDemo
 ```
 
-**Stdout chính xác trong lần kiểm chứng:**
+**Exact stdout during verification:**
 
 ```text
 default present=ready
@@ -566,52 +566,52 @@ checked missing=Missing setting: mode
 null exception=NullPointerException
 ```
 
-Cách đọc kết quả:
+How to read the output:
 
-1. `default present=ready`: `orElseThrow()` trả giá trị có sẵn, không ném lỗi.
-2. `default missing=NoSuchElementException: No value present`: Optional rỗng gây ngoại lệ mặc định. Chuỗi thông điệp được ghi từ lần chạy; trong thiết kế API, dựa vào **loại exception**, không coi message JDK là hợp đồng nghiệp vụ.
-3. `customer=Ada`: tìm thấy khách hàng, trả object bình thường.
-4. `domain missing=CUSTOMER_NOT_FOUND: id=9`: không tìm thấy thì ném ngoại lệ nghiệp vụ riêng với ID của yêu cầu.
-5. `supplier after present=0`: supplier không chạy khi có giá trị. `supplier after empty=1`: supplier chạy đúng khi rỗng rồi tạo `IllegalStateException`.
-6. `setting=safe` và `checked missing=...`: phương thức có checked exception xử lý thành công hoặc ném ngoại lệ đúng loại khi thiếu cấu hình.
-7. `null exception=NullPointerException`: supplier trả `null` không phải một cách hợp lệ để biểu diễn “không có ngoại lệ”. Khi Optional rỗng, không có exception để ném nên Java ném `NullPointerException`. Đây là **trường hợp cố ý minh họa lỗi**, không phải mẫu thiết kế nên dùng.
+1. `default present=ready`: `orElseThrow()` returns the present value without throwing.
+2. `default missing=NoSuchElementException: No value present`: an empty Optional causes the default exception. The message string was captured from this run; in API design, rely on the **exception type**, not treating the JDK message as a business contract.
+3. `customer=Ada`: customer found, returns the object normally.
+4. `domain missing=CUSTOMER_NOT_FOUND: id=9`: when not found, throws the custom domain exception with the requested ID.
+5. `supplier after present=0`: supplier does not run when a value is present. `supplier after empty=1`: supplier runs when empty and creates `IllegalStateException`.
+6. `setting=safe` and `checked missing=...`: the checked-exception method succeeds or throws the right exception type when a setting is missing.
+7. `null exception=NullPointerException`: a supplier returning `null` is not a valid way to express "no exception." When Optional is empty, there is no exception to throw, so Java throws `NullPointerException`. This is an **intentional error-demonstration case**, not a recommended design pattern.
 
-Toàn bộ chương trình chỉ dùng Java SE và các cấu trúc có thể biên dịch dưới mức ngôn ngữ **Java 10**, phù hợp module, đồng thời vẫn chạy trên JDK hiện hành.
+The entire program uses only Java SE and constructs compilable at the **Java 10** language level, modular-friendly, while also running on current JDKs.
 
-## 12. Trường hợp biên và các giả định sai
+## 12. Edge Cases and False Assumptions
 
-### 12.1. Supplier trả `null`
+### 12.1. Supplier Returns `null`
 
 ```java
 var present = Optional.of("value");
-var result = present.orElseThrow(() -> null); // Trả "value".
+var result = present.orElseThrow(() -> null); // Returns "value".
 
 // Optional.<String>empty().orElseThrow(() -> null);
-// Khi rỗng: NullPointerException.
+// When empty: NullPointerException.
 ```
 
-Với Optional có giá trị, supplier không được gọi nên nó không tạo ra exception. Với Optional rỗng, supplier trả `null` sẽ gây `NullPointerException`. Một supplier trả null hoặc chính đối tượng supplier là null không phải cách cấu hình lỗi hữu ích. Trong ứng dụng, hãy bảo đảm supplier thực sự cung cấp một exception.
+With a present Optional, the supplier is not invoked so it creates no exception. With an empty Optional, a supplier returning `null` causes `NullPointerException`. Neither a null-returning supplier nor a `null` supplier object is a useful error configuration. In applications, ensure the supplier actually supplies an exception.
 
-### 12.2. Viết sai hình thức tham số
+### 12.2. Wrong Parameter Form
 
 ```java
-// SAI: orElseThrow không nhận Exception instance trực tiếp.
+// WRONG: orElseThrow does not accept an Exception instance directly.
 // optional.orElseThrow(new IllegalStateException("missing"));
 
-// ĐÚNG: truyền Supplier tạo ra Exception.
+// RIGHT: pass a Supplier creating the Exception.
 optional.orElseThrow(() -> new IllegalStateException("missing"));
 ```
 
-Đoạn minh họa yêu cầu biến `optional` có kiểu `Optional<T>` hợp lệ. Lỗi khác là tạo ra **giá trị fallback** thay vì exception:
+The snippet requires a valid `optional` variable of type `Optional<T>`. Another mistake is producing a **fallback value** instead of an exception:
 
 ```java
-// SAI: Supplier<String> không phải Supplier<? extends Throwable>.
+// WRONG: Supplier<String> is not Supplier<? extends Throwable>.
 // optional.orElseThrow(() -> "fallback");
 ```
 
-`orElseThrow` yêu cầu supplier tạo một loại `Throwable` thích hợp.
+`orElseThrow` requires a supplier producing a suitable `Throwable` subtype.
 
-### 12.3. Checked exception nhưng quên `throws`
+### 12.3. Checked Exception but Forgot `throws`
 
 ```java
 static String requireName(Optional<String> name)
@@ -621,37 +621,37 @@ static String requireName(Optional<String> name)
 }
 ```
 
-Nếu bỏ `throws IOException` khỏi chữ ký và không xử lý checked exception theo cách hợp lệ, compiler báo lỗi. `orElseThrow` không biến checked exception thành unchecked. Đây là yêu cầu của hệ kiểu Java, không phải lỗi runtime.
+If `throws IOException` is omitted from the signature and the checked exception is not handled validly, the compiler reports an error. `orElseThrow` does not turn a checked exception into an unchecked one. This is a Java type-system requirement, not a runtime bug.
 
-### 12.4. Xây dựng exception không liên quan tới nguyên nhân
+### 12.4. Constructing an Exception Unrelated to the Cause
 
-Một lời gọi như:
+A call such as:
 
 ```java
 findCustomer(id).orElseThrow(
         () -> new IllegalArgumentException("bad request"));
 ```
 
-có thể làm mất ý nghĩa: không tìm thấy bản ghi không nhất thiết đồng nghĩa request có cú pháp/đối số sai. Chọn `CustomerNotFoundException(id)` hoặc một loại lỗi phản ánh đúng hợp đồng nghiệp vụ.
+can obscure meaning: not finding a record does not necessarily mean the request had invalid syntax or arguments. Choose `CustomerNotFoundException(id)` or an error type reflecting the true business contract.
 
-Tương tự, đừng dùng `NoSuchElementException` làm đại diện duy nhất cho lỗi truy cập bị từ chối, lỗi mạng, lỗi phân quyền hoặc lỗi validate dữ liệu nếu caller cần phân biệt và xử lý các trường hợp đó.
+Likewise, do not use `NoSuchElementException` as the sole stand-in for access denied, network failures, authorization errors, or data validation failures when callers need to distinguish and handle those cases.
 
-### 12.5. Exception quá nhiều thông tin hoặc bị rò rỉ
+### 12.5. Overly Verbose or Leaky Exceptions
 
-Không đưa cả dữ liệu nhạy cảm hoặc thông tin bảo mật vào message để “dễ debug”. Khi cần chẩn đoán, dùng mã lỗi ổn định, correlation ID và logging có kiểm soát theo chính sách hệ thống. Một exception domain có thể mang field cấu trúc để handler quyết định thông điệp được phép gửi ra ngoài.
+Do not stuff sensitive data or security credentials into exception messages for "easier debugging." When diagnostics are needed, use stable error codes, correlation IDs, and controlled logging per system policy. A domain exception can carry structured fields so handlers decide what message may be exposed externally.
 
-### 12.6. Lấy `Optional.empty()` làm tín hiệu cho mọi lỗi
+### 12.6. Using `Optional.empty()` as a Catch-All Signal for Every Error
 
-`Optional.empty()` chỉ mô tả **không có kết quả**, không phân biệt tại sao. Không nên bắt mọi exception từ I/O/database rồi chuyển thành `Optional.empty()`, sau đó để `orElseThrow()` báo `NoSuchElementException`; cách này đánh mất nguyên nhân thật và gây khó vận hành. Lỗi nguồn dữ liệu nên được giữ dưới dạng lỗi thích hợp; “không tồn tại” mới là một trường hợp Optional rỗng tự nhiên.
+`Optional.empty()` describes only **no result**, without distinguishing why. Do not catch every I/O or database exception, convert it to `Optional.empty()`, and then let `orElseThrow()` report `NoSuchElementException`; that loses the true cause and hampers operations. Data-source failures should remain appropriate errors; only "does not exist" is naturally an empty Optional.
 
-### 12.7. Dùng `orElseThrow` khi tồn tại fallback hợp lệ
+### 12.7. Using `orElseThrow` When a Valid Fallback Exists
 
-Nếu sản phẩm cho phép ẩn danh, cấu hình mặc định hoặc xử lý “không tìm thấy” như nhánh bình thường, việc ném exception chỉ tạo thêm control flow không cần thiết. Dùng `Optional` ở call site, `orElse` hoặc `orElseGet` tùy yêu cầu.
+If the product allows anonymous users, default settings, or treating "not found" as a normal branch, throwing an exception only introduces unnecessary control flow. Use `Optional` at the call site, `orElse`, or `orElseGet` as needed.
 
-### 12.8. Dùng `orElseThrow()` rồi bắt exception ngay để tiếp tục như bình thường
+### 12.8. Calling `orElseThrow()` and Immediately Catching It to Continue Normally
 
 ```java
-// Mã cần cân nhắc lại nếu "không có" là tình huống thường xuyên:
+// Code to reconsider if "missing" is a frequent occurrence:
 try {
     return maybe.orElseThrow();
 } catch (NoSuchElementException ex) {
@@ -659,13 +659,13 @@ try {
 }
 ```
 
-Đây là mã minh họa nằm trong thân một phương thức có `maybe` và `defaultValue`. Nếu thiếu dữ liệu là chuyện bình thường, viết `return maybe.orElse(defaultValue);` hoặc `return maybe.orElseGet(...);` thường trực tiếp hơn, tránh dùng exception như nhánh rẽ nghiệp vụ thông thường.
+This is illustrative code inside a method body having `maybe` and `defaultValue`. If missing data is normal, writing `return maybe.orElse(defaultValue);` or `return maybe.orElseGet(...);` is more direct and avoids using exceptions for ordinary business branching.
 
-## 13. Chọn điểm throw sao cho lỗi nhất quán
+## 13. Choosing Throw Points for Consistent Errors
 
-### 13.1. Service sở hữu ý nghĩa “bắt buộc”
+### 13.1. The Service Owns the "Mandatory" Meaning
 
-Ví dụ:
+Example:
 
 ```java
 Customer requireCustomer(long id) {
@@ -674,11 +674,11 @@ Customer requireCustomer(long id) {
 }
 ```
 
-Repository giữ hợp đồng truy vấn; service chịu trách nhiệm bắt buộc tồn tại. Exception này là phần hợp đồng của `requireCustomer`.
+The repository owns the query contract; the service owns mandatory existence. This exception is part of `requireCustomer`'s contract.
 
-### 13.2. Không throw quá sớm khi caller còn có thể xử lý thiếu dữ liệu
+### 13.2. Do Not Throw Too Early When the Caller Can Handle Absence
 
-Ví dụ một màn hình có thể hiển thị lời nhắc thay vì lỗi:
+For instance, a screen can show a prompt instead of an error:
 
 ```java
 String label = repository.findCustomer(id)
@@ -686,15 +686,15 @@ String label = repository.findCustomer(id)
         .orElse("Customer not found");
 ```
 
-Trong tình huống đó, throw ở repository sẽ khiến tầng UI phải bắt ngoại lệ chỉ để hiển thị nhánh bình thường. Trả `Optional` là lựa chọn sạch hơn.
+In that case, throwing in the repository forces the UI layer to catch an exception just to render a normal branch. Returning `Optional` is cleaner.
 
-### 13.3. Không throw quá muộn khiến mất nguyên nhân
+### 13.3. Do Not Throw Too Late and Lose the Cause
 
-Nếu một pipeline loại phần tử vì không hợp lệ nhưng chỉ ném `NoSuchElementException` ở cuối, caller không biết lỗi nằm ở “không tồn tại” hay “không thỏa điều kiện”. Đặt `orElseThrow` ở từng boundary ý nghĩa khi cần phân loại riêng.
+If a pipeline filters out an element for being invalid yet only throws `NoSuchElementException` at the end, the caller cannot tell "does not exist" from "did not satisfy condition." Place `orElseThrow` at each meaningful boundary when separate classification is needed.
 
-### 13.4. Tài liệu hóa hợp đồng
+### 13.4. Documenting the Contract
 
-Trong JavaDoc của API bắt buộc:
+In the Javadoc of a mandatory API:
 
 ```java
 /**
@@ -708,26 +708,26 @@ static Customer requireCustomer(long id) {
 }
 ```
 
-Đây là đoạn thành viên trong class ví dụ, không phải code chạy độc lập. Javadoc làm rõ loại lỗi caller cần chờ đợi, ngay cả khi ngoại lệ là unchecked và chữ ký không bắt buộc phải ghi `throws`.
+This is a member snippet in an example class, not standalone runnable code. Javadoc clarifies what error callers should expect, even when the exception is unchecked and the signature does not require `throws`.
 
-## 14. Kiểm thử đúng các nhánh hành vi
+## 14. Testing Both Behavioral Branches Properly
 
-Các bài test có giá trị nhất không chỉ xác minh câu lệnh biên dịch, mà xác minh các **nhánh** của hợp đồng.
+The most valuable tests verify not merely that statements compile, but the **branches** of the contract.
 
-| Kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| `Optional.of(value).orElseThrow()` | Trả đúng value |
-| `Optional.empty().orElseThrow()` | Ném `NoSuchElementException` |
-| `Optional.of(value).orElseThrow(supplier)` | Trả value và **không gọi supplier** |
-| `Optional.empty().orElseThrow(supplier)` | Gọi supplier và ném đúng loại exception |
-| Service `requireCustomer(foundId)` | Trả đúng customer |
-| Service `requireCustomer(missingId)` | Ném `CustomerNotFoundException` có ID phù hợp |
-| Checked exception `requireSetting(...)` thiếu key | Ném `MissingSettingException`, caller phải catch/declare |
-| Supplier trả null khi Optional rỗng | `NullPointerException`; đây là lỗi của supplier |
+| `Optional.of(value).orElseThrow()` | Returns exact value |
+| `Optional.empty().orElseThrow()` | Throws `NoSuchElementException` |
+| `Optional.of(value).orElseThrow(supplier)` | Returns value and **does not call supplier** |
+| `Optional.empty().orElseThrow(supplier)` | Calls supplier and throws exact exception type |
+| Service `requireCustomer(foundId)` | Returns exact customer |
+| Service `requireCustomer(missingId)` | Throws `CustomerNotFoundException` with matching ID |
+| Checked exception `requireSetting(...)` missing key | Throws `MissingSettingException`; caller must catch/declare |
+| Supplier returns null when Optional is empty | `NullPointerException`; this is a supplier bug |
 
-Nếu sử dụng framework test, kiểm tra loại exception và các trường cấu trúc thay vì so sánh tùy tiện chuỗi thông điệp của JDK. Với exception nghiệp vụ do bạn thiết kế, có thể test mã lỗi, ID hoặc thuộc tính nghiệp vụ cụ thể.
+If using a test framework, assert the exception type and structured fields rather than arbitrarily matching JDK message strings. For business exceptions you designed, you can test specific error codes, IDs, or domain properties.
 
-Thử thêm case null đầu vào khi tạo Optional:
+Also test null input when creating the Optional:
 
 ```java
 String maybeNull = null;
@@ -736,82 +736,82 @@ var optional = java.util.Optional.ofNullable(maybeNull);
 System.out.println(optional.isEmpty()); // true (Java 11+)
 ```
 
-Đoạn trên minh họa `isEmpty()` được bổ sung trong **Java 11**. Trong một dự án dùng chính xác Java 10, có thể dùng `!optional.isPresent()` hoặc gọi `orElseThrow` để kiểm tra tình huống rỗng; điều cốt lõi là dùng `Optional.ofNullable` nếu nguồn có thể null. `Optional.of(null)` tự ném `NullPointerException` ngay khi tạo Optional, trước khi có thể gọi `orElseThrow`.
+The snippet above illustrates `isEmpty()`, which was added in **Java 11**. In a project strictly targeting Java 10, you can use `!optional.isPresent()` or call `orElseThrow` to verify the empty scenario; the core point is using `Optional.ofNullable` if the source may be null. `Optional.of(null)` itself throws `NullPointerException` upon creation, before `orElseThrow` can even be called.
 
-**Không hiểu nhầm:** `Optional.orElseThrow` chỉ được gọi trên một đối tượng Optional có thật. Nếu biến Optional tự nó là `null`, cố gọi phương thức sẽ gây `NullPointerException`, không phải `NoSuchElementException` hay ngoại lệ do supplier cung cấp.
+**Do not misunderstand:** `Optional.orElseThrow` can only be called on an actual Optional object. If the Optional variable itself is `null`, attempting to invoke the method causes `NullPointerException`, not `NoSuchElementException` or the supplier-provided exception.
 
-## 15. Checklist code review trước khi dùng `orElseThrow`
+## 15. Code Review Checklist Before Using `orElseThrow`
 
-- [ ] **Thiếu giá trị tại đây có thật sự là lỗi?** Nếu không, giữ `Optional` hoặc dùng fallback.
-- [ ] **Loại lỗi mặc định `NoSuchElementException` có đủ rõ với caller?** Nếu không, tạo exception nghiệp vụ.
-- [ ] **Exception được ném ở đúng tầng?** Repository có thể trả `Optional.empty()`; service/boundary quyết định hợp đồng bắt buộc.
-- [ ] **Nguyên nhân rỗng có một nghĩa hay nhiều nghĩa?** Nếu nhiều nguyên nhân cần phân loại khác nhau, tách pipeline hoặc dùng mô hình kết quả phù hợp.
-- [ ] **Supplier trả exception không-null?** Không đưa trực tiếp exception instance hoặc fallback value vào overload yêu cầu Supplier.
-- [ ] **Có checked exception không?** Đã `catch` hoặc khai báo `throws` đúng loại chưa?
-- [ ] **Exception có context an toàn và đủ dùng?** ID/mã lỗi được phép log; không đưa thông tin bí mật vào message.
-- [ ] **Có phụ thuộc message mặc định của JDK không?** Test nên dựa loại exception, không dựa chuỗi có thể thay đổi.
-- [ ] **Supplier chỉ chứa công việc tạo lỗi?** Không dựa vào side effect của supplier ở nhánh có giá trị.
-- [ ] **Có dùng `orElse` hay `orElseGet` sẽ tốt hơn không?** Đặc biệt khi thiếu dữ liệu là trạng thái bình thường.
-- [ ] **API lỗi có được tài liệu hóa?** Caller biết khi nào sẽ gặp exception cụ thể.
-- [ ] **Đã kiểm thử cả present và empty?** Bao gồm loại exception, checked/unchecked và tính lazy.
+- [ ] **Is a missing value here truly an error?** If not, keep `Optional` or use a fallback.
+- [ ] **Is the default `NoSuchElementException` clear enough for callers?** If not, create a domain exception.
+- [ ] **Is the exception thrown at the right layer?** Repositories can return `Optional.empty()`; services/boundaries decide the mandatory contract.
+- [ ] **Does emptiness have one meaning or multiple meanings?** If multiple causes need distinct classification, split the pipeline or use an appropriate result model.
+- [ ] **Does the supplier return a non-null exception?** Do not pass an exception instance or fallback value directly to the Supplier overload.
+- [ ] **Is there a checked exception?** Is it properly caught with `catch` or declared with `throws`?
+- [ ] **Does the exception have safe and sufficient context?** Loggable IDs/codes; do not put secrets into messages.
+- [ ] **Does code depend on JDK default messages?** Tests should rely on exception type, not mutable strings.
+- [ ] **Does the supplier contain only error-creation work?** Do not rely on supplier side effects on the present branch.
+- [ ] **Would `orElse` or `orElseGet` be better?** Especially when missing data is a normal state.
+- [ ] **Are API errors documented?** Callers know when a specific exception may occur.
+- [ ] **Are both present and empty tested?** Including exception type, checked/unchecked, and laziness.
 
-## 16. Câu hỏi tự kiểm tra có đáp án
+## 16. Self-Check Questions with Answers
 
-**Câu 1.** `Optional.empty().orElseThrow()` ném loại ngoại lệ nào?
+**Question 1.** What exception type does `Optional.empty().orElseThrow()` throw?
 
-**Đáp án:** `NoSuchElementException`, một unchecked exception thuộc `java.util`. Dạng không tham số có từ Java 10.
+**Answer:** `NoSuchElementException`, an unchecked exception in `java.util`. The no-parameter form exists since Java 10.
 
-**Câu 2.** Với `Optional.of("A").orElseThrow(() -> new IllegalStateException("missing"))`, exception có được tạo không?
+**Question 2.** With `Optional.of("A").orElseThrow(() -> new IllegalStateException("missing"))`, is the exception created?
 
-**Đáp án:** Không. Optional có giá trị nên `orElseThrow` trả `"A"` mà không gọi supplier.
+**Answer:** No. Because the Optional has a value, `orElseThrow` returns `"A"` without calling the supplier.
 
-**Câu 3.** Vì sao cần `() -> new CustomerNotFoundException(id)` thay vì truyền trực tiếp `new CustomerNotFoundException(id)`?
+**Question 3.** Why is `() -> new CustomerNotFoundException(id)` required instead of passing `new CustomerNotFoundException(id)` directly?
 
-**Đáp án:** Overload nhận `Supplier<? extends X>`. Lambda cung cấp exception **khi thiếu**, đúng chữ ký và tránh tạo đối tượng ngoại lệ ở nhánh có giá trị.
+**Answer:** The overload takes `Supplier<? extends X>`. A lambda supplies the exception **when missing**, matches the signature, and avoids allocating an exception object on the present branch.
 
-**Câu 4.** Khi một API tìm kiếm cho phép “không tìm thấy”, nên trả `Optional.empty()` hay luôn ném exception?
+**Question 4.** When a lookup API allows "not found," should it return `Optional.empty()` or always throw an exception?
 
-**Đáp án:** Thường nên trả `Optional.empty()` theo hợp đồng truy vấn. Caller/service có thể lựa chọn fallback hoặc `orElseThrow` ở điểm giá trị trở thành bắt buộc.
+**Answer:** Usually it should return `Optional.empty()` per its query contract. Callers/services can choose a fallback or `orElseThrow` where the value becomes mandatory.
 
-**Câu 5.** Cần báo “không tìm thấy khách hàng có mã 9” theo hợp đồng nghiệp vụ. Hai cách `orElseThrow()` và `orElseThrow(() -> new CustomerNotFoundException(9))` khác nhau thế nào?
+**Question 5.** Business contract requires reporting "customer with ID 9 not found." How do `orElseThrow()` and `orElseThrow(() -> new CustomerNotFoundException(9))` differ?
 
-**Đáp án:** Dạng mặc định ném `NoSuchElementException` không mang ngữ nghĩa domain cụ thể. Dạng thứ hai ném `CustomerNotFoundException` mang thông tin ID và có thể được tầng xử lý lỗi phân loại rõ hơn.
+**Answer:** The default form throws `NoSuchElementException` without specific domain semantics. The second throws `CustomerNotFoundException` carrying the ID, which error-handling layers can classify clearly.
 
-**Câu 6.** Nếu supplier tạo `IOException`, có cần `throws IOException` ở phương thức không?
+**Question 6.** If the supplier creates `IOException`, does the method need `throws IOException`?
 
-**Đáp án:** Có, hoặc phải xử lý checked exception bằng `try/catch`. Overload generic có `throws X` và Java áp dụng kiểm tra checked exception theo kiểu `X`.
+**Answer:** Yes, or the checked exception must be handled with `try/catch`. The generic overload has `throws X`, and Java applies checked-exception checking according to type `X`.
 
-**Câu 7.** `orElseThrow(() -> null)` hoạt động thế nào?
+**Question 7.** How does `orElseThrow(() -> null)` behave?
 
-**Đáp án:** Nếu Optional có giá trị, supplier không được gọi nên trả giá trị như bình thường. Nếu rỗng, supplier trả `null` gây `NullPointerException`; đây là mã sai cần tránh.
+**Answer:** If Optional has a value, the supplier is not called, so it returns the value normally. If empty, the supplier returns `null`, causing `NullPointerException`; this is bad code to avoid.
 
-**Câu 8.** `orElseThrow` có tự biến `CustomerNotFoundException` thành HTTP 404 không?
+**Question 8.** Does `orElseThrow` automatically turn `CustomerNotFoundException` into HTTP 404?
 
-**Đáp án:** Không. HTTP status cần được ánh xạ ở tầng controller/exception handler theo chính sách API; Java Optional không gắn với HTTP.
+**Answer:** No. HTTP status codes must be mapped in the controller/exception handler according to API policy; Java `Optional` has no tie to HTTP.
 
-**Câu 9.** Một pipeline `findCustomer(id).filter(c -> c.active).orElseThrow(...)` không có giá trị. Có thể khẳng định customer không tồn tại không?
+**Question 9.** A pipeline `findCustomer(id).filter(c -> c.active).orElseThrow(...)` produces no value. Can you conclude the customer does not exist?
 
-**Đáp án:** Không. Có thể không tìm thấy customer, hoặc customer có nhưng không qua `filter`. Nếu cần lỗi “không tìm thấy” và “không hoạt động” riêng, tách bước và tạo exception ở từng điểm.
+**Answer:** No. Either the customer was not found, or the customer exists but failed `filter`. If separate "not found" and "inactive" errors are needed, split the steps and create exceptions at each point.
 
-**Câu 10.** `orElse("Anonymous")` và `orElseThrow()` có vai trò tương đương không?
+**Question 10.** Do `orElse("Anonymous")` and `orElseThrow()` serve equivalent roles?
 
-**Đáp án:** Không. `orElse` cung cấp giá trị thay thế khi rỗng; `orElseThrow` coi việc rỗng là lỗi. Chọn dựa trên hợp đồng nghiệp vụ.
+**Answer:** No. `orElse` provides a replacement value when empty; `orElseThrow` treats empty as an error. Choose based on the business contract.
 
-**Câu 11.** Có nên so sánh exception message `"No value present"` để xác định lỗi trong code sản phẩm không?
+**Question 11.** Should production code compare against the exception message `"No value present"` to identify the error?
 
-**Đáp án:** Không. Nên dùng loại exception hoặc mã lỗi do ứng dụng kiểm soát, tránh phụ thuộc vào text mặc định của JDK.
+**Answer:** No. Use an exception type or error code controlled by the application, avoiding reliance on default JDK text.
 
-**Câu 12.** Một Optional rỗng có thể mang nhiều nguyên nhân lỗi khác nhau không?
+**Question 12.** Can a single empty Optional convey multiple distinct error causes?
 
-**Đáp án:** Không. `Optional.empty()` chỉ biểu đạt sự vắng mặt. Nếu nhiều nguyên nhân cần phân loại, dùng thiết kế trả kết quả/ngoại lệ phù hợp hoặc phân tách điểm kiểm tra.
+**Answer:** No. `Optional.empty()` only expresses absence. If multiple causes need classification, use an appropriate result/exception design or separate validation points.
 
-## 17. Tài liệu tham khảo chính thức, vẫn có hiệu lực
+## 17. Official References Still Valid
 
-- [Java SE — `Optional.orElseThrow()` và `orElseThrow(Supplier)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): hợp đồng hai overload, `NoSuchElementException` và supplier exception.
-- [Java SE — `NoSuchElementException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NoSuchElementException.html): loại unchecked exception của Java Collections.
-- [Java SE — `Supplier<T>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Supplier.html): functional interface được dùng để tạo ngoại lệ khi cần.
-- [Java SE — `RuntimeException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/RuntimeException.html): nền tảng của unchecked business exception.
-- [Java Language Specification — Chapter 11, Exceptions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html): hệ thống checked/unchecked exceptions và quy tắc xử lý/khai báo.
-- [Java SE — `Optional.orElse` và `orElseGet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): phân biệt fallback với ném ngoại lệ.
+- [Java SE — `Optional.orElseThrow()` and `orElseThrow(Supplier)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): contracts of both overloads, `NoSuchElementException`, and exception suppliers.
+- [Java SE — `NoSuchElementException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NoSuchElementException.html): Java Collections unchecked exception type.
+- [Java SE — `Supplier<T>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Supplier.html): functional interface used to create an exception when needed.
+- [Java SE — `RuntimeException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/RuntimeException.html): foundation for unchecked business exceptions.
+- [Java Language Specification — Chapter 11, Exceptions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html): checked/unchecked exception system and handling/declaration rules.
+- [Java SE — `Optional.orElse` and `orElseGet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): distinguishing fallbacks from throwing exceptions.
 
-**Kết luận:** `orElseThrow()` là cách rõ ràng để nói “giá trị phải tồn tại, và ngoại lệ mặc định là đủ”. `orElseThrow(() -> new DomainException(context))` là cách nói “giá trị phải tồn tại **theo một hợp đồng nghiệp vụ cụ thể**”. Hãy chọn theo ngữ nghĩa của API, điểm xử lý và yêu cầu của caller — không phải theo độ ngắn của cú pháp.
+**Conclusion:** `orElseThrow()` is a clear way to say "the value must exist, and the default exception suffices." `orElseThrow(() -> new DomainException(context))` is the way to say "the value must exist **under a specific business contract**." Choose based on API semantics, handling layer, and caller requirements—not syntax brevity.

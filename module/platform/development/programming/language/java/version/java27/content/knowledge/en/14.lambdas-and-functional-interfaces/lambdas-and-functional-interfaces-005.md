@@ -1,16 +1,16 @@
-# Kết hợp hàm, comparator và kiểm soát tác dụng phụ
+# Function Composition, Comparators, and Side-Effect Control
 
-## 1. Từ lambda riêng lẻ đến pipeline có hợp đồng rõ ràng
+## 1. From individual lambdas to pipelines with clear contracts
 
-Trong Java 27, lambda và functional interface giúp chuyển một hành vi thành giá trị: có thể truyền hàm vào phương thức khác, kết hợp nhiều hàm nhỏ thành quy trình lớn hơn hoặc khai báo chính sách sắp xếp dữ liệu mà không phải tạo một class cho mỗi biến thể.
+In Java 27, lambdas and functional interfaces let you treat behavior as a value: you can pass functions into other methods, compose small functions into larger workflows, or declare data-sorting policies without creating a class for every variation.
 
-Chủ đề này có ba phần liên hệ chặt chẽ:
+This topic has three closely related parts:
 
-1. **Kết hợp hàm (function composition)**: nối các bước biến đổi hoặc kiểm tra theo thứ tự có kiểm soát.
-2. **Comparator**: khai báo quan hệ thứ tự, kết hợp nhiều tiêu chí và bảo đảm kết quả so sánh nhất quán.
-3. **Kiểm soát tác dụng phụ (side effects)**: tách phép tính dữ liệu khỏi ghi log, cập nhật trạng thái, I/O và tương tác hệ thống ngoài để mã dễ kiểm thử và an toàn hơn.
+1. **Function composition**: chaining transformation or validation steps in a controlled order.
+2. **Comparator**: declaring ordering relationships, combining multiple criteria, and ensuring consistent comparison results.
+3. **Side-effect control**: separating data computation from logging, state mutation, I/O, and external system interactions so code is safer and easier to test.
 
-Các API được dùng trong bài, như **Function.compose**, **Function.andThen**, **Predicate.and/or/negate**, **Comparator.comparing/thenComparing** và các primitive functional interfaces, đều là API chính thức, tiếp tục áp dụng trong Java 27; không cần dùng preview hoặc cơ chế lập trình lỗi thời.
+The APIs used in this article—such as **Function.compose**, **Function.andThen**, **Predicate.and/or/negate**, **Comparator.comparing/thenComparing**, and primitive functional interfaces—are all official APIs that continue to apply in Java 27; no preview features or deprecated programming mechanisms are needed.
 
 ~~~mermaid
 flowchart LR
@@ -21,24 +21,24 @@ flowchart LR
     R --> S["Boundary: Consumer / repository / I-O"]
 ~~~
 
-Ý tưởng thực hành: phép kiểm tra, biến đổi và sắp xếp nên có đầu vào/đầu ra rõ ràng; phần có tác dụng phụ được đưa về ranh giới xử lý, nơi chương trình kiểm soát thời điểm thực thi và cách xử lý lỗi.
+Practical idea: validation, transformation, and ordering should have clear inputs and outputs; side-effecting parts should be pushed to processing boundaries, where the program controls execution timing and error handling.
 
-## 2. Những functional interface thường gặp
+## 2. Commonly encountered functional interfaces
 
-Functional interface là interface có **một phương thức abstract** phù hợp làm mục tiêu cho lambda hoặc method reference. Nó có thể có thêm default, static và private methods mà không mất tính chất functional interface. Chú thích **@FunctionalInterface** không bắt buộc nhưng giúp trình biên dịch kiểm tra chủ ý của người viết.
+A functional interface is an interface with **one abstract method** suitable as a target for a lambda or method reference. It can also have default, static, and private methods without losing its functional interface status. The **@FunctionalInterface** annotation is optional, but helps the compiler verify the author's intent.
 
-| Interface | Phương thức abstract | Ý nghĩa |
+| Interface | Abstract method | Meaning |
 |---|---|---|
-| **Function<T, R>** | **R apply(T t)** | Chuyển một giá trị T thành R |
-| **UnaryOperator<T>** | **T apply(T t)** | Biến đổi nhưng giữ nguyên kiểu |
-| **BiFunction<T, U, R>** | **R apply(T t, U u)** | Kết hợp hai đầu vào |
-| **BinaryOperator<T>** | **T apply(T a, T b)** | Kết hợp hai giá trị cùng kiểu |
-| **Predicate<T>** | **boolean test(T t)** | Kiểm tra điều kiện |
-| **Consumer<T>** | **void accept(T t)** | Nhận dữ liệu và thực hiện hành động |
-| **Supplier<T>** | **T get()** | Cung cấp một giá trị khi được gọi |
-| **Comparator<T>** | **int compare(T a, T b)** | Xác định thứ tự giữa hai giá trị |
+| **Function<T, R>** | **R apply(T t)** | Converts a value T into R |
+| **UnaryOperator<T>** | **T apply(T t)** | Transforms while preserving the same type |
+| **BiFunction<T, U, R>** | **R apply(T t, U u)** | Combines two inputs |
+| **BinaryOperator<T>** | **T apply(T a, T b)** | Combines two values of the same type |
+| **Predicate<T>** | **boolean test(T t)** | Tests a condition |
+| **Consumer<T>** | **void accept(T t)** | Accepts data and performs an action |
+| **Supplier<T>** | **T get()** | Supplies a value when called |
+| **Comparator<T>** | **int compare(T a, T b)** | Determines ordering between two values |
 
-Ví dụ nhanh:
+Quick example:
 
 ~~~java
 import java.util.function.*;
@@ -53,23 +53,23 @@ System.out.println(nonBlank.test("Java")); // true
 output.accept(fallback.get());             // unknown
 ~~~
 
-Chọn interface theo **hợp đồng của hành vi**, không theo việc lambda ngắn hay dài. Một **Function** có thể gây tác dụng phụ về mặt ngôn ngữ, nhưng nếu phần còn lại của hệ thống dựa vào tính thuần khiết, hãy quy định và thực thi quy ước đó. Ngược lại, **Consumer** thường diễn đạt một hành động gây tác dụng phụ, nhưng tên interface cũng không tự bảo đảm điều gì về an toàn đa luồng.
+Choose an interface by its **behavioral contract**, not by whether the lambda is short or long. A **Function** can cause side effects as far as the language allows, yet if the rest of the system relies on purity, establish and enforce that convention. Conversely, a **Consumer** typically expresses a side-effecting action, though the interface name itself guarantees nothing about thread safety.
 
-## 3. Kết hợp Function bằng andThen và compose
+## 3. Composing `Function` with `andThen` and `compose`
 
-**Function<T,R>** cung cấp hai phương thức mặc định quan trọng:
+**Function<T,R>** provides two important default methods:
 
-- **f.andThen(g)**: áp dụng **f** trước, sau đó áp dụng **g** lên kết quả của f.
-- **f.compose(g)**: áp dụng **g** trước, sau đó áp dụng **f** lên kết quả của g.
+- **f.andThen(g)**: applies **f** first, then applies **g** to f's result.
+- **f.compose(g)**: applies **g** first, then applies **f** to g's result.
 
-Nếu ký hiệu hàm theo toán học thì:
+In mathematical notation:
 
 ~~~text
 f.andThen(g) = g(f(x))
 f.compose(g) = f(g(x))
 ~~~
 
-Ví dụ chuẩn hóa một chuỗi rồi lấy độ dài:
+Example normalizing a string and then taking its length:
 
 ~~~java
 import java.util.Locale;
@@ -87,7 +87,7 @@ System.out.println(normalize.apply("  JAVA  "));      // java
 System.out.println(normalizedLength.apply("  JAVA  ")); // 4
 ~~~
 
-Viết tương đương bằng **compose**:
+Equivalent version using **compose**:
 
 ~~~java
 Function<String, Integer> sameLength =
@@ -96,13 +96,13 @@ Function<String, Integer> sameLength =
 System.out.println(sameLength.apply("  JAVA  ")); // 4
 ~~~
 
-**andThen** thường thuận tiện khi muốn đọc pipeline từ trái sang phải: *strip → lowercase → length*. **compose** hữu ích khi có một hàm đầu ra và muốn tiền xử lý dữ liệu trước khi gọi hàm đó.
+**andThen** is often convenient when reading a pipeline left-to-right: *strip → lowercase → length*. **compose** is useful when you already have an output function and want to preprocess data before calling it.
 
-Điều kiện quan trọng nhất để kết hợp là **kiểu trả về của bước trước phải tương thích với kiểu đầu vào của bước sau**. Trong ví dụ, normalize trả String nên có thể nối với length nhận String. Không thể nối trực tiếp một bước trả Integer vào một hàm chỉ nhận String.
+The essential requirement for composition is that **the return type of the preceding step must be compatible with the input type of the following step**. In the example, `normalize` returns String, so it can chain into `length`, which accepts String. You cannot directly chain a step returning Integer into a function that only accepts String.
 
-## 4. Thứ tự biến đổi có thể thay đổi kết quả
+## 4. Transformation order can change the result
 
-Kết hợp hàm không có nghĩa các bước có thể đổi vị trí tùy ý. Ví dụ, **strip()** trước hay sau **replace(...)** có thể tạo kết quả khác nhau; chia hoặc làm tròn trước/sau phép cộng cũng có thể khác nhau.
+Composing functions does not mean steps can be reordered arbitrarily. For example, **strip()** before vs. after **replace(...)** can yield different results; dividing or rounding before vs. after addition can also differ.
 
 ~~~java
 import java.util.function.UnaryOperator;
@@ -117,13 +117,13 @@ System.out.println("[" + first + "]");  // [ok!]
 System.out.println("[" + second + "]"); // [ok  !]
 ~~~
 
-Pipeline nên phản ánh đúng thứ tự nghiệp vụ. Đặt tên có ý nghĩa cho các bước như **validate**, **normalize**, **enrich**, **format** giúp người đọc hiểu thứ tự hơn là dùng nhiều lambda ẩn danh trong một biểu thức quá dài.
+The pipeline should reflect the exact business order. Giving meaningful names to steps such as **validate**, **normalize**, **enrich**, and **format** helps readers understand the order far better than stuffing many anonymous lambdas into one overly long expression.
 
-Hãy giữ các phép biến đổi dữ liệu càng thuần khiết càng tốt. Nếu **normalize** vừa sửa một đối tượng bên ngoài vừa tạo String, việc đổi thứ tự trong pipeline có thể gây lỗi khó tái hiện.
+Keep data transformations as pure as possible. If **normalize** both mutates an external object and produces a String, reordering steps in the pipeline can introduce hard-to-reproduce bugs.
 
-## 5. Function.identity, UnaryOperator và BiFunction
+## 5. `Function.identity`, `UnaryOperator`, and `BiFunction`
 
-**Function.identity()** trả một hàm giữ nguyên giá trị đầu vào:
+**Function.identity()** returns a function that keeps its input value unchanged:
 
 ~~~java
 import java.util.function.Function;
@@ -132,9 +132,9 @@ Function<String, String> identity = Function.identity();
 System.out.println(identity.apply("Java 27")); // Java 27
 ~~~
 
-Nó hữu ích khi một API cần Function nhưng ứng dụng muốn giữ nguyên giá trị hoặc để chọn một chiến lược biến đổi mặc định.
+It is useful when an API requires a Function yet the application wants to pass values through unchanged or select a default transformation strategy.
 
-**UnaryOperator<T>** là chuyên biệt của Function<T,T>; **BinaryOperator<T>** là chuyên biệt của BiFunction<T,T,T>.
+**UnaryOperator<T>** is a specialization of Function<T,T>; **BinaryOperator<T>** is a specialization of BiFunction<T,T,T>.
 
 ~~~java
 import java.util.function.BinaryOperator;
@@ -150,14 +150,14 @@ BinaryOperator<Integer> max = Integer::max;
 System.out.println(max.apply(7, 9)); // 9
 ~~~
 
-Khi gọi **andThen** trên UnaryOperator, kiểu phương thức kế thừa từ Function có thể là **Function**, không phải lúc nào cũng giữ được kiểu khai báo UnaryOperator của biến kết quả. Vì vậy, nếu muốn gán pipeline, hãy chọn kiểu đích phù hợp:
+When calling **andThen** on a UnaryOperator, the inherited method signature from Function can return **Function**, rather than always preserving the UnaryOperator declared type for a result variable. So when assigning a pipeline, choose an appropriate target type:
 
 ~~~java
 Function<Integer, Integer> pipeline =
     doubleIt.andThen(plusOne);
 ~~~
 
-**BiFunction<T,U,R>** xử lý hai đầu vào; phương thức **andThen** của nó áp dụng Function vào kết quả sau cùng:
+**BiFunction<T,U,R>** processes two inputs; its **andThen** method applies a Function to the final result:
 
 ~~~java
 import java.math.BigDecimal;
@@ -174,7 +174,7 @@ System.out.println(
 ); // 31.50 VND
 ~~~
 
-Không phải functional interface nào cũng cung cấp **compose/andThen**. Chẳng hạn Supplier không có phương thức compose được định nghĩa sẵn; nếu cần, có thể ghép kết quả Supplier vào Function bằng lambda rõ ràng:
+Not every functional interface provides **compose/andThen**. For example, Supplier has no built-in compose method; if needed, you can feed a Supplier's result into a Function with an explicit lambda:
 
 ~~~java
 Supplier<String> source = () -> "  value  ";
@@ -183,9 +183,9 @@ Supplier<String> normalizedSource =
     () -> normalizeText.apply(source.get());
 ~~~
 
-## 6. Kết hợp điều kiện với Predicate
+## 6. Composing conditions with `Predicate`
 
-**Predicate<T>** mô tả một điều kiện trả về boolean. Các default methods **and**, **or** và **negate** cho phép kết hợp các điều kiện; phương thức tĩnh **Predicate.not** hỗ trợ đảo điều kiện bằng biểu thức method reference thuận tiện.
+**Predicate<T>** describes a condition returning boolean. Default methods **and**, **or**, and **negate** let you combine conditions; the static method **Predicate.not** makes negating a method reference expression convenient.
 
 ~~~java
 import java.util.function.Predicate;
@@ -202,13 +202,13 @@ System.out.println(valid.test(""));    // false
 System.out.println(valid.test(null));  // false
 ~~~
 
-**Predicate.and** và **Predicate.or** áp dụng **short-circuit evaluation** theo thứ tự:
+**Predicate.and** and **Predicate.or** apply **short-circuit evaluation** in order:
 
-- Với **p.and(q)**, nếu p trả false thì q không được gọi.
-- Với **p.or(q)**, nếu p trả true thì q không được gọi.
-- Với **p.negate()**, kết quả của p được đảo ngược.
+- For **p.and(q)**, if p returns false then q is not called.
+- For **p.or(q)**, if p returns true then q is not called.
+- For **p.negate()**, the result of p is inverted.
 
-Vì vậy, điều kiện kiểm tra null cần đứng trước điều kiện truy cập phương thức:
+Therefore, null-checking conditions must precede method-accessing conditions:
 
 ~~~java
 Predicate<String> safe =
@@ -216,7 +216,7 @@ Predicate<String> safe =
         .and(text -> !text.isBlank());
 ~~~
 
-Có thể dùng **Predicate.not** khi lọc danh sách:
+You can use **Predicate.not** when filtering lists:
 
 ~~~java
 import java.util.List;
@@ -230,11 +230,11 @@ List<String> cleaned = List.of("A", "", "B", " ")
 System.out.println(cleaned); // [A, B]
 ~~~
 
-**Không đưa tác dụng phụ vào Predicate** chỉ để lợi dụng thứ tự gọi. Việc đếm số lần gọi, ghi audit hoặc trừ tiền ngay trong **test** sẽ khiến hành vi thay đổi khi pipeline bị tái cấu trúc, short-circuit hoặc thực thi song song.
+**Do not place side effects inside a Predicate** just to exploit call order. Counting calls, writing audit records, or debiting money directly inside **test** causes behavior to change when pipelines are refactored, short-circuited, or run in parallel.
 
-## 7. Phân biệt Predicate với kiểm tra nghiệp vụ có lỗi
+## 7. Distinguishing `Predicate` from business validation with error details
 
-Một Predicate thường thích hợp để diễn đạt **đúng/sai**. Nhưng nếu caller cần biết *vì sao* dữ liệu không hợp lệ, nên cân nhắc một kiểu kết quả rõ ràng, thay vì ghép nhiều predicate rồi đánh mất lý do thất bại.
+A Predicate is typically suited to expressing **true/false**. However, if the caller needs to know *why* data is invalid, consider a structured result type rather than chaining predicates and losing the failure reason.
 
 ~~~java
 record ValidationResult(boolean valid, String reason) {}
@@ -253,15 +253,15 @@ static ValidationResult validateEmail(String email) {
 }
 ~~~
 
-Ví dụ chỉ minh họa việc trả lỗi có cấu trúc; **contains("@")** không phải trình xác thực địa chỉ email đầy đủ. Với dữ liệu nghiệp vụ, nên viết quy tắc xác thực tương ứng với hợp đồng thực tế thay vì xem một Predicate ngắn như toàn bộ chính sách.
+This example only illustrates returning structured errors; **contains("@")** is not a full email address validator. For domain data, write validation rules matching your actual contract instead of treating a short Predicate as a complete policy.
 
-Một cách thiết kế tốt là dùng **Predicate** cho phép lọc đơn giản, còn thao tác cần thông báo lỗi hoặc thay đổi trạng thái sử dụng phương thức nghiệp vụ có kết quả cụ thể.
+A good design uses **Predicate** for simple filtering, while operations requiring error messages or state transitions use domain methods returning explicit results.
 
-## 8. Consumer.andThen: phối hợp hành động có tác dụng phụ
+## 8. `Consumer.andThen`: coordinating side-effecting actions
 
-Khác với Function, **Consumer<T>** trả về void. Nó thường dùng cho log, gửi thông báo, cập nhật trạng thái, ghi dữ liệu hoặc phản ứng với sự kiện.
+Unlike Function, **Consumer<T>** returns void. It is typically used for logging, sending notifications, updating state, writing data, or reacting to events.
 
-**Consumer.andThen** gọi hành động thứ nhất rồi đến hành động thứ hai khi hành động thứ nhất kết thúc bình thường:
+**Consumer.andThen** runs the first action and then runs the second action when the first completes normally:
 
 ~~~java
 import java.util.function.Consumer;
@@ -276,20 +276,20 @@ Consumer<String> both = audit.andThen(notify);
 both.accept("order-42");
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 AUDIT: order-42
 NOTIFY: order-42
 ~~~
 
-**Điểm khác biệt so với Predicate.and:** Consumer không có khái niệm short-circuit dựa trên true/false. Nếu consumer đầu tiên ném ngoại lệ, consumer thứ hai không được gọi; nếu consumer đầu tiên thành công, consumer thứ hai được gọi.
+**Key difference from Predicate.and:** Consumer has no concept of short-circuiting based on true/false. If the first consumer throws an exception, the second consumer is not called; if the first succeeds, the second is called.
 
-Việc ghép hai Consumer không tạo transaction. Nếu bước **audit** đã ghi ra bên ngoài nhưng bước **notify** thất bại, không có cơ chế rollback tự động. Với nghiệp vụ cần bảo đảm atomicity, retry hoặc gửi thông điệp tin cậy, hãy thiết kế transaction/outbox/workflow rõ ràng thay vì chỉ dùng **andThen**.
+Chaining two Consumers does not create a transaction. If **audit** has already written externally and **notify** fails, there is no automatic rollback. For workflows requiring atomicity, retries, or reliable messaging, design explicit transactions, outbox patterns, or workflows instead of relying solely on **andThen**.
 
-## 9. Primitive functional interfaces tránh boxing không cần thiết
+## 9. Primitive functional interfaces avoid unnecessary boxing
 
-Với pipeline tính toán số lượng lớn, generic functional interfaces có thể dẫn đến boxing/unboxing. Java cung cấp các phiên bản dùng kiểu nguyên thủy như **IntPredicate**, **IntFunction**, **ToIntFunction**, **IntUnaryOperator**, **LongUnaryOperator**, **DoubleUnaryOperator** và **IntConsumer**.
+For large-scale numeric pipelines, generic functional interfaces can incur boxing/unboxing. Java provides primitive-typed versions such as **IntPredicate**, **IntFunction**, **ToIntFunction**, **IntUnaryOperator**, **LongUnaryOperator**, **DoubleUnaryOperator**, and **IntConsumer**.
 
 ~~~java
 import java.util.function.IntPredicate;
@@ -308,21 +308,21 @@ IntPredicate even = value -> value % 2 == 0;
 System.out.println(positive.and(even).test(8)); // true
 ~~~
 
-Khi sắp xếp đối tượng theo khóa nguyên thủy, **Comparator.comparingInt**, **comparingLong** và **comparingDouble** giúp tránh tạo đối tượng bao không cần thiết cho mỗi khóa.
+When sorting objects by primitive keys, **Comparator.comparingInt**, **comparingLong**, and **comparingDouble** avoid allocating unnecessary wrapper objects for each key.
 
-Primitive specialization là công cụ tối ưu có ý nghĩa khi có dữ liệu đủ lớn hoặc đường xử lý nhạy hiệu năng. Với logic nghiệp vụ thông thường, ưu tiên API diễn đạt rõ mục đích; tối ưu khi có lý do đo lường.
+Primitive specialization is a meaningful optimization tool when data volumes are large or paths are performance-sensitive. For typical business logic, prioritize APIs that clearly state intent; optimize based on measurements.
 
-## 10. Comparator mô tả thứ tự
+## 10. `Comparator` describes ordering
 
-**Comparator<T>** cung cấp phương thức **compare(a,b)** để quyết định thứ tự:
+**Comparator<T>** provides **compare(a,b)** to determine order:
 
-- Kết quả **nhỏ hơn 0**: a đứng trước b.
-- Kết quả **bằng 0**: a và b được coi là tương đương theo thứ tự của Comparator.
-- Kết quả **lớn hơn 0**: a đứng sau b.
+- Result **less than 0**: `a` comes before `b`.
+- Result **equal to 0**: `a` and `b` are considered equivalent in the Comparator's order.
+- Result **greater than 0**: `a` comes after `b`.
 
-Không cần trả đúng -1, 0 hoặc 1; chỉ dấu của kết quả quan trọng. Nhưng cài đặt Comparator phải tuân thủ các quy tắc đối xứng dấu, bắc cầu và nhất quán của quan hệ so sánh.
+You do not have to return exactly -1, 0, or 1; only the sign of the result matters. However, a Comparator implementation must obey antisymmetry, transitivity, and consistency rules for comparison relations.
 
-Ví dụ sắp xếp số:
+Example sorting numbers:
 
 ~~~java
 import java.util.ArrayList;
@@ -338,13 +338,13 @@ scores.sort(Comparator.reverseOrder());
 System.out.println(scores); // [30, 20, 10]
 ~~~
 
-Nên dùng **Comparator.comparing(...)** và các phương thức kết hợp thay vì viết chuỗi if-else dài bên trong lambda so sánh. Đối với các kiểu đã có thứ tự tự nhiên, **Comparator.naturalOrder()** hoặc **reverseOrder()** thể hiện rõ chủ ý.
+Use **Comparator.comparing(...)** and combinator methods instead of writing long if-else chains inside a comparison lambda. For types with a natural order, **Comparator.naturalOrder()** or **reverseOrder()** clearly conveys intent.
 
-**Không trừ hai số nguyên để làm Comparator:** viết **a - b** có thể tràn số và phá hợp đồng. Hãy dùng **Integer.compare(a,b)** hoặc **Comparator.comparingInt**.
+**Do not subtract two integers to write a Comparator:** writing **a - b** can overflow and violate the contract. Use **Integer.compare(a,b)** or **Comparator.comparingInt** instead.
 
-## 11. Comparator.comparing và trích xuất khóa
+## 11. `Comparator.comparing` and key extraction
 
-**Comparator.comparing(keyExtractor)** xây dựng Comparator dựa trên một khóa được trích xuất từ đối tượng. Khóa phải có thứ tự tự nhiên, hoặc bạn phải truyền Comparator phù hợp với kiểu khóa.
+**Comparator.comparing(keyExtractor)** builds a Comparator from a key extracted from each object. The key must have a natural ordering, or you must pass a Comparator matching the key type.
 
 ~~~java
 import java.time.LocalDate;
@@ -366,25 +366,25 @@ System.out.println(tasks.stream().map(Task::id).toList());
 // [B, C, A]
 ~~~
 
-Nếu khóa là int, nên dùng phương thức chuyên biệt:
+If the key is an `int`, use the specialized method:
 
 ~~~java
 Comparator<Task> byPriority =
     Comparator.comparingInt(Task::priority);
 ~~~
 
-Mặc định comparator này sắp từ priority nhỏ đến lớn. Nếu quy tắc nghiệp vụ nói priority cao hơn phải đứng trước, đảo chiều một cách tường minh:
+By default, this comparator orders from lowest to highest priority. If business rules dictate that higher priority must come first, reverse it explicitly:
 
 ~~~java
 Comparator<Task> highFirst =
     Comparator.comparingInt(Task::priority).reversed();
 ~~~
 
-Điểm đáng chú ý: **reversed()** không chỉ thay đổi cách hiển thị. Nó thay đổi quan hệ thứ tự của Comparator, nên phải đặt đúng vị trí khi kết hợp nhiều tiêu chí.
+Important detail: **reversed()** does not merely change presentation. It reverses the Comparator's ordering relation, so it must be placed in the right spot when combining multiple criteria.
 
-## 12. Kết hợp nhiều tiêu chí với thenComparing
+## 12. Combining multiple criteria with `thenComparing`
 
-Nhiều nghiệp vụ cần thứ tự đa cấp: ưu tiên cao trước, hạn xử lý sớm trước, mã định danh tăng dần để phá thế hòa (*tie-breaker*).
+Many domains require multi-level ordering: highest priority first, earliest due date next, and ascending ID as a *tie-breaker*.
 
 ~~~java
 Comparator<Task> order =
@@ -395,11 +395,11 @@ Comparator<Task> order =
 tasks.sort(order);
 ~~~
 
-Diễn giải:
+Interpretation:
 
-1. So sánh theo priority giảm dần.
-2. Nếu priority bằng nhau, so sánh dueDate tăng dần.
-3. Nếu vẫn bằng nhau, so sánh id tăng dần.
+1. Compare by priority descending.
+2. If priorities are equal, compare by dueDate ascending.
+3. If still equal, compare by id ascending.
 
 ~~~java
 List<Task> input = new ArrayList<>(List.of(
@@ -415,20 +415,20 @@ System.out.println(input.stream().map(Task::id).toList());
 // [T-01, T-02, T-03, T-04]
 ~~~
 
-**Lưu ý về vị trí reversed():** Viết **base.thenComparing(other).reversed()** sẽ đảo **toàn bộ** quan hệ thứ tự, cả tiêu chí phụ. Nếu chỉ muốn đảo priority, hãy đảo comparator priority **trước khi** thêm **thenComparing**, như ví dụ trên.
+**Note on where `reversed()` goes:** Writing **base.thenComparing(other).reversed()** reverses the **entire** ordering relation, including secondary criteria. If you only want to reverse priority, reverse the priority comparator **before** chaining **thenComparing**, as shown above.
 
-Một Comparator có tie-breaker ổn định đặc biệt quan trọng khi dữ liệu được xuất ra file, phân trang hoặc so sánh snapshot. Nếu các phần tử khác nhau vẫn có compare bằng 0, thứ tự tương đối có thể phụ thuộc vào encounter order của nguồn.
+A Comparator with a deterministic tie-breaker is especially important when data is exported to files, paginated, or compared across snapshots. If distinct elements still yield compare == 0, their relative order may depend on the source's encounter order.
 
-## 13. So sánh String có quy tắc locale phù hợp
+## 13. Comparing `String`s with appropriate locale rules
 
-So sánh theo thứ tự tự nhiên của **String** dựa trên giá trị từ điển theo các đơn vị mã UTF-16, **không phải** thứ tự từ vựng phù hợp với mọi ngôn ngữ.
+Natural ordering of **String** compares lexicographically by UTF-16 code units, **not** linguistic alphabetical order for every language.
 
 ~~~java
 Comparator<String> lexical = Comparator.naturalOrder();
 Comparator<String> insensitive = String.CASE_INSENSITIVE_ORDER;
 ~~~
 
-Nếu giao diện cần sắp xếp tên tiếng Việt theo quy tắc ngôn ngữ cụ thể, dùng **java.text.Collator** được cấu hình theo locale thích hợp:
+If the UI needs to sort Vietnamese names according to specific language rules, use **java.text.Collator** configured for the appropriate locale:
 
 ~~~java
 import java.text.Collator;
@@ -440,13 +440,13 @@ Collator viCollator = Collator.getInstance(Locale.forLanguageTag("vi-VN"));
 Comparator<String> vietnameseNames = viCollator::compare;
 ~~~
 
-**Collator** có thể có cấu hình strength/decomposition và không được tự động coi là thread-safe khi dùng chung instance có trạng thái mutable. Nếu nhiều thread cần sắp xếp đồng thời, hãy đảm bảo chiến lược tạo hoặc bảo vệ Collator phù hợp.
+**Collator** can carry strength/decomposition configuration and must not automatically be assumed thread-safe when sharing an instance with mutable state. If multiple threads sort concurrently, ensure an appropriate strategy for creating or guarding the Collator.
 
-Cần phân biệt **key kỹ thuật** với **text hiển thị**. Với mã sản phẩm, ID hoặc dữ liệu cần tính determinism giữa các hệ thống, thường nên định nghĩa thứ tự ổn định độc lập locale. Với danh sách tên hiển thị, thứ tự theo locale có thể giúp trải nghiệm người dùng hợp lý hơn.
+Distinguish **technical keys** from **display text**. For product codes, IDs, or data requiring determinism across systems, typically define a locale-independent stable order. For user-facing lists of names, locale-aware ordering can provide a better user experience.
 
-## 14. Xử lý null bằng nullsFirst và nullsLast
+## 14. Handling `null` with `nullsFirst` and `nullsLast`
 
-**Comparator.comparing** với khóa null và Comparator tự nhiên có thể ném NullPointerException. Nếu dữ liệu cho phép null, hãy xác định chính sách thay vì dựa vào may mắn:
+**Comparator.comparing** with a null key and natural ordering can throw NullPointerException. If data allows nulls, define an explicit policy instead of relying on luck:
 
 ~~~java
 import java.util.Comparator;
@@ -460,32 +460,32 @@ Comparator<Person> byName =
     ).thenComparing(Person::id);
 ~~~
 
-Ở đây, **displayName == null** sẽ được xếp sau các tên không null. Comparator phụ **Person::id** dùng khi hai giá trị tên được so sánh là tương đương.
+Here, **displayName == null** is ordered after all non-null names. The secondary comparator **Person::id** runs when two compared name values are equivalent.
 
-Cần phân biệt hai mức null:
+Distinguish the two levels of null:
 
-- **null là chính đối tượng Person**: cần bọc toàn bộ Comparator.
-- **Person khác null nhưng displayName null**: cần Comparator cho khóa như ví dụ trên.
+- **The Person object itself is null**: wrap the outer Comparator.
+- **Person is non-null, but displayName is null**: wrap the key Comparator as shown above.
 
 ~~~java
 Comparator<Person> nullablePeople =
     Comparator.nullsLast(byName);
 ~~~
 
-**Comparator.nullsFirst(...)** đưa null lên đầu; **nullsLast(...)** đưa null xuống cuối. Không nhất thiết dùng nullsFirst/nullsLast cho tất cả trường: nếu null vi phạm bất biến dữ liệu, nên từ chối nó sớm thay vì âm thầm sắp xếp.
+**Comparator.nullsFirst(...)** places nulls first; **nullsLast(...)** places nulls last. You do not need `nullsFirst`/`nullsLast` for every field: if null violates a data invariant, reject it early rather than silently sorting it.
 
-Khi dùng **reversed()**, cũng cần kiểm tra lại thứ tự mong muốn của null vì đảo toàn bộ Comparator sẽ đảo thứ tự của các giá trị null. Có thể xây dựng comparator riêng cho phần khóa nếu muốn priority giảm dần nhưng null vẫn cố định ở cuối.
+When using **reversed()**, re-check the desired null placement because reversing the entire Comparator also reverses where nulls land. You can construct a separate comparator for the key if you want priority descending while keeping nulls fixed at the end.
 
-## 15. Hợp đồng Comparator và dữ liệu dùng trong Set/Map
+## 15. Comparator contracts and data in `Set`/`Map`
 
-Một comparator hợp lệ cần có quan hệ thứ tự nhất quán:
+A valid comparator must define a consistent ordering relation:
 
-- **Đối xứng dấu:** dấu của compare(a,b) đối nghịch với dấu của compare(b,a).
-- **Bắc cầu:** nếu a đứng trước b và b đứng trước c thì a phải đứng trước c.
-- **Tương đương theo so sánh:** nếu compare(a,b) == 0, quan hệ so sánh với phần tử thứ ba phải nhất quán.
-- **Không phụ thuộc trạng thái bên ngoài đang thay đổi** theo cách làm kết quả cho cùng cặp phần tử thay đổi bất ngờ.
+- **Antisymmetry (sign reversal):** the sign of compare(a,b) is opposite to the sign of compare(b,a).
+- **Transitivity:** if a precedes b and b precedes c, then a must precede c.
+- **Equivalence consistency:** if compare(a,b) == 0, comparisons against any third element must agree.
+- **No dependence on changing external state** in ways that unexpectedly alter results for the same pair of elements.
 
-Quan hệ **compare(a,b) == 0** không bắt buộc phải đồng nhất với **a.equals(b)** theo mọi Comparator. Tuy nhiên, điều này ảnh hưởng rõ rệt khi Comparator được dùng làm thứ tự của **TreeSet** hoặc **TreeMap**: chúng xem các phần tử/khóa có compare bằng 0 là tương đương cho mục đích lưu trữ.
+**compare(a,b) == 0** is not required to match **a.equals(b)** for every Comparator. However, this has a major impact when a Comparator defines the ordering of a **TreeSet** or **TreeMap**: they treat elements/keys comparing equal to 0 as identical for storage purposes.
 
 ~~~java
 import java.util.Comparator;
@@ -504,7 +504,7 @@ byNameOnly.add(new Product("P-2", "Pen"));
 System.out.println(byNameOnly.size()); // 1
 ~~~
 
-Hai Product có id khác nhau nhưng cùng tên; Comparator dựa riêng vào name xem chúng trùng nhau. Nếu cần cả hai cùng tồn tại, hãy có tie-breaker theo id:
+Two Products have different IDs but the same name; a Comparator looking only at `name` treats them as duplicates. If both must coexist, add a tie-breaker on `id`:
 
 ~~~java
 Comparator<Product> byNameThenId =
@@ -512,11 +512,11 @@ Comparator<Product> byNameThenId =
         .thenComparing(Product::id);
 ~~~
 
-Với **TreeMap**, tình huống tương tự xảy ra với khóa: hai khóa so sánh bằng 0 có thể dẫn đến ghi đè một ánh xạ dù equals trả false. Do đó, phải thiết kế Comparator dựa trên ngữ nghĩa duy nhất của dữ liệu, không chỉ mục đích “sắp xếp cho đẹp”.
+With **TreeMap**, the same applies to keys: two keys comparing to 0 can cause an entry to overwrite another even when `equals` returns false. Therefore, design Comparators based on the uniqueness semantics of your data, not just for "nice display sorting".
 
-## 16. Sắp xếp List có ổn định; Stream và snapshot
+## 16. Stable `List` sorting; Streams and snapshots
 
-**List.sort(comparator)** là thao tác ổn định (*stable sort*) theo hợp đồng Java: những phần tử được Comparator xem là tương đương giữ thứ tự tương đối ban đầu.
+**List.sort(comparator)** is a **stable sort** under Java's contract: elements considered equivalent by the Comparator keep their original relative order.
 
 ~~~java
 record Event(String id, int group) {}
@@ -533,7 +533,7 @@ System.out.println(events.stream().map(Event::id).toList());
 // [b, a, c]
 ~~~
 
-Nếu không muốn sửa List đầu vào, dùng stream:
+If you do not want to mutate the input List, use a stream:
 
 ~~~java
 List<Event> sortedSnapshot = events.stream()
@@ -541,25 +541,25 @@ List<Event> sortedSnapshot = events.stream()
     .toList();
 ~~~
 
-**Stream.toList()** tạo danh sách unmodifiable; kết quả không phải là một danh sách mutable để có thể add/remove tùy ý. Với ordered stream, **Stream.sorted** cũng có tính ổn định; với unordered stream, không được đảm bảo ổn định.
+**Stream.toList()** creates an unmodifiable list; the result is not a mutable list supporting arbitrary add/remove calls. For ordered streams, **Stream.sorted** is also stable; for unordered streams, stability is not guaranteed.
 
-Nếu cần danh sách có thể sửa sau khi sắp, tạo bản sao mutable:
+If you need a mutable list after sorting, make a mutable copy:
 
 ~~~java
 List<Event> editable = new java.util.ArrayList<>(events);
 editable.sort(Comparator.comparingInt(Event::group));
 ~~~
 
-**Không nên biến một Comparator thành phép ghi trạng thái** để “ghi log mỗi lần so sánh”. Thuật toán sắp xếp có thể gọi comparator nhiều lần, với thứ tự không cố định; nếu comparator có side effect, kết quả/chi phí và log sẽ khó dự đoán.
+**Do not turn a Comparator into a state-mutating operation** to "log every comparison". Sorting algorithms can invoke the comparator multiple times in non-fixed order; if the comparator has side effects, results, cost, and logs become unpredictable.
 
-## 17. Hàm thuần khiết và tác dụng phụ
+## 17. Pure functions and side effects
 
-Một hàm được xem là **thuần khiết (pure)** trong nghĩa thực dụng khi:
+A function is considered **pure** in a practical sense when:
 
-1. Với cùng đầu vào, nó tạo cùng đầu ra (bỏ qua các yếu tố không liên quan đến dữ liệu).
-2. Nó không làm thay đổi trạng thái có thể quan sát từ bên ngoài.
+1. Given the same inputs, it produces the same output (ignoring factors unrelated to the data).
+2. It does not mutate externally observable state.
 
-Ví dụ thuần khiết:
+Pure example:
 
 ~~~java
 record Price(java.math.BigDecimal amount) {}
@@ -568,7 +568,7 @@ Function<Price, Price> withTax = price ->
     new Price(price.amount().multiply(new java.math.BigDecimal("1.08")));
 ~~~
 
-Hàm tạo giá trị mới và không sửa Price đầu vào. **BigDecimal** cũng là immutable. Ngược lại, ví dụ có tác dụng phụ:
+The function creates a new value and does not modify the input `Price`. **BigDecimal** is also immutable. Conversely, an example with side effects:
 
 ~~~java
 List<String> auditLog = new java.util.ArrayList<>();
@@ -579,25 +579,25 @@ Function<String, String> impure = value -> {
 };
 ~~~
 
-Hàm **impure** làm thay đổi một List ở bên ngoài. Khi chạy nhiều lần, thử lại, tái cấu trúc stream hoặc chạy song song, số lần ghi và thứ tự ghi có thể thay đổi.
+The **impure** function mutates an external List. Across repeated calls, retries, stream refactoring, or parallel execution, write counts and write order can change.
 
-Các tác dụng phụ không chỉ là ghi file hoặc gọi API: chúng còn gồm sửa field, thay đổi List/Map, tăng bộ đếm, đọc thời gian hiện tại, sinh số ngẫu nhiên, truy cập trạng thái toàn cục hoặc đọc một nguồn dữ liệu mutable có thể thay đổi theo lúc gọi.
+Side effects are not limited to file writes or API calls: they also include mutating fields, modifying Lists/Maps, incrementing counters, reading the current clock, generating random numbers, accessing global state, or reading a mutable data source that can change between calls.
 
-**Thiết kế gợi ý:** dùng Function và Predicate cho phép tính/điều kiện có hợp đồng xác định; gom I/O, log và cập nhật dữ liệu vào các phương thức có ranh giới rõ ràng. Không phải mọi ứng dụng Java đều cần “thuần khiết hoàn toàn”; mục tiêu là làm tác dụng phụ **tường minh và kiểm soát được**.
+**Recommended design:** use Function and Predicate for calculations and conditions with deterministic contracts; consolidate I/O, logging, and data mutations into methods with explicit boundaries. Not every Java application needs "total purity"; the goal is to make side effects **explicit and controllable**.
 
-## 18. Captured variables và effectively final
+## 18. Captured variables and effective finality
 
-Lambda trong Java có thể sử dụng biến cục bộ từ phạm vi bao ngoài nếu biến đó là **final** hoặc **effectively final** (được gán một lần theo quy tắc ngôn ngữ).
+Lambdas in Java can use local variables from the enclosing scope if those variables are **final** or **effectively final** (assigned once according to language rules).
 
 ~~~java
 int threshold = 10;
 Predicate<Integer> above = number -> number > threshold;
 
-// threshold = 20; // Không hợp lệ nếu lambda đang capture threshold
+// threshold = 20; // Invalid if the lambda captures threshold
 System.out.println(above.test(12)); // true
 ~~~
 
-Quy tắc effectively final áp dụng cho **biến tham chiếu cục bộ**, không tự làm đối tượng mà biến trỏ tới trở thành bất biến:
+The effectively final rule applies to the **local reference variable**; it does not automatically make the referenced object immutable:
 
 ~~~java
 List<String> results = new java.util.ArrayList<>();
@@ -609,13 +609,13 @@ append.accept("B");
 System.out.println(results); // [A, B]
 ~~~
 
-Đoạn code trên hợp lệ, nhưng **results** vẫn là một List mutable. Nếu lambda bị chia sẻ giữa nhiều thread, việc cùng sửa ArrayList có thể gây data race; effectively final không cung cấp synchronization hoặc atomicity.
+This code is valid, yet **results** remains a mutable List. If the lambda is shared across threads, concurrent modifications to ArrayList can cause data races; effectively final provides neither synchronization nor atomicity.
 
-Một nguyên tắc thực hành: hạn chế capture mutable state trong hàm dùng cho parallel stream, listener chạy đồng thời hoặc callback không có vòng đời rõ ràng.
+Practical rule of thumb: avoid capturing mutable state in functions passed to parallel streams, concurrent listeners, or callbacks with unclear lifecycles.
 
-## 19. Side effects trong Stream và short-circuit operations
+## 19. Side effects in Streams and short-circuit operations
 
-Stream API thường được dùng với Function, Predicate và Consumer. Các phép trung gian như **map**, **filter**, **sorted** tạo pipeline; thao tác terminal như **toList**, **collect**, **forEach**, **count**, **findFirst** kích hoạt việc xử lý theo quy tắc của stream.
+The Stream API is commonly used with Function, Predicate, and Consumer. Intermediate operations like **map**, **filter**, and **sorted** build a pipeline; terminal operations like **toList**, **collect**, **forEach**, **count**, and **findFirst** trigger execution according to stream rules.
 
 ~~~java
 List<String> names = List.of("An", "Binh", "Anh", "Lan");
@@ -629,26 +629,26 @@ List<String> selected = names.stream()
 System.out.println(selected); // [An, Anh]
 ~~~
 
-Trong pipeline trên, map/filter là những phép biến đổi và kiểm tra không gây tác dụng phụ. Nếu thay filter bằng lambda vừa lọc vừa cập nhật biến ngoài, kết quả có thể khó hiểu khi pipeline bị đổi cách thực thi.
+In the pipeline above, `map` and `filter` are side-effect-free transformations and checks. Replacing `filter` with a lambda that both filters and updates an outer variable produces confusing results when pipeline execution changes.
 
-**Không giả định một lambda trong stream sẽ được gọi đúng một lần cho mỗi phần tử** trong mọi pipeline. Các phép tối ưu hóa có thể bỏ qua những giai đoạn không cần thiết để tạo kết quả terminal; các thao tác short-circuit như **anyMatch**, **findFirst**, **limit** có thể dừng sớm.
+**Do not assume a lambda in a stream runs exactly once per element** in every pipeline. Optimizations may skip stages unnecessary for computing the terminal result; short-circuit operations such as **anyMatch**, **findFirst**, and **limit** can stop early.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean hasBlank = names.stream()
     .anyMatch(String::isBlank);
 ~~~
 
-Không nên viết logic ghi audit bắt buộc trong **map** hoặc **filter** rồi mong mọi phần tử đều được ghi. Nếu muốn thực hiện một hành động cho kết quả cuối cùng, hãy đặt nó **sau** khi pipeline hoàn thành.
+Do not place mandatory audit logging inside **map** or **filter** expecting every element to be logged. If you want to perform an action on the final results, place it **after** the pipeline completes.
 
-**Stream.peek** phù hợp cho quan sát/debug ở một số tình huống, nhưng không nên dùng để đặt tác dụng phụ bắt buộc: thao tác có thể không được thực thi cho mọi phần tử, tùy terminal operation và tối ưu hóa.
+**Stream.peek** is suitable for observation/debugging in certain cases, but should not hold mandatory side effects: operations may not run for every element depending on the terminal operation and optimizations.
 
-## 20. Tác dụng phụ trong parallel stream và an toàn đa luồng
+## 20. Side effects in parallel streams and thread safety
 
-Trong parallel stream, các lambda có thể thực thi trên nhiều thread và không theo thứ tự dự kiến. Mã capture collection mutable không đồng bộ có thể vừa sai vừa khó tái hiện.
+In a parallel stream, lambdas can run on multiple threads and out of expected order. Code capturing an unsynchronized mutable collection can be both wrong and hard to reproduce.
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ~~~java
 List<Integer> values = java.util.stream.IntStream
@@ -656,11 +656,11 @@ List<Integer> values = java.util.stream.IntStream
 
 List<Integer> unsafe = new java.util.ArrayList<>();
 
-// Không dùng: có data race và có thể mất phần tử.
+// Do not use: causes data races and may lose elements.
 values.parallelStream().forEach(unsafe::add);
 ~~~
 
-Thay bằng phép thu thập kết quả:
+Replace with result collection:
 
 ~~~java
 List<Integer> safe = values.parallelStream()
@@ -670,15 +670,15 @@ List<Integer> safe = values.parallelStream()
 System.out.println(safe.size()); // 10000
 ~~~
 
-Nếu cần gom vào một Map, dùng **collect** hoặc **Collectors.groupingByConcurrent** khi hợp đồng thứ tự và loại collection đích cho phép. Nếu phải cập nhật metric đồng thời, chọn **LongAdder**, **AtomicLong** hoặc hệ thống metrics thích hợp nhưng vẫn nên tách phần đó khỏi phép toán dữ liệu chính nếu có thể.
+If grouping into a Map is needed, use **collect** or **Collectors.groupingByConcurrent** when ordering contracts and target collection types allow. If you must update metrics concurrently, use **LongAdder**, **AtomicLong**, or an appropriate metrics system while still isolating that from the core data computation if possible.
 
-Parallel stream không phải lựa chọn mặc định cho mọi pipeline. Nó có overhead, có thể ảnh hưởng throughput của hệ thống dùng chung thread pool và cần phép toán đủ độc lập, đủ lớn để có lợi ích. Hãy đo hiệu năng trong điều kiện thực tế.
+Parallel streams are not the default choice for every pipeline. They carry overhead, can contend on the shared thread pool, and require operations that are sufficiently independent and large enough to pay off. Benchmark under realistic conditions.
 
-## 21. Ngoại lệ và chiến lược khi kết hợp hàm
+## 21. Exceptions and strategies when composing functions
 
-Các functional interface chuẩn như **Function.apply** và **Predicate.test** không khai báo checked exception. Vì vậy, một lambda gọi API ném IOException trực tiếp sẽ không biên dịch nếu không bắt hoặc chuyển đổi ngoại lệ.
+Standard functional interfaces like **Function.apply** and **Predicate.test** do not declare checked exceptions. Therefore, a lambda calling an API that throws IOException directly will not compile unless the exception is caught or translated.
 
-Ví dụ xử lý được kiểm soát:
+Controlled handling example:
 
 ~~~java
 import java.io.IOException;
@@ -697,21 +697,21 @@ Function<Path, String> readText = path -> {
 };
 ~~~
 
-Không nên gom mọi checked exception thành **RuntimeException** không có thông điệp hoặc ngữ cảnh. Hãy cân nhắc một kết quả có cấu trúc, một phương thức nghiệp vụ có **throws**, hoặc adapter chuyển ngoại lệ phù hợp với hợp đồng API.
+Do not wrap every checked exception into a plain **RuntimeException** with no message or context. Consider a structured result, a domain method declaring **throws**, or an exception-translating adapter aligned with the API contract.
 
-Khi dùng **f.andThen(g)**:
+When using **f.andThen(g)**:
 
-- Nếu f ném ngoại lệ, g không được gọi.
-- Nếu g ném ngoại lệ, tác dụng phụ đã xảy ra trong f (nếu có) **không được rollback**.
-- Nếu dữ liệu cần cập nhật nhiều hệ thống, composition thuần túy không thay thế được transaction hoặc quy trình retry.
+- If `f` throws an exception, `g` is not invoked.
+- If `g` throws an exception, side effects that already occurred in `f` (if any) **are not rolled back**.
+- If data must update multiple systems, pure composition does not replace transactions or retry workflows.
 
-Để dễ xử lý lỗi, nên giữ hàm biến đổi thuần khiết, kiểm tra đầu vào sớm và thực hiện cập nhật bên ngoài sau khi đã có một kết quả hợp lệ.
+To make error handling straightforward, keep transformation functions pure, validate inputs early, and perform external updates only after obtaining a valid result.
 
-## 22. Ví dụ hoàn chỉnh: lọc, chuẩn hóa, sắp xếp yêu cầu hỗ trợ
+## 22. Complete example: filtering, normalizing, and sorting support tickets
 
-Ví dụ sau kết hợp **Function**, **Predicate**, **Comparator** và một **Consumer** ở cuối pipeline. Tất cả dữ liệu xử lý được mô hình hóa bằng record immutable về mặt thành phần; phần sắp xếp không thay đổi đầu vào.
+The following example combines **Function**, **Predicate**, **Comparator**, and a **Consumer** at the end of the pipeline. All processed data is modeled with component-wise immutable records; sorting does not mutate the input.
 
-Lưu thành tệp **FunctionalCompositionDemo.java** và chạy bằng JDK 27.
+Save as **FunctionalCompositionDemo.java** and run with JDK 27.
 
 ~~~java
 import java.time.Instant;
@@ -776,7 +776,7 @@ public class FunctionalCompositionDemo {
         Consumer<Ticket> output = ticket ->
             System.out.println(ticket.id() + " severity=" + ticket.severity());
 
-        // Side effect được thực hiện tường minh sau khi tính toán xong.
+        // Side effect is executed explicitly after computation finishes.
         selected.forEach(output);
 
         System.out.println("Selected: " + selected.size());
@@ -785,14 +785,14 @@ public class FunctionalCompositionDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 FunctionalCompositionDemo.java
 java FunctionalCompositionDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 T-01 severity=5
@@ -802,22 +802,22 @@ Selected: 3
 Original: 5
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. **customerNormalizer** kết hợp strip và lowercase qua andThen.
-2. Predicate **severe** kiểm tra mức ưu tiên; **isAnCustomer** kiểm tra mã khách hàng đã chuẩn hóa.
-3. **severe.and(isAnCustomer)** short-circuit: vé có severity dưới 3 không cần gọi bước chuẩn hóa.
-4. **sorted(ticketOrder())** sắp severity giảm dần, createdAt tăng dần, id tăng dần.
-5. **toList()** tạo kết quả unmodifiable, không sửa List đầu vào.
-6. **forEach(output)** chỉ thực hiện tác dụng phụ sau khi đã có kết quả cuối cùng.
+1. **customerNormalizer** composes `strip` and `lowercase` via `andThen`.
+2. Predicate **severe** checks priority level; **isAnCustomer** checks the normalized customer name.
+3. **severe.and(isAnCustomer)** short-circuits: tickets with severity below 3 skip the normalization step.
+4. **sorted(ticketOrder())** orders by descending severity, ascending createdAt, and ascending id.
+5. **toList()** returns an unmodifiable result without mutating the input List.
+6. **forEach(output)** executes side effects only after final results are ready.
 
-Đầu vào ví dụ có customer khác null và createdAt khác null theo quy ước tạo dữ liệu. Nếu dùng dữ liệu thực tế, hãy xác thực những bất biến này trong constructor của record hoặc ngay tại ranh giới nhận dữ liệu. Không nên âm thầm để Comparator hoặc Function ném NullPointerException ở giữa pipeline.
+The sample input assumes non-null `customer` and `createdAt` by construction convention. When handling real-world data, validate these invariants in the record constructor or right at the ingestion boundary. Never silently let a Comparator or Function throw NullPointerException mid-pipeline.
 
-## 23. Kiểm thử các hàm thành phần và Comparator
+## 23. Testing component functions and Comparators
 
-Khi pipeline được tách thành hàm nhỏ, có thể kiểm thử từng thành phần và cả kết quả tổng thể mà không cần chạy I/O.
+When a pipeline is decomposed into small functions, you can test each component as well as the overall result without running I/O.
 
-Kiểm tra Function:
+Testing a Function:
 
 ~~~java
 Function<String, String> normalize =
@@ -828,7 +828,7 @@ if (!"java".equals(normalize.apply("  JAVA "))) {
 }
 ~~~
 
-Kiểm tra thứ tự Comparator:
+Testing Comparator ordering:
 
 ~~~java
 Comparator<FunctionalCompositionDemo.Ticket> comparator =
@@ -846,77 +846,77 @@ if (comparator.compare(a, b) >= 0) {
 }
 ~~~
 
-Ngoài unit test, nên kiểm tra những đặc tính mang tính quy luật của Comparator trên nhiều bộ dữ liệu:
+Beyond unit tests, verify algebraic properties of the Comparator across datasets:
 
-- **compare(x,x) == 0** với cùng đối tượng hợp lệ.
-- Dấu của compare(a,b) và compare(b,a) đối nghịch.
-- Quan hệ bắc cầu được giữ khi có ba đối tượng.
-- Null và tie-breaker được xử lý theo chính sách đã chọn.
-- Kết quả sắp xếp không phụ thuộc các tác dụng phụ do Comparator gây ra.
+- **compare(x,x) == 0** for valid objects.
+- Signs of compare(a,b) and compare(b,a) are opposite.
+- Transitivity holds across three objects.
+- Nulls and tie-breakers obey the chosen policy.
+- Sorting results do not depend on side effects in the Comparator.
 
-Với hàm thuần khiết, cùng một đầu vào nên cho cùng một kết quả; có thể kiểm tra cả các trường hợp biên và chuỗi trống. Với Consumer có I/O, test bằng fake sink hoặc adapter được inject thay vì kết nối thẳng hệ thống thật trong mọi test.
+For pure functions, the same input should yield the same output; test edge cases and empty strings too. For Consumers with I/O, test with fake sinks or injected adapters rather than hitting real external systems in every test.
 
-## 24. Lỗi thường gặp
+## 24. Common errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Kết quả compose khác andThen | Đảo thứ tự áp dụng hàm | Ghi nhớ f.andThen(g) = g(f(x)), f.compose(g) = f(g(x)) |
-| Không biên dịch khi nối hai Function | Kiểu trả về/đầu vào không tương thích | Kiểm tra generic parameters T, R và bước chuyển tiếp |
-| Predicate thứ hai không được gọi | and/or có short-circuit | Không đặt tác dụng phụ bắt buộc trong predicate |
-| Consumer thứ hai không chạy | Consumer đầu ném ngoại lệ | Có error handling rõ ràng; đừng giả định transaction |
-| Gán lambda từ local variable đã thay đổi | Captured local variable không effectively final | Tách giá trị final hoặc đổi thiết kế luồng dữ liệu |
-| Comparator ném NPE | Khóa hoặc đối tượng có null | Định nghĩa nullsFirst/nullsLast hoặc xác thực đầu vào |
-| Sort sai khi đảo chiều | reversed() áp dụng cho toàn bộ comparator chain | Chỉ đảo tiêu chí muốn đảo trước thenComparing |
-| Comparator cho kết quả thất thường | Dùng biến mutable, so sánh không bắc cầu hoặc trừ số bị overflow | Dùng comparingInt/Integer.compare và dữ liệu ổn định |
-| TreeSet làm mất bản ghi khác ID | Comparator xem hai phần tử bằng nhau khi chỉ một khóa trùng | Thêm tie-breaker phù hợp với ngữ nghĩa duy nhất |
-| Parallel stream cho sai số lượng | Lambda sửa ArrayList/HashMap bên ngoài | Dùng collect/toList hoặc concurrent data structure phù hợp |
-| forEach/peek không phản ánh mọi bước | Pipeline lazy, short-circuit hoặc tối ưu hóa | Chỉ thực hiện side effect ở ranh giới rõ ràng |
-| Locale hiển thị sắp tên bất ngờ | String tự nhiên không phải collator ngôn ngữ | Dùng Collator với Locale thích hợp |
-| Checked exception không dùng được trong Function | Phương thức abstract không khai báo checked exception | Bắt và chuyển đổi có ngữ cảnh hoặc đổi hợp đồng xử lý lỗi |
+| `compose` gives different results from `andThen` | Reversed function application order | Remember `f.andThen(g) = g(f(x))`, `f.compose(g) = f(g(x))` |
+| Fails to compile when chaining two Functions | Incompatible return/input types | Check generic parameters T, R and intermediate step types |
+| Second Predicate is not called | `and`/`or` short-circuits | Do not put mandatory side effects inside predicates |
+| Second Consumer does not run | First consumer threw an exception | Implement explicit error handling; do not assume a transaction |
+| Assigning lambda using a mutated local variable | Captured local variable is not effectively final | Extract a final value or redesign data flow |
+| Comparator throws NPE | Key or object is null | Define `nullsFirst`/`nullsLast` or validate inputs |
+| Wrong sort order when reversing | `reversed()` applied to the entire comparator chain | Reverse only the intended criterion before `thenComparing` |
+| Comparator gives erratic results | Using mutable state, non-transitive comparison, or overflowing subtraction | Use `comparingInt`/`Integer.compare` and stable data |
+| `TreeSet` drops records with distinct IDs | Comparator treats elements as equal when only one key matches | Add a tie-breaker matching uniqueness semantics |
+| Parallel stream produces wrong element count | Lambda mutates external `ArrayList`/`HashMap` | Use `collect`/`toList` or an appropriate concurrent data structure |
+| `forEach`/`peek` misses steps | Lazy pipelines, short-circuiting, or optimizations | Execute side effects only at explicit boundaries |
+| UI display names sort unexpectedly | Natural String order is not a linguistic collator | Use `Collator` with the appropriate `Locale` |
+| Checked exception cannot be used in `Function` | Abstract method does not declare checked exceptions | Catch and translate with context or change the error-handling contract |
 
-## 25. Bài tập thực hành
+## 25. Practice exercises
 
-**Bài tập 1 — Function composition.** Tạo ba hàm: chuẩn hóa khoảng trắng, chuyển chữ thường với Locale.ROOT và lấy độ dài. Viết hai biểu thức tương đương bằng andThen và compose; kiểm tra với chuỗi có khoảng trắng đầu/cuối.
+**Exercise 1 — Function composition.** Create three functions: strip whitespace, convert to lowercase with `Locale.ROOT`, and get length. Write two equivalent expressions using `andThen` and `compose`; test with strings containing leading/trailing whitespace.
 
-**Bài tập 2 — Predicate short circuit.** Xây một Predicate nhận String và kiểm tra không null, không blank, chiều dài tối đa 30. Chứng minh điều kiện không null đứng trước giúp tránh NPE. Không dùng side effect để làm logic chính.
+**Exercise 2 — Predicate short-circuiting.** Build a `Predicate<String>` checking non-null, non-blank, and max length 30. Demonstrate how putting the non-null check first prevents NPE. Do not use side effects for main logic.
 
-**Bài tập 3 — Comparator nhiều cấp.** Có record Employee(id, department, salary, joinedAt). Sắp xếp theo department tăng dần, salary giảm dần trong cùng department, joinedAt tăng dần, id tăng dần. Viết test cho các phần tử trùng khóa chính.
+**Exercise 3 — Multi-level Comparator.** Given record `Employee(id, department, salary, joinedAt)`, sort by ascending department, descending salary within department, ascending joinedAt, and ascending id. Write tests for elements sharing the primary key.
 
-**Bài tập 4 — Xử lý null.** Tạo List<Person> có một Person tên null và một phần tử Person null. Viết Comparator đúng cho cả hai tầng null. Sau đó kiểm tra reversed() ảnh hưởng thế nào đến thứ tự null.
+**Exercise 4 — Handling nulls.** Create a `List<Person>` containing one Person with a null name and one null Person element. Write a Comparator handling both null levels properly. Then check how `reversed()` affects null ordering.
 
-**Bài tập 5 — Không có side effect.** Viết lại một pipeline vừa filter vừa cập nhật List ngoài thành pipeline dùng filter/map/toList. Phần ghi log chạy sau khi kết quả đã được tạo.
+**Exercise 5 — No side effects.** Rewrite a pipeline that simultaneously filters and mutates an external List into a pipeline using `filter`/`map`/`toList`. Perform logging after the result is produced.
 
-**Bài tập 6 — Hợp đồng Comparator.** Tạo TreeSet cho Product(id,name) và Comparator so sánh riêng theo name, quan sát phần tử “mất”. Bổ sung tie-breaker id rồi giải thích sự khác nhau giữa compare == 0 và equals.
+**Exercise 6 — Comparator contract.** Create a `TreeSet` for `Product(id,name)` with a Comparator comparing only by `name`, and observe "lost" elements. Add an `id` tie-breaker and explain the difference between `compare == 0` and `equals`.
 
-**Bài tập 7 — Kiểm thử song song.** Viết xử lý 100.000 số bằng IntStream và IntUnaryOperator, đo phiên bản tuần tự và parallel trong cùng môi trường. Không giả định parallel nhanh hơn; không capture mutable ArrayList dùng chung.
+**Exercise 7 — Parallel testing.** Process 100,000 numbers using `IntStream` and `IntUnaryOperator`, benchmarking sequential and parallel versions in the same environment. Do not assume parallel is faster; do not capture a shared mutable `ArrayList`.
 
-## 26. Checklist thiết kế hàm và comparator trong Java 27
+## 26. Checklist for designing functions and comparators in Java 27
 
-- [ ] Chọn đúng functional interface: Function, Predicate, Consumer, Supplier, Comparator hoặc primitive specialization.
-- [ ] Hiểu rõ thứ tự **compose** và **andThen**, cùng điều kiện tương thích kiểu giữa các bước.
-- [ ] Đặt tên cho những hàm biến đổi/điều kiện có ý nghĩa nghiệp vụ.
-- [ ] Dùng Predicate.and/or/negate với ý thức về short-circuit.
-- [ ] Không đặt tác dụng phụ bắt buộc vào Predicate, Comparator, Stream.map/filter/peek.
-- [ ] Dùng **Comparator.comparing** hoặc **comparingInt/Long/Double** và **thenComparing** để tạo thứ tự nhiều cấp.
-- [ ] Đặt **reversed()** ở đúng cấp tiêu chí cần đảo.
-- [ ] Xác định chính sách null cho toàn bộ đối tượng và cho khóa trích xuất.
-- [ ] Duy trì hợp đồng Comparator: đối xứng dấu, bắc cầu, tương đương nhất quán.
-- [ ] Dùng tie-breaker khi cần thứ tự ổn định hoặc tính duy nhất của TreeSet/TreeMap.
-- [ ] Không trừ hai int để viết Comparator.
-- [ ] Tách biến đổi thuần khiết khỏi cập nhật dữ liệu, log và I/O.
-- [ ] Không suy luận thread safety từ effectively final; kiểm soát mutable captured state.
-- [ ] Với parallel stream, ưu tiên collect/toList thay vì sửa collection dùng chung.
-- [ ] Có hợp đồng xử lý ngoại lệ, retry và tính nguyên tử khi hành động gây tác dụng phụ.
-- [ ] Test các trường hợp null, tie, duplicate, locale, ngoại lệ và thứ tự xử lý.
+- [ ] Pick the right functional interface: Function, Predicate, Consumer, Supplier, Comparator, or primitive specialization.
+- [ ] Verify the order of **compose** and **andThen**, plus type compatibility between steps.
+- [ ] Name transformations and conditions with clear domain meaning.
+- [ ] Use `Predicate.and/or/negate` with awareness of short-circuiting.
+- [ ] Avoid placing mandatory side effects in Predicate, Comparator, `Stream.map`/`filter`/`peek`.
+- [ ] Use **Comparator.comparing** or **comparingInt/Long/Double** and **thenComparing** for multi-level ordering.
+- [ ] Place **reversed()** at the exact criterion level to invert.
+- [ ] Define null policies for both the outer object and extracted keys.
+- [ ] Maintain the Comparator contract: sign symmetry, transitivity, consistent equivalence.
+- [ ] Add tie-breakers when stable order or `TreeSet`/`TreeMap` uniqueness is required.
+- [ ] Never subtract two `int`s to write a Comparator.
+- [ ] Separate pure transformations from data updates, logging, and I/O.
+- [ ] Never infer thread safety from effectively final; guard mutable captured state.
+- [ ] In parallel streams, prefer `collect`/`toList` over mutating shared collections.
+- [ ] Establish explicit exception handling, retry, and atomicity contracts for side-effecting actions.
+- [ ] Test null, tie, duplicate, locale, exception, and execution-order cases.
 
-**Kết luận:** Kết hợp hàm cho phép biểu đạt luồng biến đổi dữ liệu bằng nhiều bước nhỏ, tái sử dụng được. Comparator khai báo thứ tự theo tiêu chí rõ ràng, thay cho logic so sánh khó theo dõi. Khi các phép tính và điều kiện được giữ ổn định, còn tác dụng phụ được đưa về ranh giới có kiểm soát, code Java 27 trở nên dễ đọc, dễ kiểm thử và an toàn hơn trước thay đổi nghiệp vụ hoặc thực thi song song.
+**Conclusion:** Function composition lets you express data transformation flows as small, reusable steps. Comparators declare ordering by explicit criteria instead of hard-to-follow comparison logic. When computations and conditions stay predictable and side effects are isolated at controlled boundaries, Java 27 code becomes easier to read, easier to test, and safer under changing requirements or parallel execution.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 — Function](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/Function.html): compose, andThen, identity.
-- [Java SE 27 — Predicate](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/Predicate.html): and, or, negate, not.
-- [Java SE 27 — Consumer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/Consumer.html): accept và andThen.
-- [Java SE 27 — BiFunction](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/BiFunction.html): hai đầu vào và phép kết hợp sau.
-- [Java SE 27 — Comparator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): comparing, thenComparing, reversed, nullsFirst/nullsLast và quy tắc comparator.
-- [Java SE 27 — Stream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): pipeline, tính lazy, non-interference, stateless behavior và toList.
-- [Java Language Specification 27 — Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27): cú pháp lambda, target typing và capture local variables.
+- [Java SE 27 — Function](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/Function.html): `compose`, `andThen`, `identity`.
+- [Java SE 27 — Predicate](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/Predicate.html): `and`, `or`, `negate`, `not`.
+- [Java SE 27 — Consumer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/Consumer.html): `accept` and `andThen`.
+- [Java SE 27 — BiFunction](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/BiFunction.html): two inputs and post-composition.
+- [Java SE 27 — Comparator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): `comparing`, `thenComparing`, `reversed`, `nullsFirst`/`nullsLast`, and comparator rules.
+- [Java SE 27 — Stream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): pipelines, laziness, non-interference, stateless behavior, and `toList`.
+- [Java Language Specification 27 — Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27): lambda syntax, target typing, and capturing local variables.

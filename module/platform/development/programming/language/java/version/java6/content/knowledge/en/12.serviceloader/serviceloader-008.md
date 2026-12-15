@@ -1,76 +1,76 @@
-# ServiceLoader: nhiều provider và chính sách lựa chọn của ứng dụng
+# ServiceLoader: Multiple Providers and Application Selection Policies
 
-## 1. Bài toán: tìm được nhiều provider chưa có nghĩa là biết chọn provider nào
+## 1. The problem: finding multiple providers does not tell you which one to pick
 
-Trong kiến trúc Java SPI (Service Provider Interface), **service** là hợp đồng chung (thường là `interface` hoặc lớp trừu tượng), **provider** là một triển khai của hợp đồng ấy, còn **ứng dụng** là bên sử dụng dịch vụ. `java.util.ServiceLoader<S>` giúp ứng dụng **khám phá và nạp các provider hiện diện trong môi trường chạy** mà không phải viết cứng danh sách lớp triển khai.
+In the Java SPI (Service Provider Interface) architecture, a **service** is a shared contract (usually an `interface` or abstract class), a **provider** is an implementation of that contract, and the **application** is the service consumer. `java.util.ServiceLoader<S>` lets the application **discover and load providers present in the runtime environment** without hardcoding a list of implementation classes.
 
-Ví dụ: ứng dụng xuất báo cáo có các triển khai `TextFormatter` cho văn bản thường, chữ in hoa và văn bản có dấu ngoặc. Cả ba đều có thể cùng xuất hiện trên classpath hoặc module path. Khi đó:
+For example, a report-export application has `TextFormatter` implementations for plain text, uppercase text, and bracketed text. All three may exist simultaneously on the classpath or module path. In that situation:
 
-- `ServiceLoader.load(TextFormatter.class)` tạo bộ nạp cho **một service type**, có thể tìm **0, 1 hoặc nhiều provider**.
-- Thao tác duyệt `for (TextFormatter p : loader)` cung cấp lần lượt các đối tượng provider khi cần; `loader.stream()` cung cấp `ServiceLoader.Provider<TextFormatter>` để kiểm tra thông tin provider và gọi `get()` khi muốn lấy đối tượng.
-- **ServiceLoader quyết định cơ chế khám phá, không quyết định chính sách nghiệp vụ**: ứng dụng phải xác định provider phù hợp với cấu hình, khả năng xử lý, tính năng, độ ưu tiên và quy tắc khi không tìm được kết quả duy nhất.
+- `ServiceLoader.load(TextFormatter.class)` creates a loader for **one service type**, which can find **0, 1, or multiple providers**.
+- Iterating `for (TextFormatter p : loader)` yields provider objects sequentially as needed; `loader.stream()` provides `ServiceLoader.Provider<TextFormatter>` to inspect provider info and call `get()` when an object is needed.
+- **ServiceLoader handles the discovery mechanism, not business policy**: the application must determine which provider fits configuration, capabilities, features, priority, and rules when a unique match is not found.
 
-Tách hai trách nhiệm:
+Separating the two responsibilities:
 
 ~~~text
 Classpath / Module path
        ↓
-ServiceLoader khám phá các provider đang có
+ServiceLoader discovers available providers
        ↓
-Ứng dụng kiểm tra danh tính, năng lực, điều kiện sử dụng
+Application checks identity, capabilities, and conditions
        ↓
-Ứng dụng áp dụng chính sách lựa chọn rõ ràng
+Application applies an explicit selection policy
        ↓
-Một provider được chọn, hoặc nhiều provider được phối hợp,
-hoặc lỗi được báo minh bạch
+One provider is selected, multiple providers collaborate,
+or an error is reported transparently
 ~~~
 
-Không nên suy luận rằng “provider nào xuất hiện đầu tiên là tốt nhất” hoặc “ServiceLoader tự chọn triển khai mặc định”.
+Do not assume that "whichever provider appears first is best" or that "ServiceLoader picks a default implementation on its own."
 
-## 2. Khi nhiều provider cùng tồn tại: điều gì được bảo đảm?
+## 2. When multiple providers coexist: what is guaranteed?
 
-### 2.1. Có thể cùng cung cấp một interface
+### 2.1. Multiple providers can supply the same interface
 
-Các provider độc lập có thể triển khai cùng một service. Ở **classpath**, các tệp tài nguyên `META-INF/services/<tên-đầy-đủ-của-service>` khai báo tên lớp provider. Ở **named module**, mỗi module provider khai báo `provides ... with ...` trong `module-info.java`; module sử dụng dịch vụ khai báo `uses ...`. Đây đều là cơ chế hiện hành của Java.
+Independent providers can implement the same service. On the **classpath**, `META-INF/services/<fully-qualified-service-name>` resource files declare provider class names. In **named modules**, each provider module declares `provides ... with ...` in `module-info.java`; the consuming module declares `uses ...`. Both are current Java mechanisms.
 
-Các nhà cung cấp có thể nằm ở các JAR hoặc module khác nhau, miễn được môi trường nạp tương ứng nhìn thấy. Một provider cùng lớp xuất hiện lặp trong khai báo cấu hình classpath có thể được ServiceLoader bỏ qua; điều đó **không giải quyết xung đột hai provider khác lớp nhưng cùng định danh nghiệp vụ**.
+Providers can reside in different JARs or modules, as long as the respective loading environment can see them. Duplicate entries of the same provider class in classpath configuration declarations can be skipped by ServiceLoader; that **does not resolve conflicts between two different provider classes claiming the same business identifier**.
 
-### 2.2. Thứ tự khám phá không phải chính sách ưu tiên
+### 2.2. Discovery order is not a priority policy
 
-ServiceLoader có quy tắc thứ tự theo nguồn tìm kiếm (module/class loader/configuration file), nhưng **không có thứ tự ưu tiên nghiệp vụ tổng quát**. Đặc biệt, thứ tự các module cùng layer không được định nghĩa; trên classpath, thứ tự tìm thấy các file cấu hình phụ thuộc `ClassLoader.getResources()`, môi trường và cách đóng gói.
+ServiceLoader has ordering rules per discovery source (module/class loader/configuration file), yet **no universal business priority order**. In particular, the order of modules in the same layer is unspecified; on the classpath, the discovery order of configuration files depends on `ClassLoader.getResources()`, the environment, and packaging.
 
-Vì vậy:
+Therefore:
 
-- `loader.findFirst()` chỉ lấy **provider đầu tiên theo thứ tự khám phá hiện tại**. Dùng khi “bất kỳ triển khai hợp lệ nào cũng được” hoặc hợp đồng đã quy định rõ tính bất biến của thứ tự; **không dùng để chọn backend ưu tiên theo nghiệp vụ**.
-- Thứ tự các dòng trong một tệp `META-INF/services` có thể tham gia vào thứ tự khám phá từ tệp đó, **nhưng không tạo được cam kết thứ tự toàn hệ thống** khi ứng dụng có nhiều JAR/module.
-- `stream().findFirst()` cũng không tạo chính sách lựa chọn; việc thay đổi bộ dependency hoặc module layer có thể làm thay đổi provider được gặp trước.
-- Muốn kết quả ổn định, hãy **lọc và chọn bằng khóa/tiêu chí tường minh**; nếu cần sắp xếp, dùng quy tắc xếp hạng có điểm hòa (tie-break) hoặc lỗi hòa được định nghĩa trước.
+- `loader.findFirst()` only picks the **first provider in the current discovery order**. Use it when "any valid implementation is fine" or the contract explicitly defines order invariance; **do not use it to pick a business-preferred backend**.
+- Line order within a single `META-INF/services` file may contribute to discovery order from that file, **but creates no system-wide ordering guarantee** when an application has multiple JARs/modules.
+- `stream().findFirst()` also does not establish a selection policy; changing dependencies or module layers can change which provider is encountered first.
+- For deterministic results, **filter and select by explicit key/criteria**; if ranking is needed, use a scoring rule with predefined tie-breaking or tie errors.
 
-## 3. Các chính sách lựa chọn thực tế
+## 3. Practical selection policies
 
-| Chính sách | Cách quyết định | Phù hợp khi | Điều phải quy định |
+| Policy | How it decides | Best suited when | What must be specified |
 | --- | --- | --- | --- |
-| **Theo ID trong cấu hình** | Đọc `provider.id` từ config; lấy đúng provider có `id()` trùng | Backend, formatter, payment adapter được chọn rõ ràng | ID duy nhất, không có ID, ID sai |
-| **Theo năng lực** | Chọn provider hỗ trợ loại đầu vào/yêu cầu (`supports(...)`) | Codec, parser, driver có phạm vi hỗ trợ khác nhau | Không có provider phù hợp, nhiều provider cùng phù hợp |
-| **Theo độ ưu tiên** | Lọc các provider phù hợp, lấy điểm `priority` cao nhất/thấp nhất theo hợp đồng | Chọn implementation tối ưu theo chính sách cố định | Chiều ưu tiên và xử lý hòa điểm |
-| **Theo cấu hình + fallback** | Thử provider được chỉ định; chỉ chuyển dự phòng nếu chính sách cho phép | Ứng dụng cần khả năng dự phòng kiểm soát được | Điều kiện được fallback, logging, tránh lỗi bị che giấu |
-| **Dùng tất cả provider** | Duyệt tất cả để đăng ký, gửi sự kiện, hoặc xử lý theo chuỗi | Bộ plugin độc lập cần cùng tham gia | Thứ tự, lỗi từng plugin, trùng tác động, tính idempotent |
+| **By configured ID** | Read `provider.id` from config; take the provider whose `id()` matches | Backends, formatters, or payment adapters are chosen explicitly | Unique IDs, missing ID, invalid ID |
+| **By capability** | Pick a provider supporting the input/request type (`supports(...)`) | Codecs, parsers, or drivers have varying support ranges | No matching provider, multiple matching providers |
+| **By priority** | Filter matching providers, take highest/lowest `priority` score per contract | Selecting the optimal implementation under a fixed policy | Priority direction and tie handling |
+| **Config + fallback** | Try the configured provider; switch to backup only if policy permits | Application needs controlled fallback | Allowed fallback conditions, logging, avoiding hidden errors |
+| **Use all providers** | Iterate all to register, dispatch events, or process in a pipeline | Independent plugins must all participate | Ordering, per-plugin errors, duplicate effects, idempotency |
 
-Một chính sách điển hình nên được viết thành hợp đồng dễ kiểm thử:
+A typical policy should be written as a testable contract:
 
-1. Tìm các provider mà ứng dụng thực sự có quyền sử dụng và hỗ trợ yêu cầu hiện tại.
-2. Ưu tiên **ID đã được cấu hình tường minh** nếu có; nếu ID không tồn tại thì báo lỗi hoặc fallback theo quy định, không tự lấy provider ngẫu nhiên.
-3. Nếu dùng chấm điểm, đánh giá trên **cùng một bộ ứng viên hợp lệ**. Chỉ lựa chọn tự động khi có kết quả duy nhất; nếu hai provider cùng điểm cao nhất, áp dụng tie-break rõ ràng (ví dụ ID tăng dần) **hoặc** báo cấu hình mơ hồ.
-4. Nếu không có provider, chọn default do ứng dụng **chủ động cung cấp** hoặc dừng với lỗi có thông tin rõ ràng.
-5. Ghi nhận provider đã chọn (ID, phiên bản, môi trường) để hỗ trợ kiểm tra sự cố; không cần tiết lộ dữ liệu nhạy cảm trong log.
+1. Find providers the application is actually permitted to use that support the current request.
+2. Prefer an **explicitly configured ID** if present; if the ID does not exist, report an error or fall back as specified rather than picking a random provider.
+3. If scoring is used, evaluate over **the same set of valid candidates**. Auto-select only when a unique winner exists; if two providers tie for highest score, apply a clear tie-breaker (such as ascending ID) **or** report an ambiguous configuration.
+4. If no provider exists, choose an application-**explicitly supplied** default or fail with a clear error message.
+5. Record the chosen provider (ID, version, environment) to aid incident troubleshooting; no need to expose sensitive data in logs.
 
-**Phân biệt lỗi khám phá và lỗi lựa chọn:** `ServiceConfigurationError` có thể phát sinh do khai báo provider hỏng, lớp không nạp được hoặc khởi tạo thất bại. “Không có provider thỏa chính sách” là lỗi nghiệp vụ ứng dụng tự định nghĩa. Hai lỗi này nên được xử lý khác nhau.
+**Distinguish discovery errors from selection errors:** `ServiceConfigurationError` can arise from broken provider declarations, unloadable classes, or instantiation failures. "No provider satisfies policy" is an application-defined business error. These two should be handled differently.
 
-## 4. Ví dụ Java 17+: ba provider, chọn duy nhất bằng ID
+## 4. Java 17+ example: three providers, unique selection by ID
 
-Ví dụ hoàn chỉnh sau minh họa **một ứng dụng có nhiều provider** và chính sách “chọn theo ID người dùng cung cấp, từ chối ID trùng và ID không tồn tại”. Mọi lớp đều nằm trong package `demo`. Tệp cấu hình provider phải được đặt đúng đường dẫn resource khi chạy bằng classpath.
+The complete example below illustrates **an application with multiple providers** and the policy "select by user-supplied ID, rejecting duplicate IDs and non-existent IDs." All classes are in package `demo`. The provider configuration file must be placed at the proper resource path when running on the classpath.
 
-Cấu trúc dự án:
+Project layout:
 
 ~~~text
 service-loader-demo/
@@ -87,7 +87,7 @@ service-loader-demo/
             └── demo.TextFormatter
 ~~~
 
-### 4.1. Định nghĩa hợp đồng dịch vụ
+### 4.1. Defining the service contract
 
 `src/demo/TextFormatter.java`:
 
@@ -95,14 +95,14 @@ service-loader-demo/
 package demo;
 
 public interface TextFormatter {
-    String id();                 // ID ổn định, duy nhất trong ứng dụng
+    String id();                 // Stable, unique ID within the application
     String format(String input);
 }
 ~~~
 
-ID thuộc hợp đồng ứng dụng, không phải trường bắt buộc của `ServiceLoader`. Việc đặt ID trong SPI giúp chính sách chọn provider **không phụ thuộc tên lớp hay thứ tự JAR**.
+ID belongs to the application contract, not a mandatory field of `ServiceLoader`. Putting ID on the SPI keeps the selection policy **independent of class names or JAR order**.
 
-### 4.2. Ba provider độc lập
+### 4.2. Three independent providers
 
 `src/demo/PlainFormatter.java`:
 
@@ -143,11 +143,11 @@ public final class BracketFormatter implements TextFormatter {
 }
 ~~~
 
-Các provider là lớp `public` với constructor không tham số công khai do Java tự sinh. Đó là yêu cầu thích hợp cho cách đăng ký provider **trên classpath** ở ví dụ này.
+The providers are `public` classes with Java-generated public no-argument constructors. That matches the requirement for **classpath** provider registration in this example.
 
-### 4.3. Đăng ký các provider trên classpath
+### 4.3. Registering the providers on the classpath
 
-Tạo tệp UTF-8 đúng tên `resources/META-INF/services/demo.TextFormatter` với toàn bộ nội dung:
+Create a UTF-8 file named exactly `resources/META-INF/services/demo.TextFormatter` with the full contents:
 
 ~~~text
 demo.PlainFormatter
@@ -155,9 +155,9 @@ demo.UpperFormatter
 demo.BracketFormatter
 ~~~
 
-Tên tệp là tên nhị phân đầy đủ của **service**, còn mỗi dòng là tên nhị phân đầy đủ của **lớp provider**. Tệp phải xuất hiện dưới `META-INF/services` trong root của classpath (hoặc bên trong JAR) khi chạy. Chỉ biên dịch `.java` mà không đóng gói tài nguyên này sẽ khiến ứng dụng không phát hiện các provider từ classpath.
+The file name is the fully qualified binary name of the **service**, while each line is the fully qualified binary name of a **provider class**. The file must appear under `META-INF/services` at the classpath root (or inside the JAR) at runtime. Compiling `.java` files without packaging this resource will prevent the application from discovering the providers from the classpath.
 
-### 4.4. Ứng dụng chọn theo ID và kiểm tra xung đột
+### 4.4. Application selecting by ID and checking for conflicts
 
 `src/demo/App.java`:
 
@@ -176,8 +176,8 @@ public final class App {
                     "Usage: java -cp out demo.App <provider-id>");
         }
 
-        // TreeMap giúp thứ tự liệt kê ID ổn định,
-        // độc lập với thứ tự ServiceLoader phát hiện provider.
+        // TreeMap keeps ID listing order deterministic,
+        // independent of ServiceLoader provider discovery order.
         Map<String, TextFormatter> candidates = new TreeMap<>();
 
         for (TextFormatter provider : ServiceLoader.load(TextFormatter.class)) {
@@ -211,36 +211,36 @@ public final class App {
 }
 ~~~
 
-**Vì sao phải duyệt hết?** Chính sách cần biết tất cả ứng viên để xác định ID có trùng không; nếu chỉ gọi `findFirst()` sẽ bỏ qua xung đột tiềm ẩn. `TreeMap` sắp xếp **khi liệt kê ID**, không làm thay đổi thứ tự khám phá bên trong ServiceLoader. `putIfAbsent` phát hiện **hai provider khác nhau tự khai báo cùng ID**, đây là kiểm tra riêng của ứng dụng.
+**Why iterate all of them?** The policy must inspect all candidates to detect duplicate IDs; calling only `findFirst()` would miss hidden conflicts. `TreeMap` sorts **when listing IDs**, without altering ServiceLoader's internal discovery order. `putIfAbsent` catches **two distinct providers declaring the same ID**, which is an application-level check.
 
-**Biên dịch và chạy:** ở thư mục `service-loader-demo`, tạo thư mục `out`, rồi thực thi (mỗi lệnh là một bước):
+**Compile and run:** in the `service-loader-demo` directory, create `out`, then execute (one command per step):
 
 ~~~sh
 mkdir out
 javac -d out src/demo/TextFormatter.java src/demo/PlainFormatter.java src/demo/UpperFormatter.java src/demo/BracketFormatter.java src/demo/App.java
 ~~~
 
-Sao chép tài nguyên để đường dẫn `out/META-INF/services/demo.TextFormatter` tồn tại.
+Copy the resource so the path `out/META-INF/services/demo.TextFormatter` exists.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~sh
 cp -R resources/META-INF out/
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Copy-Item -Recurse -Path resources/META-INF -Destination out
 ~~~
 
-Chạy với provider được yêu cầu:
+Run with the requested provider:
 
 ~~~sh
 java -cp out demo.App upper
 ~~~
 
-Kết quả chính xác (đã biên dịch và chạy):
+Exact result (compiled and run):
 
 ~~~text
 Available: [bracket, plain, upper]
@@ -248,7 +248,7 @@ Selected: upper
 Output: HELLO JAVA
 ~~~
 
-Nếu đổi thành `java -cp out demo.App bracket`:
+If changed to `java -cp out demo.App bracket`:
 
 ~~~text
 Available: [bracket, plain, upper]
@@ -256,78 +256,78 @@ Selected: bracket
 Output: [Hello Java]
 ~~~
 
-Việc sắp xếp danh sách `Available` do `TreeMap` thực hiện, vì thế kết quả không phụ thuộc provider nào được ServiceLoader tìm thấy đầu tiên.
+The `Available` list sorting is handled by `TreeMap`, so the output does not depend on which provider ServiceLoader happened to find first.
 
-## 5. Nếu không chỉ chọn bằng ID: chính sách về năng lực và ưu tiên
+## 5. Beyond ID-only selection: capability and priority policies
 
-Trong ứng dụng thực, một service có thể mở rộng hợp đồng thành các phương thức mô tả năng lực, ví dụ `supports(MediaType)`, `priority()`, `version()` hoặc thông tin cấu hình. Đây là **API do ứng dụng tự thiết kế**, không phải các phương thức sẵn có của `ServiceLoader`.
+In real applications, a service can extend its contract with capability-describing methods such as `supports(MediaType)`, `priority()`, `version()`, or configuration metadata. These are **application-designed APIs**, not built-in `ServiceLoader` methods.
 
-Giả sử có ba provider cùng xử lý định dạng `image/png`:
+Suppose three providers all handle `image/png`:
 
-| ID | Hỗ trợ PNG? | Điểm ưu tiên do ứng dụng quy định |
+| ID | Supports PNG? | Application-defined priority score |
 | --- | --- | ---: |
-| `png-fast` | Có | 90 |
-| `png-safe` | Có | 80 |
-| `jpeg-only` | Không | 100 |
+| `png-fast` | Yes | 90 |
+| `png-safe` | Yes | 80 |
+| `jpeg-only` | No | 100 |
 
-Nếu chính sách là “hỗ trợ PNG rồi lấy điểm cao nhất”, ứng dụng phải **lọc `supports(PNG)` trước**, sau đó mới so điểm. Provider `jpeg-only` không được chọn dù điểm cao hơn; kết quả là `png-fast`. Nếu hai provider tương thích đều có điểm 90, phải có **quy tắc hòa**: ví dụ cho phép chọn ID nhỏ nhất theo thứ tự từ điển **chỉ nếu đây là chính sách đã công bố**, hoặc báo lỗi để người cấu hình xác định rõ provider.
+If the policy is "supports PNG, then take the highest score," the application must **filter `supports(PNG)` first**, and only then compare scores. Provider `jpeg-only` is disqualified despite its higher score; the winner is `png-fast`. If two compatible providers both score 90, there must be a **tie-breaking rule**: for example, picking the lexicographically smallest ID **only if that is the published policy**, or throwing an error so the operator specifies a provider unambiguously.
 
-Đối với hệ thống có fallback, cần phân biệt:
+For systems with fallback, distinguish:
 
-- **Không tìm được provider trong cấu hình:** có thể dùng `defaultProviderId` đã định nghĩa rõ nếu nghiệp vụ cho phép.
-- **Provider tìm thấy nhưng không hỗ trợ yêu cầu:** có thể thử provider tiếp theo trong danh sách được cấu hình; nên ghi rõ lý do bỏ qua.
-- **Provider khởi tạo hoặc chạy bị lỗi:** không tự mặc định nuốt lỗi và chuyển provider khác nếu thao tác có tác dụng phụ (ghi dữ liệu, thanh toán, gửi yêu cầu ngoài hệ thống); việc retry/fallback phải an toàn với nghiệp vụ và idempotency.
+- **Configured provider not found:** can use a clearly defined `defaultProviderId` if business rules permit.
+- **Provider found but does not support the request:** can try the next provider in a configured list; log the reason for skipping.
+- **Provider fails to instantiate or execute:** do not automatically swallow the error and switch providers if the operation has side effects (writing data, payments, external requests); retry/fallback must respect business semantics and idempotency.
 
-Nếu phải xử lý **tất cả** provider (ví dụ nhiều plugin kiểm tra độc lập), đó là chính sách phối hợp, không phải chính sách “chọn duy nhất”. Ứng dụng phải kiểm soát trình tự chạy, độ trễ, cách gom kết quả và hành vi khi một plugin lỗi.
+If **all** providers must run (for example, multiple independent validation plugins), that is an orchestration policy, not a "select one" policy. The application must control execution order, latency, result aggregation, and behavior when one plugin fails.
 
-## 6. `iterator()`, `stream()` và thời điểm khởi tạo
+## 6. `iterator()`, `stream()`, and instantiation timing
 
-Hai cách lấy provider giải quyết các mục tiêu khác nhau:
+The two ways of obtaining providers serve different goals:
 
 ~~~java
 ServiceLoader<TextFormatter> loader =
         ServiceLoader.load(TextFormatter.class);
 
-// Duyệt instance: mỗi provider được lấy/khởi tạo khi duyệt đến.
+// Iterate instances: each provider is retrieved/instantiated as reached.
 for (TextFormatter formatter : loader) {
     System.out.println(formatter.id());
 }
 
-// Duyệt Provider descriptor: có thể xem type trước khi gọi get().
+// Iterate Provider descriptors: can inspect type before calling get().
 loader.stream()
         .map(provider -> provider.type().getName())
         .sorted()
         .forEach(System.out::println);
 ~~~
 
-Đây là **đoạn minh họa đặt trong chương trình có các lớp từ mục 4**, không phải một tệp `.java` độc lập. Với `stream()`, phần tử là `ServiceLoader.Provider<S>`; `provider.type()` cho biết kiểu mà API công bố, còn `provider.get()` lấy/khởi tạo đối tượng. Có thể dùng kiểu hoặc annotation để lọc **trước khi khởi tạo đối tượng nặng**. Lưu ý: khi provider của một named module dùng static `provider()` factory, `type()` biểu diễn kiểu provider *được trả về*, không nhất thiết là lớp nhà máy được liệt kê trong `provides`.
+This is an **illustrative snippet placed in a program containing the classes from Section 4**, not a standalone `.java` file. With `stream()`, elements are `ServiceLoader.Provider<S>`; `provider.type()` reports the exposed type, while `provider.get()` retrieves/instantiates the object. Types or annotations can be used to filter **before instantiating heavy objects**. Note: when a named module's provider uses a static `provider()` factory, `type()` represents the *returned* provider type, not necessarily the factory class listed in `provides`.
 
-`ServiceLoader` tìm và nạp provider **lười** (lazy) theo quá trình duyệt, đồng thời giữ cache các provider đã nạp theo **từng đối tượng ServiceLoader**. Vì vậy:
+`ServiceLoader` locates and loads providers **lazily** during iteration while caching loaded providers **per ServiceLoader instance**. Therefore:
 
-- Tạo loader chưa đồng nghĩa mọi provider đã được khởi tạo.
-- Duyệt toàn bộ như ví dụ kiểm tra trùng ID sẽ khiến các provider được sử dụng/khởi tạo; tránh constructor tốn tài nguyên, thao tác mạng hoặc side effect không cần thiết.
-- `loader.reload()` **xóa cache provider của loader đó** để lần duyệt sau tìm/nạp lại; nó **không tự tải thêm JAR, thay đổi classpath hay tạo ModuleLayer**. Những điều kiện thấy được provider mới phải được hệ thống nạp lớp quản lý riêng.
-- Sau `reload()`, hãy bỏ iterator/stream cũ và tạo lượt duyệt mới; không dùng nhiều luồng đồng thời trên cùng một `ServiceLoader` vì đối tượng này **không thread-safe**.
+- Creating a loader does not mean all providers are already instantiated.
+- Full traversal as in the duplicate-ID check causes providers to be used/instantiated; avoid expensive constructors, network calls, or unnecessary side effects.
+- `loader.reload()` **clears that loader's provider cache** so subsequent traversals re-locate/re-load; it **does not load additional JARs, alter the classpath, or create a ModuleLayer**. Conditions making new providers visible must be managed separately by the class-loading system.
+- After `reload()`, discard old iterators/streams and create a new traversal; never use multiple threads concurrently on the same `ServiceLoader` because it is **not thread-safe**.
 
-Nếu cần lựa chọn trước khi khởi tạo một provider tốn kém, có thể đưa metadata lựa chọn lên annotation/type hoặc dùng SPI dạng **provider factory** có metadata nhẹ; sau khi chọn mới tạo tài nguyên nặng. Một `id()` trên instance như ví dụ đơn giản sẽ cần instance để đọc ID.
+If selection must happen before instantiating an expensive provider, put selection metadata in annotations/types or use a **provider factory** SPI with lightweight metadata; create heavy resources only after selection. Calling `id()` on an instance as in the simple example requires instantiating the object to read its ID.
 
-## 7. Classpath và named module: đăng ký khác nhau, chính sách chọn vẫn thuộc ứng dụng
+## 7. Classpath and named modules: different registration, selection policy still belongs to the app
 
-Ví dụ chạy được ở mục 4 dùng **classpath** với tệp `META-INF/services/demo.TextFormatter`. Với ứng dụng JPMS (**named modules**), hãy tổ chức module service, module ứng dụng và các module provider. Minh họa các directive `module-info.java` (không phải bộ tệp độc lập để chạy ngay):
+The runnable example in Section 4 uses the **classpath** with `META-INF/services/demo.TextFormatter`. In a JPMS (**named modules**) application, organize the service module, application module, and provider modules. Illustrating `module-info.java` directives (not a standalone runnable set of files):
 
 ~~~java
-// Module công bố interface: com.example.format.api
+// Module publishing the interface: com.example.format.api
 module com.example.format.api {
     exports com.example.format.spi;
 }
 
-// Module ứng dụng: com.example.format.app
+// Application module: com.example.format.app
 module com.example.format.app {
     requires com.example.format.api;
     uses com.example.format.spi.TextFormatter;
 }
 
-// Module chứa provider: com.example.format.upper
+// Module containing a provider: com.example.format.upper
 module com.example.format.upper {
     requires com.example.format.api;
     provides com.example.format.spi.TextFormatter
@@ -335,39 +335,39 @@ module com.example.format.upper {
 }
 ~~~
 
-Mỗi khối `module { ... }` ở trên thuộc **một tệp `module-info.java` riêng, trong module tương ứng**. Chúng minh họa module khác với package `demo` trong ví dụ classpath; khi triển khai thật, mã và tên package phải khớp nhau. Module chứa provider có thể không export package implementation. Từ phía ứng dụng, `ServiceLoader.load(TextFormatter.class)` vẫn tìm các provider phù hợp với môi trường nạp; **quy tắc ID/capability/priority vẫn do ứng dụng thực hiện**.
+Each `module { ... }` block above belongs in **its own `module-info.java` file within its respective module**. They illustrate different module/package names from `demo` in the classpath example; in a real implementation, code and package names must match. A provider module need not export its implementation package. From the application's side, `ServiceLoader.load(TextFormatter.class)` still locates providers appropriate to the loading environment; **ID/capability/priority rules remain implemented by the application**.
 
-Khi ứng dụng có nhiều class loader (server, hệ plugin), `ServiceLoader.load(ServiceType.class)` dùng **thread context class loader**. Nếu muốn kiểm soát phạm vi khám phá, có thể dùng `load(ServiceType.class, classLoader)`; với module layer riêng, có `load(moduleLayer, ServiceType.class)`. Việc chọn class loader/layer là quyết định kiến trúc; nó không thay thế chính sách lựa chọn giữa các provider trong phạm vi ấy.
+When an application has multiple class loaders (servers, plugin systems), `ServiceLoader.load(ServiceType.class)` uses the **thread context class loader**. To control discovery scope, use `load(ServiceType.class, classLoader)`; for custom module layers, use `load(moduleLayer, ServiceType.class)`. Choosing a class loader/layer is an architectural decision; it does not replace the selection policy among providers within that scope.
 
-## 8. Kiểm tra lỗi, vận hành và an toàn khi có nhiều plugin
+## 8. Error checking, operations, and safety with multiple plugins
 
-**Các tình huống phải kiểm thử:**
+**Scenarios that must be tested:**
 
-1. **Không provider nào được khám phá:** cấu hình sai, resource không được đóng gói, module provider không xuất hiện ở runtime. Ứng dụng nên báo nguyên nhân và danh sách dependency liên quan; chỉ fallback nếu được quy định.
-2. **Có nhiều provider với cùng ID nghiệp vụ:** phải báo xung đột rõ ràng, như `Duplicate provider id` trong ví dụ. ServiceLoader không biết hợp đồng duy nhất của `id()`.
-3. **ID được yêu cầu không tồn tại:** báo ID sai và các ID hợp lệ, không tự dùng `findFirst()`.
-4. **Provider sai định dạng hoặc khởi tạo hỏng:** `ServiceConfigurationError` có thể xuất hiện **khi duyệt** `iterator()/stream()`, không chỉ ở lời gọi `ServiceLoader.load(...)`; log cả nguyên nhân gốc và thông tin triển khai.
-5. **Kết quả hòa điểm:** kiểm tra tie-break hoặc lỗi mơ hồ đã công bố; không để thứ tự phụ thuộc JAR/module.
-6. **Thêm/xóa provider ở runtime:** đánh giá lại phạm vi class loader/module layer và cache. Không dùng `reload()` như một cơ chế tự động hot-plug hoàn chỉnh.
-7. **Hiệu năng và tác dụng phụ:** constructor provider có thể thực thi mã bên thứ ba. Chỉ triển khai plugin từ nguồn tin cậy, giữ hợp đồng khởi tạo đơn giản, và thực thi health check theo ranh giới nghiệp vụ.
-8. **Đa luồng:** không chia sẻ một `ServiceLoader` để các luồng cùng duyệt/reload; nếu cần, khám phá và chốt lựa chọn khi khởi động rồi quản lý vòng đời của provider đã chọn. Tính thread-safe của provider phải được đánh giá riêng.
+1. **Zero providers discovered:** wrong configuration, unpackaged resource, provider module absent at runtime. The application should report the cause and relevant dependencies; fall back only if specified.
+2. **Multiple providers with the same business ID:** report the conflict explicitly, like `Duplicate provider id` in the example. ServiceLoader has no knowledge of `id()`'s uniqueness contract.
+3. **Requested ID does not exist:** report the invalid ID and valid IDs; do not silently fall back to `findFirst()`.
+4. **Malformed provider or broken instantiation:** `ServiceConfigurationError` can occur **while iterating** `iterator()/stream()`, not only at `ServiceLoader.load(...)`; log both the root cause and deployment details.
+5. **Tied scores:** test the published tie-breaker or ambiguity error; do not leave it to JAR/module order.
+6. **Adding/removing providers at runtime:** re-evaluate class loader/module layer scope and caching. Do not treat `reload()` as a complete automatic hot-plug mechanism.
+7. **Performance and side effects:** provider constructors can execute third-party code. Deploy plugins only from trusted sources, keep initialization contracts simple, and run health checks at business boundaries.
+8. **Multithreading:** do not share one `ServiceLoader` for concurrent iteration/reload across threads; if needed, discover and finalize selection at startup and manage the selected provider's lifecycle. Provider thread safety must be evaluated separately.
 
-Một kiểm thử hồi quy có ích là **đảo thứ tự khai báo ba provider** trong `META-INF/services/demo.TextFormatter` và chạy lại `demo.App upper`. Kết quả lựa chọn vẫn phải là `upper`; thông tin `Available` vẫn là `[bracket, plain, upper]`. Điều này chứng minh ứng dụng chọn theo hợp đồng ID thay vì tình cờ dựa vào thứ tự cấu hình.
+A useful regression test is to **reverse the declaration order of the three providers** in `META-INF/services/demo.TextFormatter` and re-run `demo.App upper`. The selection must still be `upper`; `Available` must still be `[bracket, plain, upper]`. This proves the application selects by the ID contract rather than accidentally relying on configuration order.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-**Câu 1:** Hai JAR khai báo hai provider khác nhau, cả hai cùng `id() = "fast"`. Có nên dùng `findFirst()` để “chữa” lỗi?  
-**Trả lời:** Không. Ứng dụng phải xử lý ID trùng theo chính sách, chẳng hạn từ chối cấu hình và yêu cầu đặt lại ID/loại bỏ một provider.
+**Question 1:** Two JARs declare two different providers, both with `id() = "fast"`. Should `findFirst()` be used to "work around" the conflict?  
+**Answer:** No. The application must handle duplicate IDs per policy, such as rejecting the configuration and requiring renaming an ID or removing one provider.
 
-**Câu 2:** Một provider có điểm ưu tiên cao nhưng không hỗ trợ định dạng được yêu cầu; provider nào thắng?  
-**Trả lời:** Chỉ so điểm trong tập provider đã vượt qua kiểm tra `supports(...)`. Provider không hỗ trợ yêu cầu bị loại dù có điểm cao.
+**Question 2:** One provider has a high priority score yet does not support the requested format; which provider wins?  
+**Answer:** Compare scores only among providers that pass `supports(...)`. A provider that does not support the request is excluded despite a high score.
 
-**Câu 3:** `loader.reload()` có tự tải tệp JAR vừa sao chép vào ổ đĩa không?  
-**Trả lời:** Không. Nó xóa cache của ServiceLoader; sự hiện diện của class/module mới vẫn phụ thuộc cách class loader hoặc module layer được cấu hình và quản lý.
+**Question 3:** Does `loader.reload()` automatically load a JAR newly copied to disk?  
+**Answer:** No. It clears ServiceLoader's cache; whether new classes/modules appear still depends on how the class loader or module layer is configured and managed.
 
-**Ghi nhớ:** `ServiceLoader` giúp **khám phá và nạp nhiều implementation**, còn ứng dụng phải **thiết kế quy tắc chọn minh bạch, tái lập được**: bộ lọc hợp lệ, tiêu chí ưu tiên, xử lý xung đột, fallback và lỗi. Đừng biến thứ tự khám phá thành thứ tự ưu tiên nghiệp vụ.
+**Key takeaway:** `ServiceLoader` helps **discover and load multiple implementations**, while the application must **design transparent, reproducible selection rules**: validity filters, priority criteria, conflict handling, fallback, and error reporting. Never turn discovery order into business priority order.
 
-### Tài liệu tham khảo
+### References
 
-- [Oracle Java SE 26 API — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): thiết kế SPI, provider nhiều triển khai, cách đăng ký, thứ tự tìm kiếm, lazy/cache, lỗi và đa luồng.
-- [Oracle Java SE 26 API — ServiceLoader.Provider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.Provider.html): `type()` và `get()`.
+- [Oracle Java SE 26 API — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): SPI design, multi-provider implementations, registration, lookup order, laziness/caching, errors, and multithreading.
+- [Oracle Java SE 26 API — ServiceLoader.Provider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.Provider.html): `type()` and `get()`.

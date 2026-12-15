@@ -1,79 +1,79 @@
-# Kiểm thử tổng hợp trên JDK được hỗ trợ hiện hành
+# Comprehensive Testing Across Currently Supported JDKs
 
-> Bài thực hành kiểm thử liên chức năng Java trên nhiều phiên bản JDK, sử dụng API Java còn được hỗ trợ, kiểm thử có thể chạy lại, báo cáo PASS/FAIL/SKIP trung thực và một ma trận tương thích rõ ràng. Mốc đối chiếu phiên bản: **05/11/2026**. Đây là bài thực hành, không phải tuyên bố chứng nhận cho một sản phẩm JDK hoặc một hệ điều hành cụ thể.
+> Hands-on cross-feature Java testing across multiple JDK releases using currently supported Java APIs, reproducible checks, honest PASS/FAIL/SKIP reporting, and a clear compatibility matrix. Version reference date: **2026-11-05**. This is a practical exercise, not a certification claim for any specific JDK distribution or operating system.
 
-## 1. Vì sao cần kiểm thử tổng hợp trên JDK hiện hành?
+## 1. Why Run Comprehensive Tests on Current JDKs?
 
-Một chương trình Java có thể **biên dịch thành công** nhưng vẫn gặp lỗi khi chạy trên JDK khác vì hành vi thư viện, provider, trình phân tích XML, hệ quản lý module, driver JDBC, cấu hình locale, file encoding, chính sách bảo mật hoặc tác động của JIT/GC. Trong một module học tập có kiến thức từ Java 6, yêu cầu quan trọng là **giữ lại các API vẫn hiện hành**, nhưng kiểm nghiệm chúng trên **các JDK đang được nhà cung cấp hỗ trợ**, không lấy JDK 6/7/8 làm môi trường thực hành mặc định.
+A Java program can **compile cleanly** and still fail on another JDK due to differences in library behavior, providers, XML parsers, module systems, JDBC drivers, locale settings, file encodings, security policies, or JIT/GC effects. In a learning module whose topics originate from Java 6, the critical requirement is to **retain APIs that remain valid today**, while verifying them on **vendor-supported JDKs** rather than treating JDK 6/7/8 as the default practice environment.
 
-Bài này xây dựng một bộ kiểm thử nhỏ nhưng thực tế, kết hợp:
+This lesson constructs a compact yet realistic test suite combining:
 
-- `ArrayDeque` và hai ngữ nghĩa FIFO/LIFO.
-- Unicode NFC và UTF-8, tránh phụ thuộc default charset.
-- `ResourceBundle` và đường fallback locale không dùng default locale của máy.
-- `ServiceLoader` có provider JAR/classpath resource thật.
-- StAX `XMLStreamReader` và `XMLEventReader` với cấu hình không cho external XML resolution.
-- JMX `ThreadMXBean` và platform MBeanServer.
-- Executor và `ArrayBlockingQueue` có giới hạn, timeout và cleanup.
-- `java.time` với một timezone offset explicit.
-- NIO `Files` đọc/ghi UTF-8 trong thư mục tạm, có cleanup.
-- `javax.tools.JavaCompiler` biên dịch source Java ngay trong chương trình rồi load/chạy class được sinh ra.
-- Classfile magic/version (Java 17 → major version 61).
-- JDBC `java.sql` API presence; tách riêng **integration test với database thật** vì cần driver, credentials và môi trường được cung cấp.
-- Bài bổ sung **virtual threads Java 21+** và **Class-File API chuẩn Java 24+** để biết cách chia suite theo feature floor.
+- `ArrayDeque` and both FIFO/LIFO semantics.
+- Unicode NFC and UTF-8, avoiding reliance on the default charset.
+- `ResourceBundle` and explicit locale fallback independent of the machine's default locale.
+- `ServiceLoader` with a real provider JAR/classpath resource.
+- StAX `XMLStreamReader` and `XMLEventReader` hardened against external XML resolution.
+- JMX `ThreadMXBean` and the platform `MBeanServer`.
+- Bounded `ExecutorService` + `ArrayBlockingQueue` with timeouts and cleanup.
+- `java.time` with an explicit timezone offset.
+- NIO `Files` UTF-8 read/write in a temporary file with cleanup.
+- `javax.tools.JavaCompiler` compiling Java source in-process, then loading and executing the emitted class.
+- Classfile magic/version check (Java 17 → major version 61).
+- JDBC `java.sql` API presence; separating **real database integration tests** since they require a supplied driver, credentials, and environment.
+- Optional **Java 21+ virtual threads** and **Java 24+ standard Class-File API** probes showing how to partition suites by feature floor.
 
-Đây là **smoke + integration-harness** cho API/JDK, không thay thế integration tests của service thật, performance tests, security audit hoặc migration testing với toàn bộ dependencies.
+This is a **smoke + integration harness** for APIs and JDKs; it does not replace real service integration tests, performance benchmarks, security audits, or full dependency migration testing.
 
-## 2. Những JDK nên xem xét tính đến 05/11/2026
+## 2. JDK Lines to Consider as of 2026-11-05
 
-Nguồn chính thức Oracle cập nhật **20/10/2026** xác nhận:
+Official Oracle sources updated **2026-10-20** confirm:
 
-| Dòng Java | Tình trạng vào 05/11/2026 | Ứng dụng trong bài |
+| Java Line | Status on 2026-11-05 | Role in This Lesson |
 | --- | --- | --- |
-| **JDK 27** | Feature release mới nhất, phát hành 15/09/2026; non-LTS | Runtime mục tiêu nếu chính sách doanh nghiệp chấp nhận chu kỳ cập nhật nhanh |
-| **JDK 25** | Bản LTS mới nhất, GA 09/2025 | Mục tiêu ưu tiên cho deployment LTS mới |
-| **JDK 21** | Bản LTS cũ hơn, vẫn trong thời hạn hỗ trợ thương mại của Oracle | Runtime mục tiêu khi project vẫn duy trì 21 |
-| **JDK 17** | LTS cũ; Oracle Premier Support đã hết 09/2026, có Extended Support và chính sách từng vendor | Compatibility baseline **nếu** tổ chức thực sự có bản phân phối/patch được hỗ trợ |
-| JDK 26 | Non-LTS, đã bị JDK 27 thay thế về dòng tính năng | Không chọn làm nhánh support mới |
-| JDK 24 | Non-LTS, đã bị các release tiếp theo thay thế | Chỉ dùng làm máy kiểm thử cục bộ nếu đó là toolchain sẵn có, **không** coi như runtime production hiện hành |
-| Java 6 | Runtime lịch sử, không phải target vận hành của bài | Chỉ là tên module học, **không** thiết lập CI trên JVM 6 |
+| **JDK 27** | Latest feature release, GA 2026-09-15; non-LTS | Target runtime if org policy accepts rapid feature-release cadence |
+| **JDK 25** | Latest LTS release, GA 2025-09 | Primary target for new LTS deployments |
+| **JDK 21** | Earlier LTS, still within Oracle commercial support | Target runtime when projects remain on 21 |
+| **JDK 17** | Older LTS; Oracle Premier Support ended 2026-09, Extended Support and vendor policies vary | Compatibility baseline **only if** org holds a supported distribution/patch entitlement |
+| JDK 26 | Non-LTS, superseded on the feature track by JDK 27 | Do not adopt as a new support branch |
+| JDK 24 | Non-LTS, superseded by newer releases | Local workstation test toolchain only if already installed; **not** a current production runtime |
+| Java 6 | Historical runtime, not an operational target here | Module curriculum name only; **never** configure CI on JVM 6 |
 
-**Quan trọng:** “Được hỗ trợ” là khẳng định về **bản phân phối JDK, nhà cung cấp, bản vá bảo mật, OS/CPU và gói hỗ trợ** — không chỉ là số phiên bản. LTS không tự đồng nghĩa “mọi build từ năm đầu release đều được vá” hoặc “license miễn phí vô thời hạn”. Kiểm Oracle/Temurin/Azul/Red Hat/Microsoft support policy và các bản patch mới nhất theo hợp đồng.
+**Important:** "Supported" refers to a **specific JDK distribution, vendor, security patch stream, OS/CPU, and support contract** — not merely a version number. LTS never automatically implies "every build since release day gets free patches forever." Check Oracle/Temurin/Azul/Red Hat/Microsoft support policies and current patch levels under your agreement.
 
-Theo Oracle roadmap: JDK 21 có Premier Support đến ít nhất **09/2028**, JDK 25 đến ít nhất **09/2030**. Với JDK 17, Premier đã hết **09/2026**, Extended Support được liệt kê đến ít nhất **09/2029** với điều kiện entitlement phù hợp. Oracle JDK 21 updates từ **10/2026** còn có những thay đổi về điều kiện licensing; không tự coi mọi dòng LTS có cùng license.
+Per Oracle's roadmap: JDK 21 Premier Support runs until at least **2028-09**, and JDK 25 until at least **2030-09**. For JDK 17, Premier Support ended **2026-09**, with Extended Support listed until at least **2029-09** subject to appropriate entitlement. Oracle JDK 21 updates from **2026-10** onward also introduce licensing changes; never assume all LTS lines share identical licensing.
 
-Để tránh lệ thuộc một câu số hiệu sẽ sớm lỗi thời, bài khuyến nghị CI **kiểm patch level hiện tại** khi chạy; ghi `java -version`, `javac -version` và nguồn JDK vào artifact. Với Java 27, Oracle công bố release notes cho GA tháng 09/2026 và các bản cập nhật tháng 10/2026.
+To avoid relying on fast-aging build numbers, this lesson recommends CI **record exact current patch levels** on each run (`java -version`, `javac -version`, and JDK vendor in artifacts). For Java 27, Oracle published GA release notes in September 2026 and update notes in October 2026.
 
-Nguồn:
-- [Oracle Java SE Support Roadmap, 20/10/2026](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
+Sources:
+- [Oracle Java SE Support Roadmap, 2026-10-20](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
 - [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/)
-- [Oracle JDK 27 Release Notes, 15/09/2026](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
+- [Oracle JDK 27 Release Notes, 2026-09-15](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [Oracle JDK 27 Consolidated Updates](https://www.oracle.com/java/technologies/javase/27all-relnotes.html)
-- [Oracle note on JDK 21 licensing, 14/08/2026](https://blogs.oracle.com/java/jdk-21-approaches-end-of-permissive-license)
+- [Oracle note on JDK 21 licensing, 2026-08-14](https://blogs.oracle.com/java/jdk-21-approaches-end-of-permissive-license)
 
-## 3. Phân loại đúng các mức tương thích
+## 3. Classifying Compatibility Levels Accurately
 
-Một báo cáo “PASS Java 25” còn quá mơ hồ. Phân biệt:
+A bare claim like "PASS Java 25" is too vague. Distinguish:
 
-| Mức | Bạn phải kiểm gì? | Ví dụ |
+| Level | What Must Be Checked? | Example |
 | --- | --- | --- |
-| **Source compatibility** | Source có biên dịch trên toolchain/API target không? | `javac --release 17 ...` |
-| **Binary compatibility** | Class files đã build có được runtime đích load/link không? | `java -cp out JdkIntegratedSuite` trên JDK 17/21/25/27 |
-| **Behavioral compatibility** | Semantics vẫn đúng, stdout/assertions/exception cases khớp? | FIFO, locale, StAX/JMX, ServiceLoader |
-| **Environmental compatibility** | OS, filesystem, timezone, locale, providers, classpath, modules, permissions | StAX provider, UTF-8, temp directory |
-| **Integration compatibility** | Framework, database/driver, network, JMX agent, JDBC transaction hoạt động không? | PostgreSQL/MySQL testcontainers hoặc DB test |
-| **Performance/regression** | Throughput/latency/memory/GC so với baseline thật | Benchmark/JFR theo workload |
-| **Security/support** | Patch level, license, vulnerability policy, agent/TLS access | Supported JDK build, SBOM, CVE process |
+| **Source compatibility** | Does source compile against target toolchain/API? | `javac --release 17 ...` |
+| **Binary compatibility** | Do compiled classfiles load and link on the target runtime? | `java -cp out JdkIntegratedSuite` on JDK 17/21/25/27 |
+| **Behavioral compatibility** | Do semantics, stdout, assertions, and exceptions hold? | FIFO, locale, StAX/JMX, `ServiceLoader` |
+| **Environmental compatibility** | OS, filesystem, timezone, locale, providers, classpath, modules, permissions | StAX provider, UTF-8, temp dir |
+| **Integration compatibility** | Frameworks, DB/drivers, network, JMX agents, JDBC transactions | PostgreSQL/MySQL Testcontainers or real DB |
+| **Performance/regression** | Throughput, latency, memory, GC vs real baseline | Workload benchmarks / JFR |
+| **Security/support** | Patch level, licensing, CVE policy, agent/TLS access | Supported JDK build, SBOM, CVE process |
 
-`javac --release 17` chỉ khẳng định compiler target **cú pháp/API public của 17** và xuất classfile version phù hợp. Nó **không chứng minh** runtime Java 17/21/25/27 thực sự đã chạy và không chứng minh hệ sinh thái JDBC/drivers/containers tương thích.
+`javac --release 17` proves only that the compiler enforced **Java 17 syntax and public APIs** and emitted classfile major 61. It **does not prove** Java 17/21/25/27 runtimes actually executed the code or that JDBC drivers, frameworks, and containers are compatible.
 
-### 3.1. Vì sao dùng baseline Java 17?
+### 3.1. Why Use a Java 17 Baseline?
 
-Các API trong bộ kiểm thử chính đều có trên Java 17. Chọn `--release 17` tạo **một binary artifact** có thể thử trên nhiều runtimes tương thích. Vì thế câu hỏi cốt lõi là “source/binary Java 17 còn hoạt động chính xác trên JDK LTS và feature release đang dùng không?”
+All APIs in the main suite exist in Java 17. Compiling with `--release 17` yields **one binary artifact** runnable across compatible newer runtimes. Thus the core question becomes: "Do Java 17 sources/binaries behave accurately on the active LTS and feature JDKs?"
 
-Nếu project đã chính thức yêu cầu Java 21+ hoặc Java 25+, hãy thay baseline build target theo chính sách của project. Chọn version cao nhất hiện có **không** tự làm chương trình tốt hơn; điều quan trọng là chỉ dùng features hợp lệ và test runtime thật.
+If your project already mandates Java 21+ or Java 25+, raise the build baseline to match project policy. Picking the newest target blindly does not automatically improve code; what matters is using valid features and testing real target runtimes.
 
-### 3.2. Build JDK khác runtime JDK
+### 3.2. Build JDK vs Runtime JDK
 
 ~~~text
 Build machine:
@@ -89,29 +89,29 @@ Build machine:
                          report independently per JDK
 ~~~
 
-**Không** copy source và build lại bằng target release 27 rồi mong chạy class trên 17. Mỗi lần build ra class major version cao hơn không được JVM cũ nhận (ví dụ `UnsupportedClassVersionError`). Ngược lại, binary target 17 thường được runtime mới hơn chấp nhận theo backward-compatibility model, nhưng **vẫn phải test semantic/integration**.
+**Never** build with target release 27 expecting the resulting classes to run on 17. Higher classfile major versions are rejected by older JVMs (`UnsupportedClassVersionError`). Conversely, Java 17 binaries normally run on newer runtimes under backward compatibility, yet **still require semantic and integration testing**.
 
-## 4. Nguyên tắc của một bộ kiểm thử tái lập được
+## 4. Principles of a Reproducible Test Suite
 
-1. **Không phụ thuộc default locale**. Dùng `Locale.forLanguageTag("vi-VN")` và ResourceBundle Control rõ ràng.
-2. **Không phụ thuộc system timezone**. Dùng `Instant.parse(...)` và `ZoneOffset.ofHours(7)`.
-3. **Không phụ thuộc default charset**. Dùng `StandardCharsets.UTF_8` khi mã hóa, file I/O.
-4. **Không phụ thuộc thời gian thực**. Không gọi `LocalDateTime.now()` để so output cố định.
-5. **Không phụ thuộc vào network/DB** trừ một lớp integration test được cấu hình rõ ràng.
-6. **Có timeout** khi dùng future/executor để không tạo CI job treo vô hạn.
-7. **Dọn file tạm** trong `finally`, không ghi vào repository.
-8. **Chạy trong JDK đầy đủ** có module `jdk.compiler` khi test `ToolProvider`; JRE tùy biến thiếu compiler phải được đánh giá riêng.
-9. **Không chèn null** vào `ArrayDeque`/`ArrayBlockingQueue`; không nhầm các queue này là thread-safe giống nhau.
-10. **Chặn external XML resolution**, không dùng tải DTD/schema qua Internet trong smoke test.
-11. **Báo FAIL rõ ràng** và trả process exit code khác 0 nếu test fail; không chỉ in “OK” rồi thoát 0.
-12. **SKIP có lý do rõ ràng**, không tự biến việc không có DB thật thành “JDBC integration PASS”.
-13. **Giữ riêng test theo version floor**: Java 17 baseline, Java 21 virtual thread, Java 24+ Class-File API.
-14. **Chạy cùng binary trên nhiều runtime thực**; không lấy một lần chạy trên JDK 24 làm bằng chứng đã test JDK 25/27.
-15. **Không phụ thuộc internal JDK APIs** như `sun.misc.*` hoặc `com.sun.tools.javac.*` khi có public API tương ứng.
+1. **No reliance on default locale.** Use `Locale.forLanguageTag("vi-VN")` and an explicit `ResourceBundle.Control`.
+2. **No reliance on system timezone.** Use `Instant.parse(...)` and `ZoneOffset.ofHours(7)`.
+3. **No reliance on default charset.** Specify `StandardCharsets.UTF_8` for encodings and file I/O.
+4. **No reliance on wall-clock time.** Never assert `LocalDateTime.now()` against fixed outputs.
+5. **No reliance on external network/DB** except in an explicitly configured integration tier.
+6. **Enforce timeouts** on futures/executors so CI jobs never hang indefinitely.
+7. **Clean temporary files** in `finally` without touching the repository.
+8. **Run on a full JDK** containing `jdk.compiler` when testing `ToolProvider`; evaluate compiler-less custom JRE images separately.
+9. **Never insert `null`** into `ArrayDeque`/`ArrayBlockingQueue`; never conflate their thread-safety guarantees.
+10. **Block external XML resolution**; never fetch remote DTDs/schemas during smoke tests.
+11. **Report `FAIL` clearly** and exit non-zero on failure; never print "OK" and exit 0.
+12. **Report `SKIP` with an explicit reason**; never turn a missing DB into "JDBC integration PASS".
+13. **Separate tests by version floor**: Java 17 baseline, Java 21 virtual threads, Java 24+ Class-File API.
+14. **Execute the same binary on every real target runtime**; never treat a JDK 24 run as proof for JDK 25/27.
+15. **Avoid internal JDK APIs** like `sun.misc.*` or `com.sun.tools.javac.*` when public APIs exist.
 
-## 5. Cấu trúc dự án ví dụ
+## 5. Sample Project Layout
 
-Tạo thư mục riêng cho bài thực hành (không đặt vào repository production nếu chưa qua review):
+Create an isolated directory for the exercise (never commit unreviewed lab files to a production repository):
 
 ~~~text
 jdk-integrated-lab/
@@ -126,12 +126,12 @@ jdk-integrated-lab/
 ├── VirtualThreadProbe.java
 ├── ClassFileApiProbe.java
 ├── Target.java
-└── out/                         (tạo bởi lệnh build, không commit)
+└── out/                         (generated by build command; do not commit)
 ~~~
 
-Chỉ bộ **Java 17 baseline** cần ba source files `JdkIntegratedSuite`, `GreetingProvider`, `FriendlyGreetingProvider` và ba resources (hai bundles + một SPI service registration).
+Only the **Java 17 baseline** needs the three core sources (`JdkIntegratedSuite`, `GreetingProvider`, `FriendlyGreetingProvider`) and three resources (two bundles + one SPI descriptor).
 
-**Hai probes bổ sung** dành cho Java 21+ và Java 24+. Không đưa chúng vào lệnh `javac --release 17` vì các API dùng trong chúng chưa có ở Java 17.
+The **two extra probes** target Java 21+ and Java 24+. Omit them from `javac --release 17` because their APIs did not exist in Java 17.
 
 ### 5.1. `GreetingProvider.java`
 
@@ -155,7 +155,7 @@ public final class FriendlyGreetingProvider
 }
 ~~~
 
-Provider có public no-arg constructor để `ServiceLoader` khởi tạo trong classpath-style service loading. Khi triển khai thành **named module**, có thể dùng module descriptor `uses/provides` thay vì chỉ dựa vào classpath service resource; đây là khác biệt deployment, không phải API lỗi thời.
+The provider exposes a public no-arg constructor for classpath `ServiceLoader` instantiation. When packaged as a **named module**, `module-info.java` uses `uses`/`provides` instead of relying purely on classpath descriptors — a packaging difference, not an obsolete API.
 
 ### 5.3. `META-INF/services/GreetingProvider`
 
@@ -163,9 +163,9 @@ Provider có public no-arg constructor để `ServiceLoader` khởi tạo trong 
 FriendlyGreetingProvider
 ~~~
 
-Tên file phải trùng **binary name của service interface**; nội dung file chứa **binary name của provider implementation**. Với demo các classes ở default package nên dùng tên đơn giản; trong ứng dụng thật đặt package rõ ràng như `com.example.spi.GreetingProvider` và `com.example.spi.FriendlyGreetingProvider`.
+The filename must match the **binary name of the service interface**; its contents list the **binary name of the provider implementation**. The demo places classes in the unnamed package for brevity; real applications should use proper packages such as `com.example.spi.GreetingProvider` and `com.example.spi.FriendlyGreetingProvider`.
 
-Để tài nguyên không bị bỏ sót khi build, file service config phải có mặt **trên runtime classpath** ở đúng path `META-INF/services/GreetingProvider`.
+Ensure the service descriptor sits **on the runtime classpath** at `META-INF/services/GreetingProvider`.
 
 ### 5.4. `Messages.properties`
 
@@ -180,22 +180,22 @@ rootOnly=Root fallback
 title=Vietnamese title
 ~~~
 
-Test yêu cầu `Locale.forLanguageTag("vi-VN")` nên Java tìm bundle `Messages_vi` khi `Messages_vi_VN` không tồn tại; `rootOnly` fallback về base bundle. Dùng `ResourceBundle.Control.getNoFallbackControl(...)` để tránh fallback sang **default locale của máy** khi candidate chain không tìm được. Đây là code classpath; named module với customized Control có một số hạn chế cần xem JavaDoc.
+Because the test requests `Locale.forLanguageTag("vi-VN")`, Java loads `Messages_vi` when `Messages_vi_VN` is absent; `rootOnly` falls back to the base bundle. `ResourceBundle.Control.getNoFallbackControl(...)` prevents falling back to the **machine's default locale** when the candidate chain misses. This applies to classpath usage; named modules with custom `Control` have documented restrictions worth checking in the Javadoc.
 
-Không dùng chuỗi tiếng Việt Unicode trong resources này để output không bị phụ thuộc encoding của công cụ copy shell. Mục Unicode được kiểm riêng bằng bytes UTF-8 và Normalizer. Khi dự án thực sử dụng tiếng Việt, hãy lưu properties bằng UTF-8, thử non-ASCII và phân biệt default behavior của `PropertyResourceBundle` theo JDK/provider.
+ASCII strings keep `.properties` immune to shell copy-paste encoding issues; Unicode UTF-8 and `Normalizer` are verified directly in their own test. When storing real Vietnamese in `.properties`, save as UTF-8, test non-ASCII roundtrips, and verify `PropertyResourceBundle` defaults on your JDK.
 
-## 6. Bộ kiểm thử tích hợp chính: `JdkIntegratedSuite.java`
+## 6. Main Integrated Test Suite: `JdkIntegratedSuite.java`
 
-Source dưới đây là **chương trình hoàn chỉnh**, không phải pseudocode. Nó dùng Java 17 public APIs, output chỉ gồm các nhãn ASCII ổn định, không cần Internet/DB. Nó có:
+The source below is a **complete runnable program**, not pseudocode. It uses Java 17 public APIs, prints stable ASCII labels, and requires zero network/DB access. It includes:
 
-- `Case` functional interface cho mỗi test.
-- `run(number,label,test)` bắt exception/assertion và đánh dấu PASS/FAIL.
-- `main` chạy **13 tests**, rồi ghi rõ một **SKIP** cho live JDBC integration.
-- Cuối chương trình, khi có `failed > 0`, ném `AssertionError` để quy trình CI nhận non-zero exit.
-- Mỗi test tách biệt, tránh phụ thuộc vào thứ tự trạng thái của test khác.
-- Không dùng external dependencies.
+- A `Case` functional interface per check.
+- `run(number,label,test)` catching exceptions/assertions and recording `PASS`/`FAIL`.
+- `main` executing **13 checks** plus an explicit **`SKIP`** for live JDBC integration.
+- Throwing `AssertionError` if `failed > 0` so CI sees a non-zero exit status.
+- Isolated checks avoiding cross-test state coupling.
+- Zero external dependencies.
 
-### 6.1. Source đầy đủ
+### 6.1. Complete Source
 
 ~~~java
 import java.io.DataInputStream;
@@ -581,54 +581,54 @@ public final class JdkIntegratedSuite {
 }
 ~~~
 
-### 6.2. Giải thích 13 kiểm tra và vì sao chúng có giá trị
+### 6.2. Explaining the 13 Checks and Why Each Matters
 
-| Test | Nhóm Java | Điều được xác nhận | Điều **chưa** xác nhận |
+| Test | Java Area | What Is Verified | What Is **Not** Verified |
 | --- | --- | --- | --- |
-| 01 | Collections | `Queue.offer/poll/peek` FIFO; `Deque.push/pop` LIFO | Đa luồng với ArrayDeque |
-| 02 | Unicode/Charset | NFC “e + combining accent” thành “é”; UTF-8 roundtrip | Mọi ngôn ngữ/font/collation |
-| 03 | ResourceBundle | Lookup `vi-VN → vi → root`, không fallback default locale | Cấu hình named modules mọi app |
-| 04 | ServiceLoader | Đọc đúng `META-INF/services` và khởi tạo provider | Multi-module/plugin deployment thực |
-| 05 | StAX cursor | Namespace QName, unprefixed attr, text totals 2+5, config external resolver deny | Mọi provider XML, mọi payload không tin cậy |
-| 06 | StAX events | Event reader cùng input trả values [2,5] | Streaming tài liệu nhiều GB |
-| 07 | JMX | `ThreadMXBean` và `java.lang:type=Threading` registered | Remote JMX, authentication/TLS |
-| 08 | Concurrency | Bounded queue full reject; consumer `Future.get` có timeout, pool shutdown | Stress/race/load test |
-| 09 | java.time | Mapping Instant sang offset +07 ổn định | IANA TZDB chính sách theo quốc gia |
-| 10 | NIO | UTF-8 temp file write/read và xóa | Filesystem permissions doanh nghiệp |
-| 11 | Compiler API | JavaCompiler được lấy từ JDK, compile `--release 17`, load/invoke class | Annotation processors ngoài, module layouts |
-| 12 | Classfile | Magic CAFEBABE và Java17 major 61 | Bytecode verification sâu và dependencies ngoài |
-| 13 | JDBC API | `Connection.createSQLXML` signature và DriverManager API có mặt | DB connection/SQL/transaction/driver |
-| SKIP 14 | Live JDBC | Không có môi trường DB được cung cấp | **Không tự coi là PASS** |
+| 01 | Collections | `Queue.offer/poll/peek` FIFO; `Deque.push/pop` LIFO | Multi-threaded `ArrayDeque` |
+| 02 | Unicode/Charset | NFC "e + combining accent" → "é"; UTF-8 roundtrip | All scripts/fonts/collations |
+| 03 | `ResourceBundle` | Lookup `vi-VN → vi → root` without default locale fallback | Named-module setups across all apps |
+| 04 | `ServiceLoader` | Reads `META-INF/services` and instantiates provider | Real multi-module/plugin deployment |
+| 05 | StAX cursor | Namespace `QName`, unprefixed attr, sum 2+5, external resolver deny | Every XML provider or arbitrary untrusted payload |
+| 06 | StAX events | Event reader produces `[2,5]` on same input | Multi-GB streaming |
+| 07 | JMX | `ThreadMXBean` and `java.lang:type=Threading` registered | Remote JMX, AuthN/TLS |
+| 08 | Concurrency | Bounded queue rejects full; consumer `Future.get` timeout, pool shutdown | Stress/race/load tests |
+| 09 | `java.time` | Maps `Instant` to fixed `+07` offset deterministically | Country-level IANA TZDB changes |
+| 10 | NIO | UTF-8 temp file write/read and cleanup | Enterprise filesystem permissions |
+| 11 | Compiler API | `JavaCompiler` available, compiles `--release 17`, loads/invokes class | External annotation processors, module layouts |
+| 12 | Classfile | `CAFEBABE` magic and Java 17 major 61 | Deep bytecode verification and external deps |
+| 13 | JDBC API | `Connection.createSQLXML` signature and `DriverManager` API present | Real DB connection/SQL/transaction/driver |
+| SKIP 14 | Live JDBC | No DB environment supplied | **Never reported as PASS** |
 
-Test 05 và 06 gọi `XMLInputFactory.newFactory()`; provider có thể tùy JDK/module/classpath. Bài thiết lập ``SUPPORT_DTD=false`, ``IS_SUPPORTING_EXTERNAL_ENTITIES=false` và một `XMLResolver` từ chối truy cập external resources. Parser không thực hiện network trong test. Với untrusted XML production cần thêm giới hạn kích thước/depth/time, schema policy và kiểm cấu hình provider cụ thể.
+Tests 05 and 06 invoke `XMLInputFactory.newFactory()`; providers vary by JDK, modules, and classpath. The suite sets `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, and a rejecting `XMLResolver`. No network calls occur during testing. Untrusted production XML still requires size/depth/time caps, schema policies, and provider-specific testing.
 
-**Lưu ý về `ResourceBundle.Control`:** Ví dụ chạy trên **classpath/unnamed module**. Đối với các application packaged dưới dạng named module, hãy theo module-aware resource lookup SPI và JavaDoc; không giả định Control override hoạt động giống hệt mọi module setup.
+**Note on `ResourceBundle.Control`:** this example runs on the **classpath / unnamed module**. Applications packaged as named modules should follow module-aware resource lookup SPIs per Javadoc rather than assuming custom `Control` overrides behave identically in every module setup.
 
-### 6.3. Vì sao JavaCompiler test tạo thư mục tạm?
+### 6.3. Why Does the `JavaCompiler` Test Create a Temp Directory?
 
-`JavaCompiler` cần output class files để `URLClassLoader` load và thực thi. Trong test:
+`JavaCompiler` emits `.class` files so `URLClassLoader` can load and execute them. The test:
 
-1. Tạo `SimpleJavaFileObject` chứa source `GeneratedCheck` trong memory.
-2. Gọi `ToolProvider.getSystemJavaCompiler()`.
-3. Compile với `--release 17` và `-d temp`.
-4. Tạo `URLClassLoader` chỉ trỏ vào temp, load `GeneratedCheck`.
-5. Invoke `GeneratedCheck.value()` qua reflection và kiểm trả 42.
-6. Đóng `StandardJavaFileManager` và class loader.
-7. Xóa files/dir trong `finally`.
+1. Wraps `GeneratedCheck` source in an in-memory `SimpleJavaFileObject`.
+2. Calls `ToolProvider.getSystemJavaCompiler()`.
+3. Compiles targeting `--release 17` into `-d temp`.
+4. Opens a `URLClassLoader` pointing strictly at `temp` and loads `GeneratedCheck`.
+5. Invokes `GeneratedCheck.value()` reflectively and asserts `42`.
+6. Closes `StandardJavaFileManager` and the class loader.
+7. Deletes all temporary files/directories in `finally`.
 
-Không ghi output vào repository. Nếu chạy trên **runtime image bị lược bỏ `jdk.compiler`**, test 11 sẽ FAIL; điều đó phản ánh JDK toolchain requirement của **harness**, không nhất thiết là lỗi business runtime. Có thể tách test compiler khỏi runtime smoke nếu muốn kiểm image được build bằng `jlink` không có compiler.
+Nothing is written to the repository. On a **runtime image stripped of `jdk.compiler`**, Test 11 fails; that reflects a toolchain requirement of the **harness**, not necessarily a business runtime bug. You can separate the compiler check from runtime smoke checks when validating compiler-less `jlink` images.
 
-### 6.4. Vì sao không tự cài JDBC driver trong smoke test?
+### 6.4. Why Not Install a JDBC Driver in the Smoke Test?
 
-`java.sql` là API, còn một kết nối DB thật đòi driver/provider, database đang chạy, schema, credentials và network. `DriverManager.getDrivers()` trả một enumeration (có thể **rỗng**); test 13 chỉ xác nhận API presence. Đừng tự mở kết nối giả hay dùng mock rồi ghi báo cáo “JDBC integration PASS”.
+`java.sql` is only the API, whereas a real DB check needs a driver/provider, running database, schema, credentials, and network. `DriverManager.getDrivers()` returns an enumeration (which may be **empty**); Test 13 verifies API presence only. Never fabricate a fake connection or mock and report "JDBC integration PASS."
 
-Nếu dự án có DB test, thêm riêng test 14 với dữ liệu cô lập, giao dịch rollback, schema setup/teardown, kiểm timeouts và vendor-specific SQL states. Không đưa credentials/URL thực vào source hoặc log.
+When a test DB is available, add Test 14 separately with isolated data, transactional rollbacks, schema setup/teardown, timeouts, and vendor `SQLState` checks. Never place real credentials or URLs in source or logs.
 
-## 7. Biên dịch và chạy Java 17 baseline
+## 7. Compiling and Running the Java 17 Baseline
 
 ### 7.1. Linux/macOS (POSIX shell)
 
-Đang đứng trong thư mục chứa source/resources ở mục 5:
+From the directory containing Section 5's files:
 
 ~~~sh
 mkdir -p out/META-INF/services
@@ -641,7 +641,7 @@ cp Messages.properties Messages_vi.properties out/
 java -cp out JdkIntegratedSuite
 ~~~
 
-**Lưu ý:** `\` ở cuối dòng là continuation của shell POSIX. Không copy nguyên dòng này vào PowerShell rồi mong `\` có tác dụng continuation.
+**Note:** trailing `\` is POSIX shell line continuation. Do not paste `\` directly into PowerShell expecting line continuation.
 
 ### 7.2. Windows PowerShell
 
@@ -657,13 +657,13 @@ Copy-Item Messages_vi.properties out/
 java -cp out JdkIntegratedSuite
 ~~~
 
-Nếu `javac` thất bại, **dừng ngay** trước bước chạy. Trong CI, đừng tiếp tục dùng stale `out` từ build lần trước. Trước build có thể xóa/thay hẳn output directory của **job workspace riêng** theo build system an toàn; đừng xóa thư mục không xác định.
+If `javac` fails, **stop immediately** before running. In CI, never reuse a stale `out` directory from a previous build; clean or recreate the isolated job output directory safely before compiling.
 
-### 7.3. Kết quả đã chạy thực tế
+### 7.3. Observed Actual Run Output
 
-Trên môi trường kiểm thử, `javac 24.0.2` biên dịch thành công với `--release 17`. Runtime test là **Zulu OpenJDK 24.0.2**, tức một **toolchain local được cài sẵn**, **không phải** bản JDK production hiện hành được khuyến nghị tại mốc tháng 11/2026.
+In the test environment, `javac 24.0.2` compiled cleanly with `--release 17`. The runtime was **Zulu OpenJDK 24.0.2**, an **installed local toolchain**, **not** the recommended production JDK target as of November 2026.
 
-**Stdout chính xác của baseline — 15 dòng:**
+**Exact baseline stdout — 15 lines:**
 
 ~~~text
 PASS 01 - ArrayDeque FIFO/LIFO
@@ -683,27 +683,27 @@ SKIP 14 - Live JDBC integration (no driver/DB supplied)
 RESULT: PASS=13 FAIL=0 SKIP=1
 ~~~
 
-**Đây là kết quả thật của một lần chạy trên JDK 24.0.2.** Không được diễn giải thành “JDK 17, 21, 25 và 27 đều đã PASS”; muốn kết luận như vậy phải chạy từng runtime thật và lưu evidence tương ứng.
+**This records a real run on JDK 24.0.2.** Never extrapolate it to mean "JDK 17, 21, 25, and 27 all passed"; each target runtime must be executed individually with saved evidence.
 
-### 7.4. Exit status là một phần của test contract
+### 7.4. Exit Status Is Part of the Test Contract
 
-Khi một testcase FAIL, runner:
+When a case fails, the runner:
 
-- In `FAIL NN - ...` cùng loại exception.
-- In stack trace sang `System.err` để biết nguyên nhân.
-- Tăng `failed`.
-- Sau khi các tests khác hoàn tất, in summary.
-- Ném `AssertionError` nếu `failed > 0`, khiến process thoát khác 0.
+- Prints `FAIL NN - ...` with the exception type.
+- Prints the stack trace to `System.err`.
+- Increments `failed`.
+- Prints the summary after remaining tests run.
+- Throws `AssertionError` when `failed > 0`, ensuring a non-zero exit code.
 
-Nếu test chỉ in “FAIL” nhưng exit 0, nhiều CI có thể đánh dấu pipeline thành công sai. Đây là lý do cuối `main` có check `failed > 0` thay vì dựa vào stdout.
+If a test merely prints "FAIL" and exits 0, CI pipelines can mark broken runs green. That is why `main` checks `failed > 0` explicitly instead of relying on stdout parsing.
 
-**Cần cải thiện khi production hóa:** Runner ví dụ luôn có một dòng SKIP cho JDBC; với JUnit/TestNG hoặc test runner doanh nghiệp, dùng native skip/assumption reporting và machine-readable XML/JSON thay vì tự parse text. Không che các skips quan trọng bằng cách chỉ báo PASS count.
+**Production improvement:** the example hardcodes one JDBC `SKIP`; in enterprise JUnit/TestNG suites, use native skip/assumption reporting and machine-readable XML/JSON reports instead of text scraping. Never hide meaningful skips inside aggregate pass counts.
 
-## 8. Kiểm thử trên *từng runtime thật* của ma trận
+## 8. Testing on *Each Real Runtime* in the Matrix
 
-Đặt một `out` đã build bằng toolchain có `--release 17` và đủ resource files. Sau đó dùng **đường dẫn tuyệt đối** đến binary `java` của từng JDK đích. Không dựa vào PATH toàn hệ thống nếu nhiều JDK cài cùng máy.
+Keep a single `out` directory compiled with `--release 17` and all resource files. Invoke the **absolute path** to each target JDK's `java` binary instead of relying on system `PATH` when multiple JDKs coexist.
 
-Ví dụ POSIX (đổi paths theo cài đặt thực tế):
+POSIX example (replace paths with real installations):
 
 ~~~sh
 /path/to/jdk-17/bin/java -version
@@ -719,41 +719,41 @@ Ví dụ POSIX (đổi paths theo cài đặt thực tế):
 /path/to/jdk-27/bin/java -cp out JdkIntegratedSuite
 ~~~
 
-Những paths ở đây là **placeholders**; không phải đường dẫn thực trên máy. Dùng JDK có patch updates mới nhất, xác minh OS/CPU và support entitlement của project.
+These paths are **placeholders**, not actual machine paths. Use up-to-date patched JDKs and confirm OS/CPU and support entitlements.
 
-Trên Windows PowerShell, cách chạy theo đường dẫn đầy đủ:
+On Windows PowerShell, invoke via full executable path:
 
 ~~~powershell
 & "C:\path\to\jdk-25\bin\java.exe" -version
 & "C:\path\to\jdk-25\bin\java.exe" -cp out JdkIntegratedSuite
 ~~~
 
-`C:\path\to\jdk-25` là **placeholder** phải được thay. Nếu chạy nhiều JDK, **không** chỉ đổi mỗi `JAVA_HOME` mà quên binary trên `PATH`: dùng fully qualified executable, kiểm output `-version` của chính executable vừa chạy.
+`C:\path\to\jdk-25` is a **placeholder** you must replace. When switching JDKs, **never** change `JAVA_HOME` alone while forgetting `PATH`; invoke the explicit binary and verify its `-version` output.
 
-### 8.1. Ma trận evidence — không tự điền PASS
+### 8.1. Evidence Matrix — Never Pre-Fill PASS
 
-| Target thực | Build target | Cần chạy ở đâu? | Kết quả đã có từ lượt thử này? |
+| Target Runtime | Build Target | Where Must It Run? | Result Observed in This Session? |
 | --- | --- | --- | --- |
-| JDK 17 còn vendor support | Classfile 61, `--release 17` | JDK 17 runtime thật | **Chưa chạy** |
-| JDK 21 LTS | Classfile 61 | JDK 21 runtime thật | **Chưa chạy** |
-| JDK 25 LTS | Classfile 61 | JDK 25 runtime thật | **Chưa chạy** |
-| JDK 27 latest feature | Classfile 61 | JDK 27 runtime thật | **Chưa chạy** |
-| JDK 24.0.2 cục bộ | Classfile 61 | Zulu OpenJDK 24.0.2 | **13 PASS / 1 SKIP / 0 FAIL** |
-| JDK 26 non-LTS | Không ưu tiên | Đã bị feature release mới thay thế | **Không phải target đề xuất** |
+| Supported JDK 17 | Classfile 61, `--release 17` | Real JDK 17 runtime | **Not run** |
+| JDK 21 LTS | Classfile 61 | Real JDK 21 runtime | **Not run** |
+| JDK 25 LTS | Classfile 61 | Real JDK 25 runtime | **Not run** |
+| JDK 27 latest feature | Classfile 61 | Real JDK 27 runtime | **Not run** |
+| Local JDK 24.0.2 | Classfile 61 | Zulu OpenJDK 24.0.2 | **13 PASS / 1 SKIP / 0 FAIL** |
+| JDK 26 non-LTS | Not prioritized | Superseded by newer feature release | **Not a recommended target** |
 
-**Cách ghi kết quả tốt:** Mỗi dòng nên có vendor, `java -version` đầy đủ, OS/arch, timestamp, commit ID, classpath dependency versions, testcase pass/fail/skip và log/path evidence. Không gán “Supported: PASS” chỉ bằng việc `java -version` in đúng số.
+**Good reporting practice:** record vendor, full `java -version`, OS/arch, timestamp, commit ID, classpath dependency versions, per-case pass/fail/skip counts, and log/artifact evidence. Never stamp "Supported: PASS" solely from `java -version` printing the expected number.
 
-### 8.2. “Build once, test many” và “recompile on each JDK”
+### 8.2. "Build Once, Test Many" vs "Recompile on Each JDK"
 
-Cả hai chiến lược đều hữu ích, nhưng kiểm mục tiêu khác nhau.
+Both strategies are valuable and test different risks.
 
-**Build once:** Một artifact biên dịch bằng `javac --release 17`, chạy nguyên bản trên JDK 17/21/25/27. Kiểm **binary + behavioral** compatibility.
+**Build once:** compile one artifact with `javac --release 17` and run it unchanged on JDK 17/21/25/27. Tests **binary + behavioral** compatibility.
 
-**Recompile per JDK:** Build source trên từng JDK bằng `--release 17` (nếu compiler đó hỗ trợ release target) rồi chạy. Kiểm thêm **compiler behavior**, build plugins, annotation processors và toolchain compatibility.
+**Recompile per JDK:** compile from source on each JDK targeting `--release 17` (where supported by that compiler) and execute. Also exercises **compiler behavior**, build plugins, annotation processors, and toolchain compatibility.
 
-Một release của `javac` chỉ hỗ trợ một tập `--release` nhất định; xem `javac --help` của compiler thực. Đừng mặc nhiên mọi compiler mới cho phép mọi target lịch sử. Với các targets JDK17/21/25/27 hiện nói đến, có thể thiết kế build JDK25 làm “canonical Java17 artifact” và test cùng artifact trên từng runtime.
+A given `javac` release supports only a specific range of `--release` values; check `javac --help` on your compiler. Do not assume every future compiler supports every historical target. For JDK 17/21/25/27, you can produce a "canonical Java 17 artifact" on JDK 25 and execute that exact artifact on every target runtime.
 
-### 8.3. Phân biệt classfile major version và runtime feature version
+### 8.3. Classfile Major Version vs Runtime Feature Version
 
 - Java 17 classfile major = **61**.
 - Java 21 classfile major = **65**.
@@ -761,13 +761,13 @@ Một release của `javac` chỉ hỗ trợ một tập `--release` nhất đ�
 - Java 25 classfile major = **69**.
 - Java 27 classfile major = **71**.
 
-Kiểm major 61 trong baseline khẳng định class đã được compile target Java17; nó **không nói** runtime đang chạy phải là Java17. Chính `Runtime.version().feature()` hoặc `java -version` cho biết runtime. Các numbers ở đây dùng để phân biệt classfile target, không phải chọn dependency bằng so sánh số tùy tiện.
+Checking major 61 in the baseline confirms the bytecode target is Java 17; it **does not indicate** the active runtime is Java 17. `Runtime.version().feature()` or `java -version` identifies the runtime. Use these numbers to verify classfile targets rather than making ad-hoc dependency choices by raw version comparisons.
 
-## 9. Bài bổ sung: Java 21+ virtual threads
+## 9. Optional Probe: Java 21+ Virtual Threads
 
-**Virtual threads** là feature chính thức từ Java 21 và có thể được kiểm trên JDK21/25/27. Chúng **không** tồn tại trong Java17, nên phải tách code thành một source file và build target `--release 21`, không gộp vào `JdkIntegratedSuite`.
+**Virtual threads** became standard in Java 21 and run on JDK 21/25/27. They do **not** exist in Java 17, so keep this code in a separate source file compiled with `--release 21`, outside `JdkIntegratedSuite`.
 
-### 9.1. `VirtualThreadProbe.java` — source độc lập
+### 9.1. `VirtualThreadProbe.java` — Standalone Source
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -826,14 +826,14 @@ public final class VirtualThreadProbe {
 }
 ~~~
 
-### 9.2. Compile và chạy
+### 9.2. Compile and Run
 
 ~~~sh
 javac --release 21 VirtualThreadProbe.java
 java VirtualThreadProbe
 ~~~
 
-**Đã biên dịch bằng `javac --release 21` và chạy trên JDK 24.0.2. Stdout chính xác:**
+**Compiled with `javac --release 21` and run on JDK 24.0.2. Exact stdout:**
 
 ~~~text
 PASS - Java 21 virtual thread starts and joins
@@ -841,18 +841,18 @@ PASS - Java 21 virtual executor computes 42
 RESULT: JAVA21_PROBE_PASS
 ~~~
 
-Không suy ra 3 dòng này đã chạy trên JDK 21, 25 hay 27. Để xác minh các runtime hiện hành, chạy binary Java21 này bằng **mỗi JDK21/25/27 thật**.
+Do not infer from these 3 lines that JDK 21, 25, or 27 was executed. To verify those runtimes, run this Java 21 binary on **each real JDK 21/25/27**.
 
-Đây là smoke test chức năng API tạo virtual thread và executor, **không** đo throughput/GC, không chứng minh virtual-thread pinning-free cho ứng dụng bất kỳ, và không test structured concurrency preview.
+This is a smoke test of virtual-thread creation and executor APIs; it **does not** measure throughput/GC, verify pinning-free execution in any app, or test preview structured concurrency.
 
-## 10. Bài bổ sung: Class-File API từ Java 24, dùng trên JDK 25/27
+## 10. Optional Probe: Class-File API Since Java 24 (Usable on JDK 25/27)
 
-Java 24 (JEP 484) đưa `java.lang.classfile` trở thành **API chuẩn**. Feature vẫn hiện hành trên JDK25/27. Đây là lựa chọn public API để đọc/biến đổi classfile; không cần `jdk.internal.*` hoặc `--enable-preview` đối với phần API đã final.
+Java 24 (JEP 484) finalized `java.lang.classfile` as a **standard API**. The feature remains current in JDK 25/27. It is the supported public API for reading/transforming classfiles without `jdk.internal.*` or `--enable-preview`.
 
-Chúng ta chỉ parse classfile Java17 đã tạo và kiểm:
+We parse our Java 17 classfile and verify:
 
-- majorVersion đúng 61.
-- thisClass internal name đúng `Target`.
+- `majorVersion` equals 61.
+- `thisClass` internal name equals `Target`.
 
 ### 10.1. `Target.java`
 
@@ -898,9 +898,9 @@ public final class ClassFileApiProbe {
 }
 ~~~
 
-### 10.3. Cách chạy
+### 10.3. Running the Probe
 
-Từ thư mục chứa hai files, trên môi trường POSIX:
+From the directory holding both files on POSIX:
 
 ~~~sh
 javac --release 17 Target.java
@@ -908,9 +908,9 @@ javac --release 24 ClassFileApiProbe.java
 java ClassFileApiProbe Target.class
 ~~~
 
-Trên JDK25 hoặc 27, có thể dùng `--release 24` để kiểm compatibility với Class-File API chuẩn từ Java24, nếu compiler bản đó chấp nhận target 24. Trên JDK17/21, class chứa `java.lang.classfile` **không thể compile/run**, nên ghi `SKIP_NOT_APPLICABLE` thay vì FAIL cho feature ngoài phạm vi runtime.
+On JDK 25 or 27, `--release 24` can verify compatibility with the Java 24 Class-File API if the compiler accepts target 24. On JDK 17/21, code referencing `java.lang.classfile` **cannot compile or run**, so record `SKIP_NOT_APPLICABLE` rather than `FAIL` for out-of-floor features.
 
-**Đã compile `--release 24` và chạy trên JDK24.0.2, stdout chính xác:**
+**Compiled `--release 24` and run on JDK 24.0.2; exact stdout:**
 
 ~~~text
 PASS - Standard Class-File API parses major 61
@@ -918,39 +918,39 @@ PASS - Class name is Target
 RESULT: CLASSFILE_PROBE_PASS
 ~~~
 
-Lưu ý `ClassFileApiProbe.class` target 24 **không chạy** trên JDK21 hoặc JDK17. Nếu muốn bảo đảm nó hoạt động trên JDK25/27, vẫn phải chạy trên runtimes đó và ghi lại output thật. Test này xác nhận public API đã final trên JDK24; không giả định classfile transformation/redefinition tùy ý đều hợp lệ.
+Note that `ClassFileApiProbe.class` targeting 24 **cannot run** on JDK 21 or JDK 17. To confirm behavior on JDK 25/27, run it on those runtimes and save the real output. This test verifies the finalized Java 24 public API without assuming arbitrary classfile transformation or redefinition is valid.
 
-## 11. Một ma trận CI đáng tin cậy nên có gì?
+## 11. What Makes a Trustworthy CI Matrix?
 
-### 11.1. Các chiều nên chạy độc lập
+### 11.1. Independent Dimensions to Exercise
 
-| Trục | Giá trị đề xuất | Vì sao |
+| Axis | Recommended Values | Why |
 | --- | --- | --- |
-| JDK runtime | 21 LTS, 25 LTS, 27 latest; 17 nếu còn entitlement/support | Không gộp version khác nhau |
-| JDK vendor | Vendor chính của production; thêm vendor dự phòng nếu được dùng | Runtime implementation/patch level |
-| OS | Linux production, Windows development nếu project có Windows | Paths, charsets, filesystem, native components |
-| CPU | x64/arm64 nếu deploy cả hai | Native libs, image compatibility |
-| Build target | `--release 17` baseline, feature probes `21` và `24` | Chặn vô tình dùng API version quá mới |
-| XML provider | Runtime default và provider thật nếu override | StAX configuration/semantics |
-| Database | DB engine/version thực + JDBC driver version | Tránh JDBC “API-only PASS” giả |
-| Agent/instrumentation | Agent startup test trong JVM riêng nếu project dùng | Vòng đời premain/retransform/JPMS |
-| Security | JDK patch currency, TLS/cert chain | Avoid old builds |
-| Performance | Tải đại diện, warmup, metrics theo SLO | Behavior pass chưa đủ |
+| JDK runtime | 21 LTS, 25 LTS, 27 latest; 17 only if supported/entitled | Do not conflate versions |
+| JDK vendor | Primary production vendor; backup vendor if used | Implementation/patch differences |
+| OS | Production Linux, plus Windows if supported | Paths, charsets, filesystems, native libs |
+| CPU | x64/arm64 if deploying both | Native libraries, image compatibility |
+| Build target | `--release 17` baseline, feature probes `21` and `24` | Prevents accidental newer-API leaks |
+| XML provider | Runtime default plus real override if used | StAX security and parsing semantics |
+| Database | Real DB engine/version + JDBC driver version | Prevents fake "API-only PASS" |
+| Agent/instrumentation | Separate JVM with `-javaagent` if project uses one | `premain`/retransform/JPMS lifecycle |
+| Security | Current JDK patches, TLS/cert chains | Avoid unpatched builds |
+| Performance | Representative load, warmup, SLO metrics | Behavioral pass is not enough |
 
-**Không** ép Cartesian product khổng lồ nếu chi phí quá cao. Xếp ưu tiên: các runtimes đang deploy × production OS × driver/provider chính. Feature release JDK27 có thể ở nhánh canary/nighly, LTS25 là mục tiêu production chính khi được phê duyệt. Không tuyên bố rằng JDK27 nên dùng production trong mọi tổ chức; điều đó tùy support policy và release cadence.
+**Avoid** exploding into an expensive full Cartesian product if budgets are tight. Prioritize deployed runtimes × production OS × primary drivers/providers. Feature release JDK 27 fits canary/nightly lanes, while LTS 25 fits primary production once approved. Never claim JDK 27 belongs in production for every organization; support policy and release cadence dictate that.
 
-### 11.2. Gating và trạng thái chính xác
+### 11.2. Explicit Gating and Statuses
 
-Nên dùng các trạng thái:
+Use clear statuses:
 
-- `PASS`: kiểm thật đã chạy, asserts qua, exit code 0.
-- `FAIL`: test chạy và assertion/execution fail.
-- `SKIP_NOT_APPLICABLE`: API chỉ tồn tại ở version cao hơn, ví dụ VirtualThreadProbe không chạy Java17.
-- `SKIP_ENVIRONMENT`: cần DB/driver/test fixtures chưa có.
-- `BLOCKED`: không lấy được JDK image, credentials, OS runner hoặc source artifact.
-- `NOT_RUN`: chưa thực thi, không được chấm PASS.
+- `PASS`: check executed, assertions passed, exit code 0.
+- `FAIL`: test ran and assertion/execution failed.
+- `SKIP_NOT_APPLICABLE`: API exists only on newer releases (e.g., `VirtualThreadProbe` on Java 17).
+- `SKIP_ENVIRONMENT`: required DB/driver/fixture unavailable.
+- `BLOCKED`: failed to obtain JDK image, credentials, OS runner, or source artifact.
+- `NOT_RUN`: never executed; must never be marked `PASS`.
 
-Đặc biệt phân biệt:
+Maintain these distinctions strictly:
 
 ~~~text
 Source compiled on JDK24 with --release17   => SOURCE_COMPATIBLE_17
@@ -959,9 +959,9 @@ No actual JDK25/JDK27 test run              => NOT_RUN_JDK25/27
 No DB driver/DB endpoint                    => SKIP_ENVIRONMENT_JDBC
 ~~~
 
-Không gán một “JDK25-compatible” badge nếu mới chỉ đạt compile `--release 17` nhưng chưa chạy tests trên runtime25.
+Never award a "JDK 25-compatible" badge solely because `--release 17` compiled without running tests on a real JDK 25 runtime.
 
-### 11.3. CI workflow logic ở mức pseudocode
+### 11.3. CI Workflow Pseudocode
 
 ~~~text
 Stage 1 - validate baseline:
@@ -995,11 +995,11 @@ Stage 5 - QA and release decision:
   gate release on required targets, not just one green job
 ~~~
 
-Đây là **pseudocode pipeline**, không phải CI config đã thực thi. Nếu dùng Maven Surefire/JUnit/TestNG, tích hợp native per-test reports, assumptions và JUnit XML thay vì phải viết runner text trong mọi project.
+This is **pipeline pseudocode**, not an executed CI config. When using Maven Surefire/JUnit/TestNG, use native per-test reporting, assumptions, and JUnit XML rather than rolling custom text runners everywhere.
 
-### 11.4. Luôn lưu phiên bản chạy thật
+### 11.4. Always Capture Actual Versions Executed
 
-Trên từng runner, ghi:
+On each runner, record:
 
 ~~~sh
 java -version
@@ -1007,294 +1007,294 @@ javac -version
 java -XshowSettings:properties -version
 ~~~
 
-`java -XshowSettings:properties` có thể xuất **system properties nhạy cảm về đường dẫn, máy, user settings**. Chỉ lưu trong protected CI logs, redact nếu cần; không đăng công khai toàn bộ output. Ngoài ra ghi `git rev-parse HEAD` khi đã được phép chạy trong repository của project. Bài này không yêu cầu thao tác repository, do đó không chạy Git ở đây.
+`java -XshowSettings:properties` can print **sensitive system paths, machine details, or user settings**. Store it only in protected CI logs, redact as needed, and never publish full output publicly. Also record `git rev-parse HEAD` when operating inside a project repository. This lesson requires no repository changes, so no Git commands are executed here.
 
-### 11.5. Kiểm công cụ/compiler có đang cùng JDK không?
+### 11.5. Are `java` and `javac` from the Same JDK?
 
-Trên máy nhiều JDK:
+On multi-JDK hosts:
 
 ~~~text
 java -version       -> 25.0.x
 javac -version      -> 21.0.x
 ~~~
 
-là dấu hiệu PATH/JAVA_HOME không đồng nhất, có thể khiến build và runtime test bị diễn giải sai. Dùng absolute binaries hoặc toolchains configuration để đảm bảo provenance. Không dựa vào câu “máy có Java25” nếu `java` thực chất trỏ sang Java21.
+signals a mismatched `PATH`/`JAVA_HOME`, which invalidates build and runtime assumptions. Invoke absolute binary paths or toolchains explicitly for reliable provenance. Never assume "the machine has Java 25" if `java` actually resolves to Java 21.
 
-## 12. Điều gì có thể khác nhau giữa các JDK dù API vẫn tồn tại?
+## 12. What Can Still Differ Between JDKs Even When APIs Exist?
 
-### 12.1. Locale/ResourceBundle
+### 12.1. Locale / `ResourceBundle`
 
-Fallback/candidate lookup có quy tắc của ResourceBundle, nhưng default locale, locale providers/CLDR data và nội dung bản dịch có thể cập nhật. Vì vậy test **logic fallback** bằng bundle do project kiểm soát, không assert những tên tháng/tên quốc gia cụ thể trên mọi release nếu không cần. Khi kết quả hiển thị cho người dùng thật, test với locale/zone và dữ liệu CLDR của các JDK thực.
+`ResourceBundle` candidate lookup follows defined rules, yet default locales, locale providers/CLDR data, and translations evolve across releases. Test **fallback logic** using controlled project bundles instead of asserting exact localized month/country names across releases unnecessarily. When formatting user-facing output, test against the real locales, zones, and CLDR data of your target JDKs.
 
-### 12.2. XML parser provider
+### 12.2. XML Parser Providers
 
-`XMLInputFactory.newFactory()` chọn provider theo JAXP/ServiceLoader rules; deployment thêm XML parser dependency có thể làm provider khác. Verify properties chống DTD/external entities **thực sự có hiệu lực**, không chỉ assume test pass trên một JVM. Không cho untrusted XML phát sinh SSRF/XXE hay entity expansion không giới hạn.
+`XMLInputFactory.newFactory()` picks a provider via JAXP/`ServiceLoader`; adding an XML parser dependency can swap the provider. Verify DTD and external entity restrictions **actually take effect** rather than trusting a pass on one JVM. Prevent SSRF, XXE, and unbounded entity expansion on untrusted XML.
 
 ### 12.3. JMX
 
-`ManagementFactory.getThreadMXBean()` là platform JMX API hiện hành. Nhưng runtime image lược module `java.management`, security policy của container, MBeanServer instrumentation và virtual threads có thể thay đổi điều quan sát. Test trong bộ chỉ xác nhận **platform Threading MBean đăng ký và thread count dương**, không giả mạo việc đã kiểm `findDeadlockedThreads` hoặc remote JMX. Khi dùng virtual threads, `ThreadMXBean` có phạm vi giám sát platform threads; đừng coi nó là công cụ phát hiện mọi virtual-thread liveness issue.
+`ManagementFactory.getThreadMXBean()` is a standard platform API, yet custom images lacking `java.management`, container security policies, `MBeanServer` agents, and virtual threads alter what you observe. Our baseline verifies only that **the platform Threading MBean is registered and thread count is positive**, without claiming to test `findDeadlockedThreads` or remote JMX. Under virtual threads, `ThreadMXBean` monitors platform threads only; do not rely on it to detect virtual-thread liveness bugs.
 
-### 12.4. JDBC drivers và SQLXML
+### 12.4. JDBC Drivers and `SQLXML`
 
-`java.sql.Connection.createSQLXML` là method public từ lâu vẫn được hỗ trợ, nhưng **driver-specific implementation** có thể thiếu tính năng hoặc có behavior riêng. Để kiểm SQLXML/JDBC thật cần:
+`java.sql.Connection.createSQLXML` is a long-standing supported method, yet **driver-specific implementations** may lack support or behave differently. Real `SQLXML`/JDBC testing requires:
 
-- Supported driver release tương thích runtime.
-- Database engine/version, test schema, quyền cần thiết.
-- Connection lifecycle và pool.
-- PreparedStatements, ResultSet, transaction commit/rollback.
-- SQLState/vendor errors, network timeouts, cancellation.
-- Test Unicode SQL data/SQLXML nếu project sử dụng.
-- Cleanup và bảo mật connection strings/secrets.
+- A supported driver compatible with the runtime.
+- A real database engine/version, test schema, and proper permissions.
+- Connection lifecycle and pool behavior.
+- `PreparedStatement`s, `ResultSet`s, and commit/rollback transactions.
+- `SQLState`/vendor codes, network timeouts, and cancellation.
+- Unicode SQL data and `SQLXML` tests if used by the app.
+- Proper cleanup and credential protection.
 
-Không lấy một dynamic proxy/mock JDBC làm bằng chứng driver thật đã chạy thành công.
+Never accept a dynamic proxy or mock JDBC layer as proof a real database driver works.
 
-### 12.5. ServiceLoader/module path
+### 12.5. `ServiceLoader` / Module Path
 
-Resource file `META-INF/services` hoạt động trong classpath test, nhưng **named modules** có provider configuration bằng `module-info.java`/`provides ... with ...`. Khi nâng cấp packaging sang module path, cần integration test riêng. Một lần chạy thành công trên classpath không bảo đảm module deployment thành công.
+`META-INF/services` works in classpath tests, whereas **named modules** configure providers in `module-info.java` via `provides ... with ...`. When migrating packaging to the module path, write separate integration tests; classpath success does not guarantee modular deployment success.
 
-### 12.6. Bytecode/compiler và removed APIs
+### 12.6. Bytecode / Compiler and Removed APIs
 
-`--release` giúp ngăn source tham chiếu public APIs không có ở target. Nhưng nó không test hết bytecode transformation, reflection vào internals, framework instrumentation hoặc native integrations. Kiểm `jdeps --jdk-internals`, migration notes và framework compatibility; **không dùng flags `--add-opens` để che mọi lỗi lâu dài** nếu có giải pháp public API được hỗ trợ.
+`--release` blocks source references to public APIs absent from the target release, yet it does not catch runtime bytecode transformations, internal reflection, framework instrumentation, or native bindings. Run `jdeps --jdk-internals`, check migration notes and framework compatibility, and **avoid masking issues long-term with `--add-opens`** whenever supported public APIs exist.
 
-### 12.7. Encoding và thời gian
+### 12.7. Encoding and Time
 
-NIO `Files.readString/writeString` ở bộ test có `StandardCharsets.UTF_8` nên không phụ thuộc default charset. Date/time dùng fixed `Instant` và `ZoneOffset` nên không phụ thuộc timezone local. Ở production với `ZoneId` như Asia/Ho_Chi_Minh, IANA tzdb cập nhật có thể làm lịch sử/chính sách một số quốc gia khác thay đổi; test thực tế theo domain requirements thay vì hardcode mọi `ZonedDateTime` expected trong tương lai.
+NIO `Files.readString`/`writeString` in the suite pass `StandardCharsets.UTF_8` explicitly, eliminating default-charset drift. Date/time tests use fixed `Instant` and `ZoneOffset` rather than local timezones. In production using `ZoneId` such as `Asia/Ho_Chi_Minh`, IANA `tzdb` updates can revise historical or future regional rules; test against domain requirements rather than hardcoding distant future `ZonedDateTime` strings blindly.
 
-## 13. Bổ sung kiểm thử nếu dự án dùng Java agent hoặc nâng cấp module
+## 13. Extra Tests When Projects Use Java Agents or Module Upgrades
 
-Trong một học trình Java có Instrumentation, ClassFileTransformer và MXBean, baseline test chỉ kiểm những phần nhẹ và ổn định. Khi service thực sự dùng Java agent:
+In a curriculum covering `Instrumentation`, `ClassFileTransformer`, and MXBeans, the baseline test covers only lightweight stable checks. When a service actually uses a Java agent:
 
-1. Tạo JVM con riêng với `-javaagent` được phê duyệt.
-2. Đóng gói đúng `Premain-Class`; kiểm agent runs trước main.
-3. Giới hạn transformer theo class internal name/loader/module.
-4. Kiểm `isRetransformClassesSupported()` và `isModifiableClass()` trước retransform.
-5. Biên dịch/test classfile bằng API chuẩn trên Java24+ hoặc thư viện bytecode được hỗ trợ trên version thấp hơn.
-6. Không sửa `classfileBuffer` tại chỗ; không phụ thuộc JDK internal ASM.
-7. Xác minh observed method behavior thực tế thay vì chỉ log transformer callback.
-8. Kiểm cleanup, removal không tự rollback và class-loader recursion failures.
-9. Kiểm compatibility với những agents khác (APM/coverage/mock), JDK module boundaries.
-10. Không dynamic attach vào JVM không thuộc quyền quản lý; kể từ JDK21, chính sách dynamic agent loading đang được siết theo JEP451.
+1. Launch a separate child JVM with the approved `-javaagent`.
+2. Package `Premain-Class` properly and verify the agent runs before `main`.
+3. Scope transformers by internal class name, loader, and module.
+4. Check `isRetransformClassesSupported()` and `isModifiableClass()` before retransforming.
+5. Parse/emit bytecode via the standard Class-File API on Java 24+ or a supported bytecode library on older releases.
+6. Never mutate `classfileBuffer` in place; never depend on JDK-internal ASM.
+7. Verify actual observable method behavior rather than only logging transformer callbacks.
+8. Test cleanup, non-auto-rollback behavior on removal, and class-loader re-entrancy failures.
+9. Test compatibility alongside other agents (APM/coverage/mocking) and JDK module boundaries.
+10. Never dynamically attach to unmanaged JVMs; since JDK 21, dynamic agent loading is tightened under JEP 451.
 
-Bài chính không chạy agent vào process ngoài, không sửa JDK cài đặt, không mở remote JMX hay gửi bytecode sang server khác. Chỉ triển khai những tests có quyền truy cập và dữ liệu được phê duyệt.
+The baseline suite attaches no external agents, modifies no JDK files, opens no remote JMX ports, and ships no bytecode over networks. Run only tests authorized for your environment and data.
 
-## 14. Regression test cho lỗi “chỉ xuất hiện trên JDK mới”
+## 14. Regression Investigation for "Fails Only on Newer JDK"
 
-Khi một bước FAIL trên JDK 27 nhưng PASS trên JDK25, không tự kết luận “JDK27 có bug”. Thu thập bằng chứng:
+When a check fails on JDK 27 after passing on JDK 25, never jump to "JDK 27 has a bug." Gather evidence first:
 
-1. Có chạy **cùng commit, dependencies, config, test data** không?
-2. `java -version`/vendor/patch/OS/CPU đã xác nhận đúng chưa?
-3. Test có phụ thuộc default locale/timezone/charset/clock hoặc hash iteration order không?
-4. Có JDK 27 release note/CSR về compatibility thay đổi semantics không?
-5. Framework/driver bytecode version có hỗ trợ 27 không?
-6. Có phản xạ vào internals hoặc sử dụng API deprecated bị xóa không?
-7. Test có race/flaky timing không? Đã dùng latches/timeouts và cleanup chưa?
-8. Lỗi xảy ra khi compile, load/link, initialization hay runtime behavior?
-9. Stacktrace có `UnsupportedClassVersionError`, `IllegalAccessError`, `ServiceConfigurationError`, `FactoryConfigurationError` hoặc `SQLFeatureNotSupportedException` không?
-10. Có thể tái hiện bằng một isolated reproducer như bài này không?
+1. Are **exact commit, dependencies, config, and test data** identical?
+2. Are `java -version`, vendor, patch, OS, and CPU verified?
+3. Does the test depend on default locale, timezone, charset, wall clock, or hash iteration order?
+4. Do JDK 27 release notes or CSRs document an intentional compatibility change?
+5. Does the framework or driver bytecode version support JDK 27?
+6. Is code reflecting into internals or calling a removed deprecated API?
+7. Does the test contain timing races or missing latches/timeouts/cleanup?
+8. Did failure occur during compilation, loading/linking, initialization, or runtime execution?
+9. Does the stack trace report `UnsupportedClassVersionError`, `IllegalAccessError`, `ServiceConfigurationError`, `FactoryConfigurationError`, or `SQLFeatureNotSupportedException`?
+10. Can it be isolated into a minimal reproducer like this suite?
 
-**Mục tiêu:** phân loại root cause thay vì vội bật flags không hiểu rõ hoặc bỏ test. Nếu lỗi do business code, sửa code; do dependency, nâng cấp dependency phiên bản được hỗ trợ; do JDK regression, tạo minimal reproducible case với version/flags và báo bug cho vendor.
+**Goal:** isolate the root cause rather than adding mystery flags or deleting failing tests. Fix business code if at fault, upgrade libraries to supported versions if incompatible, or file a minimal reproducer with exact flags/versions if a genuine JDK regression occurs.
 
-## 15. Ma trận lỗi phổ biến
+## 15. Common Pitfalls Matrix
 
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why Dangerous | Fix |
 | --- | --- | --- |
-| Coi JDK cài sẵn 24 là production target hiện hành tháng 11/2026 | JDK24 non-LTS đã bị thay thế | Chạy 25 LTS/27 latest hoặc JDK đang được vendor hỗ trợ |
-| Báo JDK25 PASS sau khi chỉ compile `--release 17` | Chưa chạy runtime25 | Thực thi binary trên JDK25 thật |
-| Không ghi JDK vendor/patch | Lỗi và CVE phụ thuộc build | Ghi provenance |
-| JDK21 được gọi “latest LTS” trong 2026 | JDK25 mới là latest LTS | Cập nhật roadmap |
-| Coi mọi JDK17 build vẫn đang được Oracle Premier hỗ trợ | Premier kết thúc 09/2026 | Kiểm Extended Support/vendor entitlement |
-| Mọi test chạy trên default locale/zone | Output không ổn định giữa machines | Locale/offset explicit |
-| Dùng default charset cho files | Lỗi encoding khác OS | UTF-8 explicit |
-| Dùng `Thread.sleep` tùy ý làm test concurrent | Timing flaky | Future timeout/latches |
-| Không shutdown executor | CI treo/leak threads | finally shutdown/await |
-| Bỏ `META-INF/services` trong artifact | ServiceLoader không tìm provider | Test packaging |
-| Đặt `Messages.properties` ngoài classpath | MissingResourceException | Copy resources vào runtime output |
-| Mong StAX tự chống XXE | Provider config khác nhau | Deny DTD/entities + resolver + budgets |
-| Khẳng định JDBC PASS vì DriverManager có mặt | Chưa thử driver/DB | SKIP hoặc integration test thật |
-| Cho rằng kiểm JMX thread count là kiểm deadlock | Coverage không đủ | Test riêng ThreadMXBean deadlock |
-| Dùng virtual thread source ở `--release 17` | API chưa tồn tại | Tách Java21 probe |
-| Dùng Class-File API ở JDK17 | API chuẩn chỉ từ 24 | Tách Java24+ probe |
-| Chạy class major68 trên JVM21 | `UnsupportedClassVersionError` | Target đúng release |
-| Lạm dụng internal JDK packages | Runtime mới dễ làm vỡ | Public API hoặc lib được hỗ trợ |
-| Giấu SKIP trong tổng PASS | Báo cáo sai | SKIP reason rõ ràng |
-| Chỉ kiểm stdout, không kiểm exit code | CI có thể xanh dù fail | Assert nonzero exit khi failed |
-| So sánh performance từ một lần chạy | JIT/GC nhiễu | Benchmark/JFR đúng cách |
-| Đưa JDBC secrets vào logs | Rò rỉ thông tin | Secret manager/redaction |
-| Gộp test suite với app production startup | Làm chậm hoặc thay state hệ thống | Chạy harness riêng |
-| Không dọn temp files | CI đầy disk và test phụ thuộc lần trước | finally cleanup |
-| Tự sửa spreadsheet/progress khi làm bài | Vượt phạm vi học liệu | Chỉ viết đúng vùng được giao |
+| Treating preinstalled JDK 24 as a current production target in Nov 2026 | Non-LTS JDK 24 is already superseded | Target 25 LTS / 27 latest or a vendor-supported JDK |
+| Reporting JDK 25 PASS after compiling with `--release 17` | Never ran on JDK 25 runtime | Execute the binary on real JDK 25 |
+| Omitting JDK vendor/patch | Bugs and CVEs depend on exact builds | Record full provenance |
+| Calling JDK 21 "latest LTS" in 2026 | JDK 25 is the latest LTS | Update roadmap baseline |
+| Assuming all JDK 17 builds still get Oracle Premier Support after 2026-09 | Premier Support ended 2026-09 | Verify Extended Support / vendor entitlement |
+| Running tests under machine default locale/zone | Output drifts across hosts | Pass explicit locale and offset |
+| Using default charset for file I/O | Encoding breaks across OSes | Pass explicit UTF-8 |
+| Using arbitrary `Thread.sleep` in concurrency tests | Flaky timing | Use `Future` timeouts and latches |
+| Failing to shut down executors | Hanging CI / leaked threads | `finally` shutdown and await |
+| Omitting `META-INF/services` from artifacts | `ServiceLoader` finds nothing | Test packaging |
+| Leaving `Messages.properties` off the classpath | `MissingResourceException` | Copy resources into runtime output |
+| Assuming StAX blocks XXE by default | Provider defaults vary | Deny DTD/entities + resolver + budgets |
+| Claiming JDBC PASS because `DriverManager` exists | Never tested driver/DB | Mark `SKIP` or run real integration test |
+| Assuming checking JMX thread count checks deadlocks | Insufficient coverage | Test `ThreadMXBean` deadlock APIs explicitly |
+| Putting virtual-thread source in `--release 17` | API does not exist | Isolate Java 21 probe |
+| Using Class-File API on JDK 17 | Final API added in 24 | Isolate Java 24+ probe |
+| Running major-68 classes on JVM 21 | `UnsupportedClassVersionError` | Match target `--release` |
+| Depending on internal JDK packages | Breaks on newer runtimes | Use public APIs or supported libraries |
+| Hiding `SKIP` inside total `PASS` | Misleading reporting | Report explicit `SKIP` reasons |
+| Checking stdout only without exit code | CI reports green on failures | Throw/exit non-zero when failed |
+| Comparing performance from one run | JIT/GC noise | Use proper benchmarks / JFR |
+| Logging JDBC secrets | Credential leak | Secret managers and redaction |
+| Bundling test suite into production startup | Slows startup and alters state | Run as an isolated harness |
+| Leaving temp files behind | Fills CI disk and leaks state | `finally` cleanup |
+| Editing unrelated trackers/progress files | Out of scope | Modify only assigned artifacts |
 
-## 16. Những bài tập mở rộng
+## 16. Extension Exercises
 
-### Bài 1 — chạy một binary trên nhiều runtime
+### Exercise 1 — Run One Binary Across Multiple Runtimes
 
-Build với `--release 17`. Chạy trên JDK21,25,27 theo paths thực và ghi table:
+Build with `--release 17`. Run on real JDK 21, 25, and 27 paths and record the table:
 
-| JDK | Vendor/build | PASS | FAIL | SKIP | Runtime evidence |
+| JDK | Vendor/Build | PASS | FAIL | SKIP | Runtime Evidence |
 | --- | --- | --- | --- | --- | --- |
-| 21 | Điền sau chạy | Không tự điền | | | |
-| 25 | Điền sau chạy | Không tự điền | | | |
-| 27 | Điền sau chạy | Không tự điền | | | |
+| 21 | Fill after running | Do not pre-fill | | | |
+| 25 | Fill after running | Do not pre-fill | | | |
+| 27 | Fill after running | Do not pre-fill | | | |
 
-**Yêu cầu nộp:** Command lines, exit codes, logs, screenshot/report nếu phù hợp. Không copy kết quả JDK24 sang những dòng chưa chạy.
+**Submission requirements:** command lines, exit codes, logs, and screenshots/reports as applicable. Never copy JDK 24 results into unexecuted rows.
 
-### Bài 2 — cố tình tạo một test FAIL
+### Exercise 2 — Intentionally Trigger a Test `FAIL`
 
-Tạm sửa assertion FIFO thành đòi `"B"` ở đầu sau khi offer A rồi B, compile/run và quan sát `FAIL 01 ...`, summary có FAIL và exit nonzero. Sau đó hoàn nguyên code. Bài này xác nhận harness thực sự phát hiện bug, không chỉ in cố định “PASS”.
+Temporarily alter the FIFO assertion to expect `"B"` first after offering `"A"` then `"B"`; compile, run, and observe `FAIL 01 ...`, the failure summary, and non-zero exit code. Then revert the code. This proves the harness catches real failures instead of printing hardcoded "PASS."
 
-### Bài 3 — mất resource SPI
+### Exercise 3 — Missing SPI Resource
 
-Bỏ file `out/META-INF/services/GreetingProvider` trong bản build thử nghiệm cô lập. Chạy lại và quan sát test 04 FAIL. Phục hồi resource. Cách này thể hiện **classpath resources là một phần của artifact**, không chỉ Java source.
+Delete `out/META-INF/services/GreetingProvider` in an isolated test build. Re-run and observe Check 04 fail. Restore the resource. This highlights that **classpath resources are part of the deployable artifact**, not just Java source.
 
-### Bài 4 — ResourceBundle fallback
+### Exercise 4 — `ResourceBundle` Fallback
 
-Xóa `Messages_vi.properties` rồi dự đoán kết quả lookup: nếu chỉ còn base bundle, `title` sẽ là `Default title` thay vì `Vietnamese title`, nên assertion hiện tại FAIL. Giải thích khác biệt giữa **locale candidate fallback** và **fallback tới default system locale**.
+Delete `Messages_vi.properties` and predict the lookup result: with only the base bundle left, `title` resolves to `Default title` instead of `Vietnamese title`, causing the assertion to fail. Explain the difference between **locale candidate fallback** and **falling back to the default system locale**.
 
-### Bài 5 — XML namespace
+### Exercise 5 — XML Namespaces
 
-Đổi item trong namespace khác thành `urn:demo` nhưng giữ code `C` và content 99. Lúc này cursor test tìm thêm một item, dẫn tới FAIL. Giải thích vì sao dùng `QName` tốt hơn chỉ so localName nếu dữ liệu có nhiều namespace.
+Change the `<other>` item's namespace to `urn:demo` while keeping `code='C'` and content `99`. The cursor test now matches a third item and fails. Explain why matching `QName` beats checking local names alone in multi-namespace documents.
 
-### Bài 6 — NIO và encoding
+### Exercise 6 — NIO and Encoding
 
-Thêm text non-ASCII tiếng Việt vào `sample` rồi kiểm roundtrip trên Windows/Linux. Đừng dùng `new String(bytes)` thiếu charset trong assertion; dùng `StandardCharsets.UTF_8` rõ ràng.
+Add non-ASCII Vietnamese text into `sample` and verify roundtrips on both Windows and Linux. Never assert with charset-less `new String(bytes)`; pass `StandardCharsets.UTF_8` explicitly.
 
-### Bài 7 — concurrent boundedness
+### Exercise 7 — Concurrent Boundedness
 
-Trong `ArrayBlockingQueue<>(2)`, offer 2 values thành công và offer thứ ba false trước consumer. Dùng `take` trong consumer và `Future.get(timeout)`. Giải thích vì sao cách này kiểm tính bounded của **concurrent queue** nhưng chưa test race hay throughput.
+In `ArrayBlockingQueue<>(2)`, verify two `offer`s succeed and the third returns `false` before the consumer runs. Use `take` in the consumer and `Future.get(timeout)`. Explain why this tests **queue boundedness** without testing races or throughput.
 
-### Bài 8 — JavaCompiler API
+### Exercise 8 — `JavaCompiler` API
 
-Thay Java source sinh động thành method `value()` trả 99, sửa assertion tương ứng. Thử đưa syntax lỗi và quan sát diagnostics; giữ test dir cleanup. Mở rộng tạo nhiều JavaFileObjects khi project có dependencies.
+Change the dynamically generated method `value()` to return `99` and update the assertion. Introduce a syntax error to inspect diagnostics while preserving temp-dir cleanup. Extend to multiple `JavaFileObject`s with cross-file references.
 
-### Bài 9 — optional modern features
+### Exercise 9 — Optional Modern Features
 
-Dùng runtime21+ chạy `VirtualThreadProbe`. Dùng runtime25/27 chạy `ClassFileApiProbe` (compile target24). Đối với Java17, ghi `SKIP_NOT_APPLICABLE` chứ không coi inability to compile virtual threads là regression của Java17.
+Run `VirtualThreadProbe` on runtime 21+. Run `ClassFileApiProbe` (compiled targeting 24) on runtime 25/27. On Java 17, record `SKIP_NOT_APPLICABLE` rather than calling virtual-thread compilation failure a Java 17 regression.
 
-### Bài 10 — JDBC integration thực
+### Exercise 10 — Real JDBC Integration
 
-Nếu có một test database được cấp phép, thiết kế test transactional:
+When granted a test database, implement a transactional test:
 
-- Nhận connection URL/user/password **từ secret manager hoặc environment protected**.
-- Driver phải hỗ trợ DB engine/runtime.
-- Tạo schema/table test cô lập.
-- Dùng PreparedStatement với parameters, không ghép dữ liệu người dùng vào SQL.
-- Commit/rollback theo contract.
-- Verify ResultSet mapping, encoding và SQLXML nếu có driver capability.
-- Đóng Connection/Statement/ResultSet đúng thứ tự try-with-resources.
-- Cleanup test rows/schema kể cả khi fail.
-- Ghi driver version và DB version vào logs nhưng redact secrets.
-- Không chạy DDL destructive trên production database.
+- Read URL/user/password **from a secret manager or protected environment**.
+- Match the driver to the DB engine and runtime.
+- Create an isolated test schema/table.
+- Use `PreparedStatement` parameters, never string-concatenating user values into SQL.
+- Verify commit/rollback contracts.
+- Verify `ResultSet` mapping, encoding, and `SQLXML` if supported by the driver.
+- Close `Connection`/`Statement`/`ResultSet` cleanly via try-with-resources.
+- Clean up test rows/schema even on failure.
+- Log driver and DB versions while redacting secrets.
+- Never run destructive DDL against a production database.
 
-Bài này **không** có database supplied nên không giả lập kết quả.
+This lesson supplies **no** database, so never fabricate DB pass results.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. JDK mới nhất tháng 11/2026 là phiên bản nào?** JDK 27 feature release, GA 15/09/2026.
+**1. What is the latest JDK as of November 2026?** JDK 27 feature release, GA 2026-09-15.
 
-**2. LTS mới nhất là phiên bản nào?** JDK 25 LTS.
+**2. What is the latest LTS release?** JDK 25 LTS.
 
-**3. JDK 21 có còn thuộc dòng hỗ trợ không?** Có, tùy vendor và cập nhật; Oracle Premier đến ít nhất 09/2028.
+**3. Is JDK 21 still supported?** Yes, depending on vendor and updates; Oracle Premier runs until at least 2028-09.
 
-**4. JDK 17 có tự động còn Oracle Premier Support sau 09/2026 không?** Không. Phải xem Extended Support/vendor entitlement.
+**4. Does JDK 17 automatically retain Oracle Premier Support after 2026-09?** No. Check Extended Support or vendor entitlements.
 
-**5. Chạy test trên JDK24 có được ghi JDK25 PASS không?** Không.
+**5. Can running tests on JDK 24 be reported as JDK 25 PASS?** No.
 
-**6. `javac --release 17` chứng minh điều gì?** Biên dịch theo language/public API Java17 và tạo classfile tương ứng.
+**6. What does `javac --release 17` prove?** Compilation against Java 17 language/public APIs and emission of matching classfiles.
 
-**7. `--release 17` có giống `--target 17` đơn lẻ không?** Không; `--release` còn giới hạn API được phép dùng theo target release.
+**7. Is `--release 17` identical to bare `--target 17`?** No; `--release` also restricts visible APIs to that target release.
 
-**8. Java17 classfile major version là gì?** 61.
+**8. What is Java 17's classfile major version?** 61.
 
-**9. Có thể lấy JDK25 compiler tạo classfile major69 rồi chạy trên JVM17 không?** Không, JVM17 không nhận classfile version cao như vậy.
+**9. Can a JDK 25 compiler's major-69 classfile run on JVM 17?** No; JVM 17 rejects newer classfile versions.
 
-**10. Java27 mới nhất có tự động dùng được mọi framework cũ không?** Không; cần test compatibility với dependencies.
+**10. Does latest Java 27 automatically work with every old framework?** No; test compatibility with all dependencies.
 
-**11. Vì sao test dùng `Locale.forLanguageTag` và no-default-fallback Control?** Để kết quả không phụ thuộc locale máy.
+**11. Why use `Locale.forLanguageTag` and no-default-fallback `Control`?** So test results never depend on the host's default locale.
 
-**12. Vì sao tách StAX cursor và event tests?** Chúng có hai API/cách tiêu thụ events khác nhau; phát hiện regression/provider issue có thể khác.
+**12. Why separate StAX cursor and event tests?** They use distinct APIs and consumption models that can expose different provider bugs.
 
-**13. Vì sao không nên bật external entities khi parse untrusted XML?** Rủi ro XXE/SSRF/đọc dữ liệu không được phép; cần secure config và resource limits.
+**13. Why disable external entities when parsing untrusted XML?** To mitigate XXE, SSRF, and unauthorized reads alongside secure configs and resource limits.
 
-**14. ServiceLoader provider cần gì trên classpath?** Provider class và service configuration file ở `META-INF/services/<binary-interface-name>`.
+**14. What does a `ServiceLoader` provider need on the classpath?** The provider class and descriptor at `META-INF/services/<binary-interface-name>`.
 
-**15. Test JavaCompiler cần JDK hay có thể chạy trên mọi custom runtime image?** Nó cần module/compiler APIs của JDK; custom image không có compiler có thể FAIL.
+**15. Does the `JavaCompiler` check require a JDK or work on any custom runtime image?** It requires compiler APIs/modules from a JDK; stripped images lacking a compiler will fail.
 
-**16. Test JDBC API presence có chứng minh SQLXML provider hoạt động thật?** Không.
+**16. Does checking JDBC API presence prove a `SQLXML` provider works in practice?** No.
 
-**17. Khi thiếu DB thật nên báo gì?** `SKIP_ENVIRONMENT` với lý do, không phải PASS.
+**17. What should be reported when a real DB is unavailable?** `SKIP_ENVIRONMENT` with the reason, never `PASS`.
 
-**18. Vì sao có timeout trong `Future.get`?** Để kiểm soát khả năng CI bị chờ mãi.
+**18. Why enforce a timeout on `Future.get`?** To prevent CI jobs from hanging indefinitely.
 
-**19. Vì sao `ExecutorService` phải shutdown trong finally?** Tránh rò rỉ threads và JVM không thoát.
+**19. Why shut down `ExecutorService` in `finally`?** To prevent leaked threads and non-exiting JVMs.
 
-**20. Khi một test FAIL nhưng process exit 0, có rủi ro gì?** CI có thể đánh dấu xanh sai.
+**20. What risk arises when a failed test still exits 0?** CI can falsely mark broken builds green.
 
-**21. `VirtualThreadProbe` build target nào?** Java 21.
+**21. Which target does `VirtualThreadProbe` build for?** Java 21.
 
-**22. `ClassFileApiProbe` build target nào?** Java 24+, API chuẩn từ 24.
+**22. Which target does `ClassFileApiProbe` build for?** Java 24+, standard API since 24.
 
-**23. Java21 chạy được ClassFileApiProbe đã build major68 không?** Không.
+**23. Can Java 21 run a `ClassFileApiProbe` built as major 68?** No.
 
-**24. Vì sao test UTF-8 roundtrip và NFC riêng?** Encoding và Unicode normalization là hai vấn đề khác nhau.
+**24. Why test UTF-8 roundtrips and NFC separately?** Character encoding and Unicode normalization are orthogonal concerns.
 
-**25. Vì sao không dùng `System.currentTimeMillis` làm giá trị expected?** Kết quả phụ thuộc thời gian thực, dễ flaky.
+**25. Why not assert expected output using `System.currentTimeMillis`?** Wall-clock dependence makes tests flaky.
 
-**26. Một test dùng stacktrace/JMX/diagnostics có thể rò dữ liệu không?** Có; quản lý retention và protected logs.
+**26. Can stacktraces, JMX, or diagnostic tests leak sensitive data?** Yes; control retention and protect logs.
 
-**27. Tại sao nên capture vendor, OS và architecture?** Giúp phân biệt dependency/runtime/environment-specific regressions.
+**27. Why record vendor, OS, and architecture?** Helps isolate dependency, runtime, and environment-specific regressions.
 
-**28. Có nên dùng `--add-opens` vô điều kiện khi nâng JDK?** Không; ưu tiên sửa code/lib theo public APIs.
+**28. Should `--add-opens` be added unconditionally on JDK upgrades?** No; prefer updating code/libraries to supported public APIs.
 
-**29. Khi một test chỉ chạy trên JDK21+ có nên đánh FAIL trên JDK17?** Không, nếu feature không thuộc contract Java17, ghi SKIP_NOT_APPLICABLE.
+**29. Should a Java 21+-only test be marked `FAIL` on JDK 17?** No; if outside the Java 17 contract, mark `SKIP_NOT_APPLICABLE`.
 
-**30. Ý nghĩa của bản ghi PASS đúng?** Test đã thực thi trong môi trường được nêu, asserts qua, exit code phù hợp, logs có thể truy vết.
+**30. What does a valid `PASS` record mean?** The check actually executed in the stated environment, assertions passed, exit code matched, and logs are traceable.
 
-## 18. Checklist hoàn tất kiểm thử tổng hợp
+## 18. Comprehensive Testing Completion Checklist
 
-- [ ] Xác nhận **đúng JDK vendor/build/version**; cập nhật bản vá mới.
-- [ ] Xác nhận JDK version còn thuộc **support policy** của tổ chức.
-- [ ] Xác nhận compiler target bằng `--release` và classfile major.
-- [ ] Kiểm resource files đi kèm artifact (properties, META-INF/services).
-- [ ] Test FIFO/LIFO, Unicode/UTF8, locale fallback, StAX cursor/event, JMX.
-- [ ] Test concurrency có boundedness, timeout và shutdown.
-- [ ] Test JavaCompiler dynamic compile nếu application yêu cầu compiler capability.
-- [ ] Test NIO và cleanup.
-- [ ] Không gán JDBC integration PASS nếu thiếu DB.
-- [ ] Phân nhóm baseline, Java21 feature probe và Java24+ Class-File probe.
-- [ ] Chạy artifact trên **mỗi runtime** trong support matrix, không chỉ compile.
-- [ ] Lưu stdout, stderr, exit code và provenance.
-- [ ] Phân loại PASS/FAIL/SKIP/NOT_RUN chính xác.
-- [ ] Bổ sung tests DB/agent/module path khi ứng dụng thật có dùng.
-- [ ] Không dùng internal/deprecated APIs nếu có public replacements.
-- [ ] Đánh giá compatibility ngoài API: library/framework/driver, security/TLS, performance.
-- [ ] Không hardcode default locale/zone/charset khi output phải deterministic.
-- [ ] Không để credentials/dumps/diagnostic paths rò qua logs.
-- [ ] Đánh dấu release gate rõ cho các supported JDK quan trọng.
+- [ ] Verified **exact JDK vendor, build, and version** with current patches.
+- [ ] Verified JDK version aligns with organizational **support policy**.
+- [ ] Verified compiler target via `--release` and classfile major version.
+- [ ] Verified bundled resource files (`.properties`, `META-INF/services`).
+- [ ] Tested FIFO/LIFO, Unicode/UTF-8, locale fallback, StAX cursor/event, and JMX.
+- [ ] Tested bounded concurrency, timeouts, and shutdown.
+- [ ] Tested `JavaCompiler` dynamic compilation if required by the application.
+- [ ] Tested NIO file I/O and cleanup.
+- [ ] Refused to mark JDBC integration `PASS` without a real DB.
+- [ ] Separated baseline, Java 21 virtual-thread probe, and Java 24+ Class-File probe.
+- [ ] Executed the artifact on **every runtime** in the support matrix, not just compiled.
+- [ ] Archived stdout, stderr, exit codes, and provenance.
+- [ ] Classified `PASS`/`FAIL`/`SKIP`/`NOT_RUN` accurately.
+- [ ] Added DB, agent, or module-path tests where actually used by the app.
+- [ ] Avoided internal/deprecated APIs whenever public replacements exist.
+- [ ] Evaluated compatibility beyond APIs: libraries/frameworks/drivers, TLS/security, performance.
+- [ ] Avoided hardcoded reliance on default locale, timezone, or charset.
+- [ ] Prevented credentials, dumps, and sensitive paths from leaking into logs.
+- [ ] Defined clear release gates for all critical supported JDKs.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Kiểm thử tổng hợp trên JDK được hỗ trợ hiện hành** không chỉ là chạy `java -version` hoặc compile một source file. Một kết quả đáng tin cần phân biệt **build target**, **runtime thực**, **public API**, **hành vi**, **external providers**, **DB/agent integrations** và **quyền được support/nhận security updates**.
+**Comprehensive testing across currently supported JDKs** involves far more than running `java -version` or compiling a source file. A trustworthy report distinguishes **build target**, **executed runtime**, **public APIs**, **behavioral semantics**, **external providers**, **DB/agent integrations**, and **vendor patch/support entitlements**.
 
-Tại **05/11/2026**, JDK27 là feature release mới nhất và JDK25 là LTS mới nhất; JDK21 vẫn là LTS đang được duy trì, JDK17 chỉ nên là mục tiêu nếu vẫn có supported/vendor entitlement thích hợp. JDK24/26 không phải những dòng feature-release production mới nên nhắm tới. Bộ ví dụ đã được kiểm ở **Zulu JDK24.0.2 toolchain** như một local validation: baseline Java17 có **13 PASS, 0 FAIL, 1 SKIP**; Java21 virtual thread probe và Java24 Class-File API probe cũng đã biên dịch/chạy trên cùng runtime. **JDK17/21/25/27 chưa chạy trong môi trường kiểm thử này** và cần chạy thật để kết luận support matrix.
+As of **2026-11-05**, JDK 27 is the latest feature release and JDK 25 is the latest LTS; JDK 21 remains a maintained LTS, while JDK 17 should only be targeted under valid extended/vendor support entitlements. JDK 24/26 are not targets for new production feature lanes. The sample suite ran locally on **Zulu JDK 24.0.2** for validation: the Java 17 baseline achieved **13 PASS, 0 FAIL, 1 SKIP**, and both the Java 21 virtual-thread probe and Java 24 Class-File API probe compiled and passed on the same runtime. **JDK 17, 21, 25, and 27 were not executed in this environment** and must be run directly to complete a real support matrix.
 
-Bài học cốt lõi: **đánh giá đúng điều đã kiểm và chưa kiểm**; một bài smoke test không được biến thành tuyên bố tương thích production toàn hệ thống.
+Core takeaway: **state accurately what was tested and what was not**; a smoke harness must never masquerade as a full production compatibility certification.
 
-### Tài liệu chính thức nên tra cứu khi vận hành
+### Official Documentation for Operations
 
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — phiên bản LTS, feature releases, timeline và điều kiện support.
-- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) — JDK bản mới và các bản cập nhật.
-- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — những thay đổi tương thích phiên bản hiện hành.
-- [Oracle javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — `--release`, `-encoding`, `-d` và API cross-compilation.
-- [Oracle Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — Java SE API mới nhất.
-- [Oracle Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — API bản LTS mới nhất.
-- [Oracle Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/index.html) — API LTS, virtual threads.
-- [Oracle Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/index.html) — Java17 baseline.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — LTS releases, feature releases, timelines, and support terms.
+- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) — current JDK builds and updates.
+- [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — compatibility changes in the current feature release.
+- [Oracle javac command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — `--release`, `-encoding`, `-d`, and cross-compilation APIs.
+- [Oracle Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — latest Java SE APIs.
+- [Oracle Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — latest LTS APIs.
+- [Oracle Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/index.html) — LTS APIs, virtual threads.
+- [Oracle Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/index.html) — Java 17 baseline.
 - [Oracle Java SE 27 ArrayDeque](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html) — FIFO/LIFO/deque.
-- [Oracle Java SE 27 ResourceBundle](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ResourceBundle.html) — locale bundles và fallback.
+- [Oracle Java SE 27 ResourceBundle](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ResourceBundle.html) — locale bundles and fallback.
 - [Oracle Java SE 27 ServiceLoader](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ServiceLoader.html) — SPI resource/module providers.
 - [Oracle Java SE 27 XMLInputFactory](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html) — StAX XML parser configuration.
 - [Oracle Java SE 27 ThreadMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html) — platform thread management.
 - [Oracle Java SE 27 JavaCompiler](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/tools/JavaCompiler.html) — dynamic compiler tests.
-- [Oracle Java SE 27 JDBC Connection](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Connection.html) — `SQLXML` và JDBC integration semantics.
+- [Oracle Java SE 27 JDBC Connection](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Connection.html) — `SQLXML` and JDBC integration semantics.
 - [Oracle Java SE 27 Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — virtual threads concepts.
-- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484) — API chuẩn từ Java24.
+- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484) — standard API since Java 24.

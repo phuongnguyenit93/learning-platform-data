@@ -1,73 +1,73 @@
-# AccessibleObject và thời điểm kiểm tra quyền khi sử dụng Method, Constructor hoặc Field
+# AccessibleObject and When Access Checks Occur When Using Method, Constructor, or Field
 
-> **Chương:** Quyền reflection  
-> **Ngữ cảnh module:** `JAVA_VERSION_JAVA18` — học hợp đồng reflection được hỗ trợ trên JDK hiện đại, đặc biệt cách kiểm tra quyền lúc sử dụng một member. Nội dung áp dụng cho JDK 18 trở lên và không dựa vào cơ chế mở quyền truy cập đã lỗi thời.
+> **Chapter:** Reflection Access Control  
+> **Module Context:** `JAVA_VERSION_JAVA18` — learn the reflection contract supported on modern JDKs, especially how access is checked when using a member. This content applies to JDK 18 and later and does not rely on deprecated mechanisms for opening access.
 
-## Mục tiêu
+## Objectives
 
-Hoàn thành bài này, bạn sẽ:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao **tìm thấy** một `Method`, `Constructor` hoặc `Field` bằng reflection **chưa có nghĩa được phép sử dụng** member đó.
-- Xác định thời điểm kiểm tra quyền của `Method.invoke()`, `Constructor.newInstance()`, `Field.get()` và `Field.set()`.
-- Dùng `AccessibleObject.canAccess()` để quan sát khả năng truy cập hiện tại, và hiểu điều kiện cho `trySetAccessible()` / `setAccessible(true)`.
-- Phân biệt lỗi về **tra cứu member**, **quyền truy cập**, **thực thi mã trong member** và **kiểu dữ liệu**.
-- Hiểu vai trò của `exports` và `opens` trong hệ module của Java.
+- Explain why **finding** a `Method`, `Constructor`, or `Field` via reflection **does not mean you are permitted to use** that member.
+- Identify when access checks occur for `Method.invoke()`, `Constructor.newInstance()`, `Field.get()`, and `Field.set()`.
+- Use `AccessibleObject.canAccess()` to observe current accessibility, and understand the conditions for `trySetAccessible()` / `setAccessible(true)`.
+- Distinguish between errors related to **member lookup**, **access permissions**, **target code execution**, and **data types**.
+- Understand the role of `exports` and `opens` in Java's module system.
 
-## 1. AccessibleObject nằm ở đâu trong Reflection API?
+## 1. Where Does AccessibleObject Sit in the Reflection API?
 
-`java.lang.reflect.AccessibleObject` là lớp cha của `Field` và `Executable`; `Method` cùng `Constructor` kế thừa từ `Executable`. Ba loại member này đều có các thao tác liên quan đến kiểm soát truy cập:
+`java.lang.reflect.AccessibleObject` is the superclass of `Field` and `Executable`; both `Method` and `Constructor` extend `Executable`. These three member types all involve operations related to access control:
 
-| Thành phần | Member đại diện | Lời gọi sử dụng member |
+| Component | Represented Member | Member Usage Call |
 | --- | --- | --- |
-| `Method` | Phương thức được khai báo trên một kiểu | `method.invoke(receiver, arguments...)` |
-| `Constructor` | Constructor của một lớp | `constructor.newInstance(arguments...)` |
-| `Field` | Trường dữ liệu của một kiểu | `field.get(receiver)`, `field.set(receiver, value)` và các biến thể có kiểu |
-| `AccessibleObject` | Nền tảng chung để quản lý việc **bỏ qua kiểm tra quyền truy cập ngôn ngữ** khi được phép | `canAccess(receiver)`, `trySetAccessible()`, `setAccessible(true/false)` |
+| `Method` | Method declared on a type | `method.invoke(receiver, arguments...)` |
+| `Constructor` | Constructor of a class | `constructor.newInstance(arguments...)` |
+| `Field` | Field of a type | `field.get(receiver)`, `field.set(receiver, value)`, and typed variants |
+| `AccessibleObject` | Common base for managing the **suppression of Java language access checks** when permitted | `canAccess(receiver)`, `trySetAccessible()`, `setAccessible(true/false)` |
 
-Thông thường, Java áp dụng các quy tắc truy cập `public`, `protected`, package-private, `private` và ranh giới module. Reflection vẫn tuân theo các quy tắc này khi gọi member. `AccessibleObject` cung cấp cơ chế yêu cầu **bỏ qua kiểm tra quyền truy cập ngôn ngữ** cho một đối tượng phản chiếu cụ thể, nhưng việc yêu cầu có được chấp nhận hay không phụ thuộc các điều kiện của JDK và module.
+Normally, Java enforces `public`, `protected`, package-private, `private` access rules, and module boundaries. Reflection still obeys these rules when invoking or accessing a member. `AccessibleObject` provides a mechanism to request **suppression of Java language access checks** for a specific reflected object, but whether that request succeeds depends on JDK and module conditions.
 
-**Điểm cốt lõi:** API tra cứu member và API sử dụng member là hai bước riêng. `getDeclaredMethod("secret")` hay `getDeclaredField("token")` có thể trả về object phản chiếu mô tả member `private`, trong khi `invoke()` hoặc `get()` vẫn phát sinh `IllegalAccessException`.
+**Key point:** Member lookup APIs and member usage APIs are two separate steps. `getDeclaredMethod("secret")` or `getDeclaredField("token")` can return a reflection object describing a `private` member, while `invoke()` or `get()` still throws `IllegalAccessException`.
 
-## 2. Thời điểm kiểm tra quyền: từ tìm kiếm đến thực thi
+## 2. When Access Is Checked: From Lookup to Execution
 
-Xét luồng điển hình:
+Consider the typical flow:
 
 ```mermaid
 flowchart TD
-    A["Tra cứu member: getDeclaredMethod / getDeclaredConstructor / getDeclaredField"] --> B{"Có khai báo tương ứng?"}
-    B -- "Không" --> C["NoSuchMethodException / NoSuchFieldException"]
-    B -- "Có" --> D["Nhận Method / Constructor / Field"]
-    D --> E["Có thể gọi canAccess(receiver) để kiểm tra"]
-    E --> F["Có thể yêu cầu trySetAccessible() nếu cần"]
-    F --> G["Sử dụng: invoke / newInstance / get / set"]
-    G --> H{"Quyền truy cập ngôn ngữ được đáp ứng hoặc đã được phép bỏ kiểm tra?"}
-    H -- "Không" --> I["IllegalAccessException"]
-    H -- "Có" --> J["Thực thi / đọc / ghi và kiểm tra các điều kiện khác"]
+    A["Member lookup: getDeclaredMethod / getDeclaredConstructor / getDeclaredField"] --> B{"Matching declaration exists?"}
+    B -- "No" --> C["NoSuchMethodException / NoSuchFieldException"]
+    B -- "Yes" --> D["Receive Method / Constructor / Field"]
+    D --> E["Optionally call canAccess(receiver) to check"]
+    E --> F["Optionally request trySetAccessible() if needed"]
+    F --> G["Use: invoke / newInstance / get / set"]
+    G --> H{"Language access satisfied or suppression permitted?"}
+    H -- "No" --> I["IllegalAccessException"]
+    H -- "Yes" --> J["Execute / read / write and check other conditions"]
 ```
 
-Cần phân biệt:
+It is important to distinguish:
 
-1. **Lúc tra cứu:** `Class.getDeclaredMethod()`, `getDeclaredConstructor()` và `getDeclaredField()` trả về metadata của member được khai báo trực tiếp, bao gồm cả `private`. Việc một member là `private` tự nó không làm lời gọi tra cứu này thất bại.
-2. **Lúc kiểm tra chủ động:** `canAccess(receiver)` trả về `boolean` cho biết caller hiện tại có thể truy cập member phản chiếu đó hay không. Phương thức này **không cấp quyền**.
-3. **Lúc yêu cầu bỏ kiểm tra:** `trySetAccessible()` cố kích hoạt chế độ bỏ qua kiểm tra quyền truy cập ngôn ngữ cho đối tượng phản chiếu và trả về `true` khi được phép. `setAccessible(true)` là lựa chọn tương ứng, có thể ném `InaccessibleObjectException` nếu ranh giới module không cho phép.
-4. **Lúc sử dụng:** `invoke()`, `newInstance()`, `get()` hoặc `set()` mới thực hiện thao tác nhắm vào member. Nếu caller chưa có quyền truy cập và chưa được phép bỏ kiểm tra, thao tác có thể ném `IllegalAccessException`.
+1. **At lookup time:** `Class.getDeclaredMethod()`, `getDeclaredConstructor()`, and `getDeclaredField()` return metadata for directly declared members, including `private` ones. The fact that a member is `private` does not by itself cause this lookup call to fail.
+2. **At explicit check time:** `canAccess(receiver)` returns a `boolean` indicating whether the current caller can access that reflected member. This method **does not grant access**.
+3. **At suppression request time:** `trySetAccessible()` attempts to enable suppression of Java language access checks for the reflected object and returns `true` when permitted. `setAccessible(true)` is the corresponding alternative, which can throw `InaccessibleObjectException` if module boundaries do not permit it.
+4. **At usage time:** `invoke()`, `newInstance()`, `get()`, or `set()` actually performs the operation targeting the member. If the caller does not have access and suppression has not been permitted, the operation can throw `IllegalAccessException`.
 
-Việc đã lấy được `Method`, `Constructor` hoặc `Field` từ trước không bảo đảm một lần sử dụng về sau hợp lệ. Quyền được xem xét theo caller, member, receiver và trạng thái bỏ kiểm tra quyền của đối tượng reflection tại thời điểm sử dụng.
+Having previously obtained a `Method`, `Constructor`, or `Field` does not guarantee that a subsequent usage is valid. Access is evaluated based on the caller, member, receiver, and the reflection object's access-suppression state at the time of use.
 
-### Hai cột cần nhớ
+### Two Tables to Remember
 
-| Câu hỏi | API | Ý nghĩa |
+| Question | API | Meaning |
 | --- | --- | --- |
-| Member có tồn tại theo tiêu chí tra cứu? | `getMethod()`, `getDeclaredMethod()`, `getDeclaredConstructor()`, `getDeclaredField()` | Tìm **member**, không cấp phép gọi |
-| Caller hiện có thể truy cập member này? | `canAccess(receiver)` | Quan sát khả năng truy cập hiện tại, không thay đổi quyền |
-| Có thể yêu cầu bỏ kiểm tra quyền truy cập ngôn ngữ? | `trySetAccessible()` / `setAccessible(true)` | Phụ thuộc ranh giới module và điều kiện cho phép |
-| Thực sự có thể sử dụng member? | `invoke()`, `newInstance()`, `get()`, `set()` | Kiểm tra quyền khi sử dụng, cùng các điều kiện khác của thao tác |
+| Does the member exist according to lookup criteria? | `getMethod()`, `getDeclaredMethod()`, `getDeclaredConstructor()`, `getDeclaredField()` | Finds the **member**, does not grant permission to invoke |
+| Can the current caller access this member? | `canAccess(receiver)` | Observes current accessibility, does not change permissions |
+| Can suppression of language access checks be requested? | `trySetAccessible()` / `setAccessible(true)` | Depends on module boundaries and permission conditions |
+| Can the member actually be used? | `invoke()`, `newInstance()`, `get()`, `set()` | Checks access at usage time, along with other operation conditions |
 
-## 3. Ví dụ chạy được: cùng một member, hai thời điểm khác nhau
+## 3. Runnable Example: Same Member, Two Different Moments
 
-Ví dụ dưới đây biên dịch và chạy trên classpath với hai package khác nhau. `Vault` là lớp `public`, nhưng có phương thức, constructor và field `private`. Chương trình gọi từ package khác để thấy rõ lần sử dụng đầu tiên bị từ chối.
+The example below compiles and runs on the classpath with two different packages. `Vault` is a `public` class, but it has a `private` method, constructor, and field. The program calls them from a different package to clearly show the first usage being denied.
 
-Cấu trúc:
+Structure:
 
 ```text
 reflection-access-demo/
@@ -119,20 +119,20 @@ public final class AccessDemo {
     public static void main(String[] args) throws ReflectiveOperationException {
         Vault vault = new Vault("A1");
 
-        // Bước 1: Tra cứu member. Các phương thức getDeclared* tìm cả private.
+        // Step 1: Member lookup. getDeclared* methods find private members too.
         Method preview = Vault.class.getMethod("preview");
         Method reveal = Vault.class.getDeclaredMethod("reveal");
         Constructor<Vault> privateCtor = Vault.class.getDeclaredConstructor();
         Field token = Vault.class.getDeclaredField("token");
 
-        // Bước 2: Hỏi quyền truy cập, chưa thay đổi trạng thái.
+        // Step 2: Query access without changing state.
         System.out.println("public.canAccess=" + preview.canAccess(vault));
         System.out.println("method.canAccess=" + reveal.canAccess(vault));
         System.out.println("ctor.canAccess=" + privateCtor.canAccess(null));
         System.out.println("field.canAccess=" + token.canAccess(vault));
         System.out.println("public.invoke=" + preview.invoke(vault));
 
-        // Bước 3: Sử dụng private member khi chưa được phép bỏ kiểm tra.
+        // Step 3: Use private members before suppression is permitted.
         try {
             reveal.invoke(vault);
         } catch (IllegalAccessException expected) {
@@ -157,7 +157,7 @@ public final class AccessDemo {
             System.out.println("field.set=IllegalAccessException");
         }
 
-        // Bước 4: Trong ví dụ classpath/unnamed module, yêu cầu này được phép.
+        // Step 4: In this classpath/unnamed module example, this request is permitted.
         boolean methodOpened = reveal.trySetAccessible();
         boolean ctorOpened = privateCtor.trySetAccessible();
         boolean fieldOpened = token.trySetAccessible();
@@ -179,14 +179,14 @@ public final class AccessDemo {
 }
 ```
 
-Tại thư mục `reflection-access-demo`, dùng JDK 18 trở lên:
+In the `reflection-access-demo` directory, using JDK 18 or later:
 
 ```sh
 javac -encoding UTF-8 -d out src/demo/model/Vault.java src/demo/app/AccessDemo.java
 java -cp out demo.app.AccessDemo
 ```
 
-Kết quả dự kiến trên classpath thông thường:
+Expected output on a standard classpath:
 
 ```text
 public.canAccess=true
@@ -207,70 +207,70 @@ ctor.newInstance=preview:from-private-constructor
 after-field-set=preview:B2
 ```
 
-### Giải thích chính xác kết quả
+### Exact Explanation of the Output
 
-- `getDeclaredMethod("reveal")`, `getDeclaredConstructor()` và `getDeclaredField("token")` **thành công ngay** vì member tồn tại trực tiếp trong `Vault`. Chúng không yêu cầu caller được phép gọi member.
-- `canAccess` của ba member `private` trả về `false` tại caller thuộc package `demo.app`, vì vẫn áp dụng kiểm soát truy cập thông thường.
-- Lúc gọi `reveal.invoke(vault)`, `privateCtor.newInstance()`, `token.get(vault)` hoặc `token.set(vault, ...)`, kiểm tra quyền truy cập mới ngăn thao tác và dẫn tới `IllegalAccessException`.
-- Trong ví dụ chạy trên **classpath**, các lớp thuộc unnamed module, có package mở cho reflective access. Vì thế `trySetAccessible()` có thể kích hoạt bỏ kiểm tra quyền truy cập ngôn ngữ cho từng đối tượng `Method`, `Constructor` và `Field` đã lấy.
-- Sau khi mở quyền, `Field.get()`, `Field.set()`, `Method.invoke()` và `Constructor.newInstance()` thực hiện được. Field `token` không phải `final`, nên trong ví dụ phép gán qua reflection hợp lệ.
+- `getDeclaredMethod("reveal")`, `getDeclaredConstructor()`, and `getDeclaredField("token")` **succeed immediately** because the members exist directly in `Vault`. They do not require the caller to be allowed to invoke or access the member.
+- `canAccess` for the three `private` members returns `false` for a caller in package `demo.app`, because normal access control still applies.
+- When calling `reveal.invoke(vault)`, `privateCtor.newInstance()`, `token.get(vault)`, or `token.set(vault, ...)`, the access check blocks the operation and results in `IllegalAccessException`.
+- In this **classpath** example, the classes belong to the unnamed module, whose packages are open for reflective access. Therefore `trySetAccessible()` can enable suppression of Java language access checks on each obtained `Method`, `Constructor`, and `Field` object.
+- After enabling access, `Field.get()`, `Field.set()`, `Method.invoke()`, and `Constructor.newInstance()` succeed. The `token` field is not `final`, so in this example setting it via reflection is valid.
 
-**Không suy rộng đầu ra này sang mọi named module.** Việc classpath cho phép `trySetAccessible()` không có nghĩa một thư viện có thể mở mọi member `private` trong JDK hoặc một module khác.
+**Do not generalize this output to all named modules.** The fact that the classpath allows `trySetAccessible()` does not mean a library can open every `private` member in the JDK or another module.
 
-## 4. Đúng receiver cho canAccess, invoke, get và set
+## 4. Correct Receiver for canAccess, invoke, get, and set
 
-`canAccess(Object obj)` cần đối số phù hợp với loại member:
+`canAccess(Object obj)` requires an argument matching the member kind:
 
-| Đối tượng reflection | Đối số cho `canAccess` | Đối số khi thực hiện |
+| Reflection Object | Argument for `canAccess` | Argument When Executing |
 | --- | --- | --- |
-| Instance `Method` | Instance của lớp khai báo hoặc subtype tương ứng | `method.invoke(instance, ...)` |
+| Instance `Method` | Instance of the declaring class or a compatible subtype | `method.invoke(instance, ...)` |
 | `static` `Method` | `null` | `method.invoke(null, ...)` |
 | `Constructor` | `null` | `ctor.newInstance(...)` |
-| Instance `Field` | Instance có field đó | `field.get(instance)`, `field.set(instance, value)` |
-| `static` `Field` | `null` | `field.get(null)`, `field.set(null, value)` nếu field cho phép ghi |
+| Instance `Field` | Instance holding that field | `field.get(instance)`, `field.set(instance, value)` |
+| `static` `Field` | `null` | `field.get(null)`, `field.set(null, value)` if the field is writable |
 
-Truyền `null` cho instance member hoặc truyền receiver có kiểu không phù hợp vào `canAccess` sẽ gây `IllegalArgumentException`, vì đó là lỗi đối số của thao tác kiểm tra, không phải câu trả lời `false` về quyền truy cập. Với constructor, luôn dùng `null` để kiểm tra quyền vì constructor không gọi trên instance có sẵn.
+Passing `null` for an instance member or passing a receiver of an incompatible type to `canAccess` throws `IllegalArgumentException`, because that is an argument error on the check operation, not a `false` answer about access rights. For a constructor, always pass `null` when checking access because a constructor is not invoked on an existing instance.
 
-`canAccess` là **phép kiểm tra tại thời điểm gọi**, không phải một lệnh mở khóa. Tương tự, việc `getModifiers()` cho thấy member là `public` chỉ nói về modifier; để gọi member còn cần lớp/package chứa nó truy cập được theo hợp đồng module.
+`canAccess` is a **check at the time of invocation**, not an unlock command. Similarly, `getModifiers()` showing a member is `public` only describes the modifier; calling the member still requires its enclosing class/package to be accessible under the module contract.
 
-### Trạng thái truy cập gắn với từng đối tượng reflection
+### Access State Belongs to Each Individual Reflection Object
 
-Ví dụ:
+For example:
 
 ```java
 Method first = Vault.class.getDeclaredMethod("reveal");
 Method second = Vault.class.getDeclaredMethod("reveal");
 
-first.trySetAccessible(); // Yêu cầu trên first
-// Không dựa vào first để giả định second đã bật chế độ bỏ kiểm tra.
+first.trySetAccessible(); // Requested on first
+// Do not rely on first to assume second has suppression enabled.
 ```
 
-Chế độ bỏ kiểm tra của `AccessibleObject` áp dụng cho đối tượng reflection đang dùng; nên yêu cầu trực tiếp trên `Method`, `Field` hoặc `Constructor` mà đoạn mã sẽ sử dụng. `setAccessible(false)` tắt chế độ bỏ kiểm tra quyền truy cập ngôn ngữ trên đối tượng đó, để các lần sử dụng tiếp theo phải tuân theo kiểm tra thông thường.
+`AccessibleObject` suppression applies to the specific reflection object being used; request it directly on the `Method`, `Field`, or `Constructor` that the code will actually use. `setAccessible(false)` disables suppression of Java language access checks on that object, so subsequent uses are subject to normal checks.
 
-## 5. Bản chất của trySetAccessible() và setAccessible(true)
+## 5. The Nature of trySetAccessible() and setAccessible(true)
 
-Hai API này cùng nhắm tới việc **cho phép bỏ qua kiểm tra quyền truy cập ngôn ngữ** cho đối tượng `AccessibleObject`:
+Both APIs aim to **enable suppression of Java language access checks** for an `AccessibleObject`:
 
 ```java
 Method method = Vault.class.getDeclaredMethod("reveal");
 
 if (method.trySetAccessible()) {
-    // Chỉ gọi sau khi hệ thống xác nhận đã được phép bỏ kiểm tra.
+    // Only call after the system confirms suppression is permitted.
 } else {
-    // Thiết kế lại điểm tích hợp hoặc bổ sung opens phù hợp.
+    // Redesign the integration point or add appropriate opens.
 }
 ```
 
-- `trySetAccessible()` **trả về `true`** nếu có thể bật chế độ bỏ kiểm tra; **trả về `false`** nếu không thể bật vì các quy tắc encapsulation của module. Nó tránh việc phải dùng exception làm cách kiểm tra thường xuyên.
-- `setAccessible(true)` cố bật chế độ tương đương, nhưng có thể ném `InaccessibleObjectException` khi không thể bật.
-- `setAccessible(false)` tắt chế độ bỏ kiểm tra. Nó không sửa modifier `private`/`public` được khai báo trong bytecode.
-- Ngay cả khi chế độ bỏ kiểm tra đã bật, member vẫn phải đáp ứng **các điều kiện khác** của thao tác: receiver phù hợp, số lượng/kiểu tham số, khả năng khởi tạo lớp và quy tắc ghi các loại final field.
+- `trySetAccessible()` **returns `true`** if suppression could be enabled; **returns `false`** if it could not be enabled due to module encapsulation rules. It avoids using exceptions as a routine check.
+- `setAccessible(true)` attempts to enable the equivalent mode, but can throw `InaccessibleObjectException` when it cannot be enabled.
+- `setAccessible(false)` disables suppression. It does not alter the `private`/`public` modifier declared in bytecode.
+- Even when suppression is enabled, the member must still satisfy **other conditions** of the operation: valid receiver, argument count/types, class initialization capability, and write rules for `final` fields.
 
-Không nên giải thích `trySetAccessible()` thành “đổi member thành public”. Nó chỉ thay đổi việc kiểm tra quyền truy cập ngôn ngữ của **đối tượng reflection**, trong phạm vi module cho phép.
+Do not explain `trySetAccessible()` as "changing the member to public". It only changes language access checking on **the reflection object**, within what the module allows.
 
-### Ranh giới của named module: exports khác opens
+### Named Module Boundaries: exports vs opens
 
-Giả sử mã `Vault` thuộc module `vault.module` và ứng dụng reflection thuộc module `inspector.module`. Khi `vault.module` chỉ khai báo:
+Suppose `Vault` code belongs to module `vault.module` and the reflection application belongs to module `inspector.module`. When `vault.module` only declares:
 
 ```java
 module vault.module {
@@ -278,9 +278,9 @@ module vault.module {
 }
 ```
 
-`exports` giúp module khác truy cập lớp `public` và thành viên `public` của package được xuất. Nhưng `exports` **không tự cho phép** `inspector.module` mở quyền để gọi `private Vault.reveal()` bằng reflection. `getDeclaredMethod("reveal")` vẫn có thể tìm thấy khai báo, trong khi `trySetAccessible()` trên method đó trả `false` đối với caller ở module khác khi package chưa được mở tương ứng.
+`exports` allows other modules to access `public` classes and `public` members of the exported package. However, `exports` **does not by itself allow** `inspector.module` to gain access to invoke `private Vault.reveal()` via reflection. `getDeclaredMethod("reveal")` can still find the declaration, while `trySetAccessible()` on that method returns `false` for a caller in another module when the package has not been opened accordingly.
 
-Khi nhà cung cấp module chủ động cho phép reflection sâu từ `inspector.module`, có thể khai báo:
+When the module provider intentionally allows deep reflection from `inspector.module`, it can declare:
 
 ```java
 module vault.module {
@@ -289,102 +289,102 @@ module vault.module {
 }
 ```
 
-Lúc này package `demo.model` được mở có chọn lọc cho `inspector.module`, và trong các điều kiện thông thường, `trySetAccessible()` đối với member `private` trong package đó có thể thành công.
+Now package `demo.model` is selectively opened to `inspector.module`, and under normal conditions, `trySetAccessible()` on `private` members in that package can succeed.
 
-Cách hiểu:
+How to understand this:
 
-| Cấu hình module cung cấp member | Truy cập API `public` từ module khác | Bỏ kiểm tra quyền đối với `private` từ module khác |
+| Module Configuration Providing Member | Access to `public` API from Another Module | Suppress Access Checks for `private` from Another Module |
 | --- | --- | --- |
-| Chỉ `exports pkg;` | Có, nếu module gọi đọc được module cung cấp | Không vì chỉ `exports` |
-| `exports pkg; opens pkg to caller.module;` | Có, nếu module gọi đọc được module cung cấp | Có thể, với module được chỉ định |
-| `opens pkg to caller.module;` (không `exports`) | Không cho phép dùng kiểu `public` qua truy cập ngôn ngữ thông thường chỉ nhờ `opens` | Cho phép reflective access sâu theo điều kiện tương ứng |
-| Các lớp cùng một module | Quyền truy cập Java theo khai báo vẫn áp dụng | `setAccessible` có thể bỏ kiểm tra trong cùng module |
+| Only `exports pkg;` | Yes, if the calling module reads the providing module | No, not from `exports` alone |
+| `exports pkg; opens pkg to caller.module;` | Yes, if the calling module reads the providing module | Possible, for the specified module |
+| `opens pkg to caller.module;` (without `exports`) | Does not allow using `public` types via normal language access solely from `opens` | Allows deep reflective access under corresponding conditions |
+| Classes in the same module | Declared Java access rules still apply | `setAccessible` can suppress checks within the same module |
 
-Trong ứng dụng Java module hóa, ưu tiên API công khai rõ ràng. Nếu framework có nhu cầu đọc/ghi private member, hãy cấu hình `opens` đúng package và đúng module nhận quyền theo hợp đồng của ứng dụng. Không giả định các package nội bộ của JDK được mở sẵn.
+In modular Java applications, prefer explicit public APIs. If a framework needs to read/write private members, configure `opens` for the exact package and recipient module according to the application's contract. Do not assume internal JDK packages are open by default.
 
-## 6. Ngoại lệ nào xuất hiện ở giai đoạn nào?
+## 6. Which Exceptions Appear at Which Stage?
 
-| Tình huống | Giai đoạn | Kết quả cần phân biệt |
+| Situation | Stage | Result to Distinguish |
 | --- | --- | --- |
-| `getDeclaredMethod("missing")` không có phương thức khớp | Tra cứu | `NoSuchMethodException` |
-| `getDeclaredField("missing")` không có field khớp | Tra cứu | `NoSuchFieldException` |
-| `getDeclaredConstructor(...)` không có constructor khớp | Tra cứu | `NoSuchMethodException` |
-| `trySetAccessible()` bị giới hạn bởi module | Yêu cầu bỏ kiểm tra | Trả `false` |
-| `setAccessible(true)` bị giới hạn bởi module | Yêu cầu bỏ kiểm tra | `InaccessibleObjectException` |
-| `Method.invoke()` trên private method chưa được phép truy cập | Sử dụng | `IllegalAccessException` |
-| `Constructor.newInstance()` trên private constructor chưa được phép truy cập | Sử dụng | `IllegalAccessException` |
-| `Field.get()/set()` trên private field chưa được phép truy cập | Sử dụng | `IllegalAccessException` |
-| Lời gọi được phép, nhưng **phương thức/constructor bên trong** ném ngoại lệ | Thực thi mã đích | `InvocationTargetException` bao nguyên nhân từ mã đích |
-| Receiver, kiểu tham số hoặc giá trị gán không phù hợp | Sử dụng | Có thể là `IllegalArgumentException` |
-| Yêu cầu ghi field `final` không được phép sửa | Ghi field | Có thể là `IllegalAccessException` dù bỏ kiểm tra truy cập đã bật |
+| `getDeclaredMethod("missing")` finds no matching method | Lookup | `NoSuchMethodException` |
+| `getDeclaredField("missing")` finds no matching field | Lookup | `NoSuchFieldException` |
+| `getDeclaredConstructor(...)` finds no matching constructor | Lookup | `NoSuchMethodException` |
+| `trySetAccessible()` is restricted by module | Suppression request | Returns `false` |
+| `setAccessible(true)` is restricted by module | Suppression request | `InaccessibleObjectException` |
+| `Method.invoke()` on a private method without access permission | Usage | `IllegalAccessException` |
+| `Constructor.newInstance()` on a private constructor without access permission | Usage | `IllegalAccessException` |
+| `Field.get()/set()` on a private field without access permission | Usage | `IllegalAccessException` |
+| Call is permitted, but **inner method/constructor** throws an exception | Target execution | `InvocationTargetException` wrapping the target's cause |
+| Receiver, parameter type, or assigned value is incompatible | Usage | May be `IllegalArgumentException` |
+| Attempt to write a non-modifiable `final` field | Field write | May be `IllegalAccessException` even when access suppression is enabled |
 
-`InvocationTargetException` và `IllegalAccessException` đặc biệt dễ bị nhầm khi chạy thử `Method.invoke()`. Trường hợp đầu cho biết mã đích đã được gọi rồi ném lỗi, còn trường hợp sau cho biết reflection không được quyền thực hiện lời gọi.
+`InvocationTargetException` and `IllegalAccessException` are especially easy to confuse when testing `Method.invoke()`. The first indicates that the target code was invoked and then threw an error, whereas the second indicates that reflection did not have permission to perform the call.
 
-Ví dụ phân loại:
+Classification example:
 
 ```java
 try {
     method.invoke(receiver);
 } catch (IllegalAccessException accessProblem) {
-    // Caller không được phép truy cập method tại lần invoke này.
+    // Caller is not permitted to access the method during this invoke.
 } catch (java.lang.reflect.InvocationTargetException targetProblem) {
-    // Method đã được gọi và chính mã đích đã ném ngoại lệ.
+    // Method was invoked and the target code itself threw an exception.
     Throwable cause = targetProblem.getCause();
     System.err.println("Target failed: " + cause);
 }
 ```
 
-**Lưu ý đối với field `final`:** Bỏ kiểm tra quyền truy cập không đồng nghĩa có quyền ghi mọi trường `final`. Các trường `static final` và một số nhóm `final` khác (ví dụ field của record hoặc hidden class) thuộc nhóm **không thể sửa qua reflection**. Việc mở quyền, nếu được phép, chủ yếu phục vụ đọc các trường này. Hãy dùng constructor hoặc API bất biến có chủ đích thay vì tìm cách cập nhật trạng thái `final` qua reflection.
+**Note on `final` fields:** Suppressing access checks does not mean having permission to write every `final` field. `static final` fields and certain other `final` groups (such as fields of a record or hidden class) belong to the group **that cannot be modified via reflection**. Enabling access, when allowed, is primarily for reading these fields. Use constructors or intentional immutable APIs instead of trying to update `final` state via reflection.
 
-## 7. Kiểm chứng trong một hệ thống thực tế
+## 7. Verification in a Real System
 
-Khi thấy phản chiếu tìm được member nhưng lần sử dụng bị lỗi, thực hiện theo thứ tự:
+When you see reflection finding a member but failing at usage time, proceed in order:
 
-1. **Xác định member:** ghi lại `getDeclaringClass()`, `getName()`, `getModifiers()`, và loại `Method`/`Constructor`/`Field`. Đừng nhầm lỗi không khớp chữ ký với lỗi quyền.
-2. **Xác định caller và receiver:** caller nằm trong package/module nào? Receiver có đúng kiểu cần thiết không? `canAccess(null)` dành cho member `static` và constructor; instance member cần receiver phù hợp.
-3. **Kiểm tra khả năng truy cập:** gọi `canAccess(receiver)` trên đối tượng phản chiếu sử dụng ở nơi thực sự invoke/get/set, rồi ghi lại kết quả.
-4. **Nếu cần reflection sâu, xác định chính sách module:** module cung cấp có mở package cho module gọi qua `opens` hay chưa? Quyền này cần được thiết kế tại ranh giới module.
-5. **Chỉ yêu cầu bỏ kiểm tra khi có lý do:** dùng `trySetAccessible()` và xử lý cả nhánh `false`, thay vì giả định mọi private member đều mở được.
-6. **Phân loại exception tại thao tác:** `IllegalAccessException` là vấn đề quyền; `InvocationTargetException` là lỗi từ mã đích; `IllegalArgumentException` thường liên quan receiver/đối số; ghi final field có các quy tắc bổ sung.
+1. **Identify the member:** record `getDeclaringClass()`, `getName()`, `getModifiers()`, and the `Method`/`Constructor`/`Field` type. Do not confuse signature mismatch errors with access errors.
+2. **Identify caller and receiver:** which package/module is the caller in? Does the receiver have the required type? `canAccess(null)` is for `static` members and constructors; instance members require an appropriate receiver.
+3. **Check accessibility:** call `canAccess(receiver)` on the reflection object used at the actual `invoke`/`get`/`set` site, and record the result.
+4. **If deep reflection is needed, check module policy:** has the providing module opened the package to the calling module via `opens`? This permission needs to be designed at the module boundary.
+5. **Only request suppression with good reason:** use `trySetAccessible()` and handle the `false` branch instead of assuming all private members can be opened.
+6. **Classify exceptions at the operation:** `IllegalAccessException` is an access issue; `InvocationTargetException` is an error from target code; `IllegalArgumentException` usually involves receiver/arguments; writing `final` fields has additional rules.
 
-### Tình huống áp dụng
+### Practical Scenario
 
-Một thư viện mapping dữ liệu dùng `getDeclaredField("id")` để tìm trường `private` của entity. Trường tồn tại và method lookup thành công, nhưng `field.set(entity, value)` ném `IllegalAccessException`. Nhà phát triển cần hỏi: thư viện có được phép truy cập `private` field không; entity nằm trong named module nào; package có `opens` cho module mapping không; và field có thể ghi được không (đặc biệt khi `final`). Nếu không thể mở quyền, hãy chuyển sang constructor, factory, hoặc API công khai phù hợp.
+A data mapping library uses `getDeclaredField("id")` to find an entity's `private` field. The field exists and lookup succeeds, but `field.set(entity, value)` throws `IllegalAccessException`. The developer needs to ask: is the library allowed to access the `private` field; which named module does the entity belong to; does the package have `opens` for the mapping module; and is the field writable (especially if `final`). If access cannot be opened, switch to a constructor, factory, or appropriate public API.
 
-Cùng một bộ kiểm tra quyền, cách xử lý khác nhau tùy mục đích của ứng dụng: bộ kiểm tra metadata có thể chỉ cần đọc `Method`/`Field` mà không invoke; framework thực thi cần quyền truy cập phù hợp và phải giải thích được vì sao quyền đó được cấp.
+With the same access checks, handling differs depending on the application's purpose: a metadata inspector may only need to read `Method`/`Field` without invoking; an execution framework needs proper access permissions and must be able to justify why those permissions are granted.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** `getDeclaredMethod("secret")` trả về `Method` với modifier `private`. Liệu thao tác tìm thấy method đã xác nhận có thể `invoke()` chưa?
+**Question 1.** `getDeclaredMethod("secret")` returns a `Method` with the `private` modifier. Does finding the method confirm that `invoke()` can be called?
 
-> Chưa. Tra cứu xác định member tồn tại; quyền được kiểm tra riêng khi sử dụng. `invoke()` có thể ném `IllegalAccessException`.
+> Not yet. Lookup determines that the member exists; access is checked separately at usage time. `invoke()` may throw `IllegalAccessException`.
 
-**Câu 2.** `field.canAccess(entity)` trả `false`. Điều đó có cho biết field không tồn tại hoặc đã bị xóa không?
+**Question 2.** `field.canAccess(entity)` returns `false`. Does that mean the field does not exist or has been removed?
 
-> Không. Field đã được tìm thấy; `false` chỉ cho biết caller hiện không có khả năng truy cập field qua đối tượng reflection đó với receiver đã cung cấp.
+> No. The field has already been found; `false` only indicates that the current caller cannot access the field via that reflection object with the provided receiver.
 
-**Câu 3.** Vì sao `constructor.canAccess(null)` là cú pháp phù hợp, còn `field.canAccess(null)` có thể sai?
+**Question 3.** Why is `constructor.canAccess(null)` valid syntax, whereas `field.canAccess(null)` can be wrong?
 
-> Constructor không có receiver instance nên truyền `null`. Với instance field, phải truyền object mang field; chỉ static field mới dùng `null`.
+> A constructor has no receiver instance, so `null` is passed. For an instance field, you must pass an object holding the field; only a static field uses `null`.
 
-**Câu 4.** Một package đã `exports` cho module gọi; điều đó đã đủ để `trySetAccessible()` mở `private` field chưa?
+**Question 4.** A package has `exports` for the calling module; is that enough for `trySetAccessible()` to open a `private` field?
 
-> Chưa. `exports` phục vụ API công khai. Để cho module khác truy cập sâu qua reflection, package cần được `opens` phù hợp hoặc thuộc trường hợp khác mà hợp đồng API cho phép.
+> No. `exports` serves the public API. To allow another module deep access via reflection, the package must be appropriately `opens` or fall under another case allowed by the API contract.
 
-**Câu 5.** Method đã được truy cập hợp lệ nhưng phần thân ném `IllegalStateException`. Khi gọi qua `Method.invoke()`, exception ngoài thường là gì?
+**Question 5.** A method is validly accessible, but its body throws `IllegalStateException`. When called via `Method.invoke()`, what is the outer exception typically thrown?
 
-> `InvocationTargetException`; dùng `getCause()` để xem lỗi do mã bên trong method ném ra.
+> `InvocationTargetException`; use `getCause()` to inspect the error thrown by the code inside the method.
 
-**Câu 6.** `trySetAccessible()` trả `true` cho `static final` field. Có được mặc định ghi giá trị mới bằng `Field.set()` không?
+**Question 6.** `trySetAccessible()` returns `true` for a `static final` field. Can you assume a new value can be written using `Field.set()`?
 
-> Không. Khả năng bỏ kiểm tra quyền truy cập không loại bỏ quy tắc hạn chế ghi field `final`; static final thuộc nhóm không thể sửa qua reflection theo hợp đồng hiện đại.
+> No. Being able to suppress access checks does not remove the rules restricting writes to `final` fields; `static final` belongs to the group that cannot be modified via reflection under the modern contract.
 
-## Tài liệu đối chiếu (Java SE API)
+## Reference Documentation (Java SE API)
 
-- [AccessibleObject — `canAccess()`, `trySetAccessible()`, `setAccessible()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): điều kiện bỏ kiểm tra quyền, bao gồm các quy tắc module.
-- [Method — `invoke()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): kiểm tra quyền và cách xử lý exception từ lời gọi đích.
-- [Constructor — `newInstance()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html): tạo instance qua constructor phản chiếu.
-- [Field — `get()` / `set()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html): đọc/ghi field, chuyển kiểu và giới hạn của final field.
-- [InaccessibleObjectException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html): lỗi khi không thể bật chế độ bỏ kiểm tra quyền.
+- [AccessibleObject — `canAccess()`, `trySetAccessible()`, `setAccessible()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): conditions for suppressing access checks, including module rules.
+- [Method — `invoke()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): access checks and handling exceptions from the target call.
+- [Constructor — `newInstance()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html): creating instances via a reflected constructor.
+- [Field — `get()` / `set()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html): reading/writing fields, type conversions, and `final` field restrictions.
+- [InaccessibleObjectException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html): error when access-check suppression cannot be enabled.
 
-**Ghi nhớ:** **Tra cứu** trả về metadata; **`canAccess()`** quan sát khả năng truy cập; **`trySetAccessible()`** xin phép bỏ kiểm tra trong phạm vi module cho phép; và **`invoke()` / `newInstance()` / `get()` / `set()`** mới thực hiện thao tác với quyền và các điều kiện hợp lệ tại thời điểm sử dụng.
+**Remember:** **Lookup** returns metadata; **`canAccess()`** observes accessibility; **`trySetAccessible()`** requests permission to suppress checks within module limits; and **`invoke()` / `newInstance()` / `get()` / `set()`** perform the actual operation subject to access permissions and validity conditions at usage time.

@@ -1,24 +1,24 @@
-# StackFrame và thứ tự từ khung hiện tại trở xuống
+# StackFrame and Order from the Current Frame Downward
 
-`StackWalker` trong Java 9 cung cấp API để duyệt call stack của **luồng hiện tại** theo cách có kiểm soát. Mỗi phần tử là một `StackWalker.StackFrame`, đại diện cho một lời gọi phương thức trên stack. `StackWalker.walk()` đưa các frame vào một `Stream` theo thứ tự từ frame trẻ nhất (youngest, gần điểm thực thi hiện tại nhất) tới frame cũ hơn (older, các caller phía dưới).
+`StackWalker` in Java 9 provides an API to traverse the call stack of the **current thread** in a controlled manner. Each element is a `StackWalker.StackFrame`, representing a method invocation on the stack. `StackWalker.walk()` feeds frames into a `Stream` ordered from the youngest frame (closest to the current execution point) to older frames (the callers below).
 
-Thứ tự này quan trọng khi cần tìm caller, bỏ qua frame hiện tại, giới hạn độ sâu hoặc ghi lại đường đi của một lời gọi. Khi gọi `walk()` bên trong phương thức `inspect()`, frame đầu tiên là `inspect()`, tiếp theo là phương thức đã gọi `inspect()`, rồi tới caller của phương thức đó.
+This order matters when you need to find a caller, skip the current frame, limit depth, or record a call path. When `walk()` is called inside a method `inspect()`, the first frame is `inspect()`, followed by the method that called `inspect()`, and then that method's caller.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu một `StackFrame` đại diện cho điều gì.
-- Đọc tên class, tên method, số dòng và vị trí bytecode của frame.
-- Hiểu thứ tự stream từ frame hiện tại đi xuống các caller.
-- Dùng `skip()`, `limit()`, `filter()` và `findFirst()` để chọn frame cần thiết.
-- Biết khi nào cần `RETAIN_CLASS_REFERENCE` để lấy `Class<?>`.
-- Hiểu thời gian sống của stream được truyền vào `StackWalker.walk()`.
-- Phân biệt frame của stack với `StackTraceElement` và tránh phụ thuộc vào vị trí frame cố định.
+- Understand what a `StackFrame` represents.
+- Read the class name, method name, line number, and bytecode index of a frame.
+- Understand the stream order from the current frame down to callers.
+- Use `skip()`, `limit()`, `filter()`, and `findFirst()` to select the required frames.
+- Know when `RETAIN_CLASS_REFERENCE` is required to obtain `Class<?>`.
+- Understand the lifetime of the stream passed into `StackWalker.walk()`.
+- Distinguish stack frames from `StackTraceElement` and avoid relying on fixed frame positions.
 
-## 1. StackWalker và StackFrame
+## 1. StackWalker and StackFrame
 
-`StackWalker` là API trong `java.lang` được bổ sung ở Java 9. Nó cho phép ứng dụng duyệt stack frame theo nhu cầu, thay vì luôn tạo toàn bộ stack trace rồi mới lọc.
+`StackWalker` is an API in `java.lang` added in Java 9. It allows applications to walk stack frames on demand instead of always building the entire stack trace and filtering afterward.
 
-`StackWalker.StackFrame` là interface mô tả một frame. Một frame chứa thông tin về phương thức đang hoạt động tại một điểm trong call stack.
+`StackWalker.StackFrame` is an interface describing a frame. A frame contains information about an active method at a point on the call stack.
 
 ~~~java
 StackWalker walker = StackWalker.getInstance();
@@ -28,37 +28,37 @@ walker.forEach(frame ->
 );
 ~~~
 
-`forEach()` duyệt các frame theo thứ tự stack. Khi cần lọc, giới hạn số frame hoặc chuyển kết quả thành một kiểu dữ liệu khác, `walk()` linh hoạt hơn vì cung cấp một `Stream<StackFrame>` cho hàm xử lý.
+`forEach()` iterates through frames in stack order. When you need to filter, limit the number of frames, or transform results into another data type, `walk()` is more flexible because it passes a `Stream<StackFrame>` to your handler function.
 
-## 2. Các thông tin có trong StackFrame
+## 2. Information Available in StackFrame
 
-Java 9 cung cấp các phương thức sau trên `StackWalker.StackFrame`:
+Java 9 provides the following methods on `StackWalker.StackFrame`:
 
-| Phương thức | Thông tin trả về |
+| Method | Returned Information |
 | --- | --- |
-| `getClassName()` | Tên đầy đủ của class khai báo phương thức |
-| `getMethodName()` | Tên phương thức của frame |
-| `getDeclaringClass()` | Đối tượng `Class<?>` khai báo phương thức; cần option `RETAIN_CLASS_REFERENCE` |
-| `getByteCodeIndex()` | Chỉ số bytecode tại điểm thực thi của frame; có thể là `-1` nếu không xác định được |
-| `getLineNumber()` | Số dòng nguồn tương ứng; có thể âm nếu không có thông tin dòng |
-| `isNativeMethod()` | Frame có đại diện cho native method hay không |
-| `toStackTraceElement()` | Chuyển frame thành `StackTraceElement` tương ứng |
+| `getClassName()` | Fully qualified name of the class declaring the method |
+| `getMethodName()` | Method name of the frame |
+| `getDeclaringClass()` | `Class<?>` object declaring the method; requires the `RETAIN_CLASS_REFERENCE` option |
+| `getByteCodeIndex()` | Bytecode index at the frame's execution point; may be `-1` if unavailable |
+| `getLineNumber()` | Corresponding source line number; may be negative if line information is unavailable |
+| `isNativeMethod()` | Whether the frame represents a native method |
+| `toStackTraceElement()` | Converts the frame to the corresponding `StackTraceElement` |
 
-### 2.1. Tên class và tên method
+### 2.1. Class Name and Method Name
 
-`getClassName()` và `getMethodName()` là cách đơn giản để nhận diện frame mà không cần giữ tham chiếu class:
+`getClassName()` and `getMethodName()` provide a simple way to identify a frame without retaining class references:
 
 ~~~java
 String description = frame.getClassName() + "#" + frame.getMethodName();
 ~~~
 
-Tên method có thể bị trùng giữa các class hoặc giữa các overload. Khi ghi log, thường nên kết hợp tên class, method và số dòng để dễ xác định vị trí.
+Method names can collide across classes or overloads. When logging, it is usually good practice to combine class name, method name, and line number to pinpoint the location easily.
 
-### 2.2. Lấy Class<?> bằng RETAIN_CLASS_REFERENCE
+### 2.2. Obtaining Class<?> with RETAIN_CLASS_REFERENCE
 
-Mặc định, StackWalker không giữ tham chiếu `Class<?>` trong các frame. Nếu gọi `getDeclaringClass()` trên walker không có option này, API có thể ném `UnsupportedOperationException`.
+By default, StackWalker does not retain `Class<?>` references in frames. Calling `getDeclaringClass()` on a walker without this option can throw `UnsupportedOperationException`.
 
-Để lấy class object, tạo walker với `StackWalker.Option.RETAIN_CLASS_REFERENCE`:
+To obtain the class object, create the walker with `StackWalker.Option.RETAIN_CLASS_REFERENCE`:
 
 ~~~java
 StackWalker walker = StackWalker.getInstance(
@@ -72,37 +72,37 @@ Class<?> declaringClass = walker.walk(stream ->
 );
 ~~~
 
-Option này hữu ích khi cần so sánh class bằng identity, kiểm tra annotation hoặc truy cập metadata qua reflection. Nếu chỉ cần tên class để log, `getClassName()` là đủ và không cần giữ class reference.
+This option is useful when you need to compare classes by identity, inspect annotations, or access metadata via reflection. If you only need the class name for logging, `getClassName()` is sufficient and avoids retaining class references.
 
-### 2.3. Line number, bytecode index và native method
+### 2.3. Line Number, Bytecode Index, and Native Methods
 
-`getLineNumber()` hữu ích khi ghi log hoặc chẩn đoán lỗi. Giá trị phụ thuộc metadata debug được cung cấp trong class file; không nên giả định mọi frame đều có số dòng hợp lệ.
+`getLineNumber()` is helpful for logging or error diagnostics. Its value depends on debug metadata stored in the class file; you should not assume every frame has a valid line number.
 
-`getByteCodeIndex()` mô tả vị trí bytecode tại điểm thực thi. Đây là thông tin mức thấp, hữu ích cho công cụ phân tích runtime hơn là logic nghiệp vụ thông thường.
+`getByteCodeIndex()` describes the bytecode offset at the execution point. This is low-level information, more useful for runtime analysis tools than typical business logic.
 
-`isNativeMethod()` cho biết frame có thuộc native method hay không. Native frame có thể không có line number hoặc bytecode index tương ứng.
+`isNativeMethod()` indicates whether a frame belongs to a native method. Native frames may not have an associated line number or bytecode index.
 
-### 2.4. Chuyển thành StackTraceElement
+### 2.4. Converting to StackTraceElement
 
-Nếu API khác trong ứng dụng đã dùng `StackTraceElement`, có thể chuyển frame:
+If another API in your application already uses `StackTraceElement`, you can convert a frame:
 
 ~~~java
 StackTraceElement element = frame.toStackTraceElement();
 System.out.println(element);
 ~~~
 
-`StackTraceElement` là dạng biểu diễn quen thuộc trong stack trace truyền thống. `StackFrame` thuận tiện hơn khi cần duyệt có kiểm soát và lấy class reference.
+`StackTraceElement` is the familiar representation used in traditional stack traces. `StackFrame` is more convenient when you need controlled traversal and class reference access.
 
-## 3. Thứ tự frame: từ hiện tại tới caller
+## 3. Frame Order: From Current Frame to Callers
 
-Stream do `StackWalker.walk()` cung cấp được sắp xếp từ frame trẻ nhất tới frame cũ hơn:
+The stream supplied by `StackWalker.walk()` is ordered from the youngest frame to older frames:
 
-1. Frame của phương thức gọi `walk()`.
-2. Frame của phương thức đã gọi phương thức đó.
-3. Frame của caller tiếp theo.
-4. Tiếp tục đi xuống stack cho tới khi hết frame có thể quan sát.
+1. The frame of the method calling `walk()`.
+2. The frame of the method that called that method.
+3. The frame of the next caller.
+4. Continuing down the stack until no observable frames remain.
 
-Ví dụ call chain:
+Example call chain:
 
 ~~~text
 main()
@@ -112,27 +112,27 @@ main()
                  -> StackWalker.walk(...)
 ~~~
 
-Khi `walk()` được gọi trong `inspect()`, thứ tự frame thu được bắt đầu từ `inspect()`, sau đó là `second()`, `first()` và `main()`.
+When `walk()` is called inside `inspect()`, the retrieved frame order starts with `inspect()`, followed by `second()`, `first()`, and `main()`.
 
 ~~~text
-Thứ tự stream:
-0  inspect()   <- frame hiện tại, gần điểm walk nhất
-1  second()    <- caller của inspect()
-2  first()     <- caller tiếp theo
-3  main()      <- caller ở phía dưới
+Stream order:
+0  inspect()   <- current frame, closest to the walk call
+1  second()    <- caller of inspect()
+2  first()     <- next caller
+3  main()      <- caller further down
 ~~~
 
-Đừng đọc stream theo thứ tự từ `main()` tới phương thức hiện tại. Nếu muốn in từ caller ngoài cùng tới frame hiện tại, cần thu thập các frame trước rồi đảo thứ tự trong collection; bản thân stream của StackWalker vẫn giữ thứ tự youngest-to-oldest.
+Do not read the stream as going from `main()` to the current method. If you want to print from the outermost caller to the current frame, collect the frames first and reverse the order in a collection; StackWalker's stream itself preserves youngest-to-oldest order.
 
-## 4. Dùng walk() để lấy một phần stack
+## 4. Using walk() to Retrieve Part of the Stack
 
-`walk()` nhận một hàm xử lý stream và trả về kết quả do hàm đó tạo ra:
+`walk()` takes a stream-processing function and returns whatever result that function produces:
 
 ~~~java
 <T> T walk(Function<? super Stream<StackFrame>, ? extends T> function)
 ~~~
 
-Ví dụ lấy bốn frame đầu tiên:
+Example retrieving the first four frames:
 
 ~~~java
 List<String> frames = walker.walk(stream -> stream
@@ -142,11 +142,11 @@ List<String> frames = walker.walk(stream -> stream
 );
 ~~~
 
-Trong Java 9, dùng `collect(Collectors.toList())` để thu thập stream. Không dùng `Stream.toList()` trong mã cần tương thích Java 9 vì phương thức đó được bổ sung ở phiên bản Java mới hơn.
+In Java 9, use `collect(Collectors.toList())` to collect the stream. Do not use `Stream.toList()` in code that must remain Java 9 compatible, as that method was added in a newer Java version.
 
-### 4.1. Bỏ qua frame hiện tại bằng skip()
+### 4.1. Skipping the Current Frame with skip()
 
-Nếu chỉ quan tâm caller của phương thức đang gọi `walk()`, bỏ frame đầu tiên:
+If you only care about the callers of the method invoking `walk()`, skip the first frame:
 
 ~~~java
 List<String> callers = walker.walk(stream -> stream
@@ -157,9 +157,9 @@ List<String> callers = walker.walk(stream -> stream
 );
 ~~~
 
-`skip(1)` bỏ frame hiện tại. Phần còn lại bắt đầu từ caller trực tiếp. Đây là cách thường dùng khi một utility method muốn ghi nhận nơi nó được gọi.
+`skip(1)` skips the current frame. The remaining stream starts from the direct caller. This is commonly used when a utility method wants to record where it was invoked from.
 
-### 4.2. Giới hạn độ sâu bằng limit()
+### 4.2. Limiting Depth with limit()
 
 ~~~java
 List<StackWalker.StackFrame> firstFrames = walker.walk(stream -> stream
@@ -168,11 +168,11 @@ List<StackWalker.StackFrame> firstFrames = walker.walk(stream -> stream
 );
 ~~~
 
-`limit(5)` chỉ lấy tối đa năm frame gần hiện tại nhất. Việc giới hạn giúp tránh duyệt sâu hơn mức cần thiết, nhất là khi chỉ cần caller gần nhất hoặc một đoạn ngắn của call chain.
+`limit(5)` retrieves at most the five most recent frames. Limiting helps avoid traversing deeper than necessary, especially when you only need the nearest caller or a short segment of the call chain.
 
-### 4.3. Lọc frame bằng filter()
+### 4.3. Filtering Frames with filter()
 
-Có thể chọn frame thuộc một class hoặc package cụ thể:
+You can select frames belonging to a specific class or package:
 
 ~~~java
 List<String> applicationFrames = walker.walk(stream -> stream
@@ -183,7 +183,7 @@ List<String> applicationFrames = walker.walk(stream -> stream
 );
 ~~~
 
-Filter được áp dụng theo thứ tự stream. Nếu cần lấy caller đầu tiên thỏa điều kiện, kết hợp `filter()` với `findFirst()`.
+Filters are applied in stream order. If you need the first matching caller, combine `filter()` with `findFirst()`.
 
 ~~~java
 String caller = walker.walk(stream -> stream
@@ -195,11 +195,11 @@ String caller = walker.walk(stream -> stream
 );
 ~~~
 
-## 5. Vòng đời của stream trong walk()
+## 5. Lifetime of the Stream in walk()
 
-Stream được truyền vào hàm của `walk()` chỉ hợp lệ trong thời gian hàm đó đang thực thi. StackWalker đóng stream khi hàm trả về hoặc ném exception.
+The stream passed into the `walk()` function is only valid while that function is executing. StackWalker closes the stream when the function returns or throws an exception.
 
-Vì vậy, hãy tiêu thụ stream ngay bên trong callback và trả về một kết quả đã được tính:
+Therefore, consume the stream inside the callback and return a computed result:
 
 ~~~java
 List<String> names = walker.walk(stream -> stream
@@ -208,28 +208,28 @@ List<String> names = walker.walk(stream -> stream
 );
 ~~~
 
-Không trả trực tiếp stream ra ngoài:
+Do not return the stream directly:
 
 ~~~java
-// Không làm như vậy:
+// Do not do this:
 Stream<StackWalker.StackFrame> frames = walker.walk(stream -> stream);
 ~~~
 
-Stream đã bị đóng khi callback kết thúc; cố sử dụng nó sau đó không hợp lệ. Cũng không lưu một pipeline stream chưa tiêu thụ để xử lý ở một thời điểm khác.
+The stream is already closed when the callback finishes; attempting to use it afterward is invalid. Likewise, do not store an unconsumed stream pipeline to process at another time.
 
-Nếu cần dữ liệu để dùng sau callback, hãy materialize thông tin cần thiết thành `List<String>`, `List<StackTraceElement>` hoặc một kiểu dữ liệu riêng trong callback. Không cần giữ toàn bộ `StackFrame` nếu ứng dụng chỉ cần tên class, method và line number.
+If you need data after the callback, materialize the required information into a `List<String>`, `List<StackTraceElement>`, or a custom data type inside the callback. There is no need to retain full `StackFrame` objects if your application only needs class names, method names, and line numbers.
 
-## 6. Các option ảnh hưởng đến frame hiển thị
+## 6. Options Affecting Visible Frames
 
-`StackWalker` có các option điều khiển loại frame được giữ lại:
+`StackWalker` provides options that control which kinds of frames are kept:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `RETAIN_CLASS_REFERENCE` | Cho phép `StackFrame.getDeclaringClass()` trả về `Class<?>` |
-| `SHOW_REFLECT_FRAMES` | Bao gồm các frame liên quan đến reflection |
-| `SHOW_HIDDEN_FRAMES` | Bao gồm hidden frame mà mặc định bị ẩn |
+| `RETAIN_CLASS_REFERENCE` | Allows `StackFrame.getDeclaringClass()` to return `Class<?>` |
+| `SHOW_REFLECT_FRAMES` | Includes frames related to reflection |
+| `SHOW_HIDDEN_FRAMES` | Includes hidden frames that are hidden by default |
 
-Ví dụ cấu hình nhiều option:
+Example configuring multiple options:
 
 ~~~java
 Set<StackWalker.Option> options = EnumSet.of(
@@ -240,23 +240,23 @@ Set<StackWalker.Option> options = EnumSet.of(
 StackWalker walker = StackWalker.getInstance(options);
 ~~~
 
-Mặc định, các frame reflection và hidden frame không được hiển thị. Bật option chỉ khi công cụ chẩn đoán thực sự cần nhìn thấy các frame đó; chúng có thể làm call chain dài hơn và khiến vị trí frame thay đổi.
+By default, reflection frames and hidden frames are not shown. Enable these options only when a diagnostic tool genuinely needs to inspect them; they can lengthen the call chain and shift frame positions.
 
-Không viết logic nghiệp vụ phụ thuộc vào một chỉ số frame cố định như “frame thứ ba luôn là controller”. Framework, reflection, proxy, lambda hoặc thay đổi cách gọi có thể làm cấu trúc stack khác đi. Hãy lọc theo class/method hoặc truyền context tường minh nếu có thể.
+Do not write business logic that depends on a fixed frame index such as "the third frame is always the controller." Frameworks, reflection, proxies, lambdas, or invocation changes can alter the stack layout. Filter by class/method or pass explicit context whenever possible.
 
-## 7. StackWalker chỉ duyệt stack của luồng hiện tại
+## 7. StackWalker Only Walks the Current Thread's Stack
 
-`StackWalker.walk()` duyệt call stack của thread đang gọi nó. Một walker không phải công cụ để lấy stack của một thread bất kỳ.
+`StackWalker.walk()` walks the call stack of the thread invoking it. A walker is not a tool for retrieving the stack of an arbitrary thread.
 
-Nếu cần chẩn đoán nhiều thread, phải dùng cơ chế quan sát phù hợp với thread hoặc công cụ quản trị runtime. Không gọi `StackWalker.walk()` từ một thread rồi kỳ vọng nhận được stack của worker thread khác.
+If you need to diagnose multiple threads, you must use thread-appropriate inspection mechanisms or runtime management tools. Do not call `StackWalker.walk()` from one thread expecting to receive the stack of another worker thread.
 
-StackWalker cũng không phải bản ghi lịch sử lời gọi. Nó chỉ mô tả các frame còn tồn tại tại thời điểm duyệt. Khi một phương thức đã return, frame của phương thức đó không còn trong stack hiện tại.
+StackWalker is also not a call-history log. It only describes the frames currently alive at the moment of traversal. Once a method returns, its frame is no longer on the current stack.
 
-## 8. Ví dụ hoàn chỉnh chạy trên Java 9
+## 8. Complete Runnable Example on Java 9
 
-Ví dụ tạo call chain `main() -> first() -> second() -> inspect()`. Từ `inspect()`, chương trình duyệt bốn frame đầu và sau đó bỏ frame hiện tại để chỉ lấy caller.
+This example creates the call chain `main() -> first() -> second() -> inspect()`. From `inspect()`, the program walks the first four frames and then skips the current frame to retrieve only the callers.
 
-**Tệp:** `StackWalkerFrameOrderDemo.java`
+**File:** `StackWalkerFrameOrderDemo.java`
 
 ~~~java
 import java.util.List;
@@ -302,7 +302,7 @@ public class StackWalkerFrameOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 StackWalkerFrameOrderDemo.java
@@ -322,66 +322,66 @@ StackWalkerFrameOrderDemo#first
 StackWalkerFrameOrderDemo#main
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `inspect()` là phương thức gọi `WALKER.walk()`, nên nó xuất hiện đầu tiên.
-2. `second()` là caller trực tiếp của `inspect()`.
-3. `first()` gọi `second()`, nên xuất hiện sau `second()`.
-4. `main()` gọi `first()`, nên nằm sâu hơn trong stack.
-5. Pipeline thứ hai dùng `skip(1)`, vì vậy frame `inspect()` bị bỏ và danh sách bắt đầu từ `second()`.
+1. `inspect()` is the method calling `WALKER.walk()`, so it appears first.
+2. `second()` is the direct caller of `inspect()`.
+3. `first()` called `second()`, so it appears after `second()`.
+4. `main()` called `first()`, so it sits deeper on the stack.
+5. The second pipeline uses `skip(1)`, so the `inspect()` frame is skipped and the list starts from `second()`.
 
-Ví dụ dùng `RETAIN_CLASS_REFERENCE` vì cần gọi `getDeclaringClass()`. Nếu chỉ cần tên class, có thể bỏ option và dùng `getClassName()`.
+The example uses `RETAIN_CLASS_REFERENCE` because it needs to call `getDeclaringClass()`. If only the class name is needed, you can omit the option and use `getClassName()`.
 
-## 9. StackFrame và StackTraceElement
+## 9. StackFrame vs. StackTraceElement
 
-`StackTraceElement` là kiểu dữ liệu quen thuộc được dùng trong `Throwable.getStackTrace()` và các stack trace truyền thống. `StackFrame` là abstraction dành cho StackWalker, hỗ trợ duyệt stream và lấy class reference khi được bật.
+`StackTraceElement` is the familiar data type used in `Throwable.getStackTrace()` and traditional stack traces. `StackFrame` is StackWalker's abstraction, supporting stream traversal and class reference retrieval when enabled.
 
-| Tiêu chí | StackFrame | StackTraceElement |
+| Criterion | StackFrame | StackTraceElement |
 | --- | --- | --- |
-| Nguồn | `StackWalker.walk()` hoặc `forEach()` | Stack trace của Throwable hoặc chuyển đổi từ StackFrame |
-| Cách duyệt | Stream theo thứ tự stack, có thể filter/skip/limit | Thường là mảng các phần tử |
-| Class reference | Có thể lấy `Class<?>` khi bật `RETAIN_CLASS_REFERENCE` | Chủ yếu cung cấp tên class dạng String |
-| Chuyển đổi | Có `toStackTraceElement()` | Là dạng biểu diễn stack trace |
+| Source | `StackWalker.walk()` or `forEach()` | Throwable stack trace or converted from StackFrame |
+| Traversal | Stream in stack order; can filter/skip/limit | Typically an array of elements |
+| Class reference | Can obtain `Class<?>` when `RETAIN_CLASS_REFERENCE` is enabled | Primarily provides class name as a String |
+| Conversion | Has `toStackTraceElement()` | Is the stack trace representation |
 
-Nếu cần duyệt một phần stack theo nhu cầu, dùng StackWalker. Nếu cần lưu hoặc hiển thị stack trace theo kiểu truyền thống, `StackTraceElement` vẫn phù hợp.
+If you need to walk part of the stack on demand, use StackWalker. If you need to store or display a stack trace in the traditional format, `StackTraceElement` remains suitable.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Solution |
 | --- | --- | --- |
-| Đọc stack từ `main()` tới frame hiện tại | Nhầm chiều stream | Nhớ thứ tự là youngest-to-oldest, frame hiện tại trước |
-| Nghĩ frame đầu tiên luôn là `main()` | Bỏ qua frame của phương thức đang gọi `walk()` | Frame đầu tiên là phương thức gọi `walk()` |
-| Gọi `getDeclaringClass()` trên walker mặc định | Chưa bật class reference | Tạo walker với `RETAIN_CLASS_REFERENCE` |
-| Trả stream khỏi callback `walk()` | Stream bị đóng khi callback kết thúc | Thu thập dữ liệu ngay bên trong callback |
-| Lưu stream chưa tiêu thụ để dùng sau | Stream không còn hợp lệ sau callback | Trả về collection hoặc dữ liệu đã materialize |
-| Dùng chỉ số frame cố định để nhận diện caller | Framework, reflection và cách gọi có thể thay đổi stack | Lọc theo class/method hoặc truyền context tường minh |
-| Giả định mọi frame có line number hợp lệ | Metadata nguồn có thể không có | Kiểm tra giá trị trả về và dùng `StackTraceElement` để hiển thị |
-| Nhầm StackWalker đọc stack của thread khác | Walker chỉ duyệt thread gọi nó | Gọi trên thread cần quan sát hoặc dùng công cụ phù hợp |
-| Bật mọi option không cần thiết | Reflection/hidden frames làm stack phức tạp hơn | Chỉ bật option phục vụ nhu cầu chẩn đoán |
+| Reading the stack from `main()` to the current frame | Confusing the stream direction | Remember the order is youngest-to-oldest, current frame first |
+| Thinking the first frame is always `main()` | Ignoring the frame of the method calling `walk()` | The first frame is the method calling `walk()` |
+| Calling `getDeclaringClass()` on the default walker | Class references are not enabled | Create the walker with `RETAIN_CLASS_REFERENCE` |
+| Returning the stream from the `walk()` callback | The stream is closed when the callback ends | Collect data inside the callback |
+| Saving an unconsumed stream for later use | The stream is no longer valid after the callback | Return a collection or materialized data |
+| Using a fixed frame index to identify the caller | Frameworks, reflection, and call sites can alter the stack | Filter by class/method or pass context explicitly |
+| Assuming every frame has a valid line number | Source metadata may be absent | Check return values and use `StackTraceElement` for display |
+| Thinking StackWalker reads another thread's stack | The walker only walks its calling thread | Invoke it on the thread you want to inspect or use appropriate tools |
+| Enabling all options unnecessarily | Reflection/hidden frames make the stack noisier | Only enable options needed for diagnostics |
 
-## 11. Quy tắc thực hành
+## 11. Best Practices
 
-1. Đọc stack theo thứ tự từ frame hiện tại đi xuống caller.
-2. Dùng `getClassName()` và `getMethodName()` khi chỉ cần thông tin nhận diện dạng chuỗi.
-3. Bật `RETAIN_CLASS_REFERENCE` khi thật sự cần `Class<?>` từ `getDeclaringClass()`.
-4. Dùng `skip(1)` để bỏ frame của phương thức hiện tại khi cần caller trực tiếp.
-5. Dùng `limit()` để tránh duyệt sâu hơn mức cần thiết.
-6. Dùng `filter()` theo class/package thay vì phụ thuộc vào vị trí frame cố định.
-7. Tiêu thụ stream trong callback `walk()`; chỉ trả về dữ liệu đã materialize.
-8. Dùng `toStackTraceElement()` khi cần tích hợp với API stack trace truyền thống.
-9. Chỉ bật `SHOW_REFLECT_FRAMES` hoặc `SHOW_HIDDEN_FRAMES` khi chẩn đoán cần các frame đó.
-10. Nhớ rằng StackWalker chỉ quan sát stack của thread hiện tại tại thời điểm gọi.
+1. Read the stack in order from the current frame down toward callers.
+2. Use `getClassName()` and `getMethodName()` when you only need string identifiers.
+3. Enable `RETAIN_CLASS_REFERENCE` only when you genuinely need `Class<?>` from `getDeclaringClass()`.
+4. Use `skip(1)` to skip the current method's frame when you want the direct caller.
+5. Use `limit()` to avoid walking deeper than necessary.
+6. Use `filter()` by class/package instead of relying on fixed frame positions.
+7. Consume the stream inside the `walk()` callback; return only materialized data.
+8. Use `toStackTraceElement()` when integrating with traditional stack trace APIs.
+9. Enable `SHOW_REFLECT_FRAMES` or `SHOW_HIDDEN_FRAMES` only when diagnostics require those frames.
+10. Remember that StackWalker only inspects the stack of the current thread at the moment of the call.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-- `StackWalker.walk()` trả stream theo thứ tự nào? Từ frame trẻ nhất/gần hiện tại nhất tới caller cũ hơn.
-- Frame đầu tiên thường là frame nào? Phương thức đang gọi `walk()`.
-- Nếu `inspect()` gọi `walk()` và được gọi bởi `second()`, thứ tự bắt đầu là gì? `inspect()`, rồi `second()`.
-- `skip(1)` làm gì trong ví dụ này? Bỏ frame `inspect()` để bắt đầu từ caller trực tiếp.
-- Khi nào `getDeclaringClass()` dùng được? Khi walker được tạo với `RETAIN_CLASS_REFERENCE`.
-- `getLineNumber()` có luôn trả số dương không? Không; thông tin dòng có thể không khả dụng.
-- Stream truyền vào `walk()` có thể lưu để dùng sau callback không? Không; stream bị đóng khi callback kết thúc.
-- `StackWalker.walk()` có đọc stack của thread khác không? Không, nó duyệt thread đang gọi.
-- Dùng API nào để chuyển StackFrame thành kiểu stack trace truyền thống? `toStackTraceElement()`.
+- In what order does `StackWalker.walk()` return the stream? From the youngest/closest frame to older callers.
+- Which frame is usually first? The method currently calling `walk()`.
+- If `inspect()` calls `walk()` and is called by `second()`, how does the order start? `inspect()`, then `second()`.
+- What does `skip(1)` do in this example? Skips the `inspect()` frame to start from the direct caller.
+- When can `getDeclaringClass()` be used? When the walker is created with `RETAIN_CLASS_REFERENCE`.
+- Does `getLineNumber()` always return a positive number? No; line information may be unavailable.
+- Can the stream passed to `walk()` be saved for use after the callback? No; the stream is closed when the callback finishes.
+- Does `StackWalker.walk()` read another thread's stack? No, it walks the calling thread.
+- Which API converts a StackFrame into the traditional stack trace type? `toStackTraceElement()`.
 
-Điểm cốt lõi: **StackWalker trả các StackFrame theo thứ tự từ phương thức hiện tại đi xuống caller.** Dùng `skip()` để bỏ frame hiện tại, `limit()` để giới hạn độ sâu, `filter()` để chọn frame cần thiết và luôn tiêu thụ stream bên trong callback `walk()`.
+Key takeaway: **StackWalker returns StackFrames in order from the current method down to callers.** Use `skip()` to skip the current frame, `limit()` to cap depth, `filter()` to select required frames, and always consume the stream inside the `walk()` callback.

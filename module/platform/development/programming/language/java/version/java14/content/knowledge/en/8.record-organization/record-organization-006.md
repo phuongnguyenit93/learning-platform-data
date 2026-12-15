@@ -1,57 +1,57 @@
-# Giới hạn trường đối tượng bổ sung và khối khởi tạo trong record
+# Restrictions on Additional Instance Fields and Initializer Blocks in Records
 
-## Mục tiêu
+## Objectives
 
-Khi tổ chức phần thân (`body`) của một `record`, bạn cần biết loại thành viên nào có thể đặt vào đó và loại nào bị Java cấm. Sau bài này, bạn có thể:
+When organizing the body of a `record`, you need to know which kinds of members can be placed inside it and which ones Java forbids. After this lesson, you will be able to:
 
-- Giải thích vì sao **chỉ record header xác định trạng thái instance** của record.
-- Phân biệt **component fields được sinh ngầm**, **trường đối tượng bổ sung bị cấm** và **trường static hợp lệ**.
-- Phân biệt **instance initializer bị cấm** với **static initializer được phép** và **compact canonical constructor** dùng để kiểm tra/chuẩn hóa từng instance.
-- Tổ chức instance method để tính dữ liệu dẫn xuất mà không tạo instance field trái quy tắc.
-- Biên dịch, chạy ví dụ Java và chỉ ra lỗi biên dịch ở những khai báo sai.
+- Explain why **only the record header defines the instance state** of a record.
+- Distinguish **implicitly generated component fields**, **forbidden additional instance fields**, and **valid static fields**.
+- Distinguish **forbidden instance initializers** from **allowed static initializers** and **compact canonical constructors** used to validate/normalize each instance.
+- Organize instance methods to compute derived data without declaring prohibited instance fields.
+- Compile and run Java examples and identify compilation errors in invalid declarations.
 
-Đây là các quy tắc **vẫn có hiệu lực trong Java hiện đại**. Record là tính năng chính thức của Java từ phiên bản 16; toàn bộ mã chạy độc lập trong bài dùng **JDK 17+**, không cần bật preview hay dựa vào cơ chế đã lỗi thời.
+These rules **remain in effect in modern Java**. Records have been an official Java feature since version 16; all standalone runnable code in this lesson uses **JDK 17+**, without needing preview flags or relying on obsolete mechanisms.
 
-## 1. Vì sao record hạn chế trạng thái instance?
+## 1. Why Do Records Restrict Instance State?
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 record Product(String code, int quantity) {}
 ```
 
-Header `(String code, int quantity)` mô tả toàn bộ **các thành phần trạng thái (record components)**. Trình biên dịch cung cấp cho mỗi component một field cùng tên và kiểu, với các thuộc tính **`private final` và không phải `static`**; các field đó được **khai báo ngầm**, không cần và không được khai báo lại ở phần thân. Nếu không tự khai báo hợp lệ, accessor `code()` và `quantity()` cũng được sinh.
+The header `(String code, int quantity)` describes all **state components (record components)**. For each component, the compiler provides a field with the same name and type, with **`private final` and non-`static`** attributes; these fields are **implicitly declared**, and need not—and must not—be redeclared in the body. Unless explicitly declared validly, accessors `code()` and `quantity()` are also generated.
 
-Về mặt mô hình, một record dành cho nhóm giá trị dữ liệu có **cấu trúc được công bố ngay tại header**. Việc thêm những instance fields khác trong thân sẽ tạo trạng thái không xuất hiện trong mô tả cấu trúc này. Vì thế Java đặt giới hạn trực tiếp lên khai báo phần thân.
+Conceptually, a record is meant for a data value group whose **structure is declared right in the header**. Adding extra instance fields in the body would introduce state absent from that structural description. Therefore, Java places a direct restriction on body declarations.
 
-**Điểm rất dễ nhầm:** Câu “record không có instance fields” là **sai**. Record *có* những instance fields ngầm ứng với components; Java chỉ **cấm khai báo thêm instance fields trong thân record**.
+**Common pitfall:** The statement "records have no instance fields" is **false**. Records *do* have implicit instance fields corresponding to their components; Java only **forbids declaring additional instance fields in the record body**.
 
-Ví dụ `new Product("A-10", 3)` lưu `code = "A-10"` và `quantity = 3`. Không có một field bí mật thứ ba được phép tạo chỉ bằng cách khai báo `private int count` hoặc `private final int cache` trong phần thân.
+For example, `new Product("A-10", 3)` stores `code = "A-10"` and `quantity = 3`. No secret third field may be created simply by declaring `private int count` or `private final int cache` inside the body.
 
-## 2. Bảng phân biệt các khai báo hợp lệ và không hợp lệ
+## 2. Comparison Table of Valid and Invalid Declarations
 
-| Nội dung trong thân record | Được phép? | Giải thích |
+| Content inside the record body | Allowed? | Explanation |
 | --- | --- | --- |
-| Component fields do Java tạo từ header | **Có, ngầm định** | Mỗi component tương ứng một field `private final` không static |
-| Field tự khai báo như `int cache;` | **Không** | Đây là **non-static field declaration** thêm vào record |
-| Field tự khai báo `private final int cache = 0;` | **Không** | Thêm `final` hoặc giá trị khởi tạo không làm nó thành static |
-| Field `private static final int LIMIT = 100;` | **Có** | Hằng cấp lớp, chia sẻ cho mọi instance |
-| Field `private static AtomicInteger counter;` | **Có** | Trạng thái cấp lớp; cần quản lý đồng thời và vòng đời |
-| Khối `{ ... }` trực tiếp trong thân | **Không** | Đó là **instance initializer**, bị cấm |
-| Khối `static { ... }` | **Có** | Static initializer chạy trong giai đoạn khởi tạo lớp |
-| Compact canonical constructor `Product { ... }` | **Có** | Xử lý tham số của từng lần tạo đối tượng |
-| Normal canonical constructor `Product(String code, int quantity) { ... }` | **Có** | Tự kiểm tra, khởi tạo các component fields đúng quy tắc |
-| Instance method `int doubled() { ... }` | **Có** | Hành vi tính từ dữ liệu đã có, không tự thêm trạng thái |
-| Static factory `static Product of(...)` | **Có** | Phương thức cấp lớp gọi đường khởi tạo hợp lệ |
-| Nested class, interface, enum hoặc record | **Có** | Kiểu lồng là thành viên hỗ trợ, không phải instance field bổ sung |
+| Component fields generated by Java from header | **Yes, implicitly** | Each component corresponds to a `private final` non-static field |
+| Manually declared field such as `int cache;` | **No** | This is an additional **non-static field declaration** in the record |
+| Manually declared field `private final int cache = 0;` | **No** | Adding `final` or an initializer does not make it static |
+| Field `private static final int LIMIT = 100;` | **Yes** | Class-level constant shared across all instances |
+| Field `private static AtomicInteger counter;` | **Yes** | Class-level state; requires concurrency and lifecycle management |
+| Block `{ ... }` directly in the body | **No** | That is an **instance initializer**, which is forbidden |
+| Block `static { ... }` | **Yes** | Static initializer run during class initialization |
+| Compact canonical constructor `Product { ... }` | **Yes** | Processes parameters for each object construction |
+| Normal canonical constructor `Product(String code, int quantity) { ... }` | **Yes** | Validates and initializes component fields per rules |
+| Instance method `int doubled() { ... }` | **Yes** | Behavior computed from existing data, adding no new state |
+| Static factory `static Product of(...)` | **Yes** | Class-level method invoking a valid construction path |
+| Nested class, interface, enum, or record | **Yes** | Nested types are supporting members, not extra instance fields |
 
-Các quy tắc **cấm non-static field declaration và instance initializer** được định nghĩa trực tiếp trong Java Language Specification, mục `8.10.2 Record Body Declarations`. Đây là lỗi ở thời điểm **biên dịch**, không phải cảnh báo về phong cách lập trình.
+The rules **forbidding non-static field declarations and instance initializers** are defined directly in the Java Language Specification, section `8.10.2 Record Body Declarations`. These are **compile-time** errors, not style warnings.
 
-## 3. Instance field bổ sung: bị cấm, kể cả khi final
+## 3. Additional Instance Fields: Forbidden, Even When `final`
 
-Các ví dụ dưới đây **cố ý sai** và chỉ nên biên dịch riêng từng ví dụ nếu bạn muốn quan sát thông báo lỗi.
+The examples below are **intentionally invalid** and should only be compiled individually if you want to observe the compiler error messages.
 
-### 3.1. Trường thông thường
+### 3.1. Regular Field
 
 ```java
 record BadProduct(String code, int quantity) {
@@ -59,9 +59,9 @@ record BadProduct(String code, int quantity) {
 }
 ```
 
-`cachedTotal` là field cấp đối tượng do người viết khai báo thêm, không được dẫn xuất từ header. Compiler từ chối ngay cả khi field là `private` và không có phương thức nào sử dụng nó.
+`cachedTotal` is an extra instance-level field declared by the author, not derived from the header. The compiler rejects it even when the field is `private` and no method uses it.
 
-### 3.2. Thêm final hoặc giá trị khởi tạo vẫn sai
+### 3.2. Adding `final` or an Initial Value Is Still Invalid
 
 ```java
 record BadProduct(String code, int quantity) {
@@ -69,9 +69,9 @@ record BadProduct(String code, int quantity) {
 }
 ```
 
-`final` chỉ hạn chế việc gán lại biến. Nó **không** biến field cấp instance thành field cấp lớp. Record không cho phép khai báo mới field này, dù giá trị là hằng hay một kết quả đã tính toán.
+`final` only restricts reassignment of the variable. It does **not** turn an instance-level field into a class-level field. Records do not allow declaring such new fields, even when the value is a constant or a precomputed result.
 
-### 3.3. Tự khai báo lại field ứng với component cũng sai
+### 3.3. Redeclaring a Field Matching a Component Is Also Invalid
 
 ```java
 record BadProduct(String code, int quantity) {
@@ -80,13 +80,13 @@ record BadProduct(String code, int quantity) {
 }
 ```
 
-Field `code` đã được Java khai báo ngầm từ header. Bạn không được viết thêm field `code` của riêng mình.
+The `code` field is already implicitly declared by Java from the header. You cannot write your own `code` field declaration.
 
-Nếu cần thêm dữ liệu thật sự cấu thành **trạng thái giá trị**, hãy cân nhắc đưa nó thành component **với chủ ý**. Tuy nhiên, một component bổ sung cũng thay đổi constructor, accessors, `equals`, `hashCode` và `toString` được suy ra. Không thêm component chỉ để cất một cache kỹ thuật mà các hành vi giá trị không nên phụ thuộc.
+If additional data genuinely constitutes **value state**, consider adding it intentionally as a component. However, an extra component also alters the constructor, accessors, and derived `equals`, `hashCode`, and `toString`. Do not add a component merely to stash a technical cache that value semantics should not depend on.
 
-## 4. Instance initializer: khối lệnh không có static cũng bị cấm
+## 4. Instance Initializers: Blocks Without `static` Are Also Forbidden
 
-Trong một class thông thường, khối `{ ... }` trực tiếp trong class body có thể là **instance initializer**. Nhưng trong record, dạng này bị cấm:
+In a regular class, a `{ ... }` block directly inside the class body can act as an **instance initializer**. In a record, however, this form is forbidden:
 
 ```java
 record BadProduct(String code, int quantity) {
@@ -96,9 +96,9 @@ record BadProduct(String code, int quantity) {
 }
 ```
 
-Dấu ngoặc ở ví dụ trên là một khối độc lập trong thân record: không phải thân method, không phải constructor và không có từ khóa `static`. Compiler từ chối toàn bộ instance initializer.
+The braces in the example above form a standalone block in the record body: it is not a method body, not a constructor, and has no `static` keyword. The compiler rejects all instance initializers.
 
-**Cách thay thế đúng:** Chuyển logic kiểm tra hoặc chuẩn hóa đầu vào sang **canonical constructor**. Với compact constructor, tên tham số được suy ra từ header, và compiler tự gán tham số đã xử lý vào component fields khi thân constructor kết thúc bình thường.
+**Proper alternative:** Move input validation or normalization logic into the **canonical constructor**. With a compact constructor, parameter names are inferred from the header, and the compiler automatically assigns the processed parameters into the component fields when the constructor body finishes normally.
 
 ```java
 record Product(String code, int quantity) {
@@ -118,13 +118,13 @@ record Product(String code, int quantity) {
 }
 ```
 
-Đây là **khai báo record hợp lệ**, có thể đặt trong một tệp nguồn nhưng chưa chứa `main`. Nó diễn đạt đúng ý định: mọi lần tạo `Product` đều phải đi qua cùng quy tắc đầu vào. `Product { ... }` là compact canonical constructor, **không** phải instance initializer. Điểm khác nhau thấy ngay ở **tên constructor `Product` đứng trước dấu `{`**.
+This is a **valid record declaration**, ready to place in a source file, though it does not yet contain `main`. It expresses the intent cleanly: every `Product` creation must pass through the same input rules. `Product { ... }` is a compact canonical constructor, **not** an instance initializer. The immediate visual difference is the **constructor name `Product` preceding `{`**.
 
-Trong compact constructor, **không** viết `this.code = code;`: compiler cấm gán trực tiếp component field trong dạng này vì nó tự gán sau thân. Nếu cần điều khiển các phép gán trực tiếp, bạn có thể viết **normal canonical constructor** với danh sách tham số khớp header và tự khởi tạo đầy đủ các field.
+In a compact constructor, **do not** write `this.code = code;`: the compiler forbids direct assignment to component fields in this form because it performs the assignments after the body. If you need direct control over field assignments, write a **normal canonical constructor** with a parameter list matching the header and explicitly initialize all fields.
 
-## 5. Static field và static initializer: hoàn toàn hợp lệ
+## 5. Static Fields and Static Initializers: Completely Valid
 
-Record vẫn là một class. Trong phần thân, bạn có thể khai báo thành viên cấp lớp bằng `static`:
+A record is still a class. Inside the body, you can declare class-level members using `static`:
 
 ```java
 record Invoice(String code, int units) {
@@ -148,21 +148,21 @@ record Invoice(String code, int units) {
 }
 ```
 
-Đoạn này minh họa **khai báo record hợp lệ**, chưa có method `main`:
+This snippet illustrates a **valid record declaration**, without a `main` method:
 
-- `MAX_UNITS` là một hằng static. Mọi `Invoice` sử dụng chung giới hạn.
-- `PREFIX` là một static final field, được gán trong `static { ... }`.
-- Khối `static { ... }` là **static initializer**, không bị cấm như instance initializer.
-- Compact constructor kiểm tra `units` cho **mỗi lần tạo đối tượng**.
-- `display()` là instance method, được phép sử dụng các component `code` và `units` cùng giá trị static `PREFIX`.
+- `MAX_UNITS` is a static constant. Every `Invoice` shares the same upper limit.
+- `PREFIX` is a static final field, assigned inside `static { ... }`.
+- The `static { ... }` block is a **static initializer**, not forbidden like an instance initializer.
+- The compact constructor validates `units` on **every object construction**.
+- `display()` is an instance method, allowed to use components `code` and `units` together with the static value `PREFIX`.
 
-Static initializer chạy theo cơ chế **khởi tạo lớp** của Java, về nguyên tắc mỗi lần một lớp được khởi tạo thành công, chứ **không chạy lại cho từng đối tượng**. Thời điểm chính xác tuân theo quy tắc class initialization của JVM; ví dụ việc chỉ đọc một hằng `static final` có giá trị compile-time constant có thể không làm lớp được khởi tạo. Hãy tránh dùng static initializer như một nơi giả lập “mỗi instance chạy một lần”.
+A static initializer runs according to Java's **class initialization** mechanism—in principle once per successful class initialization—and **does not re-run per instance**. The exact timing follows JVM class initialization rules; for instance, merely reading a `static final` compile-time constant may not trigger class initialization. Avoid using a static initializer as a way to simulate "run once per instance".
 
-**Static field không phải trạng thái riêng của từng record.** Một biến `static` được dùng chung cho mọi instance và cũng không tham gia các triển khai `equals`/`hashCode` mặc định của record. Nếu bạn dùng static state có thể thay đổi, cần nghĩ đến vòng đời, dữ liệu chung giữa các request và an toàn luồng.
+**A static field is not per-record instance state.** A `static` variable is shared across all instances and does not participate in a record's default `equals`/`hashCode` implementations. If you use mutable static state, account for lifecycle, cross-request shared data, and thread safety.
 
-## 6. Chương trình hoàn chỉnh: nhìn thấy sự khác biệt khi chạy
+## 6. Complete Program: Seeing the Difference at Runtime
 
-Tạo tệp **`RecordBodyDemo.java`**:
+Create the file **`RecordBodyDemo.java`**:
 
 ```java
 import java.util.Objects;
@@ -253,14 +253,14 @@ public final class RecordBodyDemo {
 }
 ```
 
-Lưu đúng tên tệp rồi biên dịch/chạy bằng JDK 17 trở lên:
+Save with the exact filename, then compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 RecordBodyDemo.java
 java RecordBodyDemo
 ```
 
-**Stdout mong đợi:**
+**Expected stdout:**
 
 ```text
 item = ITEM[Pen x2]
@@ -271,22 +271,22 @@ invalid quantity = quantity must be positive
 created after errors = 2
 ```
 
-### Giải thích hành vi
+### Behavior Explanation
 
-1. `Item` có hai component trong header: `sku` và `quantity`. Không có **bất kỳ instance field nào khai báo thêm** trong body.
-2. `PREFIX` được gán từ static initializer; cả `first` và `second` dùng chung chuỗi `"ITEM"` trong method `label()`.
-3. Compact constructor dùng `sku = sku.strip()` để chuẩn hóa **tham số**; sau thân, compiler mới gán vào component field tương ứng. Vì thế hai đối tượng cùng có `sku() == "Pen"` theo nghĩa giá trị chuỗi và `quantity() == 2`.
-4. `first.equals(second)` là `true` do hai record cùng kiểu và các component mang cùng giá trị. Static counter `CREATED` **không nằm trong hợp đồng giá trị của record**, nên không ảnh hưởng so sánh.
-5. `CREATED` là `static final` nhưng đối tượng `AtomicInteger` mà nó tham chiếu **có trạng thái biến đổi**. Hai lần tạo hợp lệ tăng số đếm lên `2`. Hai lần cố tạo với dữ liệu sai ném ngoại lệ trước lệnh tăng; kết quả cuối vẫn là `2`.
-6. `AtomicInteger` được dùng để việc tăng đếm an toàn khi có nhiều luồng. Đây là **ví dụ về static state chia sẻ**, không phải bộ đếm số đối tượng đang còn sống hay một phần dữ liệu của từng `Item`.
+1. `Item` has two components in its header: `sku` and `quantity`. There are **no additional instance fields declared** in the body.
+2. `PREFIX` is assigned in the static initializer; both `first` and `second` share the `"ITEM"` string in the `label()` method.
+3. The compact constructor uses `sku = sku.strip()` to normalize the **parameter**; after the body, the compiler assigns it to the corresponding component field. Thus both objects have `sku() == "Pen"` in string value and `quantity() == 2`.
+4. `first.equals(second)` is `true` because the two records have the same type and equal component values. The static counter `CREATED` is **not part of the record's value contract**, so it does not affect equality.
+5. `CREATED` is `static final`, yet the `AtomicInteger` object it references **has mutable state**. Two valid constructions increment the count to `2`. Two invalid construction attempts throw exceptions before the increment; the final count remains `2`.
+6. `AtomicInteger` is used so incrementing the counter is thread-safe across multiple threads. This is an **example of shared static state**, not a count of live objects still in memory or part of each `Item`'s data.
 
-Mã có các `check(...)` ném `AssertionError` nếu kết quả khác contract. Dòng stdout cuối cùng chỉ xuất hiện khi các trường hợp hợp lệ và ngoại lệ đã được kiểm chứng theo các điều kiện trong `main`.
+The code includes `check(...)` calls that throw `AssertionError` if results deviate from the contract. The final stdout line appears only after both valid cases and exception cases are verified by the assertions in `main`.
 
-## 7. Cần dữ liệu tính toán bổ sung? Dùng instance method
+## 7. Need Additional Computed Data? Use an Instance Method
 
-Nhu cầu thực tế thường là lưu `unitPrice` và `quantity` rồi tính `totalPrice`. Do record không cho thêm instance field `cachedTotal`, hãy xem kết quả dẫn xuất có thực sự cần lưu hay có thể **tính từ components mỗi lần truy cập**.
+A common practical need is storing `unitPrice` and `quantity` and computing `totalPrice`. Since a record does not allow adding a `cachedTotal` instance field, evaluate whether the derived result genuinely needs to be stored or can be **computed from components on each access**.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 record OrderLine(String sku, long unitPrice, int quantity) {
@@ -303,26 +303,26 @@ record OrderLine(String sku, long unitPrice, int quantity) {
 }
 ```
 
-`totalPrice()` là instance method, không khai báo field mới. `Math.multiplyExact` giúp báo `ArithmeticException` nếu phép nhân vượt phạm vi kiểu `long` thay vì âm thầm tràn. Đây là đoạn khai báo record hợp lệ **chưa có `main`**.
+`totalPrice()` is an instance method and declares no new field. `Math.multiplyExact` raises `ArithmeticException` if the product exceeds the `long` range instead of overflowing silently. This is a valid record declaration snippet **without `main`**.
 
-Cân nhắc ba cách thiết kế:
+Consider three design options:
 
-- **Tính khi gọi method:** phù hợp khi phép tính rẻ, chỉ phụ thuộc components và không cần cache.
-- **Đưa vào header:** chỉ phù hợp nếu giá trị bổ sung thực sự là component của mô hình dữ liệu; việc này thay đổi canonical constructor và các hành vi giá trị mặc định.
-- **Dùng class thường hoặc bộ nhớ đệm bên ngoài:** cân nhắc nếu bắt buộc có **trạng thái phụ thuộc từng instance nhưng không phải component**, như cache tính toán có vòng đời riêng. Static map không tự biến thành per-instance field và có thể phát sinh vấn đề đồng thời/rò rỉ bộ nhớ; không dùng vô điều kiện.
+- **Compute on method call:** appropriate when the calculation is inexpensive, depends only on components, and needs no caching.
+- **Place in the header:** appropriate only if the extra value is genuinely a component of the data model; doing so changes the canonical constructor and default value behaviors.
+- **Use a regular class or external cache:** consider this if you strictly require **per-instance state that is not a component**, such as a computed cache with its own lifecycle. A static map does not automatically behave like a per-instance field and can introduce concurrency or memory-leak issues; do not use it indiscriminately.
 
-Quyết định đúng phụ thuộc vào **mô hình giá trị và yêu cầu hiệu năng**, không phải cố vượt qua lỗi compiler của record.
+The right choice depends on the **value model and performance requirements**, not on working around a record compiler error.
 
-## 8. Phân biệt ba thời điểm xử lý
+## 8. Distinguishing Three Execution Phases
 
-| Cơ chế | Thời điểm | Áp dụng cho record? | Tác dụng thích hợp |
+| Mechanism | Timing | Applies to records? | Appropriate purpose |
 | --- | --- | --- | --- |
-| Static field initializer hoặc `static { ... }` | Khi **class được khởi tạo** | **Có** | Chuẩn bị dữ liệu dùng chung, hằng cấu hình cấp class |
-| Instance initializer `{ ... }` trực tiếp trong body | Trong class thường, mỗi lần khởi tạo instance | **Không** | Không dùng cho record |
-| Canonical constructor, nhất là dạng compact | Mỗi lần tạo record bằng constructor | **Có** | Kiểm tra, chuẩn hóa, sao chép phòng vệ các component |
-| Instance method | Khi được gọi trên một record instance | **Có** | Tính/biểu diễn dữ liệu từ components |
+| Static field initializer or `static { ... }` | When the **class is initialized** | **Yes** | Preparing shared data, class-level configuration constants |
+| Instance initializer `{ ... }` directly in body | In regular classes, on each instance creation | **No** | Not available in records |
+| Canonical constructor, especially compact form | Each time a record is created via constructor | **Yes** | Validating, normalizing, defensively copying components |
+| Instance method | When invoked on a record instance | **Yes** | Computing/presenting data from components |
 
-**Khác biệt quan trọng trong mã nguồn:**
+**Important distinction in source code:**
 
 ```java
 record Example(int value) {
@@ -341,11 +341,11 @@ record Example(int value) {
 }
 ```
 
-Không nhầm `Example { ... }` với một initializer thông thường: việc có tên record trước dấu `{` xác định đó là compact canonical constructor. Cũng không nhầm `static { ... }` với initializer theo từng đối tượng.
+Do not confuse `Example { ... }` with an ordinary initializer: having the record name before `{` identifies it as a compact canonical constructor. Also do not confuse `static { ... }` with a per-object initializer.
 
-### Static context không có `this` của instance
+### Static Context Has No Instance `this`
 
-Trong static initializer và static method, không có `this` trỏ đến một `Example` cụ thể. Bạn không thể truy cập trực tiếp component field `value` theo cách cần instance:
+Inside a static initializer or static method, there is no `this` pointing to a specific `Example`. You cannot directly access the `value` component field in a way that requires an instance:
 
 ```java
 record Wrong(int value) {
@@ -356,7 +356,7 @@ record Wrong(int value) {
 }
 ```
 
-Đây là mã **cố ý sai**. Nếu muốn xử lý một giá trị của đối tượng, dùng canonical constructor hoặc instance method, hoặc truyền một instance vào phương thức static:
+This code is **intentionally invalid**. To work with an object's value, use the canonical constructor or an instance method, or pass an instance into a static method:
 
 ```java
 record Example(int value) {
@@ -366,42 +366,42 @@ record Example(int value) {
 }
 ```
 
-Đây là khai báo hợp lệ: phương thức static không dùng `this`, mà làm việc với instance `e` được truyền tường minh.
+This is a valid declaration: the static method does not use `this`, but operates on the explicitly passed instance `e`.
 
-## 9. Những hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu lầm | Vấn đề | Cách hiểu đúng |
+| Misconception | Issue | Correct understanding |
 | --- | --- | --- |
-| “Record không có instance fields” | Bỏ qua field ngầm của component | Có field ngầm `private final` cho từng component; chỉ **cấm khai báo thêm** |
-| “Thêm `final` thì được khai báo cache riêng” | `final` không đồng nghĩa `static` | Mọi non-static field declaration trong record body đều bị cấm |
-| “Một khối `{ ... }` có thể in log lúc tạo” | Instance initializer bị JLS cấm | Dùng constructor khi logic liên quan từng lần khởi tạo |
-| “Compact constructor là instance initializer hợp lệ” | Nhầm hai cú pháp và cơ chế gán | `RecordName { ... }` là canonical constructor; compiler gán fields sau thân |
-| “Khối `static` chạy với mỗi `new`” | Nhầm khởi tạo class với instance | Static initializer chạy ở bước class initialization |
-| “Static counter thuộc về mỗi record” | Tất cả instances cùng tham chiếu dữ liệu static | Static state chia sẻ, không tham gia `equals`/`hashCode` mặc định |
-| “Không viết được instance method trong record” | Nhầm cấm state bổ sung với cấm hành vi | Instance method được phép, có thể dùng components và trả giá trị tính toán |
-| “Chỉ cần đặt cache vào header cho hết lỗi” | Có thể thay đổi mô hình giá trị không chủ ý | Cân nhắc tính động hoặc class thường; thêm component chỉ khi có ý nghĩa nghiệp vụ |
-| “Field của record `final` nên list bên trong tự bất biến” | `final` chỉ cố định tham chiếu | Dùng phòng vệ như `List.copyOf` khi cần; lưu ý sao chép nông |
-| “Khởi tạo bằng static factory bỏ qua constructor” | Factory vẫn gọi đường khởi tạo record | Giữ invariant trong canonical constructor để mọi đường `new` đều hợp lệ |
+| "Records have no instance fields" | Ignores implicit component fields | There is an implicit `private final` field per component; only **extra declarations** are forbidden |
+| "Adding `final` lets me declare a private cache" | `final` does not mean `static` | All non-static field declarations in the record body are forbidden |
+| "A `{ ... }` block can log at creation time" | Instance initializers are forbidden by the JLS | Use the constructor for per-construction logic |
+| "A compact constructor is a valid instance initializer" | Confuses two syntaxes and assignment rules | `RecordName { ... }` is the canonical constructor; the compiler assigns fields after its body |
+| "A `static` block runs for every `new`" | Confuses class initialization with instance construction | Static initializers run during class initialization |
+| "A static counter belongs to each record" | All instances reference the same static data | Static state is shared and does not participate in default `equals`/`hashCode` |
+| "You cannot write instance methods in a record" | Confuses forbidding extra state with forbidding behavior | Instance methods are allowed and can use components and return computed values |
+| "Just put the cache in the header to fix the error" | May unintentionally alter the value model | Consider on-demand computation or a regular class; add components only when domain-meaningful |
+| "Record fields are `final`, so a list inside is immutable" | `final` only fixes the reference | Use defensive copying such as `List.copyOf` when needed; remember shallow copying |
+| "Creating via a static factory bypasses the constructor" | Factories still call a record construction path | Keep invariants in the canonical constructor so every `new` path is valid |
 
-## 10. Bài thực hành
+## 10. Practice Exercise
 
-Thiết kế `record CartLine(String productId, int quantity, long unitPrice)` với yêu cầu:
+Design `record CartLine(String productId, int quantity, long unitPrice)` with the following requirements:
 
-1. Có constant cấp lớp `private static final int MAX_QUANTITY = 1000;`.
-2. Dùng compact canonical constructor từ chối `null`, mã sản phẩm rỗng sau khi `strip()`, `quantity` ngoài miền `1..1000` và `unitPrice` âm.
-3. Có instance method `long subtotal()`, tính bằng `Math.multiplyExact(unitPrice, quantity)`.
-4. Có static factory `static CartLine one(String id, long price)` gọi `new CartLine(id, 1, price)`.
-5. Nếu muốn theo dõi số lần tạo record hợp lệ trong bài thực hành, dùng `static AtomicInteger`; chỉ tăng sau các kiểm tra đầu vào. Giải thích vì sao biến này **không** phải số instance hiện còn trong bộ nhớ.
-6. Viết dữ liệu kiểm chứng cho `quantity = 0, 1, 1000, 1001`; `productId = null`, chuỗi trắng; `unitPrice = -1, 0` và số lớn gây tràn trong `subtotal()`.
+1. Include a class-level constant `private static final int MAX_QUANTITY = 1000;`.
+2. Use a compact canonical constructor to reject `null`, an empty product ID after `strip()`, `quantity` outside `1..1000`, and negative `unitPrice`.
+3. Include an instance method `long subtotal()` computed with `Math.multiplyExact(unitPrice, quantity)`.
+4. Include a static factory `static CartLine one(String id, long price)` calling `new CartLine(id, 1, price)`.
+5. If you want to track valid record creations in this exercise, use a `static AtomicInteger`; increment it only after input checks pass. Explain why this variable is **not** the number of instances currently alive in memory.
+6. Write test inputs covering `quantity = 0, 1, 1000, 1001`; `productId = null`, whitespace-only string; `unitPrice = -1, 0`; and large numbers triggering overflow in `subtotal()`.
 
-Thử cố ý thêm `private long subtotalCache;` và một instance initializer `{ ... }`. Dự đoán chúng **không biên dịch**, trong khi một static initializer và instance method hợp lệ. Sau đó xóa hai phần sai và biên dịch lại.
+Try intentionally adding `private long subtotalCache;` and an instance initializer `{ ... }`. Predict that both **fail to compile**, while a static initializer and an instance method are valid. Then delete the two invalid parts and recompile.
 
-**Tiêu chí hoàn thành:** Bạn xác định được đâu là field ngầm từ header, đâu là field bị cấm, điểm đặt khởi tạo theo từng instance và điểm đặt khởi tạo cấp lớp; đồng thời giải thích được vì sao kết quả từ instance method không nhất thiết phải lưu thành một trường mới.
+**Completion criteria:** You can identify which fields are implicit from the header, which fields are forbidden, where per-instance initialization belongs versus class-level initialization, and why an instance method's result does not necessarily need to be stored as a new field.
 
-## Nguồn kiểm chứng
+## Verification Sources
 
-- [Java Language Specification, `8.10.2 Record Body Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.2): quy tắc cấm non-static fields và instance initializers.
-- [Oracle Java SE 17 — Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): static fields, static initializers, methods và hạn chế của record.
-- [dev.java — Using Records to Model Immutable Data](https://dev.java/learn/records/): cách tổ chức component, constructor và tính bất biến.
+- [Java Language Specification, `8.10.2 Record Body Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.2): rules forbidding non-static fields and instance initializers.
+- [Oracle Java SE 17 — Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): static fields, static initializers, methods, and record restrictions.
+- [dev.java — Using Records to Model Immutable Data](https://dev.java/learn/records/): organizing components, constructors, and immutability.
 
-**Ghi nhớ:** Trạng thái riêng của mỗi record được công bố trong **header** và được lưu qua các component fields do compiler cung cấp. Body record có thể bổ sung **hành vi**, **constructor**, **thành viên static** và **static initializer**, nhưng **không được khai báo thêm instance fields hay instance initializer**.
+**Key takeaway:** Each record's per-instance state is declared in its **header** and stored in compiler-provided component fields. A record body can add **behavior**, **constructors**, **static members**, and **static initializers**, but **cannot declare additional instance fields or instance initializers**.

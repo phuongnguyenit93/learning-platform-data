@@ -1,39 +1,39 @@
-# `switch` với `String`: so sánh nội dung và phân biệt chữ hoa, chữ thường
+# `switch` with `String`: Content Comparison and Case Sensitivity
 
-## 1. Điều quan trọng nhất cần hiểu
+## 1. The most important thing to understand
 
-Từ Java 7, `switch` có thể nhận biểu thức kiểu `String`. Khi một giá trị `String` đi vào `switch`, Java tìm nhãn `case` có **nội dung chuỗi bằng với giá trị đầu vào**, theo quy tắc của `String.equals(Object)`. Phép so sánh này **phân biệt chữ hoa và chữ thường** (case-sensitive), đồng thời xét cả khoảng trắng và ký tự Unicode thực tế.
+Since Java 7, `switch` can accept an expression of type `String`. When a `String` value enters `switch`, Java looks for a `case` label whose **string content equals the input value**, following the rules of `String.equals(Object)`. This comparison is **case-sensitive**, and also considers whitespace and actual Unicode characters.
 
 ```java
 String command = "START";
 
 switch (command) {
     case "START":
-        System.out.println("Bắt đầu");
+        System.out.println("Start");
         break;
     case "STOP":
-        System.out.println("Dừng");
+        System.out.println("Stop");
         break;
     default:
-        System.out.println("Không biết lệnh");
+        System.out.println("Unknown command");
 }
 ```
 
-Ở đoạn trên, chương trình chọn `case "START"`. Nếu `command` là `"start"` hoặc `"Start"`, chương trình đi vào `default` vì các chuỗi này **khác** `"START"` theo `String.equals`.
+In the snippet above, the program selects `case "START"`. If `command` is `"start"` or `"Start"`, the program enters `default` because these strings **differ** from `"START"` according to `String.equals`.
 
-Đây là hành vi được đặc tả trong Java và vẫn áp dụng ở Java hiện đại. Cú pháp `case:`/`break` truyền thống của Java 7 cũng vẫn được hỗ trợ; ngoài ra, Java mới còn có biểu thức `switch` với dấu `->`, nhưng **quy tắc so sánh String chính xác vẫn như vậy**.
+This is specified Java behavior and still applies in modern Java. The traditional Java 7 `case:`/`break` syntax is also still supported; additionally, newer Java has `switch` expressions with `->`, yet the **exact String comparison rule remains the same**.
 
-## 2. So sánh nội dung khác so sánh tham chiếu
+## 2. Content comparison vs. reference comparison
 
-Java có hai kiểu so sánh dễ bị nhầm:
+Java has two forms of comparison that are easily confused:
 
-| Cách viết | Đang so sánh điều gì? | Khi dùng với `String` |
+| Syntax | What Is Being Compared? | When Used with `String` |
 | --- | --- | --- |
-| `a == b` | Hai tham chiếu có trỏ tới **cùng đối tượng** hay không | Không phù hợp để kiểm tra hai chuỗi có cùng nội dung |
-| `a.equals(b)` | Nội dung chuỗi có bằng nhau theo `String.equals` hay không | Phân biệt chữ hoa và chữ thường |
-| `a.equalsIgnoreCase(b)` | Nội dung chuỗi có tương ứng khi bỏ qua khác biệt hoa/thường theo quy tắc API hay không | Không phải quy tắc mặc định của `switch` |
+| `a == b` | Whether two references point to the **same object** | Unsuitable for checking whether two strings have the same content |
+| `a.equals(b)` | Whether string contents are equal per `String.equals` | Case-sensitive |
+| `a.equalsIgnoreCase(b)` | Whether string contents match when ignoring case differences per API rules | Not the default rule of `switch` |
 
-Ví dụ:
+Example:
 
 ```java
 String literal = "START";
@@ -45,15 +45,15 @@ System.out.println(literal.equals("start"));               // false
 System.out.println(literal.equalsIgnoreCase("start"));     // true
 ```
 
-`new String("START")` tạo một đối tượng khác, nên `==` với literal thường cho `false`; `equals` vẫn cho `true` vì ký tự của hai chuỗi giống nhau. Ngược lại, literal có thể được *intern* nên đôi khi `"START" == "START"` cũng cho `true`. Kết quả đó **không biến `==` thành cách so sánh nội dung đáng tin cậy**.
+`new String("START")` creates a different object, so `==` with the literal usually yields `false`; `equals` still yields `true` because the characters of both strings are identical. Conversely, literals can be *interned*, so sometimes `"START" == "START"` also yields `true`. That result **does not turn `==` into a reliable way to compare content**.
 
-`switch` với `String` tuân theo **ngữ nghĩa của `equals`**, không tuân theo `==`. Vì vậy, `switch (new String("START"))` vẫn khớp `case "START"`.
+`switch` with `String` follows the **semantics of `equals`**, not `==`. Therefore, `switch (new String("START"))` still matches `case "START"`.
 
-## 3. `switch` phân biệt chữ hoa/chữ thường như thế nào?
+## 3. How does `switch` distinguish case?
 
-`String.equals` so sánh nội dung chính xác (chuỗi các đơn vị mã UTF-16), không tự đổi chữ thường sang chữ hoa, không bỏ dấu và không tự loại khoảng trắng.
+`String.equals` compares exact content (the sequence of UTF-16 code units); it does not automatically convert lowercase to uppercase, strip accents, or remove whitespace.
 
-Với bộ nhãn:
+Given the label set:
 
 ```java
 switch (status) {
@@ -68,53 +68,53 @@ switch (status) {
 }
 ```
 
-| `status` | Nhánh được chọn | Vì sao? |
+| `status` | Selected Branch | Why? |
 | --- | --- | --- |
-| `"READY"` | `case "READY"` | Nội dung trùng chính xác |
-| `"ready"` | `case "ready"` | Đây là chuỗi khác `"READY"` |
-| `"Ready"` | `default` | Không trùng chuỗi nào |
-| `"READY "` | `default` | Có thêm dấu cách cuối |
-| `" READY"` | `default` | Có thêm dấu cách đầu |
-| `""` | `default` | Chuỗi rỗng không có nhãn tương ứng |
+| `"READY"` | `case "READY"` | Exact content match |
+| `"ready"` | `case "ready"` | Different string from `"READY"` |
+| `"Ready"` | `default` | Matches no string |
+| `"READY "` | `default` | Has a trailing space |
+| `" READY"` | `default` | Has a leading space |
+| `""` | `default` | Empty string has no matching label |
 
-**Hai nhãn `"READY"` và `"ready"` hoàn toàn có thể cùng tồn tại** vì giá trị của chúng khác nhau. Nhưng hai `case "READY"` giống hệt nhau trong cùng `switch` sẽ gây **lỗi biên dịch do nhãn trùng**.
+**Both labels `"READY"` and `"ready"` can coexist** because their values differ. However, two identical `case "READY"` labels in the same `switch` cause a **compile-time duplicate label error**.
 
-Cần phân biệt ba ý: **cùng nội dung**, **cùng chữ hoa/thường**, và **cùng tham chiếu đối tượng**. `switch` xét hai ý đầu thông qua `String.equals`; tham chiếu là đối tượng nào không làm thay đổi nhánh được chọn.
+Distinguish three ideas: **same content**, **same casing**, and **same object reference**. `switch` checks the first two through `String.equals`; which object reference it is does not change the selected branch.
 
-## 4. Cơ chế khớp chuỗi và va chạm `hashCode`
+## 4. String-matching mechanism and `hashCode` collisions
 
-Một trình biên dịch Java có thể biến `switch (String)` thành mã dựa trên `String.hashCode()` kết hợp với phép so sánh nội dung. Đó là **chi tiết triển khai có thể khác giữa các trình biên dịch**, không phải quy tắc nghiệp vụ của `switch`.
+A Java compiler may translate `switch (String)` into code based on `String.hashCode()` combined with content comparison. That is an **implementation detail that can vary across compilers**, not a business rule of `switch`.
 
-Hai chuỗi khác nhau vẫn có thể có cùng mã băm:
+Two different strings can still have the same hash code:
 
 ```java
 System.out.println("FB".hashCode() == "Ea".hashCode()); // true
 System.out.println("FB".equals("Ea"));                  // false
 ```
 
-Dù cùng `hashCode`, chương trình dưới đây vẫn phân biệt đúng hai `case`:
+Despite having the same `hashCode`, the program below still distinguishes the two `case` labels accurately:
 
 ```java
 String key = "Ea";
 switch (key) {
     case "FB":
-        System.out.println("Nhánh FB");
+        System.out.println("Branch FB");
         break;
     case "Ea":
-        System.out.println("Nhánh Ea");
+        System.out.println("Branch Ea");
         break;
     default:
-        System.out.println("Khác");
+        System.out.println("Other");
 }
 ```
 
-Kết quả là `Nhánh Ea`. Vì vậy, **không nên suy luận rằng `switch` chỉ kiểm tra hash**, và càng không nên tự xây logic tương đương bằng cách so sánh riêng `hashCode()`.
+The result is `Branch Ea`. Therefore, **do not conclude that `switch` only checks hashes**, and certainly do not build equivalent logic by comparing `hashCode()` alone.
 
-## 5. Chương trình Java 17+ đầy đủ, chạy được
+## 5. Complete, runnable Java 17+ program
 
-Ví dụ sau dùng cú pháp `switch` với `String` truyền thống để minh họa chính xác cơ chế so sánh vốn đã có từ Java 7. Chương trình xử lý cả đầu vào nguyên bản và cách nhận lệnh không phân biệt chữ hoa/thường.
+The following example uses traditional `switch` with `String` syntax to accurately illustrate the comparison mechanism that has existed since Java 7. The program handles both verbatim input and case-insensitive command acceptance.
 
-Tạo tệp **`StringSwitchComparisonDemo.java`**:
+Create the file **`StringSwitchComparisonDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -179,14 +179,14 @@ public final class StringSwitchComparisonDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac StringSwitchComparisonDemo.java
 java StringSwitchComparisonDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 START=start
@@ -203,41 +203,41 @@ FB=fb
 Ea=ea
 ```
 
-Giải thích các điểm dễ nhầm:
+Explanation of commonly confused points:
 
-1. `exact("START")` tìm đúng nhãn `"START"`; `exact("start")` không tìm được do khác chữ hoa/thường.
-2. Chuỗi được tạo bằng `new String("START")` vẫn khớp `case "START"`, dù `input == "START"` là `false`.
-3. `equalsIgnoreCase` có thể cho `true` với `"start"` và `"START"`, nhưng `switch` **không tự sử dụng** phương thức này.
-4. `insensitive("sTaRt")` đổi chữ về hoa theo `Locale.ROOT` trước khi đưa vào `switch`, nên nhận lệnh thành công.
-5. `exact("START ")` không trùng vì có thêm khoảng trắng.
-6. `exact(null)` trả `"missing"` nhờ kiểm tra `null` **trước khi** thực hiện `switch`.
-7. Hai chuỗi `"FB"` và `"Ea"` va chạm hash nhưng vẫn vào hai nhánh riêng.
+1. `exact("START")` finds the `"START"` label; `exact("start")` does not due to case sensitivity.
+2. A string created with `new String("START")` still matches `case "START"`, even though `input == "START"` is `false`.
+3. `equalsIgnoreCase` can return `true` for `"start"` and `"START"`, but `switch` **does not use this method automatically**.
+4. `insensitive("sTaRt")` uppercases using `Locale.ROOT` before entering `switch`, so it accepts the command.
+5. `exact("START ")` does not match because of the trailing space.
+6. `exact(null)` returns `"missing"` thanks to the `null` check **before** executing `switch`.
+7. The two strings `"FB"` and `"Ea"` collide on hash yet still enter two separate branches.
 
-## 6. Nếu cần so sánh **không** phân biệt hoa/thường
+## 6. If you need case-**insensitive** comparison
 
-Cú pháp `case "START":` **luôn là so sánh chính xác**. Không có tuỳ chọn tích hợp dạng “ignore case” cho một `switch` thông thường. Cần xác định yêu cầu của dữ liệu để chọn cách xử lý.
+The `case "START":` syntax is **always an exact comparison**. There is no built-in "ignore case" option for a standard `switch`. You need to determine the data requirements to choose how to handle it.
 
-### 6.1. Chỉ kiểm tra một hay vài giá trị: `equalsIgnoreCase`
+### 6.1. Checking only one or a few values: `equalsIgnoreCase`
 
 ```java
 String command = "sTaRt";
 
 if ("START".equalsIgnoreCase(command)) {
-    System.out.println("Lệnh bắt đầu");
+    System.out.println("Start command");
 } else if ("STOP".equalsIgnoreCase(command)) {
-    System.out.println("Lệnh dừng");
+    System.out.println("Stop command");
 } else {
-    System.out.println("Lệnh khác");
+    System.out.println("Other command");
 }
 ```
 
-Đặt hằng chuỗi ở phía gọi `equalsIgnoreCase` giúp an toàn nếu `command == null`: phương thức trả `false`. Với `equals` cũng tương tự: `"START".equals(command)` tránh gọi phương thức trên tham chiếu `null`.
+Putting the string literal on the receiver side of `equalsIgnoreCase` is safe if `command == null`: the method returns `false`. The same applies to `equals`: `"START".equals(command)` avoids calling a method on a `null` reference.
 
-`equalsIgnoreCase` so sánh không phụ thuộc `Locale`, phù hợp cho một số phép so sánh đơn giản. Nó **không phải** quy trình chuẩn hoá văn bản theo mọi ngôn ngữ, không tự bỏ dấu và không có nghĩa rằng mọi cách viết Unicode tương đương ngữ nghĩa đều được gộp lại.
+`equalsIgnoreCase` compares independently of `Locale`, suitable for some simple comparisons. It is **not** a text normalization pipeline for all languages, does not strip accents automatically, and does not imply that all semantically equivalent Unicode spellings are merged.
 
-### 6.2. Nhiều nhãn: chuẩn hoá đầu vào rồi `switch`
+### 6.2. Multiple labels: normalize input then `switch`
 
-Với tập lệnh máy nhỏ, được định nghĩa bằng ký tự ASCII như `START`/`STOP`, có thể chuyển đầu vào về cùng dạng chữ:
+For a small machine command set defined with ASCII characters like `START`/`STOP`, you can convert input to a uniform case:
 
 ```java
 import java.util.Locale;
@@ -247,57 +247,57 @@ String command = "sTaRt";
 if (command != null) {
     switch (command.toUpperCase(Locale.ROOT)) {
         case "START":
-            System.out.println("Lệnh bắt đầu");
+            System.out.println("Start command");
             break;
         case "STOP":
-            System.out.println("Lệnh dừng");
+            System.out.println("Stop command");
             break;
         default:
-            System.out.println("Lệnh khác");
+            System.out.println("Other command");
     }
 }
 ```
 
-- `Locale.ROOT` biểu thị quy tắc chuyển chữ **không phụ thuộc ngôn ngữ của máy đang chạy**, phù hợp để chuẩn hoá những mã lệnh nội bộ có quy tắc cố định.
-- Với input `"sTaRt"`, kết quả chuẩn hoá là `"START"` rồi khớp `case "START"`.
-- **Chuẩn hoá đúng một lần trước `switch`**, tránh nhân bản nhiều biến thể của mỗi `case`.
-- Đây là lựa chọn tốt cho **mã lệnh ASCII được đặc tả là không phân biệt hoa/thường**. Không mặc định rằng mọi tên riêng, từ tự nhiên, chuỗi Unicode hoặc định danh đều có cùng quy tắc tương đương.
+- `Locale.ROOT` specifies a case-conversion rule **independent of the host machine's language**, suitable for normalizing internal command codes with fixed rules.
+- With input `"sTaRt"`, the normalized result is `"START"`, which then matches `case "START"`.
+- **Normalize exactly once before `switch`**, avoiding duplicating multiple variants of each `case`.
+- This is a good choice for **ASCII command codes specified as case-insensitive**. Do not assume all proper names, natural-language words, Unicode strings, or identifiers share the same equivalence rules.
 
-**Tránh dùng `command.toUpperCase()` không có `Locale` cho mã lệnh dùng xuyên máy/địa phương.** Phương thức không có đối số phụ thuộc locale mặc định của tiến trình; ví dụ quy tắc chữ `i` trong tiếng Thổ Nhĩ Kỳ có thể tạo kết quả khác. Cần một chuẩn cố định, vì vậy dùng `Locale.ROOT` cho token máy; khi xử lý ngôn ngữ tự nhiên, dùng locale và quy tắc đối chiếu phù hợp với bài toán.
+**Avoid calling `command.toUpperCase()` without a `Locale` for cross-machine/cross-region command codes.** The no-arg method depends on the process's default locale; for example, Turkish `i` rules can produce different results. A fixed standard is needed, so use `Locale.ROOT` for machine tokens; when handling natural language, use the locale and collation rules appropriate to the task.
 
-### 6.3. Không tự động loại khoảng trắng hoặc bỏ dấu
+### 6.3. Do not automatically strip whitespace or accents
 
-`"START "` khác `"START"`. Chỉ thêm `trim()` hoặc `strip()` nếu đặc tả đầu vào thực sự cho phép bỏ khoảng trắng. `strip()` có trên Java 11+, phân loại khoảng trắng theo Unicode; `trim()` dùng quy tắc cũ hẹp hơn. Chọn API theo yêu cầu, không “sửa” dữ liệu âm thầm.
+`"START "` differs from `"START"`. Only add `trim()` or `strip()` if the input specification genuinely allows ignoring whitespace. `strip()` exists on Java 11+ and classifies whitespace per Unicode; `trim()` uses an older, narrower rule. Choose the API per requirements, rather than "fixing" data silently.
 
-Với tiếng Việt hoặc chuỗi Unicode, hai cách mã hoá nhìn gần giống nhau có thể khác về chuỗi đơn vị mã. Chẳng hạn ký tự `"é"` dạng dựng sẵn và tổ hợp `"e"` + dấu kết hợp có thể hiển thị giống nhưng `String.equals` cho `false`. Nếu hệ thống yêu cầu đối chiếu theo dạng Unicode chuẩn, hãy chuẩn hoá **theo hợp đồng** (chẳng hạn `java.text.Normalizer.Form.NFC`) trước khi so sánh; `switch` tự nó không làm việc này.
+With Vietnamese or Unicode strings, two visually near-identical encodings can differ in their code-unit sequence. For example, precomposed `"é"` and the sequence `"e"` + combining acute accent can render identically while `String.equals` returns `false`. If the system requires matching in canonical Unicode form, normalize **per contract** (such as `java.text.Normalizer.Form.NFC`) before comparing; `switch` itself does not do this.
 
-Cũng cần phân biệt **bỏ qua hoa/thường** với **bỏ dấu tiếng Việt**: hai việc này không giống nhau. Không nên dùng cách chuyển chữ hoặc xoá dấu tùy tiện cho định danh, dữ liệu bảo mật hay mã cần khớp chính xác.
+Also distinguish **case-insensitivity** from **stripping Vietnamese diacritics**: these two are not the same. You should not arbitrarily fold case or strip accents for identifiers, security data, or codes requiring exact matches.
 
-## 7. `null`, `default` và phạm vi phiên bản Java
+## 7. `null`, `default`, and Java version scope
 
-Trong **`switch (String)` kiểu Java 7**, selector bằng `null` gây `NullPointerException`, **không đi vào `default`**. Vì vậy:
+In **Java 7-style `switch (String)`**, a `null` selector causes `NullPointerException` and **does not enter `default`**. Therefore:
 
 ```java
 String command = null;
 
-// switch (command) { // Nếu chạy theo dạng Java 7 không có case null:
-//     default: System.out.println("Không xác định");
-// } // sẽ ném NullPointerException
+// switch (command) { // If run in Java 7 style without case null:
+//     default: System.out.println("Unknown");
+// } // throws NullPointerException
 
 if (command == null) {
-    System.out.println("Thiếu lệnh");
+    System.out.println("Missing command");
 } else {
     switch (command) {
         case "START":
-            System.out.println("Lệnh bắt đầu");
+            System.out.println("Start command");
             break;
         default:
-            System.out.println("Lệnh khác");
+            System.out.println("Other command");
     }
 }
 ```
 
-Từ **Java 21**, cú pháp `switch` có hỗ trợ `case null` để chủ động xử lý `null`; đây là khả năng mới của Java, **không sử dụng được khi biên dịch với Java 7 hay `--release 17`**. Ví dụ riêng cho **Java 21+**:
+Starting in **Java 21**, `switch` syntax supports `case null` to handle `null` explicitly; this is a newer Java capability and **cannot be used when compiling with Java 7 or `--release 17`**. Separate example for **Java 21+**:
 
 ```java
 static String classify(String value) {
@@ -309,41 +309,41 @@ static String classify(String value) {
 }
 ```
 
-Dù dùng kiểu `switch` nào, nhãn `default` có nghĩa “không khớp nhãn khác” và **không mang ý nghĩa “bỏ qua chữ hoa/thường”**. Nó cũng không tự sửa các lỗi đầu vào.
+Regardless of which `switch` form you use, the `default` label means "matched no other label" and **does not mean "ignore case"**. Nor does it automatically repair input errors.
 
-## 8. Quy tắc `case` và những nhầm lẫn khi triển khai
+## 8. `case` rules and implementation confusions
 
-### 8.1. Nhãn `case` là hằng chuỗi tại thời điểm biên dịch
+### 8.1. A `case` label is a compile-time string constant
 
-`case` nhận **biểu thức hằng** có giá trị `String`, không được dùng chuỗi chỉ xác định khi chạy chương trình:
+`case` accepts a **constant expression** with a `String` value; you cannot use a string determined only at runtime:
 
 ```java
-static final String START = "START"; // hằng compile-time
+static final String START = "START"; // compile-time constant
 
-// Hợp lệ bên trong một phương thức:
+// Valid inside a method:
 switch (command) {
     case START:
-        System.out.println("Bắt đầu");
+        System.out.println("Start");
         break;
     default:
-        System.out.println("Khác");
+        System.out.println("Other");
 }
 ```
 
-Ở đây `START` là hằng `static final` được khởi tạo bằng literal. Ngược lại:
+Here `START` is a `static final` constant initialized with a literal. Conversely:
 
 ```java
 String dynamic = System.getenv("COMMAND");
 
 // switch (command) {
-//     case dynamic:        // sai: dynamic không phải hằng compile-time
+//     case dynamic:        // wrong: dynamic is not a compile-time constant
 //         break;
 // }
 ```
 
-Không thể viết `case command.equalsIgnoreCase("START"):` để thay đổi cách so sánh của `switch`: nhãn `case` cần hằng phù hợp với kiểu selector, còn `equalsIgnoreCase` trả `boolean` và phụ thuộc dữ liệu lúc chạy.
+You cannot write `case command.equalsIgnoreCase("START"):` to alter how `switch` compares: `case` labels need a constant compatible with the selector type, whereas `equalsIgnoreCase` returns `boolean` and depends on runtime data.
 
-### 8.2. Cú pháp cũ cần xử lý `break` hoặc `return` đúng
+### 8.2. Legacy syntax requires proper `break` or `return` handling
 
 ```java
 switch (command) {
@@ -358,9 +358,9 @@ switch (command) {
 }
 ```
 
-Trong `switch` kiểu dấu hai chấm, **thiếu `break` hoặc `return` có thể làm lệnh chạy tiếp sang nhánh sau** (*fall-through*), kể cả khi giá trị đầu vào không khớp nhãn tiếp theo. Hành vi này không phải do so sánh chuỗi bị lỗi.
+In a colon-style `switch`, **omitting `break` or `return` can cause execution to continue into the next branch** (*fall-through*), even when the input value does not match the subsequent label. This behavior is not caused by faulty string comparison.
 
-Có thể cố ý gom hai giá trị để thực hiện chung một thao tác:
+You can intentionally group two values to perform a shared operation:
 
 ```java
 switch (command) {
@@ -373,57 +373,57 @@ switch (command) {
 }
 ```
 
-Chỉ gom các giá trị được đặc tả là đồng nghĩa; đừng đưa `"start"` vào chỉ để “đoán” đầu vào không phân biệt chữ hoa/thường, vì sẽ khó quản lý khi có nhiều nhãn.
+Only group values specified as synonyms; do not add `"start"` just to "guess" case-insensitive input, as that becomes hard to manage when there are many labels.
 
-### 8.3. Phân biệt giới hạn phiên bản với tính đúng đắn
+### 8.3. Distinguishing version boundaries from correctness
 
-- **Java 7+:** `switch` nhận `String` và phân nhánh theo nội dung `equals`, case-sensitive. Cú pháp truyền thống vẫn hợp lệ ngày nay.
-- **Java 14+:** biểu thức `switch` và dạng mũi tên `->` là cú pháp chuẩn; khi so sánh với hằng `String`, vẫn dùng quy tắc khớp nội dung chính xác.
-- **Java 21+:** có thể viết `case null` theo ngữ pháp `switch` mới. Luôn kiểm tra phiên bản mục tiêu của ứng dụng trước khi dùng.
+- **Java 7+:** `switch` accepts `String` and branches by `equals` content, case-sensitively. The traditional syntax remains valid today.
+- **Java 14+:** `switch` expressions and the `->` arrow form are standard syntax; when comparing against `String` constants, exact content matching still applies.
+- **Java 21+:** `case null` can be written under the new `switch` grammar. Always check your application's target version before using it.
 
-Bài này tập trung vào **hành vi so sánh của `switch` với `String`**, áp dụng cả khi dùng ngữ pháp truyền thống hoặc dạng mới.
+This lesson focuses on the **comparison behavior of `switch` with `String`**, which applies whether you use the traditional grammar or the newer form.
 
-## 9. Lỗi phổ biến và cách sửa
+## 9. Common errors and fixes
 
-| Lỗi hoặc nhận định sai | Cách hiểu/sửa đúng |
+| Error or Misconception | Correct Understanding / Fix |
 | --- | --- |
-| `switch` dùng `==` để so sánh `String` | Java đặc tả so khớp bằng nội dung, theo `String.equals`. |
-| `case "OK"` cũng nhận `"ok"` | Sai; tự chuẩn hoá theo quy tắc đầu vào hoặc dùng `equalsIgnoreCase` ở nhánh `if`. |
-| Hai đối tượng `String` khác nhau không thể vào cùng `case` | Sai; tham chiếu khác nhau vẫn có thể mang cùng nội dung. |
-| Hai chuỗi có cùng `hashCode()` sẽ vào cùng `case` | Sai; va chạm hash không làm hai chuỗi `equals`. |
-| `default` bắt cả selector bằng `null` trong Java 7 | Sai; sẽ có `NullPointerException` nếu chưa kiểm tra `null`. |
-| `"GO"` và `"GO "` luôn trùng nhau | Sai; khoảng trắng cũng là ký tự của chuỗi. |
-| Dùng `toUpperCase()` ở mọi máy là giống nhau | Không bảo đảm; kết quả có thể phụ thuộc locale mặc định. Với token ASCII, dùng `Locale.ROOT`. |
-| `equalsIgnoreCase` xoá dấu và chuẩn hoá Unicode | Sai; nó giải quyết một kiểu so sánh hoa/thường, không thay mọi quy tắc Unicode/ngôn ngữ. |
-| Đặt `case` bằng biến `String` thông thường | Chỉ hằng biểu thức chuỗi tại lúc biên dịch mới được làm nhãn `case`. |
-| Quên `break` nhưng tưởng `switch` so sánh sai | Sai; nhánh sau có thể chạy do fall-through của cú pháp truyền thống. |
+| `switch` uses `==` to compare `String` | Java specifies content matching, per `String.equals`. |
+| `case "OK"` also accepts `"ok"` | False; normalize per input rules or use `equalsIgnoreCase` in an `if` branch. |
+| Two different `String` objects cannot enter the same `case` | False; different references can still hold the same content. |
+| Two strings with the same `hashCode()` enter the same `case` | False; hash collision does not make two strings `equals`. |
+| `default` catches a `null` selector in Java 7 | False; a `NullPointerException` occurs if `null` was not checked. |
+| `"GO"` and `"GO "` always match | False; whitespace is also a character in the string. |
+| Calling `toUpperCase()` behaves identically on every machine | Not guaranteed; results can depend on the default locale. For ASCII tokens, use `Locale.ROOT`. |
+| `equalsIgnoreCase` strips accents and normalizes Unicode | False; it addresses one form of case comparison, not all Unicode/language rules. |
+| Using a regular `String` variable in `case` | Only compile-time string constant expressions can be `case` labels. |
+| Forgetting `break` and thinking `switch` compared wrongly | False; the next branch may run due to fall-through in traditional syntax. |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** `switch (new String("YES"))` có khớp `case "YES"` không?  
-**Đáp án:** Có. `switch` so sánh **nội dung**, không yêu cầu hai tham chiếu là một đối tượng.
+**Question 1.** Does `switch (new String("YES"))` match `case "YES"`?  
+**Answer:** Yes. `switch` compares **content**, without requiring two references to be the same object.
 
-**Câu 2.** `case "ACTIVE"` có khớp `"active"` không?  
-**Đáp án:** Không. Hai chuỗi khác nhau về chữ hoa/thường.
+**Question 2.** Does `case "ACTIVE"` match `"active"`?  
+**Answer:** No. The two strings differ in casing.
 
-**Câu 3.** Vì sao `"FB"` và `"Ea"` vẫn có thể là hai `case` riêng khi chúng cùng `hashCode`?  
-**Đáp án:** Vì ngữ nghĩa khớp chuỗi là `equals`; hai chuỗi này có nội dung khác nhau.
+**Question 3.** Why can `"FB"` and `"Ea"` still be two separate `case` labels when they share the same `hashCode`?  
+**Answer:** Because string-matching semantics are `equals`; these two strings have different content.
 
-**Câu 4.** Với bộ lệnh ASCII `START`/`STOP`, làm sao cho `"Start"`, `"start"`, `"START"` cùng vào một nhánh mà không viết ba `case`?  
-**Đáp án:** Kiểm tra `null` rồi chuẩn hoá bằng `command.toUpperCase(Locale.ROOT)` trước `switch`.
+**Question 4.** For the ASCII command set `START`/`STOP`, how do `"Start"`, `"start"`, and `"START"` enter the same branch without writing three `case` labels?  
+**Answer:** Check `null` and then normalize with `command.toUpperCase(Locale.ROOT)` before `switch`.
 
-**Câu 5.** `default` có tự xử lý được `null` trong `switch` kiểu Java 7 không?  
-**Đáp án:** Không. Cần guard `null` trước; với Java 21+ có thể dùng `case null` khi mục tiêu biên dịch cho phép.
+**Question 5.** Can `default` automatically handle `null` in a Java 7-style `switch`?  
+**Answer:** No. You need a `null` guard beforehand; with Java 21+, you can use `case null` when the compilation target allows it.
 
-**Câu 6.** Có nên tự chuyển tên người dùng, mật khẩu hoặc mã định danh sang chữ thường trước `switch` không?  
-**Đáp án:** Chỉ khi hợp đồng dữ liệu **nói rõ** rằng giá trị đó không phân biệt hoa/thường. Các chuỗi yêu cầu khớp chính xác phải giữ nguyên.
+**Question 6.** Should you automatically lowercase usernames, passwords, or identifiers before `switch`?  
+**Answer:** Only when the data contract **explicitly states** those values are case-insensitive. Strings requiring exact matching must be preserved intact.
 
-## 11. Ghi nhớ và tài liệu chuẩn
+## 11. Summary and official references
 
-**Ghi nhớ:** `switch (String)` **khớp nội dung như `String.equals`**, nên **phân biệt chữ hoa/thường**; nó không dùng `==`, không bỏ khoảng trắng, không chuẩn hoá ngôn ngữ. Nếu bài toán yêu cầu đối chiếu không phân biệt chữ hoa/thường, hãy thực hiện chính sách đó **tường minh** và phù hợp với dữ liệu đầu vào. Bảo vệ `null` theo phiên bản Java, và nhớ `break`/`return` trong cú pháp `switch` truyền thống.
+**Takeaway:** `switch (String)` **matches content like `String.equals`**, so it is **case-sensitive**; it does not use `==`, does not trim whitespace, and does not perform language normalization. If the problem requires case-insensitive matching, implement that policy **explicitly** and appropriately for the input data. Guard `null` according to your Java version, and remember `break`/`return` in traditional `switch` syntax.
 
-Tài liệu chính thức còn hiệu lực:
+Authoritative official documentation:
 
-- [Java Language Specification, `14.11 — The `switch` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.11): quy tắc so khớp nhãn `case`, bao gồm `String`.
-- [Java SE 17 API — `String.equals` và `String.equalsIgnoreCase`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): ngữ nghĩa của các phương thức so sánh.
-- [Java SE API — `Locale.ROOT`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): locale không phụ thuộc ngôn ngữ khi chuẩn hoá mã lệnh.
+- [Java Language Specification, §14.11 — The `switch` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.11): rules for matching `case` labels, including `String`.
+- [Java SE 17 API — `String.equals` and `String.equalsIgnoreCase`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): semantics of the comparison methods.
+- [Java SE API — `Locale.ROOT`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): language-neutral locale for normalizing command codes.

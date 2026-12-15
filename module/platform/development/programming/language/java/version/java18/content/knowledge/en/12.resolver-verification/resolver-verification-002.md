@@ -1,64 +1,64 @@
-# Kiểm thử trực tiếp resolver và kiểm thử tích hợp qua InetAddress: hai phạm vi cần tách biệt
+# Direct Resolver Testing vs. Integration Testing via InetAddress: Two Scopes to Separate
 
-## 1. Mục tiêu và vấn đề cần phân biệt
+## 1. Objective and the Distinction to Make
 
-Kể từ Java 18, **JEP 418 – Internet-Address Resolution SPI** bổ sung `java.net.spi.InetAddressResolver` và `InetAddressResolverProvider`. Cơ chế này vẫn phù hợp trên JDK hiện đại để kiểm thử phân giải hostname mà không phụ thuộc DNS công cộng.
+Since Java 18, **JEP 418 – Internet-Address Resolution SPI** has added `java.net.spi.InetAddressResolver` and `InetAddressResolverProvider`. This mechanism remains applicable on modern JDKs for testing hostname resolution without depending on public DNS.
 
-Giả sử bảng dữ liệu fixture xác định như sau:
+Suppose a deterministic fixture dataset is defined as follows:
 
-| Tên máy | IPv4 | IPv6 |
+| Host Name | IPv4 | IPv6 |
 | --- | --- | --- |
 | `api.qa.invalid` | `192.0.2.10` | `2001:db8::10` |
-| `db.qa.invalid` | `192.0.2.20` | Không có |
-| `missing.qa.invalid` | Không có | Không có |
+| `db.qa.invalid` | `192.0.2.20` | None |
+| `missing.qa.invalid` | None | None |
 
-`.invalid` là miền dành riêng; `192.0.2.0/24` và `2001:db8::/32` là các dải IP dành cho tài liệu. Các IP ở đây phục vụ kiểm thử ánh xạ, **không dùng để chứng minh kết nối TCP hoặc HTTP thành công**.
+`.invalid` is a reserved domain; `192.0.2.0/24` and `2001:db8::/32` are IP ranges reserved for documentation. The IPs here serve mapping verification and **must not be used to prove successful TCP or HTTP connectivity**.
 
-Ta cần trả lời **hai câu hỏi riêng**:
+We need to answer **two separate questions**:
 
-1. **Bản thân resolver đã đúng hợp đồng?** Khi được truyền `LookupPolicy.IPV6`, nó lọc IPv4; khi yêu cầu `IPV6_FIRST`, nó ưu tiên IPv6; khi không có tên/IP, nó ném `UnknownHostException`; tra cứu ngược trả đúng hostname.
-2. **JVM đã sử dụng resolver đó từ `InetAddress`?** `ServiceLoader` có tìm thấy provider, `get(Configuration)` có được gọi, `InetAddress.getAllByName` có nhận đúng kết quả không?
+1. **Does the resolver itself satisfy its contract?** When passed `LookupPolicy.IPV6`, does it filter out IPv4? When requested with `IPV6_FIRST`, does it prioritize IPv6? When a name or IP is absent, does it throw `UnknownHostException`? Does reverse lookup return the right hostname?
+2. **Did the JVM actually use that resolver from `InetAddress`?** Did `ServiceLoader` find the provider, was `get(Configuration)` called, and did `InetAddress.getAllByName` receive the expected result?
 
-Nếu chỉ kiểm tra (1), sai đường dẫn `META-INF/services` vẫn có thể lọt qua. Nếu chỉ kiểm tra (2), ta không chủ động ép `LookupPolicy` hoặc thử riêng `lookupByAddress(byte[])`.
+If you only test (1), a wrong `META-INF/services` path can still slip through. If you only test (2), you cannot explicitly force `LookupPolicy` or exercise `lookupByAddress(byte[])` directly.
 
-### Sơ đồ hai đường kiểm thử
+### Diagram of the Two Test Paths
 
 ```text
-KIỂM THỬ TRỰC TIẾP (contract)
+DIRECT TESTING (contract)
 Test -> FixedProvider.newResolverForTest()
      -> resolver.lookupByName(hostname, policy)
      -> resolver.lookupByAddress(ipBytes)
-     -> assert dữ liệu, thứ tự, ngoại lệ
+     -> assert data, ordering, exceptions
 
-KIỂM THỬ TÍCH HỢP (SPI)
+INTEGRATION TESTING (SPI)
 Test -> InetAddress.getAllByName(hostname)
-     -> cache/đường phân giải của InetAddress
+     -> InetAddress cache / resolution path
      -> ServiceLoader -> FixedProvider.get(configuration)
-     -> resolver.lookupByName(hostname, policy do JVM chọn)
-     -> assert kết quả và dấu hiệu provider được cài
+     -> resolver.lookupByName(hostname, JVM-selected policy)
+     -> assert result and evidence that provider was installed
 ```
 
-Bộ nhớ đệm có thể khiến một lời gọi `InetAddress` được phục vụ mà không gọi lại resolver. Resolver cấp JVM được lựa chọn khi xảy ra lần phân giải tên đầu tiên sau khi VM hoàn tất khởi động; nhiều lời gọi sau đó không tạo provider mới.
+Caching can cause an `InetAddress` call to be served without calling the resolver again. The JVM-wide resolver is selected when the first name resolution occurs after VM startup completes; subsequent calls do not create a new provider.
 
-## 2. Bảng so sánh phạm vi
+## 2. Scope Comparison Table
 
-| Câu hỏi cần kiểm tra | Gọi trực tiếp `InetAddressResolver` | Gọi qua `InetAddress` |
+| Question to Verify | Direct Call to `InetAddressResolver` | Call via `InetAddress` |
 | --- | --- | --- |
-| Mapping hostname → IP có đúng? | Có | Có |
-| Truyền chính xác `LookupPolicy.IPV4`, `IPV6` và thứ tự? | **Có** | **Không**, JVM tự quyết |
-| Test trực tiếp `lookupByAddress(byte[])`? | **Có** | Không trực tiếp |
-| Kiểm tra ngoại lệ `UnknownHostException`? | Có | Có |
-| Phát hiện thiếu/sai `META-INF/services`? | Không | **Có** |
-| Chứng minh JVM đã chọn custom provider? | Không | **Có** |
-| Bị ảnh hưởng bởi `InetAddress` cache? | Không trong test trực tiếp | Có thể |
-| Cần tiến trình JVM mới khi đổi provider? | Không | **Có** |
-| Mục đích | Contract/unit test | SPI integration/smoke test |
+| Is the hostname → IP mapping correct? | Yes | Yes |
+| Explicitly pass `LookupPolicy.IPV4`, `IPV6`, and ordering? | **Yes** | **No**, JVM decides |
+| Directly test `lookupByAddress(byte[])`? | **Yes** | Not directly |
+| Verify `UnknownHostException`? | Yes | Yes |
+| Detect missing/wrong `META-INF/services`? | No | **Yes** |
+| Prove the JVM selected the custom provider? | No | **Yes** |
+| Affected by `InetAddress` cache? | No in direct tests | Possibly |
+| Requires a fresh JVM process when switching providers? | No | **Yes** |
+| Purpose | Contract/unit test | SPI integration/smoke test |
 
-**Nguyên tắc:** Kiểm thử trực tiếp dùng để phát hiện lỗi trong thuật toán/contract của resolver. Kiểm thử tích hợp dùng để phát hiện lỗi wiring, classpath/module-path, vòng đời và đường gọi `InetAddress`. Cần cả hai khi triển khai resolver thật.
+**Principle:** Direct tests catch bugs in the resolver's algorithm and contract. Integration tests catch wiring, classpath/module-path, lifecycle, and `InetAddress` call-path issues. Both are needed when implementing a real resolver.
 
-## 3. Provider fixture: một nguồn dữ liệu, hai cách kiểm tra
+## 3. Fixture Provider: One Data Source, Two Ways to Test
 
-Các tệp ví dụ dành cho **JDK 18 trở lên**, không cần thư viện ngoài:
+The example files target **JDK 18 or later**, with no external libraries required:
 
 ```text
 resolver-demo/
@@ -70,7 +70,7 @@ resolver-demo/
     java.net.spi.InetAddressResolverProvider
 ```
 
-Tạo `src/demo/resolver/FixedProvider.java`:
+Create `src/demo/resolver/FixedProvider.java`:
 
 ```java
 package demo.resolver;
@@ -101,7 +101,7 @@ public final class FixedProvider extends InetAddressResolverProvider {
 
     private static final AtomicInteger INSTALLATIONS = new AtomicInteger();
 
-    // Constructor công khai, không tham số, theo quy tắc ServiceLoader.
+    // Public no-arg constructor per ServiceLoader rules.
     public FixedProvider() {}
 
     @Override
@@ -116,12 +116,12 @@ public final class FixedProvider extends InetAddressResolverProvider {
         return newResolverForTest();
     }
 
-    // Unit test có thể lấy một resolver mới mà không dùng ServiceLoader.
+    // Unit tests can obtain a fresh resolver without using ServiceLoader.
     public static InetAddressResolver newResolverForTest() {
         return new FixedResolver();
     }
 
-    // Dấu hiệu phục vụ bài tích hợp: JVM đã gọi get(Configuration).
+    // Signal for integration tests: JVM called get(Configuration).
     public static int installations() {
         return INSTALLATIONS.get();
     }
@@ -152,7 +152,7 @@ public final class FixedProvider extends InetAddressResolverProvider {
             if (found.isEmpty()) {
                 throw new UnknownHostException(host);
             }
-            // Dữ liệu được thêm IPv4 trước; đảo nếu muốn IPv6 trước.
+            // Entries are added IPv4 first; reverse if IPv6 is preferred.
             if ((flags & LookupPolicy.IPV6_FIRST) != 0) {
                 Collections.reverse(found);
             }
@@ -165,7 +165,7 @@ public final class FixedProvider extends InetAddressResolverProvider {
             Objects.requireNonNull(address, "address");
             if (address.length != 4 && address.length != 16) {
                 throw new IllegalArgumentException(
-                        "IP phải gồm 4 byte (IPv4) hoặc 16 byte (IPv6)");
+                        "IP must be 4 bytes (IPv4) or 16 bytes (IPv6)");
             }
             if (Arrays.equals(address, API_V4)
                     || Arrays.equals(address, API_V6)) {
@@ -174,23 +174,23 @@ public final class FixedProvider extends InetAddressResolverProvider {
             if (Arrays.equals(address, DB_V4)) {
                 return DB;
             }
-            throw new UnknownHostException("IP không có trong fixture");
+            throw new UnknownHostException("IP not present in fixture");
         }
     }
 }
 ```
 
-Những chi tiết cốt lõi:
+Key details:
 
-- `newResolverForTest()` giúp test trực tiếp một instance mới mà không cài nó làm resolver cấp JVM.
-- `get(Configuration)` là điểm tích hợp mà `InetAddress` sẽ gọi sau khi tìm thấy provider. Biến `INSTALLATIONS` là bằng chứng có thể quan sát được.
-- `InetAddress.getByAddress(host, bytes)` tạo giá trị IP từ byte, **không hỏi DNS**, vì vậy không gây phân giải tên lồng nhau trong resolver.
-- Không chuyển tiếp hostname không có trong fixture tới `configuration.builtinResolver()`: nếu fallback, test có thể phụ thuộc mạng thật.
-- Khi policy không chấp nhận họ địa chỉ nào hiện có, `lookupByName` ném `UnknownHostException`; `lookupByAddress` từ chối byte sai độ dài bằng `IllegalArgumentException`.
+- `newResolverForTest()` lets you directly test a fresh instance without installing it as the JVM-wide resolver.
+- `get(Configuration)` is the integration point that `InetAddress` calls after locating the provider. The `INSTALLATIONS` counter serves as observable evidence.
+- `InetAddress.getByAddress(host, bytes)` creates an IP value from bytes **without querying DNS**, avoiding nested name resolution inside the resolver.
+- Do not forward hostnames absent from the fixture to `configuration.builtinResolver()`: falling back could make tests depend on the real network.
+- When the policy accepts none of the available address families, `lookupByName` throws `UnknownHostException`; `lookupByAddress` rejects invalid byte lengths with `IllegalArgumentException`.
 
-## 4. Test trực tiếp hợp đồng resolver
+## 4. Direct Testing of the Resolver Contract
 
-Tạo `src/demo/resolver/ResolverUnitCheck.java`:
+Create `src/demo/resolver/ResolverUnitCheck.java`:
 
 ```java
 package demo.resolver;
@@ -216,94 +216,94 @@ public final class ResolverUnitCheck {
     private static void expectUnknown(CheckedCall operation) {
         try {
             operation.run();
-            throw new AssertionError("Phải ném UnknownHostException");
+            throw new AssertionError("Must throw UnknownHostException");
         } catch (UnknownHostException expected) {
-            // Đúng kỳ vọng.
+            // Expected.
         }
     }
 
     public static void main(String[] args) throws Exception {
         InetAddressResolver resolver = FixedProvider.newResolverForTest();
 
-        // Nhánh 1: chỉ IPv4, đồng thời thử hostname viết hoa.
+        // Branch 1: IPv4 only, also testing uppercase hostname.
         var onlyV4 = resolver.lookupByName(
                 "API.QA.INVALID", LookupPolicy.of(LookupPolicy.IPV4)).toList();
-        require(onlyV4.size() == 1, "Cần đúng một IP");
-        require(onlyV4.get(0) instanceof Inet4Address, "Sai họ IP");
+        require(onlyV4.size() == 1, "Expected exactly one IP");
+        require(onlyV4.get(0) instanceof Inet4Address, "Wrong IP family");
         require("192.0.2.10".equals(onlyV4.get(0).getHostAddress()),
-                "Sai dữ liệu IPv4");
+                "Wrong IPv4 data");
 
-        // Nhánh 2: yêu cầu cả IPv4/IPv6 nhưng ưu tiên IPv6.
+        // Branch 2: request both IPv4/IPv6 while preferring IPv6.
         var both = resolver.lookupByName("api.qa.invalid", LookupPolicy.of(
                 LookupPolicy.IPV4 | LookupPolicy.IPV6
                 | LookupPolicy.IPV6_FIRST)).toList();
-        require(both.size() == 2, "Cần đúng hai địa chỉ");
-        require(both.get(0) instanceof Inet6Address, "IPv6 phải đứng trước");
-        require(both.get(1) instanceof Inet4Address, "IPv4 phải đứng sau");
+        require(both.size() == 2, "Expected exactly two addresses");
+        require(both.get(0) instanceof Inet6Address, "IPv6 must come first");
+        require(both.get(1) instanceof Inet4Address, "IPv4 must come second");
 
-        // Nhánh 3: reverse lookup trực tiếp trên byte IP.
+        // Branch 3: direct reverse lookup on IP bytes.
         require("api.qa.invalid".equals(
                 resolver.lookupByAddress(new byte[] {(byte) 192, 0, 2, 10})),
-                "Sai kết quả tra cứu ngược");
+                "Wrong reverse lookup result");
 
-        // Nhánh 4: hostname không có trong fixture.
+        // Branch 4: hostname not in fixture.
         var ipv4 = LookupPolicy.of(LookupPolicy.IPV4);
         expectUnknown(() -> resolver.lookupByName(
                 "missing.qa.invalid", ipv4).toList());
 
-        // Nhánh 5: hostname chỉ có IPv4 nhưng yêu cầu duy nhất IPv6.
+        // Branch 5: IPv4-only hostname queried with IPv6 only.
         var ipv6 = LookupPolicy.of(LookupPolicy.IPV6);
         expectUnknown(() -> resolver.lookupByName(
                 "db.qa.invalid", ipv6).toList());
 
-        // Nhánh 6: không có bản ghi reverse.
+        // Branch 6: no reverse record.
         expectUnknown(() -> resolver.lookupByAddress(
                 new byte[] {(byte) 192, 0, 2, 99}));
 
-        // Nhánh 7: độ dài byte không hợp lệ.
+        // Branch 7: invalid byte length.
         try {
             resolver.lookupByAddress(new byte[] {1, 2, 3});
-            throw new AssertionError("Phải ném IllegalArgumentException");
+            throw new AssertionError("Must throw IllegalArgumentException");
         } catch (IllegalArgumentException expected) {
-            // Đúng kỳ vọng.
+            // Expected.
         }
 
         require(FixedProvider.installations() == 0,
-                "Unit test không được kích hoạt đăng ký SPI");
+                "Unit test must not trigger SPI registration");
         System.out.println("PASS: direct resolver contract");
     }
 }
 ```
 
-Bài này kiểm tra đầy đủ cả `lookupByName(String, LookupPolicy)` lẫn `lookupByAddress(byte[])`. Ta cấp trực tiếp cờ `IPV4`, `IPV6`, `IPV6_FIRST`, nên không cần đoán chính sách địa chỉ mà JVM sẽ sử dụng.
+This test thoroughly exercises both `lookupByName(String, LookupPolicy)` and `lookupByAddress(byte[])`. Because we pass `IPV4`, `IPV6`, and `IPV6_FIRST` flags directly, we do not have to guess which address policy the JVM will use.
 
-Trường hợp `LookupPolicy.of` nhận bộ cờ không hợp lệ (không có `IPV4`/`IPV6` hoặc đặt đồng thời `IPV4_FIRST` và `IPV6_FIRST`) phải ném `IllegalArgumentException`. Tuy nhiên, đó là **hợp đồng của lớp JDK `LookupPolicy`**, nên test nó chỉ khi muốn khảo sát API hoặc kiểm tra logic xây policy của ứng dụng; không cần lặp lại trong mọi unit test của resolver.
+Passing an invalid flag combination to `LookupPolicy.of` (neither `IPV4` nor `IPV6`, or both `IPV4_FIRST` and `IPV6_FIRST`) must throw `IllegalArgumentException`. However, that is the **contract of the JDK's `LookupPolicy` class**, so test it only when exploring the API or verifying application policy-building logic; there is no need to repeat it in every resolver unit test.
 
-**Điều chưa được chứng minh:** JVM có thể không biết provider này tồn tại nếu thiếu tệp đăng ký dịch vụ. Một unit test PASS chưa chứng minh ứng dụng thật đã sử dụng SPI.
+**What remains unproven:** The JVM might not know this provider exists if the service registration file is missing. A passing unit test does not prove that the real application uses the SPI.
 
-## 5. Test tích hợp qua InetAddress
+## 5. Integration Testing via InetAddress
 
-### 5.1. Khai báo provider
+### 5.1. Declaring the Provider
 
-Trong dự án dùng classpath, tạo tệp:
+In a classpath-based project, create the file:
 
 ```text
 resources/META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung tệp chính xác:
+Exact file contents:
 
 ```text
 demo.resolver.FixedProvider
 ```
 
-Đây là tên lớp được `ServiceLoader` tải. Provider phải là lớp concrete, public, có constructor không tham số. Nếu đóng gói theo **named module**, có thể đăng ký bằng khai báo `provides java.net.spi.InetAddressResolverProvider with demo.resolver.FixedProvider;` trong `module-info.java`.
+This is the class name loaded by `ServiceLoader`. The provider must be a concrete, public class with a no-arg constructor. When packaging as a **named module**, you can register it with `provides java.net.spi.InetAddressResolverProvider with demo.resolver.FixedProvider;` in `module-info.java`.
 
-JVM chọn một `InetAddressResolver` cấp hệ thống khi bắt đầu phân giải tên sau khi khởi động xong. Nếu không có provider phù hợp, JVM dùng resolver tích hợp; nếu có nhiều provider, thứ tự tìm thấy là đặc thù triển khai. Nên cho suite tích hợp một provider duy nhất.
+The JVM selects a single system-wide `InetAddressResolver` when name resolution first runs after startup completes. If no suitable provider is found, the JVM uses the built-in resolver; if multiple providers exist, discovery order is implementation-specific. Provide a single provider in integration suites.
 
-### 5.2. Chạy API ở bề mặt thật của ứng dụng
+### 5.2. Exercising the Application's Real Entry Point
 
-Tạo `src/demo/resolver/ResolverIntegrationCheck.java`:
+Create `src/demo/resolver/ResolverIntegrationCheck.java`:
 
 ```java
 package demo.resolver;
@@ -320,16 +320,16 @@ public final class ResolverIntegrationCheck {
     }
 
     public static void main(String[] args) throws Exception {
-        // Đường gọi do JDK chủ động chọn resolver qua SPI.
+        // Call path where the JDK selects the resolver via SPI.
         InetAddress[] actual = InetAddress.getAllByName("api.qa.invalid");
 
-        // Xác nhận JVM đã cài đúng custom provider.
+        // Confirm the JVM installed the custom provider.
         require(FixedProvider.installations() == 1,
-                "FixedProvider không được InetAddress cài đặt");
+                "FixedProvider was not installed by InetAddress");
 
-        // Không giả định JDK/máy test nhất thiết bật cả hai họ IP.
+        // Do not assume the JDK/test machine necessarily enables both IP families.
         require(actual.length >= 1 && actual.length <= 2,
-                "Số địa chỉ ngoài dự kiến: " + actual.length);
+                "Unexpected address count: " + actual.length);
 
         InetAddress expectedV4 = InetAddress.getByAddress(
                 new byte[] {(byte) 192, 0, 2, 10});
@@ -340,34 +340,34 @@ public final class ResolverIntegrationCheck {
 
         for (InetAddress ip : actual) {
             require(ip.equals(expectedV4) || ip.equals(expectedV6),
-                    "IP nằm ngoài fixture: " + ip.getHostAddress());
+                    "IP outside fixture: " + ip.getHostAddress());
         }
 
         try {
             InetAddress.getAllByName("missing.qa.invalid");
-            throw new AssertionError("Hostname không có phải thất bại");
+            throw new AssertionError("Missing hostname must fail");
         } catch (UnknownHostException expected) {
-            // Đúng kỳ vọng.
+            // Expected.
         }
 
         require(FixedProvider.installations() == 1,
-                "Provider được cài lại ngoài dự kiến");
+                "Provider was unexpectedly reinstalled");
         System.out.println("PASS: InetAddress -> ServiceLoader -> provider");
         System.out.println("Resolved: " + Arrays.toString(actual));
     }
 }
 ```
 
-Hai điểm quan trọng:
+Two important points:
 
-- `InetAddress.getAllByName` là **đường truy cập thực** của ứng dụng. Kết quả dương tính lấy từ tên `api.qa.invalid` và xác nhận `installations() == 1` giúp phát hiện thiếu service descriptor, provider sai hoặc JVM đang sử dụng resolver khác.
-- `InetAddress` tự quyết định chính sách IPv4/IPv6 theo môi trường và system properties. Do đó bài tích hợp xác nhận các IP thuộc fixture, còn bài trực tiếp ở phần 4 kiểm tra chính xác thứ tự `IPV6_FIRST`.
+- `InetAddress.getAllByName` is the application's **real access path**. Obtaining a positive result for `api.qa.invalid` and verifying `installations() == 1` catches a missing service descriptor, wrong provider, or the JVM using a different resolver.
+- `InetAddress` chooses its IPv4/IPv6 policy based on the environment and system properties. Therefore, the integration test checks that the returned IPs belong to the fixture, while the direct test in section 4 verifies the exact `IPV6_FIRST` ordering.
 
-Không dùng một ca âm tính duy nhất làm bằng chứng SPI: `missing.qa.invalid` có thể cũng thất bại trên resolver mặc định. Phải có ca **dương tính** mà chỉ fixture mới cung cấp kết quả mong đợi.
+Do not use a single negative case alone as proof of the SPI: `missing.qa.invalid` might also fail on the default resolver. There must be a **positive** case where only the fixture can supply the expected result.
 
-### 5.3. Chạy bằng PowerShell trên Windows
+### 5.3. Running with PowerShell on Windows
 
-Từ thư mục `resolver-demo`, chạy trong hai tiến trình Java riêng. Thư mục `out/unit` **không có** service descriptor; `out/it` **có** descriptor.
+From the `resolver-demo` directory, run in two separate Java processes. `out/unit` **does not** contain the service descriptor; `out/it` **does**.
 
 ```powershell
 $javaFiles = @(
@@ -386,36 +386,36 @@ Copy-Item "resources/META-INF/services/java.net.spi.InetAddressResolverProvider"
 java -cp out/it demo.resolver.ResolverIntegrationCheck
 ```
 
-Hai thông báo cần thấy:
+Two messages should appear:
 
 ```text
 PASS: direct resolver contract
 PASS: InetAddress -> ServiceLoader -> provider
 ```
 
-Bài tích hợp còn in mảng `Resolved: [...]`; số lượng IPv4/IPv6 có thể khác nhau theo policy của JVM. Lệnh `--release 18` giới hạn API cho Java 18 để mã vẫn biên dịch và chạy trên JDK 18 trở lên. Trên Linux/macOS, dùng các lệnh tương đương `mkdir -p`, `cp` và `java -cp`.
+The integration test also prints `Resolved: [...]`; the number of IPv4/IPv6 entries may vary by JVM policy. `--release 18` restricts the API to Java 18 so the code compiles and runs on JDK 18 and newer. On Linux/macOS, use the equivalent `mkdir -p`, `cp`, and `java -cp` commands.
 
-Nếu đang dùng Maven/Gradle, cấu hình tương đương hai suite với classpath/tài nguyên tách biệt và JVM fork cho ca SPI. **Không chạy test tích hợp cùng JVM đã cài một provider khác** hoặc với tham số `-Djdk.net.hosts.file` vì sẽ làm khó xác định đường phân giải mà bài đang đo.
+With Maven/Gradle, configure the equivalent two suites with separate classpaths/resources and a forked JVM for the SPI case. **Do not run integration tests in the same JVM where another provider is already installed** or with `-Djdk.net.hosts.file`, as that makes it unclear which resolution path is being measured.
 
-## 6. Đọc kết quả và phát hiện lỗi bằng ma trận
+## 6. Interpreting Results and Detecting Bugs Using the Matrix
 
-| Lỗi cần tìm | Unit/contract | Integration |
+| Bug to Catch | Unit/Contract | Integration |
 | --- | :---: | :---: |
-| `IPV6_FIRST` không đảo thứ tự | ✅ | Không bảo đảm |
-| Truy vấn chỉ IPv6 vẫn trả IPv4 | ✅ | Không bảo đảm |
-| `lookupByAddress` trả tên sai | ✅ | Không kiểm trực tiếp |
-| Tên ngoài fixture bị trả nhầm IP | ✅ | ✅ |
-| Thiếu `META-INF/services` | ❌ | ✅ |
-| Tên class provider trong service file viết sai | ❌ | ✅ |
-| JVM chọn resolver tích hợp hoặc provider khác | ❌ | ✅ |
-| Cache `InetAddress` che một lần tra cứu mới | Không | Có thể |
-| Kết nối TCP/HTTP thật đến máy đích thành công | ❌ | ❌ |
+| `IPV6_FIRST` fails to reorder | ✅ | Not guaranteed |
+| IPv6-only query still returns IPv4 | ✅ | Not guaranteed |
+| `lookupByAddress` returns wrong name | ✅ | Not directly tested |
+| Name outside fixture returns an IP | ✅ | ✅ |
+| Missing `META-INF/services` | ❌ | ✅ |
+| Misspelled provider class name in service file | ❌ | ✅ |
+| JVM selects built-in or another provider | ❌ | ✅ |
+| `InetAddress` cache hides a fresh lookup | No | Possibly |
+| Real TCP/HTTP connection to target host succeeds | ❌ | ❌ |
 
-Hãy chạy thêm một **ca thử nghiệm phát hiện lỗi wiring**: chạy `java -cp out/unit demo.resolver.ResolverIntegrationCheck`. Không có service descriptor thì ca tích hợp sẽ thất bại, nhờ vậy biết chắc assertion có khả năng phát hiện một provider chưa được đăng ký. Tên `.invalid` cùng địa chỉ tài liệu giúp bài kiểm thử không phụ thuộc DNS công cộng.
+Also run a **wiring failure verification case**: run `java -cp out/unit demo.resolver.ResolverIntegrationCheck`. Without the service descriptor, the integration test will fail, confirming that the assertions can actually detect an unregistered provider. `.invalid` names along with documentation addresses keep the tests independent of public DNS.
 
-## 7. Những sai lầm quan trọng
+## 7. Critical Pitfalls
 
-### 7.1. Cho rằng newResolverForTest() có hiệu lực toàn JVM
+### 7.1. Assuming newResolverForTest() Takes Effect JVM-Wide
 
 ```java
 var resolver = FixedProvider.newResolverForTest();
@@ -424,56 +424,56 @@ var result = resolver.lookupByName("api.qa.invalid",
                 InetAddressResolver.LookupPolicy.IPV4));
 ```
 
-Đây là **unit test**, không có thao tác cài provider. `InetAddress.getAllByName` vẫn dùng resolver cấp JVM theo cấu hình chạy ứng dụng.
+This is a **unit test**; no provider installation occurs. `InetAddress.getAllByName` still uses the JVM-wide resolver configured for the running application.
 
-### 7.2. Dùng địa chỉ IP dạng chuỗi để kiểm chứng SPI
+### 7.2. Using String IP Addresses to Verify the SPI
 
 ```java
 InetAddress.getByName("192.0.2.10");
 ```
 
-Với địa chỉ literal, `InetAddress` có thể phân tích IP ngay mà không chạy lookup hostname. Hãy dùng tên fixture `api.qa.invalid` cho ca SPI. `InetAddress.getByAddress(host, bytes)` cũng chỉ tạo đối tượng từ byte đã có mà không xác thực ánh xạ bằng resolver.
+For an IP literal, `InetAddress` can parse the IP directly without running a hostname lookup. Use the fixture name `api.qa.invalid` for SPI tests. `InetAddress.getByAddress(host, bytes)` also only creates an object from existing bytes without verifying the mapping through the resolver.
 
-### 7.3. Nhầm getHostName() với reverse lookup thực tế
+### 7.3. Confusing getHostName() with an Actual Reverse Lookup
 
-Một `InetAddress` tạo qua `getByAddress("api.qa.invalid", bytes)` có sẵn hostname. `getHostName()` có thể trả giá trị này mà không gọi `lookupByAddress`. `getCanonicalHostName()` có ngữ nghĩa riêng, có thể thêm bước xác nhận và chịu cache; không nên lấy đó làm phép thay thế cho kiểm thử trực tiếp `lookupByAddress(byte[])`.
+An `InetAddress` created via `getByAddress("api.qa.invalid", bytes)` already carries a hostname. `getHostName()` can return this value without calling `lookupByAddress`. `getCanonicalHostName()` has its own semantics, may perform additional confirmation steps, and is subject to caching; do not treat it as a substitute for directly testing `lookupByAddress(byte[])`.
 
-Nếu muốn kiểm tra reverse **tích hợp**, hãy thiết kế bài riêng với địa chỉ không mang tên sẵn, biết rõ hành vi kiểm tra thuận/ngược của `InetAddress` và cache, rồi mới xác nhận đường đi.
+If you want to test **integrated** reverse lookup, design a dedicated test with an address that has no pre-attached hostname, understand `InetAddress` forward/reverse verification behavior and caching, and then verify the path.
 
-### 7.4. Mong có thể đổi provider ngay trong cùng JVM
+### 7.4. Expecting to Swap Providers Within the Same JVM
 
-Sau khi `InetAddress` đã cài resolver cấp JVM, sửa tệp service, thay class loader hoặc thay map cấu hình không buộc nó chọn provider mới. Nên chạy mỗi biến thể SPI trong JVM riêng biệt; không dựa vào thứ tự giữa các test trong cùng bộ máy JUnit.
+Once `InetAddress` has installed the JVM-wide resolver, editing the service file, changing the class loader, or modifying a configuration map does not force it to pick a new provider. Run each SPI variant in a separate JVM; do not rely on test execution order inside the same JUnit process.
 
-### 7.5. Gắn số lần lookup với số lần gọi getAllByName()
+### 7.5. Equating Lookup Count with getAllByName() Call Count
 
-`InetAddress` cache cả kết quả dương tính và âm tính; TTL tùy cấu hình JDK. Hai lần `getAllByName` liên tiếp có thể chỉ dẫn tới một lần `lookupByName`. Bộ đếm `INSTALLATIONS` trong ví dụ đo **số lần cài provider**, không phải số lần tra cứu hostname. Kiểm thử cache cần một suite riêng với điều kiện TTL xác định ngay từ đầu JVM.
+`InetAddress` caches both positive and negative results; TTL depends on JDK configuration. Two consecutive `getAllByName` calls may result in only a single `lookupByName` call. The `INSTALLATIONS` counter in the example measures **provider installations**, not hostname lookups. Testing caching requires a dedicated suite with well-defined TTL conditions set before JVM startup.
 
-### 7.6. Fallback về DNS công cộng mà không biết
+### 7.6. Unintentionally Falling Back to Public DNS
 
-`InetAddressResolverProvider.Configuration.builtinResolver()` cho phép ủy quyền truy vấn sang resolver mặc định. Đây là API hợp lệ cho ứng dụng thực, nhưng với fixture kiểm thử độc lập DNS, cách này tạo phụ thuộc ngoài ý muốn. Ví dụ cố tình từ chối hostname ngoài bảng bằng `UnknownHostException`.
+`InetAddressResolverProvider.Configuration.builtinResolver()` allows delegating queries to the default resolver. This is valid for production applications, but for DNS-independent test fixtures it introduces unintended dependencies. The example intentionally rejects hostnames outside the table with `UnknownHostException`.
 
-## 8. Chiến lược áp dụng vào CI
+## 8. CI Adoption Strategy
 
-Một dự án có thành phần gọi `InetAddress.getAllByName` nên duy trì hai nhóm:
+A project whose components call `InetAddress.getAllByName` should maintain two groups:
 
-1. **Contract tests:** tạo resolver mới cho mỗi case; dùng bảng hostname/IP cố định; bao phủ IPv4, IPv6, thứ tự, ngoại lệ, reverse lookup và null/byte sai độ dài nếu đó là một phần contract cần bảo đảm.
-2. **SPI integration tests:** chạy một JVM mới với service descriptor đã đóng gói; có đúng một provider; xác nhận ít nhất một ca dương tính, một ca âm tính, một giá trị IP nằm trong fixture và dấu hiệu `provider.get` đã được gọi.
+1. **Contract tests:** instantiate a fresh resolver per case; use a fixed hostname/IP table; cover IPv4, IPv6, ordering, exceptions, reverse lookup, and null/invalid byte lengths if those are part of the guaranteed contract.
+2. **SPI integration tests:** launch a fresh JVM with the packaged service descriptor; include exactly one provider; assert at least one positive case, one negative case, an IP value within the fixture, and evidence that `provider.get` was called.
 
-Các ca này xác minh **đúng hành vi phân giải tên**. Nếu muốn kiểm thử kết nối TCP, HTTPS, TLS hoặc routing, cần máy chủ test hoạt động trên loopback hay mạng kiểm thử riêng; việc resolver trả đúng địa chỉ chưa đủ chứng minh các giao thức đó hoạt động.
+These cases verify **name resolution behavior specifically**. To test TCP, HTTPS, TLS, or routing, you need a running test server on loopback or a dedicated test network; the resolver returning the right address is not sufficient to prove those protocols work.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tại sao xóa `META-INF/services` không làm `ResolverUnitCheck` thất bại?
-- Điều gì khiến `ResolverIntegrationCheck` phát hiện thiếu provider dù truy vấn `missing.qa.invalid` vẫn ném `UnknownHostException`?
-- Vì sao phép kiểm `IPV6_FIRST` nên nằm trong contract test?
-- Vì sao một lần gọi `getCanonicalHostName()` không tự động chứng minh `lookupByAddress` đã được gọi?
-- Khi cache đang bật, điều gì xảy ra nếu một test giả định `lookupByName` chạy đúng hai lần?
+- Why does deleting `META-INF/services` not cause `ResolverUnitCheck` to fail?
+- What enables `ResolverIntegrationCheck` to detect a missing provider even though querying `missing.qa.invalid` still throws `UnknownHostException`?
+- Why should the `IPV6_FIRST` check live in a contract test?
+- Why does a call to `getCanonicalHostName()` not automatically prove that `lookupByAddress` was called?
+- When caching is active, what happens if a test assumes `lookupByName` runs exactly twice?
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418) – giới thiệu SPI trong Java 18.
-- [Javadoc InetAddressResolver (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html) – `lookupByName`, `lookupByAddress` và ngoại lệ.
-- [Javadoc LookupPolicy (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html) – cờ họ địa chỉ, thứ tự và kiểm tra policy hợp lệ.
-- [Javadoc InetAddressResolverProvider (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html) – `ServiceLoader`, constructor, một resolver cấp JVM.
-- [Javadoc InetAddress (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html) – phân giải tên, địa chỉ literal, cache và reverse lookup.
-- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849) – dữ liệu tên miền/IP dùng cho kiểm thử và tài liệu.
+- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418) – introduces the SPI in Java 18.
+- [Javadoc InetAddressResolver (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html) – `lookupByName`, `lookupByAddress`, and exceptions.
+- [Javadoc LookupPolicy (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html) – address-family flags, ordering, and policy validation.
+- [Javadoc InetAddressResolverProvider (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html) – `ServiceLoader`, constructors, single JVM-wide resolver.
+- [Javadoc InetAddress (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html) – name resolution, literal addresses, caching, and reverse lookup.
+- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849) – domain names and IP ranges reserved for testing and documentation.

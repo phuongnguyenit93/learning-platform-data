@@ -1,27 +1,27 @@
-# CompletableFuture.allOf và thu kết quả nhiều future trong Java
+# CompletableFuture.allOf and Collecting Results from Multiple Futures in Java
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi ứng dụng cần thực hiện nhiều công việc độc lập — chẳng hạn tải hồ sơ, lấy đơn hàng, kiểm tra quyền truy cập hoặc gọi nhiều dịch vụ — `CompletableFuture` cho phép bắt đầu các tác vụ bất đồng bộ rồi ghép chúng thành một pipeline. `CompletableFuture.allOf(...)` là công cụ chuẩn để **đợi tất cả những future đã cho hoàn tất**.
+When an application needs to perform multiple independent tasks—such as loading a profile, fetching orders, checking permissions, or calling multiple services—`CompletableFuture` allows you to start those asynchronous tasks and compose them into a single pipeline. `CompletableFuture.allOf(...)` is the standard tool to **wait for all given futures to complete**.
 
-Nhưng `allOf` **không** tự trả về danh sách giá trị của từng future. Kết quả của nó là `CompletableFuture<Void>`, vì vậy muốn “đợi tất cả và thu kết quả” phải kết hợp thêm `join()`, `thenApply(...)` hoặc chuyển từng kết quả thành một đối tượng thể hiện thành công/thất bại.
+However, `allOf` does **not** automatically return a list of each future's value. Its result is `CompletableFuture<Void>`, so "waiting for all and collecting results" requires combining it with `join()`, `thenApply(...)`, or converting each result into an object representing success or failure.
 
-Mục tiêu cụ thể:
+Specific objectives:
 
-1. Hiểu chính xác signature và hành vi của `allOf`.
-2. Tạo nhiều `CompletableFuture<T>` bằng `completedFuture` hoặc `supplyAsync`; phân biệt tác vụ độc lập với tác vụ phụ thuộc.
-3. Thu `List<T>` theo **thứ tự đầu vào**, bất kể thứ tự hoàn tất.
-4. Viết tiện ích generic `sequence` trả về `CompletableFuture<List<T>>`, tránh chờ chặn không cần thiết.
-5. Ghép các future **khác kiểu dữ liệu** thành một record/DTO đã định kiểu.
-6. Phân biệt lỗi của *một future* và lỗi của *aggregate allOf*; xử lý partial success, fallback và báo cáo lỗi đầy đủ.
-7. Biết sự khác nhau của `join` và `get`, cũng như `CompletionException` và `ExecutionException`.
-8. Hiểu thời hạn đợi, timeout, cancellation và vì sao `allOf` **không tự dừng** các công việc đang chạy.
-9. Xử lý trường hợp tập đầu vào rỗng, phần tử `null`, giá trị kết quả `null` và giới hạn tài nguyên.
-10. Kiểm thử kết quả xác định mà không phụ thuộc timing, `Thread.sleep` hoặc thứ tự thread chạy.
+1. Understand the exact signature and behavior of `allOf`.
+2. Create multiple `CompletableFuture<T>` instances using `completedFuture` or `supplyAsync`; distinguish independent tasks from dependent tasks.
+3. Collect `List<T>` in **input order**, regardless of completion order.
+4. Write a generic `sequence` utility returning `CompletableFuture<List<T>>`, avoiding unnecessary blocking waits.
+5. Combine futures of **different data types** into a typed record/DTO.
+6. Distinguish failure of *a single future* from failure of the *allOf aggregate*; handle partial success, fallbacks, and full error reporting.
+7. Understand the differences between `join` and `get`, as well as `CompletionException` and `ExecutionException`.
+8. Understand wait deadlines, timeouts, cancellation, and why `allOf` **does not automatically stop** running tasks.
+9. Handle empty input collections, `null` elements, `null` result values, and resource limits.
+10. Test results deterministically without depending on timing, `Thread.sleep`, or thread execution order.
 
-`CompletableFuture` và `allOf` được giới thiệu từ **Java 8** và vẫn là API hiện hành. Các chương trình đầy đủ trong bài sử dụng **Java 17+**; những API ra đời sau Java 8 sẽ được ghi rõ, ví dụ `CompletableFuture.failedFuture` và `orTimeout` từ Java 9, `Stream.toList()` từ Java 16. Nội dung sử dụng khả năng đang được hỗ trợ, không dựa vào API lỗi thời.
+`CompletableFuture` and `allOf` were introduced in **Java 8** and remain current APIs. The complete programs in this lesson use **Java 17+**; APIs introduced after Java 8 are noted explicitly, such as `CompletableFuture.failedFuture` and `orTimeout` from Java 9, and `Stream.toList()` from Java 16. The content uses currently supported capabilities without relying on deprecated APIs.
 
-## 2. Vị trí của `allOf` trong pipeline bất đồng bộ
+## 2. Where `allOf` Fits in an Asynchronous Pipeline
 
 Signature:
 
@@ -30,20 +30,20 @@ public static CompletableFuture<Void> allOf(
         CompletableFuture<?>... cfs)
 ```
 
-*Đây là khai báo API minh họa, không phải một chương trình độc lập.*
+*This is an illustrative API declaration, not a standalone program.*
 
-Nó nhận một mảng varargs các `CompletableFuture<?>`, tức có thể chứa future nhiều kiểu, và trả về **một future tổng hợp kiểu `Void`**.
+It takes a varargs array of `CompletableFuture<?>`, meaning it can hold futures of different types, and returns **a single aggregate future of type `Void`**.
 
-Các quy tắc cần thuộc:
+Key rules to know:
 
-- Aggregate hoàn tất **khi tất cả các future đầu vào đều hoàn tất**. “Hoàn tất” bao gồm thành công, thất bại hoặc bị hủy.
-- Nếu **mọi đầu vào thành công**, aggregate hoàn tất bình thường với giá trị `null`.
-- Nếu **bất kỳ đầu vào thất bại**, aggregate cũng hoàn tất **exceptionally** với `CompletionException` mang nguyên nhân lỗi; nó vẫn là mốc đồng bộ cho tất cả đầu vào.
-- Nếu **không có future nào**, `allOf()` trả một `CompletableFuture<Void>` đã hoàn tất bình thường với `null`.
-- `allOf` **không** mang kết quả `T` của từng future. Các kết quả phải được lấy từ **chính các future thành phần** sau đó.
-- Mảng đầu vào `null` hoặc bất kỳ phần tử future nào `null` khiến `allOf` ném `NullPointerException`.
+- The aggregate completes **when all input futures have completed**. "Completed" includes succeeding, failing, or being cancelled.
+- If **every input succeeds**, the aggregate completes normally with the value `null`.
+- If **any input fails**, the aggregate also completes **exceptionally** with a `CompletionException` carrying an error cause; it still serves as a synchronization barrier for all inputs.
+- If **no futures are passed**, `allOf()` returns a `CompletableFuture<Void>` already completed normally with `null`.
+- `allOf` does **not** carry the `T` results of individual futures. Results must be retrieved from the **component futures themselves** afterward.
+- A `null` input array or any `null` future element causes `allOf` to throw `NullPointerException`.
 
-Hình dung:
+Diagram:
 
 ```text
 Future<User>   f1 ----------- [User]
@@ -52,31 +52,31 @@ Future<List>   f2 ------ [List] ----> allOf(f1,f2,f3) -> Future<Void>
                                  /                         |
 Future<Boolean> f3 ------------- [true]                   | barrier
                                                            v
-                                  Đọc f1.join(), f2.join(), f3.join()
+                                  Read f1.join(), f2.join(), f3.join()
                                                            |
                                                            v
-                                         Ghép User + List + Boolean
+                                        Combine User + List + Boolean
 ```
 
-**Vì sao trả `Void`?** `allOf` được thiết kế là *barrier* (mốc hội tụ). Nó không áp đặt cách bạn muốn tổng hợp các giá trị khác kiểu thành một danh sách hay object. Bạn có thể tạo `List<T>` nếu cùng kiểu, hoặc `record Dashboard(...)` khi khác kiểu.
+**Why return `Void`?** `allOf` is designed as a *barrier*. It does not dictate how you want to combine differently typed values into a list or object. You can build a `List<T>` when types match, or a `record Dashboard(...)` when types differ.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
 CompletableFuture<Void> barrier =
         CompletableFuture.allOf(first, second);
 
-// KHÔNG tồn tại List<Result> trả ra chỉ nhờ barrier.join():
-barrier.join(); // nhận null khi thành công
+// There is NO List<Result> returned just from barrier.join():
+barrier.join(); // receives null on success
 ```
 
-*Snippet giả định `first` và `second` đã được khai báo. Không phải chương trình độc lập.*
+*The snippet assumes `first` and `second` are already declared. Not a standalone program.*
 
-## 3. Kiểm chứng barrier: đợi tất cả, không thu giá trị
+## 3. Verifying the Barrier: Wait for All, Collect No Values
 
-Để hiểu `allOf`, chưa cần thread. Tạo hai future chưa hoàn tất, hoàn tất từng cái bằng tay, rồi kiểm tra trạng thái.
+To understand `allOf`, you do not even need threads yet. Create two incomplete futures, complete each manually, and inspect the state.
 
-Lưu `AllOfBarrierDemo.java`:
+Save `AllOfBarrierDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -107,7 +107,7 @@ public class AllOfBarrierDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac AllOfBarrierDemo.java
@@ -125,25 +125,25 @@ user = Lan
 points = 42
 ```
 
-Những điều quan sát được:
+Observations:
 
-1. `allOf` chỉ hoàn tất khi **cả** `user` và `points` hoàn tất.
-2. `barrier.join()` không trả `Lan`, `42`, `List<?>` hay tuple; kết quả bình thường là `null`.
-3. Các future thành phần vẫn giữ kết quả của chính chúng.
-4. Không cần `Thread.sleep` để kiểm thử: hành vi hội tụ có thể được kiểm chứng bằng complete thủ công, rõ ràng và không flaky.
+1. `allOf` completes only when **both** `user` and `points` complete.
+2. `barrier.join()` does not return `Lan`, `42`, `List<?>`, or a tuple; the normal result is `null`.
+3. The component futures still retain their own results.
+4. No `Thread.sleep` is needed for testing: barrier behavior can be verified via manual completion, clearly and without flakiness.
 
-`CompletableFuture.complete(value)` chỉ cố gắng hoàn tất future bằng giá trị. Nếu future đã kết thúc, lần gọi sau không thay thế kết quả (trừ các API đặc biệt vốn không cần dùng trong bài này). Trong ví dụ, `complete` chạy đồng bộ trong thread gọi nên thứ tự in là xác định.
+`CompletableFuture.complete(value)` only attempts to complete the future with a value. If the future has already finished, subsequent calls do not replace the result (aside from special APIs not needed in this lesson). In the example, `complete` runs synchronously on the calling thread, so print order is deterministic.
 
-## 4. Thu `List<T>` khi mọi future cùng kiểu
+## 4. Collecting `List<T>` When All Futures Share the Same Type
 
-Giả sử có danh sách future `CompletableFuture<String>`. Công thức đơn giản nhất:
+Suppose you have a list of `CompletableFuture<String>`. The simplest recipe:
 
-1. Tạo mảng `CompletableFuture<?>[]` cho `allOf`.
-2. Gọi `allOf(...).join()` để chờ tất cả.
-3. Lấy kết quả từng future theo thứ tự của danh sách ban đầu bằng `f.join()`.
-4. Đưa vào `List<String>`.
+1. Create a `CompletableFuture<?>[]` array for `allOf`.
+2. Call `allOf(...).join()` to wait for all.
+3. Read each future's result in the order of the original list via `f.join()`.
+4. Collect into `List<String>`.
 
-Lưu `AllOfCollectionDemo.java`:
+Save `AllOfCollectionDemo.java`:
 
 ```java
 import java.util.List;
@@ -183,19 +183,19 @@ results = [alpha, beta, gamma]
 first = alpha
 ```
 
-Sau khi barrier đã hoàn tất **bình thường**, mỗi future thành phần đã hoàn tất thành công, nên `join` trên các future đó **không chờ thêm**. Nếu barrier thất bại, `barrier.join()` sẽ ném exception và các dòng thu kết quả phía dưới **không tự chạy**. Cần chiến lược riêng để lấy partial results; xem mục 9–11.
+After the barrier completes **normally**, every component future has already succeeded, so `join` on those futures **does not wait further**. If the barrier fails, `barrier.join()` throws an exception and the result-collection lines below **do not run**. You need a separate strategy to keep partial results; see sections 9–11.
 
-Ở đây `Stream.toList()` là API có từ Java 16, nên mẫu code yêu cầu Java 17+ như đã nêu. Nếu ứng dụng vẫn chạy Java 8, thay bằng `collect(Collectors.toList())` với import thích hợp; API đó **không bảo đảm tính bất biến** của List. `Stream.toList()` trả danh sách không thể sửa qua `add/remove`.
+Here `Stream.toList()` is a Java 16+ API, so the code sample requires Java 17+ as stated. If an application still runs on Java 8, replace it with `collect(Collectors.toList())` with the appropriate import; that API **does not guarantee immutability** of the List. `Stream.toList()` returns a list that cannot be modified via `add/remove`.
 
-### 4.1. Thứ tự list không phải thứ tự hoàn thành
+### 4.1. List Order Is Not Completion Order
 
-`map(CompletableFuture::join)` duyệt theo **thứ tự encounter order của stream** khi nguồn là `List`. Nó không tự sắp xếp theo việc future nào xong trước. Đây là ưu điểm khi cần giữ quan hệ giữa input và output.
+`map(CompletableFuture::join)` iterates in the **stream's encounter order** when the source is a `List`. It does not sort by which future finished first. This is an advantage when preserving the correspondence between input and output.
 
-Nếu cần “kết quả nào xong thì xử lý ngay”, đó là mô hình khác, ví dụ mỗi future có callback, queue kết quả hoặc publisher. Đừng đổi ý nghĩa từ “đợi tất cả rồi thu kết quả” thành “completion order” khi chưa có yêu cầu.
+If you need to "process each result as soon as it finishes", that is a different pattern, such as per-future callbacks, a result queue, or a publisher. Do not change the meaning from "wait for all then collect results" to "completion order" unless required.
 
-## 5. `supplyAsync` thực sự chạy trên executor: đừng đoán thứ tự
+## 5. `supplyAsync` Actually Runs on an Executor: Do Not Guess Ordering
 
-Các ví dụ trên có future hoàn thành thủ công hoặc đã hoàn thành. Trong ứng dụng, nhiều tác vụ bất đồng bộ có thể chạy trên executor:
+The examples above used manually completed or already-completed futures. In applications, many async tasks run on an executor:
 
 ```java
 CompletableFuture<String> future =
@@ -203,11 +203,11 @@ CompletableFuture<String> future =
                 () -> loadFromService(), executor);
 ```
 
-*Snippet này yêu cầu `loadFromService()` và `executor` được định nghĩa trong ứng dụng; nó không tự chạy độc lập.*
+*This snippet requires `loadFromService()` and `executor` to be defined in your application; it does not run standalone.*
 
-Dùng `supplyAsync` khi có kết quả; dùng `runAsync` khi tác vụ không trả giá trị (`CompletableFuture<Void>`). Khi tạo nhiều future, nên xác định rõ **executor** và hạn mức tài nguyên, đặc biệt với blocking I/O.
+Use `supplyAsync` when there is a result; use `runAsync` when the task returns no value (`CompletableFuture<Void>`). When creating many futures, explicitly specify the **executor** and resource limits, especially for blocking I/O.
 
-Lưu `AllOfAsyncTasksDemo.java`:
+Save `AllOfAsyncTasksDemo.java`:
 
 ```java
 import java.util.List;
@@ -257,19 +257,19 @@ inputs = [3, 1, 2]
 squares = [9, 1, 4]
 ```
 
-Ba phép tính có thể hoàn tất theo thứ tự bất kỳ tùy scheduler, nhưng kết quả in ra vẫn theo `inputs`. Không in thread name hoặc thời gian thực nếu bạn cần stdout ổn định.
+The three computations may finish in any order depending on the scheduler, yet the printed output still matches `inputs`. Do not print thread names or wall-clock times if you want deterministic stdout.
 
-**Quản lý tài nguyên:** executor phải có cơ chế lifecycle phù hợp. Ví dụ dùng `finally` để `shutdown()` và chỉ có những tác vụ tính toán ngắn; trong ứng dụng lâu dài, cần cân nhắc `awaitTermination`, yêu cầu ngừng, xử lý lỗi và shutdown graceful theo contract. Không dùng pool vô hạn cho hàng nghìn request đang chờ I/O.
+**Resource management:** the executor must have a proper lifecycle mechanism. The example uses `finally` to call `shutdown()` and runs only short computations; in long-running applications, consider `awaitTermination`, cancellation requests, error handling, and graceful shutdown per contract. Do not use an unbounded pool for thousands of requests waiting on I/O.
 
-### 5.1. Default executor không phải lựa chọn tối ưu cho mọi workload
+### 5.1. The Default Executor Is Not Optimal for Every Workload
 
-Các bản `supplyAsync` không truyền executor thường dùng `ForkJoinPool.commonPool()` (với các chi tiết fallback theo điều kiện JDK). Pool chung phù hợp với nhiều tác vụ tính toán ngắn nhưng có thể không phù hợp với blocking I/O kéo dài. Hệ thống có thể dùng executor do ứng dụng quản lý, giới hạn concurrency theo downstream và timeout theo ngân sách request.
+Overloads of `supplyAsync` without an executor typically use `ForkJoinPool.commonPool()` (with JDK-defined fallback details). The common pool suits many short CPU-bound tasks but may be unsuitable for long blocking I/O. Systems can use an application-managed executor, limit concurrency per downstream service, and enforce timeouts per request budget.
 
-**`allOf` không lập lịch tác vụ.** Nó chỉ theo dõi những future bạn đã cung cấp. Việc future bắt đầu chạy, số thread và giới hạn concurrency là trách nhiệm của phần tạo tác vụ/executor hoặc client bất đồng bộ.
+**`allOf` does not schedule tasks.** It only tracks the futures you provide. Starting the tasks, thread count, and concurrency limits are the responsibility of the task/executor creator or async client.
 
-## 6. Biến allOf thành `CompletableFuture<List<T>>`: hàm `sequence`
+## 6. Turning allOf Into `CompletableFuture<List<T>>`: The `sequence` Function
 
-Trong code nghiệp vụ, muốn tiếp tục pipeline mà **không chặn thread gọi** bằng `join()` ngay lập tức, hãy trả một future tổng hợp **có kiểu kết quả**:
+In business code, to continue a pipeline **without blocking the calling thread** by calling `join()` immediately, return a typed **aggregate future**:
 
 ```text
 List<CompletableFuture<T>>
@@ -280,15 +280,15 @@ allOf(futures...) -> CompletableFuture<Void>
            thenApply
               |
               v
-join từng future (tất cả đã xong nếu barrier thành công)
+join each future (all are already done if barrier succeeded)
               |
               v
 CompletableFuture<List<T>>
 ```
 
-Chú ý: `thenApply` chỉ thực thi khi `allOf` hoàn tất bình thường. Nếu một future thất bại, future `sequence` cũng thất bại; nó **không** tự trả danh sách các kết quả còn lại.
+Note: `thenApply` runs only when `allOf` completes normally. If one future fails, the `sequence` future also fails; it does **not** automatically return the remaining results.
 
-Lưu `AllOfSequenceDemo.java`:
+Save `AllOfSequenceDemo.java`:
 
 ```java
 import java.util.List;
@@ -346,17 +346,17 @@ result = [A, B]
 empty = []
 ```
 
-**Vì sao bên trong `thenApply` lại dùng `join`?** Callback chỉ chạy sau khi `allOf` hoàn tất bình thường, nên những future thành phần đã hoàn tất; `join` ở đây chỉ **lấy kết quả**, không còn chờ công việc đang chạy. Mẫu này an toàn hơn việc đưa nhiều lời gọi `join` vào một task đang chiếm thread của chính executor cần thực hiện các công việc đó.
+**Why call `join` inside `thenApply`?** The callback runs only after `allOf` completes normally, so the component futures are already done; `join` here only **reads the result** without waiting on running work. This pattern is safer than putting multiple `join` calls inside a task that occupies a thread of the very executor needed to run those tasks.
 
-**Lưu ý với input List:** ví dụ giả định danh sách đầu vào không bị sửa trong lúc chạy. Nếu caller truyền một danh sách mutable và chỉnh sửa nó giữa lúc gọi `allOf` và callback `thenApply`, danh sách được dùng để dựng barrier có thể khác danh sách được duyệt để lấy kết quả. Trong code dùng lại, có thể tạo snapshot `new ArrayList<>(futures)` (và kiểm tra null) trước khi dựng barrier, rồi dùng snapshot trong callback.
+**Note on the input List:** the example assumes the input list is not mutated while running. If a caller passes a mutable list and modifies it between calling `allOf` and the `thenApply` callback, the list used to build the barrier may differ from the list iterated to collect results. In reusable code, take a snapshot `new ArrayList<>(futures)` (and check for nulls) before creating the barrier, then use the snapshot inside the callback.
 
-**Lưu ý null:** `Stream.toList()` chấp nhận phần tử `null`. Nếu một future hoàn tất bình thường với `null`, danh sách kết quả vẫn có thể chứa `null`; nếu gọi `List.copyOf(results)` sẽ bị từ chối vì `List.copyOf` không cho phép phần tử null. Hãy định nghĩa rõ contract dữ liệu kết quả.
+**Note on null:** `Stream.toList()` accepts `null` elements. If a future completes normally with `null`, the result list can contain `null`; calling `List.copyOf(results)` would reject it because `List.copyOf` disallows null elements. Define the result data contract clearly.
 
-## 7. Thu nhiều future khác kiểu bằng DTO hoặc record
+## 7. Collecting Differently Typed Futures with a DTO or Record
 
-`CompletableFuture.allOf(...)` nhận `CompletableFuture<?>` nên có thể chờ `CompletableFuture<String>`, `CompletableFuture<List<String>>` và `CompletableFuture<Boolean>` cùng lúc. Không ép các giá trị đó thành `List<Object>` nếu domain có kiểu rõ ràng: một record/DTO giúp biên dịch kiểm tra lỗi kiểu dữ liệu.
+`CompletableFuture.allOf(...)` accepts `CompletableFuture<?>`, so it can wait on `CompletableFuture<String>`, `CompletableFuture<List<String>>`, and `CompletableFuture<Boolean>` together. Do not force those values into `List<Object>` when the domain has explicit types: a record/DTO lets the compiler catch type errors.
 
-Lưu `AllOfDashboardDemo.java`:
+Save `AllOfDashboardDemo.java`:
 
 ```java
 import java.util.List;
@@ -400,13 +400,13 @@ java AllOfDashboardDemo
 dashboard = Dashboard[username=Linh, roleCount=2, active=true]
 ```
 
-`record` đã trở thành tính năng chuẩn từ Java 16, dùng được trên Java 17+. Nếu chạy Java 8, có thể thay record bằng POJO immutable.
+`record` became a standard feature in Java 16 and works on Java 17+. On Java 8, you can replace the record with an immutable POJO.
 
-**Không dựa vào việc `allOf` đã “lưu” các giá trị.** Nó không có chúng trong kiểu `Void`. Callback tự đọc `user.join()`, `roles.join()`, `active.join()` từ các future thành phần.
+**Do not assume `allOf` "stores" the values.** It does not hold them in its `Void` type. The callback reads `user.join()`, `roles.join()`, and `active.join()` from the component futures directly.
 
-### 7.1. Khi nào `thenCombine` đơn giản hơn?
+### 7.1. When Is `thenCombine` Simpler?
 
-Nếu chỉ có **hai** future thành công cần gộp, `thenCombine` cung cấp callback nhận hai giá trị đã định kiểu trực tiếp:
+If there are only **two** successful futures to merge, `thenCombine` provides a callback that receives both typed values directly:
 
 ```java
 CompletableFuture<String> user =
@@ -419,21 +419,21 @@ CompletableFuture<String> label =
                 (name, n) -> name + ": " + n);
 ```
 
-*Đây là snippet hoàn chỉnh về biểu thức nhưng không có class/`main`; cần import `CompletableFuture`. `label.join()` trả `"Linh: 2"`.*
+*This snippet is syntactically complete as expressions but lacks a class/`main`; requires importing `CompletableFuture`. `label.join()` returns `"Linh: 2"`.*
 
-Sử dụng `thenCombine` khi có hai nhánh rõ ràng; `allOf` đặc biệt tiện khi có **danh sách động N future** hoặc ba nhánh trở lên và bạn cần một barrier chung. `thenCompose` lại dùng cho **phụ thuộc dữ liệu**: tác vụ B chỉ được tạo khi A có giá trị. Những mục đích này không hoán đổi cho nhau.
+Use `thenCombine` when there are two fixed branches; `allOf` shines when you have a **dynamic list of N futures** or three or more branches needing a shared barrier. `thenCompose` is for **data dependencies**: task B is created only once A has a value. These purposes are not interchangeable.
 
-## 8. Khi một future thất bại, `allOf` sẽ như thế nào?
+## 8. What Happens to `allOf` When a Future Fails?
 
-Theo hợp đồng Java:
+By Java's contract:
 
-- Nếu có future hoàn tất exceptionally, `allOf` cũng hoàn tất exceptionally **sau khi toàn bộ các future đã hoàn tất**.
-- Khi gọi `join` trên aggregate, bạn thường gặp `CompletionException` với nguyên nhân gốc bên trong `getCause()`.
-- `allOf` **không tự “fail-fast cancel”** các future còn lại và cũng không biến lỗi thành giá trị bình thường.
-- Nếu **nhiều** future cùng thất bại, **không có bảo đảm bạn lấy được tất cả exception từ riêng `allOf`**; cause đại diện cho một lỗi. Nếu cần tất cả, phải quan sát từng future.
-- Một future hoàn tất exceptionally **không** khiến mọi future khác tự thất bại nếu chúng độc lập.
+- If any future completes exceptionally, `allOf` also completes exceptionally **after all futures have completed**.
+- When calling `join` on the aggregate, you typically see `CompletionException` with the root cause inside `getCause()`.
+- `allOf` does **not automatically "fail-fast cancel"** the remaining futures, nor does it turn errors into normal values.
+- If **multiple** futures fail, **there is no guarantee you will retrieve all exceptions from `allOf` alone**; its cause represents one failure. To get all of them, observe each future individually.
+- One future completing exceptionally does **not** automatically fail other futures if they are independent.
 
-Lưu `AllOfFailureDemo.java`:
+Save `AllOfFailureDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -486,13 +486,13 @@ cause = IllegalStateException
 siblingValue = fallback-independent
 ```
 
-`CompletableFuture.failedFuture` được bổ sung từ Java 9; trên Java 8 có thể tạo `new CompletableFuture<T>()` rồi gọi `completeExceptionally(exception)` để dựng case tương đương.
+`CompletableFuture.failedFuture` was added in Java 9; on Java 8, you can create `new CompletableFuture<T>()` and call `completeExceptionally(exception)` to build the equivalent case.
 
-**Không viết** `allOf(futures...).join(); futures.stream().map(join)...` nếu hệ thống phải giữ kết quả từ các task thành công khi một task lỗi. Câu lệnh đầu sẽ ném exception và bỏ qua phần collect. Trường hợp cần partial success phải dùng pattern riêng ở mục 9.
+**Do not write** `allOf(futures...).join(); futures.stream().map(join)...` if the system must preserve results from successful tasks when one task fails. The first statement will throw and skip the collection step. When partial success is required, use the dedicated pattern in section 9.
 
-## 9. Thu cả kết quả thành công và lỗi của từng future
+## 9. Collecting Both Successes and Errors from Each Future
 
-Một mẫu đáng tin cậy cho **best-effort bulk processing** là biến mỗi future thành một future **trả kết quả dạng dữ liệu**, ví dụ:
+A reliable pattern for **best-effort bulk processing** is transforming each future into a future **returning a data-oriented outcome**, for example:
 
 ```text
 CompletableFuture<T>
@@ -506,9 +506,9 @@ CompletableFuture<T>
 CompletableFuture<Outcome<T>>
 ```
 
-Vì callback `handle` bắt cả hai trạng thái và **trả giá trị bình thường** nếu chính handler không lỗi, những future đã chuẩn hóa này có thể hoàn tất thành công bất kể tác vụ gốc thành công hay thất bại. `allOf` trên chúng khi đó cho phép thu **đầy đủ danh sách outcomes**. Cách này cũng giữ được quan hệ **task ID → kết quả/lỗi**.
+Because the `handle` callback catches both states and **returns a normal value** (unless the handler itself throws), these normalized futures complete successfully regardless of whether the original task succeeded or failed. `allOf` over them then lets you collect the **complete list of outcomes**. This approach also preserves the **task ID → result/error** mapping.
 
-Lưu `AllOfOutcomesDemo.java`:
+Save `AllOfOutcomesDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -583,29 +583,29 @@ failureCount = 1
 summary = [task1:A, task2:IllegalStateException, task3:C]
 ```
 
-### 9.1. Những giới hạn của pattern `handle`
+### 9.1. Limitations of the `handle` Pattern
 
-- Nếu handler tự ném exception, future normalized **vẫn có thể thất bại**, khiến aggregate thất bại.
-- `error` đôi khi là exception trực tiếp, đôi khi đã được bọc trong `CompletionException`. Khi cần phân loại lỗi nghiệp vụ, viết hàm unwrap có chủ đích; không in toàn bộ stack trace vào kết quả công khai.
-- `null` ở `value` không tự đồng nghĩa thất bại: một future có thể hoàn tất **thành công với null**. Dùng `error == null` hoặc một kiểu trạng thái rõ ràng để phân biệt.
-- Chỉ ghi lỗi và message được phép hiển thị; thông tin nhạy cảm trong exception từ downstream không nên lộ ra API.
-- Khi nhiều task cùng truy cập tài nguyên, đừng dùng `ArrayList` được sửa đồng thời từ nhiều handler. Ở ví dụ trên, list được **xây trong thread main** trước khi chờ; handler chỉ tạo object, không đẩy kết quả vào một collection mutable dùng chung. Đây là một cách tránh race condition.
+- If the handler itself throws an exception, the normalized future **can still fail**, causing the aggregate to fail.
+- `error` is sometimes the direct exception and sometimes wrapped in `CompletionException`. When classifying business errors, write an intentional unwrap helper; do not print full stack traces into public responses.
+- A `null` `value` does not automatically mean failure: a future can complete **successfully with null**. Use `error == null` or an explicit status field to distinguish them.
+- Only log and expose permitted error details and messages; sensitive details inside downstream exceptions must not leak through APIs.
+- When multiple tasks access resources concurrently, do not mutate an `ArrayList` concurrently from multiple handlers. In the example above, the list is **built on the main thread** before waiting; each handler only instantiates an object rather than pushing into a shared mutable collection. That avoids race conditions.
 
-Có thể định nghĩa generic `Outcome<T>` để giữ nguyên kiểu kết quả, hoặc dùng `record Result<T>(T value, Throwable error)`. Việc lựa chọn kiểu kết quả là phần của contract domain.
+You can define a generic `Outcome<T>` to preserve the result type, or use `record Result<T>(T value, Throwable error)`. Choosing the result representation is part of the domain contract.
 
-## 10. `exceptionally`, `handle`, `whenComplete`: khác nhau trước allOf
+## 10. `exceptionally`, `handle`, `whenComplete`: Differences Before allOf
 
-Ba phương thức đều liên quan tới lỗi, nhưng không tương đương:
+All three methods relate to errors, but they are not equivalent:
 
-| Phương thức | Khi nào chạy? | Thay đổi kết quả? | Cách dùng thường thấy |
+| Method | When does it run? | Changes result? | Typical usage |
 | --- | --- | --- | --- |
-| `exceptionally(fn)` | Chỉ khi stage thất bại | Có: trả giá trị fallback cùng kiểu `T` | Recover một tác vụ |
-| `handle((value,error) -> ...)` | Cả thành công và thất bại | Có: có thể chuyển `T` sang `U` | Tạo `Outcome`, ghi trạng thái |
-| `whenComplete((value,error) -> ...)` | Cả thành công và thất bại | Theo hợp đồng dùng để quan sát, không recover giá trị/lỗi nguồn | Logging/metrics/tracing |
+| `exceptionally(fn)` | Only when stage fails | Yes: returns fallback value of same type `T` | Recover a task |
+| `handle((value,error) -> ...)` | Both success and failure | Yes: can convert `T` to `U` | Create `Outcome`, record status |
+| `whenComplete((value,error) -> ...)` | Both success and failure | By contract used for observation, does not recover source value/error | Logging/metrics/tracing |
 
-Nếu `whenComplete` tự ném exception, stage trả ra có quy tắc ưu tiên lỗi riêng. Đừng dùng nó làm “recover fallback”; hãy dùng `exceptionally` hoặc `handle`.
+If `whenComplete` itself throws an exception, the returned stage follows specific error precedence rules. Do not use it as a "recovery fallback"; use `exceptionally` or `handle`.
 
-Lưu `AllOfRecoveryDemo.java`:
+Save `AllOfRecoveryDemo.java`:
 
 ```java
 import java.util.List;
@@ -660,22 +660,22 @@ observed = 1
 observedStillFailed = true
 ```
 
-**Cân nhắc kinh doanh:** fallback có thể được chấp nhận ở hệ thống tìm kiếm gợi ý, nơi một nguồn dữ liệu lỗi không làm hỏng toàn bộ màn hình. Với thanh toán, xác thực hoặc đặt hàng, việc biến lỗi thành dữ liệu “thành công” có thể nguy hiểm. Thiết kế chính sách *all-or-nothing*, *best-effort* hoặc *partial success* trước khi chọn kiểu recovery.
+**Business considerations:** fallbacks may be acceptable in search-suggestion systems where one failing source should not break the whole screen. For payments, authentication, or order placement, turning an error into "successful" data can be dangerous. Design an *all-or-nothing*, *best-effort*, or *partial success* policy before choosing recovery behavior.
 
-### 10.1. Lỗi ở giai đoạn tạo future
+### 10.1. Errors During Future Creation
 
-Nếu bạn chạy một hàm có thể ném exception **trước khi** nó trả `CompletableFuture`, `allOf` chưa được gọi và lỗi là **synchronous**. Ví dụ `buildFuture(id)` có thể throw ngay khi kiểm tra input, khác với một future được tạo thành công nhưng về sau completeExceptionally. Với bulk requests, xác định rõ nơi chuyển exceptions synchronous thành `failedFuture` (Java 9+) hoặc báo lỗi ngay cho caller; không giả định mọi exception đều xuất hiện như một future thất bại.
+If you run a function that throws **before** returning a `CompletableFuture`, `allOf` has not been called yet and the error is **synchronous**. For instance, `buildFuture(id)` might throw immediately during input validation, unlike a future created successfully that later calls `completeExceptionally`. For bulk requests, decide clearly where synchronous exceptions are converted to `failedFuture` (Java 9+) or surfaced immediately to the caller; do not assume every exception arrives as a failed future.
 
-## 11. `join()` và `get()` khác nhau ra sao?
+## 11. How Do `join()` and `get()` Differ?
 
-Sau `allOf`, hai phương thức thường dùng:
+After `allOf`, two methods are commonly used:
 
-- `join()`: đợi và lấy giá trị; exception bất đồng bộ thường được chuyển thành **unchecked `CompletionException`** (khi future được hủy trực tiếp còn có thể gặp `CancellationException`).
-- `get()`: tuân theo `Future`, đợi và lấy giá trị; có thể ném **checked `InterruptedException`**, **`ExecutionException`**, và `CancellationException` khi bị hủy.
-- `get(timeout, unit)`: chỉ giới hạn **thời gian chờ của caller**, ném `TimeoutException` nếu chưa hoàn thành; nó **không mặc định hoàn tất exceptionally/cancel future**.
-- `join()` không có overload timeout theo kiểu `get(timeout,unit)`. Có thể tổ hợp với `orTimeout` (Java 9+) nhưng phải hiểu ý nghĩa đột biến trạng thái như mục 12.
+- `join()`: waits and retrieves the value; asynchronous exceptions are usually wrapped in **unchecked `CompletionException`** (when a future is cancelled directly, you may also see `CancellationException`).
+- `get()`: follows `Future`, waits and retrieves the value; can throw **checked `InterruptedException`**, **`ExecutionException`**, and `CancellationException` on cancellation.
+- `get(timeout, unit)`: only limits **the caller's wait time**, throwing `TimeoutException` if incomplete; it **does not automatically complete exceptionally or cancel the future**.
+- `join()` has no timeout overload like `get(timeout,unit)`. It can be paired with `orTimeout` (Java 9+), provided you understand the state mutation semantics discussed in section 12.
 
-Lưu `AllOfGetJoinDemo.java`:
+Save `AllOfGetJoinDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -720,21 +720,21 @@ joinCause = IllegalStateException
 getCause = IllegalStateException
 ```
 
-Trong code xử lý `InterruptedException`, nên **khôi phục interrupt flag** hoặc truyền exception lên trên theo contract thay vì nuốt mất tín hiệu hủy của thread.
+In code handling `InterruptedException`, **restore the interrupt flag** or propagate the exception upward per contract rather than swallowing the thread's cancellation signal.
 
-**Đừng** ép mọi exception từ `join` thành `CompletionException`: khi một `CompletableFuture` bị hủy trực tiếp, `join` có thể ném `CancellationException`, một unchecked exception khác.
+**Do not** force every exception from `join` into `CompletionException`: when a `CompletableFuture` is cancelled directly, `join` can throw `CancellationException`, a different unchecked exception.
 
-## 12. Timeout: phân biệt giới hạn chờ và trạng thái tương lai
+## 12. Timeouts: Distinguishing Wait Limits from Future State
 
-`CompletableFuture.allOf(...)` không có tham số timeout. Có vài cách quản lý deadline:
+`CompletableFuture.allOf(...)` has no timeout parameter. There are several ways to manage deadlines:
 
-1. `all.get(timeout, TimeUnit.MILLISECONDS)`: giới hạn **caller đợi bao lâu**; các future vẫn có thể chạy tiếp, aggregate không tự hoàn tất exceptionally vì timeout này.
-2. `all.orTimeout(timeout, unit)` (Java 9+): **hoàn tất exceptionally chính aggregate** nếu hết hạn mà nó chưa xong. Phương thức trả **chính instance đã gọi**, không phải một future độc lập.
-3. `child.orTimeout(timeout, unit)`: ảnh hưởng **chính future con** nếu timeout, không mặc định interrupt/hủy tác vụ vật lý phía sau.
-4. `completeOnTimeout(value, timeout, unit)` (Java 9+): hoàn tất chính future bằng **fallback value** nếu hết hạn.
-5. Với hệ thống thực, timeout client mạng/database, hủy request và giới hạn tài nguyên cần được cấu hình ở **tầng tác vụ** tương ứng, không chỉ ở wrapper `CompletableFuture`.
+1. `all.get(timeout, TimeUnit.MILLISECONDS)`: limits **how long the caller waits**; the futures may keep running, and the aggregate does not complete exceptionally due to this timeout.
+2. `all.orTimeout(timeout, unit)` (Java 9+): **completes the aggregate itself exceptionally** if it is not done before the deadline. The method returns **the same instance it was called on**, not an independent future.
+3. `child.orTimeout(timeout, unit)`: affects **that child future itself** on timeout, without interrupting/cancelling underlying physical work by default.
+4. `completeOnTimeout(value, timeout, unit)` (Java 9+): completes the future itself with a **fallback value** on expiration.
+5. In production systems, network/database client timeouts, request cancellation, and resource limits must be configured at the **task layer** itself, not only on the `CompletableFuture` wrapper.
 
-Lưu `AllOfTimeoutDemo.java`:
+Save `AllOfTimeoutDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -795,31 +795,31 @@ getTimedOut = true
 getDidNotCompleteFuture = true
 ```
 
-`orTimeout(0, ...)` trong ví dụ được dùng để tạo timeout xác định, không phải một benchmark độ chính xác bộ hẹn giờ. Quan trọng nhất: aggregate đã thất bại vì timeout nhưng `slow` **vẫn pending**. Nếu nó thực sự đại diện cho một lệnh I/O, ứng dụng cần có cơ chế kiểm soát I/O đó riêng.
+`orTimeout(0, ...)` is used in the example to create a deterministic timeout, not as a timer-precision benchmark. Most importantly: the aggregate failed due to timeout while `slow` **remains pending**. If it actually represents an I/O call, the application needs a separate mechanism to control that I/O.
 
-**Tránh sai lầm:** gọi `allOf(...).orTimeout(...).exceptionally(... )` rồi coi như toàn bộ tác vụ đã ngừng tiêu thụ CPU, thread hoặc connection. Timeout của stage không đồng nghĩa đóng socket/cancel database query.
+**Avoid the mistake:** calling `allOf(...).orTimeout(...).exceptionally(...)` and assuming all tasks have stopped consuming CPU, threads, or connections. A stage timeout does not equate to closing a socket or cancelling a database query.
 
-### 12.1. Timeout tổng và timeout từng task
+### 12.1. Overall Timeout vs. Per-Task Timeout
 
-Có hai contract khác nhau:
+There are two distinct contracts:
 
-- **Deadline tổng:** “Toàn bộ report phải hoàn tất trong 2 giây” → timeout ở aggregate.
-- **Deadline thành phần:** “Mỗi dịch vụ có tối đa 400 ms” → timeout hoặc deadline riêng cho từng future/request.
+- **Overall deadline:** "The whole report must finish within 2 seconds" → timeout on the aggregate.
+- **Per-component deadline:** "Each service gets at most 400 ms" → individual timeout or deadline per future/request.
 
-Khi một vài task timeout nhưng sản phẩm vẫn muốn partial success, có thể chuyển exception/timeout mỗi task thành `Outcome` bằng `handle` rồi dùng `allOf` trên các outcome. Cần tính toán tổng ngân sách request: không nên chờ từng future tuần tự với mỗi timeout đầy đủ vì có thể vượt deadline tổng.
+When a few tasks time out yet the product still wants partial success, convert each task's exception/timeout into an `Outcome` via `handle` and run `allOf` over the outcomes. Account for the total request budget: do not wait sequentially on each future with its full timeout, or you may exceed the overall deadline.
 
-## 13. Cancellation: hủy aggregate không có nghĩa hủy mọi task
+## 13. Cancellation: Cancelling the Aggregate Does Not Cancel Every Task
 
-`CompletableFuture.cancel(boolean)` không phải một giao thức ngắt thread chắc chắn. Theo Javadoc `CompletableFuture`, `mayInterruptIfRunning` **không có hiệu lực** đối với implementation này vì interrupt không dùng để điều khiển quá trình xử lý của nó. Cancellation là một dạng completion exceptional bằng `CancellationException`.
+`CompletableFuture.cancel(boolean)` is not a guaranteed thread-interruption protocol. Per the `CompletableFuture` Javadoc, `mayInterruptIfRunning` **has no effect** in this implementation because interrupts are not used to control its processing. Cancellation is an exceptional completion with `CancellationException`.
 
-Đặc biệt:
+Specifically:
 
-- `allOf(a,b).cancel(true)` chuyển **aggregate** sang trạng thái canceled (nếu trước đó chưa hoàn tất).
-- Nó **không tự gọi cancel** trên `a` và `b`.
-- Nếu một future con bị hủy, aggregate có thể hoàn tất exceptionally sau khi các future khác cũng xong.
-- Muốn hủy tác vụ thực tế, phải biết task, executor, network client hoặc cancellation token có hỗ trợ gì. Việc chỉ hủy `CompletableFuture` không phải lúc nào cũng dừng work đã bắt đầu.
+- `allOf(a,b).cancel(true)` transitions the **aggregate** to the cancelled state (if not already completed).
+- It **does not call cancel** on `a` and `b`.
+- If a child future is cancelled, the aggregate may complete exceptionally once the other futures also finish.
+- To cancel actual work, you must know what the task, executor, network client, or cancellation token supports. Cancelling a `CompletableFuture` alone does not always stop work that has already started.
 
-Lưu `AllOfCancellationDemo.java`:
+Save `AllOfCancellationDemo.java`:
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -892,19 +892,19 @@ childCancelCause = CancellationException
 directCancelThrows = CancellationException
 ```
 
-Với bulk workflow cần ngừng thực sự, thường phải truyền cancellation/deadline xuống các API I/O hoặc tác vụ và có chính sách thu hồi tài nguyên. Không đưa ra bảo đảm “cancel(true) ngắt mọi supplier đã bắt đầu” nếu ứng dụng chỉ đang dùng `CompletableFuture`.
+For bulk workflows that truly need to stop, cancellation/deadlines typically must be propagated down to I/O APIs or tasks alongside a resource-reclamation policy. Do not promise that "`cancel(true)` interrupts every started supplier" if the application only uses `CompletableFuture`.
 
-## 14. Tập rỗng, phần tử null và kết quả null
+## 14. Empty Sets, Null Elements, and Null Results
 
-Ba trường hợp dễ bị nhầm:
+Three cases that are easy to confuse:
 
-**Tập đầu vào rỗng:** `CompletableFuture.allOf()` trả future đã hoàn tất bình thường, `join()` trả `null`. Điều này thuận tiện cho hàm `sequence(emptyList)` trả một danh sách rỗng.
+**Empty input set:** `CompletableFuture.allOf()` returns a normally completed future whose `join()` returns `null`. This is convenient for a `sequence(emptyList)` helper returning an empty list.
 
-**Future đầu vào null:** `allOf` không chấp nhận mảng null hoặc phần tử null. Lỗi `NullPointerException` xuất hiện ngay khi gọi, thay vì một future được hoàn tất exceptionally ở tương lai.
+**Null input future:** `allOf` rejects a null array or null elements. `NullPointerException` is thrown immediately at call time rather than producing a future completed exceptionally later.
 
-**Future thành công với giá trị null:** `CompletableFuture.completedFuture(null)` hoàn toàn hợp lệ. Một future có giá trị `null` vẫn được xem là **thành công**, và `allOf` không ném exception chỉ vì giá trị là null.
+**Future succeeding with a null value:** `CompletableFuture.completedFuture(null)` is completely valid. A future with value `null` is still considered **successful**, and `allOf` does not throw an exception just because a value is null.
 
-Lưu `AllOfEdgeCasesDemo.java`:
+Save `AllOfEdgeCasesDemo.java`:
 
 ```java
 import java.util.List;
@@ -968,13 +968,13 @@ nullFutureRejected = true
 copyOfRejectsNull = true
 ```
 
-**Không dùng `result == null` để phân loại task thất bại.** Trạng thái failure là exceptional completion; một thành công có thể có giá trị null. Nếu domain không chấp nhận null, hãy kiểm tra trước khi tạo giá trị cuối và gắn lỗi domain rõ ràng.
+**Do not use `result == null` to classify a failed task.** Failure is exceptional completion; a success can have a null value. If the domain rejects nulls, check before building the final value and attach a clear domain error.
 
-Một caveat khác: `CompletableFuture.anyOf()` với **không đầu vào** trả future **chưa hoàn tất**, trái với `allOf()` rỗng; không gọi `join` trên đó nếu không có future nào khác có khả năng complete.
+Another caveat: `CompletableFuture.anyOf()` with **no inputs** returns an **incomplete** future, unlike empty `allOf()`; do not call `join` on it if nothing else can complete it.
 
-## 15. Khống chế độ đồng thời khi N lớn: allOf không tạo backpressure
+## 15. Bounding Concurrency When N Is Large: allOf Provides No Backpressure
 
-Một mẫu có vẻ đơn giản:
+A deceptively simple pattern:
 
 ```java
 List<CompletableFuture<Response>> futures = ids.stream()
@@ -985,19 +985,19 @@ CompletableFuture.allOf(
         futures.toArray(new CompletableFuture<?>[0])).join();
 ```
 
-*Snippet cần `Response`, `fetch`, `ids` và `executor` của ứng dụng; không độc lập.*
+*This snippet requires `Response`, `fetch`, `ids`, and `executor` from your application; not standalone.*
 
-Nếu `ids` chứa 100.000 phần tử, việc tạo 100.000 future và gửi công việc quá nhanh có thể làm đầy queue, tăng bộ nhớ, gây quá tải downstream hoặc cạn connection. **`allOf` không cung cấp giới hạn concurrency hay backpressure.**
+If `ids` has 100,000 elements, creating 100,000 futures and submitting work too fast can fill queues, spike memory, overload downstream services, or exhaust connections. **`allOf` provides no concurrency limit or backpressure.**
 
-Các chiến lược thực tế:
+Practical strategies:
 
-- Chia thành các **batch** cỡ giới hạn, đợi mỗi batch xong rồi mới khởi tạo batch kế tiếp.
-- Giới hạn task bằng **bounded executor/queue** hoặc semaphore có cơ chế cấp phép và giải phóng chuẩn.
-- Dùng API client bất đồng bộ có connection pool, rate limit và timeout thích hợp.
-- Nếu cần dữ liệu theo stream không bị dồn vào RAM, xem xét mô hình publisher/subscriber thay vì tạo một collection khổng lồ trước.
-- Kiểm tra policy lỗi: một batch thất bại có được dừng các batch sau hay tiếp tục tạo outcomes?
+- Split into bounded **batches**, waiting for each batch to finish before starting the next.
+- Bound tasks with a **bounded executor/queue** or a semaphore with proper permit acquisition and release.
+- Use an async client with appropriate connection pooling, rate limiting, and timeouts.
+- If data should stream without piling up in RAM, consider a publisher/subscriber model instead of building a huge collection upfront.
+- Check the failure policy: should one failing batch stop subsequent batches or continue producing outcomes?
 
-Lưu `AllOfBatchingDemo.java`:
+Save `AllOfBatchingDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -1065,23 +1065,23 @@ java AllOfBatchingDemo
 squares = [1, 4, 9, 16, 25]
 ```
 
-Trong ví dụ, một batch có tối đa hai future vừa được tạo; batch tiếp theo chỉ được khởi tạo sau khi batch trước hoàn tất. Executor hai thread là **một lớp giới hạn bổ sung**, nhưng việc kiểm soát queue/connection thực tế còn tùy công việc downstream.
+In this example, at most two futures per batch are created at a time; the next batch is created only after the previous batch completes. The two-thread executor provides an **additional bounding layer**, though real queue/connection control also depends on downstream work.
 
-Đây là ví dụ học thuật dùng phép nhân đơn giản, không phải thư viện batching tổng quát. Nếu một future trong batch thất bại, `chain` sẽ thất bại và các batch tiếp theo **không được tạo** bởi `thenCompose`. Nếu yêu cầu “tiếp tục best-effort”, cần kết hợp `handle`/`Outcome` để chính sách lỗi không tự dừng mọi batch.
+This is a pedagogical example using simple multiplication, not a general-purpose batching library. If a future in a batch fails, `chain` fails and later batches are **not created** by `thenCompose`. If "best-effort continuation" is required, combine `handle`/`Outcome` so the error policy does not halt all remaining batches.
 
-### 15.1. Tránh thread starvation và deadlock tự tạo
+### 15.1. Avoiding Self-Inflicted Thread Starvation and Deadlock
 
-Ví dụ sai về thiết kế: tạo một task **trong chính executor một thread**, rồi task ấy gọi `join` chờ các task khác **cũng phải chạy trong executor đó**, trong khi thread duy nhất đã bị chặn. Khi queue không có thread rảnh, chương trình có thể bị treo.
+A design bug: submitting a task **to a single-thread executor**, where that task calls `join` waiting on other tasks **that must also run on that same executor**, while the sole thread is blocked. With no free thread in the queue, the program can hang.
 
-Hãy **ghép dependency bằng `thenApply`, `thenCompose` và `allOf`** thay vì gửi một tác vụ chỉ để ngồi đợi chặn cùng executor. `join` ở phía sau một barrier đã hoàn tất bình thường là đọc kết quả, không chờ. Tách callback CPU nặng khỏi thread hoàn tất I/O bằng executor thích hợp nếu cần.
+**Compose dependencies using `thenApply`, `thenCompose`, and `allOf`** instead of submitting a task just to block waiting on the same executor. Calling `join` after a normally completed barrier reads results without waiting. Offload CPU-heavy callbacks from I/O completion threads using an appropriate executor if needed.
 
-Các callback **không có hậu tố Async** như `thenApply` có thể chạy trên thread vừa hoàn tất stage hoặc thread khác gọi phương thức hoàn tất theo contract. Không được giả định chúng tự chạy ở một worker thread chuyên dụng.
+Callbacks **without the Async suffix** such as `thenApply` may run on the thread that just completed the stage or another thread calling a completion method per contract. Do not assume they automatically run on a dedicated worker thread.
 
-## 16. Kiểm thử thứ tự hoàn tất bằng future được điều khiển thủ công
+## 16. Testing Completion Order Using Manually Controlled Futures
 
-Unit test bất đồng bộ không nên lệ thuộc `Thread.sleep(100)` rồi hy vọng các thread hoàn thành theo thứ tự mong muốn. Dùng `CompletableFuture` chưa hoàn tất và gọi `complete` theo **thứ tự test tự điều khiển**.
+Asynchronous unit tests should not rely on `Thread.sleep(100)` hoping threads finish in a desired order. Use incomplete `CompletableFuture` instances and call `complete` in a **test-controlled order**.
 
-Lưu `AllOfDeterministicTestDemo.java`:
+Save `AllOfDeterministicTestDemo.java`:
 
 ```java
 import java.util.List;
@@ -1125,100 +1125,100 @@ afterB = true
 resultOrder = [A, B, C]
 ```
 
-Dù completion order là **C → A → B**, kết quả vẫn **A → B → C** theo thứ tự input. Test cũng xác minh aggregate chưa hoàn tất khi chỉ có một hoặc hai future hoàn tất.
+Even though the completion order is **C → A → B**, the output order remains **A → B → C** matching the input order. The test also confirms the aggregate is not done when only one or two futures have completed.
 
-Có thể mở rộng test bằng `completeExceptionally` để xác minh hành vi lỗi, bằng `cancel` để kiểm tra aggregate và child, và bằng `get(timeout)`/`orTimeout(0)` để kiểm tra deadline **không cần sleep**. Với business logic, đừng dừng ở test `isDone`; hãy assert kết quả, loại exception, ID task và policy partial success.
+You can extend tests with `completeExceptionally` to verify failure behavior, with `cancel` to verify aggregate and child states, and with `get(timeout)`/`orTimeout(0)` to check deadlines **without sleep**. For business logic, do not stop at testing `isDone`; assert results, exception types, task IDs, and partial-success policies.
 
-## 17. So sánh với `anyOf`, `thenCombine` và `thenCompose`
+## 17. Comparison with `anyOf`, `thenCombine`, and `thenCompose`
 
-| API | Quan hệ giữa các tác vụ | Giá trị kết quả | Khi nên dùng |
+| API | Relationship between tasks | Result value | When to use |
 | --- | --- | --- | --- |
-| `allOf(f1, ..., fn)` | Đợi **tất cả hoàn tất** | `CompletableFuture<Void>` | Barrier nhiều tác vụ độc lập |
-| `anyOf(f1, ..., fn)` | Hoàn tất khi **một** input hoàn tất, có thể là lỗi | `CompletableFuture<Object>` | Lấy kết quả đầu tiên hoàn tất theo contract, không đồng nghĩa “thành công đầu tiên” |
-| `f1.thenCombine(f2, fn)` | Chờ **hai** tác vụ thành công | `CompletableFuture<R>` | Kết hợp hai giá trị có kiểu |
-| `f1.thenCompose(value -> f2(value))` | Tác vụ sau **phụ thuộc** kết quả trước | `CompletableFuture<R>` | Chuỗi dependent operations |
-| `f.thenApply(fn)` | Biến đổi kết quả của một stage | `CompletableFuture<R>` | Mapping sau allOf hoặc future đơn |
-| `f.handle(fn)` | Quan sát cả thành công và lỗi rồi tạo kết quả mới | `CompletableFuture<R>` | Thu outcomes, policy lỗi |
-| `f.exceptionally(fn)` | Tạo giá trị thay thế khi lỗi | `CompletableFuture<T>` | Fallback khi được phép |
+| `allOf(f1, ..., fn)` | Waits for **all to complete** | `CompletableFuture<Void>` | Barrier for multiple independent tasks |
+| `anyOf(f1, ..., fn)` | Completes when **one** input completes, possibly with error | `CompletableFuture<Object>` | First completed result per contract, not synonymous with "first success" |
+| `f1.thenCombine(f2, fn)` | Waits for **two** tasks to succeed | `CompletableFuture<R>` | Combining two typed values |
+| `f1.thenCompose(value -> f2(value))` | Next task **depends** on previous result | `CompletableFuture<R>` | Chain of dependent operations |
+| `f.thenApply(fn)` | Transforms result of one stage | `CompletableFuture<R>` | Mapping after allOf or a single future |
+| `f.handle(fn)` | Observes both success and failure and produces a new result | `CompletableFuture<R>` | Collecting outcomes, error policies |
+| `f.exceptionally(fn)` | Produces a replacement value on error | `CompletableFuture<T>` | Fallback when permitted |
 
-**Đừng nhầm `anyOf` với “future đầu tiên thành công”**: một future thất bại sớm có thể làm `anyOf` thất bại theo ngay kết quả đó, kể cả những future còn lại về sau thành công. `anyOf` cũng không tự cancel các future chưa xong.
+**Do not confuse `anyOf` with "first successful future"**: an early-failing future can cause `anyOf` to fail immediately with that failure, even if the remaining futures succeed later. `anyOf` also does not automatically cancel unfinished futures.
 
-**Đừng dùng `allOf` để chạy các nhánh có dependency thực sự**. Nếu B cần dữ liệu từ A, bắt đầu B trước khi A hoàn tất có thể sai logic hoặc lãng phí. Dùng `thenCompose` khi B phụ thuộc A, và chỉ dùng `allOf` cho những nhánh độc lập hoặc đã được dựng hợp lệ.
+**Do not use `allOf` to run branches that have real dependencies**. If B needs data from A, starting B before A completes can be logically wrong or wasteful. Use `thenCompose` when B depends on A, and only use `allOf` for branches that are independent or already validly constructed.
 
-### 17.1. Khi nào không cần `allOf`?
+### 17.1. When Do You Not Need `allOf`?
 
-Nếu `userFuture` và `rolesFuture` là hai nhánh cố định, `thenCombine` có thể ngắn và an toàn về kiểu hơn `allOf`. Nếu chỉ có **một future**, `thenApply` có thể biến đổi thẳng giá trị. Nếu cần xử lý từng kết quả khi đến mà không đợi tất cả, dùng callback/stream/queue phù hợp. `allOf` phát huy ưu điểm khi cần một **hàng rào kết thúc chung** và danh sách N tác vụ có thể động.
+If `userFuture` and `rolesFuture` are two fixed branches, `thenCombine` can be shorter and more type-safe than `allOf`. With only **one future**, `thenApply` can transform the value directly. If you need to process each result as it arrives without waiting for all, use callbacks/streams/queues as appropriate. `allOf` excels when you need a **shared completion barrier** and a possibly dynamic list of N tasks.
 
-## 18. Hàm thu kết quả dùng trong ứng dụng: chọn contract đúng
+## 18. Result-Collecting Functions in Applications: Choosing the Right Contract
 
-Trước khi viết helper `sequence(...)` cho dự án thực, xác định:
+Before writing a `sequence(...)` helper for a real project, define:
 
 **Input:**
-- Danh sách future có thể rỗng không?
-- Có chấp nhận phần tử future null không? Thường nên từ chối sớm.
-- Danh sách có thể bị sửa trong khi pipeline chưa hoàn tất không? Nên snapshot.
-- Có cần giữ thứ tự đầu vào hay thứ tự hoàn tất?
+- Can the list of futures be empty?
+- Should null future elements be accepted? Usually reject early.
+- Could the list be mutated while the pipeline is still running? Take a snapshot.
+- Should input order or completion order be preserved?
 
 **Output:**
-- List kết quả có thể chứa `null` không?
-- List có cần bất biến? `Stream.toList()` trả unmodifiable list.
-- Lỗi của một future làm thất bại toàn bộ hay vẫn trả partial success?
-- Có cần giữ key/id gốc để đối chiếu lỗi?
+- Can the result List contain `null`?
+- Does the List need to be immutable? `Stream.toList()` returns an unmodifiable list.
+- Does one future's error fail the whole operation or return partial success?
+- Do original keys/IDs need to be retained to correlate errors?
 
-**Thời gian và tài nguyên:**
-- Timeout tổng hay từng task?
-- Có hủy công việc thực khi caller ngừng đợi không?
-- Bao nhiêu task được tạo cùng lúc?
-- Executor và client I/O có giới hạn queue/rate/connection không?
+**Timing and resources:**
+- Overall timeout or per-task timeout?
+- Should actual work be cancelled when the caller stops waiting?
+- How many tasks are created concurrently?
+- Do the executor and I/O client bound queues/rates/connections?
 
-**Quan sát và test:**
-- Có trace ID và trạng thái cho từng task?
-- Có test exception từ supplier, exception từ callback và cancellation?
-- Có kiểm tra input empty, null value, duplicate IDs và trường hợp nhiều lỗi?
-- Có đo latency của batch theo đơn vị phù hợp mà không tự in stdout thay đổi?
+**Observability and testing:**
+- Are there trace IDs and per-task statuses?
+- Are supplier exceptions, callback exceptions, and cancellations tested?
+- Are empty inputs, null values, duplicate IDs, and multiple failures tested?
+- Is batch latency measured in appropriate units without relying on varying stdout?
 
-Đây là một phần quan trọng của thiết kế bất đồng bộ. “Thu kết quả nhiều future” không chỉ là một câu lệnh `toList()`: nó là contract về **all-or-nothing**, **partial success**, **deadline**, **ordering** và **tài nguyên**.
+This is a core part of asynchronous design. "Collecting results from multiple futures" is not just a `toList()` call: it is a contract covering **all-or-nothing**, **partial success**, **deadlines**, **ordering**, and **resources**.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 | --- | --- | --- |
-| Nghĩ `allOf` trả `List<T>` | Signature trả `CompletableFuture<Void>` | Tạo `thenApply`/helper sequence |
-| Gọi `allOf(...).join()` rồi giả định không thể lỗi | Future con có thể hoàn tất exceptionally | Bắt exception hoặc normalize bằng `handle` |
-| Đọc kết quả từng future từ callback trước barrier | `join` có thể chặn nếu future chưa xong | Chờ barrier hoặc ghép stage |
-| Nghĩ allOf thất bại ⇒ các sibling đã bị cancel | Không có tự động cancellation | Quản lý task và cancellation riêng |
-| Nghĩ allOf fail-fast khi task đầu lỗi | Aggregate hoàn tất khi các input đều hoàn tất | Nếu cần fail-fast phải thiết kế khác |
-| Chỉ xem cause của allOf để thu **mọi** lỗi | Aggregate chỉ mang một exceptional cause | `handle` từng future thành Outcome |
-| Đưa `null` vào mảng future | `allOf` ném NPE | Validate input |
-| Coi result `null` là thất bại | Null value vẫn có thể là successful completion | Phân biệt bằng trạng thái/error |
-| Giả định completion order = result order | List stream duyệt theo input order | Giữ index/id hoặc dùng thứ tự theo contract |
-| Gọi `List.copyOf` với kết quả có null | Ném `NullPointerException` | Loại null hoặc dùng List cho phép null |
-| Nghĩ `orTimeout` dừng task I/O | Chỉ complete future theo timeout policy | Hủy/timeout tầng I/O thật |
-| Nghĩ `get(timeout)` làm future fail | Chỉ giới hạn caller chờ | Phân biệt get vs orTimeout |
-| Dùng `cancel(true)` để chắc chắn interrupt supplier | `CompletableFuture` không dùng interrupt để control | Cancellation token/client contract riêng |
-| Dùng `exceptionally` làm fallback trong nghiệp vụ cấm fallback | Biến lỗi thành thành công giả | Chọn policy domain |
-| In stdout từ mỗi thread rồi khẳng định thứ tự | Thread scheduler không xác định | Chỉ in sau collect hoặc test theo ID |
-| Đưa quá nhiều task vào commonPool không giới hạn | Có thể gây quá tải/queue/memory | Executor/batch/backpressure |
-| Block `join` trong worker duy nhất cần chạy các task đó | Starvation hoặc deadlock | Compose stage, tách executors |
-| Dùng API Java 16/9 nhưng gọi là Java 8 thuần túy | Không có `Stream.toList`/`failedFuture`/`orTimeout` trên Java 8 | Ghi version và dùng API tương đương nếu cần |
+| Thinking `allOf` returns `List<T>` | Signature returns `CompletableFuture<Void>` | Add `thenApply`/a sequence helper |
+| Calling `allOf(...).join()` assuming it cannot fail | A child future can complete exceptionally | Catch exceptions or normalize via `handle` |
+| Reading individual futures in callbacks before barrier | `join` may block if a future is not done | Wait for barrier or compose stages |
+| Thinking `allOf` failing ⇒ siblings were cancelled | No automatic cancellation | Manage tasks and cancellation separately |
+| Thinking `allOf` fails fast when first task fails | Aggregate completes once all inputs complete | Design fail-fast explicitly if needed |
+| Checking only `allOf`'s cause to get **every** error | Aggregate carries only one exceptional cause | `handle` each future into an Outcome |
+| Putting `null` into the future array | `allOf` throws NPE | Validate inputs |
+| Treating a `null` result as a failure | A null value can be a successful completion | Distinguish by status/error |
+| Assuming completion order = result order | List stream iterates in input order | Keep index/id or follow contract order |
+| Calling `List.copyOf` on results containing null | Throws `NullPointerException` | Reject nulls or use a null-permitting List |
+| Thinking `orTimeout` stops I/O tasks | Only completes the future per timeout policy | Cancel/timeout at the real I/O layer |
+| Thinking `get(timeout)` fails the future | Only bounds caller waiting | Distinguish get vs orTimeout |
+| Using `cancel(true)` expecting supplier interruption | `CompletableFuture` does not use interrupt for control | Dedicated cancellation token/client contract |
+| Using `exceptionally` as fallback where disallowed | Turns errors into fake success | Apply domain policy |
+| Printing stdout from each thread and asserting order | Thread scheduler is non-deterministic | Print only after collecting or test by ID |
+| Submitting too many unbounded tasks to commonPool | Can overload queues/memory | Executor/batching/backpressure |
+| Blocking `join` on the sole worker needed by those tasks | Starvation or deadlock | Compose stages, separate executors |
+| Using Java 16/9 APIs while calling it pure Java 8 | `Stream.toList`/`failedFuture`/`orTimeout` absent in Java 8 | Note version and use equivalent APIs if needed |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Thu kết quả theo thứ tự input.** Tạo ba `CompletableFuture<Integer>` cho các số `4, 2, 3`. Giải thích vì sao sau `allOf` và `stream().map(join)` kết quả theo đúng thứ tự input, kể cả nếu future thứ ba hoàn tất trước.
+**Exercise 1 — Collect results in input order.** Create three `CompletableFuture<Integer>` instances for `4, 2, 3`. Explain why after `allOf` and `stream().map(join)` the results follow input order even if the third future completes first.
 
-**Bài 2 — Viết helper typed.** Tạo `static <T> CompletableFuture<List<T>> sequence(List<CompletableFuture<T>> input)`. Kiểm tra khi danh sách rỗng, khi cả ba thành công và khi một future thất bại.
+**Exercise 2 — Write a typed helper.** Create `static <T> CompletableFuture<List<T>> sequence(List<CompletableFuture<T>> input)`. Test when the list is empty, when all three succeed, and when one future fails.
 
-**Bài 3 — Partial success.** Một batch có ba future; thứ hai thất bại. Thu hai giá trị thành công và thông tin lỗi của future thứ hai mà **không** làm stage aggregate cuối cùng thất bại. Hãy dùng `handle`/`Outcome`.
+**Exercise 3 — Partial success.** A batch has three futures; the second fails. Collect the two successful values and the error info of the second without failing the final aggregate stage. Use `handle`/`Outcome`.
 
-**Bài 4 — Timeout/cancellation.** Tạo một future chưa complete và bọc trong `allOf`. Dùng `orTimeout(0, TimeUnit.MILLISECONDS)`. Kiểm tra future con vẫn pending. Giải thích cách xử lý nếu tương ứng một HTTP request đang mở.
+**Exercise 4 — Timeout/cancellation.** Create an incomplete future and wrap it in `allOf`. Call `orTimeout(0, TimeUnit.MILLISECONDS)`. Verify the child future remains pending. Explain how to handle it if it corresponds to an open HTTP request.
 
-**Bài 5 — Giới hạn concurrent work.** Có 5 công việc, chỉ muốn tạo tối đa 2 tác vụ đang hoạt động trong một batch. Dùng các batch 2, 2, 1 và `thenCompose`. Giải thích cách xử lý nếu một batch thất bại.
+**Exercise 5 — Bounding concurrent work.** Given 5 tasks, allow at most 2 active tasks per batch. Use batches of 2, 2, 1 and `thenCompose`. Explain what happens if one batch fails.
 
-**Bài 6 — Không trộn `allOf` và `thenCompose`.** Có hai công việc A và B độc lập, còn C phải dùng kết quả A. Thiết kế pipeline để B chạy song song với A, C chỉ bắt đầu sau A, và chỉ trả report khi cả B và C xong.
+**Exercise 6 — Do not mix up `allOf` and `thenCompose`.** Given two independent tasks A and B, while C must use A's result. Design the pipeline so B runs concurrently with A, C starts only after A, and the report is returned only after both B and C finish.
 
-### 20.1. Lời giải chạy được cho bài 1
+### 20.1. Runnable Solution for Exercise 1
 
-Lưu `AllOfPractice.java`:
+Save `AllOfPractice.java`:
 
 ```java
 import java.util.List;
@@ -1268,37 +1268,37 @@ ordered = [16, 4, 9]
 total = 29
 ```
 
-Ở bài này completion order là **third → first → second**, còn output order là **first → second → third**. Lời giải bài 2 xem `AllOfSequenceDemo`; bài 3 xem `AllOfOutcomesDemo`; bài 4 xem `AllOfTimeoutDemo`; bài 5 xem `AllOfBatchingDemo`. Với bài 6, dùng `c = a.thenCompose(...)`, sau đó `CompletableFuture.allOf(b, c).thenApply(...)` hoặc `b.thenCombine(c, ...)` để ghép hai nhánh đã thành công.
+Here completion order is **third → first → second**, while output order is **first → second → third**. For Exercise 2's solution see `AllOfSequenceDemo`; Exercise 3 see `AllOfOutcomesDemo`; Exercise 4 see `AllOfTimeoutDemo`; Exercise 5 see `AllOfBatchingDemo`. For Exercise 6, use `c = a.thenCompose(...)`, then `CompletableFuture.allOf(b, c).thenApply(...)` or `b.thenCombine(c, ...)` to combine the two succeeded branches.
 
-## 21. Checklist trước khi đưa vào production
+## 21. Pre-Production Checklist
 
-- Tôi có thật sự cần **đợi tất cả** hay cần kết quả **đầu tiên** hoặc ghép hai stage?
-- Các future đã được tạo/khởi chạy đúng cách trước khi gọi `allOf` chưa?
-- Tôi biết `allOf` trả `CompletableFuture<Void>`, không phải danh sách không?
-- Nếu cần `List<T>`, đã dùng `thenApply` sau barrier và giữ đúng thứ tự input?
-- Các future có kiểu khác nhau thì đã tạo DTO/record typed thay vì cast thủ công?
-- Nếu future con lỗi, policy **all-or-nothing** hay **partial success** đã được mô tả?
-- Nếu cần mọi lỗi, đã chuyển từng future qua `handle` thành outcome riêng?
-- Có trường hợp future con hoàn tất thành công với `null`? Đã phân biệt với lỗi?
-- Đầu vào có thể rỗng hoặc chứa future null? Đã test?
-- Có biết `join`/`get` dùng loại exception khác nhau? Có xử lý interrupt đúng?
-- Deadline có ở aggregate, task, client I/O hay cả ba? Timeout có được áp đặt đúng tầng?
-- Có cần hủy công việc thật? Đã hiểu `cancel(true)` của CompletableFuture không bảo đảm interrupt?
-- Có giới hạn N future chạy đồng thời/bounded executor để tránh làm quá tải downstream?
-- Có tránh chặn thread trong chính executor cần chạy các công việc đang chờ?
-- Có giữ identifier/index của task để đối chiếu kết quả và lỗi, thay vì chỉ so vị trí vô danh?
-- Test có mô phỏng completion và failure bằng future điều khiển thủ công thay vì sleep?
-- Các API sau Java 8 như `Stream.toList`, `failedFuture`, `orTimeout` đã ghi rõ yêu cầu Java 17+ của ví dụ?
-- Nếu callback trong `thenApply`/`handle` nặng hoặc có I/O, đã cân nhắc executor rõ ràng?
+- Do I actually need to **wait for all**, or do I need the **first** result or two-stage composition?
+- Have the futures been created/started properly before calling `allOf`?
+- Do I remember `allOf` returns `CompletableFuture<Void>`, not a list?
+- If `List<T>` is needed, did I use `thenApply` after the barrier and preserve input order?
+- For differently typed futures, did I create a typed DTO/record rather than manual casts?
+- If a child future fails, is the **all-or-nothing** or **partial success** policy clearly defined?
+- If all errors are needed, did I map each future via `handle` into a separate outcome?
+- Could a child future complete successfully with `null`? Is that distinguished from failure?
+- Could the input be empty or contain null futures? Is that tested?
+- Am I aware `join`/`get` use different exception types? Is interruption handled properly?
+- Is the deadline at the aggregate, task, I/O client, or all three? Are timeouts enforced at the right layer?
+- Does real work need cancellation? Do I understand `CompletableFuture.cancel(true)` does not guarantee interruption?
+- Is concurrent execution of N futures bounded / using a bounded executor to avoid overloading downstream?
+- Have I avoided blocking threads in the same executor needed to run the awaited tasks?
+- Are task identifiers/indices preserved to correlate results and errors rather than relying on anonymous positions?
+- Do tests simulate completion and failure with manually controlled futures instead of sleep?
+- Are post-Java-8 APIs like `Stream.toList`, `failedFuture`, and `orTimeout` documented as requiring the example's Java 17+ target?
+- If callbacks in `thenApply`/`handle` are heavy or perform I/O, was an explicit executor considered?
 
-## 22. Tài liệu Oracle Java hiện hành
+## 22. Current Oracle Java Documentation
 
 - Java SE 26 — `CompletableFuture`, `allOf`, `anyOf`, `join`, `get`, `orTimeout`, `cancel`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html
-- Java SE 26 — `CompletionStage`, `thenApply`, `thenCombine`, `thenCompose`, `handle` và `whenComplete`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html
-- Java SE 26 — `Future`, `get`, timeout và interruption: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html
-- Java SE 26 — `ExecutorService` và quản lý vòng đời executor: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
+- Java SE 26 — `CompletionStage`, `thenApply`, `thenCombine`, `thenCompose`, `handle`, and `whenComplete`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html
+- Java SE 26 — `Future`, `get`, timeouts, and interruption: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html
+- Java SE 26 — `ExecutorService` and executor lifecycle management: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
 - Java SE 26 — `TimeUnit`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeUnit.html
 - Java SE 26 — `Stream`/`toList`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
 - Java SE 26 — `CompletionException`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html
 
-**Kết luận:** `CompletableFuture.allOf` là **barrier chờ tất cả future**, không phải hàm trả `List<T>`. Để lấy tất cả giá trị, kết hợp `allOf(...).thenApply(...)` với `join()` của từng future, hoặc xây helper `sequence`. Nếu cần partial success, dùng `handle` chuyển từng future thành outcome; nếu cần timeout/hủy, quản lý đúng tầng và không ngầm suy ra task đã bị dừng. Với nhiều công việc, giới hạn concurrency và giữ thứ tự/ID đầu vào quan trọng không kém câu lệnh thu kết quả.
+**Conclusion:** `CompletableFuture.allOf` is a **barrier waiting for all futures**, not a function returning `List<T>`. To collect all values, combine `allOf(...).thenApply(...)` with `join()` on each future, or build a `sequence` helper. For partial success, use `handle` to convert each future into an outcome; for timeouts/cancellation, manage them at the appropriate layer and never silently assume tasks were stopped. With many tasks, bounding concurrency and preserving input order/IDs are just as important as the collection statement itself.

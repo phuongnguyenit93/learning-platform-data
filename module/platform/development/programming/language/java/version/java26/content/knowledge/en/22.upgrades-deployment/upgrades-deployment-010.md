@@ -1,122 +1,122 @@
-# Kế hoạch quay lui dựa trên dữ liệu, cấu hình và phiên bản đã kiểm chứng
+# Rollback Plan Based on Verified Data, Configuration, and Versions
 
-> **Mốc cập nhật: 28-11-2026.** Rollback an toàn phải khôi phục được một bộ phiên bản đã biết là tương thích: artifact ứng dụng, JDK/runtime, cấu hình, schema dữ liệu và dependency. Đổi lại container image hoặc chạy JAR cũ chưa đủ nếu database đã đổi cấu trúc, secret đã xoay vòng hoặc binary cũ không còn chạy trên JDK hiện tại.
+> **Last updated: 28-11-2026.** A safe rollback must restore a known-compatible set of components: application artifact, JDK/runtime, configuration, data schema, and dependencies. Swapping back a container image or running an old JAR is insufficient if the database schema changed destructively, secrets rotated, or the old binary no longer runs on the current JDK.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi nâng cấp ứng dụng lên JDK 26, nhóm triển khai cần trả lời được trước khi phát hành:
+When upgrading an application to JDK 26, the deployment team must answer before release:
 
-- Phiên bản ứng dụng nào đã chạy ổn định gần nhất?
-- Artifact đó được build bằng JDK vendor, version, build và target release nào?
-- Artifact cũ có chạy được với runtime dự kiến sau rollback không?
-- Schema database hiện tại có còn tương thích với binary cũ không?
-- Cấu hình, JVM flags, feature flags và secret nào cần khôi phục?
-- Dữ liệu đã ghi bởi phiên bản mới có thể được phiên bản cũ đọc và xử lý đúng không?
-- Nếu dữ liệu đã biến đổi không thể đảo ngược, phải dùng backup/PITR hay migration bù?
-- Bằng chứng nào cho thấy bản cũ và đường quay lui đã được kiểm thử?
+- Which application version most recently ran stably?
+- Which JDK vendor, version, build, and target release built that artifact?
+- Does the old artifact run on the expected post-rollback runtime?
+- Is the current database schema still compatible with the old binary?
+- Which configurations, JVM flags, feature flags, and secrets must be restored?
+- Can data written by the new release be read and processed properly by the old release?
+- If data underwent irreversible transformations, must we use backups/PITR or a compensating migration?
+- What evidence proves both the old version and the rollback path were tested?
 
-Bài này xây dựng kế hoạch rollback cho nâng cấp Java 26, đồng thời xét tình huống nâng tiếp lên JDK 27 hoặc quay về một bản LTS. Trọng tâm là dữ liệu, cấu hình và phiên bản đã kiểm chứng.
+This lesson constructs a rollback plan for Java 26 upgrades, while also addressing upgrades onward to JDK 27 or rolling back to an LTS release. The focus is on verified data, configuration, and versions.
 
-## 2. Rollback là khôi phục một bộ tương thích
+## 2. Rollback means restoring a compatible set
 
-Không có một nút rollback duy nhất cho toàn bộ hệ thống. Một lần phát hành có thể thay đổi độc lập nhiều lớp:
+There is no single rollback button for an entire system. A single release can independently modify multiple layers:
 
-1. **Application artifact:** JAR/WAR, thư viện, native library và dependency.
-2. **JDK runtime:** vendor, major release, update/build, architecture và image hệ điều hành.
-3. **Database:** schema, index, constraint, stored procedure, dữ liệu và migration version.
-4. **Configuration:** biến môi trường, JVM flags, config file, feature flags và secret version.
-5. **External contract:** API, event format, message schema, cache key, file format và giao thức kết nối.
+1. **Application artifact:** JAR/WAR, libraries, native libraries, and dependencies.
+2. **JDK runtime:** vendor, major release, update/build, architecture, and OS image.
+3. **Database:** schema, indexes, constraints, stored procedures, data, and migration version.
+4. **Configuration:** environment variables, JVM flags, config files, feature flags, and secret versions.
+5. **External contracts:** APIs, event formats, message schemas, cache keys, file formats, and connection protocols.
 
-Kế hoạch phải chỉ rõ lớp nào được quay lui, lớp nào giữ nguyên và điều kiện tương thích giữa chúng.
+The plan must specify which layers roll back, which stay intact, and the compatibility conditions between them.
 
-Ví dụ: nếu JDK 26 mới làm ứng dụng lỗi do một thư viện dùng deep reflection, có thể cần quay lại artifact/runtime đã kiểm chứng. Nếu lỗi chỉ nằm ở tính năng HTTP/3 mới, có thể tắt đường HTTP/3 và giữ nguyên JDK 26. Nếu schema database đã bị xóa cột mà binary cũ cần đọc, quay lại JAR cũ sẽ làm lỗi nặng hơn.
+For example: if a new JDK 26 runtime breaks the application via a library using deep reflection, rolling back to the verified artifact/runtime pair may be needed. If a bug exists solely in a new HTTP/3 path, disabling HTTP/3 while keeping JDK 26 may suffice. If a database migration already dropped a column the old binary reads, reverting the JAR alone will worsen the outage.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện lỗi sau rollout"] --> B{"Lỗi nằm ở lớp nào?"}
-    B --> C["Ứng dụng / dependency"]
+    A["Failure detected after rollout"] --> B{"Which layer failed?"}
+    B --> C["Application / dependencies"]
     B --> D["JDK / JVM flags"]
-    B --> E["Cấu hình / feature flag"]
-    B --> F["Schema / dữ liệu"]
-    C --> G["Khôi phục artifact đã kiểm chứng"]
-    D --> H["Khôi phục runtime + JVM flags tương thích"]
-    E --> I["Khôi phục config snapshot / tắt feature"]
-    F --> J{"Dữ liệu còn tương thích?"}
-    J -->|Có| K["Giữ schema mở rộng, chạy binary cũ"]
-    J -->|Không| L["PITR / backup / migration bù đã diễn tập"]
-    G --> M["Smoke test và kiểm tra SLO"]
+    B --> E["Configuration / feature flags"]
+    B --> F["Schema / data"]
+    C --> G["Restore verified artifact"]
+    D --> H["Restore compatible runtime + JVM flags"]
+    E --> I["Restore config snapshot / toggle feature off"]
+    F --> J{"Is data still compatible?"}
+    J -->|Yes| K["Keep expanded schema, run old binary"]
+    J -->|No| L["Rehearsed PITR / backup / compensating migration"]
+    G --> M["Smoke tests and SLO verification"]
     H --> M
     I --> M
     K --> M
     L --> M
 ~~~
 
-Một nguyên tắc quan trọng: **không tự động rollback database chỉ vì đã rollback ứng dụng**. Database thường chứa dữ liệu mới phát sinh trong lúc phiên bản mới đang chạy. Phục hồi sai thời điểm có thể xóa giao dịch hợp lệ.
+A critical rule: **do not automatically roll back the database just because the application rolled back**. Databases continuously accumulate new records created while the new release served traffic. Restoring to an earlier point in time recklessly can erase valid transactions.
 
-## 3. Chọn phiên bản quay lui theo support lifecycle
+## 3. Choose rollback versions by support lifecycle
 
-Phiên bản trước đó không nhất thiết còn được hỗ trợ hoặc còn nhận bản vá bảo mật. Tại ngày 28-11-2026, roadmap Oracle công bố:
+The previous version is not guaranteed to remain supported or receive security patches. As of 28-11-2026, Oracle's published roadmap states:
 
-| Release | Loại | Mốc hỗ trợ Oracle Premier Support | Ý nghĩa với kế hoạch |
+| Release | Type | Oracle Premier Support milestone | Planning implication |
 |---|---|---|---|
-| Java 25 | LTS | Đến 09-2030 | Baseline LTS hiện hành trong roadmap này. |
-| Java 26 | Non-LTS | Đến 09-2026 | Đã qua mốc Premier Support của Oracle. |
-| Java 27 | Non-LTS | Đến 03-2027 | Release mới hơn, nhưng cửa sổ hỗ trợ ngắn. |
-| Java 29 | LTS dự kiến | 09-2027 | Mốc LTS kế tiếp theo kế hoạch Oracle đã công bố. |
+| Java 25 | LTS | Until 09-2030 | Current LTS baseline on this roadmap. |
+| Java 26 | Non-LTS | Until 09-2026 | Past Oracle Premier Support milestone. |
+| Java 27 | Non-LTS | Until 03-2027 | Newer release, but with a short support window. |
+| Java 29 | Planned LTS | 09-2027 | Next LTS milestone on Oracle's published schedule. |
 
-Các mốc trên là roadmap sản phẩm Oracle; nhà cung cấp JDK khác có thể có chính sách cập nhật và hỗ trợ riêng. Phải kiểm tra đúng distribution đang chạy, hợp đồng hỗ trợ và nền tảng OS/CPU trước khi chốt phiên bản. Không suy luận rằng mọi bản OpenJDK của mọi vendor có cùng ngày kết thúc hỗ trợ. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
+These dates reflect Oracle's product roadmap; other JDK vendors have their own update and support policies. Always verify your exact distribution, support contract, and OS/CPU platform before locking versions. Do not assume every vendor's OpenJDK builds share identical end-of-support dates. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
 
-Oracle công bố JDK 27.0.1.1 ngày 17-11-2026 và đặt lịch CPU tiếp theo vào 19-01-2027. Trong khi đó, consolidated release notes của Oracle nêu JDK 26.0.2.1 không được khuyến nghị sử dụng sau CPU ngày 20-10-2026. Vì vậy, ở thời điểm của bài học, không nên coi JDK 26.0.2.1 là runtime rollback an toàn cho production Oracle. [JDK 27 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) · [JDK 26 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html)
+Oracle released JDK 27.0.1.1 on 17-11-2026 and scheduled the next CPU for 19-01-2027. Meanwhile, Oracle's consolidated release notes state JDK 26.0.2.1 is not recommended after the 20-10-2026 CPU. Consequently, as of this lesson's writing, JDK 26.0.2.1 should not be treated as a safe Oracle production rollback target. [JDK 27 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) · [JDK 26 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html)
 
-Khi cần dùng tính năng Java 26 trong môi trường production, hãy xác minh vendor có còn cung cấp bản vá JDK 26 phù hợp hay không. Nếu không có support/update phù hợp, cần cân nhắc chuyển lên release được hỗ trợ hoặc giữ tính năng Java 26 trong một nhánh thử nghiệm có giới hạn. Không kéo dài việc sử dụng runtime đã hết cửa sổ cập nhật chỉ vì nó là bản trước của rollout.
+When Java 26 features are needed in production, verify whether your vendor still delivers appropriate JDK 26 patches. Without ongoing support/updates, consider moving forward to a supported release or confining Java 26 features to a bounded experimental branch. Never keep running an unpatched runtime beyond its update window merely because it was the previous rollout step.
 
-## 4. Khả năng tương thích giữa artifact và runtime
+## 4. Compatibility between artifacts and runtimes
 
-Rollback JDK có thể thất bại ngay cả khi JAR cũ vẫn còn nguyên. Điều cần xác minh là bytecode và API mà artifact thực sự sử dụng.
+A JDK rollback can fail even if the old JAR remains intact. What must be verified is the bytecode and APIs the artifact actually invokes.
 
-### 4.1. Artifact stable và API mới của Java 26
+### 4.1. Stable artifacts and new Java 26 APIs
 
-Một class file biên dịch theo Java 26 stable có major version 70. Runtime Java 25 không thể nạp class file đó. Ngoài ra, source có thể gọi API chỉ xuất hiện trong Java 26.
+A class file compiled for stable Java 26 has major version 70. A Java 25 runtime cannot load that class file. Additionally, source may call APIs introduced in Java 26.
 
-Ví dụ:
+For example:
 
-- UUID.ofEpochMillis(long) có từ Java 26.
-- Cipher.getInstance("HPKE") và HPKEParameterSpec là API HPKE của Java SE 26.
-- Artifact gọi các API này không thể được đưa về JDK 25 chỉ bằng cách đổi image runtime.
+- `UUID.ofEpochMillis(long)` was added in Java 26.
+- `Cipher.getInstance("HPKE")` and `HPKEParameterSpec` are Java SE 26 HPKE APIs.
+- Artifacts calling these APIs cannot be rolled back to JDK 25 simply by swapping the runtime image.
 
-Nếu phải hỗ trợ rollback về JDK 25, cần giữ một artifact tương thích Java 25 đã build và kiểm thử trước đó. Artifact đó phải có đường xử lý thay thế cho tính năng chỉ có ở JDK 26, hoặc không sử dụng tính năng đó.
+If rollback to JDK 25 must remain possible, retain a previously built and tested Java 25-compatible artifact. That artifact must use an alternative code path for JDK 26-only capabilities or avoid them altogether.
 
-### 4.2. Preview class file gắn với release
+### 4.2. Preview class files are bound to their release
 
-Preview class file có minor version 65535 và gắn với release đã biên dịch:
+Preview class files carry minor version 65535 and are bound to the release that compiled them:
 
-| Artifact | Runtime phù hợp | Điều kiện |
+| Artifact | Compatible runtime | Condition |
 |---|---|---|
-| Java 26 stable | JDK 26 trở lên | API và dependency vẫn tương thích. |
-| Java 26 preview | JDK 26 | Bật preview ở runtime cùng release. |
-| Java 27 stable | JDK 27 trở lên | Không phụ thuộc API mới hơn runtime. |
-| Java 27 preview | JDK 27 | Bật preview ở runtime JDK 27. |
+| Java 26 stable | JDK 26 or newer | APIs and dependencies remain compatible. |
+| Java 26 preview | JDK 26 | Enable preview on the matching release runtime. |
+| Java 27 stable | JDK 27 or newer | Does not call APIs newer than runtime. |
+| Java 27 preview | JDK 27 | Enable preview on the JDK 27 runtime. |
 
-Class preview của JDK 26 không phải artifact để chạy trên JDK 27 hoặc JDK 25. Class preview của JDK 27 cũng không thể chạy trên JDK 26. Muốn thử preview ở release mới, phải biên dịch lại source bằng compiler release đó và kiểm thử lại. Cờ feature flag trong ứng dụng không thể loại bỏ sự phụ thuộc preview đã ghi vào class file.
+JDK 26 preview classes cannot run on JDK 27 or JDK 25. Likewise, JDK 27 preview classes cannot run on JDK 26. To run previews on a newer release, recompile sources using that release's compiler and retest. Application feature flags cannot strip preview dependencies already baked into class files.
 
-### 4.3. Preview và incubator cần được ghi trong manifest
+### 4.3. Preview and incubator usage must be recorded in the manifest
 
-JDK 26 có các tính năng preview như Primitive Types in Patterns (JEP 530), Lazy Constants (JEP 526), Structured Concurrency (JEP 525) và PEM Encodings (JEP 524); Vector API là incubator (JEP 529). JDK 27 tiếp tục có preview và incubator riêng, ví dụ JEP 532, JEP 531, JEP 533 và JEP 537.
+JDK 26 includes preview features such as Primitive Types in Patterns (JEP 530), Lazy Constants (JEP 526), Structured Concurrency (JEP 525), and PEM Encodings (JEP 524); the Vector API is an incubator (JEP 529). JDK 27 carries its own previews and incubators, such as JEP 532, JEP 531, JEP 533, and JEP 537.
 
-Nếu ứng dụng có sử dụng các tính năng này, manifest phải ghi:
+If the application uses any of these features, the manifest must record:
 
-- JEP/API/module cụ thể.
-- JDK release dùng để compile.
-- Cờ compile và runtime như --enable-preview.
-- Module cần thêm, ví dụ jdk.incubator.vector.
-- Cách build lại artifact khi chuyển release.
-- Artifact stable thay thế nếu cần quay lui về LTS.
+- Specific JEPs/APIs/modules.
+- JDK release used for compilation.
+- Compile and runtime flags such as `--enable-preview`.
+- Required added modules, such as `jdk.incubator.vector`.
+- Instructions to rebuild the artifact when switching releases.
+- An alternate stable artifact if rolling back to an LTS release may be needed.
 
-Không ghi chung chung “đã dùng Java 26”. Hãy ghi rõ API nào là stable, API nào là preview và module nào là incubator. [JDK 26 Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html) · [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
+Do not vaguely write "uses Java 26". Record explicitly which APIs are stable, which are preview, and which modules are incubator. [JDK 26 Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html) · [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 
-## 5. Lập release manifest trước khi triển khai
+## 5. Create a release manifest before deployment
 
-Mỗi lần phát hành cần lưu một manifest bất biến cùng artifact. Có thể dùng YAML, JSON hoặc metadata của hệ thống phát hành. Ví dụ:
+Every release should store an immutable manifest alongside the artifact. You can use YAML, JSON, or release-system metadata. Example:
 
 ~~~yaml
 release:
@@ -165,17 +165,17 @@ release:
     rollbackImageDigest: "sha256:..."
 ~~~
 
-Các giá trị trong ví dụ là placeholder, không phải phiên bản hoặc secret thật. Không đưa password, private key, token hay nội dung secret vào manifest; chỉ lưu tên/version reference và hash không tiết lộ bí mật.
+Values in this example are placeholders, not real versions or secrets. Never place passwords, private keys, tokens, or secret contents inside manifests; store only non-secret names/version references and hashes.
 
-### 5.1. Vì sao cần digest thay vì chỉ dùng tag?
+### 5.1. Why use digests instead of tags alone?
 
-Tag như order-service:stable có thể được registry trỏ sang image khác. Digest định danh nội dung image bằng hash và không thay đổi khi tag được di chuyển. Khi rollback, hãy trỏ về digest đã xác minh và còn được lưu trong registry.
+A tag like `order-service:stable` can be repointed by a registry to a different image. A digest identifies image content by cryptographic hash and never changes when tags move. During rollback, point to the verified digest retained in the registry.
 
-Kubernetes khuyến nghị tránh tag latest trong production vì khó theo dõi và rollback; image digest giúp các Pod chạy đúng cùng một image. [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/)
+Kubernetes recommends avoiding the `latest` tag in production because it hinders tracking and rollback; image digests ensure Pods run the exact same image. [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/)
 
-### 5.2. Ghi lại runtime thật sự
+### 5.2. Record the actual running runtime
 
-Không chỉ dựa vào Dockerfile hoặc file cấu hình. Cần lưu kết quả quan sát từ tiến trình đang chạy:
+Do not rely solely on Dockerfiles or config files. Capture observations from the running process:
 
 ~~~bash
 java -version
@@ -186,30 +186,30 @@ jcmd <pid> VM.flags
 jcmd <pid> VM.command_line
 ~~~
 
-Thay <pid> bằng process ID thực tế. Bảo vệ output vì command line và system properties có thể chứa thông tin nhạy cảm trong một số hệ thống. Không đính kèm secret vào log triển khai.
+Replace `<pid>` with the actual process ID. Protect outputs because command lines and system properties may expose sensitive values in some environments. Never attach secrets to deployment logs.
 
-Manifest phải ghi cả vendor và full build string. Hai JDK cùng ghi 26 hoặc 27 vẫn có thể khác nhà cung cấp, build, security patch, OS image và tập module.
+The manifest must record both vendor and full build string. Two JDKs both labeled 26 or 27 may still differ in vendor, build, security patches, OS image, and module set.
 
-## 6. Kiểm tra tương thích trước khi nâng cấp
+## 6. Pre-upgrade compatibility checks
 
-Oracle mô tả quy trình migration là lặp: thử chạy ứng dụng trên JDK mới, cập nhật thư viện, biên dịch nếu cần và dùng jdeps để tìm phụ thuộc nội bộ. Khi ứng dụng khởi động được, vẫn phải chạy lại test để phát hiện khác biệt hành vi. [Preparing for Migration](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html)
+Oracle describes migration as iterative: try running the application on the new JDK, update libraries, recompile where needed, and run `jdeps` to locate internal dependencies. Even once the application starts, re-run tests to catch behavioral differences. [Preparing for Migration](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html)
 
-### 6.1. Chạy thử trên JDK đích trước khi đổi compiler
+### 6.1. Trial run on the target JDK before changing the compiler
 
-Thực hiện trên staging với đúng artifact hiện tại:
+Run in staging with the exact current production artifact:
 
-1. Dùng runtime JDK đích để chạy artifact đang production.
-2. Thu thập startup log, warning, exception và JVM flags.
-3. Chạy smoke test và integration test.
-4. Kiểm tra định dạng ngày, giờ, currency, locale và timezone.
-5. Kiểm tra TLS, certificate, thuật toán mật mã và kết nối database.
-6. Kiểm tra thư viện, agent, framework, JDBC driver, logging backend và build plugin.
+1. Launch the current production artifact on the target JDK runtime.
+2. Collect startup logs, warnings, exceptions, and JVM flags.
+3. Execute smoke tests and integration tests.
+4. Check date, time, currency, locale, and timezone formatting.
+5. Verify TLS, certificates, cryptographic algorithms, and database connectivity.
+6. Check libraries, agents, frameworks, JDBC drivers, logging backends, and build plugins.
 
-Oracle lưu ý dữ liệu locale có thể khiến định dạng ngày và currency thay đổi giữa các JDK. Hãy so sánh output thực tế với hợp đồng API và dữ liệu nghiệp vụ; không dựa vào chuỗi định dạng cũ nếu chuỗi đó không phải contract được công bố.
+Oracle notes locale data updates can alter date and currency formatting across JDKs. Compare actual output against API contracts and business data; do not rely on legacy formatted strings unless they are part of a documented contract.
 
-### 6.2. Quét API nội bộ và API sắp bị loại bỏ
+### 6.2. Scan internal APIs and APIs slated for removal
 
-Chạy trên artifact trước khi nâng cấp:
+Run against the artifact before upgrading:
 
 ~~~bash
 jdeps -jdkinternals application.jar
@@ -217,275 +217,275 @@ jdeprscan --release 26 --for-removal application.jar
 jdeprscan --release 26 -l --for-removal
 ~~~
 
-- jdeps -jdkinternals giúp tìm phụ thuộc vào package/class nội bộ JDK.
-- jdeprscan giúp phát hiện API deprecated; tùy chọn --for-removal tập trung vào API được đánh dấu để loại bỏ.
-- Kết quả static analysis không thay thế runtime test; reflection động có thể không được phát hiện đầy đủ.
+- `jdeps -jdkinternals` locates dependencies on JDK internal packages/classes.
+- `jdeprscan` detects deprecated APIs; `--for-removal` narrows to APIs marked for deletion.
+- Static analysis does not replace runtime testing; dynamic reflection may evade detection.
 
-JDK 26 đã loại bỏ Applet API và một số API khác, trong đó có Thread.stop(). JDK 26 cũng loại bỏ tool jrunscript. Nếu ứng dụng hoặc dependency còn phụ thuộc các thành phần đã bị loại bỏ, phải thay thế bằng API được hỗ trợ trước khi phát hành. Không lập kế hoạch quay lui dựa trên việc khôi phục công nghệ đã bị loại bỏ khỏi runtime mới. [Removed APIs](https://docs.oracle.com/en/java/javase/26/migrate/removed-apis.html) · [Removed Tools and Components](https://docs.oracle.com/en/java/javase/26/migrate/removed-tools-components.html)
+JDK 26 removed the Applet API and several other APIs, including `Thread.stop()`. JDK 26 also removed the `jrunscript` tool. If the application or dependencies rely on removed components, replace them with supported APIs before release. Never build a rollback plan assuming removed technologies can be restored inside the new runtime. [Removed APIs](https://docs.oracle.com/en/java/javase/26/migrate/removed-apis.html) · [Removed Tools and Components](https://docs.oracle.com/en/java/javase/26/migrate/removed-tools-components.html)
 
-### 6.3. Kiểm tra JVM flags
+### 6.3. Audit JVM flags
 
-JDK mới có thể cảnh báo hoặc loại bỏ một số tùy chọn VM. JDK 26 migration guide yêu cầu xem warning về obsolete VM options và removed GC options khi thử chạy. Một số flag như AggressiveHeap, MaxRAM, AlwaysActAsServerClassMachine và NeverActAsServerClassMachine đã được đánh dấu deprecated for removal trong JDK 26.
+A newer JDK may warn on or remove certain VM options. The JDK 26 migration guide calls out checking warnings for obsolete VM options and removed GC options during trial runs. Flags such as `AggressiveHeap`, `MaxRAM`, `AlwaysActAsServerClassMachine`, and `NeverActAsServerClassMachine` were marked deprecated for removal in JDK 26.
 
-Không copy toàn bộ JVM flags từ runtime cũ sang runtime mới. Với từng flag:
+Do not copy all JVM flags blindly from the old runtime to the new runtime. For every flag:
 
-- Xác minh flag còn được hỗ trợ.
-- Xác minh ý nghĩa và default có thay đổi không.
-- Đo tác động đến heap, GC, startup và throughput.
-- Bỏ flag nếu default mới đã phù hợp và không còn lý do kỹ thuật để giữ.
-- Ghi lại đúng tập flags cho artifact/runtime rollback.
+- Verify the flag remains supported.
+- Verify whether its meaning or default changed.
+- Measure its impact on heap, GC, startup, and throughput.
+- Remove the flag if new defaults suffice and no technical reason justifies keeping it.
+- Record the exact flag set for the rollback artifact/runtime.
 
-### 6.4. Kiểm tra thay đổi liên quan Java 26
+### 6.4. Check Java 26-related changes
 
-| Thay đổi | Rủi ro khi nâng cấp | Bằng chứng cần lưu |
+| Change | Upgrade risk | Evidence to preserve |
 |---|---|---|
-| HTTP Client hỗ trợ HTTP/3 | HTTP/3 không được chọn mặc định; nếu ứng dụng chủ động yêu cầu HTTP/3, proxy, firewall hoặc mạng có thể không cho phép QUIC/UDP. | Kết quả test HTTP/3, HTTP/2, timeout, retry và fallback theo cấu hình ứng dụng. |
-| HPKE API trong Java SE 26 | Runtime/provider cũ không có thuật toán hoặc API tương ứng. | Ciphersuite, provider, key format và test interoperability. |
-| UUIDv7 qua UUID.ofEpochMillis() | Binary dùng API Java 26 không chạy trên JDK 25. | Compiler release, artifact hash và bản build tương thích LTS nếu cần. |
-| AOT Cache | Cache không phù hợp với build/runtime/OS/CPU hiện tại. | JDK build, application build, kiến trúc và cache artifact tương ứng. |
-| G1 throughput improvements | Kết quả latency/throughput có thể khác cấu hình cũ. | Baseline GC, pause, allocation rate và throughput. |
-| Final field integrity warnings | Dependency dùng deep reflection để thay đổi final field có thể phát warning hoặc bị giới hạn trong tương lai. | Danh sách warning, dependency và giải pháp tương thích đã kiểm thử. |
-| Primitive patterns, Lazy Constants, Structured Concurrency | Đây là preview; class/API gắn với release tương ứng. | JEP, compile/runtime flags và artifact riêng. |
-| Vector API | Incubator module, không phải API ổn định của Java SE. | Module name, CPU architecture, benchmark và artifact fallback scalar. |
+| HTTP Client supports HTTP/3 | HTTP/3 is not chosen by default; if explicitly requested, proxies, firewalls, or networks may block QUIC/UDP. | Test results for HTTP/3, HTTP/2, timeouts, retries, and fallbacks per application config. |
+| HPKE API in Java SE 26 | Older runtimes/providers lack the corresponding algorithm or API. | Ciphersuites, providers, key formats, and interoperability tests. |
+| UUIDv7 via `UUID.ofEpochMillis()` | Binaries calling Java 26 APIs will not run on JDK 25. | Compiler release, artifact hash, and LTS-compatible build if needed. |
+| AOT Cache | Cache mismatches current build/runtime/OS/CPU. | JDK build, application build, architecture, and matching cache artifact. |
+| G1 throughput improvements | Latency/throughput profiles may differ from prior configs. | GC baseline, pauses, allocation rates, and throughput. |
+| Final field integrity warnings | Dependencies using deep reflection to mutate final fields emit warnings or face future restrictions. | List of warnings, offending dependencies, and tested compatibility fixes. |
+| Primitive patterns, Lazy Constants, Structured Concurrency | These are previews; classes/APIs are bound to their exact release. | JEPs, compile/runtime flags, and isolated artifacts. |
+| Vector API | Incubator module, not a stable Java SE API. | Module name, CPU architecture, benchmarks, and scalar fallback artifacts. |
 
-JDK 26 có các cải tiến HTTP/3, G1, AOT cache và cảnh báo final-field mutation; các tính năng preview/incubator phải được đánh dấu riêng. [Significant Changes in JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html)
+JDK 26 delivers improvements to HTTP/3, G1, AOT caches, and final-field mutation warnings; preview/incubator features must be tracked separately. [Significant Changes in JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html)
 
-Khi chuyển tiếp lên JDK 27, cần kiểm tra thêm thay đổi default của release đó: G1 trở thành collector mặc định trong mọi môi trường và Compact Object Headers được bật mặc định theo release notes. JDK 27 cũng tiếp tục các preview/incubator riêng. Đo lại memory, GC, startup và latency trên runtime thực tế thay vì mặc định rằng tuning của JDK 26 vẫn tối ưu. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
+When advancing onward to JDK 27, also review that release's default changes: G1 becomes the default collector across all environments and Compact Object Headers are enabled by default per release notes. JDK 27 also ships its own previews/incubators. Re-measure memory, GC, startup, and latency on the live runtime instead of assuming JDK 26 tuning remains optimal. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 
-## 7. Thiết kế database để binary cũ vẫn chạy được
+## 7. Design the database so old binaries keep running
 
-Dữ liệu là phần khó nhất của rollback. Một bản JAR cũ có thể được phục hồi trong vài phút, nhưng không thể đọc schema đã bị xóa hoặc dữ liệu đã chuyển đổi không còn tương thích.
+Data is the hardest part of rollback. An old JAR can be restored in minutes, whereas it cannot read dropped schemas or incompatibly transformed data.
 
-### 7.1. Dùng expand-contract
+### 7.1. Use expand-contract
 
-Chia migration thành các giai đoạn có thể cùng tồn tại:
+Split migrations into phases that can coexist:
 
-1. **Expand:** thêm bảng/cột/index mới theo cách không phá vỡ ứng dụng cũ. Nếu phù hợp, thêm cột nullable hoặc default tương thích.
-2. **Deploy compatible code:** bản ứng dụng mới đọc được schema cũ và mới; có thể ghi đồng thời hai dạng trong giai đoạn chuyển tiếp.
-3. **Backfill:** chuyển dữ liệu theo batch có checkpoint, idempotent và có thể tiếp tục sau lỗi.
-4. **Cut over:** chuyển đọc sang cấu trúc mới bằng feature flag hoặc cấu hình có version.
-5. **Validate:** so sánh số dòng, checksum, tổng hợp nghiệp vụ, foreign key và dữ liệu mẫu.
-6. **Contract:** chỉ xóa cột/bảng cũ sau khi hết thời gian rollback và đã xác nhận không còn consumer dùng chúng.
+1. **Expand:** add new tables/columns/indexes without breaking the old application. Add nullable columns or compatible defaults where appropriate.
+2. **Deploy compatible code:** the new application reads both old and new schemas, and may dual-write during transition.
+3. **Backfill:** migrate existing data in batches with checkpointing, idempotency, and resumability after failures.
+4. **Cut over:** switch reads to the new structure behind a feature flag or versioned config.
+5. **Validate:** compare row counts, checksums, business aggregates, foreign keys, and sample records.
+6. **Contract:** drop old columns/tables only after the rollback window ends and no consumer still reads them.
 
 ~~~mermaid
 flowchart LR
-    A["Schema cũ<br/>App cũ"] --> B["Expand schema<br/>App cũ vẫn chạy"]
-    B --> C["App mới đọc/ghi tương thích"]
-    C --> D["Backfill + đối soát"]
-    D --> E["Chuyển đọc sang cấu trúc mới"]
-    E --> F{"Hết cửa sổ rollback?"}
-    F -->|Chưa| G["Giữ cấu trúc cũ và mới"]
+    A["Old schema<br/>Old app"] --> B["Expand schema<br/>Old app still runs"]
+    B --> C["New app reads/writes compatibly"]
+    C --> D["Backfill + reconcile"]
+    D --> E["Switch reads to new structure"]
+    E --> F{"Rollback window closed?"}
+    F -->|No| G["Keep both old and new structures"]
     G --> E
-    F -->|Rồi, đã xác minh| H["Contract: bỏ cấu trúc cũ"]
+    F -->|Yes, verified| H["Contract: drop old structure"]
 ~~~
 
-Không gộp expand, backfill và drop column vào một migration không thể tách. Nếu cần rollback binary, schema cũ phải còn nguyên hoặc vẫn có thể đọc qua lớp tương thích.
+Never combine expand, backfill, and column drops into an indivisible migration. If binary rollback is required, the old schema must stay intact or remain readable via a compatibility layer.
 
-### 7.2. Dual-write phải có quy tắc đối soát
+### 7.2. Dual-write requires reconciliation rules
 
-Ghi vào cả cột cũ và mới giúp hai phiên bản cùng hoạt động, nhưng có thể tạo dữ liệu lệch nếu một lần ghi thành công và lần còn lại thất bại.
+Writing to both old and new columns keeps both versions operational, yet risks data drift if one write succeeds and the other fails.
 
-Nếu dual-write được dùng:
+When dual-writing:
 
-- Ghi trong cùng transaction khi cả hai trường nằm trong cùng database và điều kiện transaction cho phép.
-- Nếu ghi qua nhiều hệ thống, dùng outbox/CDC hoặc cơ chế đồng bộ có retry và idempotency.
-- Ghi nhận lỗi đồng bộ và có công cụ đối soát.
-- Chỉ chuyển nguồn đọc chính sau khi dữ liệu đã đạt điều kiện nhất quán.
-- Không xóa đường ghi cũ trước khi bản cũ không còn được phép rollback.
+- Write within the same transaction when both fields live in the same database and transaction boundaries allow.
+- Across multiple systems, use outbox/CDC or synchronization with retries and idempotency.
+- Log sync errors and provide reconciliation tooling.
+- Switch primary reads only after consistency criteria are met.
+- Never remove the old write path before the old binary is out of the rollback window.
 
-AWS Prescriptive Guidance cũng khuyến nghị giữ tương thích ngược trong thời gian chuyển đổi, duy trì logic cũ có kiểm soát và dùng feature flag để quay lại đường xử lý đã xác minh. [Rollback strategy for business logic](https://docs.aws.amazon.com/prescriptive-guidance/latest/database-decomposition/logic.html)
+AWS Prescriptive Guidance also recommends preserving backward compatibility during transitions, maintaining legacy logic under control, and using feature flags to revert to verified processing paths. [Rollback strategy for business logic](https://docs.aws.amazon.com/prescriptive-guidance/latest/database-decomposition/logic.html)
 
-### 7.3. Backfill phải có thể tiếp tục và kiểm chứng
+### 7.3. Backfills must be resumable and verifiable
 
-Một backfill an toàn cần:
+A safe backfill must:
 
-- Chia batch theo khóa ổn định hoặc khoảng ID.
-- Ghi checkpoint đã xử lý đến đâu.
-- Có thể chạy lại mà không nhân đôi hoặc làm hỏng dữ liệu.
-- Lưu số bản ghi đọc, ghi, bỏ qua và lỗi.
-- Kiểm tra checksum hoặc invariant nghiệp vụ.
-- Có giới hạn tốc độ để không làm quá tải database production.
+- Batch by stable keys or ID ranges.
+- Persist progress checkpoints.
+- Be re-runnable without duplicating or corrupting rows.
+- Track counts of rows read, written, skipped, and errored.
+- Verify checksums or business invariants.
+- Throttle throughput to avoid overloading production databases.
 
-Không coi số lượng bản ghi được cập nhật là bằng chứng duy nhất. Cần kiểm tra quan hệ, nullability, giá trị mặc định và kết quả nghiệp vụ sau chuyển đổi.
+Do not treat updated row counts as sufficient proof. Verify relationships, nullability, defaults, and business results post-conversion.
 
-### 7.4. Backup và point-in-time recovery
+### 7.4. Backups and point-in-time recovery
 
-Trước migration có khả năng phá hủy hoặc chuyển đổi dữ liệu:
+Before destructive or data-transforming migrations:
 
-- Xác định backup nào sẽ dùng để phục hồi.
-- Kiểm tra thời điểm backup và độ trễ replication.
-- Thử restore vào môi trường cô lập.
-- Kiểm tra tính nhất quán giữa database, object storage, message queue và các hệ thống ngoài.
-- Đặt RPO và RTO cụ thể.
-- Ghi rõ ai được phép thực hiện PITR và ai xác nhận dữ liệu sau phục hồi.
+- Identify the exact backup used for recovery.
+- Verify backup timestamps and replication lag.
+- Test restoring into an isolated environment.
+- Check consistency across databases, object storage, message queues, and external systems.
+- Define concrete RPO and RTO targets.
+- Designate who is authorized to trigger PITR and who signs off on post-recovery data.
 
-PITR có thể làm mất các giao dịch phát sinh sau restore point. Nếu phải phục hồi, cần xác định cách đối soát hoặc phát lại những giao dịch hợp lệ phát sinh sau thời điểm đó. Không tự động restore toàn bộ database chỉ vì một endpoint mới trả lỗi.
+PITR can discard transactions committed after the restore point. If recovery is invoked, plan how to reconcile or replay valid transactions created after that timestamp. Never restore the entire database merely because a new endpoint returns errors.
 
-## 8. Cấu hình và secret cũng phải có phiên bản
+## 8. Version configurations and secrets too
 
-Một rollback thường thất bại vì binary cũ nhận cấu hình chỉ dành cho binary mới.
+Rollbacks frequently fail because an old binary receives configuration written strictly for the new binary.
 
-Mỗi release cần lưu:
+Each release must store:
 
-- Config version và hash.
+- Config version and hash.
 - JVM flags.
 - Feature flag snapshot.
-- Endpoint/service discovery version nếu thay đổi.
+- Endpoint/service discovery versions if altered.
 - Database connection pool settings.
-- HTTP protocol, TLS và cipher policy.
-- Logging/metrics configuration.
-- Secret reference và secret version.
+- HTTP protocol, TLS, and cipher policies.
+- Logging/metrics configurations.
+- Secret references and secret versions.
 
-### 8.1. Tách feature flag khỏi config triển khai
+### 8.1. Separate feature flags from deployment configs
 
-Feature flag hữu ích khi cần tắt một tính năng mà không cần build lại hoặc đổi runtime. Ví dụ:
+Feature flags help turn off a capability without rebuilding or swapping runtimes. For example:
 
-| Feature | Cách quay lui |
+| Feature | Rollback action |
 |---|---|
-| HTTP/3 | Tắt lựa chọn HTTP/3 hoặc chuyển sang HTTP/2 theo cấu hình đã kiểm thử. |
-| Đường đọc schema mới | Chuyển về đường đọc cũ khi schema cũ còn được giữ. |
-| Logic nghiệp vụ mới | Tắt flag và dùng implementation cũ đã kiểm chứng. |
-| AOT cache | Tắt cache hoặc dùng cache đã xác minh với đúng runtime/build. |
-| Vectorized processing | Chuyển sang implementation scalar nếu đã có và đã benchmark. |
+| HTTP/3 | Disable HTTP/3 preference or revert to tested HTTP/2 config. |
+| New schema read path | Switch back to the old read path while old schema remains intact. |
+| New business logic | Toggle the flag off and run the verified legacy implementation. |
+| AOT cache | Disable the cache or switch to a cache verified for the exact runtime/build. |
+| Vectorized processing | Fall back to the existing, benchmarked scalar implementation. |
 
-Feature flag không thể làm cho class preview chạy được trên JDK khác release, cũng không thể tạo lại API đã bị thiếu trong runtime. Nếu binary tham chiếu API Java 26 thì phải chạy trên runtime tương thích.
+Feature flags cannot make preview class files run on a mismatched JDK release, nor recreate APIs absent from the runtime. If a binary references Java 26 APIs, it must run on a compatible runtime.
 
-### 8.2. Không khôi phục secret đã bị thu hồi
+### 8.2. Do not restore revoked secrets
 
-Nếu trong lúc rollout đã xoay vòng credential:
+If credentials rotated during rollout:
 
-- Không khôi phục secret cũ nếu secret đó đã bị revoke hoặc nghi ngờ bị lộ.
-- Kiểm tra binary cũ có đọc được secret version mới không.
-- Nếu không, chuẩn bị bản tương thích hoặc quy trình xoay vòng credential mới.
-- Không ghi secret vào manifest, ticket hoặc log.
-- Giữ lịch sử secret version/reference đủ để xác định cấu hình đã dùng, nhưng quyền đọc secret vẫn phải được kiểm soát.
+- Never restore an old secret if it was revoked or suspected compromised.
+- Verify whether the old binary can read the new secret version.
+- If not, prepare a compatible binary or a fresh credential rotation procedure.
+- Never write secrets into manifests, tickets, or logs.
+- Keep enough secret version/reference history to identify active configs while maintaining strict access controls on secret values.
 
-### 8.3. JVM flags là một phần của phiên bản
+### 8.3. JVM flags are part of the version
 
-Đừng chỉ lưu JAVA_OPTS dưới dạng một chuỗi không kiểm soát. Hãy version hóa từng flag và giải thích lý do giữ nó. Khi quay lại runtime cũ, dùng tập flags đã kiểm chứng cho runtime đó; khi giữ runtime mới, không tự áp flags cũ nếu chúng đã deprecated hoặc thay đổi ý nghĩa.
+Do not treat `JAVA_OPTS` as an untracked string. Version every flag and document why it exists. When reverting to the old runtime, apply the flag set verified for that runtime; when staying on the new runtime, do not blindly carry forward old flags that are deprecated or changed in semantics.
 
-## 9. Triển khai theo canary và đặt ngưỡng dừng trước
+## 9. Roll out via canary with pre-defined stop thresholds
 
-Không đưa toàn bộ traffic sang JDK mới ngay khi smoke test thành công. Hãy triển khai theo nhóm nhỏ hoặc theo một tập người dùng/instance được xác định.
+Never send all traffic to a new JDK immediately after smoke tests pass. Roll out to a small group or a defined slice of users/instances.
 
-Một tiến trình mẫu:
+Sample progression:
 
-1. Build artifact và runtime image bất biến.
-2. Kiểm thử trong staging với bản sao dữ liệu đã che thông tin nhạy cảm.
-3. Chạy một instance canary không nhận traffic hoặc chỉ nhận traffic nội bộ.
-4. Chuyển một phần nhỏ traffic.
-5. Giữ cửa sổ quan sát đủ dài để đi qua các loại workload quan trọng.
-6. Tăng tỷ lệ traffic theo từng bước nếu SLO đạt.
-7. Chỉ hoàn tất rollout sau khi xác minh cả chỉ số kỹ thuật và nghiệp vụ.
+1. Build immutable artifacts and runtime images.
+2. Test in staging against masked production-like data copies.
+3. Start one canary instance receiving zero or internal-only traffic.
+4. Shift a small percentage of live traffic.
+5. Hold an observation window long enough to cover key workload patterns.
+6. Step up traffic percentages when SLOs hold.
+7. Complete rollout only after confirming both technical and business metrics.
 
-Tỷ lệ 1%, 5%, 25%, 50%, 100% có thể dùng làm ví dụ, nhưng phải điều chỉnh theo quy mô, số replica, khả năng tách traffic và mức độ rủi ro của hệ thống.
+Percentages such as 1%, 5%, 25%, 50%, 100% are illustrative and must adapt to scale, replica count, traffic-splitting granularity, and system risk.
 
-### 9.1. Baseline và ngưỡng rollback
+### 9.1. Baselines and rollback thresholds
 
-Trước phát hành, đo baseline từ phiên bản đang chạy. Đặt ngưỡng cụ thể cho:
+Before releasing, measure baselines from the currently running version. Set concrete thresholds for:
 
-- Tỷ lệ HTTP 5xx và lỗi nghiệp vụ.
+- HTTP 5xx rate and business errors.
 - p95/p99 latency.
-- Throughput và queue lag.
-- CPU, heap, allocation rate và GC pause.
-- OOM, crash, restart, thread starvation.
-- Connection pool saturation và database latency.
-- TLS handshake failures, HTTP protocol fallback.
-- Số giao dịch thành công, sai lệch dữ liệu, duplicate event.
-- Tỷ lệ request phải retry hoặc timeout.
+- Throughput and queue lag.
+- CPU, heap, allocation rate, and GC pauses.
+- OOMs, crashes, restarts, and thread starvation.
+- Connection pool saturation and database latency.
+- TLS handshake failures and HTTP protocol fallbacks.
+- Successful transaction counts, data mismatches, and duplicate events.
+- Request retry and timeout rates.
 
-Ví dụ ngưỡng minh họa:
+Illustrative threshold table:
 
-| Chỉ số | Ví dụ điều kiện dừng | Hành động |
+| Metric | Example stop condition | Action |
 |---|---|---|
-| HTTP 5xx | Cao hơn baseline 1 điểm phần trăm trong 5 phút | Dừng tăng traffic, kiểm tra canary; rollback nếu xác nhận liên quan release. |
-| p99 latency | Cao hơn baseline 25% liên tục qua cửa sổ quan sát | Dừng rollout, so sánh trace và GC. |
-| OOM/restart | Có OOM mới hoặc restart lặp lại | Dừng rollout ngay, giữ log và heap evidence an toàn. |
-| Data invariant | Có giao dịch sai hoặc checksum không khớp | Tắt feature gây lỗi, bảo toàn dữ liệu, kích hoạt quy trình data incident. |
-| TLS/authentication | Handshake hoặc xác thực thất bại tăng bất thường | Dừng rollout; không hạ chính sách bảo mật để che lỗi. |
+| HTTP 5xx | Exceeds baseline by 1 percentage point for 5 minutes | Halt traffic ramp, inspect canary; roll back if release-related. |
+| p99 latency | Exceeds baseline by 25% across an observation window | Halt rollout; compare traces and GC. |
+| OOM/restarts | Any new OOM or repeated restarts | Halt rollout immediately; preserve logs and heap evidence safely. |
+| Data invariant | Corrupt transaction or checksum mismatch | Disable offending feature, protect data, invoke data incident procedure. |
+| TLS/authentication | Unusual spike in handshake or auth failures | Halt rollout; do not weaken security policies to hide errors. |
 
-Các con số trên chỉ là ví dụ. SLO và ngưỡng production phải được định nghĩa trước theo baseline, tải, mức độ ảnh hưởng và thời gian phát hiện của hệ thống.
+Numbers above are examples only. Production SLOs and thresholds must be defined upfront based on system baselines, load, blast radius, and detection latency.
 
-## 10. Runbook rollback theo thứ tự
+## 10. Step-by-step rollback runbook
 
-Runbook phải đủ cụ thể để người trực có thể thực hiện mà không phải suy đoán trong lúc incident.
+Runbooks must be concrete enough for an on-call engineer to follow without guesswork during an incident.
 
-### Bước 1: Xác nhận release và phạm vi ảnh hưởng
+### Step 1: Confirm the release and blast radius
 
-Ghi lại:
+Record:
 
-- Release ID, commit, image digest và runtime version đang lỗi.
-- Thời điểm bắt đầu và nhóm traffic bị ảnh hưởng.
-- Database schema version và migration ID hiện tại.
-- Config version, feature flags và secret references.
-- Metric, log, trace và event ID liên quan.
+- Failing release ID, commit, image digest, and runtime version.
+- Start time and affected traffic segments.
+- Current database schema version and migration IDs.
+- Config version, feature flags, and secret references.
+- Relevant metrics, logs, traces, and event IDs.
 
-Không xóa Pod, log hoặc dữ liệu chẩn đoán trước khi lưu bằng chứng cần thiết.
+Do not delete Pods, logs, or diagnostic data before preserving needed evidence.
 
-### Bước 2: Dừng rollout
+### Step 2: Halt the rollout
 
-- Ngừng tăng tỷ lệ traffic.
-- Pause pipeline hoặc rollout controller nếu cần.
-- Giữ số replica ổn định để tránh thay đổi thêm trong lúc chẩn đoán.
-- Nếu có feature flag gây lỗi, tắt flag đó theo quy trình đã thử.
-- Không chạy migration contract/drop column trong thời gian xử lý.
+- Stop increasing traffic weight.
+- Pause pipelines or rollout controllers if necessary.
+- Hold replica counts steady to avoid introducing churn during triage.
+- If a feature flag caused the failure, toggle it off per tested procedure.
+- Never run contract/drop-column migrations during incident response.
 
-### Bước 3: Kiểm tra tương thích trước khi đổi binary
+### Step 3: Check compatibility before swapping binaries
 
-Trả lời ba câu hỏi:
+Answer three questions:
 
-1. Binary cũ có chạy được với JDK hiện tại không?
-2. Binary cũ có đọc/ghi được schema hiện tại không?
-3. Binary cũ có đọc được config và secret hiện tại không?
+1. Can the old binary run on the current JDK?
+2. Can the old binary read/write the current schema?
+3. Can the old binary read current configs and secrets?
 
-Nếu cả ba điều kiện đạt, có thể rollback application artifact mà vẫn giữ JDK và schema mới.
+If all three hold, you can roll back the application artifact while keeping the newer JDK and schema.
 
-Nếu binary cũ không chạy trên JDK hiện tại, cần khôi phục runtime cùng artifact đã kiểm chứng. Không đổi runtime riêng lẻ khi binary dùng API mới hơn runtime.
+If the old binary cannot run on the current JDK, restore the verified runtime and artifact together. Never swap the runtime alone when a binary calls APIs newer than the runtime.
 
-Nếu binary cũ không đọc được schema mới, không rollback vội. Chuyển sang đường dữ liệu tương thích hoặc thực hiện phục hồi dữ liệu theo kế hoạch đã diễn tập.
+If the old binary cannot read the new schema, do not rush a binary rollback. Switch to a compatible data path or execute the rehearsed data recovery plan.
 
-### Bước 4: Khôi phục artifact và runtime
+### Step 4: Restore artifact and runtime
 
-- Chọn đúng artifact SHA-256 và image digest từ release manifest.
-- Khôi phục JDK vendor/full version đã kiểm chứng.
-- Khôi phục JVM flags tương ứng với runtime đó.
-- Xác nhận module path và preview flags.
-- Khởi động canary của bản cũ trước.
-- Chạy smoke test và health check trước khi chuyển toàn bộ traffic.
+- Pick the exact artifact SHA-256 and image digest from the release manifest.
+- Restore the verified JDK vendor/full version.
+- Restore JVM flags matching that runtime.
+- Verify module paths and preview flags.
+- Start an old-version canary first.
+- Run smoke tests and health checks before shifting full traffic.
 
-Nếu chỉ lỗi ở tính năng mới, ưu tiên tắt feature flag hoặc quay về implementation tương thích. Không cần đổi JDK nếu nguyên nhân không nằm ở runtime.
+If failure is isolated to a new feature, prefer toggling the feature flag off or switching to a compatible implementation. Do not change the JDK unless the root cause lies in the runtime.
 
-### Bước 5: Khôi phục cấu hình
+### Step 5: Restore configuration
 
-Dùng config snapshot của release mục tiêu, sau khi đối chiếu với trạng thái bảo mật hiện tại:
+Apply the target release's config snapshot after reconciling with current security state:
 
-- Khôi phục protocol/feature flags đã kiểm chứng.
-- Khôi phục pool sizes, timeout và JVM flags.
-- Giữ secret mới nếu secret cũ đã bị revoke.
-- Kiểm tra endpoint, certificate và permission.
-- Xác nhận config hash sau khi triển khai.
+- Restore verified protocol/feature flags.
+- Restore pool sizes, timeouts, and JVM flags.
+- Keep newer secrets if older secrets were revoked.
+- Verify endpoints, certificates, and permissions.
+- Confirm the deployed config hash.
 
-### Bước 6: Xử lý database và dữ liệu
+### Step 6: Handle database and data
 
-Chọn một trong ba hướng:
+Choose one of three paths:
 
-- **Schema vẫn tương thích:** giữ schema mở rộng và chạy binary cũ.
-- **Dữ liệu mới không tương thích nhưng có thể chuyển đổi:** chạy migration bù hoặc replay event theo quy tắc idempotent.
-- **Dữ liệu bị hỏng hoặc migration phá hủy:** dùng backup/PITR đã xác minh, sau đó đối soát và xử lý giao dịch phát sinh sau restore point.
+- **Schema remains compatible:** keep the expanded schema and run the old binary.
+- **New data is incompatible yet convertible:** run a compensating migration or idempotent event replay.
+- **Data is corrupted or migration was destructive:** restore from verified backup/PITR, then reconcile and replay post-restore transactions.
 
-Không tự chạy migration down nếu migration đó có thể làm mất dữ liệu hoặc không đảo ngược được. Migration down phải được kiểm thử với dữ liệu mô phỏng và có tiêu chí rõ ràng.
+Never run an ad-hoc down-migration if it risks data loss or is irreversible. Down-migrations must be tested against synthetic data with explicit acceptance criteria.
 
-### Bước 7: Chuyển traffic và xác minh
+### Step 7: Shift traffic and verify
 
-- Chuyển traffic về bản canary cũ.
-- Theo dõi health/readiness, lỗi, latency và throughput.
-- Kiểm tra giao dịch nghiệp vụ, message queue, outbox và các job nền.
-- So sánh dữ liệu mới phát sinh trong cửa sổ incident.
-- Chỉ đóng incident khi metric ổn định và đối soát dữ liệu đạt yêu cầu.
+- Shift traffic back to the old canary.
+- Monitor health/readiness, errors, latency, and throughput.
+- Check business transactions, message queues, outboxes, and background jobs.
+- Reconcile records created during the incident window.
+- Close the incident only once metrics stabilize and data reconciliation passes.
 
-## 11. Ví dụ rollback Kubernetes
+## 11. Kubernetes rollback example
 
-Kubernetes hỗ trợ xem lịch sử rollout và quay về một revision Deployment trước đó:
+Kubernetes supports inspecting rollout history and reverting a Deployment to an earlier revision:
 
 ~~~bash
 kubectl rollout history deployment/order-service
@@ -494,137 +494,137 @@ kubectl rollout status deployment/order-service
 kubectl get pods -l app=order-service
 ~~~
 
-Thay order-service và revision 12 bằng giá trị thực đã xác minh.
+Replace `order-service` and revision `12` with verified real values.
 
-**Giới hạn cần nhớ:** kubectl rollout undo chỉ khôi phục phần Pod template của Deployment. Nó không tự quay lui database, ConfigMap/Secret bên ngoài, message queue, feature flag service hoặc hệ thống khác. Nếu ConfigMap/Secret được tham chiếu bằng tên mutable, Pod cũ có thể vẫn nạp cấu hình mới. Vì vậy hãy version hóa config hoặc pin reference trong Pod template.
+**Key limitation:** `kubectl rollout undo` reverts only the Deployment's Pod template. It does not roll back databases, external ConfigMaps/Secrets, message queues, feature flag services, or downstream systems. If a ConfigMap/Secret is referenced by a mutable name, reverted Pods may still mount the new config. Therefore, version config names or pin immutable references inside the Pod template.
 
-Giữ đủ Deployment history để rollback. Kubernetes mặc định giữ 10 ReplicaSet cũ; nếu đặt revisionHistoryLimit bằng 0, khả năng rollback qua lịch sử ReplicaSet sẽ bị loại bỏ. [Kubernetes Deployments: Rolling Back](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+Retain sufficient Deployment history for rollback. Kubernetes retains 10 old ReplicaSets by default; setting `revisionHistoryLimit` to `0` eliminates ReplicaSet-history rollback. [Kubernetes Deployments: Rolling Back](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 
-Với RollingUpdate, đặt maxUnavailable, maxSurge, readiness probe và progressDeadlineSeconds theo khả năng phục vụ thực tế. Một rollout bị stalled không tự bảo đảm ứng dụng đã được rollback; hệ thống giám sát hoặc quy trình vận hành phải phát hiện và quyết định hành động.
+With `RollingUpdate`, configure `maxUnavailable`, `maxSurge`, readiness probes, and `progressDeadlineSeconds` to match real capacity. A stalled rollout does not automatically roll back the application; monitoring or operational processes must detect and act on it.
 
-## 12. Ma trận quyết định theo tình huống
+## 12. Scenario-based decision matrix
 
-| Tình huống | Rollback phù hợp | Điều kiện trước khi thực hiện |
+| Scenario | Appropriate rollback | Preconditions |
 |---|---|---|
-| JDK mới khởi động lỗi do JVM flag | Khôi phục runtime/flags hoặc bỏ flag không tương thích | Có image và command line đã kiểm chứng. |
-| Ứng dụng lỗi sau khi dùng API Java 26 | Khôi phục artifact tương thích với runtime cũ hoặc giữ runtime Java 26 | Artifact cũ không gọi API thiếu trên runtime mục tiêu. |
-| Preview API thay đổi giữa JDK 26 và 27 | Dùng artifact stable hoặc build riêng theo đúng release | Không dùng preview class file chéo release. |
-| HTTP/3 lỗi qua proxy/firewall | Tắt HTTP/3 hoặc chuyển về protocol đã kiểm thử | Đường HTTP/2 hoặc protocol fallback hoạt động. |
-| AOT cache không tương thích | Tắt hoặc tạo lại cache với đúng runtime/build | Có quy trình khởi động không phụ thuộc cache. |
-| Vector API không có module/CPU phù hợp | Dùng implementation scalar đã kiểm chứng | Kết quả tính toán phải giống và hiệu năng đạt ngưỡng. |
-| Schema đã expand nhưng chưa contract | Quay binary về bản cũ, giữ schema mở rộng | Binary cũ vẫn tương thích schema. |
-| Schema đã drop cột hoặc chuyển đổi phá hủy | Migration bù hoặc PITR/backup | Có restore point và phương án xử lý giao dịch phát sinh. |
-| Secret đã rotate | Giữ secret mới và cập nhật binary cũ nếu cần | Binary cũ phải đọc được secret version hiện tại. |
-| Security/TLS regression | Dừng rollout, khôi phục runtime/config đã xác minh | Không hạ thuật toán hoặc trust policy để che lỗi. |
+| New JDK fails startup due to JVM flag | Restore prior runtime/flags or remove incompatible flag | Verified image and command line exist. |
+| App fails after using Java 26 APIs | Restore runtime-compatible artifact or keep Java 26 runtime | Old artifact does not call APIs missing in target runtime. |
+| Preview API changed between JDK 26 and 27 | Switch to stable artifact or rebuild per exact release | Never run preview class files across releases. |
+| HTTP/3 fails through proxy/firewall | Disable HTTP/3 or fall back to tested protocol | HTTP/2 or fallback protocol path works. |
+| AOT cache incompatible | Disable cache or rebuild with exact runtime/build | Startup works without relying on the cache. |
+| Vector API lacks compatible module/CPU | Switch to verified scalar implementation | Outputs match and performance meets thresholds. |
+| Schema expanded, not yet contracted | Roll back binary, keep expanded schema | Old binary remains schema-compatible. |
+| Schema dropped columns or converted destructively | Compensating migration or PITR/backup | Valid restore point and plan for interim transactions exist. |
+| Secrets rotated | Keep new secret and ensure old binary reads it | Old binary supports current secret version. |
+| Security/TLS regression | Halt rollout, restore verified runtime/config | Never weaken algorithms or trust policies to hide errors. |
 
-## 13. Ví dụ kế hoạch nâng cấp từ Java 25 lên Java 26
+## 13. Example upgrade plan from Java 25 to Java 26
 
-Giả sử dịch vụ hiện tại chạy Java 25 LTS, database schema v41, artifact 4.7.6. Bản Java 26 mới dùng UUID.ofEpochMillis() và bật một đường xử lý HTTP/3 tùy chọn.
+Suppose a service runs Java 25 LTS, database schema v41, and artifact 4.7.6. The new Java 26 release uses `UUID.ofEpochMillis()` and enables an optional HTTP/3 path.
 
-Kế hoạch an toàn:
+Safe plan:
 
-1. Lưu artifact 4.7.6, JDK 25 image digest, config snapshot và schema v41.
-2. Chuẩn bị artifact mới build theo release 26, JDK/runtime 26 đã kiểm tra vendor/support.
-3. Giữ schema v41 hoặc chỉ expand schema theo cách binary 4.7.6 vẫn đọc được.
-4. Tách HTTP/3 thành feature flag; giữ protocol đã chạy ổn định làm đường mặc định ban đầu.
-5. Triển khai canary với một nhóm request không quan trọng.
-6. Đo p95/p99, lỗi kết nối, TLS, CPU, GC và dữ liệu nghiệp vụ.
-7. Nếu HTTP/3 lỗi nhưng phần còn lại ổn định, tắt flag và giữ JDK 26.
-8. Nếu JDK 26 runtime gây lỗi nghiêm trọng, quay về artifact/JDK 25 đã lưu. Artifact quay lui phải được build cho Java 25 và không được gọi UUID.ofEpochMillis() hoặc API chỉ có trong Java 26.
-9. Giữ schema mở rộng và dữ liệu mới cho đến khi đã xác minh binary cũ đọc/ghi đúng.
-10. Chỉ drop schema cũ sau khi cửa sổ rollback kết thúc và có xác nhận của chủ sở hữu dữ liệu.
+1. Archive artifact 4.7.6, JDK 25 image digest, config snapshot, and schema v41.
+2. Prepare the new artifact built for release 26 and a JDK/runtime 26 verified for vendor/support.
+3. Keep schema v41 or expand it strictly in ways artifact 4.7.6 can still read.
+4. Put HTTP/3 behind a feature flag; keep the proven protocol as the initial default.
+5. Roll out a canary handling a low-risk slice of requests.
+6. Measure p95/p99, connection errors, TLS, CPU, GC, and business data.
+7. If HTTP/3 fails while everything else is healthy, disable the flag and keep JDK 26.
+8. If the JDK 26 runtime causes a severe regression, revert to the archived artifact/JDK 25 pair. The rollback artifact must be compiled for Java 25 and never call `UUID.ofEpochMillis()` or Java 26-only APIs.
+9. Retain the expanded schema and new data until confirming the old binary reads/writes accurately.
+10. Drop legacy schema structures only after the rollback window closes with data owner sign-off.
 
-Nếu hiện tại dịch vụ đã chạy Java 26 và muốn lên Java 27, lặp lại quy trình với baseline JDK 27. Kiểm tra các thay đổi runtime mặc định của JDK 27, các preview/incubator mới và khả năng tương thích của dependency. Không coi JDK 26 là fallback production an toàn nếu vendor đã kết thúc cập nhật cho bản phân phối đang sử dụng.
+If the service already runs Java 26 and plans to upgrade to Java 27, repeat the process against a JDK 27 baseline. Audit JDK 27 default runtime changes, updated previews/incubators, and dependency compatibility. Never treat JDK 26 as a safe production fallback if your vendor has ended updates for your deployed distribution.
 
-## 14. Diễn tập rollback
+## 14. Rollback rehearsals
 
-Một kế hoạch chỉ có giá trị khi đã thử khôi phục thật. Thực hiện diễn tập định kỳ trong staging hoặc môi trường khôi phục cô lập:
+A plan is valuable only after executing real recoveries. Rehearse regularly in staging or an isolated recovery environment:
 
-- Khôi phục artifact và image digest cũ từ registry.
-- Khởi động artifact cũ trên schema đã expand.
-- Khôi phục config snapshot và xác nhận secret version.
-- Tắt một feature flag trong lúc có traffic giả lập.
-- Tạo lỗi startup do JVM flag không tương thích và chạy runbook.
-- Mô phỏng HTTP/3 bị chặn để kiểm tra đường protocol dự phòng.
-- Mô phỏng dữ liệu backfill bị gián đoạn rồi chạy lại.
-- Restore backup/PITR vào môi trường riêng và đo thời gian.
-- Kiểm tra message queue, outbox và event replay không tạo duplicate.
-- Ghi lại RTO thực tế, RPO thực tế, thao tác thủ công và điểm runbook còn mơ hồ.
+- Pull and restore old artifacts and image digests from the registry.
+- Boot the old artifact against an expanded schema.
+- Restore a config snapshot and verify secret versions.
+- Toggle a feature flag off under simulated traffic.
+- Inject an incompatible JVM flag startup failure and run the runbook.
+- Simulate blocked HTTP/3 to verify protocol fallback.
+- Interrupt and resume a backfill job.
+- Restore a backup/PITR into an isolated environment and time the recovery.
+- Verify message queues, outboxes, and event replays produce no duplicates.
+- Record actual RTO, actual RPO, manual steps, and runbook ambiguities.
 
-Mỗi lần diễn tập cần có kết quả: thời gian phát hiện, thời gian quyết định, thời gian khôi phục traffic, thời gian đối soát dữ liệu và bằng chứng test. Nếu RTO/RPO vượt mục tiêu, điều chỉnh kế hoạch trước lần phát hành tiếp theo.
+Each drill must record detection time, decision time, traffic recovery time, data reconciliation time, and test evidence. If RTO/RPO miss targets, refine the plan before the next release.
 
-## 15. Những lỗi rollback thường gặp
+## 15. Common rollback mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ lưu tag image | Tag có thể trỏ sang image khác. | Lưu digest và giữ image trong registry. |
-| Quay binary nhưng giữ runtime không tương thích | UnsupportedClassVersionError, NoSuchMethodError hoặc lỗi khởi động. | Lưu artifact/runtime pair đã kiểm chứng. |
-| Quay runtime nhưng giữ binary dùng API mới | Runtime thiếu class/method/algorithm. | Build artifact riêng cho baseline rollback. |
-| Rollback ứng dụng rồi rollback DB ngay | Mất dữ liệu mới hoặc binary cũ không còn chạy. | Giữ schema mở rộng trong cửa sổ rollback. |
-| Chạy migration down chưa kiểm thử | Dữ liệu mất hoặc không nhất quán. | Dùng expand-contract, migration bù hoặc PITR đã diễn tập. |
-| Khôi phục toàn bộ config cũ | Secret đã revoke hoặc policy bảo mật bị lùi. | Diff config và giữ trạng thái bảo mật hiện tại. |
-| Chỉ tắt preview bằng feature flag | Class file vẫn phụ thuộc preview release. | Build artifact stable riêng và kiểm tra class-file version. |
-| Dùng AOT cache từ build khác | Startup fail hoặc cache bị từ chối. | Pin cache theo runtime/application/OS/CPU và regenerate khi đổi. |
-| Rollback Deployment nhưng không pin ConfigMap | Pod cũ nhận config mới. | Version hóa config reference trong Pod template. |
-| Dùng JDK đã hết security update làm fallback | Quay lại trạng thái dễ bị khai thác. | Chọn fallback còn được vendor hỗ trợ hoặc roll-forward. |
-| Không giữ ReplicaSet history | Không thể dùng rollout undo. | Đặt revisionHistoryLimit phù hợp và lưu manifest độc lập. |
-| Chỉ kiểm tra health endpoint | Lỗi nghiệp vụ hoặc sai dữ liệu không bị phát hiện. | Thêm synthetic transaction và data invariant checks. |
+| Saving only an image tag | Tags can be overwritten to point elsewhere. | Store immutable digests and retain images in the registry. |
+| Reverting binary while keeping incompatible runtime | `UnsupportedClassVersionError`, `NoSuchMethodError`, or startup crash. | Store verified artifact/runtime pairs. |
+| Reverting runtime while keeping binary using new APIs | Runtime lacks classes, methods, or algorithms. | Build a separate artifact for the rollback baseline. |
+| Rolling back app and immediately rolling back DB | Loss of new data or breaking older binaries. | Keep expanded schemas throughout the rollback window. |
+| Running untested down-migrations | Data loss or inconsistency. | Use expand-contract, compensating migrations, or rehearsed PITR. |
+| Restoring entire old configs | Revoked secrets or downgraded security policies. | Diff configs and preserve active security posture. |
+| Disabling preview solely via feature flag | Class files still carry preview release dependency. | Build a separate stable artifact and verify class-file versions. |
+| Reusing AOT cache from another build | Startup failure or cache rejection. | Pin caches to runtime/app/OS/CPU and regenerate on changes. |
+| Rolling back Deployment without pinning ConfigMap | Reverted Pods pick up new config. | Version config references in Pod templates. |
+| Using an EOL JDK without security updates as fallback | Reintroduces vulnerable runtime. | Pick a vendor-supported fallback or roll forward. |
+| Disabling ReplicaSet history | `rollout undo` stops working. | Set an appropriate `revisionHistoryLimit` and archive manifests independently. |
+| Checking only health endpoints | Business bugs or data corruption go unnoticed. | Add synthetic transactions and data invariant checks. |
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-### Phiên bản và artifact
+### Versions and artifacts
 
-- [ ] Đã xác định JDK vendor, full version, build, OS và architecture.
-- [ ] Đã xác minh support/update lifecycle của đúng vendor.
-- [ ] Đã lưu application artifact hash và container image digest.
-- [ ] Đã lưu compiler release, dependency lock hash và SBOM.
-- [ ] Đã ghi rõ preview flags và incubator modules nếu có.
-- [ ] Đã có artifact fallback tương thích với runtime rollback.
-- [ ] Đã kiểm tra JVM flags, module options và startup command.
+- [ ] Identified JDK vendor, full version, build, OS, and architecture.
+- [ ] Verified vendor support/update lifecycle.
+- [ ] Recorded application artifact hash and container image digest.
+- [ ] Recorded compiler release, dependency lock hash, and SBOM.
+- [ ] Documented preview flags and incubator modules if any.
+- [ ] Built/archived a fallback artifact compatible with the rollback runtime.
+- [ ] Verified JVM flags, module options, and startup command.
 
-### Dữ liệu và cấu hình
+### Data and configuration
 
-- [ ] Schema migration theo expand-contract.
-- [ ] Binary cũ đã được thử với schema sau expand.
-- [ ] Backfill idempotent, có checkpoint và đối soát.
-- [ ] Có backup/PITR, đã thử restore và biết RPO/RTO.
-- [ ] Config có version/hash và có snapshot trước rollout.
-- [ ] Feature flags có owner và đường tắt đã thử.
-- [ ] Secret references đã ghi nhận; không rollback về secret bị revoke.
-- [ ] Message/event format tương thích với consumer cũ.
+- [ ] Schema migrations follow expand-contract.
+- [ ] Old binary tested against the expanded schema.
+- [ ] Backfill is idempotent, checkpointed, and reconciled.
+- [ ] Backup/PITR tested with known RPO/RTO.
+- [ ] Config has version/hash and a pre-rollout snapshot.
+- [ ] Feature flags have owners and tested kill-switches.
+- [ ] Secret references recorded; no rollback to revoked secrets.
+- [ ] Message/event formats remain compatible with older consumers.
 
-### Triển khai và giám sát
+### Deployment and monitoring
 
-- [ ] Có canary/blue-green hoặc rollout theo nhóm nhỏ.
-- [ ] Baseline SLO và rollback thresholds đã định nghĩa.
-- [ ] Có cảnh báo startup, 5xx, latency, GC, OOM, restart và data invariant.
-- [ ] Đã xác minh health/readiness và synthetic transaction.
-- [ ] Có người quyết định rollback và người phụ trách dữ liệu.
-- [ ] Có runbook từng bước và quyền truy cập cần thiết.
-- [ ] Đã diễn tập rollback gần nhất và ghi lại RTO/RPO.
-- [ ] Deployment history và image digest cũ vẫn còn.
+- [ ] Canary/blue-green or staged rollout configured.
+- [ ] Baseline SLOs and rollback thresholds defined.
+- [ ] Alerts configured for startup, 5xx, latency, GC, OOM, restarts, and data invariants.
+- [ ] Health/readiness probes and synthetic transactions verified.
+- [ ] Rollback decision-maker and data owner assigned.
+- [ ] Step-by-step runbook and required permissions ready.
+- [ ] Recent rollback drill completed with recorded RTO/RPO.
+- [ ] Deployment history and previous image digests preserved.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-1. Tạo manifest cho một dịch vụ Java 25 đang chuẩn bị nâng lên Java 26; ghi artifact hash, JDK build, dependency lock, schema version, config hash và secret references.
-2. Build hai artifact: một bản tương thích Java 25 và một bản dùng API Java 26. Xác minh bản nào có thể chạy trên từng runtime.
-3. Thử chạy class preview Java 26 trên JDK 25 và JDK 27; giải thích vì sao phải build lại theo đúng release.
-4. Viết migration expand thêm cột mới nhưng vẫn để binary cũ hoạt động.
-5. Tạo backfill có checkpoint và chạy lại sau khi cố ý dừng giữa chừng.
-6. Chạy đối soát dữ liệu giữa schema cũ và mới.
-7. Tạo feature flag cho đường HTTP/3 và kiểm tra khả năng tắt mà không build lại.
-8. Ghi lại JVM flags từ tiến trình đang chạy và so sánh với cấu hình release trước.
-9. Dùng jdeps -jdkinternals và jdeprscan để rà soát dependency trước khi nâng JDK.
-10. Thực hiện canary giả lập và kích hoạt rollback khi 5xx hoặc p99 vượt ngưỡng.
-11. Dùng Kubernetes rollout history/undo để quay Pod template, sau đó xác minh ConfigMap/Secret và database vẫn ở trạng thái mong đợi.
-12. Restore backup vào môi trường cô lập và đo thời gian đạt RTO/RPO.
-13. Mô phỏng secret rotation trước rollback và chứng minh bản cũ vẫn kết nối được bằng credential hiện hành.
-14. Viết một runbook phân biệt ba quyết định: rollback binary, rollback runtime và phục hồi dữ liệu.
-15. Thực hiện diễn tập có người trực khác với người viết runbook để kiểm tra tính rõ ràng.
+1. Create a release manifest for a Java 25 service preparing to upgrade to Java 26; record artifact hash, JDK build, dependency lock, schema version, config hash, and secret references.
+2. Build two artifacts: one Java 25-compatible and one calling Java 26 APIs. Verify which runs on each runtime.
+3. Try running a Java 26 preview class on JDK 25 and JDK 27; explain why recompilation on the matching release is required.
+4. Write an expand migration adding a new column while keeping the old binary operational.
+5. Build a checkpointed backfill and resume it after intentionally stopping mid-run.
+6. Run data reconciliation between the old and new schemas.
+7. Put HTTP/3 behind a feature flag and test toggling it off without rebuilding.
+8. Capture JVM flags from a live process and diff them against the previous release's configuration.
+9. Run `jdeps -jdkinternals` and `jdeprscan` to audit dependencies prior to a JDK upgrade.
+10. Simulate a canary rollout and trigger rollback when 5xx or p99 crosses thresholds.
+11. Use Kubernetes `rollout history`/`undo` to revert a Pod template, then verify ConfigMaps/Secrets and database state match expectations.
+12. Restore a backup into an isolated environment and measure time against RTO/RPO.
+13. Simulate secret rotation prior to rollback and prove the old build still connects using current credentials.
+14. Write a runbook distinguishing three decisions: binary rollback, runtime rollback, and data recovery.
+15. Execute a drill with an on-call engineer other than the runbook author to verify clarity.
 
-## 18. Mẫu quyết định rollback
+## 18. Rollback decision template
 
-Trước khi thực hiện, ghi ngắn gọn:
+Before executing, fill in briefly:
 
 ~~~text
 INCIDENT_ID=
@@ -655,9 +655,9 @@ POST_ROLLBACK_CHECKS=
 DECISION=ROLLBACK | ROLL_FORWARD | DATA_RECOVERY
 ~~~
 
-Không bắt đầu rollback dữ liệu nếu chưa xác định restore point, phạm vi mất dữ liệu có thể xảy ra và người chịu trách nhiệm xác nhận. Nếu chỉ cần tắt feature hoặc quay binary, không thực hiện phục hồi database không cần thiết.
+Do not start a data rollback without confirming the restore point, potential data-loss scope, and data-owner sign-off. If toggling a feature or reverting a binary solves the issue, avoid unnecessary database restores.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Oracle Java SE Support Roadmap — Updated October 20, 2026](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
 - [JDK 26 Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/index.html)
@@ -671,4 +671,3 @@ Không bắt đầu rollback dữ liệu nếu chưa xác định restore point,
 - [Kubernetes: Update a Deployment Without Downtime](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/)
 - [Kubernetes: Container Images and Immutable Digests](https://kubernetes.io/docs/concepts/containers/images/)
 - [AWS Prescriptive Guidance: Rollback Strategy for Business Logic](https://docs.aws.amazon.com/prescriptive-guidance/latest/database-decomposition/logic.html)
-

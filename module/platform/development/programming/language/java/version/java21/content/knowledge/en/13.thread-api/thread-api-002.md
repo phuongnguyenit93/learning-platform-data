@@ -1,10 +1,10 @@
-# `Thread.ofVirtual` và builder cho virtual thread
+# `Thread.ofVirtual` and the Virtual Thread Builder
 
-## 1. Tạo virtual thread bằng `Thread.ofVirtual()`
+## 1. Creating Virtual Threads with `Thread.ofVirtual()`
 
-Trong Java 21, virtual thread là tính năng chính thức, không còn cần bật preview feature. API `Thread.ofVirtual()` cung cấp một builder để cấu hình và tạo virtual thread. Đây là cách tạo thread trực tiếp khi cần kiểm soát tên, chính sách kế thừa `InheritableThreadLocal` hoặc xử lý exception chưa được bắt trong task.
+In Java 21, virtual threads are a standard feature and no longer require enabling preview features. The `Thread.ofVirtual()` API provides a builder to configure and create virtual threads. This is the direct way to create a thread when you need control over its name, `InheritableThreadLocal` inheritance policy, or handling of uncaught exceptions in a task.
 
-Ví dụ ngắn nhất:
+Minimal example:
 
 ```java
 Thread thread = Thread.ofVirtual().start(() -> {
@@ -14,13 +14,13 @@ Thread thread = Thread.ofVirtual().start(() -> {
 thread.join();
 ```
 
-`Thread.ofVirtual()` trả về `Thread.Builder.OfVirtual`. Gọi `start(task)` tạo virtual thread và bắt đầu thực thi task, đồng thời trả về đối tượng `Thread` để chương trình có thể chờ, kiểm tra trạng thái hoặc thao tác theo API của `Thread`.
+`Thread.ofVirtual()` returns a `Thread.Builder.OfVirtual`. Calling `start(task)` creates the virtual thread and begins executing the task, while returning the `Thread` object so the program can wait on it, inspect its state, or interact with it using the `Thread` API.
 
-Virtual thread phù hợp với tác vụ có nhiều thời gian chờ, chẳng hạn I/O hoặc xử lý request đồng thời. JVM quản lý việc lập lịch virtual thread lên các platform thread (carrier thread). Ứng dụng không cần tự quản lý một platform thread riêng cho từng virtual thread.
+Virtual threads are well suited for tasks that spend a lot of time waiting, such as I/O or concurrent request handling. The JVM manages scheduling virtual threads onto platform threads (carrier threads). The application does not need to manually manage a separate platform thread for each virtual thread.
 
 ## 2. `Thread.Builder.OfVirtual`
 
-`Thread.Builder.OfVirtual` là kiểu builder chuyên dùng để tạo virtual thread. Có thể giữ builder trong một biến hoặc gọi nối tiếp các method cấu hình:
+`Thread.Builder.OfVirtual` is a specialized builder type for creating virtual threads. You can store the builder in a variable or chain configuration method calls:
 
 ```java
 Thread.Builder.OfVirtual builder = Thread.ofVirtual()
@@ -30,9 +30,9 @@ Thread first = builder.start(() -> process("first"));
 Thread second = builder.start(() -> process("second"));
 ```
 
-Builder có thể được dùng để tạo nhiều thread. Tuy nhiên, builder không thread-safe; không nên gọi đồng thời các method của cùng một builder từ nhiều thread khác nhau. Nếu cần tạo thread từ nhiều nơi, có thể tạo `ThreadFactory` bằng `factory()` rồi chia sẻ factory theo hợp đồng của ứng dụng.
+A builder can be used to create multiple threads. However, the builder is not thread-safe; methods on the same builder should not be called concurrently from different threads. If you need to create threads from multiple places, you can create a `ThreadFactory` via `factory()` and share the factory according to the application's contract.
 
-Các method cấu hình trả về builder để có thể chain:
+Configuration methods return the builder so calls can be chained:
 
 ```java
 Thread thread = Thread.ofVirtual()
@@ -43,16 +43,16 @@ Thread thread = Thread.ofVirtual()
         .start(() -> generateReport());
 ```
 
-Ví dụ đặt tên thread, tắt việc kế thừa `InheritableThreadLocal` và cài handler cho exception không được task bắt. Các tùy chọn này được áp dụng khi builder tạo thread.
+This example names the thread, disables `InheritableThreadLocal` inheritance, and installs a handler for exceptions not caught by the task. These options are applied when the builder creates the thread.
 
-## 3. Đặt tên virtual thread
+## 3. Naming Virtual Threads
 
-Builder hỗ trợ hai cách đặt tên chính:
+The builder supports two main naming approaches:
 
-- `name(String name)`: đặt cùng một tên cố định cho thread được tạo từ builder.
-- `name(String prefix, long start)`: đặt tên theo tiền tố cộng số thứ tự tăng dần, bắt đầu từ giá trị `start`.
+- `name(String name)`: assigns the same fixed name to threads created from the builder.
+- `name(String prefix, long start)`: assigns names with a prefix followed by an incrementing sequence number, starting at `start`.
 
-Ví dụ với tên cố định:
+Example with a fixed name:
 
 ```java
 Thread thread = Thread.ofVirtual()
@@ -62,7 +62,7 @@ Thread thread = Thread.ofVirtual()
 System.out.println(thread.getName()); // database-query
 ```
 
-Ví dụ với prefix và counter:
+Example with a prefix and counter:
 
 ```java
 Thread.Builder.OfVirtual builder = Thread.ofVirtual()
@@ -78,21 +78,21 @@ a.start();
 b.start();
 ```
 
-Cách đặt tên theo counter hữu ích khi cần phân biệt các tác vụ trong log, thread dump hoặc công cụ giám sát. Nếu dùng tên cố định cho nhiều thread, log có thể khó xác định thread nào phát ra thông tin.
+Counter-based naming is useful when distinguishing tasks in logs, thread dumps, or monitoring tools. If a fixed name is used across many threads, logs can make it hard to identify which thread emitted a message.
 
-Tên thread phục vụ quan sát và chẩn đoán. Không nên dùng tên làm định danh nghiệp vụ hoặc dựa vào tên để truyền dữ liệu giữa các thread.
+Thread names are intended for observability and diagnostics. Do not use thread names as business identifiers or rely on them to pass data between threads.
 
-## 4. `start`, `unstarted` và `factory`
+## 4. `start`, `unstarted`, and `factory`
 
-Builder có ba cách tạo thread thường dùng:
+The builder provides three common ways to create threads:
 
-| Method | Kết quả | Khi nào dùng |
+| Method | Result | When to use |
 |---|---|---|
-| `start(task)` | Tạo thread và bắt đầu chạy ngay | Muốn khởi chạy task trực tiếp |
-| `unstarted(task)` | Tạo thread nhưng chưa chạy | Muốn cấu hình hoặc quyết định thời điểm gọi `Thread.start()` |
-| `factory()` | Tạo `ThreadFactory` dùng cấu hình builder | Muốn cung cấp cơ chế tạo thread cho API khác, chẳng hạn executor |
+| `start(task)` | Creates the thread and starts running immediately | When you want to launch the task directly |
+| `unstarted(task)` | Creates the thread without starting it yet | When you want to configure or decide when to call `Thread.start()` |
+| `factory()` | Creates a `ThreadFactory` using the builder's configuration | When supplying a thread creation mechanism to another API, such as an executor |
 
-### 4.1. Khởi chạy ngay với `start`
+### 4.1. Starting Immediately with `start`
 
 ```java
 Thread worker = Thread.ofVirtual()
@@ -102,25 +102,25 @@ Thread worker = Thread.ofVirtual()
 worker.join();
 ```
 
-`start` trả về thread đã được khởi chạy. Task có thể bắt đầu chạy ngay sau lời gọi này; không giả định task chỉ chạy sau khi method trả về hoặc sau khi thread gọi `join`.
+`start` returns a thread that has already been started. The task may begin running immediately after this call; do not assume the task only starts after the method returns or after `join` is called on the thread.
 
-### 4.2. Tạo trước, khởi chạy sau với `unstarted`
+### 4.2. Creating First, Starting Later with `unstarted`
 
 ```java
 Thread worker = Thread.ofVirtual()
         .name("delayed-worker")
         .unstarted(() -> doWork());
 
-// Có thể thực hiện các bước chuẩn bị khác tại đây.
+// Additional preparation steps can be performed here.
 worker.start();
 worker.join();
 ```
 
-`unstarted` tạo thread ở trạng thái chưa bắt đầu. Gọi `start()` trên đối tượng thread để thực thi task. Một thread chỉ được start một lần; gọi `start()` lần thứ hai sẽ ném `IllegalThreadStateException`.
+`unstarted` creates a thread in the unstarted state. Call `start()` on the thread object to execute the task. A thread can only be started once; calling `start()` a second time throws `IllegalThreadStateException`.
 
-### 4.3. Tạo `ThreadFactory` với `factory`
+### 4.3. Creating a `ThreadFactory` with `factory`
 
-`factory()` trả về một `ThreadFactory` tạo thread theo cấu hình của builder. Method `newThread(task)` của factory tạo thread chưa chạy; caller hoặc framework sẽ khởi chạy thread đó.
+`factory()` returns a `ThreadFactory` that creates threads according to the builder's configuration. The factory's `newThread(task)` method creates an unstarted thread; the caller or framework starts it.
 
 ```java
 ThreadFactory factory = Thread.ofVirtual()
@@ -134,11 +134,11 @@ first.start();
 second.start();
 ```
 
-Factory hữu ích khi API nhận một `ThreadFactory` thay vì nhận trực tiếp `Thread.Builder`. Cấu hình tên và handler được đặt một lần ở builder, sau đó dùng factory để tạo nhiều virtual thread.
+A factory is useful when an API accepts a `ThreadFactory` rather than a `Thread.Builder` directly. The name and handler configuration are set once on the builder, and the factory is then used to create multiple virtual threads.
 
-## 5. Kế thừa `InheritableThreadLocal`
+## 5. `InheritableThreadLocal` Inheritance
 
-Theo mặc định, virtual thread kế thừa giá trị ban đầu của các `InheritableThreadLocal` từ thread tạo ra nó. Có thể tắt hành vi này bằng:
+By default, a virtual thread inherits the initial values of `InheritableThreadLocal` variables from the thread that created it. You can disable this behavior with:
 
 ```java
 Thread thread = Thread.ofVirtual()
@@ -146,9 +146,9 @@ Thread thread = Thread.ofVirtual()
         .start(() -> doWork());
 ```
 
-Tùy chọn này chỉ điều khiển việc kế thừa **`InheritableThreadLocal`**. Nó không tự động sao chép mọi `ThreadLocal`, cũng không phải cơ chế truyền context tổng quát giữa các tác vụ.
+This option only controls **`InheritableThreadLocal`** inheritance. It does not automatically copy regular `ThreadLocal` variables, nor is it a general-purpose context propagation mechanism between tasks.
 
-Ví dụ:
+Example:
 
 ```java
 private static final InheritableThreadLocal<String> REQUEST_ID =
@@ -164,17 +164,17 @@ static void runRequest() throws InterruptedException {
             .inheritInheritableThreadLocals(false)
             .start(() -> System.out.println(REQUEST_ID.get()));
 
-    // inherited thấy req-42; isolated nhận null nếu không tự thiết lập giá trị.
+    // inherited sees req-42; isolated gets null unless it sets a value itself.
     inherited.join();
     isolated.join();
 }
 ```
 
-Trong ứng dụng thực tế, hãy cân nhắc dữ liệu nào cần kế thừa và vòng đời của dữ liệu đó. Kế thừa không thay thế cho việc thiết kế context rõ ràng; đặc biệt, không lưu trạng thái mutable dùng chung trong `InheritableThreadLocal` nếu nhiều tác vụ có thể truy cập đồng thời.
+In real-world applications, carefully consider what data should be inherited and its lifecycle. Inheritance is no substitute for explicit context design; in particular, do not store shared mutable state in an `InheritableThreadLocal` if multiple tasks may access it concurrently.
 
-## 6. Xử lý exception chưa được bắt
+## 6. Handling Uncaught Exceptions
 
-`uncaughtExceptionHandler(handler)` cho phép cài `Thread.UncaughtExceptionHandler` cho các thread được tạo bởi builder. Handler được gọi khi task kết thúc do một exception thoát ra khỏi task mà không được bắt.
+`uncaughtExceptionHandler(handler)` installs a `Thread.UncaughtExceptionHandler` for threads created by the builder. The handler is invoked when a task terminates due to an exception escaping the task without being caught.
 
 ```java
 Thread thread = Thread.ofVirtual()
@@ -190,18 +190,18 @@ Thread thread = Thread.ofVirtual()
 thread.join();
 ```
 
-Handler nhận hai đối số:
+The handler receives two arguments:
 
-- `Thread t`: thread đã kết thúc bất thường.
-- `Throwable error`: exception hoặc error chưa được task bắt.
+- `Thread t`: the thread that terminated abnormally.
+- `Throwable error`: the exception or error not caught by the task.
 
-Uncaught exception handler là điểm quan sát lỗi cuối cùng của thread. Nó không làm cho task tiếp tục chạy và cũng không tự chuyển exception về thread gọi `start()`. Nếu cần truyền kết quả hoặc lỗi về nơi điều phối task, hãy dùng abstraction phù hợp như `Future` thông qua `ExecutorService`.
+An uncaught exception handler is the final observation point for thread errors. It does not keep the task running and does not automatically propagate the exception back to the thread that called `start()`. If you need to return results or errors to the task orchestrator, use an appropriate abstraction such as `Future` via `ExecutorService`.
 
-Không nên chỉ ghi log rồi coi task là thành công. Ứng dụng cần xác định cách báo lỗi, retry hoặc hoàn tác theo nghiệp vụ ở tầng quản lý task.
+Do not merely log the error and treat the task as successful. The application must define how errors are reported, retried, or rolled back according to business logic at the task management layer.
 
-## 7. Kết hợp builder với executor
+## 7. Combining the Builder with an Executor
 
-Một ứng dụng có thể dùng `factory()` để truyền cấu hình virtual thread vào `Executors.newThreadPerTaskExecutor`. Executor này tạo một virtual thread mới cho mỗi task được submit; nó không phải pool tái sử dụng một nhóm virtual thread cố định.
+An application can use `factory()` to pass a virtual thread configuration into `Executors.newThreadPerTaskExecutor`. This executor creates a new virtual thread for each submitted task; it is not a pool that reuses a fixed group of virtual threads.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -219,40 +219,40 @@ try (ExecutorService executor =
 }
 ```
 
-Khi dùng try-with-resources, `close()` chờ các task đã được submit hoàn tất theo hợp đồng của `ExecutorService`, rồi đóng executor. Trong ứng dụng server, vòng đời executor thường được quản lý ở cấp thành phần hoặc ứng dụng thay vì tạo một executor mới cho từng request.
+When using try-with-resources, `close()` waits for submitted tasks to complete per the `ExecutorService` contract, then closes the executor. In server applications, an executor's lifecycle is typically managed at the component or application level rather than creating a new executor per request.
 
-Lưu ý: khi dùng `submit`, executor thường bọc task trong một `FutureTask` để lưu kết quả hoặc exception. Vì exception của task được giữ trong `Future`, nó không thoát khỏi `run()` của thread và `uncaughtExceptionHandler` thường không được gọi cho lỗi đó. Hãy kiểm tra `Future.get()` hoặc dùng cơ chế thu thập kết quả phù hợp để quan sát lỗi của task được submit.
+Note: when using `submit`, an executor typically wraps the task in a `FutureTask` to capture its result or exception. Because the task's exception is held inside the `Future`, it does not escape the thread's `run()` method, and `uncaughtExceptionHandler` is normally not invoked for that error. Inspect `Future.get()` or use an appropriate result-collection mechanism to observe errors from submitted tasks.
 
-Nếu không cần tùy chỉnh thread name hoặc handler, Java 21 cũng có `Executors.newVirtualThreadPerTaskExecutor()` như một factory tiện dụng. Dùng `Thread.ofVirtual().factory()` khi muốn kiểm soát cấu hình thread được tạo.
+If no custom thread name or handler is needed, Java 21 also provides `Executors.newVirtualThreadPerTaskExecutor()` as a convenient factory. Use `Thread.ofVirtual().factory()` when you want control over the configuration of created threads.
 
-## 8. Những điểm riêng của virtual thread cần nhớ
+## 8. Virtual Thread Specifics to Remember
 
-- Virtual thread là daemon thread; chúng không giữ JVM sống khi mọi platform thread không-daemon đã kết thúc.
-- Virtual thread không phải tài nguyên cần gom vào một pool nhỏ để tái sử dụng. Mô hình thông dụng là tạo một virtual thread cho mỗi task.
-- `Thread.Builder.OfVirtual` chỉ cung cấp các tùy chọn phù hợp với virtual thread; không có các cấu hình riêng của platform thread như stack size hoặc lựa chọn daemon.
-- Tên thread, uncaught exception handler và chính sách kế thừa `InheritableThreadLocal` có thể được thiết lập qua builder.
-- Virtual thread vẫn tuân theo vòng đời thread: thread mới, được start, chạy và kết thúc; một thread không thể start nhiều lần.
-- Không dùng `Thread.sleep` hoặc thao tác blocking như cách điều phối task nếu có abstraction cấp cao hơn phù hợp; virtual thread giúp blocking trở nên rẻ hơn nhưng không loại bỏ nhu cầu quản lý timeout, cancellation và giới hạn tài nguyên bên ngoài.
+- Virtual threads are daemon threads; they do not keep the JVM alive once all non-daemon platform threads have terminated.
+- Virtual threads are not resources to be gathered into a small pool for reuse. The standard model is to create one virtual thread per task.
+- `Thread.Builder.OfVirtual` only exposes options appropriate for virtual threads; platform-thread-specific settings such as stack size or daemon selection are not present.
+- Thread name, uncaught exception handler, and `InheritableThreadLocal` inheritance policy can be configured via the builder.
+- Virtual threads still follow the thread lifecycle: new, started, running, and terminated; a thread cannot be started more than once.
+- Do not use `Thread.sleep` or blocking operations for task coordination when a higher-level abstraction is appropriate; virtual threads make blocking cheap, but they do not eliminate the need to manage timeouts, cancellation, and external resource limits.
 
-## 9. Chọn cách tạo virtual thread
+## 9. Choosing How to Create Virtual Threads
 
-| Nhu cầu | Cách dùng |
+| Requirement | Usage |
 |---|---|
-| Chạy một task ngay | `Thread.ofVirtual().start(task)` |
-| Tạo thread nhưng quyết định thời điểm chạy sau | `Thread.ofVirtual().unstarted(task)` |
-| Đặt tên cố định | `.name("worker")` |
-| Tạo tên duy nhất theo prefix | `.name("worker-", 1)` |
-| Không kế thừa `InheritableThreadLocal` | `.inheritInheritableThreadLocals(false)` |
-| Ghi nhận lỗi không được bắt | `.uncaughtExceptionHandler(handler)` |
-| Cung cấp thread factory cho executor | `.factory()` |
-| Tạo một virtual thread cho mỗi task | `Executors.newThreadPerTaskExecutor(factory)` hoặc `Executors.newVirtualThreadPerTaskExecutor()` |
+| Run a task immediately | `Thread.ofVirtual().start(task)` |
+| Create a thread but decide when to run later | `Thread.ofVirtual().unstarted(task)` |
+| Assign a fixed name | `.name("worker")` |
+| Generate unique names with a prefix | `.name("worker-", 1)` |
+| Disable `InheritableThreadLocal` inheritance | `.inheritInheritableThreadLocals(false)` |
+| Record uncaught errors | `.uncaughtExceptionHandler(handler)` |
+| Provide a thread factory to an executor | `.factory()` |
+| Create one virtual thread per task | `Executors.newThreadPerTaskExecutor(factory)` or `Executors.newVirtualThreadPerTaskExecutor()` |
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `ofVirtual`, `Thread.Builder`, `Thread.Builder.OfVirtual` và vòng đời thread.
-- [Java SE 21 API — `Thread.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): cấu hình tên, kế thừa thread-local, handler, `start`, `unstarted` và `factory`.
-- [Java SE 21 API — `ThreadFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadFactory.html): hợp đồng tạo thread cho executor và API đồng thời.
-- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): các executor tạo virtual thread theo từng task.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): thiết kế và trạng thái chính thức của virtual thread trong Java 21.
+- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `ofVirtual`, `Thread.Builder`, `Thread.Builder.OfVirtual`, and thread lifecycle.
+- [Java SE 21 API — `Thread.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): configuring name, thread-local inheritance, handler, `start`, `unstarted`, and `factory`.
+- [Java SE 21 API — `ThreadFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadFactory.html): thread creation contract for executors and concurrency APIs.
+- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): executors that create a virtual thread per task.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): design and finalized status of virtual threads in Java 21.
 
-`Thread.ofVirtual()` là điểm bắt đầu để cấu hình virtual thread bằng builder. Dùng `start` khi cần chạy ngay, `unstarted` khi muốn tự quyết định thời điểm chạy và `factory` khi tích hợp với executor hoặc API cần `ThreadFactory`. Hãy đặt tên dễ quan sát, xác định rõ chính sách kế thừa context và cài uncaught exception handler phù hợp với cách ứng dụng theo dõi lỗi.
+`Thread.ofVirtual()` is the entry point for configuring virtual threads with a builder. Use `start` when you need immediate execution, `unstarted` when you want to decide the start time yourself, and `factory` when integrating with an executor or an API requiring a `ThreadFactory`. Assign observable names, define context inheritance policies clearly, and install an uncaught exception handler aligned with how your application tracks errors.

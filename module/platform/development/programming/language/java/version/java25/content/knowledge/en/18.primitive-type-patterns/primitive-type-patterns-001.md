@@ -1,85 +1,85 @@
-# Phạm vi preview lần thứ ba của primitive types in patterns, instanceof và switch
+# Third Preview Scope of Primitive Types in Patterns, instanceof, and switch
 
-## 1. Định vị tính năng trước khi viết mã
+## 1. Framing the Feature Before Writing Code
 
-Java 25 đưa **Primitive Types in Patterns, instanceof, and switch** vào lần preview thứ ba theo **JEP 507**. Tính năng mở rộng pattern matching để làm việc với các kiểu nguyên thủy như **byte**, **short**, **char**, **int**, **long**, **float**, **double** và **boolean**. Nó cho phép kiểm tra một phép chuyển đổi số có an toàn hay không, dùng primitive type pattern ở cấp cao nhất hoặc bên trong record pattern, và dùng primitive selector trong **switch**.
+Java 25 brings **Primitive Types in Patterns, instanceof, and switch** into its third preview under **JEP 507**. The feature extends pattern matching to work with primitive types such as **byte**, **short**, **char**, **int**, **long**, **float**, **double**, and **boolean**. It allows checking whether a numeric conversion is safe, using primitive type patterns at the top level or inside record patterns, and using primitive selectors in **switch**.
 
-Tuy nhiên, đây chưa bao giờ là tính năng ngôn ngữ ổn định. Tại thời điểm JDK 25, nó vẫn yêu cầu bật preview khi biên dịch và chạy. Trạng thái hiện tại còn cần được đọc cẩn thận hơn: sau các lần preview tiếp theo trong JDK 26 và JDK 27, nhóm Java thông báo ngày **11/11/2026** rằng sẽ ngừng phát triển tính năng này, rút JEP preview tiếp theo và loại bỏ nó khỏi JDK 28. Vì vậy, bài này giải thích đúng phạm vi JDK 25 để người học hiểu JEP 507 và nhận diện mã đã thử nghiệm, đồng thời hướng dẫn cách giữ mã ứng dụng tương thích với Java ổn định.
+However, this has never been a permanent language feature. As of JDK 25, it still requires enabling preview at compile time and runtime. Its current status requires even more careful reading: after subsequent previews in JDK 26 and JDK 27, the Java team announced on **November 11, 2026** that development on this feature would stop, the next preview JEP would be withdrawn, and the feature would be removed from JDK 28. Therefore, this lesson explains the exact JDK 25 scope so learners understand JEP 507 and recognize experimental code, while also guiding how to keep application code compatible with stable Java.
 
-Bài **Phạm vi preview lần thứ ba của primitive types in patterns, instanceof và switch** thuộc chương **Mẫu kiểu nguyên thủy** của module **JAVA_VERSION_JAVA25**. Nội dung gắn với định hướng học Java 25 hiện đại, nhưng không trình bày preview này như một kỹ thuật nên đưa vào dự án mới.
+The lesson **Third Preview Scope of Primitive Types in Patterns, instanceof, and switch** belongs to the **Primitive Type Patterns** chapter of the **JAVA_VERSION_JAVA25** module. The content aligns with learning modern Java 25, without presenting this preview as a technique to adopt in new projects.
 
-> **Trạng thái cần nhớ tại ngày 27/11/2026**
+> **Status to Remember as of November 27, 2026**
 >
 > - JDK 25: JEP 507 — Third Preview.
 > - JDK 26: JEP 530 — Fourth Preview.
 > - JDK 27: JEP 532 — Fifth Preview.
-> - Ngày 11/11/2026: nhóm Java quyết định ngừng phát triển; JEP thứ sáu dự kiến bị rút và tính năng được lên kế hoạch loại bỏ khỏi JDK 28.
+> - November 11, 2026: the Java team decided to halt development; the planned sixth preview JEP was withdrawn and the feature is scheduled for removal in JDK 28.
 >
-> Primitive type patterns không trở thành một phần ổn định của Java SE. Chỉ dùng các ví dụ preview để đọc hiểu, thử nghiệm có kiểm soát hoặc lập kế hoạch thay thế mã đã tồn tại.
+> Primitive type patterns did not become a permanent part of Java SE. Use preview examples only for reading comprehension, controlled experimentation, or planning replacements for existing code.
 
-### Sau bài này, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt pattern matching với primitive types và các tính năng pattern matching đã ổn định cho reference types.
-2. Mô tả phạm vi JEP 507 trong JDK 25 và vòng đời preview của tính năng.
-3. Hiểu cách primitive type pattern kiểm tra phép chuyển đổi có bảo toàn giá trị hay không.
-4. Phân biệt **instanceof** dùng để kiểm tra kiểu với **instanceof** dùng để khớp pattern và tạo pattern variable.
-5. Đọc primitive patterns bên trong record patterns.
-6. Hiểu primitive selector, primitive case patterns, **when** guard, tính exhaustive và pattern dominance trong **switch**.
-7. Biên dịch/chạy ví dụ JDK 25 preview đúng cặp compiler/runtime.
-8. Nhận diện mã phụ thuộc preview và thay bằng cách viết ổn định.
-9. Hiểu vì sao không nên bắt đầu dự án mới dựa vào một preview đã có quyết định ngừng phát triển.
+1. Distinguish pattern matching with primitive types from permanent pattern matching features for reference types.
+2. Describe the scope of JEP 507 in JDK 25 and the preview lifecycle of the feature.
+3. Understand how a primitive type pattern checks whether a conversion preserves value.
+4. Distinguish **instanceof** used for type comparison from **instanceof** used for pattern matching and declaring a pattern variable.
+5. Read primitive patterns inside record patterns.
+6. Understand primitive selectors, primitive case patterns, **when** guards, exhaustiveness, and pattern dominance in **switch**.
+7. Compile and run JDK 25 preview examples with the matching compiler/runtime pair.
+8. Identify preview-dependent code and replace it with stable Java idioms.
+9. Understand why new projects should not be built on a preview feature whose development has been discontinued.
 
-## 2. Lịch sử và trạng thái theo từng JDK
+## 2. History and Status by JDK Release
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 | --- | --- | --- |
-| 23 | JEP 455 | Preview lần đầu |
-| 24 | JEP 488 | Preview lần thứ hai |
-| 25 | JEP 507 | Preview lần thứ ba |
-| 26 | JEP 530 | Preview lần thứ tư |
-| 27 | JEP 532 | Preview lần thứ năm |
-| 28 | JEP thứ sáu dự kiến | Đã thông báo rút đề xuất preview và lên kế hoạch loại bỏ tính năng |
+| 23 | JEP 455 | First preview |
+| 24 | JEP 488 | Second preview |
+| 25 | JEP 507 | Third preview |
+| 26 | JEP 530 | Fourth preview |
+| 27 | JEP 532 | Fifth preview |
+| 28 | Planned sixth JEP | Announced withdrawal of preview proposal and planned feature removal |
 
-JEP 507 trong JDK 25 không có thay đổi lớn so với lần preview thứ hai. Phạm vi chính vẫn là:
+JEP 507 in JDK 25 has no major changes compared to the second preview. The main scope remains:
 
-- Cho phép primitive type pattern trong các ngữ cảnh pattern.
-- Mở rộng **instanceof** để kiểm tra khả năng chuyển đổi giữa primitive types và giữa các kiểu phù hợp khác.
-- Cho phép primitive patterns trong record patterns.
-- Mở rộng **switch** để làm việc với primitive selector và primitive patterns.
-- Sử dụng kiểm tra chuyển đổi chính xác để tránh trường hợp pattern âm thầm làm mất dữ liệu.
+- Allowing primitive type patterns in pattern contexts.
+- Extending **instanceof** to test convertibility between primitive types and between other applicable types.
+- Allowing primitive patterns in record patterns.
+- Extending **switch** to work with primitive selectors and primitive patterns.
+- Using exact conversion checks to avoid cases where a pattern silently loses data.
 
-Quyết định ngừng phát triển năm 2026 không làm cho kiến thức lịch sử của JEP 507 trở nên vô nghĩa. Nó thay đổi cách nên sử dụng kiến thức: hiểu cú pháp, đọc mã preview cũ và lập kế hoạch migration là hữu ích; coi tính năng như một nền tảng ổn định cho code mới thì không phù hợp.
+The 2026 discontinuation decision does not make historical knowledge of JEP 507 meaningless. It changes how that knowledge should be used: understanding the syntax, reading older preview code, and planning migrations is useful; treating the feature as a stable foundation for new code is not appropriate.
 
-### 2.1. Preview có nghĩa gì?
+### 2.1. What Does Preview Mean?
 
-Preview feature là tính năng đã có thiết kế, đặc tả và implementation đủ để người dùng thử nghiệm, nhưng chưa được cam kết là một phần lâu dài của ngôn ngữ. Qua các lần preview, thiết kế có thể thay đổi, tiếp tục preview hoặc bị rút lại.
+A preview feature is a feature whose design, specification, and implementation are complete enough for users to try out, but which is not yet committed as a permanent part of the language. Across preview iterations, the design may change, continue previewing, or be withdrawn.
 
-Một preview feature:
+A preview feature:
 
-- Bị tắt mặc định.
-- Cần cờ **--enable-preview** khi biên dịch và chạy.
-- Gắn với một phiên bản JDK cụ thể.
-- Có thể thay đổi hoặc bị loại bỏ ở release sau.
-- Không nên được dùng như một API/ngôn ngữ ổn định mà thư viện công khai cam kết hỗ trợ dài hạn.
+- Is disabled by default.
+- Requires the **--enable-preview** flag at both compile time and runtime.
+- Is tied to a specific JDK release.
+- May change or be removed in a later release.
+- Should not be used as a stable API/language feature that public libraries commit to supporting long-term.
 
-Việc một tính năng xuất hiện qua nhiều lần preview không tự động làm nó trở thành final.
+Appearing across multiple preview releases does not automatically make a feature final.
 
-### 2.2. Phân biệt preview này với pattern matching đã ổn định
+### 2.2. Distinguishing This Preview from Permanent Pattern Matching
 
-Java đã có các tính năng pattern matching ổn định cho reference types:
+Java already has permanent pattern matching features for reference types:
 
-| Tính năng | Trạng thái ổn định |
+| Feature | Stability Status |
 | --- | --- |
-| Pattern matching với **instanceof** cho reference types | Final từ JDK 16 |
-| Pattern matching với **switch** cho reference types | Final từ JDK 21 |
-| Record patterns cho record reference types | Final từ JDK 21 |
-| Primitive types trong type patterns, **instanceof**, record patterns và **switch** | Preview ở JDK 25; sau đó ngừng phát triển và dự kiến bị loại bỏ ở JDK 28 |
+| Pattern matching with **instanceof** for reference types | Final since JDK 16 |
+| Pattern matching with **switch** for reference types | Final since JDK 21 |
+| Record patterns for record reference types | Final since JDK 21 |
+| Primitive types in type patterns, **instanceof**, record patterns, and **switch** | Preview in JDK 25; later discontinued and scheduled for removal in JDK 28 |
 
-Do đó, quyết định rút primitive patterns không đồng nghĩa Java loại bỏ pattern matching nói chung. Các pattern với **String**, class, interface, enum và record reference types vẫn là phần ổn định của ngôn ngữ.
+Therefore, withdrawing primitive patterns does not mean Java is removing pattern matching in general. Patterns with **String**, classes, interfaces, enums, and record reference types remain a stable part of the language.
 
-## 3. Vấn đề mà primitive type patterns muốn giải quyết
+## 3. The Problem Primitive Type Patterns Aimed to Solve
 
-Pattern matching với reference types thường kiểm tra một giá trị có thể được xem như một kiểu cụ thể hay không, rồi tạo biến pattern đã có kiểu phù hợp.
+Pattern matching with reference types typically checks whether a value can be viewed as a specific type and then creates a pattern variable with that type.
 
 ~~~java
 Object value = "Java";
@@ -89,64 +89,64 @@ if (value instanceof String text) {
 }
 ~~~
 
-Với primitive values, Java truyền thống yêu cầu người viết tự cast và tự kiểm tra range/precision. Ví dụ:
+With primitive values, traditional Java requires the developer to cast manually and check range/precision manually. For example:
 
 ~~~java
 int value = 127;
 byte narrowed = (byte) value;
 ~~~
 
-Phép cast từ **int** sang **byte** có thể làm mất thông tin nếu giá trị nằm ngoài khoảng **-128..127**. Một phép cast số nguyên hẹp hơn vẫn trả về kết quả, kể cả khi các bit cao bị loại bỏ.
+A cast from **int** to **byte** can lose information if the value falls outside the range **-128..127**. A narrowing integer cast still returns a result, even when high-order bits are discarded.
 
-Primitive type patterns được đề xuất để biểu diễn phép kiểm tra và chuyển đổi theo kiểu pattern matching:
+Primitive type patterns were proposed to express the check and conversion in pattern-matching style:
 
 ~~~java
 int value = 127;
 
 if (value instanceof byte small) {
-    System.out.println("Có thể biểu diễn chính xác bằng byte: " + small);
+    System.out.println("Can be represented exactly as byte: " + small);
 }
 ~~~
 
-Nếu giá trị không thể chuyển đổi chính xác sang **byte**, pattern không khớp. Người viết không phải cast trước rồi kiểm tra lại kết quả.
+If the value cannot be converted exactly to **byte**, the pattern does not match. The developer does not have to cast first and then re-check the result.
 
-Mục tiêu của thiết kế là kết hợp kiểm tra kiểu, kiểm tra khả năng chuyển đổi và khai báo biến nhận kết quả trong một cấu trúc có thể đọc được. Tuy nhiên, do tính năng đã bị rút khỏi lộ trình phát triển, cách viết này chỉ có ý nghĩa trong mã thử nghiệm JDK 25 hoặc khi đọc một codebase preview cũ.
+The design goal was to combine type checking, convertibility testing, and result-variable declaration into a single readable construct. However, because the feature has been withdrawn from the roadmap, this style is only meaningful in JDK 25 experimental code or when reading an existing preview codebase.
 
-## 4. Các khái niệm chuyển đổi cần hiểu trước
+## 4. Conversion Concepts to Understand First
 
-Primitive patterns dựa trên **testing conversion**: một phép chuyển đổi được kiểm tra tại runtime để xác định nó có thực hiện được và có bảo toàn thông tin hay không.
+Primitive patterns rely on **testing conversion**: a conversion evaluated at runtime to determine whether it can be performed and whether it preserves information.
 
-Không được đồng nhất ba khái niệm sau:
+Do not conflate the following three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Widening conversion | Chuyển sang kiểu có miền biểu diễn rộng hơn theo quy tắc Java |
-| Narrowing conversion | Chuyển sang kiểu có miền biểu diễn hẹp hơn, có thể mất range hoặc precision |
-| Exact testing conversion | Phép chuyển đổi cụ thể của giá trị hiện tại không làm mất thông tin |
+| Widening conversion | Converting to a type with a wider representation domain according to Java rules |
+| Narrowing conversion | Converting to a type with a narrower representation domain, which may lose range or precision |
+| Exact testing conversion | The specific conversion of the current value loses no information |
 
-Một phép widening không phải lúc nào cũng chính xác. Ví dụ, **int** sang **float** là widening nhưng **float** không thể biểu diễn chính xác mọi giá trị **int**. Ngược lại, **float** sang **double** là widening và luôn bảo toàn chính xác giá trị float đang được lưu.
+A widening conversion is not always exact. For example, **int** to **float** is widening, yet **float** cannot represent every **int** value exactly. Conversely, **float** to **double** is widening and always preserves the exact stored float value.
 
-### 4.1. Exactness phụ thuộc giá trị
+### 4.1. Exactness Depends on Value
 
-Ví dụ chuyển **int** sang **byte**:
+Example of converting **int** to **byte**:
 
-- **127** có thể biểu diễn chính xác bằng **byte**.
-- **-128** có thể biểu diễn chính xác bằng **byte**.
-- **128** không thể biểu diễn bằng **byte**.
-- **-129** không thể biểu diễn bằng **byte**.
+- **127** can be represented exactly as **byte**.
+- **-128** can be represented exactly as **byte**.
+- **128** cannot be represented as **byte**.
+- **-129** cannot be represented as **byte**.
 
-Ví dụ chuyển **float** sang **int**:
+Example of converting **float** to **int**:
 
-- **12.0f** có thể chuyển thành **12** mà không mất thông tin số học.
-- **12.5f** không thể chuyển thành **int** mà vẫn giữ phần thập phân.
-- **Float.NaN** và vô cực không thể chuyển thành giá trị **int** tương đương.
-- Giá trị ngoài miền **int** không thể được biểu diễn chính xác bằng **int**.
+- **12.0f** can be converted to **12** without losing numerical information.
+- **12.5f** cannot be converted to **int** while keeping the fractional part.
+- **Float.NaN** and infinities cannot be converted to an equivalent **int** value.
+- Values outside the **int** range cannot be represented exactly as **int**.
 
-Do đó, việc một kiểu đích rộng hay hẹp hơn chưa đủ để kết luận pattern sẽ khớp. Runtime phải kiểm tra giá trị thực tế.
+Therefore, knowing whether a target type is wider or narrower is not enough to conclude a pattern will match. The runtime must inspect the actual value.
 
-### 4.2. Floating-point và giá trị đã được làm tròn
+### 4.2. Floating-Point and Rounded Values
 
-Ví dụ:
+Example:
 
 ~~~java
 float value = 1000.01f;
@@ -156,15 +156,15 @@ if (value instanceof double converted) {
 }
 ~~~
 
-Pattern **double** khớp vì mọi giá trị **float** có thể được biểu diễn chính xác dưới dạng **double**.
+The **double** pattern matches because every **float** value can be represented exactly as a **double**.
 
-Giá trị in ra có thể là **1000.010009765625** thay vì **1000.01**. Điều đó không có nghĩa phép chuyển **float** sang **double** bị mất thông tin. Giá trị **float** ban đầu đã là một xấp xỉ nhị phân của số thập phân **1000.01**; phép chuyển sang **double** bảo toàn chính xác giá trị nhị phân đó.
+The printed value may be **1000.010009765625** instead of **1000.01**. That does not mean the **float** to **double** conversion lost information. The original **float** value was already a binary approximation of the decimal **1000.01**; converting to **double** preserves that exact binary value.
 
-## 5. Primitive type patterns ở cấp cao nhất
+## 5. Top-Level Primitive Type Patterns
 
-Primitive type pattern có thể khai báo biến pattern mang kiểu nguyên thủy.
+A primitive type pattern can declare a pattern variable of a primitive type.
 
-Ví dụ từ phạm vi JDK 25:
+Example from the JDK 25 scope:
 
 ~~~java
 float value = 1000.01f;
@@ -182,129 +182,129 @@ if (value instanceof int i) {
 }
 ~~~
 
-Hai pattern đầu khớp:
+The first two patterns match:
 
-- **float f** nhận giá trị cùng kiểu.
-- **double d** nhận giá trị được widening chính xác từ **float**.
+- **float f** receives the value of the same type.
+- **double d** receives the value exactly widened from **float**.
 
-Pattern **int i** không khớp vì **1000.01f** không thể chuyển thành số nguyên **int** mà không mất phần thập phân.
+The **int i** pattern does not match because **1000.01f** cannot be converted to an **int** without losing its fractional part.
 
-### 5.1. Pattern variable chỉ tồn tại khi pattern khớp
+### 5.1. A Pattern Variable Exists Only When the Pattern Matches
 
 ~~~java
 static void inspect(float value) {
     if (value instanceof double converted) {
-        // converted chỉ được dùng trong phạm vi hợp lệ của nhánh này.
+        // converted can only be used within the valid scope of this branch.
         System.out.println(converted);
     }
 }
 ~~~
 
-Biến **converted** được khởi tạo bởi thao tác pattern matching. Không có biến nhận kết quả để sử dụng nếu phép kiểm tra thất bại.
+The variable **converted** is initialized by the pattern matching operation. There is no result variable available to use if the test fails.
 
-Quy tắc scope và definite assignment vẫn quan trọng như với pattern variable của reference types. Không được dùng biến pattern ở một nhánh điều khiển mà pattern có thể chưa khớp.
+Scope and definite assignment rules remain just as important as with reference-type pattern variables. You must not use a pattern variable on a control-flow path where the pattern might not have matched.
 
-### 5.2. instanceof dạng type comparison và dạng pattern matching
+### 5.2. instanceof as Type Comparison vs. Pattern Matching
 
-Trong preview, **instanceof** có hai cách dùng khác nhau:
+In the preview, **instanceof** has two distinct forms:
 
-**Type comparison** chỉ kiểm tra:
+**Type comparison** only tests:
 
 ~~~java
 int value = 127;
 
 if (value instanceof byte) {
-    // Chỉ xác nhận chuyển đổi sang byte là chính xác.
-    // value vẫn có kiểu int.
+    // Only confirms that conversion to byte is exact.
+    // value still has type int.
     System.out.println((byte) value);
 }
 ~~~
 
-**Pattern matching** kiểm tra và tạo biến đã chuyển đổi:
+**Pattern matching** tests and creates the converted variable:
 
 ~~~java
 int value = 127;
 
 if (value instanceof byte small) {
-    // small có kiểu byte.
+    // small has type byte.
     System.out.println(small);
 }
 ~~~
 
-Type comparison không tự chuyển kiểu biến gốc. Pattern matching có biến pattern để sử dụng giá trị ở kiểu đích khi phép chuyển đổi chính xác.
+Type comparison does not change the type of the original variable. Pattern matching provides a pattern variable to use the value at the target type when the conversion is exact.
 
-## 6. Kiểm tra phép cast an toàn bằng instanceof
+## 6. Safe Cast Checking with instanceof
 
-Một ứng dụng thường nhận giá trị số từ nhiều nguồn: dữ liệu cấu hình, JSON, kết quả tính toán, API bên ngoài hoặc một thuật toán có kiểu tổng quát. Khi cần chuyển giá trị sang kiểu nguyên thủy nhỏ hơn, việc kiểm tra trước khi cast giúp tránh mất thông tin.
+An application often receives numeric values from many sources: configuration data, JSON, computation results, external APIs, or a generic algorithm. When a value must be converted to a smaller primitive type, checking before casting prevents data loss.
 
-Ví dụ kiểm tra **int** có thể chuyển thành **byte**:
+Example checking whether an **int** can be converted to **byte**:
 
 ~~~java
 static void printIfByte(int value) {
     if (value instanceof byte b) {
-        System.out.println("Giá trị byte: " + b);
+        System.out.println("Byte value: " + b);
     } else {
-        System.out.println("Không thể biểu diễn chính xác bằng byte");
+        System.out.println("Cannot be represented exactly as byte");
     }
 }
 ~~~
 
-Kết quả:
+Results:
 
-| Đầu vào | Pattern **byte b** |
+| Input | Pattern **byte b** |
 | ---: | --- |
-| **127** | Khớp |
-| **-128** | Khớp |
-| **128** | Không khớp |
-| **-129** | Không khớp |
+| **127** | Matches |
+| **-128** | Matches |
+| **128** | Does not match |
+| **-129** | Does not match |
 
-Với cách viết truyền thống, lập trình viên phải tự kiểm tra biên:
+In the traditional style, the programmer must check bounds manually:
 
 ~~~java
 static void printIfByteStable(int value) {
     if (value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE) {
         byte b = (byte) value;
-        System.out.println("Giá trị byte: " + b);
+        System.out.println("Byte value: " + b);
     }
 }
 ~~~
 
-Ví dụ thứ hai là cách có thể dùng trong Java ổn định hiện nay. Nó không phụ thuộc primitive pattern preview.
+The second example is an approach usable in current stable Java. It does not depend on the primitive pattern preview.
 
-### 6.1. Kiểm tra float có thể chuyển thành int
+### 6.1. Checking Whether a float Can Convert to int
 
-Primitive pattern preview có thể biểu diễn phép kiểm tra chuyển đổi từ floating-point sang integral type. Đây là nơi cần chú ý precision, phần thập phân, NaN, infinity và giới hạn miền biểu diễn.
+The primitive pattern preview can express a conversion check from a floating-point type to an integral type. This is where precision, fractional parts, NaN, infinity, and range limits require attention.
 
-Ví dụ minh họa ý nghĩa:
+Illustrative example:
 
 ~~~java
 static void inspectFloat(float value) {
     if (value instanceof int exact) {
-        System.out.println("Giá trị int chính xác: " + exact);
+        System.out.println("Exact int value: " + exact);
     } else {
-        System.out.println("Chuyển đổi sang int sẽ làm mất thông tin");
+        System.out.println("Conversion to int would lose information");
     }
 }
 ~~~
 
-Một vài trường hợp:
+Several cases:
 
-| Giá trị | Chuyển thành **int** có chính xác không? |
+| Value | Is Conversion to **int** Exact? |
 | --- | --- |
-| **12.0f** | Có |
-| **12.5f** | Không |
-| **-12.0f** | Có |
-| **Float.NaN** | Không |
-| **Float.POSITIVE_INFINITY** | Không |
-| Giá trị vượt miền **int** | Không |
+| **12.0f** | Yes |
+| **12.5f** | No |
+| **-12.0f** | Yes |
+| **Float.NaN** | No |
+| **Float.POSITIVE_INFINITY** | No |
+| Value outside **int** range | No |
 
-Không nên nhầm kết quả của phép cast Java thông thường với kiểm tra exactness. Cast từ **float** sang **int** có thể cắt phần thập phân hoặc bão hòa tại giới hạn số nguyên; primitive pattern được thiết kế để không coi một chuyển đổi mất thông tin là match thành công.
+Do not confuse the result of a regular Java cast with an exactness check. Casting from **float** to **int** can truncate fractional parts or saturate at integer limits; primitive patterns were designed not to treat a lossy conversion as a successful match.
 
-## 7. Primitive patterns bên trong record patterns
+## 7. Primitive Patterns Inside Record Patterns
 
-Record pattern cho phép kiểm tra một record và phân rã các component. JEP 507 mở rộng khả năng để component pattern có kiểu nguyên thủy, kể cả khi component của record có kiểu primitive khác.
+Record patterns let you test a record and deconstruct its components. JEP 507 extends this capability so a component pattern can have a primitive type, even when the record's component has a different primitive type.
 
-Ví dụ:
+Example:
 
 ~~~java
 record Cup(double volume) { }
@@ -324,17 +324,17 @@ if (cup instanceof Cup(int i)) {
 }
 ~~~
 
-**Cup** lưu component **double**. Giá trị truyền vào được tạo từ một **float**, sau đó widening sang **double**. Vì vậy:
+**Cup** stores a **double** component. The passed-in value was created from a **float** and then widened to **double**. Therefore:
 
-- **Cup(double d)** khớp.
-- **Cup(float f)** có thể khớp nếu giá trị double chuyển ngược về float mà không mất thông tin.
-- **Cup(int i)** không khớp với giá trị có phần thập phân.
+- **Cup(double d)** matches.
+- **Cup(float f)** can match if the double value converts back to float without losing information.
+- **Cup(int i)** does not match a value with a fractional part.
 
-Record pattern kết hợp hai bước: xác định đối tượng là record phù hợp và kiểm tra từng component theo pattern tương ứng.
+A record pattern combines two steps: verifying that the object is the matching record and testing each component against its corresponding pattern.
 
-### 7.1. Dùng var trong component pattern
+### 7.1. Using var in Component Patterns
 
-Record patterns còn hỗ trợ suy luận kiểu cho component pattern:
+Record patterns also support type inference for component patterns:
 
 ~~~java
 record Measurement(double value, String unit) { }
@@ -346,19 +346,19 @@ static void printMeasurement(Object input) {
 }
 ~~~
 
-Ví dụ này dùng **var** để suy luận kiểu component. **var** ở đây không phải primitive type pattern cụ thể. Nếu muốn yêu cầu chuyển đổi component sang một primitive type khác, cú pháp primitive pattern sẽ được dùng; phần mở rộng đó thuộc preview đang được nói tới.
+This example uses **var** to infer the component types. **var** here is not a specific primitive type pattern. If you want to require converting a component to a different primitive type, primitive pattern syntax would be used; that extension belongs to the preview under discussion.
 
-### 7.2. Khi nào record pattern hữu ích?
+### 7.2. When Are Record Patterns Useful?
 
-Trong JDK 25 preview, primitive record patterns có thể giúp kiểm tra và lấy component ở kiểu số mong muốn mà không phải viết các bước cast riêng. Ví dụ, một record lưu **double** nhưng consumer muốn nhận **float** khi phép chuyển đổi không mất thông tin.
+In the JDK 25 preview, primitive record patterns could help validate and extract a component in a desired numeric type without writing separate cast steps. For example, a record stores a **double** while a consumer wants a **float** when the conversion loses no information.
 
-Với mã ứng dụng hiện nay, hãy ưu tiên record patterns ổn định cho component reference types hoặc đọc component bằng accessor rồi thực hiện kiểm tra/cast rõ ràng theo quy tắc nghiệp vụ.
+For current application code, prefer permanent record patterns for reference-type components, or read the component via its accessor and perform explicit validation/casting according to business rules.
 
-## 8. Primitive selector và case pattern trong switch
+## 8. Primitive Selectors and Case Patterns in switch
 
-JEP 507 mở rộng **switch** để selector có thể là primitive type và cho phép dùng primitive type patterns trong **case**.
+JEP 507 extends **switch** so the selector can be a primitive type and allows primitive type patterns in **case** labels.
 
-Ví dụ selector **double**:
+Example with a **double** selector:
 
 ~~~java
 static String doubleToRating(double rating) {
@@ -374,7 +374,7 @@ static String doubleToRating(double rating) {
 }
 ~~~
 
-Ví dụ dùng primitive selector **long**:
+Example using a **long** primitive selector:
 
 ~~~java
 static void describe(long value) {
@@ -391,13 +391,13 @@ static void describe(long value) {
 }
 ~~~
 
-Các ví dụ này minh họa phạm vi preview của JDK 25. Chúng không phải cú pháp ổn định để đưa vào code mới sau quyết định ngừng phát triển primitive patterns.
+These examples illustrate the JDK 25 preview scope. They are not permanent syntax to adopt in new code after the decision to discontinue primitive patterns.
 
-### 8.1. Case constant phải khớp kiểu selector
+### 8.1. Case Constants Must Match the Selector Type
 
-Khi dùng case constant cho các primitive selector, kiểu của constant phải theo quy tắc của selector.
+When using case constants with primitive selectors, the constant's type must follow the selector's rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 static String classify(long value) {
@@ -409,11 +409,11 @@ static String classify(long value) {
 }
 ~~~
 
-Với selector **float**, dùng literal **float** như **5f**; với selector **double**, dùng literal **double** như **5d**. Không tùy tiện trộn literal số nguyên với selector floating-point vì một phép widening có thể làm mất độ chính xác.
+With a **float** selector, use **float** literals such as **5f**; with a **double** selector, use **double** literals such as **5d**. Do not arbitrarily mix integer literals with floating-point selectors because a widening conversion could lose precision.
 
-### 8.2. Primitive pattern có thể kiểm tra conversion
+### 8.2. Primitive Patterns Can Test Conversions
 
-Một **case** pattern có thể kiểm tra selector có chuyển đổi chính xác sang kiểu pattern hay không. Ví dụ, một selector **float** có thể khớp **double** vì widening **float** sang **double** luôn chính xác.
+A **case** pattern can test whether the selector converts exactly to the pattern type. For example, a **float** selector can match **double** because widening **float** to **double** is always exact.
 
 ~~~java
 static double asDouble(float value) {
@@ -423,11 +423,11 @@ static double asDouble(float value) {
 }
 ~~~
 
-Một pattern **int** không thể bao phủ mọi giá trị **float**, vì có giá trị có phần thập phân, vô cực hoặc nằm ngoài miền **int**. Vì vậy, nếu switch expression không có nhánh xử lý các giá trị còn lại, compiler có thể báo không exhaustive.
+An **int** pattern cannot cover all **float** values, because some values have fractional parts, are infinite, or fall outside the **int** range. Thus, if a switch expression lacks a branch handling the remaining values, the compiler may report that it is non-exhaustive.
 
-## 9. when guard và pattern variable
+## 9. when Guards and Pattern Variables
 
-**when** guard là biểu thức boolean bổ sung điều kiện cho một pattern. Guard được đánh giá sau khi pattern đã khớp; pattern variable có thể được dùng trong guard và nhánh xử lý.
+A **when** guard is a boolean expression that adds a condition to a pattern. The guard is evaluated after the pattern matches; the pattern variable can be used in the guard and in the arm body.
 
 ~~~java
 static String classify(double value) {
@@ -440,11 +440,11 @@ static String classify(double value) {
 }
 ~~~
 
-Các nhánh trên minh họa cách dùng primitive pattern với guard. Trong một chương trình thật, cần xử lý đầy đủ các giá trị đặc biệt của floating-point như NaN và vô cực nếu chúng có thể xuất hiện. Không giả định ba điều kiện trên tự động phân loại mọi giá trị **double**.
+The arms above illustrate using a primitive pattern with a guard. In a real program, you must explicitly handle special floating-point values such as NaN and infinities if they can appear. Do not assume the three conditions above automatically classify every **double** value.
 
-### 9.1. Guard không biến pattern thành phép cast
+### 9.1. A Guard Does Not Turn a Pattern into a Cast
 
-Guard chỉ chạy sau khi pattern match thành công. Nó không sửa một phép chuyển đổi không an toàn thành chuyển đổi an toàn.
+A guard runs only after the pattern match succeeds. It does not turn an unsafe conversion into a safe one.
 
 ~~~java
 float value = 12.5f;
@@ -453,116 +453,116 @@ switch (value) {
     case int i when i > 0 ->
         System.out.println(i);
     default ->
-        System.out.println("Không thể chuyển chính xác sang int");
+        System.out.println("Cannot convert exactly to int");
 }
 ~~~
 
-Trong ví dụ, guard không được dùng để chấp nhận **12.5f** rồi cắt thành **12**. Pattern **int i** phải khớp trước; do phần thập phân bị mất, pattern không khớp và nhánh guard không chạy.
+In the example, the guard is not used to accept **12.5f** and truncate it to **12**. The **int i** pattern must match first; because the fractional part would be lost, the pattern does not match and the guarded arm does not run.
 
-## 10. Exhaustiveness và pattern dominance
+## 10. Exhaustiveness and Pattern Dominance
 
-Một **switch** expression phải xử lý mọi giá trị có thể xuất hiện theo quy tắc exhaustive switch. Enhanced **switch** statement cũng có yêu cầu exhaustiveness trong các trường hợp được quy định.
+A **switch** expression must handle every possible value according to exhaustive switch rules. An enhanced **switch** statement also has exhaustiveness requirements in the specified situations.
 
-Nếu một primitive selector có thể chứa giá trị không được pattern bao phủ, cần thêm **default** hoặc pattern phù hợp.
+If a primitive selector can hold a value not covered by any pattern, a **default** or an appropriate covering pattern must be added.
 
-Ví dụ một pattern **int** không bao phủ mọi giá trị **float**:
+Example showing that an **int** pattern does not cover all **float** values:
 
 ~~~java
 static String inspect(float value) {
     return switch (value) {
         case int i -> "int: " + i;
-        // Không đủ để bao phủ mọi float.
+        // Not sufficient to cover all float values.
         default -> "not an exact int";
     };
 }
 ~~~
 
-### 10.1. Pattern rộng có thể dominate pattern hẹp
+### 10.1. A Wider Pattern Can Dominate a Narrower Pattern
 
-Pattern được gọi là dominate khi mọi giá trị khớp pattern phía sau cũng đã khớp pattern trước đó.
+A pattern is said to dominate another when every value that matches the later pattern also matches the earlier pattern.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
-- Nếu một pattern nhận mọi giá trị **int**, pattern đó có thể bao phủ các giá trị **byte** vì mọi **byte** chuyển sang **int** chính xác.
-- Nếu pattern rộng đứng trước pattern hẹp, nhánh hẹp có thể không bao giờ được chọn.
-- Compiler kiểm tra dominance và từ chối một số thứ tự case không hợp lệ.
+- If a pattern accepts every **int** value, it covers **byte** values because every **byte** converts exactly to **int**.
+- If the wider pattern appears before the narrower pattern, the narrower branch can never be selected.
+- The compiler checks dominance and rejects invalid case orderings.
 
-Với preview JDK 25, cần đọc lỗi compiler khi sắp xếp primitive patterns. Không dựa vào thứ tự case như một phép thử tuần tự không có quy tắc; compiler phân tích miền giá trị và khả năng chuyển đổi.
+In the JDK 25 preview, read compiler errors carefully when ordering primitive patterns. Do not rely on case order as an arbitrary sequential test without rules; the compiler analyzes value domains and convertibility.
 
-### 10.2. Wrapper type và null
+### 10.2. Wrapper Types and null
 
-Wrapper types như **Integer**, **Double** và **Boolean** là reference types. Chúng có thể chứa **null**, trong khi primitive values không có giá trị null.
+Wrapper types such as **Integer**, **Double**, and **Boolean** are reference types. They can hold **null**, whereas primitive values have no null value.
 
-Khi pattern hoặc testing conversion cần unboxing, phải hiểu rằng dữ liệu wrapper có thể null. Không giả định một wrapper null tương đương primitive zero hoặc false. Với dữ liệu đầu vào có thể null, kiểm tra null rõ ràng trước khi chuyển đổi hoặc dùng pattern/reference branch thích hợp.
+When a pattern or testing conversion requires unboxing, understand that wrapper data can be null. Do not assume a null wrapper is equivalent to primitive zero or false. For potentially null inputs, check for null explicitly before converting or use an appropriate pattern/reference branch.
 
-## 11. Phân biệt pattern preview với cú pháp switch ổn định
+## 11. Distinguishing Preview Patterns from Stable switch Syntax
 
-Không phải mọi **switch** hay mọi pattern đều phụ thuộc JEP 507.
+Not every **switch** or every pattern depends on JEP 507.
 
-| Cú pháp | Trạng thái |
+| Syntax | Status |
 | --- | --- |
-| **switch (intValue)** với **case 1**, **case 2** | Ổn định |
-| **switch (enumValue)** | Ổn định |
-| **switch (referenceValue)** với type pattern **case String s** | Ổn định |
-| **instanceof String s** | Ổn định |
-| Record pattern trên reference component thông thường | Ổn định |
-| **switch (doubleValue)** | Primitive patterns preview trong phạm vi JDK 25 |
+| **switch (intValue)** with **case 1**, **case 2** | Stable |
+| **switch (enumValue)** | Stable |
+| **switch (referenceValue)** with type pattern **case String s** | Stable |
+| **instanceof String s** | Stable |
+| Record pattern on ordinary reference components | Stable |
+| **switch (doubleValue)** | Primitive patterns preview in JDK 25 scope |
 | **if (floatValue instanceof double d)** | Primitive type pattern preview |
-| **record instanceof Record(int component)** khi component primitive pattern khác kiểu lưu | Primitive record pattern preview |
+| **record instanceof Record(int component)** when the primitive component pattern differs from the stored type | Primitive record pattern preview |
 
-Điểm phân biệt không phải “pattern matching có phải preview không”. Pattern matching cho reference types đã final từ các JDK trước. Preview đang xét là việc đưa primitive values và primitive conversions vào các ngữ cảnh pattern.
+The distinction is not "whether pattern matching is preview." Pattern matching for reference types has been final since earlier JDKs. The preview under discussion is bringing primitive values and primitive conversions into pattern contexts.
 
-## 12. Bật preview trong JDK 25 để đọc/thử ví dụ
+## 12. Enabling Preview in JDK 25 to Read/Test Examples
 
-Chỉ thực hiện trong môi trường học tập hoặc thử nghiệm tương thích với JDK 25.
+Perform this only in a learning environment or a JDK 25-compatible experimental setup.
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --enable-preview --release 25 PrimitivePatternDemo.java
 ~~~
 
-Chạy bằng đúng JDK 25:
+Run with the matching JDK 25:
 
 ~~~bash
 java --enable-preview PrimitivePatternDemo
 ~~~
 
-Các lưu ý:
+Notes:
 
-1. Dùng compiler của JDK 25 để biên dịch source release 25.
-2. Bật **--enable-preview** ở cả compiler và runtime.
-3. Preview feature bị tắt mặc định.
-4. Class file dùng preview feature gắn với release đã biên dịch.
-5. Không giả định class file preview của JDK 25 sẽ chạy được trên JDK mới hơn.
-6. Không đưa flag này vào toàn bộ build production chỉ để thử một ví dụ.
-7. Không dùng **--enable-preview** như cách bật một tính năng đã bị rút hoặc bị loại bỏ ở release sau.
+1. Use the JDK 25 compiler to compile source release 25.
+2. Enable **--enable-preview** on both the compiler and runtime.
+3. Preview features are disabled by default.
+4. Class files using preview features are tied to the release they were compiled for.
+5. Do not assume JDK 25 preview class files will run on a newer JDK.
+6. Do not add this flag to an entire production build just to test an example.
+7. Do not use **--enable-preview** as a way to re-enable a feature withdrawn or removed in a later release.
 
-Oracle JDK 25 mô tả rõ quy trình biên dịch preview với **--enable-preview** cùng **--release 25**, và chạy bằng **java --enable-preview**. Cần dùng cùng release vì preview feature không có cam kết tương thích giữa các phiên bản.
+Oracle JDK 25 clearly specifies the workflow of compiling previews with **--enable-preview** alongside **--release 25**, and running with **java --enable-preview**. The same release must be used because preview features carry no cross-version compatibility guarantee.
 
-### 12.1. Kiểm tra compiler/runtime
+### 12.1. Checking Compiler/Runtime
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Hai công cụ phải thuộc JDK 25 cho ví dụ của bài. Nếu máy có nhiều JDK, gọi binary qua đường dẫn cài đặt cụ thể để tránh **java** và **javac** trỏ tới hai phiên bản khác nhau.
+Both tools must belong to JDK 25 for this lesson's examples. If the machine has multiple JDKs installed, invoke binaries through their specific installation paths to avoid **java** and **javac** pointing to different versions.
 
-### 12.2. Không dùng preview trong thư viện public
+### 12.2. Do Not Use Preview Features in Public Libraries
 
-Một thư viện được phát hành cho nhiều ứng dụng cần có contract ổn định. Nếu public API hoặc bytecode của thư viện phụ thuộc preview:
+A library published for multiple applications needs a stable contract. If a library's public API or bytecode depends on a preview feature:
 
-- Người dùng phải bật preview tương ứng.
-- Khả năng tương thích giữa các JDK release bị giới hạn.
-- Nâng cấp runtime có thể yêu cầu sửa source.
-- Feature có thể bị thay đổi hoặc bị loại bỏ.
+- Consumers must enable the corresponding preview.
+- Compatibility across JDK releases is restricted.
+- Upgrading the runtime may require modifying source code.
+- The feature may be changed or removed.
 
-Với tình trạng đã công bố ngừng phát triển, không nên thêm dependency mới vào preview này.
+Given the announced discontinuation, do not add new dependencies on this preview.
 
-## 13. Ví dụ tổng hợp cho JDK 25 preview
+## 13. Comprehensive Example for JDK 25 Preview
 
-Ví dụ dưới đây gom primitive type pattern, safe conversion, record pattern và switch pattern vào một file. Đây là mã minh họa lịch sử cho JDK 25 preview, không phải mã khuyến nghị cho dự án mới.
+The example below combines primitive type patterns, safe conversion, record patterns, and switch patterns into one file. This is historical illustrative code for the JDK 25 preview, not recommended code for new projects.
 
 ~~~java
 record Reading(double value, String unit) { }
@@ -617,20 +617,20 @@ public class PrimitivePatternDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --enable-preview --release 25 PrimitivePatternDemo.java
 java --enable-preview PrimitivePatternDemo
 ~~~
 
-Khi thử nghiệm, hãy quan sát trường hợp pattern không khớp. Đặc biệt, **1000.01f** không phải một số nguyên chính xác, trong khi **12.0f** có thể được chuyển sang **int** mà không mất thông tin.
+When experimenting, observe the cases where a pattern does not match. In particular, **1000.01f** is not an exact integer, whereas **12.0f** can be converted to **int** without losing information.
 
-## 14. Cách viết ổn định thay thế primitive type patterns
+## 14. Stable Alternatives to Primitive Type Patterns
 
-Vì tính năng đã có quyết định ngừng phát triển và dự kiến loại bỏ khỏi JDK 28, mã ứng dụng nên biểu diễn việc kiểm tra range/precision một cách tường minh.
+Because development on the feature has been discontinued and it is scheduled for removal in JDK 28, application code should express range/precision checks explicitly.
 
-### 14.1. Chuyển int sang byte an toàn
+### 14.1. Safe int to byte Conversion
 
 ~~~java
 import java.util.Optional;
@@ -644,9 +644,9 @@ static Optional<Byte> toByte(int value) {
 }
 ~~~
 
-Cách này dùng Java ổn định. Phép cast chỉ xảy ra sau khi giá trị đã được kiểm tra nằm trong miền biểu diễn của **byte**.
+This approach uses stable Java. The cast happens only after verifying the value falls within the representation range of **byte**.
 
-### 14.2. Chuyển double sang int khi không mất thông tin
+### 14.2. Lossless double to int Conversion
 
 ~~~java
 import java.util.OptionalInt;
@@ -668,18 +668,18 @@ static OptionalInt toExactInt(double value) {
 }
 ~~~
 
-Cách này kiểm tra:
+This approach checks that:
 
-- Giá trị là hữu hạn.
-- Giá trị nằm trong miền **int**.
-- Giá trị không có phần lẻ.
-- Chỉ sau khi kiểm tra mới thực hiện cast.
+- The value is finite.
+- The value is within the **int** range.
+- The value has no fractional part.
+- The cast is performed only after the checks.
 
-Nếu nghiệp vụ có quy tắc làm tròn, hãy dùng **Math.round**, **Math.floor** hoặc **Math.ceil** theo chủ đích. Không dùng cast như một cách làm tròn ngầm.
+If business logic has a rounding rule, intentionally use **Math.round**, **Math.floor**, or **Math.ceil**. Do not use a cast as an implicit rounding mechanism.
 
-### 14.3. Dùng pattern matching ổn định cho wrapper/reference types
+### 14.3. Use Stable Pattern Matching for Wrapper/Reference Types
 
-Nếu dữ liệu thực sự là object wrapper, pattern matching reference type vẫn ổn định:
+If the data truly consists of wrapper objects, reference-type pattern matching remains stable:
 
 ~~~java
 static void inspectObject(Object value) {
@@ -693,11 +693,11 @@ static void inspectObject(Object value) {
 }
 ~~~
 
-Cách này kiểm tra kiểu object thực tế. Nó không tương đương với việc kiểm tra một primitive value có thể chuyển chính xác sang kiểu số khác, nhưng phù hợp khi dữ liệu đầu vào là wrapper objects.
+This approach checks the actual object type. It is not equivalent to checking whether a primitive value converts exactly to another numeric type, but it is appropriate when inputs are wrapper objects.
 
-### 14.4. Dùng if/else cho primitive selector
+### 14.4. Use if/else for Primitive Selectors
 
-Nếu cần phân loại **double**, dùng các điều kiện có chủ đích:
+When classifying a **double**, use explicit, intentional conditions:
 
 ~~~java
 static String stableRating(double rating) {
@@ -725,116 +725,116 @@ static String stableRating(double rating) {
 }
 ~~~
 
-Điều kiện tường minh có thể dài hơn switch pattern, nhưng chạy trên Java ổn định và thể hiện rõ chính sách đối với NaN, infinity và miền giá trị.
+Explicit conditions may be more verbose than switch patterns, but they run on stable Java and clearly state the policy for NaN, infinity, and value ranges.
 
-## 15. Rủi ro khi dùng primitive patterns trong mã ứng dụng
+## 15. Risks of Using Primitive Patterns in Application Code
 
-### 15.1. Phụ thuộc compiler và runtime cùng release
+### 15.1. Dependence on Same-Release Compiler and Runtime
 
-Một class đã biên dịch với preview feature không có cam kết chạy trên release khác. Điều này làm tăng chi phí build, test, đóng gói và triển khai.
+A class compiled with a preview feature has no guarantee of running on another release. This increases build, test, packaging, and deployment costs.
 
-### 15.2. Hành vi chuyển đổi số khó nhìn thấy
+### 15.2. Less Visible Numeric Conversion Behavior
 
-Primitive pattern có thể thực hiện conversion khi match thành công. Nếu người đọc không hiểu exactness, họ có thể nhầm rằng pattern là một phép so sánh kiểu đơn giản.
+A primitive pattern may perform a conversion upon a successful match. If readers do not understand exactness, they may mistake the pattern for a simple type comparison.
 
-### 15.3. Floating-point có quy tắc đặc biệt
+### 15.3. Special Floating-Point Rules
 
-NaN, infinity, positive zero, negative zero, độ chính xác nhị phân và miền biểu diễn có thể làm kết quả match khác trực giác. Với code nghiệp vụ, nên thể hiện rõ quy tắc số học.
+NaN, infinity, positive zero, negative zero, binary precision, and representation ranges can make match results counterintuitive. In business code, arithmetic rules should be stated explicitly.
 
-### 15.4. Pattern dominance có thể làm case không hợp lệ
+### 15.4. Pattern Dominance Can Invalidate Cases
 
-Một pattern rộng có thể bao phủ pattern hẹp. Compiler có thể từ chối switch block vì nhánh phía sau không thể được chọn. Khi chuyển đổi số, việc kiểm tra dominance phụ thuộc quan hệ exactness.
+A wider pattern can cover a narrower pattern. The compiler may reject a switch block because a subsequent branch can never be selected. With numeric conversions, dominance checking depends on exactness relationships.
 
-### 15.5. Quyết định rút tính năng làm tăng chi phí migration
+### 15.5. Withdrawal Decision Increases Migration Cost
 
-Đến ngày 11/11/2026, nhóm Java đã thông báo ngừng phát triển. JDK 28 được lên kế hoạch loại bỏ tính năng. Dự án đang dùng mã preview cần có kế hoạch thay thế trước khi nâng cấp runtime.
+As of November 11, 2026, the Java team announced discontinuation of development. JDK 28 is scheduled to remove the feature. Projects currently using preview code need a replacement plan before upgrading their runtime.
 
-## 16. Quy trình nhận diện và migration mã preview
+## 16. Process for Identifying and Migrating Preview Code
 
-Nếu một codebase đã thử primitive type patterns trong JDK 25/26/27, thực hiện theo các bước:
+If a codebase experimented with primitive type patterns in JDK 25/26/27, follow these steps:
 
-1. Tìm các biểu thức **instanceof** có kiểu nguyên thủy ở vế phải.
-2. Tìm **case** labels khai báo primitive type pattern.
-3. Tìm record patterns có component pattern primitive.
-4. Xác định phép chuyển đổi mong muốn: range check, exact conversion hay làm tròn.
-5. Viết lại bằng kiểm tra range/precision tường minh hoặc wrapper/reference pattern phù hợp.
-6. Bổ sung test cho biên dưới, biên trên, phần lẻ, NaN, infinity và null wrapper nếu có.
-7. Biên dịch bằng JDK đích không bật preview.
-8. Chạy test trên runtime dự kiến nâng cấp.
-9. Xóa **--enable-preview** nếu không còn preview feature nào khác cần dùng.
+1. Find **instanceof** expressions with a primitive type on the right-hand side.
+2. Find **case** labels declaring primitive type patterns.
+3. Find record patterns with primitive component patterns.
+4. Identify the intended conversion: range check, exact conversion, or rounding.
+5. Rewrite using explicit range/precision checks or appropriate wrapper/reference patterns.
+6. Add tests for lower bounds, upper bounds, fractional parts, NaN, infinity, and null wrappers where applicable.
+7. Compile with the target JDK without preview enabled.
+8. Run tests on the target upgrade runtime.
+9. Remove **--enable-preview** if no other preview features are needed.
 
-Không thay mọi primitive pattern bằng một phép cast trực tiếp. Cast có thể làm mất thông tin; cần giữ lại điều kiện kiểm tra mà pattern cũ đã thực hiện.
+Do not replace every primitive pattern with a direct cast. A cast can lose information; you must preserve the validation condition that the previous pattern enforced.
 
-## 17. Bài tập thực hành có kiểm soát
+## 17. Controlled Practice Exercises
 
-Các bài tập sau chỉ dành cho môi trường JDK 25 preview để hiểu JEP 507 và đọc mã cũ. Không dùng kết quả như quyết định chọn tính năng cho một dự án mới.
+The following exercises are solely for a JDK 25 preview environment to understand JEP 507 and read legacy preview code. Do not use the results as a decision to adopt the feature in a new project.
 
-### Bài tập A — kiểm tra widening chính xác
+### Exercise A — Testing Exact Widening
 
-Khai báo một biến **float**, kiểm tra pattern **float** và **double**, rồi giải thích vì sao pattern **double** khớp.
+Declare a **float** variable, test the **float** and **double** patterns, and explain why the **double** pattern matches.
 
-**Đạt khi:** phân biệt được giá trị float đang lưu với số thập phân ban đầu.
+**Pass criteria:** distinguish between the stored float value and the original decimal literal.
 
-### Bài tập B — kiểm tra narrowing có mất thông tin
+### Exercise B — Testing Lossy Narrowing
 
-Dùng các giá trị **127**, **128**, **-128**, **-129** để kiểm tra khả năng chuyển từ **int** sang **byte**.
+Use the values **127**, **128**, **-128**, and **-129** to test convertibility from **int** to **byte**.
 
-**Đạt khi:** giải thích được vì sao chỉ các giá trị trong miền biểu diễn mới khớp.
+**Pass criteria:** explain why only values within the representation range match.
 
-### Bài tập C — kiểm tra floating-point
+### Exercise C — Testing Floating-Point Values
 
-Thử **12.0f**, **12.5f**, **Float.NaN** và **Float.POSITIVE_INFINITY** với pattern **int**.
+Test **12.0f**, **12.5f**, **Float.NaN**, and **Float.POSITIVE_INFINITY** against the **int** pattern.
 
-**Đạt khi:** nhận biết pattern yêu cầu phép chuyển đổi không mất thông tin, không chỉ yêu cầu phép cast có thể chạy.
+**Pass criteria:** recognize that the pattern requires a lossless conversion, not merely an executable cast.
 
-### Bài tập D — record pattern
+### Exercise D — Record Pattern
 
-Tạo record có component **double**, sau đó thử pattern component **double**, **float** và **int**.
+Create a record with a **double** component, then test **double**, **float**, and **int** component patterns.
 
-**Đạt khi:** giải thích được việc pattern kiểm tra chuyển đổi của component.
+**Pass criteria:** explain how the pattern checks conversion of the component.
 
-### Bài tập E — switch primitive selector
+### Exercise E — switch with Primitive Selectors
 
-Thử **switch** với selector **double** và **long**, kết hợp **case** constants, primitive type patterns và **when** guards.
+Test **switch** with **double** and **long** selectors, combining **case** constants, primitive type patterns, and **when** guards.
 
-**Đạt khi:** giải thích được vai trò của guard, exhaustiveness và pattern dominance.
+**Pass criteria:** explain the roles of guards, exhaustiveness, and pattern dominance.
 
-### Bài tập F — viết lại không dùng preview
+### Exercise F — Rewriting Without Preview
 
-Chuyển các ví dụ **instanceof int**, **instanceof byte** và **switch(double)** thành Java ổn định bằng kiểm tra range, precision và **if/else**.
+Convert the **instanceof int**, **instanceof byte**, and **switch(double)** examples into stable Java using range checks, precision checks, and **if/else**.
 
-**Đạt khi:** code biên dịch mà không cần **--enable-preview**, đồng thời giữ nguyên quy tắc không làm mất dữ liệu.
+**Pass criteria:** the code compiles without **--enable-preview** while preserving lossless validation rules.
 
-## 18. Checklist đánh giá bài học
+## 18. Lesson Evaluation Checklist
 
-- [ ] Biết JEP 507 là lần preview thứ ba trong JDK 25.
-- [ ] Không nhầm primitive type patterns với pattern matching reference types đã final.
-- [ ] Hiểu testing conversion và exactness.
-- [ ] Biết widening không phải lúc nào cũng exact.
-- [ ] Phân biệt **instanceof** type comparison với pattern matching.
-- [ ] Hiểu primitive patterns trong record patterns.
-- [ ] Hiểu primitive selector và primitive case patterns trong switch.
-- [ ] Biết **when** guard chỉ chạy sau khi pattern khớp.
-- [ ] Hiểu exhaustiveness và pattern dominance.
-- [ ] Biết cách bật preview khi thử trên đúng JDK 25.
-- [ ] Biết preview không có cam kết tương thích giữa các release.
-- [ ] Biết nhóm Java đã thông báo ngừng phát triển và dự kiến loại bỏ tính năng khỏi JDK 28.
-- [ ] Không thêm primitive patterns vào code production mới.
-- [ ] Biết thay bằng range check, exactness check hoặc reference patterns ổn định.
-- [ ] Có test cho giá trị biên, phần lẻ, NaN, infinity và null wrapper khi phù hợp.
+- [ ] Know that JEP 507 is the third preview in JDK 25.
+- [ ] Do not confuse primitive type patterns with permanent reference-type pattern matching.
+- [ ] Understand testing conversion and exactness.
+- [ ] Know that widening is not always exact.
+- [ ] Distinguish **instanceof** type comparison from pattern matching.
+- [ ] Understand primitive patterns inside record patterns.
+- [ ] Understand primitive selectors and primitive case patterns in switch.
+- [ ] Know that a **when** guard runs only after the pattern matches.
+- [ ] Understand exhaustiveness and pattern dominance.
+- [ ] Know how to enable preview when testing on the matching JDK 25.
+- [ ] Know that previews carry no cross-release compatibility guarantee.
+- [ ] Know that the Java team announced discontinuation and plans to remove the feature from JDK 28.
+- [ ] Do not add primitive patterns to new production code.
+- [ ] Know how to replace them with range checks, exactness checks, or stable reference patterns.
+- [ ] Have tests for boundary values, fractional parts, NaN, infinity, and null wrappers where appropriate.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): phạm vi preview của JDK 25.
-2. [Oracle Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): xác nhận JEP 507 là preview lần thứ ba trong Java 25.
-3. [Oracle Java SE 25 — Type Patterns](https://docs.oracle.com/en/java/javase/25/language/type-patterns.html): primitive type patterns và ví dụ instanceof.
-4. [Oracle Java SE 25 — Record Patterns](https://docs.oracle.com/en/java/javase/25/language/record-patterns.html): primitive types trong record component patterns.
-5. [Oracle Java SE 25 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html): primitive selector, when guards và switch patterns.
-6. [Oracle Java SE 25 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/25/language/safe-casting-instanceof-switch.html): exact conversion và kiểm tra cast an toàn.
-7. [Oracle Java SE 25 — Preview Features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): cách bật preview, giới hạn tương thích và vòng đời preview.
-8. [Oracle Java SE 25 — Primitive Types in Patterns JLS Changes](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): thay đổi đặc tả ngôn ngữ trong JDK 25.
-9. [Oracle Java SE 26 — JEP 530, Fourth Preview](https://openjdk.org/jeps/530): lần preview tiếp theo và các thay đổi trong JDK 26.
-10. [Oracle Java SE 27 — JEP 532, Fifth Preview](https://openjdk.org/jeps/532): lần preview thứ năm trong JDK 27.
-11. [Inside Java — Withdrawing the Primitive Patterns Preview Feature (11/11/2026)](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/): thông báo ngừng phát triển, rút JEP thứ sáu dự kiến và kế hoạch loại bỏ khỏi JDK 28.
+1. [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): JDK 25 preview scope.
+2. [Oracle Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): confirms JEP 507 as the third preview in Java 25.
+3. [Oracle Java SE 25 — Type Patterns](https://docs.oracle.com/en/java/javase/25/language/type-patterns.html): primitive type patterns and instanceof examples.
+4. [Oracle Java SE 25 — Record Patterns](https://docs.oracle.com/en/java/javase/25/language/record-patterns.html): primitive types in record component patterns.
+5. [Oracle Java SE 25 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html): primitive selectors, when guards, and switch patterns.
+6. [Oracle Java SE 25 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/25/language/safe-casting-instanceof-switch.html): exact conversion and safe cast checks.
+7. [Oracle Java SE 25 — Preview Features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html): how to enable preview, compatibility limits, and preview lifecycle.
+8. [Oracle Java SE 25 — Primitive Types in Patterns JLS Changes](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): language specification changes in JDK 25.
+9. [Oracle Java SE 26 — JEP 530, Fourth Preview](https://openjdk.org/jeps/530): subsequent preview and changes in JDK 26.
+10. [Oracle Java SE 27 — JEP 532, Fifth Preview](https://openjdk.org/jeps/532): fifth preview in JDK 27.
+11. [Inside Java — Withdrawing the Primitive Patterns Preview Feature (11/11/2026)](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/): announcement of discontinuation, withdrawal of the planned sixth JEP, and removal plan for JDK 28.
 
-**Kết quả mong đợi:** người học hiểu được JEP 507 đã thử nghiệm điều gì trong JDK 25, biết đọc primitive type patterns và các quy tắc exact conversion, nhưng cũng nhận diện chính xác vòng đời của tính năng. Tại thời điểm hiện nay, primitive type patterns không phải nền tảng ổn định để phát triển mới; hãy dùng kiến thức này để hiểu mã preview và thay thế nó bằng kiểm tra chuyển đổi tường minh hoặc các pattern reference type đã ổn định.
+**Expected outcome:** learners understand what JEP 507 tested in JDK 25, know how to read primitive type patterns and exact conversion rules, and accurately recognize the lifecycle of the feature. At present, primitive type patterns are not a stable foundation for new development; use this knowledge to understand preview code and replace it with explicit conversion checks or permanent reference-type patterns.

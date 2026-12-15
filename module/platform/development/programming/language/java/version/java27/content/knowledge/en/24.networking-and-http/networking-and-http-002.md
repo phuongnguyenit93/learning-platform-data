@@ -1,22 +1,22 @@
-# TCP socket, channel và vòng đời kết nối
+# TCP Sockets, Channels, and Connection Lifecycle
 
-TCP là nền tảng vận chuyển dữ liệu cho nhiều giao thức ứng dụng như HTTP/1.1, HTTP/2 và các giao thức nhị phân riêng. Trong Java 27, bạn có thể làm việc với kết nối TCP bằng **`Socket` / `ServerSocket`** trong `java.net`, hoặc bằng **`SocketChannel` / `ServerSocketChannel` / `Selector`** trong Java NIO. Mỗi lựa chọn có mô hình đọc, ghi, chờ dữ liệu và quản lý vòng đời riêng, nhưng đều phải tôn trọng bản chất của **TCP byte stream**.
+TCP is the data transport foundation for many application protocols such as HTTP/1.1, HTTP/2, and custom binary protocols. In Java 27, you can work with TCP connections using **`Socket` / `ServerSocket`** in `java.net`, or **`SocketChannel` / `ServerSocketChannel` / `Selector`** in Java NIO. Each option has its own model for reading, writing, waiting for data, and lifecycle management, yet both must respect the nature of a **TCP byte stream**.
 
-Bài thuộc chương **Mạng và HTTP**, module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung sử dụng các API được hỗ trợ trong Java SE 27, ưu tiên cách thiết kế hiện đại với `try-with-resources`, virtual threads khi phù hợp, kiểm soát timeout, đóng kết nối và giới hạn tài nguyên. Các ví dụ trọng tâm không sử dụng API preview hay kỹ thuật đã lỗi thời.
+This lesson belongs to the **Networking and HTTP** chapter, module **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge**. The content uses APIs supported in Java SE 27, prioritizing modern design with `try-with-resources`, virtual threads where appropriate, timeout control, connection closing, and resource limits. Core examples do not use preview APIs or deprecated techniques.
 
-## 1. Mục tiêu và mô hình tư duy
+## 1. Objectives and Mental Model
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả rõ các trạng thái **lắng nghe → kết nối → trao đổi byte → half-close → close**.
-2. Phân biệt socket phía client với *listening socket* phía server và socket đã được `accept()`.
-3. Hiểu tại sao một lần `write` không tương ứng một lần `read` và phải tự thiết kế **message framing**.
-4. Đọc/ghi an toàn bằng `InputStream`/`OutputStream`, hoặc `ByteBuffer` với `SocketChannel`.
-5. So sánh **blocking I/O với virtual threads** và **non-blocking I/O với Selector**.
-6. Xử lý EOF, partial I/O, timeout, lỗi mạng, hủy tác vụ và giới hạn dung lượng dữ liệu.
-7. Chọn API phù hợp cho TCP thuần, TLS và HTTP/HTTPS thay vì tự triển khai lại giao thức không cần thiết.
+1. Clearly describe the states **listen → connect → byte exchange → half-close → close**.
+2. Distinguish a client-side socket from a server-side *listening socket* and an `accept()`ed socket.
+3. Understand why one `write` call does not correspond to one `read` call and why you must design **message framing**.
+4. Read/write safely using `InputStream`/`OutputStream`, or `ByteBuffer` with `SocketChannel`.
+5. Compare **blocking I/O with virtual threads** and **non-blocking I/O with Selector**.
+6. Handle EOF, partial I/O, timeouts, network errors, task cancellation, and data size limits.
+7. Choose the right API for raw TCP, TLS, and HTTP/HTTPS instead of reimplementing protocols unnecessarily.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 sequenceDiagram
@@ -26,52 +26,52 @@ sequenceDiagram
     S->>S: bind(address, port), listen
     C->>S: connect
     S->>A: accept
-    C->>A: Byte stream: gửi request
-    A->>C: Byte stream: gửi response
-    C->>A: shutdownOutput (tùy giao thức)
-    A->>C: EOF trên hướng C → A
+    C->>A: Byte stream: send request
+    A->>C: Byte stream: send response
+    C->>A: shutdownOutput (protocol-dependent)
+    A->>C: EOF in direction C → A
     A->>A: close
     C->>C: close
 ```
 
-**`ServerSocket` không phải là kết nối ứng dụng với một client cụ thể.** Nó lắng nghe và trả về một **`Socket` mới** sau mỗi lần accept. Tương tự, `ServerSocketChannel.accept()` trả về một `SocketChannel` riêng của kết nối đã thiết lập; channel lắng nghe tiếp tục phục vụ các kết nối khác.
+**`ServerSocket` is not an application connection to a specific client.** It listens and returns a **new `Socket`** after each accept. Similarly, `ServerSocketChannel.accept()` returns a dedicated `SocketChannel` for the established connection; the listening channel continues serving other connections.
 
-## 2. TCP là byte stream, không phải hàng đợi thông điệp
+## 2. TCP Is a Byte Stream, Not a Message Queue
 
-Với TCP, phía gửi tạo **một chuỗi byte có thứ tự**. TCP bảo toàn thứ tự byte khi chúng được giao thành công cho ứng dụng nhận, nhưng **không bảo toàn ranh giới giữa các lời gọi `write`**.
+With TCP, the sender produces **an ordered sequence of bytes**. TCP preserves byte order when successfully delivered to the receiving application, but it **does not preserve boundaries between `write` calls**.
 
-Ví dụ client ghi hai đoạn:
+For example, the client writes two segments:
 
 ```java
 output.write("HELLO".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 output.write("WORLD".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 ```
 
-Phía server có thể đọc lần lượt `"HELLOWORLD"` trong một lần, hoặc `"HE"` rồi `"LLOW"` rồi `"ORLD"`, hoặc các cách chia khác. Hai lời gọi ghi **không tạo ra hai gói thông điệp ứng dụng**.
+The server might read `"HELLOWORLD"` in a single call, or `"HE"` then `"LLOW"` then `"ORLD"`, or other splits. Two write calls **do not create two application message packets**.
 
-Các quy tắc cần ghi nhớ:
+Rules to remember:
 
-- **`read(...)` có thể nhận ít byte hơn yêu cầu**, dù bên gửi đã gọi `write` với một buffer lớn.
-- Một lần đọc có thể chứa **một phần hoặc nhiều thông điệp** khi các thông điệp đã được ghi nối tiếp.
-- Gọi `flush()` **không** tạo ranh giới message cho TCP, và không bảo đảm peer đã xử lý dữ liệu.
-- TCP là luồng **full-duplex**: hai chiều gửi và nhận tồn tại tương đối độc lập.
-- Nếu kết nối bị ngắt sau một lần ghi, không thể suy luận chỉ từ việc `write` thành công rằng ứng dụng phía nhận đã xử lý dữ liệu đúng một lần.
+- **`read(...)` may receive fewer bytes than requested**, even if the sender called `write` with a large buffer.
+- A single read may contain **part of a message or multiple messages** when messages were written consecutively.
+- Calling `flush()` **does not** create message boundaries in TCP, and does not guarantee the peer has processed the data.
+- TCP is a **full-duplex** stream: sending and receiving directions exist relatively independently.
+- If a connection drops after a write, you cannot infer from a successful `write` alone that the receiving application processed the data exactly once.
 
-Vì vậy, **application protocol** phải quy định cách nhận biết một thông điệp hoàn chỉnh.
+Therefore, the **application protocol** must define how to recognize a complete message.
 
-## 3. Chọn message framing đúng với giao thức
+## 3. Choosing Message Framing Appropriate to the Protocol
 
-Một số chiến lược phổ biến:
+Common strategies:
 
-| Chiến lược | Cách nhận biết ranh giới | Rủi ro cần quản lý |
+| Strategy | How Boundaries Are Identified | Risks to Manage |
 |---|---|---|
-| **Length-prefix** | Ghi trước độ dài, rồi ghi đúng số byte payload | Giới hạn kích thước, giá trị độ dài âm/quá lớn, truncated frame |
-| **Delimiter** | Ví dụ kết thúc bằng ký tự xuống dòng | Escape/encoding khi dữ liệu chứa delimiter, giới hạn độ dài dòng |
-| **Fixed-size record** | Mỗi record có đúng N byte | Quản lý phiên bản định dạng, byte order và padding |
-| **Connection-close framing** | EOF đánh dấu kết thúc dữ liệu theo một chiều | Không tái sử dụng cùng chiều kết nối cho nhiều thông điệp |
-| **Định dạng giao thức có sẵn** | HTTP, gRPC hoặc một protocol thư viện | Tuân thủ đầy đủ framing/semantics của giao thức đó |
+| **Length-prefix** | Write length first, then write exact payload byte count | Size limits, negative/oversized length values, truncated frames |
+| **Delimiter** | E.g., terminated by a newline character | Escaping/encoding when data contains the delimiter, line length limits |
+| **Fixed-size record** | Each record is exactly N bytes | Format versioning, byte order, and padding management |
+| **Connection-close framing** | EOF marks end of data in one direction | Cannot reuse the same connection direction for multiple messages |
+| **Existing protocol format** | HTTP, gRPC, or a library protocol | Adhere fully to that protocol's framing/semantics |
 
-Ví dụ **length-prefix**: 4 byte đầu diễn tả số byte payload; sau đó là đúng lượng byte UTF-8. Cả hai phía phải đồng thuận **byte order**. `DataOutputStream.writeInt` và `DataInputStream.readInt` cùng dùng **big-endian**:
+**Length-prefix** example: the first 4 bytes describe the payload byte count, followed by that exact number of UTF-8 bytes. Both sides must agree on **byte order**. `DataOutputStream.writeInt` and `DataInputStream.readInt` both use **big-endian**:
 
 ```text
 +-------------------------+-----------------------------+
@@ -81,9 +81,9 @@ Ví dụ **length-prefix**: 4 byte đầu diễn tả số byte payload; sau đ�
 +-------------------------+-----------------------------+
 ```
 
-**Giới hạn độ dài trước khi cấp phát:** nếu đọc độ dài do client cung cấp rồi cấp phát ngay `new byte[length]` mà không kiểm tra, một kết nối có thể gây áp lực bộ nhớ lớn hoặc làm ứng dụng lỗi. Luôn xác định giới hạn kích thước và chính sách từ chối dữ liệu không hợp lệ.
+**Bound the length before allocating:** if you read a client-supplied length and immediately allocate `new byte[length]` without validation, a connection can cause severe memory pressure or crash the application. Always define size limits and policies for rejecting invalid data.
 
-### 3.1. Helper đọc/ghi một frame
+### 3.1. Helper for Reading/Writing a Frame
 
 ```java
 import java.io.DataInputStream;
@@ -97,7 +97,7 @@ static void sendFrame(DataOutputStream out, String message)
         throws IOException {
     byte[] body = message.getBytes(StandardCharsets.UTF_8);
     if (body.length > MAX_FRAME_BYTES) {
-        throw new IOException("Frame quá lớn");
+        throw new IOException("Frame too large");
     }
     out.writeInt(body.length);
     out.write(body);
@@ -107,7 +107,7 @@ static void sendFrame(DataOutputStream out, String message)
 static String receiveFrame(DataInputStream in) throws IOException {
     int length = in.readInt();
     if (length < 0 || length > MAX_FRAME_BYTES) {
-        throw new IOException("Độ dài frame không hợp lệ: " + length);
+        throw new IOException("Invalid frame length: " + length);
     }
     byte[] body = new byte[length];
     in.readFully(body);
@@ -115,39 +115,39 @@ static String receiveFrame(DataInputStream in) throws IOException {
 }
 ```
 
-`readFully(body)` chờ đủ đúng số byte hoặc ném `EOFException` khi luồng kết thúc quá sớm; nó không dựa vào giả định một lần `read` luôn đủ. Trong ví dụ này, `new String(..., UTF_8)` dùng chính sách giải mã thay thế byte lỗi bằng ký tự thay thế; nếu giao thức cần **từ chối** UTF-8 không hợp lệ, hãy dùng `CharsetDecoder` với `CodingErrorAction.REPORT`.
+`readFully(body)` waits until the exact byte count is read or throws `EOFException` if the stream ends prematurely; it does not assume a single `read` always returns enough bytes. In this example, `new String(..., UTF_8)` uses replacement policy for malformed bytes; if the protocol must **reject** invalid UTF-8, use `CharsetDecoder` with `CodingErrorAction.REPORT`.
 
-## 4. Vòng đời TCP nhìn từ Java
+## 4. TCP Lifecycle Seen from Java
 
-Một kết nối TCP đi qua các giai đoạn chính:
+A TCP connection moves through primary stages:
 
 ```mermaid
 flowchart TD
-    A["Client: tạo Socket / SocketChannel"] --> B["Đang connect"]
+    A["Client: create Socket / SocketChannel"] --> B["Connecting"]
     B --> C["Connected"]
     L["Server: bind & listen"] --> D["accept"]
     D --> C
-    C --> E["Đọc / ghi byte hai chiều"]
-    E --> F["Half-close một chiều (tùy protocol)"]
+    C --> E["Bidirectional byte read / write"]
+    E --> F["One-way half-close (protocol-dependent)"]
     E --> G["close"]
     F --> G
-    G --> H["Resource closed; không tái sử dụng Socket"]
+    G --> H["Resource closed; do not reuse Socket"]
 ```
 
-Đây là **mô hình cấp ứng dụng**, không liệt kê từng trạng thái của TCP state machine trong hệ điều hành như `SYN_SENT`, `ESTABLISHED`, `FIN_WAIT` hoặc `TIME_WAIT`. Những trạng thái cấp OS còn phụ thuộc thứ tự đóng và điều kiện mạng.
+This is an **application-level model**, not an enumeration of OS TCP state machine states such as `SYN_SENT`, `ESTABLISHED`, `FIN_WAIT`, or `TIME_WAIT`. OS-level states also depend on closing order and network conditions.
 
-Trong Java cần phân biệt:
+In Java, distinguish between:
 
-- **Bound:** socket phía server gắn với địa chỉ/port cục bộ để lắng nghe; client cũng có local address/port khi kết nối.
-- **Connected:** TCP connection đã được thiết lập và có thể trao đổi byte.
-- **Half-closed:** một hướng truyền đã được shutdown; hướng còn lại có thể tiếp tục hoạt động.
-- **Closed:** tài nguyên socket phía Java đã đóng; không thể tái sử dụng chính instance đó để reconnect.
+- **Bound:** a server socket attached to a local address/port to listen; a client also has a local address/port when connected.
+- **Connected:** the TCP connection is established and can exchange bytes.
+- **Half-closed:** one transmission direction has been shut down; the other direction can continue operating.
+- **Closed:** the Java-side socket resource is closed; the same instance cannot be reused to reconnect.
 
-`Socket.isConnected()` là trạng thái **đã từng kết nối thành công**, không phải phép thử đáng tin cậy rằng peer **hiện vẫn sống**. Theo API, một socket đã connect rồi `close()` vẫn có thể trả về `true` ở `isConnected()`. Cần dựa vào I/O, timeout và protocol heartbeat khi muốn theo dõi sức khỏe kết nối.
+`Socket.isConnected()` indicates whether it **has ever connected successfully**, not a reliable check that the peer is **still alive**. Per the API, a socket that connected and then `close()`d may still return `true` from `isConnected()`. Rely on I/O, timeouts, and protocol heartbeats when monitoring connection health.
 
-## 5. ServerSocket: bind, listen và accept
+## 5. ServerSocket: bind, listen, and accept
 
-Ví dụ server TCP đơn giản trên địa chỉ loopback:
+Simple TCP server example on the loopback address:
 
 ```java
 import java.net.InetAddress;
@@ -158,31 +158,31 @@ try (ServerSocket listener =
         new ServerSocket(0, 16, InetAddress.getLoopbackAddress())) {
 
     int port = listener.getLocalPort();
-    System.out.println("Đang lắng nghe trên port " + port);
+    System.out.println("Listening on port " + port);
 
     try (Socket client = listener.accept()) {
         System.out.println("Peer: " + client.getRemoteSocketAddress());
-        // Đọc/ghi protocol trong phạm vi accepted Socket này.
+        // Read/write protocol within the scope of this accepted Socket.
     }
 }
 ```
 
-Trong ví dụ, `port = 0` yêu cầu hệ điều hành chọn port cục bộ còn trống. Dùng `getLocalPort()` để lấy port thực tế. `InetAddress.getLoopbackAddress()` giới hạn việc lắng nghe vào máy hiện tại, phù hợp cho thử nghiệm; không vô tình mở service ra mạng công cộng.
+In the example, `port = 0` asks the OS to pick an available local port. Use `getLocalPort()` to obtain the actual port. `InetAddress.getLoopbackAddress()` restricts listening to the local machine, suitable for testing; avoid accidentally exposing a service to a public network.
 
-Tham số `16` là **requested backlog** — một gợi ý về hàng đợi kết nối đang chờ accept mà hệ thống có thể điều chỉnh. Nó **không** có nghĩa server chỉ có thể phục vụ 16 client trong suốt vòng đời.
+The `16` parameter is the **requested backlog**—a hint for the pending accept queue that the system may adjust. It **does not** mean the server can only serve 16 clients over its lifetime.
 
-Một `accept()` trên `ServerSocket` dạng blocking sẽ chờ tới khi có kết nối hoặc xảy ra lỗi/timeout/đóng socket. Sau mỗi accept thành công, tạo phiên xử lý riêng cho accepted `Socket`; không đóng listening socket chỉ vì một client đã ngắt nếu server còn phải tiếp tục phục vụ.
+A blocking `accept()` on `ServerSocket` waits until a connection arrives or an error/timeout/socket close occurs. After each successful accept, create a separate handling session for the accepted `Socket`; do not close the listening socket just because one client disconnected if the server must keep serving.
 
-### 5.1. Quản lý vòng đời của listening socket
+### 5.1. Managing the Listening Socket Lifecycle
 
-- `try-with-resources` bảo đảm đóng cả listening socket và accepted socket trong đúng phạm vi.
-- Khi một luồng đang chờ `accept()`, đóng listening socket có thể làm thao tác chờ ném `SocketException` — đây thường là **tín hiệu dừng** hợp lệ trong quá trình shutdown.
-- Đối với server dài hạn, cần có tín hiệu dừng, kế hoạch đóng listening socket và chờ các request đang chạy; không dùng vòng `while(true)` mà không có cơ chế hủy.
-- Accepted socket **khác** listening socket. Đóng một client socket không tự đóng listener.
+- `try-with-resources` ensures both the listening socket and accepted socket are closed in the proper scope.
+- When a thread is blocked in `accept()`, closing the listening socket may cause the waiting call to throw `SocketException`—this is often a valid **stop signal** during shutdown.
+- For long-running servers, provide a stop signal, a plan to close the listening socket, and await in-flight requests; do not write a `while(true)` loop with no cancellation mechanism.
+- An accepted socket is **distinct** from the listening socket. Closing one client socket does not close the listener.
 
-## 6. Client Socket: connect, read, write và timeout
+## 6. Client Socket: connect, read, write, and Timeout
 
-`Socket` ở phía client thường được tạo trước, sau đó gọi `connect(endpoint, timeoutMillis)`:
+A client-side `Socket` is often created first, followed by `connect(endpoint, timeoutMillis)`:
 
 ```java
 import java.net.InetSocketAddress;
@@ -192,71 +192,71 @@ try (Socket socket = new Socket()) {
     socket.connect(new InetSocketAddress("127.0.0.1", 8080), 3_000);
     socket.setSoTimeout(5_000);
 
-    // Kết nối TCP đã được thiết lập.
-    // Dùng socket.getInputStream()/getOutputStream() cho protocol.
+    // TCP connection is established.
+    // Use socket.getInputStream()/getOutputStream() for the protocol.
 }
 ```
 
-Đây là **đoạn minh họa**, chỉ thành công nếu có server tương ứng trên cổng 8080. Ví dụ chạy đầy đủ tại mục 10 sẽ tự tạo server loopback và không phụ thuộc server bên ngoài.
+This is an **illustrative snippet**, which succeeds only if a matching server is listening on port 8080. The complete runnable example in section 10 creates its own loopback server and has no external dependency.
 
-Có ít nhất ba loại thời hạn cần phân biệt:
+At least three kinds of time limits must be distinguished:
 
-| Thời hạn | Cơ chế | Tác động |
+| Limit | Mechanism | Effect |
 |---|---|---|
-| **Connect timeout** | `socket.connect(endpoint, millis)` | Giới hạn thời gian chờ thiết lập kết nối theo hợp đồng API |
-| **Read timeout** | `socket.setSoTimeout(millis)` | Giới hạn một thao tác đọc blocking qua `InputStream` của Socket |
-| **Deadline toàn request** | Chính sách ứng dụng | Bao gồm các bước DNS/connect/send/read/process; phải tự tổ chức tổng thời gian |
+| **Connect timeout** | `socket.connect(endpoint, millis)` | Limits wait time for establishing a connection per API contract |
+| **Read timeout** | `socket.setSoTimeout(millis)` | Limits a single blocking read operation via the Socket's `InputStream` |
+| **Whole-request deadline** | Application policy | Covers DNS/connect/send/read/process; total time must be orchestrated by code |
 
-`setSoTimeout(0)` nghĩa là không có read timeout được cấu hình; không phải “timeout ngay”. Nếu thao tác đọc vượt read timeout, `SocketTimeoutException` có thể được ném, nhưng **socket chưa nhất thiết bị đóng**. Caller phải quyết định retry, hủy, đóng socket hoặc coi request thất bại.
+`setSoTimeout(0)` means no read timeout is configured; it does not mean “timeout immediately.” If a read exceeds the read timeout, `SocketTimeoutException` may be thrown, yet **the socket is not necessarily closed**. The caller must decide whether to retry, cancel, close the socket, or fail the request.
 
-Read timeout của `Socket` **không** tự động tạo deadline chung cho toàn bộ nhiều lần đọc frame. Ví dụ một peer liên tục gửi vài byte trước mỗi read timeout có thể khiến tổng thời gian xử lý vẫn rất dài. Với hệ thống thật, kết hợp timeout từng thao tác với **deadline end-to-end** và giới hạn kích thước.
+A `Socket`'s read timeout **does not** automatically impose an overall deadline across multiple frame reads. For example, a peer that trickle-sends a few bytes before each read timeout expires can stretch total processing time indefinitely. In real systems, combine per-operation timeouts with an **end-to-end deadline** and size limits.
 
-### 6.1. Hai stream cùng một socket
+### 6.1. Two Streams on One Socket
 
-`socket.getInputStream()` và `socket.getOutputStream()` đại diện cho **hai hướng** dữ liệu. Việc đóng stream lấy từ socket cũng sẽ đóng socket tương ứng, không chỉ riêng hướng đọc/ghi. Nếu cần kết thúc **một chiều** mà vẫn dùng chiều còn lại, chọn `shutdownOutput()` hoặc `shutdownInput()`, chứ không gọi `close()` trên stream.
+`socket.getInputStream()` and `socket.getOutputStream()` represent **two data directions**. Closing a stream obtained from a socket also closes the underlying socket, not just the read or write direction. If you need to end **one direction** while still using the other, choose `shutdownOutput()` or `shutdownInput()`, rather than calling `close()` on the stream.
 
-TCP thuần **không mã hóa dữ liệu**. Đối với giao tiếp thực tế qua mạng không tin cậy, phải sử dụng TLS, ví dụ `SSLSocket` khi làm việc ở mức socket hoặc `java.net.http.HttpClient` cho HTTP/HTTPS. Không tự viết một “mã hóa TCP” thay thế giao thức TLS đã được kiểm chứng.
+Raw TCP **does not encrypt data**. For real-world communication over untrusted networks, use TLS, such as `SSLSocket` at the socket level or `java.net.http.HttpClient` for HTTP/HTTPS. Never invent custom “TCP encryption” in place of proven TLS.
 
-## 7. Half-close: đóng hướng ghi nhưng vẫn đọc phản hồi
+## 7. Half-Close: Closing the Write Direction While Still Reading the Response
 
-Một socket TCP là **full-duplex**. `shutdownOutput()` thông báo ứng dụng **không ghi thêm byte ở chiều gửi**, đồng thời báo kết thúc byte stream theo chiều đó tới peer (trong điều kiện đóng bình thường); chiều nhận của chính socket vẫn có thể hoạt động.
+A TCP socket is **full-duplex**. `shutdownOutput()` signals that the application **will write no more bytes in the send direction**, while signaling end-of-stream in that direction to the peer (under normal close conditions); the socket's receive direction can remain active.
 
-Một protocol đơn giản dựa trên EOF:
+A simple EOF-based protocol:
 
 ```text
 Client                                  Server
-  | ---- dữ liệu yêu cầu ----------------> |
+  | ---- request data -------------------> |
   | ---- shutdownOutput / FIN ----------> |
-  |                                      | read() -> -1 khi đã tiêu thụ hết byte
-  | <--------------- phản hồi ---------- |
+  |                                      | read() -> -1 once all bytes consumed
+  | <--------------- response ---------- |
   | <--------------- close / EOF ------- |
   | ---- close ------------------------>   |
 ```
 
-Trong Java:
+In Java:
 
 ```java
-// Sau khi client đã gửi đủ dữ liệu:
+// After the client has sent all data:
 socket.shutdownOutput();
 
-// Hướng nhận vẫn có thể đọc reply:
+// The receive direction can still read the reply:
 int firstResponseByte = socket.getInputStream().read();
 ```
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **EOF**: với `InputStream.read()`, `-1` nghĩa là không còn byte nào trong luồng; với `SocketChannel.read(buffer)`, `-1` cũng báo end-of-stream.
-- **Không có dữ liệu tạm thời**: trong `SocketChannel` non-blocking, `read` có thể trả về `0`; **không** được coi đây là EOF.
-- **Remote reset/lỗi mạng**: có thể ném `IOException` hoặc `SocketException` thay vì trả về EOF bình thường.
-- **Half-close không phải close hoàn toàn**: sau `shutdownOutput()`, socket chưa đóng và vẫn phải được `close()` để giải phóng tài nguyên.
+- **EOF**: for `InputStream.read()`, `-1` means no more bytes remain in the stream; for `SocketChannel.read(buffer)`, `-1` also signals end-of-stream.
+- **No data temporarily**: in non-blocking `SocketChannel`, `read` may return `0`; **do not** treat this as EOF.
+- **Remote reset/network error**: may throw `IOException` or `SocketException` instead of returning normal EOF.
+- **Half-close is not a full close**: after `shutdownOutput()`, the socket is not closed and must still be `close()`d to release resources.
 
-Đừng dùng half-close nếu giao thức yêu cầu nhiều lượt trao đổi hai chiều trên cùng kết nối; khi đã shutdown output, không thể gửi thông điệp tiếp theo bằng chiều đó.
+Do not use half-close if the protocol requires multiple round-trips in both directions on the same connection; once output is shut down, no further messages can be sent in that direction.
 
-## 8. Đọc/ghi chưa đủ byte và cách xử lý
+## 8. Partial Reads/Writes and How to Handle Them
 
-Đối với TCP byte stream, không có lời hứa một lần đọc là đủ payload. Với API streaming, `DataInputStream.readFully(...)` hoặc vòng lặp kiểm tra byte count là cách đọc đúng một frame có kích thước đã biết. Với NIO, cần vòng lặp dựa trên `ByteBuffer.hasRemaining()`.
+With a TCP byte stream, there is no guarantee that one read yields the full payload. With streaming APIs, `DataInputStream.readFully(...)` or a loop checking byte counts is how you read a known-size frame properly. With NIO, loop using `ByteBuffer.hasRemaining()`.
 
-Ví dụ ý tưởng cho **blocking SocketChannel đã kết nối**:
+Conceptual example for a **connected blocking SocketChannel**:
 
 ```java
 import java.io.EOFException;
@@ -269,12 +269,12 @@ static void readExactly(SocketChannel channel, ByteBuffer dst)
     while (dst.hasRemaining()) {
         int n = channel.read(dst);
         if (n < 0) {
-            throw new EOFException("Peer đóng trước khi đủ dữ liệu");
+            throw new EOFException("Peer closed before sufficient data arrived");
         }
         if (n == 0) {
-            // Với blocking channel, trường hợp này có thể do dst không còn
-            // chỗ; ở đầu vòng lặp hasRemaining đã kiểm tra điều đó.
-            throw new IOException("Không có tiến triển khi đọc");
+            // For a blocking channel, this could happen if dst has no room left;
+            // hasRemaining at the top of the loop already guards against that.
+            throw new IOException("No progress made while reading");
         }
     }
 }
@@ -284,23 +284,22 @@ static void writeExactly(SocketChannel channel, ByteBuffer src)
     while (src.hasRemaining()) {
         int n = channel.write(src);
         if (n == 0) {
-            throw new IOException("Không có tiến triển khi ghi");
+            throw new IOException("No progress made while writing");
         }
     }
 }
 ```
 
-Các helper trên dành cho **blocking channel**, với giả định buffer có chỗ cho dữ liệu và đường truyền tiến triển bình thường. Trong non-blocking mode, `0` là kết quả được phép khi chưa có dữ liệu hoặc chưa thể ghi; **không được** dùng cách xử lý `0` như lỗi ở trên. Thay vào đó, lưu trạng thái buffer và đợi readiness tiếp theo từ `Selector`.
+These helpers are for a **blocking channel**, assuming the buffer has room and the link progresses normally. In non-blocking mode, `0` is a permitted return value when no data is ready or nothing can be written yet; **do not** treat `0` as an error as shown above. Instead, keep the buffer state and wait for the next readiness event from `Selector`.
 
-Đối với một lượng dữ liệu lớn, muốn chặn **đến khi đủ N byte** vẫn phải đặt giới hạn kích thước và timeout/deadline. Nếu không, một client gửi vài byte rồi ngừng có thể khiến thread chờ lâu.
+For large transfers, blocking **until N bytes arrive** still requires size limits and timeouts/deadlines. Otherwise, a client sending a few bytes and stalling can hold a thread indefinitely.
 
-## 9. Tạo kết nối bằng virtual threads
+## 9. Handling Connections with Virtual Threads
 
-Java 27 hỗ trợ virtual threads như API chính thức. Một thiết kế server khá rõ ràng cho **blocking I/O** là một virtual thread cho mỗi kết nối:
+Java 27 supports virtual threads as a standard API. A clean server design for **blocking I/O** is one virtual thread per connection:
 
 ```java
-// Ví dụ cấu trúc, các phương thức serveClient và isRunning
-// là phần ứng dụng cần triển khai:
+// Structural example; serveClient and isRunning must be implemented by the app:
 try (ServerSocket server = new ServerSocket(8080)) {
     while (isRunning()) {
         Socket client = server.accept();
@@ -308,38 +307,38 @@ try (ServerSocket server = new ServerSocket(8080)) {
             try (client) {
                 serveClient(client);
             } catch (java.io.IOException ex) {
-                // Ghi nhận lỗi / đóng phiên; không để lỗi một client
-                // khiến server mất quyền phục vụ tất cả client.
+                // Log error / close session; do not let one client failure
+                // stop the server from serving all other clients.
             }
         });
     }
 }
 ```
 
-Ví dụ này **chỉ là khung cấu trúc**, không phải chương trình chạy độc lập. Với production server phải quản lý **vòng đời task**: khi dừng listener, cần đợi hoặc hủy những virtual threads đang phục vụ, bảo đảm tài nguyên được đóng và có chính sách quá tải.
+This example is **only a structural skeleton**, not a standalone runnable program. A production server must manage **task lifecycle**: when stopping the listener, wait for or cancel active virtual threads, ensure resources are closed, and enforce overload policies.
 
-Các điểm quan trọng:
+Key points:
 
-- Virtual thread giúp chờ I/O blocking với chi phí thread thuận lợi hơn nhiều tình huống sử dụng platform thread.
-- Virtual thread **không** làm socket hoặc protocol tự an toàn khỏi dữ liệu không tin cậy.
-- Không tạo vô hạn request/task chỉ vì thread nhẹ: số file descriptors, bộ nhớ cho buffer, kết nối tới database và tài nguyên downstream **vẫn hữu hạn**.
-- Có thể dùng `Semaphore`, giới hạn số kết nối đang hoạt động, quota và timeout để kiểm soát tải.
-- Không tự suy luận virtual threads khiến một thao tác blocking SocketChannel hoặc Socket chạy nhanh hơn trên mạng; chúng thay đổi mô hình quản lý chờ I/O, không thay đổi tốc độ truyền dữ liệu vật lý.
+- Virtual threads make waiting on blocking I/O far more efficient in thread overhead than platform threads in many scenarios.
+- Virtual threads **do not** automatically make a socket or protocol safe against untrusted data.
+- Do not spawn unbounded requests/tasks just because threads are lightweight: file descriptors, buffer memory, database connections, and downstream resources **remain finite**.
+- Use a `Semaphore`, active-connection caps, quotas, and timeouts to control load.
+- Do not assume virtual threads make an individual blocking SocketChannel or Socket operation faster over the network; they change how I/O waiting is scheduled, not physical data transmission speed.
 
-Với tác vụ HTTP/HTTPS phổ biến, `HttpClient` thường thích hợp hơn việc tự dựng tầng protocol TCP.
+For common HTTP/HTTPS tasks, `HttpClient` is usually preferable to building your own TCP protocol layer.
 
-## 10. Ví dụ chạy hoàn chỉnh: TCP length-prefix trên loopback
+## 10. Complete Runnable Example: Length-Prefixed TCP on Loopback
 
-Ví dụ sau kết hợp:
+The following example combines:
 
-1. `ServerSocket` lắng nghe **một** kết nối ở cổng hệ điều hành chọn.
-2. Server xử lý accepted `Socket` trong **virtual thread**.
-3. Client kết nối qua loopback với connect timeout và read timeout.
-4. Client gửi frame UTF-8 có giới hạn, gọi `shutdownOutput()` để báo hết dữ liệu theo chiều gửi.
-5. Server xác nhận EOF sau frame rồi trả frame phản hồi.
-6. Cả hai phía đóng socket bằng `try-with-resources`, main `join()` worker trước khi kết thúc.
+1. `ServerSocket` listening for **one** connection on an OS-selected port.
+2. The server handling the accepted `Socket` in a **virtual thread**.
+3. The client connecting over loopback with connect timeout and read timeout.
+4. The client sending a bounded UTF-8 frame and calling `shutdownOutput()` to signal end of send data.
+5. The server verifying EOF after the frame and returning a response frame.
+6. Both sides closing sockets via `try-with-resources`, with main `join()`ing the worker before exiting.
 
-Lưu tệp riêng tên `TcpLifecycleDemo.java` để thực hành:
+Save to a separate file named `TcpLifecycleDemo.java` to practice:
 
 ```java
 import java.io.DataInputStream;
@@ -361,7 +360,7 @@ public class TcpLifecycleDemo {
             throws IOException {
         byte[] payload = message.getBytes(StandardCharsets.UTF_8);
         if (payload.length > MAX_FRAME_BYTES) {
-            throw new IOException("Frame vượt giới hạn");
+            throw new IOException("Frame exceeds limit");
         }
         output.writeInt(payload.length);
         output.write(payload);
@@ -371,7 +370,7 @@ public class TcpLifecycleDemo {
     static String receiveFrame(DataInputStream input) throws IOException {
         int length = input.readInt();
         if (length < 0 || length > MAX_FRAME_BYTES) {
-            throw new IOException("Độ dài frame không hợp lệ");
+            throw new IOException("Invalid frame length");
         }
         byte[] payload = new byte[length];
         input.readFully(payload);
@@ -393,7 +392,7 @@ public class TcpLifecycleDemo {
 
                     String request = receiveFrame(input);
                     if (input.read() != -1) {
-                        throw new IOException("Client gửi byte thừa sau frame");
+                        throw new IOException("Client sent extra bytes after frame");
                     }
                     sendFrame(output, "ACK: " + request);
                 } catch (IOException ex) {
@@ -418,11 +417,11 @@ public class TcpLifecycleDemo {
                     client.shutdownOutput();
 
                     System.out.println(receiveFrame(input));
-                    System.out.println("EOF từ server: " + (input.read() == -1));
+                    System.out.println("EOF from server: " + (input.read() == -1));
                 }
             } finally {
-                listener.close(); // Bỏ chờ accept nếu client lỗi.
-                worker.join();    // Thu hồi vòng đời server task.
+                listener.close(); // Unblock accept if client fails.
+                worker.join();    // Reclaim server task lifecycle.
             }
 
             if (serverError.get() != null) {
@@ -433,37 +432,37 @@ public class TcpLifecycleDemo {
 }
 ```
 
-Chạy trực tiếp bằng JDK 27:
+Run directly with JDK 27:
 
 ```bash
 java --version
 java TcpLifecycleDemo.java
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 ACK: Xin chào Java 27
-EOF từ server: true
+EOF from server: true
 ```
 
-Ví dụ chỉ lắng nghe trên loopback nên không cần Internet hoặc dịch vụ bên ngoài, nhưng **có mở socket TCP cục bộ** khi người học chạy. Trên hệ thống chặn kết nối loopback bằng chính sách bảo mật, việc bind/connect có thể thất bại và ném lỗi I/O.
+The example listens only on loopback, so it requires no Internet or external service, though it **does open local TCP sockets** when run. On systems that block loopback connections via security policy, bind/connect may fail and throw an I/O error.
 
-Ở phiên bản demo này, server chấp nhận đúng **một** kết nối rồi kết thúc. Một server dài hạn cần vòng accept với tín hiệu dừng, giới hạn tài nguyên, xử lý protocol theo trạng thái và giám sát lỗi riêng. `AtomicReference<IOException>` dùng để đưa lỗi I/O từ virtual thread về main sau `join()`; nó không phải cơ chế tự động retry.
+In this demo version, the server accepts exactly **one** connection and exits. A long-running server requires an accept loop with a stop signal, resource limits, stateful protocol handling, and dedicated error monitoring. `AtomicReference<IOException>` passes I/O errors from the virtual thread back to main after `join()`; it is not an automatic retry mechanism.
 
-## 11. SocketChannel và ServerSocketChannel là gì?
+## 11. What Are SocketChannel and ServerSocketChannel?
 
-Java NIO hỗ trợ những channel chọn được (*selectable channels*) cho kết nối TCP:
+Java NIO supports *selectable channels* for TCP connections:
 
-| API | Vai trò | Chế độ I/O |
+| API | Role | I/O Mode |
 |---|---|---|
-| `ServerSocket` | Lắng nghe TCP theo mô hình stream cổ điển | Blocking accept |
-| `Socket` | Kết nối TCP và dùng InputStream/OutputStream | Blocking stream I/O |
-| `ServerSocketChannel` | Lắng nghe, trả về `SocketChannel` sau accept | Blocking hoặc non-blocking |
-| `SocketChannel` | Kết nối TCP, đọc/ghi qua `ByteBuffer` | Blocking hoặc non-blocking |
-| `Selector` | Theo dõi readiness của nhiều selectable channels | Multiplexing nhiều kết nối |
+| `ServerSocket` | Listens for TCP using the classic stream model | Blocking accept |
+| `Socket` | TCP connection using InputStream/OutputStream | Blocking stream I/O |
+| `ServerSocketChannel` | Listens, returns `SocketChannel` on accept | Blocking or non-blocking |
+| `SocketChannel` | TCP connection, reads/writes via `ByteBuffer` | Blocking or non-blocking |
+| `Selector` | Monitors readiness of multiple selectable channels | Multiplexing many connections |
 
-Tạo và bind một listening channel:
+Creating and binding a listening channel:
 
 ```java
 import java.net.InetAddress;
@@ -476,88 +475,88 @@ try (ServerSocketChannel server = ServerSocketChannel.open()) {
             InetAddress.getLoopbackAddress(), 0));
     System.out.println("Bound: " + server.getLocalAddress());
 
-    // Chờ kết nối. Chỉ chạy nếu có client thực sự kết nối tới cổng này.
+    // Wait for a connection. Runs only if an actual client connects to this port.
     try (SocketChannel accepted = server.accept()) {
         System.out.println("Connected: " + accepted.getRemoteAddress());
     }
 }
 ```
 
-Ví dụ minh họa này có `accept()` blocking nên nếu không có client sẽ **chờ**; không phải đoạn thử nghiệm độc lập có thể chạy đến cuối. Với `ServerSocketChannel.configureBlocking(false)`, `accept()` có thể trả về `null` nếu chưa có kết nối sẵn sàng.
+This illustrative snippet uses a blocking `accept()`, so without a client it will **wait**; it is not a self-contained test that runs to completion on its own. With `ServerSocketChannel.configureBlocking(false)`, `accept()` may return `null` if no connection is ready yet.
 
-`SocketChannel.open()` tạo một channel chưa kết nối; phải gọi `connect(...)` trước khi đọc/ghi. Các thao tác đọc/ghi trên channel chưa kết nối có thể ném `NotYetConnectedException`.
+`SocketChannel.open()` creates an unconnected channel; you must call `connect(...)` before reading/writing. Read/write operations on an unconnected channel can throw `NotYetConnectedException`.
 
-**Không nhầm `FileChannel` với `SocketChannel`:** FileChannel có overload `read(buffer, filePosition)` để truy cập tệp theo offset; SocketChannel là luồng TCP và **không** có cách đọc “byte ở offset của kết nối” như một tệp. TCP là luồng tuần tự theo thời gian.
+**Do not confuse `FileChannel` with `SocketChannel`:** FileChannel has an overload `read(buffer, filePosition)` to access a file at an offset; SocketChannel is a TCP stream and **has no way** to read “bytes at a connection offset” like a file. TCP is a sequential stream over time.
 
-## 12. ByteBuffer trong SocketChannel: flip, compact và partial I/O
+## 12. ByteBuffer in SocketChannel: flip, compact, and Partial I/O
 
-`SocketChannel.read(dst)` chuyển byte từ kết nối vào buffer từ `position` hiện tại đến `limit`. `SocketChannel.write(src)` lấy byte trong vùng còn lại của buffer để gửi; cả hai cập nhật **buffer position** theo số byte thực sự chuyển.
+`SocketChannel.read(dst)` transfers bytes from the connection into the buffer from its current `position` up to `limit`. `SocketChannel.write(src)` takes bytes from the remaining region of the buffer to send; both update **buffer position** by the actual number of bytes transferred.
 
 ```java
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 
-// Giả định channel đã kết nối và ở blocking mode.
+// Assumes channel is connected and in blocking mode.
 static void sendText(SocketChannel channel, String text)
         throws java.io.IOException {
     ByteBuffer src = StandardCharsets.UTF_8.encode(text);
     while (src.hasRemaining()) {
         int written = channel.write(src);
         if (written == 0) {
-            throw new java.io.IOException("Ghi không có tiến triển");
+            throw new java.io.IOException("No progress made while writing");
         }
     }
 }
 ```
 
-Đối với việc nhận dữ liệu theo từng chunk:
+For receiving data in chunks:
 
 ```java
-// Giả định channel đã kết nối; ví dụ minh họa nhận bytes.
+// Assumes channel is connected; illustrative byte reception.
 ByteBuffer buffer = ByteBuffer.allocate(8 * 1024);
 
 while (true) {
     int read = channel.read(buffer);
     if (read < 0) {
-        // Peer kết thúc luồng gửi; xử lý phần frame còn dở rồi kết thúc.
+        // Peer ended send stream; handle any incomplete frame and exit.
         break;
     }
     if (read == 0) {
-        // Với non-blocking mode phải chờ readiness; không busy-spin.
+        // In non-blocking mode, wait for readiness; do not busy-spin.
         continue;
     }
     buffer.flip();
     while (buffer.hasRemaining()) {
         byte value = buffer.get();
-        // Chuyển từng byte vào bộ phân tích protocol.
+        // Feed each byte into the protocol parser.
     }
     buffer.clear();
 }
 ```
 
-Đoạn nhận này minh họa vòng đời buffer, không phải một parser length-prefix hoàn chỉnh. Với dữ liệu protocol bị chia qua các lần đọc, giữ trạng thái parsing giữa các lần `read`. Nếu decoder mới tiêu thụ **một phần** buffer, dùng `compact()` để giữ byte chưa xử lý, không dùng `clear()` khiến mất chúng.
+This receive loop illustrates the buffer lifecycle, not a complete length-prefix parser. When protocol data is split across reads, preserve parser state across `read` calls. If the decoder consumed only **part** of the buffer, use `compact()` to retain unprocessed bytes, not `clear()`, which discards them.
 
-### 12.1. Kết quả của `read`/`write`
+### 12.1. Results of `read`/`write`
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| `read(...) > 0` | Đã nhận được byte; buffer position tăng |
-| `read(...) == 0` | Chưa chuyển byte trong lần gọi này; có thể bình thường ở non-blocking mode |
-| `read(...) == -1` | End-of-stream của hướng đọc |
-| `write(...) > 0` | Đã chuyển một số byte từ buffer sang tầng gửi; chưa đồng nghĩa peer xử lý |
-| `write(...) == 0` | Hiện không thể gửi thêm byte (thường ở non-blocking mode) |
-| `IOException` | Lỗi I/O, đóng ngang, reset, ngắt hoặc sự cố khác theo loại exception |
+| `read(...) > 0` | Bytes received; buffer position advances |
+| `read(...) == 0` | No bytes transferred on this call; may be normal in non-blocking mode |
+| `read(...) == -1` | End-of-stream on the read direction |
+| `write(...) > 0` | Some bytes moved from buffer to send layer; does not mean peer processed them |
+| `write(...) == 0` | Cannot send more bytes right now (typical in non-blocking mode) |
+| `IOException` | I/O failure, abrupt close, reset, interruption, or other issue per exception type |
 
-Điều kiện đóng framing không liên quan trực tiếp đến việc `buffer.position() == 0`. `ByteBuffer.flip()` chuyển từ giai đoạn **nhận vào buffer** sang **đọc byte đã nhận**, còn `ByteBuffer.clear()` chuẩn bị nhận tiếp và **không xóa dữ liệu vật lý** đang có.
+Framing close conditions are not directly tied to `buffer.position() == 0`. `ByteBuffer.flip()` switches from **receiving into the buffer** to **reading received bytes**, while `ByteBuffer.clear()` prepares for the next receive and **does not physically erase** existing data.
 
-## 13. Blocking và non-blocking: sự khác nhau thực sự
+## 13. Blocking vs. Non-Blocking: What Really Differs
 
-**Blocking I/O:** thread gọi `accept`, `connect`, `read` hoặc `write` có thể chờ đến khi thao tác có điều kiện hoàn thành hoặc xảy ra lỗi. Mã viết theo luồng điều khiển tuần tự, dễ kết hợp với virtual threads.
+**Blocking I/O:** the thread calling `accept`, `connect`, `read`, or `write` may wait until the operation can complete or an error occurs. Code follows a sequential control flow and pairs easily with virtual threads.
 
-**Non-blocking I/O:** `configureBlocking(false)` cho phép thao tác trở về khi chưa sẵn sàng. Ứng dụng phải quản lý các bước chưa hoàn tất và đăng ký **readiness** để tiếp tục vào thời điểm phù hợp.
+**Non-blocking I/O:** `configureBlocking(false)` allows operations to return when not yet ready. The application must manage incomplete steps and register for **readiness** to resume at the right moment.
 
-Ví dụ khởi tạo một non-blocking channel:
+Example initializing a non-blocking channel:
 
 ```java
 import java.net.InetSocketAddress;
@@ -569,33 +568,33 @@ try (SocketChannel channel = SocketChannel.open()) {
             "127.0.0.1", 8080));
 
     if (!connected) {
-        // Chưa connected: phải chờ OP_CONNECT rồi gọi finishConnect().
-        // Không đọc/ghi ngay khi kết nối còn pending.
+        // Not connected yet: must wait for OP_CONNECT and call finishConnect().
+        // Do not read/write while connection is still pending.
     }
 }
 ```
 
-Đoạn mã minh họa kết nối tới một server giả định trên cổng 8080, không phải chương trình độc lập. Trong non-blocking mode:
+This snippet illustrates connecting to a hypothetical server on port 8080, not a standalone program. In non-blocking mode:
 
-- `connect(...)` có thể trả `true` nếu kết nối hoàn thành ngay.
-- Nếu trả `false`, kênh đang kết nối; cần theo dõi **`OP_CONNECT`** và gọi `finishConnect()`.
-- `finishConnect()` có thể tiếp tục trả `false` nếu vẫn chưa hoàn thành; chỉ chuyển sang đọc/ghi khi đã trả `true`.
-- Nếu kết nối lỗi, sẽ có exception tương ứng. Không xem trạng thái `isConnectionPending()` là xác nhận kết nối thành công.
+- `connect(...)` may return `true` if the connection completes immediately.
+- If it returns `false`, the channel is connecting; monitor **`OP_CONNECT`** and call `finishConnect()`.
+- `finishConnect()` may continue returning `false` if still incomplete; move to reading/writing only once it returns `true`.
+- If the connection fails, a corresponding exception will be thrown. Do not treat `isConnectionPending()` as confirmation of a successful connection.
 
-**Lưu ý:** `Socket.setSoTimeout(...)` chủ yếu áp dụng cho thao tác đọc qua `Socket.getInputStream()`; không phải bộ điều khiển thời gian chung cho `SocketChannel.read()`. Với non-blocking channel, tự quản lý **deadline** cùng vòng Selector/event loop. Việc gọi adapter stream trên một channel đang ở non-blocking mode có thể ném `IllegalBlockingModeException`.
+**Note:** `Socket.setSoTimeout(...)` primarily applies to reads via `Socket.getInputStream()`; it is not a general timer for `SocketChannel.read()`. With non-blocking channels, manage **deadlines** alongside the Selector/event loop. Calling stream adapters on a channel in non-blocking mode may throw `IllegalBlockingModeException`.
 
-## 14. Selector: điều phối readiness cho nhiều kết nối
+## 14. Selector: Coordinating Readiness for Many Connections
 
-`Selector` theo dõi nhiều selectable channels trên một hoặc một số event-loop threads. Nó nhận các **interest operations** qua `SelectionKey`:
+`Selector` monitors multiple selectable channels on one or more event-loop threads. It accepts **interest operations** through `SelectionKey`:
 
-| Key operation | Thông thường dùng cho | Cách xử lý |
+| Key Operation | Typically Used For | How to Handle |
 |---|---|---|
-| `OP_ACCEPT` | `ServerSocketChannel` | Gọi `accept()`, đăng ký channel mới |
-| `OP_CONNECT` | `SocketChannel` đang kết nối | Gọi `finishConnect()` |
-| `OP_READ` | `SocketChannel` đã kết nối | Gọi `read(...)`, xử lý 0/EOF/partial frame |
-| `OP_WRITE` | `SocketChannel` có dữ liệu chờ gửi | Gọi `write(...)`, giữ phần còn lại nếu chưa gửi hết |
+| `OP_ACCEPT` | `ServerSocketChannel` | Call `accept()`, register the new channel |
+| `OP_CONNECT` | Connecting `SocketChannel` | Call `finishConnect()` |
+| `OP_READ` | Connected `SocketChannel` | Call `read(...)`, handle 0/EOF/partial frames |
+| `OP_WRITE` | `SocketChannel` with pending outbound data | Call `write(...)`, keep remainder if incomplete |
 
-Trước khi đăng ký với Selector, channel phải ở **non-blocking mode**:
+Before registering with a Selector, the channel must be in **non-blocking mode**:
 
 ```java
 import java.net.InetAddress;
@@ -610,115 +609,115 @@ try (Selector selector = Selector.open();
             InetAddress.getLoopbackAddress(), 0));
     server.configureBlocking(false);
     server.register(selector, SelectionKey.OP_ACCEPT);
-    // Event loop của ứng dụng sẽ xử lý các selected keys.
+    // The application event loop will process the selected keys.
 }
 ```
 
-Một khung event loop thường có dạng:
+An event loop skeleton typically looks like this:
 
 ```java
-// Khung thuật toán — không phải chương trình độc lập:
+// Algorithm skeleton — not a standalone program:
 while (running) {
-    selector.select(1_000); // Chờ readiness, có thể hết timeout.
+    selector.select(1_000); // Wait for readiness; may time out.
 
     var iterator = selector.selectedKeys().iterator();
     while (iterator.hasNext()) {
         var key = iterator.next();
-        iterator.remove(); // Tránh xử lý lại key cũ trong vòng tiếp theo.
+        iterator.remove(); // Avoid reprocessing the old key in the next iteration.
 
         if (!key.isValid()) continue;
 
         if (key.isAcceptable()) {
-            // accept client; cấu hình non-blocking; register OP_READ.
+            // accept client; configure non-blocking; register OP_READ.
         }
         if (key.isConnectable()) {
-            // finishConnect(); khi thành công, đổi interest sang OP_READ.
+            // finishConnect(); on success, change interest to OP_READ.
         }
         if (key.isReadable()) {
-            // read; ghép frame qua nhiều lần đọc; -1 => đóng/cleanup.
+            // read; assemble frame across reads; -1 => close/cleanup.
         }
         if (key.isWritable()) {
-            // write từ output queue; gửi chưa đủ thì giữ buffer còn lại.
+            // write from output queue; if incomplete, keep remaining buffer.
         }
     }
 }
 ```
 
-Sơ đồ xử lý:
+Processing diagram:
 
 ```mermaid
 flowchart TD
-    A["Selector.select()"] --> B["Nhận selected keys"]
-    B --> C{"Loại readiness?"}
+    A["Selector.select()"] --> B["Receive selected keys"]
+    B --> C{"Readiness type?"}
     C -->|OP_ACCEPT| D["Accept + register client"]
     C -->|OP_CONNECT| E["finishConnect()"]
     C -->|OP_READ| F["read + parse frame"]
     C -->|OP_WRITE| G["Flush pending buffers"]
-    D --> H["Cập nhật interest ops"]
+    D --> H["Update interest ops"]
     E --> H
     F --> H
     G --> H
     H --> A
 ```
 
-**Readiness không phải cam kết chuyển được toàn bộ dữ liệu.** Giữa lúc Selector báo một key sẵn sàng và lúc ứng dụng gọi I/O, điều kiện có thể thay đổi. Một lần đọc/ghi vẫn có thể trả về `0` hoặc xử lý ít byte hơn mong muốn.
+**Readiness is not a guarantee that all data can be transferred.** Between when Selector reports a key ready and when the application invokes I/O, conditions can change. A read or write may still return `0` or transfer fewer bytes than desired.
 
-### 14.1. Tránh vòng lặp bận vì `OP_WRITE`
+### 14.1. Avoiding Busy Loops Caused by `OP_WRITE`
 
-TCP socket thường **writable** trong phần lớn thời gian. Nếu luôn giữ `OP_WRITE` trong interest set ngay cả khi không có byte cần gửi, Selector có thể liên tục báo writable làm event loop tiêu tốn CPU.
+A TCP socket is **writable** most of the time. If `OP_WRITE` stays in the interest set even when there are no bytes to send, Selector may repeatedly report writable and burn CPU in the event loop.
 
-Chiến lược phù hợp:
+Appropriate strategy:
 
-1. Khi output queue đang rỗng, **không** đăng ký `OP_WRITE`.
-2. Khi có byte cần gửi, thử ghi hoặc thêm `OP_WRITE` vào interest set.
-3. Khi ghi chưa hết, giữ lại buffer với `position` đã cập nhật, tiếp tục chờ writable.
-4. Khi đã gửi hết output queue, **gỡ `OP_WRITE`**.
+1. When the output queue is empty, **do not** register `OP_WRITE`.
+2. When there are bytes to send, attempt to write or add `OP_WRITE` to the interest set.
+3. If the write is incomplete, retain the buffer with its updated `position` and keep waiting for writable.
+4. Once the output queue is drained, **remove `OP_WRITE`**.
 
-Đối với non-blocking server, mỗi kết nối cần trạng thái riêng (input buffer, parser, output queue, deadline, trạng thái half-close). Không dùng chung một `ByteBuffer` mutable cho nhiều kết nối nếu không có phân chia dữ liệu và đồng bộ phù hợp.
+For a non-blocking server, each connection needs its own state (input buffer, parser, output queue, deadline, half-close state). Do not share a single mutable `ByteBuffer` across multiple connections without proper data partitioning and synchronization.
 
-### 14.2. `Selector.select(timeout)` không tự là deadline cho một request
+### 14.2. `Selector.select(timeout)` Is Not a Request Deadline
 
-Tham số timeout giới hạn **một lần đợi của Selector**; nó không tự đếm thời gian của một connection từ lúc bắt đầu đến lúc trả lời. Cần lưu deadline cho từng kết nối, so sánh với đồng hồ monotonic như `System.nanoTime()` và đóng/cancel các kết nối đã quá hạn.
+The timeout parameter bounds **one wait call of the Selector**; it does not track the lifetime of a connection from start to response. Store a deadline per connection, compare against a monotonic clock such as `System.nanoTime()`, and close/cancel expired connections.
 
-Nếu event loop đang đợi trong `select()` mà thread khác thay đổi interest hoặc đăng ký công việc mới, cần thiết kế phối hợp với `selector.wakeup()` và một hàng đợi tác vụ có đồng bộ đúng; tránh chỉnh trạng thái per-connection tùy tiện từ nhiều thread.
+If the event loop is blocked in `select()` while another thread changes interest ops or registers new work, coordinate with `selector.wakeup()` and a properly synchronized task queue; avoid mutating per-connection state arbitrarily from multiple threads.
 
-## 15. Quản lý áp lực tài nguyên và backpressure
+## 15. Resource Pressure Management and Backpressure
 
-Một server TCP có thể bị quá tải ngay cả khi các thao tác I/O đều hợp lệ. Các rủi ro điển hình:
+A TCP server can become overloaded even when every I/O call is valid. Typical risks:
 
-- **Too many open files:** quá nhiều kết nối chiếm file descriptors.
-- **Slow client / slow receiver:** bên kia không đọc đủ nhanh; output queue phình to.
-- **Slow sender:** client mở kết nối rồi gửi một vài byte rất chậm.
-- **Frame không giới hạn:** header khai báo kích thước quá lớn.
-- **CPU-bound work trong event loop:** làm mọi kết nối khác bị chậm theo.
-- **Shutdown không đầy đủ:** sockets và worker tasks vẫn còn sau khi listener dừng.
+- **Too many open files:** too many connections exhausting file descriptors.
+- **Slow client / slow receiver:** peer does not read fast enough; output queue balloons.
+- **Slow sender:** client opens a connection and drips a few bytes very slowly.
+- **Unbounded frames:** header declares an enormous size.
+- **CPU-bound work on the event loop:** stalls all other connections.
+- **Incomplete shutdown:** sockets and worker tasks remain alive after the listener stops.
 
-Cơ chế phòng vệ phù hợp:
+Appropriate defenses:
 
-1. Giới hạn số kết nối đồng thời và số tác vụ đang chờ.
-2. Áp giới hạn kích thước frame, độ dài header và số byte đệm cho mỗi connection.
-3. Áp connect/read/idle timeout cùng deadline toàn request theo từng protocol.
-4. Quản lý **backpressure**: nếu không gửi kịp, tạm dừng nhận thêm hoặc từ chối thay vì giữ output queue vô hạn.
-5. Đưa xử lý CPU nặng ra khỏi event loop, nhưng vẫn quản lý giới hạn task và thứ tự phản hồi.
-6. Đóng socket và hủy các key/worker theo quy trình shutdown rõ ràng.
-7. Dùng metrics về số kết nối, thời gian chờ, lượng byte, error rate và queue size.
+1. Limit concurrent connections and queued tasks.
+2. Enforce limits on frame size, header length, and buffered bytes per connection.
+3. Apply connect/read/idle timeouts alongside per-protocol whole-request deadlines.
+4. Manage **backpressure**: if sending falls behind, pause reading or reject rather than buffering an unbounded output queue.
+5. Offload heavy CPU work off the event loop, while still bounding task queues and response ordering.
+6. Close sockets and cancel keys/workers via an explicit shutdown procedure.
+7. Track metrics on connection counts, wait times, byte volumes, error rates, and queue sizes.
 
-Virtual threads giúp đơn giản hóa logic blocking theo một connection, **không loại bỏ** giới hạn file descriptors, bộ nhớ hay băng thông mạng.
+Virtual threads simplify blocking logic per connection, **they do not eliminate** file descriptor, memory, or network bandwidth limits.
 
-## 16. Các lựa chọn socket quan trọng
+## 16. Important Socket Options
 
-Một số tùy chọn TCP thường gặp:
+Common TCP options:
 
-| Tùy chọn | API ví dụ | Ý nghĩa và lưu ý |
+| Option | Example API | Meaning and Notes |
 |---|---|---|
-| `TCP_NODELAY` | `socket.setTcpNoDelay(true)` | Vô hiệu hóa thuật toán Nagle; không mặc định nhanh hơn mọi workload |
-| `SO_KEEPALIVE` | `socket.setKeepAlive(true)` | Yêu cầu keepalive cấp TCP; không thay thế heartbeat của ứng dụng |
-| `SO_RCVBUF` | `socket.setReceiveBufferSize(size)` | Gợi ý kích thước bộ đệm nhận; hệ điều hành có thể điều chỉnh |
-| `SO_SNDBUF` | `socket.setSendBufferSize(size)` | Gợi ý kích thước bộ đệm gửi |
-| `SO_REUSEADDR` | `server.setReuseAddress(true)` trước bind | Hỗ trợ chính sách tái sử dụng địa chỉ theo nền tảng; không phải cách mở port đang bị process khác chiếm |
-| `SO_TIMEOUT` | `socket.setSoTimeout(millis)` | Read timeout cho blocking InputStream; phía `ServerSocket` là accept timeout |
+| `TCP_NODELAY` | `socket.setTcpNoDelay(true)` | Disables Nagle's algorithm; not automatically faster for every workload |
+| `SO_KEEPALIVE` | `socket.setKeepAlive(true)` | Requests TCP-level keepalive; does not replace application heartbeats |
+| `SO_RCVBUF` | `socket.setReceiveBufferSize(size)` | Receive buffer size hint; the OS may adjust it |
+| `SO_SNDBUF` | `socket.setSendBufferSize(size)` | Send buffer size hint |
+| `SO_REUSEADDR` | `server.setReuseAddress(true)` before bind | Enables platform-dependent address reuse policy; not a way to steal a port held by another process |
+| `SO_TIMEOUT` | `socket.setSoTimeout(millis)` | Read timeout for blocking InputStream; on `ServerSocket`, accept timeout |
 
-Nếu dùng NIO, cấu hình tùy chọn qua `SocketChannel.setOption(StandardSocketOptions.TCP_NODELAY, true)` hoặc các option được channel hỗ trợ:
+With NIO, configure options via `SocketChannel.setOption(StandardSocketOptions.TCP_NODELAY, true)` or options supported by the channel:
 
 ```java
 import java.net.StandardSocketOptions;
@@ -727,43 +726,43 @@ import java.nio.channels.SocketChannel;
 try (SocketChannel channel = SocketChannel.open()) {
     channel.setOption(StandardSocketOptions.TCP_NODELAY, true);
     channel.setOption(StandardSocketOptions.SO_KEEPALIVE, true);
-    // Cần connect(...) mới dùng được như một kết nối TCP.
+    // Must connect(...) before it can be used as a TCP connection.
 }
 ```
 
-Không bật mọi option như một “bộ tối ưu mặc định”. `TCP_NODELAY` ảnh hưởng việc gộp segment nhỏ; `SO_KEEPALIVE` có các đặc tính và chu kỳ phụ thuộc OS. Các chỉ số latency, throughput, packet rate và memory footprint mới quyết định cấu hình phù hợp.
+Do not enable every option as a “default optimization pack.” `TCP_NODELAY` affects coalescing of small segments; `SO_KEEPALIVE` has OS-dependent behavior and intervals. Latency, throughput, packet rate, and memory footprint metrics should guide configuration.
 
-## 17. Lỗi kết nối, EOF và chiến lược retry
+## 17. Connection Errors, EOF, and Retry Strategy
 
-| Tình huống | Dấu hiệu thường gặp | Hướng xử lý |
+| Situation | Common Symptom | Handling Approach |
 |---|---|---|
-| Không có server trên port đích | `ConnectException` hoặc `IOException` khi connect | Kiểm tra endpoint, service discovery, trạng thái listener |
-| Connect vượt thời hạn | `SocketTimeoutException` ở `Socket.connect(..., timeout)` | Đặt retry có giới hạn, backoff, tổng deadline |
-| Đọc quá lâu | `SocketTimeoutException` nếu có `SO_TIMEOUT` | Hủy/đóng hoặc retry theo giao thức |
-| Peer đóng hướng ghi bình thường | `InputStream.read() == -1` hoặc `SocketChannel.read() == -1` | Kiểm tra frame đã hoàn chỉnh, cleanup |
-| Peer reset hoặc network error | `IOException`/`SocketException` | Phân loại lỗi, đóng connection, cân nhắc retry |
-| Channel non-blocking chưa có dữ liệu | `read() == 0` | Chờ `OP_READ`, không coi là EOF |
-| Channel non-blocking chưa ghi được | `write() == 0` | Giữ pending buffer, chờ `OP_WRITE` |
-| Frame khai báo độ dài không hợp lệ | Lỗi protocol do ứng dụng xác định | Từ chối và đóng kết nối theo chính sách |
-| Socket đã close nhưng `isConnected() == true` | `isConnected` chỉ ghi nhớ đã từng connected | Kiểm tra trạng thái closed và kết quả I/O, không dùng làm heartbeat |
+| No server on target port | `ConnectException` or `IOException` on connect | Check endpoint, service discovery, listener status |
+| Connect exceeds limit | `SocketTimeoutException` in `Socket.connect(..., timeout)` | Use bounded retries, backoff, overall deadline |
+| Read takes too long | `SocketTimeoutException` when `SO_TIMEOUT` is set | Cancel/close or retry per protocol |
+| Peer closes write direction normally | `InputStream.read() == -1` or `SocketChannel.read() == -1` | Verify frame completeness, clean up |
+| Peer reset or network error | `IOException`/`SocketException` | Classify error, close connection, evaluate retry |
+| Non-blocking channel has no data yet | `read() == 0` | Wait for `OP_READ`; do not treat as EOF |
+| Non-blocking channel cannot write yet | `write() == 0` | Keep pending buffer, wait for `OP_WRITE` |
+| Frame declares invalid length | Application-defined protocol error | Reject and close connection per policy |
+| Socket closed yet `isConnected() == true` | `isConnected` only remembers ever having connected | Check closed state and I/O results; do not use as heartbeat |
 
-**Retry không luôn an toàn.** Một lần ghi có thể đã được peer nhận một phần hoặc thậm chí xử lý trước khi client nhận được lỗi. Nếu ứng dụng tự retry một lệnh “trừ tiền” mà không có request ID và cơ chế idempotency, thao tác có thể bị thực hiện hai lần. Tách rõ **lỗi transport** khỏi **trạng thái xử lý nghiệp vụ**.
+**Retrying is not always safe.** A write may have been partially received or even processed by the peer before the client observes an error. If the application automatically retries a “debit funds” command without a request ID and idempotency mechanism, the action may execute twice. Separate **transport errors** from **business processing state**.
 
-Không in toàn bộ dữ liệu nhạy cảm từ request vào log khi protocol lỗi. Cần có giới hạn log và chính sách bảo vệ dữ liệu.
+Do not print entire sensitive request payloads into logs when a protocol error occurs. Enforce log limits and data-protection policies.
 
-## 18. TCP, TLS và HTTP: chọn đúng tầng
+## 18. TCP, TLS, and HTTP: Choosing the Right Layer
 
-| Nhu cầu | API Java 27 phù hợp | Ghi chú |
+| Need | Suitable Java 27 API | Notes |
 |---|---|---|
-| Client gọi REST/HTTP hoặc HTTPS | `java.net.http.HttpClient` | Hỗ trợ HTTP/1.1, HTTP/2, async request, TLS qua HTTPS |
-| Kết nối TCP thuần với protocol riêng đơn giản | `Socket` + stream I/O | Dễ dùng cùng virtual threads, cần tự làm framing |
-| TCP với event loop/selectable channels | `SocketChannel` + `Selector` | Kiểm soát readiness, buffer và trạng thái nhiều connection |
-| TCP riêng cần bảo mật truyền tải | `SSLSocket` / `SSLServerSocket` hoặc TLS framework đáng tin cậy | Không tự triển khai TLS handshake/cipher |
-| HTTP server thực tế | HTTP server/framework với xử lý HTTP đúng chuẩn | Không viết HTTP parser bằng các lần gọi `Socket.read` tùy tiện |
+| Client calling REST/HTTP or HTTPS | `java.net.http.HttpClient` | Supports HTTP/1.1, HTTP/2, async requests, TLS over HTTPS |
+| Raw TCP connection with simple custom protocol | `Socket` + stream I/O | Easy to pair with virtual threads; requires manual framing |
+| TCP with event loop/selectable channels | `SocketChannel` + `Selector` | Controls readiness, buffers, and multi-connection state |
+| Custom TCP requiring transport security | `SSLSocket` / `SSLServerSocket` or trusted TLS framework | Never implement TLS handshake/ciphers manually |
+| Production HTTP server | Standards-compliant HTTP server/framework | Do not write an HTTP parser via ad-hoc `Socket.read` calls |
 
-TCP chỉ vận chuyển byte; **HTTP** còn quy định method, URL/URI, header, body framing, status code, connection reuse, v.v. Nên dùng `HttpClient` cho HTTP thay vì tự ghép request text qua TCP — nhất là khi liên quan đến HTTP/2, TLS, redirect, proxy và timeout.
+TCP only transports bytes; **HTTP** also defines methods, URLs/URIs, headers, body framing, status codes, connection reuse, and more. Use `HttpClient` for HTTP instead of assembling request text over TCP—especially when HTTP/2, TLS, redirects, proxies, and timeouts are involved.
 
-Ví dụ client HTTP chính thức:
+Standard HTTP client example:
 
 ```java
 import java.net.URI;
@@ -784,63 +783,63 @@ try (HttpClient client = HttpClient.newHttpClient()) {
 }
 ```
 
-Ví dụ HTTP trên **cần truy cập mạng** nếu chạy và không phải một phần của demo loopback ở mục 10. Với chương trình thực tế, cấu hình connect timeout của `HttpClient`, request timeout, chính sách redirect và xử lý lỗi theo ngữ cảnh; đừng tự triển khai HTTP framing để thay thế API có sẵn.
+The HTTP example above **requires network access** if executed and is not part of the loopback demo in section 10. In real programs, configure `HttpClient`'s connect timeout, request timeout, redirect policy, and contextual error handling; do not reimplement HTTP framing to replace built-in APIs.
 
-## 19. Bảng so sánh: blocking socket và NIO selector
+## 19. Comparison Table: Blocking Sockets vs. NIO Selector
 
-| Tiêu chí | `Socket` + virtual threads | `SocketChannel` + `Selector` |
+| Criterion | `Socket` + Virtual Threads | `SocketChannel` + `Selector` |
 |---|---|---|
-| Mô hình | Một luồng điều khiển tuần tự cho mỗi connection/task | Một event loop xử lý readiness của nhiều connection |
-| Đọc/ghi | `InputStream`/`OutputStream` | `ByteBuffer` và `read/write` có thể trả 0 |
-| Connect | `connect(address, timeout)` | `connect`/`finishConnect` ở non-blocking mode |
-| Duy trì trạng thái parser | Có thể viết tuần tự dễ hiểu | Thường cần per-connection state machine |
-| Quản lý partial I/O | `readFully`/read loops | Buffer position, `flip/compact` và output queue |
-| Giới hạn thực tế | FDs, buffer, CPU, downstream services | Tương tự; thêm chi phí quản lý state/event loop |
-| Khi nên cân nhắc | Dịch vụ I/O-bound với logic request rõ ràng | Cần tích hợp event loop, nhiều kết nối, hoặc kiểm soát readiness chi tiết |
+| Model | One sequential control flow per connection/task | One event loop handling readiness across many connections |
+| Read/write | `InputStream`/`OutputStream` | `ByteBuffer`, and `read/write` may return 0 |
+| Connect | `connect(address, timeout)` | `connect`/`finishConnect` in non-blocking mode |
+| Maintaining parser state | Can be written sequentially and readably | Usually requires a per-connection state machine |
+| Partial I/O management | `readFully`/read loops | Buffer position, `flip/compact`, and output queues |
+| Practical limits | FDs, buffers, CPU, downstream services | Same; plus state/event-loop management overhead |
+| When to consider | I/O-bound services with clear request logic | Integrating with an event loop, many connections, or fine-grained readiness control |
 
-Đừng mặc định một mô hình **luôn nhanh hơn** mô hình kia. Java 27 cung cấp virtual threads để nhiều chương trình blocking I/O có cấu trúc đơn giản mà vẫn phục vụ nhiều kết nối. Non-blocking NIO vẫn có giá trị khi cần event loop với trạng thái và buffer được quản lý chi tiết. Đánh giá bằng workload, số kết nối, độ trễ, allocation và chi phí vận hành thật.
+Do not assume one model is **always faster** than the other. Java 27 provides virtual threads so many blocking I/O programs stay structurally simple while serving numerous connections. Non-blocking NIO remains valuable when an event loop with finely managed state and buffers is needed. Evaluate using real workload, connection count, latency, allocations, and operational cost.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Đọc đủ frame.** Dùng `TcpLifecycleDemo`, thử đổi payload từ `"A"` thành một chuỗi UTF-8 dài dưới 4 KiB. Giải thích tại sao `DataInputStream.readFully` vẫn đúng nếu payload bị chia thành nhiều lần đọc.
+**Exercise 1 — Reading full frames.** Using `TcpLifecycleDemo`, change the payload from `"A"` to a long UTF-8 string under 4 KiB. Explain why `DataInputStream.readFully` remains correct if the payload arrives split across multiple reads.
 
-**Bài 2 — Giới hạn đầu vào.** Sửa client gửi một header báo `length = 1_000_000` nhưng không gửi body. Server phải từ chối **trước khi cấp phát** buffer lớn và không chờ mãi ở `readFully`. Kiểm tra exception và cleanup.
+**Exercise 2 — Input limits.** Modify the client to send a header claiming `length = 1_000_000` without sending a body. The server must reject **before allocating** a large buffer and without hanging in `readFully`. Verify the exception and cleanup.
 
-**Bài 3 — Half-close.** Bỏ lời gọi `client.shutdownOutput()` trong demo nhưng vẫn giữ `server.input.read()` để chờ EOF trước khi phản hồi. Giải thích vì sao có thể gây chờ lẫn nhau và sau đó khôi phục protocol đúng.
+**Exercise 3 — Half-close.** Remove `client.shutdownOutput()` from the demo while keeping `server.input.read()` waiting for EOF before responding. Explain why mutual waiting (deadlock) can occur, then restore the proper protocol.
 
-**Bài 4 — Readiness.** Với một non-blocking `SocketChannel`, liệt kê hành động khi `connect` trả `false`, `read` trả `0`, `read` trả `-1` và `write` chỉ gửi 10 trong 100 byte. Vì sao không được xóa output buffer sau lần ghi đầu?
+**Exercise 4 — Readiness.** For a non-blocking `SocketChannel`, list the action when `connect` returns `false`, `read` returns `0`, `read` returns `-1`, and `write` sends only 10 of 100 bytes. Why must you not clear the output buffer after the first write?
 
-**Bài 5 — Protocol lựa chọn.** Thiết kế API cho ứng dụng gọi HTTPS đến dịch vụ bên ngoài. So sánh `HttpClient` với tự tạo `SSLSocket`. Chỉ ra các yêu cầu về framing, authentication, redirect, HTTP/2 và xử lý lỗi.
+**Exercise 5 — Protocol choice.** Design an API for an application making HTTPS calls to an external service. Compare `HttpClient` with creating `SSLSocket` directly. Point out requirements for framing, authentication, redirects, HTTP/2, and error handling.
 
-**Bài 6 — Backpressure.** Giả sử client gửi yêu cầu nhanh hơn tốc độ server có thể phản hồi. Xác định giới hạn số frame trong hàng đợi, mức bộ nhớ tối đa mỗi connection, quy tắc tạm dừng đọc và chính sách đóng sau timeout.
+**Exercise 6 — Backpressure.** Suppose a client sends requests faster than the server can respond. Define limits for queued frames, maximum memory per connection, read-pausing rules, and timeout closing policy.
 
-## 21. Checklist thiết kế kết nối TCP an toàn
+## 21. Safe TCP Connection Design Checklist
 
-1. **Giao thức:** Message framing là length-prefix, delimiter hay protocol có sẵn? Giới hạn byte của mỗi frame là bao nhiêu?
-2. **Địa chỉ:** Có vô tình bind `0.0.0.0`/mọi interface khi chỉ cần loopback không?
-3. **Vòng đời:** Ai tạo, sở hữu, đóng listener, accepted socket, client socket, Selector và mỗi buffer?
-4. **Partial I/O:** Mọi thao tác đọc/ghi có kiểm tra số byte thực sự chuyển, EOF và zero-read/zero-write không?
-5. **Timeout:** Có connect timeout, read/idle timeout, toàn request deadline và quy tắc hủy rõ ràng không?
-6. **Half-close:** Protocol có dùng `shutdownOutput()` không? Có tình huống hai phía chờ nhau đến vô hạn không?
-7. **Non-blocking:** Đã xử lý `connect()/finishConnect()` và các trạng thái `OP_CONNECT/READ/WRITE` đúng chưa?
-8. **Selector:** Có xóa selected keys đã xử lý, gỡ `OP_WRITE` khi không còn dữ liệu chờ gửi và tránh busy-spin không?
-9. **Tài nguyên:** Có giới hạn số kết nối, output queue, memory buffer và task concurrency không?
-10. **Bảo mật:** Giao tiếp nhạy cảm đã có TLS và xác thực/ủy quyền phù hợp chưa?
-11. **Retry:** Thao tác có idempotency hoặc request ID đủ để tránh xử lý lặp không?
-12. **Quan sát:** Có log an toàn, metrics, timeout/error classification và graceful shutdown không?
-13. **API lựa chọn:** Nếu mục tiêu là HTTP/HTTPS, có lý do chính đáng nào để không dùng `HttpClient`/framework hỗ trợ chuẩn?
+1. **Protocol:** Is message framing length-prefix, delimiter, or a standard protocol? What is the byte limit per frame?
+2. **Address:** Are you accidentally binding `0.0.0.0`/all interfaces when loopback is sufficient?
+3. **Lifecycle:** Who creates, owns, and closes the listener, accepted sockets, client sockets, Selector, and each buffer?
+4. **Partial I/O:** Do all read/write operations check actual bytes transferred, EOF, and zero-read/zero-write?
+5. **Timeouts:** Are connect timeout, read/idle timeout, whole-request deadline, and cancellation rules clearly defined?
+6. **Half-close:** Does the protocol use `shutdownOutput()`? Can both sides wait indefinitely on each other?
+7. **Non-blocking:** Are `connect()/finishConnect()` and `OP_CONNECT/READ/WRITE` states handled properly?
+8. **Selector:** Are processed selected keys removed, `OP_WRITE` cleared when no outbound data remains, and busy-spinning prevented?
+9. **Resources:** Are concurrent connections, output queues, memory buffers, and task concurrency bounded?
+10. **Security:** Does sensitive communication use TLS and proper authentication/authorization?
+11. **Retries:** Do operations have idempotency or request IDs sufficient to prevent duplicate execution?
+12. **Observability:** Are safe logs, metrics, timeout/error classification, and graceful shutdown in place?
+13. **API choice:** If the target is HTTP/HTTPS, is there any valid reason not to use `HttpClient` or a standard framework?
 
-**Kết luận:** `Socket` và `SocketChannel` đều là cách tiếp cận TCP hiện hành trong Java 27. Điểm quan trọng nhất không phải chọn API nào “hiện đại hơn”, mà là hiểu rõ **byte stream không có ranh giới message, partial I/O, connect/accept, EOF/half-close, timeout và quyền sở hữu tài nguyên**. Khi protocol và vòng đời được thiết kế tường minh, blocking I/O với virtual threads hoặc non-blocking I/O với Selector đều có thể là lựa chọn đúng tùy workload.
+**Conclusion:** Both `Socket` and `SocketChannel` are current TCP approaches in Java 27. What matters most is not picking whichever API sounds “newer,” but understanding **message-boundary-free byte streams, partial I/O, connect/accept, EOF/half-close, timeouts, and resource ownership**. When the protocol and lifecycle are designed explicitly, either blocking I/O with virtual threads or non-blocking I/O with Selector can be the right choice depending on the workload.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [Java SE 27 — `Socket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/Socket.html): connect timeout, `setSoTimeout`, luồng đọc/ghi, half-close và các tùy chọn socket.
-- [Java SE 27 — `ServerSocket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/ServerSocket.html): bind, backlog, accept, close và timeout.
-- [Java SE 27 — `SocketChannel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/SocketChannel.html): `connect`/`finishConnect`, blocking mode, `ByteBuffer`, EOF và shutdown.
-- [Java SE 27 — `ServerSocketChannel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): lắng nghe và nhận kết nối trong NIO.
-- [Java SE 27 — `Selector`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/Selector.html): multiplexing, selected-key set và chọn readiness.
-- [Java SE 27 — `SelectionKey`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/SelectionKey.html): `OP_ACCEPT`, `OP_CONNECT`, `OP_READ`, `OP_WRITE` và interest operations.
-- [Java SE 27 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `flip`, `clear` và `compact`.
-- [Java SE 27 — `Thread`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): vòng đời và virtual threads.
-- [Java SE 27 — `HttpClient`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): lựa chọn cấp cao cho HTTP/HTTPS.
-- [Java SE 27 — `SSLSocket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/net/ssl/SSLSocket.html): giao tiếp socket dùng TLS.
+- [Java SE 27 — `Socket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/Socket.html): connect timeout, `setSoTimeout`, read/write streams, half-close, and socket options.
+- [Java SE 27 — `ServerSocket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/ServerSocket.html): bind, backlog, accept, close, and timeouts.
+- [Java SE 27 — `SocketChannel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/SocketChannel.html): `connect`/`finishConnect`, blocking mode, `ByteBuffer`, EOF, and shutdown.
+- [Java SE 27 — `ServerSocketChannel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): listening and accepting connections in NIO.
+- [Java SE 27 — `Selector`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/Selector.html): multiplexing, selected-key set, and readiness selection.
+- [Java SE 27 — `SelectionKey`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/SelectionKey.html): `OP_ACCEPT`, `OP_CONNECT`, `OP_READ`, `OP_WRITE`, and interest operations.
+- [Java SE 27 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `flip`, `clear`, and `compact`.
+- [Java SE 27 — `Thread`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): lifecycle and virtual threads.
+- [Java SE 27 — `HttpClient`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): high-level choice for HTTP/HTTPS.
+- [Java SE 27 — `SSLSocket`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/net/ssl/SSLSocket.html): socket communication using TLS.

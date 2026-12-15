@@ -1,28 +1,28 @@
-# Sử dụng main với String[] để xử lý đối số dòng lệnh trong Java 25
+# Using main with String[] to Handle Command-Line Arguments in Java 25
 
-Một chương trình Java không nhất thiết nhận mọi dữ liệu từ bàn phím hay file cấu hình. Khi chạy từ terminal, CI/CD hoặc một tác vụ tự động, bạn có thể truyền trực tiếp các **đối số dòng lệnh** cho ứng dụng. Phương thức `main(String[] args)` là điểm nhận các giá trị này, chẳng hạn tên file cần xử lý, số lần lặp, chế độ chạy hoặc tùy chọn hiển thị.
+A Java program does not necessarily receive all its input from the keyboard or a configuration file. When running from a terminal, CI/CD, or an automated task, you can pass **command-line arguments** directly to the application. The `main(String[] args)` method is the entry point that receives these values, such as a file name to process, iteration count, execution mode, or display options.
 
-Bài thuộc chương **Hàm main** của module `JAVA_VERSION_JAVA25`. Trong Java 25, **compact source files và instance main methods** đã trở thành tính năng chính thức (JEP 512), nên bạn có thể viết chương trình ngắn mà không cần khai báo class tường minh hoặc `static`. Tuy vậy, `String[] args` **vẫn là cơ chế tiêu chuẩn để nhận đối số**; hiểu nó giúp bạn thiết kế CLI đáng tin cậy và chuẩn bị cho các bài thực hành Java 25 hiện đại hơn.
+This lesson belongs to the **Main Methods** chapter of the `JAVA_VERSION_JAVA25` module. In Java 25, **compact source files and instance main methods** have become official features (JEP 512), so you can write short programs without an explicit class declaration or `static`. Even so, `String[] args` **remains the standard mechanism for receiving arguments**; understanding it helps you design reliable CLIs and prepare for more modern Java 25 hands-on exercises.
 
-> **Phạm vi hiện hành:** Các ví dụ dùng Java 25 GA, không cần `--enable-preview`. Bài tập trung vào cú pháp và hành vi còn được hỗ trợ trong Java 25; những API cũ chỉ để tương thích ngược hoặc các cơ chế main thuộc giai đoạn preview trước Java 25 không được dùng làm hướng dẫn triển khai mới.
+> **Current scope:** The examples use Java 25 GA without requiring `--enable-preview`. This lesson focuses on syntax and behavior still supported in Java 25; legacy APIs kept only for backward compatibility or preview `main` mechanisms from before Java 25 are not used as guidance for new implementations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mảng `String[] args` được tạo như thế nào và phần nào của lệnh `java` trở thành phần tử mảng.
-2. Dùng `main(String[] args)` trong **class thông thường** và **compact source file** của Java 25.
-3. Phân biệt `main(String[])`, `main(String...)` và `main()`; biết phương thức nào được Java 25 ưu tiên khi khởi chạy.
-4. Đọc đối số theo vị trí và theo tên như `--name`, `--times`, `--uppercase`.
-5. Kiểm tra đối số thiếu, không hợp lệ, trùng lặp và xử lý chuỗi chứa khoảng trắng.
-6. Trả mã thoát (exit code) rõ ràng để terminal/CI nhận biết thành công hay lỗi.
-7. Viết kiểm thử cho logic CLI mà không phải gọi `System.exit` trong từng test.
+1. Explain how the `String[] args` array is created and which parts of the `java` command become array elements.
+2. Use `main(String[] args)` in both **ordinary classes** and **compact source files** in Java 25.
+3. Distinguish `main(String[])`, `main(String...)`, and `main()`; know which method Java 25 prioritizes at launch.
+4. Read positional arguments and named options such as `--name`, `--times`, and `--uppercase`.
+5. Validate missing, invalid, and duplicate arguments, and handle strings containing whitespace.
+6. Return clear exit codes so terminals/CI can recognize success or failure.
+7. Write tests for CLI logic without having to call `System.exit` inside each test.
 
-Ví dụ xuyên suốt là ứng dụng chào người dùng. Tuy đơn giản, nó thể hiện đủ nguyên tắc để mở rộng thành công cụ nhập dữ liệu, xử lý batch hoặc tác vụ tự động.
+The running example is a user-greeting application. Though simple, it demonstrates enough principles to scale into a data-ingestion tool, batch processor, or automated task.
 
-## 2. Java 25 cho phép những dạng main nào?
+## 2. Which Forms of main Does Java 25 Allow?
 
-Cách quen thuộc vẫn hợp lệ:
+The familiar way remains valid:
 
 ```java
 public class HelloCli {
@@ -32,23 +32,23 @@ public class HelloCli {
 }
 ```
 
-Java 25 mở rộng giao thức tìm entry point theo Java Language Specification `12.1.4` và JEP 512. Một phương thức có thể dùng làm điểm bắt đầu nếu tên là `main`, trả về `void`, có **một tham số `String[]` hoặc không có tham số**, và có quyền truy cập `public`, `protected` hoặc package-private; nó có thể là `static` **hoặc instance**.
+Java 25 extends the entry point lookup protocol under Java Language Specification `12.1.4` and JEP 512. A method can serve as a starting point if its name is `main`, it returns `void`, it has **one `String[]` parameter or no parameters**, and it has `public`, `protected`, or package-private access; it can be `static` **or instance**.
 
-| Khai báo | Có thể là entry point Java 25? | Nhận đối số CLI? |
+| Declaration | Valid Java 25 entry point? | Receives CLI arguments? |
 |---|---|---|
-| `public static void main(String[] args)` | Có | Có |
-| `static void main(String[] args)` | Có | Có |
-| `void main(String[] args)` | Có, là instance main | Có |
-| `void main(String... args)` | Có, `String...` tương đương mảng khi khai báo phương thức | Có |
-| `public static void main()` | Có | Không |
-| `void main()` | Có, là instance main | Không |
-| `private static void main(String[] args)` | Không phải entry point hợp lệ | — |
-| `int main(String[] args)` | Không phải entry point hợp lệ | — |
-| `void main(String text)` | Không phải entry point hợp lệ | — |
+| `public static void main(String[] args)` | Yes | Yes |
+| `static void main(String[] args)` | Yes | Yes |
+| `void main(String[] args)` | Yes, as an instance main | Yes |
+| `void main(String... args)` | Yes, `String...` is equivalent to an array in method declarations | Yes |
+| `public static void main()` | Yes | No |
+| `void main()` | Yes, as an instance main | No |
+| `private static void main(String[] args)` | Not a valid entry point | — |
+| `int main(String[] args)` | Not a valid entry point | — |
+| `void main(String text)` | Not a valid entry point | — |
 
-**Quy tắc chọn:** nếu lớp có một `main(String[])` hợp lệ, Java **ưu tiên phương thức đó**, bất kể nó là static hay instance. Chỉ khi không có phương thức nhận mảng phù hợp, Java mới chọn `main()` không tham số.
+**Selection rule:** if the class has a valid `main(String[])`, Java **prioritizes that method**, regardless of whether it is static or instance. Only when no matching method taking an array exists does Java select the parameterless `main()`.
 
-Ví dụ:
+Example:
 
 ```java
 class SelectionDemo {
@@ -62,11 +62,11 @@ class SelectionDemo {
 }
 ```
 
-Chạy `java SelectionDemo.java abc` sẽ gọi **instance `main(String[])`** và in `Có args: 1`. Nếu phương thức được chọn là instance, Java cần tạo đối tượng bằng constructor không tham số phù hợp. Đừng cố khai báo đồng thời static và instance `main(String[])` có cùng chữ ký: Java không cho phép hai phương thức chỉ khác `static`.
+Running `java SelectionDemo.java abc` will invoke **instance `main(String[])`** and print `Có args: 1`. If the selected method is an instance method, Java must create an object using a suitable no-argument constructor. Do not try to declare both static and instance `main(String[])` with the same signature: Java does not allow two methods differing only by `static`.
 
-### 2.1. Compact source file với `main(String[] args)`
+### 2.1. Compact Source File with `main(String[] args)`
 
-Tạo file `ArgsDemo.java` mà **không cần khai báo class**:
+Create `ArgsDemo.java` **without declaring a class**:
 
 ```java
 void main(String[] args) {
@@ -78,13 +78,13 @@ void main(String[] args) {
 }
 ```
 
-Chạy trực tiếp bằng Java 25:
+Run directly with Java 25:
 
 ```bash
 java ArgsDemo.java red "Nguyễn An" --debug
 ```
 
-Output kỳ vọng:
+Expected output:
 
 ```text
 Số đối số: 3
@@ -93,61 +93,61 @@ args[1] = <Nguyễn An>
 args[2] = <--debug>
 ```
 
-Trong Java 25, file này là **compact source file**: compiler tạo một lớp ngầm để chứa các thành viên ở top level. Bạn vẫn có thể viết các hàm trợ giúp, vòng lặp, biểu thức và `main(String[])` như trong class thông thường. Tính năng này **đã hoàn thiện**, không cần `--enable-preview`.
+In Java 25, this file is a **compact source file**: the compiler generates an implicit class to hold the top-level members. You can still write helper functions, loops, expressions, and `main(String[])` just as in an ordinary class. This feature is **finalized** and does not require `--enable-preview`.
 
-Khi ứng dụng tăng quy mô với nhiều package, module hoặc entry point, class được đặt tên tường minh vẫn hữu ích để quản lý API, kiểm thử và phân phối. Việc Java 25 hỗ trợ compact source file không buộc mọi dự án phải bỏ cấu trúc class.
+As an application scales to multiple packages, modules, or entry points, explicitly named classes remain useful for managing APIs, testing, and distribution. Java 25's support for compact source files does not force every project to abandon class structure.
 
-## 3. Java launcher truyền những giá trị nào vào args?
+## 3. What Values Does the Java Launcher Pass into args?
 
-Cú pháp launcher của JDK 25:
+JDK 25 launcher syntax:
 
 ```text
-java [tùy-chọn-JVM] TênLớp [đối-số-ứng-dụng...]
-java [tùy-chọn-JVM] TênFile.java [đối-số-ứng-dụng...]
-java [tùy-chọn-JVM] -jar app.jar [đối-số-ứng-dụng...]
-java [tùy-chọn-JVM] --module tên.module[/TênLớp] [đối-số-ứng-dụng...]
+java [JVM-options] ClassName [app-arguments...]
+java [JVM-options] FileName.java [app-arguments...]
+java [JVM-options] -jar app.jar [app-arguments...]
+java [JVM-options] --module module.name[/ClassName] [app-arguments...]
 ```
 
-**Phần sau tên lớp/file hoặc sau `app.jar`** được chuyển cho `main(String[] args)`. Phần trước đó được xử lý bởi `java` launcher/JVM. Java **không tự phân tích** `--name`, `--times`, `--format=json` thành đối tượng cấu hình; mỗi token trước hết chỉ là một `String`.
+**Everything after the class/file name or after `app.jar`** is passed to `main(String[] args)`. Everything before it is processed by the `java` launcher/JVM. Java **does not automatically parse** `--name`, `--times`, or `--format=json` into configuration objects; each token is initially just a `String`.
 
-Ví dụ với `ArgsDemo.java`:
+Examples with `ArgsDemo.java`:
 
-| Lệnh | `args` của chương trình |
+| Command | Program's `args` |
 |---|---|
-| `java ArgsDemo.java` | Mảng rỗng, `length == 0` |
+| `java ArgsDemo.java` | Empty array, `length == 0` |
 | `java ArgsDemo.java a b` | `["a", "b"]` |
 | `java ArgsDemo.java "a b" c` | `["a b", "c"]` |
 | `java ArgsDemo.java --times 3` | `["--times", "3"]` |
-| `java ArgsDemo.java --times=3` | `["--times=3"]`, chỉ **một** chuỗi |
-| `java -Xmx256m ArgsDemo.java a` | `["a"]`, `-Xmx256m` là tùy chọn JVM |
-| `java ArgsDemo.java -Xmx256m` | `["-Xmx256m"]`, chương trình tự quyết định xử lý |
+| `java ArgsDemo.java --times=3` | `["--times=3"]`, only **one** string |
+| `java -Xmx256m ArgsDemo.java a` | `["a"]`, `-Xmx256m` is a JVM option |
+| `java ArgsDemo.java -Xmx256m` | `["-Xmx256m"]`, the program decides how to handle it |
 
-Với `java -jar tool.jar --name "Nguyễn An"`, hai phần tử truyền cho ứng dụng là `"--name"` và `"Nguyễn An"`. JAR cần khai báo entry point phù hợp trong manifest hoặc có trình đóng gói khởi chạy được.
+With `java -jar tool.jar --name "Nguyễn An"`, the two elements passed to the application are `"--name"` and `"Nguyễn An"`. The JAR needs an appropriate entry point declared in its manifest or a launchable packager.
 
-### 3.1. Shell tách đối số trước Java
+### 3.1. The Shell Splits Arguments Before Java Runs
 
-Trong terminal phổ biến, dấu ngoặc kép bao một giá trị có khoảng trắng thành **một** đối số:
+In common terminals, double quotes wrap a value containing spaces into **one** argument:
 
 ```bash
 java ArgsDemo.java --name "Nguyễn Văn An"
 ```
 
-Khi chạy, `args.length == 2`: `args[0] == "--name"` và `args[1] == "Nguyễn Văn An"`. Nếu bỏ ngoặc kép, shell thường tách thành nhiều token. Quy tắc escape và mở rộng biến/ký tự đặc biệt phụ thuộc Bash, Zsh, PowerShell hoặc CMD; hãy kiểm tra trong terminal thực tế thay vì tự ghép chuỗi shell.
+When executed, `args.length == 2`: `args[0] == "--name"` and `args[1] == "Nguyễn Văn An"`. If quotes are omitted, the shell usually splits it into multiple tokens. Escaping rules and variable/special-character expansion depend on Bash, Zsh, PowerShell, or CMD; test in the actual terminal rather than manually concatenating shell strings.
 
-### 3.2. Mảng args chứa gì và không chứa gì?
+### 3.2. What Does the args Array Contain and Not Contain?
 
-- Các phần tử là `String` theo thứ tự đã truyền; phần tử đầu tiên ở chỉ số `0`.
-- Với cách khởi chạy thông thường, **không có đối số** nghĩa là `args.length == 0`, không cần tự giả định `args == null`.
-- `args` **không** chứa tên lớp hoặc tên file `.java` được chạy.
-- `args` **không** chứa những JVM options đã được launcher tiêu thụ.
-- `--help`, `--dry-run`, `--` và `--key=value` chỉ có ý nghĩa nếu **parser của ứng dụng** hoặc một thư viện CLI chủ động định nghĩa chúng.
-- Java không tự ép `"12"` thành `int`, không tự kiểm tra path hợp lệ, cũng không tự ngăn người dùng gửi cùng option hai lần.
+- Elements are `String` values in the order passed; the first element is at index `0`.
+- Under normal launching, **no arguments** means `args.length == 0`; there is no need to assume `args == null`.
+- `args` does **not** contain the class name or `.java` filename being run.
+- `args` does **not** contain JVM options already consumed by the launcher.
+- `--help`, `--dry-run`, `--`, and `--key=value` have meaning only if the **application's parser** or a CLI library explicitly defines them.
+- Java does not automatically coerce `"12"` to an `int`, does not verify valid paths, and does not stop users from passing the same option twice.
 
-Ví dụ này cần phân biệt dữ liệu thô với dữ liệu đã kiểm tra kiểu; dùng `Integer.parseInt`, `Path.of` hoặc bộ kiểm tra theo hợp đồng CLI trước khi đưa vào nghiệp vụ.
+This example requires distinguishing raw data from type-checked data; use `Integer.parseInt`, `Path.of`, or validation according to the CLI contract before passing values into business logic.
 
-## 4. Đọc đối số theo vị trí
+## 4. Reading Positional Arguments
 
-Một CLI rất nhỏ có thể yêu cầu **tên** là phần tử đầu tiên, **số lần chào** là phần tử thứ hai.
+A minimal CLI may require the **name** as the first element and the **greeting count** as the second element.
 
 ```java
 public class PositionalGreeting {
@@ -187,54 +187,54 @@ public class PositionalGreeting {
 }
 ```
 
-Lưu file `PositionalGreeting.java` và chạy:
+Save `PositionalGreeting.java` and run:
 
 ```bash
 java PositionalGreeting.java "Nguyễn An" 2
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Nguyễn An!
 Xin chào, Nguyễn An!
 ```
 
-**Vì sao kiểm tra `args.length` trước khi đọc `args[0]` hoặc `args[1]`?** Nếu chạy không đủ đối số, truy cập phần tử không tồn tại gây `ArrayIndexOutOfBoundsException` và in stack trace khó hiểu. Kiểm tra hợp đồng đầu vào giúp trả thông báo và mã lỗi nhất quán.
+**Why check `args.length` before reading `args[0]` or `args[1]`?** If run with insufficient arguments, accessing a non-existent element causes an `ArrayIndexOutOfBoundsException` and prints a confusing stack trace. Validating the input contract helps return consistent messages and error codes.
 
-**Vì sao cần `try/catch` khi parse số?** `Integer.parseInt("hai")` ném `NumberFormatException`; không nên để một dữ liệu CLI không hợp lệ thành lỗi runtime chưa được kiểm soát. Đoạn ví dụ dùng `System.exit` để minh họa mã lỗi trong phương thức `main`; phần tiếp theo tách logic để dễ kiểm thử hơn.
+**Why is `try/catch` needed when parsing numbers?** `Integer.parseInt("hai")` throws `NumberFormatException`; invalid CLI input should not become an unhandled runtime error. The snippet uses `System.exit` to illustrate error codes inside `main`; the next section separates logic to make testing easier.
 
-### 4.1. Nhược điểm của đối số theo vị trí
+### 4.1. Drawbacks of Positional Arguments
 
-Với `PositionalGreeting "An" 3`, người dùng phải nhớ vị trí của từng tham số. Khi ứng dụng có nhiều giá trị tùy chọn, việc thêm một phần tử vào giữa có thể làm lệnh cũ bị hiểu sai.
+With `PositionalGreeting "An" 3`, users must remember the position of each parameter. When an application has many optional values, inserting an element in the middle can cause older commands to be misinterpreted.
 
-| Phù hợp positional arguments | Phù hợp named options |
+| Suitable for positional arguments | Suitable for named options |
 |---|---|
-| Chỉ có 1–2 tham số bắt buộc rõ nghĩa | Nhiều tham số tùy chọn, có giá trị mặc định |
-| Thứ tự mang ý nghĩa nghiệp vụ | Muốn truyền tham số theo thứ tự tùy ý |
-| Lệnh ngắn, chạy thủ công | CLI dùng trong CI, script, cần tự mô tả |
+| Only 1–2 clear mandatory parameters | Many optional parameters with default values |
+| Order carries domain meaning | Want to pass parameters in arbitrary order |
+| Short, manually executed commands | CLIs used in CI/scripts needing self-description |
 
-Phần sau dùng `--name`, `--times` và `--uppercase` để có hợp đồng dễ sử dụng hơn.
+The next section uses `--name`, `--times`, and `--uppercase` for a more usable contract.
 
-## 5. Thiết kế giao diện CLI trước khi code
+## 5. Designing the CLI Interface Before Coding
 
-Chọn một hợp đồng cho lệnh `GreetingCli`:
+Choose a contract for the `GreetingCli` command:
 
 ```text
 java GreetingCli.java --name <ten> [--times <1..5>] [--uppercase]
 java GreetingCli.java --help
 ```
 
-| Option | Kiểu | Bắt buộc | Quy tắc |
+| Option | Type | Required | Rules |
 |---|---|---|---|
-| `--name` | Chuỗi | Có | Không rỗng, không chỉ khoảng trắng, dài tối đa 60 ký tự |
-| `--times` | Số nguyên | Không | Mặc định 1, từ 1 đến 5 |
-| `--uppercase` | Cờ boolean | Không | Không cần thêm `true` hoặc `false` |
-| `--help` | Cờ trợ giúp | Không | Dùng **một mình** để in cách dùng |
-| Option không nhận diện | — | — | Lỗi, exit code 2 |
-| Option xuất hiện trùng | — | — | Lỗi để tránh cấu hình nhập nhằng |
+| `--name` | String | Yes | Non-empty, not blank-only, max length 60 characters |
+| `--times` | Integer | No | Default 1, from 1 to 5 |
+| `--uppercase` | Boolean flag | No | Does not take `true` or `false` |
+| `--help` | Help flag | No | Used **alone** to print usage |
+| Unrecognized option | — | — | Error, exit code 2 |
+| Duplicate option | — | — | Error to avoid ambiguous configuration |
 
-Ví dụ:
+Examples:
 
 ```bash
 java GreetingCli.java --name "Nguyễn An" --times 2
@@ -242,16 +242,16 @@ java GreetingCli.java --uppercase --name Lan
 java GreetingCli.java --help
 ```
 
-Định nghĩa cả mã trả về:
+Also define exit codes:
 
-- `0`: chạy thành công hoặc in `--help`.
-- `2`: cú pháp/giá trị đối số không hợp lệ.
+- `0`: ran successfully or printed `--help`.
+- `2`: invalid argument syntax/value.
 
-Đây là **quy ước do ứng dụng chọn**, không phải JVM tự quy định mọi lỗi đối số đều phải trả `2`. Với chương trình batch thực tế, có thể bổ sung mã khác cho lỗi đọc file, mạng hoặc nghiệp vụ và ghi thành tài liệu hợp đồng CLI.
+This is a **convention chosen by the application**, not a JVM rule requiring all argument errors to return `2`. For real batch programs, additional codes can be added for file I/O, network, or business errors and documented in the CLI contract.
 
-## 6. CLI hoàn chỉnh: parse, validate và trả exit code
+## 6. Complete CLI: Parsing, Validating, and Returning an Exit Code
 
-Tạo `GreetingCli.java` dưới đây. Ví dụ này dùng **class tường minh** để người học dễ tách parser ra kiểm thử; cú pháp `switch` và `String.isBlank()` là những tính năng Java ổn định, còn phù hợp khi chạy trên Java 25.
+Create `GreetingCli.java` below. This example uses an **explicit class** so learners can easily isolate the parser for testing; `switch` expressions and `String.isBlank()` are stable Java features still well suited on Java 25.
 
 ```java
 import java.io.PrintStream;
@@ -269,7 +269,7 @@ public final class GreetingCli {
         }
     }
 
-    // Package-private để test gọi trực tiếp, không kết thúc JVM.
+    // Package-private so tests can call it directly without terminating the JVM.
     static int run(String[] args, PrintStream out, PrintStream err) {
         if (args.length == 1 && "--help".equals(args[0])) {
             printUsage(out);
@@ -362,19 +362,19 @@ public final class GreetingCli {
 }
 ```
 
-**Những quyết định quan trọng trong code:**
+**Key decisions in the code:**
 
-1. `main(String[])` chỉ điều phối và trả exit code; logic ở `run(...)` dễ gọi trực tiếp bằng test.
-2. `switch(args[i])` xử lý mỗi token; option có giá trị tăng `i` để dùng phần tử kế tiếp.
-3. `Integer.parseInt` chuyển chuỗi thành kiểu số và bắt lỗi đúng chỗ.
-4. Biến `timesSpecified` phân biệt “chưa có `--times`” với “người dùng đã nhập `--times 1`”; nhờ đó phát hiện option lặp.
-5. `--uppercase` là cờ boolean; code không tự hỗ trợ cú pháp `--uppercase=true`.
-6. `Locale.ROOT` giúp thao tác chuyển chữ hoa không phụ thuộc locale mặc định của server; nếu sản phẩm cần quy tắc ngôn ngữ cụ thể, hãy chọn `Locale` phù hợp.
-7. Không đưa `String[] args` thẳng cho lệnh hệ điều hành, câu SQL hay log nhạy cảm; dữ liệu chỉ được sử dụng sau bước parse/validation.
+1. `main(String[])` only coordinates and returns the exit code; the logic in `run(...)` is easy to invoke directly from tests.
+2. `switch(args[i])` processes each token; options taking a value increment `i` to consume the next element.
+3. `Integer.parseInt` converts the string into a numeric type and catches errors at the right place.
+4. `timesSpecified` distinguishes "no `--times` yet" from "the user supplied `--times 1`", enabling duplicate-option detection.
+5. `--uppercase` is a boolean flag; the code does not automatically support `--uppercase=true`.
+6. `Locale.ROOT` keeps uppercase conversion independent of the server's default locale; if a product requires language-specific rules, choose the appropriate `Locale`.
+7. Do not pass `String[] args` directly into OS commands, SQL statements, or sensitive logs; data is only used after parsing and validation.
 
-**Giới hạn đã định nghĩa:** `--help` chỉ hợp lệ khi là đối số duy nhất; `--name` bắt đầu bằng `--` bị từ chối; `--name=An` và `--times=3` chưa được hỗ trợ. Những lựa chọn này là **hợp đồng parser**, không phải giới hạn của Java 25.
+**Defined limitations:** `--help` is only valid as the sole argument; a `--name` starting with `--` is rejected; `--name=An` and `--times=3` are not yet supported. These choices belong to the **parser contract**, not limitations of Java 25.
 
-### 6.1. Chạy bằng source-file mode
+### 6.1. Running in Source-File Mode
 
 ```bash
 java --version
@@ -383,25 +383,25 @@ java GreetingCli.java --uppercase --name Lan
 java GreetingCli.java --help
 ```
 
-Để chạy trực tiếp file nguồn, dùng **JDK 25** và không cần bước `javac` thủ công. Lệnh launcher compile và khởi chạy source code. Đây là một chế độ chạy được hỗ trợ, không phải tính năng preview.
+To run the source file directly, use **JDK 25** with no manual `javac` step needed. The launcher compiles and executes the source code. This is a supported execution mode, not a preview feature.
 
-### 6.2. Biên dịch rồi chạy class
+### 6.2. Compiling and Running the Class
 
 ```bash
 javac --release 25 GreetingCli.java
 java GreetingCli --name "Nguyễn An" --times 2
 ```
 
-Phân biệt rõ hai dạng:
+Clearly distinguish the two forms:
 
-- `java GreetingCli.java ...`: launcher xử lý **source file**.
-- `java GreetingCli ...`: launcher tìm **class đã biên dịch** trên classpath phù hợp.
+- `java GreetingCli.java ...`: the launcher processes a **source file**.
+- `java GreetingCli ...`: the launcher searches for a **compiled class** on the appropriate classpath.
 
-Không thêm đuôi `.class` vào tên lớp ở lệnh thứ hai. Nếu dùng package, hãy đặt file đúng cấu trúc thư mục và cung cấp tên lớp đầy đủ khi khởi chạy.
+Do not append `.class` to the class name in the second command. If using a package, place the file in the matching directory structure and supply the fully qualified class name when launching.
 
-### 6.3. Đóng gói JAR có entry point
+### 6.3. Packaging a JAR with an Entry Point
 
-Với ví dụ lớp ở unnamed package:
+For the class example in the unnamed package:
 
 ```bash
 javac GreetingCli.java
@@ -409,47 +409,47 @@ jar --create --file greeting-cli.jar --main-class GreetingCli GreetingCli.class
 java -jar greeting-cli.jar --name "Nguyễn An" --times 2
 ```
 
-`java -jar` chuyển các token sau tên JAR đến điểm vào ứng dụng. Đối với project Maven/Gradle lớn, dùng plugin đóng gói phù hợp và xác minh manifest/main class thực được cấu hình.
+`java -jar` forwards tokens after the JAR name to the application's entry point. For large Maven/Gradle projects, use the appropriate packaging plugin and verify the actual configured manifest/main class.
 
-## 7. Các kịch bản thành công và thất bại
+## 7. Success and Failure Scenarios
 
-| Lệnh (rút gọn sau `GreetingCli.java`) | Kết quả kỳ vọng | Exit code |
+| Command (shortened after `GreetingCli.java`) | Expected result | Exit code |
 |---|---|---:|
-| `--name Lan` | In một lời chào | 0 |
-| `--name "Nguyễn An" --times 2` | In hai lời chào | 0 |
-| `--uppercase --name Lan` | In lời chào chữ hoa | 0 |
-| `--help` | In hướng dẫn | 0 |
-| Không truyền đối số | Báo thiếu `--name` | 2 |
-| `--times 2` | Báo thiếu `--name` | 2 |
-| `--name Lan --times abc` | Báo giá trị số không hợp lệ | 2 |
-| `--name Lan --times 0` | Báo ngoài giới hạn | 2 |
-| `--name Lan --times 999999999999` | Báo giá trị số không hợp lệ hoặc quá lớn | 2 |
-| `--name ""` | Báo tên rỗng | 2 |
-| `--name Lan --name Mai` | Báo trùng option | 2 |
-| `--name Lan --unknown` | Báo option không hỗ trợ | 2 |
-| `--name` | Báo thiếu giá trị | 2 |
+| `--name Lan` | Prints one greeting | 0 |
+| `--name "Nguyễn An" --times 2` | Prints two greetings | 0 |
+| `--uppercase --name Lan` | Prints uppercase greeting | 0 |
+| `--help` | Prints usage guide | 0 |
+| No arguments passed | Reports missing `--name` | 2 |
+| `--times 2` | Reports missing `--name` | 2 |
+| `--name Lan --times abc` | Reports invalid integer value | 2 |
+| `--name Lan --times 0` | Reports out of range | 2 |
+| `--name Lan --times 999999999999` | Reports invalid or too-large integer | 2 |
+| `--name ""` | Reports empty name | 2 |
+| `--name Lan --name Mai` | Reports duplicate option | 2 |
+| `--name Lan --unknown` | Reports unsupported option | 2 |
+| `--name` | Reports missing value | 2 |
 
-Trong **Bash/Zsh**, sau một lệnh lỗi có thể xem mã thoát:
+In **Bash/Zsh**, after a failing command you can inspect the exit code:
 
 ```bash
 java GreetingCli.java --name Lan --times 0
 echo $?
 ```
 
-Trong **PowerShell**:
+In **PowerShell**:
 
 ```powershell
 java GreetingCli.java --name Lan --times 0
 $LASTEXITCODE
 ```
 
-Một CLI hỗ trợ tự động hóa nên ghi chẩn đoán lỗi vào `stderr` và dữ liệu đầu ra bình thường vào `stdout`. Người vận hành có thể dùng exit code để dừng pipeline thay vì tìm chuỗi “Lỗi” trong log.
+An automation-friendly CLI should write error diagnostics to `stderr` and normal output data to `stdout`. Operators can use the exit code to halt a pipeline instead of grepping for the string "Lỗi" in logs.
 
-## 8. Tách parser khỏi main để kiểm thử
+## 8. Separating the Parser from main for Testing
 
-Khi `main` gọi `System.exit` trực tiếp ở mọi nhánh, unit test có thể bị kết thúc cả JVM chạy test. Cách ở mục 6 chỉ dùng `System.exit` ở biên khởi chạy; `run(...)` trả `int` và nhận hai `PrintStream` nên dễ kiểm tra output.
+When `main` calls `System.exit` directly on every branch, unit tests can terminate the entire test-runner JVM. The approach in section 6 uses `System.exit` only at the launch boundary; `run(...)` returns `int` and accepts two `PrintStream` instances, making output easy to assert.
 
-Ví dụ JUnit 5, đặt `GreetingCliTest.java` trong cùng package với `GreetingCli`:
+JUnit 5 example, placing `GreetingCliTest.java` in the same package as `GreetingCli`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -518,68 +518,68 @@ class GreetingCliTest {
 }
 ```
 
-Các kiểm thử này yêu cầu JUnit 5 trên test classpath và không phụ thuộc vào môi trường container hay shell thực. Với dự án Java 25, hãy chọn phiên bản JUnit/Maven Surefire hoặc Gradle Test tương thích. Đây là **ví dụ để người học chạy**, không phải kết quả build đã thực hiện trong bài viết.
+These tests require JUnit 5 on the test classpath and do not depend on a container environment or real shell. For a Java 25 project, choose compatible JUnit/Maven Surefire or Gradle Test versions. This is an **example for learners to run**, not a build result executed in this article.
 
-### 8.1. Unit test và CLI integration test bổ sung cho nhau
+### 8.1. Unit Tests and CLI Integration Tests Complement Each Other
 
-| Loại kiểm tra | Phát hiện tốt | Không phát hiện hết |
+| Test type | Catches well | Does not fully catch |
 |---|---|---|
-| Unit test `run(...)` | Parser, validation, output, exit code logic | Sai lệnh launcher, đóng gói JAR, shell quoting |
-| Chạy `java GreetingCli.java ...` | Source-file mode, tham số thực và mã thoát | Toàn bộ hành vi khi đóng gói và triển khai |
-| Chạy `java -jar ...` | Manifest entry point và truyền đối số sau `-jar` | Những nhánh parser chưa được test |
-| CI trên OS khác nhau | Khác biệt shell/script, encoding terminal, Java distribution | Chất lượng nghiệp vụ không có trong testcase |
+| Unit testing `run(...)` | Parser, validation, output, exit code logic | Wrong launcher commands, JAR packaging, shell quoting |
+| Running `java GreetingCli.java ...` | Source-file mode, real arguments, and exit codes | Full packaged and deployed behavior |
+| Running `java -jar ...` | Manifest entry point and forwarding arguments after `-jar` | Untested parser branches |
+| CI across different OSes | Shell/script differences, terminal encoding, Java distributions | Business quality not covered by test cases |
 
-Khi ứng dụng cần bảo đảm hoạt động trên Windows và Linux, hãy có tối thiểu một smoke test CLI thật cho mỗi nền tảng mục tiêu.
+When an application must guarantee behavior on both Windows and Linux, include at least one real CLI smoke test for each target platform.
 
-## 9. Những lỗi hay gặp khi dùng String[] args
+## 9. Common Mistakes When Using String[] args
 
-### 9.1. Đọc `args[0]` khi mảng rỗng
+### 9.1. Reading `args[0]` When the Array Is Empty
 
 ```java
-// Sai khi chạy không có đối số:
+// Wrong when run with no arguments:
 System.out.println(args[0]);
 ```
 
-Sửa bằng kiểm tra `args.length` hoặc parser đã định nghĩa hợp đồng rõ ràng.
+Fix by checking `args.length` or using a parser with a clearly defined contract.
 
-### 9.2. Nhầm String với số
+### 9.2. Confusing a String with a Number
 
 ```java
-// Không thể dùng trực tiếp chuỗi như một số nguyên:
+// Cannot use a string directly as an integer:
 String raw = args[0];
 
-// Đúng: kiểm tra và chuyển kiểu trong một ranh giới rõ ràng:
+// Correct: validate and convert at a clear boundary:
 int number = Integer.parseInt(raw);
 ```
 
-Phải xử lý `NumberFormatException` và giới hạn miền giá trị theo nghiệp vụ, như khoảng `1..5` trong ví dụ.
+Handle `NumberFormatException` and constrain the domain range according to business rules, such as `1..5` in the example.
 
-### 9.3. Nhầm JVM options với application options
+### 9.3. Confusing JVM Options with Application Options
 
 ```bash
-# -Xmx là tùy chọn JVM:
+# -Xmx is a JVM option:
 java -Xmx256m GreetingCli.java --name Lan
 
-# -Xmx ở sau file sẽ được parser của GreetingCli nhận và từ chối:
+# -Xmx after the filename is received and rejected by GreetingCli's parser:
 java GreetingCli.java --name Lan -Xmx256m
 ```
 
-Tương tự, `-Dapp.mode=test` đặt **trước** tên lớp/file là system property của JVM; đặt **sau** tên lớp/file là một chuỗi trong `args`. Muốn đọc property hệ thống, dùng `System.getProperty("app.mode")`; không đồng nhất nó với CLI options.
+Similarly, `-Dapp.mode=test` placed **before** the class/file name is a JVM system property; placed **after** the class/file name, it is a string inside `args`. To read a system property, use `System.getProperty("app.mode")`; do not conflate it with CLI options.
 
-### 9.4. Giả định Java tự hiểu cú pháp `--key=value`
+### 9.4. Assuming Java Automatically Understands `--key=value`
 
 ```text
---times 3    -> hai phần tử ["--times", "3"]
---times=3    -> một phần tử ["--times=3"]
+--times 3    -> two elements ["--times", "3"]
+--times=3    -> one element ["--times=3"]
 ```
 
-Parser mẫu chỉ hỗ trợ dạng **hai phần tử**. Muốn thêm `--times=3`, bạn phải xử lý chuỗi, hoặc chọn thư viện CLI có hợp đồng và version được duy trì phù hợp.
+The sample parser supports only the **two-element** form. To add `--times=3`, you must parse the string yourself or choose a CLI library with an actively maintained contract and version.
 
-### 9.5. Trộn nhiều cách đọc cấu hình
+### 9.5. Mixing Multiple Configuration Sources
 
-Trong hệ thống lớn, cùng một tùy chọn có thể đến từ CLI, biến môi trường, file cấu hình và secret manager. Nếu không có **thứ tự ưu tiên** rõ ràng, người chạy không biết giá trị nào được áp dụng. Hãy định nghĩa quy tắc ví dụ `CLI > biến môi trường > config file > default` (nếu sản phẩm lựa chọn quy tắc này) và tránh đọc ngẫu nhiên trong nhiều lớp.
+In large systems, the same option may come from the CLI, environment variables, configuration files, and a secret manager. Without a clear **precedence order**, operators will not know which value takes effect. Define a rule such as `CLI > environment variables > config file > default` (if the product chooses that rule) and avoid ad-hoc reads scattered across layers.
 
-### 9.6. Dùng main không tham số rồi mong nhận args
+### 9.6. Using a Parameterless main While Expecting args
 
 ```java
 void main() {
@@ -587,51 +587,51 @@ void main() {
 }
 ```
 
-`main()` có thể được khởi chạy trong Java 25, nhưng **không có biến `args` được truyền tới method**. Với CLI cần đọc dữ liệu, hãy khai báo `main(String[] args)` ngay từ đầu.
+`main()` can be launched in Java 25, but **no `args` variable is passed to the method**. For CLIs that need to read arguments, declare `main(String[] args)` from the start.
 
-## 10. Thiết kế CLI an toàn và dễ vận hành
+## 10. Designing a Safe and Operable CLI
 
-Đối số dòng lệnh là **input không đáng tin cậy**. Dù ứng dụng chỉ chạy trong CI nội bộ, người khác có thể truyền sai kiểu, đường dẫn nhạy cảm hoặc chuỗi rất dài.
+Command-line arguments are **untrusted input**. Even if an application runs only in internal CI, someone may pass the wrong type, a sensitive path, or an extremely long string.
 
-- **Bảo vệ phạm vi:** kiểm tra kiểu, chiều dài, số lượng, giá trị hợp lệ và quan hệ giữa các option trước khi xử lý nghiệp vụ.
-- **Không in bí mật:** mật khẩu, access token, private key và dữ liệu cá nhân nhạy cảm không nên truyền qua CLI khi có cơ chế secret manager/credential provider phù hợp; đối số tiến trình có thể xuất hiện trong process listing, history, log CI hoặc công cụ giám sát.
-- **Không nối lệnh shell bằng chuỗi thô:** dùng API tạo process với danh sách phần tử argument (`ProcessBuilder`) nếu thật sự phải gọi một tiến trình; vẫn cần kiểm tra quyền và dữ liệu.
-- **Đường dẫn file:** khi thêm option `--input`, dùng `Path.of(...)` và kiểm tra path, permissions, thư mục cho phép và kiểu file trước khi đọc/ghi; dấu ngoặc kép ở shell chỉ giải quyết việc tách token, không chứng minh path an toàn.
-- **Lỗi dễ hành động:** gửi thông báo rõ vào `stderr`, hướng dẫn `--help`, trả exit code khác 0; tránh in stack trace cho lỗi cú pháp người dùng.
-- **Không log toàn bộ args trong production:** có thể vô tình ghi secrets hoặc thông tin nhạy cảm. Nếu cần telemetry, chỉ ghi tên lệnh, loại lỗi hoặc các trường đã được cho phép.
-- **Không nhầm exit code với kết quả nghiệp vụ:** lệnh thực thi thành công về kỹ thuật có thể ghi nhận nghiệp vụ “không tìm thấy dữ liệu”; quy ước status/output cần được tài liệu hóa.
+- **Guard ranges:** validate types, lengths, counts, valid values, and relationships between options before executing business logic.
+- **Do not print secrets:** passwords, access tokens, private keys, and sensitive personal data should not be passed via CLI when a suitable secret manager/credential provider is available; process arguments can appear in process listings, shell history, CI logs, or monitoring tools.
+- **Do not concatenate shell commands with raw strings:** use a process creation API taking an argument list (`ProcessBuilder`) if spawning a process is truly necessary; still validate permissions and inputs.
+- **File paths:** when adding an `--input` option, use `Path.of(...)` and verify the path, permissions, allowed directories, and file type before reading/writing; shell quoting only solves token splitting, not path safety.
+- **Actionable errors:** send clear messages to `stderr`, point to `--help`, and return a non-zero exit code; avoid printing stack traces for user syntax errors.
+- **Do not log all args in production:** this can inadvertently record secrets or sensitive information. If telemetry is needed, log only the command name, error category, or allowlisted fields.
+- **Do not confuse exit codes with business outcomes:** a technically successful command execution might record a business outcome of "data not found"; status/output conventions should be documented.
 
-Trong ví dụ, `String.isBlank()` loại chuỗi chỉ có khoảng trắng, `Integer.parseInt` xử lý số nguyên, `PrintStream err` phân loại lỗi và `System.exit(2)` chỉ được gọi ở lớp biên CLI.
+In the example, `String.isBlank()` rejects whitespace-only strings, `Integer.parseInt` parses integers, `PrintStream err` separates error output, and `System.exit(2)` is invoked only at the CLI boundary.
 
-## 11. Áp dụng trong Java 25 và môi trường tự động hóa
+## 11. Applying in Java 25 and Automation Environments
 
-### 11.1. Kịch bản chạy lặp trong CI
+### 11.1. Repeated Execution Scenarios in CI
 
-CLI ổn định là một hợp đồng giữa mã Java và script:
+A stable CLI is a contract between Java code and scripts:
 
 ```bash
 java GreetingCli.java --name "CI Runner" --times 2
 ```
 
-Nếu CLI trả mã lỗi `2`, pipeline nên dừng hoặc báo lỗi theo chính sách build. Không nên viết script bỏ qua mọi exit code chỉ vì chương trình có in output.
+If the CLI returns exit code `2`, the pipeline should stop or report an error according to the build policy. Do not write scripts that ignore all exit codes simply because the program printed output.
 
-Khi nâng JDK lên 25, kiểm tra `java --version` trong **môi trường thực chạy script**. Nếu application sử dụng compact source file hoặc instance main từ Java 25, runtime cũ hơn không nhất thiết khởi chạy được. Cấu hình Maven/Gradle toolchain và container image cũng phải khớp đích.
+When upgrading the JDK to 25, verify `java --version` in the **actual environment running the script**. If the application uses compact source files or instance `main` from Java 25, older runtimes will not necessarily be able to launch it. Maven/Gradle toolchain settings and container images must also match the target.
 
-### 11.2. Khi nào dùng thư viện parser?
+### 11.2. When to Use a Parser Library?
 
-Với chỉ vài option, parser minh họa là đủ để học `String[]`. Khi có nhiều subcommand, help tự sinh, tùy chọn lặp, file cấu hình hoặc validate phức tạp, cân nhắc thư viện CLI còn được duy trì (ví dụ `picocli`) và khóa version được dự án kiểm tra. Thư viện giúp bớt mã parser nhưng **không thay đổi** cơ chế nền tảng: Java launcher vẫn gửi token thô qua `String[] args`.
+With only a few options, the sample parser is enough to learn `String[]`. When there are multiple subcommands, auto-generated help, repeatable options, config files, or complex validation, consider a maintained CLI library (such as `picocli`) with a project-vetted locked version. A library reduces boilerplate parser code but **does not change** the underlying mechanism: the Java launcher still delivers raw tokens through `String[] args`.
 
-### 11.3. Liên hệ các khả năng Java 25 khác
+### 11.3. Relation to Other Java 25 Capabilities
 
-`main(String[] args)` có thể là biên cấu hình cho một công cụ đánh giá **AOT cache**, thu **JFR**, thử **ScopedValue** hoặc gọi API dẫn xuất khóa; tuy nhiên mỗi tác vụ cần thêm chính sách kiểm tra riêng. Đừng dùng đối số dòng lệnh để chuyển **khóa bí mật** hoặc dữ liệu nhạy cảm chỉ vì việc viết `--secret <value>` dễ dàng.
+`main(String[] args)` can act as the configuration boundary for a tool evaluating **AOT cache**, collecting **JFR**, testing **ScopedValue**, or invoking key derivation APIs; however, each task needs its own validation policies. Do not use command-line arguments to pass **secret keys** or sensitive data merely because writing `--secret <value>` is convenient.
 
-Compact source files của Java 25 giúp viết các công cụ nhỏ hoặc thử nghiệm tại terminal nhanh hơn, còn ứng dụng module lớn có thể giữ `public static void main(String[] args)` và cấu trúc package quen thuộc. Cả hai đều là Java hiện hành.
+Java 25 compact source files make writing small tools or terminal experiments faster, while large modular applications can keep `public static void main(String[] args)` and familiar package structures. Both are current Java.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-### Bài tập A — Khám phá mảng args
+### Exercise A — Exploring the args Array
 
-Tạo `ArgsDemo.java` dạng compact source file, chạy năm lệnh sau:
+Create `ArgsDemo.java` as a compact source file and run these five commands:
 
 ```bash
 java ArgsDemo.java
@@ -641,75 +641,75 @@ java ArgsDemo.java "one two"
 java ArgsDemo.java --times=3
 ```
 
-Ghi lại `args.length` và từng phần tử, giải thích vì sao `"one two"` thành một phần tử và `--times=3` vẫn là chuỗi chưa parse.
+Record `args.length` and each element, explaining why `"one two"` becomes one element and `--times=3` remains an unparsed string.
 
-### Bài tập B — Thử lựa chọn main
+### Exercise B — Testing main Selection
 
-Viết một class có `static void main()` và `void main(String[] args)` như phần 2. Chạy không args và có args, xác minh Java 25 luôn chọn bản nhận `String[]` khi nó tồn tại. Đổi `main(String[])` thành `private` và ghi nhận hành vi launch sau khi compile lại; dùng JLS 12.1.4 để giải thích.
+Write a class with `static void main()` and `void main(String[] args)` as in section 2. Run without args and with args, verifying that Java 25 always selects the `String[]` version when it exists. Change `main(String[])` to `private` and note the launch behavior after recompiling; use JLS 12.1.4 to explain.
 
-### Bài tập C — Mở rộng parser
+### Exercise C — Extending the Parser
 
-Bổ sung `--language vi|en` cho `GreetingCli`:
+Add `--language vi|en` to `GreetingCli`:
 
-1. `vi` là mặc định.
-2. `en` in `Hello, <name>!`.
-3. Giá trị ngoài `vi`/`en` trả exit code `2`.
-4. Option bị lặp phải báo lỗi.
-5. Viết unit test cho giá trị hợp lệ và không hợp lệ.
+1. `vi` is the default.
+2. `en` prints `Hello, <name>!`.
+3. Values outside `vi`/`en` return exit code `2`.
+4. Duplicate options must report an error.
+5. Write unit tests for valid and invalid values.
 
-Không dùng `String.contains(...)` để chấp nhận một giá trị gần giống; hãy kiểm tra tập giá trị hợp lệ theo hợp đồng.
+Do not use `String.contains(...)` to accept approximate values; validate against the exact allowed set per the contract.
 
-### Bài tập D — Thêm input là đường dẫn
+### Exercise D — Adding a File Path Input
 
-Tạo `--input <file>`, chuyển chuỗi thành `Path` rồi kiểm tra tồn tại, quyền đọc và loại file. Chạy thử với đường dẫn chứa khoảng trắng; xác định vì sao cần trích dẫn đường dẫn ở shell. Không in toàn bộ nội dung file hay đường dẫn nhạy cảm trong log.
+Create `--input <file>`, convert the string to a `Path`, and verify existence, read permission, and file type. Test with a path containing spaces; explain why quoting the path in the shell is necessary. Do not print the entire file content or sensitive paths in logs.
 
-### Bài tập E — Bảo vệ hợp đồng CLI
+### Exercise E — Guarding the CLI Contract
 
-Viết kiểm thử cho các trường hợp thiếu option, duplicate, số âm, số rất lớn, chuỗi rỗng, option lạ và `--help`. Với mỗi test, kiểm tra **stdout**, **stderr** và **exit code** thay vì chỉ kiểm tra chương trình không ném ngoại lệ.
+Write tests for missing options, duplicates, negative numbers, very large numbers, empty strings, unknown options, and `--help`. For each test, verify **stdout**, **stderr**, and **exit code** rather than only checking that no exception is thrown.
 
-## 13. Ma trận nghiệm thu
+## 13. Acceptance Matrix
 
-| Mã | Kiểm tra | Kỳ vọng |
+| ID | Check | Expectation |
 |---|---|---|
-| MAIN-01 | Chạy compact source file `void main(String[] args)` trên JDK 25 | Chạy được không cần `--enable-preview` |
-| MAIN-02 | Chạy không có CLI args | `args.length == 0` |
-| MAIN-03 | Chạy với giá trị được đặt trong ngoặc kép | Giữ nguyên chuỗi có khoảng trắng thành một phần tử |
-| MAIN-04 | Có cả `main(String[])` và `main()` | Java 25 chọn bản có `String[]` |
-| MAIN-05 | `java -Xmx256m File.java value` | `-Xmx256m` là JVM option; `args` chỉ có `value` |
-| MAIN-06 | `--name Lan --times 2` | Hai lời chào; exit code `0` |
-| MAIN-07 | `--name Lan --times abc` | Báo lỗi vào stderr; exit code `2` |
-| MAIN-08 | `--name` không có giá trị | Không truy cập ngoài mảng; exit code `2` |
-| MAIN-09 | Truyền option trùng hoặc không nhận diện | Báo lỗi rõ, không âm thầm ghi đè |
-| MAIN-10 | `--help` duy nhất | In hướng dẫn, exit code `0` |
-| MAIN-11 | Unit test gọi `run(...)` | Không cần gọi `System.exit` trong test |
-| MAIN-12 | Chạy `java -jar` từ JAR có manifest đúng | Nhận đối số như khi chạy source/class |
-| MAIN-13 | Chạy qua CI trên môi trường Java 25 | Mã thoát được truyền về pipeline đúng |
-| MAIN-14 | Kiểm tra không có ID/bí mật trong logs | Không in raw args hoặc gắn giá trị nhạy cảm vào telemetry |
+| MAIN-01 | Run compact source file `void main(String[] args)` on JDK 25 | Runs without `--enable-preview` |
+| MAIN-02 | Run with no CLI args | `args.length == 0` |
+| MAIN-03 | Run with a quoted value | Preserves string with spaces as a single element |
+| MAIN-04 | Both `main(String[])` and `main()` present | Java 25 selects the `String[]` version |
+| MAIN-05 | `java -Xmx256m File.java value` | `-Xmx256m` is a JVM option; `args` only contains `value` |
+| MAIN-06 | `--name Lan --times 2` | Two greetings; exit code `0` |
+| MAIN-07 | `--name Lan --times abc` | Error message on stderr; exit code `2` |
+| MAIN-08 | `--name` without a value | No out-of-bounds array access; exit code `2` |
+| MAIN-09 | Duplicate or unrecognized option passed | Clear error reported, no silent overwrite |
+| MAIN-10 | `--help` alone | Prints usage guide, exit code `0` |
+| MAIN-11 | Unit tests call `run(...)` | No need to call `System.exit` in tests |
+| MAIN-12 | Run `java -jar` from JAR with proper manifest | Receives arguments just like source/class execution |
+| MAIN-13 | Run via CI on a Java 25 environment | Exit code propagated properly to pipeline |
+| MAIN-14 | Verify no IDs/secrets in logs | Raw args not printed and sensitive values not attached to telemetry |
 
-**Sản phẩm cần nộp:** file `ArgsDemo.java`, `GreetingCli.java`, các lệnh thử nghiệm, kết quả `GreetingCliTest`, bảng exit code và một đoạn mô tả hợp đồng CLI. Hãy ghi rõ bạn kiểm thử trên **JDK 25** nào và dùng shell nào, vì cú pháp trích dẫn đối số có thể khác nhau theo môi trường.
+**Deliverables:** `ArgsDemo.java`, `GreetingCli.java`, test commands, `GreetingCliTest` results, an exit code table, and a short description of the CLI contract. Specify which **JDK 25** build and shell you tested on, as argument quoting syntax can vary by environment.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao `main(String[] args)` vẫn quan trọng dù Java 25 cho phép `main()` không tham số?
-2. Khi chạy `java Program.java a "b c"`, mảng `args` có bao nhiêu phần tử?
-3. Vì sao `--times=3` không tự động trở thành hai phần tử?
-4. Java 25 ưu tiên phương thức nào khi lớp có cả `main(String[])` và `main()`?
-5. Vì sao cần kiểm tra `args.length` trước khi đọc `args[0]`?
-6. `Integer.parseInt` có thể ném lỗi gì và tại sao vẫn cần kiểm tra miền giá trị sau khi parse?
-7. Vì sao tách `run(String[], PrintStream, PrintStream)` khỏi `main` giúp kiểm thử?
-8. Khác nhau thế nào giữa `java -Dapp.mode=test Program` và `java Program -Dapp.mode=test`?
-9. Lợi ích của `stderr` và exit code là gì trong script/CI?
-10. Khi nào nên dùng một thư viện CLI có hỗ trợ subcommand thay vì viết parser thủ công?
-11. Vì sao không nên nhận mật khẩu hoặc token qua command line khi có giải pháp an toàn hơn?
-12. Nếu Java 25 có cả compact source file và class thông thường, bạn chọn cách nào cho công cụ nhỏ và vì sao?
+1. Why is `main(String[] args)` still important even though Java 25 allows parameterless `main()`?
+2. When running `java Program.java a "b c"`, how many elements does `args` have?
+3. Why does `--times=3` not automatically become two elements?
+4. Which method does Java 25 prioritize when a class has both `main(String[])` and `main()`?
+5. Why check `args.length` before reading `args[0]`?
+6. What exception can `Integer.parseInt` throw, and why is range checking still needed after parsing?
+7. Why does separating `run(String[], PrintStream, PrintStream)` from `main` help testing?
+8. What is the difference between `java -Dapp.mode=test Program` and `java Program -Dapp.mode=test`?
+9. What are the benefits of `stderr` and exit codes in scripts/CI?
+10. When should you use a CLI library supporting subcommands instead of writing a manual parser?
+11. Why should passwords or tokens not be accepted via the command line when safer alternatives exist?
+12. Given that Java 25 has both compact source files and ordinary classes, which would you pick for a small tool and why?
 
-## 14. Nguồn tham khảo chính thức
+## 14. Official References
 
-Các tài liệu dưới đây mô tả **hành vi Java 25 đã chuẩn hóa**, dùng để kiểm tra cú pháp và cách launcher truyền args:
+The documents below describe **standardized Java 25 behavior**, used to verify syntax and how the launcher passes `args`:
 
-- [Java Language Specification, Java SE 25 — `12.1.4 Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4)
+- [Java Language Specification, Java SE 25 — §12.1.4 Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4)
 - [Oracle Java SE 25 Language Guide — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html)
-- [Oracle JDK 25 — java Command: class, JAR, module và source-file modes](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
+- [Oracle JDK 25 — java Command: class, JAR, module, and source-file modes](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 - [OpenJDK JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512)
 
-**Điểm cần nhớ:** `String[] args` là cầu nối đơn giản và ổn định giữa shell và chương trình Java. Java 25 giúp viết `main` ngắn gọn hơn, nhưng **parser, validation, thông báo lỗi, mã thoát và an toàn dữ liệu** vẫn là trách nhiệm của ứng dụng. Khi thiết kế tốt ranh giới này, một chương trình Java nhỏ có thể trở thành công cụ CLI dễ kiểm thử và đáng tin cậy trong phát triển hiện đại.
+**Key takeaway:** `String[] args` is the simple and stable bridge between the shell and a Java program. Java 25 makes writing `main` more concise, but **parsing, validation, error messages, exit codes, and data safety** remain the application's responsibility. When this boundary is well designed, a small Java program can become a testable and reliable CLI tool in modern development.

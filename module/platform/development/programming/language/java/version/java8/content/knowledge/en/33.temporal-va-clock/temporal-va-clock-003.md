@@ -1,115 +1,115 @@
-# TemporalAdjuster, TemporalAdjusters và điều chỉnh lịch trong Java
+# TemporalAdjuster, TemporalAdjusters, and Calendar Adjustments in Java
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goals
 
-Trong ứng dụng thực tế, rất nhiều quy tắc thời gian không phải “cộng đúng N ngày”: lấy **ngày cuối tháng**, **thứ Hai tiếp theo**, **thứ Sáu cuối cùng của tháng**, **ngày làm việc đầu tiên sau một ngày nghỉ**, hoặc **thời điểm cuộc họp theo lịch địa phương**. Đây là những thao tác có ý nghĩa lịch (calendar), không đơn giản là đo một số giây trên dòng thời gian.
+In real-world applications, many time rules are not "add exactly N days": getting the **last day of the month**, **next Monday**, **last Friday of the month**, **first working day after a holiday**, or **meeting time according to a local calendar**. These are operations with calendar semantics, not simply measuring seconds on a timeline.
 
-Từ Java 8, gói **java.time.temporal** cung cấp cơ chế **TemporalAdjuster** và tập factory **TemporalAdjusters** để đóng gói quy tắc điều chỉnh ngày giờ. Các API này **vẫn còn được hỗ trợ hiện nay** trong JDK hiện đại, thích hợp thay cho logic cộng/trừ ngày thủ công dễ sai khi qua tháng, năm nhuận hoặc ngày đổi giờ.
+Since Java 8, the **java.time.temporal** package provides the **TemporalAdjuster** mechanism and the **TemporalAdjusters** factory class to encapsulate date-time adjustment rules. These APIs **remain actively supported** in modern JDKs and are well-suited to replace manual day-addition/subtraction logic that easily breaks across month boundaries, leap years, or daylight saving transitions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Temporal**, **TemporalAccessor**, **TemporalAdjuster** và **TemporalAdjusters**.
-2. Hiểu lời gọi **temporal.with(adjuster)** và hợp đồng của **adjustInto(Temporal)**.
-3. Sử dụng các adjuster chuẩn: **firstDayOfMonth**, **lastDayOfMonth**, **firstDayOfNextMonth**, **firstDayOfYear**, **lastDayOfYear**, **firstDayOfNextYear**.
-4. Dùng **next**, **nextOrSame**, **previous**, **previousOrSame**, **firstInMonth**, **lastInMonth**, **dayOfWeekInMonth** đúng trường hợp.
-5. Nhận ra khác biệt giữa điều chỉnh theo ngày lịch và cộng thời lượng **Duration**.
-6. Viết adjuster riêng bằng **TemporalAdjusters.ofDateAdjuster** hoặc triển khai trực tiếp interface **TemporalAdjuster**.
-7. Thiết kế “ngày làm việc” gồm cuối tuần, ngày nghỉ được cấu hình và quy tắc **strictly next** so với **or same**.
-8. Xử lý điều chỉnh lịch trên LocalDate, LocalDateTime, ZonedDateTime; hiểu giới hạn kiểu không có trường ngày như LocalTime và Instant.
-9. Tránh sai lệch do **DST gap/overlap**, múi giờ hệ thống và lịch lặp trong nhiều khu vực.
-10. Kiểm tra các quy tắc lịch bằng **Clock.fixed** và những chương trình Java 17 có stdout xác định.
+1. Distinguish **Temporal**, **TemporalAccessor**, **TemporalAdjuster**, and **TemporalAdjusters**.
+2. Understand the **temporal.with(adjuster)** call and the contract of **adjustInto(Temporal)**.
+3. Use standard adjusters: **firstDayOfMonth**, **lastDayOfMonth**, **firstDayOfNextMonth**, **firstDayOfYear**, **lastDayOfYear**, **firstDayOfNextYear**.
+4. Use **next**, **nextOrSame**, **previous**, **previousOrSame**, **firstInMonth**, **lastInMonth**, and **dayOfWeekInMonth** in the right scenarios.
+5. Recognize the difference between calendar-date adjustment and adding a **Duration**.
+6. Write custom adjusters using **TemporalAdjusters.ofDateAdjuster** or by directly implementing the **TemporalAdjuster** interface.
+7. Design "working day" rules covering weekends, configured holidays, and **strictly next** vs. **or same** semantics.
+8. Handle calendar adjustments on LocalDate, LocalDateTime, and ZonedDateTime; understand the limitations of dateless types like LocalTime and Instant.
+9. Avoid errors caused by **DST gaps/overlaps**, system time zones, and recurring schedules across multiple regions.
+10. Verify calendar rules using **Clock.fixed** and Java 17 programs with deterministic stdout.
 
-**Lưu ý phiên bản / Special Note:** Những API TemporalAdjuster, TemporalAdjusters, LocalDate, LocalDateTime, ZonedDateTime, Clock, ZoneId và ChronoField đều là API Java Time còn áp dụng; không dùng cách tiếp cận thời gian đã legacy. Bảy ví dụ độc lập dưới đây biên dịch và chạy với **JDK 17+**.
+**Version Note / Special Note:** The TemporalAdjuster, TemporalAdjusters, LocalDate, LocalDateTime, ZonedDateTime, Clock, ZoneId, and ChronoField APIs are all current Java Time APIs; do not use legacy date-time approaches. The seven standalone examples below compile and run on **JDK 17+**.
 
-## 2. Tại sao điều chỉnh lịch khác cộng ngày?
+## 2. Why Calendar Adjustment Differs from Adding Days
 
-Xem hai yêu cầu:
+Consider two requirements:
 
-- “Sau 7 ngày” có thể dùng LocalDate.plusDays(7) khi ý nghĩa là **7 ngày lịch**.
-- “Thứ Hai kế tiếp” cần tìm ngày có **DayOfWeek.MONDAY**, không phải một số ngày cố định từ mọi ngày xuất phát.
-- “Ngày cuối tháng” phải biết độ dài tháng: tháng Hai năm 2024 có 29 ngày, năm không nhuận có 28.
-- “Ngày làm việc tiếp theo” cần quy tắc cuối tuần và lịch nghỉ lễ của doanh nghiệp; cộng một ngày không đủ nếu hiện tại là thứ Sáu.
-- “24 giờ thực sau thời điểm hiện tại” là việc cộng **Duration** trên một Instant; không nên biểu diễn như đổi ngày lịch trong một ZoneId có DST.
+- "In 7 days" can use LocalDate.plusDays(7) when the meaning is **7 calendar days**.
+- "Next Monday" needs to find a date with **DayOfWeek.MONDAY**, not a fixed number of days from every starting date.
+- "Last day of the month" must know the month's length: February 2024 has 29 days, while a common year has 28.
+- "Next working day" requires weekend rules and the company's holiday calendar; adding one day is not enough if today is Friday.
+- "24 elapsed hours from now" is adding a **Duration** to an Instant; it should not be modeled as changing a calendar date in a ZoneId with DST.
 
-TemporalAdjuster biểu diễn **chiến lược biến đổi một temporal object theo quy tắc lịch**. Nó giúp tách quy tắc khỏi code gọi, đặt tên được cho hành vi, tái sử dụng và kiểm thử trên các ngày biên.
+TemporalAdjuster represents a **strategy for transforming a temporal object according to a calendar rule**. It separates the rule from calling code, gives the behavior a clear name, and makes it reusable and testable at boundary dates.
 
 ~~~java
-// Mảnh mã, cần import java.time.* và java.time.temporal.*.
+// Code snippet; requires importing java.time.* and java.time.temporal.*.
 LocalDate date = LocalDate.of(2024, 2, 15);
 LocalDate last = date.with(TemporalAdjusters.lastDayOfMonth());
-// last = 2024-02-29; date vẫn là 2024-02-15.
+// last = 2024-02-29; date remains 2024-02-15.
 ~~~
 
-Ở đây phương thức **with(adjuster)** không sửa date gốc. LocalDate là immutable; kết quả là đối tượng ngày mới.
+Here the **with(adjuster)** method does not mutate the original date. LocalDate is immutable; the result is a new date object.
 
-## 3. Bốn khái niệm: TemporalAccessor, Temporal, TemporalAdjuster, TemporalAdjusters
+## 3. Four Concepts: TemporalAccessor, Temporal, TemporalAdjuster, TemporalAdjusters
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Examples |
 |---|---|---|
-| **TemporalAccessor** | Cho phép truy vấn field thời gian, chẳng hạn ngày trong tháng; bản thân không cam kết sửa field | LocalDate, Instant, MonthDay |
-| **Temporal** | Mở rộng khả năng truy vấn để điều chỉnh field hoặc cộng/trừ temporal unit | LocalDate, LocalDateTime, ZonedDateTime, LocalTime, Instant |
-| **TemporalAdjuster** | Interface chiến lược: nhận một Temporal và trả Temporal đã được điều chỉnh | Lambda hợp lệ hoặc class tự triển khai |
-| **TemporalAdjusters** | Utility class cung cấp các factory tạo adjuster tiêu chuẩn | lastDayOfMonth(), next(MONDAY) |
+| **TemporalAccessor** | Allows querying temporal fields, such as day of month; itself does not commit to modifying fields | LocalDate, Instant, MonthDay |
+| **Temporal** | Extends query capability to adjust fields or add/subtract temporal units | LocalDate, LocalDateTime, ZonedDateTime, LocalTime, Instant |
+| **TemporalAdjuster** | Strategy interface: takes a Temporal and returns an adjusted Temporal | Valid lambda or custom implementing class |
+| **TemporalAdjusters** | Utility class providing factory methods for standard adjusters | lastDayOfMonth(), next(MONDAY) |
 
-Điểm cần phân biệt: **TemporalAdjuster** là một *interface*, còn **TemporalAdjusters** (có chữ s cuối) là lớp chứa các factory static. Không có phương thức gọi trên class TemporalAdjusters để biến đổi trực tiếp ngày mà không tạo adjuster hoặc sử dụng kết quả nó trả về.
+Key distinction: **TemporalAdjuster** is an *interface*, whereas **TemporalAdjusters** (ending in s) is a class containing static factory methods. There is no method on the TemporalAdjusters class to transform a date directly without creating an adjuster or using the adjuster it returns.
 
 ~~~java
-// Mảnh mã, cần import java.time.temporal.TemporalAdjuster.
+// Code snippet; requires importing java.time.temporal.TemporalAdjuster.
 TemporalAdjuster endOfMonth = TemporalAdjusters.lastDayOfMonth();
 LocalDate adjusted = date.with(endOfMonth);
 ~~~
 
-Mặc dù LocalDate và một số kiểu Java Time cũng có thể triển khai TemporalAdjuster, trong bài này cách dùng phổ biến là **đưa một quy tắc adjuster vào phương thức with của Temporal**.
+Although LocalDate and several Java Time types also implement TemporalAdjuster, in this lesson the common idiom is **passing an adjuster rule into the Temporal's with method**.
 
-### Cú pháp khuyến nghị
+### Recommended Syntax
 
-JavaDoc TemporalAdjuster mô tả hai cách tương đương về ý nghĩa:
+The TemporalAdjuster Javadoc describes two semantically equivalent ways:
 
 ~~~java
-// Mảnh mã, temporal là Temporal và adjuster là TemporalAdjuster.
+// Code snippet; temporal is a Temporal and adjuster is a TemporalAdjuster.
 Temporal result1 = adjuster.adjustInto(temporal);
 Temporal result2 = temporal.with(adjuster);
 ~~~
 
-**temporal.with(adjuster)** thường được khuyến nghị vì diễn đạt dễ đọc: “lấy temporal và áp dụng quy tắc này”. Khi biến có kiểu LocalDate, LocalDateTime hoặc ZonedDateTime, phương thức with tương ứng thường trả lại **cùng kiểu tĩnh** của object đó, tiện để dùng tiếp.
+**temporal.with(adjuster)** is generally recommended because it reads naturally: "take temporal and apply this rule". When the variable has static type LocalDate, LocalDateTime, or ZonedDateTime, the corresponding with method typically returns the **same static type**, which is convenient for chaining.
 
-### Hợp đồng quan trọng của adjustInto
+### Important Contract of adjustInto
 
-Một TemporalAdjuster đúng hợp đồng phải:
+A contract-compliant TemporalAdjuster must:
 
-1. Nhận một Temporal không null và thực hiện đúng quy tắc đã document.
-2. **Không sửa trực tiếp input**; trả về một kết quả đã điều chỉnh.
-3. Trả một Temporal có **cùng observable type** với input.
-4. Có thể được gọi đồng thời từ nhiều thread; logic phải thread-safe.
-5. Nêu rõ phạm vi hỗ trợ: có adjuster chỉ hợp với các kiểu có trường ngày (ví dụ LocalDate), không phải mọi Temporal.
-6. Xử lý DateTimeException nếu không thể điều chỉnh và ArithmeticException khi tính toán vượt phạm vi.
+1. Accept a non-null Temporal and apply the documented rule accurately.
+2. **Not mutate the input directly**; return an adjusted result.
+3. Return a Temporal with the **same observable type** as the input.
+4. Be safe for concurrent invocation across multiple threads; logic must be thread-safe.
+5. Clearly state its supported scope: some adjusters only apply to types with date fields (such as LocalDate), not every Temporal.
+6. Handle/throw DateTimeException if adjustment is impossible and ArithmeticException on numeric overflow.
 
-Các adjuster chuẩn từ TemporalAdjusters là **immutable** theo JavaDoc. Với adjuster tự viết, dùng state bất biến và tránh mutable shared state hoặc thao tác I/O không cần thiết trong phép tính ngày.
+Standard adjusters from TemporalAdjusters are **immutable** per the Javadoc. For custom adjusters, use immutable state and avoid mutable shared state or unnecessary I/O inside date calculations.
 
-## 4. Những factory chuẩn dùng thường xuyên
+## 4. Frequently Used Standard Factories
 
-| Phương thức TemporalAdjusters | Kết quả theo ISO date | Tình huống |
+| TemporalAdjusters Method | Result in ISO Date | Use Case |
 |---|---|---|
-| **firstDayOfMonth()** | Ngày 1 của tháng hiện tại | Kỳ báo cáo tháng |
-| **lastDayOfMonth()** | Ngày cuối tháng hiện tại | Chốt tháng, hạn tháng |
-| **firstDayOfNextMonth()** | Ngày 1 của tháng sau | Ranh giới kỳ mới |
-| **firstDayOfYear()** | Ngày 1/1 của năm hiện tại | Bắt đầu năm |
-| **lastDayOfYear()** | Ngày 31/12 của năm hiện tại | Kết thúc năm |
-| **firstDayOfNextYear()** | Ngày 1/1 của năm sau | Chu kỳ tiếp theo |
-| **firstInMonth(day)** | Lần xuất hiện đầu tiên của thứ đó trong tháng | Thứ Hai đầu tháng |
-| **lastInMonth(day)** | Lần xuất hiện cuối của thứ đó trong tháng | Thứ Sáu cuối tháng |
-| **dayOfWeekInMonth(n, day)** | Lần xuất hiện thứ n theo quy tắc ordinal | Thứ Ba thứ hai của tháng |
-| **next(day)** | Lần xuất hiện kế tiếp, **sau** ngày gốc | Thứ Hai tiếp theo |
-| **nextOrSame(day)** | Ngày gốc nếu trùng thứ; nếu không, lần kế tiếp | Không lùi deadline đã đúng thứ |
-| **previous(day)** | Lần xuất hiện gần nhất, **trước** ngày gốc | Thứ Sáu trước đó |
-| **previousOrSame(day)** | Ngày gốc nếu trùng; nếu không, lần trước | Ngày trong tuần không muộn hơn |
-| **ofDateAdjuster(operator)** | Dùng UnaryOperator<LocalDate> để tạo adjuster | Quy tắc ngày làm việc tùy chỉnh |
+| **firstDayOfMonth()** | Day 1 of the current month | Monthly reporting period |
+| **lastDayOfMonth()** | Last day of the current month | Month-end close, monthly deadline |
+| **firstDayOfNextMonth()** | Day 1 of the following month | Next period boundary |
+| **firstDayOfYear()** | Jan 1 of the current year | Start of year |
+| **lastDayOfYear()** | Dec 31 of the current year | End of year |
+| **firstDayOfNextYear()** | Jan 1 of the following year | Next annual cycle |
+| **firstInMonth(day)** | First occurrence of that weekday in the month | First Monday of month |
+| **lastInMonth(day)** | Last occurrence of that weekday in the month | Last Friday of month |
+| **dayOfWeekInMonth(n, day)** | The n-th occurrence by ordinal rule | Second Tuesday of month |
+| **next(day)** | Next occurrence **strictly after** the base date | Next Monday |
+| **nextOrSame(day)** | Base date if matching; otherwise next occurrence | Do not postpone deadline if already on that weekday |
+| **previous(day)** | Nearest occurrence **strictly before** the base date | Previous Friday |
+| **previousOrSame(day)** | Base date if matching; otherwise previous occurrence | Weekday no later than base date |
+| **ofDateAdjuster(operator)** | Uses UnaryOperator<LocalDate> to build an adjuster | Custom business-day rule |
 
-Đối số DayOfWeek là enum **MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY** của java.time. Không phải số thứ theo Locale. Quy tắc DayOfWeek trong ISO đặt Monday=1, Sunday=7; khi cần tuần theo thị trường, không tự gán “Chủ nhật luôn là ngày nghỉ” cho mọi doanh nghiệp.
+The DayOfWeek argument is the **MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY** enum in java.time, not a locale-dependent day number. The ISO DayOfWeek convention sets Monday=1, Sunday=7; when handling market-specific weeks, do not assume "Sunday is always a non-working day" for every business.
 
-### Các factory theo đầu và cuối tháng/năm
+### Start and End of Month/Year Factories
 
-Đối với LocalDate **2024-02-15**:
+For LocalDate **2024-02-15**:
 
 ~~~text
 firstDayOfMonth       -> 2024-02-01
@@ -120,11 +120,11 @@ lastDayOfYear         -> 2024-12-31
 firstDayOfNextYear    -> 2025-01-01
 ~~~
 
-Các factory đúng nhờ dựa vào quy tắc độ dài tháng/năm của chronology được hỗ trợ; không phải cộng trừ cố định 28, 30 hoặc 365 ngày.
+These factories are accurate because they rely on the supported chronology's month/year length rules, rather than adding or subtracting a fixed 28, 30, or 365 days.
 
-## 5. Ví dụ hoàn chỉnh 1 — ngày đầu/cuối tháng và năm
+## 5. Complete Example 1 — Start and End of Month and Year
 
-Tạo file **BuiltInAdjustersDemo.java**:
+Create file **BuiltInAdjustersDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -148,14 +148,14 @@ public class BuiltInAdjustersDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17 trở lên:
+Compile/run with JDK 17 or later:
 
 ~~~text
 javac --release 17 BuiltInAdjustersDemo.java
 java BuiltInAdjustersDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 base=2024-02-15
@@ -169,36 +169,36 @@ dateTimeLastMonth=2024-02-29T16:45
 original=2024-02-15
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Năm 2024 nhuận nên cuối tháng Hai là ngày 29.
-- firstDayOfNextMonth chuyển đúng sang 01/03, không cần tự xác định số ngày của tháng.
-- lastDayOfYear trả 31/12, còn firstDayOfNextYear trả 01/01/2025.
-- Khi áp dụng lastDayOfMonth trên LocalDateTime, phần **16:45 được giữ**, chỉ các trường ngày thay đổi theo quy tắc.
-- LocalDate ban đầu vẫn là 15/02 do immutable; việc bỏ kết quả của with sẽ không cập nhật date.
+- 2024 is a leap year, so the end of February is day 29.
+- firstDayOfNextMonth transitions cleanly to 2024-03-01 without manually computing the month's day count.
+- lastDayOfYear returns Dec 31, while firstDayOfNextYear returns 2025-01-01.
+- When applying lastDayOfMonth to LocalDateTime, the **16:45 time part is preserved**, and only date fields change per the rule.
+- The original LocalDate remains Feb 15 because it is immutable; discarding the return value of with will not update date.
 
-### So sánh với with(field, value)
+### Comparison with with(field, value)
 
-Có trường hợp thao tác trực tiếp vẫn hợp lý:
+Direct operations can still make sense in some cases:
 
 ~~~java
-// Mảnh mã, LocalDate date đã có.
+// Code snippet; LocalDate date already exists.
 LocalDate first = date.withDayOfMonth(1);
 LocalDate last = date.with(TemporalAdjusters.lastDayOfMonth());
 ~~~
 
-first có thể viết gọn bằng withDayOfMonth(1), nhưng lastDayOfMonth giúp thể hiện ý định và tự tôn trọng độ dài tháng. Đừng viết withDayOfMonth(31) với mọi tháng, vì tháng ngắn sẽ phát sinh DateTimeException hoặc không hợp lệ.
+first can be written concisely as withDayOfMonth(1), whereas lastDayOfMonth expresses intent clearly and respects month lengths automatically. Do not write withDayOfMonth(31) for every month, as shorter months will throw DateTimeException or fail validity.
 
-## 6. next so với nextOrSame: sai một tuần vì chữ OrSame
+## 6. next vs. nextOrSame: Off by a Week Because of OrSame
 
-Bốn factory điều chỉnh ngày trong tuần có một sự khác biệt rất quan trọng:
+The four weekday-adjusting factories have a crucial distinction:
 
-- **next(day)** luôn tìm ngày khớp **sau** ngày gốc. Nếu ngày gốc đã là thứ cần tìm, nó tiến **7 ngày**.
-- **nextOrSame(day)** cho phép giữ nguyên ngày gốc nếu đã khớp; nếu chưa khớp, mới tiến về lần kế tiếp.
-- **previous(day)** luôn tìm ngày khớp **trước** ngày gốc. Nếu đã khớp, nó lùi **7 ngày**.
-- **previousOrSame(day)** cho phép giữ nguyên nếu khớp; nếu không thì lùi về lần trước.
+- **next(day)** always finds a matching date **after** the base date. If the base date is already the target weekday, it advances **7 days**.
+- **nextOrSame(day)** keeps the base date if it already matches; otherwise, it advances to the next occurrence.
+- **previous(day)** always finds a matching date **before** the base date. If it already matches, it goes back **7 days**.
+- **previousOrSame(day)** keeps the base date if it matches; otherwise, it goes back to the previous occurrence.
 
-Ví dụ từ thứ Sáu **17/05/2024**, tìm FRIDAY:
+For example, starting from Friday **2024-05-17**, looking for FRIDAY:
 
 ~~~text
 next(FRIDAY)           -> 2024-05-24
@@ -207,22 +207,22 @@ previous(FRIDAY)       -> 2024-05-10
 previousOrSame(FRIDAY) -> 2024-05-17
 ~~~
 
-Câu hỏi nghiệp vụ phải phân biệt “**thứ Sáu kế tiếp sau ngày này**” với “**thứ Sáu gần nhất không trước ngày này**”. Dùng nhầm sẽ làm lịch gửi báo cáo bị lùi một tuần hoặc thanh toán bị thực hiện muộn.
+Business requirements must distinguish "**the next Friday after this date**" from "**the nearest Friday not earlier than this date**". Picking the wrong one shifts a report schedule by a week or delays a payment.
 
-### DayOfWeek tự nó là một TemporalAdjuster, nhưng khác next
+### DayOfWeek Itself Is a TemporalAdjuster, but Differs from next
 
 ~~~java
-// Mảnh mã.
+// Code snippet.
 LocalDate friday = LocalDate.of(2024, 5, 17);
 LocalDate sameWeekMonday = friday.with(DayOfWeek.MONDAY);
 LocalDate nextMonday = friday.with(TemporalAdjusters.next(DayOfWeek.MONDAY));
 ~~~
 
-sameWeekMonday là **13/05**, còn nextMonday là **20/05**. Lời gọi with(DayOfWeek.MONDAY) về bản chất đặt trường ngày trong tuần vào MONDAY trong cùng tuần ISO tương ứng, **không** tìm thứ Hai tiếp theo. Đọc đúng phương thức giúp tránh điều chỉnh sai hướng.
+sameWeekMonday is **2024-05-13**, while nextMonday is **2024-05-20**. Calling with(DayOfWeek.MONDAY) effectively sets the day-of-week field to MONDAY within the same ISO week, **not** finding the next Monday. Reading the method semantics carefully avoids adjusting in the wrong direction.
 
-## 7. Ví dụ hoàn chỉnh 2 — điều chỉnh thứ trong tuần
+## 7. Complete Example 2 — Weekday Adjustments
 
-Tạo file **WeekdayAdjustersDemo.java**:
+Create file **WeekdayAdjustersDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -250,7 +250,7 @@ public class WeekdayAdjustersDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 WeekdayAdjustersDemo.java
@@ -271,46 +271,46 @@ firstMondayMay=2024-05-06
 lastMondayMay=2024-05-27
 ~~~
 
-**Ứng dụng:**
+**Applications:**
 
-- Lịch họp **sau hôm nay**, không được chạy cùng ngày: next.
-- Deadline vào thứ Sáu **hôm nay hoặc sau**, nếu hôm nay là thứ Sáu thì không dời: nextOrSame.
-- Lấy một thứ trong **cùng tuần ISO**: dùng DayOfWeek trực tiếp nếu đó thật sự là ý nghĩa muốn biểu diễn.
-- Thứ Hai đầu/cuối một tháng: firstInMonth/lastInMonth chứ không dùng next vì next phụ thuộc ngày xuất phát.
+- Meeting scheduled **after today**, never on the same day: next.
+- Deadline on Friday **today or later**, not moved if today is Friday: nextOrSame.
+- Getting a weekday within the **same ISO week**: use DayOfWeek directly if that is genuinely the intended semantics.
+- First/last Monday of a month: firstInMonth/lastInMonth rather than next, because next depends on the starting date.
 
-## 8. firstInMonth, lastInMonth và dayOfWeekInMonth
+## 8. firstInMonth, lastInMonth, and dayOfWeekInMonth
 
-Nhiều quy định nghiệp vụ có dạng “thứ Ba thứ hai của tháng” hoặc “thứ Sáu cuối cùng của tháng”. TemporalAdjusters có ba công cụ chính:
+Many business rules take the form "second Tuesday of the month" or "last Friday of the month". TemporalAdjusters provides three main tools:
 
-- **firstInMonth(day)**: lần xuất hiện đầu tiên trong tháng của thứ đó.
-- **lastInMonth(day)**: lần xuất hiện cuối cùng trong tháng của thứ đó.
-- **dayOfWeekInMonth(ordinal, day)**: lần xuất hiện theo vị trí ordinal.
+- **firstInMonth(day)**: first occurrence of that weekday in the month.
+- **lastInMonth(day)**: last occurrence of that weekday in the month.
+- **dayOfWeekInMonth(ordinal, day)**: occurrence by ordinal position.
 
-Với **dayOfWeekInMonth**:
+For **dayOfWeekInMonth**:
 
-| ordinal | Ý nghĩa cơ bản |
+| ordinal | Basic Meaning |
 |---:|---|
-| 1 | Lần thứ nhất kể từ đầu tháng |
-| 2 | Lần thứ hai kể từ đầu tháng |
-| 3 | Lần thứ ba kể từ đầu tháng |
-| 4 | Lần thứ tư kể từ đầu tháng |
-| -1 | Lần cuối cùng của thứ đó trong tháng |
-| -2 | Lần áp chót |
-| 0 | Trường hợp đặc biệt: lần cuối của thứ đó ở **tháng trước** |
-| 5 hoặc một số dương lớn | Có thể **vượt sang tháng tiếp theo** nếu tháng không đủ lần xuất hiện |
-| Số âm có độ lớn quá lớn | Có thể **lùi sang tháng trước** |
+| 1 | First occurrence from the start of the month |
+| 2 | Second occurrence from the start of the month |
+| 3 | Third occurrence from the start of the month |
+| 4 | Fourth occurrence from the start of the month |
+| -1 | Last occurrence of that weekday in the month |
+| -2 | Second-to-last occurrence |
+| 0 | Special case: last occurrence of that weekday in the **previous month** |
+| 5 or large positive number | May **overflow into the next month** if the month lacks enough occurrences |
+| Negative number with large magnitude | May **underflow into the previous month** |
 
-**Đặc biệt:** dayOfWeekInMonth không bắt buộc mọi kết quả nằm trong **tháng gốc**. JavaDoc cho phép ordinal 0 và ordinal vượt số lần xuất hiện; nó không phải một validator “ngày thứ N phải thuộc tháng hiện tại”.
+**Important:** dayOfWeekInMonth does not require every result to stay within the **original month**. The Javadoc permits ordinal 0 and ordinals exceeding the actual count; it is not a validator enforcing "the N-th weekday must belong to the current month".
 
-Ví dụ tháng 05/2024 có bốn ngày thứ Ba: **07, 14, 21, 28**. Khi gọi dayOfWeekInMonth(5,TUESDAY), kết quả là **04/06/2024**, không phải exception. Nếu nghiệp vụ đòi “thứ Ba thứ năm *trong* tháng, nếu không có thì lỗi”, phải **kiểm tra tháng** sau khi điều chỉnh.
+For example, May 2024 has four Tuesdays: **07, 14, 21, 28**. Calling dayOfWeekInMonth(5,TUESDAY) yields **2024-06-04**, not an exception. If the business rule demands "the fifth Tuesday *within* the month, or else error", you must **check the month** after adjusting.
 
-### firstInMonth và lastInMonth khác next
+### firstInMonth and lastInMonth Differ from next
 
-Từ ngày 15/05, next(TUESDAY) có thể là 21/05, nhưng firstInMonth(TUESDAY) là 07/05. firstInMonth không yêu cầu ngày trả về sau ngày gốc; nó tìm vị trí trong **tháng của ngày gốc**. Tên hàm phản ánh hệ quy chiếu được dùng.
+From May 15, next(TUESDAY) is May 21, whereas firstInMonth(TUESDAY) is May 7. firstInMonth does not require the returned date to be after the base date; it finds the position within the **month of the base date**. The method name reflects the frame of reference used.
 
-## 9. Ví dụ hoàn chỉnh 3 — thứ N trong tháng
+## 9. Complete Example 3 — N-th Weekday in Month
 
-Tạo file **OrdinalWeekdayDemo.java**:
+Create file **OrdinalWeekdayDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -338,7 +338,7 @@ public class OrdinalWeekdayDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 OrdinalWeekdayDemo.java
@@ -357,54 +357,54 @@ lastFri=2024-05-31
 secondLastFri=2024-05-24
 ~~~
 
-Điểm dễ sai nhất là **ordinal=0** và **ordinal=5**. Theo API, cả hai là các phép tính có kết quả hợp lệ, nhưng có thể đi ra ngoài tháng gốc. Nếu người dùng chọn “lần thứ N **trong tháng này**”, phải bổ sung điều kiện:
+The easiest pitfall is **ordinal=0** and **ordinal=5**. Per the API, both are valid calculations, yet they can step outside the original month. If a user selects "N-th occurrence **in this month**", add a check:
 
 ~~~java
-// Mảnh mã, tham số month, ordinal, weekday được xác định bởi nghiệp vụ.
+// Code snippet; parameters month, ordinal, weekday are provided by business logic.
 LocalDate candidate = month.atDay(1).with(
         TemporalAdjusters.dayOfWeekInMonth(ordinal, weekday));
 if (!YearMonth.from(candidate).equals(month)) {
-    throw new IllegalArgumentException("Thứ N không nằm trong tháng");
+    throw new IllegalArgumentException("Nth weekday is not within the month");
 }
 ~~~
 
-Điều kiện này giúp chuyển quy tắc **toán học của adjuster** thành quy tắc nghiệp vụ **không được vượt tháng**.
+This condition turns the **mathematical rule of the adjuster** into a business rule that **cannot cross out of the month**.
 
-## 10. TemporalAdjusters.ofDateAdjuster — mở rộng bằng UnaryOperator<LocalDate>
+## 10. TemporalAdjusters.ofDateAdjuster — Extending with UnaryOperator<LocalDate>
 
-Các adjuster chuẩn không có sẵn quy tắc “bỏ thứ Bảy, Chủ nhật và các ngày nghỉ do doanh nghiệp chỉ định”. Để đóng gói một phép biến đổi ngày, dùng:
+Standard adjusters do not include a built-in rule for "skip Saturdays, Sundays, and company-specified holidays". To encapsulate a date transformation, use:
 
 ~~~java
-// Mảnh mã:
+// Code snippet:
 TemporalAdjuster rule =
         TemporalAdjusters.ofDateAdjuster(date -> date.plusDays(1));
 ~~~
 
-Factory nhận một **UnaryOperator<LocalDate>**, tức hàm nhận một LocalDate và trả một LocalDate. Nó dùng LocalDate làm miền logic, sau đó điều chỉnh temporal input thông qua cơ chế tương ứng. Vì vậy có thể thuận tiện áp dụng với LocalDate và LocalDateTime; phần thời gian trong ngày có thể được giữ khi chỉ sửa ngày.
+The factory takes a **UnaryOperator<LocalDate>**, i.e., a function taking a LocalDate and returning a LocalDate. It uses LocalDate as its logic domain and then adjusts the input temporal via the corresponding mechanism. Thus it applies cleanly to LocalDate and LocalDateTime; the time-of-day portion can be preserved when only the date changes.
 
-### Xác định đúng ngữ nghĩa “ngày làm việc”
+### Defining "Working Day" Semantics Accurately
 
-Cần quyết định:
+You need to decide:
 
-- Tuần làm việc của công ty là thứ Hai–thứ Sáu hay lịch ca khác?
-- Có ngày nghỉ theo quốc gia, tỉnh/thành phố, tổ chức hoặc nhóm nhân viên không?
-- Một ngày nghỉ có thể thay đổi hoặc dời lịch không?
-- **next business day** là ngày làm việc **sau** ngày hiện tại hay có thể là **chính ngày hiện tại**?
-- Khi ngày gốc là thứ Sáu và thứ Hai nghỉ, hệ thống phải chọn thứ Ba hay giữ thứ Hai?
-- Có thời gian cut-off theo giờ trong ngày, ví dụ đặt hàng sau 16:00 thì không xử lý ngay?
-- Ngày làm việc theo múi giờ nào và có các ca qua nửa đêm không?
+- Is the company's workweek Monday–Friday or a different shift schedule?
+- Are there holidays by country, province/city, organization, or employee group?
+- Can a holiday shift or be observed on a substitute day?
+- Is **next business day** a working day strictly **after** the current date or can it be **the current date itself**?
+- When the base date is Friday and Monday is a holiday, must the system pick Tuesday or keep Monday?
+- Is there an intraday cut-off time, e.g., orders after 16:00 are not processed same-day?
+- Which time zone defines the working day, and are there shifts crossing midnight?
 
-Không có một khái niệm **business day** duy nhất nằm trong core Java Time. TemporalAdjusters.ofDateAdjuster cho phép thực thi quy tắc **do ứng dụng định nghĩa**; bản thân JDK không cung cấp lịch ngày nghỉ của từng doanh nghiệp.
+There is no single **business day** concept built into core Java Time. TemporalAdjusters.ofDateAdjuster lets you execute **application-defined** rules; the JDK itself does not ship holiday calendars for individual organizations.
 
-### Logic thuần, không đọc thời gian hệ thống ngầm
+### Pure Logic, Without Implicitly Reading System Time
 
-Một adjuster tốt nên tính ngày từ **date đầu vào và cấu hình immutable**. Nếu lambda tự gọi LocalDate.now() hoặc truy cập dữ liệu mutable không đồng bộ, test khó tái lập và quy tắc có thể thay đổi giữa hai lần gọi. Đưa Clock hoặc lịch nghỉ vào constructor của service/cấu hình tại ranh giới hệ thống, rồi dùng dữ liệu đó để tạo quy tắc rõ ràng.
+A good adjuster computes a date strictly from the **input date and immutable configuration**. If a lambda calls LocalDate.now() internally or accesses unsynchronized mutable data, tests become hard to reproduce and rules can shift between calls. Pass Clock or holiday schedules into a service constructor/config at the system boundary, and use that data to construct explicit rules.
 
-## 11. Ví dụ hoàn chỉnh 4 — ngày làm việc tiếp theo với ngày nghỉ
+## 11. Complete Example 4 — Next Business Day with Holidays
 
-Trong chương trình sau, **02/09/2024** được khai báo là ngày nghỉ **minh họa trong cấu hình**. Đây là dữ liệu đầu vào của ví dụ, không phải lời khẳng định mọi tổ chức đều nghỉ vào ngày đó.
+In the following program, **2024-09-02** is declared as an **illustrative holiday in configuration**. It serves as sample input for the example, not a claim that every organization observes a holiday on that date.
 
-Tạo file **NextBusinessDayDemo.java**:
+Create file **NextBusinessDayDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -456,7 +456,7 @@ public class NextBusinessDayDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 NextBusinessDayDemo.java
@@ -474,52 +474,52 @@ deadline.next=2024-09-03T17:30
 original=2024-08-30
 ~~~
 
-**Diễn giải:**
+**Interpretation:**
 
-1. Từ thứ Sáu 30/08, quy tắc strictly next thử thứ Bảy, bỏ thứ Bảy và Chủ nhật, bỏ ngày nghỉ được cấu hình 02/09, rồi lấy thứ Ba 03/09.
-2. Từ thứ Bảy 31/08, kết quả strictly next cũng là 03/09.
-3. OrSame giữ nguyên thứ Sáu nếu đó là ngày làm việc và không có trong tập ngày nghỉ.
-4. OrSame cũng giữ 03/09 vì ngày đó là ngày làm việc.
-5. LocalDateTime 17:30 vẫn là 17:30 sau khi đổi ngày qua adjuster. **Đổi ngày và đổi giờ là hai thao tác nghiệp vụ riêng**.
-6. LocalDate đầu vào không bị sửa.
+1. From Friday Aug 30, the strictly-next rule tries Saturday, skips Saturday and Sunday, skips the configured holiday Sep 02, and selects Tuesday Sep 03.
+2. From Saturday Aug 31, the strictly-next result is also Sep 03.
+3. OrSame keeps Friday because it is a working day and not in the holiday set.
+4. OrSame also keeps Sep 03 because it is a working day.
+5. LocalDateTime 17:30 remains 17:30 after changing the date through the adjuster. **Changing the date and changing the time are separate business operations**.
+6. The input LocalDate is not mutated.
 
-**Cảnh báo production:** Tập nghỉ trong ví dụ là **một Set cố định**, dùng để minh họa. Hệ thống thực phải tra lịch ngày nghỉ chính thức theo khu vực/thị trường và có chính sách với ngày nghỉ bù, lịch ca, ngày làm việc đặc biệt, timezone, dữ liệu bị thiếu, hiệu lực thay đổi và giới hạn vòng lặp. Không được mặc định thứ Bảy/Chủ nhật luôn là ngày nghỉ của mọi doanh nghiệp.
+**Production warning:** The holiday set in this example is a **fixed Set** for demonstration. Real systems must consult an official holiday calendar per region/market and have policies for observed/compensatory holidays, shift schedules, special working days, time zones, missing data, effective-date changes, and loop bounds. Never assume Saturday/Sunday are non-working days for every business.
 
-## 12. Tự triển khai interface TemporalAdjuster khi cần kiểm soát sâu hơn
+## 12. Implementing the TemporalAdjuster Interface Directly for Greater Control
 
-TemporalAdjusters.ofDateAdjuster là lựa chọn tốt cho quy tắc đơn giản trên LocalDate. Trong trường hợp cần một class có tên miền nghiệp vụ, constructor nhận cấu hình và hợp đồng riêng, bạn có thể **implements TemporalAdjuster**:
+TemporalAdjusters.ofDateAdjuster is a good fit for simple LocalDate rules. When you need a named domain class whose constructor accepts configuration and enforces its own contract, you can **implements TemporalAdjuster**:
 
 ~~~java
-// Mảnh mã minh họa, cần import java.time.temporal.Temporal.
+// Illustrative snippet; requires importing java.time.temporal.Temporal.
 class MyAdjuster implements TemporalAdjuster {
     @Override
     public Temporal adjustInto(Temporal input) {
-        // Trả Temporal cùng observable type, không sửa input.
+        // Return a Temporal with the same observable type, without mutating input.
         return input;
     }
 }
 ~~~
 
-Với điều chỉnh dựa trên ngày ISO, một cách triển khai là:
+For ISO-date-based adjustments, one implementation pattern is:
 
-1. Lấy ngày qua **LocalDate.from(input)**.
-2. Tính ngày mới bằng các phương thức LocalDate và TemporalAdjusters chuẩn.
-3. Áp dụng ngày mới bằng **input.with(ChronoField.EPOCH_DAY, candidate.toEpochDay())**.
-4. Trả kết quả đó; không mutate input.
+1. Extract the date via **LocalDate.from(input)**.
+2. Compute the new date using LocalDate methods and standard TemporalAdjusters.
+3. Apply the new date via **input.with(ChronoField.EPOCH_DAY, candidate.toEpochDay())**.
+4. Return that result; do not mutate input.
 
-Điều này bảo toàn phần thời gian trong ngày đối với những loại temporal có thể cập nhật EPOCH_DAY, chẳng hạn LocalDateTime; tuy nhiên **không phải mọi Temporal đều hỗ trợ EPOCH_DAY**. Nếu nhận LocalTime hoặc Instant trực tiếp, có thể xuất hiện DateTimeException/UnsupportedTemporalTypeException. Phải ghi rõ miền kiểu đầu vào của adjuster, hoặc cung cấp API chỉ nhận LocalDate nếu đó là domain thực.
+This preserves the time-of-day portion for temporal types that can update EPOCH_DAY, such as LocalDateTime; however, **not every Temporal supports EPOCH_DAY**. Passing LocalTime or Instant directly may raise DateTimeException/UnsupportedTemporalTypeException. You must document the adjuster's supported input types, or expose an API taking only LocalDate if that is the real domain.
 
-### Observable type, tính bất biến và thread-safety
+### Observable Type, Immutability, and Thread-Safety
 
-Một TemporalAdjuster phải trả object có **cùng observable type** với input theo contract. Trả LocalDate khi đầu vào là LocalDateTime sẽ vi phạm hợp đồng; trả input.with(EPOCH_DAY,...) thường giữ kiểu đó ở các loại hỗ trợ trường.
+A TemporalAdjuster must return an object of the **same observable type** as the input per its contract. Returning a LocalDate when given a LocalDateTime violates the contract; returning input.with(EPOCH_DAY,...) generally preserves the type for classes supporting that field.
 
-Các class mutable do ứng dụng tự tạo có thể là Temporal, nhưng adjuster vẫn phải tuân thủ contract **không sửa input**. Đừng lấy state của adjuster ra sửa trong các lần chạy; một adjuster có thể được chia sẻ giữa nhiều thread.
+Application-defined mutable classes can implement Temporal, yet an adjuster must still obey the contract **not to mutate input**. Do not mutate state stored on the adjuster across invocations; an adjuster may be shared across multiple threads.
 
-## 13. Ví dụ hoàn chỉnh 5 — class adjuster tìm ngày thứ Hai–thứ Sáu cuối tháng
+## 13. Complete Example 5 — Adjuster Class Finding the Last Weekday (Mon–Fri) of the Month
 
-Đây là ví dụ **last weekday of month**, chỉ loại thứ Bảy và Chủ nhật, **không tự tra ngày nghỉ lễ**. Nếu nghiệp vụ cần last *business* day với ngày nghỉ, phải cộng thêm lịch nghỉ vào quy tắc.
+This is an example of **last weekday of month**, excluding only Saturday and Sunday, **without checking public holidays**. If the business needs the last *business* day with holidays, a holiday calendar must be added to the rule.
 
-Tạo file **LastBusinessDayDemo.java**:
+Create file **LastBusinessDayDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -559,7 +559,7 @@ public class LastBusinessDayDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 LastBusinessDayDemo.java
@@ -575,63 +575,63 @@ leapFeb=2024-02-29
 meeting=2024-03-29T09:45
 ~~~
 
-**Giải thích theo từng tháng:**
+**Month-by-month explanation:**
 
-- Tháng 03/2024 kết thúc vào Chủ nhật 31/03, nên last weekday là thứ Sáu 29/03.
-- Tháng 04/2024 kết thúc vào thứ Ba 30/04, nên không cần dịch lùi.
-- Tháng 02/2024 kết thúc vào thứ Năm 29/02 do năm nhuận.
-- LocalDateTime chuyển từ 12/03 09:45 thành 29/03 09:45, giữ phần giờ.
+- March 2024 ends on Sunday Mar 31, so the last weekday is Friday Mar 29.
+- April 2024 ends on Tuesday Apr 30, so no backward shift is needed.
+- February 2024 ends on Thursday Feb 29 due to the leap year.
+- LocalDateTime moves from Mar 12 09:45 to Mar 29 09:45, preserving the time part.
 
-Đây là ví dụ tự triển khai **TemporalAdjuster.adjustInto**, trả kết quả với EPOCH_DAY trên chính Temporal đầu vào. Những loại Temporal không hỗ trợ field ngày bị loại khỏi phạm vi; không sử dụng class này trực tiếp trên Instant, LocalTime hoặc một chronology khác mà chưa xác nhận contract.
+This demonstrates implementing **TemporalAdjuster.adjustInto**, returning the result via EPOCH_DAY on the input Temporal itself. Temporal types that do not support date fields are out of scope; do not use this class directly on Instant, LocalTime, or a different chronology without verifying the contract.
 
-### Có cần tự viết class thay cho ofDateAdjuster không?
+### Do You Always Need a Custom Class Instead of ofDateAdjuster?
 
-Không phải lúc nào cũng cần. Có thể dùng TemporalAdjusters.ofDateAdjuster cho một logic tương đương, nhất là khi chỉ điều chỉnh LocalDate. Class riêng hữu ích khi bạn muốn nêu rõ tên quy tắc, nhận CalendarPolicy/holidays qua constructor, kiểm tra input, viết unit test và DI. Chọn cách dễ hiểu nhất, không lập class chỉ để thay một lambda ngắn.
+Not always. You can use TemporalAdjusters.ofDateAdjuster for equivalent logic, especially when adjusting only LocalDate. A dedicated class is useful when you want a clear rule name, constructor injection for CalendarPolicy/holidays, input validation, unit testing, and DI. Pick the clearest approach rather than writing a class solely to replace a short lambda.
 
-## 14. Điều chỉnh trên LocalDateTime và ZonedDateTime
+## 14. Adjustments on LocalDateTime and ZonedDateTime
 
-Các adjuster như lastDayOfMonth hoặc next(MONDAY) chủ yếu điều chỉnh **trường ngày**, nên trên LocalDateTime chúng có thể giữ **giờ/phút/giây/nano**. Ví dụ:
+Adjusters like lastDayOfMonth or next(MONDAY) primarily modify **date fields**, so on LocalDateTime they can preserve **hour/minute/second/nano**. For example:
 
 ~~~java
-// Mảnh mã:
+// Code snippet:
 LocalDateTime local = LocalDateTime.of(2024, 2, 15, 9, 30);
 LocalDateTime monthEnd = local.with(
         TemporalAdjusters.lastDayOfMonth());
 // 2024-02-29T09:30
 ~~~
 
-Nhưng trên ZonedDateTime, **giữ cùng số giờ địa phương** không nhất thiết giữ cùng khoảng thời gian thực. Khi đổi ngày qua đêm chuyển DST, offset có thể thay đổi và một LocalDateTime có thể **không tồn tại** hoặc **xuất hiện hai lần** theo quy tắc ZoneId.
+However, on ZonedDateTime, **keeping the same local clock time** does not necessarily preserve the same elapsed interval. When shifting dates across a DST transition night, the offset can change and a LocalDateTime may **not exist** or may **occur twice** under ZoneId rules.
 
-### Vì sao một ngày lịch không nhất thiết là 24 giờ?
+### Why Is a Calendar Day Not Always 24 Hours?
 
-Paris có chuyển DST vào 31/03/2024:
+Paris had a DST transition on 2024-03-31:
 
 ~~~text
 2024-03-30 12:00 +01:00   -> 2024-03-30T11:00:00Z
 2024-03-31 12:00 +02:00   -> 2024-03-31T10:00:00Z
 
-Đổi một ngày trên đồng hồ địa phương:
-elapsed time = 23 giờ, không phải 24 giờ.
+Advancing one day on the local clock:
+elapsed time = 23 hours, not 24 hours.
 ~~~
 
-Nếu bạn gọi **ZonedDateTime.with(TemporalAdjusters.next(SUNDAY))** từ trưa thứ Bảy 30/03, nó chuyển sang trưa Chủ nhật 31/03, nhưng khoảng cách giữa hai Instant là **23 giờ**. Đây là phép điều chỉnh calendar, khác **instant.plus(Duration.ofHours(24))**.
+If you call **ZonedDateTime.with(TemporalAdjusters.next(SUNDAY))** from Saturday noon Mar 30, it moves to Sunday noon Mar 31, yet the distance between the two Instants is **23 hours**. This is a calendar adjustment, distinct from **instant.plus(Duration.ofHours(24))**.
 
-### DST gap: giờ địa phương không tồn tại
+### DST Gap: Nonexistent Local Time
 
-Ở Europe/Paris ngày 31/03/2024, đồng hồ nhảy từ gần 02:00 lên 03:00. **2024-03-31T02:30** là LocalDateTime có các trường hợp lệ, nhưng không có offset hợp lệ trong ZoneId đó. Khi dùng atZone, Java mặc định điều chỉnh lên **03:30+02:00**. Với lịch hẹn quan trọng, đừng tự động dời mà không có chính sách; dùng ZoneRules.getValidOffsets và quyết định từ chối, hỏi người dùng hoặc dời theo quy định.
+In Europe/Paris on 2024-03-31, clocks jump from roughly 02:00 to 03:00. **2024-03-31T02:30** is a LocalDateTime with valid fields, yet it has no valid offset in that ZoneId. When calling atZone, Java defaults to adjusting forward to **03:30+02:00**. For critical appointments, do not shift silently without a policy; use ZoneRules.getValidOffsets and decide whether to reject, prompt the user, or shift per policy.
 
-### DST overlap: giờ địa phương có hai lần
+### DST Overlap: Local Time Occurs Twice
 
-Khi đồng hồ lùi lại, một local time có thể gắn với hai offset/Instant. Một adjuster chuyển **ngày** không tự giải quyết mọi yêu cầu nghiệp vụ về lần đầu/lần sau của cuộc hẹn. Với overlap, có thể dùng earlier/later offset theo quy tắc, hoặc API strict để validate.
+When clocks fall back, a local time can correspond to two offsets/Instants. A **date-shifting** adjuster does not automatically resolve every business rule regarding the earlier vs. later occurrence of an appointment. For overlaps, you can choose the earlier or later offset per policy, or use strict APIs to validate.
 
-**Nguyên tắc tổng quát:** Nếu nghiệp vụ cần “ngày thứ Hai lúc 09:00 ở Paris”, hãy tính **LocalDate** theo calendar trước, kết hợp LocalTime rồi gắn ZoneId, có xử lý DST. Nếu nghiệp vụ cần “đúng 24 giờ nữa”, hãy dùng **Instant + Duration**.
+**General rule:** If the business needs "next Monday at 09:00 in Paris", compute the **LocalDate** by calendar rules first, combine with LocalTime, and then attach ZoneId with DST handling. If the business needs "exactly 24 hours from now", use **Instant + Duration**.
 
-## 15. Clock chỉ hỗ trợ chọn ngày hiện tại, adjuster không thay Clock
+## 15. Clock Only Helps Choose Today's Date; Adjusters Do Not Replace Clock
 
-TemporalAdjusters cung cấp **logic chuyển ngày theo quy tắc**; nó không tự quyết định **hôm nay** là ngày nào trong múi giờ nào. Khi cần bắt đầu từ ngày hiện tại, hãy lấy ngày từ **Clock** và **ZoneId** được truyền tường minh:
+TemporalAdjusters provides **rule-based date shifting logic**; it does not determine **what date today is** or in which time zone. When you need to start from the current date, obtain today from an explicitly passed **Clock** and **ZoneId**:
 
 ~~~java
-// Mảnh mã:
+// Code snippet:
 Clock fixed = Clock.fixed(
         Instant.parse("2024-03-30T10:00:00Z"),
         ZoneId.of("Europe/Paris"));
@@ -640,11 +640,11 @@ LocalDate nextMonday = today.with(
         TemporalAdjusters.next(DayOfWeek.MONDAY));
 ~~~
 
-Clock.fixed giúp test deterministic, khác Clock.systemUTC chỉ chọn UTC nhưng vẫn theo thời gian thực. Khi chạy production, inject Clock và business ZoneId để không phụ thuộc timezone của máy chủ. Sau đó dùng adjuster trên LocalDate; việc lập lịch thực tế còn cần **giờ trong ngày**, **ZoneRules**, lịch nghỉ và quy tắc giao dịch.
+Clock.fixed enables deterministic tests, unlike Clock.systemUTC which fixes only the zone to UTC while still advancing in real time. In production, inject Clock and business ZoneId to avoid depending on the server's time zone. Then apply adjusters to LocalDate; real scheduling also requires **time of day**, **ZoneRules**, holiday calendars, and transaction policies.
 
-## 16. Ví dụ hoàn chỉnh 6 — Clock, DST gap và lịch tuần
+## 16. Complete Example 6 — Clock, DST Gap, and Weekly Schedule
 
-Tạo file **CalendarDstAndClockDemo.java**:
+Create file **CalendarDstAndClockDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -685,7 +685,7 @@ public class CalendarDstAndClockDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 CalendarDstAndClockDemo.java
@@ -704,32 +704,32 @@ nextMondayInstant=2024-04-01T07:00:00Z
 calendarDayHours=23
 ~~~
 
-**Đọc kết quả:**
+**Reading the output:**
 
-1. Clock.fixed đặt thời điểm 30/03/2024 theo zone Paris, nên LocalDate.now(clock) là 30/03/2024.
-2. TemporalAdjusters.next(SUNDAY) chọn 31/03/2024.
-3. 02:30 của ngày đó nằm trong DST gap, getValidOffsets rỗng; atZone mặc định dịch sang 03:30.
-4. Thứ Hai tiếp theo là 01/04, cuộc hẹn 09:00 Paris có Instant **07:00Z**.
-5. Trưa thứ Bảy sang trưa Chủ nhật là một ngày theo calendar nhưng chỉ **23 giờ thực**.
+1. Clock.fixed fixes the instant on 2024-03-30 in the Paris zone, so LocalDate.now(clock) is 2024-03-30.
+2. TemporalAdjusters.next(SUNDAY) selects 2024-03-31.
+3. 02:30 on that day falls inside a DST gap, so getValidOffsets is empty; atZone defaults to shifting to 03:30.
+4. Next Monday is 2024-04-01, and the 09:00 Paris meeting has Instant **07:00Z**.
+5. Saturday noon to Sunday noon is one calendar day yet only **23 elapsed hours**.
 
-**Chú ý:** Demo dùng quy tắc lịch sử Europe/Paris năm 2024; luật DST của tương lai có thể thay đổi khi tzdb/JDK được cập nhật. Không hardcode offset +01/+02 cho mọi năm.
+**Note:** This demo uses Europe/Paris 2024 historical rules; future DST laws can change when tzdb/JDK is updated. Never hardcode offsets +01/+02 across all years.
 
-## 17. Không phải Temporal nào cũng hỗ trợ adjuster ngày lịch
+## 17. Not Every Temporal Supports Calendar-Date Adjusters
 
-Tên interface **Temporal** không cam kết mọi field đều tồn tại. Ví dụ:
+The **Temporal** interface name does not promise every field exists. For example:
 
-- **LocalDate** có các trường ngày, tháng, năm; phù hợp lastDayOfMonth.
-- **LocalDateTime** có trường ngày và giờ; lastDayOfMonth thay ngày và giữ giờ.
-- **ZonedDateTime** có ngày/giờ địa phương cùng offset/zone; khi điều chỉnh có thể vướng DST.
-- **LocalTime** chỉ có giờ/phút/giây; không có DAY_OF_MONTH.
-- **Instant** là mốc timeline; không chứa ngày trong tháng theo một khu vực để áp dụng lastDayOfMonth một cách trực tiếp.
+- **LocalDate** has day, month, and year fields; suitable for lastDayOfMonth.
+- **LocalDateTime** has date and time fields; lastDayOfMonth changes the date and keeps the time.
+- **ZonedDateTime** has local date/time plus offset/zone; adjusting can encounter DST rules.
+- **LocalTime** only has hour/minute/second; it has no DAY_OF_MONTH.
+- **Instant** is a timeline point; it does not contain a regional day-of-month to apply lastDayOfMonth directly.
 
-Một số adjuster sẽ ném DateTimeException hoặc UnsupportedTemporalTypeException khi temporal thiếu trường nó cần. **UnsupportedTemporalTypeException** là một dạng DateTimeException.
+Some adjusters will throw DateTimeException or UnsupportedTemporalTypeException when the temporal lacks a required field. **UnsupportedTemporalTypeException** is a subclass of DateTimeException.
 
-Nếu bắt đầu với Instant và muốn cuối tháng theo một thị trường:
+If you start with an Instant and want the end of the month in a market zone:
 
 ~~~java
-// Mảnh mã:
+// Code snippet:
 Instant event = Instant.parse("2024-02-15T10:00:00Z");
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
 Instant result = event.atZone(businessZone)
@@ -737,15 +737,15 @@ Instant result = event.atZone(businessZone)
         .toInstant();
 ~~~
 
-Đây là việc điều chỉnh **ngày địa phương** theo businessZone rồi chuyển lại thành Instant. Nó **khác** đổi Instant thành cuối tháng bằng một phép cộng số giây cố định. Nếu cần deadline cuối ngày, ngoài date adjuster còn phải chọn **giờ cutoff** và giải quyết DST theo chính sách.
+This adjusts the **local date** in businessZone and converts back to an Instant. It **differs** from shifting Instant to month-end by adding a fixed number of seconds. If you need an end-of-day deadline, besides the date adjuster you must also select a **cutoff time** and handle DST per policy.
 
-### Không được cast kết quả bừa
+### Never Blindly Cast the Result
 
-Phương thức interface **TemporalAdjuster.adjustInto** trả Temporal; một adjuster đúng phải trả **cùng observable type** với input. Trên class tự triển khai, không cast LocalDate sang LocalDateTime chỉ vì nghĩ “có ngày là đủ”. Hãy áp dụng điều chỉnh qua input.with(...), trả đúng kiểu, và test những temporal mà adjuster công bố hỗ trợ.
+The **TemporalAdjuster.adjustInto** interface method returns Temporal; a compliant adjuster must return the **same observable type** as the input. In custom classes, do not cast LocalDate to LocalDateTime just thinking "having a date is enough". Apply the adjustment via input.with(...), return the exact type, and test all temporal types the adjuster declares it supports.
 
-## 18. Ví dụ hoàn chỉnh 7 — kiểu temporal được hỗ trợ
+## 18. Complete Example 7 — Supported Temporal Types
 
-Tạo file **TypeSafetyDemo.java**:
+Create file **TypeSafetyDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -775,7 +775,7 @@ public class TypeSafetyDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 TypeSafetyDemo.java
@@ -792,158 +792,157 @@ instantAdjusted=2024-02-29T10:00:00Z
 original=2024-02-15T10:00:00Z
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Với LocalDateTime, date được điều chỉnh sang 29/02 nhưng LocalTime 14:25 giữ nguyên.
-- Với LocalTime, field ngày không được hỗ trợ và một DateTimeException xuất hiện.
-- Với Instant, ví dụ không áp dụng lastDayOfMonth trực tiếp. Nó **chuyển sang ZonedDateTime UTC**, điều chỉnh ngày rồi chuyển lại thành Instant.
-- Instant ban đầu không đổi, phù hợp đặc tính immutable.
+- With LocalDateTime, the date adjusts to Feb 29 while LocalTime 14:25 remains unchanged.
+- With LocalTime, date fields are unsupported and a DateTimeException is thrown.
+- With Instant, the example converts to a ZonedDateTime first, adjusts, and converts back to Instant; original remains unchanged.
 
-## 19. Chọn API theo từng tình huống thực tế
+## 19. Choosing the Right API by Real-World Scenario
 
-| Yêu cầu | Cách tiếp cận |
+| Requirement | Approach |
 |---|---|
-| Ngày cuối tháng của một LocalDate | date.with(lastDayOfMonth()) |
-| Bắt đầu kỳ báo cáo tháng sau | date.with(firstDayOfNextMonth()) |
-| Thứ Hai sau ngày hiện tại | date.with(next(MONDAY)) |
-| Thứ Hai hôm nay hoặc sau hôm nay | date.with(nextOrSame(MONDAY)) |
-| Thứ Sáu cuối tháng | date.with(lastInMonth(FRIDAY)) |
-| Thứ Ba thứ hai của tháng | date.with(dayOfWeekInMonth(2,TUESDAY)) |
-| Thứ N bắt buộc nằm trong tháng | dayOfWeekInMonth rồi **validate YearMonth** |
-| Ngày làm việc tiếp theo | Adjuster tùy chỉnh theo lịch làm việc và ngày nghỉ |
-| Cuối tháng trên LocalDateTime | with(lastDayOfMonth()), giữ LocalTime |
-| Cuối tháng theo ZoneId thị trường từ Instant | atZone -> điều chỉnh date/time -> toInstant |
-| Deadline chính xác 48 giờ sau | Instant.plus(Duration.ofHours(48)), **không dùng calendar adjuster** |
-| Lịch hẹn lặp mỗi tuần ở vùng có DST | Tính LocalDate theo rule -> chọn LocalTime -> resolve ZoneRules |
-| Unit test lịch phát sinh từ hôm nay | Inject Clock.fixed và business ZoneId |
+| Last day of month for a LocalDate | date.with(lastDayOfMonth()) |
+| Start of next month's reporting period | date.with(firstDayOfNextMonth()) |
+| Monday after the current date | date.with(next(MONDAY)) |
+| Monday today or after today | date.with(nextOrSame(MONDAY)) |
+| Last Friday of the month | date.with(lastInMonth(FRIDAY)) |
+| Second Tuesday of the month | date.with(dayOfWeekInMonth(2,TUESDAY)) |
+| N-th weekday guaranteed within the month | dayOfWeekInMonth then **validate YearMonth** |
+| Next business day | Custom adjuster using work schedule and holiday calendar |
+| End of month on LocalDateTime | with(lastDayOfMonth()), preserving LocalTime |
+| End of month in market ZoneId from Instant | atZone -> adjust date/time -> toInstant |
+| Deadline exactly 48 hours later | Instant.plus(Duration.ofHours(48)), **do not use calendar adjuster** |
+| Weekly recurring meeting in a DST zone | Compute LocalDate by rule -> pick LocalTime -> resolve ZoneRules |
+| Unit tests for schedules starting from today | Inject Clock.fixed and business ZoneId |
 
-### Một ngày lịch có thể chứa nhiều mốc deadline
+### A Calendar Date Can Contain Multiple Deadline Points
 
-“Đến **cuối tháng**” còn chưa xác định một Instant duy nhất nếu chưa chỉ rõ:
+"Until **the end of the month**" still does not identify a unique Instant unless you specify:
 
-- Cuối tháng theo **múi giờ nào**?
-- Deadline là **đến hết ngày cuối** hay **đầu ngày đầu tháng sau**?
-- Hệ thống xử lý theo kiểu **inclusive** hay **exclusive**?
-- Có giờ cutoff và lịch làm việc/banking holiday không?
+- End of the month in **which time zone**?
+- Is the deadline **through the end of the last day** or **the start of the first day of next month**?
+- Does the system use **inclusive** or **exclusive** bounds?
+- Are there cutoff hours and business/banking holiday calendars?
 
-Đối với truy vấn theo khoảng thời gian, thường thuận tiện dùng **half-open interval**: từ đầu ngày đầu tháng (inclusive) đến đầu ngày đầu tháng sau (exclusive), tính ở business ZoneId rồi chuyển sang Instant. Đừng lấy “23:59:59.999” làm cuối tháng nếu database lưu nanosecond, vì có thể sót dữ liệu nằm sau .999 trong giây cuối.
+For time-range queries, it is usually convenient to use a **half-open interval**: from the start of the first day of the month (inclusive) to the start of the first day of the next month (exclusive), computed in the business ZoneId and then converted to Instant. Do not use "23:59:59.999" as month-end if the database stores nanoseconds, as events occurring after .999 in the final second may be missed.
 
-## 20. Kết hợp TemporalAdjuster với YearMonth và lịch tháng
+## 20. Combining TemporalAdjuster with YearMonth and Monthly Calendars
 
-**YearMonth** phù hợp biểu diễn một kỳ năm-tháng như 2024-02 mà chưa gắn ngày. Khi cần ngày cuối tháng, nó cung cấp **atEndOfMonth()** rất rõ nghĩa:
+**YearMonth** is ideal for representing a year-month period like 2024-02 without attaching a day. When the last day of the month is needed, it provides the expressive **atEndOfMonth()**:
 
 ~~~java
-// Mảnh mã:
+// Code snippet:
 YearMonth period = YearMonth.of(2024, 2);
 LocalDate end = period.atEndOfMonth();
 // 2024-02-29
 ~~~
 
-Nếu đang có LocalDate, dùng date.with(lastDayOfMonth()) dễ đọc. Nếu dữ liệu nghiệp vụ chỉ có **tháng** không có ngày, bắt đầu từ YearMonth và chỉ tạo LocalDate khi cần ranh giới tránh phát sinh một ngày giả.
+If you already have a LocalDate, date.with(lastDayOfMonth()) is readable. If business data only has a **month** without a day, start from YearMonth and create a LocalDate only when boundaries are needed to avoid inventing a dummy day.
 
-Bởi vì TemporalAdjuster nhận Temporal, không nên gọi with(adjuster) trên mọi kiểu TemporalAccessor không hỗ trợ phép điều chỉnh. Chọn API có **trường dữ liệu phù hợp** thay vì ép kiểu.
+Because TemporalAdjuster accepts Temporal, you should not call with(adjuster) on arbitrary TemporalAccessor types that do not support adjustment. Choose APIs with **matching data fields** rather than casting.
 
-### Tính số ngày trong tháng và ngày nhuận
+### Computing Days in Month and Leap Days
 
 ~~~java
-// Mảnh mã:
+// Code snippet:
 LocalDate date = LocalDate.of(2024, 2, 15);
 int length = date.lengthOfMonth();    // 29
 LocalDate end = date.with(TemporalAdjusters.lastDayOfMonth());
 ~~~
 
-lastDayOfMonth đã giải quyết năm nhuận theo chronology. Không cần ghi điều kiện if (year % 4...) tự phát, bởi quy tắc năm nhuận đầy đủ và phạm vi chronology đã được Java Time hỗ trợ.
+lastDayOfMonth already handles leap years according to the chronology. Do not write ad-hoc if (year % 4...) checks, because full leap-year rules and chronology ranges are handled by Java Time.
 
-## 21. Các lỗi phổ biến và cách khắc phục
+## 21. Common Mistakes and How to Fix Them
 
-### 21.1. Tưởng nextOrSame giống next
+### 21.1. Thinking nextOrSame Is Identical to next
 
-Nếu hôm nay đã đúng DayOfWeek mong muốn, nextOrSame trả **hôm nay**, còn next tiến **7 ngày**. Xác định rõ từ “sau” hay “hôm nay hoặc sau”.
+If today already matches the desired DayOfWeek, nextOrSame returns **today**, whereas next advances **7 days**. Clarify whether the requirement means "after" or "today or after".
 
-### 21.2. Nhầm with(DayOfWeek.MONDAY) với next(MONDAY)
+### 21.2. Confusing with(DayOfWeek.MONDAY) with next(MONDAY)
 
-with(MONDAY) đặt thứ của **tuần hiện tại**, có thể lùi về quá khứ; next(MONDAY) tìm thứ Hai sau ngày gốc.
+with(MONDAY) sets the weekday within the **current week**, which may move backward into the past; next(MONDAY) finds the Monday strictly after the base date.
 
-### 21.3. Cho rằng ordinal=5 luôn nằm trong tháng
+### 21.3. Assuming ordinal=5 Always Falls Inside the Month
 
-dayOfWeekInMonth(5,TUESDAY) có thể vượt sang tháng sau. Validate YearMonth nếu domain giới hạn trong tháng.
+dayOfWeekInMonth(5,TUESDAY) can spill over into the next month. Validate YearMonth if the domain restricts it to the same month.
 
-### 21.4. Cho rằng ordinal=0 là ngày hợp lệ trong tháng
+### 21.4. Assuming ordinal=0 Is a Valid Day Inside the Month
 
-JavaDoc cho phép ordinal=0 và trả lần xuất hiện tương ứng **trước tháng gốc**, không phải lần thứ 0 trong cùng tháng.
+The Javadoc allows ordinal=0 and returns the corresponding occurrence **prior to the base month**, not a 0-th occurrence within the same month.
 
-### 21.5. Dùng cộng 30 ngày để tìm ngày đầu tháng sau
+### 21.5. Adding 30 Days to Find the Start of Next Month
 
-Tháng dài 28, 29, 30 hoặc 31 ngày. Dùng firstDayOfNextMonth hoặc YearMonth.plusMonths(1).atDay(1) tùy kiểu đầu vào.
+Months are 28, 29, 30, or 31 days long. Use firstDayOfNextMonth or YearMonth.plusMonths(1).atDay(1) depending on your input type.
 
-### 21.6. Dùng lastDayOfMonth để xác định hạn hết tháng bằng Instant
+### 21.6. Using lastDayOfMonth Alone to Define an Instant Month-End Cutoff
 
-lastDayOfMonth chỉ chọn **ngày**. Còn phải xác định giờ cutoff, ZoneId và quy ước inclusive/exclusive. Đừng mặc nhiên coi 23:59:59.999 là mốc cuối cho DB có độ chính xác nano.
+lastDayOfMonth picks only the **date**. You must still specify cutoff time, ZoneId, and inclusive/exclusive convention. Do not blindly treat 23:59:59.999 as the final boundary for nanosecond-precision databases.
 
-### 21.7. Dùng business-day adjuster nhưng không có lịch nghỉ
+### 21.7. Using a Business-Day Adjuster Without a Holiday Calendar
 
-Bỏ thứ Bảy/Chủ nhật mới chỉ là weekend adjuster. Nghỉ lễ phụ thuộc quốc gia/tổ chức/lịch bù; phải thiết kế nguồn cấu hình đúng.
+Skipping Saturday/Sunday is only a weekend adjuster. Public holidays depend on country, organization, and observed-holiday rules; design a proper configuration source.
 
-### 21.8. Quên phân biệt strictly next với or same trong business day
+### 21.8. Forgetting to Distinguish Strictly Next vs. Or Same for Business Days
 
-Nếu hôm nay đã là ngày làm việc, “ngày làm việc sau hôm nay” khác “ngày làm việc hôm nay hoặc sau”. Một chữ orSame ảnh hưởng SLA và deadline.
+If today is already a working day, "the working day after today" differs from "today or the next working day". One OrSame distinction impacts SLAs and deadlines.
 
-### 21.9. Tính ngày từ múi giờ mặc định của server
+### 21.9. Computing Today from the Server's Default Time Zone
 
-LocalDate.now() dùng default zone. Server có thể ở UTC, người dùng ở Việt Nam hoặc Paris. Dùng LocalDate.now(clock) với Clock chứa ZoneId của nghiệp vụ.
+LocalDate.now() uses the default zone. The server may run in UTC while users are in Vietnam or Paris. Use LocalDate.now(clock) with a Clock configured to the business ZoneId.
 
-### 21.10. Điều chỉnh ZonedDateTime nhưng giả sử mọi ngày dài 24 giờ
+### 21.10. Adjusting ZonedDateTime While Assuming Every Day Has 24 Hours
 
-Qua DST, ngày lịch có thể dài 23 hoặc 25 giờ thực. Dùng Instant/Duration để đo khoảng thời gian tuyệt đối, calendar rules để chọn ngày.
+Across DST, a calendar day can be 23 or 25 elapsed hours. Use Instant/Duration for absolute durations, and calendar rules for selecting dates.
 
-### 21.11. Coi LocalDateTime hợp lệ là lịch hẹn luôn có Instant
+### 21.11. Assuming Every Valid LocalDateTime Maps to an Instant
 
-Vào DST gap, một local time có thể không tồn tại; overlap có thể cho hai Instant. Kiểm tra ZoneRules và chính sách resolver khi cần lịch chính xác.
+During a DST gap, a local time may not exist; during an overlap, it can map to two Instants. Check ZoneRules and resolver policies when precise scheduling is required.
 
-### 21.12. Dùng calendar adjuster trực tiếp trên Instant hoặc LocalTime
+### 21.12. Applying Calendar Adjusters Directly to Instant or LocalTime
 
-Instant không lưu trường ngày theo zone; LocalTime không có ngày. Chuyển sang LocalDate/ZonedDateTime phù hợp trước khi dùng adjuster.
+Instant does not store zoned date fields; LocalTime has no date. Convert to an appropriate LocalDate/ZonedDateTime before applying the adjuster.
 
-### 21.13. Custom adjuster thay đổi input hoặc trả sai observable type
+### 21.13. Custom Adjuster Mutating Input or Returning the Wrong Observable Type
 
-adjustInto phải không mutate input và trả Temporal cùng observable type; việc trả LocalDate từ LocalDateTime là sai contract.
+adjustInto must not mutate input and must return a Temporal of the same observable type; returning LocalDate from a LocalDateTime input violates the contract.
 
-### 21.14. Đặt mutable state trong adjuster dùng chung
+### 21.14. Placing Mutable State Inside Shared Adjusters
 
-Adjuster có thể được gọi đồng thời, cần thread-safe. Dùng state immutable, lịch nghỉ read-only hoặc snapshot theo version, không có biến đếm chia sẻ thiếu synchronization.
+Adjusters can be called concurrently and must be thread-safe. Use immutable state, read-only holiday calendars, or versioned snapshots, with no unsynchronized shared counters.
 
-### 21.15. Viết logic vòng lặp không có giới hạn với calendar dữ liệu lỗi
+### 21.15. Writing Unbounded Loops Against Bad Calendar Data
 
-Nếu cấu hình “không có ngày làm việc nào” hoặc lịch nghỉ không hữu hạn, vòng lặp tìm ngày tiếp theo có thể chạy vô hạn hoặc vượt phạm vi. Kiểm tra cấu hình và đặt giới hạn nghiệp vụ khi nguồn có thể đánh dấu mọi ngày là ngày nghỉ.
+If configuration says "no working days at all" or holidays are unbounded, a loop searching for the next working day can run infinitely or overflow date bounds. Validate configuration and enforce a business loop limit when a source could mark every day as a holiday.
 
-### 21.16. Thêm side effect không cần thiết trong adjuster
+### 21.16. Adding Unnecessary Side Effects Inside Adjusters
 
-Adjuster nên là phép biến đổi có kết quả dự đoán được. Tránh gửi email, update database hay gọi mạng trong adjustInto; tách tính lịch khỏi tác vụ I/O để dễ test và tránh lặp side effect khi ứng dụng gọi lại.
+An adjuster should be a predictable transformation. Avoid sending emails, updating databases, or making network calls in adjustInto; separate calendar calculation from I/O tasks to simplify testing and avoid repeated side effects on retries.
 
-### 21.17. Quên rằng thời điểm tháng sau có thể ở năm mới
+### 21.17. Forgetting That Next Month Can Cross into a New Year
 
-firstDayOfNextMonth từ tháng 12 phải sang **01/01 năm sau**, không được đặt month=13 hoặc tự tăng day không kiểm soát.
+firstDayOfNextMonth from December must advance to **Jan 01 of the next year**, never month=13 or unchecked day increments.
 
-### 21.18. Giả định chronology nào cũng là ISO mà không kiểm tra
+### 21.18. Assuming Every Chronology Is ISO Without Checking
 
-TemporalAdjuster có thể nhận temporal thuộc chronology khác. Các adjuster chuẩn thường được thiết kế cho nhiều lịch, nhưng adjuster tự viết dùng **LocalDate.from** đang giả định một phép chiếu ISO; nếu hỗ trợ lịch khác là yêu cầu, cần document và test riêng.
+TemporalAdjuster can receive temporals from other chronologies. Standard adjusters are generally designed for multiple calendars, whereas custom adjusters using **LocalDate.from** assume an ISO projection; if supporting non-ISO calendars is required, document and test separately.
 
-## 22. Hướng dẫn thiết kế adjuster tự viết chất lượng
+## 22. Guidelines for Designing High-Quality Custom Adjusters
 
-1. **Đặt tên quy tắc chính xác:** NextBusinessDay khác BusinessDayOrSame; LastWeekdayOfMonth khác LastBusinessDayOfMonth nếu chưa xét ngày nghỉ.
-2. **Khai báo miền đầu vào:** Chỉ LocalDate hay cả LocalDateTime/ZonedDateTime? Có chronology ngoài ISO không?
-3. **Định nghĩa tính bao hàm:** Ngày gốc có được phép là kết quả không?
-4. **Xác định quy tắc lịch:** Những ngày nghỉ nào? Nguồn chính thức? Khi cấu hình thay đổi thì tính lại hay giữ lịch đã chốt?
-5. **Xử lý biên:** Năm nhuận, 28/29/30/31 ngày, cuối năm, DST gap/overlap, ngày không làm việc liên tiếp.
-6. **Giữ immutable và thread-safe:** Tránh shared mutable state; trả temporal mới, không sửa input.
-7. **Test tính chất invariant:** Kết quả đúng thứ trong tuần, thỏa policy, không lùi khi cần “next”, nằm trong tháng nếu domain yêu cầu.
-8. **Kiểm soát exception:** Nếu input thiếu field hoặc vượt phạm vi, để/biến đổi DateTimeException theo contract, đừng âm thầm đổi ngày sai.
-9. **Không âm thầm lấy Clock.systemDefaultZone:** Nhận Clock và ZoneId qua phụ thuộc rõ khi cần “hôm nay”.
-10. **Phân biệt lập lịch và thực thi:** Adjuster tính ngày; scheduler/transaction xử lý công việc thật, có retry/idempotency tương ứng.
+1. **Name rules precisely:** NextBusinessDay differs from BusinessDayOrSame; LastWeekdayOfMonth differs from LastBusinessDayOfMonth if holidays are not considered.
+2. **Declare the input domain:** Only LocalDate, or also LocalDateTime/ZonedDateTime? Are non-ISO chronologies supported?
+3. **Define inclusivity:** Is the base date itself allowed as the result?
+4. **Specify calendar rules:** Which holidays? What authoritative source? When configuration changes, recalculate or keep locked schedules?
+5. **Handle boundaries:** Leap years, 28/29/30/31-day months, year-end, DST gap/overlap, consecutive non-working days.
+6. **Stay immutable and thread-safe:** Avoid shared mutable state; return a new temporal without modifying input.
+7. **Test invariants:** Result has expected weekday, satisfies policy, never moves backward when "next" is requested, stays within month if required by domain.
+8. **Control exceptions:** If input lacks fields or exceeds bounds, let/convert DateTimeException per contract rather than silently substituting a wrong date.
+9. **Never silently pull Clock.systemDefaultZone:** Accept Clock and ZoneId as explicit dependencies when "today" is needed.
+10. **Separate scheduling from execution:** Adjusters compute dates; schedulers/transactions execute actual jobs with proper retry/idempotency.
 
-### Một số bất biến (invariants) nên test
+### Invariants Worth Testing
 
-Với quy tắc next(MONDAY), hãy kiểm tra:
+For next(MONDAY), verify:
 
 ~~~text
 result.getDayOfWeek() == MONDAY
@@ -951,97 +950,97 @@ result.isAfter(input)
 1 <= DAYS.between(input, result) <= 7
 ~~~
 
-Với nextOrSame(MONDAY), thay isAfter thành **không trước** (input bằng result là hợp lệ); khoảng chênh có thể từ 0 tới 6 ngày. Với lastDayOfMonth, result có cùng **YearMonth** với input, và result.getDayOfMonth() == result.lengthOfMonth() trong ISO.
+For nextOrSame(MONDAY), replace isAfter with **not before** (input equal to result is valid); the difference can range from 0 to 6 days. For lastDayOfMonth, result shares the same **YearMonth** as input, and result.getDayOfMonth() == result.lengthOfMonth() in ISO.
 
-Với last weekday of month, kết quả phải nằm trong tháng gốc, là MONDAY..FRIDAY, và mọi ngày sau nó cho tới cuối tháng phải là thứ Bảy/Chủ nhật. Với business day có holiday, invariant còn phải yêu cầu ngày trả về không nằm trong tập nghỉ.
+For last weekday of month, the result must fall in the base month, be MONDAY..FRIDAY, and every subsequent day through month-end must be Saturday or Sunday. For business days with holidays, an invariant must also ensure the returned date is not in the holiday set.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-**Câu 1.** TemporalAdjuster và TemporalAdjusters khác nhau ở đâu?
+**Q1.** How do TemporalAdjuster and TemporalAdjusters differ?
 
-*Đáp án:* TemporalAdjuster là interface chiến lược có adjustInto; TemporalAdjusters là utility class cung cấp các factory trả adjuster.
+*Answer:* TemporalAdjuster is the strategy interface with adjustInto; TemporalAdjusters is the utility class providing factory methods that return adjusters.
 
-**Câu 2.** Nên dùng temporal.with(adjuster) hay adjuster.adjustInto(temporal)?
+**Q2.** Should you use temporal.with(adjuster) or adjuster.adjustInto(temporal)?
 
-*Đáp án:* Hai cách tương đương về ý nghĩa; JavaDoc khuyến nghị with vì dễ đọc hơn.
+*Answer:* Both are semantically equivalent; the Javadoc recommends with because it is easier to read.
 
-**Câu 3.** Từ 15/02/2024, lastDayOfMonth trả ngày nào?
+**Q3.** From 2024-02-15, what date does lastDayOfMonth return?
 
-*Đáp án:* 29/02/2024 vì năm nhuận.
+*Answer:* 2024-02-29 because it is a leap year.
 
-**Câu 4.** Hôm nay là thứ Sáu, next(FRIDAY) có trả hôm nay không?
+**Q4.** Today is Friday; does next(FRIDAY) return today?
 
-*Đáp án:* Không. Nó trả thứ Sáu sau 7 ngày; nextOrSame mới được giữ hôm nay.
+*Answer:* No. It returns the Friday 7 days later; nextOrSame is the one that keeps today.
 
-**Câu 5.** Tại sao friday.with(DayOfWeek.MONDAY) khác friday.with(next(MONDAY))?
+**Q5.** Why does friday.with(DayOfWeek.MONDAY) differ from friday.with(next(MONDAY))?
 
-*Đáp án:* Cách đầu đặt thứ Hai trong cùng tuần ISO, có thể lùi; cách sau tìm thứ Hai tiếp theo sau ngày gốc.
+*Answer:* The first sets Monday within the same ISO week, which can move backward; the second finds the next Monday strictly after the base date.
 
-**Câu 6.** dayOfWeekInMonth(5,TUESDAY) có thể trả một ngày tháng sau không?
+**Q6.** Can dayOfWeekInMonth(5,TUESDAY) return a date in the next month?
 
-*Đáp án:* Có. JavaDoc cho phép ordinal vượt số lần xuất hiện trong tháng; phải tự validate nếu domain không cho phép.
+*Answer:* Yes. The Javadoc allows ordinals beyond the number of occurrences in the month; validate yourself if the domain disallows it.
 
-**Câu 7.** ordinal=0 có ý nghĩa gì?
+**Q7.** What does ordinal=0 mean?
 
-*Đáp án:* Nó chỉ lần xuất hiện tương ứng ngay **trước đầu tháng**, chẳng hạn thứ Ba cuối tháng trước.
+*Answer:* It denotes the corresponding occurrence immediately **before the start of the month**, such as the last Tuesday of the previous month.
 
-**Câu 8.** ofDateAdjuster nhận hàm kiểu gì?
+**Q8.** What function type does ofDateAdjuster accept?
 
-*Đáp án:* UnaryOperator<LocalDate> nhận LocalDate và trả LocalDate.
+*Answer:* UnaryOperator<LocalDate>, taking a LocalDate and returning a LocalDate.
 
-**Câu 9.** Vì sao LocalTime.with(lastDayOfMonth()) không phù hợp?
+**Q9.** Why is LocalTime.with(lastDayOfMonth()) unsuitable?
 
-*Đáp án:* LocalTime không chứa trường ngày trong tháng; có thể ném DateTimeException.
+*Answer:* LocalTime has no day-of-month field; it may throw DateTimeException.
 
-**Câu 10.** Có nên dùng Instant.with(lastDayOfMonth()) để lấy ngày cuối tháng theo Việt Nam?
+**Q10.** Should you use Instant.with(lastDayOfMonth()) to get the end of the month in Vietnam?
 
-*Đáp án:* Không trực tiếp. Cần đổi Instant sang ZonedDateTime với ZoneId nghiệp vụ, điều chỉnh ngày rồi quyết định giờ cutoff và chuyển về Instant.
+*Answer:* Not directly. Convert Instant to ZonedDateTime with the business ZoneId, adjust the date, then decide cutoff time and convert back to Instant.
 
-**Câu 11.** Chuyển ZonedDateTime từ trưa 30/03 sang trưa 31/03/2024 ở Paris có luôn đúng 24 giờ không?
+**Q11.** Is moving a ZonedDateTime from noon Mar 30 to noon Mar 31, 2024 in Paris always 24 hours?
 
-*Đáp án:* Không, năm 2024 là 23 giờ do DST.
+*Answer:* No, in 2024 it is 23 hours due to DST.
 
-**Câu 12.** Vì sao một Set nghỉ lễ bất biến giúp adjuster dễ test?
+**Q12.** Why does an immutable holiday Set make an adjuster easier to test?
 
-*Đáp án:* Logic chỉ phụ thuộc input và cấu hình đã biết; tránh race, thay đổi ngoài ý muốn và kết quả khác nhau giữa lần gọi.
+*Answer:* Logic depends solely on input and known configuration, avoiding races, unintended mutations, and varying results across calls.
 
-**Câu 13.** firstInMonth(MONDAY) và next(MONDAY) khác nhau như thế nào?
+**Q13.** How do firstInMonth(MONDAY) and next(MONDAY) differ?
 
-*Đáp án:* firstInMonth lấy thứ Hai đầu **tháng của input** (có thể trước input); next lấy thứ Hai **sau input**.
+*Answer:* firstInMonth gets the first Monday **of the input's month** (which may precede the input); next gets the first Monday **after the input**.
 
-**Câu 14.** Nếu người dùng yêu cầu thứ N phải nằm trong chính tháng, cần kiểm tra gì?
+**Q14.** If a user requires the N-th weekday to lie within the same month, what must you check?
 
-*Đáp án:* Sau dayOfWeekInMonth, so YearMonth của kết quả với YearMonth của input; nếu khác thì xử lý theo chính sách.
+*Answer:* After dayOfWeekInMonth, compare the result's YearMonth with the input's YearMonth; if they differ, handle according to policy.
 
-**Câu 15.** TemporalAdjuster có được thay đổi input mutable không?
+**Q15.** May a TemporalAdjuster mutate a mutable input?
 
-*Đáp án:* Không, hợp đồng yêu cầu không thay đổi input và trả kết quả cùng observable type; adjuster còn phải thread-safe khi gọi đồng thời.
+*Answer:* No, the contract requires leaving input unmodified and returning a result of the same observable type; adjusters must also be thread-safe for concurrent calls.
 
-## 24. Checklist trước khi đưa vào production
+## 24. Pre-Production Checklist
 
-- Đã xác định “next” hay “next or same” theo nghiệp vụ?
-- Đã tách **điều chỉnh ngày lịch** khỏi **cộng thời lượng tuyệt đối**?
-- Đã chọn đúng lastDayOfMonth, firstDayOfNextMonth, firstInMonth, lastInMonth?
-- Đã xử lý ordinal 0/âm/vượt tháng nếu dùng dayOfWeekInMonth?
-- Custom adjuster có trả Temporal cùng observable type và không mutate input?
-- Các Temporal được hỗ trợ có đầy đủ field ngày cần thiết?
-- Có cấu hình weekend/holiday/cutoff đúng thị trường, không hardcode giả định toàn cầu?
-- Nếu lịch lặp liên quan DST, có validate gap/overlap và chọn ZoneId thực tế?
-- Clock có được truyền tường minh cho logic “hôm nay” và kiểm thử Clock.fixed?
-- Có test tháng Hai năm nhuận, tháng 30/31 ngày, cuối năm, ngày nghỉ liên tiếp?
-- Nếu cần snapshot deadline cuối tháng, có chọn ranh giới [start,nextStart) và precision phù hợp?
-- Có tài liệu ghi rõ kết quả inclusive/exclusive và hành vi khi không tìm thấy ngày hợp lệ?
+- Have you clarified "next" vs. "next or same" according to business rules?
+- Have you separated **calendar date adjustments** from **absolute duration additions**?
+- Did you select the right factory among lastDayOfMonth, firstDayOfNextMonth, firstInMonth, and lastInMonth?
+- Did you handle ordinal 0/negative/overflow-month cases if using dayOfWeekInMonth?
+- Do custom adjusters return a Temporal with the same observable type without mutating input?
+- Do supported Temporal inputs contain all required date fields?
+- Are weekends/holidays/cutoffs configured for the right market without hardcoded global assumptions?
+- If recurring schedules involve DST, are gaps/overlaps validated and real ZoneIds used?
+- Is Clock passed explicitly for "today" logic and tested with Clock.fixed?
+- Are leap-year February, 30/31-day months, year-ends, and consecutive holidays tested?
+- When snapshotting month-end deadlines, did you use `[start,nextStart)` boundaries and suitable precision?
+- Does documentation clearly state inclusive/exclusive behavior and behavior when no valid day exists?
 
-## Tài liệu Oracle JavaDoc còn được duy trì
+## Actively Maintained Official Oracle Javadocs
 
-- Java SE 25 — **TemporalAdjuster**, hợp đồng adjustInto, same observable type và thread safety: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalAdjuster.html
-- Java SE 25 — **TemporalAdjusters**, tất cả factory và xử lý ordinal của dayOfWeekInMonth: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalAdjusters.html
-- Java SE 25 — **Temporal**, phương thức with(adjuster): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/Temporal.html
-- Java SE 25 — **ChronoField**, trong đó có EPOCH_DAY: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/ChronoField.html
+- Java SE 25 — **TemporalAdjuster**, adjustInto contract, same observable type, and thread safety: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalAdjuster.html
+- Java SE 25 — **TemporalAdjusters**, all factories and dayOfWeekInMonth ordinal handling: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/TemporalAdjusters.html
+- Java SE 25 — **Temporal**, the with(adjuster) method: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/Temporal.html
+- Java SE 25 — **ChronoField**, including EPOCH_DAY: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/ChronoField.html
 - Java SE 25 — **DayOfWeek**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/DayOfWeek.html
-- Java SE 25 — **LocalDate**, cộng/trừ ngày và YearMonth: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
+- Java SE 25 — **LocalDate**, adding/subtracting days and YearMonth: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
 - Java SE 25 — **YearMonth**, atEndOfMonth: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/YearMonth.html
-- Java SE 25 — **ZonedDateTime**, ZoneRules và DST: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html
-- Java SE 25 — **Clock**, kiểm thử thời gian: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
+- Java SE 25 — **ZonedDateTime**, ZoneRules and DST: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html
+- Java SE 25 — **Clock**, testing time: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
 
-**Kết luận:** TemporalAdjuster là cách đóng gói **quy tắc điều chỉnh** một Temporal, còn TemporalAdjusters cung cấp các quy tắc chuẩn cho đầu/cuối tháng, đầu/cuối năm, thứ trong tuần và thứ N của tháng. Dùng temporal.with(adjuster) để diễn đạt ý định; khi tự viết, bảo đảm đúng observable type, immutable input và thread-safety. Hãy tính lịch bằng LocalDate/ZoneId/Clock phù hợp, không nhầm điều chỉnh calendar với Duration, và kiểm tra rõ các trường hợp ordinal vượt tháng, ngày nghỉ cũng như DST.
+**Conclusion:** TemporalAdjuster encapsulates **rules for adjusting** a Temporal, while TemporalAdjusters provides standard rules for start/end of month, start/end of year, weekdays, and N-th weekdays in a month. Use temporal.with(adjuster) to express intent; when writing your own, preserve observable type, input immutability, and thread safety. Compute calendars with appropriate LocalDate/ZoneId/Clock values, avoid confusing calendar adjustments with Duration, and explicitly test cross-month ordinals, holidays, and DST.

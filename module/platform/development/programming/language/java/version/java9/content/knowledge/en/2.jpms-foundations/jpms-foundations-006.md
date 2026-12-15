@@ -1,34 +1,34 @@
-# Đồ thị phụ thuộc tại lúc biên dịch, liên kết và chạy
+# Dependency Graphs at Compile Time, Link Time, and Runtime
 
-## Mục tiêu
+## Objectives
 
-Trong Java Platform Module System (JPMS), một ứng dụng được chia thành các module có tên và có mô tả phụ thuộc rõ ràng. Đồ thị phụ thuộc cho biết module nào cần đọc module nào để sử dụng API của module đó. Đồ thị được phân giải ở thời điểm biên dịch và chạy; nếu cần đóng gói một runtime riêng, công cụ jlink cũng phân giải đồ thị để chọn những module cần đưa vào ảnh runtime.
+In the Java Platform Module System (JPMS), an application is split into named modules with explicit dependency descriptions. The dependency graph shows which module needs to read which module in order to use its APIs. The graph is resolved at compile time and at runtime; when packaging a custom runtime is needed, the `jlink` tool also resolves the graph to select the modules to include in the runtime image.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Đọc quan hệ phụ thuộc từ module-info.java và diễn giải chiều của cạnh trong đồ thị.
-- Phân biệt đồ thị ở compile time, link time và runtime.
-- Giải thích vai trò của requires, requires transitive, requires static, exports, opens và service binding.
-- Biên dịch, chạy và tạo custom runtime image cho một ứng dụng nhiều module.
-- Chẩn đoán các lỗi thường gặp khi module graph không hợp lệ hoặc thiếu module.
+- Read dependency relationships from `module-info.java` and interpret edge directions in the graph.
+- Distinguish the graphs at compile time, link time, and runtime.
+- Explain the roles of `requires`, `requires transitive`, `requires static`, `exports`, `opens`, and service binding.
+- Compile, run, and create a custom runtime image for a multi-module application.
+- Diagnose common errors when a module graph is invalid or missing a module.
 
-Ví dụ dùng cú pháp JPMS hiện hành và có thể biên dịch bằng JDK 17 trở lên.
+Examples use current JPMS syntax and can be compiled with JDK 17 or later.
 
-## 1. Đồ thị phụ thuộc trong JPMS là gì?
+## 1. What Is the Dependency Graph in JPMS?
 
-Mỗi module là một đỉnh (vertex) của đồ thị có hướng. Nếu module A khai báo requires B thì A phụ thuộc vào B và được xem là đọc (reads) B. Ta biểu diễn quan hệ đó bằng cạnh:
+Each module is a vertex of a directed graph. If module A declares `requires B`, then A depends on B and is considered to read B. We represent that relationship with an edge:
 
 ~~~text
 A ──requires──> B
 ~~~
 
-Chiều cạnh đi từ module cần phụ thuộc đến module được phụ thuộc. Khi A đọc B, mã trong A có thể sử dụng các kiểu public thuộc những package mà B export cho A. Chỉ có cạnh readability là chưa đủ: package vẫn phải được export và kiểu được sử dụng phải có quyền truy cập phù hợp.
+The edge direction goes from the dependent module to the depended-upon module. When A reads B, code in A can use `public` types belonging to packages that B exports to A. A readability edge alone is not sufficient: the package must still be exported and the used type must have appropriate access rights.
 
-Module descriptor được viết trong module-info.java và được biên dịch thành module-info.class ở gốc của module. Các khai báo requires tạo quan hệ phụ thuộc giữa module; module system dùng chúng để xây dựng readability graph. Đồ thị này có hướng, không đối xứng: nếu A đọc B thì điều đó không tự động có nghĩa B đọc A.
+The module descriptor is written in `module-info.java` and compiled into `module-info.class` at the root of the module. `requires` declarations create dependencies between modules; the module system uses them to build the readability graph. This graph is directed and asymmetric: if A reads B, that does not automatically mean B reads A.
 
-Mọi named module, ngoại trừ chính java.base, đều có phụ thuộc ngầm định vào java.base. Vì vậy module-info.java thường không cần ghi requires java.base.
+Every named module, except `java.base` itself, has an implicit dependency on `java.base`. Therefore, `module-info.java` normally does not need to write `requires java.base`.
 
-Ví dụ một ứng dụng có hai module:
+Example of a two-module application:
 
 ~~~text
 com.example.app ──requires──> com.example.greeting
@@ -38,81 +38,81 @@ com.example.app ──requires──> com.example.greeting
 com.example.greeting ── implicit requires ──> java.base
 ~~~
 
-Trong sơ đồ, cả hai module ứng dụng đều cần java.base; app còn đọc greeting vì khai báo requires com.example.greeting.
+In the diagram, both application modules need `java.base`; `app` also reads `greeting` because it declares `requires com.example.greeting`.
 
-## 2. Ba thời điểm và ba cách hình thành đồ thị
+## 2. Three Phases and Three Ways the Graph Forms
 
-### 2.1. Compile time — lúc biên dịch
+### 2.1. Compile Time
 
-Công cụ javac cần biết module đang biên dịch phụ thuộc vào những module nào để kiểm tra tên module, kiểu dữ liệu, quyền đọc và quyền truy cập package.
+The `javac` tool needs to know which modules the module being compiled depends on in order to verify module names, data types, readability, and package accessibility.
 
-Các nguồn module thường gặp:
+Common module sources:
 
-- Module source path: nơi chứa mã nguồn của nhiều module, được chỉ định bằng --module-source-path.
-- Module path: nơi chứa module đã biên dịch, thường là modular JAR hoặc thư mục module đã bung, được chỉ định bằng --module-path.
-- System modules: các module thuộc JDK đang dùng.
+- Module source path: where source code for multiple modules resides, specified with `--module-source-path`.
+- Module path: where compiled modules reside, usually modular JARs or exploded module directories, specified with `--module-path`.
+- System modules: modules belonging to the JDK in use.
 
-Tập root module lúc biên dịch thường là các module được yêu cầu biên dịch. Từ các root này, javac phân giải những phụ thuộc cần thiết để kiểm tra mã nguồn. Đồ thị compile time có thể chỉ là phần tối thiểu đủ cho lần biên dịch đó; không nên mặc định nó luôn giống hoàn toàn đồ thị lúc chạy.
+The root module set at compile time is typically the modules requested to be compiled. From these roots, `javac` resolves the dependencies needed to check the source code. The compile-time graph can be only the minimal portion sufficient for that compilation; do not assume it is always identical to the runtime graph.
 
-Những kiểm tra quan trọng:
+Important checks:
 
-- Module được requires phải tìm thấy trên các đường dẫn module phù hợp.
-- Module đang biên dịch phải đọc được module cung cấp kiểu dữ liệu mà nó sử dụng.
-- Package được sử dụng phải được module sở hữu export cho module đang đọc.
-- requires static vẫn bắt buộc có module tương ứng ở compile time.
-- requires transitive làm cho module đọc module hiện tại cũng đọc được dependency được truyền tiếp.
+- Modules specified in `requires` must be found on the appropriate module paths.
+- The module being compiled must be able to read the module providing the types it uses.
+- Used packages must be exported by the owning module to the reading module.
+- `requires static` still requires the corresponding module to be present at compile time.
+- `requires transitive` causes modules reading the current module to also read the propagated dependency.
 
-Kết quả của bước này là class file và module descriptor đã biên dịch. javac không tạo một executable độc lập bằng cách gộp toàn bộ dependency vào một file.
+The output of this step is class files and compiled module descriptors. `javac` does not produce a standalone executable by bundling all dependencies into one file.
 
-### 2.2. Link time — lúc liên kết module
+### 2.2. Link Time
 
-Trong Java, link time thường được nhắc đến khi dùng jlink để tạo custom runtime image. Đây là bước tùy chọn; ứng dụng Java vẫn có thể chạy trên một JDK hoặc runtime image đầy đủ mà không cần tạo image riêng.
+In Java, link time is usually mentioned when using `jlink` to create a custom runtime image. This is an optional step; a Java application can still run on a full JDK or runtime image without building a dedicated image.
 
-jlink nhận:
+`jlink` takes:
 
-- Module path chứa các module mà công cụ có thể tìm thấy, chẳng hạn modular JAR, JMOD hoặc exploded module.
-- Tập root module chỉ định bằng --add-modules.
-- Các phụ thuộc được phân giải từ những root đó.
+- A module path containing modules the tool can locate, such as modular JARs, JMODs, or exploded modules.
+- A set of root modules specified with `--add-modules`.
+- Dependencies resolved from those roots.
 
-jlink đưa các root module cùng các dependency cần thiết vào runtime image. Tùy chọn --bind-services yêu cầu công cụ liên kết thêm các module cung cấp service và dependency của chúng. Nhờ đó image có thể nhỏ hơn một JDK đầy đủ nếu ứng dụng chỉ cần một tập module giới hạn.
+`jlink` places the root modules along with required dependencies into the runtime image. The `--bind-services` option instructs the tool to additionally link service-provider modules and their dependencies. Consequently, the image can be smaller than a full JDK if the application only needs a limited set of modules.
 
-Điểm cần nhớ:
+Points to remember:
 
-- Root set của jlink được chỉ định rõ bằng --add-modules.
-- Các module được requires thông thường sẽ được đưa vào theo closure phụ thuộc.
-- requires static biểu thị dependency tùy chọn ở runtime; chỉ khai báo này không buộc module tùy chọn phải được phân giải.
-- Service provider có thể được đưa vào khi dùng service binding.
-- jlink tạo runtime image chứa module và runtime cần thiết; nó không biến bytecode Java thành một native executable độc lập.
+- `jlink`'s root set is explicitly specified with `--add-modules`.
+- Normal `requires` modules are included according to dependency closure.
+- `requires static` denotes a runtime-optional dependency; this declaration alone does not force the optional module to be resolved.
+- Service providers can be included when service binding is used.
+- `jlink` creates a runtime image containing the modules and needed runtime; it does not turn Java bytecode into a standalone native executable.
 
-### 2.3. Runtime — lúc khởi chạy
+### 2.3. Runtime
 
-Khi khởi chạy một ứng dụng dạng named module, java launcher nhận module chính làm root, ví dụ qua --module hoặc -m. Module system tìm module trên system modules và module path, sau đó phân giải các requires cần thiết để hình thành cấu hình module lúc chạy.
+When launching a named-module application, the `java` launcher takes the main module as a root, for example via `--module` or `-m`. The module system searches system modules and the module path, then resolves required `requires` clauses to form the runtime module configuration.
 
-Các bước khái quát:
+High-level steps:
 
-1. Xác định root module của ứng dụng và các root bổ sung nếu có.
-2. Tìm module descriptor của từng module trong tập module có thể quan sát.
-3. Lần theo các requires cần thiết để xác định những module liên quan.
-4. Tính readability graph và kiểm tra xung đột.
-5. Tạo cấu hình/layer module để JVM tải lớp khi ứng dụng cần sử dụng.
+1. Identify the application's root module and any additional roots if present.
+2. Locate the module descriptor of each module among observable modules.
+3. Traverse required `requires` edges to determine relevant modules.
+4. Compute the readability graph and check for conflicts.
+5. Create the module configuration/layer so the JVM can load classes when the application needs them.
 
-Việc phân giải module xảy ra trước khi main của ứng dụng bắt đầu. Class loading vẫn diễn ra khi lớp được sử dụng; không có nghĩa JVM phải nạp mọi class trong mọi module ngay tại thời điểm khởi chạy.
+Module resolution happens before the application's `main` starts. Class loading still happens as classes are used; it does not mean the JVM must load every class in every module immediately at startup.
 
-Ở runtime, --add-modules có thể bổ sung root module. --limit-modules giới hạn tập module có thể quan sát. Module path và các tùy chọn khởi chạy vì vậy có thể khiến đồ thị runtime khác đồ thị compile time.
+At runtime, `--add-modules` can add root modules. `--limit-modules` restricts the set of observable modules. The module path and launch options can therefore cause the runtime graph to differ from the compile-time graph.
 
-### 2.4. So sánh nhanh
+### 2.4. Quick Comparison
 
-| Giai đoạn | Root thường dùng | Công cụ và đầu vào | Kết quả |
+| Phase | Typical Roots | Tools and Inputs | Output |
 |---|---|---|---|
-| Compile time | Các module đang biên dịch | javac, module source path, module path, system modules | Class file và module descriptor; graph đủ để kiểm tra biên dịch |
-| Link time | Các module ghi trong --add-modules | jlink và module path | Custom runtime image gồm root và dependency được chọn |
-| Runtime | Module chính chạy bằng -m/--module | java launcher, system modules và module path | Cấu hình/layer module để JVM thực thi ứng dụng |
+| Compile time | Modules being compiled | `javac`, module source path, module path, system modules | Class files and module descriptors; graph sufficient for compile checks |
+| Link time | Modules listed in `--add-modules` | `jlink` and module path | Custom runtime image containing selected roots and dependencies |
+| Runtime | Main module run via `-m`/`--module` | `java` launcher, system modules, and module path | Module configuration/layer for the JVM to execute the application |
 
-Các giai đoạn dùng cùng mô tả module nhưng có root set, đường dẫn và mục tiêu khác nhau. Vì vậy không nên lấy kết quả của javac để kết luận rằng runtime image chắc chắn đã chứa mọi module tùy chọn mà ứng dụng có thể cần.
+The phases use the same module descriptors but have different root sets, paths, and goals. Therefore, do not use a `javac` result to conclude that a runtime image necessarily already contains every optional module the application might need.
 
-## 3. Các khai báo ảnh hưởng đến đồ thị
+## 3. Declarations That Affect the Graph
 
-### requires
+### `requires`
 
 ~~~java
 module com.example.app {
@@ -120,9 +120,9 @@ module com.example.app {
 }
 ~~~
 
-com.example.app đọc com.example.greeting. Đây là quan hệ phụ thuộc trực tiếp thông thường; module được yêu cầu phải có mặt khi phân giải ứng dụng ở runtime.
+`com.example.app` reads `com.example.greeting`. This is a standard direct dependency; the required module must be present when resolving the application at runtime.
 
-### requires transitive
+### `requires transitive`
 
 ~~~java
 module com.example.api {
@@ -131,11 +131,11 @@ module com.example.api {
 }
 ~~~
 
-Dùng requires transitive khi API public của module hiện tại có sử dụng kiểu từ module dependency, chẳng hạn kiểu đó xuất hiện trong tham số, giá trị trả về hoặc superclass của API. Module khác chỉ cần requires com.example.api vẫn có thể đọc com.example.types thông qua quan hệ được truyền tiếp.
+Use `requires transitive` when the current module's public API uses types from the dependency module, such as when that type appears in parameters, return values, or a superclass of the API. Another module that only declares `requires com.example.api` can still read `com.example.types` via the propagated relationship.
 
-Không nên dùng transitive cho mọi dependency. Nếu dependency chỉ được dùng nội bộ trong implementation, requires thông thường thể hiện ranh giới API rõ hơn.
+Do not use `transitive` for every dependency. If a dependency is used only internally in the implementation, a regular `requires` expresses the API boundary more clearly.
 
-### requires static
+### `requires static`
 
 ~~~java
 module com.example.app {
@@ -143,29 +143,29 @@ module com.example.app {
 }
 ~~~
 
-Dependency này bắt buộc phải có khi biên dịch nhưng có thể vắng mặt khi chạy. Nó phù hợp với một số thư viện annotation hoặc tích hợp tùy chọn. Nếu module vắng mặt ở runtime, mã thực thi không được giả định rằng các class của module đó luôn có thể được tải. Những đường chạy cần dependency phải kiểm tra sự hiện diện hoặc được thiết kế để không kích hoạt phần phụ thuộc khi module không có.
+This dependency is required at compile time but may be absent at runtime. It suits certain annotation libraries or optional integrations. If the module is absent at runtime, execution code must not assume that classes from that module can always be loaded. Code paths needing the dependency must check for its presence or be designed not to trigger the dependent part when the module is missing.
 
-Có thể kết hợp static và transitive khi một dependency vừa tùy chọn ở runtime vừa cần được truyền readability cho module đọc module hiện tại.
+`static` and `transitive` can be combined when a dependency is both optional at runtime and needs its readability propagated to modules reading the current module.
 
-### exports và opens
+### `exports` and `opens`
 
-Hai directive này điều khiển quyền truy cập package, không tạo dependency edge:
+These two directives control package access and do not create dependency edges:
 
-- exports package: cho phép module khác đọc module này và truy cập các kiểu public trong package được export.
-- exports package to moduleA, moduleB: chỉ export package cho các module được nêu tên.
-- opens package: cho phép truy cập reflective ở runtime đối với package.
-- opens package to moduleA: giới hạn quyền reflective cho module được chỉ định.
-- open module: mở tất cả package của module cho reflective access ở runtime.
+- `exports package`: allows other modules that read this module to access `public` types in the exported package.
+- `exports package to moduleA, moduleB`: exports the package only to the named modules.
+- `opens package`: allows reflective access at runtime to the package.
+- `opens package to moduleA`: restricts reflective access to the specified module.
+- `open module`: opens all packages of the module for reflective access at runtime.
 
-Một package không được export thì module khác không thể dùng API public trong package đó chỉ bằng cách thêm import. Với reflection, opens giải quyết quyền truy cập ở runtime; nó không thay thế requires.
+If a package is not exported, other modules cannot use `public` APIs in that package simply by adding an `import`. For reflection, `opens` handles runtime access permissions; it does not replace `requires`.
 
-### uses, provides và service binding
+### `uses`, `provides`, and Service Binding
 
-Module có thể khai báo uses để tiêu thụ một service và provides ... with ... để cung cấp implementation. Đây là quan hệ service, khác với requires trực tiếp. Khi tạo runtime image, --bind-services cho phép jlink tìm provider module và đưa provider cùng dependency của nó vào image. Khi chạy, ServiceLoader tìm provider trong module layer phù hợp.
+A module can declare `uses` to consume a service and `provides ... with ...` to supply an implementation. This is a service relationship, distinct from a direct `requires`. When creating a runtime image, `--bind-services` allows `jlink` to find provider modules and include providers along with their dependencies in the image. At runtime, `ServiceLoader` locates providers in the appropriate module layer.
 
-## 4. Ví dụ chạy được với hai module
+## 4. Runnable Example with Two Modules
 
-Tạo cấu trúc thư mục:
+Create the directory structure:
 
 ~~~text
 module-demo/
@@ -178,7 +178,7 @@ module-demo/
         └── com/example/app/Main.java
 ~~~
 
-Module cung cấp lời chào, file src/com.example.greeting/module-info.java:
+Module providing the greeting, file `src/com.example.greeting/module-info.java`:
 
 ~~~java
 module com.example.greeting {
@@ -186,7 +186,7 @@ module com.example.greeting {
 }
 ~~~
 
-File src/com.example.greeting/com/example/greeting/Greeting.java:
+File `src/com.example.greeting/com/example/greeting/Greeting.java`:
 
 ~~~java
 package com.example.greeting;
@@ -198,7 +198,7 @@ public class Greeting {
 }
 ~~~
 
-Module ứng dụng khai báo dependency, file src/com.example.app/module-info.java:
+Application module declaring the dependency, file `src/com.example.app/module-info.java`:
 
 ~~~java
 module com.example.app {
@@ -206,7 +206,7 @@ module com.example.app {
 }
 ~~~
 
-File src/com.example.app/com/example/app/Main.java:
+File `src/com.example.app/com/example/app/Main.java`:
 
 ~~~java
 package com.example.app;
@@ -220,29 +220,29 @@ public class Main {
 }
 ~~~
 
-### Biên dịch
+### Compiling
 
-Chạy từ thư mục module-demo:
+Run from the `module-demo` directory:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.greeting,com.example.app
 ~~~
 
---module-source-path cho javac biết nơi tìm mã nguồn theo cấu trúc module. -m chỉ định hai module cần biên dịch. Kết quả được đặt trong out/com.example.greeting và out/com.example.app; mỗi module có module-info.class.
+`--module-source-path` tells `javac` where to find source code laid out in module structure. `-m` specifies the two modules to compile. Output is placed in `out/com.example.greeting` and `out/com.example.app`; each module has `module-info.class`.
 
-### Chạy trực tiếp từ exploded modules
+### Running Directly from Exploded Modules
 
 ~~~bash
 java --module-path out --module com.example.app/com.example.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Hello from JPMS
 ~~~
 
-Đồ thị của ví dụ:
+Graph of the example:
 
 ~~~text
 com.example.app ──requires──> com.example.greeting
@@ -251,14 +251,14 @@ com.example.app ──requires──> com.example.greeting
                                           ▲
                                           │
                      implicit requires ──┘
-                     từ com.example.greeting
+                     from com.example.greeting
 ~~~
 
-com.example.app cần com.example.greeting để gọi Greeting.message(). Cả hai module đều có dependency ngầm định vào java.base.
+`com.example.app` needs `com.example.greeting` to call `Greeting.message()`. Both modules have an implicit dependency on `java.base`.
 
-## 5. Tạo runtime image bằng jlink
+## 5. Creating a Runtime Image with `jlink`
 
-Đây là bước link tùy chọn sau khi đã biên dịch. Đóng gói từng module thành modular JAR:
+This is an optional linking step after compilation. Package each module into a modular JAR:
 
 ~~~bash
 mkdir mods
@@ -266,107 +266,107 @@ jar --create --file mods/com.example.greeting.jar -C out/com.example.greeting .
 jar --create --file mods/com.example.app.jar -C out/com.example.app .
 ~~~
 
-Tạo runtime image với ứng dụng làm root:
+Create the runtime image with the application as the root:
 
 ~~~bash
 jlink --module-path mods --add-modules com.example.app --output runtime-image
 ~~~
 
-jlink tìm com.example.app, đọc module descriptor, lần theo requires com.example.greeting và các dependency của chúng. java.base được đưa vào do dependency ngầm định của các named module. Nếu ứng dụng sử dụng service provider và muốn liên kết provider vào image, có thể thêm --bind-services.
+`jlink` finds `com.example.app`, reads the module descriptor, and follows `requires com.example.greeting` and their dependencies. `java.base` is included because of the implicit dependency of named modules. If the application uses service providers and you want to link providers into the image, you can add `--bind-services`.
 
-Chạy bằng launcher trong image:
+Run using the launcher inside the image:
 
 ~~~bash
 runtime-image/bin/java --module com.example.app/com.example.app.Main
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\runtime-image\bin\java.exe --module com.example.app/com.example.app.Main
 ~~~
 
-Kết quả stdout vẫn là:
+Stdout output remains:
 
 ~~~text
 Hello from JPMS
 ~~~
 
-Có thể xem danh sách module trong image bằng:
+You can list the modules in the image with:
 
 ~~~bash
 runtime-image/bin/java --list-modules
 ~~~
 
-Danh sách cụ thể phụ thuộc vào JDK và các dependency thực tế. Với ví dụ tối giản, image cần hai module ứng dụng cùng java.base.
+The exact list depends on the JDK and actual dependencies. For the minimal example, the image needs the two application modules plus `java.base`.
 
-Runtime image được tạo cho nền tảng hệ điều hành và kiến trúc tương ứng. Đội phát triển chịu trách nhiệm tạo và cập nhật lại image khi JDK hoặc dependency của ứng dụng thay đổi.
+A runtime image is built for the corresponding operating system platform and architecture. The development team is responsible for rebuilding and updating the image when the JDK or application dependencies change.
 
-## 6. Những lỗi thường gặp và cách xác định nguyên nhân
+## 6. Common Errors and Identifying Root Causes
 
-### Không tìm thấy module
+### Module Not Found
 
-Thông báo thường gặp là java.lang.module.FindException: Module ... not found. Nguyên nhân thường là thiếu module trên --module-path, sai tên module trong requires, hoặc đường dẫn trỏ đến thư mục không chứa module hợp lệ.
+A typical message is `java.lang.module.FindException: Module ... not found`. Common causes are a missing module on `--module-path`, a misspelled module name in `requires`, or a path pointing to a directory that does not contain a valid module.
 
-Cách kiểm tra: xác nhận tên module bằng jar --describe-module và kiểm tra lại module path của cả lệnh biên dịch lẫn lệnh chạy.
+How to check: verify the module name with `jar --describe-module` and re-check the module path for both compile and run commands.
 
-### Module không đọc được hoặc package không được export
+### Unreadable Module or Unexported Package
 
-javac có thể báo package không visible khi module hiện tại chưa requires module cung cấp package, hoặc module dependency chưa export package đó. Thêm import không tạo ra quan hệ readability và cũng không mở package.
+`javac` may report a package is not visible when the current module does not `requires` the module providing the package, or when the dependency module does not `exports` that package. Adding an `import` neither creates a readability edge nor opens a package.
 
-Cách xử lý: sửa module-info.java ở đúng module sở hữu dependency hoặc export package cần công khai. Chỉ export những package thuộc API mà module muốn cung cấp.
+How to fix: edit `module-info.java` in the right module owning the dependency or export the package that should be public. Export only packages belonging to the API the module intends to provide.
 
-### Đồ thị có xung đột
+### Conflicting Graph
 
-Resolution có thể thất bại khi có vòng phụ thuộc requires, khi một module đọc nhiều module cùng tên, hoặc khi hai module cùng export một package cho module đọc cả hai. Tên module phải duy nhất trong cấu hình và package được chia ranh giới module rõ ràng.
+Resolution can fail when there is a `requires` dependency cycle, when a module reads multiple modules with the same name, or when two modules both export the same package to a module reading both. Module names must be unique in a configuration and packages must have clear module boundaries.
 
-### Biên dịch được nhưng runtime thiếu dependency tùy chọn
+### Compiles Fine but Missing Optional Dependency at Runtime
 
-requires static cho phép dependency vắng mặt ở runtime. Nếu đường chạy vẫn cố tải hoặc gọi class của dependency đã vắng mặt, ứng dụng có thể gặp lỗi tải lớp. Hãy kiểm tra điều kiện kích hoạt phần tích hợp tùy chọn và xác nhận module cần thiết có được đưa vào runtime image hay không.
+`requires static` allows a dependency to be absent at runtime. If an execution path still tries to load or call classes of the absent dependency, the application may encounter class-loading errors. Check the activation conditions of the optional integration and confirm whether the required module is included in the runtime image.
 
-### Chạy nhầm classpath và module path
+### Confusing Classpath and Module Path
 
-Class trên classpath thuộc unnamed module; nó không tự trở thành named module chỉ vì JAR có package. Khi muốn chạy ứng dụng JPMS, hãy đặt modular JAR hoặc exploded module lên --module-path và chỉ định root bằng --module/-m.
+Classes on the classpath belong to the unnamed module; they do not automatically become named modules merely because a JAR contains packages. When intending to run a JPMS application, place modular JARs or exploded modules on `--module-path` and specify the root with `--module`/`-m`.
 
-## 7. Công cụ quan sát và kiểm tra đồ thị
+## 7. Tools to Observe and Inspect the Graph
 
-Các lệnh sau giúp kiểm tra module descriptor và cấu hình:
+The following commands help inspect module descriptors and configurations:
 
 ~~~bash
-# Xem descriptor của một modular JAR
+# Inspect the descriptor of a modular JAR
 jar --describe-module --file mods/com.example.app.jar
 
-# Hiển thị các module được phân giải khi khởi chạy
+# Display modules resolved at startup
 java --show-module-resolution --module-path out --module com.example.app/com.example.app.Main
 
-# Kiểm tra xung đột trong các module có trên module path
+# Validate conflicts across modules on the module path
 java --validate-modules --module-path out
 
-# Phân tích dependency module mà một JAR cần
+# Analyze module dependencies required by a JAR
 jdeps --print-module-deps app.jar
 
-# Liệt kê các module có thể quan sát trong runtime hiện tại
+# List observable modules in the current runtime
 java --list-modules
 ~~~
 
---show-module-resolution hữu ích khi cần biết module nào được chọn và quan hệ requires nào đã được phân giải. --validate-modules giúp phát hiện xung đột trước khi chạy ứng dụng. jdeps hỗ trợ phân tích dependency từ bytecode; kết quả cần được đối chiếu với module descriptor và cấu hình thực tế.
+`--show-module-resolution` is useful when you need to see which modules are selected and which `requires` relationships were resolved. `--validate-modules` helps detect conflicts before running the application. `jdeps` assists in analyzing dependencies from bytecode; results should be cross-checked against module descriptors and actual configurations.
 
-## 8. Nguyên tắc thiết kế thực tế
+## 8. Practical Design Guidelines
 
-- Khai báo dependency trực tiếp mà module thực sự sử dụng bằng requires.
-- Chỉ dùng requires transitive khi kiểu của dependency là một phần API public mà consumer cần đọc.
-- Dùng requires static cho dependency thật sự tùy chọn ở runtime và bảo đảm code xử lý trường hợp dependency vắng mặt.
-- Export package có chủ đích; không export package nội bộ chỉ để chữa lỗi truy cập.
-- Phân biệt package access thông thường với reflective access: exports dành cho API, opens dành cho reflection.
-- Với ServiceLoader, khai báo uses/provides rõ ràng và kiểm tra service provider có được đưa vào runtime image hay không.
-- Kiểm tra module path riêng cho compile, runtime và jlink. Ba lệnh có thể dùng các tập module khác nhau.
-- Chạy thử bằng đúng JDK và runtime image dự kiến phát hành; một lần biên dịch thành công chưa chứng minh image cuối cùng có đủ module.
+- Declare direct dependencies that a module actually uses with `requires`.
+- Use `requires transitive` only when a dependency's type is part of the public API that consumers need to read.
+- Use `requires static` for dependencies genuinely optional at runtime and ensure code handles the absent-dependency case.
+- Export packages deliberately; do not export internal packages merely to silence access errors.
+- Distinguish regular package access from reflective access: `exports` is for APIs, `opens` is for reflection.
+- With `ServiceLoader`, declare `uses`/`provides` clearly and check whether service providers are included in the runtime image.
+- Verify the module path separately for compile, runtime, and `jlink`. The three commands may use different sets of modules.
+- Test with the exact JDK and runtime image intended for release; a successful compilation does not prove the final image contains every required module.
 
-## Tóm tắt
+## Summary
 
-Đồ thị phụ thuộc JPMS được hình thành từ các module descriptor và tập root của từng giai đoạn. Compile time giúp javac kiểm tra source và readability; link time với jlink chọn module cần đóng gói vào custom runtime image; runtime phân giải module chính cùng dependency trước khi thực thi main. requires tạo dependency edge, requires transitive truyền readability, requires static làm dependency tùy chọn ở runtime, còn exports/opens kiểm soát quyền truy cập package. Hiểu đúng các khác biệt này giúp thiết kế ranh giới module rõ ràng và tránh lỗi chỉ xuất hiện khi đóng gói hoặc triển khai.
+The JPMS dependency graph is formed from module descriptors and the root set of each phase. Compile time lets `javac` verify sources and readability; link time with `jlink` selects modules to package into a custom runtime image; runtime resolves the main module and its dependencies before executing `main`. `requires` creates dependency edges, `requires transitive` propagates readability, `requires static` makes a dependency optional at runtime, and `exports`/`opens` control package access. Understanding these differences helps design clear module boundaries and avoid errors that appear only during packaging or deployment.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java Platform Module System — java.lang.module](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/module/package-summary.html)
 - [Java Language Specification, Chapter 7: Packages and Modules](https://docs.oracle.com/javase/specs/jls/se21/html/jls-7.html)

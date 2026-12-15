@@ -1,55 +1,55 @@
-# Giới hạn bảo đảm thời điểm chạy và khi JVM kết thúc của Cleaner
+# Cleaner's Execution Timing Limits and Behavior at JVM Exit
 
-**Cleaner** trong package java.lang.ref là cơ chế dọn dẹp dự phòng dựa trên phantom reachability. API này có từ Java 9 và cho phép đăng ký một Runnable để giải phóng tài nguyên khi đối tượng được theo dõi không còn reachable. Tuy nhiên, Cleaner không cung cấp thời hạn chạy cố định và không bảo đảm action hoàn tất khi JVM kết thúc.
+**Cleaner** in the `java.lang.ref` package is a fallback cleanup mechanism based on phantom reachability. Available since Java 9, this API allows registering a `Runnable` to release resources when the tracked object is no longer reachable. However, Cleaner does not provide a fixed execution deadline and does not guarantee that actions complete when the JVM exits.
 
-Điểm quan trọng là phân biệt hai điều: Cleaner có thể gọi action tối đa một lần, nhưng điều đó không có nghĩa action chắc chắn được gọi đúng một thời điểm hoặc luôn được chạy xong trước khi tiến trình thoát. Với tài nguyên cần giải phóng đúng lúc, ứng dụng phải chủ động đóng tài nguyên bằng close() hoặc try-with-resources; Cleaner chỉ là lớp bảo vệ cuối cùng khi code quên đóng.
+It is important to distinguish two things: Cleaner can invoke an action at most once, but that does not mean the action is guaranteed to be called at a specific time or always finish running before the process exits. For resources that must be released on time, the application must proactively close the resource via `close()` or `try-with-resources`; Cleaner is only the last line of defense when code forgets to close.
 
-## 1. Cleaner hoạt động khi nào?
+## 1. When Does Cleaner Run?
 
-Cleaner quản lý các đối tượng được đăng ký cùng cleaning action. Bên trong, Cleaner sử dụng PhantomReference và ReferenceQueue để nhận thông báo từ garbage collector khi đối tượng được theo dõi trở thành phantom reachable.
+Cleaner manages registered objects along with their cleaning actions. Internally, Cleaner uses `PhantomReference` and `ReferenceQueue` to receive notifications from the garbage collector when a tracked object becomes phantom reachable.
 
-Luồng xử lý khái quát:
+General processing flow:
 
-1. Ứng dụng tạo một Cleaner.
-2. Ứng dụng gọi register(object, action) và nhận về Cleaner.Cleanable.
-3. Đối tượng vẫn được sử dụng bình thường khi còn strong reachable.
-4. Khi không còn strong, soft hoặc weak reference giữ đối tượng, garbage collector có thể xác định đối tượng đã phantom reachable.
-5. Cleaner nhận thông báo qua reference queue và thực thi action trên thread của Cleaner.
-6. Sau khi action chạy, Cleanable được xử lý và action không được gọi lần thứ hai.
+1. The application creates a Cleaner.
+2. The application calls `register(object, action)` and receives a `Cleaner.Cleanable`.
+3. The object is used normally while still strongly reachable.
+4. When no strong, soft, or weak references hold the object, the garbage collector can determine that the object is phantom reachable.
+5. Cleaner receives notification via the reference queue and executes the action on Cleaner's thread.
+6. After the action runs, the `Cleanable` is handled and the action is not called a second time.
 
-Cleaner chỉ bắt đầu xử lý tự động sau khi đối tượng đạt phantom reachability. Việc một biến không còn được sử dụng trong mã nguồn chưa đủ để suy ra rằng action sẽ chạy ngay ở dòng kế tiếp. Thời điểm đối tượng trở thành phantom reachable do JVM và garbage collector quyết định.
+Cleaner begins automatic processing only after the object reaches phantom reachability. The fact that a variable is no longer used in source code is not enough to infer that the action will run on the very next line. When an object becomes phantom reachable is decided by the JVM and the garbage collector.
 
-## 2. Không có bảo đảm về thời điểm chạy
+## 2. No Guarantee on Execution Timing
 
-Cleaner không đặt deadline cho cleaning action. Java không quy định action phải chạy trong một số mili giây hoặc giây nhất định sau khi đối tượng không còn được sử dụng.
+Cleaner sets no deadline for cleaning actions. Java does not specify that an action must run within a certain number of milliseconds or seconds after an object is no longer used.
 
-Thời điểm thực tế phụ thuộc vào nhiều yếu tố:
+Actual timing depends on many factors:
 
-- Garbage collector chưa chạy hoặc chưa xác định đối tượng đã phantom reachable.
-- Đối tượng vẫn còn một strong reference ở nơi khác.
-- Một soft hoặc weak reference còn ảnh hưởng đến quá trình reachability.
-- Thread của Cleaner chưa xử lý đến reference đang chờ.
-- Cleaning action trước đó đang chạy lâu hoặc bị block.
-- JVM đang bận với GC, scheduling hoặc các công việc khác.
+- The garbage collector has not run yet or has not determined the object is phantom reachable.
+- The object still has a strong reference elsewhere.
+- A soft or weak reference still affects reachability progression.
+- Cleaner's thread has not yet processed the pending reference.
+- A previous cleaning action is taking a long time or is blocked.
+- The JVM is busy with GC, scheduling, or other work.
 
-Vì vậy, không nên dùng Cleaner để thực hiện một thao tác phải hoàn tất trước một deadline. Ví dụ, không nên chờ Cleaner đóng socket trước khi gửi phản hồi cuối cùng cho client, hoặc chờ Cleaner ghi dữ liệu trước khi báo rằng giao dịch đã hoàn tất.
+Therefore, do not use Cleaner to perform an operation that must complete before a deadline. For example, do not wait for Cleaner to close a socket before sending the final response to a client, or wait for Cleaner to flush data before reporting that a transaction is complete.
 
-Một cách hiểu đúng là: Cleaner cung cấp cơ hội dọn dẹp khi đối tượng đã phantom reachable, không cung cấp thời điểm dọn dẹp có thể dự đoán.
+An accurate way to view this is: Cleaner provides an opportunity to clean up once an object is phantom reachable, not a predictable cleanup time.
 
-## 3. At-most-once không đồng nghĩa với guaranteed execution
+## 3. At-Most-Once Does Not Mean Guaranteed Execution
 
-Javadoc quy định cleaning action được gọi tối đa một lần khi đối tượng trở thành phantom reachable, trừ khi nó đã được gọi tường minh trước đó.
+The Javadoc specifies that a cleaning action is invoked at most once when the object becomes phantom reachable, unless it has already been invoked explicitly beforehand.
 
-Cần phân biệt hai tính chất:
+Two properties must be distinguished:
 
-| Tính chất | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| At-most-once | Một cleaning action không bị gọi lặp nhiều lần bởi cùng Cleanable |
-| Guaranteed execution | Action chắc chắn được gọi và hoàn tất trong mọi tình huống |
+| At-most-once | A cleaning action is not invoked repeatedly multiple times by the same Cleanable |
+| Guaranteed execution | The action is definitely called and completes in all situations |
 
-Cleaner bảo đảm tính chất at-most-once theo hợp đồng API. Nó không bảo đảm guaranteed execution trong mọi tình huống, đặc biệt khi JVM đang kết thúc.
+Cleaner guarantees the at-most-once property per the API contract. It does not guarantee execution in all situations, especially when the JVM is terminating.
 
-Cleanable.clean() hủy đăng ký và gọi cleaning action. Gọi clean() nhiều lần vẫn chỉ làm action được gọi tối đa một lần. Đây là cách chủ động kích hoạt cleanup khi ứng dụng đóng tài nguyên.
+`Cleanable.clean()` unregisters and invokes the cleaning action. Calling `clean()` multiple times still causes the action to be invoked at most once. This is the way to proactively trigger cleanup when the application closes a resource.
 
 ~~~java
 Cleaner cleaner = Cleaner.create();
@@ -59,67 +59,67 @@ Cleaner.Cleanable cleanable = cleaner.register(
         () -> releaseResource()
 );
 
-// Chủ động yêu cầu cleanup
+// Proactively request cleanup
 cleanable.clean();
 
-// Gọi lần nữa không làm action chạy lần thứ hai
+// Calling again does not run the action a second time
 cleanable.clean();
 ~~~
 
-Đoạn trên chỉ minh họa API. Trong code thật, action không được capture hoặc giữ reference đến resourceOwner; nếu giữ reference đó, đối tượng sẽ không trở thành phantom reachable để Cleaner tự động xử lý.
+The snippet above only illustrates the API. In real code, the action must not capture or hold a reference to `resourceOwner`; if it holds that reference, the object will not become phantom reachable for Cleaner to process automatically.
 
-## 4. Cleaner thread là daemon thread
+## 4. The Cleaner Thread Is a Daemon Thread
 
-Cleaner.create() tạo một thread daemon để xử lý các đối tượng phantom reachable và gọi cleaning action. Nếu dùng Cleaner.create(threadFactory), thread do factory cung cấp cũng được thiết lập thành daemon thread.
+`Cleaner.create()` creates a daemon thread to process phantom reachable objects and invoke cleaning actions. If `Cleaner.create(threadFactory)` is used, the thread supplied by the factory is also configured as a daemon thread.
 
-Daemon thread không giữ JVM sống chỉ vì thread đó còn hoạt động. Khi các non-daemon thread kết thúc, JVM có thể bắt đầu shutdown sequence dù Cleaner thread vẫn đang chờ hoặc đang thực hiện action.
+A daemon thread does not keep the JVM alive merely because the thread is still active. When all non-daemon threads finish, the JVM may begin the shutdown sequence even if the Cleaner thread is still waiting or executing an action.
 
-Điều này giải thích vì sao Cleaner không phải cơ chế bảo đảm giải phóng tài nguyên trước khi ứng dụng thoát:
+This explains why Cleaner is not a mechanism that guarantees resource release before the application exits:
 
-- Cleaner thread có thể vẫn còn việc khi JVM bắt đầu shutdown.
-- JVM không đợi tất cả cleaning action hoàn tất chỉ vì Cleaner thread tồn tại.
-- Khi JVM kết thúc, mọi thread bị ngăn thực thi thêm Java code, bao gồm daemon thread.
-- Nếu action đang chạy dở, nó có thể không hoàn tất.
+- The Cleaner thread may still have pending work when the JVM starts shutting down.
+- The JVM does not wait for all cleaning actions to finish just because the Cleaner thread exists.
+- When the JVM terminates, all threads are prevented from executing further Java code, including daemon threads.
+- If an action is partway through running, it may not finish.
 
-Cleaner thread chạy cho đến khi Cleaner itself trở thành phantom reachable và các cleaning action đã đăng ký hoàn tất. Vì vậy, nếu ứng dụng còn cần đăng ký hoặc xử lý cleanup, hãy giữ Cleaner ở một vị trí có vòng đời đủ dài, chẳng hạn một static field dùng chung trong thư viện.
+The Cleaner thread runs until the Cleaner itself becomes phantom reachable and registered cleaning actions finish. Therefore, if the application still needs to register or process cleanups, keep the Cleaner in a location with a sufficiently long lifetime, such as a shared static field in a library.
 
-## 5. Điều gì xảy ra khi gọi System.exit()?
+## 5. What Happens When System.exit() Is Called?
 
-System.exit(status) gọi Runtime.exit(status) và bắt đầu shutdown sequence của JVM. Theo Javadoc của Cleaner, hành vi của Cleaner trong thời gian System.exit() là implementation-specific. Không có bảo đảm cleaning action sẽ được gọi hay không.
+`System.exit(status)` calls `Runtime.exit(status)` and begins the JVM's shutdown sequence. According to the Cleaner Javadoc, the behavior of Cleaner during `System.exit()` is implementation-specific. There is no guarantee whether cleaning actions will be invoked or not.
 
-Điều này có nghĩa:
+This means:
 
-- Một action đang chờ có thể không được bắt đầu.
-- Một action đã bắt đầu có thể không kịp hoàn tất.
-- Kết quả có thể khác nhau giữa các JVM hoặc phiên bản triển khai.
-- Không được dựa vào Cleaner để flush dữ liệu, commit giao dịch hoặc đóng tài nguyên trước khi System.exit() trả quyền điều khiển cho hệ điều hành.
+- A pending action may never be started.
+- An already-started action may not finish in time.
+- Behavior may differ across JVMs or implementation versions.
+- You must not rely on Cleaner to flush data, commit transactions, or close resources before `System.exit()` returns control to the OS.
 
-Shutdown hooks được đăng ký bằng Runtime.addShutdownHook() là một cơ chế khác. Trong shutdown sequence, các hook được khởi chạy theo thứ tự không xác định và chạy đồng thời với các thread còn sống, bao gồm daemon thread. Cleaner không được chuyển thành shutdown hook chỉ vì nó đang có action chờ.
+Shutdown hooks registered with `Runtime.addShutdownHook()` are a different mechanism. During the shutdown sequence, hooks are started in an unspecified order and run concurrently with live threads, including daemon threads. Cleaner is not turned into a shutdown hook merely because it has pending actions.
 
-Nếu cần đóng một tập tài nguyên đã biết trước khi ứng dụng thoát, hãy gọi close() trực tiếp trong luồng điều phối shutdown. Có thể dùng shutdown hook như lớp dự phòng cho việc đóng tài nguyên cấp ứng dụng trong quá trình shutdown bình thường, nhưng hook cũng không bảo đảm chạy khi JVM bị dừng cưỡng bức.
+If you need to close a known set of resources before the application exits, call `close()` directly in the shutdown orchestration flow. Shutdown hooks can be used as a fallback layer for application-level resource closing during normal shutdown, though hooks also are not guaranteed to run when the JVM is forcibly terminated.
 
-## 6. Runtime.halt() và tiến trình bị dừng cưỡng bức
+## 6. Runtime.halt() and Forcibly Terminated Processes
 
-Runtime.getRuntime().halt(status) kết thúc JVM ngay lập tức và không khởi chạy shutdown sequence. Nó không chờ shutdown hooks, Cleaner thread hoặc các action đang chạy.
+`Runtime.getRuntime().halt(status)` terminates the JVM immediately without initiating the shutdown sequence. It does not wait for shutdown hooks, the Cleaner thread, or running actions.
 
-Ngoài ra, JVM có thể bị kết thúc bởi hệ điều hành, ví dụ tín hiệu SIGKILL trên Unix hoặc TerminateProcess trên Windows. Trong trường hợp tiến trình bị abort như vậy, không có bảo đảm shutdown hook được chạy.
+In addition, the JVM can be terminated by the operating system—for example, a `SIGKILL` signal on Unix or `TerminateProcess` on Windows. In such a process abort scenario, there is no guarantee that shutdown hooks will run.
 
-Có thể phân biệt các tình huống:
+The scenarios can be distinguished as follows:
 
-| Tình huống | Shutdown hook | Cleaner action |
+| Scenario | Shutdown hook | Cleaner action |
 |---|---|---|
-| Các non-daemon thread kết thúc bình thường | JVM bắt đầu shutdown sequence | Không có bảo đảm action hoàn tất trước khi JVM dừng |
-| Gọi System.exit() | Các hook được khởi chạy theo thứ tự không xác định | Hành vi implementation-specific, không có bảo đảm action được gọi |
-| Gọi Runtime.halt() | Không khởi chạy shutdown sequence | Không được chờ action chạy |
-| Hệ điều hành buộc tiến trình dừng hoặc JVM abort | Không có bảo đảm hook chạy | Không có bảo đảm cleanup action chạy hoặc hoàn tất |
+| Non-daemon threads finish normally | JVM begins the shutdown sequence | No guarantee actions complete before the JVM stops |
+| Calling System.exit() | Hooks are launched in an unspecified order | Implementation-specific behavior; no guarantee actions are invoked |
+| Calling Runtime.halt() | Does not initiate the shutdown sequence | Does not wait for actions to run |
+| OS forces process termination or JVM abort | No guarantee hooks run | No guarantee cleanup actions run or complete |
 
-Không thể biến Cleaner thành cơ chế lưu dữ liệu cuối cùng hoặc bảo đảm đóng tài nguyên trong mọi kiểu kết thúc tiến trình.
+Cleaner cannot be turned into a mechanism for saving final data or guaranteeing resource closing under every kind of process termination.
 
-## 7. System.gc() và Thread.sleep() không tạo ra bảo đảm
+## 7. System.gc() and Thread.sleep() Create No Guarantees
 
-System.gc() chỉ gợi ý JVM dành nỗ lực cho garbage collection. Javadoc mô tả đây là một yêu cầu best-effort, không phải lệnh buộc garbage collector phải chạy ngay hoặc buộc một đối tượng cụ thể trở thành phantom reachable.
+`System.gc()` only suggests that the JVM expend effort toward garbage collection. The Javadoc describes this as a best-effort request, not a command forcing the garbage collector to run immediately or forcing a specific object to become phantom reachable.
 
-Vì vậy, mẫu code sau không phải cách kiểm tra hợp lệ cho thời điểm Cleaner chạy:
+Therefore, the following code pattern is not a valid way to test when Cleaner runs:
 
 ~~~java
 resource = null;
@@ -128,19 +128,19 @@ Thread.sleep(1000);
 System.out.println("resource must be cleaned");
 ~~~
 
-Đoạn code này có thể chạy mà action chưa được gọi. Thời gian sleep không tạo ra quan hệ bảo đảm với garbage collector hoặc Cleaner thread.
+This code can run without the action having been invoked yet. Sleep duration creates no guarantee relationship with the garbage collector or the Cleaner thread.
 
-Không nên viết unit test yêu cầu Cleaner phải chạy sau một khoảng sleep cố định. Hãy kiểm tra phần cleanup tường minh qua Cleanable.clean() hoặc close(), còn automatic cleanup nên được xem là fallback có thời điểm không xác định.
+Do not write unit tests requiring Cleaner to run after a fixed sleep interval. Test explicit cleanup via `Cleanable.clean()` or `close()`, and treat automatic cleanup as a fallback with non-deterministic timing.
 
-## 8. Cleaning action không được giữ reference đến đối tượng cần dọn
+## 8. The Cleaning Action Must Not Hold a Reference to the Object to Clean
 
-Đây là điều kiện thiết yếu để automatic cleanup có thể xảy ra.
+This is an essential condition for automatic cleanup to be able to occur.
 
-Action không được tham chiếu trực tiếp hoặc gián tiếp đến đối tượng đã đăng ký. Nếu action giữ reference đến owner, owner vẫn reachable và Cleaner không thể tự động kích hoạt action.
+The action must not directly or indirectly reference the registered object. If the action retains a reference to the owner, the owner remains reachable and Cleaner cannot automatically trigger the action.
 
-Một inner class hoặc anonymous class không static có thể giữ reference ngầm đến đối tượng bên ngoài. Lambda cũng có thể capture this nếu code truy cập field hoặc method của owner.
+A non-static inner class or anonymous class can hold an implicit reference to the enclosing object. A lambda can also capture `this` if the code accesses fields or methods of the owner.
 
-Không nên viết:
+Do not write:
 
 ~~~java
 class ResourceOwner {
@@ -156,9 +156,9 @@ class ResourceOwner {
 }
 ~~~
 
-Lambda gọi closeInternal() của instance nên có thể capture ResourceOwner. Reference được giữ bởi cleaning action sẽ ngăn owner trở thành phantom reachable.
+The lambda calls the instance's `closeInternal()`, so it can capture `ResourceOwner`. The reference held by the cleaning action prevents the owner from becoming phantom reachable.
 
-Hãy tách trạng thái tài nguyên ra một static nested class chỉ chứa dữ liệu cần để giải phóng tài nguyên:
+Separate the resource state into a static nested class holding only the data needed to release the resource:
 
 ~~~java
 static final class State implements Runnable {
@@ -179,7 +179,7 @@ static final class State implements Runnable {
 }
 ~~~
 
-Sau đó đăng ký State làm action:
+Then register `State` as the action:
 
 ~~~java
 private static final Cleaner CLEANER = Cleaner.create();
@@ -193,37 +193,37 @@ ResourceOwner(FileChannel channel) {
 }
 ~~~
 
-State là static nested class và không chứa reference đến ResourceOwner. Đây là cấu trúc thường dùng để tránh giữ owner sống ngoài ý muốn.
+`State` is a static nested class and contains no reference to `ResourceOwner`. This is the standard structure used to avoid unintentionally keeping the owner alive.
 
-## 9. Action cần ngắn, không block và chịu được cạnh tranh
+## 9. Actions Should Be Short, Non-Blocking, and Contention-Tolerant
 
-Cleaning action được chạy trên thread của Cleaner. Các action có thể được thực thi đồng thời với những action khác của cùng Cleaner hoặc với hoạt động ứng dụng.
+Cleaning actions run on Cleaner's thread. Actions may execute concurrently with other actions of the same Cleaner or with application activity.
 
-Nếu một action block lâu, nó có thể làm chậm việc xử lý các action khác được đăng ký với cùng Cleaner. Javadoc khuyến nghị action thường nên thực hiện rất nhanh và không block.
+If an action blocks for a long time, it can delay processing of other actions registered with the same Cleaner. The Javadoc recommends that actions should generally execute very quickly and not block.
 
-Nên thiết kế action theo các nguyên tắc:
+Design actions according to these principles:
 
-- Có thể được gọi tối đa một lần và vẫn an toàn nếu close() đã chạy trước đó.
-- Dùng trạng thái atomic hoặc đồng bộ phù hợp để tránh giải phóng cùng tài nguyên hai lần.
-- Không chờ vô hạn trên thread, lock hoặc network operation.
-- Không thực hiện công việc kéo dài như retry network, upload file lớn hoặc chờ phản hồi bên ngoài.
-- Xử lý lỗi bên trong action vì exception do action ném ra sẽ bị Cleaner bỏ qua.
-- Không phụ thuộc vào UI thread, executor hoặc service khác có thể đã ngừng hoạt động.
+- Can be called at most once and remain safe if `close()` has already run earlier.
+- Use atomic state or appropriate synchronization to avoid releasing the same resource twice.
+- Do not wait indefinitely on threads, locks, or network operations.
+- Do not perform long-running work such as network retries, large file uploads, or waiting on external responses.
+- Handle errors inside the action because exceptions thrown by the action are ignored by Cleaner.
+- Do not depend on a UI thread, executor, or other service that may have already stopped.
 
-Cleaner không truyền exception từ action trở lại nơi đã tạo đối tượng. Nếu cần báo lỗi cho caller khi close thất bại, hãy thực hiện thao tác close tường minh trong close() và để phương thức đó trả hoặc ném lỗi phù hợp.
+Cleaner does not propagate exceptions from an action back to where the object was created. If you need to report errors to the caller when close fails, perform the explicit close operation in `close()` and let that method return or throw the appropriate error.
 
-## 10. Dùng AutoCloseable làm đường chính, Cleaner làm fallback
+## 10. Using AutoCloseable as the Primary Path, Cleaner as Fallback
 
-Mẫu thiết kế phù hợp là một lớp vừa triển khai AutoCloseable vừa đăng ký Cleaner:
+The right design pattern is a class that both implements `AutoCloseable` and registers a Cleaner:
 
-1. Lớp sở hữu trạng thái tài nguyên.
-2. Static nested State chứa dữ liệu đủ để giải phóng tài nguyên, không giữ owner.
-3. Cleaner đăng ký owner cùng State.
-4. close() giải phóng tài nguyên một cách tường minh.
-5. close() gọi Cleanable.clean() để hủy đăng ký và bảo đảm action không bị gọi lặp.
-6. Nếu người dùng quên close(), Cleaner có thể gọi State.run() sau khi owner phantom reachable.
+1. The class owns the resource state.
+2. Static nested `State` holds just enough data to release the resource, without holding the owner.
+3. Cleaner registers the owner with `State`.
+4. `close()` releases the resource explicitly.
+5. `close()` calls `Cleanable.clean()` to unregister and ensure the action is not invoked repeatedly.
+6. If the user forgets `close()`, Cleaner can call `State.run()` after the owner becomes phantom reachable.
 
-Ví dụ dưới đây quản lý một FileChannel. AtomicBoolean bảo đảm đường đóng tường minh và đường Cleaner không đóng channel hai lần. Reference.reachabilityFence(this) giữ wrapper reachable đến khi thao tác ghi hoàn tất, tránh việc Cleaner đóng tài nguyên trong lúc method vẫn đang sử dụng nó.
+The example below manages a `FileChannel`. `AtomicBoolean` ensures the explicit close path and the Cleaner path do not close the channel twice. `Reference.reachabilityFence(this)` keeps the wrapper reachable until the write operation completes, preventing Cleaner from closing the resource while the method is still using it.
 
 ~~~java
 import java.io.IOException;
@@ -334,14 +334,14 @@ public class CleanerLifetimeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~bash
 javac --release 9 CleanerLifetimeDemo.java
 java CleanerLifetimeDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 write completed
@@ -350,15 +350,15 @@ resource closed: true
 file size: 5
 ~~~
 
-Ví dụ sử dụng try-with-resources để kiểm tra đường đóng tường minh. Nó không cố ép garbage collector chạy và không khẳng định automatic Cleaner fallback đã được kích hoạt; kiểm tra fallback theo thời gian cố định sẽ không đáng tin cậy.
+The example uses try-with-resources to test the explicit close path. It does not attempt to force the garbage collector to run and does not assert that the automatic Cleaner fallback was triggered; testing fallback against fixed timing would be unreliable.
 
-## 11. Reference.reachabilityFence() và nguy cơ cleanup quá sớm
+## 11. Reference.reachabilityFence() and the Risk of Premature Cleanup
 
-Trong một số lớp quản lý native resource, một method có thể lấy State hoặc native handle từ field rồi tiếp tục sử dụng handle. JIT có thể xác định rằng wrapper không còn được sử dụng sau khi field đã được đọc, dù method vẫn đang làm việc với handle đó.
+In some classes managing native resources, a method may read `State` or a native handle from a field and continue using the handle. The JIT may determine that the wrapper is no longer used after the field has been read, even though the method is still working with that handle.
 
-Nếu wrapper trở thành phantom reachable quá sớm, Cleaner có thể chạy action và giải phóng native resource trong khi method chưa hoàn tất.
+If the wrapper becomes phantom reachable too early, Cleaner may run the action and release the native resource before the method finishes.
 
-Reference.reachabilityFence(object) bảo đảm object vẫn strong reachable cho đến sau lời gọi fence. Vì vậy, có thể đặt nó trong finally ở cuối method cần bảo vệ:
+`Reference.reachabilityFence(object)` ensures that `object` remains strongly reachable until after the fence call. Therefore, it can be placed in a `finally` block at the end of the method to protect:
 
 ~~~java
 void performNativeOperation() {
@@ -370,43 +370,43 @@ void performNativeOperation() {
 }
 ~~~
 
-API này có từ Java 9. Nó chỉ kiểm soát reachability của object; nó không khóa tài nguyên, không đồng bộ thread và không thay thế close().
+This API has been available since Java 9. It only controls object reachability; it does not lock resources, synchronize threads, or replace `close()`.
 
-Không cần đặt reachabilityFence() tùy tiện ở mọi method. Chỉ dùng khi tính đúng đắn phụ thuộc vào việc đối tượng không bị Cleaner xử lý trước khi thao tác với tài nguyên hoàn tất.
+There is no need to place `reachabilityFence()` arbitrarily in every method. Use it only when correctness depends on the object not being processed by Cleaner before operations on the resource complete.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to Handle |
 |---|---|---|
-| Mong Cleaner chạy ngay sau khi gán owner = null | GC có thể chưa chạy hoặc chưa phát hiện phantom reachability | Dùng close() nếu cần giải phóng đúng thời điểm |
-| Gọi System.gc() rồi chờ một khoảng cố định | System.gc() chỉ là best-effort, sleep không bảo đảm Cleaner đã chạy | Không dùng thời gian chờ để kiểm soát cleanup |
-| Dùng Cleaner để đảm bảo cleanup khi System.exit() | Hành vi Cleaner trong System.exit là implementation-specific | Đóng tài nguyên trước khi gọi exit |
-| Nghĩ daemon Cleaner thread giữ JVM sống | Daemon thread không ngăn JVM kết thúc khi non-daemon threads đã kết thúc | Chủ động close trước shutdown |
-| Dùng Runtime.halt() và mong cleanup chạy | halt() bỏ qua shutdown sequence và dừng thread ngay | Không dựa vào Cleaner hoặc shutdown hook trong trường hợp này |
-| Cleaning action capture owner | Owner không trở thành phantom reachable | Dùng static nested State không giữ owner |
-| Cleaning action block lâu | Các action khác cùng Cleaner có thể bị trì hoãn | Giữ action ngắn và không block |
-| Cleaning action ném exception để báo lỗi | Cleaner bỏ qua exception từ action | Báo lỗi trong action bằng logger phù hợp; close() tường minh phải trả lỗi |
-| Không bảo vệ đường close và Cleaner chạy cạnh tranh | Tài nguyên có thể bị đóng hai lần | Dùng trạng thái atomic/idempotent |
-| Tạo Cleaner mới cho từng resource | Tạo nhiều daemon thread không cần thiết | Thường dùng một Cleaner dùng chung cho thư viện hoặc nhóm tài nguyên |
-| Bỏ qua reachabilityFence khi cần | Cleaner có thể chạy khi method vẫn đang sử dụng native resource | Đặt Reference.reachabilityFence(this) trong finally khi cần |
+| Expecting Cleaner to run right after setting owner = null | GC may not have run or detected phantom reachability yet | Use `close()` when timely release is required |
+| Calling System.gc() and waiting a fixed duration | `System.gc()` is best-effort only; sleep does not guarantee Cleaner ran | Do not use wait durations to control cleanup |
+| Using Cleaner to ensure cleanup on System.exit() | Cleaner behavior during `System.exit` is implementation-specific | Close resources before calling exit |
+| Thinking the daemon Cleaner thread keeps the JVM alive | Daemon threads do not prevent JVM termination when non-daemon threads finish | Proactively close before shutdown |
+| Calling Runtime.halt() and expecting cleanup to run | `halt()` skips the shutdown sequence and stops threads immediately | Do not rely on Cleaner or shutdown hooks in this case |
+| Cleaning action captures owner | Owner never becomes phantom reachable | Use a static nested `State` that does not hold the owner |
+| Cleaning action blocks for a long time | Other actions sharing the same Cleaner can be delayed | Keep actions short and non-blocking |
+| Cleaning action throws an exception to report an error | Cleaner ignores exceptions from actions | Report errors inside the action using an appropriate logger; explicit `close()` must return errors |
+| Not guarding concurrent close and Cleaner execution | Resource may be closed twice | Use atomic/idempotent state |
+| Creating a new Cleaner per resource | Creates many unnecessary daemon threads | Typically use a shared Cleaner for a library or group of resources |
+| Omitting reachabilityFence when needed | Cleaner may run while a method is still using the native resource | Place `Reference.reachabilityFence(this)` in `finally` when needed |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Cleaner có từ Java 9 và dùng phantom reachability để kích hoạt cleaning action.
-- Cleaner không bảo đảm thời điểm action chạy; GC và Cleaner thread có thể trì hoãn việc dọn dẹp.
-- Action được gọi tối đa một lần, nhưng không có bảo đảm action được gọi hoặc hoàn tất khi JVM kết thúc.
-- Cleaner.create() dùng daemon thread nên Cleaner không giữ JVM sống.
-- Javadoc quy định hành vi Cleaner trong System.exit() là implementation-specific và không bảo đảm action được gọi.
-- Runtime.halt() bỏ qua shutdown sequence; JVM có thể dừng tất cả thread ngay lập tức.
-- System.gc() là best-effort, không phải cách buộc Cleaner chạy đúng lúc.
-- Cleanable.clean() là cách chủ động yêu cầu action và chỉ gọi action tối đa một lần.
-- Action không được giữ reference đến owner; dùng static nested State.
-- Action nên ngắn, không block, thread-safe và xử lý lỗi bên trong.
-- Dùng AutoCloseable và try-with-resources để giải phóng tài nguyên xác định; Cleaner chỉ là fallback.
-- Dùng Reference.reachabilityFence() khi cần giữ wrapper reachable trong lúc method vẫn sử dụng tài nguyên.
-- Không dựa vào finalization; finalization đã bị deprecated for removal trong các JDK hiện hành.
+- Cleaner was added in Java 9 and uses phantom reachability to trigger cleaning actions.
+- Cleaner does not guarantee when an action runs; GC and the Cleaner thread may delay cleanup.
+- An action is invoked at most once, but there is no guarantee it is invoked or completes when the JVM terminates.
+- `Cleaner.create()` uses a daemon thread, so Cleaner does not keep the JVM alive.
+- The Javadoc specifies that Cleaner behavior during `System.exit()` is implementation-specific and does not guarantee actions are invoked.
+- `Runtime.halt()` skips the shutdown sequence; the JVM can stop all threads immediately.
+- `System.gc()` is best-effort, not a way to force Cleaner to run on time.
+- `Cleanable.clean()` is the proactive way to request the action and invokes the action at most once.
+- The action must not hold a reference to the owner; use a static nested `State`.
+- Actions should be short, non-blocking, thread-safe, and handle errors internally.
+- Use `AutoCloseable` and try-with-resources for deterministic resource release; Cleaner is only a fallback.
+- Use `Reference.reachabilityFence()` when you need to keep the wrapper reachable while a method is still using the resource.
+- Do not rely on finalization; finalization has been deprecated for removal in current JDKs.
 
-## Tài liệu tham khảo
+## References
 
 - [Cleaner — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/ref/Cleaner.html)
 - [Cleaner.Cleanable — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/ref/Cleaner.Cleanable.html)

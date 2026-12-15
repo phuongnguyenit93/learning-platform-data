@@ -1,78 +1,78 @@
-# Quan hệ với ScopedValue và virtual thread
+# Relationship with ScopedValue and Virtual Threads
 
-`ScopedValue`, virtual thread và structured concurrency giải quyết ba phần liên quan của một tác vụ đồng thời. `ScopedValue` truyền context theo dynamic scope mà không phải thêm tham số vào mọi phương thức; virtual thread cung cấp thread nhẹ cho các tác vụ thường chờ I/O; `StructuredTaskScope` nhóm các tác vụ con thành một đơn vị có vòng đời, kết quả và quy tắc hủy rõ ràng.
+`ScopedValue`, virtual threads, and structured concurrency solve three related parts of a concurrent task. `ScopedValue` passes context along a dynamic scope without adding parameters to every method; virtual threads provide lightweight threads for tasks that frequently wait on I/O; `StructuredTaskScope` groups subtasks into a unit with explicit lifecycle, outcome, and cancellation rules.
 
-Khi dùng cùng nhau, thread cha bind context bằng `ScopedValue`, mở `StructuredTaskScope` trong chính phạm vi binding đó, rồi fork các tác vụ con. Mỗi tác vụ con thường chạy trên một virtual thread và kế thừa các binding đã được scope ghi nhận. Nhờ vậy, code trong tác vụ con có thể đọc cùng request context mà không cần truyền context qua từng lời gọi hàm.
+When used together, the parent thread binds context using `ScopedValue`, opens `StructuredTaskScope` within that exact binding extent, and then forks subtasks. Each subtask typically runs on a virtual thread and inherits the bindings captured by the scope. Consequently, code inside subtasks can read the same request context without passing context through every function call.
 
-## 1. Trạng thái API trong Java hiện đại
+## 1. API Status in Modern Java
 
-Ba tính năng có lịch sử và trạng thái khác nhau:
+The three features have different histories and statuses:
 
-| Tính năng | JEP | Phiên bản ổn định / trạng thái hiện tại |
+| Feature | JEP | Stable Version / Current Status |
 | --- | --- | --- |
-| Virtual Threads | JEP 444 | Ổn định từ JDK 21 |
-| Scoped Values | JEP 506 | Ổn định từ JDK 25 |
-| Structured Concurrency | JEP 533, JEP 543 | JDK 27: preview lần thứ bảy; JDK 28: đã được hoàn thiện qua JEP 543 và có trong JDK 28 Early Access |
+| Virtual Threads | JEP 444 | Stable since JDK 21 |
+| Scoped Values | JEP 506 | Stable since JDK 25 |
+| Structured Concurrency | JEP 533, JEP 543 | JDK 27: seventh preview; JDK 28: finalized via JEP 543 and available in JDK 28 Early Access |
 
-Structured Concurrency đã trải qua hai vòng incubator trong JDK 19–20 và bảy vòng preview trong JDK 21–27. JDK 27 là bản GA gần nhất tại thời điểm biên soạn và vẫn yêu cầu bật preview cho `StructuredTaskScope`. JEP 543 đã được tích hợp vào JDK 28 để biến API thành API chính thức, không còn preview; tuy nhiên JDK 28 vẫn là bản Early Access, chưa phải bản GA.
+Structured Concurrency went through two incubator rounds in JDK 19–20 and seven preview rounds in JDK 21–27. JDK 27 is the most recent GA release at the time of writing and still requires enabling preview for `StructuredTaskScope`. JEP 543 has been integrated into JDK 28 to make the API official without preview; however, JDK 28 is still an Early Access build, not yet a GA release.
 
-| Phiên bản | JEP | Trạng thái Structured Concurrency |
+| Version | JEP | Structured Concurrency Status |
 | --- | --- | --- |
-| JDK 19 | JEP 428 | Incubator lần đầu |
-| JDK 20 | JEP 437 | Incubator lần hai |
-| JDK 21 | JEP 453 | Preview lần đầu |
-| JDK 22 | JEP 462 | Preview lần hai |
-| JDK 23 | JEP 480 | Preview lần ba |
-| JDK 24 | JEP 499 | Preview lần thứ tư |
-| JDK 25 | JEP 505 | Preview lần thứ năm |
-| JDK 26 | JEP 525 | Preview lần thứ sáu |
-| JDK 27 | JEP 533 | Preview lần thứ bảy |
-| JDK 28 | JEP 543 | Hoàn thiện API; hiện có trong Early Access |
+| JDK 19 | JEP 428 | First Incubator |
+| JDK 20 | JEP 437 | Second Incubator |
+| JDK 21 | JEP 453 | First Preview |
+| JDK 22 | JEP 462 | Second Preview |
+| JDK 23 | JEP 480 | Third Preview |
+| JDK 24 | JEP 499 | Fourth Preview |
+| JDK 25 | JEP 505 | Fifth Preview |
+| JDK 26 | JEP 525 | Sixth Preview |
+| JDK 27 | JEP 533 | Seventh Preview |
+| JDK 28 | JEP 543 | Finalizes API; currently in Early Access |
 
-Với JDK 27, cần bật `--enable-preview` ở cả compiler và runtime khi dùng `StructuredTaskScope`. Với JDK 28 Early Access có JEP 543, có thể biên dịch và chạy API đã hoàn thiện mà không bật preview. `ScopedValue` và virtual thread vốn đã ổn định, nên bản thân hai API này không cần cờ preview.
+With JDK 27, `--enable-preview` must be enabled at both compile time and runtime when using `StructuredTaskScope`. With JDK 28 Early Access containing JEP 543, you can compile and run the finalized API without enabling preview. `ScopedValue` and virtual threads are already stable, so those two APIs themselves do not need preview flags.
 
-## 2. Vai trò của từng thành phần
+## 2. Role of Each Component
 
-| Thành phần | Trách nhiệm | API thường dùng |
+| Component | Responsibility | Commonly Used APIs |
 | --- | --- | --- |
-| `ScopedValue<T>` | Truyền request context, user identity, tenant hoặc correlation ID theo dynamic scope | `newInstance()`, `where()`, `get()` |
-| Virtual thread | Chạy một tác vụ độc lập với chi phí tài nguyên thấp hơn platform thread | `Thread.ofVirtual()`, `Executors.newVirtualThreadPerTaskExecutor()` |
-| `StructuredTaskScope` | Quản lý nhóm tác vụ con, chờ kết quả, truyền cancellation và giới hạn vòng đời | `open()`, `fork()`, `join()`, `close()` |
+| `ScopedValue<T>` | Passes request context, user identity, tenant, or correlation ID along a dynamic scope | `newInstance()`, `where()`, `get()` |
+| Virtual thread | Runs an independent task with lower resource overhead than a platform thread | `Thread.ofVirtual()`, `Executors.newVirtualThreadPerTaskExecutor()` |
+| `StructuredTaskScope` | Manages a group of subtasks, waits for results, propagates cancellation, and bounds lifetimes | `open()`, `fork()`, `join()`, `close()` |
 
-`StructuredTaskScope` mặc định tạo một virtual thread cho mỗi lần `fork`. Có thể cấu hình một `ThreadFactory` khác nếu cần đặt tên thread hoặc điều chỉnh cách tạo thread. Scope không làm code chạy nhanh hơn về mặt CPU; nó cung cấp cấu trúc quản lý tác vụ và mặc định sử dụng virtual thread để tăng khả năng phục vụ nhiều tác vụ thường xuyên chờ I/O.
+`StructuredTaskScope` creates one virtual thread per `fork` call by default. A different `ThreadFactory` can be configured if threads need to be named or thread creation needs customization. A scope does not make code run faster in terms of CPU; it provides task management structure and uses virtual threads by default to scale to many tasks that frequently wait on I/O.
 
-## 3. Cách ScopedValue được truyền vào tác vụ con
+## 3. How ScopedValue Is Propagated to Subtasks
 
-Việc kế thừa binding diễn ra theo thứ tự cụ thể:
+Binding inheritance happens in a specific order:
 
-1. Thread cha bind một hoặc nhiều key bằng `ScopedValue.where(key, value)`.
-2. Trong lúc binding còn hiệu lực, thread cha mở `StructuredTaskScope`.
-3. Khi scope được mở, nó chụp các binding ScopedValue đang có trên thread cha.
-4. Mỗi lần `fork(...)`, scope tạo một thread cho tác vụ con. Mặc định thread đó là virtual thread và kế thừa các binding đã được chụp.
-5. Code chạy trong tác vụ con có thể gọi `KEY.get()` để đọc giá trị được kế thừa.
-6. `join()` đợi kết quả theo chính sách của scope; `close()` bảo đảm các thread con đã kết thúc trước khi luồng điều khiển rời khỏi scope.
+1. The parent thread binds one or more keys via `ScopedValue.where(key, value)`.
+2. While the binding is active, the parent thread opens `StructuredTaskScope`.
+3. When the scope is opened, it captures the `ScopedValue` bindings currently active on the parent thread.
+4. On each `fork(...)`, the scope creates a thread for the subtask. By default, that thread is a virtual thread and inherits the captured bindings.
+5. Code running inside the subtask can call `KEY.get()` to read the inherited value.
+6. `join()` waits for results according to the scope's policy; `close()` ensures child threads have terminated before control leaves the scope.
 
 ```mermaid
 flowchart TD
-    A[Thread cha] --> B[ScopedValue.where REQUEST = context]
+    A[Parent thread] --> B[ScopedValue.where REQUEST = context]
     B --> C[StructuredTaskScope.open]
-    C --> D[Chụp binding hiện tại]
+    C --> D[Capture current bindings]
     D --> E[fork task A]
     D --> F[fork task B]
-    E --> G[Virtual thread A kế thừa context]
-    F --> H[Virtual thread B kế thừa context]
+    E --> G[Virtual thread A inherits context]
+    F --> H[Virtual thread B inherits context]
     G --> I[REQUEST.get]
     H --> J[REQUEST.get]
-    I --> K[join và xử lý kết quả]
+    I --> K[join and process results]
     J --> K
-    K --> L[close: đợi các tác vụ kết thúc]
+    K --> L[close: wait for tasks to finish]
 ```
 
-Điểm quan trọng là scope chụp binding **khi mở scope**. Các binding đang có tại thời điểm `fork` phải khớp với binding đã chụp. Nếu mở scope trước rồi thay đổi binding trước khi fork, `fork` có thể ném `StructureViolationException`. Vì vậy, hãy mở scope bên trong `run(...)` hoặc `call(...)` đang bind context.
+The crucial point is that the scope captures bindings **when the scope is opened**. Active bindings at `fork` time must match the captured bindings. If the scope is opened first and bindings are changed before forking, `fork` may throw `StructureViolationException`. Therefore, open the scope inside the `run(...)` or `call(...)` that binds the context.
 
-## 4. Ví dụ: chia một request thành hai tác vụ con
+## 4. Example: Splitting a Request into Two Subtasks
 
-Một trang tổng quan cần tải hồ sơ người dùng và quyền truy cập. Cả hai thao tác cần cùng `RequestContext`, nhưng ta không muốn thêm tham số context vào mọi phương thức trong call chain.
+A dashboard page needs to load a user profile and permissions. Both operations need the same `RequestContext`, yet we do not want to add a context parameter to every method in the call chain.
 
 ```java
 import java.util.Set;
@@ -90,12 +90,12 @@ public final class DashboardService {
 
     static Dashboard loadDashboard(RequestContext context) throws Exception {
         return ScopedValue.where(REQUEST, context).call(() -> {
-            // Scope được mở khi REQUEST đã bind.
+            // Scope is opened while REQUEST is already bound.
             try (var scope = StructuredTaskScope.open()) {
                 var profileTask = scope.fork(DashboardService::loadProfile);
                 var permissionsTask = scope.fork(DashboardService::loadPermissions);
 
-                // Chờ cả hai tác vụ thành công hoặc nhận lỗi theo chính sách mặc định.
+                // Wait for both tasks to succeed or handle failure under the default policy.
                 scope.join();
 
                 return new Dashboard(profileTask.get(), permissionsTask.get());
@@ -115,26 +115,26 @@ public final class DashboardService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `REQUEST` là một key ổn định, được khai báo `private static final`.
-- `ScopedValue.where(REQUEST, context).call(...)` bind context trong thời gian lambda chạy.
-- `StructuredTaskScope.open()` được gọi bên trong binding, vì vậy scope chụp đúng context của request.
-- Hai lần `fork(...)` mặc định tạo hai virtual thread. Mỗi thread kế thừa binding `REQUEST`.
-- `loadProfile()` và `loadPermissions()` gọi `REQUEST.get()` trực tiếp, không cần nhận context làm tham số.
-- `join()` chờ kết quả; sau đó `get()` lấy kết quả của các subtask đã hoàn tất thành công.
-- Khi thoát khối `try`, `close()` đợi mọi subtask kết thúc. Sau khi `call(...)` hoàn tất, binding `REQUEST` được khôi phục hoặc trở về trạng thái chưa bind.
+- `REQUEST` is a stable key, declared `private static final`.
+- `ScopedValue.where(REQUEST, context).call(...)` binds the context for the duration of the lambda execution.
+- `StructuredTaskScope.open()` is called inside the binding, so the scope captures the exact request context.
+- The two `fork(...)` calls create two virtual threads by default. Each thread inherits the `REQUEST` binding.
+- `loadProfile()` and `loadPermissions()` call `REQUEST.get()` directly without taking context as a parameter.
+- `join()` waits for results; then `get()` retrieves results from the successfully completed subtasks.
+- When exiting the `try` block, `close()` waits for all subtasks to finish. After `call(...)` completes, the `REQUEST` binding is restored or returned to its unbound state.
 
-Ví dụ dùng chính API `StructuredTaskScope.open()` và `Joiner` của các bản JDK hiện đại. Các ví dụ từ preview cũ dùng constructor công khai hoặc các lớp `ShutdownOnFailure`/`ShutdownOnSuccess` không phải mẫu API cần dùng cho JDK 27/28.
+The example uses the `StructuredTaskScope.open()` and `Joiner` API of modern JDK releases. Examples from old previews using public constructors or `ShutdownOnFailure`/`ShutdownOnSuccess` classes are not the API patterns to use for JDK 27/28.
 
-## 5. Vì sao phải mở scope sau khi bind context?
+## 5. Why Must the Scope Be Opened After Binding Context?
 
-Scope ghi nhận binding tại thời điểm được tạo để bảo đảm thread cha không kết thúc dynamic scope trong khi thread con vẫn cần đọc giá trị đó. JDK kiểm tra binding hiện hành khi fork để tránh trường hợp subtask nhận một binding sắp bị khôi phục.
+The scope captures bindings when created to guarantee that the parent thread does not exit the dynamic scope while child threads still need to read that value. The JDK checks the current bindings on fork to prevent a subtask from receiving a binding about to be restored.
 
-Mẫu đúng:
+Correct pattern:
 
 ```java
-// Giả sử REQUEST và context đã được khai báo trong lớp gọi.
+// Assume REQUEST and context are already declared in the enclosing class.
 ScopedValue.where(REQUEST, context).run(() -> {
     try (var scope = StructuredTaskScope.open()) {
         scope.fork(() -> use(REQUEST.get()));
@@ -143,10 +143,10 @@ ScopedValue.where(REQUEST, context).run(() -> {
 });
 ```
 
-Mẫu sai về cấu trúc:
+Structurally incorrect pattern:
 
 ```java
-// Giả sử REQUEST, context và use(...) đã được khai báo trong lớp gọi.
+// Assume REQUEST, context, and use(...) are already declared in the enclosing class.
 try (var scope = StructuredTaskScope.open()) {
     ScopedValue.where(REQUEST, context).run(() ->
         scope.fork(() -> use(REQUEST.get()))
@@ -155,42 +155,42 @@ try (var scope = StructuredTaskScope.open()) {
 }
 ```
 
-Ở mẫu thứ hai, scope được mở khi `REQUEST` chưa bind. Đến lúc `fork`, binding hiện tại khác với binding mà scope đã chụp; việc fork có thể ném `StructureViolationException`. Ngoài ra, lambda `run(...)` kết thúc trước khi `join()` chạy, nên binding cũng đã hết hiệu lực. Hãy đặt toàn bộ vòng đời của scope bên trong dynamic scope của ScopedValue.
+In the second pattern, the scope is opened while `REQUEST` is unbound. By the time of `fork`, the current binding differs from the binding captured by the scope; forking may throw `StructureViolationException`. Moreover, the `run(...)` lambda finishes before `join()` runs, so the binding has already gone out of scope. Keep the entire lifecycle of the scope inside the dynamic scope of `ScopedValue`.
 
-## 6. Phạm vi kế thừa và rebinding trong tác vụ con
+## 6. Inheritance Scope and Rebinding in Subtasks
 
-Binding được kế thừa theo cây tác vụ có cấu trúc, không chỉ một cấp. Nếu một subtask mở một `StructuredTaskScope` khác, scope lồng nhau sẽ chụp các binding hiện hành của subtask đó, bao gồm binding được kế thừa từ thread cha.
+Bindings are inherited down a structured task tree, not just one level. If a subtask opens another `StructuredTaskScope`, the nested scope captures the current bindings of that subtask, including bindings inherited from the parent thread.
 
-Một subtask cũng có thể bind lại key cho một đoạn xử lý riêng:
+A subtask can also rebind a key for a specific processing segment:
 
 ```java
-// Trong DashboardService ở ví dụ trước; REQUEST đã được khai báo.
+// Inside DashboardService from the previous example; REQUEST is already declared.
 private static void processTenant(RequestContext parentContext) {
     var childContext = new RequestContext(
         parentContext.requestId(), "tenant-preview"
     );
 
     ScopedValue.where(REQUEST, childContext).run(() -> {
-        // REQUEST.get() trả về childContext trong đoạn này.
+        // REQUEST.get() returns childContext within this block.
         processTenantData(REQUEST.get());
     });
 
-    // Sau run(...), binding được kế thừa từ thread cha được khôi phục.
+    // After run(...), the binding inherited from the parent thread is restored.
 }
 ```
 
-Rebinding chỉ thay đổi giá trị trong dynamic scope của thread thực hiện. Các thread con được fork từ một scope khác sẽ kế thừa binding được chụp khi scope đó mở. Không thay đổi binding ở thread cha sau khi mở scope rồi kỳ vọng các subtask đã fork sẽ tự nhận giá trị mới.
+Rebinding only changes the value within the executing thread's dynamic scope. Child threads forked from another scope inherit the bindings captured when that scope opened. Do not rebind on the parent thread after opening a scope and expect already-forked subtasks to automatically pick up the new value.
 
-## 7. Không nhầm kế thừa ScopedValue với việc tạo virtual thread tùy ý
+## 7. Do Not Confuse ScopedValue Inheritance with Arbitrary Virtual Thread Creation
 
-Virtual thread là một loại `Thread`, không tự tạo ra quan hệ cha-con có cấu trúc giữa các tác vụ. `Thread.ofVirtual().start(...)` và `Executors.newVirtualThreadPerTaskExecutor()` giúp chạy tác vụ trên virtual thread, nhưng không cung cấp các bảo đảm `fork`/`join`/`close` của `StructuredTaskScope`.
+A virtual thread is a type of `Thread`; it does not automatically create a structured parent-child relationship between tasks. `Thread.ofVirtual().start(...)` and `Executors.newVirtualThreadPerTaskExecutor()` run tasks on virtual threads, but do not provide the `fork`/`join`/`close` guarantees of `StructuredTaskScope`.
 
-Đặc biệt, không nên giả định một virtual thread được tạo tùy ý hoặc một tác vụ gửi vào executor sẽ tự kế thừa binding `ScopedValue` của thread gửi tác vụ. API `Thread` có quy tắc riêng cho `InheritableThreadLocal`; đó không phải cơ chế kế thừa ScopedValue. Cơ chế kế thừa ScopedValue được bảo đảm trong trường hợp `StructuredTaskScope` chụp binding khi mở scope và truyền binding đó cho các subtask được fork.
+In particular, do not assume an arbitrarily created virtual thread or a task submitted to an executor will automatically inherit the submitting thread's `ScopedValue` bindings. The `Thread` API has separate rules for `InheritableThreadLocal`; that is not the `ScopedValue` inheritance mechanism. `ScopedValue` inheritance is guaranteed when `StructuredTaskScope` captures bindings at scope open and propagates them to forked subtasks.
 
-Nếu dùng executor hoặc tạo thread độc lập, hãy truyền context như một tham số tường minh, hoặc bind lại giá trị trong chính tác vụ con:
+If using an executor or spawning an independent thread, pass the context as an explicit parameter, or rebind the value inside the child task itself:
 
 ```java
-// Trong lớp có key REQUEST và phương thức processRequest().
+// In a class having key REQUEST and method processRequest().
 RequestContext captured = REQUEST.get();
 
 Thread.ofVirtual().start(() ->
@@ -198,94 +198,94 @@ Thread.ofVirtual().start(() ->
 );
 ```
 
-Ví dụ này chủ động lấy context ở thread cha rồi bind lại trong virtual thread mới. Tuy nhiên, nó vẫn không tự cung cấp chính sách chờ, gom lỗi và hủy nhóm tác vụ. Nếu các tác vụ có quan hệ cha-con và phải kết thúc cùng nhau, `StructuredTaskScope` thể hiện quan hệ đó rõ ràng hơn.
+This example explicitly captures the context on the parent thread and rebinds it inside the new virtual thread. However, it still does not automatically provide waiting, error aggregation, and group cancellation policies. If tasks have a parent-child relationship and must finish together, `StructuredTaskScope` expresses that relationship much more clearly.
 
-## 8. Cancellation, lỗi và vòng đời virtual thread
+## 8. Cancellation, Failures, and Virtual Thread Lifecycle
 
-Với `StructuredTaskScope.open()` mặc định:
+With the default `StructuredTaskScope.open()`:
 
-- `join()` đợi các subtask hoàn tất.
-- Nếu mọi subtask thành công, `join()` trả về bình thường.
-- Nếu một subtask thất bại, scope hủy các subtask còn lại và `join()` ném `ExecutionException` với lỗi của một subtask làm cause.
-- Khi khối `try` kết thúc, `close()` đợi các thread con đã kết thúc trước khi thread cha tiếp tục.
-- Nếu thread cha bị interrupt khi đang `join()`, `join()` ném `InterruptedException`.
+- `join()` waits for subtasks to complete.
+- If all subtasks succeed, `join()` returns normally.
+- If one subtask fails, the scope cancels remaining subtasks and `join()` throws `ExecutionException` with one subtask's error as its cause.
+- When the `try` block exits, `close()` waits until child threads have finished before the parent thread proceeds.
+- If the parent thread is interrupted while in `join()`, `join()` throws `InterruptedException`.
 
-Cancellation thường gửi interrupt đến thread đang chạy subtask. Vì vậy, code subtask phải phản hồi interrupt và kết thúc sớm. Một tác vụ mắc kẹt trong lời gọi không thể interrupt có thể khiến `close()` chờ rất lâu, thậm chí vô thời hạn.
+Cancellation typically sends an interrupt to threads running subtasks. Therefore, subtask code must respond to interrupts and exit early. A task stuck in an uninterruptible call can cause `close()` to wait for a very long time, or even indefinitely.
 
-Có thể dùng `Joiner` để chọn chính sách khác, ví dụ lấy kết quả đầu tiên thành công hoặc thu thập tất cả kết quả thành công. Có thể cấu hình timeout cho scope bằng `withTimeout(...)`; timeout sẽ hủy các subtask chưa hoàn tất và được thể hiện qua `CancelledByTimeoutException` trong kết quả lỗi của `join()`.
+You can use `Joiner` to select a different policy, such as taking the first successful result or collecting all successful results. A scope timeout can be configured via `withTimeout(...)`; timing out cancels incomplete subtasks and is surfaced via `CancelledByTimeoutException` in the failure outcome of `join()`.
 
-## 9. Dữ liệu ScopedValue phải an toàn khi chia sẻ
+## 9. ScopedValue Data Must Be Safe for Sharing
 
-ScopedValue giới hạn thời gian và phạm vi binding của một tham chiếu. Nó không sao chép object và cũng không làm object trở thành immutable. Khi nhiều virtual thread đọc cùng một giá trị được kế thừa, hãy dùng object immutable như `record`, hoặc đồng bộ tất cả truy cập nếu object cần mutable.
+`ScopedValue` bounds the lifetime and scope of a reference binding. It does not copy objects, nor does it make objects immutable. When multiple virtual threads read the same inherited value, use an immutable object such as a `record`, or synchronize all access if the object must be mutable.
 
-Ví dụ `RequestContext` trong bài là record với các thành phần `String`, phù hợp để chia sẻ chỉ đọc. Tránh bind một đối tượng context mutable rồi để nhiều subtask cùng sửa các trường của nó mà không có đồng bộ.
+The `RequestContext` example in this article is a record with `String` components, making it suitable for read-only sharing. Avoid binding a mutable context object and letting multiple subtasks modify its fields concurrently without synchronization.
 
-Key cũng là capability để đọc giá trị. Hãy giới hạn quyền truy cập key bằng `private static final` và cung cấp phương thức đọc có chủ đích nếu các package khác cần context. Không công khai key rộng hơn mức cần thiết.
+Keys are also capabilities to read values. Restrict key access using `private static final` and provide purposeful accessor methods if other packages need the context. Do not expose keys more broadly than necessary.
 
-## 10. Virtual thread phù hợp với loại công việc nào?
+## 10. Which Workloads Fit Virtual Threads?
 
-Virtual thread hữu ích nhất cho ứng dụng có nhiều tác vụ đồng thời nhưng phần lớn thời gian chờ I/O, ví dụ gọi HTTP service, truy vấn cơ sở dữ liệu hoặc đọc/ghi socket. Khi virtual thread bị treo tại một thao tác I/O hỗ trợ, runtime có thể tạm dừng nó và dùng carrier thread cho virtual thread khác.
+Virtual threads are most useful for applications with many concurrent tasks that spend most of their time waiting on I/O, such as calling HTTP services, querying databases, or reading/writing sockets. When a virtual thread blocks on a supported I/O operation, the runtime can park it and use the carrier thread for another virtual thread.
 
-Virtual thread không làm một đoạn tính toán CPU-bound chạy nhanh hơn. Nếu mỗi subtask chủ yếu tính toán dài, số tác vụ chạy đồng thời vẫn cần được giới hạn theo năng lực CPU. Đừng tạo hàng triệu tác vụ CPU-bound chỉ vì virtual thread nhẹ.
+Virtual threads do not make a CPU-bound computation run faster. If each subtask performs mostly long computations, the number of concurrent tasks still needs to be bounded to CPU capacity. Do not spawn millions of CPU-bound tasks just because virtual threads are lightweight.
 
-Structured concurrency giúp tổ chức vòng đời và chính sách lỗi; virtual thread giúp mở rộng số tác vụ chờ I/O; ScopedValue giúp truyền context trong cây tác vụ. Ba tính năng bổ trợ nhau nhưng không thay thế vai trò của nhau.
+Structured concurrency organizes lifecycles and failure policies; virtual threads scale I/O-waiting tasks; ScopedValue propagates context across the task tree. The three features complement each other without replacing one another's roles.
 
-## 11. Cấu hình theo JDK mục tiêu
+## 11. Configuration by Target JDK
 
-### JDK 27 — Structured Concurrency vẫn là preview
+### JDK 27 — Structured Concurrency Is Still Preview
 
-JDK 27 phát hành JEP 533, preview lần thứ bảy. Cần bật preview ở cả hai bước:
+JDK 27 ships JEP 533, the seventh preview. Preview must be enabled in both steps:
 
 ```bash
 javac --enable-preview --release 27 -d out DashboardService.java
 java --enable-preview -cp out DashboardService
 ```
 
-### JDK 28 Early Access — API đã được hoàn thiện
+### JDK 28 Early Access — API Has Been Finalized
 
-JEP 543 hoàn thiện Structured Concurrency trong JDK 28 mà không thay đổi API so với preview thứ bảy của JDK 27. Trên bản JDK 28 Early Access có tích hợp JEP 543, bỏ `--enable-preview`:
+JEP 543 finalizes Structured Concurrency in JDK 28 without changing the API relative to JDK 27's seventh preview. On JDK 28 Early Access builds with JEP 543 integrated, omit `--enable-preview`:
 
 ```bash
 javac --release 28 -d out DashboardService.java
 java -cp out DashboardService
 ```
 
-JDK 28 vẫn là Early Access tại thời điểm biên soạn, vì vậy hãy kiểm tra build và lịch phát hành trước khi chọn nó làm runtime production. Nếu triển khai trên JDK 27 GA, `StructuredTaskScope` vẫn chịu trạng thái preview của JDK 27.
+JDK 28 is still Early Access at the time of writing, so check build status and release schedule before selecting it as a production runtime. If deploying on JDK 27 GA, `StructuredTaskScope` remains subject to JDK 27's preview status.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-- **Mở scope trước khi bind ScopedValue:** scope chụp binding quá sớm; `fork` có thể phát hiện binding khác và ném `StructureViolationException`.
-- **Cho rằng mọi virtual thread đều tự nhận context:** chỉ dựa vào cơ chế kế thừa của `StructuredTaskScope`; với thread/executor độc lập, truyền hoặc bind context rõ ràng.
-- **Thoát khỏi binding trước khi scope đóng:** các subtask có thể còn chạy khi binding cha đã kết thúc. Đặt scope hoàn toàn bên trong `run(...)` hoặc `call(...)`.
-- **Bind object mutable rồi sửa đồng thời:** ScopedValue chỉ chia sẻ tham chiếu; dùng object immutable hoặc đồng bộ truy cập.
-- **Bỏ qua interrupt:** subtask không phản hồi interrupt có thể giữ scope mở lâu khi cancellation hoặc close.
-- **Dùng virtual thread cho tính toán CPU-bound không giới hạn:** virtual thread tăng khả năng phục vụ tác vụ chờ I/O, không tăng số lõi CPU.
-- **Dùng API StructuredTaskScope từ preview quá cũ:** dùng `StructuredTaskScope.open(...)`, `fork`, `join`, `Joiner` của JDK 27/28; các constructor và lớp `ShutdownOnFailure`/`ShutdownOnSuccess` thuộc dạng API cũ.
-- **Dùng `--enable-preview` trên JDK 28 cho StructuredTaskScope:** JEP 543 đã hoàn thiện API trong JDK 28; preview flag không còn cần cho API này trên JDK 28.
+- **Opening a scope before binding ScopedValue:** the scope captures bindings too early; `fork` may detect different bindings and throw `StructureViolationException`.
+- **Assuming every virtual thread automatically receives context:** rely only on `StructuredTaskScope`'s inheritance mechanism; for standalone threads/executors, pass or bind context explicitly.
+- **Exiting a binding before the scope closes:** subtasks may still be running when the parent binding ends. Place the scope completely inside `run(...)` or `call(...)`.
+- **Binding a mutable object and mutating it concurrently:** ScopedValue only shares a reference; use immutable objects or synchronize access.
+- **Ignoring interrupts:** subtasks unresponsive to interrupts can keep the scope open for a long time during cancellation or closing.
+- **Using virtual threads for unbounded CPU-bound computation:** virtual threads increase concurrency for I/O-waiting tasks, not the number of CPU cores.
+- **Using StructuredTaskScope APIs from very old previews:** use `StructuredTaskScope.open(...)`, `fork`, `join`, and `Joiner` of JDK 27/28; constructors and `ShutdownOnFailure`/`ShutdownOnSuccess` belong to the old API form.
+- **Using `--enable-preview` on JDK 28 for StructuredTaskScope:** JEP 543 finalized the API in JDK 28; the preview flag is no longer needed for this API on JDK 28.
 
-## 13. Quy trình thiết kế một nhóm tác vụ có context
+## 13. Process for Designing a Context-Aware Task Group
 
-1. Xác định context cần chia sẻ và tạo một key `private static final ScopedValue<Context>`.
-2. Dùng record hoặc object immutable để biểu diễn context.
-3. Bind context ở ranh giới request bằng `ScopedValue.where(key, value)`.
-4. Mở `StructuredTaskScope` bên trong binding để scope chụp đúng context.
-5. Fork từng thao tác độc lập; mặc định mỗi subtask chạy trên một virtual thread và có thể đọc context qua key.
-6. Chọn chính sách `Joiner` phù hợp với yêu cầu: cần tất cả kết quả, kết quả đầu tiên thành công hay chính sách riêng.
-7. Gọi `join()` và xử lý kết quả/lỗi; bảo đảm subtask phản hồi interrupt.
-8. Để `close()` hoàn tất trước khi binding kết thúc.
-9. Chọn JDK mục tiêu và cấu hình preview chính xác: JDK 27 cần preview cho StructuredTaskScope; JDK 28 có JEP 543 hoàn thiện không cần preview.
+1. Identify the context to share and create a `private static final ScopedValue<Context>` key.
+2. Use a record or immutable object to represent the context.
+3. Bind the context at the request boundary with `ScopedValue.where(key, value)`.
+4. Open `StructuredTaskScope` inside the binding so the scope captures the proper context.
+5. Fork each independent operation; by default each subtask runs on a virtual thread and can read context via the key.
+6. Choose a `Joiner` policy matching the requirement: all results, first successful result, or a custom policy.
+7. Call `join()` and handle results/errors; ensure subtasks respond to interrupts.
+8. Let `close()` finish before the binding terminates.
+9. Select the target JDK and configure preview accurately: JDK 27 needs preview for StructuredTaskScope; JDK 28 with finalized JEP 543 does not need preview.
 
-Khi phối hợp đúng, ScopedValue truyền context xuyên qua các lời gọi và các subtask, virtual thread thực thi những tác vụ chờ I/O với khả năng mở rộng cao, còn StructuredTaskScope bảo đảm nhóm tác vụ có vòng đời, cancellation và kết quả được quản lý cùng nhau.
+When coordinated properly, ScopedValue propagates context across calls and subtasks, virtual threads execute I/O-waiting tasks with high scalability, and StructuredTaskScope ensures the task group has its lifecycle, cancellation, and results managed together.
 
-## Tài liệu tham khảo
+## References
 
-- [ScopedValue — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html) — binding theo dynamic scope và API ScopedValue ổn định từ JDK 25.
-- [StructuredTaskScope — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — preview thứ bảy, virtual thread mặc định, inheritance của ScopedValue, `fork`, `join`, `close` và `Joiner`.
-- [StructuredTaskScope — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — API đã hoàn thiện, cách kế thừa ScopedValue và hợp đồng hiện hành.
-- [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543) — hoàn thiện Structured Concurrency trong JDK 28.
-- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — preview cuối cùng trong JDK 27.
-- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — Scoped Values trở thành API ổn định trong JDK 25.
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — Virtual Threads ổn định trong JDK 21.
-- [Virtual Threads — Java SE 27 Guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — đặc điểm, cách tạo và trường hợp sử dụng virtual thread.
-- [Thread — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/lang/Thread.html) — tạo virtual thread và các cơ chế kế thừa khi tạo thread.
-- [JDK 28 Release Schedule](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — trạng thái phát hành JDK 28.
+- [ScopedValue — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html) — dynamic-scope binding and stable ScopedValue API since JDK 25.
+- [StructuredTaskScope — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — seventh preview, default virtual threads, ScopedValue inheritance, `fork`, `join`, `close`, and `Joiner`.
+- [StructuredTaskScope — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — finalized API, ScopedValue inheritance, and current contract.
+- [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543) — finalizing Structured Concurrency in JDK 28.
+- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — final preview in JDK 27.
+- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — Scoped Values becoming a stable API in JDK 25.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — Virtual Threads stable in JDK 21.
+- [Virtual Threads — Java SE 27 Guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — characteristics, creation, and use cases for virtual threads.
+- [Thread — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/lang/Thread.html) — creating virtual threads and inheritance mechanisms on thread creation.
+- [JDK 28 Release Schedule](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — JDK 28 release status.

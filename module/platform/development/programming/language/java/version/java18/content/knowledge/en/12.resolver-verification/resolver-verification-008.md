@@ -1,46 +1,46 @@
-# Kiểm thử tra cứu ngược thành công, không có hostname và địa chỉ byte sai độ dài
+# Testing Successful Reverse Lookups, Unmapped Addresses, and Invalid Byte-Length Addresses
 
-## 1. Mục tiêu và hợp đồng cần kiểm tra
+## 1. Objective and Contract to Verify
 
-Java 18 đưa vào **Internet-Address Resolution SPI** theo JEP 418. Trên JDK hiện đại, `InetAddress` chuyển việc phân giải tên và địa chỉ cho resolver hệ thống; ứng dụng có thể thay resolver tích hợp bằng một implementation của `InetAddressResolverProvider`.
+Java 18 introduced the **Internet-Address Resolution SPI** under JEP 418. On modern JDKs, `InetAddress` delegates name and address resolution to the system-wide resolver; applications can replace the built-in resolver with an `InetAddressResolverProvider` implementation.
 
-Bài này tập trung vào phương thức:
+This lesson focuses on the method:
 
 ```java
 String lookupByAddress(byte[] addr) throws UnknownHostException;
 ```
 
-Đây là phép tra cứu ngược: nhận byte IP thô và trả về hostname tương ứng. Hợp đồng của JDK 25 quy định:
+This is a reverse lookup: it takes raw IP bytes and returns the corresponding hostname. The JDK 25 contract specifies:
 
-- `addr` dùng **network byte order**: byte có trọng số cao nhất ở vị trí `addr[0]`.
-- IPv4 phải có đúng 4 byte.
-- IPv6 phải có đúng 16 byte.
-- Không tìm được hostname cho một địa chỉ hợp lệ thì ném `UnknownHostException`.
-- Độ dài không phải 4 hoặc 16 thì ném `IllegalArgumentException`.
-- `addr == null` thì ném `NullPointerException`.
+- `addr` uses **network byte order**: the highest-order byte is at `addr[0]`.
+- IPv4 must be exactly 4 bytes.
+- IPv6 must be exactly 16 bytes.
+- If no hostname is found for a valid address, throw `UnknownHostException`.
+- If the length is neither 4 nor 16, throw `IllegalArgumentException`.
+- If `addr == null`, throw `NullPointerException`.
 
-Cần kiểm tra riêng ba nhóm kết quả: tìm được tên, địa chỉ hợp lệ nhưng không có tên, và đầu vào sai cấu trúc. Không gộp chúng thành một lỗi chung vì mỗi trường hợp có ý nghĩa khác nhau đối với caller.
+You must test three outcome groups separately: name found, valid address without a name, and structurally invalid input. Do not collapse them into one generic error because each case has a distinct meaning for callers.
 
-## 2. Bộ dữ liệu kiểm thử cố định
+## 2. Fixed Test Dataset
 
-Dùng các địa chỉ dành riêng cho tài liệu:
+Use documentation-reserved addresses:
 
-| Trường hợp | Byte IP | Kết quả mong đợi |
+| Case | IP Bytes | Expected Result |
 | --- | --- | --- |
-| IPv4 có hostname | `192.0.2.42` | `api.reverse.qa.invalid` |
-| IPv6 có hostname | `2001:db8::42` | `db.reverse.qa.invalid` |
-| IPv4 hợp lệ, không có hostname | `192.0.2.99` | `UnknownHostException` |
-| IPv6 hợp lệ, không có hostname | `2001:db8::99` | `UnknownHostException` |
-| Byte array sai độ dài | 0, 3, 5, 15 hoặc 17 byte | `IllegalArgumentException` |
-| Tham số null | `null` | `NullPointerException` |
+| IPv4 with hostname | `192.0.2.42` | `api.reverse.qa.invalid` |
+| IPv6 with hostname | `2001:db8::42` | `db.reverse.qa.invalid` |
+| Valid IPv4 without hostname | `192.0.2.99` | `UnknownHostException` |
+| Valid IPv6 without hostname | `2001:db8::99` | `UnknownHostException` |
+| Byte array of wrong length | 0, 3, 5, 15, or 17 bytes | `IllegalArgumentException` |
+| Null argument | `null` | `NullPointerException` |
 
-Miền `.invalid` được dành riêng; `192.0.2.0/24` và `2001:db8::/32` là các dải địa chỉ dùng trong tài liệu. Bài kiểm thử không cần DNS công cộng hoặc kết nối tới endpoint thật.
+The `.invalid` domain is reserved; `192.0.2.0/24` and `2001:db8::/32` are ranges reserved for documentation. The test requires no public DNS or connections to real endpoints.
 
-Một IP hợp lệ về cấu trúc chưa chắc có hostname. Độ dài 4/16 byte chỉ xác định đây là một địa chỉ IPv4/IPv6 hợp lệ về mặt biểu diễn; resolver vẫn phải tìm được bản ghi tương ứng mới trả về tên.
+A structurally valid IP does not necessarily have a hostname. A 4- or 16-byte length only establishes that the value is a valid IPv4/IPv6 representation; the resolver must still locate a matching record before returning a name.
 
-## 3. Resolver tra cứu ngược và forward xác nhận
+## 3. Resolver for Reverse Lookup and Forward Confirmation
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 reverse-lookup-contract/
@@ -52,7 +52,7 @@ reverse-lookup-contract/
     java.net.spi.InetAddressResolverProvider
 ```
 
-Tạo `src/demo/resolver/ReverseFixtureResolver.java`:
+Create `src/demo/resolver/ReverseFixtureResolver.java`:
 
 ```java
 package demo.resolver;
@@ -100,10 +100,10 @@ public final class ReverseFixtureResolver implements InetAddressResolver {
     public String lookupByAddress(byte[] addr) throws UnknownHostException {
         Objects.requireNonNull(addr, "addr");
 
-        // Kiểm tra độ dài trước khi so sánh dữ liệu.
+        // Validate length before comparing address bytes.
         if (addr.length != 4 && addr.length != 16) {
             throw new IllegalArgumentException(
-                    "Địa chỉ IP phải có 4 hoặc 16 byte");
+                    "IP address must contain 4 or 16 bytes");
         }
 
         publish("reverse.count", reverseCount.incrementAndGet());
@@ -116,7 +116,7 @@ public final class ReverseFixtureResolver implements InetAddressResolver {
         }
 
         throw new UnknownHostException(
-                "Không có hostname cho địa chỉ " + Arrays.toString(addr));
+                "No hostname for address " + Arrays.toString(addr));
     }
 
     @Override
@@ -143,18 +143,18 @@ public final class ReverseFixtureResolver implements InetAddressResolver {
             throw new UnknownHostException(host);
         }
 
-        // Không gọi resolver lần nữa: tạo đối tượng trực tiếp từ byte fixture.
+        // Do not call resolver again: construct directly from fixture bytes.
         return Stream.of(InetAddress.getByAddress(host, address));
     }
 }
 ```
 
-Resolver kiểm tra độ dài trước, rồi mới tìm mapping. Nhờ thứ tự này, một mảng 3 byte luôn tạo `IllegalArgumentException`; nó không bị hiểu nhầm thành một địa chỉ hợp lệ nhưng không có hostname.
+The resolver validates length first, then looks up the mapping. Because of this ordering, a 3-byte array always produces `IllegalArgumentException`; it is never mistaken for a valid address lacking a hostname.
 
-`lookupByName` cũng được cài đặt vì `InetAddress.getCanonicalHostName()` có bước xác minh ngược: sau khi resolver trả hostname từ IP, `InetAddress` phân giải hostname đó theo chiều thuận và kiểm tra có nhận lại đúng địa chỉ ban đầu hay không. Bước này giúp hạn chế kết quả reverse mapping không nhất quán.
-## 4. Đăng ký resolver để kiểm tra qua InetAddress
+`lookupByName` is also implemented because `InetAddress.getCanonicalHostName()` performs a forward verification step: after the resolver returns a hostname for an IP, `InetAddress` resolves that hostname forward and verifies that it yields the original address. This step helps prevent inconsistent reverse mappings.
+## 4. Registering the Resolver for Testing via InetAddress
 
-Tạo `src/demo/resolver/ReverseFixtureProvider.java`:
+Create `src/demo/resolver/ReverseFixtureProvider.java`:
 
 ```java
 package demo.resolver;
@@ -184,23 +184,23 @@ public final class ReverseFixtureProvider extends InetAddressResolverProvider {
 }
 ```
 
-Tạo service descriptor không có đuôi mở rộng:
+Create a service descriptor without a file extension:
 
 ```text
 resources/META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung tệp:
+File contents:
 
 ```text
 demo.resolver.ReverseFixtureProvider
 ```
 
-Descriptor phải nằm ở gốc classpath output dưới `META-INF/services`. Trong JAR, đường dẫn này cũng phải nằm ở gốc archive. Bài dùng classpath directory để tập trung vào hợp đồng reverse lookup; cách đóng gói JAR dùng cùng một service descriptor.
+The descriptor must sit at the root of the classpath output under `META-INF/services`. In a JAR, this path must likewise be at the archive root. The lesson uses a classpath directory to keep focus on the reverse-lookup contract; JAR packaging uses the exact same service descriptor.
 
-## 5. Kiểm thử trực tiếp hợp đồng lookupByAddress
+## 5. Directly Testing the lookupByAddress Contract
 
-Tạo `src/demo/resolver/ReverseLookupCheck.java`:
+Create `src/demo/resolver/ReverseLookupCheck.java`:
 
 ```java
 package demo.resolver;
@@ -235,9 +235,9 @@ public final class ReverseLookupCheck {
         try {
             resolver.lookupByAddress(address);
             throw new AssertionError(
-                    "Phải ném UnknownHostException cho địa chỉ không có hostname");
+                    "Must throw UnknownHostException for unmapped address");
         } catch (UnknownHostException expected) {
-            // Kết quả mong đợi.
+            // Expected outcome.
         }
     }
 
@@ -246,24 +246,24 @@ public final class ReverseLookupCheck {
         try {
             resolver.lookupByAddress(address);
             throw new AssertionError(
-                    "Phải ném IllegalArgumentException cho length=" + length);
+                    "Must throw IllegalArgumentException for length=" + length);
         } catch (IllegalArgumentException expected) {
-            // Kết quả mong đợi.
+            // Expected outcome.
         } catch (UnknownHostException unexpected) {
             throw new AssertionError(
-                    "Độ dài sai phải được phát hiện trước bước tra cứu", unexpected);
+                    "Invalid length must be detected before lookup", unexpected);
         }
     }
 
     private static void expectNull(ReverseFixtureResolver resolver) {
         try {
             resolver.lookupByAddress(null);
-            throw new AssertionError("addr=null phải ném NullPointerException");
+            throw new AssertionError("addr=null must throw NullPointerException");
         } catch (NullPointerException expected) {
-            // Kết quả mong đợi.
+            // Expected outcome.
         } catch (UnknownHostException unexpected) {
             throw new AssertionError(
-                    "NullPointerException phải được phát hiện trước tra cứu",
+                    "NullPointerException must be detected before lookup",
                     unexpected);
         }
     }
@@ -272,40 +272,40 @@ public final class ReverseLookupCheck {
             InetAddress address, String expectedLiteral) {
         String actual = address.getCanonicalHostName();
         require(expectedLiteral.equals(actual),
-                "Khi reverse lookup thất bại, facade phải trả IP literal; actual="
+                "When reverse lookup fails, facade must return IP literal; actual="
                         + actual);
     }
 
     public static void main(String[] args) throws Exception {
         ReverseFixtureResolver resolver = new ReverseFixtureResolver();
 
-        // A. Reverse lookup thành công với IPv4 và IPv6.
+        // A. Successful reverse lookup for IPv4 and IPv6.
         require("api.reverse.qa.invalid".equals(
                         resolver.lookupByAddress(IPV4)),
-                "Sai hostname IPv4");
+                "Wrong IPv4 hostname");
         require("db.reverse.qa.invalid".equals(
                         resolver.lookupByAddress(IPV6)),
-                "Sai hostname IPv6");
+                "Wrong IPv6 hostname");
 
-        // B. Địa chỉ đúng độ dài nhưng không có hostname.
+        // B. Valid-length address without a hostname.
         expectUnknown(resolver, UNKNOWN_IPV4);
         expectUnknown(resolver, UNKNOWN_IPV6);
 
-        // C. Độ dài không phải 4 hoặc 16 byte.
+        // C. Length other than 4 or 16 bytes.
         for (int length : new int[] {0, 3, 5, 15, 17}) {
             expectIllegalLength(resolver, new byte[length], length);
         }
 
-        // D. Tham số null.
+        // D. Null argument.
         expectNull(resolver);
 
-        // E. InetAddress.getByAddress có hợp đồng riêng: length sai là UnknownHostException.
+        // E. InetAddress.getByAddress has its own contract: wrong length throws UnknownHostException.
         try {
             InetAddress.getByAddress(new byte[3]);
             throw new AssertionError(
-                    "InetAddress.getByAddress phải từ chối byte array sai độ dài");
+                    "InetAddress.getByAddress must reject wrong-length byte array");
         } catch (UnknownHostException expected) {
-            // Khác với IllegalArgumentException của resolver SPI.
+            // Differs from resolver SPI's IllegalArgumentException.
         }
 
         System.out.println("PASS: IPv4 reverse mapping");
@@ -315,31 +315,31 @@ public final class ReverseLookupCheck {
         System.out.println("PASS: null address");
         System.out.println("PASS: InetAddress.getByAddress invalid length contract");
 
-        // E. Kiểm tra facade InetAddress với resolver đã đăng ký.
-        // getByAddress(byte[]) tạo đối tượng từ byte thô, không làm reverse lookup.
+        // E. Test InetAddress facade with registered resolver.
+        // getByAddress(byte[]) creates an object from raw bytes without reverse lookup.
         InetAddress known = InetAddress.getByAddress(IPV4);
         String canonical = known.getCanonicalHostName();
         require("api.reverse.qa.invalid".equals(canonical),
-                "getCanonicalHostName phải trả hostname đã xác minh: "
+                "getCanonicalHostName must return verified hostname: "
                         + canonical);
 
-        // F. Facade không ném UnknownHostException ra caller.
-        // Khi resolver không tìm được tên, getCanonicalHostName trả IP literal.
+        // F. Facade does not throw UnknownHostException to caller.
+        // When the resolver finds no name, getCanonicalHostName returns IP literal.
         InetAddress unknown = InetAddress.getByAddress(UNKNOWN_IPV4);
         expectUnknownFacade(unknown, unknown.getHostAddress());
 
         require("true".equals(
                         System.getProperty(PREFIX + "provider.constructed")),
-                "InetAddress chưa tạo provider");
+                "InetAddress did not instantiate provider");
         require("1".equals(
                         System.getProperty(PREFIX + "provider.get.count")),
-                "InetAddress chưa cài resolver từ provider");
+                "InetAddress did not install resolver from provider");
         require("2".equals(
                         System.getProperty(PREFIX + "reverse.count")),
-                "Facade phải thực hiện hai reverse lookup");
+                "Facade must perform two reverse lookups");
         require("1".equals(
                         System.getProperty(PREFIX + "forward.count")),
-                "Reverse thành công phải có forward confirmation");
+                "Successful reverse must include forward confirmation");
 
         System.out.println("PASS: InetAddress.getCanonicalHostName reverse success");
         System.out.println("PASS: InetAddress fallback to textual IP");
@@ -348,10 +348,10 @@ public final class ReverseLookupCheck {
 }
 ```
 
-Các test trực tiếp gọi `ReverseFixtureResolver.lookupByAddress` để xác nhận đúng ngoại lệ theo hợp đồng. Các test facade dùng `InetAddress.getByAddress(byte[])` để tạo đối tượng IP chưa có hostname, sau đó gọi `getCanonicalHostName()` để kích hoạt resolver hệ thống.
-## 6. Biên dịch và chạy trên JDK 18+
+Direct tests call `ReverseFixtureResolver.lookupByAddress` to assert the exact exceptions specified by the contract. Facade tests use `InetAddress.getByAddress(byte[])` to construct IP objects without a pre-attached hostname, then call `getCanonicalHostName()` to trigger the system-wide resolver.
+## 6. Compiling and Running on JDK 18+
 
-Mỗi lần chạy cần một JVM mới để provider được discovery từ đầu và các counter bắt đầu ở trạng thái rỗng. Từ thư mục `reverse-lookup-contract`, chạy trên Windows PowerShell:
+Each run requires a fresh JVM so the provider is discovered cleanly and counters start empty. From the `reverse-lookup-contract` directory, run on Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "out","out/META-INF/services" | Out-Null
@@ -364,9 +364,9 @@ $contents = "demo.resolver.ReverseFixtureProvider" + [Environment]::NewLine
 java -Djava.net.preferIPv4Stack=true -cp out demo.resolver.ReverseLookupCheck
 ```
 
-Tạo descriptor bằng UTF-8 không BOM. Cách này tương thích với Windows PowerShell 5.1; `Set-Content -Encoding UTF8` trên phiên bản này có thể ghi BOM.
+Create the descriptor as UTF-8 without BOM. This is compatible with Windows PowerShell 5.1; `Set-Content -Encoding UTF8` on that version can write a BOM.
 
-Trên Bash/Linux/macOS:
+On Bash/Linux/macOS:
 
 ```bash
 mkdir -p out/META-INF/services
@@ -375,7 +375,7 @@ printf '%s\n' 'demo.resolver.ReverseFixtureProvider' > out/META-INF/services/jav
 java -Djava.net.preferIPv4Stack=true -cp out demo.resolver.ReverseLookupCheck
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: IPv4 reverse mapping
@@ -388,100 +388,100 @@ PASS: InetAddress fallback to textual IP
 PASS: provider installed and forward-confirmed
 ```
 
-Tùy chọn, đóng gói output thành JAR để xác minh cùng service descriptor khi triển khai:
+Optionally, package the output into a JAR to verify the same service descriptor for deployment:
 
 ```powershell
 jar --create --file reverse-fixture.jar -C out .
 java -Djava.net.preferIPv4Stack=true -cp reverse-fixture.jar demo.resolver.ReverseLookupCheck
 ```
 
-Trên Bash dùng cùng hai lệnh `jar` và `java`. Vì output đã chứa `META-INF/services` và các class, JAR giữ nguyên đăng ký provider ở gốc archive.
-## 7. Phân biệt lỗi của resolver với kết quả của InetAddress
+On Bash use the same `jar` and `java` commands. Because the output directory already holds `META-INF/services` and the classes, the JAR preserves provider registration at the archive root.
+## 7. Distinguishing Resolver Errors from InetAddress Outcomes
 
-Hai API có hợp đồng khác nhau ở điểm quan trọng:
+The two APIs differ on an important contract point:
 
-| Lời gọi | Đầu vào sai/không có mapping | Kết quả |
+| Call | Invalid Input / Missing Mapping | Result |
 | --- | --- | --- |
-| `resolver.lookupByAddress(validButUnmappedBytes)` | IP có 4 hoặc 16 byte nhưng không có hostname | `UnknownHostException` |
-| `resolver.lookupByAddress(wrongLengthBytes)` | Độ dài không phải 4 hoặc 16 | `IllegalArgumentException` |
-| `resolver.lookupByAddress(null)` | Tham số null | `NullPointerException` |
-| `InetAddress.getByAddress(wrongLengthBytes)` | Byte array không phải 4 hoặc 16 byte | `UnknownHostException` theo hợp đồng riêng của `InetAddress.getByAddress` |
-| `InetAddress.getCanonicalHostName()` | Reverse lookup không tìm được hostname | Trả về chuỗi IP, không ném `UnknownHostException` cho caller |
+| `resolver.lookupByAddress(validButUnmappedBytes)` | 4- or 16-byte IP without a hostname | `UnknownHostException` |
+| `resolver.lookupByAddress(wrongLengthBytes)` | Length is not 4 or 16 | `IllegalArgumentException` |
+| `resolver.lookupByAddress(null)` | Null argument | `NullPointerException` |
+| `InetAddress.getByAddress(wrongLengthBytes)` | Byte array is not 4 or 16 bytes | `UnknownHostException` per `InetAddress.getByAddress`'s own contract |
+| `InetAddress.getCanonicalHostName()` | Reverse lookup finds no hostname | Returns IP string; does not throw `UnknownHostException` to caller |
 
-Do đó, test byte array sai độ dài của SPI phải gọi trực tiếp `lookupByAddress`. Không dùng `InetAddress.getByAddress` để thay thế rồi kỳ vọng cùng loại exception: đó là một API khác, với hợp đồng khác.
+Therefore, tests for invalid byte-array lengths in the SPI must call `lookupByAddress` directly. Do not substitute `InetAddress.getByAddress` expecting the same exception type: it is a different API with a different contract.
 
-### `getByAddress` không tự làm reverse lookup
+### `getByAddress` Does Not Perform a Reverse Lookup
 
-`InetAddress.getByAddress(byte[])` tạo đối tượng `InetAddress` từ byte IP và không thực hiện reverse lookup. Lời gọi `getCanonicalHostName()` mới yêu cầu system-wide resolver tìm hostname đầy đủ.
+`InetAddress.getByAddress(byte[])` constructs an `InetAddress` object from IP bytes and performs no reverse lookup. Calling `getCanonicalHostName()` is what asks the system-wide resolver for the fully qualified hostname.
 
-`getHostName()` có thêm một điểm dễ gây nhầm: nếu đối tượng `InetAddress` được tạo với hostname, hostname đó có thể được ghi nhớ và trả lại mà không cần tra cứu ngược. Muốn kiểm tra reverse lookup thật, tạo đối tượng từ byte thuần bằng `getByAddress(byte[])` rồi gọi `getCanonicalHostName()`.
+`getHostName()` introduces another common pitfall: if an `InetAddress` was created with a hostname, that hostname may be remembered and returned without performing a reverse lookup. To test a real reverse lookup, construct the object from raw bytes using `getByAddress(byte[])` and then call `getCanonicalHostName()`.
 
-### Vì sao `getCanonicalHostName` còn gọi lookupByName?
+### Why Does `getCanonicalHostName` Also Call lookupByName?
 
-Sau khi resolver trả hostname từ địa chỉ, `InetAddress` phân giải hostname đó theo chiều thuận và kiểm tra có nhận lại địa chỉ ban đầu hay không. Nếu hostname trả về không ánh xạ ngược về IP gốc, `InetAddress` không tin kết quả reverse mapping và trả về chuỗi IP.
+After the resolver returns a hostname for an address, `InetAddress` resolves that hostname forward and checks whether it maps back to the original address. If the returned hostname does not map back to the original IP, `InetAddress` rejects the reverse mapping and falls back to the IP string.
 
-Đó là lý do resolver fixture phải triển khai cả `lookupByAddress` và `lookupByName`. Nếu chỉ viết reverse mapping mà bỏ forward mapping, bài test facade có thể trả IP literal dù lời gọi trực tiếp `lookupByAddress` đã trả hostname.
+That is why the fixture resolver must implement both `lookupByAddress` and `lookupByName`. If you implement only the reverse mapping and omit the forward mapping, facade tests can return the IP literal even when direct calls to `lookupByAddress` return a hostname.
 
-## 8. Cache và tính ổn định của phép thử
+## 8. Caching and Test Stability
 
-`InetAddress` cache kết quả phân giải hostname thành công và thất bại. Một đối tượng `InetAddress` cũng giữ lại kết quả canonical hostname sau khi đã tra cứu. Vì vậy:
+`InetAddress` caches both positive and negative hostname resolution results. An `InetAddress` instance also retains its resolved canonical hostname once looked up. Therefore:
 
-- Test trực tiếp `ReverseFixtureResolver.lookupByAddress` là phép kiểm tra hợp đồng thuần, không đi qua cache của `InetAddress`.
-- Test facade dùng đối tượng `InetAddress` mới cho mỗi địa chỉ cần reverse lookup.
-- Chạy integration test trong JVM mới để provider và resolver được khởi tạo từ đầu.
-- Không gọi trước `InetAddress.getAllByName` với cùng hostname fixture; forward confirmation trong `getCanonicalHostName` cần đi qua resolver của test.
-- Không suy ra số lần resolver chạy từ số lần gọi API nếu cache có thể trả kết quả cũ.
+- Direct `ReverseFixtureResolver.lookupByAddress` tests are pure contract tests that bypass `InetAddress` caching.
+- Facade tests use a fresh `InetAddress` instance for each address requiring a reverse lookup.
+- Run integration tests in a fresh JVM so the provider and resolver start from scratch.
+- Do not call `InetAddress.getAllByName` beforehand with the same fixture hostname; the forward confirmation inside `getCanonicalHostName` should go through the test resolver.
+- Do not infer resolver invocation counts from API call counts when caching can return stale results.
 
-Các counter trong ví dụ chỉ là tín hiệu quan sát trong một JVM test. Chúng không phải API giám sát sản xuất và không nên được dùng làm system properties của ứng dụng thật.
+The counters in the example are purely observation signals within a test JVM. They are not a production monitoring API and should not be used as system properties in real applications.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-### 9.1. IP có độ dài hợp lệ nhưng không có hostname
+### 9.1. Valid-Length IP Without a Hostname
 
-Đây là trường hợp `UnknownHostException`. Ví dụ địa chỉ `192.0.2.99` có đúng 4 byte nhưng fixture không có mapping. Không được ném `IllegalArgumentException` chỉ vì không tìm thấy bản ghi.
+This is an `UnknownHostException` case. For example, `192.0.2.99` is exactly 4 bytes long, yet the fixture has no mapping for it. Do not throw `IllegalArgumentException` merely because no record was found.
 
-### 9.2. Địa chỉ byte sai độ dài
+### 9.2. Wrong-Length Byte Address
 
-Đây là lỗi cấu trúc đầu vào và phải ném `IllegalArgumentException`. Kiểm tra độ dài trước khi tìm trong bảng mapping để không trả nhầm `UnknownHostException`.
+This is a structurally invalid input and must throw `IllegalArgumentException`. Check length before consulting the mapping table so it does not accidentally produce `UnknownHostException`.
 
-### 9.3. Nhầm lỗi của SPI với lỗi của InetAddress.getByAddress
+### 9.3. Confusing SPI Errors with InetAddress.getByAddress Errors
 
-`InetAddress.getByAddress(byte[])` cũng nhận byte IP thô, nhưng nó tạo đối tượng `InetAddress` chứ không phải reverse lookup. Nếu byte array sai độ dài, API này ném `UnknownHostException` theo hợp đồng riêng của nó. Điều đó không thay đổi hợp đồng `InetAddressResolver.lookupByAddress`.
+`InetAddress.getByAddress(byte[])` also accepts raw IP bytes, but it constructs an `InetAddress` object rather than performing a reverse lookup. If the byte array length is wrong, that API throws `UnknownHostException` under its own contract. That does not alter the contract of `InetAddressResolver.lookupByAddress`.
 
-### 9.4. Dùng hostname đã được ghi nhớ để kiểm tra reverse
+### 9.4. Using a Remembered Hostname to Test Reverse Lookup
 
-`InetAddress.getByAddress(host, addr)` tạo đối tượng có hostname được gắn sẵn. `getHostName()` có thể trả tên đã ghi nhớ mà không cần gọi resolver. Dùng `InetAddress.getByAddress(addr)` với byte thuần và gọi `getCanonicalHostName()` để kiểm tra đường reverse thực sự.
+`InetAddress.getByAddress(host, addr)` creates an object with an attached hostname. `getHostName()` can return the remembered name without calling the resolver. Use `InetAddress.getByAddress(addr)` with raw bytes and call `getCanonicalHostName()` to exercise the real reverse path.
 
-### 9.5. Chỉ viết reverse mapping mà không viết forward mapping
+### 9.5. Implementing Reverse Mapping Without Forward Mapping
 
-`InetAddress.getCanonicalHostName()` xác minh hostname trả về bằng một lookup forward. Nếu tên không ánh xạ lại về IP ban đầu, facade trả IP literal. Một resolver có reverse map đúng nhưng forward map thiếu hoặc sai vẫn có thể không cho kết quả như mong đợi qua `InetAddress`.
+`InetAddress.getCanonicalHostName()` verifies the returned hostname via a forward lookup. If the name fails to resolve back to the original IP, the facade returns the IP literal. A resolver with a working reverse map but a missing or wrong forward map may still fail to produce the expected result through `InetAddress`.
 
-### 9.6. Xem reverse lookup như một cam kết DNS PTR
+### 9.6. Treating Reverse Lookup as a DNS PTR Guarantee
 
-`lookupByAddress` là hợp đồng của resolver, không bắt buộc implementation phải truy vấn DNS PTR. Resolver có thể dùng hosts file, cơ sở dữ liệu nội bộ, service discovery hoặc nguồn dữ liệu khác. Điều cần bảo đảm là mapping trả về đúng theo chính sách và nguồn dữ liệu của resolver.
+`lookupByAddress` is a resolver contract; it does not require implementations to query DNS PTR records. A resolver may consult a hosts file, internal database, service discovery, or another source. What matters is returning the right mapping according to the resolver's policy and data source.
 
-## 10. Checklist và bài tập mở rộng
+## 10. Checklist and Extension Exercise
 
-- [ ] IPv4 4 byte có mapping trả đúng hostname.
-- [ ] IPv6 16 byte có mapping trả đúng hostname.
-- [ ] Địa chỉ IPv4 hợp lệ nhưng không có mapping ném `UnknownHostException`.
-- [ ] Địa chỉ IPv6 hợp lệ nhưng không có mapping ném `UnknownHostException`.
-- [ ] Độ dài 0, 3, 5, 15 và 17 byte ném `IllegalArgumentException`.
-- [ ] `addr == null` ném `NullPointerException`.
-- [ ] Byte array được diễn giải theo network byte order.
-- [ ] `InetAddress.getByAddress(byte[])` không kích hoạt reverse lookup.
-- [ ] `getCanonicalHostName()` dùng resolver hệ thống và trả hostname khi forward confirmation khớp.
-- [ ] Khi reverse lookup không có tên, `getCanonicalHostName()` trả chuỗi IP.
-- [ ] Test integration chạy trong JVM mới với service descriptor provider.
+- [ ] A mapped 4-byte IPv4 address returns the expected hostname.
+- [ ] A mapped 16-byte IPv6 address returns the expected hostname.
+- [ ] A valid IPv4 address with no mapping throws `UnknownHostException`.
+- [ ] A valid IPv6 address with no mapping throws `UnknownHostException`.
+- [ ] Lengths of 0, 3, 5, 15, and 17 bytes throw `IllegalArgumentException`.
+- [ ] `addr == null` throws `NullPointerException`.
+- [ ] Byte arrays are interpreted in network byte order.
+- [ ] `InetAddress.getByAddress(byte[])` does not trigger a reverse lookup.
+- [ ] `getCanonicalHostName()` uses the system-wide resolver and returns the hostname when forward confirmation matches.
+- [ ] When reverse lookup finds no name, `getCanonicalHostName()` returns the IP string.
+- [ ] Integration tests run in a fresh JVM with the provider service descriptor.
 
-**Bài tập:** Thêm một địa chỉ hợp lệ thứ ba vào reverse map nhưng cố ý trả về hostname mà `lookupByName` ánh xạ sang một IP khác. Gọi `getCanonicalHostName()` trên địa chỉ ban đầu và quan sát facade trả về IP literal. Sau đó sửa forward mapping để khớp IP và chạy lại. Giải thích vai trò của bước xác minh forward trong việc ngăn kết quả reverse mapping không nhất quán.
+**Exercise:** Add a third valid address to the reverse map, but intentionally have it return a hostname that `lookupByName` maps to a different IP. Call `getCanonicalHostName()` on the original address and observe the facade returning the IP literal. Then fix the forward mapping to match the IP and re-run. Explain the role of forward verification in preventing inconsistent reverse mapping results.
 
-**Tiêu chí hoàn thành:** Có thể phân biệt chính xác `UnknownHostException`, `IllegalArgumentException` và `NullPointerException` của `lookupByAddress`; chứng minh reverse lookup thành công cho IPv4/IPv6; hiểu khác biệt giữa lời gọi resolver trực tiếp và `InetAddress.getCanonicalHostName()`; chạy fixture không phụ thuộc DNS công cộng.
+**Completion Criteria:** You can accurately distinguish `UnknownHostException`, `IllegalArgumentException`, and `NullPointerException` for `lookupByAddress`; demonstrate successful reverse lookups for IPv4/IPv6; understand the difference between direct resolver calls and `InetAddress.getCanonicalHostName()`; and run the fixture without depending on public DNS.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): giới thiệu API resolver SPI trong Java 18.
-- [Javadoc InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng `lookupByAddress`, byte order, độ dài IPv4/IPv6 và các ngoại lệ.
-- [Javadoc InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): `getByAddress`, `getHostName`, `getCanonicalHostName`, reverse lookup và cache.
-- [Javadoc InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): đăng ký resolver hệ thống bằng provider SPI.
-- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849): miền và dải IP dành riêng cho tài liệu/kiểm thử.
+- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): introduces the resolver SPI API in Java 18.
+- [Javadoc InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): `lookupByAddress` contract, byte order, IPv4/IPv6 lengths, and exceptions.
+- [Javadoc InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): `getByAddress`, `getHostName`, `getCanonicalHostName`, reverse lookup, and caching.
+- [Javadoc InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): registering the system-wide resolver via the provider SPI.
+- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849): domains and IP ranges reserved for documentation/testing.

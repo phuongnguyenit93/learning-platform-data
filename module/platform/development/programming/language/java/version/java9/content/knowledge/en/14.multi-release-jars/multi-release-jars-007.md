@@ -1,10 +1,10 @@
-# Kiểm tra nội dung bằng jar --validate
+# Validating Contents with `jar --validate`
 
-## 1. Vai trò của jar --validate trong JAR đa phiên bản
+## 1. Role of `jar --validate` in Multi-Release JARs
 
-JAR đa phiên bản (Multi-Release JAR, viết tắt MR-JAR) cho phép một JAR chứa lớp hoặc tài nguyên thay thế dành cho các phiên bản Java mới hơn, đồng thời vẫn giữ phần nội dung cơ sở để chạy trên các phiên bản cũ hơn.
+A Multi-Release JAR (abbreviated MR-JAR) allows a single JAR to contain alternative classes or resources for newer Java versions while keeping base contents to run on older versions.
 
-Một MR-JAR thường có cấu trúc:
+An MR-JAR typically has the structure:
 
 ~~~text
 library.jar
@@ -20,49 +20,49 @@ library.jar
         └── RuntimeInfo.class
 ~~~
 
-Phần class ở thư mục gốc là phiên bản cơ sở. Các thư mục **META-INF/versions/11** và **META-INF/versions/17** chứa phiên bản thay thế dành cho Java 11 và Java 17.
+The classes in the root directory form the base version. The **META-INF/versions/11** and **META-INF/versions/17** directories hold alternative versions for Java 11 and Java 17.
 
-Manifest của JAR phải khai báo:
+The JAR manifest must declare:
 
 ~~~text
 Manifest-Version: 1.0
 Multi-Release: true
 ~~~
 
-Khi chạy trên Java 17, runtime chọn entry phù hợp cao nhất không vượt quá phiên bản runtime, tức bản trong **META-INF/versions/17** nếu entry đó tồn tại. Khi chạy trên Java 11, runtime chọn bản trong **META-INF/versions/11**; nếu không có, nó dùng bản ở thư mục gốc.
+When running on Java 17, the runtime selects the highest matching entry not exceeding the runtime version—that is, the entry in **META-INF/versions/17** if present. When running on Java 11, the runtime selects the entry in **META-INF/versions/11**; if absent, it uses the entry in the root directory.
 
-Trong quy trình phát hành, chỉ nhìn thấy các entry trong ZIP chưa đủ để kết luận JAR hợp lệ. Cần kiểm tra cấu trúc, manifest, module descriptor nếu có, và hành vi khi chạy trên những JDK mà thư viện hỗ trợ.
+In a release pipeline, merely seeing entries inside the ZIP is not enough to conclude a JAR is valid. You must check structure, manifest, module descriptor if any, and runtime behavior on every JDK supported by the library.
 
-Tùy chọn **--validate** của công cụ **jar** cung cấp bước kiểm tra nội dung archive theo các quy tắc mà phiên bản JDK đang sử dụng hỗ trợ. Đây là một bước hữu ích trong quy trình kiểm tra JAR, đặc biệt khi đóng gói thư viện modular hoặc MR-JAR. Phạm vi kiểm tra cụ thể cần đối chiếu với trợ giúp của đúng JDK; kết quả validate thành công không thay thế việc chạy thử trên từng phiên bản Java mục tiêu.
+The **--validate** option of the **jar** tool runs archive content checks according to the rules supported by the JDK version being used. This is a useful step in a JAR verification workflow, especially when packaging modular libraries or MR-JARs. The exact validation scope should be checked against the help output of the specific JDK; a passing validation result does not replace running tests on each target Java version.
 
-## 2. Cú pháp cơ bản
+## 2. Basic Syntax
 
-Cú pháp thường dùng:
+Common syntax:
 
 ~~~bash
 jar --validate --file library.jar
 ~~~
 
-Có thể viết ngắn hơn bằng các tùy chọn tương đương:
+It can be written more concisely with equivalent options:
 
 ~~~bash
 jar --validate -f library.jar
 ~~~
 
-Trong đó:
+Where:
 
-- **jar** là công cụ đóng gói và kiểm tra JAR đi kèm JDK.
-- **--validate** yêu cầu kiểm tra nội dung archive theo khả năng validate của công cụ hiện tại.
-- **--file** hoặc **-f** chỉ định JAR cần kiểm tra.
+- **jar** is the JAR packaging and inspection tool bundled with the JDK.
+- **--validate** requests validating the archive contents using the capabilities of the current tool.
+- **--file** or **-f** specifies the JAR to inspect.
 
-Trước khi đưa lệnh vào CI, hãy xác định phiên bản công cụ:
+Before adding the command to CI, verify the tool version:
 
 ~~~bash
 jar --version
 jar --help
 ~~~
 
-Trên Windows PowerShell, có thể gọi công cụ từ JDK được chỉ định:
+On Windows PowerShell, you can invoke the tool from a specified JDK:
 
 ~~~powershell
 & "$env:JAVA_HOME\bin\jar.exe" --version
@@ -70,99 +70,99 @@ Trên Windows PowerShell, có thể gọi công cụ từ JDK được chỉ đ�
 & "$env:JAVA_HOME\bin\jar.exe" --validate --file .\build\library.jar
 ~~~
 
-Hãy dùng công cụ jar cùng JDK mục tiêu của dự án. Nếu máy có nhiều JDK, lệnh jar tìm thấy qua PATH có thể khác với JDK mà ứng dụng sẽ chạy.
+Use the `jar` tool from the project's target JDK. If multiple JDKs are installed on the machine, the `jar` found on `PATH` may differ from the JDK on which the application will run.
 
-## 3. Những gì cần kiểm tra trong một MR-JAR
+## 3. What to Check in an MR-JAR
 
-Một MR-JAR cần giữ đúng các quy tắc đóng gói để runtime chọn được phiên bản lớp hoặc resource mong muốn.
+An MR-JAR must obey packaging rules so the runtime selects the intended class or resource version.
 
-### 3.1. Manifest phải bật Multi-Release
+### 3.1. Manifest must enable Multi-Release
 
-Thuộc tính **Multi-Release: true** trong manifest đánh dấu JAR là đa phiên bản. Nếu thiếu thuộc tính này, các entry dưới **META-INF/versions/** không được xử lý như phiên bản thay thế theo cơ chế MR-JAR.
+The **Multi-Release: true** attribute in the manifest marks a JAR as multi-release. Without this attribute, entries under **META-INF/versions/** are not processed as MR-JAR alternatives.
 
-Kiểm tra manifest bằng:
+Check entries with:
 
 ~~~bash
 jar --list --file library.jar
 ~~~
 
-Có thể trích xuất manifest để xem nội dung:
+You can extract the manifest to inspect its contents:
 
 ~~~bash
 jar --extract --file library.jar META-INF/MANIFEST.MF
 ~~~
 
-Sau đó mở file **META-INF/MANIFEST.MF** và xác nhận có dòng:
+Then open **META-INF/MANIFEST.MF** and confirm it contains the line:
 
 ~~~text
 Multi-Release: true
 ~~~
 
-Nếu sửa manifest, cần đóng gói lại JAR và chạy lại các bước kiểm tra. Không chỉnh trực tiếp một bản JAR đã phát hành rồi bỏ qua việc kiểm thử artifact cuối cùng.
+If you modify the manifest, repackage the JAR and rerun all checks. Never patch a released JAR directly and skip testing the final artifact.
 
-### 3.2. Thư mục phiên bản phải có số phiên bản hợp lệ
+### 3.2. Version directories must have valid version numbers
 
-Các entry phiên bản được đặt dưới:
+Versioned entries reside under:
 
 ~~~text
 META-INF/versions/<N>/
 ~~~
 
-Trong đó **N** là phiên bản Java mà entry bắt đầu có hiệu lực. Cơ chế MR-JAR bắt đầu từ Java 9, do đó các thư mục phiên bản cần tuân theo quy tắc phiên bản của MR-JAR.
+where **N** is the Java version at which the entry takes effect. The MR-JAR mechanism starts at Java 9, so version directories must follow MR-JAR versioning rules.
 
-Ví dụ:
+For example:
 
-- **META-INF/versions/9/** dành cho Java 9 trở lên.
-- **META-INF/versions/11/** dành cho Java 11 trở lên.
-- **META-INF/versions/17/** dành cho Java 17 trở lên.
+- **META-INF/versions/9/** for Java 9 and later.
+- **META-INF/versions/11/** for Java 11 and later.
+- **META-INF/versions/17/** for Java 17 and later.
 
-Không đặt các entry thay thế tùy ý dưới một thư mục không tuân theo quy tắc phiên bản. Hãy kiểm tra đường dẫn thực tế bằng **jar --list --file**.
+Do not place alternative entries arbitrarily under directories that violate versioning rules. Check the actual paths with **jar --list --file**.
 
-### 3.3. Entry thay thế phải tương thích với phần cơ sở
+### 3.3. Alternative entries must be compatible with the base version
 
-Một lớp thay thế cần giữ tên nhị phân và vai trò phù hợp với lớp cơ sở. Nếu phiên bản Java mới thay đổi chữ ký public hoặc hành vi theo cách consumer không dự đoán được, ứng dụng có thể biên dịch được nhưng gặp lỗi khi chạy trên một phiên bản khác.
+An alternative class must preserve the binary name and role matching the base class. If a newer Java version alters public signatures or behavior in ways consumers do not expect, the application might compile yet fail when executed on another version.
 
-Khi thiết kế MR-JAR:
+When designing an MR-JAR:
 
-- Giữ API public ổn định giữa các phiên bản nếu thư viện cần tương thích nguồn và nhị phân.
-- Chỉ thay thế implementation khi có lý do kỹ thuật rõ ràng.
-- Giữ các resource và cấu hình cần thiết ở đúng vị trí.
-- Không giả định mọi entry trong thư mục phiên bản đều được chọn trên mọi JDK.
-- Kiểm thử từng phiên bản Java được công bố hỗ trợ.
+- Keep public APIs stable across versions if the library requires source and binary compatibility.
+- Override implementations only when there is a clear technical reason.
+- Keep required resources and configurations in their proper locations.
+- Never assume every entry in a version directory is selected on every JDK.
+- Test on each Java version declared as supported.
 
-### 3.4. Nếu JAR là modular JAR
+### 3.4. If the JAR is a modular JAR
 
-Một JAR có **module-info.class** là explicit modular JAR. Khi kết hợp với cấu trúc đa phiên bản, cần chú ý vị trí và tính nhất quán của module descriptor cũng như các package được đóng gói.
+A JAR containing **module-info.class** is an explicit modular JAR. When combined with a multi-release layout, pay attention to the placement and consistency of the module descriptor as well as the packaged packages.
 
-**jar --validate** có thể thực hiện các kiểm tra về tính hợp lệ và nhất quán của modular JAR mà phiên bản công cụ hỗ trợ. Hãy đọc thông báo của công cụ và kiểm tra thêm module descriptor bằng:
+**jar --validate** can perform validity and consistency checks for modular JARs supported by the tool version. Read the tool's output and also inspect the module descriptor with:
 
 ~~~bash
 jar --describe-module --file library.jar
 ~~~
 
-Không coi một JAR có thể mở như ZIP là bằng chứng rằng module descriptor hoặc ranh giới package của nó được thiết kế đúng.
+Do not treat the ability to open a JAR as a ZIP file as proof that its module descriptor or package boundaries are properly designed.
 
-## 4. Dùng jar --validate trong quy trình kiểm tra
+## 4. Using `jar --validate` in Verification Workflows
 
-Một quy trình thực tế nên kiểm tra artifact sau khi đã đóng gói xong:
+A practical workflow should verify the artifact after packaging completes:
 
-1. Tạo JAR từ output đã biên dịch.
-2. Kiểm tra danh sách entry bằng **jar --list**.
-3. Xác nhận manifest có **Multi-Release: true** nếu đây là MR-JAR.
-4. Dùng **jar --validate** để chạy các kiểm tra archive mà JDK hiện tại cung cấp.
-5. Nếu JAR có module descriptor, xem module name và descriptor bằng **jar --describe-module**.
-6. Chạy thử trên từng JDK mục tiêu để xác nhận runtime chọn đúng implementation.
-7. Kiểm tra chữ ký nếu artifact được ký số.
+1. Build the JAR from compiled outputs.
+2. Inspect the entry list with **jar --list**.
+3. Confirm the manifest contains **Multi-Release: true** if it is an MR-JAR.
+4. Run **jar --validate** to execute the archive checks provided by the current JDK.
+5. If the JAR has a module descriptor, inspect the module name and descriptor with **jar --describe-module**.
+6. Run tests on each target JDK to confirm the runtime selects the right implementation.
+7. Verify the signature if the artifact is digitally signed.
 
-Lệnh kiểm tra:
+Validation command:
 
 ~~~bash
 jar --validate --file build/library.jar
 ~~~
 
-Không nên dựa vào một chuỗi stdout cố định vì nội dung thông báo có thể khác giữa các JDK. Trong script tự động, hãy kiểm tra exit code của tiến trình và lưu cả stdout/stderr để truy nguyên lỗi.
+Do not rely on fixed stdout text because messages can vary across JDKs. In automated scripts, check the process exit code and save both stdout and stderr for troubleshooting.
 
-Ví dụ shell:
+Shell example:
 
 ~~~bash
 if jar --validate --file build/library.jar; then
@@ -173,7 +173,7 @@ else
 fi
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 & "$env:JAVA_HOME\bin\jar.exe" --validate --file ".\build\library.jar"
@@ -183,13 +183,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Trong PowerShell, **$LASTEXITCODE** chứa exit code của chương trình native gần nhất. Kiểm tra ngay sau lệnh jar để không bị một lệnh khác ghi đè giá trị.
+In PowerShell, **$LASTEXITCODE** holds the exit code of the most recent native program. Check it immediately after the `jar` command so another command does not overwrite it.
 
-## 5. Ví dụ hoàn chỉnh: tạo và kiểm tra MR-JAR
+## 5. Complete Example: Creating and Validating an MR-JAR
 
-Ví dụ sau tạo một thư viện có implementation cơ sở và implementation riêng cho Java 17. Chương trình consumer sẽ nhận implementation phù hợp với JDK đang chạy.
+The following example builds a library with a base implementation and a Java 17 implementation. A consumer program receives the implementation matching the running JDK.
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 project/
@@ -204,7 +204,7 @@ project/
 └── build/
 ~~~
 
-### 5.1. Viết implementation cơ sở
+### 5.1. Writing the base implementation
 
 File **src/base/com/acme/RuntimeInfo.java**:
 
@@ -221,9 +221,9 @@ public final class RuntimeInfo {
 }
 ~~~
 
-Implementation này được đóng gói ở thư mục gốc của JAR. Nó là phiên bản fallback cho các JDK không có entry thay thế phù hợp.
+This implementation is packaged at the JAR root. It acts as the fallback for JDKs without a matching alternative entry.
 
-### 5.2. Viết implementation cho Java 17
+### 5.2. Writing the Java 17 implementation
 
 File **src/java17/com/acme/RuntimeInfo.java**:
 
@@ -240,9 +240,9 @@ public final class RuntimeInfo {
 }
 ~~~
 
-Tên package, tên class và chữ ký phương thức public giống với bản cơ sở. Khi chạy trên Java 17 trở lên, runtime có thể chọn entry thay thế trong thư mục phiên bản 17.
+The package name, class name, and public method signature match the base version. When running on Java 17 and later, the runtime can select the alternative entry in version directory 17.
 
-### 5.3. Tạo manifest
+### 5.3. Creating the manifest
 
 File **MANIFEST.MF**:
 
@@ -251,11 +251,11 @@ Manifest-Version: 1.0
 Multi-Release: true
 ~~~
 
-Manifest cần có dòng trống kết thúc phần main attributes; hãy lưu file với newline cuối file để công cụ jar đọc đúng định dạng manifest.
+The manifest must end its main attributes with a blank line; save the file with a trailing newline so the `jar` tool parses the manifest format correctly.
 
-### 5.4. Biên dịch hai phiên bản
+### 5.4. Compiling both versions
 
-Tại thư mục **project**, dùng JDK 17 trở lên:
+From the **project** directory, using JDK 17 or later:
 
 ~~~bash
 mkdir -p build/base build/versions/17 build/app
@@ -263,31 +263,31 @@ javac --release 11 -d build/base src/base/com/acme/RuntimeInfo.java
 javac --release 17 -d build/versions/17 src/java17/com/acme/RuntimeInfo.java
 ~~~
 
-Lệnh đầu biên dịch implementation cơ sở tương thích Java 11. Lệnh thứ hai biên dịch implementation thay thế cho Java 17.
+The first command compiles the base implementation compatible with Java 11. The second compiles the alternative implementation for Java 17.
 
-Trên Windows PowerShell có thể tạo thư mục bằng:
+On Windows PowerShell, you can create the directories with:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/base, build/versions/17, build/app
 ~~~
 
-Sau đó chạy hai lệnh javac tương tự trong cùng thư mục dự án.
+Then run the same two `javac` commands inside the project directory.
 
-### 5.5. Đóng gói Multi-Release JAR
+### 5.5. Packaging the Multi-Release JAR
 
 ~~~bash
 jar --create --file build/runtime-info.jar --manifest MANIFEST.MF -C build/base . --release 17 -C build/versions/17 .
 ~~~
 
-Phần **-C build/base .** thêm implementation cơ sở vào gốc JAR. Phần **--release 17 -C build/versions/17 .** thêm implementation thay thế vào **META-INF/versions/17/**.
+The **-C build/base .** portion adds the base implementation to the JAR root. The **--release 17 -C build/versions/17 .** portion adds the alternative implementation to **META-INF/versions/17/**.
 
-Kiểm tra cấu trúc:
+Inspect the structure:
 
 ~~~bash
 jar --list --file build/runtime-info.jar
 ~~~
 
-Trong danh sách cần có các entry tương ứng với:
+The listing should include entries matching:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -295,16 +295,16 @@ com/acme/RuntimeInfo.class
 META-INF/versions/17/com/acme/RuntimeInfo.class
 ~~~
 
-### 5.6. Chạy validate và kiểm tra manifest
+### 5.6. Running validation and checking the manifest
 
 ~~~bash
 jar --validate --file build/runtime-info.jar
 jar --extract --file build/runtime-info.jar META-INF/MANIFEST.MF
 ~~~
 
-Mở manifest đã trích xuất và xác nhận **Multi-Release: true**. Nếu lệnh validate báo lỗi, cần xử lý lỗi trước khi phát hành artifact. Thông báo cụ thể và phạm vi kiểm tra phụ thuộc phiên bản JDK đang chạy công cụ.
+Open the extracted manifest and confirm **Multi-Release: true**. If validation reports errors, resolve them before releasing the artifact. Exact messages and validation scope depend on the JDK version running the tool.
 
-### 5.7. Tạo consumer để kiểm tra lựa chọn phiên bản
+### 5.7. Creating a consumer to verify version selection
 
 File **src/app/com/acme/Main.java**:
 
@@ -318,107 +318,107 @@ public class Main {
 }
 ~~~
 
-Biên dịch consumer tương thích Java 11:
+Compile the consumer targeting Java 11 compatibility:
 
 ~~~bash
 javac --release 11 -cp build/runtime-info.jar -d build/app src/app/com/acme/Main.java
 ~~~
 
-Chạy trên JDK 17:
+Run on JDK 17:
 
 ~~~bash
 java -cp "build/runtime-info.jar:build/app" com.acme.Main
 ~~~
 
-Kết quả trên Linux hoặc macOS:
+Output on Linux or macOS:
 
 ~~~text
 Java 17 implementation
 ~~~
 
-Trên Windows, dấu phân cách classpath là dấu chấm phẩy:
+On Windows, the classpath separator is a semicolon:
 
 ~~~powershell
 & "$env:JAVA_HOME\bin\java.exe" -cp "build\runtime-info.jar;build\app" com.acme.Main
 ~~~
 
-Nếu chạy cùng artifact bằng JDK 11, runtime chọn implementation cơ sở và kết quả là:
+If the same artifact is run on JDK 11, the runtime selects the base implementation and the output is:
 
 ~~~text
 Base implementation
 ~~~
 
-Ví dụ cho thấy validate chỉ là một bước trong quy trình. Kiểm thử trên từng JDK mục tiêu mới xác nhận được implementation mà runtime thực sự chọn.
+This example shows that validation is just one step in the pipeline. Testing on each target JDK is what confirms which implementation the runtime actually selects.
 
-## 6. Phân biệt các công cụ kiểm tra JAR
+## 6. Distinguishing JAR Inspection Tools
 
-Mỗi công cụ kiểm tra một khía cạnh khác nhau:
+Each tool checks a different aspect:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| **jar --validate** | Chạy các kiểm tra nội dung và tính nhất quán mà jar tool hiện tại hỗ trợ. |
-| **jar --list --file** | Liệt kê entry trong archive để kiểm tra cấu trúc và thư mục phiên bản. |
-| **jar --describe-module --file** | Xem tên module và thông tin module descriptor nếu JAR có module metadata. |
-| **jarsigner -verify** | Kiểm tra chữ ký số của JAR theo cấu hình và chứng thư liên quan. |
-| **jdeps** | Phân tích dependency của class hoặc JAR. |
-| **java / java -cp / java --module-path** | Chạy ứng dụng hoặc module để kiểm tra hành vi thực tế trên runtime. |
+| **jar --validate** | Runs the content and consistency checks supported by the current `jar` tool. |
+| **jar --list --file** | Lists entries in the archive to check structure and version directories. |
+| **jar --describe-module --file** | Displays the module name and module descriptor details if the JAR has module metadata. |
+| **jarsigner -verify** | Verifies the JAR's digital signature according to its configuration and associated certificates. |
+| **jdeps** | Analyzes class or JAR dependencies. |
+| **java / java -cp / java --module-path** | Runs the application or module to verify actual runtime behavior. |
 
-Một lệnh validate thành công không chứng minh chữ ký số hợp lệ, dependency đã đầy đủ, mọi class có thể nạp hoặc mọi implementation chạy đúng trên tất cả JDK. Hãy chọn công cụ theo câu hỏi cần trả lời và kết hợp các bước kiểm tra khi phát hành thư viện.
+A passing validation command does not prove that digital signatures are valid, dependencies are complete, all classes can load, or every implementation runs properly across all JDKs. Choose tools based on the questions you need answered and combine verification steps when releasing libraries.
 
-## 7. Kiểm thử MR-JAR trên nhiều phiên bản Java
+## 7. Testing MR-JARs Across Multiple Java Versions
 
-Với thư viện hỗ trợ nhiều JDK, cần kiểm thử từng phiên bản tối thiểu và các phiên bản LTS mà dự án công bố hỗ trợ.
+For libraries supporting multiple JDKs, test the minimum version and every LTS version that the project claims to support.
 
-Ví dụ ma trận kiểm thử:
+Example test matrix:
 
-| JDK chạy | Implementation kỳ vọng trong ví dụ | Kết quả cần xác nhận |
+| Running JDK | Expected implementation in example | Result to confirm |
 |---|---|---|
-| Java 11 | Bản ở thư mục gốc | In Base implementation. |
-| Java 17 | Bản ở META-INF/versions/17 | In Java 17 implementation. |
-| Java 21 | Bản ở META-INF/versions/17 | In Java 17 implementation nếu không có entry phiên bản 21. |
+| Java 11 | Version at the root directory | Prints `Base implementation`. |
+| Java 17 | Version in `META-INF/versions/17` | Prints `Java 17 implementation`. |
+| Java 21 | Version in `META-INF/versions/17` | Prints `Java 17 implementation` if no version 21 entry exists. |
 
-Đối với JDK mới hơn, runtime chọn entry phiên bản cao nhất không vượt quá phiên bản runtime. Nếu JAR có thêm thư mục phiên bản 21, Java 21 sẽ chọn bản đó.
+For newer JDKs, the runtime selects the highest version entry not exceeding the runtime version. If the JAR adds a version 21 directory, Java 21 will select that version.
 
-Các kiểm thử nên bao gồm:
+Tests should cover:
 
-- Xác nhận manifest bật multi-release.
-- Xác nhận entry cơ sở vẫn có mặt.
-- Xác nhận entry phiên bản được đặt đúng thư mục.
-- Xác nhận API public giữa các bản thay thế tương thích.
-- Chạy consumer trên từng JDK hỗ trợ.
-- Kiểm tra resource, reflection, serialization và service loading nếu thư viện sử dụng các tính năng đó.
+- Confirming the manifest enables multi-release.
+- Confirming base entries remain present.
+- Confirming versioned entries sit in the proper directories.
+- Confirming public APIs across alternatives are compatible.
+- Running the consumer on every supported JDK.
+- Testing resources, reflection, serialization, and service loading if the library uses those features.
 
-Không nên chỉ chạy trên JDK mới nhất rồi kết luận JAR tương thích với các JDK cũ hơn.
+Do not run only on the newest JDK and conclude the JAR is compatible with older JDKs.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to check |
 |---|---|
-| jar báo unrecognized option --validate | Lệnh jar không thuộc JDK dự kiến hoặc phiên bản công cụ không hỗ trợ tùy chọn. Kiểm tra jar --version và jar --help. |
-| Entry META-INF/versions có trong JAR nhưng runtime không chọn | Manifest thiếu Multi-Release: true hoặc đường dẫn entry không đúng quy tắc. |
-| JDK cũ không chạy được JAR | Class ở thư mục gốc được biên dịch bằng target quá mới. Biên dịch bản cơ sở bằng --release phù hợp với JDK thấp nhất hỗ trợ. |
-| JDK mới vẫn chạy bản cơ sở | Entry thay thế không đúng tên đường dẫn, phiên bản không phù hợp hoặc manifest không bật multi-release. |
-| Consumer gặp NoSuchMethodError trên một JDK | API giữa bản cơ sở và bản thay thế không tương thích. So sánh chữ ký public và chạy kiểm thử nhị phân. |
-| Validate thành công nhưng ứng dụng vẫn lỗi | Validate không thực thi toàn bộ ứng dụng. Kiểm tra dependency, module path/classpath và chạy integration test trên JDK mục tiêu. |
-| Manifest không được nhận diện | Manifest đặt sai vị trí, sai định dạng hoặc thiếu thuộc tính Multi-Release. Kiểm tra bằng jar --extract. |
-| Lệnh trong CI chạy JDK khác máy phát triển | PATH hoặc JAVA_HOME khác nhau. Gọi java và jar từ cùng JDK được cố định trong pipeline. |
-| Chữ ký số không còn hợp lệ sau khi sửa JAR | Thay đổi nội dung archive làm chữ ký cũ không còn khớp. Đóng gói và ký lại theo quy trình phát hành. |
+| `jar` reports `unrecognized option --validate` | The `jar` executable is not from the expected JDK or the tool version does not support the option. Check `jar --version` and `jar --help`. |
+| `META-INF/versions` entries exist in the JAR, yet the runtime does not pick them | Manifest lacks `Multi-Release: true` or entry paths violate the rules. |
+| Older JDK fails to run the JAR | Classes at the root directory were compiled with too new a target. Compile the base version with `--release` matching the lowest supported JDK. |
+| Newer JDK still runs the base version | Alternative entry has the wrong path name, invalid version, or manifest does not enable multi-release. |
+| Consumer hits `NoSuchMethodError` on one JDK | API between base and alternative versions is incompatible. Compare public signatures and run binary compatibility checks. |
+| Validation passes, yet the application still fails | Validation does not execute the full application. Check dependencies, module path/classpath, and run integration tests on the target JDK. |
+| Manifest is not recognized | Manifest is in the wrong location, malformed, or missing `Multi-Release`. Inspect with `jar --extract`. |
+| CI runs a different JDK than the development machine | `PATH` or `JAVA_HOME` differs. Invoke `java` and `jar` from the exact JDK pinned in the pipeline. |
+| Digital signature becomes invalid after editing the JAR | Changing archive contents breaks the existing signature. Repackage and re-sign following the release process. |
 
-## 9. Quy trình đưa kiểm tra vào CI
+## 9. Integrating Validation into CI
 
-Một pipeline đơn giản có thể thực hiện các bước:
+A straightforward pipeline can perform these steps:
 
-1. Biên dịch bản cơ sở bằng **--release** của JDK thấp nhất được hỗ trợ.
-2. Biên dịch từng implementation thay thế bằng release tương ứng.
-3. Tạo JAR với manifest **Multi-Release: true**.
-4. Liệt kê entry và xác nhận cấu trúc **META-INF/versions**.
-5. Chạy **jar --validate** bằng JDK đã được cố định.
-6. Kiểm tra module descriptor nếu artifact là modular JAR.
-7. Chạy test trên ma trận JDK hỗ trợ.
-8. Ký artifact sau khi hoàn tất các bước thay đổi nội dung.
-9. Lưu artifact và log kiểm tra cùng thông tin phiên bản JDK.
+1. Compile the base version with **--release** of the lowest supported JDK.
+2. Compile each alternative implementation with its corresponding release.
+3. Build the JAR with the **Multi-Release: true** manifest attribute.
+4. List entries and confirm the **META-INF/versions** layout.
+5. Run **jar --validate** using the pinned JDK.
+6. Inspect the module descriptor if the artifact is a modular JAR.
+7. Run tests across the supported JDK matrix.
+8. Sign the artifact after finishing all content modifications.
+9. Archive the artifact and validation logs alongside JDK version details.
 
-Ví dụ script Bash:
+Bash script example:
 
 ~~~bash
 set -euo pipefail
@@ -432,24 +432,24 @@ java -version
 java -cp "$JAR_FILE:build/app" com.acme.Main
 ~~~
 
-Trong CI thực tế, nên chạy bước test riêng cho từng JDK trong ma trận. Nếu validate hoặc test thất bại, pipeline phải dừng trước khi publish artifact.
+In real CI setups, run a dedicated test step for each JDK in the matrix. If validation or tests fail, the pipeline must halt before publishing the artifact.
 
-## 10. Checklist trước khi phát hành
+## 10. Pre-Release Checklist
 
-- [ ] JAR có manifest với **Multi-Release: true**.
-- [ ] Phần implementation cơ sở có mặt ở thư mục gốc.
-- [ ] Các entry thay thế nằm dưới **META-INF/versions/<N>/** đúng quy tắc.
-- [ ] Bản cơ sở được biên dịch tương thích với JDK thấp nhất được hỗ trợ.
-- [ ] Các implementation thay thế giữ API tương thích theo cam kết của thư viện.
-- [ ] Đã chạy **jar --validate --file** bằng đúng JDK của pipeline.
-- [ ] Đã kiểm tra danh sách entry và manifest của artifact cuối cùng.
-- [ ] Đã kiểm tra module descriptor nếu JAR là modular JAR.
-- [ ] Đã chạy test trên từng JDK được công bố hỗ trợ.
-- [ ] Đã kiểm tra chữ ký số sau khi hoàn tất đóng gói.
-- [ ] Đã lưu phiên bản JDK và log kiểm tra để có thể tái lập kết quả.
+- [ ] JAR has a manifest with **Multi-Release: true**.
+- [ ] Base implementation exists in the root directory.
+- [ ] Alternative entries reside properly under **META-INF/versions/<N>/**.
+- [ ] Base version is compiled compatibly with the lowest supported JDK.
+- [ ] Alternative implementations preserve API compatibility per library guarantees.
+- [ ] **jar --validate --file** has been run with the pipeline's exact JDK.
+- [ ] Entry list and manifest of the final artifact have been inspected.
+- [ ] Module descriptor has been checked if the JAR is a modular JAR.
+- [ ] Tests have been executed on each JDK declared as supported.
+- [ ] Digital signature has been verified after packaging completed.
+- [ ] JDK version and verification logs have been saved for reproducibility.
 
-## 11. Kết luận
+## 11. Conclusion
 
-**jar --validate** là một bước kiểm tra nội dung JAR theo các quy tắc mà phiên bản jar tool đang dùng hỗ trợ. Trong quy trình làm việc với MR-JAR, hãy dùng nó sau khi đóng gói, đồng thời kiểm tra manifest, cấu trúc **META-INF/versions**, module descriptor nếu có và kết quả chạy thực tế trên từng JDK mục tiêu.
+**jar --validate** is a step that checks JAR contents according to the rules supported by the current `jar` tool version. When working with MR-JARs, run it after packaging while also checking the manifest, **META-INF/versions** layout, module descriptor if present, and actual execution results on each target JDK.
 
-Validate thành công là một tín hiệu tốt về tính nhất quán của archive theo phạm vi công cụ kiểm tra. Để phát hành an toàn, vẫn cần kiểm tra lựa chọn implementation, tương thích API, dependency và chữ ký bằng các công cụ và bài test tương ứng.
+A passing validation result is a good signal of archive consistency within the tool's scope. For safe releases, still verify implementation selection, API compatibility, dependencies, and signatures using the corresponding tools and tests.

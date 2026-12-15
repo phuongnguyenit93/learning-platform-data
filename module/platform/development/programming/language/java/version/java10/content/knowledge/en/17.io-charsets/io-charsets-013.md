@@ -1,78 +1,78 @@
-# Quản lý đóng, flush và báo lỗi của từng lớp I/O khi xử lý Charset trong Java
+# Managing Close, Flush, and Error Reporting Across Java I/O Layers When Handling Charsets
 
-> **Bối cảnh Java 10 — Charset trong I/O.** Tài liệu này trình bày cách quản lý vòng đời và lỗi của các lớp `InputStream`, `OutputStream`, `InputStreamReader`, `OutputStreamWriter`, `BufferedReader`, `BufferedWriter`, `PrintWriter` và các API `Files` khi chuyển **byte ↔ ký tự**. Các quy tắc còn áp dụng trên các JDK hiện đại được bảo trì; không yêu cầu sử dụng runtime Java 10 đã cũ. Bài phân biệt rõ trách nhiệm của từng lớp để tránh mất dữ liệu khi chưa flush/close, lỗi bị che giấu hoặc dùng sai charset.
+> **Java 10 Context — Charsets in I/O.** This document explains how to manage the lifecycle and error handling of `InputStream`, `OutputStream`, `InputStreamReader`, `OutputStreamWriter`, `BufferedReader`, `BufferedWriter`, `PrintWriter`, and `Files` APIs when converting **bytes ↔ characters**. These rules still apply on modern maintained JDKs; running on an obsolete Java 10 runtime is not required. The lesson clearly separates each layer's responsibilities to prevent data loss from missing flush/close, hidden errors, or wrong charsets.
 
-## 1. Sau bài này, cần trả lời được điều gì?
+## 1. After This Lesson, What Should You Be Able to Answer?
 
-1. Khi có các lớp I/O bọc nhau, **lớp nào sở hữu tài nguyên, lớp nào giải mã/mã hóa, lớp nào giữ bộ đệm và lớp nào nhận báo lỗi**?
-2. `flush()` có ý nghĩa gì ở **Writer/BufferedWriter/OutputStreamWriter** và tại sao flush thành công chưa tự bảo đảm dữ liệu đã được lưu bền vững?
-3. `close()` có tác dụng gì đối với lớp ngoài và các lớp bọc bên trong? Vì sao `try-with-resources` nên quản lý resource theo quyền sở hữu?
-4. Vì sao lỗi **charset** có thể bị thay thế bằng ký tự/byte thay thế nếu dùng các constructor thông thường, và làm sao bật chế độ **REPORT** để phát hiện đầu vào sai?
-5. Vì sao `PrintWriter` có thể báo lỗi qua `checkError()` thay vì ném `IOException`?
-6. Tại sao một exception xảy ra trong `write`, `flush` hoặc `close` có thể khiến output đã được thay đổi một phần? Khi nào cần staging rồi publish?
-7. Làm sao test các tình huống này không phụ thuộc OS, encoding console, thứ tự log hoặc thông điệp lỗi từ hệ thống?
+1. When I/O classes wrap one another, **which layer owns the resource, which decodes/encodes, which buffers, and which reports errors**?
+2. What does `flush()` mean on **Writer/BufferedWriter/OutputStreamWriter**, and why does a successful flush not guarantee data is durably persisted?
+3. What does `close()` do to outer wrappers and wrapped inner streams? Why should `try-with-resources` manage resources according to ownership?
+4. Why can **charset** errors turn into replacement characters/bytes with standard constructors, and how do you enable **REPORT** mode to catch bad input?
+5. Why can `PrintWriter` report errors via `checkError()` instead of throwing `IOException`?
+6. Why can an exception during `write`, `flush`, or `close` leave output partially modified? When is staging before publishing needed?
+7. How do you test these scenarios independently of OS, console encoding, log order, or system error messages?
 
-## 2. Bản đồ một pipeline charset thường gặp
+## 2. Map of a Typical Charset Pipeline
 
-Trong chương trình Java, byte stream và character stream là các lớp trừu tượng khác nhau:
+In Java programs, byte streams and character streams are distinct abstractions:
 
 ```text
-ĐỌC (bytes → chars)
+READ (bytes → chars)
 
 File / Socket / ByteArrayInputStream
           │  byte[]
           ▼
-InputStream                    [tạo/đọc byte; close tài nguyên nguồn]
+InputStream                    [produces/reads bytes; closes source resource]
           │
           ▼
 InputStreamReader              [CharsetDecoder: byte → char]
           │
           ▼
-BufferedReader                 [đệm char, readLine/read/lines]
+BufferedReader                 [buffers chars, readLine/read/lines]
           │
           ▼
-Ứng dụng                       [xử lý các ký tự Unicode]
+Application                    [processes Unicode characters]
 
 
-GHI (chars → bytes)
+WRITE (chars → bytes)
 
-Ứng dụng                       [String / char[]]
+Application                    [String / char[]]
           │
           ▼
-BufferedWriter                 [đệm char; flush/close]
+BufferedWriter                 [buffers chars; flush/close]
           │
           ▼
 OutputStreamWriter             [CharsetEncoder: char → byte]
           │
           ▼
-OutputStream                   [nhận byte; có thể có buffer bên dưới]
+OutputStream                   [receives bytes; may buffer below]
           │
           ▼
 File / Socket / ByteArrayOutputStream
 ```
 
-**Không được lẫn tầng:** `BufferedWriter` làm việc với ký tự, `OutputStreamWriter` biến ký tự thành byte theo `Charset`, còn `OutputStream` đẩy byte tới một sink. Một `IOException` ở bất cứ tầng nào có thể được truyền lên tầng gọi, nhưng có một số wrapper (đáng chú ý `PrintWriter`) dùng cơ chế báo lỗi khác.
+**Never mix layers:** `BufferedWriter` works with characters, `OutputStreamWriter` turns characters into bytes using a `Charset`, and `OutputStream` pushes bytes to a sink. An `IOException` at any layer can propagate upward, though some wrappers (notably `PrintWriter`) use a different error-reporting mechanism.
 
-Trong ứng dụng thực tế, có thể chỉ dùng `Files.newBufferedReader(path, StandardCharsets.UTF_8)` và `Files.newBufferedWriter(path, StandardCharsets.UTF_8)`, không cần tự lắp từng lớp. Hiểu pipeline vẫn quan trọng khi xử lý lỗi, đóng tài nguyên hoặc yêu cầu kiểm soát decoder/encoder.
+In real applications, you can simply use `Files.newBufferedReader(path, StandardCharsets.UTF_8)` and `Files.newBufferedWriter(path, StandardCharsets.UTF_8)` without assembling every layer manually. Understanding the pipeline still matters when handling errors, closing resources, or configuring custom decoders/encoders.
 
-## 3. Phân vai từng lớp I/O
+## 3. Roles of Each I/O Layer
 
-| Lớp / API | Đơn vị dữ liệu | Trách nhiệm chính | `flush`? | `close`? | Cách báo lỗi thông thường |
+| Class / API | Data Unit | Primary Responsibility | `flush`? | `close`? | Typical Error Reporting |
 | --- | --- | --- | --- | --- | --- |
-| `InputStream` | byte | Đọc byte từ nguồn | Không có `flush` | Có, để giải phóng tài nguyên theo implementation | `IOException` từ `read/close` |
-| `OutputStream` | byte | Ghi byte ra đích | Có `flush`; tác dụng cụ thể tùy implementation và các wrapper | Có | `IOException` từ `write/flush/close` |
-| `InputStreamReader` | char | Giải mã byte sang char theo Charset | Không có `flush` | Có; đóng reader và nguồn byte bên dưới theo hợp đồng | `IOException` và lỗi decoding được báo dưới dạng IOException khi cấu hình strict |
-| `OutputStreamWriter` | char → byte | Mã hóa char thành byte theo Charset | Có; đẩy dữ liệu encoder/buffer tới stream | Có; kết thúc Writer và đóng stream liên quan | `IOException`, trong đó có lỗi encoding nếu dùng encoder `REPORT` |
-| `BufferedReader` | char | Đệm dữ liệu đọc, `readLine`, `read` | Không có `flush` | Có; đóng Reader bên dưới | `IOException` từ hoạt động đọc hoặc đóng |
-| `BufferedWriter` | char | Giữ dữ liệu ghi trong char buffer, giảm số lần gọi xuống lớp dưới | Có; đẩy ký tự đang đệm xuống Writer | Có; đóng, flush theo hợp đồng Writer | `IOException` ở `write/flush/close` |
-| `PrintWriter` | char / định dạng | `print/println/printf`, tùy chọn auto-flush | Có; thêm hành vi auto-flush có điều kiện | Có | Chủ yếu kiểm tra cờ bằng `checkError()`; các phương thức ghi không ném IOException thông thường |
-| `Files.newBufferedReader/Writer` | path + Charset | Factory dựng pipeline I/O với charset rõ | Writer có, Reader không | Có qua đối tượng tạo ra | `IOException` khi mở, đọc, ghi hoặc đóng |
+| `InputStream` | byte | Reads bytes from source | No `flush` | Yes, to release resources per implementation | `IOException` from `read/close` |
+| `OutputStream` | byte | Writes bytes to destination | Has `flush`; exact effect depends on implementation and wrappers | Yes | `IOException` from `write/flush/close` |
+| `InputStreamReader` | char | Decodes bytes to chars by Charset | No `flush` | Yes; closes reader and underlying byte source per contract | `IOException`, with decoding errors reported as IOException when strict |
+| `OutputStreamWriter` | char → byte | Encodes chars to bytes by Charset | Yes; flushes encoder/buffer to stream | Yes; finishes Writer and closes underlying stream | `IOException`, including encoding errors if `REPORT` encoder is used |
+| `BufferedReader` | char | Buffers reads, `readLine`, `read` | No `flush` | Yes; closes underlying Reader | `IOException` from read or close operations |
+| `BufferedWriter` | char | Buffers writes in a char buffer, reducing lower-layer calls | Yes; pushes buffered chars to underlying Writer | Yes; closes and flushes per Writer contract | `IOException` on `write/flush/close` |
+| `PrintWriter` | char / formatted | `print/println/printf`, optional auto-flush | Yes; adds conditional auto-flush | Yes | Primarily flag-checked via `checkError()`; write methods do not throw ordinary IOException |
+| `Files.newBufferedReader/Writer` | path + Charset | Factory building I/O pipeline with explicit charset | Writer has it, Reader does not | Yes via returned object | `IOException` on open, read, write, or close |
 
-Đây là bảng về **hợp đồng API**, không khẳng định mọi implementation tự động fsync dữ liệu hay hỗ trợ retry. Một `OutputStream` tuỳ biến có thể chỉ giữ byte trong RAM, không hề ghi ra thiết bị.
+This table describes **API contracts**, not claiming every implementation automatically fsyncs data or supports retries. A custom `OutputStream` might hold bytes purely in RAM without touching any hardware device.
 
-### 3.1. Lớp ngoài không quyết định charset nếu chưa có bridge phù hợp
+### 3.1. Outer Layers Do Not Decide Charset Without a Suitable Bridge
 
-`BufferedWriter` tự nó không biết UTF-8 hay UTF-16. Charset được chọn khi có `OutputStreamWriter` hoặc một factory writer nhận `Charset`:
+`BufferedWriter` by itself knows nothing about UTF-8 or UTF-16. The charset is selected when wrapping an `OutputStreamWriter` or using a writer factory taking `Charset`:
 
 ```java
 var writer = new java.io.BufferedWriter(
@@ -80,19 +80,19 @@ var writer = new java.io.BufferedWriter(
                 outputStream, java.nio.charset.StandardCharsets.UTF_8));
 ```
 
-Đây là **đoạn nằm trong phương thức đã khai báo `outputStream`**. Nếu `BufferedWriter` nhận một Writer khác, chính Writer bên dưới có thể áp dụng một cơ chế chuyển đổi khác. Đừng đặt tên biến là `utf8Writer` rồi nghĩ điều đó chọn charset.
+This is a **snippet inside a method with an already declared `outputStream`**. If `BufferedWriter` wraps another Writer, that underlying Writer may apply a different conversion mechanism. Never name a variable `utf8Writer` and assume the name sets the charset.
 
-### 3.2. Reader cũng có thể đọc trước
+### 3.2. Readers Can Read Ahead Too
 
-`InputStreamReader` có thể đọc **nhiều byte hơn mức cần để trả ngay ký tự mà bạn vừa yêu cầu**, để giải mã hiệu quả. `BufferedReader` lại có thể đọc trước thêm ký tự. Vì vậy không được tự ý đọc trực tiếp từ cùng một `InputStream` song song với một `BufferedReader` đang bọc nó rồi kỳ vọng hai luồng cùng chia sẻ vị trí đơn giản, nhất quán.
+`InputStreamReader` can read **more bytes than needed to return the single character you just requested**, for decoding efficiency. `BufferedReader` can read even further ahead. Therefore, never read directly from the same `InputStream` alongside a `BufferedReader` wrapping it expecting both to share stream position cleanly.
 
-Một API nhận Reader không nên âm thầm truy cập InputStream bên dưới thông qua tham chiếu còn lại. Ownership và đối tượng thực sự được dùng để đọc phải được quyết định rõ.
+An API receiving a Reader should not silently access the underlying InputStream via a lingering reference. Ownership and the actual object performing reads must be clearly established.
 
-## 4. `write`, `flush` và `close` là ba thời điểm khác nhau
+## 4. `write`, `flush`, and `close` Are Three Distinct Moments
 
-### 4.1. `write` có thể chỉ ghi vào buffer
+### 4.1. `write` May Only Update a Buffer
 
-Khi gọi:
+When calling:
 
 ```java
 var buffer = new java.io.ByteArrayOutputStream();
@@ -103,39 +103,39 @@ var writer = new java.io.BufferedWriter(
 writer.write("Hello");
 ```
 
-`BufferedWriter` có thể vẫn giữ toàn bộ 5 ký tự, nên `buffer.size()` tại thời điểm này **không buộc phải là 5 byte**. Một tầng mã hóa khác cũng có thể giữ trạng thái chưa được hoàn tất. Không suy ra “đã tới file/socket” chỉ vì `write` trở về bình thường.
+`BufferedWriter` may still hold all 5 characters, so `buffer.size()` at this point **is not guaranteed to be 5 bytes**. An encoding layer may also retain incomplete state. Never assume "it reached the file/socket" just because `write` returned normally.
 
-Trong chương trình lab, buffer ký tự được chọn đủ lớn và output có thể đo trực tiếp để minh họa rõ `0 byte trước flush`.
+In the lab program, a sufficiently large character buffer is chosen and output is measured directly to clearly illustrate `0 bytes before flush`.
 
-### 4.2. `flush` đẩy dữ liệu xuống lớp tiếp theo
+### 4.2. `flush` Pushes Data Down to the Next Layer
 
 ```java
 writer.flush();
 ```
 
-`BufferedWriter.flush()` đẩy những ký tự đang đệm xuống Writer bên dưới rồi flush Writer ấy. `OutputStreamWriter.flush()` cố gắng chuyển các byte đã mã hóa ra OutputStream bên dưới theo hợp đồng. Nếu bên dưới còn `BufferedOutputStream`, thao tác flush cũng phải được truyền qua hệ lớp nếu muốn đẩy bộ đệm byte xuống sink.
+`BufferedWriter.flush()` pushes buffered characters down to the underlying Writer and flushes that Writer. `OutputStreamWriter.flush()` attempts to push encoded bytes to the underlying OutputStream per contract. If a `BufferedOutputStream` sits underneath, flush must propagate through the layers as well to push byte buffers to the sink.
 
-**Giới hạn:** flush thành công giúp đẩy dữ liệu qua các buffer được triển khai đúng, **không mặc nhiên chứng minh dữ liệu đã được ghi bền vững lên đĩa sau mất điện** hoặc backend từ xa đã commit giao dịch. Các bảo đảm về durability đòi hỏi cơ chế cụ thể như `FileChannel.force(...)`, chính sách của filesystem và giao thức phía nhận.
+**Limitation:** a successful flush pushes data through properly implemented buffers; it **does not automatically prove data is durably saved to disk across power loss** or committed by a remote backend. Durability guarantees require specific mechanisms such as `FileChannel.force(...)`, filesystem policies, and receiver-side protocols.
 
-### 4.3. `close` kết thúc vòng đời và có thể thất bại
+### 4.3. `close` Ends the Lifecycle and Can Fail
 
-Đối với các Writer thông dụng, `close()` flush dữ liệu còn lại trước khi đóng. `BufferedWriter.close()` đóng Writer bên dưới; `OutputStreamWriter.close()` đóng OutputStream bên dưới. Với reader, đóng lớp ngoài giải phóng tài nguyên thuộc các lớp đọc bên dưới theo hợp đồng.
+For standard Writers, `close()` flushes remaining data before closing. `BufferedWriter.close()` closes the underlying Writer; `OutputStreamWriter.close()` closes the underlying OutputStream. For readers, closing the outer layer releases resources belonging to inner reading layers per contract.
 
-**Đừng báo hoàn tất khi chưa đóng thành công** nếu đích cần file hoàn chỉnh. Ví dụ `transferTo` hoặc các lệnh `write` đã xong, nhưng `close` phát hiện lỗi ghi byte cuối cùng; toàn bộ tác vụ vẫn có thể là **thất bại**.
+**Do not report completion before `close` succeeds** if the destination requires a complete file. For example, `transferTo` or `write` calls may finish, yet `close` hits an error writing final bytes; the overall operation can still be a **failure**.
 
-Sau khi đóng, thông thường không thể gọi `write/flush` tiếp trên Writer; nên xem đối tượng đó đã hết vòng đời. Một số đối tượng đặc biệt như `ByteArrayOutputStream` có hành vi riêng sau `close`, nhưng đó không phải hợp đồng chung của mọi stream.
+After closing, you generally cannot call `write/flush` on the Writer; treat that object as finished. Special objects like `ByteArrayOutputStream` have unique post-`close` behavior, but that is not the general stream contract.
 
-### 4.4. Khi nào cần gọi `flush` thủ công trước `close`?
+### 4.4. When Is Manual `flush` Needed Before `close`?
 
-Nếu output cần được phía dưới nhận **trước khi bạn đóng** (ví dụ giao thức tương tác, yêu cầu ghi tiến độ, truyền một thông điệp rồi chờ phản hồi), hãy gọi `flush` tại thời điểm giao thức yêu cầu. Với output chỉ ghi một lần rồi đóng, `try-with-resources` thường cho phép Writer flush qua `close` mà không cần gọi `flush` sau mỗi dòng.
+If output must reach downstream **before you close** (such as interactive protocols, progress output, or sending a message and awaiting a reply), call `flush` at protocol boundaries. For write-once-then-close output, `try-with-resources` normally flushes through `close` without calling `flush` after every line.
 
-Gọi `flush` liên tục sau từng ký tự có thể làm giảm hiệu quả buffering. Ngược lại, giữ dữ liệu trong bộ đệm quá lâu khi ứng dụng cần phản hồi tức thời có thể gây sự cố giao thức. Lựa chọn theo **đơn vị thông điệp và hợp đồng truyền dữ liệu**, không phải “cứ ghi là flush”.
+Flushing after every character hurts buffering efficiency. Conversely, holding data in buffers too long when immediate response is expected can stall protocols. Choose based on **message units and transport contracts**, not "flush on every write".
 
-## 5. Charset phải được chỉ định và kiểm tra tại tầng chuyển đổi
+## 5. Charset Must Be Specified and Checked at the Conversion Layer
 
-### 5.1. Dùng `StandardCharsets` để tránh phụ thuộc cấu hình môi trường
+### 5.1. Using `StandardCharsets` to Avoid Environment Config Dependence
 
-Đọc:
+Read:
 
 ```java
 try (var in = java.nio.file.Files.newBufferedReader(
@@ -144,7 +144,7 @@ try (var in = java.nio.file.Files.newBufferedReader(
 }
 ```
 
-Ghi:
+Write:
 
 ```java
 try (var out = java.nio.file.Files.newBufferedWriter(
@@ -153,22 +153,22 @@ try (var out = java.nio.file.Files.newBufferedWriter(
 }
 ```
 
-Đây là **hai đoạn minh họa trong phương thức** có biến `path` kiểu `Path`. Trên JDK hiện đại, charset mặc định đã được chuẩn hóa phần lớn theo UTF-8, nhưng **nêu rõ charset vẫn là cách thể hiện hợp đồng file/giao thức rõ ràng**. Với nguồn/đích yêu cầu charset khác, phải dùng đúng charset đó, không gán nhãn UTF-8 chỉ vì văn bản là Unicode.
+These are **two illustrative snippets inside a method** with `path` of type `Path`. On modern JDKs, the default charset is largely standardized to UTF-8, yet **stating the charset explicitly remains the clearest way to express file/protocol contracts**. Where sources/targets mandate another charset, use that exact charset rather than labeling it UTF-8 simply because text is Unicode.
 
-Một tệp UTF-8 đọc nhầm bằng ISO-8859-1 có thể **không ném lỗi** mà tạo văn bản méo dấu. Việc `readLine` trả dữ liệu không chứng minh charset đã chính xác. Dùng test round-trip và dữ liệu ký tự ngoài ASCII.
+A UTF-8 file misread as ISO-8859-1 can **throw no error** while producing garbled accents. `readLine` returning text does not prove the charset was right. Use round-trip tests and non-ASCII text.
 
-### 5.2. Khi dữ liệu malformed/unmappable, các constructor thông thường có thể thay thế ký tự
+### 5.2. On Malformed/Unmappable Data, Standard Constructors May Replace Characters
 
-Một bridge tạo bằng `new InputStreamReader(input, StandardCharsets.UTF_8)` sử dụng cơ chế xử lý chuỗi byte không hợp lệ theo quy tắc decoder mà JDK cung cấp; constructor với `Charset` thường thay thế lỗi giải mã bằng ký tự thay thế. Tương tự, `new OutputStreamWriter(out, StandardCharsets.US_ASCII)` thông thường có thể thay ký tự không mã hóa được bằng byte thay thế thay vì ném exception.
+A bridge created via `new InputStreamReader(input, StandardCharsets.UTF_8)` uses the JDK's default invalid-byte handling for that constructor; the `Charset` constructor normally substitutes decoding errors with a replacement character. Likewise, `new OutputStreamWriter(out, StandardCharsets.US_ASCII)` normally substitutes unencodable characters with a replacement byte instead of throwing.
 
-Đây là lý do phải phân biệt:
-- **Lỗi truy cập thiết bị I/O:** ví dụ file không đọc được, socket bị ngắt.
-- **Dữ liệu không hợp lệ theo Charset:** ví dụ UTF-8 có byte sequence sai hoặc một ký tự Unicode không thể mã hóa dưới US-ASCII.
-- **Chế độ xử lý lỗi encoding:** `REPLACE` / `REPORT` / `IGNORE` là các lựa chọn được điều khiển ở `CharsetDecoder` / `CharsetEncoder`. Không phải mọi cấu hình đều báo lỗi.
+This is why you must distinguish:
+- **Device/I/O access failures:** e.g., unreadable file, dropped socket.
+- **Charset-invalid data:** e.g., malformed UTF-8 byte sequences or Unicode characters unencodable in US-ASCII.
+- **Encoding error-handling mode:** `REPLACE` / `REPORT` / `IGNORE` are options controlled on `CharsetDecoder` / `CharsetEncoder`. Not every configuration throws.
 
-Với dữ liệu cần nguyên vẹn, nên sử dụng decoder/encoder có chính sách **`CodingErrorAction.REPORT`** để phát hiện sự cố. Không đổi sang `IGNORE` chỉ nhằm làm test xanh vì nó có thể làm mất dữ liệu mà không báo rõ.
+For data requiring full fidelity, use a decoder/encoder with **`CodingErrorAction.REPORT`** to catch problems. Never switch to `IGNORE` just to make a test pass, as it silently discards data.
 
-### 5.3. Decoder nghiêm ngặt — báo lỗi malformed UTF-8
+### 5.3. Strict Decoder — Reporting Malformed UTF-8
 
 ```java
 byte[] invalid = {(byte) 0xC3, (byte) 0x28};
@@ -184,11 +184,11 @@ try (var reader = new java.io.InputStreamReader(
 }
 ```
 
-Đây là một đoạn **cố ý gây lỗi**: `0xC3` cần byte tiếp theo hợp lệ trong UTF-8, nhưng `0x28` không phải continuation byte. Reader báo lỗi dạng `MalformedInputException` (một subtype của `CharacterCodingException` và `IOException`) khi quá trình đọc gặp dữ liệu sai.
+This snippet **intentionally triggers an error**: `0xC3` requires a valid UTF-8 continuation byte, yet `0x28` is not one. The Reader reports `MalformedInputException` (a subtype of `CharacterCodingException` and `IOException`) when reading encounters the bad data.
 
-Với giao thức có dữ liệu tùy ý, phải xác định policy: từ chối dữ liệu, báo lỗi có offset, hay thay thế; không để mặc định không được tài liệu hóa quyết định tính toàn vẹn của chuỗi.
+For protocols receiving arbitrary bytes, define a policy: reject data, report offset, or replace—never leave string integrity to undocumented defaults.
 
-### 5.4. Encoder nghiêm ngặt — báo lỗi khi ký tự không mã hóa được
+### 5.4. Strict Encoder — Reporting Unencodable Characters
 
 ```java
 var encoder = java.nio.charset.StandardCharsets.US_ASCII
@@ -198,30 +198,30 @@ var encoder = java.nio.charset.StandardCharsets.US_ASCII
 
 try (var writer = new java.io.OutputStreamWriter(
         new java.io.ByteArrayOutputStream(), encoder)) {
-    writer.write("\u00E9"); // é không có mã trực tiếp trong US-ASCII.
+    writer.write("\u00E9"); // é has no direct encoding in US-ASCII.
 }
 ```
 
-Đoạn này **cố ý gây lỗi** `UnmappableCharacterException`. Lưu ý lỗi có thể xuất hiện tại `write`, `flush` hoặc `close` tùy buffer/encoder; hãy kiểm soát toàn bộ vòng đời bằng `try-with-resources` và kiểm tra exception thực tế. Chương trình lab có `catch` xác định để in một dòng thống nhất.
+This snippet **intentionally causes `UnmappableCharacterException`**. Note that the error can surface at `write`, `flush`, or `close` depending on buffering/encoder state; manage the entire lifecycle with `try-with-resources` and verify the actual exception. The lab program uses an explicit `catch` to print a consistent line.
 
-**Không nhầm** `MalformedInputException` (dữ liệu sai cấu trúc encoding) với `UnmappableCharacterException` (ký tự hợp lệ nhưng không biểu diễn được trong charset đích). Đây là hai loại lỗi khác nhau, dù đều thuộc nhóm `CharacterCodingException`.
+**Do not confuse** `MalformedInputException` (structurally invalid encoded input) with `UnmappableCharacterException` (valid character unrepresentable in the target charset). They are distinct errors, though both fall under `CharacterCodingException`.
 
-## 6. `PrintWriter`: các lời gọi in có thể không ném `IOException`
+## 6. `PrintWriter`: Print Calls May Not Throw `IOException`
 
-`PrintWriter` tiện để xuất văn bản định dạng:
+`PrintWriter` is convenient for formatted text output:
 
 ```java
 var printer = new java.io.PrintWriter(writer, true);
 printer.println("hello");
 ```
 
-Nhưng cần biết:
-- Các phương thức ghi/in của `PrintWriter` **không truyền `IOException` như các Writer thông thường**. Nó lưu trạng thái lỗi để có thể kiểm tra.
-- `checkError()` trả boolean cho biết đã có lỗi; việc kiểm tra cũng flush nếu writer chưa đóng, theo hợp đồng `PrintWriter`.
-- Tùy chọn **autoFlush** trên `PrintWriter` áp dụng với `println`, `printf` hoặc `format` chứ **không phải mọi lần `write`** hay chỉ vì có ký tự xuống dòng nằm trong một chuỗi.
-- `close` của `PrintWriter` cũng không tự biến nó thành một công cụ giao dịch nguyên tử.
+However, remember:
+- `PrintWriter`'s write/print methods **do not propagate `IOException` like ordinary Writers**. It stores an error state that can be checked.
+- `checkError()` returns a boolean indicating whether an error occurred; checking it also flushes if the writer is still open, per `PrintWriter`'s contract.
+- The **autoFlush** option on `PrintWriter` applies to `println`, `printf`, or `format`, **not every `write`** and not merely because a newline character sits inside a string.
+- `PrintWriter.close()` does not turn it into an atomic transaction tool either.
 
-Nếu chương trình cần biết việc ghi text có lỗi hay không:
+If the program needs to know whether writing text failed:
 
 ```java
 try (var printer = new java.io.PrintWriter(
@@ -237,15 +237,15 @@ try (var printer = new java.io.PrintWriter(
 }
 ```
 
-Đoạn là **mã minh họa trong một phương thức đã có `outputStream`**. Nó không thay thế policy lỗi của bước đóng/publish. Đặc biệt, nếu application chỉ bắt `IOException` bên ngoài `printer.println` mà không kiểm tra `checkError`, có thể báo thành công sai.
+This is an **illustrative snippet inside a method with an existing `outputStream`**. It does not replace close/publish error policies. In particular, if an application only catches `IOException` around `printer.println` without calling `checkError`, it can falsely report success.
 
-Khi muốn đường đi lỗi dựa trên `IOException` trực tiếp, `BufferedWriter` hoặc `OutputStreamWriter` thường giúp luồng điều khiển rõ hơn. Không phải vì `PrintWriter` đã lỗi thời; nó vẫn dùng được, nhưng **cơ chế báo lỗi khác** cần được hiểu.
+When a direct `IOException`-based error path is desired, `BufferedWriter` or `OutputStreamWriter` makes control flow clearer. That is not because `PrintWriter` is obsolete; it remains useful, provided its **different error-reporting mechanism** is understood.
 
-## 7. `try-with-resources`, ownership và suppressed exceptions
+## 7. `try-with-resources`, Ownership, and Suppressed Exceptions
 
-### 7.1. Chỉ đóng các tài nguyên mà scope thực sự sở hữu
+### 7.1. Close Only Resources That the Scope Truly Owns
 
-Một cách đọc/ghi file UTF-8:
+One way to read/write a UTF-8 file:
 
 ```java
 import java.io.IOException;
@@ -266,11 +266,11 @@ public final class TextFileCopy {
 }
 ```
 
-Đây là **class độc lập** nếu lưu tên tệp `TextFileCopy.java`. Nó biểu diễn quản lý resource, nhưng **không bảo đảm thay thế file đích an toàn**: với option mặc định của `Files.newBufferedWriter`, tệp đích có thể được tạo mới hoặc truncate khi mở. `Reader.transferTo` có thể chuyển một phần rồi ném `IOException`; writer còn có thể lỗi trong `close`.
+This is a **standalone class** if saved as `TextFileCopy.java`. It demonstrates resource management, yet **does not guarantee safe replacement of the target file**: with `Files.newBufferedWriter`'s default options, the target can be created or truncated upon open. `Reader.transferTo` may copy partway and throw `IOException`; writer can also fail in `close`.
 
-Nếu API **nhận** một `Reader` hoặc `Writer` do caller cung cấp và caller tiếp tục dùng nó, đừng tự đóng chúng trừ khi hợp đồng chỉ định helper nhận ownership. Lỗi lúc close thuộc trách nhiệm scope sở hữu; việc quản lý phải được tài liệu hóa.
+If an API **receives** a caller-provided `Reader` or `Writer` that the caller continues to use, do not close it unless the contract specifies the helper takes ownership. Close-time errors belong to the owning scope; ownership must be documented.
 
-### 7.2. Thứ tự đóng của nhiều resource là **ngược với thứ tự khai báo**
+### 7.2. Closing Order of Multiple Resources Is **Reverse of Declaration Order**
 
 ```java
 try (var input = openReader();
@@ -279,15 +279,15 @@ try (var input = openReader();
 }
 ```
 
-Ví dụ trên là **pseudocode minh họa** với hai hàm factory chưa định nghĩa. Khi ra khỏi `try`, Java cố gắng đóng **`output` trước `input`**. Đây là thuộc tính của `try-with-resources`, không phụ thuộc vào tên biến.
+This example is **illustrative pseudocode** with two undefined factory methods. Upon leaving `try`, Java attempts to close **`output` before `input`**. That is a language property of `try-with-resources`, independent of variable names.
 
-Với wrapper theo chuỗi như `BufferedWriter(OutputStreamWriter(OutputStream))`, thường chỉ cần quản lý **wrapper ngoài cùng** theo owner; đóng nó sẽ truyền trách nhiệm xuống lớp dưới. Không cần luôn khai báo đồng thời các lớp con là resource độc lập rồi tự đóng lặp. Việc đóng hai lần có thể vô hại với một số implementation nhưng không phải lý do để thiết kế ownership mơ hồ.
+With chained wrappers like `BufferedWriter(OutputStreamWriter(OutputStream))`, you normally only need to manage **the outermost owned wrapper**; closing it delegates downward. There is no need to declare every inner layer separately as its own resource and close redundantly. Double-closing may be harmless on some implementations, yet is no excuse for ambiguous ownership.
 
-### 7.3. Lỗi chính và lỗi khi đóng tài nguyên
+### 7.3. Primary Exceptions and Exceptions During Close
 
-Nếu body của `try` ném lỗi ở `write` và `close` cũng ném, Java giữ **exception từ body là lỗi chính**, còn lỗi đóng là một **suppressed exception** có thể xem qua `getSuppressed()`.
+If the `try` body throws an error in `write` and `close` also throws, Java keeps **the body exception as the primary error**, while the close error becomes a **suppressed exception** accessible via `getSuppressed()`.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 try (var writer = new FailOnWriteAndCloseWriter()) {
@@ -299,30 +299,30 @@ try (var writer = new FailOnWriteAndCloseWriter()) {
 }
 ```
 
-Đây là **mã minh họa** tham chiếu custom Writer được định nghĩa đầy đủ trong lab, không phải đoạn chạy riêng. Trong dự án thật, khi log nên ghi exception chính và những suppressed exceptions có ý nghĩa. Nếu chỉ log `ex.getMessage()`, lỗi flush/close thứ hai có thể bị mất dấu.
+This is an **illustrative snippet** referencing a custom Writer defined fully in the lab, not runnable by itself. In real projects, log both the primary exception and meaningful suppressed exceptions. Logging only `ex.getMessage()` can hide the secondary flush/close failure.
 
-Khi **không có lỗi body** nhưng `close` ném, exception khi đóng trở thành lỗi chính; không được bỏ qua chỉ vì mọi `write` trước đó trở về bình thường.
+When **no body error occurs** yet `close` throws, the close exception becomes the primary error; never ignore it just because all earlier `write` calls returned normally.
 
-### 7.4. Có nên luôn gọi `flush` rồi mới đóng?
+### 7.4. Should You Always Call `flush` Before Closing?
 
-Có thể gọi `flush` trước để phát hiện lỗi ở mốc cụ thể (ví dụ cần gửi một message hoàn chỉnh), nhưng **vẫn phải xử lý lỗi trong `close`**. Không nên xem `flush` thành công là lý do bỏ qua `close`; nó cũng không thay thế cơ chế fsync/durability.
+You can call `flush` early to detect errors at a specific milestone (e.g., needing a complete message sent), yet **you must still handle errors in `close`**. Never treat a successful `flush` as a reason to ignore `close`; nor does it replace fsync/durability mechanisms.
 
-Thứ tự kiểm soát thường là: **write → flush khi hợp đồng yêu cầu → close → validate/publish/commit nếu có → báo thành công**. Việc publish phải đặt sau khi close và mọi bước xác thực cần thiết thành công.
+Typical control order: **write → flush when protocol requires → close → validate/publish/commit if any → report success**. Publishing must happen only after close and any required verification succeed.
 
-## 8. Lab Java hoàn chỉnh: 15 dòng output, không cần tệp thật
+## 8. Complete Java Lab: 15 Output Lines, No Real Files Needed
 
-Chương trình dưới đây dùng `ByteArrayOutputStream` để quan sát byte thực sự tới tầng stream, triển khai Writer/OutputStream giả lập lỗi, và kiểm tra cả chính sách charset nghiêm ngặt. Nó **không ghi dữ liệu lên đĩa**, nên tái hiện kết quả trên nhiều môi trường.
+The program below uses `ByteArrayOutputStream` to observe actual bytes reaching the stream layer, fault-injecting Writer/OutputStream implementations, and strict charset policies. It **writes nothing to disk**, making results reproducible across environments.
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-Dùng một JDK đang được hỗ trợ/bảo trì, chẳng hạn bản phân phối **JDK 21 hoặc 25 LTS** còn cập nhật bảo mật:
+Use a supported/maintained JDK, such as a **JDK 21 or 25 LTS** distribution receiving security updates:
 
 ```bash
 java -version
 javac -version
 ```
 
-Lưu chương trình sau vào tệp **`CharsetLayerLifecycleLab.java`**:
+Save the following program to **`CharsetLayerLifecycleLab.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -393,7 +393,7 @@ public class CharsetLayerLifecycleLab {
     }
 
     public static void main(String[] args) throws Exception {
-        // Một Unicode code point ngoài BMP gồm hai char UTF-16.
+        // A non-BMP Unicode code point consists of two UTF-16 chars.
         String payload = "A\uD83D\uDCA1B";
         var sink = new TrackedBytes();
 
@@ -418,7 +418,7 @@ public class CharsetLayerLifecycleLab {
         System.out.println("Unicode code points: "
                 + payload.codePointCount(0, payload.length()));
 
-        // Giải mã ngược từ byte bằng đúng charset.
+        // Decode back from bytes using the matching charset.
         try (var input = new BufferedReader(
                 new InputStreamReader(
                         new ByteArrayInputStream(sink.toByteArray()),
@@ -428,14 +428,14 @@ public class CharsetLayerLifecycleLab {
                     "roundtrip equal: " + decoded.equals(payload + "!"));
         }
 
-        // Đọc nhầm charset có thể tạo chữ sai mà không ném lỗi.
+        // Reading with the wrong charset can produce wrong text without throwing.
         byte[] utf8 = "caf\u00E9".getBytes(StandardCharsets.UTF_8);
         System.out.println("wrong charset equal: "
                 + new String(
                         utf8, StandardCharsets.ISO_8859_1)
                         .equals("caf\u00E9"));
 
-        // Strict decoder: UTF-8 malformed sequence.
+        // Strict decoder: malformed UTF-8 sequence.
         byte[] invalid = {(byte) 0xC3, (byte) 0x28};
         try (var reader = new InputStreamReader(
                 new ByteArrayInputStream(invalid),
@@ -447,7 +447,7 @@ public class CharsetLayerLifecycleLab {
                     "strict decoder: MalformedInputException");
         }
 
-        // Strict encoder: é không thể mã hóa bằng US-ASCII.
+        // Strict encoder: é cannot be encoded in US-ASCII.
         try (var writer = new OutputStreamWriter(
                 new ByteArrayOutputStream(),
                 StandardCharsets.US_ASCII.newEncoder()
@@ -458,7 +458,7 @@ public class CharsetLayerLifecycleLab {
                     "strict encoder: UnmappableCharacterException");
         }
 
-        // PrintWriter lưu cờ lỗi thay vì truyền IOException.
+        // PrintWriter records an error flag instead of propagating IOException.
         try (var printWriter = new PrintWriter(
                 new OutputStreamWriter(
                         new BrokenWire(), StandardCharsets.UTF_8), true)) {
@@ -468,7 +468,7 @@ public class CharsetLayerLifecycleLab {
                             + printWriter.checkError());
         }
 
-        // Lỗi body và close: close error trở thành suppressed.
+        // Errors in body and close: close error becomes suppressed.
         try (var writer = new WriteAndCloseFailWriter()) {
             writer.write("X");
         } catch (IOException ex) {
@@ -480,25 +480,25 @@ public class CharsetLayerLifecycleLab {
                     + ex.getSuppressed()[0].getMessage());
         }
 
-        // try-with-resources đóng theo thứ tự ngược khai báo.
+        // try-with-resources closes in reverse declaration order.
         var trace = new StringBuilder();
         try (var source = new CloseTrace("source", trace);
              var target = new CloseTrace("target", trace)) {
-            // Không cần thao tác trong body.
+            // No operations needed in body.
         }
         System.out.println("resource close order: " + trace);
     }
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac CharsetLayerLifecycleLab.java
 java CharsetLayerLifecycleLab
 ```
 
-### 8.2. Stdout chính xác
+### 8.2. Exact Stdout
 
 ```text
 buffered bytes before flush: 0
@@ -518,48 +518,48 @@ suppressed error: close-failed
 resource close order: target>source
 ```
 
-Không có output phụ thuộc số byte mà console dùng để hiển thị biểu tượng, tên file hay hệ điều hành. Lab so sánh nội dung Unicode bằng boolean. Các message `write-failed` và `close-failed` do chính lớp giả lập tạo, không phải giả định về thông điệp của I/O hệ thống.
+No output depends on console glyph rendering bytes, file names, or the operating system. The lab checks Unicode content via booleans. The messages `write-failed` and `close-failed` come from our own mock classes, not assumptions about OS I/O error strings.
 
-### 8.3. Giải thích kết quả theo tầng
+### 8.3. Layer-by-Layer Result Explanation
 
-**Tầng 1 — ký tự trong buffer.** `writer.write(payload)` đưa 4 đơn vị `char` vào `BufferedWriter` có buffer 32 ký tự. Trong lab, chưa có byte nào tới `sink` nên in `0`.
+**Layer 1 — characters in buffer.** `writer.write(payload)` puts 4 `char` units into a `BufferedWriter` with a 32-character buffer. In this lab, no bytes reach `sink` yet, so `0` is printed.
 
-**Tầng 2 — mã hóa và flush.** `writer.flush()` đẩy ký tự xuống `OutputStreamWriter` rồi xuống `TrackedBytes`; `"A💡B"` mã hóa UTF-8 thành `1+4+1=6` byte. Đây là số byte trong sink **RAM**, không phải xác nhận file đã fsync.
+**Layer 2 — encoding and flush.** `writer.flush()` pushes characters to `OutputStreamWriter` and then to `TrackedBytes`; `"A💡B"` encodes in UTF-8 as `1+4+1=6` bytes. That byte count sits in the **RAM** sink, not confirmation that a file was fsynced.
 
-**Tầng 3 — close.** Ghi thêm `"!"` sau flush rồi để `try-with-resources` đóng `BufferedWriter`. Phần ký tự còn lại được flush/encode thành 1 byte, tổng 7; `TrackedBytes.closed==true` cho thấy đóng wrapper ngoài đã đóng stream bên dưới.
+**Layer 3 — close.** Writing `"!"` after flush and letting `try-with-resources` close `BufferedWriter` flushes/encodes the remaining character as 1 byte (total 7); `TrackedBytes.closed==true` shows closing the outer wrapper closed the underlying stream.
 
-**Tầng 4 — đếm mã Unicode.** `String.length()==4` vì `💡` gồm hai UTF-16 `char`; `codePointCount(...)=3` vì về mặt Unicode có ba code point. Tính số byte phải dựa trên charset, không dựa vào `length()`.
+**Layer 4 — Unicode counting.** `String.length()==4` because `💡` comprises two UTF-16 `char` units; `codePointCount(...)=3` because there are three Unicode code points. Byte sizing must use the charset, not `length()`.
 
-**Tầng 5 — đọc đúng charset.** `InputStreamReader` giải mã cùng UTF-8 và `BufferedReader.readLine()` trả chuỗi bằng dữ liệu gốc cộng `!`. Không có ký tự xuống dòng trong dữ liệu nên `readLine()` trả toàn bộ chuỗi trước EOF.
+**Layer 5 — reading with the right charset.** `InputStreamReader` decodes with the same UTF-8 and `BufferedReader.readLine()` returns the original data plus `!`. With no newline in the payload, `readLine()` returns the entire string before EOF.
 
-**Tầng 6 — đọc sai charset.** Byte UTF-8 của `café` được đọc như ISO-8859-1, tạo chuỗi không bằng `café`; giá trị `false` không nhất thiết đi kèm exception. Đây là lỗi chất lượng dữ liệu dễ bị bỏ sót nếu chỉ kiểm tra mở/đọc file thành công.
+**Layer 6 — reading with the wrong charset.** UTF-8 bytes of `café` read as ISO-8859-1 yield a string not equal to `café`; `false` occurs without necessarily throwing an exception. This is a data-quality bug easily missed if you only verify that opening/reading succeeded.
 
-**Tầng 7 — strict decoder/encoder.** Dãy byte UTF-8 sai cấu trúc gây `MalformedInputException`. Ký tự `é` không mã hóa được trong US-ASCII gây `UnmappableCharacterException` khi dùng encoder `REPORT`. Hai loại lỗi đều liên quan charset, nhưng phân biệt đúng nguyên nhân.
+**Layer 7 — strict decoder/encoder.** Malformed UTF-8 bytes trigger `MalformedInputException`. The character `é`, unencodable in US-ASCII, triggers `UnmappableCharacterException` with a `REPORT` encoder. Both are charset errors, yet with distinct causes.
 
-**Tầng 8 — cờ lỗi PrintWriter.** `BrokenWire.write` luôn ném `IOException`; `PrintWriter` không truyền exception ra khỏi `print` mà `checkError()` trả `true`. Đây là cơ chế báo lỗi đặc thù quan trọng.
+**Layer 8 — PrintWriter error flag.** `BrokenWire.write` always throws `IOException`; `PrintWriter` does not propagate it out of `print`, while `checkError()` returns `true`. This is a vital error-reporting distinction.
 
-**Tầng 9 — try-with-resources.** `write` ném `IOException("write-failed")`, rồi `close` cũng ném `IOException("close-failed")`. Java giữ lỗi đầu làm primary và một suppressed exception cho lần đóng. Kết quả `target>source` cho thấy resources được đóng theo thứ tự ngược với khai báo.
+**Layer 9 — try-with-resources.** `write` throws `IOException("write-failed")`, then `close` also throws `IOException("close-failed")`. Java keeps the first as primary and attaches the close error as a suppressed exception. `target>source` shows resources close in reverse declaration order.
 
-## 9. Báo lỗi ở đúng tầng và không làm mất thông tin nguyên nhân
+## 9. Reporting Errors at the Right Layer Without Losing Root Causes
 
-Một pipeline có nhiều nguồn lỗi nhưng không phải tất cả đều nên được gộp thành thông báo “encoding lỗi”.
+A pipeline has many failure points; not all should be collapsed into "encoding error".
 
-| Điểm lỗi | Ví dụ | Exception/biểu hiện thường gặp | Bước xử lý hợp lý |
+| Failure Point | Example | Typical Exception / Symptom | Sensible Handling |
 | --- | --- | --- | --- |
-| Mở file | Không có quyền / sai đường dẫn | `IOException`, có subtype chuyên biệt | Kiểm tra path, quyền, thông báo có ngữ cảnh |
-| Đọc byte | Đĩa/kết nối hỏng | `IOException` | Không giả định đầu vào còn có thể đọc tiếp |
-| Giải mã byte | UTF-8 sai cấu trúc | `MalformedInputException` nếu decoder `REPORT`, hoặc ký tự thay thế nếu policy `REPLACE` | Báo lỗi dữ liệu, nguồn encoding và vị trí nếu đo được |
-| Đọc dòng | BufferedReader giữ dữ liệu nhưng stream lỗi | `IOException` | Đóng, cleanup theo ownership, không công bố dữ liệu chưa hoàn thành |
-| Mã hóa char | Unicode không ánh xạ được sang charset đích | `UnmappableCharacterException` nếu encoder `REPORT` | Chọn đúng charset hoặc từ chối dữ liệu |
-| Ghi byte | Đích hết dung lượng / kết nối ngắt | `IOException` | Đánh dấu output có thể đã được ghi một phần |
-| Flush | Writer/stream bên dưới báo lỗi | `IOException` | Chưa báo thành công; đóng/cleanup và quyết định retry |
-| Close | Ghi byte cuối cùng hoặc đóng thiết bị thất bại | `IOException` hoặc suppressed | Báo lỗi hoàn tất; log primary + suppressed |
-| PrintWriter | Lỗi I/O bị ghi nhận thành trạng thái | `checkError()==true` | Kiểm tra cờ trước khi báo success |
-| Publish | Move/commit cuối cùng thất bại | Exception từ file system/backend | Giữ trạng thái cũ hoặc xử lý staging theo policy |
+| Opening file | Permission denied / bad path | `IOException` and specialized subtypes | Check path, permissions, report with context |
+| Reading bytes | Bad disk / dropped connection | `IOException` | Do not assume input remains readable |
+| Decoding bytes | Malformed UTF-8 structure | `MalformedInputException` if `REPORT` decoder, or replacement char if `REPLACE` | Report data error, source encoding, and offset if measurable |
+| Reading lines | BufferedReader holds data while stream fails | `IOException` | Close, clean up per ownership, never publish incomplete data |
+| Encoding chars | Unicode unmappable to target charset | `UnmappableCharacterException` if `REPORT` encoder | Pick right charset or reject data |
+| Writing bytes | Disk full / connection reset | `IOException` | Mark output as potentially partially written |
+| Flush | Underlying writer/stream fails | `IOException` | Do not report success; close/cleanup and decide retry |
+| Close | Writing final bytes or closing device fails | `IOException` or suppressed | Report completion failure; log primary + suppressed |
+| PrintWriter | I/O error recorded as internal state | `checkError()==true` | Check flag before reporting success |
+| Publish | Final move/commit fails | Filesystem / backend exception | Preserve old state or handle staging per policy |
 
-### 9.1. Không bắt một `Exception` rồi vứt nguyên nhân
+### 9.1. Never Catch `Exception` and Discard the Cause
 
-Mẫu không nên dùng:
+Pattern to avoid:
 
 ```java
 try {
@@ -569,46 +569,46 @@ try {
 }
 ```
 
-Đây là **đoạn cố ý sai**, giả sử có `writer` và `text`. Nó che lỗi ghi, khiến output hỏng có thể được công bố.
+This snippet is **intentionally wrong**, assuming existing `writer` and `text`. It hides write failures, risking corrupted output being published.
 
-Một handler hợp lý phải truyền nguyên nhân tới lớp có trách nhiệm quyết định retry/publish, đồng thời xử lý cleanup trong `finally` hoặc `try-with-resources`. Nếu catch rồi ném exception mới, giữ nguyên nhân qua `new IOException("...", cause)` và ghi cả suppressed exceptions có liên quan.
+A proper handler propagates the cause to the layer responsible for retry/publish decisions while cleaning up in `finally` or `try-with-resources`. If catching and wrapping in a new exception, preserve the cause via `new IOException("...", cause)` and retain relevant suppressed exceptions.
 
-### 9.2. Đóng thành công mới là một bước, chưa phải cam kết lưu bền vững
+### 9.2. Successful Close Is One Step, Not a Durability Guarantee
 
-Ngay cả khi toàn bộ `write/flush/close` thành công, ứng dụng vẫn có thể cần:
-- Xác minh số byte/checksum hoặc schema nếu đích quan trọng.
-- Đặt tên/đổi tệp tạm thành tệp chính thức.
-- Đồng bộ ra thiết bị nếu contract durability đòi hỏi.
-- Nhận ACK/commit từ dịch vụ, queue hoặc database.
+Even when all `write/flush/close` calls succeed, an application may still need to:
+- Verify byte counts, checksums, or schemas for critical destinations.
+- Rename/move a temporary file to the official target.
+- Sync to hardware if durability contracts demand it.
+- Receive an ACK/commit from a service, queue, or database.
 
-Chỉ sau khi đạt mức thành công mà **hợp đồng nghiệp vụ** yêu cầu mới ghi log `SUCCESS`. Không nâng một thành công ở tầng `BufferedWriter` thành tuyên bố transaction hoàn tất ở tầng hệ thống.
+Log `SUCCESS` only after meeting the level of completion required by **the business contract**. Never promote a `BufferedWriter`-layer return into a system-level transaction commit claim.
 
-## 10. Ghi file an toàn hơn: staging trước khi publish
+## 10. Safer File Writing: Staging Before Publishing
 
-Một ví dụ hay gặp là ghi đè tệp cấu hình UTF-8. Nếu mở `Files.newBufferedWriter(target, UTF_8)` trực tiếp, target có thể bị tạo/truncate trước khi ghi xong. Lỗi mã hóa, lỗi thiết bị, lỗi flush hoặc close có thể để lại một tệp chỉ có **một phần** nội dung.
+A common scenario is overwriting a UTF-8 config file. Opening `Files.newBufferedWriter(target, UTF_8)` directly can create or truncate `target` before writing finishes. Encoding failures, hardware errors, flush errors, or close errors can leave a **partially written** file.
 
-Mô hình staging:
+Staging model:
 
 ```text
-Dữ liệu text
+Text data
      │
      ▼
-Writer UTF-8 mở vào tệp tạm riêng
+UTF-8 Writer opened on a separate temp file
      │
      ▼
-write / flush / close hoàn tất
+write / flush / close complete
      │
      ▼
-validate nội dung/checksum nếu cần
+Validate content/checksum if needed
      │
      ▼
-Files.move(temp, target, ATOMIC_MOVE) khi provider hỗ trợ
+Files.move(temp, target, ATOMIC_MOVE) when provider supports it
      │
      ▼
-Công bố target chính thức
+Publish official target
 ```
 
-### Ví dụ hàm minh họa
+### Illustrative Helper Method
 
 ```java
 import java.io.IOException;
@@ -631,7 +631,7 @@ public final class StagedUtf8Writer {
                 out.write(content);
             }
 
-            // Chỉ thực hiện sau khi close thành công.
+            // Execute only after close succeeds.
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
             published = true;
         } finally {
@@ -643,67 +643,67 @@ public final class StagedUtf8Writer {
 }
 ```
 
-Class `StagedUtf8Writer` là đoạn minh họa tách khỏi lab, có thể biên dịch với JDK hiện đại, nhưng việc **chạy thành công phụ thuộc vào file system**, path và quyền truy cập. `ATOMIC_MOVE` không được hỗ trợ ở mọi provider; nếu không hỗ trợ, Java ném `AtomicMoveNotSupportedException`. **Không tự fallback sang move thường** nếu nghiệp vụ bắt buộc atomicity.
+`StagedUtf8Writer` is an illustrative snippet separate from the lab; it compiles on modern JDKs, while **successful execution depends on the filesystem**, path, and permissions. `ATOMIC_MOVE` is not supported on every provider; if unsupported, Java throws `AtomicMoveNotSupportedException`. **Never silently fall back to a non-atomic move** if business requirements mandate atomicity.
 
-Nếu tệp đích đã tồn tại, cách provider xử lý `ATOMIC_MOVE` và thay thế đích có thể phụ thuộc implementation; phải quyết định rõ chính sách overwrite/đua tranh giữa nhiều writer trước khi dùng trong production. Atomic move cũng không tự bảo đảm fsync, chống mất điện, backup, phân quyền, symlink safety hoặc tính nguyên tử đa tệp.
+If the target file already exists, how a provider handles `ATOMIC_MOVE` and target replacement can be implementation-dependent; clarify overwrite policies and writer concurrency races before production use. Nor does atomic move guarantee fsync, power-loss safety, backups, permissions, symlink safety, or multi-file atomicity.
 
-Nếu `Files.deleteIfExists(temp)` trong cleanup cũng lỗi, cần giữ/ghi nhận lỗi gốc; trong hệ thống quan trọng nên thiết kế luồng cleanup để không vô tình làm mất nguyên nhân chính.
+If `Files.deleteIfExists(temp)` also fails during cleanup, preserve/log the original error; in critical systems, design cleanup so it never accidentally masks the root cause.
 
-## 11. Các tình huống thiết kế thường gặp
+## 11. Common Design Scenarios
 
-### 11.1. Đọc tệp văn bản UTF-8 theo dòng
+### 11.1. Reading a UTF-8 Text File Line by Line
 
-Dùng `Files.newBufferedReader(path, UTF_8)`, quản lý bằng `try-with-resources`. `readLine()` **loại bỏ ký tự kết thúc dòng**, vì vậy nếu cần sao chép nguyên văn line endings thì không đọc/xuất lại bằng `readLine/println` theo cách mặc định. Dùng `Reader.transferTo` (từ Java 10) khi muốn chuyển chính xác các ký tự còn lại theo stream và không cần xử lý từng dòng.
+Use `Files.newBufferedReader(path, UTF_8)`, managed by `try-with-resources`. `readLine()` **strips line terminators**, so if exact line endings must be preserved, do not read and re-emit via `readLine/println` by default. Use `Reader.transferTo` (since Java 10) when transferring remaining characters stream-to-stream without line-by-line edits.
 
-### 11.2. Ghi log dạng văn bản
+### 11.2. Writing Text Logs
 
-Nếu cần format và chấp nhận cách báo lỗi của `PrintWriter`, phải kiểm tra `checkError` khi ứng dụng yêu cầu phát hiện lỗi. Với pipeline bắt buộc ném `IOException` để thông báo thất bại, `BufferedWriter` hoặc thư viện logging có chính sách lỗi và flushing rõ ràng thường thích hợp hơn. Không tự đóng `System.out` / `System.err` nếu ứng dụng còn các thành phần khác dùng chung.
+If formatting is needed and `PrintWriter`'s error model is acceptable, check `checkError` where error detection matters. For pipelines requiring `IOException` throws on failure, `BufferedWriter` or a logging framework with explicit error and flushing policies is more suitable. Never close `System.out` / `System.err` while other application components share them.
 
-### 11.3. Ghi văn bản nhiều byte sang socket
+### 11.3. Writing Multi-Byte Text to a Socket
 
-Writer ở tầng ứng dụng có thể flush thành công nhưng phía nhận chưa commit thông điệp. Thiết kế giao thức framing, charset, end-of-message, ACK và timeout riêng. Sau `IOException`, tránh retry mù trên cùng stream; bên nhận có thể đã đọc một phần. Đóng và tạo phiên mới theo chính sách, dùng idempotency key nếu tác vụ có side effects.
+An application-layer Writer may flush cleanly before the peer commits the message. Design framing, charset, end-of-message markers, ACKs, and timeouts separately. After `IOException`, avoid blind retries on the same stream; the peer may have read partial data. Close and open a fresh session per policy, using idempotency keys when operations have side effects.
 
-### 11.4. File chứa dữ liệu không tin cậy
+### 11.4. Files with Untrusted Data
 
-Với CSV/JSON hay giao thức text phải giữ nguyên dữ liệu, dùng decoder/encoder `REPORT`, không lặng lẽ thay byte hỏng thành `�` hoặc `?`. Sau khi giải mã, vẫn cần validate syntax/schema; “UTF-8 hợp lệ” không tự đồng nghĩa “JSON/CSV hợp lệ” hoặc an toàn.
+For CSV/JSON or text protocols requiring data fidelity, use `REPORT` decoders/encoders instead of silently turning corrupt bytes into `` or `?`. Even after decoding, still validate syntax/schemas; "valid UTF-8" never guarantees "valid or safe JSON/CSV".
 
-### 11.5. Lưu tệp quan trọng chỉ một lần
+### 11.5. Saving Critical Files Atomically
 
-Tạo Writer vào tệp tạm trong cùng vùng lưu trữ thích hợp, đóng thành công, xác minh và publish theo policy. Đừng mở target chính thức bằng chế độ truncate khi yêu cầu là “giữ phiên bản cũ nếu ghi mới thất bại”.
+Open a Writer on a temporary file in the appropriate storage area, close cleanly, verify, and publish per policy. Never open the official target in truncate mode when the requirement is "keep the old version if writing the new one fails".
 
-### 11.6. Nhiều tầng buffer
+### 11.6. Multiple Buffer Layers
 
-`BufferedWriter(OutputStreamWriter(BufferedOutputStream(...)))` có thể có char buffer, encoder internal buffer và byte buffer. Chọn flush ở **wrapper ngoài** để dòng yêu cầu flush đi xuyên qua các lớp được triển khai đúng. Đừng chỉ gọi `flush` trên `OutputStream` bên dưới trong khi `BufferedWriter` còn giữ ký tự chưa đẩy xuống.
+`BufferedWriter(OutputStreamWriter(BufferedOutputStream(...)))` can have a char buffer, an encoder internal buffer, and a byte buffer. Flush **the outermost wrapper** so the flush signal cascades through properly implemented layers. Never flush only the inner `OutputStream` while `BufferedWriter` still holds unpushed characters.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Nghĩ `BufferedWriter.write` luôn gửi byte ra đích ngay | Lệnh ghi có thể mới chỉ cập nhật char buffer | Flush khi giao thức cần, close khi kết thúc |
-| Nghĩ `flush` bằng `fsync` | Flush không mặc nhiên bảo đảm dữ liệu bền vững trên thiết bị | Dùng cơ chế durability riêng khi cần |
-| Chỉ bắt lỗi ở `write`, không xử lý lỗi ở `close` | Byte cuối/buffer có thể lỗi khi đóng | `try-with-resources` và kiểm tra exception |
-| Không khai báo Charset | Dễ lệch hợp đồng/định dạng dữ liệu | `StandardCharsets.UTF_8` hoặc charset được giao thức chỉ định |
-| Nghĩ đọc sai charset luôn ném lỗi | Có thể decode ra ký tự khác hợp lệ | Round-trip test, decoder `REPORT` khi cần |
-| Dùng `CharsetDecoder` mặc định và cho rằng nó luôn REPLACE | `newDecoder` mặc định có chính sách REPORT | Cấu hình `CodingErrorAction` tường minh |
-| Nghĩ `OutputStreamWriter` nhận `Charset` sẽ luôn ném lỗi nếu không encode được | Constructor thông thường có thể thay ký tự | Cấp `CharsetEncoder` cấu hình `REPORT` |
-| Nghĩ `PrintWriter.print` ném `IOException` như `BufferedWriter.write` | `PrintWriter` ghi trạng thái lỗi | Kiểm tra `checkError()` |
-| Bật `autoFlush=true` rồi nghĩ mọi `write` đều flush | Auto-flush chỉ tại một số phương thức in/format | Dùng `flush()` tường minh khi cần |
-| Đóng stream bên dưới trước wrapper | Wrapper có thể còn buffer chưa flush | Đóng lớp ngoài có ownership; dùng try-with-resources |
-| Đóng tài nguyên caller cung cấp không có thỏa thuận | Caller có thể cần dùng tiếp, dễ gây lỗi chéo | Tài liệu hóa ownership |
-| Chỉ log lỗi chính, bỏ suppressed | Mất lỗi cleanup/close | Đọc `getSuppressed()` |
-| Sau `IOException` vẫn công bố kết quả như hoàn chỉnh | Output có thể đã được ghi một phần | Staging/transaction và báo thất bại |
-| Dùng `BufferedReader.readLine` để copy nguyên văn newline | `readLine` loại bỏ line separator | Dùng API chuyển ký tự giữ nguyên hoặc xử lý line ending đúng |
-| So sánh số `char` với byte UTF-8 | Một code point có thể gồm 2 UTF-16 char và nhiều byte | Đếm theo đơn vị đúng của nghiệp vụ |
+| Thinking `BufferedWriter.write` immediately sends bytes out | Write may only update the char buffer | Flush when protocol needs it; close at the end |
+| Thinking `flush` equals `fsync` | Flush does not guarantee hardware durability | Use explicit durability mechanisms when needed |
+| Catching errors only on `write`, ignoring `close` | Final bytes/buffers can fail during close | Use `try-with-resources` and check exceptions |
+| Omitting Charset | Risks data contract/format mismatches | `StandardCharsets.UTF_8` or protocol-specified charset |
+| Thinking wrong-charset reads always throw | May decode into other valid characters | Round-trip tests; `REPORT` decoder when needed |
+| Using default `CharsetDecoder` thinking it always REPLACES | `newDecoder` defaults to REPORT | Configure `CodingErrorAction` explicitly |
+| Thinking `OutputStreamWriter` with `Charset` always throws on unencodable chars | Standard constructor can replace characters | Supply a `REPORT`-configured `CharsetEncoder` |
+| Thinking `PrintWriter.print` throws `IOException` like `BufferedWriter.write` | `PrintWriter` records an internal error flag | Check `checkError()` |
+| Setting `autoFlush=true` and thinking every `write` flushes | Auto-flush only runs on certain print/format methods | Call `flush()` explicitly when needed |
+| Closing an inner stream before its outer wrapper | Wrapper may still hold unflushed buffers | Close the owning outer layer; use try-with-resources |
+| Closing caller-provided resources without agreement | Caller may still need them, causing cross-component bugs | Document ownership |
+| Logging only primary error, dropping suppressed ones | Loses cleanup/close failures | Inspect `getSuppressed()` |
+| Reporting success after `IOException` | Output may be partially written | Stage/transact and report failure |
+| Using `BufferedReader.readLine` to copy exact newlines | `readLine` strips line separators | Use character-preserving transfer APIs or preserve endings explicitly |
+| Comparing `char` counts to UTF-8 byte counts | One code point can span 2 UTF-16 chars and multiple bytes | Measure in the unit required by business logic |
 
-## 13. Bài tập tự luyện có hướng giải
+## 13. Self-Guided Exercises with Solutions
 
-### Bài 1 — Sắp thứ tự các lớp I/O
+### Exercise 1 — Ordering I/O Layers
 
-Hãy mô tả thứ tự xử lý khi ghi `String` ra tệp UTF-8 bằng `BufferedWriter(OutputStreamWriter(FileOutputStream))`.
+Describe the processing order when writing a `String` to a UTF-8 file using `BufferedWriter(OutputStreamWriter(FileOutputStream))`.
 
-**Đáp án:** Ứng dụng tạo ký tự → `BufferedWriter` có thể đệm ký tự → `OutputStreamWriter` mã hóa ký tự sang byte UTF-8 → `FileOutputStream` ghi byte. Khi đóng writer ngoài, dữ liệu đang đệm phải được đẩy xuống theo hợp đồng. Việc chuyển byte thành dữ liệu bền vững tùy filesystem/durability policy.
+**Answer:** Application supplies characters → `BufferedWriter` may buffer characters → `OutputStreamWriter` encodes characters to UTF-8 bytes → `FileOutputStream` writes bytes. When the outer writer closes, buffered data must be pushed down per contract. Whether bytes reach durable disk storage depends on filesystem/durability policy.
 
-### Bài 2 — Dữ liệu đã đến đích chưa?
+### Exercise 2 — Has Data Reached the Destination Yet?
 
 ```java
 var buffer = new java.io.ByteArrayOutputStream();
@@ -713,47 +713,47 @@ var out = new java.io.BufferedWriter(
 out.write("A");
 ```
 
-**Hỏi:** Có thể khẳng định `buffer.size()==1` chưa?
+**Question:** Can you assert `buffer.size()==1` yet?
 
-**Đáp án:** Không chỉ từ lệnh `write`, vì ký tự có thể đang trong buffer. Trong lab với buffer đủ lớn, size bằng `0` trước flush và tăng sau flush. Phải đóng `out` đúng cách khi kết thúc.
+**Answer:** Not from `write` alone, because the character may sit in the buffer. In the lab with a large enough buffer, size is `0` before flush and increases after flush. Close `out` properly upon completion.
 
-### Bài 3 — UTF-16 và UTF-8
+### Exercise 3 — UTF-16 and UTF-8
 
-Chuỗi `"A💡B"` có bao nhiêu Java `char`, code points và byte UTF-8?
+How many Java `char` units, code points, and UTF-8 bytes are in `"A💡B"`?
 
-**Đáp án:** `4` đơn vị `char`, `3` code points và `6` byte UTF-8. `String.length()` không trả byte length.
+**Answer:** `4` `char` units, `3` code points, and `6` UTF-8 bytes. `String.length()` does not return byte length.
 
-### Bài 4 — Phát hiện malformed UTF-8
+### Exercise 4 — Detecting Malformed UTF-8
 
-Dãy byte gồm `0xC3 0x28` được đọc bằng `InputStreamReader` với decoder UTF-8 `REPORT`. Chuyện gì xảy ra?
+Bytes `0xC3 0x28` are read through `InputStreamReader` with a `REPORT` UTF-8 decoder. What happens?
 
-**Đáp án:** Gặp `MalformedInputException` lúc đọc. Nếu dùng bridge có policy `REPLACE`, có thể nhận ký tự thay thế và không ném exception, nên cần chọn policy theo hợp đồng dữ liệu.
+**Answer:** `MalformedInputException` is thrown during reading. With a `REPLACE` bridge, you would get a replacement character without throwing, so choose the policy matching your data contract.
 
-### Bài 5 — Encoder không biểu diễn được ký tự
+### Exercise 5 — Encoder Cannot Represent a Character
 
-Ghi `"é"` bằng US-ASCII với `CharsetEncoder.onUnmappableCharacter(REPORT)`. Lỗi nào phù hợp?
+Writing `"é"` using US-ASCII with `CharsetEncoder.onUnmappableCharacter(REPORT)`. Which error fits?
 
-**Đáp án:** `UnmappableCharacterException`, một dạng `CharacterCodingException`/`IOException`. Nếu ứng dụng cho phép thay thế bằng `?`, phải ghi rõ policy, không mặc định giữ nguyên được dữ liệu.
+**Answer:** `UnmappableCharacterException`, a form of `CharacterCodingException`/`IOException`. If the application allows replacing with `?`, document that policy instead of assuming data stays intact.
 
-### Bài 6 — `PrintWriter` không báo lỗi qua catch
+### Exercise 6 — `PrintWriter` Not Reporting via Catch
 
-Một `OutputStream` luôn ném `IOException` ở `write(int)`. `PrintWriter` bọc nó, gọi `print("X")` nhưng không thấy `IOException` trực tiếp. Có nghĩa là ghi thành công?
+An `OutputStream` always throws `IOException` in `write(int)`. `PrintWriter` wraps it, calls `print("X")`, and sees no direct `IOException`. Does that mean writing succeeded?
 
-**Đáp án:** Không. `PrintWriter` có thể giữ cờ lỗi, cần `checkError()`. Nếu yêu cầu exception làm cơ chế báo lỗi, dùng Writer truyền lỗi hoặc gói kết quả lỗi rõ ràng.
+**Answer:** No. `PrintWriter` records an error flag requiring `checkError()`. When exceptions are required as the error-reporting mechanism, use a throwing Writer or explicitly wrap error status.
 
-### Bài 7 — Lỗi trong `close`
+### Exercise 7 — Error in `close`
 
-Bạn gọi `BufferedWriter.write` mà không thấy exception, nhưng `close` ném `IOException`. Có được báo “file lưu thành công” không?
+You call `BufferedWriter.write` with no exception, yet `close` throws `IOException`. Can you report "file saved successfully"?
 
-**Đáp án:** Chưa. Nội dung có thể chưa được flush hoàn tất. `try-with-resources` lan lỗi đóng; chỉ publish sau khi toàn bộ bước cần thiết hoàn thành.
+**Answer:** Not yet. Contents may not have been completely flushed. `try-with-resources` propagates the close error; publish only after all required steps succeed.
 
-### Bài 8 — Suppressed exception
+### Exercise 8 — Suppressed Exception
 
-`write` ném `IOException("write-failed")`, `close` ném `IOException("close-failed")` trong cùng một `try-with-resources`. Exception nào là chính?
+`write` throws `IOException("write-failed")` and `close` throws `IOException("close-failed")` inside the same `try-with-resources`. Which exception is primary?
 
-**Đáp án:** `write-failed` là primary; `close-failed` nằm trong `getSuppressed()`. Test nên xác nhận **loại và quan hệ lỗi**, không phụ thuộc message của các lớp I/O hệ thống.
+**Answer:** `write-failed` is primary; `close-failed` is inside `getSuppressed()`. Tests should verify **exception types and error relationships**, rather than relying on system I/O classes' message strings.
 
-### Bài 9 — Thứ tự đóng resource
+### Exercise 9 — Resource Close Order
 
 ```java
 try (var a = openA(); var b = openB()) {
@@ -761,60 +761,60 @@ try (var a = openA(); var b = openB()) {
 }
 ```
 
-**Đáp án:** Java đóng `b` rồi `a` khi rời `try`. Đoạn chỉ minh họa vì hai factory chưa được định nghĩa; lab runnable dùng `CloseTrace` và in `target>source`.
+**Answer:** Java closes `b` then `a` upon exiting `try`. This snippet is illustrative since the factories are undefined; the runnable lab uses `CloseTrace` and prints `target>source`.
 
-### Bài 10 — Nhiều buffer và flush
+### Exercise 10 — Multiple Buffers and Flush
 
-Với `BufferedWriter(OutputStreamWriter(BufferedOutputStream(...)))`, chỉ gọi `flush` trên `BufferedOutputStream` bên trong thì có chắc các ký tự mới ghi ở BufferedWriter đã ra đích không?
+With `BufferedWriter(OutputStreamWriter(BufferedOutputStream(...)))`, if you only call `flush` on the inner `BufferedOutputStream`, are characters newly written to BufferedWriter guaranteed to reach the destination?
 
-**Đáp án:** Không. Char buffer ở ngoài có thể chưa đẩy dữ liệu xuống. Gọi `flush` trên **wrapper ngoài** khi giao thức cần gửi hết dữ liệu đang đệm, đồng thời hiểu flush không tự là fsync hay ACK từ xa.
+**Answer:** No. The outer char buffer may not have pushed data down yet. Call `flush` on **the outermost wrapper** when the protocol needs all buffered data sent, while remembering flush itself is neither fsync nor a remote ACK.
 
-### Bài 11 — Chuyển Reader sang Writer và đóng
+### Exercise 11 — Transferring Reader to Writer and Closing
 
-`reader.transferTo(writer)` trả `long` mà bạn không nhận lỗi. Nó có tự `flush` hoặc `close` Writer không? Có nghĩa backend đã commit chưa?
+`reader.transferTo(writer)` returns a `long` with no error. Does it automatically `flush` or `close` the Writer? Does that mean the backend committed?
 
-**Đáp án:** Không. `Reader.transferTo` chuyển ký tự và báo số ký tự khi kết thúc bình thường, không tự flush/close. Chủ sở hữu vẫn cần đóng và thực hiện các bước commit/publish theo hợp đồng.
+**Answer:** No. `Reader.transferTo` transfers characters and returns the character count on normal completion without flushing or closing. The owner must still close and execute commit/publish steps per contract.
 
-### Bài 12 — Bản sao output an toàn
+### Exercise 12 — Safe Output Copy
 
-Ứng dụng phải giữ tệp cấu hình cũ nếu ghi phiên bản mới thất bại. Dùng `Files.newBufferedWriter(target, UTF_8)` ghi trực tiếp có phù hợp không?
+An application must preserve the old configuration file if writing the new version fails. Is writing directly with `Files.newBufferedWriter(target, UTF_8)` appropriate?
 
-**Đáp án:** Không nếu yêu cầu bắt buộc bảo toàn tệp cũ. Writer mặc định có thể truncate tệp đích từ lúc mở. Hãy ghi tệp tạm, đóng thành công, validate rồi publish bằng cơ chế atomic/transaction phù hợp; xử lý rõ trường hợp file system không hỗ trợ.
+**Answer:** Not if preserving the old file is mandatory. Default Writers can truncate the target file upon opening. Write to a temporary file, close cleanly, validate, and publish via an appropriate atomic/transactional mechanism, handling filesystems that lack support.
 
-## 14. Checklist trước khi hoàn thành một pipeline I/O
+## 14. Checklist Before Completing an I/O Pipeline
 
-- [ ] Biết chính xác stream nào là byte, stream nào là ký tự và lớp nào mã hóa/giải mã.
-- [ ] Có `Charset` rõ ràng cho dữ liệu trao đổi; kiểm tra round-trip có ký tự ngoài ASCII.
-- [ ] Chọn chính sách `REPLACE`/`REPORT`/`IGNORE` cho malformed/unmappable data, không để xảy ra mất dữ liệu không mong muốn.
-- [ ] Hiểu `BufferedWriter.write` có thể chưa đẩy byte xuống sink.
-- [ ] Dùng `flush` khi giao thức cần, không giả định flush bằng fsync/commit.
-- [ ] Đảm bảo việc `close` được thực hiện và lỗi khi đóng được quan sát.
-- [ ] Dùng `try-with-resources`; phân định resource nào do scope sở hữu.
-- [ ] Không đóng tầng trong trước tầng ngoài khi lớp ngoài còn buffer.
-- [ ] Kiểm tra `PrintWriter.checkError` khi `PrintWriter` được dùng ở đường ghi quan trọng.
-- [ ] Không báo thành công nếu exception I/O xuất hiện ở read/write/flush/close/publish.
-- [ ] Giữ exception chính và suppressed exceptions trong logging/diagnostics.
-- [ ] Không giả định dữ liệu đã đến đích hoặc còn nguyên vẹn khi lỗi I/O giữa chừng.
-- [ ] Nếu ghi tệp quan trọng, có staging hoặc chính sách khôi phục phù hợp.
-- [ ] Không dùng `String.length()` làm số byte UTF-8.
-- [ ] Chạy `CharsetLayerLifecycleLab.java` và đối chiếu **15 dòng stdout**.
-- [ ] Unit tests không phụ thuộc console encoding hoặc thông điệp exception của OS.
+- [ ] Know exactly which streams carry bytes, which carry characters, and which layer encodes/decodes.
+- [ ] Have an explicit `Charset` for interchanged data; round-trip test with non-ASCII characters.
+- [ ] Choose `REPLACE`/`REPORT`/`IGNORE` policy for malformed/unmappable data to prevent silent data loss.
+- [ ] Understand `BufferedWriter.write` may not immediately push bytes to the sink.
+- [ ] Call `flush` when protocols need it, without assuming flush equals fsync/commit.
+- [ ] Ensure `close` runs and close-time errors are observed.
+- [ ] Use `try-with-resources`; clearly define which resources the scope owns.
+- [ ] Never close inner layers before outer layers while outer buffers remain unflushed.
+- [ ] Check `PrintWriter.checkError` whenever `PrintWriter` is used on critical write paths.
+- [ ] Never report success if an `IOException` occurs during read/write/flush/close/publish.
+- [ ] Retain both primary and suppressed exceptions in logging/diagnostics.
+- [ ] Never assume data arrived intact when an I/O error occurs mid-stream.
+- [ ] For critical files, have staging or appropriate recovery policies.
+- [ ] Never use `String.length()` as UTF-8 byte length.
+- [ ] Run `CharsetLayerLifecycleLab.java` and verify all **15 stdout lines**.
+- [ ] Ensure unit tests do not depend on console encoding or OS exception messages.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Khi quản lý I/O có charset, hãy nhìn theo **tầng**: byte stream làm việc với byte; `InputStreamReader/OutputStreamWriter` chuyển đổi theo charset; `BufferedReader/BufferedWriter` tối ưu bằng bộ đệm; `PrintWriter` hỗ trợ định dạng nhưng báo lỗi theo cờ; `try-with-resources` quản lý đóng và suppressed exceptions. **`write`, `flush`, `close` và `commit/publish` không phải một sự kiện duy nhất**.
+When managing charset-aware I/O, think in **layers**: byte streams handle bytes; `InputStreamReader/OutputStreamWriter` convert by charset; `BufferedReader/BufferedWriter` optimize with buffering; `PrintWriter` supports formatting yet reports errors via a flag; `try-with-resources` manages closing and suppressed exceptions. **`write`, `flush`, `close`, and `commit/publish` are not a single event**.
 
-Nêu rõ ownership, charset, chính sách xử lý malformed/unmappable data và điều kiện được phép báo thành công. Khi hiểu đúng trách nhiệm mỗi tầng, bạn có thể viết mã Java 10+ rõ ràng, dễ kiểm thử và vẫn phù hợp các JDK được hỗ trợ hiện nay.
+Define ownership, charset, malformed/unmappable data policies, and success criteria explicitly. Once every layer's responsibility is clear, you can write Java 10+ code that is clean, testable, and solid on today's supported JDKs.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
-- [Java SE 25 API — InputStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html): bridge byte → char, charset và khả năng đọc trước.
-- [Java SE 25 API — OutputStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStreamWriter.html): bridge char → byte, charset encoder, buffer, flush và close.
-- [Java SE 25 API — BufferedReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): đọc có buffer và `readLine`.
-- [Java SE 25 API — BufferedWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedWriter.html): bộ đệm ký tự, flush/close.
-- [Java SE 25 API — Writer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Writer.html) và [OutputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStream.html): `write`, `flush`, `close`.
-- [Java SE 25 API — PrintWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html): auto-flush, `checkError` và cách lưu trạng thái lỗi.
-- [Java SE 25 API — CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html), [CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html) và [CodingErrorAction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT/REPLACE/IGNORE`.
-- [Java SE 25 API — Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): factory tạo buffered Reader/Writer, move tệp.
-- [Java SE 25 API — Reader.transferTo](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): phương thức bổ sung trong Java 10, không tự close.
-- [Java Language Specification `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): thứ tự đóng và suppressed exceptions.
+- [Java SE 25 API — InputStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html): byte → char bridge, charset, and read-ahead behavior.
+- [Java SE 25 API — OutputStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStreamWriter.html): char → byte bridge, charset encoder, buffer, flush, and close.
+- [Java SE 25 API — BufferedReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): buffered reading and `readLine`.
+- [Java SE 25 API — BufferedWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedWriter.html): character buffering, flush/close.
+- [Java SE 25 API — Writer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Writer.html) and [OutputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStream.html): `write`, `flush`, `close`.
+- [Java SE 25 API — PrintWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html): auto-flush, `checkError`, and internal error state.
+- [Java SE 25 API — CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html), [CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html), and [CodingErrorAction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT/REPLACE/IGNORE`.
+- [Java SE 25 API — Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): buffered Reader/Writer factories, file moves.
+- [Java SE 25 API — Reader.transferTo](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): method added in Java 10, does not auto-close.
+- [Java Language Specification §14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): closing order and suppressed exceptions.

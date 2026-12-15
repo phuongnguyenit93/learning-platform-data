@@ -1,51 +1,51 @@
-# getFreeMemorySize() và getTotalMemorySize() — đọc số liệu bộ nhớ của môi trường hệ thống
+# getFreeMemorySize() and getTotalMemorySize() — Reading System Environment Memory Metrics
 
-## 1. Ý nghĩa và phạm vi của hai phương thức
+## 1. Meaning and Scope of the Two Methods
 
-Chủ đề **Số liệu hệ thống** của Java 14 giới thiệu hai API trong interface `com.sun.management.OperatingSystemMXBean`:
+The **System Metrics** topic in Java 14 introduces two APIs on the `com.sun.management.OperatingSystemMXBean` interface:
 
-- **`long getFreeMemorySize()`**: trả về lượng bộ nhớ đang **trống** trong môi trường hệ điều hành mà JVM hoạt động; đơn vị **byte**.
-- **`long getTotalMemorySize()`**: trả về **tổng lượng bộ nhớ** của môi trường đó; đơn vị **byte**.
+- **`long getFreeMemorySize()`**: returns the amount of **free** memory in the operating environment where the JVM runs, in **bytes**.
+- **`long getTotalMemorySize()`**: returns the **total amount of memory** of that environment, in **bytes**.
 
-Cả hai đều có **`Since: 14`** trong Javadoc, và vẫn tồn tại trong JDK 17, 25, 26. Interface nằm trong module **`jdk.management`** của JDK, là phần mở rộng **công khai được tài liệu hóa**, không phải class triển khai nội bộ cần reflection.
+Both carry **`Since: 14`** in Javadoc and remain present in JDK 17, 25, and 26. The interface lives in the JDK's **`jdk.management`** module and is a **documented public extension**, not an internal implementation class requiring reflection.
 
-Cụm từ **“môi trường hệ thống”** rất quan trọng. JVM có thể chạy trên hệ điều hành vật lý, máy ảo hoặc container. Kết quả có thể mô tả tài nguyên được nhìn thấy trong môi trường đó, **không nhất thiết luôn là RAM vật lý của host**. Và đó **không phải các số liệu của Java heap**.
+The phrase **"operating environment"** is crucial. A JVM may run on a physical operating system, a virtual machine, or a container. The result may reflect resources visible inside that environment, **not necessarily always the host's physical RAM**. And these are **not Java heap metrics**.
 
-Hai phương thức thay cho những tên cũ `getFreePhysicalMemorySize()` và `getTotalPhysicalMemorySize()`, vốn đã **deprecated từ Java 14**. Chỉ dùng hai tên mới trong code hiện đại; các tên cũ được nhắc tới để nhận biết và thay thế, không phải kiến thức legacy cần học cách sử dụng.
+These two methods replace the older names `getFreePhysicalMemorySize()` and `getTotalPhysicalMemorySize()`, which have been **deprecated since Java 14**. Use only the two new names in modern code; the old names are mentioned for recognition and replacement, not as legacy APIs to learn how to use.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-1. Biết interface và module đúng, cách lấy platform MXBean bằng `ManagementFactory`.
-2. Hiểu dữ liệu trả về là `long` theo **byte**, cách đổi sang MiB/GiB và tính tỷ lệ.
-3. Phân biệt system memory, Java heap, process RSS, swap và virtual memory.
-4. Hiểu ảnh hưởng của VM, container/cgroup và giới hạn tài nguyên.
-5. Nhận diện dữ liệu live thay đổi theo thời gian, việc gọi hai method **không tạo snapshot nguyên tử**.
-6. Viết, biên dịch và chạy chương trình Java 17+ có phần số mẫu xác định và số máy thật biến động.
-7. Tránh sử dụng metric làm lời đảm bảo cấp phát thành công hoặc quyết định `-Xmx` mà không xét native memory.
-8. Tổ chức đo đạc và cảnh báo production theo đơn vị, phạm vi và chính sách nhất quán.
+1. Know the correct interface and module, and how to retrieve the platform MXBean via `ManagementFactory`.
+2. Understand that returned values are `long` in **bytes**, how to convert to MiB/GiB, and how to compute ratios.
+3. Distinguish system memory, Java heap, process RSS, swap, and virtual memory.
+4. Understand the effects of VMs, containers/cgroups, and resource limits.
+5. Recognize that live data changes over time and calling both methods **does not produce an atomic snapshot**.
+6. Write, compile, and run a Java 17+ program combining deterministic sample inputs and variable live machine metrics.
+7. Avoid using the metric as an allocation-success guarantee or sizing `-Xmx` without accounting for native memory.
+8. Organize production measurement and alerting with consistent units, scopes, and policies.
 
-## 2. Interface chính xác: com.sun.management không phải java.lang.management
+## 2. Exact Interface: com.sun.management, Not java.lang.management
 
-Tên `OperatingSystemMXBean` xuất hiện trong hai package:
+The name `OperatingSystemMXBean` appears in two packages:
 
-| Interface | Module | Vai trò |
+| Interface | Module | Role |
 |---|---|---|
-| `java.lang.management.OperatingSystemMXBean` | `java.management` | API nền tảng: `getName`, `getArch`, `getVersion`, `getAvailableProcessors`, `getSystemLoadAverage` |
-| **`com.sun.management.OperatingSystemMXBean`** | **`jdk.management`** | Phần mở rộng có **`getFreeMemorySize()`** và **`getTotalMemorySize()`**, cùng CPU/swap/virtual-memory metrics |
-| `java.lang.management.MemoryMXBean` | `java.management` | Quan sát bộ nhớ **heap** và **non-heap** do JVM quản lý |
+| `java.lang.management.OperatingSystemMXBean` | `java.management` | Base API: `getName`, `getArch`, `getVersion`, `getAvailableProcessors`, `getSystemLoadAverage` |
+| **`com.sun.management.OperatingSystemMXBean`** | **`jdk.management`** | Extension providing **`getFreeMemorySize()`** and **`getTotalMemorySize()`**, plus CPU/swap/virtual-memory metrics |
+| `java.lang.management.MemoryMXBean` | `java.management` | Observes **heap** and **non-heap** memory managed by the JVM |
 
-Nếu khai báo biến bằng interface cơ bản:
+If you declare the variable using the base interface:
 
 ~~~java
 java.lang.management.OperatingSystemMXBean basic =
         java.lang.management.ManagementFactory.getOperatingSystemMXBean();
 
-// basic.getFreeMemorySize(); // Không biên dịch: interface cơ bản thiếu method này.
+// basic.getFreeMemorySize(); // Does not compile: base interface lacks this method.
 ~~~
 
-Đây là mảnh code minh họa, dòng sai đã được comment. Nguyên nhân là **kiểu compile-time** của `basic` không có member cần gọi. Đừng xử lý bằng cách phản chiếu nội bộ hoặc ép kiểu mù quáng.
+This is an illustrative snippet with the invalid line commented out. The reason is that the **compile-time type** of `basic` lacks the requested member. Do not work around this with internal reflection or blind casting.
 
-### Cách lấy bean nên dùng
+### Recommended Bean Retrieval
 
 ~~~java
 import com.sun.management.OperatingSystemMXBean;
@@ -60,9 +60,9 @@ if (os != null) {
 }
 ~~~
 
-Đây là đoạn đặt trong phương thức Java. `getPlatformMXBean(Class<T>)` lấy trực tiếp interface platform-management bạn muốn và **có thể trả `null`** khi interface không có implementation phù hợp. Đây là cách phù hợp với ứng dụng JDK hiện đại có module `jdk.management`.
+This snippet sits inside a Java method. `getPlatformMXBean(Class<T>)` retrieves the exact platform-management interface you want and **can return `null`** when no matching implementation exists. This is the right approach for modern JDK applications with the `jdk.management` module.
 
-Cách thứ hai là `ManagementFactory.getOperatingSystemMXBean()` rồi kiểm tra:
+A second approach is `ManagementFactory.getOperatingSystemMXBean()` followed by a check:
 
 ~~~java
 java.lang.management.OperatingSystemMXBean base =
@@ -74,11 +74,11 @@ if (base instanceof com.sun.management.OperatingSystemMXBean ext) {
 }
 ~~~
 
-`instanceof` pattern có từ Java 16 và là tính năng ổn định trên Java 17. Kiểm tra này giúp tránh `ClassCastException` nếu ứng dụng chạy trên JVM không cung cấp extension tương ứng.
+Pattern matching `instanceof` was introduced in Java 16 and is stable in Java 17. This check prevents `ClassCastException` if the application runs on a JVM that does not provide the extension.
 
-### Module `jdk.management` có sẵn không?
+### Is the `jdk.management` Module Always Available?
 
-Trên JDK đầy đủ hỗ trợ interface, **có**. Nhưng một runtime tự tạo bằng `jlink` có thể cố ý loại module này. Với ứng dụng JPMS:
+On a full JDK supporting the interface, **yes**. However, a custom runtime built with `jlink` may intentionally exclude this module. For JPMS applications:
 
 ~~~java
 module example.memory.monitor {
@@ -87,40 +87,40 @@ module example.memory.monitor {
 }
 ~~~
 
-Đây là **module-info.java minh họa**; cần cấu trúc module, source packages và module path tương ứng mới biên dịch cả ứng dụng modular. Chương trình độc lập ở mục 6 chạy trên **classpath**, không cần file module-info.java. Không dùng `--add-opens` hoặc code truy cập class triển khai private để gọi extension công khai này.
+This is an **illustrative `module-info.java`**; compiling a full modular application requires matching module layout, source packages, and module path. The standalone program in Section 6 runs on the **classpath** and needs no `module-info.java`. Never use `--add-opens` or code accessing private implementation classes to call this public extension.
 
-## 3. Trả về `long`, luôn theo byte
+## 3. Returns `long`, Always in Bytes
 
-Hai phương thức trả `long` là số byte; không trả MiB, GiB hoặc tỷ lệ phần trăm.
+Both methods return a `long` representing bytes; they do not return MiB, GiB, or percentages.
 
 ~~~java
 long total = os.getTotalMemorySize();
 long free  = os.getFreeMemorySize();
 ~~~
 
-Nếu muốn hiển thị, hãy phân biệt:
+For display purposes, distinguish these units:
 
-| Đơn vị | Tương đương byte | Thích hợp khi |
+| Unit | Equivalent in Bytes | Appropriate When |
 |---|---:|---|
-| Byte (B) | 1 | Lưu metric gốc hoặc payload JSON |
-| KiB | 1.024 | Thông tin dung lượng nhỏ |
-| MiB | 1.048.576 | Dashboard memory |
-| GiB | 1.073.741.824 | Tổng memory |
-| MB (thập phân) | 1.000.000 | Chỉ dùng khi nguồn định nghĩa theo MB |
-| GB (thập phân) | 1.000.000.000 | Không nhầm với GiB |
+| Byte (B) | 1 | Storing raw metrics or JSON payloads |
+| KiB | 1,024 | Small capacity figures |
+| MiB | 1,048,576 | Memory dashboards |
+| GiB | 1,073,741,824 | Total memory |
+| MB (decimal) | 1,000,000 | Use only when source defines decimal MB |
+| GB (decimal) | 1,000,000,000 | Do not confuse with GiB |
 
-Ví dụ:
+Example:
 
 ~~~java
 double totalMiB = total / (1024.0 * 1024.0);
 double freeGiB  = free / (1024.0 * 1024.0 * 1024.0);
 ~~~
 
-Dùng `1024.0` tạo phép chia dạng floating-point. Nếu viết `total / 1024 / 1024` toàn kiểu integer, phần thập phân bị mất trước khi format. Không đổi byte sang MiB rồi ghi nhãn `MB` tùy tiện.
+Using `1024.0` performs floating-point division. Writing `total / 1024 / 1024` using integer division discards the fractional part before formatting. Never convert bytes into MiB and arbitrarily label them `MB`.
 
-### Tính phần bộ nhớ môi trường đã dùng
+### Calculating Environment Memory Used
 
-Nếu một cặp mẫu hợp lệ với `total > 0` và `0 <= free <= total`:
+Given a valid sample pair where `total > 0` and `0 <= free <= total`:
 
 ~~~text
 usedBytes       = totalBytes - freeBytes
@@ -130,9 +130,9 @@ totalMiB        = totalBytes / 1_048_576.0
 usedGiB         = usedBytes / 1_073_741_824.0
 ~~~
 
-Đây là **ước lượng mức không còn trống trong môi trường**, **không phải** process Java đã chiếm `usedBytes`. Hệ điều hành, tiến trình khác và caches có thể góp phần vào giá trị đó.
+This is an **estimate of non-free memory in the environment**, **not** what the Java process alone has consumed. The operating system, other processes, and caches can all contribute to that value.
 
-**Ví dụ số cố định:**
+**Fixed-number example:**
 
 ~~~text
 total = 8 GiB
@@ -142,35 +142,35 @@ usedPercent = 75.0%
 freePercent = 25.0%
 ~~~
 
-Không nhầm các giá trị ví dụ với dung lượng máy đang học.
+Do not confuse these example numbers with the capacity of the machine you are studying on.
 
-### Tránh overflow khi tính tỷ lệ
+### Avoiding Overflow When Computing Ratios
 
 ~~~java
 double usedPct = (total - free) * 100.0 / total;
 ~~~
 
-Nên chuyển sang double **trước phép nhân**. Viết `(total-free)*100/total` có thể nhân bằng `long` và overflow trước khi chia. Tính phần trăm chỉ khi **total dương và hai số hợp lệ**.
+Promote to `double` **before multiplying**. Writing `(total-free)*100/total` performs `long` multiplication and could overflow before division. Compute percentages only when **`total` is positive and both values are valid**.
 
-## 4. Tổng và trống của môi trường khác bộ nhớ JVM heap
+## 4. Environment Total and Free Differ from JVM Heap Memory
 
-Hãy phân biệt:
+Distinguish the following:
 
 ~~~java
-// Hệ điều hành / VM / container được nhìn thấy:
+// Operating system / VM / container as observed:
 long systemTotal = os.getTotalMemorySize();
 long systemFree  = os.getFreeMemorySize();
 
-// Bộ nhớ Java heap do JVM quản lý:
+// Java heap memory managed by the JVM:
 Runtime runtime = Runtime.getRuntime();
 long heapCurrentTotal = runtime.totalMemory();
 long heapFree = runtime.freeMemory();
 long heapMaximum = runtime.maxMemory();
 ~~~
 
-Các số của `Runtime` ở đây **không** mô tả tổng/trống RAM host. `Runtime.totalMemory()` là lượng heap hiện có cho objects; `Runtime.freeMemory()` là phần heap ước lượng còn trống; `Runtime.maxMemory()` phản ánh mức tối đa mà JVM sẽ cố gắng cấp cho heap.
+These `Runtime` numbers **do not** describe total/free host RAM. `Runtime.totalMemory()` is the heap currently available for objects; `Runtime.freeMemory()` is the estimated free portion within that heap; `Runtime.maxMemory()` reflects the maximum amount the JVM will attempt to allocate for the heap.
 
-Hoặc sử dụng `MemoryMXBean`:
+Or using `MemoryMXBean`:
 
 ~~~java
 java.lang.management.MemoryUsage heap =
@@ -183,61 +183,61 @@ long heapCommitted = heap.getCommitted();
 long heapMax = heap.getMax();
 ~~~
 
-`heapUsed` là phần **heap JVM** đang sử dụng theo cách GC/JVM báo, không phải RSS của process; `heapCommitted` là memory JVM đã commit cho heap. Java còn có metaspace, code cache, native buffers, thread stacks, JIT/JNI, GC structures và nhiều phần ngoài heap.
+`heapUsed` is the portion of the **JVM heap** currently in use as reported by GC/JVM, not process RSS; `heapCommitted` is memory committed by the JVM for the heap. Java also uses metaspace, code cache, native buffers, thread stacks, JIT/JNI, GC structures, and other off-heap regions.
 
-### Bảng chọn đúng metric
+### Metric Selection Table
 
-| Câu hỏi | Metric/API phù hợp |
+| Question | Appropriate Metric/API |
 |---|---|
-| Môi trường còn bao nhiêu memory? | `OperatingSystemMXBean.getFreeMemorySize()` |
-| Tổng memory của môi trường là bao nhiêu? | `OperatingSystemMXBean.getTotalMemorySize()` |
-| Java heap đang dùng bao nhiêu? | `MemoryMXBean.getHeapMemoryUsage().getUsed()` |
-| Heap đã commit bao nhiêu? | `MemoryUsage.getCommitted()` |
-| Giới hạn heap JVM? | `Runtime.maxMemory()` hoặc `MemoryUsage.getMax()` nếu có |
-| Process Java đang chiếm bao nhiêu RSS? | Metric native/OS/process-level theo nền tảng |
-| Máy còn bao nhiêu swap? | `getFreeSwapSpaceSize()` và `getTotalSwapSpaceSize()` |
-| Virtual committed memory của process? | `getCommittedVirtualMemorySize()` |
-| Container đang sử dụng bao nhiêu memory? | Container/cgroup metrics, đối chiếu MXBean |
+| How much memory is free in the environment? | `OperatingSystemMXBean.getFreeMemorySize()` |
+| What is the total memory of the environment? | `OperatingSystemMXBean.getTotalMemorySize()` |
+| How much Java heap is currently in use? | `MemoryMXBean.getHeapMemoryUsage().getUsed()` |
+| How much heap is committed? | `MemoryUsage.getCommitted()` |
+| What is the JVM heap limit? | `Runtime.maxMemory()` or `MemoryUsage.getMax()` if defined |
+| How much RSS does the Java process occupy? | Platform-specific native/OS/process-level metrics |
+| How much swap does the machine have left? | `getFreeSwapSpaceSize()` and `getTotalSwapSpaceSize()` |
+| Process committed virtual memory? | `getCommittedVirtualMemorySize()` |
+| How much memory is the container using? | Container/cgroup metrics, cross-checked with MXBean |
 
-### Vì sao không dùng free system memory để dự đoán OOM?
+### Why You Cannot Use Free System Memory to Predict OOM
 
-Một ứng dụng Java giới hạn `-Xmx512m` trên máy 16 GiB RAM vẫn có thể gặp `OutOfMemoryError` của heap dù memory OS còn trống nhiều. Ngược lại, quá nhiều native allocations/JNI/direct buffers có thể khiến JVM bị giới hạn bởi container hoặc OS khi heap chưa đầy. `getFreeMemorySize()` không giải quyết được tất cả giới hạn này.
+A Java application constrained with `-Xmx512m` on a 16 GiB RAM machine can still hit a heap `OutOfMemoryError` even with plenty of free OS memory. Conversely, excessive native allocations/JNI/direct buffers can cause the JVM to hit container or OS limits while the heap is not yet full. `getFreeMemorySize()` does not capture all of these bounds.
 
-**Không coi lượng memory còn trống của môi trường là lời bảo đảm cấp phát thành công**. Từ lúc đọc số đến lúc cấp phát, các tiến trình khác và JVM có thể tiếp tục tiêu thụ memory; đây là kiểu lỗi `time-of-check/time-of-use` nếu dựa hoàn toàn vào snapshot để quyết định cấp phát.
+**Never treat free environment memory as a guarantee that allocation will succeed.** Between reading the number and allocating memory, other processes and the JVM may consume memory; relying solely on a snapshot to decide whether to allocate introduces a `time-of-check/time-of-use` race.
 
-## 5. JVM có thể chạy trên host, máy ảo hoặc container
+## 5. A JVM May Run on a Host, VM, or Container
 
-Javadoc `OperatingSystemMXBean` nêu rõ môi trường của JVM có thể là native OS, virtualized OS hoặc **container-managed environment**. Trên OpenJDK/HotSpot hỗ trợ và có bật container awareness, đặc biệt với Linux **cgroups**, các số liệu có thể phản ánh giới hạn container thay vì toàn bộ RAM của host.
+The `OperatingSystemMXBean` Javadoc states explicitly that the JVM's environment can be a native OS, virtualized OS, or **container-managed environment**. On OpenJDK/HotSpot builds that support and enable container awareness—especially with Linux **cgroups**—metrics can reflect container limits rather than total host RAM.
 
-Ví dụ:
+Example:
 
 ~~~text
 Host:              64 GiB RAM
 Container limit:    4 GiB RAM
-JVM chạy trong container với resource limits được nhận diện
+JVM running in container with recognized resource limits
 ~~~
 
-Trong điều kiện JVM quan sát đúng container limit, `getTotalMemorySize()` **có thể** gần mức 4 GiB thay vì 64 GiB. Nhưng **đừng khẳng định tất cả JDK/OS/container đều trả đúng limit**: kết quả còn phụ thuộc JDK vendor/build, cấu hình container support, loại cgroup, tài nguyên được expose và hành vi của nền tảng.
+When the JVM properly observes the container limit, `getTotalMemorySize()` **may** be close to 4 GiB instead of 64 GiB. However, **do not claim all JDKs/OSes/containers return the exact limit**: results also depend on JDK vendor/build, container support flags, cgroup version, exposed resources, and platform behavior.
 
-### Sự khác nhau giữa host RAM và container memory
+### Differences Between Host RAM and Container Memory
 
-- **Host RAM:** toàn bộ vật lý của máy chủ.
-- **VM memory:** bộ nhớ thấy được bởi guest OS của máy ảo.
-- **Container limit:** hạn mức có thể áp dụng cho process group.
-- **JVM heap max:** giới hạn do JVM/GC/`-Xmx` thiết lập.
-- **Memory available:** một số hệ điều hành có khái niệm memory có thể thu hồi, khác chữ “free” theo cách định nghĩa của chỉ số cụ thể.
+- **Host RAM:** full physical memory of the server.
+- **VM memory:** memory visible to the virtual machine's guest OS.
+- **Container limit:** quota/cap potentially enforced on the process group.
+- **JVM heap max:** limit set by JVM/GC/`-Xmx`.
+- **Memory available:** some operating systems define reclaimable memory differently from "free" under a specific metric's definition.
 
-Đừng trộn các scope này vào một biểu đồ mà không gắn nhãn. Khi chạy Kubernetes hoặc Docker, so sánh với metric container/cgroup và cấu hình JDK, thay vì xem `getTotalMemorySize()` là host RAM hiển nhiên.
+Do not mix these scopes on one chart without labels. On Kubernetes or Docker, compare against container/cgroup metrics and JVM configuration rather than assuming `getTotalMemorySize()` is obviously host RAM.
 
-### Container awareness không thay thế điều chỉnh -Xmx
+### Container Awareness Does Not Replace `-Xmx` Tuning
 
-Ngay khi total phản ánh container limit, JVM vẫn cần memory ngoài heap. Nếu cấu hình heap gần bằng toàn bộ limit, process có thể bị OOM-kill vì direct buffers, stacks, class metadata, native code hoặc memory khác. Để lập ngân sách memory của container, hãy tính **heap + non-heap/native + memory dùng bởi process phụ và dư địa an toàn**.
+Even when total reflects the container limit, the JVM still needs memory outside the heap. Setting the heap close to the entire limit can get the process OOM-killed due to direct buffers, stacks, class metadata, native code, or other memory. To budget container memory, account for **heap + non-heap/native + auxiliary process memory + safety headroom**.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh, đã biên dịch và chạy thử
+## 6. Complete Java 17+ Example, Compiled and Tested
 
-Chương trình sau có **hai phần**: một ví dụ nhân tạo có số cố định 8 GiB/2 GiB để kiểm tra công thức, và một phần đọc **số live** trên máy đang chạy bằng `OperatingSystemMXBean`. Phần live kiểm tra phạm vi dữ liệu trước khi tính phần trăm, bởi các nguồn có thể thay đổi giữa hai lần đọc.
+The following program has **two parts**: a synthetic example with fixed 8 GiB / 2 GiB inputs to test the formulas, and a section reading **live values** on the running machine via `OperatingSystemMXBean`. The live section validates value ranges before computing percentages, since sources can change between reads.
 
-Lưu file **`SystemMemoryMetricsDemo.java`**:
+Save file **`SystemMemoryMetricsDemo.java`**:
 
 ~~~java
 import com.sun.management.OperatingSystemMXBean;
@@ -317,25 +317,25 @@ public final class SystemMemoryMetricsDemo {
 }
 ~~~
 
-Chạy với JDK 17+ có module `jdk.management`:
+Run with JDK 17+ having the `jdk.management` module:
 
 ~~~bash
 javac --release 17 SystemMemoryMetricsDemo.java
 java SystemMemoryMetricsDemo
 ~~~
 
-Chương trình này **đã được biên dịch bằng `javac --release 17` và chạy thành công**. `record` là feature ổn định từ Java 16, không cần enable preview.
+This program **compiled with `javac --release 17` and ran successfully**. `record` has been a stable feature since Java 16 and requires no preview flags.
 
-### Phần stdout luôn cố định
+### Always-Deterministic Stdout Portion
 
 ~~~text
 example.usedGiB=6.00
 example.usedPercent=75.0%
 ~~~
 
-Vì dữ liệu nhân tạo `total=8 GiB, free=2 GiB` luôn giống nhau, hai dòng này không phụ thuộc OS hay thời điểm.
+Because the synthetic inputs `total=8 GiB, free=2 GiB` never change, these two lines do not depend on the OS or execution time.
 
-### Ví dụ stdout từ một lần chạy thật
+### Example Stdout from a Real Run
 
 ~~~text
 example.usedGiB=6.00
@@ -347,19 +347,19 @@ environment.usedPercent=56.1%
 jvm.heapUsedMiB=0.0
 ~~~
 
-**Chú ý:** Đây là **một lần chạy trên môi trường thử nghiệm**, không phải stdout có thể dự đoán chính xác ở mọi máy. Các dòng `environment.totalMiB`, `environment.freeMiB`, `environment.usedPercent` và `jvm.heapUsedMiB` thay đổi theo máy/JDK/container và lúc lấy mẫu. Nếu bean không được cung cấp, chương trình in `environment=not-supported` và dừng; nếu cặp số vi phạm điều kiện kiểm tra, chương trình in `environment=invalid-or-changing-sample` và dừng.
+**Note:** This is **one run on a test environment**, not stdout you can predict identically on every machine. The lines `environment.totalMiB`, `environment.freeMiB`, `environment.usedPercent`, and `jvm.heapUsedMiB` vary with the machine/JDK/container and sampling instant. If the bean is not provided, the program prints `environment=not-supported` and exits; if the pair violates validation checks, it prints `environment=invalid-or-changing-sample` and exits.
 
-### Giải thích chi tiết chương trình
+### Detailed Program Explanation
 
-**1. Tạo `MemorySample` dữ liệu đủ nhỏ và bất biến**
+**1. Creating a compact, immutable `MemorySample`**
 
-`record MemorySample(long totalBytes, long freeBytes)` lưu hai số `long`. Hàm `valid()` chỉ chấp nhận `totalBytes > 0` và `0 <= freeBytes <= totalBytes`. Hàm `usedBytes()` từ chối tính với mẫu không hợp lệ. Đây là **phòng vệ** của chương trình, không phải tuyên bố rằng API phải trả sentinel âm khi unsupported.
+`record MemorySample(long totalBytes, long freeBytes)` holds two `long` values. `valid()` accepts only `totalBytes > 0` and `0 <= freeBytes <= totalBytes`. `usedBytes()` refuses to compute on invalid samples. This is **program-level defensive validation**, not a claim that the API itself must return negative sentinels when unsupported.
 
-**2. Dùng `Locale.ROOT` cho output có thể kiểm thử**
+**2. Using `Locale.ROOT` for testable output**
 
-`System.out.printf(Locale.ROOT, ...)` giữ dấu thập phân `.`, tránh output dùng dấu phẩy thập phân trên hệ thống có locale khác. `%%` trong format string xuất ký tự phần trăm; `%n` xuống dòng phù hợp hệ thống.
+`System.out.printf(Locale.ROOT, ...)` preserves `.` as the decimal separator, avoiding comma decimals on systems with other locales. `%%` in the format string prints a literal percent sign; `%n` emits a platform-appropriate newline.
 
-**3. Lấy platform MXBean chính xác**
+**3. Retrieving the platform MXBean accurately**
 
 ~~~java
 OperatingSystemMXBean os =
@@ -367,9 +367,9 @@ OperatingSystemMXBean os =
                 OperatingSystemMXBean.class);
 ~~~
 
-Không dùng interface cơ bản rồi kỳ vọng có method mới, cũng không cần ép kiểu không kiểm tra.
+Do not use the base interface and expect the new methods, nor perform unchecked casts.
 
-**4. Tính toán trên snapshot hợp lệ**
+**4. Computing on a valid snapshot**
 
 ~~~java
 long total = os.getTotalMemorySize();
@@ -377,9 +377,9 @@ long free = os.getFreeMemorySize();
 MemorySample sample = new MemorySample(total, free);
 ~~~
 
-Hai phép đọc **không có đảm bảo snapshot atomic**. Nếu `free > total` hay total không dương, ví dụ không cố đưa một phần trăm sai lên màn hình; nó báo trạng thái bất thường.
+These two reads **have no atomic snapshot guarantee**. If `free > total` or `total` is non-positive, the example avoids printing a bogus percentage and instead reports an abnormal state.
 
-**5. Phân biệt heap dùng với memory môi trường**
+**5. Distinguishing heap usage from environment memory**
 
 ~~~java
 MemoryUsage heap = ManagementFactory
@@ -387,201 +387,201 @@ MemoryUsage heap = ManagementFactory
         .getHeapMemoryUsage();
 ~~~
 
-Heap của riêng JVM có thể rất nhỏ dù số memory môi trường đang dùng là nhiều chục GiB vì những tiến trình và bộ đệm khác. Đây là mục đích của việc in `jvm.heapUsedMiB` cạnh các chỉ số `environment.*`.
+The JVM's own heap may be tiny even when tens of GiB of environment memory are in use by other processes and caches. That is why `jvm.heapUsedMiB` is printed alongside `environment.*`.
 
-### Vì sao không hard-code con số “RAM host” trong test?
+### Why Not Hardcode "Host RAM" in Tests?
 
-Vì hai phương thức là API quan sát **hệ thống sống**. Một bài kiểm tra tốt cần phân biệt **phần tính toán thuần túy** (dữ liệu giả lập, output cố định) với **phần quan sát môi trường** (output biến động). Thử assert tổng memory hoặc free phải bằng một giá trị cụ thể sẽ khiến test không còn portable và dễ thất bại giả khi chạy CI/container.
+Because both methods observe a **live system**. A good test separates **pure computation** (synthetic inputs, deterministic output) from **environment observation** (dynamic output). Asserting that total or free memory equals a hardcoded constant makes tests non-portable and prone to false failures in CI/containers.
 
-## 7. Biện pháp phòng vệ và edge cases
+## 7. Defensive Measures and Edge Cases
 
-### 7.1. Giá trị âm hoặc tổng bằng không
+### 7.1. Negative Values or Zero Total
 
-Hai method có Javadoc ngắn gọn “returns amount of ... in bytes”, **không ghi `-1` là sentinel cho unsupported như `getCommittedVirtualMemorySize()`**. Tuy vậy, chương trình vẫn nên kiểm tra `total > 0` và `0 <= free <= total` để xử lý dữ liệu từ môi trường không thông thường, sai nguồn, hoặc cặp mẫu bị lệch thời điểm.
+The Javadoc for both methods succinctly states "returns amount of ... in bytes", **without documenting `-1` as an unsupported sentinel like `getCommittedVirtualMemorySize()`**. Even so, programs should still verify `total > 0` and `0 <= free <= total` to handle unusual environments, faulty sources, or skewed sample pairs.
 
-Không báo metric sai nếu dữ liệu không hợp lệ; xuất trạng thái unavailable/inconsistent và thử đọc lại theo chính sách monitoring.
+Do not publish bogus metrics if data is invalid; emit an unavailable/inconsistent status and retry per monitoring policy.
 
-### 7.2. Thay đổi giữa hai phép đọc
+### 7.2. Changes Between Two Reads
 
 ~~~java
 long total = os.getTotalMemorySize();
 long free = os.getFreeMemorySize();
 ~~~
 
-Đây là **hai quan sát**, không phải một giao dịch. Container limits có thể thay đổi, OS memory free thay đổi nhanh theo process khác; nếu phân tích cần tính chính xác thời gian, hãy đặt timestamp lấy mẫu, đọc gần nhau và kiểm tra sự hợp lệ.
+These are **two separate observations**, not one transaction. Container limits can change, and OS free memory fluctuates rapidly due to other processes; when timing precision matters, attach sampling timestamps, read both values close together, and validate consistency.
 
-### 7.3. Không vội “clamp” số bất thường
+### 7.3. Do Not Blindly "Clamp" Anomalous Numbers
 
-Nếu `free > total`, code không nên tự đổi thành `free=total` rồi báo `used=0` nếu chưa biết nguyên nhân. Việc này che giấu mismatch và có thể làm dashboard trông tốt giả. Có thể lấy mẫu lại và quan sát raw metrics cùng thông tin JVM/OS.
+If `free > total`, code should not silently force `free=total` and report `used=0` without knowing why. Doing so hides mismatches and can make dashboards look falsely healthy. Re-sample and inspect raw metrics alongside JVM/OS details.
 
-### 7.4. Hiểu đúng “free” và “available”
+### 7.4. Understanding "Free" vs. "Available"
 
-Các OS có nhiều cách đo: free pages, reclaimable cache, memory pressure, working set, host memory hay container memory. Hai API nói tới **free** của môi trường mà JVM quan sát; không có cam kết bằng một cột “Available” của Task Manager hay một field cụ thể trong `/proc/meminfo`.
+Operating systems measure memory in many ways: free pages, reclaimable cache, memory pressure, working set, host memory, or container memory. These two APIs refer to **free** memory of the environment observed by the JVM; there is no guarantee they match a specific column like Task Manager's "Available" or a specific field in `/proc/meminfo`.
 
-### 7.5. Thiếu module `jdk.management`
+### 7.5. Missing `jdk.management` Module
 
-Một runtime được `jlink` rút gọn có thể thiếu interface `com.sun.management.OperatingSystemMXBean`. Nếu ứng dụng có dependency bắt buộc tới nó, phải đóng module `jdk.management` vào runtime khi build. Một nhánh `if (os == null)` chỉ xử lý **bean không được triển khai khi class đã nạp được**; không tự chữa được việc runtime thiếu cả class/module lúc khởi chạy.
+A stripped `jlink` runtime may lack `com.sun.management.OperatingSystemMXBean`. If an application has a hard dependency on it, include `jdk.management` in the runtime image at build time. An `if (os == null)` branch only handles **an unimplemented bean once the class is loaded**; it cannot recover if the runtime lacks the class/module at load time.
 
-### 7.6. Không dùng memory free làm điều kiện đảm bảo cấp phát
+### 7.6. Do Not Use Free Memory to Guarantee Allocation
 
-Không viết:
+Do not write:
 
 ~~~java
 if (os.getFreeMemorySize() > bytesNeeded) {
-    // KHÔNG được kết luận: new byte[(int) bytesNeeded] chắc chắn thành công.
+    // DO NOT conclude: new byte[(int) bytesNeeded] will definitely succeed.
 }
 ~~~
 
-Đây là code **chống-mẫu**. Lý do: `-Xmx`, loại allocation, process address space, giới hạn OS/container, memory native, fragmentation, các process khác và thay đổi theo thời gian đều có thể ảnh hưởng. Nếu cần giới hạn workload, dùng cơ chế quản lý tài nguyên/queue/circuit-breaker hợp lý kết hợp metric, không dựa duy nhất vào phép so sánh một snapshot.
+This is an **anti-pattern**. Reasons: `-Xmx`, allocation type, process address space, OS/container limits, native memory, fragmentation, other processes, and time-of-check/time-of-use drift can all interfere. To bound workload, use proper resource management/queues/circuit-breakers informed by metrics, never a single snapshot comparison alone.
 
-## 8. Sampling và alert trong production
+## 8. Sampling and Alerting in Production
 
-Hai chỉ số này phù hợp để quan sát sức khỏe và capacity, đặc biệt khi ghi **chuỗi thời gian** và kết hợp với heap/process/container metrics.
+These two metrics are well-suited for observing health and capacity, especially when recorded as **time series** and combined with heap/process/container metrics.
 
-### Gợi ý metric naming (minh họa)
+### Suggested Metric Naming (Illustrative)
 
-| Metric | Đơn vị | Nguồn |
+| Metric | Unit | Source |
 |---|---|---|
 | `environment_memory_total_bytes` | byte | `getTotalMemorySize()` |
 | `environment_memory_free_bytes` | byte | `getFreeMemorySize()` |
-| `environment_memory_used_bytes` | byte | `total-free` khi hợp lệ |
-| `environment_memory_used_ratio` | 0 đến 1 | `(total-free)/total` |
+| `environment_memory_used_bytes` | byte | `total-free` when valid |
+| `environment_memory_used_ratio` | 0 to 1 | `(total-free)/total` |
 | `jvm_heap_used_bytes` | byte | `MemoryMXBean.getHeapMemoryUsage().getUsed()` |
 | `jvm_heap_committed_bytes` | byte | `MemoryMXBean.getHeapMemoryUsage().getCommitted()` |
 | `jvm_nonheap_used_bytes` | byte | `MemoryMXBean.getNonHeapMemoryUsage().getUsed()` |
 
-Đây là **tên đề xuất**, không phải một quy chuẩn bắt buộc của Micrometer/OpenTelemetry/Prometheus. Nếu ứng dụng đã có metrics exporter, kiểm tra semantic conventions và tránh xuất trùng cùng số với tên/labels khác.
+These are **suggested names**, not mandatory Micrometer/OpenTelemetry/Prometheus standards. If your application already uses a metrics exporter, check its semantic conventions and avoid publishing duplicate values under conflicting names/labels.
 
-### Metadata đi kèm mẫu
+### Metadata Accompanying Samples
 
-Khi gửi metric lên observability system, nên lưu hoặc label:
+When sending metrics to an observability system, store or label:
 
 - JDK vendor/version/build.
-- Tên OS/architecture, container hoặc VM và khả năng container awareness.
-- Workload/process/container ID (theo chính sách telemetry).
-- Timestamp và chu kỳ sampling.
-- Đơn vị thô là **bytes**, không lẫn MiB với MB.
-- Trạng thái thiếu MXBean hoặc mẫu không hợp lệ.
+- OS/architecture name, container or VM context, and container-awareness status.
+- Workload/process/container ID (per telemetry policy).
+- Timestamp and sampling period.
+- Raw unit as **bytes**, never mixing MiB with MB.
+- Missing-MXBean or invalid-sample status.
 
-### Thiết kế threshold hợp lý
+### Designing Reasonable Thresholds
 
-Ví dụ chỉ dựa `freePercent < 10%` để tự tắt ứng dụng có thể không phù hợp với OS/page cache hoặc container. Cảnh báo tốt nên dùng **nhiều mẫu liên tục**, xét memory pressure, cgroup current/limit, JVM heap, GC hoạt động và tác động nghiệp vụ. Không gọi `System.gc()` lặp liên tục chỉ vì OS báo free thấp; nó không giải phóng được memory thuộc process khác hoặc mọi native allocations của JVM.
+Shutting down an application solely because `freePercent < 10%` may be inappropriate with OS page cache or containers. Good alerts rely on **multiple consecutive samples**, memory pressure, cgroup current/limit, JVM heap, GC activity, and business impact. Do not call `System.gc()` repeatedly just because the OS reports low free memory; that cannot free memory owned by other processes or all JVM native allocations.
 
-### Tránh đọc quá dày
+### Avoid Overly Frequent Polling
 
-Không phải mỗi HTTP request đều cần tạo event/log mới từ `getFreeMemorySize()`. Đọc theo chu kỳ vừa đủ phục vụ dashboard và cảnh báo, ví dụ mỗi vài giây hoặc vài chục giây theo nhu cầu. Các giá trị OS thay đổi nhanh, nhưng tần suất thu thập quá cao cũng tạo overhead và nhiễu quan sát.
+Not every HTTP request needs to emit a new log/event from `getFreeMemorySize()`. Poll at a cadence sufficient for dashboards and alerts—such as every few seconds or tens of seconds as needed. OS figures can shift quickly, but excessive polling frequency adds overhead and observational noise.
 
-## 9. Các lỗi thường gặp khi áp dụng
+## 9. Common Mistakes in Practice
 
-| Sai lầm | Vì sao sai | Khắc phục |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Import `java.lang.management.OperatingSystemMXBean` | Thiếu hai method Java 14 này | Dùng `com.sun.management.OperatingSystemMXBean` |
-| Dùng `getFreePhysicalMemorySize()` | Đã deprecated từ Java 14 | Chuyển sang `getFreeMemorySize()` |
-| Dùng `getTotalPhysicalMemorySize()` | Đã deprecated từ Java 14 | Chuyển sang `getTotalMemorySize()` |
-| Giả định `com.sun.management` là reflection nội bộ | Đó là interface documented của JDK extension | Đọc Javadoc module `jdk.management` |
-| Gọi `Runtime.freeMemory()` để đọc RAM trống hệ thống | Nó đo heap JVM | Dùng OS MXBean |
-| Gọi `Runtime.totalMemory()` để đọc tổng RAM host | Nó đo heap hiện có | Dùng OS MXBean, xác định scope |
-| Coi `getTotalMemorySize()` bằng `-Xmx` | Total memory môi trường khác heap max | Theo dõi `Runtime.maxMemory()` riêng |
-| Coi `total-free` là memory của Java process | Có thể gồm OS/process khác/cache | Dùng process/JVM memory metrics |
-| Gán đơn vị MiB nhưng in byte | Sai quy mô hơn một triệu lần | Chia `1_048_576.0` |
-| Nhân `long used*100` trước khi chia | Có thể overflow | Nhân `100.0` |
-| Chia percent cho `total=0` | Không hợp lệ | Kiểm tra total dương |
-| Không kiểm tra `free > total` | Có thể tạo phần trăm âm | Đánh dấu mẫu invalid |
-| Hard-code RAM 16 GiB trong unit test | Không portable | Dữ liệu mẫu cố định + live metric linh hoạt |
-| Xem cgroup container là host memory | Phạm vi khác | Đối chiếu container/host scope |
-| Xem mọi container đều có cùng semantics | Phụ thuộc JDK/OS/cgroup | Kiểm chứng trên target runtime |
-| Chỉ nhìn một lần đọc để kết luận memory leak | Không có xu hướng | Quan sát heap/GC/process qua thời gian |
-| Thiếu `jdk.management` trong image jlink | Class/API có thể không nạp được | Đóng module phù hợp khi build |
-| In thiếu timestamp và unit | Khó diễn giải | Đặt metric names/labels rõ nghĩa |
-| Dùng free memory để hứa allocation không OOM | Còn JVM/OS/native constraints | Resource budgeting và kiểm thử |
+| Importing `java.lang.management.OperatingSystemMXBean` | Lacks these two Java 14 methods | Use `com.sun.management.OperatingSystemMXBean` |
+| Using `getFreePhysicalMemorySize()` | Deprecated since Java 14 | Switch to `getFreeMemorySize()` |
+| Using `getTotalPhysicalMemorySize()` | Deprecated since Java 14 | Switch to `getTotalMemorySize()` |
+| Assuming `com.sun.management` requires internal reflection | It is a documented JDK extension interface | Read `jdk.management` module Javadoc |
+| Calling `Runtime.freeMemory()` for free system RAM | It measures JVM heap | Use OS MXBean |
+| Calling `Runtime.totalMemory()` for total host RAM | It measures current heap | Use OS MXBean and verify scope |
+| Treating `getTotalMemorySize()` as equal to `-Xmx` | Environment total memory differs from max heap | Track `Runtime.maxMemory()` separately |
+| Treating `total-free` as Java process memory | May include OS/other processes/cache | Use process/JVM memory metrics |
+| Labeling bytes as MiB | Off by more than a millionfold | Divide by `1_048_576.0` |
+| Multiplying `long used*100` before dividing | Can overflow | Multiply by `100.0` |
+| Dividing percentage by `total=0` | Invalid | Validate `total > 0` |
+| Not checking `free > total` | Can produce negative percentages | Mark sample invalid |
+| Hardcoding 16 GiB RAM in unit tests | Not portable | Fixed synthetic inputs + flexible live checks |
+| Treating container cgroup as host memory | Different scopes | Cross-check container/host scope |
+| Assuming all containers share identical semantics | Depends on JDK/OS/cgroup | Verify on target runtime |
+| Concluding a memory leak from a single read | No trend data | Observe heap/GC/process over time |
+| Missing `jdk.management` in a jlink image | Class/API may fail to load | Include module at build time |
+| Printing without timestamp and unit | Hard to interpret | Use clear metric names/labels |
+| Using free memory to promise no OOM on allocation | JVM/OS/native constraints still apply | Resource budgeting and testing |
 
-## 10. Checklist trước khi đưa vào ứng dụng thật
+## 10. Pre-Production Checklist
 
-- [ ] Chọn đúng `com.sun.management.OperatingSystemMXBean`.
-- [ ] Runtime có module `jdk.management` cùng `java.management` khi cần.
-- [ ] Lấy bean bằng `ManagementFactory.getPlatformMXBean(...)` và xử lý trường hợp không có.
-- [ ] Dùng hai tên mới có từ Java 14, không gọi phương thức tên cũ đã deprecated.
-- [ ] Hiểu rõ đơn vị `long` theo byte.
-- [ ] Ghi nhãn MiB/GiB đúng hệ số 1024; không nhầm MB/GB.
-- [ ] Nếu tính tỷ lệ, xác thực `total>0`, `free>=0` và `free<=total`.
-- [ ] Không dùng phép nhân integer có nguy cơ overflow.
-- [ ] Biết môi trường đang là host, VM hoặc container.
-- [ ] Đối chiếu cgroup/container limit và JDK/container awareness khi cần.
-- [ ] Không coi hai lần gọi là một snapshot nguyên tử.
-- [ ] Không coi `total-free` là RSS hay heap of process.
-- [ ] Theo dõi riêng heap/nonheap/native/process memory khi chẩn đoán JVM.
-- [ ] Không xem free memory là cam kết cấp phát thành công.
-- [ ] Có timestamp, chu kỳ sampling, unit và trạng thái invalid/unavailable.
-- [ ] Kiểm thử với JDK, OS, container và Java runtime image thực tế của sản phẩm.
-- [ ] Có chính sách alert dựa trên nhiều mẫu/thông tin liên quan thay vì một số cố định.
+- [ ] Select the right `com.sun.management.OperatingSystemMXBean`.
+- [ ] Ensure runtime has module `jdk.management` along with `java.management` as needed.
+- [ ] Retrieve the bean via `ManagementFactory.getPlatformMXBean(...)` and handle absence.
+- [ ] Use the two new Java 14 names, not the deprecated old names.
+- [ ] Understand the `long` return unit is bytes.
+- [ ] Label MiB/GiB using base 1024; do not confuse with MB/GB.
+- [ ] When computing ratios, validate `total>0`, `free>=0`, and `free<=total`.
+- [ ] Avoid integer multiplication that risks overflow.
+- [ ] Know whether the environment is a host, VM, or container.
+- [ ] Cross-check cgroup/container limits and JDK container awareness as needed.
+- [ ] Do not treat two calls as an atomic snapshot.
+- [ ] Do not treat `total-free` as RSS or process heap.
+- [ ] Track heap/non-heap/native/process memory separately when diagnosing the JVM.
+- [ ] Do not treat free memory as an allocation-success guarantee.
+- [ ] Include timestamp, sampling interval, unit, and invalid/unavailable status.
+- [ ] Test on the actual production JDK, OS, container, and Java runtime image.
+- [ ] Base alert policies on multiple samples and correlated signals rather than one fixed number.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge Self-Check
 
-**Câu 1.** `getFreeMemorySize()` và `getTotalMemorySize()` được khai báo trên interface nào?
+**Question 1.** On which interface are `getFreeMemorySize()` and `getTotalMemorySize()` declared?
 
-**Đáp án:** `com.sun.management.OperatingSystemMXBean` trong module `jdk.management`, không phải interface cơ bản cùng tên trong `java.lang.management`.
+**Answer:** `com.sun.management.OperatingSystemMXBean` in module `jdk.management`, not the base interface of the same name in `java.lang.management`.
 
-**Câu 2.** Hai method xuất hiện từ phiên bản Java nào?
+**Question 2.** Which Java version introduced these two methods?
 
-**Đáp án:** **Java 14**, và vẫn còn trong Java 17/26. Các tên cũ có chữ `Physical` đã deprecated từ Java 14.
+**Answer:** **Java 14**, and they remain in Java 17/26. The old names containing `Physical` were deprecated in Java 14.
 
-**Câu 3.** Cả hai trả đơn vị nào?
+**Question 3.** What unit do both return?
 
-**Đáp án:** **Byte**, kiểu `long`. Muốn MiB phải chia `1_048_576.0`.
+**Answer:** **Bytes**, as `long`. For MiB, divide by `1_048_576.0`.
 
-**Câu 4.** Với `total=8 GiB`, `free=2 GiB`, used và usedPercent là bao nhiêu?
+**Question 4.** Given `total=8 GiB`, `free=2 GiB`, what are `used` and `usedPercent`?
 
-**Đáp án:** `used=6 GiB`, `usedPercent=75.0%`.
+**Answer:** `used=6 GiB`, `usedPercent=75.0%`.
 
-**Câu 5.** `Runtime.getRuntime().freeMemory()` có bằng `os.getFreeMemorySize()` không?
+**Question 5.** Is `Runtime.getRuntime().freeMemory()` equal to `os.getFreeMemorySize()`?
 
-**Đáp án:** Không. Runtime metric phản ánh bộ nhớ trống của JVM heap; OS MXBean metric phản ánh môi trường vận hành.
+**Answer:** No. The `Runtime` metric reflects free memory inside the JVM heap; the OS MXBean metric reflects the operating environment.
 
-**Câu 6.** Nếu JVM trong container giới hạn 4 GiB trên host 64 GiB trả total gần 4 GiB thì API sai?
+**Question 6.** If a JVM in a 4 GiB-limited container on a 64 GiB host returns total near 4 GiB, is the API broken?
 
-**Đáp án:** Không nhất thiết. OpenJDK có container awareness có thể xem limit container là tài nguyên môi trường. Cần xác minh JDK/OS/cgroup.
+**Answer:** Not necessarily. Container-aware OpenJDK can report the container limit as the environment's resource. Verify JDK/OS/cgroup behavior.
 
-**Câu 7.** Vì sao `total-free` không phải RSS Java process?
+**Question 7.** Why is `total-free` not the Java process's RSS?
 
-**Đáp án:** Vì nó là tổng phần memory không free của môi trường, có thể gồm OS, process khác và caches.
+**Answer:** Because it is the total non-free memory of the environment, which can include the OS, other processes, and caches.
 
-**Câu 8.** Nếu `free > total`, có nên tự clamp free về total rồi báo 0% used?
+**Question 8.** If `free > total`, should you clamp `free` to `total` and report 0% used?
 
-**Đáp án:** Không nên che dữ liệu bất thường; hãy đánh dấu mẫu invalid, lấy lại và kiểm tra nguồn/điều kiện môi trường.
+**Answer:** Do not mask anomalous data; mark the sample invalid, re-sample, and inspect the source/environment conditions.
 
-**Câu 9.** `getFreeMemorySize()` lớn có đảm bảo tạo được mảng Java cùng kích thước?
+**Question 9.** Does a large `getFreeMemorySize()` guarantee you can allocate a Java array of that size?
 
-**Đáp án:** Không; còn `-Xmx`, native/OS/container limits, GC và biến động sau thời điểm đo.
+**Answer:** No; `-Xmx`, native/OS/container limits, GC, and changes after the measurement time all apply.
 
-**Câu 10.** Hai lần gọi getTotal/getFree có phải snapshot nguyên tử không?
+**Question 10.** Are calling `getTotal` and `getFree` an atomic snapshot?
 
-**Đáp án:** Không có cam kết như vậy. Các số có thể đổi giữa hai lời gọi.
+**Answer:** No such guarantee exists. Values can change between the two calls.
 
-**Câu 11.** `ManagementFactory.getPlatformMXBean(...)` có thể trả `null` không?
+**Question 11.** Can `ManagementFactory.getPlatformMXBean(...)` return `null`?
 
-**Đáp án:** Có, nếu platform MXBean interface không được triển khai. Ngoài ra nếu runtime thiếu cả `jdk.management` thì dependency code có thể không nạp được, nên cần tạo runtime đúng module.
+**Answer:** Yes, if the platform MXBean interface is not implemented. Additionally, if the runtime lacks `jdk.management` altogether, dependent code may fail to load, so build the runtime with the required modules.
 
-**Câu 12.** `MemoryMXBean.getHeapMemoryUsage().getUsed()` có đo cùng thứ với `total-free` không?
+**Question 12.** Does `MemoryMXBean.getHeapMemoryUsage().getUsed()` measure the same thing as `total-free`?
 
-**Đáp án:** Không. Nó đo JVM heap usage. Hai metric phải được đặt tên riêng và dùng đúng phạm vi.
+**Answer:** No. It measures JVM heap usage. The two metrics must be named separately and used within their own scopes.
 
-**Câu 13.** Vì sao chương trình mẫu in `example.usedGiB=6.00` cố định nhưng `environment.totalMiB` biến đổi?
+**Question 13.** Why does the sample program print a fixed `example.usedGiB=6.00` while `environment.totalMiB` varies?
 
-**Đáp án:** Hai dòng example lấy số giả lập, còn environment đọc memory của OS/VM/container thực tại thời điểm chạy.
+**Answer:** The `example` lines use synthetic numbers, whereas `environment` reads the live OS/VM/container memory at runtime.
 
-**Câu 14.** Dùng hai API này để tự động đặt `-Xmx` dựa vào total có đủ không?
+**Question 14.** Is using these two APIs to automatically set `-Xmx` based on `total` sufficient?
 
-**Đáp án:** Không. JVM còn non-heap/native memory, giới hạn container, yêu cầu workload và dư địa an toàn. Cần resource budgeting và thử nghiệm đầy đủ.
+**Answer:** No. The JVM also uses non-heap/native memory, faces container limits, and needs headroom for workload demands. Proper resource budgeting and thorough testing are required.
 
-## 12. Tài liệu tham khảo chính thức và tài liệu vận hành
+## 12. Official Documentation and Operational References
 
-- [Oracle Java SE 17 — com.sun.management.OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): hai method `Since: 14`, định nghĩa byte, môi trường native/virtual/container.
-- [Oracle Java SE 26 — com.sun.management.OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): xác nhận cả hai vẫn được hỗ trợ, hai tên cũ đã deprecated.
-- [Oracle Java SE 17 — ManagementFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ManagementFactory.html): lấy platform MXBeans và khả năng trả `null`.
-- [Oracle Java SE 17 — java.lang.management.OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/OperatingSystemMXBean.html): phân biệt interface cơ bản.
+- [Oracle Java SE 17 — com.sun.management.OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): both methods `Since: 14`, byte definitions, native/virtual/container environments.
+- [Oracle Java SE 26 — com.sun.management.OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): confirms both remain supported and the two old names are deprecated.
+- [Oracle Java SE 17 — ManagementFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ManagementFactory.html): retrieving platform MXBeans and potential `null` return.
+- [Oracle Java SE 17 — java.lang.management.OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/OperatingSystemMXBean.html): distinguishing the base interface.
 - [Oracle Java SE 17 — MemoryMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/non-heap memory.
 - [Oracle Java SE 17 — Runtime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html): `freeMemory()`, `totalMemory()`, `maxMemory()`.
-- [Oracle Java SE 17 — MemoryUsage](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MemoryUsage.html): used/committed/max của heap.
-- [Red Hat Developer — Java 17: OpenJDK container awareness](https://developers.redhat.com/articles/2022/04/19/java-17-whats-new-openjdks-container-awareness): cách OpenJDK quan sát giới hạn tài nguyên trong Linux container/cgroup.
+- [Oracle Java SE 17 — MemoryUsage](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MemoryUsage.html): heap used/committed/max.
+- [Red Hat Developer — Java 17: OpenJDK container awareness](https://developers.redhat.com/articles/2022/04/19/java-17-whats-new-openjdks-container-awareness): how OpenJDK observes resource limits in Linux containers/cgroups.
 
-**Tổng kết:** `getFreeMemorySize()` và `getTotalMemorySize()` của `com.sun.management.OperatingSystemMXBean` (Java 14+) đo **free/total memory của môi trường chạy JVM**, theo **byte**. Hãy đổi đơn vị chính xác, xác nhận phạm vi host/VM/container, lấy mẫu hợp lệ và **không nhầm với Java heap, `-Xmx`, process RSS hay cam kết allocation thành công**.
+**Summary:** `getFreeMemorySize()` and `getTotalMemorySize()` on `com.sun.management.OperatingSystemMXBean` (Java 14+) measure **free/total memory of the JVM's operating environment** in **bytes**. Convert units accurately, verify host/VM/container scope, validate samples, and **do not confuse them with Java heap, `-Xmx`, process RSS, or an allocation-success guarantee**.

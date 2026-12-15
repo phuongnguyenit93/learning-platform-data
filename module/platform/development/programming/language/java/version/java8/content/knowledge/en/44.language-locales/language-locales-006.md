@@ -1,40 +1,40 @@
-# Kiểm thử locale không được hỗ trợ và khác biệt tên vùng trong Java
+# Testing Unsupported Locales and Regional Name Differences in Java
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong ứng dụng đa ngôn ngữ, một Locale như fr-CA, en-US hoặc zh-Hant-TW mô tả lựa chọn ngôn ngữ, script và vùng của người dùng. Tuy nhiên, việc **tạo được một đối tượng Locale không chứng minh runtime, một API cụ thể hoặc ứng dụng có đủ dữ liệu cho locale đó**. Java có thể fallback sang locale cha hoặc dữ liệu mặc định; kết quả hiển thị tên quốc gia, ngày tháng và số có thể thay đổi theo locale, data provider và phiên bản JDK.
+In multilingual applications, a `Locale` such as `fr-CA`, `en-US`, or `zh-Hant-TW` describes a user's choice of language, script, and region. However, **being able to construct a `Locale` object does not prove the runtime, a specific API, or the application has sufficient data for that locale**. Java may fall back to a parent locale or default data; country names, dates, and numbers can vary by locale, data provider, and JDK version.
 
-Bài thuộc chủ đề **Ngôn ngữ và locale** và tập trung vào hai yêu cầu:
+This lesson belongs to **Languages and locales** and focuses on two requirements:
 
-- **Kiểm thử ngôn ngữ/locale không được hỗ trợ:** phân biệt language tag sai cú pháp, tag đúng cú pháp nhưng chưa có dữ liệu, locale không được một dịch vụ cụ thể hỗ trợ và locale ứng dụng không có bản dịch.
-- **Kiểm thử khác biệt tên vùng:** phân biệt vùng đang được mô tả với ngôn ngữ dùng để hiển thị tên vùng; kiểm tra tên quốc gia, định dạng số và tác động của default locale.
+- **Testing unsupported languages/locales:** distinguishing malformed language tags, well-formed tags lacking data, locales unsupported by a particular service, and locales lacking application translations.
+- **Testing regional name differences:** distinguishing the region being described from the language used to display that region's name; testing country names, number formatting, and the impact of default locales.
 
-Các API được dùng là java.util.Locale, Locale.Builder, Locale.LanguageRange, NumberFormat, DateFormat, LocaleServiceProvider và các API locale-sensitive hiện hành. Những API này vẫn được duy trì trong JDK hiện đại. Bài tập trung vào các locale data provider hiện hành: CLDR, HOST và SPI. Các chương trình độc lập được biên dịch bằng **javac --release 17**; kết quả stdout ghi rõ đã kiểm thử trên **OpenJDK 24.0.2**.
+The APIs used are `java.util.Locale`, `Locale.Builder`, `Locale.LanguageRange`, `NumberFormat`, `DateFormat`, `LocaleServiceProvider`, and current locale-sensitive APIs. These APIs remain maintained in modern JDKs. The lesson focuses on current locale data providers: CLDR, HOST, and SPI. Standalone programs are compiled with **`javac --release 17`**; stdout outputs are explicitly recorded as tested on **OpenJDK 24.0.2**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt locale identifier, well-formed language tag, locale được đăng ký và locale có dữ liệu hỗ trợ.
-2. Kiểm tra danh sách locale toàn runtime và danh sách locale riêng của NumberFormat/DateFormat.
-3. Giải thích candidate locale fallback khi dịch vụ không có dữ liệu đúng locale.
-4. Viết test cho một locale có cú pháp hợp lệ nhưng không được runtime hỗ trợ.
-5. Hiểu Locale.getDisplayCountry(displayLocale) và lý do cùng một vùng có tên khác nhau theo ngôn ngữ hiển thị.
-6. Kiểm thử định dạng số theo vùng, như dấu thập phân và phân nhóm hàng nghìn.
-7. Phân biệt Locale.Category.DISPLAY với Locale.Category.FORMAT.
-8. Xác thực language tag bằng Locale.Builder và thương lượng locale bằng Locale.lookup.
-9. Xử lý dữ liệu CLDR/provider thay đổi giữa JDK mà không tạo test brittle.
-10. Thiết kế fallback, resource bundle, allowlist locale và kiểm thử tích hợp đáng tin cậy.
+1. Distinguish locale identifier, well-formed language tag, registered locale, and locale with supported data.
+2. Inspect the runtime-wide locale list and per-service locale lists for `NumberFormat`/`DateFormat`.
+3. Explain candidate locale fallback when a service lacks data for an exact locale.
+4. Write tests for a syntactically valid locale not supported by the runtime.
+5. Understand `Locale.getDisplayCountry(displayLocale)` and why the same region has different names depending on display language.
+6. Test regional number formatting, such as decimal separators and thousands grouping.
+7. Distinguish `Locale.Category.DISPLAY` from `Locale.Category.FORMAT`.
+8. Validate language tags with `Locale.Builder` and negotiate locales with `Locale.lookup`.
+9. Handle CLDR/provider data changes across JDKs without creating brittle tests.
+10. Design reliable fallback, resource bundles, locale allowlists, and integration tests.
 
-## 2. Locale là định danh, không phải gói dữ liệu dịch
+## 2. Locale is an identifier, not a translation bundle
 
-Một Locale là đối tượng định danh một tổ hợp thông tin văn hóa/địa lý. Nó có thể gồm:
+A `Locale` identifies a combination of cultural/geographical attributes. It can contain:
 
-- **Language**: ngôn ngữ, ví dụ en, fr, vi.
-- **Script**: hệ chữ viết, ví dụ Latn, Hant, Cyrl.
-- **Region**: vùng/quốc gia, ví dụ US, CA, TW, hoặc mã khu vực số.
-- **Variant**: biến thể bổ sung trong các trường hợp đặc biệt.
-- **Extensions**: mở rộng BCP 47, ví dụ Unicode extension để chọn calendar hoặc numbering system.
+- **Language**: e.g., `en`, `fr`, `vi`.
+- **Script**: writing system, e.g., `Latn`, `Hant`, `Cyrl`.
+- **Region**: region/country, e.g., `US`, `CA`, `TW`, or a numeric area code.
+- **Variant**: additional variation for special cases.
+- **Extensions**: BCP 47 extensions, e.g., Unicode extensions to select calendar or numbering system.
 
-Ví dụ tag zh-Hant-TW-u-nu-hanidec có thể được hiểu là tiếng Trung, chữ phồn thể, vùng Đài Loan, với extension chọn kiểu chữ số Han decimal.
+For example, tag `zh-Hant-TW-u-nu-hanidec` can be read as Chinese, Traditional script, Taiwan region, with an extension selecting the Han decimal numbering system.
 
 ~~~text
 zh-Hant-TW-u-nu-hanidec
@@ -45,36 +45,36 @@ zh-Hant-TW-u-nu-hanidec
 +------------- Language
 ~~~
 
-**Locale không chứa sẵn mọi bản dịch, tên vùng hoặc quy tắc định dạng.** Những dữ liệu đó đến từ runtime locale data hoặc các LocaleServiceProvider đã được triển khai. Vì vậy, cùng một Locale có thể được một dịch vụ hỗ trợ nhưng một dịch vụ khác chỉ fallback; hoặc được JDK hỗ trợ nhưng ứng dụng không có resource bundle tương ứng.
+**`Locale` does not bundle all translations, region names, or formatting rules inside itself.** That data comes from runtime locale data or deployed `LocaleServiceProvider`s. Therefore, the same `Locale` can be supported by one service while another only falls back; or be supported by the JDK while the application lacks any corresponding resource bundle.
 
-### Bốn khái niệm không được đánh đồng
+### Four concepts never to equate
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| Well-formed tag | Chuỗi có đúng cú pháp language tag không? | fr-CA |
-| Registered subtag | Các mã có trong registry tương ứng không? | Kiểm tra theo BCP 47/IANA |
-| Runtime/service support | JDK có dữ liệu cho API cụ thể không? | NumberFormat.getAvailableLocales() |
-| Application support | Sản phẩm có bản dịch và quy trình cho ngôn ngữ đó không? | Resource bundle messages_fr_CA |
+| Well-formed tag | Does the string follow language tag syntax? | fr-CA |
+| Registered subtag | Are the codes in the corresponding registry? | Check per BCP 47/IANA |
+| Runtime/service support | Does the JDK have data for a specific API? | `NumberFormat.getAvailableLocales()` |
+| Application support | Does the product have translations and flows for that language? | Resource bundle `messages_fr_CA` |
 
-Một chuỗi có thể **well-formed nhưng không registered hoặc không có locale data**. Và runtime có thể format số cho locale nhưng ứng dụng vẫn không có bản dịch giao diện cho ngôn ngữ ấy.
+A string can be **well-formed yet unregistered or lacking locale data**. And the runtime may format numbers for a locale while the application still lacks UI translations for that language.
 
-### Vì sao phân biệt này quan trọng?
+### Why does this distinction matter?
 
-Nếu code chỉ làm:
+If code merely does:
 
 ~~~java
 Locale locale = Locale.forLanguageTag(userInput);
 return showPage(locale);
 ~~~
 
-thì chưa đủ để kết luận người dùng có thể sử dụng sản phẩm bằng ngôn ngữ đó. Cần validate tag, chọn locale được sản phẩm hỗ trợ, xác định fallback và kiểm tra từng dịch vụ locale-sensitive cần dùng.
+that is not enough to conclude the user can use the product in that language. You must validate the tag, choose a product-supported locale, define fallback, and check each required locale-sensitive service.
 
-## 3. BCP 47: cú pháp, canonical form và validation
+## 3. BCP 47: syntax, canonical form, and validation
 
-Java Locale triển khai language tag theo BCP 47. Các thành phần được canonicalize theo quy ước: language thường viết thường, script viết hoa chữ đầu, region viết hoa; extension key/value thường viết thường. Dùng toLanguageTag() để tạo biểu diễn language tag chuẩn.
+Java `Locale` implements language tags per BCP 47. Components are canonicalized by convention: language lowercase, script title-case, region uppercase; extension keys/values typically lowercase. Use `toLanguageTag()` to obtain a standard language tag representation.
 
 ~~~java
-// Mảnh mã: tạo Locale từ một BCP 47 language tag.
+// Snippet: create a Locale from a BCP 47 language tag.
 Locale locale = new Locale.Builder()
         .setLanguageTag("zh-Hant-TW-u-nu-hanidec")
         .build();
@@ -82,31 +82,32 @@ Locale locale = new Locale.Builder()
 System.out.println(locale.toLanguageTag());
 ~~~
 
-### Locale.forLanguageTag và Locale.Builder khác nhau
+### Locale.forLanguageTag and Locale.Builder differ
 
-- **Locale.forLanguageTag(String)** có hành vi dung thứ hơn: khi gặp phần language tag sai cú pháp, phương thức bỏ phần không hợp lệ và các phần theo sau theo quy tắc API, rồi trả về Locale từ phần hợp lệ trước đó.
-- **new Locale.Builder().setLanguageTag(tag).build()** kiểm tra tag well-formed; nếu tag sai cú pháp, ném IllformedLocaleException.
-- Locale.Builder kiểm tra **cú pháp từng trường**, không xác minh toàn bộ giá trị có được đăng ký trong IANA registry hay có dữ liệu trong JDK.
-- Với mã mới, ưu tiên Locale.forLanguageTag hoặc Locale.Builder để thể hiện rõ language tag và validation policy.
+- **`Locale.forLanguageTag(String)`** is more permissive: upon encountering a malformed portion of a language tag, it discards the invalid part and everything after it per API rules, returning a `Locale` from the valid prefix.
+- **`new Locale.Builder().setLanguageTag(tag).build()`** verifies the tag is well-formed; if syntactically invalid, it throws `IllformedLocaleException`.
+- `Locale.Builder` checks **field syntax**, without verifying whether every value is registered in the IANA registry or has JDK data.
+- For new code, prefer `Locale.forLanguageTag` or `Locale.Builder` to make language tag usage and validation policy explicit.
 
-Nếu đầu vào từ HTTP Accept-Language, file cấu hình hoặc user profile cần validation chặt, Locale.Builder phù hợp hơn việc âm thầm chấp nhận một tag bị cắt cụt. Sau đó vẫn cần kiểm tra allowlist locale của sản phẩm.
+If input from HTTP `Accept-Language`, configuration files, or user profiles needs strict validation, `Locale.Builder` is better than silently accepting a truncated tag. Afterward, still validate against the product's locale allowlist.
 
-### Ví dụ về tag sai cú pháp
+### Example of a syntactically invalid tag
 
-en_US dùng dấu gạch dưới, không phải cú pháp BCP 47 chuẩn. Dùng Locale.Builder.setLanguageTag("en_US") sẽ ném IllformedLocaleException. Còn việc tạo Locale từ các trường riêng lẻ chỉ kiểm tra theo quy tắc tương ứng của API, không biến mã tùy ý thành locale có dữ liệu.
+`en_US` uses an underscore, not standard BCP 47 syntax. Calling `Locale.Builder.setLanguageTag("en_US")` throws `IllformedLocaleException`. Meanwhile, constructing a `Locale` from individual fields only checks the corresponding API rules and does not turn arbitrary codes into supported locales.
 
-**Không tự thay dấu gạch dưới bằng dấu gạch ngang cho mọi đầu vào không tin cậy** rồi coi là hợp lệ; nếu sản phẩm có dữ liệu lịch sử cần migration, hãy thực hiện migration có chủ đích và test các alias được cho phép.
-## 4. Well-formed không đồng nghĩa được hỗ trợ
+**Do not blindly replace underscores with hyphens on all untrusted input** and treat it as valid; if the product has legacy data requiring migration, perform intentional migration and test permitted aliases.
 
-Để kiểm thử locale không được hỗ trợ, trước tiên cần xác định **hỗ trợ ở tầng nào**.
+## 4. Well-formed does not mean supported
 
-### Locale toàn runtime
+To test unsupported locales, first clarify **at which layer support is checked**.
 
-Locale.getAvailableLocales() trả tập hợp các locale được Java runtime và các LocaleServiceProvider đã triển khai hỗ trợ. Tập này có ít nhất Locale.ROOT và Locale.US. Không dựa vào thứ tự mảng trả về vì thứ tự không phải hợp đồng.
+### Runtime-wide locales
 
-### Locale của từng dịch vụ
+`Locale.getAvailableLocales()` returns the set of locales supported by the Java runtime and installed `LocaleServiceProvider`s. It contains at least `Locale.ROOT` and `Locale.US`. Do not rely on the returned array's order, as order is not part of the contract.
 
-Mỗi API locale-sensitive có thể cung cấp danh sách riêng. Ví dụ:
+### Per-service locales
+
+Each locale-sensitive API can expose its own list. For example:
 
 ~~~java
 Locale[] runtimeLocales = Locale.getAvailableLocales();
@@ -114,59 +115,59 @@ Locale[] numberLocales = NumberFormat.getAvailableLocales();
 Locale[] dateLocales = DateFormat.getAvailableLocales();
 ~~~
 
-NumberFormat.getAvailableLocales() mô tả locale mà các factory NumberFormat có thể tạo instance localized. DateFormat.getAvailableLocales() mô tả phạm vi tương ứng của DateFormat. **Không dùng danh sách của NumberFormat để kết luận DateFormat, Collator hay ResourceBundle cũng hỗ trợ cùng tập locale.**
+`NumberFormat.getAvailableLocales()` describes locales for which `NumberFormat` factories can return localized instances. `DateFormat.getAvailableLocales()` describes the corresponding scope for `DateFormat`. **Do not use `NumberFormat`'s list to conclude `DateFormat`, `Collator`, or `ResourceBundle` supports the exact same set.**
 
-### Locale không có trong danh sách có chắc chắn ném exception không?
+### Does an unlisted locale always throw an exception?
 
-Không. Một factory như NumberFormat.getNumberInstance(locale) có thể tìm **candidate locale cha** nếu locale yêu cầu không được hỗ trợ, rồi dùng dữ liệu của candidate phù hợp. Khi không có dữ liệu riêng cho vùng, formatter có thể dùng dữ liệu language-level hoặc root-level. Do đó, một locale well-formed không nằm trong NumberFormat.getAvailableLocales() vẫn có thể tạo ra NumberFormat thành công.
+No. A factory like `NumberFormat.getNumberInstance(locale)` can look up a **parent candidate locale** if the requested locale is unsupported, then use data from an appropriate candidate. When region-specific data is missing, the formatter can use language-level or root-level data. Hence, a well-formed locale absent from `NumberFormat.getAvailableLocales()` can still construct a `NumberFormat` without throwing.
 
-Đây là hành vi fallback có chủ đích, không phải bằng chứng dịch vụ có dữ liệu chính xác cho locale yêu cầu.
+This is intentional fallback behavior, not proof that the service has dedicated data for the requested locale.
 
-### Phải kiểm tra danh sách nào?
+### Which list should you check?
 
-| Mục tiêu kiểm thử | Nguồn kiểm tra |
+| Test goal | Source to check |
 |---|---|
-| Locale có trong tập runtime hay không | Locale.getAvailableLocales() |
-| Number formatting có locale data hay không | NumberFormat.getAvailableLocales() |
-| Date formatting có locale data hay không | DateFormat.getAvailableLocales() |
-| Collation/sắp xếp có hỗ trợ hay không | Collator.getAvailableLocales() |
-| Ngôn ngữ giao diện sản phẩm có bản dịch hay không | Allowlist của ứng dụng/resource bundles |
-| Có provider riêng hỗ trợ hay không | LocaleServiceProvider tương ứng |
+| Whether a locale is in the runtime set | `Locale.getAvailableLocales()` |
+| Whether number formatting has locale data | `NumberFormat.getAvailableLocales()` |
+| Whether date formatting has locale data | `DateFormat.getAvailableLocales()` |
+| Whether collation/sorting is supported | `Collator.getAvailableLocales()` |
+| Whether product UI language has translations | Application allowlist / resource bundles |
+| Whether a custom provider supports it | Corresponding `LocaleServiceProvider` |
 
-**Không dùng Locale.getAvailableLocales() làm allowlist ngôn ngữ sản phẩm.** Runtime có thể có locale data mà sản phẩm chưa dịch; ngược lại, ứng dụng có thể tự cung cấp resource cho locale mà một formatter của JDK không có dữ liệu riêng.
+**Never use `Locale.getAvailableLocales()` as the product's language allowlist.** The runtime may have locale data where the product has no translations; conversely, the application can supply its own resources for a locale lacking dedicated JDK formatter data.
 
-## 5. Candidate locale fallback khi không có dữ liệu chính xác
+## 5. Candidate locale fallback when exact data is missing
 
-Khi một locale-sensitive service không tìm thấy dữ liệu cho locale yêu cầu, Java kiểm tra các locale ứng viên theo quan hệ cha. Ví dụ một yêu cầu theo vùng có thể thử lần lượt vùng, language và root. Cơ chế chính xác tuân theo candidate-locale algorithm được định nghĩa cho locale services và ResourceBundle.
+When a locale-sensitive service finds no data for the requested locale, Java checks candidate locales along parent relationships. For instance, a regional request may try region, language, and root in turn. Exact resolution follows the candidate-locale algorithm defined for locale services and `ResourceBundle`.
 
 ~~~text
-Yêu cầu: fr-CA
+Request: fr-CA
        |
        v
-Có dữ liệu fr-CA?
-   | Có       | Không
-   v           v
-Dùng fr-CA    Có dữ liệu fr?
-                 | Có       | Không
-                 v           v
-               Dùng fr     Dùng ROOT nếu dịch vụ hỗ trợ
+Data for fr-CA exists?
+   | Yes      | No
+   v          v
+Use fr-CA   Data for fr exists?
+               | Yes      | No
+               v          v
+             Use fr     Use ROOT if service supports it
 ~~~
 
-Ví dụ: nếu một dịch vụ không có dữ liệu cho fr-CA nhưng có cho fr, nó có thể dùng dữ liệu của fr. Việc formatter nhận đối số Locale gốc vẫn có ý nghĩa: service có thể giữ extension của Locale được yêu cầu trong quá trình tạo object, dù dữ liệu cơ sở được lấy từ candidate locale cha.
+For example, if a service lacks data for `fr-CA` but has `fr`, it can use `fr` data. Passing the original `Locale` to the formatter still matters: the service can retain extensions from the requested `Locale` when constructing the object even when base data comes from a parent candidate locale.
 
-### Fallback không đồng nghĩa sửa lại Locale của ứng dụng
+### Fallback does not mean mutating the application's Locale
 
-Giả sử yêu cầu là zz-ZZ, formatter fallback sang ROOT. Điều đó không có nghĩa đối tượng Locale ban đầu đã trở thành Locale.ROOT, và cũng không có nghĩa ứng dụng có bản dịch zz-ZZ. Hãy ghi nhận rõ ba giá trị trong log/test:
+Suppose the request is `zz-ZZ` and the formatter falls back to `ROOT`. That does not mean the original `Locale` object turned into `Locale.ROOT`, nor does it mean the app has `zz-ZZ` translations. Record all three values clearly in logs/tests:
 
-- **requestedLocale**: locale người dùng yêu cầu.
-- **resolved/applicationLocale**: locale sản phẩm quyết định dùng sau negotiation/fallback.
-- **serviceLocaleData**: locale data/provider mà API cụ thể có thể dùng để cung cấp kết quả.
+- **`requestedLocale`**: locale requested by the user.
+- **`resolved/applicationLocale`**: locale the product decided to use after negotiation/fallback.
+- **`serviceLocaleData`**: locale data/provider a specific API might use to produce results.
 
-Không phải mọi API đều expose trực tiếp serviceLocaleData đã chọn. Khi không có cách quan sát chính xác, test contract đầu ra và ghi nhận requested/application locale thay vì tự suy luận implementation.
+Not every API directly exposes the chosen `serviceLocaleData`. When there is no direct way to observe it, test the output contract and record requested/application locales rather than guessing implementation internals.
 
-## 6. Ví dụ Java hoàn chỉnh 1 — locale đúng cú pháp nhưng không được hỗ trợ
+## 6. Complete Java Example 1 — syntactically valid yet unsupported locale
 
-Tạo file **UnsupportedLocaleFallbackDemo.java**:
+Create **`UnsupportedLocaleFallbackDemo.java`**:
 
 ~~~java
 import java.text.NumberFormat;
@@ -194,14 +195,14 @@ public class UnsupportedLocaleFallbackDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 UnsupportedLocaleFallbackDemo.java
 java UnsupportedLocaleFallbackDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 requested=zz-ZZ
@@ -211,47 +212,47 @@ formatted=12,345.67
 sameAsRoot=true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Locale.Builder tạo được locale theo cú pháp trường language/region. Điều này chỉ xác nhận cú pháp, không xác nhận locale có trong registry hay data provider.
-2. zz-ZZ không xuất hiện trong tập locale runtime hoặc tập locale NumberFormat ở môi trường kiểm thử.
-3. NumberFormat.getNumberInstance(unsupported) vẫn tạo được formatter.
-4. Kết quả format bằng kết quả NumberFormat cho Locale.ROOT trong runtime này, thể hiện fallback.
-5. Không nên khẳng định mọi locale không hỗ trợ đều luôn cho đúng chuỗi 12,345.67; dữ liệu root và provider có thể thay đổi theo runtime.
-6. Bài test xác nhận hai điều độc lập: **locale không được liệt kê** và **factory vẫn fallback thay vì ném lỗi**.
+1. `Locale.Builder` constructs the locale per language/region field syntax. This verifies syntax only, not registry membership or data provider presence.
+2. `zz-ZZ` does not appear in runtime locales or `NumberFormat` locales in the test environment.
+3. `NumberFormat.getNumberInstance(unsupported)` still constructs a formatter.
+4. Formatted output matches `NumberFormat` for `Locale.ROOT` on this runtime, demonstrating fallback.
+5. Do not claim every unsupported locale will always output `"12,345.67"`; root data and providers can vary across runtimes.
+6. The test independently confirms two facts: **the locale is unlisted** and **the factory falls back rather than throwing**.
 
-**Ý nghĩa trong production:** Nếu sản phẩm muốn từ chối locale không được hỗ trợ, phải kiểm tra allowlist của ứng dụng và trả thông báo rõ ràng trước khi format. Đừng chờ NumberFormat ném exception để phát hiện ngôn ngữ không được hỗ trợ.
+**Production takeaway:** If the product wants to reject unsupported locales, check the application allowlist and return an explicit error before formatting. Do not wait for `NumberFormat` to throw an exception to detect an unsupported language.
 
-## 7. Tên vùng: locale được mô tả và locale hiển thị là hai tham số khác nhau
+## 7. Regional names: described locale vs. display locale are two different arguments
 
-Một trường hợp dễ gây nhầm lẫn là tên quốc gia. Ví dụ muốn hiển thị tên vùng của Locale.US bằng tiếng Pháp, ta viết:
+A common source of confusion is country names. For instance, to display the region name of `Locale.US` in French, write:
 
 ~~~java
 String name = Locale.US.getDisplayCountry(Locale.FRENCH);
 ~~~
 
-Ở đây:
+Here:
 
-- Locale.US là **locale được mô tả**: ngôn ngữ English, vùng United States.
-- Locale.FRENCH là **display locale**: ngôn ngữ dùng để diễn đạt tên vùng.
-- Kết quả là tên quốc gia bằng tiếng Pháp.
+- `Locale.US` is the **described locale**: English language, United States region.
+- `Locale.FRENCH` is the **display locale**: the language used to express the region's name.
+- The result is the country name in French.
 
-Các phương thức liên quan:
+Related methods:
 
-- getDisplayLanguage(displayLocale): tên ngôn ngữ theo ngôn ngữ hiển thị.
-- getDisplayScript(displayLocale): tên hệ chữ viết theo ngôn ngữ hiển thị.
-- getDisplayCountry(displayLocale): tên vùng/quốc gia theo ngôn ngữ hiển thị.
-- getDisplayName(displayLocale): tên đầy đủ của locale theo ngôn ngữ hiển thị.
+- `getDisplayLanguage(displayLocale)`: language name in the display language.
+- `getDisplayScript(displayLocale)`: script name in the display language.
+- `getDisplayCountry(displayLocale)`: region/country name in the display language.
+- `getDisplayName(displayLocale)`: full locale name in the display language.
 
-**Đừng nhầm display locale với region của locale gốc.** Nếu muốn tên vùng không phụ thuộc máy đang chạy, truyền displayLocale tường minh. Phương thức không tham số sử dụng default DISPLAY locale, nên cùng code có thể hiển thị tên khác nhau giữa hai máy.
+**Do not confuse the display locale with the region of the target locale.** To ensure region names do not depend on the host machine, pass `displayLocale` explicitly. Parameterless overloads use the default `DISPLAY` locale, so identical code can produce different names across machines.
 
-### Vùng không được nhận diện hoặc không có tên bản địa hóa
+### Unrecognized regions or regions without localized names
 
-Một region code có thể đúng cú pháp nhưng không có tên trong data provider. Kết quả hiển thị có thể là fallback như "Unknown Region" hoặc mã/nhãn theo data provider. Không dùng một chuỗi fallback làm logic xác thực vùng; hãy validate region theo đặc tả và policy của ứng dụng.
+A region code can be syntactically valid yet lack a name in the data provider. Display output can fall back to something like `"Unknown Region"` or the raw code/label per the data provider. Never use a fallback display string for region validation logic; validate regions against specifications and application policy.
 
-## 8. Ví dụ Java hoàn chỉnh 2 — tên một vùng theo nhiều ngôn ngữ hiển thị
+## 8. Complete Java Example 2 — one region's name in multiple display languages
 
-Tạo file **RegionalDisplayNamesDemo.java**:
+Create **`RegionalDisplayNamesDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -271,14 +272,14 @@ public class RegionalDisplayNamesDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 RegionalDisplayNamesDemo.java
 java RegionalDisplayNamesDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 regionTag=en-US
@@ -288,51 +289,51 @@ japanese=アメリカ合衆国
 unknownRegion=Unknown Region
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- regionTag cho biết locale đang được mô tả là en-US.
-- english, french và japanese là ba cách hiển thị tên cùng một vùng theo ba display locale.
-- Locale.US không đổi; chỉ đối số displayLocale thay đổi.
-- Region ZZ trong ví dụ cho ra Unknown Region trên bộ locale data của runtime đã kiểm thử. Đây là kết quả dữ liệu, không phải thông báo lỗi xác thực.
-- Tên hiển thị có thể đổi theo phiên bản CLDR/JDK. Nếu test snapshot chuỗi chính xác, phải pin runtime/provider; nếu không, nên kiểm tra hành vi và đặc tính cần thiết thay vì hardcode tên bản địa hóa toàn cầu.
+- `regionTag` shows the locale being described is `en-US`.
+- `english`, `french`, and `japanese` are three ways to display the same region under three display locales.
+- `Locale.US` itself does not change; only the `displayLocale` argument changes.
+- Region `ZZ` in this example produces `Unknown Region` on the tested runtime's locale data. This is data output, not a validation error message.
+- Display names can change across CLDR/JDK versions. If snapshotting exact strings in tests, pin the runtime/provider; otherwise assert behavior and essential properties rather than hard-coding global localized names.
 
-### Tại sao không so sánh getDisplayCountry() không tham số trong test?
+### Why not assert parameterless getDisplayCountry() in tests?
 
-Vì phương thức đó phụ thuộc default DISPLAY locale. Một máy developer dùng English, một máy CI dùng French hoặc Japanese có thể cho output khác nhau dù code giống hệt. Truyền Locale.ENGLISH hoặc display locale mong muốn sẽ làm test rõ ràng và có thể tái lập hơn.
+Because that method depends on the default `DISPLAY` locale. A developer laptop in English and a CI runner in French or Japanese can emit different outputs for identical code. Passing `Locale.ENGLISH` or the desired display locale makes tests explicit and reproducible.
 
-## 9. Khác biệt tên vùng không chỉ là tên quốc gia
+## 9. Regional differences go beyond country names
 
-Cùng một language, thay region có thể làm thay đổi:
+Keeping the same language while changing region can alter:
 
-- Quy tắc phân nhóm hàng nghìn và dấu thập phân.
-- Mẫu ngày tháng và thứ tự ngày/tháng/năm.
-- Đồng tiền mặc định và cách hiển thị symbol.
-- Quy tắc số nhiều, tên tháng, ngày trong tuần và một số nhãn văn hóa.
-- Calendar, numbering system và các Unicode locale extension nếu dịch vụ hỗ trợ.
+- Thousands grouping rules and decimal separators.
+- Date patterns and day/month/year ordering.
+- Default currency and symbol placement.
+- Plural rules, month names, weekday names, and cultural labels.
+- Calendar, numbering system, and Unicode locale extensions when supported by the service.
 
-Ví dụ NumberFormat cho số 12.345,67 có thể dùng dấu phân nhóm và dấu thập phân khác nhau:
+For example, `NumberFormat` for 12,345.67 can use different grouping and decimal separators:
 
-| Locale | Kết quả minh họa | Dấu phân nhóm | Dấu thập phân |
+| Locale | Illustrative output | Grouping separator | Decimal separator |
 |---|---|---|---|
 | en-US | 12,345.67 | , | . |
 | de-DE | 12.345,67 | . | , |
 | fr-FR | 12 345,67 | narrow no-break space | , |
 
-Trong chuỗi của French, dấu phân nhóm có thể là **U+202F NARROW NO-BREAK SPACE**, không phải dấu cách ASCII. Không viết test chỉ bằng cách nhìn chuỗi trên màn hình; khi cần, kiểm tra code point hoặc NumberFormatSymbols.
+In the French string, the grouping character can be **U+202F NARROW NO-BREAK SPACE**, not an ASCII space. Do not write tests merely by eyeballing strings on screen; inspect code points or `DecimalFormatSymbols` when needed.
 
-### Đừng suy luận currency chỉ từ tên vùng
+### Do not infer currency solely from region names
 
-NumberFormat.getCurrencyInstance(locale) dùng currency data gắn với locale. Nhưng currency có thể thay đổi theo thời gian và data provider; một locale không phải là nguồn dữ liệu kế toán. Nếu nghiệp vụ có currency code rõ ràng, dùng Currency.getInstance("USD") hoặc mã tiền tệ từ dữ liệu nghiệp vụ, rồi định dạng theo display locale khi phù hợp. Đừng để default currency của máy quyết định giá trị giao dịch.
+`NumberFormat.getCurrencyInstance(locale)` uses currency data tied to the locale. However, currencies can change over time and across data providers; a locale is not an accounting source of truth. If business logic has an explicit currency code, use `Currency.getInstance("USD")` or the business currency code, then format with the display locale where appropriate. Never let the machine's default currency dictate transaction values.
 
-### Định dạng hiển thị không phải định dạng lưu trữ
+### Display formatting is not storage formatting
 
-- Số dùng cho API/database nên có schema và quy ước machine-readable rõ ràng.
-- Ngày/giờ lưu trữ nên dùng kiểu thời gian và timezone phù hợp, không lưu chuỗi ngày tháng localized làm nguồn dữ liệu chính.
-- Chỉ format khi trình bày cho người dùng; khi parse input người dùng, truyền locale rõ và kiểm tra strictness/range theo yêu cầu.
+- Numbers for APIs/databases should have clear schemas and machine-readable conventions.
+- Stored dates/times should use proper temporal types and timezones, not localized date strings as the primary source of truth.
+- Format only when presenting to users; when parsing user input, pass an explicit locale and check strictness/range per requirements.
 
-## 10. Ví dụ Java hoàn chỉnh 3 — cùng số, khác định dạng theo vùng
+## 10. Complete Java Example 3 — same number, different regional formatting
 
-Tạo file **RegionNumberFormatDemo.java**:
+Create **`RegionNumberFormatDemo.java`**:
 
 ~~~java
 import java.text.NumberFormat;
@@ -351,14 +352,14 @@ public class RegionNumberFormatDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 RegionNumberFormatDemo.java
 java RegionNumberFormatDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 us=12,345.67
@@ -366,18 +367,18 @@ germany=12.345,67
 france=12 345,67
 ~~~
 
-Trong dòng france, giữa 12 và 345 là **U+202F**, một khoảng trắng hẹp không ngắt dòng. Đây là chi tiết có ý nghĩa khi kiểm thử chuỗi localized: một dấu cách thông thường và narrow no-break space nhìn khá giống nhưng không bằng nhau.
+In the `france` line, between `12` and `345` is **U+202F**, a narrow no-break space. This detail matters when testing localized strings: a regular space and a narrow no-break space look nearly identical yet are not equal.
 
-**Test nên làm gì?**
+**What should tests do?**
 
-- Truyền locale tường minh, không dùng default khi muốn kiểm tra quy tắc của một vùng.
-- Kiểm tra dấu phân nhóm và dấu thập phân bằng NumberFormatSymbols khi cần.
-- Tránh so sánh chuỗi nếu test chạy trên nhiều JDK/provider và mục tiêu không phải kiểm tra snapshot CLDR.
-- Nếu sản phẩm phải hiển thị đúng một định dạng đã được phê duyệt, pin data/runtime hoặc áp dụng formatter và pattern theo yêu cầu sản phẩm, không hy vọng mọi CLDR version trả đúng một chuỗi vĩnh viễn.
+- Pass locales explicitly rather than using defaults when testing regional rules.
+- Verify grouping and decimal separators via `DecimalFormatSymbols` when appropriate.
+- Avoid exact string comparisons if tests run across multiple JDKs/providers and the goal is not CLDR snapshot testing.
+- If the product must display one exact approved format, pin data/runtime or apply an explicit formatter and pattern per product requirements, rather than expecting every CLDR version to emit one string forever.
 
-## 11. Ví dụ Java hoàn chỉnh 4 — kiểm tra language tag và Unicode extension
+## 11. Complete Java Example 4 — validating language tags and Unicode extensions
 
-Tạo file **LocaleTagValidationDemo.java**:
+Create **`LocaleTagValidationDemo.java`**:
 
 ~~~java
 import java.util.IllformedLocaleException;
@@ -401,7 +402,7 @@ public class LocaleTagValidationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 LocaleTagValidationDemo.java
@@ -419,31 +420,31 @@ numbering=hanidec
 badTag=IllformedLocaleException
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. setLanguageTag nhận BCP 47 tag với language, script, region và Unicode extension.
-2. toLanguageTag trả lại biểu diễn canonical.
-3. getUnicodeLocaleType("nu") đọc numbering-system extension.
-4. en_US không phải language tag BCP 47 well-formed, nên Builder ném IllformedLocaleException.
-5. Ví dụ chỉ xác nhận cú pháp tag và cách đọc field. Nó không khẳng định locale zh-Hant-TW hoặc numbering system cụ thể có đầy đủ mọi service data trong mọi JDK.
+1. `setLanguageTag` accepts a BCP 47 tag with language, script, region, and Unicode extension.
+2. `toLanguageTag` returns the canonical representation.
+3. `getUnicodeLocaleType("nu")` reads the numbering-system extension.
+4. `en_US` is not a well-formed BCP 47 language tag, so `Builder` throws `IllformedLocaleException`.
+5. This example only verifies tag syntax and field reading. It does not guarantee that `zh-Hant-TW` or a particular numbering system has full service data across all JDKs.
 
-### Extension không được mọi dịch vụ hỗ trợ như nhau
+### Extensions are not supported equally by all services
 
-Unicode locale extension có thể yêu cầu calendar, numbering system, collation hoặc currency format. Locale.Builder có thể giữ extension hợp lệ về cú pháp; một dịch vụ có thể áp dụng, bỏ qua hoặc fallback nếu extension không được hỗ trợ. Vì vậy hãy test **đầu ra của đúng dịch vụ** chứ không chỉ kiểm tra Locale có extension.
+A Unicode locale extension can request a calendar, numbering system, collation, or currency format. `Locale.Builder` preserves syntactically valid extensions; a service may apply, ignore, or fall back if an extension is unsupported. Always test **the actual service's output**, not merely that `Locale` carries the extension.
 
-## 12. Thương lượng locale theo danh sách sản phẩm hỗ trợ
+## 12. Negotiating locales against the product's supported list
 
-Ứng dụng thường nhận danh sách ưu tiên từ header Accept-Language hoặc cấu hình người dùng. Không nên chỉ lấy ngôn ngữ đầu tiên rồi giả định sản phẩm hỗ trợ. Hãy so khớp danh sách yêu cầu với **supported locales của ứng dụng**.
+Applications often receive a priority list from `Accept-Language` or user settings. Do not just take the first language and assume the product supports it. Match the requested list against the **application's supported locales**.
 
-Java cung cấp:
+Java provides:
 
-- **Locale.LanguageRange.parse(String)**: phân tích danh sách language range và trọng số q.
-- **Locale.lookup(priorityList, locales)**: tìm locale phù hợp nhất theo lookup matching của RFC 4647.
-- **Locale.filter(priorityList, locales)**: trả các locale phù hợp theo filtering.
-- Nếu lookup không tìm được locale nào, nó trả **null**; ứng dụng cần fallback rõ ràng, ví dụ locale mặc định được cấu hình hoặc trang thông báo không hỗ trợ.
+- **`Locale.LanguageRange.parse(String)`**: parses a list of language ranges and `q` weights.
+- **`Locale.lookup(priorityList, locales)`**: finds the best matching locale per RFC 4647 lookup matching.
+- **`Locale.filter(priorityList, locales)`**: returns matching locales via filtering.
+- If `lookup` finds no locale, it returns **`null`**; the application needs an explicit fallback, such as a configured default locale or an unsupported-language notice.
 
 ~~~java
-// Mảnh mã.
+// Snippet.
 List<Locale> supported = List.of(
         Locale.forLanguageTag("fr-CA"),
         Locale.FRANCE,
@@ -454,10 +455,11 @@ List<Locale.LanguageRange> requested =
 Locale selected = Locale.lookup(requested, supported);
 ~~~
 
-Kết quả lookup được chọn từ **danh sách supported do ứng dụng cung cấp**. Nó không tự tra tất cả locale của JDK, không tải bản dịch và không chứng minh một NumberFormatProvider cụ thể có dữ liệu.
-## 13. Ví dụ Java hoàn chỉnh 5 — thương lượng theo Accept-Language
+The lookup result is picked from the **application-supplied supported list**. It does not search all JDK locales, load translations, or guarantee a specific `NumberFormatProvider` has data.
 
-Tạo file **LocaleNegotiationDemo.java**:
+## 13. Complete Java Example 5 — negotiating by Accept-Language
+
+Create **`LocaleNegotiationDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -484,64 +486,64 @@ public class LocaleNegotiationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 LocaleNegotiationDemo.java
 java LocaleNegotiationDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 selected=fr-CA
 noMatch=none
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Danh sách supported là ba locale ứng dụng đã quyết định có thể phục vụ.
-- Accept-Language yêu cầu fr-CA trước, sau đó fr và en với quality khác nhau.
-- lookup chọn fr-CA từ danh sách được hỗ trợ.
-- Khi chỉ yêu cầu ja-JP mà ứng dụng chỉ có en-US và fr-FR, lookup trả null; code không giả định tự động có một bản dịch Japanese.
-- Nếu ứng dụng muốn fallback sang locale mặc định, hãy viết policy rõ sau lookup và ghi nhận cả requestedLocale lẫn selectedLocale.
+- `supported` is the three locales the application decided it can serve.
+- `Accept-Language` asks for `fr-CA` first, then `fr` and `en` with different quality weights.
+- `lookup` selects `fr-CA` from the supported list.
+- When requesting only `ja-JP` while the app only offers `en-US` and `fr-FR`, `lookup` returns `null`; the code does not assume a Japanese translation exists automatically.
+- If the app wants to fall back to a default locale, implement an explicit policy after lookup and log both `requestedLocale` and `selectedLocale`.
 
-### Lookup và fallback dịch vụ khác nhau
+### Lookup and service fallback are different
 
-Locale.lookup là **language negotiation theo danh sách ưu tiên của client**. Candidate locale fallback của NumberFormat/DateFormat là **cơ chế tìm data provider khi một dịch vụ không hỗ trợ locale đã được yêu cầu**. Hai quy trình có mục tiêu khác nhau và không thay thế nhau.
+`Locale.lookup` is **language negotiation against client priority lists**. Candidate locale fallback in `NumberFormat`/`DateFormat` is a **data-provider lookup mechanism when a service lacks data for a requested locale**. The two processes have different purposes and do not replace each other.
 
-## 14. Default locale có hai category quan trọng
+## 14. Default locale has two important categories
 
-Java có hai default locale category:
+Java has two default locale categories:
 
-- **Locale.Category.FORMAT**: dùng bởi các API format số, ngày, giờ, tiền tệ khi caller không truyền Locale.
-- **Locale.Category.DISPLAY**: dùng cho tên hiển thị ngôn ngữ, quốc gia, script và tên locale khi caller không truyền display locale.
+- **`Locale.Category.FORMAT`**: used by number, date, time, and currency formatting APIs when the caller omits `Locale`.
+- **`Locale.Category.DISPLAY`**: used for language, country, script, and locale display names when the caller omits `displayLocale`.
 
-Ví dụ:
+Example:
 
 ~~~java
 NumberFormat implicit = NumberFormat.getInstance();
 String name = Locale.US.getDisplayCountry();
 ~~~
 
-Hai kết quả trên có thể phụ thuộc hai default category khác nhau. Vì vậy một máy có thể format số theo Germany nhưng hiển thị tên vùng theo French nếu default FORMAT là de-DE và default DISPLAY là fr.
+Those two results can depend on two separate default categories. Thus, one machine can format numbers in German while displaying region names in French if default `FORMAT` is `de-DE` and default `DISPLAY` is `fr`.
 
-### Truyền Locale tường minh vẫn là cách tốt nhất
+### Passing Locale explicitly remains best practice
 
-Trong ứng dụng đa tenant hoặc server xử lý nhiều người dùng đồng thời, không đổi global default theo từng request. Nếu request A đặt default French trong lúc request B cần German, cả hai có thể tác động lẫn nhau vì default locale là trạng thái toàn JVM.
+In multi-tenant apps or servers handling concurrent users, never change the global default per request. If request A sets default French while request B needs German, they can interfere because the default locale is JVM-wide state.
 
-Ưu tiên:
+Prefer:
 
 ~~~java
 NumberFormat format = NumberFormat.getInstance(requestLocale);
 String country = Locale.US.getDisplayCountry(displayLocale);
 ~~~
 
-Nếu một bài test cần chứng minh hành vi của default category, đổi trong **một JVM test riêng**, lưu giá trị cũ và khôi phục trong finally. Không chạy test thay đổi default locale song song với test khác đang phụ thuộc default.
+If a test must verify default category behavior, run it in **an isolated test JVM**, save prior values, and restore them in `finally`. Never run tests mutating the default locale in parallel with other default-dependent tests.
 
-## 15. Ví dụ Java hoàn chỉnh 6 — FORMAT và DISPLAY không phải một
+## 15. Complete Java Example 6 — FORMAT and DISPLAY are not the same
 
-Tạo file **LocaleCategoryDemo.java**:
+Create **`LocaleCategoryDemo.java`**:
 
 ~~~java
 import java.text.NumberFormat;
@@ -571,14 +573,14 @@ public class LocaleCategoryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 LocaleCategoryDemo.java
 java LocaleCategoryDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 defaultFormat=de-DE
@@ -588,21 +590,21 @@ defaultDisplay=fr
 displayName=États-Unis
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Chương trình lưu hai default category ban đầu để không để lại trạng thái toàn JVM sau test.
-2. NumberFormat.getInstance() không truyền locale nên dùng FORMAT default de-DE.
-3. NumberFormat.getInstance(Locale.US) bỏ qua default và format theo US.
-4. Locale.US.getDisplayCountry() không truyền display locale nên dùng DISPLAY default French.
-5. finally khôi phục cả hai giá trị dù phần test thành công hay ném exception.
+1. The program saves both initial default categories so it leaves no JVM-wide state dirty after the test.
+2. `NumberFormat.getInstance()` omits a locale, so it uses `FORMAT` default `de-DE`.
+3. `NumberFormat.getInstance(Locale.US)` ignores the default and formats for US.
+4. `Locale.US.getDisplayCountry()` omits `displayLocale`, so it uses `DISPLAY` default French.
+5. `finally` restores both values whether the test succeeds or throws.
 
-**Không đưa Locale.setDefault vào code xử lý request.** Đây là cấu hình toàn JVM, không phải một biến theo từng người dùng. Nếu ứng dụng phục vụ nhiều locale, truyền Locale vào từng formatter/renderer.
+**Never put `Locale.setDefault` in request-handling code.** It is JVM-wide configuration, not a per-user variable. If an app serves multiple locales, pass `Locale` into each formatter/renderer.
 
-## 16. Case conversion cũng có khác biệt theo ngôn ngữ
+## 16. Case conversion also has language-specific differences
 
-Một ví dụ nổi tiếng là chữ I trong tiếng Thổ Nhĩ Kỳ. Chuyển đổi chữ hoa/thường theo locale có thể khác quy tắc không phụ thuộc ngôn ngữ:
+A famous example is the letter I in Turkish. Locale-sensitive case conversion can differ from language-independent rules:
 
-Mảnh mã:
+Snippet:
 
 ~~~java
 String value = "TITLE";
@@ -610,27 +612,27 @@ String root = value.toLowerCase(Locale.ROOT);
 String turkish = value.toLowerCase(Locale.forLanguageTag("tr"));
 ~~~
 
-Trong Turkish, chữ I hoa có thể chuyển thành ı (LATIN SMALL LETTER DOTLESS I). Đây là hành vi đúng theo ngôn ngữ, nhưng có thể làm sai việc chuẩn hóa identifier/protocol token nếu lập trình viên dùng default locale.
+In Turkish, uppercase `I` converts to `ı` (LATIN SMALL LETTER DOTLESS I). This is linguistically correct, yet can corrupt identifier/protocol token normalization if a developer relies on the default locale.
 
-**Quy tắc thực tế:**
+**Practical rules:**
 
-- Văn bản dành cho người đọc: chuyển case theo locale phù hợp khi nghiệp vụ yêu cầu.
-- Tên field, HTTP header, token ASCII hoặc identifier kỹ thuật: dùng quy tắc không phụ thuộc locale, thường là Locale.ROOT hoặc phép so sánh ASCII/Unicode được giao thức quy định.
-- Không dùng String.toLowerCase() không tham số để chuẩn hóa key giao thức trên server có default locale tùy môi trường.
+- Human-readable prose: convert case using the appropriate locale when business rules require it.
+- Field names, HTTP headers, ASCII tokens, or technical identifiers: use locale-independent rules, typically `Locale.ROOT` or protocol-defined ASCII/Unicode comparisons.
+- Never use parameterless `String.toLowerCase()` to normalize protocol keys on servers whose default locale depends on the host environment.
 
-## 17. Ứng dụng không hỗ trợ ngôn ngữ: resource bundle là một lớp riêng
+## 17. Unsupported application languages: resource bundles are a separate layer
 
-Locale data của JDK và bản dịch giao diện là hai nguồn khác nhau. Ví dụ NumberFormat có thể format cho fr-CA bằng cách fallback sang fr, nhưng ứng dụng vẫn có thể thiếu messages_fr_CA và messages_fr.
+JDK locale data and UI translations come from two distinct sources. For instance, `NumberFormat` can format `fr-CA` by falling back to `fr`, yet the app can still lack both `messages_fr_CA` and `messages_fr`.
 
-Với ResourceBundle, ứng dụng cần xác định:
+With `ResourceBundle`, the app must define:
 
-- Base bundle hoặc resource mặc định.
-- Các locale bundle thật sự được đóng gói.
-- Candidate locale chain cho yêu cầu cụ thể.
-- Chính sách fallback về locale mặc định hoặc base bundle.
-- Hành vi khi thiếu key, thiếu bundle hoặc bundle không đọc được.
+- The base bundle or default resource.
+- Which locale bundles are actually packaged.
+- The candidate locale chain for a specific request.
+- Fallback policy to a default locale or the base bundle.
+- Behavior when a key is missing, a bundle is missing, or a bundle is unreadable.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 Locale requested = Locale.forLanguageTag("fr-CA");
@@ -640,25 +642,25 @@ Locale bundleLocale = messages.getLocale();
 String title = messages.getString("page.title");
 ~~~
 
-messages.getLocale() cho biết locale của bundle đã được nạp. Nó có thể khác requested nếu quá trình lookup dùng bundle cha/fallback. Đây là thông tin hữu ích để log và test.
+`messages.getLocale()` reports the locale of the loaded bundle. It can differ from `requested` if resolution fell back to a parent/fallback bundle. That information is valuable for logging and testing.
 
-**Lưu ý:** ResourceBundle có candidate search và default-locale fallback riêng; đừng suy ra kết quả bundle chỉ từ NumberFormat.getAvailableLocales(). Nếu sản phẩm không muốn tự động fallback sang ngôn ngữ máy, cần cấu hình resource lookup/policy phù hợp và test riêng đường fallback đó.
+**Note:** `ResourceBundle` has its own candidate search and default-locale fallback; do not infer bundle outcomes merely from `NumberFormat.getAvailableLocales()`. If the product does not want implicit fallback to the host language, configure resource lookup/policy appropriately and test that fallback path separately.
 
-### Test resource fallback bằng bộ fixture nhỏ
+### Test resource fallback with small fixtures
 
-Một bộ test tốt có thể chuẩn bị:
+A good test suite can prepare:
 
-- Base bundle chứa key bắt buộc.
-- Bundle cho fr.
-- Bundle cho fr-CA.
-- Một locale không có bundle.
-- Một key bị thiếu trong bundle con nhưng có ở bundle cha.
+- Base bundle containing required keys.
+- Bundle for `fr`.
+- Bundle for `fr-CA`.
+- A locale with no bundle.
+- A key missing in a child bundle but present in a parent bundle.
 
-Kiểm tra bundle locale được chọn và giá trị key thực tế. Đừng chỉ kiểm tra bundle không ném MissingResourceException; một bundle cha có thể được tải thành công nhưng nội dung khác với ngôn ngữ người dùng yêu cầu.
+Assert both the selected bundle locale and the actual key value. Do not merely check that no `MissingResourceException` is thrown; a parent bundle might load cleanly while serving text in a language different from what the user requested.
 
-## 18. Ví dụ Java hoàn chỉnh 7 — locale-sensitive case conversion
+## 18. Complete Java Example 7 — locale-sensitive case conversion
 
-Tạo file **TurkishCaseDemo.java**:
+Create **`TurkishCaseDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -673,81 +675,81 @@ public class TurkishCaseDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 TurkishCaseDemo.java
 java TurkishCaseDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 root=title
 turkish=tıtle
 ~~~
 
-Trong kết quả Turkish, ký tự i ở giữa là **U+0131 LATIN SMALL LETTER DOTLESS I**. Đây là một ví dụ cho thấy locale không chỉ ảnh hưởng tên quốc gia hoặc dấu phân nhóm số; nó còn có thể thay đổi quy tắc ngôn ngữ của thao tác văn bản.
+In the Turkish output, the middle character is **U+0131 LATIN SMALL LETTER DOTLESS I**. This illustrates that locale affects not only country names or number separators, but also linguistic rules for text operations.
 
-**Quy tắc kiểm thử:** Nếu xử lý identifier, tên protocol hoặc key kỹ thuật, test bằng Locale.ROOT để tránh kết quả phụ thuộc default locale. Nếu xử lý văn bản ngôn ngữ tự nhiên, test theo locale thực tế mà sản phẩm hỗ trợ.
+**Testing rule:** When processing identifiers, protocol names, or technical keys, test with `Locale.ROOT` to prevent dependence on the default locale. When processing natural-language text, test against the actual locales your product supports.
 
-## 19. Locale data providers và LocaleServiceProvider
+## 19. Locale data providers and LocaleServiceProvider
 
-Java nhận locale data từ runtime hoặc provider được triển khai. Trong JDK hiện đại, các provider chính gồm:
+Java obtains locale data from the runtime or installed providers. In modern JDKs, the main providers are:
 
-| Provider | Vai trò |
+| Provider | Role |
 |---|---|
-| CLDR | Dữ liệu từ Unicode Common Locale Data Repository; là nguồn mặc định trong các JDK hiện đại |
-| HOST | Phản ánh một số thiết lập locale của hệ điều hành; khả năng hỗ trợ phụ thuộc JDK/OS |
-| SPI | Các LocaleServiceProvider do ứng dụng/thư viện triển khai |
+| CLDR | Data from Unicode Common Locale Data Repository; the default source in modern JDKs |
+| HOST | Reflects certain OS locale settings; support depends on JDK/OS |
+| SPI | `LocaleServiceProvider` implementations supplied by applications/libraries |
 
-### Thứ tự provider
+### Provider order
 
-Thuộc tính hệ thống **java.locale.providers** cho phép cấu hình thứ tự ưu tiên giữa các nguồn. Ví dụ:
+System property **`java.locale.providers`** configures preference order across sources. For example:
 
 ~~~text
 java -Djava.locale.providers=SPI,CLDR -jar app.jar
 ~~~
 
-Với cấu hình trên, provider SPI được tìm trước CLDR trong danh sách provider. Nếu provider ưu tiên không có dữ liệu cho dịch vụ/locale yêu cầu, quá trình tìm kiếm tiếp tục theo thứ tự đã cấu hình.
+With that configuration, `SPI` providers are consulted before `CLDR`. If a higher-priority provider has no data for the requested service/locale, the lookup proceeds down the configured order.
 
-**Đặt thuộc tính lúc khởi chạy JVM.** JavaDoc nêu property được đọc và cache khi LocaleServiceProvider khởi tạo; gọi System.setProperty("java.locale.providers", ...) trong lúc ứng dụng đang chạy có thể không thay đổi thứ tự lookup.
+**Set the property at JVM startup.** JavaDoc specifies that the property is read and cached when `LocaleServiceProvider` initializes; calling `System.setProperty("java.locale.providers", ...)` after startup may not alter lookup order.
 
-Default hiện đại tương đương CLDR. HOST có thể không có trên mọi JDK reference implementation. Đừng giả định máy Windows, macOS, Linux và container luôn trả cùng dữ liệu HOST.
+The modern default corresponds to CLDR. `HOST` may be unavailable on some JDK reference implementations. Never assume Windows, macOS, Linux, and containers return identical `HOST` data.
 
-### LocaleServiceProvider dùng để làm gì?
+### What is LocaleServiceProvider used for?
 
-Nếu runtime không cung cấp locale data cần thiết, ứng dụng có thể triển khai SPI tương ứng, chẳng hạn:
+If the runtime lacks needed locale data, an application can implement the corresponding SPI, such as:
 
-- NumberFormatProvider: format số, tiền tệ, phần trăm.
-- DateFormatProvider: format ngày/giờ theo locale.
-- DateFormatSymbolsProvider: tên tháng, ngày, AM/PM.
-- CollatorProvider: so sánh/sắp xếp chuỗi theo locale.
-- LocaleNameProvider: tên language, script, region và variant.
-- TimeZoneNameProvider: tên múi giờ.
+- `NumberFormatProvider`: formatting numbers, currencies, percentages.
+- `DateFormatProvider`: formatting dates/times by locale.
+- `DateFormatSymbolsProvider`: month names, weekdays, AM/PM.
+- `CollatorProvider`: locale-sensitive string comparison/sorting.
+- `LocaleNameProvider`: language, script, region, and variant names.
+- `TimeZoneNameProvider`: timezone names.
 
-Một provider cụ thể khai báo danh sách locale được hỗ trợ và triển khai các factory/name methods của SPI. Ví dụ một NumberFormatProvider cần cung cấp getAvailableLocales(), isSupportedLocale(Locale) và các phương thức tạo NumberFormat phù hợp.
+A concrete provider declares its supported locales and implements the SPI's factory/name methods. For example, a `NumberFormatProvider` must provide `getAvailableLocales()`, `isSupportedLocale(Locale)`, and the appropriate `NumberFormat` factory methods.
 
-### Cách đăng ký provider
+### How to register a provider
 
-- Với classpath: cung cấp file UTF-8 trong META-INF/services có tên service interface, ví dụ java.text.spi.NumberFormatProvider; file chứa tên đầy đủ của class provider.
-- Với module: khai báo provides java.text.spi.NumberFormatProvider with ... trong module-info.java.
-- Provider phải được nhìn thấy bởi system class loader theo contract của SPI.
-- Nếu muốn runtime sử dụng SPI, cấu hình provider order tại JVM startup để có SPI trong java.locale.providers.
+- On classpath: provide a UTF-8 file in `META-INF/services` named after the service interface, e.g., `java.text.spi.NumberFormatProvider`, containing the fully qualified provider class name.
+- On module path: declare `provides java.text.spi.NumberFormatProvider with ...` in `module-info.java`.
+- The provider must be visible to the system class loader per the SPI contract.
+- To make the runtime use SPI, configure provider order at JVM startup so `SPI` is included in `java.locale.providers`.
 
-### isSupportedLocale và extension
+### isSupportedLocale and extensions
 
-LocaleServiceProvider kiểm tra locale được hỗ trợ bằng isSupportedLocale. Theo mặc định, **locale extensions bị bỏ qua khi kiểm tra hỗ trợ**; provider chỉ cần quan tâm extension nếu override phương thức phù hợp. Vì vậy, đừng chỉ so sánh nguyên Locale object rồi kết luận mọi Unicode extension đều được provider xử lý.
+`LocaleServiceProvider` checks locale support via `isSupportedLocale`. By default, **locale extensions are ignored when checking support**; providers only inspect extensions if they override the appropriate method. Thus, do not compare raw `Locale` objects and assume every Unicode extension is honored by the provider.
 
-### Provider hỗ trợ locale không đồng nghĩa mọi tên đều có sẵn
+### Supporting a locale does not mean every name is available
 
-Với các provider cung cấp tên (ví dụ tên ngôn ngữ/vùng), JavaDoc cho phép provider trả null đối với một số yêu cầu tên ngay cả khi locale có trong getAvailableLocales(). Khi tên không có, lookup có thể tiếp tục fallback theo candidate locales. Vì vậy, test một tên cụ thể vẫn cần gọi đúng phương thức name lookup; không chỉ kiểm tra danh sách locale.
+For name providers (such as language/region names), JavaDoc permits a provider to return `null` for specific name requests even when the locale appears in `getAvailableLocales()`. When a name is missing, lookup can continue falling back through candidate locales. Therefore, testing a specific name still requires calling the name lookup method itself, not merely checking the locale list.
 
-## 20. CLDR và khác biệt giữa các phiên bản JDK
+## 20. CLDR and differences across JDK versions
 
-Java sử dụng locale data từ Unicode CLDR cho nhiều API java.text và java.util. CLDR được cập nhật theo thời gian, nên tên vùng, mẫu ngày, symbol tiền tệ, quy tắc số nhiều và một số dữ liệu khác có thể đổi giữa các JDK.
+Java draws locale data from Unicode CLDR for many `java.text` and `java.util` APIs. Because CLDR evolves over time, region names, date patterns, currency symbols, plural rules, and other details can change across JDK releases.
 
-Oracle công bố các mốc CLDR tương ứng cho các dòng JDK, ví dụ:
+Oracle documents corresponding CLDR milestones for JDK lines, for example:
 
 | JDK | CLDR locale data |
 |---|---|
@@ -755,68 +757,69 @@ Oracle công bố các mốc CLDR tương ứng cho các dòng JDK, ví dụ:
 | JDK 24 | CLDR 46 |
 | JDK 25 | CLDR 47 |
 
-Đây là lý do một chuỗi hiển thị được chụp snapshot trên một JDK có thể thay đổi khi chạy trên JDK mới hơn, dù code Locale không thay đổi.
+This is why a display string snapshotted on one JDK can change when run on a newer JDK, even when your `Locale` code has not changed.
 
-### Test ổn định theo contract, không theo ảnh chụp tình cờ
+### Test stably against contracts, not accidental snapshots
 
-Tách hai loại test:
+Separate two kinds of tests:
 
-**Contract tests** kiểm tra hành vi bền vững:
+**Contract tests** verify durable behavior:
 
-- Language tag canonicalize đúng.
-- Locale được chọn thuộc allowlist ứng dụng.
-- Locale không hỗ trợ được fallback theo policy.
-- NumberFormat output có thể parse lại khi dùng đúng locale/formatter.
-- Display name không rỗng nếu dịch vụ có tên; nếu không có thì fallback theo policy.
-- Kết quả format được gọi với đúng Locale tường minh.
-- Không sử dụng default locale ngoài ý muốn.
+- Language tags canonicalize properly.
+- Selected locales belong to the application allowlist.
+- Unsupported locales fall back per policy.
+- `NumberFormat` output can be parsed back with the same locale/formatter.
+- Display names are non-empty when the service provides them; otherwise fall back per policy.
+- Formatting calls use the explicit `Locale`.
+- Default locale is never used unintentionally.
 
-**Snapshot tests** kiểm tra chính xác chuỗi localized:
+**Snapshot tests** verify exact localized strings:
 
-- Chỉ nên bật khi sản phẩm thật sự cần chuỗi đúng từng ký tự.
-- Pin JDK vendor/build, CLDR data/provider và locale.
-- Khi nâng JDK, review thay đổi snapshot như một thay đổi dữ liệu localization, không tự động sửa expected value mà chưa xác minh.
+- Enable only when the product genuinely requires character-for-character string exactness.
+- Pin JDK vendor/build, CLDR data/provider, and locale.
+- Upon upgrading the JDK, review snapshot diffs as localization data changes rather than blindly overwriting expected values.
 
-### Đừng hardcode tên vùng như dữ liệu nghiệp vụ
+### Do not hardcode region names as business data
 
-Không dùng chuỗi "United States", "États-Unis" hoặc "アメリカ合衆国" để so sánh danh tính vùng. Hãy lưu region code chuẩn như US, CA, TW hoặc mã domain riêng; chỉ gọi getDisplayCountry(displayLocale) khi render cho người đọc.
+Never use `"United States"`, `"États-Unis"`, or `"アメリカ合衆国"` to compare region identity. Store standard region codes such as `US`, `CA`, `TW`, or domain-specific codes; call `getDisplayCountry(displayLocale)` only when rendering for humans.
 
-Tương tự, không so sánh symbol tiền tệ hiển thị để quyết định currency code. Lưu mã tiền tệ và amount theo domain; localized formatter chỉ chịu trách nhiệm trình bày.
-## 21. Thiết kế test matrix cho locale không được hỗ trợ
+Similarly, never compare displayed currency symbols to identify currency codes. Store ISO currency codes and amounts in the domain model; localized formatters handle presentation only.
 
-Một bộ test locale tốt không chỉ có một case "supported" và một case "unsupported". Nên chia theo các lớp sau:
+## 21. Designing a test matrix for unsupported locales
 
-| Case | Input | Kiểm tra | Kết quả mong muốn |
+A strong locale test suite needs more than one "supported" case and one "unsupported" case. Partition tests across these classes:
+
+| Case | Input | What to check | Expected outcome |
 |---|---|---|---|
-| Well-formed, có hỗ trợ | en-US, fr-FR | Service-specific available locales | Có trong service list ở runtime đã pin |
-| Well-formed, không hỗ trợ | zz-ZZ | Locale có tạo được không, service list có chứa không | Locale tạo được; service có thể fallback |
-| Sai cú pháp | en_US | Locale.Builder.setLanguageTag | IllformedLocaleException |
-| Có language, thiếu region data | Một locale con chưa có data | Candidate fallback | Dùng locale cha nếu có |
-| Không có app translation | Locale không nằm allowlist/bundle | Application support | Chọn fallback đã định nghĩa hoặc từ chối |
-| Tên vùng theo nhiều display locale | Locale.US + EN/FR/JA | getDisplayCountry(displayLocale) | Tên thay đổi theo ngôn ngữ hiển thị |
-| Định dạng theo region | US/DE/FR | NumberFormat với Locale tường minh | Dấu phân nhóm/thập phân theo locale |
-| Default category khác nhau | FORMAT=DE, DISPLAY=FR | Factory không tham số và tên hiển thị | Mỗi API dùng đúng category |
-| Language negotiation không có match | Accept-Language ja-JP, app chỉ US/FR | Locale.lookup | null và app fallback có chủ đích |
-| Khác phiên bản JDK | JDK 17/24/25 | Tên vùng, symbol, pattern | Review thay đổi data, không coi là lỗi code mặc định |
+| Well-formed, supported | en-US, fr-FR | Service-specific available locales | Present in service list on pinned runtime |
+| Well-formed, unsupported | zz-ZZ | Whether Locale builds, whether service lists it | Locale builds; service may fall back |
+| Malformed syntax | en_US | `Locale.Builder.setLanguageTag` | `IllformedLocaleException` |
+| Has language, lacks region data | A child locale without data | Candidate fallback | Uses parent locale if available |
+| Lacks app translation | Locale absent from allowlist/bundles | Application support | Picks defined fallback or rejects |
+| Region name in multiple display locales | `Locale.US` + EN/FR/JA | `getDisplayCountry(displayLocale)` | Name varies by display language |
+| Regional formatting | US/DE/FR | `NumberFormat` with explicit `Locale` | Grouping/decimal separators follow locale |
+| Different default categories | FORMAT=DE, DISPLAY=FR | Parameterless factory and display name | Each API uses its respective category |
+| Unmatched language negotiation | `Accept-Language: ja-JP`, app only US/FR | `Locale.lookup` | `null` and intentional app fallback |
+| Across JDK versions | JDK 17/24/25 | Region names, symbols, patterns | Review data shifts, do not assume code bugs blindly |
 
-### Các lớp test nên tách riêng
+### Test layers to keep separate
 
-1. **Parsing/validation test:** kiểm tra cú pháp BCP 47 và canonicalization.
-2. **Support test:** kiểm tra service-specific locale availability trên runtime/provider đã xác định.
-3. **Fallback test:** kiểm tra hành vi khi locale không có dữ liệu riêng.
-4. **Display-name test:** kiểm tra tên vùng/ngôn ngữ theo display locale.
-5. **Formatting test:** kiểm tra số/ngày/tiền tệ theo FORMAT locale.
-6. **Negotiation test:** kiểm tra lựa chọn locale trong allowlist ứng dụng.
-7. **Resource test:** kiểm tra bản dịch và fallback bundle độc lập với JDK locale data.
-8. **Cross-runtime test:** kiểm tra thay đổi CLDR/provider khi nâng JDK.
+1. **Parsing/validation tests:** check BCP 47 syntax and canonicalization.
+2. **Support tests:** check service-specific locale availability on the defined runtime/provider.
+3. **Fallback tests:** check behavior when a locale has no dedicated data.
+4. **Display-name tests:** check region/language names per display locale.
+5. **Formatting tests:** check numbers/dates/currencies per `FORMAT` locale.
+6. **Negotiation tests:** check locale selection within the application allowlist.
+7. **Resource tests:** check translations and bundle fallback independently of JDK locale data.
+8. **Cross-runtime tests:** check CLDR/provider shifts when upgrading JDKs.
 
-Không gom tất cả vào một test dùng default locale của máy developer. Nếu một test thay đổi Locale.setDefault, chạy cô lập hoặc bảo đảm không chạy song song với test khác.
+Never lump everything into one test using the developer laptop's default locale. If a test mutates `Locale.setDefault`, isolate it or ensure it never runs in parallel with other tests.
 
-## 22. Cách viết assertion bền vững
+## 22. Writing resilient assertions
 
-### Test support, không test thứ tự mảng
+### Test membership, not array order
 
-getAvailableLocales() trả mảng locale, không có bảo đảm thứ tự. Dùng Set hoặc Arrays.asList(...).contains(locale), không assert mảng có đúng thứ tự như một snapshot.
+`getAvailableLocales()` returns an array with no ordering guarantee. Use a `Set` or `Arrays.asList(...).contains(locale)`, rather than asserting exact array indices like a snapshot.
 
 ~~~java
 Set<Locale> supported =
@@ -824,206 +827,206 @@ Set<Locale> supported =
 assertTrue(supported.contains(Locale.US));
 ~~~
 
-Nếu dùng service khác, kiểm tra danh sách của service đó. Không dùng một danh sách chung cho mọi API.
+If using another service, check that service's list. Never use one list for every API.
 
-### Test format bằng locale tường minh
+### Test formatting with explicit locales
 
 ~~~java
 String formatted =
         NumberFormat.getNumberInstance(Locale.GERMANY).format(12345.67);
 ~~~
 
-Nếu test chỉ muốn chứng minh dấu phân nhóm/thập phân, có thể lấy DecimalFormatSymbols của locale và kiểm tra grouping separator/decimal separator. Cách này rõ mục tiêu hơn việc so sánh cả chuỗi có khoảng trắng đặc biệt.
+If a test only needs to verify grouping/decimal separators, fetch `DecimalFormatSymbols` for that locale and inspect grouping/decimal separators directly. That is clearer than comparing full strings containing special whitespace characters.
 
-### Test fallback theo runtime đã pin
+### Test fallback against a pinned runtime
 
-Nếu muốn assert zz-ZZ fallback giống Locale.ROOT, hãy pin JDK/provider và xác nhận môi trường test không cài SPI riêng hỗ trợ zz-ZZ. Trong một runtime có custom provider, cùng locale đó có thể được hỗ trợ thật sự; kết quả khác là hợp lệ.
+If you want to assert `zz-ZZ` falls back identically to `Locale.ROOT`, pin the JDK/provider and verify no custom SPI supporting `zz-ZZ` is installed in the test environment. On a runtime with a custom provider, that same locale could be genuinely supported, making a different output valid.
 
-### Test tên hiển thị
+### Test display names
 
-Khi mục tiêu là kiểm tra API gọi đúng display locale, dùng các giá trị display locale tường minh và snapshot theo runtime đã pin. Nếu mục tiêu chỉ là kiểm tra không rỗng, dùng assert không rỗng. Không hardcode mọi tên vùng cho tất cả ngôn ngữ/JDK.
+When verifying an API honors the right display locale, pass explicit display locales and snapshot against a pinned runtime. When only checking presence, assert non-empty. Do not hardcode all region names across all languages and JDKs.
 
-### Test default locale
+### Test default locales
 
-Mặc định, không dùng API không truyền locale trong business logic hoặc test cần kết quả xác định. Nếu buộc kiểm tra default, lưu FORMAT/DISPLAY riêng, đổi bằng setDefault(category, locale), và khôi phục trong finally. Test này nên chạy serial vì default là state chung JVM.
+By default, avoid parameterless locale APIs in business logic or tests needing deterministic results. When explicitly testing defaults, save `FORMAT`/`DISPLAY` separately, update via `setDefault(category, locale)`, and restore in `finally`. Run such tests serially because defaults are JVM-wide state.
 
-## 23. Những lỗi thường gặp
+## 23. Common mistakes
 
-### 23.1. Nghĩ tạo được Locale là runtime có hỗ trợ
+### 23.1. Thinking creating a Locale means runtime support
 
-Locale là identifier. Dữ liệu locale được cung cấp riêng bởi runtime hoặc provider. Cần kiểm tra API service cụ thể.
+`Locale` is an identifier. Locale data is provided separately by the runtime or providers. Check the specific service API.
 
-### 23.2. Dùng Locale.getAvailableLocales cho mọi dịch vụ
+### 23.2. Using Locale.getAvailableLocales for every service
 
-Một locale có thể có trong runtime nhưng không có data cho NumberFormat/DateFormat cụ thể. Dùng getAvailableLocales() của chính service cần kiểm tra.
+A locale can exist in the runtime while lacking dedicated `NumberFormat`/`DateFormat` data. Check `getAvailableLocales()` on the specific service under test.
 
-### 23.3. Dùng available locales của JDK làm danh sách ngôn ngữ sản phẩm
+### 23.3. Using JDK available locales as the product's language list
 
-JDK có thể hỗ trợ nhiều locale mà ứng dụng chưa dịch; ứng dụng cũng có thể có resource tự cung cấp. Dùng allowlist/resource registry của ứng dụng.
+The JDK may support many locales the app has not translated; the app may also supply its own resources. Use the application's allowlist/resource registry.
 
-### 23.4. Cho rằng unsupported locale luôn ném exception
+### 23.4. Assuming unsupported locales always throw exceptions
 
-Nhiều factory fallback qua candidate locale chain và vẫn trả formatter. Hãy kiểm tra dữ liệu/locale thực tế được dùng theo contract và policy của sản phẩm.
+Many factories fall back along the candidate locale chain and still return a formatter. Check the actual data/locale used per contract and product policy.
 
-### 23.5. Cho rằng locale fallback đã thay đổi requested Locale
+### 23.5. Thinking locale fallback mutates the requested Locale
 
-Không. Requested locale vẫn là yêu cầu ban đầu; fallback chỉ là cách service tìm dữ liệu để thực hiện công việc.
+No. The requested locale remains the original request; fallback is simply how the service locates data to do its job.
 
-### 23.6. Dùng Locale.forLanguageTag cho validation strict
+### 23.6. Using Locale.forLanguageTag for strict validation
 
-forLanguageTag có hành vi bỏ phần sai cú pháp. Nếu muốn từ chối tag malformed, dùng Locale.Builder.setLanguageTag và bắt IllformedLocaleException.
+`forLanguageTag` drops malformed suffixes. To reject malformed tags, use `Locale.Builder.setLanguageTag` and catch `IllformedLocaleException`.
 
-### 23.7. Nhầm well-formed với registered hoặc supported
+### 23.7. Confusing well-formed with registered or supported
 
-Builder kiểm tra cú pháp, không bảo đảm mã có trong IANA registry hoặc runtime data. Phải có bước kiểm tra riêng.
+`Builder` checks syntax, without guaranteeing codes are in the IANA registry or runtime data. Separate checks are required.
 
-### 23.8. Dùng getDisplayCountry() không tham số trong snapshot test
+### 23.8. Using parameterless getDisplayCountry() in snapshot tests
 
-Kết quả phụ thuộc default DISPLAY locale của JVM. Truyền display locale tường minh.
+Output depends on the JVM's default `DISPLAY` locale. Pass an explicit display locale.
 
-### 23.9. Nhầm display locale với format locale
+### 23.9. Confusing display locale with format locale
 
-Tên quốc gia dùng DISPLAY; số/ngày/tiền tệ dùng FORMAT khi gọi factory không tham số. Test đúng category.
+Country names use `DISPLAY`; numbers/dates/currencies use `FORMAT` in parameterless factories. Test the right category.
 
-### 23.10. Thay default locale theo từng request
+### 23.10. Mutating the default locale per request
 
-Locale.setDefault thay trạng thái JVM, có thể làm các request/test khác ảnh hưởng lẫn nhau. Truyền Locale cho từng API.
+`Locale.setDefault` alters JVM state, causing concurrent requests/tests to interfere. Pass `Locale` into each API.
 
-### 23.11. So sánh tên quốc gia localized để xác định country code
+### 23.11. Comparing localized country names to identify country codes
 
-Tên hiển thị có thể khác theo ngôn ngữ và CLDR. Lưu mã vùng chuẩn; chỉ format tên để hiển thị.
+Display names vary by language and CLDR. Store canonical region codes; format names solely for display.
 
-### 23.12. Giả định dữ liệu locale không thay đổi giữa các JDK
+### 23.12. Assuming locale data never changes across JDKs
 
-CLDR được cập nhật theo release; tên vùng, symbol, date pattern có thể đổi. Pin runtime cho snapshot test hoặc assert contract ổn định.
+CLDR updates across releases; region names, symbols, and date patterns can change. Pin runtimes for snapshot tests or assert stable contracts.
 
-### 23.13. Bỏ qua khoảng trắng Unicode trong output
+### 23.13. Ignoring Unicode spaces in output
 
-French number formatting có thể dùng U+202F. Nếu so sánh string, cần hiểu code point, không thay mọi whitespace bằng ASCII space một cách tùy tiện.
+French number formatting can use U+202F. When comparing strings, account for code points rather than arbitrarily normalizing all whitespace to ASCII spaces.
 
-### 23.14. Dùng formatter default để parse dữ liệu machine
+### 23.14. Using default formatters to parse machine data
 
-Default locale của host có thể khác. Với protocol, file format và identifier, dùng locale/charset/grammar được đặc tả rõ, thường không dựa vào user default.
+The host's default locale can vary. For protocols, file formats, and identifiers, use an explicitly specified locale/charset/grammar rather than user defaults.
 
-### 23.15. Coi Base language match là mọi region đều giống nhau
+### 23.15. Assuming a base language match makes all regions identical
 
-fr-CA và fr-FR có thể khác quy tắc vùng, currency và display names dù cùng language. Test cả language và region khi sản phẩm yêu cầu.
+`fr-CA` and `fr-FR` can differ in regional rules, currencies, and display names despite sharing a language. Test both language and region when the product requires it.
 
-### 23.16. Không xử lý Locale.lookup trả null
+### 23.16. Not handling null from Locale.lookup
 
-Nếu không có locale phù hợp trong danh sách sản phẩm hỗ trợ, lookup trả null. Phải fallback hoặc từ chối rõ, không dereference null.
+If no matching locale exists in the product's supported list, `lookup` returns `null`. Fall back or reject explicitly without dereferencing null.
 
-### 23.17. Cài custom provider nhưng không cấu hình provider order
+### 23.17. Installing a custom provider without configuring provider order
 
-SPI phải được đăng ký và nằm trong thứ tự provider được runtime tìm. Kiểm tra module/service descriptor và đặt java.locale.providers lúc khởi chạy.
+An SPI must be registered and listed in the runtime's provider lookup order. Check module/service descriptors and set `java.locale.providers` at startup.
 
-### 23.18. Đổi java.locale.providers bằng System.setProperty khi app đang chạy
+### 23.18. Changing java.locale.providers via System.setProperty at runtime
 
-Property được đọc/cache khi service khởi tạo. Cấu hình lúc launch JVM và test bằng process riêng.
+The property is read and cached when services initialize. Configure it at JVM launch and test in separate processes.
 
-### 23.19. Chỉ kiểm tra bundle tồn tại mà không kiểm tra bundle locale
+### 23.19. Checking only that a bundle loads without checking its locale
 
-ResourceBundle có thể fallback về bundle cha hoặc default locale. Kiểm tra getLocale() và các key quan trọng, không chỉ kiểm tra không ném exception.
+`ResourceBundle` can fall back to parent bundles or the default locale. Inspect `getLocale()` and critical keys instead of merely checking that no exception is thrown.
 
-### 23.20. Coi tên vùng không có là locale không hợp lệ
+### 23.20. Treating a missing region name as an invalid locale
 
-Một provider có thể thiếu một tên riêng lẻ dù locale có hỗ trợ. Tên display, service data và validation của region code là các vấn đề riêng.
+A provider can lack an individual display name even when the locale is supported. Display names, service data, and region-code validation are separate concerns.
 
-## 24. Checklist trước khi triển khai đa ngôn ngữ
+## 24. Pre-release localization checklist
 
-- Đầu vào language tag có được parse theo BCP 47 và reject malformed input không?
-- Sản phẩm có allowlist locale riêng thay vì dùng toàn bộ Locale.getAvailableLocales() không?
-- Có phân biệt app translation support với JDK service data support không?
-- Với mỗi service, có kiểm tra danh sách getAvailableLocales() tương ứng không?
-- Có policy fallback rõ ràng cho language/region không hỗ trợ không?
-- Có ghi nhận requested locale và locale ứng dụng thực sự chọn không?
-- Nếu lookup không tìm được locale, có xử lý null không?
-- Tên vùng có được hiển thị theo display locale tường minh không?
-- NumberFormat/DateFormat có nhận FORMAT locale tường minh khi cần không?
-- Có tránh Locale.setDefault trong request handler không?
-- Có kiểm thử vùng khác nhau trong cùng một language (ví dụ fr-CA và fr-FR) không?
-- Có hiểu khoảng trắng Unicode và dấu phân nhóm trong localized output không?
-- Có kiểm thử ResourceBundle fallback riêng với formatter fallback không?
-- Nếu dùng custom LocaleServiceProvider, đã đăng ký provider và cấu hình thứ tự lúc JVM startup chưa?
-- Có pin JDK/provider cho snapshot test tên vùng hoặc mẫu định dạng không?
-- Khi nâng JDK, có review thay đổi CLDR data và cập nhật test có chủ đích không?
-- Identifier/protocol token có dùng Locale.ROOT hoặc quy tắc machine-readable thay vì default locale không?
-- Mã vùng/currency có được lưu bằng code ổn định thay vì tên hiển thị không?
+- Are input language tags parsed per BCP 47 with malformed input rejected?
+- Does the product maintain its own locale allowlist rather than using all of `Locale.getAvailableLocales()`?
+- Is app translation support distinguished from JDK service data support?
+- For each service, is its own `getAvailableLocales()` list verified?
+- Is there an explicit fallback policy for unsupported languages/regions?
+- Are both requested locale and the locale actually selected by the app logged/recorded?
+- When `lookup` finds no locale, is `null` handled properly?
+- Are region names rendered with an explicit display locale?
+- Do `NumberFormat`/`DateFormat` receive an explicit `FORMAT` locale where needed?
+- Is `Locale.setDefault` avoided in request handlers?
+- Are distinct regions within the same language (e.g., `fr-CA` and `fr-FR`) tested?
+- Are Unicode spaces and grouping separators in localized output accounted for?
+- Is `ResourceBundle` fallback tested separately from formatter fallback?
+- If using custom `LocaleServiceProvider`s, are providers registered and ordered at JVM startup?
+- Are JDK/providers pinned for snapshot tests of region names or format patterns?
+- When upgrading JDKs, are CLDR data changes reviewed and tests updated intentionally?
+- Do identifiers/protocol tokens use `Locale.ROOT` or machine-readable rules instead of the default locale?
+- Are region/currency codes stored as stable codes rather than display names?
 
-## 25. Câu hỏi ôn tập
+## 25. Review questions
 
-**Câu 1.** Tạo được Locale có chứng minh JDK hỗ trợ locale đó không?
+**Question 1.** Does creating a `Locale` prove the JDK supports that locale?
 
-*Đáp án:* Không. Locale là identifier; runtime/provider có thể không có dữ liệu cho service cần dùng.
+*Answer:* No. `Locale` is an identifier; the runtime/providers might lack data for the required service.
 
-**Câu 2.** Locale.getAvailableLocales() và NumberFormat.getAvailableLocales() khác nhau thế nào?
+**Question 2.** How do `Locale.getAvailableLocales()` and `NumberFormat.getAvailableLocales()` differ?
 
-*Đáp án:* Cái đầu là tập locale runtime và LocaleServiceProvider nói chung; cái sau là tập locale mà NumberFormat có thể tạo localized instance. Hỗ trợ phải được kiểm tra theo từng service.
+*Answer:* The former is the set of locales supported across the runtime and `LocaleServiceProvider`s generally; the latter is the set for which `NumberFormat` can construct localized instances. Support must be checked per service.
 
-**Câu 3.** Locale.Builder kiểm tra điều gì?
+**Question 3.** What does `Locale.Builder` validate?
 
-*Đáp án:* Kiểm tra cú pháp/well-formedness của language tag và các trường; không xác nhận mọi subtag đã đăng ký hoặc có locale data.
+*Answer:* It validates syntax/well-formedness of language tags and fields; it does not verify that every subtag is registered or backed by locale data.
 
-**Câu 4.** Khi nào dùng Locale.forLanguageTag và khi nào dùng Locale.Builder?
+**Question 4.** When should you use `Locale.forLanguageTag` vs. `Locale.Builder`?
 
-*Đáp án:* forLanguageTag có hành vi tolerant với phần sai cú pháp; Builder phù hợp khi cần reject tag malformed bằng IllformedLocaleException.
+*Answer:* `forLanguageTag` tolerates and drops invalid suffixes; `Builder` is appropriate when malformed tags must be rejected with `IllformedLocaleException`.
 
-**Câu 5.** Vì sao NumberFormat.getNumberInstance(zz-ZZ) có thể không ném exception?
+**Question 5.** Why might `NumberFormat.getNumberInstance(zz-ZZ)` not throw an exception?
 
-*Đáp án:* Locale-sensitive service có candidate locale fallback và có thể dùng locale cha hoặc root nếu không có data cho locale yêu cầu.
+*Answer:* Locale-sensitive services perform candidate locale fallback and can use a parent locale or root when no data exists for the requested locale.
 
-**Câu 6.** getDisplayCountry(Locale.FRENCH) thay đổi điều gì?
+**Question 6.** What does `getDisplayCountry(Locale.FRENCH)` change?
 
-*Đáp án:* Nó giữ nguyên vùng được mô tả, nhưng trả tên vùng bằng ngôn ngữ hiển thị French.
+*Answer:* It keeps the described region unchanged, returning that region's name in the French display language.
 
-**Câu 7.** Khác biệt giữa FORMAT và DISPLAY category?
+**Question 7.** What is the difference between `FORMAT` and `DISPLAY` categories?
 
-*Đáp án:* FORMAT phục vụ formatting số/ngày/tiền tệ; DISPLAY phục vụ tên hiển thị locale/language/region.
+*Answer:* `FORMAT` governs number/date/currency formatting; `DISPLAY` governs locale/language/region display names.
 
-**Câu 8.** Vì sao không set default locale theo từng request?
+**Question 8.** Why should you not set the default locale per request?
 
-*Đáp án:* Default locale là state toàn JVM; request khác và thread khác có thể chịu ảnh hưởng.
+*Answer:* Default locale is JVM-wide state; other concurrent requests and threads can be affected.
 
-**Câu 9.** Locale.lookup trả null có nghĩa gì?
+**Question 9.** What does `Locale.lookup` returning `null` mean?
 
-*Đáp án:* Không có locale nào trong danh sách ứng dụng cung cấp match phù hợp với language ranges; ứng dụng phải chọn fallback hoặc từ chối.
+*Answer:* No locale in the application-supplied list matched the language ranges; the app must fall back or reject.
 
-**Câu 10.** Vì sao snapshot tên quốc gia có thể đổi sau khi nâng JDK?
+**Question 10.** Why can country name snapshots change after a JDK upgrade?
 
-*Đáp án:* Locale data từ CLDR thay đổi theo phiên bản; runtime/provider khác có thể cập nhật tên và quy tắc định dạng.
+*Answer:* CLDR locale data updates across versions; newer runtimes/providers can update names and formatting rules.
 
-**Câu 11.** Nếu NumberFormat hỗ trợ fr-CA thì ứng dụng có chắc có bản dịch fr-CA không?
+**Question 11.** If `NumberFormat` supports `fr-CA`, does the app definitely have `fr-CA` translations?
 
-*Đáp án:* Không. JDK locale data và application resource bundles là hai nguồn độc lập.
+*Answer:* No. JDK locale data and application resource bundles are independent sources.
 
-**Câu 12.** Dùng provider SPI để làm gì?
+**Question 12.** What are SPI providers used for?
 
-*Đáp án:* Cung cấp locale-sensitive services/dữ liệu bổ sung cho runtime, ví dụ NumberFormatProvider hoặc DateFormatProvider.
+*Answer:* Supplying additional locale-sensitive services/data to the runtime, such as `NumberFormatProvider` or `DateFormatProvider`.
 
-**Câu 13.** Tại sao java.locale.providers nên được đặt lúc khởi chạy?
+**Question 13.** Why should `java.locale.providers` be set at startup?
 
-*Đáp án:* Thứ tự provider được đọc và cache khi LocaleServiceProvider khởi tạo; đổi System property sau đó có thể không có tác dụng.
+*Answer:* Provider order is read and cached when `LocaleServiceProvider` initializes; changing the system property later may have no effect.
 
-**Câu 14.** Tại sao tên vùng không nên là khóa lưu trữ?
+**Question 14.** Why shouldn't region names be used as storage keys?
 
-*Đáp án:* Tên vùng localized phụ thuộc display locale và CLDR version; lưu region code ổn định rồi render tên theo người dùng.
+*Answer:* Localized region names depend on display locale and CLDR version; store stable region codes and render names for the user.
 
-**Câu 15.** Khi test locale không hỗ trợ, cần ghi nhận những gì?
+**Question 15.** When testing unsupported locales, what should be recorded?
 
-*Đáp án:* Requested tag, cú pháp, runtime/service availability, provider/runtime đã dùng, fallback thực tế và locale ứng dụng đã chọn.
+*Answer:* Requested tag, syntax validity, runtime/service availability, provider/runtime used, actual fallback behavior, and the locale selected by the app.
 
-## 26. Tài liệu chính thức còn được duy trì
+## 26. Official documentation still maintained
 
-- Oracle Java SE 25 — **Locale**: BCP 47, locale fields, default locale, available locales và display names: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html
-- Oracle Java SE 25 — **Locale.Builder**: validation language tag và IllformedLocaleException: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.Builder.html
-- Oracle Java SE 25 — **LocaleServiceProvider**: hỗ trợ locale, candidate fallback và provider order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/LocaleServiceProvider.html
-- Oracle Java SE 25 — **NumberFormat**: factory theo Locale và danh sách locale được hỗ trợ: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html
-- Oracle Java SE 25 — **DateFormat**: factory và available locales: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DateFormat.html
-- Oracle Java SE 25 — **ResourceBundle**: candidate locale search và fallback bundle: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.html
-- Oracle Java SE 25 — **Internationalization Overview**: locale identification, localization và locale data providers: https://docs.oracle.com/en/java/javase/25/intl/internationalization-overview.html
-- Oracle — **JDK 25 Supported Locales**: CLDR, HOST, SPI và locale data hiện hành: https://www.oracle.com/latam/java/technologies/javase/jdk25-supported-locales.html
+- Oracle Java SE 25 — **Locale**: BCP 47, locale fields, default locale, available locales, and display names: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html
+- Oracle Java SE 25 — **Locale.Builder**: language tag validation and `IllformedLocaleException`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.Builder.html
+- Oracle Java SE 25 — **LocaleServiceProvider**: locale support, candidate fallback, and provider order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/LocaleServiceProvider.html
+- Oracle Java SE 25 — **NumberFormat**: `Locale`-based factories and supported locales: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html
+- Oracle Java SE 25 — **DateFormat**: factories and available locales: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DateFormat.html
+- Oracle Java SE 25 — **ResourceBundle**: candidate locale search and bundle fallback: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.html
+- Oracle Java SE 25 — **Internationalization Overview**: locale identification, localization, and locale data providers: https://docs.oracle.com/en/java/javase/25/intl/internationalization-overview.html
+- Oracle — **JDK 25 Supported Locales**: CLDR, HOST, SPI, and current locale data: https://www.oracle.com/latam/java/technologies/javase/jdk25-supported-locales.html
 - IETF — **RFC 5646**: Tags for Identifying Languages: https://www.rfc-editor.org/rfc/rfc5646
 - IETF — **RFC 4647**: Matching of Language Tags: https://www.rfc-editor.org/rfc/rfc4647
-- Unicode Consortium — **CLDR**: dữ liệu locale dùng trong nhiều API quốc tế hóa: https://cldr.unicode.org/
+- Unicode Consortium — **CLDR**: locale data used across internationalization APIs: https://cldr.unicode.org/
 
-**Kết luận:** Locale trong Java là định danh, còn dữ liệu thực tế được cung cấp theo từng locale-sensitive service và provider. Một tag đúng cú pháp có thể không được runtime hỗ trợ; factory có thể fallback thay vì ném lỗi. Tên vùng phụ thuộc display locale, còn định dạng số/ngày phụ thuộc format locale và data provider. Hãy validate tag, dùng allowlist ứng dụng, kiểm tra hỗ trợ theo đúng service, truyền Locale tường minh và thiết kế test có tính đến CLDR/JDK version. Khi cần dữ liệu riêng, triển khai LocaleServiceProvider đúng cách; khi cần bản dịch ứng dụng, quản lý resource bundle và fallback riêng.
+**Conclusion:** `Locale` in Java is an identifier, while actual data is supplied per locale-sensitive service and provider. A syntactically valid tag may lack runtime support; factories can fall back instead of throwing. Region names depend on display locale, while number/date formatting depends on format locale and data providers. Validate tags, use an application allowlist, verify support per service, pass `Locale` explicitly, and design tests accounting for CLDR/JDK versions. When custom data is needed, implement `LocaleServiceProvider` properly; when application translations are needed, manage resource bundles and fallback independently.

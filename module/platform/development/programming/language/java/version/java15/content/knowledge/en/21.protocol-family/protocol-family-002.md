@@ -1,28 +1,28 @@
-# ServerSocketChannel.open với ProtocolFamily trong Java
+# ServerSocketChannel.open with ProtocolFamily in Java
 
-**`ServerSocketChannel.open(ProtocolFamily family)`** tạo một kênh server socket NIO cho **họ giao thức mạng được chỉ định**. Overload này được bổ sung từ **Java 15** và vẫn có mặt trong Java hiện đại. Thay vì chỉ gọi `ServerSocketChannel.open()` rồi để runtime chọn socket Internet mặc định, ứng dụng có thể yêu cầu rõ **`StandardProtocolFamily.INET`** (IPv4) hoặc **`INET6`** (IPv6), miễn môi trường hỗ trợ.
+**`ServerSocketChannel.open(ProtocolFamily family)`** creates an NIO server socket channel for the **specified network protocol family**. This overload was added in **Java 15** and remains present in modern Java. Instead of only calling `ServerSocketChannel.open()` and letting the runtime pick a default Internet socket, an application can explicitly request **`StandardProtocolFamily.INET`** (IPv4) or **`INET6`** (IPv6), provided the environment supports it.
 
-Từ **Java 16**, `StandardProtocolFamily.UNIX` được bổ sung qua JEP 380 để tạo **Unix-domain stream socket** phục vụ IPC trên cùng máy. Phải phân biệt chính xác hai mốc: **phương thức `open(ProtocolFamily)` có từ Java 15; riêng giá trị `UNIX` và các API Unix-domain socket có từ Java 16**. Không viết mã dùng `UNIX` rồi tuyên bố nó biên dịch được bằng JDK 15.
+Starting in **Java 16**, `StandardProtocolFamily.UNIX` was added via JEP 380 to create **Unix-domain stream sockets** for same-machine IPC. You must distinguish the two milestones accurately: **the `open(ProtocolFamily)` method has existed since Java 15; specifically, the `UNIX` value and Unix-domain socket APIs arrived in Java 16**. Do not write code using `UNIX` and claim it compiles on JDK 15.
 
-Chủ đề thuộc nhóm **Protocol family**. Bài học giải thích cách chọn family, cơ chế `open → bind → accept`, kiểu địa chỉ tương ứng, hành vi blocking/non-blocking, tính tương thích và lỗi thường gặp; kèm chương trình Java 17+ có thể chạy với TCP IPv4 loopback.
+This topic belongs to the **Protocol family** group. The lesson explains how to select a family, the `open → bind → accept` mechanism, corresponding address types, blocking/non-blocking behavior, compatibility, and common mistakes, accompanied by a Java 17+ program runnable over TCP IPv4 loopback.
 
-## 1. ServerSocketChannel và ProtocolFamily là gì?
+## 1. What Are ServerSocketChannel and ProtocolFamily?
 
-`ServerSocketChannel` thuộc package `java.nio.channels`, dùng để **nghe kết nối dạng luồng** (*stream-oriented listening socket*). Với `INET` hoặc `INET6`, đó là server socket cho **TCP/IP**. Với `UNIX` từ JDK 16+, nó là kênh nghe **Unix-domain stream socket** dùng cho liên lạc giữa các tiến trình trên một máy.
+`ServerSocketChannel` belongs to the `java.nio.channels` package and is used for a **stream-oriented listening socket**. With `INET` or `INET6`, it is a server socket for **TCP/IP**. With `UNIX` from JDK 16+, it is a **Unix-domain stream socket** listening channel for inter-process communication on one machine.
 
-**Không nhầm với UDP:** UDP dùng `DatagramSocket` hoặc `DatagramChannel`, không dùng `ServerSocketChannel.accept()`. Mặc dù tên `ProtocolFamily` nghe rất rộng, nó **không biến ServerSocketChannel thành một server UDP**.
+**Do not confuse with UDP:** UDP uses `DatagramSocket` or `DatagramChannel`, not `ServerSocketChannel.accept()`. Even though the name `ProtocolFamily` sounds broad, it **does not turn ServerSocketChannel into a UDP server**.
 
-`java.net.ProtocolFamily` là **interface** mô tả một họ giao thức. JDK cung cấp enum `java.net.StandardProtocolFamily` với các giá trị tiêu chuẩn:
+`java.net.ProtocolFamily` is an **interface** describing a protocol family. The JDK provides the `java.net.StandardProtocolFamily` enum with standard values:
 
-| Family | Loại socket | Kiểu địa chỉ thường dùng | Mốc Java | Lưu ý |
+| Family | Socket type | Typical address type | Java milestone | Notes |
 | --- | --- | --- | --- | --- |
-| `INET` | Internet IPv4 | `InetSocketAddress` với địa chỉ IPv4 | Có trước Java 15 | TCP IPv4 trên `ServerSocketChannel` |
-| `INET6` | Internet IPv6 | `InetSocketAddress` với địa chỉ IPv6 | Có trước Java 15 | Phụ thuộc hỗ trợ IPv6 của OS/JVM |
-| `UNIX` | Unix-domain local stream socket | `UnixDomainSocketAddress` | **Java 16** | IPC cùng máy; hỗ trợ theo nền tảng |
+| `INET` | Internet IPv4 | `InetSocketAddress` with IPv4 address | Existed before Java 15 | TCP IPv4 on `ServerSocketChannel` |
+| `INET6` | Internet IPv6 | `InetSocketAddress` with IPv6 address | Existed before Java 15 | Depends on OS/JVM IPv6 support |
+| `UNIX` | Unix-domain local stream socket | `UnixDomainSocketAddress` | **Java 16** | Same-machine IPC; platform-dependent support |
 
-Hai tên `INET`/`INET6` **không biểu diễn “TCP” và “UDP”**. Chúng biểu diễn **họ địa chỉ/protocol IPv4 và IPv6**. Loại channel mới quyết định giao tiếp là **stream** hay **datagram**.
+The names `INET`/`INET6` **do not represent “TCP” and “UDP”**. They represent the **IPv4 and IPv6 address/protocol families**. The channel class itself determines whether communication is **stream** or **datagram**.
 
-Ví dụ các lựa chọn khác nhau:
+Examples of different choices:
 
 ```java
 // TCP listening socket, IPv4:
@@ -33,48 +33,48 @@ ServerSocketChannel tcp4 =
 ServerSocketChannel tcp6 =
         ServerSocketChannel.open(StandardProtocolFamily.INET6);
 
-// UDP channel, IPv4 — API khác:
+// UDP channel, IPv4 — different API:
 DatagramChannel udp4 =
         DatagramChannel.open(StandardProtocolFamily.INET);
 ```
 
-Đây là **các đoạn minh họa**, cần import `java.net.StandardProtocolFamily`, `java.nio.channels.ServerSocketChannel` và `DatagramChannel`, xử lý `IOException` và **đóng các channel đã tạo**. Không phải chương trình độc lập; phần chạy hoàn chỉnh có ở mục 5.
+These are **illustrative snippets**; they require importing `java.net.StandardProtocolFamily`, `java.nio.channels.ServerSocketChannel`, and `DatagramChannel`, handling `IOException`, and **closing the created channels**. They are not standalone programs; a complete runnable program is in section 5.
 
-## 2. Chữ ký API và điểm mới từ Java 15
+## 2. API Signature and New Additions from Java 15
 
-Chữ ký công khai:
+Public signature:
 
 ```java
 public static ServerSocketChannel open(ProtocolFamily family)
         throws IOException;
 ```
 
-Hàm nhận một `ProtocolFamily` và trả về **một `ServerSocketChannel` mới, đang mở nhưng chưa bind**. Theo API Java SE hiện đại, lời gọi tạo channel thông qua:
+The method takes a `ProtocolFamily` and returns **a new `ServerSocketChannel`, open but unbound**. According to the modern Java SE API, the call creates the channel via:
 
 ```java
 SelectorProvider.provider().openServerSocketChannel(family)
 ```
 
-Đó là **cách vận hành theo API**, chỉ là mã giải thích; không cần người học trực tiếp khởi tạo `SelectorProvider`. Tên family định hướng **provider mặc định của JVM** tạo socket có họ giao thức phù hợp. Một custom provider có thể không hỗ trợ một family nào đó; không thể mặc định mọi provider đều hoạt động giống nhau.
+That is **how it operates per the API**, purely as explanatory code; learners do not need to instantiate `SelectorProvider` directly. The family directs the **JVM's default provider** to create a socket with the appropriate protocol family. A custom provider might not support a given family; you cannot assume every provider behaves identically.
 
-So sánh:
+Comparison:
 
-| API | Ý nghĩa | Cần làm tiếp |
+| API | Meaning | Next step |
 | --- | --- | --- |
-| `ServerSocketChannel.open()` | Tạo kênh server Internet mặc định | `bind(...)` rồi `accept()` |
-| `ServerSocketChannel.open(INET)` | Yêu cầu family IPv4 | `bind(InetSocketAddress IPv4)` rồi accept |
-| `ServerSocketChannel.open(INET6)` | Yêu cầu family IPv6 | Kiểm tra hỗ trợ IPv6, bind vào địa chỉ phù hợp |
-| `ServerSocketChannel.open(UNIX)` | Tạo Unix-domain server (JDK **16+**) | Bind với `UnixDomainSocketAddress` |
-| `SocketChannel.open(family)` | Tạo **client** socket channel theo family | `connect(remoteAddress)` |
-| `DatagramChannel.open(family)` | Tạo kênh **datagram** | Dùng send/receive UDP, **không accept** |
+| `ServerSocketChannel.open()` | Creates default Internet server channel | `bind(...)` then `accept()` |
+| `ServerSocketChannel.open(INET)` | Requests IPv4 family | `bind(IPv4 InetSocketAddress)` then accept |
+| `ServerSocketChannel.open(INET6)` | Requests IPv6 family | Check IPv6 support, bind to compatible address |
+| `ServerSocketChannel.open(UNIX)` | Creates Unix-domain server (JDK **16+**) | Bind with `UnixDomainSocketAddress` |
+| `SocketChannel.open(family)` | Creates **client** socket channel per family | `connect(remoteAddress)` |
+| `DatagramChannel.open(family)` | Creates **datagram** channel | Use UDP send/receive, **not accept** |
 
-`open()` không tự chọn “IPv4 vĩnh viễn”; cấu hình mạng và provider có thể quyết định kênh Internet mặc định hoạt động thế nào. **Dùng `open(INET)` khi bạn cần cưỡng định IPv4**, chẳng hạn hệ thống chỉ công bố một IPv4 listening endpoint. Dùng `INET6` khi yêu cầu IPv6 là một phần của hợp đồng triển khai.
+`open()` does not choose “IPv4 forever”; network configuration and the provider can dictate how the default Internet channel behaves. **Use `open(INET)` when you must enforce IPv4**, such as when a system only exposes an IPv4 listening endpoint. Use `INET6` when IPv6 is part of the deployment contract.
 
-**INET6 không bảo đảm mọi môi trường có cùng chính sách dual-stack.** Việc một IPv6 socket có nhận kết nối IPv4-mapped hay không phụ thuộc OS/JVM/cấu hình; nếu ứng dụng cần IPv6-only hoặc cần cả IPv4 lẫn IPv6, hãy kiểm tra chính sách thực tế, địa chỉ bind và kiểm thử tương ứng. Không suy ra “INET6 = chắc chắn chỉ nhận IPv6” cho mọi runtime.
+**INET6 does not guarantee the same dual-stack policy in every environment.** Whether an IPv6 socket accepts IPv4-mapped connections depends on OS/JVM/configuration; if an application needs IPv6-only or both IPv4 and IPv6, verify the actual policy, bind address, and test accordingly. Do not infer “INET6 = guaranteed to accept only IPv6” for every runtime.
 
-## 3. Cách dùng căn bản: open → bind → accept
+## 3. Basic Usage: open → bind → accept
 
-Trình tự cho một server TCP IPv4:
+Sequence for a TCP IPv4 server:
 
 ```java
 import java.net.InetSocketAddress;
@@ -88,41 +88,41 @@ try (ServerSocketChannel server =
     server.bind(new InetSocketAddress("127.0.0.1", 8080));
 
     try (SocketChannel peer = server.accept()) {
-        // Đọc/ghi bytes qua peer.
+        // Read/write bytes through peer.
     }
 }
 ```
 
-Đây là **ví dụ ngắn về luồng API**, không phải demo tự kết thúc. `accept()` sẽ **chờ kết nối** nếu không có client; port 8080 có thể đang được sử dụng nên lệnh bind cũng có thể thất bại.
+This is a **short API-flow example**, not a self-terminating demo. `accept()` will **wait for a connection** if no client connects; port 8080 might also already be in use, causing bind to fail.
 
-### Trạng thái từng bước
+### Step-by-Step State
 
 **`open(family)`:**
 
-- Channel đã mở: `server.isOpen() == true`.
-- Chưa bind: `server.getLocalAddress() == null`.
-- Chưa thể gọi `accept()` hợp lệ; sẽ có `NotYetBoundException`.
-- Channel mới mặc định ở **blocking mode**.
+- Channel is open: `server.isOpen() == true`.
+- Unbound: `server.getLocalAddress() == null`.
+- Cannot validly call `accept()` yet; doing so throws `NotYetBoundException`.
+- Newly created channel defaults to **blocking mode**.
 
 **`bind(address, backlog)`:**
 
-- Gắn listening socket vào local address phù hợp family, ví dụ IPv4 loopback + port.
-- `backlog` là yêu cầu về độ dài hàng đợi pending connections; hành vi và giới hạn thực tế do implementation/OS quyết định.
-- Port bằng `0` yêu cầu OS cấp **ephemeral port**; sau khi bind, lấy port thật qua `getLocalAddress()`.
-- `bind(null)` có hành vi địa chỉ tự chọn theo hợp đồng từng loại socket; để bảo mật và tránh mơ hồ, nên chọn local bind address tường minh khi cần kiểm soát phạm vi kết nối.
+- Attaches the listening socket to a local address matching the family, e.g., IPv4 loopback + port.
+- `backlog` is the requested length of the pending connections queue; actual behavior and limits are decided by the implementation/OS.
+- Port `0` asks the OS to assign an **ephemeral port**; after binding, retrieve the actual port via `getLocalAddress()`.
+- `bind(null)` automatically chooses an address according to each socket type's contract; for security and to avoid ambiguity, choose an explicit local bind address when you need to control connection scope.
 
 **`accept()`:**
 
-- Ở blocking mode, chờ một kết nối tới; khi thành công trả về một **`SocketChannel` kết nối với client**, không phải chính listener.
-- Ở non-blocking mode, nếu chưa có kết nối chờ thì **trả về `null`** ngay.
-- `SocketChannel` được trả về ban đầu ở **blocking mode**, kể cả listener đang non-blocking.
-- Listener tiếp tục dùng để chấp nhận **những kết nối tiếp theo**.
+- In blocking mode, waits for an incoming connection; on success, returns a **`SocketChannel` connected to the client**, not the listener itself.
+- In non-blocking mode, if no connection is pending, it **returns `null`** immediately.
+- The returned `SocketChannel` is initially in **blocking mode**, even if the listener is non-blocking.
+- The listener continues to be used for accepting **subsequent connections**.
 
-**Quan trọng:** tạo channel **không** mở sẵn một cổng để client kết nối; chỉ khi **`bind` thành công** thì listener mới có local address/port hợp lệ.
+**Important:** Creating the channel **does not** open a port for clients to connect; only when **`bind` succeeds** does the listener have a valid local address/port.
 
-## 4. Kiểu địa chỉ phải tương ứng với family
+## 4. Address Type Must Match the Family
 
-`ProtocolFamily` và `SocketAddress` là hai phần của cùng một quyết định cấu hình.
+`ProtocolFamily` and `SocketAddress` are two parts of the same configuration decision.
 
 **IPv4 (Java 15+):**
 
@@ -135,9 +135,9 @@ try (ServerSocketChannel s =
 }
 ```
 
-Đây là đoạn minh họa, cần import `InetAddress`, `InetSocketAddress`, `StandardProtocolFamily`, `ServerSocketChannel` và xử lý ngoại lệ. IPv4 loopback là **`127.0.0.1`**, chỉ dành cho kết nối từ cùng máy khi chính sách mạng cho phép.
+This is an illustrative snippet requiring imports for `InetAddress`, `InetSocketAddress`, `StandardProtocolFamily`, `ServerSocketChannel`, and exception handling. IPv4 loopback is **`127.0.0.1`**, intended only for same-machine connections when network policy permits.
 
-**IPv6 (Java 15+ nếu platform hỗ trợ):**
+**IPv6 (Java 15+ if platform supports it):**
 
 ```java
 try (ServerSocketChannel s =
@@ -148,9 +148,9 @@ try (ServerSocketChannel s =
 }
 ```
 
-`::1` là IPv6 loopback. Nếu runtime tắt IPv6 hoặc nền tảng không hỗ trợ, `open(INET6)` có thể ném `UnsupportedOperationException`; `bind` cũng có thể thất bại do cấu hình mạng hoặc OS. **Không hứa đoạn này chạy trên mọi máy.**
+`::1` is the IPv6 loopback. If the runtime disables IPv6 or the platform does not support it, `open(INET6)` may throw `UnsupportedOperationException`; `bind` may also fail due to network or OS configuration. **Do not promise this snippet runs on every machine.**
 
-**Unix domain (Java 16+, tùy nền tảng):**
+**Unix domain (Java 16+, platform-dependent):**
 
 ```java
 try (ServerSocketChannel s =
@@ -160,23 +160,23 @@ try (ServerSocketChannel s =
 }
 ```
 
-Đây là **mã minh họa**, cần import `UnixDomainSocketAddress`, `StandardProtocolFamily` và `ServerSocketChannel`. Trên hệ thống thật, đường dẫn phải hợp lệ, thư mục phải tồn tại, và bạn phải quản lý việc dọn dẹp socket file khi không còn dùng. Việc đóng channel không có nghĩa **mọi nền tảng tự xóa pathname Unix-domain socket**. Không tùy tiện xóa một đường dẫn có thể thuộc tiến trình khác.
+This is **illustrative code**, requiring imports for `UnixDomainSocketAddress`, `StandardProtocolFamily`, and `ServerSocketChannel`. On real systems, the path must be valid, the parent directory must exist, and you must manage cleaning up the socket file when no longer needed. Closing the channel does not mean **every platform automatically deletes the Unix-domain socket pathname**. Do not arbitrarily delete a path that may belong to another process.
 
-**Không đem `UnixDomainSocketAddress` bind vào kênh `INET`**, cũng không đem một `InetSocketAddress` truyền vào channel `UNIX`. Điều kiện tương thích address/family được kiểm tra tại runtime; lỗi có thể là `UnsupportedAddressTypeException` hoặc một ngoại lệ I/O/socket phù hợp.
+**Do not bind a `UnixDomainSocketAddress` to an `INET` channel**, nor pass an `InetSocketAddress` to a `UNIX` channel. Address/family compatibility is checked at runtime; errors may be `UnsupportedAddressTypeException` or an appropriate I/O/socket exception.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: IPv4 loopback server và client
+## 5. Complete Java 17+ Program: IPv4 Loopback Server and Client
 
-Ví dụ dưới đây được viết để **chạy độc lập trong một tiến trình**. Nó không chiếm port cố định, không cần Internet, không cần Unix-domain socket và không cần tạo thread phụ:
+The example below is written to **run standalone in a single process**. It does not occupy a fixed port, requires no Internet access, requires no Unix-domain sockets, and spawns no extra threads:
 
-1. Mở listener **`ServerSocketChannel.open(INET)`**.
-2. Xác nhận listener chưa bind và `accept()` trước bind ném `NotYetBoundException`.
-3. Bind vào `127.0.0.1`, port `0`; OS cấp port tạm.
-4. Mở **`SocketChannel.open(INET)`** ở phía client rồi connect tới endpoint vừa bind.
-5. Listener chấp nhận kết nối và nhận `"ping"` từ client.
-6. Server trả về `"pong"` và client đọc lại.
-7. Mọi channel tự động đóng bằng **try-with-resources**.
+1. Opens a listener via **`ServerSocketChannel.open(INET)`**.
+2. Verifies the listener is unbound and that `accept()` before bind throws `NotYetBoundException`.
+3. Binds to `127.0.0.1`, port `0`; the OS assigns an ephemeral port.
+4. Opens **`SocketChannel.open(INET)`** on the client side and connects to the bound endpoint.
+5. The listener accepts the connection and receives `"ping"` from the client.
+6. The server replies `"pong"` and the client reads it back.
+7. All channels are closed automatically with **try-with-resources**.
 
-Lưu file **`ProtocolFamilyServerDemo.java`** bằng UTF-8:
+Save the file **`ProtocolFamilyServerDemo.java`** as UTF-8:
 
 ```java
 import java.io.EOFException;
@@ -259,14 +259,14 @@ public class ProtocolFamilyServerDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17+** (lệnh cũng tương thích nguyên tắc API Java 15 vì chỉ dùng `INET`):
+Compile and run with **JDK 17+** (the command is also compatible in principle with Java 15 APIs because it only uses `INET`):
 
 ```bash
 javac -encoding UTF-8 ProtocolFamilyServerDemo.java
 java ProtocolFamilyServerDemo
 ```
 
-**Đầu ra chính xác đã được kiểm chứng trên JDK 24 trong môi trường có IPv4 loopback:**
+**Exact output verified on JDK 24 in an environment with IPv4 loopback:**
 
 ```text
 open=true
@@ -280,53 +280,53 @@ serverReceived=ping
 clientReceived=pong
 ```
 
-### Giải thích kết quả
+### Explaining the Results
 
-- `open=true`: channel đã được tạo và mở thành công.
-- `initiallyBound=false`: `open` **không tự bind** địa chỉ.
-- `acceptBeforeBind=NotYetBoundException`: gọi `accept` trước `bind` là sai trạng thái.
-- `ipv4=true`: server đang bind địa chỉ loopback thuộc `Inet4Address`.
-- `portAssigned=true`: OS đã chọn port khác 0; chương trình không phải đoán hoặc hard-code port.
-- `accepted=true`: một TCP client thực sự kết nối được tới listener.
-- `acceptedBlocking=true`: accepted channel ban đầu ở blocking mode.
-- `serverReceived=ping` và `clientReceived=pong`: kênh truyền byte hai chiều thành công.
+- `open=true`: the channel was created and opened successfully.
+- `initiallyBound=false`: `open` **does not auto-bind** an address.
+- `acceptBeforeBind=NotYetBoundException`: calling `accept` before `bind` is an invalid state.
+- `ipv4=true`: the server bound an `Inet4Address` loopback address.
+- `portAssigned=true`: the OS selected a non-zero port; the program does not have to guess or hard-code a port.
+- `accepted=true`: a TCP client actually connected to the listener.
+- `acceptedBlocking=true`: the accepted channel starts in blocking mode.
+- `serverReceived=ping` and `clientReceived=pong`: bidirectional byte communication succeeded.
 
-### Vì sao phải dùng vòng lặp read/write?
+### Why Must Read/Write Loops Be Used?
 
-**TCP là byte stream, không phải datagram.** Một lần gọi `SocketChannel.write(ByteBuffer)` **không bảo đảm** ghi hết mọi byte; một lần `read` cũng không bảo đảm trả đủ một logical message.
+**TCP is a byte stream, not a datagram.** A single call to `SocketChannel.write(ByteBuffer)` **is not guaranteed** to write all bytes; a single `read` call is also not guaranteed to return a complete logical message.
 
-Trong chương trình, `send` lặp khi buffer vẫn còn byte. `receive` đọc **đúng `count` byte** và báo `EOFException` nếu peer đóng quá sớm. Đây chỉ là giao thức demo với message dài cố định 4 byte. Trong ứng dụng thật, phải có **message framing** (length-prefix hoặc delimiter có escape), giới hạn kích thước, timeouts và xử lý đọc/ghi từng phần.
+In the program, `send` loops while the buffer still has bytes. `receive` reads **exactly `count` bytes** and throws `EOFException` if the peer closes early. This is only a demo protocol with fixed 4-byte messages. In real applications, you must implement **message framing** (length-prefix or escaped delimiter), size limits, timeouts, and partial read/write handling.
 
-Nếu máy/container không cho bind hoặc dùng TCP loopback, chương trình có thể ném `IOException`; đó là giới hạn môi trường mạng, không phải bằng chứng API không tồn tại.
+If the machine/container forbids binding or using TCP loopback, the program may throw `IOException`; that is a network environment restriction, not proof the API does not exist.
 
-## 6. Lựa chọn INET, INET6 và UNIX theo yêu cầu
+## 6. Choosing Between INET, INET6, and UNIX by Requirement
 
-Một nguyên tắc quyết định:
+A decision guideline:
 
-| Bài toán | Family nên cân nhắc | Ghi chú |
+| Problem | Family to consider | Notes |
 | --- | --- | --- |
-| Server cần nghe **IPv4** rõ ràng | `INET` | Bind địa chỉ IPv4 cụ thể và kiểm tra firewall |
-| Server cần nghe **IPv6** | `INET6` | Kiểm tra OS hỗ trợ IPv6, địa chỉ và dual-stack policy |
-| IPC giữa tiến trình trên **cùng một máy** | `UNIX` từ JDK 16+ | Phù hợp khi nền tảng hỗ trợ Unix-domain stream socket |
-| Server cần tương thích API Internet mặc định | `open()` | Không cưỡng định family; behavior phụ thuộc provider/OS |
-| Server giao thức **UDP** | Không dùng `ServerSocketChannel` | Sử dụng `DatagramChannel.open(family)` |
-| Chạy trên JDK **15** | `INET`/`INET6` | **Không có `StandardProtocolFamily.UNIX` trong Java 15** |
+| Server needs to listen on **IPv4** explicitly | `INET` | Bind specific IPv4 address and check firewall |
+| Server needs to listen on **IPv6** | `INET6` | Check OS IPv6 support, address, and dual-stack policy |
+| IPC between processes on the **same machine** | `UNIX` from JDK 16+ | Appropriate when platform supports Unix-domain stream sockets |
+| Server needs default Internet API compatibility | `open()` | Does not enforce family; behavior depends on provider/OS |
+| **UDP** protocol server | Do not use `ServerSocketChannel` | Use `DatagramChannel.open(family)` |
+| Running on JDK **15** | `INET`/`INET6` | **No `StandardProtocolFamily.UNIX` in Java 15** |
 
-Unix-domain socket dùng pathname cục bộ và không có khái niệm IP port như TCP. Nó **không phải TCP qua loopback**: về mặt giao diện stream, hai loại tương tự nhau, nhưng hệ địa chỉ và các tùy chọn socket khác nhau. Nếu dùng IPC qua Unix-domain socket, ứng dụng cần quan tâm quyền truy cập filesystem path, directory ownership, cleanup path và giới hạn nền tảng.
+Unix-domain sockets use a local pathname and have no IP port concept like TCP. It is **not TCP over loopback**: in terms of the stream interface, the two look similar, but the addressing scheme and socket options differ. When using IPC over Unix-domain sockets, applications must handle filesystem path permissions, directory ownership, path cleanup, and platform limits.
 
-### JEP 380 không thay mốc Java 15 của open(ProtocolFamily)
+### JEP 380 Does Not Change the Java 15 Milestone of open(ProtocolFamily)
 
-Mốc thời gian chính xác:
+Accurate timeline:
 
-- **Java 15:** `ServerSocketChannel.open(ProtocolFamily)` và `SocketChannel.open(ProtocolFamily)` đã có; lựa chọn thực tế `INET`, `INET6`.
-- **Java 16 — JEP 380:** bổ sung `UNIX` và `UnixDomainSocketAddress`; các overload family-aware này từ đó có thể tạo Unix-domain stream sockets trên nền tảng hỗ trợ.
-- **Java 17+ đến hiện đại:** các API tiếp tục được hỗ trợ; phải kiểm tra cấu hình runtime cụ thể trước khi dùng `INET6` hoặc `UNIX`.
+- **Java 15:** `ServerSocketChannel.open(ProtocolFamily)` and `SocketChannel.open(ProtocolFamily)` are already present; practical choices are `INET` and `INET6`.
+- **Java 16 — JEP 380:** adds `UNIX` and `UnixDomainSocketAddress`; these family-aware overloads can henceforth create Unix-domain stream sockets on supported platforms.
+- **Java 17+ to modern:** these APIs continue to be supported; verify specific runtime configuration before using `INET6` or `UNIX`.
 
-**Không trích JEP 380 để kết luận `open(ProtocolFamily)` chỉ mới xuất hiện ở Java 16.** Hai mốc liên quan nhau nhưng là **hai phần khác nhau của API**.
+**Do not cite JEP 380 to conclude that `open(ProtocolFamily)` first appeared in Java 16.** The two milestones are related, but they are **two different parts of the API**.
 
-## 7. Blocking và non-blocking với Selector
+## 7. Blocking and Non-Blocking with Selector
 
-`ServerSocketChannel` là một `SelectableChannel`. Mặc định:
+`ServerSocketChannel` is a `SelectableChannel`. By default:
 
 ```java
 ServerSocketChannel server =
@@ -335,9 +335,9 @@ ServerSocketChannel server =
 System.out.println(server.isBlocking()); // true
 ```
 
-Đoạn trên chỉ minh họa trạng thái, cần đóng channel sau khi dùng. Khi server ở blocking mode và đã bind, `accept()` có thể chờ vô hạn tới khi client kết nối (hoặc lỗi/đóng channel).
+The snippet above only illustrates state; remember to close the channel after use. When the server is in blocking mode and bound, `accept()` can block indefinitely until a client connects (or an error/close occurs).
 
-Nếu xây event loop dùng `Selector`, chuyển listener sang non-blocking trước khi đăng ký:
+If building an event loop with `Selector`, switch the listener to non-blocking before registering:
 
 ```java
 try (ServerSocketChannel server =
@@ -350,169 +350,169 @@ try (ServerSocketChannel server =
 
     int readyCount = selector.select(1000);
     if (readyCount > 0) {
-        // Duyệt selectedKeys và xử lý OP_ACCEPT, rồi accept.
+        // Iterate selectedKeys and handle OP_ACCEPT, then accept.
     }
 }
 ```
 
-Đây là **mã minh họa về cách cấu hình NIO**, cần import `Selector`, `SelectionKey`, `ServerSocketChannel`, `StandardProtocolFamily`, `InetSocketAddress`. Chương trình hoàn chỉnh ở mục 5 sử dụng blocking mode để giữ code dễ học.
+This is **illustrative code showing NIO configuration** and requires imports for `Selector`, `SelectionKey`, `ServerSocketChannel`, `StandardProtocolFamily`, and `InetSocketAddress`. The complete program in section 5 uses blocking mode to keep the code easy to study.
 
-Quan trọng:
+Important:
 
-1. `ServerSocketChannel.validOps()` hỗ trợ **`SelectionKey.OP_ACCEPT`**, không phải `OP_READ`/`OP_WRITE` để truyền dữ liệu trên listener.
-2. Nếu listener **non-blocking** và chưa có kết nối đến, `accept()` trả **`null`**.
-3. Khi `accept` thành công, `SocketChannel` được trả về **blocking**, kể cả listener non-blocking. Để đăng ký accepted channel cho `OP_READ`/`OP_WRITE`, cần gọi `accepted.configureBlocking(false)` trước.
-4. `Selector.select(timeout)` là **thời gian chờ sự kiện** của selector; không phải thay thế cho application-level timeout, flow control hoặc giới hạn thời gian của toàn bộ request.
-5. Khi một `SelectionKey` đã được xử lý, event loop phải quản lý và xóa selected-key entry đúng cách. Mẫu rút gọn ở trên không tự xử lý đầy đủ vòng đời connection.
+1. `ServerSocketChannel.validOps()` supports **`SelectionKey.OP_ACCEPT`**, not `OP_READ`/`OP_WRITE` for transferring data on the listener.
+2. If the listener is **non-blocking** and no connection has arrived, `accept()` returns **`null`**.
+3. When `accept` succeeds, the returned `SocketChannel` is **blocking**, even if the listener is non-blocking. To register the accepted channel for `OP_READ`/`OP_WRITE`, call `accepted.configureBlocking(false)` first.
+4. `Selector.select(timeout)` is the selector's **event wait timeout**; it is not a substitute for application-level timeouts, flow control, or overall request deadlines.
+5. Once a `SelectionKey` is processed, the event loop must properly manage and remove the selected-key entry. The abbreviated pattern above does not handle the full connection lifecycle on its own.
 
-Đối với chương trình chỉ có một listener và một client, blocking mode thường dễ hiểu hơn. Selector phù hợp khi cần multiplex nhiều kết nối bằng non-blocking I/O.
+For a program with only one listener and one client, blocking mode is generally simpler to follow. Selector is appropriate when you need to multiplex many connections using non-blocking I/O.
 
-## 8. Socket options và socket() không giống nhau giữa các family
+## 8. Socket Options and socket() Differ Across Families
 
-`ServerSocketChannel` có các API:
+`ServerSocketChannel` has the APIs:
 
 ```java
 server.supportedOptions();
 server.setOption(StandardSocketOptions.SO_RCVBUF, 64 * 1024);
 ```
 
-Đây là mã minh họa, cần có `server` và import `java.net.StandardSocketOptions`. **Không mặc định mọi socket family đều hỗ trợ cùng một tập option**.
+This is illustrative code requiring a `server` instance and importing `java.net.StandardSocketOptions`. **Do not assume every socket family supports the exact same set of options.**
 
-Theo Javadoc hiện đại:
+According to the modern Javadoc:
 
-| Family | Một số option thông thường có thể hỗ trợ |
+| Family | Typical options that may be supported |
 | --- | --- |
 | Internet `INET`/`INET6` | `SO_RCVBUF`, `SO_REUSEADDR` |
 | Unix-domain `UNIX` | `SO_RCVBUF` |
-| Provider khác | Có thể có thêm tùy chọn implementation-specific |
+| Other providers | May include implementation-specific options |
 
-Nếu ứng dụng cần một option cụ thể, có thể kiểm tra **`supportedOptions()`** và xử lý `UnsupportedOperationException` khi không được hỗ trợ; đừng đơn giản ép mọi channel dùng chung một cấu hình. Các option thuộc **listening socket** cũng không mặc định tương đương mọi option của accepted `SocketChannel`.
+If an application needs a specific option, check **`supportedOptions()`** and handle `UnsupportedOperationException` when unsupported; do not simply force every channel to use the same configuration. Options belonging to the **listening socket** also do not default to being identical to all options of an accepted `SocketChannel`.
 
-Một khác biệt đáng chú ý:
+One notable difference:
 
 ```java
 java.net.ServerSocket traditional = server.socket();
 ```
 
-Với channel Internet, `socket()` trả một `ServerSocket` tương ứng để dùng API socket truyền thống. Nhưng đối với **Unix-domain `ServerSocketChannel`**, phương thức `socket()` **có thể ném `UnsupportedOperationException`** theo hợp đồng API; không được cho rằng `java.net.ServerSocket` đại diện được mọi family.
+For an Internet channel, `socket()` returns a corresponding `ServerSocket` for using the traditional socket API. However, for a **Unix-domain `ServerSocketChannel`**, `socket()` **may throw `UnsupportedOperationException`** per the API contract; do not assume `java.net.ServerSocket` can represent every family.
 
-Trong code mới dùng NIO, ưu tiên thao tác trực tiếp trên `ServerSocketChannel`, `bind`, `accept` và `setOption` thay vì ép qua `socket()` nếu không cần.
+In new NIO code, prefer operating directly on `ServerSocketChannel`, `bind`, `accept`, and `setOption` rather than going through `socket()` unnecessarily.
 
-## 9. Các ngoại lệ đáng quan tâm
+## 9. Notable Exceptions
 
-| Thao tác/tình huống | Lỗi/ngoại lệ có thể gặp | Cách xử lý |
+| Operation/scenario | Possible error/exception | How to handle |
 | --- | --- | --- |
-| `open(null)` | `NullPointerException` | Không truyền `null` làm `ProtocolFamily` |
-| Family không được runtime/provider hỗ trợ | `UnsupportedOperationException` | Kiểm tra nền tảng, phiên bản JDK và lựa chọn fallback **có chủ đích** |
-| Lỗi tài nguyên/OS khi `open` | `IOException` | Kiểm tra socket resource, quyền và cấu hình |
-| `accept()` trước `bind()` | `NotYetBoundException` | Gọi `bind` trước |
-| `bind` khi đã bind | `AlreadyBoundException` | Quản lý rõ một lần bind và vòng đời channel |
-| Bind vào port đang sử dụng | Thường `BindException` | Chọn port hợp lệ, kiểm tra listener khác |
-| Address không tương thích family | `UnsupportedAddressTypeException` hoặc lỗi socket/I/O tương ứng | Dùng đúng `InetSocketAddress` hoặc `UnixDomainSocketAddress` |
-| `accept` sau `close` | `ClosedChannelException` | Không dùng lại channel đã đóng |
-| Thread khác đóng channel lúc đang accept | `AsynchronousCloseException` | Xử lý kết thúc vòng đời thay vì retry mù quáng |
-| Thread hiện tại bị interrupt trong blocking accept | `ClosedByInterruptException` theo hợp đồng | Giữ đúng chính sách hủy/interrupt |
-| Server non-blocking chưa có pending connection | **`accept()==null`** | Không coi `null` là lỗi mất kết nối |
+| `open(null)` | `NullPointerException` | Do not pass `null` as `ProtocolFamily` |
+| Family unsupported by runtime/provider | `UnsupportedOperationException` | Check platform, JDK version, and choose an **intentional** fallback |
+| OS/resource failure on `open` | `IOException` | Check socket resources, permissions, and configuration |
+| `accept()` before `bind()` | `NotYetBoundException` | Call `bind` first |
+| `bind` when already bound | `AlreadyBoundException` | Manage single bind and channel lifecycle clearly |
+| Bind to a port already in use | Usually `BindException` | Choose a valid port, check other listeners |
+| Address incompatible with family | `UnsupportedAddressTypeException` or corresponding socket/I/O error | Use the right `InetSocketAddress` or `UnixDomainSocketAddress` |
+| `accept` after `close` | `ClosedChannelException` | Do not reuse a closed channel |
+| Another thread closes channel during `accept` | `AsynchronousCloseException` | Handle lifecycle termination instead of blindly retrying |
+| Current thread interrupted during blocking accept | `ClosedByInterruptException` per contract | Maintain proper cancellation/interrupt policy |
+| Non-blocking server has no pending connection | **`accept()==null`** | Do not treat `null` as a disconnect error |
 
-Cần bắt ngoại lệ ở mức **đúng ý nghĩa**, không dùng một `catch(Exception)` chung rồi trả về “không hỗ trợ IPv6” cho tất cả lỗi. Đặc biệt:
+Catch exceptions at the **semantically accurate level**; do not use a broad `catch(Exception)` and report “IPv6 not supported” for all failures. Specifically:
 
-- `UnsupportedOperationException` khi `open(INET6)` báo một family không được provider hỗ trợ.
-- `IOException` khi `bind` có thể phản ánh port đã dùng, quyền hạn, cấu hình địa chỉ hoặc mạng.
-- `NotYetBoundException` là lỗi **thứ tự sử dụng API**, không phải “TCP server chưa có client”.
+- `UnsupportedOperationException` on `open(INET6)` signals that the provider does not support that family.
+- `IOException` on `bind` can reflect a port already in use, permissions, address configuration, or network issues.
+- `NotYetBoundException` is an **API ordering error**, not “the TCP server has no clients yet”.
 
-## 10. Phạm vi mạng và bảo mật khi bind
+## 10. Network Scope and Security When Binding
 
-Việc chọn `ProtocolFamily` không tự mang tới TLS, authentication hay firewall rules. **Bind address** quyết định mức độ socket được công bố trong phạm vi mạng, kết hợp chính sách OS/firewall.
+Choosing `ProtocolFamily` does not automatically bring TLS, authentication, or firewall rules. The **bind address** determines how broadly the socket is exposed on the network, combined with OS/firewall policy.
 
-Ví dụ:
+Examples:
 
-| Địa chỉ bind | Ý nghĩa thường gặp |
+| Bind address | Typical meaning |
 | --- | --- |
-| `127.0.0.1` | IPv4 loopback, chỉ nhận kết nối cục bộ |
-| `0.0.0.0` | IPv4 wildcard, có thể nghe trên mọi giao diện IPv4 phù hợp |
+| `127.0.0.1` | IPv4 loopback; accepts only local connections |
+| `0.0.0.0` | IPv4 wildcard; may listen on all eligible IPv4 interfaces |
 | `::1` | IPv6 loopback |
-| `::` | IPv6 wildcard, phạm vi tiếp cận còn tùy dual-stack/firewall |
-| Unix-domain pathname | IPC cục bộ theo đường dẫn; kiểm tra ownership, permissions, symlink/path collision |
+| `::` | IPv6 wildcard; reachability also depends on dual-stack/firewall |
+| Unix-domain pathname | Local IPC by path; check ownership, permissions, symlink/path collisions |
 
-**Không mở server lên `0.0.0.0` hoặc `::` chỉ để “thử cho chạy”** nếu dịch vụ không được phép tiếp nhận kết nối từ ngoài máy. Bài chạy ở mục 5 dùng **IPv4 loopback** để tránh công bố cổng ra mạng ngoài.
+**Do not open a server on `0.0.0.0` or `::` just to “make it work”** if the service is not supposed to accept connections from outside the machine. The runnable example in section 5 uses **IPv4 loopback** to avoid exposing a port to external networks.
 
-Khi đưa vào sản phẩm, cần bổ sung theo yêu cầu:
+When moving to production, add as required:
 
-- Giới hạn nguồn kết nối bằng firewall/network policies hoặc lựa chọn địa chỉ bind tường minh.
-- **TLS** cho các kết nối cần bí mật/toàn vẹn trên TCP/IP; family `INET`/`INET6` không tự bật TLS.
-- Authentication/authorization cấp ứng dụng, hạn chế số kết nối, timeout và kích thước message.
-- Không đọc một TCP stream như “mỗi read là một message”; phải có framing.
-- Tài nguyên luôn được đóng: listener, accepted channels, selector và buffer theo vòng đời.
-- Với Unix-domain socket, kiểm soát **path, owner, permissions, cleanup và khả năng process lạ truy cập pathname**; IPC cục bộ không tự làm mọi client đáng tin.
+- Restrict connection sources using firewall/network policies or explicit bind addresses.
+- **TLS** for connections needing confidentiality/integrity over TCP/IP; `INET`/`INET6` families do not enable TLS automatically.
+- Application-level authentication/authorization, connection count limits, timeouts, and message size limits.
+- Do not read a TCP stream as “each read is a message”; framing is required.
+- Always close resources: listener, accepted channels, selector, and buffers according to lifecycle.
+- With Unix-domain sockets, control **path, owner, permissions, cleanup, and unauthorized process access to the pathname**; local IPC does not make every client trustworthy.
 
-## 11. Checklist chọn family cho server
+## 11. Checklist for Choosing a Server Family
 
-- [ ] Xác định dịch vụ là **TCP stream** hay **UDP datagram**. Nếu UDP, không chọn `ServerSocketChannel`.
-- [ ] Xác định rõ requirement **IPv4, IPv6 hay local Unix-domain IPC**.
-- [ ] Nếu cần Java 15: chỉ dùng `INET`/`INET6` với overload này; `UNIX` cần **JDK 16+**.
-- [ ] Kiểm tra runtime/provider hỗ trợ family, đặc biệt IPv6 hoặc Unix-domain.
-- [ ] Tạo listener với `ServerSocketChannel.open(family)` và **bind trước accept**.
-- [ ] Chọn local address tường minh nếu cần giới hạn phạm vi truy cập; dùng port 0 cho demo hoặc test.
-- [ ] Đọc lại `getLocalAddress()` khi cần biết port OS đã cấp.
-- [ ] Dùng `try-with-resources` để đóng socket và connection đúng cách.
-- [ ] Khi dùng non-blocking selector, đăng ký **`OP_ACCEPT`**, xử lý `accept()==null`, đổi accepted channel sang non-blocking nếu cần.
-- [ ] Kiểm tra `supportedOptions()` thay vì giả định cùng option trên INET/UNIX.
-- [ ] Không giả định IPv6 socket hỗ trợ dual-stack y hệt mọi nền tảng.
-- [ ] Định nghĩa timeouts, framing, validation và resource limits ở tầng ứng dụng.
-- [ ] Kiểm thử trên hệ điều hành/JDK/runtime image triển khai thật, không chỉ trên máy dev.
+- [ ] Determine whether the service is a **TCP stream** or **UDP datagram**. If UDP, do not choose `ServerSocketChannel`.
+- [ ] Clearly define the requirement: **IPv4, IPv6, or local Unix-domain IPC**.
+- [ ] If targeting Java 15: only use `INET`/`INET6` with this overload; `UNIX` requires **JDK 16+**.
+- [ ] Verify runtime/provider support for the family, especially IPv6 or Unix-domain.
+- [ ] Create the listener with `ServerSocketChannel.open(family)` and **bind before accept**.
+- [ ] Choose an explicit local address if access scope must be limited; use port 0 for demos or tests.
+- [ ] Read back `getLocalAddress()` when you need the OS-assigned port.
+- [ ] Use `try-with-resources` to close sockets and connections properly.
+- [ ] When using a non-blocking selector, register **`OP_ACCEPT`**, handle `accept()==null`, and switch accepted channels to non-blocking if needed.
+- [ ] Inspect `supportedOptions()` instead of assuming identical options across INET/UNIX.
+- [ ] Do not assume IPv6 sockets support dual-stack identically on every platform.
+- [ ] Define application-layer timeouts, framing, validation, and resource limits.
+- [ ] Test on the real deployment OS/JDK/runtime image, not just on a dev machine.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| `open(ProtocolFamily)` mới xuất hiện ở Java 16 | Phương thức có từ **Java 15**; **UNIX family** mới có từ Java 16 |
-| `INET` = TCP và `INET6` = UDP | `INET`/`INET6` phân biệt IPv4/IPv6; ServerSocketChannel là stream socket |
-| `open(INET)` tự bind vào port | Phải gọi `bind(...)` |
-| Có channel mở là `accept` được | Chưa bind sẽ ném `NotYetBoundException` |
-| `SocketChannel.accept` tạo listener | `accept` là phương thức trên `ServerSocketChannel`, trả về `SocketChannel` |
-| `INET6` luôn chỉ nhận IPv6 | Chính sách dual-stack/platform cần được kiểm chứng |
-| `open(UNIX)` có thể bind `InetSocketAddress` | Dùng `UnixDomainSocketAddress` với Unix-domain channel |
-| `socket()` hỗ trợ mọi family | Với Unix-domain channel, API có thể ném `UnsupportedOperationException` |
-| Listener non-blocking trả accepted channel non-blocking | Accepted channel ban đầu vẫn **blocking** |
-| Non-blocking `accept` chưa có connection sẽ treo | Nó trả `null`; cần xử lý đúng |
-| `read(ByteBuffer)` trả đúng một message | TCP là byte stream; cần framing và đọc/ghi từng phần |
-| Chọn `INET` đã tự bảo mật traffic | Chưa có TLS hay authorization; bind và mạng vẫn cần được cấu hình |
+| `open(ProtocolFamily)` first appeared in Java 16 | The method has existed since **Java 15**; the **UNIX family** arrived in Java 16 |
+| `INET` = TCP and `INET6` = UDP | `INET`/`INET6` distinguish IPv4/IPv6; ServerSocketChannel is a stream socket |
+| `open(INET)` automatically binds to a port | You must call `bind(...)` |
+| An open channel can immediately call `accept` | Unbound channels throw `NotYetBoundException` |
+| `SocketChannel.accept` creates a listener | `accept` is a method on `ServerSocketChannel` returning a `SocketChannel` |
+| `INET6` always accepts only IPv6 | Dual-stack/platform policies must be verified |
+| `open(UNIX)` can bind `InetSocketAddress` | Use `UnixDomainSocketAddress` with Unix-domain channels |
+| `socket()` supports all families | For Unix-domain channels, the API may throw `UnsupportedOperationException` |
+| A non-blocking listener returns non-blocking accepted channels | Accepted channels start **blocking** |
+| Non-blocking `accept` with no connections hangs | It returns `null`; handle it properly |
+| `read(ByteBuffer)` returns exactly one message | TCP is a byte stream; framing and partial read/write handling are needed |
+| Choosing `INET` secures traffic automatically | There is no TLS or authorization yet; bind and network still need configuration |
 
-## 13. Bài tập và đáp án
+## 13. Exercises and Answers
 
-**Bài 1.** Một ứng dụng bắt buộc chạy **JDK 15**. Có thể viết `ServerSocketChannel.open(StandardProtocolFamily.INET)` không? Có thể viết `open(StandardProtocolFamily.UNIX)` không?
+**Exercise 1.** An application is required to run on **JDK 15**. Can you write `ServerSocketChannel.open(StandardProtocolFamily.INET)`? Can you write `open(StandardProtocolFamily.UNIX)`?
 
-**Bài 2.** Server gọi `open(INET)`, rồi `accept()` ngay mà chưa gọi `bind()`. Điều gì xảy ra?
+**Exercise 2.** A server calls `open(INET)` and then immediately calls `accept()` without calling `bind()`. What happens?
 
-**Bài 3.** Một chương trình dùng `ServerSocketChannel.open(INET6)` trên máy không hỗ trợ IPv6. API có thể báo gì và ứng dụng nên làm gì?
+**Exercise 3.** A program uses `ServerSocketChannel.open(INET6)` on a machine that does not support IPv6. What might the API report and what should the application do?
 
-**Bài 4.** Một server bind `127.0.0.1:0`. Lấy port thật ở đâu và port 0 có nghĩa server sẽ nghe ở port 0 không?
+**Exercise 4.** A server binds `127.0.0.1:0`. Where do you get the actual port, and does port 0 mean the server listens on port 0?
 
-**Bài 5.** Server đã chuyển sang non-blocking mode và gọi `accept()` nhưng không có pending connection. Kết quả là gì?
+**Exercise 5.** The server has been switched to non-blocking mode and calls `accept()` when there is no pending connection. What is the result?
 
-**Bài 6.** Một listener non-blocking nhận được một `SocketChannel`. Muốn dùng `Selector` để theo dõi đọc/ghi trên accepted channel, cần chú ý điều gì?
+**Exercise 6.** A non-blocking listener receives a `SocketChannel`. If you want to use `Selector` to monitor reads/writes on the accepted channel, what must you watch out for?
 
-**Bài 7.** Một team muốn dùng `ServerSocketChannel` để nhận UDP datagram cho dịch vụ telemetry. Có đúng API không?
+**Exercise 7.** A team wants to use `ServerSocketChannel` to receive UDP datagrams for a telemetry service. Is that the right API?
 
-**Bài 8.** Một dịch vụ dùng Unix-domain socket với đường dẫn `/tmp/demo.sock`. Chỉ cần đóng `ServerSocketChannel` là mọi hệ điều hành sẽ tự xóa đường dẫn và bảo đảm không ai khác truy cập được chứ?
+**Exercise 8.** A service uses a Unix-domain socket with path `/tmp/demo.sock`. Does simply closing `ServerSocketChannel` guarantee every OS deletes the path and prevents anyone else from accessing it?
 
-**Đáp án:**
+**Answers:**
 
-1. `open(INET)` **có**, vì overload có từ Java 15. `StandardProtocolFamily.UNIX` **không** có trong JDK 15; cần Java 16+ và nền tảng hỗ trợ.
-2. `accept()` ném **`NotYetBoundException`**. Phải bind local address trước.
-3. Có thể `UnsupportedOperationException` do family không được hỗ trợ. Cần chẩn đoán môi trường, yêu cầu IPv6 và chọn fallback **chủ đích**, không âm thầm đổi family nếu trái hợp đồng.
-4. Sau bind, gọi `(InetSocketAddress) server.getLocalAddress()`, rồi `getPort()`. Port 0 là yêu cầu **OS chọn ephemeral port**, không phải cổng lắng nghe cố định bằng 0.
-5. Trả về **`null`**, không phải block vô hạn; cần đợi sự kiện bằng Selector hoặc cơ chế phù hợp.
-6. Accepted channel ban đầu **blocking**, phải `configureBlocking(false)` trước khi đăng ký `OP_READ`/`OP_WRITE` với `Selector`.
-7. Không. Dùng `DatagramChannel` hoặc `DatagramSocket` cho UDP; `ServerSocketChannel` là stream listening channel.
-8. Không. Cần kiểm tra chính sách filesystem/OS, quyền truy cập, owner và quản lý cleanup pathname an toàn; **không** giả định close tự xóa socket file trên mọi nền tảng.
+1. `open(INET)` **yes**, because the overload has existed since Java 15. `StandardProtocolFamily.UNIX` **no**, it does not exist in JDK 15; it requires Java 16+ and platform support.
+2. `accept()` throws **`NotYetBoundException`**. You must bind a local address first.
+3. It may throw `UnsupportedOperationException` because the family is unsupported. Diagnose the environment, check IPv6 requirements, and choose an **intentional** fallback rather than silently switching families if doing so violates the contract.
+4. After binding, call `(InetSocketAddress) server.getLocalAddress()`, then `getPort()`. Port 0 requests that the **OS pick an ephemeral port**, not a fixed listening port of 0.
+5. It returns **`null`**, rather than blocking indefinitely; wait for events using a Selector or appropriate mechanism.
+6. The accepted channel starts **blocking**; you must call `configureBlocking(false)` before registering `OP_READ`/`OP_WRITE` with `Selector`.
+7. No. Use `DatagramChannel` or `DatagramSocket` for UDP; `ServerSocketChannel` is a stream listening channel.
+8. No. Check filesystem/OS policy, access permissions, ownership, and manage pathname cleanup safely; do **not** assume close deletes the socket file on all platforms.
 
-## Tài liệu tham khảo hiện hành
+## Current Reference Documentation
 
-- [Oracle Java SE 26 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): `open(ProtocolFamily)` (`@since 15`), `bind`, `accept`, `getLocalAddress`, options và non-blocking semantics.
+- [Oracle Java SE 26 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): `open(ProtocolFamily)` (`@since 15`), `bind`, `accept`, `getLocalAddress`, options, and non-blocking semantics.
 - [Oracle Java SE 26 — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET`, `INET6`, `UNIX` (`@since 16`).
-- [Oracle Java SE 26 — SocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html): client channel theo family, `connect`, `read`, `write`.
-- [Oracle Java SE 26 — SelectorProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/spi/SelectorProvider.html): provider mặc định và `openServerSocketChannel(ProtocolFamily)`.
-- [Oracle Java SE 26 — UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/UnixDomainSocketAddress.html): kiểu địa chỉ Unix-domain từ Java 16.
-- [OpenJDK — JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380): bổ sung Unix-domain stream sockets ở Java 16.
-- [Oracle Java SE 15 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): mốc giới thiệu overload `open(ProtocolFamily)` tại Java 15.
+- [Oracle Java SE 26 — SocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html): family-based client channel, `connect`, `read`, `write`.
+- [Oracle Java SE 26 — SelectorProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/spi/SelectorProvider.html): default provider and `openServerSocketChannel(ProtocolFamily)`.
+- [Oracle Java SE 26 — UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/UnixDomainSocketAddress.html): Unix-domain address type from Java 16.
+- [OpenJDK — JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380): adds Unix-domain stream sockets in Java 16.
+- [Oracle Java SE 15 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): milestone introducing the `open(ProtocolFamily)` overload in Java 15.

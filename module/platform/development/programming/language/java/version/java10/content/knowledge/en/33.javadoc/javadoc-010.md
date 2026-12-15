@@ -1,52 +1,52 @@
-# Java 10 — Javadoc: Tài nguyên HTML trong thư mục `doc-files`
+# Java 10 — Javadoc: HTML Resources in the `doc-files` Directory
 
-## 1. Bài học tập trung vào điều gì?
+## 1. What Does This Lesson Focus On?
 
-Khi một Java library có tài liệu chi tiết hơn vài đoạn comment trên class hoặc method — ví dụ **hướng dẫn sử dụng, sơ đồ, giải thích thuật toán, quy ước dữ liệu, mô tả luồng xử lý hoặc ví dụ dài** — có thể đặt **trang HTML bổ sung** trong thư mục có tên chính xác là **`doc-files`** nằm dưới source directory của package.
+When a Java library requires documentation more detailed than a few paragraphs in a class or method comment — such as **usage guides, diagrams, algorithm explanations, data conventions, processing flows, or long examples** — you can place **additional HTML pages** inside a directory named literally **`doc-files`** beneath the package's source directory.
 
-**Điểm nhấn của Java 10:** bản cập nhật **JDK-8185985** trong JDK 10 bổ sung khả năng của **Standard Doclet**: các tệp HTML trong `doc-files` được xử lý thành những trang tài liệu có **header, footer và navigation** phù hợp với các trang API Javadoc, thay vì chỉ sao chép nguyên tệp như một asset thô. Các **Javadoc comment tags thích hợp bên trong HTML** cũng được xử lý.
+**Java 10 highlight:** enhancement **JDK-8185985** in JDK 10 added a capability to the **Standard Doclet**: HTML files inside `doc-files` are processed into documentation pages with **headers, footers, and navigation** matching Javadoc API pages, instead of merely being copied verbatim as raw assets. Appropriate **Javadoc comment tags inside the HTML** are also processed.
 
-Khả năng này **vẫn còn áp dụng trong JDK hiện đại**. Theo **JavaDoc Documentation Comment Specification của JDK 25**:
+This capability **still applies in modern JDKs**. According to the **JavaDoc Documentation Comment Specification for JDK 25**:
 
-- Tài liệu bổ sung có thể nằm trong `doc-files/*.html` (và `*.md` trên các JDK mới hỗ trợ Markdown).
-- Đối với HTML, nội dung của phần tử **`<main>`**, hoặc **`<body>` nếu không có `<main>`**, được xử lý như nội dung Javadoc truyền thống.
-- Trang HTML độc lập trong `doc-files` nên bắt đầu với heading cấp **`<h1>`**.
-- JavaDoc chuẩn tạo vỏ trang, điều hướng và áp dụng các tags phù hợp.
-- Các assets phụ trợ như SVG/PNG/text có thể được chép cùng trang theo các quy tắc của Standard Doclet.
+- Supplementary documentation can reside in `doc-files/*.html` (and `*.md` on newer JDKs supporting Markdown).
+- For HTML, the content of the **`<main>`** element — or **`<body>` if `<main>` is absent** — is processed like a traditional Javadoc comment.
+- Standalone HTML pages in `doc-files` should start with an **`<h1>`** heading.
+- Standard JavaDoc generates the page shell, navigation, and processes appropriate tags.
+- Supporting assets such as SVG/PNG/text files can be copied alongside the page per Standard Doclet rules.
 
-**Mục tiêu của bài:** tạo một trang HTML `doc-files/guide.html`, liên kết từ `package-info.java` và class `Widget`, tham chiếu ngược tới Java API bằng `{@link ...}`, chép SVG vào output và tự kiểm tra kết quả sau khi chạy `javadoc`.
+**Lesson goal:** create an HTML page `doc-files/guide.html`, link to it from `package-info.java` and class `Widget`, link back to the Java API using `{@link ...}`, copy an SVG into output, and verify the result programmatically after running `javadoc`.
 
-Bài học sử dụng API và công cụ còn được hỗ trợ trên JDK 17+, đã thực nghiệm với **OpenJDK 24.0.2**; các tính năng hiện đại như Markdown trong `doc-files` được phân biệt đúng phiên bản, không coi là tính năng Java 10 ban đầu.
+This lesson uses APIs and tools still supported on JDK 17+, verified with **OpenJDK 24.0.2**; modern features like Markdown in `doc-files` are attributed to their proper versions rather than treated as initial Java 10 features.
 
-## 2. Khi nào cần một trang HTML riêng?
+## 2. When Do You Need a Separate HTML Page?
 
-Javadoc comments của một class/method nên tập trung vào **contract, hành vi, tham số, giá trị trả về, ngoại lệ và các ràng buộc quan trọng**. Nếu cố nhét cả một hướng dẫn dài vào comment của method, phần tài liệu sinh ra khó đọc và khó bảo trì.
+Javadoc comments on classes/methods should focus on **contracts, behavior, parameters, return values, exceptions, and key constraints**. Trying to cram an entire multi-step guide into a method comment makes the generated docs hard to read and maintain.
 
-`doc-files` phù hợp khi cần:
+`doc-files` fits when you need:
 
-1. **User guide** của package: ví dụ cấu hình và cách sử dụng library qua nhiều bước.
-2. **Hướng dẫn kiến trúc**: pipeline, data flow, state machine và sequence diagrams.
-3. **Quy ước file/protocol** có các ví dụ HTML, bảng, hình minh họa.
-4. **Compatibility notes** dài, nhiều tình huống và link tới các API liên quan.
-5. **Danh sách ví dụ** và tài nguyên bổ trợ cần xuất hiện bên cạnh API docs.
-6. **Các hình SVG/PNG** được trang tài liệu hoặc API comment nhúng vào.
-7. **Tài liệu dành riêng cho package** thay vì bắt người đọc mở một site khác.
+1. A package **user guide**: configuration and multi-step library usage examples.
+2. **Architecture guides**: pipelines, data flows, state machines, and sequence diagrams.
+3. **File/protocol conventions** with HTML examples, tables, and diagrams.
+4. Long **compatibility notes** covering many scenarios with links to related APIs.
+5. **Example catalogs** and supporting resources published alongside API docs.
+6. **SVG/PNG images** embedded in documentation pages or API comments.
+7. **Package-specific guides** without forcing readers onto a separate website.
 
-Ví dụ: Javadoc của `Widget.render(String)` chỉ cần nói phương thức chuẩn hóa text thế nào, còn `doc-files/guide.html` có thể giải thích luồng xử lý và cho liên kết tới ví dụ minh họa.
+For example, `Widget.render(String)` Javadoc only needs to state how the method normalizes text, while `doc-files/guide.html` can explain the overall pipeline and link to illustrative examples.
 
-### 2.1. Điều mà `doc-files` không làm
+### 2.1. What `doc-files` Does Not Do
 
-- Không thay thế `javac` hoặc đơn vị biên dịch Java.
-- Không biến một tệp HTML thành một class/method trong Java.
-- Không tự tạo liên kết điều hướng tới **mọi** tài nguyên nếu bạn không đưa link từ tài liệu đã được truy cập.
-- Không tự đóng gói HTML vào Java runtime JAR nếu build tool không được cấu hình sao chép.
-- Không phải một thư mục để lưu trữ mọi loại dữ liệu nội bộ hoặc bí mật.
-- Không thay thế tài liệu package bằng `package-info.java` khi mục đích chỉ là mô tả package ngắn.
-- Không bảo đảm JavaScript hoặc arbitrary HTML của người viết là an toàn.
+- Does not replace `javac` or Java compilation units.
+- Does not turn an HTML file into a Java class or method.
+- Does not automatically add navigation links to **every** asset unless you place links from reachable documentation.
+- Does not automatically bundle HTML into the Java runtime JAR unless the build tool is configured to copy it.
+- Is not a dump directory for arbitrary internal data or secrets.
+- Does not replace `package-info.java` when only a short package description is needed.
+- Does not guarantee that author-written JavaScript or arbitrary HTML is safe.
 
-## 3. Tại sao phải đặt đúng thư mục `doc-files`?
+## 3. Why Must It Be Placed in the Exact `doc-files` Directory?
 
-Đối với source layout phổ biến:
+In a standard source layout:
 
 ```text
 project/
@@ -63,37 +63,37 @@ project/
               flow.svg
 ```
 
-`doc-files` là **con của source package directory `com/acme/docs`**. Standard Doclet duyệt package được yêu cầu document và xử lý `doc-files` tương ứng.
+`doc-files` is a **direct child of the source package directory `com/acme/docs`**. The Standard Doclet scans packages requested for documentation and processes the corresponding `doc-files`.
 
-Nếu package Java là `com.acme.docs` thì tài nguyên thường nằm tại:
+If the Java package is `com.acme.docs`, the resource belongs at:
 
 ```text
 <source-root>/com/acme/docs/doc-files/guide.html
 ```
 
-Không nên đặt nhầm:
+Do not mistakenly place it at:
 
 ```text
 <source-root>/com/acme/doc-files/guide.html
 ```
 
-rồi nghĩ đó là trang của package `com.acme.docs`. Thư mục `com/acme` là một vị trí khác; nếu không có package source tương ứng được document, bạn không được tự suy rằng tool sẽ tìm và chép tài nguyên như mong muốn.
+assuming it belongs to package `com.acme.docs`. `com/acme` is a different location; if there is no corresponding documented package source there, do not assume the tool will discover and copy those resources as intended.
 
-### 3.1. Package-based, không phải classpath-based
+### 3.1. Package-Based, Not Classpath-Based
 
-`javadoc` thu thập source và file documentation theo các options như `-sourcepath`, `--module-source-path` hoặc danh sách source elements. Một tệp `guide.html` có trên **runtime classpath** không tự động trở thành trang documentation.
+`javadoc` collects sources and documentation files via options such as `-sourcepath`, `--module-source-path`, or lists of source elements. Placing `guide.html` on the **runtime classpath** does not automatically make it a documentation page.
 
-Nếu sử dụng Maven/Gradle, phải xác định chính xác source root nào mà **Javadoc task** đang dùng, không chỉ thư mục build resources.
+If using Maven/Gradle, verify the exact source roots used by the **Javadoc task**, not just build resource folders.
 
-### 3.2. Mối quan hệ với output
+### 3.2. Relationship to Output
 
-Nếu chạy:
+Running:
 
 ```bash
 javadoc -d out -sourcepath src com.acme.docs
 ```
 
-trên một dự án dùng layout ở trên, output theo package thường là:
+on the layout above produces package output like:
 
 ```text
 out/
@@ -111,21 +111,21 @@ out/
             flow.svg
 ```
 
-`package-summary.html` và `Widget.html` do Standard Doclet tạo từ Java source. Hai tệp `guide.html` và `fallback.html` xuất phát từ `doc-files`, nhưng nội dung HTML đã được **xử lý/đưa vào vỏ trang Javadoc**, không đơn thuần là copy byte-for-byte ở các JDK đang hỗ trợ tính năng.
+`package-summary.html` and `Widget.html` are generated by the Standard Doclet from Java sources. `guide.html` and `fallback.html` come from `doc-files`, yet their HTML content has been **processed and wrapped into the Javadoc page shell**, rather than copied byte-for-byte on JDKs supporting this feature.
 
-Đường dẫn cụ thể và định dạng HTML bên trong trang sinh ra là **output của Standard Doclet**, không phải một Java SE runtime API; hãy luôn kiểm tra kết quả khi đổi JDK.
+Exact paths and inner HTML formatting of generated pages are **Standard Doclet output**, not a Java SE runtime API; always re-verify output when switching JDKs.
 
-## 4. Cơ chế xử lý tệp HTML của Javadoc hiện đại
+## 4. How Modern Javadoc Processes HTML Files
 
-Theo specification JDK 25:
+Per the JDK 25 specification:
 
-- File có đuôi **`.html`** được coi là tài liệu HTML.
-- Nếu có một **`<main>`**, **phần nội dung của `<main>`** được dùng làm nội dung tài liệu.
-- Nếu không có `<main>`, dùng nội dung của **`<body>`**.
-- Nội dung ấy được xử lý tương tự một **traditional documentation comment**.
-- JavaDoc Standard Doclet tạo trang hoàn chỉnh với navigation/layout của bộ tài liệu.
+- Files ending in **`.html`** are treated as HTML documentation.
+- If a **`<main>`** element exists, **the content of `<main>`** is used as the documentation content.
+- If `<main>` is absent, the content of **`<body>`** is used.
+- That content is processed like a **traditional documentation comment**.
+- The JavaDoc Standard Doclet builds the full page with the site's navigation/layout.
 
-Minh họa:
+Illustration:
 
 ```html
 <!doctype html>
@@ -144,33 +144,33 @@ Minh họa:
 </html>
 ```
 
-Trên JDK hỗ trợ cơ chế trên, **nội dung giữa `<main>` và `</main>`** là nội dung tài liệu. Đừng kỳ vọng `<footer>` nằm ngoài `<main>` sẽ được giữ nguyên như footer bạn tự viết, vì Javadoc tạo chính footer/navigation của nó.
+On JDKs supporting this mechanism, **content between `<main>` and `</main>`** becomes the document content. Do not expect a custom `<footer>` outside `<main>` to appear verbatim, because Javadoc generates its own footer and navigation.
 
-### 4.1. Dùng `<main>` để chỉ rõ nội dung
+### 4.1. Using `<main>` to Clarify Content
 
-Ưu điểm của việc có `<main>`:
-- Cho biết phần nào là nội dung thực sự của bài;
-- Tránh nhầm các footer/nav tự viết là một phần của Javadoc;
-- Giúp cấu trúc HTML5 rõ ràng;
-- Làm kết quả dễ kiểm tra theo specification.
+Benefits of including `<main>`:
+- Explicitly marks what constitutes the actual article content;
+- Prevents custom footers/navs from colliding with Javadoc's chrome;
+- Keeps HTML5 structure clear;
+- Makes output predictable per the specification.
 
-Với HTML ngắn chỉ có `<body>` mà không có `<main>`, JavaDoc có cơ chế **fallback** sang body. Ta sẽ kiểm chứng cả hai trường hợp bằng ví dụ.
+For short HTML files having only `<body>` without `<main>`, JavaDoc **falls back** to `<body>`. We will verify both cases in our example.
 
-### 4.2. Trang nguồn không được đảm bảo giữ nguyên mọi markup
+### 4.2. Source Pages Are Not Guaranteed to Preserve Every Tag Verbatim
 
-Bởi Javadoc có bước **xử lý và tái tạo trang**, không nên:
-- Đòi `<head>` hoặc `<footer>` tự viết xuất hiện y nguyên trong output;
-- Đo hash input HTML với output và đòi khớp byte;
-- Suy ra một class CSS nội bộ của Javadoc là ổn định mãi mãi;
-- Đưa scripts hoặc navigation tự tùy biến mà không hiểu chính sách Standard Doclet.
+Because Javadoc **processes and regenerates the page**, do not:
+- require your own `<head>` or `<footer>` to appear verbatim in output;
+- hash input HTML against output HTML expecting byte equality;
+- treat an internal Javadoc CSS class as permanently stable;
+- inject custom scripts or navigation without understanding Standard Doclet policies.
 
-**Đối tượng cần kiểm thử là nội dung/tính năng trang sau khi sinh**, bao gồm link, heading, assets và tính khả dụng của file.
+**What to test is the content and functionality of the generated page**, including links, headings, assets, and file availability.
 
-## 5. Javadoc tags có thể hoạt động ngay trong HTML
+## 5. Javadoc Tags Work Directly Inside HTML
 
-Điểm cải tiến đáng chú ý ở JDK 10 là các **comment tags thích hợp** trong `doc-files/*.html` được xử lý.
+A notable Java 10 improvement is that **appropriate comment tags** inside `doc-files/*.html` are processed.
 
-Ví dụ một file HTML viết:
+For example, an HTML file writes:
 
 ```html
 <p>
@@ -178,17 +178,17 @@ Ví dụ một file HTML viết:
 </p>
 ```
 
-Trong output đã kiểm chứng bằng **javadoc 24.0.2**, phần này thành một liên kết tương ứng tới API:
+In output verified with **javadoc 24.0.2**, this turns into a matching link to the API:
 
 ```html
 <p>See <a href="../Widget.html#render(java.lang.String)"><code>render(String)</code></a> for the API.</p>
 ```
 
-Đây là đoạn **HTML output đã được rút gọn** theo phần mà chương trình test kiểm tra, không phải cam kết JavaDoc luôn dùng chính xác class/markup này ở mọi version.
+This is a **shortened HTML output excerpt** matching what our test program verifies, not a guarantee that JavaDoc emits the exact same classes/markup in every release.
 
-### 5.1. Viết tham chiếu fully qualified khi cần
+### 5.1. Write Fully Qualified References When Needed
 
-Trong một HTML file độc lập, không có `import java...` giống một Java source file. Khi sử dụng JavaDoc reference tags, cách an toàn/dễ review là ghi đầy đủ:
+Inside a standalone HTML file, there are no `import java...` statements as in a Java source file. When using JavaDoc reference tags, the safe and reviewable habit is writing fully qualified names:
 
 ```text
 {@link com.acme.docs.Widget}
@@ -196,17 +196,17 @@ Trong một HTML file độc lập, không có `import java...` giống một Ja
 {@link java.util.List}
 ```
 
-Đừng giả định mọi simple class name luôn được resolve chính xác trong các file HTML không có context của một source file Java.
+Do not assume every simple class name will always resolve in HTML files lacking Java source import context.
 
-### 5.2. Không phải mọi chuỗi chứa `@` đều là tag được xử lý
+### 5.2. Not Every `@` String Is a Processed Tag
 
-`{@link ...}` là cú pháp inline JavaDoc tag đúng. Nếu bạn muốn hiển thị chính chuỗi literal `{@link ...}` để giảng dạy cú pháp, phải dùng cách escape/định dạng phù hợp và kiểm tra output; nếu không Javadoc có thể xử lý nó thành liên kết.
+`{@link ...}` is valid inline JavaDoc tag syntax. If you want to display the literal string `{@link ...}` to teach syntax, use appropriate escaping/formatting and inspect the output; otherwise Javadoc may process it as a link.
 
-Các block tags như `@see` có những vị trí hỗ trợ được specification quy định. Không chuyển tùy tiện mọi tag từ class comment sang HTML rồi đoán ngữ nghĩa; xem JavaDoc tag matrix của JDK đang dùng.
+Block tags such as `@see` have specific supported locations defined in the specification. Do not move arbitrary tags from class comments into HTML and guess their semantics; consult the JavaDoc tag matrix of your active JDK.
 
-## 6. Liên kết tương đối giữa class/package và HTML `doc-files`
+## 6. Relative Links Between Class/Package Pages and `doc-files` HTML
 
-Giả sử output:
+Suppose the output layout is:
 
 ```text
 out/com/acme/docs/Widget.html
@@ -215,60 +215,60 @@ out/com/acme/docs/doc-files/guide.html
 out/com/acme/docs/doc-files/assets/flow.svg
 ```
 
-Từ **`Widget.html`** hoặc **`package-summary.html`**, liên kết tới guide là:
+From **`Widget.html`** or **`package-summary.html`**, the link to the guide is:
 
 ```html
 <a href="doc-files/guide.html">HTML usage guide</a>
 ```
 
-Từ guide quay lại class page:
+From the guide back to the class page:
 
 ```html
 <a href="../Widget.html">Widget API page</a>
 ```
 
-Từ guide tới asset trong thư mục con:
+From the guide to an asset in a subdirectory:
 
 ```html
 <img src="assets/flow.svg" alt="Flowchart showing input to output">
 ```
 
-Và liên kết tới một mục cụ thể trong guide:
+And linking to a specific heading inside the guide:
 
 ```html
 <a href="doc-files/guide.html#processing-steps">Processing steps</a>
 ```
 
-### 6.1. Bảng đường dẫn cần nhớ
+### 6.1. Path Reference Table
 
-| Vị trí đang viết liên kết | Đường dẫn cần đi | URL tương đối |
+| Where You Write the Link | Target Destination | Relative URL |
 |---|---|---|
 | `Widget.java` Javadoc comment | `doc-files/guide.html` | `doc-files/guide.html` |
 | `package-info.java` comment | `doc-files/guide.html` | `doc-files/guide.html` |
-| `guide.html` trong `doc-files` | `Widget.html` cùng package | `../Widget.html` |
-| `guide.html` trong `doc-files` | `assets/flow.svg` bên dưới | `assets/flow.svg` |
-| `Widget.java` comment | heading trong guide | `doc-files/guide.html#processing-steps` |
+| `guide.html` inside `doc-files` | `Widget.html` in same package | `../Widget.html` |
+| `guide.html` inside `doc-files` | `assets/flow.svg` underneath | `assets/flow.svg` |
+| `Widget.java` comment | heading inside guide | `doc-files/guide.html#processing-steps` |
 
-Thư mục output là **quan trọng nhất** để suy ra đường dẫn tương đối. Hãy kiểm tra links sau khi chạy `javadoc`; không chỉ đoán bằng vị trí source file.
+The output directory layout is **what determines** relative paths. Verify links after running `javadoc` rather than guessing solely from source tree paths.
 
-### 6.2. Đừng tạo absolute filesystem URLs
+### 6.2. Never Write Absolute Filesystem URLs
 
-Không viết:
+Do not write:
 
 ```html
-<!-- Không portable khi tài liệu được publish -->
+<!-- Not portable when documentation is published -->
 <a href="C:\work\src\com\acme\docs\doc-files\guide.html">Guide</a>
 ```
 
-Đây là **anti-pattern**. Người khác mở documentation từ website hoặc JAR-published docs sẽ không có ổ `C:` của bạn. Dùng **relative URL** trong generated site.
+This is an **anti-pattern**. Readers opening docs from a website or JAR-published docs do not have your `C:` drive. Use **relative URLs** within the generated site.
 
-### 6.3. Phân biệt URI và filesystem path
+### 6.3. Distinguish URIs from Filesystem Paths
 
-Trong HTML, URLs dùng dấu `/` ngay cả khi người phát triển chạy trên Windows. Khi tạo folders trong PowerShell có thể dùng `\`, nhưng trong `href`/`src` vẫn dùng slash theo URI path.
+In HTML, URLs use forward slashes `/` even when developing on Windows. You may use `\` when creating folders in PowerShell, yet keep `/` URI paths in `href`/`src`.
 
-## 7. Dự án ví dụ hoàn chỉnh và cách tổ chức
+## 7. Complete Example Project and Organization
 
-Ta tạo một Java package tên **`com.acme.docs`** với một class có phương thức thật, hai trang HTML bổ sung, một SVG và một thư mục chỉ chứa tài liệu nội bộ để kiểm tra bộ lọc loại trừ.
+We will create a Java package named **`com.acme.docs`** with a class containing a real method, two supplementary HTML pages, an SVG diagram, and an internal-only folder to test exclusion filtering.
 
 ```text
 project/
@@ -288,21 +288,21 @@ project/
   DocFilesOutputCheck.java
 ```
 
-Mục đích từng file:
+Purpose of each file:
 
-- `Widget.java`: mã Java chạy được, có liên kết Javadoc tới guide.
-- `package-info.java`: nội dung tổng quan package và link trực tiếp tới guide.
-- `guide.html`: trang HTML5 có `<main>`, `<h1>`, `{@link ...}` và ảnh SVG.
-- `fallback.html`: trang có `<body>` nhưng **không có `<main>`**, kiểm tra fallback.
-- `assets/flow.svg`: asset được chép vào generated documentation.
-- `private-not-for-publication/draft.txt`: dữ liệu giả để kiểm tra exclude option.
-- `DocFilesOutputCheck.java`: chương trình Java 17+ đọc generated output và kiểm tra các đặc điểm có thể dự đoán.
+- `Widget.java`: runnable Java code with a Javadoc link to the guide.
+- `package-info.java`: package overview and direct links to the guide.
+- `guide.html`: HTML5 page with `<main>`, `<h1>`, `{@link ...}`, and an SVG image.
+- `fallback.html`: page with `<body>` yet **no `<main>`**, testing fallback behavior.
+- `assets/flow.svg`: asset copied into generated documentation.
+- `private-not-for-publication/draft.txt`: dummy data for testing the exclude option.
+- `DocFilesOutputCheck.java`: Java 17+ program reading generated output and checking deterministic assertions.
 
-Tất cả là **dữ liệu demo**; không có thông tin riêng tư của người dùng, credentials hoặc tài nguyên production.
+Everything is **demo data**; no user private info, credentials, or production assets are involved.
 
-## 8. Tệp 1 — `package-info.java`
+## 8. File 1 — `package-info.java`
 
-Đường dẫn: **`src/com/acme/docs/package-info.java`**.
+Path: **`src/com/acme/docs/package-info.java`**.
 
 ```java
 /**
@@ -316,17 +316,17 @@ Tất cả là **dữ liệu demo**; không có thông tin riêng tư của ngư
 package com.acme.docs;
 ```
 
-`package-info.java` là nơi được khuyến nghị để mô tả package. Có thể thêm annotations/imports phù hợp nếu cần; ở ví dụ này chỉ có Javadoc comment và package declaration.
+`package-info.java` is the recommended place to document a package. Annotations/imports can be added if needed; here it contains only the Javadoc comment and package declaration.
 
-**Chú ý:**
-- Đây là Java source **không có method `main`**; không dùng `java package-info`.
-- `javadoc` tạo `package-summary.html` cho package từ phần mô tả này.
-- Link `doc-files/guide.html` phải được duy trì cùng trang HTML tương ứng.
-- Việc dùng `package-info.java` là lựa chọn hiện đại, thay vì dựa vào `package.html` theo lối lịch sử.
+**Notes:**
+- This is a Java source **with no `main` method**; do not run `java package-info`.
+- `javadoc` creates `package-summary.html` for the package from this description.
+- The `doc-files/guide.html` link must be maintained alongside the corresponding HTML page.
+- Using `package-info.java` is the modern choice over legacy `package.html`.
 
-## 9. Tệp 2 — `Widget.java` (chương trình Java hoàn chỉnh)
+## 9. File 2 — `Widget.java` (Complete Java Program)
 
-Đường dẫn: **`src/com/acme/docs/Widget.java`**.
+Path: **`src/com/acme/docs/Widget.java`**.
 
 ```java
 package com.acme.docs;
@@ -364,7 +364,7 @@ public final class Widget {
 }
 ```
 
-Biên dịch ở project root:
+Compile at the project root:
 
 ```bash
 javac --release 17 -encoding UTF-8 \
@@ -373,25 +373,25 @@ javac --release 17 -encoding UTF-8 \
   src/com/acme/docs/Widget.java
 ```
 
-Chạy:
+Run:
 
 ```bash
 java -cp classes com.acme.docs.Widget
 ```
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 24.0.2:**
+**Verified exact stdout on OpenJDK 24.0.2:**
 
 ```text
 rendered=doc-files
 ```
 
-### 9.1. Vì sao cần một chương trình thật?
+### 9.1. Why Include a Real Program?
 
-Để chứng minh library chứa mã Java hợp lệ, không phải chỉ là một website HTML. `Widget.render(String)` có behavior rõ, test độc lập với `javadoc`. Sau đó `javadoc` biến comments thành tài liệu, còn `doc-files` bổ sung hướng dẫn cho người đọc.
+To demonstrate that the library contains valid Java code, not just a static website. `Widget.render(String)` has clear behavior tested independently of `javadoc`. Then `javadoc` turns comments into documentation while `doc-files` adds reader guides.
 
-### 9.2. Không nhầm tạo tài liệu với build runtime
+### 9.2. Do Not Confuse Documentation Generation with Runtime Building
 
-Lệnh `javac` tạo `Widget.class`. Lệnh `javadoc` tạo HTML documentation. Hai nhiệm vụ khác nhau:
+`javac` creates `Widget.class`. `javadoc` creates HTML documentation. Those are two separate tasks:
 
 ```text
 Widget.java -- javac --> Widget.class
@@ -399,11 +399,11 @@ Widget.java -- javadoc --> Widget.html
 guide.html  -- javadoc --> doc-files/guide.html (processed)
 ```
 
-Một Java runtime không cần HTML documentation để thực thi `Widget.render`; HTML được build/publish riêng cho người đọc API.
+A Java runtime does not need HTML documentation to execute `Widget.render`; HTML is built/published separately for API consumers.
 
-## 10. Tệp 3 — `guide.html` chứa `<main>`, Javadoc tag và ảnh
+## 10. File 3 — `guide.html` with `<main>`, Javadoc Tag, and Image
 
-Đường dẫn: **`src/com/acme/docs/doc-files/guide.html`**.
+Path: **`src/com/acme/docs/doc-files/guide.html`**.
 
 ```html
 <!doctype html>
@@ -437,40 +437,40 @@ Một Java runtime không cần HTML documentation để thực thi `Widget.rend
 </html>
 ```
 
-Trang này có ba điểm cần quan sát:
+This page has three notable items:
 
-1. **`<main>`** chỉ rõ phần nội dung để Javadoc xử lý.
-2. **`{@link com.acme.docs.Widget#render(String)}`** là JavaDoc reference tag và sẽ được render thành hyperlink nếu resolve đúng symbol.
-3. **`<img src="assets/flow.svg"...>`** dùng URL tương đối tới tài nguyên `doc-files` trong output.
+1. **`<main>`** explicitly marks the content for Javadoc to process.
+2. **`{@link com.acme.docs.Widget#render(String)}`** is a JavaDoc reference tag and renders as a hyperlink when the symbol resolves.
+3. **`<img src="assets/flow.svg"...>`** uses a relative URL to the `doc-files` asset in output.
 
-### 10.1. `ORIGINAL_FOOTER_OUTSIDE_MAIN` để làm gì?
+### 10.1. What Is `ORIGINAL_FOOTER_OUTSIDE_MAIN` For?
 
-Chuỗi này là **dấu mốc kiểm thử** nằm ngoài `<main>`. Theo spec hiện đại, nội dung tài liệu lấy từ `<main>`, nên ta có thể kiểm tra rằng dấu mốc này **không** xuất hiện trong generated HTML.
+This string is a **test marker** placed outside `<main>`. Under the modern specification, documentation content is extracted from `<main>`, so we can assert that this marker does **not** appear in generated HTML.
 
-Đây là dữ liệu không nhạy cảm, chỉ giúp hiểu chính xác phần nào của file input được Standard Doclet xử lý.
+It is non-sensitive dummy data solely to verify which portion of the input file the Standard Doclet processes.
 
-### 10.2. Tại sao heading bắt đầu `<h1>`?
+### 10.2. Why Does the Heading Start with `<h1>`?
 
-Oracle JDK 25 doc-comment spec khuyến nghị **các standalone HTML pages trong `doc-files` bắt đầu ở heading level 1**. Điều này khác với heading bên trong Java class comment, nơi heading thường cần bắt đầu ở cấp thấp hơn để phù hợp cấu trúc trang API.
+The Oracle JDK 25 doc-comment specification recommends that **standalone HTML pages in `doc-files` start at heading level 1**. This differs from headings inside Java class comments, where headings usually start at lower levels to fit within the API page's hierarchy.
 
-Sử dụng:
+Using:
 
 ```html
 <h1>Widget usage guide</h1>
 <h2 id="processing-steps">Processing steps</h2>
 ```
 
-vừa rõ nghĩa vừa tạo mục liên kết nội bộ `#processing-steps`.
+is both semantically clear and creates the internal anchor target `#processing-steps`.
 
-### 10.3. Tại sao `id` có dấu gạch ngang?
+### 10.3. Why Does the `id` Contain a Hyphen?
 
-Oracle docs khuyến nghị user-defined `id` nên có ký tự **không hợp lệ trong Java identifier**, chẳng hạn dấu `-`, giúp giảm nguy cơ trùng với IDs do Javadoc tự tạo cho những declaration/API sections.
+Oracle docs recommend that user-defined `id`s include characters **invalid in Java identifiers**, such as `-`, reducing the risk of colliding with IDs auto-generated by Javadoc for API declarations/sections.
 
-`id="processing-steps"` là một lựa chọn dễ đọc và giảm rủi ro va chạm.
+`id="processing-steps"` is readable and avoids collisions.
 
-## 11. Tệp 4 — `fallback.html` chỉ có `<body>`
+## 11. File 4 — `fallback.html` with Only `<body>`
 
-Đường dẫn: **`src/com/acme/docs/doc-files/fallback.html`**.
+Path: **`src/com/acme/docs/doc-files/fallback.html`**.
 
 ```html
 <!doctype html>
@@ -486,18 +486,18 @@ Oracle docs khuyến nghị user-defined `id` nên có ký tự **không hợp l
 </html>
 ```
 
-Trang này **không có `<main>`**. Theo doc-comment spec hiện hành, Javadoc sẽ lấy nội dung từ **`<body>`** làm tài liệu, vẫn xử lý JavaDoc tags thích hợp.
+This page **lacks `<main>`**. Per the current doc-comment specification, Javadoc extracts content from **`<body>`** as documentation while still processing valid JavaDoc tags.
 
-Trong thử nghiệm OpenJDK 24.0.2:
-- `fallback.html` được sinh ra;
-- Dòng `Fallback body example` tồn tại trong generated HTML;
-- `{@link ...}` trong body được xử lý, không còn nguyên chuỗi tag.
+In the OpenJDK 24.0.2 test:
+- `fallback.html` was generated;
+- `Fallback body example` appeared in the generated HTML;
+- `{@link ...}` inside `<body>` was resolved, leaving no raw tag string.
 
-**Khuyến nghị:** vẫn ưu tiên dùng `<main>` cho trang HTML dài, nhưng hiểu fallback `<body>` khi đọc và bảo trì tài liệu đang có.
+**Recommendation:** prefer `<main>` for long HTML pages, while understanding the `<body>` fallback when reading and maintaining existing docs.
 
-## 12. Tệp 5 — ảnh SVG trong thư mục con
+## 12. File 5 — SVG Image in a Subdirectory
 
-Đường dẫn: **`src/com/acme/docs/doc-files/assets/flow.svg`**.
+Path: **`src/com/acme/docs/doc-files/assets/flow.svg`**.
 
 ```xml
 <svg xmlns="http://www.w3.org/2000/svg"
@@ -511,14 +511,14 @@ Trong thử nghiệm OpenJDK 24.0.2:
 </svg>
 ```
 
-Tài nguyên này là một **SVG độc lập**. Trong `guide.html` đã có:
+This resource is a **standalone SVG**. `guide.html` already includes:
 
 ```html
 <img src="assets/flow.svg"
      alt="Flowchart showing input to output">
 ```
 
-Nếu sử dụng `-docfilessubdirs` trên JDK24/25, doclet sẽ chép thư mục con `assets` cùng tài liệu theo cấu hình. Trong output được kiểm chứng, file tồn tại tại:
+When passing `-docfilessubdirs` on JDK 24/25, the doclet copies the `assets` subdirectory alongside the docs per configuration. In verified output, the file appeared at:
 
 ```text
 out/com/acme/docs/doc-files/assets/flow.svg
@@ -526,26 +526,26 @@ out/com/acme/docs/doc-files/assets/flow.svg
 
 ### 12.1. Accessibility
 
-Nên:
-- Có `alt` mô tả mục đích ảnh;
-- Giữ SVG đọc được, không nhúng mã không cần thiết;
-- Đảm bảo nội dung hữu ích không **chỉ** nằm trong ảnh;
-- Sử dụng màu sắc có tương phản phù hợp;
-- Có `width`/`height` hợp lý và kiểm tra hiển thị trên màn hình hẹp.
+Best practices:
+- Include descriptive `alt` text explaining the image's purpose;
+- Keep SVGs readable without embedding unnecessary scripts/code;
+- Ensure important information does not exist **solely** inside images;
+- Use sufficient color contrast;
+- Supply sensible `width`/`height` and test rendering on narrow screens.
 
-### 12.2. Không chỉ SVG mới được chép
+### 12.2. Not Only SVGs Are Copied
 
-`doc-files` có thể chứa PNG, JPEG, GIF, CSS, text example, tài liệu bổ trợ và các loại asset phù hợp. Nhưng **file được chép không mặc nhiên được Javadoc hiểu thành cú pháp chuyên biệt**:
-- `*.html` được doclet xử lý như tài liệu HTML;
-- Một số JDK mới xử lý `*.md` như Markdown docs;
-- SVG/PNG là tài nguyên để browser sử dụng;
-- Text/binary resources có thể chỉ được copy, không tự thành navigation page.
+`doc-files` can hold PNG, JPEG, GIF, CSS, text examples, supplementary guides, and other suitable assets. Still, **being copied does not mean Javadoc parses a file as special documentation syntax**:
+- `*.html` is processed by the doclet as HTML docs;
+- Some newer JDKs process `*.md` as Markdown docs;
+- SVG/PNG are browser-rendered assets;
+- Text/binary resources may just be copied without becoming navigation pages.
 
-Chỉ đưa vào tài liệu publish những files **được phép công khai**. Không đưa keys, tokens hoặc internal-only documents vào `doc-files`.
+Put only **publicly releasable files** inside published docs. Never place keys, tokens, or internal-only documents in `doc-files`.
 
-## 13. Tùy chọn tạo tài liệu với `javadoc`
+## 13. Options for Generating Documentation with `javadoc`
 
-Sau khi tạo đủ files trong project root:
+After creating all files under the project root:
 
 ```bash
 javadoc \
@@ -560,73 +560,73 @@ javadoc \
   com.acme.docs
 ```
 
-**Đây là lệnh đã kiểm chứng trên Javadoc 24.0.2** (chuyển sang dòng lệnh phù hợp với shell: Bash dùng dấu `\` để nối dòng, PowerShell có cách nối dòng khác).
+**This command was verified on Javadoc 24.0.2** (adapt line continuation to your shell: Bash uses `\`, while PowerShell uses different continuation syntax).
 
-### 13.1. Giải thích cờ
+### 13.1. Flag Explanations
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `-d out` | Thư mục lưu HTML output |
-| `-sourcepath src` | Nơi tìm Java source packages |
-| `com.acme.docs` | Package cần document |
-| `-encoding UTF-8` | Mã ký tự đầu vào cho Java source/docs |
-| `-charset UTF-8` | Charset ghi trong HTML output |
-| `-Xdoclint:all` | Bật nhóm kiểm tra documentation, HTML, reference, accessibility, missing và syntax |
-| `-docfilessubdirs` | Cho phép/chỉ rõ chép các thư mục con của `doc-files` theo Javadoc đang hỗ trợ |
-| `-excludedocfilessubdir private-not-for-publication` | Bỏ qua một thư mục con đã định danh |
-| `-quiet` | Giảm thông báo tiến độ; errors/warnings vẫn phải được xem xét |
+| `-d out` | Output directory for HTML |
+| `-sourcepath src` | Where to find Java source packages |
+| `com.acme.docs` | Package to document |
+| `-encoding UTF-8` | Input character encoding for Java sources/docs |
+| `-charset UTF-8` | Charset declared in HTML output |
+| `-Xdoclint:all` | Enables documentation, HTML, reference, accessibility, missing, and syntax checks |
+| `-docfilessubdirs` | Enables deep copying of `doc-files` subdirectories where supported by Javadoc |
+| `-excludedocfilessubdir private-not-for-publication` | Excludes a named subdirectory |
+| `-quiet` | Reduces progress output; errors/warnings must still be reviewed |
 
-### 13.2. Cú pháp một dòng, dùng được cả Windows shell và Bash
+### 13.2. Single-Line Syntax Works in Both Windows Shells and Bash
 
 ```bash
 javadoc -quiet -Xdoclint:all -encoding UTF-8 -charset UTF-8 -docfilessubdirs -excludedocfilessubdir private-not-for-publication -d out -sourcepath src com.acme.docs
 ```
 
-Dùng một dòng nếu bạn muốn tránh khác biệt nối dòng `\`/backtick ở Windows PowerShell.
+Use one line to avoid differences between `\` and backtick continuations in Windows PowerShell.
 
-### 13.3. Lưu ý về `-docfilessubdirs` trong các JDK mới
+### 13.3. Note on `-docfilessubdirs` in Newer JDKs
 
-JDK 25 vẫn tài liệu hóa `-docfilessubdirs` cho **deep copying**. Ở một số bản phát triển JDK về sau, đệ quy có thể trở thành mặc định và option không còn cần thiết. Vì vậy:
-- **Không lấy một giả định về default từ JDK khác** để bỏ qua kiểm thử;
-- Dùng option được tool hiện tại hỗ trợ;
-- Kiểm tra `javadoc --help` của runtime thật;
-- Xác minh asset trong output.
+JDK 25 still documents `-docfilessubdirs` for **deep copying**. In some later JDK developments, recursion may become the default making the option unnecessary. Therefore:
+- **Do not assume another JDK's defaults** to skip testing;
+- Use options supported by your current tool;
+- Check `javadoc --help` on your actual runtime;
+- Verify assets in the output.
 
-### 13.4. Cách chặn tài liệu nội bộ lọt vào output
+### 13.4. Keeping Internal Docs Out of Output
 
-Trong ví dụ có file:
+The example includes:
 
 ```text
 src/com/acme/docs/doc-files/private-not-for-publication/draft.txt
 ```
 
-Ta chạy:
+We passed:
 
 ```bash
 -excludedocfilessubdir private-not-for-publication
 ```
 
-để chỉ **exclude đúng thư mục được cấu hình**. Trong test, `draft.txt` không xuất hiện ở generated documentation.
+to **exclude that configured directory**. In testing, `draft.txt` did not appear in generated documentation.
 
-**Cảnh báo bảo mật:** exclude option không được thay thế bằng việc cất secrets vào source documentation tree rồi hy vọng Javadoc luôn bỏ qua. Nếu file là private/internal, tốt hơn **không lưu nó trong cây tài liệu được publish**.
+**Security warning:** an exclude option is not a substitute for storing secrets inside the documentation source tree hoping Javadoc always skips them. If a file is private/internal, it is best **not to store it in the published documentation tree at all**.
 
-## 14. Kết quả đã kiểm thử với Java 17+ và Javadoc 24
+## 14. Verified Results with Java 17+ and Javadoc 24
 
-Trên **OpenJDK 24.0.2**:
-- Biên dịch `Widget.java` và `package-info.java` bằng **`javac --release 17`** thành công.
-- Chạy `Widget.main`: `rendered=doc-files`.
-- Chạy `javadoc -Xdoclint:all`: exit code **0**, không có lỗi tài liệu.
-- Tệp HTML và SVG được tạo/copy theo đúng cấu trúc.
-- Thẻ inline Javadoc `{@link ...}` được chuyển thành link API.
-- Nội dung `<main>` xuất hiện, phần footer ngoài `<main>` bị bỏ theo behavior kiểm chứng.
-- Trang chỉ có `<body>` được xử lý bằng fallback.
-- Thư mục `private-not-for-publication` không được copy khi dùng exclude option.
+On **OpenJDK 24.0.2**:
+- Compiling `Widget.java` and `package-info.java` with **`javac --release 17`** succeeded.
+- Running `Widget.main` printed `rendered=doc-files`.
+- Running `javadoc -Xdoclint:all` exited with code **0**, zero doc errors.
+- HTML and SVG files were generated/copied in the expected structure.
+- The inline `{@link ...}` tag converted into an API link.
+- `<main>` content appeared while the footer outside `<main>` was omitted per verified behavior.
+- The `<body>`-only page was processed via fallback.
+- `private-not-for-publication` was not copied when using the exclude option.
 
-Kết quả là **hành vi của bản build đã chạy thực tế**, không bảo đảm từng byte HTML/CSS sẽ giữ nguyên khi lên JDK 25/27.
+These results reflect **actual behavior of the tested build**, not a promise that every HTML/CSS byte stays identical on JDK 25/27.
 
-## 15. Chương trình hoàn chỉnh 2 — kiểm tra output của `javadoc` bằng Java
+## 15. Complete Program 2 — Verifying `javadoc` Output with Java
 
-Ta không chỉ nhìn log “javadoc done” mà còn đọc các tệp sinh ra để kiểm chứng. Tạo file **`DocFilesOutputCheck.java`** tại project root:
+Instead of merely reading "javadoc done" logs, inspect the generated files programmatically. Create **`DocFilesOutputCheck.java`** at the project root:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -701,19 +701,19 @@ public class DocFilesOutputCheck {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 17 -encoding UTF-8 -d classes DocFilesOutputCheck.java
 ```
 
-Chạy **sau** khi sinh tài liệu:
+Run **after** generating documentation:
 
 ```bash
 java -cp classes DocFilesOutputCheck out
 ```
 
-**Stdout chính xác đã kiểm thử trên JDK 24.0.2:**
+**Verified exact stdout on JDK 24.0.2:**
 
 ```text
 guideGenerated=true
@@ -728,72 +728,72 @@ packageLinkPresent=true
 classLinkPresent=true
 ```
 
-### 15.1. Các điều kiện kiểm tra có ý nghĩa gì?
+### 15.1. What Do These Checks Mean?
 
-- **`guideGenerated`**: file `out/com/acme/docs/doc-files/guide.html` tồn tại.
-- **`navigationAdded`**: trang có markup navigation theo cấu trúc doclet được thử.
-- **`mainHeadingPresent`**: nội dung hướng dẫn đúng được render.
-- **`inlineTagRendered`**: symbol reference đã được resolve thành link và không còn raw `{@link`.
-- **`outsideMainOmitted`**: nội dung ngoài `<main>` không bị chép nhầm vào tài liệu.
-- **`bodyFallbackProcessed`**: trang HTML thiếu `<main>` vẫn xử lý được từ `<body>`.
-- **`svgCopied`**: ảnh tham chiếu có ở output.
-- **`privateExcluded`**: thư mục nội bộ đã được loại trừ.
-- **`packageLinkPresent`**: trang package có link tới guide.
-- **`classLinkPresent`**: trang class có link tới guide.
+- **`guideGenerated`**: `out/com/acme/docs/doc-files/guide.html` exists.
+- **`navigationAdded`**: the page contains navigation markup matching the tested doclet structure.
+- **`mainHeadingPresent`**: the intended guide content was rendered.
+- **`inlineTagRendered`**: the symbol reference resolved into a link with no raw `{@link` remaining.
+- **`outsideMainOmitted`**: content outside `<main>` was not accidentally copied into the document.
+- **`bodyFallbackProcessed`**: an HTML page lacking `<main>` still processed from `<body>`.
+- **`svgCopied`**: the referenced image exists in output.
+- **`privateExcluded`**: the internal folder was excluded.
+- **`packageLinkPresent`**: the package page links to the guide.
+- **`classLinkPresent`**: the class page links to the guide.
 
-### 15.2. Test output HTML cần chống “brittle assertions”
+### 15.2. Guard HTML Output Tests Against Brittle Assertions
 
-Chuỗi `nav-bar` và URL fragment `render(java.lang.String)` là điều quan sát trên **OpenJDK 24.0.2**, không phải contract HTML nội bộ bất biến của mọi JDK. Khi nâng cấp Javadoc, có thể cần cập nhật verifier để kiểm tra **hành vi** thay vì chỉ string literal.
+The `nav-bar` string and `render(java.lang.String)` URL fragment are observations on **OpenJDK 24.0.2**, not an immutable internal HTML contract across every JDK. When upgrading Javadoc, update verifiers to check **behavior** rather than brittle string literals.
 
-Ví dụ test mạnh hơn trong CI thực tế có thể:
-- Parse HTML DOM bằng HTML parser thích hợp;
-- Kiểm tra href targets tồn tại và anchor hợp lệ;
-- Kiểm tra status code khi publish docs;
-- Kiểm tra accessibility;
-- Phát hiện broken links của nội bộ dự án;
-- So sánh những nội dung quan trọng thay vì CSS classes của Javadoc.
+Stronger tests in real CI can:
+- Parse the HTML DOM with an appropriate HTML parser;
+- Verify `href` targets exist and anchors match;
+- Verify HTTP status codes when publishing docs;
+- Check accessibility;
+- Catch broken internal project links;
+- Compare essential content rather than Javadoc CSS classes.
 
-Chương trình demo cố ý đơn giản để có kết quả quyết định và dễ học.
+The demo program is intentionally simple for deterministic results and easy learning.
 
-## 16. Những khác biệt giữa `doc-files` và các nguồn tài liệu khác
+## 16. Differences Between `doc-files` and Other Documentation Mechanisms
 
-| Cơ chế | Đặt ở đâu? | Dùng cho việc gì? |
+| Mechanism | Where It Lives | What It Is Used For |
 |---|---|---|
-| `/** ... */` | Ngay trước class/method/field | Contract của API declaration |
-| `package-info.java` | Trong source package directory | Mô tả package và những links quan trọng |
-| `doc-files/*.html` | Dưới source package directory | Bài HTML độc lập, hướng dẫn chuyên sâu, hình, bảng |
-| `doc-files/*.md` | Dưới package directory trên JDK hỗ trợ Markdown | Bài Markdown độc lập được xử lý thành HTML |
-| `snippet-files` | Theo package hoặc snippet search path | Nguồn code cho `{@snippet}`, không phải trang HTML hướng dẫn |
-| `README.md` ở repository root | Root của repository | Hướng dẫn dự án cho Git hosting/tooling, không tự động vào API docs |
-| `site docs` hoặc tài liệu web ngoài | Hệ thống docs riêng | Hướng dẫn toàn sản phẩm, versioning/site search chuyên biệt |
+| `/** ... */` | Immediately before class/method/field | API declaration contract |
+| `package-info.java` | Inside source package directory | Package description and important links |
+| `doc-files/*.html` | Under source package directory | Standalone HTML articles, in-depth guides, diagrams, tables |
+| `doc-files/*.md` | Under package directory on Markdown-capable JDKs | Standalone Markdown articles processed to HTML |
+| `snippet-files` | By package or snippet search path | Code source for `{@snippet}`, not HTML guide pages |
+| `README.md` at repository root | Root of repository | Project guide for Git hosting/tooling, not automatically in API docs |
+| `site docs` or external web docs | Separate docs system | Product-wide guides, dedicated versioning/site search |
 
-### 16.1. `package.html` vẫn gặp trong dự án cũ nhưng không phải cách ưu tiên
+### 16.1. `package.html` Still Appears in Legacy Projects, Not Preferred
 
-Oracle JDK 25 specification mô tả `package.html` **để tương thích lịch sử**, đồng thời khuyến nghị `package-info.java` cho package descriptions mới.
+The Oracle JDK 25 specification documents `package.html` **for historical compatibility**, while recommending `package-info.java` for new package descriptions.
 
-Với tài liệu dài, dùng `doc-files/guide.html` và từ `package-info.java` đặt link tới đó. Không dồn bài 10 trang vào một package comment.
+For long documentation, use `doc-files/guide.html` and link to it from `package-info.java`. Never cram a 10-page guide into a single package comment.
 
-### 16.2. Markdown trong `doc-files` là tính năng mới hơn Java 10
+### 16.2. Markdown in `doc-files` Is Newer Than Java 10
 
-**JEP 467** đưa Markdown documentation comments vào **JDK 23+**. Oracle JDK 25 specification cho phép các tệp `doc-files/*.md` được xử lý như Markdown docs, bao gồm tags và links tương ứng.
+**JEP 467** introduced Markdown documentation comments in **JDK 23+**. The Oracle JDK 25 specification permits `doc-files/*.md` files to be processed as Markdown docs, including corresponding tags and links.
 
-Điều này **không thay thế trọng tâm** của bài: **HTML trong `doc-files` đã được trang trí và xử lý bởi Javadoc từ JDK 10**, trong khi Markdown standalone support là một bổ sung về sau. Nếu dự án chạy JDK 17/21, không viết hướng dẫn yêu cầu tool tự xử lý `*.md` như JDK 25 mà chưa xác minh version.
+This **does not displace the focus** of this lesson: **HTML in `doc-files` has been wrapped and processed by Javadoc since JDK 10**, while standalone Markdown support came later. If a project runs on JDK 17/21, do not write instructions assuming the tool processes `*.md` as in JDK 25 without verifying versions.
 
-### 16.3. `snippet-files` phục vụ code snippets, không phải hướng dẫn HTML
+### 16.3. `snippet-files` Serves Code Snippets, Not HTML Guides
 
-Java 18+ có `{@snippet}` (JEP 413) và `--snippet-path` dành cho external snippets. `snippet-files` được Standard Doclet tìm theo một cơ chế riêng.
+Java 18+ has `{@snippet}` (JEP 413) and `--snippet-path` for external snippets. `snippet-files` are located by the Standard Doclet using a separate mechanism.
 
-Không nhầm:
-- `doc-files/guide.html`: một trang HTML độc lập;
-- `snippet-files/Sample.java`: nguồn code được hiển thị bằng `{@snippet}` trong trang API.
+Do not confuse:
+- `doc-files/guide.html`: a standalone HTML page;
+- `snippet-files/Sample.java`: code source displayed via `{@snippet}` inside API pages.
 
-Có thể liên kết hai hệ thống trong một tài liệu thực tế, nhưng file/command behavior khác nhau.
+Both systems can coexist in a real documentation set, yet their file/command behaviors differ.
 
-## 17. Quy tắc viết HTML5 đúng cho Javadoc
+## 17. Rules for Writing Valid HTML5 for Javadoc
 
-### 17.1. Cấu trúc trang
+### 17.1. Page Structure
 
-Nên có:
+Recommended skeleton:
 
 ```html
 <!doctype html>
@@ -811,83 +811,83 @@ Nên có:
 </html>
 ```
 
-Thực hiện:
-- `<h1>` là heading của standalone page;
-- `<h2>`, `<h3>` theo thứ tự logic, không nhảy cấp vô cớ;
-- Tables có headers phù hợp;
-- Images có `alt`;
-- Links có văn bản mô tả mục tiêu.
+Follow these rules:
+- `<h1>` is the standalone page heading;
+- `<h2>`, `<h3>` follow logical order without skipping levels arbitrarily;
+- Tables have proper headers;
+- Images have `alt`;
+- Links have text describing their destination.
 
-### 17.2. Tránh IDs xung đột
+### 17.2. Avoid Conflicting IDs
 
-Sử dụng ids như `processing-steps`, `error-cases`, `configuration-details` thay vì các tên một từ có thể trùng với identifiers Java hoặc những vị trí mà Standard Doclet sinh ra.
+Use IDs like `processing-steps`, `error-cases`, `configuration-details` instead of single-word names that might collide with Java identifiers or IDs emitted by the Standard Doclet.
 
-Đảm bảo mỗi `id` là duy nhất trong trang được render. Khi đổi id, cập nhật links trỏ tới fragment ấy.
+Ensure every `id` is unique within the rendered page. When renaming an `id`, update links targeting that fragment.
 
-### 17.3. Mã ví dụ trong HTML
+### 17.3. Code Examples in HTML
 
-Dùng semantic elements:
+Use semantic elements:
 
 ```html
 <pre><code class="language-java">int n = 42;</code></pre>
 ```
 
-Không đặt ký tự `<` hoặc `&` thô trong nội dung HTML nếu chúng cần được escape; dùng `&lt;`, `&amp;` hoặc cách được Javadoc hỗ trợ.
+Do not leave raw `<` or `&` characters unescaped in HTML content when escaping is needed; use `&lt;`, `&amp;`, or Javadoc-supported syntax.
 
-Ví dụ:
+Example:
 
 ```html
 <pre><code class="language-java">List&lt;String&gt; names;</code></pre>
 ```
 
-Với ví dụ nhiều dòng phức tạp, cân nhắc `{@snippet}` trên JDK có hỗ trợ hoặc dẫn người đọc tới source code được kiểm thử. Không giấu code sample chỉ trong screenshot.
+For complex multiline examples, consider `{@snippet}` on supporting JDKs or link readers to tested source code. Never hide code samples solely inside screenshots.
 
-### 17.4. HTML validator và DocLint
+### 17.4. HTML Validators and DocLint
 
-`-Xdoclint:all` giúp tìm các lỗi HTML/reference/accessibility phổ biến nhưng **không phải bộ kiểm tra HTML đầy đủ**. Oracle Javadoc Guide nhấn mạnh doclet không tự sửa mọi HTML errors; output sai có thể không đạt chuẩn.
+`-Xdoclint:all` catches common HTML/reference/accessibility errors, yet **is not a complete HTML conformance validator**. The Oracle Javadoc Guide emphasizes that the doclet does not automatically fix all HTML errors; invalid input can yield non-conformant output.
 
-Vì vậy:
-- Xem kết quả Javadoc warnings/errors;
-- Dùng HTML validator nếu cần;
-- Kiểm tra generated site thật;
-- Test broken links và accessibility;
-- Xem thử tài liệu trên màn hình nhỏ.
+Therefore:
+- Review Javadoc warnings/errors;
+- Run an HTML validator when needed;
+- Inspect the actual generated site;
+- Test for broken links and accessibility;
+- Preview documentation on narrow screens.
 
-## 18. Character encoding và tiếng Việt
+## 18. Character Encoding and Vietnamese
 
-Nếu tài liệu viết tiếng Việt, nhất quán UTF-8 từ:
-- Editor và repository files;
+If documentation is written in Vietnamese, enforce UTF-8 consistently across:
+- Editor and repository files;
 - Java source Javadoc comments;
-- Input `guide.html` và `fallback.html`;
+- Input `guide.html` and `fallback.html`;
 - Javadoc output HTML;
-- HTTP server khi publish.
+- HTTP server when publishing.
 
-Lệnh minh họa:
+Illustrative command:
 
 ```bash
 javadoc -encoding UTF-8 -charset UTF-8 -d out -sourcepath src com.acme.docs
 ```
 
-Trong HTML source nên có:
+HTML sources should include:
 
 ```html
 <meta charset="utf-8">
 ```
 
-Nếu thấy dấu tiếng Việt lỗi như `Ã¡` hoặc ký tự thay thế:
-1. Kiểm tra file input thực sự lưu UTF-8;
-2. Kiểm tra option `-encoding`;
-3. Kiểm tra output HTML `-charset`;
-4. Kiểm tra web server headers và browser;
-5. Không “sửa” bằng cách chuyển toàn bộ tài liệu sang một encoding cũ nếu hệ thống đã dùng UTF-8.
+If Vietnamese diacritics appear garbled like `Ã¡` or replacement characters:
+1. Verify input files are actually saved as UTF-8;
+2. Verify the `-encoding` option;
+3. Verify the output HTML `-charset`;
+4. Check web server headers and browser settings;
+5. Do not "fix" it by converting the entire docs set to an old legacy encoding when the system already uses UTF-8.
 
-**Phân biệt `-encoding`** (đọc input) với **`-charset`** (khai báo encoding output theo tool docs).
+**Distinguish `-encoding`** (reading input) from **`-charset`** (declaring output encoding per tool docs).
 
-## 19. Tài nguyên HTML phải được liên kết và công bố có chủ đích
+## 19. HTML Resources Must Be Linked and Published Intentionally
 
-### 19.1. Không có navigation link tự động cho từng tài nguyên
+### 19.1. No Automatic Navigation Links for Arbitrary Assets
 
-Một tệp `doc-files/extra.html` được sinh ra không đồng nghĩa Javadoc tự đặt nó trong thanh menu API chính. Trong source class/package cần đặt links:
+Generating `doc-files/extra.html` does not make Javadoc add it to the main API navigation bar automatically. Add links inside class/package source comments:
 
 ```java
 /**
@@ -897,67 +897,67 @@ public final class Example {
 }
 ```
 
-Đây là **mảnh code class minh họa**, không phải phần của `Widget.java` đã kiểm thử. Dùng links có mô tả để người đọc khám phá được trang.
+This is an **illustrative class code fragment**, not part of the tested `Widget.java`. Use descriptive links so readers can discover the page.
 
-### 19.2. Không dùng đường dẫn phụ thuộc máy build
+### 19.2. Avoid Build-Machine-Dependent Paths
 
-Không xuất bản links tới `file:///C:/...` hoặc đường dẫn tuyệt đối `/home/user/...`. Chúng chỉ hoạt động trên một máy build cụ thể.
+Never publish links to `file:///C:/...` or absolute paths like `/home/user/...`. They work only on one specific build machine.
 
-Trong tài liệu publish từ `out/` lên web, kiểm tra URL relative sau khi upload; một reverse proxy đổi base path có thể làm assets hoặc links absolute sai.
+When publishing `out/` to the web, verify relative URLs after upload; a reverse proxy changing the base path can break absolute links or assets.
 
-### 19.3. Không tự tin vào external references
+### 19.3. Do Not Blindly Trust External References
 
-Nếu HTML guide dẫn tới tài liệu Java SE ngoài bằng `https://...`:
-- Dùng đường dẫn HTTPS chính thức/đáng tin khi có thể;
-- Không nhúng nội dung remote nguy hiểm;
-- Có chiến lược chống broken external links;
-- Không tải assets từ domain không tin cậy trong tài liệu API nếu có risk về tracking/CSP.
+If an HTML guide links to external Java SE docs via `https://...`:
+- Use official/trusted HTTPS URLs whenever possible;
+- Do not embed dangerous remote content;
+- Maintain a strategy against broken external links;
+- Avoid loading assets from untrusted domains in API docs where tracking/CSP risks exist.
 
-Nếu muốn tạo Java API link với `{@link java.util.List}`, Javadoc có các options `-link` và platform links; cần xem behavior của JDK/doclet đang dùng để bảo đảm link đúng.
+To generate Java API links with `{@link java.util.List}`, Javadoc provides `-link` and platform links; verify your JDK/doclet's behavior to ensure links resolve accurately.
 
-## 20. Bảo mật: `doc-files` là nội dung được publish
+## 20. Security: `doc-files` Is Published Content
 
-Một lỗi có thể nguy hiểm là copy nhầm các file nội bộ vào generated documentation:
+A potentially dangerous mistake is accidentally copying internal files into generated documentation:
 
 ```text
 doc-files/
   guide.html
   api-example.svg
-  production-credentials.txt   <-- tuyệt đối không
-  private-key.pem              <-- tuyệt đối không
-  internal-incident-report.md  <-- không đưa vào site công khai
+  production-credentials.txt   <-- strictly never
+  private-key.pem              <-- strictly never
+  internal-incident-report.md  <-- never put in public site
 ```
 
-**Không** lưu secrets/PII/tài liệu private vào `doc-files` của tài liệu public. Dù có exclude option, nên **không để asset nguy hiểm trong input tree** ngay từ đầu.
+**Never** store secrets, PII, or private documents in `doc-files` of public documentation. Even with an exclude option, **keep sensitive assets out of the input tree** from the start.
 
-### 20.1. JavaScript trong documentation comments
+### 20.1. JavaScript in Documentation Comments
 
-Javadoc 25 có option `--allow-script-in-comments` để cho phép scripts trong documentation comments. **Không bật option này cho tài liệu chứa input từ nguồn không tin cậy**.
+Javadoc 25 provides `--allow-script-in-comments` to permit scripts in documentation comments. **Do not enable this option for docs containing untrusted input**.
 
-Rủi ro:
-- Cross-site scripting (XSS) trong documentation website;
-- External scripts có thể theo dõi người đọc;
-- Giảm độ an toàn của các trang API được nhiều developer mở;
-- Phá Content Security Policy của website publish.
+Risks:
+- Cross-site scripting (XSS) on the documentation website;
+- External scripts tracking readers;
+- Weakened security on API pages opened by many developers;
+- Breaking the published site's Content Security Policy.
 
-**Khuyến nghị:** dùng HTML5 tĩnh, CSS được kiểm soát và liên kết nội bộ, không yêu cầu chạy script tùy ý trong `doc-files`.
+**Recommendation:** use static HTML5, controlled CSS, and internal links without requiring arbitrary scripts inside `doc-files`.
 
-### 20.2. SVG cũng là một tài nguyên cần review
+### 20.2. SVGs Are Also Assets Requiring Review
 
-SVG là XML và có thể chứa nội dung phức tạp/active tùy cách sử dụng và browser context. Chỉ đưa lên site SVG từ nguồn đáng tin, kiểm tra trước khi publish, không coi file ảnh là an toàn tuyệt đối vì có đuôi `.svg`.
+SVG is XML and can contain active/complex content depending on usage and browser context. Only publish SVGs from trusted sources, review them before release, and never treat a file as inherently safe merely because it ends in `.svg`.
 
-### 20.3. Giới hạn file có quyền chỉnh sửa
+### 20.3. Restrict Who Can Edit Files
 
-Trên repository:
-- Review thay đổi `*.html`, `*.svg` và CSS như source code;
-- Yêu cầu code owners nếu docs public có phạm vi rộng;
-- Không để pipeline lấy arbitrary HTML từ issue descriptions hoặc CMS không kiểm soát mà đưa thẳng vào doclet;
-- Bảo vệ deployment permissions của website tài liệu;
-- Có CI kiểm tra links/HTML/accessibility.
+In the repository:
+- Review changes to `*.html`, `*.svg`, and CSS just like source code;
+- Require code-owner approval if public docs have wide reach;
+- Never let pipelines pull arbitrary HTML from issue descriptions or uncontrolled CMS feeds straight into the doclet;
+- Protect deployment permissions of the documentation site;
+- Run CI checks on links/HTML/accessibility.
 
-## 21. Build bằng Maven hoặc Gradle: cùng nguyên lý source tree
+## 21. Building with Maven or Gradle: Same Source Tree Principle
 
-Với Maven standard layout:
+In Maven standard layout:
 
 ```text
 src/main/java/com/acme/docs/Widget.java
@@ -966,206 +966,206 @@ src/main/java/com/acme/docs/doc-files/guide.html
 src/main/java/com/acme/docs/doc-files/assets/flow.svg
 ```
 
-Các plugins tạo Javadoc thường dùng source directory của Java project. **Cần xác minh** plugin đã bao gồm `doc-files` và options mong muốn; không mặc định mọi plugin version hoặc multi-module build giống nhau.
+Javadoc plugins generally use the Java project's source directory. **Verify** that the plugin includes `doc-files` and passes desired options; do not assume every plugin version or multi-module build behaves identically.
 
-Với Gradle:
-- Javadoc task thường tham chiếu các Java source files/source sets;
-- Đặt `doc-files` dưới package source tree phù hợp;
-- Xem task options/doctitle/doclet arguments khi cần;
-- Chạy task và kiểm tra **output directory thực tế**.
+With Gradle:
+- The `Javadoc` task typically references Java source files/source sets;
+- Place `doc-files` under the matching package source tree;
+- Configure task options/`doctitle`/doclet arguments as needed;
+- Run the task and inspect the **actual output directory**.
 
-Không cần tự viết một custom compiler plugin chỉ để hỗ trợ `doc-files`. Dùng Standard Doclet khi nó đáp ứng yêu cầu.
+You do not need a custom compiler plugin just to support `doc-files`. Use the Standard Doclet when it meets your needs.
 
-### 21.1. Multi-module builds
+### 21.1. Multi-Module Builds
 
-Trong JPMS/module-oriented source layout, có thể có `doc-files` liên quan package/module. JDK 25 specification nói documentation từ `doc-files` có thể thuộc module hoặc package directory. Nhưng **sơ đồ và lệnh trong bài** cố ý dùng package `com.acme.docs` đơn giản.
+In JPMS/module-oriented source layouts, `doc-files` can belong to a module or package. The JDK 25 specification notes that `doc-files` documentation can reside in module or package directories. However, **the diagrams and commands in this lesson** intentionally use the simple `com.acme.docs` package.
 
-Nếu muốn document nhiều modules, dùng đúng `--module-source-path`, `--module-path` và danh sách modules theo build, sau đó kiểm tra output paths. Không lấy một path của ví dụ single-package rồi áp cứng cho tất cả module structures.
+To document multiple modules, configure `--module-source-path`, `--module-path`, and module lists per your build, then inspect output paths. Never force a single-package path onto every modular layout.
 
-### 21.2. JAR chứa compiled classes khác Javadoc artifact
+### 21.2. Compiled-Classes JAR vs. Javadoc Artifact
 
-Thông thường:
-- `.jar` của library chứa compiled classes/resources;
-- Javadoc artifact có thể xuất bản riêng hoặc thành `-javadoc.jar`;
-- `doc-files/guide.html` cần nằm trong **Javadoc output** khi build/publish tài liệu.
+Typically:
+- A library's `.jar` holds compiled classes and runtime resources;
+- The Javadoc artifact may be published separately or as `-javadoc.jar`;
+- `doc-files/guide.html` belongs in the **Javadoc output** when building/publishing docs.
 
-Không suy rằng app runtime `ClassLoader.getResource("doc-files/guide.html")` sẽ đọc được file chỉ vì Javadoc đã xuất HTML. Đó là **hai loại artifact** và quy trình đóng gói khác nhau.
+Do not assume app runtime `ClassLoader.getResource("doc-files/guide.html")` will load the file just because Javadoc generated HTML. Those are **two separate artifacts** with distinct packaging pipelines.
 
-## 22. Các lỗi phổ biến và cách khắc phục
+## 22. Common Pitfalls and How to Fix Them
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible Cause | How to Check / Fix |
 |---|---|---|
-| `guide.html` không có trong output | Đặt sai package `doc-files` hoặc không document package | Kiểm tra source path/package và `-d` output |
-| Trang có file nhưng không tìm thấy qua menu | Chưa đặt link trong class/package comments | Thêm `href="doc-files/guide.html"` |
-| Link từ `guide.html` về class trả 404 | Dùng `Widget.html` thay vì `../Widget.html` | So cấu trúc output thực tế |
-| Ảnh không tải | Sai relative `assets/flow.svg` hoặc không deep-copy subdir | Kiểm tra `-docfilessubdirs` và file output |
-| `{@link ...}` bị lỗi/không resolve | Reference không đúng package/signature | Dùng fully qualified name, xem DocLint |
-| `{@link ...}` còn nguyên | HTML không được Standard Doclet xử lý theo điều kiện hiện tại | Kiểm tra JDK/doclet và vị trí `<main>/<body>` |
-| Trang bị duplicated header/footer | Tự nhúng layout trong HTML input | Để Standard Doclet tạo vỏ và nav |
-| Nội dung ngoài `<main>` biến mất | Spec ưu tiên nội dung `<main>` | Đặt nội dung cần hiển thị vào `<main>` |
-| CSS giống phiên bản cũ bị lệch | Phụ thuộc DOM class của Standard Doclet | Dùng CSS được hỗ trợ, QA khi đổi JDK |
-| Tiếng Việt lỗi encoding | Input/output charset không thống nhất | Dùng UTF-8, kiểm tra `-encoding`/`-charset` |
-| `private` file bị copy | File nằm trong `doc-files` và chưa exclude | Xóa khỏi publication tree hoặc exclude có kiểm chứng |
-| Javadoc chạy nhưng link sai | Không test generated site | Dùng verifier/link checker |
-| Đổi JDK khiến snapshot HTML khác | Standard Doclet cập nhật markup/layout | Kiểm thử semantic behavior, không đòi hash y hệt |
-| Thêm `-html5` không có hiệu ứng | Trên JDK 25 option là **no-op** | Viết HTML5 đúng, không phụ thuộc flag cũ |
-| `package.html` gây workflow cũ khó sửa | Legacy package description style | Dùng `package-info.java` cho tài liệu mới |
-| `.md` không được xử lý trên JDK 17 | Markdown docs support được thêm từ JDK 23 | Giữ `.html` cho project phải hỗ trợ JDK 17/21 |
-| Có HTML file nhưng một custom doclet không copy | Không dùng Standard Doclet hoặc khác behavior | Đọc documentation của doclet đang dùng |
+| `guide.html` missing from output | Wrong `doc-files` package or package not documented | Check source path/package and `-d` output |
+| File exists but unreachable via menu | No link added in class/package comments | Add `href="doc-files/guide.html"` |
+| Link from `guide.html` back to class returns 404 | Used `Widget.html` instead of `../Widget.html` | Check actual output directory structure |
+| Image fails to load | Wrong relative `assets/flow.svg` or subdirs not deep-copied | Check `-docfilessubdirs` and output file |
+| `{@link ...}` errors / fails to resolve | Reference has wrong package/signature | Use fully qualified name, check DocLint |
+| `{@link ...}` left literal in HTML | HTML not processed by Standard Doclet under current conditions | Check JDK/doclet and `<main>/<body>` placement |
+| Page has duplicate header/footer | Manually embedded layout chrome in input HTML | Let Standard Doclet supply shell and nav |
+| Content outside `<main>` disappears | Spec prioritizes `<main>` content | Put display content inside `<main>` |
+| Old-version CSS looks misaligned | Relied on Standard Doclet internal DOM classes | Use supported CSS, QA on JDK upgrades |
+| Garbled Vietnamese encoding | Input/output charset mismatch | Use UTF-8, check `-encoding`/`-charset` |
+| Private file copied | File left inside `doc-files` unexcluded | Remove from publication tree or verify exclusion |
+| Javadoc runs yet links are broken | Generated site not tested | Use verifier/link checker |
+| JDK upgrade changes HTML snapshot | Standard Doclet updated markup/layout | Test semantic behavior rather than exact byte hashes |
+| Adding `-html5` has no effect | On JDK 25 option is a **no-op** | Write valid HTML5 without relying on legacy flags |
+| `package.html` makes legacy workflow awkward | Legacy package description style | Use `package-info.java` for new docs |
+| `.md` unprocessed on JDK 17 | Markdown docs support added in JDK 23 | Keep `.html` for projects supporting JDK 17/21 |
+| HTML file exists yet custom doclet skips copying | Not using Standard Doclet or different behavior | Read documentation of your active doclet |
 
-## 23. Checklist trước khi publish Javadoc
+## 23. Pre-Publish Javadoc Checklist
 
-- [ ] `doc-files` nằm đúng dưới source package directory?
-- [ ] Package được đưa vào lệnh `javadoc`/build plugin?
-- [ ] Trang `*.html` có HTML5 structure hợp lệ?
-- [ ] Nội dung cần publish nằm trong `<main>` hoặc `<body>` phù hợp?
-- [ ] Standalone page dùng `<h1>`, headings theo thứ tự?
-- [ ] IDs có ý nghĩa và đủ tránh trùng lặp?
-- [ ] `{@link ...}` trỏ tới Java declaration có thật?
-- [ ] Trang được link từ `package-info.java` hoặc API class tương ứng?
-- [ ] Relative links dùng đúng `../` và `doc-files/`?
-- [ ] Hình có `alt` và tồn tại trong output?
-- [ ] Tệp `assets` nằm trong subtree được copy?
-- [ ] `-docfilessubdirs`/excluded options phù hợp Javadoc runtime?
-- [ ] Không có secrets/private files trong cây tài liệu public?
-- [ ] Không bật `--allow-script-in-comments` tùy tiện?
-- [ ] Mã ký tự UTF-8 từ source đến output?
-- [ ] `javadoc -Xdoclint:all` chạy thành công?
-- [ ] Có kiểm tra generated HTML bằng browser/DOM/link test?
-- [ ] CI phân biệt lỗi code compile và lỗi documentation build?
-- [ ] Khi nâng JDK, có kiểm tra HTML structure và links thực tế?
-- [ ] Không dựa vào những options cũ đã no-op/unsupported?
-- [ ] Trang vẫn dễ đọc trên mobile, có headings và accessibility?
+- [ ] Is `doc-files` directly beneath the source package directory?
+- [ ] Is the package included in the `javadoc` command/build plugin?
+- [ ] Do `*.html` pages have valid HTML5 structure?
+- [ ] Is publishable content inside `<main>` or `<body>` as appropriate?
+- [ ] Does the standalone page use `<h1>` and ordered headings?
+- [ ] Are IDs meaningful and distinct enough to avoid collisions?
+- [ ] Do `{@link ...}` tags point to real Java declarations?
+- [ ] Is the page linked from `package-info.java` or a matching API class?
+- [ ] Do relative links use `../` and `doc-files/` accurately?
+- [ ] Do images have `alt` attributes and exist in output?
+- [ ] Are `assets` files inside the copied subtree?
+- [ ] Do `-docfilessubdirs`/exclude options match the Javadoc runtime?
+- [ ] Are secrets/private files completely absent from the public docs tree?
+- [ ] Is `--allow-script-in-comments` left disabled unless strictly vetted?
+- [ ] Is UTF-8 encoding consistent from sources to output?
+- [ ] Did `javadoc -Xdoclint:all` succeed?
+- [ ] Was generated HTML inspected via browser/DOM/link checks?
+- [ ] Does CI separate compilation errors from documentation build errors?
+- [ ] When upgrading the JDK, were HTML structure and real links re-verified?
+- [ ] Avoided relying on old no-op/unsupported flags?
+- [ ] Is the page readable on mobile with proper headings and accessibility?
 
-## 24. Câu hỏi ôn tập và đáp án
+## 24. Review Questions and Answers
 
-**1.** `doc-files` dùng để làm gì trong Javadoc?
+**1.** What is `doc-files` used for in Javadoc?
 
-**Đáp án:** Chứa tài liệu và tài nguyên bổ sung gắn với package/module, ví dụ HTML hướng dẫn và ảnh được copy/xử lý khi tạo documentation.
+**Answer:** Storing supplementary documentation and assets tied to a package/module, such as HTML guides and images copied/processed during doc generation.
 
-**2.** Điều đáng chú ý ở Java 10 liên quan HTML trong `doc-files` là gì?
+**2.** What is notable in Java 10 regarding HTML inside `doc-files`?
 
-**Đáp án:** **JDK-8185985** làm Standard Doclet xử lý các trang HTML trong `doc-files` thành trang có Javadoc header/footer/navigation và xử lý các comment tags thích hợp.
+**Answer:** **JDK-8185985** made the Standard Doclet wrap HTML pages in `doc-files` with Javadoc headers/footers/navigation and process appropriate comment tags.
 
-**3.** Trong JDK 25, nội dung HTML được lấy từ đâu nếu có `<main>`?
+**3.** In JDK 25, where is HTML content taken from if `<main>` exists?
 
-**Đáp án:** Nội dung bên trong `<main>`.
+**Answer:** The content inside `<main>`.
 
-**4.** Nếu file HTML không có `<main>` thì sao?
+**4.** What if the HTML file lacks `<main>`?
 
-**Đáp án:** Dùng nội dung của `<body>` theo specification.
+**Answer:** It uses the content of `<body>` per specification.
 
-**5.** Heading đầu tiên của trang HTML độc lập `doc-files` nên là gì?
+**5.** What should the first heading of a standalone `doc-files` HTML page be?
 
-**Đáp án:** **`<h1>`**, theo hướng dẫn của Javadoc specification.
+**Answer:** **`<h1>`**, per Javadoc specification guidance.
 
-**6.** `{@link ...}` có thể được xử lý trong `doc-files/guide.html` không?
+**6.** Can `{@link ...}` be processed inside `doc-files/guide.html`?
 
-**Đáp án:** Có, nếu reference hợp lệ và doclet/JDK hỗ trợ.
+**Answer:** Yes, if the reference is valid and the doclet/JDK supports it.
 
-**7.** Từ `Widget.html` muốn tới guide, dùng relative URL nào?
+**7.** From `Widget.html`, which relative URL links to the guide?
 
-**Đáp án:** `doc-files/guide.html`.
+**Answer:** `doc-files/guide.html`.
 
-**8.** Từ `doc-files/guide.html` quay lại `Widget.html`?
+**8.** From `doc-files/guide.html`, how do you link back to `Widget.html`?
 
-**Đáp án:** `../Widget.html`.
+**Answer:** `../Widget.html`.
 
-**9.** Vì sao cần `-docfilessubdirs` trong command thử nghiệm?
+**9.** Why was `-docfilessubdirs` needed in the test command?
 
-**Đáp án:** Để xử lý deep copying những assets trong subdirectories như `assets/flow.svg` trên Javadoc được test.
+**Answer:** To deep-copy assets inside subdirectories such as `assets/flow.svg` on the tested Javadoc.
 
-**10.** Có thể exclude một thư mục con của `doc-files` bằng option nào?
+**10.** Which option excludes a subdirectory of `doc-files`?
 
-**Đáp án:** `-excludedocfilessubdir`, với tên thư mục cần loại trừ.
+**Answer:** `-excludedocfilessubdir`, specifying the directory name to exclude.
 
-**11.** Vì sao không nên chứa secrets trong `doc-files` ngay cả khi có exclude option?
+**11.** Why not store secrets inside `doc-files` even when using an exclude option?
 
-**Đáp án:** Vì cây nguồn có thể được copy/publish ngoài ý muốn trong build khác; loại bỏ dữ liệu nhạy cảm khỏi publication tree là tốt nhất.
+**Answer:** Because the source tree could be copied or published unintentionally in another build; keeping sensitive data out of the publication tree is safest.
 
-**12.** `package-info.java` và `doc-files/guide.html` có vai trò giống nhau không?
+**12.** Do `package-info.java` and `doc-files/guide.html` serve the same role?
 
-**Đáp án:** Không. `package-info.java` mô tả package, còn `guide.html` là trang hướng dẫn độc lập được dẫn tới bằng link.
+**Answer:** No. `package-info.java` describes the package, whereas `guide.html` is a standalone guide page reached via links.
 
-**13.** `-Xdoclint:all` có bảo đảm HTML 100% đạt chuẩn không?
+**13.** Does `-Xdoclint:all` guarantee 100% compliant HTML?
 
-**Đáp án:** Không. Nó kiểm tra các nhóm lỗi phổ biến; vẫn cần browser/HTML/link/accessibility QA.
+**Answer:** No. It checks common error groups; browser/HTML/link/accessibility QA is still needed.
 
-**14.** JDK 17 có xử lý `doc-files/*.md` như JDK 25 không?
+**14.** Does JDK 17 process `doc-files/*.md` the same way JDK 25 does?
 
-**Đáp án:** Không được suy như vậy. Markdown documentation support là tính năng **JDK 23+**, cần kiểm tra tool đang dùng.
+**Answer:** Never assume so. Markdown documentation support is a **JDK 23+** feature; verify the running tool.
 
-**15.** `snippet-files` dùng cho việc gì?
+**15.** What is `snippet-files` used for?
 
-**Đáp án:** Nguồn external snippets cho `{@snippet}`, khác tài liệu HTML `doc-files`.
+**Answer:** External snippet sources for `{@snippet}`, distinct from `doc-files` HTML documentation.
 
-**16.** Có cần đưa tất cả trang HTML vào Java runtime JAR không?
+**16.** Must all HTML pages be packaged into the Java runtime JAR?
 
-**Đáp án:** Không. Javadoc HTML thường là documentation artifact riêng, không phải bytecode runtime.
+**Answer:** No. Javadoc HTML is usually a separate documentation artifact, not runtime bytecode.
 
-**17.** Vì sao một asset xuất hiện trên máy build nhưng broken khi publish?
+**17.** Why might an asset appear on the build machine yet break when published?
 
-**Đáp án:** Có thể do không copy subtree, path phân biệt hoa/thường, base URL khác hoặc reference tuyệt đối không portable.
+**Answer:** Missing subtree copy, case-sensitive path differences, changed base URL, or non-portable absolute references.
 
-**18.** Nếu `javadoc` đổi layout CSS giữa các JDK, có nhất thiết là lỗi không?
+**18.** If `javadoc` changes CSS layout between JDKs, is that necessarily a bug?
 
-**Đáp án:** Không. Kiểm chứng nội dung, links và accessibility, không phụ thuộc internal HTML markup.
+**Answer:** No. Verify content, links, and accessibility without coupling to internal HTML markup.
 
-**19.** `--allow-script-in-comments` có nên bật để nhúng JavaScript tùy ý không?
+**19.** Should `--allow-script-in-comments` be enabled to embed arbitrary JavaScript?
 
-**Đáp án:** Không. Chỉ xem xét trong môi trường có review bảo mật và nguồn tài liệu đáng tin; thường không cần script để viết API guide.
+**Answer:** No. Only consider it in security-reviewed environments with trusted doc sources; scripts are rarely needed for API guides.
 
-**20.** Kết quả nào xác nhận ví dụ trong bài thành công?
+**20.** Which results verify that this lesson's example succeeded?
 
-**Đáp án:** `javac --release 17` và `javadoc -Xdoclint:all` exit code 0, main in `rendered=doc-files` và chương trình `DocFilesOutputCheck` in 10 dòng kết thúc bằng `true`.
+**Answer:** `javac --release 17` and `javadoc -Xdoclint:all` exit code 0, `main` printing `rendered=doc-files`, and `DocFilesOutputCheck` printing 10 lines ending with `true`.
 
-## 25. Bài tập thực hành nâng cao
+## 25. Advanced Practice Exercises
 
-### Bài tập 1: trang HTML mới
+### Exercise 1: New HTML Page
 
-Tạo `doc-files/errors.html` có:
-- `<main>` và `<h1>`;
-- Mục `<h2 id="invalid-input">`;
-- Một `{@link com.acme.docs.Widget#render(String)}`;
-- Một link quay về `../Widget.html`.
+Create `doc-files/errors.html` containing:
+- `<main>` and `<h1>`;
+- Section `<h2 id="invalid-input">`;
+- One `{@link com.acme.docs.Widget#render(String)}`;
+- One link back to `../Widget.html`.
 
-Cập nhật `package-info.java` thêm link tới `doc-files/errors.html` và chạy `javadoc`. Kiểm tra file có trong output và không có raw Javadoc tag.
+Update `package-info.java` to link to `doc-files/errors.html` and run `javadoc`. Verify the file exists in output with no raw Javadoc tags left unrendered.
 
-### Bài tập 2: link checker
+### Exercise 2: Link Checker
 
-Viết một Java program dùng `Files.readString`/HTML parser phù hợp để tìm links `doc-files/*.html` trong `Widget.html` và `package-summary.html`. Xác nhận link target tồn tại trong docs output.
+Write a Java program using `Files.readString`/an appropriate HTML parser to locate `doc-files/*.html` links in `Widget.html` and `package-summary.html`. Verify the link targets exist in the docs output.
 
-Gợi ý: chương trình `DocFilesOutputCheck` có sẵn là bước đầu. Nên mở rộng parser thay vì dùng chuỗi `contains` cho ứng dụng lớn.
+Hint: the provided `DocFilesOutputCheck` program is a starting point. Expand to a proper parser rather than string `contains` for larger apps.
 
-### Bài tập 3: kiểm thử fallback
+### Exercise 3: Testing Fallback
 
-Bỏ `<main>` khỏi một bản sao `guide.html` nhưng giữ `<body>`. Sinh docs lại và đối chiếu nội dung theo specification. Không bỏ `<body>` rồi tự giả định Javadoc có thể tìm main content.
+Remove `<main>` from a copy of `guide.html` while keeping `<body>`. Regenerate docs and inspect the content per specification. Never remove `<body>` as well and assume Javadoc can guess main content.
 
-### Bài tập 4: exclude asset
+### Exercise 4: Excluding Assets
 
-Tạo một file giả `doc-files/private-not-for-publication/example.txt` và chạy docs với/không với `-excludedocfilessubdir` trong **test workspace**. So sánh output. Sau đó **loại hẳn file private khỏi source documentation tree**, thay vì coi exclude option là hàng rào bảo mật đủ mạnh.
+Create a dummy file `doc-files/private-not-for-publication/example.txt` and run docs with and without `-excludedocfilessubdir` in a **test workspace**. Compare outputs. Afterward, **delete the private file from the source documentation tree** rather than relying on the exclude flag as a strong security barrier.
 
-### Bài tập 5: nâng toolchain
+### Exercise 5: Upgrading Toolchain
 
-Chạy dự án với hai JDK versions có hỗ trợ. Kiểm tra:
+Run the project on two supported JDK versions. Inspect:
 - `javadoc --version`;
-- Số lượng trang được tạo;
-- Link methods trong `{@link ...}`;
-- Hình có được copy;
+- Number of generated pages;
+- Method links inside `{@link ...}`;
+- Whether images were copied;
 - Accessibility warnings;
-- Thay đổi DOM/css mà chương trình test có thể phụ thuộc.
+- DOM/CSS changes that test programs might depend on.
 
-Đừng chỉ diff byte-to-byte toàn bộ generated HTML rồi gán mọi thay đổi là regression.
+Do not blindly byte-diff all generated HTML and label every change a regression.
 
-## 26. Nguồn tài liệu chính thức
+## 26. Official Sources
 
-- [Oracle JDK 10 Release Notes — HTML Files in doc-files Subdirectories Wrapped with Standard javadoc Decorations (JDK-8185985)](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): mốc Java 10 bổ sung standard page wrapping và xử lý Javadoc comment tags trong HTML.
-- [Oracle JDK 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): `doc-files/*.{html,md}`, `<main>`/`<body>` extraction, HTML5 và heading guidance.
+- [Oracle JDK 10 Release Notes — HTML Files in doc-files Subdirectories Wrapped with Standard javadoc Decorations (JDK-8185985)](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): Java 10 milestone adding standard page wrapping and processing Javadoc comment tags in HTML.
+- [Oracle JDK 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): `doc-files/*.{html,md}`, `<main>`/`<body>` extraction, HTML5, and heading guidance.
 - [Oracle JDK 25 — The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `-d`, `-sourcepath`, `-docfilessubdirs`, `-excludedocfilessubdir`, `-encoding`, `-charset`, `-Xdoclint`, `--allow-script-in-comments`.
-- [Oracle JDK 25 — JavaDoc Tool Guide](https://docs.oracle.com/en/java/javase/25/javadoc/javadoc-tool.html): Standard Doclet, HTML support, DocLint và giới hạn sửa lỗi HTML.
-- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): Markdown docs và file `doc-files/*.md` được hỗ trợ từ JDK 23.
-- [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): bối cảnh Markdown bổ sung, phân biệt với HTML doc-files đã có từ Java 10.
-- [Oracle JDK 25 — Snippets](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): `{@snippet}` và external snippets; không nhầm với HTML pages.
-- [JDK 25 — StandardDoclet Java API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.javadoc/jdk/javadoc/doclet/StandardDoclet.html): official Standard Doclet tạo HTML documentation.
+- [Oracle JDK 25 — JavaDoc Tool Guide](https://docs.oracle.com/en/java/javase/25/javadoc/javadoc-tool.html): Standard Doclet, HTML support, DocLint, and limits of HTML error fixing.
+- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): Markdown docs and `doc-files/*.md` supported from JDK 23.
+- [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): Markdown addition context, distinct from HTML `doc-files` available since Java 10.
+- [Oracle JDK 25 — Snippets](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): `{@snippet}` and external snippets; do not confuse with HTML pages.
+- [JDK 25 — StandardDoclet Java API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.javadoc/jdk/javadoc/doclet/StandardDoclet.html): official Standard Doclet generating HTML documentation.
 
-**Ghi nhớ cuối bài:** `doc-files` là nơi phù hợp để đặt **HTML documentation và assets của một Java package**. Kể từ cải tiến của **Java 10 (JDK-8185985)**, Standard Doclet có thể xử lý các trang HTML này thành **trang Javadoc có navigation/header/footer**, đồng thời resolve các comment tags thích hợp. Trên JDK hiện đại, hãy đặt nội dung vào **`<main>`** (hoặc `<body>` nếu không có `<main>`), dùng `<h1>`, links tương đối đúng, `-Xdoclint:all`, kiểm tra assets và loại bỏ nội dung private. **Luôn xác minh generated output thực tế**, không chỉ kiểm tra rằng command `javadoc` đã chạy.
+**End-of-lesson takeaway:** `doc-files` is the proper place for **HTML documentation and assets of a Java package**. Since the **Java 10 (JDK-8185985)** improvement, the Standard Doclet processes these HTML pages into **Javadoc pages with navigation/headers/footers**, while resolving appropriate comment tags. On modern JDKs, place content inside **`<main>`** (or `<body>` if `<main>` is absent), use `<h1>`, accurate relative links, `-Xdoclint:all`, verify assets, and exclude private content. **Always verify the actual generated output**, rather than merely checking that the `javadoc` command ran.

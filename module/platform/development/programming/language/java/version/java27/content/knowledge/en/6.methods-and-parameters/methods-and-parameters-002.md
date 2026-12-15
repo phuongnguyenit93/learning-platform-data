@@ -1,22 +1,22 @@
-# Truyền tham số theo giá trị và thay đổi trạng thái đối tượng
+# Pass-by-Value Parameter Passing and Object State Mutation
 
-Khi gọi một phương thức Java, các đối số được đánh giá rồi giá trị của chúng được truyền vào những tham số tương ứng. Java luôn **truyền tham số theo giá trị** (*pass-by-value*). Với kiểu nguyên thủy, giá trị được sao chép là số, ký tự hoặc giá trị boolean. Với kiểu tham chiếu, giá trị được sao chép là tham chiếu đến đối tượng.
+When a Java method is invoked, the arguments are evaluated and their values are passed into the corresponding parameters. Java always **passes parameters by value** (*pass-by-value*). For primitive types, the copied value is a number, character, or boolean value. For reference types, the copied value is the reference to the object.
 
-Sự khác biệt này giải thích một tình huống dễ gây nhầm lẫn: phương thức có thể thay đổi trạng thái của một đối tượng mà mã gọi đang giữ, nhưng không thể gán lại biến tham chiếu của mã gọi bằng cách gán cho tham số bên trong phương thức. Bài học này trình bày cơ chế đó, cách tránh tác dụng phụ ngoài ý muốn và cách thiết kế API có hợp đồng rõ ràng trong Java 27.
+This distinction explains a common source of confusion: a method can mutate the state of an object held by the caller, yet it cannot reassign the caller's reference variable by assigning to the parameter inside the method. This lesson covers that mechanism, how to avoid unintended side effects, and how to design APIs with clear contracts in Java 27.
 
-## 1. Java truyền đối số theo giá trị
+## 1. Java Passes Arguments by Value
 
-Khi một phương thức được gọi, Java tạo các tham số cục bộ cho lần gọi đó. Mỗi tham số nhận bản sao giá trị của đối số tương ứng. Tham số là biến cục bộ của phương thức; nó không phải bí danh cho biến ở phía gọi.
+When a method is called, Java creates local parameters for that invocation. Each parameter receives a copy of the corresponding argument's value. A parameter is a local variable of the method; it is not an alias for the variable on the caller side.
 
-### 1.1. Với kiểu nguyên thủy
+### 1.1. With Primitive Types
 
-Ví dụ sau truyền một giá trị `int` vào phương thức:
+The following example passes an `int` value into a method:
 
 ```java
 public class PrimitiveArgumentDemo {
     static void increase(int value) {
         value++;
-        System.out.println("Trong phương thức: " + value);
+        System.out.println("Inside method: " + value);
     }
 
     public static void main(String[] args) {
@@ -24,27 +24,27 @@ public class PrimitiveArgumentDemo {
 
         increase(score);
 
-        System.out.println("Sau lời gọi: " + score);
+        System.out.println("After call: " + score);
     }
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Trong phương thức: 11
-Sau lời gọi: 10
+Inside method: 11
+After call: 10
 ```
 
-Khi gọi `increase(score)`, giá trị `10` được sao chép vào tham số `value`. Phép `value++` chỉ cập nhật biến cục bộ đó. Biến `score` ở `main` vẫn giữ giá trị `10`.
+When `increase(score)` is called, the value `10` is copied into the `value` parameter. The `value++` operation only updates that local variable. The `score` variable in `main` still holds `10`.
 
-Điều tương tự áp dụng cho các kiểu nguyên thủy còn lại: `byte`, `short`, `char`, `long`, `float`, `double` và `boolean`. Việc truyền một mảng không thuộc trường hợp này vì mảng trong Java là đối tượng và biến mảng là biến tham chiếu.
+The same applies to the remaining primitive types: `byte`, `short`, `char`, `long`, `float`, `double`, and `boolean`. Passing an array does not fall under this case because arrays in Java are objects and array variables are reference variables.
 
-### 1.2. Với kiểu tham chiếu
+### 1.2. With Reference Types
 
-Biến tham chiếu không chứa trực tiếp trạng thái của đối tượng. Nó chứa một giá trị tham chiếu dùng để truy cập đối tượng. Khi truyền biến tham chiếu vào phương thức, **giá trị tham chiếu được sao chép** vào tham số.
+A reference variable does not directly contain an object's state. It holds a reference value used to access the object. When passing a reference variable to a method, **the reference value is copied** into the parameter.
 
-Do cả biến ở phía gọi và tham số đều có thể tham chiếu đến cùng một đối tượng, phương thức có thể gọi phương thức thay đổi trạng thái của đối tượng đó. Tuy nhiên, hai biến tham chiếu vẫn là hai biến độc lập.
+Because both the caller's variable and the parameter can refer to the same object, the method can invoke methods that mutate that object's state. However, the two reference variables remain two independent variables.
 
 ```java
 class Person {
@@ -66,7 +66,7 @@ class Person {
 public class ReferenceArgumentDemo {
 
     static void rename(Person person) {
-        person.setName("Bình");
+        person.setName("Binh");
     }
 
     static void replaceParameter(Person person) {
@@ -85,31 +85,31 @@ public class ReferenceArgumentDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Bình
-Bình
+Binh
+Binh
 ```
 
-Trong `rename`, tham số `person` và biến `original` cùng tham chiếu đến một đối tượng `Person`. Gọi `setName` thay đổi trạng thái của đối tượng đó nên `original.getName()` nhìn thấy tên mới.
+In `rename`, the `person` parameter and the `original` variable refer to the same `Person` object. Calling `setName` modifies that object's state, so `original.getName()` sees the new name.
 
-Trong `replaceParameter`, phép `new Person("Chi")` tạo một đối tượng khác và chỉ gán tham chiếu mới cho biến cục bộ `person`. Biến `original` ở `main` vẫn tham chiếu đến đối tượng ban đầu. Khi phương thức kết thúc, tham số cục bộ không còn được sử dụng.
+In `replaceParameter`, `new Person("Chi")` creates a different object and assigns the new reference only to the local variable `person`. The `original` variable in `main` still refers to the initial object. When the method finishes, the local parameter is no longer used.
 
-Đây là lý do không chính xác khi nói Java truyền đối tượng theo tham chiếu. Java truyền theo giá trị; giá trị được sao chép trong trường hợp này chính là tham chiếu.
+This is why it is inaccurate to say Java passes objects by reference. Java passes by value; the value copied in this case is the reference itself.
 
-## 2. Phân biệt thay đổi đối tượng và gán lại tham số
+## 2. Distinguishing Object Mutation from Parameter Reassignment
 
-Hai thao tác sau có ý nghĩa khác nhau:
+The following operations have different meanings:
 
-| Thao tác bên trong phương thức | Ảnh hưởng đến mã gọi |
+| Operation inside the method | Effect on the caller |
 | --- | --- |
-| `person.setName("Bình")` | Thay đổi đối tượng mà cả hai tham chiếu đang trỏ tới; mã gọi quan sát được thay đổi |
-| `person = new Person("Chi")` | Chỉ thay đổi tham chiếu cục bộ; biến tham chiếu ở mã gọi không đổi |
-| `person = null` | Chỉ gán null cho tham số cục bộ; biến ở mã gọi không đổi |
-| `person.name = "Bình"` (nếu được phép truy cập) | Thay đổi field của đối tượng; mã gọi quan sát được thay đổi |
+| `person.setName("Binh")` | Mutates the object both references point to; caller observes the change |
+| `person = new Person("Chi")` | Changes only the local reference; caller's reference variable is unchanged |
+| `person = null` | Assigns null only to the local parameter; caller's variable is unchanged |
+| `person.name = "Binh"` (if accessible) | Mutates the object's field; caller observes the change |
 
-Ví dụ với việc gán null:
+Example with assigning null:
 
 ```java
 static void clearLocalReference(Person person) {
@@ -118,22 +118,22 @@ static void clearLocalReference(Person person) {
 
 Person person = new Person("An");
 clearLocalReference(person);
-System.out.println(person.getName()); // Vẫn là An
+System.out.println(person.getName()); // Still An
 ```
 
-Việc gán `null` cho tham số không xóa đối tượng, cũng không xóa tham chiếu ở phía gọi. Đối tượng chỉ đủ điều kiện để garbage collector thu hồi khi không còn đường tham chiếu có thể truy cập từ chương trình (cùng các điều kiện liên quan đến reachability).
+Assigning `null` to a parameter neither deletes the object nor clears the reference on the caller side. An object is only eligible for garbage collection when there are no longer reachable reference paths from the program (along with related reachability conditions).
 
-### Một hình dung về hai biến tham chiếu
+### Visualizing Two Reference Variables
 
-Giả sử mã gọi có biến `customer` tham chiếu đến đối tượng `Person A`. Khi gọi `rename(customer)`, Java sao chép giá trị tham chiếu đó vào tham số `person`:
+Suppose the caller has a `customer` variable referring to object `Person A`. When calling `rename(customer)`, Java copies that reference value into the `person` parameter:
 
 ```text
-Trước lời gọi:
+Before the call:
 customer ───────┐
                v
              Person A
 
-Trong phương thức:
+Inside the method:
 customer ───────┐
                v
              Person A
@@ -141,11 +141,11 @@ customer ───────┐
 person ─────────┘
 ```
 
-Nếu `person.setName(...)`, đối tượng `Person A` thay đổi. Nếu `person = new Person(...)`, chỉ mũi tên từ `person` chuyển sang đối tượng mới; `customer` vẫn trỏ đến `Person A`.
+If `person.setName(...)` is called, object `Person A` changes. If `person = new Person(...)` is executed, only the arrow from `person` moves to the new object; `customer` still points to `Person A`.
 
-## 3. Thay đổi trạng thái đối tượng có thể quan sát được
+## 3. Observable Object State Mutation
 
-Một đối tượng có trạng thái thay đổi được (*mutable*) cho phép các phương thức cập nhật dữ liệu bên trong. Khi nhiều biến tham chiếu cùng trỏ đến đối tượng đó, tất cả đều quan sát được trạng thái mới.
+An object with mutable state (*mutable*) allows methods to update its internal data. When multiple reference variables point to that object, all of them observe the new state.
 
 ```java
 public class AccountDemo {
@@ -182,13 +182,13 @@ public class AccountDemo {
 }
 ```
 
-Phương thức `depositBonus` không thay biến `account` ở phía gọi. Nó nhận một bản sao tham chiếu rồi gọi `deposit` trên cùng đối tượng. Trạng thái số dư thay đổi nên mã gọi đọc được số dư mới.
+The `depositBonus` method does not replace the caller's `account` variable. It receives a copy of the reference and calls `deposit` on the same object. The balance state changes, so the caller reads the new balance.
 
-Điều này cũng có nghĩa một phương thức có thể tạo tác dụng phụ (*side effect*) ngoài giá trị trả về: thay đổi một đối tượng mà mã gọi đang dùng. Khi thiết kế API, cần nói rõ phương thức có sửa đối tượng được truyền vào hay không.
+This also means a method can produce a *side effect* beyond its return value: modifying an object that the caller is using. When designing an API, explicitly state whether the method modifies passed-in objects.
 
-### 3.1. Nhiều tham số có thể cùng tham chiếu một đối tượng
+### 3.1. Multiple Parameters Can Refer to the Same Object
 
-Hai tham số không nhất thiết đại diện cho hai đối tượng khác nhau. Người gọi có thể truyền cùng một biến vào cả hai vị trí:
+Two parameters do not necessarily represent two distinct objects. A caller can pass the same variable into both positions:
 
 ```java
 static void copyName(Person source, Person target) {
@@ -199,15 +199,15 @@ Person person = new Person("An");
 copyName(person, person);
 ```
 
-Trong ví dụ này, `source` và `target` cùng tham chiếu đến một đối tượng. Việc đọc tên rồi ghi lại chính tên đó không tạo ra một bản sao đối tượng. Nếu thuật toán giả định hai tham số luôn khác nhau, kết quả có thể sai khi người gọi truyền cùng một đối tượng.
+In this example, `source` and `target` refer to the same object. Reading the name and writing back that same name does not create a copy of the object. If an algorithm assumes two parameters are always distinct, results can be incorrect when the caller passes the same object.
 
-Khi một phương thức nhận nhiều tham chiếu có thể alias (cùng trỏ tới một đối tượng), hãy cân nhắc trường hợp này trong thiết kế và kiểm thử. Nếu không cho phép alias, cần xác định và kiểm tra điều kiện đó trong hợp đồng API.
+When a method accepts multiple references that may alias (point to the same object), account for this case in your design and testing. If aliasing is not permitted, specify and validate that condition in the API contract.
 
-## 4. Đối tượng bất biến và tham số
+## 4. Immutable Objects and Parameters
 
-Đối tượng bất biến (*immutable*) không cho phép thay đổi trạng thái quan sát được sau khi được tạo. Ví dụ phổ biến trong Java là `String`, các lớp wrapper như `Integer`, `Long`, `Boolean`, và `BigDecimal`.
+An *immutable* object does not allow its observable state to change after creation. Common examples in Java include `String`, wrapper classes such as `Integer`, `Long`, `Boolean`, and `BigDecimal`.
 
-Với đối tượng bất biến, phương thức thường tạo một đối tượng mới rồi gán lại tham số cục bộ. Việc này không thay đổi biến tham chiếu ở phía gọi:
+With immutable objects, a method typically creates a new object and reassigns the local parameter. This does not change the reference variable on the caller side:
 
 ```java
 static void appendSuffix(String text) {
@@ -220,16 +220,16 @@ appendSuffix(language);
 System.out.println(language);
 ```
 
-Kết quả:
+Output:
 
 ```text
 Learn Java
 Learn
 ```
 
-Phép nối chuỗi tạo ra một giá trị `String` mới. Tham số `text` được gán tham chiếu mới, còn `language` vẫn tham chiếu đến chuỗi ban đầu.
+String concatenation creates a new `String` value. The `text` parameter is assigned the new reference, while `language` still refers to the original string.
 
-Tương tự, phép toán với wrapper thường unbox giá trị rồi tạo kết quả primitive, sau đó autobox nếu cần:
+Similarly, operations on wrapper types typically unbox the value, compute a primitive result, and then autobox if needed:
 
 ```java
 static void increase(Integer count) {
@@ -241,11 +241,11 @@ increase(count);
 System.out.println(count); // 10
 ```
 
-`Integer` không thay đổi giá trị bên trong. Phép `count + 1` tạo giá trị `int` mới, rồi autobox thành `Integer` cho tham số cục bộ. Biến `count` ở mã gọi vẫn giữ giá trị ban đầu.
+`Integer` does not change its internal value. The expression `count + 1` produces a new `int` value, which is then autoboxed into an `Integer` for the local parameter. The caller's `count` variable retains its original value.
 
-### Record không tự động làm mọi dữ liệu bên trong bất biến
+### Records Do Not Automatically Make All Inner Data Immutable
 
-Record là kiểu dữ liệu mô tả các thành phần dữ liệu; các component field được tạo là `private final`. Tuy nhiên, nếu một component là tham chiếu đến đối tượng mutable, trạng thái của đối tượng đó vẫn có thể thay đổi:
+A record is a data type describing data components; the generated component fields are `private final`. However, if a component is a reference to a mutable object, that object's state can still change:
 
 ```java
 import java.util.ArrayList;
@@ -253,28 +253,28 @@ import java.util.List;
 
 record Team(List<String> members) { }
 
-List<String> names = new ArrayList<>(List.of("An", "Bình"));
+List<String> names = new ArrayList<>(List.of("An", "Binh"));
 Team team = new Team(names);
 
 names.add("Chi");
-System.out.println(team.members()); // [An, Bình, Chi]
+System.out.println(team.members()); // [An, Binh, Chi]
 ```
 
-Component `members` không thể bị gán lại trực tiếp sau khi tạo record, nhưng nó tham chiếu đến một `List` có thể thay đổi. Vì vậy, record chỉ bất biến nông (*shallowly immutable*) nếu các component tham chiếu đến đối tượng mutable.
+The `members` component cannot be reassigned directly after the record is created, but it refers to a mutable `List`. Therefore, a record is only *shallowly immutable* if its components refer to mutable objects.
 
-## 5. Mảng và collection: tham chiếu được truyền theo giá trị
+## 5. Arrays and Collections: References Are Passed by Value
 
-Mảng là đối tượng. Khi truyền mảng vào phương thức, tham số nhận bản sao tham chiếu đến cùng mảng. Phương thức có thể sửa phần tử của mảng, nhưng gán một mảng mới cho tham số không thay mảng của mã gọi.
+Arrays are objects. When passing an array into a method, the parameter receives a copy of the reference to the same array. The method can modify the array's elements, but assigning a new array to the parameter does not change the caller's array.
 
 ```java
 import java.util.Arrays;
 
 static void updateFirst(int[] values) {
-    values[0] = 99; // Sửa mảng mà mã gọi đang tham chiếu
+    values[0] = 99; // Modifies the array referenced by the caller
 }
 
 static void replaceArray(int[] values) {
-    values = new int[] {7, 8, 9}; // Chỉ thay tham chiếu cục bộ
+    values = new int[] {7, 8, 9}; // Changes only the local reference
 }
 
 int[] numbers = {1, 2, 3};
@@ -284,7 +284,7 @@ replaceArray(numbers);
 System.out.println(Arrays.toString(numbers)); // [99, 2, 3]
 ```
 
-Collection cũng là đối tượng. Nếu phương thức thêm hoặc xóa phần tử trên chính collection được truyền vào, người gọi quan sát được thay đổi:
+Collections are also objects. If a method adds or removes elements on the passed-in collection itself, the caller observes the changes:
 
 ```java
 import java.util.ArrayList;
@@ -294,12 +294,12 @@ static void addMember(List<String> members) {
     members.add("Chi");
 }
 
-List<String> members = new ArrayList<>(List.of("An", "Bình"));
+List<String> members = new ArrayList<>(List.of("An", "Binh"));
 addMember(members);
-System.out.println(members); // [An, Bình, Chi]
+System.out.println(members); // [An, Binh, Chi]
 ```
 
-Nếu phương thức chỉ gán một collection mới cho tham số, biến ở phía gọi không đổi:
+If the method only assigns a new collection to the parameter, the caller's variable does not change:
 
 ```java
 static void replaceMembers(List<String> members) {
@@ -307,29 +307,29 @@ static void replaceMembers(List<String> members) {
 }
 ```
 
-### 5.1. Varargs cũng được biểu diễn bằng mảng
+### 5.1. Varargs Are Also Represented as Arrays
 
-Tham số varargs như `String... names` được xử lý như một mảng ở bên trong phương thức. Nếu người gọi truyền một mảng có sẵn, phương thức nhận tham chiếu đến mảng đó và có thể sửa phần tử:
+A varargs parameter such as `String... names` is handled as an array inside the method. If the caller passes an existing array, the method receives a reference to that array and can modify its elements:
 
 ```java
 import java.util.Arrays;
 
 static void renameFirst(String... names) {
     if (names.length > 0) {
-        names[0] = "Người mới";
+        names[0] = "New member";
     }
 }
 
-String[] names = {"An", "Bình"};
+String[] names = {"An", "Binh"};
 renameFirst(names);
-System.out.println(Arrays.toString(names)); // [Người mới, Bình]
+System.out.println(Arrays.toString(names)); // [New member, Binh]
 ```
 
-Khi gọi `renameFirst("An", "Bình")`, trình biên dịch tạo mảng đối số cho lời gọi đó. Dù trường hợp nào, quy tắc truyền tham số vẫn là truyền giá trị tham chiếu của mảng. Nếu phần tử varargs là đối tượng mutable, việc thay đổi trạng thái của chính các đối tượng phần tử cũng có thể được mã gọi quan sát.
+When calling `renameFirst("An", "Binh")`, the compiler creates an argument array for that call. In either case, the parameter-passing rule remains pass-by-value of the array reference. If the varargs elements are mutable objects, mutating the state of those element objects themselves can also be observed by the caller.
 
-## 6. Vì sao không thể hoán đổi hai biến ở phía gọi bằng tham số?
+## 6. Why Cannot Two Caller Variables Be Swapped via Parameters?
 
-Một ví dụ thường dùng để nhận biết cơ chế truyền theo giá trị là phương thức hoán đổi hai tham số:
+A classic example used to illustrate pass-by-value is a method that attempts to swap two parameters:
 
 ```java
 static void swap(Person first, Person second) {
@@ -339,16 +339,16 @@ static void swap(Person first, Person second) {
 }
 
 Person a = new Person("An");
-Person b = new Person("Bình");
+Person b = new Person("Binh");
 
 swap(a, b);
 System.out.println(a.getName()); // An
-System.out.println(b.getName()); // Bình
+System.out.println(b.getName()); // Binh
 ```
 
-`first` và `second` là hai biến tham chiếu cục bộ nhận các bản sao giá trị từ `a` và `b`. Hoán đổi chúng chỉ hoán đổi tham chiếu cục bộ. Hai biến `a` và `b` ở phía gọi không bị thay đổi.
+`first` and `second` are two local reference variables receiving copies of the values from `a` and `b`. Swapping them only swaps the local references. The caller's `a` and `b` variables are not modified.
 
-Nếu muốn trả về hai giá trị đã hoán đổi, hãy biểu diễn kết quả bằng một kiểu dữ liệu và trả về:
+If you want to return two swapped values, represent the result with a data type and return it:
 
 ```java
 record PersonPair(Person first, Person second) { }
@@ -362,15 +362,15 @@ a = result.first();
 b = result.second();
 ```
 
-Mã gọi chủ động gán các kết quả mới vào `a` và `b`. Đây là cách rõ ràng để một phương thức cung cấp nhiều kết quả mà không cần giả định có tham số truyền theo tham chiếu.
+The caller explicitly assigns the new results to `a` and `b`. This is a clear way for a method to provide multiple results without assuming pass-by-reference parameters.
 
-## 7. Thiết kế API khi cần thay đổi dữ liệu
+## 7. API Design When Data Needs to Change
 
-Khi viết phương thức, cần xác định mục đích của tham số: chỉ đọc, thay đổi trạng thái đối tượng, hay tạo ra một kết quả mới. Các lựa chọn sau giúp API dễ hiểu và ít gây tác dụng phụ bất ngờ.
+When writing a method, determine the purpose of each parameter: read-only, mutating object state, or producing a new result. The following options make APIs easier to understand and less prone to unexpected side effects.
 
-### 7.1. Trả về giá trị mới khi muốn người gọi nhận thay đổi
+### 7.1. Return a New Value When the Caller Should Receive Changes
 
-Nếu muốn biến ở phía gọi nhận một tham chiếu mới, hãy trả kết quả và yêu cầu người gọi gán lại:
+If you want a variable on the caller side to receive a new reference, return the result and have the caller reassign it:
 
 ```java
 static String normalizeName(String name) {
@@ -381,7 +381,7 @@ String name = "  An  ";
 name = normalizeName(name);
 ```
 
-Đối với mảng hoặc collection, cũng có thể trả về bản sao đã cập nhật:
+For arrays or collections, you can also return an updated copy:
 
 ```java
 import java.util.Arrays;
@@ -398,11 +398,11 @@ int[] values = {1, 2, 3};
 values = withUpdatedFirst(values, 99);
 ```
 
-Cách này làm rõ rằng phương thức tạo kết quả mới; mảng đầu vào không bị sửa.
+This approach makes it clear that the method produces a new result; the input array is not modified.
 
-### 7.2. Dùng kiểu kết quả có tên cho nhiều giá trị
+### 7.2. Use a Named Result Type for Multiple Values
 
-Nếu cần trả nhiều kết quả, dùng record hoặc một lớp kết quả thay vì truyền các tham số rồi mong phương thức gán lại chúng:
+If you need to return multiple results, use a record or a result class instead of passing parameters and expecting the method to reassign them:
 
 ```java
 import java.util.List;
@@ -418,19 +418,19 @@ static ValidationResult validate(String email) {
 }
 ```
 
-Người gọi nhận một giá trị kết quả có cấu trúc, với tên trường diễn đạt ý nghĩa. Nếu component chứa collection hoặc đối tượng mutable, hãy cân nhắc tạo bản sao phòng vệ trong constructor và khi trả dữ liệu ra ngoài.
+The caller receives a structured result value with meaningful field names. If a component contains a collection or mutable object, consider making a defensive copy in the constructor and when exposing data externally.
 
-### 7.3. Thể hiện rõ khi phương thức sửa đối tượng đầu vào
+### 7.3. Be Explicit When a Method Mutates Input Objects
 
-Nếu việc sửa trạng thái là chủ đích, đặt tên phương thức và tài liệu API cho thấy hành vi đó. Ví dụ `deposit`, `addMember`, `clear` và `sortInPlace` gợi ý rằng đối tượng đầu vào có thể bị thay đổi. Ngược lại, tên như `withName`, `normalized` hoặc `copyOf` thường gợi ý phương thức trả về kết quả mới.
+If state mutation is intentional, name the method and write API documentation to indicate that behavior. For example, `deposit`, `addMember`, `clear`, and `sortInPlace` suggest that the input object may be modified. Conversely, names like `withName`, `normalized`, or `copyOf` typically suggest that the method returns a new result.
 
-Không nên sửa collection đầu vào nếu người gọi có thể đang chia sẻ nó với phần khác của chương trình mà hợp đồng API không nói rõ. Tác dụng phụ bất ngờ dễ gây lỗi khó tái hiện, nhất là khi nhiều thành phần cùng tham chiếu một đối tượng.
+Avoid mutating an input collection if the caller might be sharing it with other parts of the program without the API contract stating so clearly. Unexpected side effects easily cause hard-to-reproduce bugs, especially when multiple components refer to the same object.
 
-## 8. Defensive copy và quyền sở hữu dữ liệu
+## 8. Defensive Copies and Data Ownership
 
-Nếu một lớp lưu giữ tham chiếu đến mảng hoặc collection do người gọi cung cấp, người gọi vẫn có thể sửa đối tượng đó sau khi constructor kết thúc. Khi lớp cần kiểm soát trạng thái nội bộ, hãy tạo bản sao phòng vệ (*defensive copy*).
+If a class retains a reference to an array or collection supplied by the caller, the caller can still modify that object after the constructor finishes. When a class needs to control its internal state, make a *defensive copy*.
 
-### 8.1. Sao chép mảng
+### 8.1. Copying Arrays
 
 ```java
 import java.util.Arrays;
@@ -448,9 +448,9 @@ public final class CodeSet {
 }
 ```
 
-Constructor sao chép dữ liệu đầu vào để người gọi không thể thay đổi mảng nội bộ thông qua tham chiếu cũ. Phương thức `codes()` cũng trả về bản sao để người gọi không thể sửa mảng nội bộ qua kết quả trả về.
+The constructor copies the input data so the caller cannot mutate the internal array through the old reference. The `codes()` method also returns a copy so the caller cannot modify the internal array via the returned result.
 
-Ví dụ:
+Example:
 
 ```java
 int[] source = {1, 2, 3};
@@ -463,9 +463,9 @@ exported[1] = 88;
 System.out.println(Arrays.toString(codeSet.codes())); // [1, 2, 3]
 ```
 
-### 8.2. Collection không thể sửa
+### 8.2. Unmodifiable Collections
 
-Với collection, `List.copyOf` tạo một list không thể sửa, không phản ánh các thay đổi cấu trúc sau đó trên collection nguồn:
+For collections, `List.copyOf` creates an unmodifiable list that does not reflect subsequent structural changes to the source collection:
 
 ```java
 import java.util.ArrayList;
@@ -484,13 +484,13 @@ public final class TeamDirectory {
 }
 ```
 
-`List.copyOf` từ chối collection null và phần tử null. Kết quả là một list không thể thêm, xóa hoặc thay thế phần tử. Trong ví dụ này, phần tử là `String` bất biến nên việc chia sẻ phần tử an toàn.
+`List.copyOf` rejects a null collection and null elements. The result is a list to which elements cannot be added, removed, or replaced. In this example, the elements are immutable `String`s, so sharing the elements is safe.
 
-Một lựa chọn khác là `Collections.unmodifiableList`. Phương thức này tạo một view không cho phép sửa thông qua view đó, nhưng view vẫn phản ánh thay đổi trên collection nền nếu collection nền còn bị sửa ở nơi khác. Nếu cần snapshot độc lập, hãy sao chép trước rồi mới bọc bằng view không thể sửa, hoặc dùng `List.copyOf` khi các quy tắc null phù hợp.
+Another option is `Collections.unmodifiableList`. That method creates a view that disallows modification through the view itself, but the view still reflects changes to the backing collection if the backing collection is modified elsewhere. If you need an independent snapshot, copy first and then wrap with an unmodifiable view, or use `List.copyOf` when its null rules fit.
 
-### 8.3. Sao chép nông và sao chép sâu
+### 8.3. Shallow Copy and Deep Copy
 
-Sao chép mảng hoặc collection thường chỉ sao chép cấu trúc bên ngoài. Các phần tử tham chiếu đến đối tượng mutable vẫn có thể được chia sẻ:
+Copying an array or collection usually copies only the outer structure. Elements referring to mutable objects can still be shared:
 
 ```java
 import java.util.ArrayList;
@@ -505,11 +505,11 @@ copy.get(0).append(" 27");
 System.out.println(source.get(0)); // Java 27
 ```
 
-`List.copyOf` không sao chép từng `StringBuilder`. Hai list vẫn cùng tham chiếu đến một phần tử. Nếu cần độc lập hoàn toàn, hãy tạo bản sao của từng đối tượng mutable theo quy tắc miền nghiệp vụ. Java không cung cấp một thao tác deep-copy tổng quát đúng cho mọi loại đối tượng.
+`List.copyOf` does not copy each `StringBuilder`. Both lists still refer to the same element. If complete independence is needed, create copies of each mutable object according to your domain rules. Java does not provide a general-purpose deep-copy operation that is right for every type of object.
 
-## 9. Tham số null và xác thực đầu vào
+## 9. Null Parameters and Input Validation
 
-Tham số kiểu tham chiếu có thể nhận `null`, trừ khi hợp đồng API hoặc cơ chế kiểm tra đảm bảo giá trị khác null. Nếu phương thức không chấp nhận null, hãy xác thực ngay ở đầu phương thức:
+Reference-type parameters can receive `null`, unless the API contract or validation mechanism ensures a non-null value. If a method does not accept null, validate right at the beginning of the method:
 
 ```java
 import java.util.Objects;
@@ -520,63 +520,63 @@ static String normalize(String input) {
 }
 ```
 
-Nếu null có ý nghĩa hợp lệ, hãy xử lý nó theo nhánh rõ ràng:
+If null has a valid meaning, handle it in an explicit branch:
 
 ```java
 static String displayName(String input) {
     if (input == null || input.isBlank()) {
-        return "Chưa cung cấp tên";
+        return "Name not provided";
     }
     return input.strip();
 }
 ```
 
-Việc kiểm tra null giúp tránh NPE khi gọi phương thức hoặc truy cập field. Nó không thay đổi quy tắc truyền tham số: tham chiếu null cũng là một giá trị được sao chép vào tham số.
+Null checking helps prevent NPEs when invoking methods or accessing fields. It does not change the parameter-passing rule: a null reference is simply a value copied into the parameter.
 
-Với tham số có thể thay đổi, hãy xác định rõ quyền sở hữu: phương thức chỉ đọc, được phép sửa, hay cần giữ một bản sao. Với API công khai, ghi rõ các điều kiện này trong Javadoc để người gọi biết có thể tái sử dụng đối tượng sau lời gọi hay không.
+For mutable parameters, clearly define ownership: whether the method only reads, is allowed to modify, or needs to retain a copy. For public APIs, document these conditions clearly in Javadoc so callers know whether they can reuse the object after the call.
 
-## 10. Tham số final không làm đối tượng bất biến
+## 10. `final` Parameters Do Not Make Objects Immutable
 
-Có thể khai báo tham số `final` để không cho phép gán lại biến tham số trong thân phương thức:
+A parameter can be declared `final` to prevent reassigning the parameter variable inside the method body:
 
 ```java
 static void update(final Person person) {
-    person.setName("Bình"); // Hợp lệ: thay đổi trạng thái đối tượng
-    // person = new Person("Chi"); // Không biên dịch: tham số final
+    person.setName("Binh"); // Valid: mutates object state
+    // person = new Person("Chi"); // Does not compile: final parameter
 }
 ```
 
-`final` khóa việc gán lại biến tham chiếu `person`; nó không khóa trạng thái của đối tượng mà biến đang tham chiếu. Nếu đối tượng mutable, các phương thức của đối tượng vẫn có thể thay đổi trạng thái của nó.
+`final` locks reassignment of the reference variable `person`; it does not lock the state of the object that the variable refers to. If the object is mutable, the object's methods can still change its state.
 
-Tương tự, khai báo một biến tham chiếu `final` ở phía gọi cũng chỉ ngăn gán lại biến đó:
+Similarly, declaring a `final` reference variable on the caller side only prevents reassigning that variable:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
 final List<String> names = new ArrayList<>();
-names.add("An"); // Hợp lệ
-// names = new ArrayList<>(); // Không biên dịch
+names.add("An"); // Valid
+// names = new ArrayList<>(); // Does not compile
 ```
 
-Muốn bảo vệ dữ liệu, cần dùng thiết kế immutable, bản sao phòng vệ hoặc API không cung cấp quyền sửa phù hợp. Chỉ thêm `final` vào tham số không đủ để bảo đảm điều đó.
+To protect data, use immutable designs, defensive copies, or APIs that do not expose mutating operations. Simply adding `final` to a parameter is not enough to guarantee that.
 
-## 11. Các lỗi hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Java truyền object theo tham chiếu | Java truyền bản sao giá trị tham chiếu đến object |
-| Gán `parameter = new Object()` sẽ thay object ở phía gọi | Chỉ tham số cục bộ nhận tham chiếu mới |
-| Phương thức không thể làm thay đổi object ở phía gọi | Phương thức có thể sửa trạng thái object mutable được tham chiếu chung |
-| Truyền mảng sẽ sao chép toàn bộ phần tử | Tham số nhận bản sao tham chiếu đến cùng mảng |
-| Tham số `final` làm object bất biến | `final` chỉ ngăn gán lại biến tham số |
-| Record luôn immutable sâu | Component tham chiếu có thể trỏ đến object mutable |
-| `List.copyOf` sao chép sâu từng phần tử | Nó tạo list không thể sửa; các phần tử tham chiếu vẫn có thể được chia sẻ |
-| Có thể viết hàm `swap(a, b)` để đổi hai biến của caller | Gán lại hai tham số chỉ đổi các tham chiếu cục bộ; hãy trả về kết quả |
+| Java passes objects by reference | Java passes a copy of the reference value to the object |
+| Assigning `parameter = new Object()` changes the caller's object | Only the local parameter receives the new reference |
+| A method cannot alter an object on the caller side | A method can mutate the state of a shared mutable object |
+| Passing an array copies all its elements | The parameter receives a copy of the reference to the same array |
+| A `final` parameter makes the object immutable | `final` only prevents reassigning the parameter variable |
+| Records are always deeply immutable | Reference components can point to mutable objects |
+| `List.copyOf` deep-copies every element | It creates an unmodifiable list; referenced elements can still be shared |
+| You can write `swap(a, b)` to swap two caller variables | Reassigning two parameters only swaps local references; return a result instead |
 
-## 12. Ví dụ tổng hợp: sửa đối tượng và trả về đối tượng mới
+## 12. Comprehensive Example: Mutating an Object vs. Returning a New Object
 
-Ví dụ sau cho thấy hai hợp đồng API khác nhau: `renameInPlace` thay đổi trạng thái đối tượng được truyền vào; `renamedCopy` tạo và trả về một đối tượng mới.
+The following example illustrates two different API contracts: `renameInPlace` mutates the state of the passed-in object; `renamedCopy` creates and returns a new object.
 
 ```java
 public class PersonUpdateDemo {
@@ -611,41 +611,41 @@ public class PersonUpdateDemo {
     }
 
     static void replaceOnlyParameter(Person person) {
-        person = new Person("temporary", "Không thay caller");
+        person = new Person("temporary", "Does not change caller");
     }
 
     public static void main(String[] args) {
         Person original = new Person("P-01", "An");
 
-        renameInPlace(original, "Bình");
-        System.out.println(original.name()); // Bình
+        renameInPlace(original, "Binh");
+        System.out.println(original.name()); // Binh
 
         Person copy = renamedCopy(original, "Chi");
-        System.out.println(original.name()); // Bình
+        System.out.println(original.name()); // Binh
         System.out.println(copy.name());     // Chi
 
         replaceOnlyParameter(original);
-        System.out.println(original.name()); // Bình
+        System.out.println(original.name()); // Binh
     }
 }
 ```
 
-`renameInPlace` thay đổi đối tượng gốc; `renamedCopy` trả về đối tượng độc lập; `replaceOnlyParameter` chỉ gán lại tham số cục bộ. Tên phương thức và cách trả kết quả giúp người gọi nhận biết tác động của từng API.
+`renameInPlace` mutates the original object; `renamedCopy` returns an independent object; `replaceOnlyParameter` only reassigns the local parameter. Method names and return conventions help callers recognize the effect of each API.
 
-## 13. Nguyên tắc thực hành
+## 13. Practical Principles
 
-- Ghi nhớ rằng Java luôn truyền tham số theo giá trị, với cả kiểu nguyên thủy lẫn kiểu tham chiếu.
-- Phân biệt giá trị tham chiếu được sao chép với đối tượng mà tham chiếu đó trỏ tới.
-- Xác định phương thức có sửa trạng thái đối tượng đầu vào hay chỉ tạo kết quả mới.
-- Không kỳ vọng gán lại tham số sẽ thay đổi biến tham chiếu ở phía gọi.
-- Xem xét trường hợp hai tham số cùng tham chiếu một đối tượng.
-- Dùng kiểu kết quả, record hoặc lớp kết quả khi cần trả nhiều giá trị.
-- Tạo defensive copy khi lớp cần kiểm soát mảng hoặc collection đầu vào và đầu ra.
-- Nhớ rằng copy collection thường là shallow copy; đối tượng mutable bên trong vẫn có thể được chia sẻ.
-- Dùng `final` để ngăn gán lại biến khi phù hợp, nhưng không coi nó là cơ chế làm object immutable.
-- Xác thực null và ghi rõ quyền sở hữu, tác dụng phụ trong hợp đồng API.
+- Remember that Java always passes parameters by value, for both primitive types and reference types.
+- Distinguish the copied reference value from the object that the reference points to.
+- Determine whether a method mutates input object state or only produces a new result.
+- Do not expect parameter reassignment to change the caller's reference variable.
+- Consider the case where two parameters refer to the same object.
+- Use a result type, record, or result class when multiple values need to be returned.
+- Make defensive copies when a class needs to control input and output arrays or collections.
+- Remember that copying a collection is typically a shallow copy; mutable objects inside can still be shared.
+- Use `final` to prevent variable reassignment when appropriate, but do not treat it as a mechanism for making objects immutable.
+- Validate null and clearly document ownership and side effects in the API contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification 27 — Chapter 15: Expressions, including method invocation and argument evaluation](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html)
 - [Java Language Specification 27 — §4.3.1 Objects](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.3.1)

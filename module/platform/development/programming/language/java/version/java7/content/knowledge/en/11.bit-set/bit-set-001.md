@@ -1,55 +1,55 @@
-# Java 7 — BitSet: Biểu diễn tập chỉ số và dãy cờ bằng bit
+# Java 7 — BitSet: Representing Index Sets and Flag Arrays with Bits
 
-## 1. BitSet là gì và dùng khi nào?
+## 1. What Is BitSet and When Should You Use It?
 
-`java.util.BitSet` biểu diễn **một dãy giá trị boolean bằng các bit**. Mỗi vị trí có **chỉ số nguyên không âm**; bit tại vị trí đó là `true` (đã bật/thuộc tập) hoặc `false` (chưa bật/không thuộc tập). Khi cần đánh dấu nhiều chỉ số, thay vì lưu từng đối tượng `Integer` trong một `Set<Integer>`, chương trình có thể dùng một `BitSet` như một **tập chỉ số**:
+`java.util.BitSet` represents **a sequence of boolean values using bits**. Each position has a **non-negative integer index**; the bit at that position is `true` (set / in the set) or `false` (clear / not in the set). When you need to mark many indices, instead of storing individual `Integer` objects in a `Set<Integer>`, a program can use a `BitSet` as an **index set**:
 
-- Bit số 1 bật nghĩa là chỉ số 1 được chọn.
-- Bit số 4 bật nghĩa là chỉ số 4 được chọn.
-- Bit số 6 tắt nghĩa là chỉ số 6 không được chọn.
+- Bit 1 being set means index 1 is selected.
+- Bit 4 being set means index 4 is selected.
+- Bit 6 being clear means index 6 is not selected.
 
-Nếu coi mỗi chỉ số là một **cờ trạng thái**, chương trình có thể quy ước chỉ số 0 là `CAN_READ`, chỉ số 1 là `CAN_WRITE`, chỉ số 2 là `CAN_EXPORT`. Khi đó bật/tắt một bit tương ứng với cấp hoặc bỏ một cờ. Tuy nhiên, `BitSet` tự nó **không lưu tên cờ hoặc ý nghĩa nghiệp vụ**; mapping chỉ số do ứng dụng định nghĩa.
+If each index is treated as a **status flag**, the program can define index 0 as `CAN_READ`, index 1 as `CAN_WRITE`, and index 2 as `CAN_EXPORT`. Setting or clearing a bit then corresponds to granting or revoking a flag. However, `BitSet` itself **does not store flag names or business meanings**; the index mapping is defined by the application.
 
-`BitSet` là class lâu đời trong thư viện chuẩn Java, **không phải class mới ra mắt ở Java 7**. Các cách dùng hiện nay vẫn áp dụng tốt trên Java 17+. Một số API đóng gói/khôi phục bit như `toByteArray()`, `toLongArray()` và `valueOf(...)` được bổ sung từ Java 7; `stream()` xuất hiện từ Java 8. Vì thế bài học trong module Java 7 vẫn phù hợp nhưng ví dụ chính dùng JDK 17+ được hỗ trợ rộng rãi.
+`BitSet` is a long-standing class in the Java standard library, **not a new class introduced in Java 7**. Modern usage still works well on Java 17+. Several bit packing/restoring APIs such as `toByteArray()`, `toLongArray()`, and `valueOf(...)` were added in Java 7; `stream()` appeared in Java 8. Therefore, this lesson in the Java 7 module remains relevant, while the main examples use widely supported JDK 17+.
 
-### 1.1. Mô hình các chỉ số
+### 1.1. The Index Model
 
-Xét tập các vị trí đang bật: **{1, 4}**. Trong nhóm tám bit thấp đầu tiên, có thể minh họa:
+Consider the set of currently set positions: **{1, 4}**. Within the first group of eight low bits, this can be illustrated as:
 
 ```text
-Chỉ số: 7 6 5 4 3 2 1 0
-Giá trị: 0 0 0 1 0 0 1 0
-         └───────────────┘
-Tương ứng: 0b00010010 = 18 (trong một byte/word thấp)
-Bit đang bật: 1 và 4.
+Index: 7 6 5 4 3 2 1 0
+Value: 0 0 0 1 0 0 1 0
+       └───────────────┘
+Equivalent: 0b00010010 = 18 (in one low byte/word)
+Set bits: 1 and 4.
 ```
 
-Đây chỉ là sơ đồ tám bit để học, **không phải giới hạn kích thước của BitSet**. Chỉ số bắt đầu từ **0**, không phải 1. Mặc định mọi bit đều `false`, và `BitSet` có thể tăng dung lượng nội bộ khi sử dụng một chỉ số cao hơn.
+This is only an eight-bit diagram for learning, **not a size limit of BitSet**. Indexing starts at **0**, not 1. By default, every bit is `false`, and `BitSet` can grow its internal capacity when a higher index is used.
 
-### 1.2. Khởi tạo
+### 1.2. Initialization
 
 ```java
 import java.util.BitSet;
 
-BitSet selected = new BitSet();       // Rỗng: chưa có bit true.
-BitSet expected = new BitSet(1_000);  // Dự trù sức chứa cho chỉ số 0..999.
+BitSet selected = new BitSet();       // Empty: no true bits yet.
+BitSet expected = new BitSet(1_000);  // Reserve capacity for indices 0..999.
 ```
 
-Các dòng trên là **snippet đặt trong phương thức hoặc JShell**, không phải tệp Java độc lập. Tham số `1_000` là **dung lượng dự kiến**, không có nghĩa 1.000 bit đang bật; `expected.cardinality()` vẫn bằng 0. `BitSet` không có “kích thước cố định” theo nghĩa phải đặt mọi phép truy cập trong 0..999. Nếu ứng dụng cần một miền chỉ số giới hạn, hãy **tự kiểm tra miền hợp lệ**.
+The lines above are a **snippet placed inside a method or JShell**, not a standalone Java file. The `1_000` argument is the **expected capacity**, not 1,000 set bits; `expected.cardinality()` is still 0. `BitSet` does not have a "fixed size" in the sense that every access must stay within 0..999. If the application needs a bounded index domain, **validate the valid range yourself**.
 
-## 2. Các thao tác cơ bản với một bit
+## 2. Basic Operations on a Single Bit
 
-| Lệnh | Ý nghĩa | Ghi chú |
+| Command | Meaning | Notes |
 | --- | --- | --- |
-| `bits.set(i)` | Bật bit `i` thành `true` | Nếu đã bật thì không thay đổi trạng thái. |
-| `bits.set(i, value)` | Gán bit `i` theo `boolean value` | Tiện khi cờ đến từ một điều kiện. |
-| `bits.get(i)` | Đọc giá trị boolean tại `i` | Bit chưa từng bật trả `false`. |
-| `bits.clear(i)` | Tắt bit `i` thành `false` | Tắt một bit vốn false không gây lỗi. |
-| `bits.flip(i)` | Đảo trạng thái tại `i` | True thành false, false thành true. |
-| `bits.clear()` | Tắt tất cả bit | Không cần duyệt thủ công mọi chỉ số. |
-| `bits.isEmpty()` | Có phải không còn bit true? | Khác với kích thước buffer nội bộ. |
+| `bits.set(i)` | Sets bit `i` to `true` | If already set, its state does not change. |
+| `bits.set(i, value)` | Sets bit `i` to `boolean value` | Convenient when the flag comes from a condition. |
+| `bits.get(i)` | Reads the boolean value at `i` | A bit that was never set returns `false`. |
+| `bits.clear(i)` | Clears bit `i` to `false` | Clearing a bit that is already false does not cause an error. |
+| `bits.flip(i)` | Inverts the state at `i` | True becomes false, false becomes true. |
+| `bits.clear()` | Clears all bits | No need to manually iterate over every index. |
+| `bits.isEmpty()` | Are there no true bits remaining? | Different from the internal buffer size. |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 BitSet flags = new BitSet();
@@ -62,38 +62,38 @@ flags.clear(4);               // {}
 System.out.println(flags.isEmpty()); // true
 ```
 
-Đây là **đoạn mã trong một phương thức** sau khi import `java.util.BitSet`. Cú pháp `toString()` của `BitSet` hiển thị **chỉ số những bit true** trong ngoặc nhọn, tăng dần; không hiển thị một chuỗi 0/1 dài. Lệnh `System.out.println(flags)` ở trên in ra biểu diễn tập chỉ số, không phải hex hay binary.
+This is a **code snippet inside a method** after importing `java.util.BitSet`. `BitSet.toString()` displays **the indices of true bits** in curly braces in ascending order; it does not display a long string of 0s and 1s. The `System.out.println(flags)` statement above prints the index-set representation, not hex or binary.
 
-### 2.1. Làm việc với một khoảng chỉ số
+### 2.1. Working with an Index Range
 
-Các overload trên khoảng dùng **đầu trái bao gồm, đầu phải không bao gồm** (*half-open interval*), giống nhiều API Java:
+The range overloads use **left-inclusive, right-exclusive bounds** (*half-open interval*), like many Java APIs:
 
 ```java
 BitSet flags = new BitSet();
-flags.set(2, 6);   // Bật 2, 3, 4, 5. Không bật 6.
-flags.clear(3, 5); // Tắt 3, 4. Còn 2, 5.
-flags.flip(5, 7);  // Đảo 5, 6. Còn 2, 6.
+flags.set(2, 6);   // Sets 2, 3, 4, 5. Does not set 6.
+flags.clear(3, 5); // Clears 3, 4. Remaining: 2, 5.
+flags.flip(5, 7);  // Flips 5, 6. Remaining: 2, 6.
 System.out.println(flags); // {2, 6}
 ```
 
-Đây là snippet minh họa cần đặt trong phương thức. Các khoảng như `set(from, to)`, `clear(from, to)` và `flip(from, to)` đều dùng chỉ số `from` inclusive, `to` exclusive. Nếu `from == to` thì khoảng rỗng. Nếu chỉ số âm hoặc `from > to`, các API tương ứng ném `IndexOutOfBoundsException`; đừng xem đây là trường hợp “không có gì để làm”.
+This is an illustrative snippet to be placed inside a method. Ranges such as `set(from, to)`, `clear(from, to)`, and `flip(from, to)` all use `from` inclusive and `to` exclusive. If `from == to`, the range is empty. If an index is negative or `from > to`, the corresponding APIs throw `IndexOutOfBoundsException`; do not treat this as a "nothing to do" case.
 
-### 2.2. Không nhầm `flip` với `set`
+### 2.2. Do Not Confuse `flip` with `set`
 
-`set(i)` đưa bit về true, phù hợp để đánh dấu một tác vụ đã xong. `flip(i)` **đảo** trạng thái, phù hợp với thao tác bật/tắt theo nghĩa toggle. Nếu một message có thể bị xử lý lặp, dùng `flip(i)` có thể vô tình **hủy** trạng thái đã đánh dấu. Với lệnh idempotent như “đánh dấu đã hoàn tất”, dùng `set(i)`.
+`set(i)` sets a bit to true, which is suitable for marking a task as completed. `flip(i)` **inverts** the state, which fits toggle operations. If a message can be processed repeatedly, using `flip(i)` can accidentally **undo** an already marked state. For idempotent commands like "mark as completed", use `set(i)`.
 
-## 3. Ba phép đo: cardinality, length và size không giống nhau
+## 3. Three Measurements: cardinality, length, and size Are Not the Same
 
-Đây là phần quan trọng khi dùng `BitSet` như tập chỉ số.
+This is an important distinction when using `BitSet` as an index set.
 
-| API | Ý nghĩa chính xác | Ví dụ với bit đang bật {1, 4} |
+| API | Exact meaning | Example with set bits {1, 4} |
 | --- | --- | --- |
-| `cardinality()` | **Số lượng bit true** | `2` |
-| `length()` | **Chỉ số bit true cao nhất + 1**; 0 nếu không có bit true | `5` |
-| `size()` | **Số vị trí bit mà cấu trúc nội bộ đang cấp phát để biểu diễn**, phụ thuộc implementation | Không nên giả định luôn bằng 5 hoặc 2 |
-| `isEmpty()` | Có phải không có bit true? | `false` |
+| `cardinality()` | **Number of true bits** | `2` |
+| `length()` | **Highest true bit index + 1**; 0 if there are no true bits | `5` |
+| `size()` | **Number of bit positions currently allocated by the internal structure to represent bits**, implementation-dependent | Do not assume it is always 5 or 2 |
+| `isEmpty()` | Are there no true bits? | `false` |
 
-Ví dụ:
+Example:
 
 ```java
 BitSet b = new BitSet();
@@ -104,17 +104,17 @@ System.out.println(b.length());      // 5
 System.out.println(b.isEmpty());     // false
 ```
 
-Snippet minh họa. **Không dùng `size()` để đếm số phần tử** trong tập, và không dùng `length()` để đếm số bit đã bật. Mặc dù `size()` thường phản ánh dung lượng đã cấp phát theo đơn vị từ máy, Javadoc lưu ý giá trị này phụ thuộc chi tiết triển khai; không nên đưa nó làm số phần tử cho nghiệp vụ.
+Illustrative snippet. **Do not use `size()` to count the number of elements** in the set, and do not use `length()` to count the number of set bits. Although `size()` typically reflects allocated capacity in machine-word units, the Javadoc notes that this value depends on implementation details; do not expose it as a business element count.
 
-Với `new BitSet(100)` mà chưa bật bit nào, `cardinality() == 0`, `length() == 0` và `isEmpty() == true`, dù có thể đã dự trù vùng lưu trữ cho 100 vị trí.
+For a newly created `new BitSet(100)` with no bits set, `cardinality() == 0`, `length() == 0`, and `isEmpty() == true`, even though storage for 100 positions may have been reserved.
 
-### 3.1. Ví dụ cần bảo toàn miền chỉ số
+### 3.1. Example Requiring Domain Width Preservation
 
-Giả sử đang lưu trạng thái của 100 câu hỏi, bit cuối cùng được bật là 12. Khi đó `length() == 13`, **không phải 100**. Nếu chỉ lưu `BitSet`, bạn không thể suy ra tổng số câu hỏi từ `length()`. Hãy lưu riêng số lượng câu hỏi 100 hoặc schema của dữ liệu.
+Suppose you are storing the state of 100 questions, and the last set bit is 12. Then `length() == 13`, **not 100**. If you only store the `BitSet`, you cannot deduce the total number of questions from `length()`. Store the question count 100 or the data schema separately.
 
-## 4. Chương trình Java 17+ hoàn chỉnh: tập chỉ số, cờ bit và phép toán tập hợp
+## 4. Complete Java 17+ Program: Index Sets, Bit Flags, and Set Operations
 
-Tạo file **`BitSetIndexDemo.java`**:
+Create the file **`BitSetIndexDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -169,14 +169,14 @@ public class BitSetIndexDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac --release 17 BitSetIndexDemo.java
 java BitSetIndexDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 active = {1, 3, 6}
@@ -197,33 +197,33 @@ packed longs = [18]
 restored = {1, 4}
 ```
 
-**Phân tích chương trình:**
+**Program breakdown:**
 
-1. `fromIndices(1, 3, 6)` tạo tập có ba vị trí bật. `get(3)` là true; `get(4)` false.
-2. `cardinality()` bằng 3. `length()` bằng 7 vì bit cao nhất đang bật có chỉ số 6.
-3. `flip(3)` tắt bit 3; `set(4)` bật bit 4; `clear(6)` tắt bit 6. Tập còn **{1, 4}**.
-4. Trước các phép tập hợp, chương trình gọi `clone()` để **không làm thay đổi `active`**. Nhờ đó mọi phép đều được so sánh trên cùng tập gốc.
-5. `union` là hợp {1,4} ∪ {0,4,5} = {0,1,4,5}; `intersection` là {4}; `difference` là {1}; `xor` là {0,1,5}.
-6. `stream().toArray()` cho mảng chỉ số đang bật theo thứ tự tăng dần. Dòng `indices` in `[1, 4]`.
-7. `get(2, 6)` tạo BitSet mới cho đoạn [2,6). **Chỉ số trong kết quả được dịch xuống**, nên bit gốc ở 4 trở thành bit 2; output là `{2}`.
-8. `toLongArray()` đóng gói {1,4} thành một từ 64 bit có giá trị `2 + 16 = 18`; `valueOf(...)` phục hồi đúng tập {1,4}.
+1. `fromIndices(1, 3, 6)` creates a set with three set positions. `get(3)` is true; `get(4)` is false.
+2. `cardinality()` is 3. `length()` is 7 because the highest set bit has index 6.
+3. `flip(3)` clears bit 3; `set(4)` sets bit 4; `clear(6)` clears bit 6. The set becomes **{1, 4}**.
+4. Before set operations, the program calls `clone()` so it **does not mutate `active`**. As a result, all operations are compared against the same original set.
+5. `union` is the union {1,4} ∪ {0,4,5} = {0,1,4,5}; `intersection` is {4}; `difference` is {1}; `xor` is {0,1,5}.
+6. `stream().toArray()` returns an array of set indices in ascending order. The `indices` line prints `[1, 4]`.
+7. `get(2, 6)` creates a new BitSet for the range [2,6). **Indices in the result are shifted down**, so the original bit at 4 becomes bit 2; the output is `{2}`.
+8. `toLongArray()` packs {1,4} into one 64-bit word with value `2 + 16 = 18`; `valueOf(...)` restores the exact set {1,4}.
 
-Ví dụ này không phụ thuộc cơ sở dữ liệu, file hay mạng, nên output có thể tái hiện nhất quán. Tất cả các API dùng trong chương trình đều khả dụng trên Java 17.
+This example does not depend on a database, files, or network, so its output is consistently reproducible. All APIs used in the program are available on Java 17.
 
-## 5. BitSet như một tập hợp chỉ số: hợp, giao, hiệu và hiệu đối xứng
+## 5. BitSet as an Index Set: Union, Intersection, Difference, and Symmetric Difference
 
-Nếu xem `BitSet` là tập các số nguyên không âm thì các phép toán logic có ý nghĩa trực tiếp:
+If you view `BitSet` as a set of non-negative integers, logical operations have direct set semantics:
 
-| Phép tập hợp | Java API | Điều xảy ra với receiver |
+| Set operation | Java API | Effect on receiver |
 | --- | --- | --- |
-| Hợp `A ∪ B` | `A.or(B)` | Bật những bit nằm trong A hoặc B. **Thay đổi A**. |
-| Giao `A ∩ B` | `A.and(B)` | Giữ bit đồng thời bật trong A và B. **Thay đổi A**. |
-| Hiệu `A \ B` | `A.andNot(B)` | Xóa khỏi A những bit có trong B. **Thay đổi A**. |
-| Hiệu đối xứng `A △ B` | `A.xor(B)` | Bật bit xuất hiện ở đúng một trong hai tập. **Thay đổi A**. |
-| Có giao nhau? | `A.intersects(B)` | Trả boolean, **không sửa A/B**. |
-| So sánh bằng nhau | `A.equals(B)` | So sánh các vị trí true; không yêu cầu capacity bằng nhau. |
+| Union `A ∪ B` | `A.or(B)` | Sets bits present in A or B. **Mutates A**. |
+| Intersection `A ∩ B` | `A.and(B)` | Keeps bits set in both A and B. **Mutates A**. |
+| Difference `A \ B` | `A.andNot(B)` | Removes from A bits present in B. **Mutates A**. |
+| Symmetric difference `A △ B` | `A.xor(B)` | Sets bits appearing in exactly one of the two sets. **Mutates A**. |
+| Intersects? | `A.intersects(B)` | Returns boolean, **does not modify A or B**. |
+| Equality comparison | `A.equals(B)` | Compares true positions; does not require equal capacity. |
 
-Điểm dễ mắc lỗi là các phương thức `and/or/xor/andNot` trả về **`void`**, không trả BitSet mới. Ví dụ:
+A common pitfall is that `and/or/xor/andNot` return **`void`**, not a new BitSet. Example:
 
 ```java
 BitSet a = new BitSet();
@@ -231,18 +231,18 @@ a.set(1);
 BitSet b = new BitSet();
 b.set(2);
 
-// Đúng nếu muốn giữ a:
+// Correct if you want to preserve a:
 BitSet combined = (BitSet) a.clone();
 combined.or(b);
 System.out.println(a);        // {1}
 System.out.println(combined); // {1, 2}
 ```
 
-Đây là snippet trong phương thức đã import `BitSet`. Nếu gọi trực tiếp `a.or(b)`, đối tượng `a` sẽ thay đổi. Việc một đối tượng là mutable cũng đồng nghĩa nhiều biến cùng trỏ tới nó sẽ cùng quan sát thay đổi.
+This is a snippet inside a method that has imported `BitSet`. If you call `a.or(b)` directly, the object `a` will be modified. Being mutable also means multiple variables pointing to the same object will all observe the change.
 
-### 5.1. Kiểm tra tập con
+### 5.1. Checking for Subset
 
-Có thể suy luận **A là tập con của B** bằng cách trừ B khỏi một bản sao A rồi kiểm tra rỗng:
+You can determine whether **A is a subset of B** by subtracting B from a copy of A and checking if the result is empty:
 
 ```java
 static boolean isSubsetOf(BitSet a, BitSet b) {
@@ -252,15 +252,15 @@ static boolean isSubsetOf(BitSet a, BitSet b) {
 }
 ```
 
-Đây là phương thức minh họa trong một lớp có import `BitSet`. Nó không sửa hai đối số. `a.intersects(b)` chỉ kiểm tra **ít nhất một phần tử chung**, không phải kiểm tra tập con.
+This is an illustrative method inside a class that has imported `BitSet`. It does not modify either argument. `a.intersects(b)` only checks for **at least one common element**, not whether one is a subset of the other.
 
-Ví dụ A={1,4}, B={1,4,8} thì `isSubsetOf(A,B)` là true. Nếu A={1,7} thì false.
+For example, if A={1,4} and B={1,4,8}, `isSubsetOf(A,B)` is true. If A={1,7}, it is false.
 
-## 6. Duyệt các chỉ số đang bật thay vì quét toàn bộ miền
+## 6. Iterating Over Set Indices Instead of Scanning the Entire Domain
 
-Với một `BitSet` có nhiều vị trí false, thường muốn duyệt **chỉ những bit true**.
+For a `BitSet` with many false positions, you usually want to iterate over **only the true bits**.
 
-### 6.1. Dùng nextSetBit
+### 6.1. Using nextSetBit
 
 ```java
 for (int i = bits.nextSetBit(0);
@@ -268,40 +268,40 @@ for (int i = bits.nextSetBit(0);
      i = bits.nextSetBit(i + 1)) {
     System.out.println("selected index = " + i);
     if (i == Integer.MAX_VALUE) {
-        break; // Tránh i+1 bị overflow.
+        break; // Avoid i+1 overflow.
     }
 }
 ```
 
-Đây là code minh họa trong phương thức có `BitSet bits`. `nextSetBit(fromIndex)` tìm chỉ số true đầu tiên từ `fromIndex` trở lên và trả `-1` nếu không còn. Thao tác này tiết kiệm việc gọi `get(i)` lần lượt trên mọi vị trí false, đặc biệt khi kết quả chỉ chứa một số bit bật.
+This is illustrative code inside a method with `BitSet bits`. `nextSetBit(fromIndex)` finds the first true index from `fromIndex` upward and returns `-1` if none remain. This avoids calling `get(i)` sequentially across all false positions, especially when the result contains only a few set bits.
 
-Điều kiện tránh overflow ở `Integer.MAX_VALUE` được Javadoc nhắc tới khi mô tả vòng lặp chuẩn. Với dữ liệu có miền chỉ số biết trước nhỏ hơn, bạn có thể dùng ràng buộc miền để đơn giản hóa code. Không sử dụng chỉ số âm; các API truy cập bit thông thường từ chối chỉ số âm.
+The `Integer.MAX_VALUE` overflow guard is mentioned in the Javadoc when describing the standard loop idiom. For data with a known smaller index domain, you can use domain bounds to simplify the code. Do not use negative indices; standard bit-access APIs reject negative indices.
 
-### 6.2. Dùng IntStream trên Java 17+
+### 6.2. Using IntStream on Java 17+
 
 ```java
 int[] selectedIndices = bits.stream().toArray();
 long count = bits.stream().count();
 ```
 
-Đây là snippet trong phương thức đã có `BitSet bits`. `stream()` trả `IntStream` gồm các **chỉ số bit true**, thứ tự tăng dần. Nó không tạo stream boolean cho tất cả bit từ 0 tới `size()`. `stream()` có từ Java 8; dùng trong JDK 17+ hoàn toàn phù hợp.
+This is a snippet inside a method that already has `BitSet bits`. `stream()` returns an `IntStream` containing the **indices of true bits** in ascending order. It does not produce a boolean stream for every bit from 0 to `size()`. `stream()` has existed since Java 8; using it on JDK 17+ is completely standard.
 
-**Không thay đổi BitSet trong khi terminal operation của stream đang duyệt**: Javadoc không định nghĩa kết quả nếu set bị sửa đồng thời với quá trình duyệt. Nếu cần snapshot độc lập để xử lý lâu dài, sao chép các chỉ số thành `int[]` hoặc clone đối tượng rồi mới làm việc.
+**Do not modify the BitSet while a stream terminal operation is traversing it**: the Javadoc leaves the result undefined if the set is modified concurrently during traversal. If you need an independent snapshot for longer processing, copy the indices into an `int[]` or clone the object first.
 
-### 6.3. Tìm bit false, tìm về phía trước hoặc phía sau
+### 6.3. Finding False Bits, Searching Forward or Backward
 
-- `nextClearBit(i)`: vị trí `false` đầu tiên từ i trở lên, hữu ích khi cần tìm slot trống.
-- `nextSetBit(i)`: vị trí `true` đầu tiên từ i trở lên.
-- `previousSetBit(i)`: vị trí `true` gần nhất không lớn hơn i.
-- `previousClearBit(i)`: vị trí `false` gần nhất không lớn hơn i.
+- `nextClearBit(i)`: the first `false` position from `i` upward, useful when looking for a free slot.
+- `nextSetBit(i)`: the first `true` position from `i` upward.
+- `previousSetBit(i)`: the nearest `true` position less than or equal to `i`.
+- `previousClearBit(i)`: the nearest `false` position less than or equal to `i`.
 
-Với các cờ dùng trong một miền có giới hạn [0, N), hãy kiểm tra kết quả của `nextClearBit` có **nhỏ hơn N** trước khi cấp phát slot. Bởi bên ngoài vùng đã được sử dụng, các bit cũng có giá trị `false`; một BitSet không tự giới hạn “slot có hiệu lực”.
+For flags within a bounded domain [0, N), check that the result of `nextClearBit` is **less than N** before allocating a slot. Because outside the used region bits also have value `false`; a BitSet does not automatically limit "valid slots".
 
-## 7. Cắt một khoảng với get(from, to): chỉ số được dịch về 0
+## 7. Slicing a Range with get(from, to): Indices Are Shifted to 0
 
-`get(int fromIndex, int toIndex)` trả một **BitSet mới**, không phải một view giữ nguyên chỉ số tuyệt đối. Phần tử tại chỉ số `fromIndex` của tập gốc trở thành bit số **0** của tập kết quả.
+`get(int fromIndex, int toIndex)` returns a **new BitSet**, not a view preserving absolute indices. The element at index `fromIndex` of the original set becomes bit **0** of the resulting set.
 
-Ví dụ:
+Example:
 
 ```java
 BitSet original = new BitSet();
@@ -311,13 +311,13 @@ BitSet window = original.get(3, 8);
 System.out.println(window); // {1, 4}
 ```
 
-Đây là snippet trong phương thức. Bit 4 ban đầu trở thành 4−3=1 và bit 7 thành 7−3=4. Nếu đang lưu **ID toàn cục** và cần giữ nguyên ID, hãy cân nhắc việc copy các vị trí hoặc lưu offset riêng thay vì ngầm hiểu `get(range)` giữ nguyên chỉ số.
+This is a snippet inside a method. The original bit 4 becomes 4−3=1 and bit 7 becomes 7−3=4. If you are storing **global IDs** and need to preserve the original IDs, consider copying positions or keeping a separate offset rather than assuming `get(range)` preserves indices.
 
-Tương tự, các phương thức `set(from,to)` và `clear(from,to)` áp dụng lên khoảng của **đối tượng hiện tại**, không trả một BitSet con mới.
+Similarly, `set(from,to)` and `clear(from,to)` operate on the range of the **current object**; they do not return a new sub-BitSet.
 
-## 8. Dùng BitSet làm dãy cờ có tên: phải có mapping chỉ số ổn định
+## 8. Using BitSet as a Named Flag Array: Maintain a Stable Index Mapping
 
-Một cách thực tế là định nghĩa các vị trí cờ bằng hằng số:
+A practical approach is to define flag positions with constants:
 
 ```java
 static final int CAN_READ = 0;
@@ -336,21 +336,21 @@ static BitSet examplePermissions() {
 }
 ```
 
-Đây là snippet minh họa trong một class đã import `java.util.BitSet`, không phải file độc lập. Sau khi gọi, `permissions` chứa các bit {0,2}. `BitSet` không tự biết bit 0 tên là CAN_READ; nếu ghi/đọc qua file hoặc giữa các phiên bản hệ thống, bảng quy ước index phải **ổn định**.
+This is an illustrative snippet inside a class that has imported `java.util.BitSet`, not a standalone file. After calling it, `permissions` contains bits {0,2}. `BitSet` does not automatically know that bit 0 is named `CAN_READ`; if written to/read from files or across system versions, the index mapping table must be **stable**.
 
-### 8.1. Cẩn thận với Enum.ordinal()
+### 8.1. Be Careful with Enum.ordinal()
 
-Nếu dữ liệu lưu lâu dài, không nên tùy tiện lấy `enum.ordinal()` làm index bền vững. Thứ tự khai báo enum có thể thay đổi khi thêm/sắp xếp hằng số, khiến cùng bit index mang ý nghĩa khác ở phiên bản sau. Khi cần serialization, nên dùng **ID cờ ổn định được quy định rõ** hoặc schema ánh xạ có version.
+For long-lived persisted data, you should not casually use `enum.ordinal()` as a durable index. Enum declaration order can change when constants are added or reordered, causing the same bit index to mean something different in a later version. When serialization is needed, use **explicitly assigned stable flag IDs** or a versioned mapping schema.
 
-Nếu toàn bộ đối tượng cần biểu diễn là **một tập giá trị enum**, không có nhu cầu bit index bên ngoài, `EnumSet<Feature>` thường dễ đọc, type-safe và phù hợp hơn. BitSet có lợi khi miền chính là **chỉ số nguyên** hoặc format dữ liệu yêu cầu vị trí bit xác định.
+If the entire object to represent is **a set of enum values** with no external bit-index requirement, `EnumSet<Feature>` is usually more readable, type-safe, and appropriate. `BitSet` is advantageous when the primary domain is **integer indices** or when a data format requires specific bit positions.
 
-### 8.2. Không dùng BitSet như hệ thống phân quyền hoàn chỉnh
+### 8.2. Do Not Use BitSet as a Complete Authorization System
 
-BitSet chỉ lưu trạng thái flag. Việc kiểm tra quyền cần xử lý xác thực, policy, scope, ownership, và cập nhật đồng bộ. Một `BitSet` local trong bộ nhớ **không thay thế** hệ thống authorization hay kiểm tra ở server. Đừng mặc định dữ liệu cờ đến từ client là đáng tin, vì client có thể tự gửi bit được bật.
+`BitSet` only stores flag state. Permission checks require authentication, policies, scopes, ownership, and synchronized updates. An in-memory local `BitSet` **does not replace** an authorization system or server-side checks. Never assume flag data arriving from a client is trustworthy, because a client can send arbitrary bits turned on.
 
-## 9. Biểu diễn tập chỉ số theo miền dữ liệu
+## 9. Representing Domain-Bounded Index Sets
 
-Một tình huống phổ biến là đánh dấu các hàng hoặc tác vụ đã xử lý trong một batch có `N` phần tử:
+A common scenario is marking processed rows or tasks in a batch of `N` elements:
 
 ```java
 static void markProcessed(BitSet processed, int rowIndex, int totalRows) {
@@ -361,28 +361,28 @@ static void markProcessed(BitSet processed, int rowIndex, int totalRows) {
 }
 ```
 
-Đây là phương thức minh họa trong lớp đã import `BitSet`. Việc kiểm tra `rowIndex < totalRows` là **ràng buộc nghiệp vụ**, không phải ràng buộc mặc định của `BitSet`. Khi dùng một BitSet cho 200 task, `set(1000)` có thể làm đối tượng tự tăng vùng lưu trữ thay vì từ chối theo N=200.
+This is an illustrative method inside a class that has imported `BitSet`. Checking `rowIndex < totalRows` is a **business rule**, not a built-in constraint of `BitSet`. When using a BitSet for 200 tasks, `set(1000)` can cause the object to grow its storage instead of rejecting it against N=200.
 
-Sau khi đánh dấu:
+After marking:
 
-- `processed.cardinality()` cho số task được đánh dấu xong.
-- `processed.get(i)` cho biết task tại vị trí i đã được đánh dấu hay chưa.
-- `processed.nextClearBit(0)` cho vị trí chưa xử lý đầu tiên; **phải so sánh với N** để biết còn task hợp lệ nào chưa.
-- Khi `processed.cardinality() == N` và **tất cả bit thuộc [0,N) đã được đặt**, có thể coi batch đầy đủ; lưu ý không được để bit ngoài miền làm sai thống kê. Cách chắc chắn hơn là kiểm tra miền, không chỉ tin tổng số.
-- Dùng `processed.get(0,N)` để xem snapshot trạng thái trong miền [0,N), với indices kết quả tương ứng 0..N−1.
+- `processed.cardinality()` gives the number of tasks marked complete.
+- `processed.get(i)` indicates whether the task at index `i` has been marked.
+- `processed.nextClearBit(0)` gives the first unprocessed position; **you must compare it against N** to know whether any valid task remains.
+- When `processed.cardinality() == N` and **all bits in [0,N) are set**, the batch can be considered complete; ensure no out-of-range bits skew the count. A safer approach is to check the range rather than trusting only the total count.
+- Use `processed.get(0,N)` to inspect a snapshot of states within [0,N), where result indices correspond to 0..N−1.
 
-Với batch có cấu trúc thưa, ID không liên tục và có giá trị rất lớn, không nên gán thẳng mỗi ID làm chỉ số bit nếu điều đó khiến BitSet mở rộng vô lý. Có thể ánh xạ ID sang index liên tục trước hoặc chọn cấu trúc dữ liệu khác.
+For batches that are sparse with non-contiguous, very large IDs, do not map each ID directly to a bit index if doing so makes the BitSet expand unreasonably. You can map IDs to contiguous indices first or choose a different data structure.
 
-## 10. Đóng gói và phục hồi bit: toLongArray, toByteArray, valueOf
+## 10. Packing and Restoring Bits: toLongArray, toByteArray, valueOf
 
-`BitSet` có thể chuyển sang mảng primitive để lưu truyền dữ liệu:
+`BitSet` can convert to primitive arrays for storing or transmitting data:
 
-- `bits.toLongArray()` → `long[]`; mỗi phần tử chứa tới 64 bit.
-- `bits.toByteArray()` → `byte[]`; mỗi phần tử chứa tới 8 bit.
-- `BitSet.valueOf(long[])` và `BitSet.valueOf(byte[])` → tạo BitSet mới từ mảng.
-- Các overload `valueOf(LongBuffer)` và `valueOf(ByteBuffer)` hỗ trợ dữ liệu trong buffer, với cách diễn giải bit theo tài liệu chính thức.
+- `bits.toLongArray()` → `long[]`; each element holds up to 64 bits.
+- `bits.toByteArray()` → `byte[]`; each element holds up to 8 bits.
+- `BitSet.valueOf(long[])` and `BitSet.valueOf(byte[])` → creates a new BitSet from an array.
+- The `valueOf(LongBuffer)` and `valueOf(ByteBuffer)` overloads support data in buffers, interpreting bits according to the official documentation.
 
-Ví dụ:
+Example:
 
 ```java
 BitSet bits = new BitSet();
@@ -393,13 +393,13 @@ System.out.println(java.util.Arrays.toString(bits.toByteArray())); // [18]
 System.out.println(BitSet.valueOf(new long[]{18L})); // {1, 4}
 ```
 
-Đây là snippet minh họa cần đặt trong một phương thức. Vì 18 = 2¹ + 2⁴, cả byte thấp và long thấp có bit 1,4 bật. Chú ý thứ tự bit theo **little-endian**: ở byte thứ nhất, bit 0 là bit ít trọng số nhất; vị trí n nằm tại `bytes[n / 8]`, bit thứ `n % 8`. Tương tự với `longs[n / 64]` và bit thứ `n % 64`.
+This is an illustrative snippet to place inside a method. Since 18 = 2¹ + 2⁴, both the low byte and low long have bits 1 and 4 set. Note the **little-endian** bit order: in the first byte, bit 0 is the least significant bit; position `n` resides in `bytes[n / 8]`, at bit `n % 8`. Similarly, `longs[n / 64]` and bit `n % 64`.
 
-### 10.1. Không nhầm thứ tự bit với “String binary”
+### 10.1. Do Not Confuse Bit Order with a "Binary String"
 
-`BitSet.toString()` trả danh sách vị trí true, ví dụ `{1, 4}`. Nó **không** trả `"00010010"`. Nếu muốn một chuỗi binary có chiều dài cố định, cần tự định nghĩa thứ tự chỉ số và padding theo format của ứng dụng.
+`BitSet.toString()` returns a list of true positions, such as `{1, 4}`. It does **not** return `"00010010"`. If you want a fixed-length binary string, you must define the index order and padding according to your application format.
 
-Ví dụ muốn hiển thị đúng tám bit với **bit 7 ở bên trái, bit 0 ở bên phải**:
+For example, to display exactly eight bits with **bit 7 on the left and bit 0 on the right**:
 
 ```java
 static String formatEightBits(BitSet bits) {
@@ -411,46 +411,46 @@ static String formatEightBits(BitSet bits) {
 }
 ```
 
-Đây là phương thức minh họa. Nếu `bits` có {1,4}, kết quả sẽ là `"00010010"`. Với format khác, phải xác định rõ thứ tự bit để hai hệ thống không giải mã trái ngược.
+This is an illustrative method. If `bits` contains {1,4}, the result will be `"00010010"`. For other formats, define the bit order explicitly so two systems do not decode in opposite directions.
 
-### 10.2. Khi lưu dữ liệu, chiều dài miền không tự được bảo toàn
+### 10.2. When Persisting Data, Domain Length Is Not Automatically Preserved
 
-`toByteArray()` và `toLongArray()` trả dữ liệu đủ để biểu diễn **các bit true**, không bắt buộc giữ các byte/long chỉ chứa các bit false ở đuôi. Vì vậy nếu dãy cờ có miền logic [0,100) nhưng bit cao nhất true là 12, mảng xuất ra có thể **không đủ để tự suy ra N=100**.
+`toByteArray()` and `toLongArray()` return just enough data to represent **the true bits**, without necessarily keeping trailing bytes/longs that contain only false bits. Therefore, if a flag sequence has logical domain [0,100) but the highest true bit is 12, the exported array may **not be enough to deduce N=100**.
 
-Để có một format bền vững:
+For a durable format:
 
-1. Lưu thêm **logical length N** hoặc định nghĩa một schema đã biết N.
-2. Cố định mapping chỉ số ↔ ý nghĩa của cờ.
-3. Nếu trao đổi qua hệ thống khác, quy định bit order, byte order, version và xử lý input sai.
-4. Kiểm tra dữ liệu đầu vào không vượt phạm vi/memory budget trước khi xây BitSet từ bytes đến từ nguồn không tin cậy.
-5. Kiểm thử round-trip `valueOf(bits.toByteArray())` **về các vị trí bật**, không lấy `size()` làm điều kiện bằng nhau.
+1. Store **logical length N** separately or define a schema with a known N.
+2. Fix the mapping between index ↔ flag meaning.
+3. When exchanging across different systems, specify bit order, byte order, version, and invalid input handling.
+4. Validate that input data does not exceed range/memory budgets before constructing a BitSet from bytes coming from untrusted sources.
+5. Test round-trip `valueOf(bits.toByteArray())` **for the set positions**, not using `size()` as the equality condition.
 
-`BitSet.equals(...)` kiểm tra vị trí true, không đồng nghĩa nội dung serialized phải lưu cùng một dung lượng nội bộ. Với các loại giao thức bảo đảm khả năng tương thích, đừng phụ thuộc vào Java object serialization mặc định khi cần một format ổn định liên ngôn ngữ; định nghĩa schema cụ thể.
+`BitSet.equals(...)` checks true positions; it does not mean serialized contents must store the same internal capacity. For protocols requiring compatibility guarantees, do not rely on default Java object serialization when a cross-language stable format is needed; define an explicit schema.
 
-## 11. Hiệu năng và sử dụng bộ nhớ: chọn BitSet đúng miền
+## 11. Performance and Memory Usage: Choosing BitSet for the Right Domain
 
-Một `BitSet` thường dùng ít bộ nhớ hơn việc lưu mỗi cờ thành một object, vì bit được gom trong các từ lưu trữ. Nhưng **không có quy tắc BitSet luôn tốt nhất**:
+A `BitSet` typically uses less memory than storing each flag as an object, because bits are packed into storage words. However, **there is no rule that BitSet is always best**:
 
-- **Miền chỉ số khá dày, nhiều trạng thái boolean hoặc cần phép toán tập hợp nhanh:** BitSet thường phù hợp. Ví dụ 50.000 vị trí liên tục, hay thường xuyên hợp/giao hai tập.
-- **Miền chỉ số nhỏ và cố định, cần tên/kiểu rõ ràng:** `EnumSet` hoặc một vài boolean/field có tên có thể dễ hiểu hơn.
-- **Một tập ID rất thưa có chỉ số tối đa cực lớn:** `HashSet<Integer>` hoặc một cấu trúc tập thưa chuyên dụng có thể phù hợp hơn. BitSet dự trù theo vị trí bit cao nhất, nên việc chỉ bật một bit ở chỉ số rất lớn có thể gây tốn bộ nhớ đáng kể.
-- **Một dãy kích thước cố định và cần đọc trực tiếp từng phần tử:** `boolean[]` đơn giản, rõ ràng, dù thường tiêu tốn nhiều byte hơn BitSet cho cùng số lượng cờ.
-- **Chỉ cần tối đa 64 cờ và có một giao thức bitmask rõ ràng:** `long` với phép `& | ^ ~ <<` có thể gọn hơn, nhưng phải quản lý shift và bitmask đúng, dễ nhầm khi mở rộng.
-- **Cần giữ thứ tự thêm phần tử hoặc khóa tùy ý:** BitSet không phải danh sách có thứ tự chèn hay Map. Nó chỉ biểu diễn membership theo chỉ số không âm.
+- **Fairly dense index domain, many boolean states, or fast set operations needed:** BitSet is usually suitable. For example, 50,000 contiguous positions, or frequent union/intersection of two sets.
+- **Small, fixed index domain needing clear names/types:** `EnumSet` or a few named booleans/fields can be easier to understand.
+- **Very sparse ID set with an extremely large maximum index:** `HashSet<Integer>` or a specialized sparse set structure may be better. BitSet reserves space up to the highest bit position, so setting just one bit at a very large index can consume substantial memory.
+- **Fixed-size sequence needing direct per-element reads:** `boolean[]` is simple and clear, though it generally uses more bytes than BitSet for the same number of flags.
+- **At most 64 flags with a clear bitmask protocol:** a `long` with `& | ^ ~ <<` can be more compact, though shifts and bitmasks must be managed carefully and are error-prone when scaling up.
+- **Need to preserve insertion order or arbitrary keys:** BitSet is not an insertion-ordered list or a Map. It only represents membership by non-negative indices.
 
-### 11.1. Dung lượng có thể tăng theo chỉ số cao nhất
+### 11.1. Capacity Can Grow with the Highest Index
 
-`BitSet` tự mở rộng khi cần. Chỉ bật một bit có chỉ số rất lớn có thể khiến vùng lưu trữ phải phủ qua nhiều vị trí false ở giữa. Điều này khác với `HashSet<Integer>` vốn lưu những phần tử được thêm vào mà không phải dành một bit cho mọi số nguyên nhỏ hơn phần tử lớn nhất.
+`BitSet` expands automatically as needed. Setting just one bit with a very large index can force storage to span many false positions in between. This differs from `HashSet<Integer>`, which stores only the added elements without reserving a bit for every integer smaller than the largest element.
 
-Vì vậy trước khi dùng ID từ database làm bit index, hãy xem độ lớn và tính liên tục của ID. Nếu ID là số ngẫu nhiên hoặc không liên tục, có thể cần **mapping ID → index** hoặc một tập sparse thích hợp.
+Therefore, before using database IDs as bit indices, inspect the magnitude and contiguity of the IDs. If IDs are random or non-contiguous, you may need an **ID → index mapping** or an appropriate sparse set.
 
-### 11.2. Chi phí của các phép logic
+### 11.2. Cost of Logical Operations
 
-Các phép `and/or/xor/andNot` hoạt động trên những nhóm bit, thuận tiện hơn việc lặp qua từng chỉ số trong nhiều tình huống. Tuy nhiên tốc độ thực tế còn phụ thuộc độ lớn miền, số phép thực hiện, cách cấp phát/clone và đặc điểm dữ liệu. Nếu hiệu năng là mục tiêu, **benchmark đúng workload**; đừng giả định mọi phép trên BitSet là O(1) hay BitSet luôn nhanh hơn một Set thông thường.
+`and/or/xor/andNot` operate on groups of bits, which is more efficient than looping over individual indices in many scenarios. However, actual speed depends on domain size, number of operations, allocation/cloning patterns, and data characteristics. If performance is a goal, **benchmark your actual workload**; do not assume every BitSet operation is O(1) or that BitSet is always faster than a standard Set.
 
-## 12. Mutable, copy và đồng bộ khi nhiều thread
+## 12. Mutability, Copying, and Multithreaded Synchronization
 
-`BitSet` là **mutable**. Cả `set/clear/flip` và phép tập hợp như `or/and/xor` đều thay đổi đối tượng. Hai biến cùng trỏ một BitSet sẽ cùng nhìn thấy thay đổi:
+`BitSet` is **mutable**. Both `set/clear/flip` and set operations like `or/and/xor` modify the object. Two variables pointing to the same BitSet will observe the same changes:
 
 ```java
 BitSet original = new BitSet();
@@ -465,118 +465,118 @@ System.out.println(original); // {1, 2}
 System.out.println(copy);     // {2}
 ```
 
-Đây là snippet trong phương thức. `clone()` tạo đối tượng BitSet độc lập về trạng thái các bit, dù return type là `Object` nên cần cast `(BitSet)`.
+This is a snippet inside a method. `clone()` creates a BitSet object with independent bit state, though its return type is `Object` so a `(BitSet)` cast is needed.
 
-**BitSet không bảo đảm an toàn thread khi nhiều luồng truy cập và sửa đổi đồng thời.** Nếu chia sẻ một đối tượng mutable giữa thread, cần đồng bộ hóa bên ngoài hoặc một thiết kế dữ liệu đồng thời phù hợp. Không mặc định `stream()` an toàn khi một luồng sửa BitSet trong khi luồng khác đang duyệt.
+**BitSet does not guarantee thread safety when multiple threads access and modify it concurrently.** If sharing a mutable object across threads, external synchronization or an appropriate concurrent data design is required. Do not assume `stream()` is safe when one thread modifies the BitSet while another thread traverses it.
 
-Với API chỉ đọc, có thể truyền snapshot bằng `(BitSet) bits.clone()`, nhưng điều đó **không tự giải quyết** trường hợp nguồn bị sửa đồng thời trong lúc đang lấy snapshot. Cần xác định cách phối hợp truy cập/ownership từ đầu.
+For read-only APIs, you can pass a snapshot via `(BitSet) bits.clone()`, but that **does not automatically solve** the case where the source is modified concurrently while the snapshot is being taken. Access coordination and ownership must be designed from the start.
 
-### 12.1. Không dùng BitSet làm cơ chế cấp quyền truy cập thread-safe tự động
+### 12.1. Do Not Use BitSet as an Automatic Thread-Safe Access Control Mechanism
 
-Một `BitSet` đánh dấu “task đã xong” giữa nhiều worker có thể gặp race condition nếu không có đồng bộ. BitSet không thay thế các primitive `AtomicIntegerArray`, cấu trúc concurrent hay lock khi bài toán yêu cầu cập nhật nguyên tử. Hãy chọn cơ chế synchronization theo thiết kế đa luồng.
+A `BitSet` marking "task completed" across multiple workers can suffer race conditions without synchronization. BitSet does not replace `AtomicIntegerArray`, concurrent structures, or locks when atomic updates are required. Choose a synchronization mechanism based on your multithreaded design.
 
-## 13. So sánh BitSet với những lựa chọn phổ biến
+## 13. Comparing BitSet with Common Alternatives
 
-| Nhu cầu | BitSet | boolean[] | HashSet<Integer> | EnumSet |
+| Requirement | BitSet | boolean[] | HashSet<Integer> | EnumSet |
 | --- | --- | --- | --- | --- |
-| Membership theo chỉ số không âm | Rất phù hợp | Phù hợp trong miền cố định | Phù hợp cả chỉ số rời rạc | Không, chỉ nhận enum |
-| Tự mở rộng miền bit | Có | Không, phải tạo mảng mới | Không phụ thuộc chỉ số tối đa | Theo kiểu enum |
-| Đếm bit true / số phần tử | `cardinality()` | Tự đếm | `size()` | `size()` |
-| Hợp/giao/hiệu | `or/and/andNot` | Tự lặp | `addAll/retainAll/removeAll` | Có các thao tác Set |
-| Biểu diễn cờ có tên type-safe | Cần mapping riêng | Cần mapping riêng | Cần mapping riêng | Rất phù hợp nếu cờ là enum |
-| Dữ liệu thưa với chỉ số rất lớn | Cần cân nhắc memory | Có thể tốn quá nhiều | Thường phù hợp hơn | Không áp dụng |
-| Trạng thái mutable | Có | Có | Có | Có |
+| Membership by non-negative index | Very suitable | Suitable for fixed domain | Suitable even for sparse indices | No, accepts enums only |
+| Auto-growing bit range | Yes | No, must allocate new array | Independent of maximum index | Based on enum type |
+| Counting true bits / elements | `cardinality()` | Count manually | `size()` | `size()` |
+| Union / intersection / difference | `or/and/andNot` | Loop manually | `addAll/retainAll/removeAll` | Supports Set operations |
+| Type-safe named flags | Needs separate mapping | Needs separate mapping | Needs separate mapping | Very suitable if flags are enums |
+| Sparse data with very large indices | Must consider memory | Can waste too much | Usually more suitable | Not applicable |
+| Mutable state | Yes | Yes | Yes | Yes |
 
-Bảng chỉ hỗ trợ quyết định cấu trúc dữ liệu; lựa chọn thực tế còn phụ thuộc kích thước, phân bố chỉ số, workload và ràng buộc API. Một `EnumSet` có thể được triển khai hiệu quả bằng bit vector nhưng vẫn cung cấp **kiểu enum rõ ràng**, vì vậy đừng đổi EnumSet sang BitSet chỉ vì suy đoán về vài byte.
+This table only helps guide data structure selection; the actual choice also depends on size, index distribution, workload, and API constraints. An `EnumSet` can be efficiently implemented with a bit vector while still providing **explicit enum typing**, so do not replace `EnumSet` with `BitSet` just out of speculation about saving a few bytes.
 
-## 14. Những lỗi thường gặp khi dùng BitSet
+## 14. Common Mistakes When Using BitSet
 
-**Lỗi 1 — Nhầm `size()` với số bit true.** Sai; số bit true là `cardinality()`. `size()` là dung lượng biểu diễn nội bộ.
+**Mistake 1 — Confusing `size()` with the number of true bits.** Incorrect; the number of true bits is `cardinality()`. `size()` is internal representation capacity.
 
-**Lỗi 2 — Nhầm `length()` với tổng số cờ đã định nghĩa.** Sai; `length()` dựa trên bit true cao nhất. Những bit false ở cuối miền không được tính vào length.
+**Mistake 2 — Confusing `length()` with total defined flags.** Incorrect; `length()` is based on the highest true bit. Trailing false bits in the domain are not counted in length.
 
-**Lỗi 3 — Đếm chỉ số từ 1.** BitSet đánh chỉ số từ 0. Nếu cấu trúc nghiệp vụ dùng ID 1-based, cần mapping rõ ràng để tránh off-by-one.
+**Mistake 3 — Indexing from 1.** BitSet uses 0-based indexing. If a business structure uses 1-based IDs, map explicitly to avoid off-by-one errors.
 
-**Lỗi 4 — Coi khoảng `set(2, 6)` bao gồm cả 6.** Sai; đầu phải exclusive. Nó bật 2,3,4,5.
+**Mistake 4 — Treating `set(2, 6)` as including 6.** Incorrect; the upper bound is exclusive. It sets 2, 3, 4, 5.
 
-**Lỗi 5 — Dùng `flip(i)` thay cho `set(i)` khi xử lý lại sự kiện.** Flip có thể làm mất trạng thái bật cũ; set giữ idempotency cho tác vụ đánh dấu.
+**Mistake 5 — Using `flip(i)` instead of `set(i)` when reprocessing events.** Flip can erase a previously set state; set preserves idempotency for marking tasks.
 
-**Lỗi 6 — Cho rằng `get(from,to)` giữ nguyên chỉ số gốc.** Sai; kết quả là BitSet mới với index dịch về 0 theo from.
+**Mistake 6 — Assuming `get(from,to)` preserves original indices.** Incorrect; the result is a new BitSet with indices shifted to 0 relative to `from`.
 
-**Lỗi 7 — Tưởng `and/or/xor` trả BitSet mới.** Sai; các phương thức trả `void` và sửa receiver. Dùng clone trước nếu muốn giữ bản gốc.
+**Mistake 7 — Thinking `and/or/xor` return a new BitSet.** Incorrect; these methods return `void` and mutate the receiver. Clone first if you want to preserve the original.
 
-**Lỗi 8 — Duyệt bằng `for (int i=0; i<bits.size(); i++)` rồi gọi là số phần tử.** Sai. Nó duyệt theo dung lượng, không theo bit true. Dùng `nextSetBit` hoặc `stream()` khi mục tiêu là tập chỉ số bật.
+**Mistake 8 — Iterating with `for (int i=0; i<bits.size(); i++)` and treating it as element count.** Incorrect. It iterates over capacity, not true bits. Use `nextSetBit` or `stream()` when targeting set indices.
 
-**Lỗi 9 — Lấy kết quả `nextClearBit(0)` làm chỉ số hợp lệ mà không kiểm tra giới hạn.** Sai nếu miền có N phần tử; kết quả có thể từ N trở lên.
+**Mistake 9 — Using the result of `nextClearBit(0)` as a valid index without bounds checking.** Incorrect if the domain has N elements; the result can be N or greater.
 
-**Lỗi 10 — Gán ID database lớn trực tiếp thành bit index.** Có thể làm BitSet cấp phát rất nhiều bộ nhớ, dù chỉ vài bit true.
+**Mistake 10 — Using large database IDs directly as bit indices.** Can cause BitSet to allocate a lot of memory even with only a few true bits.
 
-**Lỗi 11 — Cho rằng `toByteArray()` lưu mọi bit false ở đuôi miền.** Sai; hãy lưu N/schema riêng khi format yêu cầu.
+**Mistake 11 — Assuming `toByteArray()` stores all trailing false bits of the domain.** Incorrect; store N/schema separately when the format requires it.
 
-**Lỗi 12 — Đọc chuỗi `{1, 4}` như binary.** `toString()` in danh sách chỉ số bật, không phải chuỗi các bit theo thứ tự.
+**Mistake 12 — Reading `{1, 4}` as a binary string.** `toString()` prints the list of set indices, not an ordered bit sequence.
 
-**Lỗi 13 — Chia sẻ một BitSet mutable giữa nhiều thread không đồng bộ.** Không an toàn theo Javadoc; cần cơ chế concurrency riêng.
+**Mistake 13 — Sharing a mutable BitSet across multiple threads without synchronization.** Unsafe per Javadoc; requires its own concurrency mechanism.
 
-**Lỗi 14 — Cố thay EnumSet bằng BitSet mà không định nghĩa mapping.** Làm mất type safety/ý nghĩa cờ; EnumSet có thể phù hợp hơn nếu domain là enum.
+**Mistake 14 — Replacing EnumSet with BitSet without defining a mapping.** Loses type safety and flag meaning; EnumSet may be more suitable if the domain is an enum.
 
-**Lỗi 15 — Coi dữ liệu BitSet nhận từ client là quyền đã được xác thực.** Không. BitSet chỉ là representation; cần kiểm tra authorization ở tầng tin cậy.
+**Mistake 15 — Treating BitSet data received from a client as verified permissions.** No. BitSet is only a representation; authorization must be checked in a trusted layer.
 
-## 15. Checklist áp dụng vào code dự án
+## 15. Project Code Review Checklist
 
-Khi review một đoạn code dùng BitSet, kiểm tra:
+When reviewing code that uses BitSet, check:
 
-1. **Ý nghĩa bit:** mỗi chỉ số ứng với đối tượng/cờ nào? Mapping có ổn định qua phiên bản nếu lưu hoặc truyền dữ liệu không?
-2. **Miền hợp lệ:** N bao nhiêu? Có kiểm tra index 0..N−1, hay dữ liệu có thể mở rộng không giới hạn?
-3. **Cấu trúc dữ liệu:** miền đủ dày để dùng BitSet, hay thưa tới mức HashSet<Integer>/mapping hiệu quả hơn?
-4. **Chỉ số và khoảng:** các lời gọi `set/clear/flip/get` dùng chỉ số zero-based và khoảng [from,to) đúng không?
-5. **Số lượng:** code dùng `cardinality` để đếm bit true, không dùng nhầm `size` hoặc `length`?
-6. **Mutation:** các phép `or/and/xor/andNot` có vô ý sửa đối tượng của caller không? Nếu cần, clone trước.
-7. **Traversal:** chọn `nextSetBit` hoặc `stream` khi chỉ cần các bit bật; xử lý đúng sentinel `-1`.
-8. **Tìm slot trống:** với `nextClearBit`, có kiểm tra giới hạn miền N hay không?
-9. **Serialization:** bit order, byte order, logical length N và mapping cờ có được quy định rõ? Có test round-trip không?
-10. **Concurrency:** nếu share mutable BitSet, có đồng bộ hóa hoặc ownership đúng không?
-11. **Input không tin cậy:** chỉ số và kích thước mảng đầu vào có được giới hạn để tránh tiêu thụ bộ nhớ quá mức?
-12. **API phù hợp:** nếu cờ là enum có tên, EnumSet có thể rõ ràng hơn không? Nếu miền cố định nhỏ, boolean[] hoặc long có đủ không?
-13. **Test đường biên:** tập rỗng, bit 0, chỉ số cao nhất hợp lệ, chỉ số âm, khoảng rỗng, phép tập hợp trên hai tập khác độ dài, clone và byte round-trip.
-14. **Thông tin cá nhân/bảo mật:** không đưa một bitset về phía client rồi tin rằng client không thể bật các cờ nhạy cảm.
+1. **Bit meaning:** which object/flag does each index correspond to? Is the mapping stable across versions if stored or transmitted?
+2. **Valid domain:** what is N? Are indices checked against 0..N−1, or can data grow unboundedly?
+3. **Data structure:** is the domain dense enough for BitSet, or so sparse that HashSet<Integer>/mapping is more efficient?
+4. **Indices and ranges:** do `set/clear/flip/get` calls use zero-based indices and `[from,to)` ranges properly?
+5. **Counts:** does the code use `cardinality` to count true bits rather than misusing `size` or `length`?
+6. **Mutation:** do `or/and/xor/andNot` calls unintentionally mutate a caller's object? Clone first if needed.
+7. **Traversal:** choose `nextSetBit` or `stream` when only set bits are needed; handle sentinel `-1` properly.
+8. **Finding free slots:** with `nextClearBit`, is the result checked against domain limit N?
+9. **Serialization:** are bit order, byte order, logical length N, and flag mapping clearly specified? Are there round-trip tests?
+10. **Concurrency:** if sharing a mutable BitSet, is synchronization or ownership handled properly?
+11. **Untrusted input:** are input indices and array sizes bounded to prevent excessive memory consumption?
+12. **Appropriate API:** if flags are named enum constants, would EnumSet be clearer? If the domain is small and fixed, is boolean[] or long sufficient?
+13. **Boundary tests:** empty set, bit 0, highest valid index, negative index, empty range, set operations on sets of different lengths, clone, and byte round-trip.
+14. **Privacy/security:** never send a bitset to the client and trust that the client cannot enable sensitive flags.
 
-Checklist là cách hệ thống hóa review, không có nghĩa mọi bài toán đều phải dùng tất cả API của BitSet.
+This checklist is a systematic way to organize reviews; it does not mean every problem must use every BitSet API.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**1.** `BitSet b = new BitSet(); b.set(2); b.set(7);`. Hỏi `cardinality()` và `length()`? — **2 và 8**. Chỉ có hai bit true; cao nhất là 7.
+**1.** `BitSet b = new BitSet(); b.set(2); b.set(7);`. What are `cardinality()` and `length()`? — **2 and 8**. There are two true bits; the highest is 7.
 
-**2.** `new BitSet(200)` vừa tạo có 200 bit true không? — **Không**. Tất cả đều false; `cardinality()` là 0.
+**2.** Does a newly created `new BitSet(200)` have 200 true bits? — **No**. All are false; `cardinality()` is 0.
 
-**3.** `set(3, 6)` bật các chỉ số nào? — **3,4,5**. Không bật 6 vì toIndex exclusive.
+**3.** Which indices does `set(3, 6)` turn on? — **3, 4, 5**. Bit 6 is not set because `toIndex` is exclusive.
 
-**4.** `A={1,4}`, `B={4,5}`. Sau `A.and(B)`, A là gì? — **{4}**. A bị thay đổi, B không bị sửa bởi lệnh đó.
+**4.** `A={1,4}`, `B={4,5}`. After `A.and(B)`, what is A? — **{4}**. A is mutated; B is not modified by that call.
 
-**5.** Cần tạo hợp A∪B nhưng vẫn giữ A ban đầu. Làm sao? — Clone A rồi gọi `or(B)` trên bản sao.
+**5.** You need the union A∪B while keeping the original A. How? — Clone A, then call `or(B)` on the copy.
 
-**6.** `BitSet b` có bit true tại 4,7; `b.get(3,8)` chứa chỉ số nào? — **{1,4}**, vì các bit được dịch về đầu khoảng.
+**6.** `BitSet b` has true bits at 4 and 7; which indices does `b.get(3,8)` contain? — **{1,4}**, because bits are shifted to the start of the range.
 
-**7.** Muốn đếm số vị trí true dùng gì? — **`cardinality()`**. Không phải size/length.
+**7.** What should you use to count the number of true positions? — **`cardinality()`**. Not size or length.
 
-**8.** Muốn duyệt tất cả vị trí true theo thứ tự tăng dần? — Dùng **`nextSetBit`** trong vòng lặp hoặc **`stream()`** trên Java 17+.
+**8.** How do you iterate over all true positions in ascending order? — Use **`nextSetBit`** in a loop or **`stream()`** on Java 17+.
 
-**9.** Dùng `nextClearBit(0)` để tìm công việc chưa xong trong 100 phần tử có cần điều kiện phụ? — **Có**. Chỉ số trả về phải **nhỏ hơn 100**.
+**9.** When using `nextClearBit(0)` to find unfinished tasks among 100 items, is an extra condition needed? — **Yes**. The returned index must be **less than 100**.
 
-**10.** `BitSet.valueOf(new byte[]{18})` có các bit nào true? — **1 và 4** (18 = 0b00010010).
+**10.** Which bits are true in `BitSet.valueOf(new byte[]{18})`? — **1 and 4** (18 = 0b00010010).
 
-**11.** Nếu dãy có 100 cờ nhưng bit cao nhất true là 12, `toByteArray()` có tự lưu lại số 100 không? — **Không**. Cần lưu logical length/schema riêng.
+**11.** If a sequence has 100 flags but the highest true bit is 12, does `toByteArray()` automatically store the number 100? — **No**. You must store logical length/schema separately.
 
-**12.** Vì sao BitSet có thể không phù hợp để lưu vài ID rất lớn, rời rạc? — Vì vùng bit có thể phải mở rộng tới index cao nhất, gây tốn bộ nhớ.
+**12.** Why might BitSet be unsuitable for storing a few very large, sparse IDs? — Because the bit storage may have to expand up to the highest index, wasting memory.
 
-**13.** BitSet có tự cung cấp thread safety cho nhiều worker cùng cập nhật không? — **Không**. Cần bảo vệ truy cập hoặc dùng cấu trúc concurrent phù hợp.
+**13.** Does BitSet automatically provide thread safety for multiple workers updating it concurrently? — **No**. You must guard access or use an appropriate concurrent structure.
 
-**14.** Tập các quyền định nghĩa bằng enum nên cân nhắc class nào trước? — **`EnumSet<Permission>`**, vì biểu đạt kiểu enum và ngữ nghĩa rõ hơn.
+**14.** Which class should you consider first for a set of permissions defined as an enum? — **`EnumSet<Permission>`**, because it expresses enum types and semantics more clearly.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java SE 17 API — java.util.BitSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/BitSet.html): chữ ký và hợp đồng `set/clear/flip/get`, `cardinality/length/size`, `and/or/xor/andNot`, `stream`, `valueOf`, `toLongArray`, `toByteArray`, giới hạn thread safety.
-- [Java SE 17 API — java.util.EnumSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/EnumSet.html): lựa chọn phù hợp khi tập là các hằng enum.
-- [Java SE 17 API — java.util.HashSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashSet.html): lựa chọn để biểu diễn tập giá trị rời rạc không phụ thuộc vị trí bit cao nhất.
-- [Java SE 17 API — java.util.stream.IntStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html): xử lý dãy chỉ số nguyên từ `BitSet.stream()`.
+- [Java SE 17 API — java.util.BitSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/BitSet.html): signatures and contracts of `set/clear/flip/get`, `cardinality/length/size`, `and/or/xor/andNot`, `stream`, `valueOf`, `toLongArray`, `toByteArray`, and thread-safety limitations.
+- [Java SE 17 API — java.util.EnumSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/EnumSet.html): appropriate choice when the set consists of enum constants.
+- [Java SE 17 API — java.util.HashSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashSet.html): option for representing sparse value sets independent of the highest bit position.
+- [Java SE 17 API — java.util.stream.IntStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html): processing the stream of integer indices from `BitSet.stream()`.
 
-**Ghi nhớ:** `BitSet` là **tập các chỉ số nguyên không âm có bit true**, không phải danh sách boolean cố định. Bật/tắt bằng `set/clear/flip`; đếm bằng `cardinality()`; phân biệt `length()` và `size()`; duyệt bằng `nextSetBit/stream`; dùng `or/and/andNot/xor` trên bản sao nếu cần giữ dữ liệu gốc. Với dãy cờ có schema, quản lý mapping và logical length N riêng, đồng thời cân nhắc cấu trúc khác nếu dữ liệu rất thưa hoặc thực chất là một EnumSet.
+**Takeaway:** `BitSet` is **a set of non-negative integer indices whose bits are true**, not a fixed boolean list. Toggle with `set/clear/flip`; count with `cardinality()`; distinguish `length()` from `size()`; iterate with `nextSetBit/stream`; use `or/and/andNot/xor` on a copy if you need to preserve the original data. For schema-based flag sequences, manage the mapping and logical length N separately, and consider other structures if data is very sparse or is actually an EnumSet.

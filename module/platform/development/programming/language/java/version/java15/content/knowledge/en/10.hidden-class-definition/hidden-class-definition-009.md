@@ -1,21 +1,21 @@
-# Gọi phương thức của hidden class qua interface hoặc MethodHandle (Java 15+)
+# Invoking Hidden Class Methods via Interface or MethodHandle (Java 15+)
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-**Hidden class** là một lớp được định nghĩa động trong JVM, thông thường bằng `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)`. API này xuất hiện từ **Java 15** và vẫn được hỗ trợ trong Java hiện hành. Hidden class thường phục vụ code sinh lúc chạy: framework, trình biên dịch động, bộ sinh proxy/adapter hoặc runtime không muốn lớp triển khai trở thành một lớp có **binary name có thể liên kết và tìm nạp như lớp thông thường**.
+A **hidden class** is a class dynamically defined in the JVM, typically via `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)`. This API appeared in **Java 15** and remains supported in current Java. Hidden classes typically serve runtime-generated code: frameworks, dynamic compilers, proxy/adapter generators, or runtimes that do not want an implementation class to become a class with a **binary name that can be linked and looked up like an ordinary class**.
 
-Sau khi định nghĩa hidden class, một vấn đề thực tế là **gọi hành vi của đối tượng đó**. Có hai hướng phổ biến:
+After defining a hidden class, a practical problem is **invoking the object's behavior**. There are two common approaches:
 
-1. **Qua interface/lớp cha công khai:** hidden class `implements` một interface mà caller đã biết, ví dụ `Action`. Factory trả về `Action`; caller gọi `action.greet(...)` như Java bình thường.
-2. **Qua `MethodHandle`:** code tin cậy đang có `Lookup` và `Class<?>` của hidden class có thể lấy handle tới constructor, phương thức instance hoặc static, sau đó gọi bằng `invoke`, `invokeExact` hay handle đã được điều chỉnh.
+1. **Via a public interface/superclass:** the hidden class `implements` an interface already known to the caller, such as `Action`. The factory returns `Action`; the caller invokes `action.greet(...)` like ordinary Java.
+2. **Via `MethodHandle`:** trusted code holding the `Lookup` and `Class<?>` of the hidden class can obtain handles to constructors, instance methods, or static methods, and then invoke them using `invoke`, `invokeExact`, or an adapted handle.
 
-Hai cách **không loại trừ nhau**. Cùng một đối tượng có thể vừa dùng qua interface để cung cấp API ổn định, vừa được framework nội bộ gọi bằng `MethodHandle` cho các thao tác động.
+The two approaches are **not mutually exclusive**. The same object can be used both via an interface to expose a stable API and internally by a framework via `MethodHandle` for dynamic operations.
 
-> **Ý chính:** *Hidden* không có nghĩa là “không thể gọi phương thức”. Nó chủ yếu hạn chế việc đặt tên/liên kết tới **chính lớp triển khai**. Quan hệ kiểu với interface công khai và việc thực thi các method handle đã được cấp quyền vẫn hoạt động.
+> **Key idea:** *Hidden* does not mean "methods cannot be invoked". It primarily restricts naming/linking to the **implementation class itself**. Type relationships with public interfaces and execution of authorized method handles continue to work.
 
-## 2. Từ định nghĩa hidden class đến một instance
+## 2. From Defining a Hidden Class to an Instance
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
 byte[] classfile
@@ -24,7 +24,7 @@ byte[] classfile
 Lookup.defineHiddenClass(classfile, initialize)
       |
       v
-Lookup của hidden class -----> lookupClass(): Class<?> hiddenType
+Lookup of hidden class -----> lookupClass(): Class<?> hiddenType
       |                                    |
       | findConstructor                    | findVirtual / findStatic
       v                                    v
@@ -34,7 +34,7 @@ MethodHandle constructor             MethodHandle method
       v
 Object instance
       |                   |
-      | cast nếu implements public interface
+      | cast if implementing public interface
       v                   v
 Action object       instance + MethodHandle
       |                   |
@@ -42,7 +42,7 @@ Action object       instance + MethodHandle
 action.greet(...)   handle.invoke(...)/invokeExact(...)
 ```
 
-Ví dụ thao tác cốt lõi **bên trong một phương thức đã có `byte[] bytes` hợp lệ**:
+Core operation example **inside a method that already has valid `byte[] bytes`**:
 
 ```java
 MethodHandles.Lookup hiddenLookup =
@@ -54,19 +54,19 @@ MethodHandle constructor = hiddenLookup.findConstructor(
 Object instance = constructor.invoke();
 ```
 
-Đoạn này **không độc lập**, vì chưa khai báo `bytes`/imports; phần 6 có chương trình đầy đủ. Các chi tiết cần hiểu:
+This snippet is **not standalone**, because `bytes`/imports are not declared; section 6 has the full program. Details to understand:
 
-- `defineHiddenClass` định nghĩa lớp mới từ bytecode classfile. Tham số `true` yêu cầu **khởi tạo** lớp trong bước định nghĩa; không phải “làm lớp công khai”.
-- `MethodHandles.lookup()` phải được gọi từ code có **full privilege access** trong đúng runtime package. Classfile đầu vào phải thuộc **cùng package** với lookup class; `publicLookup()` không đủ quyền để định nghĩa hidden class theo cách trên.
-- `lookupClass()` trả về `Class<?>` thật của hidden class. Dùng `hiddenType.isHidden()` để kiểm chứng.
-- `findConstructor(hiddenType, methodType(void.class))` tìm constructor không tham số. `void.class` ở `MethodType` là **kiểu trả về khai báo của constructor**, trong khi method handle kết quả có kiểu trả về **instance của hidden class**.
-- `constructor.invoke()` tạo instance; biến Java có thể giữ nó dưới `Object`, interface hoặc superclass mà hidden class thực thi.
+- `defineHiddenClass` defines a new class from classfile bytecode. The `true` parameter requests **initializing** the class during the definition step; it does not "make the class public".
+- `MethodHandles.lookup()` must be called from code with **full privilege access** in the proper runtime package. The input classfile must belong to the **same package** as the lookup class; `publicLookup()` lacks sufficient privileges to define a hidden class this way.
+- `lookupClass()` returns the real `Class<?>` of the hidden class. Use `hiddenType.isHidden()` to verify.
+- `findConstructor(hiddenType, methodType(void.class))` finds the no-arg constructor. `void.class` in `MethodType` is the **declared return type of the constructor**, while the resulting method handle has the **hidden class instance** as its return type.
+- `constructor.invoke()` creates the instance; a Java variable can hold it as `Object`, an interface, or a superclass implemented by the hidden class.
 
-**Không tìm lớp bằng tên:** `Class.forName(hiddenType.getName())` không phải cách khôi phục hidden class. `Class<?>`, `Lookup` và instance đã có mới là những handle thực sự để dùng lớp. Tên runtime của hidden class không phải binary name thông thường để lập trình viên liên kết trực tiếp từ mã Java khác.
+**Do not look up the class by name:** `Class.forName(hiddenType.getName())` is not a way to recover a hidden class. The `Class<?>`, `Lookup`, and existing instance are the real handles for using the class. A hidden class's runtime name is not an ordinary binary name for developers to link directly from other Java code.
 
-## 3. Hướng A: gọi qua interface công khai
+## 3. Approach A: Invoking via a Public Interface
 
-Giả sử ứng dụng định nghĩa:
+Suppose an application defines:
 
 ```java
 public interface Action {
@@ -74,7 +74,7 @@ public interface Action {
 }
 ```
 
-Lớp triển khai (trước khi được định nghĩa thành hidden class) có thể là:
+The implementation class (before being defined as a hidden class) can be:
 
 ```java
 final class HiddenAction implements Action {
@@ -85,26 +85,26 @@ final class HiddenAction implements Action {
 }
 ```
 
-Hai đoạn trên là **hai tệp riêng** `Action.java` và `HiddenAction.java` trong cùng package của ví dụ. Việc `HiddenAction` là package-private ở mã nguồn **không tự biến nó thành hidden class**; phải đưa bytecode vào `defineHiddenClass` như phần 2.
+The two snippets above are **two separate files** `Action.java` and `HiddenAction.java` in the example's package. `HiddenAction` being package-private in source code **does not automatically make it a hidden class**; its bytecode must be passed into `defineHiddenClass` as in section 2.
 
-Khi factory đã tạo được instance:
+Once the factory has created an instance:
 
 ```java
 Action action = (Action) instance;
 String result = action.greet("Linh");
 ```
 
-`result` bằng `"Xin chào, Linh!"`. JVM biết đối tượng có triển khai `Action`, nên phép cast và **dispatch qua interface** hợp lệ. Client không phải viết tên hidden implementation trong source hay constant pool của mình.
+`result` equals `"Xin chào, Linh!"`. The JVM knows the object implements `Action`, so the cast and **interface dispatch** succeed. Clients do not have to write the hidden implementation name in their source or constant pool.
 
-**Ưu điểm:** kiểu kiểm tra ở compile-time, method name/signature rõ ràng, dễ test, dễ IDE autocomplete, thuận lợi cho API công khai. Factory có thể thay đổi cách sinh/định nghĩa hidden class nhưng chữ ký API vẫn là `Action`.
+**Advantages:** compile-time type checking, clear method names/signatures, easy testing, easy IDE autocomplete, well-suited for public APIs. The factory can change how the hidden class is generated/defined while keeping the API signature `Action`.
 
-**Giới hạn:** caller chỉ gọi được phương thức có trong hợp đồng `Action` (hoặc kiểu tĩnh khác mà caller có quyền truy cập). Phương thức riêng `marks(int)` của hidden implementation sẽ không thể gọi bằng `action.marks(3)` nếu `Action` không khai báo nó.
+**Limitation:** callers can only invoke methods present on the `Action` contract (or another static type the caller can access). A separate method `marks(int)` on the hidden implementation cannot be called via `action.marks(3)` if `Action` does not declare it.
 
-Lưu ý về module: một interface khai báo `public` chưa chắc truy cập được từ mọi module. Với **named modules**, package của public API phải được `exports` phù hợp và module caller phải đọc được module đó. Quan hệ `implements` cũng phụ thuộc **định danh lớp** (class loader + binary name của interface): hai interface cùng tên ở hai class loader khác nhau không tự trở thành cùng một kiểu.
+Module note: an interface declared `public` is not necessarily accessible from every module. With **named modules**, the public API's package must be appropriately `exports`-ed and the caller module must read that module. The `implements` relationship also depends on **class identity** (class loader + binary name of the interface): two interfaces with the same name in two different class loaders do not automatically become the same type.
 
-## 4. Hướng B: lấy `MethodHandle` từ hidden class
+## 4. Approach B: Obtaining a `MethodHandle` from the Hidden Class
 
-Code framework có `hiddenLookup` và `hiddenType` của hidden class có thể tạo handle tới phương thức instance:
+Framework code holding `hiddenLookup` and `hiddenType` of the hidden class can obtain a handle to an instance method:
 
 ```java
 MethodHandle greet = hiddenLookup.findVirtual(
@@ -112,54 +112,54 @@ MethodHandle greet = hiddenLookup.findVirtual(
         MethodType.methodType(String.class, String.class));
 ```
 
-Điểm quan trọng là phân biệt **method type khi tra cứu** và **method type của handle sau tra cứu**:
+The key point is distinguishing the **method type when looking up** from the **method type of the handle after lookup**:
 
-- `findVirtual` nhận `MethodType.methodType(String.class, String.class)`: nghĩa là **kết quả `String`**, **một đối số `String`**; **không liệt kê receiver** trong tham số tra cứu.
-- `greet.type()` của handle trả về sẽ có dạng `(HiddenAction/0x..., String)String` về mặt ý nghĩa: đối số đầu tiên là **receiver** kiểu hidden class, sau đó đến `name`. Phần tên/suffix thực tế của lớp hidden có thể khác nhau giữa mỗi lần chạy.
-- `hiddenLookup.findVirtual(...)` kiểm tra truy cập theo quyền của `Lookup`; không có quyền phù hợp sẽ không nhận được handle như mong muốn.
+- `findVirtual` takes `MethodType.methodType(String.class, String.class)`: meaning **returns `String`**, **one `String` argument**; **do not list the receiver** in the lookup parameters.
+- `greet.type()` of the returned handle conceptually has the form `(HiddenAction/0x..., String)String`: the first argument is the **receiver** of the hidden class type, followed by `name`. The actual hidden class name/suffix may vary across runs.
+- `hiddenLookup.findVirtual(...)` checks access against `Lookup`'s privileges; without suitable privileges, the handle will not be obtained as desired.
 
-Sau khi đã có `Object instance`:
+Once you have `Object instance`:
 
 ```java
 String message = (String) greet.invoke(instance, "Nam");
 ```
 
-Mặc dù biến `instance` có kiểu tĩnh `Object`, `invoke` có thể **điều chỉnh kiểu** ở lời gọi để cast receiver sang runtime hidden class trước khi gọi. Đối tượng phải thực sự là instance phù hợp; đối tượng sai kiểu có thể dẫn đến `ClassCastException`.
+Even though `instance` has static type `Object`, `invoke` can **adapt types** at the call site to cast the receiver to the runtime hidden class before invoking. The object must actually be an appropriate instance; an incompatible object type can cause `ClassCastException`.
 
-Kết quả ở ví dụ là `"Xin chào, Nam!"`. Phần 6 xác nhận bằng chương trình chạy thực tế.
+The result in the example is `"Xin chào, Nam!"`. Section 6 verifies this with a runnable program.
 
-### 4.1. MethodHandle không phải Java reflection thông thường
+### 4.1. MethodHandle Is Not Ordinary Java Reflection
 
-`MethodHandle` có **kiểu phương thức** (method type) được kiểm tra ở thời điểm liên kết/thực thi lời gọi; nó có thể được lấy từ `Lookup.findVirtual`, `findStatic`, `findConstructor`, hoặc điều chỉnh bằng các combinator/adapter.
+`MethodHandle` has a **method type** checked at invocation linkage/execution time; it can be obtained from `Lookup.findVirtual`, `findStatic`, `findConstructor`, or adapted using combinators/adapters.
 
-- **`findVirtual`**: phương thức instance; handle chưa bind có **receiver ở tham số đầu**.
-- **`findStatic`**: phương thức static; **không có receiver**. Chỉ dùng khi method được khai báo static và lookup có quyền.
-- **`findConstructor`**: trả handle tạo đối tượng; việc dùng `MethodType.methodType(void.class, ...)` khi tìm constructor không có nghĩa kết quả gọi handle là `void`.
-- **`bindTo(object)`**: cố định receiver tham chiếu ở vị trí đầu, tạo handle mới với **một tham số ít hơn**.
-- **`asType(newType)`**: tạo adapter cho phép đổi kiểu đối số/kết quả theo những phép chuyển đổi được MethodHandle cho phép.
+- **`findVirtual`**: instance method; an unbound handle has the **receiver as its first parameter**.
+- **`findStatic`**: static method; **has no receiver**. Use only when the method is declared static and the lookup has privileges.
+- **`findConstructor`**: returns an object-creation handle; using `MethodType.methodType(void.class, ...)` when looking up the constructor does not mean invoking the handle returns `void`.
+- **`bindTo(object)`**: binds the reference receiver at the first position, producing a new handle with **one fewer parameter**.
+- **`asType(newType)`**: creates an adapter allowing argument/return type adjustments per MethodHandle-permitted conversions.
 
-Method handle **không tự vượt qua** Java access control. Một `Lookup` không đủ quyền vẫn không thể lấy handle tới member tùy ý. Không nên coi việc biết `Class<?>` hoặc một chuỗi tên method là quyền gọi mọi private member.
+Method handles **do not bypass** Java access control on their own. An under-privileged `Lookup` still cannot obtain handles to arbitrary members. Do not treat knowing a `Class<?>` or a method name string as permission to call any private member.
 
-### 4.2. `invoke` và `invokeExact`: khác biệt sống còn
+### 4.2. `invoke` vs. `invokeExact`: Crucial Differences
 
-| Tiêu chí | `invoke(...)` | `invokeExact(...)` |
+| Criterion | `invoke(...)` | `invokeExact(...)` |
 |---|---|---|
-| Kiểu tại call site | Có thể được điều chỉnh tương đương `asType`, nếu chuyển đổi hợp lệ | **Bắt buộc trùng chính xác** với `handle.type()` |
-| Receiver tĩnh `Object` khi handle đòi hidden class | Có thể cast động nếu đối tượng đúng loại | Lỗi `WrongMethodTypeException` vì signature không trùng |
-| Tham số primitive/return type | Một số boxing, unboxing, widening hoặc cast hợp lệ có thể áp dụng | Không tự thay đổi kiểu call-site |
-| Dùng khi nào | Tích hợp động, kiểu nhận ở runtime chưa hoàn toàn khớp | Khi bạn kiểm soát chính xác descriptor và muốn hợp đồng gọi rõ ràng |
-| Lỗi điển hình | `WrongMethodTypeException`, `ClassCastException`, các exception từ target | `WrongMethodTypeException` nếu sai method type; exception từ target nếu đã gọi được |
+| Type at call site | Can be adapted equivalent to `asType`, if conversions are valid | **Must match `handle.type()`** exactly |
+| Static `Object` receiver when handle expects hidden class | Can cast dynamically if the object is the right type | `WrongMethodTypeException` error because signatures do not match |
+| Primitive/return parameters | Certain valid boxing, unboxing, widening, or casts may apply | Does not automatically alter call-site types |
+| When to use | Dynamic integration where runtime types do not yet match completely | When you control the exact descriptor and want a strict call contract |
+| Typical errors | `WrongMethodTypeException`, `ClassCastException`, exceptions from target | `WrongMethodTypeException` on mismatched method type; target exceptions if invoked |
 
-Ví dụ **sai** với handle nhận hidden class làm receiver:
+**Incorrect** example with a handle taking the hidden class as receiver:
 
 ```java
-// Minh họa trong phạm vi có MethodHandle greet và Action action.
+// Illustrative within a scope having MethodHandle greet and Action action.
 String wrong = (String) greet.invokeExact(action, "Test");
 ```
 
-Lời gọi này **biên dịch được** do `invokeExact` là signature-polymorphic, nhưng khi chạy ném `WrongMethodTypeException` vì compiler phát descriptor `(Action, String)String`, trong khi handle gốc cần `(HiddenClass, String)String`. Java source không có một tên kiểu hidden class ổn định để viết trực tiếp vào descriptor call site.
+This call **compiles** because `invokeExact` is signature-polymorphic, yet at runtime throws `WrongMethodTypeException` because the compiler emits descriptor `(Action, String)String`, while the raw handle requires `(HiddenClass, String)String`. Java source code has no stable hidden class type name to write directly into the call-site descriptor.
 
-**Sửa bằng adapter:**
+**Fix with an adapter:**
 
 ```java
 MethodHandle viaAction = greet.asType(
@@ -167,26 +167,26 @@ MethodHandle viaAction = greet.asType(
 String ok = (String) viaAction.invokeExact(action, "Bình");
 ```
 
-Đây là một giải pháp khi phía Java chỉ biết **interface công khai** ở compile-time. Adapter có kiểu đúng `(Action, String)String`, thực hiện cast receiver `Action` về hidden class lúc chạy rồi gọi target. Nếu `Action` thực tế không đến từ hidden class mong đợi, quá trình chuyển đổi receiver sẽ thất bại, không tự gọi một implementation khác.
+This is a solution when Java code only knows a **public interface** at compile time. The adapter has the exact type `(Action, String)String`, casts the `Action` receiver to the hidden class at runtime, and invokes the target. If `Action` does not actually originate from the expected hidden class, the receiver conversion fails rather than silently calling another implementation.
 
-**Chi tiết hay bị bỏ qua:** với `invokeExact`, **kiểu trả về tại call site cũng phải chính xác**. Cast `(String)` ở biểu thức trên không phải trang trí: nó giúp compiler phát descriptor trả về `String`. Nếu bạn bỏ cast và chỉ gọi như một statement, call site có return type `void` và có thể không khớp với handle trả `String`.
+**Often-overlooked detail:** with `invokeExact`, **the return type at the call site must also be exact**. The `(String)` cast in the expression above is not decorative: it makes the compiler emit a `String` return descriptor. If you omit the cast and call it purely as a statement, the call site has return type `void` and may fail to match a handle returning `String`.
 
-### 4.3. Bind receiver bằng `bindTo`
+### 4.3. Binding the Receiver with `bindTo`
 
-Khi thường xuyên gọi cùng một instance, có thể bind receiver:
+When repeatedly invoking on the same instance, you can bind the receiver:
 
 ```java
 MethodHandle bound = greet.bindTo(instance);
 String result = (String) bound.invokeExact("Mai");
 ```
 
-Nếu `greet.type()` có hai tham số `(hiddenType, String)`, `bound.type()` chỉ còn một tham số `(String)`. Khi đó `invokeExact("Mai")` hợp lệ mà code không cần nhắc tới hidden class ở chữ ký. `bindTo` yêu cầu đối số đầu tiên là **kiểu tham chiếu**, phù hợp với receiver của phương thức instance; nó không dùng để bind primitive tùy ý.
+If `greet.type()` had two parameters `(hiddenType, String)`, `bound.type()` has only one parameter `(String)`. Then `invokeExact("Mai")` is valid without mentioning the hidden class in the signature. `bindTo` requires the first parameter to be a **reference type**, matching an instance method's receiver; it is not for arbitrarily binding primitives.
 
-Hãy cân nhắc vòng đời: handle đã bind giữ tham chiếu tới instance; lưu giữ handle lâu dài có thể đồng thời giữ instance/class liên quan sống lâu hơn mong muốn. Tối ưu hiệu năng chỉ nên dựa trên đo lường có kiểm soát, không giả định mọi lời gọi `MethodHandle` đều nhanh hơn dispatch interface.
+Consider lifetime: a bound handle holds a reference to the instance; retaining the handle long-term can simultaneously keep the associated instance/class alive longer than intended. Performance optimizations should rely on controlled measurements, not assuming every `MethodHandle` call is faster than interface dispatch.
 
-### 4.4. Gọi method không có trên interface
+### 4.4. Calling a Method Not Present on the Interface
 
-Ví dụ `HiddenAction` còn có method `public String marks(int count)`. Client kiểu `Action` không thể viết `action.marks(3)`. Code có `Lookup` phù hợp có thể làm:
+Suppose `HiddenAction` also has a method `public String marks(int count)`. A client typed as `Action` cannot write `action.marks(3)`. Code with an appropriate `Lookup` can do:
 
 ```java
 MethodHandle marks = hiddenLookup.findVirtual(
@@ -194,35 +194,35 @@ MethodHandle marks = hiddenLookup.findVirtual(
 String result = (String) marks.invoke(instance, 3);
 ```
 
-Với implementation `return "#".repeat(count);`, kết quả là `"###"`. Đây là một use case thực tế của MethodHandle: **framework gọi method được phát hiện lúc runtime** dù method đó không được công bố trong interface của client.
+With implementation `return "#".repeat(count);`, the result is `"###"`. This is a practical use case of MethodHandle: **the framework calls a method discovered at runtime** even though that method is not published in the client's interface.
 
-Với API công khai lâu dài, không nên để client phụ thuộc vào string `"marks"` hay tên implementation nội bộ. Thay vì vậy, hãy công bố một method trên interface, wrapper công khai, hoặc một handle đã được giới hạn năng lực nếu thật sự cần cơ chế gọi động.
+For long-lived public APIs, avoid letting clients depend on string `"marks"` or internal implementation names. Instead, publish a method on an interface, a public wrapper, or a capability-restricted handle if dynamic invocation is genuinely needed.
 
-## 5. So sánh nhanh và chọn cách phù hợp
+## 5. Quick Comparison and Choosing the Right Approach
 
-| Nhu cầu | Interface / public superclass | MethodHandle |
+| Requirement | Interface / public superclass | MethodHandle |
 |---|---|---|
-| Client thông thường gọi hành vi có hợp đồng ổn định | **Ưu tiên** | Thường không cần |
-| Compile-time checking, IDE refactor, tài liệu API dễ hiểu | **Mạnh** | Tên/kiểu method thường được kiểm tra động khi tạo handle |
-| Framework đang có `Class<?>` hidden class và `Lookup` | Có thể ép kiểu nếu implementation khai báo interface | **Phù hợp** để tìm/bind phương thức |
-| Gọi method chỉ tồn tại ở implementation | Không gọi trực tiếp qua interface chưa khai báo method | Có thể, với lookup đủ quyền |
-| Lưu callback có thể gọi lại nhiều lần | Interface chức năng như `Runnable`, `Function` hoặc interface riêng | Handle đã bind/adapt cũng có thể dùng |
-| Thay thế implementation mà giữ API ổn định | **Rất phù hợp** | Nếu công bố raw handle, cần quản lý method type kỹ |
-| Quyền truy cập | Theo Java access control của public type | Theo quyền `Lookup` khi tạo handle và ranh giới capability |
-| Hiệu năng | Dispatch interface tối ưu tốt | Có thể được JVM tối ưu nhưng còn phụ thuộc kiểu call site/adapter; cần benchmark |
+| Ordinary client invoking behavior with a stable contract | **Preferred** | Usually unnecessary |
+| Compile-time checking, IDE refactoring, readable API docs | **Strong** | Method names/types are normally checked dynamically when creating handles |
+| Framework already holding hidden class `Class<?>` and `Lookup` | Can cast if the implementation declares an interface | **Well-suited** for looking up/binding methods |
+| Calling methods existing only on the implementation | Cannot call directly through an interface that lacks the declaration | Possible, with a sufficiently privileged lookup |
+| Storing a callback for repeated invocation | Functional interfaces like `Runnable`, `Function`, or a custom interface | Bound/adapted handles also work |
+| Swapping implementations while keeping API stable | **Very well-suited** | If exposing raw handles, method types must be carefully managed |
+| Access control | Standard Java access control on public types | `Lookup` privileges at handle creation time and capability boundaries |
+| Performance | Interface dispatch is well-optimized | Optimizable by the JVM, though depends on call-site types/adapters; benchmark required |
 
-Khi caller chỉ cần `greet`, **`Action` là thiết kế dễ hiểu và ít lỗi hơn**. Khi code runtime phải gọi một method của lớp mới được định nghĩa và không có tên tĩnh công khai, `MethodHandle` mang lại khả năng gọi động an toàn theo method type. Trong framework, có thể kết hợp: nội bộ giữ handle, bên ngoài trả interface.
+When callers only need `greet`, **`Action` is a clearer and less error-prone design**. When runtime code must call a method on a newly defined class with no static public name, `MethodHandle` provides type-safe dynamic invocation. In frameworks, you can combine both: hold handles internally and return interfaces externally.
 
-## 6. Chương trình Java hoàn chỉnh (đã kiểm chứng với Java 17+)
+## 6. Complete Java Program (Verified on Java 17+)
 
-Ví dụ có ba tệp cùng package mặc định; mục đích là mô phỏng việc biên dịch một implementation bình thường rồi **nạp lại classfile bằng `defineHiddenClass`**. Khi dùng trong dự án thật, nên đặt trong package được quản lý rõ ràng; yêu cầu bytecode và lookup phải cùng package vẫn giữ nguyên.
+The example has three files in the same default package; its purpose is to simulate compiling an ordinary implementation and then **reloading the classfile via `defineHiddenClass`**. In real projects, place them in explicitly managed packages; the requirement that bytecode and lookup share the same package remains in effect.
 
-Sơ đồ:
+Layout:
 
 ```text
 Action.java             (public interface)
-HiddenAction.java       (implementation; compile lấy bytecode)
-HiddenCallDemo.java     (nạp bytecode, định nghĩa hidden class, gọi hai kiểu)
+HiddenAction.java       (implementation; compiled for bytecode)
+HiddenCallDemo.java     (loads bytecode, defines hidden class, invokes both ways)
 ```
 
 ### 6.1. `Action.java`
@@ -248,7 +248,7 @@ final class HiddenAction implements Action {
 }
 ```
 
-`marks` là method chỉ có trên implementation; interface `Action` không khai báo nó. `String.repeat(int)` đã được Java hỗ trợ từ trước Java 15 nên ví dụ không cần preview feature.
+`marks` is a method present only on the implementation; the `Action` interface does not declare it. `String.repeat(int)` has been supported in Java since before Java 15, so the example requires no preview features.
 
 ### 6.3. `HiddenCallDemo.java`
 
@@ -315,9 +315,9 @@ public class HiddenCallDemo {
 }
 ```
 
-### 6.4. Biên dịch và chạy
+### 6.4. Compiling and Running
 
-Dùng **JDK 17 hoặc mới hơn**; các API cốt lõi `defineHiddenClass`, `MethodHandle`, `MethodType`, `Class.isHidden` được hỗ trợ với target Java 17. Từ thư mục chứa ba tệp Java, trên **macOS/Linux**:
+Use **JDK 17 or newer**; the core APIs `defineHiddenClass`, `MethodHandle`, `MethodType`, and `Class.isHidden` are supported with target Java 17. From the directory containing the three Java files, on **macOS/Linux**:
 
 ```bash
 javac --release 17 -encoding UTF-8 Action.java HiddenAction.java HiddenCallDemo.java
@@ -325,7 +325,7 @@ mv HiddenAction.class HiddenAction.bytes
 java -cp . HiddenCallDemo
 ```
 
-Trên **Windows PowerShell**:
+On **Windows PowerShell**:
 
 ```powershell
 javac --release 17 -encoding UTF-8 Action.java HiddenAction.java HiddenCallDemo.java
@@ -333,9 +333,9 @@ Rename-Item HiddenAction.class HiddenAction.bytes
 java -cp . HiddenCallDemo
 ```
 
-Tại sao phải đổi tệp `.class` sang `.bytes`? Đây **không phải phép biến đổi bytecode**: nội dung file không đổi. Việc đổi tên giúp lớp `HiddenAction` **không tình cờ được class loader tìm thấy như một lớp thông thường bằng tên** trong bài demo. `defineHiddenClass` mới là thao tác định nghĩa hidden class. `Path.of("HiddenAction.bytes")` phụ thuộc working directory; khi đóng gói ứng dụng thật, có thể đóng gói classfile như một **resource** và đọc bằng classpath/module resource API phù hợp.
+Why rename the `.class` file to `.bytes`? This **is not a bytecode transformation**: the file contents do not change. Renaming prevents the `HiddenAction` class from **accidentally being found by the class loader as an ordinary named class** during the demo. `defineHiddenClass` is what actually defines the hidden class. `Path.of("HiddenAction.bytes")` depends on the working directory; when packaging a real application, you can package the classfile as a **resource** and read it via an appropriate classpath/module resource API.
 
-**Stdout chính xác** của chương trình:
+**Exact stdout** of the program:
 
 ```text
 hidden=true
@@ -350,110 +350,110 @@ wrong-receiver=ClassCastException
 by-name=ClassNotFoundException
 ```
 
-Giải nghĩa:
+Interpretation:
 
-- `hidden=true`: object được tạo từ lớp hidden thực.
-- `interface=...`: cast sang public interface và dispatch bình thường thành công.
-- `mh-receiver-hidden=true`: receiver trong `greet.type()` chính là runtime hidden class, không phải `Action` hay `Object`.
-- `mh-invoke=...`: `invoke` điều chỉnh receiver `Object` đúng loại.
-- `mh-exact=...`: `asType` tạo handle có call-site descriptor `(Action,String)String`, nên `invokeExact` hoạt động.
-- `mh-bound=...`: `bindTo(instance)` loại receiver khỏi danh sách đối số của handle mới.
-- `hidden-only=###`: method `marks` không có trên interface vẫn gọi được với `Lookup` phù hợp.
-- `raw-exact=...`: `invokeExact` trên handle gốc và receiver được khai báo `Action` thất bại vì **khác method type**.
-- `wrong-receiver=...`: truyền một `Object` khác không thuộc hidden class làm cast receiver thất bại.
-- `by-name=...`: hidden class không thể được nạp lại qua `Class.forName` bằng tên runtime trả về.
+- `hidden=true`: the object was created from an actual hidden class.
+- `interface=...`: casting to the public interface and dispatching normally succeeded.
+- `mh-receiver-hidden=true`: the receiver in `greet.type()` is the runtime hidden class itself, not `Action` or `Object`.
+- `mh-invoke=...`: `invoke` adapted the `Object` receiver to the proper type.
+- `mh-exact=...`: `asType` produced a handle with call-site descriptor `(Action,String)String`, so `invokeExact` worked.
+- `mh-bound=...`: `bindTo(instance)` removed the receiver from the new handle's parameter list.
+- `hidden-only=###`: the `marks` method absent from the interface was still callable with an appropriate `Lookup`.
+- `raw-exact=...`: `invokeExact` on the raw handle with a receiver declared as `Action` failed because of a **mismatched method type**.
+- `wrong-receiver=...`: passing another `Object` not belonging to the hidden class caused the receiver cast to fail.
+- `by-name=...`: the hidden class could not be loaded again via `Class.forName` using its returned runtime name.
 
-Các chuỗi kết quả không chứa tên runtime hidden class biến thiên, nên có thể so sánh trực tiếp giữa các lần chạy. Mã minh họa `main throws Throwable` chỉ để không che lấp các ngoại lệ method handle; API sản phẩm nên quy định lỗi ở mức phù hợp hơn.
+The output strings contain no varying hidden class runtime names, so they can be compared directly across runs. The demo's `main throws Throwable` is only to avoid hiding method handle exceptions; production APIs should specify error handling at a more appropriate level.
 
-## 7. Những lỗi hay gặp khi gọi qua MethodHandle
+## 7. Common Mistakes When Invoking via MethodHandle
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `WrongMethodTypeException` tại `invokeExact` | Call site khác `handle.type()` ở receiver, đối số **hoặc kiểu trả về** | In `handle.type()`; dùng `asType(...)`, `bindTo` hoặc sửa cast/kiểu tĩnh đúng |
-| `WrongMethodTypeException` tại `invoke` | Không thể điều chỉnh method type/arity theo `asType` | So lại số đối số, type trả về, primitive/reference, arity |
-| `ClassCastException` khi invoke | Receiver hoặc một đối số reference không thể cast sang kiểu target | Kiểm tra runtime type và class loader; không gửi `new Object()` thay cho instance |
-| `NoSuchMethodException` khi `findVirtual` | Sai tên, sai tham số/return type, method static chứ không virtual | Dùng đúng tên và `MethodType`, phân biệt `findVirtual`/`findStatic` |
-| `IllegalAccessException` khi lookup | Lookup không đủ quyền với lớp/member hoặc sai module/package | Tạo/giữ lookup từ code tin cậy có quyền hợp lệ; không dùng `publicLookup()` thay thế |
-| Lỗi khi `defineHiddenClass` | Classfile không hợp lệ, package của classfile không trùng lookup, lookup thiếu full privilege | Kiểm tra file, runtime package và quyền; không tự bỏ qua module access control |
-| `ClassNotFoundException` từ `Class.forName(hiddenType.getName())` | Hidden class không có binary name để tra theo tên | Dùng `Class<?>`, instance, public interface hoặc `Lookup` đã có |
-| `NullPointerException` khi bind/nhận receiver | Receiver bị null hoặc API yêu cầu đối tượng thật | Kiểm tra dữ liệu trước khi gọi; `bindTo` phải nhận receiver hợp lệ |
-| Factory chạy ở IDE nhưng không tìm thấy `.bytes` khi đóng gói JAR | Dùng đường dẫn tương đối theo working directory | Đưa bytecode vào resource, đóng gói đúng package và đọc qua resource API |
-| Dùng `invokeExact` trong statement rồi lỗi dù các đối số giống nhau | Call-site return type có thể thành `void`, không khớp target trả giá trị | Gán/cast kết quả theo đúng return type hoặc dùng handle đã adapt rõ ràng |
-| Lộ method nội bộ cho client ngoài ý muốn | Trả trực tiếp `Lookup` hoặc `MethodHandle` quyền rộng | Trả interface hoặc capability giới hạn, không phát tán full-privilege lookup |
+| `WrongMethodTypeException` at `invokeExact` | Call site differs from `handle.type()` in receiver, arguments, **or return type** | Print `handle.type()`; use `asType(...)`, `bindTo`, or fix casts/static types |
+| `WrongMethodTypeException` at `invoke` | Unable to adapt method type/arity via `asType` | Recheck argument count, return type, primitive/reference, arity |
+| `ClassCastException` on invoke | Receiver or reference argument cannot be cast to target type | Check runtime type and class loader; do not pass `new Object()` instead of an instance |
+| `NoSuchMethodException` on `findVirtual` | Wrong name, wrong parameter/return type, or method is static rather than virtual | Use exact name and `MethodType`, distinguish `findVirtual`/`findStatic` |
+| `IllegalAccessException` during lookup | Lookup lacks privileges for class/member or wrong module/package | Create/retain lookup from trusted code with valid privileges; do not substitute `publicLookup()` |
+| Error in `defineHiddenClass` | Invalid classfile, classfile package does not match lookup, lookup lacks full privilege | Verify file, runtime package, and privileges; do not attempt to bypass module access control |
+| `ClassNotFoundException` from `Class.forName(hiddenType.getName())` | Hidden class has no binary name for lookup by name | Use existing `Class<?>`, instance, public interface, or `Lookup` |
+| `NullPointerException` when binding/passing receiver | Receiver is null or API requires a real object | Validate data before calling; `bindTo` must receive a valid receiver |
+| Factory runs in IDE yet cannot find `.bytes` when packaged in JAR | Using relative paths based on working directory | Bundle bytecode as a resource in the right package and read via resource APIs |
+| Calling `invokeExact` in a statement fails despite identical arguments | Call-site return type may default to `void`, mismatching a value-returning target | Assign/cast the result to the right return type or use an explicitly adapted handle |
+| Unintentionally exposing internal methods to clients | Returning a broad-privilege `Lookup` or `MethodHandle` directly | Return an interface or restricted capability; do not leak full-privilege lookups |
 
-**Lỗi của phương thức đích:** exception mà target ném khi thực thi có thể được truyền qua method handle. `MethodHandle.invoke`/`invokeExact` không hoạt động giống `java.lang.reflect.Method.invoke` vốn bọc nhiều lỗi của method đích trong `InvocationTargetException`. Vì API method handle khai báo `throws Throwable`, mã ví dụ dùng `main throws Throwable`; khi xây dựng sản phẩm nên có chính sách riêng cho các loại lỗi mong đợi, không nuốt mọi lỗi bằng `catch (Throwable)` chung chung.
+**Target method errors:** exceptions thrown by the target during execution can propagate directly through a method handle. `MethodHandle.invoke`/`invokeExact` does not behave like `java.lang.reflect.Method.invoke`, which wraps many target exceptions in `InvocationTargetException`. Because the method handle API declares `throws Throwable`, the example uses `main throws Throwable`; in production builds, define explicit policies for expected exception types rather than swallowing everything with a generic `catch (Throwable)`.
 
-Một handle được tạo ra từ lookup có quyền tương đương **khả năng gọi đã được cấp quyền**. Vì thế phải coi handle hay lookup nhạy cảm là các **capability** cần hạn chế người nhận. Hidden class không phải cơ chế sandbox bảo mật.
+A handle created from a privileged lookup represents an **already-authorized invocation capability**. Therefore, treat sensitive handles or lookups as **capabilities** whose recipients must be restricted. Hidden classes are not a security sandbox mechanism.
 
-## 8. Những quyết định thiết kế đáng lưu ý
+## 8. Design Decisions Worth Noting
 
-### 8.1. Khi công bố API, ưu tiên kiểu mà client biết
+### 8.1. When Publishing an API, Prefer Types the Client Knows
 
-Một framework có thể cung cấp:
+A framework might expose:
 
 ```java
 public static Action newAction() {
-    // Tạo instance hidden class bên trong factory;
-    // trả interface Action cho người dùng API.
-    throw new UnsupportedOperationException("Minh họa chữ ký public API");
+    // Create the hidden class instance inside the factory;
+    // return the Action interface to API users.
+    throw new UnsupportedOperationException("Public API signature illustration");
 }
 ```
 
-Đây **chỉ là minh họa chữ ký API**, không phải implementation thực hay lệnh nên chạy. Ví dụ đầy đủ phần 6 không sử dụng placeholder này. Điểm cần học là **chữ ký công khai nên dựa trên `Action`**, tránh yêu cầu client nhận `Class<?> hiddenType` hoặc tự tìm tên hidden class để gọi `greet`.
+This is **only an API signature illustration**, not an actual implementation or runnable statement. The full example in section 6 does not use this placeholder. The lesson is that **public signatures should be based on `Action`**, avoiding forcing clients to accept `Class<?> hiddenType` or look up hidden class names to call `greet`.
 
-Nếu công cụ sinh code không thể triển khai interface nào đã biết, MethodHandle thích hợp cho biên điều khiển nội bộ. Khi chuyển ra client, bạn có thể bọc một handle trong implementation của một interface chức năng công khai, nhưng wrapper vẫn phải giữ hợp đồng lỗi, type, lifetime và quyền của method handle.
+If a code generator cannot implement any known interface, `MethodHandle` is suited for internal control boundaries. When exposing to clients, you can wrap a handle inside an implementation of a public functional interface, though the wrapper must still uphold the handle's error, type, lifetime, and privilege contracts.
 
-### 8.2. `NESTMATE` không cần cho interface public
+### 8.2. `NESTMATE` Is Not Needed for Public Interfaces
 
-`Lookup.ClassOption.NESTMATE` cho phép hidden class được thêm như một nestmate của lookup class, từ đó áp dụng quyền truy cập private trong cùng nest khi thỏa điều kiện. Nó **không bắt buộc** cho ví dụ public interface + public method ở đây. Không sử dụng `NESTMATE` chỉ để giải quyết `WrongMethodTypeException`: đó là vấn đề **descriptor của method handle**, không phải quyền nestmate.
+`Lookup.ClassOption.NESTMATE` lets a hidden class be added as a nestmate of the lookup class, thereby applying same-nest private access rules when conditions hold. It is **not required** for the public interface + public method example here. Do not use `NESTMATE` merely to solve `WrongMethodTypeException`: that is a **method handle descriptor** issue, not a nestmate privilege issue.
 
-`Lookup.ClassOption.STRONG` thay đổi quan hệ vòng đời giữa hidden class và defining class loader. Nó cũng **không** làm `invokeExact` tự điều chỉnh kiểu. Chỉ cân nhắc `STRONG` khi có yêu cầu thực về vòng đời, sau khi hiểu tác động giữ lớp sống lâu hơn.
+`Lookup.ClassOption.STRONG` changes the lifecycle relationship between a hidden class and its defining class loader. It also **does not** make `invokeExact` adapt types automatically. Consider `STRONG` only when genuine lifecycle requirements exist, after understanding the impact of keeping classes alive longer.
 
-### 8.3. Đừng dùng MethodHandle khi không cần
+### 8.3. Do Not Use MethodHandle When Unnecessary
 
-Một public interface thường là lựa chọn tốt khi method được xác định ở compile-time. MethodHandle mang lại linh hoạt nhưng cũng thêm:
+A public interface is normally the better choice when methods are known at compile time. `MethodHandle` brings flexibility yet adds:
 
-- lỗi runtime do sai method type;
-- phức tạp access control;
-- quản lý bytecode/resource và lookup;
-- ràng buộc vòng đời nếu handle giữ receiver hoặc class;
-- yêu cầu test đường lỗi, type conversion và các tình huống khởi tạo.
+- runtime errors from mismatched method types;
+- access control complexity;
+- bytecode/resource and lookup management;
+- lifetime coupling if handles retain receivers or classes;
+- testing requirements for error paths, type conversions, and initialization scenarios.
 
-Không có quy tắc **“MethodHandle luôn nhanh hơn interface”**. Hiệu năng tùy loại call site, độ ổn định của kiểu, tối ưu JIT, adapter và workload. Trước khi tối ưu, hãy đo bằng benchmark được thiết kế cẩn thận, giữ cả tính đúng và lỗi có kiểm soát.
+There is no rule that **"MethodHandle is always faster than interfaces"**. Performance depends on call-site kinds, type stability, JIT optimizations, adapters, and workload. Before optimizing, measure with carefully designed benchmarks while preserving correctness and controlled error handling.
 
-### 8.4. Tách phần tạo lớp khỏi phần sử dụng
+### 8.4. Separating Class Creation from Usage
 
-Mẫu thiết kế bền vững:
+A durable design pattern:
 
-1. **Framework nội bộ** tạo/nhận classfile và định nghĩa hidden class bằng lookup có quyền.
-2. **Factory nội bộ** tìm constructor, khởi tạo instance, lựa chọn interface hoặc method handle thích hợp.
-3. **Public API** trả về `Action`/lớp cha được công bố, hoặc một callback/handle đã giới hạn đúng năng lực.
-4. **Client** chỉ phụ thuộc vào hợp đồng công khai; không lưu tên hidden class runtime trong cấu hình/ID dữ liệu.
+1. **Internal framework** produces/receives the classfile and defines the hidden class using a privileged lookup.
+2. **Internal factory** locates the constructor, instantiates the object, and selects the appropriate interface or method handles.
+3. **Public API** returns `Action`/published superclass, or an appropriately capability-restricted callback/handle.
+4. **Client** depends solely on the public contract; never persists runtime hidden class names in configuration or data IDs.
 
-Khi cần gọi nhiều phiên bản hidden class khác nhau, đừng cache handle bằng **tên runtime** giả định ổn định. Các lần gọi `defineHiddenClass` có thể tạo định nghĩa lớp khác nhau từ cùng classfile; hãy quản lý instance/handle/class identity theo vòng đời thực tế.
+When multiple versions of hidden classes must be invoked, do not cache handles under **runtime names** assumed to be stable. Separate `defineHiddenClass` calls can produce distinct class definitions from the same classfile; manage instance/handle/class identity according to real lifecycles.
 
-## 9. Danh sách kiểm chứng trước khi đưa vào sản phẩm
+## 9. Pre-Production Verification Checklist
 
-- [ ] Public interface/superclass thực sự công bố tất cả hành vi mà client cần.
-- [ ] Bytecode classfile có package hợp lệ và thực thi đúng interface đã được nạp trong class loader tương thích.
-- [ ] Lookup dùng định nghĩa hidden class có full privilege access và đúng runtime package; module access đã được thiết kế.
-- [ ] Constructor và method handles được tra đúng `MethodType`; biết rằng `findVirtual` thêm receiver vào handle.
-- [ ] Khi dùng `invokeExact`, kiểu đối số **và kiểu kết quả tại call site** trùng hoàn toàn `handle.type()`; nếu không, dùng `asType`/binding thích hợp.
-- [ ] Khi dùng `invoke`, kiểm thử cast receiver, chuyển đổi đối số và lỗi target.
-- [ ] Không dựa vào `Class.forName` hay một tên runtime ổn định để tìm hidden class.
-- [ ] Không rò rỉ lookup hoặc handles nội bộ có quyền rộng; chỉ công bố capability cần thiết.
-- [ ] Test trên JDK hỗ trợ, cả IDE và gói phát hành thực tế; đảm bảo bytecode resource được đi kèm và đọc đúng.
-- [ ] Test cả hai tuyến: dispatch qua interface và gọi bằng MethodHandle, bao gồm trường hợp sai type/receiver.
+- [ ] Public interface/superclass genuinely exposes all behavior clients need.
+- [ ] Bytecode classfile has a valid package and implements the interface loaded in a compatible class loader.
+- [ ] Lookup used to define the hidden class has full privilege access and the right runtime package; module access is designed.
+- [ ] Constructor and method handles are looked up with exact `MethodType`s; you account for `findVirtual` prepending the receiver to the handle.
+- [ ] When using `invokeExact`, argument types **and return type at the call site** match `handle.type()` completely; otherwise use appropriate `asType`/binding.
+- [ ] When using `invoke`, receiver casts, argument conversions, and target errors are tested.
+- [ ] Nothing relies on `Class.forName` or a stable runtime name to locate hidden classes.
+- [ ] Broad-privilege lookups or internal handles are not leaked; only necessary capabilities are exposed.
+- [ ] Tested on supported JDKs, both in the IDE and in the actual release package; bytecode resources are bundled and read properly.
+- [ ] Both routes are tested: interface dispatch and MethodHandle invocation, including type/receiver mismatch cases.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Gọi phương thức của hidden class trong Java 15+ có hai con đường bổ sung nhau. **Interface công khai** cho trải nghiệm Java tĩnh, dễ sử dụng, thích hợp làm hợp đồng bền vững của ứng dụng. **MethodHandle** cho phép framework tra cứu và gọi method của lớp chỉ được biết tại runtime; cần hiểu chính xác **receiver, `MethodType`, `invoke`, `invokeExact`, `asType` và `bindTo`**.
+Invoking methods of a hidden class in Java 15+ has two complementary paths. A **public interface** provides static Java ergonomics, easy usability, and serves well as an application's durable contract. **`MethodHandle`** enables frameworks to look up and call methods on classes known only at runtime; it requires an exact understanding of **receivers, `MethodType`, `invoke`, `invokeExact`, `asType`, and `bindTo`**.
 
-Hidden class làm ẩn **định danh có thể liên kết của implementation**, nhưng không cản trở việc truyền một instance dưới kiểu cha công khai hoặc gọi thông qua method handle hợp lệ. Thiết kế tốt là giữ lookup/method handle có quyền trong phần tin cậy, trao cho caller bề mặt API cần thiết, và kiểm thử các ranh giới type/access.
+Hidden classes conceal the **linkable identity of the implementation**, without preventing passing an instance under a public supertype or invoking via valid method handles. Good design keeps privileged lookups/method handles inside trusted components, gives callers the minimal API surface needed, and tests type/access boundaries.
 
-**Tài liệu chính thức vẫn áp dụng:**
+**Official documentation still applicable:**
 
-- [Oracle Java SE 26 — `MethodHandles.Lookup` và `defineHiddenClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html).
+- [Oracle Java SE 26 — `MethodHandles.Lookup` and `defineHiddenClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html).
 - [Oracle Java SE 26 — `MethodHandle` (`invoke`, `invokeExact`, `asType`, `bindTo`)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html).
 - [Oracle Java SE 26 — `MethodType`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html).
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) (nền tảng API đưa vào Java 15, vẫn được sử dụng).
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) (foundation of the API introduced in Java 15, still in use).

@@ -1,38 +1,38 @@
-# CharSequence.chars() và codePoints() — tạo IntStream đúng với Unicode
+# CharSequence.chars() and codePoints() — Creating Unicode-Correct IntStreams
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Java 8, interface **CharSequence** cung cấp hai phương thức tạo nguồn **IntStream** trực tiếp từ một chuỗi ký tự:
+In Java 8, the **CharSequence** interface added two methods to create an **IntStream** source directly from a character sequence:
 
-- **chars()**: tạo luồng các **UTF-16 code units** (các giá trị **char**, mỗi giá trị được mở rộng không dấu thành **int**).
-- **codePoints()**: tạo luồng các **Unicode code points** bằng cách kết hợp những **surrogate pair hợp lệ** thành một giá trị int.
+- **chars()**: creates a stream of **UTF-16 code units** (**char** values, each zero-extended to **int**).
+- **codePoints()**: creates a stream of **Unicode code points** by combining **valid surrogate pairs** into a single int value.
 
-Hai luồng này có thể cho kết quả giống nhau với chữ ASCII, nhưng khác nhau với ký tự nằm ngoài **Basic Multilingual Plane (BMP)**, chẳng hạn nhiều emoji và một số chữ viết hiếm. Khác biệt này ảnh hưởng trực tiếp tới **đếm ký tự**, lọc chữ/số, xử lý chuỗi và xây dựng văn bản Unicode an toàn.
+These two streams produce identical results on ASCII text, yet differ for characters outside the **Basic Multilingual Plane (BMP)**, such as many emojis and certain rare scripts. That difference directly affects **character counting**, letter/digit filtering, string processing, and building Unicode-safe text.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know:
 
-1. CharSequence liên quan thế nào tới String, StringBuilder và StringBuffer.
-2. Vì sao **String.length()** đếm đơn vị UTF-16, không phải luôn đếm Unicode code points hoặc ký tự người dùng nhìn thấy.
-3. Cách sử dụng **chars()**, **codePoints()**, **IntStream**, **Character** và **StringBuilder.appendCodePoint(...)**.
-4. Cách phát hiện và xử lý trường hợp surrogate ghép cặp hoặc **unpaired surrogate**.
-5. Phân biệt **code point**, **code unit**, **grapheme cluster** và **UTF-8 byte**.
-6. Cách xử lý dữ liệu Unicode từ CharSequence **có thể thay đổi** mà không dựa vào kết quả không được bảo đảm.
-7. Các lỗi hay gặp khi cast int sang char, chuyển một code point thành String, hay dùng Character.isLetter / isDigit.
+1. How CharSequence relates to String, StringBuilder, and StringBuffer.
+2. Why **String.length()** counts UTF-16 units rather than always counting Unicode code points or user-perceived characters.
+3. How to use **chars()**, **codePoints()**, **IntStream**, **Character**, and **StringBuilder.appendCodePoint(...)**.
+4. How to detect and handle paired surrogates or **unpaired surrogates**.
+5. How to distinguish **code point**, **code unit**, **grapheme cluster**, and **UTF-8 byte**.
+6. How to process Unicode data from a **mutable** CharSequence without relying on undefined results.
+7. Common mistakes when casting int to char, converting a code point to String, or using Character.isLetter / isDigit.
 
-Đây là API từ Java 8 và **vẫn được sử dụng trong Java hiện đại**, bao gồm JDK 17, 21 và các bản mới hơn. Tất cả chương trình độc lập trong bài đều dùng API tương thích **Java 8**, có tên tệp, lệnh biên dịch/chạy và stdout xác định.
+These APIs come from Java 8 and **are still used in modern Java**, including JDK 17, 21, and newer versions. All standalone programs in this lesson use **Java 8**-compatible APIs, with file names, compile/run commands, and deterministic stdout.
 
 ---
 
-## 1. CharSequence là gì?
+## 1. What Is CharSequence?
 
-**java.lang.CharSequence** là interface cho một dãy giá trị **char** có thể được đọc theo vị trí. Những triển khai quen thuộc gồm:
+**java.lang.CharSequence** is an interface representing a readable sequence of **char** values indexed by position. Familiar implementations include:
 
-- **String**: dãy ký tự bất biến (immutable).
-- **StringBuilder**: dãy ký tự có thể sửa, thường dùng trong logic đơn luồng.
-- **StringBuffer**: dãy ký tự có thể sửa, với nhiều phương thức được đồng bộ hóa; không có nghĩa mọi pipeline Stream trên nó tự an toàn khi sửa đồng thời.
-- **CharBuffer**: một abstraction cho bộ đệm ký tự.
+- **String**: an immutable character sequence.
+- **StringBuilder**: a mutable character sequence, commonly used in single-threaded logic.
+- **StringBuffer**: a mutable character sequence with many synchronized methods; this does not mean a Stream pipeline over it is automatically safe during concurrent mutation.
+- **CharBuffer**: a character buffer abstraction.
 
-Các phương thức cốt lõi của CharSequence là **length()**, **charAt(int)**, **subSequence(int,int)** và **toString()**. Từ Java 8, interface bổ sung hai default methods:
+Core methods of CharSequence are **length()**, **charAt(int)**, **subSequence(int,int)**, and **toString()**. Starting in Java 8, the interface added two default methods:
 
 ~~~java
 default java.util.stream.IntStream chars();
@@ -40,7 +40,7 @@ default java.util.stream.IntStream chars();
 default java.util.stream.IntStream codePoints();
 ~~~
 
-Đây là **chữ ký API minh họa**, không phải code bạn cần tự implement. Vì chúng nằm trên CharSequence, các kiểu triển khai có thể được dùng qua cùng một kiểu interface:
+These are **illustrative API signatures**, not code you need to implement yourself. Because they live on CharSequence, implementations can be handled uniformly through the interface:
 
 ~~~java
 CharSequence sequence = new StringBuilder("ABC");
@@ -49,26 +49,26 @@ long units = sequence.chars().count();
 long points = sequence.codePoints().count();
 ~~~
 
-Đây là đoạn minh họa cần đặt trong method; với "ABC", cả hai kết quả đều bằng **3**.
+This is an illustrative snippet to place inside a method; for "ABC", both results equal **3**.
 
-**IntStream** là primitive stream chứa các giá trị **int**. Java không có **CharStream** chuẩn tương đương. chars() và codePoints() trả IntStream vì cần biểu diễn giá trị số:
+**IntStream** is a primitive stream holding **int** values. Java has no standard **CharStream** equivalent. chars() and codePoints() return IntStream because of the numeric ranges required:
 
-- UTF-16 code unit có giá trị từ **0** đến **65535**.
-- Unicode code point có thể lớn hơn **65535**, tối đa **0x10FFFF** về mặt mã số.
+- A UTF-16 code unit ranges from **0** to **65535**.
+- A Unicode code point can exceed **65535**, up to **0x10FFFF** in code space.
 
-Do đó, một phần tử int trả về từ **codePoints()** không nên mặc định bị ép sang char; nó có thể cần **hai char UTF-16** để biểu diễn.
+Therefore, an int emitted by **codePoints()** must not be blindly cast to char; it may require **two UTF-16 chars** to represent.
 
-## 2. UTF-16: code unit khác code point
+## 2. UTF-16: Code Units Differ from Code Points
 
-Java **String** dùng các giá trị **char 16 bit** để biểu diễn nội dung ký tự theo UTF-16. Một đơn vị char có thể là:
+Java **String** uses **16-bit char** values to represent character content in UTF-16. A char unit can be:
 
-- Một ký tự thuộc **BMP** không phải surrogate, được biểu diễn bằng một code unit.
-- Một **high surrogate** (giá trị **U+D800** đến **U+DBFF**).
-- Một **low surrogate** (giá trị **U+DC00** đến **U+DFFF**).
+- A **BMP** character that is not a surrogate, represented by one code unit.
+- A **high surrogate** (values **U+D800** through **U+DBFF**).
+- A **low surrogate** (values **U+DC00** through **U+DFFF**).
 
-Một Unicode code point thuộc vùng bổ sung, từ **U+10000** trở lên, được mã hóa UTF-16 bằng **hai code units liên tiếp**: high surrogate theo sau bởi low surrogate.
+A supplementary Unicode code point, from **U+10000** upward, is UTF-16-encoded using **two consecutive code units**: a high surrogate followed by a low surrogate.
 
-Ví dụ emoji mặt cười **U+1F600** có hai code units:
+For example, the grinning-face emoji **U+1F600** has two code units:
 
 ~~~text
 Unicode code point: U+1F600   (decimal 128512)
@@ -76,9 +76,9 @@ UTF-16 high surrogate: U+D83D (decimal 55357)
 UTF-16 low surrogate:  U+DE00 (decimal 56832)
 ~~~
 
-**Một code point** ở đây tương ứng với **hai char**. Vì vậy phép đếm số lượng char và số lượng code point có thể khác nhau.
+**One code point** here corresponds to **two chars**. Therefore, counting chars and counting code points can yield different numbers.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 String value = "A\uD83D\uDE00B";
@@ -87,66 +87,66 @@ System.out.println(value.length());  // 4 UTF-16 code units
 System.out.println(value.codePointCount(0, value.length()));  // 3
 ~~~
 
-Kết quả là **4** và **3**. Chuỗi gồm A, U+1F600, B. A và B mỗi chữ chiếm một code unit; emoji chiếm hai.
+The results are **4** and **3**. The string holds A, U+1F600, B. A and B each take one code unit; the emoji takes two.
 
-### Ba mức độ cần tránh nhầm
+### Three Levels to Avoid Confusing
 
-| Đại lượng | Ý nghĩa | Ví dụ A + U+1F600 + B |
+| Measure | Meaning | Example A + U+1F600 + B |
 | --- | --- | --- |
-| **UTF-16 code units** | Số giá trị char 16-bit | 4 |
-| **Unicode code points** | Số giá trị mã Unicode sau khi ghép surrogate pairs | 3 |
-| **Grapheme clusters** | Đơn vị chữ người dùng thường cảm nhận | Trong ví dụ đơn giản thường là 3; không phải kết quả chung của codePoints() |
+| **UTF-16 code units** | Number of 16-bit char values | 4 |
+| **Unicode code points** | Number of Unicode scalar/code values after pairing surrogates | 3 |
+| **Grapheme clusters** | User-perceived character units | In this simple example, 3; not the general output of codePoints() |
 
-**codePoints() không phải bộ đếm mọi ký tự hiển thị theo cách người dùng nhìn thấy.** Một chữ có dấu có thể được biểu diễn thành ký tự cơ sở và combining mark, tức nhiều code points nhưng có thể hiển thị như một grapheme cluster. Một emoji phức hợp dùng zero-width joiner cũng có thể chứa nhiều code points.
+**codePoints() is not a counter of visible user-perceived characters.** An accented letter may be represented as a base character plus a combining mark — multiple code points rendered as one grapheme cluster. A composite emoji using zero-width joiners can also contain many code points.
 
-## 3. chars() hoạt động thế nào?
+## 3. How Does chars() Work?
 
-**CharSequence.chars()** trả một **IntStream** theo thứ tự các giá trị **char** trong chuỗi. Mỗi char được **zero-extend** sang int: các bit của char được giữ, không có chuyển dấu làm giá trị âm.
+**CharSequence.chars()** returns an **IntStream** in the order of **char** values in the sequence. Each char is **zero-extended** to int: the char bits are preserved without sign extension creating negative numbers.
 
-Ví dụ ASCII:
+ASCII example:
 
 ~~~java
 int[] values = "ABC".chars().toArray();
 // [65, 66, 67]
 ~~~
 
-Trong trường hợp này, mỗi char cũng chính là một Unicode code point trong BMP, nên chars() và codePoints() cho cùng các số.
+Here, every char is also a single-unit BMP Unicode code point, so chars() and codePoints() yield the same numbers.
 
-Với một code point bổ sung như **U+1F600**, chars() không ghép hai surrogate lại. Nó xuất ra **hai giá trị int riêng**:
+With a supplementary code point like **U+1F600**, chars() does not combine the two surrogates. It emits **two separate int values**:
 
 ~~~java
 int[] units = "\uD83D\uDE00".chars().toArray();
 // [55357, 56832]
 ~~~
 
-Dãy **[55357,56832]** là hai UTF-16 code units, **không** phải hai Unicode scalar values độc lập thể hiện hai ký tự hiển thị.
+The sequence **[55357,56832]** consists of two UTF-16 code units, **not** two independent Unicode scalar values representing two visible characters.
 
-### Vì sao tên chars() dễ gây hiểu nhầm?
+### Why Is the Name chars() Misleading?
 
-Trong văn nói, “character” thường có nghĩa ký tự bạn thấy trên màn hình. Nhưng trong API Java, **char là một đơn vị 16-bit**. Một code point bổ sung cần hai char. Vì vậy:
+In everyday speech, "character" means a symbol seen on screen. In Java APIs, however, **char is a 16-bit unit**. A supplementary code point needs two chars. Thus:
 
-- **chars().count()** phù hợp khi bạn thật sự muốn đếm **UTF-16 code units**.
-- **chars().filter(...)** phù hợp cho logic thao tác trên từng code unit, ví dụ xử lý ASCII hoặc một giao thức nội bộ định nghĩa theo char.
-- **chars()** thường không phù hợp nếu bạn muốn thao tác độc lập trên mỗi Unicode code point, đặc biệt khi văn bản có ký tự ngoài BMP.
+- **chars().count()** fits when you genuinely want to count **UTF-16 code units**.
+- **chars().filter(...)** fits logic operating on individual code units, such as ASCII processing or an internal char-defined protocol.
+- **chars()** is generally unsuitable if you want to operate independently on each Unicode code point, especially with non-BMP text.
 
-Nếu muốn “mỗi ký tự Unicode” theo nghĩa **code point**, hãy bắt đầu với codePoints().
+If you mean "each Unicode character" in the sense of **code point**, start with codePoints().
 
-## 4. codePoints() hoạt động thế nào?
+## 4. How Does codePoints() Work?
 
-**CharSequence.codePoints()** trả **IntStream** gồm các giá trị Unicode code point:
+**CharSequence.codePoints()** returns an **IntStream** of Unicode code point values:
 
-- Ký tự BMP không nằm trong surrogate pair: giá trị code point được đưa trực tiếp vào stream.
-- High surrogate + low surrogate **liền kề và đúng thứ tự**: được kết hợp thành **một** code point bổ sung, như khi gọi **Character.toCodePoint(high, low)**.
-- Các UTF-16 code units khác, kể cả **unpaired surrogate**, được chuyển thành int riêng, **không tự động biến thành U+FFFD**.
+- Non-surrogate BMP characters: the code point value is emitted directly into the stream.
+- **Adjacent and properly ordered** high surrogate + low surrogate: combined into **one** supplementary code point, as via **Character.toCodePoint(high, low)**.
+- Other UTF-16 code units, including **unpaired surrogates**, are widened individually to int, **not automatically replaced with U+FFFD**.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] points = "A\uD83D\uDE00B".codePoints().toArray();
 // [65, 128512, 66]
 ~~~
 
-**So sánh trực tiếp:**
+**Direct comparison:**
 
 ~~~text
 Input: A + U+1F600 + B
@@ -158,11 +158,11 @@ chars().count()      -> 4
 codePoints().count() -> 3
 ~~~
 
-**Không phải codePoints() “chuyển chuỗi sang UTF-32”.** API trả một Stream các giá trị int. Việc lưu một mảng int hay mã hóa thành bytes là những bước riêng nếu ứng dụng cần.
+**codePoints() does not "convert the string to UTF-32."** The API returns a Stream of int values. Storing an int array or encoding to bytes are separate steps if the application needs them.
 
-## 5. Ví dụ hoàn chỉnh: UTF-16 units và Unicode code points
+## 5. Complete Example: UTF-16 Units and Unicode Code Points
 
-Tạo tệp **CharSequenceUnitsDemo.java**:
+Create file **CharSequenceUnitsDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -191,7 +191,7 @@ public class CharSequenceUnitsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 CharSequenceUnitsDemo.java
@@ -209,24 +209,24 @@ Code points: [65, 128512, 233]
 String.codePointCount: 3
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Text chứa "A" (U+0041), U+1F600 và "é" (U+00E9).
-2. **String.length()** là 4 vì A chiếm 1 code unit, emoji chiếm 2 và é (dạng composed) chiếm 1.
-3. **chars()** xuất ra giá trị 65, 55357, 56832, 233 — chính là bốn đơn vị UTF-16.
-4. **codePoints()** ghép 55357/56832 thành **128512** nên chỉ còn ba phần tử.
-5. **String.codePointCount(0, text.length())** đếm code point trên khoảng chỉ số UTF-16 được yêu cầu; kết quả khớp với số phần tử codePoints() ở toàn chuỗi.
-6. Mỗi terminal operation sử dụng **một Stream mới**. Không gọi lại chars() hay codePoints() trên **cùng đối tượng Stream đã tiêu thụ**.
+1. Text contains "A" (U+0041), U+1F600, and "é" (U+00E9).
+2. **String.length()** is 4 because A takes 1 code unit, the emoji takes 2, and é (composed form) takes 1.
+3. **chars()** emits 65, 55357, 56832, 233 — the four UTF-16 units.
+4. **codePoints()** pairs 55357/56832 into **128512**, leaving three elements.
+5. **String.codePointCount(0, text.length())** counts code points across the requested UTF-16 index span; the result matches codePoints() count for the full string.
+6. Each terminal operation uses **a fresh Stream**. Never invoke chars() or codePoints() terminal operations twice on **the same consumed Stream object**.
 
-Việc dùng escape **\uD83D\uDE00** giúp tệp nguồn thể hiện rõ surrogate pair. Khi hiển thị emoji trực tiếp, biên tập viên và font cũng cần hỗ trợ ký tự tương ứng; nhưng giá trị Unicode về mặt API không thay đổi.
+Using **\uD83D\uDE00** escapes makes the surrogate pair explicit in source files. Displaying emojis directly also requires editor and font support, but the Unicode values in the API remain identical.
 
 ---
 
-## 6. IntStream là primitive stream, không phải Stream<Character>
+## 6. IntStream Is a Primitive Stream, Not Stream<Character>
 
-Cả hai phương thức trả **IntStream**, không trả **Stream<Character>** hoặc **Stream<String>**.
+Both methods return **IntStream**, not **Stream<Character>** or **Stream<String>**.
 
-Điều này cho phép sử dụng các terminal operations như:
+This enables terminal operations such as:
 
 ~~~java
 long count = text.codePoints().count();
@@ -238,11 +238,11 @@ int max = text.codePoints().max().orElse(-1);
 int total = text.chars().sum();
 ~~~
 
-Đây là các đoạn minh họa giả định biến text là String. **sum()** cộng giá trị số các UTF-16 units; nó hiếm khi là một phép toán văn bản có ý nghĩa, nhưng ví dụ cho thấy cách IntStream xử lý giá trị int.
+These are illustrative snippets assuming `text` is a String. **sum()** adds the numeric values of UTF-16 units; it is rarely a meaningful text operation, though it demonstrates how IntStream handles int values.
 
-### Chuyển từ IntStream sang Stream<String>
+### Converting from IntStream to Stream<String>
 
-Nếu muốn **mỗi code point thành một String riêng**:
+If you want **each code point as a separate String**:
 
 ~~~java
 java.util.List<String> symbols = text.codePoints()
@@ -250,14 +250,14 @@ java.util.List<String> symbols = text.codePoints()
     .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Ở đây:
+Here:
 
-- **codePoints()** phát ra int tương ứng với code point.
-- **Character.toChars(cp)** chuyển code point thành **char[]** UTF-16: một char với BMP, hai char với code point bổ sung.
-- **new String(char[])** tạo một String biểu diễn phần tử đó.
-- **mapToObj** biến IntStream thành Stream<String>.
+- **codePoints()** emits an int for each code point.
+- **Character.toChars(cp)** converts the code point into a UTF-16 **char[]**: one char for BMP, two chars for supplementary code points.
+- **new String(char[])** builds a String representing that element.
+- **mapToObj** turns the IntStream into Stream<String>.
 
-**Tránh viết:**
+**Avoid writing:**
 
 ~~~java
 java.util.List<String> broken = text.codePoints()
@@ -265,11 +265,11 @@ java.util.List<String> broken = text.codePoints()
     .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Đây là đoạn **minh họa cách làm không đúng cho Unicode bổ sung**. Với code point **128512**, phép cast sang char **làm mất phần bit quan trọng**, không thể tạo lại emoji. Chỉ dùng cast int -> char nếu bạn **biết chắc** giá trị nằm trong phạm vi đơn vị char và muốn đúng một code unit.
+This snippet **illustrates an incorrect approach for supplementary Unicode**. For code point **128512**, casting to char **truncates the upper bits**, failing to recreate the emoji. Only cast int -> char when you are **certain** the value fits in a single char unit and you specifically want one code unit.
 
-### Ghép lại String bằng appendCodePoint
+### Reassembling a String with appendCodePoint
 
-Bạn không nhất thiết phải tạo một String trung gian cho mỗi code point. Có thể thu IntStream vào StringBuilder:
+You do not necessarily have to allocate an intermediate String per code point. You can collect the IntStream into a StringBuilder:
 
 ~~~java
 String rebuilt = text.codePoints().collect(
@@ -279,13 +279,13 @@ String rebuilt = text.codePoints().collect(
 ).toString();
 ~~~
 
-Đây là đoạn minh họa Java 8. **StringBuilder.appendCodePoint(int)** biết cách mã hóa code point thành một hoặc hai char UTF-16. Lựa chọn này giúp tránh việc cast thu hẹp code point.
+This is a Java 8 illustrative snippet. **StringBuilder.appendCodePoint(int)** knows how to encode a code point into one or two UTF-16 chars. This avoids narrowing casts on code points.
 
-**Giới hạn:** với dữ liệu chứa **unpaired surrogate**, không nên coi kết quả là một chuỗi Unicode scalar values hoàn chỉnh chỉ vì codePoints() đã được gọi. Nếu ứng dụng yêu cầu văn bản Unicode well-formed, cần thêm bước validation.
+**Limitation:** with data containing **unpaired surrogates**, do not assume the result is a sequence of valid Unicode scalar values merely because codePoints() was called. If the application requires well-formed Unicode text, add a validation step.
 
-## 7. Ví dụ hoàn chỉnh: lọc chữ, số và dựng lại văn bản
+## 7. Complete Example: Filtering Letters, Digits, and Rebuilding Text
 
-Tạo tệp **CodePointPipelineDemo.java**:
+Create file **CodePointPipelineDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -327,7 +327,7 @@ public class CodePointPipelineDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 CodePointPipelineDemo.java
@@ -344,58 +344,58 @@ Symbol count: 4
 Rebuilt equals input: true
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- A và B là chữ nên **Character.isLetter** đếm 2.
-- Ký tự số "9" là một digit nên **Character.isDigit** đếm 1.
-- Emoji U+1F600 không được Character.isLetter hoặc isDigit coi là chữ/số trong trường hợp này.
-- **Character.toChars(128512)** tạo surrogate pair hợp lệ; symbols có bốn String phần tử theo bốn code points.
-- **appendCodePoint** dựng lại đúng chuỗi ban đầu; kiểm tra equals trả true.
-- Mỗi thao tác gọi **input.codePoints() mới**, vì IntStream cũng tuân theo nguyên tắc **single-use** như các Stream khác.
+- A and B are letters, so **Character.isLetter** counts 2.
+- Digit character "9" is a digit, so **Character.isDigit** counts 1.
+- Emoji U+1F600 is not considered a letter or digit by Character.isLetter/isDigit in this case.
+- **Character.toChars(128512)** produces a valid surrogate pair; symbols has four String elements matching the four code points.
+- **appendCodePoint** reconstructs the exact original string; equals returns true.
+- Each operation calls a **fresh input.codePoints()**, since IntStream follows the same **single-use** rule as other Streams.
 
-Trong ứng dụng xử lý Unicode rộng hơn, **Character.isLetter** và **isDigit** phân loại theo đặc tính Unicode, không chỉ ký tự tiếng Anh/ASCII. Nếu hợp đồng chỉ chấp nhận ASCII, bạn nên viết điều kiện rõ như **cp >= '0' && cp <= '9'**.
+In broader Unicode applications, **Character.isLetter** and **isDigit** classify according to Unicode properties, not just English/ASCII characters. If the contract only accepts ASCII, write an explicit condition such as **cp >= '0' && cp <= '9'**.
 
-### Khi nào dùng Character methods?
+### When to Use Character Methods?
 
-Các method có overload nhận int như **Character.isLetter(int)**, **isDigit(int)**, **isWhitespace(int)**, **getType(int)** được thiết kế để thao tác với các giá trị code point. Dùng codePoints() giúp những method này nhận đúng một code point bổ sung thay vì từng surrogate riêng lẻ.
+Overloads taking int such as **Character.isLetter(int)**, **isDigit(int)**, **isWhitespace(int)**, and **getType(int)** are designed to work on code point values. Using codePoints() ensures these methods receive a complete supplementary code point rather than isolated surrogates.
 
-Nhưng **code point classification không phải mọi dạng xử lý ngôn ngữ**: tách từ, từ điển, viết hoa theo locale hay grapheme segmentation có thể cần API hoặc thư viện khác.
+However, **code point classification is not all of language processing**: word breaking, collation, locale-sensitive case conversion, or grapheme segmentation may require other APIs or libraries.
 
 ---
 
-## 8. Surrogate pair phải đúng thứ tự và liền kề
+## 8. Surrogate Pairs Must Be Ordered and Adjacent
 
-Một **high surrogate** và **low surrogate** chỉ được ghép khi chúng tạo thành **một cặp hợp lệ theo thứ tự UTF-16**. Một high surrogate đứng một mình hoặc một low surrogate không có high surrogate ngay trước là **unpaired surrogate**.
+A **high surrogate** and **low surrogate** are paired only when they form **a valid UTF-16 pair in order**. A lone high surrogate or a low surrogate without an immediately preceding high surrogate is an **unpaired surrogate**.
 
-Ví dụ có ba char:
+Example with three chars:
 
 ~~~text
 A + high surrogate U+D83D + B
 ~~~
 
-Do không có low surrogate ngay sau high surrogate, **codePoints()** không ghép U+D83D với B. Nó phát ra:
+Because there is no low surrogate immediately after the high surrogate, **codePoints()** does not pair U+D83D with B. It emits:
 
 ~~~text
 [65, 55357, 66]
 ~~~
 
-Điều này quan trọng vì Java String **có thể chứa các giá trị char surrogate không ghép cặp**, dù chuỗi ấy không đại diện cho một dãy Unicode scalar values well-formed.
+This matters because a Java String **can contain unpaired surrogate char values**, even though that string does not represent a well-formed sequence of Unicode scalar values.
 
-### codePoints() có tự thay thế U+FFFD không?
+### Does codePoints() Automatically Replace with U+FFFD?
 
-**Không.** Theo hợp đồng API, những code units không thuộc surrogate pair hợp lệ, bao gồm unpaired surrogate, được đưa ra như những giá trị int riêng.
+**No.** Per the API contract, code units not belonging to a valid surrogate pair, including unpaired surrogates, are emitted as individual int values.
 
-Do đó, đừng cho rằng gọi **codePoints()** tự động sửa text lỗi thành Unicode hợp lệ hoặc loại bỏ surrogate. Nếu bạn đang kiểm tra tính well-formed Unicode, phải phát hiện unpaired surrogates và quyết định **từ chối**, **thay thế**, hay **báo lỗi** theo hợp đồng dữ liệu.
+Therefore, do not assume calling **codePoints()** automatically repairs malformed text into valid Unicode or strips surrogates. If validating well-formed Unicode, detect unpaired surrogates and choose to **reject**, **replace**, or **report an error** per your data contract.
 
-### isValidCodePoint(int) chưa đủ để phát hiện surrogate
+### isValidCodePoint(int) Alone Is Not Enough to Detect Surrogates
 
-Một chi tiết thường bị bỏ qua: **Character.isValidCodePoint(int)** kiểm tra giá trị có nằm trong miền mã code point 0..0x10FFFF hay không. Các giá trị thuộc vùng surrogate cũng nằm trong khoảng số này, dù chúng **không phải Unicode scalar values** hợp lệ độc lập.
+An often overlooked detail: **Character.isValidCodePoint(int)** checks whether a value lies in the code point range `0..0x10FFFF`. Surrogate-range values also fall inside this numeric span, even though they **are not valid standalone Unicode scalar values**.
 
-Nếu muốn cấm surrogate code point trong dữ liệu đầu ra, hãy kiểm tra rõ miền **0xD800..0xDFFF** bên cạnh giới hạn số. Không dùng một mình isValidCodePoint để kết luận text được tạo từ một chuỗi UTF-16 well-formed.
+If you want to forbid surrogate code points in output data, explicitly check the **0xD800..0xDFFF** range alongside the numeric bound. Do not rely solely on isValidCodePoint to conclude text came from well-formed UTF-16.
 
-## 9. Chương trình hoàn chỉnh: unpaired surrogate
+## 9. Complete Program: Unpaired Surrogates
 
-Tạo tệp **UnpairedSurrogateDemo.java**:
+Create file **UnpairedSurrogateDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -427,7 +427,7 @@ public class UnpairedSurrogateDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 UnpairedSurrogateDemo.java
@@ -444,31 +444,31 @@ Point count: 4
 Isolated surrogates: 2
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. High surrogate U+D83D không đứng cạnh một low surrogate; giữa nó và U+DE00 là ký tự B.
-2. Vì không có cặp surrogate hợp lệ, codePoints() đưa ra bốn giá trị như chars().
-3. Hai giá trị **55357** và **56832** thuộc vùng surrogate; chúng không được thay thế bằng U+FFFD.
-4. **isolatedSurrogates** đếm 2, minh họa một phép kiểm tra đơn giản trên dãy codePoints.
-5. Code này **không tuyên bố String tự động mất dữ liệu lỗi**; nó cho thấy bạn phải tự chọn chính sách dữ liệu không hợp lệ.
+1. High surrogate U+D83D is not adjacent to a low surrogate; character B sits between it and U+DE00.
+2. Without a valid surrogate pair, codePoints() emits the same four values as chars().
+3. Both **55357** and **56832** lie in the surrogate range; they are not replaced with U+FFFD.
+4. **isolatedSurrogates** counts 2, demonstrating a simple check over the codePoints stream.
+5. This code **does not claim String automatically drops malformed data**; it shows you must choose an explicit policy for invalid data.
 
-Trong hệ thống thật, với dữ liệu có thể bị lỗi encoding, nên kiểm tra tại ranh giới đọc/ghi dữ liệu, không dựa vào một bước chuyển sang codePoints() như một sanitizer.
+In real systems handling potentially malformed encoding, validate at I/O read/write boundaries rather than relying on converting to codePoints() as a sanitizer.
 
-## 10. Phân biệt UTF-16 code unit, Unicode code point và grapheme cluster
+## 10. Distinguishing UTF-16 Code Unit, Unicode Code Point, and Grapheme Cluster
 
-### 10.1. Ví dụ chữ có dấu
+### 10.1. Accented Character Example
 
-Hai chuỗi có thể hiển thị gần giống nhau:
+Two strings can render nearly identically:
 
 ~~~java
 String composed = "\u00E9";
 String decomposed = "e\u0301";
 ~~~
 
-- **composed** là code point U+00E9 (é), một UTF-16 code unit.
-- **decomposed** gồm U+0065 (e) và U+0301 (combining acute accent), hai UTF-16 code units và hai code points.
+- **composed** is code point U+00E9 (é), one UTF-16 code unit.
+- **decomposed** consists of U+0065 (e) and U+0301 (combining acute accent), two UTF-16 code units and two code points.
 
-Kết quả:
+Results:
 
 ~~~text
 composed.length()          = 1
@@ -478,25 +478,25 @@ decomposed.length()        = 2
 decomposed.codePoints().count() = 2
 ~~~
 
-Nhưng hai chuỗi có thể được xem là **tương đương Unicode về mặt chuẩn hóa**, và người dùng có thể cảm nhận như **một chữ có dấu**.
+Yet the two strings can be considered **canonically equivalent in Unicode**, and a user perceives **one accented letter**.
 
-**codePoints() không tự chuẩn hóa** hai dạng biểu diễn này. Nếu nhu cầu là so sánh văn bản tương đương chuẩn hóa, hãy cân nhắc **java.text.Normalizer**.
+**codePoints() does not normalize** these two representations. If the need is canonically equivalent text comparison, consider **java.text.Normalizer**.
 
-### 10.2. Ví dụ emoji phức hợp
+### 10.2. Composite Emoji Example
 
-Một emoji được tạo từ nhiều code points với **zero-width joiner (ZWJ)** có thể hiển thị như một hình thống nhất trên nhiều nền tảng. **codePoints().count()** vẫn đếm từng code point riêng, không tự ghép chúng thành một grapheme cluster.
+An emoji constructed from multiple code points with **zero-width joiners (ZWJ)** may display as one unified glyph on many platforms. **codePoints().count()** still counts each code point individually rather than combining them into one grapheme cluster.
 
-Vì vậy những yêu cầu sau **không tương đương**:
+Therefore, the following requirements **are not equivalent**:
 
-- Đếm số đơn vị UTF-16: String.length() hoặc chars().count().
-- Đếm số Unicode code points: codePoints().count() hoặc String.codePointCount(...).
-- Đếm số ký tự người dùng nhìn thấy: cần xử lý **grapheme clusters** theo quy tắc Unicode/locale phù hợp.
+- Counting UTF-16 units: String.length() or chars().count().
+- Counting Unicode code points: codePoints().count() or String.codePointCount(...).
+- Counting user-perceived characters: requires **grapheme cluster** handling according to appropriate Unicode/locale rules.
 
-Trong Java 8, **java.text.BreakIterator** có thể hỗ trợ một số nhu cầu boundary analysis; nhưng không nên mặc nhiên coi mọi implementation/version là bộ phân đoạn extended grapheme cluster đầy đủ cho mọi emoji ZWJ mới. Nếu yêu cầu Unicode text segmentation nghiêm ngặt, hãy xác nhận thuật toán và phiên bản Unicode của thư viện sử dụng.
+In Java 8, **java.text.BreakIterator** can assist with some boundary analysis; however, do not assume every implementation/version is a full extended grapheme cluster segmenter for all modern ZWJ emojis. When strict Unicode text segmentation is required, verify the algorithm and Unicode version of your chosen library.
 
-## 11. Chương trình hoàn chỉnh: normalization không phải code point counting
+## 11. Complete Program: Normalization Is Not Code Point Counting
 
-Tạo tệp **UnicodeNormalizationDemo.java**:
+Create file **UnicodeNormalizationDemo.java**:
 
 ~~~java
 import java.text.Normalizer;
@@ -538,7 +538,7 @@ public class UnicodeNormalizationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 UnicodeNormalizationDemo.java
@@ -558,26 +558,26 @@ Raw equal: false
 NFC equal: true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Hai chuỗi có dãy code points khác nhau và **String.equals** so sánh nội dung theo UTF-16 code units nên ban đầu không bằng nhau.
-- **Normalizer.Form.NFC** chuẩn hóa thành composed form khi phép ghép tương ứng tồn tại, nên chuỗi normalized bằng composed.
-- chars()/codePoints() chỉ **duyệt dữ liệu đang có**, không tự chuẩn hóa hay đo các grapheme clusters.
-- Không nên normalize mù quáng dữ liệu cần giữ nguyên bytes/chuỗi gốc, chẳng hạn chữ ký số hoặc định danh có hợp đồng so sánh byte-level; chọn chính sách phù hợp.
+- The two strings have different code point sequences and **String.equals** compares UTF-16 code units, so initially they are unequal.
+- **Normalizer.Form.NFC** normalizes into composed form where a canonical composition exists, making the normalized string equal to composed.
+- chars()/codePoints() only **traverse existing data**, without normalizing or measuring grapheme clusters.
+- Do not blindly normalize data that must preserve exact original bytes/strings, such as digital signatures or identifiers with byte-level comparison contracts; pick an appropriate policy.
 
 ---
 
-## 12. Vấn đề index: char index không phải code point index
+## 12. Indexing Issue: char Index Is Not Code Point Index
 
-**String.charAt(int)** và **String.substring(int,int)** sử dụng **chỉ số UTF-16 code unit**, không phải vị trí code point. Vì vậy sau một code point bổ sung, index UTF-16 tăng **2**, không phải 1.
+**String.charAt(int)** and **String.substring(int,int)** use **UTF-16 code unit indices**, not code point positions. Thus after a supplementary code point, the UTF-16 index advances by **2**, not 1.
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = "A\uD83D\uDE00B";
 ~~~
 
-Chỉ số UTF-16:
+UTF-16 indices:
 
 ~~~text
 Index 0: 'A'
@@ -586,35 +586,35 @@ Index 2: low surrogate  U+DE00
 Index 3: 'B'
 ~~~
 
-Nếu muốn tìm vị trí UTF-16 của code point thứ k, dùng:
+To find the UTF-16 offset of the k-th code point, use:
 
 ~~~java
 int utf16Index = text.offsetByCodePoints(0, k);
 ~~~
 
-Với k = 2 (bỏ qua A và U+1F600), kết quả là **3**. Vì vậy:
+With k = 2 (skipping A and U+1F600), the result is **3**. Thus:
 
 ~~~java
 int index = text.offsetByCodePoints(0, 2);
 String tail = text.substring(index); // "B"
 ~~~
 
-**Không viết** text.substring(2) với ý nghĩ “bỏ hai Unicode ký tự” trong ví dụ này: index 2 nằm ở **low surrogate**, có thể tạo một String chứa unpaired surrogate.
+**Do not write** text.substring(2) thinking "skip two Unicode characters" in this example: index 2 lands on the **low surrogate**, producing a String starting with an unpaired surrogate.
 
-### codePointAt và codePointBefore
+### codePointAt and codePointBefore
 
-Ngoài stream, String có:
+Outside streams, String has:
 
-- **codePointAt(utf16Index)**: đọc code point từ chỉ số UTF-16.
-- **codePointBefore(utf16Index)**: đọc code point ngay trước một chỉ số UTF-16.
-- **offsetByCodePoints(index, offset)**: dịch chuyển theo số code points nhưng trả về chỉ số UTF-16.
-- **codePointCount(beginIndex,endIndex)**: đếm số code points trên khoảng chỉ số UTF-16.
+- **codePointAt(utf16Index)**: reads the code point starting at a UTF-16 index.
+- **codePointBefore(utf16Index)**: reads the code point immediately preceding a UTF-16 index.
+- **offsetByCodePoints(index, offset)**: shifts by a number of code points and returns the UTF-16 index.
+- **codePointCount(beginIndex,endIndex)**: counts code points within a UTF-16 index range.
 
-Các API này vẫn hữu ích khi cần truy cập vị trí cụ thể thay vì duyệt cả chuỗi.
+These APIs remain useful when accessing specific positions instead of traversing the entire string.
 
-## 13. Chương trình hoàn chỉnh: di chuyển index theo code point
+## 13. Complete Program: Moving Indices by Code Point
 
-Tạo tệp **CodePointIndexDemo.java**:
+Create file **CodePointIndexDemo.java**:
 
 ~~~java
 public class CodePointIndexDemo {
@@ -637,7 +637,7 @@ public class CodePointIndexDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 CodePointIndexDemo.java
@@ -655,17 +655,17 @@ Second code point: 128512
 Before third index: 128512
 ~~~
 
-**Phân tích:** ký tự thứ ba theo code points là B; nó bắt đầu tại UTF-16 index 3 vì emoji đứng trước chiếm hai code units. **codePointAt(1)** và **codePointBefore(3)** cùng đọc U+1F600. Điều này giải thích tại sao phải dùng **offsetByCodePoints** khi chuyển đổi từ chỉ số code point sang vị trí để truyền cho substring.
+**Analysis:** the third character by code points is B; it starts at UTF-16 index 3 because the preceding emoji occupies two code units. **codePointAt(1)** and **codePointBefore(3)** both read U+1F600. This explains why **offsetByCodePoints** must be used when converting from code point offsets to positions passed to substring.
 
 ---
 
-## 14. Nguồn CharSequence có thể thay đổi: tránh sửa khi Stream đang được đọc
+## 14. Mutable CharSequence Sources: Avoid Mutating While the Stream Is Being Read
 
-**String** là immutable, nên bạn không thể sửa nội dung String đã có bằng append hoặc setCharAt. Ngược lại, **StringBuilder**, **StringBuffer** và một số CharSequence khác có thể thay đổi.
+**String** is immutable, so you cannot mutate an existing String with append or setCharAt. Conversely, **StringBuilder**, **StringBuffer**, and certain other CharSequences are mutable.
 
-Theo hợp đồng của **CharSequence.chars()** và **codePoints()**, nếu **CharSequence bị thay đổi trong khi Stream đang được đọc**, kết quả là **không được xác định** theo contract. Bạn không được dựa vào việc nó “luôn thấy bản mới”, “luôn thấy bản cũ”, “luôn ném exception” hoặc “tự đồng bộ hóa”.
+Per the **CharSequence.chars()** and **codePoints()** contract, if the **CharSequence is modified while the Stream is being read**, the result is **undefined**. You cannot rely on it "always seeing the new version," "always seeing the old version," "always throwing an exception," or "automatically synchronizing."
 
-### Cách tốt: chụp snapshot trước khi tạo Stream
+### Good Practice: Take a Snapshot Before Creating the Stream
 
 ~~~java
 StringBuilder buffer = new StringBuilder("AB");
@@ -678,25 +678,25 @@ buffer.append("C");
 int[] current = buffer.codePoints().toArray();
 ~~~
 
-Đoạn minh họa này **không sửa buffer trong khi một Stream đang được duyệt**. Snapshot là String bất biến.
+This illustrative snippet **does not mutate buffer while a Stream is being traversed**. The snapshot is an immutable String.
 
-**Kết quả:**
+**Results:**
 
-- fixed = [65,66], phản ánh nội dung "AB" lúc chụp snapshot.
-- current = [65,66,67], phản ánh buffer sau khi đã thêm C, với **Stream mới**.
-- Việc tạo mới một stream không tự tạo snapshot dữ liệu nguồn mutable nếu bạn vẫn đọc từ cùng đối tượng đang thay đổi.
+- fixed = [65,66], reflecting "AB" at snapshot time.
+- current = [65,66,67], reflecting buffer after appending C, using a **fresh Stream**.
+- Creating a new stream does not snapshot mutable source data automatically if you still read directly from the mutating object.
 
-### Không nhầm tính synchronized của StringBuffer
+### Do Not Misinterpret StringBuffer Synchronization
 
-StringBuffer có những phương thức được đồng bộ hóa, nhưng điều đó không cho phép bạn mặc nhiên vừa sửa buffer vừa duyệt Stream và đòi một snapshot nhất quán. Nếu cần chia sẻ giữa threads, hãy thiết kế cơ chế khóa/snapshot phù hợp trước khi mở pipeline.
+StringBuffer has synchronized methods, but that does not let you casually mutate the buffer while traversing a Stream and expect a consistent snapshot. If shared across threads, design appropriate locking/snapshotting before opening the pipeline.
 
-### Khi nguồn là CharBuffer
+### When the Source Is CharBuffer
 
-CharBuffer có trạng thái position/limit và có thể là view của bộ nhớ. Khi tạo Stream từ một CharSequence kiểu CharBuffer, phải hiểu contract của nguồn và tránh sửa trong khi đang duyệt. Nếu cần kết quả độc lập, **toString()** để có snapshot phần ký tự quan sát được thường đơn giản hơn.
+CharBuffer maintains position/limit state and may be a memory view. When streaming from a CharBuffer CharSequence, understand the source contract and avoid modifying it during traversal. If an independent result is needed, **toString()** to snapshot the visible characters is usually simpler.
 
-## 15. Chương trình hoàn chỉnh: snapshot và cập nhật nguồn
+## 15. Complete Program: Snapshot and Source Updates
 
-Tạo tệp **MutableCharSequenceDemo.java**:
+Create file **MutableCharSequenceDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -722,7 +722,7 @@ public class MutableCharSequenceDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 MutableCharSequenceDemo.java
@@ -738,44 +738,44 @@ Snapshot text: AB
 Current text: ABC
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. builder ban đầu chứa AB.
-2. **builder.toString()** tạo một String snapshot bất biến.
-3. Sau khi snapshot đã được duyệt, chương trình thêm C vào builder.
-4. **builder.codePoints()** được gọi mới sau khi cập nhật, nên phản ánh ABC.
-5. Không có thay đổi trong quá trình terminal operation; ví dụ không dựa vào hành vi không được xác định.
-6. Nếu xử lý song song hoặc nguồn bị cập nhật bởi thread khác, cần kiểm soát việc sửa nguồn trong suốt quá trình đọc — **không** chỉ thêm synchronized ở một terminal operation riêng lẻ.
+1. builder initially contains AB.
+2. **builder.toString()** creates an immutable String snapshot.
+3. After the snapshot is traversed, the program appends C to builder.
+4. **builder.codePoints()** is called fresh after the update, so it reflects ABC.
+5. No mutation occurs during a terminal operation; the example does not rely on undefined behavior.
+6. If processing in parallel or the source is updated by another thread, control source mutations across the entire read — **do not** merely synchronize a single terminal operation.
 
-## 16. chars()/codePoints() và quy tắc Stream dùng một lần
+## 16. chars()/codePoints() and the Single-Use Stream Rule
 
-Cả hai phương thức trả **IntStream**, và IntStream cũng là một Stream pipeline dùng một lần.
+Both methods return **IntStream**, and IntStream is also a single-use Stream pipeline.
 
-Sai:
+Wrong:
 
 ~~~java
 java.util.stream.IntStream stream = text.codePoints();
 
 long count = stream.count();
-int[] values = stream.toArray(); // Dùng lại Stream đã tiêu thụ.
+int[] values = stream.toArray(); // Reusing a consumed Stream.
 ~~~
 
-Đây là đoạn minh họa sai. Sau count(), không được dùng chính đối tượng stream để gọi toArray().
+This is an invalid illustrative snippet. After count(), you must not use the same stream object to call toArray().
 
-Đúng:
+Right:
 
 ~~~java
 long count = text.codePoints().count();
 int[] values = text.codePoints().toArray();
 ~~~
 
-Mỗi lời gọi **text.codePoints()** tạo một đối tượng IntStream mới cho lượt xử lý riêng. Nếu nguồn là String immutable, hai lượt đọc cùng nội dung. Nếu là CharSequence mutable bị thay đổi giữa các lượt, hai kết quả có thể khác.
+Each call to **text.codePoints()** creates a fresh IntStream object for a separate pass. If the source is an immutable String, both passes read identical content. If it is a mutable CharSequence modified between passes, the two results can differ.
 
-**Không dựa vào exception để biết một Stream có reusable hay không.** Trên nhiều implementation, dùng lại có thể ném IllegalStateException, nhưng API Stream không bảo đảm mọi trường hợp vi phạm đều được phát hiện. Cấu trúc code phải tuân theo single-use ngay từ đầu.
+**Do not rely on an exception to test whether a Stream is reusable.** On many implementations reuse throws IllegalStateException, yet the Stream API does not guarantee every violation is detected. Code structure must respect single-use from the start.
 
-## 17. Đếm ký tự, lọc ASCII và Unicode classification
+## 17. Counting Characters, ASCII Filtering, and Unicode Classification
 
-### Chỉ đếm ASCII digits
+### Counting Only ASCII Digits
 
 ~~~java
 long asciiDigits = text.codePoints()
@@ -783,9 +783,9 @@ long asciiDigits = text.codePoints()
     .count();
 ~~~
 
-Cách này định nghĩa rõ phạm vi chỉ là 0..9 theo ASCII.
+This explicitly defines the range as ASCII 0..9 only.
 
-### Đếm các Unicode digits
+### Counting Unicode Digits
 
 ~~~java
 long unicodeDigits = text.codePoints()
@@ -793,9 +793,9 @@ long unicodeDigits = text.codePoints()
     .count();
 ~~~
 
-**Character.isDigit(int)** có thể nhận diện chữ số thuộc các hệ chữ viết khác theo Unicode, tùy dữ liệu Unicode được JDK hỗ trợ. Nó không đồng nghĩa một regex hoặc một validation policy dành riêng cho ASCII.
+**Character.isDigit(int)** can match digits from other scripts under Unicode, depending on the Unicode data supported by the JDK. It is not synonymous with an ASCII-only regex or validation policy.
 
-### Đếm letter code points
+### Counting Letter Code Points
 
 ~~~java
 long letters = text.codePoints()
@@ -803,33 +803,33 @@ long letters = text.codePoints()
     .count();
 ~~~
 
-Đây là số lượng **code points** được Character coi là letter. Nó **không phải số lượng từ**, không phải số grapheme clusters, và không đương nhiên là độ dài hiển thị của trường tên người dùng.
+This is the count of **code points** classified as letters by Character. It **is not a word count**, not a grapheme cluster count, and not necessarily the display length of a username field.
 
-### Chuyển case không luôn 1:1
+### Case Mapping Is Not Always 1:1
 
-**Character.toUpperCase(int)** trả một code point tương ứng cho phép chuyển đổi theo API, nhưng **full string case mapping** có thể phức tạp hơn một phép ánh xạ 1 code point -> 1 code point. Ví dụ một số ngôn ngữ/ký tự có thể có thay đổi độ dài khi chuyển case toàn chuỗi.
+**Character.toUpperCase(int)** returns a single corresponding code point per the API, whereas **full string case mapping** can be more complex than 1 code point -> 1 code point. Certain languages/characters can change length when uppercasing a full string.
 
-Nếu mục tiêu là chữ hoa của toàn bộ String, hãy cân nhắc:
+If the goal is uppercasing an entire String, consider:
 
 ~~~java
 String uppercase = text.toUpperCase(java.util.Locale.ROOT);
 ~~~
 
-hoặc locale nghiệp vụ thích hợp. Đừng tự viết **text.codePoints().map(Character::toUpperCase)** rồi khẳng định kết quả luôn tương đương String.toUpperCase(Locale...) cho mọi ngôn ngữ.
+or the appropriate business locale. Do not write **text.codePoints().map(Character::toUpperCase)** claiming the result is always equivalent to String.toUpperCase(Locale...) across all languages.
 
-## 18. UTF-8 byte không phải code point
+## 18. UTF-8 Bytes Are Not Code Points
 
-Code point là một **giá trị mã Unicode**. UTF-8 là **cách mã hóa** những code point thành **bytes**. Java String cung cấp UTF-16 code units; khi gửi qua mạng hoặc ghi file UTF-8, số byte có thể khác cả length() và codePoints().count().
+A code point is a **Unicode code value**. UTF-8 is **an encoding** of those code points into **bytes**. Java String provides UTF-16 code units; when sent over a network or written to a UTF-8 file, byte count can differ from both length() and codePoints().count().
 
-Ví dụ **"A" + U+1F600**:
+Example **"A" + U+1F600**:
 
 - **String.length()** = 3 UTF-16 code units.
 - **codePoints().count()** = 2 Unicode code points.
-- **UTF-8 encoding** có 1 byte cho A và 4 bytes cho U+1F600, tổng 5 bytes.
+- **UTF-8 encoding** takes 1 byte for A and 4 bytes for U+1F600, totaling 5 bytes.
 
-### Ví dụ hoàn chỉnh: ba phép đo khác nhau
+### Complete Example: Three Different Measurements
 
-Tạo tệp **UnicodeEncodingSizesDemo.java**:
+Create file **UnicodeEncodingSizesDemo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -852,7 +852,7 @@ public class UnicodeEncodingSizesDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 UnicodeEncodingSizesDemo.java
@@ -868,73 +868,73 @@ UTF-8 bytes: 5
 Points: [65, 128512]
 ~~~
 
-Điều này đặc biệt hữu ích khi thiết kế giới hạn độ dài:
+This is especially useful when designing length limits:
 
-- Một protocol có giới hạn **byte count** không thể dùng String.length() thay thế.
-- Một yêu cầu UI giới hạn **số ký tự hiển thị** không thể đơn giản dùng codePoints().count() trong mọi ngôn ngữ.
-- Một thuật toán thao tác theo **UTF-16 offsets** phải dùng char indices, ngay cả khi hiển thị văn bản theo code points.
+- A protocol with a **byte count** limit cannot substitute String.length().
+- A UI requirement limiting **visible characters** cannot simply use codePoints().count() in every language.
+- An algorithm operating on **UTF-16 offsets** must use char indices, even if text is conceptually reasoned about in code points.
 
-Phân biệt đúng đại lượng trước khi chọn API là quan trọng hơn việc cố gắng sử dụng Stream cho mọi phép đo.
+Distinguishing the right unit before choosing an API matters more than trying to use Streams for every measurement.
 
 ---
 
-## 19. So sánh những API liên quan
+## 19. Comparing Related APIs
 
-| API | Đơn vị/kết quả | Khi nào dùng |
+| API | Unit / Result | When to use |
 | --- | --- | --- |
-| **CharSequence.length()** | Số UTF-16 code units | Chỉ số char, buffer length |
-| **CharSequence.charAt(i)** | Một char UTF-16 | Truy cập một code unit |
-| **CharSequence.chars()** | IntStream của các char values | Duyệt code units |
-| **CharSequence.codePoints()** | IntStream các code point values | Duyệt Unicode code points |
-| **String.codePointCount(a,b)** | Số code points trong khoảng UTF-16 | Đếm mà không cần pipeline |
-| **String.codePointAt(i)** | Code point tại UTF-16 index | Đọc một code point |
-| **String.offsetByCodePoints(i,k)** | UTF-16 index sau khi đi k code points | Chuyển chỉ số |
-| **Character.toChars(cp)** | char[] UTF-16 cho code point | Dựng String đúng với bổ sung |
-| **StringBuilder.appendCodePoint(cp)** | Append mã code point thành UTF-16 | Ghép text từ int stream |
-| **String.getBytes(UTF_8)** | byte[] theo UTF-8 | Đếm/gửi/ghi bytes |
-| **Normalizer.normalize(...)** | Chuỗi được chuẩn hóa Unicode | So sánh dạng composed/decomposed khi phù hợp |
+| **CharSequence.length()** | Number of UTF-16 code units | char indices, buffer length |
+| **CharSequence.charAt(i)** | One UTF-16 char | Accessing a single code unit |
+| **CharSequence.chars()** | IntStream of char values | Traversing code units |
+| **CharSequence.codePoints()** | IntStream of code point values | Traversing Unicode code points |
+| **String.codePointCount(a,b)** | Code point count in UTF-16 span | Counting without building a pipeline |
+| **String.codePointAt(i)** | Code point at UTF-16 index | Reading a single code point |
+| **String.offsetByCodePoints(i,k)** | UTF-16 index after advancing k code points | Converting indices |
+| **Character.toChars(cp)** | UTF-16 char[] for a code point | Building String properly with supplementary chars |
+| **StringBuilder.appendCodePoint(cp)** | Appends code point encoded as UTF-16 | Assembling text from an int stream |
+| **String.getBytes(UTF_8)** | UTF-8 byte[] | Counting/sending/writing bytes |
+| **Normalizer.normalize(...)** | Unicode-normalized string | Comparing composed/decomposed forms when appropriate |
 
-**Nên dùng String.codePointCount hay codePoints().count()?** Nếu chỉ cần đếm code points của String trong một khoảng UTF-16, **codePointCount** biểu đạt ý định trực tiếp. Nếu đồng thời cần lọc, map hoặc tổng hợp các thuộc tính code point, **codePoints()** kết hợp IntStream thường tự nhiên hơn.
+**Should you use String.codePointCount or codePoints().count()?** If you only need to count code points in a String over a UTF-16 range, **codePointCount** expresses the intent directly. If you also need to filter, map, or aggregate code point properties, **codePoints()** with IntStream is usually more natural.
 
-### Về tên gọi char và character
+### Regarding the Terms char and Character
 
-Một người học có thể đọc “char” thành “ký tự”; nhưng khi xử lý Unicode, từ đó mơ hồ. Trong tài liệu kỹ thuật, hãy phân biệt rõ:
+A learner might read "char" as "character"; when handling Unicode, that term is ambiguous. In technical documentation, distinguish clearly:
 
-- **char** = UTF-16 code unit trong Java.
-- **code point** = giá trị mã Unicode, có thể cần một hoặc hai code units.
-- **grapheme cluster** = nhóm code points mà người dùng nhìn nhận như một ký tự hiển thị, theo quy tắc phân đoạn.
+- **char** = UTF-16 code unit in Java.
+- **code point** = Unicode code value, which may take one or two code units.
+- **grapheme cluster** = group of code points perceived by users as one displayed character, per segmentation rules.
 
-Việc gọi codePoints() không tự giải quyết toàn bộ vấn đề Unicode text processing, nhưng nó là bước đúng nếu thuật toán thật sự hoạt động trên code points.
+Calling codePoints() does not solve every Unicode text-processing challenge by itself, but it is the right first step when an algorithm genuinely operates on code points.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Vì sao không đúng | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| **chars()** được hiểu là mỗi ký tự hiển thị | chars() phát UTF-16 code units | Dùng codePoints() nếu cần code points |
-| **String.length()** được hiểu là số Unicode code points | UTF-16 surrogate pair cần 2 chars | Dùng codePointCount/codePoints |
-| **codePoints()** được hiểu là số grapheme clusters | Combining marks/ZWJ có thể tạo nhiều code points cho một grapheme | Dùng segmentation phù hợp |
-| Cast **(char) cp** cho mọi code point | Mất thông tin với cp > U+FFFF | Character.toChars / appendCodePoint |
-| Giả định codePoints() tự sửa unpaired surrogate | API phát giá trị surrogate không ghép như int | Validate/replace theo chính sách |
-| Chỉ dùng **isValidCodePoint** để kiểm tra well-formed scalar | Surrogate range vẫn nằm trong miền số code point | Kiểm tra cả surrogate range |
-| Dùng **Character.isDigit** mà nghĩ chỉ nhận 0..9 ASCII | Unicode digit classification rộng hơn | Viết rõ ASCII range nếu cần |
-| Dùng Character.toUpperCase cho toàn bộ case mapping | Một số mapping có thể cần nhiều ký tự/locale | Dùng String.toUpperCase(Locale) |
-| Dùng chars().filter(Character::isLetter) cho mọi Unicode | Surrogate bổ sung bị tách | Dùng codePoints().filter(...) |
-| Chỉ số substring được hiểu là code point index | substring dùng UTF-16 offsets | offsetByCodePoints |
-| Sửa StringBuilder khi Stream đang được duyệt | Hành vi không được xác định theo API | Snapshot hoặc kiểm soát việc sửa |
-| Nghĩ StringBuffer synchronized nên Stream tự là snapshot | Đồng bộ từng phương thức không tạo contract snapshot | Chụp String trước khi stream |
-| Gọi count và toArray trên cùng IntStream | Stream single-use | Gọi codePoints() mới mỗi lần |
-| Nhầm UTF-8 byte với String.length | Hai đơn vị mã hóa khác nhau | getBytes(UTF_8).length khi cần bytes |
-| Dùng **Stream<Character>** như kiểu trả về của chars() | chars() trả IntStream | Nhận IntStream hoặc mapToObj |
-| Hiển thị String từ một surrogate riêng và mong emoji đúng | Một surrogate không phải code point bổ sung hoàn chỉnh | Ghép cặp đúng hoặc dùng codePoints() |
-| Xây pipeline có side effects và mong luôn chạy mỗi phần tử | Stream lazy, short-circuit, optimizer | Dùng phép tổng hợp có hợp đồng rõ |
+| Interpreting **chars()** as visible characters | chars() emits UTF-16 code units | Use codePoints() when code points are needed |
+| Interpreting **String.length()** as Unicode code points | UTF-16 surrogate pairs take 2 chars | Use codePointCount/codePoints |
+| Interpreting **codePoints()** as grapheme clusters | Combining marks/ZWJ can form multi-code-point graphemes | Use appropriate segmentation |
+| Casting **(char) cp** for every code point | Truncates data for cp > U+FFFF | Character.toChars / appendCodePoint |
+| Assuming codePoints() fixes unpaired surrogates | API emits unpaired surrogate values as int | Validate/replace per policy |
+| Using only **isValidCodePoint** to check well-formed scalars | Surrogate range falls within code point numeric span | Check surrogate range explicitly |
+| Using **Character.isDigit** thinking it matches only ASCII 0..9 | Unicode digit classification is broader | Write explicit ASCII range if needed |
+| Using Character.toUpperCase for full-string case mapping | Some mappings require multiple chars/locale rules | Use String.toUpperCase(Locale) |
+| Using chars().filter(Character::isLetter) for all Unicode | Supplementary surrogates get split | Use codePoints().filter(...) |
+| Treating substring indices as code point indices | substring uses UTF-16 offsets | offsetByCodePoints |
+| Mutating StringBuilder while a Stream is traversing it | Undefined behavior per API | Snapshot or control mutations |
+| Thinking StringBuffer synchronization makes Stream a snapshot | Method-level sync gives no snapshot contract | Snapshot to String before streaming |
+| Calling count and toArray on the same IntStream | Stream is single-use | Call a fresh codePoints() each time |
+| Confusing UTF-8 byte length with String.length | Two different encoding units | getBytes(UTF_8).length when bytes are needed |
+| Using **Stream<Character>** as return type of chars() | chars() returns IntStream | Use IntStream or mapToObj |
+| Rendering a single surrogate as a String expecting an emoji | One surrogate is not a full supplementary code point | Pair properly or use codePoints() |
+| Building side-effect pipelines expecting every element to run | Streams are lazy, short-circuiting, optimized | Use contractual aggregations |
 
-## 21. Đọc CharSequence không đồng nghĩa giải mã encoding
+## 21. Reading CharSequence Is Not Decoding an Encoding
 
-**CharSequence.chars()** và **codePoints()** hoạt động trên các giá trị char mà CharSequence đã biểu diễn. Nếu dữ liệu đầu vào là **bytes từ UTF-8**, trước tiên bạn cần giải mã bytes bằng charset phù hợp để có văn bản Java.
+**CharSequence.chars()** and **codePoints()** operate on char values already represented by the CharSequence. If your input is **bytes from UTF-8**, first decode the bytes with the right charset to obtain Java text.
 
-Không nên lấy từng byte UTF-8 rồi cast sang char để tạo String khi dữ liệu có ký tự ngoài ASCII; cách này có thể làm hỏng Unicode và codePoints() sau đó không thể khôi phục nội dung gốc từ một bước giải mã sai.
+Never take individual UTF-8 bytes and cast them to char to build a String when non-ASCII characters exist; this corrupts Unicode and codePoints() cannot recover original content after faulty decoding.
 
-Ví dụ đúng với dữ liệu UTF-8:
+Correct example with UTF-8 data:
 
 ~~~java
 String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
@@ -942,112 +942,112 @@ String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
 int[] points = text.codePoints().toArray();
 ~~~
 
-Đây là đoạn minh họa cần biến bytes kiểu byte[]. Với dữ liệu byte không hợp lệ, các decoder có chính sách lỗi/thay thế khác nhau; nếu ứng dụng cần phát hiện encoding lỗi thay vì âm thầm thay thế, hãy cấu hình decoder/CharsetDecoder thích hợp.
+This is an illustrative snippet requiring a `byte[] bytes` variable. For invalid byte sequences, decoders have different error/replacement policies; if the application must detect encoding errors instead of silently replacing them, configure an appropriate decoder/`CharsetDecoder`.
 
-Ngược lại, từ String sang bytes:
+Conversely, from String to bytes:
 
 ~~~java
 byte[] bytes = text.getBytes(
     java.nio.charset.StandardCharsets.UTF_8);
 ~~~
 
-Đây là bước **encoding**, khác với codePoints() vốn chỉ trả các giá trị int của văn bản đã được biểu diễn trong Java.
+This is **encoding**, distinct from codePoints() which merely returns int values of text already represented in Java.
 
-## 22. Unicode và hiệu năng: đừng tối ưu bằng cách phá đúng kiểu
+## 22. Unicode and Performance: Do Not Optimize by Breaking Type Correctness
 
-**chars()** có thể xử lý ít logic hơn codePoints() ở vài trường hợp vì không cần ghép surrogate pairs; tuy nhiên, điều này **không** khiến chars() phù hợp để thay thế codePoints() trong thuật toán đếm code points. Một tối ưu sai đơn vị dữ liệu sẽ cho kết quả sai.
+**chars()** may perform slightly less work than codePoints() in some cases because it does not pair surrogates; however, that **does not** make chars() a valid replacement for codePoints() in code-point counting algorithms. Optimizing on the wrong data unit yields wrong results.
 
-Một số gợi ý thực hành:
+Practical tips:
 
-- Nếu dữ liệu được xác định chắc là ASCII, chars() hoặc các phép duyệt trực tiếp trên char có thể đơn giản.
-- Nếu yêu cầu về Unicode code points, dùng codePoints() dù phải xử lý surrogate pairs.
-- Nếu chỉ cần count code points của String, **String.codePointCount(...)** có thể diễn đạt rõ hơn việc dựng một stream.
-- Nếu cần một danh sách String của từng code point, **mapToObj(cp -> new String(Character.toChars(cp)))** là cách rõ nghĩa, nhưng có tạo đối tượng mới.
-- Nếu chỉ cần cộng, lọc hoặc thống kê số, giữ **IntStream** lâu nhất có thể để tránh boxing không cần thiết.
-- Nếu cần dựng lại một chuỗi, **appendCodePoint** vào StringBuilder có thể tự nhiên hơn việc tạo nhiều String trung gian.
-- Với dữ liệu lớn, hãy đo benchmark trong môi trường thực và không suy luận hiệu năng từ một ví dụ vài ký tự.
+- If data is strictly guaranteed to be ASCII, chars() or direct char loops can be simple.
+- If Unicode code points are required, use codePoints() even when surrogate pairs must be handled.
+- If only counting String code points, **String.codePointCount(...)** can express intent more clearly than building a stream.
+- If needing a List of Strings per code point, **mapToObj(cp -> new String(Character.toChars(cp)))** is clear, though it allocates new objects.
+- If only summing, filtering, or computing numeric stats, stay in **IntStream** as long as possible to avoid unnecessary boxing.
+- If rebuilding a string, **appendCodePoint** into StringBuilder can be cleaner than creating many intermediate Strings.
+- For large datasets, benchmark in real environments rather than extrapolating performance from a tiny snippet.
 
-Đặc biệt, việc dùng **parallel()** không tự làm xử lý văn bản Unicode nhanh hơn. Truy cập nguồn, thao tác thứ tự, chi phí phân tách và mức độ phức tạp của pipeline đều ảnh hưởng hiệu quả. Trước khi song song hóa, hãy bảo đảm thuật toán đúng ở chế độ tuần tự.
+Specifically, adding **parallel()** does not automatically make Unicode text processing faster. Source access, ordering operations, splitting overhead, and pipeline complexity all affect performance. Ensure the algorithm is correct sequentially before parallelizing.
 
-## 23. Bài tập thực hành có đáp án
+## 23. Practice Exercises with Answers
 
-### Bài 1 — ASCII
+### Exercise 1 — ASCII
 
-Với String "ABC", **chars().toArray()** và **codePoints().toArray()** khác nhau không?
+For String "ABC", do **chars().toArray()** and **codePoints().toArray()** differ?
 
-**Đáp án:** không. Cả hai đều cho **[65, 66, 67]**, vì mỗi ký tự ASCII cũng là một code point BMP một code unit.
+**Answer:** no. Both yield **[65, 66, 67]**, because each ASCII character is also a single-unit BMP code point.
 
-### Bài 2 — Một emoji bổ sung
+### Exercise 2 — A Supplementary Emoji
 
-Với String chứa chỉ U+1F600 bằng cặp surrogate U+D83D U+DE00, count của hai stream là bao nhiêu?
+For a String containing only U+1F600 via surrogate pair U+D83D U+DE00, what are the counts of both streams?
 
-**Đáp án:** **chars().count() = 2** và **codePoints().count() = 1**.
+**Answer:** **chars().count() = 2** and **codePoints().count() = 1**.
 
-### Bài 3 — Đếm chuỗi A + emoji + B
+### Exercise 3 — Counting A + Emoji + B
 
-Với **"A\uD83D\uDE00B"**, String.length(), codePoints().count() và codePointCount(0,length()) cho gì?
+For **"A\uD83D\uDE00B"**, what do String.length(), codePoints().count(), and codePointCount(0,length()) return?
 
-**Đáp án:** **4, 3, 3**.
+**Answer:** **4, 3, 3**.
 
-### Bài 4 — Cast int sang char
+### Exercise 4 — Casting int to char
 
-Vì sao **(char) 128512** không thể dùng để tạo đúng String của emoji U+1F600?
+Why can't **(char) 128512** create the right String for emoji U+1F600?
 
-**Đáp án:** char chỉ có 16 bit; cast làm mất thông tin cao của code point. Dùng **Character.toChars(128512)** hoặc **StringBuilder.appendCodePoint(128512)**.
+**Answer:** char is only 16 bits; casting drops the upper bits of the code point. Use **Character.toChars(128512)** or **StringBuilder.appendCodePoint(128512)**.
 
-### Bài 5 — Unpaired surrogate
+### Exercise 5 — Unpaired Surrogate
 
-Nếu chuỗi có một high surrogate không có low surrogate liền kề, codePoints() có tự thay bằng U+FFFD không?
+If a string has a high surrogate without an adjacent low surrogate, does codePoints() automatically replace it with U+FFFD?
 
-**Đáp án:** **không**. Nó đưa ra giá trị surrogate đó như một int. Muốn thay thế/cấm phải có quy tắc validation riêng.
+**Answer:** **no**. It emits that surrogate value as an int. Replacing or rejecting requires explicit validation rules.
 
-### Bài 6 — isValidCodePoint
+### Exercise 6 — isValidCodePoint
 
-**Character.isValidCodePoint(0xD83D)** có đủ để kết luận đây là một Unicode scalar value độc lập không?
+Is **Character.isValidCodePoint(0xD83D)** enough to conclude it is a standalone Unicode scalar value?
 
-**Đáp án:** không. Vùng surrogate nằm trong miền số được kiểm tra bởi phương thức này nhưng không phải một scalar value độc lập; kiểm tra thêm vùng U+D800..U+DFFF.
+**Answer:** no. The surrogate region lies within the numeric range checked by this method, yet is not a valid standalone scalar value; additionally check U+D800..U+DFFF.
 
-### Bài 7 — Chuỗi có dấu
+### Exercise 7 — Accented Strings
 
-Vì sao **"\u00E9"** và **"e\u0301"** có thể hiển thị giống nhau nhưng codePoints().count() khác?
+Why can **"\u00E9"** and **"e\u0301"** look identical yet have different codePoints().count()?
 
-**Đáp án:** chúng là hai biểu diễn Unicode khác nhau: một composed code point và hai code points gồm ký tự gốc + combining mark. Cần chính sách normalization nếu muốn so sánh tương đương chuẩn hóa.
+**Answer:** they are two distinct Unicode representations: one composed code point versus two code points consisting of a base letter plus a combining mark. A normalization policy is needed for canonically equivalent comparison.
 
-### Bài 8 — Dời vị trí
+### Exercise 8 — Advancing Position
 
-Từ chuỗi **"A\uD83D\uDE00B"**, muốn lấy substring bắt đầu sau hai code points đầu tiên, index UTF-16 cần là bao nhiêu?
+From **"A\uD83D\uDE00B"**, to take a substring starting after the first two code points, what UTF-16 index is needed?
 
-**Đáp án:** **3**, có thể tính bằng **offsetByCodePoints(0,2)**. Index 2 là low surrogate, không phải ranh giới sau emoji.
+**Answer:** **3**, computable via **offsetByCodePoints(0,2)**. Index 2 points to the low surrogate, not the boundary after the emoji.
 
-### Bài 9 — Character.isLetter
+### Exercise 9 — Character.isLetter
 
-Trong văn bản có chữ ngoài BMP, nên dùng chars().filter(Character::isLetter) hay codePoints().filter(Character::isLetter)?
+In text with non-BMP characters, should you use chars().filter(Character::isLetter) or codePoints().filter(Character::isLetter)?
 
-**Đáp án:** **codePoints()** nếu yêu cầu là đếm các **Unicode letter code points**, vì chars() có thể tách một ký tự bổ sung thành hai surrogate.
+**Answer:** **codePoints()** when counting **Unicode letter code points**, since chars() splits supplementary characters into two surrogates.
 
-### Bài 10 — Nguồn mutable
+### Exercise 10 — Mutable Source
 
-Nếu StringBuilder bị sửa trong lúc terminal operation đọc một Stream từ builder.codePoints(), có thể dự đoán kết quả nào?
+If a StringBuilder is mutated while a terminal operation reads a Stream from builder.codePoints(), can any result be predicted?
 
-**Đáp án:** không; hợp đồng CharSequence cho biết kết quả không được xác định nếu sequence bị thay đổi trong lúc Stream được đọc. Dùng snapshot **builder.toString()** hoặc kiểm soát việc sửa nguồn.
+**Answer:** no; the CharSequence contract states results are undefined if the sequence changes while the Stream is read. Use a **builder.toString()** snapshot or control source mutations.
 
-### Bài 11 — Hai lần terminal
+### Exercise 11 — Two Terminal Calls
 
-Một IntStream lấy từ text.codePoints() đã gọi count(); có thể gọi lại toArray() trên chính IntStream đó không?
+An IntStream from text.codePoints() already ran count(); can you call toArray() on that same IntStream?
 
-**Đáp án:** không. Tạo Stream mới bằng **text.codePoints()** cho lượt tiếp theo.
+**Answer:** no. Create a fresh Stream via **text.codePoints()** for the next pass.
 
-### Bài 12 — Byte count
+### Exercise 12 — Byte Count
 
-Với String "A" + U+1F600, vì sao UTF-8 bytes có thể nhiều hơn số code points?
+With String "A" + U+1F600, why can UTF-8 bytes exceed the code point count?
 
-**Đáp án:** UTF-8 là encoding nhiều byte cho một code point bổ sung. Ví dụ có **2 code points**, **3 UTF-16 code units**, nhưng **5 UTF-8 bytes**.
+**Answer:** UTF-8 is a multi-byte encoding for supplementary code points. This example has **2 code points**, **3 UTF-16 code units**, and **5 UTF-8 bytes**.
 
-### Bài 13 — Stream<String> từ codePoints
+### Exercise 13 — Stream<String> from codePoints
 
-Để biểu diễn mỗi Unicode code point thành một String riêng, cần dùng cách nào?
+How do you represent each Unicode code point as an individual String?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 List<String> pieces = text.codePoints()
@@ -1055,64 +1055,64 @@ List<String> pieces = text.codePoints()
     .collect(Collectors.toList());
 ~~~
 
-Đây là đoạn minh họa cần import List và Collectors. Cách này giữ được code point bổ sung, khác với cast trực tiếp sang char.
+This illustrative snippet requires importing List and Collectors. It preserves supplementary code points, unlike direct char casting.
 
-### Bài 14 — Code points và giao diện người dùng
+### Exercise 14 — Code Points and UI
 
-Có thể dùng **codePoints().count()** làm độ dài hiển thị của mọi emoji ZWJ hoặc mọi chữ có dấu không?
+Can **codePoints().count()** be used as the display length of every ZWJ emoji or accented character?
 
-**Đáp án:** không. Một grapheme cluster có thể gồm nhiều code points. Nếu ứng dụng cần giới hạn số ký tự hiển thị, cần thuật toán segmentation theo grapheme phù hợp, không chỉ đếm code points.
+**Answer:** no. A grapheme cluster can contain multiple code points. If the application needs to cap visible character count, use proper grapheme segmentation rather than just counting code points.
 
-### Bài 15 — Chọn API
+### Exercise 15 — Choosing the API
 
-Khi nào chỉ dùng String.codePointCount(...) thay vì một IntStream?
+When should you use String.codePointCount(...) instead of an IntStream?
 
-**Đáp án:** khi cần **đếm** code points trong một khoảng String mà không có filter/map/collect. Nếu cần phân loại, biến đổi hoặc tổng hợp theo code point, **codePoints()** là nguồn stream thích hợp.
+**Answer:** when you only need to **count** code points in a String range without filtering, mapping, or collecting. When classifying, transforming, or aggregating by code point, **codePoints()** is the right stream source.
 
-## 24. Checklist khi xử lý text Unicode bằng Stream
+## 24. Checklist for Processing Unicode Text with Streams
 
-**Xác định yêu cầu dữ liệu:**
+**Clarify data requirements:**
 
-- Đang đếm **UTF-16 code units**, **Unicode code points**, **grapheme clusters** hay **UTF-8 bytes**?
-- Dữ liệu có thể chứa surrogate pairs, combining marks hoặc emoji ZWJ không?
-- Source là String immutable hay CharSequence có thể thay đổi?
-- Nếu có dữ liệu UTF-16 lỗi, chính sách là reject, replace hay giữ nguyên?
+- Are you counting **UTF-16 code units**, **Unicode code points**, **grapheme clusters**, or **UTF-8 bytes**?
+- Can the data contain surrogate pairs, combining marks, or ZWJ emojis?
+- Is the source an immutable String or a mutable CharSequence?
+- If malformed UTF-16 appears, is the policy reject, replace, or pass through?
 
-**Chọn API:**
+**Choose the API:**
 
-- chars() khi làm việc với các **char values/code units**.
-- codePoints() khi cần các **Unicode code point values**.
-- codePointCount nếu chỉ đếm trên String.
-- offsetByCodePoints để chuyển vị trí code point về **UTF-16 index**.
-- Character.toChars/appendCodePoint để dựng lại supplementary characters.
-- String.getBytes(StandardCharsets.UTF_8) khi cần byte length thật.
-- Normalizer khi cần quan hệ tương đương chuẩn hóa Unicode, theo hợp đồng dữ liệu.
+- chars() when working with **char values/code units**.
+- codePoints() when needing **Unicode code point values**.
+- codePointCount when merely counting on a String.
+- offsetByCodePoints to translate a code point position to a **UTF-16 index**.
+- Character.toChars/appendCodePoint to reconstruct supplementary characters.
+- String.getBytes(StandardCharsets.UTF_8) when actual byte length is needed.
+- Normalizer when canonical Unicode equivalence is needed under the data contract.
 
-**Kiểm tra an toàn:**
+**Safety checks:**
 
-- Không cast int code point sang char một cách mù quáng.
-- Không coi codePoints() là bộ sửa unpaired surrogate.
-- Không sửa CharSequence mutable trong lúc Stream đang đọc.
-- Không dùng lại IntStream sau terminal operation.
-- Không nhầm Unicode digit/letter classification với validation ASCII-only.
-- Không nhầm code point count với số grapheme clusters.
+- Never blindly cast an int code point to char.
+- Never treat codePoints() as an unpaired-surrogate fixer.
+- Never mutate a mutable CharSequence while a Stream is reading it.
+- Never reuse an IntStream after a terminal operation.
+- Never confuse Unicode digit/letter classification with ASCII-only validation.
+- Never confuse code point count with grapheme cluster count.
 
-**Đánh giá kết quả:**
+**Verify results:**
 
-- Test ASCII đơn giản.
-- Test một code point bổ sung U+1F600.
+- Test plain ASCII.
+- Test a supplementary code point U+1F600.
 - Test composed/decomposed text.
-- Test unpaired high và low surrogate.
-- Test các chỉ số UTF-16 sau một surrogate pair.
-- Test dữ liệu nguồn mutable qua snapshot.
-- Test Unicode bytes nếu dữ liệu được gửi qua mạng hoặc lưu file.
+- Test unpaired high and low surrogates.
+- Test UTF-16 indices following a surrogate pair.
+- Test mutable sources via snapshot.
+- Test Unicode bytes if data travels over a network or is saved to disk.
 
-## Tổng kết
+## Summary
 
-**CharSequence.chars()** và **CharSequence.codePoints()** là hai cách tạo **IntStream từ văn bản** được bổ sung ở Java 8 và vẫn quan trọng trên JDK hiện đại.
+**CharSequence.chars()** and **CharSequence.codePoints()** are two ways to create an **IntStream from text** added in Java 8 and still essential on modern JDKs.
 
-**chars()** phát ra từng **UTF-16 code unit**, được mở rộng thành int. **codePoints()** phát ra từng **Unicode code point**, ghép đúng high/low surrogate pairs thành một giá trị lớn hơn U+FFFF. Vì vậy một ký tự bổ sung có thể tạo **hai phần tử trong chars()** nhưng chỉ **một phần tử trong codePoints()**.
+**chars()** emits each **UTF-16 code unit**, zero-extended to int. **codePoints()** emits each **Unicode code point**, pairing valid high/low surrogate pairs into a single value above U+FFFF. Thus a supplementary character produces **two elements in chars()** yet only **one element in codePoints()**.
 
-Khi xử lý Unicode, hãy phân biệt **code unit**, **code point**, **grapheme cluster** và **byte encoding**. Đừng cast code point lớn sang char, đừng coi codePoints() tự sửa surrogate lỗi, và đừng sửa CharSequence mutable khi Stream đang được đọc. Dùng **Character.toChars**, **appendCodePoint**, **offsetByCodePoints**, **Normalizer** hoặc các công cụ phân đoạn Unicode khi bài toán thật sự yêu cầu.
+When handling Unicode, distinguish **code unit**, **code point**, **grapheme cluster**, and **byte encoding**. Never cast large code points to char, never assume codePoints() repairs invalid surrogates, and never mutate a mutable CharSequence while a Stream is reading it. Use **Character.toChars**, **appendCodePoint**, **offsetByCodePoints**, **Normalizer**, or Unicode segmentation tools whenever the problem genuinely calls for them.
 
-Nếu biết rõ đơn vị mà thuật toán cần thao tác và chọn API cho đúng đơn vị đó, bạn sẽ tránh được nhiều lỗi Unicode tinh vi trong xử lý chuỗi bằng Java Stream.
+Knowing the exact unit your algorithm operates on and picking the API matching that unit prevents many subtle Unicode bugs in Java Stream text processing.

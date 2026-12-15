@@ -1,174 +1,174 @@
-# JIT phân tầng: quan hệ giữa thời gian khởi động và hiệu năng ổn định
+# Tiered JIT: The Relationship Between Startup Time and Steady-State Performance
 
-## 1. Vấn đề: nhanh lúc bắt đầu hay nhanh khi chạy lâu?
+## 1. The Problem: Fast at Startup or Fast Over the Long Run?
 
-Một chương trình Java có thể phản hồi rất nhanh sau khi chạy lâu, nhưng những request đầu tiên lại chậm hơn. Ngược lại, cấu hình chạy tốt ngay khi mới khởi động chưa chắc cho throughput tốt nhất sau vài phút. Đó là một trong các bài toán quan trọng mà **tiered compilation (biên dịch JIT phân tầng)** của HotSpot giải quyết.
+A Java program can respond very fast after running for a while, yet its very first requests are slower. Conversely, a configuration that performs well right at startup may not yield the best throughput a few minutes later. That is one of the central problems solved by HotSpot's **tiered compilation** (tiered JIT compilation).
 
-**Ý chính:** thay vì buộc mọi bytecode phải đi qua một trình tối ưu hóa chuyên sâu ngay từ đầu, HotSpot sử dụng **interpreter**, trình biên dịch **C1** nhanh hơn và trình biên dịch tối ưu sâu **C2** (trên cấu hình HotSpot sử dụng các compiler này), cùng dữ liệu profiling thu thập khi chương trình thực sự chạy. Nhờ đó JVM cân bằng được:
+**Main idea:** instead of forcing all bytecode through an aggressive optimizer right from the start, HotSpot uses an **interpreter**, the faster **C1** compiler, and the deeply optimizing **C2** compiler (in HotSpot configurations using these compilers), along with profiling data collected while the program actually executes. In doing so, the JVM balances:
 
-- **Startup:** thời gian từ khi chạy tiến trình đến khi ứng dụng bắt đầu sẵn sàng làm việc.
-- **Warm-up:** thời gian/lượng công việc cần thiết để các đường chạy nóng được phát hiện, biên dịch và tối ưu hóa.
-- **Steady state:** giai đoạn hành vi hiệu năng tương đối ổn định với cùng loại workload, sau khi những hoạt động như class loading, JIT compilation và khởi tạo cache chính đã lắng xuống.
+- **Startup:** time from process launch until the application becomes ready to work.
+- **Warm-up:** time/work required for hot paths to be detected, compiled, and optimized.
+- **Steady state:** the phase of relatively stable performance behavior under the same workload type, after activities such as class loading, JIT compilation, and primary cache population have settled.
 
-Tiered compilation vẫn là cơ chế hiện hành, **bật mặc định trong HotSpot Server VM thông dụng**. Mặc dù phần này nằm trong chủ đề Java 7 vì tiered compilation xuất hiện từ giai đoạn đó, kiến thức bên dưới tập trung vào **HotSpot/JDK hiện đại (Java 17+)** và công cụ còn được hỗ trợ.
+Tiered compilation remains the current mechanism, **enabled by default in standard HotSpot Server VMs**. Although this topic is placed under Java 7 because tiered compilation emerged around that era, the material below focuses on **modern HotSpot/JDK (Java 17+)** and currently supported tools.
 
-> **Không có bảo đảm rằng “chạy đủ N vòng” thì mọi method đạt C2 hoặc hiệu năng ổn định.** Một phương thức có thể không được biên dịch, được biên dịch nhiều lần, bị deoptimization hoặc tiếp tục thay đổi hiệu năng khi dữ liệu và môi trường chạy thay đổi.
+> **There is no guarantee that “running N iterations” promotes every method to C2 or yields stable performance.** A method might not be compiled, might be compiled multiple times, might be deoptimized, or might continue to vary in performance as data and runtime conditions change.
 
-## 2. Phân biệt ba mốc thời gian thường bị gọi chung là “khởi động”
+## 2. Distinguishing Three Milestones Commonly Lumped Together as “Startup”
 
-| Mốc | Điều được đo | Ví dụ và lưu ý |
+| Milestone | What Is Measured | Examples and Notes |
 | --- | --- | --- |
-| **Process/JVM startup** | Từ khi tiến trình được tạo và JVM khởi tạo đến một mốc trong chương trình | Khởi tạo VM, load/link class, runtime, module, static initializer; đồng hồ đo từ bên ngoài còn bao gồm overhead tạo process |
-| **Application readiness / time to first response** | Đến lúc ứng dụng chấp nhận request hoặc hoàn thành request đầu tiên | Có thể gồm DI container, cấu hình, kết nối DB, HTTP listener, lazy initialization; không đồng nhất với thời gian JIT |
-| **Warm-up to stable service** | Đến khi throughput, latency và hành vi tải tương đối ổn định | JIT compilation, profiling, cache, connection pool, GC, CPU scaling đều có thể góp phần |
+| **Process/JVM startup** | From process creation and JVM initialization to a milestone inside the program | VM initialization, class loading/linking, runtime, modules, static initializers; external wall clocks also include OS process creation overhead |
+| **Application readiness / time to first response** | Until the application accepts requests or completes the first request | May include DI container, config, DB connections, HTTP listener, lazy initialization; not identical to JIT time |
+| **Warm-up to stable service** | Until throughput, latency, and load behavior are relatively stable | JIT compilation, profiling, caches, connection pools, GC, and CPU scaling can all contribute |
 
-**Ví dụ:** một service thông báo “Started” sau 2 giây nhưng request đầu tiên mất 400 ms, còn sau 3 phút p95 latency giảm xuống 40 ms. Không thể quy toàn bộ chênh lệch cho JIT nếu chưa tách các yếu tố như đọc cấu hình, TLS, I/O, pool và caching.
+**Example:** a service logs “Started” after 2 seconds, yet the first request takes 400 ms, while after 3 minutes p95 latency drops to 40 ms. You cannot attribute that entire difference to the JIT without separating factors such as reading configuration, TLS, I/O, pools, and caching.
 
-**Startup thấp** và **steady-state throughput cao** là hai mục tiêu khác nhau. Tiered compilation tìm cách tránh đánh đổi quá mạnh một mục tiêu lấy mục tiêu kia, nhưng mỗi ứng dụng cần chọn ưu tiên theo vòng đời thật.
+**Low startup time** and **high steady-state throughput** are distinct objectives. Tiered compilation tries to avoid trading one away too heavily for the other, though each application must choose priorities based on its actual lifecycle.
 
-## 3. HotSpot làm gì trước khi có code đã tối ưu sâu?
+## 3. What Does HotSpot Do Before Deeply Optimized Code Exists?
 
-Java source được `javac` biên dịch thành **bytecode** trong file `.class`. Khi JVM chạy, bytecode ban đầu có thể được **interpreter** thực thi; JVM ghi nhận thông tin về tần suất gọi method, tần suất chạy vòng lặp và profile của các nhánh/kiểu đối tượng để quyết định biên dịch.
+Java source is compiled by `javac` into **bytecode** in `.class` files. When the JVM runs, bytecode can initially be executed by the **interpreter**; the JVM records method invocation frequency, loop execution frequency, and profiles of branches/object types to guide compilation decisions.
 
-HotSpot có hai compiler quan trọng trong mô hình tiered truyền thống:
+HotSpot has two key compilers in the traditional tiered model:
 
-1. **C1:** biên dịch nhanh, tạo native code sớm; một số mức C1 còn chứa instrumentation để thu thập profile.
-2. **C2:** tối ưu chuyên sâu hơn, thường tốn CPU/thời gian biên dịch hơn; có thể sử dụng profile đã thu thập để tối ưu những đường chạy thường xảy ra.
+1. **C1:** compiles quickly and produces native code early; certain C1 levels also include instrumentation to collect profiles.
+2. **C2:** optimizes more deeply and generally takes more CPU/compilation time; can use collected profiles to optimize frequently taken paths.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ```text
                          Java bytecode
                                 |
                                 v
-                     Interpreter (bắt đầu)
+                     Interpreter (starts)
                                 |
-               quan sát lượt gọi / vòng lặp / kiểu
+               observes calls / loops / types
                                 |
-                   policy chọn biên dịch
+                   policy selects compile
                         /               \
                        v                 v
-                   C1 code           trực tiếp C2
-                (nhanh hơn để       (tùy policy,
-                 có code sớm)        trường hợp)
+                   C1 code           direct to C2
+                (faster to get     (policy-dependent,
+                 early code)        certain cases)
                        |
-           chạy và thu thập thêm profile
+           runs and collects more profile
                        |
                        v
                   C2 optimized code
                        |
-               guard/assumption sai?
+               guard/assumption fails?
                        |
                        v
-              deoptimization -> tiếp tục và có thể biên dịch lại
+              deoptimization -> continue and possibly recompile
 ```
 
-Đây là **lược đồ**, không bắt buộc mọi method đi đúng một chuỗi tuyến tính. Bộ chính sách compilation có thể chuyển cấp, biên dịch ở một tier nhất định hoặc không biên dịch nếu method không đủ nóng. Inlining có thể khiến một method “xuất hiện” bên trong code biên dịch của method gọi, thay vì có một bản mã máy riêng dễ thấy trong log.
+This is a **schematic**, not a requirement that every method follow a strict linear chain. Compilation policy can promote levels, compile at a particular tier, or skip compilation if a method is not hot enough. Inlining can also make a method “appear” inside the compiled code of its caller rather than having a distinct native code entry easily spotted in logs.
 
-### Tại sao không dùng C2 ngay cho mọi method?
+### Why Not Use C2 Immediately for Every Method?
 
-C2 có thể tạo native code chất lượng cao nhưng cần phân tích và tối ưu. Việc biên dịch tất cả method lúc startup làm tiêu tốn CPU, bộ nhớ/code cache và thời gian, trong khi nhiều method chỉ chạy một vài lần. Dữ liệu profiling thực tế còn giúp C2 biết nhánh/kiểu nào thường gặp để tối ưu hiệu quả hơn.
+C2 can produce high-quality native code, but it requires analysis and optimization work. Compiling all methods at startup consumes CPU, memory/code cache, and time, while many methods run only a few times. Actual runtime profiling data also tells C2 which branches and types are common so it can optimize more effectively.
 
-C1 giúp những method được gọi thường xuyên thoát sớm khỏi tốc độ interpreter, đồng thời cung cấp dữ liệu cho quyết định tối ưu sâu hơn. Như vậy, ứng dụng có thể đạt hiệu năng hữu ích sớm mà vẫn có cơ hội đạt throughput cao khi chạy lâu.
+C1 lets frequently called methods escape interpreter speed early while supplying data for deeper optimization decisions. Consequently, the application achieves useful performance early while preserving the ability to reach high throughput over long runs.
 
-## 4. Các mức biên dịch trong HotSpot tiered
+## 4. Compilation Levels in Tiered HotSpot
 
-Một sơ đồ **tham khảo cho HotSpot C1/C2** thường dùng năm execution level:
+A **reference model for HotSpot C1/C2** commonly uses five execution levels:
 
-| Level | Engine | Điểm chính |
+| Level | Engine | Key Point |
 | ---: | --- | --- |
-| **0** | Interpreter | Thực thi bytecode, có thể thu thập dữ liệu thực thi |
-| **1** | C1, tối ưu cơ bản, không profiling bổ sung | Native code sớm khi policy không cần thu thêm profile cho đường chạy đó |
-| **2** | C1 với profiling giới hạn | Số liệu invocation và backedge; overhead profiling thấp hơn cấp đầy đủ |
-| **3** | C1 với profiling đầy đủ hơn | Thu thập profile để hỗ trợ tối ưu sâu |
-| **4** | C2 | Native code tối ưu chuyên sâu, có thể dùng profile đã quan sát |
+| **0** | Interpreter | Executes bytecode; can collect runtime data |
+| **1** | C1, basic optimizations, no extra profiling | Early native code when policy needs no further profile for that path |
+| **2** | C1 with limited profiling | Invocation and backedge counts; lower profiling overhead than full level |
+| **3** | C1 with fuller profiling | Collects profiles to support deep optimization |
+| **4** | C2 | Deeply optimized native code; can leverage observed profiles |
 
-**C1** phụ trách các cấp 1–3, **C2** phụ trách cấp 4 trong mô hình HotSpot truyền thống. Đường đi điển hình có thể là **0 → 3 → 4**, nhưng **không phải quy luật bắt buộc**. Khi hàng đợi C1/C2, thời gian chạy và độ nóng khác nhau, HotSpot có thể chọn đường đi khác. Đây là mô tả của một triển khai JVM: không phải đặc tả Java Language Specification và không có API Java SE để một ứng dụng yêu cầu mọi method phải lên cấp 4.
+**C1** handles levels 1–3, and **C2** handles level 4 in the traditional HotSpot model. A typical path can be **0 → 3 → 4**, though **it is not a mandatory rule**. When C1/C2 queues, runtime duration, and hotness vary, HotSpot can choose other paths. This describes a JVM implementation: it is not part of the Java Language Specification, and there is no Java SE API for an application to demand that every method reach level 4.
 
-### Hai dạng “nóng” thường kích hoạt compiler
+### Two Kinds of “Hotness” That Commonly Trigger Compilation
 
-- **Method invocation:** phương thức được gọi nhiều lần.
-- **Loop backedge:** một vòng lặp chạy nhiều lần, ngay cả khi method chỉ được gọi rất ít lần.
+- **Method invocation:** a method is called many times.
+- **Loop backedge:** a loop executes many iterations, even if the enclosing method is invoked very few times.
 
-Với loop dài, HotSpot có thể sử dụng **on-stack replacement (OSR)** để chuyển phần thực thi của vòng lặp đang chạy từ interpreter/code cũ sang một phiên bản biên dịch tại vị trí phù hợp, thay vì phải chờ method kết thúc và được gọi lại. Việc xuất hiện bản OSR trong compilation log không đồng nghĩa cả method đã luôn chạy bằng C2 từ lúc vào method.
+For long loops, HotSpot can use **on-stack replacement (OSR)** to transition execution of a running loop from the interpreter or older code to a compiled version at an appropriate point, rather than waiting for the method to return and be called again. Seeing an OSR entry in the compilation log does not mean the entire method has always run in C2 from method entry.
 
-## 5. Quan hệ giữa startup, warm-up và throughput ổn định
+## 5. Relationship Between Startup, Warm-Up, and Steady-State Throughput
 
-### 5.1. Ở những request đầu tiên
+### 5.1. During the First Requests
 
-JVM vừa khởi động cần load/link class, chạy khởi tạo tĩnh, cấp phát đối tượng và xây dựng dữ liệu runtime. Nhiều đường mã vẫn đang được interpreter thực thi hoặc mới có C1 code. Một số profile chưa đủ để compiler thực hiện các tối ưu dựa trên hành vi thực tế.
+A freshly started JVM must load/link classes, run static initializers, allocate objects, and build runtime metadata. Many paths are still executed by the interpreter or only have C1 code. Some profiles are not yet rich enough for the compiler to apply optimizations based on real behavior.
 
-Do đó request đầu tiên có thể chịu:
+Hence the first requests may incur:
 
-- cost khởi tạo framework và tài nguyên ngoài (database, DNS, TLS, disk);
-- công việc class loading và initialization;
-- thời gian interpreter/C1 chạy code nóng;
-- chi phí CPU của JIT compilation chạy song song;
-- cache và pool chưa được điền đủ dữ liệu.
+- framework initialization cost and external resources (database, DNS, TLS, disk);
+- class loading and initialization work;
+- interpreter/C1 execution time on hot code;
+- CPU cost of JIT compilation running concurrently;
+- caches and pools not yet populated.
 
-**Kết luận:** C1 giúp tăng tốc giai đoạn sớm, nhưng không có công thức cố định “startup giảm X%” hay “request đầu tiên nhanh Y lần”. Tỷ lệ phụ thuộc workload, bản JDK, CPU, deployment và môi trường.
+**Conclusion:** C1 helps accelerate early execution, yet there is no fixed formula like “startup improves by X%” or “first request is Y times faster.” Ratios depend on workload, JDK version, CPU, deployment, and environment.
 
-### 5.2. Khi JVM ấm lên
+### 5.2. As the JVM Warms Up
 
-Khi request/loop lặp lại, JVM thu thập profile, đưa các method nóng vào hàng đợi biên dịch và cài code mới. Những tối ưu thường thấy ở C2 bao gồm:
+As requests/loops repeat, the JVM gathers profiles, enqueues hot methods for compilation, and installs new code. Common optimizations seen in C2 include:
 
-- **Inlining:** thay call bằng thân method trong những trường hợp được đánh giá có lợi.
-- **Loop optimization:** cải thiện cách tổ chức vòng lặp, loại bỏ phần kiểm tra dư thừa khi đủ điều kiện.
-- **Escape analysis:** phân tích phạm vi sống của đối tượng để hỗ trợ scalar replacement và loại bỏ một số cấp phát/đồng bộ không cần thiết khi hợp lệ.
-- **Speculative optimization:** tận dụng profile kiểu/nhánh thường gặp kèm guard để vẫn duy trì tính đúng đắn nếu giả định thay đổi.
+- **Inlining:** replacing a call with the callee body when judged beneficial.
+- **Loop optimization:** improving loop structure and eliminating redundant checks when conditions allow.
+- **Escape analysis:** analyzing object lifetime scope to enable scalar replacement and eliminate unnecessary allocations or synchronization when valid.
+- **Speculative optimization:** exploiting common type/branch profiles paired with guards to preserve correctness if assumptions change.
 
-JIT có thể chạy trên compiler threads trong khi application threads vẫn phục vụ request. Điều này tốt cho khả năng phản hồi liên tục, nhưng khiến **CPU utilization lúc warm-up** có thể cao hơn mức steady state. Nếu container bị giới hạn CPU, compiler threads còn tranh CPU với application threads và có thể làm độ trễ request tăng trong một khoảng thời gian.
+The JIT can run on compiler threads while application threads continue serving requests. This helps ongoing responsiveness, though **CPU utilization during warm-up** can be higher than at steady state. If a container is CPU-throttled, compiler threads also compete with application threads for CPU and can temporarily increase request latency.
 
-### 5.3. Khi hệ thống tương đối ổn định
+### 5.3. Once the System Is Relatively Stable
 
-Khi các hot paths đã được biên dịch phù hợp, cache và pool đã ổn định, ứng dụng có thể đạt **throughput cao hơn** và **chi phí CPU trên mỗi request thấp hơn** so với giai đoạn đầu.
+Once hot paths are appropriately compiled and caches and pools stabilize, the application can achieve **higher throughput** and **lower CPU cost per request** than during the initial phase.
 
-Tuy nhiên **steady state không đồng nghĩa JVM đã dừng biên dịch hoàn toàn**. Hot path mới, dữ liệu mới, class mới, class unloading, deoptimization hoặc phương thức vừa trở nên hot có thể làm JIT tiếp tục hoạt động.
+However, **steady state does not mean the JVM has stopped compiling altogether**. New hot paths, new data, newly loaded classes, class unloading, deoptimization, or methods newly becoming hot can keep the JIT active.
 
-Một thay đổi tỷ lệ request từ 90% đọc sang 90% ghi có thể làm giả định về “code đã ấm” không còn đúng với workload mới. Vì thế, throughput ổn định phải được phát biểu **gắn với phân phối workload đang đo**, chứ không phải trạng thái bất biến của toàn JVM.
+A shift in request mix from 90% reads to 90% writes can invalidate previous assumptions about “warmed-up code” under the new workload. Thus steady-state throughput must be stated **relative to the measured workload distribution**, not as an immutable property of the entire JVM.
 
-## 6. Đánh đổi giữa biên dịch sớm và tối ưu sâu
+## 6. Trade-offs Between Early Compilation and Deep Optimization
 
-| Chiến lược/hiện tượng | Startup và warm-up | Khi chạy dài | Chi phí/rủi ro |
+| Strategy / Phenomenon | Startup and Warm-Up | Long Running | Costs / Risks |
 | --- | --- | --- | --- |
-| **Interpreter lâu hơn** | Ít chi phí JIT biên dịch ban đầu | Method nóng thường chậm hơn native code đã tối ưu | Tốn CPU để thực thi bytecode |
-| **C1 ra code sớm** | Có thể tăng tốc khi ứng dụng còn đang warm-up | Có thể chưa tối ưu như C2 | Phải biên dịch, có profiling overhead ở các cấp tương ứng |
-| **C2 cho hot methods** | Có thể cần thời gian lấy profile/chờ compiler | Có tiềm năng throughput cao hơn và latency trên hot path tốt hơn | CPU biên dịch và code cache lớn hơn |
-| **Tiered mặc định** | Tự cân bằng tốc độ có code, dữ liệu profile, tài nguyên compiler | Cho phép tiến đến C2 ở các path đáng đầu tư | Hành vi động, không phải mọi method đi đủ cấp |
-| **Chỉ cho chạy C1 trong một thí nghiệm** | Có thể giảm thời gian warm-up ở một số workload | Có thể mất một số tối ưu sâu của C2 | Kết quả tùy workload, bản JVM |
-| **Bắt interpreter-only để đối chứng** | Tránh JIT biên dịch | Thường kém rõ trên code CPU-bound | Không đại diện cấu hình production bình thường |
+| **Interpreting longer** | Little upfront JIT compilation cost | Hot methods are typically slower than optimized native code | Spends CPU interpreting bytecode |
+| **Early C1 code** | Can speed up while the app is warming up | May not be as optimized as C2 | Requires compilation; incurs profiling overhead at corresponding levels |
+| **C2 for hot methods** | May take time to gather profiles / wait for compiler | Potential for higher throughput and better hot-path latency | Higher compiler CPU and code cache footprint |
+| **Default tiered** | Balances time-to-code, profile data, and compiler resources | Allows paths worth investing in to advance to C2 | Dynamic behavior; not every method passes through all levels |
+| **C1-only in an experiment** | May shorten warm-up on some workloads | May lose deep C2 optimizations | Results depend on workload and JVM build |
+| **Forcing interpreter-only as a control** | Avoids JIT compilation | Typically markedly slower on CPU-bound code | Not representative of normal production configuration |
 
-Tùy loại ứng dụng, **thời gian trả về lần đầu** có thể quan trọng hơn throughput sau 10 phút. Ví dụ CLI tồn tại 200 ms khác đáng kể so với backend phục vụ hàng triệu request trong nhiều ngày.
+Depending on the application, **time to first response** may matter more than throughput after 10 minutes. For instance, a CLI existing for 200 ms differs dramatically from a backend serving millions of requests over days.
 
-### Ba bối cảnh ứng dụng
+### Three Application Contexts
 
-**CLI chạy ngắn:** nếu tiến trình chỉ tồn tại 1–2 giây, có thể thoát trước khi một số tối ưu sâu có cơ hội bù lại chi phí JIT. Hãy đo cả *thời gian tiến trình chạy hoàn tất*, trong điều kiện cold/hot OS cache phù hợp.
+**Short-lived CLI:** if a process lives only 1–2 seconds, it may exit before some deep optimizations can amortize JIT cost. Measure total *process completion time*, under appropriate cold/hot OS cache conditions.
 
-**API service sống lâu:** startup có thể chiếm tỷ lệ nhỏ trong tổng runtime, còn steady-state throughput, p95/p99 request latency, CPU và GC được ưu tiên. Nhưng deployment rolling hoặc autoscaling vẫn đặt ra yêu cầu mới: pod phải sẵn sàng nhanh, và request đầu tiên sau scale-out không được gây lỗi latency lớn.
+**Long-lived API service:** startup may represent a tiny fraction of total runtime, while steady-state throughput, p95/p99 request latency, CPU, and GC dominate priorities. Still, rolling deployments and autoscaling introduce new demands: pods must become ready quickly, and initial requests after scale-out must not cause severe latency spikes.
 
-**Serverless/scale-to-zero:** cold start xảy ra thường xuyên hơn; giảm class loading, initialization và chuẩn bị sớm tài nguyên có thể hữu ích cùng với tuning JIT. Cần đo thời gian từ request kích hoạt đến response thực, không chỉ thời gian JVM in một dòng “main started”.
+**Serverless / scale-to-zero:** cold starts happen much more frequently; reducing class loading, initialization, and eager resource setup can help alongside JIT tuning. Measure time from trigger request to actual response, not just when the JVM prints “main started.”
 
-## 7. Deoptimization: vì sao đã nhanh vẫn có thể chậm lại?
+## 7. Deoptimization: Why Can Fast Code Slow Down Again?
 
-C2 có thể tối ưu dựa trên profile mà JVM quan sát được. Chẳng hạn trong một giai đoạn, một interface có đúng một loại implementation; trình biên dịch có thể inline nhánh phổ biến và chèn kiểm tra để bảo đảm tính đúng đắn. Khi runtime gặp trường hợp khác giả định, **deoptimization** có thể chuyển việc thực thi về dạng an toàn hơn và JVM có thể biên dịch lại sau đó.
+C2 can optimize based on profiles observed by the JVM. For instance, during one period an interface has only one implementation; the compiler can inline that common branch and insert a check to ensure correctness. When runtime encounters a case breaking that assumption, **deoptimization** can transfer execution back to a safer form, and the JVM may recompile later.
 
-Chuỗi ví dụ:
+Example sequence:
 
 ```text
-Warm-up: 99% calls là type A
-    -> C2 tối ưu đường A
-    -> request chuyển sang 50% type B
-    -> guard có thể thất bại, deoptimization/recompile
-    -> latency tạm thời tăng rồi ổn định lại
+Warm-up: 99% of calls are type A
+    -> C2 optimizes path A
+    -> requests shift to 50% type B
+    -> guard may fail, triggering deoptimization/recompile
+    -> latency rises temporarily, then stabilizes again
 ```
 
-Đây là **tình huống minh họa**, không khẳng định JVM sẽ deopt trong mọi lần phân phối kiểu thay đổi. Compilation, OSR và deoptimization là lý do không nên suy luận rằng “ổn định” nghĩa là hiệu năng một chiều tăng mãi.
+This is an **illustrative scenario**, not a claim that the JVM deoptimizes on every change in type distribution. Compilation, OSR, and deoptimization are reasons why “stability” should not be interpreted as monotonically increasing performance forever.
 
-## 8. Ví dụ Java 17+: quan sát các batch từ sớm đến muộn
+## 8. Java 17+ Example: Observing Early to Late Batches
 
-Ví dụ chạy độc lập dưới đây gọi lặp lại một method CPU-bound, đo thời gian từng batch bằng `System.nanoTime()` và giữ kết quả trong một biến `volatile` để JVM phải bảo toàn tác động quan sát được. Nó giúp **nhìn sự thay đổi theo thời gian**, nhưng không đủ để kết luận chính xác thời điểm đạt C2 hoặc tạo một microbenchmark khoa học.
+The standalone example below repeatedly calls a CPU-bound method, times each batch with `System.nanoTime()`, and stores the result in a `volatile` field so the JVM must preserve observable effects. It helps **observe changes over time**, though it is insufficient to pinpoint exact C2 transition times or serve as a scientific microbenchmark.
 
-Lưu file **`TieredWarmupDemo.java`**:
+Save as **`TieredWarmupDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -210,107 +210,107 @@ public class TieredWarmupDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 TieredWarmupDemo.java
 java TieredWarmupDemo
 ```
 
-Cấu trúc stdout gồm 12 dòng `Batch XX: ... ms`, rồi hai dòng cuối **chính xác**:
+The stdout consists of 12 `Batch XX: ... ms` lines followed by these two **exact** final lines:
 
 ```text
 Completed batches: 12
 Result preserved: true
 ```
 
-Thời gian trên mỗi batch thay đổi theo CPU, JDK, scheduler, compiler threads, hệ thống và việc JVM đã biên dịch method nào. **Không được bịa một dãy số thời gian cố định** cho máy khác. Một batch sau nhanh hơn batch đầu có thể là kết quả của JIT, cache CPU và nhiều yếu tố khác; không đủ bằng chứng để nói chỉ C2 gây ra thay đổi.
+Per-batch timings vary with CPU, JDK, OS scheduler, compiler threads, system state, and which methods the JVM compiled. **Do not invent a fixed sequence of timings** for other machines. Later batches running faster than early ones can result from JIT compilation, CPU caches, and other factors; that alone is insufficient proof that only C2 caused the change.
 
-### So sánh ba cách chạy
+### Comparing Three Execution Modes
 
-Để xem đường chạy compilation thực tế, chạy:
+To view actual compilation activity, run:
 
 ```bash
 java -XX:+PrintCompilation TieredWarmupDemo
 ```
 
-Log sẽ có những dòng mô tả method được biên dịch, đôi khi có cấp compiler hoặc đánh dấu OSR (tùy bản HotSpot). Số dòng và thứ tự là **không cố định**, vì JVM có thể biên dịch cả lớp thư viện và chính chương trình.
+Logs contain lines describing compiled methods, sometimes including compiler level or OSR markers (depending on the HotSpot build). Line count and ordering are **not fixed**, because the JVM may compile standard library classes alongside the program itself.
 
-Đối chứng interpreter-only:
+Interpreter-only control:
 
 ```bash
 java -Xint TieredWarmupDemo
 ```
 
-`-Xint` tắt JIT để chạy bytecode bằng interpreter, thích hợp làm **đối chứng chẩn đoán**. Nó thường làm công việc lặp CPU chậm hơn; không nên dùng mặc định cho môi trường production.
+`-Xint` disables the JIT to run bytecode in the interpreter, making it suitable as a **diagnostic baseline**. It generally slows down repetitive CPU work and should not be used by default in production.
 
-Thử nghiệm chính sách giới hạn cấp compiler (trên HotSpot hỗ trợ cờ này):
+Testing a policy capping compiler levels (on HotSpot builds supporting this flag):
 
 ```bash
 java -XX:TieredStopAtLevel=1 TieredWarmupDemo
 ```
 
-Cấu hình này hạn chế việc nâng cấp compiler lên tier cao hơn trong HotSpot hỗ trợ `TieredStopAtLevel`. Nó **có thể** giúp một số ứng dụng ngắn hạn giảm chi phí biên dịch, nhưng cũng **có thể** làm giảm hiệu năng ổn định vì không đạt C2. Đây là cờ **triển khai HotSpot**, không được bảo đảm trên mọi JVM; thử và kiểm tra bằng `java -XX:+PrintFlagsFinal -version` cho đúng runtime.
+This configuration restricts promotion to higher compiler tiers in HotSpot builds supporting `TieredStopAtLevel`. It **may** reduce compilation cost for some short-lived apps, yet it **may** also reduce steady-state performance by preventing C2 optimizations. This is a **HotSpot implementation flag**, not guaranteed on every JVM; test and verify with `java -XX:+PrintFlagsFinal -version` for your exact runtime.
 
-**Lưu ý về thời điểm đo:** chương trình in thời gian batch chỉ sau khi `main` bắt đầu, **không đo thời gian tạo process, JVM startup hay thời gian ứng dụng service thật sẵn sàng**. Vì vậy không dùng các số batch để kết luận “JVM khởi động trong 3 ms”.
+**Timing scope note:** the program prints batch timings only after `main` begins; it **does not measure process creation, JVM startup, or real service readiness time**. Therefore, do not use batch timings to claim “the JVM started in 3 ms.”
 
-## 9. Tách chi phí JVM startup và JIT warm-up trong phép đo
+## 9. Separating JVM Startup Cost and JIT Warm-Up in Measurements
 
-Muốn đánh giá mối quan hệ giữa hai giai đoạn, thiết kế phép đo tách biệt.
+To evaluate the relationship between the two phases, design measurements that separate them.
 
-### 9.1. Đo cold start
+### 9.1. Measuring Cold Start
 
-Chạy **nhiều tiến trình mới**, mỗi tiến trình là một lần đo. Với ứng dụng thật, mốc kết thúc là readiness signal hoặc response đầu tiên. Ghi nhận:
+Launch **multiple fresh processes**, each serving as one measurement. For real applications, the endpoint is a readiness signal or the first response. Record:
 
-- thời gian từ launch đến readiness;
-- thời gian từ launch đến first successful request;
-- p50/p95 của nhiều cold starts;
-- tình trạng page cache, JDK version, CPU/memory limit và kích thước image/heap;
-- số class được load, phân tích khi class loading/initialization chiếm nhiều thời gian.
+- time from launch to readiness;
+- time from launch to first successful request;
+- p50/p95 across multiple cold starts;
+- OS page cache state, JDK version, CPU/memory limits, and image/heap size;
+- number of loaded classes, analyzing when class loading/initialization takes significant time.
 
-Đối với ứng dụng CLI, công cụ bên ngoài như `/usr/bin/time` trên hệ điều hành có hỗ trợ có thể cho biết tổng wall-clock time:
+For CLI applications, external tools like `/usr/bin/time` on supporting OSes report total wall-clock time:
 
 ```bash
 /usr/bin/time -p java TieredWarmupDemo
 ```
 
-Trên Windows PowerShell, có thể sử dụng:
+On Windows PowerShell, you can use:
 
 ```powershell
 Measure-Command { java TieredWarmupDemo | Out-Null }
 ```
 
-Hai lệnh đo **thời gian tiến trình của chính chương trình demo**, không tự tạo API readiness. Chúng bao gồm toàn bộ thực thi 12 batch, vì vậy không nên đặt tên kết quả là “chỉ thời gian JVM khởi tạo”. Với backend, cần một harness đợi readiness/request cụ thể.
+Both commands measure **the process duration of the demo program itself**; they do not synthesize a readiness API. They include executing all 12 batches, so the output should not be labeled “JVM initialization time only.” For backends, use an external harness waiting on readiness or actual requests.
 
-### 9.2. Đo steady-state throughput/latency
+### 9.2. Measuring Steady-State Throughput and Latency
 
-Để đo code nóng, chạy **warm-up có kiểm soát** với workload đại diện, sau đó mới đo lường. Đo ít nhất:
+To measure hot code, run a **controlled warm-up** with a representative workload before measuring. Measure at least:
 
-- throughput (ops/s hoặc requests/s);
-- trung vị và p95/p99 latency;
-- CPU usage, quota throttling nếu có, allocation/GC activity;
-- compilation activity, code cache và deoptimization nếu nghi ngờ JIT ảnh hưởng;
-- throughput khi service đã duy trì tải đủ lâu.
+- throughput (ops/s or requests/s);
+- median and p95/p99 latency;
+- CPU usage, quota throttling if applicable, and allocation/GC activity;
+- compilation activity, code cache, and deoptimization if JIT effects are suspected;
+- throughput once the service has sustained load long enough.
 
-**Đừng chọn “warm-up 10.000 calls” theo cảm tính.** Một method được gọi 10.000 lần có thể trở nên hot, nhưng service còn hàng nghìn đường mã khác; method rất ngắn, không có loop hoặc nhiều request path có thể ấm khác nhau.
+**Do not pick “warm up for 10,000 calls” by guesswork.** One method called 10,000 times may become hot, but a service has thousands of other code paths; very short methods, loop-free methods, or distinct request paths warm up differently.
 
-### 9.3. Kiểm tra warm-up đã ổn định chưa
+### 9.3. Checking Whether Warm-Up Has Stabilized
 
-Ví dụ, chia tải thành các cửa sổ 30 giây hoặc 1 phút rồi xem:
+For example, split load into 30-second or 1-minute windows and check:
 
-1. Throughput và latency của các cửa sổ cuối có còn thay đổi đáng kể không?
-2. CPU compilation và sự kiện compile/deopt có giảm hay vẫn cao?
-3. GC đã đạt chu kỳ tương đối đại diện chưa?
-4. Cache và connection pool đã có trạng thái giống production chưa?
-5. Khi workload chuyển pha, kết quả có còn đúng không?
+1. Are throughput and latency in the later windows still shifting significantly?
+2. Have compiler CPU usage and compile/deopt events subsided or are they still high?
+3. Has GC reached a relatively representative cycle?
+4. Have caches and connection pools reached production-like state?
+5. When the workload shifts phases, do results still hold?
 
-Không yêu cầu đường biểu đồ phải hoàn toàn phẳng; luôn có noise. Mục tiêu là **so sánh các phương án dưới cùng điều kiện**, có nhiều lần chạy độc lập và thể hiện sai số/độ biến thiên.
+Charts do not have to be completely flat; noise is always present. The goal is to **compare alternatives under identical conditions**, across multiple independent runs, reporting variance.
 
-## 10. Dùng JMH để đo method đã warm-up
+## 10. Using JMH to Measure Warmed-Up Methods
 
-Tự gọi `System.nanoTime()` trong một vòng lặp dễ sai vì JIT có thể inline, loại bỏ tính toán không quan sát được, constant-fold hoặc thay đổi cách tối ưu qua từng lượt. **Java Microbenchmark Harness (JMH)** là công cụ benchmark mã Java/JVM do OpenJDK duy trì; nó hỗ trợ warm-up iterations, measurement iterations, fork mới và quản lý kết quả.
+Calling `System.nanoTime()` manually inside a loop is error-prone because the JIT can inline, eliminate unobservable computations, constant-fold, or change optimizations across iterations. **Java Microbenchmark Harness (JMH)** is the Java/JVM benchmarking tool maintained by OpenJDK; it provides warm-up iterations, measurement iterations, fresh process forks, and result consumption.
 
-Đoạn sau là **class benchmark dùng JMH, không phải chương trình độc lập có thể chạy bằng `javac` mà không có dependency JMH**:
+The snippet below is a **JMH benchmark class, not a standalone program you can run with `javac` without JMH dependencies**:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -346,152 +346,152 @@ public class TieredJmhBenchmark {
 }
 ```
 
-JMH runner và dependencies (bao gồm annotation processor `jmh-generator-annprocess`) phải được cấu hình đúng theo hướng dẫn của phiên bản JMH sử dụng. Các annotation trên có ý nghĩa:
+The JMH runner and dependencies (including the `jmh-generator-annprocess` annotation processor) must be configured according to the JMH version in use. The annotations mean:
 
-- `@Warmup`: những iteration chạy trước measurement để JVM có cơ hội biên dịch và ổn định.
-- `@Measurement`: những iteration được lấy số liệu chính.
-- `@Fork(3)`: dùng các JVM fork độc lập để giảm phụ thuộc vào lịch sử một process.
-- `@Param`: thử nhiều kích thước công việc; kết quả của mỗi giá trị cần đọc riêng.
-- Giá trị trả về của benchmark được JMH xử lý để hạn chế một số hình thức dead-code elimination.
+- `@Warmup`: iterations run before measurement so the JVM has an opportunity to compile and stabilize.
+- `@Measurement`: iterations from which primary metrics are collected.
+- `@Fork(3)`: runs independent JVM forks to reduce dependence on a single process's history.
+- `@Param`: tests multiple work sizes; results for each value should be read separately.
+- The benchmark's return value is consumed by JMH to curb forms of dead-code elimination.
 
-**Giới hạn:** JMH đo microbenchmark ở steady state theo cấu hình, **không mặc nhiên đo startup của service**. Để đánh giá end-to-end startup, cần harness bên ngoài tạo tiến trình và theo dõi readiness. Không suy luận "method có ns/op thấp" có nghĩa ứng dụng sẽ sẵn sàng nhanh hơn.
+**Limitation:** JMH measures microbenchmarks at steady state as configured; it **does not inherently measure service startup**. To evaluate end-to-end startup, use an external harness spawning processes and monitoring readiness. Do not infer that “a method with low ns/op” implies the application will become ready faster.
 
-## 11. Công cụ quan sát JIT hiện hành
+## 11. Current JIT Observation Tools
 
-| Công cụ/cờ | Dùng để làm gì | Điều cần nhớ |
+| Tool / Flag | Purpose | Things to Remember |
 | --- | --- | --- |
-| `-XX:+PrintCompilation` | In thông tin method compilation | Giúp xem method được biên dịch khi nào/cấp nào; log không phải số liệu throughput |
-| `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining` | Hiển thị các quyết định inlining | Output lớn, có thể ảnh hưởng phép đo; dùng khi điều tra |
-| `-Xlog:class+load=info` | Theo dõi class loading | Hỗ trợ phân biệt startup do load class với JIT warm-up |
-| `-Xlog:gc=info` | Theo dõi GC | Độ trễ/throughput cũng bị GC ảnh hưởng |
-| `-XX:StartFlightRecording=filename=jit.jfr,settings=profile,dumponexit=true` | Thu Java Flight Recorder (JFR) trên JDK hỗ trợ | Phân tích CPU, allocation, JIT và các event có sẵn bằng JDK Mission Control hoặc công cụ đọc JFR |
-| `-XX:+PrintFlagsFinal -version` | Xem cờ JVM hiện hành và giá trị mặc định/thực tế | Xác minh các cờ trước khi benchmark, vì JDK/vendor có thể khác nhau |
+| `-XX:+PrintCompilation` | Prints method compilation events | Shows when/at what level methods compile; log is not a throughput metric |
+| `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining` | Displays inlining decisions | Large output, can affect measurements; use during investigation |
+| `-Xlog:class+load=info` | Tracks class loading | Helps separate class-loading startup cost from JIT warm-up |
+| `-Xlog:gc=info` | Tracks GC | Latency/throughput are also affected by GC |
+| `-XX:StartFlightRecording=filename=jit.jfr,settings=profile,dumponexit=true` | Captures Java Flight Recorder (JFR) on supporting JDKs | Analyze CPU, allocations, JIT, and available events with JDK Mission Control or JFR CLI tools |
+| `-XX:+PrintFlagsFinal -version` | Prints current JVM flags and default/effective values | Verify flags before benchmarking, as JDK/vendors may differ |
 
-Ví dụ khởi động chương trình với JFR:
+Example launching the program with JFR:
 
 ```bash
 java -XX:StartFlightRecording=filename=jit.jfr,settings=profile,dumponexit=true TieredWarmupDemo
 ```
 
-Kết quả là file `jit.jfr` khi runtime hỗ trợ JFR; bản ghi có thể chứa thông tin nhạy cảm của ứng dụng thật, nên bảo quản theo quy trình nội bộ. Cấu hình `profile` tạo overhead quan sát; khi so sánh hiệu năng, dùng cùng chế độ profiling hoặc tách riêng các lần thu profile với các lần benchmark chính.
+This produces `jit.jfr` when the runtime supports JFR; recordings can contain sensitive data from real applications, so handle them according to internal policies. The `profile` configuration adds observation overhead; when comparing performance, use identical profiling settings or separate profile-capture runs from primary benchmark runs.
 
-JFR, `PrintCompilation` và GC log là nguồn **bổ trợ**: chúng mô tả hành vi hệ thống trong một lần chạy. Nên phối hợp với số liệu p95/p99, throughput, RSS và CPU thì mới kết luận được tối ưu startup có làm xấu steady-state hay không.
+JFR, `PrintCompilation`, and GC logs are **complementary** sources: they describe system behavior within a run. Combine them with p95/p99, throughput, RSS, and CPU metrics before concluding whether a startup optimization degraded steady-state performance.
 
-## 12. Trình biên dịch JIT và bộ nhớ: code cache
+## 12. JIT Compilers and Memory: The Code Cache
 
-Native code do JIT tạo ra nằm trong **code cache** của HotSpot. Tiered compilation có thể tạo nhiều phiên bản mã máy cho một method qua các cấp khác nhau, kèm profiling data, nên có chi phí bộ nhớ và công việc quản lý code.
+Native code generated by the JIT lives in HotSpot's **code cache**. Tiered compilation can generate multiple machine-code versions of a method across tiers along with profiling data, incurring memory footprint and code-management work.
 
-HotSpot hỗ trợ **segmented code cache** trên các cấu hình thích hợp, tách phần non-method, profiled và non-profiled code để quản lý hiệu quả hơn. Nếu code cache bị giới hạn và bị áp lực, JVM có thể gặp khó khăn trong việc tiếp tục biên dịch; điều này ảnh hưởng kết quả hiệu năng và cần được chẩn đoán bằng thông tin runtime thực tế.
+HotSpot supports a **segmented code cache** on appropriate configurations, separating non-method, profiled, and non-profiled code regions for better management. If the code cache is constrained and under pressure, the JVM may struggle to continue compiling; this degrades performance and must be diagnosed using live runtime data.
 
-Không nên áp dụng ngay một giá trị `-XX:ReservedCodeCacheSize` lấy từ bài viết cũ. Xem default và mức sử dụng trên JDK/vendor/heap/workload đang chạy. Tăng code cache có thể giúp một số ứng dụng có nhiều hot methods, nhưng cũng tiêu tốn memory budget của container.
+Do not blindly apply a `-XX:ReservedCodeCacheSize` value copied from an old blog post. Inspect defaults and actual usage on your running JDK/vendor/heap/workload. Increasing code cache can help applications with many hot methods, but it also consumes container memory budget.
 
-**Compiler threads** tiêu thụ CPU và native memory. Trong môi trường giới hạn CPU, việc quan sát “request chậm lúc vừa triển khai” có thể liên quan compilation contention, nhưng cũng có thể do JIT, GC, throttling và cache cùng xảy ra; cần timeline để phân biệt.
+**Compiler threads** consume CPU and native memory. In CPU-constrained environments, observing “slow requests right after deployment” may involve compilation contention, or JIT, GC, throttling, and cold caches occurring together; a timeline is needed to tell them apart.
 
-## 13. Tuning: đổi startup có thể làm steady-state thay đổi
+## 13. Tuning: Changing Startup Can Change Steady State
 
-### 13.1. Các chế độ cần biết
+### 13.1. Modes to Know
 
-| Chế độ HotSpot | Mục đích | Cần tránh hiểu sai |
+| HotSpot Mode | Purpose | Misconceptions to Avoid |
 | --- | --- | --- |
-| Tiered mặc định | Cân bằng startup/warm-up với khả năng tối ưu lâu dài | Không cam kết mọi method đều C2 |
-| `-XX:-TieredCompilation` | Tắt cơ chế biên dịch phân tầng | Không đồng nghĩa tắt tất cả JIT; khác hoàn toàn với `-Xint` |
-| `-XX:TieredStopAtLevel=1` | Đối chứng giới hạn cấp compiler trên HotSpot có hỗ trợ | Có thể giảm compiler work nhưng ảnh hưởng tốc độ code nóng |
-| `-Xint` | Chạy interpreter-only | Dùng để phân tích/so sánh, không phải tối ưu throughput mặc định |
-| `-XX:+PrintCompilation` | Chẩn đoán JIT compilation | In log có overhead, không dùng tùy tiện trong benchmark chính |
+| Default tiered | Balances startup/warm-up with long-term optimization | Does not guarantee every method reaches C2 |
+| `-XX:-TieredCompilation` | Disables tiered compilation | Does not disable all JIT; completely different from `-Xint` |
+| `-XX:TieredStopAtLevel=1` | Control experiment capping compiler level on supporting HotSpot builds | Can reduce compiler work, but hurts hot-code speed |
+| `-Xint` | Interpreter-only execution | Used for analysis/comparison, not a default throughput optimization |
+| `-XX:+PrintCompilation` | Diagnoses JIT compilation | Logging has overhead; do not enable casually in primary benchmarks |
 
-Thay đổi một cờ có thể khiến cả **startup**, **warm-up duration**, **steady throughput**, **CPU** và **memory** thay đổi theo những hướng khác nhau. Vì vậy, luôn so sánh đa chỉ số, nhiều lần chạy, giữ nguyên workload/phiên bản Java/máy/container limit.
+Changing one flag can move **startup**, **warm-up duration**, **steady throughput**, **CPU**, and **memory** in different directions. Always compare multiple metrics across multiple runs while holding workload, Java version, hardware, and container limits constant.
 
-### 13.2. Khi nào không nên can thiệp JIT?
+### 13.2. When Should You Not Touch JIT Settings?
 
-Nếu số liệu cho thấy startup chậm chủ yếu do chạy migration, kết nối dịch vụ ngoài, tải cấu hình, warm cache DB hoặc disk I/O, chỉnh `TieredStopAtLevel` sẽ không giải quyết đúng nút thắt. Phân tích thời gian theo từng giai đoạn, xác định hoạt động chiếm chi phí thực rồi mới thử thay cờ.
+If measurements show startup is slow mainly due to running migrations, connecting to external services, loading config, warming DB caches, or disk I/O, adjusting `TieredStopAtLevel` will not fix the real bottleneck. Break down time by phase, identify the operations actually dominating cost, and only then experiment with flags.
 
-Nếu service chạy dài với latency và CPU tốt, **đừng mặc định tắt tiered compilation** chỉ vì muốn rút ngắn vài trăm ms startup. Có thể phải trả giá trong nhiều giờ hoạt động sau đó.
+If a long-running service has good latency and CPU behavior, **do not disable tiered compilation by default** just to shave a few hundred milliseconds off startup. You could pay for it over many hours of operation afterwards.
 
-### 13.3. Kỹ thuật AOT hiện hành bổ trợ startup/warm-up
+### 13.3. Current AOT Techniques Complementing Startup/Warm-Up
 
-Trong JDK hiện đại, **Ahead-of-Time (AOT) cache** được bổ sung để lưu một số artifact của quá trình load/link class trước khi chạy ứng dụng; JDK 24 giới thiệu AOT class loading/linking (JEP 483). JDK 25 bổ sung **AOT method profiling** (JEP 515) để sử dụng profile từ một lần training, giúp JVM có thông tin cho tối ưu code sớm hơn.
+In modern JDKs, an **Ahead-of-Time (AOT) cache** has been introduced to store certain artifacts of class loading and linking before application execution; JDK 24 introduced AOT class loading and linking (JEP 483). JDK 25 added **AOT method profiling** (JEP 515) to reuse profiles from a training run, giving the JVM profiling information to optimize code earlier.
 
-AOT cache có thể giúp giảm startup và warm-up trong một số workload, nhưng:
+An AOT cache can reduce startup and warm-up in certain workloads, yet:
 
-- **Không có nghĩa mọi method đều được biên dịch máy đầy đủ trước khi khởi động.** JIT runtime vẫn giữ vai trò tối ưu theo hành vi thực tế.
-- Training run cần đại diện cho production; cache có các ràng buộc tương thích theo ứng dụng, bản JDK, OS và CPU.
-- Tính năng/flag và hiệu quả thay đổi theo phiên bản JDK, không áp dụng cấu hình AOT hiện đại cho Java 17 nếu runtime không hỗ trợ.
-- Luôn benchmark **cùng một bản ứng dụng và cùng điều kiện** có/không cache; kiểm tra cold-start lẫn steady state.
+- **It does not mean every method is fully compiled to machine code ahead of startup.** The runtime JIT still optimizes based on actual execution behavior.
+- The training run must represent production; caches carry compatibility constraints across application, JDK build, OS, and CPU.
+- Features/flags and effectiveness vary by JDK version; do not apply modern AOT options to Java 17 if the runtime does not support them.
+- Always benchmark **the exact same application build under identical conditions** with and without the cache; test both cold start and steady state.
 
-Trọng tâm chủ đề vẫn là **tiered JIT**: AOT là kỹ thuật bổ trợ hữu ích khi mục tiêu là giảm phần khởi tạo/lấy profile, không phải “bộ thay thế” mặc định của C1/C2.
+The focus of this topic remains **tiered JIT**: AOT is a helpful complement when the goal is cutting initialization/profile-gathering overhead, not a default “replacement” for C1/C2.
 
-## 14. Thiết kế thí nghiệm đủ tốt để ra quyết định
+## 14. Designing an Experiment Good Enough to Make Decisions
 
-Giả sử bạn vận hành một API Java thường xuyên scale từ 0 lên 4 instance. Mục tiêu là “request 60 giây đầu không vượt p95 300 ms, nhưng throughput sau 10 phút vẫn cao”.
+Suppose you operate a Java API that frequently scales from 0 to 4 instances. Your goal is “requests in the first 60 seconds do not exceed 300 ms p95, while throughput after 10 minutes remains high.”
 
-Cách đánh giá:
+Evaluation approach:
 
-1. **Chọn bản baseline:** cùng JDK, container image, quota CPU, heap, ứng dụng và workload.
-2. **Định nghĩa cold:** start process mới, readiness từ HTTP probe và request đầu tiên sau readiness.
-3. **Định nghĩa warm:** chạy workload có mix route, payload, connection pool, cache và kiểu object giống thực tế.
-4. **Định nghĩa steady:** chọn khoảng đo sau khi thông số đã gần ổn định; ghi rõ warm-up duration, không mặc định một con số cho mọi phiên bản.
-5. **Ghi cả nhiều chiều:** startup p50/p95; request p50/p95/p99 trong 1–2 phút đầu; steady throughput/latency; CPU và RSS; GC và compiler activity.
-6. **Đổi một yếu tố mỗi lần:** ví dụ tiered mặc định và cấu hình C1-only, hoặc AOT cache có/không trên JDK hỗ trợ.
-7. **Lặp qua nhiều process/fork độc lập:** phân biệt biến thiên OS/máy và hiệu ứng JIT; điều kiện cold cache cần xác định.
-8. **Quyết định theo SLA:** ưu tiên cấu hình đáp ứng cả startup và steady state, chấp nhận trade-off có số liệu.
+1. **Establish a baseline:** identical JDK, container image, CPU quota, heap, application, and workload.
+2. **Define cold:** start a fresh process, measure readiness from the HTTP probe and the first request after readiness.
+3. **Define warm:** run a workload with realistic mix of routes, payloads, connection pools, caches, and object types.
+4. **Define steady:** pick a measurement window after metrics have largely stabilized; document warm-up duration rather than assuming one fixed number across releases.
+5. **Record multiple dimensions:** startup p50/p95; request p50/p95/p99 over the first 1–2 minutes; steady throughput/latency; CPU and RSS; GC and compiler activity.
+6. **Change one factor at a time:** e.g., default tiered vs. C1-only configuration, or with/without AOT cache on a supporting JDK.
+7. **Repeat across multiple independent processes/forks:** separate OS/host variance from JIT effects; explicitly define cold-cache conditions.
+8. **Decide against SLAs:** prefer configurations meeting both startup and steady-state targets, accepting data-backed trade-offs.
 
-Bảng kết quả sau **chỉ là template để nhập số đo của bạn**, không phải số liệu Java có sẵn:
+The table below is **only a template for recording your measurements**, not pre-measured Java figures:
 
-| Phương án | Time to readiness | p95 1 phút đầu | p95 steady | Throughput steady | CPU/RSS |
+| Option | Time to readiness | First-minute p95 | Steady p95 | Steady throughput | CPU / RSS |
 | --- | --- | --- | --- | --- | --- |
-| Tiered mặc định | Đo | Đo | Đo | Đo | Đo |
-| TieredStopAtLevel=1 | Đo | Đo | Đo | Đo | Đo |
-| AOT cache (nếu JVM hỗ trợ) | Đo | Đo | Đo | Đo | Đo |
+| Default tiered | Measure | Measure | Measure | Measure | Measure |
+| TieredStopAtLevel=1 | Measure | Measure | Measure | Measure | Measure |
+| AOT cache (if JVM supports it) | Measure | Measure | Measure | Measure | Measure |
 
-Đừng tối ưu metric đơn lẻ. Một cấu hình giảm 20% time to readiness nhưng làm mất 30% throughput khi ứng dụng chạy cả ngày có thể không phù hợp dịch vụ sống lâu; với job chỉ chạy vài giây, thứ tự ưu tiên có thể ngược lại. Các tỷ lệ ở đây là **ví dụ giả định**, không phải cam kết hiệu năng.
+Do not optimize a single metric. A configuration that cuts time to readiness by 20% at the expense of 30% lower all-day throughput may not suit a long-lived service; for a job running only a few seconds, the priority order may reverse. These percentages are **hypothetical examples**, not performance guarantees.
 
-## 15. Những hiểu lầm và lỗi đo đạc phổ biến
+## 15. Common Misconceptions and Measurement Mistakes
 
-1. **“Startup time chính là warm-up time.”** Startup đến readiness, còn warm-up đến hiệu năng tương đối ổn định; hai khoảng có thể chồng lấp nhưng không đồng nhất.
-2. **“Lên C2 chắc chắn nhanh hơn mọi C1 code.”** Thường có cơ hội tối ưu sâu hơn, nhưng kết quả thật còn phụ thuộc workload, compiler assumptions, code size và CPU.
-3. **“Tất cả method đi tuần tự level 0, 1, 2, 3, 4.”** HotSpot policy chọn lộ trình tùy tải/độ nóng; có thể bỏ qua cấp.
-4. **“Chỉ cần gọi method 10.000 lần để ứng dụng đã nóng.”** Một method không đại diện toàn bộ service; thresholds không phải hằng số bất biến.
-5. **“Kết quả batch đầu nhanh/chậm chỉ do tiered compilation.”** Có cả class initialization, OS page cache, GC, frequency scaling và scheduler.
-6. **“Tắt tiered nghĩa là tắt JIT.”** `-XX:-TieredCompilation` khác `-Xint`.
-7. **“Chạy `-XX:+PrintCompilation` là benchmark chính xác hơn.”** In log có thể tác động thời gian; dùng để quan sát chứ không thay thế phép đo độc lập.
-8. **“JMH đo startup service.”** JMH thường đo microbenchmark với warm-up; service startup cần harness ở mức process/request.
-9. **“Số nanosecond của một lần chạy đủ kết luận.”** JIT, GC, OS và CPU tạo biến thiên; cần nhiều forks/runs và thống kê.
-10. **“Steady-state là mã sẽ không bao giờ bị deopt.”** Workload đổi hoặc assumptions sai có thể buộc JVM deopt/compile lại.
-11. **“Càng ít biên dịch càng tốt.”** Ít chi phí JIT có thể đồng thời đánh đổi throughput cao của optimized code.
-12. **“Mọi JVM đều có C1/C2, tier 0–4 và cùng flag.”** Đây là mô hình HotSpot; runtime khác có thể có cơ chế và khả năng khác.
-13. **“AOT hiện đại có thể copy nguyên flag sang Java 17.”** Cần kiểm tra phiên bản: chức năng AOT cache mới thuộc các JDK sau đó.
-14. **“CPU cao lúc warm-up chứng tỏ app chạy logic kém.”** Compiler threads có thể tiêu thụ CPU hợp lệ; cần tách CPU JIT với application.
+1. **“Startup time is warm-up time.”** Startup runs until readiness, whereas warm-up runs until relatively stable performance; the two intervals may overlap, but they are not identical.
+2. **“Promoting to C2 is guaranteed faster than any C1 code.”** C2 usually has deeper optimization opportunities, though actual outcomes depend on workload, compiler assumptions, code size, and CPU.
+3. **“All methods progress sequentially through levels 0, 1, 2, 3, 4.”** HotSpot policy chooses paths based on load and hotness; levels can be skipped.
+4. **“You just need to call a method 10,000 times for the app to be warm.”** One method does not represent the entire service; thresholds are not immutable constants.
+5. **“Early batches being slower/faster is solely due to tiered compilation.”** Class initialization, OS page cache, GC, frequency scaling, and scheduling are also involved.
+6. **“Disabling tiered means disabling JIT.”** `-XX:-TieredCompilation` differs from `-Xint`.
+7. **“Running with `-XX:+PrintCompilation` makes a more accurate benchmark.”** Logging can alter timing; use it for observation, not as a substitute for clean measurements.
+8. **“JMH measures service startup.”** JMH typically runs microbenchmarks with warm-up; service startup requires a process/request-level harness.
+9. **“A single run's nanosecond timing is enough to conclude.”** JIT, GC, OS, and CPU introduce variance; multiple forks/runs and statistics are required.
+10. **“Steady state means code will never deoptimize.”** Workload shifts or invalidated assumptions can force the JVM to deopt/recompile.
+11. **“Less compilation is always better.”** Lower JIT cost can come at the expense of high throughput from optimized code.
+12. **“Every JVM has C1/C2, tiers 0–4, and the same flags.”** This is the HotSpot model; other runtimes can have different mechanisms and capabilities.
+13. **“Modern AOT flags can be copied straight to Java 17.”** Check the version: newer AOT cache features belong to later JDKs.
+14. **“High CPU during warm-up proves the app has bad logic.”** Compiler threads can legitimately consume CPU; separate JIT CPU from application CPU.
 
-## 16. Checklist áp dụng thực tế
+## 16. Practical Application Checklist
 
-- [ ] Xác định rõ yêu cầu là **startup/readiness**, **first-request latency**, **warm-up** hay **steady-state throughput**.
-- [ ] Ghi lại JDK/vendor/build, JVM flags, heap, code cache, CPU quota, hệ điều hành và workload.
-- [ ] Hiểu C1 giúp có native code sớm, C2 dùng profile để tối ưu sâu hơn; không giả định mọi method phải đạt level 4.
-- [ ] Đo startup bằng tiến trình mới và readiness thực; đo steady-state trong giai đoạn đủ ổn định.
-- [ ] Khi điều tra JIT, dùng `PrintCompilation`/JFR nhưng tách các lần profile khỏi benchmark cần độ chính xác cao.
-- [ ] Sử dụng JMH với warm-up, measurement và forks độc lập cho microbenchmark.
-- [ ] Quan sát deoptimization, GC, cache, class loading, CPU throttling và traffic mix trước khi quy lỗi cho JIT.
-- [ ] Chỉ tuning `TieredStopAtLevel`, `TieredCompilation` hoặc code cache sau khi có phép đo chứng minh lợi ích.
-- [ ] Với JDK mới hỗ trợ AOT cache, thử nghiệm có training đại diện và xác minh tính tương thích.
-- [ ] Đánh giá **cả độ nhanh lúc đầu và chi phí vận hành lâu dài** trước khi chọn cấu hình.
+- [ ] Clearly identify whether the requirement is **startup/readiness**, **first-request latency**, **warm-up**, or **steady-state throughput**.
+- [ ] Record JDK/vendor/build, JVM flags, heap, code cache, CPU quota, OS, and workload.
+- [ ] Understand that C1 gives early native code and C2 uses profiles for deeper optimization; do not assume every method reaches level 4.
+- [ ] Measure startup with fresh processes and real readiness; measure steady state once sufficiently stabilized.
+- [ ] When investigating the JIT, use `PrintCompilation`/JFR, keeping profiling runs separate from high-precision benchmark runs.
+- [ ] Use JMH with warm-up, measurement, and independent forks for microbenchmarks.
+- [ ] Inspect deoptimization, GC, caches, class loading, CPU throttling, and traffic mix before blaming the JIT.
+- [ ] Tune `TieredStopAtLevel`, `TieredCompilation`, or code cache only after measurements prove a benefit.
+- [ ] On newer JDKs supporting AOT caches, test with representative training runs and verify compatibility.
+- [ ] Evaluate **both initial speed and long-term operational cost** before choosing a configuration.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Tại sao HotSpot không dùng ngay trình biên dịch tối ưu sâu cho mọi bytecode khi startup?
-2. C1 giúp gì cho startup và giai đoạn thu thập profile, còn C2 giúp gì cho hiệu năng lâu dài?
-3. Vì sao `-Xint` và `-XX:-TieredCompilation` là hai phép đối chứng khác nhau?
-4. Tại sao một benchmark không warm-up có thể đo nhầm tốc độ interpreter/C1 thành “hiệu năng Java ổn định”?
-5. Trường hợp nào method đã tối ưu vẫn có thể deopt và cần compile lại?
-6. Vì sao p95 của request đầu tiên, throughput sau 10 phút và thời gian process khởi tạo là ba số đo cần tách?
-7. Làm sao nhận biết ứng dụng bị chậm do class loading/cache hoặc database thay vì JIT?
-8. Khi nào AOT cache hiện đại có thể bổ trợ tiered compilation?
+1. Why doesn't HotSpot immediately use the deeply optimizing compiler for all bytecode at startup?
+2. How does C1 help startup and the profile-collection phase, and how does C2 help long-term performance?
+3. Why are `-Xint` and `-XX:-TieredCompilation` two different experimental controls?
+4. Why can an un-warmed benchmark mistakenly measure interpreter/C1 speed as “steady-state Java performance”?
+5. Under what circumstances can an already-optimized method still deoptimize and need recompilation?
+6. Why must first-request p95, throughput after 10 minutes, and process initialization time be measured separately?
+7. How can you tell whether an application is slow due to class loading/caching or database calls rather than the JIT?
+8. When can modern AOT caches complement tiered compilation?
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Oracle Java SE 27 — Java HotSpot VM Performance Enhancements](https://docs.oracle.com/en/java/javase/27/vm/java-hotspot-virtual-machine-performance-enhancements.html): Tiered Compilation, quan hệ giữa C1/C2 và mục tiêu startup/peak performance.
-- [Oracle Java SE 27 — `java` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-XX:-TieredCompilation`, `-Xint`, `-XX:+PrintCompilation`, code cache, AOT và JFR flags.
-- [Microsoft for Java Developers — How Tiered Compilation Works in OpenJDK](https://devblogs.microsoft.com/java/how-tiered-compilation-works-in-openjdk/): giải thích level 0–4 và chính sách nâng cấp compiler.
-- [OpenJDK — JMH project](https://github.com/openjdk/jmh): harness dùng warm-up, measurement và JVM forks.
-- [Inside Java — Performance Improvements in JDK 25](https://inside.java/2025/10/20/jdk-25-performance-improvements/): JEP 515 AOT method profiling và quan hệ startup/warm-up.
-- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT cache cho tối ưu startup.
-- [OpenJDK JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): sử dụng profile từ training để rút ngắn warm-up trên JDK hỗ trợ.
+- [Oracle Java SE 27 — Java HotSpot VM Performance Enhancements](https://docs.oracle.com/en/java/javase/27/vm/java-hotspot-virtual-machine-performance-enhancements.html): Tiered Compilation, the relationship between C1/C2, and startup/peak performance goals.
+- [Oracle Java SE 27 — `java` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-XX:-TieredCompilation`, `-Xint`, `-XX:+PrintCompilation`, code cache, AOT, and JFR flags.
+- [Microsoft for Java Developers — How Tiered Compilation Works in OpenJDK](https://devblogs.microsoft.com/java/how-tiered-compilation-works-in-openjdk/): explains levels 0–4 and compiler promotion policy.
+- [OpenJDK — JMH project](https://github.com/openjdk/jmh): harness using warm-up, measurement, and JVM forks.
+- [Inside Java — Performance Improvements in JDK 25](https://inside.java/2025/10/20/jdk-25-performance-improvements/): JEP 515 AOT method profiling and the startup/warm-up relationship.
+- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT cache for startup optimization.
+- [OpenJDK JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): using training-run profiles to shorten warm-up on supporting JDKs.

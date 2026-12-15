@@ -1,89 +1,89 @@
-# Biểu thức khởi tạo được xử lý không có ngữ cảnh kiểu của vế trái trong `var`
+# Initializer Expressions Are Processed Without Left-Hand Target Type Context in `var`
 
-> **Phạm vi:** Đây là quy tắc cốt lõi của suy luận kiểu biến cục bộ (`var`), được giới thiệu ở Java 10 và vẫn còn hiệu lực trên JDK hiện đại. Bài dùng kiến thức còn áp dụng trong code Java hiện nay, không yêu cầu cài JDK 10 hay dựa vào tính năng cũ đã bị loại bỏ.
+> **Scope:** This is a core rule of local-variable type inference (`var`), introduced in Java 10 and still in effect on modern JDKs. The lesson uses knowledge applicable to current Java code and does not require installing JDK 10 or relying on removed legacy features.
 
-## 1. Mục tiêu và quy tắc trọng tâm
+## 1. Objectives and Core Rule
 
-Sau bài này, bạn có thể giải thích và dự đoán kiểu được compiler chọn khi khai báo `var`, nhất là với generic method, toán tử diamond `<>`, lambda, method reference, mảng và biểu thức điều kiện.
+After this lesson, you can explain and predict the type chosen by the compiler when declaring `var`, especially with generic methods, the diamond operator `<>`, lambdas, method references, arrays, and conditional expressions.
 
-**Quy tắc:** Với khai báo như `var x = initializer;`, compiler tìm kiểu của biểu thức `initializer` khi coi biểu thức đó là **standalone expression** (biểu thức độc lập), không nhận một **target type** từ phía khai báo biến. Sau đó, compiler dùng kiểu suy ra để xác lập **kiểu tĩnh** của `x`. Quy tắc được định nghĩa ở Java Language Specification (JLS), `14.4.1, và phần thiết kế của OpenJDK JEP 286.
+**Rule:** In a declaration like `var x = initializer;`, the compiler determines the type of the `initializer` expression by treating it as a **standalone expression**, without receiving a **target type** from the variable declaration side. Then, the compiler uses the inferred type to establish the **static type** of `x`. This rule is defined in the Java Language Specification (JLS), §14.4.1, and the design of OpenJDK JEP 286.
 
-So sánh hai khai báo:
+Compare two declarations:
 
 ```java
 List<String> names = java.util.Collections.emptyList();
 var names2 = java.util.Collections.emptyList();
 ```
 
-Hai dòng này dùng cùng phương thức generic `Collections.emptyList()`, nhưng **khác ngữ cảnh kiểu**:
+Both lines call the same generic method `Collections.emptyList()`, yet have **different type contexts**:
 
-- Ở dòng đầu, `List<String>` bên trái cung cấp target type cho invocation, nên tham số kiểu `T` của `emptyList()` được suy ra là `String`; biến có kiểu `List<String>`.
-- Ở dòng thứ hai, `var` không cung cấp target type bên trái. Invocation không có tham số đầu vào để suy luận `T`, nên compiler chọn `Object` theo giới hạn của tham số kiểu; biến có kiểu `List<Object>`.
-- Cả hai danh sách đều rỗng. Sự khác nhau thể hiện ở **khả năng kiểm tra kiểu khi biên dịch**, không phải khác biệt in ra màn hình lúc chạy.
+- On the first line, `List<String>` on the left supplies a target type for the invocation, so the type parameter `T` of `emptyList()` is inferred as `String`; the variable has type `List<String>`.
+- On the second line, `var` supplies no left-hand target type. The invocation has no input arguments from which to infer `T`, so the compiler picks `Object` according to the type parameter's bound; the variable has type `List<Object>`.
+- Both lists are empty. The difference shows up in **compile-time type checking**, not in what gets printed at runtime.
 
-Không nên hiểu “không có target type” là **mọi biểu thức con đều mất ngữ cảnh kiểu**. Một lời gọi phương thức, phép ép kiểu hoặc một tham số đã có kiểu vẫn có thể cung cấp target type cho **biểu thức con**; xem ví dụ `stream.map(String::length)` ở phần 5.
+Do not interpret "no target type" as meaning **every sub-expression loses type context**. A method call, cast, or typed parameter can still supply a target type for a **sub-expression**; see the `stream.map(String::length)` example in Section 5.
 
-## 2. Phân biệt target typing với kiểu của biến sau suy luận
+## 2. Distinguishing Target Typing from the Variable's Inferred Type
 
-### 2.1. Khai báo tường minh: vế trái giúp suy luận generic
+### 2.1. Explicit Declaration: Left-Hand Side Aids Generic Inference
 
 ```java
 java.util.List<String> a = new java.util.ArrayList<>();
 java.util.List<Integer> b = java.util.Collections.emptyList();
 ```
 
-Với `a`, vế trái `List<String>` hướng việc suy luận type argument cho toán tử diamond thành `String`. Với `b`, vế trái hướng suy luận tham số kiểu phương thức generic `emptyList()` thành `Integer`.
+For `a`, `List<String>` on the left guides diamond operator type-argument inference to `String`. For `b`, the left-hand side guides type-parameter inference for generic method `emptyList()` to `Integer`.
 
-### 2.2. Khai báo `var`: vế trái không cung cấp target type
+### 2.2. `var` Declaration: Left-Hand Side Supplies No Target Type
 
 ```java
 var a = new java.util.ArrayList<>();         // ArrayList<Object>
 var b = java.util.Collections.emptyList();    // List<Object>
 ```
 
-`var` không “đọc trước” các lệnh sẽ dùng biến ở phía sau để đoán loại phần tử. Ví dụ thêm chuỗi vào `a` sau khai báo **không biến** `a` thành `ArrayList<String>`. Nó vẫn là `ArrayList<Object>` và có thể nhận cả `String` lẫn `Integer`.
+`var` does not "look ahead" at statements using the variable later to guess the element type. For example, adding a string to `a` after declaration **does not turn** `a` into `ArrayList<String>`. It remains `ArrayList<Object>` and can accept both `String` and `Integer`.
 
 ```java
 var items = new java.util.ArrayList<>();
 items.add("Java");
-items.add(10);   // Hợp lệ: cả String và Integer đều là Object.
+items.add(10);   // Valid: both String and Integer are Object.
 ```
 
-Trong dự án thật, cần chủ ý khai báo kiểu phần tử thay vì để compiler chọn `Object` ngoài ý muốn.
+In real projects, intentionally specify element types instead of letting the compiler pick `Object` unexpectedly.
 
-### 2.3. Cấp thêm thông tin kiểu ở đúng nơi
+### 2.3. Supplying Additional Type Information in the Right Place
 
-Ba cách thông dụng:
+Three common approaches:
 
 ```java
-// Cách A: chỉ rõ kiểu phần tử ở constructor.
+// Approach A: explicitly specify the element type in the constructor.
 var stringsA = new java.util.ArrayList<String>();
 
-// Cách B: truyền đối số có kiểu vào constructor.
+// Approach B: pass a typed argument to the constructor.
 var stringsB = new java.util.ArrayList<>(java.util.List.of("A", "B"));
 
-// Cách C: dùng khai báo tường minh khi cần target typing.
+// Approach C: use an explicit declaration when target typing is needed.
 java.util.List<String> stringsC = new java.util.ArrayList<>();
 ```
 
-- `stringsA` và `stringsB` có kiểu tĩnh `ArrayList<String>`, vì compiler biết `String` từ **vế phải**.
-- `stringsC` có kiểu khai báo `List<String>`. Đây cũng là cách hữu ích khi muốn code chỉ phụ thuộc vào giao diện `List` thay vì lớp cài đặt.
-- Với generic method không có thông tin từ đối số, có thể chỉ rõ type witness: `var words = Collections.<String>emptyList();` suy ra `List<String>`.
+- `stringsA` and `stringsB` have static type `ArrayList<String>`, because the compiler knows `String` from the **right-hand side**.
+- `stringsC` has declared type `List<String>`. This is also useful when you want code to depend only on the `List` interface rather than the implementation class.
+- For generic methods with no information from arguments, you can specify a type witness: `var words = Collections.<String>emptyList();` infers `List<String>`.
 
-**Chú ý:** `var` không có nghĩa là “kiểu bên trái sẽ trở thành interface phù hợp nhất”. Ví dụ `var list = new ArrayList<String>();` có kiểu tĩnh `ArrayList<String>`, còn `List<String> list = new ArrayList<>();` có kiểu tĩnh `List<String>`. Chọn khai báo rõ kiểu khi muốn duy trì abstraction ổn định.
+**Note:** `var` does not mean "the left-hand type becomes the most appropriate interface". For example, `var list = new ArrayList<String>();` has static type `ArrayList<String>`, whereas `List<String> list = new ArrayList<>();` has static type `List<String>`. Choose an explicit type declaration when you want to maintain a stable abstraction.
 
-## 3. Thực hành hoàn chỉnh trên JDK hiện đại
+## 3. Complete Practice on Modern JDKs
 
-Sử dụng JDK 21 hoặc JDK 25 **nếu bản phân phối bạn cài đặt vẫn đang được nhà cung cấp hỗ trợ và cập nhật bản vá**. Các API và cú pháp minh họa có thể chạy từ Java 10 trở lên; không cần chuyển về JDK 10 đã hết vòng đời sử dụng thông thường.
+Use JDK 21 or JDK 25 **if your installed distribution is still supported with patch updates by the vendor**. The illustrated APIs and syntax run on Java 10 and later; there is no need to revert to end-of-life JDK 10.
 
-Kiểm tra trình biên dịch và máy ảo:
+Check the compiler and VM:
 
 ```bash
 javac -version
 java -version
 ```
 
-Tạo tệp `VarInitializerContext.java` với toàn bộ nội dung dưới đây:
+Create a file `VarInitializerContext.java` with the entire content below:
 
 ```java
 import java.util.ArrayList;
@@ -94,13 +94,13 @@ import java.util.stream.Collectors;
 
 public class VarInitializerContext {
     public static void main(String[] args) {
-        // var không cung cấp target type cho biểu thức new.
+        // var supplies no target type for the new expression.
         var mixed = new ArrayList<>(); // ArrayList<Object>
         mixed.add("Java");
         mixed.add(10);
         System.out.println("Diamond without target: " + mixed);
 
-        // Kiểu rõ ở bên trái và kiểu có thể suy ra từ đối số constructor.
+        // Explicit type on the left and type inferable from constructor arguments.
         List<String> fromLeft = new ArrayList<>();
         fromLeft.add("Lan");
         var fromArgument = new ArrayList<>(List.of("A", "B"));
@@ -108,50 +108,50 @@ public class VarInitializerContext {
         System.out.println("Explicit left type: " + fromLeft);
         System.out.println("Argument types: " + fromArgument);
 
-        // Invocation generic không nhận target từ var.
+        // Generic invocation receives no target from var.
         var unknown = Collections.emptyList();           // List<Object>
         List<String> fromTarget = Collections.emptyList();
         var fromWitness = Collections.<String>emptyList();
-        List<Object> objectProof = unknown; // Kiểm tra kiểu tĩnh.
+        List<Object> objectProof = unknown; // Static type check.
         System.out.println("Empty sizes: " + objectProof.size()
                 + "/" + fromTarget.size() + "/" + fromWitness.size());
 
-        // Lambda/method reference cần target type rõ ràng.
+        // Lambda/method reference requires an explicit target type.
         Function<String, Integer> direct = String::length;
         var castTarget = (Function<String, Integer>) String::length;
         System.out.println("Method reference: "
                 + direct.apply("Java") + "/" + castTarget.apply("Hi"));
 
-        // Method reference ở bên trong map() có target type do map cấp.
+        // Method reference inside map() gets its target type from map.
         var lengths = List.of("A", "BBB").stream()
                 .map(String::length)
                 .collect(Collectors.toList());
         System.out.println("Nested target: " + lengths);
 
-        // Mảng phải có biểu thức tạo mảng đầy đủ ở vế phải.
+        // Array must have a complete array creation expression on the right-hand side.
         var letters = new String[] {"A", "B"};
         System.out.println("Array length: " + letters.length);
 
-        // Biểu thức điều kiện số tự xác định kiểu theo numeric promotion.
+        // Numeric conditional determines its own type via numeric promotion.
         var number = true ? 1 : 2L; // long
         long asLong = number;
         System.out.println("Conditional: " + asLong);
 
-        // null đơn lẻ không đủ kiểu; cast mang lại kiểu String.
+        // Standalone null lacks sufficient type; cast supplies type String.
         var nullable = (String) null;
         System.out.println("Typed null: " + (nullable == null));
     }
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac VarInitializerContext.java
 java VarInitializerContext
 ```
 
-### Output chính xác
+### Exact Output
 
 ```text
 Diamond without target: [Java, 10]
@@ -165,28 +165,28 @@ Conditional: 1
 Typed null: true
 ```
 
-### Giải thích theo từng nhóm
+### Explanation by Group
 
-1. **Diamond không có target:** `new ArrayList<>()` không có đối số giúp suy luận kiểu `E` và cũng không được `var` truyền target vào, nên `E` được suy ra `Object`. Vì vậy `mixed.add("Java")` và `mixed.add(10)` đều biên dịch.
-2. **Khai báo kiểu rõ:** `List<String> fromLeft` cung cấp target `String` cho toán tử diamond. Với `fromArgument`, `List.of("A", "B")` đã mang thông tin `String`, nên constructor suy luận `ArrayList<String>` dù dùng `var`.
-3. **Generic method:** `unknown` có kiểu `List<Object>`. Dòng `List<Object> objectProof = unknown;` thể hiện kết quả kiểm tra kiểu lúc biên dịch. `fromTarget` và `fromWitness` là `List<String>` vì có target kiểu hoặc type witness. Việc các list đều có `size() == 0` không tiết lộ generic type ở runtime.
-4. **Method reference:** `String::length` không có kiểu độc lập; `Function<String,Integer>` bên trái hoặc phép cast cung cấp functional interface tương ứng. Các lời gọi với `"Java"` và `"Hi"` trả `4` và `2`.
-5. **Biểu thức con:** `map(String::length)` hợp lệ dù kết quả cuối cùng gán cho `var lengths`. Target type của method reference được xác lập từ **tham số `map`**; kiểu đầu ra `List<Integer>` được suy luận từ chuỗi xử lý Stream.
-6. **Array và null:** `new String[]{...}` là biểu thức tạo mảng có kiểu `String[]`. `(String) null` có kiểu `String`, nên `var nullable` hợp lệ, dù giá trị thực là `null`.
-7. **Conditional:** Toán tử `?:` với hai nhánh số `int` và `long` dùng numeric promotion để có kiểu `long`. `var number` nhận kiểu đó, không có cơ chế suy luận kiểu ngược từ các lệnh sau.
+1. **Diamond without target:** `new ArrayList<>()` has no arguments to help infer `E`, and receives no target from `var`, so `E` is inferred as `Object`. Thus both `mixed.add("Java")` and `mixed.add(10)` compile.
+2. **Explicit type declaration:** `List<String> fromLeft` supplies target `String` for the diamond operator. For `fromArgument`, `List.of("A", "B")` already carries `String` information, so the constructor infers `ArrayList<String>` even with `var`.
+3. **Generic method:** `unknown` has type `List<Object>`. The line `List<Object> objectProof = unknown;` demonstrates the compile-time type-check result. `fromTarget` and `fromWitness` are `List<String>` because they have a target type or type witness. All lists having `size() == 0` does not reveal generic types at runtime.
+4. **Method reference:** `String::length` has no standalone type; `Function<String,Integer>` on the left or the cast provides the corresponding functional interface. Calls with `"Java"` and `"Hi"` return `4` and `2`.
+5. **Sub-expression:** `map(String::length)` is valid even though the final result is assigned to `var lengths`. The method reference's target type is established by **`map`'s parameter**; the output type `List<Integer>` is inferred from the Stream pipeline.
+6. **Array and null:** `new String[]{...}` is an array creation expression of type `String[]`. `(String) null` has type `String`, so `var nullable` is valid even though its actual value is `null`.
+7. **Conditional:** The `?:` operator with `int` and `long` branches uses numeric promotion to produce `long`. `var number` receives that type; there is no backward type inference from subsequent statements.
 
-## 4. Các biểu thức không tự có kiểu đích: lỗi biên dịch
+## 4. Expressions Without Their Own Target Type: Compile Errors
 
-Những đoạn sau **cố ý sai, chỉ dùng để phân tích**. Không thêm vào chương trình `VarInitializerContext.java` ở phần trước.
+The following snippets are **intentionally invalid, for analysis only**. Do not add them to the `VarInitializerContext.java` program above.
 
-### 4.1. Lambda expression
+### 4.1. Lambda Expressions
 
 ```java
-var converter = text -> text.length(); // SAI: lambda cần target functional interface.
-var supplier = () -> "hello";          // SAI: không biết là Supplier, Callable, ...
+var converter = text -> text.length(); // ERROR: lambda needs a target functional interface.
+var supplier = () -> "hello";          // ERROR: unknown whether Supplier, Callable, ...
 ```
 
-Dù body lambda trả về một `String` hay `int`, compiler vẫn cần biết **functional interface** có phương thức trừu tượng với chữ ký tương ứng. Sửa bằng khai báo hoặc cast có kiểu:
+Even though the lambda body returns a `String` or `int`, the compiler still needs to know the **functional interface** whose abstract method matches that signature. Fix with a typed declaration or cast:
 
 ```java
 java.util.function.Function<String, Integer> converter = text -> text.length();
@@ -194,68 +194,68 @@ var converter2 = (java.util.function.Function<String, Integer>)
         (text -> text.length());
 ```
 
-Lambda phía trong **phép cast** có target type là `Function<String,Integer>`. Biến cục bộ `converter2` được suy luận từ **kiểu của toàn bộ biểu thức cast**. Đây là trường hợp hợp lệ vì không yêu cầu `var` trực tiếp đặt target type cho lambda.
+The lambda inside the **cast** gets target type `Function<String,Integer>`. Local variable `converter2` is inferred from **the type of the entire cast expression**. This is valid because `var` is not asked to directly provide a target type to the lambda.
 
-### 4.2. Method reference
+### 4.2. Method References
 
 ```java
-var lengthFn = String::length; // SAI: method reference cần target functional interface.
+var lengthFn = String::length; // ERROR: method reference needs a target functional interface.
 ```
 
-Sửa bằng:
+Fix with:
 
 ```java
 java.util.function.Function<String, Integer> lengthFn = String::length;
 var lengthFn2 = (java.util.function.Function<String, Integer>) String::length;
 ```
 
-Biểu thức `String::length` tự nó không quyết định phải trở thành `Function<String,Integer>`, `ToIntFunction<String>` hay interface chức năng khác. Compiler cần target type để kiểm tra chữ ký và quy tắc tương thích.
+The expression `String::length` by itself does not decide whether it should become `Function<String,Integer>`, `ToIntFunction<String>`, or another functional interface. The compiler needs a target type to check signature and compatibility rules.
 
-### 4.3. Array initializer dạng rút gọn
-
-```java
-var letters = {"A", "B"}; // SAI: dạng {...} cần loại mảng từ ngữ cảnh.
-```
-
-Sửa bằng một trong hai cách:
+### 4.3. Shorthand Array Initializer
 
 ```java
-String[] letters = {"A", "B"};           // Có kiểu mảng tường minh ở vế trái.
-var letters2 = new String[] {"A", "B"};  // Vế phải là biểu thức tạo mảng có kiểu.
+var letters = {"A", "B"}; // ERROR: {...} form needs an array type from context.
 ```
 
-Không nhầm kiểu mảng `String[]` với generic collection; ở đây sự khác biệt đến từ ngữ pháp và quy tắc xử lý initializer của Java.
-
-### 4.4. `null` không mang kiểu cụ thể
+Fix in one of two ways:
 
 ```java
-var value = null; // SAI: initializer có null type; không suy được kiểu biến.
+String[] letters = {"A", "B"};           // Explicit array type on the left-hand side.
+var letters2 = new String[] {"A", "B"};  // Right-hand side is a typed array creation expression.
 ```
 
-Sửa bằng kiểu khai báo tường minh hoặc cast có chủ đích:
+Do not confuse array type `String[]` with generic collections; here the difference stems from Java's grammar and initializer-processing rules.
+
+### 4.4. `null` Carries No Concrete Type
+
+```java
+var value = null; // ERROR: initializer has null type; cannot infer variable type.
+```
+
+Fix with an explicit declaration or intentional cast:
 
 ```java
 String value = null;
-var value2 = (String) null; // Hợp lệ, nhưng phải có lý do thực tế.
+var value2 = (String) null; // Valid, but should have a real reason.
 ```
 
-Không dùng cast chỉ để thỏa cú pháp khi loại dữ liệu chưa được xác định. Trong thiết kế code, nên giữ khai báo kiểu tường minh hoặc khởi tạo bằng giá trị có ngữ nghĩa rõ ràng.
+Do not cast merely to satisfy syntax when the data type has not been decided. In code design, keep explicit type declarations or initialize with semantically clear values.
 
-### 4.5. `var` cũng không dựa vào các lệnh sử dụng trong tương lai
+### 4.5. `var` Also Does Not Rely on Future Usage Statements
 
 ```java
 var values = new java.util.ArrayList<>(); // ArrayList<Object>
-values.add("A");                          // Không làm kiểu đổi thành ArrayList<String>.
-java.util.List<String> strings = values;  // SAI: List<Object> không gán cho List<String>.
+values.add("A");                          // Does not change the type to ArrayList<String>.
+java.util.List<String> strings = values;  // ERROR: List<Object> cannot be assigned to List<String>.
 ```
 
-Generic type arguments là bất biến (*invariant*) trong Java: `List<Object>` không phải subtype của `List<String>`. Sửa ngay ở khai báo đầu tiên bằng `new ArrayList<String>()` hoặc `List<String> values = new ArrayList<>()`, tùy trường hợp sử dụng.
+Generic type arguments are *invariant* in Java: `List<Object>` is not a subtype of `List<String>`. Fix right at the first declaration using `new ArrayList<String>()` or `List<String> values = new ArrayList<>()`, depending on the use case.
 
-## 5. Tinh tế quan trọng: vế phải là standalone, nhưng biểu thức con vẫn có target
+## 5. Key Subtlety: The Right-Hand Side Is Standalone, Yet Sub-Expressions Still Have Targets
 
-Đôi khi có nhận định sai rằng “đã dùng `var` thì bên trong initializer không thể có lambda/method reference hoặc generic inference”. Đây là cách hiểu quá rộng.
+There is sometimes a misconception that "once `var` is used, there cannot be lambdas/method references or generic inference inside the initializer". That interpretation is overly broad.
 
-Hãy tách **biểu thức cấp ngoài** và **ngữ cảnh của biểu thức con**:
+Separate the **outermost expression** from **sub-expression contexts**:
 
 ```java
 var lengths = java.util.List.of("Hi", "Java")
@@ -264,84 +264,84 @@ var lengths = java.util.List.of("Hi", "Java")
         .collect(java.util.stream.Collectors.toList());
 ```
 
-- Cấp ngoài là lời gọi `collect(...)`; toàn bộ initializer được xem là standalone vì vế trái là `var`.
-- Ở bên trong, `Stream.map` đòi tham số kiểu `Function<? super String,? extends R>`. Chữ ký của `map` cung cấp ngữ cảnh để compiler suy luận và kiểm tra `String::length`.
-- `Stream<String>` và method reference cung cấp thông tin suy luận `R=Integer`; lời gọi collector cho `List<Integer>`.
-- Biến `lengths` được suy luận là `List<Integer>`. Không cần phải viết `List<Integer>` bên trái chỉ để `map` hoạt động.
+- The outermost level is the `collect(...)` call; the entire initializer is treated as standalone because the left-hand side is `var`.
+- Inside, `Stream.map` requires a parameter of type `Function<? super String,? extends R>`. `map`'s signature supplies the context for the compiler to infer and verify `String::length`.
+- `Stream<String>` and the method reference provide information to infer `R=Integer`; the collector call yields `List<Integer>`.
+- The variable `lengths` is inferred as `List<Integer>`. There is no need to write `List<Integer>` on the left just for `map` to work.
 
-Tương tự, lambda bên trong một phép gọi nhận tham số `Predicate<String>` hoặc `Function<String,Integer>` có thể hợp lệ nếu compiler biết rõ kiểu tham số phương thức đó. **Quy tắc thiếu target type áp dụng cho toàn biểu thức khởi tạo của `var`**, không xóa bỏ các ngữ cảnh suy luận phát sinh bên trong chính biểu thức ấy.
+Similarly, a lambda inside a call expecting `Predicate<String>` or `Function<String,Integer>` can be valid if the compiler knows that method's parameter type. **The missing-target-type rule applies to the overall initializer expression of `var`**, without erasing inference contexts arising inside that expression itself.
 
-Một ví dụ rõ ràng hơn:
+A clearer example:
 
 ```java
 var message = java.util.Optional.of("abc")
         .map(s -> s.toUpperCase())
-        .orElse("DEFAULT"); // String, vì Optional.map có target type cho lambda.
+        .orElse("DEFAULT"); // String, because Optional.map provides a target type for the lambda.
 ```
 
-`message` được suy luận là `String`. Lambda `s -> s.toUpperCase()` nhận target kiểu từ phương thức `map`; `var` không phải nguồn target kiểu đó.
+`message` is inferred as `String`. The lambda `s -> s.toUpperCase()` receives its target type from the `map` method; `var` is not the source of that target type.
 
-## 6. Bảng quyết định nhanh
+## 6. Quick Decision Table
 
-| Biểu thức khởi tạo | Kiểu tĩnh/kết quả | Lý do |
+| Initializer expression | Static type / result | Reason |
 | --- | --- | --- |
-| `var n = 10;` | `int` | Kiểu của literal xác định được độc lập. |
-| `var title = "Java";` | `String` | Literal chuỗi có kiểu `String`. |
-| `var list = new ArrayList<>();` | `ArrayList<Object>` | Diamond không nhận target từ `var`; không có đối số hạn chế `E`. |
-| `List<String> list = new ArrayList<>();` | `List<String>` | Vế trái khai báo rõ loại phần tử. |
-| `var list = new ArrayList<>(List.of("A"));` | `ArrayList<String>` | Đối số constructor cung cấp thông tin `String`. |
-| `var empty = Collections.emptyList();` | `List<Object>` | Generic method không có đối số hoặc target để xác định `T`. |
-| `var empty = Collections.<String>emptyList();` | `List<String>` | Type witness `<String>` cung cấp `T`. |
-| `var f = s -> s.length();` | **Lỗi** | Lambda không có target functional interface. |
-| `var f = String::length;` | **Lỗi** | Method reference không có target functional interface. |
-| `var f = (Function<String,Integer>) String::length;` | `Function<String,Integer>` | Phép cast cung cấp target type. |
-| `var array = {"A", "B"};` | **Lỗi** | Array initializer rút gọn thiếu kiểu mảng. |
-| `var array = new String[]{"A","B"};` | `String[]` | Biểu thức tạo mảng có kiểu rõ. |
-| `var nothing = null;` | **Lỗi** | Kiểu `null` không thể dùng làm kiểu biến. |
-| `var maybe = (String) null;` | `String` | Cast cung cấp kiểu cho toàn biểu thức. |
-| `var x = true ? 1 : 2L;` | `long` | Numeric conditional tự xác định kiểu bằng numeric promotion. |
+| `var n = 10;` | `int` | Literal type is independently determined. |
+| `var title = "Java";` | `String` | String literal has type `String`. |
+| `var list = new ArrayList<>();` | `ArrayList<Object>` | Diamond receives no target from `var`; no arguments constrain `E`. |
+| `List<String> list = new ArrayList<>();` | `List<String>` | Left-hand side explicitly declares element type. |
+| `var list = new ArrayList<>(List.of("A"));` | `ArrayList<String>` | Constructor argument supplies `String` info. |
+| `var empty = Collections.emptyList();` | `List<Object>` | Generic method has no arguments or target to determine `T`. |
+| `var empty = Collections.<String>emptyList();` | `List<String>` | Type witness `<String>` supplies `T`. |
+| `var f = s -> s.length();` | **Error** | Lambda lacks a target functional interface. |
+| `var f = String::length;` | **Error** | Method reference lacks a target functional interface. |
+| `var f = (Function<String,Integer>) String::length;` | `Function<String,Integer>` | Cast supplies the target type. |
+| `var array = {"A", "B"};` | **Error** | Shorthand array initializer lacks an array type. |
+| `var array = new String[]{"A","B"};` | `String[]` | Array creation expression has an explicit type. |
+| `var nothing = null;` | **Error** | The `null` type cannot be used as a variable type. |
+| `var maybe = (String) null;` | `String` | Cast supplies a type for the whole expression. |
+| `var x = true ? 1 : 2L;` | `long` | Numeric conditional determines its own type via numeric promotion. |
 
-Các dòng ghi **Lỗi** là ví dụ được cố ý viết sai; không ghép chúng vào cùng tệp Java đang chạy.
+Rows marked **Error** are intentionally invalid examples; do not combine them into a runnable Java file.
 
-## 7. Các bẫy dễ gặp khi refactor từ kiểu tường minh sang `var`
+## 7. Common Traps When Refactoring from Explicit Types to `var`
 
-### Bẫy A — Refactor thay đổi generic type âm thầm
+### Trap A — Refactoring Silently Changes Generic Types
 
-**Trước:**
+**Before:**
 
 ```java
 java.util.List<String> tags = new java.util.ArrayList<>();
 tags.add("java");
 ```
 
-**Sau khi thay trực tiếp `List<String>` bằng `var`:**
+**After directly replacing `List<String>` with `var`:**
 
 ```java
 var tags = new java.util.ArrayList<>();
 tags.add("java");
 ```
 
-Đoạn sau biên dịch nhưng biến có kiểu `ArrayList<Object>`, không còn hợp đồng `List<String>`. Hệ quả có thể là mất kiểm tra kiểu ở compile time hoặc lỗi khi chuyển dữ liệu sang API đòi `List<String>`. Cách sửa tối thiểu là `var tags = new ArrayList<String>();`; nếu muốn giới hạn biến theo interface `List`, giữ nguyên khai báo kiểu tường minh.
+The second snippet compiles, yet the variable has type `ArrayList<Object>`, losing the `List<String>` contract. Consequences can include lost compile-time type checking or errors when passing the data to an API expecting `List<String>`. The minimal fix is `var tags = new ArrayList<String>();`; if you want to restrict the variable to the `List` interface, keep the explicit type declaration.
 
-### Bẫy B — Runtime không cho biết type argument generic
+### Trap B — Runtime Does Not Reveal Generic Type Arguments
 
-`ArrayList<Object>` và `ArrayList<String>` thường trông giống nhau khi debug hoặc gọi `getClass()`, vì generic type argument không được lưu theo cách giúp truy xuất trực tiếp từ instance ở runtime (type erasure). Đừng dùng `getClass().getSimpleName()` để “chứng minh” loại phần tử của một generic list; hãy đọc kiểu tĩnh trong IDE hoặc dùng một phép gán kiểm tra bằng compiler.
+`ArrayList<Object>` and `ArrayList<String>` often look identical when debugging or calling `getClass()`, because generic type arguments are not stored in a way directly retrievable from an instance at runtime (type erasure). Do not use `getClass().getSimpleName()` to "prove" the element type of a generic list; read the static type in the IDE or test with a compiler-checked assignment.
 
-### Bẫy C — Nhầm `var` với kiểu động
+### Trap C — Confusing `var` with Dynamic Typing
 
-`var name = "A";` tạo biến kiểu tĩnh `String`. `name = 123;` **không biên dịch**. Việc thiếu target type từ vế trái **chỉ ảnh hưởng giai đoạn chọn kiểu ban đầu**, không cho phép biến đổi kiểu của biến về sau.
+`var name = "A";` creates a variable of static type `String`. `name = 123;` **does not compile**. Lacking a left-hand target type **only affects the initial type-selection phase**; it does not allow the variable's type to change later.
 
-### Bẫy D — Thông tin kiểu bị thiếu trong generic factory
+### Trap D — Missing Type Information in Generic Factories
 
-`var empty = Collections.emptyList();` thường không phản ánh mục đích nghiệp vụ nếu sau đó cần `List<Customer>` hoặc `List<Order>`. Viết `Collections.<Customer>emptyList()` hoặc `List<Customer> empty = Collections.emptyList();` khi loại phần tử mang ý nghĩa quan trọng. Trong ví dụ này, `Customer` và `Order` là tên lớp minh họa, không phải lớp có sẵn trong JDK.
+`var empty = Collections.emptyList();` often fails to convey business intent if `List<Customer>` or `List<Order>` is needed later. Write `Collections.<Customer>emptyList()` or `List<Customer> empty = Collections.emptyList();` when the element type matters. In this example, `Customer` and `Order` are illustrative class names, not built-in JDK classes.
 
-### Bẫy E — Lạm dụng ép kiểu lambda
+### Trap E — Overusing Casts on Lambdas
 
-Cast sang `Function<...>` là cách minh họa target typing tốt, nhưng nhiều phép ép kiểu dài có thể làm code khó đọc. Trong code thật, một khai báo tường minh như `Function<String,Integer> length = String::length;` thường ngắn gọn và rõ ý hơn.
+Casting to `Function<...>` is a good way to demonstrate target typing, but long casts can hurt readability. In real code, an explicit declaration like `Function<String,Integer> length = String::length;` is usually shorter and clearer.
 
-## 8. Bài tập tự luyện có đáp án kiểm tra
+## 8. Self-Practice Exercises with Answers
 
-**Bài 1 — Dự đoán kiểu:** Với các khai báo sau, viết kiểu tĩnh của `a`, `b` và `c`:
+**Exercise 1 — Predict Types:** Given the following declarations, write the static types of `a`, `b`, and `c`:
 
 ```java
 var a = new java.util.ArrayList<>();
@@ -349,9 +349,9 @@ var b = new java.util.ArrayList<>(java.util.List.of(2, 4));
 var c = java.util.Collections.<String>emptyList();
 ```
 
-**Đáp án:** `a` là `ArrayList<Object>`, `b` là `ArrayList<Integer>`, `c` là `List<String>`. Thử `b.add("x")` sẽ bị compiler từ chối, còn `a.add("x")` không lỗi kiểu.
+**Answer:** `a` is `ArrayList<Object>`, `b` is `ArrayList<Integer>`, and `c` is `List<String>`. Trying `b.add("x")` will be rejected by the compiler, whereas `a.add("x")` has no type error.
 
-**Bài 2 — Sửa ba lỗi thiếu target:** Những dòng nào không biên dịch?
+**Exercise 2 — Fix Three Missing-Target Errors:** Which lines fail to compile?
 
 ```java
 var supplier = () -> 5;
@@ -359,7 +359,7 @@ var chars = {'x', 'y'};
 var ref = String::length;
 ```
 
-**Đáp án:** Cả ba đều không biên dịch. Hãy sửa thành:
+**Answer:** All three fail to compile. Fix them as follows:
 
 ```java
 java.util.function.Supplier<Integer> supplier = () -> 5;
@@ -367,16 +367,16 @@ var chars = new char[] {'x', 'y'};
 java.util.function.Function<String, Integer> ref = String::length;
 ```
 
-**Bài 3 — Generic method có và không có target:** Giải thích vì sao dòng sau không hợp lệ:
+**Exercise 3 — Generic Methods With and Without Targets:** Explain why the following line is invalid:
 
 ```java
 var data = java.util.Collections.emptyList();
-java.util.List<String> strings = data; // Lỗi: List<Object> không gán cho List<String>.
+java.util.List<String> strings = data; // Error: List<Object> cannot be assigned to List<String>.
 ```
 
-**Đáp án:** `data` đã có kiểu `List<Object>` ngay sau khai báo. Sửa thành `List<String> data = Collections.emptyList();` hoặc `var data = Collections.<String>emptyList();`.
+**Answer:** `data` already has type `List<Object>` right after its declaration. Fix it to `List<String> data = Collections.emptyList();` or `var data = Collections.<String>emptyList();`.
 
-**Bài 4 — Target bên trong biểu thức:** Giải thích vì sao đoạn sau biên dịch được dù có lambda và `var`:
+**Exercise 4 — Target Inside an Expression:** Explain why the following compiles despite having a lambda and `var`:
 
 ```java
 var values = java.util.List.of("a", "bb").stream()
@@ -385,29 +385,29 @@ var values = java.util.List.of("a", "bb").stream()
 System.out.println(values); // [1, 2]
 ```
 
-**Đáp án:** `map` cấp ngữ cảnh `Function` cho lambda. Kết quả `List<Integer>` của `collect` được dùng để suy luận kiểu biến `values`. Đây là method call chứa lambda ở tham số, không phải lambda trực tiếp làm initializer của `var`.
+**Answer:** `map` supplies the `Function` context for the lambda. The `List<Integer>` result of `collect` is used to infer the type of `values`. This is a method call containing a lambda in its argument, not a lambda directly serving as `var`'s initializer.
 
-**Bài 5 — Refactor an toàn:** Thay `List<String> ids = new ArrayList<>();` bằng một khai báo `var` mà vẫn giữ được `String` làm type argument. Hai câu trả lời đúng gồm `var ids = new ArrayList<String>();` và `var ids = new ArrayList<>(List.<String>of());`. Giải thích phần nào của vế phải giúp compiler biết `String`.
+**Exercise 5 — Safe Refactoring:** Replace `List<String> ids = new ArrayList<>();` with a `var` declaration while keeping `String` as the type argument. Two valid answers are `var ids = new ArrayList<String>();` and `var ids = new ArrayList<>(List.<String>of());`. Explain which part of the right-hand side lets the compiler know `String`.
 
-### Checklist tự kiểm tra
+### Self-Check Checklist
 
-- [ ] Phân biệt **target type từ vế trái** với kiểu tĩnh suy ra cho biến `var`.
-- [ ] Dự đoán đúng `ArrayList<Object>` với `var x = new ArrayList<>()` và `List<Object>` với `var x = Collections.emptyList()`.
-- [ ] Giải thích vì sao lambda, method reference hoặc array initializer rút gọn không thể trực tiếp làm initializer của `var`.
-- [ ] Sửa được lỗi bằng khai báo kiểu tường minh, type witness, đối số có kiểu hoặc phép cast phù hợp.
-- [ ] Nhận ra một biểu thức con vẫn có target type từ chữ ký phương thức như `Stream.map(...)`.
-- [ ] Chạy chương trình `VarInitializerContext.java` và đối chiếu chính xác chín dòng output.
-- [ ] Khi refactor, kiểm tra lại generic type; không giả định compiler suy luận kiểu từ các lệnh dùng biến sau khai báo.
+- [ ] Distinguish **target type from the left-hand side** from the static type inferred for a `var` variable.
+- [ ] Correctly predict `ArrayList<Object>` for `var x = new ArrayList<>()` and `List<Object>` for `var x = Collections.emptyList()`.
+- [ ] Explain why lambdas, method references, or shorthand array initializers cannot directly serve as `var` initializers.
+- [ ] Fix errors using explicit type declarations, type witnesses, typed arguments, or appropriate casts.
+- [ ] Recognize that a sub-expression still receives a target type from method signatures like `Stream.map(...)`.
+- [ ] Run `VarInitializerContext.java` and match all nine output lines accurately.
+- [ ] When refactoring, double-check generic types; do not assume the compiler infers types from statements using the variable after declaration.
 
-## 9. Áp dụng trong dự án
+## 9. Applying in Projects
 
-Dùng `var` khi initializer cho thấy rõ kiểu thực tế (ví dụ `var request = new HttpRequest(...)` trong dự án có class phù hợp, hoặc `var names = List.of("A", "B")`). Giữ khai báo tường minh hoặc thêm type argument khi kết quả generic không thể xác định loại phần tử từ vế phải. Đặc biệt cẩn trọng với `new ArrayList<>()`, `Collections.emptyList()`, `Optional.empty()` và các factory generic không nhận đối số: nếu không có target type hoặc type witness, chúng có thể suy ra `Object`.
+Use `var` when the initializer makes the actual type obvious (e.g., `var request = new HttpRequest(...)` in a project with a suitable class, or `var names = List.of("A", "B")`). Keep explicit declarations or add type arguments when a generic result cannot determine the element type from the right-hand side. Be especially careful with `new ArrayList<>()`, `Collections.emptyList()`, `Optional.empty()`, and zero-argument generic factories: without a target type or type witness, they can infer `Object`.
 
-Không cần dựa vào hành vi lỗi thời để hiểu quy tắc này. Nó là một phần của Java Language Specification hiện đại và được compiler của các JDK còn được hỗ trợ tuân thủ.
+You do not need to rely on outdated behavior to understand this rule. It is part of the modern Java Language Specification and is enforced by compilers of supported JDKs.
 
-## Tài liệu chuẩn
+## Official References
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): nguyên tắc initializer không có target type và giới hạn của biểu thức đa hình.
-- [Java Language Specification — `14.4 Local Variable Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.4): biểu thức khởi tạo của `var` được xử lý như standalone expression.
-- [OpenJDK FAQ — Local Variable Type Inference](https://cr.openjdk.org/~briangoetz/jep-286/lvti-faq.html): giải thích diamond, array initializer và cách suy luận kiểu.
-- [dev.java — Type Inference](https://dev.java/learn/language/fp/generics/type-inference/): target typing cho generic và lambda trong lời gọi phương thức.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): principle of initializers without a target type and limitations on poly expressions.
+- [Java Language Specification — §14.4 Local Variable Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.4): `var` initializer expressions are processed as standalone expressions.
+- [OpenJDK FAQ — Local Variable Type Inference](https://cr.openjdk.org/~briangoetz/jep-286/lvti-faq.html): explains diamond, array initializers, and type inference.
+- [dev.java — Type Inference](https://dev.java/learn/language/fp/generics/type-inference/): target typing for generics and lambdas in method invocations.

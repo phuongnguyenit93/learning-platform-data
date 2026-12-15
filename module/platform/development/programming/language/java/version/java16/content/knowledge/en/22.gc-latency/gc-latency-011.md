@@ -1,101 +1,101 @@
-# So sánh G1 và ZGC bằng workload đại diện có số lượng thread thực tế
+# Comparing G1 and ZGC with Representative Workloads Using Realistic Thread Counts
 
-So sánh G1 và ZGC chỉ có ý nghĩa khi hai collector chạy cùng workload, cùng giới hạn CPU/bộ nhớ và mức đồng thời gần với môi trường thật. Một benchmark dùng một thread trong khi production có hàng chục worker, nhiều request đồng thời hoặc virtual thread sẽ không phản ánh đúng áp lực cấp phát, tranh chấp CPU và hành vi GC của dịch vụ. Cần đo đồng thời tail latency, throughput, GC pause, CPU, memory và số thread thực sự hoạt động.
+Comparing G1 and ZGC is meaningful only when both collectors run the same workload, under the same CPU/memory limits, and at concurrency levels close to the real environment. A benchmark using one thread when production runs dozens of workers, many concurrent requests, or virtual threads will not accurately reflect allocation pressure, CPU contention, or GC behavior of the service. You must simultaneously measure tail latency, throughput, GC pauses, CPU, memory, and the actual number of active threads.
 
-G1 hướng tới cân bằng throughput và pause goal; ZGC thực hiện phần lớn công việc concurrent để giữ pause rất ngắn. Cả hai đều có chi phí tài nguyên và giới hạn riêng. Kết quả không thể kết luận chỉ từ pause duration: ZGC có thể giảm pause nhưng dùng thêm CPU headroom, còn G1 có thể đạt throughput tốt hơn với workload cụ thể. Hãy đo bằng tải đại diện, bao gồm số worker và concurrency production.
+G1 aims to balance throughput and pause goals; ZGC performs most work concurrently to keep pauses very short. Both carry their own resource costs and limits. Results cannot be decided from pause duration alone: ZGC may reduce pauses while using extra CPU headroom, whereas G1 may achieve better throughput for a given workload. Measure under representative load, including production worker counts and concurrency.
 
-Bài học thuộc chương **GC và độ trễ** của module **JAVA_VERSION_JAVA16**. G1 và ZGC đều là collector chính thức, còn được sử dụng trong JDK hiện đại. Trên JDK 23 trở lên, Generational ZGC là chế độ mặc định khi chọn ZGC; luôn kiểm tra tài liệu của đúng JDK đang chạy. Nội dung không sử dụng các cờ thử nghiệm cũ hoặc giả định một collector luôn tốt hơn collector còn lại.
+This lesson belongs to the **GC and Latency** chapter of module **JAVA_VERSION_JAVA16**. Both G1 and ZGC are official collectors still used in modern JDKs. On JDK 23 and later, Generational ZGC is the default mode when selecting ZGC; always verify documentation for the exact JDK running. The content does not use old experimental flags or assume one collector is always better than the other.
 
-## 1. G1 và ZGC tối ưu những điều gì?
+## 1. What Do G1 and ZGC Optimize?
 
-| Đặc điểm | G1 | ZGC |
+| Aspect | G1 | ZGC |
 | --- | --- | --- |
-| Định hướng | Cân bằng throughput, footprint và pause goal | Giảm stop-the-world pause bằng nhiều pha GC concurrent |
-| Mục tiêu pause | Có `-XX:MaxGCPauseMillis` làm mục tiêu heuristic | Không dùng G1 pause goal để đặt SLA cho ZGC |
-| Công việc concurrent | Có các pha concurrent và các pha stop-the-world | Phần lớn công việc chính chạy concurrent |
-| Chi phí cần theo dõi | Pause, tần suất GC, throughput và CPU | CPU concurrent, memory headroom, allocation stall và throughput |
-| Phù hợp khi | Workload tổng quát cần cân bằng hiệu năng | Workload nhạy với pause và có đủ CPU/memory headroom |
+| Orientation | Balances throughput, footprint, and pause goals | Reduces stop-the-world pauses via many concurrent GC phases |
+| Pause goal | Has `-XX:MaxGCPauseMillis` as a heuristic goal | Do not use G1 pause goals to set SLAs for ZGC |
+| Concurrent work | Has concurrent phases and stop-the-world phases | Most main work runs concurrently |
+| Costs to monitor | Pauses, GC frequency, throughput, and CPU | Concurrent CPU, memory headroom, allocation stalls, and throughput |
+| Best suited when | General workloads needing balanced performance | Pause-sensitive workloads with sufficient CPU/memory headroom |
 
-G1 có thể điều chỉnh collection set để cố gắng đáp ứng pause goal, nhưng không cam kết hard deadline. ZGC giảm pause của GC nhưng không loại bỏ thời gian chờ queue, lock, database, network hoặc CPU scheduling. Cả hai cần được đánh giá bằng request latency end-to-end.
+G1 can adjust its collection set to try to meet pause goals, but it does not guarantee a hard deadline. ZGC reduces GC pauses, yet it does not eliminate wait times from queues, locks, databases, networks, or CPU scheduling. Both must be evaluated via end-to-end request latency.
 
-## 2. Vì sao số lượng thread thực tế làm thay đổi kết quả?
+## 2. Why Do Realistic Thread Counts Change Results?
 
-Số thread ảnh hưởng đến cách ứng dụng tạo tải và cạnh tranh tài nguyên:
+Thread count affects how the application generates load and competes for resources:
 
-- Nhiều worker hoạt động đồng thời có thể làm allocation rate tăng, khiến GC phải xử lý nhiều object hơn trong cùng khoảng thời gian.
-- Nhiều platform thread runnable có thể cạnh tranh CPU với worker GC và các pha concurrent.
-- Thread bị block ở database hoặc network không tiêu thụ CPU liên tục, nhưng vẫn giữ stack, context và có thể giữ object tham chiếu.
-- Thread pool quá lớn có thể làm queue, context switching và lock contention tăng mà throughput không tăng tương ứng.
-- Với virtual thread, số lượng virtual thread có thể rất lớn nhưng không đồng nghĩa có cùng số platform thread chạy đồng thời. Phải ghi riêng số virtual thread, platform thread và mức CPU concurrency.
+- Many concurrently active workers can drive up the allocation rate, forcing GC to process more objects in the same interval.
+- Many runnable platform threads can compete for CPU with GC workers and concurrent phases.
+- Threads blocked on databases or networks do not consume CPU continuously, yet still retain stacks, context, and potentially object references.
+- An overly large thread pool can increase queueing, context switching, and lock contention without raising throughput proportionally.
+- With virtual threads, the number of virtual threads can be huge without implying the same number of platform threads running simultaneously. You must record virtual threads, platform threads, and CPU concurrency separately.
 
-Không lấy số thread trong cấu hình làm đại diện duy nhất. Hãy ghi cả:
+Do not take configured thread count as the sole proxy. Record all of these:
 
-| Số liệu | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Configured worker count | Số worker tối đa do thread pool hoặc server cấu hình |
-| Active workers | Số worker đang xử lý công việc trong thời điểm đo |
-| Runnable platform threads | Số platform thread đang sẵn sàng chạy hoặc tranh CPU |
-| Blocked/waiting threads | Số thread đang chờ lock, I/O, pool hoặc điều kiện khác |
-| Virtual threads | Số virtual thread đang tồn tại/được sử dụng nếu ứng dụng dùng mô hình này |
-| Queue depth | Số request/task đang chờ worker |
-| CPU quota và throttling | Giới hạn CPU thực tế và thời gian bị container throttling |
+| Configured worker count | Maximum workers configured on the thread pool or server |
+| Active workers | Workers actively processing tasks during measurement |
+| Runnable platform threads | Platform threads ready to run or competing for CPU |
+| Blocked/waiting threads | Threads waiting on locks, I/O, pools, or other conditions |
+| Virtual threads | Existing/active virtual threads if the application uses this model |
+| Queue depth | Requests/tasks waiting for a worker |
+| CPU quota and throttling | Effective CPU limit and container throttling time |
 
-Một service có pool 64 thread nhưng chỉ 8 worker active không tương đương service có 64 worker liên tục runnable. Ngược lại, một service dùng virtual thread có thể có hàng nghìn request đang chờ I/O nhưng chỉ một số platform thread thực sự chạy CPU. Benchmark phải mô phỏng đúng mô hình concurrency của ứng dụng.
+A service with a 64-thread pool where only 8 workers are active is not equivalent to a service with 64 continuously runnable workers. Conversely, a service using virtual threads might have thousands of requests waiting on I/O while only a handful of platform threads actually execute CPU work. Benchmarks must mirror the application's real concurrency model.
 
-## 3. Xác định workload đại diện trước khi chạy benchmark
+## 3. Define a Representative Workload Before Benchmarking
 
-Trước khi chọn collector, thu thập thông tin từ production hoặc staging có tải tương tự:
+Before selecting a collector, gather information from production or staging with similar load:
 
-1. **Request mix:** tỷ lệ các endpoint, kích thước payload, đường đi code và thời gian xử lý.
-2. **Concurrency:** số request đồng thời, worker pool size, active thread và queue depth.
-3. **Allocation profile:** allocation rate, kích thước object, tần suất tạo object ngắn hạn và object sống lâu.
-4. **Live set:** lượng object còn reachable sau GC ổn định.
-5. **Dependency:** database, cache, network, filesystem và connection pool.
-6. **Tài nguyên:** CPU quota, RAM/container limit, heap limit và giới hạn native memory.
-7. **Thời gian:** startup, warm-up, steady state, burst và chu kỳ tải cao kéo dài.
+1. **Request mix:** endpoint ratios, payload sizes, code paths, and processing times.
+2. **Concurrency:** concurrent requests, worker pool size, active threads, and queue depth.
+3. **Allocation profile:** allocation rate, object sizes, frequency of short-lived vs. long-lived objects.
+4. **Live set:** volume of objects still reachable after stable GC.
+5. **Dependencies:** databases, caches, networks, filesystems, and connection pools.
+6. **Resources:** CPU quota, RAM/container limit, heap limit, and native memory limits.
+7. **Timing:** startup, warm-up, steady state, bursts, and sustained peak load periods.
 
-Nếu chưa có production profile, tạo workload mô phỏng các luồng chính và ghi rõ giả định. Một benchmark chỉ tạo object trong vòng lặp không thể thay thế workload có request, lock, I/O và dependency thật.
+If no production profile is available yet, build a workload simulating key flows and state assumptions clearly. A benchmark that merely allocates objects in a loop cannot substitute for a workload with real requests, locks, I/O, and dependencies.
 
-## 4. Thiết kế ma trận thread count và concurrency
+## 4. Designing a Thread Count and Concurrency Matrix
 
-Không benchmark chỉ với một mức thread. Tạo ma trận phản ánh cách service vận hành:
+Do not benchmark at just a single thread level. Build a matrix reflecting how the service operates:
 
-| Kịch bản | Số worker/thread | Mục đích |
+| Scenario | Worker/Thread Count | Purpose |
 | --- | --- | --- |
-| Low concurrency | Mức thấp thường gặp | Xác định chi phí nền và độ trễ khi tải nhẹ |
-| Normal production | Số worker và concurrency thường thấy | So sánh trong điều kiện vận hành bình thường |
-| Peak production | Mức đồng thời cao đã quan sát | Đánh giá tail latency và khả năng duy trì throughput |
-| Burst | Tăng tải nhanh tới mức đỉnh | Quan sát queue buildup, allocation pressure và recovery |
-| Saturation | Tăng tải tới khi tài nguyên đạt giới hạn | Xác định điểm bão hòa và hành vi khi quá tải |
+| Low concurrency | Typical low level | Establish baseline cost and low-load latency |
+| Normal production | Typical worker count and concurrency | Compare under normal operating conditions |
+| Peak production | High observed concurrency | Evaluate tail latency and ability to sustain throughput |
+| Burst | Rapid load ramp to peak | Observe queue buildup, allocation pressure, and recovery |
+| Saturation | Ramp load until resources hit limits | Identify saturation point and overload behavior |
 
-Ví dụ nếu production thường chạy 32 worker, peak khoảng 64 worker và có burst ngắn lên 96 worker, hãy thử các mức đó. Không tự chọn 1, 100 hoặc 1000 thread chỉ vì đó là con số tròn. Ghi rõ số worker cấu hình, số worker active và số platform thread runnable ở mỗi lần đo.
+For example, if production typically runs 32 workers, peaks around 64 workers, and briefly bursts to 96 workers, test those exact levels. Do not arbitrarily pick 1, 100, or 1000 threads just because they are round numbers. Record configured workers, active workers, and runnable platform threads for each run.
 
-Với virtual thread, thiết kế hai trục riêng: số virtual thread/request đồng thời và số platform thread/CPU worker có thể chạy song song. Không chuyển workload từ platform thread sang virtual thread trong lúc so sánh collector; đó là thay đổi mô hình concurrency, không còn là phép thử chỉ thay GC.
+With virtual threads, design two separate axes: concurrent virtual threads/requests and platform threads/CPU workers able to execute in parallel. Do not switch a workload from platform threads to virtual threads mid-comparison across collectors; that changes the concurrency model and ceases to be an isolated GC test.
 
-## 5. Kiểm soát môi trường để so sánh công bằng
+## 5. Controlling the Environment for a Fair Comparison
 
-Giữ các yếu tố sau giống nhau giữa lần chạy G1 và ZGC:
+Keep these factors identical between G1 and ZGC runs:
 
-- Cùng bản phân phối và build JDK.
-- Cùng máy, CPU quota, RAM limit, kernel và container configuration.
-- Cùng application artifact, cấu hình, dữ liệu và phiên bản dependency.
-- Cùng số worker, request concurrency, request mix và arrival rate.
-- Cùng giới hạn heap, ví dụ `-Xms4g -Xmx4g`, ở vòng baseline.
-- Cùng cách ghi log, JFR settings và thời gian benchmark.
-- Cùng trạng thái cache, database và các dịch vụ phụ thuộc.
+- Same JDK distribution and build.
+- Same machine, CPU quota, RAM limit, kernel, and container configuration.
+- Same application artifact, configuration, data, and dependency versions.
+- Same worker counts, request concurrency, request mix, and arrival rate.
+- Same heap limits, e.g., `-Xms4g -Xmx4g`, in the baseline round.
+- Same logging configuration, JFR settings, and benchmark duration.
+- Same state for caches, databases, and downstream services.
 
-Chạy từng collector trong process mới để không mang trạng thái heap hoặc JIT từ lượt trước sang lượt sau. Thực hiện warm-up đến khi throughput, compilation và latency tương đối ổn định. Lặp lại nhiều lần và đổi thứ tự chạy để giảm ảnh hưởng nhiệt độ CPU, cache hoặc biến động hạ tầng.
+Run each collector in a fresh process so heap or JIT state from a previous run does not carry over. Warm up until throughput, compilation, and latency stabilize. Repeat runs multiple times and alternate execution order to minimize effects of CPU thermals, caching, or infrastructure variance.
 
-Nên có hai vòng đánh giá:
+Two evaluation rounds are recommended:
 
-1. **Baseline có kiểm soát:** cùng `-Xms`, `-Xmx`, CPU và workload; dùng thiết lập collector mặc định để quan sát khác biệt ban đầu.
-2. **Tuning theo SLO:** điều chỉnh từng collector riêng, nhưng vẫn giữ cùng ngân sách CPU/memory và yêu cầu latency/throughput. Không ép ZGC dùng `MaxGCPauseMillis`; đây là mục tiêu của G1.
+1. **Controlled baseline:** identical `-Xms`, `-Xmx`, CPU, and workload; use default collector settings to observe initial differences.
+2. **SLO-driven tuning:** tune each collector individually while holding the same CPU/memory budget and latency/throughput requirements. Do not pass `MaxGCPauseMillis` to ZGC; that is a G1 goal.
 
-Giữ cùng `-Xmx` giúp so sánh trong cùng heap budget, nhưng chưa chắc hai collector có cùng native memory footprint. Vì vậy, cần ghi cả RSS và tổng memory của container, không chỉ heap.
+Holding `-Xmx` constant keeps heap budgets comparable, though the two collectors may not have the same native memory footprint. Therefore, record both RSS and total container memory, not just heap.
 
-## 6. Chạy cùng ứng dụng với G1 và ZGC
+## 6. Running the Same Application with G1 and ZGC
 
-Ví dụ baseline trên Linux/macOS, dùng cùng heap và ghi log GC/safepoint:
+Baseline example on Linux/macOS with identical heap and GC/safepoint logging:
 
 ~~~bash
 java -Xms4g -Xmx4g \
@@ -104,7 +104,7 @@ java -Xms4g -Xmx4g \
   -jar service.jar
 ~~~
 
-Chạy lại cùng workload với ZGC:
+Re-run the identical workload with ZGC:
 
 ~~~bash
 java -Xms4g -Xmx4g \
@@ -113,133 +113,133 @@ java -Xms4g -Xmx4g \
   -jar service.jar
 ~~~
 
-Trên JDK 23 trở lên, ZGC dùng Generational ZGC mặc định. Không thêm cờ bật generational mode từ các bản JDK cũ nếu bản JDK hiện tại đã không còn hỗ trợ cờ đó. Nếu phải so sánh trên JDK khác, xác nhận tùy chọn theo tài liệu của đúng phiên bản và giữ nguyên JDK giữa các lượt thử.
+On JDK 23 and later, ZGC uses Generational ZGC by default. Do not add flags enabling generational mode from older JDK releases if your current JDK no longer supports them. If comparing on another JDK, verify options against that version's documentation and keep the JDK identical across runs.
 
-Không đặt `-XX:MaxGCPauseMillis` vào lệnh ZGC rồi kết luận hai collector có cùng mục tiêu pause; tham số này là mục tiêu của G1. Đầu tiên hãy so sánh default behavior, sau đó tune từng collector theo cùng SLO.
+Do not pass `-XX:MaxGCPauseMillis` to the ZGC command and assume both collectors share the same pause goal; that parameter is a G1 target. Compare default behavior first, then tune each collector toward the same SLO.
 
-## 7. Chọn tải và mô hình phát request
+## 7. Choosing Load and Request-Generation Models
 
-Load test phải phản ánh cách request đến service:
+Load tests must reflect how requests arrive at the service:
 
-- **Open-loop:** bộ phát tải gửi request theo arrival rate mục tiêu, độc lập với tốc độ phản hồi. Phù hợp để phát hiện queue buildup và tránh coordinated omission.
-- **Closed-loop:** client gửi request tiếp theo sau khi request trước hoàn tất. Có ích để kiểm tra concurrency cố định, nhưng có thể che khuất độ trễ khi hệ thống chậm vì tốc độ phát tải tự giảm.
-- **Burst:** tăng arrival rate nhanh để xem queue và GC phản ứng ra sao khi allocation tăng đột ngột.
+- **Open-loop:** the load generator sends requests at a target arrival rate independent of response speed. Suitable for detecting queue buildup and avoiding coordinated omission.
+- **Closed-loop:** clients send the next request after the previous one completes. Useful for testing fixed concurrency, though it can mask latency when the system slows because the sending rate drops automatically.
+- **Burst:** rapidly increases arrival rate to observe how queues and GC react when allocations spike suddenly.
 
-Nếu dùng closed-loop, cần hiểu giới hạn của histogram và bổ sung open-loop hoặc phép đo latency có hiệu chỉnh coordinated omission. Dùng cùng load generator, cùng arrival rate, số client và payload cho cả hai collector.
+If using closed-loop, understand histogram limitations and supplement with open-loop testing or coordinated-omission-corrected latency measurements. Use the same load generator, arrival rate, client count, and payloads for both collectors.
 
-Đừng chỉ chạy tải CPU-bound nếu production chủ yếu chờ database hoặc network. Cũng đừng chỉ mô phỏng I/O-bound nếu ứng dụng thực tế tạo nhiều object hoặc xử lý JSON nặng. Request mix và thời gian chờ downstream phải gần thực tế.
+Do not run purely CPU-bound load if production mainly waits on databases or networks. Nor should you simulate only I/O-bound load if the real application allocates heavily or processes large JSON payloads. Request mix and downstream wait times must approximate reality.
 
-## 8. Những chỉ số cần thu thập
+## 8. Metrics to Collect
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 | --- | --- |
-| Request | Throughput, p50, p95, p99, p99.9, maximum, timeout và error rate |
-| GC | Pause duration/percentile, số lần pause, GC cycle duration, allocation stall và lượng reclaim |
+| Request | Throughput, p50, p95, p99, p99.9, maximum, timeout, and error rate |
+| GC | Pause duration/percentiles, pause count, GC cycle duration, allocation stalls, and reclaimed volume |
 | Allocation | Allocation rate, object allocation profile, promotion/live set |
-| CPU | Process CPU, CPU quota, throttled time, runnable threads và GC CPU |
-| Thread | Configured pool size, active worker, platform thread, virtual thread, blocked/waiting và queue depth |
-| Memory | Heap used/committed, RSS, native memory, container working set và memory limit |
-| Ứng dụng | Connection pool wait, database latency, lock contention và downstream latency |
+| CPU | Process CPU, CPU quota, throttled time, runnable threads, and GC CPU |
+| Thread | Configured pool size, active workers, platform threads, virtual threads, blocked/waiting, and queue depth |
+| Memory | Heap used/committed, RSS, native memory, container working set, and memory limit |
+| Application | Connection pool wait, database latency, lock contention, and downstream latency |
 
-Với G1, quan sát pause, evacuation, concurrent marking và dấu hiệu to-space exhaustion nếu xuất hiện. Với ZGC, theo dõi pause, chu kỳ concurrent, allocation stalls và headroom. Tên event và nội dung log có thể thay đổi theo JDK; đọc log bằng tài liệu của bản đang chạy.
+For G1, watch pauses, evacuation, concurrent marking, and signs of to-space exhaustion if present. For ZGC, track pauses, concurrent cycles, allocation stalls, and headroom. Event names and log contents can vary by JDK; interpret logs using documentation for the running release.
 
-## 9. Đo số thread thực tế trong lúc tải
+## 9. Measuring Actual Thread Counts Under Load
 
-Ghi nhận thread count trong cùng cửa sổ đo latency. Có thể lấy thread dump và trạng thái JVM bằng `jcmd`:
+Record thread counts within the same latency measurement window. You can capture thread dumps and JVM state with `jcmd`:
 
 ~~~bash
 jcmd <pid> Thread.print -l > threads.txt
 jcmd <pid> VM.flags
 ~~~
 
-Thread dump cho biết thread platform, trạng thái và stack tại một thời điểm. Nó không thay thế metric theo thời gian; nên kết hợp JFR Thread events, thread pool metrics của ứng dụng và metric container/OS. Đặc biệt, thread dump không phải cách đếm đầy đủ virtual thread đang tồn tại trong mọi cấu hình hoặc mọi JDK.
+Thread dumps show platform threads, states, and stacks at a single instant. They do not replace time-series metrics; combine JFR thread events, application thread pool metrics, and container/OS metrics. Notably, thread dumps are not a complete inventory of existing virtual threads in every configuration or JDK.
 
-Đối với executor, ghi `pool size`, `active count`, `completed task count` và queue size. Đối với request, ghi in-flight request và concurrency. Đối với virtual thread, ghi số virtual thread được tạo và số tác vụ đang hoạt động; đồng thời quan sát platform thread mà scheduler dùng để thực thi.
+For executors, record `pool size`, `active count`, `completed task count`, and queue size. For requests, record in-flight requests and concurrency. For virtual threads, record created virtual threads and active tasks, while also observing the platform threads used by the scheduler to execute them.
 
-Không ép `-XX:ParallelGCThreads` hoặc `-XX:ConcGCThreads` ngay trong vòng baseline. Để JVM chọn giá trị ergonomic trước, rồi mới thử tuning riêng nếu log và CPU profile cho thấy GC worker count là nút thắt. Nếu dùng `-XX:ActiveProcessorCount` để mô phỏng CPU quota, áp dụng cùng giá trị cho cả hai collector và ghi lại trong báo cáo.
+Do not force `-XX:ParallelGCThreads` or `-XX:ConcGCThreads` in the baseline round. Let the JVM pick ergonomic values first, and tune separately only if logs and CPU profiles show GC worker count is a bottleneck. If using `-XX:ActiveProcessorCount` to simulate a CPU quota, apply the exact same value to both collectors and document it in the report.
 
-## 10. Đọc kết quả và xác định điểm đánh đổi
+## 10. Reading Results and Identifying Trade-offs
 
-Ví dụ minh họa một workload chạy với 64 worker active, cùng CPU quota và heap limit:
+Illustrative example of a workload running with 64 active workers under identical CPU quota and heap limits:
 
-| Chỉ số | G1 | ZGC |
+| Metric | G1 | ZGC |
 | --- | ---: | ---: |
-| Throughput | 12.000 req/s | 11.600 req/s |
+| Throughput | 12,000 req/s | 11,600 req/s |
 | Request p99 | 180 ms | 125 ms |
 | Request p99.9 | 420 ms | 260 ms |
 | GC pause p99 | 75 ms | 2 ms |
-| CPU trung bình | 68% | 78% |
-| Container memory | 5,2 GB | 5,7 GB |
+| Average CPU | 68% | 78% |
+| Container memory | 5.2 GB | 5.7 GB |
 
-Các con số trên chỉ minh họa cách đọc bảng, không phải kết quả benchmark chung cho G1 hoặc ZGC. Trong ví dụ, ZGC cải thiện tail latency và GC pause nhưng tiêu thụ thêm CPU và memory, đồng thời throughput thấp hơn. Nếu CPU quota đã gần bão hòa, chênh lệch CPU có thể làm hệ thống khó chịu tải burst.
+These numbers only illustrate how to read the table, not general benchmark results for G1 or ZGC. In the example, ZGC improves tail latency and GC pauses while consuming more CPU and memory, alongside slightly lower throughput. If the CPU quota is already near saturation, the CPU difference can make the system less resilient to burst loads.
 
-Một kết quả khác cũng có thể xảy ra: G1 đạt throughput cao và p99 đáp ứng SLO, trong khi ZGC không đem lại lợi ích đủ lớn để bù chi phí tài nguyên. Chọn collector theo SLO và ngân sách vận hành, không theo một bảng benchmark trên máy khác.
+Another outcome is equally possible: G1 achieves higher throughput and meets p99 SLOs, while ZGC does not provide enough improvement to justify the extra resource cost. Choose the collector based on SLOs and operational budgets, not on a benchmark table from another machine.
 
-## 11. Cách diễn giải các tình huống thường gặp
+## 11. Interpreting Common Scenarios
 
-| Quan sát | Diễn giải có thể | Bước tiếp theo |
+| Observation | Possible Interpretation | Next Step |
 | --- | --- | --- |
-| ZGC pause thấp hơn nhiều nhưng p99 gần như không đổi | Tail latency chủ yếu đến từ queue, DB, lock hoặc CPU | Dùng JFR và tracing để xác định đoạn chờ |
-| ZGC p99 tốt hơn nhưng CPU cao hơn | Concurrent GC dùng thêm CPU headroom | Kiểm tra CPU quota/throttling và throughput ở peak |
-| G1 throughput cao hơn nhưng p99 xấu hơn | Pause hoặc allocation/evacuation pressure ảnh hưởng tail | Kiểm tra GC log, pause distribution và live set |
-| Cả hai đều xấu khi worker tăng | CPU saturation, allocation rate hoặc downstream trở thành bottleneck | So sánh active/runnable thread, queue, allocation và dependency |
-| Một collector chỉ tốt ở 1 thread | Workload thử không đại diện concurrency production | Chạy lại ma trận thread count thực tế |
-| Latency tăng khi burst nhưng GC pause không tăng | Queue buildup hoặc CPU saturation có thể chi phối | Kiểm tra arrival rate, queue depth và throttling |
+| ZGC pauses are much lower, yet p99 barely changes | Tail latency comes mainly from queues, DB, locks, or CPU | Use JFR and tracing to locate where time is spent waiting |
+| ZGC p99 is better, yet CPU is higher | Concurrent GC uses additional CPU headroom | Check CPU quota/throttling and peak throughput |
+| G1 throughput is higher, yet p99 is worse | Pauses or allocation/evacuation pressure affect the tail | Inspect GC logs, pause distribution, and live set |
+| Both degrade as workers increase | CPU saturation, allocation rate, or downstream became the bottleneck | Compare active/runnable threads, queues, allocations, and dependencies |
+| One collector only wins at 1 thread | Test workload does not represent production concurrency | Re-run with a realistic thread-count matrix |
+| Latency rises during bursts while GC pauses stay flat | Queue buildup or CPU saturation may dominate | Check arrival rate, queue depth, and throttling |
 
-Không so sánh chỉ maximum pause hoặc maximum request latency. Maximum nhạy với outlier; cần xem percentile, cỡ mẫu, thời gian chạy và tính ổn định giữa các lần lặp.
+Do not compare solely on maximum pause or maximum request latency. Maximums are sensitive to outliers; inspect percentiles, sample counts, run durations, and consistency across repetitions.
 
-## 12. Quy trình benchmark có thể lặp lại
+## 12. Repeatable Benchmarking Process
 
-1. **Chốt workload:** request mix, data size, dependency và mô hình open/closed-loop.
-2. **Chốt thread matrix:** low, normal, peak và burst dựa trên worker/concurrency production.
-3. **Chốt tài nguyên:** JDK build, CPU quota, RAM, heap, container limit và OS.
-4. **Chạy baseline G1:** warm-up, steady state và thu thập đầy đủ metrics/log.
-5. **Chạy baseline ZGC:** giữ nguyên workload, thread matrix và giới hạn tài nguyên.
-6. **Lặp lại:** chạy nhiều lượt và đổi thứ tự collector để giảm sai lệch môi trường.
-7. **Phân tích:** so sánh throughput, p99/p99.9, CPU, RSS, GC metrics, queue và error rate.
-8. **Tune riêng:** điều chỉnh collector theo SLO nhưng giữ cùng ngân sách tài nguyên.
-9. **Xác nhận:** chạy peak/burst/long-duration và kiểm tra không có regression hoặc memory pressure.
+1. **Lock down workload:** request mix, data size, dependencies, and open/closed-loop model.
+2. **Lock down thread matrix:** low, normal, peak, and burst levels based on production workers/concurrency.
+3. **Lock down resources:** JDK build, CPU quota, RAM, heap, container limits, and OS.
+4. **Run G1 baseline:** warm-up, steady state, and collect full metrics/logs.
+5. **Run ZGC baseline:** keep workload, thread matrix, and resource limits identical.
+6. **Repeat:** run multiple iterations and alternate collector order to reduce environmental bias.
+7. **Analyze:** compare throughput, p99/p99.9, CPU, RSS, GC metrics, queues, and error rates.
+8. **Tune individually:** adjust each collector toward the SLO while keeping the same resource budget.
+9. **Validate:** run peak/burst/long-duration tests and confirm no regressions or memory pressure.
 
-Một thay đổi chỉ được xem là tốt khi cải thiện mục tiêu đã xác định mà không vi phạm các ràng buộc khác. Ví dụ, p99 giảm nhưng error rate, CPU throttling hoặc container OOM tăng thì chưa phải kết quả chấp nhận được.
+A change is beneficial only when it improves the defined target without violating other constraints. For instance, lower p99 paired with rising error rates, CPU throttling, or container OOMs is not yet an acceptable result.
 
-## 13. Những lỗi benchmark thường gặp
+## 13. Common Benchmarking Mistakes
 
-- Chỉ dùng một thread dù production có nhiều worker và request đồng thời.
-- Đặt cùng số thread nhưng không kiểm tra số active/runnable thread thực tế.
-- Dùng workload synthetic chỉ cấp phát object mà bỏ qua I/O, lock và dependency.
-- So sánh hai JDK build, CPU quota hoặc heap limit khác nhau.
-- Đo trước warm-up hoặc chỉ chạy trong thời gian quá ngắn.
-- Dùng closed-loop load generator rồi bỏ qua coordinated omission.
-- Chỉ báo cáo GC pause mà không báo request p99/p99.9 và throughput.
-- Chỉ báo heap used mà bỏ qua RSS/native memory và container limit.
-- Tinh chỉnh GC worker count trước khi có baseline và bằng chứng.
-- Dùng cờ ZGC thử nghiệm của JDK cũ trên JDK mới mà không kiểm tra hỗ trợ.
+- Using only one thread even though production runs many workers and concurrent requests.
+- Setting the same thread count without verifying actual active/runnable threads.
+- Using synthetic workloads that only allocate objects while ignoring I/O, locks, and dependencies.
+- Comparing two different JDK builds, CPU quotas, or heap limits.
+- Measuring before warm-up or running for too short a duration.
+- Using a closed-loop load generator while ignoring coordinated omission.
+- Reporting only GC pauses without reporting request p99/p99.9 and throughput.
+- Reporting only heap used while ignoring RSS/native memory and container limits.
+- Tuning GC worker counts before establishing a baseline and evidence.
+- Using old JDK experimental ZGC flags on newer JDKs without checking support.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một dịch vụ production dùng 48 platform worker, thường có 40 worker active ở tải bình thường và 64 worker active khi peak. Nó có p99 dưới 200 ms, allocation rate cao khi xử lý JSON và gọi database qua connection pool. Nhóm benchmark so sánh G1 và ZGC chỉ với 1 worker, không có database, sau đó kết luận ZGC luôn nhanh hơn vì pause thấp hơn.
+A production service uses 48 platform workers, typically averaging 40 active workers under normal load and 64 active workers at peak. It has a p99 target under 200 ms, a high allocation rate when processing JSON, and database calls through a connection pool. A benchmark team compares G1 and ZGC with only 1 worker and no database, then concludes ZGC is always faster because its pauses are shorter.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao workload một worker không đại diện production?
-2. Nên chọn những mức worker/concurrency nào để benchmark?
-3. Cần giữ những yếu tố nào giống nhau giữa G1 và ZGC?
-4. Ngoài GC pause, cần đo những số liệu nào?
-5. Nếu dùng virtual thread, cần phân biệt những loại thread nào?
+1. Why is a single-worker workload not representative of production?
+2. Which worker/concurrency levels should be chosen for benchmarking?
+3. Which factors must be held constant between G1 and ZGC?
+4. Besides GC pauses, what metrics must be measured?
+5. If virtual threads are used, which thread categories must be distinguished?
 
-**Đáp án:**
+**Answers:**
 
-1. Nó không tạo đủ allocation pressure, CPU contention, queue và tương tác với database/connection pool như production.
-2. Ít nhất mức thấp, mức thường 40 active, mức peak 64 active và một kịch bản burst phù hợp với tải thật; ghi riêng pool size và active/runnable thread.
-3. Cùng JDK build, application artifact, request mix, dữ liệu, CPU/RAM quota, heap, dependency, load generator và thời gian warm-up/đo.
-4. Throughput, p95/p99/p99.9, timeout/error, allocation rate, GC cycle/pause, CPU/throttling, RSS/native memory, queue, connection pool wait và database latency.
-5. Phân biệt virtual thread, platform thread, active worker và runnable thread; số virtual thread không đồng nghĩa số thread chạy CPU song song.
+1. It does not generate production-like allocation pressure, CPU contention, queueing, or database/connection-pool interaction.
+2. At least a low level, normal 40 active, peak 64 active, and a burst scenario matching real traffic; record pool size and active/runnable threads separately.
+3. Same JDK build, application artifact, request mix, data, CPU/RAM quotas, heap, dependencies, load generator, and warm-up/measurement durations.
+4. Throughput, p95/p99/p99.9, timeouts/errors, allocation rate, GC cycles/pauses, CPU/throttling, RSS/native memory, queues, connection pool wait, and database latency.
+5. Distinguish virtual threads, platform threads, active workers, and runnable threads; virtual thread count does not equal the number of threads executing CPU work in parallel.
 
-## Ghi nhớ
+## Summary
 
-**So sánh G1 và ZGC phải dùng workload đại diện với số worker, active thread và request concurrency gần production.** Giữ cùng JDK, CPU/memory budget, heap, dữ liệu và request mix; chạy baseline rồi mới tune riêng từng collector. Đo p99/p99.9, throughput, GC pause/cycle, allocation stall, CPU, RSS, queue, thread state và downstream latency. G1 pause goal không phải hard guarantee; ZGC pause thấp vẫn cần CPU và memory headroom. Chọn collector dựa trên SLO và kết quả lặp lại ở tải bình thường, peak và burst.
+**Comparing G1 and ZGC must use representative workloads with worker counts, active threads, and request concurrency close to production.** Hold JDK, CPU/memory budgets, heap, data, and request mix constant; run baselines before tuning each collector separately. Measure p99/p99.9, throughput, GC pauses/cycles, allocation stalls, CPU, RSS, queues, thread states, and downstream latency. G1 pause goals are not hard guarantees; ZGC's low pauses still require CPU and memory headroom. Choose a collector based on SLOs and repeatable results under normal, peak, and burst loads.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/26/gctuning/)
 - [Oracle Java SE 26 — G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html)

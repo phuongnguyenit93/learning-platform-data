@@ -1,35 +1,35 @@
-# Ghi sự kiện nghiệp vụ và phân tích bản ghi JFR (Java 11+)
+# Recording Business Events and Analyzing JFR Recordings (Java 11+)
 
-## 1. Mục tiêu và tình huống thực hành
+## 1. Objectives and Practice Scenario
 
-Một dịch vụ xử lý đơn hàng cần trả lời: trong một khoảng thời gian có bao nhiêu yêu cầu thành công/thất bại, từng thao tác mất bao lâu, và lúc xảy ra độ trễ cao JVM đang làm gì? Ta sẽ tạo **sự kiện JFR do ứng dụng định nghĩa**, lưu thành tệp `.jfr`, đọc tệp để tổng hợp kết quả và biết cách điều tra một JVM đang chạy.
+An order-processing service needs to answer: within a given time window, how many requests succeeded or failed, how long each operation took, and what the JVM was doing during high-latency intervals? We will create **application-defined JFR events**, save them to a `.jfr` file, read the file to aggregate outcomes, and learn how to inspect a running JVM.
 
-Hoàn thành bài này, bạn có thể:
-- Thiết kế event nghiệp vụ có tên, nhóm, nhãn và dữ liệu có ý nghĩa.
-- Phát event cho cả nhánh thành công và lỗi, đo đúng khoảng xử lý.
-- Ghi và đọc recording bằng API `jdk.jfr` / `jdk.jfr.consumer`, có sẵn từ JDK 11.
-- Dùng `jfr`, `jcmd` và JDK Mission Control (JMC) để kiểm tra và phân tích recording.
-- Nhận biết giới hạn hiệu năng, bảo mật và độ tin cậy của JFR.
+After completing this lesson, you will be able to:
+- Design a business event with a meaningful name, category, label, and data fields.
+- Emit events on both success and failure paths, measuring the exact processing span.
+- Record and read recordings using the `jdk.jfr` / `jdk.jfr.consumer` APIs available since JDK 11.
+- Use `jfr`, `jcmd`, and JDK Mission Control (JMC) to inspect and analyze recordings.
+- Recognize the performance, security, and reliability boundaries of JFR.
 
-**Điều kiện:** JDK 11 trở lên (ví dụ dùng Java 17/21/25); kiểm tra `java -version`, `javac -version`, `jfr --help`. Dùng JDK đầy đủ để có công cụ dòng lệnh. Ví dụ chỉ dùng API có từ JDK 11, không yêu cầu thư viện ngoài hoặc cơ chế cũ.
+**Prerequisites:** JDK 11 or later (e.g., Java 17/21/25); check `java -version`, `javac -version`, `jfr --help`. Use a full JDK so the command-line tools are available. Examples use only APIs present since JDK 11, requiring no external libraries or legacy mechanisms.
 
-## 2. JFR lưu gì, và khi nào tạo business event?
+## 2. What Does JFR Store, and When Should You Create a Business Event?
 
-**Java Flight Recorder (JFR)** là cơ chế ghi sự kiện và dữ liệu chẩn đoán tích hợp trong JVM. Recording có thể chứa event của JVM như GC, thread, CPU, allocation và event do ứng dụng tự phát. Mỗi event có **loại sự kiện**, **thời điểm**, có thể có **thời lượng**, **thread**, **stack trace** (nếu bật), và các trường tùy chỉnh. Tệp nhị phân `.jfr` dùng để phân tích tại thời điểm khác; nó không phải tệp log văn bản.
+**Java Flight Recorder (JFR)** is an event-recording and diagnostics engine built into the JVM. A recording can capture JVM events such as GC, threads, CPU, and allocations alongside custom application events. Each event has an **event type**, **timestamp**, optional **duration**, **thread**, **stack trace** (if enabled), and custom fields. The binary `.jfr` file is designed for offline analysis; it is not a plain-text log file.
 
-Ví dụ nghiệp vụ: sau khi xử lý một đơn hàng, phát `demo.business.OrderProcessed` với `orderId` (mã mẫu không nhạy cảm), `outcome` = `SUCCESS` hoặc `FAILED`, `amountCents` và thời lượng xử lý. Business event trả lời “thao tác nào xảy ra, kết quả ra sao”; event JVM giúp điều tra vì sao một giai đoạn có thể chậm.
+Business example: after processing an order, emit `demo.business.OrderProcessed` with `orderId` (a non-sensitive sample ID), `outcome` = `SUCCESS` or `FAILED`, `amountCents`, and processing duration. Business events answer "what operation occurred and what was its outcome"; JVM events help investigate why a phase may have been slow.
 
-**Phân biệt công cụ:** JFR dùng cho chẩn đoán hiệu năng và tương quan sự kiện theo thời gian. Log hỗ trợ tra cứu thông điệp, metrics giúp giám sát liên tục, distributed tracing nối các dịch vụ; các công cụ này bổ trợ nhau. Recording có thể bị tắt, lọc, giới hạn dung lượng hoặc chỉ thu trong một cửa sổ thời gian, nên **không được coi số event JFR là sổ cái giao dịch/audit log bảo đảm đầy đủ**.
+**Distinguishing tools:** JFR is for performance diagnostics and time-correlated event inspection. Logs support message lookup, metrics support continuous monitoring, and distributed tracing connects services; these tools complement one another. Recordings can be disabled, filtered, size-capped, or captured only within a time window, so **JFR event counts must never be treated as a complete transaction ledger or guaranteed audit log**.
 
-Quy ước thiết kế event:
-- Tên có namespace ổn định (`demo.business.OrderProcessed`); đừng đổi tên/field tùy tiện vì chương trình phân tích phụ thuộc schema này.
-- Chỉ ghi dữ liệu cần chẩn đoán. Không đưa mật khẩu, token, nội dung khách hàng, thông tin thanh toán hoặc dữ liệu định danh thô vào recording.
-- Java JFR event hỗ trợ field kiểu nguyên thủy, `String`, `Thread` và `Class`; không khai báo `List`, enum hoặc đối tượng nghiệp vụ tùy ý rồi kỳ vọng JFR tự serialize. Chuyển sang giá trị đơn giản, có giới hạn độ dài.
-- Dùng `event.begin()` trước thao tác và `event.commit()` sau thao tác để thu duration; với sự kiện tức thời chỉ `commit()` là đủ. `@StackTrace(false)` thường phù hợp event nghiệp vụ tần suất cao; bật stack trace có chủ đích khi chẩn đoán.
+Event design conventions:
+- Use a stable namespaced name (`demo.business.OrderProcessed`); avoid renaming events/fields arbitrarily because analyzers depend on this schema.
+- Record only data needed for diagnostics. Never put passwords, tokens, customer payloads, payment details, or raw PII into recordings.
+- Java JFR events support primitive fields, `String`, `Thread`, and `Class`; do not declare `List`, enums, or arbitrary domain objects expecting JFR to serialize them automatically. Convert to simple, length-bounded values.
+- Call `event.begin()` before the operation and `event.commit()` afterward to capture duration; for instantaneous events, `commit()` alone suffices. `@StackTrace(false)` is usually appropriate for high-frequency business events; enable stack traces deliberately when diagnosing.
 
-## 3. Bài thực hành hoàn chỉnh: ghi, dump và đọc JFR
+## 3. Complete Hands-on Exercise: Recording, Dumping, and Reading JFR
 
-Tạo tệp **`BusinessJfrDemo.java`** với toàn bộ nội dung sau. Chương trình chạy được bằng JDK 11+, ghi ba thao tác giả lập, sau đó chỉ đọc event `demo.business.OrderProcessed` để đếm thành công/thất bại và cộng số tiền đơn thành công.
+Create **`BusinessJfrDemo.java`** with all of the following content. The program runs on JDK 11+, records three simulated operations, and then reads only `demo.business.OrderProcessed` events to count successes/failures and sum successful order amounts.
 
 ~~~java
 import java.nio.file.Path;
@@ -112,7 +112,7 @@ public final class BusinessJfrDemo {
 }
 ~~~
 
-Chạy tại thư mục chứa mã:
+Run in the directory containing the source file:
 
 ~~~bash
 javac --release 11 BusinessJfrDemo.java
@@ -121,67 +121,67 @@ jfr summary orders.jfr
 jfr print --events demo.business.OrderProcessed orders.jfr
 ~~~
 
-**Dòng stdout do chương trình Java in ra (chính xác):**
+**Exact stdout line printed by the Java program:**
 
 ~~~text
 Processed=3, succeeded=2, failed=1, successfulAmountCents=33000
 ~~~
 
-Sau chạy có tệp `orders.jfr` tại thư mục làm việc. Lệnh `jfr summary` hiển thị thống kê các loại sự kiện trong tệp; `jfr print --events demo.business.OrderProcessed orders.jfr` hiển thị chi tiết ba event nghiệp vụ. Phần timestamp, duration, kích thước tệp và các event JVM khác phụ thuộc môi trường nên không có một stdout cố định cho hai lệnh `jfr`.
+After running, `orders.jfr` exists in the working directory. `jfr summary` shows event type statistics in the file; `jfr print --events demo.business.OrderProcessed orders.jfr` prints details of the three business events. Timestamps, durations, file sizes, and other JVM events depend on the environment, so there is no fixed stdout for the two `jfr` commands.
 
-**Giải thích từng điểm mấu chốt:**
-1. `@Name` là định danh ổn định để lọc và xử lý máy; `@Label`, `@Description`, `@Category` giúp người đọc nhận biết event trong công cụ phân tích.
-2. `recording.enable(OrderProcessed.class).withoutThreshold()` bật event này và không lọc theo thời lượng, nhờ đó cả ba thao tác đều được ghi. `withoutStackTrace()` tránh thu stack trace không cần thiết trong ví dụ.
-3. `recording.start()` bắt đầu thu; `recording.stop()` dừng; `recording.dump(file)` xuất recording ra tệp. `try-with-resources` đóng tài nguyên kể cả khi có lỗi.
-4. `event.begin()` lấy mốc bắt đầu, `event.commit()` kết thúc và cố gắng ghi event. `finally` đảm bảo thao tác thất bại/ngoại lệ cũng được commit. Đặt mặc định `FAILED` giúp thao tác bị ngắt không bị tính nhầm là thành công.
-5. `RecordingFile` đọc **từng event** thay vì tải toàn bộ tệp vào bộ nhớ; kiểm tra `getEventType().getName()` rồi mới gọi `getString("outcome")` và `getLong("amountCents")`. Vì vậy các event JVM không làm sai số liệu.
-6. Tổng tiền chỉ cộng hai đơn `SUCCESS`: `15_000 + 18_000 = 33_000` cents. Đây là phép tính minh họa cách phân tích, **không phải báo cáo tài chính đáng tin cậy** lấy từ JFR.
+**Explanation of key points:**
+1. `@Name` is the stable identifier for filtering and machine processing; `@Label`, `@Description`, and `@Category` help human readers identify the event in analysis tools.
+2. `recording.enable(OrderProcessed.class).withoutThreshold()` enables this event with no duration filter, ensuring all three operations are recorded. `withoutStackTrace()` avoids capturing unnecessary stack traces in the example.
+3. `recording.start()` begins capture; `recording.stop()` stops it; `recording.dump(file)` writes the recording to disk. `try-with-resources` closes resources even if an error occurs.
+4. `event.begin()` records the start timestamp, and `event.commit()` ends and attempts to record the event. `finally` ensures failed/exception paths are also committed. Defaulting `outcome` to `FAILED` prevents interrupted operations from being miscounted as successes.
+5. `RecordingFile` reads **one event at a time** instead of loading the entire file into memory; checking `getEventType().getName()` before calling `getString("outcome")` and `getLong("amountCents")` ensures JVM events do not corrupt the counts.
+6. The amount sum adds only the two `SUCCESS` orders: `15_000 + 18_000 = 33_000` cents. This calculation illustrates analysis technique, **not a reliable financial report** sourced from JFR.
 
-Trong ứng dụng thực, thay `Thread.sleep(10)` bằng nghiệp vụ thật và đặt thời điểm `SUCCESS` sau khi công việc thực sự hoàn thành theo ngữ nghĩa của hệ thống (ví dụ sau bước xác nhận transaction). Với xử lý bất đồng bộ, cần xác định lại ranh giới đo, vì thời lượng một method không nhất thiết bằng thời lượng nghiệp vụ end-to-end.
+In a real application, replace `Thread.sleep(10)` with actual business logic and set `SUCCESS` only after the work genuinely completes under your system's semantics (for example, after transaction commit). For asynchronous processing, redefine measurement boundaries because a single method's duration does not necessarily equal end-to-end business latency.
 
-## 4. Cách đọc và phân tích recording
+## 4. Reading and Analyzing Recordings
 
-### 4.1 Đọc event có chọn lọc
+### 4.1 Selective Event Reading
 
-Một `RecordedEvent` cung cấp:
-- `getStartTime()`, `getEndTime()`: mốc thời gian; `getDuration()`: `Duration` của event được đo từ `begin` tới `end`/`commit`.
-- `getEventType().getName()`: tên type đã khai báo.
-- `getString("outcome")`, `getLong("amountCents")`: dữ liệu tùy chỉnh theo schema; `hasField("fieldName")` hữu ích khi cần xử lý tệp của nhiều phiên bản schema.
-- `getThread()` và `getStackTrace()`: ngữ cảnh nếu recording có thu; stack trace có thể là `null` vì đã tắt.
+A `RecordedEvent` exposes:
+- `getStartTime()`, `getEndTime()`: timestamps; `getDuration()`: `Duration` measured from `begin` to `end`/`commit`.
+- `getEventType().getName()`: declared event type name.
+- `getString("outcome")`, `getLong("amountCents")`: custom schema fields; `hasField("fieldName")` is useful when reading files across multiple schema versions.
+- `getThread()` and `getStackTrace()`: context if captured in the recording; stack trace may be `null` when disabled.
 
-Ví dụ đoạn xử lý thêm **đặt bên trong vòng lặp đọc `RecordedEvent`**, sau khi đã lọc đúng tên event:
+Example of additional processing **placed inside the `RecordedEvent` read loop**, after filtering by event name:
 
 ~~~java
 long elapsedMillis = event.getDuration().toMillis();
 String outcome = event.getString("outcome");
 String orderId = event.getString("orderId");
-// Tích lũy elapsedMillis theo outcome/time window; chỉ dùng orderId phù hợp chính sách dữ liệu.
+// Aggregate elapsedMillis by outcome/time window; use orderId only per data policy.
 ~~~
 
-Đoạn trên là **mảnh code tích hợp**, không phải một chương trình chạy độc lập. Với bản ghi lớn, duyệt bằng `RecordingFile` và tổng hợp từng dòng; không mặc định gọi `RecordingFile.readAllEvents(path)` vì cách đó giữ toàn bộ event trong bộ nhớ.
+The snippet above is an **integration fragment**, not a standalone runnable program. For large recordings, iterate via `RecordingFile` and aggregate incrementally; do not default to `RecordingFile.readAllEvents(path)` because it holds all events in memory.
 
-### 4.2 Đọc số liệu đúng nghĩa
+### 4.2 Interpreting Metrics Accurately
 
-| Chỉ số muốn biết | Cách rút ra từ event | Giới hạn cần hiểu |
+| Metric of interest | How to derive from events | Limitations to understand |
 | --- | --- | --- |
-| Lượng thao tác quan sát được | Đếm `demo.business.OrderProcessed` trong khoảng thời gian recording | Chỉ phản ánh event đã thu; không phải tổng đơn hàng tuyệt đối |
-| Số lỗi, tỷ lệ lỗi quan sát được | Đếm `outcome = FAILED`; chia cho tổng event của cùng kỳ | Nếu đặt threshold/sampling, mẫu có thể lệch |
-| Thời lượng trung bình, p95 | Lấy `getDuration()`, phân nhóm theo loại/kết quả, sắp xếp để tính percentile | Với mẫu nhỏ, p95 không đại diện cho tải thật; duration phụ thuộc ranh giới đo |
-| Số tiền thành công trong mẫu | Cộng `amountCents` của `SUCCESS` | Chỉ minh họa; nguồn thống kê tài chính phải là hệ thống dữ liệu nghiệp vụ |
-| Nguyên nhân chậm có thể có | So trục thời gian event nghiệp vụ với GC, CPU, lock, thread, allocation | Trùng thời điểm là dấu hiệu điều tra, không tự chứng minh quan hệ nhân quả |
+| Observed operation count | Count `demo.business.OrderProcessed` within the recording window | Reflects only captured events; not the absolute total of orders |
+| Observed error count & rate | Count `outcome = FAILED`; divide by total events in the same window | If thresholds or sampling are active, the sample can be biased |
+| Average, p95 duration | Read `getDuration()`, group by type/outcome, sort to compute percentiles | With small sample sizes, p95 does not represent real load; duration depends on measurement boundaries |
+| Successful amount in sample | Sum `amountCents` for `SUCCESS` | Illustrative only; financial totals must come from the authoritative business datastore |
+| Possible causes of slowness | Align business event timelines with GC, CPU, locks, threads, and allocations | Temporal overlap is an investigative lead, not automatic proof of causation |
 
-Khi tính p95 từ `n` thời lượng đã sắp xếp tăng dần, một quy ước phổ biến là chọn phần tử thứ `ceil(0.95 × n)` (đếm từ 1); hãy ghi rõ quy ước percentile và độ phân giải thời gian để so sánh giữa các báo cáo. Đừng dùng tổng số event nếu recording có đoạn bị ngắt hoặc lọc.
+When computing p95 from `n` durations sorted in ascending order, a common convention is picking element `ceil(0.95 × n)` (1-based); state your percentile convention and time resolution explicitly when comparing across reports. Do not rely on total event counts if the recording had drops or filters.
 
-### 4.3 Dùng công cụ để xem và đối chiếu
+### 4.3 Using Tools to Inspect and Cross-Check
 
-- `jfr summary orders.jfr`: xác nhận tệp hợp lệ, event có được thu và số lượng từng loại.
-- `jfr print --events demo.business.OrderProcessed orders.jfr`: xem danh sách riêng event nghiệp vụ, trường và thời lượng; có thể dùng `--json` để xuất dữ liệu phục vụ công cụ phân tích khác.
-- **JDK Mission Control (JMC)**: mở `orders.jfr`, tìm event theo tên trong Event Browser, xem histogram/time range/thread và so cùng cửa sổ thời gian với event JVM được bật. JMC là công cụ riêng, không mặc nhiên đi kèm JDK.
-- Có thể ghi thêm event JVM hữu ích (GC, CPU, thread park, execution samples...) tùy mục tiêu và cấu hình, nhưng luôn xác minh chúng **thực sự có trong tệp** trước khi kết luận.
+- `jfr summary orders.jfr`: confirms the file is valid, events were captured, and shows counts per event type.
+- `jfr print --events demo.business.OrderProcessed orders.jfr`: lists just the business events, their fields, and durations; `--json` can export data for external analysis tools.
+- **JDK Mission Control (JMC)**: open `orders.jfr`, locate the event by name in the Event Browser, inspect histograms/time ranges/threads, and correlate the same time window with enabled JVM events. JMC is a separate tool not bundled with every JDK by default.
+- Additional useful JVM events (GC, CPU, thread park, execution samples, etc.) can be enabled depending on goals and settings, but always verify they are **actually present in the file** before drawing conclusions.
 
-## 5. Ghi dữ liệu từ JVM đang chạy bằng `jcmd`
+## 5. Capturing Data from a Running JVM with `jcmd`
 
-Không cần sửa mã để bắt đầu một recording JFR trên JVM hỗ trợ; lệnh `jcmd` điều khiển JVM đích bằng quyền tương ứng với tiến trình. Thay `12345` bằng PID thực được liệt kê bởi `jcmd`, rồi chạy theo trình tự:
+You do not need to modify code to start a JFR recording on a supported JVM; `jcmd` controls the target JVM using process-level permissions. Replace `12345` with the actual PID listed by `jcmd`, then run in sequence:
 
 ~~~bash
 jcmd
@@ -193,42 +193,42 @@ jfr summary orders-live.jfr
 jfr print --events demo.business.OrderProcessed orders-live.jfr
 ~~~
 
-`JFR.dump` chụp dữ liệu recording đang hoạt động ra tệp, không đồng nghĩa dừng recording; `JFR.stop` mới dừng. Đường dẫn tương đối trong `filename` được hiểu theo môi trường của JVM đích, nên hãy dùng đường dẫn tuyệt đối phù hợp hệ điều hành khi cần tìm tệp chắc chắn. Kiểm tra quyền đọc/ghi, dung lượng đĩa và chính sách lưu trữ trước khi ghi bản production.
+`JFR.dump` snapshots an active recording to a file without stopping it; `JFR.stop` ends it. Relative paths in `filename` resolve relative to the target JVM's environment, so use an OS-appropriate absolute path to locate the file reliably. Verify read/write permissions, disk space, and retention policies before recording in production.
 
-`settings=default` ưu tiên overhead thấp cho quan sát thường ngày; `settings=profile` thường thu chi tiết hơn và cần đánh giá chi phí trên tải thật. Nếu muốn tự động kết thúc, có thể thêm `duration=60s` vào `JFR.start` và chỉ định tệp xuất theo cách phù hợp. Các tuỳ chọn cấu hình phụ thuộc JDK đang vận hành: dùng `jcmd 12345 help JFR.start` để kiểm tra tại chỗ.
+`settings=default` prioritizes low overhead for continuous/routine observation; `settings=profile` captures finer detail and its overhead should be evaluated under realistic load. To stop automatically, pass `duration=60s` to `JFR.start` and specify an output file appropriately. Available options depend on the running JDK: check locally with `jcmd 12345 help JFR.start`.
 
-## 6. Đưa instrumentation vào ứng dụng thực tế
+## 6. Adding Instrumentation to Real Applications
 
-Mẫu tích hợp với service nên tuân thủ ba quy tắc:
+Service integration should follow three rules:
 
-1. **Gắn event với ranh giới nghiệp vụ chính xác.** Ví dụ event `PaymentAuthorized` chỉ đánh dấu `SUCCESS` khi bộ phận xử lý đã xác nhận kết quả tương ứng, không phải ngay khi bắt đầu gửi request. Với transaction hoặc xử lý qua queue, phân biệt trạng thái “đã nhận”, “đã xử lý”, “đã commit”.
-2. **Giữ đường lỗi.** Tạo event, gán trạng thái mặc định lỗi, `begin`, xử lý trong `try`, chuyển sang `SUCCESS` khi thành công, và `commit` trong `finally`. Nếu cần thêm mã lỗi, dùng mã đã chuẩn hóa; tránh ghi exception message chứa dữ liệu nhạy cảm.
-3. **Giảm chi phí khi tải cao.** Không tạo chuỗi lớn hoặc gọi API tốn kém chỉ để điền field. `event.isEnabled()` cho biết event có được thu; `event.shouldCommit()` xét cả điều kiện threshold, phù hợp để tránh phần tính toán metadata đắt đỏ sau khi đo thời lượng. Tắt stack trace nếu không cần; chọn điểm phát event và điều kiện bật có chủ đích.
+1. **Attach events to exact business boundaries.** For example, `PaymentAuthorized` should mark `SUCCESS` only when the processor confirms the corresponding outcome, not when sending the request begins. For transactions or queue pipelines, distinguish "received", "processed", and "committed" states.
+2. **Preserve the error path.** Instantiate the event, assign the default failure state, call `begin`, execute inside `try`, update to `SUCCESS` on success, and call `commit` inside `finally`. If an error code is needed, use a normalized code; avoid recording exception messages containing sensitive data.
+3. **Minimize cost under high load.** Never construct large strings or invoke expensive APIs solely to populate event fields. `event.isEnabled()` checks whether the event is active; `event.shouldCommit()` also evaluates duration thresholds, making it ideal for guarding costly metadata computation after measuring duration. Disable stack traces unless needed; choose emission points and enablement conditions deliberately.
 
-**Ngưỡng thời lượng (`threshold`):** Khi chỉ điều tra thao tác chậm, có thể cấu hình:
+**Duration thresholds (`threshold`):** When investigating only slow operations, you can configure:
 
 ~~~java
 recording.enable(OrderProcessed.class)
          .withThreshold(java.time.Duration.ofMillis(50));
 ~~~
 
-Lệnh trên chỉ giữ event có duration đạt ngưỡng, do đó các thao tác nhanh không xuất hiện. **Không tính tỷ lệ lỗi/throughput toàn bộ hệ thống từ một recording đã lọc ngưỡng**. Đối với thống kê bao phủ cả kết quả thành công/thất bại trong ví dụ, dùng `withoutThreshold()`.
+This keeps only events whose duration meets the threshold, so fast operations are omitted. **Never compute system-wide error rates or throughput from a threshold-filtered recording.** For statistics covering both successes and failures as in the example, use `withoutThreshold()`.
 
-**Quản lý schema:** Giữ tên event ổn định, đặt tên field nhất quán và có đơn vị rõ ràng như `amountCents`. Khi đổi schema, phía đọc nên kiểm tra `hasField(...)` hoặc version để xử lý tệp cũ; đảm bảo thay đổi không làm lộ dữ liệu. Tránh trường có giá trị cực dài hoặc cardinality cao khi không giúp điều tra.
+**Schema management:** Keep event names stable, name fields consistently, and include explicit units such as `amountCents`. When evolving schemas, readers should check `hasField(...)` or versioning to handle older recordings; ensure schema changes do not leak sensitive data. Avoid fields with huge values or high cardinality when they do not aid diagnostics.
 
-**An toàn vận hành:** JFR thường có overhead nhỏ nhưng không bằng 0; tăng số event, stack trace và detail sẽ tăng chi phí. Giới hạn thời gian/dung lượng, bảo vệ tệp như dữ liệu nội bộ, kiểm soát người có quyền ghi/đọc, và xóa theo chính sách. Khi cần biểu đồ cảnh báo vận hành lâu dài, xuất metrics từ nguồn tin cậy thay vì duy trì giả định JFR luôn thu đủ sự kiện.
+**Operational safety:** JFR typically has low overhead, though never zero; adding more events, stack traces, and detail increases cost. Bound recording duration and disk usage, protect `.jfr` files as internal data, restrict read/write access, and purge according to policy. For long-term operational alerting dashboards, emit metrics from an authoritative source rather than assuming JFR always captures every event.
 
-## 7. Bài tập tự kiểm tra và tiêu chí đạt
+## 7. Self-Check Exercises and Passing Criteria
 
-1. **Chạy demo** và xác nhận stdout đúng: `Processed=3, succeeded=2, failed=1, successfulAmountCents=33000`. Tệp `orders.jfr` tồn tại.
-2. **Kiểm tra recording** bằng `jfr summary` và `jfr print --events demo.business.OrderProcessed`. Tìm đủ ba business event; xem `outcome`, `amountCents` và duration (có thể khác nhau mỗi lần chạy).
-3. **Thay đổi dữ liệu**: đổi tham số `succeeds` của đơn `ORD-003` từ `true` thành `false`, chạy lại. Kết quả mong đợi: `Processed=3, succeeded=1, failed=2, successfulAmountCents=15000`.
-4. **Khảo sát ngưỡng**: thử `withThreshold(Duration.ofMillis(50))` trong demo có `Thread.sleep(10)`. Số event có thể là 0 nếu mọi thao tác dưới 50 ms; kiểm tra thực tế vì lịch scheduler có thể gây dao động. Giải thích vì sao không thể dùng mẫu này tính tỷ lệ lỗi.
-5. **Thử phân tích sâu**: thu recording của một ứng dụng đang chạy bằng `jcmd`, mở trong JMC, lọc event nghiệp vụ theo thời gian rồi đối chiếu thread/CPU/GC nếu recording có các loại event tương ứng. Viết kết luận dựa trên dữ liệu quan sát, nêu rõ giả thuyết chưa được xác thực.
+1. **Run the demo** and confirm exact stdout: `Processed=3, succeeded=2, failed=1, successfulAmountCents=33000`. Verify `orders.jfr` exists.
+2. **Inspect the recording** with `jfr summary` and `jfr print --events demo.business.OrderProcessed`. Locate all three business events; inspect `outcome`, `amountCents`, and durations (which vary across runs).
+3. **Modify data**: change the `succeeds` argument of `ORD-003` from `true` to `false` and re-run. Expected output: `Processed=3, succeeded=1, failed=2, successfulAmountCents=15000`.
+4. **Explore thresholds**: try `withThreshold(Duration.ofMillis(50))` in the demo with `Thread.sleep(10)`. The event count may be 0 if every operation finishes under 50 ms; verify empirically since OS scheduling can introduce jitter. Explain why this setting cannot be used to compute error rates.
+5. **Deeper analysis practice**: capture a recording of a running application via `jcmd`, open it in JMC, filter business events over time, and correlate with threads/CPU/GC if those event types are present. Write a conclusion grounded in observed data, clearly noting unverified hypotheses.
 
-**Checklist trước khi coi bài thành công:** event đúng ranh giới nghiệp vụ; cả success/failure được ghi; mã Java biên dịch trên JDK 11; tệp có event name/field dự kiến; bộ đọc lọc đúng type; số đếm/tổng tiền đúng ví dụ; không chứa bí mật; hiểu rõ độ bao phủ của recording.
+**Checklist before marking this lesson complete:** events align with business boundaries; both success and failure are recorded; Java code compiles on JDK 11; the file contains expected event names and fields; the reader filters by exact type; counts and totals match the example; no secrets are recorded; and recording coverage limits are understood.
 
-## 8. Tài liệu chính thức còn áp dụng
+## 8. Applicable Official Documentation
 
 - [JDK 11 — `jdk.jfr.Event` API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html)
 - [JDK 11 — `Recording` API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html)
@@ -237,4 +237,4 @@ Lệnh trên chỉ giữ event có duration đạt ngưỡng, do đó các thao 
 - [Oracle — `jfr` command reference](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html)
 - [Oracle — JDK Mission Control User Guide](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html)
 
-Các phần học ở trên dựa trên cơ chế `jdk.jfr` hiện hành và API có từ Java 11. Khi làm việc ở JDK mới hơn, tra tài liệu đúng phiên bản của JDK đang chạy để xác nhận tùy chọn CLI và chi phí cấu hình.
+The material above relies on the current `jdk.jfr` mechanism and APIs available since Java 11. When working on newer JDKs, consult the documentation for the exact JDK version in use to verify CLI options and configuration overhead.

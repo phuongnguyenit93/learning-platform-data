@@ -1,31 +1,31 @@
-# `jcmd`, thread dump và phân tích tác vụ bị chặn trong Java 27
+# `jcmd`, Thread Dumps, and Analyzing Blocked Tasks in Java 27
 
-Trong chương **Chẩn đoán và hiệu năng**, một ứng dụng Java có thể vẫn đang chạy, CPU không cao, heap chưa đầy, nhưng API trả lời rất chậm hoặc hoàn toàn không trả lời. Nguyên nhân có thể là **tranh chấp khóa**, **deadlock**, task chờ connection pool, executor không có worker rảnh, network I/O bị kéo dài hoặc một vòng lặp CPU không kết thúc.
+In the **Diagnostics and Performance** chapter, a Java application may still be running with low CPU and plenty of heap space, yet APIs respond very slowly or fail to respond at all. Causes can include **lock contention**, **deadlocks**, tasks waiting on a connection pool, an executor with no free workers, prolonged network I/O, or an unending CPU loop.
 
-Java 27 cung cấp các công cụ chẩn đoán được hỗ trợ để thu thập bằng chứng từ JVM đang chạy, đặc biệt là **`jcmd`** và **thread dump**. Một thread dump cho biết các thread đang làm gì tại thời điểm quan sát, call stack nào đang chạy hoặc chờ, cùng một số thông tin về monitor và synchronizer. Nó hữu ích để **khoanh vùng nguyên nhân**, nhưng **không tự giải thích toàn bộ ứng dụng**.
+Java 27 provides supported diagnostic tools for gathering evidence from a running JVM, notably **`jcmd`** and **thread dumps**. A thread dump shows what threads are doing at the time of observation, which call stacks are executing or waiting, and details on monitors and synchronizers. It is valuable for **narrowing down root causes**, though it **does not by itself explain the entire application**.
 
-Bài học tập trung vào cách dùng `jcmd` và thread dump trên **HotSpot/OpenJDK Java 27**, bao gồm **platform thread** lẫn **virtual thread**. Mục tiêu là phân biệt trạng thái `BLOCKED`, `WAITING`, `TIMED_WAITING` và `RUNNABLE`; tìm quan hệ **người chờ — tài nguyên — chủ sở hữu**; điều tra các nút thắt ở executor/JDBC/I/O; sau đó xác minh bằng nhiều snapshot, Java Flight Recorder (JFR) và metrics.
+This lesson focuses on using `jcmd` and thread dumps on **HotSpot/OpenJDK Java 27**, covering both **platform threads** and **virtual threads**. The goal is to distinguish `BLOCKED`, `WAITING`, `TIMED_WAITING`, and `RUNNABLE` states; trace **waiter — resource — owner** relationships; investigate executor/JDBC/I/O bottlenecks; and verify findings using multiple snapshots, Java Flight Recorder (JFR), and metrics.
 
-> **Nguyên tắc điều tra:** thu thập bằng chứng trước khi thay đổi cấu hình, dùng công cụ theo đúng quyền vận hành, tránh những hướng dẫn cũ chỉ dựa vào `jstack` hoặc coi mọi thread `WAITING` là lỗi. Trong Java 27, các công cụ chẩn đoán virtual thread có phạm vi quan sát khác với thread dump truyền thống.
+> **Investigation principle:** collect evidence before changing configuration, use tools within authorized operational boundaries, and avoid outdated guides that rely solely on `jstack` or treat every `WAITING` thread as an error. In Java 27, virtual-thread diagnostic tools have different observation scope than traditional thread dumps.
 
-## 1. Tình huống nào cần thread dump?
+## 1. When Do You Need a Thread Dump?
 
-Một thread dump đặc biệt hữu ích khi ứng dụng:
+A thread dump is especially useful when an application:
 
-- Không hoàn tất request dù process vẫn tồn tại.
-- Có độ trễ p95/p99 tăng nhưng CPU hoặc heap chưa giải thích được.
-- Ghi log “waiting for connection”, “task timed out” hoặc “thread pool exhausted”.
-- Có quá nhiều thread đang chờ cùng một khóa hoặc cùng một tài nguyên.
-- Dừng ở giai đoạn shutdown vì tác vụ hoặc executor không kết thúc.
-- Tiêu thụ CPU cao do một hay nhiều thread chạy vòng lặp.
-- Chạy nhiều virtual threads và nghi chúng đang chờ tài nguyên hoặc scheduler không kịp phục vụ.
+- Fails to complete requests even though the process is still alive.
+- Shows elevated p95/p99 latency that CPU or heap metrics do not explain.
+- Logs "waiting for connection", "task timed out", or "thread pool exhausted".
+- Has too many threads waiting on the same lock or resource.
+- Hangs during shutdown because tasks or executors do not terminate.
+- Consumes high CPU due to one or more threads spinning in a loop.
+- Runs many virtual threads suspected of waiting on resources or falling behind in scheduling.
 
-**Đừng chỉ nhìn một chỉ số rồi kết luận.** Ví dụ CPU thấp cùng với số request đang chờ tăng có thể xuất hiện khi nhiều task đang đợi database; CPU cao có thể là tính toán hợp lệ, GC hoặc một loop sai; còn `WAITING` có thể là trạng thái bình thường của worker nhàn rỗi.
+**Do not look at a single metric and jump to conclusions.** For example, low CPU alongside growing pending requests can appear when many tasks wait on a database; high CPU may be legitimate computation, GC, or a buggy loop; and `WAITING` can be the normal state of an idle worker.
 
-### 1.1. Bộ ba bằng chứng nền tảng
+### 1.1. The foundational triad of evidence
 
 ```text
-                Triệu chứng ứng dụng
+                Application symptoms
               latency / timeout / errors
                         |
           +-------------+-------------+
@@ -37,19 +37,19 @@ Một thread dump đặc biệt hữu ích khi ứng dụng:
           |             |             |
           +-------------+-------------+
                         v
-               Giả thuyết nguyên nhân
+               Root-cause hypothesis
                         |
                         v
-               Tái hiện và xác minh
+             Reproduce and verify
 ```
 
-Thread dump trả lời **đang chờ ở đâu**; metrics và tracing trả lời **chờ bao lâu, bao nhiêu yêu cầu bị ảnh hưởng, tài nguyên nào đã cạn**. Hai lớp thông tin bổ sung nhau.
+Thread dumps answer **where tasks are waiting**; metrics and tracing answer **how long they wait, how many requests are affected, and which resource is exhausted**. The two layers of information complement each other.
 
-## 2. `jcmd` là gì và dùng như thế nào?
+## 2. What Is `jcmd` and How Is It Used?
 
-`jcmd` là công cụ đi kèm JDK, gửi **diagnostic command** tới JVM đang chạy. Nó có thể in thread stack, thu JFR recording, xem các thông số JVM, trạng thái compiler hoặc một số thông tin GC.
+`jcmd` ships with the JDK and sends **diagnostic commands** to a running JVM. It can print thread stacks, capture JFR recordings, inspect JVM parameters, compiler state, or GC details.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```text
 jcmd -l
@@ -58,95 +58,95 @@ jcmd <pid> help Thread.print
 jcmd <pid> help Thread.dump_to_file
 ```
 
-Trong đó `<pid>` là process ID của **JVM đích**, không phải PID của một thread. Nếu có nhiều Java processes, cần nhận diện đúng ứng dụng và môi trường trước khi attach.
+Here `<pid>` is the process ID of the **target JVM**, not the PID of a single thread. If multiple Java processes exist, identify the exact application and environment before attaching.
 
-**Điều kiện vận hành quan trọng:**
+**Key operational requirements:**
 
-1. Công cụ phải được chạy ở nơi có thể truy cập JVM đích; thông thường cùng máy và quyền user/group phù hợp.
-2. Trong container, PID namespace có thể làm `jcmd -l` không hiển thị process mong muốn; phải xác định PID từ đúng namespace/container.
-3. Attach mechanism có thể bị vô hiệu hóa hoặc bị chính sách bảo mật chặn.
-4. Tên và tùy chọn diagnostic command phụ thuộc JVM/version. Dùng `jcmd <pid> help` trên JVM **đang chạy**, không chỉ tin tài liệu của JDK khác.
-5. Output có thể chứa class name, đường dẫn, tên thread hoặc dữ liệu nhạy cảm. Chỉ gửi cho người có quyền và lưu với thời hạn thích hợp.
+1. The tool must run where it can access the target JVM; typically on the same host with matching user/group permissions.
+2. Inside containers, PID namespaces can prevent `jcmd -l` from showing the target process; determine the PID from the proper namespace/container.
+3. The attach mechanism may be disabled or blocked by security policy.
+4. Diagnostic command names and options depend on the JVM/version. Run `jcmd <pid> help` against the **running** JVM rather than relying solely on documentation from another JDK.
+5. Output may contain class names, file paths, thread names, or sensitive data. Share only with authorized personnel and retain according to policy.
 
-Không chạy lệnh trên mọi JVM bằng PID `0` chỉ để “tìm thử”; hãy chọn process cụ thể, đặc biệt trong môi trường chia sẻ.
+Do not run commands against all JVMs using PID `0` just to "poke around"; select a specific process, especially in shared environments.
 
-### 2.1. Tìm process đúng
+### 2.1. Finding the right process
 
 ```text
 jcmd -l
 ```
 
-Ví dụ output mang tính minh họa:
+Illustrative output example:
 
 ```text
 18452 com.example.orders.Main
 18703 org.example.BatchRunner
 ```
 
-Chọn đúng PID của service cần điều tra. Nếu process được chạy bên trong container, một shell bên ngoài container có thể không nhận diện nó theo cùng PID; nên dùng công cụ quản lý container hoặc attach trong namespace phù hợp.
+Pick the exact PID of the service under investigation. If the process runs inside a container, a shell outside the container may see a different PID; use container management tools or attach within the appropriate namespace.
 
-### 2.2. Kiểm tra command trước khi thu dump
+### 2.2. Checking a command before taking a dump
 
 ```text
 jcmd 18452 help Thread.print
 jcmd 18452 help Thread.dump_to_file
 ```
 
-Đây là cách kiểm tra nhanh những option mà JVM đích hỗ trợ. Trên một số JDK vendor khác HotSpot, command set có thể khác.
+This quickly confirms which options the target JVM supports. On some non-HotSpot JDK vendors, the diagnostic command set may differ.
 
-## 3. Hai loại thread dump quan trọng trong Java 27
+## 3. Two Important Thread Dump Types in Java 27
 
-Trên Java 27, cần phân biệt:
+In Java 27, distinguish between:
 
-1. **`Thread.print`**: HotSpot VM thread dump truyền thống, hữu ích cho platform threads và các virtual threads **đang mounted**.
-2. **`Thread.dump_to_file`**: thread dump đơn giản, có thể xuất text/JSON và liệt kê **platform lẫn virtual threads**, kể cả những virtual threads không được thể hiện đầy đủ trong `Thread.print`.
+1. **`Thread.print`**: the traditional HotSpot VM thread dump, useful for platform threads and **mounted** virtual threads.
+2. **`Thread.dump_to_file`**: a streamlined thread dump that can output plain text or JSON and lists **both platform and virtual threads**, including virtual threads not fully represented in `Thread.print`.
 
-| Đặc điểm | `Thread.print` | `Thread.dump_to_file` |
+| Characteristic | `Thread.print` | `Thread.dump_to_file` |
 | --- | --- | --- |
-| Đầu ra | Console của `jcmd` | File plain text hoặc JSON |
-| Platform threads | Có | Có |
-| Virtual threads | Các virtual threads đang mounted | Cả virtual threads; phù hợp cho workload lớn |
-| Monitor/lock detail | Có thông tin stack và lock, hỗ trợ `-l` | Có thread state và thông tin lock theo định dạng mới |
-| Deadlock detection | Thread dump truyền thống có thể phục vụ phát hiện deadlock platform threads | **Không tự chạy deadlock detection** |
-| Tính nhất quán | HotSpot VM dump kiểu snapshot truyền thống | **Không phải snapshot đồng nhất**; có timestamp theo thread |
-| Thông tin VM/OS chi tiết | Phong phú hơn, có thể có native/VM details | Không chứa tất cả object address/JNI/heap details của dump truyền thống |
-| Kích thước output | Phụ thuộc số thread được in | Có thể rất lớn khi có nhiều virtual threads |
+| Output | `jcmd` console | Plain text or JSON file |
+| Platform threads | Yes | Yes |
+| Virtual threads | Mounted virtual threads only | Includes virtual threads; suited for large workloads |
+| Monitor/lock details | Includes stack and lock info, supports `-l` | Includes thread states and lock info in the new format |
+| Deadlock detection | Traditional dump can assist platform-thread deadlock detection | **Does not automatically run deadlock detection** |
+| Consistency | Traditional HotSpot VM snapshot-style dump | **Not an atomic/consistent snapshot**; per-thread timestamps |
+| Detailed VM/OS info | Richer; may include native/VM details | Omits all object addresses/JNI/heap details of traditional dumps |
+| Output size | Depends on printed threads | Can become very large with many virtual threads |
 
-**Không dùng `Thread.print` làm bằng chứng “chỉ có từng này virtual thread”.** Những virtual thread đang unmounted và chờ I/O có thể không hiện diện như trong `Thread.dump_to_file`.
+**Do not use `Thread.print` as proof that "only this many virtual threads exist."** Unmounted virtual threads waiting on I/O may not appear as they do in `Thread.dump_to_file`.
 
-### 3.1. Lấy dump truyền thống
+### 3.1. Taking a traditional dump
 
 ```text
 jcmd <pid> Thread.print -l
 ```
 
-`-l` yêu cầu in thêm thông tin về `java.util.concurrent` locks/ownable synchronizers khi JVM hỗ trợ. Có thể dùng `-e` cho extended thread information:
+`-l` requests additional information about `java.util.concurrent` locks/ownable synchronizers when supported by the JVM. You can add `-e` for extended thread information:
 
 ```text
 jcmd <pid> Thread.print -e -l
 ```
 
-Chạy lệnh trong quá trình service có sự cố; đầu ra thường khá dài. Có thể lưu lại qua cơ chế redirect của shell đang vận hành, nhưng không ghi đè một file chẩn đoán trước đó mà chưa chủ ý.
+Run the command while the service is experiencing the issue; output is often long. You can save it via shell redirection, taking care not to accidentally overwrite an earlier diagnostic file.
 
-### 3.2. Lấy dump toàn bộ thread, gồm virtual threads
+### 3.2. Dumping all threads, including virtual threads
 
 ```text
 jcmd <pid> Thread.dump_to_file -format=json threads-01.json
 ```
 
-Có thể dùng định dạng plain text mặc định bằng cách **bỏ** tùy chọn format:
+You can use the default plain text format by **omitting** the format option:
 
 ```text
 jcmd <pid> Thread.dump_to_file threads-01.txt
 ```
 
-Theo **trang man `jcmd` Java 27**, các giá trị format hợp lệ là `plain` hoặc `json` (mặc định `plain`). Một số bài hướng dẫn dùng cách viết `-format=text` ở các phiên bản/tài liệu khác; khi viết script cho Java 27, hãy ưu tiên `plain`/`json` và xác minh bằng `help` của JVM đích.
+Per the **Java 27 `jcmd` man page**, valid format values are `plain` or `json` (defaulting to `plain`). Some guides from other versions/sources show `-format=text`; when scripting for Java 27, prefer `plain`/`json` and verify with `help` on the target JVM.
 
-**Cẩn thận vị trí file:** đường dẫn tương đối có thể được diễn giải theo working directory của **JVM đích**, không phải thư mục hiện tại của người chạy `jcmd`. Trong môi trường vận hành, nên sử dụng đường dẫn tuyệt đối tới thư mục đã cấp quyền.
+**Watch the file location:** relative paths may be resolved against the working directory of the **target JVM**, not the current directory of the user invoking `jcmd`. In operational environments, specify an absolute path to an authorized writable directory.
 
-### 3.3. Không ghi đè dump cũ vô ý
+### 3.3. Avoid overwriting older dumps by accident
 
-Mặc định `Thread.dump_to_file` không cho phép overwrite file đã tồn tại; có tùy chọn `-overwrite` nếu bạn thật sự cần. Để điều tra thay đổi theo thời gian, hãy đặt tên theo thứ tự hoặc timestamp thay vì ghi đè.
+By default `Thread.dump_to_file` does not overwrite an existing file; `-overwrite` is available if truly needed. When investigating changes over time, use sequential numbering or timestamps instead of overwriting.
 
 ```text
 jcmd <pid> Thread.dump_to_file -format=json /var/tmp/threads-01.json
@@ -154,31 +154,31 @@ jcmd <pid> Thread.dump_to_file -format=json /var/tmp/threads-02.json
 jcmd <pid> Thread.dump_to_file -format=json /var/tmp/threads-03.json
 ```
 
-Đây là **lệnh minh họa** cho hệ thống kiểu Unix. Đường dẫn trên Windows/container phải được thay bằng đường dẫn phù hợp và được phép ghi.
+These are **illustrative commands** for Unix-like systems. On Windows or in containers, replace paths with valid writable paths.
 
-## 4. Thread dump không phải một kết luận hoàn chỉnh
+## 4. A Thread Dump Is Not a Complete Conclusion
 
-Một thread dump là **mẫu quan sát**. Thread đang chờ ở thời điểm thu dump có thể tiếp tục ngay sau đó. Ngược lại, một task kẹt rất lâu có thể chỉ hiện một stack cố định qua nhiều mẫu.
+A thread dump is an **observational sample**. A thread waiting at the instant of capture may resume immediately afterward. Conversely, a long-stuck task may show the same stack across multiple samples.
 
-Với `Thread.dump_to_file`, tài liệu Java 27 nhấn mạnh dump **không dừng toàn JVM để chụp một snapshot đồng nhất**. Mỗi thread có timestamp, vì vậy các thread có thể được quan sát ở những thời điểm hơi khác nhau. Điều này đặc biệt quan trọng khi định suy ra **chu trình lock ownership** từ một file duy nhất.
+For `Thread.dump_to_file`, the Java 27 documentation notes that the dump **does not pause the entire JVM to capture a single consistent snapshot**. Each thread carries a timestamp, so threads may be observed at slightly different instants. This is especially important before inferring a **lock ownership cycle** from a single file.
 
-### 4.1. Quy trình lấy nhiều snapshot
+### 4.1. Multi-snapshot workflow
 
 ```text
-T0: Xác nhận triệu chứng và lưu metrics.
-T1: Thread dump số 1.
-T2: Thread dump số 2 sau một khoảng hợp lý.
-T3: Thread dump số 3 nếu triệu chứng còn kéo dài.
-T4: Đối chiếu stack, state, lock owner, queue, pool metrics.
+T0: Confirm symptoms and save metrics.
+T1: Thread dump #1.
+T2: Thread dump #2 after an appropriate interval.
+T3: Thread dump #3 if symptoms persist.
+T4: Correlate stacks, states, lock owners, queues, and pool metrics.
 ```
 
-Khoảng giữa các mẫu tùy sự cố: vài giây cho request treo, lâu hơn cho timeout hiếm. Không có chu kỳ cứng đúng cho mọi ứng dụng. Mục tiêu là phân biệt **chờ ngắn hợp lệ** với **chờ kéo dài bất thường**.
+The interval between samples depends on the incident: a few seconds for hung requests, longer for rare timeouts. There is no single fixed interval valid for all applications. The goal is to distinguish **brief legitimate waits** from **abnormally prolonged waits**.
 
-Nếu đang điều tra một sự cố có thể biến mất nhanh, ưu tiên thu các thông tin ít xâm lấn và gắn timestamp/correlation ID trước khi can thiệp.
+When investigating a transient issue that may disappear quickly, capture low-impact evidence first and record timestamps/correlation IDs before intervening.
 
-## 5. Đọc phần header của một platform thread
+## 5. Reading the Header of a Platform Thread
 
-Một đoạn thread dump truyền thống minh họa:
+An illustrative traditional thread dump snippet:
 
 ```text
 "order-worker-7" #53 daemon prio=5 ...
@@ -188,53 +188,53 @@ Một đoạn thread dump truyền thống minh họa:
         at com.example.orders.OrderService.place(OrderService.java:121)
 ```
 
-Tùy JDK và option, header có thể chứa:
+Depending on JDK and options, the header may include:
 
-- **Tên thread**: hữu ích nhất khi code đặt tên có chủ đích.
-- **Thread ID** (`#53` hoặc một trường ID khác): dùng để ghép dữ liệu trong JVM.
-- **Native thread ID** (`nid`) đối với platform thread: hữu ích khi đối chiếu OS-level CPU profiler.
-- **Daemon/priority/elapsed/cpu** nếu format cung cấp.
-- **Thread state** và **stack frames**.
+- **Thread name:** most useful when code assigns meaningful names.
+- **Thread ID** (`#53` or another ID field): used for correlating data inside the JVM.
+- **Native thread ID** (`nid`) for platform threads: helpful when correlating with OS-level CPU profilers.
+- **Daemon/priority/elapsed/cpu** if provided by the format.
+- **Thread state** and **stack frames**.
 
-Dòng `Inventory.reserve(Inventory.java:84)` cho biết điểm thực thi liên quan đến trạng thái chờ. Nhưng muốn biết **tại sao** chờ, cần kết hợp lock identifier, owner, các stack của thread khác và logic nguồn.
+The line `Inventory.reserve(Inventory.java:84)` identifies the execution point involved in waiting. To understand **why** it is waiting, combine the lock identifier, owner, other threads' stacks, and source logic.
 
-**Không đồng nhất Java thread ID với OS thread ID.** Trong virtual-thread scheduling, không có một OS thread gắn cố định với mỗi virtual thread trong toàn bộ vòng đời.
+**Do not equate Java thread IDs with OS thread IDs.** Under virtual-thread scheduling, no single OS thread is permanently bound to a virtual thread across its entire lifetime.
 
-### 5.1. Ý nghĩa các dòng lock
+### 5.1. Meaning of lock lines
 
-Trong một số dump truyền thống:
+In some traditional dumps:
 
 ```text
 - waiting to lock <0x...>
 - locked <0x...>
 ```
 
-`waiting to lock` mô tả monitor mà thread muốn chiếm; `locked` mô tả monitor mà thread đang giữ tại một frame. Có thể dò cùng object identifier ở các thread khác nhau **trong cùng một dump phù hợp** để tìm owner.
+`waiting to lock` describes the monitor the thread wants to enter; `locked` describes the monitor the thread holds at that frame. You can search for the same object identifier across other threads **within the same appropriate dump** to find the owner.
 
-Địa chỉ và biểu diễn lock là chi tiết VM; đừng xem chúng là định danh ổn định giữa các lần chạy JVM.
+Lock addresses and representations are VM implementation details; do not treat them as stable identifiers across JVM restarts.
 
-## 6. Hiểu đúng các `Thread.State`
+## 6. Understanding `Thread.State` Correctly
 
-Java định nghĩa các trạng thái cơ bản:
+Java defines standard thread states:
 
-| State | Ý nghĩa chính | Có phải lỗi không? |
+| State | Primary meaning | Is it an error? |
 | --- | --- | --- |
-| `NEW` | Thread đã tạo nhưng chưa start | Thường bình thường |
-| `RUNNABLE` | Đang thực thi trong JVM hoặc ở trạng thái runnable theo mô hình JVM | Không tự suy ra CPU đang bận |
-| `BLOCKED` | Chờ để vào hoặc vào lại **object monitor** (`synchronized`) | Có thể là contention hợp lệ hoặc tắc nghẽn |
-| `WAITING` | Chờ vô thời hạn cho một hành động khác | Có thể bình thường, cần xem điều kiện chờ |
-| `TIMED_WAITING` | Chờ tối đa một thời hạn | Có thể bình thường; thời gian chờ vẫn cần quan sát |
-| `TERMINATED` | Thread đã kết thúc | Thường không còn trong dump live threads |
+| `NEW` | Thread created but not yet started | Usually normal |
+| `RUNNABLE` | Executing in the JVM or runnable per the JVM thread model | Does not automatically mean CPU is busy |
+| `BLOCKED` | Waiting to enter or re-enter an **object monitor** (`synchronized`) | Could be legitimate contention or a bottleneck |
+| `WAITING` | Waiting indefinitely for another action | Often normal; inspect what condition it awaits |
+| `TIMED_WAITING` | Waiting up to a specified timeout | Often normal; wait duration still merits observation |
+| `TERMINATED` | Thread has exited | Usually absent from live thread dumps |
 
-**`BLOCKED` có nghĩa kỹ thuật cụ thể:** đang chờ monitor của Java. Một thread chờ `ReentrantLock.lock()` hoặc `Semaphore.acquire()` thường sẽ thấy stack liên quan `LockSupport.park`/AQS và state `WAITING`, **không phải bắt buộc `BLOCKED`**.
+**`BLOCKED` has a specific technical meaning:** waiting on a Java object monitor. A thread waiting in `ReentrantLock.lock()` or `Semaphore.acquire()` typically shows `LockSupport.park`/AQS frames and state `WAITING`, **not necessarily `BLOCKED`**.
 
-### 6.1. `RUNNABLE` không đồng nghĩa chắc chắn đốt CPU
+### 6.1. `RUNNABLE` does not necessarily mean burning CPU
 
-Một thread có state `RUNNABLE` có thể đang ở một đường gọi I/O/native hoặc đang có khả năng chạy, không nhất thiết tiêu thụ 100% CPU. Muốn xác định CPU hotspot, so sánh **CPU time delta theo thread**, JFR/execution samples và OS metrics.
+A `RUNNABLE` thread may be inside an I/O/native call or simply eligible to run, not necessarily consuming 100% CPU. To identify CPU hotspots, compare **per-thread CPU time deltas**, JFR/execution samples, and OS metrics.
 
-### 6.2. `WAITING` không đồng nghĩa deadlock
+### 6.2. `WAITING` does not mean deadlock
 
-Ví dụ worker nhàn rỗi chờ queue:
+For example, an idle worker waiting on a queue:
 
 ```text
 java.lang.Thread.State: WAITING (parking)
@@ -243,33 +243,33 @@ java.lang.Thread.State: WAITING (parking)
   at java.util.concurrent.LinkedBlockingQueue.take(...)
 ```
 
-Đó có thể là trạng thái **bình thường** khi chưa có task. Nếu API response bị treo, hãy hỏi: task đã được submit chưa? Có đang nằm trong queue chưa? Worker có đang bận ở một bước khác không?
+This can be **normal** when no tasks are available. If API responses are hanging, ask: was the task submitted? Is it sitting in the queue? Are workers busy in another step?
 
-### 6.3. `TIMED_WAITING` không đảm bảo timeout sẽ giải quyết toàn bộ request
+### 6.3. `TIMED_WAITING` does not guarantee a timeout covers the entire request
 
-Một task `Thread.sleep`, `Condition.await(timeout, unit)` hoặc timed socket operation có thể ở trạng thái chờ có thời hạn. Tuy nhiên **deadline của một phép chờ** không đồng nghĩa **deadline tổng của request**. Một request có thể lần lượt trải qua nhiều lần chờ và vẫn vi phạm SLA.
+A `Thread.sleep`, `Condition.await(timeout, unit)`, or timed socket operation may show a timed wait. However, **the deadline of a single wait** does not equal **the end-to-end request deadline**. A request can go through multiple sequential waits and still breach its SLA.
 
-## 7. Phân loại nút thắt từ stack và trạng thái
+## 7. Classifying Bottlenecks from Stacks and States
 
-| Stack/frame thường thấy | Khả năng cần điều tra | Bằng chứng bổ sung |
+| Common stack/frame | Potential area to investigate | Additional evidence |
 | --- | --- | --- |
-| `synchronized`/monitorenter; `BLOCKED` | Contention trên object monitor | Monitor owner, thời gian giữ lock |
-| `ReentrantLock`, `AbstractQueuedSynchronizer`, `LockSupport.park` | Chờ lock hoặc synchronizer | AQS owner, queue length, contention metrics |
-| `Semaphore.acquire` | Hết permit tới tài nguyên giới hạn | Available permits, request rates |
-| `CountDownLatch.await` | Task chờ một signal không đến | Ai phải countDown, lifecycle và timeout |
-| `FutureTask.get`/`CompletableFuture.join` | Chờ một kết quả bất đồng bộ | Future producer, executor queue/cancellation |
-| `ThreadPoolExecutor.getTask`/`BlockingQueue.take` | Worker đang chờ task | Queue/active worker; thường bình thường |
-| JDBC driver/pool `getConnection` | Pool cạn, connection giữ quá lâu | Active/idle/pending, checkout duration |
-| HTTP client, `SocketRead`, TLS/driver I/O | Downstream chậm hoặc network stall | Timeout, server latency, retries, TCP metrics |
-| `Object.wait`/`Condition.await` | Chờ điều kiện | Signal path, producer/consumer |
-| Một method liên tục `RUNNABLE` | CPU loop hoặc công việc CPU-heavy | CPU samples, stack delta, profiler |
-| Virtual thread scheduler queue cao | Có nhiều task chưa được schedule/tiếp tục | `Thread.vthread_scheduler`, JFR, CPU/load |
+| `synchronized`/monitorenter; `BLOCKED` | Contention on an object monitor | Monitor owner, lock hold duration |
+| `ReentrantLock`, `AbstractQueuedSynchronizer`, `LockSupport.park` | Waiting on a lock or synchronizer | AQS owner, queue length, contention metrics |
+| `Semaphore.acquire` | Out of permits for a bounded resource | Available permits, request rates |
+| `CountDownLatch.await` | Task waiting for a signal that never arrives | Who must call `countDown`, lifecycle, and timeout |
+| `FutureTask.get`/`CompletableFuture.join` | Waiting on an async result | Future producer, executor queue/cancellation |
+| `ThreadPoolExecutor.getTask`/`BlockingQueue.take` | Worker waiting for a task | Queue/active workers; usually normal |
+| JDBC driver/pool `getConnection` | Pool exhausted, connections held too long | Active/idle/pending counts, checkout duration |
+| HTTP client, `SocketRead`, TLS/driver I/O | Slow downstream or network stall | Timeouts, server latency, retries, TCP metrics |
+| `Object.wait`/`Condition.await` | Waiting on a condition | Signal path, producer/consumer |
+| A method continuously `RUNNABLE` | CPU loop or CPU-heavy work | CPU samples, stack delta, profiler |
+| High virtual thread scheduler queue | Many tasks unscheduled/resuming | `Thread.vthread_scheduler`, JFR, CPU/load |
 
-Bảng này chỉ gợi ý. Cùng một frame có thể xuất hiện trong hoạt động hợp lệ và trong sự cố; phải đặt nó vào **bối cảnh workload**.
+This table is only a guide. The same frame can appear during healthy operation and during an incident; interpret it in **workload context**.
 
-## 8. Đồ thị wait-for: người chờ, tài nguyên và owner
+## 8. Wait-For Graph: Waiters, Resources, and Owners
 
-Một cách đọc dump hiệu quả là dựng sơ đồ:
+An effective way to read a dump is to sketch a diagram:
 
 ```text
 Task A ------ waits for ------> Lock X
@@ -285,33 +285,33 @@ Task A ------ waits for ------> Lock X
                                                        Task C
 ```
 
-Nếu Task C đang xử lý I/O lâu, A và B có thể cùng chậm dù bản thân chúng không gọi mạng. **Điểm gốc** không nhất thiết là thread đang có nhiều người chờ nhất: có thể là một owner giữ lock quá lâu hoặc một downstream đã không phản hồi.
+If Task C is performing slow I/O, both A and B slow down even though neither directly touches the network. **The root issue** is not necessarily the thread with the most waiters: it may be an owner holding a lock too long or an unresponsive downstream service.
 
-### 8.1. Deadlock khi có một chu trình
+### 8.1. Deadlock when a cycle exists
 
 ```text
-Thread A giữ Lock X ------ chờ Lock Y
-    ^                         |
-    |                         v
-Thread B chờ Lock X <---- giữ Lock Y
+Thread A holds Lock X ------ waits for Lock Y
+    ^                              |
+    |                              v
+Thread B waits for Lock X <--- holds Lock Y
 ```
 
-Nếu cả A và B không thể tiến triển vì mỗi bên cần khóa đang do bên kia giữ, đó là **deadlock**. Tuy nhiên **không phải mọi chuỗi chờ dài đều là deadlock**: một owner có thể giải phóng tài nguyên sau khi hoàn tất công việc.
+If neither A nor B can make progress because each needs a lock held by the other, that is a **deadlock**. However, **not every long wait chain is a deadlock**: an owner may release the resource once it finishes its work.
 
-### 8.2. Những câu hỏi cần đặt ra
+### 8.2. Questions to ask
 
-1. Thread đang **chờ tài nguyên nào**?
-2. Ai đang **giữ hoặc có trách nhiệm sản xuất** tài nguyên đó?
-3. Owner đang **làm gì**: tính toán, I/O, chờ lock khác hay đã bị lỗi?
-4. Có **vòng chờ khép kín** hay chỉ một chuỗi cuối cùng vẫn có tiến triển?
-5. Tình trạng này có lặp lại qua nhiều dump không?
-6. Có deadline/cancellation để phá chờ kéo dài không?
+1. **Which resource** is the thread waiting for?
+2. Who **holds or is responsible for producing** that resource?
+3. What is the owner **doing**: computing, doing I/O, waiting on another lock, or failed?
+4. Is there a **closed wait cycle**, or just a chain that eventually progresses?
+5. Does this situation persist across multiple dumps?
+6. Are there deadlines/cancellation to break prolonged waits?
 
-## 9. Ví dụ hoàn chỉnh: tái hiện `BLOCKED` an toàn
+## 9. Complete Example: Safely Reproducing `BLOCKED`
 
-Chương trình sau tạo hai **platform threads**. Một thread giữ monitor trong thời gian ngắn, thread còn lại cố vào cùng monitor và phải chờ. Chương trình tự kết thúc, **không tạo deadlock vĩnh viễn**.
+The following program creates two **platform threads**. One thread holds a monitor briefly while the other attempts to enter the same monitor and must wait. The program terminates on its own and **does not create a permanent deadlock**.
 
-Lưu thành `BlockedTaskDemo.java` khi thực hành:
+Save as `BlockedTaskDemo.java` for practice:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -330,7 +330,7 @@ public final class BlockedTaskDemo {
                     HELD.countDown();
 
                     try {
-                        // Giữ monitor đủ lâu để chụp thread dump.
+                        // Hold the monitor long enough to capture a thread dump.
                         RELEASE.await(30, TimeUnit.SECONDS);
                     } catch (InterruptedException ex) {
                         Thread.currentThread().interrupt();
@@ -338,7 +338,7 @@ public final class BlockedTaskDemo {
                 }
             });
 
-        // Bảo đảm holder đã vào synchronized trước contender.
+        // Ensure holder enters synchronized before contender starts.
         HELD.await();
 
         Thread contender = Thread.ofPlatform()
@@ -366,46 +366,46 @@ public final class BlockedTaskDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```text
 javac BlockedTaskDemo.java
 java BlockedTaskDemo
 ```
 
-Trong lúc chương trình đang chạy, mở một terminal khác để lấy dump bằng PID được in ra:
+While the program is running, open another terminal and capture a dump using the printed PID:
 
 ```text
 jcmd <pid> Thread.print -l
 ```
 
-Hoặc:
+Or:
 
 ```text
 jcmd <pid> Thread.dump_to_file -format=json blocked-demo.json
 ```
 
-**Kỳ vọng quan sát** khi capture đúng thời điểm:
+**Expected observation** when captured in time:
 
-- `demo-monitor-holder` đang sở hữu `MONITOR` và chờ trên `CountDownLatch`.
-- `demo-monitor-contender` ở trạng thái `BLOCKED`, muốn vào cùng monitor.
-- Sau khi main gọi `RELEASE.countDown()`, holder rời synchronized, contender lấy được monitor và chương trình kết thúc.
+- `demo-monitor-holder` owns `MONITOR` and is waiting on `CountDownLatch`.
+- `demo-monitor-contender` is in state `BLOCKED`, trying to enter the same monitor.
+- After `main` calls `RELEASE.countDown()`, `holder` exits `synchronized`, `contender` acquires the monitor, and the program exits.
 
-Nếu bạn thu dump sau khi đã giải phóng monitor, contender có thể không còn `BLOCKED`; đó là tính chất của snapshot, **không phải code demo sai**.
+If you take the dump after the monitor has already been released, `contender` will no longer be `BLOCKED`; that is the nature of snapshots, **not a bug in the demo code**.
 
-### 9.1. Phân tích nguyên nhân từ ví dụ
+### 9.1. Analyzing the cause from the example
 
-Đây là một **lock contention có thời hạn**, không phải deadlock. Owner `demo-monitor-holder` có điều kiện hoàn tất: `RELEASE.await` được main giải phóng, và bản thân await có timeout. Vì vậy cả hai thread có đường tiến triển.
+This is **time-bounded lock contention**, not a deadlock. Owner `demo-monitor-holder` has an exit condition: `RELEASE.await` is released by `main`, and the `await` itself has a timeout. Hence both threads have a path to progress.
 
-Tình huống sẽ đáng lo nếu owner chờ một tín hiệu mà **chính contender phải phát**, trong khi contender không thể vào monitor để làm việc. Khi đó có thể xuất hiện một chu trình chờ ở cấp logic.
+The situation becomes alarming if the owner waits for a signal that **the contender itself must emit**, while the contender cannot enter the monitor to do its work. That creates a logical wait cycle.
 
-### 9.2. Không nên giữ monitor khi chờ I/O dài
+### 9.2. Do not hold monitors across long I/O waits
 
-Ví dụ demo giữ monitor khi chờ latch để dễ quan sát; đó **không phải design pattern khuyến nghị**. Trong production, hãy giảm thời gian giữ lock, tránh gọi remote API hoặc xử lý nhiều dữ liệu trong critical section, và dùng timeout/lock discipline phù hợp.
+The demo holds the monitor while awaiting a latch for easy observation; this is **not a recommended design pattern**. In production, shorten lock hold times, avoid calling remote APIs or processing large datasets inside critical sections, and apply proper timeouts/lock discipline.
 
-## 10. Điều tra `ReentrantLock`, AQS và `LockSupport`
+## 10. Investigating `ReentrantLock`, AQS, and `LockSupport`
 
-Với `ReentrantLock`, một waiter thường **không** có `Thread.State.BLOCKED`, dù nghiệp vụ đang bị chặn bởi một khóa. Stack có thể bao gồm:
+With `ReentrantLock`, a waiter usually **does not** show `Thread.State.BLOCKED`, even though it is logically blocked by a lock. Its stack may look like:
 
 ```text
 java.lang.Thread.State: WAITING (parking)
@@ -415,124 +415,124 @@ java.lang.Thread.State: WAITING (parking)
   at java.util.concurrent.locks.ReentrantLock.lock(...)
 ```
 
-Đừng bỏ qua thread này chỉ vì bộ lọc tìm `BLOCKED` không thấy gì.
+Do not overlook these threads just because filtering for `BLOCKED` returns nothing.
 
-### 10.1. Owner của `ReentrantLock` là ai?
+### 10.1. Who owns the `ReentrantLock`?
 
-`Thread.print -l` và các thông tin locked ownable synchronizers có thể giúp nhận diện lock, nhưng việc biết **ai sở hữu** còn tùy loại synchronizer và mức thông tin dump cung cấp. Cần đối chiếu:
+`Thread.print -l` and locked ownable synchronizer entries can help identify locks, though whether **the owner** is shown depends on the synchronizer type and dump detail. Cross-check:
 
-- Các frame acquire/release.
-- Lock identifier và owner information (nếu có).
-- Metrics về lock wait time.
-- Code sở hữu instance `ReentrantLock`.
-- Trace của task có khả năng đang giữ lock trong một lệnh gọi dài.
+- Acquire/release stack frames.
+- Lock identifier and owner information (if present).
+- Lock wait-time metrics.
+- Code owning the `ReentrantLock` instance.
+- Traces of tasks likely holding the lock during a long call.
 
-Nếu ứng dụng kiểm soát code, có thể đo lock contention bằng telemetry có kiểm soát; không cần expose mọi lock internals ra HTTP endpoint.
+If your application controls the code, measure lock contention via controlled telemetry; you do not need to expose lock internals over an HTTP endpoint.
 
-### 10.2. `Condition.await` là chờ điều kiện, không phải chờ vào lock
+### 10.2. `Condition.await` waits on a condition, not to acquire the lock
 
-Với `Condition.await()`, thread **nhả associated lock** theo contract rồi đợi signal. Thread dump có thể biểu thị nó đang park/wait. Việc tìm một owner giữ lock không đủ để kết luận nguyên nhân; phải xem **ai có nhiệm vụ gọi `signal()` hoặc `signalAll()`** và predicate nào phải trở thành true.
+With `Condition.await()`, the thread **releases the associated lock** per its contract and waits for a signal. Thread dumps show it parked/waiting. Finding a lock owner is not enough to identify the cause; look at **who is responsible for calling `signal()` or `signalAll()`** and which predicate must become true.
 
-## 11. Thread pool cạn, queue đầy và producer/consumer
+## 11. Exhausted Thread Pools, Full Queues, and Producer/Consumer Stalls
 
-Một API có thể treo mà không hề có deadlock monitor:
+An API can hang without any monitor deadlock:
 
 ```text
 HTTP request
     |
     v
-submit task vào ThreadPoolExecutor
+submit task to ThreadPoolExecutor
     |
-    +--> task nằm trong queue, chưa được worker nhận
+    +--> task sits in queue, not yet picked up by a worker
     |
-    +--> caller gọi Future.get() và chờ
+    +--> caller calls Future.get() and waits
 ```
 
-Nếu tất cả worker đang xử lý tác vụ lâu hoặc đang chờ những task nằm trong **cùng pool**, hệ thống có thể tự tạo **thread starvation deadlock** (tắc nghẽn do không có worker rảnh), dù JVM không phát hiện một chu trình monitor lock.
+If all workers are busy with long tasks or waiting on tasks queued in **the same pool**, the system can induce **thread starvation deadlock** (deadlock due to no free workers), even though the JVM detects no monitor lock cycle.
 
-### 11.1. Bẫy submit rồi đợi trong cùng executor
+### 11.1. The trap of submitting and awaiting within the same executor
 
-Đoạn code minh họa anti-pattern:
+Pseudocode illustrating the anti-pattern:
 
 ```java
-// PSEUDOCODE — tránh thiết kế kiểu này nếu executor nhỏ:
+// PSEUDOCODE — avoid this pattern with bounded executors:
 // executor.submit(() -> {
 //     Future<?> child = executor.submit(someOtherTask);
-//     child.get(); // Parent chiếm worker và đợi child chưa được chạy.
+//     child.get(); // Parent holds a worker while waiting for child to run.
 // });
 ```
 
-Nếu pool chỉ có một worker và parent giữ worker đó để chờ child, child nằm trong queue và không ai chạy. `findDeadlockedThreads()` có thể **không phát hiện** kiểu tắc nghẽn này vì không tồn tại chu trình object monitor/ownable synchronizer theo API.
+If the pool has only one worker and the parent holds that worker waiting for the child, the child sits in the queue with nobody to execute it. `findDeadlockedThreads()` may **not detect** this deadlock because no JVM object monitor/ownable synchronizer cycle exists.
 
-### 11.2. Cần xem metrics gì?
+### 11.2. Which metrics should you inspect?
 
-| Metric | Dấu hiệu đáng chú ý |
+| Metric | Notable warning sign |
 | --- | --- |
-| `activeCount` của executor | Gần tối đa trong thời gian dài |
-| Queue size/age | Tăng và task cũ không được lấy ra |
-| Completed task count | Không tăng tương xứng với task được submit |
-| Rejection count | Tác vụ bị từ chối do policy/quota |
-| Task duration | Những task giữ worker quá lâu |
-| Future wait time | Caller chờ kết quả từ task không có cơ hội chạy |
+| Executor `activeCount` | Sustained near maximum |
+| Queue size/age | Growing and oldest tasks are not draining |
+| Completed task count | Not rising proportionally to submitted tasks |
+| Rejection count | Tasks rejected due to policy/quota |
+| Task duration | Tasks occupying workers for too long |
+| Future wait time | Callers waiting on results from unscheduled tasks |
 
-Không tăng pool size vô hạn như một cách sửa tạm: có thể chuyển sự cố sang database, CPU hoặc giới hạn hệ điều hành.
+Do not increase pool size indefinitely as a quick fix: that can shift the failure to the database, CPU, or OS limits.
 
-## 12. JDBC pool, semaphore và downstream I/O
+## 12. JDBC Pools, Semaphores, and Downstream I/O
 
-Những hệ thống dùng virtual thread hoặc executor lớn thường bị giới hạn bởi **tài nguyên downstream**, chứ không phải số thread tạo được.
+Systems using virtual threads or large executors are often constrained by **downstream resources**, not the number of threads they can create.
 
-Ví dụ 200 request đồng thời cần JDBC, nhưng pool chỉ có 20 connections:
+For example, 200 concurrent requests need JDBC, while the pool has only 20 connections:
 
 ```text
 200 tasks
    |
-   +--- 20 tasks mượn được JDBC connections
+   +--- 20 tasks borrow JDBC connections
    |
-   +-- 180 tasks chờ pool trả connection
+   +-- 180 tasks wait for the pool to return a connection
 ```
 
-Những task chờ pool thường xuất hiện ở các frame/condition của pool implementation, có thể là `WAITING` hoặc `TIMED_WAITING`, không bắt buộc `BLOCKED`.
+Tasks waiting on the pool typically show frames/conditions from the pool implementation, often in `WAITING` or `TIMED_WAITING`, not necessarily `BLOCKED`.
 
-### 12.1. Chẩn đoán đúng cần ba lớp
+### 12.1. Proper diagnosis requires three layers
 
-1. **Thread dump:** task đang chờ ở `getConnection()` hoặc một pool acquisition method.
-2. **Pool metrics:** active/idle/pending, thời gian mượn, timeout, leak detection.
-3. **DB metrics:** truy vấn đang chạy, lock wait, transaction duration, connection limits.
+1. **Thread dump:** tasks waiting in `getConnection()` or a pool acquisition method.
+2. **Pool metrics:** active/idle/pending counts, borrow duration, timeouts, leak detection.
+3. **DB metrics:** running queries, lock waits, transaction duration, connection limits.
 
-Nếu 20 connection đang được giữ bởi các truy vấn rất chậm, tăng pool lên 100 có thể làm database quá tải nặng hơn. Hãy tìm **vì sao 20 connection không được trả** trước.
+If 20 connections are held by very slow queries, raising the pool to 100 can overload the database further. Find out **why the 20 connections are not being returned** first.
 
-### 12.2. Mạng không có nghĩa là deadlock
+### 12.2. Network waits do not mean deadlock
 
-Một thread đứng ở `SocketDispatcher.read`, HTTP client hoặc driver network I/O có thể đang chờ server gửi dữ liệu. Muốn xác nhận:
+A thread stopped in `SocketDispatcher.read`, an HTTP client, or driver network I/O may simply be waiting for the remote server to send data. To confirm:
 
-- Request đã đến server chưa?
-- Server có đang xử lý truy vấn chậm không?
-- Connect/read/request timeout đã được đặt đúng chưa?
-- Có retry storm hoặc rate limit không?
-- Có DNS/TLS/proxy/network issue không?
+- Did the request reach the server?
+- Is the server executing a slow query?
+- Are connect/read/request timeouts configured properly?
+- Is there a retry storm or rate limiting?
+- Is there a DNS/TLS/proxy/network issue?
 
-Một thread dump không đo được RTT, network packet loss hoặc toàn bộ trạng thái server khác. Kết hợp distributed tracing và server-side telemetry.
+A thread dump cannot measure RTT, packet loss, or remote server state. Combine it with distributed tracing and server-side telemetry.
 
-## 13. Virtual threads: cách thu dump cho một lượng task rất lớn
+## 13. Virtual Threads: Capturing Dumps for Very Large Task Counts
 
-Virtual thread là `Thread` do Java runtime quản lý; nó có thể được mount lên carrier platform thread, rồi unmount khi chờ I/O. Một virtual thread đang chờ có thể vẫn giữ task/context nhưng **không chiếm carrier**.
+A virtual thread is a `Thread` managed by the Java runtime; it mounts onto a carrier platform thread and unmounts when waiting on I/O. A waiting virtual thread may still hold task state/context while **not occupying a carrier**.
 
-Dùng:
+Use:
 
 ```text
 jcmd <pid> Thread.dump_to_file -format=json vthreads-01.json
 ```
 
-Lệnh này phù hợp hơn `Thread.print` khi muốn quan sát **nhiều virtual threads**, gồm cả những thread không mounted tại thời điểm thu dump.
+This command is better suited than `Thread.print` when observing **large numbers of virtual threads**, including those unmounted at dump time.
 
-### 13.1. Đọc thread dump virtual thread khác điều gì?
+### 13.1. How reading virtual thread dumps differs
 
-- Có thể có **rất nhiều task** chờ hợp lệ.
-- Nhìn state không đủ để biết carrier scheduler có bị tắc không.
-- Cần gom nhóm stack theo **nơi chờ** để thấy điểm nghẽn tập trung.
-- Một vài virtual threads vẫn chạy CPU-bound có thể chiếm carrier lâu.
-- JSON dump có thể rất lớn; dùng công cụ phân tích thay vì mở toàn bộ bằng text editor.
-- `Thread.dump_to_file` **không tự dò deadlock**, nhất là khi phân tích nhiều lock/task liên quan.
+- There may legitimately be **huge numbers of tasks** waiting.
+- Inspecting thread states alone does not tell you whether the carrier scheduler is congested.
+- Group stacks by **where they are waiting** to spot concentrated bottlenecks.
+- A few CPU-bound virtual threads can occupy carriers for a long time.
+- JSON dumps can be huge; use analysis tools rather than opening the entire file in a text editor.
+- `Thread.dump_to_file` **does not automatically detect deadlocks**, especially across complex locks and tasks.
 
 ### 13.2. `Thread.vthread_scheduler`
 
@@ -540,27 +540,27 @@ Lệnh này phù hợp hơn `Thread.print` khi muốn quan sát **nhiều virtua
 jcmd <pid> Thread.vthread_scheduler
 ```
 
-Command giúp quan sát trạng thái scheduler và các delayed-task schedulers của virtual threads. Khi số tác vụ chờ/queued cao hoặc rất ít carrier đang tiến triển, kết hợp với CPU, task submission rate và stack traces để tìm nguyên nhân.
+This command inspects the state of the virtual-thread scheduler and delayed-task schedulers. When queued/waiting task counts are high or few carriers are making progress, correlate with CPU, task submission rate, and stack traces to find the cause.
 
 ```text
 jcmd <pid> Thread.vthread_pollers
 ```
 
-Command này cung cấp thông tin về I/O pollers phục vụ các virtual threads chờ network/socket I/O.
+This command reports information about I/O pollers serving virtual threads waiting on network/socket I/O.
 
-**Không diễn giải scheduler queue lớn một cách độc lập thành bug.** Queue còn phụ thuộc số task được submit, tình trạng I/O, parallelism, thời điểm snapshot và loại workload.
+**Do not interpret a large scheduler queue in isolation as a bug.** Queue size also depends on submission rate, I/O conditions, parallelism, snapshot timing, and workload type.
 
-### 13.3. `synchronized` và pinning trong Java 27
+### 13.3. `synchronized` and pinning in Java 27
 
-Một số bài viết về virtual threads trên Java 21–23 hướng dẫn thay **mọi** `synchronized` bằng `ReentrantLock` để tránh **carrier pinning**. Trong **Java 27**, nội dung đó đã **lỗi thời**: JEP 491 (từ JDK 24) đã loại bỏ nguyên nhân pinning do sử dụng Java monitors trong các trường hợp blocking thông thường.
+Some articles covering virtual threads on Java 21–23 advised replacing **every** `synchronized` block with `ReentrantLock` to avoid **carrier pinning**. In **Java 27**, that guidance is **outdated**: JEP 491 (introduced in JDK 24) eliminated pinning caused by Java monitors in ordinary blocking scenarios.
 
-Pinning vẫn có thể tồn tại trong các tình huống liên quan **native/foreign calls** hoặc những đường thực thi không thể unmount theo runtime. Khi cần điều tra, dùng JFR event `jdk.VirtualThreadPinned` trên JDK thực tế và xem lý do được ghi.
+Pinning can still occur in situations involving **native/foreign calls** or execution paths that cannot unmount per the runtime. When investigating, check the `jdk.VirtualThreadPinned` JFR event on the actual JDK and inspect the recorded reason.
 
-Không xem “có synchronized” là bằng chứng pinning trong Java 27. Tuy vậy, **lock contention thực sự vẫn có thể làm các task chờ lâu**; việc bỏ pinning không xóa các quy tắc đồng bộ của Java.
+Do not treat "uses `synchronized`" as proof of pinning in Java 27. Nonetheless, **actual lock contention can still make tasks wait a long time**; removing pinning does not eliminate Java synchronization semantics.
 
-## 14. Deadlock detection: giới hạn quan trọng của `ThreadMXBean`
+## 14. Deadlock Detection: Key Limitations of `ThreadMXBean`
 
-Java cung cấp API quản lý thread:
+Java provides the thread management API:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -569,17 +569,17 @@ import java.lang.management.ThreadMXBean;
 ThreadMXBean bean = ManagementFactory.getThreadMXBean();
 ```
 
-Các phương thức:
+Methods:
 
-- `findMonitorDeadlockedThreads()`: tìm chu trình chờ **object monitors**.
-- `findDeadlockedThreads()`: tìm chu trình của **object monitors và ownable synchronizers** theo khả năng JVM.
-- `dumpAllThreads(...)`: lấy thông tin platform-thread cùng stack/lock trong phạm vi API.
+- `findMonitorDeadlockedThreads()`: finds cycles waiting on **object monitors**.
+- `findDeadlockedThreads()`: finds cycles of **object monitors and ownable synchronizers** where supported by the JVM.
+- `dumpAllThreads(...)`: retrieves platform-thread info with stacks/locks within API scope.
 
-**Điểm đặc biệt của Java 27:** `ThreadMXBean` **không hỗ trợ giám sát/quản lý virtual threads**. Phát hiện deadlock từ các phương thức trên **chỉ áp dụng cho platform threads**; các chu trình chứa virtual thread sẽ không được tìm bằng các method đó.
+**Java 27 caveat:** `ThreadMXBean` **does not support monitoring/managing virtual threads**. Deadlock detection via these methods **applies only to platform threads**; cycles involving virtual threads will not be found by them.
 
-### 14.1. Ví dụ kiểm tra deadlock trong chính JVM
+### 14.1. In-JVM deadlock check example
 
-Đoạn dưới đây phải được **tích hợp vào tiến trình cần chẩn đoán**. Tạo một process Java riêng rồi gọi method này không tự đọc được threads của service khác.
+The snippet below must be **integrated into the process being diagnosed**. Running it in a separate Java process will not read threads from another service.
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -618,133 +618,133 @@ public final class DeadlockProbe {
 }
 ```
 
-**Không hiểu “No supported platform-thread deadlock found” là không có tắc nghẽn trong toàn hệ thống.** API không phát hiện application-level starvation, mọi loại resource deadlock hoặc chu trình liên quan virtual threads.
+**Do not read "No supported platform-thread deadlock found" as "there is no hang anywhere in the system."** The API does not detect application-level starvation, all resource deadlocks, or cycles involving virtual threads.
 
-### 14.2. Vì sao deadlock detector không đủ?
+### 14.2. Why deadlock detectors are not enough
 
-Một thread chờ Redis, một thread giữ database connection, và một task bị kẹt do mất callback có thể tạo vòng chờ ở tầng nghiệp vụ mà JVM không biết đó là cùng một tài nguyên logic.
+One thread waiting on Redis, one thread holding a database connection, and a task stuck on a missing callback can form a business-level wait cycle without the JVM knowing they form a single logical resource dependency.
 
-Khi không có phát hiện deadlock tự động, cần dựng **wait-for graph** từ stack, metric và workflow, rồi xác minh bằng thao tác/thay đổi có kiểm soát.
+When automatic deadlock detection falls short, construct a **wait-for graph** from stacks, metrics, and workflows, then verify with controlled operations or changes.
 
-## 15. JFR: từ ảnh chụp sang lịch sử sự kiện
+## 15. JFR: Moving from Snapshots to Event History
 
-Thread dump giúp nhìn **một thời điểm**. **Java Flight Recorder (JFR)** bổ sung **timeline** cho latency, lock contention, park, monitor wait, I/O và các sự kiện virtual thread mà recording có cấu hình ghi lại.
+Thread dumps show **a single instant**. **Java Flight Recorder (JFR)** adds a **timeline** of latencies, lock contention, parks, monitor waits, I/O, and virtual-thread events captured under the active recording configuration.
 
-Bắt đầu một recording ngắn:
+Start a short recording:
 
 ```text
 jcmd <pid> JFR.start name=ThreadInvestigation settings=profile duration=60s filename=threads.jfr
 ```
 
-Xem trạng thái recording:
+Check recording status:
 
 ```text
 jcmd <pid> JFR.check
 ```
 
-Dùng Java Mission Control (JMC) hoặc công cụ phân tích JFR tương thích. Có thể in những event cụ thể:
+Use Java Mission Control (JMC) or a compatible JFR analysis tool. You can also print specific events:
 
 ```text
 jfr print --events jdk.ThreadPark,jdk.JavaMonitorEnter,jdk.JavaMonitorWait threads.jfr
 ```
 
-Với virtual threads:
+For virtual threads:
 
 ```text
 jfr print --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed threads.jfr
 ```
 
-Tên event và sự kiện được bật có thể phụ thuộc JDK/JFR configuration. **Không thấy event không chứng minh sự kiện chưa từng xảy ra** nếu cấu hình recording không thu event đó, threshold cao hoặc dữ liệu đã bị lọc.
+Event names and enabled events depend on the JDK and JFR configuration. **Seeing zero events does not prove an event never occurred** if the recording configuration disabled it, set a high threshold, or filtered the data.
 
-### 15.1. Event nên tìm theo triệu chứng
+### 15.1. Events to look for by symptom
 
-| Nhóm JFR | Có thể giúp gì? |
+| JFR event group | How it helps |
 | --- | --- |
-| `jdk.JavaMonitorEnter` | Xác định lock contention khi vào monitor |
-| `jdk.JavaMonitorWait` | Quan sát việc chờ/thời lượng trên monitor |
-| `jdk.ThreadPark` | Quan sát task park trong synchronizer hoặc chờ |
-| `jdk.SocketRead` / `jdk.SocketWrite` | Thời lượng I/O network |
-| `jdk.VirtualThreadPinned` | Chẩn đoán pinning còn tồn tại và lý do |
-| `jdk.VirtualThreadSubmitFailed` | Khó khăn khi scheduler nhận/tiếp tục virtual thread |
-| CPU/execution samples | Xác định CPU hotspots khác với wait bottlenecks |
+| `jdk.JavaMonitorEnter` | Identifies lock contention when entering a monitor |
+| `jdk.JavaMonitorWait` | Observes monitor wait occurrences and durations |
+| `jdk.ThreadPark` | Observes tasks parked in synchronizers or waiting |
+| `jdk.SocketRead` / `jdk.SocketWrite` | Network I/O durations |
+| `jdk.VirtualThreadPinned` | Diagnoses remaining pinning occurrences and reasons |
+| `jdk.VirtualThreadSubmitFailed` | Failures or pressure when scheduling/resuming virtual threads |
+| CPU/execution samples | Separates CPU hotspots from wait bottlenecks |
 
-JFR events có threshold và overhead. Nếu đang tìm một đợt chờ ngắn, kiểm tra threshold và recording profile có thu đúng sự kiện, thay vì chỉ nhìn kết quả trống.
+JFR events have thresholds and overhead. When hunting short waits, verify that the recording profile and thresholds actually capture the event instead of trusting an empty result.
 
-### 15.2. Thread dump và JFR kết hợp thế nào?
+### 15.2. How thread dumps and JFR work together
 
 ```text
 Thread dump #1/#2:
-  140 tasks ở waiting stack "DataSource.getConnection"
+  140 tasks in waiting stack "DataSource.getConnection"
         |
         v
-JFR / trace:
-  Thời gian chờ connection tăng mạnh từ 09:12
+JFR / traces:
+  Connection wait time jumped sharply starting at 09:12
         |
         v
 Pool + DB metrics:
-  20/20 connections active; 5 transactions chạy > 1 phút
+  20/20 connections active; 5 transactions running > 1 minute
         |
         v
-Giả thuyết có chứng cứ:
-  Transaction/query giữ connection lâu làm queue tích tụ
+Evidence-backed hypothesis:
+  Long-running transactions/queries hold connections and build a queue
 ```
 
-Không nhất thiết phải tăng thread pool; hướng sửa có thể là tối ưu truy vấn, timeout/rollback và đóng connection đúng scope.
+Increasing the thread pool is not necessarily the answer; the fix may be query optimization, timeouts/rollbacks, and closing connections in the proper scope.
 
-## 16. Thứ tự đọc dump khi đang xử lý sự cố thực tế
+## 16. Order of Reading a Dump During a Live Incident
 
-Khi mở một dump nhiều nghìn dòng, **không nên đọc tuần tự từ dòng đầu tới cuối** rồi chọn một stack ngẫu nhiên.
+When opening a dump of thousands of lines, **do not read sequentially from line 1 to the end** and pick a random stack.
 
-### Bước 1: Xác định những nhóm thread quan trọng
+### Step 1: Identify important thread groups
 
-Phân loại theo:
-- Tên thread hoặc prefix của service (ví dụ `http-worker`, `db-sync`, `job-`).
+Categorize by:
+- Thread name or service prefix (such as `http-worker`, `db-sync`, `job-`).
 - Thread state.
-- Top stack frames hoặc signature của các method đang chờ.
-- Đường gọi cụ thể của nghiệp vụ.
-- Platform/virtual thread, nếu format biểu thị.
+- Top stack frames or waiting method signatures.
+- Specific business call paths.
+- Platform vs. virtual thread, if indicated by the format.
 
-### Bước 2: Đếm theo nhóm stack
+### Step 2: Count by stack signature
 
-Ví dụ bảng tổng hợp minh họa:
+Illustrative summary table:
 
-| Stack signature | Số task | State điển hình |
+| Stack signature | Task count | Typical state |
 | --- | ---: | --- |
 | `HikariPool.getConnection` | 230 | WAITING/TIMED_WAITING |
 | `CompletableFuture.join` | 80 | WAITING |
-| `SocketDispatcher.read` | 22 | RUNNABLE/WAITING tùy kiểu thread/runtime |
+| `SocketDispatcher.read` | 22 | RUNNABLE/WAITING depending on thread/runtime |
 | `Inventory.reserve` | 12 | BLOCKED |
-| `ThreadPoolExecutor.getTask` | 8 | WAITING — có thể hoàn toàn bình thường |
+| `ThreadPoolExecutor.getTask` | 8 | WAITING — often completely normal |
 
-Số liệu trên chỉ là **ví dụ**, không phải một kết quả đo trên hệ thống thật. Tập trung vào nhóm đông bất thường và những nhóm liên quan trực tiếp đến request bị ảnh hưởng.
+These numbers are **only an example**, not measurements from a real system. Focus on unusually large clusters and groups directly tied to impacted requests.
 
-### Bước 3: Tìm owner hoặc producer
+### Step 3: Find the owner or producer
 
-Nếu đang chờ lock, xác định owner. Nếu đang chờ `Future`, tìm task sản xuất kết quả. Nếu đang chờ connection pool, tìm các request đang giữ connection. Nếu network I/O chờ lâu, tìm server/downstream và deadline.
+If waiting on a lock, identify the owner. If waiting on a `Future`, find the task producing the result. If waiting on a connection pool, find which requests are holding connections. If network I/O is waiting long, check the server/downstream service and deadlines.
 
-### Bước 4: So sánh nhiều snapshot
+### Step 4: Compare multiple snapshots
 
-Nếu 230 task vẫn đứng ở cùng chỗ sau nhiều lần lấy dump và số pending requests tiếp tục tăng, đó là bằng chứng mạnh hơn nhiều so với một snapshot đơn lẻ.
+If 230 tasks remain stuck at the same location across multiple dumps and pending request counts continue climbing, that is far stronger evidence than a single snapshot.
 
-### Bước 5: Xác minh bằng metric và tracing
+### Step 5: Verify with metrics and tracing
 
-Những con số cần đối chiếu: request duration, rate, error, active/idle connections, executor queue length, CPU usage, JFR park/monitor events, network timeout.
+Cross-check request duration, request rate, errors, active/idle connections, executor queue length, CPU usage, JFR park/monitor events, and network timeouts.
 
-### Bước 6: Sửa nguyên nhân và kiểm thử lại
+### Step 6: Fix the root cause and re-test
 
-Sau khi sửa, chạy cùng workload rồi so sánh thời gian chờ, số task pending, throughput/p99 và khả năng shutdown. Không kết luận thành công chỉ vì thread dump không còn một stack đã thấy trước đó.
+After fixing, run the same workload and compare wait times, pending tasks, throughput/p99, and shutdown behavior. Do not declare success just because one previously seen stack disappeared from a dump.
 
-## 17. CPU spike khác với task bị chặn
+## 17. CPU Spikes vs. Blocked Tasks
 
-Nếu CPU process cao, ưu tiên xác định thread hoặc code path sử dụng CPU. Những thread `RUNNABLE` có thể là điểm bắt đầu, nhưng **trạng thái RUNNABLE không đo CPU time**.
+If process CPU is high, prioritize finding the threads or code paths consuming CPU. `RUNNABLE` threads are a starting point, but **state `RUNNABLE` does not measure CPU time**.
 
-Trong môi trường cho phép, có thể kết hợp:
+Where available, combine:
 - OS-level per-thread CPU usage.
-- `jcmd <pid> Thread.print -e` và thông tin CPU được cung cấp.
+- `jcmd <pid> Thread.print -e` and provided CPU info.
 - JFR execution samples/CPU profiling.
-- Các stack được quan sát liên tiếp tại cùng vị trí.
+- Stacks repeatedly observed at the same execution point.
 
-Ví dụ một vòng lặp tính toán:
+Example compute loop:
 
 ```java
 static long busyWork(long n) {
@@ -756,162 +756,162 @@ static long busyWork(long n) {
 }
 ```
 
-Một thread nằm trong method này lâu **không nhất thiết là lỗi**: workload có thể thật sự cần nhiều CPU. Cần hỏi liệu task có progress, có deadline hay input bất thường, và có chiếm CPU làm nghẽn request khác không.
+A thread staying in this method for a long time **is not necessarily a bug**: the workload may genuinely be CPU-intensive. Ask whether the task is making progress, has a deadline or abnormal input, and is starving other requests of CPU.
 
-### 17.1. Phân biệt CPU contention với lock contention
+### 17.1. Distinguishing CPU contention from lock contention
 
-- CPU cao, ít thread chờ lock: xem profile CPU, thuật toán, GC hoặc load.
-- CPU thấp, nhiều thread chờ khóa: xem lock owner và duration.
-- CPU cao **và** nhiều thread chờ: owner có thể đang giữ lock trong tính toán quá nặng, nhưng cần chứng minh từ stack/metrics.
+- High CPU, few threads waiting on locks: inspect CPU profile, algorithms, GC, or load.
+- Low CPU, many threads waiting on locks: inspect lock owners and hold durations.
+- High CPU **and** many threads waiting: the owner may be holding a lock during heavy computation, though you must prove this from stacks and metrics.
 
-## 18. Vấn đề đặc biệt trong virtual-thread scheduler
+## 18. Special Issues in the Virtual-Thread Scheduler
 
-Virtual threads giúp nhiều task chờ I/O mà không giữ một platform carrier cho mỗi task. Nhưng **không làm mọi tác vụ miễn phí** và không tự sửa deadlock hay resource exhaustion.
+Virtual threads let many tasks wait on I/O without tying up a platform carrier per task. Yet they **do not make every task free** and do not automatically fix deadlocks or resource exhaustion.
 
-Các tình huống cần xem:
+Situations to watch for:
 
-1. **Nhiều task chờ downstream:** có thể bình thường ở mức concurrency cho phép; cần metrics timeout/pool.
-2. **Nhiều task CPU-bound:** virtual threads không thay thế scheduling strategy cho công việc CPU nặng.
-3. **Carrier pinning còn tồn tại:** xem `jdk.VirtualThreadPinned` với lý do, đặc biệt native/foreign operations.
-4. **Scheduler queue tăng liên tục:** đối chiếu CPU availability, task arrival/completion, pinning và GC.
-5. **ThreadLocal giữ object lớn:** nhiều virtual threads đang sống có thể giữ memory dù không chiếm carrier.
-6. **Deadlock có virtual threads:** API `ThreadMXBean.findDeadlockedThreads()` không phát hiện chu trình liên quan chúng.
+1. **Many tasks waiting on downstream:** may be normal up to permitted concurrency; watch timeout/pool metrics.
+2. **Many CPU-bound tasks:** virtual threads do not replace scheduling strategies for heavy CPU computation.
+3. **Remaining carrier pinning:** inspect `jdk.VirtualThreadPinned` with reasons, especially around native/foreign operations.
+4. **Continuously growing scheduler queue:** compare against CPU availability, task arrival/completion rates, pinning, and GC.
+5. **Large objects in `ThreadLocal`:** many live virtual threads can retain memory even when unmounted from carriers.
+6. **Deadlocks involving virtual threads:** `ThreadMXBean.findDeadlockedThreads()` does not detect cycles involving them.
 
-**Không pool virtual threads để “điều trị” nhiều task đang chờ một service chậm.** Giới hạn tài nguyên khan hiếm bằng connection pool, `Semaphore` hoặc cơ chế rate limit phù hợp; sửa thời hạn và nguyên nhân downstream.
+**Do not pool virtual threads to "cure" many tasks waiting on a slow service.** Bound scarce resources with connection pools, `Semaphore`, or proper rate limiting; fix deadlines and downstream causes.
 
-## 19. Lệnh chẩn đoán và mức độ tác động
+## 19. Diagnostic Commands and Impact Levels
 
-`jcmd` cho biết một số command có **impact** (Low/Medium/High). Không nên coi tất cả là những thao tác đọc không ảnh hưởng hệ thống.
+`jcmd` marks some commands with an **impact** level (Low/Medium/High). Do not treat all diagnostic commands as zero-impact read operations.
 
-| Công cụ/lệnh | Mục đích | Cân nhắc vận hành |
+| Tool/command | Purpose | Operational considerations |
 | --- | --- | --- |
-| `jcmd <pid> help` | Kiểm tra command set | Thường ít tác động |
-| `Thread.print -l` | Stack và lock của platform/mounted virtual threads | Medium; output có thể lớn |
-| `Thread.dump_to_file -format=json` | Dump gồm virtual threads vào file | Medium, phụ thuộc số thread; cần dung lượng đĩa |
-| `Thread.vthread_scheduler` | Xem scheduler | Thường low impact |
-| `Thread.vthread_pollers` | Xem I/O pollers | Thường low impact |
-| `JFR.start` | Bắt đầu recording | Overhead tùy cấu hình, duration và event |
-| `GC.class_histogram` | Thống kê object classes | Có thể tác động đáng kể tới heap/GC |
-| `GC.heap_dump` | Ghi heap dump HPROF | **High impact**, file có thể rất lớn và nhạy cảm |
+| `jcmd <pid> help` | Inspect available command set | Usually minimal impact |
+| `Thread.print -l` | Stacks and locks of platform/mounted virtual threads | Medium; output can be large |
+| `Thread.dump_to_file -format=json` | Dump including virtual threads to a file | Medium, depends on thread count; requires disk space |
+| `Thread.vthread_scheduler` | Inspect scheduler | Usually low impact |
+| `Thread.vthread_pollers` | Inspect I/O pollers | Usually low impact |
+| `JFR.start` | Start recording | Overhead depends on config, duration, and events |
+| `GC.class_histogram` | Object class counts and sizes | Can significantly impact heap/GC |
+| `GC.heap_dump` | Write HPROF heap dump | **High impact**, files can be very large and sensitive |
 
-**Không lấy heap dump làm bước đầu tiên chỉ vì API treo**. Heap dump hữu ích khi nghi giữ object/memory leak, nhưng không phải công cụ trực tiếp nhất để điều tra `ReentrantLock`, JDBC pool wait hoặc `Future.get()`.
+**Do not take a heap dump as your first step just because an API hangs.** Heap dumps help when investigating object retention/memory leaks, not as the most direct tool for `ReentrantLock`, JDBC pool waits, or `Future.get()`.
 
-### 19.1. Bảo mật dữ liệu chẩn đoán
+### 19.1. Securing diagnostic data
 
-Một dump có thể chứa tên method/class, package nội bộ, đường dẫn và đôi khi dữ liệu/log context. File JFR/heap dump còn có thể chứa thông tin nhạy cảm hơn.
+A thread dump can expose method/class names, internal packages, paths, and sometimes log/data context. JFR files and heap dumps can contain even more sensitive data.
 
-- Thu thập theo quyền được cấp.
-- Ghi rõ thời gian, PID, JVM version và môi trường.
-- Lưu file trong thư mục có ACL/permissions hợp lý.
-- Không đưa raw dump lên kênh công khai.
-- Đặt thời hạn retention và xóa theo quy trình sau điều tra.
-- Tránh lấy nhiều dump lớn liên tục khi đĩa đang gần đầy.
+- Collect only under authorized permissions.
+- Record timestamp, PID, JVM version, and environment.
+- Store files in directories with restrictive ACLs/permissions.
+- Never post raw dumps on public channels.
+- Enforce retention limits and delete files per procedure after investigation.
+- Avoid repeatedly capturing large dumps when disk space is low.
 
-## 20. Quy trình ứng cứu khi service treo
+## 20. Incident Runbook When a Service Hangs
 
-Dưới đây là một **runbook** ngắn, áp dụng cho Java 27 HotSpot với quyền vận hành phù hợp.
+Below is a short **runbook** for HotSpot Java 27 with appropriate operational permissions.
 
-### 20.1. Thu bằng chứng
+### 20.1. Collect evidence
 
-1. Ghi timestamp, service version, host/container, request rate, p99, error rate, CPU, heap/GC, pool metrics.
-2. Xác định đúng JVM:
+1. Record timestamp, service version, host/container, request rate, p99, error rate, CPU, heap/GC, and pool metrics.
+2. Identify the exact JVM:
    ```text
    jcmd -l
    jcmd <pid> VM.version
    ```
-3. Thu dump truyền thống để xem lock/platform threads:
+3. Capture a traditional dump for locks/platform threads:
    ```text
    jcmd <pid> Thread.print -l
    ```
-4. Nếu có virtual threads hoặc muốn phân tích toàn bộ:
+4. If using virtual threads or needing full thread visibility:
    ```text
    jcmd <pid> Thread.dump_to_file -format=json threads-01.json
    ```
-5. Khi triệu chứng còn kéo dài, thu thêm các dump ở thời điểm khác:
+5. If symptoms persist, capture additional dumps at subsequent intervals:
    ```text
    jcmd <pid> Thread.dump_to_file -format=json threads-02.json
    ```
-6. Với sự cố lặp lại, dùng JFR recording có thời hạn:
+6. For recurring incidents, start a time-bounded JFR recording:
    ```text
    jcmd <pid> JFR.start name=HangStudy settings=profile duration=60s filename=hang.jfr
    ```
 
-### 20.2. Phân loại và ưu tiên
+### 20.2. Triage and prioritize
 
-| Triệu chứng sau khi thu | Ưu tiên điều tra |
+| Observed symptom | Investigation priority |
 | --- | --- |
-| Nhiều `BLOCKED` cùng một monitor | Owner giữ monitor, critical section, lock order |
-| Nhiều `WAITING` ở AQS/ReentrantLock | Lock contention, synchronizer ownership |
-| Nhiều tasks chờ `Future.get()` | Producer task, executor queue, dependency cycle |
-| Nhiều tasks chờ DB pool | Pool active/pending, connection leak, slow transactions |
-| Nhiều tasks ở socket read | Downstream latency/timeout/network |
-| Nhiều virtual threads và scheduler queue cao | Scheduler metrics, CPU, pinning, arrival/completion |
-| Nhiều thread chạy cùng CPU-heavy frame | CPU sampling, algorithm, input characteristics |
-| JVM reports platform-thread deadlock | Lock cycle/lock ordering, khôi phục có kiểm soát |
+| Many `BLOCKED` on one monitor | Monitor owner, critical section, lock ordering |
+| Many `WAITING` on AQS/`ReentrantLock` | Lock contention, synchronizer ownership |
+| Many tasks waiting on `Future.get()` | Producer tasks, executor queue, dependency cycles |
+| Many tasks waiting on DB pool | Pool active/pending counts, connection leaks, slow transactions |
+| Many tasks in socket read | Downstream latency/timeouts/network |
+| Many virtual threads with high scheduler queue | Scheduler metrics, CPU, pinning, arrival/completion |
+| Many threads executing the same CPU-heavy frame | CPU sampling, algorithms, input characteristics |
+| JVM reports platform-thread deadlock | Lock cycles/ordering, controlled recovery |
 
-### 20.3. Hành động khắc phục
+### 20.3. Remediation actions
 
-- Giảm thời gian giữ lock; **không** gọi network/database lâu khi đang giữ monitor nếu có thể tránh.
-- Thiết kế thứ tự acquire locks nhất quán, giới hạn scope và xem xét timeout/cancellation.
-- Không submit vào cùng executor rồi chờ trong một worker pool nhỏ nếu có thể gây starvation.
-- Đặt request/read/connect timeout và tổng deadline cho I/O.
-- Trả connection về pool bằng lifecycle chuẩn; điều tra long-running queries.
-- Với virtual threads, giới hạn **tài nguyên** thay vì cố pool virtual threads.
-- Thử nghiệm fix trên staging/load test, kiểm tra throughput, tail latency và tình trạng queue.
-- Nếu cần restart service trong sự cố production, thực hiện theo runbook/authorization; dump không thay thế quy trình xử lý dữ liệu dang dở hoặc rollback transaction.
+- Shorten lock hold durations; **never** perform long network/database calls while holding a monitor if avoidable.
+- Design consistent lock acquisition ordering, limit scope, and consider timeouts/cancellation.
+- Avoid submitting to and awaiting tasks on the same small worker pool where starvation can occur.
+- Configure request/read/connect timeouts and overall deadlines for I/O.
+- Return connections to the pool via standard lifecycles; investigate long-running queries.
+- With virtual threads, bound **underlying resources** instead of pooling virtual threads.
+- Test fixes in staging/load tests, checking throughput, tail latency, and queue health.
+- If a service restart is needed during a production incident, follow runbooks and authorization; dumps do not replace procedures for handling in-flight data or rolling back transactions.
 
-## 21. Các bẫy thường gặp khi phân tích thread dump
+## 21. Common Traps When Analyzing Thread Dumps
 
-| Sai lầm | Tại sao sai? | Cách xử lý đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Thấy một thread `WAITING` là kết luận deadlock | Worker idle cũng WAITING | Kiểm tra stack, vai trò task, owner/producer và thời gian |
-| Chỉ đếm các thread `BLOCKED` | AQS/ReentrantLock/Semaphore có thể xuất hiện `WAITING` | Phân tích cả stack `LockSupport.park` |
-| Nhìn `RUNNABLE` rồi kết luận CPU 100% | State không đo CPU usage | Dùng CPU time/JFR/OS metrics |
-| Chỉ lấy một dump | Có thể bắt được trạng thái chờ rất ngắn | Lấy nhiều mẫu và đối chiếu |
-| Coi `Thread.print` bao gồm mọi virtual thread | Nó không liệt kê đầy đủ các unmounted virtual threads | Dùng `Thread.dump_to_file` |
-| Coi JSON dump là ảnh chụp nguyên tử | Dump virtual threads không đồng nhất và có timestamp | Không suy chu trình khóa chỉ từ một mẫu |
-| Chờ `Thread.dump_to_file` tự báo deadlock | Command này không chạy deadlock detection | Dùng công cụ bổ sung và dựng wait-for graph |
-| Dùng `ThreadMXBean` để đếm/tìm deadlock mọi virtual thread | API không hỗ trợ virtual threads | Dùng thread dump virtual/JFR/task metrics |
-| Thấy caller ở `Future.get()` rồi sửa caller | Có thể producer hoặc executor bị nghẽn | Truy tìm task tạo kết quả |
-| Thấy JDBC chờ rồi tăng connection pool vô hạn | Có thể query giữ connection quá lâu | Xem DB/transaction/connection lifetime |
-| Dùng `-format=text` theo ví dụ cũ mà không kiểm tra | Man page Java 27 dùng `plain`/`json` | Omit format hoặc dùng `-format=json`; kiểm tra help |
-| Dùng kinh nghiệm Java 21 để nói mọi `synchronized` pinning trong 27 | JEP 491 đã thay đổi hành vi từ JDK 24 | Xem JFR pinning reason thực tế |
-| Thu heap dump rất lớn cho mọi lỗi treo | Có tác động và rủi ro dữ liệu cao | Ưu tiên thread/JFR/metrics theo triệu chứng |
-| Tăng thread pool rồi bỏ qua queue/pool | Có thể chỉ dời bottleneck xuống downstream | Sửa dependency, timeout, giới hạn tài nguyên |
-| Coi “không phát hiện deadlock” nghĩa ứng dụng chắc chắn tiến triển | Detector có phạm vi giới hạn | Kiểm tra starvation, logical waits và virtual threads |
+| Seeing a `WAITING` thread and concluding deadlock | Idle workers are also `WAITING` | Inspect stack, task role, owner/producer, and duration |
+| Counting only `BLOCKED` threads | AQS/`ReentrantLock`/`Semaphore` often show `WAITING` | Also analyze `LockSupport.park` stacks |
+| Seeing `RUNNABLE` and concluding 100% CPU | Thread state does not measure CPU usage | Use CPU time/JFR/OS metrics |
+| Taking only one dump | May capture a brief transient wait | Take multiple samples and compare |
+| Assuming `Thread.print` includes all virtual threads | It omits unmounted virtual threads | Use `Thread.dump_to_file` |
+| Treating JSON dump as an atomic snapshot | Virtual thread dumps are non-atomic and timestamped | Do not infer lock cycles from a single sample |
+| Expecting `Thread.dump_to_file` to report deadlocks | That command does not run deadlock detection | Use complementary tools and build a wait-for graph |
+| Using `ThreadMXBean` to count/detect deadlocks across virtual threads | The API does not support virtual threads | Use virtual thread dumps/JFR/task metrics |
+| Seeing callers in `Future.get()` and blaming callers | The producer or executor may be stalled | Trace the task producing the result |
+| Seeing JDBC waits and raising connection pool infinitely | Slow queries may be holding connections | Inspect DB/transactions/connection lifetimes |
+| Using `-format=text` from old examples without checking | Java 27 man page specifies `plain`/`json` | Omit format or use `-format=json`; check `help` |
+| Using Java 21 advice to claim all `synchronized` blocks pin in 27 | JEP 491 changed behavior in JDK 24 | Inspect actual JFR pinning reasons |
+| Capturing huge heap dumps for every hang | High operational impact and data risk | Prioritize thread dumps/JFR/metrics based on symptoms |
+| Growing thread pools while ignoring queues/pools | May simply push the bottleneck downstream | Fix dependencies, timeouts, resource bounds |
+| Assuming "no deadlock detected" means progress | Detector has limited scope | Check starvation, logical waits, and virtual threads |
 
-## 22. Checklist chẩn đoán ứng dụng Java 27
+## 22. Java 27 Diagnostic Checklist
 
-Trước khi báo cáo nguyên nhân chính, hãy tự kiểm tra:
+Before reporting a root cause, verify:
 
-1. [ ] Đúng PID/JDK/host/container của tiến trình gặp sự cố?
-2. [ ] Có timestamp, request metrics và mô tả triệu chứng cụ thể?
-3. [ ] Đã kiểm tra `jcmd <pid> help` để dùng command đúng với JVM đích?
-4. [ ] Đã lấy nhiều snapshot thay vì một file duy nhất nếu sự cố kéo dài?
-5. [ ] Có phân biệt `Thread.print` với `Thread.dump_to_file` khi dùng virtual threads?
-6. [ ] Có phân loại `BLOCKED`, `WAITING`, `TIMED_WAITING`, `RUNNABLE` theo stack và ngữ cảnh?
-7. [ ] Có xác định được lock owner hoặc task producer phía sau waiter không?
-8. [ ] Có kiểm tra `Future.get`/executor queue để loại trừ thread starvation?
-9. [ ] Có kiểm tra DB/HTTP downstream metrics và deadline khi thấy I/O wait?
-10. [ ] Với virtual threads, có xem scheduler/pollers và JFR pinning khi phù hợp?
-11. [ ] Có nhớ `ThreadMXBean` không phát hiện deadlock có virtual thread?
-12. [ ] Có tránh những hướng dẫn pinning/format đã lỗi thời không?
-13. [ ] Có ghi lại giả thuyết **và bằng chứng phản bác** trước khi thay đổi code?
-14. [ ] Hành động thu dump có được phép và không gây thêm rủi ro đĩa/CPU/bảo mật?
-15. [ ] Sau khi sửa, có load test và kiểm tra queue, latency, throughput, shutdown không?
+1. [ ] Correct PID/JDK/host/container of the failing process?
+2. [ ] Have timestamp, request metrics, and concrete symptom description?
+3. [ ] Checked `jcmd <pid> help` to use commands valid for the target JVM?
+4. [ ] Captured multiple snapshots rather than a single file if the issue persisted?
+5. [ ] Distinguished `Thread.print` from `Thread.dump_to_file` when virtual threads are in use?
+6. [ ] Classified `BLOCKED`, `WAITING`, `TIMED_WAITING`, and `RUNNABLE` by stack and context?
+7. [ ] Identified the lock owner or task producer behind waiters?
+8. [ ] Checked `Future.get`/executor queues to rule out thread starvation?
+9. [ ] Checked DB/HTTP downstream metrics and deadlines when seeing I/O waits?
+10. [ ] For virtual threads, checked scheduler/pollers and JFR pinning where appropriate?
+11. [ ] Remembered `ThreadMXBean` does not detect deadlocks involving virtual threads?
+12. [ ] Avoided outdated pinning/format guidance?
+13. [ ] Documented both supporting hypotheses **and falsifying evidence** before changing code?
+14. [ ] Confirmed dump collection is authorized and poses no disk/CPU/security risk?
+15. [ ] After fixing, ran load tests checking queues, latency, throughput, and shutdown?
 
-**Ghi nhớ:** một thread bị chặn không phải là sự cố; **tác vụ chờ không tiến triển đúng hạn** mới là tín hiệu cần điều tra. Để giải thích hiện tượng đó, cần nối được ba yếu tố: **stack đang chờ điều gì**, **ai sở hữu hoặc tạo ra điều được chờ**, và **vì sao điều kiện giải phóng không xảy ra đúng lúc**. `jcmd`, thread dump và JFR giúp thu bằng chứng cho phép trả lời những câu hỏi đó.
+**Remember:** a blocked thread is not an incident; **tasks waiting without timely progress** are the signal to investigate. To explain that symptom, connect three elements: **what the stack is waiting for**, **who owns or produces it**, and **why the release condition did not happen on time**. `jcmd`, thread dumps, and JFR provide the evidence to answer those questions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 27 — The `jcmd` Command](https://download.java.net/java/early_access/jdk27/docs/specs/man/jcmd.html): `Thread.print`, `Thread.dump_to_file`, `Thread.vthread_scheduler`, `Thread.vthread_pollers`, impact và options. Khi Java 27 được phát hành chính thức, có thể dùng bản man page tương ứng của bản phát hành.
-- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): thread dump, quan sát scheduler, JFR và đặc điểm virtual thread/carrier.
-- [Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): cách dùng các công cụ điều tra JVM, thread state và lock details.
-- [Java SE 27 — Troubleshoot Process Hangs and Loops](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshoot-process-hangs-loops.html): workflow điều tra process treo hoặc loop.
-- [Java SE 27 API — `Thread.State`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.State.html): các trạng thái thread chuẩn.
-- [Java SE 27 API — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html): quản lý **platform threads**, deadlock detection và giới hạn hỗ trợ virtual threads.
-- [Java SE 27 API — `ThreadInfo`](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadInfo.html): lock owner, stack, monitor và synchronizer data.
-- [Java SE 27 API — `ReentrantLock`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): trạng thái lock, acquire/release và conditions.
-- [Java SE 27 API — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): worker pool, queue, task metrics.
-- [Java SE 27 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder.html): event recording, profiling và phân tích thời gian.
-- [OpenJDK JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): thay đổi trạng thái pinning khi dùng monitors trên JDK hiện đại.
+- [Java SE 27 — The `jcmd` Command](https://download.java.net/java/early_access/jdk27/docs/specs/man/jcmd.html): `Thread.print`, `Thread.dump_to_file`, `Thread.vthread_scheduler`, `Thread.vthread_pollers`, impact, and options. Once Java 27 is officially released, use the corresponding GA man page.
+- [Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): thread dumps, scheduler observation, JFR, and virtual thread/carrier behavior.
+- [Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): using JVM investigation tools, thread states, and lock details.
+- [Java SE 27 — Troubleshoot Process Hangs and Loops](https://docs.oracle.com/en/java/javase/27/troubleshoot/troubleshoot-process-hangs-loops.html): workflow for investigating hung processes or loops.
+- [Java SE 27 API — `Thread.State`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.State.html): standard thread states.
+- [Java SE 27 API — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadMXBean.html): managing **platform threads**, deadlock detection, and virtual thread support limits.
+- [Java SE 27 API — `ThreadInfo`](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ThreadInfo.html): lock owners, stacks, monitor, and synchronizer data.
+- [Java SE 27 API — `ReentrantLock`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): lock state, acquire/release, and conditions.
+- [Java SE 27 API — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): worker pools, queues, and task metrics.
+- [Java SE 27 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder.html): event recording, profiling, and timeline analysis.
+- [OpenJDK JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): changes to pinning behavior with monitors on modern JDKs.

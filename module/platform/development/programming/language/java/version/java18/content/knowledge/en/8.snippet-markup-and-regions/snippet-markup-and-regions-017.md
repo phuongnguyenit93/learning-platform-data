@@ -1,34 +1,34 @@
-# Hybrid snippet: quy tắc đối chiếu nội dung inline với nội dung external sau xử lý markup
+# Hybrid Snippets: Rules for Matching Inline Content with External Content After Markup Processing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Từ Java 18, Javadoc hỗ trợ `{@snippet}` để trình bày ví dụ mã trong tài liệu API. Có ba cách dùng: **inline** (mã nằm trong documentation comment), **external** (mã lấy từ tệp riêng) và **hybrid** (kết hợp cả hai trong một tag).
+Since Java 18, Javadoc supports `{@snippet}` for presenting code examples in API documentation. There are three usage forms: **inline** (code inside the documentation comment), **external** (code pulled from a separate file), and **hybrid** (combining both in a single tag).
 
-Hybrid snippet phù hợp khi tác giả muốn người đọc thấy ví dụ ngay cạnh phần giải thích API, đồng thời duy trì một tệp Java riêng để biên dịch và kiểm thử. Standard Doclet giữ hai bản nhất quán bằng quy tắc: **kết quả xử lý hybrid như inline snippet phải khớp kết quả xử lý nó như external snippet**. Nếu không khớp, Javadoc báo lỗi.
+Hybrid snippets fit situations where authors want readers to see the example right beside API prose while maintaining a separate Java file for compiling and testing. The Standard Doclet keeps both representations consistent via one rule: **the result of processing the hybrid tag as an inline snippet must match the result of processing it as an external snippet**. If they do not match, Javadoc reports an error.
 
-Điều kiện được áp dụng cho **kết quả sau xử lý markup**, không đơn thuần là hai chuỗi source ban đầu. Ví dụ, external file có thể dùng literal số hợp lệ cùng `@replace`; inline body lại viết trực tiếp dấu ba chấm `...`. Sau xử lý, hai nguồn vẫn có thể tạo cùng kết quả hiển thị.
+This check applies to the **post-markup-processing result**, not simply the two raw initial source strings. For instance, an external file can use a valid numeric literal alongside `@replace`, while the inline body writes an ellipsis `...` directly. After processing, both sources produce the exact same rendered output.
 
-Bài này thuộc chương **Markup và region** của module `JAVA_VERSION_JAVA18`. Module khám phá các thay đổi Java 18 vẫn hữu ích trên JDK hiện đại, gồm UTF-8 mặc định, Simple Web Server và snippet trong Javadoc; bài này chỉ sử dụng cơ chế hybrid vẫn được hỗ trợ hiện nay, theo yêu cầu loại bỏ kiến thức lỗi thời hoặc legacy.
+This lesson belongs to the **Markup and Regions** chapter of module `JAVA_VERSION_JAVA18`. The module explores Java 18 changes that remain useful on modern JDKs, including default UTF-8, Simple Web Server, and snippets in Javadoc; this lesson uses only the hybrid mechanism still supported today, omitting obsolete or legacy practices.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Viết được `{@snippet file="..." region="..." : ...}` với cả inline body và tệp external.
-- Phân biệt source ban đầu với nội dung sau xử lý markup.
-- Giải thích được vì sao hai source khác nhau vẫn có thể khớp sau `@replace`.
-- Nhận diện trường hợp mismatch do một dòng mã, region, markup hoặc khoảng trắng.
-- Hiểu vai trò của `String.stripIndent` với inline body.
-- Kết hợp `@highlight`, `@link` và `@replace` theo cách giữ hai nhánh nhất quán.
-- Dùng `javac` và `javadoc` để kiểm tra hai mục tiêu riêng biệt.
+- Write `{@snippet file="..." region="..." : ...}` combining both an inline body and an external file.
+- Distinguish raw initial source from post-markup-processing content.
+- Explain why two different sources can still match after `@replace`.
+- Identify mismatch causes arising from a code line, region, markup, or whitespace.
+- Understand the role of `String.stripIndent` on inline bodies.
+- Combine `@highlight`, `@link`, and `@replace` in ways that keep both branches consistent.
+- Use `javac` and `javadoc` to verify two distinct goals.
 
-## 1. Inline, external và hybrid
+## 1. Inline, External, and Hybrid
 
-### 1.1. Inline snippet
+### 1.1. Inline Snippet
 
-Mã nằm ngay trong documentation comment:
+Code resides directly inside the documentation comment:
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi:
+ * Normalizes a string:
  * {@snippet :
  *     String text = " Java ".strip();
  *     System.out.println(text);
@@ -38,28 +38,28 @@ public class InlineExample {
 }
 ~~~
 
-Dấu hai chấm sau `{@snippet` mở inline body. Javadoc đọc nội dung đến dấu ngoặc nhọn đóng tag, chuẩn hóa thụt lề và xử lý markup. Ví dụ dễ đọc tại chỗ, nhưng `javac` không biên dịch các dòng trong documentation comment như một chương trình độc lập.
+The colon after `{@snippet` opens the inline body. Javadoc reads content up to the closing brace of the tag, normalizes indentation, and processes markup. The example is convenient to read in place, yet `javac` does not compile lines inside a documentation comment as a standalone program.
 
-### 1.2. External snippet
+### 1.2. External Snippet
 
-Javadoc trích từ file riêng:
+Javadoc extracts from a separate file:
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi:
+ * Normalizes a string:
  * {@snippet file="TextExample.java" region="usage"}
  */
 public class ExternalExample {
 }
 ~~~
 
-Tệp `TextExample.java` có thể là một Java compilation unit hoàn chỉnh. Region `usage` được đánh dấu bằng `@start` và `@end`. Nếu tệp hợp lệ, tác giả có thể dùng compiler hoặc test runner để kiểm tra ví dụ.
+`TextExample.java` can be a complete Java compilation unit. Region `usage` is delimited by `@start` and `@end`. If the file is valid, the author can run a compiler or test runner to verify the example.
 
-### 1.3. Hybrid snippet
+### 1.3. Hybrid Snippet
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi:
+ * Normalizes a string:
  * {@snippet file="TextExample.java" region="usage" :
  *     String text = " Java ".strip();
  *     System.out.println(text);
@@ -69,58 +69,58 @@ public class HybridExampleDoc {
 }
 ~~~
 
-Đây là **một** tag `{@snippet}` có cả `file` và body theo sau dấu hai chấm. Standard Doclet xử lý hai nhánh riêng, rồi so kết quả.
+This is **one** `{@snippet}` tag carrying both `file` and a body after the colon. The Standard Doclet processes both branches independently and compares the outcomes.
 
-| Đặc điểm | Inline | External | Hybrid |
+| Feature | Inline | External | Hybrid |
 | --- | --- | --- | --- |
-| Có mã trong comment | Có | Không cần | Có |
-| Có tệp nguồn riêng | Không | Có | Có |
-| Có thể biên dịch external source | Không có file | Có, nếu nguồn hợp lệ | Có, nếu nguồn hợp lệ |
-| Đối chiếu hai nhánh | Không | Không | Có |
-| Công bảo trì | Một bản | Một bản | Hai biểu diễn cần đồng bộ |
-| Phù hợp | Ví dụ ngắn | Ví dụ dài hoặc cần kiểm thử | Ví dụ ổn định cần cả hai lợi ích |
+| Code inside doc comment | Yes | Not needed | Yes |
+| Separate source file | No | Yes | Yes |
+| External source compilable | No file | Yes, if source is valid | Yes, if source is valid |
+| Cross-checks two branches | No | No | Yes |
+| Maintenance effort | One copy | One copy | Two representations to keep in sync |
+| Best suited for | Short examples | Long or tested examples | Stable examples wanting both benefits |
 
-Hybrid **không chạy mã ví dụ**. Standard Doclet kiểm tra hợp đồng trình bày; việc chạy, biên dịch và xác minh hành vi của chương trình vẫn cần công cụ phù hợp.
+Hybrid **does not execute example code**. The Standard Doclet verifies a presentation contract; running, compiling, and verifying program behavior still require appropriate tools.
 
-## 2. Quy trình xử lý hybrid
+## 2. Hybrid Processing Pipeline
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~java
 {@snippet file="Example.java" region="example" :
-    // nội dung inline sau khi trình bày
+    // rendered inline content
     }
 ~~~
 
-Với nguồn class Java, cũng có thể tham chiếu bằng thuộc tính `class` khi tên class được phân giải:
+For Java class sources, you can also reference via the `class` attribute when the class name resolves:
 
 ~~~java
 {@snippet class=ExternalExamples region=join :
-    // nội dung inline
+    // inline content
     }
 ~~~
 
-Quy trình khái niệm:
+Conceptual workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Hybrid snippet"] --> B["Đọc và xử lý inline body"]
-    A --> C["Tìm external file hoặc class và chọn region"]
-    B --> D["Chuẩn hóa lề, áp dụng markup"]
-    C --> E["Áp dụng markup trên phần external đã chọn"]
-    D --> F{"Hai kết quả khớp?"}
+    A["Hybrid snippet"] --> B["Read and process inline body"]
+    A --> C["Locate external file or class and select region"]
+    B --> D["Normalize indentation, apply markup"]
+    C --> E["Apply markup on selected external slice"]
+    D --> F{"Do both results match?"}
     E --> F
-    F -->|Có| G["Sinh snippet trong HTML"]
-    F -->|Không| H["Báo lỗi Javadoc"]
+    F -->|Yes| G["Emit snippet in HTML"]
+    F -->|No| H["Report Javadoc error"]
 ~~~
 
-Standard Doclet có thể xử lý `@highlight`, `@link`, `@replace` và marker region ở mỗi nhánh. Markup comment hợp lệ không xuất hiện như văn bản code, nhưng có thể thay văn bản hoặc ảnh hưởng đến kiểu trình bày và liên kết.
+The Standard Doclet can process `@highlight`, `@link`, `@replace`, and region markers in each branch. Valid markup comments do not appear as code text, yet they can alter text or affect presentation styling and links.
 
-**Không nhầm phép đối chiếu này với so sánh ý nghĩa Java.** Hai lời gọi `strip()` và `trim()` không phải cùng văn bản dù trên một số đầu vào cho kết quả giống nhau. Hai file biên dịch thành công cũng chưa bảo đảm hybrid được Javadoc chấp nhận.
+**Do not confuse this comparison with Java semantic equivalence.** Calls `strip()` and `trim()` are not identical text even if they return the same result on some inputs. Two files compiling cleanly likewise does not guarantee Javadoc will accept the hybrid tag.
 
-## 3. Ví dụ đầy đủ: external hợp lệ, inline hiển thị dấu ba chấm
+## 3. Complete Example: Valid External Source, Ellipsis in Inline
 
-Tổ chức file:
+File layout:
 
 ~~~text
 src/
@@ -130,7 +130,7 @@ src/
         └── HybridUsage.java
 ~~~
 
-### 3.1. Tệp external `HybridUsage.java`
+### 3.1. External File `HybridUsage.java`
 
 ~~~java
 package demo;
@@ -150,21 +150,21 @@ public final class HybridUsage {
 }
 ~~~
 
-Source là Java hợp lệ: `int limit = 3;` là khai báo biến với literal số nguyên. Compiler xem các marker và `@replace` là comment.
+The source is valid Java: `int limit = 3;` is a variable declaration with an integer literal. The compiler treats markers and `@replace` as comments.
 
-Khi Javadoc lấy region `usage`, nó loại marker và áp dụng replacement lên dòng khai báo. Dòng được hiển thị trở thành:
+When Javadoc extracts region `usage`, it strips markers and applies replacement to the declaration line. The rendered line becomes:
 
 ~~~java
 int limit = ...;
 ~~~
 
-### 3.2. Tệp `HybridApiDoc.java`
+### 3.2. File `HybridApiDoc.java`
 
 ~~~java
 package demo;
 
 /**
- * Ví dụ chuẩn hóa chuỗi:
+ * String normalization example:
  *
  * {@snippet file="HybridUsage.java" region="usage" :
  *     String raw = "  Java  ";
@@ -177,17 +177,17 @@ public final class HybridApiDoc {
 }
 ~~~
 
-Inline body viết ngay `int limit = ...;`. Nó không cần lặp lại comment `@replace` từ external.
+The inline body writes `int limit = ...;` directly. It does not need to repeat the `@replace` comment from the external file.
 
-### 3.3. Đối chiếu sau markup
+### 3.3. Post-Markup Comparison
 
-| Giai đoạn | Nhánh inline | Nhánh external |
+| Stage | Inline Branch | External Branch |
 | --- | --- | --- |
-| Source ban đầu | `int limit = ...;` | `int limit = 3;` kèm `@replace` |
-| Sau xử lý | `int limit = ...;` | `int limit = ...;` |
-| Kết luận | Hai kết quả khớp | Hai kết quả khớp |
+| Initial source | `int limit = ...;` | `int limit = 3;` with `@replace` |
+| After processing | `int limit = ...;` | `int limit = ...;` |
+| Conclusion | Both results match | Both results match |
 
-Snippet dự kiến:
+Expected snippet:
 
 ~~~java
 String raw = "  Java  ";
@@ -196,24 +196,24 @@ int limit = ...;
 System.out.println(text);
 ~~~
 
-Đây là trường hợp được Oracle minh họa: **external source có thể giữ code biên dịch được, còn inline source trực tiếp dùng dấu ba chấm dễ đọc hơn**.
+This is the exact use case illustrated by Oracle: **the external source keeps compilable code, while the inline source uses a more readable ellipsis directly**.
 
-## 4. Quy tắc đối chiếu: cùng kết quả, không cần cùng source
+## 4. Matching Rule: Same Result, Not Necessarily Same Source
 
-| Tình huống | Kỳ vọng | Lý do |
+| Situation | Expectation | Reason |
 | --- | --- | --- |
-| Hai nhánh cho cùng văn bản sau xử lý. | Hợp lệ | Kết quả khớp. |
-| External dùng `@replace` biến `3` thành `...`, inline viết `...`. | Hợp lệ | Khác source nhưng cùng kết quả. |
-| Inline có `strip()`, external có `trim()` mà không thay thế. | Mismatch | Hai chuỗi kết quả khác nhau. |
-| Inline thiếu một dòng so với external region. | Mismatch | Nội dung được trích không đồng nhất. |
-| External chứa marker `@start`/`@end` hợp lệ. | Marker không tạo thêm dòng hiển thị | Markup comment được xử lý khi trích vùng. |
-| External có comment thường mà inline thiếu. | Có thể mismatch | Comment thường có thể được giữ trong kết quả. |
-| Khác biệt khoảng trắng vẫn còn sau xử lý. | Có thể mismatch | Không có đảm bảo bỏ qua mọi whitespace. |
-| External không tìm thấy file hoặc region. | Lỗi Javadoc | Không thể tạo kết quả external để đối chiếu. |
+| Both branches yield identical text after processing. | Valid | Results match. |
+| External uses `@replace` turning `3` into `...`; inline writes `...`. | Valid | Different sources, identical result. |
+| Inline has `strip()`, external has `trim()` without replacement. | Mismatch | The two resulting strings differ. |
+| Inline omits a line present in the external region. | Mismatch | Extracted content is inconsistent. |
+| External contains valid `@start`/`@end` markers. | Markers add no displayed lines | Markup comments are processed while extracting the region. |
+| External has an ordinary comment missing in inline. | Likely mismatch | Ordinary comments can remain in the result. |
+| Whitespace differences remain after processing. | Likely mismatch | Not all whitespace differences are guaranteed to be ignored. |
+| External file or region is missing. | Javadoc error | Cannot produce external result for comparison. |
 
-Một hybrid snippet có thể có các ký tự source khác nhau nhưng không được tự ý thay đổi phần hiển thị cuối cùng. Không nên suy đoán trình kiểm tra dùng AST Java hay tương đương ngữ nghĩa: đặc tả nêu việc đối chiếu **kết quả xử lý snippet**.
+A hybrid snippet can differ in raw source characters yet must not arbitrarily diverge in final rendered output. Do not assume the checker uses a Java AST or semantic equivalence: the specification defines comparing the **results of processing the snippets**.
 
-### 4.1. Kết quả phù hợp nhờ replacement
+### 4.1. Results Match Thanks to Replacement
 
 External:
 
@@ -227,9 +227,9 @@ Inline:
 int retries = ...;
 ~~~
 
-Sau xử lý, cả hai cho `int retries = ...;`. Điều này được chấp nhận nếu phần còn lại của region cũng khớp.
+After processing, both yield `int retries = ...;`. This passes as long as the remaining lines in the region also match.
 
-### 4.2. Kết quả khác vì selector sai
+### 4.2. Results Differ Due to Wrong Selector
 
 External:
 
@@ -243,9 +243,9 @@ Inline:
 int retries = ...;
 ~~~
 
-Selector `"30"` không tìm thấy `3`. Phần external giữ `int retries = 3;`; nhánh inline vẫn có `int retries = ...;`. Hai kết quả lệch. Cần sửa selector thành `"3"`, hoặc đổi inline theo kết quả thực tế muốn trình bày.
+Selector `"30"` fails to match `3`. The external branch retains `int retries = 3;`, whereas the inline branch has `int retries = ...;`. The two results diverge. Fix the selector to `"3"`, or update the inline body to match the intended output.
 
-### 4.3. Kết quả khác vì code khác
+### 4.3. Results Differ Due to Different Code
 
 External:
 
@@ -259,19 +259,19 @@ Inline:
 String text = raw.trim();
 ~~~
 
-Đây là mismatch, ngay cả nếu có đầu vào mà hai method tạo ra cùng chuỗi. Javadoc không kiểm tra hai cách viết có tương đương về hành vi hay không.
+This is a mismatch, even if both methods produce the same string for some inputs. Javadoc does not check whether two snippets behave equivalently.
 
-## 5. Region và markup comment quyết định nội dung external
+## 5. Regions and Markup Comments Determine External Content
 
-Hybrid tag trong mục 3 chọn:
+The hybrid tag in Section 3 selects:
 
 ~~~java
 {@snippet file="HybridUsage.java" region="usage" :
-    // body inline tương ứng
+    // matching inline body
     }
 ~~~
 
-Trong file external, marker có tên:
+In the external file, markers are named:
 
 ~~~java
 // @start region="usage"
@@ -282,28 +282,28 @@ System.out.println(text);
 // @end region="usage"
 ~~~
 
-Marker `@start` và `@end` xác định **phạm vi được trích**. Chúng không xuất hiện như câu lệnh trong HTML. Bốn dòng ở giữa là phần được đem xử lý và so sánh với inline body.
+`@start` and `@end` markers define **the extracted slice**. They do not appear as statements in HTML. The four lines in between are processed and compared against the inline body.
 
-Nếu thay region của tag từ `usage` thành một tên không tồn tại, nhánh external không tạo được nội dung hợp lệ để so sánh. Nếu kéo điểm `@start` lên một dòng hoặc chuyển `@end` xuống dưới, region mới có thể trích thừa dòng và làm hybrid mismatch.
+If you change the tag's region from `usage` to a nonexistent name, the external branch cannot produce valid content to compare. If you shift `@start` up a line or `@end` down a line, the new region may pull extra lines and trigger a hybrid mismatch.
 
-### 5.1. Region trích nội dung khác region của một action
+### 5.1. Extraction Regions Differ from Action Regions
 
-| Cách viết | Tác dụng |
+| Notation | Effect |
 | --- | --- |
-| `@start region="usage"` ... `@end region="usage"` | Đánh dấu đoạn trong external file để trích. |
-| `@highlight region="focus"` ... `@end region="focus"` | Mở phạm vi nhiều dòng cho highlight. |
-| `@replace region="detail"` ... `@end region="detail"` | Mở phạm vi nhiều dòng cho replacement. |
-| `{@snippet file="Example.java" region="usage"}` | Chọn vùng `usage` để hiển thị. |
+| `@start region="usage"` ... `@end region="usage"` | Marks a slice in an external file for extraction. |
+| `@highlight region="focus"` ... `@end region="focus"` | Opens a multi-line scope for highlighting. |
+| `@replace region="detail"` ... `@end region="detail"` | Opens a multi-line scope for replacement. |
+| `{@snippet file="Example.java" region="usage"}` | Selects region `usage` to display. |
 
-Một action region không tự động thay thế cho đoạn external được chỉ định bằng marker `@start`. Nếu cần cả hai cơ chế, nên dùng tên rõ ràng và marker kết thúc tương ứng.
+An action region does not automatically replace the external slice delimited by `@start`. When both mechanisms are needed, use clear names and matching end markers.
 
-### 5.2. Comment thông thường khác markup comment
+### 5.2. Ordinary Comments Differ from Markup Comments
 
 External:
 
 ~~~java
 // @start region="usage"
-String text = raw.strip(); // chuẩn hóa chuỗi
+String text = raw.strip(); // normalize string
 // @end region="usage"
 ~~~
 
@@ -313,13 +313,13 @@ Inline:
 String text = raw.strip();
 ~~~
 
-Phần `// chuẩn hóa chuỗi` không phải một markup tag được nhận diện; nó có thể được giữ trong mã trình bày. Khi đó hai nhánh có thể không khớp. Nếu chỉ muốn giải thích ý nghĩa dòng mã, đặt giải thích trong documentation comment ngoài snippet hoặc dùng markup comment được hỗ trợ đúng mục đích.
+`// normalize string` is not a recognized markup tag; it can remain in the rendered code. That causes the two branches to mismatch. If you only want to explain the line's meaning, place the explanation in documentation prose outside the snippet or use a supported markup comment purposefully.
 
-## 6. Thụt lề, dòng trống và `stripIndent`
+## 6. Indentation, Blank Lines, and `stripIndent`
 
-Phần inline không được lấy nguyên lề tuyệt đối của source. Javadoc chuẩn hóa khoảng trắng thụt lề phụ bằng cách tương tự `String.stripIndent`. Vì thế, lề của phần mở/đóng snippet và các dòng body ảnh hưởng đến kết quả được so sánh.
+The inline body is not taken with raw absolute source margins. Javadoc normalizes incidental leading whitespace similarly to `String.stripIndent`. Hence the indentation of the snippet's opening/closing markers and body lines affects the compared result.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
@@ -331,40 +331,40 @@ public class IndentExample {
 }
 ~~~
 
-Dấu `}` đóng snippet được đặt cùng mức thụt lề với câu lệnh trong body sau khi loại phần tiền tố trang trí documentation comment. Đây là cách thường dùng để hạn chế lề dư.
+The closing `}` of the snippet is aligned at the same indentation level as the statement in the body after stripping the decorative doc-comment prefix. This is a common convention to control incidental indentation.
 
-Đừng suy rộng rằng Javadoc tự bỏ qua mọi khoảng trắng. Hai câu lệnh:
+Do not generalize that Javadoc ignores all whitespace. Two statements:
 
 ~~~java
 System.out.println("Hello");
 ~~~
 
-và:
+and:
 
 ~~~java
 System.out.println( "Hello" );
 ~~~
 
-có thể cùng hành vi nhưng **khác văn bản**. Sau khi xử lý, khoảng trắng còn lại có thể gây mismatch.
+have identical runtime behavior yet **different text**. After processing, remaining whitespace differences can cause a mismatch.
 
-Khi đối chiếu không thành công, kiểm tra:
+When comparison fails, inspect:
 
-- Dòng trống ngay sau dấu hai chấm hoặc trước dấu `}` đóng tag.
-- Dòng trống đầu/cuối vùng external.
-- Mức thụt lề và vị trí dấu `}` đóng inline snippet.
-- Khoảng trắng quanh toán tử, dấu ngoặc và dấu chấm phẩy.
-- Tab, khoảng trắng cuối dòng và khoảng trắng được thêm bởi replacement.
-- Những dòng ngoài region bị trích nhầm vì điểm bắt đầu/kết thúc chưa đúng.
+- Blank lines immediately after the colon or before the tag's closing `}`.
+- Leading/trailing blank lines in the external region.
+- Indentation levels and placement of the inline snippet's closing `}`.
+- Spaces around operators, parentheses, and semicolons.
+- Tabs, trailing whitespace, and spaces introduced by replacements.
+- Lines outside the region accidentally pulled due to misplaced start/end boundaries.
 
-Về nguyên tắc, hãy tin vào kết quả Javadoc trên JDK đang dùng. Không tự loại bớt ký tự mà đặc tả chưa hứa sẽ bỏ qua.
+As a rule, trust Javadoc's output on your current JDK. Do not mentally strip characters that the spec does not guarantee to ignore.
 
-## 7. `@highlight` và `@link` trong hybrid snippet
+## 7. `@highlight` and `@link` in Hybrid Snippets
 
-`@replace` thay đổi văn bản hiển thị, nhưng `@highlight` và `@link` cũng là markup hỗ trợ cho cả inline và external snippets. Hai tag này làm thay đổi phần trình bày như kiểu nhấn mạnh hoặc liên kết API. Khi cần hiệu ứng tương đương trên hai nhánh, nên cấu hình markup nhất quán.
+`@replace` alters displayed text, while `@highlight` and `@link` are also supported markup for both inline and external snippets. Those two tags alter presentation such as emphasis styling or API links. When equivalent effects are desired on both branches, configure markup consistently.
 
-### 7.1. Highlight cùng đoạn ở hai nhánh
+### 7.1. Highlighting the Same Span in Both Branches
 
-File external:
+External file:
 
 ~~~java
 // @start region="focus"
@@ -372,7 +372,7 @@ String normalized = raw.strip(); // @highlight substring="strip()" type=bold
 // @end region="focus"
 ~~~
 
-Inline trong hybrid tag:
+Inline inside the hybrid tag:
 
 ~~~java
 {@snippet file="HighlightExample.java" region="focus" :
@@ -380,11 +380,11 @@ Inline trong hybrid tag:
     }
 ~~~
 
-Cả hai nhánh yêu cầu nhấn đậm `strip()`. Markup comment không hiện trong khối code, nhưng kết quả trình bày có hiệu ứng highlight. Nếu một bên chọn `strip()` còn bên kia chọn `raw`, không nên giả định chúng vẫn có cùng kết quả.
+Both branches request bolding `strip()`. Markup comments do not appear in the code block, yet rendered output carries the highlight effect. If one side selects `strip()` and the other selects `raw`, do not assume they produce the same result.
 
-### 7.2. Link cùng API ở hai nhánh
+### 7.2. Linking the Same API in Both Branches
 
-File external:
+External file:
 
 ~~~java
 // @start region="link"
@@ -400,40 +400,40 @@ Inline:
     }
 ~~~
 
-Hai nhánh dùng cùng selector và target. Đường dẫn target `java.lang.String#strip()` phải được Javadoc phân giải thành declaration API hợp lệ.
+Both branches use the same selector and target. The target path `java.lang.String#strip()` must resolve in Javadoc to a valid API declaration.
 
-Đặc tả nói về sự khớp của **kết quả xử lý**, không đơn giản là chuỗi ký tự trước markup. Vì thế, khi dùng các action ảnh hưởng đến highlight hoặc hyperlink, nên đặt chúng giống nhau ở cả hai nhánh và xác minh đầu ra trên JDK đang sử dụng.
+The specification refers to matching **processed results**, not simply pre-markup character strings. Thus, when using actions that apply highlights or hyperlinks, keep them identical on both branches and verify output on your current JDK.
 
-### 7.3. Cách dùng an toàn khi kết hợp nhiều markup
+### 7.3. Safe Practices When Combining Multiple Markups
 
-- Dùng `@replace` nếu muốn external source biên dịch được và inline chứa ký hiệu rút gọn.
-- Với `@highlight` và `@link`, áp dụng cùng selector, target và phạm vi ở hai nhánh nếu cùng muốn hiệu ứng định dạng.
-- Khi markup comment đứng riêng và kết thúc bằng dấu hai chấm `:`, tag áp dụng cho dòng **ngay sau comment**. Đảm bảo dòng mục tiêu tương ứng ở hai nhánh.
-- Với action region nhiều dòng, kết thúc bằng đúng `@end region="name"` để tránh ảnh hưởng ngoài phạm vi.
-- Kiểm tra kết quả Javadoc; đừng giả định source code biên dịch đúng đồng nghĩa với markup đúng.
+- Use `@replace` when you want compilable external source alongside condensed notation inline.
+- For `@highlight` and `@link`, apply identical selectors, targets, and scopes in both branches when identical formatting is intended.
+- When a markup comment stands on its own line ending with `:`, the tag applies to the **immediately following line**. Ensure target lines correspond in both branches.
+- For multi-line action regions, close with the exact `@end region="name"` to prevent leaking out of scope.
+- Check Javadoc output; never assume compiling source code implies valid markup.
 
-## 8. Quy trình xây dựng hybrid snippet ít lỗi
+## 8. Low-Error Workflow for Building Hybrid Snippets
 
-Oracle khuyến nghị phát triển ví dụ dưới dạng inline **hoặc** external trước, rồi chuyển thành hybrid khi mã đã tương đối ổn định. Hybrid có hai biểu diễn cần bảo trì, nên đưa vào quá sớm thường gây thêm việc đồng bộ.
+Oracle recommends developing an example as either inline **or** external first, then converting to hybrid once the code is relatively stable. Hybrids require maintaining two representations, so introducing them too early adds synchronization overhead.
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Viết external source hoàn chỉnh.** Tạo file Java với literal đúng kiểu, class và method hợp lệ.
-2. **Đánh dấu đoạn cần hiển thị.** Đặt `@start region="usage"` và `@end region="usage"`.
-3. **Biên dịch/kiểm thử nguồn.** Đảm bảo ví dụ hoạt động trên JDK hiện đang sử dụng.
-4. **Thêm markup trình bày.** Dùng `@replace` cho placeholder; thêm `@highlight`, `@link` khi cần.
-5. **Sinh tài liệu bằng external snippet trước.** Xem HTML để biết chính xác kết quả đã xử lý.
-6. **Chép kết quả được trình bày vào inline body.** Giữ đầy đủ các dòng, chú ý lề và khoảng trắng.
-7. **Thêm phần inline vào tag external.** Sử dụng dấu hai chấm sau các thuộc tính và body nội dung.
-8. **Chạy Javadoc.** Đảm bảo hybrid không có lỗi mismatch.
-9. **Duy trì hai bản đồng bộ.** Khi source hoặc markup đổi, cập nhật inline và sinh lại tài liệu.
-10. **Đưa Javadoc vào CI khi phù hợp.** Điều này giúp phát hiện lỗi đồng bộ trong các lần sửa về sau.
+1. **Write complete external source.** Create a Java file with properly typed literals and valid classes/methods.
+2. **Mark the segment to display.** Add `@start region="usage"` and `@end region="usage"`.
+3. **Compile/test the source.** Verify the example works on your current JDK.
+4. **Add presentation markup.** Use `@replace` for placeholders; add `@highlight` and `@link` as needed.
+5. **Generate documentation as an external snippet first.** Inspect HTML to see the exact processed output.
+6. **Copy the rendered result into the inline body.** Preserve all lines, paying attention to indentation and whitespace.
+7. **Add the inline part to the external tag.** Add a colon after attributes and insert the body content.
+8. **Run Javadoc.** Confirm the hybrid produces no mismatch errors.
+9. **Keep both copies synchronized.** Whenever source or markup changes, update inline and rebuild docs.
+10. **Include Javadoc in CI where appropriate.** This catches sync drift during future edits.
 
-Khi code thay đổi liên tục, một external snippet có thể dễ bảo trì hơn. Hybrid phù hợp nhất với ví dụ đã ổn định và có lợi ích rõ ràng từ việc người đọc thấy mã ngay trong documentation comment.
+When code changes frequently, a pure external snippet is easier to maintain. Hybrid snippets fit stable examples where reading code right inside the doc comment brings clear value.
 
-## 9. Kiểm chứng bằng `javac` và `javadoc`
+## 9. Verifying with `javac` and `javadoc`
 
-Dùng hai file của mục 3:
+Use the two files from Section 3:
 
 ~~~text
 src/
@@ -443,99 +443,99 @@ src/
         └── HybridUsage.java
 ~~~
 
-### 9.1. Biên dịch external source
+### 9.1. Compiling External Source
 
-Từ thư mục gốc:
+From the root directory:
 
 ~~~bash
 javac -d out src/demo/snippet-files/HybridUsage.java
 ~~~
 
-Lệnh này kiểm tra Java compilation unit thật. Marker `@start`, `@end` và `@replace` là comment, nên không làm thay đổi cú pháp Java.
+This checks a real Java compilation unit. `@start`, `@end`, and `@replace` markers are comments and do not alter Java syntax.
 
-### 9.2. Sinh tài liệu và kiểm tra hybrid
+### 9.2. Generating Documentation and Checking Hybrid Output
 
 ~~~bash
 javadoc -d docs -sourcepath src demo
 ~~~
 
-Mở `docs/demo/HybridApiDoc.html` và xác nhận:
+Open `docs/demo/HybridApiDoc.html` and confirm:
 
-- Chỉ bốn dòng từ region `usage` được hiển thị.
-- Dòng `int limit = ...;` xuất hiện như phiên bản rút gọn.
-- Marker `@start`, `@end` và comment `@replace` không xuất hiện trong khối mã.
-- Không có lỗi mismatch giữa inline body và external region trong kết quả chạy Javadoc.
+- Only the four lines from region `usage` are displayed.
+- `int limit = ...;` appears as the condensed form.
+- `@start`, `@end`, and `@replace` markers do not appear in the code block.
+- Javadoc reports no mismatch errors between the inline body and external region.
 
-Nếu tệp nằm ngoài `snippet-files`, khai báo thư mục tìm kiếm bằng `--snippet-path`:
+If the file resides outside `snippet-files`, specify search directories with `--snippet-path`:
 
 ~~~bash
 javadoc -d docs -sourcepath src --snippet-path snippets demo
 ~~~
 
-Thuộc tính `file` dùng đường dẫn tương đối theo các thư mục snippet được tìm kiếm.
+The `file` attribute uses a path relative to the searched snippet directories.
 
-### 9.3. Thử tình huống mismatch có chủ đích
+### 9.3. Trying an Intentional Mismatch Scenario
 
-Trong inline body của `HybridApiDoc.java`, chỉ thay:
+In the inline body of `HybridApiDoc.java`, change only:
 
 ~~~java
 int limit = ...;
 ~~~
 
-thành:
+to:
 
 ~~~java
 int limit = 999;
 ~~~
 
-Giữ nguyên external file. Nhánh external sau `@replace` vẫn cho `int limit = ...;`, còn nhánh inline cho `int limit = 999;`. Chạy lại `javadoc` sẽ tạo lỗi vì hai kết quả khác nhau.
+Leave the external file untouched. After `@replace`, the external branch still yields `int limit = ...;`, while the inline branch yields `int limit = 999;`. Re-running `javadoc` fails with an error because the two results differ.
 
-Thông điệp lỗi và phần hiển thị dòng chênh lệch có thể thay đổi theo JDK. Hãy đọc chẩn đoán thực tế của công cụ, không phụ thuộc vào một chuỗi lỗi cố định. Sau thí nghiệm, trả inline về `int limit = ...;`.
+Exact error messages and diff displays may vary across JDK versions. Read the tool's actual diagnostic rather than relying on a fixed error string. After testing, restore the inline line back to `int limit = ...;`.
 
-### 9.4. Ba loại kiểm chứng khác nhau
+### 9.4. Three Different Verification Checks
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 | --- | --- |
-| `javac` | Kiểm tra cú pháp và kiểu của external Java source. |
-| Unit test hoặc chạy chương trình | Xác minh hành vi thực thi phù hợp yêu cầu. |
-| `javadoc` | Kiểm tra hợp đồng hiển thị và sự khớp của hai nhánh hybrid. |
+| `javac` | Verifies syntax and types of external Java source. |
+| Unit tests or running the program | Verifies runtime behavior meets requirements. |
+| `javadoc` | Verifies the presentation contract and agreement between hybrid branches. |
 
-Standard Doclet **không biên dịch hoặc chạy snippet**. Hybrid chỉ giúp bắt lỗi hai bản tài liệu không nhất quán.
+The Standard Doclet **does not compile or run snippets**. Hybrids only catch inconsistencies between the two documentation representations.
 
-## 10. Giới hạn inline body vẫn áp dụng trong hybrid
+## 10. Inline Body Limitations Still Apply in Hybrids
 
-Mặc dù hybrid có tệp ngoài, phần inline vẫn nằm trong Java documentation comment. Các giới hạn của inline snippet không biến mất:
+Although a hybrid has an external file, the inline part still lives inside a Java documentation comment. Inline snippet limits do not vanish:
 
-| Giới hạn | Ảnh hưởng |
+| Limitation | Impact |
 | --- | --- |
-| Chuỗi `*/` | Không thể nhúng trực tiếp trong comment `/** ... */` vì nó kết thúc documentation comment. |
-| Dấu ngoặc nhọn `{` và `}` | Cần cân bằng để Javadoc xác định dấu kết thúc `{@snippet}`. |
-| Unicode escape | Java xử lý escape khi phân tích source; ký tự biểu diễn bằng escape không luôn phân biệt được với ký tự tương ứng. |
-| `String.stripIndent` | Inline body được chuẩn hóa lề phụ; đối chiếu theo kết quả cuối. |
-| Ví dụ dài và hay đổi | Phải sửa hai biểu diễn, dễ gây mismatch nếu thiếu đồng bộ. |
+| Sequence `*/` | Cannot be embedded directly in a `/** ... */` comment because it closes the documentation comment. |
+| Braces `{` and `}` | Must balance so Javadoc can locate the closing brace of `{@snippet}`. |
+| Unicode escapes | Java processes escapes during source parsing; escaped characters are not always distinguishable from literal characters. |
+| `String.stripIndent` | Inline bodies have incidental indentation stripped; comparison uses final processed results. |
+| Long, frequently changing examples | Requires updating two copies, inviting mismatches when out of sync. |
 
-Khi ví dụ chứa cấu trúc khó nhúng an toàn trong documentation comment, chẳng hạn comment block phức tạp hoặc chuỗi có thể làm đóng comment, external snippet là lựa chọn hợp lý hơn. Đừng ép mọi ví dụ thành hybrid nếu không có nhu cầu đọc inline tại chỗ.
+When an example contains constructs unsafe to embed in a doc comment—such as nested block comments or strings that could terminate the comment—an external snippet is the better choice. Do not force every example into hybrid form if inline reading in source is unnecessary.
 
-## 11. Các lỗi thường gặp và cách khắc phục
+## 11. Common Mistakes and How to Fix Them
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Hybrid mismatch dù source external biên dịch. | `javac` không kiểm tra nội dung inline. | Chạy `javadoc` và so kết quả hai nhánh. |
-| External hiện `3` nhưng inline hiện `...`. | `@replace` thiếu hoặc selector sai. | Kiểm tra `substring`/`regex` và `replacement`. |
-| Hybrid trích thừa dòng. | Marker region mở hoặc đóng sai vị trí. | So `@start`/`@end` với nội dung inline. |
-| Javadoc không tìm thấy file hoặc region. | Sai `file`, `region` hoặc `--snippet-path`. | Kiểm tra tên, vị trí file và thư mục tìm kiếm. |
-| Hai đoạn trông giống nhau nhưng mismatch. | Khác whitespace, dòng trống hoặc thụt lề. | Đọc chẩn đoán Javadoc; kiểm tra từng ký tự còn lại sau xử lý. |
-| Một bên có comment thường, bên kia không. | Comment thường có thể xuất hiện trong kết quả. | Sửa source/inline cho nhất quán hoặc đưa giải thích ra ngoài snippet. |
-| Chỉ một bên có highlight/link. | Kết quả trình bày có thể không nhất quán. | Cấu hình cùng selector, type và target ở hai nhánh. |
-| Inline tag bị kết thúc sai. | Dấu ngoặc nhọn không cân bằng hoặc nội dung đóng comment. | Kiểm tra cú pháp và giới hạn của inline snippet. |
-| `@replace` được dùng để che secret. | File external vẫn chứa secret gốc. | Không đặt dữ liệu nhạy cảm trong source mẫu. |
-| Sau khi sửa source, HTML vẫn là bản cũ. | Chưa sinh lại tài liệu. | Chạy lại `javadoc` và kiểm tra file đầu ra mới. |
+| Hybrid mismatch even though external source compiles. | `javac` does not check inline content. | Run `javadoc` and compare outputs of both branches. |
+| External shows `3` while inline shows `...`. | Missing `@replace` or wrong selector. | Check `substring`/`regex` and `replacement`. |
+| Hybrid extracts extra lines. | Region markers open or close at the wrong positions. | Compare `@start`/`@end` against inline content. |
+| Javadoc cannot find file or region. | Wrong `file`, `region`, or `--snippet-path`. | Verify filename, file location, and search directories. |
+| Two blocks look identical yet mismatch. | Differences in whitespace, blank lines, or indentation. | Read Javadoc diagnostics; inspect every character remaining after processing. |
+| One side has an ordinary comment the other lacks. | Ordinary comments can appear in output. | Align source/inline or move explanations outside the snippet. |
+| Only one side has highlight/link. | Rendered results may diverge. | Configure identical selectors, types, and targets in both branches. |
+| Inline tag terminates prematurely. | Unbalanced curly braces or comment-closing text. | Check syntax and inline snippet limits. |
+| `@replace` used to hide secrets. | The external file still contains the original secret. | Do not place sensitive data in sample source. |
+| After editing source, HTML remains stale. | Documentation was not regenerated. | Re-run `javadoc` and inspect the new output files. |
 
-Nếu Javadoc báo lỗi do sự chênh lệch, hãy xác định trước **bản nào phản ánh ý định hiện tại**. Sửa external source nếu API đã đổi; sau đó cập nhật markup và inline body. Tránh sửa inline chỉ để ép hết lỗi khi ví dụ bên ngoài thực sự đã sai.
+If Javadoc reports a mismatch error, decide first **which version reflects current intent**. Fix external source if the API changed; then update markup and the inline body. Avoid editing inline solely to silence errors when the external example is actually wrong.
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Check Exercises
 
-### Bài 1 — So sánh sau xử lý
+### Exercise 1 — Post-Processing Comparison
 
 External:
 
@@ -549,11 +549,11 @@ Inline:
 int retries = ...;
 ~~~
 
-Hai kết quả có thể khớp không?
+Can both results match?
 
-**Đáp án:** Có. External thay literal `3` bằng `...`. Hai nhánh chỉ hợp lệ nếu toàn bộ các dòng khác trong region cũng khớp.
+**Answer:** Yes. External replaces literal `3` with `...`. Both branches pass as long as all remaining lines in the region also match.
 
-### Bài 2 — So sánh theo ý nghĩa Java?
+### Exercise 2 — Comparing by Java Semantics?
 
 External:
 
@@ -567,11 +567,11 @@ Inline:
 String value = text.trim();
 ~~~
 
-Giả sử hai lệnh trả về cùng kết quả cho một đầu vào. Hybrid có chắc hợp lệ không?
+Suppose both calls return the same string on one input. Is the hybrid guaranteed valid?
 
-**Đáp án:** Không. Javadoc đối chiếu kết quả snippet sau xử lý, không so tương đương hành vi runtime; hai dòng ở đây khác văn bản.
+**Answer:** No. Javadoc compares processed snippet results, not runtime behavioral equivalence; these two lines differ textually.
 
-### Bài 3 — Sửa selector
+### Exercise 3 — Fixing the Selector
 
 External:
 
@@ -585,55 +585,55 @@ Inline:
 int limit = ...;
 ~~~
 
-**Đáp án:** Selector `"30"` không khớp `3`. Sửa thành `substring="3"`, rồi chạy Javadoc để xác nhận.
+**Answer:** Selector `"30"` does not match `3`. Fix it to `substring="3"`, then run Javadoc to verify.
 
-### Bài 4 — Đúng region nào?
+### Exercise 4 — Which Region?
 
-File external có hai vùng `setup` và `run`. Tag hybrid:
+An external file has two regions, `setup` and `run`. Hybrid tag:
 
 ~~~java
 {@snippet file="Examples.java" region="run" :
-    // nội dung inline tương ứng với run
+    // inline content matching run
     }
 ~~~
 
-Javadoc cần so inline với cả file hay chỉ vùng `run`?
+Should Javadoc compare inline against the whole file or only region `run`?
 
-**Đáp án:** Với kết quả sau xử lý của vùng `run`. Inline phải có đúng toàn bộ nội dung mà vùng đó tạo ra, không chỉ một dòng bất kỳ trong file.
+**Answer:** Against the processed result of region `run`. Inline must match the exact output produced by that region, not just any single line in the file.
 
-### Bài 5 — Compiler và Javadoc
+### Exercise 5 — Compiler and Javadoc
 
-Tệp external biên dịch thành công, nhưng hybrid báo mismatch. Hai kết quả có mâu thuẫn không?
+The external file compiles cleanly, yet the hybrid reports a mismatch. Do the two results contradict each other?
 
-**Đáp án:** Không. Compiler kiểm tra source Java; Javadoc kiểm tra sự khớp giữa hai nguồn trình bày.
+**Answer:** No. The compiler checks Java source; Javadoc checks agreement between the two documentation sources.
 
-### Bài 6 — Thụt lề
+### Exercise 6 — Indentation
 
-Inline và external có cùng câu lệnh nhưng khác khoảng trắng giữa các token sau xử lý. Có thể khẳng định Standard Doclet chấp nhận không?
+Inline and external share the same statement yet differ in spaces between tokens after processing. Can you assume the Standard Doclet accepts it?
 
-**Đáp án:** Không. `stripIndent` chỉ chuẩn hóa lề phụ của inline body. Javadoc không cam kết bỏ qua toàn bộ khoảng trắng bên trong code.
+**Answer:** No. `stripIndent` removes only incidental leading indentation on the inline body. Javadoc does not promise to ignore arbitrary whitespace inside code.
 
-### Bài 7 — Thời điểm áp dụng hybrid
+### Exercise 7 — When to Adopt Hybrid
 
-Một ví dụ Java dài đang thay đổi liên tục. Nên chuyển ngay sang hybrid hay ổn định external source trước?
+A long Java example changes constantly. Should you convert it to hybrid right away or stabilize the external source first?
 
-**Đáp án:** Nên phát triển và kiểm thử external trước; khi mã ổn định và có nhu cầu xem inline, chuyển sang hybrid rồi dùng Javadoc kiểm tra đồng bộ.
+**Answer:** Develop and test the external source first; once code stabilizes and inline readability in source is valuable, convert to hybrid and let Javadoc enforce synchronization.
 
-## Tổng kết
+## Summary
 
-- Hybrid snippet chứa cả **inline body** và **tham chiếu external** trong cùng tag `{@snippet}`.
-- Standard Doclet đối chiếu **kết quả sau xử lý snippet và markup**; không khớp là lỗi.
-- Hai source ban đầu có thể khác nhau: external `@replace` biến literal Java hợp lệ thành dấu `...` để khớp phần inline.
-- `@start`/`@end` xác định region external được trích; marker hợp lệ không hiển thị như mã nguồn.
-- `@highlight` và `@link` ảnh hưởng cách trình bày; cần giữ hai nhánh nhất quán và kiểm tra bằng Javadoc.
-- Lưu ý `stripIndent`, dòng trống, khoảng trắng, comment thường, selector và tên region.
-- `javac` kiểm tra source Java; bộ test kiểm tra hành vi; `javadoc` kiểm tra hợp đồng tài liệu hybrid.
-- Hybrid phù hợp với ví dụ đã tương đối ổn định để tránh chi phí duy trì hai bản tăng cao.
+- A hybrid snippet holds both an **inline body** and an **external reference** inside one `{@snippet}` tag.
+- The Standard Doclet compares the **results after processing snippets and markup**; any mismatch is an error.
+- Both initial sources can differ: external `@replace` turns valid Java literals into `...` to match the inline text.
+- `@start`/`@end` delimit the extracted external region; valid markers are not rendered as source code.
+- `@highlight` and `@link` affect presentation; keep both branches consistent and verify with Javadoc.
+- Watch out for `stripIndent`, blank lines, whitespace, ordinary comments, selectors, and region names.
+- `javac` checks Java source; tests check runtime behavior; `javadoc` checks the hybrid documentation contract.
+- Hybrids fit relatively stable examples so dual-maintenance costs stay low.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — JavaDoc Guide: Snippets, JDK 26, mục Hybrid Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): hướng dẫn đối chiếu hai nhánh sau markup, ví dụ dùng `@replace` và khuyến nghị chuyển sang hybrid khi code ổn định.
-2. [Oracle — JavaDoc Documentation Comment Specification, JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): cú pháp inline, external, hybrid, marker region và quy tắc mismatch.
-3. [Oracle — JavaDoc Guide: Testing Snippets, JDK 26](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): Standard Doclet không biên dịch hoặc kiểm thử snippet, và cách dùng công cụ khác để kiểm tra.
-4. [Oracle — String.stripIndent(), Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#stripIndent()): quy tắc loại bỏ lề phụ trong văn bản.
-5. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): cơ sở tính năng snippet từ Java 18 và khả năng tiếp tục dùng trên JDK hiện đại.
+1. [Oracle — JavaDoc Guide: Snippets, JDK 26, section Hybrid Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): guide to comparing branches post-markup, `@replace` example, and recommendation to adopt hybrids once code stabilizes.
+2. [Oracle — JavaDoc Documentation Comment Specification, JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): inline, external, and hybrid syntax, region markers, and mismatch rules.
+3. [Oracle — JavaDoc Guide: Testing Snippets, JDK 26](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): Standard Doclet does not compile or test snippets, and using external tools to verify.
+4. [Oracle — String.stripIndent(), Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#stripIndent()): rules for stripping incidental indentation from text.
+5. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): basis for snippets introduced in Java 18 and continuing support in modern JDKs.

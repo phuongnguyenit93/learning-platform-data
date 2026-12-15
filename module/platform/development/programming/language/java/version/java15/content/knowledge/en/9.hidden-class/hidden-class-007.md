@@ -1,21 +1,21 @@
-# Class.forName, ClassLoader.loadClass và khả năng tìm theo tên của hidden class
+# Class.forName, ClassLoader.loadClass, and Name Lookup Behavior for Hidden Classes
 
-## 1. Trọng tâm cần hiểu
+## 1. Key Point to Understand
 
-Từ Java 15, Java hỗ trợ **hidden class** thông qua `MethodHandles.Lookup.defineHiddenClass(...)`. Hidden class là một class thực sự được JVM định nghĩa, có thể có phương thức, được khởi tạo, thực thi và được biểu diễn bởi một đối tượng `Class<?>`. Tuy nhiên, **hidden class không có *binary name* hợp lệ để các cơ chế nạp class theo tên tìm lại**.
+Since Java 15, Java supports **hidden classes** through `MethodHandles.Lookup.defineHiddenClass(...)`. A hidden class is a real class defined by the JVM: it can have methods, be instantiated, execute code, and be represented by a `Class<?>` object. However, **a hidden class has no valid *binary name* for name-based class-loading mechanisms to look it up again**.
 
-Hệ quả trực tiếp:
+Direct consequences:
 
-- **`Class.forName(...)` không thể tìm hidden class theo tên.**
-- **`ClassLoader.loadClass(...)` cũng không thể tìm hidden class theo tên.**
-- `Class.getName()` vẫn trả về một chuỗi tên cho hidden class, nhưng tên đó chứa dấu `/` và **không phải binary name** có thể dùng cho hai API trên.
-- Nếu code đã có `Class<?>` của hidden class hoặc `MethodHandles.Lookup` trả về lúc định nghĩa, code vẫn có thể thao tác với class ấy. "Hidden" không có nghĩa là class không tồn tại hay luôn không thể gọi được.
+- **`Class.forName(...)` cannot find a hidden class by name.**
+- **`ClassLoader.loadClass(...)` also cannot find a hidden class by name.**
+- `Class.getName()` still returns a name string for a hidden class, yet that name contains a `/` and **is not a binary name** usable with those two APIs.
+- If code already holds the hidden class's `Class<?>` or the `MethodHandles.Lookup` returned at definition time, it can still operate on the class. "Hidden" does not mean the class does not exist or can never be invoked.
 
-Đây là hành vi được quy định trong API Java hiện hành, áp dụng trên Java 17+ và các bản Java mới hơn, không dựa vào kỹ thuật cũ hoặc API legacy.
+This is the behavior specified in current Java APIs, applicable on Java 17+ and newer versions, without relying on legacy techniques or deprecated APIs.
 
-## 2. Class thường và hidden class khác nhau ở đâu?
+## 2. How Do Ordinary Classes and Hidden Classes Differ?
 
-Một class thông thường có **binary name**, chẳng hạn `com.example.OrderService` hoặc `com.example.Outer$Nested`. Tên này được dùng cho việc tra cứu class bằng những cơ chế quen thuộc:
+An ordinary class has a **binary name**, such as `com.example.OrderService` or `com.example.Outer$Nested`. This name is used to look up classes through familiar mechanisms:
 
 ```java
 Class<?> a = Class.forName("java.lang.String");
@@ -23,34 +23,34 @@ Class<?> b = ClassLoader.getSystemClassLoader()
         .loadClass("java.lang.String");
 ```
 
-Cả hai phép gọi đều có thể trả về `String.class` trong ngữ cảnh nạp class thông thường.
+Both calls can return `String.class` under normal class-loading conditions.
 
-Với hidden class, JVM cho phép định nghĩa class từ bytecode mà **không đăng ký nó để tìm lại qua binary name**. Dù hidden class có class loader liên kết với nó, class loader không thể tìm lại hidden class bằng cơ chế thông thường chỉ dựa vào chuỗi tên.
+With a hidden class, the JVM allows defining a class from bytecode **without registering it for lookup via a binary name**. Although a hidden class has an associated class loader, the class loader cannot retrieve the hidden class through normal mechanisms using only a name string.
 
-| Đặc điểm | Class thông thường (named class) | Hidden class |
+| Property | Ordinary Class (Named Class) | Hidden Class |
 | --- | --- | --- |
-| Có binary name hợp lệ | Có | Không |
-| `Class.getName()` | Thường trả binary name | Trả dạng `N + "/" + suffix` |
-| `Class.forName(name)` | Có thể tìm được nếu loader thích hợp | Không tìm được hidden class |
-| `ClassLoader.loadClass(name)` | Có thể tìm được nếu loader thích hợp | Không tìm được hidden class |
+| Has a valid binary name | Yes | No |
+| `Class.getName()` | Usually returns binary name | Returns form `N + "/" + suffix` |
+| `Class.forName(name)` | Can be found given an appropriate loader | Cannot find the hidden class |
+| `ClassLoader.loadClass(name)` | Can be found given an appropriate loader | Cannot find the hidden class |
 | `Class.isHidden()` | `false` | `true` |
-| Có đối tượng `Class<?>` | Có | Có |
-| Có thể gọi thành viên qua handle/reflection phù hợp | Có | Có, nếu có quyền và tham chiếu |
-| `Class.describeConstable()` | Thường có mô tả danh nghĩa khi phù hợp | Trả `Optional.empty()` |
+| Has a `Class<?>` object | Yes | Yes |
+| Can invoke members via appropriate handle/reflection | Yes | Yes, given privileges and reference |
+| `Class.describeConstable()` | Usually has a nominal descriptor when applicable | Returns `Optional.empty()` |
 
-**Lưu ý:** Dấu `/` nằm trong chuỗi tên của hidden class không biến nó thành một đường dẫn tài nguyên hay tên JVM class-file thông thường. Chuỗi này có phần hậu tố do JVM gắn vào và không nên được lưu làm định danh ổn định.
+**Note:** The `/` inside a hidden class's name string does not turn it into a resource path or an ordinary JVM class-file name. The string carries a JVM-attached suffix and should not be stored as a stable identifier.
 
-## 3. Chính xác `Class.forName` hoạt động thế nào?
+## 3. How Exactly Does `Class.forName` Work?
 
-`Class.forName(String className)` dùng tên của class để yêu cầu JVM tìm/nạp class trong ngữ cảnh class loader liên quan tới nơi gọi. Với class thường:
+`Class.forName(String className)` uses the class name to ask the JVM to find/load the class in the class-loader context associated with the caller. For an ordinary class:
 
 ```java
 Class<?> type = Class.forName("java.util.ArrayList");
 ```
 
-Kết quả là `ArrayList.class` trong môi trường nạp class thông thường. Nếu không tìm được tên, `ClassNotFoundException` được ném ra. Phiên bản một tham số này cũng có thể dẫn tới **khởi tạo class** nếu class chưa được khởi tạo.
+The result is `ArrayList.class` in a normal class-loading environment. If the name cannot be found, `ClassNotFoundException` is thrown. This single-argument overload can also trigger **class initialization** if the class has not yet been initialized.
 
-Quá tải có chỉ định loader và quyền khởi tạo:
+The overload specifying the loader and initialization option:
 
 ```java
 Class<?> type = Class.forName(
@@ -60,59 +60,59 @@ Class<?> type = Class.forName(
 );
 ```
 
-Tham số `false` cho biết không yêu cầu khởi tạo class ở lần gọi này. Tuy nhiên, nó **không thay đổi quy tắc về hidden class**: dù dùng `Class.forName(name)` hay `Class.forName(name, false, loader)`, bạn vẫn không thể tìm hidden class bằng tên.
+The `false` argument indicates not to initialize the class during this call. However, it **does not change the rule for hidden classes**: whether you call `Class.forName(name)` or `Class.forName(name, false, loader)`, you still cannot find a hidden class by name.
 
-Ngoài ra, `Class.forName(Module module, String name)` là một overload khác, tìm class theo binary name trong module được chỉ định và trả `null` khi không tìm được; nó cũng không cho phép vượt qua đặc tính "hidden".
+In addition, `Class.forName(Module module, String name)` is another overload that looks up a class by binary name in the specified module and returns `null` when not found; it likewise does not bypass the "hidden" property.
 
-## 4. Chính xác `ClassLoader.loadClass` hoạt động thế nào?
+## 4. How Exactly Does `ClassLoader.loadClass` Work?
 
-`ClassLoader.loadClass(String name)` là API nạp class theo tên trong hệ thống class loader. Nó thường kiểm tra class đã nạp và cơ chế ủy quyền tìm kiếm trước khi tự định nghĩa class. Với class thông thường, kết quả có thể là `Class<?>` tương ứng:
+`ClassLoader.loadClass(String name)` is the name-based class-loading API in the class-loader hierarchy. It typically checks already-loaded classes and delegates searches before defining a class itself. For an ordinary class, the result can be the corresponding `Class<?>`:
 
 ```java
 ClassLoader loader = Thread.currentThread().getContextClassLoader();
 Class<?> type = loader.loadClass("java.util.ArrayList");
 ```
 
-`loadClass` thông thường **không tự khởi tạo class**; đây là điểm khác biệt với `Class.forName(String)`. Việc tìm class còn phụ thuộc class loader thực sự được sử dụng, module và các quy tắc truy cập liên quan.
+Ordinary `loadClass` **does not automatically initialize the class**; this distinguishes it from `Class.forName(String)`. Finding a class also depends on the actual class loader used, modules, and relevant access rules.
 
-Với hidden class, **có `ClassLoader` không đồng nghĩa với có khả năng tìm theo tên**. Ngay cả khi:
+For a hidden class, **having a `ClassLoader` does not mean it can be looked up by name**. Even when:
 
 ```java
 hidden.getClassLoader() == NamedType.class.getClassLoader()
 ```
 
-trả về `true`, lời gọi:
+evaluates to `true`, the call:
 
 ```java
 loader.loadClass(hidden.getName());
 ```
 
-vẫn không tìm được hidden class qua cơ chế nạp theo tên. Sự khác biệt nằm ở *cách hidden class được JVM định nghĩa và nhận diện*, không phải đơn giản do thiếu class loader.
+still cannot locate the hidden class via name-based loading. The difference lies in *how hidden classes are defined and identified by the JVM*, not simply the absence of a class loader.
 
-## 5. Vì sao `Class.getName()` không sử dụng lại được?
+## 5. Why Can `Class.getName()` Not Be Reused?
 
-Giả sử một class thường có binary name `example.Worker`. Khi định nghĩa một hidden class từ bytecode có tên nguồn đó, JVM có thể tạo tên hiển thị theo mẫu:
+Suppose an ordinary class has binary name `example.Worker`. When defining a hidden class from bytecode with that source name, the JVM may generate a display name matching the pattern:
 
 ```text
-example.Worker/0x0000...  (hình thức minh họa)
+example.Worker/0x0000...  (illustrative form)
 ```
 
-Ở đây, `example.Worker` là phần tên bắt nguồn từ class file, còn đoạn sau `/` là hậu tố gắn vào hidden class. **Hậu tố cụ thể không được bảo đảm giống nhau giữa lần chạy/JDK**; không viết unit test so sánh toàn bộ chuỗi tên với một hậu tố cố định.
+Here, `example.Worker` comes from the class file, and the segment after `/` is the suffix attached to the hidden class. **The exact suffix is not guaranteed to be identical across runs or JDKs**; never write unit tests comparing the full name string against a fixed suffix.
 
-Trong Java, *binary name* của một class thông thường không có dạng `N/suffix`. Vì vậy:
+In Java, an ordinary class's *binary name* never has the form `N/suffix`. Therefore:
 
 ```java
 String hiddenName = hidden.getName();
 Class<?> again = Class.forName(hiddenName); // ClassNotFoundException
 ```
 
-Đây là kết quả đúng theo hợp đồng API, kể cả khi `hidden` là một `Class<?>` đang được tham chiếu và class có thể đang hoạt động.
+This is expected behavior under the API contract, even while `hidden` is a live `Class<?>` reference and the class is actively usable.
 
-`hidden.getCanonicalName()` cũng trả `null` vì hidden class không có canonical name theo ngôn ngữ Java. `hidden.describeConstable()` trả một `Optional` rỗng vì class đó không thể biểu diễn bằng descriptor danh nghĩa `ClassDesc`.
+`hidden.getCanonicalName()` also returns `null` because hidden classes have no canonical name in the Java language. `hidden.describeConstable()` returns an empty `Optional` because the class cannot be represented by a nominal `ClassDesc` descriptor.
 
-## 6. Tạo hidden class và giữ lại tham chiếu bằng `Lookup`
+## 6. Creating a Hidden Class and Retaining References via `Lookup`
 
-API hiện hành để tạo hidden class là:
+The current API to create a hidden class is:
 
 ```java
 MethodHandles.Lookup hiddenLookup = MethodHandles.lookup()
@@ -125,21 +125,21 @@ MethodHandles.Lookup hiddenLookup = MethodHandles.lookup()
 Class<?> hidden = hiddenLookup.lookupClass();
 ```
 
-Các thành phần:
+Components:
 
-- `classBytes`: bytecode class-file hợp lệ, trong cùng runtime package với lookup có quyền thích hợp.
-- `true`: yêu cầu JVM khởi tạo hidden class ngay trong quá trình định nghĩa.
-- `NESTMATE`: thêm hidden class vào cùng nest với lookup class, khi cần cơ chế quyền truy cập nestmate; có thể bỏ option này nếu tình huống không cần.
-- `hiddenLookup`: đối tượng `Lookup` trả về mà lookup class chính là hidden class mới được định nghĩa.
-- `hiddenLookup.lookupClass()`: cho đối tượng `Class<?>` để dùng về sau mà **không cần tra cứu lại theo tên**.
+- `classBytes`: valid class-file bytecode in the same runtime package as an appropriately privileged lookup.
+- `true`: asks the JVM to initialize the hidden class during definition.
+- `NESTMATE`: adds the hidden class to the same nest as the lookup class when nestmate access rules are needed; omit this option if the scenario does not need it.
+- `hiddenLookup`: the returned `Lookup` object whose lookup class is the newly defined hidden class.
+- `hiddenLookup.lookupClass()`: returns the `Class<?>` object for later use **without needing to look it up again by name**.
 
-`defineHiddenClass` được giới thiệu từ Java 15 và cần lookup có quyền thích hợp. Nó không phải cách để người dùng gõ bất kỳ class name nào rồi nhận về một hidden class đã tồn tại. Ứng dụng hoặc framework định nghĩa hidden class cần tự giữ tham chiếu `Lookup`, `Class<?>`, instance hoặc method handle mà nó muốn tiếp tục sử dụng.
+`defineHiddenClass` was introduced in Java 15 and requires a lookup with appropriate privileges. It is not a way for users to pass any arbitrary class name and get back an existing hidden class. The application or framework that defines a hidden class must retain the `Lookup`, `Class<?>`, instance, or method handles it needs to keep using.
 
-## 7. Ví dụ Java 17+ chạy được: so sánh cách tìm class thường và hidden class
+## 7. Runnable Java 17+ Example: Comparing Ordinary and Hidden Class Lookup
 
-Ví dụ sử dụng một **nested class thông thường** làm khuôn bytecode. Sau khi biên dịch, ta đọc file `.class` của khuôn, dùng `defineHiddenClass` tạo *một class khác* từ các byte ấy. Như vậy có cả class thường và hidden class để quan sát sự khác biệt.
+The example uses an **ordinary nested class** as a bytecode template. After compiling, we read the template's `.class` file and call `defineHiddenClass` to create *a distinct class* from those bytes. This gives us both an ordinary class and a hidden class to observe the difference.
 
-Tạo file **`HiddenClassNameLookupDemo.java`**:
+Create the file **`HiddenClassNameLookupDemo.java`**:
 
 ```java
 import java.io.InputStream;
@@ -212,14 +212,14 @@ public class HiddenClassNameLookupDemo {
 }
 ```
 
-Dùng JDK **17 trở lên**, biên dịch thông thường để tạo cả file class lồng bên trong, rồi chạy:
+Using JDK **17 or later**, compile normally so the nested class file is also produced, then run:
 
 ```bash
 javac HiddenClassNameLookupDemo.java
 java HiddenClassNameLookupDemo
 ```
 
-**Output chính xác** (đã kiểm chứng bằng cách biên dịch theo Java 17 và chạy trên JDK 24):
+**Exact output** (verified by compiling targeting Java 17 and running on JDK 24):
 
 ```text
 namedHidden=false
@@ -234,79 +234,79 @@ hiddenDescribeConstable=false
 callHidden=hello hidden
 ```
 
-### Phân tích kết quả
+### Result Analysis
 
-1. `namedHidden=false`: `Template.class` là nested class được biên dịch và nạp thông thường. `hidden=true`: class mới được tạo bởi `defineHiddenClass` có tính chất hidden.
-2. `namedViaForName=true` và `namedViaLoader=true`: hai API tìm được **class `Template` thông thường** theo binary name của nó.
-3. `hiddenNameHasSlash=true`: tên trả từ `Class.getName()` cho hidden class chứa dấu `/`, thể hiện không phải binary name hợp lệ.
-4. `hiddenViaForName=false` và `hiddenViaLoader=false`: cả hai cách tìm theo tên đều ném `ClassNotFoundException`; `try/catch` chuyển điều đó thành output `false`.
-5. `sameDefiningLoader=true`: class thường và hidden class có **cùng defining class loader**, nhưng điều đó không làm hidden class có thể tìm theo tên.
-6. `hiddenDescribeConstable=false`: `Class.describeConstable()` không thể tạo nominal class descriptor cho hidden class.
-7. `callHidden=hello hidden`: mặc dù tìm theo tên thất bại, ta vẫn có thể gọi phương thức của hidden class qua `MethodHandle` lấy từ `hiddenLookup`.
+1. `namedHidden=false`: `Template.class` is an ordinarily compiled and loaded nested class. `hidden=true`: the new class created by `defineHiddenClass` is hidden.
+2. `namedViaForName=true` and `namedViaLoader=true`: both APIs find the **ordinary `Template` class** by its binary name.
+3. `hiddenNameHasSlash=true`: the name returned by `Class.getName()` for the hidden class contains `/`, showing it is not a valid binary name.
+4. `hiddenViaForName=false` and `hiddenViaLoader=false`: both name-based lookups throw `ClassNotFoundException`; the `try/catch` converts those into `false` output.
+5. `sameDefiningLoader=true`: the ordinary class and the hidden class share the **same defining class loader**, yet that does not make the hidden class discoverable by name.
+6. `hiddenDescribeConstable=false`: `Class.describeConstable()` cannot create a nominal class descriptor for a hidden class.
+7. `callHidden=hello hidden`: even though name lookup fails, we can still invoke the hidden class's method through a `MethodHandle` obtained from `hiddenLookup`.
 
-`String resource` tìm file `.class` của nested `Template` ở classpath. Ví dụ này được thiết kế để chạy sau khi gọi **`javac` rồi `java`**, vì khi đó file `HiddenClassNameLookupDemo$Template.class` tồn tại trong thư mục output. Đừng xóa file class con trước khi chạy.
+`String resource` locates the `.class` file of the nested `Template` on the classpath. This example is designed to run after **`javac` followed by `java`**, when `HiddenClassNameLookupDemo$Template.class` is present in the output directory. Do not delete the nested class file before running.
 
-Tham số `throws Throwable` ở `main` dùng cho chương trình minh họa vì `MethodHandle.invokeExact` có thể ném `Throwable`; trong ứng dụng thật cần chiến lược xử lý ngoại lệ phù hợp.
+The `throws Throwable` clause on `main` is used for the demo program because `MethodHandle.invokeExact` can throw `Throwable`; production applications should use an appropriate exception-handling strategy.
 
-## 8. Nếu lấy phần tên trước dấu `/` để thử thì sao?
+## 8. What Happens If You Try Taking the Part Before `/`?
 
-Có thể có trường hợp **phần tên trước dấu `/`** khớp với binary name của một class thường (như `Template` trong ví dụ). Khi gọi:
+Sometimes the **substring before `/`** matches the binary name of an ordinary class (such as `Template` in the example). When calling:
 
 ```java
 String prefix = hidden.getName().split("/")[0];
 Class<?> found = Class.forName(prefix);
 ```
 
-`found` có thể chính là **class thường**, nếu loader nhìn thấy class có binary name đó. Điều này **không chứng minh tìm được hidden class**: class thường và hidden class là hai class khác nhau, dù chúng được tạo từ cùng bytecode nguồn.
+`found` may simply be the **ordinary class**, if the loader can see a class with that binary name. This **does not mean you found the hidden class**: the ordinary class and the hidden class are two distinct classes, even when created from the same source bytecode.
 
-Trong ví dụ trên, `Class.forName(named.getName()) == named` là `true`; nhưng `Class.forName(hidden.getName())` thất bại. Không sử dụng việc cắt hậu tố tên hidden như một cách định danh hoặc tái tạo nó.
+In the example above, `Class.forName(named.getName()) == named` is `true`, whereas `Class.forName(hidden.getName())` fails. Never strip a hidden class's suffix to identify or reconstruct it.
 
-## 9. "Hidden" không đồng nghĩa với "không thể phản chiếu" hoặc "an toàn tuyệt đối"
+## 9. "Hidden" Does Not Mean "Non-Reflectable" or "Completely Secure"
 
-Hidden class được thiết kế để hạn chế **phụ thuộc danh nghĩa và khả năng tìm theo tên** từ các class khác. Nó không tự động trở thành một vùng bảo mật kín:
+Hidden classes are designed to restrict **nominal dependencies and name-based lookup** from other classes. They do not automatically create a sealed security boundary:
 
-- Nếu giữ `Class<?>`, bạn vẫn có thể hỏi `isHidden()`, `getDeclaredMethods()`, `getClassLoader()`, v.v. theo quyền và quy tắc phản chiếu áp dụng.
-- Nếu có instance của hidden class, `instance.getClass()` vẫn trả về đúng `Class<?>` của hidden class ấy.
-- Nếu có `MethodHandles.Lookup` đủ quyền, có thể dùng `findStatic`, `findVirtual` hoặc các handle phù hợp để gọi thành viên.
-- Quy tắc quyền truy cập Java và các hạn chế module vẫn có hiệu lực; hidden class không cấp tự động quyền truy cập vào mọi thứ.
+- Holding `Class<?>`, you can still query `isHidden()`, `getDeclaredMethods()`, `getClassLoader()`, etc., subject to applicable privileges and reflection rules.
+- Holding an instance of the hidden class, `instance.getClass()` still returns the hidden class's `Class<?>`.
+- Holding a sufficiently privileged `MethodHandles.Lookup`, you can use `findStatic`, `findVirtual`, or suitable handles to invoke members.
+- Java access rules and module restrictions remain in effect; hidden classes do not automatically grant access to everything.
 
-Vì vậy, khi một framework tạo hidden class để hiện thực tính năng nội bộ, việc thiết kế **cơ chế giữ tham chiếu** cho các đối tượng cần sử dụng là quan trọng hơn việc cố tìm class qua `Class.forName`.
+Therefore, when a framework defines a hidden class to implement an internal feature, designing a **reference-retention mechanism** for objects that need to be used is more important than trying to look up the class via `Class.forName`.
 
-## 10. Ứng dụng thực tế và giới hạn
+## 10. Practical Uses and Limits
 
-Một số thư viện hoặc runtime dùng hidden class trong tình huống sinh code động, hỗ trợ implementation cho lambda hoặc cơ chế triển khai tạm thời. Lợi ích thường liên quan đến việc class sinh ra không trở thành một tên công khai để code khác phụ thuộc vào, và tùy cấu hình vòng đời có thể được thu hồi độc lập với class loader.
+Some libraries and runtimes use hidden classes for dynamic code generation, lambda implementation support, or temporary execution units. The benefits typically relate to preventing generated classes from becoming public names that external code depends on, and allowing lifecycle-appropriate reclamation independent of the class loader.
 
-Tuy nhiên, không nên suy luận rằng **mọi** class được sinh động đều là hidden class hoặc rằng một tên lạ có dấu `/` là đủ để khẳng định hidden class. Dùng `Class.isHidden()` để kiểm tra chính xác. Với nhu cầu load plugin theo tên, reflection theo cấu hình, hoặc classpath scanning dựa vào binary name, nên thiết kế quanh **class thường có thể tìm bằng tên** hoặc đăng ký trực tiếp `Class<?>`/handle trong framework tương ứng.
+However, do not assume that **every** dynamically generated class is a hidden class or that a strange name with `/` suffices to prove hidden status. Use `Class.isHidden()` for accurate checking. For loading plugins by name, reflection from configuration, or classpath scanning based on binary names, design around **ordinary classes discoverable by name** or register `Class<?>`/handles directly within your framework.
 
-Một hệ thống cấu hình chỉ lưu chuỗi `hidden.getName()` rồi kỳ vọng ở lần chạy khác gọi `Class.forName(...)` để tái tạo hidden class sẽ không hoạt động: tên đó không phải khóa định danh có thể load theo tên và thường có hậu tố do JVM sinh ra.
+A configuration system that persists only the `hidden.getName()` string expecting to call `Class.forName(...)` on a future run to recreate the hidden class will not work: that name is not a loadable identifier key and typically carries a JVM-generated suffix.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Thấy `hidden.getName()` có giá trị thì nghĩ `forName` phải tìm được.** Sai: `getName()` của hidden class không phải binary name, nên hai API nạp theo tên không tìm được.
-2. **Thấy `hidden.getClassLoader()` khác `null` thì cho rằng `loadClass` tìm lại được.** Sai: hidden class có class loader, nhưng không được đăng ký vào cơ chế tra cứu theo binary name.
-3. **Truyền phần trước `/` rồi kết luận đã tìm ra hidden class.** Nếu thành công, kết quả có thể là class thường cùng tên phần trước; cần so sánh `Class<?>` để phân biệt.
-4. **Thử biến thể `Class.forName(name, false, loader)` để vượt hạn chế.** Cờ `initialize=false` chỉ tác động việc khởi tạo, không giúp tìm hidden class.
-5. **In trọn hậu tố tên vào test và so sánh với một chuỗi cố định.** Hậu tố hidden class không ổn định giữa các lần chạy/JDK. Kiểm tra `isHidden()` và hành vi thay vì giá trị suffix.
-6. **Cho rằng không tìm bằng tên thì không gọi được.** Nếu giữ `Lookup`, `Class<?>`, method handle hoặc instance phù hợp, class vẫn có thể được dùng.
-7. **Dùng hidden class như rào chắn bảo mật.** Nó không thay cho kiểm soát quyền truy cập; đặc tính chính là không thể tham chiếu danh nghĩa qua tên.
-8. **Cho rằng `ClassLoader.loadClass` và `Class.forName` luôn có cùng hành vi khởi tạo.** `Class.forName(String)` có thể khởi tạo class; `ClassLoader.loadClass(String)` thông thường chỉ nạp class, chưa tự khởi tạo.
+1. **Seeing a non-empty `hidden.getName()` and assuming `forName` will find it.** False: a hidden class's `getName()` is not a binary name, so neither name-based loading API finds it.
+2. **Seeing `hidden.getClassLoader()` is non-null and assuming `loadClass` can retrieve it.** False: a hidden class has a class loader, yet it is not registered in the binary-name lookup mechanism.
+3. **Passing the substring before `/` and concluding you found the hidden class.** If that succeeds, the result may be the ordinary class sharing that prefix; compare `Class<?>` objects to distinguish them.
+4. **Trying `Class.forName(name, false, loader)` to bypass the limitation.** The `initialize=false` flag affects initialization only, not hidden-class discovery.
+5. **Printing the entire suffix in tests and comparing against a fixed string.** Hidden class suffixes are unstable across runs and JDKs. Assert `isHidden()` and behavior rather than the suffix value.
+6. **Assuming "cannot be found by name" means "cannot be invoked."** If you retain `Lookup`, `Class<?>`, a method handle, or a valid instance, the class can still be used.
+7. **Using hidden classes as a security barrier.** They do not replace access control; their primary property is disallowing nominal reference by name.
+8. **Assuming `ClassLoader.loadClass` and `Class.forName` always have identical initialization behavior.** `Class.forName(String)` can initialize the class; `ClassLoader.loadClass(String)` normally only loads the class without initializing it immediately.
 
-## 12. Checklist ghi nhớ
+## 12. Retention Checklist
 
-- Class được định nghĩa bởi `Lookup.defineHiddenClass`? Kiểm tra `Class.isHidden()`.
-- Đang muốn **tìm lại theo chuỗi tên**? `Class.forName`/`ClassLoader.loadClass` không hỗ trợ hidden class.
-- Đang có `Lookup` trả về từ lúc định nghĩa? Dùng `lookup.lookupClass()` và các `MethodHandle` phù hợp.
-- Đang có đối tượng của hidden class? Dùng `object.getClass()` để nhận `Class<?>`.
-- Đang viết test? Chú ý hậu tố tên hidden không ổn định; kiểm tra boolean và hành vi thay vì tên nguyên văn.
-- Đang thiết kế registry/plugin cần nạp class theo tên? Cần cơ chế lưu `Class<?>`/handle hoặc sử dụng class thông thường có binary name.
+- Was the class defined by `Lookup.defineHiddenClass`? Check `Class.isHidden()`.
+- Need to **look it up again from a name string**? `Class.forName`/`ClassLoader.loadClass` do not support hidden classes.
+- Already holding the `Lookup` returned at definition time? Use `lookup.lookupClass()` and appropriate `MethodHandle`s.
+- Already holding an instance of the hidden class? Use `object.getClass()` to obtain `Class<?>`.
+- Writing tests? Watch out for unstable hidden name suffixes; test booleans and behavior rather than literal names.
+- Designing a plugin/registry that needs loading by class name? Either store `Class<?>`/handles or use ordinary classes with binary names.
 
-**Kết luận kỹ thuật:** hidden class vẫn là class chạy được trong JVM, nhưng không được định danh bằng binary name để hệ thống tra cứu class theo tên tìm thấy. Sự khác biệt này được thể hiện trực tiếp qua `isHidden()`, `getName()`, `Class.forName`, `ClassLoader.loadClass` và `Lookup`.
+**Technical conclusion:** a hidden class is still an executable class in the JVM, yet it is not identified by a binary name for name-based class-lookup systems to find. This distinction is directly reflected across `isHidden()`, `getName()`, `Class.forName`, `ClassLoader.loadClass`, and `Lookup`.
 
-## Tài liệu tham khảo chính thức, còn hiệu lực
+## Official, Still-Valid References
 
-- [Oracle Java SE 26 — `Class`, mục Hidden Classes](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): khẳng định hidden class không có binary name và không thể tìm bằng `Class.forName` hoặc `ClassLoader.loadClass`.
-- [Oracle Java SE 26 — `MethodHandles.Lookup.defineHiddenClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): chữ ký, yêu cầu lookup, cách nhận `Lookup` của hidden class và quyền truy cập.
-- [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): thiết kế hidden class được đưa vào Java 15.
-- [Oracle Java SE 26 — `ClassLoader.loadClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html#loadClass(java.lang.String)): cách nạp class thường theo tên và ngoại lệ.
+- [Oracle Java SE 26 — `Class`, Hidden Classes section](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): confirms hidden classes have no binary name and cannot be found by `Class.forName` or `ClassLoader.loadClass`.
+- [Oracle Java SE 26 — `MethodHandles.Lookup.defineHiddenClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): signature, lookup requirements, obtaining the hidden class's `Lookup`, and access privileges.
+- [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): hidden-class design introduced in Java 15.
+- [Oracle Java SE 26 — `ClassLoader.loadClass`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html#loadClass(java.lang.String)): loading ordinary classes by name and exceptions.
 
-Các quy tắc trên vẫn là hợp đồng Java hiện hành. Ví dụ dùng API chính thức từ Java 15 và biên dịch được theo mức nguồn Java 17 trở lên.
+The rules above remain the current Java contract. The examples use official APIs from Java 15 and compile with source level Java 17 or higher.

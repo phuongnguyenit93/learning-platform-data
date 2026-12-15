@@ -1,102 +1,102 @@
-# Nhãn `case` là hằng chuỗi và nhánh `default` trong `switch(String)`
+# String Constant `case` Labels and the `default` Branch in `switch(String)`
 
-## Mục tiêu
+## Objectives
 
-Từ Java 7, một `switch` có thể nhận biểu thức kiểu `String`. Cách viết này vẫn hợp lệ và hữu ích trên các bản Java hiện đại khi chương trình chọn nhánh theo **những chuỗi có giá trị xác định**: lệnh, trạng thái, định dạng, phương thức xử lý hoặc loại thông điệp.
+Since Java 7, a `switch` can accept an expression of type `String`. This style remains valid and useful in modern Java versions when a program branches on **strings with fixed values**: commands, states, formats, processing methods, or message types.
 
-Hai quy tắc quan trọng nhất:
+The two most important rules:
 
-1. Nhãn `case` cho `String` phải là **biểu thức hằng tính được lúc biên dịch** (*compile-time constant expression*). Không được viết một nhãn phụ thuộc giá trị chỉ biết khi chạy.
-2. Nhánh `default` xử lý các **giá trị không khớp với nhãn `case` nào**. Nó không tự thay thế xử lý `null`, và trong cú pháp `case:` truyền thống, nó cũng có thể bị thực thi do **fall-through** từ nhánh phía trên nếu thiếu `break`.
+1. A `case` label for `String` must be a **compile-time constant expression**. You cannot write a label that depends on a value known only at runtime.
+2. The `default` branch handles **values that do not match any `case` label**. It does not automatically replace `null` handling, and in the traditional `case:` syntax, it can also execute via **fall-through** from an earlier branch if `break` is omitted.
 
-Bài học tập trung vào hợp đồng ngôn ngữ vẫn đang áp dụng; ví dụ chạy độc lập trên **Java 17+**. Phần khác biệt của Java 21+ được ghi nhãn phiên bản riêng, tránh nhầm tính năng hiện hành với cú pháp đã có từ Java 7.
+This lesson focuses on the language contract that remains in effect; standalone examples run on **Java 17+**. Differences in Java 21+ are labeled with their specific version to avoid confusing current features with syntax available since Java 7.
 
-## 1. `switch` so khớp chuỗi như thế nào?
+## 1. How does `switch` match strings?
 
-Cấu trúc quen thuộc:
+The familiar structure:
 
 ~~~java
 switch (command) {
     case "SAVE":
-        // xử lý lệnh SAVE
+        // handle SAVE command
         break;
     case "READ":
-        // xử lý lệnh READ
+        // handle READ command
         break;
     default:
-        // chuỗi khác SAVE và READ
+        // string other than SAVE and READ
 }
 ~~~
 
-Đây là **đoạn minh họa**, giả sử biến `command` đã được khai báo và có kiểu `String`. Tại thời điểm chạy:
+This is an **illustrative snippet**, assuming the variable `command` is already declared with type `String`. At runtime:
 
-- Java đánh giá biểu thức selector `command`, tìm một nhãn `case` có giá trị chuỗi phù hợp.
-- Giá trị của `String` được so khớp theo **nội dung**, tương đương `String.equals`, không theo sự trùng nhau của tham chiếu như `==`.
-- Việc so khớp là **phân biệt chữ hoa/chữ thường**: `"SAVE"` khác `"save"` và `"Save"`. Dấu cách cũng là dữ liệu: `"SAVE "` không bằng `"SAVE"`.
-- Nếu không khớp nhãn nào, Java đi vào `default` nếu có. Với `switch statement` truyền thống không có `default`, một giá trị không khớp khiến câu lệnh kết thúc mà không thực hiện nhánh nào.
-- Với selector `null`, một `switch` không có nhãn `case null` ném `NullPointerException`; riêng `default` **không bắt được `null`**. Nhãn `case null` là khả năng ngôn ngữ từ **Java 21**, được giải thích tại mục 6.
+- Java evaluates the selector expression `command` and looks for a `case` label with a matching string value.
+- `String` values are matched by **content**, equivalent to `String.equals`, not by reference identity like `==`.
+- Matching is **case-sensitive**: `"SAVE"` differs from `"save"` and `"Save"`. Spaces are also data: `"SAVE "` is not equal to `"SAVE"`.
+- If no label matches, Java enters `default` if present. In a traditional `switch statement` without `default`, an unmatched value finishes the statement without executing any branch.
+- With a `null` selector, a `switch` without a `case null` label throws `NullPointerException`; `default` alone **does not catch `null`**. The `case null` label is a language capability from **Java 21**, explained in section 6.
 
-Ví dụ: `new String("SAVE")` vẫn khớp nhãn `case "SAVE"` vì nội dung bằng nhau, dù việc tạo đối tượng mới có thể cho tham chiếu khác. Quy tắc này được nêu trực tiếp trong [JLS §14.11.1.2 — xác định nhãn phù hợp](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.11.1.2).
+For example, `new String("SAVE")` still matches `case "SAVE"` because the content is equal, even though creating a new object may yield a different reference. This rule is stated directly in [JLS §14.11.1.2 — Determining the Matching Label](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.11.1.2).
 
-**Phân biệt selector và case label:** selector được phép là biến có giá trị thay đổi lúc chạy; ngược lại, mỗi **case constant** phải biết trước ở lúc biên dịch. Nhầm lẫn hai vai trò này là nguyên nhân chính của lỗi “constant string expression required”.
+**Distinguishing selector and case label:** the selector is allowed to be a variable whose value changes at runtime; conversely, every **case constant** must be known at compile time. Confusing these two roles is the main cause of the "constant string expression required" error.
 
-## 2. Một nhãn `case` chuỗi hợp lệ là gì?
+## 2. What is a valid string `case` label?
 
-Theo [JLS §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29), một nhãn `case` chuỗi có thể được viết bằng **chuỗi literal**, **phép nối chuỗi hằng**, hoặc **hằng biến** (*constant variable*) kiểu `String`.
+According to [JLS §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29), a string `case` label can be written using a **string literal**, **constant string concatenation**, or a **constant variable** of type `String`.
 
-| Ví dụ đặt sau `case` | Hợp lệ? | Giải thích |
+| Example after `case` | Valid? | Explanation |
 | --- | --- | --- |
-| `"START"` | Có | Literal có giá trị ngay khi biên dịch |
-| `"ST" + "ART"` | Có | Hai toán hạng hằng, được tính thành `"START"` lúc biên dịch |
-| `START` với `static final String START = "START";` | Có | Hằng biến `String`, khởi tạo bằng biểu thức hằng |
-| `PREFIX + "ART"` với `static final String PREFIX = "ST";` | Có | Hai phần đều là hằng biểu thức |
-| `LOCAL` với `final String LOCAL = "START";` | Có | Biến cục bộ `final` với khởi tạo hằng cũng đủ điều kiện |
-| `input` với `String input = readInput();` | Không | Giá trị chỉ được biết khi chạy |
-| `dynamic` với `final String dynamic = System.getenv("ACTION");` | Không | `final` chỉ ngăn gán lại; lời gọi hàm không biến thành hằng biên dịch |
-| `new String("START")` | Không | Khởi tạo object bằng `new` không phải hằng biểu thức |
-| `"START".toLowerCase()` | Không | Lời gọi phương thức không phải hằng biểu thức |
-| `null` | Khác quy tắc | `case null` là nhãn đặc biệt được hỗ trợ từ Java 21, không phải hằng `String` |
+| `"START"` | Yes | Literal with value known at compile time |
+| `"ST" + "ART"` | Yes | Two constant operands, evaluated to `"START"` at compile time |
+| `START` with `static final String START = "START";` | Yes | `String` constant variable, initialized with a constant expression |
+| `PREFIX + "ART"` with `static final String PREFIX = "ST";` | Yes | Both parts are constant expressions |
+| `LOCAL` with `final String LOCAL = "START";` | Yes | A `final` local variable with a constant initializer also qualifies |
+| `input` with `String input = readInput();` | No | Value is only known at runtime |
+| `dynamic` with `final String dynamic = System.getenv("ACTION");` | No | `final` only prevents reassignment; a method call does not become a compile-time constant |
+| `new String("START")` | No | Object construction with `new` is not a constant expression |
+| `"START".toLowerCase()` | No | A method invocation is not a constant expression |
+| `null` | Different rule | `case null` is a special label supported from Java 21, not a `String` constant |
 
-`static` **không bắt buộc** để là hằng biến: điều cốt yếu là kiểu `String` hoặc kiểu nguyên thủy, có `final`, và được khởi tạo bằng **constant expression**. Với trường của class, `static final String` khởi tạo bằng literal thường là lựa chọn rõ ràng.
+`static` is **not required** to be a constant variable: what matters is having type `String` or a primitive type, being `final`, and being initialized with a **constant expression**. For class fields, `static final String` initialized with a literal is usually the clearest choice.
 
-Ví dụ về mã **không biên dịch được**, chỉ để nhận diện lỗi:
+Example of code that **does not compile**, solely to identify errors:
 
 ~~~java
 String input = "START";
 final String runtimeValue = System.getenv("ACTION");
 
 switch (input) {
-    case input:          // LỖI: input không phải hằng biên dịch
+    case input:          // ERROR: input is not a compile-time constant
         break;
-    case runtimeValue:   // LỖI: final nhưng initializer là lời gọi method
+    case runtimeValue:   // ERROR: final, but initializer is a method call
         break;
-    case new String("START"): // LỖI: new không phải constant expression
+    case new String("START"): // ERROR: new is not a constant expression
         break;
 }
 ~~~
 
-Các dòng trên không phải chương trình chạy; đây là những lỗi **compile-time**. Để so với một giá trị thay đổi theo runtime, dùng `if/else`, `equals` hoặc cấu trúc dữ liệu phù hợp. Không thể “sửa” nhãn không hằng bằng cách thêm `final` vào biến khởi tạo động.
+The lines above are not a runnable program; these are **compile-time** errors. To compare against a runtime-varying value, use `if/else`, `equals`, or an appropriate data structure. You cannot "fix" a non-constant label by adding `final` to a dynamically initialized variable.
 
-### 2.1. Hằng khác tên nhưng cùng giá trị vẫn bị trùng nhãn
+### 2.1. Constants with different names but the same value still cause duplicate labels
 
-Giả sử có:
+Suppose you have:
 
 ~~~java
 static final String START = "START";
 static final String PREFIX = "ST";
 
-// Không hợp lệ nếu cùng xuất hiện trong một switch block:
-case START:            // giá trị "START"
-case PREFIX + "ART":   // cũng là "START" => duplicate case label
+// Invalid if both appear in the same switch block:
+case START:            // value "START"
+case PREFIX + "ART":   // also "START" => duplicate case label
 ~~~
 
-Đây là **minh họa các nhãn gây lỗi**, không phải chương trình độc lập. Hai biểu thức đều hợp lệ khi đứng riêng, nhưng **cùng một `switch` không được có hai case constant có giá trị giống nhau**. Trình biên dịch kiểm tra giá trị hằng sau khi nối chuỗi, chứ không chỉ kiểm tra tên biến khác nhau.
+This **illustrates error-inducing labels**, not a standalone program. Both expressions are valid individually, but **the same `switch` cannot have two case constants with the same value**. The compiler checks the constant value after string concatenation, not merely whether variable names differ.
 
-**Điểm kiểm tra khi review:** tìm cả các nhãn tạo bằng hằng biến hoặc nối literal, vì `case "A"` và `case "A" + ""` cũng trùng nhau.
+**Code review check:** inspect labels built from constant variables or literal concatenation as well, since `case "A"` and `case "A" + ""` also collide.
 
-## 3. Chương trình Java 17+: literal, hằng biến, nhóm case và default
+## 3. Java 17+ program: literals, constant variables, case grouping, and default
 
-Tạo file `StringCaseLabelsDemo.java`:
+Create the file `StringCaseLabelsDemo.java`:
 
 ~~~java
 public class StringCaseLabelsDemo {
@@ -133,14 +133,14 @@ public class StringCaseLabelsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 StringCaseLabelsDemo.java
 java StringCaseLabelsDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 write
@@ -151,44 +151,44 @@ empty
 missing
 ~~~
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-1. `new String("SAVE")` khớp hằng `SAVE` theo **nội dung** → `write`.
-2. `READ = PREFIX + "AD"` là hằng biên dịch, có giá trị `"READ"` → `read`.
-3. Hai nhãn `case READ:` và `case "SHOW":` được đặt liên tiếp, dùng chung một nhóm câu lệnh → `read`.
-4. `"save"` không bằng `"SAVE"` do phân biệt hoa/thường → `default` trả `unknown:save`.
-5. Chuỗi rỗng `""` là một giá trị **khác null**, có thể viết `case ""` → `empty`.
-6. Guard `if (command == null)` xử lý `null` **trước** khi vào `switch` → `missing`.
+1. `new String("SAVE")` matches constant `SAVE` by **content** → `write`.
+2. `READ = PREFIX + "AD"` is a compile-time constant with value `"READ"` → `read`.
+3. Two labels `case READ:` and `case "SHOW":` are placed consecutively, sharing one group of statements → `read`.
+4. `"save"` does not equal `"SAVE"` due to case sensitivity → `default` returns `unknown:save`.
+5. The empty string `""` is a **non-null** value, so you can write `case ""` → `empty`.
+6. The guard `if (command == null)` handles `null` **before** entering `switch` → `missing`.
 
-Mỗi nhánh có `return` nên phương thức kết thúc ngay, **không cần `break`**. Đây là cách tránh fall-through phù hợp khi nhiệm vụ của `switch` là chọn **một** giá trị trả về. Một `switch statement` dùng `case:` và các câu lệnh không `return`/`throw`/`break` lại phải kiểm tra fall-through riêng.
+Each branch has a `return` so the method exits immediately, **no `break` needed**. This is a good way to avoid fall-through when the job of `switch` is to choose **one** return value. A `switch statement` using `case:` and statements without `return`/`throw`/`break` must still be checked for fall-through separately.
 
-## 4. Hiểu chính xác nhánh `default`
+## 4. Understanding the `default` branch accurately
 
-`default` là **nhãn mặc định cho trường hợp không có nhãn `case` nào khớp**. Nó có thể được dùng để trả một trạng thái rõ ràng, xử lý dữ liệu không hợp lệ hoặc ném exception có chủ đích.
+`default` is the **default label for when no `case` label matches**. It can be used to return an explicit status, handle invalid data, or intentionally throw an exception.
 
-Ví dụ cách xử lý lệnh không hỗ trợ:
+Example of handling an unsupported command:
 
 ~~~java
 default:
     throw new IllegalArgumentException("Unsupported command: " + command);
 ~~~
 
-Đây là **đoạn bên trong switch**; exception là quyết định của ứng dụng, **không phải** ngoại lệ mà `default` tự động ném.
+This is a **snippet inside a switch**; the exception is an application decision, **not** an exception that `default` throws automatically.
 
-Những điều cần phân biệt:
+Distinctions to keep in mind:
 
-- **Không bắt buộc với `switch statement` cổ điển:** thiếu `default` và không có case khớp thì không có nhánh xử lý. Tuy nhiên, với đầu vào ngoài phạm vi kiểm soát, `default` giúp tránh “im lặng bỏ qua” không mong muốn.
-- **Chỉ có tối đa một `default`** trong một switch block. Trùng nhãn `default` là lỗi biên dịch.
-- **Nên đặt cuối:** với switch chỉ có nhãn hằng chuỗi, Java vẫn có thể cho phép vị trí khác, nhưng đặt cuối dễ đọc và giảm lỗi do luồng chạy rơi xuống nhánh tiếp theo. Khi dùng nhãn pattern/null trong các bản mới, còn có ràng buộc về thứ tự nhãn.
-- **Không phải nhánh `else if` kiểm tra theo thứ tự:** Java chọn nhãn tương ứng với selector. Việc đặt `default` trước hay sau các hằng không thay đổi nguyên tắc so khớp; **thứ tự code vẫn quan trọng** nếu dùng cú pháp `:` có fall-through.
-- **Không tự xử lý `null`:** nếu selector là `null` và switch không có `case null`, Java ném `NullPointerException` trước khi đi vào `default`.
-- **Không thay thế kiểm tra đầu vào:** chuỗi rỗng, dấu cách dư, khác chữ hoa/thường, dữ liệu ngoài miền giá trị vẫn cần một chính sách rõ ràng của ứng dụng.
+- **Optional in a classic `switch statement`:** if `default` is omitted and no case matches, no branch executes. However, for inputs outside your control, `default` prevents unintended "silent no-ops".
+- **At most one `default`** per switch block. Duplicate `default` labels are a compile-time error.
+- **Should be placed last:** in a switch with only string constant labels, Java may still allow other positions, but placing it last improves readability and reduces errors from execution falling through into the next branch. When using pattern/null labels in newer versions, label ordering constraints also apply.
+- **Not an `else if` branch evaluated in order:** Java selects the label corresponding to the selector. Putting `default` before or after constants does not change matching semantics; **code order still matters** when using `:` syntax with fall-through.
+- **Does not handle `null` automatically:** if the selector is `null` and the switch lacks `case null`, Java throws `NullPointerException` before entering `default`.
+- **Does not replace input validation:** empty strings, extra spaces, different casing, and out-of-domain data still require an explicit application policy.
 
-### 4.1. Fall-through: vì sao `default` có thể chạy dù đã khớp `case`?
+### 4.1. Fall-through: why can `default` run even when a `case` matched?
 
-Trong cú pháp các nhóm `case:`, nếu thực thi nhánh đầu tiên mà không gặp `break`, `return` hoặc `throw`, luồng xử lý **có thể chạy tiếp câu lệnh của nhóm kế tiếp**, kể cả nhóm `default`. Đây là *fall-through*.
+In colon-grouped `case:` syntax, if the first branch executes without hitting `break`, `return`, or `throw`, control flow **can continue into the statements of the next group**, including the `default` group. This is *fall-through*.
 
-Tạo `DefaultFallthroughDemo.java`:
+Create `DefaultFallthroughDemo.java`:
 
 ~~~java
 public class DefaultFallthroughDemo {
@@ -236,15 +236,15 @@ open
 fallback
 ~~~
 
-Trong lượt `withoutBreak("OPEN")`, `"OPEN"` đã **khớp `case`**, nhưng vẫn in tiếp `fallback` vì thiếu `break`. Đây **không** có nghĩa `default` đã so khớp với `"OPEN"`. Nó chỉ bị **chạy xuyên xuống**. Lượt `withBreak("OPEN")` chỉ in `open`; dòng `fallback` cuối cùng đến từ lời gọi `withBreak("OTHER")`, khi không có nhãn hằng nào khớp.
+In `withoutBreak("OPEN")`, `"OPEN"` **matched `case`**, yet it still printed `fallback` because `break` was missing. This does **not** mean `default` matched `"OPEN"`. It was merely **fallen through into**. `withBreak("OPEN")` only prints `open`; the final `fallback` line comes from `withBreak("OTHER")`, where no constant label matched.
 
-**Quy tắc thực hành:** Với cú pháp dấu hai chấm, mỗi nhánh xử lý độc lập thường nên kết thúc bằng `break`, `return` hoặc `throw`. Có thể chủ động đặt nhiều nhãn liên tiếp để chung logic như `case "READ": case "SHOW":`. Hãy phân biệt **nhiều nhãn chung nhóm** với **vô tình rơi sang nhóm thực thi khác**.
+**Practical rule:** With colon syntax, each independent processing branch should normally end with `break`, `return`, or `throw`. You can intentionally place multiple consecutive labels to share logic, such as `case "READ": case "SHOW":`. Distinguish **multiple labels sharing a group** from **accidentally falling into another execution group**.
 
-## 5. Cú pháp `switch expression` hiện hành: nhãn hằng và default rõ ràng hơn
+## 5. Current `switch expression` syntax: clearer constant labels and default
 
-Trên Java 17+, có thể sử dụng cú pháp `switch expression` với các nhánh `->`. Tính năng expression và cú pháp rule này được chuẩn hóa từ **Java 14**, không nên gán ngược toàn bộ cú pháp ấy cho Java 7.
+On Java 17+, you can use `switch expression` syntax with `->` branches. Expressions and this rule syntax were standardized in **Java 14**, and that entire syntax should not be back-attributed to Java 7.
 
-Tạo file `StringSwitchExpressionDemo.java`:
+Create the file `StringSwitchExpressionDemo.java`:
 
 ~~~java
 public class StringSwitchExpressionDemo {
@@ -281,23 +281,23 @@ unknown
 missing
 ~~~
 
-So sánh:
+Comparison:
 
-| Cú pháp | Cách xử lý nhiều nhãn | Có fall-through giữa các nhánh? | `default` |
+| Syntax | How multiple labels are handled | Fall-through between branches? | `default` |
 | --- | --- | --- | --- |
-| `switch statement` dùng `case "A":` | Đặt liên tiếp `case "A": case "B":` | **Có thể**, nếu thiếu điểm thoát | Thường nên có cho đầu vào không xác định |
-| `switch expression` dùng `case "A", "B" ->` | Danh sách hằng cách nhau bằng dấu phẩy | **Không**; mỗi rule độc lập | Cần bảo đảm **exhaustiveness**; với `String` và chỉ liệt kê vài hằng thì cần `default` |
-| `switch statement` dùng `case ... ->` | Có thể gom nhiều hằng | **Không** | Tùy nhu cầu với switch statement thông thường |
+| `switch statement` with `case "A":` | Placed consecutively `case "A": case "B":` | **Possible**, if exit point is missing | Usually recommended for unrecognized inputs |
+| `switch expression` with `case "A", "B" ->` | Comma-separated constant list | **No**; each rule is independent | Must ensure **exhaustiveness**; with `String` and only a few listed constants, `default` is required |
+| `switch statement` with `case ... ->` | Can group multiple constants | **No** | Optional depending on needs for a regular switch statement |
 
-Đối với `switch expression` trên một miền giá trị `String` bất kỳ, chỉ liệt kê `"CREATE"` và `"READ"` không thể bao phủ hết các chuỗi. `default` cung cấp kết quả cho phần còn lại, để biểu thức luôn có nhánh xử lý với đầu vào phù hợp. Lưu ý `default` trong ví dụ vẫn **không bắt `null`** ở Java 17; guard đầu phương thức đã xử lý trường hợp đó.
+For a `switch expression` over an arbitrary `String` domain, listing only `"CREATE"` and `"READ"` cannot cover all strings. `default` supplies a result for everything else so the expression always has a branch for valid inputs. Note that `default` in the example still **does not catch `null`** in Java 17; the guard at the top of the method handles that case.
 
-Cú pháp `->` hữu ích khi mỗi case thực hiện một hành động hoặc trả một kết quả. Nó tránh lỗi fall-through của cú pháp dấu hai chấm. Với các case cần nhiều lệnh trong một `switch expression`, dùng block và `yield` để trả giá trị của nhánh (theo cú pháp hiện hành), không nhầm `yield` với `break`.
+The `->` syntax is useful when each case performs a single action or returns a single result. It avoids the fall-through bug of colon syntax. For cases requiring multiple statements in a `switch expression`, use a block and `yield` to return the branch value (in current syntax), without confusing `yield` with `break`.
 
-## 6. `null` và `default` theo từng mức Java
+## 6. `null` and `default` across Java levels
 
-Đây là thay đổi thực tế cần phân biệt khi đọc JavaDoc hoặc review mã nguồn đa phiên bản.
+This is a practical difference to distinguish when reading Javadoc or reviewing multi-version codebases.
 
-**Java 17 / kiểu truyền thống:**
+**Java 17 / traditional style:**
 
 ~~~java
 if (command == null) {
@@ -309,9 +309,9 @@ return switch (command) {
 };
 ~~~
 
-Đoạn trên nằm **trong một phương thức trả `String`**. Guard xử lý null trước switch; áp dụng được cho Java 17 và các bản mới.
+The snippet above sits **inside a method returning `String`**. The guard handles null before the switch; it applies to Java 17 and newer versions.
 
-**Java 21+** cho phép nhãn đặc biệt `case null` trong switch đối với kiểu tham chiếu. Đoạn sau là **phương thức hoàn chỉnh để đặt trong một class**, yêu cầu Java 21+ khi biên dịch:
+**Java 21+** allows the special `case null` label in switches on reference types. The following is a **complete method to place inside a class**, requiring Java 21+ to compile:
 
 ~~~java
 static String classify(String command) {
@@ -323,70 +323,70 @@ static String classify(String command) {
 }
 ~~~
 
-- `case null` nhận tham chiếu `null` thực sự; khác hoàn toàn `case "null"`, vốn chỉ nhận **chuỗi chứa bốn ký tự n-u-l-l**.
-- Nếu chỉ có `default` mà **không có `case null`**, một selector `null` vẫn dẫn tới `NullPointerException` (với trường hợp switch tham chiếu thông thường).
-- Java 21+ còn hỗ trợ nhãn kết hợp `case null, default` cho tình huống muốn gom chung, nhưng quy tắc kết hợp null với các nhãn khác bị giới hạn. Không suy diễn rằng có thể thêm `null` vào bất kỳ danh sách `case` hằng chuỗi nào.
-- Chọn cú pháp theo **minimum Java version** của ứng dụng. Nếu phải hỗ trợ Java 17, guard `null` riêng như các ví dụ trước là cách rõ ràng, tương thích và không phụ thuộc vào cú pháp 21+.
+- `case null` matches an actual `null` reference; completely different from `case "null"`, which only matches **the string containing the four characters n-u-l-l**.
+- If there is only `default` and **no `case null`**, a `null` selector still leads to `NullPointerException` (for standard reference switches).
+- Java 21+ also supports the combined label `case null, default` when you want to merge them, though rules combining null with other labels are restricted. Do not assume `null` can be added to any arbitrary string-constant `case` list.
+- Choose syntax based on your application's **minimum Java version**. If you must support Java 17, a separate `null` guard as in the earlier examples is clear, compatible, and does not depend on 21+ syntax.
 
-Nguồn: [Pattern Matching for switch — Null case Labels (Java 25)](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html) và [JLS §14.11](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html).
+Sources: [Pattern Matching for switch — Null case Labels (Java 25)](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html) and [JLS §14.11](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html).
 
-## 7. Tình huống vận dụng
+## 7. Application scenarios
 
-### 7.1. Router lệnh có tập chuỗi hữu hạn
+### 7.1. Command router with a finite string set
 
-Một dịch vụ nhận `"CREATE"`, `"READ"` và `"DELETE"` có thể dùng `switch(String)` khi input đã được kiểm soát. Đặt nhãn bằng literal/hằng biên dịch, bảo đảm `default` có hành vi có chủ đích cho lệnh không hỗ trợ. Nếu đầu vào có thể null, chọn rõ chính sách null.
+A service receiving `"CREATE"`, `"READ"`, and `"DELETE"` can use `switch(String)` when input is controlled. Write labels as literals/compile-time constants, ensuring `default` has intentional behavior for unsupported commands. If input can be null, choose an explicit null policy.
 
-Với interface công khai, một lệnh lạ thường nên dẫn đến **lỗi đầu vào rõ nghĩa** hoặc kết quả “unsupported”, thay vì âm thầm đi qua. Nếu nghiệp vụ muốn không phân biệt hoa/thường hoặc bỏ khoảng trắng, xử lý chuẩn hóa đầu vào trước `switch` theo hợp đồng cụ thể; Java **không tự thực hiện** việc đó. Khi chuẩn hóa case theo quy tắc độc lập ngôn ngữ, ví dụ ứng dụng có thể cân nhắc `toUpperCase(Locale.ROOT)`, nhưng chỉ khi việc gộp chữ hoa/thường thực sự được phép. Không áp dụng chuẩn hóa ngầm cho mã định danh phân biệt hoa/thường hoặc dữ liệu cần so sánh nguyên bản.
+For public interfaces, an unknown command should usually lead to a **meaningful input error** or an "unsupported" result rather than silently passing through. If business rules want case insensitivity or whitespace trimming, normalize input before `switch` per a specific contract; Java **does not do this automatically**. When normalizing case under language-independent rules, an application might consider `toUpperCase(Locale.ROOT)`, but only when folding case is genuinely permitted. Do not apply implicit normalization to case-sensitive identifiers or data requiring exact comparison.
 
-### 7.2. Chọn cấu trúc theo bản chất dữ liệu
+### 7.2. Choosing structures by data characteristics
 
-- **Ít nhãn chuỗi cố định, nhánh rõ ràng:** `switch(String)` là lựa chọn hợp lệ, dễ đọc.
-- **Nhiều alias cùng xử lý:** gom các nhãn vào một nhóm `case:` hoặc một rule `case "A", "B" ->`, theo mức JDK.
-- **Nhãn chỉ được biết khi chạy** (từ config/database): không thể khai báo thành `case`. Cân nhắc `Map<String, Handler>` hoặc chiến lược tra cứu runtime.
-- **Tập trạng thái domain hữu hạn, ổn định:** có thể cân nhắc `enum` để tăng an toàn kiểu. Tuy nhiên API nhận đầu vào text vẫn cần ánh xạ/kiểm tra dữ liệu trước.
-- **Đầu vào không hợp lệ là lỗi:** `default` có thể ném `IllegalArgumentException` hoặc trả kết quả có cấu trúc theo hợp đồng ứng dụng. Không giả định mọi lệnh lạ đều nên bị bỏ qua.
+- **Few fixed string labels, clear branches:** `switch(String)` is a valid, readable choice.
+- **Multiple aliases sharing handling:** group labels in one `case:` block or one `case "A", "B" ->` rule, depending on JDK level.
+- **Labels only known at runtime** (from config/database): cannot be declared as `case`. Consider `Map<String, Handler>` or a runtime lookup strategy.
+- **Finite, stable domain state set:** consider `enum` for stronger type safety. However, APIs receiving text input still need mapping/validation beforehand.
+- **Invalid input is an error:** `default` can throw `IllegalArgumentException` or return a structured result per the application contract. Never assume every unknown command should simply be ignored.
 
-## 8. Các lỗi cần tránh khi viết và review
+## 8. Mistakes to avoid when writing and reviewing
 
-| Hiểu nhầm | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| `case variable:` dùng được miễn variable có kiểu `String` | Nhãn cần **compile-time constant expression** | Dùng literal hoặc `final String` khởi tạo bằng biểu thức hằng |
-| `final String x = read(); case x:` hợp lệ | `final` không biến lời gọi phương thức thành hằng | Dùng `if/else` hoặc tra cứu bằng `Map` khi giá trị là runtime |
-| Hai case khác tên biến thì không trùng | Compiler xét **giá trị** hằng đã được tính | Kiểm tra trùng sau khi nối literal/hằng |
-| `switch` dùng `==` nên `new String("X")` không khớp | Chuỗi được so theo nội dung qua `String.equals` | Không dựa vào intern/đồng nhất đối tượng |
-| `default` sẽ xử lý cả `null` | Không có `case null` thì `null` gây NPE | Guard null hoặc Java 21+ `case null` |
-| Thiếu `break` chỉ khiến bỏ qua code phía sau | Cú pháp `case:` có thể **fall-through** | `break`/`return`/`throw` hoặc chuyển sang `->` |
-| `default` chạy nghĩa là không khớp case nào | Với fall-through, `default` có thể chạy sau một case đã khớp | Theo dõi luồng điều khiển từ nhãn đã được chọn |
-| Nhãn `case "save"` khớp `"SAVE"` | So khớp chuỗi phân biệt hoa/thường | Chuẩn hóa có chủ đích hoặc viết nhãn khác |
-| Có `default` nên switch expression Java 17 nhận null an toàn | `default` không bắt null | Guard null trước khi vào switch |
-| Cú pháp `case null` có từ Java 7 | Bắt đầu hỗ trợ từ Java 21 | Ghi rõ `--release` và minimum JDK |
+| `case variable:` works as long as `variable` has type `String` | Labels require a **compile-time constant expression** | Use literals or a `final String` initialized with a constant expression |
+| `final String x = read(); case x:` is valid | `final` does not turn a method call into a constant | Use `if/else` or `Map` lookup when values are runtime |
+| Two cases with different variable names do not collide | The compiler evaluates the **computed constant value** | Check for duplicates after literal/constant concatenation |
+| `switch` uses `==` so `new String("X")` will not match | Strings are compared by content via `String.equals` | Do not rely on interning/object identity |
+| `default` will handle `null` too | Without `case null`, `null` causes an NPE | Null guard or Java 21+ `case null` |
+| Missing `break` only skips later code | `case:` syntax can **fall-through** | `break`/`return`/`throw` or switch to `->` |
+| `default` running means no case matched | With fall-through, `default` can run after a matched case | Trace control flow from the selected label |
+| Label `case "save"` matches `"SAVE"` | String matching is case-sensitive | Normalize intentionally or write separate labels |
+| Having `default` makes a Java 17 switch expression null-safe | `default` does not catch null | Guard against null before entering the switch |
+| `case null` syntax has existed since Java 7 | Supported starting in Java 21 | Specify `--release` and minimum JDK explicitly |
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-**Câu 1.** Hai nhãn `case "A" + "B":` và `case "AB":` trong cùng switch có hợp lệ?  
-**Đáp án:** Không. Cả hai đều là hằng chuỗi `"AB"`, tạo duplicate case label lúc biên dịch.
+**Question 1.** Are two labels `case "A" + "B":` and `case "AB":` valid in the same switch?  
+**Answer:** No. Both evaluate to the string constant `"AB"`, creating a duplicate case label at compile time.
 
-**Câu 2.** `final String MODE = System.getProperty("mode");` có dùng làm `case MODE:` được không?  
-**Đáp án:** Không. Biến final nhưng initializer là lời gọi phương thức, giá trị được biết lúc chạy.
+**Question 2.** Can `final String MODE = System.getProperty("mode");` be used as `case MODE:`?  
+**Answer:** No. The variable is final, but its initializer is a method call, whose value is known only at runtime.
 
-**Câu 3.** `switch (new String("OK"))` có khớp `case "OK":` không?  
-**Đáp án:** Có. `String` được so khớp theo nội dung chứ không theo tham chiếu.
+**Question 3.** Does `switch (new String("OK"))` match `case "OK":`?  
+**Answer:** Yes. `String` is matched by content rather than by reference.
 
-**Câu 4.** Trong `case "OPEN": print("open"); default: print("fallback");`, selector `"OPEN"` có thể in cả hai?  
-**Đáp án:** Có, nếu không có `break`/`return`/`throw` sau nhánh `"OPEN"`. Đó là fall-through, không phải `default` khớp `"OPEN"`.
+**Question 4.** In `case "OPEN": print("open"); default: print("fallback");`, can the selector `"OPEN"` print both?  
+**Answer:** Yes, if there is no `break`/`return`/`throw` after the `"OPEN"` branch. That is fall-through, not `default` matching `"OPEN"`.
 
-**Câu 5.** `default` có xử lý `null` trong Java 17?  
-**Đáp án:** Không. Dùng guard null; còn `case null` là cú pháp từ Java 21+.
+**Question 5.** Does `default` handle `null` in Java 17?  
+**Answer:** No. Use a null guard; `case null` is syntax from Java 21+.
 
-**Câu 6.** Một `switch expression` chỉ có `case "YES" -> true;` mà không có `default` có hợp lệ cho selector `String` tùy ý?  
-**Đáp án:** Không. Switch expression phải exhaustive; một hằng không bao phủ mọi chuỗi. Thêm `default` hoặc thiết kế lại toàn bộ tập nhánh phù hợp.
+**Question 6.** Is a `switch expression` with only `case "YES" -> true;` and no `default` valid for an arbitrary `String` selector?  
+**Answer:** No. Switch expressions must be exhaustive; one constant does not cover every string. Add `default` or redesign the branch set appropriately.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle — Strings in switch Statements, Java SE 7](https://docs.oracle.com/javase/7/docs/technotes/guides/language/strings-switch.html): bằng chứng **nguồn gốc** của khả năng dùng `String` làm selector.
-- [Java SE 25 JLS §14.11 — switch Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.11): hợp đồng hiện hành về nhãn `case`, `default`, trùng nhãn và chọn nhánh.
-- [JLS §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29): những biểu thức nào đủ điều kiện làm hằng chuỗi ở nhãn `case`.
-- [JLS §15.28 — switch Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28): tính exhaustive và cách biểu thức trả kết quả.
-- [Java SE 25 — Pattern Matching for switch, Null case Labels](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html): quy tắc hiện hành của `case null` và ranh giới hỗ trợ từ Java 21.
+- [Oracle — Strings in switch Statements, Java SE 7](https://docs.oracle.com/javase/7/docs/technotes/guides/language/strings-switch.html): evidence of the **origin** of using `String` as a selector.
+- [Java SE 25 JLS §14.11 — switch Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.11): current contract on `case` labels, `default`, duplicate labels, and branch selection.
+- [JLS §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29): which expressions qualify as string constants in `case` labels.
+- [JLS §15.28 — switch Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28): exhaustiveness and how expressions return results.
+- [Java SE 25 — Pattern Matching for switch, Null case Labels](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html): current rules for `case null` and the Java 21 support boundary.
 
-**Ghi nhớ khi viết code hôm nay:** nhãn `case` chuỗi phải là **hằng biên dịch**; `default` xử lý **giá trị không khớp**, không tự bắt `null` và không ngăn fall-through trong cú pháp dấu hai chấm. Hãy chọn kiểu `switch` và cách xử lý null phù hợp **phiên bản Java thấp nhất mà dự án hỗ trợ**.
+**Takeaway when writing code today:** string `case` labels must be **compile-time constants**; `default` handles **unmatched values**, does not automatically catch `null`, and does not prevent fall-through in colon syntax. Choose the `switch` style and null-handling approach suited to the **lowest Java version your project supports**.

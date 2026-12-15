@@ -1,48 +1,48 @@
-# Phạm vi từ vựng, `this` và `super` trong Java Lambda
+# Lexical Scope, `this`, and `super` in Java Lambdas
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Lambda được bổ sung từ Java 8 để diễn đạt hành vi ngắn gọn dưới dạng một **functional interface**. Điểm rất quan trọng khi đọc hoặc refactor lambda: tên biến, `this` và `super` trong thân lambda được hiểu theo **ngữ cảnh từ vựng bao quanh (lexical context)**, khác với anonymous inner class.
+Lambdas were added in Java 8 to express behavior concisely as a **functional interface**. A crucial point when reading or refactoring lambdas: variable names, `this`, and `super` inside a lambda body are resolved according to the **enclosing lexical context**, unlike anonymous inner classes.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích lexical scope và cách lambda tìm tên của local variable, parameter, field, `this`, `super`.
-- Phân biệt `this` của lambda với `this` của anonymous class.
-- Hiểu điều kiện **final hoặc effectively final** khi lambda truy cập biến local bên ngoài.
-- Truy cập superclass bằng `super` ngay trong lambda khi ngữ cảnh bao quanh cho phép.
-- Nhận diện lỗi shadowing, static context, trạng thái dùng chung và những giả định sai về identity của lambda.
-- Áp dụng đúng các quy tắc này trong Java hiện đại; đây vẫn là ngữ nghĩa của lambda, không phải tính năng đã lỗi thời.
+- Explain lexical scope and how a lambda resolves local variables, parameters, fields, `this`, and `super`.
+- Distinguish `this` in a lambda from `this` in an anonymous class.
+- Understand the **final or effectively final** requirement when a lambda accesses outer local variables.
+- Access the superclass via `super` inside a lambda when the enclosing context permits it.
+- Recognize shadowing errors, static context constraints, shared state issues, and false assumptions about lambda object identity.
+- Apply these rules properly in modern Java; these remain the semantics of lambdas, not an obsolete feature.
 
-## 2. Lexical scope là gì?
+## 2. What Is Lexical Scope?
 
-**Lexical scope (phạm vi từ vựng)** là cách compiler xác định một tên được khai báo ở đâu dựa trên cấu trúc mã nguồn đang bao quanh nơi tên đó xuất hiện. Nó không phụ thuộc vào object nào gọi lambda về sau.
+**Lexical scope** is how the compiler determines where a name is declared based on the source code structure surrounding where that name appears. It does not depend on which object invokes the lambda later.
 
-Xem một lambda được khai báo trong instance method:
+Consider a lambda declared inside an instance method:
 
-- Lambda có **tham số riêng**, có thể có block body và biến local riêng khai báo trong block đó.
-- Lambda được phép truy cập các tên có thể nhìn thấy trong phạm vi bao quanh: tham số method, local variable đã khai báo và được gán chắc chắn, field và method có thể truy cập.
-- Với từ khóa **`this` và `super`**, thân lambda dùng cùng ý nghĩa như ở vị trí khai báo lambda bên ngoài; lambda **không tạo một `this` mới**.
-- Lambda có thể được truyền đi và chạy sau khi method tạo nó đã kết thúc; các biến local đủ điều kiện được capture, còn các field thuộc về object và có thể thay đổi.
+- A lambda has its **own parameters**, and may have a block body with its own local variables declared inside that block.
+- A lambda is allowed to access names visible in the enclosing scope: method parameters, declared and definitely assigned local variables, and accessible fields and methods.
+- For the **`this` and `super` keywords**, the lambda body uses the same meaning as at the surrounding declaration site; the lambda **does not create a new `this`**.
+- A lambda may be passed around and run after the method that created it has returned; eligible local variables are captured, while fields belong to the object and can change.
 
-Cần phân biệt hai thời điểm: **tạo lambda** trả về một giá trị có kiểu functional interface; **gọi abstract method của functional interface** mới thực thi thân lambda. Do đó tên `this` bên trong không chuyển sang object đang gọi functional interface.
+Distinguish two points in time: **creating a lambda** returns a value of a functional interface type; **invoking the abstract method of the functional interface** executes the lambda body. Therefore, the name `this` inside does not switch to the object calling the functional interface.
 
-Đừng hiểu "lexically scoped" là lambda không có scope: parameter và local khai báo *trong block lambda* vẫn có phạm vi riêng. Điểm khác biệt cốt lõi so với anonymous class là cách diễn giải `this`, `super` và các tên bên ngoài.
+Do not take "lexically scoped" to mean a lambda has no scope: parameters and locals declared *inside a lambda block* still have their own scope. The core difference from an anonymous class lies in how `this`, `super`, and outer names are interpreted.
 
-## 3. Quy tắc của `this` trong lambda
+## 3. Rules for `this` in a Lambda
 
-`this` trong lambda được hiểu là **instance của class bao quanh gần nhất phù hợp về mặt từ vựng** tại vị trí lambda được khai báo. Trong một instance method của `OrderService`, biểu thức `() -> this.orderId` truy cập `orderId` của chính `OrderService` đó.
+`this` inside a lambda is interpreted as the **instance of the nearest lexically enclosing suitable class** at the location where the lambda is declared. Inside an instance method of `OrderService`, the expression `() -> this.orderId` accesses the `orderId` of that `OrderService` itself.
 
-Điều này có các hệ quả:
+This has the following consequences:
 
-- `this.field` truy cập field của object bao quanh; `this.method()` gọi method của object đó.
-- Lambda **không có `this` riêng** trỏ đến object triển khai functional interface. Không dùng `this` để đoán danh tính hay class runtime của lambda.
-- Khi lambda được khai báo trong **static context**, `this` của instance không hợp lệ; dùng dữ liệu đã truyền vào hoặc tạo instance rõ ràng.
-- Khi ở trong một inner class, `this` có thể là inner-class instance. Nếu cần outer instance, dùng biểu thức được phép như `Outer.this`.
-- Lambda có thể giữ tham chiếu đến enclosing instance lâu hơn mong đợi. Với callback/listener sống lâu, cân nhắc vòng đời và trách nhiệm tháo đăng ký để tránh giữ object không cần thiết.
+- `this.field` accesses a field of the enclosing object; `this.method()` calls a method on that object.
+- A lambda **has no `this` of its own** pointing to the object implementing the functional interface. Do not use `this` to inspect a lambda's identity or runtime class.
+- When a lambda is declared in a **static context**, instance `this` is invalid; use passed-in data or construct an instance explicitly.
+- When inside an inner class, `this` may refer to the inner-class instance. If the outer instance is needed, use a qualified expression such as `Outer.this`.
+- A lambda can retain a reference to the enclosing instance longer than expected. For long-lived callbacks/listeners, consider object lifetimes and unregistration responsibilities to avoid retaining objects unnecessarily.
 
-### So sánh với anonymous inner class
+### Comparison with Anonymous Inner Classes
 
-Đối với:
+Given:
 
 ```java
 Supplier<String> a = () -> this.toString();
@@ -53,26 +53,26 @@ Supplier<String> b = new Supplier<String>() {
 };
 ```
 
-Đây là **đoạn minh họa phải đặt trong instance context** và cần `import java.util.function.Supplier;`.
+This is an **illustrative snippet that must be placed in an instance context** and requires `import java.util.function.Supplier;`.
 
-Ở `a`, `this` là enclosing instance. Ở `b`, `this` là instance của anonymous class vừa tạo. Nếu code bên trong anonymous class muốn truy cập enclosing instance, trong ngữ cảnh hợp lệ nó có thể dùng `Outer.this`. Hai biểu thức `this.toString()` vì vậy không đồng nghĩa.
+In `a`, `this` is the enclosing instance. In `b`, `this` is the instance of the newly created anonymous class. If code inside the anonymous class wants to access the enclosing instance, in a valid context it can use `Outer.this`. The two `this.toString()` expressions are therefore not equivalent.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Vấn đề | Lambda | Anonymous class |
+| Aspect | Lambda | Anonymous class |
 | --- | --- | --- |
-| Có instance `this` riêng? | Không; dùng `this` của lexical context. | Có; `this` là object anonymous class. |
-| `super` tham chiếu theo class nào? | Superclass của enclosing class tại vị trí khai báo hợp lệ. | Superclass của chính anonymous class. |
-| Tên field bên ngoài | Phân giải theo ngữ cảnh từ vựng. | Anonymous class có thể khai báo field trùng tên và che field bên ngoài. |
-| Local biến bên ngoài | Phải final/effectively final. | Cũng phải final/effectively final. |
-| Đích dùng phổ biến | Một hành vi cho functional interface. | Cần định nghĩa class body, field/method riêng hoặc anonymous subtype. |
-| Identity của object được tạo | Không có lời hứa một object mới cho mỗi lần đánh giá; tránh dựa vào identity. | `new` tạo một instance anonymous class. |
+| Has its own `this` instance? | No; uses `this` from the lexical context. | Yes; `this` is the anonymous class object. |
+| Which class does `super` refer to? | Superclass of the enclosing class at a valid declaration site. | Superclass of the anonymous class itself. |
+| Outer field names | Resolved according to lexical context. | Anonymous class can declare a same-named field and shadow the outer field. |
+| Outer local variables | Must be final/effectively final. | Must also be final/effectively final. |
+| Common use case | One behavior for a functional interface. | Needing a class body, own fields/methods, or an anonymous subtype. |
+| Identity of created object | No promise of a fresh object per evaluation; avoid relying on identity. | `new` creates an anonymous class instance. |
 
-**Lưu ý:** nếu lambda được viết **bên trong method của anonymous class**, enclosing class gần nhất tại vị trí khai báo lại chính là anonymous class đó. Lexical scoping luôn xét cấu trúc mã nguồn thực tế, không tự động tìm "outer class cao nhất".
+**Note:** if a lambda is written **inside a method of an anonymous class**, the nearest enclosing class at the declaration site is that anonymous class itself. Lexical scoping always inspects the actual source structure rather than jumping to the "outermost class".
 
-## 4. Quy tắc của `super` trong lambda
+## 4. Rules for `super` in a Lambda
 
-Trong instance context của subclass, `super.method()` dùng implementation có thể truy cập từ superclass theo luật Java. Đặt lời gọi đó vào lambda **không thay đổi superclass được tham chiếu**:
+In a subclass instance context, `super.method()` uses the accessible superclass implementation according to Java rules. Placing that call inside a lambda **does not change which superclass is referenced**:
 
 ```java
 class Parent {
@@ -87,19 +87,19 @@ class Child extends Parent {
 }
 ```
 
-Đây là ví dụ minh họa với các class; muốn chạy riêng cần có class chứa `main` hoặc gọi `new Child().fromParent().get()`. `super.title()` dùng member superclass của **Child**, vì lambda được khai báo trong instance method của Child.
+This is an illustrative snippet with classes; to run separately, add a class with `main` or call `new Child().fromParent().get()`. `super.title()` uses the superclass member of **Child**, because the lambda is declared inside an instance method of Child.
 
-Trong anonymous class, `super` lại được giải theo superclass của **anonymous class đó**, không mặc nhiên là superclass của outer Child. Vì vậy thay anonymous class bằng lambda mà không xem lại `this`/`super` có thể làm đổi hành vi.
+In an anonymous class, `super` is resolved against the superclass of **that anonymous class**, not automatically the superclass of the outer Child. Therefore, replacing an anonymous class with a lambda without reviewing `this`/`super` can alter behavior.
 
-Các giới hạn cần nhớ:
+Constraints to keep in mind:
 
-- `super` chỉ hợp lệ khi Java cho phép dùng nó tại lexical context tương ứng; không dùng `super` như instance expression bên trong static method.
-- Java có cú pháp qualified `TypeName.super.member` ở những ngữ cảnh được quy định, và `InterfaceName.super.defaultMethod()` với luật riêng của default method; không được suy diễn rằng có thể gọi mọi member của mọi lớp/interface như vậy.
-- Đừng nhầm `super` với dynamic dispatch thông thường qua `this`: `super.method()` yêu cầu cơ chế chọn implementation của superclass; trong khi `this.method()` vẫn có thể gọi overriding method qua dispatch của object.
+- `super` is valid only where Java permits it in the corresponding lexical context; do not use `super` as an instance expression inside a static method.
+- Java provides qualified `TypeName.super.member` syntax in specified contexts, and `InterfaceName.super.defaultMethod()` with specific default-method rules; do not extrapolate that arbitrary members of any class/interface can be called that way.
+- Do not confuse `super` with ordinary dynamic dispatch via `this`: `super.method()` invokes the superclass implementation selection mechanism, whereas `this.method()` can still call an overriding method via object dispatch.
 
-## 5. Ví dụ hoàn chỉnh: cùng object bao quanh, hai cách biểu diễn hành vi
+## 5. Complete Example: Same Enclosing Object, Two Ways to Represent Behavior
 
-Ví dụ được thiết kế để thấy đồng thời `this`, `super`, local capture, field mutable và khác biệt của anonymous class. Tạo tệp **`LambdaScopeDemo.java`**:
+This example is designed to show `this`, `super`, local capture, mutable fields, and the anonymous class difference all at once. Create the file **`LambdaScopeDemo.java`**:
 
 ```java
 import java.util.function.Supplier;
@@ -148,14 +148,14 @@ public class LambdaScopeDemo {
 }
 ```
 
-Chạy với JDK 17+ (toàn bộ cú pháp trên đã dùng được từ Java 8):
+Run with JDK 17+ (all syntax above has worked since Java 8):
 
 ```bash
 javac LambdaScopeDemo.java
 java LambdaScopeDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 lambda | action=read | this.name=Child | super.name()=Parent | calls=1
@@ -163,86 +163,86 @@ lambda | action=read | this.name=Child | super.name()=Parent | calls=2
 anonymous | this.name=Anonymous | Child.this.name=Child
 ```
 
-**Giải thích từng điểm:**
+**Point-by-point explanation:**
 
-1. `child.lambda("read")` trả về một `Supplier<String>`. Thân lambda chưa chạy tại thời điểm tạo `f`; nó được thực thi khi gọi `f.get()`.
-2. `this.name` trong lambda là `Child.name`, nên in `Child`. Lambda không có instance `this` riêng.
-3. `super.name()` trong lambda gọi `Parent.name()`, nên in `Parent`, không gọi phần ghi đè hay field của `Child`.
-4. `prefix` và `action` là local/parameter được capture; chúng không bị gán lại sau khi khởi tạo nên **effectively final**.
-5. `calls` là **field của Child**, có thể tăng khi lambda thực thi. Cùng một `child` được sử dụng ở cả hai lần `get()`, nên in 1 rồi 2. Đây là ví dụ tuần tự; không thể từ đó suy ra tăng field là an toàn khi nhiều thread cùng gọi.
-6. Trong anonymous class, `this.name` là field `Anonymous`; `Child.this.name` chỉ rõ enclosing Child, nên cho hai kết quả khác nhau.
+1. `child.lambda("read")` returns a `Supplier<String>`. The lambda body does not run when `f` is created; it executes when `f.get()` is called.
+2. `this.name` in the lambda is `Child.name`, so it prints `Child`. The lambda has no separate `this` instance.
+3. `super.name()` in the lambda calls `Parent.name()`, so it prints `Parent`, not `Child`'s override or field.
+4. `prefix` and `action` are captured local/parameter variables; they are never reassigned after initialization, so they are **effectively final**.
+5. `calls` is a **field of Child**, which can be incremented when the lambda executes. The same `child` is used in both `get()` calls, so it prints 1 then 2. This is a sequential example; do not conclude that incrementing a field is thread-safe when multiple threads invoke it concurrently.
+6. In the anonymous class, `this.name` is the `Anonymous` field; `Child.this.name` explicitly targets the enclosing Child, producing two different values.
 
-Bài học quan trọng: lambda được tạo tại một lexical context và giữ liên hệ với context đó, chứ không mang theo một scope `this` độc lập kiểu anonymous class.
+Key lesson: a lambda is created in a lexical context and stays tied to that context rather than carrying an independent `this` scope like an anonymous class.
 
-## 6. Capture biến local: `final` và `effectively final`
+## 6. Capturing Local Variables: `final` and `effectively final`
 
-Một local variable hoặc method parameter được lambda dùng từ phạm vi ngoài phải **final** hoặc **effectively final**. "Effectively final" nghĩa là dù không viết từ khóa `final`, biến không bị gán lại sau lần gán hợp lệ theo quy tắc của Java và được definite assignment trước khi sử dụng.
+A local variable or method parameter used by a lambda from an outer scope must be **final** or **effectively final**. "Effectively final" means that even without writing the `final` keyword, the variable is not reassigned after a valid assignment according to Java rules and is definitely assigned before use.
 
-Ví dụ hợp lệ (đặt trong method hoặc class phù hợp):
+Valid example (placed inside a suitable method or class):
 
 ```java
 String prefix = "Hello";
 java.util.function.Function<String, String> greet =
         name -> prefix + ", " + name;
-// prefix không bị gán lại: effectively final.
+// prefix is never reassigned: effectively final.
 ```
 
-Ví dụ **cố ý không biên dịch**:
+Example **intentionally failing to compile**:
 
 ```java
 int next = 1;
 java.util.function.Supplier<Integer> supplier = () -> next;
-next++; // Lỗi: next không còn effectively final.
+next++; // Error: next is no longer effectively final.
 ```
 
-Không chỉ `next++` bên ngoài mà cố gắng `next++` **trong** lambda cũng vi phạm luật capture local. Quy tắc này liên quan đến **biến local**, không áp dụng y hệt cho field.
+Not only `next++` outside, but also attempting `next++` **inside** the lambda violates the local capture rule. This rule applies to **local variables**, not identically to fields.
 
-**Điều hay bị nhầm:** biến tham chiếu có thể effectively final nhưng **object nó trỏ đến vẫn mutable**:
+**Commonly confused point:** a reference variable can be effectively final while **the object it points to remains mutable**:
 
 ```java
 java.util.List<String> items = new java.util.ArrayList<>();
-Runnable addItem = () -> items.add("x");  // Hợp lệ.
-addItem.run();                             // items chứa "x".
-// items = new java.util.ArrayList<>();   // Nếu gán lại sẽ không hợp lệ.
+Runnable addItem = () -> items.add("x");  // Valid.
+addItem.run();                             // items contains "x".
+// items = new java.util.ArrayList<>();   // Reassigning would be invalid.
 ```
 
-Đây là code minh họa trong cùng một block method. Java hạn chế việc gán lại *biến tham chiếu* `items`, không biến toàn bộ `ArrayList` thành immutable. Thay đổi nội dung object qua tham chiếu có thể phát sinh side effect; khi chia sẻ giữa thread cần bảo đảm đồng bộ hoặc thiết kế immutable phù hợp.
+This is illustrative code inside the same method block. Java restricts reassigning the *reference variable* `items`, without making the `ArrayList` immutable. Mutating object contents through the reference can cause side effects; when shared across threads, ensure proper synchronization or immutable design.
 
-Cùng ý tưởng đó, `this.calls++` trong ví dụ chính hợp lệ vì `calls` là field. Khi callback chạy đồng thời, thao tác tăng không atomic và có thể race; cân nhắc loại bỏ shared mutable state, dùng `AtomicInteger` hay cơ chế đồng bộ khi mô hình thật đòi hỏi.
+By the same token, `this.calls++` in the main example is valid because `calls` is a field. When callbacks run concurrently, the increment is not atomic and can race; consider eliminating shared mutable state, using `AtomicInteger`, or adding synchronization when a real model requires it.
 
-### Capture và vòng lặp
+### Capture and Loops
 
-Biến đếm của vòng `for` thông thường thường bị cập nhật, nên không thể capture trực tiếp nếu nó không effectively final:
+A traditional `for` loop counter is normally updated, so it cannot be captured directly because it is not effectively final:
 
 ```java
 java.util.List<java.util.function.Supplier<Integer>> tasks =
         new java.util.ArrayList<>();
 for (int i = 0; i < 3; i++) {
-    int index = i;                // Biến mới cho mỗi lượt lặp.
-    tasks.add(() -> index);      // Hợp lệ: index effectively final.
+    int index = i;                // Fresh variable per iteration.
+    tasks.add(() -> index);      // Valid: index is effectively final.
 }
-// Khi gọi từng Supplier: lần lượt trả 0, 1, 2.
+// When calling each Supplier: returns 0, 1, 2 in turn.
 ```
 
-Dòng `tasks.add(() -> i)` trong vòng `for` trên sẽ không biên dịch vì `i` được tăng sau mỗi lượt. Đối với enhanced `for` (for-each), biến phần tử là biến riêng cho mỗi iteration và có thể capture nếu không bị gán lại.
+Writing `tasks.add(() -> i)` in the `for` loop above would fail to compile because `i` is incremented after each iteration. With an enhanced `for` (for-each) loop, the loop variable is a distinct variable per iteration and can be captured if not reassigned.
 
-## 7. Shadowing: trùng tên biến và field
+## 7. Shadowing: Colliding Variable and Field Names
 
-Lambda được ràng buộc theo lexical scope, nên không được tùy ý khai báo lại tên của một local/parameter đang còn hiệu lực trong phạm vi bao quanh.
+A lambda is bound to its lexical scope, so you cannot arbitrarily redeclare the name of a local/parameter still in scope in the enclosing context.
 
-Ví dụ **cố ý không biên dịch**:
+Example **intentionally failing to compile**:
 
 ```java
 String label = "outer";
 java.util.function.Supplier<String> invalid = () -> {
-    String label = "inner"; // Lỗi: trùng local name của scope ngoài.
+    String label = "inner"; // Error: collides with outer scope local name.
     return label;
 };
 ```
 
-Đối với lambda parameter cũng có vấn đề tương tự: một `Function<String, String>` khai báo parameter cùng tên với local variable đang trong scope sẽ gây lỗi biên dịch.
+The same issue applies to lambda parameters: a `Function<String, String>` declaring a parameter with the same name as a local variable in scope causes a compilation error.
 
-Ngược lại, field của class có thể bị **che (shadow)** bởi local/parameter. Dùng `this.field` để ghi rõ muốn field nào:
+Conversely, a class field can be **shadowed** by a local/parameter. Use `this.field` to explicitly indicate the field:
 
 ```java
 class NamePrinter {
@@ -250,18 +250,18 @@ class NamePrinter {
 
     java.util.function.Function<String, String> format() {
         return label -> this.label + ":" + label;
-        // this.label là field; label là lambda parameter.
+        // this.label is the field; label is the lambda parameter.
     }
 }
 ```
 
-Đoạn code này là class hợp lệ nhưng không có `main`; nếu dùng `new NamePrinter().format().apply("input")`, kết quả là `field:input`.
+This snippet is a valid class without `main`; calling `new NamePrinter().format().apply("input")` yields `field:input`.
 
-Hãy ưu tiên tên biến dễ hiểu, và khi có field bị shadow nên viết `this.field` rõ ràng. Đừng đổi anonymous class thành lambda chỉ để ngắn hơn nếu thay đổi đó kéo theo ý nghĩa khác của các tên chưa qualifier.
+Prefer clear variable names, and when a field is shadowed, write `this.field` explicitly. Do not convert an anonymous class to a lambda just to make it shorter if doing so alters the meaning of unqualified names.
 
-## 8. Static context và scope lồng nhau
+## 8. Static Contexts and Nested Scopes
 
-Ở static method không có enclosing instance của class:
+In a static method, there is no enclosing class instance:
 
 ```java
 class StaticExample {
@@ -269,66 +269,66 @@ class StaticExample {
 
     static java.util.function.Supplier<String> legal() {
         String value = "local";
-        return () -> value; // Hợp lệ: capture local effectively final.
+        return () -> value; // Valid: captures effectively final local.
     }
 
     // static java.util.function.Supplier<String> invalid() {
-    //     return () -> this.title; // Lỗi: this không có trong static context.
+    //     return () -> this.title; // Error: this does not exist in static context.
     // }
 }
 ```
 
-Trong instance context, lambda lồng trong lambda vẫn dùng `this` của class bao quanh, trừ khi lexical context nằm bên trong một class khác (chẳng hạn anonymous/local/inner class). Khi class lồng nhau hợp lệ, `Outer.this` cho phép yêu cầu rõ instance outer.
+In an instance context, a lambda nested inside another lambda still uses the `this` of the enclosing class, unless the lexical context lies inside another class (such as an anonymous/local/inner class). When nested classes are present and valid, `Outer.this` explicitly requests the outer instance.
 
-`super` cũng phụ thuộc lexical context: lambda trong một instance method của subclass có thể dùng `super.method()`; đưa đoạn đó vào static method không khiến `super` tự xuất hiện.
+`super` also depends on lexical context: a lambda inside a subclass instance method can use `super.method()`; moving that code into a static method does not magically make `super` available.
 
-## 9. Lambda, method reference và thiết kế callback
+## 9. Lambdas, Method References, and Callback Design
 
-Trong instance context, khi mục đích là chuyển lời gọi một instance method thành callback, bạn có thể dùng:
+In an instance context, when the goal is to turn an instance method call into a callback, you can use:
 
 ```java
 Runnable a = () -> this.refresh();
 Runnable b = this::refresh;
 ```
 
-Đây là **minh họa** bên trong một class có instance method `void refresh()`. Hai cách biểu đạt cùng việc gọi `refresh` trên enclosing instance cho tình huống này. Method reference thường gọn khi chỉ muốn ủy quyền một method có sẵn; lambda hữu ích khi cần nhiều câu lệnh hoặc logic trung gian.
+This is an **illustration** inside a class having an instance method `void refresh()`. Both expressions achieve the same invocation of `refresh` on the enclosing instance in this case. Method references are often cleaner when simply delegating to an existing method; lambdas are useful when multiple statements or intermediate logic are required.
 
-Khi thiết kế callback:
+When designing callbacks:
 
-- Đừng dựa vào `lambda.getClass().getName()` để nhận diện nghiệp vụ; lớp/identity runtime của lambda không phải hợp đồng đáng phụ thuộc.
-- Đừng dùng reference equality hay khóa đồng bộ trên object lambda để biểu diễn danh tính công việc, vì runtime có thể tái sử dụng instance.
-- Nếu callback giữ `this`, hãy nghĩ tới vòng đời: callback đăng ký vào đối tượng sống lâu có thể khiến enclosing object khó được GC cho tới khi callback được gỡ.
-- Nếu callback sửa field/object được capture, cần xem có gọi đồng thời hay không. **Effectively final không có nghĩa là thread-safe**.
-- Với code dễ đọc, ưu tiên giữ explicit `this` khi có nguy cơ trùng tên; không ép mọi anonymous class thành lambda nếu class body riêng là chủ ý.
+- Do not rely on `lambda.getClass().getName()` to identify business logic; the runtime class/identity of a lambda is not a reliable contract.
+- Do not use reference equality or synchronize on a lambda object to represent task identity, because the runtime may reuse instances.
+- If a callback captures `this`, think about object lifetime: a callback registered on a long-lived service can keep the enclosing object from being garbage-collected until the callback is unregistered.
+- If a callback mutates captured fields/objects, check whether concurrent calls can happen. **Effectively final does not mean thread-safe**.
+- For readability, prefer explicit `this` when name collisions are possible; do not force every anonymous class into a lambda when a dedicated class body is intentional.
 
-## 10. Những lỗi hiểu nhầm phổ biến
+## 10. Common Misconceptions
 
-| Khẳng định sai | Cách hiểu đúng |
+| Incorrect Claim | Correct Understanding |
 | --- | --- |
-| "Mỗi lambda tạo ra một object mới nên `this` là object đó." | `this` trong thân lambda là lexical enclosing instance; không được dựa vào identity của object functional-interface lúc chạy. |
-| "Lambda là anonymous class viết tắt, nên mọi `this`/`super` giống nhau." | Ngữ nghĩa `this`/`super` khác, cần kiểm tra khi refactor. |
-| "Effectively final nghĩa là object immutable." | Chỉ hạn chế gán lại biến local/parameter được capture; state của object có thể thay đổi. |
-| "Có thể capture `i` trong `for (int i=...; i++)` trực tiếp." | Biến `i` bị tăng, không effectively final; tạo biến riêng mỗi lượt. |
-| "Lambda được gọi ở đâu thì `this` là object gọi nó." | `this` cố định theo lexical context lúc khai báo, không theo caller lúc thực thi. |
-| "Có thể dùng `this` và `super` trong lambda ở static method." | Static context không có enclosing instance để dùng các biểu thức instance đó. |
-| "Field tăng được trong lambda tức là an toàn đa luồng." | Mutable field vẫn có thể có race condition. |
+| "Every lambda creates a new object, so `this` is that object." | `this` inside a lambda body is the lexically enclosing instance; never rely on the runtime identity of the functional-interface object. |
+| "A lambda is shorthand for an anonymous class, so all `this`/`super` behave the same." | `this`/`super` semantics differ and must be checked when refactoring. |
+| "Effectively final means the object is immutable." | Only reassignment of the captured local/parameter variable is restricted; the object's state may still change. |
+| "You can directly capture `i` in `for (int i=...; i++)`." | `i` is incremented, so it is not effectively final; create a separate variable per iteration. |
+| "Wherever a lambda is invoked, `this` becomes the caller object." | `this` is fixed by the lexical context at declaration time, not the caller at execution time. |
+| "You can use `this` and `super` inside a lambda in a static method." | A static context has no enclosing instance for those instance expressions. |
+| "A field incremented in a lambda is thread-safe." | Mutable fields can still suffer from race conditions. |
 
-## 11. Tình huống áp dụng và tự kiểm tra
+## 11. Applied Scenarios and Self-Check
 
-**Tình huống 1:** Trong `UserService`, bạn dùng `users.forEach(user -> this.audit(user))`. `this` là instance `UserService` chứa lambda, không phải `user`. Nếu bạn muốn hành vi trên từng `user`, phải gọi qua chính đối tượng `user` hoặc method phù hợp.
+**Scenario 1:** In `UserService`, you write `users.forEach(user -> this.audit(user))`. `this` is the `UserService` instance containing the lambda, not `user`. If you want behavior on each `user`, invoke it on the `user` object itself or an appropriate method.
 
-**Tình huống 2:** Bạn thay một anonymous `Runnable` đang dùng `this.toString()` bằng `() -> this.toString()`. Trước đây `this` là anonymous `Runnable`; sau đó là instance của enclosing class. Cần rà soát tác dụng quan sát được trước khi đổi.
+**Scenario 2:** You replace an anonymous `Runnable` that uses `this.toString()` with `() -> this.toString()`. Previously `this` was the anonymous `Runnable`; afterward it is the enclosing class instance. Review any observable effect before making the change.
 
-**Tình huống 3:** Trong `Child extends Parent`, lambda gọi `super.validate()`. Đây là lời gọi theo ngữ cảnh của Child tới superclass thích hợp, không phải một superclass của functional interface.
+**Scenario 3:** Inside `Child extends Parent`, a lambda calls `super.validate()`. This is a call in Child's context to the appropriate superclass, not to a superclass of the functional interface.
 
-**Tình huống 4:** Một method trả callback capture local `message`; method kết thúc rồi callback mới chạy. Việc này hợp lệ nếu `message` definite assigned và effectively final. Callback có thể tiếp tục dùng giá trị capture; không tự động làm biến local trở thành biến có thể gán lại.
+**Scenario 4:** A method returns a callback capturing local `message`; the method finishes before the callback runs. This is valid as long as `message` is definitely assigned and effectively final. The callback can continue using the captured value; it does not turn the local variable into a reassignable variable.
 
-**Tình huống 5:** Đối tượng `this` bị giữ bởi một listener đã đăng ký vào dịch vụ sống lâu. Hãy xác định ai sở hữu listener, khi nào đăng ký/hủy đăng ký, và liệu có thể dùng callback chỉ giữ dữ liệu cần thiết thay vì toàn bộ object.
+**Scenario 5:** `this` is retained by a listener registered with a long-lived service. Identify who owns the listener, when it is registered/unregistered, and whether a callback capturing only the needed data can replace capturing the entire object.
 
-## 12. Kết luận và tài liệu tham khảo
+## 12. Conclusion and References
 
-Trong lambda Java 8, **`this` và `super` mang ý nghĩa của lexical context bao quanh**, còn các local được capture phải là `final` hoặc `effectively final`. Đây là nền tảng vẫn áp dụng với Java hiện đại khi dùng Stream, event handler, async callback, dependency injection hoặc functional interface.
+In Java 8 lambdas, **`this` and `super` carry the meaning of the enclosing lexical context**, and captured locals must be `final` or `effectively final`. This foundation remains applicable in modern Java when working with Streams, event handlers, async callbacks, dependency injection, or functional interfaces.
 
-Nhớ ba câu hỏi trước khi refactor: **(1)** `this`/`super` thực sự trỏ tới class/instance nào? **(2)** biến được capture có hợp lệ và có state thay đổi không? **(3)** callback được gọi ở đâu, khi nào và có chia sẻ state giữa các thread không?
+Remember three questions before refactoring: **(1)** Which class/instance do `this`/`super` actually point to? **(2)** Are captured variables valid and do they hold mutable state? **(3)** Where and when is the callback called, and is state shared across threads?
 
-Nguồn đặc tả: [Java Language Specification, §15.27 Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27), đặc biệt §15.27.2 về lexical context và capture; [JLS §4.12.4: final variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.4). Các quy tắc được trình bày là ngữ nghĩa ổn định của Java, không sử dụng API đã bị loại bỏ.
+Specification references: [Java Language Specification, §15.27 Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27), especially §15.27.2 on lexical context and capture; [JLS §4.12.4: final variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.4). The rules presented are stable Java semantics and do not use deprecated APIs.

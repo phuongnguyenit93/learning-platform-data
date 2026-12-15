@@ -1,103 +1,103 @@
-# Xác minh ứng dụng chạy bằng API công khai sau khi bỏ ngoại lệ không cần thiết
+# Verifying the Application Runs Using Public APIs After Removing Unnecessary Exceptions
 
-Khi ứng dụng được nâng lên JDK hiện đại, các tùy chọn như `--add-exports`, `--add-opens` và `--add-reads` đôi khi vẫn còn trong script khởi chạy từ giai đoạn migration. Một số tùy chọn là workaround hợp lý trong thời gian chuyển đổi, nhưng nếu giữ lại mà không biết lý do, chúng có thể che giấu dependency vào JDK internal API hoặc mở quyền truy cập rộng hơn mức ứng dụng cần.
+When upgrading an application to a modern JDK, options such as `--add-exports`, `--add-opens`, and `--add-reads` sometimes linger in launch scripts from the migration phase. Some options are reasonable workarounds during transition, yet if kept without knowing why, they can conceal dependencies on JDK internal APIs or open access permissions more broadly than the application needs.
 
-Mục tiêu của việc xác minh là chứng minh ứng dụng và thư viện của nó hoạt động với API được hỗ trợ, sau khi bỏ từng ngoại lệ không còn cần thiết. Hãy kết hợp phân tích bytecode bằng `jdeps`, rà soát reflection và JVM flags, rồi chạy build/test/integration test trên đúng JDK mục tiêu mà không có các workaround đã loại bỏ.
+The goal of verification is to prove the application and its libraries operate using supported APIs after removing every unnecessary exception. Combine bytecode analysis via `jdeps`, auditing reflection and JVM flags, and running builds, unit tests, and integration tests on the exact target JDK without the removed workarounds.
 
-## 1. Phân biệt public Java API với class có modifier `public`
+## 1. Distinguishing public Java APIs from classes with the `public` modifier
 
-Một class có modifier `public` chưa chắc là API công khai được Java SE bảo đảm. Ví dụ, class trong package `sun.*` hoặc `jdk.internal.*` có thể nhìn thấy được trong một cấu hình module cụ thể, nhưng đó vẫn là JDK internal API. Nhà phát triển không nên phụ thuộc vào nó như phụ thuộc vào API được mô tả trong Java SE API Specification.
+A class with the `public` modifier is not necessarily a public API guaranteed by Java SE. For example, classes in `sun.*` or `jdk.internal.*` packages may be visible under a specific module configuration, yet they remain JDK internal APIs. Developers should not depend on them the way they depend on APIs described in the Java SE API Specification.
 
-Khi đánh giá một API, hãy kiểm tra cả ba điều:
+When evaluating an API, verify all three conditions:
 
-1. **Package và module:** package có thuộc module được hỗ trợ và được export cho ứng dụng không?
-2. **Tài liệu API:** kiểu và phương thức có được mô tả trong Java SE API hoặc tài liệu công khai, có cam kết tương thích phù hợp không?
-3. **Cách truy cập:** ứng dụng đang gọi public API bình thường hay đang dùng reflection để truy cập implementation detail/private member?
+1. **Package and module:** does the package belong to a supported module and is it exported to the application?
+2. **API documentation:** are the types and methods described in the Java SE API or official public documentation with an appropriate compatibility commitment?
+3. **Access method:** is the application calling a normal public API or using reflection to access implementation details/private members?
 
-Ví dụ `java.util.Base64` là API công khai của Java SE. Ngược lại, việc có thể truy cập một class `sun.*` nhờ `--add-exports` không biến class đó thành Java SE API.
+For instance, `java.util.Base64` is a public Java SE API. Conversely, being able to access a `sun.*` class via `--add-exports` does not turn that class into a Java SE API.
 
-## 2. Lập danh sách tất cả ngoại lệ module đang được sử dụng
+## 2. Listing all module exceptions currently in use
 
-Trước khi thay đổi, tìm mọi nơi có thể truyền JVM options:
+Before making changes, check every place capable of passing JVM options:
 
-- Script chạy ứng dụng như `.bat`, `.ps1`, `.sh`.
-- Dockerfile, image entrypoint, Kubernetes manifest và cấu hình container.
-- Service manager, systemd unit, Windows service wrapper và CI/CD variables.
-- IDE run configuration, application server và test runner.
-- Biến môi trường `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` và `_JAVA_OPTIONS`.
-- Cấu hình build/test truyền JVM arguments cho forked process.
+- Application launch scripts such as `.bat`, `.ps1`, `.sh`.
+- Dockerfiles, image entrypoints, Kubernetes manifests, and container configurations.
+- Service managers, systemd units, Windows service wrappers, and CI/CD variables.
+- IDE run configurations, application servers, and test runners.
+- Environment variables `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, and `_JAVA_OPTIONS`.
+- Build/test configurations passing JVM arguments to forked processes.
 
-Tìm các tùy chọn thường dùng làm workaround:
+Look for options commonly used as workarounds:
 
-| Tùy chọn | Mục đích | Câu hỏi khi audit |
+| Option | Purpose | Audit Question |
 | --- | --- | --- |
-| `--add-reads` | Bổ sung readability giữa các module. | Dependency nào cần cạnh đọc này? Có thể khai báo `requires` hoặc đóng gói dependency đúng module path không? |
-| `--add-exports` | Export package cho module khác ở compile/runtime. | Package đó có phải API được hỗ trợ không? Có thể thay bằng API công khai không? |
-| `--add-opens` | Cho phép deep reflection vào package ở runtime. | Framework nào cần reflection, trên package nào, và có thể dùng qualified `opens` không? |
-| `--illegal-access` | Tùy chọn tương thích cũ cho truy cập nội bộ JDK. | Có đang dựa vào một tùy chọn đã mất tác dụng không? |
+| `--add-reads` | Supplements readability between modules. | Which dependency needs this read edge? Can `requires` be declared or the dependency packaged on the module path properly? |
+| `--add-exports` | Exports a package to another module at compile/runtime. | Is that package a supported API? Can it be replaced with a public API? |
+| `--add-opens` | Permits deep reflection into a package at runtime. | Which framework needs reflection, on which package, and can qualified `opens` be used? |
+| `--illegal-access` | Legacy compatibility option for JDK internal access. | Are we relying on an option that no longer has effect? |
 
-Ghi lại từng option cùng module nguồn, package, target module, thư viện liên quan và người chịu trách nhiệm. Đừng xóa hàng loạt trước khi hiểu lý do nó được thêm vào.
+Record each option alongside its source module, package, target module, related library, and responsible owner. Do not delete them in bulk before understanding why each was added.
 
-## 3. Dùng `jdeps --jdk-internals` để tìm tham chiếu JDK nội bộ
+## 3. Using `jdeps --jdk-internals` to find internal JDK references
 
-`jdeps` là công cụ phân tích dependency ở cấp class và module, đi kèm JDK. Tùy chọn `--jdk-internals` báo cáo các tham chiếu tới JDK internal API có thể phát hiện trong bytecode.
+`jdeps` is a class-level and module-level dependency analysis tool included with the JDK. The `--jdk-internals` option reports references to JDK internal APIs detectable in bytecode.
 
-Với ứng dụng chạy trên classpath và thư viện trong thư mục `lib`:
+For applications running on the classpath with libraries in `lib`:
 
 ```powershell
 jdeps --jdk-internals --recursive --class-path "lib/*" app.jar
 ```
 
-Với ứng dụng modular nằm trên module path:
+For modular applications on the module path:
 
 ```powershell
 jdeps --jdk-internals --recursive --module-path mods --module com.example.app
 ```
 
-Nếu ứng dụng phát hành multi-release JAR, chỉ định phiên bản runtime cần phân tích bằng `--multi-release` để công cụ xét đúng các class version tương ứng:
+If the application publishes a multi-release JAR, specify the runtime version to analyze with `--multi-release` so the tool inspects the matching class versions:
 
 ```powershell
 jdeps --jdk-internals --multi-release 17 --class-path "lib/*" app.jar
 ```
 
-Thay `17` bằng phiên bản Java mục tiêu của sản phẩm. Dùng cùng JDK toolchain với môi trường kiểm thử hoặc một JDK tương thích có hỗ trợ phân tích class version đó.
+Replace `17` with the product's target Java version. Use the same JDK toolchain as the test environment or a compatible JDK capable of analyzing that class version.
 
-Kết quả có thể chỉ ra class nào tham chiếu package nội bộ và gợi ý API thay thế khi có. Hãy phân tích cả dependency trực tiếp lẫn thư viện bên thứ ba; ứng dụng có thể không gọi internal API trực tiếp nhưng một thư viện cũ vẫn có thể làm điều đó.
+The output can point out which class references an internal package and suggest replacement APIs when available. Analyze both direct dependencies and third-party libraries; the application might not call internal APIs directly, yet an older library still could.
 
-`jdeps` là bước rà soát tĩnh, không phải chứng minh đầy đủ rằng không còn truy cập nội bộ. Nó không thể phát hiện chắc chắn mọi trường hợp reflection được dựng từ tên class dạng chuỗi, class được sinh động lúc chạy, native code hoặc hành vi của agent/framework. Vì vậy, kết quả không có cảnh báo là tín hiệu tốt, nhưng vẫn phải kiểm thử runtime.
+`jdeps` is a static screening step, not complete proof that no internal accesses remain. It cannot reliably detect every case of reflection built from string class names, classes generated dynamically at runtime, native code, or agent/framework behavior. Therefore, an output with no warnings is a good sign, yet runtime testing is still required.
 
-## 4. Phân tích module dependency và descriptor
+## 4. Analyzing module dependencies and descriptors
 
-Với ứng dụng modular, dùng `jdeps --check` để xem module descriptor, dependency và các cảnh báo liên quan:
+For modular applications, use `jdeps --check` to inspect module descriptors, dependencies, and related warnings:
 
 ```powershell
 jdeps --check com.example.app --module-path mods
 ```
 
-Lệnh này hỗ trợ kiểm tra cấu hình module của ứng dụng. Kết hợp với `jdeps --jdk-internals` để tìm internal API; hai lệnh trả lời hai câu hỏi khác nhau:
+This command helps verify the application's module configuration. Combine it with `jdeps --jdk-internals` to look for internal APIs; the two commands answer different questions:
 
-- `--check`: module dependency và descriptor có phù hợp với các module được resolve không?
-- `--jdk-internals`: bytecode có tham chiếu tới JDK internal API không?
+- `--check`: do module dependencies and descriptors match the resolved modules?
+- `--jdk-internals`: does bytecode reference JDK internal APIs?
 
-Đọc lại `module-info.java` và chỉ khai báo dependency mà module thực sự sử dụng. `requires transitive` chỉ nên dùng khi API public của module hiện tại làm lộ kiểu từ dependency đó cho consumer. Tránh thêm `requires` chỉ để làm cho một lỗi runtime biến mất mà không hiểu quan hệ module.
+Re-read `module-info.java` and declare only dependencies the module actually uses. `requires transitive` should be used only when the current module's public API exposes types from that dependency to consumers. Avoid adding `requires` merely to silence a runtime error without understanding module relationships.
 
-## 5. Rà soát API deprecated riêng với internal API
+## 5. Auditing deprecated APIs separately from internal APIs
 
-API deprecated và JDK internal API là hai nhóm khác nhau. Một API Java SE có thể được đánh dấu deprecated nhưng vẫn là API công khai; ngược lại, một API internal có thể chưa deprecated nhưng vẫn không được bảo đảm tương thích.
+Deprecated APIs and JDK internal APIs are two distinct groups. A Java SE API can be marked deprecated while remaining a public API; conversely, an internal API may not be marked deprecated yet still carry no compatibility guarantee.
 
-Dùng `jdeprscan` để rà soát việc sử dụng API deprecated:
+Use `jdeprscan` to audit deprecated API usage:
 
 ```powershell
 jdeprscan --release 17 --class-path "lib/*" app.jar
 ```
 
-Thay `17` bằng release mục tiêu. Kết quả này bổ sung cho `jdeps --jdk-internals`; không dùng nó thay thế việc tìm internal API. Với cảnh báo deprecated, đọc tài liệu API để biết API có bị đánh dấu for removal hay có phương án thay thế nào được khuyến nghị.
+Replace `17` with the target release. This output complements `jdeps --jdk-internals`; do not use it as a substitute for finding internal APIs. For deprecation warnings, read the API documentation to check whether the API is marked for removal or what recommended alternative exists.
 
-## 6. Kiểm tra reflection và truy cập động
+## 6. Checking reflection and dynamic accesses
 
-`jdeps` chủ yếu phân tích tham chiếu có thể nhận diện trong bytecode. Reflection có thể giấu tên class hoặc package trong chuỗi, cấu hình XML/JSON, annotation, file service hoặc metadata của framework.
+`jdeps` primarily analyzes references identifiable in bytecode. Reflection can hide class or package names inside strings, XML/JSON configurations, annotations, service files, or framework metadata.
 
-Rà soát các điểm thường gặp:
+Audit common patterns:
 
 ```java
 Class.forName(className);
@@ -107,31 +107,31 @@ method.trySetAccessible();
 MethodHandles.privateLookupIn(targetType, lookup);
 ```
 
-Các API trên không mặc định là sai. Chúng trở thành vấn đề khi code cần vượt qua ranh giới module để truy cập implementation detail hoặc thành viên không được mở.
+These APIs are not wrong by default. They become an issue when code needs to cross module boundaries to access implementation details or unopened members.
 
-Hãy kiểm tra:
+Check:
 
-- Tên class/package có thuộc JDK internal package như `sun.*` hoặc `jdk.internal.*` không?
-- Framework có dùng `setAccessible(true)` để truy cập private field của JDK class không?
-- `privateLookupIn` có cần package được mở cho module caller không?
-- Framework có phiên bản mới dùng public API hoặc module descriptor rõ ràng không?
-- Cấu hình serializer/ORM có thể chuyển sang constructor, accessor hoặc adapter công khai không?
+- Do class/package names belong to JDK internal packages like `sun.*` or `jdk.internal.*`?
+- Does a framework use `setAccessible(true)` to access private fields of JDK classes?
+- Does `privateLookupIn` require the package to be open to the caller module?
+- Does the framework have a newer version using public APIs or explicit module descriptors?
+- Can serializer/ORM configurations switch to public constructors, accessors, or adapters?
 
-`trySetAccessible()` trả `false` khi quyền truy cập không thể được bật; đừng bỏ qua giá trị này rồi giả định reflection đã thành công. Với `setAccessible(true)`, truy cập sâu bị module system chặn có thể ném `InaccessibleObjectException`.
+`trySetAccessible()` returns `false` when access cannot be enabled; do not ignore this value and assume reflection succeeded. With `setAccessible(true)`, deep access blocked by the module system can throw `InaccessibleObjectException`.
 
-## 7. Thay internal API bằng API được hỗ trợ
+## 7. Replacing internal APIs with supported APIs
 
-Không có một API thay thế chung cho mọi JDK internal API. Hãy chọn theo chức năng thực sự mà ứng dụng cần:
+There is no single universal replacement API for every JDK internal API. Choose according to the actual capability the application needs:
 
-| Phụ thuộc cũ | Hướng thay thế |
+| Legacy Dependency | Replacement Direction |
 | --- | --- |
-| `sun.misc.BASE64Encoder` hoặc `sun.misc.BASE64Decoder` | `java.util.Base64` với encoder/decoder phù hợp. |
-| Truy cập file qua class trong `sun.nio.*` | Dùng `java.nio.file.Path`, `Files`, `FileSystem` và các API NIO công khai. |
-| Dùng `sun.misc.Unsafe` cho thao tác kiểu dữ liệu/atomic được hỗ trợ | Xem xét `VarHandle`, `ByteBuffer` hoặc API Java SE phù hợp; không giả định có thay thế drop-in cho mọi khả năng của `Unsafe`. |
-| Reflection vào private field của JDK collection/date/time | Dùng public accessor, constructor, factory hoặc API chuyển đổi được tài liệu hóa. |
-| Dựa vào implementation class cụ thể của JDK | Dựa vào interface/API công khai như `List`, `Map`, `Path`, `ExecutorService`. |
+| `sun.misc.BASE64Encoder` or `sun.misc.BASE64Decoder` | `java.util.Base64` with the appropriate encoder/decoder. |
+| File access via classes in `sun.nio.*` | Use `java.nio.file.Path`, `Files`, `FileSystem`, and public NIO APIs. |
+| Using `sun.misc.Unsafe` for supported data-type/atomic operations | Evaluate `VarHandle`, `ByteBuffer`, or suitable Java SE APIs; do not assume a drop-in replacement exists for every `Unsafe` capability. |
+| Reflection into private fields of JDK collection/date/time classes | Use public accessors, constructors, factories, or documented conversion APIs. |
+| Relying on concrete JDK implementation classes | Rely on public interfaces/APIs such as `List`, `Map`, `Path`, `ExecutorService`. |
 
-Ví dụ thay Base64 cũ bằng Java SE API:
+Example replacing legacy Base64 with the Java SE API:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -150,11 +150,11 @@ class Base64Example {
 }
 ```
 
-Đừng thay một internal API bằng một API khác chỉ vì API mới cũng public trong một package nội bộ. Xác nhận package và kiểu được mô tả trong Java SE API hoặc tài liệu chính thức của nhà cung cấp thư viện.
+Do not replace one internal API with another simply because the new API also happens to be public inside an internal package. Verify the package and type are described in the Java SE API or official vendor documentation.
 
-## 8. Phân biệt quyền mở package của ứng dụng với việc truy cập JDK internals
+## 8. Distinguishing application package opening from accessing JDK internals
 
-Không phải mọi `--add-opens` đều có nghĩa ứng dụng đang dùng JDK internal API. Framework có thể cần reflection vào model do chính ứng dụng sở hữu. Ví dụ module ứng dụng có thể mở package model có chọn lọc cho module serializer:
+Not every `--add-opens` means the application uses JDK internal APIs. A framework may need reflection into models owned by the application itself. For example, an application module can selectively open its model package to a serializer module:
 
 ```java
 module com.example.app {
@@ -165,121 +165,121 @@ module com.example.app {
 }
 ```
 
-Đây là quyền mở package của ứng dụng cho framework đã biết; nó khác với mở `java.base/java.lang` hoặc `java.base/java.util` cho mọi code trên classpath. Nếu framework nằm trên classpath trong giai đoạn migration, `--add-opens com.example.app/com.example.app.model=ALL-UNNAMED` có thể là cầu nối tạm thời. Khi framework trở thành named module, thu hẹp quyền sang tên module cụ thể.
+This is opening an application package to a known framework; it differs from opening `java.base/java.lang` or `java.base/java.util` to all code on the classpath. If the framework resides on the classpath during migration, `--add-opens com.example.app/com.example.app.model=ALL-UNNAMED` can serve as a temporary bridge. Once the framework becomes a named module, narrow the permission to that specific module name.
 
-Nếu mục tiêu là ứng dụng chỉ dùng public API, hãy bỏ các quyền mở vào package JDK nội bộ. Giữ một qualified `opens` vào package model của chính ứng dụng khi framework thực sự cần deep reflection có thể vẫn là thiết kế hợp lệ; ghi rõ lý do và phạm vi quyền đó.
+If the goal is for the application to use only public APIs, remove permissions opening internal JDK packages. Keeping a qualified `opens` on the application's own model package when a framework genuinely needs deep reflection can remain a valid design; document the reason and scope of that permission.
 
-## 9. Bỏ workaround theo từng bước có thể kiểm soát
+## 9. Removing workarounds in controlled steps
 
-Thực hiện migration trong nhánh thay đổi có thể review và chạy test sau mỗi bước:
+Perform migration in a reviewable change branch and run tests after each step:
 
-1. **Chụp baseline:** lưu JVM flags hiện tại, kết quả build/test, startup log và các luồng nghiệp vụ quan trọng.
-2. **Chạy phân tích tĩnh:** chạy `jdeps --jdk-internals` trên app và dependency; chạy `jdeprscan` riêng nếu cần rà deprecated API.
-3. **Phân loại từng flag:** xác định flag đang mở package JDK, package ứng dụng hay tạo readability cho dependency classpath.
-4. **Nâng thư viện:** cập nhật framework/driver/serializer có hỗ trợ JDK mục tiêu và module system.
-5. **Thay API nội bộ:** sửa code sang API công khai, kiểm tra hành vi tương đương và các khác biệt dữ liệu.
-6. **Gỡ từng flag:** bỏ một nhóm workaround, chạy test và xác nhận lỗi nếu có; không xóa toàn bộ flags cùng lúc.
-7. **Kiểm thử không workaround:** chạy đúng artifact với JVM flags đã loại bỏ, trên JDK mục tiêu.
-8. **Rà lại cấu hình triển khai:** xác nhận không có biến môi trường hoặc wrapper tự thêm lại flags.
-9. **Ghi nhận phần còn lại:** với ngoại lệ thật sự cần thiết, ghi module nguồn, package, target, lý do, owner và kế hoạch loại bỏ.
+1. **Capture a baseline:** save current JVM flags, build/test results, startup logs, and critical business flows.
+2. **Run static analysis:** run `jdeps --jdk-internals` on the app and dependencies; run `jdeprscan` separately if auditing deprecated APIs.
+3. **Classify each flag:** identify whether a flag opens a JDK package, an application package, or grants readability to classpath dependencies.
+4. **Upgrade libraries:** update frameworks/drivers/serializers that support the target JDK and module system.
+5. **Replace internal APIs:** update code to public APIs, verifying equivalent behavior and data differences.
+6. **Remove flags incrementally:** remove one group of workarounds, run tests, and inspect any failures; do not delete all flags at once.
+7. **Test without workarounds:** run the exact artifact with removed JVM flags on the target JDK.
+8. **Re-audit deployment config:** confirm no environment variable or wrapper silently injects flags back.
+9. **Document remaining items:** for genuinely necessary exceptions, record source module, package, target, reason, owner, and removal plan.
 
-Khi một flag bị bỏ làm ứng dụng lỗi, stack trace và module/package trong lỗi sẽ giúp xác định dependency còn lại. Không khôi phục ngay một quyền `ALL-UNNAMED` rộng; hãy xác định consumer cụ thể và chọn `requires`, `exports` hoặc `opens` đúng loại.
+When removing a flag breaks the application, the stack trace and module/package in the error help identify the remaining dependency. Do not immediately restore a broad `ALL-UNNAMED` permission; identify the specific consumer and choose the right `requires`, `exports`, or `opens`.
 
-## 10. Chạy ứng dụng trên JDK mục tiêu mà không có ngoại lệ
+## 10. Running the application on the target JDK without exceptions
 
-Tạo một cấu hình kiểm thử sạch, bỏ các tùy chọn đã xác định là không cần thiết. Ví dụ ứng dụng trên classpath:
+Create a clean test configuration omitting options determined to be unnecessary. Example classpath application:
 
 ```powershell
 java --class-path "app.jar;lib/*" com.example.Main
 ```
 
-Ứng dụng modular:
+Modular application:
 
 ```powershell
 java --module-path mods -m com.example.app/com.example.app.Main
 ```
 
-Các lệnh trên minh họa cách khởi chạy không kèm `--add-reads`, `--add-exports` hoặc `--add-opens`. Thay đường dẫn và main class theo ứng dụng. Nếu môi trường production có JVM options hợp lệ khác như heap size, GC hoặc system property nghiệp vụ, giữ chúng nhất quán giữa baseline và lượt xác minh.
+These commands illustrate launching without `--add-reads`, `--add-exports`, or `--add-opens`. Substitute paths and main class according to your application. If production has other valid JVM options such as heap size, GC, or business system properties, keep them consistent between baseline and verification runs.
 
-Kiểm tra các nguồn option ngầm:
+Check implicit option sources:
 
-- `JDK_JAVA_OPTIONS` được launcher `java` thêm vào command line.
-- `JAVA_TOOL_OPTIONS` được JVM đọc khi khởi tạo.
-- `_JAVA_OPTIONS` là biến được một số bản phân phối JVM hỗ trợ; kiểm tra nếu môi trường đang dùng.
-- Wrapper/service/container có thể nối thêm flags dù script ứng dụng không thể hiện.
+- `JDK_JAVA_OPTIONS` is prepended to the command line by the `java` launcher.
+- `JAVA_TOOL_OPTIONS` is read by the JVM at initialization.
+- `_JAVA_OPTIONS` is supported by certain JVM distributions; check if your environment uses it.
+- Wrappers/services/containers may append flags even when the application script does not show them.
 
-Không dùng `--illegal-access=deny` làm phép thử trên JDK hiện đại. Từ Java 17, `--illegal-access` không còn khôi phục cơ chế truy cập cũ và không phải công cụ xác minh. Hãy chạy thực sự mà không có flag này và không có các quyền mở/export cần loại bỏ.
+Do not use `--illegal-access=deny` as a test on modern JDKs. As of Java 17, `--illegal-access` no longer restores the old access mechanism and is not a verification tool. Run genuinely without this flag and without the open/export permissions slated for removal.
 
-## 11. Kiểm thử đủ các đường chạy, không chỉ startup
+## 11. Testing all execution paths, not just startup
 
-Ứng dụng có thể khởi động thành công nhưng chỉ lỗi khi một tính năng hiếm dùng thực hiện reflection. Bộ kiểm thử nên bao gồm:
+An application can start up cleanly yet fail when a rarely used feature performs reflection. The test suite should include:
 
-- Startup, shutdown và health check.
-- Serialization/deserialization của mọi loại model quan trọng.
-- ORM mapping, proxy generation, dependency injection và annotation processing runtime nếu có.
-- Logging, monitoring, metrics, tracing và agent/APM.
-- Plugin loading, `ServiceLoader` và extension module.
-- Các đường code chỉ chạy theo môi trường production hoặc theo cấu hình bảo mật.
-- Integration test với database, message broker, filesystem và các dịch vụ liên quan.
+- Startup, shutdown, and health checks.
+- Serialization/deserialization of every important model type.
+- ORM mapping, proxy generation, dependency injection, and runtime annotation processing if present.
+- Logging, monitoring, metrics, tracing, and APM agents.
+- Plugin loading, `ServiceLoader`, and extension modules.
+- Code paths executed only under production environments or security configurations.
+- Integration tests with databases, message brokers, filesystems, and related services.
 
-Chạy trên đúng JDK vendor/build và OS được hỗ trợ. Nếu sản phẩm hỗ trợ nhiều JDK release, chạy matrix trên từng release mục tiêu; `jdeps` sạch trên một JDK không thay thế kiểm thử runtime trên các release khác.
+Run on the exact supported JDK vendor/build and OS. If the product supports multiple JDK releases, run the matrix on each target release; clean `jdeps` on one JDK does not substitute for runtime testing on other releases.
 
-## 12. Kiểm tra tính tương thích ở compile time
+## 12. Verifying compile-time compatibility
 
-Với code trên classpath, biên dịch bằng `--release` tương ứng với baseline mà sản phẩm hỗ trợ:
+For code on the classpath, compile using `--release` matching the baseline supported by the product:
 
 ```powershell
 $sources = Get-ChildItem -Path src -Recurse -Filter *.java | ForEach-Object { $_.FullName }
 javac --release 16 -d out $sources
 ```
 
-Với dự án modular, biên dịch cùng module path và module source path theo cấu trúc build của dự án. `--release` giới hạn API Java SE và ngôn ngữ được phép dùng theo release mục tiêu; nó không chứng minh code không dùng reflection vào internal API ở runtime.
+For modular projects, compile with module path and module source path per project build layout. `--release` restricts allowed Java SE APIs and language features to the target release; it does not prove code avoids reflection into internal APIs at runtime.
 
-Nếu module descriptor cần public API của module khác, khai báo `requires` và đặt dependency trên module path. Không dùng `--add-opens` để chữa lỗi compile-time package visibility; `opens` phục vụ deep reflection ở runtime.
+If a module descriptor needs public APIs from another module, declare `requires` and place the dependency on the module path. Do not use `--add-opens` to fix compile-time package visibility errors; `opens` serves deep reflection at runtime.
 
-## 13. Xử lý `--illegal-access` và các flag cũ
+## 13. Handling `--illegal-access` and legacy flags
 
-`--illegal-access` từng hỗ trợ giai đoạn chuyển tiếp sau khi JPMS được giới thiệu. Java 16 đã áp dụng strong encapsulation theo mặc định cho phần lớn JDK internals; Java 17 tiếp tục đóng gói mạnh hơn theo JEP 403. Từ Java 17, `--illegal-access` bị vô hiệu hóa về mặt chức năng và chỉ còn được giữ như tùy chọn tương thích/hiển thị cảnh báo trên các bản JDK tương ứng.
+`--illegal-access` used to support the transitional phase after JPMS was introduced. Java 16 applied strong encapsulation by default for most JDK internals; Java 17 tightened encapsulation further per JEP 403. Starting in Java 17, `--illegal-access` is functionally disabled and retained solely as a compatibility/warning-emitting option on respective JDK releases.
 
-Do đó:
+Therefore:
 
-- Không thêm `--illegal-access=permit` để sửa lỗi trên Java 17 trở lên.
-- Không dùng `--illegal-access=deny` làm bằng chứng ứng dụng sạch internal API.
-- Tìm và thay dependency thực sự đang truy cập internal API.
-- Chỉ giữ `--add-exports` hoặc `--add-opens` có lý do cụ thể, target hẹp và kế hoạch loại bỏ.
+- Do not add `--illegal-access=permit` to fix errors on Java 17 and later.
+- Do not use `--illegal-access=deny` as proof an application is clean of internal APIs.
+- Locate and replace the dependency actually accessing internal APIs.
+- Keep `--add-exports` or `--add-opens` only with a concrete reason, narrow target, and removal plan.
 
-## 14. Tiêu chí xác minh hoàn tất
+## 14. Verification completion criteria
 
-Ứng dụng có thể được xem là đã xác minh cho cấu hình mục tiêu khi:
+An application can be considered verified for the target configuration when:
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required Evidence |
 | --- | --- |
-| Không còn tham chiếu internal API đã biết | `jdeps --jdk-internals` không báo dependency chưa xử lý trong app và thư viện được phân tích. |
-| Dependency module hợp lệ | `jdeps --check` và module resolution không còn lỗi cần workaround. |
-| Không cần quyền mở JDK rộng | Các `--add-opens` vào package JDK đã được loại bỏ hoặc có exception được giải thích rõ. |
-| Không cần export JDK internal | Các `--add-exports` vào package nội bộ đã được thay bằng API hỗ trợ. |
-| Không còn read edge classpath ngoài ý muốn | Các `--add-reads ...=ALL-UNNAMED` đã được gỡ hoặc có dependency migration được ghi nhận. |
-| Reflection hoạt động theo thiết kế | Test serialization/ORM/framework chạy qua public API hoặc qualified opens hợp lệ của module ứng dụng. |
-| Runtime sạch | Startup và integration tests chạy trên JDK mục tiêu mà không cần workaround đã bỏ. |
-| Cấu hình triển khai sạch | Không có environment variable, wrapper hoặc container lén thêm flags cũ. |
+| No known internal API references remain | `jdeps --jdk-internals` reports no unresolved dependencies in analyzed app and libraries. |
+| Valid module dependencies | `jdeps --check` and module resolution have no errors needing workarounds. |
+| No broad JDK opening permissions needed | `--add-opens` to JDK packages have been removed or have clearly explained exceptions. |
+| No JDK internal exports needed | `--add-exports` to internal packages have been replaced with supported APIs. |
+| No unintended classpath read edges remain | `--add-reads ...=ALL-UNNAMED` have been removed or have documented dependency migration plans. |
+| Reflection works by design | Serialization/ORM/framework tests run through public APIs or valid qualified opens of application modules. |
+| Clean runtime | Startup and integration tests run on the target JDK without removed workarounds. |
+| Clean deployment configuration | No environment variables, wrappers, or containers secretly inject legacy flags. |
 
-`jdeps` không thể chứng minh mọi trường hợp reflection hoặc native access đều không tồn tại. Vì vậy, kết luận nên ghi rõ phạm vi artifact và runtime đã kiểm tra, cùng những ngoại lệ còn được giữ lại.
+`jdeps` cannot prove that every case of reflection or native access is absent. Therefore, conclusions should explicitly state the scope of artifacts and runtimes verified, along with any retained exceptions.
 
-## 15. Những điểm cần nhớ
+## 15. Key points to remember
 
-- Modifier `public` không đồng nghĩa API được Java SE bảo đảm; hãy kiểm tra package, module và tài liệu API.
-- Dùng `jdeps --jdk-internals` để tìm tham chiếu JDK internal trong bytecode và phân tích cả dependency.
-- Dùng `jdeps --check` cho module dependency; `jdeprscan` cho API deprecated. Đây là các mục tiêu audit khác nhau.
-- Rà reflection và cấu hình framework vì phân tích tĩnh không phát hiện đầy đủ truy cập động.
-- Thay internal API bằng Java SE API phù hợp với chức năng; không giả định mọi internal API có drop-in replacement.
-- Phân biệt mở package JDK với qualified `opens` package model của ứng dụng.
-- Gỡ workaround theo từng bước, chạy test sau mỗi thay đổi và xác minh không có flags bị thêm lại từ môi trường.
-- `--illegal-access` không còn là giải pháp trên Java 17 trở lên.
-- Chỉ kết luận sau khi chạy build, integration test và các luồng nghiệp vụ trên JDK mục tiêu mà không có ngoại lệ không cần thiết.
+- The `public` modifier does not mean an API is guaranteed by Java SE; check the package, module, and API documentation.
+- Use `jdeps --jdk-internals` to find JDK internal references in bytecode and analyze dependencies as well.
+- Use `jdeps --check` for module dependencies; `jdeprscan` for deprecated APIs. These are different audit goals.
+- Audit reflection and framework configs because static analysis does not catch all dynamic accesses.
+- Replace internal APIs with Java SE APIs suited to the functionality; do not assume every internal API has a drop-in replacement.
+- Distinguish opening JDK packages from qualified `opens` on application model packages.
+- Remove workarounds step by step, run tests after each change, and verify no flags are re-injected by the environment.
+- `--illegal-access` is no longer a solution on Java 17 and later.
+- Conclude only after running builds, integration tests, and business flows on the target JDK without unnecessary exceptions.
 
-Xác minh module encapsulation là một quy trình kiểm kê, thay thế và kiểm thử. Khi ứng dụng chạy ổn định trên JDK mục tiêu mà không cần mở package JDK hoặc export internal API, dependency của nó đã rõ ràng hơn và ít bị ảnh hưởng bởi thay đổi implementation trong các bản JDK tiếp theo.
+Verifying module encapsulation is an inventory, replacement, and testing process. When an application runs reliably on the target JDK without opening JDK packages or exporting internal APIs, its dependencies are clearer and less vulnerable to implementation changes in subsequent JDK releases.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 396: Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396)
 - [JEP 403: Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403)

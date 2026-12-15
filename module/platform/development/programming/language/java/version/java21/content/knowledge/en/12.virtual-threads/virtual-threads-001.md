@@ -1,25 +1,25 @@
-# Mô hình virtual thread, platform thread và carrier thread
+# The virtual thread, platform thread, and carrier thread model
 
-Java 21 cung cấp virtual thread như một loại `java.lang.Thread` nhẹ do Java runtime quản lý. Để hiểu cách chúng hoạt động, cần phân biệt ba khái niệm: **virtual thread** là luồng logic của ứng dụng, **platform thread** là luồng Java gắn với một OS thread, còn **carrier thread** là platform thread đang thực thi một virtual thread.
+Java 21 provides virtual threads as a lightweight kind of `java.lang.Thread` managed by the Java runtime. To understand how they work, it is necessary to distinguish three concepts: a **virtual thread** is a logical thread of the application, a **platform thread** is a Java thread bound to an OS thread, and a **carrier thread** is a platform thread currently executing a virtual thread.
 
-Virtual thread giúp mô hình lập trình thread-per-task mở rộng tốt hơn cho ứng dụng có nhiều tác vụ chờ I/O. JVM quản lý việc lập lịch virtual thread lên một nhóm carrier platform thread; một virtual thread không bị gắn cố định với một carrier trong suốt vòng đời.
+Virtual threads help the thread-per-task programming model scale better for applications with many I/O-waiting tasks. The JVM manages scheduling virtual threads onto a pool of carrier platform threads; a virtual thread is not permanently bound to a single carrier for its entire lifetime.
 
-## 1. Ba loại thread trong mô hình Java 21
+## 1. Three types of threads in the Java 21 model
 
-| Khái niệm | Vai trò | Quan hệ với OS thread |
+| Concept | Role | Relationship to OS thread |
 |---|---|---|
-| Virtual thread | Đại diện cho một tác vụ Java; được JVM lập lịch và tạm dừng/tiếp tục | Không sở hữu một OS thread riêng trong suốt vòng đời |
-| Platform thread | Luồng Java truyền thống, phù hợp với tác vụ cần thực thi trực tiếp trên OS thread | Gắn với một OS thread |
-| Carrier thread | Platform thread do JVM scheduler dùng để chạy một virtual thread tại một thời điểm | Chính là một platform thread đang làm carrier |
+| Virtual thread | Represents a Java task; scheduled and suspended/resumed by the JVM | Does not own a dedicated OS thread throughout its lifetime |
+| Platform thread | Traditional Java thread, suitable for tasks that need to execute directly on an OS thread | Bound to an OS thread |
+| Carrier thread | Platform thread used by the JVM scheduler to run a virtual thread at a given point in time | Is itself a platform thread acting as a carrier |
 
-Carrier không phải một loại `Thread` riêng mà ứng dụng cần tạo. Nó là vai trò của một platform thread trong lúc thực thi virtual thread. Khi virtual thread được unmount, carrier có thể được dùng để chạy virtual thread khác.
+A carrier is not a separate `Thread` type that the application needs to create. It is the role of a platform thread while executing a virtual thread. When the virtual thread is unmounted, the carrier can be used to run another virtual thread.
 
-## 2. Quan hệ giữa virtual thread và carrier thread
+## 2. Relationship between virtual threads and carrier threads
 
-Virtual thread được JVM scheduler lập lịch và mount lên một carrier platform thread để chạy. Tại một thời điểm, một virtual thread chỉ chạy trên một carrier. Khi virtual thread thực hiện thao tác blocking mà JVM có thể xử lý bằng cách unmount, virtual thread được tạm dừng và carrier được giải phóng để chạy tác vụ khác.
+A virtual thread is scheduled by the JVM scheduler and mounted onto a carrier platform thread to run. At any given moment, a virtual thread runs on only one carrier. When a virtual thread performs a blocking operation that the JVM can handle by unmounting, the virtual thread is suspended and the carrier is released to run another task.
 
 ```text
-Các virtual thread của ứng dụng
+Application virtual threads
   V1       V2       V3       V4       ...
    \        |        /        |
     \       |       /         |
@@ -31,17 +31,17 @@ Các virtual thread của ứng dụng
      OS thread   OS thread   OS thread
 ```
 
-Một virtual thread có thể được mount lên carrier này, sau đó unmount khi chờ I/O, rồi được mount lại trên một carrier khác khi có thể tiếp tục. Vì vậy, không nên giả định virtual thread luôn chạy trên cùng một platform thread.
+A virtual thread may be mounted onto one carrier, then unmounted while waiting for I/O, and later remounted onto a different carrier when it can resume. Therefore, you should not assume that a virtual thread always runs on the same platform thread.
 
-JVM không cần tạo một OS thread mới cho mỗi virtual thread. Một số lượng carrier platform thread có thể phục vụ một số lượng virtual thread lớn hơn nhiều, đặc biệt khi các tác vụ thường xuyên chờ I/O.
+The JVM does not need to create a new OS thread for every virtual thread. A smaller number of carrier platform threads can serve a much larger number of virtual threads, especially when tasks frequently wait on I/O.
 
-## 3. Platform thread và virtual thread khác nhau thế nào?
+## 3. How do platform threads and virtual threads differ?
 
-Platform thread là lựa chọn truyền thống. Mỗi platform thread gắn với một OS thread, nên số lượng luồng đồng thời bị giới hạn đáng kể bởi tài nguyên hệ điều hành và chi phí stack/native resources của từng luồng.
+Platform threads are the traditional choice. Each platform thread is bound to an OS thread, so the number of concurrent threads is significantly constrained by operating system resources and the stack/native resource cost of each thread.
 
-Virtual thread là đối tượng `Thread` do JVM quản lý. Stack của virtual thread được quản lý theo cách cho phép runtime tạm dừng và tiếp tục luồng mà không cần giữ một OS thread riêng trong suốt thời gian chờ. Điều này làm cho việc tạo nhiều luồng cho nhiều tác vụ blocking trở nên khả thi hơn.
+A virtual thread is a `Thread` object managed by the JVM. A virtual thread's stack is managed in a way that allows the runtime to suspend and resume the thread without holding a dedicated OS thread throughout the wait time. This makes creating many threads for many blocking tasks feasible.
 
-Ví dụ tạo và nhận diện hai loại thread bằng API Java 21:
+Example of creating and identifying the two thread types using the Java 21 API:
 
 ```java
 static void printThreadKind(String label) {
@@ -65,43 +65,43 @@ static void compareThreadKinds() throws InterruptedException {
 }
 ```
 
-`Thread.isVirtual()` trả về `false` cho platform thread và `true` cho virtual thread. Trong code chạy bên trong virtual thread, `Thread.currentThread()` trả về chính virtual thread đó; ứng dụng không cần truy cập carrier để thao tác với luồng hiện tại.
+`Thread.isVirtual()` returns `false` for a platform thread and `true` for a virtual thread. In code running inside a virtual thread, `Thread.currentThread()` returns that virtual thread itself; the application does not need to access the carrier to interact with the current thread.
 
-## 4. Vì sao carrier được giải phóng khi virtual thread chờ?
+## 4. Why is the carrier released when a virtual thread waits?
 
-Giả sử một request cần gọi dịch vụ HTTP và chờ phản hồi. Với platform thread, OS thread thường bị giữ trong thời gian chờ. Với virtual thread, các API blocking tương thích có thể khiến JVM unmount virtual thread khỏi carrier trong lúc chờ.
+Suppose a request needs to call an HTTP service and wait for a response. With a platform thread, the OS thread is typically held during the wait. With a virtual thread, compatible blocking APIs can cause the JVM to unmount the virtual thread from its carrier while waiting.
 
 ```text
-Virtual thread V1 chạy trên carrier C1
+Virtual thread V1 runs on carrier C1
           |
-          | gọi HTTP và chờ phản hồi
+          | calls HTTP and waits for response
           v
-V1 unmount khỏi C1
+V1 unmounts from C1
           |
-          +---- C1 được dùng để chạy V2
-          |
-          v
-HTTP response đến
+          +---- C1 is used to run V2
           |
           v
-V1 được lập lịch lại và mount lên carrier khả dụng
+HTTP response arrives
+          |
+          v
+V1 is rescheduled and mounted onto an available carrier
 ```
 
-Khi I/O hoàn tất, virtual thread được đánh thức và scheduler đưa nó trở lại thực thi. Nó có thể tiếp tục trên một carrier khác. Đây là cơ chế giúp nhiều tác vụ chờ I/O cùng tồn tại mà không cần giữ một OS thread cho mỗi tác vụ.
+When I/O completes, the virtual thread is woken up and the scheduler puts it back into execution. It may resume on a different carrier. This is the mechanism that enables many I/O-waiting tasks to coexist without holding an OS thread for each task.
 
-Không phải mọi lời gọi blocking đều chắc chắn giải phóng carrier. Khả năng unmount phụ thuộc loại thao tác và trạng thái thực thi; một số trường hợp có thể làm virtual thread bị pin vào carrier.
+Not every blocking call is guaranteed to release the carrier. The ability to unmount depends on the type of operation and the execution state; certain cases can cause the virtual thread to be pinned to its carrier.
 
-## 5. Scheduler và số lượng carrier
+## 5. The scheduler and the number of carriers
 
-JVM có virtual-thread scheduler để phân phối các virtual thread có thể chạy lên carrier platform thread. Trong triển khai mặc định của Java 21, scheduler sử dụng cơ chế dựa trên `ForkJoinPool` và một nhóm worker platform thread.
+The JVM has a virtual-thread scheduler to distribute runnable virtual threads onto carrier platform threads. In the default Java 21 implementation, the scheduler uses a mechanism based on `ForkJoinPool` and a pool of worker platform threads.
 
-Số lượng virtual thread có thể lớn hơn số lượng carrier vì phần lớn virtual thread có thể đang chờ. Tuy nhiên, số virtual thread thực sự chạy đồng thời vẫn phụ thuộc số carrier và số lõi CPU có sẵn. Virtual thread không làm tăng số lõi xử lý của máy.
+The number of virtual threads can be larger than the number of carriers because most virtual threads may be waiting. However, the number of virtual threads actually running simultaneously still depends on the number of carriers and available CPU cores. Virtual threads do not increase the machine's number of processing cores.
 
-Carrier là chi tiết triển khai do JVM quản lý. Ứng dụng thông thường không cần tự tạo, giữ reference hoặc điều phối carrier. Hãy tạo và quản lý tác vụ bằng API thread/executor; để JVM thực hiện việc mount, unmount và lập lịch.
+Carriers are an implementation detail managed by the JVM. Typical applications do not need to create, hold references to, or coordinate carriers manually. Create and manage tasks using thread/executor APIs; let the JVM handle mounting, unmounting, and scheduling.
 
-## 6. Ví dụ thread-per-task với virtual thread
+## 6. Thread-per-task example with virtual threads
 
-`Executors.newVirtualThreadPerTaskExecutor()` tạo một virtual thread mới cho mỗi tác vụ được gửi vào executor. Cách dùng này thể hiện mô hình thread-per-task:
+`Executors.newVirtualThreadPerTaskExecutor()` creates a new virtual thread for each task submitted to the executor. This usage embodies the thread-per-task model:
 
 ```java
 import java.util.concurrent.Executors;
@@ -118,36 +118,36 @@ public class VirtualThreadExample {
     }
 
     static String loadProfile(int userId) {
-        // Thay bằng lời gọi I/O, ví dụ truy vấn dịch vụ hồ sơ.
+        // Replace with an I/O call, such as querying a profile service.
         return "profile-" + userId;
     }
 
     static String loadOrders(int userId) {
-        // Thay bằng lời gọi I/O, ví dụ truy vấn dịch vụ đơn hàng.
+        // Replace with an I/O call, such as querying an order service.
         return "orders-" + userId;
     }
 }
 ```
 
-Executor đóng khi thoát khỏi `try` và chờ các tác vụ đã gửi hoàn tất. `Future.get()` chờ kết quả; trong ứng dụng thực tế, các phương thức tải dữ liệu thường gọi database hoặc HTTP client blocking.
+The executor closes upon exiting the `try` block and waits for submitted tasks to complete. `Future.get()` waits for the result; in real applications, data-loading methods typically call a database or a blocking HTTP client.
 
-Không cần tạo pool để tái sử dụng virtual thread. Mô hình phù hợp là một virtual thread cho mỗi tác vụ. Nếu cần giới hạn số kết nối database, request đến dịch vụ ngoài hoặc mức tải đồng thời, hãy giới hạn tài nguyên đó bằng connection pool, semaphore hoặc cơ chế backpressure phù hợp.
+There is no need to create a pool to reuse virtual threads. The appropriate model is one virtual thread per task. If you need to limit the number of database connections, requests to external services, or concurrency levels, limit those resources using a connection pool, semaphore, or appropriate backpressure mechanism.
 
-## 7. Virtual thread không phải carrier thread
+## 7. A virtual thread is not a carrier thread
 
-Một số nhầm lẫn thường gặp:
+Some common misconceptions:
 
-- `Thread.currentThread()` trong tác vụ virtual thread trả về virtual thread, không phải carrier.
-- Virtual thread có thể được mount lên carrier khác nhau ở những thời điểm khác nhau; không lưu trạng thái nghiệp vụ trong `ThreadLocal` của carrier.
-- `ThreadLocal` được gắn với virtual thread và vẫn có ngữ nghĩa theo từng thread. Tuy nhiên, tạo rất nhiều virtual thread có thể làm tăng bộ nhớ nếu mỗi thread giữ nhiều dữ liệu trong `ThreadLocal`.
-- Carrier thread không phải đơn vị tác vụ mà ứng dụng nên dùng để phân phối request. Đơn vị công việc của ứng dụng là virtual thread hoặc task được gửi vào executor.
-- Virtual thread vẫn là thread thật trong mô hình Java: có thể bị interrupt, có tên, trạng thái, stack trace và các thuộc tính thread theo API Java.
+- `Thread.currentThread()` inside a virtual thread task returns the virtual thread, not the carrier.
+- A virtual thread can be mounted onto different carriers at different times; do not store business state in a carrier's `ThreadLocal`.
+- `ThreadLocal` is attached to the virtual thread and preserves per-thread semantics. However, creating very large numbers of virtual threads can increase memory usage if each thread holds large data in `ThreadLocal`.
+- A carrier thread is not a unit of work that the application should use to distribute requests. The application's unit of work is the virtual thread or the task submitted to an executor.
+- A virtual thread is still a real thread in the Java model: it can be interrupted and has a name, state, stack trace, and thread properties per the Java API.
 
-## 8. Pinning: khi virtual thread giữ carrier trong lúc blocking
+## 8. Pinning: when a virtual thread holds a carrier while blocking
 
-Trong Java 21, virtual thread có thể bị pin vào carrier khi thực hiện thao tác blocking trong một vùng `synchronized` hoặc khi chạy native method. Khi bị pin, virtual thread không thể unmount theo cơ chế thông thường; carrier bị giữ trong thời gian thao tác blocking đó.
+In Java 21, a virtual thread can become pinned to its carrier when performing a blocking operation inside a `synchronized` region or while executing a native method. When pinned, the virtual thread cannot unmount via the normal mechanism; the carrier is held for the duration of that blocking operation.
 
-Ví dụ một vùng đồng bộ chứa lời gọi blocking:
+Example of a synchronized region containing a blocking call:
 
 ```java
 synchronized (lock) {
@@ -155,46 +155,46 @@ synchronized (lock) {
 }
 ```
 
-Nếu `callBlockingService()` chờ lâu, virtual thread có thể giữ carrier trong suốt thời gian đó. Một vùng `synchronized` ngắn, không có thao tác blocking thường không phải vấn đề; cần chú ý khi giữ monitor trong lúc chờ I/O hoặc chờ lâu.
+If `callBlockingService()` waits for a long time, the virtual thread may hold the carrier for that entire duration. A short `synchronized` region without blocking operations is usually not a problem; care is needed when holding a monitor while waiting on I/O or a long wait.
 
-Khi cần khóa quanh đoạn code có thể blocking trong Java 21, có thể cân nhắc `ReentrantLock` sau khi đánh giá đúng ngữ nghĩa đồng bộ và bảo đảm luôn unlock trong `finally`. Không thay thế `synchronized` một cách máy móc; trước hết cần xác định pinning có thực sự ảnh hưởng đến workload.
+When locking around potentially blocking code is needed in Java 21, you can consider `ReentrantLock` after properly evaluating synchronization semantics and ensuring it is always unlocked in `finally`. Do not replace `synchronized` mechanically; first determine whether pinning actually impacts your workload.
 
-Có thể quan sát sự kiện pinning bằng Java Flight Recorder với event `jdk.VirtualThreadPinned`. Các chẩn đoán và hành vi pinning cần được xem theo đúng phiên bản JDK đang chạy: mô tả `synchronized` ở đây là hành vi của Java 21; các bản JDK mới hơn đã có thay đổi ở cơ chế monitor pinning.
+Pinning events can be observed using Java Flight Recorder with the `jdk.VirtualThreadPinned` event. Pinning diagnostics and behavior must be viewed according to the exact JDK version running: the `synchronized` behavior described here is that of Java 21; newer JDK versions have changed the monitor pinning mechanism.
 
-## 9. Khi nào nên chọn virtual thread hoặc platform thread?
+## 9. When should you choose virtual threads or platform threads?
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Typically suitable choice |
 |---|---|
-| Nhiều request đồng thời, phần lớn thời gian chờ database/HTTP | Virtual thread, một thread cho mỗi tác vụ |
-| Code blocking theo phong cách tuần tự, cần tăng khả năng mở rộng I/O | Virtual thread |
-| Tác vụ CPU-bound nặng | Pool có giới hạn theo năng lực CPU; virtual thread không làm phép tính chạy nhanh hơn |
-| Công việc cần kiểm soát tài nguyên hữu hạn như connection hoặc API quota | Virtual thread kết hợp giới hạn tài nguyên |
-| Tích hợp thư viện native hoặc vùng blocking có thể pin carrier | Đo đạc và đánh giá; có thể cần điều chỉnh cách đồng bộ hoặc dùng platform thread tùy trường hợp |
+| Many concurrent requests, mostly waiting on database/HTTP | Virtual threads, one thread per task |
+| Sequential-style blocking code needing higher I/O scalability | Virtual threads |
+| Heavy CPU-bound tasks | Pool bounded by CPU capacity; virtual threads do not make computations run faster |
+| Work requiring control over finite resources such as connections or API quotas | Virtual threads combined with resource limits |
+| Integrating native libraries or blocking regions that can pin carriers | Measure and evaluate; may need to adjust synchronization or use platform threads depending on the case |
 
-Virtual thread chủ yếu cải thiện khả năng mở rộng và thông lượng cho workload có nhiều thời gian chờ. Chúng không tự làm một truy vấn database nhanh hơn, không giảm độ trễ của từng thao tác I/O và không loại bỏ giới hạn của connection pool, bộ nhớ hoặc dịch vụ phụ thuộc.
+Virtual threads primarily improve scalability and throughput for workloads with significant wait times. They do not inherently make a database query faster, do not reduce the latency of an individual I/O operation, and do not eliminate limits of connection pools, memory, or dependent services.
 
-## 10. Các nguyên tắc thiết kế
+## 10. Design principles
 
-1. Dùng virtual thread cho đơn vị công việc, không dùng carrier thread làm abstraction của ứng dụng.
-2. Không pool virtual thread; tạo một virtual thread cho mỗi task hoặc dùng `newVirtualThreadPerTaskExecutor()`.
-3. Giới hạn tài nguyên bên ngoài bằng cơ chế chuyên dụng, không giới hạn số virtual thread chỉ để mô phỏng pool platform thread.
-4. Tránh giữ monitor hoặc gọi native code trong thời gian blocking dài khi chạy Java 21; đo pinning trước khi thay đổi thiết kế.
-5. Không giả định một virtual thread luôn chạy trên cùng carrier.
-6. Không dùng virtual thread để tăng tốc công việc CPU-bound; hiệu năng vẫn phụ thuộc số lõi và thuật toán.
-7. Đo thông lượng, độ trễ, CPU, heap, số kết nối và mức đồng thời với tải gần thực tế trước khi triển khai.
+1. Use virtual threads as the unit of work; do not use carrier threads as an application abstraction.
+2. Do not pool virtual threads; create one virtual thread per task or use `newVirtualThreadPerTaskExecutor()`.
+3. Limit external resources using dedicated mechanisms; do not limit the number of virtual threads merely to mimic a platform thread pool.
+4. Avoid holding a monitor or calling native code during long blocking waits when running Java 21; measure pinning before changing the design.
+5. Do not assume a virtual thread always runs on the same carrier.
+6. Do not use virtual threads to speed up CPU-bound work; performance still depends on core count and algorithms.
+7. Measure throughput, latency, CPU, heap, connection count, and concurrency under realistic load before deployment.
 
-## 11. Sử dụng với Java 21
+## 11. Using with Java 21
 
-Virtual Threads được hoàn thiện trong Java 21 qua JEP 444. Các API như `Thread.ofVirtual()`, `Thread.isVirtual()` và `Executors.newVirtualThreadPerTaskExecutor()` có thể dùng trực tiếp, không cần bật Preview.
+Virtual Threads were finalized in Java 21 via JEP 444. APIs such as `Thread.ofVirtual()`, `Thread.isVirtual()`, and `Executors.newVirtualThreadPerTaskExecutor()` can be used directly without enabling Preview.
 
 ```bash
 javac --release 21 -d out src/VirtualThreadExample.java
 java -cp out VirtualThreadExample
 ```
 
-Đặt compiler release hoặc toolchain về Java 21 để bảo đảm mã nguồn sử dụng đúng API của phiên bản mục tiêu. Không thêm `--enable-preview` cho virtual threads.
+Set the compiler release or toolchain to Java 21 to ensure source code uses the APIs of the target version. Do not add `--enable-preview` for virtual threads.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444)
 - [Java SE 21 API — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html)

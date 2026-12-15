@@ -1,29 +1,29 @@
-# Đối chiếu một thao tác qua lời gọi trực tiếp, Method.invoke() và MethodHandle bằng cùng dữ liệu
+# Comparing an Operation via Direct Call, `Method.invoke()`, and `MethodHandle` Using Identical Data
 
-## 1. Mục tiêu của bài thực hành tổng hợp
+## 1. Objective of the Integrated Practice Exercise
 
-Bài thuộc chương **Thực hành tổng hợp** trong mô-đun **JAVA_VERSION_JAVA18**. Mô-đun khảo sát những thay đổi của Java 18 còn hữu ích trên JDK hiện đại, gồm UTF-8 mặc định, simple web server, Javadoc snippet và việc kiểm chứng hợp đồng API trong phân giải tên, reflection, `MethodHandle`. Ở đây, chúng ta đặt **cùng một thao tác** sau ba cách gọi khác nhau rồi so sánh bằng chứng quan sát được.
+This lesson belongs to the **Integrated Practice** chapter of module **JAVA_VERSION_JAVA18**. The module examines Java 18 changes that remain useful on modern JDKs, including UTF-8 by default, Simple Web Server, Javadoc snippets, and API contract verification across name resolution, reflection, and `MethodHandle`. Here, we place **the exact same operation** behind three invocation mechanisms and compare observable evidence.
 
-Ba cách gọi:
+The three invocation paths:
 
-1. **Trực tiếp:** gọi phương thức qua cú pháp Java thông thường, ví dụ `formatter.shorten(input, maxLength)`.
-2. **Reflection:** tìm `java.lang.reflect.Method` và gọi `method.invoke(formatter, input, maxLength)`.
-3. **MethodHandle:** tìm `java.lang.invoke.MethodHandle` qua `MethodHandles.Lookup` và gọi `handle.invokeExact(formatter, input, maxLength)` với kiểu call site chính xác.
+1. **Direct:** invoke the method using standard Java syntax, e.g. `formatter.shorten(input, maxLength)`.
+2. **Reflection:** look up `java.lang.reflect.Method` and call `method.invoke(formatter, input, maxLength)`.
+3. **MethodHandle:** look up `java.lang.invoke.MethodHandle` via `MethodHandles.Lookup` and call `handle.invokeExact(formatter, input, maxLength)` with the exact call-site type.
 
-Mục tiêu không phải chứng minh cách nào luôn nhanh hơn. Một phép đo ngắn chịu tác động của khởi tạo lớp, JIT, warm-up và môi trường chạy; bài này **đối chiếu hợp đồng** về kiểu, dữ liệu đầu vào, kết quả và ngoại lệ.
+The goal is not to prove which mechanism is always faster. A short timing test is skewed by class initialization, JIT, warm-up, and runtime environment; this lesson **compares contracts** regarding types, inputs, outputs, and exceptions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế bộ dữ liệu chung và chuẩn hóa quan sát để so sánh ba con đường gọi.
-- Giải thích vị trí receiver, kiểu tham số/kiểu trả về tại mỗi API.
-- Kiểm chứng ba lời gọi cùng cho kết quả khi thực thi cùng phương thức với cùng đối số hợp lệ.
-- Phân biệt ngoại lệ do thân phương thức ném với lỗi tìm thành viên, kiểm tra quyền, sai tham số hoặc sai kiểu call site.
-- Diễn giải `InvocationTargetException` của reflection và ngoại lệ truyền thẳng qua `MethodHandle`.
-- Tránh phụ thuộc vào API lỗi thời, mở truy cập private vô cớ hoặc suy diễn từ một lần chạy.
+- Design a shared dataset and standardize observations to compare all three invocation paths.
+- Explain receiver placement and parameter/return types in each API.
+- Verify that all three calls yield identical outputs when executing the same method with the same valid arguments.
+- Distinguish exceptions thrown by the target method body from member-lookup, access-check, invalid-argument, or call-site-type errors.
+- Interpret `InvocationTargetException` in reflection versus direct exception propagation in `MethodHandle`.
+- Avoid relying on deprecated APIs, needlessly opening private access, or generalizing from a single run.
 
-## 2. Xác định thao tác cần đối chiếu
+## 2. Defining the Operation to Compare
 
-Ta dùng một lớp `Formatter` chứa **một** phương thức public, không phụ thuộc mạng, thời gian hiện tại hay trạng thái dùng chung:
+We use a `Formatter` class with **one** public method that does not depend on network, current time, or shared mutable state:
 
 ```java
 public static final class Formatter {
@@ -43,20 +43,20 @@ public static final class Formatter {
 }
 ```
 
-Đặc điểm của thao tác:
+Characteristics of this operation:
 
-- `raw` là `String`; `maxLength` là kiểu primitive `int`; kiểu trả về là `String`.
-- `strip()` loại bỏ khoảng trắng ở hai đầu theo quy tắc whitespace của Java. `Locale.ROOT` giữ phép chuyển chữ hoa độc lập với locale mặc định của máy.
-- Với `"  java  "` và `3`, kết quả là `"JAV"`.
-- Với `raw == null`, **chính phương thức đích** ném `IllegalArgumentException("raw must not be null")`.
-- Với `maxLength < 0`, phương thức ném `IllegalArgumentException("maxLength must be >= 0")`.
-- `substring(0, maxLength)` ở đây tính theo chỉ số UTF-16 của `String`. Bài thử dùng dữ liệu ASCII để kết quả minh bạch; nếu yêu cầu cắt theo code point hoặc grapheme cluster thì cần thiết kế thuật toán khác.
+- `raw` is `String`; `maxLength` is primitive `int`; return type is `String`.
+- `strip()` removes leading and trailing whitespace according to Java's whitespace rules. `Locale.ROOT` keeps uppercasing independent of the machine's default locale.
+- Given `"  java  "` and `3`, the result is `"JAV"`.
+- Given `raw == null`, **the target method itself** throws `IllegalArgumentException("raw must not be null")`.
+- Given `maxLength < 0`, the method throws `IllegalArgumentException("maxLength must be >= 0")`.
+- `substring(0, maxLength)` indexes UTF-16 code units of `String`. The test uses ASCII data so results are transparent; if slicing by code point or grapheme cluster is required, a different algorithm is needed.
 
-Để đối chiếu công bằng, giữ nguyên cùng một instance `Formatter`, cùng giá trị `raw` và `maxLength` cho cả ba phép gọi. Trong bài toán có trạng thái thay đổi, việc gọi lần lượt ba lần có thể tự làm thay đổi trạng thái; cần thiết kế phép thử độc lập hoặc reset fixture. Lớp mẫu ở đây có thao tác quyết định được, nên tránh vấn đề đó.
+For a fair comparison, keep the exact same `Formatter` instance, `raw`, and `maxLength` values across all three invocations. For stateful operations, three sequential calls would mutate state; you would need independent fixtures or resets. The sample class here is deterministic, avoiding that issue.
 
-## 3. Ba mô hình gọi và cách khai báo chữ ký
+## 3. Three Invocation Models and Signature Declarations
 
-### 3.1. Gọi trực tiếp
+### 3.1. Direct Call
 
 ```java
 Formatter formatter = new Formatter();
@@ -66,9 +66,9 @@ int maxLength = 3;
 String direct = formatter.shorten(input, maxLength);
 ```
 
-Trình biên dịch biết kiểu `Formatter`, chữ ký `shorten(String, int)` và kiểu `String` của kết quả. Nó kiểm tra kiểu tham số và chọn phương thức theo quy tắc Java tại thời điểm biên dịch.
+The compiler knows the `Formatter` type, the `shorten(String, int)` signature, and the `String` return type. It checks argument types and selects the method according to Java rules at compile time.
 
-### 3.2. Reflection bằng `Method.invoke`
+### 3.2. Reflection via `Method.invoke`
 
 ```java
 Method method = Formatter.class.getMethod(
@@ -78,13 +78,13 @@ String reflected = (String) method.invoke(
         formatter, input, maxLength);
 ```
 
-`getMethod` tìm một phương thức **public** với tên và **kiểu tham số chính xác**. Trường hợp này có `shorten(String, int)`; không thay `int.class` bằng `Integer.class` ở bước tra cứu. `Method.invoke` nhận receiver là đối số đầu của chính API reflection, tiếp theo là danh sách đối số dành cho target.
+`getMethod` searches for a **public** method matching the name and **exact parameter types**. Here it matches `shorten(String, int)`; do not substitute `Integer.class` for `int.class` during lookup. `Method.invoke` takes the receiver as the first argument to the reflection API itself, followed by the arguments intended for the target.
 
-`Method.invoke` trả kiểu `Object` nên mã gọi cần ép về `String`. Giá trị primitive `maxLength` được Java đóng gói khi truyền vào `Object...`; reflection có thể unbox hợp lệ để gọi tham số `int` của target.
+`Method.invoke` returns `Object`, so caller code must cast to `String`. The primitive `maxLength` is boxed by Java when passed into `Object...`; reflection validly unboxes it to pass the `int` parameter to the target.
 
-Nếu thân `shorten` ném ngoại lệ, reflection báo `InvocationTargetException` và cho phép truy xuất ngoại lệ gốc qua `getCause()`.
+If `shorten`'s body throws an exception, reflection reports `InvocationTargetException` and exposes the original exception via `getCause()`.
 
-### 3.3. MethodHandle bằng `findVirtual` và `invokeExact`
+### 3.3. `MethodHandle` via `findVirtual` and `invokeExact`
 
 ```java
 MethodHandle handle = MethodHandles.lookup().findVirtual(
@@ -97,42 +97,42 @@ String viaHandle = (String) handle.invokeExact(
         formatter, input, maxLength);
 ```
 
-Ở `findVirtual`, `MethodType.methodType(String.class, String.class, int.class)` mô tả **kiểu trả về và các tham số khai báo của target**, **không bao gồm receiver** trong danh sách truyền cho `findVirtual`.
+In `findVirtual`, `MethodType.methodType(String.class, String.class, int.class)` describes **the target's return type and declared parameters**, **excluding the receiver** from the type passed to `findVirtual`.
 
-Sau khi tạo, `handle.type()` lại **có receiver làm tham số đầu**:
+Once created, `handle.type()` **includes the receiver as the first parameter**:
 
 ```text
-Method trong Formatter:  String shorten(String raw, int maxLength)
+Method in Formatter:     String shorten(String raw, int maxLength)
 
-Truy vấn findVirtual:    (String, int)String
-MethodHandle đã tạo:     (Formatter, String, int)String
-Call site invokeExact:   (Formatter, String, int)String
+findVirtual query:       (String, int)String
+Created MethodHandle:    (Formatter, String, int)String
+invokeExact call site:   (Formatter, String, int)String
 ```
 
-Cú pháp `(String) handle.invokeExact(...)` ở phép gọi trên xác định kiểu kết quả tĩnh là `String`. Với `invokeExact`, **toàn bộ** descriptor tại call site phải khớp kiểu của handle, gồm receiver, tham số và kiểu trả về. Dù có quan hệ subtype hoặc boxing thuận tiện trong Java thông thường, `invokeExact` không tự điều chỉnh kiểu cho khớp.
+The `(String) handle.invokeExact(...)` cast establishes the static return type at the call site as `String`. With `invokeExact`, **every** part of the call-site descriptor must match the handle's type, including receiver, parameters, and return type. Even when subtyping or boxing would work in ordinary Java, `invokeExact` does not perform implicit conversions.
 
-Khi thân `shorten` tự ném `IllegalArgumentException`, lời gọi qua handle truyền ngoại lệ đó tới caller, **không mặc định bọc trong `InvocationTargetException`**.
+When `shorten`'s body throws `IllegalArgumentException`, invoking through the handle propagates that exception directly to the caller, **without wrapping it in `InvocationTargetException` by default**.
 
-## 4. Bảng so sánh hợp đồng
+## 4. Contract Comparison Table
 
-| Khía cạnh | Lời gọi trực tiếp | `Method.invoke` | `MethodHandle.invokeExact` |
+| Aspect | Direct Call | `Method.invoke` | `MethodHandle.invokeExact` |
 | --- | --- | --- | --- |
-| Cách xác định target | Biên dịch từ lời gọi nguồn | Tra cứu `Method` bằng tên + kiểu tham số | Tra cứu handle bằng `Lookup` + `MethodType` |
-| Vị trí receiver | `formatter.shorten(...)` | Tham số đầu của `Method.invoke` | Tham số đầu trong kiểu handle lấy từ `findVirtual` |
-| Kiểu kết quả tại API | `String` | `Object`, caller ép kiểu | Descriptor tại call site phải đúng `String` |
-| Tham số `int` | Truyền `int` theo chữ ký Java | Qua `Object...`, boxing/unboxing phù hợp | Call site `invokeExact` cần đúng `int` |
-| Đối số sai kiểu | Thường bị kiểm tra tại compile time | Có thể `IllegalArgumentException` trực tiếp từ reflection | Có thể `WrongMethodTypeException` ở `invokeExact` |
-| Ngoại lệ từ thân target | Truyền trực tiếp | Bọc trong `InvocationTargetException` | Truyền trực tiếp |
-| Điều kiện quyền | Quy tắc truy cập Java | Truy cập reflective tại thời điểm gọi | Quyền tra cứu khi tạo handle, rồi gọi theo handle |
-| Phù hợp nhất với | Mã biết kiểu lúc biên dịch | Công cụ đọc/call metadata lúc runtime | Pipeline động có `MethodType` rõ và adapter khi cần |
+| How target is resolved | Compiled from source call site | `Method` lookup by name + parameter types | Handle lookup via `Lookup` + `MethodType` |
+| Receiver placement | `formatter.shorten(...)` | First argument to `Method.invoke` | First parameter in handle type returned by `findVirtual` |
+| API return type | `String` | `Object`, caller casts | Call-site descriptor must exactly match `String` |
+| `int` parameter | Passed as `int` per Java signature | Passed via `Object...`, boxing/unboxing applied | `invokeExact` call site requires exact `int` |
+| Wrong argument type | Usually caught at compile time | Can throw `IllegalArgumentException` directly from reflection | Can throw `WrongMethodTypeException` at `invokeExact` |
+| Exception from target body | Propagated directly | Wrapped in `InvocationTargetException` | Propagated directly |
+| Access checks | Java compile/runtime access rules | Reflective access checks at call time | Lookup privileges checked when creating handle, then invoked via handle |
+| Best suited for | Code with compile-time known types | Tools inspecting/calling metadata at runtime | Dynamic pipelines with explicit `MethodType` and adapters as needed |
 
-**Giới hạn của bảng:** Nó mô tả cách gọi `invokeExact` đối với handle đã tạo bằng `findVirtual`. `MethodHandle.invoke` có quy tắc thích nghi kiểu rộng hơn; `MethodHandle.asType` tạo handle đã thích nghi. Không lấy kết quả `invoke` để khẳng định descriptor của `invokeExact` là hợp lệ.
+**Table scope:** This describes `invokeExact` on a handle obtained via `findVirtual`. `MethodHandle.invoke` has broader type-adaptation rules; `MethodHandle.asType` produces an adapted handle. Never use results from `invoke` to claim an `invokeExact` descriptor is valid.
 
-## 5. Chương trình hoàn chỉnh: so sánh cả kết quả và ngoại lệ
+## 5. Complete Program: Comparing Both Outputs and Exceptions
 
-Đoạn sau chỉ dùng API Java chuẩn vẫn được hỗ trợ trên JDK 18 trở lên. Nó kiểm tra **cùng một tập dữ liệu** ở ba đường gọi và chủ động phân biệt lỗi do target với lỗi do cách gọi.
+The following program uses only standard Java APIs still supported on JDK 18 and later. It tests **the same dataset** across all three paths and intentionally distinguishes target exceptions from invocation-mechanism errors.
 
-Lưu thành `CompareInvocationPaths.java`:
+Save as `CompareInvocationPaths.java`:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -185,7 +185,7 @@ public class CompareInvocationPaths {
                         String.class, int.class)),
                 "Unexpected virtual MethodHandle type");
 
-        // Cùng receiver, cùng dữ liệu hợp lệ, cùng target.
+        // Same receiver, same valid data, same target.
         String direct = formatter.shorten(input, maxLength);
         String reflected =
                 (String) method.invoke(formatter, input, maxLength);
@@ -201,7 +201,7 @@ public class CompareInvocationPaths {
         System.out.println("handle=" + viaHandle);
         System.out.println("success=PASS");
 
-        // Cùng dữ liệu lỗi: null được khai báo tĩnh là String.
+        // Same invalid data: null statically typed as String.
         String invalidInput = null;
 
         try {
@@ -238,8 +238,8 @@ public class CompareInvocationPaths {
             System.out.println("handle-failure=IllegalArgumentException");
         }
 
-        // Đây là phép thử lỗi KIỂU CALL SITE, không phải lỗi của target.
-        // Tham số thứ hai là Object, trong khi handle đòi String.
+        // This tests CALL-SITE TYPE mismatch, not a target bug.
+        // Second argument has static type Object, while handle requires String.
         try {
             String ignored =
                     (String) handle.invokeExact(
@@ -250,8 +250,8 @@ public class CompareInvocationPaths {
                     "handle-wrong-type=WrongMethodTypeException");
         }
 
-        // Lỗi kiểu đối số của reflection xuất hiện trực tiếp, vì
-        // target yêu cầu String nhưng bên gọi đưa Integer.
+        // Reflection argument type mismatch surfaces directly, because
+        // target expects String while caller supplies Integer.
         try {
             method.invoke(formatter, Integer.valueOf(17), maxLength);
             throw new AssertionError("Expected argument type mismatch");
@@ -265,14 +265,14 @@ public class CompareInvocationPaths {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CompareInvocationPaths.java
 java CompareInvocationPaths
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 direct=JAV
@@ -287,34 +287,34 @@ reflection-wrong-type=IllegalArgumentException
 PASS
 ```
 
-Các phép kiểm tra `require` giúp bài thử phát hiện sai khác mà không cần bật từ khóa `assert` lúc chạy. Chương trình dùng dữ liệu cục bộ, không cần mạng, DNS, môi trường locale mặc định hay truy cập private member.
+The `require` checks catch mismatches without enabling the `assert` keyword at runtime. The program uses local data and needs no network, DNS, default locale, or private member access.
 
-### Cách đọc hai phép thử sai kiểu
+### Reading the Two Type-Mismatch Tests
 
-Phép thử:
+The call:
 
 ```java
 (String) handle.invokeExact(formatter, (Object) input, maxLength);
 ```
 
-có đối số chứa **một `String` thật**, nhưng kiểu tĩnh của biểu thức lại là `Object`. `invokeExact` kiểm tra descriptor tại call site: `(Formatter, Object, int)String` không trùng `(Formatter, String, int)String`, do đó ném `WrongMethodTypeException`. Đây **không phải lỗi dữ liệu bên trong `shorten`**.
+passes a value whose runtime class **is `String`**, yet the expression's static type is `Object`. `invokeExact` checks the call-site descriptor: `(Formatter, Object, int)String` does not equal `(Formatter, String, int)String`, so it throws `WrongMethodTypeException`. This is **not a data error inside `shorten`**.
 
-Còn:
+Meanwhile:
 
 ```java
 method.invoke(formatter, Integer.valueOf(17), maxLength);
 ```
 
-truyền `Integer` vào vị trí `String`. Reflection phát hiện không thể chuyển đối số đó để gọi `shorten`, nên `IllegalArgumentException` phát sinh **trực tiếp** tại `Method.invoke`; không có `InvocationTargetException` vì thân phương thức chưa được chạy.
+passes an `Integer` in the `String` position. Reflection sees it cannot convert that argument to invoke `shorten`, so `IllegalArgumentException` is thrown **directly** by `Method.invoke`; no `InvocationTargetException` occurs because the method body never ran.
 
-Hai phép thử được đặt sau phần đối chiếu “cùng dữ liệu” để không làm nhầm lỗi của con đường gọi với lỗi của target.
+Both tests are placed after the "same data" comparison so invocation-path errors are never confused with target errors.
 
-## 6. Cùng một ngoại lệ của target, ba đường biểu hiện
+## 6. Same Target Exception, Three Propagation Paths
 
-Tập dữ liệu lỗi `invalidInput = null` và `maxLength = 3` không bị thay đổi giữa các lời gọi. Vì target có kiểm tra `raw == null` ngay đầu, cả ba đường đều đi tới cùng nhánh:
+The error dataset `invalidInput = null` and `maxLength = 3` does not change between calls. Because the target checks `raw == null` first, all three paths reach the exact same branch:
 
 ```text
-Cùng một đối tượng Formatter, input = null, maxLength = 3
+Same Formatter instance, input = null, maxLength = 3
                        |
        +---------------+----------------+
        |               |                |
@@ -330,122 +330,122 @@ Cùng một đối tượng Formatter, input = null, maxLength = 3
             cause = IllegalArgumentException
 ```
 
-Sơ đồ tập trung vào cách **bọc ngoại lệ** ở tầng caller:
+The diagram highlights **exception wrapping** at the caller boundary:
 
-- **Gọi trực tiếp:** ngoại lệ `IllegalArgumentException` của `shorten` truyền thẳng.
-- **Method.invoke:** thân `shorten` ném `IllegalArgumentException`; reflection bọc trong `InvocationTargetException`. Đọc `getCause()` để xác nhận loại và thông điệp của lỗi gốc.
-- **MethodHandle.invokeExact:** ngoại lệ của target truyền thẳng, tương tự về mặt bọc ngoại lệ như gọi trực tiếp.
+- **Direct call:** `shorten`'s `IllegalArgumentException` propagates directly.
+- **`Method.invoke`:** `shorten`'s body throws `IllegalArgumentException`; reflection wraps it in `InvocationTargetException`. Inspect `getCause()` to verify the original error type and message.
+- **`MethodHandle.invokeExact`:** the target exception propagates directly, matching direct calls in exception wrapping.
 
-Không kết luận rằng mọi lỗi từ `Method.invoke` đều bị bọc. Sai đối số có thể ném `IllegalArgumentException` trực tiếp, thiếu quyền có thể ném `IllegalAccessException`, và tra cứu bằng `getMethod` có thể ném `NoSuchMethodException` **trước khi gọi**. Tương tự, `findVirtual` có thể ném `NoSuchMethodException` hoặc `IllegalAccessException` trong giai đoạn tạo handle; `invokeExact` có thể ném `WrongMethodTypeException` vì descriptor không khớp.
+Do not conclude that every failure from `Method.invoke` is wrapped. Invalid arguments throw `IllegalArgumentException` directly, missing access throws `IllegalAccessException`, and `getMethod` throws `NoSuchMethodException` **before invocation**. Likewise, `findVirtual` can throw `NoSuchMethodException` or `IllegalAccessException` during handle creation, and `invokeExact` can throw `WrongMethodTypeException` on descriptor mismatches.
 
-### Chỉ so sánh cause khi thực sự có cause
+### Inspect `getCause()` Only When Wrapping Applies
 
-Không nên viết một đoạn bắt `Exception` chung rồi in `getCause()` cho mọi đường gọi. Với `InvocationTargetException`, `getCause()` là cách chuẩn lấy nguyên nhân do target ném. Với ngoại lệ trực tiếp, chính đối tượng ngoại lệ là lỗi cần xử lý. Một `NullPointerException` do receiver null cũng phải phân biệt với `NullPointerException` do thân target ném, bằng cách quan sát ngữ cảnh và stack trace.
+Do not write a generic `catch (Exception)` that prints `getCause()` for all three paths. For `InvocationTargetException`, `getCause()` is the standard way to retrieve the target-thrown cause. For direct exceptions, the caught exception itself is the error to inspect. A `NullPointerException` from a null receiver must also be distinguished from a `NullPointerException` thrown inside the target body by examining context and stack traces.
 
-## 7. Những khác biệt về kiểu và quyền cần giữ khi mở rộng phép thử
+## 7. Type and Access Distinctions to Preserve When Extending Tests
 
-### 7.1. Tra cứu chữ ký không áp dụng boxing tùy ý
+### 7.1. Signature Lookup Does Not Apply Arbitrary Boxing
 
 ```java
-// Đúng: tham số thứ hai khai báo int.
+// Correct: second parameter is declared as int.
 Formatter.class.getMethod("shorten", String.class, int.class);
 
-// Sai nếu không có thêm overload với Integer.
+// Wrong unless an overload with Integer also exists.
 Formatter.class.getMethod("shorten", String.class, Integer.class);
 ```
 
-Ở `findVirtual`, `MethodType` tương ứng cũng phải mô tả đúng `int.class`. Việc `Method.invoke` cho phép truyền một `Integer` được unbox để gọi `int` thuộc **giai đoạn thực thi**, không làm thay đổi quy tắc khớp chữ ký lúc tìm `Method`/`MethodHandle`.
+In `findVirtual`, the corresponding `MethodType` must likewise specify `int.class`. The fact that `Method.invoke` accepts an `Integer` and unboxes it to `int` belongs to **invocation time** and does not alter exact signature matching during `Method`/`MethodHandle` lookup.
 
-### 7.2. Receiver nằm ở vị trí khác nhau
+### 7.2. Receiver Sits in Different Positions
 
-Với method instance:
+For an instance method:
 
 ```text
-Trực tiếp:       formatter.shorten(input, maxLength)
+Direct:          formatter.shorten(input, maxLength)
 Reflection:      method.invoke(formatter, input, maxLength)
 MethodHandle:    handle.invokeExact(formatter, input, maxLength)
                                ^
-                     tham số đầu là receiver
+                      first argument is receiver
 ```
 
-`Method.getParameterTypes()` trả `[String.class, int.class]`, vì receiver **không nằm trong danh sách tham số khai báo**. `handle.type().parameterArray()` của handle tạo từ `findVirtual` là `[Formatter.class, String.class, int.class]`, vì receiver là đối số đầu ở kiểu handle.
+`Method.getParameterTypes()` returns `[String.class, int.class]`, because the receiver **is excluded from the declared parameter list**. `handle.type().parameterArray()` for a handle from `findVirtual` is `[Formatter.class, String.class, int.class]`, because the receiver is the leading parameter in the handle's type.
 
-Nếu `formatter == null`, ba con đường có thể ném `NullPointerException` theo cơ chế của chúng, nhưng không được suy đoán đó là lỗi “tham số `raw` null”. Trường hợp receiver null và trường hợp target nhận đối số null là hai kịch bản độc lập; khi thử nghiệm, chỉ thay đổi **một điều kiện mỗi lần**.
+If `formatter == null`, all three paths can throw `NullPointerException` via their respective mechanics, yet that must never be misattributed as "`raw` argument is null". A null receiver and a null target argument are independent test scenarios; change only **one condition at a time**.
 
-### 7.3. Quyền truy cập khác biệt theo cơ chế
+### 7.3. Access Control Differs by Mechanism
 
-Lớp mẫu và method `shorten` đều `public` để phép thử tập trung vào kết quả và ngoại lệ. Nếu chuyển target sang `private`, cần kiểm chứng thêm:
+The sample class and `shorten` are `public` so the test focuses on results and exceptions. If you switch the target to `private`, additional checks apply:
 
-- **Lời gọi trực tiếp:** trình biên dịch kiểm tra quy tắc truy cập Java đối với lớp gọi.
-- **Reflection:** việc tìm metadata bằng `getDeclaredMethod` không đảm bảo `Method.invoke` được phép thực thi. `canAccess` và `trySetAccessible` chịu giới hạn của quyền và JPMS.
-- **MethodHandle:** `MethodHandles.Lookup` dùng để `findVirtual` có quyền theo lớp tạo lookup và cấu hình module. Một handle đã tạo và chia sẻ có thể được gọi ở nơi khác theo năng lực của handle; caller bên ngoài không tự được trao cùng quyền tra cứu.
+- **Direct call:** the compiler enforces Java access rules against the calling class.
+- **Reflection:** locating metadata via `getDeclaredMethod` does not guarantee `Method.invoke` is permitted. `canAccess` and `trySetAccessible` are governed by Java access and JPMS rules.
+- **MethodHandle:** the `MethodHandles.Lookup` passed to `findVirtual` carries privileges from the lookup class and module configuration. An already-created handle shared elsewhere can be invoked using the handle's own capability; external callers do not automatically inherit the same lookup rights.
 
-Việc dùng `setAccessible(true)` để ép kết quả so sánh khi quyền không rõ ràng sẽ làm thay đổi câu hỏi thí nghiệm. Để đối chiếu thuần túy cơ chế gọi, nên bắt đầu với method public có thể truy cập theo hợp đồng.
+Using `setAccessible(true)` to force a comparison when access rules are unclear alters the experimental question. To compare invocation mechanisms cleanly, start with a contractually accessible public method.
 
-### 7.4. `invoke` và adapter không giống `invokeExact`
+### 7.4. `invoke` and Adapters Differ from `invokeExact`
 
-`MethodHandle.invoke` có thể thích nghi kiểu theo những chuyển đổi được `asType` hỗ trợ. Ví dụ nếu một biến mang kiểu tĩnh `Object` nhưng thực sự chứa `String`, `invoke` có thể cast thích hợp để gọi target. `invokeExact` lại yêu cầu kiểu call site trùng đúng kiểu của handle, kể cả kiểu kết quả.
+`MethodHandle.invoke` performs type adaptations supported by `asType`. For example, if a variable has static type `Object` while holding a `String`, `invoke` can cast as needed to call the target. `invokeExact` requires the call-site type to match the handle's type exactly, including the return type.
 
-Nếu muốn so sánh thêm `invoke`, hãy đưa nó thành một **cột phép thử riêng**, ghi rõ descriptor và chuyển đổi đã diễn ra; đừng âm thầm thay `invokeExact` bằng `invoke` rồi khẳng định mọi hành vi kiểu là tương đương.
+If you also want to compare `invoke`, add it as a **separate test column**, recording the descriptor and conversions applied; never silently replace `invokeExact` with `invoke` and claim identical type behavior.
 
-### 7.5. Cẩn thận với phương thức có trạng thái và tác dụng phụ
+### 7.5. Beware of Stateful Methods and Side Effects
 
-Trong ví dụ, `shorten` là thao tác quyết định được với cùng tham số. Nếu target ghi cơ sở dữ liệu, tăng bộ đếm, sửa object, đọc cấu hình hay gọi mạng, ba lần gọi tuần tự sẽ có **ba tác dụng phụ**, không còn cùng trạng thái ban đầu. Muốn đối chiếu chính xác, hãy dùng fixture độc lập, transaction được kiểm soát hoặc fake dependency phù hợp; đồng thời ghi rõ điều gì được kiểm chứng ở mỗi đường gọi.
+In this example, `shorten` is deterministic for identical arguments. If a target writes to a database, increments a counter, mutates an object, reads changing configuration, or makes network calls, three sequential calls produce **three side effects** and no longer share initial state. For an accurate comparison, use independent fixtures, controlled transactions, or appropriate fakes, and document what each invocation path verifies.
 
-## 8. Thiết kế bảng bằng chứng cho dự án thật
+## 8. Designing an Evidence Table for Real Projects
 
-Không nên chỉ so sánh ba chuỗi kết quả rồi kết luận tất cả hợp đồng giống nhau. Ghi cả **cách tra cứu, kiểu, ngoại lệ và dữ liệu**:
+Do not merely compare three result strings and conclude all contracts are identical. Record **lookup method, types, exceptions, and data**:
 
-| Trường ghi nhận | Ví dụ cho bài này | Tác dụng |
+| Recorded Field | Example for This Lesson | Purpose |
 | --- | --- | --- |
-| Phiên bản JDK | `Runtime.version()` khi chạy | Cố định môi trường quan sát |
-| Lớp và phương thức đích | `Formatter.shorten(String, int)` | Xác nhận cùng thao tác |
-| Receiver | Cùng instance `formatter` | Tránh so sánh trên object khác |
-| Dữ liệu hợp lệ | `"  java  "`, `3` | Đối chiếu kết quả `"JAV"` |
-| Dữ liệu lỗi từ target | `null` kiểu `String`, `3` | Đối chiếu cùng nguyên nhân |
-| Chữ ký reflection | `getMethod("shorten", String.class, int.class)` | Tách lỗi tra cứu |
-| Kiểu handle | `(Formatter, String, int)String` | Kiểm tra descriptor `invokeExact` |
-| Kết quả chuẩn hóa | `String` hoặc loại/cause ngoại lệ | So sánh ý nghĩa ở ba đường |
-| Điều kiện quyền | `public`, chạy trên classpath | Không lẫn lỗi JPMS vào thử nghiệm cơ bản |
+| JDK version | `Runtime.version()` at runtime | Fixes the observed environment |
+| Target class and method | `Formatter.shorten(String, int)` | Confirms the same operation |
+| Receiver | Same `formatter` instance | Avoids comparing across different objects |
+| Valid input | `"  java  "`, `3` | Verifies `"JAV"` output |
+| Target-error input | `null` typed as `String`, `3` | Verifies identical root cause |
+| Reflection signature | `getMethod("shorten", String.class, int.class)` | Isolates lookup errors |
+| Handle type | `(Formatter, String, int)String` | Verifies `invokeExact` descriptor |
+| Normalized outcome | `String` or exception class/cause | Compares meaning across all three paths |
+| Access conditions | `public`, run on classpath | Keeps JPMS rules out of the baseline test |
 
-Sơ đồ chọn đường kiểm thử:
+Test path selection diagram:
 
 ```mermaid
 flowchart TD
-    A[Chọn cùng target và cùng dữ liệu] --> B{Dữ liệu hợp lệ?}
-    B -->|Có| C[Gọi trực tiếp, reflection, handle]
-    C --> D[Đối chiếu giá trị và kiểu kết quả]
-    B -->|Không| E[Gọi từng đường với cùng dữ liệu lỗi]
-    E --> F[Chuẩn hóa loại lỗi và cause]
-    D --> G[Kiểm tra kết luận theo hợp đồng]
+    A[Pick same target and same data] --> B{Valid data?}
+    B -->|Yes| C[Call direct, reflection, handle]
+    C --> D[Compare return values and types]
+    B -->|No| E[Call each path with same invalid data]
+    E --> F[Normalize exception type and cause]
+    D --> G[Verify contract conclusions]
     F --> G
-    G --> H[Thử riêng lỗi tra cứu, quyền và kiểu call site]
+    G --> H[Test lookup, access, and call-site type errors separately]
 ```
 
-Việc “chuẩn hóa” ở đây chỉ nhằm đối chiếu **ý nghĩa lỗi từ target**; không xóa bỏ chi tiết rằng reflection đã bọc ngoại lệ. Báo cáo cần giữ đủ cả ngoại lệ ở caller lẫn nguyên nhân gốc.
+"Normalizing" here only compares **the semantic error from the target**; it must not erase the fact that reflection wrapped the exception. Reports should preserve both the caller-visible exception and the root cause.
 
-## 9. Bài tập mở rộng có hướng dẫn
+## 9. Guided Extension Exercises
 
-**Bài 1 — Hai bộ dữ liệu hợp lệ.** Chạy `shorten("  hello  ", 4)` và `shorten("java", 10)` theo cả ba đường. Kết quả lần lượt là `"HELL"` và `"JAVA"`. Hãy bảo đảm mỗi đường dùng cùng instance và cùng bộ tham số trước khi so sánh.
+**Exercise 1 — Two valid datasets.** Run `shorten("  hello  ", 4)` and `shorten("java", 10)` across all three paths. Outputs are `"HELL"` and `"JAVA"`, respectively. Ensure every path uses the same instance and arguments before comparing.
 
-**Bài 2 — Ngoại lệ từ giới hạn âm.** Với `raw = "java"`, `maxLength = -1`, thân method ném `IllegalArgumentException("maxLength must be >= 0")`. So sánh đường trực tiếp, `Method.invoke` (nhận `InvocationTargetException`) và `invokeExact`. Mục tiêu là chứng minh **cùng nguyên nhân từ target**, dù biểu hiện ở caller khác nhau.
+**Exercise 2 — Negative-bound exception.** With `raw = "java"` and `maxLength = -1`, the body throws `IllegalArgumentException("maxLength must be >= 0")`. Compare direct call, `Method.invoke` (receiving `InvocationTargetException`), and `invokeExact`. Goal: prove **the same target cause**, even though caller-facing wrappers differ.
 
-**Bài 3 — Boxing trong reflection.** Vì sao `Formatter.class.getMethod("shorten", String.class, Integer.class)` thất bại dù `method.invoke(formatter, "java", Integer.valueOf(3))` có thể chạy? Phân biệt giai đoạn tra cứu chính xác chữ ký và giai đoạn chuyển đổi đối số.
+**Exercise 3 — Boxing in reflection.** Why does `Formatter.class.getMethod("shorten", String.class, Integer.class)` fail even though `method.invoke(formatter, "java", Integer.valueOf(3))` runs? Distinguish exact signature lookup from runtime argument conversion.
 
-**Bài 4 — Sai kiểu `invokeExact`.** Thay `String input` bằng `Object input = "  java  "` và viết `(String) handle.invokeExact(formatter, input, maxLength)`. Dự đoán `WrongMethodTypeException` rồi giải thích vì sao giá trị runtime vẫn là `String` nhưng descriptor ở call site không trùng `(Formatter, String, int)String`.
+**Exercise 4 — `invokeExact` type mismatch.** Replace `String input` with `Object input = "  java  "` and write `(String) handle.invokeExact(formatter, input, maxLength)`. Predict `WrongMethodTypeException` and explain why the runtime value is still `String` while the call-site descriptor fails to match `(Formatter, String, int)String`.
 
-**Bài 5 — Đối chiếu lỗi quyền.** Chuyển method đích thành private trong một cấu trúc module do bạn kiểm soát. Từ một class khác, thử lời gọi trực tiếp ở compile time, `getDeclaredMethod` + `canAccess`/`invoke` và `findVirtual` với lookup của caller. Ghi riêng lỗi tra cứu/quyền, không đưa chúng vào nhóm “ngoại lệ từ thân method”.
+**Exercise 5 — Comparing access errors.** Change the target method to `private` in a module layout you control. From another class, test a compile-time direct call, `getDeclaredMethod` + `canAccess`/`invoke`, and `findVirtual` with the caller's lookup. Record lookup/access errors separately rather than grouping them with "exceptions from method body".
 
-**Bài 6 — Đừng dùng một phép đo để xếp hạng tốc độ.** Nếu muốn nghiên cứu hiệu năng, đặt giả thuyết riêng, giữ cùng target/đầu vào, thiết kế warm-up, đo đủ mẫu trên JDK và môi trường cố định; công cụ benchmark như JMH phù hợp hơn một lần `System.nanoTime()`. Bài này chỉ kết luận về **đầu ra và hành vi ngoại lệ**.
+**Exercise 6 — Never use a single run to rank speed.** To study performance, state a separate hypothesis, keep target and inputs constant, include warm-up, and collect sufficient samples on a fixed JDK and environment; a benchmarking harness like JMH is better suited than a single `System.nanoTime()`. This lesson draws conclusions strictly about **outputs and exception behavior**.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-1. Một thao tác có thể được gọi trực tiếp, qua `Method.invoke` hoặc qua `MethodHandle`; muốn so sánh công bằng cần **cùng target, cùng receiver, cùng dữ liệu và cùng trạng thái ban đầu**.
-2. Gọi trực tiếp kiểm tra chữ ký ở compile time; reflection tìm `Method` theo tên/kiểu tham số; `findVirtual` tạo handle có **receiver đứng đầu** trong `MethodHandle.type()`.
-3. `Method.invoke` trả `Object` và thường cần ép kiểu kết quả; `invokeExact` yêu cầu **kiểu tĩnh tại call site khớp chính xác** cả tham số lẫn kiểu trả về.
-4. Khi target ném ngoại lệ, lời gọi trực tiếp và `MethodHandle` truyền ngoại lệ gốc; reflection bọc nguyên nhân từ thân target trong `InvocationTargetException`.
-5. Sai đối số ở `Method.invoke` có thể ném `IllegalArgumentException` trực tiếp; sai descriptor ở `invokeExact` có thể ném `WrongMethodTypeException`. Đây **không phải** là hai cách bọc cùng lỗi của target.
-6. Quyền truy cập và cơ chế adapter là những trục kiểm thử khác. Chọn method public để đối chiếu nền tảng trước, rồi mở rộng có kiểm soát.
-7. Những hợp đồng này vẫn áp dụng trên JDK hiện đại; kiểm chứng bằng điều quan sát được và tránh giả định mọi con đường gọi tự động có cùng cách chuyển đổi kiểu hoặc ngoại lệ.
+1. An operation can be called directly, via `Method.invoke`, or via `MethodHandle`; a fair comparison requires **the same target, same receiver, same data, and same initial state**.
+2. Direct calls check signatures at compile time; reflection looks up `Method` by name and parameter types; `findVirtual` produces a handle with **the receiver first** in `MethodHandle.type()`.
+3. `Method.invoke` returns `Object` and typically requires a cast; `invokeExact` requires **the static call-site types to match** for every parameter and the return type.
+4. When the target throws an exception, direct calls and `MethodHandle` propagate the original exception; reflection wraps target-body exceptions in `InvocationTargetException`.
+5. Wrong arguments to `Method.invoke` can throw `IllegalArgumentException` directly; wrong descriptors at `invokeExact` can throw `WrongMethodTypeException`. These are **not** two wrappers for the same target error.
+6. Access control and type adapters are separate test dimensions. Start with a public method to verify the baseline before expanding carefully.
+7. These contracts still apply on modern JDKs; verify them through observation and never assume every invocation path applies identical conversions or exception wrapping.
 
-Bài thực hành kết nối reflection và `MethodHandle` qua **một thao tác duy nhất** để người học thấy rõ điều gì giữ nguyên ở target và điều gì thay đổi ở **giao diện gọi**. Đây là nền tảng để kiểm chứng API động, đọc đúng stack trace và thiết kế thư viện Java bền vững.
+This exercise links reflection and `MethodHandle` through **a single operation** so learners clearly see what stays invariant in the target and what changes at the **invocation boundary**. This forms a foundation for verifying dynamic APIs, reading stack traces accurately, and designing resilient Java libraries.

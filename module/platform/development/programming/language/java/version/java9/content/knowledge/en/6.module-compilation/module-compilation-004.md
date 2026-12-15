@@ -1,35 +1,35 @@
-# Đóng gói modular JAR và chọn lớp main
+# Packaging Modular JARs and Specifying the Main Class
 
-## 1. Mục tiêu
+## 1. Objective
 
-Một modular JAR là tệp JAR chứa module descriptor module-info.class. Descriptor xác định tên module, các module phụ thuộc và những package được công khai. Khi đóng gói ứng dụng thành modular JAR, ngoài việc tạo file JAR, cần xác định lớp khởi chạy để Java launcher biết phải gọi phương thức main nào.
+A modular JAR is a JAR file containing a `module-info.class` module descriptor. The descriptor defines the module name, module dependencies, and exported packages. When packaging an application as a modular JAR, in addition to creating the JAR file, you must specify the launch class so the Java launcher knows which `main` method to invoke.
 
-Quy trình hiện đại thường gồm:
+A modern workflow typically includes:
 
-1. Tổ chức source theo package và khai báo module trong module-info.java.
-2. Biên dịch module để tạo module-info.class cùng các class của ứng dụng.
-3. Đóng gói các class thành JAR và gắn main class.
-4. Kiểm tra module descriptor và main class đã được ghi đúng.
-5. Chạy executable JAR theo classpath bằng java -jar hoặc chạy named module theo JPMS bằng --module-path và --module.
+1. Organizing sources by package and declaring the module in `module-info.java`.
+2. Compiling the module to produce `module-info.class` along with the application classes.
+3. Packaging the classes into a JAR and attaching the main class.
+4. Verifying that the module descriptor and main class have been recorded properly.
+5. Running an executable JAR on the classpath with `java -jar` or running a named module under JPMS with `--module-path` and `--module`.
 
-Java 9 là phiên bản đầu tiên có JPMS, nhưng không nên triển khai ứng dụng mới bằng JDK 9 đã hết vòng đời hỗ trợ. Các bước dưới đây sử dụng cú pháp và công cụ JDK vẫn được duy trì trong các JDK hiện đại; ví dụ được biên dịch theo Java 17 để có mức tương thích rõ ràng.
+Java 9 was the first version to introduce JPMS, but new applications should not be deployed on JDK 9, which has reached end of support. The steps below use JDK syntax and tools that remain supported in modern JDKs; the examples are compiled targeting Java 17 for clear compatibility.
 
-## 2. Modular JAR khác gì JAR thông thường?
+## 2. How Does a Modular JAR Differ from a Regular JAR?
 
-| Loại JAR | Đặc điểm | Cách chạy thường gặp |
+| JAR Type | Characteristics | Typical Launch Command |
 |---|---|---|
-| JAR thông thường | Không có module descriptor tường minh; các class thường chạy trên classpath | java -cp app.jar com.acme.Main |
-| Executable JAR thông thường | JAR có manifest Main-Class | java -jar app.jar |
-| Modular JAR | Có module-info.class, xác định module và ranh giới package | java --module-path app.jar --module com.acme.app |
-| Modular JAR có main class | Có module descriptor và ModuleMainClass | java --module-path app.jar --module com.acme.app |
+| Regular JAR | No explicit module descriptor; classes typically run on the classpath | java -cp app.jar com.acme.Main |
+| Regular executable JAR | JAR with a manifest `Main-Class` | java -jar app.jar |
+| Modular JAR | Has `module-info.class`, defining module and package boundaries | java --module-path app.jar --module com.acme.app |
+| Modular JAR with main class | Has a module descriptor and `ModuleMainClass` | java --module-path app.jar --module com.acme.app |
 
-Một JAR có module-info.class vẫn là một JAR. Điểm khác biệt là khi đặt trên module path, JVM nhận diện nó như một named module và áp dụng quy tắc đọc module, phụ thuộc và truy cập package của JPMS.
+A JAR containing `module-info.class` is still a JAR. The difference is that when placed on the module path, the JVM recognizes it as a named module and enforces JPMS module readability, dependency, and package accessibility rules.
 
-Nếu đưa modular JAR lên classpath, module descriptor không được dùng để thiết lập ranh giới module. Các class được nạp như classpath thông thường. Vì vậy, nếu mục tiêu là chạy theo JPMS, hãy dùng module path.
+If a modular JAR is placed on the classpath, its module descriptor is not used to establish module boundaries. Classes are loaded like regular classpath entries. Therefore, if the goal is to run under JPMS, use the module path.
 
-## 3. Cấu trúc source của một module
+## 3. Source Structure of a Module
 
-Ví dụ ứng dụng com.acme.hello có một package API công khai và một package chứa lớp khởi chạy nội bộ:
+Consider the `com.acme.hello` application with a public API package and a package containing an internal launch class:
 
 ~~~text
 hello-app/
@@ -46,7 +46,7 @@ hello-app/
 └── build/
 ~~~
 
-File src/module-info.java:
+File `src/module-info.java`:
 
 ~~~java
 module com.acme.hello {
@@ -54,9 +54,9 @@ module com.acme.hello {
 }
 ~~~
 
-Tên module là com.acme.hello. Chỉ package com.acme.hello.api được export cho module khác sử dụng. Package com.acme.hello.internal vẫn nằm trong module nhưng không trở thành API công khai.
+The module name is `com.acme.hello`. Only the `com.acme.hello.api` package is exported for other modules to use. The `com.acme.hello.internal` package remains inside the module and does not become part of the public API.
 
-File src/com/acme/hello/api/Greeting.java:
+File `src/com/acme/hello/api/Greeting.java`:
 
 ~~~java
 package com.acme.hello.api;
@@ -71,7 +71,7 @@ public final class Greeting {
 }
 ~~~
 
-File src/com/acme/hello/internal/Main.java:
+File `src/com/acme/hello/internal/Main.java`:
 
 ~~~java
 package com.acme.hello.internal;
@@ -89,33 +89,33 @@ public final class Main {
 }
 ~~~
 
-Lớp Main nằm trong package không export. Module launcher vẫn có thể gọi main class đã được khai báo cho module; package chứa main class không cần export chỉ để khởi chạy ứng dụng. Việc export nên dành cho API mà module khác cần truy cập.
+The `Main` class resides in a non-exported package. The module launcher can still invoke a main class declared for the module; the package containing the main class does not need to be exported just to launch the application. Exporting should be reserved for APIs that other modules need to access.
 
-## 4. Hiểu các chỉ thị trong module-info.java
+## 4. Understanding Directives in module-info.java
 
-Module descriptor là nơi mô tả ranh giới và phụ thuộc của module.
+The module descriptor is where a module's boundaries and dependencies are described.
 
-| Chỉ thị | Công dụng |
+| Directive | Purpose |
 |---|---|
-| requires module.name; | Khai báo module cần thiết để biên dịch và chạy |
-| requires transitive module.name; | Module phụ thuộc được truyền tiếp cho module đọc module hiện tại |
-| requires static module.name; | Phụ thuộc cần khi biên dịch nhưng không bắt buộc ở runtime |
-| exports package.name; | Công khai package cho các module đọc module hiện tại |
-| exports package.name to other.module; | Chỉ công khai package cho các module được nêu |
-| opens package.name; | Cho phép reflection sâu vào package |
-| opens package.name to framework.module; | Chỉ mở package cho module framework cụ thể |
-| uses service.Type; | Khai báo module sử dụng một service |
-| provides service.Type with impl.Type; | Đăng ký implementation của service |
+| requires module.name; | Declares a module required at compile time and runtime |
+| requires transitive module.name; | Dependency module is transitively readable by modules reading the current module |
+| requires static module.name; | Dependency required at compile time but optional at runtime |
+| exports package.name; | Exposes a package to modules that read the current module |
+| exports package.name to other.module; | Exposes a package only to the named modules |
+| opens package.name; | Allows deep reflection into a package |
+| opens package.name to framework.module; | Opens a package only to a specific framework module |
+| uses service.Type; | Declares that the module consumes a service |
+| provides service.Type with impl.Type; | Registers a service implementation |
 
-Không cần thêm requires java.base; module này được hệ thống yêu cầu ngầm định cho mọi module thông thường.
+There is no need to add `requires java.base;`; this module is implicitly required for every regular module.
 
-exports và opens giải quyết hai nhu cầu khác nhau. exports cho phép module khác truy cập các public type của package theo quy tắc ngôn ngữ Java. opens cho phép reflection truy cập sâu hơn, kể cả các thành viên không public trong phạm vi được mở. Không dùng opens thay cho exports, và chỉ mở package khi framework thực sự cần reflection.
+`exports` and `opens` address two different needs. `exports` allows other modules to access the public types of a package under Java language rules. `opens` allows deeper reflection access, including non-public members within the opened scope. Do not use `opens` in place of `exports`, and only open packages when a framework actually needs reflection.
 
-Nếu module dùng một thư viện bên ngoài, hãy khai báo requires cho module tương ứng và cung cấp dependency đó trên module path khi biên dịch lẫn chạy. Tên module cần khớp với tên được khai báo trong module descriptor của thư viện.
+If a module uses an external library, declare `requires` for the corresponding module and provide that dependency on the module path at both compile time and runtime. The module name must match the name declared in the library's module descriptor.
 
-## 5. Biên dịch module
+## 5. Compiling the Module
 
-Từ thư mục gốc hello-app, tạo thư mục output và build:
+From the `hello-app` root directory, create the output and build directories:
 
 ~~~bash
 mkdir -p out build
@@ -126,9 +126,9 @@ javac --release 17 -d out \
   src/com/acme/hello/internal/Main.java
 ~~~
 
---release 17 giới hạn cú pháp, API nền tảng và định dạng bytecode theo Java 17. Có thể dùng JDK mới hơn để biên dịch nhưng vẫn tạo artifact tương thích với release đã chọn.
+`--release 17` restricts syntax, platform APIs, and bytecode format to Java 17. You can compile with a newer JDK while still producing artifacts compatible with the chosen release.
 
-Sau khi biên dịch, thư mục out chứa cấu trúc module đã được biên dịch:
+After compilation, the `out` directory contains the compiled module structure:
 
 ~~~text
 out/
@@ -142,13 +142,13 @@ out/
                 └── Main.class
 ~~~
 
-module-info.class phải nằm ở thư mục gốc của nội dung module khi tạo modular JAR. Không đặt descriptor trong một thư mục package.
+`module-info.class` must reside at the root directory of the module contents when creating a modular JAR. Do not place the descriptor inside a package directory.
 
-Nếu dùng nhiều module, nên tổ chức output theo từng module và sử dụng --module-source-path, --module-path hoặc build tool để quản lý dependency. Không gom class của nhiều named module vào cùng một JAR thông thường; mỗi named module cần module descriptor và artifact riêng theo cấu trúc module tương ứng.
+When using multiple modules, organize output per module and use `--module-source-path`, `--module-path`, or a build tool to manage dependencies. Do not bundle classes from multiple named modules into a single regular JAR; each named module needs its own module descriptor and artifact matching its module structure.
 
-## 6. Đóng gói modular JAR và khai báo main class
+## 6. Packaging a Modular JAR and Declaring the Main Class
 
-Dùng công cụ jar đi kèm JDK:
+Use the `jar` tool included with the JDK:
 
 ~~~bash
 jar --create \
@@ -157,32 +157,32 @@ jar --create \
   -C out .
 ~~~
 
-Các thành phần quan trọng:
+Key components:
 
-- --create tạo một JAR mới.
-- --file build/hello.jar chỉ định đường dẫn và tên file đầu ra.
-- --main-class chỉ định lớp có phương thức public static void main(String[] args) dùng làm điểm khởi chạy mặc định.
-- -C out . chuyển thư mục làm việc vào out rồi thêm toàn bộ nội dung của thư mục đó vào JAR.
+- `--create` creates a new JAR.
+- `--file build/hello.jar` specifies the output file path and name.
+- `--main-class` specifies the class with the `public static void main(String[] args)` method used as the default entry point.
+- `-C out .` changes the working directory to `out` and adds all contents of that directory to the JAR.
 
-Với modular JAR, --main-class ghi thông tin main class của module vào module descriptor (ModuleMainClass). Công cụ cũng tạo thông tin manifest phù hợp để JAR có thể được khởi chạy theo chế độ executable JAR. Nhờ vậy, launcher có thể xác định main class mặc định khi chạy module.
+For a modular JAR, `--main-class` records the module's main class information in the module descriptor (`ModuleMainClass`). The tool also generates appropriate manifest entries so the JAR can be launched in executable JAR mode. As a result, the launcher can determine the default main class when running the module.
 
-Không nhầm --main-class với tên module. Tên module lấy từ module-info.java; main class là tên đầy đủ của lớp Java, gồm package và class name. Ví dụ trên:
+Do not confuse `--main-class` with the module name. The module name comes from `module-info.java`; the main class is the fully qualified name of the Java class, including package and class name. In the example above:
 
 - Module: com.acme.hello
 - Main class: com.acme.hello.internal.Main
 - JAR: build/hello.jar
 
-Lớp main không cần trùng tên module hoặc tên file JAR.
+The main class does not need to match the module name or the JAR filename.
 
-## 7. Kiểm tra nội dung JAR trước khi chạy
+## 7. Inspecting JAR Contents Before Running
 
-Dùng jar --describe-module để xem module descriptor và main class:
+Use `jar --describe-module` to view the module descriptor and main class:
 
 ~~~bash
 jar --describe-module --file build/hello.jar
 ~~~
 
-Kết quả cần thể hiện các thông tin chính tương tự:
+The output should display key details similar to:
 
 ~~~text
 com.acme.hello
@@ -191,107 +191,107 @@ requires java.base mandated
 main-class com.acme.hello.internal.Main
 ~~~
 
-Dòng main-class xác nhận main class đã được ghi cho module. Dòng exports xác nhận package API đã được công khai. Dòng requires java.base mandated là phụ thuộc nền tảng được hệ thống thêm ngầm định.
+The `main-class` line confirms that the main class has been recorded for the module. The `exports` line confirms that the API package is exposed. The `requires java.base mandated` line is the platform dependency implicitly added by the system.
 
-Có thể xem danh sách entry trong JAR:
+You can list the entries inside the JAR:
 
 ~~~bash
 jar --list --file build/hello.jar
 ~~~
 
-Cần thấy module-info.class và các class nằm đúng package. Nếu thiếu module-info.class, JAR không phải explicit modular JAR. Nếu thiếu class main hoặc ghi sai package, launcher sẽ không thể khởi chạy ứng dụng.
+You should see `module-info.class` and the classes under their proper packages. If `module-info.class` is missing, the JAR is not an explicit modular JAR. If the main class is missing or placed under the wrong package, the launcher will fail to start the application.
 
-## 8. Chọn cách khởi chạy phù hợp
+## 8. Choosing the Right Launch Mode
 
-### 8.1. Chạy JAR bằng -jar theo classpath (unnamed module)
+### 8.1. Running the JAR with -jar on the classpath (unnamed module)
 
 ~~~bash
 java -jar build/hello.jar
 ~~~
 
-Launcher đọc `Main-Class` trong manifest và chạy lớp trên class path. **Ngay cả khi JAR có `module-info.class`, chế độ `-jar` vẫn khởi chạy ứng dụng trong unnamed module; module descriptor không tham gia tạo module graph.** Vì vậy, `Main.class.getModule().getName()` trả về `null`. Cách này phù hợp khi cần chạy một executable JAR theo classpath và không cần JPMS resolution.
+The launcher reads `Main-Class` in the manifest and runs the class on the class path. **Even when the JAR contains `module-info.class`, `-jar` mode launches the application in the unnamed module; the module descriptor does not participate in building the module graph.** Consequently, `Main.class.getModule().getName()` returns `null`. This mode is suitable when you need to run an executable JAR on the classpath without JPMS resolution.
 
-Kết quả:
+Output:
 
 ~~~text
 module=null
 greeting=Hello from modular JAR
 ~~~
 
-### 8.2. Chạy module bằng --module-path và --module
+### 8.2. Running the module with --module-path and --module
 
 ~~~bash
 java --module-path build/hello.jar --module com.acme.hello
 ~~~
 
---module-path chỉ định nơi chứa các module. --module (viết tắt -m) chọn module cần chạy. Vì JAR đã lưu main class mặc định, không cần ghi tên lớp sau tên module.
+`--module-path` specifies where modules are located. `--module` (short form `-m`) selects the module to run. Because the JAR stores the default main class, there is no need to write the class name after the module name.
 
-Cách này phù hợp khi ứng dụng gồm nhiều modular JAR và cần kiểm soát module path:
+This mode is suitable when an application consists of multiple modular JARs and requires module path control:
 
 ~~~bash
 java --module-path "build/hello.jar:lib" --module com.acme.hello
 ~~~
 
-Dấu phân cách path ở ví dụ trên là : trên Linux/macOS. Trên Windows dùng ;:
+The path separator in the example above is `:` on Linux/macOS. On Windows, use `;`:
 
 ~~~powershell
 java --module-path "build\hello.jar;lib" --module com.acme.hello
 ~~~
 
-Các dependency module phải có mặt trên module path và phải thỏa mãn các khai báo requires. Nếu thiếu module hoặc có xung đột module, launcher sẽ báo lỗi khi resolve module graph.
+Dependency modules must be present on the module path and must satisfy all `requires` declarations. If a module is missing or a module conflict occurs, the launcher reports an error when resolving the module graph.
 
-### 8.3. Chỉ định main class tường minh
+### 8.3. Specifying the main class explicitly
 
-Có thể ghi rõ lớp cần chạy ngay trên command line:
+You can specify the class to run directly on the command line:
 
 ~~~bash
 java --module-path build/hello.jar \
   --module com.acme.hello/com.acme.hello.internal.Main
 ~~~
 
-Cách này hữu ích khi module có nhiều entry point hoặc cần chạy một lớp main khác với main class mặc định được ghi trong JAR. Tên sau dấu / là fully qualified class name.
+This is useful when a module has multiple entry points or when you need to run a main class other than the default main class recorded in the JAR. The name after `/` is the fully qualified class name.
 
-Khi truyền đối số cho chương trình, đặt chúng sau module/class:
+When passing arguments to the program, place them after `module/class`:
 
 ~~~bash
 java --module-path build/hello.jar \
   --module com.acme.hello/com.acme.hello.internal.Main --mode report
 ~~~
 
-Các đối số sau module/class được chuyển cho main(String[] args).
+Arguments after `module/class` are passed to `main(String[] args)`.
 
-### 8.4. So sánh -jar và -m
+### 8.4. Comparing -jar and -m
 
-| Tiêu chí | `java -jar` | `java --module-path ... --module ...` |
+| Criterion | `java -jar` | `java --module-path ... --module ...` |
 |---|---|---|
-| Cách nạp | Class path; JAR được nạp vào unnamed module | Module path; JAR được resolve như named module |
-| Module descriptor | Không tham gia module graph trong chế độ `-jar` | `module-info.class` được dùng để resolve `requires` và exports |
-| Main class | `Main-Class` trong manifest | `ModuleMainClass` của module hoặc class chỉ định sau `/` |
-| Dependency | Theo classpath/manifest `Class-Path`; không dùng quan hệ `requires` | Các module phải có trên module path và thỏa mãn module graph |
-| Cách dùng | Executable JAR khi không cần JPMS resolution | Chạy ứng dụng theo JPMS |
+| Loading mechanism | Class path; JAR is loaded into the unnamed module | Module path; JAR is resolved as a named module |
+| Module descriptor | Does not participate in the module graph in `-jar` mode | `module-info.class` is used to resolve `requires` and `exports` |
+| Main class | `Main-Class` in the manifest | `ModuleMainClass` of the module or the class specified after `/` |
+| Dependencies | Via classpath / manifest `Class-Path`; does not use `requires` relationships | Modules must be on the module path and satisfy the module graph |
+| When to use | Executable JAR when JPMS resolution is not needed | Running an application under JPMS |
 
-Nếu chỉ cần chạy một executable JAR theo classpath, dùng `java -jar`. Nếu muốn chạy ứng dụng như named module để module descriptor, `requires`, exports và module graph có hiệu lực, dùng `java --module-path ... --module ...` hoặc `-m`.
+If you only need to run an executable JAR on the classpath, use `java -jar`. If you want to run the application as a named module so that the module descriptor, `requires`, `exports`, and module graph take effect, use `java --module-path ... --module ...` or `-m`.
 
-## 9. Manifest và module main class
+## 9. Manifest and Module Main Class
 
-JAR có manifest tại META-INF/MANIFEST.MF. Với executable JAR thông thường, thuộc tính Main-Class cho biết lớp khởi chạy:
+A JAR has a manifest at `META-INF/MANIFEST.MF`. For a regular executable JAR, the `Main-Class` attribute indicates the launch class:
 
 ~~~text
 Manifest-Version: 1.0
 Main-Class: com.acme.app.Main
 ~~~
 
-Modular JAR còn có module descriptor. Khi dùng jar --main-class, công cụ ghi main class cho module. Đây là thông tin được jar --describe-module hiển thị dưới dòng main-class.
+A modular JAR also has a module descriptor. When using `jar --main-class`, the tool records the main class for the module. This is the information displayed by `jar --describe-module` under the `main-class` line.
 
-Không nên chỉ nhìn manifest rồi kết luận JAR là modular. Hãy kiểm tra sự hiện diện của module-info.class và dùng jar --describe-module. Một JAR thông thường có thể có Main-Class nhưng vẫn không có module descriptor.
+Do not inspect only the manifest and conclude a JAR is modular. Check for the presence of `module-info.class` and run `jar --describe-module`. A regular JAR can have `Main-Class` without having a module descriptor.
 
-Nếu build bằng Maven hoặc Gradle, cấu hình plugin đóng gói để tạo manifest main class và đảm bảo module descriptor được giữ trong JAR. Sau khi build, luôn kiểm tra artifact đầu ra bằng jar --describe-module, jar --list và chạy thử đúng cách triển khai dự kiến. Không giả định mọi plugin đều tự thiết lập ModuleMainClass chỉ vì manifest có Main-Class.
+If building with Maven or Gradle, configure the packaging plugin to generate the manifest main class and ensure the module descriptor is preserved in the JAR. After building, always inspect the output artifact with `jar --describe-module`, `jar --list`, and test-run it using the intended deployment mode. Do not assume every plugin automatically sets `ModuleMainClass` simply because the manifest has `Main-Class`.
 
-## 10. Dependency và đóng gói ứng dụng nhiều module
+## 10. Dependencies and Packaging Multi-Module Applications
 
-Một modular JAR không tự chứa tất cả dependency của ứng dụng. JAR ví dụ ở trên chỉ chứa module com.acme.hello. Nếu module khai báo requires com.acme.logging, module phụ thuộc phải được phân phối và có trên module path khi chạy.
+A single modular JAR does not self-contain all dependencies of an application. The example JAR above contains only the `com.acme.hello` module. If the module declares `requires com.acme.logging`, that dependency module must be distributed and present on the module path at runtime.
 
-Một layout triển khai đơn giản:
+A simple deployment layout:
 
 ~~~text
 distribution/
@@ -302,19 +302,19 @@ distribution/
     └── config.jar
 ~~~
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 java --module-path "app/hello.jar:lib" --module com.acme.hello
 ~~~
 
-Trên Windows, thay dấu : bằng ;. Nếu dependency không phải explicit named module, cần kiểm tra cách nó được nhận diện trên module path và các giới hạn của automatic module. Đối với ứng dụng mới, ưu tiên dependency có module descriptor rõ ràng hoặc được nhà cung cấp hỗ trợ JPMS.
+On Windows, replace `:` with `;`. If a dependency is not an explicit named module, check how it is recognized on the module path and understand the limitations of automatic modules. For new applications, prefer dependencies with explicit module descriptors or vendor JPMS support.
 
-Tránh split package: cùng một package không nên được chia giữa nhiều named module. Module graph cần có tên module duy nhất và các phụ thuộc phải resolve được. Hãy kiểm tra dependency tree khi nâng cấp thư viện hoặc chuyển ứng dụng từ classpath sang module path.
+Avoid split packages: the same package should not be divided across multiple named modules. The module graph needs unique module names and resolvable dependencies. Inspect the dependency tree when upgrading libraries or migrating an application from the classpath to the module path.
 
-## 11. Tạo runtime image bằng jlink khi phù hợp
+## 11. Creating a Runtime Image with jlink When Appropriate
 
-Khi ứng dụng và các dependency cần thiết đều là named module, jlink có thể tạo runtime image chỉ chứa các module cần thiết:
+When the application and all required dependencies are named modules, `jlink` can create a runtime image containing only the necessary modules:
 
 ~~~bash
 jlink \
@@ -326,49 +326,49 @@ jlink \
   --output build/runtime
 ~~~
 
-Chạy ứng dụng bằng runtime image:
+Run the application using the runtime image:
 
 ~~~bash
 build/runtime/bin/java --module com.acme.hello
 ~~~
 
-Trên Windows, executable nằm tại build\runtime\bin\java.exe.
+On Windows, the executable is located at `build\runtime\bin\java.exe`.
 
-jlink tạo runtime image từ module JDK và application modules đã resolve được. Nó không phải công cụ tạo fat JAR và không tự gom mọi thư viện không modular vào một artifact. Nếu ứng dụng có dependency ngoài JDK chưa phải named module, cần xử lý kiến trúc đóng gói trước khi dùng jlink.
+`jlink` builds a runtime image from JDK modules and resolved application modules. It is not a tool for creating fat JARs and does not automatically bundle non-modular libraries into a single artifact. If an application has external non-JDK dependencies that are not yet named modules, address the packaging architecture before using `jlink`.
 
-Không cần dùng jlink cho mọi ứng dụng. Nếu môi trường triển khai đã có JDK phù hợp và việc cài runtime chung được quản lý tốt, phân phối modular JAR cùng dependency trên module path thường đơn giản hơn.
+You do not need to use `jlink` for every application. If the deployment environment already has an appropriate JDK and shared runtime installation is well managed, distributing modular JARs along with dependencies on the module path is often simpler.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| no main manifest attribute | JAR thông thường không có manifest Main-Class | Đóng gói executable JAR và đặt main class |
-| Module ... not found | Module path thiếu JAR hoặc thư mục chứa module | Kiểm tra --module-path, tên module và dependency |
-| Module ... does not have a main class | Module không có ModuleMainClass và command line không chỉ định class | Dùng jar --main-class hoặc -m module/class |
-| Could not find or load main class | Sai tên đầy đủ của lớp hoặc class không nằm trong JAR | Kiểm tra package, class name và jar --list |
-| Invalid or corrupt jarfile | JAR bị lỗi hoặc nội dung đóng gói sai | Tạo lại JAR và kiểm tra entry |
-| Package ... is not visible | Package chưa được export cho module gọi | Khai báo exports phù hợp trong module descriptor |
-| module not found khi biên dịch | Thiếu dependency module trên module path | Bổ sung dependency và kiểm tra tên module |
-| FindException hoặc lỗi resolve module | Module trùng tên, thiếu dependency hoặc split package | Kiểm tra toàn bộ module path và module graph |
+| no main manifest attribute | Regular JAR lacks manifest `Main-Class` | Package as an executable JAR and set the main class |
+| Module ... not found | Module path is missing the JAR or directory containing the module | Check `--module-path`, module name, and dependencies |
+| Module ... does not have a main class | Module lacks `ModuleMainClass` and the command line omits the class | Use `jar --main-class` or `-m module/class` |
+| Could not find or load main class | Wrong fully qualified class name or class is missing from the JAR | Check package, class name, and `jar --list` |
+| Invalid or corrupt jarfile | JAR is corrupted or packaged incorrectly | Recreate the JAR and verify entries |
+| Package ... is not visible | Package is not exported to the calling module | Declare appropriate `exports` in the module descriptor |
+| module not found at compile time | Dependency module missing on the module path | Add the dependency and verify the module name |
+| FindException or module resolution error | Duplicate module names, missing dependency, or split package | Inspect the entire module path and module graph |
 
-Không khắc phục lỗi bằng cách mở toàn bộ package hoặc chuyển tất cả dependency sang classpath mà không hiểu nguyên nhân. Hãy xác định lỗi nằm ở module descriptor, artifact, module path hay main class.
+Do not fix errors by opening every package or moving all dependencies back to the classpath without understanding the root cause. Identify whether the issue lies in the module descriptor, the artifact, the module path, or the main class.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] module-info.java khai báo đúng tên module và các dependency.
-- [ ] Chỉ export package API cần công khai.
-- [ ] Các package nội bộ không bị export nếu không cần.
-- [ ] module-info.class nằm ở root của modular JAR.
-- [ ] Main class có public static void main(String[] args) và nằm trong artifact.
-- [ ] JAR được tạo bằng jar --main-class hoặc build tool có cấu hình tương đương.
-- [ ] jar --describe-module hiển thị đúng module, exports, requires và main class.
-- [ ] jar --list xác nhận các class nằm đúng package.
-- [ ] Kiểm thử riêng chế độ classpath bằng `java -jar` và chế độ JPMS bằng `--module-path`/`-m` nếu sản phẩm hỗ trợ cả hai.
-- [ ] Mọi dependency có mặt và resolve được trên module path.
-- [ ] CI kiểm tra artifact đã đóng gói, không chỉ kiểm tra class trong thư mục build.
-- [ ] Nếu dùng jlink, runtime image được chạy thử trên môi trường triển khai thực tế.
+- [ ] `module-info.java` declares the correct module name and dependencies.
+- [ ] Only public API packages that need exposure are exported.
+- [ ] Internal packages are not exported unnecessarily.
+- [ ] `module-info.class` resides at the root of the modular JAR.
+- [ ] The main class has `public static void main(String[] args)` and is included in the artifact.
+- [ ] The JAR is created using `jar --main-class` or an equivalent build tool configuration.
+- [ ] `jar --describe-module` shows the expected module, exports, requires, and main class.
+- [ ] `jar --list` confirms classes reside under their proper packages.
+- [ ] Test classpath mode with `java -jar` and JPMS mode with `--module-path`/`-m` separately if the product supports both.
+- [ ] All dependencies are present and resolvable on the module path.
+- [ ] CI verifies the packaged artifact, not just classes in the build directory.
+- [ ] If using `jlink`, the runtime image is tested in the actual deployment environment.
 
-## Tài liệu tham khảo
+## References
 
 - [The Java Platform Module System — JEP 261](https://openjdk.org/jeps/261)
 - [The jar Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html)

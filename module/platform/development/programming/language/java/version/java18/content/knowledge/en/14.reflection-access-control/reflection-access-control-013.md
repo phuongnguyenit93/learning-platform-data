@@ -1,23 +1,23 @@
-# Private member trong cùng nest và trường hợp kiểm tra quyền khác giữa các lớp gọi
+# Private Members Within the Same Nest and Varying Access Checks Across Calling Classes
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Bài thuộc chương **Quyền reflection** của mô-đun **JAVA_VERSION_JAVA18**. Mô-đun nghiên cứu những hành vi Java 18 vẫn hữu ích trên JDK hiện đại, gồm UTF-8 mặc định, simple web server, Javadoc snippet và cách kiểm chứng hợp đồng API liên quan đến phân giải tên, reflection và `MethodHandle`. Ở đây ta tập trung vào trường hợp một lớp đọc hoặc gọi được private member bằng reflection, nhưng một lớp gọi khác lại bị từ chối.
+This lesson belongs to the **Reflection Access Control** chapter of module **JAVA_VERSION_JAVA18**. The module examines Java 18 behaviors that remain useful on modern JDKs, including default UTF-8, the simple web server, Javadoc snippets, and verifying API contracts related to name resolution, reflection, and `MethodHandle`. Here we focus on cases where one class can read or invoke a private member via reflection, while another calling class is denied.
 
-Quy tắc **nest-based access control** được đưa vào từ Java 11 và vẫn áp dụng trên JDK 18 trở lên. Quy tắc này cho phép các lớp thuộc **cùng một nest** truy cập private member của nhau theo cơ chế kiểm tra quyền Java. Nó không có nghĩa mọi lớp cùng package đều có quyền private.
+**Nest-based access control** rules were introduced in Java 11 and continue to apply on JDK 18 and later. These rules allow classes belonging to **the same nest** to access each other's private members under Java access checks. That does not mean every class in the same package has private access.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **cùng nest**, **cùng package**, **cùng tệp nguồn** và **cùng module**.
-- Dùng `Class.getNestHost()`, `Class.getNestMembers()` và `Class.isNestmateOf(Class<?>)` để quan sát nest theo JVM.
-- Phân biệt tìm metadata (`getDeclaredField`/`getDeclaredMethod`), kiểm tra quyền (`canAccess`) và thực hiện reflective access (`Field.get`/`Method.invoke`).
-- Giải thích vì sao một private member có thể truy cập được từ caller này nhưng bị từ chối từ caller khác.
-- Hiểu giới hạn của `trySetAccessible` khi bật cơ chế bỏ qua kiểm tra truy cập, đặc biệt xuyên named modules.
-- Phân loại chính xác các ngoại lệ truy cập, lỗi tìm metadata và lỗi của thân phương thức.
+- Distinguish **same nest**, **same package**, **same source file**, and **same module**.
+- Use `Class.getNestHost()`, `Class.getNestMembers()`, and `Class.isNestmateOf(Class<?>)` to observe nests according to the JVM.
+- Distinguish finding metadata (`getDeclaredField`/`getDeclaredMethod`), checking access (`canAccess`), and performing reflective access (`Field.get`/`Method.invoke`).
+- Explain why a private member can be accessible from one caller yet denied from another caller.
+- Understand the limits of `trySetAccessible` when enabling access-check suppression, especially across named modules.
+- Accurately classify access exceptions, metadata lookup errors, and method-body errors.
 
-## 2. Khái niệm nest: quan hệ của các lớp, không phải tên package
+## 2. The Nest Concept: A Class Relationship, Not a Package Name
 
-Xét một top-level class có hai nested classes:
+Consider a top-level class with two nested classes:
 
 ```java
 public class Document {
@@ -37,20 +37,20 @@ public class Document {
 }
 ```
 
-`Document` là *nest host*, còn `Document.Reader` và `Document.Writer` là các *nestmates*. Trong trường hợp mã nguồn như trên, cả ba đều thuộc cùng một nest, nên `Reader` và `Writer` có thể truy cập trường `private title` theo kiểm tra quyền ngôn ngữ.
+`Document` is the *nest host*, while `Document.Reader` and `Document.Writer` are *nestmates*. In source code like the above, all three belong to the same nest, so `Reader` and `Writer` can access the `private title` field under language access checks.
 
 ```text
 Nest host: Document
   |
   +-- Document
-  +-- Document$Reader  <-- cùng nest -->  Document$Writer
+  +-- Document$Reader  <-- same nest -->  Document$Writer
 
-IndependentReader (top-level, dù cùng package)
+IndependentReader (top-level, even in the same package)
   |
-  +-- nest khác: không tự có quyền đọc private của Document
+  +-- different nest: does not automatically have permission to read Document's private members
 ```
 
-Kiểm chứng qua runtime:
+Verify at runtime:
 
 ```java
 System.out.println(
@@ -61,36 +61,36 @@ System.out.println(
         Document.Reader.class.isNestmateOf(Document.class)); // true
 ```
 
-Bạn cũng có thể khảo sát `Document.class.getNestMembers()`. Không suy luận quyền truy cập chỉ từ dấu `$` trong tên bytecode hoặc từ việc hai class nằm trong cùng tệp `.java`: quan hệ nest là dữ liệu runtime được JVM xác định. Hai top-level classes riêng biệt vẫn thuộc các nest riêng, kể cả khi đặt cùng package.
+You can also inspect `Document.class.getNestMembers()`. Do not infer access rights merely from a `$` in bytecode names or from two classes residing in the same `.java` file: nest relationships are runtime data determined by the JVM. Two separate top-level classes still belong to separate nests even when placed in the same package.
 
-**Ranh giới lịch sử:** Đây là tính năng Java 11 còn hữu ích trên JDK hiện đại; không nên mô tả nó là tính năng lần đầu xuất hiện từ Java 18.
+**Historical boundary:** This is a Java 11 feature that remains useful on modern JDKs; do not describe it as a feature first introduced in Java 18.
 
-## 3. Tìm thấy private member không đồng nghĩa có quyền gọi
+## 3. Finding a Private Member Does Not Mean Having Permission to Invoke It
 
-Một phép thử reflection có ba công đoạn:
+A reflection check has three stages:
 
-1. **Tìm metadata:** `Vault.class.getDeclaredField("secret")` tìm trường được khai báo trực tiếp trong `Vault`, kể cả trường private. `getDeclaredMethod("reveal")` làm việc tương tự với phương thức và đúng danh sách kiểu tham số.
-2. **Kiểm tra quyền ở caller hiện tại:** `field.canAccess(vault)` hoặc `method.canAccess(vault)` xét quyền reflective access theo ngữ cảnh lớp gọi, cùng trạng thái bỏ qua kiểm tra truy cập của đối tượng reflection.
-3. **Thực hiện:** `field.get(vault)` hoặc `method.invoke(vault)` đọc/gọi thực tế, có thể ném `IllegalAccessException` nếu caller không có quyền.
+1. **Find metadata:** `Vault.class.getDeclaredField("secret")` finds a field declared directly in `Vault`, including private fields. `getDeclaredMethod("reveal")` works similarly for methods with the exact parameter type list.
+2. **Check access at the current caller:** `field.canAccess(vault)` or `method.canAccess(vault)` evaluates reflective access rights in the context of the calling class, along with the reflection object's access-check suppression state.
+3. **Execute:** `field.get(vault)` or `method.invoke(vault)` performs the actual read/call, which can throw `IllegalAccessException` if the caller lacks permission.
 
-| API | Câu hỏi trả lời | Không thể kết luận |
+| API | Question Answered | What Cannot Be Concluded |
 | --- | --- | --- |
-| `getDeclaredField("secret")` | Lớp khai báo trường tên `secret` không? | Có thể đọc giá trị trường không |
-| `getDeclaredMethod("reveal")` | Có khai báo phương thức đúng tên/chữ ký không? | Có thể gọi phương thức không |
-| `field.canAccess(vault)` | Caller **đang thực hiện kiểm tra** có quyền không? | Caller khác chắc chắn có cùng kết quả |
-| `field.get(vault)` | Đọc giá trị có thành công không? | Caller khác cũng đọc được |
-| `method.invoke(vault)` | Gọi method có thành công không? | Mọi lỗi phát sinh đều là lỗi quyền truy cập |
-| `trySetAccessible()` | Có thể bật chế độ bỏ qua kiểm tra truy cập không? | Bật được từ mọi module trong mọi trường hợp |
+| `getDeclaredField("secret")` | Does the class declare a field named `secret`? | Whether the field's value can be read |
+| `getDeclaredMethod("reveal")` | Is a method declared with that exact name/signature? | Whether the method can be invoked |
+| `field.canAccess(vault)` | Does the caller **currently performing the check** have permission? | That another caller will get the same result |
+| `field.get(vault)` | Did reading the value succeed? | That another caller can also read it |
+| `method.invoke(vault)` | Did invoking the method succeed? | That every error thrown is an access error |
+| `trySetAccessible()` | Can access-check suppression be enabled? | That it can be enabled from every module in all cases |
 
-`AccessibleObject.canAccess(Object)` có phụ thuộc caller; các điểm gọi trong **lớp khác nhau** có thể cho kết quả khác nhau dù dùng cùng kiểu target. Khi gọi `canAccess` với instance field hoặc instance method, phải truyền receiver hợp lệ; với static member và constructor, giá trị dùng để kiểm tra là `null`. Truyền receiver sai có thể ném `IllegalArgumentException`.
+`AccessibleObject.canAccess(Object)` depends on the caller; call sites in **different classes** can produce different outcomes even with the same target type. When calling `canAccess` on an instance field or instance method, a valid receiver must be passed; for static members and constructors, the value used for checking is `null`. Passing the wrong receiver can throw `IllegalArgumentException`.
 
-**Điểm cần quan sát:** Một hàm tiện ích nằm bên trong nest của target có thể đọc private member và trả kết quả cho một class bên ngoài. Điều đó **không chứng minh** class bên ngoài tự nó có quyền gọi `Field.get`. Quyền được kiểm tra tại lớp nơi lời gọi reflection thực sự diễn ra.
+**Point to observe:** A utility method inside the target's nest can read a private member and return the result to an external class. That **does not prove** the external class itself has permission to call `Field.get`. Access is checked at the class where the reflection call actually occurs.
 
-## 4. Ví dụ đầy đủ: cùng nest và khác nest, dù cùng package
+## 4. Complete Example: Same Nest and Different Nest, Even in the Same Package
 
-Đây là ví dụ tự chứa có thể biên dịch bằng JDK 18 hoặc mới hơn. Hai lớp lồng nhau `NestAccessDemo.Vault` và `NestAccessDemo.NestReader` cùng nest; top-level class `IndependentReader` được viết trong **cùng tệp nguồn** nhưng ở nest khác. Cả hai đều nhận cùng một đối tượng `Vault` và tìm đúng hai private members.
+This is a self-contained example compilable with JDK 18 or newer. Two nested classes `NestAccessDemo.Vault` and `NestAccessDemo.NestReader` share a nest; the top-level class `IndependentReader` is written in **the same source file** yet resides in a different nest. Both receive the same `Vault` object and look up the exact same two private members.
 
-Lưu thành **`NestAccessDemo.java`**:
+Save as **`NestAccessDemo.java`**:
 
 ```java
 import java.lang.reflect.Field;
@@ -115,7 +115,7 @@ public class NestAccessDemo {
             System.out.println("nest.method.canAccess="
                     + method.canAccess(vault));
 
-            // Caller là nestmate, không cần trySetAccessible().
+            // Caller is a nestmate, no trySetAccessible() needed.
             System.out.println("nest.field.value=" + field.get(vault));
             System.out.println("nest.method.value=" + method.invoke(vault));
         }
@@ -137,7 +137,7 @@ public class NestAccessDemo {
     }
 }
 
-// Top-level class khác nest, mặc dù cùng tệp nguồn và package.
+// Top-level class in a different nest, despite being in the same source file and package.
 class IndependentReader {
     static void inspect(NestAccessDemo.Vault vault) throws Exception {
         Field field = NestAccessDemo.Vault.class
@@ -167,11 +167,11 @@ class IndependentReader {
 
     static void inspectAfterOverride(NestAccessDemo.Vault vault)
             throws Exception {
-        // Tạo Field mới để không làm sai phép kiểm chứng ban đầu.
+        // Create a fresh Field so the initial verification is not skewed.
         Field field = NestAccessDemo.Vault.class
                 .getDeclaredField("secret");
 
-        // Hai top-level classes của ví dụ đều ở cùng unnamed module.
+        // Both top-level classes in the example are in the same unnamed module.
         boolean opened = field.trySetAccessible();
         System.out.println("other.override.enabled=" + opened);
         if (opened) {
@@ -183,14 +183,14 @@ class IndependentReader {
 }
 ```
 
-Chạy trong môi trường classpath thông thường:
+Run in a standard classpath environment:
 
 ```bash
 javac NestAccessDemo.java
 java NestAccessDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 nest.host=NestAccessDemo
@@ -209,21 +209,21 @@ other.override.canAccess=true
 other.override.value=sample-value
 ```
 
-### Điều gì đã được chứng minh?
+### What Has Been Proven?
 
-- **Đích giống nhau:** `Vault` được tạo một lần, truyền cho cả `NestReader` và `IndependentReader`.
-- **Member giống nhau:** Cả hai đều tìm trường `secret` và method `reveal`, không có sai khác về tên hoặc chữ ký.
-- **Khác caller:** `NestReader` là nestmate của `Vault`; `IndependentReader` không phải nestmate. Kết quả `canAccess` vì vậy có thể khác nhau.
-- **Có thử hành vi thật:** `field.get` và `method.invoke` từ `NestReader` thành công, trong khi hai lời gọi từ `IndependentReader` ném `IllegalAccessException`.
-- **Override tách riêng:** `trySetAccessible` chỉ được thử sau khi kiểm tra quyền mặc định, dùng một `Field` mới. Việc bật override **không thay đổi** kết quả `isNestmateOf`.
+- **Same target:** `Vault` is created once and passed to both `NestReader` and `IndependentReader`.
+- **Same members:** Both look up the `secret` field and `reveal` method, with no difference in name or signature.
+- **Different callers:** `NestReader` is a nestmate of `Vault`; `IndependentReader` is not a nestmate. The `canAccess` results therefore differ.
+- **Actual behavior tested:** `field.get` and `method.invoke` from `NestReader` succeed, while both calls from `IndependentReader` throw `IllegalAccessException`.
+- **Override separated:** `trySetAccessible` is only tested after verifying default permissions, using a fresh `Field`. Enabling the override **does not alter** the `isNestmateOf` result.
 
-Kết quả `other.override.enabled=true` ở trên giả định đúng điều kiện chạy đã mô tả: các class được biên dịch vào cùng unnamed module trong classpath. Không được mang kết quả đó áp đặt cho các class thuộc hai named modules khác nhau.
+The `other.override.enabled=true` output above assumes the exact running conditions described: the classes are compiled into the same unnamed module on the classpath. Do not extrapolate that result to classes belonging to two different named modules.
 
-Chuỗi `sample-value` chỉ là dữ liệu giả. Trong dự án thực, không ghi secret hoặc token thật ra log để chứng minh quyền reflection.
+The string `sample-value` is dummy data only. In real projects, do not log real secrets or tokens to prove reflection access.
 
-## 5. Vì sao mỗi caller cần một phép thử riêng?
+## 5. Why Does Each Caller Need Its Own Test?
 
-Reflection sử dụng thông tin về **class thực hiện thao tác**. Khi chạy ví dụ từ `main`:
+Reflection uses information about **the class performing the operation**. When running the example from `main`:
 
 ```text
 main()
@@ -231,111 +231,111 @@ main()
   +--> NestReader.inspect(vault)
   |       |
   |       +--> Field.canAccess(vault) / Field.get(vault)
-  |             Caller trực tiếp: NestReader (cùng nest)
+  |             Direct caller: NestReader (same nest)
   |
   +--> IndependentReader.inspect(vault)
           |
           +--> Field.canAccess(vault) / Field.get(vault)
-                Caller trực tiếp: IndependentReader (khác nest)
+                Direct caller: IndependentReader (different nest)
 ```
 
-Nếu đổi chương trình để cả hai lớp gọi vào một `ReflectionUtility.readField(...)`, thì phép kiểm tra quyền thực tế diễn ra trong **`ReflectionUtility`**. Lúc đó phép đo không còn phản ánh quyền của từng lớp yêu cầu ban đầu. Vì vậy, muốn kiểm chứng ranh giới nest, hãy đặt lệnh `field.get` hoặc `method.invoke` **ngay trong các lớp caller cần so sánh**.
+If you changed the program so both classes called into a `ReflectionUtility.readField(...)`, the actual access check would occur inside **`ReflectionUtility`**. Then the measurement would no longer reflect the permissions of each original requesting class. Therefore, to verify nest boundaries, place `field.get` or `method.invoke` **directly inside the caller classes being compared**.
 
-Mặt khác, nếu chuyển cùng một đối tượng `Field` đã bật override thành công cho caller khác, trạng thái override thuộc **đối tượng reflection** đó có thể khiến kết quả truy cập thay đổi. Để kiểm chứng quyền **mặc định**, mỗi caller nên lấy một `Field` hoặc `Method` mới và không gọi `setAccessible`/`trySetAccessible` trước khi đo.
+On the other hand, if you pass the same `Field` object that successfully enabled override to another caller, the override state belonging to that **reflection object** can change the access outcome. To verify **default** permissions, each caller should retrieve a fresh `Field` or `Method` without calling `setAccessible`/`trySetAccessible` beforehand.
 
-## 6. Nestmates khác với quyền mở truy cập theo module
+## 6. Nestmates Differ from Module-Based Access Opening
 
-Cơ chế `trySetAccessible()` cho phép yêu cầu **bỏ qua kiểm tra quyền Java thông thường** khi điều kiện API/JPMS cho phép. Nó không biến hai class thành nestmates.
+The `trySetAccessible()` mechanism lets you request **suppression of normal Java permission checks** when API/JPMS conditions allow. It does not turn two classes into nestmates.
 
-Trên JDK hiện đại:
+On modern JDKs:
 
-- Trong cùng module, việc yêu cầu mở truy cập sâu tới member thông qua reflection thường được phép theo quy tắc của `AccessibleObject`. Ví dụ classpath ở trên thuộc cùng unnamed module nên `trySetAccessible()` trả về `true`.
-- Khi caller thuộc **module khác**, việc một package được `exports` không có nghĩa private member trong package được mở cho reflection.
-- Package được `opens` thích hợp có thể cho phép module khác thực hiện deep reflection. `setAccessible(true)` có thể ném `InaccessibleObjectException` nếu yêu cầu không được phép; `trySetAccessible()` cho biết thất bại bằng `false` trong các tình huống đó.
-- Việc truy cập thành công sau khi bật override chỉ xác nhận cơ chế mở truy cập đối với đối tượng reflection và ngữ cảnh hiện tại, **không xác nhận** caller có quan hệ nest với class đích.
+- Within the same module, requesting deep access to a member via reflection is usually permitted under `AccessibleObject` rules. The classpath example above belongs to the same unnamed module, so `trySetAccessible()` returns `true`.
+- When the caller belongs to **another module**, a package being `exports`ed does not mean private members in the package are opened for reflection.
+- An appropriately `opens`ed package can permit another module to perform deep reflection. `setAccessible(true)` can throw `InaccessibleObjectException` if the request is unpermitted; `trySetAccessible()` indicates failure with `false` in those situations.
+- Succeeding after enabling an override only confirms the access-opening mechanism for that reflection object and current context; it **does not confirm** that the caller has a nest relationship with the target class.
 
-Ví dụ cấu hình module:
+Module configuration example:
 
 ```java
 module business.model {
     exports com.example.model;
-    // Cho phép module inspection.tool truy cập sâu nếu có nhu cầu hợp lệ:
+    // Allow module inspection.tool deep access if there is a valid need:
     opens com.example.model to inspection.tool;
 }
 ```
 
-`exports` dành cho khả năng dùng các API public theo điều kiện module; `opens` cho phép reflective access sâu tới package trong phạm vi được khai báo. Khi phát triển framework, nên làm rõ yêu cầu module ngay trong hợp đồng cấu hình thay vì giả định mọi member private đều luôn có thể được mở.
+`exports` governs the ability to use public APIs under module conditions; `opens` permits deep reflective access to the package within the declared scope. When developing a framework, clarify module requirements in the configuration contract rather than assuming every private member can always be opened.
 
-**Cảnh báo về mô hình quyền:** Khả năng truy cập private thông qua nest không phải một công tắc bạn có thể bật bằng reflection. `Class.isNestmateOf` cho thấy quan hệ do JVM xác định; `trySetAccessible` tác động đến việc kiểm tra truy cập của một đối tượng `AccessibleObject` cụ thể.
+**Warning about the permission model:** Private access via nests is not a switch you can flip with reflection. `Class.isNestmateOf` reports a JVM-determined relationship; `trySetAccessible` affects access checking on a specific `AccessibleObject` instance.
 
-## 7. Phân loại đúng lỗi kiểm chứng
+## 7. Accurately Classifying Verification Errors
 
-Một kiểm thử quyền reflection nên nhận diện lớp phát sinh lỗi:
+A reflection access test should distinguish which layer raised the error:
 
-| Quan sát | Lỗi/đặc điểm | Diễn giải |
+| Observation | Error / Trait | Interpretation |
 | --- | --- | --- |
-| Không tìm thấy trường đã khai báo | `NoSuchFieldException` tại `getDeclaredField` | Tên hoặc lớp khai báo không khớp |
-| Không tìm thấy phương thức đúng chữ ký | `NoSuchMethodException` tại `getDeclaredMethod` | Tên hoặc danh sách kiểu tham số không khớp |
-| Có metadata nhưng caller thiếu quyền | `IllegalAccessException` tại `Field.get`/`Method.invoke` | Kiểm tra truy cập không cho phép thao tác |
-| Receiver null hoặc sai kiểu với instance member | Có thể là `NullPointerException`/`IllegalArgumentException` tùy thao tác | Sai đối số hoặc trạng thái của phép gọi, không phải quan hệ nest |
-| Method được gọi rồi tự ném ngoại lệ | `InvocationTargetException` tại `Method.invoke` | Xem `getCause()` để biết lỗi từ thân method |
-| Yêu cầu mở truy cập sâu qua `setAccessible(true)` bị JPMS từ chối | `InaccessibleObjectException` | Package/module chưa cho phép mở truy cập như yêu cầu |
-| Yêu cầu `trySetAccessible()` bị từ chối | Trả về `false` | Caller không thể bật override trong ngữ cảnh đang xét |
+| Declared field not found | `NoSuchFieldException` at `getDeclaredField` | Name or declaring class mismatch |
+| Method with matching signature not found | `NoSuchMethodException` at `getDeclaredMethod` | Name or parameter type list mismatch |
+| Metadata present yet caller lacks permission | `IllegalAccessException` at `Field.get`/`Method.invoke` | Access check disallows the operation |
+| Null or wrong-type receiver for an instance member | May be `NullPointerException`/`IllegalArgumentException` depending on operation | Wrong argument or call state, not a nest relationship issue |
+| Method invoked then threw an exception itself | `InvocationTargetException` at `Method.invoke` | Inspect `getCause()` to see the error from the method body |
+| Deep access request via `setAccessible(true)` rejected by JPMS | `InaccessibleObjectException` | Package/module does not permit opening access as requested |
+| `trySetAccessible()` request denied | Returns `false` | Caller cannot enable override in the evaluated context |
 
-**Không nhầm `InvocationTargetException` với `IllegalAccessException`.** Nếu reflective method được gọi thành công về mặt quyền nhưng thân method ném `IllegalStateException`, `invoke` sẽ bọc nguyên nhân đó trong `InvocationTargetException`. Ngược lại, khi không có quyền gọi method, `IllegalAccessException` phát sinh ở tầng reflection trước khi thân method chạy.
+**Do not confuse `InvocationTargetException` with `IllegalAccessException`.** If a reflective method is permitted and invoked yet its body throws `IllegalStateException`, `invoke` wraps that cause in `InvocationTargetException`. Conversely, when permission to invoke the method is absent, `IllegalAccessException` occurs at the reflection layer before the method body runs.
 
-Một caller là nestmate vẫn có thể truyền receiver sai, tìm member không tồn tại, hoặc gọi method có lỗi nội bộ. Quan hệ nest chỉ giải quyết phần **quyền**, không bỏ qua các điều kiện hợp lệ khác.
+A caller that is a nestmate can still pass the wrong receiver, look up a nonexistent member, or invoke a method with an internal bug. The nest relationship only resolves the **permission** part, without waiving other validity conditions.
 
-### Trường `final` cũng cần hợp đồng riêng
+### `final` Fields Also Need Their Own Contract
 
-Trong ví dụ `Vault`, trường `secret` được khai báo `private final`. Đọc qua `Field.get` khi caller đủ quyền là một trường hợp; việc ghi lại bằng `Field.set` là trường hợp khác với các giới hạn riêng, đặc biệt đối với final fields. Không suy diễn “đọc private được” thành “được phép thay đổi mọi private final field”. Thực hành đúng là đặt dữ liệu bất biến bằng constructor/factory có hợp đồng rõ ràng.
+In the `Vault` example, `secret` is declared `private final`. Reading via `Field.get` when the caller has sufficient permission is one case; writing back via `Field.set` is a different case with specific restrictions, especially for `final` fields. Do not extrapolate "can read private" into "permitted to mutate any private final field". Good practice is setting immutable data via constructors/factories with clear contracts.
 
-## 8. Cách lập kế hoạch kiểm thử theo caller
+## 8. How to Plan Tests by Caller
 
-Với cùng một instance field private của một class public trong môi trường được mô tả:
+For the same private instance field of a public class in the described environment:
 
-| Caller | Quan hệ với target | `canAccess` trước override | `Field.get` trước override |
+| Caller | Relationship to Target | `canAccess` Before Override | `Field.get` Before Override |
 | --- | --- | --- | --- |
-| Lớp khai báo member | Cùng class | `true` | Thành công |
-| Một nested class thuộc cùng nest | Nestmate | `true` | Thành công |
-| Top-level class khác, cùng package | Khác nest | `false` | `IllegalAccessException` |
-| Top-level class khác, cùng module | Khác nest | `false` | `IllegalAccessException` |
-| Caller ở named module khác, package chỉ được export | Khác nest | `false` đối với private | `IllegalAccessException` |
+| Class declaring member | Same class | `true` | Succeeds |
+| A nested class in the same nest | Nestmate | `true` | Succeeds |
+| Another top-level class, same package | Different nest | `false` | `IllegalAccessException` |
+| Another top-level class, same module | Different nest | `false` | `IllegalAccessException` |
+| Caller in another named module, package exported only | Different nest | `false` for private | `IllegalAccessException` |
 
-Bảng giả định receiver hợp lệ và `Field` mới, chưa bật override. Đây là các case cụ thể của **private instance field**. Không áp dụng máy móc bảng này cho public/protected/static members hoặc trường hợp có quyền truy cập khác.
+The table assumes a valid receiver and a fresh `Field` without override enabled. These are specific cases for a **private instance field**. Do not mechanically apply this table to public/protected/static members or cases with other access rights.
 
-Khi viết báo cáo kiểm thử, nên ghi: phiên bản JDK, lớp khai báo member, lớp caller thực sự gọi reflection, quan hệ `isNestmateOf`, receiver, loại member, kết quả `canAccess`, trạng thái override, kết quả `get`/`invoke` và nguyên nhân ngoại lệ nếu có. Không ghi giá trị private thật vào log. Có thể lấy phiên bản JDK thực tế bằng `Runtime.version()`.
+When writing a test report, record: JDK version, member declaring class, actual caller class invoking reflection, `isNestmateOf` relationship, receiver, member kind, `canAccess` result, override state, `get`/`invoke` result, and exception cause if any. Do not log real private values. You can obtain the actual JDK version via `Runtime.version()`.
 
-## 9. Bài tập có lời giải
+## 9. Exercises with Solutions
 
-**Bài 1 — Cùng package có đủ không?** `User` có `private String passwordHash`, `Audit` là top-level class khác cùng package. `Audit` tìm được `Field` qua `getDeclaredField`. Nó có quyền `field.get(user)` mặc định không?
+**Exercise 1 — Is the same package enough?** `User` has `private String passwordHash`, and `Audit` is another top-level class in the same package. `Audit` finds the `Field` via `getDeclaredField`. Does it have default permission to call `field.get(user)`?
 
-Không. Metadata có thể tìm thấy nhưng private member không tự mở cho một top-level class khác chỉ vì cùng package. Khi không cùng nest và chưa bật override, phép đọc thất bại vì quyền truy cập.
+No. Metadata can be found, yet private members are not automatically opened to another top-level class just for sharing a package. When not in the same nest and without override enabled, reading fails due to access permissions.
 
-**Bài 2 — Caller nằm ở đâu?** `Outer.Reader` đọc được private field của `Outer.Target` và trả chuỗi cho `ExternalTool`. `ExternalTool` có cùng quyền gọi `Field.get` trực tiếp không?
+**Exercise 2 — Where is the caller located?** `Outer.Reader` reads a private field of `Outer.Target` and returns the string to `ExternalTool`. Does `ExternalTool` have the same permission to call `Field.get` directly?
 
-Không. `Field.get` trong thử nghiệm đầu thực hiện ở `Outer.Reader`, là nestmate. Chuyển chính lệnh đó sang `ExternalTool` thay đổi caller được xét quyền.
+No. `Field.get` in the first check executed inside `Outer.Reader`, which is a nestmate. Moving that exact call to `ExternalTool` changes the caller evaluated for access.
 
-**Bài 3 — Có đổi nest bằng `trySetAccessible` không?** `IndependentReader` bật override thành công và đọc được field. Sau đó `Vault.class.isNestmateOf(IndependentReader.class)` có đổi thành `true` không?
+**Exercise 3 — Does `trySetAccessible` change the nest?** `IndependentReader` enables override successfully and reads the field. Afterward, does `Vault.class.isNestmateOf(IndependentReader.class)` change to `true`?
 
-Không. Override không làm thay đổi quan hệ nest do JVM xác định.
+No. Override does not alter the nest relationship determined by the JVM.
 
-**Bài 4 — Export và opens.** Một named module `exports com.example.model` nhưng không `opens` package đó cho module kiểm tra. Module kiểm tra có quyền dùng `trySetAccessible()` để đọc private field của class public không?
+**Exercise 4 — Export and opens.** A named module `exports com.example.model` without `opens`ing that package to the inspecting module. Does the inspecting module have permission to use `trySetAccessible()` to read a private field of a public class?
 
-Không mặc nhiên. `exports` không phải giấy phép cho deep reflection vào private member. Cần xét quan hệ module và điều kiện mở package.
+Not by default. `exports` is not a license for deep reflection into private members. Module relationships and package-opening conditions must be evaluated.
 
-**Bài 5 — Ngoại lệ nào?** Caller là nestmate và `Method.invoke` ném `InvocationTargetException` với cause `IllegalStateException`. Có phải quyền private thất bại không?
+**Exercise 5 — Which exception?** The caller is a nestmate and `Method.invoke` throws `InvocationTargetException` with cause `IllegalStateException`. Did private access fail?
 
-Không. Method đã được gọi và thân method ném lỗi. Đọc `getCause()` để biết nguyên nhân; việc thiếu quyền ở tầng reflective invocation thường dẫn tới `IllegalAccessException`.
+No. The method was invoked and the method body threw an error. Read `getCause()` for the reason; missing permission at the reflective invocation layer typically yields `IllegalAccessException`.
 
-## 10. Ghi nhớ
+## 10. Remember
 
-1. Nestmates có thể truy cập private member của nhau theo quy tắc Java hiện đại; cùng package hoặc cùng tệp `.java` không đồng nghĩa cùng nest.
-2. `getDeclaredField` và `getDeclaredMethod` tìm metadata; chúng không xác nhận quyền đọc hoặc gọi member.
-3. `canAccess` và `Field.get`/`Method.invoke` xét ngữ cảnh **caller đang thực hiện thao tác**; hai callers khác nhau có thể nhận kết quả khác nhau.
-4. `getNestHost`, `getNestMembers` và `isNestmateOf` giúp kiểm chứng quan hệ nest do JVM xác định.
-5. `trySetAccessible` yêu cầu bỏ qua kiểm tra truy cập cho một đối tượng reflection; nó không tạo quan hệ nest và vẫn chịu giới hạn của JPMS.
-6. Phải phân biệt lỗi metadata, lỗi quyền truy cập, receiver không hợp lệ và ngoại lệ do chính method được gọi ném.
-7. Để kết luận chắc chắn, kiểm thử riêng từng caller trên đúng JDK/module đang sử dụng, giữ chứng cứ về member, receiver và trạng thái override.
+1. Nestmates can access each other's private members under modern Java rules; same package or same `.java` file does not mean same nest.
+2. `getDeclaredField` and `getDeclaredMethod` find metadata; they do not confirm permission to read or invoke members.
+3. `canAccess` and `Field.get`/`Method.invoke` evaluate the context of **the caller performing the operation**; two different callers can receive different results.
+4. `getNestHost`, `getNestMembers`, and `isNestmateOf` help verify JVM-determined nest relationships.
+5. `trySetAccessible` requests suppressing access checks for a single reflection object; it does not create a nest relationship and remains subject to JPMS limits.
+6. Distinguish metadata errors, access permission errors, invalid receivers, and exceptions thrown by the invoked method itself.
+7. To conclude with certainty, test each caller individually on the exact JDK/module in use, keeping evidence of member, receiver, and override state.
 
-Hiểu ranh giới quyền private trong nest giúp thiết kế kiểm chứng reflection chính xác, giữ nguyên tính đóng gói của Java và tránh phụ thuộc vào hành vi đã lỗi thời trên JDK hiện đại.
+Understanding private access boundaries within nests helps design accurate reflection tests, preserves Java encapsulation, and avoids relying on obsolete behaviors on modern JDKs.

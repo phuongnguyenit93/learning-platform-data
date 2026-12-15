@@ -1,52 +1,52 @@
-# API tiện ích
+# Utility APIs
 
-## Đồng bộ lại trạng thái thư mục sau `OVERFLOW`
+## Reconciling Directory State After `OVERFLOW`
 
-`WatchService` cung cấp thông báo khi entry trong thư mục được tạo, xóa hoặc sửa đổi. Tuy nhiên, event không phải nhật ký thay đổi bền vững: provider có thể gộp event, giới hạn số event đang chờ hoặc bỏ event khi ứng dụng xử lý chậm. Khi nhận `StandardWatchEventKinds.OVERFLOW`, chương trình phải xem trạng thái cache hiện tại là **không còn đáng tin cậy** và đồng bộ lại từ filesystem.
+`WatchService` provides notifications when entries in a directory are created, deleted, or modified. However, events are not a durable change log: providers can coalesce events, cap pending events, or drop events when an application processes slowly. When receiving `StandardWatchEventKinds.OVERFLOW`, the program must treat its current cached state as **no longer trustworthy** and resynchronize from the filesystem.
 
-Trong JDK 27, `WatchService`, `WatchKey`, `WatchEvent` và `StandardWatchEventKinds` vẫn là API ổn định thuộc `java.base`, có từ Java 7. Không cần preview flag hay incubator module. Bài này tập trung vào cách thiết kế reconciliation: full rescan, snapshot/diff, thu thập event đồng thời trong lúc scan, xử lý create/delete/rename và bảo đảm trạng thái cuối cùng hội tụ.
+In JDK 27, `WatchService`, `WatchKey`, `WatchEvent`, and `StandardWatchEventKinds` remain stable APIs in `java.base`, available since Java 7. No preview flags or incubator modules are required. This article focuses on designing reconciliation: full rescans, snapshots/diffs, collecting concurrent events during scans, handling create/delete/rename, and ensuring eventual convergence.
 
-### 1. `OVERFLOW` có nghĩa gì?
+### 1. What Does `OVERFLOW` Mean?
 
-`OVERFLOW` là event đặc biệt báo rằng một số event có thể đã bị mất hoặc bị loại bỏ. Nó không đại diện cho một file cụ thể và không thể dùng để suy ra thao tác nào đã xảy ra.
+`OVERFLOW` is a special event indicating that some events may have been lost or discarded. It does not represent a specific file and cannot be used to deduce which operations occurred.
 
-Các điểm cần nhớ theo JDK 27 API:
+Points to remember per the JDK 27 API:
 
-- Không cần đăng ký `OVERFLOW` trong `Path.register(...)`; watch service tự động theo dõi loại event này.
-- `WatchEvent.Kind` của `OVERFLOW` là `WatchEvent.Kind<Object>`, không phải `WatchEvent<Path>`.
-- `event.context()` của `OVERFLOW` phụ thuộc implementation và có thể là `null`; không cast nó thành `Path`.
-- `event.count()` có thể lớn hơn `1`. Không diễn giải count thành số file bị mất hoặc số thao tác cần phát lại.
-- Khi đã nhận `OVERFLOW`, danh sách event thông thường trước đó không còn đủ để tái tạo chính xác trạng thái filesystem. Hãy đọc lại trạng thái thực tế.
+- You do not need to register `OVERFLOW` in `Path.register(...)`; the watch service automatically watches this event kind.
+- The `WatchEvent.Kind` of `OVERFLOW` is `WatchEvent.Kind<Object>`, not `WatchEvent<Path>`.
+- `event.context()` of `OVERFLOW` is implementation-specific and may be `null`; do not cast it to `Path`.
+- `event.count()` may be greater than `1`. Do not interpret count as the number of lost files or operations to replay.
+- Once `OVERFLOW` is received, the prior list of regular events is no longer sufficient to accurately reconstruct filesystem state. Re-read the actual state.
 
-JDK 27 Javadoc có implementation note: các implementation `WatchService` của JDK đệm tối đa 512 event đang chờ cho mỗi watchable object; khi vượt giới hạn, event đang chờ có thể bị loại bỏ và một `OVERFLOW` được đưa vào queue. Đây là ghi chú implementation, không phải giới hạn portable mà mọi provider bắt buộc phải dùng. Thuộc tính `jdk.nio.file.WatchService.maxEventsPerPoll` có thể thay đổi giới hạn mặc định của implementation JDK nếu đặt thành số nguyên dương. Tăng giới hạn có thể giảm tần suất overflow nhưng không thay thế reconciliation.
+The JDK 27 Javadoc includes an implementation note: JDK `WatchService` implementations buffer up to 512 pending events per watchable object; when exceeded, pending events may be discarded and an `OVERFLOW` is queued. This is an implementation note, not a portable limit every provider must use. The `jdk.nio.file.WatchService.maxEventsPerPoll` property can adjust the JDK implementation's default limit if set to a positive integer. Raising the limit can reduce overflow frequency, but it does not replace reconciliation.
 
-### 2. Vì sao phải full rescan?
+### 2. Why Is a Full Rescan Required?
 
-Giả sử cache đang lưu ba file `a.txt`, `b.txt`, `c.txt`. Trong khi watcher bị chậm, filesystem thực hiện các thao tác:
+Suppose a cache holds three files: `a.txt`, `b.txt`, and `c.txt`. While the watcher lags behind, the filesystem performs these operations:
 
-1. Tạo `d.txt`.
-2. Sửa `a.txt`.
-3. Xóa `b.txt`.
-4. Đổi tên `c.txt` thành `report.txt`.
+1. Create `d.txt`.
+2. Modify `a.txt`.
+3. Delete `b.txt`.
+4. Rename `c.txt` to `report.txt`.
 
-Nếu một phần event bị mất, cache có thể không biết file nào được tạo, file nào bị xóa, hoặc `c.txt` đã chuyển sang tên mới. Cố đoán từ những event còn lại có thể để lại file ma trong cache hoặc bỏ sót file mới.
+If part of the event stream is lost, the cache may not know which file was created, which file was deleted, or that `c.txt` moved to a new name. Trying to guess from surviving events can leave phantom files in the cache or miss new files.
 
-`OVERFLOW` nên được hiểu là **yêu cầu đồng bộ lại toàn bộ phạm vi được theo dõi**. Với một watch key đại diện cho một thư mục, có thể scan lại thư mục đó. Với watcher đệ quy theo dõi cả cây thư mục, cách an toàn thường là scan lại root hoặc subtree mà ứng dụng có thể xác định chắc chắn.
+`OVERFLOW` should be treated as **a requirement to resynchronize the entire watched scope**. For a watch key representing one directory, rescan that directory. For a recursive watcher monitoring a directory tree, the safe approach is typically to rescan the root or a subtree that the application can determine with certainty.
 
-Full rescan xây dựng lại snapshot từ filesystem hiện tại. So sánh snapshot mới với snapshot cũ cho phép xác định:
+A full rescan rebuilds a snapshot from the current filesystem. Comparing the new snapshot with the old snapshot identifies:
 
-- Entry chỉ xuất hiện trong snapshot mới: tạo mới.
-- Entry chỉ có trong snapshot cũ: đã bị xóa.
-- Entry có ở cả hai nhưng thuộc tính quan sát được thay đổi: sửa đổi.
-- Entry có cùng định danh file nhưng đường dẫn thay đổi: có thể là rename/move, nếu filesystem cung cấp định danh đủ tin cậy.
+- Entries appearing only in the new snapshot: newly created.
+- Entries present only in the old snapshot: deleted.
+- Entries present in both with changed observed attributes: modified.
+- Entries with the same file identifier but a different path: possibly renamed/moved, if the filesystem provides a sufficiently reliable identifier.
 
-Snapshot phản ánh trạng thái hiện tại. Nó không thể tái tạo mọi thao tác trung gian đã xảy ra trong thời gian event bị mất; ví dụ file được tạo rồi xóa trước khi scan thì không xuất hiện trong snapshot cuối. Nếu nghiệp vụ cần lưu mọi thao tác, cần một journal/audit log ở phía tạo dữ liệu, không thể dùng `WatchService` làm event log bền vững.
+A snapshot reflects current state. It cannot reconstruct every intermediate operation that occurred while events were lost; for instance, a file created and deleted before the scan will not appear in the final snapshot. If business logic must record every operation, use a journal/audit log on the data-producing side—`WatchService` cannot serve as a durable event log.
 
-### 3. Snapshot là nguồn sự thật, event là tín hiệu invalidation
+### 3. Snapshot Is the Source of Truth; Events Are Invalidation Signals
 
-Thiết kế dễ hội tụ nhất là xem filesystem là nguồn sự thật và xem event như tín hiệu cho biết phần nào của snapshot có thể đã cũ.
+The cleanest converging design treats the filesystem as the source of truth and events as signals indicating which parts of the snapshot may be stale.
 
-Một snapshot có thể dùng cấu trúc:
+A snapshot can use a structure like:
 
 ```java
 record EntryState(
@@ -61,51 +61,51 @@ record EntryState(
 Map<Path, EntryState> snapshot;
 ```
 
-Key nên là đường dẫn tương đối đã chuẩn hóa so với root được theo dõi. Value lưu các thuộc tính phù hợp với nghiệp vụ: loại entry, kích thước, thời gian sửa đổi, file key hoặc checksum nội dung nếu cần.
+Keys should be normalized paths relative to the watched root. Values store attributes relevant to business requirements: entry type, size, modification time, file key, or a content checksum if needed.
 
-Không có fingerprint metadata nào bảo đảm phát hiện mọi thay đổi nội dung trên mọi filesystem:
+No metadata fingerprint guarantees detecting all content changes across all filesystems:
 
-- `size` và `lastModifiedTime` có thể không đổi trong một số trường hợp hoặc có độ phân giải thời gian khác nhau giữa provider.
-- `BasicFileAttributes.fileKey()` có thể trả `null`; tính duy nhất của file key chỉ được bảo đảm khi filesystem và file không thay đổi.
-- Nếu cần xác định nội dung chính xác, phải đọc/hash nội dung; chi phí I/O có thể lớn.
+- `size` and `lastModifiedTime` may remain unchanged in some cases or have differing timestamp resolutions across providers.
+- `BasicFileAttributes.fileKey()` may return `null`; file key uniqueness is only guaranteed while the filesystem and file remain unchanged.
+- If exact content verification is required, the content must be read/hashed; I/O cost can be high.
 
-Hãy chọn fingerprint theo mục tiêu: file index có thể chỉ cần path, size và mtime; hệ thống đồng bộ nội dung có thể cần hash; hệ thống nhận diện file qua rename có thể dùng file key như gợi ý nhưng không được phụ thuộc tuyệt đối vào nó.
+Choose fingerprints based on your goal: a file index may only need path, size, and mtime; a content sync system may need a hash; a system tracking renames may use file key as a hint without relying on it absolutely.
 
-### 4. Tránh race giữa full scan và event mới
+### 4. Avoiding Races Between Full Scans and New Events
 
-Một lỗi phổ biến là dừng event loop để scan. Trong lúc scan, filesystem vẫn thay đổi; queue của watch service tiếp tục tích lũy event và có thể lại overflow. Một lỗi khác là thay snapshot bằng kết quả scan rồi bỏ qua các event đã đến trong lúc scan. Khi đó thay đổi xảy ra sau khi scanner đi qua một thư mục có thể bị mất khỏi cache.
+A common bug is pausing the event loop to run a scan. While scanning, the filesystem continues changing; the watch service queue keeps accumulating events and may overflow again. Another bug is replacing the snapshot with the scan result while discarding events that arrived during the scan. In that case, changes occurring after the scanner visited a directory can be lost from the cache.
 
-Giải pháp là tách **event pump** khỏi **scanner** và dùng một coordinator tuần tự hóa mọi cập nhật trạng thái:
+The solution is to separate the **event pump** from the **scanner** and use a coordinator to serialize all state updates:
 
-1. Event pump liên tục gọi `take()`, lấy `pollEvents()` và `reset()` key. Nó chỉ chuyển event thành thông điệp nhanh, không chạy full scan trên thread này.
-2. Khi nhận `OVERFLOW`, coordinator đánh dấu phạm vi cần rescan và khởi chạy một full scan ở worker riêng.
-3. Trong lúc scan, event pump vẫn hoạt động. Coordinator gom các path bị ảnh hưởng vào một tập invalidation; nếu có `OVERFLOW` mới, đánh dấu cần scan thêm một lần.
-4. Scanner tạo một snapshot candidate riêng. Không sửa snapshot đang được consumer sử dụng trong lúc scan.
-5. Khi scan hoàn tất, coordinator công bố candidate bằng một lần thay snapshot nguyên tử/tuần tự. Sau đó đọc lại filesystem cho các path đã bị invalidation trong thời gian scan.
-6. Nếu trong lúc scan có `OVERFLOW` khác, chạy một vòng full rescan tiếp theo. Không bỏ cờ dirty chỉ vì một scan vừa kết thúc.
-7. Event đến sau thời điểm công bố snapshot được xử lý như invalidation trên snapshot mới.
+1. The event pump continuously calls `take()`, drains `pollEvents()`, and calls `reset()` on the key. It quickly forwards events as messages and never runs a full scan on this thread.
+2. When `OVERFLOW` is received, the coordinator marks the scope needing rescan and starts a full scan on a separate worker.
+3. During the scan, the event pump keeps running. The coordinator collects affected paths into an invalidation set; if another `OVERFLOW` occurs, it marks another scan as required.
+4. The scanner builds a separate candidate snapshot. It never mutates the snapshot currently read by consumers during the scan.
+5. When the scan completes, the coordinator publishes the candidate via an atomic/serialized snapshot swap. It then re-reads the filesystem for paths invalidated during the scan window.
+6. If another `OVERFLOW` occurred during the scan, start another full rescan round. Do not clear the dirty flag merely because one scan finished.
+7. Events arriving after snapshot publication are processed as invalidations against the new snapshot.
 
-Điểm then chốt: event nhận được trong cửa sổ scan phải được **replay như yêu cầu đọc lại trạng thái hiện tại của path**, không phải áp dụng mù quáng thao tác cũ. Ví dụ event `ENTRY_DELETE` có thể đã cũ vì file được tạo lại trước khi coordinator xử lý; đọc filesystem sẽ thấy file hiện đang tồn tại và giữ entry trong snapshot.
+The key insight: events received during the scan window must be **replayed as requests to re-read the path's current state**, not blind replays of stale operations. For example, an `ENTRY_DELETE` event may already be stale because the file was recreated before the coordinator processed it; reading the filesystem reveals the file now exists and keeps the entry in the snapshot.
 
-Một coordinator single-thread hoặc actor giúp định nghĩa rõ ranh giới giữa “event trong scan” và “event sau khi công bố snapshot”. Scanner chỉ gửi thông điệp `ScanCompleted`; event pump chỉ gửi thông điệp `Changed` hoặc `Overflow`. Coordinator là nơi duy nhất thay snapshot và phát diff.
+A single-threaded coordinator or actor establishes a clear boundary between "events during scan" and "events after snapshot publication." The scanner only emits `ScanCompleted`; the event pump only emits `Changed` or `Overflow`. The coordinator is the sole component that swaps snapshots and emits diffs.
 
-### 5. Trình tự khởi động để không tạo khoảng trống theo dõi
+### 5. Startup Sequence to Avoid Monitoring Gaps
 
-Khi khởi động watcher lần đầu, đăng ký root trước khi scan:
+When starting the watcher initially, register the root before scanning:
 
-1. Tạo `WatchService`.
-2. Đăng ký root với `ENTRY_CREATE`, `ENTRY_DELETE`, `ENTRY_MODIFY`.
-3. Khởi động event pump ngay để bắt đầu lấy event.
-4. Chạy full scan đầu tiên và xây snapshot candidate.
-5. Công bố snapshot, rồi replay các invalidation đã nhận trong lúc scan.
+1. Create `WatchService`.
+2. Register the root for `ENTRY_CREATE`, `ENTRY_DELETE`, and `ENTRY_MODIFY`.
+3. Start the event pump immediately to begin draining events.
+4. Run the initial full scan and build the candidate snapshot.
+5. Publish the snapshot, then replay invalidations received during the scan.
 
-Nếu scan trước rồi mới đăng ký root, file có thể được tạo hoặc xóa giữa hai bước và không nằm trong snapshot cũng không có event để sửa cache. Đăng ký trước giúp thay đổi sau thời điểm đăng ký được ghi nhận hoặc dẫn đến `OVERFLOW`; scan sau đó cung cấp baseline.
+If you scan first and register the root afterward, files may be created or deleted between the two steps and neither appear in the snapshot nor produce an event to repair the cache. Registering first ensures changes after registration are recorded or trigger `OVERFLOW`; the subsequent scan provides the baseline.
 
-Với watcher đệ quy, `WatchService` chỉ đăng ký từng thư mục; không tự động theo dõi mọi thư mục con. Khi duyệt cây, đăng ký mỗi thư mục trong `preVisitDirectory` trước khi đi vào các entry con. Khi nhận `ENTRY_CREATE` cho một thư mục mới, đăng ký thư mục đó trước khi scan các con của nó.
+For recursive watchers, `WatchService` registers only individual directories; it does not automatically watch subdirectories. When walking the tree, register each directory in `preVisitDirectory` before descending into its children. Upon receiving `ENTRY_CREATE` for a new directory, register that directory before scanning its children.
 
-### 6. Đăng ký thư mục trước khi duyệt nội dung
+### 6. Registering Directories Before Traversing Contents
 
-Ví dụ helper dưới đây minh họa cách scan cây và đăng ký từng thư mục. Ví dụ giả định một event pump khác vẫn đang tiêu thụ `WatchService` và coordinator sẽ xử lý event phát sinh trong lúc scan.
+The helper example below demonstrates scanning a tree and registering each directory. The example assumes another event pump is actively draining `WatchService` and the coordinator will process events generated during the scan.
 
 ```java
 import static java.nio.file.StandardWatchEventKinds.ENTRY_CREATE;
@@ -198,7 +198,7 @@ final class DirectoryScanner {
             @Override
             public FileVisitResult visitFileFailed(
                     Path file, IOException error) throws IOException {
-                // Không công bố snapshot thiếu entry như thể chúng đã bị xóa.
+                // Do not publish a snapshot missing entries as if they were deleted.
                 throw error;
             }
 
@@ -217,13 +217,13 @@ final class DirectoryScanner {
 }
 ```
 
-`Files.walkFileTree` gọi `preVisitDirectory` trước khi duyệt các entry trong thư mục, nên đây là điểm thích hợp để đăng ký watch key. Mặc định, phương thức không theo symbolic link; nếu bật `FOLLOW_LINKS`, phải có chính sách chống vòng lặp và kiểm soát phạm vi link rõ ràng.
+`Files.walkFileTree` invokes `preVisitDirectory` before visiting entries inside the directory, making it the right place to register watch keys. By default, the method does not follow symbolic links; if `FOLLOW_LINKS` is enabled, explicit loop protection and link-scope controls are required.
 
-Đây là phần scan candidate, chưa phải toàn bộ coordinator. Trong ứng dụng thật, chỉ một thread nên sở hữu `registrations` hoặc map phải được bảo vệ đồng bộ. Nếu scan lỗi do `NoSuchFileException`, `AccessDeniedException` hoặc lỗi I/O khác, giữ snapshot cũ, đánh dấu phạm vi chưa chắc chắn và retry. Không dùng snapshot thiếu dữ liệu để phát một loạt delete giả.
+This covers only candidate scanning, not the entire coordinator. In a real application, only one thread should own `registrations` or the map must be properly synchronized. If a scan fails due to `NoSuchFileException`, `AccessDeniedException`, or another I/O error, retain the old snapshot, mark the scope uncertain, and retry. Never use an incomplete snapshot to emit a wave of false deletions.
 
-### 7. Event pump: không cast `OVERFLOW` thành path
+### 7. Event Pump: Never Cast `OVERFLOW` to `Path`
 
-`WatchEvent.context()` của event create/delete/modify là đường dẫn tương đối từ thư mục đã đăng ký. Dùng `key.watchable()` để biết thư mục gốc của key rồi resolve context:
+`WatchEvent.context()` for create/delete/modify events is a path relative to the registered directory. Use `key.watchable()` to obtain the key's base directory, then resolve the context:
 
 ```java
 import static java.nio.file.StandardWatchEventKinds.OVERFLOW;
@@ -258,7 +258,7 @@ final class WatchLoop {
                 WatchEvent.Kind<?> kind = event.kind();
 
                 if (kind == OVERFLOW) {
-                    // Context có thể null và không đại diện cho một file.
+                    // Context may be null and does not represent a file.
                     coordinator.overflow(watchedDirectory);
                     continue;
                 }
@@ -280,12 +280,12 @@ final class WatchLoop {
                         coordinator.overflow(normalizedRoot);
                     }
                 } else {
-                    // Event kind riêng của provider: bảo thủ bằng cách rescan.
+                    // Provider-specific event kind: conservatively trigger a rescan.
                     coordinator.overflow(watchedDirectory);
                 }
             }
 
-            // Phải reset để key có thể được signal lại.
+            // Must reset so the key can be signalled again.
             if (!key.reset()) {
                 coordinator.registrationLost(watchedDirectory);
             }
@@ -294,140 +294,140 @@ final class WatchLoop {
 }
 ```
 
-`WatchKey` có trạng thái ready và signalled. Khi event đầu tiên đến, key được đưa vào queue; key tiếp tục ở trạng thái signalled cho đến khi gọi `reset()`. Event đến trong lúc key đang signalled vẫn được tích lũy, nhưng không tạo thêm một key entry trong queue. `pollEvents()` lấy và xóa toàn bộ event đang chờ. Khi gọi `reset()`, nếu vẫn còn event mới chờ xử lý, key được đưa lại vào queue ngay; nếu không, key trở về ready. Vì vậy, hãy drain event trước rồi mới reset, và chỉ có một consumer xử lý/reset một key tại một thời điểm.
+`WatchKey` has ready and signalled states. When the first event arrives, the key is placed on the queue; the key stays signalled until `reset()` is called. Events arriving while the key is signalled accumulate without adding another key entry to the queue. `pollEvents()` retrieves and clears all pending events. When `reset()` is called, if new events are still pending, the key is immediately re-queued; otherwise, it returns to ready. Thus, always drain events first and reset afterward, and have only one consumer process/reset a given key at a time.
 
-`Coordinator` ở đây là abstraction của ứng dụng, nhận event và đưa chúng vào hàng đợi xử lý tuần tự. `changed(...)` nên enqueue nhanh, không đọc file lớn hoặc scan thư mục ngay trên event pump. Nếu xử lý nặng trước khi reset key, event pump có thể chậm và làm tăng khả năng overflow.
+`Coordinator` here is an application abstraction that receives events and places them on a sequential processing queue. `changed(...)` should enqueue quickly, without reading large files or scanning directories directly on the event pump. Heavy work before resetting the key slows the event pump and increases the risk of overflow.
 
-Trước khi dùng `affected`, kiểm tra nó nằm trong root được phép theo dõi (`affected.startsWith(root)`) và chuẩn hóa theo quy tắc path của filesystem. `context()` là relative path, không phải absolute path. Không nối chuỗi thủ công để tạo đường dẫn.
+Before using `affected`, verify that it lies within the allowed watched root (`affected.startsWith(root)`) and normalize it according to filesystem path rules. `context()` is a relative path, not an absolute path. Never concatenate strings manually to construct paths.
 
-### 8. Snapshot/diff sau full rescan
+### 8. Snapshot/Diff After a Full Rescan
 
-Giả sử snapshot cũ và mới đều là map theo relative path:
+Assuming both old and new snapshots are maps keyed by relative path:
 
-| So sánh | Diễn giải |
+| Comparison | Interpretation |
 |---|---|
-| Không có trong cũ, có trong mới | `CREATE` |
-| Có trong cũ, không có trong mới | `DELETE` |
-| Có trong cả hai, fingerprint khác | `MODIFY` hoặc thay đổi metadata |
-| Có trong cả hai, fingerprint giống | Không có thay đổi quan sát được |
+| Absent in old, present in new | `CREATE` |
+| Present in old, absent in new | `DELETE` |
+| Present in both, different fingerprint | `MODIFY` or metadata change |
+| Present in both, identical fingerprint | No observed change |
 
-Diff chỉ hợp lệ khi scan hoàn tất và phạm vi scan được coi là đầy đủ. Nếu scan thất bại giữa chừng, không được xem những entry chưa thăm là đã bị xóa. Hãy giữ snapshot trước đó và retry phần chưa chắc chắn hoặc full scan lại.
+A diff is valid only when the scan completes and the scanned scope is considered complete. If a scan fails midway, unvisited entries must not be treated as deleted. Keep the previous snapshot and retry the uncertain part or run another full scan.
 
-Có thể công bố snapshot bất biến bằng `Map.copyOf(candidate)` rồi thay tham chiếu snapshot trong một thao tác đồng bộ hoặc qua `AtomicReference`. Consumer đọc snapshot sẽ thấy toàn bộ trạng thái cũ hoặc toàn bộ trạng thái mới, không thấy map đang được scanner cập nhật dở.
+Publish an immutable snapshot with `Map.copyOf(candidate)` and swap the snapshot reference inside a synchronized operation or via `AtomicReference`. Consumers reading the snapshot see either the complete old state or the complete new state, never a map half-mutated by the scanner.
 
-Nếu consumer thực hiện side effect từ diff, thao tác nên idempotent. Ví dụ upsert theo relative path và xóa theo key giúp một invalidation lặp lại không làm sai dữ liệu. Không dựa vào việc mỗi `ENTRY_MODIFY` chỉ xuất hiện đúng một lần.
+If consumers execute side effects from diffs, operations should be idempotent. For instance, upserting by relative path and deleting by key ensures a repeated invalidation does not corrupt data. Do not rely on `ENTRY_MODIFY` occurring only once.
 
-### 9. Event trong khi scan: replay bằng invalidation
+### 9. Events During Scanning: Replay via Invalidation
 
-Một coordinator có thể mô hình hóa trạng thái như sau:
+A coordinator can model its states as follows:
 
 ```text
 HEALTHY
   OVERFLOW -> SCANNING
 
 SCANNING
-  CREATE/DELETE/MODIFY -> thêm path vào pendingPaths
+  CREATE/DELETE/MODIFY -> add path to pendingPaths
   OVERFLOW             -> rescanAgain = true
-  ScanCompleted        -> publish snapshot, chuyển sang REPLAY
-  ScanFailed           -> giữ snapshot cũ, giữ dirty, retry
+  ScanCompleted        -> publish snapshot, transition to REPLAY
+  ScanFailed           -> keep old snapshot, keep dirty, retry
 
 REPLAY
-  pendingPaths         -> đọc lại trạng thái hiện tại của từng path/subtree
+  pendingPaths         -> re-read current state of each path/subtree
   OVERFLOW             -> rescanAgain = true
-  hết pending           -> HEALTHY hoặc SCANNING nếu rescanAgain
+  pending drained      -> HEALTHY, or SCANNING if rescanAgain
 ```
 
-Coordinator phải là nơi tuần tự hóa `ScanCompleted` và event mới. Trong lúc `SCANNING`, mọi event được ghi vào `pendingPaths`, không áp dụng lên snapshot cũ. Khi coordinator xử lý `ScanCompleted`, nó công bố snapshot candidate rồi replay các path đã tích lũy. Event được nhận sau khi snapshot đã công bố sẽ được xử lý trên snapshot mới.
+The coordinator must serialize `ScanCompleted` and new events. During `SCANNING`, all events are recorded in `pendingPaths` rather than applied to the old snapshot. When the coordinator processes `ScanCompleted`, it publishes the candidate snapshot and then replays the accumulated paths. Events received after snapshot publication are processed against the new snapshot.
 
-Nếu event đến sau khi scanner đã đi qua path nhưng trước khi snapshot được công bố, path đó nằm trong `pendingPaths` và được đọc lại. Nếu event được tạo trong lúc scan nhưng watcher chỉ đọc được sau khi snapshot đã công bố, nó sẽ đi theo nhánh event bình thường và cũng được đọc lại. Vì vậy, event pump phải tiếp tục chạy suốt thời gian scan.
+If an event arrives after the scanner visited a path but before the snapshot is published, that path sits in `pendingPaths` and gets re-read. If an event occurred during the scan but the watcher only reads it after snapshot publication, it follows the normal event branch and is also re-read. For this reason, the event pump must keep running throughout the scan.
 
-Nếu coordinator dùng queue có giới hạn và queue nội bộ đầy, không được âm thầm bỏ event. Hãy gộp các path vào một dirty root hoặc đặt cờ `rescanRequired`, sau đó thực hiện full rescan. Hàng đợi không giới hạn có thể làm ứng dụng tăng bộ nhớ vô hạn khi producer nhanh hơn consumer; tập path invalidation có thể được coalesce để giảm bộ nhớ.
+If the coordinator uses a bounded queue and its internal queue fills up, never drop events silently. Coalesce paths into a dirty root or set a `rescanRequired` flag, then perform a full rescan. Unbounded queues can cause unbounded memory growth when the producer outpaces the consumer; invalidation path sets can be coalesced to reduce memory usage.
 
-### 10. Xử lý create, delete và modify
+### 10. Handling Create, Delete, and Modify
 
-Sau khi snapshot đã có baseline, event thông thường có thể được xử lý bằng cách đọc lại path thay vì áp dụng trực tiếp kind:
+Once a baseline snapshot exists, regular events can be handled by re-reading the path rather than blindly applying the event kind:
 
-| Event | Cách reconciliation |
+| Event | Reconciliation Strategy |
 |---|---|
-| `ENTRY_CREATE` | Đọc thuộc tính path hiện tại. Nếu là directory, đăng ký directory trước khi scan subtree. Nếu path đã bị xóa trước khi xử lý event, không thêm entry. |
-| `ENTRY_DELETE` | Kiểm tra filesystem hiện tại. Nếu path không còn tồn tại, xóa path và descendants khỏi snapshot; nếu path đã được tạo lại, giữ entry mới. Hủy watch key của các directory đã mất. |
-| `ENTRY_MODIFY` | Đọc lại metadata/nội dung theo yêu cầu. Không coi `count()` là số phiên bản file; nhiều event có thể được gộp. |
-| `OVERFLOW` | Đánh dấu phạm vi dirty và chạy full rescan; không cố suy ra path từ context. |
+| `ENTRY_CREATE` | Read current path attributes. If it is a directory, register the directory before scanning its subtree. If the path was already deleted before handling the event, do not add the entry. |
+| `ENTRY_DELETE` | Check the current filesystem. If the path no longer exists, remove the path and descendants from the snapshot; if it was recreated, retain the new entry. Cancel watch keys of lost directories. |
+| `ENTRY_MODIFY` | Re-read metadata/content as needed. Do not treat `count()` as a file version count; multiple events may be coalesced. |
+| `OVERFLOW` | Mark the scope dirty and run a full rescan; do not try to infer paths from context. |
 
-Một file có thể bị tạo rồi xóa trước khi event được xử lý. Nếu code áp dụng tuần tự `CREATE` rồi `DELETE` dựa trên event cũ, trạng thái cuối có thể sai khi file đã được tạo lại lần nữa. Đọc filesystem hiện tại giúp các thao tác xử lý lặp lại trở nên an toàn hơn.
+A file can be created and deleted before the event is processed. If code sequentially applies `CREATE` then `DELETE` based on stale events, final state can be wrong if the file was recreated again. Reading the current filesystem makes repeated processing safe.
 
-### 11. Rename và move không có event kind riêng
+### 11. Rename and Move Have No Dedicated Event Kind
 
-`StandardWatchEventKinds` chỉ định nghĩa `ENTRY_CREATE`, `ENTRY_DELETE`, `ENTRY_MODIFY` và `OVERFLOW`; không có `ENTRY_RENAME`.
+`StandardWatchEventKinds` defines only `ENTRY_CREATE`, `ENTRY_DELETE`, `ENTRY_MODIFY`, and `OVERFLOW`; there is no `ENTRY_RENAME`.
 
-Khi entry được đổi tên hoặc chuyển qua ranh giới thư mục đang theo dõi, provider có thể báo `ENTRY_DELETE` ở thư mục cũ và `ENTRY_CREATE` ở thư mục mới. JDK 27 Javadoc mô tả create event cũng có thể được phát khi entry được rename vào thư mục; delete event có thể được phát khi entry được rename ra khỏi thư mục.
+When an entry is renamed or moved across watched directory boundaries, a provider may report `ENTRY_DELETE` in the old directory and `ENTRY_CREATE` in the new directory. The JDK 27 Javadoc states that a create event may also be emitted when an entry is renamed into a directory, and a delete event may be emitted when an entry is renamed out of a directory.
 
-Vì vậy, xử lý portable nên coi rename là delete + create:
+Therefore, portable handling should treat renames as delete + create:
 
-- Snapshot diff thấy path cũ biến mất và path mới xuất hiện.
-- Nếu cả hai entry có `fileKey()` khác `null` và bằng nhau, có thể phân loại đó là rename/move.
-- Nếu file key không có hoặc không đáng tin cậy, phát delete/create độc lập.
-- Không ghép rename chỉ dựa trên cùng tên file, kích thước hoặc mtime.
+- Snapshot diff observes the old path disappearing and the new path appearing.
+- If both entries have non-null, equal `fileKey()` values, you may classify it as a rename/move.
+- If file key is unavailable or unreliable, emit independent delete/create notifications.
+- Do not pair renames solely based on matching file name, size, or mtime.
 
-`fileKey()` không phải định danh toàn cục hoặc bền vững: có thể không được hỗ trợ, có thể bị tái sử dụng sau khi file bị xóa và chỉ được bảo đảm duy nhất khi filesystem và file giữ nguyên trạng thái. Nếu nghiệp vụ bắt buộc nhận diện rename chính xác, cần metadata ID do ứng dụng quản lý hoặc journal riêng.
+`fileKey()` is not a global or durable identifier: it may be unsupported, may be reused after file deletion, and is only guaranteed unique while the filesystem and file remain unchanged. If business logic strictly requires accurate rename detection, an application-managed metadata ID or separate journal is needed.
 
-### 12. Theo dõi cây thư mục và quản lý watch key
+### 12. Watching Directory Trees and Managing Watch Keys
 
-`WatchService` đăng ký từng directory, không tự động theo dõi recursive tree. Khi tạo directory mới:
+`WatchService` registers individual directories; it does not automatically watch recursive trees. When a new directory is created:
 
-1. Parent directory đã được đăng ký sẽ phát hiện `ENTRY_CREATE` cho directory con (nếu provider quan sát được thay đổi).
-2. Đăng ký directory con với `WatchService` ngay khi phát hiện.
-3. Scan directory con sau khi đăng ký để lấy nội dung hiện tại.
-4. Event của directory con trong lúc scan được đưa vào pending invalidation.
+1. The already-registered parent directory detects `ENTRY_CREATE` for the child directory (if observed by the provider).
+2. Register the child directory with `WatchService` immediately upon detection.
+3. Scan the child directory after registering to capture its current contents.
+4. Events for the child directory arriving during the scan go into pending invalidations.
 
-Khi directory bị xóa hoặc move ra ngoài root, loại bỏ snapshot của toàn bộ subtree và hủy các key tương ứng. Nếu `key.reset()` trả về `false`, key không còn hợp lệ: bỏ mapping, đánh dấu parent/root dirty và đăng ký lại nếu directory vẫn tồn tại. `WatchKey.watchable()` vẫn trả về object đã đăng ký kể cả sau khi key bị cancel; nếu directory đã move/rename, path đó có thể không còn trỏ tới directory hiện tại.
+When a directory is deleted or moved outside the root, remove the entire subtree from the snapshot and cancel the corresponding keys. If `key.reset()` returns `false`, the key is no longer valid: remove the mapping, mark parent/root dirty, and re-register if the directory still exists. `WatchKey.watchable()` still returns the registered object even after the key is cancelled; if the directory moved/was renamed, that path may no longer point to the current directory.
 
-Không giả định key luôn bị cancel khi directory được move hoặc rename. Hành vi cụ thể phụ thuộc filesystem provider. Khi phát hiện registration không còn đúng với cây thư mục hiện tại, rebuild mapping từ snapshot và đăng ký lại những directory còn tồn tại.
+Do not assume a key is always cancelled when a directory is moved or renamed. Exact behavior depends on the filesystem provider. When detecting that registrations no longer match the current directory tree, rebuild mappings from the snapshot and re-register existing directories.
 
-### 13. Scan không nhất quán và file đang được ghi
+### 13. Inconsistent Scans and Files Being Written
 
-Full scan không phải filesystem transaction. Trong khi `walkFileTree` đang chạy, một chương trình khác có thể tạo, xóa, rename hoặc ghi file. Vì thế snapshot candidate có thể phản ánh các thời điểm hơi khác nhau giữa những directory khác nhau.
+A full scan is not a filesystem transaction. While `walkFileTree` is running, another program may create, delete, rename, or write files. Consequently, a candidate snapshot may reflect slightly different points in time across different directories.
 
-Để hạn chế sai lệch:
+To minimize skew:
 
-- Giữ event pump hoạt động và replay mọi path được báo trong lúc scan.
-- Nếu gặp `NoSuchFileException` do entry biến mất giữa lúc enumerate và đọc attributes, đánh dấu parent dirty và retry; không phát delete chỉ từ lỗi đọc tạm thời.
-- Nếu gặp `AccessDeniedException` hoặc lỗi duyệt directory, coi scan là incomplete. Không publish candidate như snapshot hoàn chỉnh.
-- Nếu file đang được ghi, `ENTRY_MODIFY` không bảo đảm writer đã hoàn tất. Đợi tín hiệu hoàn tất ở tầng ứng dụng, dùng lock nếu phù hợp, hoặc yêu cầu producer ghi file tạm rồi move/rename nguyên tử sang tên chính thức.
-- Nếu cần snapshot nhất quán theo phiên bản nội dung, đọc file theo giao thức ứng dụng có version/hash/manifest; chỉ metadata filesystem không đủ để chứng minh nội dung không đổi trong lúc đọc.
+- Keep the event pump running and replay every path reported during the scan.
+- If `NoSuchFileException` occurs because an entry disappeared between enumeration and attribute reading, mark the parent dirty and retry; do not emit a delete solely from a transient read error.
+- If `AccessDeniedException` or a directory-traversal error occurs, treat the scan as incomplete. Do not publish the candidate as a complete snapshot.
+- If a file is being written, `ENTRY_MODIFY` does not guarantee the writer has finished. Wait for an application-level completion signal, use locks if appropriate, or require producers to write to a temporary file and atomically move/rename it to the final name.
+- If a snapshot consistent with content versions is needed, read files using an application protocol with versions/hashes/manifests; filesystem metadata alone cannot prove content stayed unchanged during reading.
 
-Ví dụ producer có thể ghi `orders.csv.tmp`, flush/close file, sau đó move thành `orders.csv`. Consumer chỉ xử lý tên chính thức. `StandardCopyOption.ATOMIC_MOVE` có thể được yêu cầu nếu filesystem hỗ trợ; ứng dụng cần xử lý `AtomicMoveNotSupportedException` và có fallback phù hợp. Dù vậy, event notification vẫn chỉ là tín hiệu để consumer kiểm tra file.
+For example, a producer can write `orders.csv.tmp`, flush/close the file, and then move it to `orders.csv`. Consumers process only the official name. `StandardCopyOption.ATOMIC_MOVE` can be requested if supported by the filesystem; the application must handle `AtomicMoveNotSupportedException` with an appropriate fallback. Even then, event notifications remain merely signals for the consumer to inspect the file.
 
-### 14. Symbolic link và phạm vi scan
+### 14. Symbolic Links and Scan Scope
 
-`Files.walkFileTree(root, visitor)` mặc định không theo symbolic link. Khi không bật `FOLLOW_LINKS`, symbolic link được xem là entry riêng và không tự mở rộng phạm vi scan ra ngoài root. Đây thường là lựa chọn an toàn cho watcher thư mục.
+`Files.walkFileTree(root, visitor)` does not follow symbolic links by default. Without `FOLLOW_LINKS`, a symbolic link is treated as a standalone entry and does not expand the scan outside the root. This is usually the safe default for a directory watcher.
 
-Nếu bật `FOLLOW_LINKS`, phải thiết kế thêm:
+If `FOLLOW_LINKS` is enabled, you must also design:
 
-- Chống vòng lặp symbolic link.
-- Giới hạn cây được theo dõi để không vô tình quét ngoài root.
-- Quy tắc xử lý link trỏ đến file hoặc directory không còn tồn tại.
-- Chính sách đăng ký watch cho target directory và xử lý nhiều link trỏ cùng target.
+- Symbolic link cycle detection.
+- Tree scope constraints to avoid accidentally scanning outside the root.
+- Rules for handling links pointing to non-existent files or directories.
+- Policies for registering watches on target directories and handling multiple links pointing to the same target.
 
-Nên thống nhất một chính sách symbolic link cho cả snapshot, event handler và downstream consumer. Dùng `NOFOLLOW_LINKS` khi đọc attributes nếu muốn fingerprint chính entry link thay vì target.
+Keep a single consistent symbolic-link policy across the snapshot, event handlers, and downstream consumers. Use `NOFOLLOW_LINKS` when reading attributes if you want to fingerprint the link entry itself rather than its target.
 
-### 15. Khi nào trạng thái được xem là đã hội tụ?
+### 15. When Is State Considered Converged?
 
-Sau một overflow, không thể tuyên bố cache đã đồng bộ chỉ vì full scan đầu tiên hoàn tất. Cần tính cả event phát sinh trong scan và overflow mới.
+After an overflow, you cannot declare the cache synchronized just because the first full scan finished. Events generated during the scan and new overflows must be accounted for.
 
-Trạng thái có thể xem là hội tụ khi:
+State can be considered converged when:
 
-1. Có một full scan hoàn tất trên toàn bộ phạm vi cần quản lý.
-2. Snapshot candidate được công bố nguyên tử.
-3. Mọi invalidation đã nhận trong cửa sổ scan đã được replay hoặc đã dẫn đến một scan mới.
-4. Không còn `OVERFLOW` mới đang chờ xử lý và không còn dirty path chưa reconcile.
-5. Event pump tiếp tục hoạt động để xử lý thay đổi tiếp theo.
+1. A full scan has completed across the entire managed scope.
+2. The candidate snapshot has been published atomically.
+3. All invalidations received during the scan window have been replayed or triggered a fresh scan.
+4. No new `OVERFLOW` is pending and no dirty paths remain unreconciled.
+5. The event pump continues running to handle subsequent changes.
 
-Nếu filesystem tiếp tục thay đổi liên tục, không có thời điểm hữu hạn nào bảo đảm snapshot phản ánh một trạng thái “cuối cùng” ổn định. Hội tụ là bảo đảm eventual: khi thay đổi ngừng trong một khoảng đủ để event được nhận và scan/replay hoàn tất, snapshot sẽ khớp filesystem trong phạm vi provider có thể quan sát.
+If the filesystem keeps changing continuously, no finite point guarantees the snapshot reflects a stable "final" state. Convergence is an eventual guarantee: once changes pause long enough for events to arrive and scan/replay to finish, the snapshot matches the filesystem within what the provider can observe.
 
-Đối với filesystem remote hoặc provider không bảo đảm phát hiện mọi thay đổi, event stream không đủ để chứng minh hội tụ. Dùng periodic full scan như một lớp kiểm tra bổ sung, hoặc chọn cơ chế đồng bộ có journal/version ở phía server. JDK Javadoc nói rõ việc phát hiện thay đổi trên remote storage là implementation-specific và không bắt buộc phải phát hiện thay đổi do hệ thống remote thực hiện.
+For remote filesystems or providers that do not guarantee detecting every change, the event stream is insufficient to prove convergence. Use periodic full scans as an extra verification layer, or choose a synchronization mechanism with server-side journals/versions. The JDK Javadoc explicitly notes that change detection on remote storage is implementation-specific and is not required to detect changes made by remote systems.
 
-### 16. Kiến trúc tham khảo
+### 16. Reference Architecture
 
 ```mermaid
 flowchart TD
@@ -449,37 +449,37 @@ flowchart TD
     M -->|No| N[Healthy and keep watching]
 ```
 
-Event pump không làm scan đồng bộ. Coordinator quản lý cờ `scanInProgress`, `rescanAgain`, tập `pendingPaths` và snapshot hiện tại. Scanner chỉ tạo candidate rồi gửi kết quả về coordinator. Cách phân vai này tránh việc một thread vừa chờ event vừa bị giữ lâu trong I/O scan.
+The event pump does not perform synchronous scans. The coordinator manages the `scanInProgress` and `rescanAgain` flags, the `pendingPaths` set, and the current snapshot. The scanner only builds a candidate and sends the result back to the coordinator. Separating roles prevents one thread from both waiting on events and blocking in long scan I/O.
 
-### 17. Những giới hạn không nên bỏ qua
+### 17. Limitations That Must Not Be Ignored
 
-| Giới hạn | Hệ quả thiết kế |
+| Limitation | Design Consequence |
 |---|---|
-| Event order và thời điểm phát phụ thuộc provider | Không dựa vào thứ tự tuyệt đối giữa nhiều path; đọc lại trạng thái hiện tại. |
-| Nhiều event modify có thể được gộp | `count()` chỉ là số lần event được quan sát/gộp, không phải version file. |
-| File ngắn hạn có thể không được polling provider phát hiện | Snapshot scan hoặc periodic reconciliation cần thiết nếu phải thấy trạng thái cuối. |
-| Thay đổi từ remote system không bắt buộc được phát hiện | Cần periodic scan hoặc giao thức đồng bộ phía server. |
-| `OVERFLOW` context có thể null | Chỉ dùng watch key để xác định phạm vi cần rescan. |
-| `reset()` trả false khi key invalid | Xóa registration mapping và reconcile directory/parent. |
-| File có thể đang được writer cập nhật khi event đến | Chờ hoàn tất ở tầng ứng dụng; không đọc nội dung như thể đã commit. |
-| Queue nội bộ của ứng dụng có thể đầy | Coalesce invalidation hoặc nâng thành full rescan; không âm thầm drop. |
+| Event order and emission timing depend on provider | Do not rely on absolute ordering across paths; re-read current state. |
+| Multiple modify events may be coalesced | `count()` is only the observed/coalesced event count, not a file version. |
+| Short-lived files may be missed by polling providers | Snapshot scans or periodic reconciliation are needed if final state must be seen. |
+| Changes from remote systems are not required to be detected | Need periodic scans or a server-side sync protocol. |
+| `OVERFLOW` context may be null | Use only the watch key to determine the scope needing rescan. |
+| `reset()` returns false when key is invalid | Remove the registration mapping and reconcile the directory/parent. |
+| File may still be written by writer when event arrives | Wait for completion at the application layer; do not read content as if committed. |
+| Application internal queue may fill up | Coalesce invalidations or escalate to full rescan; never drop silently. |
 
-### 18. Quy trình triển khai đề xuất
+### 18. Recommended Implementation Workflow
 
-1. Tạo `WatchService`, đăng ký root trước lần scan đầu tiên và khởi động event pump.
-2. Dùng `Files.walkFileTree` để tạo snapshot candidate; đăng ký mỗi directory trong `preVisitDirectory`.
-3. Lưu snapshot theo relative path và fingerprint phù hợp; thống nhất chính sách symbolic link.
-4. Với event thường, enqueue invalidation; không coi event là một lệnh cập nhật chắc chắn.
-5. Với `OVERFLOW`, đánh dấu root/subtree dirty và chạy full scan nền.
-6. Trong lúc scan, tiếp tục nhận event và gom path bị ảnh hưởng; nếu overflow lặp lại, đặt cờ `rescanAgain`.
-7. Chỉ publish snapshot nếu scan hoàn tất; diff old/new rồi replay các path pending bằng cách đọc filesystem hiện tại.
-8. Xử lý create directory bằng cách register trước khi scan subtree; xử lý delete bằng cách xóa snapshot descendants và cancel key.
-9. Xử lý rename dưới dạng delete/create; chỉ suy luận rename khi có định danh đủ tin cậy.
-10. Retry scan incomplete; không biến lỗi quyền truy cập hoặc race tạm thời thành delete.
-11. Dùng periodic full scan khi provider/remote filesystem không bảo đảm event đầy đủ.
-12. Kiểm thử overflow lặp lại, tạo/xóa/rename trong lúc scan, queue nội bộ đầy, directory bị move và file được ghi chưa hoàn tất.
+1. Create `WatchService`, register the root before the initial scan, and start the event pump.
+2. Use `Files.walkFileTree` to build the candidate snapshot; register each directory in `preVisitDirectory`.
+3. Store the snapshot by relative path with an appropriate fingerprint; standardize the symbolic link policy.
+4. For regular events, enqueue invalidations; do not treat events as guaranteed update commands.
+5. For `OVERFLOW`, mark the root/subtree dirty and run a background full scan.
+6. During the scan, continue receiving events and collecting affected paths; if overflow recurs, set `rescanAgain`.
+7. Publish the snapshot only if the scan completes; diff old/new and replay pending paths by reading the current filesystem.
+8. Handle directory creation by registering before scanning the subtree; handle deletion by removing descendant snapshots and cancelling keys.
+9. Handle renames as delete/create; infer renames only when a sufficiently reliable identifier exists.
+10. Retry incomplete scans; do not turn permission errors or transient races into deletes.
+11. Use periodic full scans when providers/remote filesystems do not guarantee complete events.
+12. Test repeated overflows, create/delete/rename during scans, full internal queues, moved directories, and partially written files.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [WatchService — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchService.html)
 - [WatchKey — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchKey.html)

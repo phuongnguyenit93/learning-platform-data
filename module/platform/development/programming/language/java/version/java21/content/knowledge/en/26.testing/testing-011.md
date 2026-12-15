@@ -1,37 +1,37 @@
-# Kiểm thử KEM bằng đối chiếu shared secret và xử lý encapsulation không hợp lệ
+# Testing KEM by Comparing Shared Secrets and Handling Invalid Encapsulations
 
-## Mục tiêu
+## Objective
 
-Khi dùng Key Encapsulation Mechanism (KEM), test quan trọng nhất là xác nhận bên gửi và bên nhận tạo được cùng shared secret từ một key pair và encapsulation message tương ứng. Bên cạnh luồng thành công, ứng dụng cần kiểm tra cách xử lý input encapsulation sai định dạng, key không phù hợp và lỗi do security provider.
+When using a Key Encapsulation Mechanism (KEM), the most important test verifies that the sender and recipient derive the same shared secret from a key pair and the corresponding encapsulation message. Beyond the happy path, applications must test handling of malformed encapsulation inputs, mismatched keys, and security provider errors.
 
-Java 21 cung cấp API `javax.crypto.KEM`. API này ủy quyền thuật toán cụ thể cho security provider, vì vậy test cần xác định rõ runtime/provider hỗ trợ thuật toán và key type nào. Bài học sử dụng DHKEM với X25519 và JUnit Jupiter để kiểm tra round-trip, đối chiếu secret, xử lý encapsulation có độ dài không hợp lệ và tránh giả định sai rằng mọi dữ liệu bị thay đổi đều phải ném exception.
+Java 21 introduces the `javax.crypto.KEM` API. This API delegates concrete algorithms to security providers, so tests must be explicit about which algorithms and key types the runtime/provider supports. This lesson uses DHKEM with X25519 and JUnit Jupiter to verify round-trips, compare secrets, handle invalid encapsulation lengths, and avoid the mistaken assumption that every altered payload must throw an exception.
 
-## 1. Các thuộc tính cần kiểm thử
+## 1. Properties to Test
 
-Một bộ test KEM nên xác nhận các hành vi sau:
+A KEM test suite should verify the following behaviors:
 
-- Bên gửi có thể encapsulate bằng public key của bên nhận.
-- Bên nhận có thể decapsulate message bằng private key tương ứng.
-- Shared secret phía gửi và phía nhận có cùng key material.
-- Encapsulation message được chuyển nguyên vẹn qua ranh giới truyền nhận.
-- Input không đúng cấu trúc theo thuật toán được xử lý như lỗi, không làm ứng dụng tiếp tục sử dụng key không hợp lệ.
-- Provider thực tế hỗ trợ algorithm, key type và parameters được chọn.
-- Secret và private key không bị ghi log hoặc đưa vào assertion output.
+- The sender can encapsulate using the recipient's public key.
+- The recipient can decapsulate the message using the corresponding private key.
+- Sender and recipient shared secrets contain identical key material.
+- The encapsulation message passes intact across the transport boundary.
+- Input invalid under the algorithm's structure is treated as an error rather than allowing the application to continue using an invalid key.
+- The actual provider supports the selected algorithm, key type, and parameters.
+- Secrets and private keys are never logged or included in assertion output.
 
-Không nên kiểm thử bằng cách mong đợi một shared secret cố định. KEM sử dụng randomness, vì vậy mỗi lần encapsulate hợp lệ thường tạo secret và encapsulation message mới. Test nên kiểm tra quan hệ giữa hai phía trong cùng một lần chạy.
+Do not test by expecting a hardcoded shared secret. KEM uses randomness, so each valid encapsulation normally produces a fresh secret and encapsulation message. Tests should check the relationship between both parties within the same run.
 
-## 2. Xác định môi trường test và provider
+## 2. Defining the Test Environment and Provider
 
-Ví dụ trong bài dùng:
+The examples in this lesson use:
 
 - Java 21.
 - KEM algorithm `DHKEM`.
 - Key pair algorithm `X25519`.
 - JUnit Jupiter.
 
-Oracle JDK 21 cung cấp DHKEM qua provider `SunJCE` và hỗ trợ X25519. Các JDK distribution hoặc provider khác có thể có phạm vi hỗ trợ khác nhau. Không hard-code tên provider trong test portable nếu hợp đồng triển khai không yêu cầu provider cụ thể.
+Oracle JDK 21 provides DHKEM via the `SunJCE` provider and supports X25519. Other JDK distributions or providers may have different support scopes. Do not hardcode provider names in portable tests unless the deployment contract mandates a specific provider.
 
-Nếu CI chạy trên nhiều JDK/provider, có thể dùng JUnit assumption để đánh dấu test là aborted khi thuật toán không có sẵn. Như vậy test report phân biệt rõ môi trường không hỗ trợ với lỗi round-trip thực sự.
+If CI runs across multiple JDKs/providers, you can use a JUnit assumption to mark tests as aborted when the algorithm is unavailable. That way, test reports distinguish unsupported environments from genuine round-trip bugs.
 
 ```java
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -47,18 +47,18 @@ final class KemTestSupport {
         try {
             return KEM.getInstance("DHKEM");
         } catch (NoSuchAlgorithmException e) {
-            assumeTrue(false, "Runtime không có provider hỗ trợ DHKEM: " + e.getMessage());
-            throw e; // Chỉ để thỏa mãn luồng điều khiển của compiler.
+            assumeTrue(false, "Runtime lacks a provider supporting DHKEM: " + e.getMessage());
+            throw e; // Only to satisfy compiler control flow.
         }
     }
 }
 ```
 
-Trong project thực tế, helper có thể đặt ở test source set dùng chung. Nếu môi trường CI bắt buộc phải hỗ trợ DHKEM, hãy cấu hình runtime phù hợp và để test thất bại khi thiếu provider thay vì skip.
+In a real project, this helper can live in a shared test source set. If the CI environment is required to support DHKEM, configure the appropriate runtime and let tests fail instead of skipping when the provider is missing.
 
-## 3. Kiểm thử round-trip: hai phía tạo cùng shared secret
+## 3. Testing Round-Trip: Both Parties Derive the Same Shared Secret
 
-Bên nhận tạo key pair. Bên gửi dùng public key để encapsulate; bên nhận dùng private key tương ứng để decapsulate. Kết quả cần có cùng key material.
+The recipient generates a key pair. The sender uses the public key to encapsulate; the recipient uses the matching private key to decapsulate. Both results must contain the same key material.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -95,11 +95,11 @@ class KemRoundTripTest {
 
         try {
             assertNotNull(senderBytes,
-                    "Test provider cần cho phép export secret để so sánh key material");
+                    "Test provider must allow exporting secret to compare key material");
             assertNotNull(receiverBytes,
-                    "Test provider cần cho phép export secret để so sánh key material");
+                    "Test provider must allow exporting secret to compare key material");
             assertTrue(MessageDigest.isEqual(senderBytes, receiverBytes),
-                    "Hai phía phải khôi phục cùng shared secret");
+                    "Both parties must recover the same shared secret");
         } finally {
             if (senderBytes != null) {
                 Arrays.fill(senderBytes, (byte) 0);
@@ -112,13 +112,13 @@ class KemRoundTripTest {
 }
 ```
 
-Test tạo key pair mới và encapsulate mới trong mỗi lần chạy. `MessageDigest.isEqual()` so sánh hai dãy byte mà không đưa secret ra assertion message. Các bản sao byte lấy từ `getEncoded()` được xóa trong `finally` sau khi so sánh.
+The test generates a fresh key pair and encapsulation on each run. `MessageDigest.isEqual()` compares the two byte arrays without exposing secret bytes in assertion messages. Byte array copies obtained from `getEncoded()` are cleared in `finally` after comparison.
 
-`SecretKey.getEncoded()` có thể trả về `null` nếu provider quản lý key theo cách không cho export, ví dụ key nằm trong HSM. Test trên dành cho software provider có thể export key material. Với provider không exportable, hãy kiểm tra việc hai phía sử dụng được key qua KDF hoặc cipher trong một integration test phù hợp, thay vì yêu cầu xuất secret ra byte array.
+`SecretKey.getEncoded()` can return `null` if a provider manages keys in a non-exportable fashion, such as keys inside an HSM. The test above targets software providers that export key material. For non-exportable providers, verify that both parties can use the key through a KDF or cipher in an appropriate integration test instead of requiring secret export as a byte array.
 
-## 4. Kiểm thử encapsulation message được truyền nguyên vẹn
+## 4. Testing Intact Transfer of the Encapsulation Message
 
-Encapsulation message là dữ liệu công khai cần gửi từ bên encapsulate sang bên decapsulate. Shared secret là dữ liệu bí mật và không được truyền đi. Test nên dùng đúng byte array do `encapsulate()` trả về và chuyển nó cho bên nhận.
+The encapsulation message is public data that must be sent from the encapsulating party to the decapsulating party. The shared secret is confidential and must never be transmitted. Tests should take the byte array returned by `encapsulate()` and pass it to the recipient.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -149,13 +149,13 @@ class KemEncapsulationMessageTest {
 }
 ```
 
-Ví dụ kiểm tra rằng API trả về cùng nội dung message khi đọc lại từ đối tượng `KEM.Encapsulated`. Trong test giao thức thực tế, nên serialize message vào đúng định dạng wire format, parse ở phía nhận và decapsulate dữ liệu đã parse. Việc đó kiểm tra thêm framing, length prefix, version và algorithm identifier của giao thức.
+This example verifies the API returns identical message contents when read back from `KEM.Encapsulated`. In real protocol tests, serialize the message into the exact wire format, parse it on the receiving side, and decapsulate the parsed bytes. That additionally tests framing, length prefixes, versions, and protocol algorithm identifiers.
 
-Không đưa `encapsulated.key()` vào message gửi cho bên nhận. Bên nhận tự khôi phục secret bằng private key và encapsulation message.
+Never include `encapsulated.key()` in messages sent to the recipient. The recipient independently recovers the secret using its private key and the encapsulation message.
 
-## 5. Kiểm thử encapsulation có độ dài không hợp lệ
+## 5. Testing Encapsulations of Invalid Length
 
-Input sai định dạng cần bị từ chối. Với DHKEM dùng X25519, encapsulation message chứa ephemeral public key X25519 có độ dài 32 byte. Một message ngắn hơn, chẳng hạn 31 byte, không phải encoding hợp lệ cho cấu hình này.
+Malformed input must be rejected. With DHKEM using X25519, the encapsulation message holds an X25519 ephemeral public key of 32 bytes. A shorter message, such as 31 bytes, is not a valid encoding for this configuration.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -183,23 +183,23 @@ class InvalidKemEncapsulationTest {
 }
 ```
 
-`DecapsulateException` biểu thị lỗi khi provider không thể decapsulate input. Test này gắn với profile DHKEM/X25519 có encapsulation length xác định; không dùng độ dài 31 byte như một quy tắc chung cho mọi KEM algorithm. Với thuật toán khác, hãy lấy định dạng và kích thước message từ đặc tả thuật toán và giao thức.
+`DecapsulateException` signals an error when the provider cannot decapsulate the input. This test is specific to the DHKEM/X25519 profile with a fixed encapsulation length; do not treat 31 bytes as a universal rule across all KEM algorithms. For other algorithms, derive message formats and sizes from the specific algorithm and protocol specifications.
 
-Trong production, cần kiểm tra length và cấu trúc message ở tầng parser trước khi gọi provider, đồng thời vẫn xử lý exception từ `decapsulate()` vì input có thể sai theo những cách khác.
+In production, validate message lengths and structure in the parser layer before calling the provider, while still handling exceptions from `decapsulate()` since inputs can be invalid in other ways.
 
-## 6. Không giả định mọi message bị thay đổi đều ném `DecapsulateException`
+## 6. Do Not Assume Every Altered Message Throws `DecapsulateException`
 
-Một điểm dễ nhầm là KEM không tự cung cấp tính toàn vẹn hoặc xác thực cho encapsulation message. Nếu một byte của message bị thay đổi nhưng dữ liệu sau thay đổi vẫn là một encoding hợp lệ, decapsulation có thể tạo ra một shared secret khác thay vì ném exception.
+A common misconception is that KEM automatically provides integrity or authentication for the encapsulation message. If a byte of the message is modified and the resulting data still forms a valid encoding, decapsulation may yield a different shared secret instead of throwing an exception.
 
-Với DHKEM/X25519, một ephemeral public key khác nhưng vẫn hợp lệ có thể dẫn đến một kết quả secret khác. Do đó, không viết test tổng quát kiểu “flip một bit thì bắt buộc phải ném `DecapsulateException`”. Hành vi cần kiểm tra phụ thuộc vào cấu trúc message và quy tắc xác thực của thuật toán.
+With DHKEM/X25519, another valid ephemeral public key can produce a different shared secret. Therefore, do not write generic tests asserting "flipping a bit must throw `DecapsulateException`." Expected behavior depends on message structure and the algorithm's validation rules.
 
-Tương tự, dùng private key của một recipient khác không nhất thiết tạo ra exception. Decapsulator có thể thực hiện phép tính hợp lệ với private key đó nhưng thu được secret khác với secret bên gửi. Đây không phải cơ chế xác thực danh tính người nhận.
+Similarly, using a different recipient's private key does not necessarily throw an exception. The decapsulator can run a valid computation with that private key and obtain a secret different from the sender's. KEM itself does not authenticate the recipient's identity.
 
-Nếu giao thức cần phát hiện sửa đổi hoặc xác thực peer, phải dùng cơ chế xác thực và bảo vệ dữ liệu phù hợp ở tầng giao thức, thường kết hợp KEM với KDF và AEAD. Test tích hợp nên xác nhận tag AEAD hoặc bước xác thực thất bại khi ciphertext, context hoặc thông tin binding bị thay đổi.
+If the protocol must detect tampering or authenticate peers, apply appropriate authentication and data protection at the protocol layer—typically combining KEM with a KDF and AEAD. Integration tests should verify that the AEAD tag or authentication step fails when ciphertext, context, or binding data is altered.
 
-## 7. Kiểm thử dùng sai recipient key
+## 7. Testing With the Wrong Recipient Key
 
-Test sau minh họa rằng một private key khác có thể tạo ra secret khác. Vì đây là test trên DHKEM/X25519 với software provider hỗ trợ export secret, test so sánh key material trong cùng một lần chạy.
+The following test illustrates that a different private key can produce a different secret. Because this test uses DHKEM/X25519 on a software provider supporting secret export, it compares key material within a single run.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -246,11 +246,11 @@ class WrongRecipientKeyTest {
 }
 ```
 
-Test không mong đợi `DecapsulateException` trong trường hợp private key khác nhưng vẫn hợp lệ về cấu trúc. Hai key pair được tạo độc lập nên secret khôi phục bằng private key không tương ứng sẽ khác secret phía gửi, với xác suất va chạm không đáng kể theo thuật toán.
+The test does not expect `DecapsulateException` when using a different, structurally valid private key. Since the two key pairs are generated independently, the secret recovered with the mismatched private key will differ from the sender's secret, with negligible collision probability under the algorithm.
 
-## 8. Kiểm tra provider thực tế, không khóa vào tên mặc định
+## 8. Checking the Actual Provider Without Locking to a Default Name
 
-`KEM.getInstance("DHKEM")` yêu cầu JCA chọn provider phù hợp. Provider thực tế dùng cho encapsulator và decapsulator được quan sát sau khi tạo các đối tượng này:
+`KEM.getInstance("DHKEM")` asks JCA to select an appropriate provider. The actual provider used for the encapsulator and decapsulator can be observed once those objects are constructed:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -276,13 +276,13 @@ class KemProviderTest {
 }
 ```
 
-Không assert provider phải có tên `SunJCE` trong test portable. Một runtime có thể cài provider khác, chẳng hạn provider tích hợp HSM. Nếu compliance yêu cầu một provider cụ thể, hãy kiểm tra tên provider theo chính sách triển khai và chạy test trên đúng môi trường đó.
+Do not assert that the provider must be named `SunJCE` in portable tests. Another runtime might install a different provider, such as an HSM-backed provider. If compliance requires a specific provider, check the provider name according to deployment policy and run the test on that target environment.
 
-Provider có thể chọn implementation dựa trên key type và parameters. Vì thế, chỉ kiểm tra `KEM.getInstance()` thành công chưa chứng minh provider có thể tạo encapsulator hoặc decapsulator cho key thực tế của ứng dụng.
+Providers may choose implementations based on key type and parameters. Therefore, confirming `KEM.getInstance()` succeeds does not prove a provider can instantiate an encapsulator or decapsulator for the application's actual keys.
 
-## 9. Kiểm thử trường hợp thuật toán không được hỗ trợ
+## 9. Testing Unsupported Algorithm Handling
 
-Khi ứng dụng yêu cầu thuật toán không có trong các provider đã đăng ký, `KEM.getInstance()` ném `NoSuchAlgorithmException`. Có thể kiểm tra cách tầng cấu hình chuyển lỗi này thành lỗi khởi động rõ ràng:
+When the application requests an algorithm absent from registered providers, `KEM.getInstance()` throws `NoSuchAlgorithmException`. You can test how the configuration layer translates this error into a clear startup failure:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -300,71 +300,71 @@ class UnsupportedKemAlgorithmTest {
 }
 ```
 
-Trong production, không nên đợi đến request đầu tiên mới phát hiện provider thiếu thuật toán. Có thể kiểm tra khả năng tạo KEM và các key/parameter cần thiết trong giai đoạn khởi tạo service hoặc health check phù hợp.
+In production, do not wait until the first request to discover a provider lacks an algorithm. Verify KEM creation and required keys/parameters during service initialization or an appropriate health check.
 
-## 10. Kiểm tra `SecretKey` mà không làm lộ key material
+## 10. Inspecting `SecretKey` Without Leaking Key Material
 
-Một số nguyên tắc khi viết test và log:
+Guidelines when writing tests and logs:
 
-- Không đưa `SecretKey.getEncoded()` vào log, exception message hoặc report test.
-- Không assert shared secret bằng một giá trị cố định vì encapsulation dùng randomness.
-- Không so sánh `SecretKey` bằng identity của object; hai object khác nhau vẫn có thể chứa cùng key material.
-- Dùng `MessageDigest.isEqual()` khi test cần so sánh hai bản sao key bytes có thể export.
-- Xóa bản sao byte trong `finally` sau khi test dùng xong.
-- Với key không exportable, kiểm thử việc sử dụng key qua API mật mã tiếp theo thay vì cố lấy byte array.
+- Never write `SecretKey.getEncoded()` into logs, exception messages, or test reports.
+- Do not assert a fixed shared secret value because encapsulation uses randomness.
+- Do not compare `SecretKey` by object identity; two distinct objects can hold identical key material.
+- Use `MessageDigest.isEqual()` when tests need to compare two exportable key byte copies.
+- Clear byte copies in `finally` after the test finishes using them.
+- For non-exportable keys, test using the key in downstream cryptographic APIs instead of attempting to extract byte arrays.
 
-Việc gọi `Arrays.fill()` chỉ xóa bản sao byte mà test đang giữ. Nó không bảo đảm xóa mọi bản sao nội bộ của provider, JVM hoặc phần cứng. Không diễn giải thao tác này như một bảo đảm zeroization toàn bộ key material.
+Calling `Arrays.fill()` only zeroes the byte copy held by the test. It does not guarantee clearing any internal copies inside the provider, JVM, or hardware. Do not interpret this operation as full key-material zeroization.
 
-## 11. Tách unit test, provider test và interoperability test
+## 11. Separating Unit Tests, Provider Tests, and Interoperability Tests
 
-KEM phụ thuộc vào thuật toán và provider, vì vậy nên phân chia mục tiêu test:
+KEM depends on algorithms and providers, so divide test responsibilities:
 
-| Loại test | Phạm vi | Ví dụ |
+| Test type | Scope | Example |
 |---|---|---|
-| Unit test logic giao thức | Code đóng gói/parse message, chọn algorithm ID, quản lý lỗi | Reject message thiếu field hoặc sai version |
-| Provider test | Runtime thực tế có hỗ trợ thuật toán, key type và parameters không | DHKEM/X25519 round-trip trên JDK triển khai |
-| Negative provider test | Provider từ chối encoding hoặc key không hợp lệ | Encapsulation length sai, key type không tương thích |
-| Interoperability test | Hai implementation độc lập có thể trao đổi message và khôi phục secret tương ứng không | Provider/JDK phía gửi khác phía nhận |
-| Protocol integration test | KEM được kết hợp đúng với KDF, AEAD và authentication | Thay đổi encapsulation/context làm bước xác thực dữ liệu thất bại |
+| Protocol logic unit tests | Message framing/parsing, algorithm ID selection, error handling | Rejecting messages missing fields or having invalid versions |
+| Provider tests | Whether the target runtime supports the algorithm, key type, and parameters | DHKEM/X25519 round-trip on the deployment JDK |
+| Negative provider tests | Provider rejects invalid encodings or keys | Wrong encapsulation length, incompatible key type |
+| Interoperability tests | Whether two independent implementations exchange messages and recover matching secrets | Different sender vs. recipient provider/JDK |
+| Protocol integration tests | Whether KEM integrates properly with KDF, AEAD, and authentication | Modifying encapsulation/context causes data authentication to fail |
 
-Không nên dùng một unit test với provider mặc định để tuyên bố mọi JDK hoặc HSM đều tương thích. Interoperability phải được kiểm tra trên các runtime/provider mà hệ thống thực sự triển khai.
+Do not use a unit test with the default provider to claim compatibility across all JDKs or HSMs. Interoperability must be tested against the actual runtimes and providers deployed in production.
 
-## 12. Những lỗi kiểm thử thường gặp
+## 12. Common Testing Mistakes
 
-| Lỗi | Vì sao sai | Cách làm phù hợp |
+| Mistake | Why it is wrong | Appropriate approach |
 |---|---|---|
-| So sánh shared secret với giá trị cố định | Encapsulation dùng randomness | So sánh secret hai phía trong cùng một lần chạy |
-| So sánh object `SecretKey` bằng `==` | Hai object khác nhau có thể biểu diễn cùng key material | So sánh key bytes trong test provider exportable hoặc dùng key trong phép toán tiếp theo |
-| Giả định `getEncoded()` luôn khác null | HSM/provider có thể không cho export key | Chọn test provider exportable hoặc test qua KDF/cipher |
-| Flip một bit và luôn mong `DecapsulateException` | Message thay đổi nhưng vẫn hợp lệ có thể tạo secret khác | Test encoding sai cấu trúc riêng; kiểm tra integrity ở tầng AEAD/protocol |
-| Dùng private key khác và mong luôn có exception | Decapsulation với key hợp lệ khác có thể trả secret khác | Đối chiếu secret hoặc xác thực ở tầng giao thức |
-| Hard-code provider mặc định | Test dễ hỏng trên runtime có provider khác | Kiểm tra provider thực tế; chỉ assert tên khi chính sách yêu cầu |
-| Dùng input sai độ dài cho mọi thuật toán | Encapsulation length phụ thuộc KEM và key type | Lấy định dạng từ đặc tả thuật toán cụ thể |
-| Chỉ kiểm tra `KEM.getInstance()` | Chưa xác nhận key và parameters được provider hỗ trợ | Tạo encapsulator/decapsulator bằng key thật |
-| Log shared secret để debug | Có thể làm lộ key material trong CI/log | Chỉ log algorithm, provider và trạng thái lỗi không nhạy cảm |
+| Comparing shared secrets against a fixed value | Encapsulation uses randomness | Compare sender and recipient secrets within the same run |
+| Comparing `SecretKey` objects with `==` | Two distinct objects can represent the same key material | Compare key bytes in exportable-provider tests or use keys in subsequent operations |
+| Assuming `getEncoded()` is always non-null | HSMs/providers may disallow key export | Select an exportable test provider or test via KDF/cipher |
+| Flipping a bit and always expecting `DecapsulateException` | An altered but structurally valid message may yield a different secret | Test malformed encodings separately; verify integrity at the AEAD/protocol layer |
+| Using a different private key and always expecting an exception | Decapsulation with another valid key may return a different secret | Compare secrets or authenticate at the protocol layer |
+| Hardcoding the default provider | Tests break on runtimes with different providers | Inspect the actual provider; assert a name only when policy requires |
+| Using one bad length for all algorithms | Encapsulation length depends on the KEM and key type | Derive formats from the specific algorithm specification |
+| Checking only `KEM.getInstance()` | Does not confirm keys and parameters are supported by the provider | Create encapsulators/decapsulators with real keys |
+| Logging shared secrets for debugging | Can leak key material in CI/logs | Log only non-sensitive algorithm, provider, and error states |
 
-## 13. Checklist cho test KEM
+## 13. Checklist for KEM Tests
 
-Trước khi hoàn tất bộ test, hãy xác nhận:
+Before finalizing the test suite, verify:
 
-1. Test đang chạy trên JDK/provider có hỗ trợ thuật toán và key type yêu cầu chưa?
-2. Round-trip dùng đúng public/private key pair tương ứng chưa?
-3. Shared secret được so sánh theo key material thay vì object identity chưa?
-4. Test có xử lý trường hợp `getEncoded()` trả về `null` không?
-5. Input malformed có dựa trên định dạng của đúng thuật toán không?
-6. Test có phân biệt malformed input với message bị thay đổi nhưng vẫn hợp lệ không?
-7. Có tránh giả định KEM tự xác thực peer hoặc bảo vệ integrity cho protocol không?
-8. Provider thực tế của encapsulator và decapsulator có được quan sát khi cần không?
-9. Secret/private key có được giữ khỏi log và assertion output không?
-10. Interoperability và protocol integration có được kiểm thử riêng trên môi trường triển khai không?
+1. Are tests running on a JDK/provider that supports the required algorithm and key type?
+2. Does the round-trip use matching public/private keys from the same key pair?
+3. Are shared secrets compared by key material rather than object identity?
+4. Do tests handle the case where `getEncoded()` returns `null`?
+5. Are malformed inputs based on the format of the exact algorithm under test?
+6. Do tests distinguish malformed inputs from altered messages that remain structurally valid?
+7. Have you avoided assuming KEM itself authenticates peers or protects protocol integrity?
+8. Are the actual providers of the encapsulator and decapsulator observed when needed?
+9. Are secrets and private keys kept out of logs and assertion output?
+10. Are interoperability and protocol integration tested separately on the target deployment environment?
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API: `javax.crypto.KEM`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)
 - [Java SE 21 API: `javax.crypto.DecapsulateException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/DecapsulateException.html)
 - [Java Security Standard Algorithm Names — Java 21](https://docs.oracle.com/en/java/javase/21/docs/specs/security/standard-names.html)
 - [Oracle Providers Documentation — Java 21](https://docs.oracle.com/en/java/javase/21/security/oracle-providers.html)
 
-## Kết luận
+## Conclusion
 
-Kiểm thử KEM cần chứng minh bên gửi và bên nhận khôi phục cùng shared secret từ đúng key pair và encapsulation message. Với DHKEM/X25519, có thể kiểm tra round-trip bằng JUnit Jupiter, đối chiếu key material khi provider cho phép export và xác nhận message bị cắt ngắn bị từ chối bằng `DecapsulateException`. Không được giả định mọi thay đổi byte hoặc private key không tương ứng đều phải ném exception: KEM không tự cung cấp authentication hay integrity cho giao thức. Hãy kiểm tra provider thực tế, bảo vệ key material, và test riêng KDF/AEAD cùng các bước xác thực của protocol.
+Testing KEM must demonstrate that sender and recipient recover the same shared secret from a matching key pair and encapsulation message. For DHKEM/X25519, you can verify round-trips with JUnit Jupiter, compare key material when the provider allows export, and confirm truncated messages are rejected with `DecapsulateException`. Never assume every byte modification or mismatched private key must throw an exception: KEM does not by itself provide authentication or protocol integrity. Inspect the actual provider, protect key material, and test KDF/AEAD along with protocol authentication steps separately.

@@ -1,43 +1,43 @@
-# Kiểm tra điểm đầu và độ dài bằng Objects.checkFromIndexSize
+# Checking Start Position and Length with Objects.checkFromIndexSize
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích hợp đồng của \`Objects.checkFromIndexSize(fromIndex, size, length)\`.
-- Phân biệt cách biểu diễn một đoạn bằng điểm đầu và số phần tử với cách dùng hai đầu mút.
-- Xử lý đúng đoạn rỗng, đoạn chạm cuối nguồn và các giá trị âm.
-- Tránh lỗi tràn số khi tự kiểm tra \`fromIndex + size\`.
-- Chọn đúng giữa \`checkIndex\`, \`checkFromToIndex\` và \`checkFromIndexSize\`.
+- Explain the contract of `Objects.checkFromIndexSize(fromIndex, size, length)`.
+- Distinguish representing a range by start position and element count from using two endpoints.
+- Properly handle empty ranges, ranges reaching the end of the source, and negative values.
+- Avoid overflow bugs when checking `fromIndex + size` manually.
+- Choose correctly among `checkIndex`, `checkFromToIndex`, and `checkFromIndexSize`.
 
-## 1. Vì sao cần checkFromIndexSize?
+## 1. Why Is checkFromIndexSize Needed?
 
-Một method thường nhận vị trí bắt đầu và số phần tử cần xử lý, ví dụ:
+A method often receives a start position and the number of elements to process, for example:
 
 ~~~java
 int[] copy(int[] source, int offset, int count)
 ~~~
 
-Ở đây, \`offset\` là điểm bắt đầu và \`count\` là số phần tử cần lấy. Để đoạn nằm hoàn toàn trong nguồn, cần bảo đảm:
+Here, `offset` is the start position and `count` is the number of elements to take. For the range to lie completely within the source, it is necessary to guarantee:
 
-- Điểm bắt đầu không âm.
-- Số phần tử không âm.
-- Đoạn kết thúc không vượt quá độ dài nguồn.
+- The start position is non-negative.
+- The element count is non-negative.
+- The range ends without exceeding the source length.
 
-Từ Java 9, \`java.util.Objects.checkFromIndexSize\` cung cấp phép kiểm tra chuẩn cho cách biểu diễn này:
+Starting in Java 9, `java.util.Objects.checkFromIndexSize` provides the standard check for this representation:
 
 ~~~java
 int checkedOffset =
         Objects.checkFromIndexSize(offset, count, source.length);
 ~~~
 
-Nếu range hợp lệ, method trả về chính \`offset\`. Nếu không hợp lệ, method ném \`IndexOutOfBoundsException\`.
+If the range is valid, the method returns `offset` itself. If invalid, the method throws `IndexOutOfBoundsException`.
 
-Method chỉ xác thực ba giá trị số. Nó không cắt, sao chép hoặc truy cập dữ liệu. Sau khi kiểm tra, caller vẫn phải thực hiện thao tác tương ứng.
+The method only validates three numeric values. It does not slice, copy, or access data. After validation, the caller still must perform the corresponding operation.
 
-## 2. Hợp đồng Java 9 và quy tắc range
+## 2. Java 9 Contract and Range Rules
 
-Chữ ký được bổ sung trong Java 9:
+Signature added in Java 9:
 
 ~~~java
 public static int checkFromIndexSize(
@@ -46,13 +46,13 @@ public static int checkFromIndexSize(
         int length)
 ~~~
 
-Các tham số đều là \`int\`:
+All parameters are `int`:
 
-- \`fromIndex\`: vị trí bắt đầu của đoạn.
-- \`size\`: số phần tử cần xử lý.
-- \`length\`: độ dài của nguồn.
+- `fromIndex`: starting position of the range.
+- `size`: number of elements to process.
+- `length`: length of the source.
 
-Range hợp lệ khi thỏa điều kiện toán học:
+The range is valid when it satisfies the mathematical conditions:
 
 ~~~text
 fromIndex >= 0
@@ -61,32 +61,32 @@ fromIndex + size <= length
 length >= 0
 ~~~
 
-Có thể hiểu đoạn dữ liệu là:
+The data range can be understood as:
 
-\`[fromIndex, fromIndex + size)\`
+`[fromIndex, fromIndex + size)`
 
-Điểm cuối không được lấy. Khi \`size == 0\`, đoạn là rỗng; vị trí bắt đầu có thể bằng đúng \`length\`.
+The end position is excluded. When `size == 0`, the range is empty; the start position can equal `length` itself.
 
-Ví dụ với nguồn có độ dài 5:
+Examples with a source of length 5:
 
-| fromIndex | size | Hợp lệ? | Ý nghĩa |
+| fromIndex | size | Valid? | Meaning |
 |---:|---:|---|---|
-| 0 | 5 | Có | Lấy toàn bộ nguồn |
-| 1 | 3 | Có | Lấy phần tử 1, 2, 3 |
-| 2 | 0 | Có | Đoạn rỗng tại vị trí 2 |
-| 5 | 0 | Có | Đoạn rỗng ngay sau phần tử cuối |
-| -1 | 1 | Không | Điểm đầu âm |
-| 1 | -1 | Không | Kích thước âm |
-| 4 | 2 | Không | Đoạn vượt quá độ dài |
-| 6 | 0 | Không | Điểm đầu nằm ngoài nguồn |
+| 0 | 5 | Yes | Takes the entire source |
+| 1 | 3 | Yes | Takes elements 1, 2, 3 |
+| 2 | 0 | Yes | Empty range at position 2 |
+| 5 | 0 | Yes | Empty range immediately after the last element |
+| -1 | 1 | No | Negative start position |
+| 1 | -1 | No | Negative size |
+| 4 | 2 | No | Range exceeds length |
+| 6 | 0 | No | Start position lies outside the source |
 
-Với range hợp lệ, giá trị trả về là \`fromIndex\`, không phải \`size\` hay điểm cuối. Nếu cần điểm cuối sau khi kiểm tra, có thể tính \`checkedFrom + size\`: phép cộng này an toàn vì range đã được xác nhận nằm trong giới hạn \`length\`.
+For a valid range, the return value is `fromIndex`, not `size` or the end position. If the end position is needed after validation, you can compute `checkedFrom + size`: this addition is safe because the range has already been verified to lie within `length`.
 
-Lưu ý về phiên bản: overload Java 9 nhận ba giá trị \`int\`. Không truyền trực tiếp \`long\` hoặc ép \`long\` sang \`int\` khi chưa xác nhận giá trị nằm trong miền biểu diễn của \`int\`. Nếu nghiệp vụ cần chỉ số 64-bit, hãy xác thực bằng phép toán \`long\` an toàn riêng trước khi chuyển đổi.
+Version note: the Java 9 overload accepts three `int` values. Do not pass a `long` directly or cast `long` to `int` without verifying the value falls within the representable range of `int`. If business logic requires 64-bit indices, validate using safe `long` arithmetic separately before converting.
 
-## 3. Vì sao không nên tự kiểm tra bằng phép cộng?
+## 3. Why Should You Not Check Using Addition Yourself?
 
-Một cách kiểm tra tưởng như hợp lý là:
+A seemingly reasonable check is:
 
 ~~~java
 if (fromIndex < 0
@@ -96,13 +96,13 @@ if (fromIndex < 0
 }
 ~~~
 
-Nhưng \`int\` có giới hạn biểu diễn. Nếu \`fromIndex + size\` vượt quá \`Integer.MAX_VALUE\`, phép cộng có thể tràn và cho ra một số âm hoặc nhỏ hơn giá trị toán học thực. Điều kiện kiểm tra khi đó có thể bỏ lọt range không hợp lệ.
+However, `int` has a representation limit. If `fromIndex + size` exceeds `Integer.MAX_VALUE`, the addition can overflow and produce a negative number or a value smaller than the true mathematical sum. The check condition can then let an invalid range slip through.
 
-Ví dụ, với \`fromIndex = Integer.MAX_VALUE\` và \`size = 1\`, phép cộng \`int\` bị tràn. Range này không thể nằm trong một nguồn có độ dài tối đa là \`Integer.MAX_VALUE\`.
+For example, with `fromIndex = Integer.MAX_VALUE` and `size = 1`, `int` addition overflows. This range cannot fit in a source whose maximum length is `Integer.MAX_VALUE`.
 
-\`Objects.checkFromIndexSize\` được thiết kế để kiểm tra range mà không dựa vào phép cộng tràn kiểu ngây thơ. Khi đầu vào là điểm đầu và kích thước, hãy dùng method này thay vì tự viết lại phép kiểm tra.
+`Objects.checkFromIndexSize` is designed to check ranges without relying on naive overflowing addition. When inputs are a start position and a size, use this method instead of writing the check yourself.
 
-Nếu dữ liệu nghiệp vụ dùng \`long\`, có thể kiểm tra theo dạng phép trừ sau khi xác nhận các giá trị không âm và \`size <= length\`:
+If business data uses `long`, you can check using subtraction after confirming all values are non-negative and `size <= length`:
 
 ~~~java
 static long checkLongRange(long from, long size, long length) {
@@ -114,11 +114,11 @@ static long checkLongRange(long from, long size, long length) {
 }
 ~~~
 
-Điều kiện \`size > length\` được kiểm tra trước, nên \`length - size\` không bị tràn xuống dưới khi cả hai đều không âm. Đây là phép kiểm tra riêng cho miền \`long\`; method \`Objects.checkFromIndexSize\` trong Java 9 vẫn nhận \`int\`.
+The condition `size > length` is checked first, so `length - size` cannot underflow when both are non-negative. This is a custom check for the `long` domain; the `Objects.checkFromIndexSize` method in Java 9 still takes `int`.
 
-## 4. Dùng trước khi cắt hoặc sao chép mảng
+## 4. Using Before Slicing or Copying an Array
 
-Ví dụ method nhận mảng, điểm đầu và số lượng phần tử:
+Example method accepting an array, a start position, and an element count:
 
 ~~~java
 import java.util.Arrays;
@@ -139,18 +139,18 @@ public class RangeCopy {
 }
 ~~~
 
-Có hai bước kiểm tra riêng:
+There are two separate check steps:
 
-1. \`Objects.requireNonNull\` xác nhận mảng nguồn không phải \`null\`.
-2. \`Objects.checkFromIndexSize\` xác nhận điểm đầu và số phần tử nằm trong giới hạn.
+1. `Objects.requireNonNull` confirms the source array is not `null`.
+2. `Objects.checkFromIndexSize` confirms the start position and element count lie within bounds.
 
-Sau đó, code tính điểm cuối và gọi \`Arrays.copyOfRange\`. Vì range đã được kiểm tra, \`checkedFrom + size\` không vượt quá \`source.length\` và không thể tràn trong một mảng Java hợp lệ.
+Afterward, the code computes the end position and calls `Arrays.copyOfRange`. Because the range has been checked, `checkedFrom + size` does not exceed `source.length` and cannot overflow in a valid Java array.
 
-Điều này cũng làm rõ hợp đồng của method: \`copy(source, 2, 0)\` trả về mảng rỗng, còn \`copy(source, source.length, 0)\` cũng hợp lệ. Nếu size âm hoặc range vượt giới hạn, method thất bại trước khi sao chép.
+This also clarifies the method's contract: `copy(source, 2, 0)` returns an empty array, and `copy(source, source.length, 0)` is also valid. If size is negative or the range goes out of bounds, the method fails before copying.
 
-## 5. Ví dụ hoàn chỉnh có thể chạy
+## 5. Complete Runnable Example
 
-Tạo file **CheckFromIndexSizeDemo.java**:
+Create the file **CheckFromIndexSizeDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -199,14 +199,14 @@ public class CheckFromIndexSizeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 9:
+Compile and run with Java 9:
 
 ~~~bash
 javac --release 9 -Xlint:all -d out CheckFromIndexSizeDemo.java
 java -cp out CheckFromIndexSizeDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 [20, 30]
@@ -218,38 +218,38 @@ range beyond end: rejected
 overflow-sized range: rejected
 ~~~
 
-Ví dụ kiểm tra range rỗng, các giá trị âm, range vượt cuối và trường hợp có nguy cơ tràn số.
+The example tests empty ranges, negative values, a range beyond the end, and a case with potential integer overflow.
 
-## 6. Phân biệt ba method kiểm tra chỉ số của Objects
+## 6. Distinguishing the Three Index-Checking Methods of Objects
 
-Java 9 có ba method thường được dùng khi xác thực vị trí hoặc đoạn dữ liệu:
+Java 9 has three methods commonly used when validating a position or data range:
 
-| Method | Dữ liệu đầu vào | Điều kiện |
+| Method | Input data | Condition |
 |---|---|---|
-| \`Objects.checkIndex(index, length)\` | Một chỉ số phần tử | \`0 <= index < length\` |
-| \`Objects.checkFromToIndex(from, to, length)\` | Điểm đầu và điểm cuối loại trừ | \`0 <= from <= to <= length\` |
-| \`Objects.checkFromIndexSize(from, size, length)\` | Điểm đầu và số phần tử | \`from >= 0\`, \`size >= 0\`, đoạn nằm trong length |
+| `Objects.checkIndex(index, length)` | A single element index | `0 <= index < length` |
+| `Objects.checkFromToIndex(from, to, length)` | Start position and exclusive end position | `0 <= from <= to <= length` |
+| `Objects.checkFromIndexSize(from, size, length)` | Start position and element count | `from >= 0`, `size >= 0`, range fits within length |
 
-Chọn theo cách caller biểu diễn yêu cầu:
+Choose based on how the caller expresses the request:
 
 ~~~java
-// Cần truy cập một phần tử.
+// Need to access a single element.
 int checkedIndex = Objects.checkIndex(index, values.length);
 
-// Caller đã có hai đầu mút.
+// Caller already has both endpoints.
 int checkedFrom = Objects.checkFromToIndex(
         from, to, values.length);
 
-// Caller có điểm đầu và số phần tử.
+// Caller has start position and element count.
 int checkedStart = Objects.checkFromIndexSize(
         from, size, values.length);
 ~~~
 
-Không cần đổi \`size\` thành \`to\` chỉ để gọi một method khác. Dùng đúng API giúp code thể hiện rõ ý nghĩa tham số và tránh tự thực hiện phép tính dễ sai.
+There is no need to convert `size` into `to` just to call another method. Using the right API keeps parameter semantics clear and avoids error-prone manual arithmetic.
 
-## 7. Áp dụng với array, List và String
+## 7. Applying with Array, List, and String
 
-Method chỉ nhận ba số nguyên, vì vậy phải truyền đúng độ dài của nguồn:
+The method only accepts three integers, so the exact length of the source must be passed:
 
 ~~~java
 // Array
@@ -258,62 +258,61 @@ Objects.checkFromIndexSize(from, size, array.length);
 // List
 Objects.checkFromIndexSize(from, size, list.size());
 
-// String: length tính theo UTF-16 code unit
+// String: length counted in UTF-16 code units
 Objects.checkFromIndexSize(from, size, text.length());
 ~~~
 
-Sau khi kiểm tra:
+After checking:
 
-- Với mảng, có thể dùng \`Arrays.copyOfRange(array, from, from + size)\`.
-- Với List, có thể dùng \`list.subList(from, from + size)\`.
-- Với String, có thể dùng \`text.substring(from, from + size)\`.
+- For an array, you can use `Arrays.copyOfRange(array, from, from + size)`.
+- For a List, you can use `list.subList(from, from + size)`.
+- For a String, you can use `text.substring(from, from + size)`.
 
-Các API truy cập này cũng có kiểm tra giới hạn riêng. Gọi \`checkFromIndexSize\` trước hữu ích khi method cần xác thực range một lần rồi dùng range cho nhiều bước xử lý hoặc muốn công bố hợp đồng đầu vào rõ ràng.
+These access APIs also perform their own bounds checks. Calling `checkFromIndexSize` beforehand is useful when a method needs to validate the range once and reuse it across multiple processing steps, or wants to publish an explicit input contract.
 
-Với \`String\`, \`length()\` đếm UTF-16 code unit, không phải số Unicode code point hoặc số ký tự người dùng nhìn thấy. Range được kiểm tra theo đúng hệ chỉ số mà \`substring\` sử dụng. Nếu yêu cầu nghiệp vụ tính theo code point, cần chuyển đổi vị trí trước khi gọi API.
+For `String`, `length()` counts UTF-16 code units, not Unicode code points or user-perceived characters. The range is checked under the exact index system used by `substring`. If business requirements count by code points, positions must be converted before calling the API.
 
-Luôn truyền đúng length của chính nguồn. Nếu truyền một giá trị length lớn hơn thực tế, phép kiểm tra số học có thể thành công trong khi thao tác truy cập dữ liệu vẫn lỗi.
+Always pass the exact length of the source itself. Passing a length larger than the actual size can let the arithmetic check succeed while data access still fails.
 
-## 8. Lỗi thường gặp
+## 8. Common Mistakes
 
-### Nhầm size với điểm cuối
+### Confusing size with the End Position
 
-\`size\` là số phần tử, không phải chỉ số kết thúc. Với \`from = 2\` và \`size = 3\`, đoạn là \`[2, 5)\`.
+`size` is the number of elements, not the end index. With `from = 2` and `size = 3`, the range is `[2, 5)`.
 
-### Không chấp nhận size bằng 0
+### Rejecting size Equal to 0
 
-Size bằng 0 tạo đoạn rỗng. Nó hợp lệ khi \`0 <= from <= length\`, bao gồm trường hợp \`from == length\`.
+A size of 0 creates an empty range. It is valid whenever `0 <= from <= length`, including the case `from == length`.
 
-### Tự cộng fromIndex và size trước khi kiểm tra
+### Adding fromIndex and size Yourself Before Checking
 
-Phép cộng có thể tràn số nguyên. Hãy xác thực bằng \`checkFromIndexSize\` trước; chỉ tính điểm cuối sau khi method đã chấp nhận range.
+Addition can overflow integers. Validate with `checkFromIndexSize` first; compute the end position only after the method has accepted the range.
 
-### Quên kiểm tra null của nguồn
+### Forgetting Null Checks on the Source
 
-\`checkFromIndexSize\` không nhận tham chiếu nguồn. Nếu cần đọc \`array.length\`, hãy xử lý null trước để có thông báo lỗi rõ ràng.
+`checkFromIndexSize` does not take the source reference. If you need to read `array.length`, handle null beforehand to produce a clear error message.
 
-### Truyền nhầm length
+### Passing the Wrong Length
 
-Với array dùng \`array.length\`, với List dùng \`list.size()\`, với String dùng \`string.length()\`. Không dùng capacity hoặc một giới hạn ước lượng.
+For arrays use `array.length`, for Lists use `list.size()`, and for Strings use `string.length()`. Do not use capacity or an estimated bound.
 
-### Nghĩ rằng method tự cắt dữ liệu
+### Thinking the Method Slices the Data Automatically
 
-Method chỉ xác thực và trả về điểm đầu. Caller vẫn phải gọi \`copyOfRange\`, \`subList\`, \`substring\` hoặc thao tác phù hợp.
+The method only validates and returns the start position. The caller must still call `copyOfRange`, `subList`, `substring`, or the appropriate operation.
 
-### Khóa test vào exception message
+### Locking Tests to Exception Messages
 
-Hợp đồng quan trọng là range hợp lệ hay không và loại exception được ném. Không nên phụ thuộc vào một chuỗi thông báo cụ thể giữa các implementation.
+The important contract is whether the range is valid and which exception type is thrown. Do not depend on a specific message string across implementations.
 
 ## 9. Checklist
 
-- [ ] Đã hiểu \`fromIndex\` là vị trí bắt đầu và \`size\` là số phần tử.
-- [ ] Đã dùng đúng length của nguồn.
-- [ ] Đã kiểm tra \`fromIndex >= 0\` và \`size >= 0\`.
-- [ ] Đã hiểu range phải nằm hoàn toàn trong nguồn.
-- [ ] Đã chấp nhận size bằng 0 tại các vị trí hợp lệ, kể cả cuối nguồn.
-- [ ] Đã dùng \`checkFromIndexSize\` thay vì tự cộng trước khi kiểm tra.
-- [ ] Đã xử lý null của nguồn riêng.
-- [ ] Đã chọn đúng giữa \`checkIndex\`, \`checkFromToIndex\` và \`checkFromIndexSize\`.
-- [ ] Đã thực hiện thao tác dữ liệu sau khi xác thực.
-- [ ] Đã kiểm tra ví dụ bằng \`javac --release 9\`.
-
+- [ ] Understood that `fromIndex` is the start position and `size` is the element count.
+- [ ] Used the exact length of the source.
+- [ ] Verified `fromIndex >= 0` and `size >= 0`.
+- [ ] Understood that the range must lie completely within the source.
+- [ ] Accepted `size` equal to 0 at valid positions, including the end of the source.
+- [ ] Used `checkFromIndexSize` instead of manually adding before checking.
+- [ ] Handled source nullness separately.
+- [ ] Chosen correctly among `checkIndex`, `checkFromToIndex`, and `checkFromIndexSize`.
+- [ ] Performed the data operation after validation.
+- [ ] Verified examples with `javac --release 9`.

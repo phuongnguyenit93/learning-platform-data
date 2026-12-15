@@ -1,24 +1,24 @@
-# Tách dependency biên dịch khỏi dependency processor
+# Separating compile dependencies from processor dependencies
 
-Annotation processing có hai nhóm dependency thường bị trộn lẫn: thư viện mà source code cần để biên dịch và thư viện dùng để thực thi annotation processor. Chúng phục vụ hai môi trường khác nhau. Nếu khai báo processor như một dependency thông thường của ứng dụng, thư viện processor có thể lọt vào runtime dependency graph, làm tăng kích thước artifact và mở rộng bề mặt tấn công.
+Annotation processing involves two groups of dependencies that are often mixed up: libraries that source code needs in order to compile and libraries used to execute annotation processors. They serve two different environments. If a processor is declared as an ordinary application dependency, processor libraries can leak into the runtime dependency graph, inflating artifact size and widening the attack surface.
 
-Thiết kế nên tách ít nhất ba vai trò:
+The design should separate at least three roles:
 
-1. **Annotation API**: annotation type mà source code khai báo hoặc tham chiếu.
-2. **Processor implementation và processor runtime dependencies**: mã thực thi lúc compile cùng những thư viện mà chính processor cần để chạy.
-3. **Generated-code dependencies**: thư viện mà source được sinh ra tham chiếu và có thể cần khi ứng dụng chạy.
+1. **Annotation API**: annotation types that source code declares or references.
+2. **Processor implementation and processor runtime dependencies**: code executed at compile time together with the libraries that the processor itself needs to run.
+3. **Generated-code dependencies**: libraries referenced by generated sources and potentially needed when the application runs.
 
-Ba nhóm này đôi khi nằm trong cùng một JAR, nhưng mục đích và vị trí dependency vẫn khác nhau. Bài này dùng hành vi javac JDK 27, Maven Compiler Plugin và Gradle Java Plugin hiện hành; chỉ sử dụng cơ chế ổn định, không cần preview hoặc incubator API.
+These three groups sometimes reside in the same JAR, yet their purpose and dependency placement remain distinct. This article uses current JDK 27 javac behavior, Maven Compiler Plugin, and Gradle Java Plugin; it uses only stable mechanisms, without needing preview or incubator APIs.
 
-## 1. Ba môi trường dependency khác nhau
+## 1. Three distinct dependency environments
 
-Giả sử ứng dụng dùng annotation **@GenerateMapper**. Processor đọc annotation này và sinh **CustomerMapper.java**. Trong quá trình đó, có thể có ba loại thư viện:
+Suppose an application uses the **@GenerateMapper** annotation. A processor reads this annotation and generates **CustomerMapper.java**. In that process, three kinds of libraries may exist:
 
-- **mapping-annotations.jar** định nghĩa annotation GenerateMapper.
-- **mapping-processor.jar** chứa GenerateMapperProcessor và dùng template-engine.jar để sinh source.
-- Source được sinh gọi **mapping-runtime.jar** khi ứng dụng thực thi.
+- **mapping-annotations.jar** defines the GenerateMapper annotation.
+- **mapping-processor.jar** contains GenerateMapperProcessor and uses template-engine.jar to generate sources.
+- The generated source calls **mapping-runtime.jar** when the application executes.
 
-Sơ đồ dependency:
+Dependency diagram:
 
     SOURCE CODE
         |
@@ -48,19 +48,19 @@ Sơ đồ dependency:
                                                         v
                                                 APPLICATION RUNTIME
 
-| Nhóm | Mục đích | Nơi khai báo |
+| Group | Purpose | Where to declare |
 |---|---|---|
-| Annotation API | Cho source và generated source tham chiếu annotation type | Compile classpath/module path |
-| Application compile dependencies | Cho source resolve các type nó sử dụng | Compile classpath/module path |
-| Processor implementation | Mã được javac nạp và gọi | Processor path hoặc processor module path |
-| Processor runtime dependencies | Thư viện mà processor dùng khi thực thi | Cùng processor path/module path |
-| Generated-code runtime dependencies | Thư viện được bytecode ứng dụng gọi khi chạy | Runtime dependency graph của ứng dụng |
+| Annotation API | Lets sources and generated sources reference annotation types | Compile classpath/module path |
+| Application compile dependencies | Lets sources resolve the types they use | Compile classpath/module path |
+| Processor implementation | Code loaded and invoked by javac | Processor path or processor module path |
+| Processor runtime dependencies | Libraries used by the processor at execution time | Same processor path/module path |
+| Generated-code runtime dependencies | Libraries called by application bytecode at runtime | Application runtime dependency graph |
 
-Điểm quan trọng: **processor path không phải runtime classpath của ứng dụng**. Processor được thực thi bên trong tiến trình compiler. Thư viện chỉ phục vụ processor không cần được đóng gói cùng ứng dụng.
+Key point: **the processor path is not the application's runtime classpath**. Processors execute inside the compiler process. Libraries that serve only the processor do not need to be packaged with the application.
 
-## 2. Annotation API không đồng nghĩa với processor implementation
+## 2. Annotation API is not synonymous with processor implementation
 
-Một thư viện annotation thường chứa các kiểu annotation và metadata:
+An annotation library typically contains annotation types and metadata:
 
     package com.example.mapping;
 
@@ -74,50 +74,50 @@ Một thư viện annotation thường chứa các kiểu annotation và metadat
     public @interface GenerateMapper {
     }
 
-Source code sử dụng annotation:
+Source code using the annotation:
 
     @GenerateMapper
     public interface CustomerMapper {
         CustomerDto map(Customer source);
     }
 
-Annotation API không cần chứa logic sinh mã. Processor implementation mới là phần thực thi:
+The annotation API does not need to contain code generation logic. The processor implementation is the executable part:
 
     public final class GenerateMapperProcessor
             extends AbstractProcessor {
-        // Đọc @GenerateMapper và sinh CustomerMapperImpl.
+        // Read @GenerateMapper and generate CustomerMapperImpl.
     }
 
-Tách hai phần thành hai artifact thường là thiết kế tốt:
+Splitting the two parts into two artifacts is usually good design:
 
     mapping-annotations
       └── @GenerateMapper
 
     mapping-processor
       ├── GenerateMapperProcessor
-      └── dependency tới mapping-annotations
+      └── dependency on mapping-annotations
 
-Ứng dụng chỉ cần annotation API để biên dịch source. Build khai báo processor riêng trong processor configuration.
+The application only needs the annotation API to compile sources. The build declares the processor separately in the processor configuration.
 
-### Khi nào annotation type cần có ở runtime?
+### When does an annotation type need to be present at runtime?
 
-Chọn scope dựa trên cách ứng dụng sử dụng annotation:
+Choose the scope based on how the application uses the annotation:
 
-| Retention | Annotation còn ở đâu? | Cách cân nhắc dependency |
+| Retention | Where does the annotation remain? | Dependency consideration |
 |---|---|---|
-| SOURCE | Chỉ tồn tại trong source, bị loại khỏi class file | Thường chỉ cần compile-time dependency |
-| CLASS | Được ghi vào class file, không có trong reflection runtime thông thường | Thường không cần runtime API nếu không có công cụ runtime đọc metadata |
-| RUNTIME | Có thể đọc bằng reflection khi ứng dụng chạy | Cần annotation type trên runtime classpath/module path nếu code hoặc framework đọc annotation lúc chạy |
+| SOURCE | Exists only in source, stripped from the class file | Usually only needs a compile-time dependency |
+| CLASS | Written into the class file, unavailable to ordinary runtime reflection | Usually does not need the runtime API if no runtime tool reads the metadata |
+| RUNTIME | Can be read via reflection when the application runs | Needs the annotation type on the runtime classpath/module path if code or frameworks read annotations at runtime |
 
-Nếu annotation xuất hiện trong public API của thư viện và consumer cần type đó khi biên dịch, dependency phải được công bố phù hợp cho compile classpath của consumer. Nếu annotation chỉ dùng nội bộ để sinh mã và không cần reflection, compile-only scope thường đủ.
+If an annotation appears in a library's public API and consumers need that type at compile time, the dependency must be published appropriately for the consumer's compile classpath. If the annotation is used only internally for code generation and does not require reflection, a compile-only scope is usually sufficient.
 
-Không mặc định mọi annotation đều là compile-only. Hãy kiểm tra retention, public signatures, reflection và framework runtime trước khi chọn scope.
+Do not assume every annotation is compile-only. Check retention, public signatures, reflection, and runtime frameworks before choosing a scope.
 
-## 3. Processor implementation có runtime riêng
+## 3. Processor implementation has its own runtime
 
-Annotation processor triển khai **javax.annotation.processing.Processor** hoặc kế thừa **AbstractProcessor**. javac tạo processor instance, gọi init(...) và process(...) trong tiến trình compiler.
+An annotation processor implements **javax.annotation.processing.Processor** or extends **AbstractProcessor**. javac creates a processor instance and calls init(...) and process(...) inside the compiler process.
 
-Processor có thể phụ thuộc vào thư viện khác:
+A processor may depend on other libraries:
 
     mapping-processor
       ├── mapping-annotations
@@ -125,24 +125,24 @@ Processor có thể phụ thuộc vào thư viện khác:
       ├── code-model
       └── processor-utils
 
-Những thư viện này cần có khi processor chạy. Nếu thiếu, build có thể lỗi ClassNotFoundException hoặc NoClassDefFoundError dù source ứng dụng biên dịch bình thường.
+These libraries must be present when the processor runs. If missing, the build can fail with ClassNotFoundException or NoClassDefFoundError even though the application source compiles normally.
 
-JDK 27 javac phân biệt compilation environment và runtime environment của processor. --class-path và --module-path chủ yếu xác định nơi javac tìm kiểu cho source. Processor implementation cùng dependency runtime được nạp từ --processor-path hoặc --processor-module-path.
+JDK 27 javac distinguishes the compilation environment from the processor's runtime environment. `--class-path` and `--module-path` primarily determine where javac looks up types for sources. The processor implementation along with its runtime dependencies are loaded from `--processor-path` or `--processor-module-path`.
 
-Nếu không chỉ định processor path, javac dùng user classpath làm nơi tìm processor khi annotation processing đã được bật. Đó là fallback, không phải cách tách dependency rõ ràng.
+If no processor path is specified, javac uses the user classpath as the place to search for processors when annotation processing is enabled. That is a fallback, not a clean dependency separation.
 
-## 4. Generated-code dependency là nhóm thứ ba
+## 4. Generated-code dependencies are the third group
 
-Một processor có thể dùng thư viện nội bộ để tạo source, nhưng source được sinh lại gọi một thư viện khác lúc chạy.
+A processor may use an internal library to create sources, while the generated source calls a different library at runtime.
 
-Ví dụ:
+Example:
 
     @GenerateMapper
     public interface CustomerMapper {
         CustomerDto map(Customer source);
     }
 
-Processor sinh:
+The processor generates:
 
     public final class CustomerMapperImpl implements CustomerMapper {
         public CustomerDto map(Customer source) {
@@ -150,26 +150,26 @@ Processor sinh:
         }
     }
 
-Ở đây:
+Here:
 
-- **template-engine** chỉ được processor dùng khi sinh file.
-- **MappingRuntime** được bytecode CustomerMapperImpl gọi khi ứng dụng chạy.
-- Vì vậy template-engine thuộc processor path; mapping-runtime thuộc compile dependency của source được sinh và runtime dependency của ứng dụng nếu không được đóng gói/shade theo cách khác.
+- **template-engine** is used only by the processor when generating files.
+- **MappingRuntime** is called by CustomerMapperImpl bytecode when the application runs.
+- Therefore template-engine belongs on the processor path; mapping-runtime belongs in the compile dependencies of the generated source and the runtime dependencies of the application unless packaged/shaded otherwise.
 
-Đừng đưa thư viện runtime của generated code vào processor path rồi cho rằng source đã được biên dịch đầy đủ. Processor path chỉ giải quyết việc nạp processor, không tự bổ sung thư viện vào compile classpath hoặc runtime classpath của ứng dụng.
+Do not put a runtime library for generated code onto the processor path and assume the source is already completely compiled. The processor path only handles loading the processor; it does not automatically add libraries to the application's compile classpath or runtime classpath.
 
-## 5. JDK 23 trở lên: khai báo processor tường minh
+## 5. JDK 23 and later: declare processors explicitly
 
-Trước JDK 23, javac mặc định có thể quét user classpath và chạy các processor tìm thấy. Từ JDK 23, annotation processing bị tắt theo mặc định vì lý do bảo mật. Processing chỉ chạy khi có cấu hình tường minh, chẳng hạn:
+Before JDK 23, javac could scan the user classpath by default and run discovered processors. Starting in JDK 23, annotation processing is disabled by default for security reasons. Processing runs only when explicitly configured, such as:
 
-- **-processor** để chọn processor.
-- **--processor-path** để chỉ định classpath processor.
-- **--processor-module-path** để chỉ định module path processor.
-- **-proc:full** hoặc **-proc:only** để yêu cầu processing rõ ràng.
+- **-processor** to select processors.
+- **--processor-path** to specify the processor classpath.
+- **--processor-module-path** to specify the processor module path.
+- **-proc:full** or **-proc:only** to request processing explicitly.
 
-**-proc:none** tắt annotation processing. Khi dùng processor, nên khai báo danh sách processor được phép chạy và path riêng để tránh vô tình thực thi processor không mong muốn từ compile dependency.
+**-proc:none** disables annotation processing. When using processors, declare the list of permitted processors and a dedicated path to avoid accidentally executing unwanted processors from compile dependencies.
 
-Ví dụ:
+Example:
 
     javac --release 27 ^
       --class-path "lib/mapping-annotations.jar;lib/domain-api.jar" ^
@@ -179,25 +179,25 @@ Ví dụ:
       -d build/classes ^
       src/main/java/com/example/CustomerMapper.java
 
-Trên Windows, dấu phân cách path list là dấu chấm phẩy. Dấu ^ ở cuối dòng là ký tự nối dòng của Windows cmd.exe; PowerShell có cú pháp nối dòng riêng.
+On Windows, the path list separator is a semicolon. The trailing `^` at the end of lines is Windows cmd.exe line continuation; PowerShell has its own line continuation syntax.
 
-Trong ví dụ:
+In the example:
 
-- Annotation API và domain API nằm trên compile classpath.
-- Processor và template engine nằm trên processor path.
-- -processor giới hạn processor được chạy.
-- -s chỉ định generated source output.
-- -d chỉ định class output.
-- --release 27 chọn Java API/source target của ứng dụng; nó không biến processor thành dependency runtime của ứng dụng.
+- Annotation API and domain API are on the compile classpath.
+- Processor and template engine are on the processor path.
+- `-processor` restricts which processor runs.
+- `-s` specifies generated source output.
+- `-d` specifies class output.
+- `--release 27` selects the application's Java API/source target; it does not turn the processor into an application runtime dependency.
 
-## 6. Tổ chức dependency bằng Maven 3 và Maven Compiler Plugin 3.x
+## 6. Organizing dependencies with Maven 3 and Maven Compiler Plugin 3.x
 
-Với Maven 3, dependency mà source cần được khai báo trong phần dependencies của project. Processor và dependency của nó được khai báo trong annotationProcessorPaths của Maven Compiler Plugin.
+With Maven 3, dependencies needed by sources are declared in the project's `dependencies` section. Processors and their dependencies are declared in `annotationProcessorPaths` of Maven Compiler Plugin.
 
-Ví dụ dùng Maven Compiler Plugin 3.16.0:
+Example using Maven Compiler Plugin 3.16.0:
 
     <dependencies>
-        <!-- Source dùng annotation này; không cần ở runtime -->
+        <!-- Source uses this annotation; not needed at runtime -->
         <dependency>
             <groupId>com.example</groupId>
             <artifactId>mapping-annotations</artifactId>
@@ -205,14 +205,14 @@ Ví dụ dùng Maven Compiler Plugin 3.16.0:
             <scope>provided</scope>
         </dependency>
 
-        <!-- Source và generated source tham chiếu các model này -->
+        <!-- Source and generated source reference these models -->
         <dependency>
             <groupId>com.example</groupId>
             <artifactId>domain-api</artifactId>
             <version>1.0.0</version>
         </dependency>
 
-        <!-- Generated bytecode gọi thư viện này khi chạy -->
+        <!-- Generated bytecode calls this library at runtime -->
         <dependency>
             <groupId>com.example</groupId>
             <artifactId>mapping-runtime</artifactId>
@@ -245,19 +245,19 @@ Ví dụ dùng Maven Compiler Plugin 3.16.0:
         </plugins>
     </build>
 
-Trong cấu hình trên:
+In the configuration above:
 
-- mapping-annotations có scope provided nên có trên compile/test classpath nhưng không được đưa vào runtime dependency graph của ứng dụng.
-- domain-api là dependency thông thường vì source cần compile và có thể cần các kiểu đó khi chạy.
-- mapping-runtime là dependency thông thường vì generated bytecode gọi nó khi thực thi.
-- mapping-processor chỉ nằm trong processor path của compiler plugin.
-- Dependency bắc cầu của processor được Maven Compiler Plugin giải quyết cho processor path; có thể kiểm soát thêm bằng exclusions khi cần.
+- `mapping-annotations` has scope `provided`, so it is on the compile/test classpath without entering the application's runtime dependency graph.
+- `domain-api` is a regular dependency because sources need it to compile and may need those types at runtime.
+- `mapping-runtime` is a regular dependency because generated bytecode calls it during execution.
+- `mapping-processor` resides only in the compiler plugin's processor path.
+- Transitive dependencies of the processor are resolved by Maven Compiler Plugin for the processor path; they can be controlled further with exclusions when needed.
 
-### Vì sao không khai báo processor như dependency compile?
+### Why not declare the processor as a compile dependency?
 
-Nếu thêm mapping-processor vào dependencies với scope mặc định compile, nó trở thành dependency compile và runtime của project. Điều đó có thể kéo cả template-engine và các thư viện hỗ trợ processor vào runtime graph.
+If `mapping-processor` is added to `dependencies` with the default `compile` scope, it becomes a compile and runtime dependency of the project. That can pull `template-engine` and processor support libraries into the runtime graph.
 
-Thay vào đó, dùng annotationProcessorPaths. Nếu processor JAR đồng thời chứa annotation type, khai báo artifact đó ở cả hai vị trí:
+Instead, use `annotationProcessorPaths`. If the processor JAR also contains the annotation types, declare that artifact in both places:
 
     <dependencies>
         <dependency>
@@ -283,21 +283,21 @@ Thay vào đó, dùng annotationProcessorPaths. Nếu processor JAR đồng th�
         </annotationProcessorPaths>
     </configuration>
 
-Đây không phải khai báo thừa. Dependency provided phục vụ source compile; annotationProcessorPaths phục vụ việc nạp và chạy processor. Hai khai báo có mục đích khác nhau.
+This is not a redundant declaration. The `provided` dependency serves source compilation; `annotationProcessorPaths` serves loading and running the processor. The two declarations have different purposes.
 
-Nếu annotation cần có trong runtime để reflection hoặc framework đọc, không dùng provided một cách máy móc. Hãy chọn scope runtime phù hợp với hợp đồng của ứng dụng.
+If annotations must remain at runtime for reflection or frameworks to read, do not use `provided` mechanically. Choose a runtime scope appropriate to the application's contract.
 
-### Processor dependencies có transitive dependencies
+### Processor dependencies with transitive dependencies
 
-Maven Compiler Plugin thêm các dependency bắc cầu của phần tử trong annotationProcessorPaths vào processor path. Vì vậy, nếu mapping-processor phụ thuộc template-engine, plugin có thể giải quyết thư viện đó cho processor mà không cần thêm template-engine vào dependency thông thường của ứng dụng.
+Maven Compiler Plugin adds transitive dependencies of entries in `annotationProcessorPaths` onto the processor path. Therefore, if `mapping-processor` depends on `template-engine`, the plugin can resolve that library for the processor without adding `template-engine` to the application's ordinary dependencies.
 
-Nếu dependency bắc cầu không cần thiết hoặc có xung đột, cấu hình exclusions ngay trong path entry. Pin version của processor và kiểm tra dependency graph của chính processor.
+If a transitive dependency is unnecessary or causes conflicts, configure exclusions directly in the path entry. Pin the processor's version and inspect the dependency graph of the processor itself.
 
-## 7. Maven 4 và Maven Compiler Plugin 4.x
+## 7. Maven 4 and Maven Compiler Plugin 4.x
 
-Maven Compiler Plugin 4.x sử dụng dependency type để biểu diễn vị trí processor. Tài liệu hiện hành của nhánh 4.x vẫn ghi trạng thái beta; hãy kiểm tra phiên bản Maven và plugin thực tế của dự án trước khi áp dụng.
+Maven Compiler Plugin 4.x uses dependency types to represent processor placement. The current documentation of the 4.x branch still states beta status; check the project's actual Maven and plugin versions before applying it.
 
-Ví dụ processor dạng classpath:
+Example classpath-style processor:
 
     <dependencies>
         <dependency>
@@ -327,46 +327,46 @@ Ví dụ processor dạng classpath:
         </dependency>
     </dependencies>
 
-Nếu processor được đóng gói như named module, dùng:
+If the processor is packaged as a named module, use:
 
     <type>modular-processor</type>
 
-Maven 4 cũng hỗ trợ type processor để plugin tự suy đoán classpath hay module path. Tài liệu Maven cảnh báo việc suy đoán không được bảo đảm luôn đúng. Khi biết processor được đóng gói kiểu nào, hãy dùng classpath-processor hoặc modular-processor để thể hiện chính xác.
+Maven 4 also supports the `processor` type so the plugin infers classpath or module path. Maven documentation warns that this inference is not guaranteed to always be right. When you know how the processor is packaged, use `classpath-processor` or `modular-processor` to express it accurately.
 
-Với Maven Compiler Plugin 4.x, annotationProcessorPaths đã deprecated và được thay bằng dependency type nói trên. Cấu hình Maven 3/Compiler Plugin 3.x và Maven 4/Compiler Plugin 4.x không nên trộn lẫn.
+With Maven Compiler Plugin 4.x, `annotationProcessorPaths` is deprecated and replaced by the dependency types mentioned above. Maven 3/Compiler Plugin 3.x and Maven 4/Compiler Plugin 4.x configurations should not be mixed.
 
-## 8. Tổ chức dependency bằng Gradle Java Plugin
+## 8. Organizing dependencies with the Gradle Java Plugin
 
-Gradle Java Plugin có configuration riêng cho processor:
+The Gradle Java Plugin has dedicated configurations for processors:
 
-- **compileOnly**: dependency cần khi biên dịch source nhưng không cần trên runtime classpath.
-- **implementation**: dependency cần khi compile và runtime nhưng không được công bố như API compile của library.
-- **api**: dependency là một phần API mà consumer cần để biên dịch.
-- **compileOnlyApi**: dependency chỉ cần cho compile nhưng cũng cần được consumer nhìn thấy khi biên dịch public API.
-- **runtimeOnly**: dependency chỉ cần khi chạy.
-- **annotationProcessor**: processor được dùng trong lúc biên dịch source.
+- **compileOnly**: dependencies needed when compiling sources but not needed on the runtime classpath.
+- **implementation**: dependencies needed at compile and runtime but not exposed as part of the library's compile API.
+- **api**: dependencies that are part of the API consumers need to compile against.
+- **compileOnlyApi**: dependencies needed only for compilation that also need to be visible to consumers when compiling against the public API.
+- **runtimeOnly**: dependencies needed only at runtime.
+- **annotationProcessor**: processors used when compiling sources.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
     plugins {
         id("java-library")
     }
 
     dependencies {
-        // Annotation chỉ dùng trong source và không đọc ở runtime
+        // Annotation used only in source and not read at runtime
         compileOnly("com.example:mapping-annotations:1.0.0")
 
-        // Source và generated source tham chiếu các model này
+        // Source and generated source reference these models
         implementation("com.example:domain-api:1.0.0")
 
-        // Generated bytecode gọi thư viện này lúc chạy
+        // Generated bytecode calls this library at runtime
         implementation("com.example:mapping-runtime:1.0.0")
 
-        // Processor chỉ chạy trong compile task
+        // Processor runs only in the compile task
         annotationProcessor("com.example:mapping-processor:1.0.0")
     }
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
     plugins {
         id 'java-library'
@@ -379,41 +379,41 @@ Ví dụ Groovy DSL:
         annotationProcessor 'com.example:mapping-processor:1.0.0'
     }
 
-Gradle giải quyết dependency bắc cầu của annotationProcessor vào processor path riêng. Dependency processor không được thêm vào compileClasspath hoặc runtimeClasspath chỉ vì nó được khai báo ở configuration này.
+Gradle resolves transitive dependencies of `annotationProcessor` onto a separate processor path. Processor dependencies are not added to `compileClasspath` or `runtimeClasspath` simply because they are declared in this configuration.
 
-### Một artifact chứa cả annotation và processor
+### A single artifact containing both annotations and processor
 
-Nhiều thư viện phát hành annotation API và processor trong cùng một artifact. Khi source cần annotation nhưng processor chỉ chạy lúc build, khai báo cùng artifact ở hai configuration:
+Many libraries publish the annotation API and processor in the same artifact. When sources need the annotations while the processor runs only at build time, declare the same artifact in both configurations:
 
     dependencies {
         compileOnly("org.projectlombok:lombok:1.18.44")
         annotationProcessor("org.projectlombok:lombok:1.18.44")
     }
 
-compileOnly giúp source resolve annotation type. annotationProcessor giúp Gradle đưa processor vào processor path. Chỉ khai báo một trong hai có thể dẫn đến lỗi không tìm thấy annotation hoặc processor không được chạy.
+`compileOnly` allows sources to resolve annotation types. `annotationProcessor` lets Gradle place the processor on the processor path. Declaring only one of the two can result in missing annotations or the processor not running.
 
-Nếu annotation được đọc bằng reflection ở runtime, thay compileOnly bằng configuration runtime phù hợp, thường là implementation hoặc api tùy public contract.
+If annotations are read via reflection at runtime, replace `compileOnly` with an appropriate runtime configuration, typically `implementation` or `api` depending on the public contract.
 
-### Test và custom source set
+### Tests and custom source sets
 
-Processor dùng cho test source nên khai báo riêng:
+Processors used for test sources should be declared separately:
 
     dependencies {
         testCompileOnly("com.example:test-annotations:1.0.0")
         testAnnotationProcessor("com.example:test-processor:1.0.0")
     }
 
-Với custom source set tên integrationTest, Java Plugin tạo configuration tương ứng integrationTestAnnotationProcessor. Không đưa processor test vào processor configuration của main source set nếu không cần.
+For a custom source set named `integrationTest`, the Java Plugin creates the corresponding `integrationTestAnnotationProcessor` configuration. Do not put test processors into the main source set's processor configuration unless necessary.
 
-### Named module processor trong Gradle
+### Named-module processors in Gradle
 
-Gradle Java Plugin chuẩn cung cấp annotationProcessorPath dưới dạng classpath. Đây là cách thông dụng và trực tiếp cho processor JAR chưa modular hóa.
+The standard Gradle Java Plugin provides `annotationProcessorPath` as a classpath. This is the common and direct approach for non-modularized processor JARs.
 
-Nếu processor được đóng gói thành named module và cần --processor-module-path, phải cấu hình compiler arguments và module path cho task JavaCompile một cách tường minh. Dùng compilerArgumentProviders hoặc task convention riêng, đồng thời khai báo configuration đó là input của task để Gradle theo dõi dependency, cache và incremental build đúng cách. Không chỉ thêm chuỗi --processor-module-path mà bỏ qua việc khai báo input path, vì build cache có thể không nhận biết processor đã thay đổi.
+If a processor is packaged as a named module and requires `--processor-module-path`, compiler arguments and module paths must be configured explicitly for the `JavaCompile` task. Use `compilerArgumentProviders` or a dedicated task convention, and declare that configuration as a task input so Gradle tracks dependencies, caching, and incremental builds accurately. Do not merely add the `--processor-module-path` string while omitting the input path declaration, as the build cache may fail to detect when the processor changed.
 
-## 9. Mô hình module khuyến nghị cho dự án lớn
+## 9. Recommended module layout for large projects
 
-Với dự án có nhiều ứng dụng dùng chung annotation, tách thành các module/artifact riêng giúp tránh kéo processor vào runtime:
+For projects where multiple applications share annotations, splitting into separate modules/artifacts prevents pulling processors into runtime:
 
     mapping-annotations
       └── module: com.example.mapping.annotations
@@ -430,7 +430,7 @@ Với dự án có nhiều ứng dụng dùng chung annotation, tách thành cá
       ├── processor dependency: mapping-processor
       └── runtime dependency: mapping-runtime
 
-Processor module có thể khai báo service provider:
+The processor module can declare the service provider:
 
     module com.example.mapping.processor {
         requires java.compiler;
@@ -440,165 +440,165 @@ Processor module có thể khai báo service provider:
             with com.example.mapping.processor.GenerateMapperProcessor;
     }
 
-Source module dùng annotation cần đọc module annotation trên module path. Processor module cùng dependency của nó được đặt trên processor module path. Hai module path có vai trò riêng.
+Source modules using the annotation need to read the annotation module on the module path. The processor module along with its dependencies are placed on the processor module path. The two module paths serve distinct roles.
 
-Tách artifact cũng cho phép:
+Separating artifacts also enables:
 
-- Ứng dụng chỉ dùng annotation mà không phải tải processor.
-- Công cụ build kiểm soát rõ mã thực thi.
-- Nâng cấp processor độc lập với runtime library.
-- Giảm nguy cơ xung đột version giữa dependency lúc compile và runtime.
-- Dễ áp dụng dependency verification và allowlist cho processor.
+- Applications to use annotations without downloading processors.
+- Build tools to explicitly control executable code.
+- Upgrading processors independently of runtime libraries.
+- Reducing the risk of version conflicts between compile-time and runtime dependencies.
+- Easier application of dependency verification and allowlists for processors.
 
-## 10. Scope dependency và retention của annotation
+## 10. Dependency scope and annotation retention
 
-Chọn dependency scope bằng cách xét source, generated code và runtime:
+Choose dependency scopes by examining sources, generated code, and runtime:
 
-| Trường hợp | Maven | Gradle |
+| Scenario | Maven | Gradle |
 |---|---|---|
-| Annotation chỉ cần compile, không dùng runtime | provided | compileOnly |
-| Annotation nằm trong public API, consumer cần compile và runtime | compile (mặc định) | api |
-| Annotation chỉ cần consumer compile, không cần runtime | Maven không có scope compile-only transitive tương đương; nếu consumer cần type này, phải công bố dependency compile hoặc yêu cầu consumer khai báo riêng | compileOnlyApi |
+| Annotation needed only at compile time, not used at runtime | provided | compileOnly |
+| Annotation is in the public API; consumers need it at compile and runtime | compile (default) | api |
+| Annotation needed only for consumers to compile, not needed at runtime | Maven has no equivalent transitive compile-only scope; if consumers need this type, either publish a compile dependency or require consumers to declare it separately | compileOnlyApi |
 | Processor implementation | annotationProcessorPaths | annotationProcessor |
-| Processor runtime dependency | Transitive dependency trong processor path | Transitive dependency trong annotationProcessor |
-| Generated code gọi runtime helper | compile hoặc scope phù hợp | implementation hoặc api tùy public contract |
-| Chỉ cần thư viện ở runtime | runtime | runtimeOnly |
+| Processor runtime dependency | Transitive dependency in processor path | Transitive dependency in annotationProcessor |
+| Generated code calls runtime helper | compile or appropriate scope | implementation or api depending on public contract |
+| Library needed only at runtime | runtime | runtimeOnly |
 
-Maven provided có mặt trên compile và test classpath nhưng không có trong runtime dependency graph thông thường và không được truyền như compile dependency bắc cầu cho consumer. Gradle compileOnly cũng không được đưa vào runtime classpath. Hai scope này phù hợp khi annotation chỉ phục vụ biên dịch trong project hiện tại.
+Maven `provided` is present on the compile and test classpaths, but is absent from the normal runtime dependency graph and is not propagated as a transitive compile dependency to consumers. Gradle `compileOnly` is likewise omitted from the runtime classpath. These two scopes are suitable when annotations serve only compilation in the current project.
 
-Nếu thư viện công bố public API có annotation type trong signature hoặc consumer cần annotation để biên dịch source, không được giấu annotation API bằng một scope compile-only không được công bố. Gradle Java Library có compileOnlyApi cho trường hợp này. Maven không có scope tương đương trực tiếp: provided không truyền dependency tới consumer; dùng compile sẽ truyền dependency cả compile lẫn runtime, hoặc yêu cầu consumer khai báo annotation API riêng theo hợp đồng thư viện.
+If a library exposes a public API containing annotation types in signatures or consumers need the annotation to compile sources, do not hide the annotation API behind an unpublished compile-only scope. Gradle Java Library provides `compileOnlyApi` for this case. Maven has no direct equivalent scope: `provided` does not propagate dependencies to consumers; using `compile` propagates the dependency for both compile and runtime, or requires consumers to declare the annotation API separately per the library contract.
 
-## 11. Kiểm tra processor có lọt vào runtime artifact không
+## 11. Checking whether a processor leaked into the runtime artifact
 
-Đừng chỉ nhìn file POM hoặc build script. Hãy kiểm tra runtime dependency graph và artifact triển khai thực tế.
+Do not look only at the POM file or build script. Inspect the runtime dependency graph and the actual deployable artifact.
 
 ### Maven
 
-Xem runtime dependency graph:
+Inspect the runtime dependency graph:
 
     mvn dependency:tree -Dscope=runtime
 
-Xem effective POM để kiểm tra processor path mà compiler plugin nhận:
+Inspect the effective POM to verify the processor path received by the compiler plugin:
 
     mvn help:effective-pom
 
-annotationProcessorPaths là cấu hình của plugin, không phải dependency runtime thông thường của project. Vì vậy, cần xem cả effective POM/plugin configuration và runtime dependency tree; một lệnh không thay thế lệnh còn lại.
+`annotationProcessorPaths` is a plugin configuration, not a regular project runtime dependency. Therefore, inspect both the effective POM/plugin configuration and the runtime dependency tree; one command does not replace the other.
 
-Nếu dùng Spring Boot repackage, Shade Plugin hoặc công cụ đóng gói fat JAR, kiểm tra nội dung artifact sau đóng gói. Maven dependency graph cho biết dependency runtime được giải quyết, còn artifact inspection xác nhận nội dung thực tế đã được đóng gói.
+If using Spring Boot repackaging, Shade Plugin, or fat JAR tools, inspect the contents of the packaged artifact afterward. The Maven dependency graph shows resolved runtime dependencies, whereas artifact inspection confirms what was actually packaged.
 
 ### Gradle
 
-Kiểm tra compile và runtime graph riêng:
+Inspect the compile and runtime graphs separately:
 
     gradlew.bat dependencies --configuration compileClasspath
     gradlew.bat dependencies --configuration annotationProcessor
     gradlew.bat dependencies --configuration runtimeClasspath
 
-Kiểm tra lý do một artifact xuất hiện trong runtime:
+Investigate why an artifact appears at runtime:
 
     gradlew.bat dependencyInsight --dependency mapping-processor --configuration runtimeClasspath
 
-Processor chỉ nên xuất hiện trong annotationProcessor. Nếu nó xuất hiện trong runtimeClasspath, tìm dependency khai báo nhầm ở implementation, api hoặc một dependency bắc cầu không cần thiết.
+A processor should appear only in `annotationProcessor`. If it appears in `runtimeClasspath`, find the dependency mistakenly declared in `implementation`, `api`, or an unnecessary transitive dependency.
 
-Trên Linux/macOS, dùng ./gradlew thay cho gradlew.bat.
+On Linux/macOS, use `./gradlew` instead of `gradlew.bat`.
 
-## 12. Dependency bắc cầu và xung đột version
+## 12. Transitive dependencies and version conflicts
 
-Processor có thể phụ thuộc vào thư viện utility, parser, template engine hoặc code model. Nếu những dependency này cũng xuất hiện trong ứng dụng vì một lý do khác, version trên processor path và runtime classpath có thể khác nhau.
+A processor may depend on utility, parser, template engine, or code model libraries. If those dependencies also appear in the application for another reason, versions on the processor path and runtime classpath may differ.
 
-Đây không nhất thiết là lỗi: hai môi trường có class loader và mục đích khác nhau. Nhưng cần kiểm tra:
+This is not necessarily an error: the two environments have different class loaders and purposes. However, verify:
 
-- Processor có vô tình sinh source phụ thuộc vào implementation detail của dependency processor không?
-- Generated source có tham chiếu một type chỉ tồn tại trên processor path không?
-- Có cùng một thư viện bị khai báo cả trong runtime graph và processor graph với version không tương thích không?
-- Processor có ghi resource hoặc generated source phụ thuộc vào version của template engine không?
-- Có class name trùng nhau giữa processor dependency và application dependency không?
+- Does the processor accidentally generate sources that depend on implementation details of a processor dependency?
+- Do generated sources reference a type that exists only on the processor path?
+- Is the same library declared in both the runtime graph and the processor graph with incompatible versions?
+- Does the processor write resources or generated sources whose format depends on the template engine version?
+- Are there duplicate class names between processor dependencies and application dependencies?
 
-Generated source chỉ được compile với compile classpath/module path của ứng dụng. Nếu generated source tham chiếu một helper class của processor, helper đó phải được chuyển sang một runtime library riêng và khai báo là dependency ứng dụng.
+Generated sources are compiled only against the application's compile classpath/module path. If generated sources reference a helper class from the processor, that helper must be moved to a separate runtime library and declared as an application dependency.
 
-## 13. Tính tái lập của build
+## 13. Build reproducibility
 
-Annotation processor có thể ảnh hưởng nội dung source và resource được sinh. Cùng một source nhưng processor version hoặc processor options khác nhau có thể tạo output khác nhau.
+An annotation processor can affect the contents of generated sources and resources. The same source with different processor versions or processor options can produce different outputs.
 
-Để build có thể tái lập:
+For reproducible builds:
 
-1. Pin version của processor và toàn bộ processor runtime dependencies.
-2. Khóa dependency graph theo cơ chế của Maven/Gradle đang sử dụng.
-3. Kiểm tra checksum hoặc chữ ký artifact theo dependency verification policy.
-4. Cố định JDK/toolchain dùng chạy javac và processor.
-5. Ghi lại các option -Akey=value mà processor nhận.
-6. Tránh để processor phụ thuộc vào thời gian hệ thống, đường dẫn máy cá nhân, thứ tự file không xác định hoặc network ngoài build.
-7. Đưa generated source vào output directory do build tool quản lý.
-8. Kiểm tra output sinh ra giữa local build và CI khi nâng processor.
+1. Pin the version of the processor and all processor runtime dependencies.
+2. Lock the dependency graph using the Maven/Gradle mechanism in use.
+3. Verify artifact checksums or signatures according to dependency verification policy.
+4. Fix the JDK/toolchain used to run javac and processors.
+5. Record the `-Akey=value` options passed to processors.
+6. Avoid letting processors depend on system time, personal machine paths, nondeterministic file ordering, or external networks during builds.
+7. Direct generated sources into output directories managed by the build tool.
+8. Compare generated outputs between local builds and CI when upgrading processors.
 
---release 27 xác định source/API và class file target của ứng dụng. Nó không thay thế JDK toolchain dùng để chạy javac, cũng không thay thế việc kiểm tra compatibility của processor runtime. Processor phải tương thích với JDK đang chạy compiler.
+`--release 27` specifies the application's source/API and class file target. It does not replace the JDK toolchain used to run javac, nor does it replace checking compatibility of the processor runtime. Processors must be compatible with the JDK running the compiler.
 
-## 14. Bảo mật chuỗi cung ứng build
+## 14. Build supply chain security
 
-Annotation processor là mã thực thi. Trong lúc build, processor có thể đọc file workspace, truy cập biến môi trường và sử dụng quyền của tiến trình build/CI. Nếu processor hoặc dependency của nó bị thay thế bằng artifact độc hại, hậu quả có thể xảy ra trước khi ứng dụng được đóng gói.
+An annotation processor is executable code. At build time, a processor can read workspace files, access environment variables, and use the permissions of the build/CI process. If a processor or its dependencies are replaced by a malicious artifact, consequences can occur before the application is even packaged.
 
-Các biện pháp nên áp dụng:
+Measures to apply:
 
-- Chỉ khai báo processor mà project thực sự cần.
-- Dùng processor path riêng thay vì để processor discovery từ toàn bộ compile classpath.
-- Khai báo processor name tường minh khi có thể.
-- Pin version và xác minh nguồn tải artifact.
-- Không dùng dependency snapshot hoặc version động trong build release nếu không có kiểm soát.
-- Hạn chế secrets và quyền truy cập network của build agent.
-- Review thay đổi version processor như review plugin build hoặc compiler plugin.
-- Không đưa processor implementation vào runtime artifact nếu ứng dụng không thực sự gọi nó.
+- Declare only processors the project genuinely needs.
+- Use a dedicated processor path rather than allowing processor discovery from the entire compile classpath.
+- Explicitly declare processor names whenever possible.
+- Pin versions and verify artifact download sources.
+- Do not use snapshot dependencies or dynamic versions in release builds without control.
+- Restrict secrets and network access on build agents.
+- Review processor version changes just as you would review build plugins or compiler plugins.
+- Do not include processor implementations in runtime artifacts unless the application actually invokes them.
 
-JDK 23 đã thay đổi mặc định javac để không tự động chạy processor tìm thấy trên classpath khi không có cấu hình processing tường minh. Đây là một lớp bảo vệ bổ sung; nó không thay thế việc quản lý nguồn gốc và quyền của processor đã được khai báo.
+JDK 23 changed javac's default so it does not automatically run processors found on the classpath without explicit processing configuration. This is an additional layer of protection; it does not replace managing the provenance and privileges of declared processors.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Cách khai báo sai | Hệ quả | Cách sửa |
+| Incorrect declaration | Consequence | How to fix |
 |---|---|---|
-| Đặt processor trong Maven dependency scope compile | Processor và dependency bắc cầu lọt vào runtime graph | Dùng annotationProcessorPaths trong Maven 3 hoặc processor dependency type trong Maven 4 |
-| Đặt processor vào Gradle implementation | Processor nằm trên compile/runtime dependency graph | Dùng annotationProcessor |
-| Chỉ khai báo annotation API trên processor path | Source không resolve được annotation type | Thêm annotation API vào compile classpath/module path |
-| Chỉ khai báo processor artifact ở compileOnly | Source nhìn thấy annotation nhưng processor không được chạy | Khai báo thêm ở annotationProcessor |
-| Cho rằng processor runtime dependency cũng là generated-code dependency | Runtime thiếu helper mà generated bytecode gọi | Tách runtime helper thành dependency ứng dụng |
-| Đưa toàn bộ compile classpath vào processor path | Có thể chạy processor ngoài dự kiến và tăng bề mặt tấn công | Dùng processor path riêng và allowlist |
-| Dùng Maven 4 dependency type processor mà không biết loại đóng gói | Plugin có thể suy đoán sai classpath/module path | Chỉ định classpath-processor hoặc modular-processor |
-| Dùng Gradle annotationProcessor để mong processor xuất hiện trên compileClasspath | Nhầm lẫn giữa processor runtime và source compile | Khai báo annotation API riêng ở compileOnly/api |
-| Không kiểm tra runtime dependency graph | Processor có thể bị đóng gói ngoài ý muốn | Kiểm tra runtimeClasspath hoặc Maven runtime dependency tree |
+| Placing processor in Maven dependency scope compile | Processor and transitive dependencies leak into the runtime graph | Use annotationProcessorPaths in Maven 3 or processor dependency type in Maven 4 |
+| Placing processor in Gradle implementation | Processor ends up on the compile/runtime dependency graph | Use annotationProcessor |
+| Declaring annotation API only on the processor path | Sources cannot resolve annotation types | Add annotation API to the compile classpath/module path |
+| Declaring processor artifact only in compileOnly | Sources see the annotation, but the processor is not run | Also declare it in annotationProcessor |
+| Assuming a processor runtime dependency is also a generated-code dependency | Runtime lacks helpers called by generated bytecode | Separate the runtime helper into an application dependency |
+| Putting the entire compile classpath onto the processor path | Can run unexpected processors and widen the attack surface | Use a separate processor path and allowlist |
+| Using Maven 4 dependency type processor without knowing packaging kind | Plugin may guess classpath vs. module path wrongly | Specify classpath-processor or modular-processor |
+| Using Gradle annotationProcessor expecting the processor to appear on compileClasspath | Confuses processor runtime with source compilation | Declare annotation API separately in compileOnly/api |
+| Not inspecting the runtime dependency graph | Processor may be packaged unintentionally | Inspect runtimeClasspath or Maven runtime dependency tree |
 
-## 16. Quy trình tách dependency
+## 16. Workflow for separating dependencies
 
-1. Liệt kê annotation type mà source và generated source tham chiếu.
-2. Xác định retention và việc ứng dụng có đọc annotation ở runtime hay không.
-3. Xác định processor implementation và toàn bộ thư viện processor cần khi chạy.
-4. Xác định thư viện mà generated source hoặc generated bytecode tham chiếu.
-5. Đưa annotation API và application/generated-code dependencies vào compile classpath/module path.
-6. Đưa processor implementation và processor runtime dependencies vào processor path/module path.
-7. Cấu hình Maven annotationProcessorPaths/processor dependency type hoặc Gradle annotationProcessor.
-8. Chọn processor tường minh theo JDK 23+; tránh bật processing trên classpath rộng.
-9. Kiểm tra runtime dependency graph để bảo đảm processor không xuất hiện ngoài ý muốn.
-10. Khóa version, xác minh artifact và kiểm thử generated code trên JDK/toolchain mục tiêu.
+1. List annotation types referenced by sources and generated sources.
+2. Determine retention and whether the application reads annotations at runtime.
+3. Identify the processor implementation and all libraries the processor needs at runtime.
+4. Identify libraries referenced by generated sources or generated bytecode.
+5. Place annotation APIs and application/generated-code dependencies on the compile classpath/module path.
+6. Place processor implementations and processor runtime dependencies on the processor path/module path.
+7. Configure Maven `annotationProcessorPaths`/processor dependency types or Gradle `annotationProcessor`.
+8. Select processors explicitly per JDK 23+; avoid enabling processing across a broad classpath.
+9. Inspect the runtime dependency graph to ensure processors do not appear unexpectedly.
+10. Lock versions, verify artifacts, and test generated code on the target JDK/toolchain.
 
-## 17. Trạng thái phiên bản và cơ chế hiện hành
+## 17. Current version status and mechanisms
 
-| Thành phần | Trạng thái |
+| Component | Status |
 |---|---|
-| javax.annotation.processing và javax.lang.model | API ổn định trong module java.compiler |
-| javac --processor-path và --processor-module-path | Tùy chọn ổn định trong JDK 27 |
-| JDK 23+ processor discovery | Phải bật annotation processing tường minh; không dựa vào auto-discovery mặc định cũ |
-| Maven Compiler Plugin 3.x | Dùng annotationProcessorPaths và annotationProcessors; ví dụ ở đây dùng 3.16.0 |
-| Maven Compiler Plugin 4.x | Dùng dependency type processor, classpath-processor, modular-processor; tài liệu hiện hành vẫn ở nhánh beta |
-| Gradle Java Plugin 9.9.3 | Dùng annotationProcessor, testAnnotationProcessor và annotationProcessorPath dạng classpath |
-| Preview/incubator API | Không cần cho các cơ chế dependency trong bài |
+| javax.annotation.processing and javax.lang.model | Stable APIs in module java.compiler |
+| javac --processor-path and --processor-module-path | Stable options in JDK 27 |
+| JDK 23+ processor discovery | Must enable annotation processing explicitly; do not rely on old default auto-discovery |
+| Maven Compiler Plugin 3.x | Uses annotationProcessorPaths and annotationProcessors; examples here use 3.16.0 |
+| Maven Compiler Plugin 4.x | Uses dependency types processor, classpath-processor, modular-processor; current docs remain on the beta branch |
+| Gradle Java Plugin 9.9.3 | Uses annotationProcessor, testAnnotationProcessor, and classpath-style annotationProcessorPath |
+| Preview/incubator APIs | Not needed for the dependency mechanisms in this article |
 
-Không dùng cách khai báo processor tự động trên compile classpath như một cấu hình build hiện đại. Hãy dùng cấu hình processor riêng của build tool và kiểm tra đúng tài liệu theo version plugin đang cài.
+Do not use automatic processor declaration on the compile classpath as a modern build configuration. Use the build tool's dedicated processor configuration and consult the exact documentation for the installed plugin version.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-1. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — phân biệt compilation environment và processor runtime, classpath, processor path và processor module path.
-2. [Oracle JDK 23 Release Notes — Annotation processing disabled by default](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — thay đổi mặc định JDK 23, JDK-8321314.
-3. [Apache Maven Compiler Plugin 3.16.0 — compile goal](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.16.0/compile-mojo.html) — annotationProcessorPaths, annotationProcessors và processor path dependencies.
-4. [Apache Maven Compiler Plugin 4.x — Annotation processors](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html) — dependency type processor, classpath-processor, modular-processor.
-5. [Gradle 9.9.3 — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — dependency configurations cho compile, runtime và annotation processor.
-6. [Gradle 9.9.3 — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — api, implementation, compileOnly, compileOnlyApi và cách khai báo annotation processor.
-7. [Gradle 9.9.3 — CompileOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.CompileOptions.html) — annotationProcessorPath và compilerArgumentProviders.
-8. [Java SE 27 — Processor API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Processor.html) — hợp đồng processor và vòng đời xử lý.
-9. [Java SE 27 — RetentionPolicy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/RetentionPolicy.html) — SOURCE, CLASS và RUNTIME retention.
+1. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — distinguishing compilation environment and processor runtime, classpath, processor path, and processor module path.
+2. [Oracle JDK 23 Release Notes — Annotation processing disabled by default](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — JDK 23 default change, JDK-8321314.
+3. [Apache Maven Compiler Plugin 3.16.0 — compile goal](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.16.0/compile-mojo.html) — annotationProcessorPaths, annotationProcessors, and processor path dependencies.
+4. [Apache Maven Compiler Plugin 4.x — Annotation processors](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html) — dependency types processor, classpath-processor, modular-processor.
+5. [Gradle 9.9.3 — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — dependency configurations for compile, runtime, and annotation processors.
+6. [Gradle 9.9.3 — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — api, implementation, compileOnly, compileOnlyApi, and declaring annotation processors.
+7. [Gradle 9.9.3 — CompileOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.CompileOptions.html) — annotationProcessorPath and compilerArgumentProviders.
+8. [Java SE 27 — Processor API](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Processor.html) — processor contract and processing lifecycle.
+9. [Java SE 27 — RetentionPolicy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/RetentionPolicy.html) — SOURCE, CLASS, and RUNTIME retention.

@@ -1,49 +1,49 @@
-# Tính đầy đủ, boxing, unboxing và null
+# Exhaustiveness, boxing, unboxing, and null
 
-Primitive type patterns mở rộng pattern matching của Java để làm việc với cả kiểu nguyên thủy và kiểu tham chiếu. Khi kiểm tra một giá trị bằng instanceof hoặc case, Java có thể thực hiện chuyển đổi giữa các kiểu nếu phép chuyển đổi đó an toàn và không làm mất thông tin. Boxing, unboxing, kiểm tra tính chính xác của phép chuyển đổi và xử lý null quyết định một giá trị có khớp pattern hay không.
+Primitive type patterns extend Java's pattern matching to work with both primitive types and reference types. When testing a value with instanceof or case, Java can perform conversions between types if the conversion is safe and loses no information. Boxing, unboxing, conversion exactness checks, and null handling determine whether a value matches a pattern.
 
-Trong JDK 26, tính năng này thuộc JEP 530 – Primitive Types in Patterns, instanceof, and switch (Fourth Preview). Tại thời điểm 27/11/2026, JDK 27 đã phát hành GA nhưng tính năng vẫn là preview lần thứ năm theo JEP 532. Vì vậy, nội dung dưới đây mô tả cách dùng trong JDK 26 và nêu rõ các điều kiện vẫn cần kiểm tra khi chuyển sang JDK 27. Đây chưa phải tính năng ngôn ngữ chính thức.
+In JDK 26, this feature belongs to JEP 530 – Primitive Types in Patterns, instanceof, and switch (Fourth Preview). As of 2026-11-27, JDK 27 has reached GA, yet the feature remains in its fifth preview under JEP 532. Accordingly, the content below describes usage in JDK 26 and highlights the conditions that still need checking when moving to JDK 27. This is not yet a permanent language feature.
 
-## 1. Phạm vi tính năng và cách bật preview
+## 1. Feature scope and enabling preview
 
-Java 26 cho phép dùng kiểu nguyên thủy trong các pattern, trong instanceof và trong selector của switch. Những kiểu được hỗ trợ gồm:
+Java 26 permits using primitive types in patterns, in instanceof, and in switch selectors. Supported types include:
 
-- Kiểu số nguyên: byte, short, char, int, long.
-- Kiểu dấu phẩy động: float, double.
-- Kiểu logic: boolean.
+- Integral types: byte, short, char, int, long.
+- Floating-point types: float, double.
+- Logical type: boolean.
 
-Có thể dùng primitive type pattern ở cấp cao nhất và bên trong record pattern. instanceof có thể kiểm tra phép chuyển đổi giữa kiểu nguyên thủy và kiểu tham chiếu, cũng như giữa hai kiểu nguyên thủy. switch có thể nhận các kiểu nguyên thủy mới như long, float, double, boolean và các wrapper tương ứng.
+Primitive type patterns can be used at the top level and inside record patterns. instanceof can test conversions between primitive types and reference types, as well as between two primitive types. switch can accept new primitive types such as long, float, double, boolean, and their corresponding wrapper types.
 
-Phân biệt trạng thái:
+Status distinction:
 
-| Môi trường | JEP | Trạng thái |
+| Environment | JEP | Status |
 |---|---|---|
-| JDK 26 | JEP 530 | Preview lần thứ tư |
-| JDK 27 | JEP 532 | Preview lần thứ năm, vẫn là preview tại thời điểm viết bài |
+| JDK 26 | JEP 530 | Fourth preview |
+| JDK 27 | JEP 532 | Fifth preview, still in preview at time of writing |
 
-Biên dịch và chạy ví dụ preview bằng cùng một phiên bản JDK. Với JDK 26:
+Compile and run preview examples using the same JDK version. With JDK 26:
 
 ~~~powershell
 javac --enable-preview --release 26 -d out src\Main.java
 java --enable-preview -cp out Main
 ~~~
 
-Nếu chuyển sang JDK 27, phải dùng compiler và runtime của JDK 27, đồng thời đổi release thành 27:
+If moving to JDK 27, you must use the JDK 27 compiler and runtime and change the release to 27:
 
 ~~~powershell
 javac --enable-preview --release 27 -d out src\Main.java
 java --enable-preview -cp out Main
 ~~~
 
-Không thể dùng JDK 27 với --release 26 để bật preview Java 26. Cờ preview gắn với chính phiên bản JDK đang chạy compiler và runtime. Các pattern trên kiểu tham chiếu vốn đã được chuẩn hóa vẫn là ngôn ngữ Java thông thường; phần mở rộng cho kiểu nguyên thủy trong bài này cần cờ preview.
+You cannot use JDK 27 with --release 26 to enable Java 26 preview. Preview flags are tied to the exact JDK version running the compiler and runtime. Already-standardized patterns on reference types remain ordinary Java language syntax; the primitive-type extensions in this lesson require preview flags.
 
-## 2. Pattern chỉ khớp khi phép chuyển đổi chính xác
+## 2. Patterns match only when the conversion is exact
 
-Một pattern có kiểu đích không nhất thiết yêu cầu kiểu nguồn phải giống hệt kiểu đích. Java xét một testing conversion từ kiểu nguồn sang kiểu trong pattern. Phép chuyển đổi được xem là chính xác (exact) nếu nó không làm mất thông tin và không gây exception. Nếu phép chuyển đổi không chính xác, pattern không khớp.
+A pattern with a target type does not necessarily require the source type to be identical to the target type. Java evaluates a testing conversion from the source type to the type in the pattern. A conversion is considered exact if it loses no information and causes no exception. If the conversion is inexact, the pattern does not match.
 
-Điểm này khác với phép ép kiểu thông thường. Ép kiểu số có thể cắt phần thập phân, tràn phạm vi hoặc làm mất độ chính xác mà không ném exception. Pattern matching chỉ thành công nếu giá trị có thể chuyển đổi mà vẫn giữ nguyên thông tin.
+This differs from regular casting. Numeric casts can truncate fractional parts, overflow range, or lose precision without throwing an exception. Pattern matching succeeds only if the value can convert while preserving all information.
 
-Ví dụ:
+Example:
 
 ~~~java
 static void inspect(float value) {
@@ -56,35 +56,35 @@ static void inspect(float value) {
     }
 
     if (value instanceof int i) {
-        System.out.println("int chính xác: " + i);
+        System.out.println("exact int: " + i);
     }
 }
 ~~~
 
-Với value = 1000.01f, pattern float f khớp vì kiểu giống nhau. Pattern double d cũng khớp vì mọi giá trị float đều biểu diễn chính xác được bằng double. Pattern int i không khớp vì chuyển 1000.01f thành 1000 sẽ làm mất phần thập phân.
+With value = 1000.01f, the float f pattern matches because the types are the same. The double d pattern also matches because every float value can be represented exactly as a double. The int i pattern does not match because converting 1000.01f to 1000 would lose the fractional part.
 
-Với value = 1000.0f, pattern int i có thể khớp vì giá trị sau chuyển đổi vẫn là 1000. Việc một phép chuyển đổi số có thể mất thông tin nói chung không có nghĩa mọi giá trị đều thất bại; Java xét giá trị thực tế ở thời điểm chạy.
+With value = 1000.0f, the int i pattern can match because the converted value remains 1000. The fact that a numeric conversion can lose information in general does not mean every value fails; Java evaluates the actual value at runtime.
 
-### Ví dụ kiểm tra phạm vi trước khi lấy kiểu hẹp hơn
+### Example of checking range before taking a narrower type
 
 ~~~java
 static void inspectInt(int value) {
     if (value instanceof byte small) {
-        // Chỉ chạy nếu value nằm trong phạm vi byte.
+        // Executes only if value is within the byte range.
         System.out.println("byte: " + small);
     } else {
-        System.out.println("Không thể chuyển sang byte mà giữ nguyên giá trị");
+        System.out.println("Cannot convert to byte while preserving value");
     }
 }
 ~~~
 
-value = 42 khớp với byte small. value = 234 không khớp vì giá trị 234 không thể biểu diễn bằng byte mà không đổi giá trị. Pattern vừa kiểm tra điều kiện vừa cung cấp biến small đã có kiểu byte.
+value = 42 matches byte small. value = 234 does not match because 234 cannot be represented as a byte without changing its value. The pattern both tests the condition and provides the variable small already typed as byte.
 
-Không dùng phép ép kiểu (byte) value để thay thế phép kiểm tra này nếu yêu cầu là giữ nguyên giá trị. Ép kiểu có thể biến 234 thành một giá trị byte khác; pattern chỉ thành công khi phép chuyển đổi là chính xác.
+Do not use a cast (byte) value to replace this check if the requirement is to preserve the value. Casting turns 234 into a different byte value; the pattern succeeds only when the conversion is exact.
 
-## 3. Boxing: từ giá trị nguyên thủy sang pattern kiểu tham chiếu
+## 3. Boxing: from primitive values to reference type patterns
 
-Boxing chuyển một giá trị nguyên thủy thành đối tượng wrapper tương ứng. Trong testing context của pattern matching, Java có thể boxing rồi thực hiện widening reference conversion để khớp với kiểu tham chiếu rộng hơn.
+Boxing converts a primitive value into its corresponding wrapper object. In the testing context of pattern matching, Java can box and then perform a widening reference conversion to match a broader reference type.
 
 ~~~java
 static void inspectPrimitive(int value) {
@@ -102,19 +102,19 @@ static void inspectPrimitive(int value) {
 }
 ~~~
 
-Với value = 42, cả ba pattern đều khớp:
+With value = 42, all three patterns match:
 
-1. int được boxing thành Integer, nên pattern Integer boxed khớp.
-2. Giá trị đã boxing có thể widening reference conversion từ Integer sang Number.
-3. Giá trị đã boxing cũng có thể widening reference conversion sang Object.
+1. int is boxed into Integer, so the Integer boxed pattern matches.
+2. The boxed value can undergo a widening reference conversion from Integer to Number.
+3. The boxed value can also undergo a widening reference conversion to Object.
 
-Biến pattern có kiểu tham chiếu đã khai báo. Ví dụ boxed có kiểu Integer, còn number có kiểu Number. Đây là chuyển đổi trong quá trình kiểm tra pattern; không có nghĩa biến nguồn value bị đổi kiểu hoặc bị thay thế.
+The pattern variable has the declared reference type. For instance, boxed has type Integer, and number has type Number. This is a conversion during pattern testing; it does not mean the source variable value changes type or is replaced.
 
-Boxing trong pattern matching cũng có thể phát sinh chi phí tạo hoặc lấy wrapper object. Không nên dùng pattern để boxing lặp lại trong vòng lặp hiệu năng cao nếu không cần thiết. Hãy đo hiệu năng trên workload thật và để JVM tối ưu các trường hợp phù hợp.
+Boxing in pattern matching can also incur wrapper object creation or retrieval overhead. Avoid using patterns for repeated boxing inside high-performance loops when unnecessary. Measure performance on real workloads and let the JVM optimize appropriate cases.
 
-## 4. Unboxing: từ wrapper hoặc reference sang kiểu nguyên thủy
+## 4. Unboxing: from wrappers or references to primitive types
 
-Unboxing lấy giá trị nguyên thủy bên trong wrapper. Sau unboxing, testing conversion có thể tiếp tục bằng widening primitive conversion nếu phép chuyển đổi đó được cho phép.
+Unboxing extracts the primitive value inside a wrapper. After unboxing, the testing conversion can continue with a widening primitive conversion if that conversion is permitted.
 
 ~~~java
 static void inspectWrapper(Integer boxed) {
@@ -132,152 +132,152 @@ static void inspectWrapper(Integer boxed) {
 }
 ~~~
 
-Nếu boxed là Integer.valueOf(42), cả ba pattern đều khớp:
+If boxed is Integer.valueOf(42), all three patterns match:
 
-- Integer được unbox thành int.
-- int được widening chính xác thành long.
-- int được widening chính xác thành double.
+- Integer is unboxed to int.
+- int undergoes an exact widening conversion to long.
+- int undergoes an exact widening conversion to double.
 
-Biến pattern nhận giá trị đã chuyển đổi và có kiểu đúng với pattern. Ví dụ wider có kiểu long, không phải Integer.
+The pattern variable receives the converted value and has the exact type of the pattern. For example, wider has type long, not Integer.
 
-### Kiểu nguồn tĩnh vẫn quan trọng
+### The static source type still matters
 
-Nếu giá trị có kiểu tĩnh Object, pattern primitive có thể cần kiểm tra narrowing reference conversion đến wrapper tương ứng, sau đó unbox:
+If a value has static type Object, a primitive pattern may need a checked narrowing reference conversion to the corresponding wrapper, followed by unboxing:
 
 ~~~java
 static void inspectObject(Object value) {
     if (value instanceof int number) {
-        System.out.println("Giá trị Integer: " + number);
+        System.out.println("Integer value: " + number);
     }
 }
 ~~~
 
-Khi value tham chiếu đến Integer.valueOf(42), pattern khớp. Nếu nó tham chiếu đến Long.valueOf(42L), pattern int number không khớp: phép kiểm tra từ Object đến int không gọi Number.intValue() và không tự chọn một wrapper bất kỳ để đổi số.
+When value refers to Integer.valueOf(42), the pattern matches. If it refers to Long.valueOf(42L), the int number pattern does not match: testing from Object to int does not invoke Number.intValue() and does not arbitrarily pick a wrapper to convert numbers.
 
-Không được suy luận rằng mọi wrapper số đều có thể unbox rồi chuyển sang mọi primitive. Testing context của kiểu tham chiếu chỉ cho phép những chuỗi chuyển đổi được đặc tả, chẳng hạn unboxing rồi widening primitive conversion. Một phép narrowing primitive conversion sau unboxing không tự động được thêm vào. Hãy xét kiểu nguồn tĩnh và loại wrapper thực tế trước khi chọn pattern.
+Do not assume that any numeric wrapper can unbox and convert to any primitive. The testing context for reference types only permits specified conversion chains, such as unboxing followed by widening primitive conversion. A narrowing primitive conversion after unboxing is not automatically added. Consider the static source type and actual wrapper kind before choosing a pattern.
 
-### So sánh instanceof kiểu đích và instanceof pattern
+### Comparing target-type instanceof and pattern instanceof
 
-Hai dạng dưới đây có mục đích khác nhau:
+The two forms below serve different purposes:
 
 ~~~java
 int value = 100;
 
 if (value instanceof byte) {
-    // Chỉ kiểm tra phép chuyển đổi sang byte có chính xác hay không.
+    // Only checks whether converting to byte is exact.
     byte converted = (byte) value;
     System.out.println(converted);
 }
 
 if (value instanceof byte small) {
-    // Kiểm tra và đồng thời tạo biến pattern kiểu byte.
+    // Checks and simultaneously creates a pattern variable of type byte.
     System.out.println(small);
 }
 ~~~
 
-value instanceof byte là type comparison: biểu thức trả về boolean, không tạo biến và không trả về giá trị đã chuyển đổi. value instanceof byte small là pattern matching: nếu kiểm tra thành công, biến small được khởi tạo với giá trị kiểu byte.
+value instanceof byte is a type comparison: the expression returns a boolean, creates no variable, and returns no converted value. value instanceof byte small is pattern matching: if the check succeeds, the variable small is initialized with the byte value.
 
-Cả hai đều dùng quy tắc testing conversion. Chúng không cho phép ép kiểu mất thông tin rồi xem kết quả đó là an toàn.
+Both use testing conversion rules. Neither permits lossy casts and treats the result as safe.
 
-## 5. Tính đầy đủ và phép chuyển đổi luôn chính xác
+## 5. Exhaustiveness and unconditionally exact conversions
 
-Một pattern có thể được xem là bao phủ toàn bộ một kiểu nếu mọi giá trị thuộc kiểu đó đều khớp. Trong đặc tả Java, khái niệm liên quan là pattern unconditional for a type và phép chuyển đổi unconditionally exact. Compiler dùng các khái niệm này khi kiểm tra tính đầy đủ của switch và phát hiện pattern bị pattern trước đó chi phối.
+A pattern can be considered to cover an entire type if every value of that type matches. In the Java specification, the related concepts are a pattern unconditional for a type and an unconditionally exact conversion. The compiler uses these concepts when checking switch exhaustiveness and detecting patterns dominated by earlier patterns.
 
-Một số phép chuyển đổi luôn chính xác theo kiểu:
+Some conversions are always type-wise exact:
 
-- Identity conversion: từ một kiểu sang chính kiểu đó.
-- Exact widening primitive conversion: ví dụ float sang double, hoặc int sang long.
-- Widening reference conversion: ví dụ Integer sang Number.
-- Boxing conversion và boxing rồi widening reference conversion.
+- Identity conversion: from a type to itself.
+- Exact widening primitive conversion: e.g., float to double, or int to long.
+- Widening reference conversion: e.g., Integer to Number.
+- Boxing conversion, and boxing followed by widening reference conversion.
 
-Không phải mọi widening primitive conversion đều luôn chính xác. Chuyển int sang float có thể mất các bit có nghĩa; chuyển long sang double cũng có thể mất độ chính xác. Chuyển float sang double luôn giữ nguyên giá trị.
+Not every widening primitive conversion is always exact. Converting int to float can lose significant bits; converting long to double can also lose precision. Converting float to double always preserves the value.
 
-Ví dụ switch đầy đủ vì mọi giá trị float đều chuyển chính xác sang double:
+Example of an exhaustive switch because every float value converts exactly to double:
 
 ~~~java
 static String describe(float value) {
     return switch (value) {
-        case double d -> "Giá trị double: " + d;
+        case double d -> "double value: " + d;
     };
 }
 ~~~
 
-Ngược lại, float sang int có thể làm mất phần thập phân hoặc phạm vi. Vì thế, pattern case int i không bao phủ mọi giá trị float; cần có nhánh xử lý các giá trị không khớp:
+Conversely, float to int can lose the fractional part or exceed range. Therefore, the pattern case int i does not cover all float values; a branch handling unmatched values is needed:
 
 ~~~java
 static String describeAsInt(float value) {
     return switch (value) {
-        case int i -> "Số nguyên chính xác: " + i;
-        default -> "Không thể chuyển sang int mà giữ nguyên giá trị";
+        case int i -> "Exact integer: " + i;
+        default -> "Cannot convert to int while preserving value";
     };
 }
 ~~~
 
-Tương tự, một pattern case float f không bao phủ mọi giá trị int, vì có những giá trị int không thể biểu diễn chính xác bằng float. Đừng coi một phép widening là luôn chính xác chỉ dựa trên tên gọi widening.
+Similarly, a case float f pattern does not cover all int values, because there are int values that cannot be represented exactly as float. Do not assume a widening conversion is always exact solely from the word widening.
 
-### Hằng số có thể được kiểm tra chính xác ngay lúc biên dịch
+### Constants can be checked for exactness at compile time
 
-Đặc tả còn có khái niệm value-based unconditionally exact conversion. Một số phép chuyển đổi có thể mất thông tin với giá trị bất kỳ, nhưng nếu nguồn là constant expression và compiler chứng minh được giá trị cụ thể chuyển đổi chính xác, phép chuyển đổi đó có thể được xem là unconditionally exact cho hằng số ấy.
+The specification also defines value-based unconditionally exact conversions. Some conversions can lose information for arbitrary values, yet if the source is a constant expression and the compiler proves that the specific value converts exactly, that conversion can be considered unconditionally exact for that constant.
 
-Ví dụ, 42 có thể chuyển từ int sang byte chính xác. Nhưng điều đó không có nghĩa mọi giá trị int đều chuyển chính xác sang byte. Khác biệt này ảnh hưởng đến việc compiler phát hiện một nhãn case không thể được chạy vì đã bị pattern trước đó bao phủ.
+For example, 42 can convert from int to byte exactly. However, that does not mean every int value converts exactly to byte. This distinction affects how the compiler detects a case label that is unreachable because it is already covered by an earlier pattern.
 
 ~~~java
 static String classify(int value) {
     return switch (value) {
-        case float f -> "Khớp pattern float: " + f;
-        default -> "Không thể chuyển chính xác sang float";
+        case float f -> "Matched float pattern: " + f;
+        default -> "Cannot convert exactly to float";
     };
 }
 ~~~
 
-Trong switch trên, những giá trị int có thể biểu diễn chính xác bằng float sẽ khớp pattern. Các giá trị khác đi vào default. Nếu thêm một nhãn hằng số đã được pattern đứng trước bao phủ, compiler có thể báo lỗi dominance vì nhánh đó không thể được chọn.
+In the switch above, int values representable exactly as float match the pattern. Other values enter default. If you add a constant label already covered by a preceding pattern, the compiler may report a dominance error because that branch can never be selected.
 
-Không sửa lỗi dominance bằng cách đảo thứ tự các nhãn một cách máy móc. Hãy kiểm tra xem pattern trước có thật sự bao phủ giá trị của nhãn sau hay không; nếu có, loại bỏ nhánh thừa hoặc viết lại điều kiện để thể hiện rõ miền giá trị mong muốn.
+Do not fix dominance errors by mechanically reordering labels. Check whether the earlier pattern genuinely covers the later label's value; if so, remove the redundant branch or rewrite the condition to express the intended value range clearly.
 
-## 6. Wrapper, tính đầy đủ của switch và null
+## 6. Wrappers, switch exhaustiveness, and null
 
-Wrapper là kiểu tham chiếu nên có thể chứa null. Primitive thì không có giá trị null. Đây là khác biệt quan trọng khi compiler xác định một switch có đầy đủ hay không.
+Wrappers are reference types and can hold null. Primitives have no null value. This is an important difference when the compiler determines whether a switch is exhaustive.
 
-Ví dụ sau dùng selector Integer và primitive pattern double:
+The following example uses an Integer selector and a double primitive pattern:
 
 ~~~java
 static String describe(Integer value) {
     return switch (value) {
-        case null -> "Không có giá trị";
-        case double number -> "Giá trị: " + number;
+        case null -> "No value";
+        case double number -> "Value: " + number;
     };
 }
 ~~~
 
-Đối với một Integer khác null, Java unbox thành int rồi widening chính xác sang double. Do đó, pattern double number bao phủ mọi giá trị không-null của Integer. Nhánh case null xử lý trường hợp còn lại.
+For a non-null Integer, Java unboxes to int and then widens exactly to double. Thus, the pattern double number covers every non-null Integer value. The case null branch handles the remaining case.
 
-Đặc tả có một quy tắc riêng cho exhaustiveness: một wrapper selector có thể được xem là được bao phủ bởi primitive type pattern khi chuyển đổi từ primitive tương ứng của wrapper sang kiểu primitive trong pattern là type-based unconditionally exact. Ví dụ, Integer có thể được bao phủ bởi case double number vì int sang double luôn chính xác.
+The specification has a specific rule for exhaustiveness: a wrapper selector can be considered covered by a primitive type pattern when the conversion from the wrapper's corresponding primitive to the pattern's primitive type is type-based unconditionally exact. For example, Integer can be covered by case double number because int to double is always exact.
 
-Tuy nhiên, null không thuộc miền giá trị của kiểu primitive. Một switch có thể được compiler xem là exhaustive theo miền primitive nhưng vẫn gặp MatchException nếu selector wrapper thực tế là null. Vì vậy, khi selector có kiểu tham chiếu, hãy xử lý null tường minh bằng case null nếu null là đầu vào hợp lệ.
+However, null is not in the value domain of a primitive type. A switch that the compiler considers exhaustive over the primitive domain can still encounter a MatchException if the wrapper selector is actually null at runtime. Therefore, when the selector has a reference type, handle null explicitly with case null if null is a valid input.
 
-### default và case null có vai trò khác nhau
+### default and case null have different roles
 
-default xử lý các giá trị không khớp nhãn khác trong miền switch; nó không thay thế rõ ràng cho nhánh case null của selector tham chiếu. Với dữ liệu có thể null, hãy thiết kế nhánh null ngay trong switch:
+default handles values not matching other labels in the switch domain; it does not explicitly substitute for a case null branch on a reference selector. For nullable data, design the null branch directly in the switch:
 
 ~~~java
 static String render(Integer value) {
     return switch (value) {
-        case null -> "(trống)";
-        case int number when number >= 0 -> "Không âm: " + number;
-        case int number -> "Âm: " + number;
+        case null -> "(empty)";
+        case int number when number >= 0 -> "Non-negative: " + number;
+        case int number -> "Negative: " + number;
     };
 }
 ~~~
 
-Ở đây case int number unbox giá trị Integer và khởi tạo biến primitive. when kiểm tra điều kiện bổ sung trên biến pattern đã có kiểu int. Vì nhánh null được xử lý riêng, guard không phải thực hiện unboxing trên một giá trị null.
+Here case int number unboxes the Integer value and initializes the primitive variable. when checks an additional condition on the pattern variable already typed as int. Because the null branch is handled separately, the guard never performs unboxing on a null value.
 
-Không dùng case null cho selector primitive. Một biến int, long, float hoặc boolean không thể chứa null. Nếu một giá trị có thể thiếu, kiểu nguồn của nó thường là wrapper hoặc một kiểu tham chiếu khác.
+Do not use case null for a primitive selector. An int, long, float, or boolean variable cannot hold null. If a value can be missing, its source type is typically a wrapper or another reference type.
 
-## 7. Null trong instanceof và record pattern
+## 7. Null in instanceof and record patterns
 
-### Pattern ở cấp cao nhất không khớp null
+### Top-level patterns do not match null
 
-Với instanceof, giá trị null không khớp pattern kiểu tham chiếu hoặc primitive:
+With instanceof, a null value matches neither reference type patterns nor primitive patterns:
 
 ~~~java
 Integer missing = null;
@@ -287,106 +287,105 @@ System.out.println(missing instanceof int value);     // false
 System.out.println(missing instanceof Number value);  // false
 ~~~
 
-Điều này khác với unboxing tường minh:
+This differs from explicit unboxing:
 
 ~~~java
 Integer missing = null;
 int value = missing; // NullPointerException
 ~~~
 
-Trong pattern matching, Java kiểm tra null trước khi thực hiện chuyển đổi cần unbox. Nếu nguồn là null, pattern không khớp; không phát sinh NullPointerException chỉ vì pattern có kiểu primitive.
+In pattern matching, Java checks for null before performing a conversion requiring unboxing. If the source is null, the pattern does not match; no NullPointerException is raised just because the pattern has a primitive type.
 
-Nếu pattern không khớp, biến pattern không được khởi tạo và chỉ có thể được dùng trong nhánh mà quy tắc flow scoping cho phép. Không cố truy cập biến pattern ở ngoài nhánh kiểm tra thành công.
+If a pattern does not match, the pattern variable is uninitialized and can be used only in branches allowed by flow scoping rules. Never attempt to access a pattern variable outside the branch where the check succeeded.
 
-### Record pattern có quy tắc null-matching riêng cho component
+### Record patterns have a specific null-matching rule for components
 
-Một record pattern ở cấp cao nhất không khớp nếu chính record reference là null. Tuy nhiên, type pattern nằm trực tiếp trong danh sách component của record pattern có thể khớp với null component nếu pattern đó là unconditional cho kiểu tham chiếu tĩnh của component.
+A top-level record pattern does not match if the record reference itself is null. However, a type pattern directly inside a record pattern's component list can match a null component if that pattern is unconditional for the component's static reference type.
 
 ~~~java
 record Reading(Integer value) { }
 
 static void inspectReading(Reading reading) {
     if (reading instanceof Reading(Integer value)) {
-        // Pattern Integer là unconditional cho component kiểu Integer.
-        // Nếu component null, biến value cũng được khởi tạo bằng null.
-        System.out.println(value == null ? "Component null" : value);
+        // Integer pattern is unconditional for the Integer-typed component.
+        // If the component is null, variable value is also initialized to null.
+        System.out.println(value == null ? "Null component" : value);
     }
 
     if (reading instanceof Reading(int value)) {
-        // Primitive pattern cần unbox; component null không khớp.
+        // Primitive pattern requires unboxing; null component does not match.
         System.out.println("Primitive value: " + value);
     }
 }
 ~~~
 
-Hai phép kiểm tra có kết quả khác nhau khi reading là new Reading(null):
+The two checks produce different results when reading is new Reading(null):
 
-- Reading(Integer value) khớp vì type pattern tham chiếu Integer là unconditional cho component có kiểu tĩnh Integer; đây là trường hợp null-matching của nested type pattern.
-- Reading(int value) không khớp vì không thể unbox null. Pattern thất bại bình thường và không ném NullPointerException.
+- Reading(Integer value) matches because the reference type pattern Integer is unconditional for the component with static type Integer; this is the null-matching case of a nested type pattern.
+- Reading(int value) does not match because null cannot be unboxed. The pattern fails normally and does not throw NullPointerException.
 
-Nếu chính biến reading là null, cả hai record pattern đều không khớp. Quy tắc null-matching ở trên chỉ áp dụng cho component nằm bên trong một record instance hợp lệ.
+If the reading variable itself is null, neither record pattern matches. The null-matching rule above applies only to components inside a valid record instance.
 
-Không suy rộng quy tắc này cho mọi nested pattern. Một pattern tham chiếu chỉ null-matching khi nó là unconditional cho kiểu tĩnh của component tương ứng. Nếu pattern cần kiểm tra kiểu hoặc chuyển đổi có thể thất bại, null không tự động được chấp nhận.
+Do not generalize this rule to every nested pattern. A reference pattern is null-matching only when it is unconditional for the static type of the corresponding component. If a pattern requires a type check or conversion that can fail, null is not automatically accepted.
 
-## 8. Bảng quyết định nhanh
+## 8. Quick decision table
 
-| Kiểu nguồn | Pattern đích | Cách chuyển đổi | Khi nào khớp |
+| Source type | Target pattern | Conversion mechanism | When it matches |
 |---|---|---|---|
-| int | Integer i | Boxing | Luôn khớp với giá trị int hợp lệ |
-| int | Number n | Boxing rồi widening reference | Luôn khớp với giá trị int hợp lệ |
-| Integer khác null | int i | Unboxing | Khớp; lấy giá trị nguyên thủy |
-| Integer khác null | long l | Unboxing rồi widening | Khớp; chuyển int sang long chính xác |
-| Integer null | int i | Không thực hiện unboxing | Không khớp |
-| float | double d | Widening primitive chính xác | Luôn khớp |
-| float | int i | Narrowing primitive | Chỉ khớp nếu không mất thông tin |
-| int | byte b | Narrowing primitive | Chỉ khớp nếu giá trị nằm trong miền byte |
-| int | float f | Widening primitive có thể mất độ chính xác | Chỉ khớp nếu giá trị cụ thể biểu diễn chính xác |
-| Object chứa Integer | int i | Checked narrowing reference đến Integer, rồi unboxing | Khớp nếu đối tượng thực sự là Integer và không null |
-| Object chứa Long | int i | Không có chuyển đổi testing hợp lệ từ Object sang int qua Long | Không khớp |
+| int | Integer i | Boxing | Always matches valid int values |
+| int | Number n | Boxing then widening reference | Always matches valid int values |
+| Non-null Integer | int i | Unboxing | Matches; extracts primitive value |
+| Non-null Integer | long l | Unboxing then widening | Matches; int converts to long exactly |
+| Null Integer | int i | Unboxing not performed | Does not match |
+| float | double d | Exact widening primitive | Always matches |
+| float | int i | Narrowing primitive | Matches only if no information is lost |
+| int | byte b | Narrowing primitive | Matches only if value is within byte range |
+| int | float f | Widening primitive that may lose precision | Matches only if specific value is represented exactly |
+| Object holding Integer | int i | Checked narrowing reference to Integer, then unboxing | Matches if object is actually an Integer and non-null |
+| Object holding Long | int i | No valid testing conversion from Object to int via Long | Does not match |
 
-Bảng này mô tả những trường hợp điển hình. Với một biểu thức phức tạp, hãy xác định kiểu tĩnh của biểu thức trước, sau đó xét chuỗi testing conversion mà JLS cho phép.
+This table covers typical cases. For a complex expression, first determine the static type of the expression, then trace the testing conversion chain allowed by the JLS.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Compiler báo preview feature bị tắt | Chưa bật preview khi biên dịch | Dùng --enable-preview và --release cùng phiên bản JDK |
-| Runtime báo preview feature không được bật | Chỉ bật preview ở compiler | Thêm --enable-preview khi chạy |
-| Pattern primitive không khớp dù có thể ép kiểu | Phép ép kiểu thông thường làm mất thông tin | Dùng pattern matching và kiểm tra điều kiện exactness |
-| Integer null không khớp int pattern | Unboxing không thể thực hiện với null | Kiểm tra null hoặc thêm case null trong switch |
-| Switch wrapper được compiler xem là exhaustive nhưng gặp MatchException | Exhaustiveness theo primitive pattern không bao gồm null | Thêm nhánh case null |
-| Long không khớp pattern int | Unboxing long rồi narrowing sang int không phải testing conversion được cho phép cho nguồn tham chiếu | Dùng pattern phù hợp với kiểu nguồn, hoặc chuyển đổi và kiểm tra rõ ràng ở tầng nghiệp vụ |
-| Nhãn case bị báo dominated | Pattern trước đã bao phủ giá trị của pattern hoặc hằng số sau | Xem lại tính unconditional, exactness và thứ tự nhãn |
-| Record pattern không khớp khi component null | Nested pattern không phải null-matching cho kiểu component | Chọn pattern tham chiếu unconditional nếu muốn giữ null, hoặc xử lý null riêng |
+| Compiler reports preview feature disabled | Preview was not enabled when compiling | Use --enable-preview and --release of the same JDK version |
+| Runtime reports preview feature not enabled | Preview enabled only in compiler | Add --enable-preview when running |
+| Primitive pattern fails to match despite being castable | Normal cast loses information | Use pattern matching and check exactness conditions |
+| Null Integer does not match int pattern | Unboxing cannot be performed on null | Check for null or add case null in switch |
+| Wrapper switch treated as exhaustive by compiler but throws MatchException | Primitive-pattern exhaustiveness does not include null | Add a case null branch |
+| Long does not match int pattern | Unboxing long then narrowing to int is not a permitted testing conversion for reference sources | Use a pattern matching the source type, or convert and validate explicitly in business logic |
+| Case label reported as dominated | Earlier pattern already covers the later pattern or constant value | Review unconditionality, exactness, and label order |
+| Record pattern fails to match when component is null | Nested pattern is not null-matching for the component type | Choose an unconditional reference pattern if null must be retained, or handle null separately |
 
-## 10. Bài thực hành kiểm chứng
+## 10. Verification lab exercise
 
-Tạo một lớp Java 26 có thể biên dịch và chạy với preview. Ghi lại kết quả từng phép kiểm tra để phân biệt kết quả false, lỗi biên dịch và exception.
+Create a Java 26 class that compiles and runs with preview enabled. Record the output of each test to distinguish false results, compile errors, and exceptions.
 
-1. Khai báo một biến int có giá trị 42; thử pattern Integer, Number và Object. Giải thích boxing và widening reference conversion.
-2. Khai báo một Integer có giá trị 42; thử pattern int, long và double. Xác định bước unboxing và widening.
-3. Đổi Integer thành null. Xác nhận instanceof int i trả về false, sau đó so sánh với phép gán int n = boxed để thấy khác biệt về null.
-4. Khai báo Object tham chiếu đến một Integer, rồi một Long. Thử instanceof int i và giải thích vai trò của kiểu wrapper thực tế.
-5. Dùng một float có phần thập phân và một float biểu diễn số nguyên chính xác. Thử pattern int i; ghi rõ khi nào chuyển đổi là exact.
-6. Dùng int nằm trong và ngoài miền byte. Thử instanceof byte b và so sánh với ép kiểu (byte) value.
-7. Viết switch nhận float, dùng case double d và giải thích vì sao pattern bao phủ toàn bộ selector.
-8. Viết switch nhận float với case int i và default. Kiểm tra các giá trị nguyên chính xác, số có phần thập phân, vô cực và NaN.
-9. Viết switch nhận Integer với case null và case double d. Bỏ nhánh null trong một bản thử riêng và quan sát hành vi khi selector là null.
-10. Tạo record Reading(Integer value). So sánh Reading(Integer value) và Reading(int value) khi component là số nguyên, null và khi record reference là null.
-11. Thử một switch có pattern bao phủ một hằng số cụ thể đứng sau nó. Đọc thông báo dominance của compiler và giải thích vì sao nhãn sau không thể được chọn.
-12. Biên dịch và chạy bằng JDK 26 với cờ preview. Nếu kiểm tra JDK 27, dùng preview của chính JDK 27 và ghi rõ release tương ứng.
+1. Declare an int variable with value 42; test Integer, Number, and Object patterns. Explain boxing and widening reference conversion.
+2. Declare an Integer with value 42; test int, long, and double patterns. Identify unboxing and widening steps.
+3. Change the Integer to null. Verify that instanceof int i returns false, then compare with assigning int n = boxed to observe the difference in null behavior.
+4. Declare an Object referencing an Integer, then a Long. Test instanceof int i and explain the role of the actual wrapper type.
+5. Use a float with a fractional part and a float representing an exact integer. Test the int i pattern; note when the conversion is exact.
+6. Use ints inside and outside the byte range. Test instanceof byte b and compare with casting (byte) value.
+7. Write a switch taking float, using case double d, and explain why the pattern covers the entire selector.
+8. Write a switch taking float with case int i and default. Test exact integers, numbers with fractional parts, infinity, and NaN.
+9. Write a switch taking Integer with case null and case double d. Remove the null branch in a separate test and observe the behavior when the selector is null.
+10. Create record Reading(Integer value). Compare Reading(Integer value) and Reading(int value) when the component is an integer, null, and when the record reference is null.
+11. Test a switch with a pattern covering a specific constant placed after it. Read the compiler's dominance message and explain why the later label cannot be selected.
+12. Compile and run using JDK 26 with preview flags. If testing JDK 27, use JDK 27's own preview and note the corresponding release.
 
-**Tiêu chí hoàn thành:** giải thích được testing conversion và exactness; phân biệt boxing với unboxing; biết pattern primitive có thể nhận giá trị từ wrapper nhưng null không được unbox; phân biệt instanceof type comparison với pattern matching; giải thích được pattern unconditional, switch exhaustiveness và dominance; xử lý đúng null ở switch và nested record pattern.
+**Completion criteria:** able to explain testing conversions and exactness; distinguish boxing from unboxing; know that primitive patterns can receive values from wrappers while null is not unboxed; distinguish instanceof type comparison from pattern matching; explain unconditional patterns, switch exhaustiveness, and dominance; properly handle null in switches and nested record patterns.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official references
 
-- [JEP 530: Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530) — phạm vi thay đổi trong JDK 26.
-- [Java 26 JLS: Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/26/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — testing conversions, exactness, pattern matching, null-matching, dominance và exhaustiveness.
-- [Java 26: Type Patterns](https://docs.oracle.com/en/java/javase/26/language/type-patterns.html) — ví dụ primitive type patterns và boxing/unboxing trong pattern matching.
-- [Java 26: Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/26/language/safe-casting-instanceof-switch.html) — kiểm tra chuyển đổi an toàn giữa các kiểu.
-- [Java 26: Record Patterns](https://docs.oracle.com/en/java/javase/26/language/record-patterns.html) — pattern matching trên record component và primitive component patterns.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — trạng thái JEP 532, preview lần thứ năm trong JDK 27.
-- [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — trạng thái ngôn ngữ theo release.
+- [JEP 530: Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530) — scope of changes in JDK 26.
+- [Java 26 JLS: Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/26/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — testing conversions, exactness, pattern matching, null-matching, dominance, and exhaustiveness.
+- [Java 26: Type Patterns](https://docs.oracle.com/en/java/javase/26/language/type-patterns.html) — primitive type pattern examples and boxing/unboxing in pattern matching.
+- [Java 26: Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/26/language/safe-casting-instanceof-switch.html) — testing safe conversions between types.
+- [Java 26: Record Patterns](https://docs.oracle.com/en/java/javase/26/language/record-patterns.html) — pattern matching on record components and primitive component patterns.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — JEP 532 status, fifth preview in JDK 27.
+- [Java 27 Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — language status by release.
 
-JLS là nguồn chuẩn để xác định một phép chuyển đổi có hợp lệ hay chính xác. Tài liệu hướng dẫn giúp đọc ví dụ, còn release notes xác nhận trạng thái preview của từng JDK. Khi nâng cấp, hãy kiểm tra lại JEP và JLS của đúng phiên bản thay vì giả định preview đã trở thành tính năng chính thức.
-
+The JLS is the authoritative source for determining whether a conversion is valid or exact. Guides help explain examples, while release notes confirm the preview status of each JDK. When upgrading, re-check the JEP and JLS for the exact version rather than assuming a preview has become a permanent feature.

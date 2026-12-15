@@ -1,8 +1,8 @@
-# Kiểm thử phiên bản chính thức, tiền phát hành và bản cập nhật bằng `Runtime.Version` (Java 10+)
+# Testing Official, Pre-Release, and Update Versions Using `Runtime.Version` (Java 10+)
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Một ứng dụng Java có thể cần kiểm tra phiên bản runtime khi khởi động, khi chạy bộ kiểm thử tương thích, hoặc khi đánh giá một bản JDK trước khi đưa vào hệ thống. Các chuỗi dễ gặp:
+A Java application may need to check the runtime version at startup, during compatibility test suites, or when evaluating a JDK before rolling it out. Common strings encountered:
 
 ```text
 27-ea+5
@@ -11,60 +11,60 @@ Một ứng dụng Java có thể cần kiểm tra phiên bản runtime khi kh�
 25.0.5+8-LTS
 ```
 
-Chúng **không mang cùng ý nghĩa**:
+They **do not carry the same meaning**:
 
-- `27-ea+5` có **dấu hiệu tiền phát hành** (*pre-release identifier*) `ea`, thường viết tắt của *early access*.
-- `27+1` thuộc feature version 27, không chứa dấu hiệu tiền phát hành, có build number 1.
-- `27.0.1+9` là **bản cập nhật** trong dòng feature 27, với update number 1, build number 9.
-- `25.0.5+8-LTS` là chuỗi có feature 25, update 5, build 8 và phần **optional build information** `LTS`.
+- `27-ea+5` has the **pre-release identifier** `ea`, commonly standing for *early access*.
+- `27+1` belongs to feature version 27, contains no pre-release marker, and has build number 1.
+- `27.0.1+9` is an **update release** on feature line 27, with update number 1 and build number 9.
+- `25.0.5+8-LTS` is a string with feature 25, update 5, build 8, and **optional build information** `LTS`.
 
-Nếu dùng so sánh chuỗi thô, code có thể nhầm `"27-10"` với `"27-2"`, nhầm `ea` với GA hoặc nhầm metadata `LTS` với quyết định hỗ trợ của nhà cung cấp. Vì vậy cần một API parse/so sánh có hợp đồng rõ ràng.
+If raw string comparison is used, code can confuse `"27-10"` with `"27-2"`, mistake `ea` for GA, or mistake `LTS` metadata for a vendor support commitment. Hence an API for parsing and comparing with a clear contract is needed.
 
-Java cung cấp `java.lang.Runtime.Version`. Class này có từ **Java 9**; **Java 10**, thông qua **JEP 322 — Time-Based Release Versioning**, làm rõ ý nghĩa các thành phần `FEATURE.INTERIM.UPDATE.PATCH` và bổ sung các accessor mang tên tương ứng.
+Java provides `java.lang.Runtime.Version`. This class dates from **Java 9**; **Java 10**, via **JEP 322 — Time-Based Release Versioning**, clarified the meanings of `FEATURE.INTERIM.UPDATE.PATCH` and added the correspondingly named accessors.
 
-**Trọng tâm bài học:** viết các phép thử đúng cho **phiên bản chính thức (không có pre-release marker)**, **tiền phát hành**, **update**, **build**, **optional metadata**, cùng các chuỗi hợp lệ và sai cú pháp. Tất cả những API được dùng ở đây vẫn tồn tại trong Java hiện hành.
+**Lesson focus:** writing proper tests for **official releases (without pre-release markers)**, **pre-releases**, **updates**, **builds**, **optional metadata**, as well as valid and syntactically invalid strings. All APIs used here remain present in current Java.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Parse version string bằng `Runtime.Version.parse` và đọc các trường có ý nghĩa.
-2. Biết khi nào `pre().isPresent()` thể hiện một dấu hiệu tiền phát hành.
-3. Viết assertion về thứ tự `EA < phiên bản không có PRE` và `update > bản feature cùng dòng chưa update`.
-4. So sánh đúng `compareTo` với `compareToIgnoreOptional`, không làm mất khác biệt của build number.
-5. Kiểm thử các chuỗi invalid, các ranh giới cú pháp và giá trị số.
-6. Không nhầm phép so phiên bản với chính sách LTS, SLA, bảo mật, giấy phép hoặc việc API có tương thích hay không.
+1. Parse version strings with `Runtime.Version.parse` and read meaningful fields.
+2. Know when `pre().isPresent()` indicates a pre-release marker.
+3. Write assertions for ordering `EA < non-PRE version` and `update > base feature without update on the same line`.
+4. Compare `compareTo` and `compareToIgnoreOptional` properly without losing build-number distinctions.
+5. Test invalid strings, syntax boundaries, and numeric values.
+6. Avoid confusing version comparisons with LTS policy, SLA, security, licensing, or API compatibility.
 
-## 2. Phân tích cấu trúc version string hiện hành
+## 2. Analyzing Modern Version String Structure
 
-Theo Javadoc hiện hành của `Runtime.Version` và JEP 322, version number `$VNUM` là dãy số phân tách bằng dấu chấm. Bốn thành phần chính có ý nghĩa:
+Under the current `Runtime.Version` Javadoc and JEP 322, the version number `$VNUM` is a dot-separated sequence of numbers. The four main components have specific meanings:
 
 ```text
 $FEATURE.$INTERIM.$UPDATE.$PATCH
 ```
 
-| Thành phần | Nghĩa | Ví dụ trong `27.0.1+9` |
+| Component | Meaning | Example in `27.0.1+9` |
 | --- | --- | --- |
-| `FEATURE` | Bộ đếm feature release; tăng theo mỗi lần phát hành dòng tính năng | `27` |
-| `INTERIM` | Bộ đếm interim release nếu có | `0` |
-| `UPDATE` | Bộ đếm bản cập nhật tương thích, sửa lỗi/bảo mật/hồi quy | `1` |
-| `PATCH` | Bộ đếm bản vá khẩn cấp nếu có | `0` (không xuất hiện) |
+| `FEATURE` | Feature release counter; increments with each feature line release | `27` |
+| `INTERIM` | Interim release counter if present | `0` |
+| `UPDATE` | Compatible update release counter fixing bugs/security/regressions | `1` |
+| `PATCH` | Emergency patch counter if present | `0` (absent) |
 
-**Các thành phần bằng 0 ở cuối được lược bỏ** trong representation chuẩn. Ví dụ:
+**Trailing zero components are omitted** in the canonical representation. Examples:
 
 ```text
-27            -> feature 27, các thành phần còn lại = 0
+27            -> feature 27, remaining components = 0
 27.0.1        -> feature 27, interim 0, update 1
 27.0.1.2      -> feature 27, interim 0, update 1, patch 2
 ```
 
-Không được mặc định các chuỗi `27.0` hoặc `27.0.0` là cách viết thay thế hợp lệ của `27`: version number **không được kết thúc bằng phần tử 0**. `Runtime.Version.parse("27.0")` ném `IllegalArgumentException`.
+Do not assume strings like `27.0` or `27.0.0` are valid alternative forms of `27`: a version number **must not end with a 0 element**. `Runtime.Version.parse("27.0")` throws `IllegalArgumentException`.
 
-Nếu component thiếu, accessor `interim()`, `update()`, `patch()` trả `0`. Không cần truy cập thủ công phần tử của `version()` để tự đoán chỉ số.
+If a component is missing, the `interim()`, `update()`, and `patch()` accessors return `0`. There is no need to index into `version()` manually to guess components.
 
-### 2.1. Phần hậu tố: `PRE`, `BUILD` và `OPT`
+### 2.1. Suffixes: `PRE`, `BUILD`, and `OPT`
 
-Một phiên bản có thể chứa các nhóm thông tin bổ sung:
+A version can contain additional information groups:
 
 ```text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
@@ -72,66 +72,66 @@ $VNUM-$PRE(-$OPT)?
 $VNUM(+-$OPT)?
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `$PRE`: pre-release identifier, ví dụ `ea` hoặc `internal`; truy cập bằng `pre()`.
-- `$BUILD`: build number có dạng số nguyên không âm, truy cập bằng `build()`.
-- `$OPT`: thông tin build tùy chọn, ví dụ `LTS`, truy cập bằng `optional()`.
+- `$PRE`: pre-release identifier, e.g., `ea` or `internal`; accessed via `pre()`.
+- `$BUILD`: non-negative integer build number; accessed via `build()`.
+- `$OPT`: optional build information, e.g., `LTS`; accessed via `optional()`.
 
-Ví dụ:
+Examples:
 
-| Chuỗi | `feature()` | `update()` | `pre()` | `build()` | `optional()` |
+| String | `feature()` | `update()` | `pre()` | `build()` | `optional()` |
 | --- | ---: | ---: | --- | ---: | --- |
-| `27-ea+5` | 27 | 0 | `ea` | 5 | rỗng |
-| `27+1` | 27 | 0 | rỗng | 1 | rỗng |
-| `27.0.1+9` | 27 | 1 | rỗng | 9 | rỗng |
-| `25.0.5+8-LTS` | 25 | 5 | rỗng | 8 | `LTS` |
-| `27` | 27 | 0 | rỗng | rỗng | rỗng |
+| `27-ea+5` | 27 | 0 | `ea` | 5 | empty |
+| `27+1` | 27 | 0 | empty | 1 | empty |
+| `27.0.1+9` | 27 | 1 | empty | 9 | empty |
+| `25.0.5+8-LTS` | 25 | 5 | empty | 8 | `LTS` |
+| `27` | 27 | 0 | empty | empty | empty |
 
-Hai cách viết sau **không cùng nghĩa**:
+The following two notations **do not have the same meaning**:
 
 ```text
-27-ea     : có PRE là ea
-27+-ea    : không có PRE, có OPT là ea
+27-ea     : has PRE equal to ea
+27+-ea    : no PRE, has OPT equal to ea
 ```
 
-**Không xác định pre-release bằng việc kiểm tra cả chuỗi có chứa chữ `ea`.** Hãy dùng `pre()` vì chuỗi metadata tùy chọn cũng có thể chứa các ký tự trùng tên.
+**Do not detect pre-release by checking whether the whole string contains `ea`.** Use `pre()` because optional metadata strings can also contain matching characters.
 
-### 2.2. `version()` là dãy số, không phải mọi metadata
+### 2.2. `version()` Is the Numeric Sequence, Not All Metadata
 
 ```java
 Runtime.Version v = Runtime.Version.parse("27.0.1+9");
 System.out.println(v.version()); // [27, 0, 1]
 ```
 
-`version()` trả về danh sách **không sửa được** các phần tử số phiên bản. Nó **không bao gồm** build, pre-release hay optional metadata. Không sửa danh sách này và không suy đoán rằng số phần tử luôn là 4.
+`version()` returns an **unmodifiable** list of the numeric version elements. It **does not include** build, pre-release, or optional metadata. Do not modify this list and do not assume its length is always 4.
 
-### 2.3. Vì sao không dùng tên accessor cũ?
+### 2.3. Why Avoid Old Accessor Names?
 
-Các method tên cũ `major()`, `minor()`, `security()` đã được **deprecated từ Java 10** do scheme hiện hành có nghĩa khác. Với code mới, chọn `feature()`, `interim()`, `update()`, `patch()`, đều là API còn được hỗ trợ hiện nay.
+The older methods `major()`, `minor()`, and `security()` were **deprecated in Java 10** because the modern scheme carries different semantics. For new code, choose `feature()`, `interim()`, `update()`, and `patch()`, all of which are currently supported APIs.
 
-Điều này liên quan trực tiếp tới Special Note: **không giới thiệu các accessor deprecated như lựa chọn khuyến nghị cho project mới**.
+This connects directly to the Special Note: **do not present deprecated accessors as recommended options for new projects**.
 
-## 3. Định nghĩa bài kiểm thử trước khi viết code
+## 3. Defining the Test Case Before Writing Code
 
-Trước khi sử dụng `compareTo`, hãy xác định bạn muốn thử **chính sách nào**:
+Before using `compareTo`, decide **which policy** you intend to test:
 
-| Tình huống | Assertion phù hợp | Điều KHÔNG được suy ra |
+| Scenario | Appropriate Assertion | What Must NOT Be Inferred |
 | --- | --- | --- |
-| Parse phiên bản tiền phát hành | `pre().orElse("").equals("ea")` | Bản build có/không có hỗ trợ thương mại |
-| Parse version không có PRE | `pre().isEmpty()` | File thực sự đã được công bố GA bởi một vendor |
-| So sánh EA và bản không PRE có cùng `VNUM` | `ea.compareTo(noPre) < 0` | Mọi tag chứa `ea` đều là pre-release |
-| Kiểm tra update | `v.update() == 1` | Bản đó chắc chắn đã vá toàn bộ CVE |
-| So cùng dòng: update 1 và feature chưa update | `updated.compareTo(base) > 0` | Các distribution khác nhau hỗ trợ dài/ngắn ra sao |
-| So build `+2` và `+1` | `b2.compareTo(b1) > 0` | Build number lớn hơn luôn bảo mật hơn |
-| Bỏ qua metadata `OPT` | `compareToIgnoreOptional` và `equalsIgnoreOptional` | Bỏ luôn build number hoặc PRE |
-| Parse đầu vào không hợp lệ | Bắt đúng `IllegalArgumentException` | Mọi byte/chuỗi tự do đều hợp lệ nếu có chữ số |
+| Parsing a pre-release version | `pre().orElse("").equals("ea")` | Whether the build has commercial support |
+| Parsing a version without PRE | `pre().isEmpty()` | That the file was officially published as GA by a vendor |
+| Comparing EA and non-PRE with same `VNUM` | `ea.compareTo(noPre) < 0` | That every tag containing `ea` is a pre-release |
+| Checking an update | `v.update() == 1` | That the build definitely patched every CVE |
+| Comparing same line: update 1 vs un-updated feature | `updated.compareTo(base) > 0` | How long or short different distributions provide support |
+| Comparing build `+2` vs `+1` | `b2.compareTo(b1) > 0` | That a higher build number is always more secure |
+| Ignoring `OPT` metadata | `compareToIgnoreOptional` and `equalsIgnoreOptional` | That build number or PRE are ignored too |
+| Parsing invalid input | Catch exact `IllegalArgumentException` | That any arbitrary bytes/string are valid if containing digits |
 
-**Quan trọng:** từ “GA” (*general availability*) là thông tin về trạng thái phát hành thực tế. Một chuỗi parse được mà **không có PRE** là **điều kiện kiểm tra về biểu diễn**, không tự xác thực rằng binary ấy đã qua quy trình GA của nhà cung cấp. Nếu cần xác minh release thật, đối chiếu artifact, checksum/signature, release notes và nguồn phát hành chính thức.
+**Important:** "GA" (*general availability*) describes actual release status. A parseable string **without PRE** is a **check on the representation**, not self-validation that the binary passed a vendor's GA release process. When real release verification is needed, check artifact, checksum/signature, release notes, and official distribution channels.
 
-## 4. Kiểm thử phiên bản chính thức và tiền phát hành
+## 4. Testing Official and Pre-Release Versions
 
-### 4.1. Dấu `ea` là pre-release marker
+### 4.1. `ea` Is a Pre-Release Marker
 
 ```java
 var ea = Runtime.Version.parse("27-ea+5");
@@ -140,9 +140,9 @@ System.out.println(ea.pre().orElse("none")); // ea
 System.out.println(ea.build().orElse(-1));   // 5
 ```
 
-Các accessors trả kiểu `Optional` vì một version string **có thể không chứa** dữ liệu tương ứng. Khi không có PRE, `pre()` là `Optional.empty()`, không phải chuỗi literal `"GA"`.
+These accessors return `Optional` because a version string **might not contain** the corresponding data. When PRE is absent, `pre()` is `Optional.empty()`, not the string literal `"GA"`.
 
-### 4.2. Phiên bản không có PRE
+### 4.2. Versions Without PRE
 
 ```java
 var release = Runtime.Version.parse("27+1");
@@ -150,9 +150,9 @@ var release = Runtime.Version.parse("27+1");
 System.out.println(release.pre().isEmpty()); // true
 ```
 
-Trong nội dung bài, `release` là **chuỗi mô phỏng bản chính thức không có PRE**, không phải xác nhận rằng build `27+1` là bản phát hành cụ thể của một vendor.
+In this lesson, `release` is **a string modeling an official version without PRE**, not confirmation that build `27+1` is a specific vendor release.
 
-### 4.3. Pre-release đứng trước bản không PRE cùng version number
+### 4.3. Pre-Release Precedes Non-PRE with the Same Version Number
 
 ```java
 var ea = Runtime.Version.parse("27-ea+5");
@@ -161,11 +161,11 @@ var released = Runtime.Version.parse("27+1");
 System.out.println(ea.compareTo(released) < 0); // true
 ```
 
-Theo `Runtime.Version.compareTo`: **nếu các phần số phiên bản bằng nhau**, phiên bản **có PRE** luôn nhỏ hơn phiên bản **không có PRE**. Vì vậy một EA build có `+5` vẫn đứng trước bản không PRE có `+1`; đừng so build number trước pre-release.
+Under `Runtime.Version.compareTo`: **when numeric version parts are equal**, a version **with PRE** is always less than a version **without PRE**. Thus an EA build with `+5` still comes before a non-PRE version with `+1`; never compare build numbers before pre-release.
 
-**Thứ tự ưu tiên:** so phần số phiên bản → so PRE → so BUILD → so OPT.
+**Precedence order:** compare version numbers → compare PRE → compare BUILD → compare OPT.
 
-### 4.4. PRE số và PRE chữ có quy tắc so khác nhau
+### 4.4. Numeric PRE and Alphabetic PRE Follow Different Rules
 
 ```java
 var numeric2 = Runtime.Version.parse("27-2");
@@ -176,21 +176,21 @@ System.out.println(numeric2.compareTo(numeric10) < 0); // true
 System.out.println(numeric2.compareTo(text) < 0);      // true
 ```
 
-- Nếu **cả hai PRE đều chỉ chứa chữ số**, chúng được so **theo giá trị số**, nên 2 nhỏ hơn 10.
-- PRE **chỉ số** nhỏ hơn PRE **không chỉ số**.
-- Với PRE không phải dạng toàn số, dùng so sánh theo quy tắc **lexicographic** của API.
+- If **both PREs contain only digits**, they are compared **numerically**, so 2 is less than 10.
+- A **numeric-only** PRE is less than a **non-numeric** PRE.
+- For PREs that are not all-numeric, API **lexicographical** comparison applies.
 
-Không sắp thứ tự các pre-release strings bằng `String.compareTo` và hy vọng ra cùng kết quả cho mọi tình huống.
+Do not sort pre-release strings with `String.compareTo` expecting identical results in all cases.
 
-### 4.5. Một số hiểu nhầm về `ea`
+### 4.5. Misconceptions About `ea`
 
-`Runtime.Version.parse("27-ea+5")` không chạy hay tải EA binary. Nó chỉ parse một chuỗi. Tương tự, `Runtime.Version.parse("27")` không chứng minh trong năm 2026 đã có hay chưa có artifact `27` ở một kho tải xuống.
+`Runtime.Version.parse("27-ea+5")` neither runs nor downloads an EA binary. It merely parses a string. Likewise, `Runtime.Version.parse("27")` does not prove whether a `27` artifact exists in a download repository in 2026.
 
-Với runtime thực đang chạy, dùng `Runtime.version()` để lấy version đã được nhúng vào bản build. Thông tin phân phối/tiền phát hành nên được kiểm tra thêm bằng `java --version`, metadata của vendor và release notes.
+For the real running runtime, use `Runtime.version()` to retrieve the version embedded in the build. Distribution/pre-release details should also be verified with `java --version`, vendor metadata, and release notes.
 
-## 5. Kiểm thử bản cập nhật và emergency patch
+## 5. Testing Updates and Emergency Patches
 
-### 5.1. Update number không phải build number
+### 5.1. Update Number Is Not Build Number
 
 ```java
 var updated = Runtime.Version.parse("27.0.1+9");
@@ -202,9 +202,9 @@ System.out.println(updated.patch());   // 0
 System.out.println(updated.build().orElse(-1)); // 9
 ```
 
-`update=1` và `build=9` là **hai thành phần khác nhau**. Bản `+9` chưa chắc có update number 9; nó có thể là build thứ 9 của một release với update number 1.
+`update=1` and `build=9` are **two separate components**. A `+9` build does not imply update number 9; it may be the 9th build of a release with update number 1.
 
-### 5.2. Update có ưu tiên trước build
+### 5.2. Update Takes Precedence Over Build
 
 ```java
 var base = Runtime.Version.parse("27+99");
@@ -213,9 +213,9 @@ var update1 = Runtime.Version.parse("27.0.1+1");
 System.out.println(update1.compareTo(base) > 0); // true
 ```
 
-Phần số version được so trước. Vì vậy `27.0.1` lớn hơn `27`, dù build number của `27+99` cao hơn. Không so các chuỗi version bằng cách lấy số `BUILD` lớn nhất.
+Numeric version parts are compared first. Therefore `27.0.1` is greater than `27`, even though `27+99` has a higher build number. Do not compare version strings by picking the largest `BUILD` number.
 
-### 5.3. Patch number là một thành phần có nghĩa
+### 5.3. Patch Number Is a Meaningful Component
 
 ```java
 var update = Runtime.Version.parse("27.0.1+9");
@@ -225,23 +225,23 @@ System.out.println(patched.patch());             // 1
 System.out.println(patched.compareTo(update) > 0); // true
 ```
 
-`PATCH` dành cho emergency patch release theo mô hình Java 10+. Nó đứng sau `UPDATE` trong thứ tự các phần số phiên bản; **không đồng nghĩa mọi bản vá bảo mật đều bắt buộc tăng `PATCH`**. Các bản cập nhật bình thường có thể sửa lỗi bảo mật trong thành phần `UPDATE`.
+`PATCH` is for emergency patch releases in the Java 10+ model. It follows `UPDATE` in the order of numeric version parts; **it does not mean every security patch must increment `PATCH`**. Normal update releases fix security bugs inside the `UPDATE` component.
 
-### 5.4. Không dùng so phiên bản thay cho kiểm toán bản vá
+### 5.4. Do Not Use Version Comparison in Place of Patch Auditing
 
-`Runtime.Version.compareTo` chỉ so **các chuỗi version theo quy tắc Java**. Nó không biết:
+`Runtime.Version.compareTo` only compares **version strings under Java rules**. It does not know:
 
-- CVE nào đã được một vendor backport;
-- dòng LTS nào còn được cung cấp quarterly updates;
-- binary của vendor A và vendor B có cùng lịch bản vá hay không;
-- policy, SLA, support entitlement, license;
-- image đang chạy có dùng đúng bản update đã được phê duyệt hay không.
+- Which CVEs a vendor has backported;
+- Which LTS lines still receive quarterly updates;
+- Whether binaries from vendor A and vendor B share the same patch schedule;
+- Policies, SLAs, support entitlements, or licenses;
+- Whether the running image uses an approved update build.
 
-Muốn đánh giá security posture, phải kết hợp thông tin version/build với **advisory và release notes chính thức của chính nhà cung cấp**.
+To evaluate security posture, combine version/build info with **official advisories and release notes from the exact vendor**.
 
-## 6. So sánh build number: một chi tiết dễ bỏ qua
+## 6. Comparing Build Numbers: An Easily Overlooked Detail
 
-Khi số phiên bản và PRE giống nhau, `compareTo` xem xét build:
+When numeric version and PRE match, `compareTo` examines build:
 
 ```java
 var noBuild = Runtime.Version.parse("27");
@@ -252,27 +252,27 @@ System.out.println(noBuild.compareTo(build1) < 0); // true
 System.out.println(build2.compareTo(build1) > 0);  // true
 ```
 
-Theo Java API:
+According to the Java API:
 
-1. Phiên bản **không có build number** được xem là nhỏ hơn phiên bản **có build number** khi các thành phần trước bằng nhau.
-2. Nếu cả hai có build number, so theo **giá trị số**.
-3. `+0` là build number **hợp cú pháp**; đừng đánh đồng “có build 0” với “không có build”.
-4. Build number **không phải** ngày phát hành, số update hay cam kết hỗ trợ.
+1. A version **without a build number** is considered less than a version **with a build number** when preceding components match.
+2. If both have build numbers, compare **numerically**.
+3. `+0` is a **syntactically valid** build number; do not equate "has build 0" with "no build."
+4. A build number is **not** a release date, update count, or support commitment.
 
-Điều này có nghĩa một kiểm tra `compareTo(...) > 0` có thể đúng **chỉ do build khác nhau**, chứ không phải do một feature hay update mới. Khi viết version gates, cần quyết định rõ có tính build number hay không.
+This means a `compareTo(...) > 0` check can succeed **solely due to differing build numbers**, rather than a new feature or update. When writing version gates, decide explicitly whether build numbers should factor in.
 
-## 7. Optional build information: vì sao có hai phép so sánh?
+## 7. Optional Build Information: Why Are There Two Comparisons?
 
-Giả sử có hai version strings:
+Suppose you have two version strings:
 
 ```text
 25.0.5+8-LTS
 25.0.5+8-CUSTOM
 ```
 
-Hai chuỗi này giống hoàn toàn về `FEATURE.INTERIM.UPDATE.PATCH` và `BUILD`; **chỉ khác `OPT`**.
+These two strings match completely on `FEATURE.INTERIM.UPDATE.PATCH` and `BUILD`; **only `OPT` differs**.
 
-### 7.1. So đầy đủ: `compareTo` và `equals`
+### 7.1. Full Comparison: `compareTo` and `equals`
 
 ```java
 var lts = Runtime.Version.parse("25.0.5+8-LTS");
@@ -282,33 +282,33 @@ System.out.println(lts.equals(custom)); // false
 System.out.println(lts.compareTo(custom) == 0); // false
 ```
 
-Hợp đồng `compareTo` tính cả optional build information; nếu phần trước bằng nhau, `OPT` được so lexicographic. Từ ví dụ không nên suy ra bản build nào “tốt” hơn chỉ vì chữ `LTS` và `CUSTOM` có thứ tự chữ cái khác nhau.
+The `compareTo` contract includes optional build information; if preceding parts match, `OPT` is compared lexicographically. From this example you should not infer which build is "better" merely because `LTS` and `CUSTOM` differ alphabetically.
 
-### 7.2. Bỏ qua chỉ `OPT`: `compareToIgnoreOptional` và `equalsIgnoreOptional`
+### 7.2. Ignoring Only `OPT`: `compareToIgnoreOptional` and `equalsIgnoreOptional`
 
 ```java
 System.out.println(lts.equalsIgnoreOptional(custom));         // true
 System.out.println(lts.compareToIgnoreOptional(custom) == 0); // true
 ```
 
-Điều quan trọng là **chỉ `OPT` bị bỏ qua**. Các thành phần version number, PRE và BUILD **vẫn được xét**. Không mô tả `compareToIgnoreOptional` thành “chỉ so major version”.
+Crucially, **only `OPT` is ignored**. Numeric version parts, PRE, and BUILD **are still evaluated**. Do not describe `compareToIgnoreOptional` as "compare only major version."
 
-Nếu yêu cầu là hai runtime có **cùng chính xác feature/update/build nhưng vendor-specific optional label khác nhau**, phương thức này có thể hữu ích.
+When the requirement is two runtimes having the **exact same feature/update/build yet different vendor-specific optional labels**, these methods can be helpful.
 
-### 7.3. Vì sao phải dùng cặp nhất quán?
+### 7.3. Why Must Consistent Pairs Be Used?
 
-Javadoc khuyến nghị ghép:
+The Javadoc recommends pairing:
 
-- `compareTo` với `equals`;
-- `compareToIgnoreOptional` với `equalsIgnoreOptional`.
+- `compareTo` with `equals`;
+- `compareToIgnoreOptional` with `equalsIgnoreOptional`.
 
-Nếu bạn tạo một `TreeSet<Runtime.Version>` với comparator bỏ qua optional, hai phiên bản khác `OPT` có thể được xem là **cùng key** về thứ tự so sánh. Trong khi đó, `HashSet` và `HashMap` dựa vào `equals`/`hashCode` đầy đủ, không tự áp dụng `equalsIgnoreOptional`.
+If you construct a `TreeSet<Runtime.Version>` with an ignore-optional comparator, two versions differing in `OPT` are treated as the **same key** in comparison order. Meanwhile, `HashSet` and `HashMap` rely on full `equals`/`hashCode` and do not apply `equalsIgnoreOptional` automatically.
 
-Đừng dùng một phép `equalsIgnoreOptional` tự phát rồi mặc định các collection bình thường cũng xem hai object giống nhau. Khi cần một khóa nghiệp vụ chỉ gồm feature/update/build, hãy định nghĩa **kiểu khóa riêng** với equality/hash phù hợp.
+Do not call an ad-hoc `equalsIgnoreOptional` and assume standard collections also treat the two objects as equal. When you need a business key comprising only feature/update/build, define a **custom key type** with matching equality/hash semantics.
 
-## 8. `LTS` trong version string: metadata chứ không phải API hỗ trợ
+## 8. `LTS` in Version Strings: Metadata, Not a Support API
 
-`LTS` có thể xuất hiện trong phần `OPT`:
+`LTS` can appear in the `OPT` part:
 
 ```java
 var version = Runtime.Version.parse("25.0.5+8-LTS");
@@ -316,44 +316,44 @@ var version = Runtime.Version.parse("25.0.5+8-LTS");
 System.out.println(version.optional().orElse("none")); // LTS
 ```
 
-Nhưng **không có API `Runtime.Version.isSupportedByVendor()`** hay một kết quả tự động cho biết thời hạn bảo trì. `LTS` trong version string là thông tin implementor có thể gắn vào bản build, không phải chứng chỉ hỗ trợ trả phí.
+However, **there is no `Runtime.Version.isSupportedByVendor()` API** or automatic indicator of maintenance duration. `LTS` in a version string is information an implementor may attach to a build, not a paid support certificate.
 
-Để xác định một dòng Java có phù hợp cho deployment:
+To determine whether a Java line suits deployment:
 
-- xác nhận **distribution/vendor** (Oracle JDK, Eclipse Temurin, Amazon Corretto, Azul Zulu, v.v.);
-- kiểm tra dòng LTS/non-LTS và **lịch EOL của đúng nhà cung cấp**;
-- kiểm tra **update/build thực tế** đã chứa bản vá nào;
-- kiểm tra **OS/architecture**, license và support entitlement;
-- đối chiếu policy tại thời điểm triển khai.
+- Verify the **distribution/vendor** (Oracle JDK, Eclipse Temurin, Amazon Corretto, Azul Zulu, etc.);
+- Check LTS/non-LTS status and the **exact vendor's EOL schedule**;
+- Check **actual update/build** for which patches are included;
+- Check **OS/architecture**, license, and support entitlement;
+- Cross-check policy at deployment time.
 
-Một feature version mới nhất không nhất thiết là dòng có **horizon hỗ trợ dài nhất**. Thông tin này nằm ngoài hợp đồng của `Runtime.Version`.
+The newest feature version does not necessarily have the **longest support horizon**. That information lies outside `Runtime.Version`'s contract.
 
-## 9. Kiểm thử parse đầu vào sai cú pháp
+## 9. Testing Parsing of Syntactically Invalid Input
 
-`Runtime.Version.parse(String)` có hợp đồng lỗi rõ ràng:
+`Runtime.Version.parse(String)` has a clear error contract:
 
-- `IllegalArgumentException`: chuỗi không thể hiểu thành version string hợp lệ.
-- `NullPointerException`: đối số là `null`.
-- `NumberFormatException`: phần số version/build không biểu diễn được bằng `Integer`.
+- `IllegalArgumentException`: the string cannot be interpreted as a valid version string.
+- `NullPointerException`: the argument is `null`.
+- `NumberFormatException`: a numeric version/build part cannot be represented as an `Integer`.
 
-`NumberFormatException` là lớp con của `IllegalArgumentException`, nhưng khi phân loại lỗi input theo nguyên nhân, nên cân nhắc ba tình huống này.
+`NumberFormatException` is a subclass of `IllegalArgumentException`, yet when classifying input errors by root cause, consider all three scenarios.
 
-### 9.1. Các trường hợp invalid cơ bản
+### 9.1. Basic Invalid Cases
 
-| Input | Nguyên nhân |
+| Input | Reason |
 | --- | --- |
-| `27.0` | Version number kết thúc bằng phần tử 0 |
-| `027` | Có số 0 đứng đầu phần tử số version |
-| `27..1` | Có component trống giữa hai dấu chấm |
-| `27-ea+` | Có dấu `+` mà không có build number hợp lệ |
-| `27-ea+abc` | Build number không phải số |
-| `-ea` | Thiếu phần version number |
-| chuỗi rỗng | Không có feature number |
-| `null` | Không phải String object; ném `NullPointerException` |
+| `27.0` | Version number ends with a 0 element |
+| `027` | Numeric version element has a leading 0 |
+| `27..1` | Empty component between two dots |
+| `27-ea+` | Has `+` without a valid build number |
+| `27-ea+abc` | Build number is non-numeric |
+| `-ea` | Missing version number part |
+| empty string | Missing feature number |
+| `null` | Not a String object; throws `NullPointerException` |
 
-**Không gộp tất cả thành một kiểu lỗi duy nhất nếu hợp đồng ứng dụng cần phân biệt null input và malformed input.**
+**Do not collapse everything into a single error type if the application contract must distinguish null input from malformed input.**
 
-### 9.2. Viết hàm kiểm thử mong đợi bị từ chối
+### 9.2. Writing a Helper Expecting Rejection
 
 ```java
 private static void rejected(String value) {
@@ -366,9 +366,9 @@ private static void rejected(String value) {
 }
 ```
 
-Phương thức này **cố ý chỉ nhận các input kỳ vọng ném `IllegalArgumentException`**. Do `AssertionError` **không phải** `IllegalArgumentException`, nếu parser chấp nhận chuỗi invalid, test sẽ thất bại đúng cách thay vì nuốt mất lỗi assertion.
+This method **intentionally accepts only inputs expected to throw `IllegalArgumentException`**. Because `AssertionError` is **not** an `IllegalArgumentException`, if the parser accepts an invalid string, the test fails properly rather than swallowing the assertion error.
 
-Với `null` nên dùng một bài test riêng:
+For `null`, use a separate test:
 
 ```java
 try {
@@ -379,21 +379,21 @@ try {
 }
 ```
 
-Đây là đoạn trong phương thức; chương trình ở phần 11 tập trung các trường hợp invalid string ngắn và dùng đúng bốn input đã xác minh.
+This is an in-method snippet; the program in section 11 focuses on short invalid string cases using four verified inputs.
 
-### 9.3. Kiểm tra overflow riêng
+### 9.3. Testing Overflow Separately
 
-Nếu một phần tử số quá lớn so với `Integer.MAX_VALUE`, parser có thể ném `NumberFormatException` theo hợp đồng. Khi xây endpoint nhận version string từ bên ngoài, đừng giả định chuỗi chỉ gồm chữ số là an toàn; cần giới hạn độ dài và xử lý lỗi parse phù hợp.
+If a numeric element exceeds `Integer.MAX_VALUE`, the parser can throw `NumberFormatException` per contract. When building an endpoint accepting external version strings, do not assume digit-only strings are safe; bound length and handle parse errors appropriately.
 
-**Không dùng `Runtime.Version.parse` để parse semantic versioning tùy ý của thư viện khác.** Cú pháp của `Runtime.Version` là Java platform version-string scheme, không phải bộ parse SemVer tổng quát cho `1.2.3-beta.4+metadata` của một gói bất kỳ.
+**Do not use `Runtime.Version.parse` to parse arbitrary semantic versioning of other libraries.** `Runtime.Version` syntax is the Java platform version-string scheme, not a general SemVer parser for `1.2.3-beta.4+metadata` of any package.
 
-## 10. Xây dựng bộ kiểm thử có ý nghĩa
+## 10. Building Meaningful Test Suites
 
-Một test tốt cần kiểm tra cả **nguyên nhân** và **kết quả**, không chỉ in version string.
+A good test checks both **cause** and **effect**, rather than merely printing a version string.
 
-### 10.1. Kiểm thử có giá trị ổn định
+### 10.1. Testing with Stable Values
 
-Hãy dùng các chuỗi phiên bản **cố định do test tạo ra**:
+Use **fixed** version strings constructed by the test:
 
 ```java
 Runtime.Version.parse("27-ea+5");
@@ -401,22 +401,22 @@ Runtime.Version.parse("27+1");
 Runtime.Version.parse("27.0.1+9");
 ```
 
-Vì dữ liệu do test kiểm soát, các assertion từ `Runtime.Version` ổn định trên JDK tuân theo cùng API. Không phụ thuộc version thực của máy CI hay vendor.
+Because test data is controlled, assertions on `Runtime.Version` remain stable on any JDK obeying the API. They do not depend on the CI host's real version or vendor.
 
-### 10.2. Kiểm thử runtime thực tế nhưng tránh expected value cố định
+### 10.2. Testing the Real Runtime While Avoiding Fixed Expected Values
 
 ```java
 Runtime.Version running = Runtime.version();
 System.out.println(running.feature() >= 17);
 ```
 
-Trong một bộ test chạy trên **JDK 17+**, dòng trên in `true`, nhưng nó **không cố định feature number là 17** vì CI có thể chạy JDK 21, 25 hoặc 27.
+In a test suite running on **JDK 17+**, the line above prints `true`, yet it **does not hardcode the feature number to 17**, because CI might run JDK 21, 25, or 27.
 
-Nếu test có yêu cầu cụ thể, ví dụ “chỉ chạy với Java 21+”, dùng `feature() >= 21` kết hợp công cụ build cấu hình runtime thích hợp. Không suy rằng `feature() >= 21` đủ xác nhận mọi API/feature đang bật, đặc biệt với preview/incubator modules.
+If a test has a specific requirement, such as "run only on Java 21+," use `feature() >= 21` alongside appropriate build-tool runtime configuration. Do not assume `feature() >= 21` verifies all APIs/features are enabled, especially with preview/incubator modules.
 
-### 10.3. Kiểm thử version gate mà không nuốt lỗi
+### 10.3. Testing Version Gates Without Swallowing Errors
 
-Một helper làm fail-fast:
+A fail-fast helper:
 
 ```java
 static void requireFeatureAtLeast(int minimumFeature) {
@@ -429,30 +429,30 @@ static void requireFeatureAtLeast(int minimumFeature) {
 }
 ```
 
-Đây là method minh họa, không phải toàn bộ chương trình. Nó chỉ kiểm tra **feature counter**; nếu hệ thống đòi một **update release** đã vá lỗi, cần thêm yêu cầu version và vendor-specific advisory, không nên chỉ dùng helper này.
+This is an illustrative method, not a complete program. It only checks the **feature counter**; if a system requires a patched **update release**, add version requirements and vendor-specific advisories rather than relying solely on this helper.
 
-### 10.4. Hạn chế so trực tiếp chuỗi
+### 10.4. Avoid Direct String Comparison
 
-**Sai:**
+**Wrong:**
 
 ```java
 boolean newer = "27.0.1".compareTo("27") > 0;
 ```
 
-Có những cặp chuỗi đơn giản cho kết quả vô tình đúng, nhưng không thể dựa vào thứ tự từ điển khi có version components số. Ví dụ string `"27-10"` và `"27-2"` có thứ tự lexicographic khác thứ tự **numeric PRE** theo `Runtime.Version`.
+Some simple pairs happen to succeed by coincidence, yet lexicographical ordering cannot be relied upon for numeric version components. For instance, `"27-10"` and `"27-2"` have lexicographical order opposite to **numeric PRE** order under `Runtime.Version`.
 
-**Đúng:**
+**Right:**
 
 ```java
 boolean newer = Runtime.Version.parse("27.0.1")
         .compareTo(Runtime.Version.parse("27")) > 0;
 ```
 
-Phép so này tuân theo hợp đồng Java thay vì logic chuỗi tự chế.
+This comparison follows the Java contract rather than ad-hoc string logic.
 
-## 11. Chương trình Java 17+ độc lập: test GA, EA, update, build, optional và parse lỗi
+## 11. Standalone Java 17+ Program: Testing GA, EA, Update, Build, Optional, and Parse Errors
 
-Lưu toàn bộ mã trong file **`RuntimeVersion293.java`**:
+Save all the code in **`RuntimeVersion293.java`**:
 
 ```java
 import java.util.List;
@@ -506,14 +506,14 @@ public class RuntimeVersion293 {
 }
 ```
 
-Biên dịch và chạy trên **JDK 17+**:
+Compile and run on **JDK 17+**:
 
 ```bash
 javac --release 17 -encoding UTF-8 RuntimeVersion293.java
 java RuntimeVersion293
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 PASS eaMarker
@@ -540,30 +540,30 @@ REJECT 27..1
 REJECT 27-ea+
 ```
 
-### Diễn giải bộ kiểm thử
+### Interpreting the Test Suite
 
-- **`eaMarker` / `gaHasNoPre`:** kiểm tra sự có mặt của `PRE` bằng accessor, không tìm chuỗi thủ công.
-- **`eaBeforeGa`:** dù EA có build `5` và chuỗi không PRE có build `1`, pre-release vẫn đứng trước.
-- **`updateAfterGa` / `updateNumbers`:** update counter là một phần của version number, đứng trước build trong thứ tự so sánh.
-- **`buildPresent` / `buildOrder` / `missingBuildLess`:** xác minh giá trị BUILD và hai quy tắc có/không có build.
-- **`versionList`:** danh sách số phiên bản có ba phần `[27, 0, 1]`, không có `+9`.
-- **`numericPre` / `numericVsTextPre`:** hai quy tắc của PRE dạng số.
-- **`strictDifferentOptional` / `strictComparisonOptional`:** so đầy đủ có xét `LTS`/`CUSTOM`.
-- **`ignoreOptionalEqual` / `ignoreOptionalComparison`:** hai version chỉ khác `OPT` có thể xem bằng nhau khi bỏ qua optional metadata.
-- **`ltsIsMetadata`:** xác nhận `LTS` được lưu ở `optional()`, không phải một boolean SLA.
-- **`eaBuild`:** pre-release vẫn có thể có build number.
-- **`runtimeAtLeast17`:** kiểm tra environment thuộc JDK 17+, không hard-code số runtime cụ thể.
-- **`REJECT ...`:** bốn chuỗi invalid thực sự bị từ chối; helper chỉ in `REJECT` sau khi bắt đúng ngoại lệ.
+- **`eaMarker` / `gaHasNoPre`:** checks `PRE` presence via the accessor rather than manual string searching.
+- **`eaBeforeGa`:** even though EA has build `5` and the non-PRE string has build `1`, pre-release still sorts first.
+- **`updateAfterGa` / `updateNumbers`:** the update counter is part of the version number, taking precedence over build in comparison order.
+- **`buildPresent` / `buildOrder` / `missingBuildLess`:** verifies BUILD value and both present/absent build rules.
+- **`versionList`:** numeric version list has three parts `[27, 0, 1]`, without `+9`.
+- **`numericPre` / `numericVsTextPre`:** both rules for numeric PREs.
+- **`strictDifferentOptional` / `strictComparisonOptional`:** full comparison evaluates `LTS`/`CUSTOM`.
+- **`ignoreOptionalEqual` / `ignoreOptionalComparison`:** two versions differing only in `OPT` are treated as equal when ignoring optional metadata.
+- **`ltsIsMetadata`:** confirms `LTS` is stored in `optional()`, not as a boolean SLA.
+- **`eaBuild`:** pre-releases can still carry build numbers.
+- **`runtimeAtLeast17`:** verifies the environment is JDK 17+, without hardcoding a specific runtime number.
+- **`REJECT ...`:** four invalid strings are genuinely rejected; the helper only prints `REJECT` after catching the expected exception.
 
-Chương trình dùng **API ổn định**, biên dịch với `javac --release 17` và không dùng preview. Những version strings `27-ea+5`, `27+1`, `27.0.1+9` chỉ là **test fixtures hợp cú pháp**, không xác nhận trạng thái phát hành thật của vendor.
+The program uses **stable APIs**, compiles with `javac --release 17`, and uses no preview features. The version strings `27-ea+5`, `27+1`, `27.0.1+9` are **syntactically valid test fixtures**, not assertions about real vendor release status.
 
-## 12. Khi cần test trong JUnit hoặc CI
+## 12. When Testing in JUnit or CI
 
-Với project có thư viện test như JUnit Jupiter, tư duy nên chuyển từ `System.out.println` sang các assertion tường minh:
+In a project with a test library like JUnit Jupiter, shift from `System.out.println` to explicit assertions:
 
 ```java
-// Đoạn minh họa JUnit 5/Jupiter, KHÔNG phải file độc lập.
-// Các imports @Test/assertTrue/assertThrows do dự án test cung cấp.
+// JUnit 5/Jupiter illustration, NOT a standalone file.
+// @Test/assertTrue/assertThrows imports are provided by the test project.
 
 @Test
 void prereleaseComesBeforeNoPrerelease() {
@@ -579,162 +579,162 @@ void malformedVersionIsRejected() {
 }
 ```
 
-**Chú ý:** `@Test` và `assertThrows` không nằm trong Java SE; cần dependency JUnit và imports phù hợp. Đoạn minh họa ở phần này không phải chương trình runnable độc lập. Ví dụ Java SE thuần ở phần 11 không cần thư viện ngoài.
+**Note:** `@Test` and `assertThrows` are not in Java SE; JUnit dependencies and appropriate imports are required. The snippet in this section is not a standalone runnable program. The pure Java SE example in section 11 needs no external libraries.
 
-Các kiểm tra trong CI nên thuộc những nhóm khác nhau:
+CI checks should fall into distinct categories:
 
-1. **Version parsing tests:** test parser và các fixture cố định, không phụ thuộc máy.
-2. **Runtime feature checks:** xác nhận môi trường chạy/biên dịch có feature level phù hợp.
-3. **Binary/security checks:** kiểm tra artifact thật, vendor build, checksum/advisory, không thay bằng `Runtime.Version.compareTo`.
-4. **Compatibility tests:** chạy ứng dụng trên các JDK/distributions mục tiêu, kể cả thư viện, native code và modules liên quan.
+1. **Version parsing tests:** test the parser with fixed fixtures, machine-independent.
+2. **Runtime feature checks:** confirm the execution/build environment has the required feature level.
+3. **Binary/security checks:** verify real artifacts, vendor builds, checksums/advisories, without substituting `Runtime.Version.compareTo`.
+4. **Compatibility tests:** run the application on target JDKs/distributions, including libraries, native code, and relevant modules.
 
-### 12.1. Thử với bản tiền phát hành có chủ đích
+### 12.1. Intentionally Testing Against Pre-Release Builds
 
-Nếu pipeline thật sự thử trên EA build, hãy phân biệt:
+If a pipeline genuinely tests on EA builds, distinguish:
 
-- **Test parser:** parse một chuỗi `27-ea+5` ở bất kỳ runtime JDK17+; không cần cài EA JDK.
-- **Test chương trình trên EA JDK:** khởi chạy bằng **binary EA thật** và kiểm tra `Runtime.version().pre()`, feature, build cũng như danh tính artifact.
-- **Test behavior:** kiểm thử API/bytecode/runtime behavior thực sự trên build đó.
+- **Parser tests:** parse `"27-ea+5"` on any JDK 17+ runtime; no EA JDK installation needed.
+- **Running the program on an EA JDK:** launch with the **actual EA binary** and inspect `Runtime.version().pre()`, feature, build, and artifact identity.
+- **Behavior tests:** test actual API/bytecode/runtime behavior on that build.
 
-Bài test parser thành công không chứng minh chương trình của bạn đã được chạy trên EA build. **Đó là hai mục tiêu kiểm thử riêng biệt.**
+Passing a parser test does not prove your program ran on an EA build. **Those are two separate testing goals.**
 
-### 12.2. Test khi nâng version
+### 12.2. Testing When Upgrading Versions
 
-Khi nâng runtime từ một update sang update mới:
+When upgrading a runtime from one update to a newer update:
 
-- xác minh số `FEATURE`/`UPDATE`/`BUILD` của bản thực;
-- kiểm tra release notes và security advisories từ distribution đang dùng;
-- chạy bộ test regression trên runtime mới;
-- phân loại vấn đề API, thư viện, thay đổi cấu hình, locale data, TLS, GC hoặc module system;
-- rollback có kiểm soát nếu cần, nhưng không giữ vô thời hạn một binary cũ thiếu security updates.
+- verify the real build's `FEATURE`/`UPDATE`/`BUILD` numbers;
+- review release notes and security advisories from the distribution in use;
+- run the regression test suite on the new runtime;
+- triage API issues, library issues, config changes, locale data, TLS, GC, or module system differences;
+- perform controlled rollback if needed, without indefinitely keeping an old binary missing security updates.
 
-Không dùng quy tắc “`Runtime.Version.compareTo(old) > 0` thì mọi thứ đều an toàn” như một thay thế quy trình nghiệm thu.
+Do not use the rule "`Runtime.Version.compareTo(old) > 0` means everything is safe" as a substitute for acceptance testing.
 
-## 13. Những ranh giới về so sánh và value-based class
+## 13. Boundaries on Comparison and Value-Based Classes
 
-### 13.1. `Runtime.Version` là value-based
+### 13.1. `Runtime.Version` Is Value-Based
 
-Javadoc hiện hành mô tả `Runtime.Version` là **value-based class**. Lập trình viên nên coi các instance có giá trị bằng nhau là có thể thay thế lẫn nhau, không phụ thuộc reference identity.
+Current Javadoc describes `Runtime.Version` as a **value-based class**. Developers should treat instances with equal values as interchangeable, without relying on reference identity.
 
-**Không dùng:**
+**Do not use:**
 
 ```java
 var a = Runtime.Version.parse("27+1");
 var b = Runtime.Version.parse("27+1");
 
-// Không dùng a == b để kiểm tra phiên bản bằng nhau.
-// Không dùng System.identityHashCode(a) làm version identifier.
-// Không dùng synchronized (a) làm chiến lược đồng bộ hóa.
+// Do not use a == b to check if versions are equal.
+// Do not use System.identityHashCode(a) as a version identifier.
+// Do not use synchronized (a) as a synchronization strategy.
 ```
 
-**Dùng:**
+**Use:**
 
 ```java
 System.out.println(a.equals(b)); // true
 ```
 
-Nếu cần khóa đồng bộ, hãy dùng một object lock chuyên dụng thuộc quyền sở hữu của ứng dụng, không dùng đối tượng value-based.
+If a synchronization lock is needed, use a dedicated lock object owned by the application, never a value-based object.
 
-### 13.2. `compareTo` dùng cho thứ tự phiên bản, không phải thước đo thời gian phát hành tuyệt đối
+### 13.2. `compareTo` Gives Version Order, Not an Absolute Release Timeline
 
-Hai build khác nhau có thể được dựng trong những môi trường khác nhau. Việc `compareTo` trả số dương chỉ mô tả **thứ tự theo scheme**, không xác nhận ngày phát hành hay bản vá nào được một vendor triển khai.
+Different builds may be produced in different environments. A positive `compareTo` result only describes **ordering under the scheme**, without confirming release dates or which patches a vendor deployed.
 
-Nếu cần timeline thực, truy xuất metadata/release notes của artifact. Nếu cần ràng buộc business như `"đã duyệt tới update 25.0.5"`, phải gắn định danh vendor và chính sách cập nhật cụ thể.
+If you need a real timeline, consult artifact metadata/release notes. If you need a business constraint like "approved up to update 25.0.5," tie it to a specific vendor identifier and update policy.
 
-### 13.3. `equalsIgnoreOptional` không đồng nghĩa một key hash
+### 13.3. `equalsIgnoreOptional` Does Not Imply a Hash Key
 
-`equalsIgnoreOptional` bỏ qua `OPT`, nhưng `equals`/`hashCode` chuẩn của object vẫn là toàn bộ version string. Không dùng `equalsIgnoreOptional` làm logic duy nhất để lưu trữ khóa trong `HashMap` hoặc `HashSet` nếu kỳ vọng chúng nhập các phiên bản chỉ khác `OPT` thành một.
+`equalsIgnoreOptional` ignores `OPT`, yet the object's standard `equals`/`hashCode` still covers the full version string. Do not rely on `equalsIgnoreOptional` alone when storing keys in `HashMap` or `HashSet` if expecting versions differing only in `OPT` to merge.
 
-Khi cần khóa có equivalence khác, thiết kế một value object riêng (ví dụ các trường feature, interim, update, patch, pre, build) và triển khai equality/hash đồng nhất với yêu cầu.
+When a different equivalence key is needed, design a dedicated value object (e.g., fields feature, interim, update, patch, pre, build) and implement equality/hash consistent with the requirement.
 
-## 14. Lỗi phổ biến
+## 14. Common Mistakes
 
-**Lỗi 1 — So trực tiếp chuỗi version bằng `String.compareTo`.**  
-Với PRE dạng số, thứ tự từ điển và thứ tự số có thể khác nhau. `Runtime.Version.compareTo` có hợp đồng riêng.
+**Mistake 1 — Comparing version strings directly with `String.compareTo`.**  
+For numeric PREs, lexicographical order and numeric order can differ. `Runtime.Version.compareTo` has its own contract.
 
-**Lỗi 2 — Coi `27.0` là dạng đầy đủ của `27`.**  
-Không đúng cú pháp Java version number hiện hành: không kết thúc bằng số 0.
+**Mistake 2 — Treating `27.0` as the full form of `27`.**  
+Not valid modern Java version-number syntax: cannot end with 0.
 
-**Lỗi 3 — Tìm chuỗi `"ea"` ở bất cứ đâu để xác định pre-release.**  
-Một metadata `OPT` có thể chứa `ea`. Dùng `pre()`.
+**Mistake 3 — Searching anywhere in the string for `"ea"` to detect pre-release.**  
+`OPT` metadata can contain `ea`. Use `pre()`.
 
-**Lỗi 4 — Coi `+9` là update 9.**  
-`+9` là build number; update là phần thứ ba của version number.
+**Mistake 4 — Treating `+9` as update 9.**  
+`+9` is the build number; update is the third part of the version number.
 
-**Lỗi 5 — So BUILD trước PRE hoặc UPDATE.**  
-Sai với `Runtime.Version.compareTo`. So version-number, PRE, BUILD, rồi OPT.
+**Mistake 5 — Comparing BUILD before PRE or UPDATE.**  
+Violates `Runtime.Version.compareTo`. Compare version-number, PRE, BUILD, then OPT.
 
-**Lỗi 6 — Cho rằng `compareToIgnoreOptional` bỏ luôn BUILD.**  
-Nó chỉ bỏ `OPT`. BUILD vẫn thuộc thứ tự được so.
+**Mistake 6 — Assuming `compareToIgnoreOptional` ignores BUILD too.**  
+It only ignores `OPT`. BUILD still participates in ordering.
 
-**Lỗi 7 — Dùng `LTS` metadata như chứng chỉ hỗ trợ.**  
-Nhãn build không tự xác định SLA, license, thời gian EOL hoặc bản vá bảo mật hiện tại.
+**Mistake 7 — Using `LTS` metadata as a support certificate.**  
+Build labels do not establish SLA, licensing, EOL dates, or current security patches.
 
-**Lỗi 8 — Coi version string không có PRE là bằng chứng GA của vendor.**  
-Parser chỉ biết cú pháp. Cần kiểm tra artifact/release notes chính thức.
+**Mistake 8 — Treating a version string without PRE as proof of vendor GA.**  
+The parser only knows syntax. Verify official artifacts/release notes.
 
-**Lỗi 9 — Đoán kiểu exception của mọi input lỗi giống nhau.**  
-Chuỗi malformed thường ném `IllegalArgumentException`; input `null` ném `NullPointerException`; số overflow có `NumberFormatException`.
+**Mistake 9 — Assuming all invalid inputs throw the same exception type.**  
+Malformed strings generally throw `IllegalArgumentException`; `null` input throws `NullPointerException`; overflowing numbers raise `NumberFormatException`.
 
-**Lỗi 10 — Dùng `Runtime.Version` cho SemVer bất kỳ.**  
-Cú pháp của Java runtime version không trùng mọi biến thể version của npm, Maven hoặc các thư viện khác.
+**Mistake 10 — Using `Runtime.Version` for arbitrary SemVer.**  
+Java runtime version syntax does not match all SemVer variants of npm, Maven, or other libraries.
 
-**Lỗi 11 — Dựa vào `==` hoặc khóa đồng bộ `synchronized(version)`.**  
-`Runtime.Version` là value-based; dùng equality theo giá trị và khóa đồng bộ riêng.
+**Mistake 11 — Relying on `==` or `synchronized(version)` locks.**  
+`Runtime.Version` is value-based; use value equality and dedicated lock objects.
 
-**Lỗi 12 — Test parser rồi tuyên bố đã test runtime mới.**  
-`parse("27-ea+5")` không khởi chạy JDK 27 EA. Muốn test runtime mới phải thực sự chạy trên binary ấy.
+**Mistake 12 — Testing the parser and claiming the new runtime was tested.**  
+`parse("27-ea+5")` does not launch JDK 27 EA. Testing a new runtime requires actually running on that binary.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `Runtime.Version.parse("27-ea+5").pre()` có giá trị gì?  
-**Đáp án:** `Optional` chứa `"ea"`. `build()` chứa `5`.
+**Question 1.** What is the value of `Runtime.Version.parse("27-ea+5").pre()`?  
+**Answer:** An `Optional` containing `"ea"`. `build()` contains `5`.
 
-**Câu 2.** `Runtime.Version.parse("27+1").pre().isEmpty()` có ý nghĩa gì?  
-**Đáp án:** Chuỗi không có pre-release marker; chưa phải bằng chứng vendor đã phát hành artifact GA tương ứng.
+**Question 2.** What does `Runtime.Version.parse("27+1").pre().isEmpty()` mean?  
+**Answer:** The string has no pre-release marker; it is not yet proof that a vendor released a corresponding GA artifact.
 
-**Câu 3.** Vì sao `27-ea+5` nhỏ hơn `27+1` theo `compareTo`?  
-**Đáp án:** Cùng version number `27`, nhưng pre-release đứng trước phiên bản không có PRE; BUILD chỉ được so sau đó.
+**Question 3.** Why is `27-ea+5` less than `27+1` under `compareTo`?  
+**Answer:** Both have version number `27`, yet pre-release precedes non-PRE versions; BUILD is compared only afterward.
 
-**Câu 4.** So `27.0.1+1` với `27+99` thì bản nào lớn hơn?  
-**Đáp án:** `27.0.1+1` lớn hơn do update number 1, dù build của bản cơ sở là 99.
+**Question 4.** Comparing `27.0.1+1` with `27+99`, which is greater?  
+**Answer:** `27.0.1+1` is greater due to update number 1, even though the base version's build is 99.
 
-**Câu 5.** `27-2` và `27-10`, bên nào nhỏ hơn?  
-**Đáp án:** `27-2` nhỏ hơn vì hai PRE đều là số và so numeric, không phải lexicographic.
+**Question 5.** Between `27-2` and `27-10`, which is smaller?  
+**Answer:** `27-2` is smaller because both PREs are numeric and compared numerically, not lexicographically.
 
-**Câu 6.** Hai chuỗi `25.0.5+8-LTS` và `25.0.5+8-CUSTOM` có bằng nhau không?  
-**Đáp án:** `equals` là `false` vì `OPT` khác. `equalsIgnoreOptional` là `true` vì phần còn lại giống nhau.
+**Question 6.** Are `25.0.5+8-LTS` and `25.0.5+8-CUSTOM` equal?  
+**Answer:** `equals` is `false` because `OPT` differs. `equalsIgnoreOptional` is `true` because the rest matches.
 
-**Câu 7.** `Runtime.Version.parse("27.0")` sẽ làm gì?  
-**Đáp án:** Ném `IllegalArgumentException` vì version number kết thúc bằng phần tử 0.
+**Question 7.** What will `Runtime.Version.parse("27.0")` do?  
+**Answer:** Throw `IllegalArgumentException` because the version number ends with a 0 element.
 
-**Câu 8.** `Runtime.Version.parse(null)` có trả `Optional.empty()` không?  
-**Đáp án:** Không. `parse` trả `Runtime.Version` hoặc ném ngoại lệ; `null` ném `NullPointerException`.
+**Question 8.** Does `Runtime.Version.parse(null)` return `Optional.empty()`?  
+**Answer:** No. `parse` returns `Runtime.Version` or throws an exception; `null` throws `NullPointerException`.
 
-**Câu 9.** `compareToIgnoreOptional` có bỏ qua `+BUILD` không?  
-**Đáp án:** Không. Nó chỉ bỏ phần metadata `OPT`.
+**Question 9.** Does `compareToIgnoreOptional` ignore `+BUILD`?  
+**Answer:** No. It only ignores the `OPT` metadata part.
 
-**Câu 10.** Nếu `Runtime.version().feature() == 27`, có được kết luận runtime đó là LTS không?  
-**Đáp án:** Không. Feature number không biểu diễn vòng đời hỗ trợ của vendor. Cần xem release channel và support policy của binary đang dùng.
+**Question 10.** If `Runtime.version().feature() == 27`, can you conclude that runtime is LTS?  
+**Answer:** No. The feature number does not represent vendor support lifecycle. Check the release channel and support policy of the binary in use.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-1. `Runtime.Version` là API parse và so sánh version strings của **Java platform**, đã có từ Java 9 và được cập nhật về tên accessor trong **Java 10/JEP 322**.
-2. Dùng `feature()`, `interim()`, `update()`, `patch()`, `pre()`, `build()`, `optional()`; không dùng các accessor deprecated `major/minor/security` cho code mới.
-3. Phân biệt **pre-release marker** với **metadata `OPT`**. `27-ea` và `27+-ea` có ý nghĩa khác nhau.
-4. `compareTo` so lần lượt **số phiên bản → PRE → BUILD → OPT**. Cùng version number, bản có PRE nhỏ hơn bản không PRE.
-5. Bản **update** khác **build** và **patch**. `27.0.1+9` có update 1 và build 9.
-6. `compareToIgnoreOptional`/`equalsIgnoreOptional` **chỉ bỏ qua `OPT`**, phải dùng đúng cặp để giữ ngữ nghĩa nhất quán.
-7. Kiểm thử malformed string bằng `IllegalArgumentException`, null input bằng `NullPointerException`, số vượt phạm vi `Integer` bằng `NumberFormatException` theo hợp đồng.
-8. Kiểm thử parser trên fixture **không đồng nghĩa** đã kiểm thử binary JDK thực. Kiểm thử runtime và chính sách bảo trì/vendor là các bài toán khác.
-9. `Runtime.Version` là **value-based class**: không dựa vào identity, không dùng làm lock.
-10. Các kiến thức này vẫn áp dụng trên JDK hiện hành; code mẫu Java 17+ minh họa đúng cơ chế Java 10+, không đòi hỏi preview.
+1. `Runtime.Version` is the API for parsing and comparing **Java platform** version strings, present since Java 9 and updated with new accessor names in **Java 10/JEP 322**.
+2. Use `feature()`, `interim()`, `update()`, `patch()`, `pre()`, `build()`, `optional()`; avoid deprecated `major/minor/security` accessors in new code.
+3. Distinguish **pre-release markers** from **`OPT` metadata**. `27-ea` and `27+-ea` have different meanings.
+4. `compareTo` compares **version numbers → PRE → BUILD → OPT** in order. With equal version numbers, a version with PRE is less than one without PRE.
+5. **Update** differs from **build** and **patch**. `27.0.1+9` has update 1 and build 9.
+6. `compareToIgnoreOptional`/`equalsIgnoreOptional` **only ignore `OPT`**, and should be paired properly to maintain consistent semantics.
+7. Test malformed strings for `IllegalArgumentException`, null input for `NullPointerException`, and numbers exceeding `Integer` range for `NumberFormatException` per contract.
+8. Testing the parser on fixtures is **not equivalent** to testing a real JDK binary. Runtime testing and maintenance/vendor policies are separate concerns.
+9. `Runtime.Version` is a **value-based class**: do not rely on identity, and do not use it as a lock.
+10. These principles still apply on current JDKs; Java 17+ sample code accurately illustrates Java 10+ mechanics without requiring preview features.
 
-## Tài liệu tham khảo chính thức còn áp dụng
+## Official Reference Documentation Still Applicable
 
 - OpenJDK JEP 322 — **Time-Based Release Versioning**, delivered in JDK 10: https://openjdk.org/jeps/322
-- Java SE 26 API — **`Runtime.Version`**, cú pháp version, `pre/build/optional`, `compareTo`, `compareToIgnoreOptional`, `equalsIgnoreOptional`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html
-- Java SE 27 API — **`Runtime.Version`** (kiểm tra các hợp đồng vẫn được hỗ trợ): https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.Version.html
-- Java SE 26 API — **`Runtime.version()`**, runtime hiện tại: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.html
+- Java SE 26 API — **`Runtime.Version`**, version syntax, `pre/build/optional`, `compareTo`, `compareToIgnoreOptional`, `equalsIgnoreOptional`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html
+- Java SE 27 API — **`Runtime.Version`** (verifying contracts remain supported): https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.Version.html
+- Java SE 26 API — **`Runtime.version()`**, current runtime: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.html
 - Oracle Java SE 26 Installation Guide — **Version-String Format**: https://docs.oracle.com/en/java/javase/26/install/version-string-format.html
-- Oracle Java SE Support Roadmap — phân biệt feature release, LTS và lifecycle theo vendor: https://www.oracle.com/java/technologies/java-se-support-roadmap.html
+- Oracle Java SE Support Roadmap — distinguishing feature releases, LTS, and vendor lifecycles: https://www.oracle.com/java/technologies/java-se-support-roadmap.html

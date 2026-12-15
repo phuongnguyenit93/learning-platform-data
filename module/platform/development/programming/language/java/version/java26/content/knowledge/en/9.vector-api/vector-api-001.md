@@ -1,20 +1,20 @@
-# Vector API incubator lần 11 ở Java 26, lần 12 ở Java 27
+# Vector API 11th Incubator in Java 26, 12th Incubator in Java 27
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích SIMD và cách Vector API biểu diễn nhiều phép toán trên các lane trong một vector.
-- Phân biệt Vector API với vòng lặp scalar và cơ chế auto-vectorization của JIT.
-- Hiểu vai trò của `VectorSpecies`, vector shape, lane, mask và các phép toán lane-wise.
-- Viết kernel nhân hai mảng `float` bằng Vector API, xử lý đúng phần tử cuối không đủ một vector.
-- Biên dịch và chạy ứng dụng với module incubator trên JDK 26 và JDK 27.
-- Đánh giá hiệu năng bằng benchmark có baseline scalar và xác định khi nào không nên dùng Vector API.
-- Nhận diện Vector API vẫn là incubator ở cả hai release, chưa phải API Java SE ổn định.
+- Explain SIMD and how the Vector API expresses multiple operations across lanes in a vector.
+- Distinguish the Vector API from scalar loops and JIT auto-vectorization.
+- Understand the role of `VectorSpecies`, vector shape, lanes, masks, and lane-wise operations.
+- Write a kernel to multiply two `float` arrays using the Vector API, properly handling trailing elements that do not fill a full vector.
+- Compile and run applications with the incubator module on JDK 26 and JDK 27.
+- Evaluate performance using benchmarks with a scalar baseline and determine when not to use the Vector API.
+- Recognize that the Vector API remains an incubator feature in both releases and is not yet a stable Java SE API.
 
-## 1. Vector API giải quyết bài toán nào?
+## 1. What problem does the Vector API solve?
 
-Nhiều workload thực hiện cùng một phép toán trên lượng dữ liệu lớn: cộng hai mảng số, nhân ma trận, xử lý tín hiệu, lọc ảnh, tính toán thống kê, mã hóa hoặc suy luận số học. Cách viết scalar truyền thống xử lý từng phần tử:
+Many workloads perform the same operation over large amounts of data: adding two numeric arrays, matrix multiplication, signal processing, image filtering, statistical calculations, encryption, or numerical inference. The traditional scalar approach processes one element at a time:
 
 ~~~java
 for (int i = 0; i < a.length; i++) {
@@ -22,47 +22,47 @@ for (int i = 0; i < a.length; i++) {
 }
 ~~~
 
-CPU hiện đại có các tập lệnh SIMD (Single Instruction, Multiple Data). Một lệnh SIMD có thể thực hiện cùng phép toán trên nhiều giá trị cùng lúc. Ví dụ, thay vì nhân một cặp số, CPU có thể nhân nhiều cặp số `float` trong các lane của một thanh ghi vector.
+Modern CPUs have SIMD (Single Instruction, Multiple Data) instruction sets. A single SIMD instruction can perform the same operation on multiple values simultaneously. For example, instead of multiplying one pair of numbers, the CPU can multiply multiple pairs of `float` numbers in the lanes of a vector register.
 
-Vector API cung cấp cách biểu đạt phép toán này bằng Java. Ứng dụng mô tả dữ liệu và phép toán theo vector; HotSpot JIT có thể biên dịch chúng thành lệnh SIMD phù hợp với CPU đang chạy. API che giấu khác biệt giữa các tập lệnh phần cứng như AVX trên x64 và NEON trên AArch64.
+The Vector API provides a way to express this operation in Java. The application describes data and operations in terms of vectors; the HotSpot JIT can compile them into SIMD instructions suited for the running CPU. The API abstracts away differences between hardware instruction sets such as AVX on x64 and NEON on AArch64.
 
-Vector API hữu ích khi:
+The Vector API is useful when:
 
-- Dữ liệu có thể xử lý theo từng phần tử độc lập hoặc theo nhóm lane.
-- Cùng một phép toán được lặp lại trên mảng hoặc buffer lớn.
-- Phần lớn chi phí nằm ở tính toán số học và dữ liệu có thể được nạp/lưu hiệu quả.
-- Có thể kiểm tra kết quả và hiệu năng trên các CPU triển khai thực tế.
+- Data can be processed element-independently or in lane groups.
+- The same operation is repeated over large arrays or buffers.
+- Most of the cost lies in arithmetic computation and data can be loaded/stored efficiently.
+- Correctness and performance can be verified on the actual deployment CPUs.
 
-Nó không phải giải pháp tăng tốc tự động cho mọi vòng lặp. Nếu workload bị giới hạn bởi I/O, truy cập bộ nhớ ngẫu nhiên, nhánh phức tạp, cấp phát object hoặc lời gọi hàm không vector hóa được, SIMD có thể không đem lại cải thiện đáng kể.
+It is not an automatic speedup solution for every loop. If the workload is bound by I/O, random memory access, complex branching, object allocation, or non-vectorizable method calls, SIMD may not yield significant improvement.
 
-## 2. Lịch sử và trạng thái ở Java 26, Java 27
+## 2. History and status in Java 26 and Java 27
 
-Vector API tiếp tục ở trạng thái incubator trong hai release gần đây:
+The Vector API remains in incubator status across the two recent releases:
 
-| JDK | JEP | Vòng incubator | Trạng thái |
+| JDK | JEP | Incubator Round | Status |
 |---|---|---:|---|
-| JDK 26 | JEP 529 – Vector API | Lần 11 | Incubator module `jdk.incubator.vector` |
-| JDK 27 | JEP 537 – Vector API | Lần 12 | Tiếp tục incubator module `jdk.incubator.vector` |
+| JDK 26 | JEP 529 – Vector API | 11th | Incubator module `jdk.incubator.vector` |
+| JDK 27 | JEP 537 – Vector API | 12th | Continues as incubator module `jdk.incubator.vector` |
 
-JDK 26 phát hành Vector API ở lần incubator thứ 11. JDK 27 tiếp tục ở lần thứ 12; API vẫn được phân phối trong module incubator và chưa trở thành API Java SE final. Số thứ tự incubator chỉ cho biết đây là vòng thử nghiệm tiếp theo của cùng API, không có nghĩa API đã được chuẩn hóa sau 12 lần.
+JDK 26 ships the Vector API in its 11th incubator round. JDK 27 continues with the 12th round; the API is still distributed in an incubator module and has not become a final Java SE API. The incubator round number merely indicates that this is the next experimental iteration of the same API; it does not mean the API has been standardized after 12 rounds.
 
-Oracle JDK 26 và JDK 27 đều đánh dấu module `jdk.incubator.vector` là *Incubating Feature. Will be removed in a future release*. Điều đó có nghĩa API có thể thay đổi hoặc bị loại bỏ trong release sau. Không coi mã nguồn, chữ ký API hoặc binary phụ thuộc vào nó là hợp đồng tương thích lâu dài.
+Oracle JDK 26 and JDK 27 both mark the `jdk.incubator.vector` module as *Incubating Feature. Will be removed in a future release*. This means the API may change or be removed in a subsequent release. Do not treat source code, API signatures, or binaries depending on it as a long-term compatibility contract.
 
-Vector API tiếp tục incubate trong khi các nền tảng ngôn ngữ và runtime cần thiết từ Project Valhalla được hoàn thiện. Vector là giá trị dữ liệu không cần ngữ nghĩa identity thông thường; việc tích hợp với value classes và generic specialization có thể ảnh hưởng đến hình dạng API lâu dài. Vì vậy, việc tiếp tục incubator là quyết định có chủ đích để tránh chuẩn hóa một thiết kế trước khi các phụ thuộc nền tảng sẵn sàng.
+The Vector API continues to incubate while the necessary language and runtime foundations from Project Valhalla are being finalized. Vectors are data values that do not require ordinary identity semantics; integration with value classes and generic specialization may influence the long-term shape of the API. Therefore, continuing to incubate is a deliberate decision to avoid standardizing a design before its foundational dependencies are ready.
 
-**Phân biệt incubator với preview:**
+**Distinguishing incubator from preview:**
 
-- Vector API là **incubator module**. Cần thêm module `jdk.incubator.vector` khi biên dịch/chạy.
-- Preview language/API feature thường cần `--enable-preview` ở compiler và runtime.
-- Chỉ sử dụng Vector API không yêu cầu `--enable-preview`. Nếu chương trình đồng thời dùng một preview feature khác, cấu hình preview riêng cho feature đó.
+- The Vector API is an **incubator module**. The `jdk.incubator.vector` module must be added at compile/run time.
+- Preview language/API features typically require `--enable-preview` at both compiler and runtime.
+- Using the Vector API alone does not require `--enable-preview`. If the program simultaneously uses another preview feature, configure preview separately for that feature.
 
-## 3. Các khái niệm cốt lõi
+## 3. Core concepts
 
-### Vector và lane
+### Vector and lane
 
-Một `Vector` là chuỗi bất biến gồm một số lane cố định. Mỗi lane giữ một giá trị primitive cùng kiểu, chẳng hạn `int`, `long`, `float` hoặc `double`.
+A `Vector` is an immutable sequence of a fixed number of lanes. Each lane holds a primitive value of the same type, such as `int`, `long`, `float`, or `double`.
 
-Ví dụ một vector `float` có 256 bit chứa 8 lane, vì mỗi `float` chiếm 32 bit:
+For example, a 256-bit `float` vector contains 8 lanes, because each `float` occupies 32 bits:
 
 ~~~text
 FloatVector 256 bit
@@ -70,43 +70,43 @@ FloatVector 256 bit
 | lane 0 | lane 1 | lane 2 | lane 3 | lane 4 | lane 5 | lane 6 | lane 7 |
 |  1.0   |  2.0   |  3.0   |  4.0   |  5.0   |  6.0   |  7.0   |  8.0   |
 +--------+--------+--------+--------+--------+--------+--------+--------+
-             một phép toán vector có thể xử lý các lane cùng lúc
+             a single vector operation can process all lanes simultaneously
 ~~~
 
-Phép toán `va.mul(vb)` nhân các lane tương ứng của hai vector và tạo ra vector kết quả cùng species. Các vector không bị thay đổi tại chỗ; phương thức trả về giá trị vector mới.
+The operation `va.mul(vb)` multiplies the corresponding lanes of two vectors and produces a result vector of the same species. Vectors are not mutated in place; the method returns a new vector value.
 
-### VectorSpecies và vector shape
+### VectorSpecies and vector shape
 
-`VectorSpecies<E>` mô tả một nhóm vector có cùng kiểu phần tử và shape. Shape biểu diễn độ rộng vector, ví dụ 128, 256 hoặc 512 bit. Số lane phụ thuộc vào cả shape lẫn kiểu phần tử.
+`VectorSpecies<E>` describes a family of vectors with the same element type and shape. The shape represents the vector width, for example 128, 256, or 512 bits. The number of lanes depends on both the shape and the element type.
 
-Các hằng như `FloatVector.SPECIES_128`, `SPECIES_256` và `SPECIES_512` chọn shape cụ thể. `FloatVector.SPECIES_PREFERRED` yêu cầu runtime chọn species phù hợp nhất với nền tảng hiện tại.
+Constants such as `FloatVector.SPECIES_128`, `SPECIES_256`, and `SPECIES_512` select a specific shape. `FloatVector.SPECIES_PREFERRED` asks the runtime to choose the species best suited to the current platform.
 
-Trong code đa nền tảng, ưu tiên `SPECIES_PREFERRED` thay vì giả định mọi CPU đều hỗ trợ một độ rộng cố định. Nếu chọn shape không được CPU hỗ trợ, API vẫn có implementation scalar mặc định, nhưng code có thể không được biên dịch thành lệnh SIMD mong muốn.
+In cross-platform code, prefer `SPECIES_PREFERRED` rather than assuming every CPU supports a fixed width. If a shape unsupported by the CPU is chosen, the API still has a default scalar implementation, but the code may not compile into the desired SIMD instructions.
 
-### Phép toán lane-wise
+### Lane-wise operations
 
-Phép toán lane-wise áp dụng cùng một phép toán scalar lên từng cặp lane tương ứng:
+A lane-wise operation applies the same scalar operation to each pair of corresponding lanes:
 
-| Phép toán vector | Ý nghĩa theo từng lane |
+| Vector operation | Per-lane meaning |
 |---|---|
-| `va.add(vb)` | Cộng hai giá trị cùng vị trí |
-| `va.sub(vb)` | Trừ hai giá trị cùng vị trí |
-| `va.mul(vb)` | Nhân hai giá trị cùng vị trí |
-| `va.div(vb)` | Chia hai giá trị cùng vị trí |
-| `va.min(vb)`, `va.max(vb)` | Chọn min/max theo lane |
-| `va.compare(VectorOperators.LT, vb)` | So sánh theo lane và trả về mask |
+| `va.add(vb)` | Add two values at the same position |
+| `va.sub(vb)` | Subtract two values at the same position |
+| `va.mul(vb)` | Multiply two values at the same position |
+| `va.div(vb)` | Divide two values at the same position |
+| `va.min(vb)`, `va.max(vb)` | Select lane-wise min/max |
+| `va.compare(VectorOperators.LT, vb)` | Compare lane-wise and return a mask |
 
-Ngoài phép toán lane-wise, API còn có các thao tác cross-lane như shuffle, rearrange, compress và các phép reduction để tổng hợp nhiều lane thành một giá trị scalar.
+In addition to lane-wise operations, the API also has cross-lane operations such as shuffle, rearrange, compress, and reduction operations to combine multiple lanes into a single scalar value.
 
-### Mask và điều kiện
+### Mask and conditions
 
-`VectorMask<E>` chứa một bit boolean cho mỗi lane. Mask cho phép chỉ xử lý những lane thỏa điều kiện hoặc nằm trong miền dữ liệu hợp lệ.
+`VectorMask<E>` holds one boolean bit per lane. A mask allows processing only the lanes that satisfy a condition or fall within the valid data range.
 
-Ví dụ, nếu mảng có 10 phần tử nhưng vector có 8 lane, lần lặp đầu xử lý 8 phần tử; lần lặp sau chỉ còn 2 phần tử. Mask có thể đánh dấu 2 lane hợp lệ và ngăn load/store vượt giới hạn mảng.
+For example, if an array has 10 elements while a vector has 8 lanes, the first iteration processes 8 elements; the next iteration has only 2 elements left. A mask can mark the 2 valid lanes and prevent out-of-bounds loads/stores.
 
-## 4. Ví dụ: nhân hai mảng float bằng Vector API
+## 4. Example: multiplying two float arrays with the Vector API
 
-Ví dụ sau dùng species ưu tiên của nền tảng, xử lý phần vector đầy đủ trước rồi xử lý phần đuôi bằng scalar:
+The following example uses the platform's preferred species, processes full vector chunks first, and handles the tail in scalar code:
 
 ~~~java
 import jdk.incubator.vector.FloatVector;
@@ -131,7 +131,7 @@ public final class VectorMultiply {
             vr.intoArray(result, i);
         }
 
-        // Xử lý các phần tử còn lại chưa đủ một vector.
+        // Process the remaining elements that do not fill a full vector.
         for (; i < a.length; i++) {
             result[i] = a[i] * b[i];
         }
@@ -151,21 +151,21 @@ public final class VectorMultiply {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `SPECIES_PREFERRED` chọn vector species thích hợp với CPU.
-2. `SPECIES.length()` cho biết mỗi vector chứa bao nhiêu phần tử.
-3. `loopBound(a.length)` trả về giới hạn lớn nhất không vượt quá độ dài mảng và chia hết cho số lane.
-4. `fromArray` nạp các lane từ mảng.
-5. `mul` nhân các lane tương ứng.
-6. `intoArray` ghi vector kết quả trở lại mảng.
-7. Vòng lặp scalar cuối xử lý phần đuôi khi số phần tử không chia hết cho số lane.
+1. `SPECIES_PREFERRED` selects the vector species suitable for the CPU.
+2. `SPECIES.length()` indicates how many elements each vector holds.
+3. `loopBound(a.length)` returns the largest bound not exceeding the array length that is divisible by the lane count.
+4. `fromArray` loads lanes from the array.
+5. `mul` multiplies corresponding lanes.
+6. `intoArray` writes the result vector back to the array.
+7. The final scalar loop handles the tail when the element count is not divisible by the lane count.
 
-Không tự tính giới hạn bằng biểu thức bit như `length & ~(species.length() - 1)`. Cách đó giả định số lane là lũy thừa của 2; API không yêu cầu mọi shape tương lai phải thỏa giả định này. Dùng `loopBound()` để code đúng với species được runtime chọn.
+Do not compute the bound manually using a bitwise expression such as `length & ~(species.length() - 1)`. That assumes the lane count is a power of 2; the API does not require all future shapes to satisfy this assumption. Use `loopBound()` so the code stays correct for whichever species the runtime chooses.
 
-## 5. Xử lý phần đuôi bằng mask
+## 5. Handling the tail with a mask
 
-Có thể viết vòng lặp chỉ dùng mask cho cả phần vector đầy đủ và phần cuối:
+You can write the loop using only a mask for both full vectors and the trailing part:
 
 ~~~java
 static void multiplyMasked(float[] a, float[] b, float[] result) {
@@ -185,13 +185,13 @@ static void multiplyMasked(float[] a, float[] b, float[] result) {
 }
 ~~~
 
-`indexInRange(i, a.length)` tạo mask chỉ bật các lane có chỉ số nằm trong mảng. Các lane không được bật sẽ không thực hiện thao tác load/store tương ứng.
+`indexInRange(i, a.length)` creates a mask that enables only the lanes whose indices fall within the array. Unset lanes do not perform the corresponding load/store operations.
 
-Cách dùng mask đơn giản và dễ tổng quát hóa cho nhiều trường hợp. Tuy nhiên, tạo và áp dụng mask trong mọi vòng lặp có thể tạo thêm chi phí. Với mảng lớn, cách dùng `loopBound()` và vòng scalar tail thường là lựa chọn nên benchmark trước. Với dữ liệu có biên phức tạp hoặc cần xử lý nhiều miền không liên tục, masked operations có thể giúp code rõ ràng hơn.
+The mask approach is simple and easy to generalize to many cases. However, creating and applying a mask on every iteration can incur extra overhead. For large arrays, using `loopBound()` plus a scalar tail loop is usually the option to benchmark first. For data with complex boundaries or when multiple non-contiguous regions must be processed, masked operations can make the code clearer.
 
-## 6. So sánh và xử lý có điều kiện bằng mask
+## 6. Comparisons and conditional processing with masks
 
-Mask cho phép thay thế một số nhánh scalar bằng phép toán trên các lane được chọn. Ví dụ, đặt các giá trị âm thành 0:
+Masks let you replace certain scalar branches with operations on selected lanes. For example, setting negative values to 0:
 
 ~~~java
 import jdk.incubator.vector.FloatVector;
@@ -205,66 +205,66 @@ static FloatVector clampToZero(FloatVector values) {
 }
 ~~~
 
-Trong đó:
+Where:
 
-- `compare(VectorOperators.LT, zero)` so sánh từng lane với 0 và tạo mask.
-- `blend(zero, negative)` chọn giá trị từ vector `zero` ở các lane mask bật; các lane còn lại giữ giá trị ban đầu.
+- `compare(VectorOperators.LT, zero)` compares each lane against 0 and creates a mask.
+- `blend(zero, negative)` selects values from the `zero` vector at lanes where the mask is set; the remaining lanes keep their original values.
 
-Đây là ví dụ minh họa thao tác mask. Với một kernel cụ thể, hãy kiểm tra đúng overload theo kiểu vector và benchmark trên JDK mục tiêu.
+This is an illustrative example of mask usage. For a specific kernel, verify the exact overload for the vector type and benchmark on the target JDK.
 
-Mask cũng hữu ích khi truy cập mảng, lọc dữ liệu theo điều kiện, xử lý tail và thực hiện các phép toán mà một số lane không hợp lệ. Không được giả định một mask luôn làm phép toán nhanh hơn; hiệu năng phụ thuộc CPU và khả năng hạ lệnh của JIT.
+Masks are also useful for array access, conditional filtering, tail handling, and operations where some lanes are invalid. Do not assume a mask always makes an operation faster; performance depends on the CPU and the JIT's instruction lowering capabilities.
 
-## 7. Species, shape và tính portable
+## 7. Species, shape, and portability
 
-Vector API cho phép viết một thuật toán mà không gắn cứng vào số lane cụ thể. Một kernel portable nên:
+The Vector API lets you write an algorithm without hard-coding a specific lane count. A portable kernel should:
 
-- Lấy species từ `SPECIES_PREFERRED` hoặc truy vấn species phù hợp với kiểu dữ liệu.
-- Dùng `species.length()` để bước qua các lane.
-- Dùng `loopBound()` hoặc mask để xử lý giới hạn mảng.
-- Đảm bảo các vector tham gia phép toán lane-wise có cùng species.
-- Không dựa vào việc vector luôn có 128, 256 hoặc 512 bit.
-- Kiểm tra fallback và tính đúng trên mọi kiến trúc CPU mà ứng dụng hỗ trợ.
+- Obtain the species from `SPECIES_PREFERRED` or query a species suited to the data type.
+- Use `species.length()` to step across lanes.
+- Use `loopBound()` or a mask to handle array bounds.
+- Ensure vectors participating in a lane-wise operation share the same species.
+- Not rely on vectors always being 128, 256, or 512 bits wide.
+- Verify fallback behavior and correctness across all CPU architectures the application supports.
 
-Một vector có kiểu phần tử `float` và shape 256 bit có 8 lane; vector `double` cùng shape chỉ có 4 lane. Do đó, không dùng một hằng số số lane cho nhiều kiểu dữ liệu. Dùng `VectorSpecies` để lấy shape và lane count tương ứng.
+A vector with element type `float` and a 256-bit shape has 8 lanes; a `double` vector of the same shape has only 4 lanes. Therefore, do not use a single lane-count constant across multiple data types. Use `VectorSpecies` to obtain the corresponding shape and lane count.
 
-## 8. Những lưu ý về tính đúng của số học
+## 8. Arithmetic correctness considerations
 
-SIMD thay đổi cách nhóm phép toán. Với số nguyên, cần xem xét overflow theo đúng kiểu primitive; phép cộng hoặc nhân số nguyên Java vẫn có semantics tràn theo kiểu đích. Vector API không tự kiểm tra overflow cho từng lane.
+SIMD changes how operations are grouped. For integers, overflow must be considered according to the primitive type; Java integer addition or multiplication still follows target-type wrap-around overflow semantics. The Vector API does not automatically check overflow per lane.
 
-Với `float` và `double`, thứ tự thực hiện phép toán có thể ảnh hưởng kết quả do IEEE 754. Các phép reduction như cộng nhiều lane có thể gom nhóm phép cộng khác với vòng lặp scalar. Số thực dấu phẩy động không có tính kết hợp tuyệt đối:
+For `float` and `double`, operation execution order can affect results due to IEEE 754. Reduction operations such as summing multiple lanes may group additions differently from a scalar loop. Floating-point numbers are not strictly associative:
 
 ~~~text
-(a + b) + c có thể khác a + (b + c)
+(a + b) + c can differ from a + (b + c)
 ~~~
 
-Vì vậy:
+Therefore:
 
-- Không yêu cầu bit-for-bit equality nếu thuật toán thay đổi thứ tự phép toán và nghiệp vụ cho phép sai số.
-- Đặt tolerance phù hợp và kiểm tra dữ liệu cực trị, NaN, vô cực, subnormal và dấu zero.
-- Nếu kết quả phải tái lập chính xác theo quy tắc nghiệp vụ, kiểm tra semantics từng phép toán và tránh reduction không kiểm soát.
-- Kiểm tra overflow, chuyển đổi lane và mask cho từng loại dữ liệu.
-- So sánh kết quả vector với implementation scalar tham chiếu trên nhiều bộ dữ liệu.
+- Do not require bit-for-bit equality if the algorithm changes operation order and the domain permits tolerance.
+- Set an appropriate tolerance and test extreme values, NaN, infinity, subnormals, and zero signs.
+- If results must be reproduced identically per business rules, check the semantics of each operation and avoid uncontrolled reductions.
+- Check overflow, lane conversions, and masks for each data type.
+- Compare vector results against a reference scalar implementation across multiple datasets.
 
-## 9. Các lớp và cấu trúc chính của API
+## 9. Main classes and structures of the API
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Vector<E>` | Kiểu vector tổng quát và các phép toán chung |
-| `IntVector`, `LongVector`, `FloatVector`, `DoubleVector` | Vector chuyên biệt cho kiểu primitive |
-| `VectorSpecies<E>` | Mô tả kiểu phần tử và shape |
-| `VectorShape` | Biểu diễn độ rộng vector |
-| `VectorMask<E>` | Chọn lane tham gia phép toán |
-| `VectorShuffle<E>` | Điều khiển việc sắp xếp/di chuyển lane |
-| `VectorOperators` | Token mô tả phép toán lane-wise |
-| `VectorMath` | Các hàm số học hỗ trợ phép toán vector |
+| `Vector<E>` | General vector type and common operations |
+| `IntVector`, `LongVector`, `FloatVector`, `DoubleVector` | Specialized vectors for primitive types |
+| `VectorSpecies<E>` | Describes element type and shape |
+| `VectorShape` | Represents vector width |
+| `VectorMask<E>` | Selects lanes participating in an operation |
+| `VectorShuffle<E>` | Controls lane permutation/movement |
+| `VectorOperators` | Tokens describing lane-wise operations |
+| `VectorMath` | Mathematical helper functions supporting vector operations |
 
-Vector và các kiểu hỗ trợ như `VectorMask`, `VectorShuffle`, `VectorSpecies` có ngữ nghĩa value-based. Tránh dựa vào so sánh identity bằng `==`; dùng `equals()` khi cần so sánh giá trị. Không đồng bộ trên các instance vector. API được thiết kế theo hướng bất biến: các phép toán trả về kết quả mới, không sửa vector đầu vào.
+Vectors and supporting types such as `VectorMask`, `VectorShuffle`, and `VectorSpecies` have value-based semantics. Avoid relying on identity comparison with `==`; use `equals()` when comparing values. Do not synchronize on vector instances. The API is designed to be immutable: operations return new results without mutating input vectors.
 
-Không nên lưu vector vào field hoặc phần tử mảng nếu chưa đo hiệu năng. Tài liệu API khuyến nghị ưu tiên local variables, parameters và các hằng `static final` cho các giá trị species; việc lưu các object value-based ở field hoặc array có thể làm phát sinh chi phí biểu diễn không mong muốn.
+Avoid storing vectors in fields or array elements unless performance has been measured. The API documentation recommends preferring local variables, parameters, and `static final` constants for species values; storing value-based objects in fields or arrays can introduce undesirable representation overhead.
 
-## 10. Biên dịch và chạy trên JDK 26, JDK 27
+## 10. Compiling and running on JDK 26 and JDK 27
 
-Vector API nằm trong module incubator `jdk.incubator.vector`. Với ứng dụng classpath, thêm module ở cả compiler và runtime.
+The Vector API resides in the incubator module `jdk.incubator.vector`. For classpath applications, add the module at both compile time and runtime.
 
 ### JDK 26
 
@@ -280,9 +280,9 @@ javac --add-modules jdk.incubator.vector VectorMultiply.java
 java --add-modules jdk.incubator.vector VectorMultiply
 ~~~
 
-Đảm bảo cả hai lệnh dùng cùng JDK mục tiêu. JDK 26 chứa lần incubator thứ 11; JDK 27 chứa lần thứ 12. Khi nâng cấp, biên dịch lại và kiểm thử trên đúng JDK mới; không mặc định binary hoặc source của incubator module được bảo đảm tương thích giữa các release.
+Ensure both commands use the same target JDK. JDK 26 contains the 11th incubator round; JDK 27 contains the 12th round. When upgrading, recompile and test on the exact new JDK; do not assume binary or source compatibility of an incubator module across releases.
 
-Nếu ứng dụng dùng module system, khai báo dependency trong `module-info.java`:
+If the application uses the module system, declare the dependency in `module-info.java`:
 
 ~~~java
 module com.example.vectorapp {
@@ -290,65 +290,65 @@ module com.example.vectorapp {
 }
 ~~~
 
-Sau đó biên dịch và chạy ứng dụng theo module path. Không cần `--enable-preview` chỉ vì dùng Vector API; `--add-modules` hoặc `requires` là cách bật incubator module.
+Then compile and run the application on the module path. `--enable-preview` is not needed solely for using the Vector API; `--add-modules` or `requires` is how the incubator module is enabled.
 
-Compiler sẽ phát cảnh báo rằng module đang dùng incubator API. Không nên tắt cảnh báo mà không ghi nhận dependency này trong build và tài liệu phát hành.
+The compiler will emit a warning that the module is using an incubating API. Do not suppress the warning without documenting this dependency in the build and release notes.
 
-## 11. Đo hiệu năng đúng cách
+## 11. Measuring performance properly
 
-Một kernel vector có thể nhanh hơn scalar trên CPU hỗ trợ SIMD, nhưng không có tỷ lệ tăng tốc cố định. Hiệu quả phụ thuộc:
+A vector kernel can be faster than scalar on CPUs supporting SIMD, but there is no fixed speedup ratio. Effectiveness depends on:
 
-- Kiến trúc và tập lệnh CPU (ví dụ AVX trên x64, NEON trên AArch64).
-- Vector shape và số lane được chọn.
-- Kích thước dữ liệu, cache locality và băng thông bộ nhớ.
-- Chi phí load/store, alignment, mask và phần đuôi.
-- Khả năng JIT biên dịch kernel thành lệnh vector.
-- Warmup, compilation tier, mức tải nền và cách đo.
+- CPU architecture and instruction sets (e.g., AVX on x64, NEON on AArch64).
+- Chosen vector shape and lane count.
+- Data size, cache locality, and memory bandwidth.
+- Cost of loads/stores, alignment, masks, and tail handling.
+- The JIT's ability to compile the kernel into vector instructions.
+- Warmup, compilation tier, background load, and measurement methodology.
 
-Khi benchmark, hãy so sánh ít nhất:
+When benchmarking, compare at least:
 
-1. Implementation scalar rõ ràng và đúng.
-2. Implementation Vector API dùng `SPECIES_PREFERRED`.
-3. Biến thể mask-tail và loopBound-plus-scalar-tail nếu cả hai phù hợp.
-4. Nhiều kích thước dữ liệu, bao gồm trường hợp nhỏ hơn một vector và dữ liệu lớn hơn cache.
-5. Các JDK và CPU mà ứng dụng sẽ thực sự triển khai.
+1. A clear and correct scalar implementation.
+2. A Vector API implementation using `SPECIES_PREFERRED`.
+3. Both mask-tail and `loopBound`-plus-scalar-tail variants if both are applicable.
+4. Multiple data sizes, including cases smaller than one vector and data larger than cache.
+5. The actual JDKs and CPUs on which the application will be deployed.
 
-Dùng JMH cho microbenchmark thay vì một vòng lặp tự viết bằng `System.nanoTime()`. Có warmup, nhiều fork, dữ liệu đầu vào ổn định và ngăn dead-code elimination. Kiểm tra output để bảo đảm benchmark thực hiện cùng công việc. Không chạy profiler nặng hoặc logging khác nhau giữa baseline và candidate nếu chúng làm sai lệch phép đo.
+Use JMH for microbenchmarks instead of a hand-written loop using `System.nanoTime()`. Include warmup, multiple forks, stable input data, and prevent dead-code elimination. Verify output to ensure the benchmarks perform the same work. Do not run heavy profilers or different logging between the baseline and candidate if they skew measurements.
 
-Một số workload nhỏ có thể chậm hơn do chi phí setup, kiểm tra biên hoặc chuyển dữ liệu. Nếu kernel bị giới hạn bởi memory bandwidth, tăng số phép toán vector không nhất thiết cải thiện throughput. Cũng không giả định JIT auto-vectorization của vòng scalar luôn kém hơn Vector API; benchmark trên JDK hiện hành để xác định lựa chọn tốt hơn.
+Some small workloads may be slower due to setup cost, bounds checks, or data movement. If a kernel is bound by memory bandwidth, increasing the number of vector operations does not necessarily improve throughput. Also do not assume JIT auto-vectorization of a scalar loop is always inferior to the Vector API; benchmark on the current JDK to determine the better choice.
 
-## 12. Khi nào nên dùng và khi nào nên tránh?
+## 12. When to use and when to avoid?
 
-| Tình huống | Khuyến nghị |
+| Situation | Recommendation |
 |---|---|
-| Xử lý mảng số lớn, phép toán lặp lại và lane độc lập | Đáng thử Vector API |
-| Image processing, signal processing, numerical kernels | Có thể phù hợp nếu kernel ánh xạ tốt sang SIMD |
-| Dữ liệu nhỏ, thao tác chỉ chạy vài lần | Giữ code scalar đơn giản cho đến khi benchmark chứng minh cần vector |
-| Workload chủ yếu I/O hoặc truy cập dữ liệu ngẫu nhiên | Vector API thường không giải quyết nút thắt chính |
-| Logic nhiều nhánh phức tạp và phụ thuộc giữa các phần tử | Cần thiết kế lại kernel; không ép vector hóa máy móc |
-| Public library cần API ổn định giữa nhiều JDK | Tránh để kiểu incubator lộ ra public contract |
-| Dự án có thể pin JDK và chấp nhận incubator | Có thể thử nghiệm trong module nội bộ, có scalar fallback |
+| Processing large numeric arrays with repeated operations and independent lanes | Worth trying the Vector API |
+| Image processing, signal processing, numerical kernels | May fit well if the kernel maps cleanly to SIMD |
+| Small data, operations executed only a few times | Keep simple scalar code until benchmarks prove vectors are needed |
+| Primarily I/O-bound workloads or random data access | Vector API usually does not solve the main bottleneck |
+| Logic with complex branching and dependencies between elements | Redesign the kernel; do not force mechanical vectorization |
+| Public libraries needing a stable API across multiple JDKs | Avoid exposing incubator types in the public contract |
+| Projects that can pin the JDK and accept incubator status | Can experiment in an internal module with a scalar fallback |
 
-Nếu dùng Vector API trong sản phẩm thử nghiệm, nên đóng gói nó sau một abstraction nội bộ, giữ implementation scalar làm fallback hoặc baseline correctness, kiểm tra CPU/JDK triển khai và có kế hoạch thay đổi API khi nâng cấp.
+If using the Vector API in experimental production code, encapsulate it behind an internal abstraction, keep a scalar implementation as a fallback or correctness baseline, test on deployment CPUs/JDKs, and plan for API changes during upgrades.
 
-## 13. Checklist trước khi áp dụng
+## 13. Pre-adoption checklist
 
-- [ ] Xác định kernel có đủ dữ liệu và tính độc lập giữa các lane.
-- [ ] Dùng species ưu tiên thay vì giả định vector width.
-- [ ] Xử lý phần đuôi bằng `loopBound()` và scalar loop hoặc mask.
-- [ ] Xác nhận các vector có cùng species trước khi kết hợp.
-- [ ] Kiểm tra kết quả trên dữ liệu biên và so sánh với scalar baseline.
-- [ ] Đo trên CPU/JDK mục tiêu bằng JMH.
-- [ ] Đánh giá floating-point tolerance và integer overflow.
-- [ ] Thêm module `jdk.incubator.vector` trong build/runtime hoặc `requires` trong module descriptor.
-- [ ] Ghi rõ JDK 26 là incubator lần 11, JDK 27 là incubator lần 12.
-- [ ] Không công bố Vector API như một API Java SE final hoặc giả định tương thích dài hạn.
+- [ ] Confirmed the kernel has sufficient data and lane independence.
+- [ ] Used the preferred species rather than assuming vector width.
+- [ ] Handled the tail using `loopBound()` and a scalar loop or a mask.
+- [ ] Verified vectors share the same species before combining them.
+- [ ] Tested results on boundary data and compared against a scalar baseline.
+- [ ] Measured on target CPUs/JDKs using JMH.
+- [ ] Evaluated floating-point tolerance and integer overflow.
+- [ ] Added the `jdk.incubator.vector` module in build/runtime or `requires` in the module descriptor.
+- [ ] Documented clearly that JDK 26 is the 11th incubator and JDK 27 is the 12th incubator.
+- [ ] Did not expose the Vector API as a final Java SE API or assume long-term compatibility.
 
-## Kết luận
+## Conclusion
 
-Vector API cho phép Java biểu đạt phép toán SIMD theo vector, lane, species và mask. JDK 26 tiếp tục API ở incubator lần 11 theo JEP 529; JDK 27 tiếp tục ở lần 12 theo JEP 537. Cả hai đều dùng module `jdk.incubator.vector`, chưa phải API Java SE ổn định và cần được bật bằng `--add-modules` hoặc khai báo `requires` trong module system. Để dùng hiệu quả, hãy chọn `SPECIES_PREFERRED`, xử lý phần đuôi đúng cách, kiểm tra semantics số học và benchmark với scalar baseline trên CPU triển khai thực tế. Giữ API incubator sau một lớp abstraction nội bộ và kiểm tra lại khi nâng cấp JDK.
+The Vector API enables Java to express SIMD operations using vectors, lanes, species, and masks. JDK 26 continues the API at its 11th incubator round under JEP 529; JDK 27 continues at the 12th round under JEP 537. Both use the `jdk.incubator.vector` module, are not yet a stable Java SE API, and must be enabled with `--add-modules` or a `requires` declaration in the module system. To use it effectively, select `SPECIES_PREFERRED`, handle the tail properly, verify arithmetic semantics, and benchmark against a scalar baseline on actual deployment CPUs. Keep the incubator API behind an internal abstraction layer and re-verify when upgrading the JDK.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 529: Vector API (Eleventh Incubator), JDK 26](https://openjdk.org/jeps/529)
 - [JEP 537: Vector API (Twelfth Incubator), JDK 27](https://openjdk.org/jeps/537)

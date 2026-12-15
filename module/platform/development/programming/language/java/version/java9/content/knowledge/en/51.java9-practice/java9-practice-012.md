@@ -1,22 +1,22 @@
-# Kiểm thử locale, XML, JDBC cùng dữ liệu ngoài hợp đồng (Java 17+)
+# Testing Locale, XML, and JDBC with Out-of-Contract Data (Java 17+)
 
-## 1. Mục tiêu: kiểm tra hợp đồng dữ liệu qua nhiều ranh giới
+## 1. Goal: Enforcing Data Contracts Across Multiple Boundaries
 
-Một hệ thống Java có thể nhận đồng thời **mã locale** từ request, **XML** từ đối tác và dữ liệu nghiệp vụ lưu bằng **JDBC**. Lỗi không chỉ xảy ra khi một chuỗi sai cú pháp: dữ liệu có thể **hợp lệ về cú pháp nhưng không thuộc tập mà ứng dụng cam kết hỗ trợ**, hoặc đi qua lớp parsing rồi làm thay đổi trạng thái cơ sở dữ liệu ngoài dự kiến.
+A Java system may simultaneously ingest a **locale tag** from a request, **XML** from an external partner, and business records persisted via **JDBC**. Failures do not stem solely from syntax errors: inputs may be **syntactically valid yet outside the set supported by the application**, or slip past parsing and mutate database state unexpectedly.
 
-Bài thực hành này kiểm tra ba ranh giới liên kết:
+This practice tests three interconnected boundaries:
 
-1. **Locale (BCP 47):** tag phải đúng cú pháp, thuộc danh sách locale được hỗ trợ; không tự rơi về default locale.
-2. **XML (JAXP/DOM):** tài liệu phải well-formed, đúng cấu trúc nghiệp vụ, không tải DTD/entity bên ngoài, không chấp nhận số lượng sai.
-3. **JDBC:** giá trị nghiệp vụ phải đạt điều kiện; câu SQL sử dụng tham số hóa; ràng buộc database bảo vệ cả đường ghi không qua ứng dụng; giao dịch phải rollback khi cả lô không hợp lệ.
+1. **Locale (BCP 47):** tags must be syntactically well-formed and belong to the allowed locale list, never falling back silently to the JVM default locale.
+2. **XML (JAXP/DOM):** documents must be well-formed, match business structure, forbid external DTDs/entities, and reject out-of-range quantities.
+3. **JDBC:** business fields must meet validation rules; SQL must use parameterized queries; database constraints must guard writes bypassing the app; and transactions must roll back when any item in a batch fails.
 
-> **“Dữ liệu ngoài hợp đồng”** ở đây là dữ liệu **không đáp ứng yêu cầu đầu vào đã xác định**, kể cả khi cú pháp của nó tự thân vẫn đúng. Mỗi ranh giới phải có kết quả rõ: chấp nhận + xử lý đúng, từ chối có kiểm soát, hay lỗi cấu hình; không được sửa ngầm dữ liệu rồi giả vờ hợp lệ.
+> **"Out-of-contract data"** here means inputs **violating declared input rules**, even when syntactically valid on their own. Every boundary must yield a clear outcome—accept and process, reject cleanly, or fail configuration—never silently altering invalid input to pretend it is valid.
 
-**Mối liên hệ với Java 9:** Java 9 có các API chuẩn Java SE cần thiết như `Locale.Builder`, JAXP, JDBC và module system. Bài chọn **Java 17+**, **JUnit Jupiter 6** và **H2 2.5** để dùng stack hiện hành; những công cụ kiểm thử là thư viện phụ thuộc, **không được tích hợp sẵn vào JDK**. Không sử dụng API Java đã bị loại bỏ hay phương thức parser không an toàn làm mặc định.
+**Connection to Java 9:** Java 9 includes the standard Java SE APIs needed here, including `Locale.Builder`, JAXP, JDBC, and the module system. This lab selects **Java 17+**, **JUnit Jupiter 6**, and **H2 2.5** as a modern stack; test libraries are external dependencies, **not bundled in the JDK**. Avoid removed Java APIs or unsafe default parser settings.
 
-## 2. Xác định hợp đồng trước khi viết test
+## 2. Defining the Contract Before Writing Tests
 
-Giả sử endpoint nhập một đơn hàng với ba giá trị:
+Suppose an endpoint ingests an order carrying three values:
 
 ```text
 languageTag = "vi-VN"
@@ -24,29 +24,29 @@ xml         = "<order qty=\"3\"/>"
 sku         = "BOOK_17"
 ```
 
-Ứng dụng phải xử lý theo thứ tự **locale → XML → JDBC**, với hợp đồng ví dụ:
+The application processes boundaries in order **locale → XML → JDBC**, governed by this sample contract:
 
-| Ranh giới | Đầu vào được chấp nhận | Ngoài hợp đồng phải từ chối |
+| Boundary | Accepted Input | Out-of-Contract Input to Reject |
 | --- | --- | --- |
-| Locale | Một trong `vi-VN`, `en-US` (không phân biệt chữ hoa/thường của tag BCP 47 nếu parser chuẩn hóa) | `null`, rỗng, `en_US`, tag hợp lệ `xx-ZZ` nhưng không được hỗ trợ, độ dài vượt giới hạn |
-| XML | Đúng một root `<order qty="N"/>`, không namespace, không thuộc tính khác, `N` nguyên từ `1` tới `1000` | Không well-formed, root khác, phần tử con, số âm/zero/vượt giới hạn, XML có `DOCTYPE` và external entity |
-| JDBC | `sku` khớp `[A-Z0-9_-]{1,20}`, quantity trong `[1,1000]` | SKU/quantity sai điều kiện, vi phạm `NOT NULL`/`UNIQUE`/`CHECK`; SQL injection không được sửa cú pháp truy vấn |
-| Batch | Mọi bản ghi trong một giao dịch phải hợp lệ thì mới `commit` | Nếu một bản ghi sai, `rollback` toàn bộ lô; không để lại bản ghi nửa chừng |
+| Locale | Either `vi-VN` or `en-US` (case-insensitive BCP 47 tag normalized by parser) | `null`, blank, `en_US`, syntactically valid `xx-ZZ` outside supported list, overlong tags |
+| XML | Single root `<order qty="N"/>`, no namespace, no other attributes, integer `N` in `1..1000` | Malformed XML, wrong root, child elements, zero/negative/out-of-range quantity, XML with `DOCTYPE` or external entities |
+| JDBC | `sku` matching `[A-Z0-9_-]{1,20}`, quantity in `[1,1000]` | Invalid SKU/quantity, `NOT NULL`/`UNIQUE`/`CHECK` violations; SQL injection must never alter query syntax |
+| Batch | All records in a transaction must be valid before `commit` | If any record fails, `rollback` the whole batch leaving zero partial writes |
 
-Các con số/locale trong bảng là **giả định nghiệp vụ dành cho bài tập**, không phải giới hạn mặc định của Java hay của chuẩn XML/JDBC. Khi áp dụng thực tế, đổi đúng theo tài liệu API, schema, quy định dữ liệu và chính sách tổ chức; tránh dùng một whitelist mẫu cho tất cả sản phẩm.
+Numbers and locales in this table are **sample domain rules for this exercise**, not built-in limits of Java, XML, or JDBC. In real projects, align rules with your API specifications, schemas, data regulations, and organizational policies rather than copying a sample allowlist verbatim.
 
-### Bốn tầng xác minh
+### Four verification layers
 
-- **Unit/contract test:** kiểm tra parsing, validation, normalization và thông báo lỗi trong lớp ứng dụng.
-- **Security negative test:** đưa payload đối nghịch như XXE và chuỗi SQL injection, xác nhận bị từ chối hoặc được xử lý như dữ liệu.
-- **Integration test:** sử dụng JDBC driver và database thật trong test, kiểm tra constraint, transaction, rollback và đường nhập liên kết.
-- **Environment/compatibility test:** chạy thêm với DB engine/driver giống production, JDK được hỗ trợ, locale/encoding và JAXP provider của môi trường triển khai. H2 chỉ là một bước kiểm thử tích hợp, không chứng minh tính tương thích với PostgreSQL, MySQL hoặc Oracle.
+- **Unit/contract tests:** verify parsing, validation, normalization, and error signaling in application code.
+- **Security negative tests:** inject hostile payloads like XXE and SQL injection, verifying they are rejected or treated strictly as literal data.
+- **Integration tests:** use a real JDBC driver and test database to verify constraints, transactions, rollbacks, and end-to-end ingestion.
+- **Environment/compatibility tests:** verify against your production DB engine/driver, supported JDKs, OS locale/encoding, and deployment JAXP provider. H2 is one integration-testing step, not proof of compatibility with PostgreSQL, MySQL, or Oracle.
 
-## 3. Kiểm thử locale: cú pháp BCP 47 khác với “được hỗ trợ”
+## 3. Testing Locales: BCP 47 Syntax vs. "Supported"
 
-### 3.1. Nên parse nghiêm ngặt khi kiểm tra hợp đồng
+### 3.1. Parse strictly when enforcing a contract
 
-API `Locale.forLanguageTag(String)` hữu ích để đọc BCP 47 nhưng **có tính lenient**: phần không hợp lệ và các phần theo sau có thể bị bỏ qua. Với đầu vào mà hệ thống yêu cầu **phải đúng cú pháp**, dùng:
+`Locale.forLanguageTag(String)` is convenient for parsing BCP 47 tags, yet **is lenient**: invalid subtags and anything trailing them may be silently dropped. Whenever inputs **must obey exact syntax**, use:
 
 ```java
 Locale locale = new Locale.Builder()
@@ -54,37 +54,37 @@ Locale locale = new Locale.Builder()
     .build();
 ```
 
-`Locale.Builder.setLanguageTag` kiểm tra cú pháp và ném `IllformedLocaleException` khi tag không well-formed. Đừng quên kiểm tra rỗng/`null` riêng vì builder có thể xử lý chuỗi rỗng như thao tác reset; parser đúng cú pháp **chưa chứng minh locale là một lựa chọn được ứng dụng hỗ trợ**.
+`Locale.Builder.setLanguageTag` validates syntax and throws `IllformedLocaleException` on malformed tags. Check blank/`null` separately since the builder treats an empty string as a reset; also remember that **syntactic validity never proves an application supports that locale**.
 
-Ví dụ:
+Examples:
 
-| Tag | Cú pháp | Chính sách hai locale của bài | Kỳ vọng |
+| Tag | Syntax | Two-Locale Policy in Lab | Expected Outcome |
 | --- | --- | --- | --- |
-| `vi-VN` | Hợp lệ | Có | Nhận |
-| `en-us` | Hợp lệ, chuẩn hóa thành `en-US` | Có | Nhận |
-| `en_US` | Không đúng dạng BCP 47 yêu cầu | Không | `IllformedLocaleException` |
-| `xx-ZZ` | Có thể hợp lệ về cú pháp | Không | `IllegalArgumentException` do whitelist |
-| `""`, `null` | Không đáp ứng hợp đồng | Không | `IllegalArgumentException` có kiểm soát |
+| `vi-VN` | Valid | Yes | Accepted |
+| `en-us` | Valid, canonicalized to `en-US` | Yes | Accepted |
+| `en_US` | Violates required BCP 47 hyphen syntax | No | `IllformedLocaleException` |
+| `xx-ZZ` | Syntactically valid | No | `IllegalArgumentException` from allowlist |
+| `""`, `null` | Violates contract | No | Controlled `IllegalArgumentException` |
 
-**Không kiểm thử “Locale.VIETNAM luôn có mặt” bằng cách so một mảng `Locale.getAvailableLocales()` cố định.** Dữ liệu CLDR, bản JDK và provider có thể thay đổi. Nếu nghiệp vụ cần định dạng số/ngày, dùng `NumberFormat`, `DateTimeFormatter` với locale xác định rồi kiểm tra bất biến có ý nghĩa; đừng mặc định dấu phân cách luôn giống nhau giữa mọi bản CLDR.
+**Never test "Locale.VIETNAM is always available" by asserting against a hardcoded `Locale.getAvailableLocales()` snapshot.** CLDR data, JDK releases, and locale providers evolve over time. For number/date formatting, pass an explicit `Locale` to `NumberFormat` or `DateTimeFormatter` and assert meaningful invariants rather than assuming identical separators across every CLDR version.
 
-### 3.2. Không dùng default locale toàn JVM cho test song song
+### 3.2. Avoid JVM-wide default locales in parallel tests
 
-`Locale.setDefault(...)` tác động đến trạng thái toàn process, có thể khiến test nhiễu nhau. Ưu tiên truyền đối tượng `Locale` vào formatter hoặc service. Khi buộc phải kiểm thử default locale, phải lưu/khôi phục trong `try/finally`, tránh chạy song song với các test khác tác động locale. Mục tiêu là **test độc lập với cấu hình vùng của máy CI**.
+`Locale.setDefault(...)` mutates process-wide state, causing tests running concurrently to interfere with one another. Always pass `Locale` explicitly into formatters and services. When testing default-locale behavior is unavoidable, save and restore it inside `try/finally` and isolate those tests from parallel execution so **tests never depend on CI machine regional settings**.
 
-## 4. Kiểm thử XML: phân biệt cú pháp, schema và an toàn parser
+## 4. Testing XML: Separating Syntax, Schema, and Parser Safety
 
-Một XML có thể well-formed nhưng vẫn sai hợp đồng:
+Well-formed XML can still violate a contract:
 
 ```xml
 <order qty="0"/>
 ```
 
-XML trên đúng cú pháp, nhưng `qty=0` không đáp ứng miền giá trị `1..1000`. Ngược lại, XML thiếu thẻ đóng không well-formed. Đặc biệt, XML chứa `DOCTYPE`/external entity có thể gây **XXE, truy cập file, SSRF hoặc denial-of-service** nếu parser bị cấu hình sai.
+This XML is well-formed, yet `qty=0` violates `1..1000`. Conversely, an unclosed tag is not well-formed. Worse, XML containing `DOCTYPE`/external entities can enable **XXE, local file disclosure, SSRF, or denial of service** if the parser isn't hardened.
 
-### 4.1. Cấu hình DOM fail closed
+### 4.1. Fail-closed DOM configuration
 
-Với JAXP hiện hành, bài thực hành đặt đồng thời:
+With modern JAXP, this practice enables all of the following together:
 
 ```java
 DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
@@ -100,71 +100,71 @@ f.setXIncludeAware(false);
 f.setExpandEntityReferences(false);
 ```
 
-Phần lớn cấu hình trên là API chuẩn, còn feature URI `disallow-doctype-decl` phụ thuộc khả năng parser nhưng được JAXP JDK hiện đại khuyến nghị. **Nếu provider không nhận thuộc tính/feature bảo vệ, phải thất bại ngay khi khởi tạo**, không bắt lỗi rồi tiếp tục với parser không an toàn. `FEATURE_SECURE_PROCESSING` giúp giới hạn tài nguyên nhưng **không phải giải pháp XXE duy nhất**; `setExpandEntityReferences(false)` không thay thế quyền truy cập tài nguyên bên ngoài hay lệnh cấm DTD.
+Most settings above are standard JAXP APIs, while `disallow-doctype-decl` depends on parser support and is recommended by modern JDK JAXP guidance. **If a provider rejects a security feature or attribute, fail immediately at setup** rather than catching and falling back to an insecure parser. `FEATURE_SECURE_PROCESSING` enforces resource limits, yet **is not a complete XXE defense alone**, and `setExpandEntityReferences(false)` does not replace disabling external resource access or prohibiting DTDs.
 
-**Lưu ý về giới hạn kích thước:** bài demo hạn chế số ký tự trong `String` trước khi parse; với XML nhận từ HTTP/file, **phải giới hạn byte trước khi đọc hết vào RAM**, ngoài timeout và giới hạn cấu trúc/nesting. Không cho phép payload quá lớn chỉ vì nó là XML well-formed.
+**Size-limit note:** this demo caps `String` length before parsing; for XML arriving over HTTP or files, **cap byte length before buffering into memory**, alongside timeouts and nesting/entity limits. Never allow unbounded payloads merely because they are well-formed XML.
 
-### 4.2. Ma trận XML nên kiểm thử
+### 4.2. XML test matrix
 
-| Trường hợp | Input mẫu | Kết quả |
+| Case | Sample Input | Outcome |
 | --- | --- | --- |
-| Happy path | `<order qty="3"/>` | Parse thành quantity 3 |
-| Thiếu thuộc tính bắt buộc | `<order/>` | Từ chối |
-| Sai miền giá trị | `<order qty="0"/>`, `<order qty="1001"/>` | Từ chối |
-| Sai kiểu | `<order qty="abc"/>` | Từ chối |
-| Thừa trường | `<order qty="2" discount="5"/>` | Từ chối theo contract strict |
-| Thừa phần tử | `<order qty="2"><extra/></order>` | Từ chối |
-| Sai root/namespace | `<request qty="2"/>`, root có namespace khác | Từ chối |
-| Sai cấu trúc XML | `<order qty="1">` thiếu thẻ đóng | Ném `SAXException` |
-| DOCTYPE/XXE | `<!DOCTYPE order [... ENTITY ...]>` | Ném `SAXException` **trước khi đọc tài nguyên ngoài** |
-| Null/rỗng/vượt giới hạn | `null`, `""`, String dài | Từ chối ở ranh giới input |
+| Happy path | `<order qty="3"/>` | Parses quantity `3` |
+| Missing required attribute | `<order/>` | Rejected |
+| Out-of-range value | `<order qty="0"/>`, `<order qty="1001"/>` | Rejected |
+| Wrong type | `<order qty="abc"/>` | Rejected |
+| Unexpected attribute | `<order qty="2" discount="5"/>` | Rejected under strict contract |
+| Unexpected child element | `<order qty="2"><extra/></order>` | Rejected |
+| Wrong root/namespace | `<request qty="2"/>`, root with namespace | Rejected |
+| Malformed XML | `<order qty="1">` unclosed tag | Throws `SAXException` |
+| DOCTYPE / XXE | `<!DOCTYPE order [... ENTITY ...]>` | Throws `SAXException` **before accessing external resources** |
+| Null/blank/oversized | `null`, `""`, overlong string | Rejected at input boundary |
 
-**Well-formed XML ≠ XML hợp schema ≠ XML an toàn.** Nếu sản phẩm dùng XSD, phải bổ sung schema validation bằng `SchemaFactory`/`Validator` với ràng buộc external access và catalog/resolver đã kiểm chứng. Demo dùng kiểm tra cấu trúc cực nhỏ để dễ hiểu, **không giả làm XSD validator tổng quát**.
+**Well-formed XML ≠ schema-valid XML ≠ safe XML.** When products use XSDs, add `SchemaFactory`/`Validator` validation configured with external-access restrictions and vetted catalogs/resolvers. This demo performs minimal structural checks for clarity and **does not pretend to be a full XSD validator**.
 
-## 5. Kiểm thử JDBC: cả service lẫn database đều bảo vệ dữ liệu
+## 5. Testing JDBC: Both Service and Database Protect Data
 
-Không chỉ kiểm thử rằng `INSERT` thành công. Cần ba lớp bảo vệ:
+Do not test only that `INSERT` succeeds. Verify three defense layers:
 
-1. **Validation trước JDBC:** từ chối dữ liệu ngoài miền nghiệp vụ (`sku` sai quy tắc, `qty` không hợp lệ) trước khi gọi SQL.
-2. **PreparedStatement:** giá trị đưa vào bằng `?` và `setString`/`setInt` để dữ liệu người dùng **không trở thành SQL syntax**.
-3. **Database constraint:** `PRIMARY KEY`/`UNIQUE`/`NOT NULL`/`CHECK` phải chặn các đường ghi bỏ qua lớp service, race condition và bug.
+1. **Pre-JDBC validation:** reject domain-invalid data (malformed `sku`, invalid `qty`) before issuing SQL.
+2. **`PreparedStatement`:** bind values via `?` and `setString`/`setInt` so user input **never becomes SQL syntax**.
+3. **Database constraints:** `PRIMARY KEY`/`UNIQUE`/`NOT NULL`/`CHECK` catch writes bypassing the service layer, races, and application bugs.
 
-### 5.1. SQL injection cần kiểm tra đúng đối tượng
+### 5.1. Testing SQL injection accurately
 
-**Sai** vì nối giá trị vào SQL:
+**Wrong** (concatenating values into SQL):
 
 ```java
 String sql = "SELECT qty FROM orders WHERE sku = '" + userSku + "'";
 ```
 
-**Đúng** vì bind tham số:
+**Right** (parameterized binding):
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
         "SELECT qty FROM orders WHERE sku = ?")) {
     ps.setString(1, userSku);
     try (ResultSet rs = ps.executeQuery()) {
-        // Xử lý kết quả
+        // Process rows
     }
 }
 ```
 
-Một chuỗi như `A1' OR '1'='1` phải được coi là **giá trị nguyên văn của một tham số**. Truy vấn không được trả dữ liệu của `A1` chỉ vì chuỗi đầu vào cố tạo điều kiện SQL. Tuy nhiên, `PreparedStatement` không tự bảo vệ **tên bảng, tên cột, ORDER BY hoặc toàn bộ câu SQL dựng từ input**: những thành phần cấu trúc phải dùng allowlist và câu lệnh cố định.
+A string like `A1' OR '1'='1` must be treated as a **literal parameter value**. Querying it must never return row `A1`'s quantity merely because the string contains SQL operators. Remember also that `PreparedStatement` does **not** parameterize **table names, column names, `ORDER BY` clauses, or dynamically built SQL keywords**: structural parts must come from allowlists and fixed SQL templates.
 
-### 5.2. Test transaction phải kiểm tra cả trạng thái sau lỗi
+### 5.2. Transaction tests must inspect state after failure
 
-Khi một lô có ba bản ghi, bản ghi thứ hai vi phạm hợp đồng thì test phải xác minh:
+When a batch contains multiple records and the second violates a contract, tests must prove:
 
-- Dòng thứ nhất **chưa trở thành dữ liệu bền vững** nếu giao dịch bị rollback.
-- Không có dữ liệu bị ghi một phần khi test ném ngoại lệ.
-- `setAutoCommit(false)` được đặt đúng trước khi thực hiện cả lô; `rollback()` chạy khi bất kỳ bước nào thất bại; `commit()` chỉ chạy sau khi mọi bước hoàn tất.
-- Test không phụ thuộc DB test khác đã ghi dữ liệu trước đó.
+- The first row **was not persisted** once the transaction rolled back.
+- No partial data remains after the exception.
+- `setAutoCommit(false)` ran before the batch; `rollback()` ran on failure; and `commit()` runs only when all steps succeed.
+- Tests are isolated from leftover rows written by earlier tests.
 
-Demo sử dụng **H2 in-memory** do driver JDBC riêng cung cấp; H2 giúp kiểm tra đường đi SQL, binding, schema và transaction một cách nhanh. Để chứng minh các hành vi đặc thù của một sản phẩm DB, chạy thêm suite trên DB/version/driver production (ví dụ qua container được quản lý đúng).
+Our demo uses **in-memory H2** via its JDBC driver for fast feedback on SQL binding, schema constraints, and transactions. To validate dialect-specific behavior, run an additional suite against your production DB engine, version, and driver (e.g., via managed test containers).
 
-## 6. Dự án test Java 17+ dùng Maven, JUnit Jupiter và H2 hiện hành
+## 6. Java 17+ Test Project Using Maven, JUnit Jupiter, and H2
 
-Bộ ví dụ hoàn chỉnh gồm **3 file**:
+Complete project layout (**3 files**):
 
 ```text
 contract-tests/
@@ -174,7 +174,7 @@ contract-tests/
     └── test/java/demo/BoundaryContractsTest.java
 ```
 
-Yêu cầu máy: **JDK 17+**, **Maven 3.9+** và quyền tải dependency từ kho tin cậy. Các phiên bản phụ thuộc minh họa được chốt để có thể tái lập: **JUnit Jupiter 6.1.3** (yêu cầu Java 17+), **H2 2.5.252**, **Maven Compiler Plugin 3.16.0**, **Surefire 3.6.1**. Khi áp dụng vào dự án thực tế, cập nhật theo policy dependency của tổ chức và chạy lại bộ test; tránh dùng dependency `LATEST`/`RELEASE` không có khả năng tái lập.
+Prerequisites: **JDK 17+**, **Maven 3.9+**, and access to a trusted artifact repository. Versions are pinned for reproducibility: **JUnit Jupiter 6.1.3** (requires Java 17+), **H2 2.5.252**, **Maven Compiler Plugin 3.16.0**, and **Surefire 3.6.1**. In real projects, align versions with your organization's dependency policy and re-run tests; avoid non-reproducible `LATEST`/`RELEASE` versions.
 
 **`pom.xml`:**
 
@@ -226,11 +226,11 @@ Yêu cầu máy: **JDK 17+**, **Maven 3.9+** và quyền tải dependency từ k
 </project>
 ```
 
-H2 có scope `test` vì **`BoundaryContracts` chỉ sử dụng giao diện `java.sql` chuẩn**: main source không import class `org.h2.*`. Driver H2 được nạp thông qua classpath service của JDBC khi chạy test. Đây cũng là nguyên tắc phù hợp với chương trình chính dùng driver khác trong production.
+H2 is scoped to `test` because **`BoundaryContracts` relies strictly on standard `java.sql` interfaces**: main sources never import `org.h2.*`. H2's driver loads via JDBC service discovery on the test classpath, matching production code that swaps in another JDBC driver.
 
-## 7. Mã ứng dụng: `src/main/java/demo/BoundaryContracts.java`
+## 7. Application Code: `src/main/java/demo/BoundaryContracts.java`
 
-Đây là **lớp thư viện hoàn chỉnh**, không có `main()` riêng: test JUnit bên dưới gọi trực tiếp các phương thức. Nó không cần JUnit/H2 khi biên dịch mã nguồn chính.
+This is a **complete library class** without a `main()` method; the JUnit tests below call its methods directly. Compiling main sources requires neither JUnit nor H2.
 
 ```java
 package demo;
@@ -259,13 +259,13 @@ public final class BoundaryContracts {
 
     private BoundaryContracts() {}
 
-    // Hợp đồng: tag đúng cú pháp BCP 47, không rỗng,
-    // nằm trong hai locale mà sản phẩm đã cho phép.
+    // Contract: valid BCP 47 syntax, non-blank,
+    // and one of the two locales permitted by the product.
     public static Locale requireLocale(String languageTag) {
         if (languageTag == null || languageTag.isBlank()
                 || languageTag.length() > 64) {
             throw new IllegalArgumentException(
-                "Locale thiếu hoặc quá dài");
+                "Missing or overlong locale");
         }
         Locale locale = new Locale.Builder()
             .setLanguageTag(languageTag)
@@ -273,17 +273,17 @@ public final class BoundaryContracts {
 
         if (!SUPPORTED_LANGUAGES.contains(locale.toLanguageTag())) {
             throw new IllegalArgumentException(
-                "Locale không được hỗ trợ: " + languageTag);
+                "Unsupported locale: " + languageTag);
         }
         return locale;
     }
 
-    // Hợp đồng XML cực nhỏ: <order qty="N"/> và 1 <= N <= 1000.
-    // Không chấp nhận DTD, namespace, phần tử con hay attr thừa.
+    // Minimal XML contract: <order qty="N"/> with 1 <= N <= 1000.
+    // Rejects DTDs, namespaces, child elements, and extra attributes.
     public static int quantityFromXml(String xml) throws Exception {
         if (xml == null || xml.isBlank() || xml.length() > 4096) {
             throw new IllegalArgumentException(
-                "XML rỗng hoặc quá dài");
+                "Blank or overlong XML");
         }
 
         DocumentBuilderFactory factory =
@@ -325,7 +325,7 @@ public final class BoundaryContracts {
                 || order.getAttributes().getLength() != 1
                 || order.hasChildNodes()) {
             throw new IllegalArgumentException(
-                "XML không đúng cấu trúc order");
+                "XML does not match order structure");
         }
 
         int quantity;
@@ -333,11 +333,11 @@ public final class BoundaryContracts {
             quantity = Integer.parseInt(order.getAttribute("qty"));
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException(
-                "qty không phải số nguyên", ex);
+                "qty is not an integer", ex);
         }
         if (quantity < 1 || quantity > 1000) {
             throw new IllegalArgumentException(
-                "qty nằm ngoài [1,1000]");
+                "qty outside [1,1000]");
         }
         return quantity;
     }
@@ -358,10 +358,10 @@ public final class BoundaryContracts {
                                    String sku,
                                    int quantity) throws SQLException {
         if (sku == null || !sku.matches("[A-Z0-9_-]{1,20}")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (quantity < 1 || quantity > 1000) {
-            throw new IllegalArgumentException("qty không hợp lệ");
+            throw new IllegalArgumentException("Invalid qty");
         }
 
         try (PreparedStatement statement =
@@ -395,7 +395,7 @@ public final class BoundaryContracts {
         }
     }
 
-    // Đường đi tích hợp duy nhất: locale -> XML -> JDBC.
+    // Single integrated path: locale -> XML -> JDBC.
     public static void ingest(Connection connection,
                               String languageTag,
                               String xml,
@@ -407,18 +407,18 @@ public final class BoundaryContracts {
 }
 ```
 
-### Vì sao thiết kế này có thể kiểm thử độc lập?
+### Why is this design independently testable?
 
-- `requireLocale` không đọc `Locale.getDefault()`: test không phụ thuộc hệ điều hành.
-- `quantityFromXml` cấu hình an toàn **trước khi parse**; mỗi lời gọi có builder riêng để tránh chia sẻ `DocumentBuilder` không an toàn giữa thread.
-- `insertOrder` dùng `PreparedStatement`; database vẫn có constraint cho trường hợp validation bị bypass.
-- `ingest` chỉ ghép các ranh giới; quyết định `commit/rollback` thuộc **đơn vị giao dịch của bên gọi**, giúp test batch rõ ràng.
-- H2 chỉ xuất hiện ở classpath test; code chính có thể dùng `Connection` từ một driver JDBC khác.
-- Với dữ liệu XML nhận từ mạng, cần thêm giới hạn byte trước khi biến thành `String`, cùng giới hạn depth/time phù hợp; ví dụ chỉ minh họa contract của một record kích thước nhỏ.
+- `requireLocale` never reads `Locale.getDefault()`, keeping tests OS-independent.
+- `quantityFromXml` configures parser defenses **before parsing**, allocating a fresh `DocumentBuilder` per call to avoid unsafe cross-thread sharing.
+- `insertOrder` uses `PreparedStatement`, while the schema enforces constraints if validation is ever bypassed.
+- `ingest` composes the boundaries while leaving `commit`/`rollback` to **the caller's transaction boundary**, making batch tests straightforward.
+- H2 appears only on the test classpath; production code works with any standard JDBC `Connection`.
+- For network-sourced XML, enforce byte limits before reading into a `String`, plus depth and time limits; this sample demonstrates a small single-record contract.
 
-## 8. Mã kiểm thử: `src/test/java/demo/BoundaryContractsTest.java`
+## 8. Test Code: `src/test/java/demo/BoundaryContractsTest.java`
 
-Dùng các assertion hiện hành của **JUnit Jupiter**, tạo **H2 database mới cho mỗi test** (URL `jdbc:h2:mem:` không có tên tạo database trong bộ nhớ riêng cho kết nối) và sử dụng try-with-resources để tự đóng `Connection`/`Statement`/`ResultSet`.
+Uses modern **JUnit Jupiter** assertions, creates a **fresh H2 database per test** (unnamed `jdbc:h2:mem:` gives each connection a private in-memory database), and closes `Connection`/`Statement`/`ResultSet` with `try-with-resources`.
 
 ```java
 package demo;
@@ -545,7 +545,7 @@ public class BoundaryContractsTest {
                  connection.prepareStatement(
                      "INSERT INTO orders (sku, qty) VALUES (?, ?)")) {
             statement.setString(1, "VALID");
-            statement.setInt(2, 0); // Bypass validation để thử CHECK.
+            statement.setInt(2, 0); // Bypass validation to test CHECK constraint.
             assertThrows(SQLException.class,
                 () -> statement.executeUpdate());
             assertEquals(0, BoundaryContracts.countOrders(connection));
@@ -625,117 +625,117 @@ public class BoundaryContractsTest {
 }
 ```
 
-**Số test:** 17 phương thức `@Test`, phân thành Locale (4), XML (4), JDBC (5), tích hợp/rollback liên miền (4). Đối với case `integrationRejectsXmlWithoutWrite`, XML bị từ chối ở kiểm tra nghiệp vụ **trước khi SQL được thực thi**. Test `jdbcConstraintRejectsDirectInvalidWrite` cố ý bỏ qua validation của service để kiểm tra database có phòng thủ độc lập.
+**Test count:** 17 `@Test` methods covering Locale (4), XML (4), JDBC (5), and cross-boundary integration/rollback (4). In `integrationRejectsXmlWithoutWrite`, invalid XML is rejected during domain validation **before any SQL runs**. `jdbcConstraintRejectsDirectInvalidWrite` intentionally bypasses service validation to prove the database defends its schema independently.
 
-## 9. Chạy suite và đọc kết quả
+## 9. Running the Suite and Reading Results
 
-Từ thư mục có `pom.xml`:
+From the folder containing `pom.xml`:
 
 ```bash
 mvn -B test
 ```
 
-**Kỳ vọng khi chạy trên JDK 17+ có Maven và tải được dependency:**
+**Expected summary on JDK 17+ with Maven and dependencies available:**
 
 ```text
 Tests run: 17, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là **các dòng kết quả cần kiểm chứng** của Maven/Surefire, không phải toàn bộ stdout (tên class, thời gian, tiến độ tải artifact và cách trình bày có thể khác). Nếu thất bại do không lấy được dependency hoặc JVM khác Java 17+, đó là **lỗi môi trường trước test**, không phải bằng chứng logic validation sai.
+These are the **summary lines to verify** from Maven/Surefire, not the entire stdout (class names, timings, download logs, and formatting vary). Failing because dependencies cannot be fetched or the JVM is older than Java 17 is a **pre-test environment failure**, not a validation bug.
 
-Muốn chạy duy nhất một test class:
+To run a single test class:
 
 ```bash
 mvn -B -Dtest=BoundaryContractsTest test
 ```
 
-Khi một `@Test` thất bại, Surefire trả mã lỗi nonzero; xem báo cáo trong `target/surefire-reports` và thông tin `AssertionFailedError`/`SQLException`/`SAXException` tương ứng. Trong CI phải coi mã lỗi của lệnh Maven là quyết định pass/fail. Không chỉ tìm chuỗi `BUILD SUCCESS` trong log mà bỏ qua trạng thái tiến trình.
+When a `@Test` fails, Surefire exits non-zero; inspect `target/surefire-reports` for `AssertionFailedError`, `SQLException`, or `SAXException` details. In CI, always use the Maven exit status as the pass/fail gate rather than merely grepping logs for `BUILD SUCCESS`.
 
-### Các giới hạn của ví dụ có chủ đích
+### Intentional scope limitations of this example
 
-- H2 là **DB kiểm thử tích hợp**, không phải bản sao ngữ nghĩa của production DB. Khả năng tương thích SQL, kiểu dữ liệu, isolation và xử lý khóa cần được thử thêm trên engine thực tế.
-- Không giả mạo mock database để chứng minh `CHECK`: test thực thi SQL qua JDBC driver.
-- `quantityFromXml` giới hạn một chuỗi nhỏ, không thay thế giới hạn body HTTP streaming; trong sản phẩm cần cài đặt hạn mức byte/tài nguyên từ đầu nguồn.
-- Demo kiểm tra mỗi bản ghi bằng ba ranh giới tuần tự. Một ứng dụng có thể thêm auth, schema validation, mapping phiên bản hợp đồng, idempotency và retry an toàn, nhưng các yêu cầu đó phải có test riêng.
-- Mặc dù test dùng `jdbc:h2:mem:`, mỗi connection của bài tập là một DB riêng. Không dùng một database có tên cố định chia sẻ giữa nhiều test song song nếu không có isolation/cleanup chắc chắn.
-- Nếu CI có nhà cung cấp JAXP khác hoặc cấu hình đặc biệt, test cấu hình bảo mật XML có thể thất bại ngay tại `setFeature`: **đó là tín hiệu quan trọng**, không được tắt kiểm tra chỉ để test xanh.
+- H2 is an **integration-test database**, not a semantic clone of production RDBMS engines. SQL dialects, types, isolation levels, and locking must still be tested against the target engine.
+- Never mock the database to test a `CHECK` constraint: execute real SQL through a JDBC driver.
+- `quantityFromXml` bounds a small string, which does not replace HTTP streaming body limits; enforce byte/resource caps upstream in production.
+- The demo tests one record through three sequential boundaries; real services also test authentication, schema evolution, contract versioning, idempotency, and safe retries.
+- Using unnamed `jdbc:h2:mem:` gives each connection its own isolated database. Never share a single named in-memory DB across parallel tests without strict isolation/cleanup.
+- If CI uses a different JAXP provider or custom configuration, parser-hardening calls like `setFeature` may fail immediately: **that is an essential safety signal**, never disable checks to force tests green.
 
-## 10. Chiến lược kiểm thử dữ liệu ngoài hợp đồng có hệ thống
+## 10. Systematic Strategy for Testing Out-of-Contract Data
 
-Một bài kiểm thử tốt không chỉ chứa vài ví dụ lỗi. Nên phân hoạch dữ liệu theo **equivalence classes** và **boundary values**:
+Strong test suites go beyond a handful of ad-hoc error cases by partitioning inputs into **equivalence classes** and **boundary values**:
 
-| Thuộc tính | Hợp lệ | Không hợp lệ gần biên | Không hợp lệ đối nghịch |
+| Attribute | Valid | Invalid Near Boundary | Adversarial Invalid |
 | --- | --- | --- | --- |
-| Locale syntax | `vi-VN`, `en-US` | `""`, `en_US`, tag quá dài | Tag malformed có dấu phân cách dư; dữ liệu không phải BCP 47 |
-| Locale policy | Locale trong whitelist | Tag well-formed nhưng ngoài whitelist | Tag có extension lạ làm thay đổi cách xử lý |
-| XML structure | Đúng root/attr | Thiếu attr, thừa node/attr, giá trị 0/1001 | DOCTYPE, external entity, recursive expansion |
-| XML parser resources | Tài liệu nhỏ | Nhiều cấp node, input vượt byte limit | Billion-laughs, file/URL entity |
-| JDBC SKU | `BOOK_17` | `null`, ký tự nhỏ, hơn 20 ký tự | `' OR 1=1 --` trong tham số |
-| JDBC quantity | 1, 1000 | 0, 1001, số âm | Bypass service để kích hoạt `CHECK` |
-| Persistence | Một giao dịch commit đủ | Không có dữ liệu khi validation fail | Một bản ghi fail sau bản ghi đầu, phải rollback |
-| Concurrency | Test độc lập DB/schema | Chạy lặp nhiều lần | Hai worker sửa cùng một row, racing unique constraint |
+| Locale syntax | `vi-VN`, `en-US` | `""`, `en_US`, overlong tag | Malformed tags with extra separators; non-BCP 47 text |
+| Locale policy | Locale on allowlist | Well-formed tag outside allowlist | Tags with unusual extensions altering downstream behavior |
+| XML structure | Exact root/attr | Missing attr, extra node/attr, `0`/`1001` | `DOCTYPE`, external entities, recursive expansion |
+| XML parser resources | Small document | Deeply nested nodes, oversized input | Billion-laughs, file/URL entity injection |
+| JDBC SKU | `BOOK_17` | `null`, lowercase chars, >20 chars | `' OR 1=1 --` passed as parameter |
+| JDBC quantity | `1`, `1000` | `0`, `1001`, negative integers | Service bypass attempting to violate `CHECK` |
+| Persistence | Full valid transaction commits | Zero rows written on validation failure | Second item fails after first write, forcing full rollback |
+| Concurrency | Isolated DB/schema per test | Repeated test runs | Two workers updating same row, racing unique constraints |
 
-### Test đủ lớp nhưng không trùng trách nhiệm
+### Cover all layers without muddying responsibilities
 
-- **Validation** trả `IllegalArgumentException`/`IllformedLocaleException` cho dữ liệu sai; kiểm tra lỗi được truyền tới API boundary dưới mã lỗi ứng dụng phù hợp (thường lỗi 4xx), không rò stack trace nội bộ.
-- **Parser** ném `SAXException`/`SAXParseException` cho XML sai cú pháp hoặc bị cấm; ứng dụng cần map thành lỗi client khi đó là input không hợp đồng, trong khi parser config unsupported thường là lỗi cấu hình server.
-- **JDBC** ném `SQLException` khi DB từ chối dữ liệu/không khả dụng; không giả định mọi vendor trả cùng SQLState hay câu chữ thông báo.
-- **Giao dịch** phải dùng `rollback` khi có lỗi sau một hoặc nhiều lần ghi. Với hệ phân tán/queue/event, cơ chế rollback JDBC không thể tự rollback hành động đã gửi tới một hệ thống khác; cần thiết kế outbox/idempotency hoặc cơ chế nhất quán khác.
+- **Validation** throws `IllegalArgumentException`/`IllformedLocaleException` on bad inputs; test that API boundaries translate these into appropriate client errors (typically 4xx) without leaking internal stack traces.
+- **Parsers** throw `SAXException`/`SAXParseException` on malformed or forbidden XML; map client input rejections to client errors, whereas unsupported security features indicate server misconfiguration.
+- **JDBC** throws `SQLException` on database rejections or unavailability; avoid assuming identical `SQLState` codes or error wording across vendors.
+- **Transactions** must `rollback` on any failure after prior writes. In distributed systems with queues or external calls, JDBC rollback cannot undo external side effects—use outbox patterns, idempotency keys, or compensating workflows.
 
-Nên dùng assertion dựa trên **hành vi bất biến**: số hàng, giá trị đọc lại, loại lỗi và kết quả không có side effect. Hạn chế dựa vào **thông báo exception nguyên văn** do JDK, driver hoặc parser cung cấp vì thay đổi theo phiên bản và locale.
+Prefer assertions checking **structural invariants**: row counts, persisted values read back, exception types, and absence of side effects. Avoid asserting **verbatim exception messages** from JDKs, drivers, or XML parsers, which change across versions and locales.
 
-### Fuzz/property-based test và dữ liệu ngẫu nhiên
+### Fuzz / property-based testing and fixtures
 
-Có thể tăng độ bao phủ bằng generator tạo locale tags, XML structures, SKU và quantity ở biên. Tuy nhiên, test property-based phải giữ **seed có thể tái lập**, có shrink/case report khi fail và giới hạn tài nguyên. Với XML, fuzzing nên chạy trong môi trường cách ly có hạn mức để tránh hại chính hạ tầng CI.
+You can broaden coverage with generators producing locale tags, XML shapes, SKUs, and boundary quantities. Ensure property-based tests record a **reproducible seed**, shrink/report failing cases, and enforce resource limits. Isolate XML fuzzing inside sandboxed environments with strict memory/time caps so malformed inputs cannot disrupt CI runners.
 
-Bộ dữ liệu kiểm thử nên lưu dưới tên thể hiện kỳ vọng, ví dụ `valid/vi-vn-order.xml`, `invalid/xxe-doctype.xml`, `invalid/quantity-zero.xml`. Không lưu XML có đường dẫn bí mật thật của hệ thống hay credentials trong repository. Nếu test cần database production-like, dùng dữ liệu sinh tổng hợp thay vì dump dữ liệu khách hàng.
+Name test fixtures by expected outcome, e.g., `valid/vi-vn-order.xml`, `invalid/xxe-doctype.xml`, `invalid/quantity-zero.xml`. Never commit XML containing real internal system paths or credentials. For production-like database fixtures, generate synthetic datasets rather than dumping customer data.
 
-## 11. Những lỗi thiết kế cần tránh
+## 11. Design Pitfalls to Avoid
 
-| Sai lầm | Tại sao không đủ? | Cách làm hiện hành |
+| Mistake | Why It Is Insufficient | Modern Best Practice |
 | --- | --- | --- |
-| `Locale.forLanguageTag` rồi tin mọi đầu vào | Parser lenient và locale cú pháp đúng vẫn có thể không được hỗ trợ | `Locale.Builder` nghiêm ngặt + whitelist |
-| Dùng `Locale.setDefault` ở nhiều test | Ảnh hưởng toàn JVM, gây test chập chờn | Truyền `Locale` tường minh |
-| Chỉ bật `FEATURE_SECURE_PROCESSING` để chống XXE | Không phải mọi đường external access mặc định đều bị chặn | Cấm DTD khi không cần + EAP bằng chuỗi rỗng + fail closed |
-| Tin `setExpandEntityReferences(false)` là biện pháp duy nhất | Chỉ ảnh hưởng cách biểu diễn entity trong DOM | Chặn DOCTYPE và resource bên ngoài |
-| XML well-formed nên cho vào DB | Chưa kiểm tra hợp đồng/schema, miền giá trị | Validate cấu trúc + giá trị sau khi parse |
-| Bắt mọi exception và trở về `qty=0` | Biến input sai thành dữ liệu có vẻ hợp lệ | Trả lỗi rõ, không ghi trạng thái |
-| Nối `sku` vào câu SQL | SQL injection | `PreparedStatement` và bind tham số |
-| Chỉ test validation ở service | Code khác có thể ghi thẳng DB | Constraint ở database + test bypass |
-| Giả định H2 tương đương mọi RDBMS | SQL dialect/driver/transaction khác nhau | Chạy thêm suite trên production DB |
-| Thử sai đầu vào mà chỉ kiểm tra exception | Có thể đã ghi một phần trước khi lỗi | Kiểm tra trạng thái DB sau lỗi + rollback |
-| Test share database không dọn | Flaky do test order và dữ liệu cũ | DB riêng mỗi test, transaction/cleanup rõ |
-| Hardcode message `SAXParseException` | Message phụ thuộc parser/version | Assert loại lỗi, không có external fetch/side effect |
-| Dùng JUnit 4 runner cũ để bắt đầu project mới | Không tận dụng JUnit Jupiter hiện hành | JUnit 6 / Jupiter với Maven Surefire hiện đại |
-| Chạy build trên môi trường có quyền rộng | XML/fuzzer/SQL fixture có thể nguy hiểm nếu cấu hình sai | Chạy CI ít quyền, network egress được kiểm soát |
+| Calling `Locale.forLanguageTag` and trusting any result | Lenient parsing and valid syntax don't imply supported locale | Strict `Locale.Builder` + allowlist |
+| Calling `Locale.setDefault` across tests | Mutates global JVM state, causing flaky parallel runs | Pass `Locale` explicitly |
+| Enabling only `FEATURE_SECURE_PROCESSING` against XXE | May leave external DTD/entity paths open depending on parser | Disallow DTDs when unneeded, set external access to `""`, fail closed |
+| Relying solely on `setExpandEntityReferences(false)` | Controls DOM entity expansion only | Block `DOCTYPE` and external resource fetching |
+| Inserting well-formed XML straight into DB | Well-formed XML can still break schema and value bounds | Validate structure and value ranges post-parse |
+| Catching all exceptions and defaulting to `qty=0` | Turns bad inputs into seemingly valid records | Reject cleanly without writing state |
+| Concatenating `sku` into SQL strings | SQL injection vulnerability | `PreparedStatement` with bound parameters |
+| Testing validation only in service layer | Direct writes or races can bypass service validation | Enforce DB constraints + write bypass tests |
+| Assuming H2 matches every production RDBMS | SQL dialects, types, and locking differ | Run additional tests on production DB engine |
+| Asserting only that invalid input threw an exception | Partial writes may have leaked into DB beforehand | Verify DB state and rollback behavior after failure |
+| Sharing an uncleaned test database | Flaky tests due to execution order and leftover rows | Private DB per test with clear transaction/cleanup rules |
+| Hardcoding `SAXParseException` message text | Messages vary across parser implementations/versions | Assert exception types and absence of external fetches/side effects |
+| Starting new projects with legacy JUnit 4 runners | Misses modern JUnit Jupiter capabilities | JUnit 6 / Jupiter with modern Maven Surefire |
+| Running builds with overly broad OS/network permissions | Misconfigured XML/fuzzer/SQL fixtures pose risk | Run CI with least privilege and controlled network egress |
 
-**Không đánh tráo thất bại:** test loại `XXE` không “pass” nếu parser đã đọc file trước rồi ném lỗi nghiệp vụ. Thiết kế ở đây cấm DOCTYPE từ đầu; với sản phẩm có XML schema/DTD hợp lệ, cần resolver/cátalog cho tài nguyên được phép và test bằng môi trường có giám sát kết nối ngoài để chắc chắn không có external access trái phép.
+**Do not fake passing security checks:** an `XXE` test does not "pass" if the parser read `/etc/passwd` first and failed later in business validation. Our setup forbids `DOCTYPE` upfront; when a product genuinely requires XML schemas or DTDs, configure vetted catalogs/resolvers for authorized resources and verify in a network-monitored environment that unauthorized external requests never occur.
 
-## 12. Checklist trước khi đưa vào hệ thống thật
+## 12. Production Readiness Checklist
 
-1. Viết **hợp đồng đầu vào có phiên bản**: locale nào, schema/XML namespace nào, domain số lượng/SKU nào và tình huống không hỗ trợ phải trả gì.
-2. Tách parser, validation, mapping và persistence để kiểm thử từng ranh giới; đường tích hợp dùng cùng các hàm đã kiểm tra.
-3. Kiểm tra locale syntax **và** allowed values, không phụ thuộc default locale của CI.
-4. XML parser phải có chính sách entity/DTD, external access, giới hạn input và chống DoS, không bị cấu hình “fail open”.
-5. Truy vấn JDBC phải parameterized; có constraints ở DB, không dựa vào service validation làm lớp duy nhất.
-6. Giao dịch phải commit toàn bộ hoặc rollback; kiểm tra cả số hàng sau lỗi.
-7. Chạy cả positive/negative/boundary/security tests và case tổng hợp qua locale → XML → JDBC.
-8. Pin dependency, chạy test bằng JDK và JUnit được hỗ trợ; kiểm tra compatibility/upgrade trên matrix CI.
-9. Có lớp test với **DB engine/driver production** và môi trường mạng/trust/permissions thực tế, ngoài H2 smoke suite.
-10. Lưu test report, seed, case tái hiện; tránh test dựa vào thứ tự, thời điểm, thông báo lỗi thay đổi theo nhà cung cấp.
+1. Publish a **versioned input contract**: allowed locales, XML schemas/namespaces, SKU/quantity domains, and rejection semantics.
+2. Separate parsing, validation, mapping, and persistence so each boundary is unit-tested while integration paths invoke those exact vetted methods.
+3. Validate both locale syntax **and** allowlisted values without relying on CI default locales.
+4. Harden XML parsers against DTDs/entities, external access, oversized inputs, and DoS using fail-closed initialization.
+5. Parameterize every JDBC query and back service validation with database constraints.
+6. Wrap multi-step writes in all-or-nothing transactions and verify zero rows remain after rollback.
+7. Run positive, negative, boundary, security, and end-to-end `locale → XML → JDBC` tests.
+8. Pin dependencies and run against supported JDKs and JUnit versions across CI upgrade matrices.
+9. Maintain an integration suite against the **production DB engine/driver**, network topology, and OS permissions alongside fast H2 smoke suites.
+10. Archive test reports, seeds, and reproducers; avoid tests tied to iteration order, wall-clock timing, or vendor-specific error messages.
 
-## 13. Tài liệu tham khảo còn hiệu lực
+## 13. Valid Current References
 
-- [Java SE 17 — Locale.Builder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): kiểm tra cú pháp BCP 47, khác `Locale.forLanguageTag` lenient.
-- [Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): tag, locale normalization và API hiện hành.
-- [Oracle — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): cấm DTD, `FEATURE_SECURE_PROCESSING`, hạn chế truy cập tài nguyên bên ngoài.
-- [Java SE 17 — DocumentBuilderFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/parsers/DocumentBuilderFactory.html): các thuộc tính, feature và lỗi cấu hình.
-- [OWASP — XML External Entity Prevention](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): nguyên tắc hardening DOM/SAX/StAX.
-- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): bind parameter và kết quả JDBC.
-- [Java SE 25 — Connection](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html): transaction, `setAutoCommit`, `commit`, `rollback`.
-- [JUnit 6.1.3 User Guide](https://docs.junit.org/6.1.3/): Jupiter, assertions, vòng đời test và tích hợp Maven; JUnit 6 yêu cầu Java 17+.
-- [H2 Database Engine](https://h2database.github.io/): embedded/in-memory JDBC, phụ thuộc `com.h2database:h2:2.5.252`.
-- [Apache Maven Surefire — JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit.html): chạy Jupiter tests bằng Maven Surefire 3.6+.
+- [Java SE 17 — Locale.Builder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html): strict BCP 47 syntax checking vs. lenient `Locale.forLanguageTag`.
+- [Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): tags, locale canonicalization, and current APIs.
+- [Oracle — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): disabling DTDs, `FEATURE_SECURE_PROCESSING`, and restricting external resource access.
+- [Java SE 17 — DocumentBuilderFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/parsers/DocumentBuilderFactory.html): attributes, features, and configuration errors.
+- [OWASP — XML External Entity Prevention](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): hardening principles for DOM/SAX/StAX.
+- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding and JDBC execution.
+- [Java SE 25 — Connection](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Connection.html): transactions, `setAutoCommit`, `commit`, `rollback`.
+- [JUnit 6.1.3 User Guide](https://docs.junit.org/6.1.3/): Jupiter, assertions, test lifecycles, and Maven integration; JUnit 6 requires Java 17+.
+- [H2 Database Engine](https://h2database.github.io/): embedded/in-memory JDBC via `com.h2database:h2:2.5.252`.
+- [Apache Maven Surefire — JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit.html): running Jupiter tests with Maven Surefire 3.6+.
 
-**Kết luận:** Kết hợp **Locale.Builder + kiểm tra whitelist**, **JAXP parser được harden + kiểm tra cấu trúc và giá trị**, **JDBC PreparedStatement + DB constraints + transaction rollback**, rồi kiểm tra chúng **cùng một đường dữ liệu**. Đây là cách bảo vệ hợp đồng đầu vào có thể tái lập, chứ không phải chỉ kiểm tra các hàm riêng lẻ trên dữ liệu “đẹp”.
+**Conclusion:** Combine **`Locale.Builder` + allowlist checks**, **hardened JAXP parsing + structural and range validation**, and **`PreparedStatement` + DB constraints + transactional rollback**, then verify them **along the same integrated ingestion path**. That delivers reproducible input-contract defense rather than testing isolated methods only on clean data.

@@ -1,38 +1,38 @@
-# Buffer rỗng, prefix và độ dài khác nhau khi so sánh bằng `ByteBuffer.mismatch()` (Java 11)
+# Empty Buffers, Prefixes, and Differing Lengths When Comparing with `ByteBuffer.mismatch()` (Java 11)
 
-## 1. Mục tiêu và tình huống
+## 1. Purpose and Scenarios
 
-Trong ứng dụng xử lý tệp, gói tin, dữ liệu nhị phân hoặc kết quả nén, đôi khi cần tìm **vị trí đầu tiên hai chuỗi byte khác nhau**. Từ Java 11, `java.nio.ByteBuffer` cung cấp:
+In applications handling files, network packets, binary data, or compressed output, you sometimes need to find **the first position where two byte sequences differ**. Starting in Java 11, `java.nio.ByteBuffer` provides:
 
 ```java
 int mismatch(ByteBuffer that)
 ```
 
-Phương thức trả về **chỉ số tương đối của điểm khác nhau đầu tiên**, hoặc **`-1` khi hai chuỗi byte đang được so sánh giống nhau hoàn toàn**. Ba trường hợp dễ nhầm nhất là:
+The method returns **the relative index of the first differing point**, or **`-1` when the two compared byte sequences are completely identical**. Three cases are most easily confused:
 
-1. **Buffer rỗng**: không còn byte nào để đọc, dù bộ nhớ đã được cấp phát.
-2. **Prefix**: tất cả byte của buffer ngắn hơn trùng với phần đầu của buffer dài hơn, nhưng vẫn còn byte thừa.
-3. **Độ dài khác nhau**: khác độ dài chưa chắc trả ngay độ dài buffer ngắn hơn; nếu có byte khác sớm hơn thì kết quả là vị trí khác sớm nhất.
+1. **Empty buffer**: no bytes left to read, even if memory has been allocated.
+2. **Prefix**: all bytes of the shorter buffer match the beginning of the longer buffer, yet extra bytes remain.
+3. **Differing lengths**: differing lengths do not necessarily return the shorter buffer's length immediately; if a byte differs earlier, the result is the earliest differing position.
 
-Bài này tập trung vào `ByteBuffer.mismatch(ByteBuffer)` và các trạng thái `position`, `limit`, `remaining` quyết định phạm vi so sánh. Quy tắc này vẫn được hỗ trợ trên các JDK hiện đại. Phương thức tương tự có trên các loại buffer nguyên thủy như `CharBuffer`, `IntBuffer` và `LongBuffer`; ở đây ví dụ dùng byte vì phù hợp dữ liệu nhị phân và nén.
+This lesson focuses on `ByteBuffer.mismatch(ByteBuffer)` and the `position`, `limit`, and `remaining` states that determine the comparison range. These rules remain supported in modern JDKs. Similar methods exist on primitive buffer types such as `CharBuffer`, `IntBuffer`, and `LongBuffer`; examples here use bytes because they fit binary and compressed data.
 
-Sau bài học, bạn có thể giải thích chính xác kết quả ở mọi trường hợp rỗng/prefix/khác chiều dài, chuyển chỉ số tương đối thành chỉ số tuyệt đối để đọc byte an toàn, sử dụng buffer đang có `position` khác 0, và phân biệt so sánh byte với so sánh nội dung sau giải nén.
+After this lesson, you will be able to explain the exact result for every empty/prefix/length-mismatch case, convert a relative index to an absolute index to read bytes safely, work with buffers that have a non-zero `position`, and distinguish byte comparison from post-decompression content comparison.
 
-## 2. “Rỗng” theo nghĩa `ByteBuffer` là gì?
+## 2. What Does "Empty" Mean for `ByteBuffer`?
 
-Một `ByteBuffer` có các thuộc tính:
+A `ByteBuffer` has these properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `capacity()` | Dung lượng phần tử tối đa của buffer, thường là cố định sau khi tạo |
-| `position()` | Vị trí phần tử tiếp theo sẽ được đọc hoặc ghi theo thao tác tương đối |
-| `limit()` | Mốc giới hạn trên của các vị trí được phép truy cập |
-| `remaining()` | Số phần tử còn lại: `limit() - position()` |
+| `capacity()` | Maximum element capacity of the buffer, typically fixed after creation |
+| `position()` | Index of the next element to be read or written by relative operations |
+| `limit()` | Upper bound on positions permitted to be accessed |
+| `remaining()` | Number of remaining elements: `limit() - position()` |
 | `hasRemaining()` | `remaining() > 0` |
 
-Trong ngữ cảnh `mismatch()`, **buffer rỗng nghĩa là `remaining() == 0`**. Không cần `capacity()` bằng 0.
+In the context of `mismatch()`, **an empty buffer means `remaining() == 0`**. Its `capacity()` does not have to be 0.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuffer zeroCapacity = ByteBuffer.allocate(0);  // remaining = 0
@@ -44,37 +44,37 @@ ByteBuffer emptyReadView = ByteBuffer.allocate(2);
 emptyReadView.flip();                                // remaining = 0
 ```
 
-Các dòng trên là **trích đoạn** đặt trong một phương thức, cần `import java.nio.ByteBuffer;`.
+These lines are a **snippet** placed inside a method, requiring `import java.nio.ByteBuffer;`.
 
-Điểm khác biệt quan trọng:
+Key distinctions:
 
-- `ByteBuffer.allocate(2)` vừa tạo có `position = 0`, `limit = 2` và `remaining = 2`. Dù chưa ghi byte nào, **nó không rỗng theo `remaining()`**; các phần tử của vùng mới cấp phát được khởi tạo bằng 0.
-- Khi bạn ghi dữ liệu bằng `put(...)` rồi muốn đọc lại vùng vừa ghi, thông thường gọi `flip()`: `limit` trở thành `position` cũ và `position` trở về 0. Nếu chưa ghi gì và gọi `flip()`, vùng đọc có `remaining = 0`.
-- `clear()` chuẩn bị buffer để ghi lại, **không xóa nội dung byte cũ**. Sau `clear()`, `remaining` có thể lớn hơn 0 dù dữ liệu trong vùng đó không phải dữ liệu hợp lệ để so sánh.
-- `rewind()` đặt `position` về 0 nhưng giữ `limit` hiện tại. Cần hiểu trước đó `limit` đang đại diện vùng dữ liệu nào.
+- A freshly created `ByteBuffer.allocate(2)` has `position = 0`, `limit = 2`, and `remaining = 2`. Even though no bytes have been written, **it is not empty according to `remaining()`**; the newly allocated elements are initialized to 0.
+- When you write data with `put(...)` and want to read back the written region, you normally call `flip()`: `limit` becomes the previous `position` and `position` resets to 0. If nothing was written before calling `flip()`, the read window has `remaining = 0`.
+- `clear()` prepares the buffer for writing again and **does not erase old byte content**. After `clear()`, `remaining` may be greater than 0 even though the bytes in that region are not valid data to compare.
+- `rewind()` resets `position` to 0 while keeping the current `limit`. You must know what data region `limit` previously represented.
 
-**Kết luận:** hãy so sánh **vùng dữ liệu hợp lệ, đã chuẩn bị cho chế độ đọc**. Nếu buffer đang ở chế độ ghi hoặc `limit` đặt sai, `mismatch()` có thể trả kết quả đúng theo trạng thái kỹ thuật nhưng sai với ý định nghiệp vụ.
+**Conclusion:** compare **valid data regions already prepared for read mode**. If a buffer is still in write mode or `limit` is set wrongly, `mismatch()` may return a result that is technically accurate for the state yet wrong for your business intent.
 
-## 3. Quy tắc chính xác của `mismatch()`
+## 3. Exact Rules of `mismatch()`
 
-Với hai buffer `a` và `b`:
+Given two buffers `a` and `b`:
 
 ```java
 int index = a.mismatch(b);
 ```
 
-Phương thức xét lần lượt hai dãy **byte còn lại**:
+The method examines the two sequences of **remaining bytes** in order:
 
-- `a`: phần tử từ `a.position()` đến trước `a.limit()`.
-- `b`: phần tử từ `b.position()` đến trước `b.limit()`.
+- `a`: elements from `a.position()` up to before `a.limit()`.
+- `b`: elements from `b.position()` up to before `b.limit()`.
 
-Trả về:
+Returns:
 
-1. **`i >= 0`** nếu phần tử ở độ lệch `i` đầu tiên khác nhau, với `0 <= i < min(a.remaining(), b.remaining())`.
-2. Nếu mọi phần tử của vùng ngắn hơn đều bằng nhau **nhưng độ dài còn lại khác nhau**, trả `min(a.remaining(), b.remaining())`. Đây là trường hợp một vùng là **prefix đúng** của vùng còn lại.
-3. Nếu mọi phần tử so sánh được đều bằng nhau **và độ dài còn lại cũng bằng nhau**, trả **`-1`**.
+1. **`i >= 0`** if the elements at the first differing offset `i` differ, with `0 <= i < min(a.remaining(), b.remaining())`.
+2. If all elements of the shorter region match **but the remaining lengths differ**, returns `min(a.remaining(), b.remaining())`. This is the case where one region is a **proper prefix** of the other.
+3. If all comparable elements match **and the remaining lengths are equal**, returns **`-1`**.
 
-Có thể diễn đạt logic bằng mã giả:
+The logic can be expressed as pseudocode:
 
 ```text
 n = min(a.remaining(), b.remaining())
@@ -86,39 +86,39 @@ if a.remaining() != b.remaining():
 return -1
 ```
 
-Mã giả minh họa **ngữ nghĩa**, không phải mã triển khai nội bộ của JDK và không cần tự viết lại phương thức trong ứng dụng thông thường.
+The pseudocode illustrates **semantics**, not the JDK's internal implementation, and you do not need to reimplement this method in normal applications.
 
-Đặc biệt, **`0` là kết quả “khác nhau tại vị trí đầu tiên” hoặc “chỉ một bên có dữ liệu”**, tuyệt đối không phải ký hiệu hai buffer bằng nhau. **Chỉ `-1` biểu thị không có khác biệt**.
+In particular, **`0` means "differs at the first position" or "only one side has data"**—never treat it as indicating two equal buffers. **Only `-1` indicates no mismatch**.
 
-## 4. Ma trận trường hợp rỗng, prefix và khác độ dài
+## 4. Matrix of Empty, Prefix, and Differing-Length Cases
 
-Các chuỗi `"AB"`, `"ABC"` bên dưới biểu diễn **byte ASCII**, không phải `String` được so sánh trực tiếp. Mỗi chuỗi được đưa vào `ByteBuffer.wrap(bytes)` với `position = 0` và `limit = bytes.length`.
+The strings `"AB"`, `"ABC"` below represent **ASCII bytes**, not `String`s compared directly. Each string is placed into `ByteBuffer.wrap(bytes)` with `position = 0` and `limit = bytes.length`.
 
-| Byte còn lại trong `a` | Byte còn lại trong `b` | `a.mismatch(b)` | Giải thích |
+| Remaining bytes in `a` | Remaining bytes in `b` | `a.mismatch(b)` | Explanation |
 | --- | --- | --- | --- |
-| `""` | `""` | `-1` | Cả hai rỗng, bằng nhau |
-| `""` | `"A"` | `0` | Không có byte đầu tiên ở `a` |
-| `"A"` | `""` | `0` | Không có byte đầu tiên ở `b` |
-| `"ABC"` | `"ABC"` | `-1` | Toàn bộ byte và độ dài bằng nhau |
-| `"ABC"` | `"XBC"` | `0` | Khác ở byte đầu |
-| `"ABC"` | `"AXC"` | `1` | Khác ở byte thứ hai |
-| `"ABC"` | `"ABX"` | `2` | Khác ở byte thứ ba |
-| `"AB"` | `"ABC"` | `2` | `"AB"` là prefix của `"ABC"`; thiếu byte ở độ lệch 2 |
-| `"ABC"` | `"AB"` | `2` | Prefix theo hướng ngược lại |
-| `"ABC"` | `"AXYZ"` | `1` | Khác tại vị trí 1, **trước** khi xét khác độ dài |
-| `"AB"` | `"AB"` | `-1` | Prefix chung cũng là toàn bộ nội dung của cả hai |
+| `""` | `""` | `-1` | Both empty, equal |
+| `""` | `"A"` | `0` | No first byte in `a` |
+| `"A"` | `""` | `0` | No first byte in `b` |
+| `"ABC"` | `"ABC"` | `-1` | All bytes and lengths match |
+| `"ABC"` | `"XBC"` | `0` | Differs at first byte |
+| `"ABC"` | `"AXC"` | `1` | Differs at second byte |
+| `"ABC"` | `"ABX"` | `2` | Differs at third byte |
+| `"AB"` | `"ABC"` | `2` | `"AB"` is a prefix of `"ABC"`; missing byte at offset 2 |
+| `"ABC"` | `"AB"` | `2` | Prefix in the reverse direction |
+| `"ABC"` | `"AXYZ"` | `1` | Differs at index 1, **before** length difference is reached |
+| `"AB"` | `"AB"` | `-1` | Common prefix is also the entire content of both |
 
-**Ba điểm cần nhớ từ bảng:**
+**Three takeaways from the table:**
 
-- Hai buffer rỗng được coi là giống nhau, nên kết quả **`-1`**.
-- Một buffer rỗng và một buffer có byte trả về **`0`**, vì độ dài chung lớn nhất có thể so sánh là 0, nhưng tổng độ dài khác nhau.
-- Nếu `a` có 2 byte và `b` có 3 byte, cả hai bắt đầu bằng `"AB"`, `mismatch` là **`2`**. `2` là vị trí ngay sau dãy byte chung, **không tồn tại trong buffer ngắn**.
+- Two empty buffers are considered identical, so the result is **`-1`**.
+- One empty buffer and one buffer with bytes return **`0`**, because the maximum comparable common length is 0 while total lengths differ.
+- If `a` has 2 bytes and `b` has 3 bytes, both starting with `"AB"`, `mismatch` is **`2`**. `2` is the index immediately after the common bytes and **does not exist in the shorter buffer**.
 
-Ví dụ cuối rất quan trọng: khi kết quả là độ dài của prefix ngắn, bạn không thể gọi `get(position + index)` trên **cả hai buffer** mà không kiểm tra điều kiện; một bên sẽ truy cập tại `limit` và phát sinh `IndexOutOfBoundsException`.
+That last example is critical: when the result is the length of the shorter prefix, you cannot call `get(position + index)` on **both buffers** without a bounds check; one side will access at `limit` and throw `IndexOutOfBoundsException`.
 
-## 5. Ví dụ Java 11 hoàn chỉnh, biên dịch và kiểm tra kết quả
+## 5. Complete Java 11 Example, Compilation, and Output Verification
 
-Tạo tệp **`BufferMismatchEdgesDemo.java`**:
+Create the file **`BufferMismatchEdgesDemo.java`**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -184,14 +184,14 @@ public class BufferMismatchEdgesDemo {
 }
 ```
 
-Chạy bằng JDK 11 (hoặc JDK mới hơn có hỗ trợ `--release 11`):
+Run with JDK 11 (or a newer JDK supporting `--release 11`):
 
 ```bash
 javac --release 11 -encoding UTF-8 BufferMismatchEdgesDemo.java
 java BufferMismatchEdgesDemo
 ```
 
-**Kết quả chuẩn:**
+**Exact output:**
 
 ```text
 both-empty: remaining=0/0, mismatch=-1, equals=true, positions=0/0
@@ -211,22 +211,22 @@ allocated: remaining=2/0, mismatch=0, equals=false, positions=0/0
 flipped-empty: remaining=0/0, mismatch=-1, equals=true, positions=0/0
 ```
 
-**Giải thích từng nhóm kết quả:**
+**Explanation of each output group:**
 
-1. `both-empty`, `exhausted` và `flipped-empty` đều có hai dãy byte còn lại rỗng, nên `mismatch = -1` và `equals = true` dù `position` hoặc `capacity` không nhất thiết bằng nhau.
-2. `left-empty` và `right-empty` trả `0`. Không cố đọc byte số 0 của buffer rỗng; chỉ nên giải thích đây là **khác độ dài tại biên đầu tiên**.
-3. `identical` có ba byte và không khác vị trí nào, nên `-1`.
-4. `first-diff`, `middle-diff` cho thấy chỉ số bắt đầu từ `0`. `diff-before-end` có độ dài 3 và 4 nhưng byte khác đã xuất hiện ở độ lệch 1, nên kết quả là **1 chứ không phải 3**.
-5. `short-prefix` và `long-prefix` trả cùng **2**, chính là số byte còn lại của buffer ngắn hơn, vì hai byte `A`, `B` đều khớp.
-6. `window` có capacity 5 nhưng `position = 1`, `limit = 4`; chỉ vùng `"ABC"` được so với `"ABX"`. Byte khác đầu tiên là `C`/`X` ở độ lệch tương đối 2, tương ứng chỉ số tuyệt đối 3/2.
-7. `positions=1/0` sau `mismatch` cho thấy lời gọi **không tiêu thụ byte hoặc thay đổi `position`**. Đây là khác biệt với `get()` tương đối, vốn tăng `position`.
-8. `allocated` minh họa vừa `allocate(2)` thì `remaining = 2`, không phải buffer rỗng. `flipped-empty` minh họa `flip()` khi chưa ghi gì làm vùng đọc trở thành rỗng.
+1. `both-empty`, `exhausted`, and `flipped-empty` all have two empty remaining byte sequences, so `mismatch = -1` and `equals = true` even though `position` or `capacity` need not match.
+2. `left-empty` and `right-empty` return `0`. Do not try to read byte 0 of an empty buffer; interpret this simply as **differing lengths at the initial boundary**.
+3. `identical` has three bytes with no differing position, so `-1`.
+4. `first-diff` and `middle-diff` show zero-based indexing. `diff-before-end` has lengths 3 and 4, but a differing byte already appears at offset 1, so the result is **1 rather than 3**.
+5. `short-prefix` and `long-prefix` both return **2**, which is the remaining byte count of the shorter buffer, since the two bytes `A` and `B` match.
+6. `window` has capacity 5, yet `position = 1`, `limit = 4`; only `"ABC"` is compared against `"ABX"`. The first differing byte is `C`/`X` at relative offset 2, corresponding to absolute indices 3/2.
+7. `positions=1/0` after `mismatch` shows the call **does not consume bytes or change `position`**. This contrasts with relative `get()`, which advances `position`.
+8. `allocated` shows that right after `allocate(2)`, `remaining = 2`, so it is not an empty buffer. `flipped-empty` shows that calling `flip()` when nothing was written makes the read window empty.
 
-Dữ liệu ASCII được chọn để mỗi ký tự tương ứng một byte dễ kiểm tra. Nếu chuyển `String` tiếng Việt sang UTF-8, một ký tự có thể chiếm nhiều byte; `mismatch` trên `ByteBuffer` tìm **vị trí byte**, không phải vị trí ký tự Unicode.
+ASCII data was chosen so each character corresponds to one easily inspected byte. If you convert a Vietnamese `String` to UTF-8, a character can span multiple bytes; `mismatch` on `ByteBuffer` finds the **byte position**, not the Unicode character position.
 
-## 6. Truy cập byte tại vị trí mismatch một cách an toàn
+## 6. Safely Accessing Bytes at the Mismatch Position
 
-Với kết quả `index = a.mismatch(b)`, cần phân biệt **ba nhánh**:
+Given `index = a.mismatch(b)`, distinguish **three branches**:
 
 ```java
 static String describe(ByteBuffer a, ByteBuffer b) {
@@ -250,26 +250,26 @@ static String describe(ByteBuffer a, ByteBuffer b) {
 }
 ```
 
-Đây là **phương thức minh họa đặt trong một lớp**, cần import `java.nio.ByteBuffer`. Nó không thay đổi `position` vì sử dụng `get(int)` tuyệt đối.
+This is an **illustrative method placed inside a class**, requiring `import java.nio.ByteBuffer`. It does not modify `position` because it uses absolute `get(int)`.
 
-Với `a = "AB"` và `b = "ABC"`, `index = 2` bằng `a.remaining()`, nên phương thức trả thông báo prefix **trước khi gọi `get`**. Nếu cứ làm `a.get(a.position() + 2)` thì truy cập tại giới hạn của `a` và gây `IndexOutOfBoundsException`.
+With `a = "AB"` and `b = "ABC"`, `index = 2` equals `a.remaining()`, so the method returns the prefix message **before calling `get`**. If you still called `a.get(a.position() + 2)`, it would access at `a`'s limit and throw `IndexOutOfBoundsException`.
 
-`Byte.toUnsignedInt` chuyển byte về số nguyên 0–255 để in giá trị nhị phân dễ hiểu. `ByteBuffer.get(int)` trả `byte` có dấu; bản thân `mismatch()` so sánh giá trị byte và không cần chuyển đổi này.
+`Byte.toUnsignedInt` converts a byte into an integer 0–255 for readable binary value printing. `ByteBuffer.get(int)` returns a signed `byte`; `mismatch()` itself compares byte values and does not need this conversion.
 
-Nếu `index >= 0` nhưng nhỏ hơn cả hai `remaining()`, có byte thực sự khác nhau ở vị trí đó. Chỉ số tuyệt đối trong từng buffer là:
+If `index >= 0` and is smaller than both `remaining()`, there are genuinely differing bytes at that position. The absolute index in each buffer is:
 
 ```text
 absoluteIndexA = a.position() + index
 absoluteIndexB = b.position() + index
 ```
 
-Đừng gán `index` trực tiếp làm chỉ số tuyệt đối khi buffer có `position` khác 0. Đừng dùng `a.array()[index]` như cách chung: direct buffer hoặc read-only buffer có thể không cung cấp backing array truy cập được; buffer dạng slice còn có thể có offset khác 0.
+Never treat `index` directly as an absolute index when a buffer has a non-zero `position`. Never use `a.array()[index]` as a general-purpose approach: direct or read-only buffers may not expose an accessible backing array, and a sliced buffer may also have a non-zero offset.
 
-## 7. Prefix không đồng nghĩa hoàn toàn bằng nhau
+## 7. Prefix Is Not Synonymous with Full Equality
 
-**Prefix** là quan hệ có hướng. Dãy byte `"AB"` là prefix của `"ABC"`; ngược lại `"ABC"` không phải prefix của `"AB"`. Trong khi đó, chỉ số `mismatch` khi hoán đổi hai buffer vẫn bằng 2 vì vị trí khác biệt đầu tiên là ranh giới sau prefix chung.
+**Prefix** is a directional relation. The byte sequence `"AB"` is a prefix of `"ABC"`; conversely, `"ABC"` is not a prefix of `"AB"`. Meanwhile, the `mismatch` index when swapping the two buffers is still 2 because the first differing point is the boundary after the common prefix.
 
-Nếu nghiệp vụ cần hỏi “`a` có là prefix của `b` không?”, cần kết hợp `remaining` và `mismatch`:
+If business logic needs to ask "is `a` a prefix of `b`?", combine `remaining` and `mismatch`:
 
 ```java
 static boolean isPrefix(ByteBuffer a, ByteBuffer b) {
@@ -283,7 +283,7 @@ static boolean isPrefix(ByteBuffer a, ByteBuffer b) {
 }
 ```
 
-Đây là **phương thức minh họa** dành cho câu hỏi “`a` là prefix của `b`”, **bao gồm trường hợp hai dãy bằng nhau**. Nó trả:
+This is an **illustrative method** answering "is `a` a prefix of `b`", **including the case where both sequences are equal**. It returns:
 
 | `a` | `b` | `isPrefix(a,b)` |
 | --- | --- | --- |
@@ -294,24 +294,24 @@ static boolean isPrefix(ByteBuffer a, ByteBuffer b) {
 | `"ABC"` | `"ABC"` | `true` |
 | `"AX"` | `"ABC"` | `false` |
 
-**Cần chú ý:** công thức trên có một trường hợp dễ nhầm. Nếu `a` và `b` có **cùng độ dài, nhưng byte cuối khác**, `mismatch` là `aLength - 1`, nên trả `false`; không nhầm với chỉ số `aLength` chỉ có thể xảy ra khi `a` là prefix đúng của vùng `b` dài hơn. Khi hai dãy bằng nhau hoàn toàn, `mismatch = -1`.
+**Pay attention:** the formula has a subtle edge case. If `a` and `b` have the **same length, but their last byte differs**, `mismatch` is `aLength - 1`, so it returns `false`; do not confuse this with `aLength`, which can only occur when `a` is a proper prefix of a longer `b`. When both sequences are completely equal, `mismatch = -1`.
 
-Nếu yêu cầu **prefix đúng** (ngắn hơn thực sự), thêm điều kiện `aLength < bLength`. Chuỗi rỗng là prefix theo định nghĩa toán học phổ biến, nhưng ứng dụng có thể cấm prefix rỗng tùy hợp đồng. Khi đó thêm kiểm tra `aLength > 0`.
+If a **strict/proper prefix** (strictly shorter) is required, add the condition `aLength < bLength`. An empty sequence is a prefix under the standard mathematical definition, though an application may forbid empty prefixes depending on its contract. In that case, add `aLength > 0`.
 
-**Không dùng riêng `mismatch == a.remaining()` khi muốn kiểm tra prefix có hướng mà bỏ qua điều kiện kích thước.** Chẳng hạn, nếu `a` dài hơn `b` và `b` là prefix của `a`, `mismatch` bằng `b.remaining()`; đó không chứng minh `a` là prefix của `b`.
+**Do not use `mismatch == a.remaining()` alone to test a directional prefix while omitting the size check.** For instance, if `a` is longer than `b` and `b` is a prefix of `a`, `mismatch` equals `b.remaining()`; that does not prove `a` is a prefix of `b`.
 
-## 8. Vị trí, giới hạn và cửa sổ dữ liệu
+## 8. Position, Limit, and Data Windows
 
-Một buffer vật lý có thể chứa cả header, payload và trailer. `mismatch()` chỉ dùng vùng đang hoạt động, nên không nhất thiết so sánh toàn bộ vùng lưu trữ.
+A physical buffer can hold headers, payloads, and trailers together. `mismatch()` uses only the active window, so it does not necessarily compare the entire storage region.
 
-Ví dụ (trích đoạn Java 11):
+Example (Java 11 snippet):
 
 ```java
 ByteBuffer packet = ByteBuffer.wrap(new byte[] {
         9, 10, 11, 12, 99
 });
 packet.position(1);
-packet.limit(4); // Dãy còn lại: [10, 11, 12]
+packet.limit(4); // Remaining sequence: [10, 11, 12]
 
 ByteBuffer payload = ByteBuffer.wrap(new byte[] {
         10, 11, 12
@@ -321,117 +321,117 @@ System.out.println(packet.mismatch(payload)); // -1
 System.out.println(packet.remaining());        // 3
 ```
 
-Ở đây `packet.capacity() == 5`, nhưng đoạn so sánh chỉ có ba byte. Sau khi gọi `mismatch`, `packet.position()` vẫn là 1.
+Here `packet.capacity() == 5`, yet the compared slice is only three bytes. After calling `mismatch`, `packet.position()` is still 1.
 
-Một vài cách chuẩn bị phạm vi:
+Some ways to prepare the range:
 
-- **`duplicate()`** tạo view có trạng thái `position/limit` độc lập ban đầu nhưng chia sẻ nội dung byte. Có thể dùng để điều chỉnh vùng so sánh mà không thay đổi trạng thái đọc của caller.
-- **`slice()`** tạo view tương ứng phần còn lại, có `position = 0` và `limit = remaining`, cũng chia sẻ bộ nhớ với buffer gốc. Khi làm việc với chỉ số tương đối của slice, cần hiểu chỉ số đã được tính từ đầu slice.
-- **`asReadOnlyBuffer()`** cho view không được ghi qua reference đó, hữu ích khi muốn tránh sửa vô tình; tuy nhiên dữ liệu vẫn có thể bị thay đổi qua các reference khác đang dùng chung backing storage.
-- **`flip()`** được dùng khi chuyển từ chế độ ghi sang đọc. `clear()` không phải thao tác làm rỗng dữ liệu; nó đặt trạng thái để ghi từ đầu.
+- **`duplicate()`** creates a view whose `position/limit` state is initially independent while sharing the byte content. It can be used to adjust the comparison region without altering the caller's read state.
+- **`slice()`** creates a view corresponding to the remaining region, with `position = 0` and `limit = remaining`, also sharing memory with the original buffer. When working with a slice's relative indices, remember they are measured from the start of the slice.
+- **`asReadOnlyBuffer()`** gives a view that cannot be written through that reference, useful to prevent accidental edits; however, the data can still be modified via other references sharing the same backing storage.
+- **`flip()`** is used when switching from write mode to read mode. `clear()` does not empty the data; it resets state for writing from the beginning.
 
-Không cần tạo bản sao dữ liệu chỉ để chạy `mismatch`, nhưng nếu nội dung có thể bị sửa song song hoặc trong quá trình so sánh, kết quả có thể không phản ánh một snapshot nhất quán. Hãy quản lý ownership, tính bất biến hoặc snapshot khi độ chính xác yêu cầu.
+You do not need to copy data just to run `mismatch`, but if the content could be modified concurrently or during comparison, the result may not reflect a consistent snapshot. Manage ownership, immutability, or snapshots when accuracy requires it.
 
-## 9. So sánh `mismatch()`, `equals()` và `compareTo()`
+## 9. Comparing `mismatch()`, `equals()`, and `compareTo()`
 
-Ba phương thức có mục đích khác nhau:
+These three methods serve distinct purposes:
 
-| Phương thức | Trả về | Dùng khi |
+| Method | Returns | When to use |
 | --- | --- | --- |
-| `a.mismatch(b)` | `-1` nếu giống nhau; ngược lại vị trí khác đầu tiên | Cần biết **khác tại đâu**, gồm chênh lệch do prefix/độ dài |
-| `a.equals(b)` | `true` nếu hai dãy byte còn lại bằng nhau và cùng độ dài | Chỉ cần kiểm tra **có giống nhau không** |
-| `a.compareTo(b)` | Số âm / 0 / số dương theo thứ tự từ điển trên các byte còn lại | Cần **thứ tự sắp xếp**, không cần vị trí khác đầu tiên |
+| `a.mismatch(b)` | `-1` if identical; otherwise first differing position | Need to know **where they differ**, including prefix/length differences |
+| `a.equals(b)` | `true` if both remaining byte sequences match and have the same length | Only need to check **whether they are equal** |
+| `a.compareTo(b)` | Negative / 0 / positive lexicographical order on remaining bytes | Need **sort order**, not the first differing position |
 
-Với `ByteBuffer`, hai buffer có `position` hoặc `capacity` khác nhau vẫn có thể `equals == true` nếu hai dãy byte từ `position` tới `limit` giống nhau. Khi không có thay đổi đồng thời, `a.mismatch(b) == -1` tương ứng với `a.equals(b)`.
+For `ByteBuffer`, two buffers with different `position` or `capacity` can still yield `equals == true` if their byte sequences from `position` to `limit` are identical. Absent concurrent modification, `a.mismatch(b) == -1` aligns with `a.equals(b)`.
 
-Đối với `ByteBuffer.compareTo`, giá trị số âm hoặc dương chỉ biểu thị **thứ tự**, không phải vị trí byte khác nhau. Không dùng `compareTo` để tìm offset khác biệt. Ngược lại, không dùng `mismatch()` để suy ra thứ tự lớn/nhỏ, vì giá trị trả về là **index** chứ không phải dấu so sánh.
+For `ByteBuffer.compareTo`, a negative or positive value indicates **ordering** only, not the differing byte index. Do not use `compareTo` to locate a difference offset. Conversely, do not use `mismatch()` to infer greater/less ordering, because the return value is an **index**, not a comparison sign.
 
-`Arrays.mismatch(byte[], byte[])` là API khác dùng trực tiếp cho mảng. Khi bạn đã có hai `ByteBuffer` (có `position/limit`), `ByteBuffer.mismatch` thường thuận tiện hơn việc sao chép toàn bộ mảng. Khi có hai `byte[]` độc lập và muốn so sánh từ phần tử đầu, `Arrays.mismatch` có thể là lựa chọn phù hợp.
+`Arrays.mismatch(byte[], byte[])` is a separate API directly for arrays. When you already have two `ByteBuffer`s (with `position/limit`), `ByteBuffer.mismatch` is generally cleaner than copying whole arrays. When you have two standalone `byte[]` arrays and want to compare from the start, `Arrays.mismatch` can be the right choice.
 
-## 10. Liên hệ với xử lý buffer và dữ liệu nén
+## 10. Relevance to Buffer Processing and Compressed Data
 
-`ByteBuffer.mismatch` chỉ đối chiếu **byte đang hiện diện trong hai view**. Nó **không giải nén**, không kiểm tra hợp lệ của dữ liệu nén, không hiểu record framing và không bảo đảm hai dữ liệu có cùng ý nghĩa nghiệp vụ.
+`ByteBuffer.mismatch` only compares **the bytes currently present in the two views**. It **does not decompress**, does not validate compressed data, does not understand record framing, and does not guarantee two inputs share the same business meaning.
 
-Một số trường hợp thực tế:
+Practical scenarios:
 
-- **Kiểm tra magic bytes/header:** đọc một đoạn byte đầu của tệp hoặc frame vào `ByteBuffer`, dùng `mismatch` hoặc kiểm tra có hướng để đối chiếu prefix kỳ vọng. Nếu dữ liệu ngắn hơn header, phải xử lý như **thiếu dữ liệu**, không cố đọc byte tại chỉ số `mismatch`.
-- **So sánh hai payload:** nếu yêu cầu là **byte-for-byte** trong hai vùng đã chọn, `mismatch == -1` cho biết chúng trùng nhau. Nếu chỉ cần kiểm tra bản ghi có chung prefix, dùng logic kiểm tra prefix có hướng.
-- **So sánh hai luồng byte sau nén:** hai luồng nén có thể tạo dữ liệu byte khác nhau vì cấp độ nén, cách đóng gói, metadata hoặc cách triển khai; việc chúng khác byte chưa đủ để kết luận nội dung gốc khác. Nếu cần kiểm tra **nội dung thực**, hãy giải nén bằng quy trình hợp lệ và so sánh nội dung sau giải nén theo yêu cầu.
-- **Xử lý nhiều chunk:** một chunk cuối có thể ngắn hơn chunk còn lại. Khi gọi `mismatch` trên từng chunk, kết quả chỉ liên quan đến **vùng hiện tại**; phải giữ offset toàn cục và xử lý ranh giới chunk/EOF trước khi suy ra hai tệp giống nhau.
+- **Checking magic bytes/headers:** read the leading bytes of a file or frame into a `ByteBuffer`, and use `mismatch` or a directional check against the expected prefix. If the data is shorter than the header, handle it as **insufficient data**, rather than trying to read a byte at the `mismatch` index.
+- **Comparing two payloads:** if the requirement is **byte-for-byte** equality across two selected regions, `mismatch == -1` confirms they match. If you only need to check whether records share a prefix, use directional prefix logic.
+- **Comparing two compressed byte streams:** two compressed streams may produce different bytes due to compression level, packaging, metadata, or implementation differences; differing bytes alone is not enough to conclude the original content differs. If you need to check **actual content**, decompress through a valid pipeline and compare the decompressed data as required.
+- **Processing multiple chunks:** a final chunk may be shorter than previous ones. When calling `mismatch` per chunk, the result pertains only to the **current region**; maintain a global offset and handle chunk/EOF boundaries before concluding two files are identical.
 
-Không dùng `mismatch` làm cơ chế xác thực mật mã hoặc kiểm tra chữ ký/HMAC. Phương thức tìm vị trí khác đầu tiên có đặc tính thời gian phụ thuộc dữ liệu và không tạo ra bảo đảm bảo mật về việc so sánh token bí mật. Với dữ liệu bảo mật cần dùng quy trình xác thực mật mã và API phù hợp thay vì suy luận từ vị trí sai khác.
+Do not use `mismatch` as a cryptographic verification mechanism or signature/HMAC check. Finding the first differing position has data-dependent timing characteristics and provides no security guarantee when comparing secret tokens. For security-sensitive data, use proper cryptographic verification workflows and APIs instead of reasoning from mismatch positions.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi `0` là kết quả bằng nhau | Kết luận sai trường hợp khác byte đầu hoặc chỉ một buffer rỗng | `-1` mới là giá trị “không mismatch” |
-| Coi `capacity() == 0` mới là rỗng | Bỏ sót buffer `position == limit` | Dùng `remaining() == 0` |
-| Xem `allocate(10)` như buffer chưa có dữ liệu để so sánh | So sánh 10 byte 0 đã cấp phát như thể là payload hợp lệ | Ghi dữ liệu rồi chuẩn bị vùng đọc bằng `flip()` |
-| Gặp prefix thì gọi `get(position + mismatch)` trên hai buffer | Truy cập tại `limit` của buffer ngắn, gây `IndexOutOfBoundsException` | So `index` với cả hai `remaining()` trước |
-| Luôn trả chiều dài ngắn hơn khi độ dài khác | Bỏ qua khác biệt sớm trong prefix | `mismatch` ưu tiên byte khác đầu tiên |
-| Dùng index tương đối như index tuyệt đối | Đọc byte sai khi `position != 0` | Tính `position + index` cho mỗi buffer |
-| Dùng `array()[index]` với mọi `ByteBuffer` | Direct/read-only/slice có thể không cho truy cập mảng hay có offset | Dùng `get(int)` trên view hợp lệ |
-| Dùng `clear()` để xóa dữ liệu | Nội dung byte cũ vẫn còn; phạm vi `remaining` bị mở rộng | Hiểu `clear` chỉ đặt lại trạng thái để ghi |
-| Tưởng `mismatch` thay đổi `position` | Làm sai logic xử lý packet phía sau | `mismatch` chỉ so sánh, không tiêu thụ byte |
-| So sánh hai mảnh dữ liệu từ vị trí hoặc giới hạn không đúng | Kết quả không phản ánh payload cần so sánh | Chuẩn bị `position/limit` hoặc `slice` rõ ràng |
-| Coi hai luồng nén khác byte là nội dung gốc khác | Kết luận sai về dữ liệu logic | So dữ liệu sau giải nén nếu yêu cầu theo nội dung |
-| Dùng `mismatch` để xác thực token mật | Không có bảo đảm so sánh thời gian an toàn | Dùng primitive xác thực mật mã được thiết kế cho mục tiêu này |
+| Treating `0` as equal | Misinterprets mismatch at first byte or one empty buffer | `-1` is the "no mismatch" value |
+| Treating only `capacity() == 0` as empty | Misses buffers with `position == limit` | Check `remaining() == 0` |
+| Treating `allocate(10)` as an empty buffer for comparison | Compares 10 zero-initialized bytes as if valid payload | Write data and prepare the read window with `flip()` |
+| On a prefix result, calling `get(position + mismatch)` on both buffers | Accesses `limit` of the shorter buffer, throwing `IndexOutOfBoundsException` | Compare `index` against both `remaining()` counts first |
+| Assuming differing lengths always return the shorter length | Misses earlier byte differences inside the prefix | `mismatch` prioritizes the first differing byte |
+| Using relative index as absolute index | Reads the wrong byte when `position != 0` | Compute `position + index` per buffer |
+| Using `array()[index]` on any `ByteBuffer` | Direct/read-only/slice buffers may lack array access or have an offset | Use `get(int)` on a valid view |
+| Using `clear()` to erase data | Old bytes remain; `remaining` window expands | Remember `clear` only resets state for writing |
+| Thinking `mismatch` changes `position` | Breaks downstream packet processing | `mismatch` only compares without consuming bytes |
+| Comparing two data slices from wrong position or limit | Result does not reflect intended payload | Set `position/limit` or `slice` explicitly |
+| Assuming differing compressed bytes mean differing original content | False conclusions about logical data | Compare decompressed data if content equality is required |
+| Using `mismatch` to verify secret tokens | Lacks constant-time comparison guarantees | Use cryptographic verification primitives designed for this purpose |
 
-## 12. Checklist kiểm thử trường hợp biên
+## 12. Edge-Case Testing Checklist
 
-Khi viết test cho chức năng so sánh buffer, tối thiểu nên có:
+When writing tests for buffer comparison logic, include at least:
 
-1. **Rỗng/rỗng:** hai `remaining = 0` nhưng `capacity/position` có thể khác; mong đợi `-1`.
-2. **Rỗng/có dữ liệu theo cả hai hướng:** mong đợi `0`.
-3. **Bằng nhau và cùng độ dài:** mong đợi `-1`.
-4. **Khác ở byte đầu, giữa và cuối:** mong đợi lần lượt chỉ số 0, chỉ số giữa, chỉ số cuối.
-5. **Prefix đúng theo cả hai hướng:** mong đợi độ dài phần còn lại của buffer ngắn hơn.
-6. **Khác độ dài nhưng byte khác sớm:** mong đợi chỉ số khác sớm, không phải độ dài prefix tối đa.
-7. **Có `position` khác 0:** mong đợi chỉ số tương đối chính xác; sau lời gọi `position` vẫn giữ nguyên.
-8. **Buffer vừa cấp phát, buffer sau `flip`, buffer đã đọc hết:** xác nhận đúng `remaining`.
-9. **Slice/direct/read-only:** kiểm tra trên vùng còn lại thay vì suy luận từ `array()`.
-10. **Tác động nghiệp vụ:** nếu so sánh tệp hoặc luồng nén thì kiểm tra cả ranh giới chunk, EOF và nội dung sau giải nén khi cần.
+1. **Empty/empty:** both have `remaining = 0` with potentially different `capacity/position`; expect `-1`.
+2. **Empty/non-empty in both directions:** expect `0`.
+3. **Equal and same length:** expect `-1`.
+4. **Difference at first, middle, and last byte:** expect index 0, middle index, and last index respectively.
+5. **Proper prefix in both directions:** expect the remaining length of the shorter buffer.
+6. **Different lengths with an earlier differing byte:** expect the earlier differing index, not the full prefix length.
+7. **Non-zero `position`:** expect exact relative index; after the call, `position` remains unchanged.
+8. **Freshly allocated buffer, buffer after `flip`, exhausted buffer:** verify exact `remaining`.
+9. **Slice/direct/read-only:** test on the remaining region instead of relying on `array()`.
+10. **Business-level checks:** if comparing files or compressed streams, also test chunk boundaries, EOF, and decompressed content where required.
 
-## 13. Bài luyện tập
+## 13. Practice Exercises
 
-**Bài 1.** `a` có dãy còn lại `"CAT"`, `b` có `"CATER"`. Kết quả `a.mismatch(b)` là bao nhiêu?
+**Exercise 1.** `a` has remaining sequence `"CAT"`, `b` has `"CATER"`. What is `a.mismatch(b)`?
 
-**Đáp án:** **`3`**. Ba byte đầu trùng nhau; ở độ lệch 3, `a` đã hết còn `b` còn byte `E`.
+**Answer:** **`3`**. The first three bytes match; at offset 3, `a` has ended while `b` still has byte `E`.
 
-**Bài 2.** `a` có `"CAT"`, `b` có `"CXR"`. Kết quả?
+**Exercise 2.** `a` has `"CAT"`, `b` has `"CXR"`. Result?
 
-**Đáp án:** **`1`**. Khác tại byte thứ hai `A`/`X`.
+**Answer:** **`1`**. Differs at the second byte `A`/`X`.
 
-**Bài 3.** `a` có `position = limit = 5`, `b` có `position = limit = 0`. Dung lượng hai buffer có thể khác nhau. Kết quả?
+**Exercise 3.** `a` has `position = limit = 5`, `b` has `position = limit = 0`. Buffer capacities may differ. Result?
 
-**Đáp án:** **`-1`**, vì cả hai đều còn 0 byte; `mismatch` không xét phần dữ liệu ngoài cửa sổ còn lại.
+**Answer:** **`-1`**, because both have 0 remaining bytes; `mismatch` ignores data outside the remaining window.
 
-**Bài 4.** `a` còn 0 byte, `b` còn 7 byte. Có được gọi `a.get(a.position() + a.mismatch(b))` không?
+**Exercise 4.** `a` has 0 remaining bytes, `b` has 7 remaining bytes. May you call `a.get(a.position() + a.mismatch(b))`?
 
-**Đáp án:** **Không**. `mismatch` trả 0, nhưng `a.position() == a.limit()` nên không có byte nào tại chỉ số đó.
+**Answer:** **No**. `mismatch` returns 0, yet `a.position() == a.limit()`, so no byte exists at that index.
 
-**Bài 5.** `a` còn `"ABCD"` nhưng `position = 2`; `b` còn `"ABXD"` nhưng `position = 5`. Nếu byte đầu tiên khác tại độ lệch 2 trong hai cửa sổ, chỉ số tuyệt đối để đọc trong từng buffer là bao nhiêu?
+**Exercise 5.** `a` has remaining `"ABCD"` with `position = 2`; `b` has remaining `"ABXD"` with `position = 5`. If the first differing byte is at offset 2 in both windows, what are the absolute indices to read in each buffer?
 
-**Đáp án:** **4 đối với `a` và 7 đối với `b`**. `mismatch` trả chỉ số tương đối 2; truy cập tuyệt đối phải cộng `position` của từng buffer.
+**Answer:** **4 for `a` and 7 for `b`**. `mismatch` returns relative index 2; absolute access must add each buffer's `position`.
 
-**Bài 6.** Một buffer có `capacity = 100`, `position = 40`, `limit = 40`. Nó có được xem là rỗng trong `mismatch` không?
+**Exercise 6.** A buffer has `capacity = 100`, `position = 40`, `limit = 40`. Is it considered empty in `mismatch`?
 
-**Đáp án:** **Có**, vì `remaining = 0`; không xét 100 byte mà buffer có khả năng lưu trữ.
+**Answer:** **Yes**, because `remaining = 0`; the 100 bytes the buffer is capable of holding are not examined.
 
-## 14. Ghi nhớ và tài liệu tham khảo
+## 14. Key Takeaways and References
 
-- Trong Java 11, `ByteBuffer.mismatch` so sánh **hai dãy byte còn lại** giữa `position` và `limit`.
-- `-1` là **hoàn toàn bằng nhau**, kể cả rỗng/rỗng; `0` là khác ở byte đầu hoặc một bên rỗng.
-- Nếu một bên là **prefix đúng**, kết quả bằng `min(remainingA, remainingB)`; chỉ số này **không hợp lệ trên buffer ngắn hơn**.
-- Nếu có byte khác sớm hơn, phương thức trả chỉ số khác đầu tiên, **không** tự động trả độ dài của buffer ngắn.
-- Chỉ số trả về là **tương đối**; để đọc byte sử dụng `get(position + index)` sau khi chắc rằng `index < remaining` trên cả hai.
-- `capacity` không định nghĩa vùng so sánh; `position/limit/remaining` mới là trạng thái quan trọng.
-- Kết quả so sánh byte không tự chứng minh nội dung đã giải nén, hợp lệ về cấu trúc hoặc có xác thực mật mã.
+- In Java 11, `ByteBuffer.mismatch` compares **two remaining byte sequences** between `position` and `limit`.
+- `-1` means **completely equal**, including empty/empty; `0` means difference at the first byte or one side is empty.
+- If one side is a **proper prefix**, the result equals `min(remainingA, remainingB)`; this index is **invalid on the shorter buffer**.
+- If a byte differs earlier, the method returns the first differing index, **not** automatically the shorter buffer's length.
+- The returned index is **relative**; to read bytes, use `get(position + index)` after confirming `index < remaining` on both sides.
+- `capacity` does not define the comparison region; `position/limit/remaining` is the state that matters.
+- Byte comparison results do not prove that data is decompressed, structurally valid, or cryptographically authenticated.
 
-Tài liệu API chính thức, vẫn phù hợp:
+Official API documentation, still applicable:
 
-- [`ByteBuffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `mismatch` (Since: 11), `equals`, `compareTo`, `slice`, `duplicate` và trạng thái buffer.
-- [`Buffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/Buffer.html): `position`, `limit`, `remaining`, `clear`, `flip` và `rewind`.
-- [`CharBuffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/CharBuffer.html): ví dụ một loại buffer khác có `mismatch` từ Java 11.
-- [`ByteBuffer` — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): đối chiếu việc API tiếp tục được hỗ trợ trên JDK hiện đại.
+- [`ByteBuffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `mismatch` (Since: 11), `equals`, `compareTo`, `slice`, `duplicate`, and buffer state.
+- [`Buffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/Buffer.html): `position`, `limit`, `remaining`, `clear`, `flip`, and `rewind`.
+- [`CharBuffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/CharBuffer.html): example of another buffer type providing `mismatch` since Java 11.
+- [`ByteBuffer` — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): confirms continued support of the API in modern JDKs.

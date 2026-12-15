@@ -1,53 +1,53 @@
-# Nhận diện IllegalAccessError và InaccessibleObjectException
+# Recognizing IllegalAccessError and InaccessibleObjectException
 
-`IllegalAccessError` và `InaccessibleObjectException` đều có thể xuất hiện khi ứng dụng cố truy cập một kiểu, thành viên hoặc trạng thái nội bộ mà module không cho phép. Tuy nhiên, hai lỗi xảy ra ở những cơ chế khác nhau: `IllegalAccessError` là lỗi liên kết khi bytecode truy cập một lớp hoặc thành viên không được phép ở runtime; `InaccessibleObjectException` là lỗi runtime reflection khi ứng dụng cố mở quyền truy cập sâu nhưng ranh giới module không cho phép.
+`IllegalAccessError` and `InaccessibleObjectException` can both appear when an application attempts to access a type, member, or internal state that a module disallows. However, the two errors occur in different mechanisms: `IllegalAccessError` is a linkage error when bytecode accesses a class or member not permitted at runtime; `InaccessibleObjectException` is a runtime reflection exception when an application tries to enable deep access yet module boundaries forbid it.
 
-Phân biệt đúng hai lỗi giúp tìm đúng cách sửa. Với truy cập Java thông thường, kiểm tra quan hệ đọc module và package được export. Với reflection sâu, kiểm tra package đã được open cho module gọi hay chưa. Không nên mở rộng quyền toàn JDK để che lỗi; hãy sửa module descriptor hoặc dùng tùy chọn mở quyền có phạm vi hẹp khi cần tương thích tạm thời.
+Distinguishing the two errors properly helps find the right fix. For ordinary Java access, check module readability and exported packages. For deep reflection, check whether the package is open to the calling module. Do not open permissions across the entire JDK to mask errors; fix the module descriptor or use narrowly scoped permission options when temporary compatibility is needed.
 
-Bài học thuộc chương **Đóng gói JDK** của module **JAVA_VERSION_JAVA16**. Từ Java 16, strong encapsulation được áp dụng mặc định rộng hơn; Java 17 tiếp tục củng cố việc đóng gói nội bộ JDK. Các nguyên tắc về module readability, exports, opens và chẩn đoán dưới đây vẫn áp dụng trong JDK hiện đại.
+This lesson belongs to the **JDK Encapsulation** chapter of module **JAVA_VERSION_JAVA16**. Starting in Java 16, strong encapsulation is applied more broadly by default; Java 17 further reinforced JDK internal encapsulation. The principles of module readability, exports, opens, and diagnostics below continue to apply in modern JDKs.
 
-## 1. Hai lỗi này khác nhau ở đâu?
+## 1. Where do these two errors differ?
 
-| Đặc điểm | IllegalAccessError | InaccessibleObjectException |
+| Characteristic | IllegalAccessError | InaccessibleObjectException |
 | --- | --- | --- |
-| Loại lỗi | Linkage error, thuộc nhóm Error | Runtime exception, unchecked |
-| Thời điểm thường gặp | Khi JVM liên kết hoặc thực thi bytecode có truy cập không hợp lệ | Khi reflection cố bật quyền truy cập sâu |
-| Cơ chế | Truy cập lớp/thành viên bằng bytecode vượt qua giới hạn visibility hoặc module export | Gọi setAccessible(true) nhưng module không mở package cho caller |
-| Ví dụ | Bytecode của module client gọi public class trong package không export từ module provider | Framework gọi Field.setAccessible(true) trên private field trong package không open |
-| Hướng xử lý chính | Kiểm tra requires, exports, phiên bản binary và module graph | Kiểm tra opens, trySetAccessible và cấu hình reflection |
+| Error category | Linkage error, part of the Error hierarchy | Runtime exception, unchecked |
+| When commonly seen | When the JVM links or executes bytecode containing invalid access | When reflection attempts to enable deep access |
+| Mechanism | Bytecode accesses a class/member violating visibility or module export limits | Calling setAccessible(true) when the module does not open the package to the caller |
+| Example | Bytecode of client module calls a public class in a non-exported package of provider module | Framework calls Field.setAccessible(true) on a private field in an unopened package |
+| Primary resolution | Check requires, exports, binary versions, and module graph | Check opens, trySetAccessible, and reflection configuration |
 
-`IllegalAccessError` kế thừa từ `IncompatibleClassChangeError` và `LinkageError`. Nó thường xuất hiện khi bytecode được biên dịch trong một môi trường có quyền truy cập nhưng lúc chạy lại gặp module descriptor hoặc phiên bản class khác không cho phép truy cập đó.
+`IllegalAccessError` extends `IncompatibleClassChangeError` and `LinkageError`. It typically occurs when bytecode was compiled in an environment where access was permitted, but at runtime encounters a different module descriptor or class version that disallows that access.
 
-`InaccessibleObjectException` nằm trong package `java.lang.reflect`. Nó được ném khi `AccessibleObject.setAccessible(true)` không thể bật quyền truy cập do giới hạn ngôn ngữ hoặc module. Với `trySetAccessible()`, trường hợp không thể mở quyền thường được biểu diễn bằng giá trị `false` thay vì ném exception.
+`InaccessibleObjectException` resides in the `java.lang.reflect` package. It is thrown when `AccessibleObject.setAccessible(true)` cannot enable access due to language or module restrictions. With `trySetAccessible()`, inability to open access is typically indicated by returning `false` instead of throwing an exception.
 
-## 2. Hiểu ba lớp quyền trong hệ thống module
+## 2. Understanding the three permission layers in the module system
 
-Để truy cập một kiểu trong named module, cần phân biệt ba câu hỏi:
+To access a type in a named module, distinguish three questions:
 
-1. Module gọi có đọc được module đích không?
-2. Package chứa kiểu có được module đích export cho module gọi không?
-3. Nếu cần truy cập sâu bằng reflection, package có được open cho module gọi không?
+1. Can the calling module read the target module?
+2. Is the package containing the type exported by the target module to the calling module?
+3. If deep access via reflection is needed, is the package open to the calling module?
 
-| Cơ chế | Khai báo trong module-info.java | Tùy chọn runtime | Ý nghĩa |
+| Mechanism | Declaration in module-info.java | Runtime option | Meaning |
 | --- | --- | --- | --- |
-| Readability | `requires target.module;` | `--add-reads source=target` | Module nguồn được phép đọc module đích |
-| Truy cập API công khai | `exports package.name;` hoặc `exports package.name to client.module;` | `--add-exports source/package=target` | Cho phép module đích truy cập các kiểu public trong package |
-| Reflection sâu | `opens package.name to client.module;` hoặc `open module` | `--add-opens source/package=target` | Cho phép reflection truy cập sâu vào thành viên của package |
+| Readability | `requires target.module;` | `--add-reads source=target` | Source module is allowed to read target module |
+| Public API access | `exports package.name;` or `exports package.name to client.module;` | `--add-exports source/package=target` | Allows target module to access public types in the package |
+| Deep reflection | `opens package.name to client.module;` or `open module` | `--add-opens source/package=target` | Allows reflection deep access into members of the package |
 
-Các cơ chế này không thay thế lẫn nhau. `requires` không tự export package. `exports` không đồng nghĩa package đã open để reflection sâu. `opens` không làm package trở thành API có thể import và sử dụng bình thường khi biên dịch.
+These mechanisms do not replace one another. `requires` does not automatically export packages. `exports` does not mean a package is open for deep reflection. `opens` does not make a package an API that can be normally imported and used at compile time.
 
-## 3. Nhận diện IllegalAccessError
+## 3. Recognizing IllegalAccessError
 
-Ví dụ, module provider có package triển khai không export:
+For example, a provider module has a non-exported implementation package:
 
 ```java
 module com.example.provider {
-    // Chỉ export package API công khai.
+    // Only export the public API package.
     exports com.example.provider.api;
 }
 ```
 
-Module client khai báo:
+Client module declares:
 
 ```java
 module com.example.client {
@@ -55,20 +55,20 @@ module com.example.client {
 }
 ```
 
-Nếu code trong client gọi trực tiếp kiểu thuộc `com.example.provider.internal`, package đó không được export cho client. Khi biên dịch mới bằng module system, compiler thường báo package không được export. Nhưng một tình huống khác có thể xảy ra: client đã được biên dịch trước đó khi package còn được export, sau đó provider được cập nhật descriptor và bỏ export. Khi chạy với module mới, JVM có thể ném `IllegalAccessError` khi bytecode thực hiện truy cập.
+If code in client directly calls a type in `com.example.provider.internal`, that package is not exported to client. When compiling fresh with the module system, the compiler usually reports that the package is not exported. However, another scenario can happen: client was compiled earlier when the package was still exported, then provider updated its descriptor and removed the export. When running with the new module, the JVM can throw `IllegalAccessError` as bytecode executes the access.
 
-Thông báo lỗi thường cho biết:
+The error message usually indicates:
 
-- Module nào đang thực hiện truy cập.
-- Kiểu hoặc package nào bị truy cập.
-- Module chứa kiểu đó.
-- Package không được export cho module gọi.
+- Which module is performing the access.
+- Which type or package is being accessed.
+- Which module contains that type.
+- That the package is not exported to the calling module.
 
-Khi thấy lỗi này, đừng bắt đầu bằng cách thêm `--add-opens`. Truy cập trực tiếp từ bytecode cần quyền truy cập API thông thường; hãy kiểm tra readability và exports.
+When seeing this error, do not start by adding `--add-opens`. Direct access from bytecode requires ordinary API access permissions; check readability and exports.
 
-## 4. Sửa IllegalAccessError bằng module descriptor
+## 4. Fixing IllegalAccessError with the module descriptor
 
-Nếu package là API mà module provider chủ động hỗ trợ, khai báo export phù hợp:
+If the package is an API that the provider module intentionally supports, declare an appropriate export:
 
 ```java
 module com.example.provider {
@@ -78,7 +78,7 @@ module com.example.provider {
 }
 ```
 
-Module client vẫn cần khai báo dependency:
+The client module still needs to declare the dependency:
 
 ```java
 module com.example.client {
@@ -86,41 +86,41 @@ module com.example.client {
 }
 ```
 
-Trong ví dụ này, `com.example.provider.spi` chỉ được export tới `com.example.client`. Đây là qualified export, giới hạn API được công bố cho module cần dùng.
+In this example, `com.example.provider.spi` is exported only to `com.example.client`. This is a qualified export, limiting the exposed API to the module that needs it.
 
-Nếu module provider do chính ứng dụng quản lý, sửa module descriptor là cách rõ ràng và có thể kiểm soát trong source. Không export package triển khai nội bộ chỉ để làm cho một lỗi biến mất; hãy cân nhắc chuyển kiểu cần dùng vào package API hoặc cung cấp một facade công khai.
+If the provider module is managed by your own application, editing the module descriptor is explicit and trackable in source control. Do not export an internal implementation package merely to make an error disappear; consider moving the needed type into the API package or providing a public facade.
 
-## 5. Dùng --add-exports trong tình huống tương thích có giới hạn
+## 5. Using --add-exports in limited compatibility scenarios
 
-Khi không thể sửa ngay module descriptor, có thể dùng `--add-exports` để cấp quyền truy cập API công khai của một package cho module đích ở runtime:
+When the module descriptor cannot be modified immediately, `--add-exports` can grant access to a package's public API for a target module at runtime:
 
 ```powershell
 java --add-exports com.example.provider/com.example.provider.spi=com.example.client --module-path mods --module com.example.client/com.example.client.Main
 ```
 
-Cú pháp:
+Syntax:
 
 ```text
 --add-exports source.module/package.name=target.module
 ```
 
-Nếu ứng dụng gọi từ classpath, caller thuộc unnamed module và có thể dùng `ALL-UNNAMED` làm target:
+If the application calls from the classpath, the caller belongs to the unnamed module and `ALL-UNNAMED` can be used as the target:
 
 ```powershell
 java --add-exports com.example.provider/com.example.provider.spi=ALL-UNNAMED -cp "app.jar;lib/*" com.example.Main
 ```
 
-`--add-exports` chỉ giải quyết quyền truy cập kiểu và thành viên public trong package được export. Nó không mở private field/method cho reflection sâu. Với module do bạn kiểm soát, ưu tiên sửa `module-info.java` để quyền truy cập được ghi nhận trong cấu trúc module.
+`--add-exports` only resolves access to public types and members in the exported package. It does not open private fields/methods for deep reflection. For modules you control, prefer editing `module-info.java` so access permissions are recorded in the module structure.
 
-Nếu source code cần biên dịch với package chưa export, `javac` cũng có tùy chọn `--add-exports`; khi chạy, JVM phải nhận cấu hình tương ứng để bytecode có quyền truy cập. Chỉ thêm tùy chọn ở một giai đoạn có thể khiến compile thành công nhưng runtime vẫn ném `IllegalAccessError`.
+If source code needs to compile against an unexported package, `javac` also accepts `--add-exports`; at runtime, the JVM must receive the matching configuration so bytecode has access. Adding the option at only one stage can let compilation succeed while runtime still throws `IllegalAccessError`.
 
-Đối với package nội bộ của JDK, việc export package không biến các lớp trong đó thành API Java SE được hỗ trợ ổn định. Không xây ứng dụng mới phụ thuộc vào `sun.*` hoặc package triển khai nội bộ chỉ vì có thể mở quyền truy cập bằng tùy chọn runtime.
+For JDK internal packages, exporting the package does not turn the classes inside into stably supported Java SE APIs. Do not build new applications depending on `sun.*` or internal implementation packages just because access can be granted via runtime options.
 
-## 6. Nhận diện InaccessibleObjectException
+## 6. Recognizing InaccessibleObjectException
 
-Lỗi này thường xuất hiện khi thư viện hoặc framework dùng reflection để truy cập private field, private method hoặc constructor trong một package thuộc module khác.
+This error typically appears when a library or framework uses reflection to access a private field, private method, or constructor in a package belonging to another module.
 
-Ví dụ, module model export API nhưng không open package entity:
+For example, a model module exports its API but does not open the entity package:
 
 ```java
 module com.example.model {
@@ -128,7 +128,7 @@ module com.example.model {
 }
 ```
 
-Lớp model:
+Model class:
 
 ```java
 package com.example.model;
@@ -138,7 +138,7 @@ public class Account {
 }
 ```
 
-Module inspector đọc module model:
+Inspector module reads the model module:
 
 ```java
 module com.example.inspector {
@@ -146,7 +146,7 @@ module com.example.inspector {
 }
 ```
 
-Code reflection:
+Reflection code:
 
 ```java
 package com.example.inspector;
@@ -165,11 +165,11 @@ public class Inspector {
 }
 ```
 
-Package `com.example.model` được export nên client có thể tham chiếu public class `Account`. Nhưng package không được open, vì vậy lời gọi `setAccessible(true)` để vượt qua private access có thể ném `InaccessibleObjectException`. Export API công khai không cấp quyền reflection sâu.
+The `com.example.model` package is exported so the client can reference the public class `Account`. However, the package is not open, so calling `setAccessible(true)` to bypass private access can throw `InaccessibleObjectException`. Exporting a public API does not grant deep reflection permission.
 
-## 7. Sửa InaccessibleObjectException bằng opens
+## 7. Fixing InaccessibleObjectException with opens
 
-Nếu module model chủ động hỗ trợ framework inspector truy cập sâu vào package, khai báo qualified open:
+If the model module intentionally supports the inspector framework deeply accessing the package, declare a qualified open:
 
 ```java
 module com.example.model {
@@ -178,52 +178,52 @@ module com.example.model {
 }
 ```
 
-`opens` mở package cho reflection sâu từ module đích, nhưng không biến mọi thành viên private thành API công khai để code khác gọi trực tiếp.
+`opens` opens the package for deep reflection from the target module, without turning every private member into a public API for other code to call directly.
 
-Nếu cần mở nhiều package cho reflection và module thực sự được thiết kế để framework introspect, có thể dùng `open module`:
+If many packages need to be opened for reflection and the module is genuinely designed for framework introspection, `open module` can be used:
 
 ```java
 open module com.example.model {
 }
 ```
 
-Open module mở tất cả package của module cho deep reflection. Chỉ dùng khi đó là chủ đích thiết kế; qualified `opens` thường giới hạn quyền tốt hơn.
+An open module opens all packages of the module for deep reflection. Use it only when that is the design intent; qualified `opens` usually restricts permissions better.
 
-## 8. Dùng --add-opens có mục tiêu
+## 8. Using targeted --add-opens
 
-Nếu chưa thể sửa module descriptor, có thể mở một package cho đúng module cần reflection:
+If the module descriptor cannot yet be modified, a package can be opened for the exact module needing reflection:
 
 ```powershell
 java --add-opens com.example.model/com.example.model=com.example.inspector --module-path mods --module com.example.inspector/com.example.inspector.Inspector
 ```
 
-Cú pháp:
+Syntax:
 
 ```text
 --add-opens source.module/package.name=target.module
 ```
 
-Với thư viện chạy trên classpath, caller thuộc unnamed module:
+For libraries running on the classpath, the caller belongs to the unnamed module:
 
 ```powershell
 java --add-opens java.base/java.lang=ALL-UNNAMED -cp "app.jar;lib/*" com.example.Main
 ```
 
-Ví dụ cuối chỉ là biện pháp tương thích có phạm vi cụ thể khi thư viện cũ cần reflection sâu vào package `java.lang`. Hãy cập nhật thư viện sang phiên bản dùng API được hỗ trợ và loại bỏ tùy chọn mở JDK package khi không còn cần.
+The last example is only a specifically scoped compatibility measure when a legacy library needs deep reflection into the `java.lang` package. Update the library to a version using supported APIs and remove the JDK package-opening option once no longer needed.
 
-`--add-opens` không sửa lỗi truy cập trực tiếp từ bytecode và không thay thế `--add-exports`. Chọn đúng tùy chọn dựa trên cơ chế gây lỗi.
+`--add-opens` does not fix direct bytecode access errors and does not replace `--add-exports`. Choose the right option based on the mechanism causing the error.
 
-## 9. Phân biệt với IllegalAccessException
+## 9. Distinguishing from IllegalAccessException
 
-Không nhầm `InaccessibleObjectException` với `IllegalAccessException`:
+Do not confuse `InaccessibleObjectException` with `IllegalAccessException`:
 
-| Exception | Tình huống |
+| Exception | Scenario |
 | --- | --- |
-| `IllegalAccessException` | Một thao tác reflection như `Field.get()` hoặc `Method.invoke()` không có quyền truy cập cần thiết |
-| `InaccessibleObjectException` | Ứng dụng cố bật quyền truy cập sâu bằng `setAccessible(true)` nhưng module boundary không cho phép |
-| `IllegalAccessError` | JVM gặp truy cập không hợp lệ khi liên kết/thực thi bytecode |
+| `IllegalAccessException` | A reflective operation such as `Field.get()` or `Method.invoke()` lacks the necessary access permission |
+| `InaccessibleObjectException` | The application attempted to enable deep access via `setAccessible(true)` but module boundaries forbid it |
+| `IllegalAccessError` | The JVM encountered illegal access while linking/executing bytecode |
 
-Ví dụ, `trySetAccessible()` cho phép kiểm tra khả năng mở quyền mà không cần dựa vào exception:
+For example, `trySetAccessible()` lets you check whether access can be enabled without relying on exceptions:
 
 ```java
 Field field = Account.class.getDeclaredField("secret");
@@ -236,20 +236,20 @@ if (field.trySetAccessible()) {
 }
 ```
 
-Nếu `trySetAccessible()` trả `false`, hãy xem đó là tín hiệu rằng code không có quyền reflection sâu. Đừng tiếp tục giả định `Field.get()` sẽ đọc được private field. Thiết kế API công khai hoặc mở package có chủ đích nếu reflection là yêu cầu hợp lệ.
+If `trySetAccessible()` returns `false`, treat it as a signal that the code lacks deep reflection permission. Do not continue assuming `Field.get()` will read the private field. Design a public API or open the package deliberately if reflection is a valid requirement.
 
-## 10. Chẩn đoán module và dependency
+## 10. Diagnosing modules and dependencies
 
-Khi gặp lỗi truy cập, thực hiện các bước sau:
+When encountering an access error, follow these steps:
 
-1. Đọc toàn bộ exception message và stack trace để xác định caller, target module và package.
-2. Xác định ứng dụng đang chạy trên classpath hay module path.
-3. Kiểm tra module descriptor của module đích.
-4. Kiểm tra phiên bản JAR thực tế ở runtime có giống artifact đã compile không.
-5. Phân biệt truy cập bytecode thông thường với deep reflection.
-6. Chạy lại với module resolution output nếu cần xác nhận đồ thị module.
+1. Read the full exception message and stack trace to identify the caller, target module, and package.
+2. Determine whether the application is running on the classpath or module path.
+3. Inspect the module descriptor of the target module.
+4. Verify whether the actual JAR version at runtime matches the compiled artifact.
+5. Distinguish ordinary bytecode access from deep reflection.
+6. Re-run with module resolution output if you need to confirm the module graph.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```powershell
 jar --describe-module --file lib\provider.jar
@@ -257,60 +257,60 @@ java --show-module-resolution --module-path mods --module com.example.client/com
 jdeps --jdk-internals app.jar
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `jar --describe-module` cho biết tên module và các directive của modular JAR.
-- `java --show-module-resolution` hiển thị cách JVM giải quyết module khi khởi chạy.
-- `jdeps --jdk-internals` tìm các phụ thuộc tới API nội bộ JDK trong JAR hoặc class directory.
+- `jar --describe-module` shows the module name and directives of a modular JAR.
+- `java --show-module-resolution` displays how the JVM resolves modules at startup.
+- `jdeps --jdk-internals` finds dependencies on JDK internal APIs in JARs or class directories.
 
-Với dự án nhiều dependency, kiểm tra dependency tree của build tool để phát hiện nhiều phiên bản cùng artifact. Một JAR cũ có thể được nạp ở runtime dù source hiện tại đã được build với phiên bản khác.
+For projects with many dependencies, inspect the build tool's dependency tree to spot multiple versions of the same artifact. An older JAR may be loaded at runtime even if the current source was built against another version.
 
-## 11. Lộ trình xử lý lỗi theo thông báo
+## 11. Error-handling workflow by message
 
-| Dấu hiệu | Câu hỏi đầu tiên | Hướng xử lý |
+| Symptom | First Question | Resolution |
 | --- | --- | --- |
-| `IllegalAccessError` và thông báo package không export | Caller có đọc module đích và package đã export chưa? | Sửa `requires`/`exports` hoặc dùng qualified `--add-exports` tạm thời |
-| `InaccessibleObjectException` và thông báo package không open | Thư viện nào gọi `setAccessible(true)`? | Cập nhật thư viện hoặc khai báo qualified `opens`/`--add-opens` |
-| `IllegalAccessException` trong reflection | Thành viên được gọi có accessible không? | Kiểm tra API reflection và quyền truy cập đã được cấp |
-| Lỗi chỉ xuất hiện ở runtime | Artifact hoặc module descriptor khi chạy có khác lúc compile không? | Kiểm tra classpath/module path và dependency thực tế |
-| Lỗi phát sinh sau khi nâng JDK | Có phụ thuộc vào JDK internals hoặc deep reflection không được hỗ trợ không? | Thay bằng API chuẩn hoặc nâng cấp thư viện tương thích |
+| `IllegalAccessError` with package not exported message | Does caller read target module and is package exported? | Fix `requires`/`exports` or temporarily use qualified `--add-exports` |
+| `InaccessibleObjectException` with package not open message | Which library called `setAccessible(true)`? | Update library or declare qualified `opens`/`--add-opens` |
+| `IllegalAccessException` in reflection | Is the invoked member accessible? | Check reflection API usage and granted access permissions |
+| Error appears only at runtime | Do runtime artifact or module descriptor differ from compile time? | Check classpath/module path and actual dependencies |
+| Error occurs after upgrading JDK | Is there a dependency on JDK internals or unsupported deep reflection? | Replace with standard APIs or upgrade to a compatible library |
 
-## 12. Nguyên tắc sửa lỗi bền vững
+## 12. Sustainable fixing principles
 
-- Ưu tiên Java SE API và API công khai được module export.
-- Nếu sở hữu module, khai báo `requires`, `exports` và `opens` theo nhu cầu thực.
-- Chỉ mở package cần thiết và chỉ cho module cần truy cập.
-- Dùng `--add-exports` cho truy cập API public; dùng `--add-opens` cho deep reflection.
-- Chỉ xem tùy chọn command line là cầu nối tương thích có phạm vi, không phải thiết kế lâu dài.
-- Nâng cấp framework/ORM/serializer để chúng hỗ trợ JPMS và không cần truy cập JDK internals.
-- Không dựa vào package `sun.*` hoặc `com.sun.*` như API ứng dụng ổn định.
-- Kiểm tra lại trên JDK mục tiêu sau khi thay module descriptor hoặc dependency.
+- Prefer Java SE APIs and public APIs exported by modules.
+- If you own the module, declare `requires`, `exports`, and `opens` according to actual needs.
+- Open only needed packages and only to modules needing access.
+- Use `--add-exports` for public API access; use `--add-opens` for deep reflection.
+- Treat command-line options strictly as scoped compatibility bridges, not long-term design.
+- Upgrade frameworks/ORMs/serializers so they support JPMS and do not require accessing JDK internals.
+- Do not rely on `sun.*` or `com.sun.*` packages as stable application APIs.
+- Re-verify on the target JDK after changing module descriptors or dependencies.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercise
 
-Một ứng dụng có module `com.example.model` và `com.example.json`. Module model export package `com.example.model.api` nhưng không open package `com.example.model.entity`. Framework JSON có thể tạo đối tượng qua API public nhưng cần đọc private field trong entity bằng reflection.
+An application has modules `com.example.model` and `com.example.json`. The model module exports package `com.example.model.api` but does not open package `com.example.model.entity`. The JSON framework can create objects through the public API but needs to read private fields in entities via reflection.
 
-Hãy trả lời:
+Answer:
 
-1. Nếu code của module json import một public class từ package không export, lỗi truy cập bytecode nào có thể xuất hiện khi chạy binary đã compile trước đó?
-2. Nếu framework gọi `Field.setAccessible(true)` trên private field của entity, lỗi nào có thể xuất hiện?
-3. `exports` có đủ để framework truy cập private field không?
-4. Module model nên khai báo gì nếu chỉ muốn mở entity cho module json?
-5. Nếu chưa thể sửa module descriptor, tùy chọn runtime nào có phạm vi phù hợp?
+1. If code in the json module imports a public class from an unexported package, which bytecode access error can occur when running a previously compiled binary?
+2. If the framework calls `Field.setAccessible(true)` on a private field of an entity, which error can occur?
+3. Is `exports` sufficient for the framework to access private fields?
+4. What should the model module declare if it only wants to open entity to the json module?
+5. If the module descriptor cannot yet be modified, which runtime option has the appropriate scope?
 
-**Đáp án:**
+**Answers:**
 
 1. `IllegalAccessError`.
 2. `InaccessibleObjectException`.
-3. Không. `exports` cho phép truy cập API công khai; deep reflection cần package được open.
+3. No. `exports` grants access to public APIs; deep reflection requires the package to be open.
 4. `opens com.example.model.entity to com.example.json;`.
 5. `--add-opens com.example.model/com.example.model.entity=com.example.json`.
 
-## Ghi nhớ
+## Key takeaways
 
-**`IllegalAccessError` thường báo bytecode đang truy cập kiểu hoặc thành viên không được phép; `InaccessibleObjectException` báo reflection không thể mở quyền truy cập sâu qua ranh giới module.** Kiểm tra riêng readability bằng `requires`, truy cập API công khai bằng `exports` và deep reflection bằng `opens`. Sửa module descriptor khi bạn sở hữu module; nếu cần tương thích tạm thời, dùng `--add-exports` hoặc `--add-opens` đúng mục đích và đúng target. Ưu tiên thay JDK internals bằng API được hỗ trợ và cập nhật thư viện tương thích với strong encapsulation.
+**`IllegalAccessError` typically indicates bytecode is accessing a disallowed type or member; `InaccessibleObjectException` indicates reflection cannot enable deep access across module boundaries.** Verify readability via `requires`, public API access via `exports`, and deep reflection via `opens` separately. Edit the module descriptor when you own the module; if temporary compatibility is needed, use `--add-exports` or `--add-opens` with the right purpose and exact target. Prefer replacing JDK internals with supported APIs and updating libraries compatible with strong encapsulation.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — IllegalAccessError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/IllegalAccessError.html)
 - [Oracle Java SE 26 — InaccessibleObjectException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html)

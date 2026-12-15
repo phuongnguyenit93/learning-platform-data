@@ -1,136 +1,136 @@
-# Ứng dụng NavigableSet để tra cứu ngưỡng, khoảng và lịch biểu
+# Applying NavigableSet to Look Up Thresholds, Ranges, and Schedules
 
-## 1. Vì sao cần một tập hợp có khả năng điều hướng?
+## 1. Why Do We Need a Set with Navigation Capabilities?
 
-Một `Set` thông thường giúp trả lời “giá trị này có tồn tại không?”. Trong nhiều bài toán, câu hỏi thực tế lại là:
+A regular `Set` helps answer "does this value exist?". In many problems, the real question is instead:
 
-- Mức thấp nhất cần đạt đã được vượt qua tới đâu?
-- Mốc tiếp theo không nhỏ hơn giá trị đang xét là gì?
-- Những giá trị nào nằm trong một khoảng?
-- Lịch bắt đầu gần nhất từ một thời điểm trở đi là lúc nào?
+- Which minimum level to achieve has already been crossed so far?
+- What is the next milestone not less than the current value?
+- Which values lie within a range?
+- When is the earliest scheduled start from a given time onward?
 
-`NavigableSet` hữu ích khi dữ liệu là **các giá trị duy nhất, đã được tổ chức theo một thứ tự**, và ứng dụng thường hỏi về hàng xóm hoặc phạm vi. `TreeSet` là một cách triển khai quen thuộc để dùng trong chương trình đơn luồng.
+`NavigableSet` is useful when data consists of **unique values organized in an order**, and the application frequently queries neighbors or ranges. `TreeSet` is a familiar implementation for use in single-threaded programs.
 
-Cần xác định ý nghĩa của thứ tự trước khi chọn phương thức. Ví dụ “ngưỡng đã đạt” thường đi về phía nhỏ hơn hoặc bằng, còn “ngưỡng cần đạt tiếp theo” đi về phía lớn hơn. Hai câu hỏi gần nhau về ngôn ngữ nhưng có kết quả khác nhau.
+Determine the meaning of the order before choosing a method. For instance, "threshold already reached" typically moves toward less-than-or-equal, whereas "next threshold to reach" moves toward greater-than. Two linguistically similar questions produce different results.
 
-Các phép điều hướng và truy vấn khoảng vẫn là API hiện hành; xem [NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+Navigation operations and range queries remain current APIs; see [NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-## 2. Đổi yêu cầu nghiệp vụ thành một quan hệ rõ ràng
+## 2. Turning a Business Requirement into a Clear Relation
 
-Với thứ tự tự nhiên của số hoặc ngày giờ:
+With natural ordering of numbers or dates/times:
 
-| Yêu cầu | Phương thức |
+| Requirement | Method |
 | --- | --- |
-| Mốc lớn nhất không vượt quá x | `floor(x)` |
-| Mốc lớn nhất nhưng phải nhỏ hơn x | `lower(x)` |
-| Mốc nhỏ nhất không thấp hơn x | `ceiling(x)` |
-| Mốc nhỏ nhất nhưng phải lớn hơn x | `higher(x)` |
-| Các mốc trong khoảng hai đầu | `subSet(...)` |
-| Các mốc trước một biên | `headSet(...)` |
-| Các mốc sau một biên | `tailSet(...)` |
+| Greatest milestone not exceeding x | `floor(x)` |
+| Greatest milestone strictly less than x | `lower(x)` |
+| Smallest milestone not lower than x | `ceiling(x)` |
+| Smallest milestone strictly greater than x | `higher(x)` |
+| Milestones between two bounds | `subSet(...)` |
+| Milestones before a bound | `headSet(...)` |
+| Milestones after a bound | `tailSet(...)` |
 
-`floor/lower/ceiling/higher` trả `null` nếu không có phần tử đáp ứng; chúng không tự tạo mốc mới. Cần quyết định trước có chấp nhận **bằng mốc truy vấn** hay không. Hợp đồng chính xác được mô tả tại [các phương thức điều hướng NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+`floor/lower/ceiling/higher` return `null` if no element qualifies; they do not fabricate new milestones. Decide upfront whether **equality with the query target** is accepted. Exact contracts are described at [NavigableSet navigation methods](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-Nếu tập hợp dùng comparator đảo hoặc một quy tắc riêng, “nhỏ hơn/lớn hơn” phải hiểu theo comparator ấy. Trong các ví dụ của bài, số nguyên và `LocalDateTime` đều dùng thứ tự tự nhiên để ý nghĩa nghiệp vụ dễ kiểm tra.
+If the set uses a reverse comparator or custom rule, "less than/greater than" must be interpreted under that comparator. In the lesson's examples, integers and `LocalDateTime` both use natural order so business meaning is easy to verify.
 
-## 3. Ứng dụng thứ nhất: tra cứu ngưỡng
+## 3. First Application: Threshold Lookups
 
-Giả sử hệ thống có các mức điểm tối thiểu:
+Suppose a system has minimum score tiers:
 
 ```text
 0, 50, 100, 200
 ```
 
-Với số điểm 135:
+With score 135:
 
-- `floor(135)` là 100: đây là ngưỡng cao nhất đã đạt.
-- `ceiling(135)` là 200: đây là ngưỡng thấp nhất không dưới điểm đang xét.
+- `floor(135)` is 100: this is the highest threshold already reached.
+- `ceiling(135)` is 200: this is the lowest threshold not below the score.
 
-Với đúng 100 điểm:
+With exact score 100:
 
-- `floor(100)` và `ceiling(100)` cùng trả 100.
-- `lower(100)` trả 50.
-- `higher(100)` trả 200.
+- `floor(100)` and `ceiling(100)` both return 100.
+- `lower(100)` returns 50.
+- `higher(100)` returns 200.
 
-Nếu “mức tiếp theo” nghĩa là **một mức mới cao hơn mức hiện tại**, dùng `higher`. Nếu nghĩa là **mức đáp ứng điều kiện ít nhất bằng đầu vào**, dùng `ceiling`. Viết rõ điều kiện giúp tránh lỗi ở chính điểm ranh giới.
+If "next tier" means **a new tier higher than the current tier**, use `higher`. If it means **a tier meeting the condition of at least the input**, use `ceiling`. Writing out the condition clearly prevents bugs right at boundary points.
 
-### Không có kết quả là một trạng thái nghiệp vụ
+### Having no result is a business state
 
-`floor(-1)` trả `null` vì chưa đạt ngưỡng thấp nhất. Ứng dụng có thể từ chối đầu vào âm hoặc báo chưa đủ điều kiện, tùy quy tắc.
+`floor(-1)` returns `null` because the lowest threshold has not been reached. The application can reject negative input or report insufficient eligibility, depending on the rule.
 
-`ceiling(250)` trả `null` vì không có mốc nào lớn hơn hoặc bằng 250 trong dữ liệu. Nó không có nghĩa phép tra cứu gặp lỗi; có thể đơn giản là đã vượt mức cao nhất đang được cấu hình.
+`ceiling(250)` returns `null` because no milestone in the data is greater than or equal to 250. It does not mean the lookup failed; it may simply mean the highest configured tier has been exceeded.
 
-Giữ kiểu tham chiếu để kiểm tra trước khi mở hộp:
+Keep the reference type to check before unboxing:
 
 ```java
-// minimumScores la NavigableSet<Integer>.
+// minimumScores is NavigableSet<Integer>.
 Integer threshold = minimumScores.floor(score);
 if (threshold == null) {
-    // Xu ly truong hop khong co nguong phu hop.
+    // Handle the case where no threshold matches.
 } else {
     int reached = threshold;
-    // Dung nguong da tim duoc.
+    // Use the threshold found.
 }
 ```
 
-Đoạn trên là minh họa cách dùng, không phải chương trình độc lập.
+The snippet above illustrates usage, not a standalone program.
 
-### Khi nào cần cấu trúc khác?
+### When is another structure needed?
 
-`NavigableSet<Integer>` chỉ lưu các mốc. Nếu mỗi mốc còn có tên hạng, tỷ lệ hoặc cấu hình đi kèm, một `NavigableMap` từ mốc sang dữ liệu thường diễn đạt yêu cầu trực tiếp hơn.
+`NavigableSet<Integer>` stores only the milestones. If each milestone also carries a tier name, rate, or associated config, a `NavigableMap` from milestone to data usually expresses the requirement more directly.
 
-Đừng tự hiểu `ceiling(x)` là “gần x nhất theo khoảng cách”. Nó chỉ tìm về một phía. Với bài toán gần nhất theo khoảng cách số học, cần xét cả `floor` và `ceiling`, xử lý phía bị thiếu và quy tắc khi hai khoảng cách bằng nhau.
+Do not assume `ceiling(x)` means "closest to x by distance". It searches in only one direction. For nearest-by-arithmetic-distance problems, check both `floor` and `ceiling`, handle a missing side, and define the rule when distances tie.
 
-## 4. Ứng dụng thứ hai: truy vấn khoảng giá trị
+## 4. Second Application: Value Range Queries
 
-Với các mã `[10, 20, 30, 40, 50, 60]`:
+With codes `[10, 20, 30, 40, 50, 60]`:
 
 ```java
-// codes la NavigableSet<Integer>.
+// codes is NavigableSet<Integer>.
 NavigableSet<Integer> selected = codes.subSet(20, true, 50, false);
 ```
 
-Kết quả là `[20, 30, 40]`, tương ứng khoảng nửa mở `[20, 50)`. Mốc 20 được phép xuất hiện, mốc 50 bị loại.
+The result is `[20, 30, 40]`, corresponding to the half-open interval `[20, 50)`. Bound 20 is permitted; bound 50 is excluded.
 
-Khoảng nửa mở hữu ích khi chia các đoạn liên tiếp. Hai đoạn `[0, 100)` và `[100, 200)` không tính 100 hai lần.
+Half-open intervals are useful when partitioning contiguous segments. Two segments `[0, 100)` and `[100, 200)` do not count 100 twice.
 
-Mốc không cần có sẵn. `subSet(21, true, 49, true)` vẫn hợp lệ và cho `[30, 40]`. Cờ bao gồm biên chỉ điều khiển điều kiện so sánh, không tạo ra 21 hoặc 49.
+Bounds do not need to exist beforehand. `subSet(21, true, 49, true)` is still valid and yields `[30, 40]`. Boundary inclusion flags only control the comparison condition; they do not synthesize 21 or 49.
 
-Kết quả truy vấn khoảng là khung nhìn dùng chung dữ liệu với tập gốc. Nếu chỉ muốn giữ một tập kết quả độc lập tại thời điểm truy vấn, có thể sao chép bằng `new TreeSet<>(selected)`. Nếu sửa trực tiếp khung nhìn, tập gốc cũng chịu tác động. Xem [hợp đồng khung nhìn của TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+A range query result is a view sharing data with the backing set. To keep an independent result set at query time, copy with `new TreeSet<>(selected)`. Mutating the view directly affects the backing set as well. See [TreeSet view contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-## 5. Ứng dụng thứ ba: tra cứu mốc trong lịch biểu
+## 5. Third Application: Looking Up Milestones in a Schedule
 
-Giả sử lịch ngày 02/11/2026 có các giờ bắt đầu 08:30, 10:00, 13:30 và 18:00.
+Suppose the schedule on 2026-11-02 has start times 08:30, 10:00, 13:30, and 18:00.
 
-Tại mốc 10:00:
+At reference time 10:00:
 
-- “Từ bây giờ trở đi, có thể gồm chính 10:00”: `ceiling(reference)` trả 10:00.
-- “Sau 10:00, phải là một mốc muộn hơn”: `higher(reference)` trả 13:30.
-- “Mốc gần nhất không muộn hơn 10:00”: `floor(reference)` trả 10:00.
-- “Mốc trước 10:00”: `lower(reference)` trả 08:30.
+- "From now onward, possibly including 10:00 itself": `ceiling(reference)` returns 10:00.
+- "After 10:00, must be a later milestone": `higher(reference)` returns 13:30.
+- "Closest milestone no later than 10:00": `floor(reference)` returns 10:00.
+- "Milestone before 10:00": `lower(reference)` returns 08:30.
 
-Đây là tìm trong **các mốc bắt đầu đã có**. Không được gọi `floor(reference)` là “cuộc hẹn đang diễn ra” nếu chưa xét thời lượng và giờ kết thúc.
+This searches within **existing start times**. Do not call `floor(reference)` the "currently running appointment" without checking duration and end time.
 
-### Lấy trọn một ngày bằng hai mốc
+### Capturing an entire day with two bounds
 
-Có thể lấy lịch trong ngày bằng khoảng:
+You can fetch a day's schedule with a range:
 
 ```java
-// starts la NavigableSet<LocalDateTime>, day la LocalDate.
+// starts is NavigableSet<LocalDateTime>, day is LocalDate.
 NavigableSet<LocalDateTime> today = starts.subSet(
         day.atStartOfDay(), true,
         day.plusDays(1).atStartOfDay(), false);
 ```
 
-Cách này gồm đúng đầu ngày và loại đầu ngày tiếp theo. Không cần đoán giá trị kiểu `23:59:59.999`, dễ bỏ sót dữ liệu có độ chính xác cao hơn.
+This includes the exact start of the day and excludes the start of the next day. There is no need to guess a value like `23:59:59.999`, which easily misses higher-precision timestamps.
 
-Trong ví dụ, `LocalDateTime` biểu diễn ngày giờ địa phương trong cùng một ngữ cảnh lịch. Nó không chứa múi giờ và không tự xác định một thời điểm tuyệt đối. Xem [LocalDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/LocalDateTime.html).
+In the example, `LocalDateTime` represents a local date and time within the same calendar context. It contains no time zone and does not by itself identify an absolute instant. See [LocalDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/LocalDateTime.html).
 
-## 6. Chương trình đầy đủ chạy trên Java 17+
+## 6. Complete Program Running on Java 17+
 
-Ví dụ cố định dữ liệu và thời điểm truy vấn để stdout luôn có thể tái hiện. Nó không phụ thuộc giờ hiện tại của máy.
+The example fixes data and query timestamps so stdout is always reproducible. It does not depend on the machine's current clock.
 
-Tệp `NavigableSetApplications.java`:
+File `NavigableSetApplications.java`:
 
 ```java
 import java.time.LocalDate;
@@ -208,14 +208,14 @@ public class NavigableSetApplications {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -encoding UTF-8 NavigableSetApplications.java
 java NavigableSetApplications
 ```
 
-Kết quả:
+Output:
 
 ```text
 threshold floor(135)=100
@@ -242,72 +242,72 @@ original day size=4
 schedule after-last=null
 ```
 
-### Đọc các chi tiết có ý nghĩa
+### Reading the meaningful details
 
-Lịch gốc còn có `2026-11-03T00:00`, nhưng truy vấn cả ngày 02/11 loại mốc ấy. Như vậy một công việc đúng 00:00 của ngày sau không bị gán nhầm vào ngày trước.
+The original schedule also contains `2026-11-03T00:00`, yet querying the whole day of Nov 02 excludes that milestone. Thus a task right at 00:00 of the next day is not mistakenly assigned to the previous day.
 
-`today.headSet(reference, true)` trả các mốc trong ngày không muộn hơn 10:00. Nhãn `due-by-10:00` chỉ diễn đạt quan hệ thời gian; dữ liệu ví dụ chưa lưu trạng thái đã xử lý hay chưa xử lý. Không thể suy ra mọi mục trong kết quả đều là công việc đang chờ.
+`today.headSet(reference, true)` returns milestones on that day no later than 10:00. The label `due-by-10:00` only expresses a time relation; the example data does not store processed vs. unprocessed status. One cannot conclude that every item in the result is a pending task.
 
-Chương trình xóa 10:00 khỏi `snapshot`, còn `today` vẫn có bốn phần tử. Điều này minh họa bản sao cấu trúc độc lập với khung nhìn gốc.
+The program removes 10:00 from `snapshot`, while `today` still has four elements. This demonstrates a structural copy independent of the original view.
 
-Khi hỏi sau mốc cuối đã lưu, kết quả là `null`. Cấu trúc không tự tạo lịch cho những ngày chưa được đưa vào dữ liệu.
+When querying after the last stored milestone, the result is `null`. The structure does not auto-generate schedules for days not yet entered into the data.
 
-## 7. Mô hình lịch biểu có những giới hạn nào?
+## 7. What Limitations Does the Schedule Model Have?
 
-### Cùng giờ bắt đầu có thể có nhiều công việc
+### Multiple tasks can share the same start time
 
-Một `TreeSet<LocalDateTime>` chỉ giữ một giá trị cho cùng ngày giờ. Nếu ba công việc bắt đầu lúc 10:00, lưu ba lần cùng `LocalDateTime` không giữ được ba công việc.
+A `TreeSet<LocalDateTime>` holds only one value for a given date and time. If three tasks start at 10:00, storing the same `LocalDateTime` three times will not keep three tasks.
 
-Có thể dùng bản đồ từ giờ bắt đầu đến danh sách công việc, hoặc dùng đối tượng có mã định danh cùng một quy tắc so sánh đầy đủ. Với đối tượng trong `TreeSet`, comparator quyết định phần tử nào được xem là trùng; thiết kế thứ tự phải phù hợp với yêu cầu danh tính và hợp đồng `equals`. Xem [TreeSet và quy tắc so sánh](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+You can use a map from start time to a list of tasks, or use objects with an identifier and a complete comparison rule. For objects in a `TreeSet`, the comparator decides which elements are treated as duplicates; the ordering design must align with identity requirements and the `equals` contract. See [TreeSet and comparison rules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-### Có mốc bắt đầu không đồng nghĩa không chồng lịch
+### Having start times does not imply non-overlapping schedules
 
-Giả sử đã có cuộc hẹn 09:00–11:00. Một yêu cầu mới 10:00–10:30 không tìm thấy mốc bắt đầu cũ nào trong `[10:00, 10:30)`, nhưng hai cuộc hẹn vẫn chồng nhau.
+Suppose there is an appointment from 09:00–11:00. A new request for 10:00–10:30 finds no existing start time inside `[10:00, 10:30)`, yet the two appointments still overlap.
 
-Với các khoảng nửa mở `[startA, endA)`, `[startB, endB)` có độ dài dương, điều kiện chồng nhau là:
+For half-open intervals `[startA, endA)` and `[startB, endB)` of positive length, the overlap condition is:
 
 ```text
 startA < endB AND startB < endA
 ```
 
-Một tập chỉ lưu thời điểm bắt đầu không có đủ thông tin để đánh giá công thức này. Cần lưu giờ kết thúc và lựa chọn thuật toán tra cứu phù hợp với những ràng buộc của lịch. Không dùng một truy vấn `subSet` trên giờ bắt đầu rồi kết luận toàn bộ khoảng thời gian đang trống.
+A set storing only start times lacks the information needed to evaluate this formula. You need to store end times and select a lookup algorithm suited to schedule constraints. Do not run a single `subSet` query on start times and conclude the entire time window is free.
 
-### Ngày giờ địa phương và thời điểm tuyệt đối
+### Local date-time vs. absolute instants
 
-Nếu người dùng hoặc công việc trải qua nhiều múi giờ, cần phân biệt:
+If users or tasks span multiple time zones, distinguish:
 
-- Giờ theo lịch địa phương, ví dụ “09:00 ở một thành phố”.
-- Thời điểm trên dòng thời gian, ví dụ một giá trị `Instant`.
+- Local calendar time, such as "09:00 in a city".
+- An instant on the timeline, such as an `Instant` value.
 
-Một giờ địa phương ở vùng có đổi giờ mùa hè có thể không tồn tại hoặc tương ứng với hai offset. `ZonedDateTime` kết hợp ngày giờ, múi giờ và offset, đồng thời có quy tắc xử lý những trường hợp ấy. Xem [ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html).
+A local time in a daylight-saving-time region may not exist or may correspond to two offsets. `ZonedDateTime` combines date-time, time zone, and offset, and has rules to handle those cases. See [ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html).
 
-Nếu lưu `Instant` để truy vấn một ngày theo múi giờ người dùng, hãy xác định hai đầu ngày trong múi giờ đó rồi chuyển thành `Instant`. Không mặc định mọi ngày lịch đều dài đúng 24 giờ.
+If storing `Instant` to query a day in a user's time zone, determine the two day boundaries in that time zone and then convert to `Instant`. Do not assume every calendar day is exactly 24 hours long.
 
-### Tra cứu lịch không phải tự chạy lịch
+### Schedule lookup is not schedule execution
 
-`NavigableSet` là cấu trúc dữ liệu. Nó không tự đánh thức luồng lúc đến hạn, thực thi công việc, lưu bền dữ liệu, tạo lịch lặp hay bảo đảm chạy đúng một lần.
+`NavigableSet` is a data structure. It does not automatically wake threads when due, execute jobs, persist data, generate recurring schedules, or guarantee once-only execution.
 
-Bộ lập lịch thực tế còn cần đồng hồ, cơ chế chờ/thực thi, quản lý hủy, lỗi và khởi động lại. Một set có thể đóng vai trò chỉ mục hỗ trợ truy vấn trong thiết kế ấy.
+A real scheduler also needs a clock, waiting/execution mechanisms, cancellation, error handling, and restart recovery. A set can serve as a lookup-supporting index within such a design.
 
-## 8. Cách áp dụng mà không làm sai yêu cầu
+## 8. Applying Without Breaking Requirements
 
-Trước khi viết lời gọi API, hãy xác định:
+Before writing API calls, determine:
 
-1. **Giá trị lưu là gì?** Mốc đơn lẻ, ngưỡng, giờ bắt đầu hay cả một khoảng thời gian?
-2. **Thứ tự là gì?** Thứ tự tự nhiên, comparator đảo hay một ưu tiên nghiệp vụ?
-3. **Có bao gồm điểm bằng nhau không?** Chọn đúng `lower/floor`, `higher/ceiling` và cờ biên.
-4. **Không tìm thấy nghĩa là gì?** Chưa đạt mức, hết lịch, đầu vào không hợp lệ hay cần nạp thêm dữ liệu?
-5. **Có cần giữ phần tử trùng hoặc dữ liệu kèm theo không?** Nếu có, một set giá trị đơn có thể chưa phù hợp.
-6. **Kết quả có được phép làm thay đổi nguồn không?** Phân biệt khung nhìn đang hoạt động với bản sao.
+1. **What value is being stored?** A single milestone, threshold, start time, or an entire time interval?
+2. **What is the order?** Natural ordering, reverse comparator, or a business priority?
+3. **Is equality included?** Choose the right `lower/floor`, `higher/ceiling`, and boundary flags.
+4. **What does "not found" mean?** Threshold not reached, end of schedule, invalid input, or more data needs to be loaded?
+5. **Must duplicate elements or attached data be kept?** If so, a single-value set may not be suitable.
+6. **Is the result allowed to mutate the source?** Distinguish a live view from a copy.
 
-Ví dụ chỉ dùng một luồng. Nếu các luồng cùng truy cập và có luồng sửa `TreeSet`, phải có cơ chế đồng bộ phù hợp; việc các câu truy vấn ngắn không tạo ra bảo đảm an toàn đa luồng. Xem [hợp đồng đồng bộ TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+The example is single-threaded only. If multiple threads access a `TreeSet` concurrently and any thread mutates it, an appropriate synchronization mechanism is required; short query calls do not create thread-safety guarantees. See [TreeSet synchronization contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-## 9. Kiểm thử và thực hành
+## 9. Testing and Practice
 
-- Với ngưỡng: thử dưới mức thấp nhất, đúng mỗi mốc, giữa hai mốc và trên mức cao nhất. Kiểm tra riêng trường hợp trả `null`.
-- Với khoảng: thử mốc có sẵn/chưa có, bốn tổ hợp bao gồm biên và khoảng không chứa phần tử.
-- Với lịch: thử đúng giờ bắt đầu, giữa hai giờ, trước giờ đầu, sau giờ cuối và đúng 00:00 của ngày kế tiếp.
-- Với dữ liệu: thử hai công việc cùng giờ và xác định thiết kế có giữ được cả hai không.
-- Với thời gian: giữ thời điểm truy vấn cố định trong kiểm thử; với xử lý múi giờ, có thêm ca cho ngày chuyển offset.
+- For thresholds: test below the lowest tier, right on each milestone, between two milestones, and above the highest tier. Separately test the `null` return case.
+- For ranges: test existing/missing bounds, all four boundary-inclusion combinations, and a range with no elements.
+- For schedules: test right on a start time, between two times, before the first time, after the last time, and right at 00:00 of the next day.
+- For data: test two tasks at the same time and verify whether the design keeps both.
+- For time: keep query timestamps fixed in tests; with time-zone handling, add cases for offset-transition days.
 
-Bài tập: đổi thời điểm truy vấn từ 10:00 sang 10:01 và dự đoán bốn kết quả điều hướng trước khi chạy. Sau đó thêm 09:30 và kiểm tra truy vấn `[09:00, 14:00)`. Cuối cùng, giải thích vì sao thấy đủ các giờ bắt đầu trong khoảng vẫn chưa chứng minh không có cuộc hẹn dài bắt đầu từ trước khoảng đó.
+Exercise: change the query timestamp from 10:00 to 10:01 and predict all four navigation results before running. Then add 09:30 and check the `[09:00, 14:00)` query. Finally, explain why seeing all start times within the interval still does not prove there is no long appointment that started before that interval.

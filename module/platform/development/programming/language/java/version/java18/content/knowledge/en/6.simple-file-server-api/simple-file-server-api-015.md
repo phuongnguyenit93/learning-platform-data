@@ -1,115 +1,115 @@
-# stop(delay): dừng máy chủ có kiểm soát và dọn tài nguyên khi kiểm thử kết thúc
+# `stop(delay)`: Controlled Server Shutdown and Resource Cleanup After Tests Finish
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** JAVA_VERSION_JAVA18 — SimpleFileServer được bổ sung từ Java 18; vòng đời HttpServer, xử lý exchange và dọn tài nguyên kiểm thử vẫn áp dụng trên JDK hiện đại.  
-> **Mục tiêu:** Hiểu chính xác HttpServer.stop(delay) chờ những gì, chọn delay phù hợp, phân biệt dừng server với shutdown ExecutorService và bảo đảm thư mục/file tạm được dọn sau khi exchange kết thúc.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** JAVA_VERSION_JAVA18 — SimpleFileServer was added in Java 18; HttpServer lifecycle, exchange handling, and test resource cleanup still apply on modern JDKs.  
+> **Goal:** Understand precisely what `HttpServer.stop(delay)` waits for, choose an appropriate delay, distinguish stopping the server from shutting down an `ExecutorService`, and ensure temporary directories/files are deleted after exchanges finish.
 
-## 1. Vì sao cần dừng HttpServer có kiểm soát?
+## 1. Why must HttpServer be stopped in a controlled manner?
 
-Một test tích hợp có thể tạo HttpServer cục bộ, đăng ký file handler, gửi HTTP request rồi kiểm tra status và response body. Khi assertion hoàn tất, test phải dừng server và giải phóng tài nguyên. Nếu chỉ kết thúc phương thức test mà bỏ quên server hoặc thread pool, tiến trình test có thể còn thread nền, cổng vẫn bị chiếm hoặc file tạm chưa thể xóa.
+An integration test may start a local HttpServer, register a file handler, send HTTP requests, and assert status codes and response bodies. Once assertions finish, the test must stop the server and free resources. Leaving a server or thread pool behind when a test method returns can leave background threads running, ports occupied, or temporary files locked from deletion.
 
-Một vòng đời test điển hình:
+A typical test lifecycle:
 
 ~~~text
-Tạo thư mục/file tạm
+Create temporary directory/files
         |
         v
-Tạo và cấu hình HttpServer
+Create and configure HttpServer
         |
         v
-Đăng ký context / handler / filter
+Register context / handler / filter
         |
         v
 server.start()
         |
         v
-Gửi HTTP request và kiểm tra response
+Send HTTP requests and assert responses
         |
         v
 server.stop(delay)
         |
         v
-Shutdown ExecutorService do test sở hữu
+Shut down test-owned ExecutorService
         |
         v
-Xóa thư mục và file tạm
+Delete temporary directory and files
 ~~~
 
-HttpServer.stop(int delay) là điểm kết thúc nhận request và chờ các exchange đang chạy trong một khoảng thời gian hữu hạn. Đây là API của module jdk.httpserver, đã có từ trước Java 18 và vẫn dùng được trên JDK hiện đại.
+`HttpServer.stop(int delay)` stops accepting requests and waits up to a bounded period for active exchanges. This API belongs to the `jdk.httpserver` module, existed prior to Java 18, and continues to work on modern JDKs.
 
-## 2. Hợp đồng chính xác của stop(delay)
+## 2. Exact contract of `stop(delay)`
 
-Chữ ký:
+Signature:
 
 ~~~java
 public abstract void stop(int delay)
 ~~~
 
-Tham số delay là số giây chờ các exchange hiện tại kết thúc. Khi gọi phương thức, server thực hiện theo thứ tự:
+The `delay` parameter is the number of seconds to wait for active exchanges to finish. When called, the server proceeds in order:
 
-1. Đóng listening socket, không nhận exchange mới.
-2. Chờ các exchange hiện tại hoàn tất hoặc chờ đến khi khoảng delay giây hết — điều kiện nào đến trước.
-3. Đóng các TCP connection còn mở.
-4. Trả quyền điều khiển về caller.
+1. Closes the listening socket and stops accepting new exchanges.
+2. Waits for current exchanges to complete or until `delay` seconds elapse — whichever occurs first.
+3. Closes any remaining open TCP connections.
+4. Returns control to the caller.
 
-| Giá trị delay | Hành vi |
+| `delay` value | Behavior |
 | --- | --- |
-| Số nguyên dương | Chờ exchange hiện tại hoàn tất, tối đa khoảng số giây đã chỉ định. |
-| 0 | Trả về ngay, không chờ handler hoàn tất. Các TCP connection còn mở sẽ bị đóng. |
-| Số âm | Ném IllegalArgumentException. |
+| Positive integer | Waits for current exchanges to finish, up to roughly the specified number of seconds. |
+| `0` | Returns immediately without waiting for handlers to finish. Open TCP connections are closed. |
+| Negative number | Throws `IllegalArgumentException`. |
 
-Thời gian chờ được tính bằng **giây**, không phải milliseconds. API không nhận Duration.
+The wait duration is measured in **seconds**, not milliseconds. The API does not accept a `Duration`.
 
-Điểm quan trọng: stop(delay) không đảm bảo mọi handler luôn hoàn tất. Nếu handler hoàn tất trước thời hạn, server có thể trả về sớm. Nếu hết thời hạn mà exchange còn mở, server đóng các connection đang mở và trả về. Client có thể nhận response bị ngắt hoặc lỗi I/O.
+Important point: `stop(delay)` does not guarantee every handler always finishes. If handlers finish before the timeout, the server can return early. If the timeout expires while an exchange is still open, the server closes open connections and returns. Clients may experience an interrupted response or an I/O error.
 
-Sau khi đã dừng, một HttpServer không thể khởi động lại. Nếu cần chạy test khác, hãy tạo instance server mới.
+Once stopped, an `HttpServer` cannot be restarted. To run another test, create a fresh server instance.
 
-## 3. Graceful stop và immediate stop
+## 3. Graceful stop vs. immediate stop
 
-### 3.1. Dừng có thời gian chờ
+### 3.1. Stopping with a wait timeout
 
 ~~~java
 server.stop(3);
 ~~~
 
-Server ngừng nhận request mới và dành tối đa khoảng ba giây cho exchange hiện tại hoàn tất. Nếu các handler kết thúc sau 200 ms, caller không cần chờ đủ ba giây. Nếu một handler vẫn chạy khi hết thời gian, connection của exchange đó có thể bị đóng.
+The server stops accepting new requests and allows up to roughly three seconds for current exchanges to finish. If handlers finish after 200 ms, the caller does not wait the full three seconds. If a handler is still running when time expires, that exchange's connection can be closed.
 
-Đây là lựa chọn thường dùng trong finally của test tích hợp có handler ngắn và cần cho response hoàn tất trước khi dọn thư mục tạm.
+This is commonly used in `finally` for integration tests with short handlers when responses must finish before deleting temporary directories.
 
-### 3.2. Dừng ngay
+### 3.2. Stopping immediately
 
 ~~~java
 server.stop(0);
 ~~~
 
-stop(0) không chờ handler hoàn tất. Dùng khi test cần kết thúc nhanh và chấp nhận các exchange đang chạy bị ngắt. Không dùng nó nếu ngay sau đó test cần bảo đảm response của request đang chạy đã được ghi đầy đủ.
+`stop(0)` does not wait for handlers to complete. Use this when tests need to exit quickly and can tolerate active exchanges being cut off. Do not use it if the test expects in-flight request responses to be fully written right before stopping.
 
-### 3.3. Chọn delay theo thời gian xử lý
+### 3.3. Choosing delay based on processing time
 
-| Loại handler | Cách chọn delay |
+| Handler type | How to choose delay |
 | --- | --- |
-| File handler đọc file nhỏ trong thư mục tạm | Một khoảng ngắn, ví dụ 1–2 giây, thường đủ cho test cục bộ. |
-| Handler trả JSON/text nhỏ | Chọn theo thời gian xử lý tối đa của test. |
-| Handler streaming hoặc tạo response lớn | Chọn theo thời gian stream có thể hoàn tất; nếu không cần kiểm thử stream, hãy đóng/giới hạn test trước khi stop. |
-| Handler gọi dịch vụ ngoài | Đặt timeout cho I/O bên ngoài; không dựa vào stop delay để thay thế timeout. |
-| Handler có thể treo | Sửa handler hoặc dùng timeout/cancellation riêng; tăng delay mãi không giải quyết được nguyên nhân. |
+| File handler reading small files in a temp directory | A short wait, e.g., 1–2 seconds, is usually enough for local tests. |
+| Handler returning small JSON/text | Choose based on the test's maximum expected processing time. |
+| Streaming handler or large responses | Choose based on stream completion time; if not testing streaming, close/bound the test before stopping. |
+| Handler calling external services | Set timeouts on outbound I/O; do not rely on stop delay as a substitute for timeouts. |
+| Handler that may hang | Fix the handler or use separate timeouts/cancellation; increasing delay indefinitely will not solve the root cause. |
 
-Các giá trị 1–2 giây chỉ là gợi ý cho ví dụ cục bộ, không phải cấu hình chung cho production. Thời gian thực tế phụ thuộc workload, hệ điều hành và handler.
+Values like 1–2 seconds are merely suggestions for local examples, not universal production settings. Actual timings depend on workload, OS, and handlers.
 
-## 4. stop(delay) không phải shutdown ExecutorService
+## 4. `stop(delay)` is not `ExecutorService` shutdown
 
-Hai thao tác quản lý hai tài nguyên khác nhau:
+These two operations manage different resources:
 
-| Thao tác | Quản lý | Tác dụng |
+| Operation | Manages | Effect |
 | --- | --- | --- |
-| server.stop(delay) | HttpServer, listening socket và TCP connections | Ngừng nhận exchange mới, chờ exchange hiện tại trong giới hạn delay rồi đóng connection còn mở. |
-| executor.shutdown() | ExecutorService do ứng dụng sở hữu | Ngừng nhận task mới, để task đã submit tiếp tục chạy. |
-| executor.shutdownNow() | ExecutorService do ứng dụng sở hữu | Cố gắng interrupt task đang chạy và trả về task chưa bắt đầu. |
-| executor.awaitTermination(...) | ExecutorService do ứng dụng sở hữu | Chờ executor kết thúc trong giới hạn thời gian. |
+| `server.stop(delay)` | HttpServer, listening socket, and TCP connections | Stops accepting new exchanges, waits for current exchanges up to `delay`, then closes remaining connections. |
+| `executor.shutdown()` | Application-owned `ExecutorService` | Stops accepting new tasks, lets already-submitted tasks finish. |
+| `executor.shutdownNow()` | Application-owned `ExecutorService` | Attempts to interrupt running tasks and returns unstarted tasks. |
+| `executor.awaitTermination(...)` | Application-owned `ExecutorService` | Waits for executor termination within a timeout. |
 
-stop(delay) không thay thế ExecutorService.shutdown(). Nếu test đã tạo thread pool và truyền nó qua server.setExecutor(executor), test vẫn phải quản lý pool đó.
+`stop(delay)` does not replace `ExecutorService.shutdown()`. If a test creates a thread pool and passes it via `server.setExecutor(executor)`, the test must still manage that pool.
 
-Thứ tự thông thường:
+Typical order:
 
 ~~~text
 server.stop(delay)
@@ -120,36 +120,36 @@ executor.shutdown()
         v
 executor.awaitTermination(timeout)
         |
-        +---- kết thúc ----> dọn file tạm
+        +---- finished ----> delete temp files
         |
-        +---- hết timeout --> executor.shutdownNow()
+        +---- timed out ---> executor.shutdownNow()
                                   |
                                   v
-                             chờ thêm có giới hạn
+                             wait briefly with limit
 ~~~
 
-Không shutdown executor trước server. Trong khoảng thời gian server vẫn nhận request, nó có thể cần submit task mới cho executor. Nếu executor đã từ chối task, exchange mới có thể không được xử lý như mong muốn.
+Do not shut down the executor before the server. While the server is still accepting requests, it may need to submit new tasks to the executor. If the executor is already rejecting tasks, new exchanges may not be handled properly.
 
-Nếu dùng executor mặc định vì không gọi setExecutor, test không sở hữu một ExecutorService cụ thể để shutdown. Chỉ shutdown executor mà test đã tạo hoặc được giao quyền quản lý; không tự ý dừng executor dùng chung của thành phần khác.
+If using the default executor (because `setExecutor` was not called), the test owns no specific `ExecutorService` to shut down. Shut down only executors the test created or was explicitly assigned to manage; never arbitrarily stop a shared executor belonging to another component.
 
-## 5. Handler còn chạy sau khi stop hết delay
+## 5. Handlers still running after stop delay expires
 
-stop(delay) giới hạn thời gian server chờ exchange, không phải một cơ chế interrupt tổng quát cho mọi handler. Khi hết delay, server đóng các TCP connection còn mở. API không cam kết rằng code handler đang chạy sẽ tự dừng ngay tại thời điểm đó.
+`stop(delay)` limits how long the server waits for exchanges—it is not a general-purpose interrupt mechanism for every handler. When `delay` expires, the server closes remaining open TCP connections. The API does not promise that running handler code immediately halts at that instant.
 
-Nếu handler đang chạy trên ExecutorService do ứng dụng quản lý:
+If handlers run on an application-managed `ExecutorService`:
 
-- Sau khi server.stop(delay) trả về, gọi executor.shutdown() để ngừng nhận task mới.
-- Dùng awaitTermination(...) để chờ task đã submit kết thúc.
-- Nếu quá hạn, shutdownNow() yêu cầu interrupt task đang chạy.
-- Handler phải hợp tác với interrupt và các thao tác I/O cần có timeout.
+- After `server.stop(delay)` returns, call `executor.shutdown()` to stop accepting new tasks.
+- Use `awaitTermination(...)` to wait for submitted tasks to finish.
+- If that times out, `shutdownNow()` requests interruption of running tasks.
+- Handlers must cooperate with interrupts and configure timeouts on I/O operations.
 
-Nếu handler bỏ qua interrupt hoặc mắc kẹt trong thao tác không có timeout, executor có thể không kết thúc đúng hạn. Không có một lời gọi stop(delay) nào có thể bảo đảm dừng an toàn code Java tùy ý đang chạy.
+If a handler ignores interrupts or blocks in operations without timeouts, the executor may fail to terminate on schedule. No single call to `stop(delay)` can guarantee safe termination of arbitrary running Java code.
 
-**Không gọi server.stop(delay) từ chính handler của exchange đang được server chờ hoàn tất.** Nếu handler gọi stop, phương thức có thể chờ chính exchange đó đến hết delay rồi đóng connection; handler chỉ có thể tiếp tục sau khi stop trả về. Hãy để thread điều phối/test gọi stop sau khi điều kiện test hoàn tất.
+**Never call `server.stop(delay)` from inside the handler of an exchange that the server is waiting to complete.** If a handler calls stop, the method can wait for that very exchange until the delay expires and then close the connection; the handler can proceed only after stop returns. Have the coordinating/test thread call stop once test conditions are met.
 
-## 6. Dùng try/finally để cleanup luôn chạy
+## 6. Using try/finally so cleanup always runs
 
-Test cần dọn tài nguyên ngay cả khi request lỗi hoặc assertion thất bại. Mẫu cơ bản:
+Tests must clean up resources even when requests fail or assertions throw. Basic pattern:
 
 ~~~java
 HttpServer server = HttpServer.create(address, 0);
@@ -160,7 +160,7 @@ try {
     server.start();
     started = true;
 
-    // Gửi request và assert response.
+    // Send requests and assert responses.
 } finally {
     if (started) {
         server.stop(2);
@@ -168,16 +168,16 @@ try {
 }
 ~~~
 
-finally được chạy khi:
+`finally` runs when:
 
-- Request thành công.
-- Client ném IOException.
-- Assertion ném AssertionError.
-- Một thao tác trong phần test ném exception.
+- Requests succeed.
+- The client throws `IOException`.
+- An assertion throws `AssertionError`.
+- Any operation in the test body throws an exception.
 
-Nếu server chưa start thành công thì không cần gọi stop trong ví dụ này. Nếu đã start, gọi stop trước khi xóa root directory để file handler không còn đọc file trong lúc cleanup.
+If the server never started successfully, there is no need to call stop in this example. If it did start, call stop before deleting the root directory so the file handler is no longer reading files during cleanup.
 
-Khi test còn sở hữu executor và thư mục tạm, dùng finally lồng nhau để bảo đảm lỗi ở một bước cleanup không bỏ qua các bước sau:
+When the test also owns an executor and temporary directory, use nested `finally` blocks so a failure in one cleanup step does not skip later steps:
 
 ~~~java
 finally {
@@ -197,11 +197,11 @@ finally {
 }
 ~~~
 
-Trong ứng dụng thật, có thể ghi nhận exception cleanup để không che mất exception gốc từ test. Mục tiêu của cấu trúc lồng nhau là vẫn thử giải phóng executor và file tạm khi một bước trước đó thất bại.
+In real applications, record cleanup exceptions so they do not mask the original test failure. The purpose of nesting is to still attempt releasing the executor and temporary files if an earlier cleanup step fails.
 
-## 7. Chọn cổng và thư mục tạm để test độc lập
+## 7. Choosing port and temp directory for independent tests
 
-### 7.1. Dùng cổng 0
+### 7.1. Using port 0
 
 ~~~java
 HttpServer server = HttpServer.create(
@@ -209,23 +209,23 @@ HttpServer server = HttpServer.create(
         0);
 ~~~
 
-Cổng 0 yêu cầu hệ điều hành cấp một cổng khả dụng. Sau khi bind, đọc cổng thực tế bằng:
+Port `0` asks the operating system to allocate an available port. After binding, read the actual port via:
 
 ~~~java
 int port = server.getAddress().getPort();
 ~~~
 
-Không hard-code cổng như 8080 trong test. Hai test chạy song song có thể tranh cùng một cổng; cổng 0 giúp mỗi server có địa chỉ riêng.
+Do not hard-code ports like `8080` in tests. Two parallel tests could collide on the same port; port `0` gives each server its own address.
 
-Bind vào loopback nếu test chỉ chạy trên máy hiện tại. Điều này tránh mở server demo ra các giao diện mạng khác.
+Bind to loopback if the test runs only on the current machine. This avoids exposing demo servers on other network interfaces.
 
-### 7.2. Tạo root riêng cho mỗi test
+### 7.2. Creating a separate root per test
 
 ~~~java
 Path root = Files.createTempDirectory("simple-file-server-test-");
 ~~~
 
-Mỗi test có thư mục riêng, không đọc hoặc ghi đè file của test khác. Sau khi server dừng và executor kết thúc, xóa cây thư mục:
+Each test has its own directory and never reads or overwrites another test's files. After the server stops and the executor finishes, delete the directory tree:
 
 ~~~java
 static void deleteTree(Path root) throws IOException {
@@ -241,13 +241,13 @@ static void deleteTree(Path root) throws IOException {
 }
 ~~~
 
-Sắp xếp đường dẫn đảo ngược để xóa file con trước rồi mới xóa thư mục cha. Trên Windows, việc xóa file đang được mở có thể thất bại; vì vậy phải stop server và chờ handler/executor kết thúc trước khi xóa.
+Sort paths in reverse order to delete child files before deleting parent directories. On Windows, deleting an open file can fail; hence you must stop the server and wait for handlers/executors to finish before deleting.
 
-## 8. Ví dụ hoàn chỉnh: test file handler và cleanup có kiểm soát
+## 8. Complete example: testing file handler with controlled cleanup
 
-Ví dụ sau tạo một file server cục bộ, dùng fixed thread pool do test sở hữu, gửi request bằng HttpClient, kiểm tra response, sau đó dừng server, shutdown executor và xóa thư mục tạm.
+The following example creates a local file server, uses a test-owned fixed thread pool, sends a request with `HttpClient`, verifies the response, and then stops the server, shuts down the executor, and deletes the temp directory.
 
-Lưu thành StopServerAfterTest.java:
+Save as `StopServerAfterTest.java`:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -286,7 +286,7 @@ public class StopServerAfterTest {
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
                 executor.shutdownNow();
                 if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    System.err.println("Executor chưa kết thúc sau timeout");
+                    System.err.println("Executor did not terminate after timeout");
                 }
             }
         } catch (InterruptedException e) {
@@ -350,7 +350,7 @@ public class StopServerAfterTest {
         } finally {
             try {
                 if (started) {
-                    // Chờ tối đa hai giây cho exchange hiện tại hoàn tất.
+                    // Wait up to two seconds for active exchanges to finish.
                     server.stop(2);
                 }
             } finally {
@@ -359,7 +359,7 @@ public class StopServerAfterTest {
                         shutdownExecutor(executor);
                     }
                 } finally {
-                    // Chỉ xóa file sau khi server và worker đã dừng.
+                    // Delete files only after server and workers have stopped.
                     deleteTree(root);
                 }
             }
@@ -368,14 +368,14 @@ public class StopServerAfterTest {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~bash
 javac StopServerAfterTest.java
 java StopServerAfterTest
 ~~~
 
-Kết quả có dạng:
+Output looks like:
 
 ~~~text
 URL: http://127.0.0.1:54321/hello.txt
@@ -383,11 +383,11 @@ HTTP 200
 Hello from a temporary root
 ~~~
 
-Cổng thực tế thay đổi theo lần chạy. Nếu hệ thống chọn loopback IPv6, hàm uri(...) đặt địa chỉ trong dấu ngoặc vuông.
+The actual port varies per run. If the system picks IPv6 loopback, the `uri(...)` helper places the address in square brackets.
 
-## 9. Test delay có chủ đích
+## 9. Intentionally testing delay
 
-Có thể kiểm tra khác biệt giữa stop có chờ và stop ngay bằng handler có thời gian xử lý xác định. Ví dụ handler chờ một khoảng ngắn có giới hạn:
+You can verify the difference between waiting stop and immediate stop using a handler with a deterministic processing duration. For instance, a handler sleeping for a short bounded interval:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -407,69 +407,69 @@ HttpHandler slowHandler = exchange -> {
         }
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        throw new IOException("Handler bị interrupt", e);
+        throw new IOException("Handler interrupted", e);
     }
 };
 ~~~
 
-Nếu test gửi request đến handler này rồi gọi server.stop(2) từ thread điều phối, khoảng chờ hai giây đủ để handler 800 ms hoàn tất trong điều kiện test bình thường. Nếu gọi server.stop(0) ngay sau khi gửi request bất đồng bộ, connection có thể bị đóng trước khi response hoàn tất.
+If a test sends a request to this handler and calls `server.stop(2)` from the coordinating thread, the two-second wait is enough for an 800 ms handler to finish under normal test conditions. If `server.stop(0)` is called right after sending an asynchronous request, the connection can close before the response finishes.
 
-Không dùng Thread.sleep() để đo chính xác thời gian stop trong test ổn định. Scheduling của hệ điều hành và tải máy có thể làm thời gian dao động. Dùng CountDownLatch, Future hoặc điều kiện đồng bộ để biết handler đã vào/ra khỏi đoạn cần kiểm thử.
+Do not rely on `Thread.sleep()` to measure exact stop timings in reliable tests. OS scheduling and machine load cause timing variance. Use `CountDownLatch`, `Future`, or synchronization conditions to observe when a handler enters and exits the tested section.
 
-Ví dụ trên chỉ minh họa handler có thời gian hữu hạn. Handler thực tế nên có timeout cho I/O và không phụ thuộc vào việc stop delay sẽ interrupt nó.
+The example above merely illustrates a bounded-duration handler. Real handlers should set I/O timeouts and never rely on `stop` delay to interrupt them.
 
-## 10. Những lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| Test kết thúc nhưng JVM không thoát | ExecutorService do test tạo vẫn còn worker. | Stop server, shutdown executor và chờ termination. |
-| Test sau không bind được cổng | Server trước chưa được stop hoặc test hard-code cổng dùng chung. | Dùng cổng 0 và cleanup trong finally. |
-| Response đang tải bị cắt | stop(0) hoặc delay hết trước khi exchange hoàn tất. | Chọn delay đủ cho handler/test và đọc response đến hết trước khi stop. |
-| File tạm không xóa được trên Windows | File handler hoặc worker vẫn đang sử dụng file. | Stop server, chờ executor kết thúc rồi mới xóa root. |
-| Handler vẫn chạy sau stop | Stop đóng connection nhưng không bảo đảm dừng code handler. | Shutdown executor có timeout; thiết kế handler phản hồi interrupt và timeout I/O. |
-| Gọi stop từ handler làm chậm response | Stop chờ exchange hiện tại, bao gồm exchange đang gọi nó. | Gọi stop từ thread điều phối sau khi handler/test hoàn tất. |
-| Gọi stop với delay âm | Tham số không hợp lệ. | Chỉ truyền số giây không âm. |
-| Cố start lại server đã stop | HttpServer đã dừng không thể tái sử dụng. | Tạo instance mới cho test/lifecycle tiếp theo. |
-| Shutdown executor dùng chung quá sớm | Executor còn được server/thành phần khác sử dụng. | Chỉ shutdown tại nơi sở hữu lifecycle hoặc sau khi mọi consumer kết thúc. |
-| Dùng delay rất dài để che handler treo | Handler không có timeout hoặc không hoàn tất. | Sửa handler, thêm timeout và cancellation hợp tác. |
+| Test finishes yet JVM does not exit | Test-created `ExecutorService` still has live workers. | Stop server, shut down executor, and await termination. |
+| Subsequent test cannot bind port | Previous server not stopped, or test hard-codes a shared port. | Use port `0` and clean up in `finally`. |
+| In-flight response gets truncated | `stop(0)` called or delay expired before exchange finished. | Pick a delay sufficient for the handler/test and finish reading response before stop. |
+| Temp file cannot be deleted on Windows | File handler or worker still holds the file open. | Stop server, wait for executor to terminate, then delete root. |
+| Handler keeps running after stop | `stop` closes connections but does not guarantee halting handler code. | Shut down executor with timeout; design handlers to honor interrupts and I/O timeouts. |
+| Calling `stop` from inside handler delays response | `stop` waits for active exchanges, including the calling exchange. | Call `stop` from the coordinating thread after handler/test completes. |
+| Calling `stop` with negative delay | Invalid parameter. | Pass only a non-negative number of seconds. |
+| Trying to start a stopped server again | A stopped `HttpServer` cannot be reused. | Create a new instance for the next test/lifecycle. |
+| Shutting down a shared executor too early | Executor is still used by other servers/components. | Shut down only where lifecycle ownership belongs, or after all consumers finish. |
+| Using a huge delay to mask a hung handler | Handler lacks timeouts or never finishes. | Fix the handler, add timeouts and cooperative cancellation. |
 
-## 11. Checklist cleanup cho test tích hợp
+## 11. Cleanup checklist for integration tests
 
-Trước khi kết thúc test, kiểm tra thứ tự:
+Before finishing a test, check the sequence:
 
-1. Response body của client đã được đọc hết nếu test cần xác minh nội dung.
-2. Không còn request mới cần gửi đến server.
-3. Gọi server.stop(delay) để ngừng nhận request và chờ exchange hiện tại trong giới hạn.
-4. Nếu test tạo ExecutorService, gọi shutdown().
-5. Chờ awaitTermination() trong thời gian hữu hạn; dùng shutdownNow() khi quá hạn.
-6. Chỉ xóa root directory sau khi server và worker đã ngừng sử dụng nó.
-7. Nếu dùng executor chia sẻ, để chủ sở hữu của executor quyết định thời điểm shutdown.
-8. Tạo server và thư mục mới cho test tiếp theo; không tái sử dụng HttpServer đã stop.
+1. Client response body has been completely read if the test verifies content.
+2. No more new requests will be sent to the server.
+3. Call `server.stop(delay)` to stop accepting requests and wait up to the limit for active exchanges.
+4. If the test created an `ExecutorService`, call `shutdown()`.
+5. Await `awaitTermination()` for a finite period; use `shutdownNow()` if timed out.
+6. Delete the root directory only after both server and workers have stopped using it.
+7. If using a shared executor, let its owner decide when to shut it down.
+8. Create a fresh server and directory for the next test; never reuse a stopped `HttpServer`.
 
-Với test framework, đặt logic này trong @AfterEach, @AfterAll hoặc một fixture có close() tùy phạm vi tài nguyên. Bảo đảm cleanup được đăng ký ngay sau khi tài nguyên được tạo để test thất bại giữa chừng vẫn có thể dọn phần đã tạo.
+With test frameworks, place this logic in `@AfterEach`, `@AfterAll`, or a closeable fixture depending on resource scope. Ensure cleanup is registered immediately after creating resources so mid-test failures still clean up what was created.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. HttpServer.stop(delay) đóng những tài nguyên nào?
-2. delay được tính theo đơn vị nào?
-3. Điều gì khác nhau giữa stop(0) và stop(2)?
-4. Khi hết delay mà exchange vẫn chưa hoàn tất, điều gì xảy ra?
-5. Vì sao stop không thay thế ExecutorService.shutdown()?
-6. Vì sao nên gọi stop trước khi shutdown executor?
-7. Vì sao không nên gọi stop từ chính handler đang xử lý exchange?
-8. Tại sao test nên dùng cổng 0 và địa chỉ loopback?
-9. Vì sao cần dừng server và chờ worker trước khi xóa thư mục tạm?
-10. HttpServer có thể start lại sau khi stop không?
-11. Nếu executor được chia sẻ với thành phần khác, ai nên shutdown nó?
-12. Vì sao tăng delay không giải quyết được handler bị treo vô hạn?
+1. Which resources does `HttpServer.stop(delay)` close?
+2. What unit is `delay` measured in?
+3. What is the difference between `stop(0)` and `stop(2)`?
+4. When `delay` expires while an exchange is still incomplete, what happens?
+5. Why does `stop` not replace `ExecutorService.shutdown()`?
+6. Why should `stop` be called before shutting down the executor?
+7. Why should `stop` not be called from inside the handler processing an exchange?
+8. Why should tests use port `0` and loopback addresses?
+9. Why must the server be stopped and workers awaited before deleting temporary directories?
+10. Can an `HttpServer` be started again after `stop`?
+11. If an executor is shared with other components, who should shut it down?
+12. Why does increasing `delay` not solve an infinitely hung handler?
 
-**Bài thực hành:** chạy StopServerAfterTest, quan sát response hoàn tất trước khi chương trình dọn thư mục tạm. Thử thay server.stop(2) bằng server.stop(0) trong một test gửi request chậm; quan sát khả năng response bị ngắt. Thử gọi setExecutor và start trên một server mới, rồi kiểm tra không thể tái sử dụng instance đã stop. Khôi phục delay hữu hạn phù hợp và giữ cleanup trong finally.
+**Hands-on exercise:** run `StopServerAfterTest` and observe the response completing before the program cleans up the temp directory. Try replacing `server.stop(2)` with `server.stop(0)` in a test issuing a slow request; observe the potential interrupted response. Try calling `setExecutor` and `start` on a new server, then verify a stopped instance cannot be reused. Restore an appropriate finite delay and keep cleanup in `finally`.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — HttpServer.stop(int)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): đóng listening socket, chờ exchange hiện tại tối đa delay giây và đóng TCP connections.
-- [Oracle JDK 18 — HttpServer.stop(int)](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): hợp đồng stop(delay) có từ Java 18.
-- [Oracle JDK 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown, shutdownNow và awaitTermination.
-- [Oracle JDK 27 — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): kết thúc exchange và đóng request/response streams.
-- [Oracle JDK 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): tạo thư mục tạm, duyệt và xóa file trong test.
-- [Oracle JDK 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): gửi request và nhận response khi kiểm thử server.
+- [Oracle JDK 27 — HttpServer.stop(int)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): closing listening socket, waiting for active exchanges up to `delay` seconds, and closing TCP connections.
+- [Oracle JDK 18 — HttpServer.stop(int)](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `stop(delay)` contract from Java 18.
+- [Oracle JDK 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, and `awaitTermination`.
+- [Oracle JDK 27 — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): finishing exchanges and closing request/response streams.
+- [Oracle JDK 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): creating temporary directories, walking, and deleting files in tests.
+- [Oracle JDK 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): sending requests and receiving responses when testing servers.

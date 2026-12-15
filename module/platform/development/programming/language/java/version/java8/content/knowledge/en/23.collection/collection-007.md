@@ -1,160 +1,160 @@
-# Collection không hỗ trợ sửa đổi và UnsupportedOperationException trong Java
+# Unmodifiable Collections and UnsupportedOperationException in Java
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác **Collection không hỗ trợ sửa đổi** (*unmodifiable collection*) và khi nào Java ném **UnsupportedOperationException** (UOE).
-2. Phân biệt **unmodifiable**, **immutable**, **fixed-size**, **unmodifiable view**, **snapshot** và **collection có thể sửa đổi**.
-3. Chọn giữa **List.of**, **Set.of**, **Map.of**, các phương thức **copyOf**, **Collections.unmodifiableList**, **Arrays.asList**, **Stream.toList** và các collector hiện hành.
-4. Hiểu vì sao một tham chiếu kiểu List/Collection/Map không bảo đảm mọi phương thức thay đổi đều được hỗ trợ, cũng như lý do UOE có thể xảy ra ngay cả với thao tác “không làm thay đổi gì”.
-5. Viết API trả dữ liệu chỉ đọc đúng mong muốn, tránh làm lộ trạng thái mutable, đồng thời hiểu giới hạn của **shallow immutability**.
-6. Nhận diện và sửa những lỗi thường gặp: gọi add trên Stream.toList(), thay đổi kích thước Arrays.asList(), nghĩ unmodifiable view là bản sao, lạm dụng catch UOE.
-7. Biên dịch/chạy chương trình Java 17+ và phân tích kết quả chính xác.
+1. Explain accurately **unmodifiable collections** and when Java throws **UnsupportedOperationException** (UOE).
+2. Distinguish **unmodifiable**, **immutable**, **fixed-size**, **unmodifiable view**, **snapshot**, and **mutable collection**.
+3. Choose among **List.of**, **Set.of**, **Map.of**, the **copyOf** methods, **Collections.unmodifiableList**, **Arrays.asList**, **Stream.toList**, and current collectors.
+4. Understand why a List/Collection/Map reference does not guarantee every mutating method is supported, as well as why UOE can occur even for operations that "do nothing".
+5. Write APIs that return read-only data as intended without exposing mutable state, while understanding the limits of **shallow immutability**.
+6. Identify and fix common mistakes: calling add on Stream.toList(), resizing Arrays.asList(), assuming an unmodifiable view is a copy, and misusing catch UOE.
+7. Compile and run Java 17+ programs and analyze results accurately.
 
-**Phạm vi phiên bản:** Java Collections Framework và UnsupportedOperationException vẫn là kiến thức cốt lõi, **vẫn còn áp dụng** trong Java hiện đại. Bài phân biệt rõ các API đã có từ Java 8 với List.of/Set.of/Map.of (Java 9), List.copyOf/Set.copyOf/Map.copyOf và Collectors.toUnmodifiableList (Java 10), Stream.toList (Java 16). Không sử dụng API đã legacy hoặc giả định dựa vào lớp triển khai nội bộ.
+**Version scope:** The Java Collections Framework and UnsupportedOperationException remain core knowledge and are **still applicable** in modern Java. This lesson clearly distinguishes APIs available since Java 8 from List.of/Set.of/Map.of (Java 9), List.copyOf/Set.copyOf/Map.copyOf and Collectors.toUnmodifiableList (Java 10), and Stream.toList (Java 16). It does not use legacy APIs or make assumptions based on internal implementation classes.
 
-## 1. Một Collection có thể “đọc được” nhưng không “sửa được”
+## 1. A Collection Can Be "Readable" Without Being "Modifiable"
 
-Java Collections Framework định nghĩa các interface như Collection<E>, List<E>, Set<E> và Map<K,V>. Interface công bố các thao tác, nhưng **không phải mọi implementation đều phải hỗ trợ tất cả thao tác thay đổi**.
+The Java Collections Framework defines interfaces such as Collection<E>, List<E>, Set<E>, and Map<K,V>. An interface declares operations, yet **not every implementation is required to support every mutating operation**.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã Java, cần import java.util.List.
+// Java snippet; requires importing java.util.List.
 List<String> names = List.of("An", "Binh");
-String first = names.get(0); // Hợp lệ: "An"
-names.add("Chi");            // Ném UnsupportedOperationException.
+String first = names.get(0); // Valid: "An"
+names.add("Chi");            // Throws UnsupportedOperationException.
 ~~~
 
-Biến names có kiểu List<String>, trong đó có phương thức add. Tuy nhiên, object do List.of tạo là unmodifiable. **Biên dịch thành công không đồng nghĩa lời gọi được hỗ trợ khi chạy**.
+The variable `names` has type List<String>, which includes the `add` method. However, the object created by List.of is unmodifiable. **Successful compilation does not mean the call is supported at runtime.**
 
 ~~~text
-Mã nguồn hợp lệ về mặt kiểu
+Type-valid source code
           |
        compile
           |
        runtime
           |
-   object cụ thể có hỗ trợ add?
+   does concrete object support add?
        /               \
-      Có              Không
+      Yes              No
       |                 |
-  thêm phần tử     UnsupportedOperationException
+  add element      UnsupportedOperationException
 ~~~
 
-**UOE là unchecked exception** (thuộc RuntimeException) cho biết một thao tác được yêu cầu nhưng object không hỗ trợ. Nó khác với NullPointerException (truy cập null), IndexOutOfBoundsException (vị trí ngoài phạm vi), IllegalArgumentException (đối số không hợp lệ) và ConcurrentModificationException (một số kiểu sửa đổi đồng thời/ngoài luồng phát hiện được).
+**UOE is an unchecked exception** (a subclass of RuntimeException) indicating that an operation was requested that the object does not support. It differs from NullPointerException (null access), IndexOutOfBoundsException (index out of range), IllegalArgumentException (invalid argument), and ConcurrentModificationException (certain detected concurrent/out-of-band modifications).
 
-Đừng dựa vào tên implementation trong thông báo stack trace để suy ra hợp đồng dài hạn; xét JavaDoc của **factory method và interface** tương ứng.
+Do not rely on implementation class names in stack trace messages to deduce long-term contracts; consult the JavaDoc of the corresponding **factory method and interface**.
 
-## 2. Hiểu đúng năm khái niệm
+## 2. Understanding Five Concepts Accurately
 
-| Khái niệm | Có thể thêm/xóa/thay qua tham chiếu nhận được? | Nguồn có thể làm nội dung quan sát được thay đổi? |
+| Concept | Can Add/Remove/Replace Through the Received Reference? | Can the Source Cause Observed Contents to Change? |
 |---|---|---|
-| Mutable collection, ví dụ ArrayList | Có, theo các thao tác mà class hỗ trợ | Có |
-| Unmodifiable collection | Không qua các mutator của collection đó | Có thể, nếu object phần tử mutable hoặc có backing collection |
-| Unmodifiable view | Không qua view | **Có**, nếu nơi khác sửa backing collection |
-| Fixed-size List từ Arrays.asList | Không đổi kích thước; **set được phần tử** | Có, array backing và List phản ánh lẫn nhau |
-| Unmodifiable snapshot từ List.copyOf | Không qua mutator; độc lập với thay đổi cấu trúc sau này của nguồn mutable | Phần tử mutable bên trong **vẫn có thể thay đổi** |
+| Mutable collection, e.g., ArrayList | Yes, per operations supported by the class | Yes |
+| Unmodifiable collection | Not through mutators of that collection | Possibly, if element objects are mutable or there is a backing collection |
+| Unmodifiable view | Not through the view | **Yes**, if another place modifies the backing collection |
+| Fixed-size List from Arrays.asList | Cannot resize; **can set elements** | Yes, backing array and List reflect each other |
+| Unmodifiable snapshot from List.copyOf | Not through mutators; independent of later structural changes to a mutable source | Mutable elements inside **can still change** |
 
-### 2.1. Unmodifiable không nhất thiết là deep immutable
+### 2.1. Unmodifiable Is Not Necessarily Deeply Immutable
 
-Unmodifiable nghĩa là **các mutator của collection bị cấm**: không thể dùng collection.add/remove/clear, list.set, map.put hoặc thao tác tương ứng để thay đổi cấu trúc trực tiếp. Tuy nhiên, object phần tử có thể mutable:
+Unmodifiable means **collection mutators are prohibited**: you cannot use collection.add/remove/clear, list.set, map.put, or equivalent operations to directly alter structure. However, element objects themselves may be mutable:
 
 ~~~java
-// Mảnh mã: Item là object mutable do ứng dụng định nghĩa.
+// Snippet: Item is an application-defined mutable object.
 List<Item> items = List.of(item);
-item.rename("new name"); // Có thể thay đổi trạng thái Item.
+item.rename("new name"); // Can change Item's state.
 ~~~
 
-List vẫn không cho phép thay **phần tử tham chiếu** qua set, nhưng trạng thái bên trong Item có thể khác đi. Đó là lý do nói **unmodifiable container ≠ mọi object có thể truy cập từ container đều immutable**.
+The List still disallows replacing the **element reference** via `set`, yet Item's internal state can change. That is why **unmodifiable container ≠ every object reachable from the container is immutable**.
 
-### 2.2. Unmodifiable view là cửa sổ đọc vào một nguồn khác
+### 2.2. An Unmodifiable View Is a Read Window onto Another Source
 
 ~~~java
-// Mảnh mã, với import java.util.*.
+// Snippet, with import java.util.*.
 List<String> source = new ArrayList<>(List.of("A"));
 List<String> view = Collections.unmodifiableList(source);
 source.add("B");
 System.out.println(view); // [A, B]
 ~~~
 
-Không thể gọi view.add, nhưng nơi nắm giữ source vẫn sửa được backing List. View phản ánh kết quả mới; nó **không phải một bản sao tĩnh**.
+You cannot call view.add, yet anyone holding `source` can still mutate the backing List. The view reflects the new result; it is **not a static copy**.
 
-### 2.3. Snapshot tách cấu trúc khỏi nguồn
+### 2.3. A Snapshot Separates Structure from the Source
 
 ~~~java
-// Mảnh mã, với import java.util.*.
+// Snippet, with import java.util.*.
 List<String> source = new ArrayList<>(List.of("A"));
 List<String> snapshot = List.copyOf(source);
 source.add("B");
 System.out.println(snapshot); // [A]
 ~~~
 
-List.copyOf tạo danh sách không sửa được và **không phản ánh các sửa đổi sau này của Collection nguồn** theo hợp đồng API. Nhưng đây là **shallow copy của tham chiếu phần tử**, không tự sao chép sâu các object mutable bên trong.
+List.copyOf creates an unmodifiable list that **does not reflect subsequent modifications to the source Collection** per the API contract. However, this is a **shallow copy of element references**, and does not automatically deep-copy mutable objects inside.
 
-**Chi tiết quan trọng:** Khi đầu vào đã là một unmodifiable List thích hợp, List.copyOf có thể tái sử dụng object; **không dựa vào == để kiểm tra có copy hay không**. Điều đáng tin là hợp đồng giá trị/cấu trúc của List trả về.
+**Important detail:** When the input is already a suitable unmodifiable List, List.copyOf may reuse the object; **do not rely on == to check whether a copy occurred**. What you can rely on is the value/structural contract of the returned List.
 
-## 3. Vì sao UnsupportedOperationException được phép tồn tại trong interface?
+## 3. Why Is UnsupportedOperationException Allowed in Interfaces?
 
-Trong Java Collection, nhiều thao tác thay đổi là **optional operations**. Ví dụ, Collection.add, remove, clear, addAll, removeAll, retainAll hoặc List.set có thể không được hỗ trợ bởi một implementation cụ thể.
+In Java Collections, many mutating operations are **optional operations**. For example, Collection.add, remove, clear, addAll, removeAll, retainAll, or List.set may be unsupported by a specific implementation.
 
-Do đó:
+Therefore:
 
-- Interface cho phép bạn **gọi** phương thức theo kiểu tĩnh.
-- Implementation quyết định thao tác đó **có được hỗ trợ** không.
-- Nếu không hỗ trợ, implementation có thể ném UnsupportedOperationException theo hợp đồng.
+- The interface lets you **call** the method statically.
+- The implementation decides whether that operation **is supported**.
+- If unsupported, the implementation may throw UnsupportedOperationException per contract.
 
-Một sắc thái quan trọng: đối với thao tác *về thực tế không làm thay đổi gì* — chẳng hạn addAll(emptyList) hoặc remove một phần tử không tồn tại — Java Collection cho phép một số implementation **ném UOE hoặc không ném UOE**, tùy hợp đồng cụ thể. Vì thế **không dùng “thao tác sẽ không làm gì” như mẹo chắc chắn tránh exception**.
+An important nuance: for an operation that *in effect changes nothing* — such as addAll(emptyList) or removing a nonexistent element — Java Collections allow some implementations **either to throw UOE or not to throw UOE**, depending on the specific contract. Hence **do not rely on "the operation will do nothing" as a trick to guarantee avoiding an exception**.
 
-Các List do List.of và List.copyOf tạo có hợp đồng chặt hơn: gọi **bất kỳ mutator nào** trên List đều ném UOE, kể cả trường hợp có vẻ không gây thay đổi thực tế. Khi viết code generic, dựa vào JavaDoc của Collection cụ thể.
+Lists created by List.of and List.copyOf have a stricter contract: calling **any mutator** on the List throws UOE, even when it appears to cause no actual change. When writing generic code, rely on the JavaDoc of the specific Collection.
 
-### UOE không có nghĩa object đã bị chỉnh sửa một phần
+### UOE Does Not Mean the Object Was Partially Modified
 
-Các factory unmodifiable tiêu chuẩn không chấp nhận các mutator như add/set/remove. Tuy nhiên, với một implementation tùy biến do thư viện khác cung cấp, bạn phải đọc contract của nó thay vì tự khẳng định trạng thái luôn được rollback khi exception phát sinh.
+Standard unmodifiable factories reject mutators like add/set/remove. However, for a custom implementation from a third-party library, read its contract rather than assuming state is always rolled back when an exception occurs.
 
-### Phân biệt lỗi khác
+### Distinguishing Other Errors
 
-| Exception | Ví dụ thường gặp |
+| Exception | Common Examples |
 |---|---|
 | UnsupportedOperationException | List.of(...).add(...); Arrays.asList(...).remove(0) |
-| NullPointerException | List.of("A", null); List.copyOf(listCóNull) |
+| NullPointerException | List.of("A", null); List.copyOf(listWithNull) |
 | IllegalArgumentException | Set.of("A","A"); Map.of("x",1,"x",2) |
-| IndexOutOfBoundsException | mutableList.get(99) khi danh sách quá ngắn |
-| ConcurrentModificationException | Một số iterator phát hiện sửa cấu trúc backing không đúng quy tắc; không được bảo đảm phát hiện mọi race |
+| IndexOutOfBoundsException | mutableList.get(99) when the list is too short |
+| ConcurrentModificationException | Some iterators detect improper backing structural modifications; not guaranteed to detect every race |
 
-Trong phần tiếp theo, các ví dụ có cả UOE lẫn exception của dữ liệu factory, để người học không gọi mọi lỗi là UnsupportedOperationException.
+In the following sections, examples include both UOE and factory-data exceptions so learners do not label every error as UnsupportedOperationException.
 
-## 4. Các cách tạo collection hiện hành: so sánh
+## 4. Current Ways to Create Collections: Comparison
 
-| API | Phiên bản | Thuộc tính chính | Cho null? |
+| API | Version | Key Properties | Allows null? |
 |---|---|---|---|
-| new ArrayList<>(...) | Từ rất lâu, hiện hành | List có thể thêm/xóa/set | ArrayList cho phép null |
-| Collections.unmodifiableList(list) | Java cũ, vẫn hiện hành | **Read-only view** trên backing List | Phụ thuộc backing List |
-| Arrays.asList(array) | Java cũ, vẫn hiện hành | **Fixed-size view** trên array; set được, add/remove không được | Có thể chứa null |
-| List.of(elements...) | Java 9+ | Unmodifiable List, không có backing mutable được truyền vào | **Không** |
-| Set.of(elements...) | Java 9+ | Unmodifiable Set, các phần tử phải khác nhau | **Không** |
-| Map.of(...), Map.ofEntries(...) | Java 9+ | Unmodifiable Map | **Không** |
-| List.copyOf(collection) | Java 10+ | Unmodifiable List snapshot theo nội dung nguồn tại thời điểm tạo | **Không** |
-| Set.copyOf(collection) | Java 10+ | Unmodifiable Set từ phần tử nguồn | **Không** |
-| Map.copyOf(map) | Java 10+ | Unmodifiable Map từ các entry nguồn | **Không** |
-| Stream.toList() | Java 16+ | Unmodifiable List theo encounter order nếu có | **Có thể chứa null** |
-| Collectors.toUnmodifiableList() | Java 10+ | Unmodifiable List từ Stream | **Không** |
-| Collectors.toList() | Java 8+ | Thu thập vào List; API không bảo đảm kiểu/mutability | API không cam kết loại bỏ null |
-| Collectors.toCollection(ArrayList::new) | Java 8+ | Tạo loại Collection bạn chủ động chọn | Theo loại Collection đó |
+| new ArrayList<>(...) | Long-standing, current | List supporting add/remove/set | ArrayList allows null |
+| Collections.unmodifiableList(list) | Older Java, still current | **Read-only view** over a backing List | Depends on backing List |
+| Arrays.asList(array) | Older Java, still current | **Fixed-size view** over an array; set works, add/remove do not | Can contain null |
+| List.of(elements...) | Java 9+ | Unmodifiable List, no mutable backing passed in | **No** |
+| Set.of(elements...) | Java 9+ | Unmodifiable Set, elements must be distinct | **No** |
+| Map.of(...), Map.ofEntries(...) | Java 9+ | Unmodifiable Map | **No** |
+| List.copyOf(collection) | Java 10+ | Unmodifiable List snapshot of source contents at creation time | **No** |
+| Set.copyOf(collection) | Java 10+ | Unmodifiable Set from source elements | **No** |
+| Map.copyOf(map) | Java 10+ | Unmodifiable Map from source entries | **No** |
+| Stream.toList() | Java 16+ | Unmodifiable List in encounter order if present | **Can contain null** |
+| Collectors.toUnmodifiableList() | Java 10+ | Unmodifiable List from Stream | **No** |
+| Collectors.toList() | Java 8+ | Collects into a List; API does not guarantee type/mutability | API does not guarantee rejecting null |
+| Collectors.toCollection(ArrayList::new) | Java 8+ | Creates the Collection type you explicitly choose | Per that Collection type |
 
-Không trộn lẫn hai điều: **unmodifiable** và **không có null**. Ví dụ Stream.toList có thể trả một danh sách không sửa được **nhưng chứa null**, trong khi List.of, List.copyOf và Collectors.toUnmodifiableList không cho phép null.
+Do not conflate two separate things: **unmodifiable** and **null-free**. For example, Stream.toList can return an unmodifiable list **that contains null**, whereas List.of, List.copyOf, and Collectors.toUnmodifiableList disallow null.
 
-### Trường hợp đặc biệt của Set.of và Map.of
+### Special Cases of Set.of and Map.of
 
-- Set.of có thể từ chối phần tử trùng bằng **IllegalArgumentException**; Set.copyOf có thể lấy một đại diện từ các phần tử trùng của nguồn.
-- Map.of không cho phép key trùng, và từ chối null ở cả key/value; Map.ofEntries cho phép viết nhiều entry.
-- **Không suy ra thứ tự duyệt ổn định** từ Set.of hoặc Map.of. Nếu thứ tự xuất ra báo cáo là yêu cầu, dùng một kiểu sắp xếp phù hợp hoặc chủ động sắp xếp trước khi hiển thị.
-- Với List.of, thứ tự phần tử giữ đúng thứ tự tham số. Nhưng đừng coi identity hoặc lớp implementation cụ thể là một phần của hợp đồng.
+- Set.of can reject duplicate elements with **IllegalArgumentException**; Set.copyOf can retain one representative from duplicate elements in the source.
+- Map.of disallows duplicate keys and rejects null in both keys and values; Map.ofEntries lets you specify many entries.
+- **Do not infer a stable iteration order** from Set.of or Map.of. If report output order is required, use an appropriate sorted type or explicitly sort before display.
+- With List.of, element order matches argument order. Still, do not treat identity or concrete implementation class as part of the contract.
 
-## 5. Ví dụ chạy được 1 — UOE từ factory unmodifiable
+## 5. Runnable Example 1 — UOE from Unmodifiable Factories
 
-Tệp **UnmodifiableFactoriesDemo.java**:
+File **UnmodifiableFactoriesDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -214,7 +214,7 @@ public class UnmodifiableFactoriesDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ~~~text
 javac --release 17 UnmodifiableFactoriesDemo.java
@@ -237,15 +237,15 @@ map.duplicate=IllegalArgumentException
 still=[An, Binh]
 ~~~
 
-**Giải thích:** List.of cho phép đọc và lặp nhưng không cho phép thêm, thay thế hay xóa. Set.of/Map.of cũng chặn thay đổi. Khi xây dựng factory với dữ liệu không hợp lệ, lỗi là NPE hoặc IllegalArgumentException **ngay lúc tạo**, không phải UOE. Chương trình không in trực tiếp Set/Map để tránh phụ thuộc thứ tự duyệt không được bảo đảm.
+**Explanation:** List.of supports reading and iterating but disallows adding, replacing, or removing. Set.of/Map.of also block modifications. When calling a factory with invalid arguments, the error is NPE or IllegalArgumentException **at creation time**, not UOE. The program avoids printing Set/Map directly to avoid depending on non-guaranteed iteration order.
 
-**Không áp dụng kiểu “catch UOE rồi bỏ qua” cho nghiệp vụ.** Các hàm expectUnsupported chỉ phục vụ kiểm thử hành vi API. Trong ứng dụng, chọn dữ liệu mutable nếu cần sửa, thay vì luôn ném exception rồi xử lý.
+**Do not adopt a "catch UOE and ignore" pattern in business logic.** Helper methods like `expectUnsupported` are solely for testing API behavior. In applications, choose mutable data structures when modification is needed rather than throwing and catching exceptions.
 
-## 6. Collections.unmodifiableList: view không phải snapshot
+## 6. Collections.unmodifiableList: A View, Not a Snapshot
 
-Collections.unmodifiableList(list) tạo **unmodifiable view**. Query operation đọc thông tin từ backing List; các thao tác sửa thông qua view bị cấm. Nhưng nếu ai đó còn giữ tham chiếu tới backing List và thay đổi nó, view sẽ phản ánh thay đổi.
+Collections.unmodifiableList(list) creates an **unmodifiable view**. Query operations read from the backing List; mutating operations through the view are forbidden. Yet if someone still holds a reference to the backing List and mutates it, the view reflects the changes.
 
-Tệp **ViewAndSnapshotDemo.java**:
+File **ViewAndSnapshotDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -285,7 +285,7 @@ public class ViewAndSnapshotDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 ViewAndSnapshotDemo.java
@@ -305,34 +305,34 @@ editedCopy=[red, blue, white]
 source=[green, blue, yellow]
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. view và source liên kết qua backing List; source.set/source.add làm nội dung quan sát qua view thay đổi.
-2. snapshot là danh sách không sửa được **tách cấu trúc** khỏi source. Sau khi source được sửa, snapshot vẫn là [red, blue].
-3. mutableCopy là một ArrayList khác; sửa source không ảnh hưởng danh sách đã copy, và mutableCopy.add thành công.
-4. view.add ném UOE vì view không hỗ trợ mutator, dù source có hỗ trợ add.
-5. Bản sao từ new ArrayList<>(source) cũng là **shallow copy**; ví dụ này dùng String (immutable), nên không có trường hợp phần tử mutable làm kết quả quan sát thay đổi.
+1. `view` and `source` are linked through the backing List; `source.set`/`source.add` change the contents observed through `view`.
+2. `snapshot` is an unmodifiable list **structurally detached** from `source`. After `source` is mutated, `snapshot` remains `[red, blue]`.
+3. `mutableCopy` is a separate ArrayList; mutating `source` does not affect the copied list, and `mutableCopy.add` succeeds.
+4. `view.add` throws UOE because the view does not support mutators, even though `source` supports `add`.
+5. The copy from `new ArrayList<>(source)` is also a **shallow copy**; this example uses `String` (immutable), so there is no case where a mutable element alters observed results.
 
-### Khi nào nên dùng view?
+### When Should You Use a View?
 
-Dùng view khi bạn **cố ý cho phép người đọc thấy các thay đổi hiện tại** của backing collection, nhưng không muốn họ sửa qua tham chiếu trả về. Ví dụ giao diện chỉ đọc dùng nội bộ có quản lý vòng đời và đồng bộ hóa.
+Use a view when you **intentionally want readers to see live changes** of the backing collection while preventing them from mutating it through the returned reference. For example, an internal read-only interface with controlled lifecycle and synchronization.
 
-Không dùng view như một cơ chế “đóng băng dữ liệu tại thời điểm trả về” trong trường hợp source còn thay đổi. Khi công khai API cần một snapshot độc lập, List.copyOf(source) thường thể hiện ý định rõ hơn.
+Do not use a view as a mechanism to "freeze data at return time" when `source` can still change. When a public API needs an independent snapshot, `List.copyOf(source)` usually expresses intent more clearly.
 
-### Khi nào nên dùng copy?
+### When Should You Use a Copy?
 
-- Cần **danh sách không sửa được, không phản ánh thay đổi cấu trúc nguồn**: List.copyOf(source), nếu không có null.
-- Cần một **danh sách mới có thể sửa**: new ArrayList<>(source).
-- Cần **snapshot cho dữ liệu có thể chứa null**: cân nhắc bản sao ArrayList rồi Collections.unmodifiableList(copy) nếu yêu cầu cho phép null, hoặc chuẩn hóa/loại null trước khi dùng List.copyOf.
-- Cần **deep immutable**: phải tạo bản sao/đối tượng bất biến cho từng phần tử theo chính sách dữ liệu, không chỉ bọc List.
+- Need an **unmodifiable list that does not reflect structural changes to the source**: `List.copyOf(source)`, if there are no nulls.
+- Need a **new mutable list**: `new ArrayList<>(source)`.
+- Need a **snapshot for data that may contain null**: consider an `ArrayList` copy wrapped in `Collections.unmodifiableList(copy)` if nulls must be allowed, or normalize/filter out nulls before using `List.copyOf`.
+- Need **deep immutability**: you must create copies/immutable objects for each element per data policy, not merely wrap the List.
 
-## 7. Arrays.asList: fixed-size, không phải unmodifiable hoàn toàn
+## 7. Arrays.asList: Fixed-Size, Not Completely Unmodifiable
 
-Một trong những nguồn gây UOE phổ biến nhất là Arrays.asList(array).
+One of the most common sources of UOE is `Arrays.asList(array)`.
 
-Arrays.asList trả **List có kích thước cố định (fixed-size)** và được **backed bởi array truyền vào**. Nó hỗ trợ đọc và **set** (thay phần tử cùng vị trí), nhưng không hỗ trợ thao tác làm **thay đổi kích thước** như add/remove.
+`Arrays.asList` returns a **fixed-size List** **backed by the passed array**. It supports reading and **`set`** (replacing an element at an index), but does not support operations that **change size** such as `add`/`remove`.
 
-Tệp **FixedSizeListDemo.java**:
+File **FixedSizeListDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -372,7 +372,7 @@ public class FixedSizeListDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 FixedSizeListDemo.java
@@ -390,24 +390,24 @@ resizable=[Chi, Dung, Ha]
 fixed.final=[Chi, Dung]
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- set thay phần tử, nên array backing cũng đổi theo; việc thay phần tử trong array cũng hiển thị qua List.
-- add/remove cần đổi kích thước trong khi array cố định độ dài, nên List đó không hỗ trợ.
-- new ArrayList<>(fixed) tạo List có thể thay đổi kích thước độc lập với array ban đầu.
-- Arrays.asList **không giống** List.of: List.of không cho set; Arrays.asList có thể cho set.
-- Arrays.asList **không giống** Collections.unmodifiableList: wrapper unmodifiable cấm set, nhưng backing List có thể được thay từ nơi khác.
+- `set` replaces an element, so the backing array changes too; changing an element in the array is also visible through the List.
+- `add`/`remove` require changing size while an array has fixed length, so that List does not support them.
+- `new ArrayList<>(fixed)` creates a resizable List independent of the original array.
+- `Arrays.asList` **is not the same as** `List.of`: `List.of` disallows `set`; `Arrays.asList` allows `set`.
+- `Arrays.asList` **is not the same as** `Collections.unmodifiableList`: an unmodifiable wrapper forbids `set`, though its backing List can still be modified elsewhere.
 
-### Mẹo kiểm tra mảng nguyên thủy
+### Tip on Checking Primitive Arrays
 
-Arrays.asList(intArray) không cho List<Integer> gồm từng số nguyên nếu intArray là int[]. Vì generic varargs nhận **một phần tử int[]**, kết quả thường là List<int[]> kích thước 1. Muốn List<Integer>, hãy dùng IntStream.of(intArray).boxed().toList() (Java 16+) hoặc collect thích hợp. Đây là lỗi **kiểu phần tử**, không phải trực tiếp lỗi UOE, nhưng rất dễ nhầm khi xử lý array-backed List.
+`Arrays.asList(intArray)` does not produce a `List<Integer>` of individual integers if `intArray` is an `int[]`. Because generic varargs receives **a single `int[]` element**, the result is typically a `List<int[]>` of size 1. To get `List<Integer>`, use `IntStream.of(intArray).boxed().toList()` (Java 16+) or an appropriate collector. This is an **element type** mistake rather than directly a UOE error, yet it is very easy to confuse when working with array-backed Lists.
 
-## 8. Stream.toList và các collector: điểm khác cần nhớ
+## 8. Stream.toList and Collectors: Differences to Remember
 
-Cùng mong muốn “thu được List từ Stream” nhưng các API có **hợp đồng mutability khác nhau**:
+With the same desire of "getting a List from a Stream", different APIs have **different mutability contracts**:
 
 ~~~java
-// Mảnh mã, JDK 17+:
+// Snippet, JDK 17+:
 List<String> unmodifiable = Stream.of("A", "B").toList();
 
 List<String> explicitlyMutable = Stream.of("A", "B")
@@ -420,16 +420,16 @@ List<String> noNulls = Stream.of("A", "B")
         .collect(Collectors.toUnmodifiableList());
 ~~~
 
-Đoạn trên giả định các import tương ứng. Các kết luận chính:
+The snippet above assumes corresponding imports. Key conclusions:
 
-- **Stream.toList() (Java 16+)**: trả List **unmodifiable**, các mutator ném UOE. **Có thể chứa null**. Thứ tự phần tử theo encounter order nếu Stream có thứ tự.
-- **Collectors.toList() (Java 8+)**: không bảo đảm loại List cụ thể, tính mutable, serializable hoặc thread-safety. Có thể thấy ArrayList trong một JDK, nhưng không dựa vào đó làm hợp đồng.
-- **Collectors.toCollection(ArrayList::new)**: chủ động tạo ArrayList mutable, có thể add/remove/set theo API.
-- **Collectors.toUnmodifiableList() (Java 10+)**: trả List unmodifiable và **không chấp nhận null**.
+- **Stream.toList() (Java 16+)**: returns an **unmodifiable** List; mutators throw UOE. **Can contain null**. Element order follows encounter order if the Stream is ordered.
+- **Collectors.toList() (Java 8+)**: does not guarantee a concrete List type, mutability, serializability, or thread safety. You may observe an ArrayList in one JDK, but do not rely on that as a contract.
+- **Collectors.toCollection(ArrayList::new)**: explicitly creates a mutable ArrayList supporting add/remove/set per API.
+- **Collectors.toUnmodifiableList() (Java 10+)**: returns an unmodifiable List and **rejects null**.
 
-### Ví dụ chạy được 4 — Streams, null và quyền sửa
+### Runnable Example 4 — Streams, Null, and Modifiability
 
-Tệp **StreamCollectionDemo.java**:
+File **StreamCollectionDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -476,7 +476,7 @@ public class StreamCollectionDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 StreamCollectionDemo.java
@@ -495,21 +495,21 @@ copied=[A, B, C]
 copied.remove=UnsupportedOperationException
 ~~~
 
-**Giải thích quan trọng:**
+**Key explanations:**
 
-1. Stream.toList() giữ cả phần tử null nhưng **không cho sửa cấu trúc**.
-2. toCollection(ArrayList::new) làm rõ rằng chương trình cần sửa collection sau khi collect.
-3. Với Collectors.toList, chương trình **không thử add/remove**, vì mutability không được API cam kết.
-4. toUnmodifiableList cấm null ngay trong quá trình thu thập.
-5. List.copyOf(mutable) lấy snapshot không sửa được và không có phần tử null. Thao tác copied.remove bị chặn.
+1. `Stream.toList()` keeps null elements but **does not allow structural modification**.
+2. `toCollection(ArrayList::new)` makes explicit that the program needs to mutate the collection after collecting.
+3. With `Collectors.toList`, the program **does not attempt add/remove**, because mutability is not guaranteed by the API.
+4. `toUnmodifiableList` forbids null during collection itself.
+5. `List.copyOf(mutable)` takes an unmodifiable snapshot without null elements. Calling `copied.remove` is blocked.
 
-**Đừng thay cơ học** collect(Collectors.toList()) thành toList() nếu code phía sau có thao tác thêm/xóa: lời gọi mới có thể ném UOE, dù danh sách ban đầu trong môi trường cũ thường là ArrayList.
+**Do not mechanically replace** `collect(Collectors.toList())` with `toList()` if downstream code adds or removes elements: the new call can throw UOE, even if the list in the old environment happened to be an ArrayList.
 
-## 9. Không sửa được cấu trúc vẫn có thể thay đổi phần tử bên trong
+## 9. Unmodifiable Structure Can Still Have Mutable Elements Inside
 
-Collection unmodifiable **không tự tạo deep immutable graph**. Nếu các phần tử là object mutable, gọi phương thức trên object đó có thể thay đổi nội dung nhìn thấy qua List.
+An unmodifiable collection **does not automatically create a deep immutable object graph**. If elements are mutable objects, calling methods on those objects can change the contents seen through the List.
 
-Tệp **ShallowUnmodifiableDemo.java**:
+File **ShallowUnmodifiableDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -559,7 +559,7 @@ public class ShallowUnmodifiableDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 ShallowUnmodifiableDemo.java
@@ -575,15 +575,15 @@ nested=[[x, y]]
 nested.add=UnsupportedOperationException
 ~~~
 
-**Tại sao snapshot thành [B]?** Nó đã copy cấu trúc danh sách ban đầu gồm đúng một tham chiếu Item. Khi source được thêm Item thứ hai, snapshot không có thêm phần tử đó. Nhưng Item đầu tiên vẫn là **cùng object mutable**, nên khi rename("B"), snapshot thấy tên mới.
+**Why did `snapshot` become `[B]`?** It copied the initial list structure containing a single `Item` reference. When a second `Item` was added to `source`, `snapshot` did not receive that element. However, the first `Item` is still **the exact same mutable object**, so when `rename("B")` ran, `snapshot` saw the new name.
 
-**Tại sao nested thành [[x, y]]?** List.of chỉ làm List **bên ngoài** không sửa được. List bên trong vẫn là ArrayList mutable và có thể add. Vì thế nested.add bị chặn, còn inner.add vẫn thành công.
+**Why did `nested` become `[[x, y]]`?** `List.of` only makes the **outer** List unmodifiable. The inner List is still a mutable `ArrayList` and allows `add`. Thus `nested.add` is blocked while `inner.add` still succeeds.
 
-### Thiết kế bất biến sâu hơn
+### Designing Deeper Immutability
 
-Nếu muốn một snapshot thật sự ổn định, hãy bảo đảm **bản thân các phần tử** bất biến hoặc được sao chép phòng vệ. Ví dụ, một record có các thành phần String/long (immutable về mặt dữ liệu) thường phù hợp để chứa trong List.copyOf. Nếu record có thành phần List hoặc object mutable, cũng cần copy thành phần đó trong constructor và tránh làm lộ tham chiếu mutable.
+If you want a truly stable snapshot, ensure **the elements themselves** are immutable or defensively copied. For example, a `record` whose components are `String`/`long` (data-immutable) is generally suitable to store in `List.copyOf`. If a record has a `List` or mutable object component, copy that component inside the constructor and avoid exposing mutable references.
 
-Ví dụ mẫu với record giữ các chuỗi (đây là **mảnh mã độc lập về định nghĩa kiểu**, cần import List):
+Sample pattern with a record holding strings (this is a **standalone type-definition snippet** requiring importing `List`):
 
 ~~~java
 record Team(String name, List<String> members) {
@@ -593,247 +593,247 @@ record Team(String name, List<String> members) {
 }
 ~~~
 
-Nhờ compact constructor, record giữ List đã được sao chép thành unmodifiable. Vì String cũng immutable, dữ liệu danh sách tên có tính bất biến hiệu quả. Nếu thành phần là List<Item> với Item mutable thì chỉ List.copyOf vẫn **không đủ** để bảo đảm tính bất biến sâu.
+Thanks to the compact constructor, the record holds an unmodifiable copied List. Because `String` is also immutable, the member name list is effectively immutable. If the component were `List<Item>` with a mutable `Item`, `List.copyOf` alone would still **not be enough** to guarantee deep immutability.
 
-## 10. UOE trên Iterator, ListIterator, view và thao tác mặc định
+## 10. UOE on Iterator, ListIterator, Views, and Default Operations
 
-Không chỉ add/remove trực tiếp mới gây UOE. Đối với collection không sửa được, các lối sửa gián tiếp cũng phải được xét:
+It is not only direct add/remove calls that trigger UOE. For unmodifiable collections, indirect mutation paths must also be considered:
 
-- Iterator.remove() trên unmodifiable collection.
-- ListIterator.add hoặc ListIterator.set trên unmodifiable List.
-- List.set(index, value), replaceAll, sort và removeIf trên List unmodifiable theo hợp đồng tương ứng.
-- Map.put, remove, clear, replace, compute hoặc entry.setValue trên Map unmodifiable khi các thao tác đó có ý định thay đổi.
-- Collection.removeAll/retainAll/clear trên các view unmodifiable.
+- `Iterator.remove()` on an unmodifiable collection.
+- `ListIterator.add` or `ListIterator.set` on an unmodifiable List.
+- `List.set(index, value)`, `replaceAll`, `sort`, and `removeIf` on an unmodifiable List per their contracts.
+- `Map.put`, `remove`, `clear`, `replace`, `compute`, or `entry.setValue` on an unmodifiable Map when those operations attempt modification.
+- `Collection.removeAll/retainAll/clear` on unmodifiable views.
 
-**Cẩn thận với no-op và optional operations:** ở mức hợp đồng Collection tổng quát, implementation có thể không ném UOE cho một thao tác không làm gì, nhưng cũng được phép ném. Do đó, không viết code phụ thuộc vào việc removeIf(predicateLuônFalse) chắc chắn thành công trên mọi Collection không hỗ trợ sửa đổi.
+**Be careful with no-ops and optional operations:** at the general Collection contract level, an implementation may choose not to throw UOE for an operation that does nothing, or it may throw UOE. Therefore, do not write code relying on `removeIf(alwaysFalsePredicate)` definitely succeeding on every unmodifiable Collection.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Một **iterator fail-fast** có thể ném ConcurrentModificationException nếu phát hiện nguồn bị sửa bất thường.
-- Một **iterator unmodifiable** có thể ném UOE khi yêu cầu iterator.remove.
-- Đây là hai câu chuyện khác nhau. Fail-fast không được bảo đảm phát hiện tất cả sửa đổi đồng thời và không phải cơ chế đồng bộ dữ liệu.
+- A **fail-fast iterator** may throw ConcurrentModificationException if it detects improper source modification.
+- An **unmodifiable iterator** may throw UOE when iterator.remove is called.
+- These are two separate mechanisms. Fail-fast is not guaranteed to detect all concurrent modifications and is not a data synchronization mechanism.
 
-## 11. Trả dữ liệu ra khỏi API: view hay snapshot?
+## 11. Returning Data from an API: View or Snapshot?
 
-Giả sử một service giữ một List mutable trong field:
+Suppose a service stores a mutable List in a field:
 
 ~~~java
-// Mảnh mã có User và users do ứng dụng định nghĩa.
+// Snippet with application-defined User and users.
 List<User> getUsers() {
     return users;
 }
 ~~~
 
-Cách này đưa thẳng tham chiếu mutable, có thể cho caller gọi add/remove và làm hỏng trạng thái bên trong service.
+This directly exposes the mutable reference, allowing callers to call add/remove and corrupt internal service state.
 
-Có ba lựa chọn tùy hợp đồng:
+There are three options depending on the contract:
 
 ~~~java
-// 1) View: caller không sửa qua kết quả,
-// nhưng vẫn thấy các thay đổi tiếp theo của users.
+// 1) View: caller cannot mutate through the result,
+// yet still sees subsequent changes to users.
 return Collections.unmodifiableList(users);
 
-// 2) Snapshot không sửa được: caller thấy cấu trúc tại lúc trả.
+// 2) Unmodifiable snapshot: caller sees the structure at return time.
 return List.copyOf(users);
 
-// 3) Bản sao mutable: caller sửa bản sao, không sửa trực tiếp field.
+// 3) Mutable copy: caller mutates the copy, not the field directly.
 return new ArrayList<>(users);
 ~~~
 
-Cả ba là **mảnh mã minh họa**, không phải ba return đặt liền nhau trong cùng phương thức. Chỉ dùng List.copyOf khi collection đầu vào không chứa null (và khi shallow copy đủ cho miền dữ liệu).
+All three are **illustrative snippets**, not three consecutive returns inside the same method. Only use `List.copyOf` when the input collection contains no null (and when a shallow copy suffices for the domain).
 
-### Câu hỏi khi thiết kế API
+### Questions When Designing an API
 
-1. Người nhận có cần thêm/xóa phần tử không?
-2. Người nhận có nên **nhìn thấy cập nhật mới** của nguồn sau khi gọi không?
-3. Nguồn có thể chứa null không?
-4. Các phần tử có mutable không? Nếu có, người nhận được phép sửa trạng thái phần tử không?
-5. Dữ liệu có được truy cập song song từ nhiều thread không?
-6. Có yêu cầu snapshot ổn định để log, audit hoặc tính toán nhất quán không?
-7. Có phải trả dữ liệu ra ngoài ranh giới module/process và cần serialization hay DTO thích hợp không?
+1. Does the recipient need to add/remove elements?
+2. Should the recipient **see new updates** from the source after the call?
+3. Can the source contain null?
+4. Are elements mutable? If so, is the recipient allowed to mutate element state?
+5. Will the data be accessed concurrently from multiple threads?
+6. Is a stable snapshot needed for logging, auditing, or consistent computation?
+7. Must data cross module/process boundaries and require serialization or an appropriate DTO?
 
-**Không có một factory đúng cho mọi mục đích.** Một view read-only hữu ích khi muốn phản chiếu trạng thái hiện tại; một snapshot thường hợp lý ở ranh giới API phải giữ tính ổn định; một bản sao mutable phù hợp khi caller cần tự làm việc với dữ liệu mà không đụng đến nguồn.
+**No single factory fits every purpose.** A read-only view is useful when reflecting live state; a snapshot is usually right at API boundaries requiring stability; a mutable copy fits when the caller needs to work with data without touching the source.
 
-## 12. Unmodifiable không đồng nghĩa thread-safe
+## 12. Unmodifiable Does Not Mean Thread-Safe
 
-Bọc một ArrayList bằng Collections.unmodifiableList **không làm ArrayList bên dưới tự thread-safe**. Nếu backing List còn bị thread khác sửa, việc đọc view trong lúc thay đổi vẫn phải tuân thủ quy tắc đồng bộ và an toàn bộ nhớ của Java.
+Wrapping an ArrayList with `Collections.unmodifiableList` **does not automatically make the underlying ArrayList thread-safe**. If the backing List is still modified by another thread, reading the view during changes must still obey Java synchronization and memory-safety rules.
 
-Tương tự, một List.of chứa các phần tử mutable không bảo đảm an toàn nếu các thread đồng thời sửa **trạng thái từng phần tử**. Việc “không sửa được List” chỉ khóa các thao tác ở **cấu trúc collection**, không tự đồng bộ hóa mọi object tham chiếu.
+Similarly, a `List.of` containing mutable elements does not guarantee safety if threads concurrently mutate **individual element state**. Being "an unmodifiable List" only locks down operations on **collection structure**, not automatically synchronizing every referenced object.
 
-Nếu cần chia sẻ dữ liệu giữa thread:
+When sharing data across threads:
 
-- Ưu tiên **immutable elements** và snapshot rõ ràng khi thiết kế có thể.
-- Nếu dữ liệu thật sự cần thay đổi đồng thời, chọn concurrent collection thích hợp (chẳng hạn ConcurrentHashMap) hoặc cơ chế đồng bộ hóa/phát hành dữ liệu phù hợp.
-- Với unmodifiable view trên backing mutable, phải quản lý synchronized/lock hoặc snapshot ở ranh giới truy cập theo yêu cầu nhất quán.
-- Không dùng Collections.unmodifiableList như một giải pháp thay thế Collections.synchronizedList; hai API giải quyết **hai vấn đề khác nhau**.
+- Prefer **immutable elements** and explicit snapshots whenever the design allows.
+- If data genuinely needs concurrent mutation, choose an appropriate concurrent collection (such as ConcurrentHashMap) or a suitable synchronization/safe-publication mechanism.
+- With an unmodifiable view over a mutable backing collection, manage `synchronized`/locks or snapshots at access boundaries according to consistency requirements.
+- Do not use `Collections.unmodifiableList` as a substitute for `Collections.synchronizedList`; the two APIs solve **two different problems**.
 
-Không suy ra từ tên “immutable” rằng object graph đã bất biến sâu hoặc mọi thao tác truy cập đồng thời tự động an toàn.
+Do not deduce from the name "immutable" that an object graph is deeply immutable or that all concurrent accesses are automatically safe.
 
-## 13. Lưu ý với Map và Set không sửa được
+## 13. Notes for Unmodifiable Maps and Sets
 
-### Map.of, Map.copyOf và Collections.unmodifiableMap
+### Map.of, Map.copyOf, and Collections.unmodifiableMap
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 Map<String, Integer> map = Map.of("An", 1, "Binh", 2);
 map.put("Chi", 3); // UnsupportedOperationException.
 ~~~
 
-Map.of không nhận key/value null; các key trùng bị từ chối ngay lúc tạo. Map.copyOf(mapNguồn) tạo Map không sửa được từ entry của nguồn; nó không phản ánh những thay đổi cấu trúc tiếp theo của Map nguồn theo contract, nhưng value object mutable vẫn có thể bị sửa ở nơi khác.
+Map.of rejects null keys/values; duplicate keys are rejected immediately at creation time. `Map.copyOf(sourceMap)` creates an unmodifiable Map from the source's entries; per contract it does not reflect later structural modifications of the source Map, though mutable value objects can still be mutated elsewhere.
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 Map<String, Integer> source = new HashMap<>();
 source.put("A", 1);
 Map<String, Integer> view = Collections.unmodifiableMap(source);
-source.put("B", 2); // View có thể nhìn thấy B.
+source.put("B", 2); // The view can see B.
 ~~~
 
-Các view như keySet(), values() và entrySet() của Map unmodifiable không được cung cấp con đường lách để sửa cấu trúc Map. Tránh cố dùng Iterator.remove hoặc Map.Entry.setValue trên view và mong rằng có thể sửa ngầm.
+Views such as `keySet()`, `values()`, and `entrySet()` of an unmodifiable Map provide no backdoor to mutate Map structure. Avoid trying to use `Iterator.remove` or `Map.Entry.setValue` on a view expecting hidden mutation.
 
-### Set.of và Set.copyOf
+### Set.of and Set.copyOf
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 Set<String> tags = Set.of("java", "collections");
 tags.add("stream"); // UnsupportedOperationException.
 ~~~
 
-Set.of yêu cầu phần tử không null và không trùng; Set.copyOf nhận Collection nguồn và bỏ các phần tử trùng theo Set semantics, không yêu cầu đầu vào đã là Set. Với Set.of/Map.of, thứ tự iteration không được bảo đảm; không dựa vào thứ tự tình cờ quan sát được để kiểm tra hoặc in kết quả.
+Set.of requires non-null, distinct elements; Set.copyOf takes a source Collection and deduplicates according to Set semantics without requiring the input to already be a Set. With Set.of/Map.of, iteration order is not guaranteed; do not rely on an incidentally observed order for assertions or printing.
 
-Nếu cần một thứ tự xác định, dùng Comparator/TreeSet/TreeMap hoặc sắp xếp các phần tử trước khi xuất. Một object mutable được dùng làm key của Map/Set còn có nguy cơ phá hợp đồng equals/hashCode nếu thay đổi sau khi chèn; đó là vấn đề **tính ổn định của khóa**, không được giải quyết bằng việc Map/Set không sửa được.
+If a deterministic order is needed, use a Comparator/TreeSet/TreeMap or sort elements before output. A mutable object used as a key in a Map/Set also risks breaking the equals/hashCode contract if mutated after insertion; that is a **key stability** issue, which an unmodifiable Map/Set does not solve.
 
-## 14. Cách sửa UOE đúng nguyên nhân
+## 14. Fixing UOE at the Root Cause
 
-Khi gặp UnsupportedOperationException, xác định object thực tế đến từ đâu và **quyền sửa đổi nào** ứng dụng cần.
+When encountering UnsupportedOperationException, determine where the actual object came from and **what modification rights** the application needs.
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý có chủ đích |
+| Symptom | Common Cause | Intentional Fix |
 |---|---|---|
-| List.of(...).add(...) ném UOE | List unmodifiable | Tạo new ArrayList<>(list) nếu cần sửa |
-| Stream.toList().remove(...) ném UOE | Stream.toList trả unmodifiable List | Dùng collect(toCollection(ArrayList::new)) hoặc new ArrayList<>(...) |
-| Arrays.asList(...).add(...) ném UOE | List fixed-size | new ArrayList<>(Arrays.asList(...)) |
-| Collections.unmodifiableList(...).set(...) ném UOE | View chỉ đọc | Nếu sở hữu backing thì sửa nó theo hợp đồng, hoặc tạo bản sao mutable |
-| Iterator.remove trên unmodifiable List | Iterator không được quyền thay đổi | Lọc sang danh sách mới, hoặc sửa bản sao mutable |
-| Map.of(...).put(...) ném UOE | Map unmodifiable | new HashMap<>(map) nếu cần cập nhật |
-| Collections.unmodifiableMap thay đổi khi nguồn sửa | View phản ánh backing | Dùng Map.copyOf(backing) nếu cần snapshot cấu trúc |
-| List.copyOf(listCóNull) ném NPE | Factory không chấp nhận null | Chuẩn hóa/loại null hoặc dùng lựa chọn hỗ trợ null |
-| Set.of(...) có phần tử trùng ném IllegalArgumentException | Factory yêu cầu đầu vào không trùng | Chọn Set.copyOf khi mong muốn loại trùng, hoặc xử lý dữ liệu trước |
+| `List.of(...).add(...)` throws UOE | Unmodifiable List | Create `new ArrayList<>(list)` if mutation is needed |
+| `Stream.toList().remove(...)` throws UOE | `Stream.toList` returns an unmodifiable List | Use `collect(toCollection(ArrayList::new))` or `new ArrayList<>(...)` |
+| `Arrays.asList(...).add(...)` throws UOE | Fixed-size List | `new ArrayList<>(Arrays.asList(...))` |
+| `Collections.unmodifiableList(...).set(...)` throws UOE | Read-only view | If you own the backing list, mutate it per contract, or create a mutable copy |
+| `Iterator.remove` on an unmodifiable List | Iterator is not allowed to mutate | Filter into a new list, or mutate a mutable copy |
+| `Map.of(...).put(...)` throws UOE | Unmodifiable Map | `new HashMap<>(map)` if updates are needed |
+| `Collections.unmodifiableMap` changes when source mutates | View reflects backing map | Use `Map.copyOf(backing)` if a structural snapshot is needed |
+| `List.copyOf(listWithNull)` throws NPE | Factory rejects null | Normalize/remove nulls or use an option supporting null |
+| `Set.of(...)` with duplicates throws IllegalArgumentException | Factory requires distinct inputs | Choose `Set.copyOf` when deduplication is desired, or preprocess data |
 
-**Không “sửa” bằng cách catch UOE rồi bỏ qua mutator.** Khi chương trình thật sự cần thêm dữ liệu nhưng exception bị nuốt, kết quả nghiệp vụ sẽ thiếu phần tử. Ngược lại, nếu collection cố ý bất biến, chính việc cố gắng sửa nó là lỗi thiết kế ở phía caller.
+**Do not "fix" by catching UOE and ignoring the mutator.** When the program genuinely needs to add data and the exception is swallowed, business results will miss elements. Conversely, if a collection is intentionally immutable, trying to mutate it is a design bug on the caller side.
 
-### Khi cần copy sang mutable
+### When You Need to Copy to a Mutable Collection
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 List<String> editableList = new ArrayList<>(readOnlyList);
 Map<String, Integer> editableMap = new HashMap<>(readOnlyMap);
 Set<String> editableSet = new HashSet<>(readOnlySet);
 ~~~
 
-Đây là các shallow copy có thể chỉnh sửa cấu trúc. **Không** tự chuyển đổi object phần tử thành immutable. Các constructor cũng có những yêu cầu null/kiểu riêng theo implementation. Nếu dùng Map/Set dựa trên hashing, cần keys có equals/hashCode nhất quán.
+These are shallow copies whose structure can be edited. They do **not** convert element objects to immutable. The constructors also have implementation-specific null/type requirements. For hash-based Maps/Sets, keys need consistent equals/hashCode.
 
-## 15. Tình huống thực tế
+## 15. Real-World Scenarios
 
-### 15.1. Trả cấu hình chỉ đọc
+### 15.1. Returning Read-Only Configuration
 
-Một module cấu hình nhận các chuỗi không null và không muốn module khác sửa danh sách sau khi khởi tạo. List.copyOf(input) là cách hợp lý để tạo một snapshot không sửa được. Đối với String immutable, dữ liệu kết quả thực tế ổn định nếu không có ràng buộc khác.
+A configuration module receives non-null strings and does not want other modules mutating the list after initialization. `List.copyOf(input)` is a reasonable way to create an unmodifiable snapshot. For immutable Strings, the resulting data is effectively stable absent other constraints.
 
-### 15.2. Hiển thị dữ liệu đang cập nhật
+### 15.2. Displaying Live-Updating Data
 
-Một phần giao diện nội bộ cần xem danh sách thay đổi trong service và muốn cấm caller sửa qua tham chiếu. Collections.unmodifiableList(backing) có thể hợp lý, **nhưng** cần suy nghĩ về concurrency, snapshot khi duyệt và tính nhất quán giữa các lần đọc.
+An internal UI component needs to view a changing list inside a service and wants to prevent callers from mutating through the reference. `Collections.unmodifiableList(backing)` can make sense, **provided** you think through concurrency, snapshots during iteration, and consistency across reads.
 
-### 15.3. Tạo request payload rồi bổ sung item
+### 15.3. Building a Request Payload and Appending Items
 
-Một pipeline tạo danh sách với Stream.toList() rồi lại gọi add để bổ sung phần tử mặc định sẽ ném UOE. Nếu yêu cầu nghiệp vụ cần chỉnh sửa, hãy thu thập ngay vào ArrayList qua toCollection hoặc khởi tạo bản sao ArrayList trước khi add.
+A pipeline builds a list using `Stream.toList()` and then calls `add` to append a default item, which throws UOE. If business logic requires editing, collect straight into an ArrayList via `toCollection` or construct an ArrayList copy before calling `add`.
 
-### 15.4. Cấu trúc lồng nhau trong domain model
+### 15.4. Nested Structures in a Domain Model
 
-Map<String, List<Order>> có Map ngoài không sửa được chưa đủ để bảo vệ các List giá trị hoặc các Order mutable. Muốn dữ liệu chỉ đọc đầy đủ, phải chủ động xử lý từng tầng: tạo List snapshot cho từng key, sao chép Order hoặc dùng value object bất biến khi phù hợp, rồi tạo Map snapshot.
+A `Map<String, List<Order>>` whose outer Map is unmodifiable is not enough to protect the value Lists or mutable Order objects. For full read-only protection, handle each layer intentionally: create List snapshots for each key, copy Orders or use immutable value objects where appropriate, and then build the Map snapshot.
 
-### 15.5. Chia sẻ giữa nhiều thread
+### 15.5. Sharing Across Multiple Threads
 
-Không nên dùng một unmodifiable view của một ArrayList đang được cập nhật như một **bản snapshot thread-safe**. Nếu cần nhất quán tại một thời điểm, chụp snapshot dưới đồng bộ hóa thích hợp hoặc dùng mô hình trạng thái bất biến được phát hành an toàn.
+Do not treat an unmodifiable view of an actively updated ArrayList as a **thread-safe snapshot**. When point-in-time consistency is needed, capture a snapshot under proper synchronization or use an immutable state model published safely.
 
-## 16. Kiểm thử Collection có giới hạn sửa đổi
+## 16. Testing Collections with Mutability Restrictions
 
-Khi code của bạn trả về một Collection dự kiến không sửa được, hãy test:
+When your code returns a Collection expected to be unmodifiable, test:
 
-1. **Nội dung ban đầu**: đủ phần tử, không mất thứ tự nếu List có encounter order.
-2. **Mutator chủ yếu**: add, remove, set, clear, iterator.remove, replaceAll/sort nếu áp dụng.
-3. **Null và trùng**: factory yêu cầu gì ở đầu vào? Có ném NPE/IllegalArgumentException đúng không?
-4. **Backing source**: thay đổi source sau khi tạo có phản ánh ở kết quả không? Hành vi đó có đúng thiết kế API không?
-5. **Shallow copy**: sửa object phần tử có thay đổi nội dung quan sát được không? Có chấp nhận không?
-6. **Concurrent access**: nếu chia sẻ giữa thread, có snapshot hoặc đồng bộ hóa đúng không?
-7. **Không giả định implementation**: không test tên class nội bộ hay object identity của List.of/copyOf.
-8. **Phiên bản Java**: kiểm tra đúng JDK mà ứng dụng chạy, nhất là Stream.toList (Java 16+) và List.copyOf (Java 10+).
+1. **Initial contents**: all elements present, preserving order if the List has encounter order.
+2. **Primary mutators**: add, remove, set, clear, iterator.remove, replaceAll/sort where applicable.
+3. **Nulls and duplicates**: what does the factory require of inputs? Does it throw NPE/IllegalArgumentException properly?
+4. **Backing source**: do changes to the source after creation show up in the result? Does that match the API design?
+5. **Shallow copy**: does mutating an element object alter observed contents? Is that acceptable?
+6. **Concurrent access**: if shared across threads, are snapshots or synchronization handled properly?
+7. **No implementation assumptions**: do not assert internal class names or object identity of `List.of`/`copyOf`.
+8. **Java version**: verify against the JDK the application runs on, especially `Stream.toList` (Java 16+) and `List.copyOf` (Java 10+).
 
-Với một custom Collection, nhớ rằng **optional mutator** có thể ném hoặc không ném UOE trong một số trường hợp không làm thay đổi dữ liệu; test theo contract của implementation, không áp một giả định chung cho tất cả collection.
+For a custom Collection, remember that **optional mutators** may or may not throw UOE on no-op cases; test according to the implementation's contract rather than applying a single blanket assumption to all collections.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** List.of("A").add("B") có biên dịch không? Chạy thế nào?
+**Question 1.** Does `List.of("A").add("B")` compile? What happens at runtime?
 
-*Đáp án:* Có thể biên dịch vì List có add. Nhưng object từ List.of không hỗ trợ add, nên lúc chạy ném UnsupportedOperationException.
+*Answer:* It compiles because `List` declares `add`. However, the object from `List.of` does not support `add`, so at runtime it throws `UnsupportedOperationException`.
 
-**Câu 2.** Arrays.asList("A","B").set(0,"C") có bắt buộc ném UOE không?
+**Question 2.** Must `Arrays.asList("A","B").set(0,"C")` throw UOE?
 
-*Đáp án:* Không. Arrays.asList tạo List fixed-size cho phép thay phần tử cùng vị trí bằng set. Thêm/xóa làm đổi kích thước mới là vấn đề.
+*Answer:* No. `Arrays.asList` creates a fixed-size List that allows replacing elements at existing positions with `set`. Adding/removing to change size is what fails.
 
-**Câu 3.** Gọi Collections.unmodifiableList(backing), sau đó backing.add("X"), view có thấy X không?
+**Question 3.** Call `Collections.unmodifiableList(backing)`, then `backing.add("X")`. Does the view see X?
 
-*Đáp án:* Có. Đó là unmodifiable **view**, không phải snapshot; nếu source được sửa, query thông qua view phản ánh backing.
+*Answer:* Yes. It is an unmodifiable **view**, not a snapshot; if the source is modified, queries through the view reflect the backing list.
 
-**Câu 4.** List.copyOf(backing) có khiến các object phần tử mutable trở thành immutable không?
+**Question 4.** Does `List.copyOf(backing)` make mutable element objects immutable?
 
-*Đáp án:* Không. Chỉ tạo snapshot cấu trúc List và chặn sửa qua List. Các object bên trong vẫn có thể đổi trạng thái.
+*Answer:* No. It only creates a structural snapshot of the List and blocks modification through the List. Objects inside can still change state.
 
-**Câu 5.** Stream.toList có giống Collectors.toList về mutability không?
+**Question 5.** Is `Stream.toList` the same as `Collectors.toList` regarding mutability?
 
-*Đáp án:* Không. Stream.toList trả List unmodifiable; Collectors.toList không cam kết khả năng sửa. Nếu cần ArrayList mutable, dùng toCollection(ArrayList::new).
+*Answer:* No. `Stream.toList` returns an unmodifiable List; `Collectors.toList` makes no commitment on mutability. If a mutable ArrayList is needed, use `toCollection(ArrayList::new)`.
 
-**Câu 6.** List.copyOf(collectionCóNull) trả unmodifiable List có null chứ?
+**Question 6.** Does `List.copyOf(collectionWithNull)` return an unmodifiable List containing null?
 
-*Đáp án:* Không, nó ném NullPointerException. Nếu cần List unmodifiable nhưng chấp nhận null, có thể tạo một bản sao ArrayList rồi bọc Collections.unmodifiableList(copy).
+*Answer:* No, it throws `NullPointerException`. If an unmodifiable List accepting null is needed, create an ArrayList copy and wrap it with `Collections.unmodifiableList(copy)`.
 
-**Câu 7.** addAll(Collections.emptyList()) trên mọi Collection unmodifiable có chắc không ném exception không?
+**Question 7.** Is `addAll(Collections.emptyList())` guaranteed not to throw an exception on every unmodifiable Collection?
 
-*Đáp án:* Không. Với optional operations của Collection, một số trường hợp no-op có thể ném UOE hoặc không, tùy hợp đồng implementation. Không dùng no-op làm điều kiện đảm bảo an toàn.
+*Answer:* No. With Collection optional operations, some no-op cases may or may not throw UOE depending on the implementation's contract. Do not use no-ops as a safety guarantee.
 
-**Câu 8.** Collections.unmodifiableList có tự biến truy cập đồng thời vào ArrayList backing thành thread-safe không?
+**Question 8.** Does `Collections.unmodifiableList` automatically make concurrent access to a backing ArrayList thread-safe?
 
-*Đáp án:* Không. Nó cấm sửa qua view, không tự đồng bộ hóa sửa đổi nơi khác vào backing.
+*Answer:* No. It forbids modification through the view, without synchronizing modifications made elsewhere on the backing list.
 
-**Câu 9.** Nếu Set.of("A","A") thất bại thì exception gì?
+**Question 9.** If `Set.of("A","A")` fails, what exception is thrown?
 
-*Đáp án:* IllegalArgumentException vì phần tử trùng tại lúc tạo Set; không phải UnsupportedOperationException.
+*Answer:* `IllegalArgumentException` due to a duplicate element at Set creation time; not `UnsupportedOperationException`.
 
-**Câu 10.** Khi một API cần trả dữ liệu không sửa được và không thay đổi cấu trúc sau này, dùng view hay snapshot?
+**Question 10.** When an API needs to return unmodifiable data whose structure will not change later, use a view or a snapshot?
 
-*Đáp án:* Thường dùng snapshot qua List.copyOf hoặc cơ chế sao chép phù hợp, đồng thời kiểm tra vấn đề null và object phần tử mutable.
+*Answer:* Usually a snapshot via `List.copyOf` or an appropriate copying mechanism, while checking null handling and mutable element objects.
 
-## 18. Checklist áp dụng trong dự án
+## 18. Project Application Checklist
 
-Trước khi chọn cách trả hoặc nhận một Collection, hãy tự hỏi:
+Before choosing how to return or accept a Collection, ask yourself:
 
-- **Ai sở hữu dữ liệu?** Có thể trả tham chiếu trực tiếp hay cần defensive copy?
-- **Có quyền sửa cấu trúc không?** Người nhận có cần add/remove/set không?
-- **Có quyền sửa object phần tử không?** Nếu không, dùng immutable elements/deep copy.
-- **Có cần snapshot tại một thời điểm không?** Nếu có, đừng chỉ dùng unmodifiable view trên backing mutable.
-- **Có null/trùng không?** List.of, copyOf, Set.of và Map.of có các ràng buộc riêng.
-- **Có yêu cầu thứ tự không?** List giữ thứ tự; Set.of/Map.of không cam kết iteration order.
-- **Có thao tác trong Stream không?** Phân biệt Stream.toList và Collectors.toList/toCollection.
-- **Có đọc/ghi đồng thời không?** Unmodifiable không tương đương đồng bộ hóa.
-- **Có phụ thuộc vào tên class nội bộ hoặc tên exception message không?** Hãy dựa vào contract API.
-- **Có cần tương thích Java 8 thuần không?** Những factory Java 9+, copyOf Java 10+ và Stream.toList Java 16+ phải được thay thế bằng API phù hợp phiên bản.
+- **Who owns the data?** Can you return a direct reference or is a defensive copy needed?
+- **Should structural modification be allowed?** Does the recipient need add/remove/set?
+- **Should element objects be modifiable?** If not, use immutable elements / deep copy.
+- **Is a point-in-time snapshot needed?** If so, do not use only an unmodifiable view over a mutable backing source.
+- **Are nulls or duplicates possible?** `List.of`, `copyOf`, `Set.of`, and `Map.of` each have specific constraints.
+- **Is ordering required?** `List` preserves order; `Set.of`/`Map.of` do not guarantee iteration order.
+- **Are you operating in a Stream?** Distinguish `Stream.toList` from `Collectors.toList`/`toCollection`.
+- **Is there concurrent reading/writing?** Unmodifiable does not equal synchronized.
+- **Are you relying on internal class names or exception message text?** Rely on the API contract instead.
+- **Is pure Java 8 compatibility required?** Java 9+ factories, Java 10+ `copyOf`, and Java 16+ `Stream.toList` must be replaced with version-compatible APIs.
 
-## Tài liệu tham khảo chính thức, còn được duy trì
+## Official, Maintained References
 
-- Oracle Java SE 25 — Collection (optional operations, unmodifiable và view): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
+- Oracle Java SE 25 — Collection (optional operations, unmodifiable, and views): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
 - Oracle Java SE 25 — List (List.of, List.copyOf): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html
 - Oracle Java SE 25 — Collections (unmodifiableList): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html
 - Oracle Java SE 25 — Arrays (asList): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html
 - Oracle Java SE 25 — Stream.toList: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
 - Oracle Java SE 25 — Collectors: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
-- Oracle Java SE 25 — Tạo unmodifiable collections: https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html
+- Oracle Java SE 25 — Creating Immutable Lists, Sets, and Maps: https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html
 
-**Kết luận:** UnsupportedOperationException là phản hồi đúng khi một object Collection không hỗ trợ thao tác thay đổi bạn yêu cầu. Đừng chỉ nhìn kiểu List/Set/Map ở phía trái; hãy biết object đến từ **factory nào**, là **view, snapshot hay fixed-size**, và người gọi cần quyền sửa đến mức nào. Nếu cần sửa, tạo một collection mutable có chủ đích; nếu cần bất biến, bảo vệ cả cấu trúc, tham chiếu tới backing và các object phần tử.
+**Conclusion:** UnsupportedOperationException is the proper response when a Collection object does not support the mutating operation you requested. Do not look only at the `List`/`Set`/`Map` type on the left; know **which factory** the object came from, whether it is a **view, snapshot, or fixed-size list**, and what level of modification rights the caller needs. If mutation is needed, intentionally create a mutable collection; if immutability is needed, protect the structure, backing references, and element objects alike.

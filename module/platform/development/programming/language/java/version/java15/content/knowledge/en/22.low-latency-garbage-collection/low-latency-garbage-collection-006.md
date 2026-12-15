@@ -1,204 +1,204 @@
-# Ảnh hưởng của giới hạn bộ nhớ và CPU trong container đến GC độ trễ thấp (Java 15+)
+# Impact of Container Memory and CPU Limits on Low-Latency GC (Java 15+)
 
-## 1. Vấn đề thực tế
+## 1. Real-World Problem
 
-Một dịch vụ Java có thể chạy với **ZGC** hoặc **Shenandoah** để giảm thời gian **stop-the-world (STW)**, nhưng vẫn gặp **p99/p99.9 latency cao** sau khi triển khai vào Docker hoặc Kubernetes. Nguyên nhân có thể không nằm ở thời gian dừng GC: CPU của container bị **throttling**, chu kỳ thu gom chạy đồng thời không được cấp đủ CPU, bộ nhớ bị giới hạn quá thấp, hệ điều hành phải cấp/thu hồi trang bộ nhớ, hoặc cả tiến trình bị **OOM kill**.
+A Java service running **ZGC** or **Shenandoah** to minimize **stop-the-world (STW)** pauses can still suffer **high p99/p99.9 latency** once deployed in Docker or Kubernetes. The culprit may not be GC pause duration: the container's CPU may be **throttled**, concurrent collection cycles may not get enough CPU, memory limits may be too tight, the OS may have to allocate/reclaim memory pages, or the entire process may be **OOM-killed**.
 
-Bài học thuộc nhóm **GC độ trễ thấp** của module **Java 15**. Hai cột mốc liên quan là **JEP 377** (ZGC trở thành tính năng production trong Java 15) và **JEP 379** (Shenandoah trở thành tính năng production). Những API và cơ chế điều chỉnh **heap**, **container awareness**, **GC logging** và **CPU quota** vẫn được áp dụng trên JDK hiện đại. Tuy nhiên, cách triển khai GC đã tiến hóa: trên **JDK 24+**, **ZGC chỉ còn biến thể generational**; không dùng các cờ chọn non-generational ZGC cũ trong hướng dẫn triển khai mới.
+This lesson belongs to the **Low-latency GC** group of the **Java 15** module. Two relevant milestones are **JEP 377** (ZGC becoming a production feature in Java 15) and **JEP 379** (Shenandoah becoming a production feature). APIs and tuning controls for **heap**, **container awareness**, **GC logging**, and **CPU quotas** still apply on modern JDKs. However, GC implementations have evolved: on **JDK 24+**, **ZGC exists only in its generational variant**; do not use legacy non-generational ZGC selection flags in new deployment guides.
 
-**Câu hỏi mà bài này giải đáp:**
+**Questions this lesson answers:**
 
-1. Giới hạn RAM của container khác `-Xmx` như thế nào và vì sao container bị kill dù heap chưa đầy?
-2. CPU quota và throttling ảnh hưởng đến **concurrent GC** và độ trễ đầu cuối ra sao?
-3. Chọn và cấu hình G1, ZGC, Shenandoah thế nào trong môi trường tài nguyên bị giới hạn?
-4. Đo những gì để phân biệt **GC pause**, **allocation stall**, **CPU throttling** và **OOMKilled**?
-5. Làm thế nào kiểm chứng các thông số JVM bằng một chương trình Java 17+ chạy được?
+1. How does a container RAM limit differ from `-Xmx`, and why can a container be killed even when the heap is not full?
+2. How do CPU quotas and throttling affect **concurrent GC** and end-to-end latency?
+3. How should G1, ZGC, and Shenandoah be chosen and configured in resource-constrained environments?
+4. What should you measure to distinguish **GC pauses**, **allocation stalls**, **CPU throttling**, and **OOMKilled**?
+5. How can you verify JVM parameters with a runnable Java 17+ program?
 
-Các ví dụ có số liệu như `512Mi` hoặc `2 CPU` đều là **cấu hình minh họa**; không phải giá trị phù hợp mặc định cho mọi ứng dụng. Luôn đo trên tải và container thật.
+Examples showing numbers like `512Mi` or `2 CPU` are **illustrative configurations**, not default values suited for every application. Always measure under real loads and real containers.
 
-## 2. Ba lớp giới hạn tài nguyên không được nhầm lẫn
+## 2. Three Resource Limit Layers That Must Not Be Confused
 
-### 2.1. Giới hạn container và giới hạn Java heap
+### 2.1. Container Limits vs Java Heap Limits
 
-Trên Linux, Docker/Kubernetes thường dùng **cgroups** để giới hạn CPU và bộ nhớ. Đây là tài nguyên của **tiến trình/container**, không chỉ phần heap quản lý bởi Java GC.
+On Linux, Docker/Kubernetes typically use **cgroups** to limit CPU and memory. These are limits on the **process/container**, not just the heap managed by Java GC.
 
-| Lớp kiểm soát | Ví dụ cấu hình | Bao gồm hoặc ảnh hưởng đến gì? |
+| Control Layer | Configuration Example | What Does It Cover or Affect? |
 | --- | --- | --- |
-| **Container memory limit** | Docker `--memory=512m`; Kubernetes `limits.memory: 512Mi` | Giới hạn tài nguyên bộ nhớ của cgroup; có thể khiến kernel kill tiến trình khi vượt giới hạn. Tính toán phụ thuộc bộ nhớ tiến trình và accounting của cgroup, không chỉ Java heap. |
-| **Java maximum heap** | `-Xmx192m` hoặc cấu hình theo `-XX:MaxRAMPercentage` | Trần heap chứa các object Java; **không** phải trần tổng RSS/native memory của JVM. |
-| **Java initial/minimum heap** | `-Xms64m` | Kích thước heap ban đầu/tối thiểu mà GC sử dụng; có ảnh hưởng đến khởi động, footprint và quá trình mở rộng heap tùy collector. |
-| **Container CPU limit** | Docker `--cpus=2`; Kubernetes `limits.cpu: "2"` | CPU time có thể dùng trên một khoảng thời gian; khi hết quota, kernel có thể **throttle** các thread của ứng dụng và GC. |
-| **CPU request** | Kubernetes `requests.cpu: "1"` | Chủ yếu phục vụ scheduling và phân chia nguồn lực trong môi trường tranh chấp; **không** đồng nghĩa một CPU limit cứng như `limits.cpu`. |
-| **JVM active processor count** | `-XX:ActiveProcessorCount=2` | Số CPU mà HotSpot dùng cho các phép tính ergonomics như kích thước GC thread pools và `ForkJoinPool`. Nó **không tự tạo hoặc áp đặt giới hạn CPU ở kernel**. |
+| **Container memory limit** | Docker `--memory=512m`; Kubernetes `limits.memory: 512Mi` | cgroup memory resource cap; can cause the kernel to kill the process if exceeded. Accounting depends on process memory and cgroup accounting, not just the Java heap. |
+| **Java maximum heap** | `-Xmx192m` or configured via `-XX:MaxRAMPercentage` | Ceiling for the heap holding Java objects; **not** a ceiling on total JVM RSS/native memory. |
+| **Java initial/minimum heap** | `-Xms64m` | Initial/minimum heap size used by GC; affects startup, footprint, and heap expansion depending on the collector. |
+| **Container CPU limit** | Docker `--cpus=2`; Kubernetes `limits.cpu: "2"` | CPU time usable per period; when quota is exhausted, the kernel can **throttle** both application and GC threads. |
+| **CPU request** | Kubernetes `requests.cpu: "1"` | Primarily guides scheduling and CPU share under contention; **not** a hard CPU cap like `limits.cpu`. |
+| **JVM active processor count** | `-XX:ActiveProcessorCount=2` | CPU count HotSpot uses for ergonomic calculations such as GC thread pool sizes and `ForkJoinPool`. It **does not create or enforce a kernel CPU cap**. |
 
-**Phân biệt hai loại sự cố bộ nhớ:**
+**Distinguish two kinds of memory failure:**
 
-- **`java.lang.OutOfMemoryError: Java heap space`:** Java không cấp phát được object trong heap theo giới hạn/điều kiện JVM. Đây là **lỗi JVM báo được**; không nhất thiết làm container bị kernel kill ngay.
-- **Container bị OOMKilled:** kernel/container runtime chấm dứt tiến trình vì áp lực vượt giới hạn bộ nhớ của cgroup. Khi đó có thể **không có Java stack trace** và Java không có cơ hội ném `OutOfMemoryError` hoặc chạy shutdown hook.
+- **`java.lang.OutOfMemoryError: Java heap space`:** Java cannot allocate an object in the heap under JVM limits/conditions. This is a **JVM-reported error**; it does not necessarily cause an immediate kernel container kill.
+- **Container OOMKilled:** the kernel/container runtime terminates the process because memory pressure exceeded the cgroup limit. In this case there may be **no Java stack trace**, and Java has no chance to throw `OutOfMemoryError` or run shutdown hooks.
 
-Không kết luận “không thấy `OutOfMemoryError` nên không phải vấn đề bộ nhớ”. Kiểm tra **trạng thái/exit reason của container**, cgroup và biểu đồ RSS/working set song song với heap.
+Do not conclude "there is no `OutOfMemoryError`, so it isn't a memory issue." Check **container status/exit reason**, cgroups, and RSS/working-set charts alongside heap metrics.
 
-### 2.2. Tổng bộ nhớ thực dùng không chỉ có heap
+### 2.2. Total Actual Memory Usage Is More Than Heap
 
-Một JVM còn cần:
+A JVM also needs:
 
-- **Metaspace** cho metadata của class;
-- **Code cache** của JIT compiler;
-- **Thread stacks** (số thread lớn có thể làm footprint tăng);
-- **DirectByteBuffer**, NIO và native allocations;
-- JNI/native library allocations, GC/JVM internal structures, symbol tables và các bộ đệm;
-- vùng memory-mapped, page cache hoặc accounting khác tùy cách kernel/cgroup ghi nhận.
+- **Metaspace** for class metadata;
+- **Code cache** for the JIT compiler;
+- **Thread stacks** (high thread counts raise footprint);
+- **DirectByteBuffer**, NIO, and native allocations;
+- JNI/native library allocations, internal GC/JVM structures, symbol tables, and buffers;
+- memory-mapped regions, page cache, or other accounting depending on how kernel/cgroups charge memory.
 
-Vì vậy, với `memory limit = 512Mi` và `-Xmx=512m`, container **rất dễ không còn ngân sách** cho các thành phần khác. Không nên đặt `-Xmx` bằng đúng toàn bộ memory limit rồi coi thế là an toàn.
+Hence, with `memory limit = 512Mi` and `-Xmx=512m`, the container **very easily runs out of budget** for everything else. Never set `-Xmx` equal to the full memory limit and treat it as safe.
 
-Một ngân sách khởi đầu minh họa:
+An illustrative starting budget:
 
 ~~~text
 Container memory limit:        768 MiB
 Java maximum heap (-Xmx):      384 MiB
-Khoảng còn lại trên giấy:      384 MiB
-Dùng cho: metaspace, native/direct memory,
+Remaining margin on paper:     384 MiB
+Used for: metaspace, native/direct memory,
           thread stacks, JIT/code cache,
-          GC structures, page cache và biên an toàn
+          GC structures, page cache, and safety margin
 ~~~
 
-Con số `384 MiB` còn lại **không phải một pool được bảo đảm sẵn** hay giới hạn tự động cho từng thành phần. Ứng dụng có nhiều direct buffers, hàng trăm thread hoặc tải native nặng có thể cần tỷ lệ heap thấp hơn. Ngược lại, workload thuần heap với ít native memory có thể tận dụng tỷ lệ heap cao hơn sau khi đo.
+The remaining `384 MiB` **is not a pre-reserved pool** or an automatic per-component cap. Applications with large direct buffers, hundreds of threads, or heavy native loads may need a lower heap share. Conversely, pure-heap workloads with minimal native memory may safely use a higher heap ratio after measurement.
 
-**Quan trọng đối với GC độ trễ thấp:** ZGC có công việc diễn ra **đồng thời** với ứng dụng và cần **headroom heap** để ứng dụng tiếp tục cấp phát trong lúc GC đang thu gom. Một heap vừa đủ chứa live set nhưng thiếu chỗ cho tốc độ allocation đang diễn ra có thể dẫn đến **allocation stalls**, tăng latency hoặc tiến gần lỗi thiếu bộ nhớ. Nên kiểm tra **live set, allocation rate, peak demand và CPU GC** cùng lúc.
+**Important for low-latency GC:** ZGC performs work **concurrently** with the application and requires **heap headroom** so the application can keep allocating while GC collects. A heap barely large enough for the live set without room for the ongoing allocation rate can trigger **allocation stalls**, rising latency, or near-OOM pressure. Inspect **live set, allocation rate, peak demand, and GC CPU** together.
 
-## 3. CPU quota có thể phá hỏng p99 dù GC pause ngắn
+## 3. CPU Quotas Can Wreck p99 Even with Short GC Pauses
 
-### 3.1. CPU throttling không phải GC stop-the-world
+### 3.1. CPU Throttling Is Not GC Stop-the-World
 
-Ví dụ container có `cpu limit = 1` nhưng workload đồng thời cần:
+For example, a container has `cpu limit = 1`, yet concurrent workload demands include:
 
-- các thread xử lý request;
+- request-handling threads;
 - JIT compiler threads;
-- thread của GC thực hiện marking/relocation đồng thời;
-- các thread hệ thống, logging và networking.
+- GC threads performing concurrent marking/relocation;
+- system, logging, and networking threads.
 
-Nếu tổng nhu cầu CPU vượt **CPU quota**, Linux có thể **throttle** tất cả những thread này trong một khoảng thời gian. Ngay cả khi GC ghi một pause STW rất ngắn, một request có thể phải chờ CPU trước/sau pause và bị kéo dài tới hàng chục/hàng trăm millisecond.
+If aggregate CPU demand exceeds the **CPU quota**, Linux can **throttle** all of these threads for an interval. Even when GC logs a tiny STW pause, a request may wait for CPU before or after the pause and stretch to tens or hundreds of milliseconds.
 
-**Phải đo hai nhóm latency khác nhau:**
+**Measure two distinct latency groups:**
 
-| Nhóm đo | Ví dụ metric | Được dùng để trả lời gì? |
+| Measurement Group | Metric Example | What Does It Answer? |
 | --- | --- | --- |
-| **GC pause** | Thời gian pause trong `-Xlog:gc*`, JFR GC pause events | JVM đã dừng các application threads bao lâu vì pha GC? |
-| **Application latency** | p50, p95, **p99**, p99.9 HTTP/RPC/job completion | Người dùng thực sự chờ bao lâu? |
-| **CPU throttling** | cgroup `cpu.stat` (`nr_throttled`, `throttled_usec`) hoặc metric container | Tiến trình bị quota chặn CPU thường xuyên và trong bao lâu? |
-| **GC concurrency / allocation stalls** | GC logs/JFR, concurrent cycle duration, allocation stall events | GC có thu gom đủ nhanh trong khi ứng dụng tiếp tục cấp phát không? |
-| **Memory pressure** | Heap used/committed, RSS, cgroup `memory.current`, OOM events | Có thiếu heap headroom hay container memory headroom không? |
+| **GC pause** | Pause durations in `-Xlog:gc*`, JFR GC pause events | How long did the JVM pause application threads for a GC phase? |
+| **Application latency** | p50, p95, **p99**, p99.9 HTTP/RPC/job completion | How long did users actually wait? |
+| **CPU throttling** | cgroup `cpu.stat` (`nr_throttled`, `throttled_usec`) or container metrics | How often and how long was the process blocked by CPU quota? |
+| **GC concurrency / allocation stalls** | GC logs/JFR, concurrent cycle duration, allocation stall events | Did GC keep up while the application kept allocating? |
+| **Memory pressure** | Heap used/committed, RSS, cgroup `memory.current`, OOM events | Is there a shortage of heap headroom or container memory headroom? |
 
-Một `p99` cao không đồng nghĩa GC pause p99 cao. Nó còn có thể bắt nguồn từ CPU throttling, lock contention, thread pool starvation, I/O, scheduler, network hoặc ứng dụng đang ở vùng safepoint khác.
+High `p99` does not equal high GC pause p99. It can also stem from CPU throttling, lock contention, thread pool starvation, I/O, scheduling, networking, or non-GC safepoints.
 
-### 3.2. Vì sao GC concurrent vẫn cần CPU?
+### 3.2. Why Does Concurrent GC Still Need CPU?
 
-GC low latency không “miễn phí CPU”. Ví dụ ZGC và Shenandoah thực hiện nhiều việc **concurrent**, tức thread thu gom cạnh tranh CPU với thread xử lý request. Khi CPU quota quá chặt:
+Low-latency GC is not "CPU-free". ZGC and Shenandoah, for example, execute substantial **concurrent** work, meaning collector threads compete for CPU with request-handling threads. When the CPU quota is too tight:
 
-1. GC chạy chậm hơn vì thiếu thời gian CPU.
-2. Ứng dụng vẫn tạo object và tăng lượng rác.
-3. Khoảng trống heap có thể giảm trước khi GC thu hồi đủ.
-4. Có thể xuất hiện **allocation stall**, throughput giảm, hoặc áp lực thiếu heap.
-5. Các request tăng tail latency dù tổng số/độ dài STW pauses có thể vẫn nhỏ.
+1. GC runs slower due to lack of CPU time.
+2. The application keeps creating objects and adding garbage.
+3. Free heap headroom shrinks before GC reclaims enough.
+4. **Allocation stalls**, throughput drops, or heap pressure can appear.
+5. Requests suffer higher tail latency even though STW pause count and duration remain small.
 
-**Không tăng `ConcGCThreads` vô điều kiện** khi CPU container đang bị quota chặn: thêm concurrent GC threads có thể lấy CPU từ ứng dụng mà không làm tăng CPU quota của cgroup. Trước tiên đo CPU thực, throttling, heap headroom và tốc độ cấp phát. Các GC hiện đại tự chọn nhiều tham số ergonomics; chỉ override khi profiling chỉ ra nhu cầu.
+**Do not blindly increase `ConcGCThreads`** when container CPU is quota-throttled: adding concurrent GC threads takes CPU away from the application without raising the cgroup CPU quota. Measure real CPU, throttling, heap headroom, and allocation rate first. Modern GCs auto-tune many ergonomic settings; override only when profiling demonstrates a need.
 
-### 3.3. CPU quota và ActiveProcessorCount không phải một
+### 3.3. CPU Quota and ActiveProcessorCount Are Not the Same
 
 ~~~bash
 java -XX:ActiveProcessorCount=2 -version
 ~~~
 
-Cờ trên **báo cho JVM** rằng nó nên coi có hai CPU để tính toán ergonomics, nhưng **không** giới hạn ứng dụng vào chính xác hai CPU ở cấp hệ điều hành. Chỉ container/cgroup/cpuset/scheduler mới kiểm soát quota/affinity thực.
+This flag **tells the JVM** to assume two CPUs for ergonomic sizing, yet **does not** restrict the application to two OS CPUs. Only container/cgroup/cpuset/scheduler settings enforce real quotas/affinity.
 
-Trên Linux với container awareness, HotSpot nhận diện các giới hạn CPU/memory phù hợp từ cgroups để chọn heap và số CPU hiệu dụng. `-XX:+UseContainerSupport` thường **được bật mặc định**; đừng dùng `-XX:-UseContainerSupport` như một “tối ưu” nếu ứng dụng phụ thuộc giới hạn container.
+On Linux with container awareness, HotSpot detects relevant CPU/memory limits from cgroups to size the heap and effective CPU count. `-XX:+UseContainerSupport` is typically **enabled by default**; do not disable it with `-XX:-UseContainerSupport` as an "optimization" if the app relies on container limits.
 
-Nếu một workload cần số CPU cho JVM được chọn riêng với cách CPU quota được tính, có thể cấu hình `-XX:ActiveProcessorCount=N`; nhưng phải xác minh thread count và performance, không mặc định số này chính là giới hạn kernel.
+If a workload needs a JVM CPU count chosen separately from how CPU quota is calculated, you can configure `-XX:ActiveProcessorCount=N`; however, verify thread counts and performance rather than assuming this value acts as a kernel cap.
 
-## 4. Chọn GC khi CPU/memory bị giới hạn
+## 4. Choosing a GC Under CPU/Memory Constraints
 
-Ba collector hữu ích trong bối cảnh này có **cân bằng khác nhau**, và đều phải được kiểm chứng trên **JDK/vendor/build thật**.
+The three relevant collectors have **different trade-offs**, and all must be verified against the **actual JDK/vendor/build**.
 
-| GC | Chọn bằng | Điểm mạnh | Điểm cần đánh giá trong container |
+| GC | Select With | Strengths | What to Evaluate in Containers |
 | --- | --- | --- | --- |
-| **G1** | `-XX:+UseG1GC` (thường là lựa chọn mặc định của server HotSpot) | Cân bằng throughput và pause time; theo dõi mục tiêu pause dựa trên heuristics. | Pause STW không bị loại bỏ; heap nhỏ/CPU ít có thể khiến mục tiêu khó đạt. |
-| **ZGC** | `-XX:+UseZGC` | Ưu tiên **độ trễ pause rất thấp** nhờ GC chủ yếu concurrent. | Cần heap headroom và CPU cho concurrent cycle; container CPU quota có thể gây allocation stalls và p99 cao. |
-| **Shenandoah** | `-XX:+UseShenandoahGC` nếu JDK build hỗ trợ | Concurrent marking/evacuation, hướng tới giảm pause. | Khả dụng tùy phân phối JDK; cần đo native/heap footprint, concurrent CPU và hiệu quả thực tế. |
+| **G1** | `-XX:+UseG1GC` (often the HotSpot server default) | Balances throughput and pause times; tracks pause targets with heuristics. | STW pauses are not eliminated; small heaps/low CPU can make targets hard to meet. |
+| **ZGC** | `-XX:+UseZGC` | Prioritizes **very low pause times** via mostly concurrent GC. | Requires heap headroom and CPU for concurrent cycles; container CPU quotas can trigger allocation stalls and high p99. |
+| **Shenandoah** | `-XX:+UseShenandoahGC` if supported by JDK build | Concurrent marking/evacuation, aiming to reduce pauses. | Availability varies by JDK distribution; measure native/heap footprint, concurrent CPU, and actual gains. |
 
-**Mốc phiên bản cần nhớ:**
+**Version milestones to remember:**
 
-- Java 15: ZGC (**JEP 377**) và Shenandoah (**JEP 379**) chính thức sẵn sàng production trong các cấu hình phù hợp.
-- JDK 24+: ZGC chỉ còn phiên bản **generational**; cờ chọn giữa generational/non-generational ZGC đời trước đã bị loại bỏ. Chỉ dùng `-XX:+UseZGC` với các JDK hiện hành; không đưa cấu hình lỗi thời vào manifest mới.
-- G1 vẫn là lựa chọn baseline rất đáng kiểm tra, thay vì mặc định cho rằng collector có chữ “low latency” sẽ luôn nhanh hơn trong mọi giới hạn CPU/RAM.
-- Một số bản phân phối/JDK build không đóng gói Shenandoah. Nếu `-XX:+UseShenandoahGC` không khả dụng thì đó là **đặc tính runtime**, không tự suy ra lỗi ứng dụng.
+- Java 15: ZGC (**JEP 377**) and Shenandoah (**JEP 379**) became production-ready in supporting configurations.
+- JDK 24+: ZGC is **generational-only**; older flags selecting between generational/non-generational ZGC were removed. Use `-XX:+UseZGC` alone on current JDKs; do not place obsolete configurations into new manifests.
+- G1 remains a strong baseline worth testing instead of assuming a collector labeled "low latency" is always faster under any CPU/RAM constraint.
+- Some JDK distributions/builds do not bundle Shenandoah. If `-XX:+UseShenandoahGC` is unavailable, that is a **runtime characteristic**, not an application bug.
 
-`-XX:MaxGCPauseMillis=...` là **mục tiêu mềm** (đặc biệt hữu ích với G1), **không phải SLA tuyệt đối** hay cam kết p99 request latency. Đặt giá trị rất thấp không tự tạo thêm CPU hoặc RAM. Khi CPU limit nhỏ, điều chỉnh mục tiêu pause quá tham vọng còn có thể làm tăng GC frequency và giảm throughput.
+`-XX:MaxGCPauseMillis=...` is a **soft goal** (particularly useful with G1), **not an absolute SLA** or guarantee on p99 request latency. Setting a tiny value does not conjure extra CPU or RAM. When CPU limits are tight, overly aggressive pause goals can increase GC frequency and hurt throughput.
 
-### Chọn theo tình huống
+### Choosing by Situation
 
-- **Rất ít CPU / heap nhỏ / throughput là ưu tiên:** đo G1 (và collector mặc định) trước; đừng mặc định ZGC sẽ giúp latency đầu-cuối tốt hơn.
-- **Heap tương đối lớn, độ trễ nhạy cảm, CPU đủ cho GC concurrent:** thử ZGC với headroom hợp lý, đánh giá p99 request và allocation stalls thay vì chỉ đọc GC pause.
-- **Workload tương tự nhưng JDK có Shenandoah:** benchmark Shenandoah với cùng cấu hình tải, heap, CPU quota và memory limit.
-- **Container OOMKilled:** điều chỉnh **tổng ngân sách bộ nhớ** trước khi đổi GC. Collector không thể làm các native allocations vượt cgroup limit biến mất.
-- **CPU throttling nghiêm trọng:** tăng CPU quota hoặc điều chỉnh chiến lược phân phối CPU/request/worker pool có thể hữu ích hơn việc ép GC pause target thấp hơn.
+- **Very low CPU / small heap / throughput priority:** measure G1 (and the default collector) first; do not assume ZGC yields better end-to-end latency.
+- **Relatively large heap, latency-sensitive, enough CPU for concurrent GC:** test ZGC with appropriate headroom, evaluating request p99 and allocation stalls rather than reading GC pauses alone.
+- **Similar workload on a JDK with Shenandoah:** benchmark Shenandoah under identical load, heap, CPU quota, and memory limit.
+- **Container OOMKilled:** fix the **total memory budget** before switching GCs. A collector cannot make native allocations exceeding the cgroup limit vanish.
+- **Severe CPU throttling:** raising the CPU quota or adjusting CPU/request/worker-pool allocation can help far more than forcing lower GC pause targets.
 
-## 5. Các tùy chọn JVM còn áp dụng và cách dùng đúng
+## 5. Applicable JVM Options and Correct Usage
 
-### 5.1. Giới hạn heap
+### 5.1. Heap Limits
 
 ~~~bash
 java -Xms64m -Xmx384m -XX:+UseZGC -jar app.jar
 ~~~
 
-Ví dụ `-Xmx384m` đặt trần heap Java; `-Xms64m` cho phép bắt đầu với heap nhỏ hơn. Đây là **ví dụ minh họa**, không phải kích thước được khuyến nghị cho mọi app.
+`-Xmx384m` sets the Java heap ceiling; `-Xms64m` lets it start with a smaller heap. These are **illustrative examples**, not recommended sizes for every app.
 
-Nếu **không chỉ định `-Xmx`**, có thể sử dụng:
+If **not specifying `-Xmx`**, you can use:
 
 ~~~bash
 java -XX:MaxRAMPercentage=50 -XX:+UseZGC -jar app.jar
 ~~~
 
-Cờ này cho phép HotSpot tính heap tối đa theo tỷ lệ phần trăm của memory mà JVM xác định là có thể sử dụng (có xét container limits trên nền tảng có container support). Tuy nhiên, giá trị thực còn chịu các ergonomic rules và cấu hình khác. **Nếu đã đặt `-Xmx` tường minh, hãy coi `-Xmx` là giới hạn heap bạn chủ động chọn**, không cộng gộp hai cách tính để đoán kết quả.
+This flag lets HotSpot compute max heap as a percentage of memory the JVM sees as available (accounting for container limits on container-aware platforms). However, the actual value is still subject to ergonomic rules and other settings. **If `-Xmx` is explicitly set, treat `-Xmx` as your chosen heap limit**, rather than combining both rules to guess the outcome.
 
-Ví dụ: container `768Mi` và `MaxRAMPercentage=50` có thể gợi ý heap tối đa cỡ **384MiB**, nhưng phải **xác nhận tại runtime** vì các yếu tố thiết lập/ergonomics khác. Không đặt tỷ lệ 100% rồi coi cgroup limit đã được dành hoàn toàn cho Java heap.
+For example, a `768Mi` container with `MaxRAMPercentage=50` suggests roughly a **384MiB** max heap, though this must be **verified at runtime** due to other configuration/ergonomic factors. Do not set 100% and assume the cgroup limit belongs exclusively to the Java heap.
 
-### 5.2. SoftMaxHeapSize không phải hard memory limit
+### 5.2. SoftMaxHeapSize Is Not a Hard Memory Limit
 
-Với ZGC:
+With ZGC:
 
 ~~~bash
 java -Xms128m -Xmx512m -XX:SoftMaxHeapSize=384m -XX:+UseZGC -jar app.jar
 ~~~
 
-`-XX:SoftMaxHeapSize` là **mục tiêu mềm** ZGC cố gắng duy trì, nhưng vẫn **được phép vượt đến `-Xmx`** khi cần để ứng dụng không phải chờ GC thu hồi bộ nhớ. Nó **không thay thế** `-Xmx`, không giới hạn native memory và không ngăn OOMKilled. Đừng dùng soft max để chứng minh container sẽ không vượt memory limit.
+`-XX:SoftMaxHeapSize` is a **soft target** ZGC tries to respect, yet it **is permitted to expand up to `-Xmx`** when necessary so the application does not stall waiting for GC. It **does not replace** `-Xmx`, does not cap native memory, and does not prevent OOMKilled. Never use a soft max to claim the container will stay within its memory limit.
 
-### 5.3. GC logging và container logging
+### 5.3. GC Logging and Container Logging
 
 ~~~bash
 java -Xms64m -Xmx384m -XX:+UseZGC -Xlog:gc* -jar app.jar
 ~~~
 
-`-Xlog:gc*` ghi các sự kiện GC và pha liên quan để phân tích. Trong môi trường Linux container có hỗ trợ thông tin cgroups, thêm:
+`-Xlog:gc*` logs GC events and related phases for analysis. In Linux container environments supporting cgroup reporting, add:
 
 ~~~bash
 java -Xlog:os+container=debug -XshowSettings:system -version
 ~~~
 
-Cách này hữu ích để xác minh **JVM thực sự nhận biết CPU/memory limit nào**. `-XshowSettings:system` chủ yếu hữu ích trên Linux; trên Windows/macOS không nên kỳ vọng báo cgroup Linux.
+This helps verify **which CPU/memory limits the JVM actually detects**. `-XshowSettings:system` is primarily useful on Linux; do not expect Linux cgroup reporting on Windows/macOS.
 
-Có thể xem các option hiệu lực:
+Inspect effective options with:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version
 ~~~
 
-Đầu ra có nhiều dòng, nên lọc/kiểm tra cụ thể các flag như `MaxHeapSize`, `ActiveProcessorCount`, `UseContainerSupport` và collector đã bật. Đừng dùng giá trị mặc định trên máy phát triển để suy đoán cấu hình đang áp dụng trong một Pod production.
+The output is long; filter/check specific flags such as `MaxHeapSize`, `ActiveProcessorCount`, `UseContainerSupport`, and the enabled collector. Do not use development-machine defaults to guess what settings apply inside a production Pod.
 
-**Lưu ý quan sát:** không phải mọi tag GC log đều phản ánh “thời gian request bị chờ”. Dùng latency histogram của dịch vụ, dấu thời gian GC/safepoint và CPU throttling để khớp các spike theo thời gian.
+**Observability note:** not every GC log tag reflects "time a request waited". Use service latency histograms, GC/safepoint timestamps, and CPU throttling metrics to align spikes over time.
 
-## 6. Minh họa Kubernetes: requests khác limits
+## 6. Kubernetes Illustration: Requests vs Limits
 
-Đây là **một phần manifest của container**, không phải file Pod/Deployment hoàn chỉnh. Nó chỉ minh họa các trường `resources` và `env` trong định nghĩa container:
+This is a **container manifest snippet**, not a complete Pod/Deployment file. It illustrates only the `resources` and `env` fields of a container spec:
 
 ~~~yaml
 containers:
@@ -216,20 +216,20 @@ containers:
         value: "-Xms128m -Xmx384m -XX:+UseZGC -Xlog:gc*"
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `requests.cpu: "1"` giúp Kubernetes scheduler cân nhắc tài nguyên và ảnh hưởng ưu tiên/phân chia CPU trong môi trường tranh chấp; nó **không chặn** container ở đúng một CPU.
-- `limits.cpu: "2"` áp đặt **trần CPU** tương ứng, có thể dẫn tới throttling nếu ứng dụng và GC cùng vượt quota.
-- `requests.memory: "512Mi"` dùng cho việc đặt Pod và các cơ chế quản lý tài nguyên thích hợp; **không** đồng nghĩa Java có heap 512MiB.
-- `limits.memory: "768Mi"` là trần memory cgroup; khi vượt và áp lực xuất hiện, tiến trình có thể bị **OOM kill**.
-- `-Xmx384m` dành tối đa 384MiB cho heap, để lại khoảng trống trên giấy cho metaspace, direct buffers, code cache, stacks và các chi phí khác. **Không có bảo đảm** chi phí đó luôn nằm dưới phần còn lại.
-- `JAVA_TOOL_OPTIONS` là cách truyền option JVM qua môi trường; phải kiểm tra runtime/image không có thêm tùy chọn xung đột từ entrypoint hoặc các biến môi trường khác.
+- `requests.cpu: "1"` guides the Kubernetes scheduler and affects CPU share/priority under contention; it **does not cap** the container at one CPU.
+- `limits.cpu: "2"` imposes the corresponding **CPU ceiling**, potentially causing throttling if the app and GC together exceed the quota.
+- `requests.memory: "512Mi"` is used for Pod placement and resource management; it **does not** mean Java gets a 512MiB heap.
+- `limits.memory: "768Mi"` is the cgroup memory ceiling; if exceeded under pressure, the process can be **OOM-killed**.
+- `-Xmx384m` allocates up to 384MiB for the heap, leaving room on paper for metaspace, direct buffers, code cache, stacks, and other overhead. **There is no guarantee** those costs always stay under the remainder.
+- `JAVA_TOOL_OPTIONS` passes JVM options via the environment; verify the runtime/image does not add conflicting options from entrypoints or other environment variables.
 
-**Không áp dụng thẳng bản mẫu lên production** trước khi tính toán số thread, direct memory, native libraries, live set và peak RSS của ứng dụng. Nếu CPU throttling làm p99 tăng, thay đổi `limits.cpu` hoặc chính sách limit có thể cần được đánh giá cùng yêu cầu cô lập tài nguyên, thay vì coi limit 2 CPU luôn là tốt nhất.
+**Do not copy this template straight to production** without accounting for thread counts, direct memory, native libraries, live set, and peak RSS. If CPU throttling drives up p99, adjusting `limits.cpu` or limit policies may need to be evaluated alongside resource isolation requirements, rather than assuming a 2-CPU limit is always optimal.
 
-### Một kiểm thử Docker minh họa
+### Illustrative Docker Test
 
-Trên máy có Docker, bash/Linux shell và thư mục chứa `ContainerGcProbe.java` từ mục 7:
+On a machine with Docker, a bash/Linux shell, and a directory containing `ContainerGcProbe.java` from Section 7:
 
 ~~~bash
 docker run --rm --cpus=2 --memory=512m \
@@ -237,15 +237,15 @@ docker run --rm --cpus=2 --memory=512m \
   sh -c 'javac --release 17 ContainerGcProbe.java && java -Xms64m -Xmx192m -XX:ActiveProcessorCount=2 -XX:+UseZGC -Xlog:gc=info -Xlog:os+container=debug ContainerGcProbe'
 ~~~
 
-Đoạn này **chỉ là công thức triển khai để người học chạy trong môi trường Linux Docker**; việc kiểm thử trong phiên soạn bài được thực hiện trên JVM cục bộ, **không giả vờ đã đo cgroup/container thực**. Ví dụ đặt cả `--cpus=2` và `ActiveProcessorCount=2` nhằm nhận kết quả có tính lặp lại; nó **không độc lập chứng minh tính năng autodetect CPU limit**.
+This snippet is **solely a deployment recipe for learners to run in a Linux Docker environment**; verification during authoring ran on a local JVM and **does not pretend to have measured real cgroups/containers**. Setting both `--cpus=2` and `ActiveProcessorCount=2` produces repeatable output; it **does not independently prove CPU-limit autodetection**.
 
-Muốn kiểm chứng tự động phát hiện cgroup, thử **một lượt khác không đặt `-XX:ActiveProcessorCount`**, sau đó xem `-XshowSettings:system`, `-Xlog:os+container=debug` và `Runtime.availableProcessors()`, so sánh với container limit thực tế.
+To verify cgroup autodetection, run **another test omitting `-XX:ActiveProcessorCount`**, then inspect `-XshowSettings:system`, `-Xlog:os+container=debug`, and `Runtime.availableProcessors()` against the actual container limit.
 
-## 7. Ví dụ Java 17+ chạy độc lập để kiểm tra JVM ergonomics
+## 7. Standalone Java 17+ Example to Check JVM Ergonomics
 
-Chương trình `ContainerGcProbe` kiểm tra **số CPU hiệu dụng**, **heap maximum**, sự tồn tại GC MXBeans và một vòng cấp phát giữ một số object trong memory. Nó cố ý **không in số millisecond GC pause tưởng tượng**. Thời gian GC thực phải đọc từ GC log/JFR và đo p99 request ở workload thật.
+`ContainerGcProbe` checks **effective CPU count**, **maximum heap**, presence of GC MXBeans, and an allocation loop retaining a small set of objects in memory. It intentionally **does not print fabricated GC pause milliseconds**. Real GC durations must be read from GC logs/JFR, and request p99 measured on real workloads.
 
-Tạo file **`ContainerGcProbe.java`**:
+Create **`ContainerGcProbe.java`**:
 
 ~~~java
 import java.lang.management.GarbageCollectorMXBean;
@@ -293,31 +293,31 @@ public class ContainerGcProbe {
 }
 ~~~
 
-Biên dịch bằng JDK 17+:
+Compile with JDK 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ContainerGcProbe.java
 ~~~
 
-Chạy với G1:
+Run with G1:
 
 ~~~bash
 java -Xms64m -Xmx192m -XX:ActiveProcessorCount=2 -XX:+UseG1GC ContainerGcProbe
 ~~~
 
-Chạy với ZGC:
+Run with ZGC:
 
 ~~~bash
 java -Xms64m -Xmx192m -XX:ActiveProcessorCount=2 -XX:+UseZGC ContainerGcProbe
 ~~~
 
-Nếu bản JDK có Shenandoah:
+If your JDK build includes Shenandoah:
 
 ~~~bash
 java -Xms64m -Xmx192m -XX:ActiveProcessorCount=2 -XX:+UseShenandoahGC ContainerGcProbe
 ~~~
 
-**Stdout chính xác trên JDK 24 được kiểm thử:** cả G1, ZGC và Shenandoah đều tạo cùng kết quả sau:
+**Exact stdout verified on JDK 24:** G1, ZGC, and Shenandoah all produced the exact same output:
 
 ~~~text
 activeProcessorOverride=PASS
@@ -328,23 +328,23 @@ checksum=PASS
 ALL_CHECKS_PASS=5
 ~~~
 
-Các kiểm tra có ý nghĩa:
+Meaningful checks:
 
-1. `activeProcessorOverride`: `Runtime.availableProcessors() == 2` vì launcher được cấp `-XX:ActiveProcessorCount=2`. Đây là minh chứng cờ JVM hoạt động, **không phải** một phép đo quota cgroup Linux.
-2. `heapLimitApplied`: `Runtime.maxMemory()` nằm trong khoảng kiểm tra khi JVM được cấp `-Xmx192m`. Số byte hiệu lực có thể khác giữa collector/JDK do cách căn chỉnh/ergonomics, nên code không so bằng số byte tuyệt đối.
-3. `gcBeansPresent`: JVM cung cấp GC management beans. Tên bean và cách một collector thống kê count/time **không nhất thiết giống nhau giữa G1, ZGC và Shenandoah**; không dùng bean count đơn lẻ để kết luận độ trễ GC.
-4. `retainedBlocks`: chỉ giữ lại 16 khối byte gần nhất, giúp tạo allocation workload mà không duy trì toàn bộ dữ liệu đã cấp phát.
-5. `checksum`: kiểm tra chương trình thực sự đi qua 128 vòng, giữ một kết quả tích lũy ổn định (`8128` là tổng `0 + 1 + ... + 127`).
+1. `activeProcessorOverride`: `Runtime.availableProcessors() == 2` because the launcher passed `-XX:ActiveProcessorCount=2`. This demonstrates the JVM flag works, **not** a Linux cgroup quota measurement.
+2. `heapLimitApplied`: `Runtime.maxMemory()` falls within the checked range when given `-Xmx192m`. Exact effective bytes can differ across collectors/JDKs due to alignment/ergonomics, so the code avoids comparing an exact byte count.
+3. `gcBeansPresent`: the JVM exposes GC management beans. Bean names and how a collector accounts counts/times **are not necessarily identical across G1, ZGC, and Shenandoah**; do not rely on a single bean count to judge GC latency.
+4. `retainedBlocks`: keeps only the 16 most recent byte blocks, generating allocation load without retaining all allocated data.
+5. `checksum`: verifies the program actually executed all 128 iterations, maintaining a deterministic accumulator (`8128` is the sum `0 + 1 + ... + 127`).
 
-**Đừng biến chương trình này thành benchmark p99:** nó phân bổ một lượng bộ nhớ nhỏ, không mô phỏng request rate, I/O, dữ liệu sống của dịch vụ hay các pha tải lớn. Một lần `PASS` chỉ chứng minh **cờ cơ bản và mã chạy được**, không chứng minh GC nào có p99 tốt nhất.
+**Do not turn this program into a p99 benchmark:** it allocates a small amount of memory and does not simulate request rates, I/O, service live sets, or heavy load phases. Passing once only proves **basic flags and code work**, not which GC gives the best p99.
 
-Ví dụ đặt tham số cố định nên nếu chạy **không có `-XX:ActiveProcessorCount=2`**, kiểm tra `activeProcessorOverride` có thể fail; điều đó là chủ đích để chỉ rõ tác dụng của tham số. Tương tự, đổi `-Xmx` mà không sửa ngưỡng assert có thể làm `heapLimitApplied` fail.
+The example hardcodes expected values, so running **without `-XX:ActiveProcessorCount=2`** can fail `activeProcessorOverride`; that is intentional to demonstrate the flag's effect. Likewise, changing `-Xmx` without adjusting the assertion bounds can fail `heapLimitApplied`.
 
-## 8. Kiểm tra container thật bằng cgroups, logs và công cụ JVM
+## 8. Inspecting Real Containers via cgroups, Logs, and JVM Tools
 
 ### 8.1. Linux cgroups v2
 
-Trên một Linux host/container có cgroup v2 được mount ở vị trí thông thường, các file chẩn đoán điển hình là:
+On a Linux host/container with cgroup v2 mounted at the standard location, typical diagnostic files are:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
@@ -354,105 +354,105 @@ cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `cpu.max`: quota CPU và thời gian chu kỳ; giá trị như `max 100000` biểu thị **không có quota cứng** theo file đó.
-- `cpu.stat`: có các chỉ số như `nr_throttled` và `throttled_usec` để quan sát throttling khi controller tương ứng được bật.
-- `memory.max`: trần memory của cgroup; `max` nghĩa là không có giới hạn do cấp này áp đặt.
-- `memory.current`: lượng memory cgroup đang hạch toán, không đồng nhất với `Runtime.maxMemory()`.
-- `memory.events`: các sự kiện memory high/max/oom/oom_kill phục vụ chẩn đoán.
+- `cpu.max`: CPU quota and period; a value like `max 100000` indicates **no hard quota** in that file.
+- `cpu.stat`: contains metrics like `nr_throttled` and `throttled_usec` for observing throttling when the controller is enabled.
+- `memory.max`: cgroup memory ceiling; `max` means no limit imposed at this level.
+- `memory.current`: memory currently accounted by the cgroup, not identical to `Runtime.maxMemory()`.
+- `memory.events`: memory high/max/oom/oom_kill event counters for diagnostics.
 
-**Các đường dẫn có thể khác** nếu cgroup mount hoặc namespace được triển khai khác; các file trên dành cho **cgroups v2**, không áp dụng nguyên xi cho cgroups v1 hay Windows containers. Nếu runtime không cung cấp quyền đọc các file, dùng telemetry của nền tảng triển khai thay vì tự suy đoán.
+**Paths may differ** if cgroups are mounted or namespaced differently; the paths above apply to **cgroups v2**, not verbatim to cgroups v1 or Windows containers. If the runtime lacks permission to read these files, rely on platform telemetry rather than guessing.
 
-### 8.2. Ghi nhận đầy đủ để tìm nguyên nhân p99
+### 8.2. Complete Recording to Diagnose p99 Causes
 
-Với một sự cố latency, nên cùng lúc xem:
+During a latency incident, simultaneously check:
 
-- Histogram **end-to-end p95/p99/p99.9** theo endpoint và phiên bản triển khai.
-- `-Xlog:gc*` hoặc JFR để đo pause duration, concurrent cycle và **allocation stalls** khi collector có thông tin này.
-- `-Xlog:safepoint` nếu cần tách những safepoint khác với các pha GC.
-- CPU usage, **CPU throttling rate/time**, runnable threads và số vCPU JVM nhận biết.
-- Heap used/committed/max, allocation rate, live set sau GC, direct/native memory và RSS/container `memory.current`.
-- Container restarts, trạng thái **OOMKilled**, `memory.events`, exit reason và dữ liệu thu thập trước khi tiến trình chết.
+- **End-to-end p95/p99/p99.9** histograms by endpoint and deployment version.
+- `-Xlog:gc*` or JFR for pause durations, concurrent cycles, and **allocation stalls** when reported by the collector.
+- `-Xlog:safepoint` if non-GC safepoints need separation from GC phases.
+- CPU usage, **CPU throttling rate/time**, runnable threads, and vCPUs detected by the JVM.
+- Heap used/committed/max, allocation rate, post-GC live set, direct/native memory, and RSS/container `memory.current`.
+- Container restarts, **OOMKilled** status, `memory.events`, exit reason, and metrics captured right before termination.
 
-Có thể bật **Native Memory Tracking** khi cần khảo sát phần native:
+You can enable **Native Memory Tracking** when investigating native memory:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ~~~
 
-Sau đó, nếu môi trường cho phép attach công cụ, chạy:
+Then, if the environment permits attaching diagnostic tools, run:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary
 ~~~
 
-`<pid>` là **PID thực** của tiến trình; đây là placeholder trong lệnh giải thích, không phải một ví dụ hoàn chỉnh có thể copy chạy ngay. Native Memory Tracking có overhead và phạm vi riêng, không thay thế hoàn toàn OS RSS/cgroup metrics và không khẳng định mọi native allocation đều được tính. Với container có giới hạn chặt, cân nhắc overhead của việc bật telemetry.
+`<pid>` is the process's **actual PID**; this is a placeholder in an explanatory command, not a ready-to-paste standalone command. Native Memory Tracking has its own overhead and scope, does not fully replace OS RSS/cgroup metrics, and is not guaranteed to track every single native allocation. In tightly constrained containers, weigh the overhead of enabling telemetry.
 
-### 8.3. Một ma trận thí nghiệm so sánh GC
+### 8.3. A GC Comparison Experiment Matrix
 
-Khi benchmarking, giữ **cùng phiên bản ứng dụng, dữ liệu, tỉ lệ request, profile CPU/RAM và network**; thay từng yếu tố một:
+When benchmarking, hold **application version, dataset, request rate, CPU/RAM profile, and network** constant; vary one factor at a time:
 
-| Kịch bản | Giới hạn CPU | Limit memory | GC/heap | Điều cần so |
+| Scenario | CPU Limit | Memory Limit | GC / Heap | What to Compare |
 | --- | --- | --- | --- | --- |
 | Baseline | 2 vCPU | 768Mi | G1, `-Xmx384m` | p99, GC pause, CPU throttling, RSS |
-| Thử ZGC | 2 vCPU | 768Mi | ZGC, `-Xmx384m` | p99, allocation stall, GC concurrent CPU |
-| Thử Shenandoah | 2 vCPU | 768Mi | Shenandoah nếu có, cùng heap | p99, GC cycles, CPU/RSS |
-| Kiểm thử CPU chặt | 1 vCPU | 768Mi | cùng GC và heap | thay đổi throttling, throughput, p99 |
-| Kiểm thử heap chặt | 2 vCPU | 512Mi | điều chỉnh heap cho native headroom | pause/alloc stall/OOM, RSS, live set |
+| Test ZGC | 2 vCPU | 768Mi | ZGC, `-Xmx384m` | p99, allocation stalls, concurrent GC CPU |
+| Test Shenandoah | 2 vCPU | 768Mi | Shenandoah if present, same heap | p99, GC cycles, CPU/RSS |
+| Tight CPU test | 1 vCPU | 768Mi | same GC and heap | changes in throttling, throughput, p99 |
+| Tight heap test | 2 vCPU | 512Mi | adjust heap for native headroom | pauses/alloc stalls/OOM, RSS, live set |
 
-**Không chạy các thử nghiệm phá OOM trên production.** Dùng staging/benchmark riêng; tăng tải có giới hạn, thu telemetry và có giới hạn an toàn. Nếu máy không có Shenandoah, ghi nhận **unsupported/skipped** thay vì coi nó đã qua benchmark.
+**Do not run destructive OOM tests in production.** Use dedicated staging/benchmark environments; ramp load safely, collect telemetry, and enforce safety limits. If a machine lacks Shenandoah, mark it **unsupported/skipped** rather than claiming it passed benchmarking.
 
-## 9. Tình huống lỗi và cách phân biệt
+## 9. Failure Modes and How to Distinguish Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible Cause | How to Verify / Remediate |
 | --- | --- | --- |
-| **p99 cao nhưng GC pause ngắn** | CPU throttling, queueing, I/O, lock contention, application thread starvation | Đối chiếu throttle metrics với application latency, kiểm tra thread pools và CPU request/limit. |
-| **ZGC allocation stalls tăng** | Heap thiếu headroom so với live set/allocation rate, hoặc GC không có đủ CPU concurrent | Kiểm tra allocation rate, concurrent cycle, CPU quota; tăng heap hoặc CPU hợp lý trước khi ép GC thread count. |
-| **Pod OOMKilled nhưng không có Java OOME** | Tổng memory cgroup (heap + native/direct/stacks/...) vượt limit | Xem container exit reason và `memory.events`/RSS; hạ heap/nội dung native hoặc tăng container limit có kiểm soát. |
-| **`OutOfMemoryError: Java heap space`** | Heap giới hạn không đủ cho live set, leak hoặc allocation spike | Heap dump/profiling trong môi trường phù hợp; xem `-Xmx`, retention và leak; không chỉ tăng memory limit cgroup. |
-| **GC chạy thường xuyên với heap nhỏ** | Live set gần max heap hoặc allocation rate cao | Đo heap occupancy sau GC, giảm allocations/retention, điều chỉnh heap theo ngân sách container. |
-| **Startup chậm/đụng memory limit ngay** | `-Xms` gần `-Xmx`, pre-touch hoặc native allocations sớm | Đánh giá `-Xms` và `-XX:+AlwaysPreTouch`; không áp dụng tối ưu pre-touch máy chủ lớn một cách mù quáng trong Pod nhỏ. |
-| **JVM nhìn thấy quá nhiều CPU so với container** | Version/runtime/container detection hoặc cấu hình bị tắt, giới hạn cgroup khác dự kiến | Xem `-XshowSettings:system`, `-Xlog:os+container=debug`, `Runtime.availableProcessors()` và cgroup files. |
-| **Shenandoah flag không được hỗ trợ** | JDK build/provider chưa có collector | Kiểm tra bản phân phối/JDK; không tự dựa vào Shenandoah như điều kiện bắt buộc khi xây image. |
-| **Heap dưới soft max nhưng memory cgroup vẫn cao** | Native memory, direct buffers, code cache, page cache hoặc RSS khác với heap committed | So sánh heap metrics, NMT và container memory; `SoftMaxHeapSize` không phải trần container. |
-| **G1 `MaxGCPauseMillis` không đạt** | Mục tiêu chỉ là hint và workload/CPU/heap không đủ đáp ứng | Kiểm tra GC pauses, live set, heap size, CPU throttle, throughput; điều chỉnh theo benchmark. |
+| **High p99 with short GC pauses** | CPU throttling, queuing, I/O, lock contention, application thread starvation | Correlate throttle metrics with application latency; inspect thread pools and CPU requests/limits. |
+| **ZGC allocation stalls increase** | Heap lacks headroom for live set/allocation rate, or GC lacks concurrent CPU | Inspect allocation rate, concurrent cycles, CPU quota; raise heap or CPU appropriately before forcing GC thread counts. |
+| **Pod OOMKilled without Java OOME** | Total cgroup memory (heap + native/direct/stacks/...) exceeded limit | Inspect container exit reason and `memory.events`/RSS; lower heap/native footprint or raise container limit in a controlled way. |
+| **`OutOfMemoryError: Java heap space`** | Heap cap insufficient for live set, leak, or allocation spike | Heap dump/profiling in an appropriate environment; check `-Xmx`, retention, and leaks; do not merely raise the cgroup memory limit. |
+| **Frequent GC with a small heap** | Live set near max heap or high allocation rate | Measure post-GC heap occupancy, reduce allocations/retention, tune heap within container budget. |
+| **Slow startup / immediate memory-limit hit** | `-Xms` near `-Xmx`, pre-touch, or early native allocations | Evaluate `-Xms` and `-XX:+AlwaysPreTouch`; do not blindly copy large-server pre-touch optimizations into small Pods. |
+| **JVM sees far more CPUs than the container limit** | Version/runtime/container detection disabled or unexpected cgroup limit | Inspect `-XshowSettings:system`, `-Xlog:os+container=debug`, `Runtime.availableProcessors()`, and cgroup files. |
+| **Shenandoah flag unsupported** | JDK build/provider omits the collector | Check distribution/JDK; do not require Shenandoah unconditionally when building images. |
+| **Heap below soft max while cgroup memory remains high** | Native memory, direct buffers, code cache, page cache, or RSS differing from committed heap | Compare heap metrics, NMT, and container memory; `SoftMaxHeapSize` is not a container limit. |
+| **G1 `MaxGCPauseMillis` missed** | Target is only a hint and workload/CPU/heap cannot meet it | Inspect GC pauses, live set, heap size, CPU throttling, throughput; tune via benchmarks. |
 
-### Những phát biểu không nên đưa vào tài liệu vận hành
+### Statements That Should Never Appear in Operational Docs
 
-- “GC pause nhỏ thì p99 request chắc chắn nhỏ” — **sai**.
-- “Container memory limit bằng Java `-Xmx`” — **sai**.
-- “`MaxRAMPercentage=100` luôn tốt hơn dùng heap thấp hơn” — **sai**, không còn native headroom.
-- “`SoftMaxHeapSize` bảo đảm không vượt memory limit” — **sai**, chỉ là mục tiêu mềm của ZGC.
-- “Tăng `ConcGCThreads` luôn giúp ZGC khi CPU quota thấp” — **sai**, concurrent GC cạnh tranh CPU với ứng dụng.
-- “CPU throttling sinh ra `OutOfMemoryError`” — **không phải cơ chế trực tiếp**; throttling làm chậm tiến trình, còn OOM là câu chuyện bộ nhớ.
-- “`-XX:ActiveProcessorCount` giới hạn CPU vật lý” — **sai**, chỉ điều chỉnh CPU count mà JVM dùng trong ergonomics.
-- “Dùng ZGC đồng nghĩa không bao giờ STW” — **sai**, GC low-pause không phải hard real-time guarantee.
-- “Ứng dụng Java 15 hiện đại phải thêm cờ chọn non-generational ZGC” — **lỗi thời trên JDK 24+**.
+- "Small GC pauses guarantee small request p99" — **false**.
+- "Container memory limit equals Java `-Xmx`" — **false**.
+- "`MaxRAMPercentage=100` is always better than a lower heap" — **false**, leaves zero native headroom.
+- "`SoftMaxHeapSize` guarantees staying under the memory limit" — **false**, it is only a ZGC soft target.
+- "Raising `ConcGCThreads` always helps ZGC under a low CPU quota" — **false**, concurrent GC competes for CPU with the application.
+- "CPU throttling causes `OutOfMemoryError`" — **not a direct mechanism**; throttling slows execution, whereas OOM is a memory issue.
+- "`-XX:ActiveProcessorCount` caps physical CPU" — **false**, it only adjusts the CPU count the JVM uses for ergonomics.
+- "Using ZGC means never hitting STW" — **false**, low-pause GC is not a hard real-time guarantee.
+- "Modern Java 15 apps must add flags selecting non-generational ZGC" — **obsolete on JDK 24+**.
 
-## 10. Checklist triển khai có thể áp dụng ngay
+## 10. Actionable Deployment Checklist
 
-1. **Phân loại SLO:** latency p99 cần bao nhiêu ms, throughput tối thiểu, memory/RSS budget và CPU budget là bao nhiêu?
-2. **Chọn baseline GC:** đo G1 trước, thử ZGC/Shenandoah khi cần giảm GC pauses và JDK build hỗ trợ.
-3. **Tính heap headroom:** `-Xmx` đủ cho live set + allocation khi GC chạy, nhưng **thấp hơn** container memory limit để dành ngân sách native.
-4. **Kiểm tra cgroups thật:** xác nhận memory limit/quota, CPU throttling, số CPU mà JVM nhận diện trước khi điều chỉnh GC.
-5. **Không lạm dụng CPU flags:** ưu tiên ergonomics mặc định; override `ActiveProcessorCount`/`ConcGCThreads` khi có đo đạc rõ.
-6. **Xác minh JVM flags:** chạy `-XX:+PrintFlagsFinal` và `-XshowSettings:system` tại chính image/container triển khai.
-7. **Theo dõi cả GC và hệ thống:** GC logs/JFR, RSS, native memory, cgroup events, p99 application.
-8. **Dùng benchmark kiểm soát:** cùng workload ở 2 CPU và 1 CPU, rồi cùng heap ở hai memory limits; chạy nhiều lượt để tránh kết luận từ một mẫu nhiễu.
-9. **Phân biệt lỗi:** Java heap OOME cần phân tích heap; OOMKilled cần phân tích giới hạn tổng memory; CPU throttling cần phân tích quota/contended CPU.
-10. **Triển khai an toàn:** thay đổi một biến một lần, rollback được, không thử cấu hình sát OOM trong production, quan sát p99 và error rate sau khi đổi.
+1. **Classify SLOs:** what are required p99 latency ms, minimum throughput, memory/RSS budget, and CPU budget?
+2. **Choose a baseline GC:** measure G1 first; try ZGC/Shenandoah when GC pauses must drop and the JDK build supports them.
+3. **Compute heap headroom:** `-Xmx` large enough for live set + allocations during GC, yet **lower** than the container memory limit to reserve native budget.
+4. **Check real cgroups:** confirm memory limits/quotas, CPU throttling, and JVM-detected CPU count before tuning GC.
+5. **Do not abuse CPU flags:** prefer default ergonomics; override `ActiveProcessorCount`/`ConcGCThreads` only with clear measurements.
+6. **Verify JVM flags:** run `-XX:+PrintFlagsFinal` and `-XshowSettings:system` inside the exact deployment image/container.
+7. **Monitor both GC and system:** GC logs/JFR, RSS, native memory, cgroup events, and application p99.
+8. **Use controlled benchmarks:** same workload at 2 CPU vs 1 CPU, and same heap at two memory limits; run multiple trials to avoid noisy single-run conclusions.
+9. **Distinguish failures:** Java heap OOME requires heap analysis; OOMKilled requires total memory-limit analysis; CPU throttling requires quota/contended-CPU analysis.
+10. **Roll out safely:** change one variable at a time, stay rollback-ready, avoid near-OOM tuning in production, and watch p99 and error rate after changes.
 
-## 11. Nguồn chuẩn còn được áp dụng
+## 11. Current Authoritative Sources
 
-- [Java SE 26 — HotSpot Garbage Collection Tuning Guide, Available Collectors](https://docs.oracle.com/en/java/javase/26/gctuning/available-collectors.html): chọn G1/ZGC theo latency/throughput và kích thước heap/CPU.
-- [Java SE 25 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): GC pause goals, concurrent work và trade-off throughput.
-- [Java SE 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html): ZGC generational, heap headroom, `SoftMaxHeapSize` và concurrent collection.
+- [Java SE 26 — HotSpot Garbage Collection Tuning Guide, Available Collectors](https://docs.oracle.com/en/java/javase/26/gctuning/available-collectors.html): choosing G1/ZGC by latency/throughput and heap/CPU size.
+- [Java SE 25 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): GC pause goals, concurrent work, and throughput trade-offs.
+- [Java SE 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html): generational ZGC, heap headroom, `SoftMaxHeapSize`, and concurrent collection.
 - [Java SE 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `-Xmx`, `-Xms`, `MaxRAMPercentage`, `ActiveProcessorCount`, `UseContainerSupport`, `-Xlog`.
-- [JEP 377 — ZGC: A Scalable Low-Latency Garbage Collector (Production)](https://openjdk.org/jeps/377): ZGC production từ Java 15.
-- [JEP 379 — Shenandoah: A Low-Pause-Time Garbage Collector (Production)](https://openjdk.org/jeps/379): Shenandoah production từ Java 15.
-- [JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): thay đổi hiện hành của ZGC ở JDK 24.
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU requests/limits, throttling, memory limits và OOM kill.
-- [Java SE 26 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): quan sát collector theo JVM management API.
+- [JEP 377 — ZGC: A Scalable Low-Latency Garbage Collector (Production)](https://openjdk.org/jeps/377): production ZGC starting in Java 15.
+- [JEP 379 — Shenandoah: A Low-Pause-Time Garbage Collector (Production)](https://openjdk.org/jeps/379): production Shenandoah starting in Java 15.
+- [JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): current ZGC change in JDK 24.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU requests/limits, throttling, memory limits, and OOM kills.
+- [Java SE 26 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): observing collectors via the JVM management API.
 
-**Kết luận:** GC độ trễ thấp không thể vượt qua giới hạn CPU/RAM của container. Cần cấp **heap và native headroom**, đủ **CPU cho GC concurrent**, đọc đúng số liệu **cgroups, RSS, GC pauses, allocation stalls và p99 ứng dụng**. Chọn GC theo **kết quả đo trên cấu hình container thực**, không chỉ theo tên collector hay mục tiêu pause được khai báo.
+**Conclusion:** Low-latency GC cannot bypass a container's CPU/RAM limits. You must provision **heap and native headroom**, provide enough **CPU for concurrent GC**, and properly read **cgroups, RSS, GC pauses, allocation stalls, and application p99**. Select your GC based on **measurements under the actual container configuration**, not merely on collector names or advertised pause targets.

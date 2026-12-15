@@ -1,94 +1,94 @@
-# Tác động của đổi tên, đổi kiểu và thêm component lên API công khai
+# Impact of Renaming, Changing Types, and Adding Components on Public APIs
 
-Record phù hợp để biểu diễn dữ liệu có cấu trúc ổn định, nhưng component của một public record chính là một phần API mà client nhìn thấy. Tên, kiểu và thứ tự component ảnh hưởng đến accessor, canonical constructor, reflection, `equals`, `hashCode`, `toString`, serialization và record pattern trên các JDK mới. Vì vậy, đổi một component không đơn thuần là sửa tên field nội bộ.
+Records are great for representing data with stable structure, yet the components of a public record form part of the API visible to clients. Component names, types, and order affect accessors, the canonical constructor, reflection, `equals`, `hashCode`, `toString`, serialization, and record patterns on newer JDKs. Therefore, changing a component is not merely renaming an internal field.
 
-Các record được giới thiệu chính thức trong Java 16 và tiếp tục được hỗ trợ trên các JDK hiện đại. Bài học tập trung vào source compatibility, binary compatibility và tương thích hành vi khi API thay đổi. Record pattern được chuẩn hóa từ Java 21 nên chỉ áp dụng cho client biên dịch bằng JDK 21 trở lên.
+Records were finalized in Java 16 and continue to be supported on modern JDKs. This lesson focuses on source compatibility, binary compatibility, and behavioral compatibility when APIs evolve. Record patterns were standardized in Java 21, so they apply only to clients compiled on JDK 21 or later.
 
-## 1. Component của record tạo thành public API
+## 1. Record Components Form the Public API
 
-Khai báo:
+The declaration:
 
 ```java
 public record Customer(String id, String name) {
 }
 ```
 
-Tạo ra một record class có các thành phần API chính:
+creates a record class with these primary API elements:
 
-- Hai component `id` và `name`.
-- Hai accessor `id()` và `name()`.
+- Two components: `id` and `name`.
+- Two accessors: `id()` and `name()`.
 - Canonical constructor `Customer(String id, String name)`.
-- Các triển khai `equals`, `hashCode` và `toString` dựa trên component.
-- Metadata record có thể được đọc bằng `Class.isRecord()` và `Class.getRecordComponents()`.
+- Component-based implementations of `equals`, `hashCode`, and `toString`.
+- Record metadata readable via `Class.isRecord()` and `Class.getRecordComponents()`.
 
-Record class là `final`, các component được lưu trong field `private final`, và constructor khởi tạo trạng thái của record. Client có thể phụ thuộc trực tiếp vào tên accessor, kiểu trả về, chữ ký constructor hoặc metadata component. Framework cũng có thể đọc component để tạo JSON property, ánh xạ dữ liệu, sinh schema hoặc gọi canonical constructor.
+The record class is `final`, components are stored in `private final` fields, and the constructor initializes the record's state. Clients can depend directly on accessor names, return types, constructor signatures, or component metadata. Frameworks may also inspect components to generate JSON properties, map data, generate schemas, or invoke the canonical constructor.
 
-Vì thế, một public record cần được xem như một hợp đồng API. Khi thay đổi component, phải đánh giá ảnh hưởng đến client đã biên dịch, mã nguồn client, dữ liệu đã lưu và framework đang introspect record.
+Therefore, a public record should be treated as an API contract. When changing components, assess the impact on pre-compiled clients, client source code, persisted data, and frameworks introspecting the record.
 
-## 2. Phân biệt source compatibility, binary compatibility và behavioral compatibility
+## 2. Distinguishing Source, Binary, and Behavioral Compatibility
 
-Ba khái niệm này giúp mô tả chính xác mức ảnh hưởng của thay đổi:
+These three concepts precisely describe the impact of changes:
 
-| Loại tương thích | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Compatibility type | Question to answer | Example failure |
 |---|---|---|
-| Source compatibility | Mã nguồn client cũ có biên dịch lại với API mới không? | `customer.name()` không còn tồn tại |
-| Binary compatibility | File `.class` client đã biên dịch có liên kết và chạy với API mới không? | `NoSuchMethodError` khi accessor hoặc constructor cũ bị xóa |
-| Behavioral compatibility | Chương trình còn cho kết quả và dữ liệu như trước không? | `equals()` thay đổi, `toString()` đổi định dạng, JSON field đổi tên |
+| Source compatibility | Does existing client source code still compile against the new API? | `customer.name()` no longer exists |
+| Binary compatibility | Do pre-compiled client `.class` files still link and run against the new API? | `NoSuchMethodError` when an old accessor or constructor is removed |
+| Behavioral compatibility | Does the program still produce the same results and data as before? | `equals()` changes, `toString()` format changes, JSON field renames |
 
-Một thay đổi có thể giữ binary compatibility nhưng vẫn phá behavioral compatibility. Ngược lại, thêm overload constructor có thể giữ đường gọi binary cũ nhưng metadata record vẫn thay đổi và client dùng reflection vẫn bị ảnh hưởng.
+A change can preserve binary compatibility while breaking behavioral compatibility. Conversely, adding an overloaded constructor can preserve old binary call paths while still changing record metadata and breaking clients relying on reflection.
 
-## 3. Đổi tên component
+## 3. Renaming a Component
 
-Giả sử phiên bản API đầu tiên công bố:
+Suppose the initial API version publishes:
 
 ```java
 public record Customer(String id, String name) {
 }
 ```
 
-Client sử dụng accessor:
+A client calls the accessor:
 
 ```java
 Customer customer = new Customer("C-100", "Lan");
 System.out.println(customer.name());
 ```
 
-Phiên bản sau đổi `name` thành `displayName`:
+A later version renames `name` to `displayName`:
 
 ```java
 public record Customer(String id, String displayName) {
 }
 ```
 
-Thay đổi này tạo ra accessor `displayName()` và không còn accessor được sinh tự động `name()`.
+This change creates the accessor `displayName()` and removes the automatically generated accessor `name()`.
 
-### Ảnh hưởng đến source code
+### Impact on Source Code
 
-Mã nguồn client gọi `customer.name()` sẽ không biên dịch khi dùng API mới. Client phải đổi thành `customer.displayName()` hoặc dùng một phương thức tương thích mà API cung cấp.
+Client source calling `customer.name()` fails to compile against the new API. Clients must update to `customer.displayName()` or use a compatibility method provided by the API.
 
-### Ảnh hưởng đến binary đã biên dịch
+### Impact on Compiled Binaries
 
-Tên component không nằm trong JVM method descriptor của canonical constructor. Hai constructor sau có cùng descriptor ở mức bytecode:
+Component names are not part of the canonical constructor's JVM method descriptor. Both constructors share the exact same bytecode-level descriptor:
 
 ```text
 Customer(String, String)
 ```
 
-Vì vậy, nếu chỉ đổi tên component và giữ nguyên kiểu cùng thứ tự, lời gọi canonical constructor cũ vẫn có thể liên kết. Tuy nhiên, accessor thay đổi tên và descriptor của method cũ không còn. Binary client gọi `Customer.name():String` có thể ném `NoSuchMethodError` khi chạy với phiên bản mới.
+Thus, if you only rename a component while keeping types and order unchanged, existing canonical constructor calls can still link. However, the accessor name changes and the old method descriptor disappears. Pre-compiled binary clients calling `Customer.name():String` may throw `NoSuchMethodError` when run against the new version.
 
-### Ảnh hưởng đến reflection và framework
+### Impact on Reflection and Frameworks
 
-`Class.getRecordComponents()` trả về tên mới `displayName`. Framework đọc record metadata có thể sinh property mới, thay đổi JSON key hoặc thay đổi tên tham số khi ánh xạ constructor. Kết quả phụ thuộc framework và cấu hình, nhưng cần coi đây là thay đổi schema công khai.
+`Class.getRecordComponents()` returns the new name `displayName`. Frameworks reading record metadata may generate a new property name, alter JSON keys, or change constructor parameter names during mapping. Exact behavior depends on the framework and configuration, yet this must be treated as a public schema change.
 
-`toString()` mặc định cũng sử dụng tên component, vì vậy chuỗi hiển thị đổi từ dạng `Customer[id=C-100, name=Lan]` sang `Customer[id=C-100, displayName=Lan]`. Không nên dùng `toString()` của record làm định dạng lưu trữ hoặc giao thức ổn định.
+Default `toString()` also uses component names, changing output from `Customer[id=C-100, name=Lan]` to `Customer[id=C-100, displayName=Lan]`. Never use a record's `toString()` as a stable storage or wire format.
 
-### Cách đổi tên có giữ accessor cũ
+### Renaming While Keeping the Old Accessor
 
-Nếu cần giữ client cũ, có thể thêm một phương thức alias với tên cũ:
+If older clients must keep working, add an alias method with the old name:
 
 ```java
 public record Customer(String id, String displayName) {
-    /** @deprecated Dùng displayName() thay thế. */
+    /** @deprecated Use displayName() instead. */
     @Deprecated(forRemoval = false)
     public String name() {
         return displayName;
@@ -96,36 +96,36 @@ public record Customer(String id, String displayName) {
 }
 ```
 
-Phương thức `name()` giữ lại chữ ký cũ để source và binary client tiếp tục gọi được. Đây là phương thức thông thường do người viết khai báo, không phải component record. Reflection trên `getRecordComponents()` vẫn chỉ trả về `id` và `displayName`; `toString()` cũng dùng tên component mới.
+The `name()` method preserves the old signature so source and binary clients can still call it. This is a normal author-declared method, not a record component. Reflection via `getRecordComponents()` still returns only `id` and `displayName`; `toString()` also uses the new component name.
 
-Nếu constructor giữ nguyên kiểu và thứ tự, descriptor constructor cũ không đổi. Tuy nhiên, alias accessor chỉ giải quyết đường gọi phương thức; nó không làm cho metadata component, JSON schema hoặc serialization tự động trở lại như cũ.
+If the constructor preserves component types and order, the old constructor descriptor stays intact. However, an accessor alias only preserves the method call path; it does not automatically restore component metadata, JSON schemas, or serialization behavior.
 
-## 4. Đổi kiểu component
+## 4. Changing a Component's Type
 
-Giả sử API cũ:
+Suppose the old API was:
 
 ```java
 public record Invoice(String amount) {
 }
 ```
 
-API mới muốn dùng `BigDecimal` để biểu diễn tiền chính xác:
+The new API wants `BigDecimal` for exact monetary representation:
 
 ```java
 public record Invoice(java.math.BigDecimal amount) {
 }
 ```
 
-Thay đổi kiểu ảnh hưởng trực tiếp đến hai thành phần chính:
+Changing the type directly alters two primary elements:
 
-- Canonical constructor đổi từ `Invoice(String)` thành `Invoice(BigDecimal)`.
-- Accessor đổi từ `String amount()` thành `BigDecimal amount()`.
+- Canonical constructor changes from `Invoice(String)` to `Invoice(BigDecimal)`.
+- Accessor changes from `String amount()` to `BigDecimal amount()`.
 
-Vì kiểu tham số và kiểu trả về nằm trong JVM descriptor, binary client cũ gọi constructor hoặc accessor theo chữ ký `String` sẽ không tìm thấy method tương ứng trong API mới nếu không có adapter tương thích. Client source cũng cần điều chỉnh cách tạo và sử dụng giá trị.
+Because parameter and return types appear in JVM descriptors, old binary clients invoking the `String`-based constructor or accessor will not find matching methods in the new API without compatibility adapters. Source clients must also adjust how values are created and consumed.
 
-### Giữ constructor và accessor cũ bằng component mới có tên khác
+### Preserving Old Constructor and Accessor Using a Renamed Component
 
-Nếu cần một lộ trình migration, có thể đổi component sang tên và kiểu mới, rồi giữ overload constructor cùng phương thức alias:
+If a migration path is needed, change the component to a new name and type, and provide an overloaded constructor plus an alias method:
 
 ```java
 import java.math.BigDecimal;
@@ -135,7 +135,7 @@ public record Invoice(BigDecimal amountValue) {
         this(new BigDecimal(amount));
     }
 
-    /** @deprecated Dùng amountValue() để nhận BigDecimal. */
+    /** @deprecated Use amountValue() to receive BigDecimal. */
     @Deprecated(forRemoval = false)
     public String amount() {
         return amountValue.toPlainString();
@@ -143,53 +143,53 @@ public record Invoice(BigDecimal amountValue) {
 }
 ```
 
-Ví dụ này giữ lại constructor `Invoice(String)` và accessor `amount():String` cho client cũ, trong khi API mới dùng `amountValue():BigDecimal`. Quy tắc chuyển đổi phải được định nghĩa rõ: định dạng chuỗi, rounding, scale và cách xử lý dữ liệu không hợp lệ đều là quyết định nghiệp vụ.
+This example retains the `Invoice(String)` constructor and `amount():String` accessor for older clients while the new API uses `amountValue():BigDecimal`. Conversion rules must be clearly defined: string formatting, rounding, scale, and invalid-input handling are all business decisions.
 
-Không thể khai báo hai phương thức Java chỉ khác kiểu trả về nhưng có cùng tên và danh sách tham số. Vì vậy, nếu giữ component tên `amount` nhưng đổi kiểu của nó, không thể đơn giản thêm một accessor `amount()` cũ với kiểu trả về cũ trong source Java. Cần dùng tên component mới và một alias có tên cũ, hoặc phát hành adapter/version API riêng.
+In Java, you cannot declare two methods differing only in return type while sharing the same name and parameter list. Therefore, if you keep the component named `amount` and change its type, you cannot simply add an old `amount()` accessor returning the old type in Java source. Use a new component name with an old-named alias, or publish an adapter or separate API version.
 
-### Thay đổi generic type có thể không đổi JVM descriptor
+### Changing Generic Types May Leave JVM Descriptors Unchanged
 
-Ví dụ:
+Example:
 
 ```java
 public record Batch(java.util.List<String> items) {
 }
 ```
 
-Đổi thành:
+Changed to:
 
 ```java
 public record Batch(java.util.List<java.util.UUID> items) {
 }
 ```
 
-Do generic type bị type erasure, accessor trong cả hai phiên bản có JVM descriptor trả về `List`. Binary linkage có thể vẫn thành công, nhưng hợp đồng kiểu ở source và generic signature đã thay đổi. Client cũ có thể gặp lỗi biên dịch khi build lại hoặc `ClassCastException` khi đọc phần tử và ép kiểu theo giả định cũ.
+Due to generic type erasure, the accessor in both versions has a JVM descriptor returning `List`. Binary linkage may succeed, yet the source type contract and generic signature have changed. Old clients may fail to compile on rebuild or hit `ClassCastException` when reading elements and casting under old assumptions.
 
-Do đó, không nên kết luận một thay đổi kiểu là tương thích chỉ vì JVM descriptor tình cờ giữ nguyên. Cần đánh giá generic signature, nullability, quy tắc chuyển đổi và dữ liệu thực tế.
+Therefore, never conclude a type change is compatible merely because the JVM descriptor happens to remain unchanged. Evaluate generic signatures, nullability, conversion rules, and actual data.
 
-## 5. Thêm component mới
+## 5. Adding a New Component
 
-Giả sử phiên bản đầu:
+Suppose the initial version is:
 
 ```java
 public record Point(int x, int y) {
 }
 ```
 
-Phiên bản sau thêm `z`:
+A later version adds `z`:
 
 ```java
 public record Point(int x, int y, int z) {
 }
 ```
 
-Canonical constructor đổi từ `Point(int, int)` thành `Point(int, int, int)`. Nếu không giữ constructor cũ, client source tạo `new Point(10, 20)` sẽ không biên dịch, còn binary cũ gọi descriptor `(II)V` có thể ném `NoSuchMethodError`.
+The canonical constructor changes from `Point(int, int)` to `Point(int, int, int)`. Without keeping the old constructor, source clients calling `new Point(10, 20)` will fail to compile, and pre-compiled binaries calling descriptor `(II)V` may throw `NoSuchMethodError`.
 
-Thêm component cũng tạo accessor mới `z()`, thay đổi danh sách component reflection và đưa `z` vào các phương thức được sinh tự động như `equals`, `hashCode`, `toString`.
+Adding a component also introduces a new accessor `z()`, alters reflection component lists, and adds `z` to generated methods like `equals`, `hashCode`, and `toString`.
 
-### Giữ constructor cũ bằng overload
+### Preserving the Old Constructor via an Overload
 
-Nếu giá trị mặc định cho component mới có ý nghĩa rõ ràng, có thể giữ constructor cũ:
+If a default value for the new component has clear meaning, you can retain the old constructor:
 
 ```java
 public record Point(int x, int y, int z) {
@@ -199,39 +199,39 @@ public record Point(int x, int y, int z) {
 }
 ```
 
-Client cũ tiếp tục gọi `new Point(10, 20)` nhờ overload hai tham số. Binary cũ cũng có thể liên kết với descriptor constructor `(II)V` được giữ lại. Client mới có thể gọi canonical constructor ba tham số hoặc dùng accessor `z()`.
+Old source clients continue calling `new Point(10, 20)` via the two-argument overload. Old binaries can also link against the retained `(II)V` constructor descriptor. New clients can call the three-argument canonical constructor or use `z()`.
 
-Giá trị mặc định `0` chỉ hợp lý với ví dụ tọa độ 2D được mở rộng thành 3D khi quy ước `z = 0` có ý nghĩa. Với dữ liệu nghiệp vụ, không nên tự chọn `null`, `0`, chuỗi rỗng hoặc một giá trị mặc định tùy tiện để làm cho constructor cũ tiếp tục hoạt động. Giá trị mặc định phải được định nghĩa trong hợp đồng.
+A default of `0` makes sense only for this 2D-to-3D coordinate example where `z = 0` is meaningful. For business data, never pick `null`, `0`, empty strings, or arbitrary defaults merely to keep old constructors compiling. Any default value must be defined in the contract.
 
-### Constructor overload không giữ nguyên mọi hành vi
+### Overloaded Constructors Do Not Preserve All Behaviors
 
-Ngay cả khi constructor cũ được giữ, record mới có thêm trạng thái. Hai object trước đây bằng nhau khi có cùng `x` và `y` có thể không còn bằng nhau nếu `z` khác nhau. `hashCode()` và `toString()` cũng thay đổi theo component mới. Client dùng record làm key trong `HashMap` hoặc `HashSet` cần đánh giá lại hành vi.
+Even when the old constructor is kept, the new record carries extra state. Two objects previously equal when `x` and `y` matched may no longer be equal if `z` differs. `hashCode()` and `toString()` also change with the new component. Clients using the record as keys in `HashMap` or `HashSet` must re-evaluate behavior.
 
-## 6. Đổi thứ tự component
+## 6. Reordering Components
 
-Thứ tự component là một phần của canonical constructor và metadata record. Ví dụ:
+Component order is part of the canonical constructor and record metadata. Example:
 
 ```java
 public record Range(int start, int end) {
 }
 ```
 
-Đổi thứ tự thành:
+Reordered to:
 
 ```java
 public record Range(int end, int start) {
 }
 ```
 
-Vì hai component cùng kiểu `int`, descriptor constructor vẫn là `(II)V`. Binary client có thể tiếp tục liên kết, nhưng ý nghĩa của hai đối số bị đảo. Lời gọi `new Range(10, 20)` vẫn biên dịch và chạy nhưng trạng thái mang ý nghĩa ngược với trước đó. Đây là behavioral breaking change khó phát hiện vì không nhất thiết có lỗi biên dịch hay linkage.
+Because both components have type `int`, the constructor descriptor remains `(II)V`. Binary clients still link, yet the meaning of the two arguments is swapped. `new Range(10, 20)` still compiles and runs, while storing reversed state. This is a subtle behavioral breaking change because neither compilation nor linkage fails.
 
-Nếu hai component khác kiểu, đổi thứ tự thường làm descriptor constructor thay đổi và có thể gây binary incompatibility. Trong cả hai trường hợp, thứ tự trả về từ `getRecordComponents()` và thứ tự component trong record pattern cũng bị ảnh hưởng.
+If the two components have different types, reordering changes the constructor descriptor and can break binary compatibility. In both cases, the order returned by `getRecordComponents()` and the component order in record patterns are affected.
 
-Không nên đổi thứ tự component của public record đã phát hành. Nếu cần biểu diễn dữ liệu mới, hãy cân nhắc tạo kiểu mới có tên rõ ràng hoặc factory method với tên tham số thể hiện ý nghĩa.
+Avoid reordering components of a published public record. If a new data layout is needed, consider creating a clearly named new type or factory methods whose parameter names make intent explicit.
 
-## 7. Record pattern làm component shape trở thành hợp đồng source
+## 7. Record Patterns Make Component Shape a Source Contract
 
-Record pattern được hoàn thiện trong Java 21. Client có thể destructure record trực tiếp:
+Record patterns were finalized in Java 21. Clients can destructure records directly:
 
 ```java
 record Point(int x, int y) {
@@ -245,15 +245,15 @@ static int manhattanDistance(Object value) {
 }
 ```
 
-Nếu record đổi từ hai component thành ba component, mã nguồn dùng pattern `Point(int x, int y)` phải được cập nhật theo shape mới. Tương tự, đổi thứ tự hoặc kiểu component có thể làm pattern không còn biên dịch hoặc thay đổi cách bind biến.
+If the record changes from two components to three, source code using `Point(int x, int y)` must be updated to match the new shape. Likewise, reordering or changing component types can break pattern compilation or alter variable bindings.
 
-Record pattern là tính năng của Java 21 trở lên; Java 16 có record nhưng chưa có record pattern chuẩn. Khi phát hành public record được client sử dụng bằng JDK hiện đại, cần đưa record pattern vào kiểm tra source compatibility nếu API khuyến khích client destructure record.
+Record patterns are a Java 21+ feature; Java 16 introduced records without finalized record patterns. When publishing public records consumed by clients on modern JDKs, include record patterns in source compatibility checks if your API encourages destructuring records.
 
-## 8. Tác động đến equals, hashCode và toString
+## 8. Impact on `equals`, `hashCode`, and `toString`
 
-Compiler sinh các phương thức này dựa trên component của record. Vì vậy, thay đổi component có thể thay đổi hành vi dù tên phương thức và chữ ký vẫn giữ nguyên.
+The compiler generates these methods from record components. Thus, component changes can alter behavior even when method names and signatures stay identical.
 
-Ví dụ thêm `z` vào `Point`:
+Example adding `z` to `Point`:
 
 ```java
 Point first = new Point(1, 2, 0);
@@ -262,72 +262,72 @@ Point second = new Point(1, 2, 5);
 System.out.println(first.equals(second)); // false
 ```
 
-Trước khi thêm `z`, hai tọa độ có cùng `x` và `y` là bằng nhau theo hợp đồng do compiler sinh. Sau khi thêm `z`, `z` tham gia so sánh. Nếu record được dùng làm key trong map/set, cache key, deduplication key hoặc giá trị so sánh trong test, kết quả có thể thay đổi.
+Before `z` was added, two points sharing `x` and `y` were equal under the compiler-generated contract. Once `z` is added, `z` participates in equality. If the record is used as a map/set key, cache key, deduplication key, or test assertion value, outcomes can change.
 
-`toString()` cũng hiển thị component mới và tên component mới. Không dùng `toString()` mặc định làm JSON, log contract cho bên ngoài, cache key hoặc định dạng truyền dữ liệu lâu dài. Nếu cần định dạng ổn định, hãy định nghĩa serializer hoặc phương thức biểu diễn riêng.
+`toString()` also exposes new components and updated component names. Never use default `toString()` as JSON, an external log contract, a cache key, or a long-term wire format. If a stable format is needed, define a dedicated serializer or formatting method.
 
-## 9. Serialization và schema dữ liệu
+## 9. Serialization and Data Schemas
 
-Record có thể triển khai `Serializable`, nhưng serialization của record có quy tắc riêng: khi deserialize, canonical constructor của record được gọi. Các giá trị trong stream được ánh xạ đến component theo tên; component không có trường tương ứng trong stream nhận giá trị mặc định, còn trường stream không tương ứng với component có thể bị bỏ qua theo quy tắc serialization của record.
+Records can implement `Serializable`, yet record serialization follows special rules: upon deserialization, the record's canonical constructor is invoked. Values in the stream are matched to components by name; components lacking a matching stream field receive default values, and stream fields not matching any component may be ignored per record serialization rules.
 
-Điều này khiến đổi tên hoặc đổi kiểu component có thể ảnh hưởng dữ liệu đã serialize:
+Consequently, renaming or changing component types affects serialized data:
 
-- Đổi tên component có thể làm dữ liệu cũ không còn ánh xạ vào component mới; component mới có thể nhận giá trị mặc định.
-- Thêm component có thể khiến dữ liệu cũ không có giá trị cho component mới; canonical constructor nhận giá trị mặc định cho component đó.
-- Đổi kiểu có thể làm kiểu trường trong stream không tương thích với component mới và gây lỗi deserialize.
-- Thay đổi thứ tự component không phải là cách migration dữ liệu an toàn; mapping serialization dựa vào tên, còn canonical constructor nhận đối số theo thứ tự component.
+- Renaming a component can stop old data from mapping to the new component; the new component may receive a default value.
+- Adding a component leaves old data without a value for it; the canonical constructor receives the default value for that component.
+- Changing a type can make stream field types incompatible with the new component and cause deserialization failures.
+- Reordering components is not a safe schema migration strategy; serialization maps by name, whereas the canonical constructor receives arguments in component order.
 
-Không nên giả định rằng `serialVersionUID` tự giải quyết mọi thay đổi schema của record. Nếu record được dùng trong dữ liệu lưu lâu dài, cache phân tán hoặc trao đổi giữa các phiên bản ứng dụng, hãy kiểm thử bằng fixture serialize từ phiên bản cũ và deserialize bằng phiên bản mới. Với giao thức bền vững hoặc public wire format, nên dùng schema có version và serializer có quy tắc tương thích rõ ràng thay vì phụ thuộc trực tiếp vào Java object serialization.
+Do not assume `serialVersionUID` automatically solves all record schema changes. If records are persisted long-term, stored in distributed caches, or exchanged across application versions, test with fixtures serialized by old versions and deserialized by new versions. For durable protocols or public wire formats, prefer versioned schemas and serializers with explicit compatibility rules instead of relying directly on Java object serialization.
 
-## 10. Framework và reflection có thể phụ thuộc component metadata
+## 10. Frameworks and Reflection Can Depend on Component Metadata
 
-Nhiều framework nhận diện record bằng `Class.isRecord()` và `getRecordComponents()`, sau đó dùng component name/type/accessor hoặc canonical constructor. Thay đổi component có thể tác động đến:
+Many frameworks detect records via `Class.isRecord()` and `getRecordComponents()`, then use component names, types, accessors, or canonical constructors. Component changes can affect:
 
-- JSON property và tên trường trong API response/request.
-- Mapping từ database row, query projection hoặc message payload.
-- Validation annotation và metadata trên record component.
-- Dependency injection hoặc binding dựa trên constructor.
-- OpenAPI/JSON Schema và tài liệu API được sinh tự động.
-- Expression, template hoặc mapping cấu hình tên property.
+- JSON properties and field names in API requests/responses.
+- Mappings from database rows, query projections, or message payloads.
+- Validation annotations and metadata on record components.
+- Constructor-based dependency injection or configuration binding.
+- Auto-generated OpenAPI/JSON Schemas and API documentation.
+- Expressions, templates, or configuration mappings referencing property names.
 
-Không phải framework nào cũng xử lý record giống nhau. Một số framework có annotation để đổi tên JSON property hoặc custom constructor mapping. Cần kiểm tra đúng framework/version/configuration của ứng dụng thay vì suy luận chỉ từ Java language.
+Not all frameworks handle records identically. Some offer annotations to rename JSON properties or customize constructor mapping. Check your specific framework, version, and configuration rather than inferring behavior from the Java language alone.
 
-Ví dụ, nếu serializer đang xuất component `name` thành JSON key `name`, đổi component thành `displayName` có thể đổi wire contract thành `displayName`. Nếu API bên ngoài phải giữ key cũ, cấu hình alias hoặc serializer mapping tường minh và viết contract test.
+For example, if a serializer outputs component `name` as JSON key `name`, renaming the component to `displayName` can alter the wire contract to `displayName`. If external APIs must keep the old key, configure an explicit alias or serializer mapping and write contract tests.
 
-## 11. Bảng tổng hợp mức ảnh hưởng
+## 11. Summary Matrix of Change Impacts
 
-| Thay đổi | Source compatibility | Binary compatibility | Hành vi/metadata |
+| Change | Source compatibility | Binary compatibility | Behavior/metadata |
 |---|---|---|---|
-| Đổi tên component, giữ kiểu và thứ tự | Client gọi accessor cũ cần sửa nếu không có alias | Constructor descriptor giữ nguyên; accessor cũ mất nếu không giữ method alias | Record metadata, tên property, `toString` và serialization mapping thay đổi |
-| Đổi kiểu component | Thường cần sửa client theo kiểu mới | Constructor/accessor descriptor thường đổi; generic erasure có thể giữ descriptor nhưng vẫn đổi hợp đồng | Có thể thay đổi chuyển đổi dữ liệu, equals/hashCode và serialization |
-| Thêm component | Lời gọi canonical constructor cũ cần sửa nếu không có overload | Canonical constructor descriptor đổi; overload cũ có thể giữ linkage | Component metadata, equality, hash code, toString, serialization và record pattern thay đổi |
-| Đổi thứ tự component | Có thể vẫn biên dịch nhưng đổi ý nghĩa đối số/pattern | Nếu descriptor kiểu không đổi, linkage có thể vẫn thành công | Ý nghĩa dữ liệu và component order thay đổi; nguy cơ lỗi âm thầm |
-| Thêm accessor alias cũ | Có thể giữ client source cũ | Giữ method descriptor cũ nếu chữ ký được giữ nguyên | Reflection record component không đổi theo alias; alias cần chính sách deprecation |
-| Thêm constructor overload cũ | Có thể giữ lời gọi source cũ | Có thể giữ descriptor constructor cũ | Không giữ nguyên semantics nếu component mới tham gia equals/hashCode/toString |
+| Rename component, keep types and order | Callers of old accessor need updates unless aliased | Constructor descriptor unchanged; old accessor disappears without alias | Record metadata, property names, `toString`, and serialization mapping change |
+| Change component type | Clients typically need updates for the new type | Constructor/accessor descriptors usually change; erasure may preserve descriptor while changing contract | May alter conversions, `equals`/`hashCode`, and serialization |
+| Add component | Canonical constructor calls need updates unless overloaded | Canonical constructor descriptor changes; overload can keep linkage | Component metadata, equality, hash code, `toString`, serialization, and record patterns change |
+| Reorder components | May still compile while swapping argument/pattern meaning | If type descriptors match, linkage can succeed | Data meaning and component order change; high risk of silent bugs |
+| Add old accessor alias | Can preserve old source callers | Preserves old method descriptor if signature matches | Record component reflection ignores alias; alias needs deprecation policy |
+| Add old constructor overload | Can preserve old source calls | Can preserve old constructor descriptor | Does not preserve semantics if new component affects `equals`/`hashCode`/`toString` |
 
-## 12. Chiến lược tiến hóa public record an toàn
+## 12. Strategies for Safely Evolving Public Records
 
-### Giữ component ổn định
+### Keep Components Stable
 
-Trước khi công bố record, hãy xem tên, kiểu và thứ tự component như hợp đồng dài hạn. Ưu tiên kiểu biểu diễn rõ ràng và ổn định; tránh đưa trực tiếp cấu trúc nội bộ có khả năng thay đổi thường xuyên vào public record.
+Before publishing a record, treat component names, types, and order as a long-term contract. Prefer clear, stable representations; avoid placing volatile internal structures directly into public records.
 
-### Dùng alias và overload cho migration có kiểm soát
+### Use Aliases and Overloads for Controlled Migration
 
-Khi đổi tên, giữ accessor cũ bằng method alias và đánh dấu deprecated. Khi thêm component, cân nhắc giữ constructor cũ nếu có giá trị mặc định hợp lệ. Khi đổi kiểu, dùng component mới và chuyển đổi tường minh để giữ accessor/constructor cũ trong thời gian migration nếu điều đó có thể thực hiện an toàn.
+When renaming, keep the old accessor via an alias method marked deprecated. When adding a component, consider keeping the old constructor if a valid default exists. When changing types, introduce a new component with explicit conversion to keep old accessors/constructors during migration when safe to do so.
 
-Không giữ alias vô thời hạn nếu nó làm API khó hiểu. Hãy công bố thời gian deprecation, phiên bản dự kiến loại bỏ và hướng chuyển đổi.
+Do not keep aliases indefinitely if they clutter the API. Document deprecation timelines, planned removal versions, and migration paths.
 
-### Tạo kiểu API mới khi thay đổi mang tính phá vỡ
+### Introduce New API Types for Breaking Changes
 
-Nếu cần thay đổi lớn về cấu trúc, cân nhắc tạo `CustomerV2` hoặc DTO mới trong package/version API mới. Adapter có thể chuyển giữa kiểu cũ và kiểu mới. Cách này làm ranh giới tương thích rõ hơn việc liên tục thay đổi một record đã công bố.
+When major structural changes are needed, consider creating `CustomerV2` or a new DTO in a new API package/version. Adapters can convert between old and new types. This makes compatibility boundaries clearer than repeatedly modifying a published record.
 
-### Dùng class khi cấu trúc cần tiến hóa thường xuyên
+### Use a Class When Structure Must Evolve Frequently
 
-Record phù hợp với data carrier có trạng thái và semantics ổn định. Nếu API cần thêm field thường xuyên, cần kiểm soát constructor, validation, mutability, hoặc muốn duy trì nhiều cách tạo object, một class thông thường với factory/builder và accessor tường minh có thể phù hợp hơn.
+Records fit data carriers with stable state and semantics. If an API frequently adds fields or needs fine-grained control over constructors, validation, mutability, or multiple creation paths, a regular class with factories/builders and explicit accessors may be a better choice.
 
-### Đóng gói dữ liệu hay thay đổi vào component riêng
+### Encapsulate Volatile Data in Dedicated Components
 
-Thay vì liên tục thêm component vào record công khai, có thể gom nhóm dữ liệu thường mở rộng thành một kiểu riêng:
+Instead of repeatedly adding top-level components to a public record, group fast-changing data into its own type:
 
 ```java
 public record CustomerProfile(
@@ -340,23 +340,23 @@ public record Customer(String id, CustomerProfile profile) {
 }
 ```
 
-Thiết kế này không loại bỏ nhu cầu version hóa `CustomerProfile`, nhưng giúp ranh giới dữ liệu thay đổi được quản lý trong một kiểu riêng và tránh làm constructor cấp cao liên tục tăng số component.
+This does not eliminate the need to version `CustomerProfile`, yet keeps the evolving boundary isolated in one type and prevents the top-level constructor from endlessly growing parameter counts.
 
-## 13. Kiểm thử tương thích khi thay đổi record
+## 13. Testing Compatibility When Modifying Records
 
-Khi public record đã được phát hành, nên có kiểm thử riêng cho từng loại hợp đồng:
+Once a public record is released, maintain tests for each contract layer:
 
-1. **Source compatibility:** biên dịch một client mẫu đang dùng API cũ với source/API mới.
-2. **Binary compatibility:** biên dịch client bằng API cũ, sau đó chạy file `.class` đó với API mới để phát hiện `NoSuchMethodError`, `NoSuchMethodException` hoặc lỗi linkage khác.
-3. **Constructor compatibility:** xác nhận các overload cũ còn tồn tại với descriptor mong muốn.
-4. **Accessor compatibility:** xác nhận alias cũ trả về giá trị tương đương và có annotation deprecation phù hợp.
-5. **Reflection compatibility:** kiểm tra `Class.isRecord()`, `getRecordComponents()`, tên, kiểu và thứ tự component.
-6. **Behavioral compatibility:** kiểm tra `equals`, `hashCode`, `toString` và cách record được dùng làm key.
-7. **Serialization compatibility:** deserialize fixture được tạo từ phiên bản trước và xác nhận giá trị sau migration.
-8. **Framework contract:** kiểm tra JSON property, database mapping, validation và schema được sinh.
-9. **Record pattern:** nếu client dùng Java 21+, biên dịch lại các record pattern với shape mới.
+1. **Source compatibility:** compile a sample client using the old API against the new source/API.
+2. **Binary compatibility:** compile a client against the old API, then run those `.class` files against the new API to catch `NoSuchMethodError`, `NoSuchMethodException`, or other linkage errors.
+3. **Constructor compatibility:** verify old overloads still exist with expected descriptors.
+4. **Accessor compatibility:** verify old aliases return equivalent values and carry proper deprecation annotations.
+5. **Reflection compatibility:** check `Class.isRecord()`, `getRecordComponents()`, names, types, and component order.
+6. **Behavioral compatibility:** check `equals`, `hashCode`, `toString`, and map/set key behavior.
+7. **Serialization compatibility:** deserialize fixtures produced by previous versions and verify migrated values.
+8. **Framework contract:** check JSON properties, database mappings, validation, and generated schemas.
+9. **Record patterns:** if clients use Java 21+, recompile record patterns against the new shape.
 
-Ví dụ kiểm tra record metadata:
+Example inspection of record metadata:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -378,34 +378,34 @@ public class RecordApiInspection {
 }
 ```
 
-Test metadata đặc biệt hữu ích khi framework hoặc client sử dụng reflection để tự động ánh xạ component.
+Metadata tests are particularly valuable when frameworks or clients rely on reflection to map components automatically.
 
-## 14. Quy trình review một thay đổi public record
+## 14. Review Checklist for Public Record Changes
 
-Trước khi merge thay đổi, reviewer nên trả lời:
+Before merging a change, reviewers should confirm:
 
-- Component nào đổi tên, kiểu hoặc thứ tự? Có thêm hoặc bỏ component không?
-- Canonical constructor descriptor cũ còn tồn tại không? Nếu không, đây có phải breaking change đã được version hóa không?
-- Accessor cũ có cần alias và deprecation period không?
-- Giá trị mặc định cho component mới có ý nghĩa nghiệp vụ rõ ràng không?
-- `equals`, `hashCode`, `toString` có thay đổi semantics không?
-- Reflection, JSON/schema, database mapping hoặc validation có dựa vào component metadata không?
-- Có dữ liệu serialization từ phiên bản cũ cần đọc không?
-- Client dùng record pattern trên JDK 21+ có cần cập nhật không?
-- Tài liệu migration và contract test đã được cập nhật chưa?
+- Which components changed name, type, or order? Were any components added or removed?
+- Does the old canonical constructor descriptor still exist? If not, is this an intentionally versioned breaking change?
+- Does the old accessor need an alias and deprecation period?
+- Does any default value for a new component have clear business meaning?
+- Did `equals`, `hashCode`, or `toString` semantics change?
+- Do reflection, JSON/schemas, database mappings, or validation rely on component metadata?
+- Is there serialized data from older versions that must still be read?
+- Do clients using record patterns on JDK 21+ need updates?
+- Have migration guides and contract tests been updated?
 
-Nếu một thay đổi làm mất constructor/accessor cũ hoặc thay đổi wire schema, hãy công bố rõ đó là breaking change, nêu phiên bản thay đổi và cung cấp adapter hoặc hướng dẫn migration.
+If a change removes an old constructor/accessor or alters a wire schema, clearly announce it as a breaking change, specify the target version, and supply adapters or migration instructions.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Tên, kiểu và thứ tự component của public record là một phần API.
-- Đổi tên component làm đổi accessor và record metadata; constructor descriptor chỉ đổi nếu kiểu hoặc thứ tự kiểu thay đổi.
-- Đổi kiểu thường làm đổi descriptor constructor/accessor; generic erasure có thể che giấu thay đổi ở mức binary nhưng không bảo đảm tương thích source hay hành vi.
-- Thêm component làm đổi canonical constructor; overload cũ có thể giữ lời gọi cũ nhưng không giữ nguyên semantics của equals/hashCode/toString.
-- Đổi thứ tự component cùng kiểu có thể vẫn liên kết nhưng đảo ý nghĩa đối số.
-- Record pattern là tính năng Java 21+ và phụ thuộc shape của record.
-- Serialization của record ánh xạ dữ liệu theo tên component và gọi canonical constructor; phải test với dữ liệu phiên bản cũ.
-- Alias accessor, constructor overload, adapter và DTO version mới là các công cụ migration; chọn theo yêu cầu tương thích thực tế.
-- Nếu cấu trúc cần thay đổi thường xuyên, cân nhắc class hoặc schema có version thay vì public record bất ổn.
+- A public record's component names, types, and order are part of its API.
+- Renaming a component changes its accessor and record metadata; constructor descriptors change only if types or type order change.
+- Changing types usually alters constructor/accessor descriptors; generic erasure can mask binary changes without preserving source or behavioral compatibility.
+- Adding a component changes the canonical constructor; overloaded constructors can keep old call sites working yet do not preserve `equals`/`hashCode`/`toString` semantics.
+- Reordering components of the same type may still link while silently reversing argument meaning.
+- Record patterns are a Java 21+ feature and depend on the record's component shape.
+- Record serialization maps fields by component name and invokes the canonical constructor; always test against older serialized fixtures.
+- Accessor aliases, constructor overloads, adapters, and versioned DTOs are migration tools; select them based on real compatibility needs.
+- When structures evolve frequently, consider a regular class or versioned schemas instead of an unstable public record.
 
-Record giúp mô hình hóa dữ liệu gọn và rõ, nhưng component công khai tạo ra hợp đồng mà client có thể phụ thuộc. Đánh giá đồng thời source, binary, behavioral, reflection và serialization compatibility sẽ giúp tiến hóa API có kiểm soát trên Java hiện đại.
+Records make data modeling concise and clear, yet exposed components create contracts clients can rely upon. Evaluating source, binary, behavioral, reflection, and serialization compatibility together lets APIs evolve safely on modern Java.

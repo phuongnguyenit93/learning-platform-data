@@ -1,54 +1,54 @@
-# Comparator.nullsFirst, nullsLast và chính sách xử lý null trong Java
+# Comparator.nullsFirst, nullsLast, and Null-Handling Policies in Java
 
-## 1. Vì sao cần quy định chính sách null trước khi sắp xếp?
+## 1. Why define a null policy before sorting?
 
-Trong dữ liệu thực tế, một danh sách có thể chứa **phần tử null** hoặc các đối tượng hợp lệ nhưng **khóa sắp xếp của chúng là null**. Ví dụ: danh sách tên có phần tử null; một nhân viên tồn tại nhưng trường `name` chưa được nhập; một đơn hàng chưa có `deliveryDate`.
+In real-world data, a list may contain **null elements** or valid objects whose **sort key is null**. For example: a list of names with a null entry; an existing employee whose `name` field has not been entered; an order without a `deliveryDate` yet.
 
-Nếu chỉ gọi `Comparator.naturalOrder()` hoặc `Comparator.comparing(Person::getName)` mà không cân nhắc dữ liệu thiếu, thao tác sort có thể gặp `NullPointerException`. Java cung cấp hai factory method chuẩn để mô tả rõ thứ tự cho giá trị null:
+Simply calling `Comparator.naturalOrder()` or `Comparator.comparing(Person::getName)` without accounting for missing data can cause a `NullPointerException` during sorting. Java provides two standard factory methods to express null ordering explicitly:
 
-- **`Comparator.nullsFirst(otherComparator)`**: null được xem là **nhỏ hơn** mọi giá trị non-null nên được đưa lên trước khi sắp tăng dần.
-- **`Comparator.nullsLast(otherComparator)`**: null được xem là **lớn hơn** mọi giá trị non-null nên được đưa về sau khi sắp tăng dần.
+- **`Comparator.nullsFirst(otherComparator)`**: null is treated as **less than** all non-null values, placing it before them when sorting ascending.
+- **`Comparator.nullsLast(otherComparator)`**: null is treated as **greater than** all non-null values, placing it after them when sorting ascending.
 
-Hai phương thức này đã xuất hiện từ Java 8 và **vẫn là API chính thức trong Java hiện đại**. Chúng không quyết định giúp nghiệp vụ nên coi null là gì: người thiết kế dữ liệu phải chọn một **chính sách null** thích hợp.
+These two methods were introduced in Java 8 and **remain official APIs in modern Java**. They do not decide for the business logic what null means: the data designer must choose an appropriate **null policy**.
 
-**Mục tiêu bài học:** hiểu thứ tự so sánh, phân biệt null ở phần tử và null ở thuộc tính, kết hợp `comparing`/`thenComparing`, sắp giảm dần mà vẫn giữ null cuối, tránh lỗi với `TreeSet`/`TreeMap`, và biết khi nào nên **từ chối hoặc lọc dữ liệu null** thay vì cố sắp xếp.
+**Lesson objectives:** understand comparison ordering, distinguish null elements from null properties, combine `comparing`/`thenComparing`, sort descending while keeping nulls last, avoid `TreeSet`/`TreeMap` pitfalls, and know when to **reject or filter null data** rather than trying to sort it.
 
-## 2. Ôn lại hợp đồng Comparator
+## 2. Reviewing the Comparator contract
 
-`Comparator<T>` định nghĩa thứ tự giữa hai giá trị `T` thông qua:
+`Comparator<T>` defines ordering between two values of type `T` via:
 
 ```java
-// Chữ ký API minh họa; không phải chương trình độc lập.
+// Illustrative API signature; not a standalone program.
 int compare(T left, T right);
 ```
 
-Theo contract:
+Per the contract:
 
-- Kết quả **âm**: `left` đứng trước `right`.
-- Kết quả **0**: `left` và `right` tương đương **về thứ tự** đối với comparator đó.
-- Kết quả **dương**: `left` đứng sau `right`.
+- **Negative** result: `left` precedes `right`.
+- **0** result: `left` and `right` are equivalent **in ordering** under that comparator.
+- **Positive** result: `left` follows `right`.
 
-Không được giả định comparator bắt buộc trả chính xác `-1`, `0` hoặc `1`; chỉ **dấu** của giá trị là điều cần dựa vào.
+Never assume a comparator must return strictly `-1`, `0`, or `1`; rely solely on the **sign** of the return value.
 
-Một comparator hợp lệ phải duy trì các ràng buộc như **tính đối xứng dấu**, **tính bắc cầu** và nhất quán với những giá trị mà nó coi là ngang hàng. Ví dụ, nếu so sánh `a < b` và `b < c` thì phải suy ra `a < c`. Những quy tắc này quan trọng với thuật toán sort và các cấu trúc dạng cây.
+A valid comparator must uphold constraints such as **sign antisymmetry**, **transitivity**, and consistency with values it considers equal. For example, if `a < b` and `b < c`, it must follow that `a < c`. These rules are critical for sorting algorithms and tree-based structures.
 
-### 2.1. Comparator có được nhận null không?
+### 2.1. Can a Comparator accept null?
 
-Có, **nếu implementation của comparator hỗ trợ**. `Comparator` cho phép chính sách xử lý null, nhưng nhiều comparator thông dụng không chấp nhận null:
+Yes, **if the comparator implementation supports it**. `Comparator` permits null-handling policies, though many common comparators reject null:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Comparator<String> natural = Comparator.naturalOrder();
 Comparator<String> reverse = Comparator.reverseOrder();
 ```
 
-`natural.compare(null, "An")` sẽ ném `NullPointerException`; `reverseOrder` cũng không so sánh null một cách an toàn.
+`natural.compare(null, "An")` throws `NullPointerException`; `reverseOrder` likewise does not compare null safely.
 
-Việc `List<String>` có thể lưu một phần tử null không có nghĩa comparator dùng để sort danh sách đó tự động xử lý được null. **Khả năng chứa null của collection** và **khả năng so sánh null của comparator** là hai contract khác nhau.
+The fact that a `List<String>` can store a null element does not mean a comparator used to sort that list automatically handles null. **A collection's ability to hold null** and **a comparator's ability to compare null** are two separate contracts.
 
-## 3. nullsFirst và nullsLast: ý nghĩa chính xác
+## 3. nullsFirst and nullsLast: exact semantics
 
-Chữ ký API:
+API signatures:
 
 ```java
 static <T> Comparator<T> nullsFirst(
@@ -60,21 +60,21 @@ static <T> Comparator<T> nullsLast(
 );
 ```
 
-Các hàm này tạo một comparator **bao bọc** comparator có sẵn. Khi có null, lớp bao xử lý ngay mà không yêu cầu comparator con phải hiểu null. Khi **cả hai giá trị đều non-null**, comparator con quyết định thứ tự.
+These methods create a comparator that **wraps** an existing comparator. When a null appears, the wrapper handles it immediately without requiring the inner comparator to understand null. When **both values are non-null**, the inner comparator decides the order.
 
-### 3.1. Bảng so sánh
+### 3.1. Comparison table
 
-Giả sử comparator con là `Comparator.naturalOrder()`:
+Assume the inner comparator is `Comparator.naturalOrder()`:
 
-| Hai giá trị so sánh | `nullsFirst` | `nullsLast` |
+| Compared pair | `nullsFirst` | `nullsLast` |
 | --- | --- | --- |
-| `null` với `null` | `0`: tương đương | `0`: tương đương |
-| `null` với `"An"` | Âm: null trước | Dương: null sau |
-| `"An"` với `null` | Dương: "An" sau | Âm: "An" trước |
-| `"An"` với `"Binh"` | Dựa vào natural order | Dựa vào natural order |
-| `"Binh"` với `"An"` | Dựa vào natural order | Dựa vào natural order |
+| `null` vs `null` | `0`: equivalent | `0`: equivalent |
+| `null` vs `"An"` | Negative: null first | Positive: null last |
+| `"An"` vs `null` | Positive: "An" after | Negative: "An" before |
+| `"An"` vs `"Binh"` | Uses natural order | Uses natural order |
+| `"Binh"` vs `"An"` | Uses natural order | Uses natural order |
 
-Dữ liệu ví dụ: `["Zoe", null, "An", null, "Binh"]`.
+Sample data: `["Zoe", null, "An", null, "Binh"]`.
 
 ```text
 Comparator.nullsFirst(naturalOrder()):
@@ -84,30 +84,30 @@ Comparator.nullsLast(naturalOrder()):
 [An, Binh, Zoe, null, null]
 ```
 
-Điều cần nhấn mạnh: `nullsFirst` không tự sắp theo bảng chữ cái nếu không có comparator con phù hợp. Nó chỉ thiết lập vị trí của null **so với các giá trị không null**; comparator con chịu trách nhiệm so sánh những giá trị còn lại.
+Worth emphasizing: `nullsFirst` does not automatically sort alphabetically without a suitable inner comparator. It only establishes the position of null **relative to non-null values**; the inner comparator is responsible for comparing the remaining values.
 
-### 3.2. Đặc biệt: tham số comparator con có thể là null
+### 3.2. Special case: the inner comparator argument can be null
 
-Javadoc cho phép:
+The Javadoc permits:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Comparator<String> c = Comparator.nullsFirst(null);
 ```
 
-Khi comparator con là `null`:
+When the inner comparator is `null`:
 
-- Cả hai phần tử null được coi là bằng nhau.
-- Null luôn đứng trước các giá trị non-null.
-- **Mọi giá trị non-null được coi là tương đương nhau về thứ tự**, tức `c.compare("An", "Zoe") == 0`.
+- Two null elements are considered equal.
+- Null always precedes non-null values.
+- **All non-null values are considered equal in ordering**, i.e., `c.compare("An", "Zoe") == 0`.
 
-Điều này khác hoàn toàn `Comparator.nullsFirst(Comparator.naturalOrder())`: trường hợp thứ hai **vẫn** sắp các chuỗi non-null theo natural order.
+This is completely different from `Comparator.nullsFirst(Comparator.naturalOrder())`: the latter **still** sorts non-null strings in natural order.
 
-Khả năng truyền comparator con `null` là một hành vi API hợp lệ, nhưng **không nên dùng vô tình**. Nó có thể tạo hậu quả nghiêm trọng với `TreeSet` hoặc `TreeMap`, nơi việc `compare(a,b)==0` ảnh hưởng trực tiếp đến việc xem hai phần tử/khóa có trùng nhau hay không.
+Passing a `null` inner comparator is valid API behavior, yet **should not be done accidentally**. It can have severe consequences in `TreeSet` or `TreeMap`, where `compare(a,b)==0` directly governs whether two elements/keys are treated as duplicates.
 
-## 4. Ví dụ 1 — sắp xếp null trước và null sau
+## 4. Example 1 — sorting null first and null last
 
-Tạo file **NullPlacementDemo.java**:
+Create file **NullPlacementDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -147,14 +147,14 @@ public class NullPlacementDemo {
 }
 ```
 
-Dùng JDK 17+ (các API liên quan đã có từ Java 8):
+Using JDK 17+ (the relevant APIs have existed since Java 8):
 
 ```bash
 javac NullPlacementDemo.java
 java NullPlacementDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 first=[null, null, An, Binh, Zoe]
@@ -163,90 +163,90 @@ bothNull=0
 nullBefore=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Hai bản sao `first` và `last` được tạo để so sánh hai chính sách mà không sửa đổi danh sách `source`.
-2. `nullsFirst(naturalOrder())` tách null lên đầu, còn các chuỗi còn lại theo thứ tự tự nhiên.
-3. `nullsLast(naturalOrder())` đưa null về cuối, còn các chuỗi non-null vẫn theo thứ tự tự nhiên.
-4. `c.compare(null, null) == 0` vì hai null được coi là ngang nhau.
-5. `c.compare(null, "An") < 0` vì null được định nghĩa đứng trước mọi giá trị non-null.
+1. Two copies `first` and `last` are created to compare both policies without mutating `source`.
+2. `nullsFirst(naturalOrder())` moves nulls to the front while remaining strings follow natural order.
+3. `nullsLast(naturalOrder())` moves nulls to the end while non-null strings follow natural order.
+4. `c.compare(null, null) == 0` because two nulls are considered equal.
+5. `c.compare(null, "An") < 0` because null is defined to precede every non-null value.
 
-**Cẩn thận khi khởi tạo danh sách:** `Arrays.asList(...)` và `new ArrayList<>(...)` trong ví dụ có thể chứa null. Ngược lại, `List.of(...)` (Java 9+) **không chấp nhận phần tử null**; truyền null vào factory method đó gây `NullPointerException` ngay khi tạo danh sách, trước khi có cơ hội sắp xếp.
+**Be careful when initializing lists:** `Arrays.asList(...)` and `new ArrayList<>(...)` in the example can hold null. Conversely, `List.of(...)` (Java 9+) **does not accept null elements**; passing null to that factory method throws `NullPointerException` at list creation time, before sorting even begins.
 
-## 5. Chính sách null: phải lựa chọn theo nghiệp vụ
+## 5. Null policy: must be chosen by business logic
 
-`nullsFirst` và `nullsLast` là giải pháp kỹ thuật, **không phải tiêu chuẩn nghiệp vụ áp dụng cho mọi dữ liệu**. Một hệ thống nên xác định rõ null nghĩa là gì, được phép ở đâu và cần phản ứng thế nào.
+`nullsFirst` and `nullsLast` are technical tools, **not a business standard applicable to every dataset**. A system should clearly define what null means, where it is permitted, and how to respond.
 
-| Chính sách | Khi thích hợp | Cách thực hiện |
+| Policy | When appropriate | Implementation |
 | --- | --- | --- |
-| **Reject** — từ chối null | Trường bắt buộc: ID, mã giao dịch, khóa phân loại yêu cầu đầy đủ | Xác thực đầu vào, `Objects.requireNonNull`, báo lỗi rõ nguyên nhân |
-| **Omit** — bỏ bản ghi null khỏi kết quả | Báo cáo chỉ xử lý các giá trị hiện hữu và được phép loại bản ghi thiếu | `filter(Objects::nonNull)` trước `sorted` |
-| **Null first** | UI muốn nhóm dữ liệu chưa nhập lên đầu để xử lý bổ sung | `Comparator.nullsFirst(comparator)` |
-| **Null last** | UI muốn dữ liệu đầy đủ đứng trước, mục thiếu dữ liệu ở cuối | `Comparator.nullsLast(comparator)` |
-| **Null key first/last** | Đối tượng tồn tại, nhưng một thuộc tính để sort có thể thiếu | `Comparator.comparing(extractor, nullsLast(keyComparator))` |
-| **Normalize/derive** | Nghiệp vụ có giá trị mặc định có ý nghĩa rõ ràng | Chuẩn hóa dữ liệu trước khi sort theo quy tắc công bố |
-| **Distinguish error vs absence** | Thiếu dữ liệu và lỗi hệ thống là hai trạng thái khác nhau | Dùng kiểu kết quả hoặc validation mang nguyên nhân, không chỉ một null |
+| **Reject** | Mandatory fields: ID, transaction code, required classification key | Validate input, `Objects.requireNonNull`, report clear error cause |
+| **Omit** — drop null records from result | Reports processing only present values where dropping missing records is allowed | `filter(Objects::nonNull)` before `sorted` |
+| **Null first** | UI wants to group unentered data at the top for follow-up | `Comparator.nullsFirst(comparator)` |
+| **Null last** | UI wants complete records first, missing-data items at the end | `Comparator.nullsLast(comparator)` |
+| **Null key first/last** | Object exists, but a sort property may be absent | `Comparator.comparing(extractor, nullsLast(keyComparator))` |
+| **Normalize/derive** | Domain has an explicit meaningful default value | Normalize data before sorting per documented rules |
+| **Distinguish error vs absence** | Missing data and system error are distinct states | Use a result type or validation with reason, not just null |
 
-Ví dụ, ngày giao hàng `deliveryDate == null` có thể mang nghĩa “chưa lên lịch”. Nếu giao diện muốn các đơn hàng đã lên lịch xuất hiện trước, **nullsLast** thường phù hợp. Nhưng nếu màn hình nhằm xử lý các đơn hàng **chưa lên lịch**, **nullsFirst** có thể đúng hơn.
+For instance, `deliveryDate == null` may mean "not yet scheduled". If a UI wants scheduled orders first, **nullsLast** is usually fitting. Yet if the screen is meant for handling **unscheduled** orders, **nullsFirst** may be more accurate.
 
-**Không gán mặc định giả như ngày `1970-01-01` hoặc số `0` chỉ để tránh null nếu điều đó gây hiểu sai nghiệp vụ**. Biện pháp này có thể biến dữ liệu thiếu thành dữ liệu hợp lệ giả, ảnh hưởng các báo cáo sau này.
+**Do not assign fake defaults like `1970-01-01` or `0` merely to avoid null if that misrepresents business meaning**. Such a workaround turns missing data into bogus valid data, corrupting downstream reports.
 
-### 5.1. Ba tình huống cần phân biệt
+### 5.1. Three situations to distinguish
 
-1. **Phần tử null:** `List<Person>` có một vị trí mà chính giá trị `Person` là `null`.
-2. **Khóa sort null:** `Person` là object hợp lệ nhưng `person.name() == null`.
-3. **Dữ liệu invalid khác null:** chuỗi `""` hoặc `"   "` không phải null, nhưng có thể không đạt quy tắc tên hợp lệ.
+1. **Null element:** `List<Person>` has an entry whose `Person` reference itself is `null`.
+2. **Null sort key:** `Person` is a valid object, but `person.name() == null`.
+3. **Non-null invalid data:** strings `""` or `"   "` are not null, yet may fail valid name rules.
 
-`Comparator.nullsLast(...)` xử lý thứ nhất hoặc thứ hai **tùy vị trí bạn đặt nó**. Nó không tự biến chuỗi rỗng thành null và cũng không tự kiểm tra tính hợp lệ của toàn bộ record.
+`Comparator.nullsLast(...)` handles the first or second **depending on where you place it**. It does not convert empty strings to null, nor does it validate the entire record.
 
-## 6. null ở thuộc tính: dùng comparing(keyExtractor, keyComparator)
+## 6. Null in a property: using comparing(keyExtractor, keyComparator)
 
-Một lỗi phổ biến là object không null nhưng khóa sắp xếp có thể null.
+A common mistake is when the object is non-null, but the extracted sort key can be null.
 
-Giả sử:
+Suppose:
 
 ```java
-// Đoạn minh họa: employee không null, nhưng email có thể null.
+// Illustrative snippet: employee is non-null, but email can be null.
 Comparator<Employee> byEmail = Comparator.comparing(
     Employee::email
 );
 ```
 
-Nếu `email()` trả null và comparator được tạo dựa trên natural order của `String`, việc so sánh với chuỗi có thể gây `NullPointerException`.
+If `email()` returns null and the comparator relies on `String`'s natural order, comparing against another string throws `NullPointerException`.
 
-Cách chính xác:
+Correct approach:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Comparator<Employee> byEmail = Comparator.comparing(
     Employee::email,
     Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)
 );
 ```
 
-Ở đây:
+Here:
 
-- `Employee::email` **được phép trả null**.
-- `Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)` so sánh **khóa String**, không phải object Employee.
-- Hai khóa null được coi là bằng nhau theo bước so sánh này; có thể thêm tiêu chí khác để phá thế hòa.
+- `Employee::email` **is allowed to return null**.
+- `Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)` compares **String keys**, not Employee objects.
+- Two null keys are considered equal at this comparison step; another criterion can be added to break ties.
 
-### 6.1. Nối thenComparing để phân định các giá trị bằng nhau
+### 6.1. Chaining thenComparing to resolve ties
 
-Nếu hai nhân viên cùng tên hoặc tên chỉ khác chữ hoa/chữ thường, comparator tên không phân biệt hoa thường có thể trả `0`. Ta có thể bổ sung khóa ID:
+If two employees share the same name or differ only in case, a case-insensitive name comparator returns `0`. We can append an ID key:
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 Comparator<Employee> comparator = Comparator
     .comparing(Employee::name,
         Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
     .thenComparingInt(Employee::id);
 ```
 
-`thenComparingInt` chỉ xét ID khi tiêu chí tên cho kết quả bằng nhau. Việc thêm ID (giả sử ID duy nhất) tạo thứ tự chi tiết hơn và tránh vô tình coi hai nhân viên khác nhau là cùng một khóa thứ tự.
+`thenComparingInt` checks ID only when the name criterion returns 0. Adding ID (assuming unique IDs) creates a finer-grained order and avoids unintentionally treating two different employees as the same ordering key.
 
-### Ví dụ 2 — NullableKeyDemo.java
+### Example 2 — NullableKeyDemo.java
 
-Tạo file **NullableKeyDemo.java**:
+Create file **NullableKeyDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -305,39 +305,39 @@ javac NullableKeyDemo.java
 java NullableKeyDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 employees=[1:ANA, 3:ana, 4:bob, 2:null]
 ```
 
-**Giải thích kết quả:**
+**Explanation of output:**
 
-- Hai giá trị tên `"ANA"` và `"ana"` được `String.CASE_INSENSITIVE_ORDER` xem là bằng nhau, nên `thenComparingInt` dùng ID và đưa nhân viên ID `1` trước ID `3`.
-- Tên `"bob"` đứng sau nhóm `ana`.
-- Employee ID `2` có tên null nên xuống cuối, mặc dù ID `2` nhỏ hơn ID `4`, vì ID là **tiêu chí phụ**.
-- Không có `Employee` nào null trong danh sách này; chỉ **khóa tên** có null.
+- The name values `"ANA"` and `"ana"` are treated as equal by `String.CASE_INSENSITIVE_ORDER`, so `thenComparingInt` uses ID and puts employee ID `1` before ID `3`.
+- `"bob"` follows the `ana` group.
+- Employee ID `2` has a null name and goes last, even though ID `2` is smaller than ID `4`, because ID is a **secondary criterion**.
+- No `Employee` is null in this list; only the **name key** contains null.
 
-**Ghi chú:** `String.CASE_INSENSITIVE_ORDER` dùng quy tắc không phân biệt hoa/thường của `String`, không phải bộ so sánh ngôn ngữ theo locale cho mọi quốc gia. Nếu cần thứ tự theo ngôn ngữ tự nhiên của người dùng, xem xét `Collator` với locale phù hợp và xác định rõ kỳ vọng của nghiệp vụ.
+**Note:** `String.CASE_INSENSITIVE_ORDER` uses `String`'s case-insensitive comparison rules, not locale-aware linguistic collation for every country. When user-facing natural language order is required, consider `Collator` with the proper locale and clarify business expectations.
 
-## 7. Null object và null key: cần hai lớp xử lý
+## 7. Null objects and null keys: two layers of handling needed
 
-Điểm phân biệt quan trọng nhất khi viết Comparator cho object:
+The most important distinction when writing an object Comparator:
 
 ```java
-// Chỉ an toàn cho NAME null khi Person object không null.
+// Safe for null NAME only when the Person object itself is non-null.
 Comparator<Person> byName = Comparator.comparing(
     Person::name,
     Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER)
 );
 ```
 
-Nếu bản thân phần tử `Person` là null, `Person::name` không thể chạy trên nó. Comparator khóa bên trong **chưa đủ**.
+If the `Person` element itself is null, `Person::name` cannot run on it. The inner key comparator **is not enough**.
 
-Một comparator xử lý **cả hai tầng**:
+A comparator handling **both layers**:
 
 ```java
-// Mã minh họa: null Person cuối; null name của Person lên đầu.
+// Illustrative code: null Person last; null name on Person first.
 Comparator<Person> safe = Comparator.nullsLast(
     Comparator.comparing(
         Person::name,
@@ -346,15 +346,15 @@ Comparator<Person> safe = Comparator.nullsLast(
 );
 ```
 
-- **Lớp ngoài:** `Comparator.nullsLast(...)` kiểm tra **cả đối tượng Person**. Nếu Person null, nó được đưa cuối và không gọi key extractor.
-- **Lớp trong:** `Comparator.nullsFirst(...)` kiểm tra **khóa name** lấy từ một Person đã xác định non-null.
-- **Tiêu chí phụ:** `thenComparingInt(Person::id)` giải quyết hai Person có tên ngang nhau, bao gồm cả hai tên null.
+- **Outer layer:** `Comparator.nullsLast(...)` checks **the entire Person object**. If Person is null, it goes to the end and the key extractor is not called.
+- **Inner layer:** `Comparator.nullsFirst(...)` checks **the name key** extracted from a Person known to be non-null.
+- **Secondary criterion:** `thenComparingInt(Person::id)` resolves two Persons with tied names, including two null names.
 
-Do đó việc gói ở tầng nào **thay đổi chính sách**; không chỉ là một cách viết khác.
+Therefore, which layer you wrap at **changes the policy**; it is not merely a stylistic choice.
 
-### Ví dụ 3 — NullElementAndKeyDemo.java
+### Example 3 — NullElementAndKeyDemo.java
 
-Tạo file **NullElementAndKeyDemo.java**:
+Create file **NullElementAndKeyDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -412,51 +412,51 @@ javac NullElementAndKeyDemo.java
 java NullElementAndKeyDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 objectsAndKeys=[2:null, 3:Alice, 1:Bob, null]
 ```
 
-**Đọc đúng chính sách:**
+**Reading the policy accurately:**
 
-1. `Person(2, null)` là object hợp lệ nhưng khóa name null. Lớp so sánh khóa `nullsFirst` đưa nó lên đầu **trong nhóm Person non-null**.
-2. `Person(3, "Alice")` và `Person(1, "Bob")` được sắp theo tên.
-3. Phần tử `null` (không có object Person) được lớp ngoài `nullsLast` đặt cuối cùng.
-4. Nếu bỏ lớp ngoài, khi sort chạm phần tử null, `Person::name` có thể gây NPE.
-5. Nếu bỏ lớp trong, khi so sánh tên null với tên non-null, comparator chuỗi thông thường có thể gây NPE.
+1. `Person(2, null)` is a valid object whose name key is null. The inner `nullsFirst` key comparator places it at the front **within the non-null Person group**.
+2. `Person(3, "Alice")` and `Person(1, "Bob")` are sorted by name.
+3. The `null` element (no Person object) is placed at the very end by the outer `nullsLast`.
+4. If the outer wrapper is omitted, hitting the null element during sorting causes `Person::name` to throw NPE.
+5. If the inner wrapper is omitted, comparing a null name with a non-null name causes an ordinary string comparator to throw NPE.
 
-Đây là một ví dụ điển hình về **khác biệt giữa giá trị đối tượng null và một thuộc tính của đối tượng có null**.
+This is a classic illustration of the **difference between a null object value and a null property on an object**.
 
-## 8. Sort giảm dần mà vẫn giữ null ở cuối
+## 8. Sorting descending while keeping nulls at the end
 
-Nhiều ứng dụng muốn số/ngày **giảm dần** nhưng các giá trị null vẫn luôn ở cuối. Có hai cách viết trông gần nhau nhưng kết quả **khác nhau**:
+Many applications want numbers/dates **descending** while still keeping null values at the end. Two similar-looking snippets produce **different** results:
 
 ```java
-// Đúng khi muốn NON-NULL giảm dần, NULL vẫn ở cuối.
+// Right when you want NON-NULL descending, NULL still at the end.
 Comparator<Integer> descendingNullLast =
     Comparator.nullsLast(Comparator.reverseOrder());
 
-// Khác mục tiêu: đảo toàn bộ comparator đã có nullsLast.
+// Different from goal: reverses the entire comparator including nullsLast.
 Comparator<Integer> reversedWhole =
     Comparator.nullsLast(Comparator.<Integer>naturalOrder())
               .reversed();
 ```
 
-`reversed()` **đảo dấu toàn bộ kết quả so sánh**, tức không chỉ đảo thứ tự non-null mà còn đảo vị trí null.
+`reversed()` **flips the sign of the entire comparison result**, reversing not just non-null order but also null placement.
 
-Với `[null, 5, 2, null, 8]`:
+On `[null, 5, 2, null, 8]`:
 
 ```text
 nullsLast(reverseOrder())           -> [8, 5, 2, null, null]
 nullsLast(naturalOrder()).reversed() -> [null, null, 8, 5, 2]
 ```
 
-**Quy tắc:** Nếu chính sách nghiệp vụ là “null luôn ở cuối” dù thứ tự tăng hay giảm, hãy đặt `nullsLast` **bên ngoài comparator mô tả thứ tự của giá trị non-null**; không đảo cả lớp bao xử lý null.
+**Rule:** If the business policy is "nulls always last" whether ascending or descending, place `nullsLast` **outside the comparator describing non-null order**; do not reverse the null-handling wrapper itself.
 
-### Ví dụ 4 — ReversalDemo.java
+### Example 4 — ReversalDemo.java
 
-Tạo file **ReversalDemo.java**:
+Create file **ReversalDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -493,23 +493,23 @@ javac ReversalDemo.java
 java ReversalDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 descNullLast=[8, 5, 2, null, null]
 reverseWhole=[null, null, 8, 5, 2]
 ```
 
-Trong bảng hiển thị doanh thu, điểm số hoặc mốc thời gian, lựa chọn thứ tự non-null và vị trí null nên là **hai quyết định độc lập**. Đảo chiều toàn bộ comparator là đúng **chỉ khi thực sự muốn đảo luôn chính sách null**.
+In tables showing revenue, scores, or timestamps, choosing non-null order and null placement should be **two independent decisions**. Reversing the whole comparator is right **only when you truly want to reverse the null policy too**.
 
-## 9. Lọc, từ chối hoặc chuẩn hóa null trước khi sort
+## 9. Filtering, rejecting, or normalizing nulls before sorting
 
-Không phải mọi kết quả sắp xếp cần giữ các phần tử null. Đôi khi nghiệp vụ yêu cầu chỉ xử lý những giá trị thực sự hợp lệ.
+Not every sorted output needs to keep null elements. Sometimes business logic requires processing only truly valid values.
 
-### 9.1. Filter trước sorted
+### 9.1. Filter before sorted
 
 ```java
-// Mã minh họa: input là List<String> có thể có null.
+// Illustrative code: input is a List<String> that may contain null.
 List<String> result = input.stream()
     .filter(Objects::nonNull)
     .map(String::trim)
@@ -518,20 +518,20 @@ List<String> result = input.stream()
     .collect(Collectors.toList());
 ```
 
-- `Objects::nonNull` bỏ **chính phần tử null**.
-- `trim` loại khoảng trắng đầu/cuối.
-- `filter(s -> !s.isEmpty())` bỏ cả chuỗi rỗng sau chuẩn hóa.
-- `sorted` không cần `nullsLast` vì các phần tử null đã bị loại.
+- `Objects::nonNull` drops **the null elements themselves**.
+- `trim` strips leading/trailing whitespace.
+- `filter(s -> !s.isEmpty())` also drops strings that become empty after normalization.
+- `sorted` does not need `nullsLast` because null elements have already been removed.
 
-**Nhưng:** nếu null trong dữ liệu là lỗi bắt buộc phải được thông báo, filter âm thầm sẽ che lỗi. Chọn lọc chỉ phù hợp khi nghiệp vụ **cho phép loại bỏ giá trị thiếu**.
+**However:** if null in the data is a mandatory error that must be reported, silent filtering hides bugs. Filtering is appropriate only when business rules **permit discarding missing values**.
 
-### 9.2. Reject dữ liệu không hợp lệ
+### 9.2. Reject invalid data
 
-Có thể kiểm tra bằng `Objects.requireNonNull(value, "message")`. Nếu giá trị null, nó ném `NullPointerException` với thông điệp rõ ràng. Ở boundary nhập liệu, dự án có thể chọn exception nghiệp vụ riêng thay vì NPE; cốt lõi vẫn là **phát hiện sớm và công khai contract dữ liệu**.
+You can check using `Objects.requireNonNull(value, "message")`. If the value is null, it throws `NullPointerException` with a clear message. At an input boundary, a project may choose a custom business exception instead of NPE; the core point remains **detecting early and declaring the data contract openly**.
 
-### Ví dụ 5 — NullPolicyDemo.java
+### Example 5 — NullPolicyDemo.java
 
-Tạo file **NullPolicyDemo.java**:
+Create file **NullPolicyDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -572,7 +572,7 @@ javac NullPolicyDemo.java
 java NullPolicyDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 normalized=[Alpha, beta, gamma]
@@ -580,56 +580,56 @@ containsNull=true
 reject=name required
 ```
 
-**Phân tích:** cùng một nguồn dữ liệu, chính sách “lọc bỏ null” tạo ba tên hợp lệ, còn chính sách “từ chối null” phát hiện lỗi. Hai nhánh **không tương đương về mặt nghiệp vụ**. Khi xây API, phải chọn một nhánh theo yêu cầu và ghi rõ cho người dùng, không tùy tiện thay thế.
+**Analysis:** on the same data source, the "filter out nulls" policy yields three valid names, whereas the "reject nulls" policy catches the error. The two branches are **not equivalent in business semantics**. When building an API, choose one branch per requirements and document it for callers rather than substituting them arbitrarily.
 
-### 9.3. Ranh giới chuẩn hóa dữ liệu
+### 9.3. Data normalization boundaries
 
-Null, chuỗi rỗng, chuỗi chỉ có khoảng trắng và mã đặc biệt `"UNKNOWN"` là những trạng thái **khác nhau**. Nếu hệ thống cần gộp chúng, phải có quy tắc rõ ràng; không mặc định rằng `Comparator.nullsLast` tự giải quyết mọi dạng dữ liệu thiếu.
+Null, empty strings, whitespace-only strings, and special codes like `"UNKNOWN"` are **different** states. If the system needs to merge them, an explicit rule is needed; do not assume `Comparator.nullsLast` automatically resolves all forms of missing data.
 
-Nếu dữ liệu đến từ database, cũng cần phân biệt ngữ nghĩa của `ORDER BY ... NULLS LAST` trong SQL và ngữ nghĩa comparator Java: kết quả cụ thể của mỗi hệ thống phải được thống nhất ở boundary. Không tự giả định thứ tự null của database mặc định giống Java.
+When data comes from a database, also distinguish SQL `ORDER BY ... NULLS LAST` semantics from Java comparator semantics: the concrete behavior of each system must be aligned at the boundary. Do not assume database null ordering defaults match Java.
 
-## 10. Quan hệ giữa Comparator, List.sort và Stream.sorted
+## 10. Relationship between Comparator, List.sort, and Stream.sorted
 
-Có thể dùng comparator null-safe với nhiều API hiện hành:
+Null-safe comparators work with many current APIs:
 
 ```java
-// Mã minh họa: values là List<String> có thể chứa null.
+// Illustrative code: values is a List<String> that may contain null.
 Comparator<String> cmp =
     Comparator.nullsLast(Comparator.naturalOrder());
 
-// Cách 1: Sắp xếp ngay trên list có thể sửa được.
+// Option 1: Sort in place on a modifiable list.
 values.sort(cmp);
 
-// Cách 2: Tạo list kết quả, không thay đổi collection nguồn.
+// Option 2: Produce a result list without modifying the source collection.
 List<String> sorted = values.stream()
     .sorted(cmp)
     .collect(Collectors.toList());
 ```
 
-**Khác biệt:**
+**Differences:**
 
-- `List.sort(cmp)` sắp xếp **chính list**; có thể thất bại nếu list không hỗ trợ cập nhật phần tử, ví dụ list không chỉnh sửa được.
-- `Stream.sorted(cmp)` là intermediate operation tạo một pipeline sắp xếp; công việc được thực thi khi có terminal operation. Nó không tự sửa danh sách nguồn.
-- `Collections.sort(list, cmp)` là API hợp lệ khác vẫn được hỗ trợ, nhưng khi đã có `List.sort`, gọi trực tiếp trên list thường dễ đọc hơn.
-- `Arrays.sort(array, cmp)` dùng cho mảng đối tượng. Overload comparator không dùng cho mảng primitive như `int[]`.
+- `List.sort(cmp)` sorts **the list itself**; it may fail if the list does not support element updates, such as an unmodifiable list.
+- `Stream.sorted(cmp)` is an intermediate operation building a sorted pipeline; sorting runs when a terminal operation executes. It does not mutate the source list.
+- `Collections.sort(list, cmp)` is another valid supported API, though with `List.sort` available, calling it directly on the list is often clearer.
+- `Arrays.sort(array, cmp)` is for object arrays. Comparator overloads do not apply to primitive arrays like `int[]`.
 
-### 10.1. Tính ổn định khi sort
+### 10.1. Sort stability
 
-Với một **List** và comparator đã cho, `List.sort` được quy định là **stable**: những phần tử được comparator coi là ngang nhau không bị đảo thứ tự tương đối do phép sắp xếp đó. `Stream.sorted` cũng stable đối với **ordered streams**; với unordered stream, không có bảo đảm ổn định tương tự.
+For a given **List** and comparator, `List.sort` is specified to be **stable**: elements treated as equal by the comparator do not have their relative order inverted by that sort. `Stream.sorted` is also stable for **ordered streams**; for unordered streams, there is no equivalent stability guarantee.
 
-Ví dụ nếu comparator chỉ so sánh tên không phân biệt hoa thường, hai record `"ANA"` và `"ana"` có thể được coi là ngang nhau. Sort ổn định giữ thứ tự tương đối, nhưng đó **không thay thế** việc dùng `thenComparing` khi nghiệp vụ cần một thứ tự phụ có ý nghĩa.
+For instance, if the comparator only compares names case-insensitively, `"ANA"` and `"ana"` are treated as equal. Stable sorting preserves their relative order, yet it **is no substitute** for using `thenComparing` when business logic requires a meaningful secondary order.
 
-**Không phụ thuộc vào lần chạy cụ thể để suy ra thứ tự của `HashSet` hoặc các nguồn unordered**. Nếu thứ tự là yêu cầu, sử dụng nguồn ordered và comparator mô tả đầy đủ quy tắc.
+**Do not rely on a specific run to infer the order of a `HashSet` or unordered sources.** If order is a requirement, use an ordered source and a comparator fully expressing the rules.
 
-## 11. Cạm bẫy lớn: nullsFirst(null) và TreeSet/TreeMap
+## 11. Major pitfall: nullsFirst(null) and TreeSet/TreeMap
 
-`TreeSet` và `TreeMap` dùng comparator không chỉ để trình bày thứ tự mà còn để **xác định tính tương đương của các phần tử/khóa**. Khi comparator trả `0` cho hai object, cấu trúc cây xem chúng là cùng một vị trí khóa theo ordering.
+`TreeSet` and `TreeMap` use a comparator not just for display ordering, but also to **determine equivalence of elements/keys**. When a comparator returns `0` for two objects, the tree structure considers them the same key position in the ordering.
 
-Vì `Comparator.nullsFirst(null)` coi **mọi giá trị non-null là ngang nhau**, dùng nó làm comparator của TreeSet có thể làm mất dữ liệu.
+Because `Comparator.nullsFirst(null)` treats **all non-null values as equal**, using it as a TreeSet comparator can lose data.
 
-### Ví dụ 6 — TreeSetPitfallDemo.java
+### Example 6 — TreeSetPitfallDemo.java
 
-Tạo file **TreeSetPitfallDemo.java**:
+Create file **TreeSetPitfallDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -666,7 +666,7 @@ javac TreeSetPitfallDemo.java
 java TreeSetPitfallDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 stableList=[null, beta, alpha, gamma]
@@ -674,31 +674,31 @@ set=[null, alpha]
 setSize=2
 ```
 
-**Vì sao list có bốn phần tử mà set chỉ có hai?**
+**Why does the list have four elements while the set has only two?**
 
-- Trong `list.sort`, mọi chuỗi non-null có kết quả so sánh `0`, nên sort stable giữ thứ tự `beta, alpha, gamma` trong nhóm non-null. Null được chuyển lên đầu.
-- Trong `TreeSet`, sau khi thêm `"alpha"`, giá trị `"beta"` được so sánh và nhận `0`; set coi nó là phần tử đã có và **không thêm**.
-- `null` được comparator chấp nhận và khác với giá trị non-null, nên có mặt như một khóa riêng.
-- Tổng số phần tử `2` là hệ quả của contract ordering, không phải do TreeSet “tự bỏ bớt ngẫu nhiên”.
+- In `list.sort`, all non-null strings compare as `0`, so stable sorting keeps `beta, alpha, gamma` in order within the non-null group. Null moves to the front.
+- In `TreeSet`, after adding `"alpha"`, `"beta"` is compared and returns `0`; the set considers it already present and **does not add it**.
+- `null` is accepted by the comparator and differs from non-null values, so it is present as a distinct key.
+- The total count `2` is a consequence of the ordering contract, not TreeSet "dropping items randomly".
 
-Muốn giữ đủ những giá trị non-null phân biệt theo tự nhiên, dùng:
+To keep all distinct non-null values ordered naturally, use:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Comparator<String> correct =
     Comparator.nullsFirst(Comparator.naturalOrder());
 ```
 
-**Cảnh báo tương tự** với `Comparator.comparing(..., String.CASE_INSENSITIVE_ORDER)`: hai chuỗi chỉ khác hoa/thường có thể được coi là bằng nhau theo comparator nhưng khác theo `String.equals`. Nếu đưa comparator không nhất quán với equals vào `TreeSet`/`TreeMap`, cần hiểu và công bố chính sách “khóa trùng” tương ứng.
+**Similar warning** for `Comparator.comparing(..., String.CASE_INSENSITIVE_ORDER)`: two strings differing only in case compare equal under the comparator while differing under `String.equals`. If you pass a comparator inconsistent with equals to `TreeSet`/`TreeMap`, understand and document the corresponding "duplicate key" policy.
 
-### 11.1. TreeMap và null key
+### 11.1. TreeMap and null keys
 
-Một `TreeMap` sử dụng comparator **chấp nhận null** có thể hỗ trợ khóa null theo ordering của comparator. Ngược lại, `TreeMap` dùng natural ordering thông thường không chấp nhận null key.
+A `TreeMap` using a comparator that **accepts null** can support a null key according to the comparator's ordering. Conversely, a `TreeMap` using ordinary natural ordering does not accept null keys.
 
-Ví dụ về ý định:
+Conceptual example:
 
 ```java
-// Mã minh họa, không phải chương trình độc lập.
+// Illustrative code, not a standalone program.
 Map<String, Integer> counts = new TreeMap<>(
     Comparator.nullsLast(Comparator.naturalOrder())
 );
@@ -707,51 +707,51 @@ counts.put(null, 1);
 counts.put("A", 2);
 ```
 
-Nhưng chỉ nên cho phép khóa null nếu **nghiệp vụ thực sự xem null là một khóa hợp lệ**. Dù comparator cho phép null, các phương thức của map và các lớp bao/đoạn xử lý khác vẫn phải được đánh giá theo contract riêng.
+However, allow null keys only if **business logic genuinely considers null a valid key**. Even if the comparator permits null, map methods and surrounding wrappers/processing code must still be evaluated under their own contracts.
 
-## 12. Comparator.comparingInt, null và giá trị primitive
+## 12. Comparator.comparingInt, null, and primitive values
 
-`Comparator.comparingInt(ToIntFunction<T>)` rất tiện khi khóa kiểu primitive `int`. Nhưng nếu thuộc tính ban đầu là `Integer` nullable và bị autounboxing thành `int`, việc lấy khóa null sẽ gây `NullPointerException`.
+`Comparator.comparingInt(ToIntFunction<T>)` is convenient when keys are primitive `int`. Yet if the underlying property is a nullable `Integer` and gets auto-unboxed to `int`, extracting a null key throws `NullPointerException`.
 
-Mẫu có rủi ro:
+Risky pattern:
 
 ```java
-// Đoạn minh họa; age() trả Integer có thể null.
+// Illustrative snippet; age() returns a nullable Integer.
 Comparator<Person> byAge =
-    Comparator.comparingInt(p -> p.age()); // null -> NPE do unboxing
+    Comparator.comparingInt(p -> p.age()); // null -> NPE via unboxing
 ```
 
-Nếu tuổi có thể null và cần giữ bản ghi:
+If age can be null and records must be kept:
 
 ```java
-// Mã minh họa đúng cho Person không null, age nullable.
+// Correct illustrative code for non-null Person, nullable age.
 Comparator<Person> byAge = Comparator.comparing(
     Person::age,
     Comparator.nullsLast(Comparator.<Integer>naturalOrder())
 );
 ```
 
-Lúc này khóa giữ kiểu `Integer` nên comparator null-safe có thể phân biệt null. Cũng có thể thêm lớp `Comparator.nullsLast(...)` **bên ngoài** nếu bản thân `Person` trong list cũng có thể null.
+Now the key stays typed as `Integer`, allowing the null-safe comparator to handle null. You can also wrap `Comparator.nullsLast(...)` **on the outside** if `Person` objects themselves in the list may be null.
 
-**Không dùng giá trị sentinel tùy ý** (như `Integer.MAX_VALUE` hoặc `-1`) để thay cho null nếu giá trị đó có thể là một dữ liệu nghiệp vụ hợp lệ. Điều này làm thay đổi thứ tự và có thể làm mất phân biệt giữa “thiếu dữ liệu” với “giá trị thật”.
+**Do not use arbitrary sentinel values** (such as `Integer.MAX_VALUE` or `-1`) as placeholders for null if that value could be valid business data. Doing so alters ordering and blurs the distinction between "missing data" and "real value".
 
-### 12.1. Không viết Comparator bằng phép trừ tùy tiện
+### 12.1. Do not write Comparators using arbitrary subtraction
 
-Mẫu so sánh số sai:
+Faulty numeric comparison pattern:
 
 ```java
-// Minh họa sai: có thể overflow khi các số cách nhau quá lớn.
+// Wrong illustration: can overflow when numbers are far apart.
 Comparator<Integer> unsafe = (a, b) -> a - b;
 ```
 
-Dùng `Integer.compare(a, b)`, `Comparator.naturalOrder()` hoặc `Comparator.comparingInt(...)` theo kiểu dữ liệu thực tế. Nếu có null, gói comparator thích hợp bằng `nullsFirst`/`nullsLast`; phép trừ tự viết vừa không xử lý null vừa có rủi ro tràn.
+Use `Integer.compare(a, b)`, `Comparator.naturalOrder()`, or `Comparator.comparingInt(...)` matching the actual data type. If nulls exist, wrap an appropriate comparator with `nullsFirst`/`nullsLast`; manual subtraction neither handles null nor avoids overflow risk.
 
-## 13. thenComparing và quy tắc ưu tiên khi khóa null
+## 13. thenComparing and priority rules with null keys
 
-Thứ tự trong comparator nhiều tiêu chí là thứ tự **ưu tiên từ trái sang phải**:
+Priority in a multi-criteria comparator is **left-to-right**:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Comparator<Employee> cmp =
     Comparator.comparing(
         Employee::department,
@@ -762,161 +762,161 @@ Comparator<Employee> cmp =
     ).thenComparingInt(Employee::id);
 ```
 
-Quy tắc này:
+This rule:
 
-1. Sắp theo department, null department cuối.
-2. **Chỉ khi department ngang nhau**, so theo name, null name cuối trong nhóm department đó.
-3. **Chỉ khi cả hai khóa ngang nhau**, so ID tăng dần.
+1. Sorts by department, null department last.
+2. **Only when departments tie**, compares by name, null name last within that department group.
+3. **Only when both keys tie**, compares by ID ascending.
 
-Nói cách khác, null name không nhất thiết nằm ở **cuối toàn bộ danh sách** nếu department vẫn là khóa ưu tiên cao nhất. Nếu mong muốn “mọi record thiếu name đều ở cuối bất kể department”, phải đưa phép so sánh **thiếu name hay không** lên làm tiêu chí đầu tiên, rồi mới sắp các trường khác.
+In other words, a null name will not necessarily appear at the **end of the entire list** if department remains the highest-priority key. If the intent is "all records missing a name go at the very end regardless of department", you must promote the **is-name-missing** comparison to the first criterion, and sort other fields afterward.
 
-**Đừng dùng `thenComparing` để chữa lỗi null ở tiêu chí đầu.** Nếu comparator đầu tiên ném NPE trước khi trả kết quả, tiêu chí sau không có cơ hội chạy. Cần bảo đảm **mỗi tiêu chí nullable** có comparator phù hợp ngay tại tầng của nó.
+**Do not use `thenComparing` to patch over null failures in the first criterion.** If the first comparator throws NPE before returning a result, subsequent criteria never get a chance to run. Ensure **every nullable criterion** has a suitable comparator at its own level.
 
-### 13.1. Thứ tự rỗng, null và lỗi có thể cần tách riêng
+### 13.1. Empty, null, and error ordering may need separation
 
-Khi nghiệp vụ cần thứ tự cụ thể như:
+When business rules require a specific order like:
 
 ```text
 valid values -> blank strings -> null -> invalid records
 ```
 
-thì `nullsLast` một mình không đủ. Bạn phải định nghĩa một **phân loại có ý nghĩa** (ví dụ trạng thái dữ liệu), sau đó so sánh trạng thái và giá trị trong mỗi nhóm. Chính sách này nên được kiểm thử bằng những ví dụ biên thay vì dựa vào vị trí null như một mẹo.
+`nullsLast` alone is insufficient. You must define a **meaningful classification** (such as data status), and then compare status and values within each group. This policy should be tested with boundary examples rather than relying on null placement as a trick.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-### Lỗi 1 — dùng naturalOrder() trực tiếp với danh sách có null
+### Mistake 1 — using naturalOrder() directly on a list containing null
 
-`Comparator.naturalOrder()` không chấp nhận null. Nếu nghiệp vụ cần giữ null, gói bằng `Comparator.nullsFirst/Last`. Nếu null là dữ liệu lỗi, validate rồi từ chối thay vì cố sort.
+`Comparator.naturalOrder()` does not accept null. If business rules require retaining null, wrap with `Comparator.nullsFirst/Last`. If null is invalid data, validate and reject instead of trying to sort.
 
-### Lỗi 2 — dùng nullsLast ở tầng object khi chỉ khóa bị null
+### Mistake 2 — using nullsLast at the object layer when only the key is null
 
-`Comparator.nullsLast(Comparator.comparing(Person::name))` bảo vệ **Person null**, nhưng nếu Person non-null mà `name() == null`, comparator key vẫn có thể ném NPE. Đặt `nullsLast` ở **key comparator** cho trường hợp khóa nullable.
+`Comparator.nullsLast(Comparator.comparing(Person::name))` protects against a **null Person**, yet if Person is non-null and `name() == null`, the key comparator can still throw NPE. Put `nullsLast` on the **key comparator** for nullable keys.
 
-### Lỗi 3 — chỉ bảo vệ khóa khi bản thân phần tử có thể null
+### Mistake 3 — protecting only the key when the element itself may be null
 
-`Comparator.comparing(Person::name, nullsLast(...))` không xử lý object Person null. Nếu danh sách cho phép null Person, cần thêm lớp bao ngoài.
+`Comparator.comparing(Person::name, nullsLast(...))` does not handle a null Person object. If the list allows null Persons, an outer wrapper is also needed.
 
-### Lỗi 4 — gọi reversed() ở ngoài làm đổi cả chính sách null
+### Mistake 4 — calling reversed() on the outside and changing the null policy
 
-`nullsLast(naturalOrder()).reversed()` đưa null lên đầu. Nếu muốn non-null giảm dần mà null vẫn cuối, dùng `nullsLast(reverseOrder())`.
+`nullsLast(naturalOrder()).reversed()` puts null first. If you want non-null descending while keeping null last, use `nullsLast(reverseOrder())`.
 
-### Lỗi 5 — truyền null làm comparator con rồi tưởng đó là natural order
+### Mistake 5 — passing null as the inner comparator and thinking it means natural order
 
-`nullsFirst(null)` coi **mọi non-null là ngang nhau**; nó không sắp chúng theo bảng chữ cái. Với TreeSet/TreeMap, đây là rủi ro mất các phần tử/khóa được xem là trùng.
+`nullsFirst(null)` treats **all non-null values as equal**; it does not sort them alphabetically. In TreeSet/TreeMap, this risks losing elements/keys treated as duplicates.
 
-### Lỗi 6 — lọc null âm thầm khi nghiệp vụ cần phát hiện lỗi
+### Mistake 6 — silently filtering nulls when business logic needs error detection
 
-`filter(Objects::nonNull)` làm mất phần tử. Chỉ dùng nếu việc loại bỏ hợp lệ; nếu null vi phạm contract dữ liệu, phải báo lỗi.
+`filter(Objects::nonNull)` discards elements. Use it only when dropping them is valid; if null violates the data contract, report an error.
 
-### Lỗi 7 — nghĩ blank string cũng được nullsLast xử lý như null
+### Mistake 7 — assuming blank strings are handled like null by nullsLast
 
-`""`, `"  "` và `null` là ba trạng thái khác nhau. Muốn quy về một trạng thái hoặc sắp theo mức ưu tiên, phải định nghĩa chính sách chuẩn hóa cụ thể.
+`""`, `"  "`, and `null` are three distinct states. To collapse them into one state or order them by priority, define an explicit normalization policy.
 
-### Lỗi 8 — dùng comparingInt với trường Integer nullable
+### Mistake 8 — using comparingInt on a nullable Integer field
 
-Unboxing `null` gây NPE. Với khóa nullable, dùng `comparing(extractor, nullsLast(Comparator.naturalOrder()))` và giữ kiểu boxed.
+Unboxing `null` throws NPE. For nullable keys, use `comparing(extractor, nullsLast(Comparator.naturalOrder()))` and keep the boxed type.
 
-### Lỗi 9 — tưởng comparator trả 0 nghĩa là equals() phải true
+### Mistake 9 — assuming comparator returning 0 means equals() must be true
 
-Comparator trả 0 nghĩa “ngang nhau theo ordering”. Với `TreeSet`/`TreeMap`, nó còn ảnh hưởng tính duy nhất của phần tử/khóa. Cần cân nhắc tính nhất quán với `equals`.
+Comparator returning 0 means "equal in ordering". In `TreeSet`/`TreeMap`, it also governs element/key uniqueness. Consider consistency with `equals`.
 
-### Lỗi 10 — viết comparator bằng a - b
+### Mistake 10 — writing a comparator with a - b
 
-Dễ overflow, có thể vi phạm contract và sai sort. Dùng `Integer.compare` hoặc comparator dựng sẵn, bổ sung null policy riêng.
+Prone to overflow, contract violation, and mis-sorting. Use `Integer.compare` or built-in comparators, plus a separate null policy.
 
-### Lỗi 11 — dùng List.of(null) rồi chờ comparator xử lý
+### Mistake 11 — using List.of(null) and expecting the comparator to handle it
 
-`List.of(...)` không chấp nhận null. Comparator không thể bảo vệ lỗi xảy ra **trước khi sort**. Dùng cấu trúc dữ liệu và validation phù hợp với yêu cầu thực tế.
+`List.of(...)` rejects null. A comparator cannot protect against errors occurring **before sorting**. Use data structures and validation suited to the actual requirements.
 
-### Lỗi 12 — sort trên list không chỉnh sửa được
+### Mistake 12 — sorting an unmodifiable list
 
-`List.sort` yêu cầu list hỗ trợ việc cập nhật các vị trí khi sắp xếp. Nếu source là danh sách không chỉnh sửa được, tạo `new ArrayList<>(source)` rồi sort, hoặc dùng `stream().sorted(comparator).collect(...)`.
+`List.sort` requires the list to support positional updates during sorting. If the source is unmodifiable, create `new ArrayList<>(source)` and sort it, or use `stream().sorted(comparator).collect(...)`.
 
-### Lỗi 13 — kỳ vọng nullsLast tự xử lý lỗi trong key extractor
+### Mistake 13 — expecting nullsLast to handle bugs inside the key extractor
 
-Comparator wrapper xử lý các giá trị null được đưa vào đúng tầng. Nếu `extractor` tự ném exception, truy cập object khác null sai, hoặc thực hiện side effect, `nullsLast` không tự bắt/sửa lỗi đó.
+The comparator wrapper handles null values supplied at the right layer. If `extractor` itself throws an exception, mis-accesses non-null objects, or performs side effects, `nullsLast` will not catch or fix those bugs.
 
-### Lỗi 14 — không kiểm thử tính bắc cầu và thế hòa
+### Mistake 14 — not testing transitivity and ties
 
-Một comparator có nhiều nhánh if không đối xứng hoặc khác quy tắc với null có thể vi phạm contract. Ưu tiên factory methods chuẩn và kiểm thử với các bộ ba giá trị, null, và các key bằng nhau.
+A comparator with multiple asymmetric `if` branches or inconsistent null rules can violate the contract. Prefer standard factory methods and test with value triples, nulls, and equal keys.
 
-### Lỗi 15 — kỳ vọng sort ổn định cứu thứ tự nghiệp vụ còn thiếu
+### Mistake 15 — expecting stable sort to rescue missing business ordering
 
-Stable sort chỉ giữ thứ tự tương đối khi comparator trả 0. Nếu cần thứ tự cụ thể cho mỗi record, thêm tiêu chí phụ `thenComparing` thích hợp.
+Stable sort only preserves relative order when the comparator returns 0. If a specific order is required for each record, add an appropriate `thenComparing` secondary criterion.
 
-## 15. Checklist thiết kế chính sách null
+## 15. Null policy design checklist
 
-Trước khi triển khai chức năng sắp xếp:
+Before implementing sorting:
 
-1. Null là trạng thái hợp lệ hay lỗi dữ liệu phải chặn?
-2. Cần **giữ**, **bỏ**, **ưu tiên đầu**, hay **ưu tiên cuối** các phần tử thiếu dữ liệu?
-3. Null xuất hiện ở **cả object**, ở **khóa sắp xếp**, hay cả hai?
-4. Comparator của từng trường non-null là natural order, reverse order, case-insensitive hay thứ tự theo locale?
-5. Khi đổi từ tăng sang giảm, null **vẫn ở cuối** hay đảo cùng các giá trị khác?
-6. Có tiêu chí phụ khi các khóa bằng nhau để tạo thứ tự xác định không?
-7. Có dùng comparator trong `List.sort` hay trong `TreeSet`/`TreeMap`, nơi `compare()==0` ảnh hưởng tính duy nhất?
-8. Có dữ liệu rỗng/blank/sentinel cần chính sách riêng không?
-9. Có nguy cơ unboxing khóa nullable hoặc overflow từ comparator số tự viết không?
-10. Có kiểm thử input rỗng, toàn null, một null, nhiều null, hai khóa bằng nhau, và các trường hợp đảo chiều không?
-11. Nếu sắp xếp từ Stream, có đang bảo toàn hoặc cố ý từ bỏ encounter order không?
-12. Chính sách này đã được thể hiện trong tên comparator hoặc mô tả API đủ rõ cho người dùng chưa?
+1. Is null a valid state or a data error to reject?
+2. Should missing-data items be **kept**, **omitted**, **placed first**, or **placed last**?
+3. Does null appear at the **object level**, the **sort key level**, or both?
+4. Is the non-null field comparator natural order, reverse order, case-insensitive, or locale-aware?
+5. When switching from ascending to descending, should null **stay last** or reverse along with other values?
+6. Is there a secondary criterion for tied keys to produce deterministic ordering?
+7. Is the comparator used in `List.sort` or in `TreeSet`/`TreeMap`, where `compare()==0` affects uniqueness?
+8. Are there empty/blank/sentinel values requiring separate rules?
+9. Is there any risk of unboxing nullable keys or overflow from hand-written numeric comparators?
+10. Have you tested empty input, all nulls, one null, multiple nulls, two equal keys, and reversal cases?
+11. If sorting from a Stream, are you preserving or intentionally discarding encounter order?
+12. Is this policy reflected clearly enough in the comparator name or API documentation for callers?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** `Comparator.nullsFirst(Comparator.naturalOrder())` xử lý `[3, null, 1]` thế nào?
+**Q1.** How does `Comparator.nullsFirst(Comparator.naturalOrder())` process `[3, null, 1]`?
 
-**Đáp án:** `[null, 1, 3]`. Null được coi là nhỏ hơn mọi số non-null.
+**Answer:** `[null, 1, 3]`. Null is treated as less than every non-null number.
 
-**Câu 2.** `Comparator.nullsLast(Comparator.naturalOrder())` xử lý dãy trên thế nào?
+**Q2.** How does `Comparator.nullsLast(Comparator.naturalOrder())` process the sequence above?
 
-**Đáp án:** `[1, 3, null]`. Null được coi là lớn hơn mọi số non-null.
+**Answer:** `[1, 3, null]`. Null is treated as greater than every non-null number.
 
-**Câu 3.** Hai null được so sánh bằng `nullsLast(...)` trả giá trị nào?
+**Q3.** What does comparing two nulls with `nullsLast(...)` return?
 
-**Đáp án:** Trả `0`, tức hai giá trị null ngang nhau theo thứ tự.
+**Answer:** Returns `0`, meaning two null values are equal in order.
 
-**Câu 4.** `Comparator.nullsFirst(null)` có sắp `"An"` trước `"Zoe"` theo alphabet không?
+**Q4.** Does `Comparator.nullsFirst(null)` sort `"An"` before `"Zoe"` alphabetically?
 
-**Đáp án:** Không. Mọi giá trị **non-null** đều được comparator đó coi là ngang nhau (trả 0).
+**Answer:** No. All **non-null** values are treated as equal by that comparator (returning 0).
 
-**Câu 5.** `Comparator.comparing(Person::name, nullsLast(...))` có đủ an toàn khi danh sách chứa **Person null** không?
+**Q5.** Is `Comparator.comparing(Person::name, nullsLast(...))` safe enough when the list contains a **null Person**?
 
-**Đáp án:** Không. Nó bảo vệ khóa name null, không bảo vệ object Person null. Cần lớp `Comparator.nullsFirst/Last(...)` bên ngoài.
+**Answer:** No. It protects against a null name key, not a null Person object. An outer `Comparator.nullsFirst/Last(...)` layer is required.
 
-**Câu 6.** Muốn sắp số giảm dần nhưng null vẫn cuối, chọn `nullsLast(reverseOrder())` hay `nullsLast(naturalOrder()).reversed()`?
+**Q6.** To sort numbers descending while keeping null last, choose `nullsLast(reverseOrder())` or `nullsLast(naturalOrder()).reversed()`?
 
-**Đáp án:** Chọn `nullsLast(reverseOrder())`. Dạng `reversed()` ngoài đảo cả vị trí null.
+**Answer:** Choose `nullsLast(reverseOrder())`. The outer `reversed()` form reverses null placement too.
 
-**Câu 7.** Vì sao `TreeSet` có thể chỉ giữ một chuỗi non-null khi dùng `nullsFirst(null)`?
+**Q7.** Why might a `TreeSet` keep only one non-null string when using `nullsFirst(null)`?
 
-**Đáp án:** Vì comparator trả 0 cho mọi cặp chuỗi non-null, nên TreeSet xem chúng là trùng khóa thứ tự.
+**Answer:** Because the comparator returns 0 for every pair of non-null strings, so TreeSet treats them as duplicate ordering keys.
 
-**Câu 8.** Một object có `Integer age == null`; có nên dùng `comparingInt(Person::age)`?
+**Q8.** An object has `Integer age == null`; should you use `comparingInt(Person::age)`?
 
-**Đáp án:** Không, nếu age nullable. Autounboxing có thể ném NPE; nên dùng `comparing(Person::age, nullsLast(naturalOrder()))`.
+**Answer:** No, if age is nullable. Auto-unboxing can throw NPE; use `comparing(Person::age, nullsLast(naturalOrder()))`.
 
-**Câu 9.** `filter(Objects::nonNull)` và `nullsLast(...)` có cùng ý nghĩa không?
+**Q9.** Do `filter(Objects::nonNull)` and `nullsLast(...)` mean the same thing?
 
-**Đáp án:** Không. `filter` loại phần tử null khỏi kết quả; `nullsLast` giữ lại nhưng đặt cuối.
+**Answer:** No. `filter` removes null elements from the result; `nullsLast` keeps them and puts them at the end.
 
-**Câu 10.** `List.sort` có giữ thứ tự tương đối của hai phần tử khi comparator trả 0 không?
+**Q10.** Does `List.sort` preserve the relative order of two elements when the comparator returns 0?
 
-**Đáp án:** Có, `List.sort` là phép sort stable. Tuy nhiên nếu cần thứ tự nghiệp vụ cho hai phần tử, nên dùng `thenComparing`.
+**Answer:** Yes, `List.sort` is a stable sort. However, if a business order is needed for those two elements, use `thenComparing`.
 
-**Câu 11.** Nếu source là `List.of("A", "B")`, có thể sort trực tiếp bằng `list.sort(cmp)` không?
+**Q11.** If the source is `List.of("A", "B")`, can you sort directly with `list.sort(cmp)`?
 
-**Đáp án:** `List.of` trả danh sách không chỉnh sửa được; sort có thể ném `UnsupportedOperationException`. Tạo `new ArrayList<>(list)` trước nếu cần sửa thứ tự.
+**Answer:** `List.of` returns an unmodifiable list; sorting it throws `UnsupportedOperationException`. Create `new ArrayList<>(list)` first if you need to reorder it.
 
-**Câu 12.** Chính sách null nên nằm trong comparator hay validation?
+**Q12.** Should the null policy live in the comparator or in validation?
 
-**Đáp án:** Tùy yêu cầu. Nếu null hợp lệ và cần vị trí hiển thị, dùng comparator. Nếu null vi phạm dữ liệu đầu vào, dùng validation; comparator không thay thế quy tắc hợp lệ của dữ liệu.
+**Answer:** It depends on requirements. If null is valid and needs a display position, use the comparator. If null violates input data rules, use validation; a comparator does not replace data validity rules.
 
-## 17. Tham khảo tài liệu Java hiện hành
+## 17. Current Java documentation references
 
-- [Oracle Java SE 25 — Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html): contract `compare`, `nullsFirst`, `nullsLast`, `naturalOrder`, `reverseOrder`, `comparing`, `thenComparing` và `reversed`.
-- [Oracle Java SE 25 — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List.sort`, tính ổn định của sắp xếp và các thao tác cập nhật danh sách.
-- [Oracle Java SE 25 — Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `sorted(Comparator)`, lazy pipeline và bảo đảm thứ tự cho ordered stream.
-- [Oracle Java SE 25 — TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): ngữ nghĩa uniqueness theo ordering và yêu cầu tương thích với `equals`.
-- [Oracle Java SE 25 — TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html): comparator và khả năng xử lý khóa null khi comparator cho phép.
+- [Oracle Java SE 25 — Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html): `compare` contract, `nullsFirst`, `nullsLast`, `naturalOrder`, `reverseOrder`, `comparing`, `thenComparing`, and `reversed`.
+- [Oracle Java SE 25 — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List.sort`, sort stability, and list mutation operations.
+- [Oracle Java SE 25 — Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `sorted(Comparator)`, lazy pipelines, and ordering guarantees for ordered streams.
+- [Oracle Java SE 25 — TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): ordering-based uniqueness semantics and consistency requirements with `equals`.
+- [Oracle Java SE 25 — TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html): comparators and support for null keys when permitted by the comparator.
 
-**Ghi nhớ:** `nullsFirst`/`nullsLast` chỉ định rõ **vị trí null** trong thứ tự, còn comparator con quy định **thứ tự non-null**. Đặt wrapper đúng tầng (đối tượng hay khóa), cẩn thận khi `reversed()`, không dùng `nullsFirst(null)` nhầm với natural order, và luôn chọn chính sách null dựa trên nghiệp vụ trước khi sort.
+**Takeaway:** `nullsFirst`/`nullsLast` explicitly specifies **null placement** in the ordering, while the inner comparator governs **non-null order**. Place the wrapper at the right layer (object or key), be careful with `reversed()`, never confuse `nullsFirst(null)` with natural order, and always choose a null policy based on business rules before sorting.

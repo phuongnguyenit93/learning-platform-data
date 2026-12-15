@@ -1,32 +1,32 @@
-# Ngoại lệ JDBC: SQLIntegrityConstraintViolationException và lỗi dữ liệu
+# JDBC Exceptions: SQLIntegrityConstraintViolationException and Data Errors
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Java ghi dữ liệu bằng JDBC, **một câu lệnh SQL hợp lệ về cú pháp** vẫn có thể bị database từ chối vì nội dung không thỏa các ràng buộc của bảng: trùng khóa duy nhất, tham chiếu đến bản ghi cha không tồn tại, để trống trường bắt buộc hoặc vi phạm `CHECK`. JDBC diễn đạt một số lỗi này bằng `java.sql.SQLIntegrityConstraintViolationException`, thuộc nhóm `SQLException` **không phải lỗi tạm thời có thể tự hết khi retry y nguyên**.
+When a Java application writes data via JDBC, **a syntactically valid SQL statement** can still be rejected by the database because its contents violate table constraints: duplicate unique key, referencing a nonexistent parent record, leaving a required field empty, or violating a `CHECK`. JDBC expresses several of these errors via `java.sql.SQLIntegrityConstraintViolationException`, belonging to the `SQLException` group that is **not a temporary error that clears by retrying the exact same operation**.
 
-Tuy nhiên, **vi phạm ràng buộc dữ liệu** không đồng nghĩa mọi **lỗi dữ liệu**. Những trường hợp như số vượt phạm vi, chuyển đổi kiểu không hợp lệ, phép chia cho 0 hoặc ngày tháng không hợp lệ có thể thuộc `SQLDataException`. Việc phân biệt giúp ứng dụng chọn đúng cách phản hồi: sửa input/kiểm tra xung đột, rollback transaction, hay xử lý một lỗi vận hành khác.
+However, an **integrity constraint violation** does not equal every **data error**. Cases such as numeric out-of-range, invalid type conversion, division by zero, or invalid dates may belong to `SQLDataException`. Distinguishing them helps the application choose the right response: fix the input/check for conflict, roll back the transaction, or handle a different operational error.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu `SQLIntegrityConstraintViolationException`, quan hệ kế thừa từ `SQLNonTransientException` và ý nghĩa **SQLState class `23`** theo Javadoc Java SE 26.
-2. Phân biệt các constraints `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `NOT NULL` và `CHECK`; hiểu vì sao cùng một input có thể bị từ chối ở database dù đã qua validation của API.
-3. So sánh `SQLIntegrityConstraintViolationException` (**class `23`**) với `SQLDataException` (**class `22`**), `SQLTransactionRollbackException` (**class `40`**) và `SQLSyntaxErrorException` (**class `42`**).
-4. Dùng `SQLException.getSQLState()`, `getErrorCode()`, `getNextException()`, `getCause()` để phân loại lỗi an toàn, kể cả SQLState `null` và khi driver không trả đúng subclass mong đợi.
-5. Hiểu **vendor-specific SQLState/error codes**: các mã như `23505`, `23503`, `23502` và `23514` là ví dụ cụ thể theo PostgreSQL, **không** được coi là mã toàn cục của mọi JDBC driver.
-6. Thiết kế cách rollback/commit, không retry y nguyên sau constraint violation; phân biệt lỗi có thể retry **toàn bộ transaction** trong điều kiện được xác định.
-7. Bảo vệ dữ liệu cá nhân khi ghi log SQLException và trả thông báo nghiệp vụ cho người dùng; không parse chuỗi thông báo lỗi DB bằng từ khóa.
-8. Xử lý đúng `BatchUpdateException`, `getLargeUpdateCounts()`, các phần tử `Statement.EXECUTE_FAILED` và chuỗi ngoại lệ `getNextException()`.
-9. Chạy một ví dụ **Java 17+ độc lập**, kiểm thử 29 điều kiện bằng một JDBC test double có `Connection`, `PreparedStatement`, transaction mock, constraints và các SQLException có SQLState.
-10. Đề xuất ma trận integration tests cần chạy với **driver và cơ sở dữ liệu thực**, không nhầm những gì test double chứng minh với hành vi của DBMS.
+1. Understand `SQLIntegrityConstraintViolationException`, its inheritance from `SQLNonTransientException`, and the meaning of **SQLState class `23`** per Java SE 26 Javadoc.
+2. Distinguish `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `NOT NULL`, and `CHECK` constraints; understand why the same input can be rejected by the database even after passing API validation.
+3. Compare `SQLIntegrityConstraintViolationException` (**class `23`**) with `SQLDataException` (**class `22`**), `SQLTransactionRollbackException` (**class `40`**), and `SQLSyntaxErrorException` (**class `42`**).
+4. Use `SQLException.getSQLState()`, `getErrorCode()`, `getNextException()`, and `getCause()` to classify errors safely, including when SQLState is `null` and when a driver does not return the expected subclass.
+5. Understand **vendor-specific SQLState/error codes**: codes like `23505`, `23503`, `23502`, and `23514` are PostgreSQL-specific examples, **not** universal codes for every JDBC driver.
+6. Design rollback/commit handling, avoiding retrying the exact same statement after a constraint violation; distinguish errors where the **entire transaction** can be retried under defined conditions.
+7. Protect personal data when logging SQLExceptions and returning business messages to users; do not parse DB error message strings by keywords.
+8. Properly handle `BatchUpdateException`, `getLargeUpdateCounts()`, `Statement.EXECUTE_FAILED` elements, and the `getNextException()` chain.
+9. Run a standalone **Java 17+** example testing 29 conditions with a JDBC test double featuring `Connection`, `PreparedStatement`, a transaction mock, constraints, and SQLExceptions with SQLStates.
+10. Propose an integration test matrix to run against a **real driver and database**, without confusing what a test double proves with real DBMS behavior.
 
-**Special Note:** Bài chỉ dùng kiến thức còn hiệu lực trong Java SE/JDBC hiện hành (tham khảo Java SE 26), không dựa trên API đã bị loại bỏ hay các cách bắt lỗi chỉ mang tính lịch sử. Mọi đoạn code không độc lập hoặc không dùng database thật đều được chú thích rõ.
+**Special Note:** This lesson uses only knowledge still valid in current Java SE/JDBC (referencing Java SE 26), without relying on deprecated APIs or historical-only error-handling patterns. Any code snippet that is not standalone or does not use a real database is clearly noted.
 
-## 1. Điều gì xảy ra khi database bác bỏ một thao tác dữ liệu?
+## 1. What Happens When the Database Rejects a Data Operation?
 
-Giả sử một ứng dụng lưu đơn hàng vào bảng:
+Suppose an application saves orders into tables:
 
 ```sql
--- DDL có tính minh họa, cần điều chỉnh theo DBMS.
+-- Illustrative DDL, adjust for your DBMS.
 CREATE TABLE customers (
     id BIGINT PRIMARY KEY
 );
@@ -42,9 +42,9 @@ CREATE TABLE orders (
 );
 ```
 
-DDL trên minh họa những ràng buộc phổ biến. Cú pháp constraint/identity/kiểu dữ liệu hoặc cách DB phát hiện lỗi có thể khác giữa các DBMS.
+The DDL above illustrates common constraints. Constraint/identity/data type syntax or how the DB detects errors can vary across DBMSs.
 
-Khi chạy:
+When running:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -57,79 +57,79 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-đây là **snippet tích hợp** cần `connection` thật và các biến dữ liệu hợp lệ, JDBC driver và database. Nếu email đã tồn tại, customer không tồn tại hoặc units không thỏa `CHECK`, DB có thể từ chối lệnh và JDBC driver ném `SQLException`. Một driver tuân theo mapping JDBC có thể dùng `SQLIntegrityConstraintViolationException`.
+this is an **integration snippet** requiring a real `connection`, valid data variables, a JDBC driver, and a database. If the email already exists, the customer does not exist, or units fails `CHECK`, the DB can reject the command and the JDBC driver throws an `SQLException`. A driver following JDBC mapping may use `SQLIntegrityConstraintViolationException`.
 
-**Điểm cốt lõi:** cú pháp SQL có thể hoàn toàn đúng; vấn đề nằm ở **tính toàn vẹn của dữ liệu trong database**, không phải parser SQL.
+**Core point:** the SQL syntax can be completely valid; the problem lies in **data integrity in the database**, not the SQL parser.
 
-### 1.1. Ràng buộc do database kiểm tra
+### 1.1. Constraints Checked by the Database
 
-- **`PRIMARY KEY`:** định danh bản ghi không được trùng (và không được NULL theo quy tắc khóa chính).
-- **`UNIQUE`:** tập cột được khai báo duy nhất; chi tiết `NULL` và unique semantics tùy DBMS/schema.
-- **`FOREIGN KEY`:** khóa tham chiếu phải đáp ứng tính toàn vẹn quan hệ.
-- **`NOT NULL`:** một cột bắt buộc có giá trị không NULL.
-- **`CHECK`:** giá trị/hàng phải thỏa biểu thức kiểm tra; quy tắc khi biểu thức trả UNKNOWN/NULL tùy semantics SQL.
-- **Các ràng buộc đặc thù DBMS:** chẳng hạn exclusion constraint hoặc ràng buộc do database hỗ trợ khác.
+- **`PRIMARY KEY`:** uniquely identifies a record without duplicates (and cannot be NULL per primary key rules).
+- **`UNIQUE`:** declared set of columns must be unique; `NULL` and uniqueness semantics depend on the DBMS/schema.
+- **`FOREIGN KEY`:** the referencing key must satisfy relational integrity.
+- **`NOT NULL`:** a column must have a non-NULL value.
+- **`CHECK`:** the value/row must satisfy a check expression; rules when the expression evaluates to UNKNOWN/NULL depend on SQL semantics.
+- **DBMS-specific constraints:** such as exclusion constraints or other database-supported constraints.
 
-Không nên tin rằng chỉ kiểm tra `email != null` trong Java là đủ: database là điểm kiểm soát **cuối cùng** đối với những ràng buộc đã khai báo. Các request đồng thời có thể vượt qua bước kiểm tra trước ở tầng ứng dụng, nhưng một trong các transaction vẫn sẽ bị unique constraint từ chối.
+Do not assume that checking `email != null` in Java is enough: the database is the **final** point of enforcement for declared constraints. Concurrent requests can pass an application-tier pre-check, yet one of the transactions will still be rejected by a unique constraint.
 
-### 1.2. Không coi mọi thất bại khi INSERT là constraint violation
+### 1.2. Do Not Treat Every INSERT Failure as a Constraint Violation
 
-Một lệnh INSERT có thể thất bại vì:
+An INSERT statement can fail because of:
 
-- SQL sai cú pháp hoặc tên cột không tồn tại (`SQLSyntaxErrorException` hoặc mã vendor tương ứng).
-- Kết nối bị hỏng (`SQLTransientConnectionException`, `SQLNonTransientConnectionException` hoặc các lỗi khác).
-- Dữ liệu không thể chuyển đổi sang SQL type (`SQLDataException`).
-- Deadlock/serialization failure (`SQLTransactionRollbackException` hoặc mã tương ứng).
-- Hết thời gian chờ, không đủ quyền hoặc resource exhaustion.
-- Batch bị lỗi tại một phần tử (`BatchUpdateException`).
+- Invalid SQL syntax or nonexistent column name (`SQLSyntaxErrorException` or corresponding vendor code).
+- Broken connection (`SQLTransientConnectionException`, `SQLNonTransientConnectionException`, or other errors).
+- Data cannot be converted to the SQL type (`SQLDataException`).
+- Deadlock/serialization failure (`SQLTransactionRollbackException` or corresponding code).
+- Timeout, insufficient privileges, or resource exhaustion.
+- Batch failure on an element (`BatchUpdateException`).
 
-Không thể bắt tất cả `SQLException` rồi trả “email đã tồn tại”. Điều đó làm mất thông tin lỗi thật, che sự cố database và dễ đưa người dùng vào đường xử lý sai.
+You cannot catch every `SQLException` and return “email already exists”. Doing so loses the real error information, hides database incidents, and easily sends users down the wrong handling path.
 
-## 2. Phân cấp ngoại lệ JDBC hiện đại
+## 2. Modern JDBC Exception Hierarchy
 
-Javadoc Java SE 26 khai báo:
+Java SE 26 Javadoc declares:
 
 ```text
 java.lang.Exception
 └── java.sql.SQLException
     ├── java.sql.SQLNonTransientException
-    │   ├── SQLIntegrityConstraintViolationException  <-- lỗi constraint
-    │   ├── SQLDataException                          <-- lỗi dữ liệu/chuyển đổi
-    │   ├── SQLSyntaxErrorException                   <-- cú pháp/quy tắc truy cập
-    │   └── ... các subclass không tạm thời khác
+    │   ├── SQLIntegrityConstraintViolationException  <-- constraint error
+    │   ├── SQLDataException                          <-- data/conversion error
+    │   ├── SQLSyntaxErrorException                   <-- syntax/access rule
+    │   └── ... other non-transient subclasses
     ├── java.sql.SQLTransientException
     │   ├── SQLTransactionRollbackException          <-- transaction rollback
-    │   └── ... các subclass tạm thời khác
-    ├── java.sql.BatchUpdateException                 <-- lỗi batch
+    │   └── ... other transient subclasses
+    ├── java.sql.BatchUpdateException                 <-- batch error
     ├── java.sql.SQLRecoverableException
-    └── java.sql.SQLWarning (cảnh báo)
+    └── java.sql.SQLWarning (warning)
 ```
 
-Sơ đồ chỉ giữ các nhánh liên quan; dấu `...` không đại diện cho code phải import hoặc class có tên như vậy.
+The diagram keeps only relevant branches; `...` does not represent code to import or actual class names.
 
 ### 2.1. `SQLIntegrityConstraintViolationException`
 
-`SQLIntegrityConstraintViolationException extends SQLNonTransientException`. Javadoc nói subclass này được ném khi SQLState class là `23` **hoặc theo điều kiện do vendor quy định**, báo một integrity constraint như foreign key, primary key hoặc unique key bị vi phạm.
+`SQLIntegrityConstraintViolationException extends SQLNonTransientException`. Javadoc states this subclass is thrown when the SQLState class is `23` **or under vendor-defined conditions**, indicating that an integrity constraint such as foreign key, primary key, or unique key was violated.
 
-Ý nghĩa “non-transient”: **retry cùng thao tác với cùng điều kiện, không sửa nguyên nhân, được kỳ vọng sẽ lại thất bại**. Đây là chỉ dẫn phân loại, không có nghĩa tình trạng business không thể giải quyết: có thể người dùng đổi email, chọn customer hợp lệ hoặc một transaction khác thay đổi dữ liệu, nhưng hành động sửa phải có chủ đích.
+Meaning of “non-transient”: **retrying the same operation under the same conditions, without fixing the cause, is expected to fail again**. This is a classification guideline, not a claim that the business situation is unresolvable: a user may change the email, pick a valid customer, or another transaction may change data, but the corrective action must be intentional.
 
 ### 2.2. `SQLDataException`
 
-`SQLDataException extends SQLNonTransientException`, gắn với SQLState class `22` hoặc điều kiện vendor. Ví dụ: numeric value out of range, format ngày tháng không hợp lệ, chuyển đổi kiểu sai, division by zero, một số lỗi xử lý XML/JSON tùy DB.
+`SQLDataException extends SQLNonTransientException`, associated with SQLState class `22` or vendor conditions. Examples: numeric value out of range, invalid date format, bad type conversion, division by zero, and certain XML/JSON processing errors depending on the DB.
 
-Lỗi dữ liệu không nhất thiết là constraint violation. Một số constraints dùng `CHECK`, nhưng numeric overflow có thể xảy ra **trước khi** hệ thống đánh giá constraint, nên thường nằm ở class `22`.
+A data error is not necessarily a constraint violation. Some constraints use `CHECK`, whereas numeric overflow can happen **before** the system evaluates constraints, so it typically falls into class `22`.
 
 ### 2.3. `SQLTransactionRollbackException`
 
-`SQLTransactionRollbackException extends SQLTransientException`. Javadoc liên hệ với SQLState class `40` hoặc vendor conditions, như deadlock/serialization failure. **Đây không phải lý do tự động retry từng statement**, đặc biệt nếu cả transaction đã bị rollback. Với policy cho phép, phải cân nhắc **retry toàn transaction**, giới hạn lần thử, backoff và tính idempotent.
+`SQLTransactionRollbackException extends SQLTransientException`. Javadoc associates it with SQLState class `40` or vendor conditions, such as deadlock/serialization failure. **This is not a reason to automatically retry individual statements**, especially if the entire transaction was rolled back. When policy permits, consider **retrying the entire transaction**, bounded attempts, backoff, and idempotency.
 
 ### 2.4. `SQLSyntaxErrorException`
 
-`SQLSyntaxErrorException extends SQLNonTransientException`; SQLState class `42` hoặc vendor conditions. Dùng khi SQL sai cú pháp hoặc vi phạm quy tắc truy cập. Sửa câu SQL/schema/permissions, **không** yêu cầu người dùng sửa một field dữ liệu như khi unique violation.
+`SQLSyntaxErrorException extends SQLNonTransientException`; SQLState class `42` or vendor conditions. Used when SQL syntax is invalid or access rules are violated. Fix the SQL/schema/permissions; **do not** ask the user to edit a data field as with a unique violation.
 
-### 2.5. `SQLException` chung vẫn rất quan trọng
+### 2.5. Generic `SQLException` Still Matters Greatly
 
-Driver có thể ném `SQLException` trực tiếp hoặc một subclass vendor-specific thay vì một subclass JDBC chuyên biệt trong mọi trường hợp. Vì thế xử lý robust cần đọc cả:
+A driver may throw `SQLException` directly or a vendor-specific subclass instead of a specialized JDBC subclass in all cases. Therefore, robust handling needs to inspect all of:
 
 ```java
 ex.getSQLState();
@@ -138,174 +138,174 @@ ex.getNextException();
 ex.getCause();
 ```
 
-Không mặc định `instanceof SQLIntegrityConstraintViolationException` bao phủ **100%** constraints trên mọi driver. Cũng không mặc định SQLState luôn có 5 ký tự; `getSQLState()` có thể trả `null`.
+Do not assume `instanceof SQLIntegrityConstraintViolationException` covers **100%** of constraints across every driver. Also do not assume SQLState is always 5 characters; `getSQLState()` can return `null`.
 
-## 3. SQLState: phân loại theo hai ký tự đầu
+## 3. SQLState: Classifying by the First Two Characters
 
-`SQLException.getSQLState()` cung cấp một mã do driver báo, dựa theo SQL standard conventions hoặc X/Open. Khi có mã 5 ký tự theo SQL standard, **hai ký tự đầu** biểu thị error class.
+`SQLException.getSQLState()` provides a driver-reported code based on SQL standard or X/Open conventions. When a 5-character SQL standard code is present, the **first two characters** denote the error class.
 
-| SQLState class | Nhóm lỗi | JDBC class thường liên quan | Chính sách tổng quát |
+| SQLState Class | Error Group | Commonly Related JDBC Class | General Policy |
 | --- | --- | --- | --- |
-| **`23`** | Integrity constraint violation | `SQLIntegrityConstraintViolationException` | Xác định ràng buộc, sửa input/trạng thái domain; rollback |
-| **`22`** | Data exception | `SQLDataException` | Sửa kiểu/giá trị/format hoặc quy tắc xử lý |
-| **`40`** | Transaction rollback | `SQLTransactionRollbackException` | Cân nhắc retry **toàn transaction** khi phù hợp |
-| **`42`** | Syntax error/access rule violation | `SQLSyntaxErrorException` | Sửa SQL/schema/permissions |
-| **`08`** | Connection exception | Các subclass connection exception tùy trường hợp | Chẩn đoán kết nối, timeout và trạng thái giao dịch |
-| **`0A`** | Feature not supported | `SQLFeatureNotSupportedException` | Driver/DB không hỗ trợ feature |
+| **`23`** | Integrity constraint violation | `SQLIntegrityConstraintViolationException` | Identify constraint, fix input/domain state; rollback |
+| **`22`** | Data exception | `SQLDataException` | Fix type/value/format or processing rules |
+| **`40`** | Transaction rollback | `SQLTransactionRollbackException` | Consider retrying the **entire transaction** when appropriate |
+| **`42`** | Syntax error/access rule violation | `SQLSyntaxErrorException` | Fix SQL/schema/permissions |
+| **`08`** | Connection exception | Connection exception subclasses depending on case | Diagnose connection, timeout, and transaction state |
+| **`0A`** | Feature not supported | `SQLFeatureNotSupportedException` | Driver/DB does not support feature |
 
-Bảng dùng để **định hướng phân loại**, không thay contract vendor. Không chỉ dựa vào hai ký tự đầu rồi tự đoán chi tiết constraint. Ví dụ `23` chỉ nói “integrity”, còn muốn biết “trùng email” hay “FK không tồn tại” cần condition code/constraint identifier đáng tin cậy từ vendor.
+This table is for **classification guidance**, not a substitute for vendor contracts. Do not rely solely on the first two characters to guess constraint details. For example, `23` only says “integrity”; distinguishing “duplicate email” from “nonexistent FK” requires a reliable condition code/constraint identifier from the vendor.
 
-### 3.1. SQLState có thể null
+### 3.1. SQLState Can Be Null
 
-`getSQLState()` có thể trả `null`; ví dụ constructor `new SQLException("unknown")` khởi tạo SQLState null. Vì vậy code sau không an toàn:
+`getSQLState()` can return `null`; for instance, the constructor `new SQLException("unknown")` initializes SQLState to null. Therefore, the following code is unsafe:
 
 ```java
-// Sai nếu ex.getSQLState() trả null:
+// Wrong if ex.getSQLState() returns null:
 if (ex.getSQLState().startsWith("23")) {
     // ...
 }
 ```
 
-Dùng:
+Use:
 
 ```java
 String sqlState = ex.getSQLState();
 if (sqlState != null && sqlState.startsWith("23")) {
-    // Nhóm integrity, cần xét driver/schema để xử lý chi tiết.
+    // Integrity group; must inspect driver/schema for detailed handling.
 }
 ```
 
-Đây là snippet tích hợp. Nếu driver không cung cấp SQLState, vẫn phải log và xử lý theo exception type/vendo­r contract, không tự biến thành “validation thành công”.
+This is an integration snippet. If the driver does not provide an SQLState, still log and handle according to exception type/vendor contract rather than turning it into “validation succeeded”.
 
-### 3.2. SQLState không phải error code của vendor
+### 3.2. SQLState Is Not the Vendor Error Code
 
-`getSQLState()` trả String code như `23505`. `getErrorCode()` trả **int vendor-specific**; mặc định có thể là 0 nếu không được cung cấp. Một DB có thể dùng một số errorCode cụ thể cho duplicate key; **không** dùng con số của database A để diễn giải driver B.
+`getSQLState()` returns a String code like `23505`. `getErrorCode()` returns a **vendor-specific int**; by default it can be 0 if not supplied. A DB may use a specific errorCode number for duplicate key; **do not** use database A's number to interpret driver B.
 
-Ví dụ demo chạy độc lập sau tự đặt vendor code `1005` cho duplicate key: **1005 chỉ là mã tự chế của mock**, tuyệt đối không phải mã PostgreSQL/Oracle/Microsoft SQL Server.
+The standalone demo later uses a synthetic vendor code `1005` for duplicate key: **1005 is strictly a mock-invented code**, definitely not a PostgreSQL/Oracle/Microsoft SQL Server code.
 
-### 3.3. Không parse `getMessage()` để nhận loại lỗi
+### 3.3. Do Not Parse `getMessage()` to Identify Error Types
 
-Nội dung `getMessage()` có thể bao gồm tên constraint, tên bảng, giá trị khóa, ngôn ngữ thông báo hoặc message format do driver thay đổi. Không dùng:
+The contents of `getMessage()` may include constraint names, table names, key values, localized text, or formatting changed by the driver. Do not use:
 
 ```java
-// Anti-pattern: phụ thuộc thông điệp con người, dễ thay đổi.
+// Anti-pattern: depends on human-readable message, easily changes.
 if (ex.getMessage().contains("duplicate key")) { /* ... */ }
 ```
 
-Thay vào đó dùng **exception class, SQLState, vendor error code hoặc structured DB metadata** theo tài liệu driver. Nếu thông tin không đủ, xử lý như lỗi DB chung có trace và logging an toàn.
+Instead, use **exception class, SQLState, vendor error code, or structured DB metadata** per driver documentation. If information is insufficient, treat it as a general DB error with tracing and safe logging.
 
-## 4. Các vi phạm toàn vẹn thường gặp
+## 4. Common Integrity Violations
 
-### 4.1. Unique hoặc primary key trùng
+### 4.1. Duplicate Unique or Primary Key
 
-Ví dụ:
+Example:
 
 ```sql
--- Một cột chỉ được lưu một giá trị email trong bảng.
+-- A column may store only one occurrence of each email value in the table.
 ALTER TABLE accounts ADD CONSTRAINT uq_accounts_email UNIQUE (email);
 ```
 
-DDL là ví dụ, có thể cần điều chỉnh theo schema/DBMS. Nếu hai requests lưu cùng email, một thao tác có thể bị database từ chối.
+The DDL is an example and may need adjustment for your schema/DBMS. If two requests save the same email, one operation may be rejected by the database.
 
-**Hành vi nên làm:**
+**Recommended behavior:**
 
-- Nếu email thực sự phải duy nhất, coi DB unique constraint là **nguồn bảo đảm cuối cùng**.
-- Tầng app có thể kiểm tra trước để hỗ trợ UX, nhưng không xem đó là atomic uniqueness guarantee.
-- Khi DB bác bỏ, trả một lỗi domain rõ ràng nếu **chắc chắn** constraint bị vi phạm chính là unique email.
-- Nếu cùng request được gửi lại do mạng, áp dụng idempotency/business upsert theo thiết kế, không mặc định duplicate là lỗi server.
-- Khi retry, không lặp y nguyên INSERT không có kế hoạch: nếu email vẫn tồn tại, nó sẽ thất bại tiếp.
+- If email must genuinely be unique, treat the DB unique constraint as the **final source of guarantee**.
+- The application layer can pre-check to help UX, but do not treat it as an atomic uniqueness guarantee.
+- When the DB rejects it, return a clear domain error if you are **certain** the violated constraint is the unique email constraint.
+- If the same request was resent due to network issues, apply idempotency/business upsert by design rather than assuming a duplicate is a server error.
+- On retry, do not blindly repeat the exact same INSERT: if the email still exists, it will fail again.
 
-### 4.2. Foreign key không hợp lệ
+### 4.2. Invalid Foreign Key
 
 ```sql
 INSERT INTO orders(id, customer_id) VALUES (10, 999999);
 ```
 
-Nếu customer 999999 không tồn tại và schema có FK, database có thể từ chối. Lỗi ở đây có thể do client truyền ID sai, dữ liệu đã bị xóa đồng thời hoặc workflow chưa tạo parent trước child.
+If customer 999999 does not exist and the schema has an FK, the database may reject it. The error here can come from a wrong ID sent by the client, concurrently deleted data, or a workflow that did not create the parent before the child.
 
-**Không làm:** tắt FK constraints trong DB để INSERT “chạy được”. Đó là phá tính toàn vẹn của dữ liệu.
+**Do not:** disable FK constraints in the DB so the INSERT “works”. That destroys data integrity.
 
-**Nên làm:** kiểm tra quyền truy cập và tồn tại parent nếu phù hợp, bảo đảm transaction ordering, nhưng vẫn xử lý race ở DB. Không leak sự tồn tại của ID nhạy cảm cho client khi domain yêu cầu kiểm soát quyền.
+**Do:** check authorization and parent existence where appropriate, ensure transaction ordering, and still handle DB races. Do not leak the existence of sensitive IDs to clients when the domain requires access control.
 
 ### 4.3. NOT NULL
 
-Nếu cột bắt buộc và request bỏ qua giá trị, database có thể từ chối `NULL`. Phân biệt:
+If a column is required and a request omits the value, the database may reject `NULL`. Distinguish:
 
-- **Java `null`** khi bind `setNull` hoặc `setObject`.
-- **String rỗng `""`** có thể vẫn là một giá trị không NULL ở một số DB.
-- **Không khai báo column** trong INSERT có thể kích hoạt DEFAULT, hoặc gây lỗi nếu không có DEFAULT, tùy schema.
-- Validation app phải nhất quán với migration/schema thật.
+- **Java `null`** bound via `setNull` or `setObject`.
+- **Empty string `""`**, which may still be a non-NULL value in some DBs.
+- **Omitting the column** in INSERT, which may trigger DEFAULT or fail if there is no DEFAULT, depending on schema.
+- Application validation must stay consistent with real migrations/schema.
 
-Không gộp mọi trường hợp missing/blank thành cùng một lỗi SQL tự suy đoán.
+Do not lump every missing/blank case into the same guessed SQL error.
 
-### 4.4. CHECK constraint
+### 4.4. CHECK Constraint
 
 ```sql
 CONSTRAINT chk_units_positive CHECK (units > 0)
 ```
 
-Một row có `units <= 0` có thể bị từ chối. CHECK là ràng buộc do DB kiểm tra. Trong SQL three-valued logic, biểu thức CHECK với `UNKNOWN` có semantics riêng; nếu cột cũng không được phép NULL, dùng thêm `NOT NULL`.
+A row with `units <= 0` can be rejected. CHECK is a constraint enforced by the DB. In SQL three-valued logic, a CHECK expression evaluating to `UNKNOWN` has specific semantics; if the column must also disallow NULL, add `NOT NULL`.
 
-**Không dùng CHECK như một thay thế cho mọi validation UI**: DB giữ integrity, còn ứng dụng nên cung cấp thông báo, context và mã lỗi domain có thể hiểu.
+**Do not use CHECK as a substitute for all UI validation**: the DB protects integrity, while the application should provide understandable messages, context, and domain error codes.
 
-### 4.5. Deferred constraints và thời điểm phát sinh lỗi
+### 4.5. Deferred Constraints and When Errors Occur
 
-Trong một số database (ví dụ PostgreSQL), một số constraints có thể được khai báo **DEFERRABLE**, khiến việc kiểm tra được hoãn đến `COMMIT`. Do đó:
+In some databases (e.g., PostgreSQL), certain constraints can be declared **DEFERRABLE**, deferring checks until `COMMIT`. Consequently:
 
-- Một `executeUpdate()` có thể thành công nhưng `connection.commit()` vẫn ném integrity-related `SQLException`.
-- Đừng nói “không có SQLException ở execute nghĩa là data đã hợp lệ hoàn toàn”.
-- Code cần bao cả bước `commit` trong cùng error-handling boundary.
-- Không mặc định mọi constraint đều có thể defer: khả năng hỗ trợ và loại constraint phụ thuộc DBMS.
+- An `executeUpdate()` can succeed while `connection.commit()` still throws an integrity-related `SQLException`.
+- Do not say “no SQLException on execute means the data is completely valid”.
+- Code must include the `commit` step inside the same error-handling boundary.
+- Do not assume every constraint is deferrable: support and constraint types depend on the DBMS.
 
-Nếu `commit` lỗi do **mất kết nối hoặc trạng thái không chắc chắn**, kết quả có thể không xác định; ứng dụng không nên retry một INSERT vô điều kiện. Phân biệt commit bị DB bác bỏ do deferred constraint với commit có kết quả không rõ bởi network failure.
+If `commit` fails due to **connection loss or uncertain state**, the outcome may be unknown; the application should not unconditionally retry an INSERT. Distinguish a commit rejected by the DB for a deferred constraint from a commit with an unknown outcome due to a network failure.
 
-## 5. Integrity constraint violation khác data exception như thế nào?
+## 5. How Integrity Constraint Violations Differ from Data Exceptions
 
-Hai nhóm thường bị nhầm vì cả hai đều xuất phát từ một “giá trị đầu vào không phù hợp”.
+These two groups are often confused because both stem from an “unsuitable input value”.
 
-| Tình huống | SQLState class thường gặp | Ý nghĩa |
+| Scenario | Common SQLState Class | Meaning |
 | --- | --- | --- |
-| Duplicate email vi phạm UNIQUE | `23` | Tính toàn vẹn của tập rows bị vi phạm |
-| Foreign key trỏ tới parent không tồn tại | `23` | Ràng buộc quan hệ bị vi phạm |
-| NOT NULL bị vi phạm | `23` | Ràng buộc trường bắt buộc bị vi phạm |
-| CHECK units > 0 bị vi phạm | `23` | Ràng buộc boolean không thỏa |
-| Integer vượt miền dữ liệu SQL | `22` | Numeric value out of range |
-| Chuỗi không convert được sang numeric SQL type | `22` | Invalid character value for cast |
-| Ngày tháng sai format hoặc out of range | `22` | Data conversion/date-time error |
-| Chuỗi bị cắt vì vượt cột | `22` hoặc warning/exception tùy API/driver | Có thể liên quan `DataTruncation`, `SQLDataException` hoặc mapping khác |
-| Deadlock/serialization failure | `40` | Transaction rollback, không phải data correction đơn thuần |
-| SQL sai cú pháp | `42` | SQL syntax/access rule, không phải constraint từ dữ liệu |
+| Duplicate email violates UNIQUE | `23` | Integrity of the row set is violated |
+| Foreign key points to nonexistent parent | `23` | Relational constraint is violated |
+| NOT NULL is violated | `23` | Required field constraint is violated |
+| CHECK units > 0 is violated | `23` | Boolean constraint not satisfied |
+| Integer exceeds SQL data range | `22` | Numeric value out of range |
+| String cannot convert to numeric SQL type | `22` | Invalid character value for cast |
+| Date/time invalid format or out of range | `22` | Data conversion/date-time error |
+| String truncated because it exceeds column length | `22` or warning/exception depending on API/driver | May involve `DataTruncation`, `SQLDataException`, or other mapping |
+| Deadlock/serialization failure | `40` | Transaction rollback, not simply data correction |
+| Invalid SQL syntax | `42` | SQL syntax/access rule, not a data constraint |
 
-**Quan trọng:** `SQLIntegrityConstraintViolationException` và `SQLDataException` đều kế thừa `SQLNonTransientException`; chúng không phải hai cấp “lỗi nhẹ/lỗi nặng”. Chúng chỉ mô tả **hai nhóm nguyên nhân** khác nhau.
+**Important:** `SQLIntegrityConstraintViolationException` and `SQLDataException` both inherit from `SQLNonTransientException`; they are not two levels of “minor/major error”. They simply describe **two different groups of causes**.
 
-### 5.1. Lỗi độ dài có thể có kiểu riêng: DataTruncation
+### 5.1. Length Errors May Have Their Own Type: DataTruncation
 
-`java.sql.DataTruncation extends SQLWarning` — đây là API vẫn tồn tại ở Java SE 26. Javadoc phân biệt:
+`java.sql.DataTruncation extends SQLWarning` — this API still exists in Java SE 26. Javadoc distinguishes:
 
-- Khi **đọc**, `DataTruncation` có thể được báo như warning, SQLState `01004`.
-- Khi **ghi**, `DataTruncation` có thể được ném như exception, SQLState `22001`.
-- `getDataSize()` và `getTransferSize()` nêu kích thước gốc/đã chuyển nếu có.
-- `DataTruncation` **không kế thừa `SQLDataException`** mặc dù write SQLState của nó thuộc family `22`.
+- On **read**, `DataTruncation` may be reported as a warning, SQLState `01004`.
+- On **write**, `DataTruncation` may be thrown as an exception, SQLState `22001`.
+- `getDataSize()` and `getTransferSize()` report original/transferred sizes if available.
+- `DataTruncation` **does not inherit from `SQLDataException`** even though its write SQLState belongs to family `22`.
 
-Vì vậy không viết “mọi truncation error chắc chắn là `SQLDataException`”. Hãy kiểm tra JDBC API/driver, SQLState và vị trí phát sinh để phân loại đúng. Tương tự, `SQLWarning` có thể cần được đọc bằng `Statement.getWarnings()` hoặc APIs tương ứng, không chỉ qua một `catch SQLException`.
+Therefore, do not write “every truncation error is guaranteed to be `SQLDataException`”. Check the JDBC API/driver, SQLState, and where it occurs to classify properly. Similarly, `SQLWarning` may need to be read via `Statement.getWarnings()` or corresponding APIs, not only through a `catch SQLException`.
 
-### 5.2. Business validation và database integrity bổ sung nhau
+### 5.2. Business Validation and Database Integrity Complement Each Other
 
-**Application validation** giúp user nhận feedback sớm:
+**Application validation** gives users early feedback:
 
-- Email hợp lệ về cấu trúc và độ dài.
-- Các tham số numeric nằm trong khoảng nghiệp vụ.
-- Có quyền chọn customer mà request đang tham chiếu.
-- Dữ liệu văn bản sử dụng charset/encoding đúng.
-- Những field bắt buộc đã được cung cấp.
+- Email is structurally valid and within length.
+- Numeric parameters are within business bounds.
+- Permission exists to select the referenced customer.
+- Text data uses the proper charset/encoding.
+- Required fields are provided.
 
-**Database constraints** chặn trạng thái không hợp lệ khi nhiều clients/processes ghi đồng thời, kể cả khi application check có race.
+**Database constraints** block invalid state when multiple clients/processes write concurrently, even if an application check has a race.
 
-Không dùng database SQLException như API validation duy nhất, vì message có thể chứa thông tin hệ thống nội bộ. Cũng không chỉ validate ở client rồi bỏ constraints, vì mọi ghi ngoài app sẽ bỏ qua check đó.
+Do not use database SQLExceptions as your sole API validation, because messages can expose internal system details. Likewise, do not validate only on the client and drop constraints, because any write outside the app would bypass that check.
 
-## 6. Cách phân loại SQLException theo type và SQLState
+## 6. Classifying SQLException by Type and SQLState
 
-Một hàm phân loại **mang tính trợ giúp**, không thay hợp đồng của driver:
+A **helper** classification function, not a replacement for the driver's contract:
 
 ```java
 enum Category { INTEGRITY, DATA, TRANSACTION_ROLLBACK, OTHER }
@@ -325,38 +325,38 @@ static Category classify(SQLException e) {
 }
 ```
 
-Đây là **phần code được triển khai trong chương trình chạy đầy đủ ở mục 10**; cần imports các `java.sql` exceptions liên quan.
+This is the **code implemented in the full runnable program in section 10**; it requires importing the relevant `java.sql` exceptions.
 
-### 6.1. Tại sao kiểm tra cả instanceof lẫn SQLState?
+### 6.1. Why Check Both instanceof and SQLState?
 
-- Một driver có thể ném subclass chuyên biệt mà `getSQLState()` bằng null.
-- Một driver có thể ném `SQLException` chung nhưng `getSQLState()` bắt đầu với `23`.
-- Các trường hợp family khác như `22`, `40` được xử lý tương tự.
-- SQLState không có/null được gán nhóm OTHER chứ không gây `NullPointerException`.
+- A driver might throw the specialized subclass while `getSQLState()` is null.
+- A driver might throw a generic `SQLException` while `getSQLState()` starts with `23`.
+- Other family cases such as `22` and `40` are handled similarly.
+- Missing/null SQLState is assigned to OTHER rather than throwing a `NullPointerException`.
 
-### 6.2. Đây không phải bộ phân loại toàn năng
+### 6.2. This Is Not an All-Powerful Classifier
 
-Một số drivers dùng vendor-specific behavior, exception wrapping, nested exception chain hoặc SQLState convention khác. Nếu một exception subclass và SQLState **mâu thuẫn**, helper trên ưu tiên nhánh thứ nhất khớp; đây chỉ là lựa chọn cho demo. Trong hệ thống thật, phải quy định rõ precedence theo driver và chỉ map lỗi domain khi có đủ bằng chứng.
+Some drivers use vendor-specific behavior, exception wrapping, nested exception chains, or different SQLState conventions. If an exception subclass and SQLState **conflict**, the helper above prioritizes the first matching branch; this is just a demo choice. In a real system, specify precedence explicitly per driver and map to domain errors only with sufficient evidence.
 
-Một `BatchUpdateException` có thể là **top-level error** nhưng nguyên nhân constraint nằm ở `getNextException()`, không nhất thiết ở top-level `getSQLState()`. Helper trên không tự đệ quy; xem mục 11.
+A `BatchUpdateException` may be the **top-level error** while the constraint cause resides in `getNextException()`, not necessarily in the top-level `getSQLState()`. The helper above does not recurse automatically; see section 11.
 
-### 6.3. Không dùng SQLState để xác định field khi không biết schema
+### 6.3. Do Not Use SQLState to Identify a Field Without Knowing the Schema
 
-Ngay cả khi `getSQLState()` là `23505` trên PostgreSQL, có thể có nhiều UNIQUE constraints. Muốn biết field vi phạm, dùng **constraint name hoặc structured detail** do driver cung cấp và một **mapping allowlisted** của ứng dụng. Không đoán mọi `23505` đều là duplicate email.
+Even if `getSQLState()` is `23505` in PostgreSQL, there may be multiple UNIQUE constraints. To know which field was violated, use the **constraint name or structured detail** provided by the driver and an application **allowlisted mapping**. Do not guess that every `23505` is a duplicate email.
 
-## 7. Transaction sau khi bị integrity violation
+## 7. Transactions After an Integrity Violation
 
-### 7.1. Không tiếp tục transaction như thể không có lỗi
+### 7.1. Do Not Continue the Transaction as If Nothing Happened
 
-Sau một SQL statement bị DB từ chối, transaction có thể ở trạng thái cần rollback. Ví dụ PostgreSQL đặt transaction vào trạng thái failed sau một error trong explicit transaction, trừ khi dùng savepoint phù hợp. DBMS khác có thể có semantics khác; thiết kế JDBC portable nên:
+After an SQL statement is rejected by the DB, the transaction may be in a state requiring rollback. For example, PostgreSQL puts a transaction into a failed state after an error inside an explicit transaction, unless an appropriate savepoint is used. Other DBMSs may have different semantics; portable JDBC design should:
 
-1. Bắt lỗi ở boundary transaction.
-2. **Rollback** hoặc giao rollback cho transaction manager/framework.
-3. Giải phóng statements/result sets.
-4. Chỉ thực hiện thao tác tiếp theo trong transaction/connection hợp lệ.
-5. Không retry cùng command trong failed transaction mà chưa xử lý trạng thái.
+1. Catch errors at the transaction boundary.
+2. **Roll back**, or delegate rollback to the transaction manager/framework.
+3. Release statements/result sets.
+4. Perform subsequent operations only in a valid transaction/connection.
+5. Do not retry the same command in a failed transaction without handling its state.
 
-### 7.2. Dùng try-with-resources
+### 7.2. Using try-with-resources
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -381,92 +381,92 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Đây là **snippet tích hợp**, cần `dataSource` thật, dữ liệu và schema SQL phù hợp. Nó sử dụng modern Java/JDBC, nhưng không chạy độc lập nếu không cấu hình database.
+This is an **integration snippet**, requiring a real `dataSource`, data, and matching SQL schema. It uses modern Java/JDBC, but does not run standalone without a configured database.
 
-**Caveat:** Nếu đã mượn transaction từ Spring/Jakarta EE/application server, tầng repository **không được tự gọi commit/rollback** nếu transaction manager sở hữu nó. Khi đó để exception propagate/mark rollback theo contract framework.
+**Caveat:** If the transaction is borrowed from Spring/Jakarta EE/an application server, the repository layer **must not call commit/rollback itself** when the transaction manager owns it. In that case, let the exception propagate or mark rollback-only per framework contract.
 
-### 7.3. Rollback failure phải được giữ
+### 7.3. Rollback Failures Must Be Preserved
 
-Nếu `ps.executeUpdate()` ném `SQLIntegrityConstraintViolationException` và `rollback()` cũng ném SQLException, không nên làm mất lỗi gốc. `failure.addSuppressed(rollbackFailure)` giúp giữ thông tin phụ. Try-with-resources cũng giữ suppressed exceptions từ `close` khi body đã có primary exception.
+If `ps.executeUpdate()` throws `SQLIntegrityConstraintViolationException` and `rollback()` also throws an SQLException, do not lose the original error. `failure.addSuppressed(rollbackFailure)` preserves the secondary information. Try-with-resources also preserves suppressed exceptions from `close` when the body already threw a primary exception.
 
-### 7.4. Commit failure có thể cần điều tra
+### 7.4. Commit Failures May Need Investigation
 
-Nếu `commit()` ném SQLException, **không mặc định rollback sẽ luôn đưa hệ thống về trạng thái cũ**; một số lỗi commit/network khiến kết quả chưa rõ. Log correlation ID, xem transaction manager/driver semantics, sử dụng idempotency keys/unique constraints khi thiết kế retry.
+If `commit()` throws an SQLException, **do not assume rollback will always restore the previous state**; some commit/network errors leave the outcome unclear. Log a correlation ID, check transaction manager/driver semantics, and use idempotency keys/unique constraints when designing retries.
 
-### 7.5. Vì sao không tự động retry unique violation?
+### 7.5. Why Not Automatically Retry a Unique Violation?
 
-Vì điều kiện dữ liệu đang không thỏa UNIQUE. Lặp y nguyên INSERT sẽ vẫn thất bại trừ khi có thay đổi dữ liệu/logic. `SQLIntegrityConstraintViolationException` là non-transient theo contract, nên ưu tiên **business response**, không retry vô hạn.
+Because the data condition does not satisfy UNIQUE. Repeating the exact same INSERT will keep failing unless data or logic changes. `SQLIntegrityConstraintViolationException` is non-transient per contract, so prioritize a **business response**, not infinite retries.
 
-Ngược lại, serialization failure `40001` hoặc deadlock `40P01` trên PostgreSQL có thể cho phép retry **toàn transaction** nếu đảm bảo idempotency và giới hạn attempts. Chúng thuộc chính sách retry khác, không phải một “constraint error retry”.
+Conversely, serialization failure `40001` or deadlock `40P01` in PostgreSQL may permit retrying the **entire transaction** if idempotency and attempt limits are ensured. Those belong to a different retry policy, not a “constraint error retry”.
 
-## 8. Xung đột đồng thời và thiết kế idempotency
+## 8. Concurrency Conflicts and Idempotency Design
 
-### 8.1. Vì sao SELECT trước INSERT không đủ?
+### 8.1. Why SELECT Before INSERT Is Not Enough
 
 ```text
 Request A                         Request B
    |                                 |
-   | SELECT email: chưa tồn tại      |
-   |                                 | SELECT email: chưa tồn tại
+   | SELECT email: does not exist    |
+   |                                 | SELECT email: does not exist
    | INSERT email=x                  |
    |                                 | INSERT email=x
-   | COMMIT -> thành công            | COMMIT/INSERT -> UNIQUE violation
+   | COMMIT -> succeeds              | COMMIT/INSERT -> UNIQUE violation
 ```
 
-Đây là race condition tự nhiên nếu chỉ check bằng `SELECT` rồi tin vào kết quả. Database UNIQUE constraint là điểm quyết định cuối cùng.
+This is a natural race condition if you only check via `SELECT` and trust the result. The database UNIQUE constraint is the final arbiter.
 
-Tùy nghiệp vụ:
+Depending on the business case:
 
-- Nếu trùng email nghĩa là bản ghi đã tồn tại, trả lỗi domain thích hợp.
-- Nếu request là retry tạo cùng tài nguyên theo idempotency key, kiểm tra **same request / same business intent** và trả kết quả trước đó theo contract.
-- Nếu app cần update-or-insert, dùng upsert/merge theo khả năng DBMS và bảo đảm transaction semantics; **không giả định một câu SQL UPSERT chạy giống nhau trên mọi database**.
-- Nếu cùng email cho nhiều tenants là hợp lệ, thiết kế unique constraint **theo tenant + email** và mapping tương ứng, không chặn bằng global validation không đúng.
+- If duplicate email means the record already exists, return the appropriate domain error.
+- If the request is a retry to create the same resource by idempotency key, verify **same request / same business intent** and return the prior result per contract.
+- If the app needs update-or-insert, use upsert/merge per DBMS capabilities and ensure transaction semantics; **do not assume one UPSERT SQL statement works identically on every database**.
+- If the same email across multiple tenants is valid, design the unique constraint **on tenant + email** with matching mapping, rather than blocking with an incorrect global validation.
 
-### 8.2. Không dùng lỗi để “giấu” xung đột
+### 8.2. Do Not Use Errors to “Hide” Conflicts
 
-Lỗi integrity từ DB là thông tin hệ thống có thể chứa tên bảng/constraint/giá trị. App không cần trả nguyên `getMessage()` cho client. Dùng mã lỗi nghiệp vụ ổn định như `EMAIL_ALREADY_USED` nếu xác định rõ constraint; các mã này là **do ứng dụng tự định nghĩa**, không phải SQLState.
+Integrity errors from the DB are system information that may contain table/constraint/value names. The app does not need to return raw `getMessage()` to clients. Use stable business error codes such as `EMAIL_ALREADY_USED` if the violated constraint is clearly identified; these codes are **application-defined**, not SQLStates.
 
-### 8.3. Giữ database constraints trong migrations
+### 8.3. Keep Database Constraints in Migrations
 
-Nếu application yêu cầu tính duy nhất, schema phải có constraint tương ứng. Một migration bỏ UNIQUE nhưng giữ validation trong Java sẽ tạo lỗ hổng khi background jobs hoặc các instances ghi đồng thời.
+If the application requires uniqueness, the schema must have the corresponding constraint. A migration that drops UNIQUE while keeping Java validation leaves a gap whenever background jobs or multiple instances write concurrently.
 
-## 9. Một số mã SQLState theo PostgreSQL (ví dụ vendor)
+## 9. Selected PostgreSQL SQLState Codes (Vendor Example)
 
-Bảng sau được kiểm tra theo **PostgreSQL 18 Appendix A: Error Codes**. Nó giúp học cách đọc **mã năm ký tự**, **không phải bảng áp dụng mọi JDBC driver**.
+The following table was checked against **PostgreSQL 18 Appendix A: Error Codes**. It helps teach how to read **five-character codes**, **not a table applicable to every JDBC driver**.
 
-| SQLState | Condition PostgreSQL | Class | Tình huống |
+| SQLState | PostgreSQL Condition | Class | Scenario |
 | --- | --- | --- | --- |
-| `23505` | `unique_violation` | `23` | Trùng khóa unique/primary |
-| `23503` | `foreign_key_violation` | `23` | FK không hợp lệ |
-| `23502` | `not_null_violation` | `23` | Cột NOT NULL |
+| `23505` | `unique_violation` | `23` | Duplicate unique/primary key |
+| `23503` | `foreign_key_violation` | `23` | Invalid FK |
+| `23502` | `not_null_violation` | `23` | NOT NULL column |
 | `23514` | `check_violation` | `23` | CHECK constraint |
-| `23000` | `integrity_constraint_violation` | `23` | Integrity violation tổng quát |
-| `22003` | `numeric_value_out_of_range` | `22` | Số vượt phạm vi |
-| `22018` | `invalid_character_value_for_cast` | `22` | Chuyển đổi kiểu text/cast |
-| `22007` | `invalid_datetime_format` | `22` | Date/time format sai |
-| `22001` | `string_data_right_truncation` | `22` | Text vượt kích thước |
+| `23000` | `integrity_constraint_violation` | `23` | General integrity violation |
+| `22003` | `numeric_value_out_of_range` | `22` | Numeric value out of range |
+| `22018` | `invalid_character_value_for_cast` | `22` | Text/cast conversion error |
+| `22007` | `invalid_datetime_format` | `22` | Invalid date/time format |
+| `22001` | `string_data_right_truncation` | `22` | Text exceeds size |
 | `40001` | `serialization_failure` | `40` | Transaction serialization failure |
-| `40P01` | `deadlock_detected` | `40` | Deadlock, mã PostgreSQL-specific |
-| `42601` | `syntax_error` | `42` | Cú pháp SQL sai |
+| `40P01` | `deadlock_detected` | `40` | Deadlock, PostgreSQL-specific code |
+| `42601` | `syntax_error` | `42` | Invalid SQL syntax |
 
-**Lưu ý:** PostgreSQL/JDBC driver có thể cung cấp metadata cụ thể hơn như **constraint name** theo API vendor. Nếu cần mapping field chính xác, ưu tiên structured metadata hơn việc parse localized `getMessage()`. Nếu DB khác PostgreSQL, tra bảng SQLState và error codes của **vendor đó**, không bê nguyên các con số trong bảng.
+**Note:** PostgreSQL/JDBC drivers may provide more specific metadata such as **constraint name** via vendor APIs. If exact field mapping is required, prefer structured metadata over parsing localized `getMessage()`. For DBs other than PostgreSQL, consult **that vendor's** SQLState and error code tables rather than copying these numbers verbatim.
 
-## 10. Chương trình Java 17+ độc lập: mô phỏng lỗi constraint và data
+## 10. Standalone Java 17+ Program: Simulating Constraint and Data Errors
 
-Để kiểm tra *cú pháp JDBC exception handling* mà không cần cài DB/driver, ví dụ sau dùng `java.lang.reflect.Proxy` tạo `Connection` và `PreparedStatement` **giả**. Mock lưu email trong `Set`, dùng `pending` để mô phỏng transaction; khi phát hiện dữ liệu không hợp lệ, mock **tự ném** các JDBC exceptions đã có trong JDK.
+To test *JDBC exception handling syntax* without installing a DB/driver, the following example uses `java.lang.reflect.Proxy` to create a **fake** `Connection` and `PreparedStatement`. The mock stores emails in a `Set` and uses `pending` to simulate transactions; when invalid data is detected, the mock **throws** JDK-provided JDBC exceptions itself.
 
-Nó minh họa:
+It illustrates:
 
-- Một INSERT hợp lệ và `commit`.
-- Vi phạm `UNIQUE`, `FOREIGN KEY`, `NOT NULL`, `CHECK` -> `SQLIntegrityConstraintViolationException` kèm các mã class `23`.
-- Một quantity vượt phạm vi -> `SQLDataException` với class `22`.
-- Rollback khi statement thất bại và làm tiếp trong một transaction mới.
-- Phân loại theo subclass hoặc SQLState class; không NPE khi SQLState null.
+- A valid INSERT and `commit`.
+- `UNIQUE`, `FOREIGN KEY`, `NOT NULL`, `CHECK` violations -> `SQLIntegrityConstraintViolationException` with class `23` codes.
+- An out-of-range quantity -> `SQLDataException` with class `22`.
+- Rollback on statement failure and continuing in a new transaction.
+- Classification by subclass or SQLState class; no NPE when SQLState is null.
 - `SQLNonTransientException` vs `SQLTransientException`.
-- `SQLException.getNextException` và `BatchUpdateException.getLargeUpdateCounts()`.
-- Connection/PreparedStatement được close đúng scope.
+- `SQLException.getNextException` and `BatchUpdateException.getLargeUpdateCounts()`.
+- Connection/PreparedStatement closed in proper scope.
 
-**Đây là một test double, không thực thi SQL thật.** Các condition codes như `23505` mô phỏng giá trị phổ biến ở PostgreSQL; `getErrorCode()==1005` là **vendor code giả của mock**. Không suy ra driver thực tế trả đúng subclass, error code hoặc thời điểm rollback giống mock.
+**This is a test double and does not execute real SQL.** Condition codes like `23505` simulate common PostgreSQL values; `getErrorCode()==1005` is a **mock-invented vendor code**. Do not infer that a real driver returns the exact same subclass, error code, or rollback timing as the mock.
 
 ### 10.1. File `JdbcIntegrityDemo.java`
 
@@ -739,18 +739,18 @@ public final class JdbcIntegrityDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and Run
 
-Tạo một thư mục chứa `JdbcIntegrityDemo.java`, mở terminal trong thư mục đó rồi chạy:
+Create a folder containing `JdbcIntegrityDemo.java`, open a terminal in that folder, and run:
 
 ```bash
 javac --release 17 JdbcIntegrityDemo.java
 java JdbcIntegrityDemo
 ```
 
-Chỉ cần JDK 17+ (các ví dụ đã kiểm thử với OpenJDK 24). Code dùng `java.sql` và `java.base` của Java SE, không cần Maven, JDBC driver, DB server hay network. `record`, switch expression và pattern phù hợp với `--release 17`.
+Only JDK 17+ is needed (examples were tested on OpenJDK 24). The code uses Java SE `java.sql` and `java.base`, requiring no Maven, JDBC driver, DB server, or network. `record`, switch expressions, and patterns are compatible with `--release 17`.
 
-### 10.3. Stdout đã được kiểm chứng trên OpenJDK 24
+### 10.3. Verified Stdout on OpenJDK 24
 
 ```text
 manualTransaction=true
@@ -784,30 +784,30 @@ batchChainedException=true
 connectionClosed=true
 ```
 
-**29/29 assertions PASS**. Mỗi dòng được in qua `check` chỉ khi điều kiện thực sự đúng; nếu sai, `AssertionError` dừng chương trình. Mã đã được biên dịch bằng `javac --release 17` rồi chạy trên OpenJDK 24; fixture tạm không để lại file trong project.
+**29/29 assertions PASS**. Each line is printed via `check` only when the condition is actually true; if false, `AssertionError` halts the program. The code was compiled with `javac --release 17` and run on OpenJDK 24; temporary fixtures leave no files in the project.
 
-### 10.4. Đọc các nhóm kết quả
+### 10.4. Reading the Result Groups
 
-| Nhóm | Assertions | Ý nghĩa |
+| Group | Assertions | Meaning |
 | --- | --- | --- |
-| Thành công | `initialInsertCommitted`, `twoCommits` | Dữ liệu được ghi vào Set mô phỏng khi commit |
-| UNIQUE | `uniqueSubclass`, `uniqueSQLState`, `uniqueCategory`, `uniqueIsNonTransient`, `syntheticVendorCode` | Exception đúng subclass class `23`, code giả, non-transient |
-| FOREIGN KEY | `foreignKeyViolation` | Mock dùng `23503` cho parent không có |
-| NOT NULL | `notNullViolation` | Mock dùng `23502` cho email null |
-| CHECK | `checkConstraintViolation` | Mock dùng `23514` cho units không dương |
-| Data error | `dataExceptionSubclass`, `dataExceptionState`, `dataVsIntegrity` | `SQLDataException` và `22003` tách khỏi integrity |
-| Transaction | `rollbackCalledOnFailures`, `committedDataPreservedAfterRollback`, `successAfterRollback` | Mock rollback sau thất bại; thành công trước vẫn có |
-| Cleanup | `preparedStatementsClosed`, `connectionClosed` | Các proxies đóng theo scope |
-| Classification | `genericState23Classifies`, `genericState22Classifies`, `nullSQLStateSafe`, `syntaxNotIntegrity` | Fallback SQLState/unknown an toàn |
-| Transaction retry class | `transactionRollbackCategory`, `transactionRollbackIsTransient` | Class `40` có policy khác |
-| Exception chains | `nextExceptionContainsIntegrity`, `batchChainedException` | Đọc chained SQLException |
-| Batch counts | `batchLargeCountsAvailable`, `batchExecuteFailedMarker` | `EXECUTE_FAILED` và long counts |
+| Success | `initialInsertCommitted`, `twoCommits` | Data is written into the simulated Set upon commit |
+| UNIQUE | `uniqueSubclass`, `uniqueSQLState`, `uniqueCategory`, `uniqueIsNonTransient`, `syntheticVendorCode` | Exception is proper class `23` subclass, synthetic code, non-transient |
+| FOREIGN KEY | `foreignKeyViolation` | Mock uses `23503` for missing parent |
+| NOT NULL | `notNullViolation` | Mock uses `23502` for null email |
+| CHECK | `checkConstraintViolation` | Mock uses `23514` for non-positive units |
+| Data error | `dataExceptionSubclass`, `dataExceptionState`, `dataVsIntegrity` | `SQLDataException` and `22003` separated from integrity |
+| Transaction | `rollbackCalledOnFailures`, `committedDataPreservedAfterRollback`, `successAfterRollback` | Mock rolls back after failure; prior success remains |
+| Cleanup | `preparedStatementsClosed`, `connectionClosed` | Proxies close per scope |
+| Classification | `genericState23Classifies`, `genericState22Classifies`, `nullSQLStateSafe`, `syntaxNotIntegrity` | Safe SQLState/unknown fallback |
+| Transaction retry class | `transactionRollbackCategory`, `transactionRollbackIsTransient` | Class `40` has a different policy |
+| Exception chains | `nextExceptionContainsIntegrity`, `batchChainedException` | Reading chained SQLException |
+| Batch counts | `batchLargeCountsAvailable`, `batchExecuteFailedMarker` | `EXECUTE_FAILED` and long counts |
 
-**Giới hạn quan trọng:** mock không mô phỏng isolation, lock waits, deadlocks, deferrable constraints, trigger behavior, DB storage hoặc SQL parser. Nó tự ném subclasses đã chọn — một DB thật có thể dùng subclass/SQLState/errorCode khác. Vì vậy không dùng các kết quả trên làm bằng chứng rằng PostgreSQL/MySQL/SQL Server/Oracle JDBC driver cụ thể đã được kiểm thử. Bài tập tích hợp ở mục 16 giải quyết phần đó.
+**Important limitation:** the mock does not simulate isolation, lock waits, deadlocks, deferrable constraints, trigger behavior, DB storage, or an SQL parser. It throws chosen subclasses itself — a real DB may use different subclasses/SQLStates/errorCodes. Therefore, do not use the results above as proof that a specific PostgreSQL/MySQL/SQL Server/Oracle JDBC driver was tested. The integration exercises in section 16 address that part.
 
-## 11. `BatchUpdateException` và lỗi integrity trong batch
+## 11. `BatchUpdateException` and Integrity Errors in Batches
 
-Khi gọi `Statement.executeBatch()` hoặc `PreparedStatement.executeBatch()`, lỗi một phần tử thường xuất hiện dưới dạng `BatchUpdateException`. Top-level không nhất thiết là `SQLIntegrityConstraintViolationException`; nguyên nhân có thể nằm trong `getNextException()`/`getCause()`.
+When calling `Statement.executeBatch()` or `PreparedStatement.executeBatch()`, a single-element error often surfaces as a `BatchUpdateException`. The top level is not necessarily `SQLIntegrityConstraintViolationException`; the cause may lie in `getNextException()`/`getCause()`.
 
 ```java
 try {
@@ -817,45 +817,45 @@ try {
     for (SQLException detail = batch.getNextException();
          detail != null;
          detail = detail.getNextException()) {
-        // Phân tích detail.getSQLState(), getErrorCode()
-        // và type của detail; không log dữ liệu cá nhân.
+        // Analyze detail.getSQLState(), getErrorCode(),
+        // and detail's type; do not log personal data.
     }
     throw batch;
 }
 ```
 
-Đây là snippet tích hợp cần `PreparedStatement ps` đã có batch entries. Nó **không phải** chương trình độc lập. Trong chính sách thực tế, cũng cần xem top-level `batch` (không chỉ next exceptions) và phân loại toàn bộ chain theo contract của driver.
+This is an integration snippet requiring a `PreparedStatement ps` with batch entries. It is **not** a standalone program. In real policy, you must also inspect the top-level `batch` (not only next exceptions) and classify the entire chain per the driver's contract.
 
-### 11.1. Update counts có thể không phải “tất cả hoặc không gì”
+### 11.1. Update Counts May Not Be “All or Nothing”
 
-Theo Javadoc Java SE 26, driver khi một batch command thất bại có thể:
+According to Java SE 26 Javadoc, when a batch command fails, a driver may:
 
-- Dừng ngay: update counts mô tả các commands đã hoàn thành trước lỗi.
-- Tiếp tục xử lý các commands còn lại: update counts có thể có phần tử cho tất cả commands, với `Statement.EXECUTE_FAILED` cho phần tử thất bại và `SUCCESS_NO_INFO` cho thành công không biết row count.
+- Stop immediately: update counts describe the commands completed before the failure.
+- Continue processing remaining commands: update counts may contain entries for all commands, with `Statement.EXECUTE_FAILED` for failed items and `SUCCESS_NO_INFO` for successes with unknown row counts.
 
-**Không suy ra** chỉ từ độ dài array rằng toàn transaction đã COMMIT hoặc ROLLBACK. Đó là trách nhiệm của transaction policy.
+**Do not infer** from the array length alone that the entire transaction committed or rolled back. That is the responsibility of transaction policy.
 
-### 11.2. `executeLargeBatch` và `getLargeUpdateCounts`
+### 11.2. `executeLargeBatch` and `getLargeUpdateCounts`
 
-Khi số lượng rows cập nhật có thể vượt `Integer.MAX_VALUE`, dùng `executeLargeBatch` và `BatchUpdateException.getLargeUpdateCounts()` (trả `long[]`) thay vì int counts. Demo đã tạo một batch exception với `long[]` mô phỏng.
+When the number of updated rows may exceed `Integer.MAX_VALUE`, use `executeLargeBatch` and `BatchUpdateException.getLargeUpdateCounts()` (returning `long[]`) instead of int counts. The demo created a batch exception with a simulated `long[]`.
 
-**Các số trong demo là synthetic:** `new long[]{1L, Statement.EXECUTE_FAILED}` và vendor code 7 không phản ánh driver thật.
+**Numbers in the demo are synthetic:** `new long[]{1L, Statement.EXECUTE_FAILED}` and vendor code 7 do not reflect a real driver.
 
-### 11.3. Không tự retry hàng thất bại mà không xét transaction
+### 11.3. Do Not Retry Failed Rows Without Considering Transactions
 
-Với batch có UNIQUE/FK violation, cần biết:
+For a batch with a UNIQUE/FK violation, you need to know:
 
-- Driver dừng ở đâu hoặc có tiếp tục sau lỗi không.
-- Database transaction có bị đánh dấu failed không.
-- Những rows nào đã persist khi auto-commit; những rows nào chỉ đang pending.
-- Việc retry có idempotent hay sẽ sinh dữ liệu trùng.
-- Quy tắc rollback/compensation theo nghiệp vụ.
+- Where the driver stopped or whether it continued after the error.
+- Whether the database transaction was marked failed.
+- Which rows already persisted under auto-commit and which are only pending.
+- Whether retrying is idempotent or will create duplicate data.
+- Business rollback/compensation rules.
 
-Khi cần tính atomicity của batch, mở transaction rõ ràng và rollback khi thất bại, hoặc dùng cơ chế framework transaction manager.
+When batch atomicity is needed, open an explicit transaction and roll back on failure, or use a framework transaction manager mechanism.
 
-## 12. Chuỗi SQLException và metadata lỗi
+## 12. SQLException Chains and Error Metadata
 
-`SQLException` hỗ trợ:
+`SQLException` supports:
 
 ```java
 String message = ex.getMessage();
@@ -866,18 +866,18 @@ Throwable cause = ex.getCause();
 Throwable[] suppressed = ex.getSuppressed();
 ```
 
-Đây là các biến/truy cập trong method; `ex` cần là SQLException thực tế.
+These are variables/accessors inside a method; `ex` must be an actual SQLException.
 
-### 12.1. `getNextException` không giống `getCause`
+### 12.1. `getNextException` Is Not `getCause`
 
-- `getNextException()` là **JDBC SQLException chain**, thường có các SQL exceptions bổ sung từ driver/batch.
-- `getCause()` là **Java exception cause** theo Throwable chain.
-- `getSuppressed()` giữ các lỗi phát sinh khi cleanup/rollback không nên che nguyên nhân gốc.
-- `SQLException implements Iterable<Throwable>`, có thể duyệt chained SQLExceptions và causes theo contract.
+- `getNextException()` is the **JDBC SQLException chain**, often holding additional SQL exceptions from the driver/batch.
+- `getCause()` is the **Java exception cause** per the Throwable chain.
+- `getSuppressed()` holds errors raised during cleanup/rollback that should not mask the root cause.
+- `SQLException implements Iterable<Throwable>`, allowing traversal of chained SQLExceptions and causes per contract.
 
-Nếu chỉ log một `ex.getMessage()`, bạn có thể bỏ mất thông tin cốt lõi ở `getNextException()`. Ngược lại, **không xuất nguyên chain ra client** nếu nó có thể chứa SQL text hoặc dữ liệu nhạy cảm.
+If you log only `ex.getMessage()`, you may miss essential information in `getNextException()`. Conversely, **do not expose the raw chain to clients** if it might contain SQL text or sensitive data.
 
-### 12.2. Khai thác chain có kiểm soát
+### 12.2. Traversing the Chain with Control
 
 ```java
 static boolean containsConstraint(SQLException ex) {
@@ -893,49 +893,49 @@ static boolean containsConstraint(SQLException ex) {
 }
 ```
 
-Đây là **helper Java 17+ biên dịch được nếu nằm trong một class có import `java.sql.*`**, không phải full program. Nó duyệt JDBC nextException chain, không tự tìm vào `cause` hoặc `suppressed`. Trong hệ thống thực, cần thêm giới hạn độ sâu/chống vòng lặp không mong muốn với dữ liệu exception bất thường, và chọn thông tin nào là căn cứ domain đáng tin cậy. Không nên map toàn batch thành cùng một lỗi field nếu có nhiều rows/constraints khác nhau.
+This is a **Java 17+ helper that compiles inside a class importing `java.sql.*`**, not a full program. It traverses the JDBC nextException chain and does not automatically descend into `cause` or `suppressed`. In a real system, add a depth limit/cycle guard for abnormal exception data, and choose which information is a reliable domain signal. Do not map an entire batch to a single field error if multiple rows/constraints are involved.
 
-### 12.3. Ghi log an toàn
+### 12.3. Safe Logging
 
-Những thông tin thường hữu ích cho internal logs:
+Information typically useful for internal logs:
 
 - Error category: integrity/data/transaction/other.
-- SQLState và vendor error code, nếu có.
-- Tên constraint **nếu truy cập qua API đáng tin và được phép log**.
+- SQLState and vendor error code, if present.
+- Constraint name **if accessed via a reliable API and permitted to log**.
 - Service name, operation name, correlation/request ID.
-- Driver version/database product version (trong môi trường chẩn đoán thích hợp).
+- Driver version/database product version (in an appropriate diagnostic context).
 - Transaction outcome (rollback confirmed, unknown commit status).
 
-Hạn chế:
+Avoid:
 
-- Email đầy đủ, số thẻ, token, password, nội dung SQL parameters nhạy cảm.
-- Raw `SQLException.getMessage()` trong client response.
-- Ghi log cùng lỗi ở nhiều tầng liên tiếp gây nhiễu.
-- Trả tên bảng/constraint nội bộ cho người dùng cuối khi không cần.
+- Full email addresses, card numbers, tokens, passwords, sensitive SQL parameter contents.
+- Raw `SQLException.getMessage()` in client responses.
+- Logging the same error across multiple consecutive layers, creating noise.
+- Returning internal table/constraint names to end users unnecessarily.
 
-## 13. Thiết kế response nghiệp vụ khi vi phạm ràng buộc
+## 13. Designing Business Responses for Constraint Violations
 
-Một lỗi SQL kỹ thuật cần được chuyển sang **thông điệp domain có kiểm soát**.
+A technical SQL error should be translated into a **controlled domain message**.
 
-| Nguyên nhân đã xác minh | Phản hồi nghiệp vụ gợi ý | Lưu ý |
+| Verified Cause | Suggested Business Response | Notes |
 | --- | --- | --- |
-| Unique email đã được dùng | “Địa chỉ email đã được sử dụng” | Chỉ nói nếu domain cho phép tiết lộ sự tồn tại |
-| Foreign key không hợp lệ | “Không tìm thấy đối tượng liên quan hoặc không thể tham chiếu” | Cân nhắc kiểm tra authorization |
-| NOT NULL field thiếu | “Thiếu thông tin bắt buộc” | Nêu field nếu chắc chắn mapping |
-| CHECK units > 0 | “Số lượng phải lớn hơn 0” | Kết hợp validation ở API |
-| Numeric out of range | “Giá trị nằm ngoài phạm vi cho phép” | Đây thường là SQLDataException, không unique |
-| Deadlock/serialization | Trạng thái retry/temporary error theo policy | Không thông báo người dùng “trùng khóa” |
-| Unrecognized SQLException | Lỗi hệ thống tổng quát có correlation ID | Không lộ stack trace/SQL |
+| Unique email already used | “Email address is already in use” | Only state if the domain permits revealing existence |
+| Invalid foreign key | “Related object not found or cannot be referenced” | Consider authorization checks |
+| Missing NOT NULL field | “Required information is missing” | Name the field only if mapping is certain |
+| CHECK units > 0 | “Quantity must be greater than 0” | Combine with API validation |
+| Numeric out of range | “Value is outside the allowed range” | Usually SQLDataException, not unique |
+| Deadlock/serialization | Retry/temporary error status per policy | Do not tell user “duplicate key” |
+| Unrecognized SQLException | General system error with correlation ID | Do not expose stack trace/SQL |
 
-Trong REST API, **HTTP 409 Conflict** có thể phù hợp với một số unique conflicts; **400/422** có thể phù hợp với một số invalid-input semantics. Đây là **quyết định API/domain**, không phải quy tắc JDBC tự chuyển `SQLState=23` thành HTTP 409. Đừng dùng một mapping máy móc cho mọi integrity violation.
+In a REST API, **HTTP 409 Conflict** may fit some unique conflicts; **400/422** may fit some invalid-input semantics. This is an **API/domain decision**, not a JDBC rule that automatically turns `SQLState=23` into HTTP 409. Do not apply a mechanical one-size-fits-all mapping for every integrity violation.
 
-### 13.1. Không tiết lộ người dùng tồn tại trong hệ thống nhạy cảm
+### 13.1. Do Not Reveal User Existence in Sensitive Systems
 
-Trong đăng ký/đăng nhập, việc thông báo “email này đã đăng ký” có thể tạo user enumeration. Có hệ thống cần phản hồi chung hoặc gửi notification qua kênh thích hợp. DB exception chứa thông tin đầy đủ phục vụ nội bộ, nhưng **response công khai** phải tuân thủ security/privacy policy.
+In registration/login, reporting “this email is already registered” can enable user enumeration. Some systems require a generic response or sending notifications through an appropriate channel. DB exceptions contain full details for internal use, but **public responses** must obey security/privacy policy.
 
-### 13.2. Constraint name nên rõ và ổn định
+### 13.2. Constraint Names Should Be Clear and Stable
 
-Thay vì để database tạo tên ngẫu nhiên, schema migration có thể khai báo tên có ý nghĩa như `uq_accounts_tenant_email`. Khi driver cung cấp **structured constraint name**, app có thể dùng allowlist:
+Instead of letting the database generate random names, schema migrations can declare meaningful names such as `uq_accounts_tenant_email`. When the driver provides a **structured constraint name**, the app can use an allowlist:
 
 ```text
 uq_accounts_tenant_email -> EMAIL_ALREADY_USED
@@ -943,210 +943,210 @@ fk_orders_customer       -> INVALID_CUSTOMER
 chk_orders_units         -> INVALID_UNITS
 ```
 
-Đây là **mapping application tự định nghĩa**, không phải SQLState. Driver khác có thể không expose constraint name theo API chuẩn JDBC; không parse bằng regex từ localized exception message như đường chính.
+This is an **application-defined mapping**, not an SQLState. Other drivers may not expose constraint names via standard JDBC APIs; do not rely on regex parsing of localized exception messages as your primary path.
 
-## 14. Phân biệt retry policy và kết quả transaction
+## 14. Distinguishing Retry Policy from Transaction Outcomes
 
-### 14.1. Non-transient không phải “không bao giờ sửa được”
+### 14.1. Non-Transient Does Not Mean “Never Fixable”
 
-`SQLNonTransientException` nghĩa là retry thao tác **không thay đổi điều kiện** không được kỳ vọng thành công. Nếu người dùng chỉnh input hoặc admin sửa dữ liệu/schema, thao tác có thể chạy được. Không biến ngoại lệ thành cấm retry vĩnh viễn.
+`SQLNonTransientException` means retrying the operation **without changing conditions** is not expected to succeed. If the user corrects the input or an admin fixes data/schema, the operation can succeed. Do not turn the exception into a permanent ban on retrying.
 
-### 14.2. Transient không có nghĩa auto-retry vô hạn
+### 14.2. Transient Does Not Mean Infinite Auto-Retry
 
-`SQLTransactionRollbackException` thuộc `SQLTransientException`, nhưng retry phải xét:
+`SQLTransactionRollbackException` belongs to `SQLTransientException`, yet retrying must evaluate:
 
-- Có thể an toàn khi **lặp toàn transaction**?
-- External side effects (email, payment, API call) có bị nhân đôi không?
-- Retry count/backoff/timeouts có giới hạn?
-- Có idempotency key hoặc outbox pattern phù hợp không?
-- Kết quả transaction trước chắc chắn đã rollback hay đang unknown?
+- Is it safe to **repeat the entire transaction**?
+- Will external side effects (email, payment, API call) be duplicated?
+- Are retry count/backoff/timeouts bounded?
+- Is there an idempotency key or outbox pattern in place?
+- Was the previous transaction confirmed rolled back or is it unknown?
 
-Nếu không rõ trạng thái commit, không tự động làm lại giao dịch có tác động lớn.
+If commit status is unclear, do not automatically re-run a high-impact transaction.
 
-### 14.3. Savepoint không thay thế rollback policy chung
+### 14.3. Savepoints Do Not Replace General Rollback Policy
 
-JDBC có `Connection.setSavepoint`/`rollback(Savepoint)` khi driver hỗ trợ. Một số workflow có thể phục hồi sau một lỗi statement bằng savepoint, nhưng hỗ trợ transaction/DDL/savepoint và constraints deferred khác nhau theo DBMS. Không hướng dẫn chung “sau integrity error cứ tiếp tục transaction” nếu chưa có savepoint và quy tắc vendor rõ.
+JDBC provides `Connection.setSavepoint`/`rollback(Savepoint)` when supported by the driver. Some workflows can recover from a statement error using a savepoint, but support for transactions/DDL/savepoints and deferred constraints varies by DBMS. Do not give a blanket rule “after an integrity error just continue the transaction” without clear savepoints and vendor rules.
 
-## 15. Những lỗi tư duy phổ biến
+## 15. Common Conceptual Mistakes
 
-1. **Catch `SQLException` rồi luôn trả duplicate email.** Sai: SQLException có nhiều nguyên nhân. Dùng subclass, SQLState, vendor contract và constraint mapping.
-2. **Catch `SQLIntegrityConstraintViolationException` là đủ cho mọi driver.** Sai: driver có thể trả SQLException chung hoặc vendor subclass. Có chiến lược fallback được kiểm chứng.
-3. **Cứ bắt lỗi class23 thì retry ba lần.** Sai: non-transient nghĩa là nguyên nhân chưa được sửa sẽ còn thất bại.
-4. **Xem `23505` là mã toàn cục của JDBC.** Sai: mã chi tiết được minh họa theo PostgreSQL, cần tra driver/DBMS khác.
-5. **Parse chữ “duplicate” từ getMessage.** Sai: localized message/constraint name có thể đổi hoặc lộ data.
-6. **SELECT trước INSERT rồi bỏ UNIQUE.** Sai: requests đồng thời có race; cần constraint tại database.
-7. **Bỏ qua rollback sau error.** Có DB giữ transaction ở trạng thái failed, làm các câu sau tiếp tục lỗi.
-8. **Không bắt SQLException từ commit.** Deferred constraint có thể bị kiểm tra tại commit, network errors có thể làm outcome không rõ.
-9. **Gộp SQLDataException và integrity violation.** Sai: lỗi numeric overflow/convert không giống lỗi FK/UNIQUE.
-10. **Nghĩ DataTruncation là subclass SQLDataException.** Sai: `DataTruncation extends SQLWarning`; read/write có SQLState riêng.
-11. **Nhìn getErrorCode bằng int rồi suy ra toàn bộ nguyên nhân.** Sai: int này vendor-specific, có thể 0.
-12. **Chỉ xem BatchUpdateException message.** Có thể bỏ qua update counts và next exceptions.
-13. **Cho rằng batch lỗi đồng nghĩa không row nào đã chạy.** Driver có thể tiếp tục hoặc dừng; transaction quyết định persist.
-14. **Gọi một lỗi integrity là “client sai” tuyệt đối.** Có thể do concurrency, migration/schema mismatch, workflow ordering.
-15. **Map tất cả class23 thành HTTP 409.** Domain quyết định lỗi nào là conflict, validation, không có quyền tiết lộ, hoặc lỗi hệ thống.
-16. **Ghi log đầy đủ SQL parameters và PII.** Vi phạm privacy; log lỗi có kiểm soát.
-17. **Quên close statement/connection khi exception.** Dùng try-with-resources để cleanup đúng.
-18. **Phụ thuộc thông điệp do driver tạo để test.** Test theo type/state/result/transaction và integration DB.
+1. **Catching `SQLException` and always returning duplicate email.** Wrong: SQLException has many causes. Use subclass, SQLState, vendor contract, and constraint mapping.
+2. **Assuming catching `SQLIntegrityConstraintViolationException` is enough for all drivers.** Wrong: a driver may return generic SQLException or a vendor subclass. Have a tested fallback strategy.
+3. **Retrying three times whenever catching a class 23 error.** Wrong: non-transient means it will keep failing until the cause is fixed.
+4. **Treating `23505` as a universal JDBC code.** Wrong: the detailed code is illustrated for PostgreSQL; check other drivers/DBMSs.
+5. **Parsing the word “duplicate” from getMessage.** Wrong: localized messages/constraint names can change or leak data.
+6. **Doing SELECT before INSERT and dropping UNIQUE.** Wrong: concurrent requests race; the database constraint is required.
+7. **Skipping rollback after an error.** Some DBs keep the transaction in a failed state, causing subsequent statements to keep failing.
+8. **Not catching SQLException from commit.** Deferred constraints may be checked at commit, and network errors can leave outcomes unknown.
+9. **Lumping SQLDataException and integrity violation together.** Wrong: numeric overflow/conversion errors are not the same as FK/UNIQUE violations.
+10. **Thinking DataTruncation is an SQLDataException subclass.** Wrong: `DataTruncation extends SQLWarning`; read/write have distinct SQLStates.
+11. **Looking at getErrorCode as an int and inferring the whole cause.** Wrong: this int is vendor-specific and may be 0.
+12. **Looking only at BatchUpdateException message.** This can miss update counts and next exceptions.
+13. **Assuming a failed batch means no rows executed.** The driver may continue or stop; the transaction determines persistence.
+14. **Calling every integrity error strictly a “client fault”.** It can come from concurrency, migration/schema mismatch, or workflow ordering.
+15. **Mapping all class 23 errors to HTTP 409.** The domain decides which errors are conflict, validation, disallowed disclosure, or system errors.
+16. **Logging full SQL parameters and PII.** Violates privacy; log errors with controls.
+17. **Forgetting to close statements/connections on exception.** Use try-with-resources for proper cleanup.
+18. **Relying on driver-generated messages in tests.** Test by type/state/result/transaction and DB integration.
 
-## 16. Kiểm thử tích hợp với cơ sở dữ liệu thật
+## 16. Integration Testing with a Real Database
 
-Mock ở mục 10 chỉ chứng minh **đường đi Java exceptions và transaction giả**. Khi triển khai, cần thử với driver/DBMS/version thực tế. Các ca kiểm thử tối thiểu:
+The mock in section 10 proves only **the Java exception path and fake transaction**. When deploying, test with the real driver/DBMS/version. Minimum test cases:
 
-| Test | Điều cần xác nhận |
+| Test | What to Confirm |
 | --- | --- |
-| Insert hợp lệ | Dữ liệu persisted sau commit |
-| Duplicate primary key | Exception class, SQLState, vendor code và rollback |
-| Duplicate UNIQUE trên cột đơn | Mapping đúng constraint đó |
-| Duplicate UNIQUE tổ hợp | Không map nhầm sang một cột đơn |
-| FK không tồn tại | Đúng nhóm integrity, không leak thông tin |
-| NOT NULL | Schema và API validation phù hợp |
-| CHECK bị vi phạm | Driver trả gì; xử lý domain đúng |
-| Numeric out of range | Không bị phân loại nhầm là class 23 |
-| Conversion/date error | SQLDataException hoặc vendor mapping tương ứng |
-| Deferred constraint | Có thể lỗi tại commit, không chỉ execute |
-| Two concurrent INSERTs cùng key | DB đảm bảo unique; app xử lý transaction race |
-| Rollback sau integrity error | Connection không để lại failed transaction vào pool |
-| Batch 3 items, item thứ hai lỗi | Update counts, nextException chain và atomicity |
-| Auto-commit true/false | Hiểu phần nào đã persist sau fail |
-| JDBC driver nâng version | SQLState/subclass/error code vẫn được mapping đúng |
-| SQLState null | Không crash; báo lỗi unknown có correlation ID |
-| Privacy/logging | Không lộ raw SQL/PII cho client |
-| Retry policy | Không retry class 23 y nguyên; class40 có policy an toàn |
+| Valid insert | Data persisted after commit |
+| Duplicate primary key | Exception class, SQLState, vendor code, and rollback |
+| Duplicate UNIQUE on single column | Mapped to that exact constraint |
+| Duplicate composite UNIQUE | Not mistakenly mapped to a single column |
+| Nonexistent FK | Right integrity group, no info leak |
+| NOT NULL | Schema and API validation match |
+| Violated CHECK | What driver returns; proper domain handling |
+| Numeric out of range | Not misclassified as class 23 |
+| Conversion/date error | SQLDataException or corresponding vendor mapping |
+| Deferred constraint | Can fail at commit, not only execute |
+| Two concurrent INSERTs with same key | DB enforces uniqueness; app handles transaction race |
+| Rollback after integrity error | Connection is not returned to pool in failed transaction state |
+| Batch of 3 items, 2nd fails | Update counts, nextException chain, and atomicity |
+| Auto-commit true/false | Understand what persisted after failure |
+| JDBC driver version upgrade | SQLState/subclass/error code still map properly |
+| Null SQLState | No crash; reports unknown error with correlation ID |
+| Privacy/logging | No raw SQL/PII leaked to client |
+| Retry policy | Do not retry class 23 as-is; class 40 has safe policy |
 
-### 16.1. Hai luồng concurrent cùng một unique key
+### 16.1. Two Concurrent Threads on the Same Unique Key
 
-Tạo hai connections khác nhau, cùng INSERT một giá trị unique trong hai transactions. Quan sát DB outcome với commit/rollback. **Không giả định** phía nào thắng hoặc statement/commit nào ném; mục tiêu là dữ liệu cuối cùng vẫn tuân thủ constraint và lỗi được ứng dụng xử lý an toàn.
+Create two separate connections and INSERT the same unique value in two transactions. Observe DB outcome with commit/rollback. **Do not assume** which side wins or which statement/commit throws; the goal is that final data obeys the constraint and errors are handled safely by the application.
 
-### 16.2. Schema migration
+### 16.2. Schema Migration
 
-Test sau migration thêm/bỏ constraint, đổi tên constraint hoặc thay column type. Một mapping SQLState/domain có thể cần cập nhật theo schema; quản lý migration và error mapping như một phần contract vận hành.
+Test after migrations that add/drop constraints, rename constraints, or change column types. An SQLState/domain mapping may need updating alongside the schema; manage migrations and error mappings as part of the operational contract.
 
-### 16.3. Những thứ không nên assert cứng
+### 16.3. Things You Should Not Hard-Assert
 
-- Toàn bộ `SQLException.getMessage()` byte-for-byte.
-- Tên implementation class của JDBC driver.
-- Mã vendor của DBMS khác cùng một SQLState.
-- Thứ tự hai concurrent requests thắng/thua.
-- Thời điểm lỗi deferred constraint nếu DBMS hỗ trợ cấu hình defer khác nhau.
+- Exact byte-for-byte `SQLException.getMessage()`.
+- JDBC driver implementation class name.
+- Vendor code of another DBMS sharing the same SQLState.
+- Which of two concurrent requests wins or loses.
+- Timing of a deferred constraint error if the DBMS supports different defer configurations.
 
-Thay vào đó assert domain behavior, SQLState/subclass theo **driver đang test**, transaction rollback và dữ liệu cuối cùng.
+Instead, assert domain behavior, SQLState/subclass for **the driver under test**, transaction rollback, and final data state.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Thay đổi input để sửa unique violation
+### Exercise 1 — Change Input to Fix Unique Violation
 
-Trong `JdbcIntegrityDemo`, sau lần duplicate `a@example.test`, thử thêm `c@example.test` với customerId=10, units=1. Dự đoán số phần tử trong `FakeSession.committedEmails` sau `commit` và vì sao đây là **sửa dữ liệu**, không phải retry y nguyên lệnh thất bại.
+In `JdbcIntegrityDemo`, after the duplicate `a@example.test`, try adding `c@example.test` with customerId=10, units=1. Predict the number of elements in `FakeSession.committedEmails` after `commit` and why this is **fixing data**, not retrying the exact failed command.
 
-### Bài tập 2 — Đổi thứ tự kiểm tra
+### Exercise 2 — Swap Check Order
 
-Trong `FakeSession.validate`, đảo vị trí check units và duplicate. Nếu một input có cả duplicate email và units=0, mock sẽ phát hiện điều kiện đầu tiên theo thứ tự code. Với DB thật, **không được dựa** vào thứ tự constraint evaluation cố định như mock. Một request có thể vi phạm nhiều constraints, nhưng driver có thể chỉ báo một lỗi tại một thời điểm.
+In `FakeSession.validate`, swap the positions of the units check and duplicate check. If an input has both a duplicate email and units=0, the mock detects the first condition in code order. With a real DB, **do not rely** on a fixed constraint evaluation order like the mock. A request may violate multiple constraints, while the driver may report only one error at a time.
 
-### Bài tập 3 — SQLState null
+### Exercise 3 — Null SQLState
 
-Tạo `new SQLIntegrityConstraintViolationException("vendor integrity")` không truyền SQLState. `classify` vẫn trả INTEGRITY nhờ type. Đổi thành `new SQLException("unknown")` và quan sát OTHER. Giải thích vì sao fallback phải có cả type lẫn SQLState.
+Create `new SQLIntegrityConstraintViolationException("vendor integrity")` without passing an SQLState. `classify` still returns INTEGRITY thanks to the type. Change it to `new SQLException("unknown")` and observe OTHER. Explain why a fallback must include both type and SQLState.
 
-### Bài tập 4 — Batching
+### Exercise 4 — Batching
 
-Thay batch synthetic `new long[]{1L, EXECUTE_FAILED}` bằng một mảng ba phần tử; phân biệt `SUCCESS_NO_INFO` và `EXECUTE_FAILED`. Đọc Java SE 26 `BatchUpdateException` để giải thích driver có thể dừng/tiếp tục sau lỗi, và tại sao cần transaction nếu muốn atomic writes.
+Replace the synthetic batch `new long[]{1L, EXECUTE_FAILED}` with a three-element array; distinguish `SUCCESS_NO_INFO` and `EXECUTE_FAILED`. Read Java SE 26 `BatchUpdateException` to explain why drivers may stop or continue after an error, and why a transaction is needed for atomic writes.
 
-### Bài tập 5 — Non-transient vs transient
+### Exercise 5 — Non-Transient vs Transient
 
-Tạo `SQLTransactionRollbackException("serialization", "40001")` và `SQLIntegrityConstraintViolationException("duplicate", "23505")`. So sánh class hierarchy, khi nào có thể retry **toàn transaction**, khi nào chỉ cần trả lỗi domain hoặc thay dữ liệu.
+Create `SQLTransactionRollbackException("serialization", "40001")` and `SQLIntegrityConstraintViolationException("duplicate", "23505")`. Compare class hierarchy, when you can retry the **entire transaction**, and when you should return a domain error or change data.
 
-### Bài tập 6 — PostgreSQL integration
+### Exercise 6 — PostgreSQL Integration
 
-Nếu có PostgreSQL test DB, tạo UNIQUE/NOT NULL/FK/CHECK constraints, thử vi phạm thật bằng JDBC driver tương ứng; ghi lại `getSQLState`, `getErrorCode`, class name, next exceptions và tình trạng transaction sau khi fail. Không in email/PII thật; dùng dữ liệu giả.
+If you have a PostgreSQL test DB, create UNIQUE/NOT NULL/FK/CHECK constraints and intentionally violate them via the corresponding JDBC driver; record `getSQLState`, `getErrorCode`, class name, next exceptions, and transaction status after failure. Do not print real emails/PII; use synthetic data.
 
-### Bài tập 7 — Chuỗi exception
+### Exercise 7 — Exception Chain
 
-Tạo `SQLException outer` có `setNextException` với một SQLException `23505`. Viết một helper duyệt chain, trả category tương ứng mà không lẫn các lỗi unrelated. Xử lý SQLState null và không dùng substring trên null.
+Create an `SQLException outer` with `setNextException` containing a `23505` SQLException. Write a helper that traverses the chain and returns the matching category without mixing unrelated errors. Handle null SQLState and avoid calling substring on null.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. `SQLIntegrityConstraintViolationException` kế thừa lớp nào?**
+**1. Which class does `SQLIntegrityConstraintViolationException` inherit from?**
 
-`SQLNonTransientException`, gián tiếp từ `SQLException`. Nó gắn với SQLState class `23` hoặc vendor conditions.
+`SQLNonTransientException`, indirectly from `SQLException`. It is associated with SQLState class `23` or vendor conditions.
 
-**2. UNIQUE constraint bị vi phạm khác gì SQL sai cú pháp?**
+**2. How does a UNIQUE constraint violation differ from invalid SQL syntax?**
 
-UNIQUE vi phạm tính toàn vẹn dữ liệu (class `23`), còn SQL syntax error thuộc nhóm `42`/`SQLSyntaxErrorException` hoặc vendor equivalent.
+UNIQUE violates data integrity (class `23`), whereas an SQL syntax error belongs to group `42`/`SQLSyntaxErrorException` or vendor equivalent.
 
-**3. Tại sao không retry cùng INSERT sau SQLIntegrityConstraintViolationException?**
+**3. Why shouldn't you retry the same INSERT after SQLIntegrityConstraintViolationException?**
 
-Vì dữ liệu/constraint chưa thay đổi. Đây là lỗi non-transient; retry cùng điều kiện thường tiếp tục thất bại và có thể gây spam DB.
+Because the data/constraint has not changed. This is a non-transient error; retrying under the same conditions usually keeps failing and can spam the DB.
 
-**4. SQLState `23505` có phải mã mọi JDBC driver cùng dùng không?**
+**4. Is SQLState `23505` used by every JDBC driver?**
 
-Không. Nó là ví dụ condition code PostgreSQL. Các DB/driver khác có thể dùng `23000`, vendor code và mapping khác.
+No. It is an example PostgreSQL condition code. Other DBs/drivers may use `23000`, different vendor codes, and different mappings.
 
-**5. `SQLDataException` gắn với SQLState class nào?**
+**5. Which SQLState class is associated with `SQLDataException`?**
 
-`22`, gồm lỗi chuyển đổi, numeric out of range, division by zero và một số dữ liệu không hợp lệ.
+`22`, including conversion errors, numeric out of range, division by zero, and certain invalid data cases.
 
-**6. Nếu SQLState là null, code phải làm gì?**
+**6. If SQLState is null, what must code do?**
 
-Không gọi `startsWith` trực tiếp. Dùng type nếu đáng tin, xử lý như OTHER khi không đủ thông tin, log metadata an toàn và điều tra driver.
+Do not call `startsWith` directly. Use the type if reliable, treat as OTHER when information is insufficient, log safe metadata, and investigate the driver.
 
-**7. `getErrorCode()` khác `getSQLState()` thế nào?**
+**7. How does `getErrorCode()` differ from `getSQLState()`?**
 
-`getSQLState` là chuỗi theo convention; `getErrorCode` là int vendor-specific (có thể 0). Không thay thế hai giá trị cho nhau.
+`getSQLState` is a convention-based String; `getErrorCode` is a vendor-specific int (which may be 0). Do not substitute one for the other.
 
-**8. Có thể bắt lỗi duplicate tại `commit` không?**
+**8. Can duplicate errors be caught at `commit`?**
 
-Có, nếu constraint được DBMS cho phép deferred hoặc database phát hiện lỗi tại commit. Code phải bao cả `execute` và `commit` trong boundary xử lý transaction.
+Yes, if the constraint is deferrable by the DBMS or the database detects the error at commit. Code must wrap both `execute` and `commit` within the transaction-handling boundary.
 
-**9. “Đã SELECT kiểm tra không có email” có bảo đảm INSERT sẽ không trùng không?**
+**9. Does “already ran SELECT to confirm email does not exist” guarantee INSERT will not duplicate?**
 
-Không. Hai requests đồng thời có thể cùng thấy trống. UNIQUE constraint trong database mới là bảo vệ cuối cùng.
+No. Two concurrent requests can both see an empty result. The database UNIQUE constraint is the final safeguard.
 
-**10. `SQLTransactionRollbackException` có giống `SQLIntegrityConstraintViolationException` không?**
+**10. Is `SQLTransactionRollbackException` the same as `SQLIntegrityConstraintViolationException`?**
 
-Không. SQLTransactionRollbackException là transient, class `40`; integrity violation là non-transient, class `23`. Retry policy khác nhau.
+No. SQLTransactionRollbackException is transient, class `40`; integrity violation is non-transient, class `23`. Their retry policies differ.
 
-**11. DataTruncation có phải SQLDataException không?**
+**11. Is DataTruncation an SQLDataException?**
 
-Không. `DataTruncation extends SQLWarning`; với read/write có các trạng thái warning/exception và SQLState `01004`/`22001` theo Javadoc.
+No. `DataTruncation extends SQLWarning`; for reads/writes it has warning/exception states and SQLState `01004`/`22001` per Javadoc.
 
-**12. Sau SQLException khi trong transaction, có thể tiếp tục chạy statement như bình thường không?**
+**12. After an SQLException inside a transaction, can you continue running statements normally?**
 
-Không nên giả định; nhiều DB (đặc biệt PostgreSQL explicit transaction) yêu cầu rollback. Tầng JDBC/transaction manager cần khôi phục trạng thái hợp lệ.
+Do not assume so; many DBs (especially PostgreSQL explicit transactions) require rollback. The JDBC/transaction manager layer must restore valid state.
 
-**13. Một batch có 5 lệnh và lệnh thứ 3 lỗi, các lệnh 4–5 có luôn không chạy?**
+**13. In a 5-command batch where the 3rd command fails, are commands 4–5 always skipped?**
 
-Không bảo đảm. Driver có thể dừng hoặc tiếp tục. Đọc update counts/next exceptions và xử lý transaction.
+Not guaranteed. The driver may stop or continue. Read update counts/next exceptions and handle the transaction.
 
-**14. Khi JDBC trả SQLIntegrityConstraintViolationException, có thể luôn trả HTTP 409 không?**
+**14. When JDBC returns SQLIntegrityConstraintViolationException, can you always return HTTP 409?**
 
-Không. API/domain/security policy xác định response phù hợp. Chỉ map sang domain error cụ thể khi đã xác minh constraint.
+No. API/domain/security policy determines the appropriate response. Only map to a specific domain error once the constraint is verified.
 
-**15. Vì sao không đưa ex.getMessage() thẳng tới người dùng?**
+**15. Why shouldn't ex.getMessage() be sent directly to users?**
 
-Có thể lộ cấu trúc DB, tên cột/constraint, SQL text, dữ liệu nhạy cảm, và message thay đổi theo driver/ngôn ngữ.
+It can expose DB structure, column/constraint names, SQL text, and sensitive data, and messages vary by driver/language.
 
-**16. Nếu driver chỉ ném SQLException chung có SQLState bắt đầu 23, có thể coi là integrity không?**
+**16. If a driver only throws a generic SQLException with SQLState starting with 23, can it be treated as integrity?**
 
-Có thể phân loại là nhóm class23 theo convention, nhưng vẫn cần vendor/schema để biết **constraint nào** và mapping nghiệp vụ nào đúng.
+It can be classified into group class 23 by convention, but you still need vendor/schema details to know **which constraint** and which business mapping is right.
 
-**17. Khi rollback cũng lỗi, làm sao giữ nguyên SQLException chính?**
+**17. When rollback also fails, how do you preserve the primary SQLException?**
 
-Dùng `failure.addSuppressed(rollbackFailure)` và ném lại primary failure. Đừng thay primary bằng lỗi rollback nếu không có lý do rõ.
+Use `failure.addSuppressed(rollbackFailure)` and rethrow the primary failure. Do not replace the primary with the rollback error without a clear reason.
 
-**18. Mock Java trong bài có chứng minh PostgreSQL driver ném đúng subclass không?**
+**18. Does the Java mock in this lesson prove the PostgreSQL driver throws the exact same subclass?**
 
-Không. Mock tự phát ra exceptions theo design. Muốn biết hành vi driver thực, cần integration test với DBMS và driver version mục tiêu.
+No. The mock emits exceptions by design. To know real driver behavior, run integration tests against the target DBMS and driver version.
 
-## Nguồn chính thức còn hiệu lực
+## Current Official Sources
 
-- [Oracle Java SE 26 — `SQLIntegrityConstraintViolationException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLIntegrityConstraintViolationException.html): subclass của SQLNonTransientException, class `23` hoặc vendor conditions, constructors/error code.
-- [Oracle Java SE 26 — `SQLDataException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLDataException.html): class `22` và dữ liệu chuyển đổi không hợp lệ.
-- [Oracle Java SE 26 — `SQLNonTransientException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLNonTransientException.html): retry không kỳ vọng thành công khi nguyên nhân chưa được sửa.
-- [Oracle Java SE 26 — `SQLTransactionRollbackException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTransactionRollbackException.html): class `40`, rollback do deadlock/serialization.
-- [Oracle Java SE 26 — `SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): `getSQLState`, `getErrorCode`, `getNextException`, Iterable và cause.
-- [Oracle Java SE 26 — `BatchUpdateException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/BatchUpdateException.html): update counts, `getLargeUpdateCounts`, driver tiếp tục/dừng.
-- [Oracle Java SE 26 — `DataTruncation`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DataTruncation.html): cảnh báo đọc/exception ghi, SQLState 01004/22001.
+- [Oracle Java SE 26 — `SQLIntegrityConstraintViolationException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLIntegrityConstraintViolationException.html): subclass of SQLNonTransientException, class `23` or vendor conditions, constructors/error code.
+- [Oracle Java SE 26 — `SQLDataException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLDataException.html): class `22` and invalid data conversion.
+- [Oracle Java SE 26 — `SQLNonTransientException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLNonTransientException.html): retry not expected to succeed until cause is fixed.
+- [Oracle Java SE 26 — `SQLTransactionRollbackException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTransactionRollbackException.html): class `40`, rollback due to deadlock/serialization.
+- [Oracle Java SE 26 — `SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): `getSQLState`, `getErrorCode`, `getNextException`, Iterable, and cause.
+- [Oracle Java SE 26 — `BatchUpdateException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/BatchUpdateException.html): update counts, `getLargeUpdateCounts`, driver continue/stop behavior.
+- [Oracle Java SE 26 — `DataTruncation`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DataTruncation.html): read warning/write exception, SQLState 01004/22001.
 - [Oracle Java SE 26 — `Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): auto-commit, commit, rollback, scope.
-- [Oracle Java SE 26 — `PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): parameterized statements và `executeUpdate`.
-- [PostgreSQL 18 — Appendix A: Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLState class22/23/40, specific `23505`/`23503`/`23502`/`23514`/`22003`, ý nghĩa hai ký tự đầu.
-- [PostgreSQL 18 — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): nguyên tắc giao dịch và rollback.
+- [Oracle Java SE 26 — `PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): parameterized statements and `executeUpdate`.
+- [PostgreSQL 18 — Appendix A: Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLState classes 22/23/40, specific `23505`/`23503`/`23502`/`23514`/`22003`, meaning of first two characters.
+- [PostgreSQL 18 — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): transaction principles and rollback.
 
-**Ghi nhớ:** `SQLIntegrityConstraintViolationException` liên quan **tính toàn vẹn** (SQLState family `23`), còn `SQLDataException` liên quan **lỗi dữ liệu/chuyển đổi** (family `22`); cả hai đều non-transient. Đừng suy từ chữ “dữ liệu sai” rằng mọi lỗi đều là UNIQUE, cũng đừng suy từ `23505` rằng mọi JDBC driver đều cùng một mã. Hãy kiểm tra **exception class + SQLState + vendor contract + schema**, bảo toàn thông tin lỗi an toàn, **rollback đúng transaction**, không retry y nguyên constraint violation và không xem một chương trình mock là bằng chứng driver thực tế.
+**Remember:** `SQLIntegrityConstraintViolationException` relates to **integrity** (SQLState family `23`), whereas `SQLDataException` relates to **data/conversion errors** (family `22`); both are non-transient. Do not infer from “bad data” that every error is UNIQUE, nor infer from `23505` that every JDBC driver uses the same code. Inspect **exception class + SQLState + vendor contract + schema**, preserve error information safely, **roll back the transaction properly**, do not retry constraint violations as-is, and do not treat a mock program as proof of real driver behavior.

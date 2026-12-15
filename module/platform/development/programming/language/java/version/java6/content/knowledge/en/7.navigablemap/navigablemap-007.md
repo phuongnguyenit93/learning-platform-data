@@ -1,102 +1,102 @@
-# TreeMap, Comparator và lựa chọn khóa
+# TreeMap, Comparator, and Key Selection
 
-## 1. Chọn khóa là chọn cách dữ liệu được tìm và phân biệt
+## 1. Choosing a Key Means Choosing How Data Is Found and Distinguished
 
-Giả sử hệ thống nhận hai sự kiện vào cùng một thời điểm:
+Suppose a system receives two events at the exact same timestamp:
 
 ```text
 10:00:00Z, E1 -> sensor-A
 10:00:00Z, E2 -> sensor-B
 ```
 
-Nếu dùng riêng thời điểm làm khóa của map, một thời điểm chỉ giữ được một ánh xạ. Sự kiện thứ hai có thể thay giá trị của sự kiện thứ nhất. Nếu dùng khóa ghép thời điểm và mã sự kiện, có thể giữ cả hai, nhưng truy vấn cũng sẽ đi theo cả hai thành phần.
+If you use only the timestamp as the map key, a timestamp can hold only one mapping. The second event may overwrite the value of the first event. If you use a composite key of timestamp and event ID, both can be kept, but queries will also follow both components.
 
-Vì vậy, trước khi khởi tạo `TreeMap`, cần trả lời:
+Therefore, before creating a `TreeMap`, you need to answer:
 
-1. Khi nào hai bản ghi được xem là cùng một khóa?
-2. Cần duyệt và tìm lân cận theo thứ tự nào?
-3. Có được giữ nhiều bản ghi cùng giá trị của tiêu chí chính không?
-4. Các thuộc tính tham gia khóa có thay đổi sau khi thêm vào map không?
+1. When are two records considered the same key?
+2. In what order do you need to traverse and find neighbors?
+3. Should multiple records with the same primary criterion value be preserved?
+4. Do attributes participating in the key change after being added to the map?
 
-`TreeMap<K,V>` triển khai `NavigableMap<K,V>`, duy trì thứ tự khóa bằng thứ tự tự nhiên hoặc comparator được cung cấp. Phép so sánh quyết định cả thứ tự lẫn sự tương đương của khóa. Xem [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
+`TreeMap<K,V>` implements `NavigableMap<K,V>`, maintaining key order via natural ordering or a provided comparator. The comparison determines both key ordering and key equivalence. See [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
 
-Bài dùng API hiện còn áp dụng trong Java hiện đại; chương trình độc lập sử dụng Java 17 trở lên.
+This article uses APIs still applicable in modern Java; the standalone program uses Java 17 or later.
 
-## 2. Thứ tự tự nhiên và comparator
+## 2. Natural Ordering and Comparator
 
-### Dùng thứ tự tự nhiên khi kiểu khóa đã có ý nghĩa so sánh phù hợp
+### Use Natural Ordering When the Key Type Already Has Suitable Comparison Semantics
 
-Ví dụ minh họa trong phương thức:
+Illustrative snippet inside a method:
 
 ```java
 NavigableMap<Integer, String> levels = new TreeMap<>();
 NavigableMap<Instant, String> latestAtTime = new TreeMap<>();
 ```
 
-Cần import các kiểu tương ứng. `Integer` có thứ tự số học. `Instant` biểu diễn một thời điểm trên dòng thời gian và hỗ trợ so sánh trước/sau; nó phù hợp khi khóa cần chỉ rõ thời điểm xảy ra sự kiện. Xem [Instant](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html).
+The corresponding types must be imported. `Integer` has numeric ordering. `Instant` represents a point on the timeline and supports before/after comparison; it is suitable when the key must specify the exact instant an event occurred. See [Instant](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html).
 
-Tên `latestAtTime` cũng gợi ý một quyết định: mỗi thời điểm chỉ có một giá trị hiện được giữ. Nếu thực tế cần lưu mọi sự kiện trùng thời điểm, khai báo ấy chưa đủ mô tả dữ liệu.
+The name `latestAtTime` also suggests a design decision: each timestamp holds only one currently retained value. If in practice all simultaneous events must be stored, that declaration is not sufficient to model the data.
 
-### Cung cấp comparator khi cần một thứ tự riêng
+### Provide a Comparator When a Custom Order Is Needed
 
 ```java
 NavigableMap<Integer, String> descending =
         new TreeMap<>(Comparator.reverseOrder());
 ```
 
-Đây là minh họa trong phương thức, cần import từ `java.util`. Map này vẫn dùng khóa số nguyên nhưng duyệt từ lớn xuống nhỏ.
+This is an illustrative snippet inside a method, requiring imports from `java.util`. This map still uses integer keys, but traverses from largest to smallest.
 
-Với kiểu khóa tự định nghĩa không triển khai `Comparable`, cung cấp comparator phù hợp. Nếu không có cách so sánh được hỗ trợ, `TreeMap` không tự đoán cần dùng trường nào của đối tượng để xếp thứ tự.
+For custom key types that do not implement `Comparable`, provide an appropriate comparator. Without a supported way to compare, `TreeMap` does not guess which field of an object to sort by.
 
-Thứ tự khóa không được quyết định bởi giá trị V. Đặt tên hoặc ưu tiên vào phần giá trị không khiến cây tự sắp xếp theo các thuộc tính đó.
+Key order is not determined by the value V. Putting a name or priority in the value does not cause the tree to sort by those attributes.
 
-## 3. compare trả 0 nghĩa là cùng khóa trong TreeMap
+## 3. compare Returning 0 Means the Same Key in TreeMap
 
-Với comparator `c`:
-
-```text
-c.compare(k1, k2) < 0  -> k1 đứng trước k2
-c.compare(k1, k2) > 0  -> k1 đứng sau k2
-c.compare(k1, k2) == 0 -> k1 và k2 tương đương trong TreeMap
-```
-
-Khi `put(k2, value2)` gặp một khóa đã có và so sánh bằng 0:
-
-- Map không tăng số ánh xạ vì coi đó là cùng khóa.
-- Giá trị cũ bị thay bằng giá trị mới.
-- `put` trả giá trị cũ, có thể là null theo hợp đồng map.
-
-Điều này khác kỳ vọng “hai đối tượng khác nhau thì chắc chắn là hai khóa”. Tính khác nhau theo địa chỉ đối tượng, hoặc riêng `equals`, không đủ để làm hai khóa có kết quả so sánh 0 cùng tồn tại trong một `TreeMap`.
-
-Thứ tự cần nhất quán với `equals` để tuân thủ đầy đủ hợp đồng của `Map`: so sánh bằng 0 đúng khi hai khóa bằng nhau theo `equals`. Hợp đồng comparator được mô tả tại [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
-
-Một comparator không nhất quán với `equals` vẫn có thể cho hành vi cây xác định, nhưng cấu trúc không còn đáp ứng đầy đủ kỳ vọng chung của map dựa trên sự bằng nhau. Đây là lỗi thiết kế cần hiểu rõ, không phải mẹo gộp dữ liệu mặc định.
-
-## 4. Thiết kế khóa ghép theo đúng danh tính và thứ tự
-
-Với sự kiện, giả sử khóa được định nghĩa bởi cặp:
+With comparator `c`:
 
 ```text
-(thời điểm, mã sự kiện)
+c.compare(k1, k2) < 0  -> k1 comes before k2
+c.compare(k1, k2) > 0  -> k1 comes after k2
+c.compare(k1, k2) == 0 -> k1 and k2 are equivalent in TreeMap
 ```
 
-Có thể dùng record bất biến gồm cả hai thành phần, rồi so sánh theo thời điểm trước, mã sau.
+When `put(k2, value2)` encounters an existing key whose comparison is 0:
 
-- Khác thời điểm: thời điểm quyết định thứ tự.
-- Cùng thời điểm nhưng khác mã: mã phân biệt hai khóa.
-- Cùng thời điểm và cùng mã: cùng khóa, giá trị mới thay giá trị cũ.
+- The map does not increase the number of mappings because it treats them as the same key.
+- The old value is replaced by the new value.
+- `put` returns the old value, which may be null per the map contract.
 
-Tiêu chí phụ không chỉ “làm thứ tự đẹp hơn”: nó thay đổi trường hợp nào comparator trả 0. Phải chọn tiêu chí phụ theo mô hình dữ liệu.
+This differs from the expectation that "two distinct objects are certainly two distinct keys". Object identity distinction, or `equals` alone, is not enough for two keys whose comparison returns 0 to coexist in a `TreeMap`.
 
-Nếu danh tính nghiệp vụ thực sự chỉ là mã sự kiện và thời điểm có thể sửa, không được mặc định khóa ghép này là mô hình thích hợp. Có thể cần một map chính theo mã và một chỉ mục thời gian riêng được duy trì có chủ đích.
+The ordering should be consistent with `equals` to fully comply with the `Map` contract: comparing equal to 0 holds if and only if the two keys are equal according to `equals`. The comparator contract is described at [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
 
-Trường hợp chỉ cần nhóm sự kiện theo thời gian thường có thể dùng `NavigableMap<Instant, List<Event>>`: thời điểm là khóa, danh sách là các sự kiện cùng thời điểm. Mô hình ấy giữ các sự kiện trùng mốc mà không buộc truy vấn thời gian phải mang thêm mã.
+A comparator inconsistent with `equals` can still yield deterministic tree behavior, but the structure no longer fulfills all general map expectations based on equality. That is a design flaw to understand clearly, not a default trick for merging data.
 
-## 5. Chương trình Java: comparator thiếu tiêu chí và khóa ghép đầy đủ
+## 4. Designing a Composite Key Matching Identity and Order
 
-Chương trình cố ý tạo comparator chỉ theo thời điểm để quan sát việc hai khóa khác nhau bị coi là trùng. Sau đó dùng comparator theo đủ hai thành phần.
+For events, suppose a key is defined by the pair:
 
-Lưu tệp `TreeMapKeyDemo.java`:
+```text
+(timestamp, event ID)
+```
+
+You can use an immutable record containing both components, then compare by timestamp first and ID second.
+
+- Different timestamps: the timestamp determines order.
+- Same timestamp but different IDs: the ID distinguishes the two keys.
+- Same timestamp and same ID: same key, new value replaces old value.
+
+The secondary criterion does not merely "make the order look nicer": it changes which cases make the comparator return 0. You must choose the secondary criterion according to the data model.
+
+If business identity is truly only the event ID and the timestamp can be edited, do not assume this composite key is an appropriate model. You may need a primary map keyed by ID and a separate time index maintained deliberately.
+
+When you only need to group events by timestamp, `NavigableMap<Instant, List<Event>>` is often appropriate: the timestamp is the key, and the list holds events sharing that timestamp. That model keeps simultaneous events without forcing timestamp queries to supply an ID.
+
+## 5. Java Program: Under-Specified Comparator vs. Complete Composite Key
+
+The program intentionally creates a timestamp-only comparator to observe two distinct keys being treated as duplicates, and then uses a comparator covering both components.
+
+Save the file as `TreeMapKeyDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -170,7 +170,7 @@ public class TreeMapKeyDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 TreeMapKeyDemo.java
@@ -198,86 +198,86 @@ decimal.size=1
 decimal.get=B
 ```
 
-Các điểm cần đối chiếu:
+Points to verify:
 
-1. `first` và `second` không bằng nhau theo quy tắc của record vì khác mã, nhưng comparator chỉ theo thời điểm trả 0.
-2. Map `coarse` chỉ còn một ánh xạ; tra bằng `first` nhận giá trị sensor-B vì khóa được nhận diện theo comparator.
-3. Comparator đủ thời điểm và mã giữ cả ba sự kiện; dữ liệu được duyệt E1, E2, E3 dù thứ tự chèn khác.
-4. Thêm một khóa mới có cùng hai thành phần với E1 cập nhật giá trị mà không tăng kích thước.
-5. Trong map khóa ghép, `higherKey(first)` có thể trả E2 ở cùng thời điểm, vì thứ tự còn có thành phần mã.
+1. `first` and `second` are not equal by the record's rules because their IDs differ, yet the time-only comparator returns 0.
+2. Map `coarse` retains only one mapping; looking up `first` returns `sensor-B` because keys are recognized via the comparator.
+3. The comparator over both timestamp and ID keeps all three events; data is traversed as E1, E2, E3 even though insertion order differed.
+4. Adding a new key with the same two components as E1 updates the value without increasing size.
+5. In the composite-key map, `higherKey(first)` can return E2 at the same timestamp, because the ordering also includes the ID component.
 
-## 6. BigDecimal: thứ tự tự nhiên cũng cần được kiểm tra
+## 6. BigDecimal: Natural Ordering Must Also Be Checked
 
-Không chỉ comparator tự viết mới có thể khác `equals`. `BigDecimal("1.0")` và `BigDecimal("1.00")` có cùng giá trị số nhưng khác số chữ số thập phân được biểu diễn (scale).
+Not only custom comparators can differ from `equals`. `BigDecimal("1.0")` and `BigDecimal("1.00")` have the same numeric value but different numbers of represented decimal places (scale).
 
-- `compareTo` coi hai giá trị số này bằng nhau.
-- `equals` đòi hỏi cả giá trị số và biểu diễn phù hợp, nên trả false.
-- `TreeMap` dùng thứ tự tự nhiên sẽ coi chúng là cùng một khóa.
+- `compareTo` considers these two numeric values equal.
+- `equals` requires both numeric value and representation to match, so it returns false.
+- A `TreeMap` using natural ordering will treat them as the same key.
 
-Đây là hành vi được mô tả rõ trong [BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html).
+This behavior is explicitly documented in [BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html).
 
-Cần quyết định ứng dụng muốn phân biệt điều gì:
+You must decide what the application wants to distinguish:
 
-- Nếu hai cách biểu diễn thực sự là cùng một khóa nghiệp vụ, chuẩn hóa dữ liệu khóa theo một quy ước thống nhất.
-- Nếu scale là thông tin phân biệt có ý nghĩa, thiết kế khóa và comparator có tính đến điều đó.
-- Không suy luận từ kết quả của một cấu trúc dựa trên `equals/hashCode` rằng `TreeMap` sẽ nhận diện khóa y hệt.
+- If two representations are genuinely the same business key, normalize the key data according to a uniform convention.
+- If scale is meaningful distinguishing information, design the key and comparator to account for it.
+- Do not infer from the behavior of an `equals/hashCode`-based structure that `TreeMap` will identify keys identically.
 
-Ví dụ trong chương trình chỉ minh họa hợp đồng so sánh của kiểu số, không đề xuất mặc định lấy một đại lượng bất kỳ làm khóa.
+The example in the program only illustrates the comparison contract of the numeric type; it does not recommend arbitrarily using any quantity as a key by default.
 
-## 7. Khóa ghép làm thay đổi cách truy vấn
+## 7. Composite Keys Change How You Query
 
-`floorEntry(new EventKey(time, id))` tìm theo toàn bộ cặp có thứ tự, không phải “bất kỳ sự kiện nào gần thời điểm time”.
+`floorEntry(new EventKey(time, id))` searches by the entire ordered pair, not "any event near timestamp time".
 
-Trong ví dụ, khi thời điểm bằng nhau, mã vẫn tham gia quyết định phần tử đứng trước/sau. Vì vậy một truy vấn chỉ biết thời gian nhưng không có mã chưa tự nhiên trở thành một truy vấn khóa ghép hoàn chỉnh.
+In the example, when timestamps are equal, the ID still participates in deciding which element comes before or after. Therefore, a query that knows only the time without an ID does not naturally form a complete composite-key query.
 
-Trước khi chọn khóa, hãy liệt kê các truy vấn chính:
+Before choosing a key, list the primary queries:
 
-| Yêu cầu chính | Hướng mô hình |
+| Primary requirement | Modeling direction |
 | --- | --- |
-| Mỗi mốc chỉ giữ một giá trị cấu hình hiện hành | Map theo thời điểm |
-| Giữ nhiều bản ghi trong một mốc và tra cứu theo mốc | Map theo thời điểm, giá trị là nhóm bản ghi |
-| Duyệt và tra cứu theo cặp thời điểm/mã | Map dùng khóa ghép đúng định nghĩa |
-| Tra cứu duy nhất theo mã, thời điểm chỉ là thuộc tính | Map theo mã; chỉ mục thời gian nếu thực sự cần |
-| Chỉ cần trình bày dữ liệu theo một thứ tự khác | Xem xét sắp xếp một bản kết quả thay vì đổi danh tính khóa |
+| Each threshold keeps only one active configuration value | Map keyed by timestamp |
+| Keep multiple records at a threshold and look up by threshold | Map keyed by timestamp, value is a group of records |
+| Traverse and look up by (timestamp, ID) pair | Map using a well-defined composite key |
+| Unique lookup by ID, timestamp is only an attribute | Map keyed by ID; separate time index if genuinely needed |
+| Only need to present data in a different order | Consider sorting a result collection instead of changing key identity |
 
-Không tự chọn một chuỗi “cực nhỏ” hoặc “cực lớn” làm mã giả rồi coi đó là biên tổng quát cho mọi dữ liệu. Nếu cần truy vấn theo từng thành phần, hãy thiết kế hợp đồng biên hoặc cấu trúc dữ liệu biểu đạt điều kiện ấy rõ ràng.
+Do not invent a "minimum" or "maximum" string as a sentinel ID and treat it as a universal bound for all data. If you need to query by individual components, design the boundary contract or data structure to express that condition explicitly.
 
-## 8. Giữ phép so sánh ổn định và đúng
+## 8. Keeping Comparisons Stable and Correct
 
-### Không sửa thuộc tính khóa khi khóa đang nằm trong cây
+### Do Not Mutate Key Attributes While the Key Is in the Tree
 
-Nếu khóa có thể thay đổi và trường tham gia comparator bị sửa, cây không tự di chuyển ánh xạ đến vị trí mới. Tra cứu và duyệt có thể không còn phù hợp với quy tắc thứ tự.
+If a key is mutable and a field used by the comparator is modified, the tree does not automatically move the mapping to its new position. Lookups and iteration may no longer match the ordering rule.
 
-Ví dụ dùng `Instant` và `String` trong record: các thành phần này bất biến, phù hợp để giữ khóa ổn định. Record chỉ bảo vệ việc gán lại thành phần; nếu thành phần là đối tượng có thể thay đổi thì vẫn phải xem xét trạng thái của đối tượng đó.
+The example uses `Instant` and `String` in a record: those components are immutable, suitable for keeping keys stable. A record only prevents reassigning components; if a component is itself a mutable object, that object's state must still be considered.
 
-Khi nghiệp vụ cần đổi khóa, loại ánh xạ theo khóa cũ trước rồi thêm bằng khóa mới, đồng thời xử lý việc khóa mới có thể đã tồn tại.
+When business logic requires changing a key, remove the mapping under the old key first and then insert with the new key, while handling the possibility that the new key already exists.
 
-### Không để comparator phụ thuộc vào trạng thái thay đổi ngoài map
+### Do Not Let the Comparator Depend on External Mutable State
 
-Một comparator đọc ưu tiên từ một bảng bên ngoài rồi bảng ấy thay đổi có thể làm cùng hai khóa đổi quan hệ thứ tự mà cây không được tổ chức lại.
+A comparator that reads priorities from an external table which later changes can cause the same two keys to swap ordering without the tree being reorganized.
 
-Tương tự, không cố sắp khóa bằng cách đọc giá trị đang thay đổi trong chính map. Cần tách danh tính khóa, tiêu chí chỉ mục và dữ liệu cập nhật.
+Likewise, do not attempt to sort keys by reading mutable values stored in the map itself. Keep key identity, index criteria, and updatable payload separate.
 
-### Không dùng phép trừ thay cho so sánh số nguyên
+### Do Not Use Subtraction Instead of Integer Comparison
 
-Với hai khóa hoặc trường kiểu `int`, biểu thức `a - b` có thể tràn và trả dấu sai. Dùng `Integer.compare(a,b)` hoặc `Comparator.comparingInt(...)`.
+With two `int` keys or fields, `a - b` can overflow and return the wrong sign. Use `Integer.compare(a,b)` or `Comparator.comparingInt(...)`.
 
-Với nhiều tiêu chí, dùng `thenComparing` sau tiêu chí chính. Không trả số ngẫu nhiên hoặc kết quả tùy thời điểm chỉ để “phân biệt hai khóa”; comparator phải tuân thủ tính nhất quán và bắc cầu.
+With multiple criteria, chain `thenComparing` after the primary criterion. Never return random or time-dependent values just to "break ties between two keys"; a comparator must satisfy consistency and transitivity.
 
-### Quy định rõ null
+### Specify Null Handling Explicitly
 
-`TreeMap` dùng thứ tự tự nhiên không chấp nhận khóa null. Comparator có thể được thiết kế để xử lý null, nhưng nên chọn hợp đồng dữ liệu có chủ đích.
+A `TreeMap` using natural ordering does not accept null keys. A comparator can be designed to handle nulls, but you should choose the data contract deliberately.
 
-Trong ví dụ, constructor của `EventKey` từ chối thành phần null. Nhờ vậy comparator có thể so sánh trực tiếp mà không phải đoán cách xếp một thời điểm hoặc mã bị thiếu.
+In the example, `EventKey`'s constructor rejects null components. Consequently, the comparator can compare directly without guessing how to order a missing timestamp or ID.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Comparator chỉ theo độ dài chuỗi có giữ được cả "AB" và "CD" làm hai khóa khác nhau trong TreeMap không?
-2. Vì sao thay `hashCode` không giải quyết việc hai khóa có compare bằng 0?
-3. Nếu ứng dụng cần tất cả sự kiện cùng thời điểm, vì sao chỉ dùng `Map<Instant,Event>` có thể mất dữ liệu?
-4. Comparator theo thời điểm rồi mã có phù hợp nếu ứng dụng xem mã là danh tính duy nhất và thời điểm thay đổi được không?
-5. Nêu hai điều phải kiểm tra trước khi chọn một kiểu khóa có sẵn.
+1. Can a comparator based solely on string length keep both `"AB"` and `"CD"` as two distinct keys in a `TreeMap`?
+2. Why does changing `hashCode` not solve two keys having `compare` equal to 0?
+3. If an application needs all events at the same timestamp, why can using just `Map<Instant,Event>` lose data?
+4. Is a comparator by timestamp then ID suitable if the application treats ID as the unique identity and timestamps can change?
+5. Name two things that must be checked before choosing an existing key type.
 
-Định hướng: (1) không, độ dài bằng nhau làm comparator trả 0; (2) cây nhận diện khóa bằng phép so sánh; (3) mỗi khóa chỉ giữ một ánh xạ; (4) cần xem lại mô hình và các chỉ mục; (5) ý nghĩa thứ tự và sự nhất quán giữa so sánh với sự bằng nhau, kèm tính ổn định của khóa.
+Guidance: (1) no, equal lengths make the comparator return 0; (2) the tree identifies keys via comparison; (3) each key holds only one mapping; (4) the model and indexes need to be reconsidered; (5) ordering semantics and consistency between comparison and equality, along with key stability.
 
-Một khóa phù hợp phải vừa phân biệt đúng bản ghi, vừa phục vụ thứ tự truy vấn, vừa giữ quy tắc so sánh ổn định trong suốt thời gian nằm trong map.
+A suitable key must simultaneously distinguish records accurately, support query ordering, and keep its comparison rules stable for as long as it remains in the map.

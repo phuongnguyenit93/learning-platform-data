@@ -1,25 +1,25 @@
-# Default method, static method và private method của interface
+# Default, Static, and Private Methods in Interfaces
 
-Trong **Java 27**, `interface` không chỉ mô tả những phương thức mà lớp triển khai phải cung cấp. Interface còn có thể định nghĩa hành vi dùng chung bằng **default method**, cung cấp thao tác gắn với chính interface bằng **static method**, và giấu logic hỗ trợ bằng **private method**. Hiểu ranh giới giữa ba nhóm này giúp thiết kế API dễ sử dụng, giữ các quy tắc chung nhất quán và xử lý đúng những xung đột khi kế thừa nhiều interface.
+In **Java 27**, an `interface` does more than describe the methods an implementing class must provide. An interface can also define shared behavior using **default methods**, provide operations tied to the interface itself using **static methods**, and hide helper logic using **private methods**. Understanding the boundaries among these three groups helps design ergonomic APIs, keep shared rules consistent, and properly resolve conflicts when inheriting multiple interfaces.
 
-Đây là bài học thuộc chương **Kế thừa và thiết kế hướng đối tượng** của module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Default và static interface methods đã được hỗ trợ ổn định từ Java 8; private interface methods từ Java 9. Cả ba tiếp tục là thành phần chính thức trong Java 27, không cần bật tính năng preview. Những ví dụ dưới đây tập trung vào cách sử dụng còn phù hợp hiện nay.
+This lesson belongs to the **Inheritance and Object Design** chapter of module **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge**. Default and static interface methods have been stable since Java 8; private interface methods since Java 9. All three remain official features in Java 27 without requiring any preview flags. The examples below focus on idioms that remain relevant today.
 
-## 1. Bốn nhóm phương thức trong một interface
+## 1. Four Categories of Methods in an Interface
 
-Một interface thông thường có thể khai báo các loại phương thức sau:
+An ordinary interface can declare the following types of methods:
 
-| Loại phương thức | Có phần thân? | Gắn với instance? | Có được kế thừa / override? | Cách gọi |
+| Method kind | Has a body? | Tied to an instance? | Inherited / overridable? | How it is called |
 |---|---|---|---|---|
-| `abstract` | Không | Có | Phương thức yêu cầu lớp triển khai cung cấp; có thể được override | Qua đối tượng |
-| `default` | Có | Có | Có thể được kế thừa và override | Qua đối tượng |
-| `static` | Có | Không | **Không** kế thừa và không override như phương thức instance | `InterfaceName.method()` |
-| `private` | Có | Có, trừ khi khai báo `private static` | **Không** kế thừa, không override | Chỉ được gọi trong nội bộ interface khai báo |
+| `abstract` | No | Yes | Requires implementing class to provide it; can be overridden | Through an object |
+| `default` | Yes | Yes | Can be inherited and overridden | Through an object |
+| `static` | Yes | No | **Not** inherited and not overridden like instance methods | `InterfaceName.method()` |
+| `private` | Yes | Yes, unless declared `private static` | **Not** inherited, not overridable | Callable only inside the declaring interface |
 
-Ví dụ nhìn nhanh cấu trúc:
+Quick structural overview:
 
 ```java
 interface DocumentView {
-    String title(); // public abstract được ngầm hiểu.
+    String title(); // implicitly public abstract.
 
     default String heading() {
         return normalize(title());
@@ -30,7 +30,7 @@ interface DocumentView {
     }
 
     private String normalize(String value) {
-        return value == null ? "(không có tiêu đề)" : value.strip();
+        return value == null ? "(untitled)" : value.strip();
     }
 
     private static boolean hasText(String value) {
@@ -39,20 +39,20 @@ interface DocumentView {
 }
 ```
 
-Với một phương thức không có `private`, `default` hoặc `static` và kết thúc bằng dấu `;`, Java ngầm hiểu đó là `public abstract`. Ngược lại, các phương thức `default`, `static` và `private` **phải có phần thân**.
+For a method without `private`, `default`, or `static` that ends with `;`, Java implicitly treats it as `public abstract`. Conversely, `default`, `static`, and `private` methods **must have a body**.
 
-Interface không có trường instance; các trường khai báo trực tiếp trong interface là `public static final`. Vì thế, default method có thể dùng trạng thái do đối tượng triển khai cung cấp thông qua phương thức, nhưng không thể sở hữu riêng một trường instance của chính interface.
+Interfaces do not have instance fields; fields declared directly in an interface are `public static final`. Therefore, a default method can use state exposed by the implementing object via methods, but cannot own an instance field belonging to the interface itself.
 
-## 2. Default method: hành vi mặc định cho đối tượng triển khai
+## 2. Default Methods: Default Behavior for Implementing Objects
 
-**Default method** là phương thức instance có phần thân và được khai báo với từ khóa `default`. Nếu lớp triển khai không cung cấp một phiên bản khác và không có quy tắc ưu tiên kế thừa đặc biệt, đối tượng sẽ sử dụng triển khai mặc định của interface.
+A **default method** is an instance method with a body declared using the `default` keyword. If an implementing class does not provide another version and no special inheritance precedence rule applies, objects use the interface's default implementation.
 
 ```java
 interface Greeter {
     String name();
 
     default String greeting() {
-        return "Xin chào, " + name() + "!";
+        return "Hello, " + name() + "!";
     }
 }
 
@@ -70,19 +70,19 @@ class Customer implements Greeter {
 }
 ```
 
-Đoạn mã sử dụng:
+Usage:
 
 ```java
 Greeter greeter = new Customer("Lan");
 System.out.println(greeter.greeting());
-// Xin chào, Lan!
+// Hello, Lan!
 ```
 
-Lớp `Customer` chỉ cần hiện thực phương thức `name()`. Default method `greeting()` gọi `name()` trên đối tượng thực tế, rồi tạo ra câu chào. Đây là cách giữ phần **chính sách chung** trong interface và trao cho từng triển khai quyền quyết định dữ liệu riêng.
+The `Customer` class only needs to implement `name()`. The default method `greeting()` invokes `name()` on the actual runtime object and builds the greeting. This keeps the **shared policy** inside the interface while letting each implementation supply its own data.
 
-### 2.1. Lớp triển khai có quyền override
+### 2.1. Implementing Classes Can Override
 
-Lớp triển khai có thể thay thế hành vi mặc định:
+An implementing class can replace the default behavior:
 
 ```java
 class FormalCustomer implements Greeter {
@@ -93,16 +93,16 @@ class FormalCustomer implements Greeter {
 
     @Override
     public String greeting() {
-        return "Kính chào " + name();
+        return "Greetings, " + name();
     }
 }
 ```
 
-Phương thức override phải có mức truy cập phù hợp: default method của interface là `public` nên phương thức trong lớp triển khai phải là `public`. Annotation `@Override` giúp trình biên dịch kiểm tra việc override và nên được sử dụng.
+The overriding method must have an appropriate access level: interface default methods are `public`, so the method in the implementing class must be `public`. The `@Override` annotation lets the compiler verify the override and should always be used.
 
-### 2.2. Khi nào nên viết default method?
+### 2.2. When Should You Write a Default Method?
 
-Default method phù hợp khi hành vi có thể được diễn đạt hoàn toàn từ **hợp đồng đã có** của interface, chẳng hạn một hàm hỗ trợ tính toán hoặc hiển thị:
+Default methods fit well when behavior can be expressed entirely in terms of the interface's **existing contract**, such as a helper for calculation or formatting:
 
 ```java
 interface Rectangle {
@@ -115,13 +115,13 @@ interface Rectangle {
 }
 ```
 
-Một lớp triển khai chỉ cần cung cấp `width()` và `height()` để nhận được hành vi `area()`. Tuy nhiên, hãy kiểm tra rằng công thức thực sự phù hợp với **mọi** triển khai hợp lệ, không chỉ một trường hợp hiện tại.
+An implementing class only needs to provide `width()` and `height()` to gain `area()`. However, verify that the formula truly holds for **every** valid implementation, not just a single current case.
 
-Default method không tự động là lựa chọn tốt chỉ vì muốn tránh viết mã. Nếu các lớp cần quản lý trạng thái chung, đồng bộ hóa, vòng đời tài nguyên hoặc cần nhiều dữ liệu nội bộ, một lớp chuyên trách hoặc cơ chế **composition** có thể rõ ràng hơn.
+A default method is not automatically the right choice merely to avoid writing code. If classes need shared mutable state, synchronization, resource lifecycles, or substantial internal data, a dedicated class or **composition** can be much clearer.
 
-## 3. Static method: chức năng gắn với tên interface
+## 3. Static Methods: Functionality Tied to the Interface Name
 
-Phương thức `static` thuộc về interface khai báo, **không phụ thuộc vào một đối tượng cụ thể**. Cú pháp gọi chính xác:
+A `static` method belongs to the declaring interface and **does not depend on a specific object instance**. Proper invocation syntax:
 
 ```java
 interface CurrencyRules {
@@ -137,22 +137,22 @@ class Example {
         System.out.println(CurrencyRules.isSupported("VND")); // true
         System.out.println(CurrencyRules.isSupported("EUR")); // false
 
-        // Checkout.isSupported("VND");     // Không biên dịch.
-        // new Checkout().isSupported("VND"); // Không biên dịch.
+        // Checkout.isSupported("VND");     // Does not compile.
+        // new Checkout().isSupported("VND"); // Does not compile.
     }
 }
 ```
 
-Điểm cần ghi nhớ:
+Points to remember:
 
-- Gọi qua **tên interface khai báo**: `CurrencyRules.isSupported(...)`.
-- Phương thức `static` của interface **không được kế thừa** bởi lớp `implements` hoặc interface con `extends`, nên không gọi qua tên lớp triển khai hay biến đối tượng.
-- Phương thức `static` không có `this`; không thể gọi trực tiếp một phương thức instance nếu chưa có đối tượng phù hợp.
-- Một phương thức `static` của interface không được override thông qua polymorphism. Một lớp hoặc interface khác có thể định nghĩa phương thức cùng tên theo các quy tắc riêng, nhưng đó không phải việc override phương thức `static` đã khai báo.
+- Call via the **declaring interface name**: `CurrencyRules.isSupported(...)`.
+- Interface `static` methods are **not inherited** by `implements` classes or `extends` subinterfaces, so they cannot be called through an implementing class name or an object reference.
+- `static` methods have no `this`; they cannot directly invoke an instance method without an object reference.
+- An interface `static` method is not overridden via polymorphism. Another class or interface may define a method with the same name under its own rules, but that does not override the declared `static` method.
 
-Các trường hợp sử dụng phù hợp gồm **factory method**, xác thực đầu vào, parse/convert giá trị và thao tác tiện ích gắn chặt với hợp đồng của interface.
+Appropriate use cases include **factory methods**, input validation, parsing/conversion, and utility operations tightly tied to the interface's contract.
 
-Ví dụ factory nhỏ:
+Small factory example:
 
 ```java
 interface Formatter {
@@ -167,18 +167,18 @@ Formatter formatter = Formatter.trimmed();
 System.out.println(formatter.format("  hello  ")); // hello
 ```
 
-Factory trả về một đối tượng thực thi interface. Bản thân `trimmed()` là static, còn `format(...)` là lời gọi instance trên đối tượng `formatter`.
+The factory returns an object implementing the interface. `trimmed()` itself is static, whereas `format(...)` is an instance call on `formatter`.
 
-## 4. Private method: tái sử dụng chi tiết cài đặt trong interface
+## 4. Private Methods: Reusing Implementation Details Inside an Interface
 
-Phương thức `private` trong interface giúp các default hoặc static method dùng chung logic mà **không mở rộng API công khai**. Có hai dạng:
+`private` methods in an interface allow default or static methods to share logic without **expanding the public API**. There are two forms:
 
-| Dạng | Phạm vi và đặc điểm |
+| Form | Scope and characteristics |
 |---|---|
-`private ReturnType helper(...)` | Phương thức instance riêng của interface; dùng được từ default/private instance method |
-`private static ReturnType helper(...)` | Phương thức static riêng của interface; dùng được trong cả static và instance context phù hợp |
+| `private ReturnType helper(...)` | Interface-private instance method; usable from default or private instance methods |
+| `private static ReturnType helper(...)` | Interface-private static method; usable in both static and suitable instance contexts |
 
-Ví dụ hai default method chia sẻ bước định dạng:
+Example of two default methods sharing a formatting step:
 
 ```java
 interface AuditLabel {
@@ -198,9 +198,9 @@ interface AuditLabel {
 }
 ```
 
-Phương thức `decorate(...)` có thể gọi `source()` của chính đối tượng triển khai. Bên ngoài interface, các lớp triển khai không thể gọi `decorate(...)` hoặc override nó để thay đổi hành vi của các default method. Thay đổi logic private không tạo ra phương thức công khai mới cho người sử dụng API.
+The `decorate(...)` method can call `source()` on the implementing object. Outside the interface, implementing classes cannot invoke `decorate(...)` or override it to change how default methods behave. Refactoring private logic introduces no new public methods for API consumers.
 
-Một helper không phụ thuộc instance có thể dùng `private static`:
+A helper that does not depend on an instance can use `private static`:
 
 ```java
 interface NameRules {
@@ -214,11 +214,11 @@ interface NameRules {
 }
 ```
 
-Không thể khai báo `private abstract` hoặc `private default`. Private method trong interface **phải có thân** và không được kế thừa, do đó không dùng làm điểm mở rộng cho bên triển khai. Nếu muốn bắt buộc lớp triển khai một hành vi, hãy khai báo phương thức abstract công khai.
+You cannot declare `private abstract` or `private default`. Private interface methods **must have a body** and are not inherited, so they cannot serve as extension hooks for implementers. If you want to require subclasses/implementations to provide behavior, declare a public abstract method.
 
-## 5. Ví dụ hoàn chỉnh dùng cả ba loại phương thức
+## 5. Complete Example Using All Three Method Kinds
 
-Lưu đoạn sau thành `InterfaceMethodDemo.java` và chạy bằng `java InterfaceMethodDemo.java` trên JDK 27:
+Save the following snippet as `InterfaceMethodDemo.java` and run with `java InterfaceMethodDemo.java` on JDK 27:
 
 ```java
 public class InterfaceMethodDemo {
@@ -226,11 +226,11 @@ public class InterfaceMethodDemo {
         String title();
 
         default String header() {
-            return decorate("Báo cáo: " + title());
+            return decorate("Report: " + title());
         }
 
         default String status() {
-            return decorate("Sẵn sàng");
+            return decorate("Ready");
         }
 
         private String decorate(String text) {
@@ -249,7 +249,7 @@ public class InterfaceMethodDemo {
     record DailyReport(String title) implements Report {}
 
     public static void main(String[] args) {
-        Report report = new DailyReport("Doanh số");
+        Report report = new DailyReport("Sales");
 
         System.out.println(Report.validTitle(report.title()));
         System.out.println(report.header());
@@ -258,55 +258,55 @@ public class InterfaceMethodDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 true
-[Báo cáo: Doanh số]
-[Sẵn sàng]
+[Report: Sales]
+[Ready]
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `title()` là phương thức abstract của interface; record `DailyReport` cung cấp accessor `public title()` tương ứng để thực hiện hợp đồng.
-2. `header()` và `status()` là default methods được đối tượng kế thừa từ `Report`.
-3. `decorate(...)` là private instance method, dùng chung logic của hai default methods.
-4. `validTitle(...)` là static method, được gọi qua tên `Report`.
-5. `hasText(...)` là private static helper; lớp ngoài không thể gọi nó.
+1. `title()` is the interface's abstract method; the `DailyReport` record provides the corresponding `public title()` accessor to satisfy the contract.
+2. `header()` and `status()` are default methods inherited from `Report`.
+3. `decorate(...)` is a private instance method sharing logic between the two default methods.
+4. `validTitle(...)` is a static method called via `Report`.
+5. `hasText(...)` is a private static helper; external classes cannot call it.
 
-Ví dụ kết hợp cú pháp record đã ổn định với interface methods được Java 27 hỗ trợ chính thức.
+The example combines finalized record syntax with interface methods officially supported in Java 27.
 
-## 6. Giải quyết xung đột khi kế thừa default method
+## 6. Resolving Conflicts When Inheriting Default Methods
 
-Java cho phép một lớp `implements` nhiều interface và một interface `extends` nhiều interface. Vì thế, các phương thức có cùng chữ ký có thể gặp nhau. Có ba quy tắc thiết kế cần nhớ, nhưng mỗi trường hợp vẫn phải tuân theo điều kiện override và kế thừa trong JLS.
+Java allows a class to `implements` multiple interfaces and an interface to `extends` multiple interfaces. Consequently, methods with identical signatures can collide. There are three design rules to keep in mind, though each case must still adhere to the JLS overriding and inheritance rules.
 
-### 6.1. Phương thức concrete của lớp được ưu tiên
+### 6.1. Concrete Class Methods Take Precedence
 
-Khi hệ thống lớp cha cung cấp một phương thức instance concrete hợp lệ cùng chữ ký với default method, hành vi từ **lớp** được ưu tiên.
+When the superclass hierarchy provides a valid concrete instance method with the same signature as a default method, the **class** behavior wins.
 
 ```java
 interface Welcome {
     default String message() {
-        return "từ interface";
+        return "from interface";
     }
 }
 
 class Parent {
     public String message() {
-        return "từ lớp cha";
+        return "from superclass";
     }
 }
 
 class Child extends Parent implements Welcome {}
 
-System.out.println(new Child().message()); // từ lớp cha
+System.out.println(new Child().message()); // from superclass
 ```
 
-Nguyên tắc thường gọi là **class wins**. Đừng cho rằng default method luôn ghi đè một phương thức concrete có sẵn trong hệ thống lớp. Nếu lớp cha khai báo một phương thức **abstract** tương đương, lớp con concrete có thể vẫn cần triển khai rõ ràng; không nên dùng quy tắc “class wins” để bỏ qua các ràng buộc đó.
+This rule is commonly known as **class wins**. Do not assume a default method ever overrides an existing concrete method in the class hierarchy. If the superclass declares an equivalent **abstract** method, the concrete subclass may still need to implement it explicitly; do not rely on "class wins" to bypass those constraints.
 
-### 6.2. Interface cụ thể hơn có thể override default method của interface cha
+### 6.2. A More Specific Interface Can Override a Parent Interface's Default Method
 
-Nếu một interface con override default method của interface cha, lớp triển khai nhận phiên bản **cụ thể hơn**:
+If a subinterface overrides a superinterface's default method, the implementing class receives the **more specific** version:
 
 ```java
 interface BaseLabel {
@@ -327,26 +327,26 @@ class LabelView implements DetailedLabel {}
 System.out.println(new LabelView().label()); // detailed
 ```
 
-Đây là trường hợp quan hệ kế thừa đã xác định rõ phiên bản được override. Không áp dụng cách hiểu “đường dẫn gần hơn” một cách máy móc cho mọi cặp interface độc lập.
+Here the inheritance relationship clearly identifies the overridden version. Do not mechanically apply a "shortest path" heuristic to arbitrary independent pairs of interfaces.
 
-### 6.3. Hai default methods độc lập trùng chữ ký: phải giải quyết rõ
+### 6.3. Two Independent Default Methods with the Same Signature: Must Resolve Explicitly
 
-Giả sử một lớp cùng triển khai hai interface không có quan hệ kế thừa, và cả hai đều định nghĩa `default label()`:
+Suppose a class implements two unrelated interfaces that both define `default label()`:
 
 ```java
 interface ShortLabel {
     default String label() {
-        return "ngắn";
+        return "short";
     }
 }
 
 interface LongLabel {
     default String label() {
-        return "chi tiết";
+        return "detailed";
     }
 }
 
-// Không hợp lệ vì xung đột default methods:
+// Invalid due to conflicting default methods:
 // class BadLabel implements ShortLabel, LongLabel {}
 
 class CombinedLabel implements ShortLabel, LongLabel {
@@ -358,15 +358,15 @@ class CombinedLabel implements ShortLabel, LongLabel {
 }
 ```
 
-`CombinedLabel` chủ động override `label()`; cú pháp `ShortLabel.super.label()` và `LongLabel.super.label()` gọi triển khai mặc định của từng **direct superinterface**. Kết quả:
+`CombinedLabel` explicitly overrides `label()`; the syntax `ShortLabel.super.label()` and `LongLabel.super.label()` invokes the default implementation of each **direct superinterface**. Output:
 
 ```text
-ngắn / chi tiết
+short / detailed
 ```
 
-Lời gọi dạng `InterfaceName.super.method()` chỉ hợp lệ trong ngữ cảnh và quan hệ superinterface thích hợp; không thể gọi tùy ý trên một interface không được kế thừa trực tiếp hoặc đã bị một superinterface cụ thể hơn che khuất.
+Calls of the form `InterfaceName.super.method()` are valid only in an appropriate context and direct superinterface relationship; you cannot arbitrarily call one on an interface that is not directly inherited or has been shadowed by a more specific superinterface.
 
-Tương tự, nếu một **interface con** kế thừa các default methods xung đột, interface đó phải khai báo một phương thức tương đương để giải quyết (có thể chọn một default implementation cụ thể hoặc tái khai báo abstract theo quy tắc ngôn ngữ):
+Similarly, if a **subinterface** inherits conflicting default methods, it must declare an equivalent method to resolve the conflict (either choosing a specific default implementation or redeclaring it abstract per language rules):
 
 ```java
 interface UnifiedLabel extends ShortLabel, LongLabel {
@@ -377,26 +377,26 @@ interface UnifiedLabel extends ShortLabel, LongLabel {
 }
 ```
 
-**Chú ý:** một interface con cũng có thể xung đột nếu nhận một default method và một abstract method cùng chữ ký từ hai interface khác nhau. Việc tồn tại một bản mặc định không có nghĩa Java tự chọn nó để đáp ứng hợp đồng abstract kia.
+**Note:** a subinterface can also hit a conflict if it inherits a default method and an abstract method with the same signature from two different interfaces. The existence of a default implementation does not mean Java automatically picks it to satisfy the other abstract contract.
 
-### 6.4. Không dùng default method để ghi đè các phương thức của `Object`
+### 6.4. Do Not Use Default Methods to Override `Object` Methods
 
-Interface không được định nghĩa default method có chữ ký override-equivalent với phương thức không private của `Object` như `toString()`, `equals(Object)` hoặc `hashCode()`:
+An interface cannot define a default method with a signature override-equivalent to a non-private method of `Object` such as `toString()`, `equals(Object)`, or `hashCode()`:
 
 ```java
 interface InvalidDescription {
-    // Không biên dịch:
+    // Does not compile:
     // default String toString() { return "interface"; }
 }
 ```
 
-Nếu cần định dạng chung, hãy định nghĩa phương thức tên khác như `description()`, rồi cho lớp triển khai chủ động quyết định có override `toString()` để gọi tới phương thức đó hay không.
+If shared formatting is needed, define a differently named method such as `description()`, and let the implementing class decide whether to override `toString()` to call it.
 
-## 7. Static và private method không tham gia cơ chế chọn default method
+## 7. Static and Private Methods Do Not Participate in Default Method Selection
 
-Khi một lớp triển khai interface, chỉ các phương thức instance phù hợp mới tham gia cơ chế kế thừa và override. Hai điểm thường gây nhầm lẫn:
+When a class implements an interface, only eligible instance methods participate in inheritance and overriding. Two common points of confusion:
 
-**Static method được gọi tĩnh theo interface khai báo.**
+**Static methods are invoked statically via the declaring interface.**
 
 ```java
 interface First {
@@ -408,10 +408,10 @@ interface First {
 interface Second extends First {}
 
 System.out.println(First.name()); // First
-// Second.name();                 // Không hợp lệ: không kế thừa static method.
+// Second.name();                 // Invalid: static methods are not inherited.
 ```
 
-**Private method thuộc chi tiết cài đặt của interface.**
+**Private methods belong to the interface's internal implementation.**
 
 ```java
 interface Greeting {
@@ -420,23 +420,23 @@ interface Greeting {
     }
 
     private String internalGreeting() {
-        return "Xin chào";
+        return "Hello";
     }
 }
 
 class GreetingImpl implements Greeting {
-    // Khai báo cùng tên ở lớp không override private method của interface:
+    // Declaring the same name in the class does not override the interface's private method:
     public String internalGreeting() {
-        return "Lời chào của lớp";
+        return "Class greeting";
     }
 }
 ```
 
-`new GreetingImpl().greet()` vẫn trả về `"Xin chào"`, vì lời gọi `internalGreeting()` bên trong `Greeting.greet()` tham chiếu tới phương thức private của interface và không bị override. Trường hợp cần thay đổi hành vi theo lớp triển khai phải khai báo một hook `public abstract` hoặc `default` thích hợp.
+`new GreetingImpl().greet()` still returns `"Hello"`, because the call to `internalGreeting()` inside `Greeting.greet()` refers to the interface's private method and is not overridden. If behavior needs to vary per implementing class, declare an appropriate `public abstract` or `default` hook.
 
-## 8. Interface với lambda và functional interface
+## 8. Interfaces with Lambdas and Functional Interfaces
 
-Một interface có **một phương thức abstract chức năng** vẫn có thể là `@FunctionalInterface`, dù nó chứa nhiều default, static hoặc private methods. Các phương thức có triển khai này không làm tăng số lượng abstract methods dùng để xác định hợp đồng lambda.
+An interface with **a single functional abstract method** can still be a `@FunctionalInterface` even if it contains multiple default, static, or private methods. Those implemented methods do not increase the count of abstract methods defining the lambda contract.
 
 ```java
 @FunctionalInterface
@@ -460,22 +460,22 @@ TextConverter converter = TextConverter.uppercase();
 System.out.println(converter.convertTrimmed("  java  ")); // JAVA
 ```
 
-Đoạn mã minh họa cách factory static tạo lambda, default method thêm hành vi dùng chung và private method giữ phần chuẩn hóa nội bộ. Với một tham chiếu có thể là `null`, phương thức `convertTrimmed` xử lý đầu vào trước khi chuyển cho lambda.
+This snippet illustrates how a static factory creates a lambda, a default method adds shared behavior, and a private method holds internal normalization. For a potentially `null` reference, `convertTrimmed` sanitizes the input before passing it to the lambda.
 
-## 9. Chọn loại phương thức theo trách nhiệm
+## 9. Choosing the Method Kind by Responsibility
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Usually appropriate choice | Reason |
 |---|---|---|
-Mọi lớp phải tự cung cấp một hành vi | Abstract method | Thể hiện hợp đồng bắt buộc |
-Hành vi hợp lệ cho phần lớn/mọi triển khai và chỉ dùng API sẵn có | Default method | Tái sử dụng mà vẫn cho phép override |
-Factory, parser hoặc phép xác thực không cần instance | Static method | Chức năng có tên đi cùng interface |
-Logic dùng chung giữa các default methods và cần instance | Private instance method | Giấu chi tiết và tránh lặp |
-Logic hỗ trợ không cần instance, dùng trong static/default methods | Private static method | Tái sử dụng trong interface |
-Hành vi phức tạp, có nhiều phụ thuộc hoặc trạng thái riêng | Lớp dịch vụ hoặc composition | Tách trách nhiệm, hỗ trợ thay đổi và kiểm thử độc lập |
+| Every class must supply its own behavior | Abstract method | Expresses a mandatory contract |
+| Behavior is valid for most/all implementations and relies only on existing API | Default method | Reuses behavior while still allowing overrides |
+| Factory, parser, or validation not requiring an instance | Static method | Named functionality grouped with the interface |
+| Shared logic among default methods needing an instance | Private instance method | Hides details and avoids duplication |
+| Helper logic not needing an instance, used in static/default methods | Private static method | Internal reuse within the interface |
+| Complex behavior with many dependencies or its own state | Service class or composition | Separates concerns and supports independent change and testing |
 
-### 9.1. Khi mở rộng một API đã phát hành
+### 9.1. When Extending a Published API
 
-Một lý do lịch sử của default method là cho phép **bổ sung hành vi** vào interface trong nhiều tình huống mà không buộc mọi lớp triển khai cũ phải viết lại ngay. Ví dụ:
+A historical motivation for default methods was allowing **behavior additions** to interfaces in many scenarios without forcing every existing implementing class to be rewritten immediately. Example:
 
 ```java
 interface DeviceStatus {
@@ -487,33 +487,33 @@ interface DeviceStatus {
 }
 ```
 
-Các lớp đã triển khai `online()` có thể nhận được `stateLabel()`. Tuy nhiên, **không phải mọi bổ sung default method đều bảo đảm tương thích tuyệt đối**: tên và chữ ký mới có thể xung đột với phương thức của interface khác hay phương thức đã tồn tại trong lớp. Khi công bố API thư viện, cần đánh giá tương thích nguồn và nhị phân theo tập người dùng thực tế.
+Classes that already implement `online()` gain `stateLabel()`. However, **not every default method addition guarantees absolute compatibility**: the new name and signature might collide with methods from other interfaces or existing class methods. When publishing library APIs, evaluate source and binary compatibility against actual usage.
 
-### 9.2. Những nguyên tắc thiết kế nên giữ
+### 9.2. Design Principles to Uphold
 
-1. **Giữ hợp đồng nhỏ và rõ:** default method cần có ngữ nghĩa thống nhất cho mọi triển khai dự kiến.
-2. **Tôn trọng quy tắc kế thừa:** khi sử dụng nhiều interface, chủ động kiểm tra trùng chữ ký và xử lý xung đột bằng override công khai.
-3. **Tránh tác dụng phụ gây bất ngờ:** default method không nên âm thầm thay đổi trạng thái hoặc thực hiện I/O nặng nếu tên và hợp đồng không thể hiện điều đó.
-4. **Giấu helper bằng private:** tránh đưa hàm chỉ phục vụ triển khai vào API công khai.
-5. **Dùng static qua tên interface:** giúp phân biệt một thao tác có tính toàn cục với hành vi của một đối tượng.
-6. **Không ép interface chứa trạng thái:** nếu cần dữ liệu instance và vòng đời phức tạp, cân nhắc composition, dependency injection hoặc một kiểu lớp phù hợp.
+1. **Keep contracts small and clear:** a default method must have uniform semantics across all intended implementations.
+2. **Respect inheritance rules:** when combining multiple interfaces, proactively check for signature collisions and resolve conflicts via explicit overrides.
+3. **Avoid surprising side effects:** a default method should not silently mutate state or perform heavy I/O unless its name and contract clearly indicate it.
+4. **Hide helpers with `private`:** avoid exposing implementation-only helpers in the public API.
+5. **Call static methods via the interface name:** keeps global operations distinct from object instance behavior.
+6. **Do not force state onto interfaces:** if instance data and complex lifecycles are needed, consider composition, dependency injection, or an appropriate class type.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Errors and Fixes
 
-| Lỗi | Biểu hiện | Cách xử lý |
+| Error | Symptom | Resolution |
 |---|---|---|
-Thiếu `default` trước phương thức instance có thân | Trình biên dịch không chấp nhận phương thức abstract có body | Khai báo `default`, hoặc bỏ body để thành abstract |
-Viết `default static` hoặc `private default` | Kết hợp modifier không hợp lệ | Chọn đúng một mô hình; `private static` được phép |
-Khai báo default method cùng chữ ký với `Object.toString()`/`equals()` | Lỗi biên dịch | Đổi tên thành một phương thức hành vi riêng |
-Gọi `Interface.staticMethod()` qua đối tượng hoặc lớp triển khai | Không tìm thấy phương thức | Gọi qua tên interface khai báo |
-Giả định private helper có thể override | Thay đổi phương thức cùng tên trong lớp nhưng default method vẫn hoạt động như cũ | Thiết kế hook public nếu cần tùy biến |
-Hai interface độc lập cung cấp default cùng chữ ký | Xung đột kế thừa | Override công khai và xác định hành vi rõ ràng |
-Override default method với quyền truy cập yếu hơn `public` | Lỗi giảm quyền truy cập | Khai báo phương thức triển khai là `public` |
-Đặt logic nghiệp vụ quá phức tạp vào default method | Khó kiểm thử, khó thay đổi, gây phụ thuộc không rõ ràng | Chuyển logic sang thành phần chuyên trách và gọi qua hợp đồng |
+| Missing `default` on an instance method with a body | Compiler rejects an abstract method having a body | Declare `default`, or remove the body to make it abstract |
+| Writing `default static` or `private default` | Illegal modifier combination | Pick one valid kind; `private static` is allowed |
+| Declaring a default method matching `Object.toString()`/`equals()` | Compile error | Rename to a distinct behavioral method |
+| Calling `Interface.staticMethod()` on an object or implementing class | Method not found | Call through the declaring interface name |
+| Assuming a private helper can be overridden | Defining a same-named method in a class leaves default method behavior unchanged | Design a public hook if customization is needed |
+| Two independent interfaces provide defaults with the same signature | Inheritance conflict | Override publicly and define explicit behavior |
+| Overriding a default method with weaker access than `public` | Access-reduction compile error | Declare the implementing method `public` |
+| Placing overly complex business logic in default methods | Hard to test, hard to evolve, unclear dependencies | Move logic to a dedicated component and call via contract |
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Check Your Understanding
 
-### Bài tập 1: Dự đoán kết quả
+### Exercise 1: Predict the Output
 
 ```java
 interface A {
@@ -539,23 +539,23 @@ System.out.println(new C().value());
 System.out.println(B.scale(3));
 ```
 
-Kết quả lần lượt là `20` và `6`. `B` override default method của `A` nên `C` nhận phiên bản cụ thể hơn. Phương thức `scale` được gọi qua tên `B`; không gọi bằng `C.scale(3)`.
+The outputs are `20` and `6`, respectively. `B` overrides `A`'s default method, so `C` inherits the more specific version. The `scale` method is called via `B`; it cannot be called as `C.scale(3)`.
 
-### Bài tập 2: Thiết kế lại một interface
+### Exercise 2: Redesign an Interface
 
-Giả sử ba lớp thanh toán phải thực hiện chung bước kiểm tra mã giao dịch, nhưng mỗi lớp có cách thực hiện `pay()` khác nhau. Hãy phác thảo interface với:
+Suppose three payment classes must perform a shared transaction-ID validation step, while each class implements `pay()` differently. Sketch an interface with:
 
-- Một phương thức abstract `pay(String transactionId)`.
-- Một default method `payVerified(String transactionId)` kiểm tra đầu vào trước khi gọi `pay(...)`.
-- Một private static helper kiểm tra chuỗi có rỗng hoặc chỉ chứa khoảng trắng không.
-- Một static factory hoặc utility chỉ khi có nhu cầu thực tế, tránh thêm phương thức cho đủ loại.
+- An abstract method `pay(String transactionId)`.
+- A default method `payVerified(String transactionId)` that checks the input before calling `pay(...)`.
+- A private static helper checking whether a string is null or contains only whitespace.
+- A static factory or utility only if genuinely needed, avoiding adding methods just for completeness.
 
-Gợi ý: điều kiện `transactionId == null || transactionId.isBlank()` phù hợp để chặn giá trị không hợp lệ trước lời gọi `pay(...)`.
+Hint: the condition `transactionId == null || transactionId.isBlank()` is suitable for rejecting invalid values before invoking `pay(...)`.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Java SE 27 — Java Language Specification §9.4: Method Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.4): loại phương thức, modifier, private/default/static và các giới hạn.
-- [Java SE 27 — Java Language Specification §9.4.1: Inheritance and Overriding](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.4.1): quy tắc kế thừa, override và xử lý xung đột default methods.
-- [Java SE 27 — Java Language Specification §9.4.3: Interface Method Body](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.4.3): yêu cầu phần thân cho default, static, private và abstract.
-- [Java SE 27 — Java Language Specification §9.8: Functional Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.8): xác định hợp đồng của functional interface và tương tác với lambda.
-- [Java SE 27 — Java Language Specification §8.4.8](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.8): kế thừa, override và hiding của phương thức trong hệ thống lớp.
+- [Java SE 27 — Java Language Specification §9.4: Method Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.4): method kinds, modifiers, private/default/static, and restrictions.
+- [Java SE 27 — Java Language Specification §9.4.1: Inheritance and Overriding](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.4.1): inheritance rules, overriding, and resolving default method conflicts.
+- [Java SE 27 — Java Language Specification §9.4.3: Interface Method Body](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.4.3): body requirements for default, static, private, and abstract methods.
+- [Java SE 27 — Java Language Specification §9.8: Functional Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.8): defining functional interface contracts and interaction with lambdas.
+- [Java SE 27 — Java Language Specification §8.4.8](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.8): inheritance, overriding, and hiding of methods in class hierarchies.

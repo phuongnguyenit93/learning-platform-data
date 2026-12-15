@@ -1,23 +1,23 @@
-# Iterator fail-fast và giới hạn phát hiện sửa đổi
+# Fail-Fast Iterators and Modification-Detection Limits
 
-## 1. Fail-fast dùng để phát hiện lỗi sử dụng
+## 1. Fail-fast is for detecting usage bugs
 
-`Iterator<E>` giữ trạng thái để duyệt một cấu trúc: phần tử kế tiếp ở đâu, còn gì để duyệt và phần tử vừa trả về là gì. Nếu cấu trúc bị thêm/xóa trong lúc bộ duyệt đang hoạt động, trạng thái duyệt có thể không còn phù hợp.
+An `Iterator<E>` maintains state to traverse a structure: where the next element is, what remains to traverse, and what element was just returned. If the structure has elements added or removed while an iterator is active, the traversal state may no longer be valid.
 
-Bộ duyệt của `ArrayDeque` có đặc tính **fail-fast**: khi phát hiện sửa đổi không phù hợp, nó có thể báo `ConcurrentModificationException` để làm lộ lỗi sớm. Việc phát hiện theo nguyên tắc cố gắng phát hiện (best effort), không phải bảo đảm bắt được mọi sửa đổi. [Hợp đồng ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+`ArrayDeque`'s iterator has **fail-fast** behavior: when it detects an improper modification, it may throw `ConcurrentModificationException` to expose the bug early. Detection operates on a best-effort basis, not a guarantee to catch every modification. [ArrayDeque Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-Cần giữ hai ý tách biệt:
+Keep two ideas separate:
 
-- Nếu có ngoại lệ, cần tìm thao tác đã làm thay đổi cấu trúc trong khi bộ duyệt còn được sử dụng.
-- Nếu không có ngoại lệ, chưa thể kết luận cách duyệt là hợp lệ hoặc chương trình an toàn khi dùng nhiều luồng.
+- If an exception occurs, look for the operation that modified the structure while the iterator was still in use.
+- If no exception occurs, you cannot yet conclude that the traversal pattern is valid or that the program is safe when used across multiple threads.
 
-**Fail-fast là công cụ phát hiện lỗi; nó không phải khóa, giao dịch hay cơ chế phục hồi dữ liệu.**
+**Fail-fast is a bug-detection tool; it is not a lock, transaction, or data-recovery mechanism.**
 
-Bài này dùng Java 17+. Các đoạn ngắn là trích đoạn minh họa; chương trình đầy đủ ở phần 6 có cả ví dụ đúng và thí nghiệm cố ý vi phạm hợp đồng để quan sát giới hạn phát hiện.
+This lesson uses Java 17+. Short snippets are illustrative excerpts; the complete program in section 6 includes both valid examples and deliberate contract-violation experiments to observe detection limits.
 
-## 2. “Concurrent” không bắt buộc phải có hai luồng
+## 2. "Concurrent" does not require two threads
 
-Một luồng cũng có thể làm thay đổi cấu trúc trong khi đang duyệt:
+A single thread can also modify a structure while iterating over it:
 
 ```java
 Deque<String> jobs = new ArrayDeque<>(List.of("A", "B", "C"));
@@ -28,27 +28,27 @@ for (String job : jobs) {
 }
 ```
 
-Đoạn mã trên cố ý minh họa cách sử dụng không phù hợp. Vòng `for-each` dùng một bộ duyệt, còn `jobs.removeFirst()` đi trực tiếp qua Deque để xóa. Bộ duyệt không được điều chỉnh bằng thao tác xóa hợp lệ của chính nó.
+The snippet above intentionally demonstrates improper usage. The `for-each` loop uses an iterator, while `jobs.removeFirst()` goes directly through the Deque to remove. The iterator is not updated via its own valid removal operation.
 
-Ngoại lệ mang tên `ConcurrentModificationException` không chứng minh đã có luồng khác can thiệp. Tài liệu ngoại lệ nêu rõ một chuỗi lời gọi vi phạm hợp đồng trong cùng một luồng cũng có thể gây ngoại lệ này. [ConcurrentModificationException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ConcurrentModificationException.html).
+The exception named `ConcurrentModificationException` does not prove another thread intervened. The exception documentation clearly states that a sequence of calls violating the contract within a single thread can also cause this exception. [ConcurrentModificationException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ConcurrentModificationException.html).
 
-Điều cần tìm là **hai cách truy cập xung đột với nhau**, không chỉ tìm từ khóa tạo luồng:
+What to look for is **two conflicting access paths**, not just thread-creation keywords:
 
 ```text
-iterator đang duyệt ArrayDeque
+iterator currently traversing ArrayDeque
               +
-một lời gọi thêm/xóa qua chính Deque hoặc qua một tham chiếu khác
+an add/remove call via the Deque itself or another reference
               ↓
-trạng thái duyệt có thể mất hiệu lực
+traversal state may become invalid
               ↓
-có thể bị phát hiện bằng ConcurrentModificationException
+may be detected via ConcurrentModificationException
 ```
 
-Một biến khác trỏ tới cùng Deque vẫn có thể làm thay đổi cấu trúc đó. Đổi tên biến không tạo ra bản sao.
+Another variable pointing to the same Deque can still mutate that structure. Renaming a variable does not create a copy.
 
-## 3. Cách xóa được hỗ trợ: Iterator.remove()
+## 3. Supported removal approach: Iterator.remove()
 
-Với bộ duyệt do ArrayDeque cung cấp, có thể xóa phần tử vừa được `next()` trả về bằng chính `iterator.remove()`:
+With the iterator provided by ArrayDeque, you can remove the element just returned by `next()` using `iterator.remove()` itself:
 
 ```java
 Iterator<Integer> iterator = numbers.iterator();
@@ -60,63 +60,63 @@ while (iterator.hasNext()) {
 }
 ```
 
-Đoạn mã giả sử `numbers` là Deque<Integer> đã được tạo và không có nơi khác sửa đồng thời. Đây là thao tác sửa có hợp đồng rõ ràng trong khi duyệt: bộ duyệt xóa phần tử vừa đọc và điều chỉnh trạng thái của nó.
+The snippet assumes `numbers` is an already created `Deque<Integer>` and nothing else mutates it concurrently. This is a well-contracted mutation during iteration: the iterator removes the element just read and adjusts its own state.
 
-Quy tắc gọi:
+Call rules:
 
-1. Phải có một lần `next()` thành công trước khi gọi remove.
-2. Với mỗi phần tử vừa được next trả về, chỉ gọi remove một lần.
-3. Không thay remove của bộ duyệt bằng `numbers.remove(number)`; đó là một lời gọi qua cấu trúc, dù kết quả mong muốn nhìn có vẻ giống nhau.
+1. There must be a successful `next()` call before calling `remove`.
+2. For each element just returned by `next`, call `remove` at most once.
+3. Do not replace the iterator's `remove` with `numbers.remove(number)`; that is a call through the structure, even if the desired result looks similar.
 
-Gọi remove trước next hoặc gọi hai lần sau cùng một next gây `IllegalStateException`. Đây là lỗi trình tự gọi, khác `ConcurrentModificationException`. Với Iterator nói chung, remove là thao tác tùy chọn; ArrayDeque hỗ trợ thao tác này. [Hợp đồng Iterator.remove](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html#remove()), [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
+Calling `remove` before `next` or calling it twice after the same `next` throws `IllegalStateException`. That is a call-ordering error, distinct from `ConcurrentModificationException`. For `Iterator` in general, `remove` is an optional operation; `ArrayDeque` supports it. [Iterator.remove Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html#remove()), [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html).
 
-Lưu ý: việc dùng `iterator.remove()` chỉ điều chỉnh **bộ duyệt đó**. Một bộ duyệt thứ hai được tạo trước đó không được biến thành an toàn trước thay đổi chỉ vì bộ duyệt thứ nhất xóa đúng cách.
+Note: using `iterator.remove()` adjusts **only that iterator**. A second iterator created earlier is not made safe against changes simply because the first iterator removed properly.
 
-## 4. Giới hạn phát hiện: hasNext không phải bước xác thực
+## 4. Detection limits: hasNext is not a validation step
 
-Một suy luận dễ nhầm:
+An easy-to-make faulty inference:
 
 ```text
-hasNext() trả true
-→ chắc chắn không có sửa đổi
-→ next() sẽ an toàn
+hasNext() returns true
+→ definitely no modifications occurred
+→ next() will be safe
 ```
 
-Suy luận này không có cơ sở khi cấu trúc đã bị thay đổi trái hợp đồng. `hasNext()` không được dùng như một khóa hoặc một phép xác nhận tính hợp lệ của toàn bộ dữ liệu.
+This inference has no basis once the structure has been modified in violation of contract. `hasNext()` must not be used as a lock or as a validity check for the entire dataset.
 
-Mã nguồn OpenJDK 25 cho thấy bộ duyệt ArrayDeque quản lý vị trí và số phần tử còn lại, cùng các kiểm tra tại một số thao tác duyệt. Chẳng hạn, hasNext dựa vào số phần tử còn lại mà bộ duyệt theo dõi; kiểm tra khác nằm ở next hoặc forEachRemaining. Không nên áp mô hình “mọi thao tác đều so sánh một biến modCount” cho mọi bộ duyệt. [Mã nguồn bộ duyệt ArrayDeque](https://github.com/openjdk/jdk/blob/jdk-25-ga/src/java.base/share/classes/java/util/ArrayDeque.java).
+OpenJDK 25 source code shows that ArrayDeque's iterator tracks position and remaining element count, along with checks during certain traversal operations. For example, `hasNext` relies on the remaining count tracked by the iterator; other checks reside in `next` or `forEachRemaining`. Do not apply a "every operation compares a `modCount` variable" model to all iterators. [ArrayDeque Iterator Source](https://github.com/openjdk/jdk/blob/jdk-25-ga/src/java.base/share/classes/java/util/ArrayDeque.java).
 
-Các điểm cần rút ra:
+Key takeaways:
 
-- Sửa đổi có thể được phát hiện ở một lời gọi sau thời điểm sửa.
-- Có trường hợp sửa đổi chưa bị phát hiện ở lời gọi đang quan sát.
-- Cách phát hiện có thể khác giữa phiên bản, cách tạo Deque, hướng duyệt hoặc phương thức duyệt.
-- Không viết kiểm thử nghiệp vụ yêu cầu “bất kỳ sửa đổi ngoài nào cũng phải gây ngoại lệ tại đúng dòng này”.
+- A modification may be detected on a call later than when the modification occurred.
+- There are cases where a modification is not yet detected at the observed call.
+- Detection behavior can vary across versions, Deque construction, traversal direction, or traversal method.
+- Do not write business tests requiring "any external modification must throw an exception at this exact line."
 
-Một lần chạy không có ngoại lệ chỉ là quan sát của lần chạy đó. Chính hợp đồng best effort đã giới hạn điều có thể suy ra.
+A run without exceptions is merely an observation of that run. The best-effort contract itself limits what can be concluded.
 
-## 5. Sửa cấu trúc và sửa trạng thái phần tử
+## 5. Structural modification vs. element state modification
 
-So sánh:
+Compare:
 
-| Thao tác | Điều thay đổi |
+| Operation | What changes |
 |---|---|
-| addLast, addFirst, pollFirst, remove, clear | Thành phần hoặc bố trí dữ liệu trong Deque |
-| iterator.remove sau next hợp lệ | Xóa phần tử bằng đường thao tác mà bộ duyệt hỗ trợ |
-| Gán job.done = true cho đối tượng đang nằm trong Deque | Trạng thái của đối tượng; không tự thêm/xóa phần tử Deque |
+| addLast, addFirst, pollFirst, remove, clear | Membership or data layout inside the Deque |
+| iterator.remove after valid next | Removes an element via the path supported by the iterator |
+| Setting job.done = true on an object inside the Deque | State of the object; does not itself add/remove Deque elements |
 
-Ví dụ một Deque đang giữ tham chiếu tới đối tượng `Job`. Thay đổi `job.done` trong cùng một luồng không tự làm số phần tử hoặc thứ tự tham chiếu của Deque thay đổi. Fail-fast không phải hệ thống giám sát mọi thuộc tính bên trong các đối tượng.
+For example, a Deque holds references to `Job` objects. Changing `job.done` on the same thread does not itself alter the Deque's element count or reference order. Fail-fast is not a system monitoring every internal field of objects.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- Không được dựa vào fail-fast để phát hiện các thay đổi dữ liệu nghiệp vụ bên trong phần tử.
-- Việc thay đổi thuộc tính không sửa cấu trúc vẫn có thể cần một hợp đồng đồng bộ riêng nếu nhiều luồng cùng đọc/ghi đối tượng đó.
+- Do not rely on fail-fast to detect business-data changes inside elements.
+- Mutating a field without modifying structure may still require a separate synchronization contract if multiple threads read/write that object.
 
-Chương trình bên dưới dùng phần tử có thuộc tính thay đổi được để làm rõ ranh giới này và để minh họa sao chép nông.
+The program below uses elements with mutable fields to clarify this boundary and illustrate shallow copying.
 
-## 6. Chương trình đầy đủ: cách dùng đúng và thí nghiệm phát hiện
+## 6. Complete program: proper usage and detection experiments
 
-Lưu thành `FailFastLab.java`:
+Save as `FailFastLab.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -208,14 +208,14 @@ public final class FailFastLab {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -Xlint:all -Werror FailFastLab.java
 java FailFastLab
 ```
 
-**Stdout quan sát được trên Amazon Corretto 17.0.15 và Microsoft OpenJDK 21.0.9:**
+**Stdout observed on Amazon Corretto 17.0.15 and Microsoft OpenJDK 21.0.9:**
 
 ```text
 filtered=[1, 3, 5]
@@ -230,45 +230,45 @@ same job=true
 copy sees changed state=false
 ```
 
-Các dòng thuộc `observeExternalRemoval` và `observeExternalAppend` là thí nghiệm vi phạm hợp đồng, **không phải đầu ra bắt buộc cho mọi JDK**. Hai hàm có nhánh in nếu phát hiện ngoại lệ; nền tảng khác có thể quan sát nhánh khác. Phần đúng của chương trình không cần dựa vào kết quả của hai thí nghiệm này.
+The lines from `observeExternalRemoval` and `observeExternalAppend` are contract-violation experiments, **not mandatory output for every JDK**. Both methods include a print branch when an exception is detected; other platforms may observe a different branch. The valid parts of the program do not depend on the outcome of these two experiments.
 
-### 6.1. Bộ duyệt xóa đúng cách
+### 6.1. Iterator removing properly
 
-`removeDuringIteration` loại 2 và 4 bằng `iterator.remove()`, để lại `[1, 3, 5]`. Hai phép thử gọi sai remove cho `IllegalStateException`. Chúng cho thấy quy tắc trình tự gọi được kiểm tra riêng với vấn đề sửa đổi bên ngoài.
+`removeDuringIteration` removes 2 and 4 via `iterator.remove()`, leaving `[1, 3, 5]`. Two invalid `remove` calls produce `IllegalStateException`. They show that call-order rules are checked separately from external modification issues.
 
-### 6.2. hasNext vẫn true, next mới phát hiện
+### 6.2. hasNext still true, next detects it
 
-`observeExternalRemoval` tạo bộ duyệt, rồi xóa phần tử đầu trực tiếp qua Deque trước khi dùng bộ duyệt. Trên các môi trường đã kiểm tra, hasNext vẫn true, còn next báo ngoại lệ. Điều đó đủ bác bỏ việc dùng hasNext như một bước kiểm tra sửa đổi.
+`observeExternalRemoval` creates an iterator, then removes the first element directly through the Deque before using the iterator. On the tested environments, `hasNext` stays `true`, while `next` throws an exception. That alone suffices to refute using `hasNext` as a modification check.
 
-### 6.3. Sửa đổi nhưng một lời gọi next chưa phát hiện
+### 6.3. Modified, yet one next call does not detect it
 
-`observeExternalAppend` chuẩn bị dung lượng, tạo bộ duyệt rồi thêm D ở cuối. Trong kết quả quan sát, next vẫn trả A. Đây là ví dụ cho giới hạn phát hiện, không phải mẫu để tiếp tục duyệt sau khi sửa bên ngoài.
+`observeExternalAppend` prepares capacity, creates an iterator, and then appends D at the tail. In the observed output, `next` still returns A. This is an example of detection limits, not a pattern for continuing iteration after external modification.
 
-Không được biến quan sát này thành quy tắc “thêm cuối luôn an toàn”. Thay đổi chi tiết tạo cấu trúc, lượng dữ liệu hoặc phương thức duyệt có thể thay đổi nơi phát hiện.
+Do not turn this observation into a rule that "appending at the tail is always safe." Changing creation details, data volume, or traversal methods can alter where detection happens.
 
-### 6.4. Bản sao cấu trúc vẫn chia sẻ đối tượng phần tử
+### 6.4. Structural copy still shares element objects
 
-`showShallowCopy` tạo một ArrayDeque mới từ original. Sau khi original bị clear, copy vẫn có một phần tử. Nhưng phần tử đó vẫn là cùng đối tượng `job`; đổi `job.done` khiến copy thấy giá trị mới.
+`showShallowCopy` creates a new ArrayDeque from `original`. After `original` is cleared, `copy` still has one element. However, that element is still the same `job` object; changing `job.done` causes `copy` to see the new value.
 
-Như vậy, sao chép Deque có thể tách thành phần cấu trúc, nhưng không tự tạo bản chụp sâu của trạng thái từng phần tử.
+Thus, copying a Deque can separate the structural container, yet does not automatically create a deep snapshot of each element's state.
 
-## 7. Chọn mẫu xử lý theo mục đích
+## 7. Choosing a handling pattern by purpose
 
-### Xóa có điều kiện ngay khi duyệt
+### Conditional removal during iteration
 
-Dùng vòng `while (iterator.hasNext())`, đọc bằng next và xóa bằng chính iterator.remove như chương trình đầy đủ.
+Use a `while (iterator.hasNext())` loop, read with `next`, and remove with `iterator.remove` itself as in the complete program.
 
-Nếu chỉ cần lọc theo một điều kiện, có thể dùng thao tác cấp collection:
+If you only need to filter by a predicate, you can use a collection-level operation:
 
 ```java
 numbers.removeIf(number -> number % 2 == 0);
 ```
 
-Đây là đoạn minh họa một phép lọc độc lập, với `numbers` là ArrayDeque<Integer>. Hàm điều kiện nên chỉ kiểm tra phần tử, không tự thêm/xóa cùng Deque. Không tiếp tục dùng một bộ duyệt cũ đã được tạo trước phép lọc này.
+This illustrates a standalone filter on `numbers` as an `ArrayDeque<Integer>`. The predicate should only inspect the element, not add/remove on the same Deque. Do not continue using an old iterator created before this filter operation.
 
-### Lấy hết phần tử để xử lý
+### Draining all elements to process them
 
-Nếu mục tiêu là tiêu thụ công việc, không cần tạo bộ duyệt:
+If the goal is to consume work, no iterator is needed:
 
 ```java
 String job;
@@ -277,51 +277,51 @@ while ((job = jobs.pollFirst()) != null) {
 }
 ```
 
-Đoạn minh họa giả sử jobs là ArrayDeque<String>, không có nơi khác sửa thiếu đồng bộ. ArrayDeque cấm phần tử null, nên null từ pollFirst dùng được làm tín hiệu rỗng. Vòng lặp làm thay đổi Deque theo mục tiêu tiêu thụ, không có một iterator riêng bị bỏ lại phía sau.
+This snippet assumes `jobs` is an `ArrayDeque<String>` with no other unsynchronized mutator. `ArrayDeque` prohibits `null` elements, so `null` from `pollFirst` serves as an empty signal. The loop mutates the Deque in accordance with consumption, without leaving a separate iterator behind.
 
-### Thêm/xóa nhiều bước dựa trên kết quả duyệt
+### Multi-step additions/removals based on traversal results
 
-Có thể tách hai pha: duyệt để tính danh sách thay đổi, kết thúc việc dùng bộ duyệt, sau đó mới áp dụng thay đổi. Cần định nghĩa phần tử cần sửa theo danh tính hay theo giá trị, đặc biệt khi có nhiều phần tử bằng nhau.
+You can split into two phases: iterate to compute a list of changes, finish using the iterator, and then apply the changes. Define whether target elements are identified by identity or by value, especially when duplicates exist.
 
-Nếu cần tiếp tục duyệt dữ liệu cũ trong khi sửa cấu trúc gốc, có thể tạo bản sao cấu trúc rồi duyệt bản sao. Việc tạo bản sao cũng phải diễn ra dưới một điều kiện truy cập an toàn; sao chép trong lúc nguồn đang bị sửa không có đồng bộ không tự tạo ra bản chụp nhất quán.
+If you must keep iterating old data while modifying the original structure, you can create a structural copy and iterate over the copy. Creating the copy must also occur under safe access conditions; copying while the source is being unsynchronizedly modified does not magically produce a consistent snapshot.
 
-### Không đặt thao tác sửa vào forEachRemaining
+### Do not put mutating operations inside forEachRemaining
 
-Đừng suy ra rằng vì iterator.remove hợp lệ trong vòng lặp next/remove nên cũng hợp lệ khi đặt vào hàm xử lý của `forEachRemaining`. Hợp đồng Iterator không bảo đảm hành vi khi hàm xử lý sửa cấu trúc, kể cả qua remove, trừ khi lớp triển khai có chính sách riêng được công bố. Nếu cần xóa theo từng phần tử, vòng lặp tường minh giúp giữ đúng trình tự. [Iterator.forEachRemaining](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html#forEachRemaining(java.util.function.Consumer)).
+Do not infer that because `iterator.remove` is valid inside a `next`/`remove` loop, it is also valid inside the consumer passed to `forEachRemaining`. The Iterator contract does not guarantee behavior if the handler modifies the structure, even via `remove`, unless the implementing class publishes a specific policy. If element-by-element removal is needed, an explicit loop preserves proper sequencing. [Iterator.forEachRemaining](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html#forEachRemaining(java.util.function.Consumer)).
 
-## 8. Fail-fast không thay thế đồng bộ
+## 8. Fail-fast does not substitute for synchronization
 
-ArrayDeque không an toàn cho truy cập đồng thời khi thiếu đồng bộ phù hợp. Nếu chọn bảo vệ bằng khóa, mọi nơi đọc/ghi có liên quan phải tuân thủ cùng một quy tắc; chỉ khóa lúc tạo iterator rồi duyệt bên ngoài khóa không bảo vệ toàn bộ lần duyệt.
+`ArrayDeque` is not safe for concurrent access without proper synchronization. If protecting with a lock, every relevant reader/writer must follow the same protocol; locking only when creating the iterator and then iterating outside the lock does not protect the entire traversal.
 
-Tùy yêu cầu, có thể cần một trong các thiết kế:
+Depending on requirements, you may need one of these designs:
 
-- Một luồng sở hữu ArrayDeque và các luồng khác gửi yêu cầu tới nó.
-- Một khóa chung bảo vệ cả lần duyệt và các thao tác sửa liên quan.
-- Một bản sao được tạo nhất quán để xử lý ngoài vùng khóa, với chính sách rõ cho các đối tượng phần tử.
-- Một cấu trúc đồng thời có hợp đồng duyệt phù hợp.
+- One thread owns the ArrayDeque and other threads send requests to it.
+- A shared lock protects both the traversal and related mutations.
+- A copy is created consistently for processing outside the lock, with a clear policy for element objects.
+- A concurrent data structure with an appropriate iteration contract.
 
-Ví dụ, `ConcurrentLinkedDeque` có các thao tác truy cập đồng thời an toàn và bộ duyệt nhất quán yếu (weakly consistent). Điều đó khác hợp đồng fail-fast và không đồng nghĩa một bản chụp nguyên tử của toàn bộ dữ liệu. Đổi cấu trúc cần đánh giá lại yêu cầu về những thay đổi mà người duyệt có thể thấy. [ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html).
+For example, `ConcurrentLinkedDeque` has safe concurrent operations and weakly consistent iterators. That differs from the fail-fast contract and does not mean an atomic snapshot of all data. Switching structures requires re-evaluating requirements regarding which modifications a traverser may see. [ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html).
 
-Không nên bắt `ConcurrentModificationException` rồi lặp lại vô hạn như một cách “đợi dữ liệu ổn định”. Một số tác dụng của lần duyệt trước có thể đã xảy ra, ví dụ đã ghi log, cộng tổng hoặc gọi xử lý. Ngoại lệ không tự hoàn tác các tác dụng đó; chạy lại thiếu thiết kế có thể xử lý lặp.
+Do not catch `ConcurrentModificationException` and retry indefinitely as a way to "wait for data to settle." Some side effects of the prior traversal pass may already have occurred, such as logging, summing, or invoking handlers. The exception does not roll back those effects; blindly retrying without proper design can cause duplicate processing.
 
-## 9. Cách kiểm thử có ý nghĩa
+## 9. Meaningful testing approaches
 
-Nên kiểm thử các bảo đảm của mã đúng:
+Test the guarantees of correct code:
 
-1. Sau khi lọc bằng iterator.remove, các phần tử cần giữ và thứ tự của chúng đúng.
-2. Các phần tử cần xử lý không bị bỏ sót hoặc xử lý lặp theo hợp đồng đã chọn.
-3. Việc tiêu thụ bằng poll kết thúc ở trạng thái dự kiến.
-4. Nếu dùng bản sao, cấu trúc gốc và bản sao thay đổi độc lập đúng mức yêu cầu; tính bất biến của phần tử được đánh giá riêng.
-5. Nếu có nhiều luồng, kiểm tra cơ chế sở hữu/đồng bộ và các bất biến nghiệp vụ.
+1. After filtering with `iterator.remove`, the retained elements and their order are correct.
+2. Elements to process are neither skipped nor processed twice under the chosen contract.
+3. Consuming with `poll` ends in the expected state.
+4. When using a copy, the original and copy mutate independently to the required degree; element immutability is evaluated separately.
+5. With multiple threads, test ownership/synchronization mechanisms and business invariants.
 
-Có thể viết thí nghiệm để quan sát fail-fast trên một phiên bản cụ thể, nhưng không dùng chúng để chứng minh mọi sửa đổi không hợp lệ đều được phát hiện. Không thấy ngoại lệ không phải tiêu chí xác nhận an toàn đồng thời.
+You can write experiments to observe fail-fast behavior on a specific version, but do not use them to prove that every invalid modification is caught. Observing no exception is not a criterion confirming concurrency safety.
 
-Tự thực hành:
+Self-practice:
 
-- Thay thao tác xóa trong vòng iterator bằng `numbers.remove(value)`. Xác định vì sao đây là cách truy cập khác, dù cả hai đều mong muốn xóa một số chẵn.
-- Tạo hai bộ duyệt trước khi xóa bằng một bộ duyệt. Giải thích vì sao bộ duyệt còn lại không nhận được cùng một bảo đảm điều chỉnh trạng thái.
-- Thay cách tạo Deque trong thí nghiệm append, rồi ghi nhận kết quả trên JDK đang dùng. Phân biệt quan sát triển khai với hợp đồng API.
-- Thay `Job` bằng một kiểu bất biến và xác định vấn đề chia sẻ trạng thái nào được loại bỏ.
-- Thiết kế cách duyệt và cập nhật một hàng đợi công việc mà không cần dựa vào việc bắt ConcurrentModificationException.
+- Replace the removal in the iterator loop with `numbers.remove(value)`. Identify why this is a different access path, even though both intend to remove an even number.
+- Create two iterators before removing through one of them. Explain why the remaining iterator does not receive the same state-adjustment guarantee.
+- Change how the Deque is constructed in the append experiment, then record the outcome on your JDK. Distinguish implementation observations from the API contract.
+- Replace `Job` with an immutable type and identify which shared-state issue is eliminated.
+- Design a way to traverse and update a work queue without relying on catching `ConcurrentModificationException`.
 
-Điểm cốt lõi khi dùng bộ duyệt ArrayDeque là giữ **một cách sửa có hợp đồng rõ ràng trong suốt lần duyệt**. Fail-fast giúp phát hiện một phần các vi phạm; độ đúng vẫn đến từ quy tắc truy cập mà chương trình thiết lập.
+The core principle when using ArrayDeque's iterator is maintaining **a single well-contracted mutation path throughout traversal**. Fail-fast helps detect a portion of violations; correctness still comes from the access rules established by the program.

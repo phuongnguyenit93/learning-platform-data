@@ -1,17 +1,17 @@
-# Spliterator: estimateSize() và getExactSizeIfKnown() trong Java
+# Spliterator: estimateSize() and getExactSizeIfKnown() in Java
 
-> **Phạm vi:** Java 8 — chủ đề Spliterator. Bài giải thích hai phương thức ước lượng và xác định số phần tử còn lại, cùng hợp đồng `SIZED`/`SUBSIZED`, cách chia nguồn và các lưu ý khi xử lý Stream song song. Các API này có từ Java 8 và vẫn còn áp dụng trong Java hiện hành.
+> **Scope:** Java 8 — Spliterator topic. This lesson explains the two methods for estimating and determining the number of remaining elements, along with the `SIZED`/`SUBSIZED` contracts, source splitting, and considerations when processing parallel Streams. These APIs date from Java 8 and remain applicable in current Java.
 
-## 1. Vấn đề cần giải quyết
+## 1. The problem to solve
 
-Khi Java Stream xử lý một tập dữ liệu, đặc biệt bằng parallel stream, framework cần quyết định nên chia nguồn thành bao nhiêu phần, liệu có đủ công việc để tách tiếp không và có thể dự trù dung lượng kết quả đến mức nào. Giao diện `java.util.Spliterator<T>` cung cấp hai câu trả lời liên quan đến kích thước:
+When a Java Stream processes a dataset, especially via a parallel stream, the framework needs to decide how many parts to split the source into, whether enough work remains to split further, and to what extent result capacity can be preallocated. The `java.util.Spliterator<T>` interface provides two size-related answers:
 
-- `estimateSize()`: **ước lượng** số phần tử *còn lại* mà Spliterator sẽ cung cấp nếu duyệt hết. Kết quả không mặc nhiên là chính xác.
-- `getExactSizeIfKnown()`: lấy **kích thước chính xác nếu Spliterator báo đặc tính `SIZED`**, nếu không trả về `-1L`.
+- `estimateSize()`: **estimates** the number of *remaining* elements the Spliterator will yield if traversed to completion. The result is not automatically exact.
+- `getExactSizeIfKnown()`: retrieves the **exact size if the Spliterator reports the `SIZED` characteristic**, otherwise returns `-1L`.
 
-Các phương thức này là **thông tin về nguồn trước/giữa quá trình duyệt**. Chúng không tương đương với việc tự thu thập tất cả phần tử rồi đếm.
+These methods provide **information about the source before/during traversal**. They are not equivalent to collecting all elements and counting them.
 
-Ví dụ đơn giản trên một mảng cố định:
+Simple example on a fixed array:
 
 ~~~java
 int[] values = {10, 20, 30, 40, 50, 60};
@@ -21,45 +21,45 @@ System.out.println(spliterator.estimateSize());         // 6
 System.out.println(spliterator.getExactSizeIfKnown());  // 6
 ~~~
 
-Đây là **đoạn minh họa**, cần `import java.util.Arrays;` và `import java.util.Spliterator;`. Spliterator được tạo từ mảng có `SIZED` và `SUBSIZED` nên lúc chưa duyệt, kích thước chính xác là `6`.
+This is an **illustrative snippet**, requiring `import java.util.Arrays;` and `import java.util.Spliterator;`. A Spliterator created from an array has `SIZED` and `SUBSIZED`, so before traversal, its exact size is `6`.
 
-Ngược lại, một Spliterator được tạo từ Iterator không biết trước kích thước có thể có **sáu phần tử thật**, nhưng vẫn trả `-1` khi hỏi kích thước chính xác. “Không biết” không đồng nghĩa “rỗng”.
+Conversely, a Spliterator created from an Iterator of unknown size may actually contain **six real elements**, yet still return `-1` when queried for exact size. “Unknown” does not mean “empty”.
 
-## 2. Hợp đồng API: đọc đúng từng giá trị
+## 2. API contract: reading each value accurately
 
 ### 2.1. estimateSize()
 
-Chữ ký:
+Signature:
 
 ~~~java
 long estimateSize();
 ~~~
 
-Ý nghĩa theo Javadoc: trả một **ước lượng số phần tử sẽ được gặp khi duyệt toàn bộ phần còn lại bằng `forEachRemaining`**. Nếu số phần tử là vô hạn, không biết hoặc chi phí tính toán chính xác quá cao, phương thức được phép trả `Long.MAX_VALUE`.
+Meaning per Javadoc: returns an **estimate of the number of elements that would be encountered by a complete `forEachRemaining` traversal**. If the element count is infinite, unknown, or too expensive to compute, the method is permitted to return `Long.MAX_VALUE`.
 
-| Giá trị quan sát | Diễn giải đúng |
+| Observed value | Correct interpretation |
 | --- | --- |
-| `0L` | Ước lượng không có phần tử còn lại; nếu `SIZED` trong điều kiện được bảo đảm thì đúng là rỗng. |
-| `6L` | Ước lượng còn sáu phần tử; chỉ là số đếm chắc chắn nếu có bảo đảm `SIZED` thích hợp. |
-| `100L` | Ước lượng khoảng một trăm phần tử; với nguồn không `SIZED`, có thể lệch nhiều. |
-| `Long.MAX_VALUE` | **Giá trị quy ước** khi vô hạn, không biết hoặc quá tốn công để tính; không được coi đó là số phần tử thật. |
+| `0L` | Estimated zero elements remaining; if `SIZED` under guaranteed conditions, then genuinely empty. |
+| `6L` | Estimated six elements remaining; only a guaranteed exact count if appropriate `SIZED` guarantees apply. |
+| `100L` | Estimated around one hundred elements; for non-`SIZED` sources, may deviate significantly. |
+| `Long.MAX_VALUE` | **Sentinel value** when infinite, unknown, or too costly to compute; must not be treated as the actual element count. |
 
-**Cần tránh hai suy luận sai:**
+**Two wrong inferences to avoid:**
 
-1. Có `estimateSize() == 10` **không chứng minh** nguồn có đúng mười phần tử.
-2. Có `estimateSize() == Long.MAX_VALUE` **không chứng minh** nguồn vô hạn; nguồn hữu hạn nhưng không có size metadata cũng có thể dùng giá trị này.
+1. Having `estimateSize() == 10` **does not prove** the source has exactly ten elements.
+2. Having `estimateSize() == Long.MAX_VALUE` **does not prove** the source is infinite; a finite source lacking size metadata can also return this value.
 
-Từ “còn lại” rất quan trọng: đó không phải `Collection.size()` của toàn bộ nguồn ban đầu nếu Spliterator đã duyệt hoặc đã tách phần tử sang Spliterator khác.
+The word “remaining” is crucial: it is not the `Collection.size()` of the entire original source if the Spliterator has already traversed or split elements into another Spliterator.
 
 ### 2.2. getExactSizeIfKnown()
 
-Chữ ký:
+Signature:
 
 ~~~java
 default long getExactSizeIfKnown();
 ~~~
 
-Hợp đồng của triển khai mặc định tương đương:
+The default implementation's contract is equivalent to:
 
 ~~~java
 return hasCharacteristics(Spliterator.SIZED)
@@ -67,85 +67,85 @@ return hasCharacteristics(Spliterator.SIZED)
         : -1L;
 ~~~
 
-Đây là **biểu thức mô tả implementation mặc định**, không phải mã đầy đủ của một phương thức độc lập. Nó chỉ kiểm tra cờ `SIZED` rồi trả giá trị `estimateSize()` hoặc `-1L`; **không** duyệt nguồn để tự đếm, không có bước phân tích dữ liệu bổ sung.
+This is an **expression describing the default implementation**, not full code of a standalone method. It simply checks the `SIZED` flag and returns `estimateSize()` or `-1L`; it **does not** traverse the source to count and performs no extra data analysis.
 
-| Tình huống | `getExactSizeIfKnown()` |
+| Situation | `getExactSizeIfKnown()` |
 | --- | --- |
-| Spliterator báo `SIZED`, có 6 phần tử chưa duyệt và ước lượng theo hợp đồng là 6 | `6L` |
-| Spliterator báo `SIZED`, nguồn rỗng | `0L` |
-| Spliterator **không** báo `SIZED`, dù thực tế có 6 phần tử | `-1L` |
-| Spliterator **không** báo `SIZED`, dù `estimateSize()` tình cờ đúng bằng 6 | **Vẫn `-1L`** |
-| Không báo `SIZED`, giá trị `estimateSize()` là `Long.MAX_VALUE` | `-1L` |
+| Spliterator reports `SIZED`, has 6 untraversed elements, and estimate per contract is 6 | `6L` |
+| Spliterator reports `SIZED`, source is empty | `0L` |
+| Spliterator **does not** report `SIZED`, even though 6 elements actually exist | `-1L` |
+| Spliterator **does not** report `SIZED`, even though `estimateSize()` happens to equal 6 | **Still `-1L`** |
+| Does not report `SIZED`, `estimateSize()` is `Long.MAX_VALUE` | `-1L` |
 
-**`-1L` là “không có số đếm chính xác được cam kết”, không phải “có -1 phần tử” hay “không có phần tử”.** Trước khi lấy `int` hoặc tạo mảng theo kết quả này phải kiểm tra rõ điều kiện.
+**`-1L` means “no exact count committed”, not “there are -1 elements” or “there are no elements”.** Before casting to `int` or allocating an array from this result, check the condition explicitly.
 
-### 2.3. Hai phương thức không làm công việc gì?
+### 2.3. What do these two methods NOT do?
 
-- Không **biến** một Spliterator thành `SIZED` nếu trước đó nó không báo cờ.
-- Không bắt buộc phải **duyệt hết** dữ liệu để tính size.
-- Không tự làm thay `Stream.count()`, `Collection.size()` hay `List.size()`.
-- Không tự kiểm tra được dữ liệu nguồn có bị một thread khác sửa giữa các lời gọi hay không.
-- Không hứa số thread, số task hoặc tốc độ chạy parallel.
+- They do not **turn** a Spliterator into `SIZED` if it did not already declare the flag.
+- They are not required to **traverse all** data to compute size.
+- They do not substitute for `Stream.count()`, `Collection.size()`, or `List.size()`.
+- They do not automatically detect whether another thread modified the source data between calls.
+- They do not promise thread counts, task counts, or parallel execution speed.
 
-Một nguồn có thể hữu hạn, không có `SIZED` và vẫn tạo ra mọi phần tử bình thường; không nên bỏ dữ liệu chỉ vì `getExactSizeIfKnown() == -1`.
+A source can be finite, lack `SIZED`, and still yield all elements normally; do not skip data merely because `getExactSizeIfKnown() == -1`.
 
-## 3. SIZED và SUBSIZED: khi nào ước lượng thực sự chính xác?
+## 3. SIZED and SUBSIZED: when is the estimate truly exact?
 
-Hai characteristic thuộc `java.util.Spliterator`, không phải `Collector.Characteristics`.
+Both characteristics belong to `java.util.Spliterator`, not `Collector.Characteristics`.
 
 ### 3.1. SIZED
 
-`Spliterator.SIZED` có nghĩa `estimateSize()` **trước khi bắt đầu duyệt hoặc tách** biểu thị **kích thước hữu hạn chính xác**, với điều kiện không có thay đổi cấu trúc nguồn trái với hợp đồng.
+`Spliterator.SIZED` means that `estimateSize()` **prior to traversal or splitting** represents an **exact finite size** of the elements that will be encountered in a full traversal, **assuming no structural modification of the source violating the contract**.
 
-Ví dụ: một Spliterator mới từ mảng `int[]` cố định có đủ metadata để biết số phần tử cần duyệt.
+Example: a fresh Spliterator from a fixed `int[]` array has sufficient metadata to know how many elements remain to be traversed.
 
-**Giới hạn quan trọng trong Javadoc:** Nếu Spliterator chỉ có `SIZED` và đã duyệt một phần hoặc đã tách, lời hứa tổng quát về độ chính xác ở mọi thời điểm có thể không còn như lúc ban đầu. Việc `getExactSizeIfKnown()` tiếp tục gọi `estimateSize()` **không tự bổ sung bảo đảm mới**. Đừng viết thuật toán tùy biến giả định size luôn được cập nhật chính xác sau mọi hành động nếu implementation không hứa điều đó.
+**Important caveat in the Javadoc:** If a Spliterator only has `SIZED` and has already been partially traversed or split, the general guarantee of exactness at all later points may no longer hold as at the start. Calling `getExactSizeIfKnown()` which delegates to `estimateSize()` **does not add new guarantees on its own**. Never write custom algorithms assuming size is always updated exactly after every action unless the implementation promises it.
 
-Một số implementation thực tế (ví dụ Spliterator mảng) có thể cập nhật số phần tử còn lại rất chính xác; nhưng mã tổng quát nên dựa vào hợp đồng `Spliterator` hoặc hợp đồng chặt hơn của nguồn cụ thể.
+Some real implementations (such as array Spliterators) do update remaining counts accurately; however, general code should rely on the `Spliterator` contract or the stricter contract of the specific source.
 
 ### 3.2. SUBSIZED
 
-`Spliterator.SUBSIZED` là hợp đồng **mạnh hơn khi chia nguồn**: mọi Spliterator con sinh ra từ `trySplit()` đều có đặc tính **`SIZED` và `SUBSIZED`**.
+`Spliterator.SUBSIZED` is a **stronger contract when splitting a source**: every child Spliterator produced by `trySplit()` also has the **`SIZED` and `SUBSIZED`** characteristics.
 
-Một Spliterator có `SUBSIZED` phải có `SIZED` tương ứng; nếu không, tập characteristic của nó không nhất quán. Khác với `SIZED` đơn thuần, `SUBSIZED` hỗ trợ suy luận kích thước các phần sau khi tách.
+A Spliterator with `SUBSIZED` must also have `SIZED`; otherwise, its characteristic set is inconsistent. Unlike plain `SIZED`, `SUBSIZED` allows reasoning about partition sizes after splitting.
 
-| Câu hỏi | `SIZED` | `SUBSIZED` |
+| Question | `SIZED` | `SUBSIZED` |
 | --- | --- | --- |
-| Kích thước Spliterator mới, trước duyệt/tách, chính xác? | Có, theo điều kiện hợp đồng | Có, vì cũng phải `SIZED` |
-| Các Spliterator con chắc chắn cũng báo `SIZED`? | **Không** | **Có** |
-| Mọi Spliterator con cũng có `SUBSIZED`? | **Không** | **Có** |
-| Sau một lần `trySplit()` thành công, tổng size hai phần bằng size trước đó? | Chỉ có ràng buộc bất đẳng thức chung | **Có**, theo hợp đồng |
-| Bắt buộc tách đúng 50/50? | Không | **Không** |
+| Is the size of a fresh Spliterator, before traversal/splitting, exact? | Yes, under contract conditions | Yes, since it must also be `SIZED` |
+| Are child Spliterators guaranteed to report `SIZED` too? | **No** | **Yes** |
+| Do all child Spliterators also have `SUBSIZED`? | **No** | **Yes** |
+| After a successful `trySplit()`, do the two parts' sizes sum to the prior size? | Only general inequality constraint | **Yes**, per contract |
+| Required to split 50/50? | No | **No** |
 
-`SUBSIZED` **không** có nghĩa Spliterator chắc chắn tách được tại mọi thời điểm. `trySplit()` vẫn được phép trả `null` do nguồn rỗng, không thể tách, chi phí không hợp lý hoặc trạng thái đã duyệt.
+`SUBSIZED` **does not** mean a Spliterator can always split at any moment. `trySplit()` is still allowed to return `null` due to an empty source, unsplittability, unreasonable cost, or traversal state.
 
-### 3.3. Vì sao SIZED nhưng không SUBSIZED vẫn có ích?
+### 3.3. Why is SIZED without SUBSIZED still useful?
 
-Hãy hình dung một cây có bộ đếm tổng phần tử chính xác, nhưng không giữ bộ đếm riêng từng cây con. Spliterator ở gốc có thể biết chính xác kích thước toàn bộ cây (**`SIZED`**) trong khi kích thước mỗi phần sau tách chưa chắc được biết (**không `SUBSIZED`**). Đây là mô hình được Javadoc nêu để phân biệt hai cờ; không phải mọi loại cây trong JDK đều có đặc điểm này.
+Imagine a tree that maintains an exact total element counter, without maintaining separate counters for every subtree. The root Spliterator can know the exact size of the whole tree (**`SIZED`**) while the exact size of each post-split part is unknown (**not `SUBSIZED`**). This model is cited in the Javadoc to distinguish the two flags; not every tree structure in the JDK behaves this way.
 
-Với parallel stream, `SIZED` có thể hữu ích cho hoạch định công việc, còn `SUBSIZED` đặc biệt hữu ích để dự trù chính xác kích thước từng nhánh. Tuy nhiên, có size chính xác **không bảo đảm** phải chạy parallel hoặc tự động nhanh hơn.
+For parallel streams, `SIZED` can assist work planning, while `SUBSIZED` is particularly useful for pre-sizing each branch accurately. However, having an exact size **does not guarantee** parallel execution will run or automatically be faster.
 
-## 4. trySplit() tác động đến estimateSize() như thế nào?
+## 4. How does trySplit() affect estimateSize()?
 
-### 4.1. Trước và sau chia nguồn
+### 4.1. Before and after splitting
 
-`trySplit()` có chữ ký:
+`trySplit()` has signature:
 
 ~~~java
 Spliterator<T> trySplit();
 ~~~
 
-Khi tách thành công, phương thức trả một Spliterator mới bao phủ **một số phần tử mà Spliterator gốc sẽ không duyệt nữa**. Với Spliterator có `ORDERED`, phần mới phải là **prefix nghiêm ngặt** của phần chưa duyệt theo encounter order.
+When splitting succeeds, the method returns a new Spliterator covering **some elements that the original Spliterator will no longer traverse**. For an `ORDERED` Spliterator, the new part must be a **strict prefix** of the untraversed elements in encounter order.
 
-Giả sử trước khi tách:
+Suppose before splitting:
 
 ~~~text
-Nguồn có 8 phần tử:
+Source with 8 elements:
 [1, 2, 3, 4, 5, 6, 7, 8]
     estimateSize() = 8, getExactSizeIfKnown() = 8
 ~~~
 
-Một cách chia **có thể** xảy ra:
+One **possible** split:
 
 ~~~text
                   [1,2,3,4,5,6,7,8]
@@ -155,47 +155,47 @@ Một cách chia **có thể** xảy ra:
              size = 4              size = 4
 ~~~
 
-Đây chỉ là **mô hình minh họa**; Java không hứa chia thành hai nửa bằng nhau. Với `SUBSIZED`, nếu tách thành công, số phần tử ước tính được bảo đảm:
+This is only an **illustrative model**; Java does not promise splitting into two equal halves. With `SUBSIZED`, if splitting succeeds, estimated counts are guaranteed:
 
 ~~~text
-estimateSize(trước khi split)
-    = estimateSize(prefix sau split)
-      + estimateSize(remaining sau split)
+estimateSize(before split)
+    = estimateSize(prefix after split)
+      + estimateSize(remaining after split)
 ~~~
 
-Ví dụ tổng vẫn là `8`, kể cả khi framework chia thành `3 + 5` hoặc `1 + 7` (nếu việc chia đó phù hợp implementation).
+For instance, the sum remains `8` even if the framework splits into `3 + 5` or `1 + 7` (if such a split suits the implementation).
 
-Với Spliterator tổng quát **không có `SUBSIZED`**, đặc tả chỉ ràng buộc bất đẳng thức:
+For a general Spliterator **without `SUBSIZED`**, the specification only constrains the inequality:
 
 ~~~text
-estimateSize(trước khi split)
-    >= estimateSize(prefix sau split)
-       + estimateSize(remaining sau split)
+estimateSize(before split)
+    >= estimateSize(prefix after split)
+       + estimateSize(remaining after split)
 ~~~
 
-Không được tự suy ra dấu bằng; và với giá trị không biết như `Long.MAX_VALUE`, **không được cộng `long` một cách mù quáng** vì có thể overflow.
+Do not assume equality; and with unknown values like `Long.MAX_VALUE`, **never blindly add `long` values** because overflow can occur.
 
-### 4.2. Không tính cố định số lần tách
+### 4.2. Do not assume a fixed number of splits
 
-Một chương trình không nên dựa vào các giả định:
+A program should not rely on assumptions such as:
 
-- `trySplit()` luôn trả một object mới nếu còn trên một phần tử.
-- Kích thước hai nửa luôn bằng nhau.
-- `estimateSize()` chắc chắn giảm một nửa sau mọi lời gọi `trySplit()`.
-- Cứ tách được thì chạy parallel là nhanh.
-- `getExactSizeIfKnown()` của mọi Spliterator con đều khác `-1` dù Spliterator cha chỉ có `SIZED`.
+- `trySplit()` always returns a new object when more than one element remains.
+- The two halves are always equal in size.
+- `estimateSize()` is guaranteed to halve after every `trySplit()` call.
+- Simply being splittable makes parallel execution fast.
+- `getExactSizeIfKnown()` on every child Spliterator is non-`-1` even if the parent only has `SIZED`.
 
-Đối với nguồn hữu hạn, việc gọi `trySplit()` lặp lại phải **cuối cùng đạt đến trường hợp không chia tiếp được**. Nhưng số lần và kích thước các phần phụ thuộc cấu trúc dữ liệu, đặc tính của nguồn và implementation.
+For finite sources, repeated `trySplit()` calls must **eventually reach a point where further splitting stops**. However, the number of splits and partition sizes depend on data structure, source characteristics, and implementation.
 
-### 4.3. Tách có liên quan tới thread safety không?
+### 4.3. Does splitting imply thread safety?
 
-Spliterator **không mặc định thread-safe**. Thông thường một thread tách Spliterator rồi giao Spliterator *khác* cho một tác vụ riêng, tránh hai thread cùng gọi `tryAdvance`/`trySplit` đồng thời trên **chính một đối tượng**. Hai phương thức size không làm traversal thread-safe.
+Spliterators are **not thread-safe by default**. Typically one thread splits a Spliterator and hands the *other* Spliterator to a separate task, avoiding two threads concurrently calling `tryAdvance`/`trySplit` on **the exact same object**. The two size methods do not make traversal thread-safe.
 
-Cờ `Spliterator.CONCURRENT` (nguồn có cơ chế nhất quán khi thay đổi đồng thời) cũng **khác** với `Collector.Characteristics.CONCURRENT` (accumulator có thể nhận cập nhật đồng thời trên cùng container). Không trộn hai khái niệm.
+The `Spliterator.CONCURRENT` flag (the source has a consistency policy under concurrent modification) is also **different** from `Collector.Characteristics.CONCURRENT` (an accumulator can receive concurrent updates on the same container). Do not mix up the two concepts.
 
-## 5. Ví dụ chạy được: SIZED, SUBSIZED, nguồn chưa biết size và split
+## 5. Runnable example: SIZED, SUBSIZED, unknown-size source, and splitting
 
-Lưu chương trình sau thành **SpliteratorSizeDemo.java**. Ví dụ cố ý **không in kích thước chính xác từng phần sau split**, vì hợp đồng không bắt buộc một chiến lược chia cố định. Thay vào đó, chương trình chỉ in những kết quả được bảo đảm.
+Save the following program as **SpliteratorSizeDemo.java**. The example intentionally **does not print exact per-part sizes after splitting**, because the contract does not mandate a fixed splitting strategy. Instead, it prints only guaranteed outcomes.
 
 ~~~java
 import java.util.ArrayList;
@@ -210,7 +210,7 @@ public class SpliteratorSizeDemo {
     public static void main(String[] args) {
         int[] values = {10, 20, 30, 40, 50, 60};
 
-        // Spliterator.OfInt từ mảng: kích thước xác định và có thể chia.
+        // Spliterator.OfInt from array: known size and splittable.
         Spliterator.OfInt sized = Arrays.spliterator(values);
         System.out.println("sized flag = "
                 + sized.hasCharacteristics(Spliterator.SIZED));
@@ -220,7 +220,7 @@ public class SpliteratorSizeDemo {
         System.out.println("exact initially = "
                 + sized.getExactSizeIfKnown());
 
-        // Không giả định trySplit luôn tạo ra hai nửa bằng nhau.
+        // Do not assume trySplit always produces two equal halves.
         long beforeSplit = sized.estimateSize();
         Spliterator.OfInt prefix = sized.trySplit();
         long remainingEstimate = sized.estimateSize();
@@ -229,7 +229,7 @@ public class SpliteratorSizeDemo {
         System.out.println("split sizes add up = "
                 + (beforeSplit == remainingEstimate + prefixEstimate));
 
-        // Với ORDERED, phần được trả về là prefix.
+        // With ORDERED, the returned portion is a prefix.
         List<Integer> rejoined = new ArrayList<>();
         if (prefix != null) {
             prefix.forEachRemaining((int n) -> rejoined.add(n));
@@ -237,7 +237,7 @@ public class SpliteratorSizeDemo {
         sized.forEachRemaining((int n) -> rejoined.add(n));
         System.out.println("rejoined = " + rejoined);
 
-        // Iterator hữu hạn, nhưng factory cố ý không biết size ban đầu.
+        // Finite iterator, but factory intentionally has no initial size knowledge.
         Spliterator<Integer> unknown =
                 Spliterators.spliteratorUnknownSize(
                         Arrays.asList(10, 20, 30, 40, 50, 60)
@@ -248,16 +248,16 @@ public class SpliteratorSizeDemo {
         System.out.println("unknown exact = "
                 + unknown.getExactSizeIfKnown());
 
-        // Đếm thực sự bằng một stream terminal operation.
+        // Count elements actually using a stream terminal operation.
         long actualCount = StreamSupport.stream(unknown, false).count();
         System.out.println("unknown actual count = " + actualCount);
 
-        // Nguồn rỗng có SIZED: biết chính xác 0.
+        // Empty source with SIZED: exact size is 0.
         Spliterator.OfInt empty = Arrays.spliterator(new int[0]);
         System.out.println("empty exact = "
                 + empty.getExactSizeIfKnown());
 
-        // Spliterator từ mảng mới, dùng trong parallel pipeline.
+        // Fresh Spliterator from array, used in a parallel pipeline.
         List<Integer> doubled =
                 StreamSupport.intStream(Arrays.spliterator(values), true)
                         .map(n -> n * 2)
@@ -268,14 +268,14 @@ public class SpliteratorSizeDemo {
 }
 ~~~
 
-Biên dịch bằng JDK 17+ với ngôn ngữ và API Java 8:
+Compile with JDK 17+ targeting Java 8 language and API:
 
 ~~~bash
 javac --release 8 SpliteratorSizeDemo.java
 java SpliteratorSizeDemo
 ~~~
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ~~~text
 sized flag = true
@@ -291,60 +291,60 @@ empty exact = 0
 parallel doubled = [20, 40, 60, 80, 100, 120]
 ~~~
 
-**Phân tích đầu ra:**
+**Output analysis:**
 
-1. `Arrays.spliterator(int[])` tạo Spliterator của mảng với `SIZED` và `SUBSIZED`, vì vậy kích thước ban đầu là `6` và cả hai phương thức size trả `6`.
-2. Khi `trySplit()` thành công, `SUBSIZED` bảo đảm kích thước hai phần cộng lại bằng kích thước trước đó. Nếu Spliterator không tách ở lần gọi ấy, `prefix` là `null` và toàn bộ phần chưa duyệt vẫn do `sized` giữ; phép kiểm tra vẫn đúng.
-3. Mảng có encounter order. Phần tách mới (nếu có) là prefix, nên ghép duyệt prefix rồi phần còn lại sẽ tái tạo `[10, 20, 30, 40, 50, 60]`.
-4. `Spliterators.spliteratorUnknownSize(iterator, ORDERED)` **không báo `SIZED` hoặc `SUBSIZED`**. Dữ liệu thật vẫn có sáu phần tử, nhưng `getExactSizeIfKnown()` trả `-1`.
-5. `StreamSupport.stream(unknown, false).count()` là một terminal operation trên Spliterator chưa tiêu thụ và trả **số lượng thực tế là `6`**. Không cố tái sử dụng `unknown` để đếm một lần nữa.
-6. Spliterator mới từ mảng rỗng được biết chính xác có `0` phần tử, khác hoàn toàn với `-1`.
-7. `StreamSupport.intStream(..., true)` tạo parallel `IntStream` từ một Spliterator mới. Dù scheduler chia nguồn ra sao, `map` thuần và collector List trên ordered stream vẫn cho các giá trị theo encounter order.
+1. `Arrays.spliterator(int[])` creates an array Spliterator with `SIZED` and `SUBSIZED`, so the initial size is `6` and both size methods return `6`.
+2. When `trySplit()` succeeds, `SUBSIZED` guarantees the two parts' sizes sum to the prior size. Even if the Spliterator did not split on that call, `prefix` would be `null` and `sized` would retain everything; the check still holds.
+3. Arrays have an encounter order. The newly split part (if any) is a prefix, so traversing the prefix then the remainder reconstructs `[10, 20, 30, 40, 50, 60]`.
+4. `Spliterators.spliteratorUnknownSize(iterator, ORDERED)` **does not report `SIZED` or `SUBSIZED`**. The real data still has six elements, but `getExactSizeIfKnown()` returns `-1`.
+5. `StreamSupport.stream(unknown, false).count()` is a terminal operation on the unconsumed Spliterator and returns **the actual count of `6`**. Do not try to reuse `unknown` to count again.
+6. A fresh Spliterator from an empty array is known to have exactly `0` elements, completely distinct from `-1`.
+7. `StreamSupport.intStream(..., true)` creates a parallel `IntStream` from a fresh Spliterator. Regardless of how the scheduler splits the source, a pure `map` and a `List` collector on an ordered stream still yield values in encounter order.
 
-Các dòng in ra đều **không phụ thuộc vào số thread, thời điểm thực thi hay kích thước từng nhánh sau split**.
+All printed lines are **independent of thread count, execution timing, or post-split branch sizes**.
 
-## 6. Vì sao Spliterator không biết size vẫn xử lý được Stream?
+## 6. Why can a Spliterator of unknown size still process a Stream?
 
-Một nguồn không báo `SIZED` chỉ nói rằng **không có cam kết về số lượng còn lại**. Nó **không** ngăn:
+A source not reporting `SIZED` simply states **there is no commitment on the remaining count**. It **does not** prevent:
 
-- Gọi `tryAdvance` hoặc `forEachRemaining` để lấy dữ liệu.
-- Gọi `trySplit` nếu implementation hỗ trợ; khả năng chia có thể hạn chế.
-- Tạo Stream bằng `StreamSupport.stream(spliterator, false/true)`.
-- Dùng các terminal operation như `count`, `collect`, `reduce` hay `forEach` theo hợp đồng của chúng.
+- Calling `tryAdvance` or `forEachRemaining` to retrieve data.
+- Calling `trySplit` if the implementation supports it; splitting capability may be limited.
+- Creating a Stream via `StreamSupport.stream(spliterator, false/true)`.
+- Using terminal operations such as `count`, `collect`, `reduce`, or `forEach` per their contracts.
 
-Ví dụ, Iterator đọc tuần tự từ nguồn được cung cấp dần có thể không biết trước số dòng. Một Spliterator bao quanh Iterator vẫn có thể duyệt được dữ liệu cho đến khi hết.
+For example, an Iterator reading sequentially from a streamed input might not know the line count upfront. A Spliterator wrapping that Iterator can still traverse the data until exhausted.
 
-### 6.1. Số lượng ước tính không phải giới hạn cứng
+### 6.1. Estimated count is not a hard limit
 
-Nếu `estimateSize()` trên một Spliterator không `SIZED` trả `100`, không có nghĩa lời gọi `tryAdvance` thứ 101 bị cấm. Ước lượng chỉ phục vụ lập kế hoạch; số phần tử thật do phép duyệt và trạng thái nguồn quyết định.
+If `estimateSize()` on a non-`SIZED` Spliterator returns `100`, that does not mean the 101st `tryAdvance` call is forbidden. The estimate only serves planning; actual element count is determined by traversal and source state.
 
-Tương tự, nếu có `Long.MAX_VALUE` vì không biết trước số phần tử, không được tạo một mảng có dung lượng tương ứng; đó là **sentinel**, không phải chỉ thị cấp phát.
+Similarly, if `Long.MAX_VALUE` is returned because the count is unknown upfront, never allocate an array of that capacity; it is a **sentinel**, not an allocation directive.
 
-### 6.2. getExactSizeIfKnown không “đi đếm thay bạn”
+### 6.2. getExactSizeIfKnown does not “go count for you”
 
-Mã sau **sai về ý định** nếu nghiệp vụ thực sự cần biết số phần tử:
+The code below is **wrong in intent** if business logic genuinely needs to know the element count:
 
 ~~~java
 long total = unknown.getExactSizeIfKnown();
-// Với unknown không có SIZED, total == -1.
-// Không thể coi -1 là tổng số bản ghi hoặc là lỗi dữ liệu.
+// For unknown without SIZED, total == -1.
+// Cannot treat -1 as total record count or a data error.
 ~~~
 
-Đây là đoạn minh họa; `unknown` là một Spliterator chưa duyệt được tạo từ nguồn không báo `SIZED`.
+This is an illustrative snippet; `unknown` is an untraversed Spliterator created from a source not reporting `SIZED`.
 
-Nếu bắt buộc biết số phần tử thật của một nguồn hữu hạn, cần **duyệt dữ liệu** để đếm hoặc dùng nguồn cung cấp metadata chính xác:
+If you must know the true count of a finite source, you need to **traverse the data** to count it or use a source providing exact metadata:
 
 ~~~java
 long total = StreamSupport.stream(unknown, false).count();
 ~~~
 
-Phép đếm này **tiêu thụ Spliterator**. Với nguồn rất lớn hoặc nguồn vô hạn, việc đếm có thể tốn thời gian, tài nguyên hoặc không hoàn thành. Không dùng `count()` một cách tùy tiện chỉ để chuẩn bị dung lượng nếu chưa thực sự cần kết quả số lượng.
+This count **consumes the Spliterator**. For very large or infinite sources, counting can take significant time, resources, or fail to finish. Do not call `count()` casually just to pre-size a buffer if you do not actually need the count result.
 
-### 6.3. Trường hợp nguồn vô hạn
+### 6.3. Infinite sources
 
-Một nguồn có thể sinh dữ liệu vô hạn, ví dụ `Stream.iterate(0, n -> n + 1)` trong Java 8. Không có số phần tử hữu hạn để báo. Đừng gọi terminal `count()` trên nguồn vô hạn không được giới hạn; phép tính không hoàn thành trong điều kiện bình thường.
+A source may generate data infinitely, such as `Stream.iterate(0, n -> n + 1)` in Java 8. There is no finite element count to report. Never invoke terminal `count()` on an unbounded infinite source; the computation will not finish under normal conditions.
 
-Muốn làm việc với số phần tử hữu hạn, hãy giới hạn pipeline theo nghiệp vụ, ví dụ:
+To work with a finite number of elements, bound the pipeline according to business logic, e.g.:
 
 ~~~java
 long firstHundred = Stream.iterate(0, n -> n + 1)
@@ -353,18 +353,18 @@ long firstHundred = Stream.iterate(0, n -> n + 1)
 // 100
 ~~~
 
-Đây là đoạn minh họa cần `import java.util.stream.Stream;`. `limit(100)` giúp **đầu ra pipeline** có hữu hạn 100 phần tử; điều đó **không** có nghĩa Spliterator nguồn gốc tự biến thành `SIZED` hoặc có thể suy ra chính xác tổng phần tử nguồn vô hạn.
+This is an illustrative snippet requiring `import java.util.stream.Stream;`. `limit(100)` gives the **pipeline output** a finite 100 elements; that **does not** mean the original source Spliterator turns into `SIZED` or that an exact total can be derived from the infinite source.
 
-## 7. Khác nhau giữa Collection.size(), Stream.count() và hai phương thức Spliterator
+## 7. Differences between Collection.size(), Stream.count(), and the two Spliterator methods
 
-| API | Loại câu hỏi được trả lời | Có tiêu thụ pipeline không? | Điểm cần lưu ý |
+| API | Kind of question answered | Consumes pipeline? | Key caveat |
 | --- | --- | --- | --- |
-| `Collection.size()` | Số phần tử hiện có của collection tại thời điểm gọi, theo hợp đồng collection | Không tạo/tiêu thụ Stream | Là metadata của collection; không tự mô tả phần đã lọc bằng Stream |
-| `Spliterator.estimateSize()` | Ước lượng số phần tử **còn lại của Spliterator** | Không yêu cầu duyệt hết để đếm | Không mặc nhiên chính xác; `Long.MAX_VALUE` có thể là sentinel |
-| `Spliterator.getExactSizeIfKnown()` | Kích thước theo `SIZED` nếu có, nếu không `-1` | Không yêu cầu duyệt hết để đếm | Chỉ kiểm tra characteristic, không biến nguồn không biết size thành đã biết |
-| `Stream.count()` | Tổng số phần tử của **kết quả pipeline** khi terminal operation hoàn tất | **Có**, là terminal operation | Implementation có thể dùng metadata để tối ưu, không nhất thiết gọi mọi callback không ảnh hưởng kết quả |
+| `Collection.size()` | Current element count of the collection at call time, per collection contract | Does not create/consume a Stream | Collection metadata; does not describe filtered Stream subsets |
+| `Spliterator.estimateSize()` | Estimate of **remaining elements of the Spliterator** | Does not require full traversal to count | Not guaranteed exact; `Long.MAX_VALUE` may be a sentinel |
+| `Spliterator.getExactSizeIfKnown()` | Size per `SIZED` if present, otherwise `-1` | Does not require full traversal to count | Only checks characteristic; does not turn unknown size into known |
+| `Stream.count()` | Total elements of the **pipeline result** when terminal operation finishes | **Yes**, is a terminal operation | Implementation may use metadata to optimize, skipping callbacks that do not affect the result |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> data = Arrays.asList(1, 2, 3, 4, 5, 6);
@@ -375,204 +375,204 @@ long evenCount = data.stream()
         .count();                                 // 3
 ~~~
 
-Đây là đoạn minh họa; `data.size()` đếm **collection gốc**, còn `Stream.count()` đếm **các phần tử sau filter**. `estimateSize()` của Spliterator gốc không thể được dùng trực tiếp để suy ra số phần tử còn lại sau một predicate tùy ý.
+This is an illustrative snippet; `data.size()` counts the **original collection**, whereas `Stream.count()` counts **elements after filtering**. The source Spliterator's `estimateSize()` cannot be used directly to infer how many elements remain after an arbitrary predicate.
 
-### 7.1. Pipeline có thể làm thay đổi việc biết trước kích thước
+### 7.1. Pipelines can change whether size is known upfront
 
-Một số thao tác giữ số phần tử (như `map` với hàm trả đúng một giá trị cho mỗi đầu vào); một số khác làm thay đổi số lượng (như `filter`, `flatMap`, `distinct`).
+Some operations preserve element count (like `map` with a function returning one value per input); others alter the count (like `filter`, `flatMap`, `distinct`).
 
-- `map` không làm thay đổi số phần tử theo ngữ nghĩa, nhưng cần xem Spliterator thực tế của pipeline báo những đặc tính nào.
-- `filter` có thể loại bỏ bất kỳ số lượng phần tử nào; biết kích thước **nguồn trước filter** không đủ để biết kích thước kết quả.
-- `flatMap` có thể tạo 0, 1 hoặc nhiều phần tử cho mỗi đầu vào.
-- `distinct` có thể loại trùng, và độ giảm phụ thuộc dữ liệu.
-- `limit`/`skip` giới hạn hoặc bỏ qua phần tử theo pipeline; đừng suy ra mọi Spliterator trung gian đều `SIZED` chỉ vì đã có chặn số phần tử.
+- `map` does not change element count semantically, though you should check which characteristics the pipeline's actual Spliterator reports.
+- `filter` can discard any number of elements; knowing the **pre-filter source** size is not enough to know the output size.
+- `flatMap` can produce 0, 1, or many elements per input.
+- `distinct` can remove duplicates, and the reduction depends on the data.
+- `limit`/`skip` cap or skip elements along the pipeline; do not infer every intermediate Spliterator is `SIZED` merely because an element cap was applied.
 
-Khi cần hỏi kích thước của một Spliterator cụ thể, hãy kiểm tra characteristic **trên chính Spliterator đó**, không giả định mọi thao tác trong pipeline đều giữ nguyên các cờ của Spliterator gốc.
+When you need to query the size of a specific Spliterator, inspect characteristics **on that Spliterator itself**, without assuming every pipeline operation preserves all flags of the original Spliterator.
 
-### 7.2. Không xây logic bắt buộc dựa vào side effect của count()
+### 7.2. Do not build required logic on side effects of count()
 
-Một số pipeline có đủ thông tin kích thước chính xác để `count()` cho đáp án mà không cần duyệt và gọi toàn bộ `peek`/`map` không ảnh hưởng kết quả. Vì vậy:
+Some pipelines have sufficient exact size information for `count()` to return the answer without traversing and invoking `peek`/`map` operations that cannot affect the count. Therefore:
 
 ~~~java
-// Không thiết kế nghiệp vụ bắt buộc dựa vào println trong peek:
+// Do not design required business logic relying on println inside peek:
 long total = data.stream()
         .peek(System.out::println)
         .count();
 ~~~
 
-Đây là đoạn minh họa. Kết quả `total` phải đúng theo hợp đồng, nhưng không dùng số lần in để suy ra cách `count` đã tính hoặc thời điểm các stage thực thi.
+This is an illustrative snippet. `total` must be correct per contract, but never use print counts to infer how `count` was computed or when stages executed.
 
-## 8. Các điều kiện giới hạn độ tin cậy của estimateSize()
+## 8. Conditions limiting the reliability of estimateSize()
 
-### 8.1. Đã duyệt hoặc đã tách một phần
+### 8.1. Partially traversed or partially split
 
-`estimateSize()` mô tả phần còn lại, nhưng hợp đồng độ chính xác có điều kiện:
+`estimateSize()` describes the remainder, but the accuracy contract is conditional:
 
-- Có `SIZED` và chưa duyệt/tách: kích thước hữu hạn ban đầu chính xác khi không có can thiệp vào cấu trúc nguồn.
-- Có `SUBSIZED` và chưa duyệt một phần: thông tin size vẫn có bảo đảm cần thiết sau khi chia nguồn.
-- Chỉ có `SIZED` nhưng đã tách hoặc duyệt: cần đọc hợp đồng chi tiết của implementation; không suy ra luôn chính xác.
-- Không có `SIZED`: chỉ là ước lượng; có thể tình cờ đúng nhưng không được phụ thuộc.
+- With `SIZED` and before traversal/splitting: initial finite size is exact when no structural interference occurs.
+- With `SUBSIZED` and before partial traversal: size info retains the necessary guarantees after splitting.
+- With only `SIZED` after splitting or traversal: read the specific implementation's detailed contract; do not assume it is always exact.
+- Without `SIZED`: only an estimate; it may happen to be right, but must not be relied upon.
 
-Vì vậy, **đừng dựa vào việc gọi `getExactSizeIfKnown()` nhiều lần sau các hành động khác nhau mà không xét trạng thái và characteristic**.
+Therefore, **do not rely on calling `getExactSizeIfKnown()` repeatedly after various actions without considering state and characteristics**.
 
-### 8.2. Nguồn bị thay đổi
+### 8.2. Modified source
 
-Nếu một thread thay đổi cấu trúc `ArrayList` khi Spliterator đang duyệt mà không có cơ chế hỗ trợ tương ứng, mã có thể gặp lỗi hoặc kết quả không được bảo đảm. `estimateSize()` không phải phép khóa snapshot và `SIZED` cũng không tạo tính bất biến cho nguồn.
+If a thread structurally modifies an `ArrayList` while a Spliterator is traversing it without appropriate support, the code may fail or yield undefined results. `estimateSize()` is not a snapshot lock, and `SIZED` does not make the source immutable.
 
-Với nguồn concurrent có chính sách nhất quán riêng, kích thước có thể thay đổi theo thời gian. Javadoc lưu ý Spliterator ở **cấp nguồn cao nhất** không nên vừa báo `CONCURRENT` vừa báo `SIZED` vì kích thước hữu hạn có thể thay đổi khi duyệt.
+For concurrent sources with their own consistency policies, size may change over time. The Javadoc notes that a **top-level** Spliterator should not report both `CONCURRENT` and `SIZED` because a finite size may change during traversal.
 
-Khi cần kết quả chính xác theo một thời điểm, hãy chọn snapshot/đồng bộ hoặc thiết kế dữ liệu có hợp đồng nhất quán rõ ràng. Không dùng size metadata làm cơ chế đồng bộ.
+When point-in-time accuracy is required, choose a snapshot/synchronization or a data design with a clear consistency contract. Never use size metadata as a synchronization mechanism.
 
-### 8.3. Spliterator do người dùng tự cài đặt
+### 8.3. User-implemented Spliterators
 
-Nếu tự viết Spliterator, người triển khai phải:
+If writing your own Spliterator, the implementer must:
 
-1. Cho `estimateSize()` giá trị phù hợp với số phần tử còn lại, hoặc `Long.MAX_VALUE` khi không biết/vô hạn/quá đắt.
-2. Chỉ khai báo `SIZED` nếu có thể đáp ứng hợp đồng kích thước hữu hạn chính xác theo điều kiện Javadoc.
-3. Chỉ khai báo `SUBSIZED` nếu **mọi Spliterator con** đều giữ `SIZED` và `SUBSIZED`, và việc chia đáp ứng phương trình tổng size.
-4. Đảm bảo `trySplit()` không tạo phần tử trùng hoặc bỏ phần tử; với `ORDERED`, phần được trả về phải là prefix.
-5. Giữ các characteristic nhất quán theo hợp đồng; không tự gắn cờ chỉ để hy vọng tăng hiệu năng.
-6. Không coi Spliterator là object an toàn để nhiều thread cùng gọi `tryAdvance`/`trySplit` trên một instance.
+1. Return an `estimateSize()` value matching the remaining element count, or `Long.MAX_VALUE` when unknown/infinite/too expensive.
+2. Only declare `SIZED` if it can uphold the exact finite size contract per Javadoc conditions.
+3. Only declare `SUBSIZED` if **every child Spliterator** also retains `SIZED` and `SUBSIZED`, and splitting satisfies the sum-of-sizes equation.
+4. Ensure `trySplit()` neither duplicates nor drops elements; if `ORDERED`, the returned portion must be a prefix.
+5. Keep characteristics consistent per contract; never attach flags merely hoping to boost performance.
+6. Never treat a Spliterator as safe for multiple threads to concurrently invoke `tryAdvance`/`trySplit` on a single instance.
 
-Sai kích thước hoặc cờ `SIZED`/`SUBSIZED` có thể làm framework áp dụng tối ưu hóa dựa trên tiền đề sai. Hệ quả có thể là kết quả sai hoặc những lỗi khó tái hiện, đặc biệt khi dùng parallel stream.
+Wrong sizes or `SIZED`/`SUBSIZED` flags can cause the framework to apply optimizations on false premises. The consequence can be wrong results or hard-to-reproduce bugs, especially with parallel streams.
 
-## 9. Sai lầm thường gặp và cách sửa
+## 9. Common mistakes and fixes
 
-### Lỗi 1 — Coi estimateSize là size tuyệt đối
+### Mistake 1 — Treating estimateSize as an absolute size
 
-**Sai:** “`estimateSize() == 500`, vậy luôn có đúng 500 phần tử.”  
-**Đúng:** Chỉ xem là chính xác khi có `SIZED` và đáp ứng điều kiện hợp đồng. Với Spliterator không `SIZED`, số 500 vẫn chỉ là dự đoán.
+**Wrong:** “`estimateSize() == 500`, so there are always exactly 500 elements.”  
+**Right:** Only treat it as exact when `SIZED` is present and contract conditions are met. On a non-`SIZED` Spliterator, 500 is still just a guess.
 
-### Lỗi 2 — Coi -1 là rỗng
+### Mistake 2 — Treating -1 as empty
 
-**Sai:** Nếu `getExactSizeIfKnown() == -1` thì bỏ qua xử lý vì “không có dữ liệu”.  
-**Đúng:** `-1` là sentinel **không biết kích thước**. Vẫn có thể duyệt bình thường để xử lý dữ liệu.
+**Wrong:** If `getExactSizeIfKnown() == -1`, skip processing because “there is no data”.  
+**Right:** `-1` is the **size unknown** sentinel. You can still traverse normally to process data.
 
-### Lỗi 3 — Coi Long.MAX_VALUE là tổng số phần tử thật
+### Mistake 3 — Treating Long.MAX_VALUE as the true total element count
 
-**Sai:** Tạo mảng có kích thước bằng `estimateSize()` dù nó bằng `Long.MAX_VALUE`.  
-**Đúng:** Cần phân biệt sentinel với số lượng chính xác; thiết kế cấp phát tăng dần hoặc xử lý từng phần nếu không biết size.
+**Wrong:** Allocating an array of size `estimateSize()` even when it equals `Long.MAX_VALUE`.  
+**Right:** Distinguish the sentinel from an exact count; use growable allocation or incremental processing when size is unknown.
 
-### Lỗi 4 — Nghĩ SIZED luôn suy ra SUBSIZED
+### Mistake 4 — Thinking SIZED always implies SUBSIZED
 
-**Sai:** Cha báo `SIZED` nên mọi con của `trySplit` chắc chắn có size chính xác.  
-**Đúng:** Điều này chỉ được hứa khi có thêm `SUBSIZED`; chỉ `SIZED` không đủ.
+**Wrong:** The parent reports `SIZED`, so every child from `trySplit` must have an exact size.  
+**Right:** This is only promised when `SUBSIZED` is also present; `SIZED` alone is not enough.
 
-### Lỗi 5 — Nghĩ SUBSIZED yêu cầu chia đôi
+### Mistake 5 — Thinking SUBSIZED requires halving
 
-**Sai:** Nếu ban đầu có 10 phần tử thì con phải có 5 và cha còn 5.  
-**Đúng:** `SUBSIZED` cam kết tổng kích thước, không cam kết độ cân bằng; `trySplit` còn được phép trả `null`.
+**Wrong:** If there are initially 10 elements, the child must have 5 and the parent 5.  
+**Right:** `SUBSIZED` commits to the sum of sizes, not balance; `trySplit` is still allowed to return `null`.
 
-### Lỗi 6 — Hỏi size nguồn để suy ra số phần tử sau filter
+### Mistake 6 — Querying source size to infer post-filter element count
 
-**Sai:** Từ `source.spliterator().getExactSizeIfKnown() == 100` suy ra `stream.filter(p).count() == 100`.  
-**Đúng:** `filter` có thể loại bất kỳ số lượng phần tử nào, phải xét kết quả pipeline.
+**Wrong:** From `source.spliterator().getExactSizeIfKnown() == 100`, inferring `stream.filter(p).count() == 100`.  
+**Right:** `filter` can discard any number of elements; you must evaluate the pipeline result.
 
-### Lỗi 7 — Tái sử dụng Spliterator đã được Stream tiêu thụ
+### Mistake 7 — Reusing a Spliterator already consumed by a Stream
 
-**Sai:** Tạo Stream từ một Spliterator, chạy terminal rồi dùng tiếp chính Spliterator đó như thể nguồn chưa bị động đến.  
-**Đúng:** Mỗi phép tính cần Spliterator/Stream mới từ nguồn còn hợp lệ.
+**Wrong:** Creating a Stream from a Spliterator, running a terminal operation, and then reusing that same Spliterator as if the source were untouched.  
+**Right:** Each computation needs a fresh Spliterator/Stream from a valid source.
 
-### Lỗi 8 — Dùng giá trị getExactSizeIfKnown để ép kiểu int không kiểm tra
+### Mistake 8 — Blindly casting getExactSizeIfKnown to int without checking
 
-**Sai:** `new Object[(int) exact]` khi `exact == -1` hoặc lớn hơn `Integer.MAX_VALUE`.  
-**Đúng:** Chỉ dùng làm dung lượng khi chắc chắn số không âm, nằm trong giới hạn kiểu/memory và đáp ứng hợp đồng; nếu không thì cấp phát theo tăng trưởng hoặc chọn chiến lược khác.
+**Wrong:** `new Object[(int) exact]` when `exact == -1` or greater than `Integer.MAX_VALUE`.  
+**Right:** Only use it as capacity when guaranteed non-negative, within type/memory limits, and contract-compliant; otherwise grow dynamically or choose another strategy.
 
-### Lỗi 9 — Cho rằng size metadata chứng minh chạy song song sẽ nhanh
+### Mistake 9 — Assuming size metadata proves parallel execution will be fast
 
-**Sai:** Một nguồn có `SIZED`/`SUBSIZED` chắc chắn tăng tốc.  
-**Đúng:** Size giúp chia việc/dự trù, còn hiệu năng phụ thuộc chi phí xử lý từng phần tử, chiến lược split, kết hợp kết quả, overhead và tài nguyên máy.
+**Wrong:** A source with `SIZED`/`SUBSIZED` is guaranteed to speed up.  
+**Right:** Size helps work splitting/preallocation, while actual speed depends on per-element processing cost, split strategy, result merging, overhead, and machine resources.
 
-### Lỗi 10 — Chia hay duyệt cùng một Spliterator đồng thời
+### Mistake 10 — Splitting or traversing the same Spliterator concurrently
 
-**Sai:** Hai worker cùng thao tác trực tiếp trên một instance Spliterator không có bảo đảm.  
-**Đúng:** Tách rồi giao mỗi instance riêng cho một tác vụ; không coi hai phương thức size là phép đồng bộ.
+**Wrong:** Two workers operating directly on the same Spliterator instance without guarantees.  
+**Right:** Split and hand each separate instance to one task; never treat the two size methods as synchronization.
 
-## 10. Cách dùng đúng trong bài toán thực tế
+## 10. Proper usage in real-world scenarios
 
-### 10.1. Chỉ cần ước lượng để quyết định chia tiếp
+### 10.1. Only needing an estimate to decide whether to split further
 
-Một thuật toán song song có thể dùng `estimateSize()` để quyết định “phần này có đủ lớn để chia không?”. Với nguồn không `SIZED`, giá trị chỉ mang tính heuristic. Không dùng nó để quyết định phần tử nào được phép bỏ qua.
+A parallel algorithm can use `estimateSize()` to decide “is this chunk large enough to split?”. For non-`SIZED` sources, the value is only a heuristic. Do not use it to decide which elements may be skipped.
 
 ~~~java
-// Minh họa ý tưởng; không phải đầy đủ thuật toán fork/join.
+// Illustrates the idea; not a complete fork/join algorithm.
 if (spliterator.estimateSize() > threshold) {
     Spliterator<T> prefix = spliterator.trySplit();
     if (prefix != null) {
-        // Có thể xử lý prefix ở một tác vụ và phần còn lại ở tác vụ khác.
+        // Can process prefix in one task and the remainder in another.
     }
 }
 ~~~
 
-Ở đây `spliterator` là một Spliterator chưa duyệt, `threshold` là ngưỡng phù hợp, và `T` là type parameter sẵn có. Đoạn này chỉ mô tả **ý tưởng chia việc**, không tự quản lý thread hay xử lý kết quả.
+Here `spliterator` is an untraversed Spliterator, `threshold` is a suitable cutoff, and `T` is an existing type parameter. This snippet only describes **the work-splitting idea**; it does not manage threads or combine results.
 
-### 10.2. Cần tạo cấu trúc lưu trữ biết trước dung lượng
+### 10.2. Needing to preallocate a storage structure
 
-Có thể tham khảo `getExactSizeIfKnown()` để dự trù capacity **khi** biết chính xác kích thước, phù hợp giới hạn bộ nhớ và không bị nguồn thay đổi trái hợp đồng. Nếu nhận `-1` thì không được coi là exception hoặc là size hợp lệ; tiếp tục bằng container tăng trưởng hoặc thuật toán không cần preallocate.
+You can consult `getExactSizeIfKnown()` to preallocate capacity **when** exact size is known, within memory limits, and free from out-of-contract source mutation. If `-1` is returned, do not treat it as an exception or a valid size; proceed with a growable container or an algorithm that needs no preallocation.
 
-Lưu ý: kể cả size chính xác, **số lượng phần tử** không phải **dung lượng bộ nhớ tính bằng byte**. Mỗi object, entry hoặc collection có overhead riêng; việc cấp phát toàn bộ theo một size cực lớn có thể làm cạn heap.
+Note: even with an exact size, **element count** is not **memory size in bytes**. Each object, entry, or collection has its own overhead; allocating everything upfront for a huge size can exhaust the heap.
 
-### 10.3. Cần đếm dữ liệu sau một phép biến đổi
+### 10.3. Needing to count data after a transformation
 
-Nếu mục tiêu là “còn bao nhiêu người đạt chuẩn sau filter?”, hãy sử dụng `filter(...).count()` và để Stream thực hiện terminal operation theo hợp đồng. Không suy ra từ `estimateSize()` của nguồn.
+If the goal is “how many items qualify after filtering?”, use `filter(...).count()` and let the Stream execute the terminal operation per contract. Do not deduce it from the source's `estimateSize()`.
 
-### 10.4. Nguồn không biết trước kích thước
+### 10.4. Sources of unknown size
 
-Dùng `Spliterators.spliteratorUnknownSize` khi xuất phát từ Iterator không có metadata đáng tin. Không khai báo `SIZED`/`SUBSIZED` giả chỉ để truyền một con số ước lượng; factory này chủ động bỏ hai characteristic ấy vì kích thước không được bảo đảm.
+Use `Spliterators.spliteratorUnknownSize` when starting from an Iterator lacking reliable metadata. Do not fabricate `SIZED`/`SUBSIZED` just to supply a guessed number; this factory intentionally strips those two characteristics because size is not guaranteed.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Câu 1.** Một Spliterator không có `SIZED`, `estimateSize()` trả `12` và thực tế có đúng 12 phần tử. `getExactSizeIfKnown()` trả gì?
+**Question 1.** A Spliterator lacks `SIZED`, `estimateSize()` returns `12`, and there are actually 12 elements. What does `getExactSizeIfKnown()` return?
 
-**Đáp án:** `-1L`. Dù ước lượng tình cờ đúng, phương thức mặc định vẫn kiểm tra characteristic `SIZED`.
+**Answer:** `-1L`. Even though the estimate happens to match, the default method still checks the `SIZED` characteristic.
 
-**Câu 2.** Nguồn hữu hạn nhưng chưa biết có bao nhiêu phần tử, `estimateSize()` có thể trả `Long.MAX_VALUE` không? Điều đó có chứng minh nguồn vô hạn?
+**Question 2.** For a finite source whose element count is unknown, can `estimateSize()` return `Long.MAX_VALUE`? Does that prove the source is infinite?
 
-**Đáp án:** Có thể trả `Long.MAX_VALUE`; không chứng minh vô hạn, vì đây còn là sentinel cho **không biết hoặc quá tốn công để tính**.
+**Answer:** It can return `Long.MAX_VALUE`; it does not prove the source is infinite, because this is also the sentinel for **unknown or too costly to compute**.
 
-**Câu 3.** Với Spliterator mới từ mảng sáu phần tử, có `SIZED` và `SUBSIZED`, `getExactSizeIfKnown()` trả gì?
+**Question 3.** For a fresh Spliterator from a six-element array, with `SIZED` and `SUBSIZED`, what does `getExactSizeIfKnown()` return?
 
-**Đáp án:** `6L` trước khi duyệt/tách. Với mảng rỗng, kết quả là `0L` chứ không phải `-1L`.
+**Answer:** `6L` before traversal/splitting. For an empty array, the result is `0L`, not `-1L`.
 
-**Câu 4.** Sau một lần `trySplit` thành công trên Spliterator `SUBSIZED`, kích thước hai phần bắt buộc bằng nhau không? Tổng hai kích thước bằng gì?
+**Question 4.** After a successful `trySplit` on a `SUBSIZED` Spliterator, must the two parts' sizes be equal? What do the two sizes sum to?
 
-**Đáp án:** Không bắt buộc bằng nhau. Tổng hai giá trị `estimateSize()` sau split phải bằng `estimateSize()` trước split, theo hợp đồng `SUBSIZED`.
+**Answer:** They are not required to be equal. The sum of the two `estimateSize()` values after splitting must equal `estimateSize()` before splitting, per the `SUBSIZED` contract.
 
-**Câu 5.** Một Spliterator báo `SIZED` nhưng không báo `SUBSIZED`. Mọi Spliterator con chắc chắn `SIZED` không?
+**Question 5.** A Spliterator reports `SIZED` but not `SUBSIZED`. Are all child Spliterators guaranteed to be `SIZED`?
 
-**Đáp án:** Không. `SIZED` chỉ mô tả Spliterator hiện tại ở điều kiện được bảo đảm. Muốn mọi con có `SIZED` và `SUBSIZED` cần `SUBSIZED` ở cha.
+**Answer:** No. `SIZED` only describes the current Spliterator under guaranteed conditions. To guarantee every child has `SIZED` and `SUBSIZED`, `SUBSIZED` is needed on the parent.
 
-**Câu 6.** Nếu `getExactSizeIfKnown() == -1`, có thể gọi `StreamSupport.stream(spliterator, false).count()` để đếm chính xác một nguồn hữu hạn không?
+**Question 6.** If `getExactSizeIfKnown() == -1`, can you call `StreamSupport.stream(spliterator, false).count()` to count a finite source accurately?
 
-**Đáp án:** Có, nếu nguồn hữu hạn và có thể duyệt hợp lệ. Đây là terminal operation tiêu thụ Spliterator; chi phí có thể lớn, nên chỉ đếm khi thực sự cần.
+**Answer:** Yes, if the source is finite and validly traversable. This is a terminal operation that consumes the Spliterator; the cost can be high, so count only when genuinely needed.
 
-**Câu 7.** Tại sao không được lấy size nguồn để kết luận số lượng phần tử sau `filter`?
+**Question 7.** Why can't you use the source size to conclude the element count after `filter`?
 
-**Đáp án:** Vì `filter` có thể loại bỏ phần tử. Size trước filter không đủ để biết số phần tử thỏa predicate.
+**Answer:** Because `filter` can drop elements. Pre-filter size is not enough to know how many elements satisfy the predicate.
 
-**Câu 8.** Spliterator `SUBSIZED` có bắt buộc `trySplit()` luôn thành công trên tập dữ liệu lớn không?
+**Question 8.** Does a `SUBSIZED` Spliterator guarantee `trySplit()` always succeeds on a large dataset?
 
-**Đáp án:** Không. `SUBSIZED` cam kết kích thước của các phần **nếu** split thành công; không cam kết khả năng tách tại mọi thời điểm.
+**Answer:** No. `SUBSIZED` commits to the sizes of parts **if** splitting succeeds; it does not commit to splittability at all times.
 
-**Câu 9.** `getExactSizeIfKnown()` có an toàn làm số phần tử để cấp phát mảng `new Object[(int) size]` trong mọi trường hợp không?
+**Question 9.** Is `getExactSizeIfKnown()` always safe to use as the array length in `new Object[(int) size]`?
 
-**Đáp án:** Không. Giá trị có thể là `-1`, có thể vượt khả năng biểu diễn kiểu `int` hoặc vượt giới hạn bộ nhớ; chỉ dùng khi đáp ứng tất cả điều kiện.
+**Answer:** No. The value may be `-1`, may exceed `int` range, or may exceed memory limits; use it only when all conditions are satisfied.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- `estimateSize()` **ước lượng số phần tử còn lại**, có thể trả `Long.MAX_VALUE` cho nguồn vô hạn, không biết hoặc quá đắt để tính.
-- `getExactSizeIfKnown()` mặc định trả `estimateSize()` nếu có `SIZED`, nếu không **`-1L`**. Nó không tự duyệt để đếm.
-- `SIZED` đảm bảo kích thước hữu hạn ban đầu chính xác trong các điều kiện của Javadoc; **không mặc nhiên đảm bảo** mọi Spliterator con đều chính xác.
-- `SUBSIZED` bảo đảm mọi con sau `trySplit` cũng `SIZED + SUBSIZED` và tổng size hai phần sau split bằng size trước đó.
-- `trySplit()` không phải phép luôn chia đôi; `null` là kết quả hợp lệ.
-- Nguồn **không `SIZED` vẫn có thể duyệt và đếm bình thường**. Không được dùng `-1` như trạng thái “không có dữ liệu”.
-- Thông tin size hỗ trợ lập kế hoạch xử lý song song, nhưng **không bảo đảm hiệu năng** và không bảo vệ việc thay đổi nguồn không an toàn.
-- Các hợp đồng này có từ **Java 8**, vẫn là kiến thức quan trọng trong Java hiện hành.
+- `estimateSize()` **estimates the remaining element count**, and may return `Long.MAX_VALUE` for infinite, unknown, or too-expensive-to-compute sources.
+- `getExactSizeIfKnown()` by default returns `estimateSize()` if `SIZED` is present, otherwise **`-1L`**. It does not traverse to count.
+- `SIZED` guarantees an exact initial finite size under Javadoc conditions; it **does not automatically guarantee** every child Spliterator is exact.
+- `SUBSIZED` guarantees every child after `trySplit` is also `SIZED + SUBSIZED` and the post-split sizes sum to the pre-split size.
+- `trySplit()` does not always halve; `null` is a valid result.
+- Sources **without `SIZED` can still be traversed and counted normally**. Never treat `-1` as “no data”.
+- Size metadata helps plan parallel processing, but **does not guarantee performance** and does not protect against unsafe source modifications.
+- These contracts date from **Java 8** and remain essential knowledge in modern Java.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Oracle Java SE 8 — Spliterator](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterator.html)
-- [Oracle Java SE 25 — Spliterator: estimateSize, getExactSizeIfKnown, SIZED và SUBSIZED](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html)
+- [Oracle Java SE 25 — Spliterator: estimateSize, getExactSizeIfKnown, SIZED and SUBSIZED](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html)
 - [Oracle Java SE 25 — Spliterators: spliteratorUnknownSize](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterators.html)
-- [Oracle Java SE 25 — Stream: count, filter và các hợp đồng pipeline](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 25 — Stream: count, filter and pipeline contracts](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 25 — StreamSupport](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/StreamSupport.html)

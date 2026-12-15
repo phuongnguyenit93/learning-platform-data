@@ -1,138 +1,138 @@
-# Ánh xạ NVM: `force` và việc đẩy dữ liệu tới bộ nhớ lưu giữ (Java 14+)
+# NVM Mapping: `force` and Pushing Data to Persistent Storage (Java 14+)
 
-## 1. Vấn đề cần giải quyết: đã ghi vào vùng nhớ ánh xạ thì dữ liệu đã bền chưa?
+## 1. The problem to solve: once written to mapped memory, is data durable?
 
-Khi dùng `FileChannel.map(...)`, Java đưa một vùng của tệp vào không gian địa chỉ bộ nhớ và trả về `MappedByteBuffer`. Chương trình có thể sửa các byte bằng `put(...)` như đang thao tác trên bộ nhớ. Nhưng **việc thay đổi byte trong buffer và việc bảo đảm thay đổi đã đến thiết bị lưu giữ là hai bước khác nhau**.
+When using `FileChannel.map(...)`, Java brings a region of a file into the memory address space and returns a `MappedByteBuffer`. The program can modify bytes via `put(...)` as if manipulating memory. However, **modifying bytes in the buffer and ensuring changes reach the storage device are two distinct steps**.
 
-Ví dụ:
+For example:
 
 ```java
-// Snippet nằm trong method có MappedByteBuffer mapped được ánh xạ READ_WRITE.
-mapped.putInt(4, 2026);   // Sửa dữ liệu qua bộ nhớ ánh xạ.
-mapped.force(4, 4);       // Yêu cầu đẩy vùng byte tương ứng tới storage.
+// Snippet inside a method with a MappedByteBuffer mapped as READ_WRITE.
+mapped.putInt(4, 2026);   // Modify data through mapped memory.
+mapped.force(4, 4);       // Request pushing the corresponding byte range to storage.
 ```
 
-Nếu bỏ thao tác `force`, thay đổi trong mapping `READ_WRITE` có thể được hệ điều hành đẩy xuống tệp **về sau**, nhưng chương trình không có một điểm xác nhận rõ ràng rằng vùng đã sửa được đẩy tới storage. Điều đó đặc biệt quan trọng với:
+If `force` is omitted, changes in a `READ_WRITE` mapping may be flushed to the file by the OS **later**, yet the program has no explicit confirmation point that modified regions were pushed to storage. This is especially important for:
 
-- Tệp chứa trạng thái phục hồi sau sự cố.
-- Bản ghi metadata, checkpoint hoặc chỉ số trên storage.
-- Vùng tệp đặt trên thiết bị hỗ trợ **non-volatile memory (NVM)** / persistent memory và **direct access (DAX)**.
-- Chương trình có yêu cầu thời điểm **độ bền dữ liệu (durability)** rõ ràng.
+- Files holding crash-recovery state.
+- Metadata records, checkpoints, or indices on storage.
+- File regions placed on devices supporting **non-volatile memory (NVM)** / persistent memory and **direct access (DAX)**.
+- Programs with explicit **data durability** checkpoints.
 
-**Chủ đề bài:** hiểu `MappedByteBuffer.force()` và `force(int index, int length)`, cơ chế với mapping thông thường và mapping NVM đặc biệt, giới hạn cam kết của Java API, cách dùng đúng và cách kiểm thử mà không đánh đồng “đọc lại được” với “chống mất điện đã được chứng minh”.
+**Lesson topic:** understanding `MappedByteBuffer.force()` and `force(int index, int length)`, how they behave on regular mappings and specialized NVM mappings, limits of the Java API guarantees, proper usage, and how to test without equating "can read it back" with "power-loss survival proven."
 
-### Kiến thức còn hiện hành
+### Currently applicable knowledge
 
-`MappedByteBuffer` là API Java NIO được hỗ trợ lâu dài. Overload **`force(int, int)` có từ Java 13**; **Java 14 bổ sung mapping đồng bộ dành cho NVM** theo JEP 352, thông qua `jdk.nio.mapmode.ExtendedMapMode.READ_WRITE_SYNC` và `READ_ONLY_SYNC`. Các API đó vẫn tồn tại trong JDK hiện đại, nhưng **mapping SYNC là mở rộng đặc thù JDK và phụ thuộc thiết bị/hệ điều hành**. Ví dụ chính dùng **Java 17+** trên file thông thường để mọi môi trường có NIO mapping đều có cơ hội thực hành; phần NVM/DAX được tách riêng và kiểm thử khả năng hỗ trợ.
+`MappedByteBuffer` is a long-supported Java NIO API. The **`force(int, int)` overload has existed since Java 13**; **Java 14 added synchronous mapping for NVM** via JEP 352, through `jdk.nio.mapmode.ExtendedMapMode.READ_WRITE_SYNC` and `READ_ONLY_SYNC`. Those APIs still exist in modern JDKs, though **SYNC mapping is a JDK-specific extension dependent on device/OS support**. The main example uses **Java 17+** on regular files so every environment with NIO mapping can practice; NVM/DAX is separated and probed for support.
 
-## 2. Hiểu các tầng lưu trữ trước khi gọi `force`
+## 2. Understanding storage layers before calling `force`
 
-Có thể hình dung đường đi của dữ liệu:
+You can picture the data path as follows:
 
 ```text
 Java app: mapped.put(...)
            |
            v
-Địa chỉ bộ nhớ ánh xạ (mapped region)
+Mapped memory addresses (mapped region)
            |
-           +-- READ_WRITE thông thường
+           +-- Regular READ_WRITE
            |       |
            |       v
-           |   page cache / cơ chế mmap của OS
+           |   OS page cache / mmap mechanism
            |       |
            |     force()
            |       |
            |       v
-           |   storage device chứa file
+           |   storage device holding the file
            |
-           +-- READ_WRITE_SYNC nếu hệ thống hỗ trợ NVM/DAX
+           +-- READ_WRITE_SYNC if system supports NVM/DAX
                    |
                    v
-               ánh xạ trực tiếp tới non-volatile memory
+               direct mapping to non-volatile memory
                    |
                  force()
                    |
                    v
-              cache-line writeback theo JDK/OS
+              cache-line writeback per JDK/OS
                    |
                    v
-              miền lưu giữ bền vững tương ứng
+              corresponding persistent domain
 ```
 
-Sơ đồ là mô hình giải thích, **không phải cam kết rằng mọi OS/JVM đều có đúng một pipeline vật lý**. Thiết bị có thể có cache, controller, chính sách bảo đảm ghi và đường đi riêng. Quan trọng nhất là **hợp đồng `force` được quy định trong Javadoc**, không phải khả năng suy luận từ một thao tác đọc.
+This diagram is an explanatory model, **not a guarantee that every OS/JVM shares the exact same physical pipeline**. Devices may have caches, controllers, write-guarantee policies, and custom paths. What matters most is **the `force` contract defined in the Javadoc**, not inferences drawn from a read operation.
 
-### RAM, cache và NVM khác nhau thế nào?
+### How do RAM, caches, and NVM differ?
 
-- **RAM thông thường** là bộ nhớ làm việc volatile: nội dung có thể mất khi mất điện.
-- **File-backed mapped memory** là cửa sổ địa chỉ vào nội dung tệp; việc `put` sửa các byte không đồng nghĩa mọi byte đã tới thiết bị lưu giữ bền.
-- **NVM/persistent memory** là loại lưu trữ có khả năng giữ dữ liệu khi tắt nguồn theo đặc tính phần cứng; để ánh xạ trực tiếp thường cần phần cứng, filesystem và cấu hình **DAX** thích hợp.
-- **CPU cache** có thể chứa những thay đổi chưa được đẩy vào miền persistence; vì vậy mapping SYNC sử dụng cơ chế writeback phù hợp khi gọi `force`.
+- **Regular RAM** is volatile working memory: contents can be lost upon power loss.
+- **File-backed mapped memory** is an address window into file contents; calling `put` to modify bytes does not mean all bytes have reached persistent storage.
+- **NVM/persistent memory** is storage capable of retaining data when powered off due to hardware properties; direct mapping typically requires suitable hardware, filesystem, and **DAX** configuration.
+- **CPU caches** may hold modifications not yet pushed to the persistence domain; therefore SYNC mappings use an appropriate writeback mechanism when `force` is called.
 
-Đừng đồng nhất **NVM** với “file trên SSD”. Một tệp trên SSD thông thường vẫn có thể dùng `READ_WRITE` và gọi `force`, nhưng **không tự biến thành `READ_WRITE_SYNC`/DAX**. Ngược lại, một vùng RAM ảo được ánh xạ từ tệp cũng không tự có tính bền của persistent memory.
+Do not equate **NVM** with "a file on an SSD." A file on a regular SSD can still use `READ_WRITE` and call `force`, yet **it does not automatically become `READ_WRITE_SYNC`/DAX**. Conversely, a virtual RAM region mapped from a file does not automatically gain persistent-memory durability.
 
-## 3. Các chế độ `FileChannel.MapMode` và tác dụng của `force`
+## 3. `FileChannel.MapMode` options and the effect of `force`
 
-`FileChannel.map(MapMode mode, long position, long size)` ánh xạ một vùng tệp. Cần đọc đúng mode:
+`FileChannel.map(MapMode mode, long position, long size)` maps a file region. Understand the right mode:
 
-| Chế độ | Ý nghĩa | `force` có tác dụng gì? |
+| Mode | Meaning | What does `force` do? |
 | --- | --- | --- |
-| `FileChannel.MapMode.READ_WRITE` | Mapping đọc/ghi chung; thay đổi có thể lan tới file | **Có**: yêu cầu đưa thay đổi buffer tới storage theo hợp đồng Javadoc |
-| `FileChannel.MapMode.READ_ONLY` | Mapping chỉ đọc | **Không có tác dụng hữu ích** vì không thể thay đổi nội dung qua buffer |
-| `FileChannel.MapMode.PRIVATE` | Mapping copy-on-write riêng | **Không có tác dụng ghi sửa đổi private trở lại tệp** |
-| `ExtendedMapMode.READ_WRITE_SYNC` | Mapping đọc/ghi NVM đồng bộ khi OS/JDK hỗ trợ | Trên implementation hỗ trợ, `force` dùng **cache-line writeback** thay cho flush qua thiết bị file |
-| `ExtendedMapMode.READ_ONLY_SYNC` | Mapping NVM chỉ đọc, đồng bộ khi OS/JDK hỗ trợ | Không có thao tác sửa nội dung từ buffer để đẩy về storage |
+| `FileChannel.MapMode.READ_WRITE` | General read/write mapping; changes can propagate to the file | **Yes**: requests pushing buffer changes to storage per the Javadoc contract |
+| `FileChannel.MapMode.READ_ONLY` | Read-only mapping | **No useful effect** because contents cannot be modified through the buffer |
+| `FileChannel.MapMode.PRIVATE` | Private copy-on-write mapping | **Does not write private modifications back to the file** |
+| `ExtendedMapMode.READ_WRITE_SYNC` | Synchronous NVM read/write mapping when OS/JDK support it | On supporting implementations, `force` uses **cache-line writeback** instead of flushing through a file device |
+| `ExtendedMapMode.READ_ONLY_SYNC` | Read-only NVM mapping, synchronous when OS/JDK support it | No buffer modifications exist to push to storage |
 
-### Vì sao `PRIVATE` không phù hợp cho durability của tệp?
+### Why is `PRIVATE` unsuitable for file durability?
 
-`PRIVATE` thực hiện **copy-on-write**: chương trình có thể thấy dữ liệu sửa trong vùng riêng nhưng các thay đổi đó **không được đưa về file gốc**. Gọi `force` không biến một mapping private thành bản ghi vĩnh viễn.
+`PRIVATE` performs **copy-on-write**: the program sees modified data in its private view, yet those changes are **not written back to the original file**. Calling `force` does not turn a private mapping into a permanent write.
 
-Nếu yêu cầu là lưu thay đổi xuống tệp, chọn **`READ_WRITE`**, mở `FileChannel` với quyền đọc/ghi, và gọi `force` đúng phạm vi. Đừng test `PRIVATE` bằng cách đọc lại nội dung *trong chính buffer private* rồi kết luận file đã thay đổi.
+If the goal is to persist changes to the file, choose **`READ_WRITE`**, open `FileChannel` with read/write permissions, and call `force` over the appropriate range. Never test `PRIVATE` by reading contents back *from that same private buffer* and concluding the file changed.
 
-### Mapping NVM là tùy chọn của nền tảng
+### NVM mapping is platform-optional
 
-`jdk.nio.mapmode.ExtendedMapMode` thuộc **module `jdk.nio.mapmode`**, không phải một phần của ba hằng `FileChannel.MapMode` chuẩn. Cả `READ_ONLY_SYNC` lẫn `READ_WRITE_SYNC` có `Since: 14` trong API Java 25.
+`jdk.nio.mapmode.ExtendedMapMode` belongs to **module `jdk.nio.mapmode`**, not the three standard `FileChannel.MapMode` constants. Both `READ_ONLY_SYNC` and `READ_WRITE_SYNC` carry `Since: 14` in the Java 25 API.
 
-Nếu nền tảng **không hỗ trợ** mode đồng bộ, `FileChannel.map(...)` có thể ném **`UnsupportedOperationException`**. Theo ghi chú implementation Oracle, Linux dùng các flag mmap `MAP_SYNC` và `MAP_SHARED_VALIDATE` khi chọn mode SYNC. Hỗ trợ thực tế còn phụ thuộc filesystem và việc tệp thực sự được backing bởi persistent memory/DAX.
+If the platform **does not support** the synchronous mode, `FileChannel.map(...)` may throw **`UnsupportedOperationException`**. According to Oracle's implementation notes, Linux uses mmap flags `MAP_SYNC` and `MAP_SHARED_VALIDATE` when selecting SYNC modes. Actual support also depends on the filesystem and whether the file is genuinely backed by persistent memory/DAX.
 
-**Không viết `READ_WRITE_SYNC` rồi kỳ vọng tự động được hỗ trợ trên Windows, mọi SSD hoặc mọi Linux filesystem.** Nếu yêu cầu nghiệp vụ bắt buộc có NVM flush, chương trình phải **kiểm tra khả năng hỗ trợ và fail fast khi không đáp ứng** thay vì âm thầm dùng mode khác.
+**Do not write `READ_WRITE_SYNC` expecting automatic support on Windows, every SSD, or every Linux filesystem.** If business requirements mandate NVM flushing, the program must **probe support and fail fast when unmet** rather than silently switching to another mode.
 
-## 4. Hai overload của `MappedByteBuffer.force`
+## 4. Two overloads of `MappedByteBuffer.force`
 
 ```java
 MappedByteBuffer force()
 MappedByteBuffer force(int index, int length)
 ```
 
-Đây là chữ ký phương thức rút gọn. Chúng thuộc `java.nio.MappedByteBuffer` và đều trả lại chính `MappedByteBuffer` để có thể tiếp tục thao tác.
+These are concise method signatures. They belong to `java.nio.MappedByteBuffer` and both return `MappedByteBuffer` itself for chaining.
 
-### 4.1. `force()`: toàn vùng mapping
+### 4.1. `force()`: entire mapped region
 
-`mapped.force()` có tác dụng tương đương:
+`mapped.force()` has the same effect as:
 
 ```java
 mapped.force(0, mapped.capacity());
 ```
 
-Nó dùng **toàn bộ `capacity()`**, không chỉ khoảng từ `position()` tới `limit()`. Do đó:
+It operates on the **entire `capacity()`**, not merely the range from `position()` to `limit()`. Thus:
 
 ```java
-// Snippet: giả sử mapped có capacity 16.
+// Snippet: assume mapped has capacity 16.
 mapped.position(12);
 mapped.limit(15);
-mapped.force();        // Không chỉ flush 3 byte [12, 15).
+mapped.force();        // Does not flush only the 3 bytes [12, 15).
 ```
 
-Nếu chỉ muốn tác động tới vùng đã sửa, chọn overload có `index` và `length` phù hợp, đồng thời nhớ rằng OS có thể flush rộng hơn vùng yêu cầu.
+If you only want to affect the modified range, choose the overload taking `index` and `length`, while remembering that the OS may flush beyond the requested range.
 
-### 4.2. `force(index, length)`: chọn vùng theo byte offset trong buffer
+### 4.2. `force(index, length)`: selecting a range by byte offset in the buffer
 
 ```java
 mapped.force(4, 4);
 ```
 
-Nghĩa là yêu cầu đẩy những thay đổi của **vùng byte từ index 4 tới trước index 8** trong buffer. `index` là **offset tương đối với buffer**, không phải số byte tuyệt đối từ đầu file nếu mapping được tạo ở offset khác 0.
+This means requesting to push changes of the **byte region from index 4 up to (before) index 8** in the buffer. `index` is an **offset relative to the buffer**, not the absolute byte offset from the start of the file if the mapping started at a non-zero offset.
 
-Giả sử:
+Suppose:
 
 ```java
 MappedByteBuffer mapped = channel.map(
@@ -141,58 +141,58 @@ mapped.putInt(20, 123);
 mapped.force(20, Integer.BYTES);
 ```
 
-Đây là snippet nằm trong method có `FileChannel channel` đã mở đọc/ghi, và một file có vùng dữ liệu tương ứng. Nó yêu cầu flush vùng tương ứng **file offset 4096 + 20 = 4116**, không phải file offset 20.
+This is a snippet inside a method with a read/write `FileChannel channel` and a file containing the corresponding region. It requests flushing the region corresponding to **file offset 4096 + 20 = 4116**, not file offset 20.
 
-**Chú ý:** Một vùng `force(index,length)` có thể khiến hệ điều hành ghi **cả byte bên ngoài vùng yêu cầu** nếu granularity của page/block/cache bắt buộc. Đây là điều được Javadoc cho phép, không phải lỗi.
+**Note:** A `force(index,length)` range may cause the OS to write **bytes outside the requested range** if page/block/cache granularity requires it. This is permitted by the Javadoc, not a bug.
 
-### 4.3. Điều kiện biên và exception
+### 4.3. Bounds and exceptions
 
-Với buffer có capacity dương, Javadoc quy định:
+For a buffer with positive capacity, the Javadoc specifies:
 
 - `index >= 0`;
 - `index < capacity()`;
 - `length >= 0`;
 - `length <= capacity() - index`.
 
-Nếu vi phạm, `force(index,length)` ném **`IndexOutOfBoundsException`**. Ví dụ capacity = 16, `force(14, 3)` không hợp lệ vì vùng vượt qua byte cuối. Dùng `index=0, length=0` với capacity dương thì hợp lệ nhưng không có byte nào cần flush; không nên lợi dụng length 0 làm cơ chế xác nhận durability.
+If violated, `force(index,length)` throws **`IndexOutOfBoundsException`**. For example, with capacity = 16, `force(14, 3)` is invalid because the range runs past the last byte. Using `index=0, length=0` with positive capacity is valid yet flushes zero bytes; do not abuse length 0 as a durability verification mechanism.
 
-Khi ghi dữ liệu xuống thiết bị gặp lỗi, `MappedByteBuffer.force` có thể ném **`UncheckedIOException`** — khác với `FileChannel.force(boolean)` có checked `IOException`.
+When writing data to the device fails, `MappedByteBuffer.force` may throw **`UncheckedIOException`** — unlike `FileChannel.force(boolean)`, which declares checked `IOException`.
 
-### 4.4. `position()` và `limit()` không phải vùng cần flush
+### 4.4. `position()` and `limit()` are not the flush range
 
-`force` không phải phép đọc/ghi tuần tự `get/put`, không phụ thuộc current cursor. Đừng nhầm `flip()`, `clear()` hoặc `rewind()` với việc flush; các phương thức đó chỉ điều chỉnh trạng thái buffer, không bảo đảm ghi dữ liệu xuống thiết bị.
+`force` is not a sequential `get/put` read/write and does not depend on the current cursor. Do not confuse `flip()`, `clear()`, or `rewind()` with flushing; those methods only adjust buffer state and do not guarantee writing data to the device.
 
-Khi test, có thể lưu `position/limit` trước và sau `force` để xác nhận chúng vẫn đúng, nhưng điểm mấu chốt vẫn là **đưa dữ liệu qua API persistence**, không phải thay đổi cursor.
+In tests, you can record `position/limit` before and after `force` to verify they remain intact, though the main point remains **pushing data through the persistence API**, not moving cursors.
 
-## 5. Hợp đồng durability của `force`: bảo đảm tới đâu?
+## 5. The durability contract of `force`: how far does the guarantee go?
 
-Theo Javadoc Java 25:
+According to the Java 25 Javadoc:
 
-- Với mapping `READ_WRITE` trên **tệp nằm trên thiết bị lưu trữ cục bộ**, khi `force` trả về bình thường, những thay đổi được thực hiện đối với **phạm vi được force** kể từ khi tạo buffer hoặc lần force tương ứng trước đó **được bảo đảm ghi tới thiết bị lưu trữ đó**.
-- Với **tệp không nằm trên thiết bị cục bộ** (ví dụ một số network filesystem), API **không đưa ra bảo đảm tương đương**.
-- Với `READ_ONLY` và `PRIVATE`, force **không có tác dụng đẩy dữ liệu sửa đổi của buffer về tệp**.
-- Với mapping mode mở rộng như `READ_WRITE_SYNC`, hành vi phụ thuộc implementation; Oracle ghi rõ cache-line writeback dành cho vùng NVM/DAX khi hỗ trợ.
-- Với `force(int index,int length)`, hệ thống **có thể ghi thêm byte ngoài vùng yêu cầu**, nhưng chỉ những byte trong vùng chỉ định là phạm vi mà ứng dụng dựa vào để đòi bảo đảm.
+- For a `READ_WRITE` mapping on a **file residing on a local storage device**, when `force` returns normally, changes made to the **forced range** since buffer creation or the previous corresponding force **are guaranteed to be written to that storage device**.
+- For a **file not residing on a local device** (e.g., some network filesystems), the API **makes no equivalent guarantee**.
+- For `READ_ONLY` and `PRIVATE`, `force` **has no effect in pushing modified buffer data to the file**.
+- For extended mapping modes such as `READ_WRITE_SYNC`, behavior is implementation-dependent; Oracle notes cache-line writeback for NVM/DAX regions when supported.
+- For `force(int index,int length)`, the system **may write additional bytes outside the requested range**, yet only bytes within the specified range are what the application can rely on for the guarantee.
 
-### Không được suy ra điều gì từ bảo đảm này?
+### What must not be inferred from this guarantee?
 
-**`force` không phải transaction hay cơ chế atomic commit.** Nó không tự:
+**`force` is neither a transaction nor an atomic commit mechanism.** On its own, it does not:
 
-- Bảo đảm nhiều field được cập nhật nguyên tử cùng nhau.
-- Tạo thứ tự commit nghiệp vụ cho các thread writer không đồng bộ.
-- Thực hiện checksum, versioning, journal hoặc phục hồi sau hỏng dở.
-- Bảo đảm một thao tác rename, tạo file hoặc ghi metadata thư mục đã có durability giống dữ liệu mapped.
-- Bảo vệ khỏi mất dữ liệu do thiết bị hỏng, lỗi firmware, lỗi filesystem, bộ điều khiển không thực hiện đúng hợp đồng hoặc phá hủy vật lý.
-- Bảo đảm byte trên **network filesystem** đã nằm an toàn ở thiết bị cuối.
-- Ngăn chương trình khác sửa/truncate file đã map hoặc chặn race giữa các thread.
+- Guarantee multiple fields are updated atomically together.
+- Establish business commit ordering across unsynchronized writer threads.
+- Perform checksums, versioning, journaling, or partial-corruption recovery.
+- Guarantee that a rename, file creation, or directory metadata update has the same durability as mapped data.
+- Protect against data loss from hardware failure, firmware bugs, filesystem bugs, misbehaving controllers, or physical destruction.
+- Guarantee bytes on a **network filesystem** are safely on the final device.
+- Prevent another program from modifying/truncating the mapped file or prevent races among threads.
 
-**Khuyến nghị:** Dùng `force` làm **một phần của chiến lược durability**, rồi thiết kế định dạng dữ liệu có version/checksum, commit marker hoặc journal nếu yêu cầu tự phục hồi sau crash. Không dùng một lần force như bằng chứng transaction gồm nhiều cập nhật đã hoàn tất nguyên tử.
+**Recommendation:** Use `force` as **one part of a durability strategy**, and design data formats with versions/checksums, commit markers, or journals when self-recovery after crashes is required. Do not treat a single `force` as proof that a multi-update transaction completed atomically.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: `force` trên file cục bộ
+## 6. Complete Java 17+ program: `force` on a local file
 
-Ví dụ sau dùng **file bình thường** trên thiết bị filesystem hiện có, không yêu cầu DAX/NVM đặc thù. Nó kiểm tra cơ chế `MappedByteBuffer.force` và cách chọn vùng bằng tham số.
+The following example uses a **regular file** on an existing filesystem, requiring no special DAX/NVM. It verifies `MappedByteBuffer.force` behavior and range selection via arguments.
 
-Tạo tệp **`MappedForceDemo.java`**:
+Create file **`MappedForceDemo.java`**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -217,7 +217,7 @@ public class MappedForceDemo {
                     StandardOpenOption.READ,
                     StandardOpenOption.WRITE)) {
 
-                // Tạo file 16 byte trước khi ánh xạ.
+                // Create a 16-byte file before mapping.
                 ByteBuffer initial = ByteBuffer.allocate(16);
                 while (initial.hasRemaining()) {
                     channel.write(initial);
@@ -226,7 +226,7 @@ public class MappedForceDemo {
                 MappedByteBuffer mapped = channel.map(
                         FileChannel.MapMode.READ_WRITE, 0, 16);
 
-                // Các absolute put không thay đổi position.
+                // Absolute puts do not alter position.
                 mapped.put(0, (byte) 'N');
                 mapped.put(1, (byte) 'V');
                 mapped.put(2, (byte) 'M');
@@ -234,13 +234,13 @@ public class MappedForceDemo {
                 mapped.putInt(4, 2026);
                 mapped.put(8, (byte) 'A');
 
-                // Cố ý thay position và limit trước force.
+                // Intentionally change position and limit before force.
                 mapped.position(12);
                 mapped.limit(15);
                 savedPosition = mapped.position();
                 savedLimit = mapped.limit();
 
-                // Force vùng [0, 8) và kiểm tra buffer trả về.
+                // Force range [0, 8) and verify returned buffer.
                 sameBuffer = mapped.force(0, 8) == mapped;
 
                 if (mapped.position() != savedPosition ||
@@ -249,10 +249,10 @@ public class MappedForceDemo {
                             "force changed position/limit");
                 }
 
-                // Force toàn bộ mapping, gồm marker ở index 8.
+                // Force entire mapping, including marker at index 8.
                 mapped.force();
 
-                // capacity 16, nhưng [14, 17) là vùng sai.
+                // capacity is 16, so [14, 17) is out of bounds.
                 try {
                     mapped.force(14, 3);
                 } catch (IndexOutOfBoundsException expected) {
@@ -260,7 +260,7 @@ public class MappedForceDemo {
                 }
             }
 
-            // Đọc lại tệp để kiểm tra dữ liệu được nhìn thấy.
+            // Re-read the file to inspect visible data.
             byte[] data = Files.readAllBytes(file);
             String label = new String(
                     data, 0, 4, StandardCharsets.US_ASCII);
@@ -287,14 +287,14 @@ public class MappedForceDemo {
 }
 ```
 
-**Biên dịch và chạy** bằng JDK 17+:
+**Compile and run** with JDK 17+:
 
 ```bash
 javac --release 17 -encoding UTF-8 MappedForceDemo.java
 java MappedForceDemo
 ```
 
-**Standard output của lần chạy đã kiểm thử:**
+**Standard output from verified run:**
 
 ```text
 fileBytes=16
@@ -306,33 +306,33 @@ positionUnchanged=true
 boundsChecked=true
 ```
 
-### Giải thích từng kết quả
+### Explaining each output line
 
-- `fileBytes=16`: chương trình đã chuẩn bị file đủ 16 byte, không dựa vào việc map vào cuối file chưa có dữ liệu.
-- `label=NVM!`: bốn byte đầu được viết bằng các `put(index,byte)` tuyệt đối.
-- `version=2026`: `putInt(4, 2026)` viết bốn byte tại chỉ số 4..7. `ByteBuffer` mặc định có byte order BIG_ENDIAN, và `ByteBuffer.wrap(...).getInt(4)` đọc cùng định dạng.
-- `marker=A`: byte tại index 8 cũng được ghi, rồi `force()` toàn bộ mapping.
-- `sameBuffer=true`: `force(0,8)` trả lại chính buffer, không tạo bản sao khác.
-- `positionUnchanged=true`: ví dụ kiểm tra `force` không thay đổi cursor/limit đang sử dụng.
-- `boundsChecked=true`: vùng `force(14,3)` vượt capacity 16 và ném `IndexOutOfBoundsException` như kỳ vọng.
+- `fileBytes=16`: the program prepared a full 16-byte file instead of relying on mapping past an unallocated file end.
+- `label=NVM!`: first four bytes written via absolute `put(index,byte)` calls.
+- `version=2026`: `putInt(4, 2026)` writes four bytes at indices 4..7. `ByteBuffer` defaults to BIG_ENDIAN, and `ByteBuffer.wrap(...).getInt(4)` reads the same format.
+- `marker=A`: byte at index 8 was also written, followed by `force()` on the whole mapping.
+- `sameBuffer=true`: `force(0,8)` returns the buffer itself without creating a new copy.
+- `positionUnchanged=true`: verifies `force` does not mutate the active cursor/limit.
+- `boundsChecked=true`: range `force(14,3)` exceeds capacity 16 and throws `IndexOutOfBoundsException` as expected.
 
-**Điều ví dụ này CHƯA chứng minh:** Việc đọc lại thành công **không phải phép thử mất điện hoặc crash**. Sau khi ghi, hệ điều hành có thể cung cấp dữ liệu từ cache hoặc mapping đã được flush. Bài thử chứng minh **cách gọi API, điều kiện biên và trạng thái file quan sát được**. Bảo đảm durability cần được hiểu qua **hợp đồng Javadoc** và khả năng của thiết bị/filesystem, không phải bằng giả lập “đọc lại được”.
+**What this example does NOT prove:** Successful read-back **is not a power-loss or crash test**. After writing, the OS may serve data from cache or an already-flushed mapping. The test demonstrates **API invocation, boundary checks, and observable file state**. Durability guarantees must be understood through the **Javadoc contract** and device/filesystem capabilities, not simulated by "it reads back."
 
-### Vì sao dùng `try-with-resources`?
+### Why use `try-with-resources`?
 
-`FileChannel` được đóng tự động. `MappedByteBuffer` là một mapped buffer có vòng đời mapping **không phụ thuộc việc đóng channel**; mapping thường còn hợp lệ đến khi buffer được GC, theo hợp đồng `FileChannel.map`. Vì vậy **đóng channel không thay thế một lần `mapped.force()`** và cũng không phải phép unmap xác định ngay lập tức.
+`FileChannel` closes automatically. `MappedByteBuffer` is a mapped buffer whose mapping lifetime **does not depend on closing the channel**; the mapping generally remains valid until the buffer is GC'd, per `FileChannel.map` contract. Therefore **closing the channel does not replace `mapped.force()`** and is not an immediate deterministic unmap.
 
-Tệp tạm được xóa trong `finally`; trên nền tảng có chính sách khóa mapping (đặc biệt Windows), việc xóa file vẫn đang mapped có thể bị ảnh hưởng bởi vòng đời native mapping/GC. Vì vậy, ứng dụng thật nên quản lý vòng đời và chính sách xóa/truncate rất cẩn thận; không dựa vào `System.gc()` như một cơ chế unmap/durability bảo đảm.
+The temp file is deleted in `finally`; on platforms with strict mapping-lock policies (notably Windows), deleting a file still mapped may be affected by native mapping/GC lifetime. Real applications should manage lifecycle and deletion/truncation policies very carefully; do not rely on `System.gc()` as a guaranteed unmap or durability mechanism.
 
-## 7. Mapping NVM thật: `ExtendedMapMode.READ_WRITE_SYNC`
+## 7. Real NVM mapping: `ExtendedMapMode.READ_WRITE_SYNC`
 
-Tính năng NVM nổi bật của Java 14 là **map mode mở rộng**:
+Java 14's headline NVM feature is the **extended map mode**:
 
 ```java
 import jdk.nio.mapmode.ExtendedMapMode;
 
-// Snippet: giả sử đã có FileChannel channel đọc/ghi,
-// file được backing bởi persistent memory và filesystem hỗ trợ DAX.
+// Snippet: assume an existing read/write FileChannel channel,
+// file backed by persistent memory, and filesystem supporting DAX.
 MappedByteBuffer mapped = channel.map(
         ExtendedMapMode.READ_WRITE_SYNC, 0, 4096);
 
@@ -340,28 +340,28 @@ mapped.putInt(0, 2026);
 mapped.force(0, Integer.BYTES);
 ```
 
-Đoạn này **chỉ minh họa API**, không phải chương trình đầy đủ. Nó **không thể chạy phổ quát** trên mọi máy; nếu OS/JDK/filesystem không hỗ trợ SYNC map mode, lời gọi `map` có thể ném `UnsupportedOperationException`.
+This snippet **only illustrates the API** and is not a complete program. It **cannot run universally** on all machines; if the OS/JDK/filesystem does not support SYNC map modes, calling `map` may throw `UnsupportedOperationException`.
 
-**Khi mode được hỗ trợ**, Javadoc `ExtendedMapMode` nói rằng thao tác `force` trên buffer `READ_WRITE_SYNC` được thực hiện qua **cache-line writeback** thay cho flush qua thiết bị file thông thường. Mục tiêu là đưa các cập nhật CPU cache tới miền persistence của NVM một cách phù hợp với loại mapping.
+**When the mode is supported**, the `ExtendedMapMode` Javadoc states that `force` on a `READ_WRITE_SYNC` buffer is performed via **cache-line writeback** instead of regular file-device flushing. The goal is to push CPU cache updates to the NVM persistence domain appropriately for this mapping type.
 
-### `READ_ONLY_SYNC` có ý nghĩa gì?
+### What does `READ_ONLY_SYNC` mean?
 
-`READ_ONLY_SYNC` là chế độ chỉ đọc cho mapping file backing bởi non-volatile RAM. Vì không cho sửa buffer qua API thông thường, gọi `force` không có cập nhật nào để đẩy về storage. Nếu nhu cầu cập nhật bền vững, phải dùng **`READ_WRITE_SYNC`** trên nền tảng có hỗ trợ, không cố viết lên buffer chỉ đọc.
+`READ_ONLY_SYNC` is a read-only mode for mapping files backed by non-volatile RAM. Because modifying the buffer through standard APIs is disallowed, calling `force` has no updates to push to storage. For durable updates, you must use **`READ_WRITE_SYNC`** on a supporting platform, rather than attempting to write to a read-only buffer.
 
-### NVM và mode mở rộng không phải chuẩn portable của mọi JVM
+### NVM and extended modes are not portable across all JVMs
 
-`ExtendedMapMode` là **JDK-specific**, thuộc module `jdk.nio.mapmode`. Để compile ví dụ có import module này, có thể khai báo module trong build:
+`ExtendedMapMode` is **JDK-specific**, belonging to module `jdk.nio.mapmode`. To compile an example importing this module, declare the module in your build:
 
 ```bash
 javac --release 17 --add-modules jdk.nio.mapmode -encoding UTF-8 SyncMapCapabilityDemo.java
 java --add-modules jdk.nio.mapmode SyncMapCapabilityDemo
 ```
 
-Lệnh trên đi với tệp ở phần 8. Trên nền tảng không hỗ trợ mode SYNC, `map` có thể ném `UnsupportedOperationException`. Không tự động biến thất bại đó thành “NVM đã được bật”.
+These commands pair with the file in section 8. On platforms not supporting SYNC mode, `map` may throw `UnsupportedOperationException`. Never automatically turn that failure into "NVM is enabled."
 
-## 8. Chương trình kiểm tra khả năng map SYNC, không giả vờ mọi máy đều có NVM
+## 8. Program probing SYNC mapping capability without pretending every machine has NVM
 
-Tệp **`SyncMapCapabilityDemo.java`**:
+File **`SyncMapCapabilityDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -400,123 +400,123 @@ public class SyncMapCapabilityDemo {
 }
 ```
 
-**Trên môi trường Windows JDK 24 đã kiểm thử**, build với Java 17 target:
+**On the tested Windows JDK 24 environment**, build targeting Java 17:
 
 ```bash
 javac --release 17 --add-modules jdk.nio.mapmode -encoding UTF-8 SyncMapCapabilityDemo.java
 java --add-modules jdk.nio.mapmode SyncMapCapabilityDemo
 ```
 
-**Standard output của lần kiểm thử này:**
+**Standard output of this test run:**
 
 ```text
 syncMapSupported=false
 ```
 
-Điều đó nói rằng **nền tảng/file trong bài thử không hỗ trợ `READ_WRITE_SYNC`**. Đây là kết quả **đúng và quan trọng**, không phải lỗi của Java compiler. Khi thật sự dùng file trên NVM/DAX được hỗ trợ, kết quả có thể là `true`. Trường hợp mapping gặp lỗi I/O thực tế, chương trình in `syncMapOpenFailed=...` với tên lớp exception tương ứng.
+This states that **the platform/file in the test does not support `READ_WRITE_SYNC`**. This is a **valid and important result**, not a Java compiler error. When actually using a file on supported NVM/DAX, the result can be `true`. If mapping encounters a real I/O error, the program prints `syncMapOpenFailed=...` with the corresponding exception class name.
 
-**Giới hạn test:** Tệp tạm được tạo trên filesystem mặc định. Một kết quả `false` ở đó **không chứng minh không tồn tại thiết bị NVM nào khác trong máy hoặc hệ thống**; nó chỉ phản ánh yêu cầu map SYNC ở đúng đường dẫn và môi trường vừa thử.
+**Test limitation:** The temp file is created on the default filesystem. A `false` result there **does not prove no other NVM device exists in the machine or system**; it only reflects the SYNC map request at the exact path and environment tested.
 
-### Fallback nên xử lý thế nào?
+### How should fallback be handled?
 
-Nếu bạn cần **durability file thông thường**, có thể chọn `READ_WRITE` và `force` theo hợp đồng Javadoc cho storage cục bộ. Nếu bài toán yêu cầu **đặc tính DAX/persistent-memory SYNC** vì latency và thiết kế cụ thể, không nên âm thầm fallback rồi ghi log “NVM mode active”.
+If you need **regular file durability**, you can pick `READ_WRITE` and `force` per the Javadoc contract for local storage. If the problem requires **DAX/persistent-memory SYNC characteristics** for specific latency and design reasons, do not silently fall back and log "NVM mode active."
 
-Ví dụ chính sách rõ ràng:
+Example of an explicit policy:
 
 ```java
-// Snippet: chỉ dùng nếu dự án đã thiết kế fallback được phép.
+// Snippet: use only if the project explicitly designed an allowed fallback.
 try {
     useSyncMapping();
 } catch (UnsupportedOperationException unsupported) {
-    // Chỉ fallback khi yêu cầu sản phẩm chấp nhận mode thường
-    // và đã đánh giá lại performance/durability.
+    // Fall back only when product requirements accept regular mode
+    // and performance/durability have been re-evaluated.
     useOrdinaryReadWriteMapping();
 }
 ```
 
-Snippet này không độc lập: `useSyncMapping` và `useOrdinaryReadWriteMapping` là các phương thức nghiệp vụ giả định. Nếu SYNC mode là **điều kiện bắt buộc**, hãy fail fast với thông báo cấu hình có ích và giữ nguyên cause, thay vì tắt tính năng trong im lặng.
+This snippet is not standalone: `useSyncMapping` and `useOrdinaryReadWriteMapping` are hypothetical business methods. If SYNC mode is a **mandatory requirement**, fail fast with a helpful configuration error and preserve the cause, rather than silently disabling the feature.
 
-## 9. `MappedByteBuffer.force` khác `FileChannel.force(boolean)`
+## 9. `MappedByteBuffer.force` differs from `FileChannel.force(boolean)`
 
-Đây là lỗi rất dễ mắc khi chuyển từ `FileChannel.write` sang memory mapping.
+This is a very common mistake when migrating from `FileChannel.write` to memory mapping.
 
-| API | Phạm vi chủ yếu | Exception | Ghi chú bảo đảm |
+| API | Primary scope | Exceptions | Guarantee notes |
 | --- | --- | --- | --- |
-| `MappedByteBuffer.force()` | Nội dung toàn mapping buffer | `UncheckedIOException` nếu lỗi ghi | Dành cho thay đổi thực hiện **qua mapped buffer** |
-| `MappedByteBuffer.force(index,length)` | Vùng được chỉ định trong mapping | `IndexOutOfBoundsException`, `UncheckedIOException` | Byte offset theo buffer, được phép ghi rộng hơn vùng |
-| `FileChannel.force(false)` | Nội dung file do channel cập nhật | `IOException` | Chỉ buộc nội dung, có thể không buộc metadata |
-| `FileChannel.force(true)` | Nội dung và metadata file theo hợp đồng | `IOException` | OS quyết định chi tiết; không mặc nhiên thay `mapped.force()` |
+| `MappedByteBuffer.force()` | Contents of the entire mapped buffer | `UncheckedIOException` on write error | Intended for changes made **through the mapped buffer** |
+| `MappedByteBuffer.force(index,length)` | Specified range within the mapping | `IndexOutOfBoundsException`, `UncheckedIOException` | Byte offset relative to buffer; allowed to write beyond the range |
+| `FileChannel.force(false)` | File contents updated via channel | `IOException` | Forces content only; may not force metadata |
+| `FileChannel.force(true)` | File content and metadata per contract | `IOException` | OS decides details; does not replace `mapped.force()` by default |
 
-**Điểm quan trọng từ Javadoc `FileChannel.force`:** Phương thức này **chỉ bảo đảm** đẩy các thay đổi thực hiện bởi những phương thức FileChannel (hoặc FileOutputStream/RandomAccessFile liên quan theo hợp đồng); nó **có thể có hoặc không có tác dụng** đối với những thay đổi của `MappedByteBuffer` lấy từ `map(...)`.
+**Key point from `FileChannel.force` Javadoc:** This method **only guarantees** forcing changes made through FileChannel methods (or related FileOutputStream/RandomAccessFile per contract); it **may or may not have any effect** on changes to a `MappedByteBuffer` obtained from `map(...)`.
 
-Vì vậy, khi code làm:
+Thus, when code does:
 
 ```java
-// Snippet: ghi bằng mapped buffer
+// Snippet: writing via mapped buffer
 mapped.putInt(0, 2026);
-channel.force(true); // Không nên coi đây là thay thế chắc chắn cho mapped.force()
+channel.force(true); // Should not be treated as a reliable substitute for mapped.force()
 ```
 
-thì điều cần dùng để bảo đảm thay đổi vùng mapping là:
+what must be used to guarantee mapped region changes are pushed is:
 
 ```java
 mapped.force(0, Integer.BYTES);
 ```
 
-Ngược lại, khi thay đổi nội dung qua `channel.write(...)` và cần đẩy cả nội dung lẫn metadata, `channel.force(true)` là API phù hợp cho những thay đổi thuộc phạm vi hợp đồng của channel.
+Conversely, when modifying contents via `channel.write(...)` and needing to push both content and metadata, `channel.force(true)` is the appropriate API for changes within the channel's contract.
 
-**Nếu một giao dịch vừa cập nhật mapping vừa đổi metadata file**, thiết kế cần xét cả hai phạm vi, thứ tự ghi, tính crash consistency và đặc tính filesystem. **Không có một lựa chọn `force` duy nhất bảo đảm toàn bộ nhiều tài nguyên/đường dẫn được commit nguyên tử.**
+**If a transaction both updates a mapping and changes file metadata**, the design must account for both scopes, write ordering, crash consistency, and filesystem behavior. **No single `force` call guarantees multiple resources/paths are committed atomically.**
 
-## 10. `force` khác `load`, `isLoaded`, `flip` và `clear`
+## 10. `force` vs. `load`, `isLoaded`, `flip`, and `clear`
 
-Những phương thức gần nhau dễ gây nhầm:
+Nearby methods are easy to mix up:
 
-- `mapped.load()`: nỗ lực đưa dữ liệu của vùng mapping **vào RAM**; có thể tạo page faults/I/O. **Không phải thao tác persist**.
-- `mapped.isLoaded()`: cho biết nhiều khả năng dữ liệu đã resident trong bộ nhớ vật lý; đây là **gợi ý**, không bảo đảm chắc chắn, và **không cho biết đã flush xuống storage**.
-- `mapped.force()`: yêu cầu **đẩy sửa đổi của mapping** ra storage theo hợp đồng.
-- `mapped.flip()`: đổi `limit/position` để chuẩn bị chuyển từ ghi tuần tự sang đọc tuần tự; **không flush**.
-- `mapped.clear()`: đặt lại cursor/limit để dùng buffer; **không xóa dữ liệu và không bảo đảm flush**.
-- `mapped.rewind()`: đưa position về đầu buffer; **không ảnh hưởng durability**.
-- `channel.close()`: đóng channel; mapping đã tạo có vòng đời riêng, **không được coi thay `mapped.force()`**.
+- `mapped.load()`: attempts to bring the mapping's data **into RAM**; may cause page faults/I/O. **Not a persist operation**.
+- `mapped.isLoaded()`: indicates it is likely that data is resident in physical memory; this is a **hint**, not a firm guarantee, and **does not indicate it was flushed to storage**.
+- `mapped.force()`: requests **pushing mapping modifications** to storage per contract.
+- `mapped.flip()`: swaps `limit/position` to switch from sequential writing to sequential reading; **does not flush**.
+- `mapped.clear()`: resets cursor/limit to reuse the buffer; **does not erase data and does not guarantee flushing**.
+- `mapped.rewind()`: resets position to the start of the buffer; **does not affect durability**.
+- `channel.close()`: closes the channel; the created mapping has its own lifetime, **and closing must not be treated as `mapped.force()`**.
 
-Một chương trình gọi `load` trước `force` có thể vô tình tạo thêm I/O nhưng vẫn không giải quyết đúng yêu cầu durability. Chọn API theo mục đích: **đọc nhanh hơn** và **ghi bền vững** là hai mục tiêu khác nhau.
+A program calling `load` before `force` may inadvertently trigger extra I/O without solving durability properly. Choose APIs by purpose: **faster reads** and **durable writes** are two distinct goals.
 
-## 11. Hiệu năng: force vùng nào, khi nào và chi phí ra sao?
+## 11. Performance: what range to force, when, and at what cost?
 
-`force` có thể gây thao tác đồng bộ với storage hoặc cache-line writeback, nên chi phí phụ thuộc:
+`force` can trigger storage synchronization or cache-line writeback, so cost depends on:
 
-- Dung lượng và số trang dữ liệu cần flush.
-- Loại mapping: `READ_WRITE` thường hay `READ_WRITE_SYNC` NVM.
-- Filesystem, driver, bộ điều khiển, thiết bị, tải I/O cùng lúc.
-- Độ rộng của vùng force và tính phân tán của các sửa đổi.
-- Số lần gọi, tần suất, khả năng gộp batch và chiến lược logging.
-- Granularity trang/bộ nhớ và những lần flush thực tế ngoài phạm vi chỉ định.
+- Size and number of data pages needing flushing.
+- Mapping type: regular `READ_WRITE` vs. NVM `READ_WRITE_SYNC`.
+- Filesystem, driver, controller, device, and concurrent I/O load.
+- Width of the forced region and scatter of modifications.
+- Call count, frequency, batching opportunities, and logging strategy.
+- Page/memory granularity and actual flushes extending beyond the specified range.
 
-### Ba cách áp dụng
+### Three usage patterns
 
-**A. Flush toàn mapping tại một checkpoint**
+**A. Flush the entire mapping at a checkpoint**
 
 ```java
-// Snippet: nhiều sửa đổi đã được ghi vào mapped buffer.
+// Snippet: multiple edits have been written to the mapped buffer.
 updateManyRecords(mapped);
 mapped.force();
 ```
 
-Phù hợp nếu toàn vùng dữ liệu cần được đẩy ở một mốc checkpoint rõ ràng. `updateManyRecords` là hàm nghiệp vụ giả định, snippet không độc lập.
+Appropriate when the entire data region should be pushed at a clear checkpoint. `updateManyRecords` is a hypothetical business method; the snippet is not standalone.
 
-**B. Flush đúng vùng logic vừa sửa**
+**B. Flush the exact logical range just modified**
 
 ```java
 mapped.putLong(128, 42L);
 mapped.force(128, Long.BYTES);
 ```
 
-Đây là snippet giả định mapping có `capacity()` đủ lớn và writable. Dùng nếu chỉ một đoạn nhỏ cần durability ngay. Nhưng đừng kết luận OS **chỉ** ghi tám byte vật lý, bởi API được phép ghi thêm byte ngoài phạm vi vì granularity.
+This snippet assumes the mapping has sufficient `capacity()` and is writable. Use when only a small segment needs immediate durability. Still, do not assume the OS writes **only** eight physical bytes, since the API allows writing additional bytes due to granularity.
 
-**C. Batch các sửa đổi theo mốc durability**
+**C. Batch modifications at durability milestones**
 
 ```java
-// Pseudocode nghiệp vụ:
+// Business pseudocode:
 for (RecordUpdate update : batch) {
     writeMappedRecord(update);
 }
@@ -524,15 +524,15 @@ forceAffectedRegions();
 markBatchComplete();
 ```
 
-Đoạn trên là **pseudocode**, không phải chương trình có các class và method được định nghĩa. Nếu yêu cầu crash consistency, `markBatchComplete` cũng phải có thiết kế thứ tự và persistence an toàn, không thể chỉ đánh dấu “đã xong” ở RAM.
+The block above is **pseudocode**, not a program with defined classes and methods. If crash consistency is required, `markBatchComplete` also needs safe ordering and persistence design rather than merely marking "done" in RAM.
 
-### Không force mỗi byte vô điều kiện
+### Do not force every byte unconditionally
 
-Gọi `force(0,1)` sau từng `put(byte)` có thể làm số lần đồng bộ rất lớn, nhất là khi storage có granularity page/block. Chọn mức flush theo **độ bền yêu cầu**, **mức mất dữ liệu chấp nhận được** và **SLO độ trễ**. Đo trên thiết bị thật với kích thước dữ liệu và tải phù hợp, không lấy một benchmark JVM file tạm để kết luận về tốc độ NVM.
+Calling `force(0,1)` after every `put(byte)` can produce a huge number of sync operations, especially when storage has page/block granularity. Choose flush frequency based on **required durability**, **acceptable data loss window**, and **latency SLOs**. Measure on real devices with realistic data sizes and loads rather than inferring NVM speed from a temp-file JVM microbenchmark.
 
-## 12. Tính nhất quán khi crash: `force` cần phối hợp với định dạng dữ liệu
+## 12. Crash consistency: `force` must work together with data format
 
-Giả sử một record gồm:
+Suppose a record consists of:
 
 ```text
 version (4 bytes)
@@ -542,145 +542,145 @@ checksum (4 bytes)
 commit flag
 ```
 
-Nếu sửa trực tiếp từng field trong file mapped rồi gọi `force` một lần, hệ thống có thể bị crash trong **quá trình cập nhật**, và bản ghi có thể ở trạng thái **một phần cũ, một phần mới**. API không biến các `putInt` và `put(byte)` thành transaction.
+If fields in the mapped file are updated in place followed by a single `force`, the system can crash **mid-update**, leaving the record **part old, part new**. The API does not turn `putInt` and `put(byte)` into a transaction.
 
-Một số nguyên tắc thiết kế (không phải một thuật toán crash-safe hoàn chỉnh):
+Several design principles (not a complete crash-safe algorithm):
 
-1. **Có định dạng on-disk xác định**, bao gồm byte order, size, alignment, version và checksum.
-2. **Tránh sửa trực tiếp record đang được coi là đã commit** nếu reader cần luôn đọc trạng thái nhất quán.
-3. **Cân nhắc hai slot/copy-on-write hoặc journal**, mỗi bản có sequence number và checksum.
-4. **Đẩy nội dung record mới** bằng `force` đúng vùng trước khi công bố trạng thái mới.
-5. **Thiết kế commit marker/metadata** và quy tắc thứ tự durability phù hợp phần cứng/filesystem; marker cũng cần cơ chế persist riêng.
-6. **Sau crash**, phục hồi bằng cách chọn bản ghi hoàn chỉnh/hợp lệ theo checksum/version, thay vì giả định tất cả write đã atomic.
-7. **Test lỗi và restart** tại nhiều điểm; không chỉ test “chạy xong bình thường rồi đọc lại”.
+1. **Define an explicit on-disk format**, including byte order, size, alignment, version, and checksum.
+2. **Avoid modifying an already-committed record in place** if readers must always observe a consistent state.
+3. **Consider dual slots / copy-on-write or a journal**, each entry carrying a sequence number and checksum.
+4. **Push the new record's contents** by calling `force` on the right range before publishing the new state.
+5. **Design commit markers/metadata** and durability ordering rules matching hardware/filesystem behavior; markers also need dedicated persistence handling.
+6. **After a crash**, recover by selecting a complete/valid record via checksum/version, rather than assuming all writes were atomic.
+7. **Test failures and restarts** at multiple points; do not test only "normal run completes then reads back."
 
-**Cảnh báo:** Chiến lược trên là các nguyên tắc để phân tích thiết kế. Atomicity, tear-free write, ordering và flush của hệ thống lưu trữ có yêu cầu rất riêng; **không thể tuyên bố hai `force` liên tiếp tự động tạo một transaction an toàn** nếu không có giao thức commit và giả định phần cứng rõ ràng.
+**Warning:** The strategy above outlines principles for design analysis. Atomicity, tear-free writes, ordering, and flushing in storage systems have strict requirements; **you cannot claim two consecutive `force` calls automatically form a safe transaction** without an explicit commit protocol and clear hardware assumptions.
 
-## 13. Mapping lifecycle, đồng thời và an toàn dữ liệu
+## 13. Mapping lifecycle, concurrency, and data safety
 
-### 13.1. Không ghi/truncate file cùng lúc mà không phối hợp
+### 13.1. Do not write/truncate the file concurrently without coordination
 
-`MappedByteBuffer` phản ánh một vùng file-backed. Nội dung có thể bị thay đổi bởi chương trình khác hoặc thread khác. Nếu file bị **truncate** trong lúc buffer còn được ánh xạ, một phần mapping có thể trở nên không truy cập được và hành vi lỗi khi đọc/ghi phụ thuộc OS/JVM theo Javadoc.
+`MappedByteBuffer` reflects a file-backed region. Contents can be modified by another program or thread. If the file is **truncated** while the buffer remains mapped, part of the mapping may become inaccessible, with OS/JVM-dependent error behavior per the Javadoc.
 
-Vì vậy:
+Therefore:
 
-- Chỉ một writer hoặc giao thức phối hợp rõ ràng khi nhiều writer.
-- Tránh resize/truncate cùng tệp khi mapping vẫn đang sử dụng.
-- Phân định vùng byte mà mỗi writer được phép sửa.
-- Ghi nhận thiết kế khóa, memory visibility và read-after-write; `force` **không phải lock hoặc memory barrier cho toàn bộ object graph Java**.
-- Đừng cho rằng những thay đổi từ process khác ngay lập tức đồng bộ theo lịch trình cố định.
+- Allow only a single writer or an explicit coordination protocol for multiple writers.
+- Avoid resizing/truncating the same file while a mapping is still in use.
+- Partition the byte ranges each writer is permitted to modify.
+- Document locking, memory visibility, and read-after-write design; `force` **is not a lock or memory barrier for the entire Java object graph**.
+- Do not assume changes from another process appear immediately on a fixed schedule.
 
-### 13.2. Mapping sống lâu hơn `FileChannel`
+### 13.2. Mappings outlive `FileChannel`
 
-`FileChannel.map(...)` trả `MappedByteBuffer`; mapping được duy trì đến khi buffer tương ứng được garbage-collected theo hợp đồng API. **`FileChannel.close()` không làm mapping vừa tạo tự biến mất ngay lập tức.**
+`FileChannel.map(...)` returns a `MappedByteBuffer`; the mapping persists until the corresponding buffer is garbage-collected per the API contract. **`FileChannel.close()` does not cause the created mapping to disappear immediately.**
 
-Điều này ảnh hưởng việc xóa file, đổi tên, không gian địa chỉ và vòng đời resource trên một số OS. Với hệ thống cần **unmap xác định**, Java hiện đại còn hỗ trợ API mapped memory segment qua `FileChannel.map(..., Arena)` (từ Java 22) trong ngữ cảnh thiết kế khác; không nên dùng hack truy cập `sun.misc.Unsafe` hoặc API nội bộ để ép unmap buffer.
+This affects file deletion, renaming, address space, and resource lifecycles on some OSes. For systems needing **deterministic unmapping**, modern Java also supports mapped memory segments via `FileChannel.map(..., Arena)` (since Java 22) in a different design context; avoid hacks accessing `sun.misc.Unsafe` or internal APIs to force unmapping.
 
-Bài này tập trung `MappedByteBuffer.force`; khi chọn API khác như `MemorySegment.force()`, hãy đọc đúng tài liệu của loại mapping và quản lý `Arena` tương ứng.
+This lesson focuses on `MappedByteBuffer.force`; when choosing another API such as `MemorySegment.force()`, read that mapping type's documentation and manage the `Arena` accordingly.
 
-### 13.3. Exception và xử lý thất bại
+### 13.3. Exceptions and failure handling
 
-`MappedByteBuffer.force` có thể ném **`UncheckedIOException`** khi I/O flush thất bại. Ví dụ:
+`MappedByteBuffer.force` can throw **`UncheckedIOException`** when an I/O flush fails. For example:
 
 ```java
-// Snippet nằm trong phương thức có logger và mapped.
+// Snippet inside a method that has logger and mapped.
 try {
     mapped.force();
 } catch (java.io.UncheckedIOException failure) {
     logger.log(
             java.util.logging.Level.SEVERE,
-            "Không thể persist vùng file ánh xạ", failure);
+            "Failed to persist mapped file region", failure);
     throw failure;
 }
 ```
 
-Đây không phải mã độc lập; nó minh họa **giữ Throwable/stack trace** khi log. Khi flush thất bại, không ghi lại “checkpoint hoàn thành” hoặc chuyển state sang success. Cần quyết định retry, cô lập file, fail-fast hoặc đưa hệ thống vào trạng thái chỉ đọc theo yêu cầu nghiệp vụ và đặc tính storage.
+This is not standalone code; it illustrates **preserving the Throwable/stack trace** when logging. When flushing fails, do not record "checkpoint completed" or transition state to success. Decide whether to retry, quarantine the file, fail fast, or enter read-only mode based on business requirements and storage characteristics.
 
-Nếu dùng `FileChannel.force(boolean)` thì cần xử lý checked `IOException` theo hợp đồng của method đó. Đừng bắt tất cả exception rồi trả về một giá trị mặc định khiến hệ thống tưởng dữ liệu đã bền.
+If using `FileChannel.force(boolean)`, handle its checked `IOException` per that method's contract. Never catch all exceptions and return a default value that fools the system into thinking data is durable.
 
-## 14. Các hiểu nhầm phổ biến
+## 14. Common misconceptions
 
-| Nhận định / lỗi | Vì sao sai | Cách áp dụng đúng |
+| Claim / mistake | Why it is wrong | Proper practice |
 | --- | --- | --- |
-| “`put(...)` xong là dữ liệu đã persistent” | Mapping có thể chỉ mới dirty trong cache | Gọi `force` khi yêu cầu có mốc durability |
-| “Gọi `flip()`/`clear()` là flush” | Chỉ đổi trạng thái buffer | Dùng `MappedByteBuffer.force` |
-| “`load()` = đẩy dữ liệu xuống NVM” | `load` nạp **vào RAM**, không persist | Phân biệt `load` và `force` |
-| “`force()` chỉ làm từ position tới limit” | Nó tương đương `force(0,capacity())` | Dùng `force(index,length)` để chọn vùng |
-| “Index của `force` là file offset tuyệt đối” | Index tương đối buffer mapping | Cộng map offset khi reasoning file location |
-| “`force(14,3)` hợp lệ với capacity 16” | Vùng vượt capacity | Kiểm tra `index+length <= capacity` |
-| “`force(index,len)` chỉ ghi chính xác len byte vật lý” | OS có thể flush thêm block/page | Không dựa vào lượng I/O byte chính xác |
-| “`PRIVATE.force()` lưu sửa đổi vào file gốc” | Private copy-on-write không lan về file | Dùng `READ_WRITE` |
-| “`READ_ONLY.force()` bảo đảm persist” | Không có sửa đổi qua buffer read-only | Không dùng force để chứng minh file đã được cập nhật |
-| “`FileChannel.force(true)` luôn thay `mapped.force()`” | Javadoc không bảo đảm force các write qua mapped buffer | Flush bằng chính mapped buffer |
-| “`READ_WRITE_SYNC` dùng được mọi máy” | JDK/OS/filesystem/NVM có thể không hỗ trợ | Check capability, handle UOE |
-| “SSD = NVM DAX” | Storage SSD thông thường khác direct persistent memory | Xác minh hardware và filesystem DAX |
-| “force thành công = nhiều record commit nguyên tử” | `force` không phải transaction | Dùng journal/checksum/commit protocol |
-| “Đọc lại file sau close chứng minh chịu mất điện” | Cache có thể trả dữ liệu bình thường | Kiểm tra theo hợp đồng, test crash riêng |
-| “Mapping biến mất khi channel close” | Mapping có vòng đời riêng | Quản lý lifecycle, tránh truncate/delete khi dùng |
-| “Nếu force gặp lỗi, cứ báo đã lưu” | Durability chưa được xác nhận | Log Throwable, fail hoặc retry có kiểm soát |
-| “Force file trên network có cam kết như local” | API không đưa bảo đảm tương đương | Xác minh semantics NFS/SMB/provider |
-| “Bất kỳ giá trị `MappedByteBuffer` nào cũng map được NVM” | Chế độ thông thường không chứng minh DAX | Dùng `ExtendedMapMode` đúng môi trường khi cần |
+| "Once `put(...)` finishes, data is persistent" | Mapping may still be dirty only in cache | Call `force` when durability milestones are required |
+| "Calling `flip()`/`clear()` flushes" | Only changes buffer state | Use `MappedByteBuffer.force` |
+| "`load()` = pushes data down to NVM" | `load` brings pages **into RAM**, not persistence | Distinguish `load` and `force` |
+| "`force()` only flushes from position to limit" | It equals `force(0,capacity())` | Use `force(index,length)` to target a range |
+| "`force`'s index is an absolute file offset" | Index is relative to the mapped buffer | Add mapping offset when reasoning about file location |
+| "`force(14,3)` is valid for capacity 16" | Range exceeds capacity | Verify `index+length <= capacity` |
+| "`force(index,len)` writes strictly len physical bytes" | OS may flush extra blocks/pages | Do not rely on exact physical I/O byte count |
+| "`PRIVATE.force()` saves edits to original file" | Private copy-on-write does not propagate to file | Use `READ_WRITE` |
+| "`READ_ONLY.force()` guarantees persistence" | No writes occur through a read-only buffer | Do not use force to claim the file was updated |
+| "`FileChannel.force(true)` always replaces `mapped.force()`" | Javadoc does not guarantee flushing writes made via mapped buffer | Flush using the mapped buffer itself |
+| "`READ_WRITE_SYNC` works on every machine" | JDK/OS/filesystem/NVM may not support it | Check capability, handle UOE |
+| "SSD = NVM DAX" | Regular SSD storage differs from direct persistent memory | Verify hardware and DAX filesystem |
+| "force succeeds = multiple records committed atomically" | `force` is not a transaction | Use journals/checksums/commit protocols |
+| "Reading file back after close proves power-loss survival" | Caches may return normal data | Check per contract; run separate crash tests |
+| "Mapping disappears when channel closes" | Mapping has its own lifecycle | Manage lifecycle; avoid truncating/deleting while active |
+| "If force errors, report saved anyway" | Durability was not confirmed | Log Throwable, fail or retry under control |
+| "Forcing a network file has local guarantees" | API offers no equivalent guarantee | Verify NFS/SMB/provider semantics |
+| "Any `MappedByteBuffer` maps NVM" | Standard modes do not prove DAX | Use `ExtendedMapMode` in proper environments when needed |
 
-## 15. Checklist khi triển khai dữ liệu bền trên mapped file
+## 15. Checklist for deploying durable data on mapped files
 
-- [ ] Đã xác định **storage thực tế** là local file thường, network file hay NVM/DAX?
-- [ ] Đã chọn **`READ_WRITE`** hoặc `READ_WRITE_SYNC` (chỉ khi được hỗ trợ) theo yêu cầu?
-- [ ] File đã được tạo/chuẩn bị kích thước phù hợp trước khi map?
-- [ ] Mọi `put` cần durability đều được bao trong **vùng `force` tương ứng**?
-- [ ] `index` của `force(index,length)` tính tương đối buffer và không vượt capacity?
-- [ ] Hiểu rằng `force()` flush toàn capacity, không chỉ khoảng position..limit?
-- [ ] Đã xử lý `UncheckedIOException` và lỗi mở/map của channel?
-- [ ] Không coi `FileChannel.force(true)` là thay thế mặc định cho mapped force?
-- [ ] Nếu dùng SYNC mapping, có kiểm tra DAX/OS/JDK, không silent fallback?
-- [ ] Không giả định network storage có bảo đảm durability như local?
-- [ ] Nếu data quan trọng, đã có checksum, version, phục hồi sau crash và kế hoạch kiểm thử?
-- [ ] Đã phối hợp concurrent writers, tránh resize/truncate mapped file ngoài ý muốn?
-- [ ] Có đo chi phí flush và chọn batching/độ dài vùng phù hợp?
-- [ ] Không dùng `load`/`clear`/`flip` để giả làm persist?
-- [ ] Có chiến lược vòng đời mapping và cleanup file theo OS?
-- [ ] Phân biệt kết quả **đọc lại thành công** với kiểm thử thật về mất điện/durability?
+- [ ] Identified **actual storage** as regular local file, network file, or NVM/DAX?
+- [ ] Selected **`READ_WRITE`** or `READ_WRITE_SYNC` (only when supported) as required?
+- [ ] File created/sized appropriately before mapping?
+- [ ] Every `put` needing durability covered by a **corresponding `force` range**?
+- [ ] `index` of `force(index,length)` buffer-relative and within capacity?
+- [ ] Understood `force()` flushes full capacity, not just position..limit?
+- [ ] Handled `UncheckedIOException` and channel open/map errors?
+- [ ] Not treating `FileChannel.force(true)` as a default substitute for mapped force?
+- [ ] If using SYNC mapping, verified DAX/OS/JDK without silent fallback?
+- [ ] Not assuming network storage provides local durability guarantees?
+- [ ] For critical data, planned checksums, versions, crash recovery, and testing?
+- [ ] Coordinated concurrent writers and prevented unintended resizing/truncation of mapped files?
+- [ ] Measured flush overhead and chosen appropriate batching/range sizes?
+- [ ] Not using `load`/`clear`/`flip` as fake persistence?
+- [ ] Established OS-appropriate mapping lifecycle and file cleanup strategy?
+- [ ] Distinguished **successful read-back** from genuine power-loss/durability testing?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Vì sao `mapped.putInt(...)` không đủ nếu ứng dụng cần một checkpoint đã ghi bền?**
+**1. Why is `mapped.putInt(...)` insufficient if the application needs a durably written checkpoint?**
 
-Vì nó chỉ sửa vùng mapped memory. `force` cung cấp thao tác yêu cầu đẩy thay đổi theo hợp đồng Java API; không có `force`, lịch trình writeback có thể do OS quyết định.
+Because it only modifies mapped memory. `force` provides the operation to request pushing changes per the Java API contract; without `force`, writeback timing is left to the OS.
 
-**2. `force()` flush theo `position..limit` hay theo toàn `capacity`?**
+**2. Does `force()` flush `position..limit` or the entire `capacity`?**
 
-Theo **toàn `capacity`**; API quy định tương đương `force(0, capacity())`.
+The **entire `capacity`**; the API defines it as equivalent to `force(0, capacity())`.
 
-**3. Mapping tại file offset 4096, gọi `force(20,4)` đang nói tới những byte nào?**
+**3. With a mapping at file offset 4096, which bytes does `force(20,4)` refer to?**
 
-Byte index 20..23 trong buffer, tương ứng file offset 4116..4119 của mapping đó.
+Buffer byte indices 20..23, corresponding to file offsets 4116..4119 of that mapping.
 
-**4. Sau `force(0,4)`, có chắc hệ điều hành chỉ ghi đúng bốn byte không?**
+**4. After `force(0,4)`, is the OS guaranteed to write strictly four bytes?**
 
-Không. Javadoc cho phép writeback ngoài vùng nếu cần do granularity storage/page.
+No. The Javadoc permits writeback outside the range when required by storage/page granularity.
 
-**5. `FileChannel.force(true)` có chắc đẩy những thay đổi ghi qua `MappedByteBuffer.put`?**
+**5. Does `FileChannel.force(true)` definitely push changes written via `MappedByteBuffer.put`?**
 
-Không. Javadoc `FileChannel.force` không đưa bảo đảm tổng quát cho changes made via mapped buffer; dùng `mapped.force` cho mục đích đó.
+No. The `FileChannel.force` Javadoc makes no general guarantee for changes made via mapped buffers; use `mapped.force` for that purpose.
 
-**6. `READ_WRITE_SYNC` khác `READ_WRITE` ở điểm nào?**
+**6. How does `READ_WRITE_SYNC` differ from `READ_WRITE`?**
 
-SYNC mode nhắm persistent-memory-backed file và, trên implementation hỗ trợ, dùng cache-line writeback khi `force`; mode thông thường thực hiện flush theo cơ chế file/device. SYNC mode **không portable tới mọi OS/file**.
+SYNC mode targets persistent-memory-backed files and, on supporting implementations, uses cache-line writeback on `force`; regular mode flushes via the file/device mechanism. SYNC mode **is not portable to every OS/file**.
 
-**7. Tại sao ví dụ đọc lại được `NVM!` không chứng minh chống mất điện?**
+**7. Why does reading back `NVM!` in the example not prove power-loss resilience?**
 
-Vì một lần đọc bình thường có thể thấy dữ liệu trong cache hoặc sau khi flush; không mô phỏng được mất điện giữa các bước. Cần kết hợp hợp đồng API, bảo đảm thiết bị và test crash/recovery có kiểm soát.
+Because a normal read can observe data from cache or after a flush; it does not simulate power loss between steps. You need the API contract, device guarantees, and controlled crash/recovery tests together.
 
-**8. `force` có tự làm một record nhiều field được cập nhật nguyên tử không?**
+**8. Does `force` automatically make a multi-field record update atomic?**
 
-Không. Cần thiết kế layout, checksum/version, journal/commit marker và xác nhận persistence/ordering trên storage thực tế.
+No. You must design layout, checksums/versions, journals/commit markers, and verify persistence/ordering on real storage.
 
-## 17. Nguồn chính thức đang áp dụng
+## 17. Currently applicable official sources
 
-- [Oracle Java 25 API — `MappedByteBuffer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/MappedByteBuffer.html): hợp đồng `force()` và `force(index,length)`, giới hạn local/non-local, exception và lifecycle.
-- [Oracle Java 25 API — `FileChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): `map`, `force(boolean)`, các MapMode, giới hạn bảo đảm khi dùng mapped buffer.
-- [Oracle Java 25 API — `ExtendedMapMode`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_ONLY_SYNC`/`READ_WRITE_SYNC` và cache-line writeback NVM.
+- [Oracle Java 25 API — `MappedByteBuffer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/MappedByteBuffer.html): `force()` and `force(index,length)` contracts, local/non-local limits, exceptions, and lifecycle.
+- [Oracle Java 25 API — `FileChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): `map`, `force(boolean)`, MapModes, guarantee limits when using mapped buffers.
+- [Oracle Java 25 API — `ExtendedMapMode`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_ONLY_SYNC`/`READ_WRITE_SYNC` and NVM cache-line writeback.
 - [Oracle Java 25 API — `FileChannel.MapMode`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.MapMode.html): `READ_ONLY`, `READ_WRITE`, `PRIVATE`.
-- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): lịch sử bổ sung hỗ trợ non-volatile memory mapping trong Java 14 và mục tiêu persistence.
-- [Oracle Java 25 API — `MemorySegment`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemorySegment.html): lựa chọn mapped memory hiện đại khác, khi ứng dụng yêu cầu lifecycle được quản lý bởi `Arena`.
+- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): history of adding non-volatile memory mapping support in Java 14 and persistence goals.
+- [Oracle Java 25 API — `MemorySegment`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemorySegment.html): another modern mapped-memory option when applications require `Arena`-managed lifecycles.
 
-**Ghi nhớ:** Với `MappedByteBuffer`, **`force` là điểm yêu cầu đẩy các thay đổi của mapping tới storage**, không phải thao tác đổi cursor, đồng bộ thread hoặc transaction. Dùng **`force(index,length)`** khi chỉ cần một vùng; dùng **`READ_WRITE_SYNC`** cho NVM/DAX **chỉ khi nền tảng hỗ trợ**. Luôn phân biệt **bảo đảm cho file local**, hạn chế network/storage và nhu cầu thiết kế phục hồi sau crash.
+**Key takeaway:** With `MappedByteBuffer`, **`force` is the point where you request pushing mapping changes to storage**, not a cursor change, thread synchronization, or transaction. Use **`force(index,length)`** when only a sub-region is needed; use **`READ_WRITE_SYNC`** for NVM/DAX **only when supported by the platform**. Always distinguish **local-file guarantees**, network/storage limits, and the need for crash-recovery design.

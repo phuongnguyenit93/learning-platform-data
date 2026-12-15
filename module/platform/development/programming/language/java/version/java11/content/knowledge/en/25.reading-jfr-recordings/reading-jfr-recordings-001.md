@@ -1,37 +1,37 @@
-# Java 11+ — Đọc bản ghi JFR: `RecordingFile` và duyệt theo từng sự kiện
+# Java 11+ — Reading JFR Recordings: `RecordingFile` and Event-by-Event Iteration
 
-## 1. Mục tiêu: đọc dữ liệu JFR một cách có cấu trúc, không chỉ in log
+## 1. Goal: Reading JFR Data Structurally, Not Just Printing Logs
 
-**Java Flight Recorder (JFR)** lưu các sự kiện từ JVM và ứng dụng vào tệp nhị phân **`.jfr`**. Trong Java 11, module **`jdk.jfr`** cung cấp public API ở package **`jdk.jfr.consumer`** để đọc bản ghi đã lưu. Đối tượng trung tâm của bài này là **`RecordingFile`**; nó cho phép lần lượt đọc từng **`RecordedEvent`** mà không phải tự giải mã cấu trúc nhị phân JFR.
+**Java Flight Recorder (JFR)** stores events from the JVM and the application into a binary **`.jfr`** file. In Java 11, the **`jdk.jfr`** module provides a public API in the **`jdk.jfr.consumer`** package to read saved recordings. The central object of this lesson is **`RecordingFile`**; it allows reading each **`RecordedEvent`** sequentially without having to manually decode the JFR binary structure.
 
-Một bài toán điển hình: ứng dụng vừa kết thúc một phiên ghi JFR. Bạn cần biết trong khoảng thời gian đó có bao nhiêu sự kiện loại `lesson.StageStep`, sự kiện nào có trường `stage`, tổng `units` theo từng stage, duration của sự kiện, và những loại khác có xuất hiện hay không. Thay vì đọc toàn bộ file thành một chuỗi text, hãy:
+A typical problem: an application has just finished a JFR recording session. You need to know how many events of type `lesson.StageStep` occurred during that period, which events have a `stage` field, the total `units` per stage, event durations, and whether other types appeared. Instead of reading the entire file as a text string:
 
-1. Mở đúng file `.jfr` từ nguồn tin cậy.
-2. Dùng `RecordingFile.readEventTypes()` để khám phá **schema các loại sự kiện** khi cần.
-3. Lặp `while (file.hasMoreEvents()) { RecordedEvent e = file.readEvent(); ... }`.
-4. Xác định **tên event type** qua `e.getEventType().getName()`.
-5. Chỉ lấy các fields mình cần với `hasField` và typed getters.
-6. Lọc và tổng hợp dữ liệu theo type, thời gian, phase, thread hay nhu cầu nghiệp vụ.
-7. Đóng file bằng **try-with-resources**; báo cáo kết quả kèm ngữ cảnh recording và giới hạn của dữ liệu.
+1. Open the correct `.jfr` file from a trusted source.
+2. Use `RecordingFile.readEventTypes()` to inspect the **event type schema** when needed.
+3. Loop `while (file.hasMoreEvents()) { RecordedEvent e = file.readEvent(); ... }`.
+4. Identify the **event type name** via `e.getEventType().getName()`.
+5. Retrieve only the fields you need with `hasField` and typed getters.
+6. Filter and aggregate data by type, time, phase, thread, or business requirements.
+7. Close the file using **try-with-resources**; report results along with recording context and data limitations.
 
-**Điểm cốt lõi:** `RecordingFile` là API để đọc **các event đã được ghi**, không phải API thay đổi dữ liệu đang chạy của JVM. Nó khác `jdk.jfr.Recording` (dùng để **tạo/điều khiển phiên ghi**) và không phải một giao diện trực tiếp để subscribe mọi event trong một tiến trình đang sống.
+**Core point:** `RecordingFile` is an API for reading **already-recorded events**, not an API for modifying data in a running JVM. It differs from `jdk.jfr.Recording` (used to **create/control a recording session**) and is not a direct interface for subscribing to all events in a live process.
 
-Những API `RecordingFile`, `RecordedEvent` và `RecordedObject` được nêu dưới đây có trong **Java 11** và vẫn là nền tảng phù hợp trên các JDK hiện đại. Bài không sử dụng API cũ đã lỗi thời hoặc các method chỉ được bổ sung sau Java 11 rồi tuyên bố chúng có sẵn từ Java 11.
+The `RecordingFile`, `RecordedEvent`, and `RecordedObject` APIs presented below exist in **Java 11** and remain the right foundation on modern JDKs. This lesson does not use deprecated legacy APIs or methods added only after Java 11 while claiming they are available since Java 11.
 
-## 2. Các đối tượng liên quan và vòng đời một lần duyệt
+## 2. Related Objects and Single-Pass Lifecycle
 
-| Đối tượng | Vai trò | Ví dụ sử dụng |
+| Object | Role | Usage Example |
 | --- | --- | --- |
-| `Path` | Đường dẫn tệp nhị phân `.jfr` trên filesystem. | `Path.of("sample.jfr")` |
-| `RecordingFile` | Consumer đọc lần lượt các event và metadata từ tệp. | `new RecordingFile(path)` |
-| `EventType` | Mô tả tên, category, fields và metadata của **loại** event. | `event.getEventType()` |
-| `RecordedEvent` | Một **bản ghi sự kiện**: type, thời gian và giá trị field. | `file.readEvent()` |
-| `RecordedObject` | Lớp cha hỗ trợ lấy fields (kể cả đường dẫn nested trong một số trường hợp). | `event.hasField("units")` |
-| `ValueDescriptor` | Mô tả một field: tên, kiểu dữ liệu, annotations. | `event.getEventType().getFields()` |
-| `Instant` | Thời điểm bắt đầu/kết thúc event trên trục thời gian. | `event.getStartTime()` |
-| `Duration` | Thời lượng của **một event**. | `event.getDuration()` |
+| `Path` | Path to the binary `.jfr` file on the filesystem. | `Path.of("sample.jfr")` |
+| `RecordingFile` | Consumer that reads events and metadata sequentially from the file. | `new RecordingFile(path)` |
+| `EventType` | Describes the name, category, fields, and metadata of an event **type**. | `event.getEventType()` |
+| `RecordedEvent` | A **recorded event instance**: type, timing, and field values. | `file.readEvent()` |
+| `RecordedObject` | Superclass supporting field retrieval (including nested paths in some cases). | `event.hasField("units")` |
+| `ValueDescriptor` | Describes a field: name, data type, annotations. | `event.getEventType().getFields()` |
+| `Instant` | Start/end timestamp of an event on the timeline. | `event.getStartTime()` |
+| `Duration` | Duration of **one event**. | `event.getDuration()` |
 
-Luồng xử lý:
+Processing flow:
 
 ```text
                  sample.jfr
@@ -51,29 +51,29 @@ Luồng xử lý:
                      RecordedEvent.getEventType()
                                 |
                                 v
-                       Lọc tên event type
+                      Filter event type name
                                 |
                           +-----+------+
                           |            |
-                     đúng loại      khác loại
+                     matching type  other type
                           |            |
                           v            v
-                   hasField/getX    bỏ qua / đếm
+                   hasField/getX   skip / count
                           |
                           v
-                Tính toán, group, thống kê
+                Compute, group, aggregate stats
                           |
-                   Lặp event kế tiếp
+                   Loop to next event
                           |
                           v
                        close()
 ```
 
-**Một loại sự kiện có thể xuất hiện nhiều lần.** `EventType` là mô tả schema; `RecordedEvent` là một occurrence có timestamp/payload. Nếu `readEventTypes()` có tên `lesson.StageStep`, điều đó **không** nói loại đó đã có bao nhiêu occurrence: muốn đếm hãy duyệt events hoặc dùng công cụ thống kê phù hợp.
+**An event type can appear multiple times.** `EventType` is the schema description; `RecordedEvent` is an occurrence with a timestamp/payload. If `readEventTypes()` contains the name `lesson.StageStep`, that does **not** tell you how many occurrences that type had: to count them, iterate through the events or use an appropriate statistics tool.
 
-## 3. API `RecordingFile` của Java 11 — hợp đồng chính xác
+## 3. Java 11 `RecordingFile` API — Exact Contract
 
-Đoạn tối giản sau là mẫu chuẩn của Java 11:
+The following minimal snippet is the standard Java 11 pattern:
 
 ```java
 Path path = Path.of("sample.jfr");
@@ -85,41 +85,41 @@ try (RecordingFile file = new RecordingFile(path)) {
 }
 ```
 
-Đây là **snippet**, cần import `java.nio.file.Path`, `jdk.jfr.consumer.RecordingFile` và `RecordedEvent`, đồng thời xử lý `IOException`. Chương trình tự tạo file mẫu và đọc lại ở mục 8.
+This is a **snippet**; it requires importing `java.nio.file.Path`, `jdk.jfr.consumer.RecordingFile`, and `RecordedEvent`, as well as handling `IOException`. A complete program that generates a sample file and reads it back is in section 8.
 
-| Method | Tác dụng | Điều phải nhớ |
+| Method | Purpose | Things to Remember |
 | --- | --- | --- |
-| `new RecordingFile(Path file)` | Mở bản ghi từ đường dẫn. | Có thể ném `IOException`, gồm trường hợp tệp sai định dạng/không đọc được. **Chỉ mở recording từ nguồn tin cậy** theo Javadoc Oracle. |
-| `hasMoreEvents()` | `true` nếu còn event chưa được đọc. | Kết hợp với `readEvent()`; không tự mang theo event payload. |
-| `readEvent()` | Trả về **event tiếp theo** dưới dạng `RecordedEvent`. | Nếu gọi khi đã hết event, có thể ném **`EOFException`**; có thể ném `IOException` do đọc tệp lỗi. |
-| `readEventTypes()` | Danh sách `EventType` được định nghĩa trong recording. | Dùng khám phá metadata; **không** phải danh sách các occurrence. |
-| `close()` | Giải phóng tài nguyên liên quan file. | Dùng try-with-resources thay cho quên đóng ở nhánh lỗi. |
-| `RecordingFile.readAllEvents(Path)` | Static helper trả danh sách **tất cả** events. | Javadoc nói dành cho trường hợp đơn giản, **không phù hợp file lớn** vì nạp toàn bộ events vào list. |
+| `new RecordingFile(Path file)` | Opens a recording from a path. | May throw `IOException`, including when the file is malformed/unreadable. **Only open recordings from trusted sources** per Oracle Javadoc. |
+| `hasMoreEvents()` | `true` if there are unread events remaining. | Used together with `readEvent()`; does not carry an event payload itself. |
+| `readEvent()` | Returns the **next event** as a `RecordedEvent`. | If called when no events remain, may throw **`EOFException`**; may throw `IOException` on read error. |
+| `readEventTypes()` | List of `EventType` defined in the recording. | Used to inspect metadata; **not** a list of occurrences. |
+| `close()` | Releases resources associated with the file. | Use try-with-resources instead of forgetting to close on error paths. |
+| `RecordingFile.readAllEvents(Path)` | Static helper returning a list of **all** events. | Javadoc states it is for simple cases, **not suitable for large files** because it loads all events into a list. |
 
-Tại sao nên dùng `hasMoreEvents()` trước `readEvent()`? Vì nó biểu diễn đúng vòng đời iteration và tránh dùng **exception như điều kiện kết thúc bình thường**. Nếu code cần đọc đúng một event từ một file có thể rỗng, hãy kiểm tra `hasMoreEvents()` rồi mới gọi `readEvent()`.
+Why use `hasMoreEvents()` before `readEvent()`? Because it properly expresses the iteration lifecycle and avoids using an **exception as a normal termination condition**. If code needs to read exactly one event from a potentially empty file, check `hasMoreEvents()` first before calling `readEvent()`.
 
-### Đọc theo từng event không giống đọc theo từng byte
+### Reading Event-by-Event Is Not Like Reading Byte-by-Byte
 
-Không có lý do để sử dụng `InputStream.read(...)` rồi tự đoán ranh giới sự kiện JFR. Một event có thể chứa field lồng nhau, metadata được tham chiếu, timestamp, stack trace và các cấu trúc JFR khác. `RecordingFile` sẽ trả một **`RecordedEvent` có type/fields chuẩn**, không yêu cầu ứng dụng hiểu layout chunk/constant pool nội bộ của JFR.
+There is no reason to use `InputStream.read(...)` and try to guess JFR event boundaries manually. An event can contain nested fields, referenced metadata, timestamps, stack traces, and other JFR structures. `RecordingFile` returns a **`RecordedEvent` with standard type/fields**, without requiring the application to understand JFR's internal chunk/constant pool layout.
 
-**Không nên suy luận file chỉ có một event type** chỉ vì ứng dụng chủ động ghi một custom event. Runtime có thể có metadata hoặc các JDK events khác. Phải lọc bằng tên event cụ thể.
+**Do not assume a file has only one event type** just because the application explicitly wrote one custom event. The runtime may include metadata or other JDK events. Always filter by the specific event name.
 
-### Không đồng nghĩa “stream trực tiếp từ JVM”
+### Not Equivalent to "Streaming Live from the JVM"
 
-`RecordingFile` là **reader của tệp đã tồn tại**. Code có thể duyệt tuần tự từ disk thay vì dựng list toàn bộ file, nhưng nó **không** có nghĩa là stream live events với một giao thức subscribe. Nếu cần tiêu thụ JFR từ một JVM đang hoạt động, cần xem khả năng streaming riêng được hỗ trợ ở JDK mục tiêu và bài toán vận hành. Trọng tâm Java 11 ở đây là **offline file consumption**.
+`RecordingFile` is a **reader for an existing file**. Code can iterate sequentially from disk instead of building a list of the entire file, but that does **not** mean streaming live events with a subscribe protocol. If you need to consume JFR from a running JVM, you need to check the dedicated streaming capabilities supported on your target JDK and operational scenario. The Java 11 focus here is **offline file consumption**.
 
-## 4. Khám phá schema trước khi đọc giá trị
+## 4. Discovering the Schema Before Reading Values
 
-Một recording có thể chứa event types do **JDK**, thư viện hoặc chính ứng dụng định nghĩa. Ví dụ:
+A recording can contain event types defined by the **JDK**, libraries, or the application itself. For example:
 
-- `jdk.GarbageCollection`: event GC theo định nghĩa của runtime.
-- `jdk.JavaMonitorEnter`: thông tin liên quan vào Java monitor (phụ thuộc cấu hình/threshold).
-- `jdk.SocketRead` và `jdk.SocketWrite`: các event I/O theo settings của recording.
-- `lesson.StageStep`: custom event của chương trình ví dụ.
+- `jdk.GarbageCollection`: GC event defined by the runtime.
+- `jdk.JavaMonitorEnter`: information related to entering a Java monitor (depends on configuration/threshold).
+- `jdk.SocketRead` and `jdk.SocketWrite`: I/O events according to recording settings.
+- `lesson.StageStep`: custom event of the example program.
 
-Tên, fields và việc xuất hiện của các built-in event có thể thay đổi giữa các bản JDK, settings và workload. **Không tự viết code `event.getInt("bytes")` cho mọi loại event** mà chưa xác minh field có tồn tại, đúng type và đúng đơn vị.
+The names, fields, and presence of built-in events can change across JDK versions, settings, and workloads. **Do not write `event.getInt("bytes")` for every event type** without verifying that the field exists, has the right type, and uses the right unit.
 
-Với Java 11:
+With Java 11:
 
 ```java
 try (RecordingFile file = new RecordingFile(Path.of("sample.jfr"))) {
@@ -129,75 +129,75 @@ try (RecordingFile file = new RecordingFile(Path.of("sample.jfr"))) {
 }
 ```
 
-Snippet trên cần import `jdk.jfr.EventType`, `java.nio.file.Path` và `RecordingFile`, cùng xử lý `IOException`. Nó dùng để thấy **danh sách schema**, không phải print các event occurrences.
+The snippet above requires importing `jdk.jfr.EventType`, `java.nio.file.Path`, and `RecordingFile`, plus handling `IOException`. It is used to view the **schema list**, not to print event occurrences.
 
-Để xem fields của một type:
+To inspect the fields of a type:
 
 ```java
 for (ValueDescriptor field : event.getEventType().getFields()) {
     String name = field.getName();
     String javaType = field.getTypeName();
-    // Lưu tên và kiểu để kiểm tra tương thích.
+    // Store name and type to check compatibility.
 }
 ```
 
-Đây là đoạn nằm trong nơi đã có `RecordedEvent event`; cần import `jdk.jfr.ValueDescriptor`. Metadata có thể cho biết field kiểu `int`, `long`, `java.lang.String`, timestamp, timespan, thread object hoặc object structure khác.
+This snippet goes where a `RecordedEvent event` is already available; it requires importing `jdk.jfr.ValueDescriptor`. Metadata can indicate fields of type `int`, `long`, `java.lang.String`, timestamp, timespan, thread object, or another object structure.
 
-Một cơ chế đọc ổn định nên áp dụng thứ tự:
+A robust reading mechanism should follow this order:
 
-1. Xác định `event.getEventType().getName()` đúng loại mình hỗ trợ.
-2. Kiểm tra danh sách field names và các type cần thiết.
-3. Chỉ sau đó gọi `event.getString("stage")`, `event.getInt("units")` hoặc getter tương ứng.
-4. Khi version/schema không như mong đợi, báo lỗi có thể hành động được hoặc xử lý theo adapter tương thích, **không âm thầm coi field thiếu là số 0**.
+1. Verify `event.getEventType().getName()` matches the type you support.
+2. Check the list of required field names and types.
+3. Only then call `event.getString("stage")`, `event.getInt("units")`, or the corresponding getter.
+4. When the version/schema is unexpected, report an actionable error or handle it via a compatibility adapter; **do not silently treat a missing field as 0**.
 
-**`hasField(name)` chỉ xác minh field tồn tại**. Nó không chứng minh field ấy luôn khác `null`, có đúng kiểu bạn kỳ vọng, hoặc giá trị không vi phạm logic nghiệp vụ. `getInt("units")` có thể ném `IllegalArgumentException` nếu field không tồn tại hoặc không thể chuyển hợp lệ sang `int`. Với field object lồng nhau, bất kỳ phần nào `null` đều có thể khiến việc truy cập nested path thất bại; phải kiểm tra.
+**`hasField(name)` only verifies that the field exists.** It does not prove the field is always non-`null`, has the exact type you expect, or has a value that satisfies business logic. `getInt("units")` can throw `IllegalArgumentException` if the field does not exist or cannot be validly converted to `int`. For nested object fields, any `null` part can cause nested path access to fail; you must check.
 
-## 5. Đọc đúng `RecordedEvent`: loại, timestamp, duration, thread và stack
+## 5. Reading `RecordedEvent` Properly: Type, Timestamp, Duration, Thread, and Stack
 
-| API của `RecordedEvent` | Trả về | Sử dụng |
+| `RecordedEvent` API | Returns | Usage |
 | --- | --- | --- |
-| `getEventType()` | `EventType` | Phân loại và kiểm tra schema. |
-| `getStartTime()` | `Instant` | Đặt event trên timeline. |
-| `getEndTime()` | `Instant` | Thời điểm kết thúc; với instant event thường bằng start. |
-| `getDuration()` | `Duration` | Độ dài event theo ý nghĩa type. |
-| `getThread()` | `RecordedThread` hoặc `null` | Xem thread commit event nếu đã được ghi. |
-| `getStackTrace()` | `RecordedStackTrace` hoặc `null` | Phân tích call stack nếu recording bật/ghi stack. |
-| `hasField(String)` | `boolean` | Kiểm tra field trước khi đọc. |
-| `getInt/getLong/getString/getBoolean` | Giá trị typed | Đọc các fields đúng tên/kiểu. |
-| `getValue(String)` | Giá trị tổng quát theo field | Khi cần object/nested field mà schema đã được xác minh. |
+| `getEventType()` | `EventType` | Categorize and inspect schema. |
+| `getStartTime()` | `Instant` | Place the event on a timeline. |
+| `getEndTime()` | `Instant` | End time; for instant events, usually equal to start. |
+| `getDuration()` | `Duration` | Event duration according to the type's semantics. |
+| `getThread()` | `RecordedThread` or `null` | Inspect the thread that committed the event, if recorded. |
+| `getStackTrace()` | `RecordedStackTrace` or `null` | Analyze the call stack if the recording enabled/captured stacks. |
+| `hasField(String)` | `boolean` | Check field existence before reading. |
+| `getInt/getLong/getString/getBoolean` | Typed value | Read fields matching name/type. |
+| `getValue(String)` | General field value | When an object/nested field is needed and schema has been verified. |
 
-Cần hiểu đúng:
+Be careful to understand correctly:
 
-- `getStartTime()` và `getEndTime()` là **thời điểm** `Instant`, không phải số mili giây dùng trực tiếp để tính tổng.
-- `getDuration()` là **elapsed event duration**, **không tự bằng CPU time**. Một event chờ file/socket/lock có thể có duration dài nhưng thời gian CPU rất nhỏ.
-- Instant events có thể có `duration = Duration.ZERO`; điều đó không đồng nghĩa “event lỗi”.
-- `getThread() == null` hoặc `getStackTrace() == null` là kết quả hợp lệ nếu recording không lưu thông tin đó. Không lấy null làm bằng chứng không có thread/call stack khi runtime thực thi.
-- Events có thể được sampling, lọc threshold, tắt theo recording settings hoặc nằm ngoài cửa sổ chụp. **Count đã ghi ≠ số lần method nghiệp vụ thực sự chạy** trong mọi tình huống.
-- Dữ liệu JFR còn có các annotations như `@Timestamp`, `@Timespan` và `@Unsigned`; chọn typed getter đúng, tránh tự cast một `Object` theo giả định không kiểm tra.
+- `getStartTime()` and `getEndTime()` are **`Instant` points in time**, not millisecond counts used directly for summation.
+- `getDuration()` is **elapsed event duration**, **not automatically equal to CPU time**. An event waiting on a file/socket/lock can have a long duration but very little CPU time.
+- Instant events can have `duration = Duration.ZERO`; that does not mean "error event".
+- `getThread() == null` or `getStackTrace() == null` is a valid result if the recording did not store that information. Do not treat null as proof that no thread/call stack existed during runtime execution.
+- Events may be sampled, threshold-filtered, disabled by recording settings, or fall outside the capture window. **Recorded count ≠ actual number of business method executions** in all scenarios.
+- JFR data also carries annotations like `@Timestamp`, `@Timespan`, and `@Unsigned`; choose the right typed getter and avoid blindly casting an `Object` on unchecked assumptions.
 
-### Cẩn thận với đơn vị
+### Be Careful with Units
 
-`Duration` có thể đổi đơn vị:
+`Duration` can be converted across units:
 
 ```java
 long millis = event.getDuration().toMillis();
 long nanos = event.getDuration().toNanos();
 ```
 
-Đây là đoạn minh họa nơi đã có `RecordedEvent event`. `toMillis()` bỏ phần nhỏ hơn một mili giây; nếu đang phân tích sự kiện ngắn, nên giữ đơn vị nanosecond hoặc thống kê độ phân giải phù hợp. Không chuyển mọi duration thành `int` rồi gây tràn.
+This illustrates a context where `RecordedEvent event` is already available. `toMillis()` truncates sub-millisecond fractions; if analyzing short events, keep nanoseconds or statistics at an appropriate resolution. Do not convert every duration to `int` and cause overflow.
 
-Khi báo cáo:
+When reporting:
 
-- Nói rõ cửa sổ thời gian `Instant` (UTC hoặc timezone trình bày).
-- Phân biệt **count**, **tổng duration**, **elapsed wall time của cả phiên**, **CPU samples**, **bytes đọc/ghi**.
-- Tránh cộng duration của nhiều thread chạy song song rồi kết luận thành thời gian trôi qua thực tế.
-- Nếu cần phân tích critical path, phải có correlation context như request ID/trace ID đã được ghi vào event hoặc được đối chiếu an toàn.
+- Clearly state the `Instant` time window (UTC or presentation timezone).
+- Distinguish **count**, **total duration**, **elapsed wall time of the session**, **CPU samples**, and **bytes read/written**.
+- Avoid summing durations of multiple threads running in parallel and concluding that total is actual elapsed wall time.
+- If critical-path analysis is required, you need correlation context such as a request ID/trace ID recorded in the events or safely correlated.
 
-## 6. Lọc theo event type và thời gian
+## 6. Filtering by Event Type and Time
 
-### 6.1. Tên type là khóa lọc đáng tin hơn ID cứng
+### 6.1. Type Name Is a More Reliable Filter Key Than Hardcoded IDs
 
-Trong file nhiều loại sự kiện:
+In a file with multiple event types:
 
 ```java
 while (file.hasMoreEvents()) {
@@ -206,18 +206,18 @@ while (file.hasMoreEvents()) {
         continue;
     }
 
-    // Chỉ đến đây mới đọc field riêng của StageStep.
+    // Only read StageStep-specific fields here.
     String stage = event.getString("stage");
     int units = event.getInt("units");
-    // Tổng hợp dữ liệu.
+    // Aggregate data.
 }
 ```
 
-Snippet này nằm trong scope đã có `RecordingFile file`; cần bảo đảm `stage`/`units` tồn tại và có đúng kiểu. Đối tượng `EventType` có thể có numeric ID trong metadata, nhưng **đừng hard-code event ID** từ một recording để parse một recording khác: event type ID và metadata nội bộ có thể khác theo JDK, file hoặc cấu hình. **Tên type** là cơ sở lọc dễ kiểm tra hơn khi giao thức custom event quy định một tên ổn định.
+This snippet is inside a scope with `RecordingFile file`; ensure `stage`/`units` exist and have the expected types. An `EventType` object may have a numeric ID in metadata, but **do not hardcode an event ID** from one recording to parse another recording: event type IDs and internal metadata can differ by JDK, file, or configuration. The **type name** is a much more verifiable filter basis when a custom event protocol defines a stable name.
 
-### 6.2. Lọc thời gian bằng `Instant`
+### 6.2. Filtering Time with `Instant`
 
-Nếu cần phân tích một khoảng thời gian cụ thể:
+If you need to analyze a specific time range:
 
 ```java
 Instant from = Instant.parse("2026-11-07T10:00:00Z");
@@ -229,17 +229,17 @@ while (file.hasMoreEvents()) {
     if (start.isBefore(from) || !start.isBefore(until)) {
         continue;
     }
-    // Event có start trong [from, until).
+    // Event has start within [from, until).
 }
 ```
 
-Đoạn này **chỉ minh họa filtering**, không chạy độc lập; cần import `Instant`, có `RecordingFile file` đã mở, và cửa sổ thời gian thay bằng thời điểm thực của recording. Ví dụ lọc **theo start time**; với event kéo dài vượt qua ranh giới, nếu mục tiêu là phát hiện **overlap**, hãy dùng điều kiện dựa trên cả start/end: `event.getEndTime().isAfter(from) && event.getStartTime().isBefore(until)`, và quyết định rõ trường hợp sự kiện instant nằm đúng biên.
+This snippet **only illustrates filtering**, not standalone execution; it requires importing `Instant`, having an open `RecordingFile file`, and replacing the time window with actual recording timestamps. The example filters **by start time**; for events spanning across boundaries, if the goal is to detect **overlap**, use a condition based on both start and end: `event.getEndTime().isAfter(from) && event.getStartTime().isBefore(until)`, and explicitly decide how to handle instant events lying exactly on the boundary.
 
-**Đừng đoán thứ tự file luôn toàn cục tăng dần theo start time** rồi `break` khi gặp một event ngoài cửa sổ, trừ khi API/format/công cụ bảo đảm thứ tự đó trong tình huống của bạn. Duyệt đủ events trong file và lọc từng cái là lựa chọn an toàn, nhất là khi cần so sánh nhiều thread/chunks.
+**Do not assume the file is globally ordered in ascending start-time order** and `break` as soon as an event outside the window is encountered, unless the API/format/tool guarantees that ordering in your scenario. Iterating over all events in the file and filtering each one is the safe choice, especially when comparing across multiple threads/chunks.
 
-## 7. Tổng hợp trong lúc duyệt, tránh giữ toàn bộ events
+## 7. Aggregating While Iterating, Avoiding Retaining All Events
 
-Với file lớn, cách tiếp cận tốt là duy trì **thống kê tích lũy**:
+For large files, a good approach is to maintain **cumulative statistics**:
 
 ```java
 Map<String, Long> countByType = new TreeMap<>();
@@ -253,38 +253,38 @@ try (RecordingFile file = new RecordingFile(path)) {
 }
 ```
 
-Đây là snippet nằm trong method có `Path path` và import `Map`/`TreeMap`/`RecordingFile`/`RecordedEvent`; cần xử lý `IOException`. Bộ nhớ chỉ tăng theo **số lượng nhóm** (event types), không theo **tổng số occurrences**. Với nhóm động theo trường có cardinality cao (thread ID/request ID/URL), vẫn cần giới hạn key, quota và chính sách aggregate để tránh hàng triệu entries.
+This is a snippet inside a method with `Path path` and imports for `Map`/`TreeMap`/`RecordingFile`/`RecordedEvent`; `IOException` must be handled. Memory grows only with the **number of groups** (event types), not with the **total number of occurrences**. When dynamically grouping by high-cardinality fields (thread ID/request ID/URL), you still need key limits, quotas, and aggregation policies to avoid millions of map entries.
 
-Khác với:
+Contrast with:
 
 ```java
 List<RecordedEvent> all = RecordingFile.readAllEvents(path);
 ```
 
-`readAllEvents` là API có thật trong Java 11, hữu ích với các file nhỏ và test ngắn, nhưng **Javadoc nói rõ không dành cho large files**. Khi đưa JFR vào pipeline phân tích có dữ liệu dài hoặc nhiều events, ưu tiên `RecordingFile` và `hasMoreEvents/readEvent` để tránh bắt buộc giữ tất cả trong RAM.
+`readAllEvents` is a real API in Java 11, useful for small files and short tests, but **Javadoc explicitly states it is not intended for large files**. When bringing JFR into an analysis pipeline with long-running data or many events, prefer `RecordingFile` and `hasMoreEvents/readEvent` to avoid forcing everything into RAM.
 
-### Đếm occurrence khác với tính thời lượng và thống kê mẫu
+### Counting Occurrences Differs from Summing Durations and Sample Statistics
 
-Tổng số `RecordedEvent` được đọc chỉ là số **events thực sự được recording lưu**. Các built-in events như method sampling, allocation, periodic CPU samples có cơ chế thu thập khác custom events ghi mỗi lần. Khi hiển thị dashboard:
+The total `RecordedEvent` count read is only the number of **events actually stored by the recording**. Built-in events such as method sampling, allocation, and periodic CPU samples have collection mechanisms that differ from custom events committed on every occurrence. When displaying a dashboard:
 
-- Ghi **count of recorded events** thay vì “total method calls” nếu đang dùng samples.
-- Với duration, công bố đơn vị và cách xử lý overlap.
-- Với percentages, ghi rõ mẫu số, cửa sổ và event settings.
-- Với custom event, ghi rõ `@Threshold`, `@Period`, việc `commit()` và có bật type trong `Recording` không.
-- Nếu không có dữ liệu, nói “không có event được ghi trong cửa sổ này theo settings đã dùng”, **không** suy ra hoạt động đó chắc chắn không xảy ra.
+- Label **count of recorded events** instead of "total method calls" if using samples.
+- For durations, state the unit and how overlap is handled.
+- For percentages, state the denominator, window, and event settings.
+- For custom events, note `@Threshold`, `@Period`, `commit()`, and whether the type was enabled in `Recording`.
+- If there is no data, state "no events were recorded in this window under the settings used", **do not** infer that the activity definitely did not occur.
 
-## 8. Chương trình Java 11 hoàn chỉnh: sinh bản ghi thật rồi duyệt từng event
+## 8. Complete Java 11 Program: Generating a Real Recording Then Iterating Event-by-Event
 
-Để bài học có **đầu vào thật**, ví dụ viết một chương trình Java source duy nhất **`RecordingFileWalkDemo.java`** có hai chế độ:
+To give the lesson **real input**, write a single Java source program **`RecordingFileWalkDemo.java`** with two modes:
 
-- **`capture`:** tạo bản ghi JFR `sample.jfr` với ba event `lesson.StageStep` (load 5, transform 7, save 11) và một event `lesson.Marker` (done).
-- **`inspect`:** mở đúng file đó bằng `RecordingFile`, đọc `readEventTypes()` để xác nhận schema, duyệt **từng event** qua `hasMoreEvents/readEvent`, lọc type, dùng `hasField`/typed getters, tổng hợp `units` theo stage và kiểm tra duration không âm.
+- **`capture`:** creates JFR recording `sample.jfr` with three `lesson.StageStep` events (load 5, transform 7, save 11) and one `lesson.Marker` event (done).
+- **`inspect`:** opens that exact file with `RecordingFile`, reads `readEventTypes()` to verify the schema, iterates **event-by-event** via `hasMoreEvents/readEvent`, filters types, uses `hasField`/typed getters, aggregates `units` by stage, and checks for non-negative durations.
 
-Chương trình được thiết kế để **stdout xác định**, không phụ thuộc timestamps, kích thước file, ID nội bộ, thread ID hay các JDK events khác. `TreeMap` sắp xếp tên stage theo alphabet khi in; không suy luận đó là thứ tự phát sinh sự kiện.
+The program is designed for **deterministic stdout**, independent of timestamps, file size, internal IDs, thread IDs, or other JDK events. `TreeMap` sorts stage names alphabetically when printing; do not infer that this is the order in which events occurred.
 
-**Bản ghi được tạo bằng API JFR chính thức trong chính JVM** — không phải list object giả rồi tuyên bố đã parse file JFR. Code không truy cập mạng, không ghi dữ liệu nhạy cảm, và chỉ ghi tệp mà người học chỉ định trong thư mục thử nghiệm.
+**The recording is created using the official JFR API inside the JVM itself** — not a fake list of objects claiming to parse a JFR file. The code accesses no network, writes no sensitive data, and writes only the file specified by the learner in the test directory.
 
-### 8.1. Mã nguồn `RecordingFileWalkDemo.java`
+### 8.1. Source Code `RecordingFileWalkDemo.java`
 
 ```java
 import java.io.IOException;
@@ -418,9 +418,9 @@ public final class RecordingFileWalkDemo {
 }
 ```
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compiling and Running
 
-Dùng **JDK 11 trở lên**, có module `jdk.jfr` (cài đặt JDK hỗ trợ Flight Recorder). Cờ `--release 11` buộc compiler chỉ dùng cú pháp và public API tương thích Java 11.
+Use **JDK 11 or later** with the `jdk.jfr` module (a JDK installation supporting Flight Recorder). The `--release 11` flag forces the compiler to use only syntax and public APIs compatible with Java 11.
 
 ```bash
 javac -encoding UTF-8 --release 11 RecordingFileWalkDemo.java
@@ -428,7 +428,7 @@ java RecordingFileWalkDemo capture sample.jfr
 java RecordingFileWalkDemo inspect sample.jfr
 ```
 
-**Stdout đúng tám dòng đã được kiểm chứng:**
+**Verified exact eight-line stdout:**
 
 ```text
 recording-created=true
@@ -441,58 +441,58 @@ fields-present=true
 durations-nonnegative=true
 ```
 
-Các dòng trong khối trên là output liên tiếp từ hai lần chạy: `capture` in dòng thứ nhất, `inspect` in bảy dòng tiếp theo.
+The lines above are the consecutive outputs from the two runs: `capture` prints the first line, `inspect` prints the next seven lines.
 
-### 8.3. Giải thích kết quả chính xác
+### 8.3. Exact Explanation of the Output
 
-1. **`recording-created=true`:** đường dẫn `sample.jfr` tồn tại dưới dạng regular file sau khi `Recording.stop()` và `dump(...)`. Đây là một **tệp JFR thật**, không phải file text.
-2. **`stage-type-found=true`:** `readEventTypes()` tìm được `EventType` tên `lesson.StageStep`, có các fields `stage` và `units`. Điều đó kiểm chứng metadata được parser hiểu; nó chưa phải bộ đếm occurrences.
-3. **`stage-events=3`:** vòng lặp đọc ba `RecordedEvent` đúng tên type `lesson.StageStep`; chỉ đếm loại đã lọc.
-4. **`marker-events=1`:** event thứ hai, `lesson.Marker`, cũng có trong cùng recording; code lọc rõ ràng để không cộng field `units` không có ở Marker.
-5. **`units-total=23`:** ba giá trị `5 + 7 + 11`, là dữ liệu ứng dụng do fixture tạo; không phải số byte JFR hoặc CPU utilization.
-6. **`by-stage=load:5,save:11,transform:7`:** `TreeMap` sắp xếp theo **tên**, không phải timestamp. Thứ tự capture của fixture là load, transform, save.
-7. **`fields-present=true`:** mỗi StageStep được đọc có hai field cần thiết. Code vẫn dùng typed getters dựa trên schema do fixture kiểm soát; khi đọc file bên ngoài cần kiểm tra **cả type** nếu schema có thể thay đổi.
-8. **`durations-nonnegative=true`:** các StageStep không có duration âm. Bài test không khẳng định các công đoạn đã tiêu tốn một số milliseconds cố định; thời lượng có thể rất nhỏ hoặc bằng không.
+1. **`recording-created=true`:** the `sample.jfr` path exists as a regular file after `Recording.stop()` and `dump(...)`. This is a **real JFR file**, not a text file.
+2. **`stage-type-found=true`:** `readEventTypes()` finds an `EventType` named `lesson.StageStep` with fields `stage` and `units`. That verifies the metadata is understood by the parser; it is not an occurrence counter.
+3. **`stage-events=3`:** the loop reads three `RecordedEvent` instances with exact type name `lesson.StageStep`; only the filtered type is counted.
+4. **`marker-events=1`:** the second event, `lesson.Marker`, is also in the same recording; the code explicitly filters so it does not add a `units` field that Marker does not have.
+5. **`units-total=23`:** the three values `5 + 7 + 11`, which are application data generated by the fixture; not JFR byte counts or CPU utilization.
+6. **`by-stage=load:5,save:11,transform:7`:** `TreeMap` sorts by **name**, not by timestamp. The fixture's capture order is load, transform, save.
+7. **`fields-present=true`:** each StageStep read has both required fields. The code still relies on typed getters based on a fixture-controlled schema; when reading external files, check **types as well** if the schema can change.
+8. **`durations-nonnegative=true`:** the StageSteps have no negative durations. The test does not assert that the steps took a fixed number of milliseconds; the duration can be very small or zero.
 
-Chương trình còn tạo `Marker.message="done"`, nhưng không in chuỗi này trong stdout vì ví dụ tập trung vào **tách và xử lý các loại event**. Người đọc có thể dùng công cụ `jfr print` để kiểm tra dữ liệu Marker.
+The program also creates `Marker.message="done"`, but does not print this string to stdout because the example focuses on **separating and processing event types**. Readers can use the `jfr print` tool to inspect Marker data.
 
-### 8.4. Đối chiếu độc lập bằng CLI của JDK
+### 8.4. Independent Verification with the JDK CLI
 
-Trong cùng thư mục có `sample.jfr`:
+In the same directory containing `sample.jfr`:
 
 ```bash
 jfr summary sample.jfr
 jfr print --events lesson.StageStep,lesson.Marker sample.jfr
 ```
 
-Trong môi trường kiểm thử đã chạy:
+In the test environment where this was run:
 
-- `jfr summary` cho **`lesson.StageStep`: 3** và **`lesson.Marker`: 1**.
-- `jfr print` xuất ba `lesson.StageStep` với `stage=load/transform/save`, `units=5/7/11`, cùng một `lesson.Marker` với `message="done"`.
+- `jfr summary` reported **`lesson.StageStep`: 3** and **`lesson.Marker`: 1**.
+- `jfr print` output three `lesson.StageStep` events with `stage=load/transform/save`, `units=5/7/11`, along with one `lesson.Marker` with `message="done"`.
 
-`jfr` có thể in thêm timestamp, duration, thread ID, stack metadata và fields hệ thống khác; đây là dữ liệu do runtime quyết định. File size và các event types nội bộ cũng thay đổi tùy JDK/OS/cấu hình, vì thế **không khóa cứng số byte file** làm assertion.
+`jfr` may additionally print timestamps, durations, thread IDs, stack metadata, and other system fields; this data is determined by the runtime. File size and internal event types also vary depending on JDK/OS/configuration, so **do not hardcode the file byte count** as an assertion.
 
-Để xem type layout và định dạng máy đọc được khi công cụ hỗ trợ, có thể dùng:
+To view type layout and machine-readable formats when supported by the tool, you can use:
 
 ```bash
 jfr metadata sample.jfr
 jfr print --json --events lesson.StageStep sample.jfr
 ```
 
-Lệnh `jfr print --json` là **bước xuất dữ liệu từ file JFR**, không chứng minh file gốc vốn là JSON.
+`jfr print --json` is an **export step from the JFR file**, not proof that the original file was JSON.
 
-## 9. Xây hàm phân tích có khả năng tái sử dụng
+## 9. Building Reusable Analysis Functions
 
-Sau khi hiểu demo, một pipeline thực tế có thể phân tách thành:
+After understanding the demo, a practical pipeline can be separated into:
 
-- **File validation:** kiểm tra đường dẫn nằm trong thư mục được phép, quyền truy cập, kích thước, nguồn gốc và định dạng có thể mở.
-- **Reader:** tạo `RecordingFile` trong scope try-with-resources, không giữ reader sống lâu tùy tiện.
-- **Schema adapter:** biết những event type names/field names mà phiên bản parser hỗ trợ, phát hiện field thiếu hoặc sai kiểu.
-- **Filter:** xác định event type, time window, thread, duration/threshold và điều kiện nghiệp vụ.
-- **Aggregator:** giữ state thống kê đủ nhỏ (count, sum, min/max, histogram hạn chế cardinality).
-- **Reporter:** công bố kết quả, đơn vị, thời gian, recording settings và giới hạn dữ liệu.
+- **File validation:** verify the path is within an allowed directory, permissions, size, origin, and openable format.
+- **Reader:** create `RecordingFile` inside a try-with-resources scope; do not keep the reader alive arbitrarily long.
+- **Schema adapter:** know which event type names/field names the parser version supports, detecting missing or mistyped fields.
+- **Filter:** specify event type, time window, thread, duration/threshold, and business conditions.
+- **Aggregator:** keep statistical state sufficiently small (count, sum, min/max, cardinality-bounded histogram).
+- **Reporter:** publish results, units, timeframe, recording settings, and data limitations.
 
-Một API xử lý sự kiện do ứng dụng định nghĩa có thể lấy callback kiểu:
+An application-defined event-processing API might take a callback like:
 
 ```java
 interface EventVisitor {
@@ -500,7 +500,7 @@ interface EventVisitor {
 }
 ```
 
-Đây là **định nghĩa minh họa**, không phải interface public của `jdk.jfr`; muốn dùng cần một lớp bao quản lý nguồn file và xử lý `IOException`. Ví dụ adapter:
+This is an **illustrative definition**, not a public interface in `jdk.jfr`; using it requires a wrapper managing the file source and handling `IOException`. Example adapter:
 
 ```java
 static void walk(Path path, EventVisitor visitor) throws IOException {
@@ -512,33 +512,33 @@ static void walk(Path path, EventVisitor visitor) throws IOException {
 }
 ```
 
-Mã trên chỉ là snippet trong cùng class đã khai báo `EventVisitor` và import; `RecordingFile` vẫn được đóng dù callback ném runtime exception.
+The code above is only a snippet within the same class that declared `EventVisitor` and imports; `RecordingFile` is still closed even if the callback throws a runtime exception.
 
-**Cẩn trọng với object lifetime:** không nên mặc định một `RecordedEvent` do bạn giữ trong list là snapshot tối ưu cho file vài gigabyte, dù nó là object Java đọc từ disk. Nếu cần giữ fields sau vòng lặp, ưu tiên tạo DTO nhỏ chứa đúng những trường cần thiết; bỏ các object graph/stack trace có cardinality cao để bảo vệ RAM.
+**Watch out for object lifetime:** do not assume keeping `RecordedEvent` instances in a list is an optimal snapshot for a multi-gigabyte file, even though it is a Java object read from disk. If you need to retain fields after the loop, prefer creating a small DTO containing only the needed fields; discard high-cardinality object graphs/stack traces to protect RAM.
 
-## 10. Tương thích với recordings từ nhiều JDK và event schema khác nhau
+## 10. Compatibility Across Recordings from Different JDKs and Event Schemas
 
-Các bản ghi từ JDK khác nhau có thể khác:
+Recordings from different JDKs may vary in:
 
-- **Định dạng binary/version:** một reader quá cũ có thể không parse được file do JDK mới tạo.
-- **Danh sách event types:** sự kiện JDK có thể được bổ sung, thay đổi hoặc không xuất hiện tùy cấu hình.
-- **Tên/kiểu field:** một sự kiện có thể có thêm fields, một type thay đổi field/annotation hoặc có nested values khác.
-- **Annotation timespan/timestamp:** dữ liệu raw có thể có unit/encoding khác; typed getters giúp diễn giải chính xác.
-- **Stack/thread metadata:** có thể không được bật/ghi, kết quả `null` là bình thường.
-- **Sampling/threshold:** cùng tên event nhưng số occurrence được ghi khác vì cấu hình recorder không giống nhau.
+- **Binary format/version:** an overly old reader may fail to parse a file created by a newer JDK.
+- **Event type list:** JDK events may be added, changed, or absent depending on configuration.
+- **Field names/types:** an event may gain fields, change a field/annotation, or have different nested values.
+- **Timespan/timestamp annotations:** raw data may use different units/encodings; typed getters help interpret them accurately.
+- **Stack/thread metadata:** may not be enabled/recorded; `null` results are normal.
+- **Sampling/threshold:** the same event name can have different recorded occurrence counts because recorder configurations differ.
 
-Nguyên tắc tương thích:
+Compatibility principles:
 
-1. Xem version **JDK ghi file** và **JDK chạy reader**.
-2. Xem `readEventTypes()` trước hoặc kiểm tra type cụ thể ngay trong vòng lặp.
-3. Dựa vào **type name + field metadata**, không dùng số ID cố định.
-4. Ưu tiên parse những fields cần và **bỏ qua field không biết** nếu protocol cho phép.
-5. Với field bắt buộc bị thiếu/sai type, báo **unsupported schema** thay vì ngầm suy ra 0/null.
-6. Viết integration tests với một bộ file từ những JDK versions được support trong sản phẩm.
-7. Nếu công cụ cũ không đọc được file mới, thử **reader được cập nhật trong môi trường phân tích riêng**; không cần chỉnh JVM production chỉ để đọc.
-8. Với `--release 11`, chỉ dùng API **có trong Java 11**, không copy các helper mới từ Javadoc JDK 21/25 mà không kiểm tra `@since`.
+1. Check the **JDK version that wrote the file** and the **JDK running the reader**.
+2. Inspect `readEventTypes()` upfront or check specific types inside the loop.
+3. Rely on **type name + field metadata**, not hardcoded numeric IDs.
+4. Prefer parsing only needed fields and **ignoring unknown fields** if the protocol permits.
+5. For missing/mistyped required fields, report **unsupported schema** instead of silently defaulting to 0/null.
+6. Write integration tests with a corpus of files from the JDK versions supported by the product.
+7. If legacy tooling cannot read new files, use an **updated reader in a separate analysis environment**; there is no need to alter the production JVM just for reading.
+8. With `--release 11`, use only APIs **present in Java 11**; do not copy newer helpers from JDK 21/25 Javadoc without checking `@since`.
 
-### Một kiểu validation field an toàn hơn
+### A Safer Field Validation Pattern
 
 ```java
 EventType type = event.getEventType();
@@ -552,131 +552,131 @@ if (!unitsAsInt) {
 int units = event.getInt("units");
 ```
 
-Đây là snippet dựa trên `RecordedEvent event`, cần import `EventType`. So với chỉ `hasField("units")`, nó kiểm tra **tên và type** ở schema trước khi đọc. Nếu data source dùng unsigned annotation, numeric widening hoặc field type khác, logic cần được thiết kế theo đặc tả sự kiện thay vì ép cast không kiểm chứng.
+This is a snippet based on `RecordedEvent event` and requires importing `EventType`. Compared to only `hasField("units")`, it checks **both name and type** in the schema before reading. If a data source uses an unsigned annotation, numeric widening, or a different field type, logic should be designed per the event specification rather than unchecked casting.
 
-**Không coi một `EventType` có label “Units” giống field tên `units`.** GUI có thể hiển thị label thân thiện, nhưng API typed getters sử dụng **field name** chính xác.
+**Do not treat an `EventType` field label "Units" as identical to field name `units`.** GUIs may display a friendly label, while typed getter APIs use the exact **field name**.
 
-## 11. Độ bền và hiệu năng khi duyệt file lớn
+## 11. Resilience and Performance When Iterating Large Files
 
-Một file `.jfr` có thể được ghi trong nhiều phút hoặc nhiều giờ, chứa nhiều chunks/events. Dù consumer loop không nạp toàn bộ events vào một `List`, ứng dụng vẫn có thể tốn CPU/RAM/disk I/O để giải mã metadata và đọc event payload.
+A `.jfr` file can be recorded over many minutes or hours, containing many chunks/events. Even if the consumer loop does not load all events into a `List`, the application can still spend CPU/RAM/disk I/O decoding metadata and reading event payloads.
 
-Các điểm cần kiểm soát:
+Points to control:
 
-| Rủi ro | Cách thiết kế |
+| Risk | Design Approach |
 | --- | --- |
-| `readAllEvents` trên file lớn | Dùng `RecordingFile` lặp từng event. |
-| Lưu cả `RecordedEvent` vào list lớn | Tổng hợp ngay; chỉ giữ DTO nhỏ hoặc Top-N có giới hạn. |
-| Cardinality cực cao của `Map<key,count>` | Chọn key phù hợp, giới hạn nhóm, làm windowing hoặc spill sang storage có quota. |
-| Parse tệp không đáng tin | Không cho parser xử lý file từ nguồn không kiểm soát trong process có đặc quyền; cô lập/giới hạn tài nguyên. |
-| File hỏng/cắt giữa chừng | Bắt lỗi I/O, không xuất báo cáo hoàn chỉnh từ dữ liệu nửa chừng mà không đánh dấu partial. |
-| Event type/schema lạ | Bỏ qua an toàn nếu không liên quan hoặc báo schema không tương thích khi field bắt buộc thiếu. |
-| Tính duration bị tràn khi cộng | Dùng `long` hoặc `Duration` có kiểm soát, nêu rõ đơn vị/giới hạn. |
-| Logging mọi event | Chỉ log sample/anonymized summary, không vô tình in secret, đường dẫn, stack trace nhạy cảm. |
-| So sánh recordings không tương đương | Ghi lại duration cửa sổ, workload, event settings, JDK/runtime, sampling rate. |
-| Đọc tệp vẫn đang được ghi | Ưu tiên dump/snapshot hoàn chỉnh trước khi phân tích; kiểm chứng tệp/permissions. |
+| `readAllEvents` on large files | Use `RecordingFile` to iterate event-by-event. |
+| Storing full `RecordedEvent` objects in a large list | Aggregate on the fly; keep only small DTOs or bounded Top-N. |
+| Extremely high cardinality of `Map<key,count>` | Choose appropriate keys, cap groups, apply windowing, or spill to quota-bounded storage. |
+| Parsing untrusted files | Do not let the parser process files from uncontrolled sources inside a privileged process; isolate/limit resources. |
+| Corrupted/truncated files | Catch I/O errors; do not emit a complete report from partial data without marking it partial. |
+| Unknown event types/schemas | Safely ignore if irrelevant, or report incompatible schema when required fields are missing. |
+| Duration overflow when summing | Use `long` or controlled `Duration`, clearly stating units/limits. |
+| Logging every event | Log only sampled/anonymized summaries; avoid accidentally printing secrets, paths, or sensitive stack traces. |
+| Comparing non-equivalent recordings | Record window duration, workload, event settings, JDK/runtime, and sampling rate. |
+| Reading a file still being written | Prefer a completed dump/snapshot before analyzing; verify file/permissions. |
 
-Dữ liệu JFR có thể chứa những thông tin như command-line args, tên máy/đường dẫn, stack frames, thread names, class names và **custom event fields**. Đừng tự động gửi nguyên file hoặc JSON event ra chat công khai, public issue tracker hoặc dịch vụ bên thứ ba không được phê duyệt.
+JFR data can contain details such as command-line args, hostnames/paths, stack frames, thread names, class names, and **custom event fields**. Do not automatically send raw files or event JSON to public chat, public issue trackers, or unapproved third-party services.
 
-### Một nguyên tắc “fail visibly”
+### A "Fail Visibly" Principle
 
-Nếu lỗi đọc xảy ra **sau khi đã duyệt 50.000 events**, ứng dụng không nên âm thầm xuất `success=true` với thống kê từ 50.000 events đó và khiến người dùng tưởng đây là toàn bộ recording. Hãy:
+If a read error occurs **after iterating 50,000 events**, the application should not silently output `success=true` with statistics from those 50,000 events and mislead users into thinking that is the entire recording. Instead:
 
-- Báo file/source và loại lỗi đã làm sạch.
-- Đánh dấu **partial/incomplete**, hoặc fail transaction báo cáo nếu yêu cầu thống kê đầy đủ.
-- Không sửa/tái tạo file nhị phân gốc bằng cách đoán dữ liệu hỏng.
-- Có thể retry bằng **bản ghi đã dump hoàn chỉnh** hoặc một reader phù hợp, nhưng không mặc định cùng thao tác sẽ thành công khi dữ liệu vốn hỏng.
+- Report the sanitized file/source and error category.
+- Mark as **partial/incomplete**, or fail the reporting transaction if complete statistics are required.
+- Do not repair/reconstruct the original binary file by guessing corrupted data.
+- You may retry with a **completely dumped recording** or an appropriate reader, but do not assume retrying the same operation will succeed when the data itself is corrupted.
 
-## 12. Những tình huống lỗi thường gặp và cách chẩn đoán
+## 12. Common Error Scenarios and Diagnostics
 
-| Biểu hiện | Nguyên nhân có thể | Hành động hợp lý |
+| Symptom | Possible Cause | Reasonable Action |
 | --- | --- | --- |
-| `NoSuchFileException` khi mở | Sai đường dẫn, file chưa dump hoặc bị di chuyển. | Kiểm tra path và quyền truy cập, không đọc file khác theo suy đoán. |
-| `IOException` khi tạo `RecordingFile` | Không phải JFR, file hỏng, reader không hiểu định dạng hoặc lỗi I/O. | Xác minh file từ nguồn tin cậy; thử `jfr summary` bằng reader tương thích. |
-| `EOFException` từ `readEvent()` | Gọi khi không còn event. | Duyệt bằng `hasMoreEvents()` trước, không coi EOF là occurrence hợp lệ. |
-| Không thấy custom event | Event không bật, không `commit`, threshold/sampling/recording window khác hoặc lọc sai tên. | Kiểm tra config ghi, `readEventTypes()` và `jfr summary`. |
-| `hasField` báo false | Schema khác hoặc tên field không khớp. | Xem `EventType.getFields()`, không bịa giá trị mặc định. |
-| `getInt/getString` ném exception | Getter không phù hợp field type hoặc name. | Kiểm tra `ValueDescriptor.getTypeName()` trước. |
-| `getStackTrace() == null` | Stack trace bị tắt hoặc không được ghi cho event. | Kiểm tra recording setting, không suy luận “không có stack”. |
-| Duration bằng 0 | Instant event hoặc độ dài quá ngắn/độ phân giải. | Xem semantics của event; không tự đánh dấu lỗi. |
-| File rất lớn, chương trình hết RAM | Dùng `readAllEvents` hoặc giữ quá nhiều DTO/nhóm. | Dùng streaming iteration, giới hạn cardinality/bộ nhớ. |
-| Báo `event count = 0` dù ứng dụng đã chạy | Recording không bật type, threshold, sampling hoặc time window. | Đối chiếu config và sự kiện cần chụp, không suy ra hoạt động không có. |
-| Reader mới/GUI hiển thị khác reader cũ | JDK/JMC version hoặc event schema khác. | Đối chiếu metadata và bản công cụ, test với chính file đó. |
-| Số liệu “CPU time” cao bất thường | Cộng elapsed durations của nhiều threads hoặc I/O waits. | Phân biệt wall time, blocked time, CPU samples. |
-| Output thiếu một phần vì file bị cắt | I/O/chunk lỗi xảy ra sau vài events. | Báo incomplete; không khẳng định full scan thành công. |
+| `NoSuchFileException` on open | Wrong path, file not yet dumped, or moved. | Check path and access permissions; do not guess and read another file. |
+| `IOException` creating `RecordingFile` | Not a JFR file, corrupted file, reader doesn't understand format, or I/O error. | Verify file is from a trusted source; try `jfr summary` with a compatible reader. |
+| `EOFException` from `readEvent()` | Called when no events remain. | Iterate with `hasMoreEvents()` first; do not treat EOF as a valid occurrence. |
+| Custom event not seen | Event disabled, not committed (`commit`), different threshold/sampling/recording window, or wrong name filter. | Check recording config, `readEventTypes()`, and `jfr summary`. |
+| `hasField` returns false | Different schema or mismatched field name. | Inspect `EventType.getFields()`; do not fabricate default values. |
+| `getInt/getString` throws exception | Getter does not match field type or name. | Check `ValueDescriptor.getTypeName()` first. |
+| `getStackTrace() == null` | Stack trace disabled or not recorded for the event. | Check recording settings; do not infer "no stack existed". |
+| Duration equals 0 | Instant event or duration too short/resolution limit. | Check event semantics; do not automatically flag as error. |
+| Very large file causes out-of-memory | Using `readAllEvents` or keeping too many DTOs/groups. | Use streaming iteration and bound cardinality/memory. |
+| Reports `event count = 0` even though app ran | Recording didn't enable type, threshold, sampling, or time window. | Cross-check config and target events; do not infer activity didn't happen. |
+| Newer reader/GUI shows differently from older reader | Different JDK/JMC version or event schema. | Cross-check metadata and tool versions; test against that exact file. |
+| Unusually high "CPU time" figure | Summing elapsed durations across multiple threads or I/O waits. | Separate wall time, blocked time, and CPU samples. |
+| Output partially missing because file was truncated | I/O/chunk error occurred after some events. | Report incomplete; do not claim full scan succeeded. |
 
-## 13. Chiến lược kiểm thử consumer JFR
+## 13. Testing Strategy for JFR Consumers
 
-Đừng chỉ kiểm thử `new RecordingFile(...)` thành công. Cần xác minh cả **nội dung và ý nghĩa**:
+Do not just test that `new RecordingFile(...)` succeeds. Also verify **content and semantics**:
 
-| Test | Fixture | Kết quả mong đợi |
+| Test | Fixture | Expected Result |
 | --- | --- | --- |
-| **File hợp lệ có một type** | Ghi vài custom events `lesson.StageStep`. | `hasMoreEvents/readEvent` duyệt đúng count/type. |
-| **Nhiều type cùng file** | StageStep + Marker như mục 8. | Chỉ cộng `units` cho StageStep, Marker đếm riêng. |
-| **Metadata** | `readEventTypes()` và fields của StageStep. | Có `stage` và `units` với type phù hợp. |
-| **Tổng hợp** | StageStep load=5/transform=7/save=11. | Count=3, total=23, groups đúng. |
-| **Timestamp/duration** | Events có `begin/end`. | Không giả định millis cố định; duration không âm. |
-| **Event type lạ** | Recording chứa thêm JVM/custom event. | Bỏ qua an toàn, không phá thống kê đã lọc. |
-| **Schema khác version** | File có field đổi tên/kiểu. | Adapter từ chối có thông báo hoặc dùng nhánh tương thích rõ. |
-| **File trống/không có type cần** | Recording không có occurrences của type. | Đếm = 0 nhưng nêu settings có thể là nguyên nhân. |
-| **File hỏng/truncated** | Bản copy thiếu byte/không phải JFR. | Báo `IOException` hoặc lỗi phù hợp; không xuất success sai. |
-| **Large recording** | File nhiều chunks và hàng triệu occurrences. | Memory tăng theo nhóm/DTO có giới hạn, không tăng tuyến tính do giữ mọi event. |
-| **Dữ liệu nhạy cảm** | Fixture có field cần che trước xuất. | Reporter không in raw secret/PII/stack dump ngoài chính sách. |
-| **Phiên bản JDK** | Files từ các JDK được sản phẩm hỗ trợ. | Reader đúng schema hoặc báo không tương thích thay vì đoán. |
+| **Valid single-type file** | Record a few `lesson.StageStep` custom events. | `hasMoreEvents/readEvent` iterates exact count/type. |
+| **Multiple types in same file** | StageStep + Marker as in section 8. | Sum `units` only for StageStep; Marker counted separately. |
+| **Metadata** | `readEventTypes()` and StageStep fields. | Contains `stage` and `units` with matching types. |
+| **Aggregation** | StageStep load=5/transform=7/save=11. | Count=3, total=23, groups accurate. |
+| **Timestamp/duration** | Events with `begin/end`. | Do not assume fixed millis; duration non-negative. |
+| **Unknown event type** | Recording contains extra JVM/custom events. | Safely skipped without breaking filtered stats. |
+| **Different schema version** | File with renamed/retyped field. | Adapter rejects with clear error or uses explicit compatibility branch. |
+| **Empty file / missing target type** | Recording has no occurrences of the type. | Count = 0, while noting settings may be the reason. |
+| **Corrupted/truncated file** | Truncated copy / non-JFR file. | Reports `IOException` or appropriate error; does not report false success. |
+| **Large recording** | Multi-chunk file with millions of occurrences. | Memory scales with bounded groups/DTOs, not linearly from retaining every event. |
+| **Sensitive data** | Fixture has fields requiring masking before output. | Reporter does not print raw secrets/PII/stack dumps outside policy. |
+| **JDK versions** | Files from JDK versions supported by the product. | Reader parses valid schemas or reports incompatibility instead of guessing. |
 
-Mục 8 là **unit/integration test ở cấp API consumer**, vì nó vừa tạo **file JFR thật** vừa đọc bằng `RecordingFile`. Khi phát triển parser production, nên có thêm **golden files** từ các phiên bản JDK khác nhau và test đối chiếu bằng `jfr summary`/`jfr print`.
+Section 8 is a **consumer-API-level unit/integration test**, because it both creates a **real JFR file** and reads it back using `RecordingFile`. When developing a production parser, also maintain **golden files** from different JDK versions and cross-check tests using `jfr summary`/`jfr print`.
 
-Lưu ý: dữ liệu test có thể thay đổi file size/timestamp giữa các lần chạy, nên **không** viết assertion so sánh toàn bộ file binary byte-for-byte hoặc `Instant.now()`. Kiểm tra những thuộc tính tất định: type, giá trị các fields, count, grouping, tính hợp lệ của duration và đường đọc thành công.
+Note: test data can vary in file size/timestamps across runs, so **do not** write assertions comparing the entire binary file byte-for-byte or `Instant.now()`. Assert deterministic properties: types, field values, counts, grouping, duration validity, and successful read paths.
 
-## 14. Các ngộ nhận quan trọng
+## 14. Important Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`RecordingFile` là cách ghi JFR.” | Nó **đọc** file; `Recording` mới là API điều khiển thu thập và dump. |
-| “`readEventTypes()` trả mọi occurrences.” | Nó trả **metadata loại sự kiện**, không phải danh sách những lần xảy ra. |
-| “`hasMoreEvents()` trả một event.” | Nó chỉ trả `boolean`, cần `readEvent()` để lấy occurrence. |
-| “`readEvent()` có thể gọi vô hạn rồi trả `null`.” | Khi không còn event, Javadoc mô tả `EOFException`; nên kiểm tra `hasMoreEvents`. |
-| “`readAllEvents` luôn tốt hơn vòng lặp.” | Nó có thể giữ mọi event trong RAM; Oracle chỉ khuyến nghị cho file nhỏ. |
-| “Mỗi file JFR chỉ có một loại event.” | Một recording có thể chứa nhiều event types, gồm JVM và custom events. |
-| “Event type ID của một file được giữ nguyên trong mọi file.” | Không nên hard-code numeric ID; dùng tên type/schema. |
-| “`getDuration` đo chính xác CPU time.” | Không: thường là **elapsed duration** của event; chờ I/O/lock cũng có thể kéo dài. |
-| “Không có event tức là không có hoạt động đó.” | Có thể do settings, sampling, threshold hoặc cửa sổ ghi. |
-| “Có `getThread`/`getStackTrace` chắc chắn không null.” | Thông tin này có thể không được ghi. |
-| “`hasField` true chứng minh field đúng kiểu.” | Cần kiểm tra field type/schema trước typed getter khi nguồn đa phiên bản. |
-| “Truy cập `thread.group.parent.name` luôn an toàn.” | Nested object có thể null, dẫn đến lỗi; kiểm tra mỗi cấp theo schema. |
-| “Reader sẽ luôn trả events sắp theo start time toàn cục.” | Không nên dựa vào giả định không được bảo đảm để dừng filter sớm. |
-| “File `.jfc` là recording để `RecordingFile` đọc.” | Không: `.jfc` là **recording settings**, khác file `.jfr`. |
-| “File `.jfr` là JSON.” | Không: đó là định dạng nhị phân; JSON chỉ là một dạng **xuất ra** qua công cụ. |
-| “Có Java 11 thì tự động có GUI JMC.” | Không: JMC được phân phối riêng, không phải cửa sổ đi kèm mọi JDK 11. |
-| “File JFR từ Internet có thể parse vô tư.” | Javadoc `RecordingFile` yêu cầu **nguồn tin cậy**; cần cách ly/giới hạn tài nguyên nếu phải xử lý nguồn không tin cậy. |
-| “Đã parse một phần file thì báo đầy đủ được.” | Không: lỗi giữa chừng phải đánh dấu partial hoặc fail theo yêu cầu báo cáo. |
-| “Các API mới trong tài liệu JDK 25 chắc chắn chạy trên Java 11.” | Không: phải đối chiếu Javadoc của đúng phiên bản và biên dịch `--release 11`. |
+| "`RecordingFile` is how you record JFR." | It **reads** files; `Recording` is the API controlling collection and dumping. |
+| "`readEventTypes()` returns all occurrences." | It returns **event type metadata**, not a list of occurrences. |
+| "`hasMoreEvents()` returns an event." | It only returns a `boolean`; `readEvent()` is needed to get the occurrence. |
+| "`readEvent()` can be called indefinitely and returns `null`." | When no events remain, Javadoc describes `EOFException`; check `hasMoreEvents`. |
+| "`readAllEvents` is always better than a loop." | It can hold every event in RAM; Oracle recommends it only for small files. |
+| "Each JFR file has only one event type." | One recording can contain many event types, including JVM and custom events. |
+| "An event type ID in one file stays the same across all files." | Do not hardcode numeric IDs; use type names/schemas. |
+| "`getDuration` measures exact CPU time." | No: it is typically the event's **elapsed duration**; waiting on I/O/locks can also lengthen it. |
+| "No events means that activity didn't happen." | It may be due to settings, sampling, threshold, or recording window. |
+| "If present, `getThread`/`getStackTrace` are guaranteed non-null." | This information may not have been recorded. |
+| "`hasField` true proves the field has the right type." | Check field type/schema before typed getters for multi-version sources. |
+| "Accessing `thread.group.parent.name` is always safe." | Nested objects can be null, causing errors; check each level per schema. |
+| "The reader will always return events sorted globally by start time." | Do not rely on an unguaranteed assumption to stop filtering early. |
+| "A `.jfc` file is a recording for `RecordingFile` to read." | No: `.jfc` is **recording settings**, distinct from a `.jfr` file. |
+| "A `.jfr` file is JSON." | No: it is a binary format; JSON is only an **export** format produced by tools. |
+| "Having Java 11 automatically gives you the JMC GUI." | No: JMC is distributed separately, not bundled as a window with every JDK 11. |
+| "JFR files from the Internet can be parsed freely." | `RecordingFile` Javadoc requires **trusted sources**; isolate/limit resources if untrusted sources must be processed. |
+| "If part of the file parsed, you can report complete results." | No: mid-stream errors must be marked partial or failed per reporting requirements. |
+| "New APIs in JDK 25 docs definitely run on Java 11." | No: check the Javadoc for your exact version and compile with `--release 11`. |
 
-## 15. Checklist triển khai Java 11+ cho một bộ đọc `RecordingFile`
+## 15. Java 11+ Implementation Checklist for a `RecordingFile` Reader
 
-1. Chỉ nhận tệp **`.jfr`** hợp lệ từ nguồn được phép, kiểm tra quyền đọc và quota kích thước.
-2. Dùng đúng module **`jdk.jfr`** và package **`jdk.jfr.consumer`**, không tự parse file nhị phân bằng `InputStream`/regex.
-3. Tạo `RecordingFile` trong **try-with-resources** để đóng trong mọi trường hợp.
-4. Nếu chưa biết schema, duyệt `readEventTypes()`; phân biệt metadata type với occurrences.
-5. Duyệt tuần tự **`hasMoreEvents()` → `readEvent()`**, tránh đọc quá EOF.
-6. Lọc `getEventType().getName()` trước khi đọc field riêng của một type.
-7. Kiểm tra `hasField` và **ValueDescriptor type** nếu cần tương thích nhiều JDK.
-8. Dùng `getStartTime/getEndTime/getDuration` đúng đơn vị/ý nghĩa; xử lý thread/stack trace có thể null.
-9. Tổng hợp theo group có cardinality hạn chế; tránh `readAllEvents` hoặc giữ toàn bộ `RecordedEvent` của file lớn.
-10. Tách occurrence count khỏi sampling estimates và CPU time; đọc recording settings/window trước khi kết luận.
-11. Nếu file hỏng/reader lỗi, báo **incomplete/failed** có hành động tiếp theo; không xuất số liệu nửa chừng như full scan.
-12. Thử cả file đa type, thiếu field, field sai kiểu, thời gian khác cửa sổ, file lớn và file có phiên bản khác.
-13. Bảo vệ dữ liệu nhạy cảm: không log nguyên event, stack traces, command line, path, secrets hoặc thông tin người dùng tùy tiện.
-14. Đối chiếu độc lập với **`jfr summary`**, `jfr print --events` và metadata khi cần.
-15. Giữ code tương thích Java 11 bằng `javac --release 11`; chỉ lấy kiến thức/API còn đang áp dụng thay vì các cờ JFR thương mại cũ của JDK 8 hoặc API mới không có ở target.
+1. Accept only valid **`.jfr`** files from authorized sources; check read permissions and size quotas.
+2. Use the **`jdk.jfr`** module and **`jdk.jfr.consumer`** package; do not manually parse binary files with `InputStream`/regex.
+3. Open `RecordingFile` inside **try-with-resources** to close it in all cases.
+4. If the schema is unknown, iterate `readEventTypes()`; distinguish type metadata from occurrences.
+5. Iterate sequentially **`hasMoreEvents()` → `readEvent()`**, avoiding reading past EOF.
+6. Filter `getEventType().getName()` before reading type-specific fields.
+7. Check `hasField` and **`ValueDescriptor` type** if compatibility across multiple JDKs is needed.
+8. Use `getStartTime/getEndTime/getDuration` with proper units/semantics; handle nullable thread/stack trace.
+9. Aggregate into cardinality-bounded groups; avoid `readAllEvents` or keeping all `RecordedEvent` objects for large files.
+10. Separate occurrence counts from sampling estimates and CPU time; read recording settings/window before drawing conclusions.
+11. If the file is corrupted/reader errors out, report **incomplete/failed** with follow-up action; do not output partial figures as a full scan.
+12. Test multi-type files, missing fields, mistyped fields, out-of-window timestamps, large files, and cross-version files.
+13. Protect sensitive data: do not arbitrarily log full events, stack traces, command lines, paths, secrets, or user info.
+14. Cross-check independently with **`jfr summary`**, `jfr print --events`, and metadata when needed.
+15. Maintain Java 11 compatibility using `javac --release 11`; rely only on currently applicable knowledge/APIs rather than legacy JDK 8 commercial JFR flags or newer APIs missing from the target.
 
-### Nguồn tài liệu chính thức
+### Official Documentation Sources
 
-- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordingFile`, vòng lặp `hasMoreEvents/readEvent`, `readEventTypes` và `readAllEvents`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
-- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordedEvent` và các timestamps/durations](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html)
-- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordedObject`, `hasField` và các typed getters](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html)
-- [Oracle Java SE 11 — `jdk.jfr.EventType` và thông tin loại sự kiện](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html)
+- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordingFile`, `hasMoreEvents/readEvent` loop, `readEventTypes`, and `readAllEvents`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordedEvent` and timestamps/durations](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html)
+- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordedObject`, `hasField`, and typed getters](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html)
+- [Oracle Java SE 11 — `jdk.jfr.EventType` and event type information](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html)
 - [Oracle Java SE 11 — `jdk.jfr.ValueDescriptor` (field name/type)](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/ValueDescriptor.html)
 - [Oracle Java SE 11 — `jdk.jfr.Recording`, `enable`/`start`/`stop`/`dump`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html)
-- [Oracle Java SE 11 — module `jdk.jfr`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/module-summary.html)
-- [OpenJDK JEP 328 — Flight Recorder tích hợp OpenJDK 11](https://openjdk.org/jeps/328)
-- [Oracle Java SE 25 — `RecordingFile` để kiểm tra API vẫn đang sử dụng](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+- [Oracle Java SE 11 — `jdk.jfr` module](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/module-summary.html)
+- [OpenJDK JEP 328 — Flight Recorder integrated into OpenJDK 11](https://openjdk.org/jeps/328)
+- [Oracle Java SE 25 — `RecordingFile` to verify the API remains current](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)

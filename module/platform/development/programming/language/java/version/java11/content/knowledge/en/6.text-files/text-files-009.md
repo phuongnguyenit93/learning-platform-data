@@ -1,122 +1,122 @@
-# Kiểm thử vòng đọc ghi, nội dung rỗng và dữ liệu Unicode — tệp văn bản Java 11
+# Testing Read/Write Round Trips, Empty Content, and Unicode Data — Java 11 Text Files
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một thao tác ghi tệp không ném ngoại lệ chưa đủ để kết luận dữ liệu được bảo toàn. Lỗi thường xuất hiện ở **byte mã hóa**, **dấu xuống dòng**, **ghi đè nội dung cũ**, **trường hợp tệp rỗng**, và dữ liệu Unicode mà màn hình hiển thị khó phân biệt.
+A file write operation that does not throw an exception is not enough to conclude that data was preserved. Bugs often hide in **encoded bytes**, **line endings**, **overwriting old content**, **empty file cases**, and Unicode data that looks indistinguishable on screen.
 
-Bài này trình bày cách xây dựng bộ kiểm thử **round trip** (*ghi → đọc lại → so sánh*) cho tệp văn bản nhỏ bằng API Java 11 vẫn còn được hỗ trợ ở các JDK hiện hành. Sau khi hoàn thành, bạn có thể:
+This lesson explains how to build a **round-trip** test suite (*write → read back → compare*) for small text files using Java 11 APIs that remain supported in current JDKs. After completing it, you can:
 
-- Phân biệt tệp chưa tồn tại, tệp 0 byte, tệp chỉ chứa khoảng trắng và tệp có dòng trống.
-- Kiểm tra cả giá trị `String` sau đọc, **byte UTF-8 thực tế**, kích thước tệp và hành vi ghi đè/append.
-- Bảo toàn tiếng Việt có dấu, dạng Unicode NFC/NFD, ký tự bổ sung ngoài BMP, non-breaking space và zero-width space.
-- Kiểm tra dấu xuống dòng **LF, CRLF, CR** và ký tự xuống dòng ở cuối tệp.
-- Tạo fixture UTF-8 bị hỏng để xác minh xử lý lỗi giải mã, đồng thời xác định chính sách cho UTF-8 BOM.
-- Dùng tệp tạm và điều kiện kiểm tra tự chạy để test được trong CI, không cần thư viện ngoài JDK.
+- Distinguish a non-existent file, a 0-byte file, a whitespace-only file, and a file containing empty lines.
+- Verify the read-back `String` value, **actual UTF-8 bytes**, file size, and overwrite/append behavior.
+- Preserve accented Vietnamese text, NFC/NFD Unicode forms, supplementary characters outside the BMP, non-breaking spaces, and zero-width spaces.
+- Verify **LF, CRLF, and CR** line endings as well as trailing newlines at the end of a file.
+- Create corrupted UTF-8 fixtures to verify decoding error handling, and define a policy for UTF-8 BOM.
+- Use temporary files and self-contained assertions so tests run in CI without external libraries beyond the JDK.
 
-## 1. Hợp đồng đọc/ghi văn bản trên Java 11
+## 1. Text Read/Write Contract in Java 11
 
-### 1.1. `Files.writeString` và `Files.readString`
+### 1.1. `Files.writeString` and `Files.readString`
 
-Hai API được giới thiệu ở Java 11:
+Two APIs introduced in Java 11:
 
 ~~~java
-// Doan minh hoa: can imports va xu ly IOException.
+// Illustrative snippet: requires imports and IOException handling.
 Files.writeString(path, text, StandardCharsets.UTF_8);
 String readBack = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-Các overload **không có tham số charset** cũng dùng **UTF-8**:
+The overloads **without a charset parameter** also use **UTF-8**:
 
 ~~~java
 Files.writeString(path, text);
 String readBack = Files.readString(path);
 ~~~
 
-`Files.writeString(Path, CharSequence, Charset, OpenOption...)` chuyển ký tự thành bytes theo charset đã chọn. `Files.readString(Path, Charset)` giải mã bytes thành chuỗi. Đọc và ghi dùng chung charset **đúng theo hợp đồng file**: với văn bản UTF-8, chọn rõ `StandardCharsets.UTF_8`; tránh dựa vào encoding mặc định của hệ điều hành, editor hay terminal.
+`Files.writeString(Path, CharSequence, Charset, OpenOption...)` encodes characters into bytes using the chosen charset. `Files.readString(Path, Charset)` decodes bytes into a string. Reading and writing must share the charset **defined by the file contract**: for UTF-8 text, explicitly choose `StandardCharsets.UTF_8`; avoid relying on the default encoding of the OS, editor, or terminal.
 
-`Files.writeString` ghi chính xác các ký tự được cung cấp, kể cả dấu phân tách dòng; không tự thêm newline cuối tệp. `Files.readString` giữ các dấu phân tách dòng hiện có. Cả hai làm việc với toàn bộ nội dung, phù hợp với các tệp văn bản nhỏ hoặc kích thước có thể tải trọn vào bộ nhớ. Đối với tệp lớn, nên chuyển sang xử lý theo luồng và viết các bài test tương ứng.
+`Files.writeString` writes the exact characters supplied, including line separators; it does not automatically append a trailing newline. `Files.readString` preserves existing line separators. Both operate on the whole content, making them suitable for small text files or sizes that fit comfortably in memory. For large files, switch to streaming and write corresponding tests.
 
-### 1.2. Tạo mới, ghi đè và nối thêm
+### 1.2. Creating, overwriting, and appending
 
-Mặc định khi **không truyền `OpenOption`**, `Files.writeString` hành xử như có ba option:
+By default when **no `OpenOption` is passed**, `Files.writeString` behaves as if given three options:
 
-- `CREATE` — tạo tệp mới khi chưa tồn tại;
-- `TRUNCATE_EXISTING` — xóa nội dung hiện tại của một tệp có sẵn trước khi ghi;
-- `WRITE` — mở tệp để ghi.
+- `CREATE` — creates a new file if it does not exist;
+- `TRUNCATE_EXISTING` — erases existing content of an existing file before writing;
+- `WRITE` — opens the file for writing.
 
-Do đó:
+Therefore:
 
 ~~~java
 Files.writeString(path, "abcdef", StandardCharsets.UTF_8);
 Files.writeString(path, "x", StandardCharsets.UTF_8);
-// File bay gio chua dung "x" (1 byte ASCII).
+// The file now contains only "x" (1 ASCII byte).
 ~~~
 
-Khi truyền `""`, tệp vẫn tồn tại nhưng có kích thước **0 byte**. Khi muốn nối thêm vào **tệp đã tồn tại**, dùng `APPEND` rõ ràng:
+When passing `""`, the file still exists but has size **0 bytes**. When you want to append to an **existing file**, explicitly use `APPEND`:
 
 ~~~java
 Files.writeString(path, "y", StandardCharsets.UTF_8,
         StandardOpenOption.APPEND);
 ~~~
 
-Khi ấy nội dung sau ví dụ là `"xy"`. Không dùng `APPEND` và `TRUNCATE_EXISTING` cùng nhau. `APPEND` không mặc nhiên bảo đảm nguyên tử khi nhiều luồng hoặc tiến trình khác nhau ghi đồng thời; bài kiểm thử này dùng luồng tuần tự.
+After this, the content is `"xy"`. Do not combine `APPEND` and `TRUNCATE_EXISTING`. `APPEND` does not inherently guarantee atomicity when multiple threads or processes write concurrently; this test suite executes sequentially.
 
-### 1.3. Bốn trạng thái rất dễ nhầm
+### 1.3. Four easily confused states
 
-| Trạng thái | Quan sát trong test | Ý nghĩa |
+| State | Observation in Tests | Meaning |
 | --- | --- | --- |
-| **Không có tệp** | `Files.notExists(path) == true` khi fixture mới được tạo; `Files.readString` báo `IOException`. | Dữ liệu chưa được tạo, không phải chuỗi rỗng. |
-| **Có tệp 0 byte** | `Files.exists(path)`; `Files.size(path) == 0`; đọc ra `""`. | Có tệp, nhưng không có ký tự. |
-| **Có dấu cách/TAB** | Đọc ra `" \t"`; `isEmpty() == false`; `isBlank() == true`. | Có byte dù nội dung được coi là blank theo Java. |
-| **Chỉ chứa xuống dòng** | `"\n"` → 1 byte `0A`; `"\r\n"` → 2 bytes `0D 0A`. | Tệp chứa ký tự thật; không đồng nhất với 0 byte. |
+| **No file** | `Files.notExists(path) == true` on a fresh fixture; `Files.readString` throws `IOException`. | Data was never created, not an empty string. |
+| **0-byte file** | `Files.exists(path)`; `Files.size(path) == 0`; reads back `""`. | File exists, with no characters. |
+| **Spaces/TABs present** | Reads back `" \t"`; `isEmpty() == false`; `isBlank() == true`. | Bytes exist even though Java considers the text blank. |
+| **Newlines only** | `"\n"` → 1 byte `0A`; `"\r\n"` → 2 bytes `0D 0A`. | File contains real characters; not identical to 0 bytes. |
 
-`String.isEmpty()`, `String.isBlank()` và `Files.size` trả lời **ba câu hỏi khác nhau**. Khi kiểm thử bảo toàn byte, không thay `String.equals()` bằng so sánh `trim()` hoặc `strip()` vì những phương thức đó có thể làm mất khoảng trắng và dấu phân tách dòng vốn cần được giữ nguyên.
+`String.isEmpty()`, `String.isBlank()`, and `Files.size` answer **three different questions**. When testing byte preservation, never replace `String.equals()` with comparisons using `trim()` or `strip()`, as those methods strip whitespace and line separators that ought to be preserved.
 
-## 2. Ma trận dữ liệu đầu vào cần kiểm thử
+## 2. Input Data Matrix to Test
 
-Một ma trận test hữu ích phải có **cả trường hợp thành công và thất bại**, với đầu vào cụ thể và kết quả có thể xác minh bằng máy.
+A useful test matrix must cover **both success and failure cases**, with concrete inputs and machine-verifiable outcomes.
 
-### 2.1. Nội dung rỗng và ký tự điều khiển
+### 2.1. Empty content and control characters
 
-| Fixture | Kỳ vọng sau round trip | Kỳ vọng byte UTF-8 |
+| Fixture | Expected After Round Trip | Expected UTF-8 Bytes |
 | --- | --- | --- |
-| `""` | Giữ nguyên chuỗi rỗng; tệp vẫn tồn tại. | 0 byte |
-| `" "` | Giữ đúng một SPACE. | `20` |
-| `"\t"` | Giữ TAB. | `09` |
-| `"\n"` | Giữ LF và dòng trống. | `0A` |
-| `"\r\n"` | Giữ CRLF, không đổi thành LF. | `0D 0A` |
-| `"A\n"` | Phân biệt với `"A"`. | `41 0A` |
-| `"A\r\nB\nC\r"` | Giữ hỗn hợp CRLF, LF, CR cuối. | Kiểm `Arrays.equals(expectedBytes, actualBytes)` |
+| `""` | Preserves empty string; file still exists. | 0 bytes |
+| `" "` | Preserves single SPACE. | `20` |
+| `"\t"` | Preserves TAB. | `09` |
+| `"\n"` | Preserves LF and empty line. | `0A` |
+| `"\r\n"` | Preserves CRLF, not converted to LF. | `0D 0A` |
+| `"A\n"` | Distinct from `"A"`. | `41 0A` |
+| `"A\r\nB\nC\r"` | Preserves mixed CRLF, LF, and trailing CR. | Verify `Arrays.equals(expectedBytes, actualBytes)` |
 
-**Bẫy thường gặp:** `Files.readAllLines` hoặc `String.lines` trả về các dòng logic nhưng không nhằm bảo toàn nguyên bản dấu xuống dòng. Đừng dùng các API tách dòng đó để xác nhận một phép round trip byte-exact.
+**Common pitfall:** `Files.readAllLines` or `String.lines` returns logical lines and is not meant to preserve raw line endings verbatim. Do not use those line-splitting APIs to verify a byte-exact round trip.
 
-### 2.2. Tiếng Việt và Unicode có dấu
+### 2.2. Vietnamese and accented Unicode
 
-| Fixture | Điều phải bảo toàn |
+| Fixture | What Must Be Preserved |
 | --- | --- |
-| `"Ti\u1EBFng Vi\u1EC7t"` | Chữ tiếng Việt có dấu, mã hóa UTF-8 đúng. |
-| `"\u1EAF"` | Chữ **ắ** dạng tạo sẵn, một Unicode code point. |
-| `"a\u0306\u0301"` | Dạng tách `a + dấu breve + dấu sắc`, ba code points. |
-| `"\u0111"` | Chữ **đ**; không được tự đổi thành `d`. |
-| `U+1F642` từ `Character.toChars(0x1F642)` | 2 đơn vị UTF-16 `char` nhưng 1 Unicode code point và 4 byte UTF-8. |
-| `"\u00A0|\u200B|\u202F|\u3000"` | Non-breaking space, zero-width space, narrow NBSP và ideographic space. |
+| `"Ti\u1EBFng Vi\u1EC7t"` | Accented Vietnamese text, properly UTF-8 encoded. |
+| `"\u1EAF"` | Precomposed letter **ắ**, one Unicode code point. |
+| `"a\u0306\u0301"` | Decomposed form `a + combining breve + combining acute`, three code points. |
+| `"\u0111"` | Letter **đ**; must not be silently turned into `d`. |
+| `U+1F642` via `Character.toChars(0x1F642)` | 2 UTF-16 `char` units, yet 1 Unicode code point and 4 UTF-8 bytes. |
+| `"\u00A0|\u200B|\u202F|\u3000"` | Non-breaking space, zero-width space, narrow NBSP, and ideographic space. |
 
-Hai chuỗi `"\u1EAF"` và `"a\u0306\u0301"` có thể nhìn gần giống nhau nhưng **không bằng nhau theo `String.equals`**. `Normalizer.normalize(text, Normalizer.Form.NFC)` có thể cho kết quả tương đương về chuẩn hóa canonical; tuy nhiên `Files.writeString`/`readString` **không tự chuẩn hóa** chuỗi. Phép thử bảo toàn dữ liệu phải giữ đúng dãy code points gốc, trừ khi quy tắc ứng dụng yêu cầu chuyển đổi.
+The two strings `"\u1EAF"` and `"a\u0306\u0301"` may look nearly identical, yet **are not equal under `String.equals`**. `Normalizer.normalize(text, Normalizer.Form.NFC)` proves canonical equivalence; however, `Files.writeString`/`readString` **do not auto-normalize** strings. A data-preservation test must preserve the exact original sequence of code points unless application rules require conversion.
 
-Những ký tự nhìn như khoảng trắng cũng cần được kiểm bằng code points và bytes. Đặc biệt `U+00A0` là non-breaking space và `U+200B` là zero-width space; chúng không được `String.isBlank()` coi là Java whitespace, nhưng vẫn là dữ liệu thực sự cần bảo toàn khi ghi/đọc.
+Characters that resemble whitespace must also be verified by code points and bytes. In particular, `U+00A0` is non-breaking space and `U+200B` is zero-width space; `String.isBlank()` does not consider them Java whitespace, yet they are genuine data that must survive writing and reading.
 
-### 2.3. Trường hợp lỗi và byte đầu tệp
+### 2.3. Error cases and leading file bytes
 
-- **Missing file:** `Files.readString(path)` báo `IOException`, không trả `""`.
-- **Malformed UTF-8:** dãy bytes `C3 28` không hợp lệ theo UTF-8; `Files.readString(path, UTF_8)` báo `IOException` thay vì tạo chuỗi hợp lệ.
-- **UTF-8 BOM:** bytes `EF BB BF` ở đầu tệp giải mã thành ký tự `U+FEFF`. Khi dùng `Files.readString`, ký tự này vẫn hiện diện trong chuỗi đọc, nên cần xác định rõ quy tắc giữ/bỏ BOM.
-- **Ghi đè:** ghi `"abcdef"` rồi `"x"` phải để lại đúng `"x"`, không sót bytes cũ.
-- **Ghi chuỗi rỗng:** ghi `""` lên tệp có nội dung phải đưa file size về 0.
-- **APPEND tường minh:** sau khi có `"A"`, nối `"B"` phải thành `"AB"`.
+- **Missing file:** `Files.readString(path)` throws `IOException`, rather than returning `""`.
+- **Malformed UTF-8:** the byte sequence `C3 28` is invalid UTF-8; `Files.readString(path, UTF_8)` throws `IOException` instead of producing a valid string.
+- **UTF-8 BOM:** leading bytes `EF BB BF` decode to `U+FEFF`. When using `Files.readString`, this character remains in the read string, so define a clear rule for keeping or stripping BOM.
+- **Overwrite:** writing `"abcdef"` then `"x"` must leave strictly `"x"`, with no leftover old bytes.
+- **Writing empty string:** writing `""` over a file with content must reduce file size to 0.
+- **Explicit APPEND:** after having `"A"`, appending `"B"` must yield `"AB"`.
 
-## 3. Bộ kiểm thử hoàn chỉnh chạy được bằng Java 11
+## 3. Complete Runnable Test Suite in Java 11
 
-Tạo tệp **TextFileRoundTripTest.java**. Mỗi case làm việc trong **một thư mục tạm riêng cho lần chạy**, không chạm tệp người dùng. Hàm `verify` ném `AssertionError` khi điều kiện sai; vì vậy test vẫn hoạt động khi không bật tùy chọn Java `-ea`. `finally` dọn tệp tạm ngay cả khi test thất bại.
+Create the file **TextFileRoundTripTest.java**. Each case operates inside **a dedicated temporary directory for the run**, touching no user files. The `verify` helper throws `AssertionError` on failure, so tests still execute even without Java `-ea` enabled. `finally` cleans up temporary files even when a test fails.
 
 ~~~java
 import java.io.IOException;
@@ -313,16 +313,16 @@ public class TextFileRoundTripTest {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and running
 
-Trong thư mục chứa tệp nguồn:
+From the directory containing the source file:
 
 ~~~bash
 javac --release 11 -encoding UTF-8 TextFileRoundTripTest.java
 java TextFileRoundTripTest
 ~~~
 
-Kết quả chuẩn khi mọi điều kiện đúng:
+Expected output when all conditions pass:
 
 ~~~text
 PASS empty and whitespace
@@ -335,15 +335,15 @@ PASS UTF-8 BOM
 ALL TEXT FILE TESTS PASSED
 ~~~
 
-`--release 11` kiểm tra cú pháp và API Java công khai tương thích Java 11, ngay cả khi máy đang sử dụng trình biên dịch mới hơn. Nếu sản phẩm cần hỗ trợ runtime Java 11, CI nên có một lượt chạy trên **JDK/JRE 11 thực**; kiểm tra biên dịch không thay thế toàn bộ kiểm thử runtime.
+`--release 11` checks Java 11-compatible syntax and public APIs, even if the machine uses a newer compiler. If a product must support a Java 11 runtime, CI should run a pass on a **real JDK/JRE 11**; compile-time checking does not replace full runtime testing.
 
-Bộ kiểm thử cố ý dùng `\uXXXX` cho các ký tự dễ bị thay đổi khi sao chép và `Character.toChars` cho ký tự bổ sung. Chương trình không dựa vào font hiển thị, mặc định xuống dòng hay encoding của hệ điều hành. Tệp sinh ra nằm trong thư mục tạm riêng và được xóa sau chạy. Hàm `cleanup` chỉ phù hợp với thư mục được chính chương trình tạo và chỉ chứa tệp thường; không dùng nó để xóa thư mục người dùng.
+The test suite intentionally uses `\uXXXX` escapes for characters easily altered by copying and `Character.toChars` for supplementary characters. The program does not rely on display fonts, default line endings, or OS encoding. Generated files live inside an isolated temporary directory and are deleted after running. The `cleanup` method is suitable only for directories created by the program itself containing regular files; do not use it to delete user directories.
 
-## 4. Giải thích cách phát hiện lỗi thật
+## 4. Explaining How Real Bugs Are Caught
 
-### 4.1. So sánh cả chuỗi và byte
+### 4.1. Comparing both strings and bytes
 
-Đoạn kiểm thử then chốt:
+Key verification snippet:
 
 ~~~java
 String actual = Files.readString(file, StandardCharsets.UTF_8);
@@ -354,111 +354,111 @@ byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
 verify(Arrays.equals(expectedBytes, actualBytes), "bytes changed");
 ~~~
 
-**Vì sao cả hai?** Nếu hệ thống lỡ dùng cùng một charset sai ở hai phía, có thể vẫn round trip được về mặt String nhưng file không đáp ứng quy ước trao đổi UTF-8. So sánh byte tạo bằng `StandardCharsets.UTF_8` phát hiện lỗi giao thức đó. Kiểm tra `Files.size(file)` bổ sung xác minh tệp 0 byte hoặc không còn đuôi từ lần ghi trước.
+**Why both?** If a system accidentally uses the same wrong charset on both sides, a `String` round trip can still pass while the file violates the UTF-8 interchange contract. Comparing against bytes produced with `StandardCharsets.UTF_8` catches that protocol error. Checking `Files.size(file)` additionally verifies 0-byte files or confirms no trailing bytes remained from a previous write.
 
-Không nên chỉ đọc `Files.readString(file).isBlank()`: chuỗi `""`, `"\n"` và `" \t"` đều blank theo Java nhưng có kích thước file khác nhau. Đối với dữ liệu văn bản được yêu cầu giữ nguyên, dùng `equals` chính xác thay vì so sánh sau `trim/strip`.
+Do not check only `Files.readString(file).isBlank()`: `""`, `"\n"`, and `" \t"` are all blank in Java yet have different file sizes. For text data that must remain intact, use exact `equals` rather than comparing after `trim/strip`.
 
-### 4.2. Kiểm tra đúng Unicode
+### 4.2. Checking Unicode properly
 
-Chữ **ắ** có thể là một code point `U+1EAF` hoặc ba code points `U+0061 U+0306 U+0301`. Việc `Normalizer.normalize(decomposed, NFC).equals(composed)` là `true` chứng minh chúng tương đương canonical; **không** có nghĩa bộ đọc/ghi được phép tự chuẩn hóa khi hợp đồng yêu cầu byte-exact.
+The letter **ắ** can be one code point `U+1EAF` or three code points `U+0061 U+0306 U+0301`. Having `Normalizer.normalize(decomposed, NFC).equals(composed)` evaluate to `true` proves canonical equivalence; it does **not** mean the reader/writer may silently normalize when the contract requires byte-exact preservation.
 
-Một ký tự supplementary như `U+1F642` có `length() == 2` (hai UTF-16 code units) nhưng `codePointCount() == 1` và dài 4 byte khi mã hóa UTF-8. Kiểm thử chỉ dùng `length` có thể bỏ qua lỗi cắt giữa hai surrogate.
+A supplementary character such as `U+1F642` has `length() == 2` (two UTF-16 code units), yet `codePointCount() == 1` and occupies 4 bytes when UTF-8 encoded. Tests checking only `length` can miss bugs that split surrogate pairs.
 
-Các ký tự `U+00A0`, `U+200B`, `U+202F` và `U+3000` được cố định bằng escape để tránh việc copy/paste biến chúng thành SPACE thông thường. Chúng có thể khó nhìn thấy nhưng phải được ghi và đọc lại chính xác. Đừng tự loại chúng trong vòng đọc/ghi nếu nghiệp vụ chưa cho phép.
+The characters `U+00A0`, `U+200B`, `U+202F`, and `U+3000` are fixed with escapes so copy/paste cannot turn them into ordinary SPACEs. They can be hard to see, yet must be written and read back accurately. Do not strip them during read/write loops unless business logic explicitly permits it.
 
-### 4.3. Giữ nguyên dấu xuống dòng
+### 4.3. Preserving line endings
 
-`Files.writeString` ghi lại toàn bộ ký tự trong `CharSequence` và `Files.readString` giữ các dấu dòng. Vì thế kiểm thử phải phân biệt `\r\n`, `\n` và `\r`, cũng như có hoặc không có newline cuối. Chỉ đếm số dòng hoặc gọi `String.lines()` không đủ để xác minh tính toàn vẹn của các separator.
+`Files.writeString` writes all characters in the `CharSequence` and `Files.readString` preserves line separators. Therefore, tests must distinguish `\r\n`, `\n`, and `\r`, as well as presence or absence of a trailing newline. Merely counting lines or calling `String.lines()` is not enough to verify separator integrity.
 
-Nếu nguồn dữ liệu yêu cầu chuẩn hóa tất cả dòng sang LF, đó là **bước biến đổi nghiệp vụ rõ ràng** và cần test riêng: so với đầu ra đã được xác định sau chuẩn hóa, không giả định Java sẽ tự làm.
+If a data source requires normalizing all lines to LF, that is an **explicit business transformation step** and needs its own test: compare against the specified post-normalization output rather than assuming Java does it automatically.
 
-### 4.4. Thử nhánh lỗi thay vì chỉ happy path
+### 4.4. Testing error branches instead of only the happy path
 
-Tệp chưa tồn tại phải báo lỗi đọc. Đối với chương trình cần cấu hình mặc định khi file thiếu, logic ứng dụng có thể bắt ngoại lệ và chọn xử lý khác, nhưng **bài kiểm thử `Files.readString`** không được chấp nhận chuỗi rỗng thay cho file missing.
+A non-existent file must fail to read. For programs needing a default config when a file is absent, application logic may catch the exception and choose an alternate path, but **tests of `Files.readString`** must not accept an empty string in place of a missing file.
 
-Dãy byte `C3 28` không phải UTF-8 hợp lệ. Javadoc `Files.readString(Path, Charset)` quy định `IOException` cho byte malformed/unmappable. Chương trình tạo dữ liệu lỗi qua `Files.write` để kiểm tra rằng quá trình đọc không âm thầm «sửa» lỗi rồi coi là thành công. Các cách chuyển bytes thành String khác có thể thay dữ liệu lỗi bằng `U+FFFD`; đừng coi các API đó tương đương về chính sách báo lỗi.
+The byte sequence `C3 28` is not valid UTF-8. The Javadoc for `Files.readString(Path, Charset)` specifies `IOException` for malformed/unmappable bytes. The program creates bad data via `Files.write` to verify that reading does not silently "repair" the error and report success. Other byte-to-String conversions may substitute `U+FFFD` for bad data; do not treat those APIs as equivalent in error-reporting policy.
 
-Khi có BOM UTF-8 `EF BB BF`, `Files.readString` giữ ký tự `U+FEFF` ở đầu kết quả trong ví dụ. Nếu hệ thống muốn loại BOM, hãy định nghĩa rõ chỉ loại ở **đầu tệp** và kiểm thử cả hai nhánh có/không có BOM. Đừng dựa vào `strip()` để xóa BOM một cách ngầm định.
+When a UTF-8 BOM `EF BB BF` is present, `Files.readString` retains `U+FEFF` at the beginning of the result in this example. If a system wants to strip BOMs, define explicitly to strip only at the **start of the file** and test both with-BOM and without-BOM branches. Do not rely on `strip()` to remove a BOM implicitly.
 
-## 5. Đưa bộ kiểm thử vào dự án
+## 5. Integrating the Test Suite into a Project
 
-Khi dự án đã dùng **JUnit Jupiter**, có thể chuyển mỗi `test...` thành một test method và quản lý thư mục bằng `@TempDir`. Giữ nguyên các fixture có mã code point xác định và dùng assertion của framework. Nếu dùng test dạng data-driven, mỗi hàng trong ma trận đầu vào là một case với tên rõ ràng để khi lỗi xuất hiện biết ngay ký tự/charset nào bị sai.
+When a project already uses **JUnit Jupiter**, you can turn each `test...` method into a test method and manage directories with `@TempDir`. Keep fixtures with exact code points and use the framework's assertions. If using data-driven tests, give each row in the input matrix a clear name so failures immediately reveal which character or charset failed.
 
-Ở lớp ứng dụng thật, ngoài kiểm thử trực tiếp `Files` còn cần test **đường đi dữ liệu qua service**. Ví dụ service có thể gọi `strip` hoặc `Normalizer` trước khi ghi, hoặc xử lý file missing bằng giá trị mặc định; các quyết định ấy phải được đặc tả và kiểm thử rõ ràng, không gộp vào kết luận về hành vi mặc định của JDK.
+At the real application layer, besides testing `Files` directly, also test **data paths through services**. For instance, a service might call `strip` or `Normalizer` before writing, or handle a missing file with a default value; those decisions must be explicitly specified and tested, not conflated with the JDK's default behavior.
 
-Khuyến nghị cho CI:
+Recommendations for CI:
 
-- Chạy `javac --release 11` hoặc cấu hình tương đương trong Maven/Gradle, và chạy test trên một Java 11 runtime nếu Java 11 là baseline.
-- Chỉ định UTF-8 cho source/test resources cũng như các lệnh I/O có hợp đồng UTF-8. Không phụ thuộc mã hóa mặc định của máy.
-- Sử dụng file tạm riêng cho mỗi lượt; không viết đè fixture nằm trong repository hoặc dữ liệu người dùng.
-- Test mọi biến thể của newline và Unicode bằng ký tự thật hoặc escape chính xác, không suy đoán theo cách font hiển thị.
-- Với tệp lớn hoặc đòi hỏi durability khi mất điện, thiết kế **kiểm thử riêng** cho streaming, resource lifecycle, flush, ghi tạm/đổi tên và các failure modes; bài test `readString/writeString` chỉ chứng minh tính đúng của vòng đọc–ghi cho fixture nhỏ.
+- Run `javac --release 11` or equivalent Maven/Gradle configuration, and run tests on a Java 11 runtime if Java 11 is the baseline.
+- Specify UTF-8 explicitly for source/test resources as well as I/O calls with a UTF-8 contract. Do not depend on the machine's default encoding.
+- Use isolated temporary files per run; never overwrite fixtures checked into the repository or user data.
+- Test all newline and Unicode variants with real characters or exact escapes, without guessing from how fonts render.
+- For large files or power-loss durability requirements, design **separate tests** for streaming, resource lifecycle, flushing, temp-write/rename, and failure modes; `readString/writeString` tests only prove round-trip correctness for small fixtures.
 
-### Lỗi phổ biến
+### Common mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách phòng tránh |
+| Mistake | Why Is It Dangerous | How to Avoid |
 | --- | --- | --- |
-| Test chỉ kiểm `Files.exists`. | Tệp có thể có nội dung sai. | Kiểm String, bytes và size. |
-| Test `isBlank` để xác định file 0 byte. | File chỉ chứa LF/SPACE cũng blank. | `Files.size == 0` và String `isEmpty`. |
-| Ghi rồi đọc với hai charset không đúng nhưng giống nhau. | Có thể mất tương thích với hệ thống khác. | Đối chiếu bytes UTF-8 theo hợp đồng. |
-| Bỏ qua NFC/NFD và emoji. | Có thể mất dấu, thay đổi chuỗi kết hợp hoặc cắt surrogate. | Fixture Unicode có code points cụ thể. |
-| Chuyển newline bằng `trim/lines` trước khi so sánh. | Che giấu thay đổi CRLF hoặc newline cuối tệp. | So sánh exact String/bytes. |
-| Không kiểm ghi lần hai. | Dễ bỏ sót nội dung cũ hoặc xóa dữ liệu ngoài ý muốn. | Test truncate và append tách biệt. |
-| Không thử file missing/malformed bytes. | Chỉ có happy path; sai chính sách xử lý lỗi. | Negative tests kỳ vọng `IOException`. |
-| Bỏ qua BOM. | Ký tự `U+FEFF` có thể ảnh hưởng parsing hoặc so sánh. | Xác định quy tắc BOM, test cả có/không. |
-| Dùng file cố định trong cùng thư mục khi chạy song song. | Flaky test, nguy cơ ghi đè dữ liệu thật. | `Files.createTempDirectory` hoặc `@TempDir`. |
-| Dùng Java `assert` mà không bật `-ea`. | Các phép kiểm tra có thể bị tắt. | `AssertionError` tường minh hoặc JUnit. |
+| Tests check only `Files.exists`. | The file may contain wrong content. | Verify String, bytes, and size. |
+| Using `isBlank` to check for a 0-byte file. | Files containing only LF/SPACE are also blank. | Check `Files.size == 0` and String `isEmpty`. |
+| Writing then reading with the same wrong charset. | Can break interoperability with other systems. | Compare against UTF-8 bytes per contract. |
+| Skipping NFC/NFD and emojis. | Can lose accents, alter combining sequences, or split surrogates. | Use Unicode fixtures with specific code points. |
+| Normalizing newlines with `trim/lines` before comparing. | Hides CRLF changes or trailing newline changes. | Compare exact String/bytes. |
+| Not testing a second write. | Easy to leave leftover bytes or accidentally wipe data. | Test truncate and append separately. |
+| Not testing missing files/malformed bytes. | Covers only the happy path; hides wrong error policy. | Negative tests expecting `IOException`. |
+| Ignoring BOM. | `U+FEFF` can break parsing or equality checks. | Define BOM rules and test both present/absent. |
+| Using fixed file names in the same directory in parallel runs. | Flaky tests and risk of overwriting real data. | `Files.createTempDirectory` or `@TempDir`. |
+| Using Java `assert` without enabling `-ea`. | Checks may be silently disabled. | Explicit `AssertionError` or JUnit. |
 
-## 6. Câu hỏi ôn tập
+## 6. Review Questions
 
-**1.** Ghi `Files.writeString(path, "")` rồi đọc có giống một tệp chưa từng tồn tại không?
+**1.** Does writing `Files.writeString(path, "")` and then reading behave the same as a file that never existed?
 
-**Đáp án:** Không. File tồn tại và có 0 byte; `readString` trả `""`. Đọc tệp chưa tồn tại báo `IOException`.
+**Answer:** No. The file exists with 0 bytes; `readString` returns `""`. Reading a non-existent file throws `IOException`.
 
-**2.** Ghi `"abcdef"` sau đó `"x"` bằng `Files.writeString` mặc định tạo nội dung nào?
+**2.** Writing `"abcdef"` followed by `"x"` with default `Files.writeString` produces what content?
 
-**Đáp án:** `"x"`, vì tùy chọn mặc định có `TRUNCATE_EXISTING`.
+**Answer:** `"x"`, because the default options include `TRUNCATE_EXISTING`.
 
-**3.** Vì sao cả `expected.equals(actual)` lẫn so sánh byte UTF-8 đều có ích?
+**3.** Why are both `expected.equals(actual)` and UTF-8 byte comparison useful?
 
-**Đáp án:** `equals` kiểm tính toàn vẹn của String; so byte với `expected.getBytes(StandardCharsets.UTF_8)` kiểm mã hóa đúng hợp đồng trao đổi và kích thước bytes.
+**Answer:** `equals` verifies String integrity; comparing bytes against `expected.getBytes(StandardCharsets.UTF_8)` verifies encoding matches the interchange contract and byte length.
 
-**4.** `"a\u0306\u0301"` có tự thành `"\u1EAF"` sau `writeString/readString` không?
+**4.** Does `"a\u0306\u0301"` automatically turn into `"\u1EAF"` after `writeString/readString`?
 
-**Đáp án:** Không. API đọc/ghi không thực hiện Unicode normalization; nếu có thay đổi đó, phải do quy tắc ứng dụng xác định và test riêng.
+**Answer:** No. Read/write APIs do not perform Unicode normalization; if such transformation occurs, it must be defined by application rules and tested separately.
 
-**5.** Vì sao `"A\r\nB"` không được xem bằng `"A\nB"` trong bài test này?
+**5.** Why is `"A\r\nB"` not considered equal to `"A\nB"` in this test suite?
 
-**Đáp án:** Dấu phân cách dòng chứa số ký tự và bytes khác nhau; vòng đọc–ghi có mục tiêu bảo toàn nguyên bản.
+**Answer:** The line separators have different character and byte counts; round-trip testing aims to preserve content verbatim.
 
-**6.** Tệp chỉ có một byte `0A` có bị xem là rỗng không?
+**6.** Is a file containing only a single `0A` byte considered empty?
 
-**Đáp án:** Không. Nó chứa một ký tự LF, đọc ra `"\n"`; `isBlank()` có thể là true nhưng `isEmpty()` là false.
+**Answer:** No. It contains one LF character and reads back as `"\n"`; `isBlank()` may be true, while `isEmpty()` is false.
 
-**7.** Đọc file bytes `C3 28` như UTF-8 có nên âm thầm trả chuỗi có ký tự thay thế và báo test PASS không?
+**7.** Should reading a file with bytes `C3 28` as UTF-8 silently return a string with replacement characters and report PASS?
 
-**Đáp án:** Không. Với `Files.readString(..., UTF_8)`, kỳ vọng `IOException` cho dữ liệu malformed; xử lý thay thế chỉ được dùng nếu ứng dụng xác định rõ chính sách khác.
+**Answer:** No. With `Files.readString(..., UTF_8)`, expect `IOException` for malformed data; replacement handling is only used if the application explicitly defines a different policy.
 
-**8.** Nếu file có BOM UTF-8, ký tự đầu tiên trong kết quả đọc của ví dụ là gì?
+**8.** If a file has a UTF-8 BOM, what is the first character in the example's read output?
 
-**Đáp án:** `U+FEFF`. Quy tắc có giữ hay loại BOM phải được quyết định và kiểm thử riêng.
+**Answer:** `U+FEFF`. Whether to keep or strip the BOM must be decided and tested separately.
 
-## Checklist hoàn thành
+## Completion Checklist
 
-- [ ] Đã test file missing, file 0 byte, file chỉ có whitespace và file chỉ chứa newline.
-- [ ] Đã test String, code points, bytes UTF-8 và kích thước file.
-- [ ] Đã test tiếng Việt tạo sẵn và dấu kết hợp, supplementary Unicode, non-breaking/zero-width spaces.
-- [ ] Đã test CRLF/LF/CR, dấu xuống dòng cuối và không có dấu cuối.
-- [ ] Đã test truncate mặc định, ghi chuỗi rỗng và `APPEND` tường minh.
-- [ ] Đã test malformed UTF-8 và BOM theo hợp đồng đọc.
-- [ ] Chạy được ví dụ với `javac --release 11`, các assertion thực sự hoạt động và file tạm được dọn.
-- [ ] Phân biệt kiểm thử tính đúng của `Files` với kiểm thử các quy tắc riêng của hệ thống.
+- [ ] Tested missing files, 0-byte files, whitespace-only files, and newline-only files.
+- [ ] Tested String, code points, UTF-8 bytes, and file size.
+- [ ] Tested precomposed and combining Vietnamese characters, supplementary Unicode, and non-breaking/zero-width spaces.
+- [ ] Tested CRLF/LF/CR, trailing newlines, and absence of trailing newlines.
+- [ ] Tested default truncation, writing an empty string, and explicit `APPEND`.
+- [ ] Tested malformed UTF-8 and BOM per the read contract.
+- [ ] Executed the example with `javac --release 11`, verified assertions actually run, and cleaned up temporary files.
+- [ ] Distinguished testing `Files` correctness from testing application-specific rules.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java SE 11 — java.nio.file.Files: readString, writeString, readAllBytes, createTempDirectory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html)
 - [Java SE 11 — StandardOpenOption: CREATE, TRUNCATE_EXISTING, APPEND](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/StandardOpenOption.html)
 - [Java SE 11 — StandardCharsets.UTF_8](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html)
 - [Java SE 11 — String: length, codePoints, isBlank](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html)
 - [Java SE 11 — Normalizer: Unicode NFC/NFD](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/text/Normalizer.html)
-- [Java SE 27 API Specification — đối chiếu API được duy trì ở JDK hiện hành (tháng 11/2026)](https://docs.oracle.com/en/java/javase/27/docs/api/)
+- [Java SE 27 API Specification — reference for APIs maintained in current JDKs (November 2026)](https://docs.oracle.com/en/java/javase/27/docs/api/)

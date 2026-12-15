@@ -1,88 +1,88 @@
-# Kiểm thử URI không hợp lệ, header sai và thiếu dữ liệu trong HttpRequest (Java 11+)
+# Testing Invalid URIs, Bad Headers, and Missing Data in HttpRequest (Java 11+)
 
-> **Chủ đề:** HTTP Request. Bài này tập trung vào **kiểm thử request trước khi gửi** và **kiểm thử hợp đồng dữ liệu khi server nhận request**, dùng `java.net.http.HttpRequest` có từ Java 11. Kiến thức và các API cơ bản dưới đây vẫn áp dụng trên các JDK hiện đại. Phần kiểm thử ban đầu **không cần Internet**, không liên hệ endpoint bên ngoài và không sử dụng thư viện HTTP lỗi thời.
+> **Topic:** HTTP Request. This lesson focuses on **testing requests before sending** and **testing data contracts when a server receives a request**, using `java.net.http.HttpRequest` available since Java 11. The knowledge and core APIs below remain applicable on modern JDKs. The initial tests **do not require Internet access**, do not contact external endpoints, and do not use deprecated HTTP libraries.
 
-## 1. Mục tiêu học tập và câu hỏi cốt lõi
+## 1. Learning Objectives and Core Questions
 
-Khi viết mã HTTP, không phải dữ liệu sai nào cũng dẫn đến cùng một loại lỗi. Một URI chứa khoảng trắng, một header có dấu xuống dòng, một request chưa có URI, và một POST không có body là **bốn vấn đề khác nhau**. Nếu gộp chúng thành “HTTP request không hợp lệ”, test sẽ dễ kiểm sai lớp chịu trách nhiệm.
+When writing HTTP code, not all invalid data produces the same kind of error. A URI containing spaces, a header with a newline, a request without a URI, and a POST without a body are **four distinct problems**. Lumping them together as "invalid HTTP request" makes tests assert against the wrong layer of responsibility.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi **cú pháp URI** ở `URI.create(...)`, lỗi **URI không được HTTP Client hỗ trợ**, và URI **hợp lệ về kỹ thuật nhưng không được nghiệp vụ cho phép**.
-2. Tạo test cho header có **tên sai**, **giá trị sai**, header `null` và danh sách header thiếu cặp tên/giá trị.
-3. Hiểu khi nào `HttpRequest.Builder.build()` tự báo lỗi, khi nào ứng dụng phải tự **validate dữ liệu bắt buộc**, và khi nào lỗi chỉ phát hiện được ở **server**.
-4. Phân biệt `POST(BodyPublishers.noBody())`, body rỗng, body `null`, thiếu `Content-Type` và thiếu trường nghiệp vụ.
-5. Viết bài kiểm thử **không gửi mạng** cho những lỗi phát hiện ngay trong lúc tạo request.
-6. Viết bài kiểm thử **tích hợp HTTP cục bộ** xác nhận response `400`, `415` và `201` theo một hợp đồng server rõ ràng.
-7. Xử lý lỗi bằng thông tin chính xác, không làm rò token, không tắt TLS validation, không gửi URL do người dùng cung cấp tới đích tùy ý.
+1. Distinguish **URI syntax** errors in `URI.create(...)`, **URIs unsupported by the HTTP Client**, and URIs that are **technically valid yet disallowed by business rules**.
+2. Write tests for headers with **invalid names**, **invalid values**, `null` headers, and header lists missing name/value pairs.
+3. Understand when `HttpRequest.Builder.build()` reports errors itself, when the application must **validate required data**, and when errors are only caught at the **server**.
+4. Distinguish `POST(BodyPublishers.noBody())`, an empty body, a `null` body, missing `Content-Type`, and missing business fields.
+5. Write **offline** tests for errors caught immediately while building a request.
+6. Write **local HTTP integration** tests verifying `400`, `415`, and `201` responses against an explicit server contract.
+7. Handle errors with accurate diagnostics without leaking tokens, disabling TLS validation, or forwarding user-supplied URLs to arbitrary destinations.
 
-## 2. Ba tầng xác thực dữ liệu request
+## 2. Three Layers of Request Data Validation
 
-Đây là mô hình quan trọng nhất của bài:
+This is the most important model in the lesson:
 
 ~~~text
-Đầu vào có thể sai
+Potentially invalid input
      |
      v
 (1) Java URI parser
     URI.create(raw)
-    - Sai cú pháp URI? -> IllegalArgumentException
+    - Invalid URI syntax? -> IllegalArgumentException
      |
      v
 (2) HttpRequest.Builder
     .uri(...), .header(...), .POST(...), .build()
-    - Scheme không hỗ trợ, header cú pháp sai,
-      chưa cấu hình URI? -> Exception ở phía client
+    - Unsupported scheme, bad header syntax,
+      URI not set? -> Client-side exception
      |
      v
-(3) Hợp đồng nghiệp vụ và server
-    - Thiếu title, thiếu API key, body JSON sai,
-      thiếu Content-Type...?
-    - Ứng dụng tự validate trước khi gửi HOẶC
-      server trả HTTP 400/401/415/422... theo API
+(3) Business & server contract
+    - Missing title, missing API key, bad JSON body,
+      missing Content-Type...?
+    - Application validates before sending OR
+      server returns HTTP 400/401/415/422... per API
      |
      v
-Chỉ gọi client.send(...) khi request đã được kiểm tra đủ
+Only call client.send(...) once the request is sufficiently validated
 ~~~
 
-**Không tự đồng nhất các tầng:**
+**Do not conflate the layers:**
 
-- `URI.create(...)` trả về một `URI` nếu chuỗi **đúng cú pháp URI**, chứ không kiểm tra URL này có hoạt động hoặc được phép truy cập hay không.
-- `HttpRequest.Builder` kiểm tra một số quy tắc **cấu trúc HTTP request**. Nó **không biết** trường `name` có bắt buộc theo API của bạn hay không.
-- Nếu server nhận được request hợp lệ về mặt giao thức nhưng dữ liệu nghiệp vụ thiếu, `HttpClient.send(...)` thường trả `HttpResponse<T>` có `statusCode()` thuộc nhóm 4xx. Nó **không tự ném `IllegalArgumentException` chỉ vì server trả 400**.
-- Một số tình huống có thể gặp `IOException`, timeout, lỗi TLS hoặc `InterruptedException` khi **thực sự gửi** request; đó là tầng I/O, không phải lỗi xác thực đầu vào ở builder.
+- `URI.create(...)` returns a `URI` if the string is **syntactically valid as a URI**; it does not check whether the URL is live or permitted.
+- `HttpRequest.Builder` validates certain **HTTP request structural rules**. It **does not know** whether a `name` field is required by your API.
+- If a server receives a protocol-valid request whose business data is missing, `HttpClient.send(...)` normally returns an `HttpResponse<T>` with a 4xx `statusCode()`. It **does not throw `IllegalArgumentException` merely because the server returned 400**.
+- Situations such as `IOException`, timeouts, TLS failures, or `InterruptedException` can happen when **actually sending** the request; that is the I/O layer, not input validation in the builder.
 
-| Loại kiểm thử | Ví dụ | Nơi phát hiện thường gặp | Kết quả nên assert |
+| Test Category | Example | Where Commonly Caught | What to Assert |
 | --- | --- | --- | --- |
-| Sai cú pháp URI | `https://example.com/a b` | `URI.create` | `IllegalArgumentException` |
-| Scheme không phải HTTP(S) | `ftp://example.com/a` | `HttpRequest.newBuilder(uri)` | `IllegalArgumentException` |
-| URI tương đối | `/tasks` | `HttpRequest.newBuilder(uri)` | URI không thể dùng làm HTTP request đích |
-| Thiếu URI | `HttpRequest.newBuilder().build()` | `build()` | `IllegalStateException` |
-| Header name sai | `"Bad Header"` | `header(...)` | `IllegalArgumentException` |
-| Header value có CR/LF | `"ok\r\nInjected: yes"` | `header(...)` | `IllegalArgumentException` |
-| Header value là `null` | `header("X-Trace", null)` | Kiểm tra đối số | `NullPointerException` |
-| Thiếu trường `message` bắt buộc | `"   "` | Validator của ứng dụng | Lỗi nghiệp vụ đã định nghĩa, ví dụ `IllegalArgumentException` |
-| POST có body rỗng | `BodyPublishers.noBody()` | **Không mặc định sai** ở builder | Request có thể được tạo; server quyết định |
-| Thiếu `Content-Type` | Có body nhưng không set header | **Không mặc định sai** ở builder | Server có thể trả `415` theo hợp đồng |
-| Thiếu xác thực | Không có `Authorization` | Hợp đồng auth/server | Có thể `401/403`, tùy API |
-| Endpoint tồn tại nhưng đường dẫn sai | `/api/missing` | Server | Thường `404`, tùy định tuyến |
+| Invalid URI syntax | `https://example.com/a b` | `URI.create` | `IllegalArgumentException` |
+| Non-HTTP(S) scheme | `ftp://example.com/a` | `HttpRequest.newBuilder(uri)` | `IllegalArgumentException` |
+| Relative URI | `/tasks` | `HttpRequest.newBuilder(uri)` | URI cannot be used as an HTTP request target |
+| Missing URI | `HttpRequest.newBuilder().build()` | `build()` | `IllegalStateException` |
+| Invalid header name | `"Bad Header"` | `header(...)` | `IllegalArgumentException` |
+| Header value with CR/LF | `"ok\r\nInjected: yes"` | `header(...)` | `IllegalArgumentException` |
+| `null` header value | `header("X-Trace", null)` | Argument check | `NullPointerException` |
+| Missing required `message` field | `"   "` | Application validator | Defined business error, e.g., `IllegalArgumentException` |
+| POST with empty body | `BodyPublishers.noBody()` | **Not invalid by default** in builder | Request can be built; server decides |
+| Missing `Content-Type` | Has body without setting header | **Not invalid by default** in builder | Server may return `415` per contract |
+| Missing auth | No `Authorization` | Auth/server contract | Possibly `401/403`, depending on API |
+| Existing endpoint, wrong path | `/api/missing` | Server | Usually `404`, depending on routing |
 
-Bảng là định hướng kiểm thử, không quy định mọi server phải dùng một mã status giống nhau cho cùng lỗi. **Status là quyết định của API/server**, không phải một quy tắc do `HttpRequest.Builder` áp đặt.
+This table serves as a testing guide, not a rule that every server must return the same status code for a given error. **Status codes are decided by the API/server**, not enforced by `HttpRequest.Builder`.
 
-## 3. Kiểm thử URI không hợp lệ
+## 3. Testing Invalid URIs
 
-### 3.1. Phân biệt URI sai cú pháp và URI không dùng được với HTTP Client
+### 3.1. Distinguishing Syntactically Invalid URIs from URIs Unusable by HTTP Client
 
-`java.net.URI` tuân theo cú pháp URI tổng quát. Ví dụ:
+`java.net.URI` follows generic URI syntax. For example:
 
 ~~~java
-URI.create("https://example.com/a%20b"); // URI hợp lệ, khoảng trắng đã mã hóa
+URI.create("https://example.com/a%20b"); // Valid URI, space is encoded
 URI.create("https://example.com/a b");   // IllegalArgumentException
 ~~~
 
-Đoạn mã minh họa, cần import `java.net.URI`. Khoảng trắng thô không hợp lệ trong chuỗi URI truyền vào `URI.create`. Phần `%20` là dạng percent-encoding cho khoảng trắng trong path.
+Illustrative snippet requiring `import java.net.URI`. Raw spaces are illegal in URI strings passed to `URI.create`. `%20` is the percent-encoded form of a space in a path.
 
-Một URI có thể **hợp lệ theo cú pháp tổng quát** nhưng không phù hợp để `HttpClient` gửi HTTP:
+A URI can be **valid under generic syntax** yet unsuitable for `HttpClient` to send HTTP:
 
 ~~~java
 URI ftp = URI.create("ftp://example.com/file");
@@ -92,89 +92,89 @@ URI relative = URI.create("/tasks");
 HttpRequest.newBuilder(relative);       // IllegalArgumentException
 ~~~
 
-Các ví dụ này phù hợp với `HttpClient` đi kèm JDK 11 và các JDK hiện đại. HTTP request cần một URI đích thuộc scheme HTTP/HTTPS được implementation hỗ trợ và có host thích hợp. `ftp:` không phải HTTP, còn `/tasks` là relative URI không có scheme và authority/host phù hợp.
+These examples match the `HttpClient` bundled with JDK 11 and modern JDKs. An HTTP request requires a target URI with a supported HTTP/HTTPS scheme and an appropriate host. `ftp:` is not HTTP, and `/tasks` is a relative URI lacking a scheme and suitable authority/host.
 
-**Vị trí ném lỗi có ý nghĩa:**
+**Where the exception is thrown matters:**
 
-- Với `"https://example.com/a b"`, `URI.create` đã thất bại **trước** khi tạo builder.
-- Với `"ftp://example.com/file"`, `URI.create` có thể thành công, nhưng `HttpRequest.newBuilder(ftp)` **từ chối scheme**.
-- Với URI thiếu hoàn toàn, `HttpRequest.newBuilder().GET().build()` thất bại vì builder **chưa được cấp URI**.
+- For `"https://example.com/a b"`, `URI.create` fails **before** a builder is even created.
+- For `"ftp://example.com/file"`, `URI.create` succeeds, but `HttpRequest.newBuilder(ftp)` **rejects the scheme**.
+- When the URI is missing altogether, `HttpRequest.newBuilder().GET().build()` fails because the builder **has not been given a URI**.
 
-Đừng viết test cố bắt `URISyntaxException` trực tiếp từ `URI.create`. Phương thức `URI.create(String)` bao bọc lỗi cú pháp thành **`IllegalArgumentException`**. Nếu dùng constructor `new URI(String)`, ngoại lệ checked có thể là `URISyntaxException` — đó là một API khác và cần test đúng API đang gọi.
+Do not write tests expecting `URISyntaxException` directly from `URI.create`. `URI.create(String)` wraps syntax errors into **`IllegalArgumentException`**. Using the `new URI(String)` constructor throws the checked `URISyntaxException`—that is a different API, and tests should target the API actually called.
 
-### 3.2. URI đúng cú pháp vẫn có thể sai nghiệp vụ hoặc không an toàn
+### 3.2. Syntactically Valid URIs Can Still Violate Business Rules or Security
 
-Ví dụ cả hai URI đều có thể tạo được:
+For example, both URIs below can be constructed:
 
 ~~~java
 URI.create("https://example.com/tasks?id=");
 URI.create("http://127.0.0.1:8080/internal");
 ~~~
 
-Nhưng:
+However:
 
-- `?id=` có thể là **thiếu giá trị `id`** theo hợp đồng API.
-- Một URL đến loopback hoặc địa chỉ mạng nội bộ có thể **không được phép** nếu do người dùng gửi cho một hệ thống server-side (rủi ro SSRF).
-- URI không tự chứng minh server tồn tại, DNS/TLS hoạt động, user có quyền truy cập, hoặc tài nguyên đúng.
-- URI có fragment `#section` không mang ý nghĩa là phần định tuyến gửi đến server trong HTTP request; đừng dùng fragment để truyền trường bắt buộc đến API.
-- URI chứa query trông như đủ trường nhưng thiếu URL encoding vẫn có thể làm server hiểu khác dự định; đừng nối trực tiếp chuỗi không đáng tin vào URL.
+- `?id=` may represent a **missing `id` value** under the API contract.
+- A URL pointing to loopback or an internal network address may be **disallowed** if submitted by a user to a server-side system (SSRF risk).
+- A URI does not prove the server exists, DNS/TLS works, the user has access, or the resource is right.
+- A URI with fragment `#section` carries no server-side routing meaning in an HTTP request; do not use fragments to pass required fields to an API.
+- A URI containing a query that appears complete yet lacks URL encoding can still be misparsed by the server; never concatenate untrusted strings directly into a URL.
 
-**Cách làm:** kiểm tra URI theo chính sách ứng dụng (scheme, host, port, đường dẫn, tham số bắt buộc, allowlist khi phù hợp), rồi mới tạo request. Với URI từ người dùng, kiểm tra thêm chuyển hướng và chính sách kết nối ở tầng network; chỉ kiểm `uri.getScheme()` chưa phải biện pháp chống SSRF đầy đủ.
+**Approach:** validate the URI against application policy (scheme, host, port, path, required parameters, allowlist where appropriate) before building the request. For user-supplied URIs, also check redirects and network-layer connection policies; checking `uri.getScheme()` alone is not complete SSRF protection.
 
-### 3.3. Mã hóa đúng phần URI
+### 3.3. Encoding URI Parts Properly
 
-Không xây path/query bằng cách nối chuỗi thô tùy ý. Phần path và query có quy tắc encoding riêng. Với dữ liệu có khoảng trắng hoặc dấu `&`, `?`, `#`, cần mã hóa ở **đúng thành phần** của URI. `URLEncoder` chủ yếu sử dụng cho **HTML form/query-style encoding**, không phải một bộ mã hóa chung cho cả đường dẫn URL. Với API cụ thể, dùng URI builder phù hợp hoặc tạo `URI` từ các thành phần riêng và kiểm tra kết quả.
+Do not construct paths or queries via arbitrary raw string concatenation. Paths and queries have distinct encoding rules. For data containing spaces or `&`, `?`, `#`, encode in **the right URI component**. `URLEncoder` is primarily for **HTML form/query-style encoding**, not a general-purpose encoder for full URL paths. For specific APIs, use an appropriate URI builder or construct `URI` from separate components and verify the result.
 
-Ví dụ nguyên tắc: nếu muốn path `/a b`, dạng `/a%20b` có ý nghĩa khác với việc đưa chuỗi thô `/a b` vào `URI.create`.
+Principle example: for path `/a b`, `/a%20b` behaves differently from passing raw `/a b` to `URI.create`.
 
-## 4. Kiểm thử header sai
+## 4. Testing Invalid Headers
 
-### 4.1. Header name phải có cú pháp hợp lệ
+### 4.1. Header Names Must Have Valid Syntax
 
-Trong HTTP, tên header là một *token* theo quy tắc giao thức. Tên chứa khoảng trắng, ký tự phân tách không được phép hoặc ký tự điều khiển có thể bị từ chối.
+In HTTP, a header name is a *token* per protocol rules. Names containing spaces, disallowed separators, or control characters may be rejected.
 
 ~~~java
 HttpRequest.newBuilder()
         .header("Bad Header", "value"); // IllegalArgumentException
 ~~~
 
-Phần trên **không có lệnh gửi HTTP**; builder kiểm tra ngay trong lời gọi `header`. Không cần tạo `HttpClient` hoặc mock HTTP server để phát hiện lỗi tên header này.
+The snippet above **performs no HTTP send**; the builder checks immediately inside the `header` call. Neither an `HttpClient` nor a mock HTTP server is needed to catch this header-name error.
 
-Tên header thông thường nên rõ ràng, ví dụ `Accept`, `Content-Type`, `X-Trace-Id` hoặc các tên chuẩn khác mà API của bạn quy định. Header HTTP **không phân biệt chữ hoa/chữ thường ở tên**; test không nên giả định `Content-Type` và `content-type` là hai header độc lập về ngữ nghĩa.
+Normal header names should be clear, such as `Accept`, `Content-Type`, `X-Trace-Id`, or other standard names specified by your API. HTTP headers are **case-insensitive in name**; tests should not assume `Content-Type` and `content-type` are semantically separate headers.
 
-### 4.2. Giá trị header chứa xuống dòng hoặc ký tự điều khiển
+### 4.2. Header Values Containing Newlines or Control Characters
 
-Ví dụ độc hại hoặc lỗi ghép chuỗi:
+Malicious or buggy concatenation example:
 
 ~~~java
 HttpRequest.newBuilder()
         .header("X-Trace", "ok\r\nInjected: yes");
 ~~~
 
-`\r\n` là CRLF. Trên JDK chuẩn, mẫu này gây `IllegalArgumentException` do header value không hợp lệ; nó không được phép âm thầm tạo một header mới bằng cách chèn xuống dòng. Đây là một trong những lớp phòng vệ chống **HTTP header injection**.
+`\r\n` is CRLF. On standard JDKs, this pattern triggers `IllegalArgumentException` due to an invalid header value; it is not allowed to silently inject a new header via newlines. This is one line of defense against **HTTP header injection**.
 
-Tuy nhiên, việc client từ chối CRLF **không thay thế** việc kiểm dữ liệu nghiệp vụ: một chuỗi không có CRLF vẫn có thể không được phép theo định dạng `X-Trace-Id` mà hệ thống yêu cầu (chẳng hạn tối đa 64 ký tự hoặc chỉ gồm chữ/số/gạch nối).
+However, the client rejecting CRLF **does not replace** business data validation: a string without CRLF may still violate the `X-Trace-Id` format required by your system (e.g., max 64 characters or alphanumeric/hyphens only).
 
-### 4.3. Header `null` và thiếu cặp tên/giá trị
+### 4.3. `null` Headers and Missing Name/Value Pairs
 
 ~~~java
 HttpRequest.newBuilder().header("X-Trace", null);
 // NullPointerException
 
 HttpRequest.newBuilder().headers("Accept", "application/json", "X-Trace");
-// IllegalArgumentException: số đối số lẻ
+// IllegalArgumentException: odd number of arguments
 ~~~
 
-`headers(String... headers)` nhận luân phiên **tên, giá trị, tên, giá trị...**. Test nên dùng dữ liệu đầu vào chính xác và xác nhận loại ngoại lệ, không assert toàn bộ chuỗi message do JDK tạo ra vì message có thể thay đổi.
+`headers(String... headers)` takes alternating **name, value, name, value...**. Tests should supply exact inputs and assert the exception type rather than asserting the entire JDK-generated message string, which can change.
 
-Phân biệt các lỗi:
+Distinguish the failures:
 
-- `null` là **thiếu đối tượng**, thường dẫn đến `NullPointerException` ở API.
-- `""` có thể là **giá trị rỗng hợp lệ về mặt giao thức** với một số header, nhưng vẫn có thể bị nghiệp vụ cấm.
-- Tên header rỗng hoặc chứa ký tự không hợp lệ là lỗi **cú pháp**, thường `IllegalArgumentException`.
-- Các header được JDK tự quản lý, ví dụ `Content-Length`, có thể bị **hạn chế bởi implementation**. Không viết test portable đòi được tự set các header này hoặc đòi đúng một thông điệp lỗi trên mọi bản JDK.
+- `null` is a **missing object**, typically yielding `NullPointerException` in the API.
+- `""` may be a **protocol-valid empty value** for some headers, yet still forbidden by business rules.
+- Empty header names or illegal characters are **syntax** errors, typically `IllegalArgumentException`.
+- Headers managed by the JDK itself, such as `Content-Length`, may be **restricted by the implementation**. Do not write portable tests requiring permission to set these headers manually or expecting a specific error message across all JDK releases.
 
-### 4.4. `header`, `setHeader` và nhiều giá trị
+### 4.4. `header`, `setHeader`, and Multiple Values
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(
@@ -186,63 +186,63 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ~~~
 
-Đây là **đoạn minh họa**, cần import `HttpRequest` và `URI`. `header` thêm một giá trị; `setHeader` đặt lại danh sách giá trị của header tương ứng. Nếu API cấm lặp `X-Tag` hoặc đòi một giá trị duy nhất, việc đó phải được kiểm tra theo **hợp đồng API**, không được mặc nhiên cho rằng builder sẽ từ chối mọi header trùng.
+This is an **illustrative snippet**, requiring `HttpRequest` and `URI` imports. `header` adds a value; `setHeader` resets the value list for the corresponding header. If an API forbids repeating `X-Tag` or requires a unique value, that must be verified against the **API contract**—do not assume the builder rejects all repeated headers.
 
-### 4.5. Header sai về nghiệp vụ khác với header sai về cú pháp
+### 4.5. Business-Invalid Headers vs. Syntactically Invalid Headers
 
-Ví dụ `Authorization`, `Content-Type` hoặc `Accept`:
+For example, `Authorization`, `Content-Type`, or `Accept`:
 
-- Header `Authorization` bị thiếu **không** khiến builder tự tạo lỗi. Endpoint được bảo vệ có thể trả `401` hoặc `403`.
-- Header `Content-Type` bị thiếu với POST body là chuyện server/contract quyết định; builder không tự biết endpoint chỉ nhận JSON.
-- Header `Accept` hợp lệ về cú pháp nhưng đề nghị media type server không cung cấp có thể dẫn tới `406`; không phải `IllegalArgumentException` ở builder.
-- Nếu dùng `BodyPublishers.ofString(...)`, hãy đặt `Content-Type` rõ khi cần. Publisher chỉ cung cấp byte cho body; không tự bảo đảm header mô tả đúng kiểu dữ liệu.
+- A missing `Authorization` header **does not** cause the builder to throw. A protected endpoint may return `401` or `403`.
+- A missing `Content-Type` on a POST body is up to the server/contract; the builder does not know the endpoint only accepts JSON.
+- A syntactically valid `Accept` header requesting a media type the server cannot provide may result in `406`; it is not an `IllegalArgumentException` in the builder.
+- When using `BodyPublishers.ofString(...)`, set `Content-Type` explicitly when needed. The publisher only provides bytes for the body; it does not guarantee the header accurately describes the data type.
 
-Test nên tách **cú pháp header** (unit test không cần mạng) và **yêu cầu header của API** (contract/integration test).
+Tests should separate **header syntax** (offline unit tests) from **API header requirements** (contract/integration tests).
 
-## 5. “Thiếu dữ liệu” có thể nghĩa là những gì?
+## 5. What Can "Missing Data" Mean?
 
-Một request thiếu dữ liệu không luôn tương đương request không có body. Xác định rõ **loại dữ liệu thiếu**, **ai bắt buộc nó**, và **kết quả kỳ vọng**.
+A request missing data is not always equivalent to a request without a body. Clarify **what data is missing**, **who requires it**, and **the expected outcome**.
 
-| Trường hợp | Java HTTP builder có từ chối? | Nên kiểm tra ở đâu? |
+| Case | Does Java HTTP Builder Reject? | Where Should It Be Tested? |
 | --- | --- | --- |
-| Chưa đặt URI rồi gọi `build()` | **Có:** `IllegalStateException` | Unit test builder |
-| Gọi `POST(null)` | Tham số `BodyPublisher` không hợp lệ; có thể `NullPointerException` | Unit test API/null contract |
-| Gọi `POST(BodyPublishers.noBody())` | **Không mặc định sai** | Contract API/server, nếu body bắt buộc |
-| Gọi `POST(BodyPublishers.ofString(""))` | Body dài 0 byte, không mặc định sai | Contract API/server |
-| POST JSON không có trường `name` | Builder không parse JSON | Validator, schema hoặc server |
-| Trường `message` là `null` hoặc chỉ chứa khoảng trắng | Builder không biết quy tắc nghiệp vụ | Validator ứng dụng |
-| Thiếu `Content-Type` | Builder thường vẫn build được | API/server, có thể 415 |
-| Thiếu `Authorization` | Builder thường vẫn build được | Auth layer, có thể 401/403 |
-| Thiếu query param bắt buộc | URI vẫn có thể hợp lệ | Validator/HTTP endpoint |
-| Thiếu endpoint/host hợp lệ | Tùy cách tạo URI: parser/builder có thể từ chối | URI parsing và policy validation |
+| Calling `build()` without setting URI | **Yes:** `IllegalStateException` | Builder unit test |
+| Calling `POST(null)` | Invalid `BodyPublisher` argument; may throw `NullPointerException` | API/null-contract unit test |
+| Calling `POST(BodyPublishers.noBody())` | **Not invalid by default** | API/server contract, if body is required |
+| Calling `POST(BodyPublishers.ofString(""))` | 0-byte body, not invalid by default | API/server contract |
+| JSON POST missing `name` field | Builder does not parse JSON | Validator, schema, or server |
+| `message` field is `null` or whitespace-only | Builder does not know business rules | Application validator |
+| Missing `Content-Type` | Builder normally still builds | API/server, possibly 415 |
+| Missing `Authorization` | Builder normally still builds | Auth layer, possibly 401/403 |
+| Missing required query param | URI may still be valid | Validator/HTTP endpoint |
+| Missing valid endpoint/host | Depends on URI creation: parser/builder may reject | URI parsing and policy validation |
 
-### 5.1. Phân biệt noBody và body rỗng
+### 5.1. Distinguishing `noBody` and Empty Body
 
 ~~~java
-// POST với publisher công bố 0 byte
+// POST with a publisher declaring 0 bytes
 HttpRequest emptyPost = HttpRequest.newBuilder(
         URI.create("https://example.com/tasks"))
         .POST(HttpRequest.BodyPublishers.noBody())
         .build();
 
-// POST với một chuỗi rỗng được publisher mã hóa
+// POST with an empty string encoded by the publisher
 HttpRequest emptyTextPost = HttpRequest.newBuilder(
         URI.create("https://example.com/tasks"))
         .POST(HttpRequest.BodyPublishers.ofString(""))
         .build();
 ~~~
 
-Cả hai request **có thể được tạo** bằng API Java 11. Với `BodyPublishers.noBody()`, `contentLength()` trả **0**; với `ofString("")` cũng là 0 byte. Nhưng ý nghĩa nghiệp vụ khác nhau tùy endpoint. Một API yêu cầu `message` không rỗng phải **tự kiểm tra** quy tắc đó, thường trước khi gửi.
+Both requests **can be constructed** with the Java 11 API. With `BodyPublishers.noBody()`, `contentLength()` returns **0**; with `ofString("")`, it is also 0 bytes. Yet business semantics vary by endpoint. An API requiring a non-empty `message` must **validate that rule itself**, usually before sending.
 
-Đừng nhầm:
+Do not confuse:
 
-- **Không đặt BodyPublisher**: thường xảy ra ở GET, khi `bodyPublisher()` là `Optional.empty()`.
-- **Đặt BodyPublisher không tạo byte**: `POST(noBody())` có publisher với content length 0.
-- **Trường JSON `null`**: có thể là chuỗi payload chứa ký tự `null` hoặc field có giá trị JSON null; đây không phải một `null` Java cho đối số `BodyPublisher`.
+- **No BodyPublisher set**: typical on GET, where `bodyPublisher()` is `Optional.empty()`.
+- **BodyPublisher set that produces 0 bytes**: `POST(noBody())` has a publisher with content length 0.
+- **JSON `null` field**: may be a payload string containing the characters `null` or a field with a JSON null value; this is not a Java `null` passed to `BodyPublisher`.
 
-### 5.2. Thiếu dữ liệu cần validator riêng
+### 5.2. Missing Data Requiring a Dedicated Validator
 
-Ví dụ hàm tạo POST dạng text yêu cầu `content` có giá trị không chỉ là khoảng trắng:
+Example helper building a text POST that requires a non-whitespace `content` value:
 
 ~~~java
 static HttpRequest createMessage(URI destination, String content) {
@@ -258,13 +258,13 @@ static HttpRequest createMessage(URI destination, String content) {
 }
 ~~~
 
-Đây là **method minh họa**, cần đặt trong class và import `URI`, `HttpRequest`, `StandardCharsets`. `String.isBlank()` tồn tại từ Java 11. Hợp đồng `content` không rỗng là **quy tắc do ứng dụng đặt ra**, không phải yêu cầu bắt buộc của HTTP POST.
+This is an **illustrative method**, to be placed inside a class importing `URI`, `HttpRequest`, and `StandardCharsets`. `String.isBlank()` has existed since Java 11. The non-empty `content` contract is an **application-defined rule**, not a mandatory requirement of HTTP POST.
 
-Với JSON cần schema cụ thể, đừng tự dựng JSON bằng cách nối chuỗi của người dùng; dùng JSON serializer và validator phù hợp. Bài này minh họa `text/plain` để tránh phụ thuộc thư viện JSON ngoài Java SE.
+For JSON requiring a specific schema, never build JSON by concatenating user strings; use a proper JSON serializer and validator. This lesson demonstrates `text/plain` to avoid JSON library dependencies outside Java SE.
 
-## 6. Chương trình hoàn chỉnh: kiểm thử URI/header/thiếu dữ liệu mà không gọi mạng
+## 6. Complete Program: Offline Testing of URIs, Headers, and Missing Data
 
-Tạo tệp **`RequestChecksDemo.java`** với toàn bộ mã sau. Mỗi test dùng `reject` để khẳng định đúng **loại exception**; nếu không ném lỗi hoặc ném sai loại, chương trình báo `AssertionError` thay vì in “PASS” giả.
+Create file **`RequestChecksDemo.java`** with all the code below. Each test uses `reject` to assert the exact **exception type**; if no error is thrown or the wrong type is thrown, the program raises `AssertionError` instead of printing a false "PASS".
 
 ~~~java
 import java.net.URI;
@@ -359,16 +359,16 @@ public class RequestChecksDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac RequestChecksDemo.java
 java RequestChecksDemo
 ~~~
 
-Có thể dùng `javac --release 11 RequestChecksDemo.java` với bản `javac` hiện đại còn hỗ trợ release 11 để kiểm tra giới hạn cú pháp/API Java 11.
+You can use `javac --release 11 RequestChecksDemo.java` with a modern `javac` that still supports release 11 to check Java 11 syntax/API bounds.
 
-**Stdout đã chạy đối chiếu:**
+**Verified stdout:**
 
 ~~~text
 bad-uri-syntax=IllegalArgumentException
@@ -384,34 +384,34 @@ valid-body-length=5
 empty-post-length=0
 ~~~
 
-### Giải thích kết quả theo thứ tự
+### Step-by-Step Output Explanation
 
-1. `URI.create("https://example.com/a b")` gặp **khoảng trắng thô** trong URI và thất bại ở parser.
-2. `ftp://example.com/a` là URI có cú pháp hợp lệ tổng quát, nhưng `HttpRequest` không chấp nhận scheme `ftp`.
-3. `/tasks` là URI tương đối, không đủ thông tin làm đích HTTP.
-4. `Bad Header` không phải tên header dạng token hợp lệ.
-5. Giá trị `"ok\r\nInjected: yes"` chứa CRLF nên bị từ chối.
-6. `null` không phải chuỗi header value hợp lệ.
-7. `build()` không có URI gây `IllegalStateException`, đúng hợp đồng Javadoc Java 11.
-8. Chuỗi chỉ có khoảng trắng bị **validator do ứng dụng tự định nghĩa** từ chối; không cần tạo request hay gửi mạng.
-9. Request tốt dùng POST; từ `"Hello"` mã hóa UTF-8 thành **5 byte**, nên `BodyPublisher.contentLength()` là 5.
-10. `noBody()` không phải lỗi builder; độ dài body công bố là **0 byte**.
+1. `URI.create("https://example.com/a b")` encounters a **raw space** in the URI and fails in the parser.
+2. `ftp://example.com/a` is a generically valid URI, but `HttpRequest` does not accept the `ftp` scheme.
+3. `/tasks` is a relative URI, lacking sufficient info to act as an HTTP target.
+4. `Bad Header` is not a valid token header name.
+5. Value `"ok\r\nInjected: yes"` contains CRLF and is rejected.
+6. `null` is not a valid header value string.
+7. `build()` without a URI throws `IllegalStateException`, matching the Java 11 Javadoc contract.
+8. A whitespace-only string is rejected by the **application-defined validator**; no request needs to be built or sent.
+9. A valid request uses POST; `"Hello"` encodes in UTF-8 to **5 bytes**, so `BodyPublisher.contentLength()` is 5.
+10. `noBody()` is not a builder error; the declared body length is **0 bytes**.
 
-Mọi ca kiểm tra trên chỉ tạo đối tượng và thực hiện validation. **Không có lời gọi `HttpClient.send`, không cần truy cập `example.com` và không tạo yêu cầu HTTP ra Internet.** Đây là đặc trưng của unit test cấu trúc request.
+Every check above only constructs objects and performs validation. **There is no `HttpClient.send` call, no need to reach `example.com`, and no HTTP request sent over the Internet.** This characterizes unit tests for request structure.
 
-**Lưu ý tính portable:** Chúng ta assert **loại ngoại lệ và hành vi API** cho các trường hợp nêu rõ, không assert toàn bộ `exception.getMessage()` vì nội dung thông báo có thể khác theo phiên bản/bản phân phối JDK. Đừng áp dụng cùng kết quả cố định này cho mọi header bị implementation hạn chế.
+**Portability note:** We assert **exception types and API behavior** for the specified cases, not the entire `exception.getMessage()`, since message text can vary across JDK versions/distributions. Do not assume these exact fixed results apply to every implementation-restricted header.
 
-## 7. Kiểm thử tích hợp: request build được nhưng server từ chối dữ liệu
+## 7. Integration Testing: Request Builds Fine, Yet Server Rejects the Data
 
-Một kiểm thử chỉ gọi builder không thể chứng minh server chấp nhận dữ liệu theo hợp đồng nghiệp vụ. Ví dụ:
+A test that only calls the builder cannot prove the server accepts the payload per the business contract. For example:
 
-- `POST` body `"hello"` nhưng **không có `Content-Type`** — builder có thể tạo request thành công.
-- `POST` có `Content-Type: text/plain` nhưng **body rỗng** — builder có thể tạo request thành công.
-- `POST` có **header đúng và body không rỗng** — server có thể tạo tài nguyên.
+- `POST` with body `"hello"` but **no `Content-Type`** — the builder succeeds.
+- `POST` with `Content-Type: text/plain` but an **empty body** — the builder succeeds.
+- `POST` with **proper header and non-empty body** — the server can create the resource.
 
-Để kiểm các nhánh này một cách lặp lại, dựng **HTTP server trên loopback** trong một chương trình Java độc lập. Không cần Internet. Mã test server chủ động định nghĩa: thiếu `Content-Type` → 415; body rỗng → 400; hợp lệ → 201. Đây là **hợp đồng của server thử nghiệm**, không có nghĩa mọi API thật phải dùng chính xác các mã này.
+To test these branches reproducibly, spin up a **loopback HTTP server** in a standalone Java program. No Internet needed. The test server explicitly defines: missing `Content-Type` → 415; empty body → 400; valid → 201. That is the **test server's contract**, not a rule that all real APIs must use these exact codes.
 
-Tạo tệp **`HttpRequestContractDemo.java`**:
+Create file **`HttpRequestContractDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -427,7 +427,7 @@ import java.time.Duration;
 
 public class HttpRequestContractDemo {
     public static void main(String[] args) throws Exception {
-        // Server cục bộ, cổng 0 để hệ điều hành chọn cổng trống.
+        // Local server, port 0 lets the OS pick an available port.
         HttpServer server = HttpServer.create(
                 new InetSocketAddress("127.0.0.1", 0), 0);
 
@@ -436,7 +436,7 @@ public class HttpRequestContractDemo {
                 String type = exchange.getRequestHeaders()
                         .getFirst("Content-Type");
 
-                // Fixture này chỉ nhận chuỗi cực ngắn do test tự tạo.
+                // This fixture only receives very short test-generated strings.
                 byte[] bytes;
                 try (InputStream input = exchange.getRequestBody()) {
                     bytes = input.readAllBytes();
@@ -472,14 +472,14 @@ public class HttpRequestContractDemo {
                     .connectTimeout(Duration.ofSeconds(3))
                     .build();
 
-            // Có body, thiếu Content-Type.
+            // Has body, missing Content-Type.
             HttpRequest noType = HttpRequest.newBuilder(endpoint)
                     .timeout(Duration.ofSeconds(5))
                     .POST(HttpRequest.BodyPublishers
                             .ofString("hello"))
                     .build();
 
-            // Có Content-Type, body rỗng.
+            // Has Content-Type, empty body.
             HttpRequest empty = HttpRequest.newBuilder(endpoint)
                     .timeout(Duration.ofSeconds(5))
                     .header("Content-Type",
@@ -487,7 +487,7 @@ public class HttpRequestContractDemo {
                     .POST(HttpRequest.BodyPublishers.noBody())
                     .build();
 
-            // Đúng Content-Type và có nội dung.
+            // Proper Content-Type and non-empty content.
             HttpRequest valid = HttpRequest.newBuilder(endpoint)
                     .timeout(Duration.ofSeconds(5))
                     .header("Content-Type",
@@ -514,14 +514,14 @@ public class HttpRequestContractDemo {
 }
 ~~~
 
-Chạy trên **JDK đầy đủ có module `jdk.httpserver`**:
+Run on a **full JDK with the `jdk.httpserver` module**:
 
 ~~~bash
 javac --add-modules jdk.httpserver HttpRequestContractDemo.java
 java --add-modules jdk.httpserver HttpRequestContractDemo
 ~~~
 
-**Stdout đã đối chiếu với fixture:**
+**Verified stdout against the fixture:**
 
 ~~~text
 415:missing-type
@@ -529,71 +529,71 @@ java --add-modules jdk.httpserver HttpRequestContractDemo
 201:created
 ~~~
 
-### Vì sao bài test này khác bài test ở mục 6?
+### Why Is This Test Different from the Section 6 Test?
 
-- Trong cả ba nhánh, `HttpRequest.Builder.build()` **thành công**. Lỗi chỉ được phát hiện ở **hợp đồng server** khi thực sự gửi.
-- `HttpClient.send(...)` **không ném exception** chỉ vì HTTP status là 415 hoặc 400. Nó trả `HttpResponse<String>` và ứng dụng đọc `statusCode()`.
-- `HttpServer` trong `com.sun.net.httpserver` là API thử nghiệm có trong module JDK `jdk.httpserver`; không phải API của `java.net.http`. Việc dùng server cục bộ giúp test ổn định mà không phụ thuộc dịch vụ công cộng.
-- `InputStream.readAllBytes()` bên phía **fixture** chỉ an toàn ở đây vì test tự sinh ra các body cố định rất ngắn. **Không sao chép cách đọc không giới hạn này vào server xử lý upload thực**: phải đặt giới hạn kích thước trước và trong lúc đọc body.
-- `server.stop(0)` chạy trong `finally` để giải phóng server sau kiểm thử. Trong ứng dụng lớn, fixture thường được gói vào setup/teardown của bộ test tự động.
-- Các HTTP status 400/415/201 ở đây là **giả định đã viết thành code của test server**. Với API thật, status có thể là `422` hoặc thông điệp khác; đọc hợp đồng endpoint thay vì phỏng đoán.
+- In all three branches, `HttpRequest.Builder.build()` **succeeds**. Errors are only detected at the **server contract** when actually sent.
+- `HttpClient.send(...)` **does not throw an exception** merely because the HTTP status is 415 or 400. It returns `HttpResponse<String>`, and the application inspects `statusCode()`.
+- `HttpServer` in `com.sun.net.httpserver` is a testing API in the JDK `jdk.httpserver` module, not part of `java.net.http`. Using a local server keeps tests deterministic without depending on public services.
+- `InputStream.readAllBytes()` on the **fixture** side is only safe here because the test itself generates tiny fixed bodies. **Never copy unbounded reads like this into a server handling real uploads**: enforce size limits before and while reading the body.
+- `server.stop(0)` runs in `finally` to release the server after testing. In larger applications, fixtures are normally wrapped in test framework setup/teardown.
+- HTTP statuses 400/415/201 here are **assumptions coded into the test server**. For real APIs, the status might be `422` or another payload; consult the endpoint contract instead of guessing.
 
-**Tại sao không dùng Internet ngay?** Unit test và integration test nội bộ cần nhanh, có kết quả tái lập, không phụ thuộc DNS, TLS, rate-limit, cấu hình proxy hoặc trạng thái nhà cung cấp. Test E2E với hệ thống thật vẫn hữu ích nhưng phải là lớp kiểm thử riêng có điều kiện môi trường rõ ràng.
+**Why not hit the Internet right away?** Unit and local integration tests must be fast and reproducible, independent of DNS, TLS, rate limits, proxy setups, or third-party availability. End-to-end tests against real systems are still valuable, but belong in a separate test tier with clear environment controls.
 
-## 8. Thiết kế test matrix có hệ thống
+## 8. Designing a Systematic Test Matrix
 
-Một bộ test chất lượng nên có cả **happy path**, **negative path** và **boundary case**. Không chỉ thử một URI sai và một header sai.
+A high-quality test suite covers **happy paths**, **negative paths**, and **boundary cases**, not just one bad URI and one bad header.
 
-### Nhóm A — URI
+### Group A — URI
 
-| Test case | Dữ liệu | Kỳ vọng |
+| Test Case | Input | Expectation |
 | --- | --- | --- |
-| URL HTTP/HTTPS hợp lệ | `https://example.com/tasks` | Request được build; chưa khẳng định server tồn tại |
-| Sai URI syntax | `https://example.com/a b` | `URI.create` từ chối |
-| Percent encoding không hoàn chỉnh | Ví dụ `https://example.com/%ZZ` | Parser từ chối cú pháp |
-| Scheme không được hỗ trợ | `ftp://example.com/x` | Builder từ chối |
-| Relative URI | `/tasks` | Builder không chấp nhận làm đích HTTP |
-| Thiếu URI | `newBuilder().build()` | `IllegalStateException` |
-| URI hợp lệ nhưng thiếu `id` | `https://example.com/tasks?id=` | Validator hoặc API tự từ chối theo hợp đồng |
-| Host bị cấm theo chính sách | Loopback/private address do user nhập | App/network policy từ chối, không chỉ dựa vào parser |
+| Valid HTTP/HTTPS URL | `https://example.com/tasks` | Request builds; does not assert server exists |
+| Invalid URI syntax | `https://example.com/a b` | `URI.create` rejects |
+| Incomplete percent-encoding | e.g., `https://example.com/%ZZ` | Parser rejects syntax |
+| Unsupported scheme | `ftp://example.com/x` | Builder rejects |
+| Relative URI | `/tasks` | Builder rejects as HTTP target |
+| Missing URI | `newBuilder().build()` | `IllegalStateException` |
+| Valid URI missing `id` | `https://example.com/tasks?id=` | Validator or API rejects per contract |
+| Policy-blocked host | User-supplied loopback/private address | App/network policy rejects, not just parser |
 
-### Nhóm B — Header
+### Group B — Header
 
-| Test case | Dữ liệu | Kỳ vọng |
+| Test Case | Input | Expectation |
 | --- | --- | --- |
-| Header name thông thường | `X-Trace-Id: abc123` | Builder chấp nhận |
-| Tên có khoảng trắng | `Bad Header` | `IllegalArgumentException` |
-| Tên có ký tự điều khiển | Tên chứa `\n` | Builder từ chối |
-| Giá trị CRLF | `"x\r\nAnother: y"` | Builder từ chối |
-| Header value null | `null` | `NullPointerException` |
-| `headers(...)` thiếu một value | 3 tham số thay vì cặp | `IllegalArgumentException` |
-| Header lặp lại | `header("X-Tag","a")` hai lần | Kiểm danh sách giá trị theo hợp đồng |
-| Header chỉ cho phép một giá trị | Hai `Authorization` hoặc header nghiệp vụ tương tự | Validator/contract, không suy diễn builder tự cấm |
-| `Content-Length` do ứng dụng tự set | Giá trị bất kỳ | Implementation có thể hạn chế; kiểm theo Javadoc, không ép portable |
+| Standard header name | `X-Trace-Id: abc123` | Builder accepts |
+| Name with space | `Bad Header` | `IllegalArgumentException` |
+| Name with control character | Name containing `\n` | Builder rejects |
+| CRLF value | `"x\r\nAnother: y"` | Builder rejects |
+| `null` header value | `null` | `NullPointerException` |
+| `headers(...)` missing a value | 3 arguments instead of pairs | `IllegalArgumentException` |
+| Repeated header | `header("X-Tag","a")` twice | Check value list per contract |
+| Single-value-only header | Two `Authorization` or similar business headers | Validator/contract, do not assume builder forbids |
+| App-supplied `Content-Length` | Any value | Implementation may restrict; test per Javadoc, do not force portability |
 
-### Nhóm C — Thiếu dữ liệu
+### Group C — Missing Data
 
-| Test case | Tình huống | Kỳ vọng |
+| Test Case | Scenario | Expectation |
 | --- | --- | --- |
-| Content là `null` | `createMessage(uri, null)` | Validator từ chối |
-| Content là `""` hoặc `"  "` | Text field bắt buộc | Validator từ chối |
-| Content hợp lệ | `"Hello"` | Build POST, BodyPublisher dài 5 byte |
-| POST body rỗng | `noBody()` | Builder chấp nhận; server có thể báo 400 |
-| Thiếu `Content-Type` | POST có body | Builder chấp nhận; server có thể báo 415 |
-| Thiếu auth | Không có header/token | Server/auth layer báo theo API |
-| JSON thiếu field | `{}`, `{"name":null}` | Schema validator hoặc server quyết định |
-| Thiếu query param | URL không có `id` | Validator/endpoint tùy hợp đồng |
-| Dữ liệu có vẻ hợp lệ nhưng quá lớn | Body hoặc field quá cap | Validator/server giới hạn kích thước |
+| `null` content | `createMessage(uri, null)` | Validator rejects |
+| `""` or `"  "` content | Required text field | Validator rejects |
+| Valid content | `"Hello"` | Builds POST with 5-byte `BodyPublisher` |
+| Empty POST body | `noBody()` | Builder accepts; server may return 400 |
+| Missing `Content-Type` | POST with body | Builder accepts; server may return 415 |
+| Missing auth | No header/token | Server/auth layer reports per API |
+| JSON missing field | `{}`, `{"name":null}` | Schema validator or server decides |
+| Missing query param | URL lacking `id` | Validator/endpoint per contract |
+| Valid-looking yet oversized data | Body or field exceeds cap | Validator/server enforces size limit |
 
-Các test phủ định nên khẳng định **đúng tầng lỗi**. Không viết test “gọi builder với JSON thiếu name phải có `IllegalArgumentException`” nếu ứng dụng chưa hề có validator riêng cho `name`.
+Negative tests should assert **at the right error layer**. Do not write a test saying "calling builder with JSON missing `name` must throw `IllegalArgumentException`" if the application has no validator for `name`.
 
-## 9. Viết unit test chuẩn trong dự án dùng JUnit 5
+## 9. Writing Standard Unit Tests in a Project Using JUnit 5
 
-Các demo ở mục 6–7 chạy độc lập trên Java 11 mà không cần dependency. Trong một dự án thực tế đã dùng **JUnit Jupiter (JUnit 5)**, cùng ý tưởng có thể tổ chức thành test method độc lập:
+The demos in Sections 6–7 run standalone on Java 11 with zero external dependencies. In a real project already using **JUnit Jupiter (JUnit 5)**, the same ideas can be organized into independent test methods:
 
 ~~~java
-// Đoạn minh họa cho test class JUnit Jupiter; không chạy độc lập
-// nếu chưa có dependency org.junit.jupiter và import tương ứng.
+// Illustrative snippet for a JUnit Jupiter test class; will not run standalone
+// without the org.junit.jupiter dependency and corresponding imports.
 @Test
 void rejectsInvalidHeaderName() {
     assertThrows(IllegalArgumentException.class,
@@ -614,32 +614,32 @@ void acceptsExplicitlyEmptyPostAtBuilderLevel() {
 }
 ~~~
 
-Cần import `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.Assertions.assertThrows` và `assertEquals` cùng `URI`, `HttpRequest`; phần test file phải có class bao ngoài. **Không** biến ví dụ này thành “mã Java SE chạy được ngay” khi chưa cấu hình JUnit.
+You must import `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.Assertions.assertThrows`, `assertEquals`, plus `URI` and `HttpRequest`; the test file needs an enclosing class. **Do not** treat this snippet as "immediately runnable Java SE code" without configuring JUnit.
 
-Cách tổ chức hợp lý:
+Sensible organization:
 
-- Mỗi loại đầu vào sai có **test name** mô tả hành vi, không chỉ `testError1`.
-- Dùng `assertThrows` và chỉ kiểm chính xác **loại exception** khi API đảm bảo; nếu muốn kiểm message do validator riêng tạo thì có thể assert message của **chính ứng dụng**.
-- Cho URI sai hoặc header syntax sai, **không cần HTTP server**; test thuần tạo object sẽ nhanh và ổn định.
-- Với các quy tắc của API server, dựng **server giả có phản hồi xác định** để kiểm status và body lỗi.
-- Dùng test parameterized cho nhiều URI/name sai nếu số case tăng. Tránh lặp test thủ công khó bảo trì.
-- Đừng tự động dùng `assertThrows(Exception.class, ...)` cho mọi lỗi: như vậy mất khả năng phát hiện việc lỗi chuyển từ validation sang network hoặc ngược lại.
+- Each invalid input kind gets a descriptive **test name**, not `testError1`.
+- Use `assertThrows` and assert only the exact **exception type** guaranteed by the API; if checking a message generated by your own validator, assert **your application's** message.
+- For bad URIs or bad header syntax, **no HTTP server is needed**; pure object-creation tests are fast and deterministic.
+- For API server rules, run a **mock/local server with deterministic responses** to verify status codes and error bodies.
+- Use parameterized tests for multiple bad URIs/names as cases grow. Avoid tedious manual copy-pasted tests.
+- Never blindly use `assertThrows(Exception.class, ...)` everywhere: that loses the ability to detect when a validation failure accidentally turns into a network error or vice versa.
 
-## 10. Test đúng ranh giới bất đồng bộ và gửi request
+## 10. Testing the Right Boundaries for Async and Request Sending
 
-Bài này là **kiểm thử xây dựng `HttpRequest`**; phần lớn lỗi cấu trúc xảy ra **trước** `HttpClient.send` hoặc `sendAsync`.
+This lesson covers **testing `HttpRequest` construction**; most structural errors happen **before** `HttpClient.send` or `sendAsync`.
 
-- Nếu lỗi ở `URI.create` hoặc `header`, phương thức có thể ném exception **ngay khi builder được gọi**. Không tạo fake `CompletableFuture` để chờ lỗi vốn đã đồng bộ.
-- Nếu lỗi do server trả `400/415/422`, cả `send` lẫn `sendAsync` nhận được **HTTP response** (nếu mạng hoạt động bình thường); application phải kiểm `statusCode()`.
-- Nếu lỗi là timeout, DNS, kết nối hoặc TLS, đó là lỗi **I/O**, thường `IOException` với `send` hoặc completion bất thường của future với `sendAsync`. Test các lỗi này riêng để tránh làm test hợp đồng URI/header bị phụ thuộc thời gian.
-- Nếu request có publisher đọc từ file/stream, quá trình build có thể thành công nhưng lỗi tạo/đọc body phát sinh **khi gửi**; đừng coi `build()` thành công nghĩa là chắc chắn có dữ liệu đầu ra.
-- Nếu client/server sử dụng redirect, auth/proxy hoặc bộ lọc, request thực tế có thể khác dự kiến; test tích hợp phải kiểm chính sách cụ thể.
+- If the error is in `URI.create` or `header`, the method can throw **immediately when the builder is called**. Do not create a fake `CompletableFuture` to await an error that is already synchronous.
+- If the error is the server returning `400/415/422`, both `send` and `sendAsync` receive an **HTTP response** (when the network works normally); the application must inspect `statusCode()`.
+- If the error is timeout, DNS, connection, or TLS, that is an **I/O** failure—typically `IOException` on `send` or exceptional completion of the future on `sendAsync`. Test these separately so URI/header contract tests do not become timing-dependent.
+- If a request has a publisher reading from a file/stream, `build()` may succeed while errors creating/reading the body occur **during sending**; do not treat a successful `build()` as proof that outgoing bytes are guaranteed.
+- If client/server use redirects, auth/proxies, or filters, the actual request sent may differ from expected; integration tests must verify those specific policies.
 
-**Quy tắc kiểm thử:** trước tiên phân loại lỗi nào có thể thấy bằng **request object**, lỗi nào chỉ có thể thấy sau **server response**, và lỗi nào chỉ biểu hiện ở **I/O**. Sau đó chọn phạm vi test tương ứng.
+**Testing rule:** first classify which errors are visible on the **request object**, which are only visible in the **server response**, and which manifest in **I/O**. Then pick the matching test scope.
 
-## 11. Thông báo lỗi và xử lý input an toàn
+## 11. Error Messages and Safe Input Handling
 
-Một hàm xây request cho nghiệp vụ nên từ chối dữ liệu thiếu **càng sớm càng tốt**, tại nơi biết đầy đủ hợp đồng:
+A business request-builder function should reject missing data **as early as possible**, where the full contract is known:
 
 ~~~java
 static String requireNonBlank(String value, String fieldName) {
@@ -651,91 +651,91 @@ static String requireNonBlank(String value, String fieldName) {
 }
 ~~~
 
-Đây là **method minh họa**, có thể đặt trong class service/utility. Nó không kiểm format phức tạp như email, JSON schema, UUID hoặc giới hạn độ dài; từng loại dữ liệu cần validator riêng.
+This is an **illustrative method** suitable for a service/utility class. It does not validate complex formats such as email, JSON schema, UUID, or length limits; each data type needs its own validator.
 
-Quy tắc thực dụng:
+Practical rules:
 
-1. Đừng để exception message vô tình chứa **API key, Authorization header, password, token hoặc toàn bộ body có dữ liệu cá nhân**.
-2. Khi log URI, cân nhắc redaction các query param nhạy cảm và loại bỏ credentials ở URI.
-3. Với lỗi URI do user nhập, trả thông báo dạng “URL không hợp lệ” hoặc “host không được phép” thích hợp; không phơi chi tiết hệ thống nội bộ.
-4. Validate scheme/host/port/redirect cho URL không đáng tin, nhất là trong ứng dụng server-side. **URI hợp lệ về cú pháp chưa đủ chống SSRF**.
-5. Giới hạn độ dài header, field, query, body, số lượng phần tử và thời gian xử lý theo chính sách của ứng dụng/server.
-6. Tên header do chương trình tạo nên lấy từ hằng số/tập cho phép, thay vì ghép trực tiếp từ dữ liệu người dùng.
-7. Không tự set header JDK quản lý như `Content-Length` chỉ để “sửa lỗi”; dùng đúng `BodyPublisher` để hệ thống tính độ dài thích hợp.
-8. Với POST tạo tài nguyên, tránh retry mù khi gặp timeout vì server có thể đã xử lý một phần hoặc toàn bộ request; dùng idempotency theo hợp đồng API nếu cần.
+1. Never let exception messages accidentally include **API keys, Authorization headers, passwords, tokens, or full bodies containing personal data**.
+2. When logging URIs, consider redacting sensitive query parameters and stripping credentials from URIs.
+3. For user-supplied URI errors, return appropriate messages like "Invalid URL" or "Host not allowed"; do not expose internal system details.
+4. Validate scheme/host/port/redirects for untrusted URLs, especially in server-side applications. **A syntactically valid URI is not enough to prevent SSRF.**
+5. Cap header length, field length, query length, body size, item count, and processing time per application/server policy.
+6. Programmatically constructed header names should come from constants or an allowlist, rather than concatenating directly from user input.
+7. Never manually set JDK-managed headers like `Content-Length` just to "fix an error"; use the proper `BodyPublisher` so the system computes the right length.
+8. For resource-creating POSTs, avoid blind retries on timeouts since the server may have processed part or all of the request; use idempotency per the API contract when needed.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Sai ở đâu? | Hướng đúng |
+| Misconception | What Is Wrong? | Right Approach |
 | --- | --- | --- |
-| “`URI.create` thành công thì HTTP endpoint hợp lệ.” | Chỉ kiểm cú pháp URI, không kiểm server/permission | Test policy và endpoint riêng |
-| “URI tương đối `/x` dùng trực tiếp được với Java HttpClient.” | Không phải URI HTTP đích hoàn chỉnh | Tạo URI tuyệt đối HTTP/HTTPS hợp lệ |
-| “Header có khoảng trắng trong tên vẫn được.” | Tên header phải là token đúng giao thức | Dùng tên hợp lệ, test negative |
-| “JDK chấp nhận xuống dòng trong value.” | CR/LF có thể tạo header injection | Header builder từ chối value sai |
-| “Header value null và value rỗng là như nhau.” | `null` là thiếu object; `""` có nghĩa riêng | Test null riêng; validator quyết định rỗng |
-| “`headers(...)` có thể truyền số chuỗi lẻ.” | API nhận các cặp name/value | Truyền cặp đúng thứ tự |
-| “Không có Content-Type thì `build()` phải ném.” | Builder không biết hợp đồng endpoint | Set header khi cần; test server trả status |
-| “POST không có body luôn bị Java từ chối.” | `BodyPublishers.noBody()` hợp lệ | Phân biệt protocol và business rule |
-| “String rỗng có nghĩa là bodyPublisher null.” | `ofString("")` vẫn là publisher tạo 0 byte | Test content length/contract riêng |
-| “JSON thiếu field thì `HttpRequest` tự phát hiện.” | Builder không parse JSON | Validate DTO/schema hoặc server |
-| “HTTP 400/415 sẽ ném `IllegalArgumentException`.” | HTTP response không phải lỗi builder | Kiểm `HttpResponse.statusCode()` |
-| “Exception message của JDK bất biến.” | Có thể đổi giữa version/implementation | Assert loại lỗi và trạng thái có ý nghĩa |
-| “`build()` thành công nghĩa là gửi chắc chắn thành công.” | Chưa kiểm mạng/TLS/server và body publisher | Test gửi riêng, xử lý I/O và response |
-| “Test cần gọi API Internet để có tính thực tế.” | Test trở nên chậm và không ổn định | Unit test không mạng, integration test loopback |
-| “Dữ liệu đầu vào sai thì nên catch mọi Exception và bỏ qua.” | Che giấu lỗi logic và che phạm vi lỗi | Tách validation, HTTP status, I/O rõ ràng |
+| "If `URI.create` succeeds, the HTTP endpoint is valid." | Only checks URI syntax, not server or policy | Test policy and endpoint separately |
+| "Relative URI `/x` works directly with Java HttpClient." | Not a complete HTTP target URI | Construct a valid absolute HTTP/HTTPS URI |
+| "Header names with spaces still work." | Header names must be protocol-valid tokens | Use valid names and write negative tests |
+| "The JDK allows newlines in header values." | CR/LF enables header injection | The header builder rejects bad values |
+| "`null` and empty header values are the same." | `null` is a missing object; `""` has distinct semantics | Test `null` separately; validator decides on empty |
+| "`headers(...)` can take an odd number of strings." | API expects name/value pairs | Pass pairs in exact order |
+| "Without `Content-Type`, `build()` must throw." | Builder does not know endpoint contract | Set header when needed; test server status |
+| "POST without a body is always rejected by Java." | `BodyPublishers.noBody()` is valid | Separate protocol rules from business rules |
+| "Empty string means `bodyPublisher` is null." | `ofString("")` is still a 0-byte publisher | Test content length and contract separately |
+| "`HttpRequest` detects missing JSON fields itself." | Builder does not parse JSON | Validate DTO/schema or on server |
+| "HTTP 400/415 throws `IllegalArgumentException`." | HTTP responses are not builder errors | Check `HttpResponse.statusCode()` |
+| "JDK exception messages are immutable." | Can vary across JDK versions/implementations | Assert meaningful exception types and states |
+| "`build()` succeeding guarantees sending succeeds." | Has not tested network/TLS/server or body publisher | Test sending separately, handle I/O and responses |
+| "Tests must call real Internet APIs to be realistic." | Makes tests slow and flaky | Offline unit tests, loopback integration tests |
+| "For bad input, catch `Exception` and ignore it." | Hides logic bugs and masks error scope | Separate validation, HTTP status, and I/O clearly |
 
-## 13. Checklist cho một pull request có HttpRequest
+## 13. Checklist for a Pull Request Containing HttpRequest
 
-- [ ] Mọi request đều có URI đích hợp lệ; test URI syntax, scheme và URI thiếu.
-- [ ] URI do người dùng nhập được kiểm policy an toàn, không chỉ parse thành công.
-- [ ] Header name/value đã tuân thủ cú pháp, tránh ký tự điều khiển và dữ liệu null.
-- [ ] Không giả định có thể set mọi header do JDK quản lý.
-- [ ] Các trường nghiệp vụ bắt buộc được xác thực độc lập với `HttpRequest.Builder`.
-- [ ] Có test riêng cho body rỗng, `BodyPublishers.noBody()` và body hợp lệ.
-- [ ] `Content-Type` và `Accept` được khai báo theo hợp đồng API khi cần.
-- [ ] Unit test cho builder **không gọi mạng**; integration test server có fixture xác định.
-- [ ] Test HTTP error kiểm `statusCode()` và thông điệp phản hồi, không mong builder ném exception.
-- [ ] Test không phụ thuộc toàn bộ exception message, external DNS, timeout ngẫu nhiên hoặc thứ tự request bất định.
-- [ ] Mã chạy bằng Java 11+ và không dùng tính năng HTTP Request chỉ mới xuất hiện trên các JDK mới.
+- [ ] Every request has a valid target URI; tested URI syntax, schemes, and missing URIs.
+- [ ] User-supplied URIs are checked against security policy, not just parsed.
+- [ ] Header names/values obey syntax, avoiding control characters and `null` data.
+- [ ] No assumptions that JDK-managed headers can all be set manually.
+- [ ] Required business fields are validated independently of `HttpRequest.Builder`.
+- [ ] Dedicated tests exist for empty bodies, `BodyPublishers.noBody()`, and valid bodies.
+- [ ] `Content-Type` and `Accept` are declared per API contract when required.
+- [ ] Builder unit tests **make zero network calls**; server integration tests use a deterministic fixture.
+- [ ] HTTP error tests inspect `statusCode()` and response messages rather than expecting builder exceptions.
+- [ ] Tests do not depend on exact JDK exception messages, external DNS, flaky timeouts, or nondeterministic request order.
+- [ ] Code runs on Java 11+ and avoids HttpRequest features introduced only in newer JDKs.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Chuỗi URI `"https://example.com/a b"` bị từ chối ở đâu?
+**Question 1.** Where is the URI string `"https://example.com/a b"` rejected?
 
-**Đáp án:** `URI.create` không chấp nhận khoảng trắng thô; bạn sẽ nhận `IllegalArgumentException` trước khi dùng HTTP builder. Cần mã hóa thành phần path đúng cách.
+**Answer:** `URI.create` rejects raw spaces; you get an `IllegalArgumentException` before touching the HTTP builder. Path components must be properly encoded.
 
-**Câu 2.** `URI.create("ftp://example.com/file")` có thể tạo được, vậy `HttpRequest.newBuilder(uri)` có gửi request HTTP không?
+**Question 2.** `URI.create("ftp://example.com/file")` succeeds, so will `HttpRequest.newBuilder(uri)` send an HTTP request?
 
-**Đáp án:** Không. URI tổng quát có thể có `ftp`, nhưng HTTP Client chỉ nhận scheme HTTP/HTTPS phù hợp; builder từ chối scheme không hỗ trợ bằng `IllegalArgumentException`.
+**Answer:** No. Generic URIs can use `ftp`, but the HTTP Client only accepts appropriate HTTP/HTTPS schemes; the builder rejects unsupported schemes with `IllegalArgumentException`.
 
-**Câu 3.** Header name `"Bad Header"` sai, có cần khởi động HTTP server để kiểm không?
+**Question 3.** The header name `"Bad Header"` is invalid; do you need to start an HTTP server to test it?
 
-**Đáp án:** Không. `header(...)` sẽ từ chối ngay; một unit test thuần là đủ.
+**Answer:** No. `header(...)` rejects it immediately; a pure unit test suffices.
 
-**Câu 4.** `POST(BodyPublishers.noBody())` có bị Java 11 tự từ chối không?
+**Question 4.** Is `POST(BodyPublishers.noBody())` automatically rejected by Java 11?
 
-**Đáp án:** Không. Nó mô tả POST không gửi byte body. Nếu endpoint bắt buộc body, validator phía ứng dụng hoặc server phải áp đặt quy tắc đó.
+**Answer:** No. It describes a POST sending zero body bytes. If an endpoint requires a body, an application validator or the server must enforce that rule.
 
-**Câu 5.** Không có `Content-Type` nhưng POST có body, exception mặc định là gì?
+**Question 5.** Without `Content-Type` on a POST that has a body, what is the default exception?
 
-**Đáp án:** Không có exception bắt buộc ở builder chỉ vì thiếu header này. Server có thể báo `415`, `400` hoặc hành vi khác tùy hợp đồng; test server phải nêu rõ kỳ vọng.
+**Answer:** No mandatory exception is thrown by the builder solely for omitting this header. The server may return `415`, `400`, or another behavior per contract; server tests must state expectations explicitly.
 
-**Câu 6.** Tại sao `HttpClient.send` trả response `400` không đồng nghĩa test builder sai?
+**Question 6.** Why does `HttpClient.send` returning a `400` response not mean the builder test was wrong?
 
-**Đáp án:** Vì request có thể đã đúng về cú pháp, nhưng server từ chối dữ liệu. Đây là **kết quả HTTP**; client đọc `statusCode()` và xử lý nghiệp vụ.
+**Answer:** Because the request may be syntactically valid while the server rejects the payload. That is an **HTTP outcome**; the client reads `statusCode()` and handles it per business logic.
 
-**Câu 7.** Khi test lỗi, nên assert chuỗi `"invalid header..."` nguyên văn do JDK tạo ra không?
+**Question 7.** When testing errors, should you assert verbatim JDK-generated strings like `"invalid header..."`?
 
-**Đáp án:** Thường không. Assert **loại exception** và điều kiện hợp đồng; chuỗi thông báo cụ thể của JDK không phải giao diện ổn định cho ứng dụng.
+**Answer:** Generally no. Assert the **exception type** and contract conditions; specific JDK message text is not a stable application interface.
 
-## Tài liệu tham khảo chính thức và còn áp dụng
+## Official References Still Applicable
 
-- [`HttpRequest.Builder` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `uri`, `header`, `headers`, `setHeader`, `POST`, `build` và ngoại lệ được tài liệu hóa.
-- [`HttpRequest` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): `newBuilder`, `bodyPublisher()` và request immutable.
-- [`HttpRequest.BodyPublishers` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `noBody()`, `ofString(...)` và `contentLength()`.
-- [`URI` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/URI.html): cú pháp và cách tạo/parse URI.
-- [`HttpClient` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send` và xử lý kết quả HTTP.
-- [`HttpServer` — JDK 11](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): test fixture server loopback trong module JDK `jdk.httpserver`.
-- [`HttpRequest.Builder` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): kiểm tra các API cốt lõi vẫn còn được hỗ trợ; bài không sử dụng những tính năng mới chỉ có ở JDK 26.
+- [`HttpRequest.Builder` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `uri`, `header`, `headers`, `setHeader`, `POST`, `build`, and documented exceptions.
+- [`HttpRequest` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): `newBuilder`, `bodyPublisher()`, and immutable requests.
+- [`HttpRequest.BodyPublishers` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `noBody()`, `ofString(...)`, and `contentLength()`.
+- [`URI` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/URI.html): syntax and creating/parsing URIs.
+- [`HttpClient` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send` and handling HTTP outcomes.
+- [`HttpServer` — JDK 11](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback server test fixture in the JDK `jdk.httpserver` module.
+- [`HttpRequest.Builder` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): verifying core APIs remain supported; this lesson does not use features exclusive to JDK 26.
 
-**Ghi nhớ:** Một test tốt phải xác định **ai có trách nhiệm phát hiện dữ liệu sai**. `URI` xử lý cú pháp, `HttpRequest.Builder` xử lý cấu trúc request, validator xử lý quy tắc nghiệp vụ, server trả status theo hợp đồng, và `HttpClient` xử lý giao tiếp mạng. Tách đúng các tầng sẽ giúp test Java 11+ chính xác, nhanh, ổn định và dễ bảo trì.
+**Key takeaway:** A good test identifies **who is responsible for detecting invalid data**. `URI` handles syntax, `HttpRequest.Builder` handles request structure, validators handle business rules, the server returns status codes per contract, and `HttpClient` handles network communication. Separating these layers keeps Java 11+ tests accurate, fast, deterministic, and easy to maintain.

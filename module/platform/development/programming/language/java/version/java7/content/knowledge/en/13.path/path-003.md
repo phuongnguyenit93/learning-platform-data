@@ -1,73 +1,73 @@
-# Java 7 — Path: Đường dẫn tuyệt đối, tương đối và thư mục làm việc
+# Java 7 — Path: Absolute, Relative Paths, and the Working Directory
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Java cần mở tệp, tạo thư mục, ghi log hoặc đọc cấu hình, một chuỗi như `"config/app.properties"` **không tự nói rõ tệp nằm ở đâu**. Ý nghĩa của nó phụ thuộc vào ba khái niệm:
+When a Java application needs to open a file, create a directory, write logs, or read configuration, a string such as `"config/app.properties"` **does not by itself specify where the file resides**. Its meaning depends on three concepts:
 
-1. **Đường dẫn tương đối (relative path):** mô tả vị trí so với một đường dẫn cơ sở, thường là **thư mục làm việc hiện tại** của quá trình chạy.
-2. **Đường dẫn tuyệt đối (absolute path):** xác định đường dẫn từ một gốc (root) theo quy tắc của hệ thống tệp/provider hiện hành; không phụ thuộc vào việc nối thêm một thư mục làm việc để có đường dẫn tuyệt đối.
-3. **Thư mục làm việc (working directory):** ngữ cảnh dùng để diễn giải nhiều đường dẫn tương đối khi một chương trình chạy. Nó **không nhất thiết là thư mục chứa mã nguồn, tệp `.class`, tệp JAR hay thư mục dự án**.
+1. **Relative path:** describes a location relative to a base path, typically the **current working directory** of the running process.
+2. **Absolute path:** specifies a path from a root according to the rules of the current file system/provider; it does not depend on prepending a working directory to become absolute.
+3. **Working directory:** the context used to interpret many relative paths when a program runs. It is **not necessarily the directory containing source code, `.class` files, JAR files, or the project directory**.
 
-Java 7 đưa vào NIO.2, gồm `java.nio.file.Path`, `Paths` và `Files`, và các API này vẫn được dùng trên JDK 17+ và các bản Java hiện đại. `Path` biểu diễn một đường dẫn trên hệ thống tệp; `Files` thực hiện những thao tác I/O thực sự. Dùng đúng `Path` giúp code rõ ràng hơn so với tự nối chuỗi bằng `"/"` hoặc `"\\"`.
+Java 7 introduced NIO.2, including `java.nio.file.Path`, `Paths`, and `Files`, and these APIs are still used on JDK 17+ and modern Java releases. `Path` represents a path on a file system; `Files` performs the actual I/O operations. Using `Path` properly makes code clearer than manually concatenating strings with `"/"` or `"\\"`.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Dự đoán kết quả của `isAbsolute()`, `getRoot()`, `getParent()`, `getFileName()` và `getNameCount()`.
-- Hiểu cách đường dẫn tương đối được diễn giải theo working directory.
-- Dùng `resolve`, `resolveSibling`, `normalize`, `relativize` và `toAbsolutePath` đúng ngữ nghĩa.
-- Phân biệt phép biến đổi **từ vựng (lexical)** với `toRealPath()` có truy cập hệ thống tệp.
-- Phát hiện lỗi “chạy được trong IDE nhưng không chạy được khi triển khai” do nhầm working directory.
-- Thiết kế đường dẫn độc lập tương đối với project hoặc một base directory được truyền rõ, thay vì dựa vào nơi code đang được biên dịch.
-- Làm việc với tệp thực, URI `file:` và những chi tiết khác nhau giữa Windows/Linux/macOS.
-- Nhận ra các giới hạn bảo mật khi xử lý đường dẫn do người dùng cung cấp, đặc biệt `..`, absolute input, symlink và race condition.
-- Viết các bài kiểm tra ổn định, không hardcode đường dẫn máy phát triển.
+- Predict the results of `isAbsolute()`, `getRoot()`, `getParent()`, `getFileName()`, and `getNameCount()`.
+- Understand how relative paths are interpreted against the working directory.
+- Use `resolve`, `resolveSibling`, `normalize`, `relativize`, and `toAbsolutePath` with the right semantics.
+- Distinguish **lexical** transformations from `toRealPath()`, which accesses the file system.
+- Diagnose "works in the IDE but fails when deployed" bugs caused by working directory confusion.
+- Design paths relative to a project or an explicitly passed base directory rather than relying on where code was compiled.
+- Work with real files, `file:` URIs, and differences across Windows/Linux/macOS.
+- Recognize security limits when handling user-supplied paths, especially `..`, absolute inputs, symlinks, and race conditions.
+- Write stable tests without hardcoding developer machine paths.
 
-Các chương trình Java hoàn chỉnh dưới đây được **biên dịch bằng `javac --release 17` và chạy trên Windows/JDK hiện đại**. Các ví dụ dùng API hiện vẫn còn hiệu lực; nơi nào đề cập phương thức xuất hiện sau Java 7 sẽ được ghi rõ.
+The complete Java programs below are **compiled with `javac --release 17` and run on Windows/modern JDK**. The examples use APIs that remain current; where a method introduced after Java 7 is mentioned, it is explicitly noted.
 
-## 1. `Path` không phải chính tệp hay thư mục
+## 1. `Path` Is Not the File or Directory Itself
 
-Một `Path` là **đối tượng biểu diễn đường dẫn**, không tự tạo tệp và cũng không chứng minh tệp tồn tại. Ví dụ:
+A `Path` is **an object representing a path**, which neither creates a file nor proves that the file exists. Example:
 
 ```java
 Path path = Paths.get("reports", "2026", "summary.txt");
 ```
 
-Đây là **mảnh minh họa** đặt trong một phương thức, cần import `java.nio.file.Path` và `java.nio.file.Paths`. Chỉ riêng việc tạo `path` không mở hoặc tạo `summary.txt` trên đĩa.
+This is an **illustrative snippet** placed inside a method, requiring imports for `java.nio.file.Path` and `java.nio.file.Paths`. Creating `path` alone does not open or create `summary.txt` on disk.
 
-Hai nhóm API cần phân biệt:
+Two API groups to distinguish:
 
-| Việc cần làm | API thường dùng | Có đụng đến hệ thống tệp không? |
+| Task | Commonly used API | Touches the file system? |
 | --- | --- | --- |
-| Biểu diễn một đường dẫn | `Paths.get(...)` / `Path.of(...)` | Không cần tệp phải tồn tại |
-| Hỏi đường dẫn có absolute không | `path.isAbsolute()` | Không cần tệp tồn tại |
-| Ghép đường dẫn | `base.resolve(child)` | Phần lớn là thao tác từ vựng |
-| Xóa `.`, `..` bằng từ vựng | `path.normalize()` | Không cần tệp tồn tại |
-| Đổi sang absolute | `path.toAbsolutePath()` | Không mặc định kiểm tra tệp tồn tại |
-| Lấy đường dẫn thực | `path.toRealPath()` | Có truy cập hệ thống tệp; có thể ném `IOException` |
-| Kiểm tra/đọc/ghi/tạo tệp | `Files.exists`, `Files.readAllBytes`, `Files.write`... | Có truy cập hệ thống tệp |
-| Tạo thư mục | `Files.createDirectories(path)` | Có thay đổi hệ thống tệp |
+| Represent a path | `Paths.get(...)` / `Path.of(...)` | Does not require the file to exist |
+| Ask whether a path is absolute | `path.isAbsolute()` | Does not require the file to exist |
+| Join paths | `base.resolve(child)` | Mostly a lexical operation |
+| Remove `.` and `..` lexically | `path.normalize()` | Does not require the file to exist |
+| Convert to absolute | `path.toAbsolutePath()` | Does not check file existence by default |
+| Get the real path | `path.toRealPath()` | Accesses the file system; may throw `IOException` |
+| Check/read/write/create files | `Files.exists`, `Files.readAllBytes`, `Files.write`... | Accesses the file system |
+| Create directories | `Files.createDirectories(path)` | Modifies the file system |
 
-Từ Java 7, tạo `Path` thông qua `Paths.get(...)` là cách tương thích với chủ đề NIO.2. `Path.of(...)` là convenience factory được bổ sung từ **Java 11**; nó cũng hoàn toàn phù hợp khi codebase chạy trên Java hiện đại. Đừng gọi `Path.of` là cú pháp đã có ngay trong Java 7 nếu project cần biên dịch `--release 7`.
+Since Java 7, creating a `Path` via `Paths.get(...)` has been the NIO.2-compatible way. `Path.of(...)` is a convenience factory added in **Java 11**; it is also completely appropriate when a codebase runs on modern Java. Do not refer to `Path.of` as syntax available in Java 7 if a project must compile with `--release 7`.
 
-### 1.1. Đường dẫn mang ngữ nghĩa của file-system provider
+### 1.1. Paths carry file-system provider semantics
 
-`Path` có thể thuộc hệ thống tệp mặc định hoặc một provider khác. Quy tắc root, ký tự phân cách, cách so sánh path, cách phân tích URI và những giới hạn cụ thể phụ thuộc provider.
+A `Path` can belong to the default file system or another provider. Root rules, separator characters, path comparison, URI parsing, and specific limits depend on the provider.
 
-Đặc biệt:
+In particular:
 
-- Windows thường dùng ký tự `\` trong đường dẫn hiển thị; nhiều cách viết dùng `/` cũng được provider Windows hiểu trong ngữ cảnh nhất định.
-- Linux/macOS theo filesystem mặc định thường dùng `/`.
-- Windows có ký hiệu ổ đĩa và đường dẫn mạng UNC; Unix-like thường có root `/`.
-- **Case sensitivity** là đặc tính của hệ thống tệp/provider và cấu hình thực tế, không nên tự giả định mọi hệ thống đều so tên theo cùng một cách.
-- Tên file hợp lệ, ký tự cấm, độ dài và quyền truy cập cũng có thể khác.
+- Windows typically uses `\` in displayed paths; many notations using `/` are also understood by the Windows provider in certain contexts.
+- Linux/macOS on the default file system typically use `/`.
+- Windows has drive letters and UNC network paths; Unix-like systems typically have root `/`.
+- **Case sensitivity** is a property of the actual file system/provider and configuration; never assume every system compares names the same way.
+- Valid filenames, forbidden characters, length limits, and permissions can also differ.
 
-**Khuyến nghị:** Khi muốn ghép các thành phần đường dẫn, dùng `Paths.get("reports", "2026", "summary.txt")` thay vì `"reports\\2026\\summary.txt"`. Đừng biến việc “code chạy trên Windows” thành lý do đưa ký tự `\` hardcoded vào mọi đoạn code đa nền tảng.
+**Recommendation:** When joining path components, use `Paths.get("reports", "2026", "summary.txt")` rather than `"reports\\2026\\summary.txt"`. Do not use "the code runs on Windows" as an excuse to put hardcoded `\` characters into cross-platform code.
 
-## 2. Relative và absolute: khái niệm, không phải phỏng đoán dựa vào dấu gạch
+## 2. Relative and Absolute: Concepts, Not Guessing Based on Slashes
 
-### 2.1. Đường dẫn tương đối
+### 2.1. Relative paths
 
-Ví dụ:
+Examples:
 
 ```text
 config/app.properties
@@ -76,25 +76,25 @@ reports/2026/summary.txt
 ./logs/current.log
 ```
 
-Đây là các biểu diễn **minh họa trên hệ thống dùng dấu `/`**, không phải những vị trí tuyệt đối có ý nghĩa như nhau trên mọi máy.
+These are **illustrative representations on a `/`-separated system**, not absolute locations with the same meaning on every machine.
 
-Một đường dẫn tương đối chỉ có ý nghĩa đầy đủ khi có một **base**. Nếu working directory là `/srv/myapp` trên Linux, thì `config/app.properties` thường được diễn giải theo:
+A relative path has full meaning only relative to a **base**. If the working directory is `/srv/myapp` on Linux, `config/app.properties` is typically interpreted as:
 
 ```text
 /srv/myapp/config/app.properties
 ```
 
-Nếu tiến trình chạy với working directory `/tmp`, cùng một relative path có thể trỏ tới:
+If the process runs with working directory `/tmp`, the same relative path can point to:
 
 ```text
 /tmp/config/app.properties
 ```
 
-Không có thay đổi nào về tên tệp trong source code; thứ thay đổi là **ngữ cảnh thực thi**.
+Nothing changed in the filename in source code; what changed is the **execution context**.
 
-### 2.2. Đường dẫn tuyệt đối
+### 2.2. Absolute paths
 
-Ví dụ theo môi trường:
+Environment-specific examples:
 
 ```text
 Linux/macOS: /var/app/config/app.properties
@@ -102,21 +102,21 @@ Windows:     C:\apps\myapp\config\app.properties
 Windows UNC: \\server\share\reports\summary.txt
 ```
 
-Những ví dụ trên chỉ minh họa cú pháp của từng loại hệ thống tệp. Chúng không phải đường dẫn có thể lấy dùng trực tiếp trên mọi máy.
+These examples only illustrate the syntax of each file system type. They are not paths you can use directly on every machine.
 
-Một absolute path có thể được hỏi bằng `isAbsolute()`. Dù là absolute, nó **không tự đảm bảo** tệp tồn tại, có thể truy cập hoặc không bị symlink chuyển hướng.
+An absolute path can be queried with `isAbsolute()`. Even when absolute, it **does not guarantee** that the file exists, is accessible, or is not redirected by a symlink.
 
-### 2.3. Cẩn thận với “root” trong Windows
+### 2.3. Be careful with "root" on Windows
 
-Trên Windows, có nhiều kiểu biểu diễn không tương đương nhau: `C:\folder\file.txt`, `C:folder\file.txt` và `\folder\file.txt`. Các đường dẫn thiếu thông tin ổ đĩa hoặc cách đặt gốc có thể có ngữ nghĩa phụ thuộc drive/current directory và không nhất thiết được xem là fully absolute.
+On Windows, there are multiple non-equivalent representations: `C:\folder\file.txt`, `C:folder\file.txt`, and `\folder\file.txt`. Paths missing drive or root details can have semantics dependent on the drive/current directory and are not necessarily considered fully absolute.
 
-**Không viết hàm `isAbsolute` bằng cách kiểm tra ký tự đầu là `/` hoặc sự xuất hiện của `:`.** Hãy để `Path.isAbsolute()` và filesystem provider phân tích.
+**Do not implement `isAbsolute` by checking whether the first character is `/` or whether `:` appears.** Let `Path.isAbsolute()` and the file-system provider analyze it.
 
-## 3. Chương trình A — Khảo sát những thành phần của một Path
+## 3. Program A — Inspecting the Components of a Path
 
-Chương trình này cố ý **không in ra working directory thật** để stdout ổn định trên các máy khác nhau. Nó dùng một hàm in chuỗi với `/` chỉ cho mục đích trình bày kết quả; **không** sửa `Path` gốc.
+This program deliberately **does not print the real working directory** so stdout stays stable across different machines. It uses a helper to format strings with `/` solely for presenting output; it **does not** modify the original `Path`.
 
-### Tệp `PathFormsDemo.java`
+### File `PathFormsDemo.java`
 
 ```java
 import java.nio.file.Path;
@@ -146,14 +146,14 @@ public final class PathFormsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PathFormsDemo.java
 java PathFormsDemo
 ```
 
-**Stdout đã kiểm chứng trên hệ thống tệp mặc định của Windows:**
+**Verified stdout on the Windows default file system:**
 
 ```text
 relative=reports/2026/summary.txt
@@ -167,42 +167,42 @@ absoluteEqualsResolvedCwd=true
 backToRelative=reports/2026/summary.txt
 ```
 
-### 3.1. Phân tích từng kết quả
+### 3.1. Analyzing each result
 
-- `Paths.get("reports", "2026", "summary.txt")` tạo **relative path** gồm ba thành phần tên.
-- `isAbsolute() == false` vì nó chưa có root đầy đủ của hệ thống tệp mặc định.
-- `relative.getRoot() == null`; relative path trong ví dụ không có root.
-- `getNameCount() == 3` cho biết có ba thành phần `reports`, `2026` và `summary.txt`.
-- `getParent()` là `reports/2026`, vẫn tương đối.
-- `getFileName()` trả thành phần cuối `summary.txt`.
-- `relative.toAbsolutePath().normalize()` tạo đường dẫn tuyệt đối theo ngữ cảnh mặc định, rồi loại bỏ các thành phần `.`, `..` từ vựng.
-- `cwd.resolve(relative).normalize()` khớp với cách lấy absolute trong môi trường thử nghiệm.
-- `cwd.relativize(absolute)` cho đường đi từ `cwd` đến `absolute`; vì `absolute` được dựng từ chính `cwd` và `relative`, kết quả trở về `reports/2026/summary.txt`.
+- `Paths.get("reports", "2026", "summary.txt")` creates a **relative path** with three name elements.
+- `isAbsolute() == false` because it does not yet have a full root of the default file system.
+- `relative.getRoot() == null`; the relative path in the example has no root.
+- `getNameCount() == 3` indicates three elements: `reports`, `2026`, and `summary.txt`.
+- `getParent()` is `reports/2026`, still relative.
+- `getFileName()` returns the last element `summary.txt`.
+- `relative.toAbsolutePath().normalize()` creates an absolute path in the default context, then removes `.` and `..` elements lexically.
+- `cwd.resolve(relative).normalize()` matches the absolute path obtained in the test environment.
+- `cwd.relativize(absolute)` computes the route from `cwd` to `absolute`; because `absolute` was built from `cwd` and `relative`, the result returns `reports/2026/summary.txt`.
 
-**Điểm cần nhớ:** `relative.toAbsolutePath()` không “đi tìm summary.txt”. Nó đưa đường dẫn về dạng absolute. Tệp vẫn có thể chưa được tạo.
+**Point to remember:** `relative.toAbsolutePath()` does not "go find summary.txt". It converts the path to absolute form. The file may still not have been created.
 
-### 3.2. `getParent()` không phải luôn trả một đường dẫn
+### 3.2. `getParent()` does not always return a path
 
-Ví dụ một `Path` chỉ có một tên như `Paths.get("file.txt")` có thể có `getParent() == null`. Với root `/`, `getFileName()` có thể là `null`. Nếu code nhận path bất kỳ từ người dùng, đừng gọi `getParent().resolve(...)` hoặc `getFileName().toString()` mà bỏ qua các trường hợp biên.
+For instance, a single-name `Path` like `Paths.get("file.txt")` can have `getParent() == null`. For root `/`, `getFileName()` can be `null`. If code accepts arbitrary paths from users, do not call `getParent().resolve(...)` or `getFileName().toString()` while ignoring boundary cases.
 
-Ngoài ra, việc gọi `getFileName()` không xác minh thành phần cuối là “tệp”; nó có thể là tên thư mục, một mục chưa tồn tại hoặc phần cuối của một đường dẫn khác.
+Additionally, calling `getFileName()` does not verify that the final element is a "file"; it could be a directory name, a nonexistent entry, or the end of another path.
 
-## 4. Thư mục làm việc: nền để hiểu relative path
+## 4. Working Directory: The Foundation for Understanding Relative Paths
 
-**Working directory** là ngữ cảnh mà một chương trình được khởi chạy. Trong ứng dụng Java phổ biến, nó có thể được quan sát qua:
+**Working directory** is the context in which a program is launched. In common Java applications, it can be observed via:
 
 ```java
 String userDir = System.getProperty("user.dir");
 Path cwd = Paths.get("").toAbsolutePath().normalize();
 ```
 
-Đây là mảnh mã minh họa cần import `Path` và `Paths`. `user.dir` là system property thường mô tả working directory của JVM; giá trị được thiết lập lúc khởi chạy theo runtime/environment.
+This is an illustrative code snippet requiring imports for `Path` and `Paths`. `user.dir` is a system property that usually describes the JVM's working directory; its value is set at startup by the runtime/environment.
 
-**Không nên coi việc sửa `System.setProperty("user.dir", "...")` khi chương trình đang chạy là phương thức portable để thay đổi working directory thực** của mọi API. File-system provider và native process working directory có thể có hành vi khác nhau; giải pháp đáng tin hơn là truyền một **base path tường minh** hoặc cấu hình working directory lúc launch.
+**Do not treat modifying `System.setProperty("user.dir", "...")` at runtime as a portable way to change the actual working directory** for all APIs. The file-system provider and native process working directory can behave differently; a more reliable solution is passing an **explicit base path** or configuring the working directory at launch.
 
-### 4.1. Working directory không đồng nhất với vị trí mã nguồn
+### 4.1. Working directory is not the same as source code location
 
-Một project có thể có cấu trúc:
+A project might have this structure:
 
 ```text
 my-project/
@@ -216,38 +216,38 @@ my-project/
     classes/
 ```
 
-Nếu chạy từ `my-project`, relative path `config/app.properties` có thể đúng. Nếu chạy từ `my-project/build` hoặc chạy JAR trong một service, cùng path có thể chỉ tới chỗ khác.
+If run from `my-project`, the relative path `config/app.properties` might work. If run from `my-project/build` or run as a JAR inside a service, the same path may point elsewhere.
 
-Không nên suy ra working directory từ:
+Do not deduce the working directory from:
 
-- Thư mục của file `.java`.
-- Thư mục chứa `.class`.
-- Thư mục chứa JAR.
-- Thư mục hiện hiển thị trong giao diện IDE.
-- Thư mục root của Git repository.
-- Vị trí `src/main/resources` trong cây source.
+- The directory of the `.java` file.
+- The directory containing `.class` files.
+- The directory containing the JAR.
+- The directory currently displayed in the IDE UI.
+- The Git repository root directory.
+- The location of `src/main/resources` in the source tree.
 
-Chúng có thể vô tình trùng nhau trong một cách chạy, nhưng **không là một hợp đồng chung**.
+They might coincide by accident in one run, but **they are not a general contract**.
 
-### 4.2. IDE, test runner và container
+### 4.2. IDE, test runner, and containers
 
-Trong các môi trường khác nhau, cơ chế khởi chạy có thể chọn working directory khác nhau:
+In different environments, launch mechanisms may select different working directories:
 
-| Ngữ cảnh | Điều cần kiểm tra |
+| Context | What to check |
 | --- | --- |
-| Terminal | Bạn đang đứng tại thư mục nào trước khi gọi `java`? |
-| IDE | Run configuration đặt working directory là gì? |
-| Maven/Gradle test | Test task chạy với working directory nào? Có được cấu hình tường minh không? |
-| Docker/container | `WORKDIR` và cách chạy entrypoint là gì? |
-| System service | Service manager đặt working directory như thế nào? |
-| Scheduled task | Scheduler khởi chạy process tại directory nào? |
-| CI pipeline | Bước chạy code đang ở thư mục nào và có đổi `cwd` giữa các bước không? |
+| Terminal | Which directory are you standing in before invoking `java`? |
+| IDE | What does the run configuration set as the working directory? |
+| Maven/Gradle test | Which working directory does the test task run in? Is it configured explicitly? |
+| Docker/container | What are `WORKDIR` and the entrypoint invocation? |
+| System service | How does the service manager configure the working directory? |
+| Scheduled task | In which directory does the scheduler launch the process? |
+| CI pipeline | Which directory is the execution step in, and does `cwd` change between steps? |
 
-Không cần đoán nơi chạy. Hãy **in/log working directory để chẩn đoán** (tránh làm lộ đường dẫn nhạy cảm trong output công khai) và cấu hình base path rõ ràng khi phần mềm phụ thuộc vào vị trí tệp.
+No need to guess where execution starts. **Print/log the working directory for diagnostics** (avoiding exposing sensitive paths in public output) and configure an explicit base path when software depends on file locations.
 
-## 5. Chương trình B — Quan sát working directory mà không phụ thuộc máy
+## 5. Program B — Observing the Working Directory Without Machine Dependence
 
-### Tệp `WorkingDirectoryDemo.java`
+### File `WorkingDirectoryDemo.java`
 
 ```java
 import java.nio.file.Path;
@@ -275,14 +275,14 @@ public final class WorkingDirectoryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 WorkingDirectoryDemo.java
 java WorkingDirectoryDemo
 ```
 
-**Stdout trên môi trường kiểm chứng:**
+**Stdout in the verified environment:**
 
 ```text
 dotMatchesEmpty=true
@@ -292,41 +292,41 @@ resolvedAgainstCwd=true
 baseIsAbsolute=true
 ```
 
-### 5.1. Đọc các phép kiểm tra
+### 5.1. Reading the checks
 
-- `Paths.get("")` và `Paths.get(".")` đều diễn đạt “đây” theo các dạng relative path; đưa chúng sang absolute rồi normalize cho cùng working directory trên môi trường thử.
-- `user.dir` có giá trị; điều đó không có nghĩa đường dẫn chứa trong property phải được in ra ở bài học.
-- `config/application.properties` vẫn là đường dẫn tương đối.
-- `empty.resolve(config)` và `config.toAbsolutePath()` trỏ về cùng đường dẫn absolute theo working directory mặc định trong môi trường được thử.
-- `empty.isAbsolute()` là true vì đã gọi `toAbsolutePath()`.
+- `Paths.get("")` and `Paths.get(".")` both express "here" as relative paths; converting them to absolute and normalizing yields the same working directory in the tested environment.
+- `user.dir` has a value; that does not mean the path stored in the property needs to be printed in the lesson.
+- `config/application.properties` remains a relative path.
+- `empty.resolve(config)` and `config.toAbsolutePath()` point to the same absolute path according to the default working directory in the tested environment.
+- `empty.isAbsolute()` is true because `toAbsolutePath()` was called.
 
-### 5.2. Kết quả có thể khác nếu môi trường đặc biệt
+### 5.2. Results can differ in special environments
 
-Trên một filesystem provider khác, khi chạy với launch configuration khác hoặc xử lý các root không bình thường, chuỗi đường dẫn cụ thể có thể khác. Điều quan trọng của bài là **quan hệ giữa relative path và base path**, không phải hardcode một đường dẫn đầy đủ trong expected output của test.
+On a different file-system provider, when run with a different launch configuration, or when dealing with unusual roots, the specific path string may differ. What matters in this lesson is the **relationship between a relative path and a base path**, not hardcoding a full path in a test's expected output.
 
-Với thư viện dùng được ở nhiều môi trường, truyền `Path baseDirectory` như tham số hoặc dependency cấu hình thường dễ kiểm tra hơn việc truy `user.dir` sâu trong mọi hàm.
+For libraries meant to run across multiple environments, passing `Path baseDirectory` as a parameter or configuration dependency is usually easier to test than querying `user.dir` deep inside every function.
 
-## 6. Ghép đường dẫn: `resolve` không phải phép nối chuỗi tùy ý
+## 6. Joining Paths: `resolve` Is Not Arbitrary String Concatenation
 
-`base.resolve(other)` nối một relative path vào base. Ví dụ:
+`base.resolve(other)` appends a relative path onto `base`. Example:
 
 ```java
 Path base = Paths.get("workspace");
 Path report = base.resolve(Paths.get("reports", "monthly.csv"));
 ```
 
-Đây là mảnh mã minh họa. Kết quả về mặt thành phần tương ứng `workspace/reports/monthly.csv`.
+This is an illustrative code snippet. The component-wise result corresponds to `workspace/reports/monthly.csv`.
 
-Nếu `other` **đã là absolute path**, `resolve` thường trả về chính `other` theo hợp đồng của default filesystem trong ví dụ. Điều này rất quan trọng khi nhận path từ người dùng: không thể mặc định rằng `base.resolve(userInput)` sẽ luôn giữ userInput “nằm bên trong base”.
+If `other` **is already an absolute path**, `resolve` typically returns `other` itself under the default file system contract in this example. This is critical when accepting paths from users: you cannot assume `base.resolve(userInput)` will always keep `userInput` "inside `base`".
 
-**Đừng tự nối bằng chuỗi:** `base.toString() + "/" + fileName` dễ sai dấu phân cách, root, double separators hoặc xử lý absolute input. Các thao tác `Path` xử lý cấu trúc đường dẫn theo provider.
+**Do not concatenate with strings:** `base.toString() + "/" + fileName` easily gets separators, roots, double separators, or absolute inputs wrong. `Path` operations handle path structure according to the provider.
 
-### 6.1. `resolveSibling` khác `resolve`
+### 6.1. `resolveSibling` differs from `resolve`
 
-- `file.resolveSibling("other.txt")` tạo đường dẫn **cùng thư mục cha** với file.
-- `dir.resolve("other.txt")` tạo một đường dẫn **nằm dưới dir**.
+- `file.resolveSibling("other.txt")` creates a path **in the same parent directory** as `file`.
+- `dir.resolve("other.txt")` creates a path **under `dir`**.
 
-Ví dụ:
+Example:
 
 ```text
 path = workspace/exports/log.txt
@@ -338,11 +338,11 @@ path.resolve("status.txt")
      = workspace/exports/log.txt/status.txt
 ```
 
-Dòng thứ hai trong ví dụ là phép ghép **từ vựng**, không kiểm tra `log.txt` có thật là tệp không và không cần tệp tồn tại. Do đó, dùng `resolveSibling` khi muốn thay tên file cùng parent.
+The second line in the example is a **lexical** join; it does not check whether `log.txt` is actually a file and does not require the file to exist. Thus, use `resolveSibling` when you want to replace a filename under the same parent.
 
-### 6.2. `normalize` loại bỏ những thành phần thừa bằng từ vựng
+### 6.2. `normalize` removes redundant elements lexically
 
-Ví dụ:
+Example:
 
 ```text
 workspace/reports/../exports/./log.txt
@@ -354,13 +354,13 @@ normalize()
 workspace/exports/log.txt
 ```
 
-Về từ vựng, `.` đại diện một mức hiện tại và `name/..` có thể bị rút gọn. **Nhưng việc rút gọn `..` không chứng minh những phần tử đã tồn tại trên hệ thống tệp** và có thể không tương đương ngữ nghĩa khi đường dẫn đi qua symbolic link. Vì vậy `normalize` không nên được giới thiệu như cách “giải tất cả symlink”.
+Lexically, `.` represents the current level and `name/..` can be collapsed. **However, collapsing `..` does not prove those elements existed on the file system** and may not be semantically equivalent when the path traverses a symbolic link. Therefore, `normalize` should not be presented as a way to "resolve all symlinks".
 
-### 6.3. `relativize` là phép tính từ một đường dẫn đến đường dẫn khác
+### 6.3. `relativize` computes a route from one path to another
 
-`base.relativize(target)` tạo **relative path** để từ `base` đi đến `target` trong mô hình đường dẫn.
+`base.relativize(target)` creates a **relative path** to go from `base` to `target` in the path model.
 
-Ví dụ:
+Example:
 
 ```text
 base   = workspace
@@ -368,11 +368,11 @@ target = workspace/exports/log.txt
 relative = exports/log.txt
 ```
 
-Hai đường dẫn phải tương thích về loại và filesystem provider. Không trộn bừa một relative path với một absolute path: provider mặc định sẽ báo `IllegalArgumentException` cho trường hợp không phù hợp. Trên Windows, khác root/drive cũng có thể làm phép `relativize` không hợp lệ.
+The two paths must be compatible in type and file-system provider. Do not blindly mix a relative path with an absolute path: the default provider throws `IllegalArgumentException` for incompatible pairs. On Windows, different roots/drives can also make `relativize` invalid.
 
-## 7. Chương trình C — `resolve`, `normalize`, `relativize`, `resolveSibling`
+## 7. Program C — `resolve`, `normalize`, `relativize`, `resolveSibling`
 
-### Tệp `PathOperationsDemo.java`
+### File `PathOperationsDemo.java`
 
 ```java
 import java.nio.file.Path;
@@ -413,14 +413,14 @@ public final class PathOperationsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PathOperationsDemo.java
 java PathOperationsDemo
 ```
 
-**Stdout đúng trên filesystem mặc định đã thử:**
+**Exact stdout on the tested default file system:**
 
 ```text
 normalized=workspace/exports/log.txt
@@ -432,58 +432,58 @@ resolveAbsoluteOverridesBase=true
 mixedTypes=IllegalArgumentException
 ```
 
-### 7.1. Phân tích hai ca dễ nhầm
+### 7.1. Analyzing two easily confused cases
 
-**Trường hợp `resolveAbsoluteOverridesBase=true`:** Khi `other` là absolute, gọi `base.resolve(other)` không buộc kết quả nằm trong `base`. Nếu `other` đến từ input chưa được tin cậy và code dự định ghi file trong một thư mục giới hạn, đây là điểm phải kiểm tra.
+**Case `resolveAbsoluteOverridesBase=true`:** When `other` is absolute, calling `base.resolve(other)` does not force the result to stay inside `base`. If `other` comes from untrusted input and code intends to write files inside a restricted directory, this must be checked.
 
-**Trường hợp `mixedTypes=IllegalArgumentException`:** `base` là relative (`workspace`), còn `absoluteOther` là absolute. `relativize` yêu cầu hai đường dẫn tương thích; lời gọi với cặp này bị từ chối. Khi có nhu cầu hợp lệ, chuyển cả hai về một hệ tọa độ thống nhất **theo cùng một filesystem**, rồi xét đến root.
+**Case `mixedTypes=IllegalArgumentException`:** `base` is relative (`workspace`), whereas `absoluteOther` is absolute. `relativize` requires two compatible paths; the call with this pair is rejected. When legitimately needed, convert both to a unified coordinate system **on the same file system**, then consider the roots.
 
-### 7.2. Thao tác từ vựng không tạo file
+### 7.2. Lexical operations do not create files
 
-Sau khi `normalizeWithoutDisk=report.txt` được in, chương trình không hề tạo `report.txt`. Tương tự, `resolveSibling` không rename hay move file. Muốn thực hiện thao tác thật:
+After `normalizeWithoutDisk=report.txt` is printed, the program has not created `report.txt`. Similarly, `resolveSibling` does not rename or move a file. To perform real operations:
 
-- Tạo thư mục: `Files.createDirectories(path)`.
-- Tạo/ghi file: `Files.write(...)` hoặc `Files.newBufferedWriter(...)`.
-- Di chuyển: `Files.move(source, target, ...)`.
-- Xóa: `Files.delete(...)` hoặc `Files.deleteIfExists(...)`.
+- Create directories: `Files.createDirectories(path)`.
+- Create/write files: `Files.write(...)` or `Files.newBufferedWriter(...)`.
+- Move: `Files.move(source, target, ...)`.
+- Delete: `Files.delete(...)` or `Files.deleteIfExists(...)`.
 
-Không trộn “tạo một Path trông đúng” với “đã tạo tài nguyên trên đĩa”.
+Do not confuse "creating a Path that looks right" with "creating a resource on disk".
 
-## 8. `toAbsolutePath()`, `normalize()` và `toRealPath()`: ba phép khác nhau
+## 8. `toAbsolutePath()`, `normalize()`, and `toRealPath()`: Three Different Operations
 
-Một nguồn lỗi lớn là coi cả ba phương thức như “canonicalize”, trong khi tác dụng và điều kiện khác nhau.
+A major source of bugs is treating all three methods as "canonicalize", when their effects and preconditions differ.
 
-| Phương thức | Mục đích chính | Có yêu cầu tệp tồn tại? | Có thực sự theo symbolic link? |
+| Method | Primary purpose | Requires file to exist? | Actually follows symbolic links? |
 | --- | --- | --- | --- |
-| `toAbsolutePath()` | Chuyển đường dẫn sang dạng absolute theo filesystem/working directory | Không | Không tự thực hiện link resolution như `toRealPath` |
-| `normalize()` | Loại thành phần `.` và `..` bằng từ vựng | Không | Không tìm đích của symbolic link |
-| `toRealPath()` | Lấy đường dẫn thực của một mục đang tồn tại, mặc định giải symbolic links | Thông thường có | Mặc định có; có tùy chọn `NOFOLLOW_LINKS` |
+| `toAbsolutePath()` | Converts path to absolute form per file system/working directory | No | Does not perform link resolution like `toRealPath` |
+| `normalize()` | Removes `.` and `..` elements lexically | No | Does not resolve symbolic link targets |
+| `toRealPath()` | Gets the real path of an existing entry, resolving symbolic links by default | Usually yes | Yes by default; supports `NOFOLLOW_LINKS` option |
 
-### 8.1. `toAbsolutePath()` không xác minh vật lý
+### 8.1. `toAbsolutePath()` does not verify physical existence
 
-`Paths.get("missing.txt").toAbsolutePath()` vẫn có thể trả một absolute path hợp lệ dù `missing.txt` chưa được tạo. Nếu bạn cần đọc tệp, bản thân bước chuyển sang absolute không đảm bảo `Files.readAllBytes(...)` sẽ thành công.
+`Paths.get("missing.txt").toAbsolutePath()` can still return a valid absolute path even though `missing.txt` has not been created. If you need to read the file, converting to absolute alone does not guarantee `Files.readAllBytes(...)` will succeed.
 
-### 8.2. `normalize()` không phải kiểm tra an toàn tệp
+### 8.2. `normalize()` is not a file security check
 
-Giả sử:
+Suppose:
 
 ```text
 base/link/../report.txt
 ```
 
-Nếu `link` là symbolic link đến nơi khác, việc loại bỏ `link/..` thuần từ vựng có thể thay đổi ý nghĩa truy cập so với từng bước theo filesystem. Vì thế `normalize` là công cụ xử lý **thành phần đường dẫn**, không phải phép xác thực security boundary cho mọi filesystem object.
+If `link` is a symbolic link to elsewhere, lexically removing `link/..` can change the access meaning compared to stepping through the file system. Therefore `normalize` is a tool for processing **path components**, not a security boundary validator for every file system object.
 
-### 8.3. `toRealPath()` truy cập hệ thống tệp
+### 8.3. `toRealPath()` accesses the file system
 
-`toRealPath()` thường trả đường dẫn absolute thực và có thể ném `IOException` nếu tệp không tồn tại hoặc không truy cập được. Mặc định, nó theo symbolic links theo hợp đồng API; có thể chỉ định `LinkOption.NOFOLLOW_LINKS` nếu cần hành vi khác.
+`toRealPath()` usually returns the real absolute path and can throw `IOException` if the file does not exist or cannot be accessed. By default, it follows symbolic links per the API contract; `LinkOption.NOFOLLOW_LINKS` can be specified if different behavior is needed.
 
-Đây là phép hữu ích khi **mục hiện hữu** và bạn cần xác định nơi nó thực sự trỏ tới. Tuy nhiên, ngay cả khi kiểm tra `toRealPath()` rồi mới mở tệp, có thể tồn tại **time-of-check/time-of-use race** nếu nội dung thư mục hoặc symlink được thay đổi giữa hai thao tác. Không xem `toRealPath` như phương thuốc duy nhất chống tấn công đường dẫn.
+This is a useful operation when **an entry exists** and you need to determine where it actually points. However, even if you check `toRealPath()` before opening a file, a **time-of-check/time-of-use race** can occur if directory contents or symlinks are modified between the two operations. Do not view `toRealPath` as a silver bullet against path attacks.
 
-## 9. Chương trình D — Path có thật và không có thật
+## 9. Program D — Real and Nonexistent Paths
 
-Để kết quả độc lập vị trí project, ví dụ tạo một thư mục tạm bằng `Files.createTempDirectory`, tạo tệp bên trong, quan sát các phép biến đổi rồi **xóa đúng những gì đã tạo** ở `finally`.
+To keep results independent of project location, the example creates a temporary directory with `Files.createTempDirectory`, creates a file inside, observes transformations, and then **deletes exactly what it created** in `finally`.
 
-### Tệp `RealPathDemo.java`
+### File `RealPathDemo.java`
 
 ```java
 import java.io.IOException;
@@ -527,14 +527,14 @@ public final class RealPathDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 RealPathDemo.java
 java RealPathDemo
 ```
 
-**Stdout trên Windows/JDK đã kiểm chứng:**
+**Verified stdout on Windows/JDK:**
 
 ```text
 created=true
@@ -545,41 +545,41 @@ missingAbsolute=true
 missingReal=NoSuchFileException
 ```
 
-### 9.1. Những điều chương trình xác nhận
+### 9.1. What the program confirms
 
-1. `Files.createTempDirectory(...)` tạo một thư mục thực, không phải chỉ một `Path`.
-2. `Files.createDirectories(dir)` thực sự tạo thư mục `docs`.
-3. `Files.writeString(file,...)` tạo và ghi một tệp trong thư mục đó.
-4. `lexical.normalize()` loại bỏ `docs/..` theo từ vựng, cho đường dẫn tương ứng `file`.
-5. `lexical.toRealPath()` thành công vì tệp đã tồn tại, và kết quả là absolute path.
-6. `missing.toAbsolutePath()` trả absolute path dù tệp `missing.txt` chưa tồn tại.
-7. `missing.toRealPath()` ném `NoSuchFileException` ở môi trường được thử.
-8. `finally` xóa tệp và các thư mục tạm theo đúng thứ tự từ bên trong ra ngoài.
+1. `Files.createTempDirectory(...)` creates a real directory, not just a `Path`.
+2. `Files.createDirectories(dir)` actually creates the `docs` directory.
+3. `Files.writeString(file,...)` creates and writes a file in that directory.
+4. `lexical.normalize()` lexically removes `docs/..`, yielding a path equal to `file`.
+5. `lexical.toRealPath()` succeeds because the file exists, and the result is an absolute path.
+6. `missing.toAbsolutePath()` returns an absolute path even though `missing.txt` does not exist.
+7. `missing.toRealPath()` throws `NoSuchFileException` in the tested environment.
+8. `finally` deletes the temporary file and directories in inside-out order.
 
-### 9.2. Tài nguyên của ví dụ và tính tương thích
+### 9.2. Example resources and compatibility
 
-`Files.writeString` xuất hiện từ **Java 11**. Đây là API hiện đại hợp lệ khi biên dịch/chạy `--release 17`, nhưng **không phải phương thức có từ Java 7**. Nếu codebase buộc tương thích với Java 7, dùng `Files.write(file, bytes)` kết hợp `StandardCharsets.UTF_8` theo chữ ký đã có trên Java 7.
+`Files.writeString` appeared in **Java 11**. It is a valid modern API when compiling/running with `--release 17`, but **not a method present in Java 7**. If a codebase must remain Java 7-compatible, use `Files.write(file, bytes)` with `StandardCharsets.UTF_8` per the Java 7 signature.
 
-`Files.exists(path)` có ích để hỏi trạng thái quan sát được, nhưng không phải bảo đảm tệp vẫn tồn tại khi thao tác tiếp theo. Với quyền truy cập không đủ hoặc I/O không thể xác minh, `Files.exists` có thể trả `false` mà không có nghĩa chắc chắn không tồn tại. Đồng thời `Files.notExists` cũng không luôn là phủ định của `Files.exists` khi trạng thái không xác định.
+`Files.exists(path)` is useful for querying observable state, but it is not a guarantee that the file will still exist during the next operation. With insufficient permissions or unverifiable I/O, `Files.exists` can return `false` without proving definite non-existence. Likewise, `Files.notExists` is not always the logical negation of `Files.exists` when state is unknown.
 
-**Trong ứng dụng thật**, thường nên thực hiện I/O cần thiết và xử lý exception thay vì liên tục `exists` rồi mới `open`, vì trạng thái filesystem có thể thay đổi giữa hai thao tác.
+**In real applications**, it is usually better to perform the required I/O and handle exceptions rather than repeatedly calling `exists` before `open`, because file system state can change between the two operations.
 
-## 10. Đường dẫn tương đối trong ứng dụng: truyền base rõ ràng
+## 10. Relative Paths in Applications: Passing an Explicit Base
 
-Khi một hàm nghiệp vụ cần đọc tệp cấu hình, có hai mô hình thiết kế:
+When a business function needs to read a configuration file, there are two design models:
 
-### 10.1. Mô hình phụ thuộc working directory
+### 10.1. Working-directory-dependent model
 
 ```java
 Path config = Paths.get("config", "app.properties");
 byte[] data = Files.readAllBytes(config);
 ```
 
-Đây là mảnh mã minh họa, cần import `Path`, `Paths`, `Files` và xử lý `IOException`. Đường dẫn tương đối được diễn giải trong ngữ cảnh filesystem mặc định. Nó có thể đúng khi bạn chạy từ thư mục project và sai khi chạy JAR từ nơi khác.
+This is an illustrative snippet, requiring imports for `Path`, `Paths`, and `Files` plus `IOException` handling. The relative path is interpreted in the default file system context. It may work when run from the project directory and fail when running a JAR from elsewhere.
 
-Mô hình này vẫn phù hợp **nếu working directory là một phần contract triển khai** và được cấu hình rõ ràng. Không có quy tắc “relative path luôn sai”; vấn đề là **phụ thuộc một base không được định nghĩa**.
+This model is still appropriate **if the working directory is part of the deployment contract** and is explicitly configured. There is no rule saying "relative paths are always wrong"; the problem is **depending on an undefined base**.
 
-### 10.2. Mô hình truyền base directory
+### 10.2. Explicit base-directory model
 
 ```java
 static Path configFile(Path baseDirectory) {
@@ -588,34 +588,34 @@ static Path configFile(Path baseDirectory) {
 }
 ```
 
-Đây là **phương thức minh họa** đặt trong một lớp có import `Path` và `Paths`. Nếu caller truyền `baseDirectory` từ cấu hình ứng dụng hoặc tùy chọn CLI, đường dẫn đích phụ thuộc vào **một tham số được chỉ định**, dễ test hơn.
+This is an **illustrative method** inside a class with `Path` and `Paths` imports. If the caller passes `baseDirectory` from application configuration or a CLI option, the target path depends on **a specified parameter**, which is easier to test.
 
-Có thể cần gọi `normalize()` sau `resolve(...)` nếu các phần nối đến từ input có `.` hoặc `..`. Nếu base là một path không tồn tại, phép ghép vẫn tạo đối tượng `Path`; thao tác đọc có thể lỗi sau đó.
+You may need to call `normalize()` after `resolve(...)` if joined parts come from inputs containing `.` or `..`. If `base` is a nonexistent path, joining still creates a `Path` object; reading may fail afterward.
 
-**Quan trọng:** Với đường dẫn do người dùng gửi từ bên ngoài, chỉ `normalize`/`startsWith` chưa đủ làm bảo vệ cuối cùng trước symlink và race; đọc phần an toàn bên dưới.
+**Important:** For externally supplied user paths, `normalize`/`startsWith` alone is insufficient as a final defense against symlinks and races; read the security section below.
 
-### 10.3. Cấu hình đường dẫn có thể được lấy từ đâu?
+### 10.3. Where can path configuration come from?
 
-- Tham số CLI như `--config-dir ...`.
-- Biến môi trường có hợp đồng rõ.
-- Cấu hình deploy/container.
-- Thư mục dữ liệu theo quy định của hệ điều hành hoặc tổ chức.
-- Tham số truyền vào constructor/service.
-- Working directory được service manager đặt rõ ràng.
+- CLI arguments such as `--config-dir ...`.
+- Environment variables with a clear contract.
+- Deployment/container configuration.
+- OS- or organization-defined data directories.
+- Parameters passed to constructors/services.
+- Working directories explicitly set by a service manager.
 
-Đừng lấy mặc định “đường dẫn tương đối là tương đối với classpath” — đó là hai hệ quy chiếu khác nhau.
+Do not assume by default that "relative paths are relative to the classpath" — those are two different reference systems.
 
-## 11. File trên filesystem khác resource trong classpath
+## 11. Files on the File System vs Resources on the Classpath
 
-Đây là nguồn lỗi thực tế: lúc phát triển, bạn thấy một tệp dưới `src/main/resources` và viết:
+This is a real-world source of bugs: during development, you see a file under `src/main/resources` and write:
 
 ```java
 Path config = Paths.get("src", "main", "resources", "config.json");
 ```
 
-Đây là mảnh minh họa. Nó chỉ biểu diễn **một filesystem path tương đối**. Khi package ứng dụng thành JAR và chạy nơi khác, source tree `src/main/resources` có thể không hề tồn tại. Tệp có thể đã được **đóng gói vào JAR** và không còn có đường dẫn vật lý thông thường như lúc phát triển.
+This is an illustrative snippet. It only represents **a relative file system path**. When packaging the application into a JAR and running elsewhere, the `src/main/resources` source tree may not exist at all. The file may have been **packaged into the JAR** and no longer have an ordinary physical path as it did during development.
 
-Nếu dữ liệu là resource đi theo ứng dụng, có thể dùng classloader:
+If the data is a resource bundled with the application, you can use the classloader:
 
 ```java
 try (InputStream input =
@@ -623,28 +623,28 @@ try (InputStream input =
     if (input == null) {
         throw new IllegalStateException("Missing resource: /config.json");
     }
-    // Đọc nội dung từ stream theo contract.
+    // Read content from stream per contract.
 }
 ```
 
-Đây là **mảnh minh họa**, cần một lớp `Example`, import `java.io.InputStream` và xử lý checked exceptions khi thao tác đọc. `getResourceAsStream` tìm resource theo cơ chế class/resource loading, **khác với** `Paths.get("config.json")` dùng filesystem working directory. Không phải mọi classpath resource nằm trong JAR đều chuyển trực tiếp thành `Path` của filesystem mặc định.
+This is an **illustrative snippet**, requiring an `Example` class, `import java.io.InputStream`, and handling checked exceptions when reading. `getResourceAsStream` locates resources via class/resource loading, **which differs from** `Paths.get("config.json")` using the file system working directory. Not every classpath resource inside a JAR maps directly to a `Path` on the default file system.
 
-Nếu resource là **file cấu hình phải sửa được khi triển khai**, nó thường nên nằm trên filesystem ngoài JAR và được chọn bằng path/base do deployment cung cấp, thay vì ghi vào resource đóng gói.
+If a resource is a **configuration file that must be editable at deployment**, it should usually live on the file system outside the JAR and be selected via a deployment-provided path/base rather than writing into packaged resources.
 
-## 12. Tính di động: Path components, separators và root
+## 12. Portability: Path Components, Separators, and Roots
 
-Với code cần chạy trên Windows và Unix-like, tránh hardcode cách viết:
+For code that must run on Windows and Unix-like systems, avoid hardcoding:
 
 ```java
 String bad = "reports\\2026\\summary.txt"; // Windows-oriented.
 Path good = Paths.get("reports", "2026", "summary.txt");
 ```
 
-Đây là đoạn minh họa. Dấu `\` không phải dấu phân cách tên thư mục trên mọi filesystem. Khi dùng `Paths.get` với nhiều thành phần, provider chịu trách nhiệm ghép cho phù hợp.
+This is an illustrative snippet. The `\` character is not a directory name separator on every file system. When using `Paths.get` with multiple components, the provider handles joining appropriately.
 
-### 12.1. Đừng sửa `Path` bằng replace để thực hiện I/O
+### 12.1. Do not modify a `Path` with replace to perform I/O
 
-Trong các chương trình demo, hàm:
+In the demo programs, the method:
 
 ```java
 private static String portable(Path path) {
@@ -652,25 +652,25 @@ private static String portable(Path path) {
 }
 ```
 
-chỉ dùng để **in stdout dễ so giữa các hệ thống**. Nó không phải codec filesystem hay phép chuyển một path Windows thành path hợp lệ cho Linux. Không lấy kết quả `portable(path)` rồi cho rằng mọi hệ thống đều mở được file đó, đặc biệt nếu có drive, UNC, escaping hoặc ký tự tên không tương thích.
+is used solely for **printing stdout that is easy to compare across systems**. It is not a file system codec or a conversion from a Windows path to a valid Linux path. Do not take the result of `portable(path)` and assume every system can open that file, especially if drives, UNC, escaping, or incompatible filename characters are involved.
 
-Để chuyển một `Path` cho API cần path, **giữ nguyên đối tượng `Path`**. Khi cần truyền một vị trí file qua một giao thức, xác định URI hoặc format truyền tải phù hợp.
+To pass a `Path` to an API expecting a path, **keep the original `Path` object**. When transmitting a file location over a protocol, specify an appropriate URI or transport format.
 
-### 12.2. Absolute path không phải lúc nào cũng có cùng root
+### 12.2. Absolute paths do not always share the same root
 
-`Path.getRoot()` có thể trả `null` cho relative path, còn với absolute path thường biểu diễn root theo provider. Trên Windows, drive path và UNC có root khác; trên Linux mặc định có root `/`.
+`Path.getRoot()` can return `null` for a relative path, while for an absolute path it typically represents the root per provider. On Windows, drive paths and UNC paths have different roots; on Linux, the default root is `/`.
 
-Đừng tự giả định toàn bộ absolute paths trong ứng dụng luôn thuộc cùng một drive/filesystem để `relativize` thành công. Nếu yêu cầu chia sẻ file giữa các máy, một absolute path của máy A không tự có ý nghĩa trên máy B.
+Do not assume all absolute paths in an application always belong to the same drive/file system so that `relativize` succeeds. If files must be referenced across machines, an absolute path from machine A has no inherent meaning on machine B.
 
-### 12.3. Case sensitivity là vấn đề của filesystem
+### 12.3. Case sensitivity is a file system concern
 
-`"Readme.txt"` và `"README.txt"` có thể được coi là cùng một tệp trên một filesystem nhưng là hai tên khác nhau ở filesystem khác. Không ép `toLowerCase()`/`toUpperCase()` đường dẫn để “chuẩn hóa cross-platform” mà không hiểu semantics. Điều này có thể làm sai tên file hợp lệ, gây collision hoặc vi phạm phân quyền.
+`"Readme.txt"` and `"README.txt"` can be treated as the same file on one file system yet be two distinct names on another. Do not force `toLowerCase()`/`toUpperCase()` on paths for "cross-platform normalization" without understanding semantics. Doing so can corrupt valid filenames, cause collisions, or bypass authorization.
 
-## 13. Chương trình E — `Path` và file URI
+## 13. Program E — `Path` and File URIs
 
-Một file URI có cấu trúc khác với chuỗi filesystem path. Khi cần chuyển đổi cho filesystem mặc định, dùng API `Path.toUri()` và `Paths.get(URI)` thay vì tự nối `"file://"` với đường dẫn theo cách thử-sai.
+A file URI has a different structure from a file system path string. When converting for the default file system, use `Path.toUri()` and `Paths.get(URI)` instead of manually concatenating `"file://"` with a path by trial and error.
 
-### Tệp `FileUriDemo.java`
+### File `FileUriDemo.java`
 
 ```java
 import java.io.IOException;
@@ -696,7 +696,7 @@ public final class FileUriDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FileUriDemo.java
@@ -711,27 +711,27 @@ uriRoundTrip=true
 fileNameSuffix=true
 ```
 
-### 13.1. Khi nào `file:` URI hữu ích?
+### 13.1. When is a `file:` URI useful?
 
-Một `file:` URI là cách biểu diễn vị trí tệp theo cú pháp URI. Nó có thể percent-encode ký tự đặc biệt như dấu cách. Khi một API yêu cầu `URI`, nên đưa `path.toUri()`, không sửa chuỗi bằng tay.
+A `file:` URI represents a file location in URI syntax. It can percent-encode special characters like spaces. When an API requires a `URI`, pass `path.toUri()` rather than editing strings by hand.
 
-**Không nhầm:** `Paths.get("file:///tmp/a.txt")` với `Paths.get(URI.create("file:///tmp/a.txt"))`. Overload nhận `String` phân tích như **đường dẫn theo filesystem**, trong khi overload nhận `URI` diễn giải URI theo provider. Việc dùng sai overload có thể cho một path khác hoặc ném lỗi.
+**Do not confuse:** `Paths.get("file:///tmp/a.txt")` with `Paths.get(URI.create("file:///tmp/a.txt"))`. The `String` overload parses **a file system path**, whereas the `URI` overload interprets the URI via a provider. Using the wrong overload can yield a different path or throw an error.
 
-Không giả định mọi URI scheme đều là filesystem mặc định. Các scheme khác có thể cần provider tương ứng; một số provider có ràng buộc riêng và không phải mọi scheme đều có thể đi qua `Paths.get(URI)`.
+Do not assume every URI scheme belongs to the default file system. Other schemes may require corresponding providers; some providers have their own constraints, and not every scheme can pass through `Paths.get(URI)`.
 
-## 14. An toàn đường dẫn: `..`, absolute input và giới hạn base directory
+## 14. Path Security: `..`, Absolute Input, and Base Directory Boundaries
 
-Giả sử ứng dụng chỉ cho người dùng tải file trong một thư mục `sandbox`. Một cám dỗ phổ biến là:
+Suppose an application only lets users download files within a `sandbox` directory. A common temptation is:
 
 ```java
 Path candidate = sandbox.resolve(userInput);
 ```
 
-Đây là mảnh minh họa với biến `sandbox`/`userInput`. Nếu `userInput` là absolute, `resolve` có thể chọn hẳn path ngoài sandbox. Nếu `userInput` có `..`, kết quả có thể đi ra ngoài sau `normalize()`. Ngoài ra, symbolic link bên trong sandbox có thể trỏ ra ngoài, nên kiểm tra cú pháp path không đủ để bảo đảm containment.
+This is an illustrative snippet with `sandbox`/`userInput` variables. If `userInput` is absolute, `resolve` can select a path completely outside `sandbox`. If `userInput` contains `..`, the result can escape after `normalize()`. Moreover, symbolic links inside `sandbox` can point outside, so path syntax checks alone do not guarantee containment.
 
-### 14.1. Kiểm tra từ vựng cơ bản (chưa phải security boundary hoàn chỉnh)
+### 14.1. Basic lexical checks (not a complete security boundary)
 
-Với đường dẫn từ một hệ thống tệp mặc định:
+For paths from a default file system:
 
 ```java
 Path base = Paths.get("storage").toAbsolutePath().normalize();
@@ -746,19 +746,19 @@ if (!candidate.startsWith(base)) {
 }
 ```
 
-Đây là **mảnh minh họa**, không phải chương trình độc lập. Kiểm tra trên có thể ngăn những trường hợp path traversal thuần từ vựng **trước khi thao tác I/O**. Nhưng không đủ cho một hệ thống bảo mật cao:
+This is an **illustrative snippet**, not a standalone program. The checks above can prevent purely lexical path traversal cases **before I/O operations**. However, they are insufficient for a high-security system:
 
-- `startsWith(Path)` so theo thành phần path (theo provider); đừng thay bằng `candidate.toString().startsWith(base.toString())` vì `sandbox_evil` có thể qua một phép kiểm tra tiền tố chuỗi `sandbox`.
-- Symbolic links/reparse points có thể làm một path trông “nằm trong base” nhưng trỏ sang vị trí khác.
-- File hoặc symlink có thể thay đổi sau khi kiểm tra, trước khi mở (TOCTOU).
-- Các lựa chọn permission, mount, filesystem provider, archive và container boundary cần được xét riêng.
-- Một `Path.normalize` không phải giải pháp xác minh filesystem object cuối cùng.
+- `startsWith(Path)` compares by path components (per provider); do not replace it with `candidate.toString().startsWith(base.toString())` because `sandbox_evil` can pass a string prefix check for `sandbox`.
+- Symbolic links/reparse points can make a path appear "inside base" while pointing elsewhere.
+- Files or symlinks can change after checking and before opening (TOCTOU).
+- Permission options, mounts, file system providers, archives, and container boundaries must be evaluated separately.
+- A `Path.normalize` call is not a final verification of a file system object.
 
-Đối với hệ thống xử lý input không tin cậy, nên dựa trên một kiến trúc filesystem sandbox và API access phù hợp (trong môi trường hỗ trợ, cân nhắc các thao tác directory-relative an toàn như `SecureDirectoryStream`), kết hợp quyền hệ điều hành và chính sách chống symlink/race, thay vì chỉ dùng kiểm tra string.
+For systems handling untrusted input, rely on a proper file system sandbox architecture and access APIs (in supported environments, consider safe directory-relative operations like `SecureDirectoryStream`), combined with OS permissions and anti-symlink/anti-race policies rather than string checks alone.
 
-### 14.2. Chương trình F — Phát hiện một số trường hợp lexical escape
+### 14.2. Program F — Detecting some lexical escape cases
 
-### Tệp `SafeResolveDemo.java`
+### File `SafeResolveDemo.java`
 
 ```java
 import java.nio.file.Path;
@@ -794,14 +794,14 @@ public final class SafeResolveDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SafeResolveDemo.java
 java SafeResolveDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 goodInside=true
@@ -812,219 +812,219 @@ pathPrefixFalse=false
 stringPrefixTrue=true
 ```
 
-### 14.3. Điều được và chưa được chứng minh
+### 14.3. What is and is not proven
 
-- `goodInside=true`: nối một relative child bình thường rồi normalize vẫn ở trong base theo thành phần path.
-- `escapeInside=false`: `../outside.txt` có thể thoát base theo từ vựng.
-- `absoluteOverrides=true`: absolute input có thể bỏ qua base trong `resolve`.
-- `pathPrefixFalse=false`: `Path.startsWith` không nhầm một thành phần `sandbox_evil` thành `sandbox`.
-- `stringPrefixTrue=true`: phép so tiền tố chuỗi dễ mắc lỗi đó.
+- `goodInside=true`: joining a normal relative child and normalizing keeps it inside `base` by path components.
+- `escapeInside=false`: `../outside.txt` can escape `base` lexically.
+- `absoluteOverrides=true`: absolute input can bypass `base` in `resolve`.
+- `pathPrefixFalse=false`: `Path.startsWith` does not mistake a `sandbox_evil` component for `sandbox`.
+- `stringPrefixTrue=true`: string prefix checks easily fall into that trap.
 
-**Không tuyên bố:** chương trình này đã chống mọi path traversal. Nó chỉ là bài học để **phân biệt cách thao tác path đúng** với “bảo vệ filesystem hoàn chỉnh”. Để xử lý file thực của người dùng, cần thêm các biện pháp dựa trên filesystem và quyền truy cập.
+**No false claims:** this program has not prevented every path traversal. It is only a lesson to **distinguish proper path manipulation** from "complete file system protection". Handling real user files requires additional file-system-based and permission controls.
 
-## 15. Khi nào dùng `toRealPath` để xác minh vị trí file?
+## 15. When to Use `toRealPath` to Verify a File's Location?
 
-Với file **đã tồn tại**, `path.toRealPath()` có thể giúp bạn kiểm tra một đường dẫn sau khi provider giải symlink mặc định. Ví dụ, khi thao tác trên thư mục chứa các file đã mở ổn định trong môi trường tin cậy, bạn có thể quan sát real path để log/so sánh.
+For **existing** files, `path.toRealPath()` can help you inspect a path after the provider resolves symlinks by default. For example, when operating on a directory of stable opened files in a trusted environment, you can observe the real path for logging/comparison.
 
-Tuy nhiên:
+However:
 
-1. `toRealPath()` có thể ném `IOException` khi thiếu quyền hoặc file không tồn tại.
-2. Nếu mục tiêu là **tạo tệp mới**, phần file đích chưa tồn tại nên không thể gọi `target.toRealPath()` rồi mong thành công; có thể cần xử lý real path của thư mục cha đã tồn tại và dùng I/O an toàn.
-3. Kiểm tra real path rồi mở file bằng một thao tác khác vẫn có race nếu attacker có thể thay đổi symlink hoặc directory entries.
-4. `LinkOption.NOFOLLOW_LINKS` thay đổi cách xử lý symlink theo hợp đồng provider; không phải một cờ “bật bảo mật tự động” cho mọi thao tác.
-5. Đường dẫn có thể nằm trên provider khác, filesystem mount hoặc share với quy tắc riêng.
+1. `toRealPath()` can throw `IOException` when permissions are missing or the file does not exist.
+2. If the goal is **creating a new file**, the target file does not exist yet, so calling `target.toRealPath()` cannot be expected to succeed; you may need to resolve the real path of the existing parent directory and use safe I/O.
+3. Checking the real path and then opening the file in another operation still has a race condition if an attacker can alter symlinks or directory entries.
+4. `LinkOption.NOFOLLOW_LINKS` changes symlink handling per the provider contract; it is not an "automatic security toggle" for every operation.
+5. Paths may reside on other providers, mounted file systems, or shares with separate rules.
 
-Trong hệ thống có yêu cầu an toàn cao, cân nhắc **giữ directory handle** rồi thực hiện các thao tác tương đối trên handle theo API/provider hỗ trợ, hoặc tách quyền truy cập ở cấp hệ điều hành/container. Tránh đưa ra bảo đảm an ninh chỉ từ một so sánh `startsWith`.
+In high-security systems, consider **holding a directory handle** and performing handle-relative operations where supported by APIs/providers, or separating permissions at the OS/container level. Avoid making security guarantees from a single `startsWith` comparison.
 
-## 16. Những lỗi phổ biến trong code thật
+## 16. Common Bugs in Production Code
 
-### 16.1. Nghĩ relative path tính từ nơi đặt file `.java`
+### 16.1. Assuming relative paths are resolved from the `.java` file location
 
-Vấn đề: code chạy từ IDE một cách tình cờ rồi báo thiếu file ở production. Đường dẫn tương đối thường được xét theo working directory của process, không theo file source.
+Problem: code works by coincidence in the IDE and reports missing files in production. Relative paths are usually resolved against the process working directory, not source files.
 
-Cách sửa: xác định/thiết lập working directory hoặc truyền base rõ ràng; với resource đóng gói, dùng cơ chế classpath resource phù hợp.
+Fix: define/configure the working directory or pass an explicit base; for packaged resources, use the appropriate classpath resource mechanism.
 
-### 16.2. Nghĩ `toAbsolutePath` đồng nghĩa file tồn tại
+### 16.2. Thinking `toAbsolutePath` implies the file exists
 
-Vấn đề: gọi `toAbsolutePath` thành công nhưng `Files.readAllBytes` vẫn lỗi.
+Problem: `toAbsolutePath` succeeds, yet `Files.readAllBytes` still fails.
 
-Cách sửa: hiểu `toAbsolutePath` là phép biểu diễn đường dẫn; I/O thật cần kiểm tra/exception handling độc lập.
+Fix: understand `toAbsolutePath` as a path representation operation; real I/O requires independent checks/exception handling.
 
-### 16.3. Dùng `normalize` để “xử lý tất cả symlink”
+### 16.3. Using `normalize` to "resolve all symlinks"
 
-Vấn đề: `normalize` không đọc filesystem; `name/..` có thể mang ý nghĩa khác khi có symlink.
+Problem: `normalize` does not read the file system; `name/..` can have a different meaning when symlinks are present.
 
-Cách sửa: khi cần thực tế, hiểu `toRealPath` và các ràng buộc race/security. Đừng đánh đồng lexical path với real path.
+Fix: when real state is needed, understand `toRealPath` and race/security constraints. Do not equate lexical paths with real paths.
 
-### 16.4. Dùng dấu phân cách cố định từ Windows trong code đa nền tảng
+### 16.4. Using fixed Windows separators in cross-platform code
 
-Vấn đề: `"dir\\file.txt"` có thể là một tên file có dấu `\` trên môi trường khác thay vì hai thành phần.
+Problem: `"dir\\file.txt"` can become a single filename containing `\` on another environment instead of two components.
 
-Cách sửa: `Paths.get("dir", "file.txt")` hoặc `base.resolve("file.txt")`.
+Fix: `Paths.get("dir", "file.txt")` or `base.resolve("file.txt")`.
 
-### 16.5. Truyền absolute user input vào `resolve` mà không kiểm tra
+### 16.5. Passing absolute user input to `resolve` without checking
 
-Vấn đề: có thể tạo path nằm ngoài thư mục dự kiến.
+Problem: can produce a path outside the intended directory.
 
-Cách sửa: đặt contract rõ cho loại input được chấp nhận; từ chối absolute path nếu chỉ cho relative child; dùng xác minh filesystem/permission phù hợp.
+Fix: define a clear contract for accepted inputs; reject absolute paths if only relative children are allowed; apply appropriate file system/permission verification.
 
-### 16.6. So chuỗi đường dẫn bằng `startsWith`
+### 16.6. Comparing path strings with `startsWith`
 
-Vấn đề: `"sandbox_evil"` có tiền tố text `"sandbox"` nhưng không nằm trong thư mục `sandbox`.
+Problem: `"sandbox_evil"` has text prefix `"sandbox"` yet is not inside the `sandbox` directory.
 
-Cách sửa: dùng cấu trúc `Path` khi kiểm tra lexical containment, cùng với các biện pháp bổ sung cho symlink và race.
+Fix: use `Path` structure when checking lexical containment, along with additional safeguards for symlinks and races.
 
-### 16.7. Dùng `getParent()` mà quên `null`
+### 16.7. Using `getParent()` and forgetting `null`
 
-Vấn đề: một relative path có đúng một tên hoặc root có thể không có parent theo cách code mong đợi.
+Problem: a relative path with exactly one name or a root may not have a parent as code expects.
 
-Cách sửa: kiểm tra `null`, xác định hợp đồng của loại path đầu vào.
+Fix: check for `null` and define the contract for input path kinds.
 
-### 16.8. Dùng `relativize` giữa absolute và relative
+### 16.8. Calling `relativize` between absolute and relative paths
 
-Vấn đề: `IllegalArgumentException` khi các path không cùng loại hoặc không tương thích provider/root.
+Problem: `IllegalArgumentException` when paths are not of the same kind or have incompatible providers/roots.
 
-Cách sửa: quyết định cùng một base/filesystem, normalize/absolute khi cần và xử lý trường hợp các root khác nhau.
+Fix: standardize on one base/file system, normalize/convert to absolute when needed, and handle differing roots.
 
-### 16.9. Lấy `user.dir` bằng cách sửa system property ở runtime
+### 16.9. Changing `user.dir` via system property at runtime
 
-Vấn đề: property có thể không thay đổi working directory vật lý và không bảo đảm tất cả API nhất quán.
+Problem: the property may not alter the physical working directory and is not guaranteed to be consistent across all APIs.
 
-Cách sửa: cấu hình process khi launch hoặc truyền `Path baseDirectory` vào các lớp/hàm.
+Fix: configure the process at launch or pass `Path baseDirectory` into classes/methods.
 
-### 16.10. Tin rằng `Files.exists` luôn là câu trả lời chắc chắn
+### 16.10. Trusting `Files.exists` as a definitive answer
 
-Vấn đề: quyền truy cập hoặc lỗi I/O có thể làm trạng thái không xác minh được. Sau phép kiểm tra, file cũng có thể bị đổi/xóa trước khi dùng.
+Problem: access permissions or I/O errors can make status unverifiable. After the check, the file can also be modified/deleted before use.
 
-Cách sửa: mở/đọc/ghi và xử lý exception thích hợp; không dựa vào chuỗi check-then-use như một cơ chế đảm bảo.
+Fix: open/read/write and handle appropriate exceptions; do not rely on a check-then-use sequence as a guarantee.
 
-### 16.11. Đưa path filesystem vào cùng ô với URL
+### 16.11. Putting file system paths in the same bucket as URLs
 
-Vấn đề: `C:\data\report.txt` không phải URL; `file:///...` là URI có cú pháp và escaping riêng.
+Problem: `C:\data\report.txt` is not a URL; `file:///...` is a URI with its own syntax and escaping.
 
-Cách sửa: dùng `path.toUri()`/`Paths.get(URI)` khi API cần URI; dùng `Path` cho filesystem operations.
+Fix: use `path.toUri()`/`Paths.get(URI)` when an API needs a URI; use `Path` for file system operations.
 
-### 16.12. Đóng gói resource vào JAR nhưng vẫn đọc `src/main/resources`
+### 16.12. Packaging resources into a JAR while still reading `src/main/resources`
 
-Vấn đề: source tree không nhất thiết tồn tại khi deploy.
+Problem: the source tree does not necessarily exist when deployed.
 
-Cách sửa: dùng classpath resource cho dữ liệu đóng gói hoặc external config path cho file cấu hình runtime.
+Fix: use classpath resources for packaged data or an external config path for runtime configuration files.
 
-### 16.13. Hardcode absolute path của máy phát triển
+### 16.13. Hardcoding developer machine absolute paths
 
-Vấn đề: `C:\Users\Alice\project\...` hoặc `/home/alice/...` không có ý nghĩa trên môi trường khác và có thể làm lộ thông tin nội bộ.
+Problem: `C:\Users\Alice\project\...` or `/home/alice/...` makes no sense in other environments and can leak internal information.
 
-Cách sửa: cấu hình base/path theo môi trường, không commit đường dẫn cá nhân vào source.
+Fix: configure base/paths per environment; never commit personal paths into source.
 
-### 16.14. Coi chuỗi path và file identity là một
+### 16.14. Treating path strings and file identity as identical
 
-Hai `Path` có thể chỉ cùng file qua đường khác nhau, symlink hoặc hard link. Ngược lại, path được resolve không có nghĩa file tồn tại. Nếu cần xác định cùng file thực, cân nhắc `Files.isSameFile` theo contract và xử lý `IOException`, chứ không chỉ so `toString()`.
+Two `Path` values can point to the same file via different routes, symlinks, or hard links. Conversely, a resolved path does not mean the file exists. To determine if two paths refer to the same real file, consider `Files.isSameFile` per contract and handle `IOException`, rather than comparing `toString()`.
 
-## 17. Ma trận kiểm thử nên có
+## 17. Recommended Test Matrix
 
-| Trường hợp | Hành động | Kỳ vọng |
+| Case | Action | Expectation |
 | --- | --- | --- |
-| Relative ba thành phần | `Paths.get("reports","2026","summary.txt")` | `isAbsolute=false`, `getNameCount=3` |
-| Absolute từ relative | `relative.toAbsolutePath()` | Absolute path, không bắt buộc file tồn tại |
-| Resolve theo CWD | `cwd.resolve(relative)` | Cùng location với relative được diễn giải theo CWD |
+| Three-component relative | `Paths.get("reports","2026","summary.txt")` | `isAbsolute=false`, `getNameCount=3` |
+| Absolute from relative | `relative.toAbsolutePath()` | Absolute path, file not required to exist |
+| Resolve against CWD | `cwd.resolve(relative)` | Same location as relative interpreted against CWD |
 | Normalize | `workspace/reports/../exports/./log.txt` | `workspace/exports/log.txt` (lexical) |
 | Resolve sibling | `workspace/exports/log.txt` → `status.txt` | `workspace/exports/status.txt` |
 | Relativize | Base `workspace` → target `workspace/exports/log.txt` | `exports/log.txt` |
-| Mix relative và absolute | `relative.relativize(absolute)` | Thông thường bị từ chối |
-| Absolute input với resolve | `base.resolve(absoluteOther)` | Có thể trả absoluteOther |
-| Missing file | `missing.toAbsolutePath()` | Vẫn trả absolute |
-| Missing file real path | `missing.toRealPath()` | Ném lỗi I/O, trong test là `NoSuchFileException` |
-| Tạo file thật | `Files.createDirectories` + `Files.writeString` | File tồn tại trong thư mục tạm |
-| Trả về file URI | `file.toUri()` | Scheme `file` |
-| Decode URI trở lại Path | `Paths.get(file.toUri())` | Path tương ứng trên provider hỗ trợ |
-| Traversal lexical | `base.resolve("../outside").normalize()` | Có thể không `startsWith(base)` |
-| String prefix sai | `"sandbox_evil".startsWith("sandbox")` | `true` nhưng không chứng minh containment |
-| Symlink/race | Resolve/normalize rồi I/O với path bị thay đổi | Cần giải pháp filesystem-security, không chỉ lexical check |
+| Mixed relative and absolute | `relative.relativize(absolute)` | Typically rejected |
+| Absolute input with resolve | `base.resolve(absoluteOther)` | May return `absoluteOther` |
+| Missing file | `missing.toAbsolutePath()` | Still returns absolute |
+| Missing file real path | `missing.toRealPath()` | Throws I/O error, `NoSuchFileException` in test |
+| Create real file | `Files.createDirectories` + `Files.writeString` | File exists in temporary directory |
+| Produce file URI | `file.toUri()` | Scheme `file` |
+| Decode URI back to Path | `Paths.get(file.toUri())` | Corresponding Path on supporting provider |
+| Lexical traversal | `base.resolve("../outside").normalize()` | May fail `startsWith(base)` |
+| Wrong string prefix | `"sandbox_evil".startsWith("sandbox")` | `true` yet does not prove containment |
+| Symlink/race | Resolve/normalize then I/O on mutated path | Needs filesystem-security solution, not just lexical check |
 
-### 17.1. Viết test không hardcode working directory
+### 17.1. Writing tests without hardcoding the working directory
 
-Không kiểm thử bằng cách mong `toAbsolutePath().toString()` đúng một chuỗi cố định của laptop. Thay vào đó:
+Do not test by expecting `toAbsolutePath().toString()` to match a fixed laptop string. Instead:
 
-- Tạo một **thư mục tạm** bằng `Files.createTempDirectory`.
-- Ghi những tệp thử cần thiết vào thư mục đó.
-- Đặt `base` của bộ test chính là thư mục tạm.
-- Dùng `base.resolve(...)` và assert quan hệ path/file.
-- Dọn dẹp file/dir theo thứ tự hợp lệ.
-- Tránh test tự do ghi vào working directory hiện tại vì có thể gây xung đột với môi trường CI.
+- Create a **temporary directory** with `Files.createTempDirectory`.
+- Write required test files into that directory.
+- Make that temporary directory the `base` for the test suite.
+- Use `base.resolve(...)` and assert path/file relationships.
+- Clean up files/directories in the proper order.
+- Avoid tests writing freely into the current working directory, which can conflict with CI environments.
 
-Với test về relative/absolute, assert các thuộc tính `isAbsolute`, `relativize` hoặc kết quả `Files.exists` của file test đã tạo thay vì một đường dẫn thiết bị cụ thể.
+For relative/absolute tests, assert properties like `isAbsolute`, `relativize`, or `Files.exists` of created test files rather than a machine-specific path.
 
-### 17.2. Test thêm các trường hợp “không đẹp”
+### 17.2. Additional "unhappy path" test cases
 
-- Relative path rỗng hoặc `"."`.
-- Path có `".."` và `"."`.
-- Một path chỉ có root hoặc chỉ một tên, dẫn tới parent/fileName có thể null.
-- Absolute input được nối vào base.
-- Hai đường dẫn khác root trên Windows.
-- Ký tự tên không hợp lệ theo OS/provider.
-- Tên file có khoảng trắng/Unicode (khi filesystem và locale hỗ trợ).
-- Permission denied hoặc file bị xóa giữa các thao tác.
-- Symlink trong thư mục được dùng làm base, nếu hệ thống cho phép test.
-- Classpath resource trong JAR, không chỉ source tree.
-- Các điều kiện bảo mật nếu nhận filename từ nguồn chưa tin cậy.
+- Empty relative path or `"."`.
+- Paths containing `".."` and `"."`.
+- Root-only or single-name paths, where `parent`/`fileName` may be null.
+- Absolute input joined onto base.
+- Two paths on different roots on Windows.
+- Invalid name characters per OS/provider.
+- Filenames with spaces/Unicode (when supported by filesystem and locale).
+- Permission denied or file deleted between operations.
+- Symlinks inside the directory used as base, if the system permits testing them.
+- Classpath resources inside a JAR, not only the source tree.
+- Security conditions when receiving filenames from untrusted sources.
 
-## 18. Các câu hỏi tự luyện
+## 18. Self-Practice Questions
 
-**Bài 1 — Phân loại:** Cho `"logs/app.log"`, `"/var/log/app.log"` và `"C:\\app\\logs\\app.log"`. Trên mỗi filesystem phù hợp, loại nào là absolute? Vì sao không nên dùng `string.startsWith("/")` làm phép kiểm tra tổng quát?
+**Exercise 1 — Classification:** Given `"logs/app.log"`, `"/var/log/app.log"`, and `"C:\\app\\logs\\app.log"`. On each suitable file system, which are absolute? Why shouldn't `string.startsWith("/")` be used as a general check?
 
-**Bài 2 — Working directory:** Ứng dụng đọc `Paths.get("config", "db.properties")`. Khi chạy với CWD khác, nó sẽ tìm đâu? Đề xuất một contract CLI để không phụ thuộc CWD ngầm.
+**Exercise 2 — Working directory:** An application reads `Paths.get("config", "db.properties")`. When run with a different CWD, where will it look? Propose a CLI contract to avoid implicit CWD dependence.
 
-**Bài 3 — Resolve:** Base `workspace`, child `reports/2026/data.csv`. Dự đoán kết quả `resolve`. Nếu child trở thành absolute path, điều gì thay đổi?
+**Exercise 3 — Resolve:** Base `workspace`, child `reports/2026/data.csv`. Predict the result of `resolve`. If child becomes an absolute path, what changes?
 
-**Bài 4 — Normalize:** Cho `work/tmp/../reports/./final.txt`. Tính `normalize` bằng tay. Liệu thao tác này đã chứng minh tệp tồn tại chưa?
+**Exercise 4 — Normalize:** Given `work/tmp/../reports/./final.txt`. Compute `normalize` by hand. Does this operation prove the file exists?
 
-**Bài 5 — Relativize:** Tính `workspace.relativize(workspace/exports/log.txt)`. Thử `relative.relativize(absolute)` và kiểm tra exception.
+**Exercise 5 — Relativize:** Compute `workspace.relativize(workspace/exports/log.txt)`. Try `relative.relativize(absolute)` and inspect the exception.
 
-**Bài 6 — Parent/fileName:** Cho `reports/2026/summary.txt`, hãy dự đoán `getParent` và `getFileName`. Trường hợp `Paths.get("summary.txt")` có parent thế nào?
+**Exercise 6 — Parent/fileName:** Given `reports/2026/summary.txt`, predict `getParent` and `getFileName`. What is the parent for `Paths.get("summary.txt")`?
 
-**Bài 7 — Real path:** Tạo thư mục tạm, tệp `docs/notes.txt`; so `toAbsolutePath`, `normalize` và `toRealPath`. Sau khi xóa tệp, phương thức nào vẫn có thể tạo absolute path và phương thức nào có thể ném `IOException`?
+**Exercise 7 — Real path:** Create a temp directory and file `docs/notes.txt`; compare `toAbsolutePath`, `normalize`, and `toRealPath`. After deleting the file, which methods can still produce an absolute path and which can throw `IOException`?
 
-**Bài 8 — IDE vs JAR:** Một file nằm ở `src/main/resources/config.json` và code đang đọc bằng `Paths.get(...)`. Khi package JAR, có điều gì có thể sai? Khi nào dùng `getResourceAsStream` thay vì filesystem path?
+**Exercise 8 — IDE vs JAR:** A file sits at `src/main/resources/config.json` and code reads it via `Paths.get(...)`. When packaged as a JAR, what can go wrong? When should `getResourceAsStream` be used instead of a filesystem path?
 
-**Bài 9 — URI:** Dùng `file.toUri()` và `Paths.get(URI)` để round-trip trên một tệp tạm. Vì sao tự ghép chuỗi `"file://" + path` không phải cách tổng quát?
+**Exercise 9 — URI:** Use `file.toUri()` and `Paths.get(URI)` to round-trip a temp file. Why is manually concatenating `"file://" + path` not a general solution?
 
-**Bài 10 — Path traversal:** Một downloader ghép `base.resolve(userInput)`. Kiểm tra ba input: `images/pic.png`, `../secret.txt` và một absolute path. Đề xuất các bước lexical validation và phần cần giải quyết bằng filesystem access control.
+**Exercise 10 — Path traversal:** A downloader joins `base.resolve(userInput)`. Test three inputs: `images/pic.png`, `../secret.txt`, and an absolute path. Propose lexical validation steps and what must be solved by file system access controls.
 
-**Bài 11 — Prefix trap:** Tại sao so chuỗi `"/var/app-evil".startsWith("/var/app")` nguy hiểm? `Path.startsWith` cải thiện điều gì? Nó còn thiếu gì khi tồn tại symlink?
+**Exercise 11 — Prefix trap:** Why is string comparison `"/var/app-evil".startsWith("/var/app")` dangerous? What does `Path.startsWith` improve? What does it still miss when symlinks exist?
 
-**Bài 12 — Test portability:** Chuyển một test phụ thuộc `C:\Users\...` thành test dùng `Files.createTempDirectory` và biến `base` tường minh.
+**Exercise 12 — Test portability:** Refactor a test depending on `C:\Users\...` into one using `Files.createTempDirectory` and an explicit `base` variable.
 
-**Bài 13 — Symlink:** Hãy giải thích vì sao `normalize` có thể không biểu diễn chính xác kết quả của một đường dẫn có thành phần symbolic link. Khi nào `toRealPath` có ích và tại sao vẫn phải chú ý race?
+**Exercise 13 — Symlink:** Explain why `normalize` may not accurately represent the result of a path with a symbolic link component. When is `toRealPath` useful, and why must you still watch for races?
 
-**Bài 14 — Contract:** Thiết kế một API `load(Path base, Path relativeName)` có precondition rõ. Nó có nhận absolute `relativeName` không? Nó xử lý missing file, permission, symlink, size limit ra sao?
+**Exercise 14 — Contract:** Design a `load(Path base, Path relativeName)` API with clear preconditions. Does it accept an absolute `relativeName`? How does it handle missing files, permissions, symlinks, and size limits?
 
-## 19. Checklist khi áp dụng vào dự án
+## 19. Project Application Checklist
 
-- [ ] Biết path đang là relative hay absolute và đang thuộc filesystem provider nào.
-- [ ] Không nhầm working directory với source/project/JAR directory.
-- [ ] Đã xác định base rõ ràng ở biên ứng dụng; log/debug CWD chỉ khi cần.
-- [ ] Dùng `Paths.get(parts...)` hoặc `Path.resolve` thay vì tự nối dấu phân cách.
-- [ ] Phân biệt `resolve` (ghép), `resolveSibling` (cùng parent), `relativize` (tính đường đi) và `normalize` (rút gọn lexical).
-- [ ] Không gọi `relativize` giữa path không tương thích kiểu/root.
-- [ ] Không coi `toAbsolutePath` là tồn tại hoặc xác minh vật lý.
-- [ ] Dùng `toRealPath` khi cần thông tin của file hiện hữu, và xử lý `IOException`.
-- [ ] Không dùng `normalize`/`startsWith` như giải pháp duy nhất chống path traversal.
-- [ ] Nhận absolute input và `..` như tình huống cần xác định contract rõ.
-- [ ] Không trộn classpath resource với filesystem path.
-- [ ] Không giả định separator, drive hoặc case sensitivity giống nhau trên mọi máy.
-- [ ] Không hardcode absolute path cá nhân vào mã nguồn.
-- [ ] Có test tệp tạm và không phụ thuộc cấu hình IDE.
-- [ ] Nếu dữ liệu đến từ người dùng, có kiểm tra filesystem-level security, quyền và các rủi ro symlink/TOCTOU thích hợp.
-- [ ] Có phân biệt API Java 7 NIO.2 (`Paths.get`, `Path`) và các tiện ích bổ sung sau đó (`Path.of` từ Java 11, `Files.writeString` từ Java 11).
+- [ ] Know whether a path is relative or absolute and which file system provider it belongs to.
+- [ ] Do not confuse the working directory with the source/project/JAR directory.
+- [ ] Establish an explicit base at the application boundary; log/debug CWD only when needed.
+- [ ] Use `Paths.get(parts...)` or `Path.resolve` instead of manually concatenating separators.
+- [ ] Distinguish `resolve` (join), `resolveSibling` (same parent), `relativize` (compute route), and `normalize` (lexical cleanup).
+- [ ] Do not call `relativize` between paths with incompatible kinds/roots.
+- [ ] Do not treat `toAbsolutePath` as existence or physical verification.
+- [ ] Use `toRealPath` when information about an existing file is needed, and handle `IOException`.
+- [ ] Do not use `normalize`/`startsWith` as the sole defense against path traversal.
+- [ ] Treat absolute input and `..` as cases needing an explicit contract.
+- [ ] Do not mix up classpath resources with file system paths.
+- [ ] Do not assume separators, drives, or case sensitivity are identical across machines.
+- [ ] Do not hardcode personal absolute paths in source code.
+- [ ] Have temporary-file tests that do not depend on IDE configuration.
+- [ ] If data comes from users, enforce appropriate filesystem-level security, permissions, and symlink/TOCTOU mitigations.
+- [ ] Distinguish Java 7 NIO.2 APIs (`Paths.get`, `Path`) from utilities added later (`Path.of` in Java 11, `Files.writeString` in Java 11).
 
-## Tài liệu chính thức còn hiệu lực
+## Official Documentation Still Applicable
 
-- [Java SE 17 — `java.nio.file.Path` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `isAbsolute`, `getRoot`, `resolve`, `relativize`, `normalize`, `toAbsolutePath`, `toRealPath` và ngữ nghĩa file-system provider.
-- [Java SE 17 — `java.nio.file.Paths` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): `Paths.get(String, String...)` và `Paths.get(URI)`.
-- [Java SE 17 — `java.nio.file.Files` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `exists`, `notExists`, `createDirectories`, `createTempDirectory`, `writeString`, `readAllBytes`, `isSameFile` và các thao tác I/O.
-- [Java SE 17 — `java.nio.file.FileSystems` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): default filesystem và provider.
-- [Java SE 17 — `java.nio.file.LinkOption` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` khi thao tác với link.
-- [Java SE 17 — `java.nio.file.SecureDirectoryStream` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác directory-relative trong những provider hỗ trợ nhằm giảm một số race.
-- [Java SE 17 — `java.lang.Class` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): `getResourceAsStream` và việc tìm resource trên classpath.
+- [Java SE 17 — `java.nio.file.Path` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `isAbsolute`, `getRoot`, `resolve`, `relativize`, `normalize`, `toAbsolutePath`, `toRealPath`, and file-system provider semantics.
+- [Java SE 17 — `java.nio.file.Paths` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): `Paths.get(String, String...)` and `Paths.get(URI)`.
+- [Java SE 17 — `java.nio.file.Files` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `exists`, `notExists`, `createDirectories`, `createTempDirectory`, `writeString`, `readAllBytes`, `isSameFile`, and I/O operations.
+- [Java SE 17 — `java.nio.file.FileSystems` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): default file system and providers.
+- [Java SE 17 — `java.nio.file.LinkOption` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` when operating on links.
+- [Java SE 17 — `java.nio.file.SecureDirectoryStream` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-relative operations on supporting providers to reduce certain race conditions.
+- [Java SE 17 — `java.lang.Class` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): `getResourceAsStream` and locating resources on the classpath.
 
-**Kết luận:** Một `Path` không tự biết “thư mục dự án”. **Relative path** cần base (thường là working directory), còn **absolute path** có root theo filesystem. `resolve` và `normalize` xử lý **cấu trúc đường dẫn**, `toAbsolutePath` chuyển sang dạng absolute, còn `toRealPath` truy cập mục thật trên filesystem. Chọn base rõ ràng, kiểm thử trên thư mục tạm, phân biệt resource đóng gói với file ngoài và không dùng các phép biến đổi từ vựng làm bảo đảm bảo mật khi xử lý đường dẫn chưa tin cậy.
+**Conclusion:** A `Path` does not inherently know the "project directory". A **relative path** needs a base (typically the working directory), while an **absolute path** has a root per the file system. `resolve` and `normalize` manipulate **path structure**, `toAbsolutePath` converts to absolute form, and `toRealPath` accesses the actual entry on the file system. Choose an explicit base, test in temporary directories, separate packaged resources from external files, and never use lexical transformations as a security guarantee when handling untrusted paths.

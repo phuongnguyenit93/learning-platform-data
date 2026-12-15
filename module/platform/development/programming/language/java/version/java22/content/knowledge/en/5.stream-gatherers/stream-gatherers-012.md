@@ -1,47 +1,47 @@
-# Chuyển ví dụ preview Java 22 sang API Gatherers chính thức trên JDK mới
+# Migrating Java 22 Preview Examples to the Official Gatherers API on Newer JDKs
 
-Stream Gatherers mở rộng Stream API bằng các intermediate operation do lập trình viên định nghĩa. Một Gatherer có thể giữ trạng thái giữa các phần tử, gom nhiều phần tử thành một kết quả, phát ra nhiều kết quả cho mỗi đầu vào, dừng xử lý sớm hoặc phối hợp xử lý song song. Đây là công cụ phù hợp khi `map`, `filter`, `flatMap` và các phép toán Stream có sẵn không diễn đạt được một bước xử lý trạng thái cần thiết.
+Stream Gatherers extends the Stream API with developer-defined intermediate operations. A Gatherer can hold state across elements, aggregate multiple elements into one result, emit multiple outputs per input, stop processing early, or coordinate parallel execution. It is the right tool when `map`, `filter`, `flatMap`, and built-in Stream operations cannot express a required stateful processing step.
 
-Tính năng này xuất hiện dưới dạng preview trong JDK 22 qua JEP 461, được preview lần thứ hai trong JDK 23 qua JEP 473 và trở thành API chính thức trong JDK 24 qua JEP 485. Từ JDK 24 trở lên, `Gatherer`, `Gatherers` và `Stream.gather` là API chuẩn; mã chỉ sử dụng Gatherers không cần bật preview. Các ví dụ trong bài dùng API ổn định có từ JDK 24 và vẫn áp dụng trên JDK mới hơn.
+This feature appeared as a preview in JDK 22 via JEP 461, received a second preview in JDK 23 via JEP 473, and became an official API in JDK 24 via JEP 485. Starting in JDK 24, `Gatherer`, `Gatherers`, and `Stream.gather` are standard APIs; code using only Gatherers does not require enabling preview features. The examples in this lesson use the stable API introduced in JDK 24 and remain applicable on newer JDKs.
 
-## 1. Xác định phần cần chuyển khi nâng cấp
+## 1. Identifying What Needs to Be Migrated When Upgrading
 
-| Phiên bản | Trạng thái Stream Gatherers | Điều cần lưu ý |
+| Version | Stream Gatherers Status | Notes |
 | --- | --- | --- |
-| JDK 22 — JEP 461 | Preview lần đầu | Khi biên dịch và chạy mã dùng Gatherers phải bật preview của JDK 22. |
-| JDK 23 — JEP 473 | Preview lần thứ hai | API được giữ nguyên so với preview JDK 22. |
-| JDK 24 — JEP 485 | Chính thức | Có thể dùng API mà không bật preview. |
-| JDK 25 trở lên | API chuẩn | Dùng trực tiếp trong ứng dụng và thư viện Java hiện đại. |
+| JDK 22 — JEP 461 | First preview | Compiling and running code using Gatherers requires enabling JDK 22 preview features. |
+| JDK 23 — JEP 473 | Second preview | The API remained unchanged from the JDK 22 preview. |
+| JDK 24 — JEP 485 | Official | The API can be used without enabling preview features. |
+| JDK 25 and later | Standard API | Used directly in modern Java applications and libraries. |
 
-Với mã nguồn chỉ sử dụng Stream Gatherers, thay đổi quan trọng nhất khi chuyển sang JDK 24+ là cấu hình biên dịch và chạy. Những kiểu API chính như `Gatherer`, `Gatherers`, `Gatherer.Integrator` và `Stream.gather` vẫn là mô hình lập trình cần dùng. Tuy nhiên, hãy biên dịch lại từ mã nguồn trên JDK mới; class file được tạo cho preview của một phiên bản JDK không phải artifact có thể mang sang phiên bản khác để chạy như class file thông thường.
+For source code that only uses Stream Gatherers, the most important change when moving to JDK 24+ is the compilation and runtime configuration. Key API types such as `Gatherer`, `Gatherers`, `Gatherer.Integrator`, and `Stream.gather` remain the programming model to use. However, recompile from source on the newer JDK; class files generated for one JDK version's preview are not portable artifacts that can be carried to another version and run like normal class files.
 
-Ví dụ cấu hình cho mã preview JDK 22:
+Example configuration for JDK 22 preview code:
 
 ```bash
-# Biên dịch mã preview của JDK 22
+# Compile JDK 22 preview code
 javac --release 22 --enable-preview StreamExample.java
 
-# Chạy trên JDK 22 với preview được bật
+# Run on JDK 22 with preview enabled
 java --enable-preview StreamExample
 ```
 
-Sau khi chuyển sang API chính thức trên JDK 24 trở lên:
+After switching to the official API on JDK 24 or later:
 
 ```bash
-# Biên dịch bằng JDK 24 trở lên, không cần --enable-preview
+# Compile with JDK 24 or later, no --enable-preview needed
 javac --release 24 StreamExample.java
 
-# Chạy như ứng dụng Java thông thường
+# Run as a normal Java application
 java StreamExample
 ```
 
-Nếu dự án còn dùng tính năng preview khác, chỉ có thể bỏ `--enable-preview` sau khi các tính năng đó cũng đã được chuyển sang API chính thức hoặc được loại bỏ. Khi nâng cấp thư viện, hãy kiểm tra cả cấu hình compiler, test runner, plugin build, IDE và JVM ở môi trường triển khai.
+If a project still uses other preview features, `--enable-preview` can only be removed once those features have also moved to official APIs or been removed. When upgrading libraries, check compiler settings, test runners, build plugins, IDEs, and the deployment JVM.
 
-## 2. Giữ cách gọi Stream.gather và dùng Gatherers chuẩn
+## 2. Keeping Stream.gather Calls and Using Standard Gatherers
 
-Gatherer là intermediate operation: nó nhận phần tử từ upstream, có thể giữ trạng thái và gửi kết quả xuống downstream. `Stream.gather(gatherer)` tạo ra một stream mới, vì vậy có thể nối Gatherer với các thao tác Stream khác và kết thúc bằng terminal operation như `toList()`.
+A Gatherer is an intermediate operation: it receives elements from upstream, can hold state, and sends results downstream. `Stream.gather(gatherer)` produces a new stream, so you can chain a Gatherer with other Stream operations and conclude with a terminal operation such as `toList()`.
 
-Ví dụ gom phần tử thành các cửa sổ cố định:
+Example grouping elements into fixed windows:
 
 ```java
 import java.util.List;
@@ -60,9 +60,9 @@ public class FixedWindowExample {
 }
 ```
 
-`windowFixed(3)` chia phần tử theo encounter order thành từng nhóm ba phần tử. Nhóm cuối có thể ít hơn ba phần tử. Các danh sách cửa sổ được trả về là unmodifiable; nếu cần thay đổi nội dung, hãy tạo bản sao như `new ArrayList<>(window)`.
+`windowFixed(3)` splits elements in encounter order into groups of three. The final group may have fewer than three elements. Returned window lists are unmodifiable; if you need to alter the contents, create a copy such as `new ArrayList<>(window)`.
 
-Nếu mỗi cửa sổ kế tiếp phải dịch đi một phần tử, dùng `windowSliding`:
+If each subsequent window must advance by one element, use `windowSliding`:
 
 ```java
 List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5)
@@ -72,21 +72,21 @@ List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5)
 // [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
 ```
 
-Với stream ngắn hơn kích thước cửa sổ, `windowSliding` tạo một cửa sổ chứa toàn bộ phần tử hiện có. Cả `windowFixed` và `windowSliding` yêu cầu `windowSize` lớn hơn hoặc bằng 1.
+For a stream shorter than the window size, `windowSliding` produces one window containing all available elements. Both `windowFixed` and `windowSliding` require `windowSize` to be greater than or equal to 1.
 
-## 3. Chọn đúng Gatherer dựng sẵn
+## 3. Choosing the Right Built-In Gatherer
 
-JDK cung cấp lớp tiện ích `Gatherers` với các phép biến đổi phổ biến. Nên ưu tiên các implementation dựng sẵn khi ngữ nghĩa của chúng đã đáp ứng yêu cầu:
+The JDK provides the `Gatherers` utility class with common transformations. Prefer built-in implementations whenever their semantics already satisfy your requirements:
 
-| API | Hành vi | Trường hợp sử dụng |
+| API | Behavior | Use Case |
 | --- | --- | --- |
-| `Gatherers.windowFixed(size)` | Chia stream thành các cửa sổ liên tiếp, không chồng lấp. | Xử lý dữ liệu theo lô cố định. |
-| `Gatherers.windowSliding(size)` | Tạo cửa sổ trượt, mỗi cửa sổ kế tiếp bỏ phần tử cũ nhất và nhận phần tử mới. | Tính toán trên các khoảng dữ liệu liên tiếp. |
-| `Gatherers.scan(initial, scanner)` | Phát ra từng giá trị tích lũy sau mỗi đầu vào. | Tổng lũy kế, trạng thái tích lũy, prefix transformation. |
-| `Gatherers.fold(initial, folder)` | Tích lũy theo thứ tự và phát ra kết quả cuối cùng. | Một phép biến đổi reduction-like phụ thuộc thứ tự. |
-| `Gatherers.mapConcurrent(maxConcurrency, mapper)` | Áp dụng mapper đồng thời bằng virtual threads, giữ encounter order của kết quả. | Các thao tác độc lập có thời gian chờ, chẳng hạn gọi dịch vụ I/O. |
+| `Gatherers.windowFixed(size)` | Splits the stream into consecutive, non-overlapping windows. | Fixed-size batch data processing. |
+| `Gatherers.windowSliding(size)` | Creates sliding windows; each next window drops the oldest element and adds a new element. | Calculations over consecutive data intervals. |
+| `Gatherers.scan(initial, scanner)` | Emits each cumulative value after every input. | Running totals, cumulative state, prefix transformations. |
+| `Gatherers.fold(initial, folder)` | Accumulates in order and emits the final result. | An order-dependent reduction-like transformation. |
+| `Gatherers.mapConcurrent(maxConcurrency, mapper)` | Applies the mapper concurrently using virtual threads, preserving result encounter order. | Independent operations with wait time, such as I/O service calls. |
 
-### Scan: phát ra kết quả tích lũy sau từng phần tử
+### Scan: Emitting Cumulative Results After Each Element
 
 ```java
 import java.util.List;
@@ -104,9 +104,9 @@ public class RunningTotalExample {
 }
 ```
 
-`scan` khác `reduce`: nó phát ra từng trạng thái tích lũy, thay vì chỉ trả về một kết quả terminal. Supplier tạo giá trị ban đầu cho mỗi lần thực thi Gatherer; không dùng một mutable accumulator dùng chung giữa nhiều pipeline.
+`scan` differs from `reduce`: it emits each accumulated state rather than returning only one terminal result. The supplier creates the initial value for each Gatherer execution; do not use a single mutable accumulator shared across multiple pipelines.
 
-### Fold: chỉ cần kết quả tích lũy cuối
+### Fold: When Only the Final Accumulated Result Is Needed
 
 ```java
 import java.util.Optional;
@@ -126,9 +126,9 @@ public class FoldExample {
 }
 ```
 
-`fold` phù hợp với phép tích lũy có thứ tự và không có combiner thích hợp. Nếu chỉ cần gom kết quả terminal theo quy tắc reduction thông thường, hãy cân nhắc `reduce` hoặc `collect`; không nên dùng Gatherer chỉ để thay thế một terminal operation đơn giản.
+`fold` fits ordered accumulations that lack a suitable combiner. If you only need to collect terminal results using standard reduction rules, consider `reduce` or `collect`; do not use a Gatherer solely to replace a simple terminal operation.
 
-### MapConcurrent: giới hạn số tác vụ đồng thời
+### MapConcurrent: Limiting Concurrent Tasks
 
 ```java
 import java.util.List;
@@ -147,7 +147,7 @@ public class ConcurrentMappingExample {
     }
 
     private static Customer loadCustomer(String id) {
-        // Thay bằng thao tác I/O độc lập, ví dụ gọi dịch vụ khách hàng.
+        // Replace with an independent I/O operation, e.g., calling a customer service.
         return new Customer(id);
     }
 
@@ -155,30 +155,30 @@ public class ConcurrentMappingExample {
 }
 ```
 
-`mapConcurrent` chạy mapper bằng virtual threads với giới hạn đồng thời do `maxConcurrency` quy định và giữ thứ tự kết quả theo encounter order. Giá trị này phải lớn hơn hoặc bằng 1. API cố gắng hủy các tác vụ đang chạy khi downstream không còn cần kết quả, nhưng việc hủy là best-effort. Vì vậy, mapper vẫn nên có timeout và xử lý hủy phù hợp với dịch vụ được gọi. Đây là công cụ hữu ích cho công việc có thời gian chờ; không nên mặc định dùng nó cho mọi phép tính CPU-bound.
+`mapConcurrent` runs the mapper using virtual threads within the concurrency cap set by `maxConcurrency` and preserves result ordering according to encounter order. This value must be greater than or equal to 1. The API attempts to cancel running tasks when downstream no longer needs results, but cancellation is best-effort. Therefore, the mapper should still have timeouts and cancellation handling suitable for the called service. This is a useful tool for I/O-waiting work; do not use it by default for all CPU-bound computations.
 
-## 4. Chuyển Gatherer tự định nghĩa sang API ổn định
+## 4. Migrating Custom Gatherers to the Stable API
 
-Một Gatherer có ba kiểu tham số:
+A Gatherer has three type parameters:
 
-- `T`: kiểu phần tử đầu vào.
-- `A`: kiểu trạng thái trung gian, có thể mutable.
-- `R`: kiểu phần tử được phát ra downstream.
+- `T`: input element type.
+- `A`: intermediate state type, which may be mutable.
+- `R`: output element type emitted downstream.
 
-Một Gatherer có thể được mô tả bằng bốn hàm:
+A Gatherer can be described by four functions:
 
-| Hàm | Vai trò |
+| Function | Role |
 | --- | --- |
-| `initializer()` | Tạo trạng thái mới cho một lần xử lý hoặc một partition. |
-| `integrator()` | Nhận trạng thái, phần tử đầu vào và `Downstream`; cập nhật state và có thể phát kết quả. |
-| `combiner()` | Gộp hai trạng thái khi Gatherer hỗ trợ thực thi song song. |
-| `finisher()` | Thực hiện hành động cuối khi upstream đã hết phần tử, ví dụ phát phần tử còn đệm. |
+| `initializer()` | Creates a new state for an execution or a partition. |
+| `integrator()` | Receives state, input element, and `Downstream`; updates state and may emit results. |
+| `combiner()` | Merges two states when the Gatherer supports parallel execution. |
+| `finisher()` | Performs final actions once upstream is exhausted, such as emitting buffered elements. |
 
-Nếu Gatherer có trạng thái phụ thuộc thứ tự và không có cách gộp hai trạng thái chính xác, hãy dùng `Gatherer.ofSequential`. Nếu muốn Gatherer có thể được thực thi song song, hãy cung cấp combiner hợp lệ bằng `Gatherer.of`; mỗi partition phải có state riêng và combiner phải bảo toàn ngữ nghĩa kết quả theo encounter order.
+If the Gatherer has order-dependent state and no way to merge two states accurately, use `Gatherer.ofSequential`. If you want the Gatherer to be able to execute in parallel, supply a valid combiner with `Gatherer.of`; each partition must have its own state, and the combiner must preserve result semantics according to encounter order.
 
-### Ví dụ: loại bỏ phần tử trùng liên tiếp
+### Example: Removing Consecutive Duplicate Elements
 
-Stream `distinct()` loại bỏ mọi phần tử trùng nhau trong toàn bộ stream. Một yêu cầu khác là chỉ loại bỏ các phần tử bằng phần tử ngay trước đó; ví dụ `A, A, B, A, A` trở thành `A, B, A`. Đây là phép biến đổi có trạng thái và phụ thuộc encounter order:
+Stream `distinct()` removes all duplicate elements across the entire stream. A different requirement is removing only elements equal to the immediately preceding element; for example, `A, A, B, A, A` becomes `A, B, A`. This is a stateful transformation that depends on encounter order:
 
 ```java
 import java.util.List;
@@ -217,23 +217,23 @@ public class ConsecutiveDistinctExample {
 }
 ```
 
-`State` giữ phần tử gần nhất. Integrator chỉ đẩy phần tử xuống downstream khi nó khác phần tử trước. `ofGreedy` diễn đạt rằng integrator không tự quyết định dừng đọc đầu vào; nó chỉ truyền tiếp tín hiệu dừng khi `downstream.push` trả về `false`. `ofSequential` phù hợp vì state phụ thuộc thứ tự và ví dụ không cung cấp combiner.
+`State` holds the most recent element. The integrator pushes an element downstream only when it differs from the previous element. `ofGreedy` expresses that the integrator does not decide to stop reading input on its own; it only propagates the stop signal when `downstream.push` returns `false`. `ofSequential` is appropriate because the state depends on order and the example supplies no combiner.
 
-### Khi nào dùng of, ofSequential và ofGreedy?
+### When to Use of, ofSequential, and ofGreedy?
 
-- `Gatherer.of(initializer, integrator, combiner, finisher)`: dùng khi có state và đã định nghĩa được cách gộp hai state độc lập để hỗ trợ parallel stream.
-- `Gatherer.of(integrator)` hoặc overload có finisher: dùng cho Gatherer không có state riêng và có thể thực thi song song.
-- `Gatherer.ofSequential(...)`: dùng khi state phụ thuộc encounter order hoặc không có combiner đúng.
-- `Gatherer.Integrator.of(...)`: dùng khi integrator có thể tự kết thúc xử lý đầu vào bằng cách trả về `false`.
-- `Gatherer.Integrator.ofGreedy(...)`: dùng khi integrator sẽ tiếp tục tiêu thụ đầu vào cho đến hết, trừ khi downstream từ chối nhận thêm phần tử.
+- `Gatherer.of(initializer, integrator, combiner, finisher)`: use when stateful and you have defined how to merge two independent states to support parallel streams.
+- `Gatherer.of(integrator)` or overloads with a finisher: use for Gatherers without dedicated state that can execute in parallel.
+- `Gatherer.ofSequential(...)`: use when state depends on encounter order or lacks a valid combiner.
+- `Gatherer.Integrator.of(...)`: use when the integrator may terminate input processing itself by returning `false`.
+- `Gatherer.Integrator.ofGreedy(...)`: use when the integrator keeps consuming input until exhausted unless downstream rejects further elements.
 
-`Downstream.push(value)` trả về `true` nếu downstream sẵn sàng nhận thêm dữ liệu và `false` nếu pipeline không cần thêm kết quả. Với integrator không greedy, trả về `false` cũng là cách short-circuit upstream. Không bỏ qua giá trị trả về này khi logic của Gatherer cần dừng sớm.
+`Downstream.push(value)` returns `true` if downstream is ready for more data and `false` if the pipeline needs no more results. For non-greedy integrators, returning `false` also short-circuits upstream. Do not ignore this return value when the Gatherer's logic needs early termination.
 
-Không giữ tham chiếu tới state hoặc `Downstream` lâu hơn thời gian gọi hàm mà API truyền chúng vào. Đặc biệt, không đưa state mutable dùng nội bộ của một Gatherer ra ngoài hoặc chia sẻ nó giữa các thread.
+Do not retain references to state or `Downstream` beyond the duration of the method invocation in which the API passes them. Specifically, never expose internal mutable state of a Gatherer externally or share it across threads.
 
-## 5. Kết hợp nhiều Gatherer bằng andThen
+## 5. Composing Multiple Gatherers with andThen
 
-`andThen` nối output của Gatherer trước vào input của Gatherer sau. Điều này cho phép đóng gói một chuỗi intermediate operation thành một Gatherer có thể tái sử dụng:
+`andThen` connects the output of the preceding Gatherer to the input of the following Gatherer. This enables packaging a chain of intermediate operations into a single reusable Gatherer:
 
 ```java
 import java.util.stream.Gatherer;
@@ -258,42 +258,42 @@ public class GathererCompositionExample {
 }
 ```
 
-Ở ví dụ này, Gatherer đầu tiên tạo các cửa sổ cố định; Gatherer thứ hai chuyển mỗi cửa sổ thành kích thước của nó. `andThen` giữ cả hai bước trong cùng một intermediate operation. Với pipeline thông thường, cũng có thể viết hai lời gọi `gather` liên tiếp; dùng `andThen` hữu ích khi muốn đặt tên, tái sử dụng hoặc đóng gói logic thành một Gatherer.
+In this example, the first Gatherer creates fixed windows; the second Gatherer maps each window to its size. `andThen` keeps both steps inside a single intermediate operation. For ordinary pipelines, you can also write two consecutive `gather` calls; `andThen` is useful when you want to name, reuse, or encapsulate logic into one Gatherer.
 
-## 6. Quyết định có nên tự viết Gatherer hay không
+## 6. Deciding Whether to Write a Custom Gatherer
 
-Gatherer là extension point mạnh, nhưng không phải lựa chọn mặc định cho mọi phép biến đổi. Hãy cân nhắc theo nhu cầu:
+A Gatherer is a powerful extension point, but not the default choice for every transformation. Decide based on your needs:
 
-| Nhu cầu | API nên cân nhắc |
+| Requirement | API to Consider |
 | --- | --- |
-| Biến đổi từng phần tử độc lập | `map` |
-| Giữ hoặc loại phần tử theo điều kiện | `filter` |
-| Một đầu vào tạo ra nhiều phần tử | `flatMap` hoặc `mapMulti` |
-| Gom kết quả thành một collection hoặc giá trị cuối | `collect`, `reduce` |
-| Cần gom cửa sổ, scan, fold hoặc map đồng thời | `Gatherers` |
-| Cần intermediate operation có state, buffer, phát nhiều kết quả hoặc short-circuit tùy biến | Tự định nghĩa `Gatherer` |
+| Transform each element independently | `map` |
+| Keep or drop elements by condition | `filter` |
+| One input produces multiple elements | `flatMap` or `mapMulti` |
+| Collect results into a collection or final value | `collect`, `reduce` |
+| Need windowing, scan, fold, or concurrent mapping | `Gatherers` |
+| Need a custom intermediate operation with state, buffering, multi-emission, or custom short-circuiting | Define a custom `Gatherer` |
 
-Khi chạy parallel stream, chỉ cung cấp combiner nếu có thể gộp state từ hai partition mà vẫn giữ đúng ngữ nghĩa. Một combiner sai có thể cho kết quả khác với stream tuần tự. Nếu không có phép gộp đúng, chọn `ofSequential` hoặc chạy pipeline tuần tự; không thêm combiner giả chỉ để cố tận dụng parallel stream.
+When running parallel streams, provide a combiner only if you can merge states from two partitions while preserving semantics. An incorrect combiner can yield results different from a sequential stream. Without a valid merge operation, choose `ofSequential` or run the pipeline sequentially; do not add a fake combiner merely to try exploiting parallel streams.
 
-Với cửa sổ lớn, cần cân nhắc bộ nhớ vì implementation có thể cấp phát vùng lưu cửa sổ theo cách eager và liền kề. Với `mapConcurrent`, cần giới hạn số tác vụ đồng thời, đặt timeout và hiểu rằng việc hủy tác vụ đang chạy chỉ là best-effort. Những quyết định này quan trọng hơn việc chỉ thay tên API preview.
+For large windows, consider memory because implementations may allocate window storage eagerly and contiguously. For `mapConcurrent`, cap concurrency, set timeouts, and understand that canceling running tasks is best-effort. These design decisions matter more than merely renaming preview APIs.
 
-## 7. Quy trình migration thực tế
+## 7. Practical Migration Workflow
 
-1. **Xác định phiên bản đích.** Chọn JDK 24 trở lên nếu cần dùng Gatherers chính thức.
-2. **Tìm mã phụ thuộc preview.** Tìm các chỗ dùng `Gatherer`, `Gatherers`, `Stream.gather` và cấu hình `--enable-preview`.
-3. **Đối chiếu chữ ký API.** Kiểm tra method handle, generic type, integrator, combiner và finisher của Gatherer tự định nghĩa.
-4. **Chuyển sang API chính thức.** Giữ logic phù hợp, dùng các built-in Gatherers khi có sẵn và bỏ phụ thuộc preview.
-5. **Cập nhật build và runtime.** Dùng JDK mới, đặt release tương ứng và bỏ preview flags nếu dự án không còn tính năng preview nào khác.
-6. **Biên dịch lại và xác minh kết quả.** Không tái sử dụng class file được biên dịch cho preview JDK 22; kiểm tra cả pipeline tuần tự, song song, stream rỗng và các trường hợp short-circuit.
+1. **Identify the target version.** Choose JDK 24 or later to use official Gatherers.
+2. **Locate preview-dependent code.** Find usages of `Gatherer`, `Gatherers`, `Stream.gather`, and `--enable-preview` configurations.
+3. **Verify API signatures.** Check method handles, generic types, integrators, combiners, and finishers of custom Gatherers.
+4. **Switch to the official API.** Keep suitable logic, adopt built-in `Gatherers` where available, and remove preview dependencies.
+5. **Update build and runtime.** Use the newer JDK, set the corresponding release target, and remove preview flags if the project has no other preview features.
+6. **Recompile and verify results.** Do not reuse class files compiled for the JDK 22 preview; test sequential pipelines, parallel pipelines, empty streams, and short-circuiting cases.
 
-Stream Gatherers đã trở thành API chuẩn từ JDK 24. Khi chuyển dự án từ JDK 22, trọng tâm là biên dịch lại với JDK mới, bỏ yêu cầu preview và rà soát ngữ nghĩa của các Gatherer tự định nghĩa, đặc biệt là state, short-circuit và combiner. Các ứng dụng mới nên dùng API chính thức thay vì cấu hình preview của JDK 22.
+Stream Gatherers became a standard API in JDK 24. When migrating a project from JDK 22, the focus is recompiling with the newer JDK, removing preview requirements, and reviewing custom Gatherer semantics—especially state, short-circuiting, and combiners. New applications should use the official API instead of JDK 22 preview settings.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — lần preview đầu tiên trong JDK 22.
-- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — lần preview thứ hai trong JDK 23.
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — hoàn thiện API trong JDK 24.
-- [Gatherer, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html) — factory methods, state, integrator, combiner, finisher và composition.
-- [Gatherers, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherers.html) — các Gatherer dựng sẵn.
+- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — first preview in JDK 22.
+- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — second preview in JDK 23.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — API finalization in JDK 24.
+- [Gatherer, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html) — factory methods, state, integrator, combiner, finisher, and composition.
+- [Gatherers, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherers.html) — built-in Gatherers.
 - [Stream, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html) — `Stream.gather(Gatherer)`.
-- [Stream Gatherers, Java SE 22 Core Libraries Guide](https://docs.oracle.com/en/java/javase/22/core/stream-gatherers.html) — tài liệu lịch sử cho API preview JDK 22.
+- [Stream Gatherers, Java SE 22 Core Libraries Guide](https://docs.oracle.com/en/java/javase/22/core/stream-gatherers.html) — historical documentation for the JDK 22 preview API.

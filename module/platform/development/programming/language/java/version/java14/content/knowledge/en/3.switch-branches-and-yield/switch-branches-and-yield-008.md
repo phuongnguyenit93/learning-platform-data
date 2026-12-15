@@ -1,30 +1,30 @@
-# Phân biệt `yield`, `break` và `return` trong `switch` (Java 14+)
+# Distinguishing `yield`, `break`, and `return` in `switch` (Java 14+)
 
-## 1. Vấn đề cần hiểu
+## 1. The Problem to Understand
 
-Từ Java 14, `switch` có thể là **statement** (câu lệnh để điều khiển luồng) hoặc **expression** (biểu thức tạo ra một giá trị). Ba từ khóa `yield`, `break` và `return` đều có thể làm luồng thực thi chuyển sang vị trí khác, nhưng **đích chuyển và mục đích của chúng hoàn toàn khác nhau**:
+Starting in Java 14, `switch` can be a **statement** (for control flow) or an **expression** (producing a value). The three keywords `yield`, `break`, and `return` can all transfer execution elsewhere, but **their targets and purposes are completely different**:
 
-- **`yield value;`**: cung cấp giá trị cho **`switch` expression gần nhất** chứa nó; quá trình tính `switch` expression kết thúc với giá trị đó. Sau đó phương thức vẫn có thể thực thi những câu lệnh tiếp theo.
-- **`break;`**: kết thúc **`switch` statement hoặc vòng lặp** phù hợp ở bên trong phạm vi hiện tại; **không** cung cấp giá trị cho `switch` expression.
-- **`return value;` / `return;`**: kết thúc việc thực thi **phương thức hoặc lambda** chứa nó và trả quyền điều khiển cho bên gọi; `return value;` trả kết quả của phương thức/lambda phù hợp, không phải của một `switch` expression.
+- **`yield value;`**: supplies a value to the **innermost enclosing `switch` expression**; evaluation of that `switch` expression finishes with that value. Afterward, the enclosing method can continue running subsequent statements.
+- **`break;`**: exits the enclosing **`switch` statement or loop** applicable in the current scope; it does **not** supply a value to a `switch` expression.
+- **`return value;` / `return;`**: terminates execution of the enclosing **method or lambda** and returns control to the caller; `return value;` returns the result of the corresponding method/lambda, not of a `switch` expression.
 
-Quan trọng: **không thể dùng `break` hoặc `return` để nhảy ra khỏi `switch` expression**. Dùng `yield` khi khối nhánh cần tính toán rồi trả về giá trị cho biểu thức `switch`. Sự phân biệt này vẫn áp dụng theo Java Language Specification hiện hành.
+Important: **you cannot use `break` or `return` to jump out of a `switch` expression**. Use `yield` when a branch block must compute and return a value for the `switch` expression. This distinction still applies under the current Java Language Specification.
 
-| Từ khóa | Đích điều khiển | Có cung cấp giá trị? | Dùng điển hình |
+| Keyword | Control target | Supplies a value? | Typical usage |
 | --- | --- | --- | --- |
-| `yield expr;` | `switch` **expression** gần nhất | Có, giá trị của `expr` trở thành giá trị biểu thức `switch` | Nhánh `case -> { ... }` có nhiều lệnh; `case: ... yield ...;` trong `switch` expression |
-| `break;` | `switch` **statement** hoặc vòng lặp `for`/`while`/`do` gần nhất có thể làm đích | Không | Chặn rơi xuyên nhánh trong `switch` statement kiểu `case:`; thoát vòng lặp |
-| `break label;` | Câu lệnh có nhãn `label` bao quanh, khi phép nhảy hợp lệ | Không | Thoát khỏi vòng lặp/khối có nhãn; không được nhảy xuyên qua `switch` expression |
-| `return expr;` | Phương thức hoặc lambda nhận kết quả | Có, nếu kiểu trả về phù hợp | Kết thúc sớm phương thức; `return switch (...) { ... };` |
-| `return;` | Phương thức `void` hoặc lambda `void` phù hợp | Không | Kết thúc sớm phương thức không trả giá trị |
+| `yield expr;` | Innermost `switch` **expression** | Yes; the value of `expr` becomes the `switch` expression value | Multi-statement `case -> { ... }` branch; `case: ... yield ...;` in a `switch` expression |
+| `break;` | Innermost eligible `switch` **statement** or `for`/`while`/`do` loop | No | Stop fall-through in a `case:` `switch` statement; exit a loop |
+| `break label;` | Enclosing statement labeled `label`, when the jump is valid | No | Exit a labeled loop/block; cannot jump across a `switch` expression |
+| `return expr;` | Enclosing method or lambda receiving the result | Yes, if the return type matches | Early return from a method; `return switch (...) { ... };` |
+| `return;` | Enclosing `void` method or `void` lambda | No | Early exit from a non-value-returning method |
 
-**Ghi nhớ bằng ba câu hỏi:** “Giá trị này thuộc về `switch` expression?” → `yield`. “Chỉ muốn rời câu lệnh `switch` hay vòng lặp?” → `break`. “Muốn phương thức kết thúc ngay?” → `return`.
+**Remember with three questions:** "Does this value belong to the `switch` expression?" -> `yield`. "Do I only want to exit a `switch` statement or loop?" -> `break`. "Should the method finish immediately?" -> `return`.
 
-## 2. `yield`: cấp kết quả cho `switch` expression
+## 2. `yield`: Supplying a Result to a `switch` Expression
 
-### 2.1. Nhánh mũi tên trả giá trị trực tiếp
+### 2.1. Arrow branch returning a value directly
 
-Đối với `switch` expression dùng quy tắc `case ... -> expression`, chính biểu thức bên phải `->` tạo ra kết quả. Không cần thêm `yield`:
+For a `switch` expression using `case ... -> expression`, the expression on the right-hand side of `->` produces the result directly. No `yield` is needed:
 
 ```java
 int code = 2;
@@ -36,11 +36,11 @@ String status = switch (code) {
 System.out.println(status); // PROCESSING
 ```
 
-Đây là **biểu thức `switch`** vì toàn bộ `switch (...) { ... }` được gán cho biến `status`.
+This is a **`switch` expression** because the entire `switch (...) { ... }` is assigned to `status`.
 
-### 2.2. Nhánh mũi tên dạng khối cần `yield`
+### 2.2. Block arrow branch requiring `yield`
 
-Nếu phải khai báo biến, kiểm tra điều kiện, ghi log hoặc tính nhiều bước, đặt các lệnh trong `{ ... }` và dùng `yield` để tạo giá trị cuối cùng:
+If you need to declare variables, check conditions, log, or run multiple steps, place the statements inside `{ ... }` and use `yield` to produce the final value:
 
 ```java
 int code = 2;
@@ -56,20 +56,20 @@ String status = switch (code) {
 System.out.println(status);
 ```
 
-Kết quả:
+Output:
 
 ```text
 next = 3
 NEXT_3
 ```
 
-Luồng chạy: vào `case 2` → tính `next` → in `next = 3` → thực thi `yield "NEXT_3";` → toàn bộ `switch` expression cho ra `"NEXT_3"` → gán cho `status` → **tiếp tục chạy câu lệnh sau `switch`**. `yield` không thoát phương thức.
+Execution flow: enter `case 2` -> compute `next` -> print `next = 3` -> execute `yield "NEXT_3";` -> entire `switch` expression produces `"NEXT_3"` -> assign to `status` -> **continue executing statements after `switch`**. `yield` does not exit the method.
 
-**Không bắt buộc mọi nhánh viết từ khóa `yield`:** nhánh `-> "NEW"` đã cho giá trị trực tiếp; chỉ nhánh dạng khối hoặc dạng nhóm `case:` cần `yield` khi phải tự tạo kết quả. Một nhánh kết thúc bằng `throw` có thể không tạo giá trị vì luồng thực thi chuyển sang ném ngoại lệ.
+**Not every branch must write the keyword `yield`:** `-> "NEW"` already supplies a value directly; only block branches or `case:` groups need `yield` when producing a result. A branch ending in `throw` need not produce a value because execution transfers to throwing an exception.
 
-### 2.3. Dạng `case:` của `switch` expression
+### 2.3. Colon `case:` form of a `switch` expression
 
-Nếu dùng cú pháp nhóm câu lệnh với dấu hai chấm trong **`switch` expression**, câu lệnh `yield` tạo giá trị:
+When using statement-group syntax with colons inside a **`switch` expression**, `yield` produces the value:
 
 ```java
 static String priority(int level) {
@@ -84,13 +84,13 @@ static String priority(int level) {
 }
 ```
 
-Trong ví dụ này **`yield`** hoàn tất `switch` expression; **`return`** bên ngoài trả kết quả biểu thức về cho nơi gọi `priority`. Hai từ khóa phục vụ **hai tầng** khác nhau.
+In this example **`yield`** completes the `switch` expression; the outer **`return`** returns the expression's result to the caller of `priority`. The two keywords serve **two different levels**.
 
-Dạng `case ... ->` thường dễ đọc hơn và tránh vô tình rơi xuyên qua nhãn; dùng dạng `case:` khi có lý do rõ ràng và bảo đảm các đường chạy cần thiết đều tạo kết quả hoặc ném ngoại lệ.
+The `case ... ->` form is usually easier to read and prevents accidental fall-through; use `case:` when you have a clear reason and ensure all required paths produce a value or throw an exception.
 
-## 3. `break`: thoát khỏi `switch` statement hoặc vòng lặp
+## 3. `break`: Exiting a `switch` Statement or Loop
 
-### 3.1. `break` trong `switch` statement truyền thống
+### 3.1. `break` in a traditional `switch` statement
 
 ```java
 static String classify(int code) {
@@ -98,7 +98,7 @@ static String classify(int code) {
     switch (code) {
         case 1:
             result = "ONE";
-            break; // Chỉ rời switch statement
+            break; // Exits only the switch statement
         case 2:
             result = "TWO";
             break;
@@ -109,13 +109,13 @@ static String classify(int code) {
 }
 ```
 
-Khi `code == 2`, `break;` đưa điều khiển đến **sau câu lệnh `switch`**. Lệnh `return "RESULT: " + result;` vẫn được chạy. Với các nhánh `case:`, thiếu `break` có thể dẫn đến *fall-through* (chạy tiếp mã ở nhánh kế) khi cấu trúc cho phép.
+When `code == 2`, `break;` transfers control **past the `switch` statement**. `return "RESULT: " + result;` still executes. With `case:` branches, omitting `break` can cause *fall-through* into the next branch when the structure allows it.
 
-### 3.2. Dạng mũi tên trong `switch` statement thường không cần `break`
+### 3.2. Arrow form in a `switch` statement usually needs no `break`
 
 ```java
 static void printStatus(int code) {
-    switch (code) { // switch statement vì không được dùng như giá trị
+    switch (code) { // switch statement because it is not used as a value
         case 1 -> System.out.println("NEW");
         case 2 -> System.out.println("PROCESSING");
         default -> System.out.println("UNKNOWN");
@@ -124,11 +124,11 @@ static void printStatus(int code) {
 }
 ```
 
-Với `code == 2`, chương trình in `PROCESSING` rồi `AFTER SWITCH`. Dạng mũi tên thực thi **một nhánh duy nhất** nên không cần `break` chỉ để tránh fall-through. Cú pháp `->` tự nó **không xác định `switch` là statement hay expression**; hãy nhìn cách `switch` được sử dụng.
+With `code == 2`, the program prints `PROCESSING` and then `AFTER SWITCH`. The arrow form executes **a single branch**, so `break` is not needed to stop fall-through. The `->` syntax alone **does not determine whether `switch` is a statement or expression**; look at how the `switch` is used.
 
-### 3.3. `break` trong vòng lặp nằm bên trong `switch` expression vẫn hợp lệ
+### 3.3. `break` inside a loop nested within a `switch` expression remains valid
 
-Quy tắc “không `break` ra khỏi `switch` expression” **không** có nghĩa là cấm mọi từ khóa `break` xuất hiện trong khối đó. Nếu `break` thoát **vòng lặp con** hoàn toàn nằm bên trong một nhánh, sau đó nhánh vẫn có thể dùng `yield` để cấp kết quả:
+The rule "do not `break` out of a `switch` expression" does **not** forbid every occurrence of `break` inside its block. If `break` exits an **inner loop** wholly contained inside a branch, the branch can still use `yield` afterward to supply its result:
 
 ```java
 static int sumUntilTwo(int mode) {
@@ -137,7 +137,7 @@ static int sumUntilTwo(int mode) {
             int sum = 0;
             for (int i = 0; i < 4; i++) {
                 if (i == 2) {
-                    break; // Thoát for, KHÔNG thoát switch expression
+                    break; // Exits for, NOT the switch expression
                 }
                 sum += i;
             }
@@ -148,31 +148,31 @@ static int sumUntilTwo(int mode) {
 }
 ```
 
-`sumUntilTwo(1)` trả về `1`. Trong vòng lặp, `break` có đích là `for`; `yield` có đích là `switch` expression. Tương tự, `break label;` không được phép nhảy tới một đích bên ngoài bằng cách **vượt qua ranh giới** `switch` expression.
+`sumUntilTwo(1)` returns `1`. Inside the loop, `break` targets `for`; `yield` targets the `switch` expression. Likewise, `break label;` may not jump to an outer target by **crossing the boundary** of a `switch` expression.
 
-## 4. `return`: kết thúc phương thức, không “yield” giá trị nhánh
+## 4. `return`: Exiting a Method, Not "Yielding" a Branch Value
 
-`return` trong thân **`switch` statement** có thể kết thúc toàn bộ phương thức ngay, kể cả còn lệnh phía sau `switch`:
+`return` inside the body of a **`switch` statement** can exit the entire method immediately, even if statements follow the `switch`:
 
 ```java
 static String classifyEarly(int code) {
     switch (code) {
         case 1:
-            return "ONE"; // Kết thúc classifyEarly ngay
+            return "ONE"; // Exits classifyEarly immediately
         case 2:
-            break;        // Chỉ thoát switch statement
+            break;        // Exits only the switch statement
         default:
             return "OTHER";
     }
-    return "AFTER_SWITCH"; // Chỉ tới đây nếu case 2 thực thi break
+    return "AFTER_SWITCH"; // Reached only if case 2 executes break
 }
 ```
 
-Với `classifyEarly(1)`: kết quả là `ONE`, không chạy phần sau `switch`. Với `classifyEarly(2)`: `break` rời `switch` rồi phương thức trả `AFTER_SWITCH`.
+With `classifyEarly(1)`: the result is `ONE`, skipping code after `switch`. With `classifyEarly(2)`: `break` leaves `switch` and the method returns `AFTER_SWITCH`.
 
-### 4.1. `return switch (...) { ... };`: phối hợp hai tầng kết quả
+### 4.1. `return switch (...) { ... };`: coordinating two result levels
 
-Đây là cách viết phổ biến, gọn và **hợp lệ từ Java 14**:
+This idiom is common, concise, and **valid since Java 14**:
 
 ```java
 static String describe(int code) {
@@ -187,33 +187,33 @@ static String describe(int code) {
 }
 ```
 
-- `yield value;` chỉ gửi `"PROCESSING"` **ra khỏi `switch` expression**.
-- Sau đó, biểu thức `switch` đã có kết quả để `return` **trả khỏi phương thức `describe`**.
-- `return` được viết **bên ngoài** biểu thức `switch`; không viết `return value;` thay cho `yield value;` trong khối `case 2`.
+- `yield value;` only delivers `"PROCESSING"` **out of the `switch` expression**.
+- Next, once the `switch` expression has a value, `return` **returns it from the `describe` method**.
+- `return` is written **outside** the `switch` expression; do not write `return value;` in place of `yield value;` inside the `case 2` block.
 
-Tương tự, khi dùng `String result = switch (...) { ... };` rồi mới `return result;`, các câu lệnh nằm giữa phép gán và `return` vẫn có thể chạy.
+Similarly, when writing `String result = switch (...) { ... };` followed by `return result;`, statements between the assignment and `return` still execute.
 
-### 4.2. `return` bên trong nhánh của `switch` expression gây lỗi
+### 4.2. `return` inside a `switch` expression branch causes a compile error
 
-Đoạn sau **cố ý không biên dịch được**:
+The snippet below **intentionally fails to compile**:
 
 ```java
-// Trích đoạn bên trong một phương thức trả int:
+// Fragment inside a method returning int:
 int result = switch (code) {
     case 1 -> {
-        return 100; // LỖI: không thể return ra khỏi switch expression
+        return 100; // ERROR: cannot return out of a switch expression
     }
     default -> 0;
 };
 ```
 
-Trong một `switch` expression, `return` như trên cố gắng chuyển quyền điều khiển xuyên qua biểu thức đang được tính, nên trình biên dịch từ chối (ví dụ: `attempt to return out of a switch expression`). Đổi thành `yield 100;` nếu muốn **giá trị nhánh** là 100; hoặc chuyển việc quyết định trả khỏi phương thức ra **ngoài** `switch` expression.
+Inside a `switch` expression, such a `return` tries to transfer control across the expression being evaluated, so the compiler rejects it (e.g., `attempt to return out of a switch expression`). Change it to `yield 100;` if the **branch value** should be 100, or move the decision to return from the method **outside** the `switch` expression.
 
-Phân biệt với `switch` **statement**: `case 1 -> { return 100; }` có thể hợp lệ nếu nằm trong phương thức trả `int`, vì đây là phương thức được kết thúc, không có `switch` expression nào bị nhảy xuyên qua.
+Compare with a `switch` **statement**: `case 1 -> { return 100; }` can be valid inside a method returning `int`, because it simply exits the method with no `switch` expression being jumped across.
 
-## 5. Chương trình hoàn chỉnh để quan sát cả ba từ khóa
+## 5. Complete Program Observing All Three Keywords
 
-Lưu đúng tên **`YieldBreakReturnDemo.java`**:
+Save with the exact name **`YieldBreakReturnDemo.java`**:
 
 ```java
 public class YieldBreakReturnDemo {
@@ -275,14 +275,14 @@ public class YieldBreakReturnDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 14 trở lên; dùng `--release 14` để kiểm chứng khả năng tương thích với chuẩn ngôn ngữ Java 14 khi đang dùng JDK mới:
+Compile and run with JDK 14 or later; use `--release 14` to verify compatibility with the Java 14 language standard while running on a newer JDK:
 
 ```bash
 javac --release 14 YieldBreakReturnDemo.java
 java YieldBreakReturnDemo
 ```
 
-Kết quả chuẩn (đã kiểm tra với `javac --release 14`):
+Expected output (verified with `javac --release 14`):
 
 ```text
 Category: NEW
@@ -293,58 +293,58 @@ LOW
 1
 ```
 
-Diễn giải từng trường hợp:
+Case-by-case walkthrough:
 
-1. `describe(1)`: nhánh `-> "NEW"` tạo giá trị biểu thức, sau đó `return` của phương thức nối tiền tố.
-2. `describe(2)`: nhánh khối gọi `yield "NEXT_3"`, kết quả được gán vào `category` rồi `return` bên ngoài mới thoát phương thức.
-3. `classify(2)`: `break` chỉ thoát `switch` statement; chạy tiếp `return "AFTER_SWITCH";`.
-4. `classify(1)`: `return "ONE";` trong `switch` statement thoát ngay phương thức.
-5. `fromColon(1)`: `yield "LOW";` tạo giá trị cho `switch` expression; `return switch (...)` trả kết quả đó khỏi phương thức.
-6. `loopInExpression(1)`: `break` thoát `for` con khi `i == 2`; sau vòng lặp, `yield sum;` tạo kết quả `1`.
+1. `describe(1)`: `-> "NEW"` supplies the expression value, then the method's `return` prepends the prefix.
+2. `describe(2)`: the block calls `yield "NEXT_3"`, the result is assigned to `category`, and the outer `return` exits the method.
+3. `classify(2)`: `break` exits only the `switch` statement; execution continues to `return "AFTER_SWITCH";`.
+4. `classify(1)`: `return "ONE";` inside the `switch` statement exits the method immediately.
+5. `fromColon(1)`: `yield "LOW";` produces the value for the `switch` expression; `return switch (...)` returns that result from the method.
+6. `loopInExpression(1)`: `break` exits the inner `for` loop when `i == 2`; after the loop, `yield sum;` produces `1`.
 
-## 6. Các lỗi thường gặp và cách sửa
+## 6. Common Errors and Fixes
 
-### Lỗi A — Dùng `break` thay cho `yield`
+### Error A — Using `break` instead of `yield`
 
 ```java
-// SAI: trích đoạn trong phương thức
+// INVALID: snippet inside a method
 int result = switch (code) {
     case 1 -> {
-        break; // LỖI: attempt to break out of a switch expression
+        break; // ERROR: attempt to break out of a switch expression
     }
     default -> 0;
 };
 ```
 
-Sửa:
+Fix:
 
 ```java
 int result = switch (code) {
     case 1 -> {
-        yield 10; // Trả giá trị cho switch expression
+        yield 10; // Returns value to the switch expression
     }
     default -> 0;
 };
 ```
 
-`break;` không mang giá trị; không thể thay thế `yield expression;`.
+`break;` carries no value; it cannot substitute for `yield expression;`.
 
-### Lỗi B — Dùng `return` thay cho `yield` trong biểu thức
+### Error B — Using `return` instead of `yield` in an expression
 
 ```java
-// SAI: trích đoạn trong phương thức trả int
+// INVALID: snippet inside a method returning int
 int result = switch (code) {
-    case 1 -> { return 10; } // LỖI: return ra khỏi switch expression
+    case 1 -> { return 10; } // ERROR: return out of a switch expression
     default -> 0;
 };
 ```
 
-Sửa bằng `yield 10;` nếu cần hoàn tất việc tính `switch` expression; dùng `return switch (...) { ... };` bên **ngoài** nếu phương thức phải trả ngay kết quả vừa tính.
+Fix with `yield 10;` to finish computing the `switch` expression; use `return switch (...) { ... };` **outside** if the method should immediately return the computed result.
 
-### Lỗi C — Quên cấp giá trị cho một khối nhánh
+### Error C — Forgetting to supply a value in a branch block
 
 ```java
-// SAI: khối case 1 có thể kết thúc mà chưa cho giá trị
+// INVALID: case 1 block can finish without supplying a value
 String name = switch (code) {
     case 1 -> {
         System.out.println("Code 1");
@@ -353,7 +353,7 @@ String name = switch (code) {
 };
 ```
 
-Sửa: thêm `yield "One";` ở cuối nhánh `case 1`. Nếu có `if/else` trong khối, mọi đường thực thi có thể hoàn tất bình thường đều phải được tổ chức để **cung cấp một giá trị hoặc ném ngoại lệ**.
+Fix: add `yield "One";` at the end of `case 1`. If there is `if/else` inside the block, every normally completing execution path must be structured to **supply a value or throw an exception**.
 
 ```java
 String name = switch (code) {
@@ -365,29 +365,29 @@ String name = switch (code) {
 };
 ```
 
-### Lỗi D — Dùng `yield` ở nơi chỉ có `switch` statement
+### Error D — Using `yield` where there is only a `switch` statement
 
 ```java
-// SAI: đây là switch statement, không có switch expression làm đích yield
+// INVALID: this is a switch statement; no switch expression exists to target yield
 switch (code) {
     case 1:
-        yield "One"; // LỖI: yield outside of switch expression
+        yield "One"; // ERROR: yield outside of switch expression
     default:
         break;
 }
 ```
 
-Nếu muốn **tạo một giá trị**, chuyển toàn bộ thành `String name = switch (code) { case 1 -> "One"; default -> "Other"; };`. Nếu chỉ cần thực thi tác vụ, tiếp tục dùng `switch` statement cùng `break` hoặc dạng mũi tên phù hợp.
+If you want to **produce a value**, convert the construct to `String name = switch (code) { case 1 -> "One"; default -> "Other"; };`. If you only want to run actions, keep using a `switch` statement with `break` or an appropriate arrow form.
 
-### Lỗi E — Nhảy từ nhánh biểu thức ra vòng lặp bên ngoài
+### Error E — Jumping from an expression branch to an outer loop
 
 ```java
-// SAI: nhảy xuyên qua switch expression
+// INVALID: jumping across a switch expression
 outer:
 for (int n = 0; n < 3; n++) {
     int value = switch (n) {
         case 1 -> {
-            break outer; // LỖI: đích break nằm ngoài switch expression
+            break outer; // ERROR: break target lies outside the switch expression
         }
         default -> n;
     };
@@ -395,7 +395,7 @@ for (int n = 0; n < 3; n++) {
 }
 ```
 
-Sửa bằng cách để biểu thức `switch` tạo ra một **giá trị báo hiệu**, rồi xử lý `break outer;` **sau khi biểu thức đã kết thúc**:
+Fix by having the `switch` expression produce a **signal value**, then execute `break outer;` **after the expression has finished**:
 
 ```java
 outer:
@@ -409,25 +409,25 @@ for (int n = 0; n < 3; n++) {
 }
 ```
 
-Lúc này `break outer;` không còn đi xuyên qua một `switch` expression nào.
+Now `break outer;` no longer crosses any `switch` expression.
 
-## 7. Phân biệt thêm các vấn đề liên quan
+## 7. Clarifying Related Edge Cases
 
-### `yield` không thay thế toàn bộ `return`
+### `yield` does not replace `return` in general
 
-`yield` chỉ có nghĩa khi có **`switch` expression** làm đích, kể cả khi nó xuất hiện sâu trong một khối nhánh. `return` dùng để trả từ phương thức/lambda. Không thể viết `yield` bên ngoài `switch` expression để trả từ phương thức.
+`yield` makes sense only when there is a **`switch` expression** as its target, even when nested deeply inside a branch block. `return` returns from a method or lambda. You cannot write `yield` outside a `switch` expression to return from a method.
 
-### Phạm vi gần nhất quyết định đích
+### Innermost enclosing scope determines the target
 
-- `yield` nhắm đến `switch` expression **gần nhất**. Trong trường hợp có `switch` expression lồng nhau, nhánh trong có thể `yield` cho biểu thức trong; nếu nhánh ngoài dạng khối cần tạo giá trị thì nó cần kết quả riêng (ví dụ `yield inner + 1;`).
-- `break` không nhắm đến `switch` expression. Nó nhắm đến vòng lặp hoặc `switch` **statement** có thể làm đích, trừ khi có nhãn chỉ rõ một đích hợp lệ.
-- `return` nhắm đến phương thức hoặc lambda chứa nó. Bất kỳ `switch` expression nào nằm giữa lệnh `return` và đích cần thoát sẽ khiến cách nhảy đó không hợp lệ.
+- `yield` targets the **innermost** `switch` expression. With nested `switch` expressions, the inner branch can `yield` to the inner expression; if the outer branch is a block needing a value, it needs its own result (e.g., `yield inner + 1;`).
+- `break` never targets a `switch` expression. It targets an eligible loop or `switch` **statement**, unless a label specifies a valid enclosing target.
+- `return` targets its enclosing method or lambda. Any `switch` expression between the `return` and the exit target renders that jump invalid.
 
-### Yêu cầu kiểu và bao phủ của `switch` expression
+### Type and exhaustiveness requirements of `switch` expressions
 
-Một `switch` expression cần tạo được **giá trị với kiểu phù hợp ngữ cảnh** (hoặc hoàn tất đột ngột, chẳng hạn ném ngoại lệ). `yield` phải kèm một biểu thức **không có kiểu `void`**; không thể viết `yield;` hoặc `yield doSomethingVoid();`. Với `switch` trên `int`, thường thêm `default` để bao phủ các giá trị chưa liệt kê; với một số kiểu đóng như `enum`, có thể bao phủ mọi khả năng mà không cần `default`.
+A `switch` expression must produce a **value of a context-compatible type** (or complete abruptly, such as by throwing an exception). `yield` must take a **non-`void`** expression; you cannot write `yield;` or `yield doSomethingVoid();`. For `switch` on `int`, `default` is usually added to cover unlisted values; for closed types like `enum`, all cases may be covered without `default`.
 
-Ví dụ hợp lệ khi nhánh muốn báo lỗi thay vì tạo giá trị:
+Valid example when a branch reports an error instead of producing a value:
 
 ```java
 static int requirePositive(int code) {
@@ -442,36 +442,36 @@ static int requirePositive(int code) {
 }
 ```
 
-`throw` làm luồng chạy kết thúc bằng ngoại lệ, không cấp giá trị; đây là lựa chọn hợp lệ khi đầu vào không được hỗ trợ. Tránh dùng `break` hoặc `return` trong nhánh biểu thức để thay thế cho xử lý lỗi.
+`throw` ends execution with an exception without supplying a value; this is a valid choice when input is unsupported. Avoid using `break` or `return` inside expression branches as a substitute for error handling.
 
-### Một quy tắc dễ nhớ về dấu hai chấm và mũi tên
+### Quick rule of thumb for colons vs. arrows
 
-- `switch` **statement**, `case ...:`: `break` thường được dùng để tránh rơi tiếp sang nhánh sau.
-- `switch` **statement**, `case ... ->`: không có fall-through, thường không cần `break`.
-- `switch` **expression**, `case ... -> expression`: giá trị lấy từ biểu thức bên phải mũi tên.
-- `switch` **expression**, `case ... -> { ... }` hoặc `case ...:`: dùng `yield value;` để tạo kết quả ở đường đi phù hợp.
-- **Bất kể cú pháp nhãn**, `return` muốn thoát phương thức phải xuất hiện ở vị trí hợp lệ, không nhảy xuyên qua `switch` expression.
+- `switch` **statement**, `case ...:`: `break` is commonly used to avoid falling through to the next branch.
+- `switch` **statement**, `case ... ->`: no fall-through; `break` is generally unnecessary.
+- `switch` **expression**, `case ... -> expression`: value comes from the expression to the right of the arrow.
+- `switch` **expression**, `case ... -> { ... }` or `case ...:`: use `yield value;` to produce the result along appropriate paths.
+- **Regardless of label syntax**, a `return` meant to exit a method must appear in a valid location without jumping across a `switch` expression.
 
-## 8. Bài tập tự đánh giá
+## 8. Self-Assessment Exercises
 
-**Câu 1.** Trong `String s = switch (n) { case 1 -> { /* xử lý */ } default -> "Other"; };`, lệnh nào cần thêm để nhánh `case 1` có kết quả chuỗi?
+**Question 1.** In `String s = switch (n) { case 1 -> { /* work */ } default -> "Other"; };`, what statement must be added so the `case 1` branch yields a string result?
 
-**Đáp án:** `yield "One";` (hoặc sửa nhánh thành `case 1 -> "One";` nếu không cần khối lệnh).
+**Answer:** `yield "One";` (or simplify the branch to `case 1 -> "One";` if no block is needed).
 
-**Câu 2.** Trong một phương thức, `switch (n) { case 1: break; default: return; }` là `switch` statement. Khi `n == 1`, phương thức có kết thúc tại `break` không?
+**Question 2.** Inside a method, `switch (n) { case 1: break; default: return; }` is a `switch` statement. When `n == 1`, does the method exit at `break`?
 
-**Đáp án:** Không; `break` chỉ rời `switch` statement và phương thức tiếp tục ở lệnh kế tiếp. `return;` trong `default` mới kết thúc phương thức, với điều kiện phương thức có kiểu trả về `void`.
+**Answer:** No; `break` exits only the `switch` statement and the method continues at the next statement. `return;` in `default` is what exits the method, assuming the method has return type `void`.
 
-**Câu 3.** Có thể viết `break;` bên trong `for` nằm trong nhánh `case -> { ... yield result; }` không?
+**Question 3.** Can you write `break;` inside a `for` loop located inside a `case -> { ... yield result; }` branch?
 
-**Đáp án:** Có, khi `break` thoát **vòng lặp con** và không nhảy xuyên qua `switch` expression; sau vòng lặp cần tạo kết quả cho nhánh thích hợp.
+**Answer:** Yes, when `break` exits the **inner loop** and does not jump across the `switch` expression; after the loop, the branch must produce its result appropriately.
 
-**Câu 4.** Trong `return switch (n) { case 1 -> { yield 10; } default -> 0; };`, `yield 10` và `return` có giống nhau không?
+**Question 4.** In `return switch (n) { case 1 -> { yield 10; } default -> 0; };`, do `yield 10` and `return` mean the same thing?
 
-**Đáp án:** Không. `yield` hoàn thành `switch` expression với `10`; `return` trả giá trị `10` đó về cho nơi gọi phương thức.
+**Answer:** No. `yield` completes the `switch` expression with `10`; `return` returns that `10` to the caller of the method.
 
-## Tài liệu chuẩn, còn áp dụng
+## Authoritative Documentation (Still Current)
 
-- [Java Language Specification, Java SE 26 — `14.15 `break`, `14.17 `return`, `14.21 `yield`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html): định nghĩa đích điều khiển và các trường hợp nhảy qua `switch` expression không hợp lệ.
-- [Java Language Specification, Java SE 26 — `15.28 `switch` Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html): cách `switch` expression nhận giá trị từ nhánh và `yield`.
-- [Oracle Java 14 — Switch Expressions](https://docs.oracle.com/en/java/javase/14/language/switch-expressions.html): hướng dẫn dùng `case ->`, `yield`, nhánh khối và quy tắc tránh rơi xuyên nhánh.
+- [Java Language Specification, Java SE 26 — `14.15 `break`, `14.17 `return`, `14.21 `yield`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html): defines control targets and invalid jumps across `switch` expressions.
+- [Java Language Specification, Java SE 26 — `15.28 `switch` Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html): how `switch` expressions obtain values from branches and `yield`.
+- [Oracle Java 14 — Switch Expressions](https://docs.oracle.com/en/java/javase/14/language/switch-expressions.html): guide to `case ->`, `yield`, block branches, and fall-through prevention rules.

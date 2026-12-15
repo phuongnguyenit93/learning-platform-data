@@ -1,28 +1,28 @@
-# Locale SPI: Phạm vi nguồn dữ liệu theo cấu hình JDK hiện hành
+# Locale SPI: Data Source Scope Under Current JDK Configuration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một chương trình Java có thể hiển thị cùng một số tiền, ngày tháng hoặc tên quốc gia theo **những cách khác nhau** dù code gọi API không đổi, nếu JDK, dữ liệu Unicode CLDR, hệ điều hành, các service providers hoặc cấu hình runtime thay đổi.
+A Java program can display the same monetary amount, date, or country name **differently** even when the API-calling code remains unchanged, if the JDK, Unicode CLDR data, operating system, service providers, or runtime configuration changes.
 
-Trong Java hiện đại, nguồn dữ liệu locale không phải một danh sách cố định độc lập với môi trường. **JDK 26** cung cấp cơ chế chọn nguồn theo thuộc tính `java.locale.providers`, có các giá trị **`CLDR`**, **`SPI`**, **`HOST`**. Ngoài ra, phạm vi locale còn bị ảnh hưởng bởi các module dữ liệu trong runtime image, đặc biệt `jdk.localedata`.
+In modern Java, locale data sources are not a static list independent of the environment. **JDK 26** provides source selection via the `java.locale.providers` property with values **`CLDR`**, **`SPI`**, and **`HOST`**. In addition, locale coverage is affected by data modules in the runtime image, especially `jdk.localedata`.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Giải thích chính xác **locale data source** khác gì với **`Locale` object**, **default locale**, **locale-sensitive service**, **`ResourceBundle` của ứng dụng** và **time-zone rules**.
-- Biết vai trò của `CLDR`, `SPI`, `HOST` trong JDK hiện hành; không phụ thuộc các nguồn dữ liệu cũ đã bị loại bỏ.
-- Cấu hình **thứ tự ưu tiên** qua `-Djava.locale.providers=...` ngay khi khởi động JVM và hiểu việc “có mặt trong danh sách nguồn” không đồng nghĩa nguồn đó luôn được chọn.
-- Hiểu phạm vi cụ thể của `LocaleServiceProvider`, `getAvailableLocales()`, `isSupportedLocale(...)`, candidate locales và fallback.
-- Phân biệt **SPI cung cấp một dịch vụ cụ thể** như `NumberFormat` với việc bổ sung mọi dữ liệu cho toàn bộ `Locale`.
-- Thử một `NumberFormatProvider` thật trong Java 17+, quan sát sự khác nhau giữa mặc định, `CLDR,SPI` và `SPI,CLDR` qua **ba JVM process riêng**.
-- Nhận biết cách triển khai provider trên **classpath** bằng `META-INF/services` và trên **module path** bằng `provides`, không nhầm hai cơ chế.
-- Giải thích tại sao thiếu `jdk.localedata` trong runtime image tạo bằng `jlink` có thể khiến ứng dụng thiếu dữ liệu locale dù bản JDK đầy đủ hỗ trợ.
-- Kiểm thử và thiết kế migration khi JDK nâng phiên bản CLDR, thay đổi pattern ngày/giờ, phân tách số hoặc dữ liệu tiền tệ.
+- Explain accurately how a **locale data source** differs from a **`Locale` object**, **default locale**, **locale-sensitive service**, **application `ResourceBundle`**, and **time-zone rules**.
+- Understand the roles of `CLDR`, `SPI`, and `HOST` in current JDKs without relying on removed legacy data sources.
+- Configure **priority order** via `-Djava.locale.providers=...` at JVM startup and understand that "present in the source list" does not guarantee a source is always selected.
+- Understand the specific scope of `LocaleServiceProvider`, `getAvailableLocales()`, `isSupportedLocale(...)`, candidate locales, and fallback.
+- Distinguish an **SPI providing a specific service** such as `NumberFormat` from supplying all data for an entire `Locale`.
+- Test a real `NumberFormatProvider` in Java 17+ and observe differences across default, `CLDR,SPI`, and `SPI,CLDR` using **three separate JVM processes**.
+- Recognize how to deploy a provider on the **classpath** via `META-INF/services` and on the **module path** via `provides`, without confusing the two mechanisms.
+- Explain why omitting `jdk.localedata` in a runtime image built with `jlink` can leave an application without locale data even when the full JDK supports it.
+- Test and plan migrations when the JDK upgrades CLDR versions, changing date/time patterns, number separators, or currency data.
 
-**Special Note được áp dụng:** bài chỉ tập trung vào các kiến thức **còn áp dụng ở JDK hiện đại**. `CLDR`, `SPI`, `HOST` là các nguồn hợp lệ theo tài liệu Oracle JDK 26; những tên provider lịch sử đã bị loại khỏi JDK được nhắc **chỉ để tránh cấu hình sai**, không hướng dẫn sử dụng lại.
+**Applied Special Note:** this lesson focuses strictly on knowledge **still applicable to modern JDKs**. `CLDR`, `SPI`, and `HOST` are valid sources per Oracle JDK 26 documentation; historical provider names removed from the JDK are mentioned **solely to avoid misconfiguration**, not as instructions for reuse.
 
-## 1. Hiểu đúng “nguồn dữ liệu locale” là gì?
+## 1. Understanding What a "Locale Data Source" Actually Is
 
-Java có nhiều API locale-sensitive:
+Java has many locale-sensitive APIs:
 
 ```java
 NumberFormat number = NumberFormat.getNumberInstance(Locale.FRANCE);
@@ -31,80 +31,80 @@ DecimalFormatSymbols symbols = DecimalFormatSymbols.getInstance(Locale.FRANCE);
 String name = Locale.JAPAN.getDisplayCountry(Locale.FRENCH);
 ```
 
-Đây là **đoạn minh họa trong một method**, cần import `java.text.*` và `java.util.Locale`; chương trình chạy đầy đủ nằm ở các mục sau.
+This is an **illustrative snippet inside a method**, requiring imports `java.text.*` and `java.util.Locale`; the complete runnable program appears in later sections.
 
-Những API này cần dữ liệu để biết dấu phân cách số, ký hiệu, pattern, tên quốc gia hoặc các quy tắc hiển thị liên quan. Dữ liệu đó có thể xuất phát từ:
+These APIs need data to determine numeric separators, symbols, patterns, country names, or related display rules. That data can come from:
 
-- **`CLDR`:** dữ liệu quốc tế hóa của Unicode Common Locale Data Repository được tích hợp vào JDK.
-- **`SPI`:** các implementation `LocaleServiceProvider` bổ sung do ứng dụng hoặc thư viện triển khai, được runtime tìm theo service provider mechanism.
-- **`HOST`:** một số thiết lập bản địa hóa do hệ điều hành cung cấp, nếu JDK/platform hỗ trợ.
+- **`CLDR`:** internationalization data from the Unicode Common Locale Data Repository bundled into the JDK.
+- **`SPI`:** additional `LocaleServiceProvider` implementations supplied by an application or library and discovered via the service provider mechanism.
+- **`HOST`:** certain localization settings supplied by the operating system, if supported by the JDK/platform.
 
-`Locale.forLanguageTag("fr-FR")` chỉ tạo một **giá trị mô tả ngôn ngữ/khu vực**. Nó không tải các file CLDR, không kiểm tra provider, và **không chứng minh** mọi loại formatter của runtime đều có dữ liệu riêng cho `fr-FR`.
+`Locale.forLanguageTag("fr-FR")` merely constructs a **value describing a language/region**. It does not load CLDR files, inspect providers, or **prove** that every runtime formatter has dedicated data for `fr-FR`.
 
-Cần tách bốn câu hỏi:
+Separate four questions:
 
-| Câu hỏi | Cơ chế |
+| Question | Mechanism |
 | --- | --- |
-| Người dùng yêu cầu locale nào? | `Locale`, BCP 47 language tags, locale mặc định hoặc locale explicit |
-| Runtime tìm dữ liệu của dịch vụ nào? | Factory `NumberFormat`, `DateFormat`, `Locale` display names, v.v. |
-| Các nguồn được tra theo thứ tự nào? | `java.locale.providers`: `CLDR`, `SPI`, `HOST` |
-| Runtime image thật sự chứa dữ liệu nào? | Thành phần JDK/modules như `java.base`, `jdk.localedata` và các provider được đóng gói |
+| Which locale does the user request? | `Locale`, BCP 47 language tags, default locale or explicit locale |
+| Which service's data does the runtime look up? | Factories such as `NumberFormat`, `DateFormat`, `Locale` display names, etc. |
+| In what order are sources consulted? | `java.locale.providers`: `CLDR`, `SPI`, `HOST` |
+| Which data does the runtime image actually contain? | JDK components/modules such as `java.base`, `jdk.localedata`, and packaged providers |
 
-**Một lỗi thường gặp:** chương trình tạo được `new Locale...` hoặc `Locale.forLanguageTag(...)` rồi cho rằng JDK chắc chắn có đủ dữ liệu format cho locale đó. Khi thiếu dữ liệu, runtime có thể sử dụng candidate locale khác, parent hoặc root theo hợp đồng, chứ không nhất thiết báo lỗi.
+**A common mistake:** a program creates `new Locale...` or `Locale.forLanguageTag(...)` and assumes the JDK definitely has full formatting data for that locale. When data is missing, the runtime may fall back to another candidate locale, parent, or root per contract rather than throwing an error.
 
-## 2. Ba nguồn dữ liệu của JDK hiện hành
+## 2. Three Data Sources in Current JDKs
 
-Theo Javadoc `java.util.spi.LocaleServiceProvider` và trang **JDK 26 Supported Locales**, JDK reference implementation hiện hành hỗ trợ ba nguồn sau:
+Per the `java.util.spi.LocaleServiceProvider` Javadoc and the **JDK 26 Supported Locales** page, the current JDK reference implementation supports three sources:
 
-| Tên | Dữ liệu đến từ đâu? | Phạm vi và giới hạn quan trọng |
+| Name | Where data comes from | Important scope and limits |
 | --- | --- | --- |
-| **`CLDR`** | Unicode Common Locale Data Repository, tích hợp trong bản JDK | Nguồn **mặc định**. Phiên bản dữ liệu theo JDK; JDK 26 dùng CLDR 48. Không đồng nghĩa mọi locale/service đều có dữ liệu từ CLDR. |
-| **`SPI`** | Provider classes của ứng dụng/thư viện, trong `java.text.spi` và `java.util.spi` | Chỉ cung cấp **những dịch vụ và locales mà provider triển khai**; cần có service registration và có `SPI` trong provider order. |
-| **`HOST`** | Các thiết lập locale của hệ điều hành mà JDK tích hợp | Phụ thuộc **platform và JDK implementation**, chủ yếu liên quan cấu hình mặc định của người dùng, date/time/number/currency. Không phải cơ chế nạp mọi locale từ mọi hệ điều hành. |
+| **`CLDR`** | Unicode Common Locale Data Repository, bundled in the JDK | **Default** source. Data version depends on JDK; JDK 26 uses CLDR 48. Does not imply every locale/service has CLDR data. |
+| **`SPI`** | Application/library provider classes in `java.text.spi` and `java.util.spi` | Supplies only **the services and locales implemented by the provider**; requires service registration and `SPI` in the provider order. |
+| **`HOST`** | Operating system locale settings integrated by the JDK | Depends on **platform and JDK implementation**, primarily user default settings for date/time/number/currency. Not a mechanism for loading arbitrary OS locales. |
 
-Không nên tưởng “CLDR” là tên một class Java được nạp bằng `ServiceLoader` theo code ứng dụng. CLDR là nguồn dữ liệu tích hợp sẵn theo JDK distribution. Ngược lại, SPI yêu cầu **implementation và registration cụ thể**.
+Do not think of `"CLDR"` as a Java class loaded by `ServiceLoader` from application code. CLDR is built-in data shipped with the JDK distribution. By contrast, SPI requires **explicit implementation and registration**.
 
-### 2.1. CLDR là mặc định
+### 2.1. CLDR Is the Default
 
-Ở JDK 26, khi không đặt `java.locale.providers`, hành vi mặc định **tương đương**:
+In JDK 26, when `java.locale.providers` is unset, default behavior is **equivalent to**:
 
 ```text
 java.locale.providers=CLDR
 ```
 
-Java chuyển sang dùng CLDR theo mặc định từ JDK 9; **JDK 26 dùng CLDR 48**. Phiên bản khác nhau có thể thay đổi patterns, symbols và locale coverage. Ví dụ số có thể đổi ký tự ngăn cách hàng nghìn; tháng/ngày có thể thay đổi cách viết và cách parse.
+Java switched to CLDR by default in JDK 9; **JDK 26 uses CLDR 48**. Different versions can alter patterns, symbols, and locale coverage. For instance, numbers may change thousands separators; months/weekdays may change phrasing and parsing behavior.
 
-**Không khẳng định một output bản địa hóa là bất biến mãi mãi qua các bản JDK.** Với API lựa chọn format theo locale, dữ liệu là một phần của runtime và có vòng đời cập nhật riêng.
+**Never claim a localized output is permanently immutable across JDK releases.** For locale-sensitive formatting APIs, data is part of the runtime and has its own update lifecycle.
 
-Theo tài liệu JDK 26, dữ liệu CLDR cho `BreakIterator` và `Collator` **không được JDK áp dụng theo cùng cách với các dữ liệu CLDR khác**. Vì vậy không nên diễn giải “CLDR default” thành “mọi locale service, kể cả segmentation/collation, đều dùng toàn bộ dữ liệu CLDR”. Xem Javadoc của từng API và tài liệu JDK distribution khi kết quả của hai dịch vụ này quan trọng.
+Per JDK 26 documentation, CLDR data for `BreakIterator` and `Collator` **is not applied by the JDK in the same way as other CLDR data**. Therefore, do not interpret `"CLDR default"` as "every locale service, including segmentation/collation, uses full CLDR data." Consult each API's Javadoc and JDK distribution documentation when results from those two services are critical.
 
-### 2.2. SPI là bổ sung có phạm vi, không phải một bộ locale database tổng quát
+### 2.2. SPI Is a Scoped Extension, Not a General Locale Database
 
-`SPI` là tập các implementation cho từng lớp service cụ thể, ví dụ `NumberFormatProvider` hoặc `LocaleNameProvider`. Một `NumberFormatProvider` tùy chỉnh **không tự động** thay date patterns, timezone names hay country names.
+`SPI` is a collection of implementations for specific service classes, such as `NumberFormatProvider` or `LocaleNameProvider`. A custom `NumberFormatProvider` **does not automatically** alter date patterns, time-zone names, or country names.
 
-Khi `SPI` nằm trước `CLDR`, một provider tự tạo có thể được chọn cho locale/service mà nó nhận hỗ trợ. Khi `CLDR` trước `SPI`, dữ liệu CLDR có thể thắng cho dịch vụ/locale mà CLDR hỗ trợ; SPI vẫn có thể được dùng khi CLDR không cung cấp dữ liệu tương ứng.
+When `SPI` precedes `CLDR`, a custom provider can be selected for a locale/service it claims to support. When `CLDR` precedes `SPI`, CLDR data wins for services/locales CLDR supports; SPI can still be used when CLDR does not provide corresponding data.
 
-Vì vậy phải nêu **cả ba điều kiện**: (1) loại dịch vụ, (2) locale được yêu cầu, (3) provider order.
+Thus you must specify **all three conditions**: (1) service type, (2) requested locale, and (3) provider order.
 
-### 2.3. HOST có tính nền tảng, không phải nguồn đa locale phổ quát
+### 2.3. HOST Is Platform-Dependent, Not a Universal Multi-Locale Source
 
-Theo Oracle JDK 26, `HOST` phản ánh những customization trong settings của hệ điều hành cho default locales (`Locale.Category.FORMAT` và/hoặc `DISPLAY`). Oracle JDK 26 cung cấp HOST trên **Windows và macOS**; trên JDK/runtime image khác khả năng hỗ trợ có thể khác.
+Per Oracle JDK 26, `HOST` reflects operating system settings customizations for default locales (`Locale.Category.FORMAT` and/or `DISPLAY`). Oracle JDK 26 provides HOST on **Windows and macOS**; on other JDKs/runtime images, support may vary.
 
-Ví dụ cách cấu hình:
+Example configuration:
 
 ```bash
 java -Djava.locale.providers=HOST,CLDR -cp out demo.app.ProviderProbe false false
 ```
 
-Dòng trên chỉ là **hình thức cấu hình để minh họa thứ tự HOST rồi CLDR**; **không phải một ca kiểm thử có stdout cố định** từ bài này, vì HOST phụ thuộc hệ điều hành và có thể cho hành vi khác với phép thử custom SPI. Bài kiểm thử lặp lại có kiểm soát được thực hiện với CLDR/SPI ở phần thực hành.
+The command above is solely a **configuration example illustrating HOST followed by CLDR**; it is **not a test case with fixed stdout** in this lesson, because HOST depends on the OS and can behave differently from custom SPI tests. Controlled repeatable testing is performed with CLDR/SPI in the hands-on section.
 
-Không dùng `HOST` để kỳ vọng có thể yêu cầu mọi locale theo tùy chọn OS, hoặc để thay thế yêu cầu đóng gói `jdk.localedata`.
+Do not rely on `HOST` to request arbitrary OS-customized locales or as a replacement for packaging `jdk.localedata`.
 
-## 3. Cấu hình `java.locale.providers` chính xác
+## 3. Configuring `java.locale.providers` Correctly
 
-`java.locale.providers` là **system property** xác định thứ tự ưu tiên tìm dịch vụ locale. Giá trị là các tên provider **ngăn cách bằng dấu phẩy**.
+`java.locale.providers` is a **system property** specifying the priority order for locale service lookup. Its value is a **comma-separated** list of provider names.
 
-Ví dụ:
+Examples:
 
 ```text
 CLDR
@@ -114,17 +114,17 @@ HOST,CLDR
 HOST,SPI,CLDR
 ```
 
-Ý nghĩa điển hình:
+Typical meanings:
 
-- `CLDR`: dùng built-in CLDR; tương đương mặc định của JDK 26.
-- `SPI,CLDR`: ưu tiên provider của ứng dụng khi có service cho locale đó, nếu không thì dùng CLDR.
-- `CLDR,SPI`: ưu tiên CLDR, nhưng cho phép provider bổ sung những phần CLDR không đáp ứng.
-- `HOST,CLDR`: ưu tiên các dịch vụ/locale có HOST support khi phù hợp, sau đó về CLDR.
-- `HOST,SPI,CLDR`: kết hợp ba nguồn, với thứ tự có chủ ý.
+- `CLDR`: uses built-in CLDR; equivalent to the JDK 26 default.
+- `SPI,CLDR`: prioritizes application providers when a service exists for that locale; otherwise uses CLDR.
+- `CLDR,SPI`: prioritizes CLDR, while allowing providers to fill in locales/services CLDR does not cover.
+- `HOST,CLDR`: prioritizes services/locales with HOST support where applicable, then falls back to CLDR.
+- `HOST,SPI,CLDR`: combines all three sources in an intentional order.
 
-**Không đặt `SPI` một mình một cách vô thức** nếu sản phẩm còn cần nguồn dữ liệu CLDR dự phòng. Việc không liệt kê CLDR có thể làm giảm dữ liệu dựa trên nguồn mặc định cho các dịch vụ mà custom provider không bao phủ.
+**Do not specify `SPI` alone thoughtlessly** if your product still needs CLDR fallback data. Omitting CLDR can strip away default data for services not covered by your custom provider.
 
-### 3.1. Đặt tham số ngay khi chạy JVM
+### 3.1. Set the Argument When Launching the JVM
 
 Bash:
 
@@ -138,103 +138,103 @@ PowerShell:
 java '-Djava.locale.providers=SPI,CLDR' -cp out demo.app.ProviderProbe true true
 ```
 
-**Đặt `-D...` trước class name hoặc `-jar`/`--module`** để launcher hiểu nó là system property. Với PowerShell, nên **quote toàn bộ argument** có dấu phẩy như ví dụ: nếu không, PowerShell có thể tách/parsing argument theo cách không đúng ý định.
+**Place `-D...` before the class name, `-jar`, or `--module`** so the launcher treats it as a system property. In PowerShell, **quote the whole argument** containing commas; otherwise PowerShell may split/parse the argument unexpectedly.
 
-`java.locale.providers` được đọc và **cache khi cơ sở locale provider của runtime khởi tạo**. Do đó không nên viết:
+`java.locale.providers` is read and **cached when the runtime's locale provider infrastructure initializes**. Therefore, do not write:
 
 ```java
 System.setProperty("java.locale.providers", "SPI,CLDR");
-// Sau khi locale services đã khởi tạo, không bảo đảm thay được provider order.
+// After locale services have initialized, changing provider order is not guaranteed.
 ```
 
-Việc set property từ code sau khi app đang chạy có thể **không có hiệu lực**. Cách kiểm thử đúng là **khởi động các JVM processes riêng**, mỗi process với một `-Djava.locale.providers=...` nhất quán.
+Setting the property programmatically after the app is running may **have no effect**. The right way to test is to **launch separate JVM processes**, each with a consistent `-Djava.locale.providers=...`.
 
-### 3.2. Property không phải công tắc thay đổi `Locale.getDefault()`
+### 3.2. The Property Is Not a Switch to Change `Locale.getDefault()`
 
-Nguồn dữ liệu quyết định **bộ dữ liệu cho dịch vụ**, khác với việc chọn **locale nào**.
+The data source determines **which dataset serves the call**, which differs from choosing **which locale** is used.
 
 ```java
-Locale.forLanguageTag("vi-VN");            // Tạo Locale
-Locale.getDefault(Locale.Category.FORMAT); // Locale default cho formatter
-Locale.getDefault(Locale.Category.DISPLAY);// Locale default để hiển thị tên
+Locale.forLanguageTag("vi-VN");            // Construct a Locale
+Locale.getDefault(Locale.Category.FORMAT); // Default locale for formatters
+Locale.getDefault(Locale.Category.DISPLAY);// Default locale for display names
 ```
 
-Các dòng trên là các lời gọi/biểu thức minh họa trong method Java.
+These lines are illustrative calls/expressions inside a Java method.
 
-- `Locale.getDefault(Locale.Category.FORMAT)` liên quan mặc định cho formatting khi API không nhận `Locale` explicit.
-- `Locale.getDefault(Locale.Category.DISPLAY)` liên quan hiển thị tên locale/country/language khi API không nhận locale hiển thị.
-- `java.locale.providers` không đồng nghĩa một lệnh `Locale.setDefault(Locale.FRANCE)` và không đồng nghĩa `-Duser.language`/`-Duser.country`.
-- Khi truyền `Locale.FRANCE` tường minh vào `NumberFormat.getNumberInstance`, chương trình yêu cầu locale đó, không tự thay bằng default locale chỉ vì property provider order có giá trị khác.
+- `Locale.getDefault(Locale.Category.FORMAT)` governs default formatting when an API receives no explicit `Locale`.
+- `Locale.getDefault(Locale.Category.DISPLAY)` governs displaying locale/country/language names when an API receives no explicit display locale.
+- `java.locale.providers` is neither equivalent to `Locale.setDefault(Locale.FRANCE)` nor equivalent to `-Duser.language`/`-Duser.country`.
+- Passing `Locale.FRANCE` explicitly to `NumberFormat.getNumberInstance` requests that locale directly rather than substituting the default locale just because the provider order property has a different value.
 
-Với báo cáo, API công khai, parsing/formatting dữ liệu trao đổi, **nên truyền Locale tường minh** thay vì để mặc định theo user/máy chủ làm thay đổi kết quả giữa môi trường.
+For reports, public APIs, and interchange formatting/parsing, **pass an explicit `Locale`** instead of letting user/server defaults alter results across environments.
 
-## 4. Phạm vi áp dụng theo từng loại dịch vụ
+## 4. Scope by Service Category
 
-`LocaleServiceProvider` là lớp cơ sở cho nhiều SPI cụ thể. Javadoc Java SE 26 liệt kê những nhóm như:
+`LocaleServiceProvider` is the base class for many concrete SPIs. Java SE 26 Javadoc lists groups such as:
 
-| Service provider | Phạm vi |
+| Service provider | Scope |
 | --- | --- |
-| `java.text.spi.NumberFormatProvider` | Cung cấp các `NumberFormat` cho số, số nguyên, tiền tệ và phần trăm |
-| `java.text.spi.DecimalFormatSymbolsProvider` | Ký hiệu phân cách và các symbols dùng cho decimal formatting |
-| `java.text.spi.DateFormatProvider` | `DateFormat` cho ngày/giờ theo locale |
-| `java.text.spi.DateFormatSymbolsProvider` | Tên tháng, ngày và symbols liên quan tới `DateFormat` |
-| `java.text.spi.CollatorProvider` | Cung cấp `Collator` theo locale |
-| `java.text.spi.BreakIteratorProvider` | Cung cấp `BreakIterator` theo locale |
-| `java.util.spi.LocaleNameProvider` | Tên language/country/variant/script bản địa hóa |
-| `java.util.spi.CurrencyNameProvider` | Tên/ký hiệu currency theo locale |
-| `java.util.spi.TimeZoneNameProvider` | Tên múi giờ để hiển thị |
-| `java.util.spi.CalendarDataProvider` | Một số dữ liệu calendar theo locale, chẳng hạn ngày đầu tuần |
-| `java.util.spi.CalendarNameProvider` | Tên calendar fields theo locale |
+| `java.text.spi.NumberFormatProvider` | Supplies `NumberFormat` instances for numbers, integers, currency, and percentages |
+| `java.text.spi.DecimalFormatSymbolsProvider` | Separators and symbols used for decimal formatting |
+| `java.text.spi.DateFormatProvider` | `DateFormat` for dates/times by locale |
+| `java.text.spi.DateFormatSymbolsProvider` | Month names, weekday names, and symbols related to `DateFormat` |
+| `java.text.spi.CollatorProvider` | Supplies `Collator` by locale |
+| `java.text.spi.BreakIteratorProvider` | Supplies `BreakIterator` by locale |
+| `java.util.spi.LocaleNameProvider` | Localized language/country/variant/script names |
+| `java.util.spi.CurrencyNameProvider` | Currency names/symbols by locale |
+| `java.util.spi.TimeZoneNameProvider` | Display names of time zones |
+| `java.util.spi.CalendarDataProvider` | Regional calendar data, such as first day of week |
+| `java.util.spi.CalendarNameProvider` | Localized calendar field names |
 
-Bảng mô tả **API đang tồn tại**, không phải lời khẳng định Java sẽ sử dụng mọi provider cho mọi API trong thư viện. Đọc contract cụ thể của factory cần sử dụng. Ví dụ một `NumberFormatProvider` không phải `DateFormatSymbolsProvider`, và việc service cung cấp tên quốc gia không có nghĩa nó kiểm soát các quy tắc số.
+This table describes **existing APIs**, not a claim that Java routes every library API through those providers. Read the specific contract of the factory you use. For instance, a `NumberFormatProvider` is not a `DateFormatSymbolsProvider`, and a service providing country names does not control number rules.
 
-### 4.1. Không đánh đồng `java.util.spi` và `ResourceBundle`
+### 4.1. Do Not Equate `java.util.spi` with `ResourceBundle`
 
-`ResourceBundle` là cơ chế tìm **bundle tài nguyên ứng dụng** theo baseName/locale. Nó có các API `ResourceBundleProvider`, `ResourceBundleControlProvider` với hợp đồng riêng. Chúng **không đồng nhất** với danh sách các nguồn dữ liệu `CLDR/SPI/HOST` cho locale services.
+`ResourceBundle` is a mechanism for locating **application resource bundles** by baseName and locale. It has `ResourceBundleProvider` and `ResourceBundleControlProvider` APIs with their own contracts. They are **not the same** as the `CLDR/SPI/HOST` data source list for locale services.
 
-Một application bundle như:
+An application bundle like:
 
 ```properties
 title=Hello
 button.save=Save
 ```
 
-không tự trở thành provider của `NumberFormat` khi chỉ đặt trong classpath. Ngược lại, đặt `-Djava.locale.providers=SPI,CLDR` cũng không tự động tạo các message bundle thiếu trong app.
+does not become a `NumberFormat` provider merely by sitting on the classpath. Conversely, setting `-Djava.locale.providers=SPI,CLDR` does not synthesize missing message bundles in your app.
 
-**Không suy ra:** tất cả những gì có chữ “locale” hoặc “provider” trong tên API đều được cấu hình theo cùng một cách.
+**Do not assume:** everything with "locale" or "provider" in its API name is configured the same way.
 
-### 4.2. Dữ liệu biểu diễn tên múi giờ không phải quy tắc chuyển đổi thời gian
+### 4.2. Time-Zone Display Names Are Not Time-Zone Transition Rules
 
-`TimeZoneNameProvider` liên quan **display names** của múi giờ. Tính toán UTC offset, daylight-saving transitions và timezone rules của `java.time` liên quan dữ liệu vùng thời gian (tzdb) và API `ZoneRulesProvider`.
+`TimeZoneNameProvider` deals with **display names** of time zones. Computing UTC offsets, daylight-saving transitions, and `java.time` time-zone rules involves time-zone database data (tzdb) and the `ZoneRulesProvider` API.
 
-Vì vậy đổi provider cho tên múi giờ không đồng nghĩa đổi toàn bộ quy tắc thời gian. Nếu nghiệp vụ tính đúng thời điểm, cần quản lý **IANA zone IDs, tzdb version và cách parse/format** riêng.
+Therefore, changing the provider for time-zone names does not change time conversion rules. When business logic computes exact instants, manage **IANA zone IDs, tzdb versions, and parsing/formatting** separately.
 
-## 5. Provider order không đồng nghĩa provider coverage
+## 5. Provider Order Is Not Provider Coverage
 
-Câu hỏi hay gặp: “Nếu cấu hình `CLDR,SPI` thì liệu SPI có bị vô hiệu hóa hoàn toàn?”
+A frequent question: "If `CLDR,SPI` is configured, is SPI completely disabled?"
 
-**Không.** Một provider có thể chỉ phục vụ một locale mà CLDR chưa có dữ liệu cho dịch vụ đó. Ví dụ giả lập provider `NumberFormat` cho:
+**No.** A provider may serve a locale for which CLDR lacks data for that service. Suppose we simulate a `NumberFormat` provider for:
 
 ```java
 Locale.US
 Locale.forLanguageTag("zz-ZZ")
 ```
 
-Trong demo, `zz-ZZ` là **locale giả để kiểm thử**, không đại diện cho một ngôn ngữ/khu vực thực cần đưa vào sản phẩm. Nó được chọn để dễ quan sát việc provider bổ sung locale ngoài phạm vi CLDR thông thường.
+In the demo, `zz-ZZ` is a **synthetic test locale**, not representing a real language/region to ship in production. It is chosen to easily observe the provider supplying a locale outside standard CLDR coverage.
 
-Khi dùng `CLDR,SPI`:
+When using `CLDR,SPI`:
 
-- Đối với **`Locale.US`**, CLDR có dữ liệu `NumberFormat`, vì thế kết quả mặc định được ưu tiên; dấu `SPI:` của provider không xuất hiện.
-- Đối với **`zz-ZZ`**, CLDR không có dữ liệu cụ thể, nên SPI được chọn nếu đã đăng ký và cho biết có hỗ trợ.
-- `NumberFormat.getAvailableLocales()` có thể bao gồm `zz-ZZ`, cho thấy **service này** có dữ liệu được bổ sung từ SPI.
+- For **`Locale.US`**, CLDR has `NumberFormat` data, so the default result takes precedence; the provider's `SPI:` marker does not appear.
+- For **`zz-ZZ`**, CLDR has no dedicated data, so SPI is selected if registered and claiming support.
+- `NumberFormat.getAvailableLocales()` may include `zz-ZZ`, showing that **this service** has data augmented by SPI.
 
-Khi dùng `SPI,CLDR`, provider cùng lúc có thể thắng cho cả `Locale.US` và `zz-ZZ`. Đó là **thay đổi ưu tiên**, không phải việc tạo thêm hay bớt mọi `Locale` của Java.
+When using `SPI,CLDR`, the provider can simultaneously win for both `Locale.US` and `zz-ZZ`. That is a **priority change**, not adding or removing all `Locale` objects in Java.
 
-**Đặc biệt:** Chỉ gọi `Locale.getAvailableLocales()` hoặc `NumberFormat.getAvailableLocales()` để “liệt kê tất cả locale” không đủ để biết **provider nào đang thắng** hoặc **mức độ dữ liệu đã đầy đủ**. Những phương thức này thể hiện phạm vi hỗ trợ, không phải hệ thống provenance chi tiết cho từng field.
+**Specifically:** Calling `Locale.getAvailableLocales()` or `NumberFormat.getAvailableLocales()` merely to "list all locales" is insufficient to know **which provider is winning** or **how complete the data is**. Those methods reflect support scope, not a field-by-field provenance system.
 
-## 6. `getAvailableLocales`, `isSupportedLocale` và fallback
+## 6. `getAvailableLocales`, `isSupportedLocale`, and Fallback
 
-Mỗi `LocaleServiceProvider` phải triển khai:
+Every `LocaleServiceProvider` must implement:
 
 ```java
 @Override
@@ -243,46 +243,46 @@ public Locale[] getAvailableLocales() {
 }
 ```
 
-`getAvailableLocales()` nêu tập locales mà provider có thể đáp ứng cho **dịch vụ cụ thể đó**. Không nên kê một locale chỉ vì mong thấy nó trong danh sách nếu implementation không có dữ liệu thích hợp.
+`getAvailableLocales()` declares the locales the provider can satisfy for **that specific service**. Do not list a locale just to make it show up in lists if the implementation lacks proper data.
 
-`isSupportedLocale(Locale locale)` có default implementation: xét các locale đã khai báo, **bỏ qua extensions** khi so sánh. Nếu hỗ trợ Unicode locale extensions như numbering system `u-nu-thai` có ý nghĩa với implementation của bạn, hãy override `isSupportedLocale` đúng contract.
+`isSupportedLocale(Locale locale)` has a default implementation: checks the declared locales while **ignoring extensions** during comparison. If supporting Unicode locale extensions such as numbering system `u-nu-thai` matters to your implementation, override `isSupportedLocale` per contract.
 
-### 6.1. Candidate locale search
+### 6.1. Candidate Locale Search
 
-Nếu dịch vụ không đáp ứng một locale yêu cầu, runtime có thể thử các candidate locales gần hơn theo quy tắc tương tự `ResourceBundle.Control.getCandidateLocales`:
+If a service does not satisfy a requested locale, the runtime can try closer candidate locales using rules similar to `ResourceBundle.Control.getCandidateLocales`:
 
 ```text
-Ví dụ ý tưởng: fr-CA -> fr -> ROOT
+Conceptual example: fr-CA -> fr -> ROOT
 ```
 
-Đây là biểu diễn **khái quát**, không phải danh sách chính xác cho mọi script/variant/Unicode extension; algorithm thực tế được mô tả trong Javadoc. `Locale.ROOT` phải được runtime hỗ trợ để quá trình tìm kiếm kết thúc.
+This is a **conceptual illustration**, not an exact list for every script/variant/Unicode extension; the actual algorithm is described in the Javadoc. `Locale.ROOT` must be supported by the runtime so the search terminates.
 
-**Một điểm tinh tế:** Theo `LocaleServiceProvider`, khi một ứng viên locale được dùng để xác định provider có thể phục vụ yêu cầu, method tạo object/tên vẫn có thể được gọi với **requested Locale ban đầu**, kể cả extensions. Vì thế provider cần hiểu đúng contract; không đơn giản giả định nó luôn chỉ nhận đúng locale đã ghi trong danh sách.
+**A subtle point:** Per `LocaleServiceProvider`, even when a candidate locale determines that a provider can serve the request, the factory/name method may still be invoked with **the original requested Locale**, including extensions. Providers must understand that contract rather than naively assuming they only ever receive locales listed verbatim in their array.
 
-### 6.2. Trường hợp các provider trả `null`
+### 6.2. Providers Permitted to Return `null`
 
-Provider của **localized names** có thể trả `null` cho một số tên mà nó không có, dù locale tương ứng nằm trong `getAvailableLocales()`. Runtime tiếp tục tìm kiếm tên theo quy tắc của dịch vụ. Đừng biến quy tắc này thành phát biểu rằng mọi provider factory cho số/ngày được phép trả `null` mà không gây ảnh hưởng — hãy đọc return contract của từng SPI.
+Providers of **localized names** may return `null` for a specific missing name even when the corresponding locale is in `getAvailableLocales()`. The runtime continues searching for the name per service rules. Do not generalize that rule into claiming number/date factory providers can return `null` harmlessly—read each SPI's return contract.
 
-### 6.3. Các locale có extensions
+### 6.3. Locales with Extensions
 
-`Locale.forLanguageTag("en-US-u-nu-thai")` có Unicode extension `nu` chỉ numbering system. Không phải mọi provider hoặc JDK đều hỗ trợ mọi giá trị extension. Lựa chọn provider và ý nghĩa thực sự còn phụ thuộc phạm vi service, isSupportedLocale và dữ liệu sẵn có.
+`Locale.forLanguageTag("en-US-u-nu-thai")` carries Unicode extension `nu` specifying a numbering system. Not every provider or JDK supports every extension value. Provider selection and effective behavior depend on service scope, `isSupportedLocale`, and available data.
 
-Nên có tests cho:
+Include tests for:
 
-- Locale không có extensions, ví dụ `en-US`.
-- Locale có numbering/currency/region extensions mà ứng dụng dùng.
-- Locale không được provider hỗ trợ.
-- Locale có variant hoặc script.
-- Locale root và parent fallback.
-- Một provider cung cấp localized name thiếu một số tên cụ thể.
+- Locales without extensions, e.g., `en-US`.
+- Locales with numbering/currency/region extensions used by your application.
+- Locales unsupported by the provider.
+- Locales with variants or scripts.
+- Root locale and parent fallback.
+- A localized-name provider missing certain individual names.
 
-## 7. Demo Java 17+ thực tế: NumberFormatProvider tùy chỉnh
+## 7. Practical Java 17+ Demo: Custom NumberFormatProvider
 
-Đây là một project **classpath/unnamed module** tự xây `NumberFormatProvider`. Cùng một mã `NumberFormat.getNumberInstance(Locale.US)` sẽ có kết quả khác nhau khi đổi `java.locale.providers` ở **JVM startup**.
+This is a **classpath/unnamed-module** project building a custom `NumberFormatProvider`. The exact same call `NumberFormat.getNumberInstance(Locale.US)` produces different results when changing `java.locale.providers` at **JVM startup**.
 
-Provider chủ động thêm chuỗi `SPI:` vào kết quả để chứng minh **đúng nguồn dữ liệu nào đã được chọn**. Trong sản phẩm thật, provider định dạng số phải đáp ứng format/parse/currency/percent đúng ngữ nghĩa; dấu prefix đặc biệt này chỉ dùng cho test.
+The provider deliberately prepends `SPI:` to output to prove **which exact data source was selected**. In a real product, a number formatter must implement semantically valid formatting/parsing/currency/percent behavior; this marker prefix is strictly for testing.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 locale-spi-demo/
@@ -296,7 +296,7 @@ locale-spi-demo/
 │   └── META-INF/
 │       └── services/
 │           └── java.text.spi.NumberFormatProvider
-└── out/                         (tạo khi build)
+└── out/                         (created during build)
 ```
 
 ### 7.2. Provider — `src/demo/spi/DemoNumberProvider.java`
@@ -340,34 +340,34 @@ public final class DemoNumberProvider extends NumberFormatProvider {
 }
 ```
 
-### Phân tích provider
+### Analyzing the Provider
 
-- Kế thừa `NumberFormatProvider`, một subtype của `LocaleServiceProvider`.
-- `getAvailableLocales()` công bố `Locale.US` và `zz-ZZ` cho **NumberFormat service**.
-- Bốn factory methods được override vì `NumberFormatProvider` yêu cầu chúng.
-- `newFormat` dùng `DecimalFormat` và `DecimalFormatSymbols.getInstance(Locale.ROOT)` để tạo output có prefix `SPI:`, không phụ thuộc dấu phân cách số của host locale.
-- Bởi vì provider chỉ nhận chính xác `Locale.US` và `zz-ZZ` trong demo, những locale khác sẽ bị từ chối bằng `IllegalArgumentException` nếu factory này được gọi không đúng contract. Trong provider production, nên implement `isSupportedLocale` và factory nhất quán với ngữ nghĩa fallback/candidate locales và extensions thực tế.
-- Dạng `'SPI:'0.0` có `'...'` để escape dấu hai chấm và text thành literal của `DecimalFormat`; phần `0.0` yêu cầu một chữ số thập phân. Không nên dùng prefix `SPI:` trong formatter để hiển thị tiền tệ thật.
+- Extends `NumberFormatProvider`, a subtype of `LocaleServiceProvider`.
+- `getAvailableLocales()` advertises `Locale.US` and `zz-ZZ` for the **NumberFormat service**.
+- All four factory methods are overridden because `NumberFormatProvider` requires them.
+- `newFormat` uses `DecimalFormat` and `DecimalFormatSymbols.getInstance(Locale.ROOT)` to emit `SPI:`-prefixed output independent of the host locale's separators.
+- Because the demo provider accepts only exact `Locale.US` and `zz-ZZ`, any other locale is rejected with `IllegalArgumentException` if invoked outside contract. In a production provider, implement `isSupportedLocale` and factories consistently with fallback/candidate locales and real extensions.
+- The pattern `'SPI:'0.0` quotes `'...'` to escape the colon and text as a `DecimalFormat` literal; `0.0` requires one fractional digit. Never use an `SPI:` prefix in formatters displaying real money.
 
-**Chủ ý giới hạn:** Demo chỉ nhấn mạnh **lựa chọn nguồn dữ liệu**. `getCurrencyInstance` và `getPercentInstance` trả cùng pattern đơn giản, nên **không phải** formatter đúng nghiệp vụ tiền tệ hoặc tỷ lệ. Khi triển khai provider thật, các methods phải cung cấp hành vi phù hợp với loại format và locale; không sao chép mẫu test này vào UI tài chính.
+**Intentional limitation:** The demo emphasizes only **data source selection**. `getCurrencyInstance` and `getPercentInstance` return the same simple pattern and are **not** valid currency or percentage business formatters. In a real provider, each method must match its format type and locale; do not copy this test fixture into financial UIs.
 
-### 7.3. Service configuration file
+### 7.3. Service Configuration File
 
-File **`services/META-INF/services/java.text.spi.NumberFormatProvider`** chỉ chứa dòng:
+File **`services/META-INF/services/java.text.spi.NumberFormatProvider`** contains only the line:
 
 ```text
 demo.spi.DemoNumberProvider
 ```
 
-Đây là quy tắc `ServiceLoader` của classpath:
+These are classpath `ServiceLoader` rules:
 
-- **Tên file** đúng fully qualified service type: `java.text.spi.NumberFormatProvider`.
-- **Nội dung** là fully qualified implementation class: `demo.spi.DemoNumberProvider`.
-- Khi chạy, file phải nằm ở **`out/META-INF/services/java.text.spi.NumberFormatProvider`**, cùng classpath với `.class`.
-- Một JAR classpath tương đương cũng có thể chứa service file ở cùng đường dẫn trong JAR.
-- Chỉ có file Java class mà không có service configuration file là **chưa đủ để runtime tự phát hiện** provider này trên classpath.
+- **Filename** is the exact fully qualified service type: `java.text.spi.NumberFormatProvider`.
+- **Contents** are the fully qualified implementation class: `demo.spi.DemoNumberProvider`.
+- At runtime, the file must sit at **`out/META-INF/services/java.text.spi.NumberFormatProvider`**, on the same classpath as the `.class` files.
+- An equivalent classpath JAR can likewise include the service file at the same path inside the JAR.
+- Having only the Java class file without the service configuration file is **not enough for the runtime to discover** this provider on the classpath.
 
-### 7.4. Chương trình kiểm chứng — `src/demo/app/ProviderProbe.java`
+### 7.4. Verification Program — `src/demo/app/ProviderProbe.java`
 
 ```java
 package demo.app;
@@ -404,18 +404,18 @@ public final class ProviderProbe {
 }
 ```
 
-### Vì sao `ProviderProbe` có hai arguments?
+### Why Does `ProviderProbe` Take Two Arguments?
 
-- `args[0]`: kỳ vọng SPI có **thắng cho `Locale.US`** hay không.
-- `args[1]`: kỳ vọng locale riêng `zz-ZZ` **xuất hiện trong tập locales của NumberFormat** hay không.
+- `args[0]`: whether SPI is expected to **win for `Locale.US`**.
+- `args[1]`: whether the custom locale `zz-ZZ` is expected to **appear in `NumberFormat`'s available locales**.
 
-Đây là **hai phép quan sát độc lập**. Khi ưu tiên `CLDR,SPI`, CLDR vẫn có thể định dạng `US`, nhưng `zz-ZZ` được bổ sung bởi SPI và xuất hiện trong `NumberFormat.getAvailableLocales`.
+These are **two independent observations**. With `CLDR,SPI`, CLDR still formats `US`, while `zz-ZZ` is contributed by SPI and appears in `NumberFormat.getAvailableLocales`.
 
-`check(...)` ném `AssertionError` nếu một điều kiện không đạt; stdout không được in “PASS” vô điều kiện. Mỗi lần chạy JVM riêng kiểm tra một cấu hình provider order từ lúc startup.
+`check(...)` throws `AssertionError` if any condition fails; stdout must not print `"PASS"` unconditionally. Each separate JVM run verifies one provider-order configuration from startup.
 
-### 7.5. Chạy trên Windows PowerShell
+### 7.5. Running on Windows PowerShell
 
-Đứng ở thư mục `locale-spi-demo`:
+From the `locale-spi-demo` directory:
 
 ```powershell
 New-Item -ItemType Directory -Force out/META-INF/services | Out-Null
@@ -424,19 +424,19 @@ javac --release 17 -d out src/demo/spi/DemoNumberProvider.java src/demo/app/Prov
 
 Copy-Item services/META-INF/services/java.text.spi.NumberFormatProvider out/META-INF/services/java.text.spi.NumberFormatProvider
 
-# Mặc định: tương đương CLDR
+# Default: equivalent to CLDR
 java -cp out demo.app.ProviderProbe false false
 
-# CLDR ưu tiên, vẫn tải SPI cho locale CLDR thiếu
+# CLDR first, still loads SPI for locales CLDR lacks
 java '-Djava.locale.providers=CLDR,SPI' -cp out demo.app.ProviderProbe false true
 
-# SPI ưu tiên trước CLDR
+# SPI prioritized before CLDR
 java '-Djava.locale.providers=SPI,CLDR' -cp out demo.app.ProviderProbe true true
 ```
 
-**PowerShell note:** Đặt `'-Djava.locale.providers=CLDR,SPI'` trong dấu nháy để PowerShell gửi đúng **một đối số JVM** có dấu phẩy. Khi chạy trong `cmd.exe` hoặc Bash, quy tắc quoting khác; xem phần tiếp theo.
+**PowerShell note:** Put `'-Djava.locale.providers=CLDR,SPI'` in quotes so PowerShell sends **one single JVM argument** containing the comma. Under `cmd.exe` or Bash, quoting rules differ; see the next section.
 
-### 7.6. Chạy trên Linux/macOS Bash
+### 7.6. Running on Linux/macOS Bash
 
 ```bash
 mkdir -p out/META-INF/services
@@ -453,9 +453,9 @@ java -Djava.locale.providers=CLDR,SPI -cp out demo.app.ProviderProbe false true
 java -Djava.locale.providers=SPI,CLDR -cp out demo.app.ProviderProbe true true
 ```
 
-### 7.7. Kết quả chính xác đã chạy trên OpenJDK 24
+### 7.7. Exact Output Observed on OpenJDK 24
 
-**Process 1 — không đặt property (CLDR mặc định):**
+**Process 1 — property unset (default CLDR):**
 
 ```text
 spiForUs=false=true
@@ -482,35 +482,35 @@ customUsesSpi=true
 usExactValue=true
 ```
 
-**Tổng cộng 12 assertions đã chạy và đạt** trên Windows OpenJDK 24, biên dịch bằng `javac --release 17`. Chúng không chỉ mô tả lý thuyết: provider class, SPI metadata, lookup và dữ liệu thực sự đã được kiểm tra trong ba JVM processes.
+**A total of 12 assertions ran and passed** on Windows OpenJDK 24, compiled with `javac --release 17`. These are not mere theoretical claims: the provider class, SPI metadata, lookup, and actual data were verified across three JVM processes.
 
-### 7.8. Phân tích kết quả
+### 7.8. Analyzing the Output
 
 **Process 1: default**
 
-`Locale.US` dùng formatter JDK thay vì provider demo; locale `zz-ZZ` không xuất hiện trong `NumberFormat.getAvailableLocales()` vì `SPI` chưa được đưa vào provider order.
+`Locale.US` uses the JDK formatter instead of the demo provider; locale `zz-ZZ` does not appear in `NumberFormat.getAvailableLocales()` because `SPI` was not included in the provider order.
 
-**Process 2: CLDR,SPI**
+**Process 2: `CLDR,SPI`**
 
-CLDR tiếp tục thắng cho `en-US`. Tuy nhiên `zz-ZZ` được nhận diện từ SPI, nên `customVisible=true=true` và `customUsesSpi=true`. **Đây là bằng chứng coverage và priority là hai trục khác nhau.**
+CLDR continues to win for `en-US`. However, `zz-ZZ` is recognized from SPI, so `customVisible=true=true` and `customUsesSpi=true`. **This proves coverage and priority are two orthogonal axes.**
 
-**Process 3: SPI,CLDR**
+**Process 3: `SPI,CLDR`**
 
-Provider được ưu tiên và định dạng `Locale.US` thành chính xác `SPI:1234.5`. Nó đồng thời xử lý locale giả `zz-ZZ`. Nếu SPI không đáp ứng một locale/service, CLDR vẫn là nguồn tiếp theo.
+The provider takes precedence and formats `Locale.US` as exact `SPI:1234.5`. It also handles the synthetic locale `zz-ZZ`. If SPI did not cover a locale/service, CLDR would remain the next source.
 
-**Đừng dùng việc output khác nhau như lỗi “ngẫu nhiên”.** Nó là kết quả của cấu hình có chủ đích. Khi so sánh môi trường staging/production, ghi rõ property startup, JDK build và nơi deploy service provider.
+**Never treat differing output as a "random" bug.** It is the result of intentional configuration. When comparing staging and production environments, record the startup property, JDK build, and where the service provider is deployed.
 
-### 7.9. Vì sao demo không dùng ngày tháng hoặc format của hệ điều hành để assert?
+### 7.9. Why Doesn't the Demo Assert on Dates or OS Formats?
 
-Output ngày/giờ và dấu ngăn cách có thể thay đổi theo CLDR version, timezone, default locale, JDK distribution hoặc HOST settings. Demo cố tình trả một chuỗi có `SPI:` và hai con số thập phân kiểm soát được, tránh các assertions mong manh dựa vào một mẫu bản địa hóa có thể đổi theo release.
+Date/time outputs and separators can vary with CLDR version, time zone, default locale, JDK distribution, or HOST settings. The demo intentionally emits a string with `SPI:` and two controlled decimals, avoiding fragile assertions tied to localized patterns that may shift between releases.
 
-Trong CI, có thể snapshot dữ liệu CLDR theo **JDK version được khóa**, nhưng phải biết rằng snapshot là kỳ vọng của toolchain cụ thể, không phải luật bất biến của Java API.
+In CI, you can snapshot CLDR data against a **pinned JDK version**, while keeping in mind that the snapshot reflects that specific toolchain's expectations rather than an invariant law of the Java API.
 
-## 8. SPI khi đóng gói trong named module
+## 8. SPI When Packaged in a Named Module
 
-Service provider không bắt buộc phải nằm trên classpath. `LocaleServiceProvider` Javadoc cho phép deployment trên **application module path**, với `provides` trong `module-info.java`.
+A service provider does not have to live on the classpath. The `LocaleServiceProvider` Javadoc supports deployment on the **application module path**, using `provides` in `module-info.java`.
 
-Ví dụ tối giản, module provider:
+Minimal provider module example:
 
 ```java
 module demo.number.spi {
@@ -519,9 +519,9 @@ module demo.number.spi {
 }
 ```
 
-Đặt `DemoNumberProvider` tại `src/demo.number.spi/demo/spi/DemoNumberProvider.java` và biên dịch cùng `module-info.java`. Không dùng `META-INF/services` thay cho `provides` trong một explicit named module.
+Place `DemoNumberProvider` at `src/demo.number.spi/demo/spi/DemoNumberProvider.java` and compile alongside `module-info.java`. Do not use `META-INF/services` instead of `provides` inside an explicit named module.
 
-Consumer mẫu:
+Sample consumer:
 
 ```java
 module demo.number.app {
@@ -529,24 +529,24 @@ module demo.number.app {
 }
 ```
 
-Một `Main` trong `demo.number.app` gọi:
+A `Main` class in `demo.number.app` calls:
 
 ```java
 String text = NumberFormat.getNumberInstance(Locale.US).format(12.5);
 boolean fromSpi = text.equals("SPI:12.5");
 ```
 
-Đây là **đoạn dùng trong method**, cần imports `java.text.NumberFormat` và `java.util.Locale`. Mục đích là xác minh cùng loại provider được tìm từ module graph, không cần code consumer trực tiếp new implementation.
+This is a **snippet inside a method**, requiring imports `java.text.NumberFormat` and `java.util.Locale`. Its goal is to verify that the same provider type is discovered from the module graph without consumer code instantiating the implementation directly.
 
-### Ví dụ named module ngắn đã được kiểm chứng
+### Short Verified Named-Module Example
 
-Một fixture độc lập khác với hai named modules được kiểm thử trên JDK 24:
+Another independent fixture with two named modules was tested on JDK 24:
 
-- `demo.number.spi` triển khai `NumberFormatProvider` và khai báo `provides`.
-- `demo.number.app` khai báo `uses`, gọi `NumberFormat.getNumberInstance(Locale.US)`.
-- Launcher có `-Djava.locale.providers=SPI,CLDR` và `--module-path`.
+- `demo.number.spi` implements `NumberFormatProvider` and declares `provides`.
+- `demo.number.app` declares `uses` and calls `NumberFormat.getNumberInstance(Locale.US)`.
+- Launcher uses `-Djava.locale.providers=SPI,CLDR` and `--module-path`.
 
-Lệnh mẫu với module source tree phù hợp:
+Sample commands with an appropriate module source tree:
 
 ```bash
 mkdir -p mods
@@ -557,37 +557,37 @@ java -Djava.locale.providers=SPI,CLDR \
   --module demo.number.app/demo.app.Main
 ```
 
-Trong fixture đã biên dịch, `Main` có một assertion kiểm tra mình thuộc named module và kết quả formatter là `SPI:12.5`, sau đó in:
+In the compiled fixture, `Main` asserts that it belongs to a named module and the formatter returns `SPI:12.5`, then prints:
 
 ```text
 namedSpiProvider=true
 ```
 
-**Giới hạn của đoạn phụ:** Muốn chạy đúng lệnh này, phải có file `demo.app.Main` và module source tree được thiết lập như đã mô tả; đây là **mẫu ghép module**, không phải thay thế trực tiếp project classpath ở mục 7. Cấu trúc classpath đầy đủ ở mục 7 mới là chương trình từ đầu đến cuối của bài.
+**Limitation of this side snippet:** To run this exact command, you must have `demo.app.Main` and the module source tree laid out as described; this is a **modular adaptation sample**, not a drop-in replacement for the classpath project in Section 7. The complete classpath project in Section 7 is the end-to-end program for this lesson.
 
-**Không quên `-Djava.locale.providers=SPI,CLDR`:** có module provider và khai báo `provides` chưa có nghĩa mặc định CLDR của JDK 26 sẽ tự ưu tiên SPI cho `Locale.US`.
+**Do not forget `-Djava.locale.providers=SPI,CLDR`:** having the provider module and `provides` declaration does not cause JDK 26's default `CLDR` to prioritize SPI for `Locale.US` automatically.
 
-## 9. Phạm vi dữ liệu thực sự phụ thuộc vào runtime image
+## 9. Actual Data Scope Depends on the Runtime Image
 
-Chọn `CLDR` không có nghĩa **mọi dữ liệu của bản JDK đầy đủ** đều tồn tại trong một runtime image tối giản.
+Choosing `CLDR` does not mean **every piece of data from a full JDK** exists in a stripped-down runtime image.
 
-Theo Oracle JDK 26 Supported Locales:
+Per Oracle JDK 26 Supported Locales:
 
-- `java.base` chứa dữ liệu locale **US English và các parent locales**, bao gồm `Locale.ROOT`.
-- Những locale data khác chủ yếu nằm ở module **`jdk.localedata`**.
-- JDK đầy đủ thông thường có đầy đủ các locale dữ liệu được distribution hỗ trợ, nhưng **runtime image tạo bằng `jlink`** có thể chỉ gồm một phần.
+- `java.base` contains locale data for **US English and parent locales**, including `Locale.ROOT`.
+- Remaining locale data resides primarily in the **`jdk.localedata`** module.
+- A standard full JDK includes all distribution-supported locale data, whereas a **runtime image built with `jlink`** may contain only a subset.
 
-Ví dụ có thể dùng:
+For example, you can run:
 
 ```bash
 java --list-modules
 ```
 
-để quan sát danh sách modules của runtime. Nếu dùng custom runtime image, kiểm tra có `jdk.localedata` hay không; chỉ xem `java.locale.providers` chưa đủ.
+to inspect the runtime's module list. When using a custom runtime image, check whether `jdk.localedata` is present; inspecting `java.locale.providers` alone is not enough.
 
 ### `jlink --include-locales`
 
-`jlink` hỗ trợ `--include-locales` để giữ một subset dữ liệu CLDR khi tạo runtime image:
+`jlink` supports `--include-locales` to retain a subset of CLDR data when building a runtime image:
 
 ```bash
 jlink --add-modules java.base,jdk.localedata \
@@ -595,51 +595,52 @@ jlink --add-modules java.base,jdk.localedata \
   --output runtime-with-locales
 ```
 
-Đây là **ví dụ lựa chọn tập dữ liệu**, mang tính hướng dẫn. Khi sử dụng trong dự án, các root modules và đường module path phải phù hợp với ứng dụng; có thể cần thêm `--module-path` và lựa chọn khác. `--include-locales` không có nghĩa mọi service ngoài CLDR đều được cung cấp cho các locale trong danh sách.
+This is an **illustrative dataset selection example** for guidance. In a real project, root modules and module paths must match your application, potentially requiring `--module-path` and additional flags. `--include-locales` does not mean every non-CLDR service is populated for the listed locales.
 
-**Một bẫy deployment:** bản dev chạy đầy đủ JDK và kiểm thử locale `vi-VN` thành công, còn Docker/custom image thiếu `jdk.localedata` hoặc đã lọc bỏ Vietnamese data. Code Java và `-Djava.locale.providers=CLDR` vẫn giống nhau, nhưng runtime có phạm vi dữ liệu khác.
+**Deployment trap:** development runs on a full JDK where testing `vi-VN` passes, while a Docker/custom image omits `jdk.localedata` or filters out Vietnamese data. The Java code and `-Djava.locale.providers=CLDR` remain identical, yet the runtime has narrower data coverage.
 
-### Đừng dùng `Locale.forLanguageTag` làm test có data
+### Do Not Use `Locale.forLanguageTag` as a Test for Data Availability
 
-`Locale.forLanguageTag("vi-VN")` chỉ tạo metadata locale; vẫn thành công khi runtime image thiếu dữ liệu định dạng Vietnamese. Hãy thực sự gọi API liên quan như `NumberFormat.getNumberInstance(locale)` hoặc `DateTimeFormatter` và so sánh hành vi với runtime image mục tiêu theo kỳ vọng được xác định.
+`Locale.forLanguageTag("vi-VN")` constructs locale metadata only; it succeeds even when the runtime image lacks Vietnamese formatting data. Actually call the relevant API such as `NumberFormat.getNumberInstance(locale)` or `DateTimeFormatter` and verify behavior against the target runtime image per your defined expectations.
 
-## 10. CLDR version là một phần môi trường
+## 10. CLDR Version Is Part of the Environment
 
-Javadoc Java SE 26 nêu dữ liệu CLDR gắn với bản JDK. Ví dụ:
+Java SE 26 Javadoc states that CLDR data is tied to the JDK release. For example:
 
-| JDK | CLDR data version theo tài liệu API |
+| JDK | CLDR data version per API documentation |
 | --- | --- |
 | JDK 17 | CLDR 39 |
 | JDK 21 | CLDR 43 |
 | JDK 23 | CLDR 45 |
+| JDK 24 | CLDR 46 |
 | JDK 25 | CLDR 47 |
 | JDK 26 | CLDR 48 |
 
-**Không biến bảng này thành ràng buộc runtime cho mọi bản phân phối bên thứ ba:** vendor/custom image có thể đóng gói khác hoặc cung cấp bản vá. Hãy xác minh môi trường thực tế khi yêu cầu byte-for-byte stable output.
+**Do not treat this table as an invariant guarantee for every third-party distribution:** vendors/custom images may bundle differently or ship patches. Verify the actual environment whenever byte-for-byte stable output is required.
 
-Dữ liệu locale có thể thay đổi mà không cần Java source code thay đổi:
+Locale data can change without any change to Java source code:
 
-- Ngăn cách hàng nghìn/thập phân có thể cập nhật theo quy tắc ngôn ngữ/khu vực.
-- Date/time patterns và ký hiệu tháng, weekdays có thể được sửa.
-- Tên nước, đơn vị tiền, ký hiệu và translation có thể thay đổi.
-- Unicode locale extensions làm output khác theo yêu cầu numbering system hoặc region override.
-- Kết quả parse một chuỗi ngày/giờ cũ có thể không còn phù hợp khi pattern mặc định thay đổi.
+- Thousands/decimal separators may update per linguistic/regional conventions.
+- Date/time patterns and month/weekday names may be revised.
+- Country names, currency units, symbols, and translations may change.
+- Unicode locale extensions alter output per requested numbering systems or region overrides.
+- Parsing a previously generated date/time string may fail if default patterns change.
 
-Vì vậy nếu sản phẩm truyền giá trị định dạng qua API giữa các hệ thống, **đừng dùng localized display text làm wire format**. Dùng ISO date/time (khi phù hợp), numeric machine format và schema rõ ràng; chỉ format localized tại ranh giới hiển thị.
+Therefore, if a product exchanges formatted values across APIs between systems, **never use localized display text as a wire format**. Use ISO dates/times (where appropriate), machine numeric formats, and explicit schemas; apply localized formatting only at the display boundary.
 
-## 11. Format, parse và dữ liệu tiền tệ trong ứng dụng
+## 11. Formatting, Parsing, and Currency Data in Applications
 
-### 11.1. Định dạng số cho người dùng
+### 11.1. Formatting Numbers for Users
 
-`NumberFormat.getNumberInstance(locale)` phản ánh dữ liệu của nguồn được chọn. Nếu đổi `CLDR` sang `SPI` cho `Locale.US` như demo, output thay đổi hoàn toàn.
+`NumberFormat.getNumberInstance(locale)` reflects data from the selected source. Switching from `CLDR` to `SPI` for `Locale.US` as in the demo changes the output completely.
 
-Dữ liệu format bao gồm nhiều khía cạnh hơn một dấu phẩy: pattern, ký tự nhóm, chữ số của numbering system, percent rules, currency display style, v.v. Một provider thực sự phải triển khai đầy đủ theo nghiệp vụ.
+Formatting data encompasses far more than a comma: patterns, grouping characters, numeral system digits, percent rules, currency display styles, and more. A real provider must implement full domain-appropriate behavior.
 
-### 11.2. `DateTimeFormatter` và `java.time`
+### 11.2. `DateTimeFormatter` and `java.time`
 
-Đối với lập trình Java 17+, ưu tiên API `java.time` khi xử lý ngày/giờ mới. `DateTimeFormatter` cũng có cách hiển thị phụ thuộc locale và CLDR data.
+In Java 17+ development, prefer the `java.time` API for new date/time handling. `DateTimeFormatter` also formats according to locale and CLDR data.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 Locale vi = Locale.forLanguageTag("vi-VN");
@@ -649,171 +650,171 @@ var formatter = java.time.format.DateTimeFormatter
 String displayed = formatter.format(java.time.LocalDate.of(2026, 11, 5));
 ```
 
-Đoạn trên **không có stdout cố định** trong bài vì localized pattern có thể khác JDK/runtime image. Kết quả dùng để **hiển thị** theo môi trường, không phải khóa dữ liệu hoặc định dạng giao tiếp giữa các hệ thống.
+This snippet has **no fixed stdout** in this article because localized patterns can vary across JDKs/runtime images. The output is for **display** in the target environment, not a data key or cross-system wire format.
 
-### 11.3. Chênh lệch format và parse
+### 11.3. Formatting vs. Parsing Divergence
 
-Đừng giả định output ngày giờ đã format ở máy A bằng CLDR X sẽ chắc chắn parse được trên máy B dùng CLDR Y hoặc source HOST.
+Do not assume a date/time string formatted on machine A with CLDR X will necessarily parse on machine B using CLDR Y or the HOST source.
 
-Tại ranh giới dữ liệu:
+At data boundaries:
 
-- Dùng format không phụ thuộc locale cho API/database khi có thể.
-- Chỉ dùng localized format để hiển thị hoặc nhập liệu mà quy tắc ngôn ngữ được chỉ định.
-- Nếu nhận input người dùng theo locale, lựa chọn formatter/locale và các quy tắc parse phải rõ ràng, được test theo runtime.
-- Khi nâng JDK, kiểm thử cả **formatting** lẫn **parsing**, không chỉ snapshot của UI.
+- Use locale-independent formats for APIs/databases whenever possible.
+- Use localized formats only for display or for user input under defined language rules.
+- When accepting locale-formatted user input, keep formatter/locale choices and parsing rules explicit and runtime-tested.
+- When upgrading the JDK, test both **formatting** and **parsing**, not just UI snapshots.
 
-### 11.4. Currency code không đồng nghĩa currency display name
+### 11.4. Currency Code Is Not Currency Display Name
 
-`java.util.Currency` có ISO currency code cùng các dữ liệu liên quan; `CurrencyNameProvider` là service cho **localized currency name/symbol**. Việc đổi provider hiển thị ký hiệu không có nghĩa nó thay đổi mã ISO currency hoặc các phép tính tiền được bảo vệ bởi domain model.
+`java.util.Currency` holds the ISO currency code and related metadata; `CurrencyNameProvider` is the service for **localized currency names/symbols**. Changing a symbol-display provider does not change ISO currency codes or monetary calculations protected by the domain model.
 
-Giá trị tiền nên dùng kiểu số và loại tiền theo contract; text currency localized chỉ là biểu diễn.
+Monetary values should use numeric types and currency codes per contract; localized currency text is presentation only.
 
-## 12. Lựa chọn CLDR/SPI/HOST theo môi trường sản phẩm
+## 12. Choosing CLDR/SPI/HOST for Production Environments
 
-| Mục tiêu | Cấu hình/định hướng | Kiểm tra cần có |
+| Goal | Configuration / direction | Required checks |
 | --- | --- | --- |
-| Muốn data mặc định của JDK hiện hành | Không đặt property hoặc `CLDR` | Khóa JDK distribution/version; kiểm thử CLDR data changes |
-| Muốn bổ sung locale đặc thù của ứng dụng | `CLDR,SPI` và provider service phù hợp | Provider được đóng gói, custom locale thực sự xuất hiện |
-| Muốn override formatter JDK cho locale có sẵn | `SPI,CLDR` | Provider scope, formatting/parse đúng, không áp sai dịch vụ |
-| Muốn phản ánh OS custom settings | `HOST,CLDR` trên runtime hỗ trợ | Test Windows/macOS JDK thực tế; đừng suy ra Linux cũng có |
-| Muốn runtime image nhỏ | `jlink` với `jdk.localedata` và `--include-locales` theo yêu cầu | Kiểm tra locales còn hỗ trợ sau khi link |
-| Cần output machine-stable | Không dựa localized patterns cho wire format | ISO/schema/explicit fixed patterns phù hợp |
-| Cần nhiều nhóm dịch vụ riêng | Provider cụ thể cho từng `LocaleServiceProvider` | Dùng NumberFormatProvider không tự thay DateFormatProvider |
-| Nâng JDK/CLDR | Giữ policy, kiểm thử fixtures trước/sau | Date/number/currency/name, parsing, fallback, extensions |
+| Want current JDK default data | Omit property or set `CLDR` | Pin JDK distribution/version; test CLDR data changes |
+| Want to add application-specific locales | `CLDR,SPI` with appropriate provider service | Verify provider packaged and custom locale appears |
+| Want to override JDK formatters for built-in locales | `SPI,CLDR` | Verify provider scope, formatting/parsing accuracy, no unintended service side effects |
+| Want to reflect OS custom settings | `HOST,CLDR` on supported runtimes | Test on actual Windows/macOS JDKs; do not assume Linux parity |
+| Want a compact runtime image | `jlink` with `jdk.localedata` and `--include-locales` as needed | Verify supported locales remain intact after linking |
+| Need machine-stable output | Do not rely on localized patterns for wire formats | Appropriate ISO/schema/explicit fixed patterns |
+| Need multiple distinct service families | Dedicated provider per `LocaleServiceProvider` | Installing `NumberFormatProvider` does not replace `DateFormatProvider` |
+| Upgrading JDK/CLDR | Keep policy, run before/after test fixtures | Date/number/currency/names, parsing, fallback, extensions |
 
-**Khuyến nghị chung:** dùng `CLDR` theo mặc định nếu không có yêu cầu khác. Chỉ đưa `SPI` hoặc `HOST` vào thứ tự tìm kiếm khi ứng dụng thật sự có provider cần dùng hoặc muốn dùng user OS customization. Việc mở thêm nguồn không có mục tiêu có thể làm môi trường khó tái lập hơn.
+**General recommendation:** use `CLDR` by default unless you have a specific requirement otherwise. Add `SPI` or `HOST` to the search order only when the application genuinely supplies providers or intentionally honors user OS customizations. Enabling extra sources without purpose makes environments harder to reproduce.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### Sai lầm 1 — Cho rằng CLDR/SPI/HOST đều là file resource giống nhau
+### Mistake 1 — Assuming CLDR/SPI/HOST Are All Similar Resource Files
 
-Chúng là **nguồn dữ liệu** với cách triển khai khác nhau. CLDR được JDK tích hợp; SPI do provider classes của ứng dụng đăng ký; HOST phụ thuộc OS và implementation.
+They are **data sources** with distinct implementations. CLDR is bundled in the JDK; SPI comes from registered application provider classes; HOST depends on the OS and implementation.
 
-### Sai lầm 2 — Chỉ đặt provider lên classpath và mong nó thắng CLDR
+### Mistake 2 — Putting a Provider on the Classpath and Expecting It to Beat CLDR
 
-JDK 26 dùng mặc định `CLDR`. Nếu muốn runtime nạp SPI provider từ classpath, phải khai báo `SPI` trong `java.locale.providers`. Nếu muốn SPI ưu tiên các dịch vụ JDK đã có, đặt `SPI` **trước** `CLDR`.
+JDK 26 defaults to `CLDR`. To load a classpath SPI provider, you must include `SPI` in `java.locale.providers`. For SPI to override existing JDK services, put `SPI` **before** `CLDR`.
 
-### Sai lầm 3 — Đặt thứ tự `CLDR,SPI` rồi nghĩ SPI bị vô hiệu hóa hoàn toàn
+### Mistake 3 — Setting `CLDR,SPI` and Assuming SPI Is Totally Disabled
 
-SPI vẫn có thể được chọn cho một locale/service mà CLDR không đáp ứng. Demo chứng minh `zz-ZZ` xuất hiện và được custom NumberFormat xử lý ngay cả khi CLDR đứng trước.
+SPI can still be selected for a locale/service that CLDR does not satisfy. The demo proved `zz-ZZ` appears and is handled by the custom `NumberFormat` even when CLDR comes first.
 
-### Sai lầm 4 — Nghĩ số locale trong getAvailableLocales quyết định provider thắng
+### Mistake 4 — Thinking the Number of Locales in `getAvailableLocales` Determines Winner
 
-Tập available locales và provider precedence không tương đương. Một locale được nhiều nguồn hỗ trợ; thứ tự property và loại dịch vụ mới quyết định nguồn được chọn khi có nhiều ứng viên.
+Available locale sets and provider precedence are not equivalent. A locale may be supported by multiple sources; the property order and service type determine which source wins among candidates.
 
-### Sai lầm 5 — Gọi `System.setProperty` sau khi đã dùng NumberFormat
+### Mistake 5 — Calling `System.setProperty` After Using `NumberFormat`
 
-Thứ tự provider được cache ở quá trình khởi tạo. Thay property giữa runtime không phải cách tin cậy để đổi nguồn dữ liệu. Dùng `-D` tại JVM startup và chạy các processes độc lập.
+Provider order is cached during initialization. Mutating the property mid-runtime is not a reliable way to switch data sources. Pass `-D` at JVM startup and run independent processes.
 
-### Sai lầm 6 — Nghĩ HOST luôn có trên Linux và cho mọi locale
+### Mistake 6 — Assuming HOST Is Always Available on Linux and for All Locales
 
-Oracle JDK 26 mô tả HOST trên Windows/macOS và phụ thuộc default OS customizations. Không kỳ vọng tác động giống nhau trên mọi platform/JDK vendor.
+Oracle JDK 26 documents HOST on Windows/macOS, reflecting primarily user default settings. Never expect identical behavior across all platforms or JDK vendors.
 
-### Sai lầm 7 — Dùng nguồn dữ liệu đã bị loại bỏ
+### Mistake 7 — Using Removed Data Sources
 
-Các provider legacy `JRE`/`COMPAT` đã **bị gỡ khỏi JDK từ JDK 23**; chúng không phải cách hợp lệ để khôi phục dữ liệu JDK 8 trong JDK 26. Nếu có format compatibility thật sự, dùng patterns cố định theo contract hoặc tạo provider hiện hành phù hợp.
+Legacy `JRE`/`COMPAT` providers were **removed from the JDK starting in JDK 23**; they are not a valid way to restore JDK 8 data in JDK 26. If strict format compatibility is needed, use explicit fixed patterns per contract or build an appropriate modern provider.
 
-### Sai lầm 8 — Bỏ qua `jdk.localedata` khi tạo custom runtime image
+### Mistake 8 — Omitting `jdk.localedata` When Building a Custom Runtime Image
 
-Ứng dụng vẫn tạo được `Locale.forLanguageTag("vi-VN")`, nhưng các localized resources ngoài `java.base` có thể không còn. Kiểm tra module composition, `jlink --include-locales` và runtime end-to-end.
+The application can still construct `Locale.forLanguageTag("vi-VN")`, yet localized resources outside `java.base` may be missing. Check module composition, `jlink --include-locales`, and end-to-end runtime behavior.
 
-### Sai lầm 9 — Nghĩ NumberFormatProvider thay tất cả localized APIs
+### Mistake 9 — Thinking `NumberFormatProvider` Replaces All Localized APIs
 
-Một SPI class cung cấp đúng **service type** của nó; không tự kiểm soát DateFormat, CurrencyName, Locale display names hoặc TimeZoneName.
+An SPI class provides only its **own service type**; it does not control `DateFormat`, `CurrencyName`, locale display names, or `TimeZoneName`.
 
-### Sai lầm 10 — Hard-code output theo một JDK rồi coi là Java spec
+### Mistake 10 — Hard-Coding One JDK's Output as the Java Specification
 
-Localized formatting có data version và implementation. Test snapshots có thể hợp lệ với JDK pinned, nhưng không nên dùng làm tuyên bố bất biến cho mọi JDK.
+Localized formatting has versioned data and implementations. Snapshot tests can be valid for a pinned JDK, but must not be treated as immutable promises across all JDKs.
 
-### Sai lầm 11 — Không xét Locale extensions
+### Mistake 11 — Ignoring Locale Extensions
 
-Ví dụ numbering system `-u-nu-thai` có thể ảnh hưởng formatter. `isSupportedLocale` mặc định bỏ qua extensions khi so sánh; provider chuyên biệt cần override khi extensions làm thay đổi khả năng hỗ trợ.
+For instance, numbering system `-u-nu-thai` can affect formatters. Default `isSupportedLocale` ignores extensions when comparing; specialized providers must override it whenever extensions change supportability.
 
-### Sai lầm 12 — Gọi Locale.getDefault() khi đã có locale từ user profile
+### Mistake 12 — Calling `Locale.getDefault()` When a User Profile Locale Exists
 
-Server locale có thể khác user locale. Nếu nội dung gửi cho user đã có BCP 47 tag, dùng locale tường minh cho formatter và display names.
+The server locale can differ from the user's locale. When user-facing content already has a BCP 47 tag, pass the locale explicitly to formatters and display-name APIs.
 
-## 14. Checklist trước khi triển khai Locale SPI
+## 14. Pre-Deployment Checklist for Locale SPI
 
-1. Xác định **JDK/vendor/build** đang dùng và **CLDR data version** theo tài liệu distribution.
-2. Xác định code được launch trên classpath hay named module, provider được đóng gói/đăng ký đúng cơ chế.
-3. Ghi rõ `java.locale.providers` trong JVM arguments và thứ tự dự kiến, không dựa vào việc set sau startup.
-4. Nếu dùng SPI classpath, kiểm tra `META-INF/services/<service-type>` tồn tại trong JAR/output đúng tên.
-5. Nếu dùng named module, kiểm tra `module-info.java` có `provides` implementation và module được resolved.
-6. Xác nhận phạm vi `getAvailableLocales()` và `isSupportedLocale(...)`, gồm các extensions quan trọng.
-7. Dùng test **chứng minh provider thực sự được chọn**, không chỉ class load được.
-8. Kiểm tra CLDR fallback khi provider không có service/locale.
-9. Kiểm tra locale mặc định thuộc category `FORMAT` hay `DISPLAY`, không vô ý dùng server locale.
-10. Nếu tạo runtime image bằng `jlink`, xác nhận `jdk.localedata` và `--include-locales` đáp ứng vùng ngôn ngữ sản phẩm.
-11. Có test với số, ngày, tiền tệ, locale display names khi các nhóm đó nằm trong phạm vi sản phẩm.
-12. Không áp dụng dữ liệu localized text làm format lưu trữ hoặc wire format khi cần deterministic machines.
-13. Khi nâng JDK, kiểm thử parsing các giá trị do bản cũ phát sinh; không chỉ so bản dịch hiển thị.
-14. Thử locale extensions và locale không hỗ trợ để chắc chắn fallback/provenance đúng.
-15. Nếu `HOST` quan trọng, kiểm thử trên đúng OS/user configuration, tránh output snapshot cross-platform.
-16. Giới hạn provider ở nguồn đáng tin cậy: SPI code chạy **trong process**, không phải data file thụ động.
-17. Log các thông tin chẩn đoán cấu hình cần thiết nhưng tránh ghi dữ liệu nhạy cảm của người dùng.
-18. Viết tài liệu compatibility khi thay đổi thứ tự nguồn và cập nhật localization patterns.
+1. Identify your **JDK/vendor/build** and **CLDR data version** per distribution documentation.
+2. Confirm whether code launches on the classpath or as named modules, and register/package the provider with the matching mechanism.
+3. Specify `java.locale.providers` explicitly in JVM startup arguments in the intended order; never rely on setting it after startup.
+4. For classpath SPI, verify `META-INF/services/<service-type>` exists in the JAR/output under the exact name.
+5. For named modules, verify `module-info.java` declares `provides` and the module is resolved.
+6. Verify the scope of `getAvailableLocales()` and `isSupportedLocale(...)`, including important extensions.
+7. Include tests **proving the provider is actually selected**, not just loadable.
+8. Test CLDR fallback when the provider lacks a service/locale.
+9. Distinguish default category `FORMAT` vs. `DISPLAY`, avoiding accidental dependence on server locale.
+10. When building a runtime image with `jlink`, verify `jdk.localedata` and `--include-locales` cover product languages/regions.
+11. Test numbers, dates, currencies, and locale display names wherever those categories are in product scope.
+12. Never use localized display text as stored or wire format when machine determinism is needed.
+13. When upgrading JDKs, test parsing values produced by the older release—not just display labels.
+14. Test locale extensions and unsupported locales to confirm accurate fallback/provenance.
+15. If `HOST` matters, test on actual OS/user configurations and avoid cross-platform output snapshots.
+16. Restrict providers to trusted sources: SPI code executes **in-process**, not as passive data.
+17. Log necessary configuration diagnostics while avoiding sensitive user data.
+18. Document compatibility when altering source order or updating localization patterns.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. JDK 26 dùng những loại locale data sources chính nào?**
+**1. What primary locale data source types does JDK 26 support?**
 
-`CLDR`, `SPI` và `HOST`. CLDR là mặc định; SPI do ứng dụng cung cấp, HOST phụ thuộc OS/JDK implementation.
+`CLDR`, `SPI`, and `HOST`. `CLDR` is default; `SPI` is application-supplied; `HOST` depends on OS/JDK implementation.
 
-**2. Cách chỉ ưu tiên SPI cho services mà ứng dụng triển khai, nhưng vẫn cho CLDR làm nguồn dự phòng?**
+**2. How do you prioritize SPI only for services implemented by the application while keeping CLDR as fallback?**
 
-Khởi động với `-Djava.locale.providers=SPI,CLDR`. Provider phải tồn tại và được đăng ký đúng loại service.
+Launch with `-Djava.locale.providers=SPI,CLDR`. The provider must exist and be registered under the exact service type.
 
-**3. `CLDR,SPI` có làm mọi provider SPI vô hiệu không?**
+**3. Does `CLDR,SPI` disable all SPI providers?**
 
-Không. CLDR ưu tiên phần nó hỗ trợ; SPI có thể phục vụ locale/service khác còn thiếu, như `zz-ZZ` trong demo.
+No. CLDR takes precedence for what it supports; SPI can still serve missing locales/services, such as `zz-ZZ` in the demo.
 
-**4. `NumberFormatProvider` có thay locale date/time patterns không?**
+**4. Does `NumberFormatProvider` alter locale date/time patterns?**
 
-Không. Nó chỉ cung cấp `NumberFormat`. Date/time localization dùng các API và dịch vụ liên quan khác.
+No. It supplies `NumberFormat` only. Date/time localization uses separate APIs and services.
 
-**5. Có nên đổi `java.locale.providers` giữa runtime bằng `System.setProperty` không?**
+**5. Should you change `java.locale.providers` mid-runtime via `System.setProperty`?**
 
-Không nên: thứ tự được cache khi lớp provider của runtime khởi tạo. Dùng launcher argument và một JVM process mới.
+No: provider order is cached when runtime provider classes initialize. Use launcher arguments and separate JVM processes.
 
-**6. Tại sao provider class có mặt trong JAR nhưng không được gọi?**
+**6. Why might a provider class be in the JAR yet never get called?**
 
-Có thể thiếu `SPI` trong provider order, sai file `META-INF/services` hoặc sai `provides` của module, class/provider không visible, hay CLDR đứng trước và đã đáp ứng locale/service.
+`SPI` may be missing from the provider order, `META-INF/services` or module `provides` may be wrong, the class/provider may not be visible, or CLDR came first and already satisfied the locale/service.
 
-**7. Tại sao chạy trên full JDK hỗ trợ Vietnamese nhưng jlink image lại không?**
+**7. Why does Vietnamese work on a full JDK yet fail on a `jlink` image?**
 
-Dữ liệu locale ngoài English/ROOT trong `java.base` chủ yếu thuộc `jdk.localedata`; custom runtime có thể bỏ/lọc module hoặc locales đó.
+Locale data beyond English/ROOT in `java.base` lives primarily in `jdk.localedata`; a custom runtime image can omit or filter out that module or those locales.
 
-**8. HOST có cung cấp mọi thông tin cho mọi locale trên mọi OS không?**
+**8. Does HOST provide full data for all locales on every OS?**
 
-Không. JDK 26 Oracle nêu HOST trên Windows/macOS, chủ yếu phản ánh cấu hình user default. Phạm vi phụ thuộc OS/JDK implementation.
+No. Oracle JDK 26 documents HOST on Windows/macOS, reflecting primarily user default settings. Scope depends on OS/JDK implementation.
 
-**9. `Locale.forLanguageTag("vi-VN")` có bảo đảm NumberFormat cho vi-VN có dữ liệu riêng không?**
+**9. Does `Locale.forLanguageTag("vi-VN")` guarantee `NumberFormat` has dedicated data for `vi-VN`?**
 
-Không. Việc tạo Locale object độc lập với locale service data đang có; runtime có thể fallback hoặc thiếu dữ liệu theo image.
+No. Constructing a `Locale` is independent of available locale service data; the runtime may fall back or lack data depending on the image.
 
-**10. JDK 26 dùng CLDR version nào theo Javadoc?**
+**10. Which CLDR version does JDK 26 use per Javadoc?**
 
-CLDR 48. Không xem patterns của CLDR 48 là bất biến với JDK versions sau.
+CLDR 48. Do not assume CLDR 48 patterns remain immutable across future JDK versions.
 
-**11. Provider có nhất thiết nhận đúng loại Locale object xuất hiện trong getAvailableLocales khi fallback không?**
+**11. Is a provider guaranteed to receive the exact `Locale` instance listed in `getAvailableLocales` during fallback?**
 
-Không nhất thiết. Theo hợp đồng `LocaleServiceProvider`, khi dùng candidate matching, factory có thể truyền **requested Locale ban đầu**, gồm extensions, vào phương thức tạo object/tên. Provider phải tuân thủ contract của dịch vụ.
+Not necessarily. Per the `LocaleServiceProvider` contract, during candidate matching, the factory may pass **the original requested Locale**, including extensions, into the object/name creation method. The provider must follow the service contract.
 
-**12. Khi ứng dụng cần kết quả parsing ổn định qua các bản JDK, có nên dựa vào DateFormat.getDateInstance(MEDIUM,locale) như một protocol format không?**
+**12. When an application needs stable parsing across JDK releases, should it rely on `DateFormat.getDateInstance(MEDIUM, locale)` as a protocol format?**
 
-Không. Patterns/data theo JDK có thể thay đổi. Dùng format machine-stable hoặc pattern được quản lý rõ ràng, và có test cho dữ liệu thật.
+No. JDK patterns/data can change. Use a machine-stable format or explicitly managed pattern, and test against real data.
 
-## Tài liệu chính thức hiện hành
+## Current Official Documentation
 
-- [Oracle Java SE 26 — `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): CLDR/SPI/HOST, `java.locale.providers`, phạm vi providers, `getAvailableLocales()`, `isSupportedLocale()`, fallback và CLDR versions.
-- [Oracle — JDK 26 Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): ba nguồn, CLDR 48, HOST theo nền tảng, module `jdk.localedata` và `jlink --include-locales`.
-- [Oracle Java SE 26 — `NumberFormatProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/NumberFormatProvider.html): factory methods mà một custom number provider phải triển khai.
-- [Oracle Java SE 26 — `NumberFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): các factory methods và locale extensions.
-- [Oracle Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): BCP 47, locale mặc định, `getAvailableLocales()` và locale data support.
-- [Oracle Java SE 26 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): đăng ký providers trên classpath và JPMS.
-- [Oracle Java SE 26 — `jlink`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): `--add-modules`, `--include-locales` và image composition.
-- [Oracle Java SE 26 Migration Guide — Removed Components](https://docs.oracle.com/en/java/javase/26/migrate/removed-tools-components.html): ghi nhận `JRE/COMPAT` locale data đã bị loại từ JDK 23.
-- [Oracle Java SE 26 — Internationalization Overview](https://docs.oracle.com/en/java/javase/26/intl/internationalization-guide.html): nền tảng quốc tế hóa và phạm vi dữ liệu locale.
+- [Oracle Java SE 26 — `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): `CLDR/SPI/HOST`, `java.locale.providers`, provider scope, `getAvailableLocales()`, `isSupportedLocale()`, fallback, and CLDR versions.
+- [Oracle — JDK 26 Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): three sources, CLDR 48, platform-dependent HOST, `jdk.localedata` module, and `jlink --include-locales`.
+- [Oracle Java SE 26 — `NumberFormatProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/NumberFormatProvider.html): factory methods a custom number provider must implement.
+- [Oracle Java SE 26 — `NumberFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): factory methods and locale extensions.
+- [Oracle Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): BCP 47, default locale, `getAvailableLocales()`, and locale data support.
+- [Oracle Java SE 26 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): registering providers on classpath and JPMS.
+- [Oracle Java SE 26 — `jlink`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): `--add-modules`, `--include-locales`, and image composition.
+- [Oracle Java SE 26 Migration Guide — Removed Components](https://docs.oracle.com/en/java/javase/26/migrate/removed-tools-components.html): notes `JRE/COMPAT` locale data was removed in JDK 23.
+- [Oracle Java SE 26 — Internationalization Overview](https://docs.oracle.com/en/java/javase/26/intl/internationalization-guide.html): internationalization fundamentals and locale data scope.
 
-**Ghi nhớ:** **`Locale` chọn ngôn ngữ/khu vực; `java.locale.providers` chọn thứ tự nguồn dữ liệu; `LocaleServiceProvider` quyết định phạm vi một dịch vụ; runtime image quyết định dữ liệu JDK thực sự có.** Trong JDK 26, `CLDR` là mặc định, `SPI` cho phép cung cấp data chuyên biệt, `HOST` phụ thuộc hệ điều hành. Muốn ứng dụng ổn định, cần pin JDK/toolchain phù hợp, cấu hình `-D` tại startup, kiểm thử theo **service + locale + provider order + runtime image**, không dựa vào giả định mọi locale data đều bất biến hoặc mọi provider đều bao phủ toàn bộ APIs.
+**Key Takeaway:** **`Locale` selects the language/region; `java.locale.providers` selects data source order; `LocaleServiceProvider` defines a single service's scope; the runtime image determines what JDK data actually exists.** In JDK 26, `CLDR` is default, `SPI` provides specialized data, and `HOST` depends on the OS. For stable applications, pin your JDK/toolchain appropriately, pass `-D` flags at startup, and test along **service + locale + provider order + runtime image** rather than assuming all locale data is immutable or that any single provider covers every API.

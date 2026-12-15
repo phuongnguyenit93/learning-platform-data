@@ -1,20 +1,20 @@
-# So sánh từ điển bằng Arrays.compare
+# Lexicographical Comparison with Arrays.compare
 
-Từ Java 9, lớp `java.util.Arrays` cung cấp `Arrays.compare(...)` để so sánh hai mảng theo thứ tự từ điển (lexicographical order). Phương thức xem mỗi mảng như một dãy phần tử có thứ tự: so sánh từ đầu đến cuối, dừng ở vị trí khác nhau đầu tiên, hoặc dùng độ dài để quyết định khi một mảng là tiền tố của mảng còn lại.
+Since Java 9, the `java.util.Arrays` class provides `Arrays.compare(...)` to compare two arrays in lexicographical order. The method treats each array as an ordered sequence of elements: comparing from start to finish, stopping at the first differing position, or using length to decide when one array is a prefix of the other.
 
-`Arrays.compare` hữu ích khi cần sắp xếp hoặc so sánh các dãy giá trị, khóa ghép, phiên bản dạng mảng hay dữ liệu nhị phân đã được biểu diễn thành các phần tử. Phương thức không sắp xếp và không thay đổi hai mảng; nó chỉ trả về kết quả so sánh.
+`Arrays.compare` is useful when you need to sort or compare sequences of values, composite keys, array-represented versions, or binary data already represented as elements. The method does not sort and does not modify either array; it only returns the comparison result.
 
-## 1. Quy tắc so sánh từ điển
+## 1. Lexicographical Comparison Rules
 
-Với hai mảng `a` và `b` có cùng kiểu phần tử, quy tắc được áp dụng theo thứ tự:
+For two arrays `a` and `b` with the same element type, the rules are applied in order:
 
-1. So sánh `a[0]` với `b[0]`.
-2. Nếu hai phần tử bằng nhau theo quy tắc so sánh của kiểu dữ liệu, chuyển sang vị trí tiếp theo.
-3. Tại vị trí đầu tiên có khác biệt, kết quả so sánh của hai phần tử quyết định thứ tự của cả hai mảng.
-4. Nếu tất cả phần tử trong phần chung đều bằng nhau, mảng ngắn hơn đứng trước mảng dài hơn.
-5. Nếu hai mảng có cùng độ dài và mọi cặp phần tử đều bằng nhau theo quy tắc so sánh, kết quả là 0.
+1. Compare `a[0]` with `b[0]`.
+2. If the two elements are equal according to the data type's comparison rules, move to the next position.
+3. At the first differing position, the comparison result of those two elements determines the order of both arrays.
+4. If all elements in the common part are equal, the shorter array comes before the longer array.
+5. If both arrays have the same length and every pair of elements is equal according to the comparison rules, the result is 0.
 
-Ví dụ:
+Example:
 
 ```java
 int[] a = {2, 4, 7};
@@ -23,72 +23,72 @@ int[] b = {2, 5, 1};
 int result = Arrays.compare(a, b);
 ```
 
-Hai mảng có phần tử đầu tiên cùng là 2. Ở vị trí tiếp theo, 4 nhỏ hơn 5 nên `a` đứng trước `b`. Phần tử 7 và 1 không còn ảnh hưởng vì thứ tự đã được xác định tại vị trí khác nhau đầu tiên.
+Both arrays have 2 as their first element. At the next position, 4 is less than 5, so `a` comes before `b`. Elements 7 and 1 no longer have any effect because the order was determined at the first differing position.
 
-Một số trường hợp biên:
+Some edge cases:
 
-| Mảng thứ nhất | Mảng thứ hai | Kết quả |
+| First array | Second array | Result |
 |---|---|---|
-| `[1, 3, 5]` | `[1, 4, 0]` | Mảng thứ nhất nhỏ hơn vì 3 nhỏ hơn 4 |
-| `[2, 4]` | `[2, 4, 0]` | Mảng thứ nhất nhỏ hơn vì là tiền tố ngắn hơn |
-| `[2, 4, 0]` | `[2, 4]` | Mảng thứ nhất lớn hơn vì dài hơn sau phần chung bằng nhau |
-| `[7, 8]` | `[7, 8]` | Bằng nhau, kết quả 0 |
-| `[]` | `[1]` | Mảng rỗng nhỏ hơn mảng có một phần tử |
-| `[]` | `[]` | Bằng nhau, kết quả 0 |
+| `[1, 3, 5]` | `[1, 4, 0]` | First array is less because 3 is less than 4 |
+| `[2, 4]` | `[2, 4, 0]` | First array is less because it is a shorter prefix |
+| `[2, 4, 0]` | `[2, 4]` | First array is greater because it is longer after an equal common part |
+| `[7, 8]` | `[7, 8]` | Equal, result is 0 |
+| `[]` | `[1]` | Empty array is less than an array with one element |
+| `[]` | `[]` | Equal, result is 0 |
 
-Đây là so sánh theo thứ tự phần tử, không phải so sánh độ dài trước. Một mảng dài hơn vẫn có thể đứng trước mảng ngắn hơn nếu phần tử khác nhau đầu tiên của nó nhỏ hơn.
+This is an element-order comparison, not a length-first comparison. A longer array can still come before a shorter array if its first differing element is smaller.
 
-## 2. Giá trị trả về
+## 2. Return Value
 
-`Arrays.compare` trả về một số nguyên:
+`Arrays.compare` returns an integer:
 
-- Số âm: mảng thứ nhất nhỏ hơn mảng thứ hai.
-- 0: hai mảng bằng nhau theo quy tắc so sánh đang dùng.
-- Số dương: mảng thứ nhất lớn hơn mảng thứ hai.
+- Negative number: the first array is less than the second array.
+- 0: the two arrays are equal according to the comparison rules being used.
+- Positive number: the first array is greater than the second array.
 
-Chỉ dựa vào dấu của kết quả. Không giả định phương thức luôn trả về chính xác `-1` hoặc `1`. Cách viết rõ ràng thường là:
+Rely only on the sign of the result. Do not assume the method always returns exactly `-1` or `1`. A clear way to write it is usually:
 
 ```java
 int result = Arrays.compare(first, second);
 
 if (result < 0) {
-    System.out.println("first đứng trước second");
+    System.out.println("first comes before second");
 } else if (result > 0) {
-    System.out.println("first đứng sau second");
+    System.out.println("first comes after second");
 } else {
-    System.out.println("Hai mảng bằng nhau theo thứ tự so sánh");
+    System.out.println("Both arrays are equal according to comparison order");
 }
 ```
 
-`Arrays.compare(a, b) == 0` cũng không nhất thiết tương đương với `Arrays.equals(a, b)` trong mọi trường hợp. Với mảng object, comparator có thể xem hai object khác nhau là bằng nhau về thứ tự nếu comparator trả về 0. `Arrays.equals` kiểm tra tính bằng nhau theo `equals` của phần tử; `Arrays.compare` kiểm tra thứ tự.
+`Arrays.compare(a, b) == 0` is also not necessarily equivalent to `Arrays.equals(a, b)` in every case. For object arrays, a comparator can treat two different objects as equal in order if the comparator returns 0. `Arrays.equals` checks equality using element `equals`; `Arrays.compare` checks ordering.
 
-## 3. Các overload thường dùng
+## 3. Commonly Used Overloads
 
-`Arrays.compare` có overload cho các mảng primitive và mảng object:
+`Arrays.compare` has overloads for primitive arrays and object arrays:
 
-| Kiểu mảng | Cách gọi |
+| Array type | Invocation |
 |---|---|
 | Primitive | `Arrays.compare(int[] a, int[] b)` |
-| Primitive khác | `Arrays.compare(byte[] a, byte[] b)`, `Arrays.compare(long[] a, long[] b)`, `Arrays.compare(double[] a, double[] b)` và các kiểu primitive còn lại |
-| Object có thứ tự tự nhiên | `Arrays.compare(T[] a, T[] b)` với `T` triển khai `Comparable` |
-| Object dùng quy tắc riêng | `Arrays.compare(T[] a, T[] b, Comparator<? super T> cmp)` |
-| Một đoạn của hai mảng | Overload nhận chỉ số bắt đầu và kết thúc của từng mảng |
+| Other primitives | `Arrays.compare(byte[] a, byte[] b)`, `Arrays.compare(long[] a, long[] b)`, `Arrays.compare(double[] a, double[] b)`, and the remaining primitive types |
+| Objects with natural ordering | `Arrays.compare(T[] a, T[] b)` where `T` implements `Comparable` |
+| Objects with custom rules | `Arrays.compare(T[] a, T[] b, Comparator<? super T> cmp)` |
+| A slice of two arrays | Overloads taking start and end indices for each array |
 
-Các overload so sánh đoạn mảng dùng khoảng nửa mở `[fromIndex, toIndex)`: lấy phần tử từ chỉ số bắt đầu và không lấy chỉ số kết thúc. Ví dụ:
+The range-comparison overloads use the half-open interval `[fromIndex, toIndex)`: including elements starting from the start index and excluding the end index. Example:
 
 ```java
 int[] full = {99, 2, 4, 99};
 int[] pair = {2, 4};
 
 int result = Arrays.compare(full, 1, 3, pair, 0, 2);
-// So sánh [2, 4] với [2, 4], kết quả là 0.
+// Compares [2, 4] with [2, 4], result is 0.
 ```
 
-Chỉ số và khoảng phải hợp lệ đối với mảng tương ứng. Hãy kiểm tra ranh giới khi tính chỉ số động từ dữ liệu bên ngoài.
+Indices and ranges must be valid for their respective arrays. Validate bounds when computing indices dynamically from external data.
 
-## 4. So sánh mảng object và dùng Comparator
+## 4. Comparing Object Arrays and Using Comparator
 
-Với mảng object, overload không nhận comparator sử dụng thứ tự tự nhiên của phần tử. Kiểu phần tử cần triển khai `Comparable`:
+For object arrays, overloads without a comparator use the natural ordering of the elements. The element type must implement `Comparable`:
 
 ```java
 String[] first = {"An", "Binh"};
@@ -97,9 +97,9 @@ String[] second = {"An", "Chi"};
 int result = Arrays.compare(first, second);
 ```
 
-`String` triển khai `Comparable<String>`, vì vậy Java có thể so sánh các phần tử theo thứ tự tự nhiên của chuỗi.
+`String` implements `Comparable<String>`, so Java can compare the elements according to natural string ordering.
 
-Nếu cần quy tắc khác, truyền `Comparator`:
+If a different rule is needed, pass a `Comparator`:
 
 ```java
 String[] lower = {"An", "binh"};
@@ -113,19 +113,19 @@ int ignoreCase = Arrays.compare(
 );
 ```
 
-Trong thứ tự tự nhiên, chữ thường và chữ hoa có vị trí khác nhau theo thứ tự ký tự của `String`. Comparator không phân biệt hoa thường có thể xem hai phần tử tương ứng là bằng nhau.
+In natural ordering, lowercase and uppercase letters have different positions according to `String` character order. A case-insensitive comparator can treat the two corresponding elements as equal.
 
-Comparator nên xác định một thứ tự nhất quán và có tính bắc cầu. Nếu comparator trả về 0 cho hai object khác nhau, `Arrays.compare` coi chúng bằng nhau về thứ tự tại vị trí đó; điều này không khẳng định hai object có cùng tham chiếu hoặc `equals` trả về true.
+A comparator should define a consistent and transitive ordering. If the comparator returns 0 for two different objects, `Arrays.compare` considers them equal in order at that position; this does not assert that the two objects share the same reference or that `equals` returns true.
 
-Với mảng object có phần tử `null`, cách xử lý phụ thuộc overload và comparator. So sánh tự nhiên không tự định nghĩa thứ tự cho `null`; nếu dữ liệu có thể chứa null, hãy dùng comparator có quy tắc null rõ ràng, chẳng hạn `Comparator.nullsFirst(...)` hoặc `Comparator.nullsLast(...)`. Bản thân hai tham chiếu mảng truyền vào cũng phải khác null.
+For object arrays containing `null` elements, behavior depends on the overload and comparator. Natural ordering does not automatically define an order for `null`; if the data may contain nulls, use a comparator with an explicit null policy, such as `Comparator.nullsFirst(...)` or `Comparator.nullsLast(...)`. Both array references passed in must themselves be non-null.
 
-## 5. Phân biệt so sánh signed và unsigned
+## 5. Distinguishing Signed and Unsigned Comparison
 
-Với các kiểu số nguyên có dấu như `byte`, `short`, `int` và `long`, `Arrays.compare` dùng thứ tự số có dấu. Java diễn giải bit cao nhất là bit dấu.
+For signed integer types such as `byte`, `short`, `int`, and `long`, `Arrays.compare` uses signed numeric order. Java interprets the highest bit as the sign bit.
 
-Khi cần so sánh các giá trị theo cách diễn giải không dấu, Java 9 cũng cung cấp `Arrays.compareUnsigned` cho mảng `byte[]`, `short[]`, `int[]` và `long[]`.
+When you need to compare values under an unsigned interpretation, Java 9 also provides `Arrays.compareUnsigned` for `byte[]`, `short[]`, `int[]`, and `long[]` arrays.
 
-Ví dụ với byte:
+Example with bytes:
 
 ```java
 byte[] highBit = {(byte) 0xFF};
@@ -135,34 +135,34 @@ System.out.println(Arrays.compare(highBit, lowValue) < 0);
 System.out.println(Arrays.compareUnsigned(highBit, lowValue) > 0);
 ```
 
-Kết quả:
+Output:
 
 ```text
 true
 true
 ```
 
-Giải thích:
+Explanation:
 
-- `(byte) 0xFF` có giá trị signed là -1. Theo thứ tự có dấu, -1 nhỏ hơn 1.
-- Khi so sánh unsigned, cùng bit pattern `0xFF` được diễn giải là 255. Vì vậy 255 lớn hơn 1.
-- `compareUnsigned` không sửa bit hoặc chuyển đổi mảng nguồn. Nó chỉ thay đổi cách diễn giải giá trị khi so sánh.
+- `(byte) 0xFF` has a signed value of -1. In signed order, -1 is less than 1.
+- In unsigned comparison, the same bit pattern `0xFF` is interpreted as 255. Therefore, 255 is greater than 1.
+- `compareUnsigned` does not modify bits or convert the source arrays. It only changes how values are interpreted during comparison.
 
-Dùng so sánh unsigned khi các phần tử biểu diễn trường nhị phân, byte dữ liệu, số nguyên không dấu trong giao thức hoặc định dạng lưu trữ. Với dữ liệu số học thông thường của Java, `Arrays.compare` theo thứ tự có dấu thường là lựa chọn phù hợp.
+Use unsigned comparison when elements represent binary fields, data bytes, or unsigned integers in protocols or storage formats. For standard Java arithmetic data, signed `Arrays.compare` is usually the appropriate choice.
 
-## 6. Lưu ý với float và double
+## 6. Notes on float and double
 
-Khi so sánh `float[]` hoặc `double[]`, thứ tự phần tử tuân theo quy tắc của `Float.compare` hoặc `Double.compare`:
+When comparing `float[]` or `double[]`, element ordering follows the rules of `Float.compare` or `Double.compare`:
 
-- `NaN` được xếp sau các giá trị số thông thường, kể cả vô cực dương.
-- Các giá trị NaN được xem là bằng nhau theo phép so sánh này.
-- `-0.0` nhỏ hơn `+0.0`.
+- `NaN` is ordered after all normal numeric values, including positive infinity.
+- NaN values are considered equal under this comparison.
+- `-0.0` is less than `+0.0`.
 
-Điểm cuối khác với phép so sánh toán học `-0.0 == +0.0` trong Java, vốn cho kết quả true. Nếu thứ tự của dữ liệu dấu phẩy động quan trọng, hãy nhớ rằng `Arrays.compare` dùng quy tắc so sánh tổng thứ tự của wrapper tương ứng, không chỉ dùng toán tử `<` và `>`.
+The last point differs from the mathematical comparison `-0.0 == +0.0` in Java, which evaluates to true. If the ordering of floating-point data matters, remember that `Arrays.compare` uses the total ordering rules of the corresponding wrapper class, not just the `<` and `>` operators.
 
-## 7. Ví dụ Java chạy được
+## 7. Runnable Java Example
 
-Ví dụ sau minh họa thứ tự từ điển, tiền tố, mảng bằng nhau, signed/unsigned, comparator và signed zero.
+The following example demonstrates lexicographical order, prefixes, equal arrays, signed/unsigned comparison, comparators, and signed zero.
 
 ```java
 import java.util.Arrays;
@@ -206,14 +206,14 @@ public class Main {
 }
 ```
 
-Lưu mã vào `Main.java` và chạy bằng JDK 17 trở lên:
+Save the code to `Main.java` and run with JDK 17 or later:
 
 ```bash
 javac --release 17 Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 first < second: true
@@ -226,33 +226,33 @@ case-insensitive order equal: true
 negative zero < positive zero: true
 ```
 
-Từng kết quả phản ánh một quy tắc riêng:
+Each output line reflects a specific rule:
 
-1. Mảng `first` nhỏ hơn `second` vì 4 nhỏ hơn 5 tại vị trí khác nhau đầu tiên.
-2. Mảng `[2, 4]` nhỏ hơn `[2, 4, 0]` vì nó là tiền tố ngắn hơn.
-3. Hai mảng có cùng phần tử theo cùng thứ tự cho kết quả 0.
-4. Byte `0xFF` nhỏ hơn `0x01` theo signed order nhưng lớn hơn theo unsigned order.
-5. Thứ tự tự nhiên của chuỗi phân biệt chữ hoa và chữ thường; comparator case-insensitive cho kết quả 0.
-6. `-0.0` được xếp trước `+0.0` trong thứ tự của `Double.compare`.
+1. Array `first` is less than `second` because 4 is less than 5 at the first differing position.
+2. Array `[2, 4]` is less than `[2, 4, 0]` because it is a shorter prefix.
+3. Two arrays with the same elements in the same order return 0.
+4. Byte `0xFF` is less than `0x01` in signed order but greater in unsigned order.
+5. Natural String ordering is case-sensitive; the case-insensitive comparator yields 0.
+6. `-0.0` is ordered before `+0.0` under `Double.compare` ordering.
 
-## 8. Arrays.compare khác gì equals và sort?
+## 8. How Does Arrays.compare Differ from equals and sort?
 
-| API | Mục đích | Có thay đổi mảng nguồn không? |
+| API | Purpose | Modifies source arrays? |
 |---|---|---|
-| `Arrays.compare(a, b)` | Xác định thứ tự từ điển giữa hai mảng | Không |
-| `Arrays.compareUnsigned(a, b)` | So sánh theo thứ tự không dấu cho các kiểu được hỗ trợ | Không |
-| `Arrays.equals(a, b)` | Kiểm tra hai mảng có cùng độ dài và phần tử tương ứng bằng nhau | Không |
-| `Arrays.sort(a)` | Sắp xếp phần tử trong một mảng | Có |
+| `Arrays.compare(a, b)` | Determines lexicographical order between two arrays | No |
+| `Arrays.compareUnsigned(a, b)` | Compares in unsigned order for supported types | No |
+| `Arrays.equals(a, b)` | Checks whether two arrays have the same length and equal corresponding elements | No |
+| `Arrays.sort(a)` | Sorts elements within a single array | Yes |
 
-`Arrays.equals` trả về boolean và phù hợp khi chỉ cần kiểm tra bằng nhau. `Arrays.compare` trả về dấu thứ tự, nên phù hợp khi cần sắp xếp nhiều mảng hoặc quyết định mảng nào đứng trước.
+`Arrays.equals` returns a boolean and is suitable when you only need to check equality. `Arrays.compare` returns an ordering sign, making it suitable when you need to sort multiple arrays or decide which array comes first.
 
-`Arrays.sort` sắp xếp một mảng tại chỗ. Nó không thay thế `Arrays.compare`: nếu chỉ muốn so sánh hai dãy theo thứ tự hiện tại, không nên sắp xếp chúng trước vì việc đó làm thay đổi ý nghĩa vị trí phần tử.
+`Arrays.sort` sorts an array in place. It does not replace `Arrays.compare`: if you only want to compare two sequences in their current order, do not sort them first because doing so changes the positional meaning of the elements.
 
-## 9. Ứng dụng thực tế
+## 9. Practical Applications
 
-**Sắp xếp các dãy số**
+**Sorting sequences of numbers**
 
-Có thể dùng `Arrays.compare` làm comparator khi sắp xếp một danh sách các mảng:
+You can use `Arrays.compare` as a comparator when sorting a list of arrays:
 
 ```java
 List<int[]> sequences = new ArrayList<>();
@@ -263,35 +263,35 @@ sequences.add(new int[]{2, 3, 8});
 sequences.sort(Arrays::compare);
 ```
 
-Các dãy được sắp theo thứ tự từ điển. Đoạn mã này cần import `java.util.ArrayList` và `java.util.List`.
+The sequences are sorted in lexicographical order. This snippet requires importing `java.util.ArrayList` and `java.util.List`.
 
-**So sánh khóa ghép**
+**Comparing composite keys**
 
-Một khóa gồm nhiều trường có thể được biểu diễn thành mảng hoặc object có comparator. So sánh từ điển giúp trường đầu tiên có khác biệt quyết định thứ tự; các trường sau chỉ dùng khi trường trước bằng nhau. Trong ứng dụng nghiệp vụ, hãy chọn kiểu dữ liệu thể hiện đúng miền giá trị và tránh ép các trường không cùng kiểu vào một mảng chỉ để tận dụng API.
+A multi-field key can be represented as an array or an object with a comparator. Lexicographical comparison lets the first differing field determine the order; later fields are used only when earlier fields are equal. In business applications, choose data types that accurately represent the value domain and avoid forcing heterogeneous fields into a single array just to use the API.
 
-**So sánh dữ liệu nhị phân**
+**Comparing binary data**
 
-`Arrays.compareUnsigned` phù hợp khi mỗi phần tử là một đơn vị bit pattern cần được hiểu như giá trị không dấu. Điều này hữu ích khi so sánh các đoạn byte hoặc số nguyên được giải mã từ giao thức. Cần xác định trước thứ tự byte (endianness) khi chuyển nhiều byte thành số nguyên; `compareUnsigned` không tự giải mã byte order cho bạn.
+`Arrays.compareUnsigned` is suitable when each element is a bit-pattern unit that must be interpreted as an unsigned value. This is useful when comparing byte slices or integers decoded from protocols. Determine byte order (endianness) beforehand when converting multiple bytes into integers; `compareUnsigned` does not decode byte order for you.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-- **Chỉ so sánh độ dài:** thứ tự từ điển so sánh phần tử trước, chỉ xét độ dài khi phần chung bằng nhau.
-- **Giả định kết quả chỉ là -1, 0 hoặc 1:** chỉ dựa vào âm, bằng 0 hoặc dương.
-- **Dùng compare khi chỉ cần kiểm tra bằng nhau:** `Arrays.equals` diễn đạt mục tiêu rõ hơn.
-- **Nhầm signed với unsigned:** `byte` trong Java có dấu; dùng `compareUnsigned` nếu bit pattern phải được hiểu là giá trị không dấu.
-- **Quên comparator cho object:** mảng object cần thứ tự tự nhiên hoặc comparator; comparator phải phù hợp với dữ liệu và null policy.
-- **So sánh hai kiểu mảng khác nhau trực tiếp:** không có overload chung cho mọi cặp kiểu primitive; chuyển đổi dữ liệu hoặc viết comparator có chủ đích.
-- **Cho rằng phương thức sắp xếp mảng:** `Arrays.compare` không thay đổi thứ tự ban đầu của hai mảng.
-- **Bỏ qua NaN và signed zero:** thứ tự float/double tuân theo `Float.compare` và `Double.compare`.
+- **Comparing length only:** lexicographical order compares elements first and considers length only when the common part is equal.
+- **Assuming the result is only -1, 0, or 1:** rely only on negative, zero, or positive.
+- **Using compare when only an equality check is needed:** `Arrays.equals` expresses intent more clearly.
+- **Confusing signed and unsigned:** `byte` in Java is signed; use `compareUnsigned` if bit patterns must be interpreted as unsigned values.
+- **Forgetting a comparator for objects:** object arrays require natural ordering or a comparator; the comparator must suit the data and null policy.
+- **Directly comparing two different array types:** there is no universal overload for every pair of primitive types; convert the data or write an intentional comparator.
+- **Assuming the method sorts the array:** `Arrays.compare` does not alter the original order of either array.
+- **Ignoring NaN and signed zero:** float/double ordering follows `Float.compare` and `Double.compare`.
 
-## 11. Checklist khi sử dụng
+## 11. Usage Checklist
 
-- Hai mảng có cùng kiểu phần tử hay cần chuyển đổi trước?
-- Cần thứ tự có dấu hay không dấu?
-- Với object, thứ tự tự nhiên có đúng nghiệp vụ hay cần Comparator?
-- Có phần tử null hoặc comparator cần quy tắc xử lý null không?
-- Có đang so sánh toàn mảng hay chỉ một đoạn `[fromIndex, toIndex)`?
-- Mã có chỉ kiểm tra dấu của kết quả thay vì dựa vào giá trị nguyên cụ thể không?
-- Dữ liệu float/double có thể chứa NaN hoặc cả hai dạng số 0 không?
+- Do both arrays have the same element type, or is conversion needed first?
+- Is signed or unsigned ordering required?
+- For objects, does natural ordering fit the business logic, or is a `Comparator` needed?
+- Are there null elements, or does the comparator need a null-handling rule?
+- Are you comparing the entire arrays or only a range `[fromIndex, toIndex)`?
+- Does the code check only the sign of the result rather than relying on a specific integer value?
+- Could float/double data contain NaN or both forms of zero?
 
-`Arrays.compare` là API hiện hành từ Java 9 để so sánh hai mảng theo thứ tự từ điển. Nắm rõ quy tắc phần tử khác nhau đầu tiên, trường hợp tiền tố, thứ tự signed/unsigned và comparator cho object giúp lựa chọn đúng overload và tránh nhầm lẫn giữa so sánh, kiểm tra bằng nhau và sắp xếp.
+`Arrays.compare` has been the standard API since Java 9 for comparing two arrays in lexicographical order. Understanding the first differing element rule, prefix cases, signed/unsigned ordering, and object comparators helps you choose the right overload and avoid confusing comparison, equality checking, and sorting.

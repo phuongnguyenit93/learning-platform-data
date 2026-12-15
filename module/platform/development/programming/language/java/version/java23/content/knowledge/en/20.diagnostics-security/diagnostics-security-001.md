@@ -1,86 +1,86 @@
-# `jcmd`, JFR và phép đo có thể tái hiện
+# `jcmd`, JFR, and Reproducible Measurements
 
-Khi ứng dụng Java chạy chậm, tăng bộ nhớ hoặc xuất hiện độ trễ bất thường, cần thu thập dữ liệu từ đúng JVM và đúng workload trước khi thay đổi code hay tuning flags. Có thể kết hợp các công cụ sau:
+When a Java application runs slowly, consumes increasing memory, or exhibits abnormal latency, data should be collected from the exact JVM and exact workload before changing code or tuning flags. You can combine the following tools:
 
-- **`jcmd`** gửi diagnostic command đến một JVM đang chạy để xem trạng thái, thread, heap, flags hoặc điều khiển recording.
-- **Java Flight Recorder (JFR)** ghi các event có timestamp về JVM, ứng dụng và môi trường trong một file `.jfr` để phân tích theo thời gian.
-- **JDK Mission Control (JMC)** mở recording, hiển thị biểu đồ và bảng về code, memory, GC, thread, lock và I/O, giúp tìm nguyên nhân của vấn đề.
-- **Java Microbenchmark Harness (JMH)** giúp đo các đoạn code nhỏ với warmup, measurement iterations và các JVM fork riêng.
+- **`jcmd`** sends diagnostic commands to a running JVM to inspect state, threads, heap, flags, or control recordings.
+- **Java Flight Recorder (JFR)** records timestamped events about the JVM, application, and environment into a `.jfr` file for timeline analysis.
+- **JDK Mission Control (JMC)** opens recordings and displays charts and tables covering code, memory, GC, threads, locks, and I/O, helping identify the root cause of issues.
+- **Java Microbenchmark Harness (JMH)** helps measure small code snippets with warmup, measurement iterations, and separate JVM forks.
 
-Các công cụ này phục vụ chẩn đoán. Một lần chạy `jcmd`, một thread dump hoặc một file JFR đơn lẻ chưa phải benchmark chứng minh thay đổi code nhanh hơn. Muốn so sánh hiệu năng, phải kiểm soát workload, warmup JVM và lặp lại phép đo trong điều kiện có thể tái tạo.
+These tools serve diagnostics. A single `jcmd` run, a single thread dump, or a single JFR file is not a benchmark proving a code change is faster. To compare performance, you must control the workload, warm up the JVM, and repeat measurements under reproducible conditions.
 
-## Trạng thái công cụ trên JDK 27
+## Tool Status on JDK 27
 
-`jcmd` và JFR là công cụ chẩn đoán hiện hành của JDK 27. JFR được tích hợp trong JVM; JMC là ứng dụng riêng cần cài đặt.
+`jcmd` and JFR are current diagnostic tools in JDK 27. JFR is built into the JVM; JMC is a separate application that must be installed.
 
-| Thành phần | Vai trò | Trạng thái/cách sử dụng |
+| Component | Role | Status / Usage |
 |---|---|---|
-| `jcmd` | Gửi lệnh chẩn đoán đến JVM đang chạy | Công cụ đi kèm JDK, dùng trực tiếp từ `JAVA_HOME/bin` |
-| JFR | Ghi event JVM/ứng dụng theo thời gian | Tích hợp trong JDK, có thể chạy recording khi JVM khởi động hoặc khi JVM đang chạy |
-| `jfr` | Tóm tắt, lọc và in nội dung file `.jfr` | Công cụ dòng lệnh đi kèm JDK |
-| JMC | Phân tích recording bằng biểu đồ, bảng và báo cáo | Cài riêng; không nằm trong bộ cài JDK thông thường |
-| JMH | Benchmark Java có warmup, measurement iterations và fork | Công cụ benchmark riêng của OpenJDK, không phải thành phần JDK |
+| `jcmd` | Sends diagnostic commands to a running JVM | Tool included with the JDK, invoked directly from `JAVA_HOME/bin` |
+| JFR | Records JVM/application events over time | Built into the JDK; recordings can start at JVM launch or on a running JVM |
+| `jfr` | Summarizes, filters, and prints `.jfr` file contents | Command-line tool included with the JDK |
+| JMC | Analyzes recordings via charts, tables, and reports | Installed separately; not part of the standard JDK installation |
+| JMH | Java benchmarking with warmup, measurement iterations, and forks | Separate OpenJDK benchmarking tool, not a JDK component |
 
-Các lệnh và ví dụ trong bài theo JDK 27. Một số diagnostic command hoặc `-XX` flags có thể thay đổi theo JVM và phiên bản; luôn kiểm tra `help` trên chính process đích trước khi chạy.
+Commands and examples in this guide follow JDK 27. Some diagnostic commands or `-XX` flags may vary by JVM and version; always check `help` on the target process itself before running.
 
-## Điều kiện attach trước khi dùng `jcmd`
+## Attach Prerequisites Before Using `jcmd`
 
-`jcmd` không phải công cụ kết nối tùy ý tới một JVM từ bất kỳ máy hoặc tài khoản nào. Trước khi attach, xác minh các điều kiện sau:
+`jcmd` cannot arbitrarily connect to a JVM from any machine or account. Before attaching, verify the following conditions:
 
-1. **Cùng máy:** chạy `jcmd` trên máy đang chạy JVM đích.
-2. **Cùng danh tính hệ điều hành:** người chạy `jcmd` phải có cùng effective user và group identifiers với tài khoản đã khởi chạy JVM.
-3. **Attach mechanism đang bật:** JVM không được khởi chạy với `-XX:+DisableAttachMechanism`. Tùy chọn này tắt cơ chế attach; mặc định attach được bật.
-4. **Dùng công cụ tương thích:** ưu tiên `jcmd` từ cùng JDK version với JVM đích. Oracle không hỗ trợ dùng các công cụ `jcmd`, `jinfo`, `jmap`, `jstack` của một JDK version để chẩn đoán JVM từ JDK version khác.
-5. **Đúng PID và môi trường tiến trình:** xác minh PID trong đúng máy/container và đúng user namespace.
+1. **Same machine:** run `jcmd` on the machine running the target JVM.
+2. **Same OS identity:** the user running `jcmd` must have the same effective user and group identifiers as the account that started the JVM.
+3. **Attach mechanism enabled:** the JVM must not have been started with `-XX:+DisableAttachMechanism`. This option disables the attach mechanism; attach is enabled by default.
+4. **Compatible tool:** prefer `jcmd` from the same JDK version as the target JVM. Oracle does not support using `jcmd`, `jinfo`, `jmap`, or `jstack` from one JDK version to diagnose a JVM from a different JDK version.
+5. **Correct PID and process environment:** verify the PID in the exact machine/container and exact user namespace.
 
-Nếu JVM chạy trong Docker container riêng, `jcmd -l` trên host không liệt kê process nằm trong container đó. Hãy lấy PID trong container bằng công cụ hệ điều hành như `ps`, rồi chạy `jcmd` trong môi trường có thể truy cập process với đúng user. Không đoán PID từ danh sách process trên host.
+If the JVM runs inside a separate Docker container, `jcmd -l` on the host does not list processes inside that container. Obtain the PID inside the container using OS tools such as `ps`, then run `jcmd` in an environment with access to the process as the matching user. Do not guess PIDs from the host process list.
 
-### Kiểm tra attach mechanism
+### Checking the Attach Mechanism
 
-Nếu `jcmd` không tìm thấy JVM hoặc báo không thể attach, hãy kiểm tra command line lúc khởi chạy và quyền của user. Nếu process có:
+If `jcmd` cannot find the JVM or reports it cannot attach, check the startup command line and user permissions. If the process has:
 
 ```bash
 -XX:+DisableAttachMechanism
 ```
 
-thì attach bị vô hiệu hóa. Không thể bật lại cơ chế này bằng một lệnh `jcmd` từ bên ngoài; cần thay đổi cấu hình khởi chạy và restart JVM theo quy trình vận hành phù hợp.
+then attach is disabled. This mechanism cannot be re-enabled externally via a `jcmd` command; you must update the startup configuration and restart the JVM according to appropriate operational procedures.
 
-Việc attach cho phép đọc thông tin nhạy cảm về process và có thể yêu cầu JVM thực hiện các thao tác chẩn đoán có tác động đáng kể. Chỉ cấp quyền cho tài khoản vận hành cần thiết, dùng đúng process và cân nhắc tác động của từng command trước khi chạy trên production.
+Attaching allows reading sensitive process information and can instruct the JVM to perform diagnostic operations with significant impact. Grant permissions only to necessary operational accounts, target the exact process, and evaluate the impact of each command before running in production.
 
-## Khám phá JVM và các lệnh `jcmd` thường dùng
+## Discovering JVMs and Common `jcmd` Commands
 
-### Liệt kê process Java
+### Listing Java Processes
 
 ```bash
 jcmd -l
 ```
 
-Lệnh hiển thị PID, main class và command line của các JVM mà công cụ có thể liệt kê. Không có tham số cũng tương đương `jcmd -l`.
+This command displays the PID, main class, and command line of JVMs the tool can list. Running without arguments is equivalent to `jcmd -l`.
 
-### Xem các command mà JVM đích hỗ trợ
+### Viewing Commands Supported by the Target JVM
 
 ```bash
 jcmd 12345 help
 jcmd 12345 help JFR.start
 ```
 
-Thay `12345` bằng PID thực tế. Danh sách command phụ thuộc JVM đích; dùng `help` để xem cú pháp và option của đúng phiên bản đang chạy. Option của diagnostic command dùng dạng `key` hoặc `key=value`.
+Replace `12345` with the actual PID. The command list depends on the target JVM; use `help` to view the syntax and options of the running version. Diagnostic command options use the `key` or `key=value` format.
 
-### Nhóm command đọc trạng thái
+### State Inspection Commands
 
-| Lệnh | Thông tin | Impact theo tài liệu JDK 27 |
+| Command | Information | Impact per JDK 27 Documentation |
 |---|---|---|
-| `jcmd 12345 VM.version` | Phiên bản HotSpot/JDK của process | Low |
-| `jcmd 12345 VM.command_line` | Command line dùng để khởi chạy JVM | Low |
-| `jcmd 12345 VM.flags` | Các VM flags và giá trị hiện tại | Low |
-| `jcmd 12345 VM.security_properties` | Các Java security properties đang hoạt động | Lệnh bổ sung trong JDK 27 |
-| `jcmd 12345 VM.uptime` | Thời gian JVM đã chạy | Low |
-| `jcmd 12345 GC.heap_info` | Thông tin tổng quát về Java heap | Medium |
-| `jcmd 12345 Thread.print` | Stack trace của platform threads và mounted virtual threads | Medium; phụ thuộc số lượng thread |
-| `jcmd 12345 GC.class_histogram` | Thống kê heap theo class | High; phụ thuộc kích thước và nội dung heap |
-| `jcmd 12345 GC.heap_dump C:\temp\heap.hprof` | Tạo heap dump | High; có thể yêu cầu full GC |
+| `jcmd 12345 VM.version` | HotSpot/JDK version of the process | Low |
+| `jcmd 12345 VM.command_line` | Command line used to start the JVM | Low |
+| `jcmd 12345 VM.flags` | VM flags and current values | Low |
+| `jcmd 12345 VM.security_properties` | Active Java security properties | Added in JDK 27 |
+| `jcmd 12345 VM.uptime` | JVM uptime | Low |
+| `jcmd 12345 GC.heap_info` | General Java heap information | Medium |
+| `jcmd 12345 Thread.print` | Stack traces of platform threads and mounted virtual threads | Medium; depends on thread count |
+| `jcmd 12345 GC.class_histogram` | Heap statistics by class | High; depends on heap size and contents |
+| `jcmd 12345 GC.heap_dump C:\temp\heap.hprof` | Generates a heap dump | High; may require a full GC |
 
-Ví dụ kiểm tra nhanh một JVM:
+Example of a quick JVM check:
 
 ```bash
 jcmd 12345 VM.version
@@ -91,172 +91,172 @@ jcmd 12345 VM.uptime
 jcmd 12345 GC.heap_info
 ```
 
-Không chạy hàng loạt mọi diagnostic command theo thói quen. Bắt đầu bằng các lệnh impact thấp, sau đó chọn lệnh sâu hơn theo giả thuyết. `GC.class_histogram` và `GC.heap_dump` có thể làm tăng pause hoặc I/O đáng kể; chỉ dùng khi cần dữ liệu heap cụ thể và đã cân nhắc tác động.
+Do not run every diagnostic command in bulk out of habit. Start with low-impact commands, then choose deeper commands based on your hypothesis. `GC.class_histogram` and `GC.heap_dump` can significantly increase pauses or I/O; use them only when specific heap data is needed and their impact has been assessed.
 
-### Chụp thread dump
+### Capturing a Thread Dump
 
 ```bash
 jcmd 12345 Thread.print
 ```
 
-Có thể yêu cầu thêm thông tin và lock:
+You can request additional information and lock details:
 
 ```bash
 jcmd 12345 Thread.print -e=true -l=true
 ```
 
-Thread dump là ảnh chụp trạng thái thread tại một thời điểm. Một snapshot có thể cho thấy thread đang block hoặc chờ lock, nhưng chưa đủ kết luận đó là deadlock hoặc tình trạng kéo dài. Khi điều tra vấn đề không ổn định, hãy lấy nhiều snapshot cách nhau một khoảng thời gian và đối chiếu với JFR.
+A thread dump is a point-in-time snapshot of thread states. One snapshot may show threads blocked or waiting on locks, but that alone is not enough to conclude a deadlock or a persistent condition. When investigating intermittent issues, take multiple snapshots spaced apart and correlate them with JFR.
 
-## JFR ghi lại điều gì?
+## What Does JFR Record?
 
-JFR là framework thu thập event và profiling được tích hợp trong JDK. Mỗi event có timestamp, có thể chứa thông tin về JVM, code đang chạy và môi trường. Các nhóm event thường gặp:
+JFR is an event collection and profiling framework built into the JDK. Each event carries a timestamp and may contain details about the JVM, executing code, and environment. Common event categories include:
 
-- **Duration event:** ghi một hoạt động có thời điểm bắt đầu và kết thúc, ví dụ thời gian chờ lock hoặc I/O.
-- **Instant event:** ghi sự kiện xảy ra tại một thời điểm, ví dụ thread bị block.
-- **Sample event:** lấy mẫu định kỳ, ví dụ thread CPU sampling.
-- **Custom event:** event do ứng dụng hoặc thư viện tự định nghĩa.
+- **Duration event:** records an operation with a start and end time, such as waiting on a lock or I/O.
+- **Instant event:** records an event occurring at a single point in time, such as a thread becoming blocked.
+- **Sample event:** samples periodically, such as thread CPU sampling.
+- **Custom event:** events defined by the application or libraries.
 
-Recording có thể cung cấp thông tin về CPU, allocation, GC, thread, lock contention, exception, file I/O, socket I/O, class loading và môi trường hệ thống. Dữ liệu này giúp trả lời câu hỏi *điều gì xảy ra trong khoảng thời gian ứng dụng có vấn đề?*
+Recordings can provide data on CPU, allocations, GC, threads, lock contention, exceptions, file I/O, socket I/O, class loading, and the system environment. This data helps answer: *what happened during the window when the application experienced issues?*
 
-JFR có overhead thấp nhưng không bằng không. Cấu hình `default.jfc` thường có overhead dưới 1% theo tài liệu JDK 27 và phù hợp ghi liên tục. `profile.jfc` thu nhiều event hơn, có thể tác động hiệu năng nhiều hơn và nên dùng trong khoảng thời gian ngắn khi cần chi tiết profiling.
+JFR has low overhead, though not zero. The `default.jfc` configuration typically incurs under 1% overhead according to JDK 27 documentation and is suitable for continuous recording. `profile.jfc` collects more events, can have a higher performance impact, and should be used over short windows when profiling detail is needed.
 
-| Recording settings | Mục đích | Cách dùng |
+| Recording Settings | Purpose | Usage |
 |---|---|---|
-| `default.jfc` | Theo dõi liên tục, overhead thấp | Giữ recording dài hạn hoặc thu thập sự cố theo thời gian |
-| `profile.jfc` | Thu thêm dữ liệu profiling | Ghi ngắn trong lúc tái hiện bottleneck |
-| Custom `.jfc` | Bật/tắt hoặc thay đổi event settings | Tạo từ cấu hình có sẵn, chỉ bật event cần thiết |
+| `default.jfc` | Continuous monitoring, low overhead | Keep long-running recordings or capture incidents over time |
+| `profile.jfc` | Collects additional profiling data | Short recordings while reproducing a bottleneck |
+| Custom `.jfc` | Enables/disables or modifies event settings | Created from built-in templates, enabling only needed events |
 
-Hai file cấu hình có sẵn trong `JAVA_HOME/lib/jfr`. Không chỉnh sửa trực tiếp `default.jfc` hoặc `profile.jfc`; hãy tạo bản custom khi cần thay đổi event settings.
+Both built-in configuration files reside in `JAVA_HOME/lib/jfr`. Do not edit `default.jfc` or `profile.jfc` directly; create a custom copy when changing event settings.
 
-## Bắt đầu recording bằng `jcmd`
+## Starting a Recording with `jcmd`
 
-Giả sử PID ứng dụng là `12345`. Bắt đầu một recording hai phút với cấu hình profiling:
+Assume the application PID is `12345`. Start a two-minute recording with the profiling configuration:
 
 ```bash
 jcmd 12345 JFR.start name=checkout-profile settings=profile duration=2m filename=C:\temp\checkout-profile.jfr
 ```
 
-Ý nghĩa:
+Parameters:
 
-- `name=checkout-profile`: đặt tên recording để có thể kiểm tra, dump hoặc stop.
-- `settings=profile`: chọn cấu hình thu thập chi tiết hơn `default`.
-- `duration=2m`: tự kết thúc sau hai phút.
-- `filename=...`: đường dẫn file recording được ghi khi recording kết thúc.
+- `name=checkout-profile`: names the recording so it can be checked, dumped, or stopped.
+- `settings=profile`: selects a configuration that collects more detail than `default`.
+- `duration=2m`: automatically ends after two minutes.
+- `filename=...`: file path written when the recording ends.
 
-Tên và đường dẫn file phải phù hợp với hệ điều hành của process đích; thư mục đích phải tồn tại và user chạy JVM phải có quyền ghi.
+The filename and path must match the target process's operating system; the destination directory must exist and the JVM user must have write permission.
 
-### Kiểm tra recording đang chạy
+### Checking Running Recordings
 
 ```bash
 jcmd 12345 JFR.check
 ```
 
-Muốn xem event settings của một recording:
+To inspect the event settings of a specific recording:
 
 ```bash
 jcmd 12345 JFR.check name=checkout-profile verbose=true
 ```
 
-### Dump dữ liệu nhưng vẫn tiếp tục recording
+### Dumping Data While Keeping the Recording Running
 
 ```bash
 jcmd 12345 JFR.dump name=checkout-profile filename=C:\temp\checkout-snapshot.jfr
 ```
 
-`JFR.dump` ghi dữ liệu hiện có ra file nhưng recording vẫn tiếp tục. Điều này hữu ích khi cần lưu một snapshot trong lúc vẫn theo dõi process.
+`JFR.dump` writes currently buffered data to a file while the recording continues running. This is useful when you need to save a snapshot while still monitoring the process.
 
-### Dừng recording và lưu file
+### Stopping a Recording and Saving the File
 
 ```bash
 jcmd 12345 JFR.stop name=checkout-profile filename=C:\temp\checkout-final.jfr
 ```
 
-`JFR.stop` dừng recording. Cần chỉ định `filename` nếu muốn lưu dữ liệu; nếu không có đường dẫn, dữ liệu recording bị loại bỏ. Hãy lưu tên recording do `JFR.start` trả về để tránh dừng nhầm recording khác.
+`JFR.stop` terminates the recording. Specify `filename` if you want to save the data; without a path, recording data is discarded. Keep track of the recording name returned by `JFR.start` to avoid stopping the wrong recording.
 
-### Recording liên tục có giới hạn dung lượng
+### Continuous Recording with Size Limits
 
-Với hệ thống cần giữ một cửa sổ dữ liệu gần đây, có thể dùng `default` cùng giới hạn tuổi và kích thước:
+For systems that need to retain a recent rolling window of data, use `default` with age and size limits:
 
 ```bash
 jcmd 12345 JFR.start name=continuous settings=default disk=true maxage=1h maxsize=512M
 ```
 
-Khi cần điều tra, dump phần dữ liệu đang lưu:
+When an investigation is needed, dump the retained data:
 
 ```bash
 jcmd 12345 JFR.dump name=continuous filename=C:\temp\last-hour.jfr
 ```
 
-Giới hạn `maxage` và `maxsize` giúp kiểm soát dung lượng recording liên tục. Hãy chọn mức phù hợp với dung lượng đĩa và chính sách lưu trữ của môi trường.
+The `maxage` and `maxsize` limits keep continuous recording storage bounded. Choose values appropriate for your disk capacity and environment retention policies.
 
-## Bắt đầu JFR ngay khi JVM khởi chạy
+## Starting JFR at JVM Launch
 
-Nếu ứng dụng khởi động ngắn, không attach kịp hoặc attach bị tắt, có thể cấu hình JFR từ command line lúc launch:
+If an application runs briefly, cannot be attached to in time, or has attach disabled, configure JFR on the launch command line:
 
 ```bash
 java -XX:StartFlightRecording:name=startup,settings=profile,duration=2m,filename=C:\temp\startup.jfr -jar app.jar
 ```
 
-Đây là cách ghi lại cả giai đoạn startup. Nếu chỉ muốn recording dài hạn với overhead thấp, cân nhắc `settings=default` và giới hạn `maxage`/`maxsize`.
+This captures the startup phase as well. If you only want a long-term low-overhead recording, consider `settings=default` along with `maxage`/`maxsize` limits.
 
-Không cần thêm `-XX:+FlightRecorder`: JDK 27 đánh dấu tùy chọn này là deprecated và ghi rõ từ JDK 8u40 nó không còn cần thiết để dùng JFR. Dùng `-XX:StartFlightRecording` khi cần recording từ lúc khởi động.
+There is no need to add `-XX:+FlightRecorder`: JDK 27 marks this option as deprecated and notes that since JDK 8u40 it is no longer required to use JFR. Use `-XX:StartFlightRecording` when you need a recording from startup.
 
-## Đọc file `.jfr` bằng công cụ dòng lệnh
+## Reading `.jfr` Files with the Command-Line Tool
 
-JDK 27 cung cấp lệnh `jfr` để xem recording mà không cần mở JMC.
+JDK 27 provides the `jfr` command to inspect recordings without opening JMC.
 
 ```bash
 jfr summary C:\temp\checkout-final.jfr
 ```
 
-`jfr summary` hiển thị số lượng event và dung lượng recording. Để xem event cụ thể:
+`jfr summary` displays event counts and recording size. To inspect specific events:
 
 ```bash
 jfr print --categories GC --events CPULoad C:\temp\checkout-final.jfr
 ```
 
-Có thể xuất JSON để xử lý tiếp:
+You can export JSON for downstream processing:
 
 ```bash
 jfr print --json --events jdk.GarbageCollection C:\temp\checkout-final.jfr
 ```
 
-`jfr view` tổng hợp event theo view có sẵn; `jfr view all-views file.jfr` liệt kê view, còn `jfr view all-events file.jfr` liệt kê event. Khi file lớn, hãy lọc theo category/event thay vì in toàn bộ dữ liệu.
+`jfr view` aggregates events into predefined views; `jfr view all-views file.jfr` lists available views, while `jfr view all-events file.jfr` lists all events. For large files, filter by category/event instead of printing everything.
 
-## Phân tích recording bằng JDK Mission Control
+## Analyzing Recordings with JDK Mission Control
 
-JMC không nằm trong cài đặt JDK thông thường; cần cài JMC riêng. Sau khi mở file `.jfr`, có thể dùng các khu vực phân tích để xem:
+JMC is not part of a standard JDK installation; it must be installed separately. After opening a `.jfr` file, use its analysis views to inspect:
 
-| Khu vực trong JMC | Dữ liệu cần quan sát | Câu hỏi chẩn đoán |
+| Section in JMC | Data to Observe | Diagnostic Question |
 |---|---|---|
-| Automated Analysis | Các cảnh báo và quy tắc phân tích | Recording có dấu hiệu bottleneck nào đáng điều tra? |
-| Code / Method Profiling | Method và stack trace tiêu tốn CPU | Method nào chiếm nhiều thời gian thực thi? |
-| Memory / Allocation | Allocation theo class và call site, live set | Loại object nào được tạo nhiều hoặc tăng dần? |
-| Garbage Collections | GC event, pause, heap trước/sau GC | GC có liên quan đến latency spike không? |
-| Threads | CPU sampling, thread states, thread count | Thread nào chạy nhiều, chờ lâu hoặc bị block? |
-| Locks | Lock contention và thời gian chờ | Có tranh chấp đồng bộ làm giảm throughput không? |
-| I/O | File và socket read/write | Ứng dụng đang chờ I/O ở đâu? |
-| Environment | CPU, memory, OS và process khác | Môi trường có tải cạnh tranh hoặc giới hạn tài nguyên không? |
+| Automated Analysis | Warnings and analysis rules | Does the recording show bottleneck signs worth investigating? |
+| Code / Method Profiling | CPU-consuming methods and stack traces | Which methods take the most execution time? |
+| Memory / Allocation | Allocations by class and call site, live set | Which object types are allocated heavily or growing steadily? |
+| Garbage Collections | GC events, pauses, heap before/after GC | Is GC correlated with latency spikes? |
+| Threads | CPU sampling, thread states, thread count | Which threads run heavily, wait long, or are blocked? |
+| Locks | Lock contention and wait durations | Is synchronization contention reducing throughput? |
+| I/O | File and socket read/write | Where is the application waiting on I/O? |
+| Environment | CPU, memory, OS, and other processes | Is the environment experiencing competing load or resource limits? |
 
-JMC giúp khoanh vùng giả thuyết, không tự chứng minh quan hệ nhân quả. Ví dụ, một method có nhiều CPU samples là ứng viên cần xem xét; cần xác định workload, tần suất gọi và tác động thực tế trước khi tối ưu.
+JMC helps narrow down hypotheses; it does not prove causality by itself. For instance, a method with many CPU samples is a candidate for review; you must determine the workload, call frequency, and real impact before optimizing.
 
-## Quy trình chẩn đoán có thể tái hiện
+## A Reproducible Diagnostic Workflow
 
-Một quy trình thực tế nên bắt đầu bằng câu hỏi cụ thể, sau đó thu dữ liệu trong cùng điều kiện để có thể lặp lại.
+A practical workflow should start with a specific question and then gather data under identical, repeatable conditions.
 
-### Bước 1: mô tả triệu chứng và giả thuyết
+### Step 1: Describe the Symptom and Hypothesis
 
-Ví dụ:
+Examples:
 
-- p99 latency tăng khi tải đạt 500 request/giây.
-- CPU tăng nhưng throughput không tăng tương ứng.
-- Heap sau GC tăng qua từng chu kỳ.
-- Thread pool có nhiều thread chờ cùng một lock.
-- Thời gian đọc database hoặc gọi HTTP tăng.
+- p99 latency increases when load reaches 500 requests/second.
+- CPU rises without a corresponding increase in throughput.
+- Post-GC heap grows across consecutive cycles.
+- Many thread pool threads wait on the same lock.
+- Database read or HTTP call durations increase.
 
-Ghi lại mốc bắt đầu/kết thúc, endpoint hoặc tác vụ liên quan, tỷ lệ lỗi và điều kiện tải. Tránh câu mô tả chung như “ứng dụng chậm” mà không có ngưỡng hoặc tình huống tái hiện.
+Record start/end timestamps, affected endpoints or jobs, error rates, and load conditions. Avoid vague descriptions such as "the app is slow" without thresholds or reproduction criteria.
 
-### Bước 2: xác minh process và cấu hình
+### Step 2: Verify the Process and Configuration
 
 ```bash
 java -version
@@ -266,47 +266,47 @@ jcmd 12345 VM.command_line
 jcmd 12345 VM.flags
 ```
 
-Ghi lại JDK build, JVM flags, heap sizing, collector, command line và thời gian uptime. Nếu đang so sánh hai bản ứng dụng, hãy xác nhận chúng dùng cùng JDK, cùng cấu hình và cùng tài nguyên cấp phát.
+Record the JDK build, JVM flags, heap sizing, collector, command line, and uptime. When comparing two versions of an application, confirm both use the same JDK, configuration, and allocated resources.
 
-### Bước 3: ghi baseline và tái hiện workload
+### Step 3: Record a Baseline and Reproduce the Workload
 
-Định nghĩa workload trước khi chạy:
+Define the workload before running:
 
-- Cùng tập dữ liệu, kích thước dữ liệu và trạng thái cache ban đầu.
-- Cùng request mix, tỷ lệ đọc/ghi, concurrency và tốc độ gửi tải.
-- Cùng thời lượng warmup và measurement.
-- Cùng JDK build, JVM flags, heap, GC, container CPU/memory limits.
-- Hạn chế tiến trình nền và tải cạnh tranh; ghi lại nếu không thể loại bỏ.
+- Same dataset, data size, and initial cache state.
+- Same request mix, read/write ratio, concurrency, and request rate.
+- Same warmup and measurement durations.
+- Same JDK build, JVM flags, heap, GC, and container CPU/memory limits.
+- Minimize background processes and competing load; document any that cannot be eliminated.
 
-Tạo một lần chạy baseline bằng phiên bản hiện tại. Lưu command line, cấu hình, log, JFR recording và các số đo chính.
+Create a baseline run using the current version. Save the command line, configuration, logs, JFR recording, and key metrics.
 
-### Bước 4: warmup trước khi lấy số đo
+### Step 4: Warm Up Before Taking Measurements
 
-JVM có JIT compilation, class loading, profile collection và các cache được làm nóng theo thời gian. Kết quả ngay sau khi process khởi động có thể phản ánh startup và compilation thay vì steady state.
+The JVM performs JIT compilation, class loading, profile collection, and cache warming over time. Results captured right after process startup may reflect startup and compilation rather than steady state.
 
-Với workload phục vụ lâu dài, chạy cùng loại tải trong giai đoạn warmup trước khi bắt đầu đo. Không đưa thời gian warmup vào số đo steady-state. Nếu mục tiêu là đo startup hoặc cold start, hãy tách nó thành một thí nghiệm riêng và giữ cùng điều kiện cho mọi lần chạy.
+For long-running service workloads, run the same kind of load during a warmup phase before starting measurements. Exclude the warmup period from steady-state metrics. If the goal is to measure startup or cold start, isolate that as a separate experiment and keep identical conditions across all runs.
 
-### Bước 5: ghi JFR trong cửa sổ đo
+### Step 5: Record JFR During the Measurement Window
 
-Sau warmup, bắt đầu recording có thời lượng cố định, ví dụ hai phút với `profile.jfc`. Tái hiện workload trong suốt cửa sổ này, rồi dừng hoặc để recording tự kết thúc. Dùng JMC để tìm method nóng, allocation, GC, lock hoặc I/O có liên quan đến triệu chứng.
+After warmup, start a fixed-duration recording—for example, two minutes with `profile.jfc`. Sustain the workload throughout this window, then stop it or let it finish automatically. Use JMC to locate hot methods, allocations, GC, locks, or I/O tied to the symptom.
 
-Nếu cần theo dõi liên tục trong production, dùng `default.jfc` và giới hạn tuổi/dung lượng. Khi sự cố xuất hiện, dump phần recording quanh khoảng thời gian đó. Không bật toàn bộ event profiling nặng liên tục nếu chưa có lý do.
+For continuous monitoring in production, use `default.jfc` with age/size limits. When an incident occurs, dump the recording covering that timeframe. Do not leave heavy profiling events enabled continuously without justification.
 
-### Bước 6: lặp lại và so sánh
+### Step 6: Repeat and Compare
 
-Chạy nhiều lượt độc lập với cùng điều kiện. Có thể bắt đầu với 5 lượt đo cho mỗi phiên bản như một quy tắc thực hành, sau đó tăng số lượt nếu kết quả biến động lớn. Nếu có thể, chạy xen kẽ baseline và candidate để giảm ảnh hưởng của nhiệt độ CPU, tải nền hoặc thay đổi môi trường theo thời gian.
+Run multiple independent trials under the same conditions. Starting with 5 measurement runs per version is a practical rule of thumb, increasing the count if results vary widely. Where possible, interleave baseline and candidate runs to reduce effects from CPU temperature, background load, or environmental drift over time.
 
-Báo cáo median, độ phân tán và các percentile phù hợp. Với API latency, thường theo dõi p50, p95, p99 và error rate; với throughput, báo request/second cùng mức CPU và memory. Không chỉ báo giá trị trung bình nếu đuôi phân phối mới là vấn đề người dùng gặp.
+Report the median, dispersion, and relevant percentiles. For API latency, typically track p50, p95, p99, and error rate; for throughput, report requests/second alongside CPU and memory usage. Do not report only the mean if tail latency is what users experience.
 
-### Bước 7: thay đổi một biến và kiểm chứng lại
+### Step 7: Change One Variable and Re-Verify
 
-Nếu thay đổi thuật toán, heap size, GC flags và thread pool cùng lúc, sẽ khó biết yếu tố nào tạo ra khác biệt. Thay đổi một nhóm biến có chủ đích, ghi lại cấu hình, rồi chạy lại cùng quy trình. Sau khi xác nhận hiệu năng, kiểm tra correctness và hành vi dưới tải gần production.
+If you change algorithms, heap size, GC flags, and thread pools all at once, it is hard to know which factor caused the difference. Change one targeted group of variables, document the configuration, and re-run the same procedure. After confirming performance, verify correctness and behavior under production-like load.
 
-## Dùng JMH cho microbenchmark
+## Using JMH for Microbenchmarks
 
-JFR giúp quan sát ứng dụng thật dưới workload; JMH được thiết kế để xây dựng và chạy benchmark cho đoạn code Java nhỏ. Không nên dùng một vòng `for` tự viết rồi lấy thời gian một lần làm kết luận microbenchmark: kết quả có thể bị ảnh hưởng bởi JIT, dead-code elimination, constant folding, allocation và các tác động của chính harness.
+JFR observes real applications under load; JMH is designed to build and run benchmarks for small Java code snippets. Do not use a hand-written `for` loop with a single timing run as a microbenchmark conclusion: results can be skewed by JIT optimizations, dead-code elimination, constant folding, allocation effects, and harness overhead.
 
-Ví dụ benchmark có warmup, measurement và fork:
+Example benchmark with warmup, measurement, and forks:
 
 ```java
 import java.util.stream.IntStream;
@@ -342,72 +342,72 @@ public class SumBenchmark {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Warmup` chỉ định 5 warmup iterations, mỗi iteration một giây.
-- `@Measurement` thu 5 measurement iterations, mỗi iteration một giây.
-- `@Fork(3)` chạy benchmark trong ba JVM fork riêng để giảm ảnh hưởng trạng thái JVM giữa các lần chạy.
-- `@Setup(Level.Trial)` tạo dữ liệu ngoài phần code được đo.
-- Method benchmark trả về kết quả để harness quan sát giá trị tính toán.
+- `@Warmup` specifies 5 warmup iterations, one second each.
+- `@Measurement` collects 5 measurement iterations, one second each.
+- `@Fork(3)` executes the benchmark across three separate JVM forks to reduce cross-run JVM state effects.
+- `@Setup(Level.Trial)` prepares data outside the measured code.
+- The benchmark method returns its result so the harness observes the computed value.
 
-Các giá trị trên là điểm bắt đầu minh họa, không phải cấu hình tối ưu cho mọi benchmark. Điều chỉnh thời lượng, số iteration, fork và state theo độ ổn định của workload. OpenJDK khuyến nghị tạo project JMH độc lập bằng Maven archetype; chạy benchmark trong IDE có môi trường khó kiểm soát hơn và kết quả kém tin cậy hơn.
+These values are illustrative starting points, not optimal settings for every benchmark. Adjust duration, iteration count, forks, and state according to workload stability. OpenJDK recommends creating a standalone JMH project using the Maven archetype; running benchmarks inside an IDE has a harder-to-control environment and yields less reliable results.
 
-JMH không thay thế load test hoặc JFR của một service đang chạy. Dùng JMH để so sánh một phép tính cô lập; dùng load test cùng JFR để đánh giá ảnh hưởng trên ứng dụng tích hợp.
+JMH does not replace load tests or JFR on a running service. Use JMH to compare an isolated computation; use load tests with JFR to evaluate impact on the integrated application.
 
-## Vì sao một snapshot không phải benchmark?
+## Why a Snapshot Is Not a Benchmark
 
-| Dữ liệu | Nó cho biết điều gì | Không thể kết luận một mình |
+| Data | What It Shows | What Cannot Be Concluded Alone |
 |---|---|---|
-| Một lần `jcmd Thread.print` | Thread state tại thời điểm lấy snapshot | Thread luôn bị block hoặc deadlock kéo dài |
-| Một lần `GC.heap_info` | Heap tại thời điểm chụp | Heap có xu hướng tăng hoặc memory leak |
-| Một `GC.class_histogram` | Số lượng/kích thước object theo class tại một thời điểm | Tốc độ allocation hoặc nguyên nhân tăng heap |
-| Một JFR recording | Event trong một cửa sổ thời gian và workload cụ thể | Mọi workload khác sẽ có cùng bottleneck |
-| Một lượt benchmark | Một quan sát trong một lần chạy | Candidate nhanh hơn một cách ổn định |
+| One `jcmd Thread.print` | Thread states at the moment of capture | Threads are permanently blocked or in a persistent deadlock |
+| One `GC.heap_info` | Heap state at the moment of capture | Heap has an upward trend or memory leak |
+| One `GC.class_histogram` | Object counts/sizes by class at one instant | Allocation rate or cause of heap growth |
+| One JFR recording | Events within a specific time window and workload | Every other workload will hit the same bottleneck |
+| One benchmark trial | One observation from a single run | The candidate is consistently faster |
 
-Muốn kết luận xu hướng, cần chuỗi quan sát theo thời gian hoặc nhiều lần chạy độc lập. Một snapshot có thể giúp đặt giả thuyết; recording và phép đo lặp lại giúp kiểm chứng giả thuyết.
+To establish trends, you need a time series of observations or multiple independent runs. A single snapshot helps form hypotheses; recordings and repeated measurements verify them.
 
-## Kiểm soát overhead và bảo vệ dữ liệu chẩn đoán
+## Controlling Overhead and Protecting Diagnostic Data
 
-- Ưu tiên `default.jfc` cho recording dài hạn; chỉ dùng `profile.jfc` trong cửa sổ ngắn khi cần thêm event.
-- Chú ý impact của `jcmd`: `Thread.print` có impact medium; `GC.class_histogram` và `GC.heap_dump` có impact high.
-- Không chạy heap dump hoặc path-to-GC-roots trong giờ cao điểm nếu chưa đánh giá pause, dung lượng file và I/O.
-- Recording JFR có thể chứa command line, system properties, environment variables, tên class, stack trace và đường dẫn. Xem recording như dữ liệu vận hành nhạy cảm; giới hạn quyền đọc và kiểm tra trước khi chia sẻ ra ngoài.
-- **JDK 27 bổ sung JFR In-Process Data Redaction (JEP 536):** mặc định JFR che các command-line argument và giá trị ban đầu của environment variable/system property được nhận diện là nhạy cảm trước khi ghi vào recording. Đây là bảo vệ best-effort cho các event cụ thể, không phải cam kết mọi secret trong mọi event hoặc custom event đều được che.
-- `-XX:FlightRecorderOptions:redact-key` lọc key của environment variable và system property; `redact-argument` lọc command-line argument. Bộ lọc dùng glob `*` và `?`, không phân biệt hoa thường. Thêm `+` trước danh sách để mở rộng bộ lọc mặc định; nếu bỏ `+`, danh sách mới thay thế bộ lọc mặc định. Giá trị `none` tắt bộ lọc tương ứng.
-- Xem các bộ lọc mặc định và cú pháp trên đúng runtime bằng `java -XX:FlightRecorderOptions:help`. Không tắt redaction mặc định trong môi trường production chỉ để tiện phân tích.
-- Redaction không thay thế việc kiểm soát quyền truy cập file `.jfr`. Kiểm tra nội dung trước khi chia sẻ; có thể dùng `jfr scrub` để lọc bỏ event hoặc nhóm event không nên chia sẻ khỏi file đã ghi.
-- Dùng recording có thời hạn và giới hạn dung lượng. Dọn file `.jfr` sau khi hoàn tất phân tích theo chính sách lưu trữ.
-- Không bật `-XX:+FlightRecorder` trong cấu hình mới; tùy chọn này đã deprecated và không cần thiết để sử dụng JFR.
+- Prefer `default.jfc` for long-term recordings; use `profile.jfc` only for short windows when additional events are required.
+- Mind `jcmd` impact: `Thread.print` has medium impact; `GC.class_histogram` and `GC.heap_dump` have high impact.
+- Do not run heap dumps or path-to-GC-roots during peak traffic without evaluating pause times, file size, and I/O.
+- JFR recordings can contain command lines, system properties, environment variables, class names, stack traces, and file paths. Treat recordings as sensitive operational data; restrict read permissions and inspect them before sharing externally.
+- **JDK 27 adds JFR In-Process Data Redaction (JEP 536):** by default, JFR redacts command-line arguments and initial values of environment variables/system properties identified as sensitive before writing them to a recording. This is best-effort protection for specific events, not a guarantee that every secret in every event or custom event is redacted.
+- `-XX:FlightRecorderOptions:redact-key` filters environment variable and system property keys; `redact-argument` filters command-line arguments. Filters use case-insensitive `*` and `?` globs. Prefix the list with `+` to extend the default filters; omitting `+` replaces the default filters. The value `none` disables the corresponding filter.
+- Inspect the default filters and syntax on the exact runtime with `java -XX:FlightRecorderOptions:help`. Do not disable default redaction in production merely for analysis convenience.
+- Redaction does not replace access control on `.jfr` files. Inspect contents before sharing; you can use `jfr scrub` to strip events or event groups that should not be shared from a recorded file.
+- Use bounded-duration and size-limited recordings. Clean up `.jfr` files once analysis is complete according to retention policies.
+- Do not enable `-XX:+FlightRecorder` in new configurations; this option is deprecated and unnecessary for using JFR.
 
-## Quy trình mẫu từ attach đến phân tích
+## Sample Workflow from Attach to Analysis
 
-Ví dụ hoàn chỉnh trên JDK 27, với PID giả định `12345`:
+Complete example on JDK 27, assuming PID `12345`:
 
 ```bash
-# 1. Xác định process và xác minh runtime
+# 1. Identify the process and verify runtime
 jcmd -l
 jcmd 12345 VM.version
 jcmd 12345 VM.command_line
 
-# 2. Xem command và option JFR có trên JVM đích
+# 2. Check JFR commands and options available on the target JVM
 jcmd 12345 help JFR.start
 
-# 3. Bắt đầu recording trong cửa sổ tái hiện workload
+# 3. Start a recording during the workload reproduction window
 jcmd 12345 JFR.start name=api-investigation settings=profile duration=2m filename=C:\temp\api-investigation.jfr
 
-# 4. Kiểm tra recording nếu cần
+# 4. Check recording status if needed
 jcmd 12345 JFR.check name=api-investigation
 
-# 5. Sau khi file được ghi, xem summary và event cần thiết
+# 5. Once written, view summary and relevant events
 jfr summary C:\temp\api-investigation.jfr
 jfr print --categories GC --events CPULoad C:\temp\api-investigation.jfr
 ```
 
-Mở `api-investigation.jfr` bằng JMC để xem timeline, CPU, allocation, GC, threads, locks và I/O. Lặp lại cùng workload trên baseline và candidate; so sánh các số đo ở cùng cửa sổ steady-state.
+Open `api-investigation.jfr` in JMC to review the timeline, CPU, allocations, GC, threads, locks, and I/O. Repeat the same workload across baseline and candidate; compare metrics within matching steady-state windows.
 
-### Bổ sung bộ lọc redaction trên JDK 27
+### Adding Redaction Filters on JDK 27
 
-Nếu ứng dụng có key nhạy cảm riêng của tổ chức, hãy thêm bộ lọc của ứng dụng mà vẫn giữ các bộ lọc mặc định:
+If your application uses organization-specific sensitive keys, add application filters while preserving the defaults:
 
 ```bash
 java '-XX:FlightRecorderOptions:redact-key=+*db*password*;*service*token*,redact-argument=+*api*key*' \
@@ -415,36 +415,36 @@ java '-XX:FlightRecorderOptions:redact-key=+*db*password*;*service*token*,redact
      -jar app.jar
 ```
 
-Trong ví dụ, `+` giữ các mẫu mặc định rồi thêm các mẫu riêng. Cần đặt toàn bộ giá trị JVM option trong dấu nháy vì dấu `;` là ký tự phân tách filter và cũng có ý nghĩa đặc biệt với shell. Kiểm tra option thực tế bằng `-XX:FlightRecorderOptions:help`; sau đó xác minh recording:
+In this example, `+` retains the default patterns and appends custom patterns. Quote the entire JVM option value because `;` is both the filter delimiter and a special character in shells. Check actual options with `-XX:FlightRecorderOptions:help`, then verify the recording:
 
 ```bash
 jfr print --events jdk.JVMInformation,jdk.InitialSystemProperty,jdk.InitialEnvironmentVariable app.jfr
 ```
 
-Redaction chỉ áp dụng cho các event được JDK 27 mô tả: `redact-key` tác động đến `jdk.InitialSystemProperty`, `jdk.InitialEnvironmentVariable` và một số trường trong `jdk.JVMInformation`; `redact-argument` tác động đến command line trong `jdk.JVMInformation`, `java.command` trong `jdk.InitialSystemProperty` và chuỗi command line tương ứng trong `jdk.InitialEnvironmentVariable`. Các event khác, ví dụ `jdk.ProcessStart` hoặc `jdk.InitialSecurityProperty`, không được các bộ lọc này che tự động.
+Redaction applies only to the events documented by JDK 27: `redact-key` affects `jdk.InitialSystemProperty`, `jdk.InitialEnvironmentVariable`, and certain fields in `jdk.JVMInformation`; `redact-argument` affects the command line in `jdk.JVMInformation`, `java.command` in `jdk.InitialSystemProperty`, and corresponding command-line strings in `jdk.InitialEnvironmentVariable`. Other events, such as `jdk.ProcessStart` or `jdk.InitialSecurityProperty`, are not automatically redacted by these filters.
 
-## Tóm tắt cách chọn công cụ
+## Tool Selection Summary
 
-| Câu hỏi | Công cụ/cách làm |
+| Question | Tool / Approach |
 |---|---|
-| JVM đang chạy bằng JDK và flags nào? | `jcmd VM.version`, `VM.command_line`, `VM.flags` |
-| Security properties nào đang hoạt động? | `jcmd VM.security_properties` (JDK 27+) |
-| Thread đang chạy, chờ hoặc block ở đâu? | `jcmd Thread.print`, sau đó đối chiếu nhiều snapshot/JFR |
-| Điều gì xảy ra trong lúc latency tăng? | JFR recording trên đúng cửa sổ workload |
-| Method, allocation, GC, lock hoặc I/O nào đáng nghi? | Mở JFR bằng JMC |
-| File recording có event gì và dung lượng bao nhiêu? | `jfr summary`, `jfr print`, `jfr view` |
-| Một method nhỏ nhanh hơn hay chậm hơn? | JMH với warmup, measurement iterations và fork |
-| Một phiên bản service có tốt hơn dưới tải thực không? | Workload cố định, warmup, nhiều lần chạy, JFR và số đo latency/throughput |
+| Which JDK and flags is the JVM running with? | `jcmd VM.version`, `VM.command_line`, `VM.flags` |
+| Which security properties are active? | `jcmd VM.security_properties` (JDK 27+) |
+| Where are threads running, waiting, or blocked? | `jcmd Thread.print`, then cross-check multiple snapshots/JFR |
+| What happened during a latency spike? | JFR recording over the exact workload window |
+| Which methods, allocations, GC, locks, or I/O are suspect? | Open the JFR recording in JMC |
+| What events and size does a recording contain? | `jfr summary`, `jfr print`, `jfr view` |
+| Is a small method faster or slower? | JMH with warmup, measurement iterations, and forks |
+| Is a service version better under real load? | Fixed workload, warmup, multiple runs, JFR, and latency/throughput metrics |
 
-## Tài liệu tham khảo
+## References
 
-- [The `jcmd` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — điều kiện attach, PID, diagnostic commands, JFR start/check/dump/stop và impact.
-- [Diagnostic Tools — Java SE 27 Troubleshooting Guide](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — jcmd, JFR, JMC, event types, recording templates và quy trình troubleshooting.
-- [Flight Recorder Configurations — Java SE 27](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html) — `default.jfc`, `profile.jfc` và cách tạo custom settings.
-- [The `jfr` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — `summary`, `print`, `view`, `configure`, `metadata` và `scrub`.
-- [The `java` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `DisableAttachMechanism`, `StartFlightRecording` và trạng thái deprecated của `-XX:+FlightRecorder`.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — `VM.security_properties` và JFR In-Process Data Redaction được bổ sung trong JDK 27.
-- [JEP 536: JFR In-Process Data Redaction](https://openjdk.org/jeps/536) — che dữ liệu nhạy cảm trong command-line arguments, environment variables và system properties trước khi dữ liệu được ghi vào JFR.
-- [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — xác nhận JFR In-Process Data Redaction được tích hợp trong JDK 27.
-- [JDK Mission Control User Guide](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html) — JMC, JVM Browser, JMX Console và phân tích JFR.
-- [OpenJDK JMH](https://github.com/openjdk/jmh) — mục đích JMH, cách dựng benchmark project và khuyến nghị chạy độc lập để tăng độ tin cậy.
+- [The `jcmd` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — attach prerequisites, PID, diagnostic commands, JFR start/check/dump/stop, and impact.
+- [Diagnostic Tools — Java SE 27 Troubleshooting Guide](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — jcmd, JFR, JMC, event types, recording templates, and troubleshooting workflow.
+- [Flight Recorder Configurations — Java SE 27](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html) — `default.jfc`, `profile.jfc`, and creating custom settings.
+- [The `jfr` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — `summary`, `print`, `view`, `configure`, `metadata`, and `scrub`.
+- [The `java` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `DisableAttachMechanism`, `StartFlightRecording`, and deprecated status of `-XX:+FlightRecorder`.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — `VM.security_properties` and JFR In-Process Data Redaction added in JDK 27.
+- [JEP 536: JFR In-Process Data Redaction](https://openjdk.org/jeps/536) — redacting sensitive data in command-line arguments, environment variables, and system properties before writing to JFR.
+- [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — confirmation that JFR In-Process Data Redaction is integrated in JDK 27.
+- [JDK Mission Control User Guide](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html) — JMC, JVM Browser, JMX Console, and JFR analysis.
+- [OpenJDK JMH](https://github.com/openjdk/jmh) — purpose of JMH, setting up benchmark projects, and recommendation to run standalone for higher reliability.

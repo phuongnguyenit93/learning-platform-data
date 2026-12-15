@@ -1,28 +1,28 @@
-# NaN, vô cực, tràn và sai số trong Primitive Stream (Java 8+)
+# NaN, Infinity, Overflow, and Precision Errors in Primitive Streams (Java 8+)
 
-`IntStream`, `LongStream` và `DoubleStream` là ba loại **primitive stream** có từ Java 8 và vẫn được hỗ trợ trong Java hiện hành. Chúng giúp xử lý `int`, `long`, `double` mà không cần boxing từng phần tử thành `Integer`, `Long`, `Double`. Tuy nhiên, việc dùng Stream **không thay đổi quy tắc số học của Java**: số nguyên có thể tràn, số thực có thể thành `NaN` hoặc vô cực, và phép tính `double` có sai số biểu diễn/làm tròn.
+`IntStream`, `LongStream`, and `DoubleStream` are the three **primitive streams** introduced in Java 8 and still supported in current Java. They let you process `int`, `long`, and `double` without boxing every element into `Integer`, `Long`, or `Double`. However, using Streams **does not change Java's arithmetic rules**: integers can overflow, floating-point values can become `NaN` or infinity, and `double` operations suffer representation and rounding errors.
 
-Đây là những tình huống rất quan trọng khi tính tổng, trung bình, min/max, thống kê, chuyển kiểu và xử lý dữ liệu ngoài hệ thống. Kết quả sai có thể trông vẫn hợp lệ nếu ứng dụng chỉ gọi `sum()` mà không kiểm tra miền giá trị.
+These situations are critical when computing sums, averages, min/max, statistics, type conversions, and processing external system data. Wrong results can still look valid if an application merely calls `sum()` without checking value bounds.
 
-## 1. Phân biệt các vấn đề số học
+## 1. Distinguishing Arithmetic Issues
 
-| Vấn đề | Ví dụ | Hậu quả thường gặp |
+| Issue | Example | Common consequence |
 |---|---|---|
-| `NaN` (*Not a Number*) | `0.0 / 0.0`, `Math.sqrt(-1.0)` | Kết quả không đại diện cho số hữu hạn; nhiều so sánh trả false |
-| Vô cực dương/âm | `1.0 / 0.0`, `-1.0 / 0.0` | `double` vượt miền hữu hạn hoặc đến từ phép chia cho 0.0 |
-| Tràn `int`/`long` | `Integer.MAX_VALUE + 1` | Số nguyên quay vòng theo biểu diễn hai bù; không tự ném exception |
-| Tràn `double` | `Double.MAX_VALUE * 2` | Thành `Infinity`, không ném lỗi số học |
-| Underflow của `double` | `Double.MIN_VALUE / 2` | Giá trị quá nhỏ, làm tròn thành 0.0; đôi khi thành subnormal |
-| Sai số dấu phẩy động | `0.1 + 0.2` | Kết quả có thể là `0.30000000000000004` thay vì đúng 0.3 |
-| Mất độ chính xác số nguyên lớn | Chuyển long lớn sang double | Hai số nguyên khác nhau có thể trở thành cùng một `double` |
+| `NaN` (*Not a Number*) | `0.0 / 0.0`, `Math.sqrt(-1.0)` | Result does not represent a finite number; many comparisons return false |
+| Positive/negative infinity | `1.0 / 0.0`, `-1.0 / 0.0` | `double` exceeds finite range or comes from division by 0.0 |
+| `int`/`long` overflow | `Integer.MAX_VALUE + 1` | Integer wraps around in two's complement; no exception thrown automatically |
+| `double` overflow | `Double.MAX_VALUE * 2` | Becomes `Infinity`, throws no arithmetic error |
+| `double` underflow | `Double.MIN_VALUE / 2` | Magnitude too small, rounds to 0.0; sometimes becomes subnormal |
+| Floating-point error | `0.1 + 0.2` | Result may be `0.30000000000000004` instead of exact 0.3 |
+| Large integer precision loss | Converting large `long` to `double` | Two distinct integers can map to the same `double` |
 
-**Không nhầm lẫn:** `NaN` và `Infinity` là các giá trị đặc biệt của `float`/`double`. `int` và `long` **không có** giá trị NaN hoặc vô cực. Không có `FloatStream` riêng trong Java Stream API; nếu nguồn là `float`, thường phải chọn kiểu chuyển đổi thích hợp, ví dụ sang `DoubleStream`, rồi tính toán theo quy tắc của `double`.
+**Do not confuse:** `NaN` and `Infinity` are special values of `float`/`double`. `int` and `long` **have no** `NaN` or infinity values. There is no dedicated `FloatStream` in the Java Stream API; if the source is `float`, you typically choose an appropriate conversion, such as to `DoubleStream`, and follow `double` arithmetic rules.
 
-## 2. NaN: phát sinh, lan truyền và cách kiểm tra
+## 2. NaN: Origin, Propagation, and Checking
 
-### 2.1. NaN là gì?
+### 2.1. What Is NaN?
 
-`Double.NaN` biểu thị một kết quả dấu phẩy động không có giá trị số được xác định theo IEEE 754, như:
+`Double.NaN` represents a floating-point result with no defined numeric value per IEEE 754, such as:
 
 ~~~java
 double a = 0.0 / 0.0;       // NaN
@@ -30,9 +30,9 @@ double b = Math.sqrt(-1.0); // NaN
 double c = Double.NaN;
 ~~~
 
-Đây là **mảnh mã đặt trong phương thức**, không phải chương trình độc lập. `NaN` **không phải null**, không phải 0 và không đồng nghĩa với dữ liệu bị thiếu. Nó có thể xuất hiện vì phép toán không xác định hoặc đã có sẵn trong dữ liệu nguồn.
+This is a **snippet placed inside a method**, not a standalone program. `NaN` **is not null**, not 0, and not synonymous with missing data. It can arise from undefined operations or already exist in source data.
 
-Không kiểm tra NaN bằng `value == Double.NaN`:
+Do not check for NaN using `value == Double.NaN`:
 
 ~~~java
 double value = Double.NaN;
@@ -42,9 +42,9 @@ System.out.println(value != Double.NaN); // true
 System.out.println(Double.isNaN(value));  // true
 ~~~
 
-Đoạn mã đặt trong `main`. Với quy tắc so sánh số học Java, **NaN không bằng chính nó khi dùng `==`**; các so sánh số học như `<`, `>`, `<=`, `>=` với NaN đều trả `false`. Dùng `Double.isNaN(value)` để kiểm tra. `Double.compare` có quy tắc thứ tự tổng riêng: hai NaN được coi là bằng nhau theo phương thức này, và NaN đứng sau mọi giá trị khác, kể cả `+Infinity`.
+This snippet goes inside `main`. Under Java's numeric comparison rules, **NaN is not equal to itself with `==`**; numeric comparisons like `<`, `>`, `<=`, and `>=` with NaN all return `false`. Use `Double.isNaN(value)` to test for it. `Double.compare` defines its own total ordering: two NaNs are considered equal by this method, and NaN orders after all other values, even `+Infinity`.
 
-### 2.2. NaN trong DoubleStream
+### 2.2. NaN in DoubleStream
 
 ~~~java
 double total = java.util.stream.DoubleStream
@@ -54,23 +54,23 @@ double total = java.util.stream.DoubleStream
 boolean invalid = Double.isNaN(total); // true
 ~~~
 
-Đây là mảnh mã độc lập khi đặt trong phương thức. Theo hợp đồng hiện hành, nếu dữ liệu đưa vào `DoubleStream.sum()` chứa NaN thì tổng trả NaN. `DoubleStream.min()` và `max()` cũng trả `OptionalDouble` chứa NaN khi có bất kỳ phần tử nào là NaN; `OptionalDouble` chỉ rỗng nếu **không có phần tử**, chứ không tự loại NaN.
+This is a standalone snippet when placed inside a method. Under the current contract, if input to `DoubleStream.sum()` contains NaN, the sum returns NaN. `DoubleStream.min()` and `max()` also return an `OptionalDouble` containing NaN when any element is NaN; `OptionalDouble` is empty only when **there are no elements**, rather than automatically filtering out NaN.
 
-`DoubleStream.summaryStatistics()` tổng hợp count, sum, min, max và average. Khi có NaN, các thống kê liên quan có thể thành NaN. **Đừng nhầm `count` vẫn có giá trị với việc số liệu đã hợp lệ**: số phần tử vẫn đếm được dù giá trị của chúng là NaN.
+`DoubleStream.summaryStatistics()` aggregates count, sum, min, max, and average. When NaN is present, the affected statistics can become NaN. **Do not confuse a valid `count` with valid numeric values**: elements are still counted even when their value is NaN.
 
-### 2.3. Kiểm tra NaN và số hữu hạn
+### 2.3. Checking for NaN and Finite Numbers
 
-Các API còn áp dụng:
+Applicable APIs:
 
 ~~~java
-Double.isNaN(value);       // Chỉ NaN.
-Double.isInfinite(value);  // Chỉ vô cực dương hoặc âm.
-Double.isFinite(value);    // Chỉ các giá trị hữu hạn.
+Double.isNaN(value);       // NaN only.
+Double.isInfinite(value);  // Positive or negative infinity only.
+Double.isFinite(value);    // Finite values only.
 ~~~
 
-Đây là các lời gọi minh họa khi đã có biến `double value`.
+These are illustrative calls given a `double value` variable.
 
-Có thể lọc giá trị không hữu hạn trong một pipeline:
+Non-finite values can be filtered in a pipeline:
 
 ~~~java
 double validOnlySum = java.util.stream.DoubleStream
@@ -79,11 +79,11 @@ double validOnlySum = java.util.stream.DoubleStream
         .sum(); // 4.0
 ~~~
 
-**Chỉ lọc nếu nghiệp vụ cho phép bỏ những phần tử ấy.** Nếu dữ liệu tài chính, đo lường, hóa đơn hoặc tín hiệu đầu vào bắt buộc hợp lệ, silently drop NaN/Infinity sẽ khiến thống kê không phản ánh nguồn. Chính sách tốt hơn thường là **phát hiện và từ chối dữ liệu có lỗi**, đồng thời ghi nhận vị trí/nguồn dữ liệu.
+**Only filter if business rules allow discarding such elements.** If financial, measurement, billing, or signal inputs must all be valid, silently dropping NaN/Infinity causes statistics to misrepresent the source. A better policy is usually to **detect and reject invalid data**, while recording the offending position/source.
 
-## 3. Vô cực dương và âm
+## 3. Positive and Negative Infinity
 
-### 3.1. Nguồn gốc và sự khác biệt với chia số nguyên
+### 3.1. Origins and Difference from Integer Division
 
 ~~~java
 System.out.println(1.0 / 0.0);  // Infinity
@@ -91,11 +91,11 @@ System.out.println(-1.0 / 0.0); // -Infinity
 System.out.println(0.0 / 0.0);  // NaN
 ~~~
 
-Ở kiểu số thực, phép chia cho `0.0` có thể cho vô cực hoặc NaN theo quy tắc IEEE 754. Trái lại, biểu thức chia **số nguyên** cho 0, ví dụ `int denominator = 0; int n = 1 / denominator;`, ném `ArithmeticException` khi thực thi.
+In floating-point arithmetic, dividing by `0.0` can yield infinity or NaN per IEEE 754 rules. By contrast, dividing an **integer** by 0—such as `int denominator = 0; int n = 1 / denominator;`—throws `ArithmeticException` at runtime.
 
-`Double.POSITIVE_INFINITY` và `Double.NEGATIVE_INFINITY` có thứ tự theo phép so sánh số học và không bằng NaN. `Double.isInfinite(x)` nhận biết cả hai dấu. `Double.isFinite(x)` trả `false` với NaN hoặc bất kỳ vô cực nào.
+`Double.POSITIVE_INFINITY` and `Double.NEGATIVE_INFINITY` are ordered under numeric comparisons and are not equal to NaN. `Double.isInfinite(x)` detects both signs. `Double.isFinite(x)` returns `false` for NaN or either infinity.
 
-### 3.2. Tổng, trung bình, min và max có thể phi hữu hạn
+### 3.2. Sum, Average, Min, and Max Can Be Non-Finite
 
 ~~~java
 double total = java.util.stream.DoubleStream
@@ -105,17 +105,17 @@ double total = java.util.stream.DoubleStream
 System.out.println(Double.isNaN(total)); // true
 ~~~
 
-Vô cực **khác dấu** cộng với nhau cho NaN. Khi tổng chứa một hay nhiều vô cực cùng dấu, kết quả thường là vô cực cùng dấu; với dữ liệu phức tạp, quy tắc `DoubleStream.sum()` còn cho phép NaN do các tổng trung gian tràn trong quá trình gộp.
+Adding infinities of **opposite signs** yields NaN. When a sum contains one or more infinities of the same sign, the result is typically infinity of that sign; with complex datasets, `DoubleStream.sum()`'s contract also permits NaN if intermediate sums overflow during reduction.
 
-Đặc biệt, **ngay cả khi mọi phần tử đều hữu hạn**, tổng các số quá lớn vẫn có thể tràn thành vô cực, hoặc trong các cách gộp trung gian nhất định có thể dẫn tới NaN. Đừng chỉ xét `anyMatch(Double::isNaN)` trên đầu vào rồi mặc định tổng luôn hữu hạn.
+Notably, **even when every element is finite**, the sum of very large numbers can overflow to infinity, or certain intermediate groupings can lead to NaN. Do not merely check `anyMatch(Double::isNaN)` on the input and assume the sum is always finite.
 
-`DoubleStream.average()` trả `OptionalDouble.empty()` nếu Stream rỗng; nếu không rỗng, giá trị trung bình tính bằng `double` cũng chịu giới hạn số thực. Khi yêu cầu kết quả hữu hạn, hãy kiểm cả **đầu vào** lẫn **kết quả** tính toán.
+`DoubleStream.average()` returns `OptionalDouble.empty()` if the Stream is empty; if non-empty, the `double` average is likewise subject to floating-point limits. When finite results are required, check both **the inputs** and **the computed result**.
 
-### 3.3. Zero có dấu và cách so sánh
+### 3.3. Signed Zeros and How to Compare Them
 
-IEEE 754 phân biệt `+0.0` với `-0.0` ở biểu diễn bit. `-0.0 == +0.0` trả true, nhưng dấu có thể ảnh hưởng đến phép chia: `1.0 / -0.0` là `-Infinity`.
+IEEE 754 distinguishes `+0.0` from `-0.0` at the bit level. `-0.0 == +0.0` evaluates to true, yet the sign can affect division: `1.0 / -0.0` is `-Infinity`.
 
-`DoubleStream.min()` coi `-0.0` nhỏ hơn `+0.0`; `max()` chọn `+0.0` nếu cả hai có mặt. Khi muốn kiểm đúng dấu, dùng:
+`DoubleStream.min()` treats `-0.0` as less than `+0.0`; `max()` chooses `+0.0` if both are present. To check the exact sign, use:
 
 ~~~java
 double result = java.util.stream.DoubleStream
@@ -126,11 +126,11 @@ boolean negativeZero = Double.doubleToRawLongBits(result)
         == Double.doubleToRawLongBits(-0.0);
 ~~~
 
-Đoạn code dùng `OptionalDouble.orElseThrow()` và chạy trong `main` trên JDK 17+. Không dùng `result == -0.0` để kiểm dấu, vì hai giá trị zero bằng nhau theo `==`.
+This snippet uses `OptionalDouble.orElseThrow()` and runs in `main` on JDK 17+. Do not use `result == -0.0` to test the sign, because both zeros compare equal under `==`.
 
-## 4. Tràn số nguyên trong IntStream và LongStream
+## 4. Integer Overflow in IntStream and LongStream
 
-### 4.1. `sum()` vẫn tuân thủ số học nguyên Java
+### 4.1. `sum()` Still Obeys Java Integer Arithmetic
 
 ~~~java
 int wrapped = java.util.stream.IntStream
@@ -138,9 +138,9 @@ int wrapped = java.util.stream.IntStream
         .sum(); // -2147483648
 ~~~
 
-`IntStream.sum()` tương đương về ý nghĩa với `reduce(0, Integer::sum)`. `Integer.MAX_VALUE` là `2_147_483_647`, cộng 1 không thể biểu diễn bằng `int` nên quay về `Integer.MIN_VALUE`, tức `-2_147_483_648`. **Không có `ArithmeticException` tự động.**
+`IntStream.sum()` is semantically equivalent to `reduce(0, Integer::sum)`. `Integer.MAX_VALUE` is `2_147_483_647`; adding 1 cannot fit in `int`, so it wraps around to `Integer.MIN_VALUE`, i.e., `-2_147_483_648`. **There is no automatic `ArithmeticException`.**
 
-Tương tự:
+Similarly:
 
 ~~~java
 long wrappedLong = java.util.stream.LongStream
@@ -148,11 +148,11 @@ long wrappedLong = java.util.stream.LongStream
         .sum(); // -9223372036854775808
 ~~~
 
-`LongStream.sum()` cũng có thể tràn trong phạm vi 64 bit. Điều này đặc biệt nguy hiểm khi tính tổng tiền theo đơn vị nhỏ nhất, số lượng giao dịch hay bộ đếm khối lượng lớn.
+`LongStream.sum()` can also overflow within 64 bits. This is especially hazardous when summing money in minor units, transaction counts, or high-volume counters.
 
-### 4.2. Mở rộng kiểu trước khi cộng
+### 4.2. Widening Types Before Summing
 
-Nếu mỗi phần tử là `int` nhưng tổng có thể lớn hơn `Integer.MAX_VALUE`, chuyển sang `LongStream` **trước** khi gọi `sum()`:
+If each element is an `int` but the sum can exceed `Integer.MAX_VALUE`, convert to `LongStream` **before** calling `sum()`:
 
 ~~~java
 long total = java.util.stream.IntStream
@@ -161,9 +161,9 @@ long total = java.util.stream.IntStream
         .sum(); // 2147483648
 ~~~
 
-Điểm mấu chốt là thứ tự: `.asLongStream().sum()` cộng bằng `long`; còn `.sum()` rồi mới cast sang `long` **đã tràn trước khi đổi kiểu**.
+The key is order: `.asLongStream().sum()` adds using `long`; calling `.sum()` first and then casting to `long` **already overflowed before changing types**.
 
-Tương tự khi nhân:
+The same applies to multiplication:
 
 ~~~java
 long correct = java.util.stream.IntStream.of(50_000)
@@ -171,13 +171,13 @@ long correct = java.util.stream.IntStream.of(50_000)
         .sum(); // 2500000000
 ~~~
 
-Phải cast **ít nhất một toán hạng trước phép nhân**. `mapToLong(n -> n * n)` sẽ thực hiện phép nhân `int` trước, có thể tràn, rồi mới đưa giá trị sai sang `long`.
+You must cast **at least one operand before multiplication**. `mapToLong(n -> n * n)` performs `int` multiplication first, which can overflow, and only then passes the corrupted value to `long`.
 
-Mở rộng sang `long` chỉ giải quyết khi **tổng thật vẫn nằm trong phạm vi long**. Nếu còn có thể vượt `Long.MAX_VALUE`, cần mô hình số lớn hơn, chẳng hạn `BigInteger`, hoặc phát hiện lỗi và từ chối phép tính.
+Widening to `long` only helps when **the true sum still fits in `long`**. If it can also exceed `Long.MAX_VALUE`, use a larger numeric model such as `BigInteger`, or detect the error and reject the computation.
 
-### 4.3. Phát hiện tràn một cách tường minh
+### 4.3. Detecting Overflow Explicitly
 
-`Math.addExact(int, int)` và `Math.addExact(long, long)` ném `ArithmeticException` khi phép cộng không biểu diễn được trong kiểu tương ứng. Có thể dùng với `reduce`:
+`Math.addExact(int, int)` and `Math.addExact(long, long)` throw `ArithmeticException` when the sum cannot be represented in the corresponding type. They can be used with `reduce`:
 
 ~~~java
 try {
@@ -190,28 +190,28 @@ try {
 }
 ~~~
 
-Đây là đoạn chạy được trong `main`. Nếu kết quả cần giới hạn `int`, cách này rõ ràng hơn việc lặng lẽ nhận số âm sau khi tràn. Khi dùng parallel reduction, phép cộng exact có thể phát hiện tràn ở một nhánh trung gian dù các số dương/âm khác sau cùng bù trừ; cần chọn quy tắc kiểm tra phù hợp miền dữ liệu thực tế. Với bài toán yêu cầu **tổng toán học chính xác**, có thể tích lũy bằng `BigInteger` thay vì dựa vào gộp trung gian trong kiểu quá nhỏ.
+This snippet runs inside `main`. If the result must fit in `int`, this is clearer than silently receiving a negative number after wraparound. When using parallel reduction, exact addition can detect overflow in an intermediate branch even if other positive/negative numbers would later cancel out; choose validation rules suited to the actual data domain. When **exact mathematical sums** are required, accumulate with `BigInteger` rather than relying on intermediate reductions in a narrower type.
 
-**Lưu ý:** `IntSummaryStatistics.getSum()` trả `long` và do đó có miền rộng hơn `IntStream.sum()`, nhưng vẫn không miễn nhiễm tràn `long` khi tổng quá lớn. `LongSummaryStatistics` cũng dùng `long` cho sum.
+**Note:** `IntSummaryStatistics.getSum()` returns `long` and therefore has a wider range than `IntStream.sum()`, yet it is still not immune to `long` overflow on huge sums. `LongSummaryStatistics` also uses `long` for its sum.
 
-## 5. Sai số biểu diễn và làm tròn của double
+## 5. Representation and Rounding Errors in double
 
-### 5.1. Vì sao 0.1 + 0.2 không đúng bằng 0.3?
+### 5.1. Why Isn't 0.1 + 0.2 Exactly 0.3?
 
-`double` theo IEEE 754 binary64 có độ chính xác hữu hạn, khoảng 15–17 chữ số thập phân có nghĩa. Phần lớn phân số thập phân như `0.1` và `0.2` **không biểu diễn chính xác bằng nhị phân hữu hạn**. Việc làm tròn khi lưu và cộng dẫn đến:
+IEEE 754 binary64 `double` has finite precision, roughly 15–17 significant decimal digits. Most decimal fractions such as `0.1` and `0.2` **cannot be represented exactly in finite binary**. Rounding during storage and addition leads to:
 
 ~~~java
 System.out.println(0.1 + 0.2);
 // 0.30000000000000004
 ~~~
 
-Không phải Stream tự tạo ra vấn đề này. `DoubleStream` thao tác trên các giá trị `double` sẵn có nên cũng chịu sai số ấy.
+Streams do not create this issue themselves. `DoubleStream` operates on existing `double` values and therefore inherits the same error behavior.
 
-### 5.2. `DoubleStream.sum()` không có bảo đảm cùng bit ở mọi cách tính
+### 5.2. `DoubleStream.sum()` Does Not Guarantee Bit-Identical Results Across Strategies
 
-Phép cộng dấu phẩy động nói chung **không kết hợp tuyệt đối** vì làm tròn. Đổi thứ tự tính hoặc chia dữ liệu cho parallel Stream có thể làm tổng sai khác một chút.
+Floating-point addition is generally **not strictly associative** because of rounding. Changing summation order or splitting data for a parallel Stream can slightly alter the sum.
 
-Ví dụ về mất độ chính xác khi cộng số lớn với số nhỏ:
+Example of precision loss when adding huge and small numbers:
 
 ~~~java
 double a = 1e16;
@@ -222,33 +222,33 @@ double leftGrouped = (a + b) + c;
 double rightGrouped = a + (b + c);
 ~~~
 
-Đây là ví dụ minh họa cách **kết hợp phép cộng** cho kết quả có thể khác, không phải lời hứa hai phép tính sẽ luôn thể hiện cùng sai số trên mọi dữ liệu. Theo tài liệu hiện hành, `DoubleStream.sum()` **không quy định thứ tự cộng và thuật toán gộp cụ thể**; implementation có thể dùng compensated summation để cải thiện độ chính xác. Vì thế **không được kiểm thử `DoubleStream.sum()` bằng cách giả định nó luôn là vòng lặp `total += value` với một thứ tự cố định**.
+This example illustrates how **associative grouping of addition** can yield different results, not a promise that two calculations will always exhibit the same error on every input. Per current documentation, `DoubleStream.sum()` **does not specify a fixed summation order or reduction algorithm**; implementations may use compensated summation to improve accuracy. Therefore, **never test `DoubleStream.sum()` by assuming it is always a `total += value` loop in a fixed order**.
 
-Một cách giảm sai số trong một số tình huống là cộng các giá trị từ nhỏ đến lớn theo **độ lớn tuyệt đối**, nhưng đây không phải giải pháp bảo đảm kết quả chính xác tuyệt đối. Nếu ứng dụng cần kết quả lặp lại bit-for-bit hoặc kiểm toán được, hãy quy định thuật toán, thứ tự và kiểu số phù hợp ngoài việc chỉ gọi `sum()`.
+One way to reduce error in some scenarios is summing values from smallest to largest by **absolute magnitude**, though this is not a guarantee of an exact result. If an application requires bit-for-bit reproducibility or auditability, specify the algorithm, ordering, and numeric type explicitly instead of merely calling `sum()`.
 
-### 5.3. Underflow và số nguyên mất chính xác khi đổi sang double
+### 5.3. Underflow and Integer Precision Loss When Converting to double
 
-`Double.MAX_VALUE` là số `double` hữu hạn dương lớn nhất. `Double.MIN_VALUE` **không phải số âm nhỏ nhất**; nó là số dương nhỏ nhất khác 0 có thể biểu diễn (subnormal). Khi chia tiếp cho 2:
+`Double.MAX_VALUE` is the largest finite positive `double`. `Double.MIN_VALUE` **is not the most negative number**; it is the smallest positive nonzero representable value (subnormal). Dividing further by 2:
 
 ~~~java
 double tiny = Double.MIN_VALUE / 2.0;
 System.out.println(tiny); // 0.0
 ~~~
 
-Đây là **underflow** (độ lớn quá nhỏ so với miền biểu diễn), khác với tràn lên vô cực.
+This is **underflow** (magnitude too small for the representable range), as opposed to overflow to infinity.
 
-`double` có 53 bit significand. Các số nguyên đủ lớn không còn được biểu diễn một cách phân biệt theo từng đơn vị:
+`double` has a 53-bit significand. Sufficiently large integers can no longer be represented distinctly unit by unit:
 
 ~~~java
 double value = 9_007_199_254_740_992d; // 2^53
 System.out.println(value + 1.0 == value); // true
 ~~~
 
-Điều đó giải thích vì sao **không chuyển `long` lớn sang `double` để thực hiện đối soát ID hoặc tổng chính xác**. Chuyển `LongStream` thành `DoubleStream` để dùng thống kê có thể mất độ chính xác với số nguyên rất lớn; hãy xác định độ chính xác chấp nhận được trước khi chuyển.
+That explains why **you must not convert large `long` values to `double` for ID reconciliation or exact sums**. Converting `LongStream` to `DoubleStream` to use statistics can lose precision on very large integers; determine acceptable precision before converting.
 
-### 5.4. So sánh số thực theo chính sách dung sai
+### 5.4. Comparing Floating-Point Numbers with a Tolerance Policy
 
-Để so sánh gần đúng hai kết quả hữu hạn, ứng dụng có thể dùng ngưỡng tuyệt đối hoặc kết hợp ngưỡng tương đối:
+To approximately compare two finite results, an application can use an absolute threshold or a combined relative threshold:
 
 ~~~java
 static boolean nearlyEqual(double a, double b,
@@ -260,11 +260,11 @@ static boolean nearlyEqual(double a, double b,
 }
 ~~~
 
-Đây là **mẫu phương thức** có thể đưa vào một class, không phải chương trình độc lập. Ngưỡng phải được chọn dựa trên **đơn vị và quy tắc của bài toán**, không có một epsilon phù hợp cho mọi đại lượng. Với số rất lớn hoặc rất gần 0, thường cần kết hợp ngưỡng tuyệt đối và tương đối, cân nhắc tràn khi tính `a - b`. Không dùng kiểu so sánh gần đúng để bỏ qua NaN/Infinity hoặc biến số liệu không hợp lệ thành hợp lệ.
+This is a **method template** to place inside a class, not a standalone program. The threshold must be chosen based on **units and domain rules**; no single epsilon fits every quantity. For very large numbers or numbers near 0, combining absolute and relative tolerances is often needed, accounting for overflow in `a - b`. Do not use approximate comparison to ignore NaN/Infinity or turn invalid data into valid data.
 
-### 5.5. Khi cần giá trị thập phân chính xác
+### 5.5. When Exact Decimal Values Are Needed
 
-Đối với tiền tệ và quy tắc làm tròn thập phân, thường nên dùng `BigDecimal` hoặc số nguyên đại diện đơn vị nhỏ nhất (ví dụ đồng/cent), thay vì tin vào `double`.
+For currency and decimal rounding rules, it is usually better to use `BigDecimal` or integers representing minor units (e.g., cents/dong) rather than trusting `double`.
 
 ~~~java
 java.math.BigDecimal exact = java.util.stream.Stream
@@ -276,13 +276,13 @@ java.math.BigDecimal exact = java.util.stream.Stream
 System.out.println(exact.toPlainString()); // 0.3
 ~~~
 
-Đây là đoạn chạy được khi đặt trong `main`. `BigDecimal` thuộc **object Stream**, không có `BigDecimalStream` primitive. Khi bắt đầu từ giá trị thập phân được biểu diễn trong chuỗi, `new BigDecimal(String)` giữ ý nghĩa chữ số thập phân đã cung cấp. Nếu nhận một `double` hữu hạn, `BigDecimal.valueOf(double)` thường phù hợp hơn `new BigDecimal(double)` cho cách biểu diễn decimal round-trip, nhưng không thể phục hồi độ chính xác đã mất ở các phép tính `double` trước đó. `BigDecimal.valueOf(Double.NaN)` hoặc đối số vô cực không tạo được số thập phân hợp lệ; hãy validate trước khi chuyển.
+This snippet runs when placed inside `main`. `BigDecimal` belongs to **object Streams**; there is no primitive `BigDecimalStream`. When starting from decimal values represented as strings, `new BigDecimal(String)` preserves the supplied decimal digits. If given a finite `double`, `BigDecimal.valueOf(double)` is usually preferable to `new BigDecimal(double)` for decimal round-trip representation, though it cannot recover precision already lost in earlier `double` arithmetic. `BigDecimal.valueOf(Double.NaN)` or infinite arguments cannot form a valid decimal number; validate before converting.
 
-Khi kết quả cần cố định số chữ số thập phân, chọn `setScale(scale, RoundingMode)` phù hợp **chính sách nghiệp vụ**; đừng mặc định mọi ứng dụng đều phải làm tròn như nhau.
+When results require a fixed number of decimal places, choose `setScale(scale, RoundingMode)` according to **business policy**; do not assume all applications round identically.
 
-## 6. Chương trình chạy được: các trường hợp biên quan trọng
+## 6. Runnable Program: Important Edge Cases
 
-Tạo file `PrimitiveStreamEdgeDemo.java`. Chương trình dùng API hiện hành, chạy trên **JDK 17+**; các Stream API và `Double.isFinite` liên quan đều có từ Java 8. Chương trình cố ý in kiểu kết quả ở những ca biên đã xác định rõ, thay vì dự đoán đầu ra không ổn định của parallel sum.
+Create the file `PrimitiveStreamEdgeDemo.java`. The program uses current APIs and runs on **JDK 17+**; the Stream APIs and `Double.isFinite` involved have existed since Java 8. The program intentionally prints deterministic edge-case results rather than predicting non-deterministic parallel sum output.
 
 ~~~java
 public class PrimitiveStreamEdgeDemo {
@@ -352,7 +352,7 @@ public class PrimitiveStreamEdgeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 PrimitiveStreamEdgeDemo.java
@@ -378,30 +378,30 @@ Underflow to zero? true
 2^53 + 1 indistinguishable? true
 ~~~
 
-Đọc kết quả:
+Reading the results:
 
-1. `IntStream.sum()` của `Integer.MAX_VALUE + 1` quay vòng thành `Integer.MIN_VALUE`; khi chuyển sang `asLongStream()` **trước khi cộng**, tổng chính xác là `2147483648`.
-2. `reduce(0, Math::addExact)` nhận ra tràn `int` và báo bằng exception; `LongStream.sum()` cũng có thể quay vòng nếu vượt `long`.
-3. `0.1 + 0.2` biểu lộ sai số nhị phân; tổng chứa NaN trả NaN, và hai vô cực khác dấu cho NaN.
-4. Tổng hai `Double.MAX_VALUE` không còn hữu hạn. `filter(Double::isFinite)` chỉ giữ `1.5` và `2.5` trong bốn phần tử được thử.
-5. `DoubleStream.max()` trả NaN khi có NaN; `min(-0.0, +0.0)` trả `-0.0`.
-6. `average()` của Stream rỗng là `OptionalDouble.empty`; underflow có thể trả `0.0`; ở `2^53`, cộng thêm `1.0` không làm giá trị `double` thay đổi.
+1. `IntStream.sum()` of `Integer.MAX_VALUE + 1` wraps to `Integer.MIN_VALUE`; converting via `asLongStream()` **before summing** yields the exact sum `2147483648`.
+2. `reduce(0, Math::addExact)` catches `int` overflow and signals it with an exception; `LongStream.sum()` can likewise wrap if it exceeds `long`.
+3. `0.1 + 0.2` reveals binary representation error; a sum containing NaN returns NaN, and two opposite infinities produce NaN.
+4. Summing two `Double.MAX_VALUE` values is no longer finite. `filter(Double::isFinite)` keeps only `1.5` and `2.5` among the four tested elements.
+5. `DoubleStream.max()` returns NaN when NaN is present; `min(-0.0, +0.0)` returns `-0.0`.
+6. `average()` of an empty Stream is `OptionalDouble.empty`; underflow can return `0.0`; at `2^53`, adding `1.0` leaves the `double` value unchanged.
 
-**Không viết test dựa vào việc `DoubleStream.sum()` gọi callback hay gộp theo cùng thứ tự mỗi lần chạy.** Chương trình trên chỉ khẳng định các tính chất mà Java có hợp đồng rõ ràng và các biểu thức cụ thể được in ra.
+**Do not write tests relying on `DoubleStream.sum()` invoking callbacks or combining in the exact same order on every run.** The program above asserts only properties with explicit Java contracts and concrete printed expressions.
 
-## 7. Quy trình kiểm tra số liệu trong pipeline thật
+## 7. Data Validation Workflow in Production Pipelines
 
-Một quy trình an toàn thường là:
+A safe workflow typically looks like:
 
-1. **Xác định miền giá trị đầu vào**: cho phép thiếu dữ liệu, NaN, Infinity, âm, bằng 0, giá trị cực lớn hay không?
-2. **Chọn kiểu tích lũy**: `int` đủ không, cần `long`, `BigInteger`, `BigDecimal` hay `double` với dung sai chấp nhận được?
-3. **Xác minh trước khi tổng hợp**: nếu nghiệp vụ không cho phép giá trị phi hữu hạn, từ chối ngay khi phát hiện. Không mặc định `filter(Double::isFinite)` luôn là sửa lỗi đúng.
-4. **Tổng hợp và kiểm kết quả**: một tập toàn số hữu hạn vẫn có thể tạo tổng vô cực; nếu kết quả bắt buộc hữu hạn, kiểm `Double.isFinite(result)` sau khi tính.
-5. **Định nghĩa chính sách cho Stream rỗng**: `sum()` trả zero thích hợp với số học, nhưng `average()`, `min()`, `max()` dùng các loại `Optional...` để biểu thị không có phần tử.
-6. **Viết test cho các biên**: mức lớn nhất/nhỏ nhất, tổng vừa chạm/vượt biên, NaN, vô cực cùng và khác dấu, zero có dấu, đầu vào rỗng, số gần 0 và số rất lớn.
-7. **Kiểm tra kết quả khi parallel**: không giả định thứ tự cộng hay số bit cuối cố định nếu hợp đồng floating-point không bảo đảm; tách test về *miền hợp lệ* và *dung sai số học*.
+1. **Define input domain bounds**: are missing data, NaN, Infinity, negative numbers, zero, or extreme values allowed?
+2. **Choose accumulator type**: is `int` enough, or do you need `long`, `BigInteger`, `BigDecimal`, or `double` with acceptable tolerance?
+3. **Validate before aggregating**: if business rules disallow non-finite values, reject them upon detection. Do not assume `filter(Double::isFinite)` is always the right fix.
+4. **Aggregate and check the result**: a set of entirely finite numbers can still produce an infinite sum; if the result must be finite, check `Double.isFinite(result)` after computing.
+5. **Define empty-Stream policy**: `sum()` returns the appropriate numeric zero, whereas `average()`, `min()`, and `max()` use `Optional...` types to represent no elements.
+6. **Write boundary tests**: max/min values, sums just at/past limits, NaN, same-sign and opposite-sign infinities, signed zeros, empty input, near-zero values, and very large numbers.
+7. **Verify parallel results**: do not assume a fixed summation order or identical low-order bits if the floating-point contract does not guarantee them; separate tests for *valid domain* and *numeric tolerance*.
 
-Ví dụ **từ chối nguồn không hợp lệ** (đoạn trong một phương thức):
+Example of **rejecting invalid input** (snippet inside a method):
 
 ~~~java
 double[] measurements = {1.2, 3.4, 5.6};
@@ -421,50 +421,50 @@ if (!Double.isFinite(total)) {
 }
 ~~~
 
-Đoạn trên tạo **Stream mới** ở mỗi lần duyệt mảng: một Stream đã tiêu thụ bằng terminal operation không thể dùng lại. Với dữ liệu vô hạn kích thước hay nguồn đọc một lần, cần thiết kế cơ chế validate/tính toán phù hợp để tránh đọc lại nguồn.
+The snippet creates a **new Stream** on each pass over the array: a Stream consumed by a terminal operation cannot be reused. For unbounded data or single-pass sources, design a validation/computation mechanism that avoids reading the source twice.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-**Sai lầm 1 — Cho rằng sum của primitive stream không thể tràn.** `IntStream.sum()` và `LongStream.sum()` vẫn dùng số học primitive. Chọn kiểu đủ lớn hoặc dùng `Math.addExact` / `BigInteger` theo yêu cầu.
+**Mistake 1 — Assuming primitive stream sums cannot overflow.** `IntStream.sum()` and `LongStream.sum()` still use primitive arithmetic. Pick a wide-enough type or use `Math.addExact` / `BigInteger` as required.
 
-**Sai lầm 2 — Cast sau phép cộng hoặc phép nhân.** `(long) IntStream.sum()` không cứu được tổng `int` đã tràn. Tương tự, `(long) (a * b)` vẫn có thể tràn trong phép nhân `int`; cần cast trước phép toán.
+**Mistake 2 — Casting after addition or multiplication.** `(long) IntStream.sum()` cannot rescue an already-overflowed `int` sum. Likewise, `(long) (a * b)` can still overflow during `int` multiplication; cast before the operation.
 
-**Sai lầm 3 — Viết `x == Double.NaN` hoặc `x != Double.NaN` để lọc.** Cả hai là cách kiểm tra sai; dùng `Double.isNaN` hoặc `Double.isFinite` tùy ý nghĩa.
+**Mistake 3 — Writing `x == Double.NaN` or `x != Double.NaN` to filter.** Both are broken checks; use `Double.isNaN` or `Double.isFinite` depending on intent.
 
-**Sai lầm 4 — Tin rằng nguồn không có NaN thì tổng luôn hữu hạn.** Các phép cộng hữu hạn vẫn có thể overflow thành Infinity hoặc gây NaN ở tổng trung gian; kiểm cả đầu vào lẫn kết quả.
+**Mistake 4 — Assuming finite inputs guarantee a finite sum.** Adding finite numbers can still overflow to Infinity or yield NaN in intermediate sums; check both input and output.
 
-**Sai lầm 5 — Coi Infinity là số rất lớn có thể tiếp tục gộp như bình thường.** Vô cực khác dấu tạo NaN; trung bình/min/max có thể bị ảnh hưởng. Phải định nghĩa cách xử lý trước khi dùng kết quả.
+**Mistake 5 — Treating Infinity as a very large number that can be combined normally.** Opposite infinities yield NaN; average/min/max can all be affected. Define how infinities are handled before using results.
 
-**Sai lầm 6 — Bằng nhau tuyệt đối giữa các phép tính double.** `0.1 + 0.2 == 0.3` là false. Dùng dung sai có căn cứ cho bài toán đo lường, hoặc `BigDecimal` khi cần số thập phân chính xác.
+**Mistake 6 — Exact equality between double calculations.** `0.1 + 0.2 == 0.3` is false. Use justified tolerances for measurements, or `BigDecimal` when exact decimals are required.
 
-**Sai lầm 7 — Cho rằng `DoubleStream.sum()` luôn gộp từ trái sang phải.** Hợp đồng API không bảo đảm thứ tự cộng và cho phép thuật toán bù sai số. Parallel có thể cho kết quả hơi khác dù cùng dữ liệu.
+**Mistake 7 — Assuming `DoubleStream.sum()` always sums left-to-right.** The API contract makes no guarantee on summation order and allows error-compensating algorithms. Parallel runs can yield slightly different results on the same data.
 
-**Sai lầm 8 — Hiểu sai `Double.MIN_VALUE`.** Đây là số dương nhỏ nhất khác 0 có thể biểu diễn, **không** phải số âm có độ lớn lớn nhất.
+**Mistake 8 — Misunderstanding `Double.MIN_VALUE`.** It is the smallest representable positive nonzero value, **not** the negative number with largest magnitude.
 
-**Sai lầm 9 — Chỉ kiểm sum mà không kiểm Optional và dữ liệu rỗng.** `DoubleStream.empty().sum()` trả `0.0`; `DoubleStream.empty().average()` trả `OptionalDouble.empty()`. Đừng gọi `getAsDouble()` khi Optional rỗng.
+**Mistake 9 — Checking only sum without checking Optionals and empty data.** `DoubleStream.empty().sum()` returns `0.0`; `DoubleStream.empty().average()` returns `OptionalDouble.empty()`. Never call `getAsDouble()` on an empty Optional.
 
-**Sai lầm 10 — Lọc sạch NaN/Infinity mà không có chính sách.** Bỏ phần tử làm thay đổi số mẫu và thống kê; trong một số hệ thống phải ném lỗi, lưu dấu sự kiện hoặc đo lường tỷ lệ lỗi thay vì âm thầm bỏ qua.
+**Mistake 10 — Stripping NaN/Infinity without a policy.** Dropping elements alters sample counts and statistics; in some systems you must throw an error, log the incident, or track error rates rather than silently ignoring them.
 
-## 9. Bài tập tự luyện
+## 9. Practice Exercises
 
-1. Dự đoán `IntStream.of(Integer.MAX_VALUE, 10).sum()` có ném exception không. Nêu cách viết trả tổng kiểu `long` chính xác.
-2. Vì sao `DoubleStream.of(Double.MAX_VALUE, Double.MAX_VALUE).sum()` có thể không hữu hạn dù mọi phần tử đều hữu hạn?
-3. Tại sao `Double.NaN == Double.NaN` là false nhưng `Double.isNaN(Double.NaN)` là true?
-4. Nếu đầu vào gồm `1.0, Double.NaN, 2.0`, khi nào nên lọc NaN, khi nào phải từ chối toàn bộ dữ liệu?
-5. Vì sao tiền tệ thường không nên tích lũy bằng `DoubleStream.sum()` nếu hệ thống yêu cầu chính xác đến đơn vị nhỏ nhất?
-6. Với các giá trị `-0.0` và `+0.0`, tại sao phép `==` không chứng minh được `DoubleStream.min()` đã giữ đúng dấu?
+1. Predict whether `IntStream.of(Integer.MAX_VALUE, 10).sum()` throws an exception. Show how to write it to return the exact `long` sum.
+2. Why can `DoubleStream.of(Double.MAX_VALUE, Double.MAX_VALUE).sum()` be non-finite even though every element is finite?
+3. Why is `Double.NaN == Double.NaN` false while `Double.isNaN(Double.NaN)` is true?
+4. Given inputs `1.0, Double.NaN, 2.0`, when should NaN be filtered out and when must the entire dataset be rejected?
+5. Why should currency generally not be accumulated using `DoubleStream.sum()` if the system requires exactness down to the smallest unit?
+6. For values `-0.0` and `+0.0`, why does `==` fail to verify that `DoubleStream.min()` preserved the right sign?
 
-**Gợi ý đáp án:** (1) Không ném, mà quay vòng trong `int`; chuyển qua `asLongStream().sum()` trước khi cộng. (2) Tổng toán học vượt giới hạn `double` và làm tròn thành vô cực. (3) Đây là quy tắc NaN của so sánh IEEE 754; dùng API `isNaN` để phân loại. (4) Cần theo quy tắc dữ liệu nghiệp vụ, không tự ý bỏ bản ghi. (5) Sai số nhị phân có thể ảnh hưởng đối soát; dùng `BigDecimal` hoặc `long` biểu diễn đơn vị tiền nhỏ nhất nếu không tràn. (6) `-0.0 == +0.0` là true; kiểm bằng bit hoặc quan sát đúng hợp đồng `min()`.
+**Suggested answers:** (1) Does not throw, wraps in `int`; widen via `asLongStream().sum()` before adding. (2) Mathematical sum exceeds `double` range and rounds to infinity. (3) That is IEEE 754's NaN comparison rule; use `isNaN` to classify. (4) Must follow business data rules rather than arbitrarily discarding records. (5) Binary floating-point error can affect reconciliation; use `BigDecimal` or `long` minor units if overflow cannot occur. (6) `-0.0 == +0.0` is true; check raw bits or inspect per `min()`'s contract.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `IntStream`, `LongStream` và `DoubleStream` đang được hỗ trợ. Chúng **không thay đổi quy tắc số học primitive**.
-- `NaN` không được kiểm bằng `==`; dùng `Double.isNaN`. Muốn giữ lại chỉ các số hữu hạn, `Double.isFinite` là công cụ hiện hành, nhưng phải có chính sách dữ liệu rõ ràng.
-- `IntStream.sum()`/`LongStream.sum()` có thể **tràn và quay vòng**. Chuyển kiểu trước phép toán hoặc dùng `Math.addExact`/kiểu số lớn khi cần chính xác.
-- `DoubleStream.sum()` có thể thành Infinity/NaN và chịu **sai số làm tròn**, kể cả khi nguồn toàn số hữu hạn. Không giả định thứ tự cộng cố định.
-- Khi yêu cầu thập phân chính xác hoặc kiểm toán kết quả, chọn `BigDecimal` hoặc biểu diễn số nguyên trong miền đủ lớn; không dùng `double` chỉ vì nó có miền giá trị rộng.
+- `IntStream`, `LongStream`, and `DoubleStream` are currently supported. They **do not change primitive arithmetic rules**.
+- `NaN` must not be tested with `==`; use `Double.isNaN`. To keep only finite numbers, `Double.isFinite` is the standard tool, paired with an explicit data policy.
+- `IntStream.sum()`/`LongStream.sum()` can **overflow and wrap**. Widen types before operations or use `Math.addExact`/big-number types when exactness is required.
+- `DoubleStream.sum()` can yield Infinity/NaN and suffers **rounding error**, even when all inputs are finite. Do not assume a fixed summation order.
+- When exact decimals or auditable results are required, choose `BigDecimal` or sufficiently wide integer representations; do not pick `double` merely because it has a wide range.
 
-### Nguồn tham khảo API và quy tắc Java hiện hành
+### Current Java API References and Language Rules
 
 - [Oracle Java SE 26 — DoubleStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html)
 - [Oracle Java SE 26 — IntStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html)

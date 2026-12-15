@@ -1,21 +1,21 @@
-# Enum với dữ liệu, hành vi và mô hình trạng thái hữu hạn trong Java 27
+# Enum with Data, Behavior, and Finite-State Models in Java 27
 
-Trong Java, `enum` định nghĩa một kiểu có **tập giá trị hữu hạn, được đặt tên và biết trước khi biên dịch**. Mỗi giá trị là một đối tượng duy nhất thuộc kiểu enum tương ứng. Ngoài việc đặt tên các trạng thái hoặc lựa chọn, enum còn có thể mang dữ liệu, khai báo phương thức và tổ chức quy tắc chuyển trạng thái.
+In Java, an `enum` defines a type with a **finite, named set of values known at compile time**. Each value is a unique object of that enum type. Beyond naming states or options, an enum can carry data, declare methods, and organize state transition rules.
 
-Bài này thuộc chương **Lớp và đối tượng** của Java 27. Nội dung sử dụng các khả năng được hỗ trợ chính thức trong Java hiện hành, gồm enum, `switch` expression, `EnumSet` và `EnumMap`; không cần bật preview.
+This article belongs to the **Classes and Objects** chapter of Java 27. The content uses capabilities officially supported in current Java, including enums, `switch` expressions, `EnumSet`, and `EnumMap`; no preview flags are needed.
 
-## 1. Khi nào nên dùng enum?
+## 1. When should you use an enum?
 
-Giả sử ứng dụng quản lý đơn hàng chỉ nhận các trạng thái:
+Suppose an order management application accepts only these states:
 
-- `NEW`: mới tạo;
-- `CONFIRMED`: đã xác nhận;
-- `PAID`: đã thanh toán;
-- `SHIPPED`: đã gửi hàng;
-- `COMPLETED`: hoàn tất;
-- `CANCELED`: đã hủy.
+- `NEW`: newly created;
+- `CONFIRMED`: confirmed;
+- `PAID`: paid;
+- `SHIPPED`: shipped;
+- `COMPLETED`: completed;
+- `CANCELED`: canceled.
 
-Nếu dùng `String` cho mọi trạng thái, lập trình viên có thể truyền nhầm `"PAYED"`, `"paid"` hoặc một chuỗi không được định nghĩa. Với enum:
+If `String` is used for every state, developers might accidentally pass `"PAYED"`, `"paid"`, or an undefined string. With an enum:
 
 ```java
 enum OrderState {
@@ -30,17 +30,17 @@ enum OrderState {
 OrderState current = OrderState.NEW;
 
 if (current == OrderState.NEW) {
-    System.out.println("Đơn hàng mới được tạo");
+    System.out.println("New order created");
 }
 ```
 
-Compiler nhận biết kiểu `OrderState`, IDE có thể gợi ý các giá trị hợp lệ, và việc gọi một phương thức nhận `OrderState` sẽ được kiểm tra kiểu tại thời điểm biên dịch.
+The compiler recognizes the `OrderState` type, IDEs can suggest valid values, and passing arguments to a method expecting `OrderState` is type-checked at compile time.
 
-Enum đặc biệt phù hợp với tập khái niệm đóng, chẳng hạn ngày trong tuần, quyền trong một ứng dụng, loại thao tác, kết quả xử lý hoặc trạng thái của một quy trình. Nó kém phù hợp nếu tập giá trị được thêm liên tục từ cấu hình hoặc cơ sở dữ liệu mà không triển khai lại chương trình.
+Enums are especially well suited for closed sets of concepts, such as days of the week, permissions within an application, operation kinds, processing outcomes, or workflow states. They are less suitable if the value set grows continuously from configuration or a database without redeploying the program.
 
-## 2. Enum là một kiểu class đặc biệt
+## 2. An enum is a special kind of class
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```java
 public enum Priority {
@@ -50,7 +50,7 @@ public enum Priority {
 }
 ```
 
-Các hằng enum được ngăn cách bằng dấu phẩy. Dấu chấm phẩy sau hằng cuối có thể bỏ qua khi enum không khai báo thành viên nào khác. Khi muốn khai báo field, constructor hoặc method bên dưới danh sách hằng, cần đặt dấu `;` trước các khai báo thành viên.
+Enum constants are separated by commas. The semicolon after the last constant can be omitted when the enum declares no other members. When declaring fields, constructors, or methods below the constant list, place a `;` before the member declarations.
 
 ```java
 enum Priority {
@@ -64,21 +64,21 @@ enum Priority {
 }
 ```
 
-Một số đặc điểm quan trọng:
+Key characteristics:
 
-| Đặc điểm | Ý nghĩa |
+| Characteristic | Meaning |
 |---|---|
-| Mỗi hằng là một instance | `Priority.HIGH` là một đối tượng duy nhất của enum |
-| Tập instance đóng | Không thể tự tạo thêm giá trị bằng `new Priority(...)` |
-| Lớp cha trực tiếp | Mỗi enum `E` kế thừa ngầm từ `java.lang.Enum<E>` |
-| Kế thừa | Không khai báo `extends` một class khác; enum có thể `implements` interface |
-| Hành vi | Có thể có field, constructor, method, initializer và hành vi riêng theo từng hằng |
-| So sánh | Có thể dùng `==` và `!=` để so sánh các hằng enum |
-| Class lồng | Member enum và local enum được coi là static theo quy tắc ngôn ngữ |
+| Each constant is an instance | `Priority.HIGH` is a unique object of the enum |
+| Closed set of instances | Cannot instantiate additional values via `new Priority(...)` |
+| Direct superclass | Every enum `E` implicitly extends `java.lang.Enum<E>` |
+| Inheritance | Cannot declare `extends` for another class; an enum can `implements` interfaces |
+| Behavior | Can have fields, constructors, methods, initializers, and per-constant behavior |
+| Comparison | Can use `==` and `!=` to compare enum constants |
+| Nested declarations | Member enums and local enums are treated as static per language rules |
 
-Enum không được khai báo tường minh là `final`, `abstract`, `sealed` hoặc `non-sealed`. Theo JLS Java 27, enum không có constant-specific class body là **ngầm định final**; enum có ít nhất một hằng chứa class body là **ngầm định sealed**, với các lớp con được phép là các lớp vô danh gắn với các hằng đó. Trong cả hai trường hợp, mã nguồn bên ngoài không thể mở rộng tập hằng của enum.
+An enum cannot be explicitly declared `final`, `abstract`, `sealed`, or `non-sealed`. Under JLS Java 27, an enum without constant-specific class bodies is **implicitly final**; an enum with at least one constant having a class body is **implicitly sealed**, with its permitted subclasses being the anonymous classes attached to those constants. In both cases, external code cannot extend the enum's set of constants.
 
-### 2.1. So sánh hằng enum
+### 2.1. Comparing enum constants
 
 ```java
 Priority priority = Priority.HIGH;
@@ -87,17 +87,17 @@ System.out.println(priority == Priority.HIGH);    // true
 System.out.println(priority.equals(Priority.HIGH)); // true
 ```
 
-`==` phù hợp với enum vì không thể có hai instance khác nhau đại diện cho cùng một hằng. Khi giá trị có thể là `null`, cách viết `Priority.HIGH == priority` cũng an toàn, trong khi `priority.equals(...)` có thể ném `NullPointerException`.
+`==` fits enums well because there cannot be two distinct instances representing the same constant. When a value might be `null`, `Priority.HIGH == priority` is also null-safe, whereas `priority.equals(...)` can throw `NullPointerException`.
 
-## 3. Enum mang dữ liệu bằng field và constructor
+## 3. Enums carrying data via fields and constructors
 
-Enum không chỉ là danh sách tên. Mỗi hằng có thể truyền đối số cho constructor để khởi tạo dữ liệu riêng.
+An enum is not merely a list of names. Each constant can pass arguments to a constructor to initialize its own data.
 
 ```java
 public enum Priority {
-    LOW("Thấp", 3),
-    MEDIUM("Trung bình", 2),
-    HIGH("Cao", 1);
+    LOW("Low", 3),
+    MEDIUM("Medium", 2),
+    HIGH("High", 1);
 
     private final String label;
     private final int sortOrder;
@@ -117,20 +117,20 @@ public enum Priority {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Priority priority = Priority.HIGH;
 
-System.out.println(priority.label());      // Cao
+System.out.println(priority.label());      // High
 System.out.println(priority.sortOrder());  // 1
 ```
 
-Tại thời điểm khởi tạo class enum, Java tạo các hằng theo thứ tự khai báo. Mỗi hằng truyền các đối số cho constructor phù hợp. Một hằng enum chỉ được khởi tạo một lần trong vòng đời class tương ứng.
+During enum class initialization, Java creates the constants in declaration order. Each constant passes its arguments to the matching constructor. Each enum constant is initialized only once in the lifetime of its corresponding class.
 
-### 3.1. Vì sao constructor của enum không public?
+### 3.1. Why are enum constructors not public?
 
-Constructor của enum không được khai báo `public` hoặc `protected`. Nếu không ghi modifier truy cập, constructor của enum được hiểu là `private`; có thể ghi `private` tường minh để làm rõ ý đồ.
+An enum constructor cannot be declared `public` or `protected`. If no access modifier is written, an enum constructor defaults to `private`; you may write `private` explicitly to make the intent clear.
 
 ```java
 enum TaxRate {
@@ -149,35 +149,35 @@ enum TaxRate {
 }
 ```
 
-Việc không tạo được enum bằng `new` giữ cho tập instance luôn đúng với danh sách hằng đã khai báo.
+Preventing instantiation with `new` ensures the set of instances always matches the declared constant list.
 
-### 3.2. Ưu tiên dữ liệu bất biến
+### 3.2. Preferring immutable data
 
-Thông thường nên khai báo các field chứa thuộc tính của hằng enum là `private final`. Các đối tượng enum được chia sẻ rộng rãi, nên field có thể thay đổi sẽ gây khó hiểu và dễ phát sinh vấn đề đồng thời.
+Usually, fields holding enum constant attributes should be declared `private final`. Enum objects are shared widely, so mutable fields cause confusion and easily lead to concurrency issues.
 
-**Tránh thiết kế như sau:**
+**Avoid designs like this:**
 
 ```java
 enum BadStatus {
     PAID;
 
-    int currentOrderAmount; // không nên chứa dữ liệu riêng của từng đơn hàng
+    int currentOrderAmount; // should not store per-order data
 }
 ```
 
-`BadStatus.PAID` là một đối tượng dùng chung cho mọi đơn hàng; field `currentOrderAmount` của nó sẽ bị chia sẻ giữa các đơn hàng. Dữ liệu của **từng đơn hàng** phải nằm trong đối tượng đơn hàng. Enum chỉ nên chứa dữ liệu **gắn với bản thân loại trạng thái**, ví dụ mã, nhãn hoặc quy tắc chung.
+`BadStatus.PAID` is a single object shared across all orders; its `currentOrderAmount` field would be shared among orders. **Per-order** data belongs on the order object. An enum should only hold data **intrinsic to the state kind itself**, such as a code, label, or shared rule.
 
-### 3.3. Lưu ý khi khởi tạo
+### 3.3. Initialization caveats
 
-Không thiết kế constructor hoặc initializer instance của enum phụ thuộc vào field static chưa được khởi tạo của cùng enum. Java có những hạn chế về tham chiếu đến static field trong quá trình khởi tạo enum nhằm ngăn chu trình khởi tạo.
+Do not design an enum constructor or instance initializer to depend on an uninitialized static field of the same enum. Java restricts references to static fields during enum construction to prevent initialization cycles.
 
-Các field cố định đơn giản truyền qua constructor như `label` và `sortOrder` là cách thiết kế dễ hiểu. Bảng tra cứu static phức tạp nên được tạo sau khi các hằng enum đã sẵn sàng, trong static initializer phù hợp hoặc ở một class riêng.
+Simple fixed fields passed via the constructor like `label` and `sortOrder` form an easy-to-follow design. Complex static lookup tables should be built after enum constants are ready, in an appropriate static initializer or in a separate class.
 
-## 4. Phương thức và hành vi chung của enum
+## 4. Methods and shared enum behavior
 
-Enum có thể khai báo method giống class thông thường. Một method có thể đọc field của hằng, tính toán dựa trên hằng hiện tại hoặc trả về một kết quả khác.
+An enum can declare methods just like an ordinary class. A method can read a constant's fields, compute based on the current constant, or return another value.
 
-Ví dụ, phân nhóm quyền người dùng:
+For example, grouping user permissions:
 
 ```java
 enum Role {
@@ -195,7 +195,7 @@ enum Role {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Role role = Role.EDITOR;
@@ -204,11 +204,11 @@ System.out.println(role.canEdit());        // true
 System.out.println(role.canManageUsers()); // false
 ```
 
-Cách này giữ quy tắc đơn giản nằm gần kiểu dữ liệu mà nó mô tả. Tuy nhiên, những quy tắc phụ thuộc vào database, cấu hình hoặc thông tin của từng người dùng nên được đặt ở service hay đối tượng miền nghiệp vụ phù hợp, để enum không trở thành một class chứa mọi logic ứng dụng.
+This keeps simple rules close to the data type they describe. However, rules that depend on a database, configuration, or per-user information should live in an appropriate service or domain object so the enum does not turn into a class containing all application logic.
 
-### 4.1. Enum triển khai interface
+### 4.1. Enums implementing interfaces
 
-Một enum có thể implements interface để tham gia API chung:
+An enum can implement interfaces to participate in a shared API:
 
 ```java
 interface Labeled {
@@ -216,9 +216,9 @@ interface Labeled {
 }
 
 enum PaymentMethod implements Labeled {
-    CARD("Thẻ"),
-    BANK_TRANSFER("Chuyển khoản"),
-    CASH("Tiền mặt");
+    CARD("Card"),
+    BANK_TRANSFER("Bank Transfer"),
+    CASH("Cash");
 
     private final String label;
 
@@ -233,11 +233,11 @@ enum PaymentMethod implements Labeled {
 }
 ```
 
-Điều này hữu ích khi nhiều enum khác nhau cần hỗ trợ cùng một hành vi, ví dụ `label()`, `code()` hoặc `description()`.
+This is useful when multiple distinct enums need to support the same behavior, such as `label()`, `code()`, or `description()`.
 
-## 5. Hành vi riêng cho từng hằng
+## 5. Per-constant behavior
 
-Mỗi hằng enum có thể khai báo một *constant-specific class body*, trong đó override method được khai báo trong enum. Đây là một cách triển khai đa hình, giúp tránh chuỗi `if` hoặc `switch` dài khi mỗi hằng có thuật toán riêng.
+Each enum constant can declare a *constant-specific class body*, overriding methods declared in the enum. This is a polymorphic approach that avoids long `if` or `switch` chains when each constant has its own algorithm.
 
 ```java
 enum Operation {
@@ -263,7 +263,7 @@ enum Operation {
         @Override
         double apply(double left, double right) {
             if (right == 0.0) {
-                throw new IllegalArgumentException("Mẫu số phải khác 0");
+                throw new IllegalArgumentException("Divisor must be non-zero");
             }
             return left / right;
         }
@@ -273,37 +273,37 @@ enum Operation {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 double result = Operation.MULTIPLY.apply(6, 7);
 System.out.println(result); // 42.0
 ```
 
-Vì enum khai báo `abstract double apply(...)`, **mọi hằng** phải có class body với phần triển khai cụ thể của phương thức này. Nếu quên triển khai ở một hằng, compiler báo lỗi.
+Because the enum declares `abstract double apply(...)`, **every constant** must have a class body implementing this method. Forgetting to implement it on any constant triggers a compiler error.
 
-Constant-specific class body không thể khai báo constructor riêng. Nó là lớp vô danh đặc biệt được Java tạo để triển khai hành vi của hằng. Method mới chỉ khai báo trong class body của một hằng không trở thành method có thể gọi qua kiểu enum chung; hãy khai báo method tại enum và override nếu muốn dùng từ bên ngoài.
+A constant-specific class body cannot declare its own constructor. It is a special anonymous class generated by Java to implement the constant's behavior. New methods declared solely inside one constant's class body do not become callable via the general enum type; declare the method on the enum and override it if callers need to invoke it.
 
-**Chọn cách triển khai:**
+**Choosing an implementation style:**
 
-- Một vài quy tắc chung hoặc lựa chọn đơn giản: dùng method với `switch` expression.
-- Mỗi hằng có thuật toán riêng tương đối độc lập: cân nhắc constant-specific method.
-- Quy tắc nghiệp vụ lớn, thường xuyên thay đổi hoặc cần nhiều dependency: cân nhắc tách logic vào class/service riêng.
+- A few shared rules or simple choices: use a method with a `switch` expression.
+- Each constant has a relatively independent algorithm: consider constant-specific methods.
+- Large business rules that change often or require many dependencies: consider extracting logic into a separate class/service.
 
-## 6. Các phương thức có sẵn của enum
+## 6. Built-in enum methods
 
-Với enum `Priority`, Java tạo ngầm các phương thức `Priority.values()` và `Priority.valueOf(String)`. Ngoài ra, các hằng còn kế thừa những method từ `java.lang.Enum`.
+For an enum `Priority`, Java implicitly generates `Priority.values()` and `Priority.valueOf(String)`. In addition, constants inherit methods from `java.lang.Enum`.
 
-| Phương thức | Công dụng | Lưu ý |
+| Method | Purpose | Notes |
 |---|---|---|
-| `Priority.values()` | Nhận mảng chứa mọi hằng theo thứ tự khai báo | Mỗi lời gọi trả về một mảng mới |
-| `Priority.valueOf("HIGH")` | Tìm hằng bằng **tên khai báo chính xác** | Phân biệt chữ hoa/thường; không thấy tên thì ném `IllegalArgumentException` |
-| `name()` | Lấy tên hằng đúng như trong mã nguồn | Không phải nhãn hiển thị cho người dùng |
-| `ordinal()` | Vị trí hằng tính từ 0 | Không phù hợp làm ID ổn định trong dữ liệu lưu trữ |
-| `toString()` | Chuỗi mô tả hằng | Có thể override; mặc định thường tương ứng `name()` |
-| `getDeclaringClass()` | Lấy class khai báo kiểu enum | Hữu ích khi hằng có constant-specific class body |
+| `Priority.values()` | Obtains an array containing all constants in declaration order | Each call returns a new array |
+| `Priority.valueOf("HIGH")` | Looks up a constant by its **exact declared name** | Case-sensitive; throws `IllegalArgumentException` if not found |
+| `name()` | Gets the constant name exactly as written in source code | Not a display label for end users |
+| `ordinal()` | Zero-based position of the constant | Unsuitable as a stable ID in stored data |
+| `toString()` | Descriptive string for the constant | Can be overridden; default typically matches `name()` |
+| `getDeclaringClass()` | Gets the declaring enum class | Useful when constants have constant-specific class bodies |
 
-Ví dụ:
+Example:
 
 ```java
 for (Priority priority : Priority.values()) {
@@ -314,18 +314,18 @@ Priority parsed = Priority.valueOf("MEDIUM");
 System.out.println(parsed == Priority.MEDIUM); // true
 ```
 
-Lời gọi `Priority.valueOf("medium")` sẽ ném `IllegalArgumentException`; `valueOf(null)` ném `NullPointerException`. Nếu đầu vào đến từ người dùng hoặc API bên ngoài, hãy xử lý dữ liệu không hợp lệ một cách có chủ đích.
+Calling `Priority.valueOf("medium")` throws `IllegalArgumentException`; `valueOf(null)` throws `NullPointerException`. If input comes from users or external APIs, handle invalid input intentionally.
 
-### 6.1. Phân biệt tên kỹ thuật và mã dữ liệu bền vững
+### 6.1. Distinguishing technical names from durable data codes
 
-`name()` gắn trực tiếp với tên hằng trong mã nguồn. Nếu dùng tên đó làm giá trị lưu vào database hoặc hợp đồng API, việc đổi tên hằng có thể làm hỏng dữ liệu đã lưu.
+`name()` is tied directly to the constant identifier in source code. If used as a value stored in a database or API contract, renaming the constant can break persisted data.
 
-Có thể khai báo mã ổn định riêng:
+You can declare a separate stable code:
 
 ```java
 enum ShippingSpeed {
-    STANDARD("standard", "Tiêu chuẩn"),
-    EXPRESS("express", "Hỏa tốc");
+    STANDARD("standard", "Standard"),
+    EXPRESS("express", "Express");
 
     private final String code;
     private final String label;
@@ -358,13 +358,13 @@ enum ShippingSpeed {
 }
 ```
 
-Đối với API công khai, mã như `"standard"` và `"express"` là một phần của hợp đồng dữ liệu; nếu thay đổi, cần có kế hoạch tương thích và di chuyển dữ liệu.
+For public APIs, codes like `"standard"` and `"express"` form part of the data contract; if changed, a compatibility and data migration plan is needed.
 
-**Không dùng `ordinal()` để tạo mã nghiệp vụ hoặc ID trong cơ sở dữ liệu.** Chèn hoặc sắp xếp lại các hằng có thể làm thay đổi ordinal.
+**Do not use `ordinal()` to generate business codes or database IDs.** Inserting or reordering constants alters ordinals.
 
-## 7. Kết hợp enum với switch expression
+## 7. Combining enums with switch expressions
 
-Một lợi ích của enum là `switch` có thể liệt kê đầy đủ các trường hợp. Từ Java 14, `switch` expression là tính năng chính thức, và được hỗ trợ bình thường trong Java 27.
+One benefit of enums is that `switch` can enumerate all cases exhaustively. Since Java 14, `switch` expressions are a finalized feature and work seamlessly in Java 27.
 
 ```java
 enum TrafficLight {
@@ -373,20 +373,20 @@ enum TrafficLight {
 
 String instruction(TrafficLight light) {
     return switch (light) {
-        case RED -> "Dừng lại";
-        case YELLOW -> "Chuẩn bị dừng";
-        case GREEN -> "Được đi";
+        case RED -> "Stop";
+        case YELLOW -> "Prepare to stop";
+        case GREEN -> "Go";
     };
 }
 ```
 
-Vì mỗi hằng của `TrafficLight` đã có nhánh tương ứng, `switch` expression ở đây có tính **exhaustive** (bao phủ tất cả giá trị enum). Không cần `default` chỉ để làm cho ví dụ này biên dịch được.
+Because every constant of `TrafficLight` has a corresponding branch, the `switch` expression here is **exhaustive** (covering all enum values). No `default` branch is required merely to make this example compile.
 
-Khi thêm một hằng mới, ví dụ `FLASHING_YELLOW`, mà chưa thêm nhánh xử lý, việc biên dịch lại mã nguồn sẽ giúp phát hiện trường hợp chưa được xử lý. Đây là lý do thường nên liệt kê rõ các trạng thái thay vì đặt `default` bao quát mọi giá trị.
+When adding a new constant, such as `FLASHING_YELLOW`, without adding a handling branch, recompiling the code catches the unhandled case. This is why it is usually better to list states explicitly rather than placing a catch-all `default`.
 
-Đối với `null`, một `switch` dạng trên thông thường ném `NullPointerException`. Hãy kiểm tra `null` trước khi chuyển trạng thái, hoặc sử dụng `case null` khi thực sự muốn xử lý nhánh này.
+For `null`, a `switch` like the one above normally throws `NullPointerException`. Check for `null` before switching on state, or use `case null` when you genuinely intend to handle that case.
 
-Nếu một nhánh cần nhiều câu lệnh, dùng block và `yield` để trả kết quả của nhánh:
+If a branch needs multiple statements, use a block and `yield` to return the branch result:
 
 ```java
 String text = switch (TrafficLight.GREEN) {
@@ -399,13 +399,13 @@ String text = switch (TrafficLight.GREEN) {
 };
 ```
 
-## 8. EnumSet và EnumMap cho tập trạng thái hữu hạn
+## 8. EnumSet and EnumMap for finite state sets
 
-Java Collections Framework có hai cấu trúc dữ liệu chuyên dụng cho enum. Chúng giúp mô tả quyền, tập sự kiện và bảng quy tắc hiệu quả, rõ kiểu dữ liệu.
+The Java Collections Framework includes two specialized data structures for enums. They help express permissions, event sets, and rule tables efficiently and in a type-safe manner.
 
-### 8.1. EnumSet: tập hợp các hằng enum
+### 8.1. EnumSet: a set of enum constants
 
-`EnumSet<E>` là `Set` chuyên biệt cho một kiểu enum. Nó thường được lưu trữ bằng các bit, phù hợp với tập quyền hoặc tập thao tác hợp lệ.
+`EnumSet<E>` is a specialized `Set` for a single enum type. It is typically backed by bit vectors, making it ideal for permission sets or valid action sets.
 
 ```java
 import java.util.EnumSet;
@@ -427,21 +427,21 @@ class PermissionDemo {
 }
 ```
 
-Các factory method thường dùng:
+Common factory methods:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `EnumSet.noneOf(Permission.class)` | Tạo tập rỗng, biết trước kiểu enum |
-| `EnumSet.allOf(Permission.class)` | Tạo tập có mọi hằng |
-| `EnumSet.of(READ, WRITE)` | Tạo tập từ các hằng cụ thể |
-| `EnumSet.range(READ, DELETE)` | Tạo tập theo dải thứ tự khai báo, bao gồm hai đầu |
-| `EnumSet.copyOf(existing)` | Sao chép một tập enum đã có |
+| `EnumSet.noneOf(Permission.class)` | Creates an empty set knowing the enum type |
+| `EnumSet.allOf(Permission.class)` | Creates a set containing all constants |
+| `EnumSet.of(READ, WRITE)` | Creates a set from specific constants |
+| `EnumSet.range(READ, DELETE)` | Creates a set over a declaration-order range, inclusive of both endpoints |
+| `EnumSet.copyOf(existing)` | Copies an existing enum set |
 
-`EnumSet` là **mutable**, không nhận phần tử `null`, và không tự đồng bộ khi nhiều thread truy cập và có thread thay đổi tập. Nếu trả về một tập nội bộ cho mã bên ngoài, hãy cân nhắc tạo bản sao hoặc trả về một `Set` bất biến.
+`EnumSet` is **mutable**, rejects `null` elements, and is not synchronized when multiple threads access it and one modifies it. If returning an internal set to external code, consider making a copy or returning an unmodifiable `Set`.
 
-### 8.2. EnumMap: bảng tra cứu theo khóa enum
+### 8.2. EnumMap: lookup table keyed by enum
 
-`EnumMap<K, V>` chuyên dùng enum làm khóa. Các khóa thuộc một kiểu enum xác định, được duyệt theo thứ tự khai báo; cấu trúc này thích hợp với ánh xạ từ trạng thái sang thông tin cấu hình hoặc tập sự kiện cho phép.
+`EnumMap<K, V>` specializes in using enums as keys. Keys belong to a specific enum type and are iterated in declaration order; this structure fits mappings from states to configuration data or allowed event sets.
 
 ```java
 import java.util.EnumMap;
@@ -470,29 +470,29 @@ class ActionTableDemo {
 }
 ```
 
-`EnumMap` không nhận khóa `null`, nhưng có thể nhận giá trị `null`. Bản thân nó cũng là mutable và không tự đồng bộ. Đặc biệt, `Map.copyOf(allowed)` chỉ tạo một map không cho sửa cấu trúc; các `EnumSet` chứa bên trong vẫn có thể bị sửa nếu còn tham chiếu. Muốn bảng quy tắc thực sự bất biến, cần xử lý cả các giá trị tập hợp lồng trong map.
+`EnumMap` rejects `null` keys, though it accepts `null` values. It is itself mutable and unsynchronized. Notably, `Map.copyOf(allowed)` only creates an unmodifiable outer map structure; the `EnumSet` instances held inside can still be mutated if references remain. To make a rule table truly immutable, handle the nested set values inside the map as well.
 
-## 9. Mô hình trạng thái hữu hạn là gì?
+## 9. What is a finite-state model?
 
-*Mô hình trạng thái hữu hạn* (finite-state machine, FSM) mô tả một thực thể có:
+A *finite-state machine* (FSM) describes an entity that has:
 
-1. Một tập trạng thái hữu hạn.
-2. Một tập sự kiện (event) hoặc tín hiệu đầu vào.
-3. Một quy tắc chuyển từ trạng thái hiện tại sang trạng thái kế tiếp.
-4. Một trạng thái ban đầu và, nếu cần, các trạng thái kết thúc.
-5. Những điều kiện (guard) và tác dụng phụ (action) gắn với nghiệp vụ.
+1. A finite set of states.
+2. A set of events or input signals.
+3. A rule transitioning from the current state to the next state.
+4. An initial state and, if needed, terminal states.
+5. Guards and side-effect actions tied to business logic.
 
-Ta có thể diễn đạt quy tắc chuyển trạng thái dưới dạng:
+The transition rule can be expressed as:
 
 ```text
 nextState = transition(currentState, event)
 ```
 
-Trong ứng dụng quản lý đơn hàng, enum dùng để định nghĩa **các trạng thái và sự kiện có thể xảy ra**; trạng thái hiện tại của **mỗi đơn hàng** nằm trong đối tượng đơn hàng tương ứng.
+In an order management application, enums define **possible states and events**; the current state of **each individual order** resides in that order object.
 
-### 9.1. Đặt quy tắc chuyển trạng thái
+### 9.1. Defining transition rules
 
-Xét luồng đơn hàng sau:
+Consider the following order flow:
 
 ```mermaid
 stateDiagram-v2
@@ -507,11 +507,11 @@ stateDiagram-v2
     CANCELED --> [*]
 ```
 
-Các trạng thái `COMPLETED` và `CANCELED` là trạng thái kết thúc trong mô hình ví dụ. Quy tắc nghiệp vụ có thể khác ở hệ thống thực tế: nhiều nền tảng còn cho phép hoàn tiền, hủy sau thanh toán hoặc trả hàng; khi đó cần bổ sung trạng thái và sự kiện tương ứng.
+`COMPLETED` and `CANCELED` are terminal states in this example model. Business rules may differ in real systems: many platforms also allow refunds, post-payment cancellations, or returns; in those cases, add the corresponding states and events.
 
-Bảng chuyển trạng thái:
+Transition table:
 
-| Trạng thái hiện tại | Sự kiện | Trạng thái kế tiếp |
+| Current state | Event | Next state |
 |---|---|---|
 | `NEW` | `CONFIRM` | `CONFIRMED` |
 | `NEW` | `CANCEL` | `CANCELED` |
@@ -520,11 +520,11 @@ Bảng chuyển trạng thái:
 | `PAID` | `SHIP` | `SHIPPED` |
 | `SHIPPED` | `DELIVER` | `COMPLETED` |
 
-Mọi cặp trạng thái/sự kiện không xuất hiện trong bảng đều không hợp lệ trong mô hình này.
+Any state/event pair not present in the table is invalid in this model.
 
-### 9.2. Ví dụ hoàn chỉnh chạy được trên Java 27
+### 9.2. Complete runnable example on Java 27
 
-Lưu nội dung dưới đây vào file `OrderFlowDemo.java`. Ví dụ sử dụng hai enum, một class chứa trạng thái hiện tại và một method kiểm soát mọi lần chuyển trạng thái.
+Save the contents below into `OrderFlowDemo.java`. The example uses two enums, a class holding the current state, and a method controlling every transition.
 
 ```java
 import java.util.Objects;
@@ -578,7 +578,7 @@ enum OrderState {
 
     private IllegalStateException invalidTransition(OrderEvent event) {
         return new IllegalStateException(
-                "Không thể thực hiện " + event + " khi trạng thái là " + this
+                "Cannot execute " + event + " when state is " + this
         );
     }
 }
@@ -591,7 +591,7 @@ public class OrderFlowDemo {
     }
 
     public void dispatch(OrderEvent event) {
-        // Chỉ cập nhật sau khi tính được trạng thái hợp lệ.
+        // Update only after computing a valid state.
         state = state.transition(event);
     }
 
@@ -612,14 +612,14 @@ public class OrderFlowDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac OrderFlowDemo.java
 java OrderFlowDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 NEW
@@ -630,57 +630,57 @@ COMPLETED
 true
 ```
 
-Nếu gọi `order.dispatch(OrderEvent.PAY)` khi trạng thái vẫn là `NEW`, method `transition` ném `IllegalStateException` và field `state` không được gán sang trạng thái mới.
+If `order.dispatch(OrderEvent.PAY)` is called while the state is still `NEW`, `transition` throws `IllegalStateException` and the `state` field is not assigned a new state.
 
-**Vì sao thiết kế này hữu ích?**
+**Why is this design useful?**
 
-- Enum `OrderState` chứa một tập trạng thái đóng và quy tắc chuyển cơ bản.
-- Enum `OrderEvent` định nghĩa những loại sự kiện hợp lệ về mặt kiểu.
-- Đối tượng `OrderFlowDemo` chứa trạng thái riêng của từng đơn hàng.
-- Method `dispatch` tập trung việc cập nhật trạng thái, tránh sửa trạng thái tự do ở nhiều nơi.
-- `switch` expression liệt kê đầy đủ các trạng thái; khi thêm trạng thái mới, compiler có thể giúp tìm nơi còn thiếu xử lý.
+- The `OrderState` enum holds a closed set of states and core transition rules.
+- The `OrderEvent` enum defines type-safe event kinds.
+- Each `OrderFlowDemo` object holds the per-order current state.
+- The `dispatch` method centralizes state updates, avoiding scattered ad-hoc state mutations.
+- The `switch` expression enumerates states exhaustively; when adding a new state, the compiler helps locate missing branches.
 
-Ví dụ trên minh họa FSM **trong bộ nhớ và tuần tự**. Một hệ thống thực tế phải bổ sung lưu trữ bền vững, transaction, kiểm soát đồng thời và các quy tắc nghiệp vụ tương ứng.
+The example above illustrates an **in-memory, sequential** FSM. A real system must add persistent storage, transactions, concurrency control, and corresponding business rules.
 
-### 9.3. Điều kiện chuyển trạng thái và tác dụng phụ
+### 9.3. Transition guards and side effects
 
-Trong thực tế, chỉ biết trạng thái và event có thể chưa đủ. Ví dụ, `PAY` chỉ nên thành công nếu giao dịch thanh toán đã được hệ thống xác thực. `SHIP` có thể cần kiểm tra địa chỉ và tồn kho.
+In practice, knowing only the state and event may not suffice. For example, `PAY` should succeed only if the payment transaction has been verified by the system. `SHIP` might need to verify address and inventory.
 
-Nên phân biệt:
+Distinguish between:
 
-- **Transition rule:** cặp trạng thái và sự kiện nào được phép, trạng thái tiếp theo là gì.
-- **Guard:** điều kiện nghiệp vụ phải đúng trước khi chuyển.
-- **Action:** tác dụng phụ khi chuyển thành công, như ghi lịch sử hoặc phát sự kiện tích hợp.
+- **Transition rule:** which state and event pairs are allowed, and what the next state is.
+- **Guard:** a business condition that must hold true before transitioning.
+- **Action:** a side effect upon successful transition, such as recording history or emitting an integration event.
 
-Ví dụ bổ sung guard:
+Example adding a guard:
 
 ```java
 public void confirmPayment(boolean paymentVerified) {
     if (!paymentVerified) {
-        throw new IllegalStateException("Thanh toán chưa được xác thực");
+        throw new IllegalStateException("Payment has not been verified");
     }
 
     dispatch(OrderEvent.PAY);
 }
 ```
 
-Method này giả định đang nằm trong class quản lý đơn hàng của ví dụ trước. Guard kiểm tra bằng chứng thanh toán, còn `dispatch` tiếp tục kiểm tra trạng thái hiện tại có cho phép event `PAY` hay không.
+This method assumes it sits inside the order management class from the previous example. The guard checks payment proof, while `dispatch` verifies whether the current state allows the `PAY` event.
 
-Trong ứng dụng thực tế, không nên thực hiện các tác dụng phụ quan trọng rồi mới phát hiện chuyển trạng thái không hợp lệ. Cần xác định ranh giới transaction để trạng thái và dữ liệu liên quan được cập nhật nhất quán.
+In production applications, do not execute major side effects only to discover afterward that the state transition was invalid. Define transaction boundaries so state and related data update consistently.
 
-## 10. Hai cách tổ chức quy tắc FSM
+## 10. Two ways to organize FSM rules
 
-Có nhiều cách dùng enum để biểu diễn FSM. Hai cách dễ hiểu nhất là `switch` trên trạng thái và bảng chuyển được lưu riêng.
+There are several ways to represent an FSM with enums. Two straightforward options are a `switch` on state and a separately stored transition table.
 
-### 10.1. Quy tắc nằm trong enum
+### 10.1. Rules living inside the enum
 
-Dùng method `transition(event)` như ví dụ trước. Cách này phù hợp khi số trạng thái và số event tương đối nhỏ, quy tắc ổn định và không phụ thuộc vào nhiều dịch vụ bên ngoài.
+Use a `transition(event)` method as in the earlier example. This works well when the number of states and events is relatively small, rules are stable, and they do not depend on many external services.
 
-Ưu điểm là logic gần với kiểu trạng thái, biểu thức `switch` rõ ràng và compiler có thể kiểm tra tính bao phủ trạng thái. Hạn chế là method chuyển có thể trở nên dài khi quy trình phức tạp.
+Its strength is keeping logic close to the state type, with clear `switch` expressions and compiler exhaustiveness checks. Its drawback is that the transition method can grow long as workflows become complex.
 
-### 10.2. Bảng chuyển bằng EnumMap
+### 10.2. Transition table with EnumMap
 
-Khi quy tắc là các cặp `(state, event) -> nextState` đơn giản, một `EnumMap` lồng nhau có thể giúp biểu diễn dữ liệu rõ hơn.
+When rules are simple `(state, event) -> nextState` mappings, nested `EnumMap` structures can represent the data more clearly.
 
 ```java
 import java.util.EnumMap;
@@ -723,32 +723,32 @@ final class PhaseTransitions {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 PhaseTransitions.next(Phase.NEW, Signal.START)
         .ifPresent(System.out::println); // ACTIVE
 ```
 
-Ví dụ này dùng `Map.copyOf` cho cả map ngoài và map bên trong để tránh cho mã khác sửa bảng quy tắc. Method trả `Optional.empty()` khi không tìm thấy quy tắc chuyển; mã gọi cần quyết định nên báo lỗi, bỏ qua hay xử lý theo trường hợp nghiệp vụ.
+This example uses `Map.copyOf` for both outer and inner maps to prevent other code from altering the rule table. The method returns `Optional.empty()` when no transition rule exists; callers decide whether to throw an error, ignore it, or handle it according to business logic.
 
-Bảng chuyển dễ hiển thị và kiểm tra khi có nhiều cặp trạng thái/sự kiện. Nếu guard và action trở nên phức tạp, tách thành một lớp workflow hoặc state machine chuyên trách thường dễ bảo trì hơn.
+Transition tables are easy to inspect and test when there are many state/event pairs. If guards and actions grow complex, extracting a dedicated workflow or state machine class is usually easier to maintain.
 
-## 11. Những quyết định thiết kế quan trọng
+## 11. Important design decisions
 
-### 11.1. Không đặt trạng thái từng đối tượng vào enum constant
+### 11.1. Do not store per-object state in enum constants
 
-Sai về mô hình:
+Incorrect modeling:
 
 ```java
 enum OrderState {
     PAID;
 
-    private String orderId; // một field dùng chung cho mọi đơn PAID
+    private String orderId; // one field shared across all PAID orders
 }
 ```
 
-Đúng hơn là để enum mô tả loại trạng thái, còn mỗi đơn hàng có field riêng:
+Better: let the enum describe the state kind, while each order keeps its own field:
 
 ```java
 class Order {
@@ -769,11 +769,11 @@ class Order {
 }
 ```
 
-`OrderState` ở đây là enum đã khai báo trong ví dụ FSM. Một `OrderState.PAID` được nhiều đơn hàng sử dụng như **giá trị trạng thái**, còn field `state` nằm trên từng đối tượng `Order`.
+`OrderState` here is the enum declared in the FSM example. A single `OrderState.PAID` is used by many orders as a **state value**, while the `state` field resides on each `Order` object.
 
-### 11.2. Không dùng ordinal để điều khiển workflow
+### 11.2. Do not use ordinal to control workflows
 
-Ví dụ `if (state.ordinal() >= 2)` có thể hỏng khi thay đổi thứ tự hằng. Quy tắc nghiệp vụ phải dựa trên tên trạng thái hoặc method rõ nghĩa:
+For example, `if (state.ordinal() >= 2)` can break when constants are reordered. Business rules must rely on state names or meaningful methods:
 
 ```java
 boolean isPaidOrLater(OrderState state) {
@@ -784,89 +784,89 @@ boolean isPaidOrLater(OrderState state) {
 }
 ```
 
-Mệnh đề `"or later"` ở đây chỉ là cách đặt tên theo quy trình ví dụ; cần làm rõ trạng thái `CANCELED` có được xem là đã thanh toán hay không trong từng mô hình nghiệp vụ. Khi thiết kế thực tế, có thể dùng tên chính xác hơn như `hasSuccessfulPayment` dựa trên dữ liệu thanh toán thực.
+The phrase `"or later"` here is merely a naming convention for the example workflow; clarify whether `CANCELED` counts as having been paid in your specific business model. In real designs, a more accurate name such as `hasSuccessfulPayment` based on actual payment records can be used.
 
-### 11.3. Mở rộng workflow có kiểm soát
+### 11.3. Evolving workflows under control
 
-Thêm một enum constant là thay đổi mô hình. Sau khi thêm trạng thái hoặc event mới, cần rà soát:
+Adding an enum constant is a model change. After adding a new state or event, audit:
 
-- Các nhánh `switch` và logic transition.
-- Dữ liệu lưu trữ và quy tắc chuyển đổi từ phiên bản cũ.
-- API, message, log hoặc hợp đồng tích hợp có sử dụng `name()` hay mã enum.
-- Dashboard, báo cáo và những tác vụ xử lý theo trạng thái.
-- Các hành vi bất thường như timeout, retry, hủy, hoàn tiền và rollback.
+- `switch` branches and transition logic.
+- Persisted data and migration rules from older versions.
+- APIs, messages, logs, or integration contracts that rely on `name()` or enum codes.
+- Dashboards, reports, and background jobs filtering by state.
+- Exceptional flows such as timeouts, retries, cancellations, refunds, and rollbacks.
 
-Một `switch` expression liệt kê đầy đủ trạng thái mà không có `default` bao trùm thường hỗ trợ quá trình này bằng lỗi biên dịch khi bổ sung giá trị mới nhưng thiếu nhánh.
+An exhaustive `switch` expression without a catch-all `default` aids this process via compile errors whenever a new value is added without a handling branch.
 
-### 11.4. Đồng thời và tính nhất quán
+### 11.4. Concurrency and consistency
 
-Enum constant là đối tượng dùng chung, nhưng điều đó không làm việc cập nhật trạng thái trên một đối tượng nghiệp vụ trở nên thread-safe. Hai yêu cầu đồng thời có thể cùng đọc trạng thái cũ rồi ghi đè nhau.
+Enum constants are shared objects, yet that does not make updating state on a business entity thread-safe. Two concurrent requests can read the same old state and overwrite each other.
 
-Trong hệ thống server có nhiều request, cần dùng cách kiểm soát phù hợp như đồng bộ nội bộ, khóa khi cập nhật, optimistic locking theo version hoặc transaction trong database. Chọn cơ chế dựa trên nơi trạng thái đang được lưu và yêu cầu nhất quán. Không dùng mutable field trong enum để giải quyết quản lý trạng thái của nhiều thực thể.
+In multi-request server systems, use appropriate coordination such as internal synchronization, locking during updates, optimistic locking via version numbers, or database transactions. Choose the mechanism based on where state is stored and consistency needs. Never use mutable fields inside an enum to manage state for multiple entities.
 
-## 12. Enum, record, sealed type và State pattern: chọn cách nào?
+## 12. Enum, record, sealed type, or State pattern: which to choose?
 
-Java 27 có nhiều công cụ mô hình hóa miền dữ liệu. Chúng giải quyết các nhu cầu khác nhau.
+Java 27 offers multiple domain-modeling tools. They solve different needs.
 
-| Công cụ | Phù hợp khi | Giới hạn chính |
+| Tool | Suitable when | Main limitation |
 |---|---|---|
-| `enum` | Tập giá trị đóng, hữu hạn, các hằng có danh tính riêng | Không tạo instance tùy ý theo từng thực thể |
-| `enum` + `switch` | FSM nhỏ với quy tắc chuyển rõ ràng | `switch` có thể dài khi workflow lớn |
-| `EnumMap` | Quy tắc có dạng bảng tra cứu trạng thái/sự kiện | Guard và action phức tạp khó biểu diễn chỉ bằng bảng |
-| `record` | Dữ liệu bất biến theo từng đối tượng, ví dụ kết quả xử lý hoặc snapshot trạng thái | Không tự giới hạn tập instance bằng các hằng cố định |
-| `sealed interface` và các lớp/record triển khai | Các loại trạng thái mang dữ liệu khác nhau hoặc cần phân nhánh theo kiểu | Nhiều kiểu hơn, cấu trúc phức tạp hơn enum |
-| State pattern | Mỗi trạng thái có nhiều hành vi và dependency riêng | Tốn thêm lớp, cần thiết kế cẩn thận |
+| `enum` | Closed, finite value set whose constants have distinct identity | Cannot instantiate arbitrary per-entity instances |
+| `enum` + `switch` | Small FSM with clear transition rules | `switch` can get long for large workflows |
+| `EnumMap` | Rules structured as a state/event lookup table | Complex guards and actions are hard to express in a table alone |
+| `record` | Per-object immutable data, such as processing results or state snapshots | Does not restrict instances to a fixed set of constants |
+| `sealed interface` with implementing classes/records | State variants carrying different data or requiring type-based branching | More types and structure than an enum |
+| State pattern | Each state has rich behavior and distinct dependencies | Adds extra classes and requires careful design |
 
-Ví dụ, nếu trạng thái chỉ là `NEW`, `PAID`, `CANCELED`, dùng enum rất hợp lý. Nếu mỗi trạng thái cần dữ liệu khác nhau như `Paid(transactionId)` hoặc `Rejected(reason)`, có thể cân nhắc một sealed interface với các record đại diện cho từng biến thể.
+For instance, if states are simply `NEW`, `PAID`, `CANCELED`, an enum makes great sense. If each state needs distinct data like `Paid(transactionId)` or `Rejected(reason)`, consider a sealed interface with records representing each variant.
 
-Không nhất thiết phải chọn một công cụ duy nhất: enum có thể biểu diễn loại event, record có thể chứa payload và service có thể điều phối FSM.
+You do not have to pick a single tool exclusively: enums can represent event types, records can carry payloads, and a service can coordinate the FSM.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách tránh |
+| Mistake | Cause | How to avoid |
 |---|---|---|
-| Viết `new MyEnum()` | Enum chỉ có những hằng đã khai báo | Dùng `MyEnum.VALUE` |
-| Khai báo constructor enum là `public` | Constructor enum không được public/protected | Dùng constructor private hoặc bỏ modifier |
-| Quên dấu `;` trước field/method | Có khai báo thành viên sau danh sách hằng | Đặt dấu chấm phẩy sau hằng cuối |
-| Thay đổi mutable field trong hằng | Mỗi hằng là một instance dùng chung | Ưu tiên immutable field; dữ liệu từng thực thể nằm ở class riêng |
-| Lưu `ordinal()` vào database | Sắp xếp lại hằng làm thay đổi ordinal | Dùng mã ổn định khai báo riêng |
-| Dùng `valueOf` với đầu vào bất kỳ | Tên phải khớp chính xác | Validate hoặc viết parser trả `Optional` |
-| Cho phép chuyển trạng thái tùy ý | Chỉ kiểm tra enum hợp lệ, chưa kiểm tra transition | Tập trung chuyển trạng thái qua một method hoặc service |
-| Bỏ qua trạng thái terminal | Có thể tiếp tục chuyển sai quy trình | Mô hình hóa trạng thái kết thúc và phản hồi lỗi rõ ràng |
-| Gắn dữ liệu khách hàng/đơn hàng lên enum | Dữ liệu bị dùng chung giữa các thực thể | Đặt trong entity/record của thực thể |
-| Tưởng `EnumSet`/`EnumMap` bất biến | Hai collection này mặc định mutable | Sao chép hoặc đóng gói trước khi công khai |
-| Dùng enum cho tập giá trị tăng động | Muốn thêm giá trị phải thay đổi mã nguồn | Dùng dữ liệu cấu hình/cơ sở dữ liệu nếu tập giá trị cần mở rộng lúc chạy |
-| Nhầm `switch` exhaustive là kiểm tra toàn bộ nghiệp vụ | Bao phủ trạng thái chưa đảm bảo guard, concurrency hay side effect | Kiểm tra đầy đủ event, guard và transaction |
+| Writing `new MyEnum()` | An enum only has its declared constants | Use `MyEnum.VALUE` |
+| Declaring an enum constructor `public` | Enum constructors cannot be public/protected | Use a `private` constructor or omit the modifier |
+| Forgetting `;` before fields/methods | Member declarations follow the constant list | Place a semicolon after the last constant |
+| Mutating fields inside a constant | Each constant is a shared singleton instance | Prefer immutable fields; per-entity data belongs in a separate class |
+| Storing `ordinal()` in a database | Reordering constants changes ordinals | Use an explicitly declared stable code |
+| Calling `valueOf` on arbitrary input | Names must match exactly | Validate or write a parser returning `Optional` |
+| Allowing arbitrary state transitions | Checking only valid enum values without checking transitions | Centralize state transitions in a single method or service |
+| Ignoring terminal states | Allows invalid workflow progression | Model terminal states and fail clearly |
+| Attaching customer/order data onto an enum | Data gets shared across entities | Store it in the entity/record for that entity |
+| Assuming `EnumSet`/`EnumMap` are immutable | Both collections are mutable by default | Copy or encapsulate before exposing |
+| Using enums for dynamically growing value sets | Adding values requires changing source code | Use configuration or database data if the set must expand at runtime |
+| Confusing exhaustive `switch` with full business validation | Covering states does not guarantee guards, concurrency, or side effects | Validate events, guards, and transactions thoroughly |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài 1. Enum có dữ liệu và hành vi
+### Exercise 1. Enum with data and behavior
 
-Tạo enum `SubscriptionPlan` gồm `FREE`, `STANDARD`, `PREMIUM`. Mỗi hằng có mã ổn định, tên hiển thị và giới hạn số dự án. Viết `canCreateProject(int currentCount)` trả về `boolean`.
+Create a `SubscriptionPlan` enum containing `FREE`, `STANDARD`, and `PREMIUM`. Each constant has a stable code, display name, and project limit. Write `canCreateProject(int currentCount)` returning `boolean`.
 
-### Bài 2. Phân tích constant-specific behavior
+### Exercise 2. Analyzing constant-specific behavior
 
-Tạo enum `DiscountRule` gồm `NONE`, `PERCENT_10` và `FIXED_50000`. Mỗi hằng tự triển khai method `apply(long originalPrice)`, đảm bảo giá sau giảm không âm.
+Create a `DiscountRule` enum containing `NONE`, `PERCENT_10`, and `FIXED_50000`. Each constant implements `apply(long originalPrice)`, ensuring the discounted price is non-negative.
 
-### Bài 3. Kiểm tra trạng thái và sự kiện
+### Exercise 3. Testing states and events
 
-Mở rộng FSM đơn hàng ở mục 9 bằng event `REFUND` và trạng thái `REFUNDED`. Tự xác định những trường hợp có thể hoàn tiền. Cập nhật sơ đồ, bảng transition và các nhánh `switch`, đồng thời giải thích khi nào không được phép hoàn tiền.
+Extend the order FSM from section 9 with a `REFUND` event and `REFUNDED` state. Decide which scenarios permit refunds. Update the diagram, transition table, and `switch` branches, and explain when refunds are disallowed.
 
-### Bài 4. Dùng EnumSet
+### Exercise 4. Using EnumSet
 
-Với enum `Permission`, tạo tập quyền cho vai trò `VIEWER`, `EDITOR` và `ADMIN`. Viết method `hasAllPermissions(Set<Permission> actual, Set<Permission> required)` dựa trên `containsAll`.
+Using the `Permission` enum, create permission sets for roles `VIEWER`, `EDITOR`, and `ADMIN`. Write `hasAllPermissions(Set<Permission> actual, Set<Permission> required)` based on `containsAll`.
 
-### Bài 5. Kiểm thử quy tắc chuyển trạng thái
+### Exercise 5. Testing state transition rules
 
-Liệt kê các cặp `(OrderState, OrderEvent)` hợp lệ và không hợp lệ của mục 9. Với các cặp không hợp lệ, xác nhận phương thức ném `IllegalStateException` và trạng thái ban đầu không bị thay đổi.
+List all valid and invalid `(OrderState, OrderEvent)` pairs from section 9. For invalid pairs, verify the method throws `IllegalStateException` and the initial state remains unchanged.
 
-## 15. Tóm tắt
+## 15. Summary
 
-`enum` trong Java 27 là một loại class đặc biệt, có tập instance được xác định bởi các hằng khai báo. Enum có thể chứa field, constructor private, method và cách triển khai khác nhau cho từng hằng. Các method `values()`, `valueOf()` và `name()` hỗ trợ duyệt và tra cứu; `ordinal()` không nên dùng làm mã dữ liệu bền vững.
+In Java 27, `enum` is a special kind of class whose instance set is defined by its declared constants. Enums can contain fields, private constructors, methods, and per-constant implementations. Methods `values()`, `valueOf()`, and `name()` support iteration and lookup; `ordinal()` should not be used as a durable data code.
 
-`EnumSet` phù hợp với tập các hằng cùng kiểu; `EnumMap` phù hợp với ánh xạ có khóa enum. Kết hợp enum với `switch` expression hoặc bảng quy tắc giúp triển khai FSM rõ ràng. Hãy để enum định nghĩa trạng thái và quy tắc chung, còn dữ liệu và trạng thái hiện tại của từng thực thể nằm trong đối tượng nghiệp vụ riêng. Khi hệ thống lớn hơn, cần bổ sung guard, action, lưu trữ bền vững và kiểm soát đồng thời.
+`EnumSet` fits sets of constants of the same type; `EnumMap` fits enum-keyed mappings. Combining enums with `switch` expressions or rule tables produces clean FSM implementations. Let the enum define states and general rules while storing per-entity data and current state inside each business object. As systems scale, add guards, actions, persistent storage, and concurrency control.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — §8.9 Enum Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.9)
 - [Java Language Specification, Java SE 27 — §14.11.1.1 Exhaustive Switch Blocks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.11.1.1)

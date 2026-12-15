@@ -1,60 +1,60 @@
-# Chọn loại sự kiện JFR phù hợp với câu hỏi cần đo (Java 17+)
+# Choosing the Right JFR Event Types for the Question Being Measured (Java 17+)
 
-## 1. Nguyên tắc: bắt đầu từ câu hỏi, không bắt đầu từ danh sách event
+## 1. Principle: Start from the Question, Not from the Event List
 
-Java Flight Recorder (**JFR**) là công cụ ghi nhận sự kiện (event) tích hợp trong JVM, phục vụ phân tích hiệu năng, tài nguyên và hành vi runtime. Một recording có thể chứa nhiều loại thông tin: mẫu thực thi, tải CPU, garbage collection, cấp phát bộ nhớ, tranh chấp khóa, I/O, exception, sự kiện ứng dụng tự định nghĩa và nhiều loại khác.
+Java Flight Recorder (**JFR**) is an event-recording tool built into the JVM for analyzing performance, resources, and runtime behavior. A recording can contain many kinds of information: execution samples, CPU load, garbage collection, memory allocation, lock contention, I/O, exceptions, custom application-defined events, and more.
 
-Vấn đề thường gặp: **bật càng nhiều event càng tốt** rồi mở tệp `.jfr` và tìm bất kỳ biểu đồ nào có vẻ bất thường. Cách này dễ tạo dữ liệu dư thừa, tăng chi phí ghi nhận, khó xác định quan hệ nhân quả và bỏ lỡ event thực sự cần cho câu hỏi đang điều tra.
+A common pitfall: **enabling as many events as possible**, opening the `.jfr` file, and looking for any chart that seems unusual. This approach easily generates excess data, increases recording overhead, makes causality harder to determine, and misses the events actually needed for the question under investigation.
 
-Quy trình tốt hơn:
+A better workflow:
 
-1. Đặt **một câu hỏi đo được**: “CPU tăng vì đoạn mã nào?”, “Vì sao thời gian đáp ứng đôi lúc tăng?”, “GC có gây ra các khoảng dừng không?”, “Luồng nào bị chờ khóa?”.
-2. Xác định **đại lượng cần quan sát**: tải CPU, stack sample, thời lượng pause, số byte/độ trễ I/O, thời gian monitor contention, số lượng allocation, v.v.
-3. Chọn **event types hỗ trợ trực tiếp** đại lượng đó, rồi chỉ thêm event phụ giúp giải thích nguyên nhân.
-4. Chọn **cửa sổ ghi**, `threshold`, `period`, stack traces và độ chi tiết phù hợp.
-5. Thu thập trong **giai đoạn thật sự xảy ra vấn đề**, phân tích, đối chiếu với metric/log/tracing khác, và chỉ mở rộng event khi còn giả thuyết chưa kiểm tra.
+1. Ask a **measurable question**: "Which code is driving CPU up?", "Why does response time spike occasionally?", "Is GC causing pauses?", "Which threads are waiting on locks?".
+2. Identify the **quantities to observe**: CPU load, stack samples, pause duration, I/O bytes/latency, monitor contention time, allocation volume, etc.
+3. Select **event types that directly measure** those quantities, then add only supporting events that help explain the cause.
+4. Choose an appropriate **recording window**, `threshold`, `period`, stack traces, and detail level.
+5. Collect during the **period when the issue actually occurs**, analyze, correlate with other metrics/logs/traces, and expand event selection only when untested hypotheses remain.
 
-**Ngữ cảnh phiên bản:** Java 14 có nhiều cải tiến liên quan quan sát và JFR, nhưng JFR vẫn là công cụ hiện hành trên các JDK hiện đại. Bài dùng các event và API **ổn định, phù hợp Java 17/21+**; không yêu cầu chế độ preview hoặc kiến thức legacy. Tập event cụ thể và mặc định có thể khác giữa phiên bản JVM, vendor và cấu hình recording; phải kiểm tra môi trường thực tế.
+**Version context:** Java 14 brought several observability and JFR enhancements, while JFR remains a current tool on modern JDKs. This lesson uses **stable events and APIs suitable for Java 17/21+**, requiring no preview flags or legacy knowledge. Specific event sets and defaults can differ across JVM versions, vendors, and recording configurations; verify in your actual environment.
 
-## 2. JFR event là gì, có những thuộc tính nào?
+## 2. What Is a JFR Event, and What Properties Does It Have?
 
-Một **event** là một bản ghi về một hoạt động hoặc trạng thái runtime. Nó có **event type** (ví dụ `jdk.CPULoad` hoặc `jdk.GarbageCollection`), thời điểm xảy ra và những trường do type đó định nghĩa. Một số event có **duration**, **thread**, **stack trace** hoặc các trường chỉ số như mức tải CPU, dữ liệu heap, lượng byte đọc/ghi.
+An **event** is a record of a runtime activity or state. It has an **event type** (for example, `jdk.CPULoad` or `jdk.GarbageCollection`), a timestamp, and fields defined by that type. Some events carry **duration**, **thread**, **stack trace**, or metric fields such as CPU load, heap data, or bytes read/written.
 
-Không phải mọi loại event đều giống nhau:
+Not all event types behave the same way:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Group | Meaning | Example |
 | --- | --- | --- |
-| **Sample** | Lấy mẫu hoạt động theo tần suất, không ghi mọi lần gọi | `jdk.ExecutionSample` |
-| **Periodic/statistical** | Ghi snapshot chỉ số theo chu kỳ | `jdk.CPULoad`, `jdk.ThreadCPULoad` |
-| **Duration event** | Ghi hoạt động có thời điểm bắt đầu/kết thúc; thường có threshold | `jdk.SocketRead`, `jdk.JavaMonitorEnter` |
-| **Lifecycle/count** | Ghi sự kiện đã xảy ra, hoặc tổng hợp theo chu kỳ | `jdk.GarbageCollection`, `jdk.ExceptionStatistics` |
-| **Custom application event** | Gắn nghiệp vụ vào thời gian và thông tin runtime | `demo.WorkStep` do ứng dụng định nghĩa |
+| **Sample** | Samples activity periodically rather than recording every call | `jdk.ExecutionSample` |
+| **Periodic/statistical** | Records metric snapshots on a periodic cadence | `jdk.CPULoad`, `jdk.ThreadCPULoad` |
+| **Duration event** | Records an activity with start/end timestamps; typically has a threshold | `jdk.SocketRead`, `jdk.JavaMonitorEnter` |
+| **Lifecycle/count** | Records that an event occurred, or aggregates periodically | `jdk.GarbageCollection`, `jdk.ExceptionStatistics` |
+| **Custom application event** | Ties business activity to timestamps and runtime context | Application-defined `demo.WorkStep` |
 
-**Một event được bật không có nghĩa nhất định xuất hiện trong recording.** Có thể không có hoạt động thuộc loại đó, duration chưa đạt threshold, chu kỳ sampling chưa đủ dài hoặc giai đoạn recording không trùng thời điểm phát sinh vấn đề.
+**An enabled event is not guaranteed to appear in a recording.** There may have been no matching activity, durations may have stayed below threshold, the sampling period may have been too short, or the recording window may not have overlapped with the issue.
 
-Ngược lại, **một loại event xuất hiện nhiều không tự chứng minh nó là nguyên nhân**. Cần xem thời điểm, duration, stack trace, event đi kèm và cơ sở so sánh.
+Conversely, **a frequently occurring event does not prove it is the root cause**. You must examine timestamps, durations, stack traces, accompanying events, and a baseline comparison.
 
-## 3. Bảng chọn event theo câu hỏi thực tế
+## 3. Event Selection Table by Practical Question
 
-| Câu hỏi cần đo | Event bắt đầu nên xem | Event bổ sung nếu cần | Chú ý cách đọc |
+| Question to measure | Starting events to inspect | Additional events if needed | Interpretation notes |
 | --- | --- | --- | --- |
-| **CPU của JVM tăng lúc nào?** | `jdk.CPULoad` | `jdk.ThreadCPULoad`, `jdk.ExecutionSample` | CPU load cho biết mức sử dụng; không tự chỉ ra hàm gây ra |
-| **Hàm/call stack nào hoạt động nhiều?** | `jdk.ExecutionSample` | `jdk.NativeMethodSample`, `jdk.CPULoad` | Mẫu stack cho xu hướng hotspot; không phải số lần gọi chính xác |
-| **Dịch vụ chậm khi GC?** | `jdk.GarbageCollection`, `jdk.GCPhasePause` | `jdk.GCHeapSummary`, allocation events | So sánh khoảng pause và thời điểm latency tăng |
-| **Bộ nhớ cấp phát ở đâu?** | `jdk.ObjectAllocationSample` | `jdk.ThreadAllocationStatistics` | Event sample giúp định vị nguồn; không phải kiểm kê mọi object |
-| **Luồng chờ do `synchronized`?** | `jdk.JavaMonitorEnter` | `jdk.ThreadPark`, stack trace | Monitor contention khác với thread park và các dạng chờ khác |
-| **Đọc mạng bị chậm?** | `jdk.SocketRead` | `jdk.SocketWrite`, custom request event | Thời gian socket I/O không tự chứng minh máy chủ bên kia chậm |
-| **Đọc/ghi tệp chậm?** | `jdk.FileRead`, `jdk.FileWrite` | custom event theo tác vụ | Dùng thời gian, byte, file và luồng để nhận diện |
-| **Exception xuất hiện bất thường?** | `jdk.ExceptionStatistics` | `jdk.JavaExceptionThrow` với thời gian/phạm vi giới hạn | Event từng lần throw có thể rất nhiều và tốn chi phí |
-| **Khởi động/chạy tác vụ mất nhiều thời gian?** | `jdk.ExecutionSample`, `jdk.ClassLoad` | custom duration event | Cần thời điểm bắt đầu/kết thúc tác vụ để phân biệt các pha |
+| **When does JVM CPU increase?** | `jdk.CPULoad` | `jdk.ThreadCPULoad`, `jdk.ExecutionSample` | CPU load shows usage level; it does not identify the responsible method |
+| **Which functions/call stacks are busiest?** | `jdk.ExecutionSample` | `jdk.NativeMethodSample`, `jdk.CPULoad` | Stack samples indicate hotspot trends, not exact invocation counts |
+| **Is the service slow during GC?** | `jdk.GarbageCollection`, `jdk.GCPhasePause` | `jdk.GCHeapSummary`, allocation events | Compare pause intervals against latency spike timestamps |
+| **Where is memory being allocated?** | `jdk.ObjectAllocationSample` | `jdk.ThreadAllocationStatistics` | Sample events help locate allocation sites; not a census of every object |
+| **Are threads waiting on `synchronized`?** | `jdk.JavaMonitorEnter` | `jdk.ThreadPark`, stack traces | Monitor contention differs from thread parking and other wait mechanisms |
+| **Are network reads slow?** | `jdk.SocketRead` | `jdk.SocketWrite`, custom request events | Socket I/O duration alone does not prove the remote server is slow |
+| **Is file read/write slow?** | `jdk.FileRead`, `jdk.FileWrite` | Task-level custom events | Use duration, bytes, file path, and thread to identify the cause |
+| **Are exceptions occurring abnormally?** | `jdk.ExceptionStatistics` | `jdk.JavaExceptionThrow` with bounded time/scope | Per-throw events can be very numerous and expensive |
+| **Why is startup/task execution slow?** | `jdk.ExecutionSample`, `jdk.ClassLoad` | Custom duration events | Task start/end markers are needed to distinguish phases |
 
-Đây là **gợi ý điểm xuất phát**, không phải danh sách mặc định phải bật cùng lúc. Một bài đo CPU có thể chỉ cần CPU load và execution samples; một bài đo latency do network lại cần socket events và dấu mốc request. Chọn dựa trên **giả thuyết đang kiểm tra**.
+These are **starting suggestions**, not a default list to enable all at once. A CPU investigation might only need CPU load and execution samples; a network latency investigation might need socket events and request markers. Choose based on the **hypothesis under test**.
 
-### Kiểm tra tên event trên JVM của bạn
+### Checking event names on your JVM
 
-Tên như `jdk.GarbageCollection` hay `jdk.ObjectAllocationSample` là tên event type, không phải tên class Java tùy ý. Khi chuyển sang JDK/vendor khác, hãy xác nhận sự kiện có sẵn và được hỗ trợ.
+Names like `jdk.GarbageCollection` or `jdk.ObjectAllocationSample` are event type names, not arbitrary Java class names. When switching to a different JDK or vendor, confirm the event is present and supported.
 
-Có thể dùng JFR API:
+You can use the JFR API:
 
 ```java
 import jdk.jfr.FlightRecorder;
@@ -67,94 +67,94 @@ for (EventType type : FlightRecorder.getFlightRecorder().getEventTypes()) {
 }
 ```
 
-Đây là **đoạn đặt trong một phương thức** của chương trình có JFR module; không phải lớp Java độc lập. Nó liệt kê các event type mà JFR runtime hiện tại biết. Danh sách cụ thể phụ thuộc runtime. Khi cần đọc metadata từ bản ghi, có thể dùng công cụ `jfr metadata` trong JDK nếu phiên bản công cụ hỗ trợ.
+This is a **snippet placed inside a method** of a program with the JFR module, not a standalone Java class. It lists the event types known to the current JFR runtime. The exact list depends on the runtime. To inspect metadata from a recording file, you can use the JDK's `jfr metadata` tool when supported by your tool version.
 
-## 4. Ví dụ 1: CPU cao — ghép chỉ số CPU với mẫu thực thi
+## 4. Example 1: High CPU — Pairing CPU Metrics with Execution Samples
 
-**Câu hỏi:** “Từ 14:00 đến 14:02, CPU của tiến trình tăng mạnh. Hàm nào hoạt động nhiều trong giai đoạn đó?”
+**Question:** "From 14:00 to 14:02, process CPU spiked sharply. Which methods were busiest during that period?"
 
-Bắt đầu bằng:
+Start with:
 
-- `jdk.CPULoad`: chỉ số tải CPU của JVM/máy theo thời gian.
-- `jdk.ExecutionSample`: lấy mẫu stack hoạt động của các Java thread; dùng để nhận diện code path thường xuất hiện.
-- `jdk.ThreadCPULoad`: giúp phân biệt những thread có mức dùng CPU đáng chú ý khi phiên bản/config có sự kiện này.
+- `jdk.CPULoad`: JVM/machine CPU load over time.
+- `jdk.ExecutionSample`: stack samples of active Java threads, used to identify frequently occurring code paths.
+- `jdk.ThreadCPULoad`: helps distinguish threads with notable CPU usage when supported by the runtime/config.
 
-**Cách phân tích:** Tìm khoảng CPU cao, lọc mẫu thực thi trong khoảng ấy, nhóm theo stack/frame hoặc thread rồi so sánh với khoảng bình thường. Không kết luận rằng một hàm dùng đúng “40% CPU” chỉ vì chiếm 40% số event trong một tập chưa được chuẩn hóa: số mẫu, loại thread, cơ chế sampling và khoảng thời gian đều ảnh hưởng cách diễn giải.
+**How to analyze:** Locate the high-CPU window, filter execution samples within that interval, group by stack/frame or thread, and compare against a normal window. Do not conclude a method uses exactly "40% CPU" merely because it accounts for 40% of events in an unnormalized set: sample counts, thread types, sampling mechanics, and window length all affect interpretation.
 
-Đừng bật toàn bộ allocation events chỉ vì thấy CPU cao; trước tiên cần bằng chứng CPU được dùng để cấp phát/GC nhiều hay chạy nghiệp vụ. Nếu nhiều GC event xuất hiện đồng thời, khi đó thêm event về GC và allocation sẽ có cơ sở.
+Do not turn on all allocation events just because CPU is high; first gather evidence on whether CPU is spent on heavy allocation/GC or business logic. If many GC events appear concurrently, adding GC and allocation events is justified.
 
-## 5. Ví dụ 2: độ trễ ứng dụng tăng — cần cả event hạ tầng lẫn mốc nghiệp vụ
+## 5. Example 2: Application Latency Spikes — Needing Both Infrastructure Events and Business Markers
 
-**Câu hỏi:** “Vì sao một API lâu lâu mất vài giây dù median nhanh?”
+**Question:** "Why does an API occasionally take several seconds even though its median is fast?"
 
-Có thể chia giả thuyết:
+You can break down hypotheses:
 
-- **Chờ network:** xem `jdk.SocketRead` và `jdk.SocketWrite`.
-- **Chờ file:** xem `jdk.FileRead` / `jdk.FileWrite`.
-- **Tranh chấp monitor:** xem `jdk.JavaMonitorEnter`.
-- **Thread park/chờ scheduler hoặc đồng bộ:** xem `jdk.ThreadPark`.
-- **Dừng vì GC:** đối chiếu `jdk.GarbageCollection` và `jdk.GCPhasePause`.
-- **CPU-bound:** đối chiếu `jdk.ExecutionSample` và CPU load.
+- **Network wait:** inspect `jdk.SocketRead` and `jdk.SocketWrite`.
+- **File wait:** inspect `jdk.FileRead` / `jdk.FileWrite`.
+- **Monitor contention:** inspect `jdk.JavaMonitorEnter`.
+- **Thread park/waiting on scheduler or synchronization:** inspect `jdk.ThreadPark`.
+- **GC pauses:** correlate `jdk.GarbageCollection` and `jdk.GCPhasePause`.
+- **CPU-bound:** correlate `jdk.ExecutionSample` and CPU load.
 
-Tuy nhiên, sự kiện JFR ở cấp JVM không nhất thiết biết **request ID** hoặc ranh giới của mỗi HTTP request. Muốn trả lời câu hỏi *request nào chậm*, nên bổ sung:
+However, JVM-level JFR events do not inherently know **request IDs** or the boundaries of each HTTP request. To answer *which request was slow*, supplement with:
 
-1. Custom JFR event cho một pha nghiệp vụ có duration, ví dụ `demo.WorkStep`.
-2. Request tracing/log/metric ngoài JFR để liên kết giai đoạn người dùng cảm nhận độ trễ với giai đoạn runtime.
-3. Đồng bộ hóa khoảng thời gian và định danh cần thiết, tránh ghi thông tin nhạy cảm không cần thiết.
+1. A custom JFR duration event for a business phase, e.g., `demo.WorkStep`.
+2. External request tracing/logs/metrics to link the user-visible latency interval to runtime phases.
+3. Synchronized time intervals and necessary identifiers, avoiding unnecessary sensitive data.
 
-**Không đánh đồng `jdk.SocketRead` có duration dài với “đường truyền chậm”.** Duration đó mô tả thời gian liên quan thao tác đọc; phải kiểm tra đặc điểm tải, lượng byte, thời điểm và logic ứng dụng. Tương tự `jdk.ThreadPark` mô tả việc park, nhưng lý do chờ có thể là cơ chế đồng bộ bình thường chứ chưa chắc là lỗi.
+**Do not equate a long `jdk.SocketRead` duration with "slow network bandwidth."** That duration describes the time spent in the read operation; examine load patterns, byte counts, timestamps, and application logic. Similarly, `jdk.ThreadPark` describes parking, whose cause might be normal synchronization rather than a bug.
 
-## 6. Ví dụ 3: GC và áp lực cấp phát — hai câu hỏi khác nhau
+## 6. Example 3: GC and Allocation Pressure — Two Different Questions
 
-**Câu hỏi A:** “GC có gây ra những khoảng dừng làm latency tăng không?”
+**Question A:** "Is GC causing pauses that spike latency?"
 
-Ưu tiên:
+Prioritize:
 
-- `jdk.GarbageCollection` để theo dõi các lần GC.
-- `jdk.GCPhasePause` để xem những pha dừng phù hợp với collector/runtime.
-- `jdk.GCHeapSummary` để nhìn thay đổi trạng thái heap quanh các sự kiện được ghi.
+- `jdk.GarbageCollection` to track GC cycles.
+- `jdk.GCPhasePause` to inspect pause phases relevant to the collector/runtime.
+- `jdk.GCHeapSummary` to view heap state changes around recorded events.
 
-So sánh **thời điểm pause** với **spike latency**. Một JVM có nhiều sự kiện GC không đồng nghĩa tất cả chúng đều tạo ra pause dài; cần xét collector, pause duration, và bối cảnh ứng dụng.
+Compare **pause timestamps** against **latency spikes**. Seeing many GC events in a JVM does not mean all of them cause long pauses; examine the collector, pause durations, and application context.
 
-**Câu hỏi B:** “Hàm nào tạo nhiều đối tượng khiến allocation rate cao?”
+**Question B:** "Which methods are creating many objects and driving a high allocation rate?"
 
-Ưu tiên `jdk.ObjectAllocationSample` (nếu có trên JVM sử dụng) để lấy **mẫu nguồn cấp phát**, hoặc `jdk.ThreadAllocationStatistics` cho số liệu tổng hợp theo thread. Nếu cần đo chi tiết hơn, có thể xem các sự kiện allocation chuyên biệt như `jdk.ObjectAllocationInNewTLAB` và `jdk.ObjectAllocationOutsideTLAB` khi môi trường hỗ trợ và sau khi đánh giá overhead.
+Prioritize `jdk.ObjectAllocationSample` (if available on your JVM) to capture **allocation source samples**, or `jdk.ThreadAllocationStatistics` for per-thread totals. For finer detail, look at specialized allocation events such as `jdk.ObjectAllocationInNewTLAB` and `jdk.ObjectAllocationOutsideTLAB` when supported and after evaluating overhead.
 
-**Phân biệt:**
+**Distinctions:**
 
-- Sample allocation **không** cho biết chính xác mọi đối tượng từng được tạo.
-- Allocation rate cao **không** tự chứng minh memory leak.
-- Memory leak cần thêm bằng chứng về đối tượng giữ sống, xu hướng heap sau GC và phân tích phù hợp; JFR allocation samples chủ yếu giúp tìm nơi cấp phát.
+- Allocation samples **do not** report every single object ever created.
+- A high allocation rate **does not** prove a memory leak by itself.
+- A memory leak requires evidence of retained live objects, post-GC heap growth trends, and appropriate retention analysis; JFR allocation samples primarily pinpoint where allocations occur.
 
-## 7. Ví dụ 4: khóa và tranh chấp thread
+## 7. Example 4: Locks and Thread Contention
 
-**Câu hỏi:** “Các request chờ nhau khi nhiều luồng cùng sửa tài nguyên?”
+**Question:** "Are requests waiting on each other when multiple threads mutate shared resources?"
 
-Sự kiện đầu tiên thường là `jdk.JavaMonitorEnter`, báo các lần cố vào monitor gây **contention** và đạt điều kiện ghi. Khi chọn threshold, ví dụ `20 ms`, ta tập trung vào những lần chờ đủ dài để ảnh hưởng latency.
+The primary event is typically `jdk.JavaMonitorEnter`, which reports monitor entry attempts causing **contention** that satisfy recording conditions. Choosing a threshold such as `20 ms` focuses on waits long enough to affect latency.
 
-Có thể thêm:
+You can add:
 
-- `jdk.ThreadPark` khi luồng thường park qua `LockSupport` hoặc cơ chế đồng bộ sử dụng nó.
-- Stack traces để xác định code path dẫn tới chờ.
-- Custom event cho pha request, để gắn một lần chờ dài với tác vụ đang thực thi.
+- `jdk.ThreadPark` when threads commonly park via `LockSupport` or synchronizers built on it.
+- Stack traces to identify the code paths leading to the wait.
+- Custom events for request phases, tying a long wait to the executing task.
 
-**Bẫy:** Không phải mọi lần đi vào khối `synchronized` đều tạo `jdk.JavaMonitorEnter` event; event này tập trung vào **monitor contention** theo cấu hình, không đếm mọi lần vào monitor thành công. Một luồng ở trạng thái `WAITING` không tự động chứng minh deadlock. Nếu nghi deadlock, dùng thêm thread dump và công cụ chẩn đoán thích hợp, thay vì suy luận chỉ từ một loại event.
+**Trap:** Not every entry into a `synchronized` block produces a `jdk.JavaMonitorEnter` event; this event targets configured **monitor contention**, not every uncontended monitor entry. A thread in `WAITING` state does not automatically prove a deadlock. If suspecting a deadlock, also collect thread dumps and dedicated diagnostics rather than inferring from a single event type.
 
-## 8. Ba nút điều chỉnh quan trọng: enabled, threshold, period
+## 8. Three Key Tuning Knobs: `enabled`, `threshold`, `period`
 
-Một event type thường có **settings**. Một số settings phổ biến:
+An event type typically has **settings**. Common settings include:
 
-| Setting | Ý nghĩa | Khi điều chỉnh |
+| Setting | Meaning | When adjusting |
 | --- | --- | --- |
-| `enabled` | Có ghi type này hay không | Tắt nhóm không liên quan, bật nhóm phục vụ giả thuyết |
-| `threshold` | Duration tối thiểu để một **duration event** được ghi | Chọn theo độ trễ có ý nghĩa; threshold cao có thể bỏ lỡ thao tác ngắn nhưng lặp rất nhiều |
-| `period` | Khoảng thời gian giữa các lần ghi/sampling cho event phù hợp | Chu kỳ ngắn giúp quan sát chi tiết hơn nhưng có thể làm tăng khối lượng |
-| `stackTrace` | Có kèm stack trace nếu event hỗ trợ | Bật khi cần quy về code path; có thêm overhead và dữ liệu |
-| `cutoff` | Cấu hình liên quan duration trong một số event/settings | Không phải event nào cũng có; kiểm tra metadata của loại event cụ thể |
+| `enabled` | Whether to record this type | Disable unrelated groups; enable those testing the hypothesis |
+| `threshold` | Minimum duration for a **duration event** to be recorded | Choose based on meaningful latency; high thresholds miss frequent short operations |
+| `period` | Interval between emissions/samples for applicable events | Shorter periods yield finer detail but can increase volume |
+| `stackTrace` | Whether to capture a stack trace if supported by the event | Enable when attributing to code paths; adds overhead and data |
+| `cutoff` | Duration-related setting on certain events/configs | Not present on all events; check metadata for the specific type |
 
-**Không phải mọi event đều hỗ trợ hoặc cần mọi setting.** Ví dụ `jdk.CPULoad` phù hợp với `period`, còn `jdk.JavaMonitorEnter` phù hợp với `threshold`. Không áp dụng một setting chung cho mọi type rồi nghĩ kết quả chắc chắn như nhau.
+**Not every event supports or needs every setting.** For instance, `jdk.CPULoad` pairs with `period`, while `jdk.JavaMonitorEnter` pairs with `threshold`. Do not apply the same setting blindly across all types and expect identical effects.
 
-Ví dụ ứng dụng JFR API:
+JFR API usage example:
 
 ```java
 recording.enable("jdk.CPULoad")
@@ -165,19 +165,19 @@ recording.enable("jdk.JavaMonitorEnter")
          .withStackTrace();
 ```
 
-Đoạn trên nằm trong một phương thức có biến `recording` kiểu `jdk.jfr.Recording`, không phải một chương trình độc lập. Nó minh họa **chọn riêng cách thu thập** cho hai loại event.
+This snippet belongs inside a method with a `recording` variable of type `jdk.jfr.Recording`, not a standalone program. It illustrates **choosing distinct collection settings** for two event types.
 
-### Chọn ngưỡng để trả lời câu hỏi, không để làm đẹp số liệu
+### Choose thresholds to answer the question, not to make numbers look clean
 
-Nếu vấn đề là request đôi khi mất `1 s`, ngưỡng sự kiện socket `20 ms` có thể hữu ích để lọc những lần đọc chậm. Nhưng nếu vấn đề là `1000` thao tác `1 ms` cộng dồn, ngưỡng `20 ms` sẽ bỏ qua toàn bộ những thao tác đó. Cần xem **cơ chế gây chậm là vài lần đắt hay nhiều lần nhỏ** trước khi đặt threshold.
+If the issue is occasional `1 s` requests, a `20 ms` socket event threshold helps isolate slow reads. But if the issue is `1000` operations of `1 ms` each adding up, a `20 ms` threshold drops all of them. Determine **whether the slowdown comes from a few expensive calls or many tiny ones** before setting thresholds.
 
-Sampling cũng tương tự: chu kỳ thưa bỏ lỡ hoạt động ngắn; chu kỳ dày có thể tăng overhead và kích thước recording. Không có một thiết lập luôn đúng cho mọi môi trường.
+Sampling is similar: coarse periods miss short bursts; dense periods can raise overhead and recording size. No single setting fits every environment.
 
-## 9. Cấu hình record có mục tiêu bằng API JFR
+## 9. Targeted Recording Configuration with the JFR API
 
-Ví dụ Java 17+ sau tạo một recording chỉ bật các loại event cần cho giả thuyết về **CPU, GC và monitor contention**, cộng thêm **custom event** mô tả một pha xử lý nghiệp vụ. Sau đó chương trình tự đọc recording để xác nhận custom event được lưu.
+The following Java 17+ example creates a recording enabling only the event types needed for hypotheses about **CPU, GC, and monitor contention**, plus a **custom event** describing a business processing step. The program then reads back the recording to verify the custom event was stored.
 
-**Tệp `Main.java`:**
+**File `Main.java`:**
 
 ```java
 import java.nio.file.Files;
@@ -252,14 +252,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
 java Main
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 CUSTOM_COUNT=1
@@ -269,152 +269,152 @@ DURATION_VALID=true
 FILE_EXISTS=true
 ```
 
-Chương trình tạo tệp `targeted.jfr` trong thư mục làm việc hiện tại. Đây là dữ liệu chẩn đoán: hãy quản lý vòng đời và quyền truy cập của tệp khi chạy trên hệ thống thật.
+The program creates `targeted.jfr` in the current working directory. This is diagnostic data: manage its lifecycle and access permissions when running on real systems.
 
-**Phân tích cơ chế:**
+**Mechanism breakdown:**
 
-1. `recording.enable(WorkStep.class)` chỉ định loại event ứng dụng `demo.WorkStep`. `begin()`/`end()` đo thời lượng pha xử lý và `commit()` ghi event vào JFR.
-2. `recording.enable("jdk.CPULoad").withPeriod(...)` cho phép có dữ liệu CPU trong khoảng recording **nếu event được phát sinh**. Vì chương trình chạy nhanh hơn một giây, có thể không có `jdk.CPULoad` event thực tế trong tệp; đây **không phải lỗi**.
-3. `jdk.GarbageCollection` và `jdk.JavaMonitorEnter` được bật nhưng có thể không xảy ra trong ca ví dụ. Tránh viết test yêu cầu mọi loại event đều có ít nhất một bản ghi.
-4. `RecordingFile.readAllEvents` đọc dữ liệu từ file và lọc bằng **tên event type** để lấy custom event. Với recording rất lớn, việc tải toàn bộ event vào bộ nhớ có thể tốn tài nguyên; khi phân tích bản ghi lớn, cân nhắc API đọc tuần tự hoặc công cụ phân tích JFR.
-5. `DURATION_VALID=true` chỉ xác nhận duration không âm; nó **không** khẳng định pha nghiệp vụ đủ lâu để coi là vấn đề hiệu năng. Cần số liệu cơ sở, so sánh và giả thuyết thực tế.
+1. `recording.enable(WorkStep.class)` selects the custom application event `demo.WorkStep`. `begin()`/`end()` measure the step duration and `commit()` writes the event to JFR.
+2. `recording.enable("jdk.CPULoad").withPeriod(...)` enables CPU data during the recording **if an event is emitted**. Because the program runs in under one second, there may be no actual `jdk.CPULoad` event in the file; this is **not an error**.
+3. `jdk.GarbageCollection` and `jdk.JavaMonitorEnter` are enabled but may not occur in this example run. Avoid writing tests asserting that every enabled event type must have at least one record.
+4. `RecordingFile.readAllEvents` reads the file and filters by **event type name** to retrieve the custom event. For very large recordings, loading all events into memory can be resource-heavy; when analyzing large recordings, consider sequential reading APIs or JFR analysis tools.
+5. `DURATION_VALID=true` only confirms the duration is non-negative; it does **not** prove the business step was slow enough to constitute a performance issue. Baselines, comparisons, and realistic hypotheses are needed.
 
-Những annotation `@Name`, `@Label` và API từ `jdk.jfr` là cơ chế hiện hành để tự định nghĩa event. Thay vì ghi mọi thông tin nghiệp vụ, chỉ nên ghi các trường phục vụ đo lường; tránh đưa mật khẩu, token hoặc dữ liệu cá nhân không cần thiết vào event.
+The `@Name` and `@Label` annotations and `jdk.jfr` APIs are the current mechanism for custom events. Instead of recording all business details, record only fields needed for measurement; avoid placing passwords, tokens, or unnecessary personal data in events.
 
-## 10. Thu thập trên JVM đang chạy bằng công cụ `jcmd` và `jfr`
+## 10. Collecting on a Running JVM with `jcmd` and `jfr`
 
-Không bắt buộc sửa code để bắt đầu một phép đo. Trên JDK có công cụ `jcmd`, trước tiên xác định PID của Java process:
+You do not have to modify code to start a measurement. With the JDK's `jcmd` tool, first identify the PID of the Java process:
 
 ```bash
 jcmd -l
 ```
 
-Giả sử Java process mục tiêu trong ví dụ có PID `4242`. Để ghi trong 60 giây bằng cấu hình profiling tiêu chuẩn:
+Suppose the target Java process in this example has PID `4242`. To record for 60 seconds using the standard profiling configuration:
 
 ```bash
 jcmd 4242 JFR.start name=investigate settings=profile duration=60s filename=investigate.jfr
 ```
 
-Với mục tiêu production, hãy **đánh giá overhead** và chính sách vận hành trước khi chọn `settings=profile`; không coi đây là cấu hình mặc định an toàn cho mọi workload. JDK có các cấu hình tích hợp như `default` và `profile`, còn bộ sự kiện và settings thực tế có thể khác giữa các phiên bản.
+For production targets, **evaluate overhead** and operational policies before choosing `settings=profile`; do not treat it as a safe default for every workload. The JDK ships built-in configurations like `default` and `profile`, and actual event sets and settings can differ across versions.
 
-Trong lúc recording chạy, có thể xem trạng thái:
+While the recording is running, you can inspect its status:
 
 ```bash
 jcmd 4242 JFR.check
 ```
 
-Nếu cần chụp dữ liệu khi recording còn hoạt động, có thể dùng `JFR.dump` với tên recording tương ứng và đường dẫn tệp phù hợp:
+If you need a snapshot while the recording is still active, use `JFR.dump` with the recording name and an appropriate file path:
 
 ```bash
 jcmd 4242 JFR.dump name=investigate filename=investigate-now.jfr
 ```
 
-Cú pháp trên minh họa quy trình; PID `4242` chỉ là số ví dụ, cần thay bằng PID thực tế lấy từ `jcmd -l`. Khả năng attach còn phụ thuộc quyền hệ điều hành, phiên bản công cụ và cấu hình tiến trình.
+The syntax above illustrates the workflow; PID `4242` is only an example and must be replaced by the actual PID from `jcmd -l`. Attach ability also depends on OS permissions, tool versions, and process configuration.
 
-Khi đã có file, xem **tóm tắt số lượng event** rồi lọc những type phục vụ câu hỏi:
+Once you have the file, inspect the **event count summary** and filter the types relevant to your question:
 
 ```bash
 jfr summary investigate.jfr
 jfr print --events jdk.CPULoad,jdk.ExecutionSample investigate.jfr
 ```
 
-`jfr summary` giúp nhìn thấy loại event, số lượng và kích thước trong recording. `jfr print --events ...` chọn những event type để xem chi tiết. Các công cụ JFR có thể cung cấp thêm cách xem/hiển thị, nhưng không cần liệt kê toàn bộ JFR ngay từ đầu.
+`jfr summary` shows event types, counts, and sizes in the recording. `jfr print --events ...` selects specific event types for detailed viewing. JFR tools can provide additional views, so there is no need to dump the entire JFR file at the start.
 
-### Lưu ý về output
+### Note on output
 
-Không có stdout cố định cho `jcmd JFR.start` hoặc `jfr summary` trong mọi máy. PID, thời gian ghi, CPU, hoạt động thread, dung lượng, số lượng và thứ tự sự kiện phụ thuộc **ứng dụng thực tế**. Không sao chép output mẫu rồi coi là kết quả phải xuất hiện ở mọi lần đo.
+There is no fixed stdout for `jcmd JFR.start` or `jfr summary` across all machines. PIDs, recording times, CPU, thread activity, file size, event counts, and order depend on the **actual application**. Do not copy sample output and expect identical results on every measurement run.
 
-## 11. Cách xác định event nào thực sự cần bật
+## 11. How to Determine Which Events Actually Need to Be Enabled
 
-Để giảm rủi ro ghi dữ liệu vô ích, hãy viết một bảng đo nhỏ trước khi bật recording:
+To reduce the risk of recording useless data, sketch a small measurement table before starting a recording:
 
-| Thành phần quyết định | Câu hỏi cần trả lời |
+| Decision component | Question to answer |
 | --- | --- |
-| **Mục tiêu** | Người dùng thấy chậm, CPU cao, bộ nhớ tăng hay có deadlock? |
-| **Metric quan sát** | Latency, CPU%, duration GC pause, byte I/O, thời gian tranh chấp? |
-| **Event chính** | Type nào đo trực tiếp chỉ số đó? |
-| **Event giải thích** | Cần stack trace, allocation sample, custom event hay correlation timestamp nào? |
-| **Phạm vi** | Một request, một phút cao điểm, vài chu kỳ GC hay giai đoạn startup? |
-| **Độ phân giải** | Sampling `period` và duration `threshold` nào đủ để nhận diện hiện tượng? |
-| **Chi phí** | Dung lượng, overhead, dữ liệu nhạy cảm, khả năng lưu trữ/thu thập? |
-| **Tiêu chí kết luận** | Quan sát nào xác nhận hoặc bác bỏ giả thuyết ban đầu? |
+| **Goal** | Are users seeing slowness, high CPU, rising memory, or deadlocks? |
+| **Observed metric** | Latency, CPU%, GC pause duration, I/O bytes, contention time? |
+| **Primary event** | Which type directly measures that metric? |
+| **Explanatory events** | Which stack traces, allocation samples, custom events, or timestamp correlations are needed? |
+| **Scope** | A single request, one peak minute, a few GC cycles, or startup? |
+| **Resolution** | What sampling `period` and duration `threshold` suffice to detect the phenomenon? |
+| **Cost** | Disk size, overhead, sensitive data, storage/collection feasibility? |
+| **Decision criterion** | What observation will confirm or refute the initial hypothesis? |
 
-Ví dụ một phép đo có chủ đích:
+Example of an intentional measurement:
 
-- **Giả thuyết:** API chậm do cạnh tranh trên monitor.
-- **Event chính:** `jdk.JavaMonitorEnter` với threshold phục vụ latency đang điều tra.
-- **Event phụ:** custom event ghi duration của pha API, có thể thêm `jdk.ThreadPark` nếu nghi chờ qua park.
-- **Phân tích:** tìm những lần chờ dài trùng khoảng API chậm, kiểm tra stack trace của luồng bị chờ; nếu không thấy bằng chứng, chuyển sang kiểm tra network/GC/CPU.
-- **Không bắt đầu bằng:** bật exception throw, mọi allocation event, class loading và file I/O cùng lúc nếu chưa có giả thuyết liên quan.
+- **Hypothesis:** API is slow due to monitor contention.
+- **Primary event:** `jdk.JavaMonitorEnter` with a threshold suited to the latency under investigation.
+- **Secondary events:** a custom event recording the API phase duration, plus `jdk.ThreadPark` if park-based waiting is suspected.
+- **Analysis:** find long waits coinciding with slow API windows, inspect blocked thread stack traces; if no evidence appears, shift to investigating network, GC, or CPU.
+- **Do not start by:** enabling exception throws, all allocation events, class loading, and file I/O simultaneously without a supporting hypothesis.
 
-## 12. Phân tích kết quả và tránh kết luận sai
+## 12. Analyzing Results and Avoiding False Conclusions
 
-### 12.1. Nhìn tỷ lệ, thời gian và tương quan
+### 12.1. Look at proportions, timing, and correlation
 
-Một event duration dài không luôn tạo ra toàn bộ thời gian chậm của request; một request có thể đồng thời có network, CPU và GC. Nên:
+A single long event duration does not necessarily explain an entire slow request; a request may experience network wait, CPU work, and GC together. Therefore:
 
-1. Chọn **cửa sổ thời gian có vấn đề**.
-2. Đối chiếu các event cùng thời gian.
-3. Kiểm tra stack trace/luồng hoặc custom marker liên quan.
-4. So sánh với **cửa sổ bình thường** có tải tương tự.
-5. Kiểm tra lại sau thay đổi hệ thống.
+1. Select the **problematic time window**.
+2. Align events occurring during the same period.
+3. Inspect stack traces, threads, or related custom markers.
+4. Compare with a **normal baseline window** under similar load.
+5. Re-measure after system changes.
 
-### 12.2. Không coi số mẫu là số lần thực thi
+### 12.2. Do not treat sample counts as execution counts
 
-`jdk.ExecutionSample` không ghi tất cả method invocations. Nhiều mẫu ở một frame cho thấy frame xuất hiện thường xuyên trong các thời điểm lấy mẫu; không phải “phương thức được gọi đúng N lần”. Với allocation samples cũng tương tự: số mẫu không bằng tổng số object được tạo.
+`jdk.ExecutionSample` does not record every method invocation. Many samples on a frame indicate that the frame appeared frequently at sampling instants, not "the method was called exactly N times." The same applies to allocation samples: sample count does not equal total objects allocated.
 
-### 12.3. Không coi vắng event là không có vấn đề
+### 12.3. Do not treat missing events as absence of a problem
 
-`jdk.SocketRead` có thể không ghi một lần đọc nhanh vì threshold; `jdk.CPULoad` có thể không xuất hiện nếu recording ngắn hơn period; GC event vắng mặt có thể đơn giản vì chưa có GC trong cửa sổ ấy. Trước khi kết luận “không xảy ra”, kiểm tra **type đã bật chưa, event có hỗ trợ trên runtime không, threshold/period và recording window**.
+`jdk.SocketRead` may omit a fast read due to threshold; `jdk.CPULoad` may not appear if the recording is shorter than its period; missing GC events may simply mean no GC occurred during that window. Before concluding "it did not happen," check **whether the type was enabled, supported on the runtime, its threshold/period, and the recording window**.
 
-### 12.4. Chi phí và độ tin cậy
+### 12.4. Overhead and reliability
 
-JFR được thiết kế để thu thập sự kiện với overhead thấp trong các cấu hình phổ biến, nhưng **không phải mọi type/settings đều miễn phí**. Ghi các sự kiện xảy ra rất thường xuyên, stack trace sâu hay exception throw ở tải lớn có thể làm tăng overhead và dung lượng. Cần thử với workload đại diện.
+JFR is designed for low-overhead event collection in common configurations, but **not every type or setting is free**. Recording very frequent events, deep stack traces, or exception throws under heavy load can raise overhead and data volume. Test with a representative workload.
 
-Một bản recording cũng chưa phải bằng chứng tự đủ cho nguyên nhân gốc. Tình huống CPU cao có thể liên quan GC, JIT compilation, ứng dụng hoặc native code; tình huống latency có thể liên quan hệ thống ngoài JVM. Dùng JFR như một phần trong hệ thống quan sát, không thay metric, log, distributed trace và benchmark.
+A single recording is also not self-sufficient proof of root cause. High CPU may involve GC, JIT compilation, application logic, or native code; latency may involve systems outside the JVM. Use JFR as one part of your observability stack, not as a replacement for metrics, logs, distributed traces, and benchmarks.
 
-## 13. Lỗi thường gặp khi chọn sự kiện
+## 13. Common Mistakes When Selecting Events
 
-| Sai lầm | Vì sao dẫn đến kết luận sai | Cách sửa |
+| Mistake | Why it leads to wrong conclusions | How to fix |
 | --- | --- | --- |
-| Bật tất cả event trước khi đặt câu hỏi | Dữ liệu lớn, nhiều nhiễu, overhead khó kiểm soát | Chọn một giả thuyết và 2–4 event quan trọng trước |
-| Muốn biết hotspot nhưng chỉ xem `jdk.CPULoad` | Chỉ có chỉ số CPU, thiếu stack | Thêm `jdk.ExecutionSample` và lọc theo thời gian |
-| Muốn biết nguồn allocation nhưng chỉ xem heap size | Heap tổng quan không chỉ nơi tạo object | Thêm `jdk.ObjectAllocationSample` phù hợp |
-| Coi mọi `jdk.GarbageCollection` là pause dài | Không phân biệt collector/pha/duration | Xem `jdk.GCPhasePause` và đối chiếu latency |
-| Coi `jdk.JavaMonitorEnter` đếm mọi `synchronized` | Nó tập trung vào contention được ghi | Xem threshold và dạng chờ cụ thể |
-| Không thấy `jdk.SocketRead` nên kết luận không I/O | Có thể event tắt, threshold cao hoặc không trùng cửa sổ | Kiểm tra settings, period, loại I/O và workload |
-| Coi số event `jdk.ExecutionSample` là số lần gọi | Đây là mẫu, không phải trace từng invocation | Dùng phân tích tỷ lệ mẫu và các số đo bổ sung |
-| Bật `jdk.JavaExceptionThrow` ở mọi workload không kiểm soát | Event có thể rất nhiều | Bắt đầu từ thống kê hoặc recording ngắn |
-| Mặc định event type luôn có trên mọi JDK | JVM/vendor/phiên bản có thể khác | Kiểm tra API/metadata trên môi trường đo |
-| Chỉ ghi khi không có tải | Không thấy vấn đề chỉ xuất hiện giờ cao điểm | Chọn recording window đúng thời điểm |
-| Tạo JFR lớn rồi tải toàn bộ vào heap phân tích | Tốn bộ nhớ, tăng thời gian xử lý | Dùng công cụ lọc/stream khi phân tích dữ liệu lớn |
-| Ghi ID/token người dùng vào event | Có nguy cơ lộ thông tin trong tệp phân tích | Giới hạn trường và phân quyền tệp chẩn đoán |
+| Enabling all events before asking a question | Huge data, high noise, hard-to-control overhead | Pick one hypothesis and 2–4 key events first |
+| Looking for hotspots using only `jdk.CPULoad` | Shows CPU metric only, no stacks | Add `jdk.ExecutionSample` and filter by time |
+| Looking for allocation sources using only heap size | Overall heap does not pinpoint where objects are created | Add `jdk.ObjectAllocationSample` as appropriate |
+| Treating every `jdk.GarbageCollection` as a long pause | Fails to distinguish collector, phases, and duration | Check `jdk.GCPhasePause` and correlate with latency |
+| Treating `jdk.JavaMonitorEnter` as counting every `synchronized` | It targets recorded contention | Check threshold and specific wait mechanisms |
+| Seeing no `jdk.SocketRead` and concluding no I/O occurred | Event may be disabled, threshold too high, or outside window | Check settings, period, I/O type, and workload |
+| Treating `jdk.ExecutionSample` count as call count | It is sampling, not per-invocation tracing | Use sample ratios and supplementary measurements |
+| Enabling `jdk.JavaExceptionThrow` on uncontrolled workloads | Event volume can be massive | Start from statistics or a short recording |
+| Assuming an event type exists on every JDK | JVM/vendor/versions differ | Verify via API/metadata on the target environment |
+| Recording only when idle | Peak-load issues do not appear | Choose a recording window matching load |
+| Creating a huge JFR file and loading it all into heap | Wastes memory and increases processing time | Use filtering tools or streaming for large data |
+| Writing user IDs/tokens into events | Risks exposing sensitive data in analysis files | Restrict fields and secure diagnostic file permissions |
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** CPU JVM tăng, bạn nên bắt đầu bằng `jdk.SocketRead` hay `jdk.CPULoad` và `jdk.ExecutionSample`?
+**Question 1.** JVM CPU increases—should you start with `jdk.SocketRead`, or `jdk.CPULoad` and `jdk.ExecutionSample`?
 
-**Đáp án:** Bắt đầu bằng CPU load để biết *khi nào/bao nhiêu*, execution samples để tìm *code path nào* hoạt động nhiều. Socket event chỉ thêm khi có giả thuyết về I/O.
+**Answer:** Start with CPU load to learn *when/how much*, and execution samples to find *which code paths* are busiest. Add socket events only if there is an I/O hypothesis.
 
-**Câu 2.** Vì sao không dùng chỉ số `jdk.GCHeapSummary` để khẳng định một object bị leak?
+**Question 2.** Why can't `jdk.GCHeapSummary` alone prove an object is leaking?
 
-**Đáp án:** Heap summary phản ánh trạng thái heap, không xác định chính xác object nào bị giữ sống và tại sao. Cần phân tích sự tồn tại/retention của object và thêm bằng chứng phù hợp.
+**Answer:** Heap summary reflects overall heap state, not which exact objects remain alive or why. Retention/dominator analysis and additional evidence are required.
 
-**Câu 3.** `jdk.JavaMonitorEnter` không xuất hiện sau 10 giây ghi. Có thể khẳng định chương trình không bao giờ tranh chấp khóa không?
+**Question 3.** `jdk.JavaMonitorEnter` does not appear after 10 seconds of recording. Can we say the program never has lock contention?
 
-**Đáp án:** Không. Kiểm tra event đã bật chưa, threshold là bao nhiêu, recording có trúng lúc tranh chấp không và dạng khóa/chờ có thật sự được type này phản ánh không.
+**Answer:** No. Verify whether the event was enabled, what threshold was set, whether recording overlapped with contention, and whether the lock/wait type is actually reflected by this event type.
 
-**Câu 4.** Mỗi `jdk.ObjectAllocationSample` có đại diện cho chính xác một object trong toàn bộ chương trình không?
+**Question 4.** Does each `jdk.ObjectAllocationSample` represent exactly one object in the entire program?
 
-**Đáp án:** Không. Đó là cơ chế lấy mẫu, không phải nhật ký đầy đủ mọi allocation.
+**Answer:** No. It is a sampling mechanism, not an exhaustive log of every allocation.
 
-**Câu 5.** Nếu quan tâm duration của một pha nghiệp vụ riêng mà event JVM không biết, làm thế nào?
+**Question 5.** If you care about the duration of a specific business phase unknown to JVM events, what should you do?
 
-**Đáp án:** Tạo custom JFR duration event (hoặc bổ sung dấu mốc phù hợp), ghi tên pha và chỉ số tối thiểu cần thiết, sau đó đối chiếu với event JVM trong cùng khoảng thời gian.
+**Answer:** Create a custom JFR duration event (or add suitable markers), record the phase name and minimal necessary fields, and correlate it with JVM events over the same time range.
 
-**Ghi nhớ:** Chọn JFR event **theo câu hỏi đo**, sau đó mới đặt `enabled`, `period`, `threshold` và stack trace. Kết hợp một số **event chính** với **event giải thích** và **mốc nghiệp vụ**, phân tích trong đúng cửa sổ có vấn đề, kiểm tra metadata/cấu hình thực tế rồi xác nhận giả thuyết. JFR là nguồn bằng chứng mạnh, nhưng không thay thế phương pháp đo lường và đối chiếu.
+**Remember:** Choose JFR events **by the measurement question first**, and only then set `enabled`, `period`, `threshold`, and stack traces. Combine a few **primary events** with **explanatory events** and **business markers**, analyze within the exact problematic window, verify actual metadata/settings, and confirm hypotheses. JFR is strong evidence, not a substitute for disciplined measurement and correlation.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [JDK Flight Recorder API — Package `jdk.jfr`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/package-summary.html).
 - [JDK Flight Recorder consumer API — `RecordingFile`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html).

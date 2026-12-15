@@ -1,26 +1,26 @@
-# Year, YearMonth và MonthDay trong Java: biểu diễn đúng ngày giờ cục bộ
+# Year, YearMonth, and MonthDay in Java: Modeling Partial Local Dates Correctly
 
-## 1. Ba kiểu dữ liệu cho ba nhu cầu khác nhau
+## 1. Three Data Types for Three Distinct Needs
 
-Gói `java.time` (có từ Java 8 và được duy trì trong Java hiện đại) không bắt buộc mọi bài toán lịch phải lưu đủ **năm–tháng–ngày**. Khi thông tin thực sự chỉ bao gồm một phần của ngày, hãy dùng kiểu dữ liệu tương ứng:
+The `java.time` package (introduced in Java 8 and maintained in modern Java) does not force every calendar problem to store a full **year–month–day**. When the actual information only covers part of a date, use the corresponding type:
 
-- **`Year`** biểu diễn **một năm** theo lịch ISO-8601, ví dụ `2024`. Phù hợp năm học, năm báo cáo, năm sản xuất, kiểm tra năm nhuận.
-- **`YearMonth`** biểu diễn **một năm và một tháng**, ví dụ `2024-02`. Phù hợp kỳ thanh toán hàng tháng, kỳ lương, kỳ báo cáo, mốc hết hạn theo tháng.
-- **`MonthDay`** biểu diễn **một tháng và một ngày, không chứa năm**, ví dụ `--12-03`. Phù hợp sinh nhật lặp hằng năm, ngày kỷ niệm hoặc ngày quy ước theo năm.
-- **`LocalDate`** là lựa chọn khi phải biết **ngày cụ thể** đủ cả năm, tháng và ngày, ví dụ `2024-02-29`.
+- **`Year`** represents **a year** in the ISO-8601 calendar, such as `2024`. Suitable for academic years, reporting years, manufacturing years, and leap-year checks.
+- **`YearMonth`** represents **a year and a month**, such as `2024-02`. Suitable for monthly billing cycles, payroll periods, reporting periods, and monthly expiration dates.
+- **`MonthDay`** represents **a month and a day without a year**, such as `--12-03`. Suitable for annual birthdays, anniversaries, or recurring calendar dates.
+- **`LocalDate`** is the choice when you must know a **specific date** with all three components (year, month, and day), such as `2024-02-29`.
 
-Chọn đúng kiểu giúp model thể hiện **mức độ chính xác của thông tin thực tế**, tránh việc tự gán ngày 01/01 cho “năm”, ngày 01 cho “tháng”, hoặc gắn năm 2000 vào “sinh nhật 29/2” chỉ để nhét vào `LocalDate`.
+Choosing the right type lets your model express the **true precision of real-world data**, avoiding hacks like assigning Jan 01 to a "year", day 01 to a "month", or attaching the year 2000 to a "Feb 29 birthday" just to fit into `LocalDate`.
 
-| Kiểu | Thành phần có thật | Ví dụ `toString()` | Không chứa | Ứng dụng |
+| Type | Actual components | `toString()` example | What is absent | Use cases |
 | --- | --- | --- | --- | --- |
-| `Year` | Năm | `2024` | Tháng, ngày, giờ, múi giờ | Năm tài chính/năm học |
-| `YearMonth` | Năm + tháng | `2024-02` | Ngày, giờ, múi giờ | Kỳ lập hóa đơn hàng tháng |
-| `MonthDay` | Tháng + ngày | `--02-29` | Năm, giờ, múi giờ | Sinh nhật, ngày kỷ niệm |
-| `LocalDate` | Năm + tháng + ngày | `2024-02-29` | Giờ trong ngày, múi giờ | Ngày chốt đơn, ngày hẹn |
+| `Year` | Year | `2024` | Month, day, time, time zone | Fiscal/academic year |
+| `YearMonth` | Year + month | `2024-02` | Day, time, time zone | Monthly billing period |
+| `MonthDay` | Month + day | `--02-29` | Year, time, time zone | Birthdays, anniversaries |
+| `LocalDate` | Year + month + day | `2024-02-29` | Time of day, time zone | Cutoff date, appointment date |
 
-**Không kiểu nào trong ba kiểu chính tự lưu giờ, `ZoneId` hoặc một thời điểm tuyệt đối (`Instant`).** Muốn biểu diễn “ngay bây giờ” phải xét nguồn đồng hồ/múi giờ; việc gọi `now()` chỉ tạo ra **giá trị ngày theo thời điểm hiện tại**, không biến đối tượng thành timestamp.
+**None of these types store time of day, a `ZoneId`, or an absolute point in time (`Instant`).** To represent "right now", you must consider a clock and time zone; calling `now()` only yields a **calendar value for the current moment**, without turning the object into a timestamp.
 
-### 1.1. Sơ đồ kết hợp
+### 1.1. Composition Diagram
 
 ```text
 Year.of(2024)             -> 2024
@@ -33,16 +33,16 @@ Year.of(2024)             -> 2024
 MonthDay.of(2, 29)        -> --02-29
        |
        +-- atYear(2024)       -> LocalDate: 2024-02-29
-       +-- atYear(2025)       -> LocalDate: 2025-02-28  (QUY TẮC ĐIỀU CHỈNH)
+       +-- atYear(2025)       -> LocalDate: 2025-02-28  (ADJUSTMENT RULE)
 ```
 
-Dòng cuối là chi tiết đặc biệt quan trọng: `MonthDay.atYear` **không ném lỗi** khi ghép 29/2 với năm thường; nó **điều chỉnh thành 28/2**. Trong khi đó, `YearMonth.of(2025,2).atDay(29)` là yêu cầu tạo ngày cụ thể **không hợp lệ**, nên ném `DateTimeException`. Hai API có chủ đích khác nhau.
+The last line is an especially important detail: `MonthDay.atYear` **does not throw an error** when combining Feb 29 with a non-leap year; it **adjusts it to Feb 28**. In contrast, `YearMonth.of(2025,2).atDay(29)` asks to construct an **invalid** specific date, so it throws `DateTimeException`. The two APIs are designed differently on purpose.
 
-## 2. `Year`: năm, năm nhuận và chuyển sang ngày cụ thể
+## 2. `Year`: Years, Leap Years, and Converting to a Specific Date
 
-### 2.1. Tạo và đọc `Year`
+### 2.1. Creating and Reading `Year`
 
-Các factory và phương thức chính:
+Main factories and methods:
 
 ```java
 Year year = Year.of(2024);
@@ -54,17 +54,17 @@ Year fromText = Year.parse("2024");   // 2024
 Year fromDate = Year.from(LocalDate.of(2024, 6, 15)); // 2024
 ```
 
-Đây là snippet trong một method, cần import `java.time.Year` và `java.time.LocalDate`. `Year.of(int)` kiểm tra năm thuộc phạm vi hỗ trợ; dữ liệu không hợp lệ dẫn đến `DateTimeException`.
+This is a snippet inside a method; it requires importing `java.time.Year` and `java.time.LocalDate`. `Year.of(int)` checks that the year is within the supported range; invalid input results in `DateTimeException`.
 
-`Year.now()` dùng đồng hồ hệ thống và múi giờ mặc định; `Year.now(ZoneId)` hoặc `Year.now(Clock)` phù hợp khi cần điều khiển nguồn thời gian. Đừng ghi cứng năm hiện tại trong test nếu bài kiểm thử cần tái lập.
+`Year.now()` uses the system clock and default time zone; `Year.now(ZoneId)` or `Year.now(Clock)` are appropriate when you need to control the time source. Do not hard-code the current year in tests if the test suite must be reproducible.
 
-### 2.2. Năm nhuận của hệ lịch ISO-8601
+### 2.2. Leap Years in the ISO-8601 Calendar
 
-`Year.isLeap(yearNumber)` (static) và `year.isLeap()` (instance) áp dụng lịch Gregorian mở rộng (*proleptic Gregorian*):
+`Year.isLeap(yearNumber)` (static) and `year.isLeap()` (instance) apply the proleptic Gregorian calendar:
 
-1. Chia hết cho 4 thường là năm nhuận.
-2. Nếu chia hết cho 100 thì không nhuận.
-3. Nếu đồng thời chia hết cho 400 thì vẫn là năm nhuận.
+1. Divisible by 4 is usually a leap year.
+2. If divisible by 100, it is not a leap year.
+3. If also divisible by 400, it is still a leap year.
 
 ```java
 Year.isLeap(2024); // true
@@ -73,26 +73,26 @@ Year.isLeap(2000); // true
 Year.of(2025).length(); // 365
 ```
 
-Lưu ý: quy tắc này được áp dụng đồng nhất cho cả quá khứ rất xa theo mô hình ISO, **không** tự động tái hiện lịch sử một quốc gia trước khi họ áp dụng Gregorian. Với dữ liệu lịch sử cần chọn hệ lịch/ngữ cảnh phù hợp.
+Note: this rule is applied uniformly even to the distant past under the ISO model, and does **not** automatically replicate a country's historical calendar prior to its adoption of the Gregorian calendar. For historical data, choose the appropriate calendar system and context.
 
-### 2.3. Year có năm 0 theo lịch ISO proleptic
+### 2.3. Year Includes Year 0 in the Proleptic ISO Calendar
 
-`Year` không bị giới hạn chỉ nhận năm dương. Phạm vi hỗ trợ thông thường là từ `-999_999_999` đến `999_999_999`. Theo đánh số năm ISO proleptic, trước năm `1` là năm `0` rồi năm `-1`; điều này khác cách diễn đạt BCE/CE phổ thông không có “năm 0”. Tránh viết parser chỉ chấp nhận bốn chữ số hoặc mặc định năm luôn dương nếu bài toán thực sự có năm ngoài dải thông dụng.
+`Year` is not restricted to positive years. Its typical supported range is `-999_999_999` to `999_999_999`. Under proleptic ISO year numbering, before year `1` comes year `0` and then year `-1`; this differs from conventional BCE/CE notation, which has no "year 0". Avoid writing parsers that accept only four digits or assuming years are always positive if your problem genuinely handles years outside the common range.
 
-### 2.4. Cộng/trừ năm trả về đối tượng mới
+### 2.4. Adding/Subtracting Years Returns a New Object
 
-`Year` **bất biến**. Các phép biến đổi không sửa instance cũ:
+`Year` is **immutable**. Transformation methods do not modify the existing instance:
 
 ```java
 Year start = Year.of(2024);
 Year following = start.plusYears(1);  // 2025
 Year previous = start.minusYears(1); // 2023
-// start vẫn là 2024
+// start is still 2024
 ```
 
-Với dữ liệu biên gần giới hạn năm tối đa/tối thiểu, phép cộng có thể thất bại do vượt phạm vi; không coi `plusYears` là phép cộng vô hạn.
+Near the minimum/maximum year bounds, addition can fail due to out-of-range overflow; do not treat `plusYears` as unbounded addition.
 
-### 2.5. Kết hợp `Year` với thành phần khác
+### 2.5. Combining `Year` with Other Components
 
 ```java
 Year y = Year.of(2024);
@@ -102,16 +102,16 @@ LocalDate date = y.atMonth(Month.FEBRUARY).atDay(29);
 // 2024-02-29
 
 LocalDate day60 = y.atDay(60);
-// 2024-02-29 (vì năm 2024 nhuận)
+// 2024-02-29 (because 2024 is a leap year)
 ```
 
-`Year.atMonth(int)` và `Year.atMonth(Month)` tạo `YearMonth`. `Year.atDay(int)` tạo `LocalDate` theo **ngày thứ bao nhiêu của năm**, nên `atDay(366)` chỉ hợp lệ với năm nhuận.
+`Year.atMonth(int)` and `Year.atMonth(Month)` produce a `YearMonth`. `Year.atDay(int)` creates a `LocalDate` by **day of the year**, so `atDay(366)` is valid only for leap years.
 
-`Year.isValidMonthDay(MonthDay)` trả `true` hoặc `false` mà không cần tạo một ngày cụ thể; đây là cách kiểm tra phù hợp khi kết hợp tháng-ngày với năm.
+`Year.isValidMonthDay(MonthDay)` returns `true` or `false` without creating a specific date; this is the right check when combining a month-day with a year.
 
-## 3. `YearMonth`: biểu diễn một kỳ tháng
+## 3. `YearMonth`: Representing a Monthly Period
 
-### 3.1. Tạo, lấy năm/tháng và so sánh
+### 3.1. Creating, Reading Year/Month, and Comparing
 
 ```java
 YearMonth period = YearMonth.of(2024, 2);
@@ -128,9 +128,9 @@ boolean earlier = period.isBefore(YearMonth.of(2024, 3));
 // true
 ```
 
-`YearMonth` thích hợp khi kỳ dữ liệu có ý nghĩa theo **tháng lịch**, chẳng hạn “báo cáo tháng 02/2024” hoặc “đợt gia hạn tới tháng 09/2027”. Nó không chứa một ngày mặc định để so sánh; hãy chọn ngày bắt đầu/kết thúc một cách có chủ đích khi cần tạo `LocalDate`.
+`YearMonth` fits when data is meaningful at the **calendar-month** level, such as "February 2024 report" or "valid through 09/2027". It holds no default day for comparison; explicitly choose the start or end day when a `LocalDate` is needed.
 
-### 3.2. Kiểm tra tháng dài bao nhiêu ngày
+### 3.2. Checking How Many Days Are in a Month
 
 ```java
 YearMonth febLeap = YearMonth.of(2024, 2);
@@ -142,9 +142,9 @@ boolean leap2024 = febLeap.isLeapYear();      // true
 boolean day29Valid = febNormal.isValidDay(29); // false
 ```
 
-`lengthOfMonth()` trả 28, 29, 30 hoặc 31 tùy tháng và năm. `lengthOfYear()` trả 365 hoặc 366. Không hard-code rằng tháng 2 luôn 28 ngày hoặc “mọi năm chia hết cho 4 đều nhuận”.
+`lengthOfMonth()` returns 28, 29, 30, or 31 depending on month and year. `lengthOfYear()` returns 365 or 366. Do not hard-code that February always has 28 days or that "every year divisible by 4 is a leap year".
 
-### 3.3. Đầu tháng, cuối tháng và ngày hợp lệ
+### 3.3. Start of Month, End of Month, and Valid Days
 
 ```java
 LocalDate first = febLeap.atDay(1);       // 2024-02-01
@@ -152,12 +152,12 @@ LocalDate last = febLeap.atEndOfMonth();  // 2024-02-29
 LocalDate aDay = febLeap.atDay(29);       // 2024-02-29
 ```
 
-Phương thức `atDay(day)` yêu cầu ngày **hợp lệ trong năm-tháng đã biết**. Ví dụ:
+`atDay(day)` requires the day to be **valid in the known year-month**. For example:
 
 ```java
 YearMonth feb2025 = YearMonth.of(2025, 2);
 
-// DateTimeException: tháng 2 năm 2025 chỉ có 28 ngày.
+// DateTimeException: February 2025 only has 28 days.
 // LocalDate bad = feb2025.atDay(29);
 
 if (feb2025.isValidDay(29)) {
@@ -165,9 +165,9 @@ if (feb2025.isValidDay(29)) {
 }
 ```
 
-Khi chỉ cần ngày cuối kỳ kế toán, `atEndOfMonth()` rõ ràng và an toàn hơn việc tự chọn ngày `31` rồi hy vọng thư viện điều chỉnh.
+When you only need the last day of an accounting period, `atEndOfMonth()` is clearer and safer than picking day `31` and hoping a library adjusts it.
 
-### 3.4. Cộng tháng qua ranh giới năm
+### 3.4. Adding Months Across Year Boundaries
 
 ```java
 YearMonth november = YearMonth.of(2024, 11);
@@ -178,11 +178,11 @@ YearMonth earlier = afterThree.minusMonths(12);
 // 2024-02
 ```
 
-`plusMonths`, `minusMonths` và `plusYears` tạo bản sao bất biến; thư viện xử lý đúng việc chuyển từ tháng 12 sang tháng 1 và trường hợp năm âm/năm 0 theo lịch ISO. Tránh tự tăng `monthNumber++` rồi viết logic chuyển năm thủ công khi có sẵn `YearMonth`.
+`plusMonths`, `minusMonths`, and `plusYears` return immutable copies; the library correctly handles rolling from month 12 to month 1 as well as negative years and year 0 in the ISO calendar. Avoid incrementing `monthNumber++` and writing manual year-rollover logic when `YearMonth` already exists.
 
-### 3.5. Khoảng cách giữa hai kỳ tháng
+### 3.5. Distance Between Two Monthly Periods
 
-`YearMonth` hỗ trợ phép tính số tháng qua `until` với `ChronoUnit.MONTHS`:
+`YearMonth` supports counting months via `until` with `ChronoUnit.MONTHS`:
 
 ```java
 YearMonth first = YearMonth.of(2024, 2);
@@ -192,9 +192,9 @@ long months = first.until(later, ChronoUnit.MONTHS);
 // 15
 ```
 
-Đây là số **tháng lịch** giữa hai mốc năm-tháng, không phải số ngày chia cho 30. Với khoảng kỳ bao gồm cả tháng đầu và cuối theo nghiệp vụ, số kỳ có thể là `months + 1` — chỉ khi điều kiện bao gồm cả hai đầu thực sự được quy định như vậy. Nên nói rõ khoảng thời gian nửa mở hay đóng để tránh lỗi lệch một tháng.
+This is the number of **calendar months** between two year-months, not days divided by 30. For a business range that includes both the first and last month, the period count may be `months + 1` — only when inclusive endpoints are actually specified. State clearly whether ranges are half-open or closed to prevent off-by-one-month bugs.
 
-### 3.6. Bài toán chọn kỳ báo cáo
+### 3.6. Selecting a Reporting Period
 
 ```java
 YearMonth candidate = YearMonth.of(2025, 2);
@@ -206,11 +206,11 @@ boolean withinInclusive =
 // true
 ```
 
-Nếu hệ thống biểu diễn các kỳ theo `YearMonth`, code không phải tự ghép chuỗi `"2025-02"` rồi so sánh từ điển. Khi lưu dữ liệu, thống nhất chuẩn năm-tháng ISO (`yyyy-MM` trong cách hiển thị thông dụng, dùng mẫu `uuuu-MM` khi xây formatter) để giảm rủi ro nhập thiếu số 0 phía trước.
+If a system models periods as `YearMonth`, the code avoids concatenating strings like `"2025-02"` and comparing them lexicographically. When persisting data, standardize on ISO year-month format (`yyyy-MM` in common notation; use pattern `uuuu-MM` when building formatters) to avoid missing leading zeros.
 
-## 4. `MonthDay`: ngày lặp lại hằng năm, không có năm
+## 4. `MonthDay`: Annual Recurring Dates Without a Year
 
-### 4.1. Tạo và đọc tháng-ngày
+### 4.1. Creating and Reading Month-Day
 
 ```java
 MonthDay birthday = MonthDay.of(12, 3);
@@ -224,17 +224,17 @@ int monthValue = birthday.getMonthValue(); // 12
 int dayValue = birthday.getDayOfMonth(); // 3
 ```
 
-`MonthDay` sử dụng định dạng ISO mặc định `--MM-dd`, với **hai dấu gạch ngang đầu tiên** vì không có năm. Đây là cách biểu diễn tháng-ngày, không phải lỗi nhập liệu.
+`MonthDay` uses the default ISO format `--MM-dd`, with **two leading hyphens** because there is no year. That is the standard month-day representation, not an input error.
 
-Đặc điểm thú vị: `MonthDay.of(2,29)` **hợp lệ** dù không biết năm, vì tồn tại những năm nhuận có ngày đó. Trong khi đó `MonthDay.of(2,30)` hoặc `MonthDay.of(4,31)` **không hợp lệ với bất kỳ năm nào**, nên ném `DateTimeException`.
+An interesting detail: `MonthDay.of(2,29)` is **valid** even without knowing the year, because leap years contain that date. In contrast, `MonthDay.of(2,30)` or `MonthDay.of(4,31)` is **invalid in every year**, so they throw `DateTimeException`.
 
-### 4.2. `MonthDay` không hỗ trợ cộng ngày/tháng như `LocalDate`
+### 4.2. `MonthDay` Does Not Support Adding Days/Months Like `LocalDate`
 
-`MonthDay` triển khai `TemporalAccessor` và `TemporalAdjuster`, **không** triển khai `Temporal`. Lý do: thiếu năm, nên phép cộng ngày đi qua 29/2 có thể mơ hồ về mặt lịch. Vì vậy không có phương thức `plusDays` hoặc `plusMonths` trực tiếp trên `MonthDay`.
+`MonthDay` implements `TemporalAccessor` and `TemporalAdjuster`, **not** `Temporal`. Reason: without a year, adding days across Feb 29 would be ambiguous on the calendar. Hence there are no `plusDays` or `plusMonths` methods directly on `MonthDay`.
 
-Nếu cần “30 ngày sau ngày kỷ niệm”, phải xác định một năm cụ thể và chính sách ngày nhuận, chuyển thành `LocalDate` rồi dùng `plusDays(30)`. Đó là quyết định nghiệp vụ, không phải việc `MonthDay` tự suy ra.
+If you need "30 days after an anniversary", you must choose a specific year and a leap-day policy, convert to `LocalDate`, and then call `plusDays(30)`. That is a business decision, not something `MonthDay` infers on its own.
 
-### 4.3. Kiểm tra 29/2 có xuất hiện trong năm được chọn không
+### 4.3. Checking Whether Feb 29 Appears in a Chosen Year
 
 ```java
 MonthDay leapBirthday = MonthDay.of(2, 29);
@@ -246,9 +246,9 @@ boolean yearCheck =
     Year.of(2025).isValidMonthDay(leapBirthday); // false
 ```
 
-`isValidYear(int)` đặc biệt hữu ích cho sinh nhật 29/2: “Ngày kỷ niệm có tồn tại đúng ngày-tháng trong năm cụ thể này không?”.
+`isValidYear(int)` is especially useful for Feb 29 birthdays: "Does this anniversary occur on that exact month-day in this specific year?".
 
-### 4.4. Bẫy lớn: `MonthDay.atYear(2025)` trả 28/2, không ném lỗi
+### 4.4. Big Pitfall: `MonthDay.atYear(2025)` Returns Feb 28 Instead of Throwing
 
 ```java
 MonthDay leapBirthday = MonthDay.of(2, 29);
@@ -257,24 +257,24 @@ LocalDate onLeapYear = leapBirthday.atYear(2024);
 // 2024-02-29
 
 LocalDate onNormalYear = leapBirthday.atYear(2025);
-// 2025-02-28 (điều chỉnh có chủ đích)
+// 2025-02-28 (intentional adjustment)
 ```
 
-`atYear` có quy tắc **clamp** 29/2 về 28/2 khi năm không nhuận. Tương tự, `Year.of(2025).atMonthDay(leapBirthday)` trả `2025-02-28`.
+`atYear` has a rule that **clamps** Feb 29 to Feb 28 in non-leap years. Likewise, `Year.of(2025).atMonthDay(leapBirthday)` returns `2025-02-28`.
 
-Điều này **không đồng nghĩa** mọi hệ thống sinh nhật nên dùng 28/2 trong năm thường. Có ít nhất ba chính sách có thể chấp nhận tùy quy định:
+This **does not mean** every birthday system should use Feb 28 in common years. There are at least three acceptable policies depending on requirements:
 
-1. **28/2**: ngày kỷ niệm được quy về cuối tháng 2 trong năm không nhuận.
-2. **01/3**: ngày kỷ niệm được tính vào đầu tháng 3 trong năm không nhuận.
-3. **Chỉ ngày 29/2**: sự kiện chỉ xảy ra vào những năm nhuận.
+1. **Feb 28**: the anniversary falls at the end of February in non-leap years.
+2. **Mar 01**: the anniversary is observed at the start of March in non-leap years.
+3. **Feb 29 only**: the event occurs only in leap years.
 
-`MonthDay.atYear` mặc định hỗ trợ chính sách **28/2**. Nếu nghiệp vụ cần **01/3** hoặc **chỉ năm nhuận**, phải kiểm tra `isValidYear` và xử lý rõ ràng, không mặc định hóa trong code mà thiếu đặc tả.
+`MonthDay.atYear` supports the **Feb 28** policy by default. If business rules require **Mar 01** or **leap years only**, check `isValidYear` and handle it explicitly rather than hard-coding an unstated default in code.
 
-### 4.5. So sánh `MonthDay`
+### 4.5. Comparing `MonthDay`
 
-`MonthDay` có `compareTo`, `isBefore`, `isAfter`; thứ tự theo **tháng trước, ngày sau**. Ví dụ `--03-01` đứng sau `--02-29`.
+`MonthDay` supports `compareTo`, `isBefore`, and `isAfter`, ordered by **month first, day second**. For example, `--03-01` comes after `--02-29`.
 
-Nhưng khi lọc ngày lặp theo năm, phải cẩn thận chuyện **vòng qua năm mới**. Khoảng “20/12 đến 10/01” không thể kiểm tra đơn giản bằng điều kiện `from <= x <= to` theo `MonthDay`, vì đó là một khoảng vòng qua cuối năm. Có thể dùng điều kiện:
+However, when filtering annual recurring dates, watch out for **wrapping around the new year**. A range like "Dec 20 to Jan 10" cannot be checked simply with `from <= x <= to` on `MonthDay`, because it wraps across year-end. You can write:
 
 ```java
 MonthDay from = MonthDay.of(12, 20);
@@ -288,11 +288,11 @@ boolean inside = wrapsYear
 // true
 ```
 
-Đây là snippet cần `MonthDay` được import. Trong biểu thức trên, `&&` có độ ưu tiên cao hơn `||`; đặt ngoặc rõ hơn nếu quy tắc nghiệp vụ phức tạp. Không dùng so sánh `String` định dạng tùy ý thay cho kiểu lịch.
+This snippet requires importing `MonthDay`. In the expression above, `&&` has higher precedence than `||`; use explicit parentheses if business rules become complex. Do not use arbitrary formatted `String` comparisons instead of calendar types.
 
-## 5. Chuyển đổi giữa `Year`, `YearMonth`, `MonthDay` và `LocalDate`
+## 5. Converting Between `Year`, `YearMonth`, `MonthDay`, and `LocalDate`
 
-### 5.1. Lấy từng phần từ `LocalDate`
+### 5.1. Extracting Parts from `LocalDate`
 
 ```java
 LocalDate fullDate = LocalDate.of(2024, 12, 3);
@@ -302,15 +302,15 @@ YearMonth period = YearMonth.from(fullDate); // 2024-12
 MonthDay anniversary = MonthDay.from(fullDate); // --12-03
 ```
 
-Đây là thao tác **rút bớt mức độ chính xác**. `Year.from` lấy năm; `YearMonth.from` lấy năm và tháng; `MonthDay.from` lấy tháng và ngày. Không phải mọi `TemporalAccessor` đều chứa các trường cần thiết:
+This operation **drops precision**. `Year.from` extracts the year; `YearMonth.from` extracts year and month; `MonthDay.from` extracts month and day. Not every `TemporalAccessor` contains all required fields:
 
-- `YearMonth.from(Year.of(2024))` không thể suy ra tháng.
-- `MonthDay.from(YearMonth.of(2024,2))` không thể suy ra ngày.
-- `Year.from(MonthDay.of(2,29))` không thể suy ra năm.
+- `YearMonth.from(Year.of(2024))` cannot infer the month.
+- `MonthDay.from(YearMonth.of(2024,2))` cannot infer the day.
+- `Year.from(MonthDay.of(2,29))` cannot infer the year.
 
-Khi thiếu trường bắt buộc, hàm `from` có thể ném `DateTimeException`. Đừng tự gán tháng/ngày mặc định rồi nói rằng giá trị suy ra từ dữ liệu gốc.
+When a required field is missing, `from` can throw `DateTimeException`. Never invent a default month/day and claim the value was derived from the source data.
 
-### 5.2. Ghép từng phần thành ngày đủ
+### 5.2. Combining Parts into a Full Date
 
 ```java
 Year year = Year.of(2024);
@@ -321,11 +321,11 @@ MonthDay monthDay = MonthDay.of(12, 3);
 LocalDate eventDate = monthDay.atYear(2024); // 2024-12-03
 ```
 
-Chỉ sau khi ghép đủ năm-tháng-ngày và xác định chính sách ngày nhuận mới có một `LocalDate` cụ thể. Với định dạng lưu lâu dài, tránh trộn `YearMonth` vào cột có nghĩa “ngày hết hạn thực tế” nếu hệ thống cần tính chính xác thời điểm kết thúc.
+Only after assembling year, month, and day and choosing a leap-day policy do you have a specific `LocalDate`. For long-term storage, avoid mixing `YearMonth` into a column meaning "actual expiration date" if the system needs an exact ending instant.
 
-### 5.3. Tháng hết hạn khác ngày hết hạn
+### 5.3. Expiration Month vs. Expiration Date
 
-Một thẻ chỉ in `09/2027` thường mang ý nghĩa **tháng hết hạn**, không nhất thiết có ngày trên giấy. `YearMonth.of(2027,9)` lưu đúng điều đó. Nếu quy tắc của tổ chức là “hết hạn cuối ngày cuối tháng”, có thể tính:
+A card printed with `09/2027` typically means an **expiration month**, without a specific day on the card. `YearMonth.of(2027,9)` stores that faithfully. If the organization's rule is "expires at the end of the last day of the month", you can compute:
 
 ```java
 YearMonth expiryMonth = YearMonth.of(2027, 9);
@@ -333,13 +333,13 @@ LocalDate lastValidDate = expiryMonth.atEndOfMonth();
 // 2027-09-30
 ```
 
-Tuy nhiên, **không** tự biến `lastValidDate` thành thời điểm cuối ngày UTC. Muốn so timestamp hoặc tính hết hạn theo múi giờ, phải bổ sung `ZoneId`, ranh giới thời gian và quy định inclusive/exclusive thích hợp.
+However, **do not** automatically turn `lastValidDate` into UTC end-of-day. To compare timestamps or evaluate expiration in a time zone, add a `ZoneId`, a time boundary, and an appropriate inclusive/exclusive rule.
 
-## 6. Parse, format và kiểm soát dữ liệu đầu vào
+## 6. Parsing, Formatting, and Input Validation
 
-### 6.1. Dạng ISO mặc định
+### 6.1. Default ISO Forms
 
-Các phép parse thông dụng:
+Common parses:
 
 ```java
 Year y = Year.parse("2024");
@@ -351,7 +351,7 @@ System.out.println(ym); // 2024-02
 System.out.println(md); // --02-29
 ```
 
-Các snippet này cần import `java.time.Year`, `YearMonth`, `MonthDay`. Dạng mặc định `YearMonth.parse` thường mong đợi tháng hai chữ số như `02`; `MonthDay.parse` mong đợi hai dấu `--` đầu. Không coi `"2024/2"` hoặc `"02-29"` là định dạng ISO mặc định.
+These snippets require importing `java.time.Year`, `YearMonth`, and `MonthDay`. Default `YearMonth.parse` expects a two-digit month like `02`; `MonthDay.parse` expects the two leading `--` hyphens. Do not treat `"2024/2"` or `"02-29"` as default ISO formats.
 
 ### 6.2. Custom `DateTimeFormatter`
 
@@ -373,40 +373,40 @@ String formattedBirthday =
 // 02/29
 ```
 
-Chú ý `u` và `y` trong pattern có ý nghĩa khác nhau: `u` là **proleptic year**, còn `y` là **year-of-era**. Với quy tắc ISO và mã cần hỗ trợ cả năm 0/âm, `uuuu` thường biểu diễn đúng mục tiêu hơn. Đừng dùng ký tự `mm` để biểu diễn **tháng**: trong `DateTimeFormatter`, `M` đại diện tháng, còn `m` đại diện **phút**.
+Note that `u` and `y` have different meanings in patterns: `u` is **proleptic year**, whereas `y` is **year-of-era**. For ISO rules and code that must handle year 0 or negative years, `uuuu` usually expresses the intent better. Do not use `mm` to represent **month**: in `DateTimeFormatter`, `M` is month while `m` is **minute**.
 
-Đối với ứng dụng nhiều vùng/ngôn ngữ, có thể chọn `Locale` và formatter tương ứng, nhưng việc nhập liệu cho hệ thống thường nên quy định một chuẩn máy đọc rõ ràng thay vì phụ thuộc locale mặc định.
+For multi-region/multi-language applications, you can choose a `Locale` and matching formatter, though machine-readable system inputs should define a clear standard format rather than relying on the default locale.
 
-### 6.3. Đừng tách chuỗi thủ công để kiểm tra lịch
+### 6.3. Do Not Manually Split Strings to Check Calendar Validity
 
-Lỗi dễ gặp là nhận `"2025-02"` rồi tự quy định “tháng 2 luôn 28 ngày” hoặc so ký tự `'2'` theo cách không có padding. `YearMonth.parse` + `isValidDay` đã cung cấp hợp đồng lịch đáng tin cậy.
+A common mistake is receiving `"2025-02"` and hard-coding "February always has 28 days" or comparing `'2'` without zero-padding. `YearMonth.parse` + `isValidDay` already provide a reliable calendar contract.
 
-Khi parse lỗi, `DateTimeParseException` (một dạng `DateTimeException`) cung cấp thông tin để tầng giao diện báo nhập liệu không hợp lệ. Đừng silently đổi dữ liệu lỗi thành tháng hiện tại nếu nghiệp vụ không cho phép.
+When parsing fails, `DateTimeParseException` (a subtype of `DateTimeException`) lets the UI layer report invalid input. Do not silently replace malformed input with the current month unless business rules permit it.
 
-## 7. Bất biến, value-based và tính an toàn luồng
+## 7. Immutability, Value-Based Semantics, and Thread Safety
 
-`Year`, `YearMonth` và `MonthDay` đều **immutable**, **thread-safe** và thuộc nhóm **value-based classes**:
+`Year`, `YearMonth`, and `MonthDay` are all **immutable**, **thread-safe**, and **value-based classes**:
 
-- Mọi thao tác `plus...`, `minus...`, `with...` phù hợp trả về một **đối tượng có giá trị mới**, không sửa giá trị gốc.
-- Hai giá trị bằng nhau nên so sánh bằng `equals()`, không dùng toán tử tham chiếu `==` làm tiêu chí nghiệp vụ.
-- Không dùng chúng làm **monitor** cho `synchronized(...)`, không dựa vào `System.identityHashCode` hoặc việc một JDK có tái sử dụng instance.
-- Có thể sử dụng chúng làm thành phần của object bất biến, key cho `Map`/`Set` theo hợp đồng `equals` và `hashCode`.
+- All supported `plus...`, `minus...`, and `with...` operations return an **object with a new value**, without mutating the original value.
+- Equal values should be compared with `equals()`, not the reference operator `==` as a business criterion.
+- Do not use them as **monitors** for `synchronized(...)`, and do not rely on `System.identityHashCode` or whether a JDK reuses instances.
+- They can be used as fields in immutable objects or keys in `Map`/`Set` under their `equals` and `hashCode` contracts.
 
 ```java
 YearMonth a = YearMonth.of(2024, 2);
 YearMonth b = YearMonth.parse("2024-02");
 
 boolean sameValue = a.equals(b); // true
-// Không dùng a == b để kết luận giá trị bằng nhau.
+// Do not use a == b to conclude values are equal.
 ```
 
-Nếu cần so thứ tự, `Year`/`YearMonth`/`MonthDay` triển khai `Comparable` hoặc có các helper như `isBefore`/`isAfter` khi được hỗ trợ. Không áp dụng `YearMonth.isBefore` cho việc so ngày cụ thể trong tháng, vì chính đối tượng đó **không có ngày**.
+For ordering, `Year`/`YearMonth`/`MonthDay` implement `Comparable` or provide helpers like `isBefore`/`isAfter` where supported. Do not use `YearMonth.isBefore` to compare specific days within a month, because the object itself **has no day**.
 
-## 8. So sánh và sắp xếp các mốc thời gian
+## 8. Comparing and Sorting Temporal Values
 
-### 8.1. `Year` và `YearMonth` so thứ tự tự nhiên
+### 8.1. `Year` and `YearMonth` Have Natural Order
 
-`Year.compareTo` so năm số; `YearMonth.compareTo` so **năm trước rồi đến tháng**. Vì vậy:
+`Year.compareTo` compares numeric years; `YearMonth.compareTo` compares **year first, then month**. Therefore:
 
 ```java
 boolean ordered =
@@ -414,19 +414,19 @@ boolean ordered =
 // true
 ```
 
-Với `List<YearMonth>`, có thể gọi `Collections.sort(list)` hoặc `list.sort(Comparator.naturalOrder())`, vì `YearMonth` implements `Comparable<YearMonth>`. Nếu muốn giảm dần, dùng `Comparator.reverseOrder()`. Đó là thứ tự theo kỳ tháng, không phải theo một ngày bên trong kỳ.
+For `List<YearMonth>`, you can call `Collections.sort(list)` or `list.sort(Comparator.naturalOrder())`, because `YearMonth` implements `Comparable<YearMonth>`. For descending order, use `Comparator.reverseOrder()`. That orders by monthly period, not by a day within the period.
 
-### 8.2. `MonthDay` không thể xác định năm sự kiện
+### 8.2. `MonthDay` Cannot Determine an Event's Year
 
-`MonthDay.of(12,31)` đứng sau `MonthDay.of(1,1)` theo thứ tự năm lịch. Nhưng nếu “sự kiện tiếp theo kể từ ngày hôm nay” ở tháng 12, `01/01` có thể gần hơn `31/12` của năm tiếp theo hoặc ngược lại. Muốn tính ngày gần nhất, phải kết hợp với **một năm cụ thể**, xét ranh giới năm và chính sách ngày 29/2.
+`MonthDay.of(12,31)` comes after `MonthDay.of(1,1)` within a calendar year. Yet if "the next occurrence from today" is evaluated in December, `01/01` might be closer than next year's `31/12` or vice versa. To compute the nearest date, you must pair it with **a specific year**, account for year boundaries, and apply a Feb 29 policy.
 
-Đừng dùng `monthDayA.compareTo(monthDayB)` để suy ra **số ngày** giữa hai sự kiện, vì nó chỉ trả một số so sánh thứ tự, không phải khoảng cách ngày.
+Do not use `monthDayA.compareTo(monthDayB)` to compute the **number of days** between two events; it returns an ordering sign/value, not a day count.
 
-## 9. Sinh nhật 29/2: thiết kế chính sách thay vì dựa vào mặc định
+## 9. Feb 29 Birthdays: Designing Policy Instead of Relying on Defaults
 
-### 9.1. Chính sách 28/2
+### 9.1. Feb 28 Policy
 
-Nếu ứng dụng quyết định lấy **28/2 trong năm không nhuận**, có thể dùng:
+If the application chooses **Feb 28 in non-leap years**, you can use:
 
 ```java
 MonthDay birthday = MonthDay.of(2, 29);
@@ -434,11 +434,11 @@ LocalDate event2025 = birthday.atYear(2025);
 // 2025-02-28
 ```
 
-Hành vi này có sẵn trong `MonthDay.atYear`. Chỉ dùng khi quy định nghiệp vụ đúng là **28/2**, không coi đó là chân lý pháp lý của mọi địa phương.
+This behavior is built into `MonthDay.atYear`. Use it only when business rules actually specify **Feb 28**, rather than treating it as a universal legal rule across all jurisdictions.
 
-### 9.2. Chính sách 01/3
+### 9.2. Mar 01 Policy
 
-Nếu chọn **01/3 trong năm thường**, kiểm tra:
+If you choose **Mar 01 in common years**, check:
 
 ```java
 MonthDay birthday = MonthDay.of(2, 29);
@@ -450,11 +450,11 @@ LocalDate event = birthday.isValidYear(targetYear)
 // 2025-03-01
 ```
 
-Với birthday khác 29/2, `isValidYear` thông thường là `true` vì `MonthDay.of` đã bảo đảm ngày tháng hợp lệ ở ít nhất một năm.
+For any birthday other than Feb 29, `isValidYear` is always `true` because `MonthDay.of` guarantees the month and day are valid in at least one year.
 
-### 9.3. Chính sách chỉ tổ chức vào năm nhuận
+### 9.3. Leap-Years-Only Policy
 
-Nếu chỉ tổ chức vào ngày **29/2 thực sự tồn tại**, bỏ qua những năm thường:
+If the event is held **only when Feb 29 actually exists**, skipping common years:
 
 ```java
 MonthDay leapBirthday = MonthDay.of(2, 29);
@@ -469,15 +469,15 @@ LocalDate nextRealLeapDay = leapBirthday.atYear(y);
 // 2028-02-29
 ```
 
-Đây là snippet trong method (import `MonthDay`, `LocalDate`). Trong hệ thống dài hạn cần xử lý giới hạn năm tối đa và quy định khi không tìm được sự kiện trong miền cho phép, không để vòng lặp tràn qua `Year.MAX_VALUE`. Ví dụ chạy đầy đủ ở mục 11 có helper cho chính sách này.
+This is a snippet inside a method (import `MonthDay`, `LocalDate`). In long-running systems, handle the maximum year bound and specify what happens if no occurrence exists within the allowed range so the loop cannot overflow past `Year.MAX_VALUE`. The complete runnable example in Section 11 includes a helper for this policy.
 
-### 9.4. Bản thân ngày sinh có thể cần lưu **cả năm**
+### 9.4. A Birth Date Itself Often Needs **the Year** Stored
 
-`MonthDay` phù hợp khi chỉ cần **ngày kỷ niệm lặp lại**. Hồ sơ cá nhân, điều kiện tuổi hợp pháp, thời điểm sinh thực tế hoặc báo cáo chính xác thường cần **`LocalDate` đầy đủ**, không thể thay bằng `MonthDay` nếu làm mất năm sinh. Có thể lấy `MonthDay.from(dateOfBirth)` khi chỉ cần hiển thị sinh nhật hằng năm, còn nguồn dữ liệu chính vẫn là `LocalDate`.
+`MonthDay` fits when you only need a **recurring anniversary date**. Personal profiles, legal age checks, actual birth dates, or exact reporting normally require a full **`LocalDate`**, and cannot be replaced by `MonthDay` if losing the birth year is unacceptable. You can derive `MonthDay.from(dateOfBirth)` when displaying annual birthdays while keeping `LocalDate` as the source of truth.
 
-## 10. `now()`, `ZoneId` và `Clock`: local không có nghĩa bỏ qua múi giờ khi lấy thời điểm hiện tại
+## 10. `now()`, `ZoneId`, and `Clock`: Local Does Not Mean Ignoring Time Zones When Reading "Now"
 
-Các giá trị `Year`, `YearMonth` và `MonthDay` không lưu `ZoneId`, nhưng lời gọi `now()` phải xác định **ngày hiện tại theo vùng nào**. Một `Instant` có thể là ngày 28/2 ở UTC nhưng đã sang 29/2 ở châu Á.
+`Year`, `YearMonth`, and `MonthDay` do not store a `ZoneId`, yet calling `now()` must determine **which region's current date** is being read. One `Instant` can still be Feb 28 in UTC while already Feb 29 in Asia.
 
 ```java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -487,9 +487,9 @@ YearMonth currentPeriod = YearMonth.now(zone);
 MonthDay todayMonthDay = MonthDay.now(zone);
 ```
 
-Đây là code hợp lệ trong method với import các lớp `java.time`. Giá trị phụ thuộc giờ thực tế khi chạy, nên **không có stdout cố định**.
+This is valid code inside a method importing the `java.time` classes. Its values depend on the actual runtime clock, so there is **no fixed stdout**.
 
-### 10.1. Đặt Clock cố định cho unit test
+### 10.1. Setting a Fixed Clock for Unit Tests
 
 ```java
 Clock fixed = Clock.fixed(
@@ -503,11 +503,11 @@ YearMonth ym = YearMonth.now(fixed);    // 2024-02
 MonthDay md = MonthDay.now(fixed);      // --02-29
 ```
 
-`18:00 UTC` cộng `07:00` tại `Asia/Ho_Chi_Minh` là `01:00` ngày `29/2/2024`. Đây là lý do không nên viết unit test kiểu `assertEquals(Year.of(2024), Year.now())`: nó chỉ đúng khi thực sự chạy trong năm 2024. Truyền `Clock` vào code có phụ thuộc “hiện tại” giúp test tái lập chính xác.
+`18:00 UTC` plus `07:00` in `Asia/Ho_Chi_Minh` is `01:00` on `2024-02-29`. This is why you should not write unit tests like `assertEquals(Year.of(2024), Year.now())`: it only passes when actually run in 2024. Injecting `Clock` into code that depends on "now" makes tests cleanly reproducible.
 
-### 10.2. Chuyển sang thời điểm thực sự chỉ khi có đủ thông tin
+### 10.2. Convert to a Real Instant Only When You Have Enough Information
 
-Ví dụ `YearMonth.of(2027,9)` không xác định ngày, giờ và múi giờ để trở thành `Instant`. Nếu nghiệp vụ nói “hết hạn khi bắt đầu tháng sau ở múi giờ cụ thể”, mới có thể diễn đạt bằng một ranh giới nửa mở:
+For example, `YearMonth.of(2027,9)` specifies neither day, time, nor time zone to become an `Instant`. Only when business rules state "expires at the start of the next month in a specific time zone" can you express it as a half-open boundary:
 
 ```java
 YearMonth expiry = YearMonth.of(2027, 9);
@@ -519,13 +519,13 @@ Instant expiresAtExclusive = expiry.plusMonths(1)
     .toInstant();
 ```
 
-Ở đây `expiresAtExclusive` là **thời điểm bắt đầu tháng 10/2027** theo vùng đã chọn; sự kiện được coi là hết hạn khi `nowInstant >= expiresAtExclusive`. Không dùng `atTime(23,59,59,999...)` để giả định “cuối ngày” nếu quy định khoảng nửa mở diễn đạt rõ và an toàn hơn, đặc biệt trong môi trường có quy tắc đổi giờ ở các múi giờ khác.
+Here `expiresAtExclusive` is the **start of October 2027** in the selected region; the item is expired when `nowInstant >= expiresAtExclusive`. Avoid using `atTime(23,59,59,999...)` to approximate "end of day" when half-open interval semantics are clearer and safer, especially across time zones with clock-change rules.
 
-## 11. Chương trình Java hoàn chỉnh (Java 8-compatible)
+## 11. Complete Java Program (Java 8-Compatible)
 
-Ví dụ dưới đây minh họa **cả ba kiểu**, tính năm nhuận, kiểm tra ngày hợp lệ, sự khác nhau giữa `atDay` và `atYear`, parse/format, khoảng cách tháng, chính sách sinh nhật và `Clock` cố định. Mã không phụ thuộc vào ngày chạy thực tế.
+The example below demonstrates **all three types**, leap-year checks, valid-day checks, the difference between `atDay` and `atYear`, parsing/formatting, month distance, anniversary policies, and a fixed `Clock`. The code does not depend on the actual date of execution.
 
-Lưu vào file **YearYearMonthMonthDayDemo.java**:
+Save to **YearYearMonthMonthDayDemo.java**:
 
 ```java
 import java.time.Clock;
@@ -642,14 +642,14 @@ public class YearYearMonthMonthDayDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa file:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 YearYearMonthMonthDayDemo.java
 java YearYearMonthMonthDayDemo
 ```
 
-**Stdout chính xác:**
+**Exact Stdout:**
 
 ```text
 Year: 2024, leap=true, days=366
@@ -680,102 +680,102 @@ Fixed Year/YearMonth/MonthDay: 2024 / 2024-02 / --02-29
 YearMonth value equality: true
 ```
 
-### 11.1. Vì sao những kết quả này đáng tin?
+### 11.1. Why Are These Results Reliable?
 
-1. `2024` chia hết cho 4 nhưng không chia hết cho 100 nên nhuận; `1900` chia hết cho 100 mà không cho 400 nên không nhuận; `2000` chia hết cho 400 nên nhuận.
-2. Năm nhuận có ngày thứ `60` là `29/2`; tháng 2/2024 có 29 ngày trong khi tháng 2/2025 chỉ có 28.
-3. `2024-02` cộng 13 tháng thành `2025-03`; tính tới `2025-05` là 15 tháng lịch.
-4. `MonthDay.of(2,29)` tồn tại hợp lệ **không cần năm**; `isValidYear(2025)` trả `false`.
-5. `MonthDay.atYear(2025)` **điều chỉnh** thành `2025-02-28`, còn `YearMonth.of(2025,2).atDay(29)` ném `DateTimeException`. Chương trình chỉ in một `boolean` cho kiểm tra exception, không phụ thuộc nội dung thông báo của JDK.
-6. Parser ISO sử dụng chuỗi có độ dài và dấu phân cách đúng chuẩn; formatter tùy biến xử lý rõ tháng và proleptic year.
-7. Hàm `nextExistingAnniversary` chỉ xét năm mà `MonthDay` hợp lệ; với ngày 29/2 kể từ `2025-03-01`, mốc thực tiếp theo là `2028-02-29`. Code minh họa xử lý giới hạn tối đa của `Year` trước khi tăng năm.
-8. `Clock.fixed` tạo thời điểm tái lập: UTC `2024-02-28T18:00:00Z` tương ứng `2024-02-29` tại vùng `Asia/Ho_Chi_Minh`; giá trị `Year`, `YearMonth`, `MonthDay` đồng bộ theo cùng Clock.
-9. Hai đối tượng `YearMonth` biểu diễn cùng năm-tháng bằng nhau theo `equals`, không cần `==`.
+1. `2024` is divisible by 4 and not by 100 so it is a leap year; `1900` is divisible by 100 and not by 400 so it is not; `2000` is divisible by 400 so it is a leap year.
+2. A leap year has day `60` as `Feb 29`; February 2024 has 29 days whereas February 2025 has only 28.
+3. `2024-02` plus 13 months becomes `2025-03`; up to `2025-05` is 15 calendar months.
+4. `MonthDay.of(2,29)` is valid **without a year**; `isValidYear(2025)` returns `false`.
+5. `MonthDay.atYear(2025)` **adjusts** to `2025-02-28`, whereas `YearMonth.of(2025,2).atDay(29)` throws `DateTimeException`. The program prints only a `boolean` for the exception check, without depending on the JDK's exception message text.
+6. The ISO parsers accept strings with standard length and separators; custom formatters handle months and proleptic years cleanly.
+7. `nextExistingAnniversary` only considers years where `MonthDay` is valid; for Feb 29 starting from `2025-03-01`, the next actual date is `2028-02-29`. The code demonstrates checking `Year`'s maximum bound before incrementing the year.
+8. `Clock.fixed` creates a reproducible point in time: `2024-02-28T18:00:00Z` corresponds to `2024-02-29` in `Asia/Ho_Chi_Minh`; `Year`, `YearMonth`, and `MonthDay` stay consistent under the same Clock.
+9. Two `YearMonth` objects representing the same year-month are equal via `equals`, without needing `==`.
 
-## 12. Các lỗi dễ gặp và cách phòng tránh
+## 12. Common Mistakes and How to Avoid Them
 
-### 12.1. Dùng `LocalDate` khi dữ liệu không có ngày
+### 12.1. Using `LocalDate` When Data Has No Day
 
-`LocalDate.of(2024,2,1)` lưu **ngày 01/02**, không phải khái niệm “toàn bộ tháng 2/2024”. Nếu API lưu “kỳ tháng”, dùng `YearMonth` để tránh khiến người khác tưởng ngày `1` là dữ liệu có thật.
+`LocalDate.of(2024,2,1)` stores **February 01**, not the concept "the whole month of February 2024". If an API stores a "monthly period", use `YearMonth` to avoid misleading consumers into thinking day `1` is real data.
 
-### 12.2. Không xử lý ngày 29/2 trong năm thường
+### 12.2. Failing to Handle Feb 29 in Common Years
 
-`MonthDay.atYear` âm thầm điều chỉnh sang 28/2 **theo hợp đồng API**, nên kết quả có thể không đúng chính sách sinh nhật/kỷ niệm của ứng dụng. Phải dùng `isValidYear` để phân biệt chính sách 28/2, 01/3 và “chỉ năm nhuận”.
+`MonthDay.atYear` silently adjusts to Feb 28 **by API contract**, so the result might violate your application's birthday/anniversary policy. Use `isValidYear` to distinguish among Feb 28, Mar 01, and "leap years only" policies.
 
-### 12.3. Đánh đồng `atYear` với `atDay`
+### 12.3. Equating `atYear` with `atDay`
 
-`YearMonth.of(2025,2).atDay(29)` ném exception vì yêu cầu ngày không hợp lệ; `MonthDay.of(2,29).atYear(2025)` trả 28/2. Hai API có quy tắc khác nhau, không thể thay thế máy móc.
+`YearMonth.of(2025,2).atDay(29)` throws an exception because an invalid day was requested; `MonthDay.of(2,29).atYear(2025)` returns Feb 28. The two APIs follow different rules and are not mechanically interchangeable.
 
-### 12.4. Trộn năm lịch và thời điểm tuyệt đối
+### 12.4. Mixing Calendar Years with Absolute Instants
 
-`YearMonth` là “tháng năm” ở hệ lịch ISO, không phải timestamp. Không so `YearMonth.now()` với `Instant` mà không định nghĩa múi giờ, ngày và điểm cắt kỳ cụ thể.
+`YearMonth` is a "year-month" in the ISO calendar, not a timestamp. Do not compare `YearMonth.now()` with an `Instant` without defining a time zone, day, and specific period cutoff.
 
-### 12.5. Dùng thời gian thực để kiểm thử phép tính ngày
+### 12.5. Using Real Time to Test Date Calculations
 
-`Year.now()` phụ thuộc môi trường. Nếu test muốn kết quả xác định, truyền `Clock.fixed`, tránh phụ thuộc ngày chạy hoặc múi giờ mặc định.
+`Year.now()` depends on the environment. If tests need deterministic results, pass `Clock.fixed` to avoid depending on the execution date or default time zone.
 
-### 12.6. Định dạng bằng pattern sai chữ hoa/thường
+### 12.6. Formatting with Wrong Case in Patterns
 
-`MM` là tháng; `mm` là phút. `uuuu` là proleptic year, `yyyy` là year-of-era; những mẫu này không hoàn toàn tương đương với năm 0 hoặc năm âm. Phải kiểm tra đầu vào/đầu ra rõ ràng.
+`MM` is month; `mm` is minute. `uuuu` is proleptic year and `yyyy` is year-of-era; these patterns are not completely equivalent for year 0 or negative years. Validate inputs and outputs explicitly.
 
-### 12.7. Xử lý khoảng tháng bằng số ngày cố định
+### 12.7. Handling Month Ranges Using a Fixed Day Count
 
-Không lấy số ngày chia cho 30 để suy ra tháng tài chính. `YearMonth.plusMonths` và `YearMonth.until(..., MONTHS)` thể hiện đúng số tháng lịch và xử lý qua ranh giới năm.
+Do not divide days by 30 to infer financial months. `YearMonth.plusMonths` and `YearMonth.until(..., MONTHS)` express calendar months accurately and handle year boundaries.
 
-### 12.8. So sánh value-based bằng `==` hoặc dùng làm lock
+### 12.8. Comparing Value-Based Objects with `==` or Using Them as Locks
 
-`Year`, `YearMonth`, `MonthDay` là value-based. Dùng `equals` cho tính bằng nhau, tránh `synchronized(yearMonth)` và các quyết định dựa vào identity.
+`Year`, `YearMonth`, and `MonthDay` are value-based. Use `equals` for equality, and avoid `synchronized(yearMonth)` or decisions based on identity.
 
-### 12.9. Tưởng `MonthDay` có thể cộng ngày độc lập
+### 12.9. Assuming `MonthDay` Can Add Days Independently
 
-`MonthDay` không biết năm; muốn tính cộng ngày, phải tạo `LocalDate` bằng cách chọn năm phù hợp với quy tắc. Không tạo tiện ích giả định rằng `MonthDay.plusDays` tồn tại.
+`MonthDay` knows no year; to add days, you must produce a `LocalDate` by selecting a year according to your rules. Do not write utilities assuming `MonthDay.plusDays` exists.
 
-### 12.10. Dùng `YearMonth` để biểu diễn ngày sinh thật
+### 12.10. Using `YearMonth` or `MonthDay` to Represent an Actual Birth Date
 
-`YearMonth` bỏ ngày; `MonthDay` bỏ năm. Nếu cần biết tuổi hoặc ngày sinh đầy đủ, phải lưu `LocalDate` và chỉ rút các phần khi phục vụ báo cáo/hiển thị.
+`YearMonth` drops the day; `MonthDay` drops the year. If you need to know someone's age or full birth date, store `LocalDate` and extract parts only for reporting or display.
 
-## 13. Chọn kiểu nào theo bài toán?
+## 13. Which Type to Choose for Your Problem?
 
-| Yêu cầu | Kiểu nên dùng | Lưu ý |
+| Requirement | Recommended type | Notes |
 | --- | --- | --- |
-| Năm sản xuất, năm tuyển sinh | `Year` | Không thêm tháng/ngày giả. |
-| Tháng quyết toán, tháng lương | `YearMonth` | Dùng `plusMonths` khi chuyển kỳ. |
-| Sinh nhật lặp mỗi năm | `MonthDay` | Định nghĩa chính sách ngày 29/2. |
-| Ngày sinh đầy đủ để xác minh tuổi | `LocalDate` | Không làm mất năm/ngày. |
-| Kỳ báo cáo bắt đầu/kết thúc tháng | `YearMonth` cho kỳ, `LocalDate` khi cần ranh giới | `atDay(1)` và `atEndOfMonth()`. |
-| Hết hạn cuối tháng theo vùng thời gian | `YearMonth` + `ZoneId` để tạo ranh giới | Chọn khoảng nửa mở rõ ràng. |
-| Kiểm tra năm nhuận | `Year.isLeap()` / `Year.isLeap(int)` | Không tự viết lại quy tắc nếu không cần. |
-| Lấy ngày thứ N trong năm | `Year.atDay(N)` | `366` chỉ hợp lệ với năm nhuận. |
-| Xem 29/2 có tồn tại năm X không | `MonthDay.isValidYear(X)` | Khác với `atYear` có thể clamp. |
-| So tháng A trước tháng B? | `YearMonth.isBefore/isAfter` | Không có thông tin ngày. |
-| Kiểm tra ngày cụ thể hợp lệ trong tháng | `YearMonth.isValidDay(day)` | `atDay` ném exception khi invalid. |
-| Test có “ngày hôm nay” | `Clock.fixed` với `now(clock)` | Kết quả không phụ thuộc runtime. |
+| Manufacturing year, admission year | `Year` | Do not invent fake month/day. |
+| Settlement month, payroll month | `YearMonth` | Use `plusMonths` when advancing periods. |
+| Annual recurring birthday | `MonthDay` | Define a policy for Feb 29. |
+| Full birth date for age verification | `LocalDate` | Do not lose year or day. |
+| Monthly report start/end dates | `YearMonth` for the period, `LocalDate` when boundaries are needed | `atDay(1)` and `atEndOfMonth()`. |
+| End-of-month expiration in a time zone | `YearMonth` + `ZoneId` to build boundaries | Choose a clear half-open range. |
+| Leap-year check | `Year.isLeap()` / `Year.isLeap(int)` | Avoid rewriting the rule manually if unnecessary. |
+| Getting the Nth day of a year | `Year.atDay(N)` | `366` is valid only in leap years. |
+| Checking if Feb 29 exists in year X | `MonthDay.isValidYear(X)` | Distinct from `atYear`, which may clamp. |
+| Checking whether month A is before month B | `YearMonth.isBefore/isAfter` | Contains no day information. |
+| Checking if a specific day is valid in a month | `YearMonth.isValidDay(day)` | `atDay` throws an exception when invalid. |
+| Tests involving "today" | `Clock.fixed` with `now(clock)` | Result does not depend on runtime. |
 
-## 14. Câu hỏi tự luyện có đáp án
+## 14. Self-Practice Questions with Answers
 
-1. **`Year.of(1900).isLeap()` trả gì?** `false`, vì năm 1900 chia hết cho 100 nhưng không chia hết cho 400.
-2. **`Year.of(2000).isLeap()` trả gì?** `true`, vì 2000 chia hết cho 400.
-3. **`YearMonth.of(2024,2).atEndOfMonth()` cho ngày nào?** `2024-02-29`.
-4. **`YearMonth.of(2025,2).isValidDay(29)` trả gì?** `false`.
-5. **`MonthDay.of(2,29).isValidYear(2025)` trả gì?** `false`.
-6. **`MonthDay.of(2,29).atYear(2025)` trả gì?** `2025-02-28` theo quy tắc điều chỉnh của API.
-7. **`YearMonth.of(2025,2).atDay(29)` trả gì?** Không trả giá trị: ném `DateTimeException`.
-8. **`YearMonth.of(2024,12).plusMonths(2)` trả gì?** `2025-02`.
-9. **`MonthDay.parse("02-29")` có đúng định dạng mặc định không?** Không; dùng `MonthDay.parse("--02-29")`.
-10. **Để lưu một kỳ lương “tháng 06/2026”, nên lưu `LocalDate.of(2026,6,1)` hay `YearMonth.of(2026,6)`?** `YearMonth` nếu dữ liệu không thực sự có ngày 01.
-11. **Sự kiện từ 20/12 đến 10/01 có thể kiểm tra bằng `from <= day <= to` không?** Không, vì khoảng vượt ranh giới năm; cần logic vòng qua năm.
-12. **Vì sao `Clock.fixed` hữu ích?** Nó định nghĩa thời điểm và múi giờ cố định, làm kết quả `now(clock)` có thể kiểm thử tái lập.
-13. **Có thể cộng 30 ngày trực tiếp trên `MonthDay` không?** Không; hãy chọn năm, chính sách ngày nhuận và dùng `LocalDate.plusDays`.
-14. **Năm ISO `0` có hợp lệ với `Year` không?** Có; đây là hệ đánh số proleptic, cần phân biệt với cách biểu diễn năm lịch sử thông dụng.
+1. **What does `Year.of(1900).isLeap()` return?** `false`, because 1900 is divisible by 100 but not by 400.
+2. **What does `Year.of(2000).isLeap()` return?** `true`, because 2000 is divisible by 400.
+3. **What date does `YearMonth.of(2024,2).atEndOfMonth()` return?** `2024-02-29`.
+4. **What does `YearMonth.of(2025,2).isValidDay(29)` return?** `false`.
+5. **What does `MonthDay.of(2,29).isValidYear(2025)` return?** `false`.
+6. **What does `MonthDay.of(2,29).atYear(2025)` return?** `2025-02-28` under the API's adjustment rule.
+7. **What does `YearMonth.of(2025,2).atDay(29)` return?** Nothing: it throws `DateTimeException`.
+8. **What does `YearMonth.of(2024,12).plusMonths(2)` return?** `2025-02`.
+9. **Is `MonthDay.parse("02-29")` in the default format?** No; use `MonthDay.parse("--02-29")`.
+10. **To store a payroll period "June 2026", should you store `LocalDate.of(2026,6,1)` or `YearMonth.of(2026,6)`?** `YearMonth` if the data does not genuinely have a day 01.
+11. **Can an event from Dec 20 to Jan 10 be checked with `from <= day <= to`?** No, because the range crosses the year boundary; year-wrap logic is required.
+12. **Why is `Clock.fixed` useful?** It fixes the instant and time zone, making `now(clock)` results reproducible in tests.
+13. **Can you add 30 days directly to `MonthDay`?** No; choose a year and leap-day policy, then use `LocalDate.plusDays`.
+14. **Is ISO year `0` valid for `Year`?** Yes; it uses the proleptic numbering system and must be distinguished from conventional historical year notation.
 
-## 15. Tài liệu API chính thức (còn áp dụng)
+## 15. Official API Documentation (Still Applicable)
 
-Các class trong bài xuất hiện từ Java 8, bất biến, thread-safe và vẫn được duy trì; tham khảo hợp đồng trên JDK hiện đại:
+The classes in this article have existed since Java 8, are immutable and thread-safe, and remain maintained; refer to their contracts on modern JDKs:
 
 - [`Year` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Year.html): `isLeap`, `length`, `atDay`, `atMonth`, `isValidMonthDay`, `atMonthDay`.
-- [`YearMonth` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html): `lengthOfMonth`, `isValidDay`, `atDay`, `atEndOfMonth`, `plusMonths` và `until`.
-- [`MonthDay` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/MonthDay.html): `isValidYear`, `atYear`, `compareTo` và điều chỉnh 29/2 về 28/2.
-- [`LocalDate` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html): ngày đủ năm-tháng-ngày.
-- [`Clock` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): nguồn giờ có thể điều khiển trong unit test.
-- [`DateTimeFormatter` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): mẫu `uuuu`, `yyyy`, `MM` và parse/format.
-- [`ChronoUnit` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html): `MONTHS` và các đơn vị thời gian.
+- [`YearMonth` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html): `lengthOfMonth`, `isValidDay`, `atDay`, `atEndOfMonth`, `plusMonths`, and `until`.
+- [`MonthDay` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/MonthDay.html): `isValidYear`, `atYear`, `compareTo`, and clamping Feb 29 to Feb 28.
+- [`LocalDate` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html): full year-month-day date.
+- [`Clock` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): controllable time source in unit tests.
+- [`DateTimeFormatter` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): `uuuu`, `yyyy`, `MM` patterns and parsing/formatting.
+- [`ChronoUnit` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html): `MONTHS` and temporal units.

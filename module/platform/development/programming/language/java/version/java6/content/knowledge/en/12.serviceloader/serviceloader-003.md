@@ -1,56 +1,56 @@
-# Đăng ký nhà cung cấp trên classpath bằng META-INF/services (ServiceLoader)
+# Registering Providers on the Classpath with META-INF/services (ServiceLoader)
 
-## 1. Bài toán: cài thêm implementation mà không sửa mã gọi
+## 1. The problem: plugging in implementations without changing caller code
 
-Giả sử ứng dụng định nghĩa một giao diện `Greeter`. Lúc biên dịch ứng dụng, ta muốn mã gọi chỉ biết giao diện này; lúc chạy, các thư viện có thể cung cấp một hay nhiều lớp triển khai. Java có cơ chế Service Provider Interface (SPI) và `java.util.ServiceLoader` để tìm các implementation đáp ứng một service contract.
+Suppose an application defines a `Greeter` interface. When compiling the application, we want the caller code to know only this interface; at runtime, libraries can supply one or more implementation classes. Java provides the Service Provider Interface (SPI) mechanism and `java.util.ServiceLoader` to locate implementations satisfying a service contract.
 
-Khi provider được triển khai trên **classpath**, cách đăng ký chuẩn là đặt một **tệp tài nguyên** đúng tên trong thư mục `META-INF/services/`. Trong tệp, mỗi dòng chỉ định tên đầy đủ của một lớp triển khai. `ServiceLoader` dựa trên resource này để phát hiện provider trong các thư mục hoặc JAR thuộc classpath của class loader liên quan.
+When a provider is deployed on the **classpath**, the standard registration method is placing a properly named **resource file** inside the `META-INF/services/` directory. Inside the file, each line specifies the fully qualified name of an implementation class. `ServiceLoader` relies on this resource to discover providers in directories or JARs on the relevant class loader's classpath.
 
-Đây là cơ chế đã có từ Java 6 nhưng **vẫn là API chuẩn, đang hoạt động trên JDK hiện đại**. Nó đặc biệt hữu ích với plugin, adapter, bộ mã hóa, formatter và nhiều trường hợp cần lắp ghép implementation qua thư viện.
+This mechanism has existed since Java 6, yet it **remains a standard, actively supported API in modern JDKs**. It is especially useful for plugins, adapters, encoders, formatters, and many cases where implementations are assembled via libraries.
 
-**Các vai trò cần phân biệt:**
+**Roles to distinguish:**
 
-| Thành phần | Chịu trách nhiệm |
+| Component | Responsible for |
 | --- | --- |
-| Service type | Interface hoặc abstract class biểu diễn hợp đồng chung, ví dụ `demo.spi.Greeter` |
-| Provider class | Lớp công khai triển khai service, ví dụ `demo.impl.EnglishGreeter` |
-| Provider-configuration file | Resource `META-INF/services/<tên-service>` chứa tên các provider |
-| Consumer | Ứng dụng gọi `ServiceLoader.load(Greeter.class)` rồi dùng các provider qua interface |
-| Runtime classpath/class loader | Quyết định resource và lớp provider nào thực sự có thể được tìm thấy |
+| Service type | Interface or abstract class representing the shared contract, e.g., `demo.spi.Greeter` |
+| Provider class | Public class implementing the service, e.g., `demo.impl.EnglishGreeter` |
+| Provider-configuration file | Resource `META-INF/services/<service-name>` listing provider names |
+| Consumer | Application calling `ServiceLoader.load(Greeter.class)` and using providers via the interface |
+| Runtime classpath/class loader | Determines which resources and provider classes can actually be found |
 
-Việc chỉ tạo lớp `implements Greeter` **chưa tự đăng ký** lớp đó. Tương tự, tạo tệp cấu hình đúng nhưng không đưa tệp ấy vào classpath khi chạy cũng khiến `ServiceLoader` không tìm được provider.
+Simply creating a class that `implements Greeter` **does not automatically register** it. Similarly, creating a valid configuration file without placing it on the runtime classpath prevents `ServiceLoader` from finding the provider.
 
-## 2. Quy tắc chính xác của META-INF/services
+## 2. Exact rules for META-INF/services
 
-Với service type `demo.spi.Greeter`, tên và vị trí resource là:
+For the service type `demo.spi.Greeter`, the resource name and location are:
 
 ~~~text
 META-INF/services/demo.spi.Greeter
 ~~~
 
-File có nội dung ví dụ:
+Example file contents:
 
 ~~~text
-# Mỗi dòng là tên nhị phân đầy đủ của một lớp provider
+# Each line is the fully qualified binary name of a provider class
 demo.impl.EnglishGreeter
 demo.impl.VietnameseGreeter
 ~~~
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-1. **Tên tệp** phải là *fully qualified binary name* của service type, không phải tên lớp triển khai. Với top-level interface thông thường, đó là tên package + tên interface, như `demo.spi.Greeter`. Nếu service type là lớp lồng nhau, binary name dùng ký hiệu `$`.
-2. **Nội dung mỗi dòng** là một *fully qualified binary name* của provider class. Không thêm `.class`, không khai báo `new`, `implements`, dấu phẩy hay cú pháp Java khác.
-3. Tệp phải được mã hóa bằng **UTF-8**. Nên lưu UTF-8 không BOM, tránh thêm ký tự không mong muốn vào đầu tên provider.
-4. Dòng trống và khoảng trắng/tab bao quanh tên provider được bỏ qua. Dấu `#` bắt đầu chú thích đến hết dòng, kể cả sau tên một provider.
-5. Tên provider trùng trong một file hoặc giữa các file cấu hình cùng service được bỏ qua khi khám phá provider; không cần tự lặp để tăng mức ưu tiên.
-6. Provider class có thể nằm ở JAR khác với file cấu hình, miễn là class loader thích hợp có thể nhìn thấy cả cấu hình và lớp cần nạp.
-7. Trên classpath, provider là lớp công khai phù hợp service type, có **constructor công khai, không tham số**; nó sẽ được `ServiceLoader` tạo khi cần. Cơ chế factory method `public static provider()` dành cho provider trong **named module**, không thay thế constructor cho ví dụ classpath này.
+1. **The file name** must be the *fully qualified binary name* of the service type, not the implementation class name. For a regular top-level interface, that is package name + interface name, such as `demo.spi.Greeter`. If the service type is a nested class, the binary name uses `$`.
+2. **Each line inside** is a *fully qualified binary name* of a provider class. Do not add `.class`, `new`, `implements`, commas, or other Java syntax.
+3. The file must be encoded in **UTF-8**. Save as UTF-8 without BOM to avoid adding unwanted characters before a provider name.
+4. Blank lines and spaces/tabs surrounding a provider name are ignored. `#` begins a comment through the end of the line, including after a provider name.
+5. Duplicate provider names within one file or across configuration files for the same service are ignored during provider discovery; do not repeat entries to boost priority.
+6. Provider classes may reside in a different JAR than the configuration file, provided the appropriate class loader can see both the configuration and the class to load.
+7. On the classpath, a provider is a public class compatible with the service type with a **public, no-argument constructor**; `ServiceLoader` instantiates it when needed. The `public static provider()` factory method mechanism is for providers in **named modules**, not a replacement for the constructor in this classpath example.
 
-**Điểm dễ sai:** file nằm ở `src/main/resources/META-INF/services/...` trong dự án build, nhưng trong output/JAR chạy thực tế nó phải ở **gốc classpath**: `META-INF/services/...`. Nếu bị đóng gói thành `resources/META-INF/services/...`, ServiceLoader mặc định sẽ không đọc được.
+**Common pitfall:** the file lives at `src/main/resources/META-INF/services/...` in a build project, but in the actual runtime output/JAR it must be at the **classpath root**: `META-INF/services/...`. If packaged as `resources/META-INF/services/...`, ServiceLoader will not read it by default.
 
-## 3. Ví dụ đầy đủ: service và hai provider trên classpath
+## 3. Complete example: a service and two providers on the classpath
 
-Ví dụ sau dùng Java 17+ và không yêu cầu thư viện bên ngoài. Cây thư mục:
+The following example uses Java 17+ and requires no external libraries. Directory tree:
 
 ~~~text
 spi-demo/
@@ -71,7 +71,7 @@ spi-demo/
 │                   └── demo.spi.Greeter
 ~~~
 
-### 3.1. Định nghĩa service contract
+### 3.1. Defining the service contract
 
 `src/main/java/demo/spi/Greeter.java`:
 
@@ -84,9 +84,9 @@ public interface Greeter {
 }
 ~~~
 
-`id()` cho ứng dụng biết provider đáp ứng loại nào; `greet()` là hành vi chung. Consumer không cần import bất kỳ implementation nào để dùng hợp đồng này.
+`id()` tells the application which variant a provider handles; `greet()` is the shared behavior. The consumer does not need to import any implementation to use this contract.
 
-### 3.2. Viết provider thứ nhất
+### 3.2. Writing the first provider
 
 `src/main/java/demo/impl/EnglishGreeter.java`:
 
@@ -111,9 +111,9 @@ public final class EnglishGreeter implements Greeter {
 }
 ~~~
 
-Lớp `public`, implements đúng service, constructor không tham số được khai báo `public` rõ ràng.
+The class is `public`, implements the service properly, and declares an explicit `public` no-argument constructor.
 
-### 3.3. Viết provider thứ hai
+### 3.3. Writing the second provider
 
 `src/main/java/demo/impl/VietnameseGreeter.java`:
 
@@ -138,9 +138,9 @@ public final class VietnameseGreeter implements Greeter {
 }
 ~~~
 
-Ở đây nội dung chuỗi được dùng dạng ASCII để kết quả console giống nhau trên nhiều hệ thống; quy định UTF-8 cho file cấu hình service vẫn giữ nguyên.
+Here, ASCII strings are used so console output matches across systems; the UTF-8 requirement for the service configuration file still applies.
 
-### 3.4. Đăng ký provider bằng resource, không sửa consumer
+### 3.4. Registering providers via resource without editing the consumer
 
 `src/main/resources/META-INF/services/demo.spi.Greeter`:
 
@@ -150,9 +150,9 @@ demo.impl.EnglishGreeter
 demo.impl.VietnameseGreeter
 ~~~
 
-Tên file là **`demo.spi.Greeter`**, đúng với interface `Greeter`; các dòng bên trong là tên đầy đủ của **hai lớp triển khai**, đúng chữ hoa/chữ thường.
+The file name is **`demo.spi.Greeter`**, matching the `Greeter` interface; the lines inside are the fully qualified names of the **two implementation classes**, with exact casing.
 
-### 3.5. Mã consumer chỉ phụ thuộc vào service type
+### 3.5. Consumer code depending only on the service type
 
 `src/main/java/demo/app/Main.java`:
 
@@ -178,33 +178,33 @@ public class Main {
 }
 ~~~
 
-Không có `new EnglishGreeter()` hay `new VietnameseGreeter()` trong consumer. Khi vòng lặp chạy, `ServiceLoader` phát hiện và tạo provider từ tên đã đăng ký.
+There is no `new EnglishGreeter()` or `new VietnameseGreeter()` in the consumer. When the loop runs, `ServiceLoader` discovers and instantiates providers from the registered names.
 
-## 4. Biên dịch, đưa resource vào classpath và chạy
+## 4. Compiling, placing resources on the classpath, and running
 
-Chạy lệnh từ thư mục `spi-demo`. Lệnh `javac` sau dùng đường dẫn tương đối, chạy được với JDK 17+:
+Run the commands from the `spi-demo` directory. The `javac` command below uses relative paths and works on JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 -d out src/main/java/demo/spi/Greeter.java src/main/java/demo/impl/EnglishGreeter.java src/main/java/demo/impl/VietnameseGreeter.java src/main/java/demo/app/Main.java
 ~~~
 
-Lệnh trên tạo các `.class` dưới thư mục `out/demo/...`; **javac không tự sao chép** `src/main/resources`. Cần đặt `META-INF/services` vào thư mục `out`, vì `out` là classpath root của ví dụ.
+This creates `.class` files under `out/demo/...`; **`javac` does not automatically copy** `src/main/resources`. You must place `META-INF/services` into `out`, because `out` is the classpath root of this example.
 
-Trên Linux/macOS (Bash):
+On Linux/macOS (Bash):
 
 ~~~bash
 cp -R src/main/resources/META-INF out/
 java -cp out demo.app.Main
 ~~~
 
-Trên Windows (PowerShell):
+On Windows (PowerShell):
 
 ~~~powershell
 Copy-Item -Recurse src/main/resources/META-INF out/
 java -cp out demo.app.Main
 ~~~
 
-Output chính xác khi dùng cấu hình của ví dụ:
+Exact output when using the example configuration:
 
 ~~~text
 en -> Hello, An!
@@ -212,17 +212,17 @@ vi -> Xin chao, An!
 providers=2
 ~~~
 
-Nếu **chưa sao chép** resource `META-INF/services/demo.spi.Greeter` vào `out` và không có provider tương ứng ở nơi khác trên classpath, chạy cùng ứng dụng chỉ cho kết quả:
+If you have **not copied** the `META-INF/services/demo.spi.Greeter` resource into `out` and no matching provider exists elsewhere on the classpath, running the same application produces only:
 
 ~~~text
 providers=0
 ~~~
 
-Không có provider nào không tự động là ngoại lệ: iterator đơn giản không trả về phần tử. Ứng dụng cần có chiến lược xử lý nếu dịch vụ là bắt buộc, ví dụ báo lỗi cấu hình hoặc sử dụng một implementation mặc định được chọn rõ ràng.
+Having no providers is not automatically an exception: the iterator simply yields no elements. The application needs a strategy if the service is mandatory, such as reporting a configuration error or using an explicitly chosen default implementation.
 
-### 4.1. Đóng gói thành JAR và kiểm tra resource
+### 4.1. Packaging into a JAR and inspecting the resource
 
-Sau khi đã copy resource vào `out`, dùng các lệnh sau (có trên JDK 17+):
+After copying the resource into `out`, run the following commands (available on JDK 17+):
 
 ~~~bash
 jar --create --file greeter-demo.jar -C out .
@@ -230,32 +230,32 @@ jar --list --file greeter-demo.jar
 java -cp greeter-demo.jar demo.app.Main
 ~~~
 
-Trong kết quả `jar --list` phải có đường dẫn:
+The output of `jar --list` must include the path:
 
 ~~~text
 META-INF/services/demo.spi.Greeter
 ~~~
 
-`java -cp greeter-demo.jar demo.app.Main` cho cùng output gồm hai provider. Đây là cách kiểm tra quan trọng: **kiểm tra JAR cuối cùng được chạy**, không chỉ đường dẫn source code của dự án.
+`java -cp greeter-demo.jar demo.app.Main` produces the same output with two providers. This is an important verification step: **inspect the final JAR that gets executed**, not just the project's source paths.
 
-Trong dự án Maven hoặc Gradle theo convention `src/main/resources`, bước xử lý resources thông thường sẽ đưa resource vào artifact. Tuy vậy, luôn kiểm tra artifact thực tế, đặc biệt khi có quy trình tự đóng gói hoặc gộp nhiều JAR.
+In Maven or Gradle projects following the `src/main/resources` convention, the standard resource-processing step puts the resource into the artifact. Even so, always verify the final artifact, especially when custom packaging or JAR-merging steps are involved.
 
-## 5. ServiceLoader khám phá và tạo provider như thế nào?
+## 5. How does ServiceLoader discover and instantiate providers?
 
-Luồng xử lý khái quát với classpath:
+Overview of the classpath processing flow:
 
-1. Consumer gọi `ServiceLoader.load(Greeter.class)`. Mặc định hàm này dùng **thread context class loader** của luồng hiện tại.
-2. Khi duyệt (`iterator`/for-each), loader tìm các resource `META-INF/services/demo.spi.Greeter` mà class loader nhìn thấy.
-3. Loader đọc từng tên provider hợp lệ, nạp lớp, xác minh tính tương thích với service type, rồi tạo instance bằng constructor công khai không tham số.
-4. Provider được trả về qua biến kiểu `Greeter` và được thêm vào **cache của chính đối tượng ServiceLoader**.
+1. The consumer calls `ServiceLoader.load(Greeter.class)`. By default, this uses the current thread's **thread context class loader**.
+2. During iteration (`iterator`/for-each), the loader locates `META-INF/services/demo.spi.Greeter` resources visible to that class loader.
+3. The loader reads each valid provider name, loads the class, verifies compatibility with the service type, and instantiates it using the public no-argument constructor.
+4. The provider is returned via a `Greeter`-typed reference and added to the **ServiceLoader instance's own cache**.
 
-`ServiceLoader` **lazy**: gọi `load` chỉ tạo loader; quá trình tìm và khởi tạo provider được thực hiện theo nhu cầu khi duyệt hoặc gọi các API kích hoạt truy vấn provider. Không nên giả định mọi provider đều được khởi tạo ngay tại lệnh `load`.
+`ServiceLoader` is **lazy**: calling `load` only creates the loader; locating and instantiating providers happens on demand when iterating or calling APIs that trigger queries. Never assume all providers are instantiated right at the `load` call.
 
-### 5.1. Thứ tự và việc chọn provider
+### 5.1. Ordering and provider selection
 
-Với một file cấu hình đơn lẻ trong ví dụ, provider được liệt kê theo thứ tự hai dòng: English, rồi Vietnamese. Nếu nhiều JAR cùng đăng ký service, thứ tự các file cấu hình phụ thuộc vào cách class loader tìm resource; **không dùng thứ tự phát hiện giữa các JAR làm quy tắc nghiệp vụ**.
+With a single configuration file in the example, providers appear in the order of the two lines: English, then Vietnamese. If multiple JARs register the same service, the order of configuration files depends on how the class loader locates resources; **never use discovery order across JARs as a business rule**.
 
-Khi có nhiều provider, nên chọn bằng khả năng được khai báo trong interface (như `id()`) thay vì mặc định “provider đầu tiên là tốt nhất”. Ví dụ, đặt đoạn sau vào một phương thức trong ứng dụng:
+When multiple providers exist, select using capabilities declared on the interface (such as `id()`) rather than assuming "the first provider is best." For example, place the following snippet inside an application method:
 
 ~~~java
 Greeter selected = null;
@@ -271,42 +271,42 @@ if (selected == null) {
 System.out.println(selected.greet("An"));
 ~~~
 
-Đoạn trên minh họa cách chọn, **không phải một tệp Java độc lập**. Nếu chạy trong chương trình có provider `VietnameseGreeter`, nó in `Xin chao, An!`.
+This snippet illustrates selection; it is **not a standalone Java file**. When run in a program containing the `VietnameseGreeter` provider, it prints `Xin chao, An!`.
 
-### 5.2. Cache và reload
+### 5.2. Caching and reload
 
-Một đối tượng `ServiceLoader` lưu cache các provider đã được tạo khi duyệt. Duyệt lại cùng loader sẽ có thể dùng lại những instance đã cache; tạo một `ServiceLoader` mới tạo cache riêng.
+A `ServiceLoader` object caches providers instantiated during iteration. Iterating the same loader again can reuse cached instances; creating a new `ServiceLoader` creates a separate cache.
 
-`reload()` xóa cache để các lần duyệt tiếp theo tìm/tạo lại provider. Nhưng `reload()` **không tự thêm file JAR mới vào classpath** hoặc sửa khả năng nhìn thấy resource của class loader. Nếu hệ thống có plugin thay đổi khi chạy, việc quản lý class loader và lifecycle là trách nhiệm riêng.
+`reload()` clears the cache so subsequent iterations locate and instantiate providers again. However, `reload()` **does not automatically add new JARs to the classpath** or alter a class loader's resource visibility. If a system supports runtime-changing plugins, class loader and lifecycle management are separate responsibilities.
 
-`ServiceLoader` không an toàn để nhiều luồng sử dụng đồng thời trên cùng một instance. Khi cần xử lý đồng thời, phải tổ chức vùng sở hữu và đồng bộ thích hợp.
+`ServiceLoader` is not safe for concurrent use by multiple threads on the same instance. When concurrency is needed, establish proper ownership boundaries and synchronization.
 
-### 5.3. Khi cần chỉ định class loader
+### 5.3. When you need to specify a class loader
 
-Có thể gọi:
+You can call:
 
 ~~~java
 ServiceLoader<Greeter> loader =
         ServiceLoader.load(Greeter.class, myClassLoader);
 ~~~
 
-Đây là đoạn minh họa, với `myClassLoader` là một `ClassLoader` đã được khởi tạo ở nơi khác. Nó hữu ích cho môi trường plugin có class loader riêng. Nếu tạo loader bằng overload một tham số, `ServiceLoader.load(Greeter.class)` dùng context class loader hiện tại; provider có tồn tại trên disk nhưng không được class loader đó thấy thì vẫn không được tìm ra.
+This is an illustrative snippet where `myClassLoader` is a `ClassLoader` initialized elsewhere. It is useful in plugin environments with isolated class loaders. When creating a loader with the single-argument overload, `ServiceLoader.load(Greeter.class)` uses the current context class loader; a provider present on disk but invisible to that class loader will still not be found.
 
-## 6. Những lỗi thường gặp và cách kiểm tra
+## 6. Common errors and how to check them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/sửa |
+| Symptom | Common cause | How to verify/fix |
 | --- | --- | --- |
-| `providers=0` | Thiếu config file hoặc file không nằm tại classpath root | Dùng `jar --list --file ...`, kiểm tra đúng `META-INF/services/demo.spi.Greeter` |
-| `providers=0` | Sai tên service trong tên file (viết tên provider thay vì tên interface, sai package/hoa-thường) | So khớp chính xác `Greeter.class.getName()` với tên file |
-| `providers=0` | Chạy với classpath khác với lúc build, hoặc resource bị thiếu khi đóng gói | Xem tham số `-cp` và nội dung artifact được chạy |
-| `ServiceConfigurationError` lúc duyệt | Tên provider sai, lớp không tồn tại/không được class loader thấy | Soát mỗi dòng tên đầy đủ và dependency runtime |
-| `ServiceConfigurationError` lúc duyệt | Provider không implement service, không có public no-arg constructor hoặc constructor thất bại | Sửa khai báo lớp và constructor; xem cause của lỗi |
-| Một số provider biến mất sau khi gộp JAR | Các file cùng tên `META-INF/services/<service>` bị ghi đè thay vì gộp | Cấu hình công cụ đóng gói để bảo toàn/gộp nội dung service descriptor |
-| Khác số lượng provider giữa các môi trường | Runtime classpath, resource hoặc class loader khác nhau | Kiểm tra artifact, dependencies và context class loader tương ứng |
+| `providers=0` | Missing config file or file not at classpath root | Use `jar --list --file ...`, verify exact `META-INF/services/demo.spi.Greeter` |
+| `providers=0` | Wrong service name in file name (provider name instead of interface name, wrong package/casing) | Match `Greeter.class.getName()` exactly against the file name |
+| `providers=0` | Running with a different classpath than build, or resource omitted during packaging | Check `-cp` argument and executed artifact contents |
+| `ServiceConfigurationError` during iteration | Wrong provider name, class missing/not visible to class loader | Audit each line's fully qualified name and runtime dependencies |
+| `ServiceConfigurationError` during iteration | Provider does not implement service, lacks public no-arg constructor, or constructor fails | Fix class/constructor declaration; inspect error cause |
+| Some providers disappear after merging JARs | Files named `META-INF/services/<service>` overwrite each other instead of merging | Configure packaging tool to preserve/merge service descriptor contents |
+| Different provider counts across environments | Different runtime classpaths, resources, or class loaders | Check artifacts, dependencies, and respective context class loaders |
 
-**Phân biệt hai trường hợp:** “không tìm thấy provider” dẫn đến kết quả duyệt rỗng; “tìm thấy cấu hình nhưng cấu hình/provider không hợp lệ” thường dẫn đến `ServiceConfigurationError` khi khám phá hoặc khởi tạo. Đừng bắt lỗi cấu hình rồi lặng lẽ giả vờ như không có provider trong trường hợp dịch vụ đó là yêu cầu bắt buộc.
+**Distinguish two cases:** "no provider found" leads to an empty iteration; "configuration found, but configuration/provider is invalid" typically leads to `ServiceConfigurationError` during discovery or instantiation. Do not catch configuration errors and silently pretend no provider exists when that service is mandatory.
 
-Để xem class loader tìm được bao nhiêu descriptor cho service, có thể chạy đoạn kiểm tra sau trong một phương thức khi cần debug (đã import `java.util.*`):
+To see how many descriptors the class loader finds for a service, you can run this diagnostic snippet inside a method when debugging (with `java.util.*` imported):
 
 ~~~java
 ClassLoader cl = Thread.currentThread().getContextClassLoader();
@@ -317,19 +317,19 @@ while (locations.hasMoreElements()) {
 }
 ~~~
 
-Đây chỉ là **đoạn chẩn đoán** (có thể ném `IOException`), không phải chương trình độc lập. Nó giúp nhận diện config file trong classpath, nhưng còn phải kiểm tra lớp provider tương ứng có tải được hay không.
+This is only a **diagnostic snippet** (which can throw `IOException`), not a standalone program. It helps identify config files on the classpath, though you still must verify that the corresponding provider classes can be loaded.
 
-## 7. Ranh giới với hệ module Java hiện đại (JPMS)
+## 7. Boundary with the modern Java module system (JPMS)
 
-Bài này tập trung **đăng ký provider bằng META-INF/services khi chạy trên classpath**. Java 9 trở lên còn có cách cung cấp service bằng **named modules**, và hai cách không nên bị nhầm:
+This lesson focuses on **registering providers with META-INF/services when running on the classpath**. Java 9 and later also support providing services via **named modules**, and the two should not be confused:
 
-| Môi trường triển khai | Cách khai báo provider |
+| Deployment environment | How providers are declared |
 | --- | --- |
-| Lớp/JAR không phải named module, chạy trên `-cp` | Tệp `META-INF/services/<tên-service>` |
-| Named module rõ ràng trên module path | Chỉ thị `provides ... with ...` trong `module-info.java`; consumer module khai báo `uses ...` |
-| JAR không có `module-info.class` nhưng được dùng như automatic module trên module path | Có thể suy ra provider từ `META-INF/services` theo cơ chế automatic module |
+| Non-named-module classes/JARs running on `-cp` | `META-INF/services/<service-name>` file |
+| Explicit named module on the module path | `provides ... with ...` directive in `module-info.java`; consumer module declares `uses ...` |
+| JAR without `module-info.class` used as an automatic module on the module path | Providers can be derived from `META-INF/services` under automatic module rules |
 
-Ví dụ minh họa cú pháp module descriptor cho **module provider** (không sử dụng nó trong demo classpath ở trên):
+Illustrative `module-info.java` syntax for a **provider module** (not used in the classpath demo above):
 
 ~~~java
 module demo.provider {
@@ -339,50 +339,50 @@ module demo.provider {
 }
 ~~~
 
-Nếu ứng dụng consumer là một named module, nó cần khai báo `uses demo.spi.Greeter;` trong module descriptor của mình. Provider trong named module được khai báo bằng `provides`; không nên trông chờ chỉ riêng descriptor `META-INF/services` thay thế quy tắc khai báo của named module. Ngược lại, một modular JAR khi chạy **trên classpath** vẫn được đối xử như classpath JAR.
+If the consumer application is a named module, it must declare `uses demo.spi.Greeter;` in its module descriptor. Providers in a named module are declared with `provides`; do not expect a `META-INF/services` descriptor alone to substitute for named-module declaration rules. Conversely, a modular JAR running **on the classpath** is still treated as a classpath JAR.
 
-**Lựa chọn thực tiễn:** nếu ứng dụng và plugin đang triển khai bằng classpath, `META-INF/services` vẫn là cơ chế chuẩn và hợp lệ; nếu toàn bộ hệ thống sử dụng named modules, hãy dùng ngữ nghĩa `uses`/`provides` tương ứng.
+**Practical choice:** if the application and plugins are deployed via the classpath, `META-INF/services` remains a standard, valid mechanism; if the entire system uses named modules, use the corresponding `uses`/`provides` semantics.
 
-## 8. Những nguyên tắc áp dụng vào dự án
+## 8. Principles for applying this in projects
 
-- Thiết kế interface service **nhỏ, ổn định và đủ thông tin chọn provider**; tách hành vi dùng chung khỏi implementation.
-- Đưa `META-INF/services` vào **resources**, để công cụ build đóng gói giống tài nguyên thường; xác nhận vị trí trong JAR sau cùng.
-- Provider nên có constructor công khai không tham số và không làm các việc nặng/không cần thiết ngay lúc khởi tạo. Tránh phụ thuộc vào thứ tự giữa các file cấu hình khác nhau.
-- Nếu nhiều library đóng góp provider cho cùng một service, cấu hình bước tạo “fat/shaded JAR” để **gộp** descriptor; đừng để provider cuối cùng ghi đè mất các tên trước.
-- Khi triển khai plugin nạp động, phải xem xét **class loader, lifecycle, cache và concurrency**; file cấu hình chỉ giải quyết việc đăng ký, không tự quản lý hot reload.
-- Xử lý rõ tình huống không có provider phù hợp và phân biệt nó với **provider hỏng**. Việc chọn provider nên dựa trên chức năng được công bố qua contract.
+- Design a **small, stable service interface with enough information to select providers**; separate shared behavior from implementations.
+- Put `META-INF/services` into **resources** so the build tool packages it like normal resources; verify its location in the final JAR.
+- Providers should have a public no-argument constructor and avoid heavy/unnecessary work at instantiation time. Avoid depending on ordering across different configuration files.
+- If multiple libraries contribute providers for the same service, configure "fat/shaded JAR" steps to **merge** descriptors; do not let the last provider overwrite earlier entries.
+- When implementing dynamically loaded plugins, account for **class loaders, lifecycle, caching, and concurrency**; configuration files only handle registration, not hot reload.
+- Handle missing providers explicitly and distinguish them from **broken providers**. Provider selection should rely on capabilities published through the contract.
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-**Câu 1:** Nếu interface là `com.app.spi.ExportService` và implementation là `com.app.csv.CsvExporter`, tên file đăng ký trên classpath là gì?
+**Question 1:** If the interface is `com.app.spi.ExportService` and the implementation is `com.app.csv.CsvExporter`, what is the classpath registration file name?
 
-**Đáp án:** `META-INF/services/com.app.spi.ExportService`; file chứa một dòng `com.app.csv.CsvExporter`.
+**Answer:** `META-INF/services/com.app.spi.ExportService`; the file contains a single line `com.app.csv.CsvExporter`.
 
-**Câu 2:** Nếu `CsvExporter.class` đã có trong JAR nhưng không có file đăng ký, `ServiceLoader.load(ExportService.class)` có tự tìm ra lớp theo tên “CsvExporter” không?
+**Question 2:** If `CsvExporter.class` is already in the JAR without a registration file, will `ServiceLoader.load(ExportService.class)` automatically discover the class by the name "CsvExporter"?
 
-**Đáp án:** Không. Trong triển khai classpath, phải có descriptor hợp lệ và class loader nhìn thấy nó (hoặc một cơ chế đăng ký service tương ứng khác).
+**Answer:** No. In classpath deployments, there must be a valid descriptor visible to the class loader (or another corresponding service registration mechanism).
 
-**Câu 3:** Trong ví dụ demo, nếu xóa dòng `demo.impl.VietnameseGreeter` khỏi resource rồi build lại từ đầu, output nào còn?
+**Question 3:** In the demo example, if you delete the line `demo.impl.VietnameseGreeter` from the resource and rebuild from scratch, what output remains?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 en -> Hello, An!
 providers=1
 ~~~
 
-**Câu 4:** Vì sao `jar --list` có file resource nhưng vẫn có thể bị `ServiceConfigurationError` khi duyệt?
+**Question 4:** Why can `jar --list` show the resource file yet `ServiceConfigurationError` still occur during iteration?
 
-**Đáp án:** Resource chỉ là danh sách tên; nó không chứng minh các class thực thi được tải, có type tương thích và constructor công khai không tham số. Cần xác minh cả dependency/runtime class loader và lớp provider.
+**Answer:** The resource is just a list of names; it does not prove that the implementation classes can be loaded, have compatible types, and have a public no-argument constructor. You must verify both runtime dependencies/class loader and the provider class itself.
 
-**Câu 5:** Có nên dùng “implementation đầu tiên được tìm thấy” làm quy tắc chọn plugin quan trọng trong hệ thống nhiều JAR không?
+**Question 5:** Should "first implementation found" be used as a critical plugin selection rule in a multi-JAR system?
 
-**Đáp án:** Không. Thứ tự resource giữa các JAR phụ thuộc class loader; hãy chọn bằng metadata/capability của service hoặc cấu hình ưu tiên rõ ràng.
+**Answer:** No. Resource ordering across JARs depends on the class loader; select using service metadata/capabilities or an explicit priority configuration.
 
-## 10. Tài liệu chính thức để đối chiếu
+## 10. Official references
 
 - [Java SE 26 — ServiceLoader: Deploying service providers on the class path](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html)
 - [Java SE 26 — JAR File Specification: META-INF/services](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html)
 - [Java SE 27 — Java Platform specification index](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html)
 
-Ví dụ chạy và đóng gói sử dụng công cụ JDK 17+ hiện hành. Cơ chế classpath `META-INF/services` vẫn áp dụng trên Java hiện đại, không phụ thuộc vào tiện ích hoặc đường dẫn triển khai Java cổ đã ngừng sử dụng.
+The run and packaging examples use current JDK 17+ tools. The classpath `META-INF/services` mechanism still applies on modern Java without relying on deprecated Java utilities or deployment paths.

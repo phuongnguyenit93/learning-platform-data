@@ -1,17 +1,17 @@
-# Các bổ sung `negateExact` của `StrictMath` — đổi dấu số nguyên và phát hiện tràn (Java 14+)
+# `StrictMath` `negateExact` Additions — Integer Negation and Overflow Detection (Java 14+)
 
-## 1. Bài toán: đổi dấu một giá trị nhưng không muốn kết quả sai âm thầm
+## 1. The problem: negating a value without silent corruption
 
-Đổi dấu (*negation*) một số nguyên nghĩa là biến `x` thành `-x`. Trong Java, cách thông thường là dùng toán tử một ngôi `-`:
+Negating an integer means turning `x` into `-x`. In Java, the usual way is the unary `-` operator:
 
 ```java
 int delta = -125;
 int reversed = -delta;   // 125
 ```
 
-Cách này đúng trong hầu hết trường hợp. Tuy nhiên, với kiểu nguyên cố định `int` hoặc `long`, có **một giá trị âm duy nhất không thể đổi sang số dương cùng kiểu**: `MIN_VALUE`. Toán tử `-` của Java **không tự ném ngoại lệ khi kết quả vượt phạm vi**; kết quả bị tràn theo số học nguyên có dấu.
+This works in most cases. However, for fixed-width signed integer types `int` and `long`, there is **a single negative value that cannot be negated to a positive number of the same type**: `MIN_VALUE`. Java's `-` operator **does not automatically throw an exception when the result is out of range**; the result overflows under signed integer arithmetic.
 
-Ví dụ:
+Example:
 
 ```java
 int x = Integer.MIN_VALUE;
@@ -19,131 +19,131 @@ int wrong = -x;
 System.out.println(wrong == Integer.MIN_VALUE); // true
 ```
 
-Giá trị `wrong` vẫn âm dù code định đổi sang dương. Nếu dữ liệu này đại diện cho số tiền, số lượng, chênh lệch hay số thứ tự, lỗi có thể tiếp tục lan tới nhiều phép tính khác.
+`wrong` remains negative even though the code intended to flip it to positive. If this data represents money, quantities, deltas, or sequence numbers, the bug can propagate through many subsequent calculations.
 
-Để phát hiện thay vì âm thầm nhận kết quả tràn, Java có:
+To detect rather than silently accept an overflowed result, Java provides:
 
 ```java
-int safe = StrictMath.negateExact(x); // ArithmeticException nếu x = MIN_VALUE
+int safe = StrictMath.negateExact(x); // ArithmeticException if x = MIN_VALUE
 ```
 
-**Chủ đề chính:** hai overload `StrictMath.negateExact(int)` và `StrictMath.negateExact(long)` được **bổ sung vào `StrictMath` trong Java 14**. Chúng **vẫn tồn tại trong API Java hiện đại**, không phải tính năng preview hoặc legacy. Bài giải thích cơ chế, tình huống biên, phân biệt với `Math.negateExact` và toán tử `-`, vấn đề kiểu dữ liệu, kiểm thử và cách dùng trong nghiệp vụ.
+**Main topic:** the two overloads `StrictMath.negateExact(int)` and `StrictMath.negateExact(long)` were **added to `StrictMath` in Java 14**. They **still exist in modern Java APIs** and are neither preview nor legacy features. This lesson explains the mechanism, boundary cases, differences from `Math.negateExact` and the `-` operator, data-type issues, testing, and business usage.
 
-### Mục tiêu sau bài học
+### Learning objectives
 
-- Biết khi nào **đổi dấu có thể tràn**, vì sao chỉ tràn tại `MIN_VALUE`.
-- Dùng đúng hai chữ ký `StrictMath.negateExact(int)` và `StrictMath.negateExact(long)`.
-- Hiểu ngoại lệ `ArithmeticException` và cách xử lý ở tầng phù hợp.
-- Phân biệt `-x`, `Math.negateExact(x)`, `StrictMath.negateExact(x)` và `Math.subtractExact(0, x)`.
-- Hiểu **ép kiểu trước** và **ép kiểu sau** phép đổi dấu có thể cho kết quả hoàn toàn khác.
-- Biết khi nào phải chuyển sang `long` hoặc `BigInteger` vì kết quả không biểu diễn được trong kiểu ban đầu.
-- Có ví dụ Java 17+ độc lập đã được biên dịch và kiểm chứng output.
+- Know when **negation can overflow**, and why it only overflows at `MIN_VALUE`.
+- Use both signatures `StrictMath.negateExact(int)` and `StrictMath.negateExact(long)` properly.
+- Understand `ArithmeticException` and how to handle it at the appropriate layer.
+- Distinguish `-x`, `Math.negateExact(x)`, `StrictMath.negateExact(x)`, and `Math.subtractExact(0, x)`.
+- Understand why **casting before** vs. **casting after** negation can produce completely different results.
+- Know when to switch to `long` or `BigInteger` because the result is not representable in the original type.
+- Work through a standalone Java 17+ example that has been compiled and verified.
 
-## 2. Vì sao số nguyên có dấu có một giá trị không thể đổi dấu?
+## 2. Why do signed integers have one value that cannot be negated?
 
-Java sử dụng biểu diễn **bù hai (two's complement)** cho các kiểu nguyên có dấu. Phạm vi của chúng không đối xứng:
+Java uses **two's complement** representation for signed integer types. Their range is asymmetric:
 
-| Kiểu | Số bit | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type | Bits | Minimum value | Maximum value |
 | --- | ---: | ---: | ---: |
 | `int` | 32 | `-2_147_483_648` (`Integer.MIN_VALUE`) | `2_147_483_647` (`Integer.MAX_VALUE`) |
 | `long` | 64 | `-9_223_372_036_854_775_808L` (`Long.MIN_VALUE`) | `9_223_372_036_854_775_807L` (`Long.MAX_VALUE`) |
 
-Với kiểu `int`, số đối của `-2_147_483_648` về mặt toán học là `+2_147_483_648`. Nhưng `+2_147_483_648` **lớn hơn `Integer.MAX_VALUE` một đơn vị**, vì vậy không có giá trị `int` nào biểu diễn được kết quả.
+For `int`, the mathematical opposite of `-2_147_483_648` is `+2_147_483_648`. However, `+2_147_483_648` is **one greater than `Integer.MAX_VALUE`**, so no `int` value can represent the result.
 
-Tương tự, số đối của `Long.MIN_VALUE` là `9_223_372_036_854_775_808`, vượt giới hạn của `long`. Các số âm còn lại đều có số đối nằm trong phạm vi biểu diễn được. Vì thế:
+Similarly, the opposite of `Long.MIN_VALUE` is `9_223_372_036_854_775_808`, exceeding the `long` limit. Every other negative number has an opposite within the representable range. Therefore:
 
-> **Với `int` và `long`, `negateExact` chỉ ném `ArithmeticException` khi đối số đúng bằng giá trị `MIN_VALUE` của kiểu tương ứng.**
+> **For `int` and `long`, `negateExact` only throws `ArithmeticException` when the argument equals the `MIN_VALUE` of that type.**
 
-### Thử bằng toán tử `-` thông thường
+### Testing with the ordinary `-` operator
 
 ```java
 int smallest = Integer.MIN_VALUE;
 int wrapped = -smallest;
 
-// Vẫn bằng -2_147_483_648 do tràn trong phép toán int.
+// Still equals -2_147_483_648 due to overflow in int arithmetic.
 System.out.println(wrapped == smallest); // true
 ```
 
-Đó là ngữ nghĩa số học Java, không phải bug của JVM. Java **không tự bật chế độ “checked arithmetic” cho toán tử `-`** khi chạy. Nếu logic của ứng dụng đòi kết quả chính xác trong phạm vi `int`/`long`, hãy dùng API `negateExact` thay vì trông chờ toán tử `-` tự phát hiện lỗi.
+This is Java arithmetic semantics, not a JVM bug. Java **does not automatically enable "checked arithmetic" for the `-` operator** at runtime. If application logic requires exact results within `int`/`long` bounds, use `negateExact` instead of expecting `-` to catch errors automatically.
 
-### Những giá trị không gây tràn
+### Values that do not overflow
 
-| Input | Phép gọi | Kết quả |
+| Input | Call | Result |
 | --- | --- | --- |
-| `-125` kiểu `int` | `StrictMath.negateExact(-125)` | `125` |
-| `125` kiểu `int` | `StrictMath.negateExact(125)` | `-125` |
-| `0` kiểu `int` | `StrictMath.negateExact(0)` | `0` |
+| `-125` as `int` | `StrictMath.negateExact(-125)` | `125` |
+| `125` as `int` | `StrictMath.negateExact(125)` | `-125` |
+| `0` as `int` | `StrictMath.negateExact(0)` | `0` |
 | `Integer.MAX_VALUE` | `StrictMath.negateExact(Integer.MAX_VALUE)` | `-2_147_483_647` |
-| `Integer.MIN_VALUE` | `StrictMath.negateExact(Integer.MIN_VALUE)` | Ném `ArithmeticException` |
+| `Integer.MIN_VALUE` | `StrictMath.negateExact(Integer.MIN_VALUE)` | Throws `ArithmeticException` |
 | `-9_000_000_000L` | `StrictMath.negateExact(-9_000_000_000L)` | `9_000_000_000L` |
 | `Long.MAX_VALUE` | `StrictMath.negateExact(Long.MAX_VALUE)` | `-9_223_372_036_854_775_807L` |
-| `Long.MIN_VALUE` | `StrictMath.negateExact(Long.MIN_VALUE)` | Ném `ArithmeticException` |
+| `Long.MIN_VALUE` | `StrictMath.negateExact(Long.MIN_VALUE)` | Throws `ArithmeticException` |
 
-**Không có “âm không” ở kiểu `int`/`long`:** `StrictMath.negateExact(0)` vẫn là `0`. Khái niệm signed zero của `float`/`double` không phải vấn đề của API này.
+**No "negative zero" in `int`/`long`:** `StrictMath.negateExact(0)` remains `0`. The signed zero concept from `float`/`double` does not apply to this API.
 
-## 3. Chữ ký và hợp đồng của hai phương thức
+## 3. Signatures and contract of the two methods
 
-Trong `java.lang.StrictMath` hiện hành:
+In current `java.lang.StrictMath`:
 
 ```java
 public static int negateExact(int a)
 public static long negateExact(long a)
 ```
 
-**Đặc điểm:**
+**Characteristics:**
 
-1. Cả hai là **phương thức `static`**, gọi qua tên class `StrictMath`; không tạo `new StrictMath()`.
-2. `negateExact(int)` nhận `int` và trả **`int`**.
-3. `negateExact(long)` nhận `long` và trả **`long`**.
-4. Kết quả là **số đối chính xác** của đối số nếu còn nằm trong phạm vi kiểu đó.
-5. Nếu kết quả vượt phạm vi, phương thức **ném `java.lang.ArithmeticException`**.
-6. Không có kết quả dự phòng đặc biệt hoặc sentinel khi tràn.
-7. Không có overload nhận `float`, `double` hoặc `BigInteger`; cần API phù hợp nếu dữ liệu thuộc các kiểu đó.
-8. Hai phương thức được đánh dấu **`Since: 14`** trong tài liệu Oracle Java 14 và các phiên bản Java mới.
+1. Both are **`static` methods**, called via the `StrictMath` class; do not instantiate `new StrictMath()`.
+2. `negateExact(int)` takes `int` and returns **`int`**.
+3. `negateExact(long)` takes `long` and returns **`long`**.
+4. The result is the **exact negation** of the argument if it fits within that type's range.
+5. If the result is out of range, the method **throws `java.lang.ArithmeticException`**.
+6. There is no special fallback or sentinel value on overflow.
+7. There are no overloads accepting `float`, `double`, or `BigInteger`; use an appropriate API if the data has those types.
+8. Both methods are marked **`Since: 14`** in Oracle Java 14 documentation and newer Java releases.
 
-Ví dụ:
+Example:
 
 ```java
 int a = StrictMath.negateExact(-12);    // 12
 long b = StrictMath.negateExact(-12L); // 12L
 ```
 
-Việc chọn overload diễn ra dựa trên **kiểu của biểu thức truyền vào**. Dấu `L` trong `-12L` khiến đối số có kiểu `long`. Trong ví dụ đơn giản, giá trị giống nhau; với những giá trị lớn hơn phạm vi `int`, khác biệt kiểu là thiết yếu.
+Overload selection depends on the **type of the expression passed in**. The `L` suffix in `-12L` gives the argument type `long`. In simple examples the values match; for values beyond `int` range, the type distinction is essential.
 
-### Vì sao lại có phương thức mới trong `StrictMath` khi `Math.negateExact` đã tồn tại?
+### Why add new methods in `StrictMath` when `Math.negateExact` already existed?
 
-`java.lang.Math.negateExact(int/long)` đã có từ **Java 8**. Java 14 bổ sung các phương thức tương ứng vào **`StrictMath`**, gồm `negateExact`, `incrementExact` và `decrementExact`, để API số học kiểm tra tràn giữa hai class nhất quán hơn.
+`java.lang.Math.negateExact(int/long)` has existed since **Java 8**. Java 14 added the corresponding methods to **`StrictMath`**—including `negateExact`, `incrementExact`, and `decrementExact`—to make the checked arithmetic API more consistent between the two classes.
 
-Với phép **đổi dấu số nguyên chính xác**, `Math.negateExact(x)` và `StrictMath.negateExact(x)` có **cùng yêu cầu về kết quả và ngoại lệ**. Không có lợi ích “floating-point nghiêm ngặt” đặc biệt khi chọn `StrictMath.negateExact`, vì chúng đang thao tác trên `int`/`long`, không phải phép tính dấu phẩy động.
+For **exact integer negation**, `Math.negateExact(x)` and `StrictMath.negateExact(x)` have the **same result and exception requirements**. There is no special "strict floating-point" benefit to choosing `StrictMath.negateExact`, because these operate on `int`/`long`, not floating-point math.
 
-**Nên dùng API nào?**
+**Which API should you use?**
 
-- Trong code vốn đang dùng `StrictMath` hoặc theo chuẩn thư viện của dự án: `StrictMath.negateExact` là API chính thức và hoàn toàn phù hợp.
-- Trong code thông thường đã dùng `Math`: `Math.negateExact` cũng hợp lệ, không cần chuyển toàn bộ code sang `StrictMath` chỉ vì muốn kiểm tra tràn.
-- Quan trọng hơn tên class là **dùng phương thức kiểm tra tràn khi dữ liệu yêu cầu kết quả chính xác**.
+- In codebases already using `StrictMath` or following a project library convention: `StrictMath.negateExact` is an official API and completely appropriate.
+- In ordinary code already using `Math`: `Math.negateExact` is also valid; there is no need to migrate all code to `StrictMath` just for overflow checking.
+- More important than the class name is **using a checked arithmetic method when data requires exact results**.
 
-Không gán cho `StrictMath.negateExact` tính chất “tràn an toàn hơn” `Math.negateExact`; cả hai đáp ứng cùng hợp đồng số học chính xác.
+Do not attribute "safer overflow handling" to `StrictMath.negateExact` over `Math.negateExact`; both satisfy the exact same integer arithmetic contract.
 
-## 4. So sánh trực tiếp với những phép tương tự
+## 4. Direct comparison with similar operations
 
-| Biểu thức | Phản ứng khi `x = Integer.MIN_VALUE` | Ý nghĩa |
+| Expression | Behavior when `x = Integer.MIN_VALUE` | Meaning |
 | --- | --- | --- |
-| `-x` | Không ném; kết quả wrap thành `Integer.MIN_VALUE` | Toán tử đổi dấu thông thường, **không kiểm tra tràn** |
-| `StrictMath.negateExact(x)` | Ném `ArithmeticException` | Đổi dấu **có kiểm tra tràn**, Java 14+ cho StrictMath |
-| `Math.negateExact(x)` | Ném `ArithmeticException` | Cùng ngữ nghĩa, có trong Math từ Java 8 |
-| `Math.subtractExact(0, x)` | Ném `ArithmeticException` | Phép trừ kiểm tra tràn; tương đương toán học `0 - x` |
-| `Math.abs(x)` | Trả lại `Integer.MIN_VALUE` | Giá trị tuyệt đối **không phải** đổi dấu; vẫn có biên tràn |
-| `~x + 1` | Wrap thành `Integer.MIN_VALUE` | Cách biểu diễn bù hai, **không** thay checked arithmetic |
+| `-x` | Does not throw; wraps to `Integer.MIN_VALUE` | Ordinary unary minus operator, **unchecked** |
+| `StrictMath.negateExact(x)` | Throws `ArithmeticException` | **Overflow-checked** negation, Java 14+ for StrictMath |
+| `Math.negateExact(x)` | Throws `ArithmeticException` | Same semantics, in Math since Java 8 |
+| `Math.subtractExact(0, x)` | Throws `ArithmeticException` | Overflow-checked subtraction; mathematically `0 - x` |
+| `Math.abs(x)` | Returns `Integer.MIN_VALUE` | Absolute value is **not** negation; still has overflow edge case |
+| `~x + 1` | Wraps to `Integer.MIN_VALUE` | Two's complement identity, **does not** replace checked arithmetic |
 
-**Không nên tự viết `-x` rồi thêm kiểm tra `if (result < 0)`** để phát hiện tràn. Ví dụ nếu `x` dương, kết quả âm là bình thường; nếu `x` âm, kết quả dương là bình thường ngoại trừ MIN. Một phép so sánh dấu đơn giản không phải hợp đồng kiểm tra tràn tổng quát.
+**Do not write `-x` followed by `if (result < 0)`** to detect overflow. For example, if `x` is positive, a negative result is normal; if `x` is negative, a positive result is normal except at MIN. A simple sign comparison is not a general overflow check.
 
-Nếu muốn xử lý lỗi **trước** phép đổi dấu, có thể kiểm tra rõ `x == Integer.MIN_VALUE` hoặc `x == Long.MIN_VALUE`, nhưng `negateExact` diễn đạt ý định gọn hơn và tránh nhầm lẫn giữa các kiểu. Việc kiểm tra trước riêng lẻ chỉ cần khi ứng dụng muốn cung cấp thông báo nghiệp vụ đặc biệt hoặc cần điều kiện biên cho một API khác.
+If you want to handle the error **before** negation, you can explicitly check `x == Integer.MIN_VALUE` or `x == Long.MIN_VALUE`, though `negateExact` expresses intent more concisely and avoids type mix-ups. Separate pre-checks are only needed when the application wants a custom business error message or needs a boundary condition for another API.
 
-### Sự khác nhau giữa `negateExact` và `abs`
+### Difference between `negateExact` and `abs`
 
-`negateExact(x)` luôn đổi dấu: số dương thành âm và số âm thành dương. `abs(x)` chuyển số âm thành dương nhưng **giữ nguyên số dương**, nên không phải thao tác tương đương.
+`negateExact(x)` always flips the sign: positive becomes negative and negative becomes positive. `abs(x)` turns negative numbers positive but **keeps positive numbers unchanged**, so it is not an equivalent operation.
 
-Ví dụ:
+Example:
 
 ```java
 int x = 5;
@@ -151,11 +151,11 @@ System.out.println(StrictMath.negateExact(x)); // -5
 System.out.println(Math.abs(x));               // 5
 ```
 
-Nếu mục tiêu là “đảo chiều khoản tiền”, dùng `negateExact`. Nếu mục tiêu là “độ lớn của khoản tiền”, đó là bài toán `abs` và cần lựa chọn API chính xác theo điều kiện tràn riêng; không dùng `negateExact` thay thế một cách máy móc.
+If the goal is "reverse the sign of an amount," use `negateExact`. If the goal is "magnitude of an amount," that is an `abs` problem requiring an API chosen for its own overflow behavior; do not substitute `negateExact` mechanically.
 
-## 5. Chương trình Java 17+ hoàn chỉnh và đầu ra đã kiểm thử
+## 5. Complete Java 17+ program and verified output
 
-Tạo tệp **`StrictNegateExactDemo.java`** đúng như sau. Chương trình kiểm tra giá trị bình thường, zero, MAX_VALUE, MIN_VALUE, toán tử `-` bị wrap, vấn đề nới rộng kiểu, `BigInteger` và đối chiếu `Math`.
+Create the file **`StrictNegateExactDemo.java`** as shown below. The program checks normal values, zero, MAX_VALUE, MIN_VALUE, wrapped `-` operator, widening issues, `BigInteger`, and `Math` parity.
 
 ```java
 import java.math.BigInteger;
@@ -242,14 +242,14 @@ public class StrictNegateExactDemo {
 }
 ```
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ```bash
 javac --release 17 -encoding UTF-8 StrictNegateExactDemo.java
 java StrictNegateExactDemo
 ```
 
-**Standard output chính xác trên môi trường OpenJDK 21 đã kiểm thử:**
+**Exact standard output verified on OpenJDK 21:**
 
 ```text
 intNegated=125
@@ -263,393 +263,393 @@ longMinBigIntegerNegated=9223372036854775808
 sameAsMath=true
 ```
 
-Chương trình chạy các phép kiểm tra `check(...)` trước khi in kết quả. Bất kỳ điều kiện sai nào đều ném `AssertionError` và không đi tiếp như thể mọi thứ hợp lệ.
+The program runs all `check(...)` assertions before printing results. Any failing condition throws `AssertionError` instead of continuing as if everything were valid.
 
-**Kiểm chứng phiên bản:** Tệp được biên dịch thành công với `javac --release 17`; cùng nguồn cũng biên dịch thành công với `javac --release 14` trên JDK kiểm thử. Điều này phù hợp với tài liệu `Since: 14` của `StrictMath.negateExact`. Bài hướng dẫn sử dụng Java 17+ vì đây là môi trường hiện hành và ổn định; không cần `--enable-preview`.
+**Version verification:** The file compiles cleanly with `javac --release 17`; the same source also compiles cleanly with `javac --release 14` on the test JDK. This matches the `Since: 14` documentation of `StrictMath.negateExact`. This guide uses Java 17+ as a current, stable environment; `--enable-preview` is not needed.
 
-### 5.1. Dòng `intNegated` và `longNegated`
+### 5.1. Lines `intNegated` and `longNegated`
 
-- `StrictMath.negateExact(-125)` trả `125`.
-- `StrictMath.negateExact(-9_000_000_000L)` trả `9_000_000_000L`.
-- Chữ `L` ở literal thứ hai chọn overload `long`; giá trị này lớn hơn `Integer.MAX_VALUE` nên không thể biểu diễn dưới `int`.
+- `StrictMath.negateExact(-125)` returns `125`.
+- `StrictMath.negateExact(-9_000_000_000L)` returns `9_000_000_000L`.
+- The `L` suffix on the second literal selects the `long` overload; this value exceeds `Integer.MAX_VALUE` and cannot be represented as `int`.
 
-### 5.2. Các dòng `intMinThrows` và `longMinThrows`
+### 5.2. Lines `intMinThrows` and `longMinThrows`
 
-Hai helper gọi `StrictMath.negateExact(Integer.MIN_VALUE)` và `StrictMath.negateExact(Long.MIN_VALUE)` trong khối `try`. Nếu gặp đúng `ArithmeticException`, helper trả `true`. Không so sánh nguyên văn `exception.getMessage()` vì thông báo lỗi có thể khác nhau giữa các implementation.
+The two helpers call `StrictMath.negateExact(Integer.MIN_VALUE)` and `StrictMath.negateExact(Long.MIN_VALUE)` inside a `try` block. If `ArithmeticException` is caught as expected, the helper returns `true`. Do not match `exception.getMessage()` verbatim because error messages can vary across implementations.
 
-### 5.3. Dòng `plainUnaryMinusWraps`
+### 5.3. Line `plainUnaryMinusWraps`
 
-`-Integer.MIN_VALUE` dùng toán tử `-`, không gọi API kiểm tra tràn. Kết quả vẫn bằng `Integer.MIN_VALUE` và chương trình xác nhận điều đó bằng `==`. Đây là tình huống mà `negateExact` giúp tránh kết quả âm thầm sai.
+`-Integer.MIN_VALUE` uses the `-` operator without calling any overflow-checked API. The result still equals `Integer.MIN_VALUE`, which the program confirms using `==`. This is the exact scenario where `negateExact` prevents silent corruption.
 
-### 5.4. Hai dòng `widenBeforeNegate` và `longMinBigIntegerNegated`
+### 5.4. Lines `widenBeforeNegate` and `longMinBigIntegerNegated`
 
-- Khi nới `Integer.MIN_VALUE` sang `long` **trước khi đổi dấu**, số đối `2_147_483_648L` nằm trong phạm vi `long` và tính được.
-- Với `Long.MIN_VALUE`, không có kiểu primitive nguyên có dấu lớn hơn `long`; chuyển sang `BigInteger` **trước khi negate** để nhận đúng `9_223_372_036_854_775_808`.
+- Widening `Integer.MIN_VALUE` to `long` **before negating** produces `2_147_483_648L`, which fits within `long` and succeeds.
+- For `Long.MIN_VALUE`, there is no signed primitive integer type wider than `long`; convert to `BigInteger` **before negating** to obtain `9_223_372_036_854_775_808` accurately.
 
 ### 5.5. `sameAsMath=true`
 
-Chương trình kiểm tra kết quả `StrictMath.negateExact` bằng `Math.negateExact` cho cả `int` và `long`, đồng thời đối chiếu phép `Math.subtractExact(0, x)` ở tình huống `int` bình thường. Dòng in này là kết luận sau khi **các assertion liên quan đã đạt**, không phải bằng chứng rằng mọi library call cho mọi loại số đều giống nhau.
+The program verifies that `StrictMath.negateExact` equals `Math.negateExact` for both `int` and `long`, and also checks `Math.subtractExact(0, x)` for the normal `int` case. This printed line is a conclusion after **the relevant assertions pass**, not proof that all library calls across all number types are identical.
 
-## 6. Ép kiểu trước hoặc sau: khác biệt có thể quyết định đúng/sai
+## 6. Casting before or after: a difference that determines correctness
 
-Đây là một điểm rất dễ nhầm với toán tử và các phương thức exact.
+This is a very easy pitfall with operators and exact methods.
 
-### Cách đúng nếu kết quả không vừa `int` nhưng vừa `long`
+### Correct way when the result exceeds `int` but fits `long`
 
 ```java
 int min = Integer.MIN_VALUE;
 
-// Ép int sang long TRƯỚC khi chọn overload.
+// Cast int to long BEFORE overload resolution.
 long correct = StrictMath.negateExact((long) min);
 
-// Giá trị correct = 2147483648L.
+// correct == 2147483648L.
 ```
 
-Việc ép `(long) min` làm biểu thức trở thành `long`; compiler chọn overload `StrictMath.negateExact(long)`. `-(-2_147_483_648L)` vừa trong phạm vi `long`, nên hợp lệ.
+Casting `(long) min` gives the expression type `long`; the compiler picks `StrictMath.negateExact(long)`. `-(-2_147_483_648L)` fits within `long`, so it succeeds.
 
-### Cách sai: gọi overload `int` rồi mới ép `long`
+### Wrong way: calling the `int` overload and casting to `long` afterward
 
 ```java
 int min = Integer.MIN_VALUE;
 
-// ArithmeticException xảy ra TRƯỚC phép cast ngoài.
+// ArithmeticException occurs BEFORE the outer cast.
 long impossible = (long) StrictMath.negateExact(min);
 ```
 
-Phép `StrictMath.negateExact(min)` phải được tính xong **trước** khi cast kết quả sang `long`. Vì overload nhận `int` đã ném `ArithmeticException` nên cast không bao giờ được thực hiện.
+`StrictMath.negateExact(min)` must finish evaluating **before** casting its result to `long`. Because the `int` overload throws `ArithmeticException`, the cast is never executed.
 
-### Không thể ép ngược về `int` tùy tiện
+### Cannot arbitrarily cast back to `int`
 
 ```java
 long widened = StrictMath.negateExact(
         (long) Integer.MIN_VALUE); // 2147483648L
 
-int wrappedAgain = (int) widened; // trở lại Integer.MIN_VALUE
+int wrappedAgain = (int) widened; // back to Integer.MIN_VALUE
 ```
 
-Cast từ `long` về `int` có thể **cắt bớt các bit cao**, không tự phát hiện tràn. Nếu muốn nêu rõ điều kiện “kết quả phải nằm trong int”, dùng:
+Casting from `long` to `int` can **truncate high-order bits** without detecting overflow. To explicitly enforce "the result must fit in `int`," use:
 
 ```java
 int checked = Math.toIntExact(widened);
-// ArithmeticException vì 2147483648L vượt int.
+// ArithmeticException because 2147483648L exceeds int.
 ```
 
-**Nguyên tắc:** Nếu domain đòi lưu trong `int`, không thể “sửa” `Integer.MIN_VALUE` bằng cách mở rộng rồi cast ngược lại. Nếu domain thực sự cần giữ số đối dương lớn hơn int, **đích dữ liệu phải là `long`** hoặc kiểu có phạm vi lớn hơn.
+**Rule:** If the domain requires storing in `int`, you cannot "fix" `Integer.MIN_VALUE` by widening and casting back. If the domain truly needs to hold a positive opposite larger than `int`, the **target data type must be `long`** or a wider type.
 
-## 7. Kiểu `byte`, `short` và `char` có gì đặc biệt?
+## 7. What is special about `byte`, `short`, and `char`?
 
-`StrictMath` chỉ có overload nhận **`int`** và **`long`**. Trong Java, `byte`, `short` và `char` thường được **promote** lên `int` trước các phép toán số học.
+`StrictMath` only provides overloads for **`int`** and **`long`**. In Java, `byte`, `short`, and `char` are normally **promoted** to `int` before arithmetic operations.
 
 ```java
 byte b = Byte.MIN_VALUE;        // -128
 int result = StrictMath.negateExact(b); // 128
 ```
 
-Đây là một đoạn minh họa hợp lệ trong thân phương thức. Không có `StrictMath.negateExact(byte)`. Compiler chọn `negateExact(int)` và giá trị `-128` đã nằm trong phạm vi `int`, nên `128` là kết quả chính xác.
+This is a valid illustrative snippet inside a method body. There is no `StrictMath.negateExact(byte)`. The compiler selects `negateExact(int)`, and `-128` fits easily inside `int`, so `128` is the exact result.
 
-Nếu sau đó muốn lưu kết quả vào `byte`:
+If you then store the result back into a `byte`:
 
 ```java
-byte again = (byte) result; // -128 do narrowing cast
+byte again = (byte) result; // -128 due to narrowing cast
 ```
 
-thì lại mất giá trị dương `128`. **Ngoại lệ của `negateExact(int)` không bảo vệ cho phép narrowing cast diễn ra sau đó.** Nếu cần một kiểm tra cho miền giá trị `byte`/`short`, hãy dùng điều kiện range tường minh trước khi ép kiểu về miền hẹp đó.
+you lose the positive value `128`. **The exception check in `negateExact(int)` does not protect a subsequent narrowing cast.** If you need a range check for `byte`/`short`, use an explicit range condition before casting to that narrower type.
 
-Với `char`, giá trị ban đầu không âm; `StrictMath.negateExact(charValue)` đi qua overload `int` và có thể trả số âm. Không suy ra kết quả đó vẫn biểu diễn được như `char`.
+For `char`, the initial value is non-negative; `StrictMath.negateExact(charValue)` goes through the `int` overload and can return a negative number. Do not assume that result is representable as a `char`.
 
-### `float` và `double` thì sao?
+### What about `float` and `double`?
 
-Không có `StrictMath.negateExact(float)` hoặc `StrictMath.negateExact(double)`. Những kiểu này có quy tắc dấu, số không dấu và overflow riêng; phép `-value` trên `double` không tương đương hợp đồng kiểm tra tràn của số nguyên `int`/`long`.
+There is no `StrictMath.negateExact(float)` or `StrictMath.negateExact(double)`. Those types have their own sign, zero, and overflow rules; `-value` on `double` is not equivalent to the overflow-checking contract of `int`/`long`.
 
-Không ép một số thực thành `int` chỉ để dùng `negateExact`: việc chuyển từ floating-point sang số nguyên có thể mất phần thập phân hoặc gặp quy tắc conversion khác. Chọn API theo **kiểu dữ liệu và yêu cầu chính xác của bài toán**, không chỉ theo tên “negate”.
+Do not cast a floating-point number to `int` just to use `negateExact`: converting floating-point to integer can drop fractional parts or trigger different conversion rules. Choose the API based on the **problem's data types and precision requirements**, not just the name "negate."
 
-## 8. Khi nào nên chuyển sang `BigInteger`?
+## 8. When should you switch to `BigInteger`?
 
-Nếu cần tính số đối của **`Long.MIN_VALUE`** mà vẫn giữ giá trị chính xác, không thể dùng overload nào của `StrictMath.negateExact` để trả `long`. Khi đó có thể chuyển sang `java.math.BigInteger`:
+If you need the exact negation of **`Long.MIN_VALUE`**, no `StrictMath.negateExact` overload can return a `long`. In that case, switch to `java.math.BigInteger`:
 
 ```java
 import java.math.BigInteger;
 
-// Snippet trong method:
+// Snippet inside a method:
 BigInteger value = BigInteger.valueOf(Long.MIN_VALUE);
 BigInteger opposite = value.negate();
 System.out.println(opposite); // 9223372036854775808
 ```
 
-Lưu ý **chuyển sang `BigInteger` trước khi đổi dấu**. Nếu viết:
+Be sure to **convert to `BigInteger` before negating**. If you write:
 
 ```java
 long broken = -Long.MIN_VALUE;
 BigInteger tooLate = BigInteger.valueOf(broken);
 ```
 
-thì `broken` đã bị wrap thành `Long.MIN_VALUE`. `BigInteger.valueOf(broken)` chỉ nhận **giá trị đã sai**, không thể đoán bạn từng muốn tính một số lớn hơn `Long.MAX_VALUE`.
+then `broken` has already wrapped to `Long.MIN_VALUE`. `BigInteger.valueOf(broken)` receives **the already corrupted value** and cannot guess that you wanted a number larger than `Long.MAX_VALUE`.
 
-**`BigInteger` khác `negateExact` ở kết quả/hợp đồng:**
+**How `BigInteger` differs from `negateExact` in result/contract:**
 
-- `StrictMath.negateExact(long)` trả `long` hoặc ném nếu số đối vượt phạm vi.
-- `BigInteger.negate()` trả một `BigInteger` mới biểu diễn số đối chính xác, không giới hạn ở 64 bit.
-- Chi phí bộ nhớ/CPU và cách lưu trữ/serialize `BigInteger` khác so với primitive `long`.
+- `StrictMath.negateExact(long)` returns `long` or throws if the opposite exceeds range.
+- `BigInteger.negate()` returns a new `BigInteger` representing the exact opposite, not limited to 64 bits.
+- Memory/CPU cost and storage/serialization for `BigInteger` differ from primitive `long`.
 
-Nếu dùng `BigInteger` để xử lý một vài giá trị ngoại lệ, cần thiết kế giao diện/hợp đồng của hệ thống cho kiểu mới; không chỉ đổi một dòng rồi giữ các biến lưu trữ kiểu `long`.
+If using `BigInteger` to handle edge cases, design the system's interfaces/contracts for the new type; do not just change one line while keeping `long` storage fields.
 
-### Khi biểu diễn tiền có phần thập phân
+### Representing money with fractional parts
 
-Với giá trị tiền theo đơn vị nguyên nhỏ nhất (ví dụ cents), `long` và `negateExact` có thể phù hợp nếu phạm vi được thiết kế rõ. Nếu nghiệp vụ cần tiền thập phân chính xác với scale/rounding, `BigDecimal.negate()` là lựa chọn liên quan nhưng **khác bài toán**: nó không thay thế quy tắc giới hạn miền `int`/`long`, và không nên coi `double` là kiểu tiền chính xác mặc định.
+For monetary amounts in smallest integer units (e.g., cents), `long` and `negateExact` can work well when bounds are clearly designed. If the domain requires exact decimal money with scale/rounding, `BigDecimal.negate()` is a related choice for **a different problem**: it does not replace `int`/`long` range rules, and `double` should never be used as the default exact money type.
 
-## 9. Ứng dụng thực tế: đảo dấu một giao dịch mà không che lỗi dữ liệu
+## 9. Practical application: reversing a transaction without hiding bad data
 
-Giả sử một hệ thống lưu **số tiền thay đổi dưới dạng `long`**. Giá trị dương đại diện cho tăng, giá trị âm đại diện cho giảm. Khi tạo một bút toán đảo, ta cần số đối chính xác:
+Suppose a system stores **monetary deltas as `long`**. Positive values represent credits, negative values represent debits. When creating a reversal entry, we need the exact opposite:
 
 ```java
-// Snippet trong một class service.
+// Snippet inside a service class.
 static long reversedAmount(long originalMinorUnits) {
     return StrictMath.negateExact(originalMinorUnits);
 }
 ```
 
-Nếu `originalMinorUnits == Long.MIN_VALUE`, hàm ném `ArithmeticException` thay vì trả lại một số âm tưởng như đã “đảo” thành công.
+If `originalMinorUnits == Long.MIN_VALUE`, the method throws `ArithmeticException` instead of returning a negative number as if it had "reversed" successfully.
 
-Khi cập nhật số dư, cũng cần phép cộng có kiểm tra tràn:
+When updating a balance, overflow-checked addition is also needed:
 
 ```java
-// Snippet: oldBalance và originalAmount có kiểu long.
+// Snippet: oldBalance and originalAmount have type long.
 long reversal = StrictMath.negateExact(originalAmount);
 long newBalance = Math.addExact(oldBalance, reversal);
 
-// Chỉ ghi lại state sau khi cả hai phép toán hợp lệ.
+// Persist state only after both operations succeed.
 saveBalance(newBalance);
 ```
 
-`saveBalance` là **phương thức nghiệp vụ giả định**; đoạn này không phải một chương trình độc lập. Nó minh họa cách đặt thao tác có thể ném exception **trước** thao tác ghi trạng thái.
+`saveBalance` is a **hypothetical business method**; this snippet is not a standalone program. It illustrates placing exception-throwing operations **before** state-persisting operations.
 
-**Điểm quan trọng:** `negateExact` chỉ bảo đảm riêng **phép đổi dấu**, không tự bảo vệ phép cộng số dư, lưu trữ database hay transaction. Nếu phép cộng cũng có thể tràn, dùng `Math.addExact` hoặc `StrictMath.addExact` theo yêu cầu của project. Việc ghi database cần cơ chế transaction/rollback riêng, không được coi `ArithmeticException` là một transaction manager.
+**Important point:** `negateExact` only protects the **negation operation itself**; it does not automatically protect balance addition, database storage, or transactions. If addition can also overflow, use `Math.addExact` or `StrictMath.addExact` per project conventions. Database writes require separate transaction/rollback mechanisms—never treat `ArithmeticException` as a transaction manager.
 
-### Không làm bước ghi trạng thái trước khi tính toán an toàn
+### Do not write state before safe computation
 
-Một cách thiết kế rủi ro:
+A risky design pattern:
 
 ```java
-// Pseudocode anti-pattern, không phải class hoàn chỉnh.
+// Anti-pattern pseudocode, not a complete class.
 savePartialState();
 long reversal = StrictMath.negateExact(originalAmount);
 ```
 
-Nếu `negateExact` ném exception, ứng dụng có thể để lại state đã sửa trước đó. Hãy tính toán/validate giá trị cần thiết, sau đó mới bắt đầu tác vụ có side effect hoặc dùng transaction để bảo đảm rollback theo quy tắc nghiệp vụ.
+If `negateExact` throws, the application may leave previously mutated state behind. Compute/validate required values first, and only then initiate side effects or use transactions to ensure business-rule rollback.
 
-### Trả lỗi phù hợp với tầng ứng dụng
+### Returning errors appropriate for the application layer
 
-Ví dụ:
+Example:
 
 ```java
-// Snippet trong service.
+// Snippet inside a service.
 try {
     long reversal = StrictMath.negateExact(originalAmount);
     persistReversal(reversal);
 } catch (ArithmeticException failure) {
     throw new IllegalArgumentException(
-            "Không thể đảo dấu giao dịch với giá trị hiện tại",
+            "Cannot negate transaction with current value",
             failure);
 }
 ```
 
-`persistReversal` và `originalAmount` là những thành phần đã được định nghĩa ở service thực. Wrapper giữ **cause** để log có thể truy vết, nhưng **không nên bắt `ArithmeticException` của cả một khối quá rộng** rồi mặc định mọi trường hợp đều do `negateExact`: trong nhiều phép toán, lỗi có thể đến từ chỗ khác.
+`persistReversal` and `originalAmount` are defined in the real service. Wrapping preserves the **cause** so logs remain traceable, but **do not catch `ArithmeticException` around an overly broad block** assuming every occurrence came from `negateExact`: across multiple operations, the error could originate elsewhere.
 
-Nếu gặp dữ liệu nhập không hợp lệ, tầng validation có thể từ chối sớm theo contract. Nếu gặp một trạng thái không thể xảy ra theo thiết kế, cần ghi nhận như lỗi chất lượng dữ liệu hoặc bug thay vì lặng lẽ dùng giá trị dự phòng.
+If invalid input arrives, the validation layer can reject early per contract. If an invariant-impossible state is reached, record it as a data quality issue or bug instead of silently substituting a fallback value.
 
-## 10. Chiến lược xử lý `ArithmeticException`
+## 10. Strategies for handling `ArithmeticException`
 
-`ArithmeticException` là một **unchecked exception** (kế thừa `RuntimeException`), nên Java không bắt buộc ghi `throws` hoặc `catch`. Nhưng việc không bắt buộc xử lý không đồng nghĩa lỗi không quan trọng.
+`ArithmeticException` is an **unchecked exception** (extending `RuntimeException`), so Java does not force `throws` or `catch`. However, not being required to catch it does not mean the error is unimportant.
 
-Ba cách thường dùng:
+Three common approaches:
 
-### A. Cho ngoại lệ lan lên tầng xử lý có trách nhiệm
+### A. Let the exception propagate to a responsible handler
 
-Nếu phép đổi dấu là một bất biến của logic và không có giá trị dự phòng hợp lệ, cứ để `ArithmeticException` lan truyền. Tầng ranh giới của request/job có thể ghi log với ngữ cảnh an toàn, trả mã lỗi phù hợp, rồi tránh commit state chưa hoàn chỉnh.
+If negation is an invariant of the logic with no valid fallback, let `ArithmeticException` propagate. The request/job boundary can log safely with context, return an appropriate error code, and avoid committing incomplete state.
 
-### B. Bắt để chuyển thành lỗi nghiệp vụ có cause
+### B. Catch and translate to a domain error with cause
 
-Nếu đầu vào có thể hợp pháp bị từ chối vì miền dữ liệu, bắt và bọc với thông điệp rõ ràng, **luôn giữ cause**. Không tạo exception mới chỉ với `e.getMessage()` khiến mất stack trace gốc.
+If an input can legitimately be rejected due to domain limits, catch and wrap with a clear message, **always preserving the cause**. Do not create a new exception using only `e.getMessage()`, which discards the original stack trace.
 
-### C. Chuyển sang kiểu rộng hơn theo yêu cầu
+### C. Switch to a wider type as required
 
-Nếu `Integer.MIN_VALUE` là một input hợp lệ và kết quả dương tương ứng cần lưu, dùng `long` **trước phép đổi dấu**. Nếu `Long.MIN_VALUE` cũng phải được đổi dấu, dùng `BigInteger`. Đây là **quyết định domain** về kiểu kết quả, không phải cách “bỏ qua lỗi”.
+If `Integer.MIN_VALUE` is a valid input and its positive opposite must be stored, use `long` **before negation**. If `Long.MIN_VALUE` must also be negated, use `BigInteger`. This is a **domain decision** about result types, not a way to "suppress errors."
 
-**Không nên:**
+**Avoid:**
 
-- Bắt exception rồi trả `0` như thể đã có kết quả.
-- Trả lại input MIN_VALUE như thể đổi dấu thành công.
-- Tự cộng 1/trừ 1 để né ngưỡng mà không có quy tắc nghiệp vụ.
-- Log một chuỗi message rồi bỏ mất `Throwable`/cause.
-- Dựa vào thông báo exception cố định như `"integer overflow"` hoặc `"long overflow"` để điều khiển logic. Nội dung message không phải giao diện nghiệp vụ ổn định; hãy test **kiểu exception**.
+- Catching the exception and returning `0` as if a valid result were computed.
+- Returning the `MIN_VALUE` input as if negation succeeded.
+- Arbitrarily adding or subtracting 1 to dodge the threshold without a business rule.
+- Logging a message string while dropping the `Throwable`/cause.
+- Relying on fixed exception messages like `"integer overflow"` or `"long overflow"` for control flow. Message text is not a stable business interface; test the **exception type**.
 
-## 11. Cách viết test cho `StrictMath.negateExact`
+## 11. How to write tests for `StrictMath.negateExact`
 
-Mấu chốt của checked arithmetic là **kiểm tra biên**, không chỉ kiểm tra các giá trị trung bình. Một bộ test nên bao gồm:
+The crux of checked arithmetic is **boundary testing**, not just testing average values. A test suite should include:
 
-| Nhóm test | `int` | `long` | Kỳ vọng |
+| Test group | `int` | `long` | Expected |
 | --- | --- | --- | --- |
-| Số âm thường | `-125` | `-9_000_000_000L` | Kết quả dương chính xác |
-| Số dương thường | `125` | `9_000_000_000L` | Kết quả âm chính xác |
-| Zero | `0` | `0L` | Trả 0, không exception |
-| MIN_VALUE | `Integer.MIN_VALUE` | `Long.MIN_VALUE` | Ném `ArithmeticException` |
-| MAX_VALUE | `Integer.MAX_VALUE` | `Long.MAX_VALUE` | Trả số âm, không exception |
-| So sánh `Math.negateExact` | Một vài giá trị hợp lệ | Một vài giá trị hợp lệ | Cùng kết quả và semantics |
-| Widen trước negate | `(long) Integer.MIN_VALUE` | `BigInteger.valueOf(Long.MIN_VALUE)` | Có kết quả rộng hơn |
-| Narrow sau negate | Cast `long` về `int` | — | Phải kiểm tra phạm vi nếu cần kết quả đúng |
+| Normal negative | `-125` | `-9_000_000_000L` | Exact positive result |
+| Normal positive | `125` | `9_000_000_000L` | Exact negative result |
+| Zero | `0` | `0L` | Returns 0, no exception |
+| MIN_VALUE | `Integer.MIN_VALUE` | `Long.MIN_VALUE` | Throws `ArithmeticException` |
+| MAX_VALUE | `Integer.MAX_VALUE` | `Long.MAX_VALUE` | Returns negative, no exception |
+| Compare `Math.negateExact` | A few valid values | A few valid values | Same results and semantics |
+| Widen before negate | `(long) Integer.MIN_VALUE` | `BigInteger.valueOf(Long.MIN_VALUE)` | Produces wider result |
+| Narrow after negate | Cast `long` to `int` | — | Must check range if exact result required |
 
-### Những thuộc tính hữu ích khi tự động hóa
+### Useful properties for automation
 
-Với mọi `int x` khác `Integer.MIN_VALUE`:
+For every `int x` other than `Integer.MIN_VALUE`:
 
 ```java
 StrictMath.negateExact(
         StrictMath.negateExact(x)) == x
 ```
 
-Vì phép đổi dấu lần đầu trả một giá trị hợp lệ (khác `Integer.MIN_VALUE`), lần thứ hai trở lại input. Với `x = Integer.MIN_VALUE`, ngay lời gọi thứ nhất phải **ném exception**, không đưa vào phép so sánh.
+Because the first negation returns a valid value (other than `Integer.MIN_VALUE`), the second returns to the input. For `x = Integer.MIN_VALUE`, the very first call must **throw an exception** rather than entering the comparison.
 
-Tương tự với `long x` khác `Long.MIN_VALUE`.
+The same holds for `long x` other than `Long.MIN_VALUE`.
 
-Có thể test “đảo dấu hai lần trở về điểm xuất phát” cho nhiều input ngẫu nhiên, nhưng **phải test riêng các điểm biên**. Kiểm thử ngẫu nhiên thuần túy gần như chắc chắn bỏ qua đúng `MIN_VALUE` trong không gian 32/64 bit.
+You can test "double negation returns to the start" over many random inputs, but **you must test the boundary points explicitly**. Pure random testing is virtually guaranteed to miss `MIN_VALUE` in a 32/64-bit space.
 
-### Đảm bảo test phân biệt toán tử và API
+### Ensure tests distinguish the operator from the API
 
-Một test chỉ làm:
+A test that only checks:
 
 ```java
 assert StrictMath.negateExact(-1) == 1;
 ```
 
-không thể phát hiện lập trình viên thay nhầm bằng `-x` vì cả hai đều trả 1 khi input bình thường. Test quan trọng nhất là **MIN_VALUE phải ném `ArithmeticException`**.
+cannot detect if a developer accidentally replaced it with `-x`, because both return 1 on normal inputs. The most critical test is that **`MIN_VALUE` must throw `ArithmeticException`**.
 
-Có thể dùng JUnit nếu dự án có framework test, nhưng chương trình đầy đủ ở phần 5 không cần dependency bên ngoài và kiểm tra cùng những tính chất cốt lõi bằng `AssertionError`. Không cần bật `-ea` vì `check(...)` là code gọi explicit, không phải Java keyword `assert`.
+You can use JUnit if the project has a test framework, though the complete program in Section 5 needs no external dependencies and verifies the same core properties with `AssertionError`. `-ea` is not needed because `check(...)` is an explicit method call, not Java's `assert` keyword.
 
-## 12. Cách đọc và chọn overload khi type inference gây nhầm
+## 12. Reading and choosing overloads when type inference confuses
 
-`StrictMath.negateExact` chọn kiểu theo biểu thức **trước khi gọi method**, không theo kiểu biến ở vế trái sau khi có kết quả.
+`StrictMath.negateExact` selects its overload based on the argument expression **before the method call**, not on the left-hand variable type receiving the result.
 
 ```java
 int a = -10;
-long resultA = StrictMath.negateExact(a);     // chọn int, rồi widen sang long
-long resultB = StrictMath.negateExact((long) a); // chọn long
+long resultA = StrictMath.negateExact(a);     // picks int, then widens to long
+long resultB = StrictMath.negateExact((long) a); // picks long
 ```
 
-Hai giá trị đều là 10 vì `-10` an toàn ở cả hai kiểu. Nhưng khi `a = Integer.MIN_VALUE`, `resultA` ném ngoại lệ và `resultB` trả `2_147_483_648L`.
+Both produce 10 because `-10` is safe in both types. However, when `a = Integer.MIN_VALUE`, `resultA` throws while `resultB` returns `2_147_483_648L`.
 
-### Literal và biểu thức phức hợp
+### Literals and compound expressions
 
 ```java
 int x = 3;
-long y = StrictMath.negateExact(x + 1L); // x + 1L là long
+long y = StrictMath.negateExact(x + 1L); // x + 1L is long
 ```
 
-Kiểu biểu thức `x + 1L` là `long` theo *binary numeric promotion*, nên chọn overload `long`. Nhưng nếu `x + 1` thực hiện **tràn trong int trước khi gọi**, `negateExact` chỉ thấy **giá trị đã bị tràn** và không có cách nào khôi phục toán hạng ban đầu.
+The expression `x + 1L` has type `long` via *binary numeric promotion*, selecting the `long` overload. However, if `x + 1` **overflows in `int` before the call**, `negateExact` only sees the **already overflowed value** and has no way to recover the original operands.
 
-Ví dụ:
+Example:
 
 ```java
 int max = Integer.MAX_VALUE;
 int wrapped = max + 1;        // Integer.MIN_VALUE
-// StrictMath.negateExact(wrapped) ném ArithmeticException.
-// Nó chỉ phát hiện xấu ở bước đổi dấu, không chỉ ra phép cộng trước đã tràn.
+// StrictMath.negateExact(wrapped) throws ArithmeticException.
+// It only catches badness at the negation step, not the prior overflowing addition.
 ```
 
-Để phát hiện phép cộng ngay tại nơi xảy ra:
+To detect addition overflow right where it happens:
 
 ```java
 int checkedSum = Math.addExact(max, 1); // ArithmeticException
 ```
 
-**Nguyên tắc:** kiểm tra tràn **từng phép toán cần chính xác**, không chỉ kiểm tra tại bước cuối. `negateExact` không “rửa sạch” hoặc phát hiện mọi lỗi đã xảy ra trước đó.
+**Rule:** check overflow on **every operation that must be exact**, not only at the final step. `negateExact` cannot "clean up" or detect errors that already occurred upstream.
 
-## 13. `StrictMath.negateExact` không giải quyết mọi yêu cầu số học
+## 13. `StrictMath.negateExact` does not solve every arithmetic requirement
 
-| Bài toán | Lựa chọn phù hợp | Vì sao |
+| Problem | Appropriate choice | Why |
 | --- | --- | --- |
-| Đổi dấu `int`/`long` và muốn ném khi tràn | `StrictMath.negateExact` hoặc `Math.negateExact` | Đúng hợp đồng checked negation |
-| Cộng/trừ/nhân nguyên và muốn ném khi tràn | `Math.addExact`, `subtractExact`, `multiplyExact` hoặc đối ứng `StrictMath` | Kiểm tra tại từng phép toán |
-| Chuyển `long` sang `int` và muốn ném khi vượt phạm vi | `Math.toIntExact` | Kiểm tra narrowing conversion |
-| Đổi dấu `Long.MIN_VALUE` thành số dương chính xác | `BigInteger.valueOf(x).negate()` | Kết quả nằm ngoài phạm vi `long` |
-| Đổi dấu số tiền thập phân chính xác | `BigDecimal.negate()` khi domain phù hợp | Không dùng floating-point cho tiền nếu cần decimal exact |
-| Cố ý dùng số học nguyên wraparound | Toán tử nguyên theo hợp đồng code | Không cần `negateExact` nếu wrap là ngữ nghĩa thiết kế |
-| Giới hạn/saturating arithmetic | Thuật toán saturating được định nghĩa rõ | `negateExact` ném lỗi, không tự clamp |
+| Negate `int`/`long` and throw on overflow | `StrictMath.negateExact` or `Math.negateExact` | Exact checked negation contract |
+| Add/subtract/multiply integers and throw on overflow | `Math.addExact`, `subtractExact`, `multiplyExact` or `StrictMath` equivalents | Checks at each operation |
+| Convert `long` to `int` and throw if out of range | `Math.toIntExact` | Checks narrowing conversion |
+| Negate `Long.MIN_VALUE` into an exact positive number | `BigInteger.valueOf(x).negate()` | Result exceeds `long` range |
+| Negate exact decimal money | `BigDecimal.negate()` when domain fits | Avoid floating-point for decimal-exact money |
+| Intentional wraparound integer arithmetic | Ordinary integer operators per code contract | No need for `negateExact` if wrap is designed semantics |
+| Clamping/saturating arithmetic | Explicitly defined saturating algorithm | `negateExact` throws, does not clamp |
 
-**Tránh sự nhầm lẫn “exact nghĩa là BigInteger”:** `negateExact` không mở rộng số bit lưu trữ. Nó hoặc trả đúng số đối **trong cùng kiểu nguyên**, hoặc ném exception. Nếu giá trị toán học hợp lệ nhưng kiểu không đủ rộng, **đổi kiểu dữ liệu/đích trả về** mới giải quyết được.
+**Avoid confusing "exact means BigInteger":** `negateExact` does not add storage bits. It either returns the exact opposite **in the same integer type** or throws an exception. If a mathematical value is valid but the type is too narrow, **changing the data/return type** is what solves it.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi / suy nghĩ sai | Hậu quả | Cách làm đúng |
+| Mistake / misconception | Consequence | Correct approach |
 | --- | --- | --- |
-| Dùng `-x` cho giá trị phải không tràn | `MIN_VALUE` wrap thành chính nó | `StrictMath.negateExact(x)` |
-| Nghĩ mọi input âm đều có số đối dương cùng kiểu | `MIN_VALUE` không có số đối biểu diễn được | Kiểm tra tràn hoặc nới kiểu |
-| Gọi `StrictMath.negateExact(Integer.MIN_VALUE)` rồi kỳ vọng số dương `int` | Không tồn tại kết quả int đó | Chấp nhận exception hoặc tính theo long |
-| Cast kết quả sang long **sau** khi gọi overload int | Ngoại lệ đã xảy ra trước cast | Cast input `(long) x` trước |
-| Cast long chứa `2_147_483_648L` về int | Có thể wrap trở lại số âm | `Math.toIntExact` nếu cần checked narrowing |
-| Tính `-Long.MIN_VALUE` trước khi tạo `BigInteger` | Giá trị đã wrap, mất số mong muốn | `BigInteger.valueOf(x).negate()` |
-| Nhầm `negateExact` với `abs` | Số dương bị đổi thành âm thay vì giữ nguyên | Chọn theo mục đích |
-| Nghĩ `StrictMath` làm phép nguyên “exact hơn” `Math` | Cùng hợp đồng exact integer negation | Chọn style nhất quán |
-| Cho rằng `negateExact` nhận `double` | Không có overload phù hợp | Dùng đúng API cho floating-point |
-| Bỏ qua kiểu byte/short khi cast ngược | Kết quả 128 từ byte -128 bị narrowing wrap | Kiểm tra miền đích trước cast |
-| Chỉ test `-1`, `1`, không test `MIN_VALUE` | Không phát hiện điểm tràn duy nhất | Có boundary tests |
-| Bắt `ArithmeticException` rồi trả input hoặc `0` | Che lỗi, tạo dữ liệu sai | Fail/validate/domain exception có cause |
-| Nghĩ `negateExact` phát hiện phép cộng đã tràn trước đó | Chỉ kiểm tra phép đổi dấu được gọi | Dùng `addExact` cho phép cộng |
-| So sánh chuỗi message của `ArithmeticException` | Test phụ thuộc runtime | Test loại exception và kết quả |
-| Cập nhật state trước phép toán checked | Có thể để lại partial side effects khi ném exception | Tính/validate trước, dùng transaction khi cần |
+| Using `-x` when overflow must not happen | `MIN_VALUE` wraps to itself | `StrictMath.negateExact(x)` |
+| Thinking every negative input has a positive opposite in the same type | `MIN_VALUE` has no representable positive opposite | Check overflow or widen type |
+| Calling `StrictMath.negateExact(Integer.MIN_VALUE)` expecting a positive `int` | No such `int` result exists | Accept exception or compute in `long` |
+| Casting result to `long` **after** calling the `int` overload | Exception occurs before cast | Cast input `(long) x` first |
+| Casting a `long` holding `2_147_483_648L` back to `int` | Can wrap back to a negative number | `Math.toIntExact` if checked narrowing is needed |
+| Computing `-Long.MIN_VALUE` before creating `BigInteger` | Value already wrapped, desired number lost | `BigInteger.valueOf(x).negate()` |
+| Confusing `negateExact` with `abs` | Positive numbers become negative instead of staying positive | Choose according to intent |
+| Thinking `StrictMath` does "more exact" integer math than `Math` | Identical exact integer negation contract | Choose style consistently |
+| Assuming `negateExact` accepts `double` | No matching overload | Use appropriate floating-point APIs |
+| Ignoring `byte`/`short` narrowing when casting back | Result 128 from `byte` -128 wraps on narrowing | Check target range before casting |
+| Testing only `-1`, `1`, skipping `MIN_VALUE` | Misses the sole overflow point | Include boundary tests |
+| Catching `ArithmeticException` and returning input or `0` | Hides errors, produces corrupt data | Fail/validate/domain exception with cause |
+| Thinking `negateExact` detects prior overflowing additions | Only checks the negation call itself | Use `addExact` for the addition |
+| Comparing `ArithmeticException` message strings | Test becomes runtime-dependent | Test exception type and results |
+| Mutating state before a checked operation | Can leave partial side effects if an exception is thrown | Compute/validate first, use transactions when needed |
 
-## 15. Checklist ứng dụng
+## 15. Application checklist
 
-1. **Kiểu input đúng chưa?** `int`/`long`, hay `byte`/`short` được promote?
-2. **Kết quả cần nằm trong cùng kiểu không?** Nếu bắt buộc, dùng `negateExact` và xử lý trường hợp `MIN_VALUE`.
-3. **Nếu domain cho phép kết quả rộng hơn, đã widen trước khi đổi dấu chưa?**
-4. **Nếu là `Long.MIN_VALUE` và cần số dương thật, đã chọn `BigInteger` chưa?**
-5. **Nếu có phép cộng/trừ/nhân trước đó, đã kiểm tra tràn tại các phép toán đó chưa?**
-6. **Đã kiểm tra không narrowing cast âm thầm sau bước checked negation chưa?**
-7. **Các test có 0, giá trị thường, MAX_VALUE và MIN_VALUE cho cả `int`/`long` không?**
-8. **Ứng dụng có xử lý `ArithmeticException` ở tầng thích hợp, không che lỗi không?**
-9. **Nếu ghi database hoặc cập nhật state, đã tính toán trước side effects và có transaction khi cần chưa?**
-10. **Đang dùng Java 14+ và API chính thức hiện còn hỗ trợ, không dựa trên tính năng preview không?**
+1. **Are input types right?** `int`/`long`, or promoted `byte`/`short`?
+2. **Must the result fit in the same type?** If required, use `negateExact` and handle the `MIN_VALUE` case.
+3. **If the domain allows a wider result, did you widen before negating?**
+4. **If handling `Long.MIN_VALUE` and a true positive is required, did you choose `BigInteger`?**
+5. **If there were prior additions/subtractions/multiplications, were they overflow-checked too?**
+6. **Have you verified there is no silent narrowing cast after checked negation?**
+7. **Do tests include 0, normal values, MAX_VALUE, and MIN_VALUE for both `int`/`long`?**
+8. **Does the application handle `ArithmeticException` at the right layer without hiding errors?**
+9. **If writing to a database or updating state, are computations done before side effects and wrapped in a transaction if needed?**
+10. **Are you targeting Java 14+ with current official APIs, without relying on preview features?**
 
-## 16. Bài tập ngắn có đáp án
+## 16. Short exercises with answers
 
-**Bài 1.** `StrictMath.negateExact(0)` và `StrictMath.negateExact(-7)` cho kết quả gì?
+**Exercise 1.** What do `StrictMath.negateExact(0)` and `StrictMath.negateExact(-7)` return?
 
-**Đáp án:** `0` và `7`.
+**Answer:** `0` and `7`.
 
-**Bài 2.** `StrictMath.negateExact(Integer.MIN_VALUE)` trả `Integer.MIN_VALUE` hay ném lỗi?
+**Exercise 2.** Does `StrictMath.negateExact(Integer.MIN_VALUE)` return `Integer.MIN_VALUE` or throw?
 
-**Đáp án:** Ném `ArithmeticException`; chính giá trị `Integer.MIN_VALUE` là trường hợp overflow khi đổi dấu kiểu int.
+**Answer:** It throws `ArithmeticException`; `Integer.MIN_VALUE` itself is the overflow case for `int` negation.
 
-**Bài 3.** `-Integer.MIN_VALUE` cho kết quả gì?
+**Exercise 3.** What does `-Integer.MIN_VALUE` evaluate to?
 
-**Đáp án:** Trả lại `Integer.MIN_VALUE` do phép đổi dấu một ngôi trên `int` tràn theo bù hai, không có exception.
+**Answer:** Returns `Integer.MIN_VALUE` because unary minus on `int` overflows under two's complement without throwing an exception.
 
-**Bài 4.** `long x = StrictMath.negateExact((long) Integer.MIN_VALUE);` có hợp lệ không?
+**Exercise 4.** Is `long x = StrictMath.negateExact((long) Integer.MIN_VALUE);` valid?
 
-**Đáp án:** Có, kết quả là `2_147_483_648L`. Cast trước phép toán khiến overload `long` được gọi.
+**Answer:** Yes, the result is `2_147_483_648L`. Casting before the operation causes the `long` overload to be called.
 
-**Bài 5.** Vì sao `long x = (long) StrictMath.negateExact(Integer.MIN_VALUE);` không tương đương bài 4?
+**Exercise 5.** Why is `long x = (long) StrictMath.negateExact(Integer.MIN_VALUE);` not equivalent to Exercise 4?
 
-**Đáp án:** Overload `int` chạy trước và ném exception; cast ngoài không bao giờ tới lượt.
+**Answer:** The `int` overload executes first and throws an exception; the outer cast is never reached.
 
-**Bài 6.** Muốn tính số đối của `Long.MIN_VALUE` chính xác, dùng gì?
+**Exercise 6.** What should be used to compute the exact opposite of `Long.MIN_VALUE`?
 
-**Đáp án:** `BigInteger.valueOf(Long.MIN_VALUE).negate()`; kết quả là `9223372036854775808`, không thể chứa trong `long`.
+**Answer:** `BigInteger.valueOf(Long.MIN_VALUE).negate()`; the result is `9223372036854775808`, which cannot fit in `long`.
 
-**Bài 7.** `Math.negateExact` và `StrictMath.negateExact` khác về xử lý overflow của `int` không?
+**Exercise 7.** Do `Math.negateExact` and `StrictMath.negateExact` differ in how they handle `int` overflow?
 
-**Đáp án:** Không. Cùng hợp đồng giá trị/`ArithmeticException`; khác ở class chứa method và mốc bổ sung API (`Math` từ Java 8, `StrictMath` từ Java 14).
+**Answer:** No. Same value/`ArithmeticException` contract; they differ in the enclosing class and when the API was added (`Math` since Java 8, `StrictMath` since Java 14).
 
-**Bài 8.** Nếu tính `int sum = a + b;` đã overflow rồi mới gọi `StrictMath.negateExact(sum)`, method có phát hiện được lỗi của phép cộng ban đầu không?
+**Exercise 8.** If `int sum = a + b;` already overflowed before calling `StrictMath.negateExact(sum)`, will the method detect the error in the original addition?
 
-**Đáp án:** Không bảo đảm. `negateExact` chỉ kiểm tra phép đổi dấu của **giá trị sum đã nhận**. Dùng `Math.addExact(a,b)` ngay tại phép cộng khi cần an toàn.
+**Answer:** Not guaranteed. `negateExact` only checks negation of the **received `sum` value**. Use `Math.addExact(a,b)` right at the addition when safety is needed.
 
-## 17. Nguồn tài liệu chính thức còn áp dụng
+## 17. Current official references
 
-- [Oracle Java 25 API — `StrictMath`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html): chữ ký `negateExact(int/long)`, `Since: 14` và ngoại lệ khi overflow.
-- [Oracle Java 14 API — `StrictMath`](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/StrictMath.html): xác nhận thời điểm phương thức được bổ sung trong Java 14.
-- [Oracle Java 25 API — `Math`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `negateExact`, `subtractExact`, `addExact` và `toIntExact`.
-- [Oracle Java 25 API — `BigInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): `valueOf(long)` và `negate()` cho số nguyên vượt `long`.
-- [Java Language Specification 25 — Unary Minus Operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.15.4): quy tắc toán tử `-` với số nguyên và trường hợp `MIN_VALUE`.
+- [Oracle Java 25 API — `StrictMath`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html): `negateExact(int/long)` signatures, `Since: 14`, and overflow exception.
+- [Oracle Java 14 API — `StrictMath`](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/StrictMath.html): confirms when the methods were added in Java 14.
+- [Oracle Java 25 API — `Math`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `negateExact`, `subtractExact`, `addExact`, and `toIntExact`.
+- [Oracle Java 25 API — `BigInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): `valueOf(long)` and `negate()` for integers exceeding `long`.
+- [Java Language Specification 25 — Unary Minus Operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.15.4): rules for `-` on integers and the `MIN_VALUE` case.
 
-**Ghi nhớ:** `StrictMath.negateExact` có từ **Java 14** và vẫn hữu ích trong Java hiện đại để **đổi dấu `int`/`long` mà không âm thầm chấp nhận tràn**. Nó **chỉ ném `ArithmeticException` ở `MIN_VALUE`**, không mở rộng kiểu trả về. Nếu cần kết quả lớn hơn giới hạn kiểu, **widen trước khi đổi dấu** hoặc dùng `BigInteger`; nếu có nhiều phép toán liên tiếp, hãy kiểm tra tràn ở **từng phép toán cần chính xác**.
+**Takeaway:** `StrictMath.negateExact` has existed since **Java 14** and remains useful in modern Java to **negate `int`/`long` without silently accepting overflow**. It **only throws `ArithmeticException` at `MIN_VALUE`** and does not widen the return type. If a result larger than the type limit is needed, **widen before negating** or use `BigInteger`; across consecutive operations, check overflow at **each operation that must be exact**.

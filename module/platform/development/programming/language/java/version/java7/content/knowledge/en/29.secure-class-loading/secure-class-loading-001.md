@@ -1,37 +1,37 @@
-# Quan hệ giữa class loader, định danh lớp và tài nguyên trong Java
+# Relationship Between Class Loaders, Class Identity, and Resources in Java
 
-**Chủ đề:** Java 7 — Nạp lớp an toàn  
-**Bài học:** Quan hệ giữa class loader, định danh lớp và tài nguyên  
-**Môi trường thực hành:** Java 17+ (các khái niệm class loader có từ Java rất sớm và **vẫn hiện hành**). Ví dụ dùng API chuẩn `ClassLoader`, `Class`, `URLClassLoader`, `Module`, `ServiceLoader`, `JavaCompiler`. Không dựa vào extension mechanism cũ, `SecurityManager` như một sandbox mới, hoặc truy cập `sun.*`/`jdk.internal.*` không được hỗ trợ.
+**Topic:** Java 7 — Secure Class Loading  
+**Lesson:** Relationship Between Class Loaders, Class Identity, and Resources  
+**Practice environment:** Java 17+ (class loader concepts have existed since very early Java and are **still current**). Examples use standard APIs `ClassLoader`, `Class`, `URLClassLoader`, `Module`, `ServiceLoader`, `JavaCompiler`. Do not rely on the legacy extension mechanism, `SecurityManager` as a new sandbox, or unsupported `sun.*`/`jdk.internal.*` access.
 
-## 1. Vì sao cùng tên lớp chưa chắc cùng lớp?
+## 1. Why the Same Class Name Does Not Guarantee the Same Class
 
-Trong mã nguồn, một kiểu thường được nhận diện bằng tên như `com.example.plugins.Task`. Nhưng JVM có thể chạy nhiều phiên bản của cùng thư viện trong những **không gian nạp lớp (class loader namespaces)** khác nhau.
+In source code, a type is usually identified by a name such as `com.example.plugins.Task`. However, the JVM can run multiple versions of the same library in different **class loader namespaces**.
 
-Quy tắc trung tâm của JVM:
+Core rule of the JVM:
 
-> **Danh tính runtime của một class/interface thông thường được xác định bởi cặp (binary name, defining class loader).**
+> **The runtime identity of an ordinary class/interface is determined by the pair (binary name, defining class loader).**
 
-Điều đó có nghĩa:
+That means:
 
-- Cùng **binary name** và cùng **defining loader** → cùng runtime class (với class thông thường).
-- Cùng binary name nhưng **defining loader khác nhau** → **hai class khác nhau**, dù bytecode giống hệt.
-- Hai `Class<?>` có cùng `getName()` chưa chắc `==`, `isAssignableFrom` hay cast tương thích.
-- Hai bản copy của interface chung được nạp bởi hai loader riêng cũng có thể gây lỗi plugin `ClassCastException` hoặc `LinkageError`.
-- Một loader **được yêu cầu** nạp class không nhất thiết là loader **định nghĩa** class đó: delegation có thể chuyển công việc cho parent.
+- Same **binary name** and same **defining loader** → same runtime class (for an ordinary class).
+- Same binary name but **different defining loaders** → **two distinct classes**, even if the bytecode is identical.
+- Two `Class<?>` objects with the same `getName()` are not necessarily `==`, `isAssignableFrom`, or cast-compatible.
+- Two copies of a shared interface loaded by two separate loaders can also cause plugin `ClassCastException` or `LinkageError` failures.
+- A loader **asked** to load a class is not necessarily the loader that **defines** that class: delegation can forward the work to a parent.
 
-Đây không phải một vấn đề chỉ tồn tại trong app server cũ. Nó xuất hiện ở hệ thống plugin hiện đại, hệ thống chạy nhiều phiên bản library, test tools, JDK modules/class loaders và hot reload.
+This is not an issue limited to legacy app servers. It appears in modern plugin systems, systems running multiple library versions, test tools, JDK modules/class loaders, and hot reload.
 
-### 1.1. Mô hình một host và hai plugin
+### 1.1. Model of One Host and Two Plugins
 
 ```text
 JVM
  ├─ Bootstrap loader
  │    └─ java.lang.String, java.lang.Object, ...
  ├─ Platform class loader
- │    └─ Một phần platform modules
+ │    └─ A subset of platform modules
  └─ Application / system class loader
-      └─ com.example.api.TaskPlugin   <-- HỢP ĐỒNG CHUNG
+      └─ com.example.api.TaskPlugin   <-- SHARED CONTRACT
            |
            +-- Plugin loader A
            |     └─ com.example.plugin.Widget  (Class object A)
@@ -39,48 +39,48 @@ JVM
            +-- Plugin loader B
                  └─ com.example.plugin.Widget  (Class object B)
 
-Class object A != Class object B dù đều getName()=="com.example.plugin.Widget"
+Class object A != Class object B even though both have getName()=="com.example.plugin.Widget"
 ```
 
-**Phân biệt quan trọng:** class loader không chỉ là nơi “tìm file .class”. Nó tham gia quyết định **runtime type identity**, quy tắc delegation, tài nguyên đi kèm code, module visibility, lifecycle và khả năng tách biệt thư viện. Nhưng **class loader isolation không tự là security sandbox** cho bytecode không đáng tin cậy.
+**Important distinction:** a class loader is not merely a place to “find `.class` files.” It participates in determining **runtime type identity**, delegation rules, resources bundled with code, module visibility, lifecycle, and library isolation capability. However, **class loader isolation is not itself a security sandbox** for untrusted bytecode.
 
-## 2. Class loading, linking và initialization khác nhau
+## 2. Class Loading, Linking, and Initialization Differ
 
-Một câu như “class đã được load” có thể che nhiều giai đoạn JVM:
+A phrase like “the class has been loaded” can mask multiple JVM phases:
 
-1. **Loading:** tìm binary representation và tạo `Class<?>`.
-2. **Linking:** verification, preparation và resolution theo các quy định JVM; resolution có thể lười (lazy).
-3. **Initialization:** chạy class initialization, ví dụ static field initializers và static blocks.
+1. **Loading:** finding the binary representation and creating `Class<?>`.
+2. **Linking:** verification, preparation, and resolution according to JVM rules; resolution may be lazy.
+3. **Initialization:** running class initialization, such as static field initializers and static blocks.
 
-`ClassLoader.loadClass("x.Y")` thường dùng để load class, không mặc định khởi tạo nó. `Class.forName(String)` overload một tham số có thể **kích hoạt initialization** theo API; `Class.forName(name, false, loader)` yêu cầu không initialize tại thời điểm đó.
+`ClassLoader.loadClass("x.Y")` is typically used to load a class without initializing it by default. The single-argument overload `Class.forName(String)` can **trigger initialization** per its API; `Class.forName(name, false, loader)` requests not initializing at that point.
 
-Không nên gọi `Class.forName(name,false,loader)` là một phép “kiểm tra an toàn tuyệt đối”. Class vẫn có thể được verified/linked, loader thực thi code riêng, và các thao tác sau có thể kích hoạt initialization hay các side effects khác.
+`Class.forName(name,false,loader)` should not be called an “absolute safety check.” The class can still be verified/linked, the loader executes its own code, and subsequent operations can trigger initialization or other side effects.
 
-### 2.1. Vì sao biết giai đoạn này có ích?
+### 2.1. Why Knowing These Phases Is Useful
 
-- Một plugin có static initializer gọi filesystem/network trước khi app có đủ kiểm soát.
-- Một dependency bị thiếu chỉ lộ ra khi JVM giải quyết một reference, không nhất thiết ngay khi bạn lấy được `Class<?>`.
-- Code có thể xử lý `ClassNotFoundException` sai chỗ, trong khi lỗi runtime thực tế là `NoClassDefFoundError`.
-- Kết quả `loadClass` có thể là một `Class` do parent định nghĩa chứ không phải phiên bản JAR mà bạn vừa thêm vào child loader.
+- A plugin has a static initializer that calls the filesystem/network before the app has sufficient control.
+- A missing dependency is only exposed when the JVM resolves a reference, not necessarily as soon as you obtain `Class<?>`.
+- Code may handle `ClassNotFoundException` in the wrong place, while the actual runtime error is `NoClassDefFoundError`.
+- The result of `loadClass` may be a `Class` defined by the parent rather than the JAR version you just added to the child loader.
 
-## 3. Bootstrap, platform, application và custom loaders
+## 3. Bootstrap, Platform, Application, and Custom Loaders
 
-JDK hiện đại thường có các tầng quan trọng:
+Modern JDKs typically have key layers:
 
-| Thành phần | Vai trò | Điểm cần nhớ |
+| Component | Role | Key Point to Remember |
 | --- | --- | --- |
-| Bootstrap class loader | Load những lớp nền tảng quan trọng của JVM | Thường biểu diễn bằng `null` ở `Class.getClassLoader()` |
-| Platform class loader | Load một phần Java platform modules | Lấy qua `ClassLoader.getPlatformClassLoader()` |
-| System/application class loader | Load ứng dụng theo class path hoặc module configuration | `ClassLoader.getSystemClassLoader()` |
-| Custom `ClassLoader` | Không gian nạp lớp do ứng dụng/framework định nghĩa | Có thể delegate/định nghĩa classes và resources |
-| `URLClassLoader` | Loader hữu ích cho URLs như thư mục/JAR | `AutoCloseable`; cần đóng để giải phóng file/JAR handles |
-| Thread context class loader (TCCL) | Một **tham chiếu loader gắn với thread**, thường dùng cho service/provider discovery | Không phải luôn là defining loader của code đang chạy |
+| Bootstrap class loader | Loads core JVM platform classes | Usually represented by `null` in `Class.getClassLoader()` |
+| Platform class loader | Loads a subset of Java platform modules | Obtained via `ClassLoader.getPlatformClassLoader()` |
+| System/application class loader | Loads the application according to the class path or module configuration | `ClassLoader.getSystemClassLoader()` |
+| Custom `ClassLoader` | Class loading namespace defined by the application/framework | Can delegate/define classes and resources |
+| `URLClassLoader` | Useful loader for URLs such as directories/JARs | `AutoCloseable`; must be closed to release file/JAR handles |
+| Thread context class loader (TCCL) | A **loader reference attached to a thread**, often used for service/provider discovery | Not always the defining loader of the currently executing code |
 
-**Chú ý:** không phải mọi JVM deployment đều có đúng hình cây như ví dụ. Platform/system loaders có thể được cấu hình/customized. API contract và actual loader identity mới là điều cần kiểm tra.
+**Note:** not every JVM deployment has the exact tree shape shown in the example. Platform/system loaders can be configured/customized. The API contract and actual loader identity are what must be checked.
 
-### 3.1. Chương trình độc lập: xem các loader quan trọng
+### 3.1. Standalone Program: Inspecting Key Loaders
 
-Lưu `LoaderHierarchyDemo.java`:
+Save `LoaderHierarchyDemo.java`:
 
 ```java
 public class LoaderHierarchyDemo {
@@ -96,14 +96,14 @@ public class LoaderHierarchyDemo {
 }
 ```
 
-Biên dịch/chạy trên JDK 17+ với classpath mặc định:
+Compile/run on JDK 17+ with the default classpath:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all LoaderHierarchyDemo.java
 java LoaderHierarchyDemo
 ```
 
-**stdout đã kiểm thử trong môi trường classpath tiêu chuẩn:**
+**Tested stdout in a standard classpath environment:**
 
 ```text
 application-loader-present=true
@@ -112,23 +112,23 @@ string-bootstrap-null=true
 system-loader-matches-main=true
 ```
 
-Demo không dựa vào tên class implementation loader như `jdk.internal.loader.ClassLoaders$AppClassLoader`. Đây là implementation detail có thể thay đổi. Ở môi trường tùy biến, loader của ứng dụng không bắt buộc trùng system loader; test demo đang minh họa **một cấu hình phổ biến**, không nên copy boolean cuối làm assertion xuyên mọi deployment.
+The demo does not rely on loader implementation class names such as `jdk.internal.loader.ClassLoaders$AppClassLoader`. That is an implementation detail subject to change. In customized environments, the application's loader does not have to match the system loader; the test demo illustrates **a common configuration**, and the final boolean should not be copied as an assertion across all deployments.
 
-## 4. Defining loader và initiating loader
+## 4. Defining Loader and Initiating Loader
 
-JVM phân biệt:
+The JVM distinguishes:
 
-- **Defining loader:** loader tạo `Class<?>` từ class bytes bằng `defineClass` hoặc cơ chế định nghĩa tương đương.
-- **Initiating loader:** loader mà JVM ghi nhận đã khởi xướng việc load class. Nó có thể tự định nghĩa hoặc được parent nạp giúp.
-- **Delegation:** loader con hỏi parent trước rồi mới tìm trong nguồn của chính nó theo thuật toán mặc định.
+- **Defining loader:** the loader that creates `Class<?>` from class bytes via `defineClass` or an equivalent defining mechanism.
+- **Initiating loader:** the loader that the JVM records as having initiated loading the class. It may define the class itself or have a parent load it.
+- **Delegation:** the child loader asks its parent first before searching its own sources according to the default algorithm.
 
-Ví dụ child loader được gọi `child.loadClass("java.lang.String")` nhưng `String.class.getClassLoader()==null` vì bootstrap đã định nghĩa nó.
+For example, a child loader receives `child.loadClass("java.lang.String")`, yet `String.class.getClassLoader()==null` because the bootstrap loader defined it.
 
-**Không suy ngược rằng `obj.getClass().getClassLoader()==child` chỉ vì bạn gọi `child.loadClass(...)`.** Hỏi loader nào định nghĩa class bằng `getClassLoader()`.
+**Do not infer backward that `obj.getClass().getClassLoader()==child` just because you called `child.loadClass(...)`.** Query which loader defined the class using `getClassLoader()`.
 
-### 4.1. Chương trình: child yêu cầu nhưng parent định nghĩa
+### 4.1. Program: Child Requests but Parent Defines
 
-Lưu `InitiatingVsDefiningDemo.java`:
+Save `InitiatingVsDefiningDemo.java`:
 
 ```java
 import java.net.URL;
@@ -153,7 +153,7 @@ javac -encoding UTF-8 -Xlint:all InitiatingVsDefiningDemo.java
 java InitiatingVsDefiningDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 parent-defined-same-class=true
@@ -162,24 +162,24 @@ parent-is-defining=true
 bootstrap-string-null-loader=true
 ```
 
-Child có **0 URLs**, nên nó không có nguồn để tự định nghĩa class. Nó delegate tới parent — parent trả đúng class đã nạp từ application classpath. Cơ chế này giải thích tại sao **đối tượng loader đi tìm** không phải lúc nào cũng là **loader quyết định identity**.
+The child has **0 URLs**, so it has no source to define the class itself. It delegates to the parent — the parent returns the exact class already loaded from the application classpath. This mechanism explains why **the loader object that initiates the lookup** is not always **the loader that determines identity**.
 
-## 5. Cùng binary name nhưng hai loader: hai kiểu không cast được
+## 5. Same Binary Name but Two Loaders: Two Incompatible Types for Casting
 
-Một trong những lỗi thường thấy ở plugin/runtime là:
+One of the common errors in plugins/runtime is:
 
 ```text
 java.lang.ClassCastException:
   class example.Widget cannot be cast to class example.Widget
 ```
 
-Thông báo trông mâu thuẫn vì tên lớp giống nhau. Nhưng hai class objects có **defining loaders khác nhau**.
+The message looks contradictory because the class names are identical. However, the two class objects have **different defining loaders**.
 
-Để chứng minh đúng cách, chương trình sau dùng `JavaCompiler` của **JDK** tạo một `example.identity.Widget` trong thư mục tạm, rồi dùng **hai `URLClassLoader` khác nhau** load cùng class file. Không tải bytecode từ mạng và không sửa project.
+To demonstrate this properly, the following program uses the **JDK**'s `JavaCompiler` to create an `example.identity.Widget` in a temporary directory, then uses **two different `URLClassLoader` instances** to load the same class file. No bytecode is downloaded from the network and no project files are modified.
 
-### 5.1. Chương trình: chứng minh class identity
+### 5.1. Program: Demonstrating Class Identity
 
-Lưu `ClassIdentityDemo.java`:
+Save `ClassIdentityDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -227,7 +227,7 @@ javac -encoding UTF-8 -Xlint:all ClassIdentityDemo.java
 java ClassIdentityDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 same-binary-name=true
@@ -236,91 +236,91 @@ distinct-class-object=true
 cross-loader-cast-denied=true
 ```
 
-**Đọc kỹ:**
+**Read carefully:**
 
-1. `JavaCompiler` biên dịch đúng **một** source file, ra một phiên bản bytecode.
-2. `first` và `second` cùng thấy đúng URL thư mục; nhưng **mỗi loader tự định nghĩa** `Widget`.
-3. `one.getName().equals(two.getName())` là true.
-4. `one != two` và `one.getClassLoader()!=two.getClassLoader()` là true.
-5. Instance được tạo bởi `one` không thể cast thành `two`: `Class.cast` ném `ClassCastException`.
+1. `JavaCompiler` compiles **exactly one** source file, producing one bytecode version.
+2. `first` and `second` see the exact same directory URL; yet **each loader defines** `Widget` itself.
+3. `one.getName().equals(two.getName())` is true.
+4. `one != two` and `one.getClassLoader()!=two.getClassLoader()` are true.
+5. The instance created by `one` cannot be cast to `two`: `Class.cast` throws `ClassCastException`.
 
-Vấn đề không nằm ở khác version bytecode; ngay cả bytecode giống hệt vẫn tạo **hai runtime types** khi định nghĩa bởi hai loaders.
+The issue does not lie in differing bytecode versions; even identical bytecode creates **two runtime types** when defined by two loaders.
 
-### 5.2. Hệ quả với interface chung
+### 5.2. Consequences for Shared Interfaces
 
-Nếu plugin A định nghĩa một bản `com.example.api.Plugin` riêng và host định nghĩa bản khác, class thực thi interface **theo bản của plugin** có thể không được host xem là `instanceof com.example.api.Plugin`.
+If plugin A defines its own copy of `com.example.api.Plugin` and the host defines another copy, a class implementing the **plugin's copy** of the interface may not be recognized by the host as `instanceof com.example.api.Plugin`.
 
-**Thiết kế tốt:** đặt service interface, DTO hợp đồng, annotation API và shared SPI trong parent/module được chia sẻ, để plugin loaders delegate nạp **cùng một Class object** cho các types tại boundary. Đừng tự copy tất cả JARs vào từng plugin loader mà không phân biệt shared API với private implementation.
+**Good design:** place service interfaces, contract DTOs, API annotations, and shared SPI in a shared parent/module so plugin loaders delegate loading of **the same Class object** for types at the boundary. Do not blindly copy all JARs into every plugin loader without distinguishing shared API from private implementation.
 
-### 5.3. Class identity không phải so sánh class name
+### 5.3. Class Identity Is Not Comparing Class Names
 
-Không kiểm tra plugin compatibility bằng:
+Do not check plugin compatibility with:
 
 ```java
 if (a.getClass().getName().equals(b.getClass().getName())) { /* cast */ }
 ```
 
-Đây là snippet **không đủ an toàn kiểu**. Cần kiểm tra `Class.isAssignableFrom`, `instanceof`, interface/classloader contract và module policy phù hợp. Nếu cần giao tiếp giữa hai versions không tương thích, chuyển qua một **protocol/DTO được định nghĩa bởi loader chung** hoặc serialization có schema rõ, không cast bừa.
+This snippet is **not type-safe enough**. You must check `Class.isAssignableFrom`, `instanceof`, the interface/classloader contract, and appropriate module policy. If communication is needed between two incompatible versions, pass through a **protocol/DTO defined by a common loader** or serialization with an explicit schema, rather than casting blindly.
 
-## 6. Parent-first delegation và giới hạn của “mỗi loader có một không gian độc lập”
+## 6. Parent-First Delegation and the Limits of “Each Loader Has an Independent Namespace”
 
-Trong `ClassLoader.loadClass` mặc định:
+In the default `ClassLoader.loadClass`:
 
 ```text
 loadClass(binaryName)
   |
-  +-- Đã load trong loader này? -> trả Class
+  +-- Already loaded in this loader? -> return Class
   |
-  +-- Parent (nếu có) -> hỏi parent
+  +-- Parent (if present) -> ask parent
   |
-  +-- Không được parent tìm thấy -> findClass của child
+  +-- Not found by parent -> child's findClass
   |
-  +-- resolve/link khi phù hợp
+  +-- resolve/link when appropriate
 ```
 
-**Parent-first** tránh việc một plugin vô tình định nghĩa lại các lớp shared/platform và giảm xung đột type identities tại boundary. Nhưng đây là **chiến lược mặc định**, không phải quy luật JVM bắt buộc mọi custom loader phải tuân theo. Một số frameworks dùng child-first có kiểm soát để cô lập dependency versions.
+**Parent-first** prevents a plugin from accidentally redefining shared/platform classes and reduces conflicting type identities at boundaries. However, this is the **default strategy**, not a JVM rule that every custom loader must obey. Some frameworks use controlled child-first delegation to isolate dependency versions.
 
-### 6.1. Không chỉ override loadClass rồi kết luận mọi thứ child-first
+### 6.1. Do Not Only Override loadClass and Assume Everything Is Child-First
 
-Một điểm tinh tế: **class lookup và resource lookup là hai nhánh có thể được override độc lập**.
+A subtle point: **class lookup and resource lookup are two branches that can be overridden independently**.
 
-Nếu bạn override `loadClass` thành child-first nhưng giữ `getResource` mặc định parent-first, có thể xảy ra:
+If you override `loadClass` to be child-first while keeping the default parent-first `getResource`, the following can happen:
 
-- Class `sample.Mode` được định nghĩa từ **child**.
-- Nhưng `child.getResource("sample/mode.txt")` lại lấy nội dung từ **parent**.
-- Cả class và file đều có tên/path phù hợp, nhưng **không đến từ cùng một artifact**.
-- Config, schema, message catalog hay native files có thể bị đọc nhầm phiên bản.
+- Class `sample.Mode` is defined from **child**.
+- Yet `child.getResource("sample/mode.txt")` retrieves content from **parent**.
+- Both the class and the file have matching names/paths, yet they **do not come from the same artifact**.
+- Config, schemas, message catalogs, or native files can be read in the wrong version.
 
-Ví dụ ở phần 11 chứng minh tình huống này. Trong production, custom delegation phải được xem xét cho **cả classes và resources**, với tests version isolation.
+The example in section 11 proves this scenario. In production, custom delegation must be considered for **both classes and resources**, with version isolation tests.
 
-### 6.2. Delegation không tự thực hiện phân quyền dữ liệu
+### 6.2. Delegation Does Not Perform Data Authorization by Itself
 
-Một parent-first loader có thể ngăn child ghi đè một số shared classes, nhưng **không làm plugin không tin cậy trở thành an toàn**. Bytecode có thể gọi public APIs được cho phép, sử dụng IO/network hay gây lỗi tài nguyên theo sandbox/process policy. Không coi cách sắp xếp parent-child là một cơ chế thực thi authorization thay thế process isolation.
+A parent-first loader can prevent a child from overriding certain shared classes, but it **does not make an untrusted plugin safe**. Bytecode can call permitted public APIs, use IO/network, or cause resource failures depending on sandbox/process policy. Do not treat parent-child arrangement as an authorization enforcement mechanism replacing process isolation.
 
-## 7. Class.getResource và ClassLoader.getResource: cùng tên, khác quy tắc tên đường dẫn
+## 7. Class.getResource and ClassLoader.getResource: Similar Names, Different Path Name Rules
 
-Class loader còn có trách nhiệm tìm các **resources**: `.properties`, JSON schema, templates, images, service descriptors, `.class` files... Resource được định danh bởi một **chuỗi path với dấu “/”**, không phải tự động một `Path` file trên máy.
+A class loader is also responsible for finding **resources**: `.properties`, JSON schemas, templates, images, service descriptors, `.class` files... A resource is identified by a **path string with “/”**, not automatically an OS file `Path`.
 
-Cực kỳ quan trọng:
+Crucially important:
 
-| API | Tên không có `/` đầu | Tên có `/` đầu |
+| API | Name without leading `/` | Name with leading `/` |
 | --- | --- | --- |
-| `Class.getResource("name.txt")` | **Relative** theo package của class | **Absolute** từ root của resource namespace (bỏ dấu `/` đầu) |
-| `Class.getResourceAsStream("name.txt")` | Relative theo package | Absolute từ root |
-| `ClassLoader.getResource("pkg/name.txt")` | Dùng tên resource **từ root**, không thêm package | **Không** có quy tắc “dấu / = absolute” như `Class`; tránh leading slash |
-| `ClassLoader.getResourceAsStream("pkg/name.txt")` | Tương tự loader resource | Tránh leading slash |
-| `Module.getResourceAsStream("pkg/name.txt")` | Resource thuộc **module** | Có thể bỏ leading slash theo Module API, nhưng subject to module encapsulation |
+| `Class.getResource("name.txt")` | **Relative** to the class's package | **Absolute** from the root of the resource namespace (strips the leading `/`) |
+| `Class.getResourceAsStream("name.txt")` | Relative to package | Absolute from root |
+| `ClassLoader.getResource("pkg/name.txt")` | Uses resource name **from root**, does not prepend package | **Does not** have the “leading / = absolute” rule like `Class`; avoid leading slash |
+| `ClassLoader.getResourceAsStream("pkg/name.txt")` | Same as loader resource | Avoid leading slash |
+| `Module.getResourceAsStream("pkg/name.txt")` | Resource belonging to the **module** | May strip leading slash per Module API, but subject to module encapsulation |
 
-Ví dụ nếu class `lesson.resources.Reader` đang ở package `lesson.resources`:
+For example, if class `lesson.resources.Reader` is in package `lesson.resources`:
 
-- `Reader.class.getResource("settings.txt")` tìm `lesson/resources/settings.txt`.
-- `Reader.class.getResource("/lesson/resources/settings.txt")` tìm đúng cùng resource từ root.
-- `Reader.class.getClassLoader().getResource("lesson/resources/settings.txt")` dùng tên từ root **không có /** đầu.
-- `Reader.class.getClassLoader().getResource("settings.txt")` tìm resource ở **root**, không phải trong package.
+- `Reader.class.getResource("settings.txt")` looks for `lesson/resources/settings.txt`.
+- `Reader.class.getResource("/lesson/resources/settings.txt")` looks for the exact same resource from root.
+- `Reader.class.getClassLoader().getResource("lesson/resources/settings.txt")` uses the name from root **without leading /**.
+- `Reader.class.getClassLoader().getResource("settings.txt")` looks for the resource at **root**, not inside the package.
 
-### 7.1. Chương trình runnable: xác nhận cách đặt tên
+### 7.1. Runnable Program: Confirming Naming Rules
 
-Lưu `ResourceNamesDemo.java`, lưu ý dòng `package` ở đầu:
+Save `ResourceNamesDemo.java`, noting the `package` line at the top:
 
 ```java
 package lesson.resources;
@@ -338,14 +338,14 @@ public class ResourceNamesDemo {
 }
 ```
 
-Biên dịch có `-d .` vì file khai báo package; chạy bằng tên fully qualified:
+Compile with `-d .` because the file declares a package; run using the fully qualified name:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all -d . ResourceNamesDemo.java
 java lesson.resources.ResourceNamesDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 class-relative-found=true
@@ -355,22 +355,22 @@ loader-no-leading-slash-found=true
 loader-leading-slash-missing=true
 ```
 
-**Lưu ý:** demo dùng `ResourceNamesDemo.class` làm resource có sẵn sau biên dịch, tránh phải chuẩn bị một file text phụ. Đối với file JSON/properties thực tế, bạn cần **đóng gói nó trong đúng thư mục/JAR/module**; class loader không tự tìm file bất kỳ ở working directory.
+**Note:** the demo uses `ResourceNamesDemo.class` as an already-available post-compilation resource to avoid preparing an extra text file. For actual JSON/properties files, you must **package them into the right directory/JAR/module**; a class loader does not automatically search arbitrary files in the working directory.
 
-## 8. Đọc resource an toàn bằng stream, UTF-8 và try-with-resources
+## 8. Reading Resources Safely with Streams, UTF-8, and try-with-resources
 
-Không dùng `URL.getFile()` rồi chuyển thành `new File(...)` một cách vô điều kiện. Resource URL có thể dùng các scheme:
+Do not unconditionally take `URL.getFile()` and convert it into `new File(...)`. A resource URL can use various schemes:
 
-- `file:` khi class/resource ở thư mục.
-- `jar:` khi nằm trong JAR; ví dụ `jar:file:/...!/config/app.txt`.
-- `jrt:` cho modules nằm trong runtime image JDK.
-- Scheme đặc thù của framework/container.
+- `file:` when the class/resource is in a directory.
+- `jar:` when inside a JAR; e.g., `jar:file:/...!/config/app.txt`.
+- `jrt:` for modules inside the JDK runtime image.
+- Framework/container-specific schemes.
 
-**Một resource không nhất thiết là một file OS có thể sửa/xóa trực tiếp.** Để đọc nội dung, dùng `getResourceAsStream` và **đóng stream** bằng try-with-resources.
+**A resource is not necessarily an OS file that can be edited/deleted directly.** To read content, use `getResourceAsStream` and **close the stream** with try-with-resources.
 
-### 8.1. Chương trình runnable: tạo resource UTF-8 trong thư mục tạm
+### 8.1. Runnable Program: Creating a UTF-8 Resource in a Temporary Directory
 
-Lưu `ResourceStreamDemo.java`:
+Save `ResourceStreamDemo.java`:
 
 ```java
 import java.io.*;
@@ -409,7 +409,7 @@ javac -encoding UTF-8 -Xlint:all ResourceStreamDemo.java
 java ResourceStreamDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 resource-text=xin-chao
@@ -418,40 +418,40 @@ missing-is-null=true
 leading-slash-not-used=true
 ```
 
-**Cần nhớ:**
+**Key points to remember:**
 
-1. `getResourceAsStream` trả `null` nếu resource không tìm thấy hoặc không truy cập được theo API.
-2. Stream có thể giữ file/JAR handles; **đóng nó**.
-3. `StandardCharsets.UTF_8` quyết định charset, không phụ thuộc default platform encoding.
-4. Resource name dùng `/` kể cả trên Windows.
-5. Sau khi đọc xong, URLClassLoader cũng được close.
-6. Ví dụ sử dụng **nguồn cục bộ do chương trình tạo** nên không mở file Internet hoặc chạy code không tin cậy.
+1. `getResourceAsStream` returns `null` if the resource is not found or not accessible according to the API.
+2. Streams can hold file/JAR handles; **close them**.
+3. `StandardCharsets.UTF_8` determines the charset, independent of the default platform encoding.
+4. Resource names use `/` even on Windows.
+5. After reading finishes, the URLClassLoader is also closed.
+6. The example uses **a local source created by the program**, so it does not open Internet files or run untrusted code.
 
-### 8.2. Khi resource bị thiếu
+### 8.2. When a Resource Is Missing
 
-Production code thường không nên để `NullPointerException` xuất hiện ngẫu nhiên ở `new InputStreamReader(null)`. Hãy tạo exception rõ:
+Production code generally should not let an accidental `NullPointerException` appear at `new InputStreamReader(null)`. Produce a clear exception:
 
 ```java
 try (InputStream in = Objects.requireNonNull(
         anchor.getResourceAsStream("/app/defaults.properties"),
         "Missing packaged resource: /app/defaults.properties")) {
-    // Đọc và validate nội dung.
+    // Read and validate content.
 }
 ```
 
-Đây là **snippet** cần imports và biến `anchor`. `Objects.requireNonNull` chỉ kiểm resource tồn tại, **không xác thực nội dung** và không bảo đảm origin an toàn. Với user-controlled resources, giới hạn tên, kích thước và parser policy.
+This is a **snippet** requiring imports and the `anchor` variable. `Objects.requireNonNull` only checks that the resource exists; it **does not validate the content** and does not guarantee a safe origin. For user-controlled resources, restrict names, size, and parser policy.
 
-## 9. Tài nguyên trùng tên: getResource và getResources
+## 9. Duplicate Resource Names: getResource and getResources
 
-Nếu hai JARs hoặc hai loaders cung cấp cùng resource path, `getResource(name)` chỉ chọn **một URL** theo search policy; `getResources(name)` liệt kê **nhiều URL**.
+If two JARs or two loaders provide the same resource path, `getResource(name)` selects only **one URL** according to the search policy; `getResources(name)` lists **multiple URLs**.
 
-Với implementation mặc định `ClassLoader`, resource search **hỏi parent trước**, sau đó `findResource` của child; `getResources` cũng đưa parent resources trước child resources. **Không** áp dụng kết luận này cho mọi custom loader: implementation có thể override.
+With the default `ClassLoader` implementation, resource search **asks the parent first**, then the child's `findResource`; `getResources` also places parent resources before child resources. **Do not** apply this conclusion to all custom loaders: implementations can override it.
 
-Với nhiều **named modules được cùng một loader định nghĩa**, JavaDoc còn cảnh báo ordering của các modules chứa resource cùng tên **không được bảo đảm**. Vì vậy không dựa vào một thứ tự “classpath lookup” tự suy đoán khi module graph phức tạp.
+With multiple **named modules defined by the same loader**, the Javadoc also warns that the ordering of modules containing a resource with the same name **is not guaranteed**. Therefore, do not rely on a guessed “classpath lookup” order when the module graph is complex.
 
-### 9.1. Chương trình: parent và child cùng có một resource
+### 9.1. Program: Parent and Child Both Have a Resource
 
-Lưu `ParentFirstResourceDemo.java`:
+Save `ParentFirstResourceDemo.java`:
 
 ```java
 import java.io.*;
@@ -497,7 +497,7 @@ javac -encoding UTF-8 -Xlint:all ParentFirstResourceDemo.java
 java ParentFirstResourceDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 single-resource=PARENT
@@ -505,23 +505,23 @@ resource-count=2
 resource-order=PARENT,CHILD
 ```
 
-**Giải thích:** parent và child nằm ở hai folders độc lập, có nội dung khác nhau dưới cùng `config/mode.txt`. `getResource` theo parent-first trả URL từ parent; `getResources` thấy cả hai, theo thứ tự parent rồi child trong cấu hình demo.
+**Explanation:** parent and child reside in two independent folders with different contents under the same `config/mode.txt`. Following parent-first, `getResource` returns the URL from the parent; `getResources` finds both, ordered parent then child in the demo configuration.
 
-### 9.2. Hệ quả trong production
+### 9.2. Production Consequences
 
-- Một file `config.yaml` cũ trong shared dependency có thể che file mới của plugin.
-- `META-INF/services/...` có thể xuất hiện ở nhiều artifacts; một loader/service mechanism phải liệt kê, không chỉ đọc “file đầu tiên”.
-- Một schema JSON tải từ resource sai version có thể khiến code mới parse không tương thích.
-- Nếu thật sự cần **resource thuộc cùng artifact với class plugin**, kiểm soát lookup scope và kiểm chứng URL origin, không chỉ truyền path cho loader có parent.
-- Không gộp các config files cùng tên một cách tùy tiện nếu semantics không hỗ trợ merge.
+- An old `config.yaml` file in a shared dependency can shadow a plugin's newer file.
+- `META-INF/services/...` can appear in multiple artifacts; a loader/service mechanism must enumerate them, not just read “the first file.”
+- A JSON schema loaded from the wrong resource version can cause new code to parse incompatibly.
+- If you truly need **a resource belonging to the same artifact as the plugin class**, control the lookup scope and verify the URL origin rather than just passing the path to a loader that has a parent.
+- Do not arbitrarily merge config files with the same name if semantics do not support merging.
 
-## 10. Child-first class loading không kéo theo child-first resource loading
+## 10. Child-First Class Loading Does Not Imply Child-First Resource Loading
 
-Class delegation và resource delegation là **hai cơ chế**. Một custom loader có thể override `loadClass` để ưu tiên child cho một class nhưng vẫn kế thừa `getResource` parent-first.
+Class delegation and resource delegation are **two separate mechanisms**. A custom loader can override `loadClass` to prefer the child for a class while still inheriting parent-first `getResource`.
 
-### 10.1. Chương trình: class từ CHILD nhưng resource lại từ PARENT
+### 10.1. Program: Class from CHILD but Resource from PARENT
 
-Lưu `ChildFirstMismatchDemo.java`:
+Save `ChildFirstMismatchDemo.java`:
 
 ```java
 import java.io.*;
@@ -592,7 +592,7 @@ javac -encoding UTF-8 -Xlint:all ChildFirstMismatchDemo.java
 java ChildFirstMismatchDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 child-class=CHILD
@@ -600,51 +600,51 @@ different-classes=true
 resource-from-parent=PARENT
 ```
 
-### 10.2. Tại sao demo cố tình chỉ override một tên class?
+### 10.2. Why Does the Demo Intentionally Override Only One Class Name?
 
-Đây là một **minh họa an toàn trong sandbox**, không phải một loader child-first production-ready. Nó override `loadClass` cho **đúng tên `sample.Mode`**; mọi lớp khác delegate theo default. Nếu override rộng và bỏ qua các ràng buộc JVM, có thể gặp lỗi `java.*` package restriction, duplicate class definition, loader constraints, `LinkageError` và race.
+This is a **safe sandboxed illustration**, not a production-ready child-first loader. It overrides `loadClass` for **only the name `sample.Mode`**; all other classes delegate by default. Overriding broadly while ignoring JVM constraints can run into `java.*` package restrictions, duplicate class definitions, loader constraints, `LinkageError`, and races.
 
-**Không nên copy nguyên loader minh họa rồi dùng để nạp plugin không tin cậy.** Loader production cần bảo vệ namespace shared API, define package đúng, xử lý concurrency, signing/code source khi thích hợp, JPMS, resource search policy và lifecycle.
+**Do not copy the illustrative loader verbatim to load untrusted plugins.** A production loader must protect shared API namespaces, define packages properly, handle concurrency, signing/code source when appropriate, JPMS, resource search policy, and lifecycle.
 
-### 10.3. Quy tắc triển khai
+### 10.3. Implementation Rules
 
-Nếu sản phẩm cần child-first classes, hãy xác định:
+If a product requires child-first classes, determine:
 
-1. Những packages nào luôn phải parent-first: `java.*`, shared host APIs, SPI/DTO contracts.
-2. Những packages nào được plugin self-define.
-3. Resource lookup có theo chính sách tương ứng hay không.
-4. Duplicate resources được chọn/merge thế nào.
-5. Custom loader có parallel-capable policy và locking đúng không.
-6. Modules/classloaders có đang định nghĩa cùng package với runtime restrictions?
-7. Nếu reload plugin, refs cũ được giải phóng hay giữ lại?
-8. Resource URLs có thể tồn tại khi underlying loader đã close không?
-9. Có kiểm tra chính xác origin/version của config không?
-10. Có test cast, `ServiceLoader`, reflection và serialized messages qua boundary không?
+1. Which packages must always be parent-first: `java.*`, shared host APIs, SPI/DTO contracts.
+2. Which packages may be self-defined by the plugin.
+3. Whether resource lookup follows the corresponding policy.
+4. How duplicate resources are selected/merged.
+5. Whether the custom loader has a parallel-capable policy and proper locking.
+6. Whether modules/classloaders are defining the same package with runtime restrictions.
+7. If a plugin is reloaded, whether old refs are released or retained.
+8. Whether resource URLs can survive after the underlying loader has closed.
+9. Whether the origin/version of configs is accurately checked.
+10. Whether casts, `ServiceLoader`, reflection, and serialized messages across the boundary are tested.
 
-## 11. Thread context class loader (TCCL) và resource visibility
+## 11. Thread Context Class Loader (TCCL) and Resource Visibility
 
-Trong một container/plugin architecture, thư viện hạ tầng được parent loader định nghĩa nhưng cần tìm implementation/resources của một plugin do child loader sở hữu.
+In a container/plugin architecture, an infrastructure library is defined by a parent loader yet needs to find implementations/resources of a plugin owned by a child loader.
 
-Vấn đề:
+The problem:
 
 ```text
-Host library chạy bên parent loader
+Host library runs under parent loader
     |
-    +-- Parent không thấy plugin.jar trong search path
+    +-- Parent does not see plugin.jar on its search path
     |
-Thread đang xử lý plugin request:
+Thread handling plugin request:
     |
     +-- TCCL = plugin loader
     |
-    +-- Framework lấy Thread.currentThread().getContextClassLoader()
-             để tra providers/resources của plugin
+    +-- Framework obtains Thread.currentThread().getContextClassLoader()
+             to look up plugin providers/resources
 ```
 
-**TCCL là một reference trên thread**, có thể được thay đổi và được truyền thừa theo lifecycle threads tùy cách tạo/scheduling. Nó **không** biến mọi class/resource request tự động dùng context loader: code nào gọi `getClassLoader` của chính class vẫn dùng defining loader; thư viện chỉ thấy plugin thông qua TCCL nếu **có chủ ý dùng nó**.
+**TCCL is a reference on a thread**, which can be changed and inherited along thread lifecycles depending on creation/scheduling. It does **not** make every class/resource request automatically use the context loader: code calling `getClassLoader` on its own class still uses its defining loader; a library only sees the plugin via TCCL if it **intentionally uses it**.
 
-### 11.1. Chương trình: resource chỉ có ở plugin loader
+### 11.1. Program: Resource Only Present in the Plugin Loader
 
-Lưu `ContextClassLoaderDemo.java`:
+Save `ContextClassLoaderDemo.java`:
 
 ```java
 import java.io.*;
@@ -691,7 +691,7 @@ javac -encoding UTF-8 -Xlint:all ContextClassLoaderDemo.java
 java ContextClassLoaderDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 app-does-not-see-plugin=true
@@ -699,36 +699,36 @@ context-loads=plugin-available
 context-restored=true
 ```
 
-**Điểm cần nhớ:** cả program class và plugin resource cùng nằm trong JVM, nhưng **different loader scopes**. Khi TCCL được gán plugin loader, API sử dụng TCCL có thể thấy file; class loader gốc của program vẫn không biết folder plugin.
+**Key point to remember:** both the program class and the plugin resource reside in the JVM, but in **different loader scopes**. When TCCL is assigned the plugin loader, APIs using TCCL can see the file; the program's original class loader still does not know about the plugin folder.
 
-### 11.2. TCCL trong thread pool
+### 11.2. TCCL in a Thread Pool
 
-Thread pool **tái sử dụng threads**; nếu application set TCCL cho request A rồi không restore, request B trên cùng worker có thể nhìn nhầm plugin A. Đây là **context leakage**, gây lẫn resources, SPI providers, class loader retention hoặc security confusion.
+A thread pool **reuses threads**; if the application sets TCCL for request A and fails to restore it, request B on the same worker can see plugin A by mistake. This is **context leakage**, causing mixed-up resources, SPI providers, class loader retention, or security confusion.
 
-Pattern đúng:
+Correct pattern:
 
 ```java
 Thread thread = Thread.currentThread();
 ClassLoader before = thread.getContextClassLoader();
 try {
     thread.setContextClassLoader(pluginLoader);
-    // Chỉ thực hiện đoạn việc được giao dưới plugin context.
+    // Only execute the assigned work segment under the plugin context.
 } finally {
     thread.setContextClassLoader(before);
 }
 ```
 
-Đây là snippet. `pluginLoader` phải có lifecycle ownership hợp lệ. **Không biến TCCL thành một nơi lưu session data chung**, và không giả định mọi asynchronous completion chạy trên cùng thread như đoạn set ban đầu.
+This is a snippet. `pluginLoader` must have valid lifecycle ownership. **Do not turn TCCL into a general session data store**, and do not assume every asynchronous completion runs on the same thread as where it was originally set.
 
-## 12. ServiceLoader: giao thức SPI và context class loader
+## 12. ServiceLoader: SPI Protocol and Context Class Loader
 
-`java.util.ServiceLoader` là API hiện hành cho service provider discovery. Một convenience overload:
+`java.util.ServiceLoader` is the current API for service provider discovery. The convenience overload:
 
 ```java
 ServiceLoader.load(Greeting.class)
 ```
 
-tương đương về lựa chọn loader với:
+is equivalent in loader selection to:
 
 ```java
 ServiceLoader.load(
@@ -736,20 +736,20 @@ ServiceLoader.load(
     Thread.currentThread().getContextClassLoader())
 ```
 
-khi dùng classpath/service configuration phù hợp. Đây là lý do TCCL hay xuất hiện trong thư viện hạ tầng: thư viện có thể được parent nạp, nhưng provider nằm trong plugin loader.
+when using appropriate classpath/service configuration. This is why TCCL commonly appears in infrastructure libraries: the library may be loaded by a parent, while the provider resides in a plugin loader.
 
-### 12.1. Hợp đồng class identity trong SPI
+### 12.1. Class Identity Contract in SPI
 
-- Interface `Greeting` phải được **host và provider cùng nhìn nhận là một Class object**.
-- Provider phải có constructor/cấu hình đúng contract của `ServiceLoader`.
-- Trên classpath, service descriptor tại `META-INF/services/<service-binary-name>` liệt kê tên providers.
-- Trong named modules, `uses`/`provides ... with ...` là cơ chế module-aware, không nên coi classpath-only file descriptor là toàn bộ câu chuyện.
-- `ServiceLoader` có thể lazy instantiate providers và throw `ServiceConfigurationError`; cần error policy và scope/lifetime rõ.
-- Không cache một `ServiceLoader` global bất chấp TCCL/module layer thay đổi.
+- The `Greeting` interface must be **recognized by both host and provider as the same Class object**.
+- The provider must have a constructor/configuration matching the `ServiceLoader` contract.
+- On the classpath, the service descriptor at `META-INF/services/<service-binary-name>` lists provider names.
+- In named modules, `uses`/`provides ... with ...` is the module-aware mechanism; classpath-only file descriptors should not be treated as the whole story.
+- `ServiceLoader` can lazily instantiate providers and throw `ServiceConfigurationError`; a clear error policy and scope/lifetime are needed.
+- Do not cache a global `ServiceLoader` regardless of TCCL/module layer changes.
 
-### 12.2. Chương trình: provider độc lập tìm bằng TCCL
+### 12.2. Program: Independent Provider Discovered via TCCL
 
-Lưu `ServiceContextDemo.java`, có dòng `package`:
+Save `ServiceContextDemo.java`, including the `package` line:
 
 ```java
 package demo.spi;
@@ -798,14 +798,14 @@ public class ServiceContextDemo {
 }
 ```
 
-Biên dịch từ thư mục có write permission, không cần external JAR vì provider được biên dịch runtime:
+Compile from a directory with write permission; no external JAR is needed because the provider is compiled at runtime:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all -d . ServiceContextDemo.java
 java demo.spi.ServiceContextDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 service-provider-count=1
@@ -814,19 +814,19 @@ provider-loader-is-plugin=true
 interface-parent-defined=true
 ```
 
-**Giải thích:** `Greeting` do loader của ứng dụng định nghĩa. Plugin class `providers.HelloProvider` được compiled vào thư mục tạm, và service descriptor chỉ chứa tên provider. `ServiceLoader.load(Greeting.class)` dùng TCCL đang trỏ plugin loader, tìm ra provider, nhưng provider implement đúng `Greeting` của parent, nên cast/instanceof hợp lệ.
+**Explanation:** `Greeting` is defined by the application's loader. Plugin class `providers.HelloProvider` is compiled into a temporary directory, and the service descriptor only contains the provider name. `ServiceLoader.load(Greeting.class)` uses TCCL pointing to the plugin loader, finds the provider, and the provider implements the exact `Greeting` from the parent, so casting/`instanceof` is valid.
 
-### 12.3. Lỗi khi copy interface vào plugin
+### 12.3. Error When Copying the Interface into the Plugin
 
-Nếu plugin còn chứa một bản `demo.spi.ServiceContextDemo$Greeting` và custom loader **child-first** cả package API, provider có thể implement “Greeting của plugin” thay vì “Greeting của host”. Kết quả: `ServiceLoader` có thể báo provider **not a subtype** hoặc ứng dụng không cast được. Giải pháp không phải bật reflection để “ép cast”; **xác định shared API loader/JPMS boundary đúng**.
+If the plugin also contains a copy of `demo.spi.ServiceContextDemo$Greeting` and a custom loader loads the entire API package **child-first**, the provider may implement the “plugin's Greeting” instead of the “host's Greeting.” Result: `ServiceLoader` may report the provider is **not a subtype** or the application cannot cast it. The solution is not using reflection to “force cast”; **define the shared API loader/JPMS boundary properly**.
 
-## 13. Class.forName và hậu quả của initialization
+## 13. Class.forName and Consequences of Initialization
 
-`Class.forName(name,true,loader)` load/link/initialize theo contract; khi `initialize=false`, đó **không** phải lời bảo đảm initializer không bao giờ chạy về sau.
+`Class.forName(name,true,loader)` loads/links/initializes per contract; when `initialize=false`, that is **not** a guarantee the initializer will never run later.
 
-### 13.1. Chương trình: khác biệt false và true
+### 13.1. Program: Difference Between false and true
 
-Lưu `ClassInitializationDemo.java`:
+Save `ClassInitializationDemo.java`:
 
 ```java
 public class ClassInitializationDemo {
@@ -856,7 +856,7 @@ javac -encoding UTF-8 -Xlint:all ClassInitializationDemo.java
 java ClassInitializationDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 load-without-init=true
@@ -865,29 +865,29 @@ no-repeat-initialize=true
 same-class-object=true
 ```
 
-**Cần nhớ:** initialization một lần cho cùng runtime Class theo rules JVM. Nạp class **bằng một defining loader khác** tạo một runtime Class khác; lần initialization của class phiên bản đó có thể xảy ra riêng. Không dùng class initialization như một “global singleton duy nhất trong toàn JVM” nếu app có nhiều loaders.
+**Key point to remember:** initialization happens once for the same runtime Class per JVM rules. Loading a class **with a different defining loader** creates another runtime Class; initialization for that version of the class can occur separately. Do not use class initialization as a “single JVM-wide global singleton” if the app has multiple loaders.
 
-### 13.2. Nếu tên class đến từ input
+### 13.2. If the Class Name Comes from Input
 
-Nếu hệ thống cho user truyền tên class tùy ý rồi gọi `Class.forName(name,true,loader)`, họ có thể kích hoạt static initialization của code đã có trên classpath, gây side effects không mong muốn. **Dùng allowlist, package policy, verification và trust boundary**; không coi khả năng nạp class là authorization.
+If a system lets users pass arbitrary class names and calls `Class.forName(name,true,loader)`, they can trigger static initialization of code already on the classpath, causing unwanted side effects. **Use allowlists, package policies, verification, and trust boundaries**; do not treat the ability to load a class as authorization.
 
-## 14. ClassNotFoundException khác NoClassDefFoundError
+## 14. ClassNotFoundException Differs from NoClassDefFoundError
 
-Hai loại lỗi thường bị trộn:
+Two error types are frequently confused:
 
-- `ClassNotFoundException`: một thao tác tìm class theo tên như `loadClass`/`Class.forName` không tìm được class yêu cầu.
-- `NoClassDefFoundError`: JVM đã cố sử dụng/resolve một definition tham chiếu nhưng class dependency không tìm thấy hoặc không thể định nghĩa lúc cần; đây là một `LinkageError`, không phải checked exception.
-- `ExceptionInInitializerError`: class initialization thất bại vì exception trong static initializer.
-- `UnsupportedClassVersionError`: bytecode version không được JDK runtime hỗ trợ.
-- `ClassCastException`: class identity/type mismatch khi cast.
-- `ServiceConfigurationError`: SPI provider configuration/loading thất bại; có thể do identity mismatch.
-- `SecurityException` hoặc access errors: loại khác tùy API và policy.
+- `ClassNotFoundException`: a class lookup operation by name such as `loadClass`/`Class.forName` cannot find the requested class.
+- `NoClassDefFoundError`: the JVM attempted to use/resolve a referenced definition, but a dependency class could not be found or defined when needed; this is a `LinkageError`, not a checked exception.
+- `ExceptionInInitializerError`: class initialization failed due to an exception in a static initializer.
+- `UnsupportedClassVersionError`: the bytecode version is not supported by the JDK runtime.
+- `ClassCastException`: class identity/type mismatch during a cast.
+- `ServiceConfigurationError`: SPI provider configuration/loading failed; may be caused by identity mismatch.
+- `SecurityException` or access errors: other categories depending on the API and policy.
 
-**Không catch `ClassNotFoundException` rồi mặc định coi mọi failure của plugin là “file JAR bị thiếu”**. Lỗi thật có thể xuất hiện khi một dependency được resolve ở thời điểm invocation.
+**Do not catch `ClassNotFoundException` and assume every plugin failure means “missing JAR file.”** The real error can appear when a dependency is resolved at invocation time.
 
-### 14.1. Chương trình: Dependent tồn tại nhưng dependency biến mất
+### 14.1. Program: Dependent Exists but Dependency Disappears
 
-Lưu `MissingDependencyDemo.java`:
+Save `MissingDependencyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -940,7 +940,7 @@ javac -encoding UTF-8 -Xlint:all MissingDependencyDemo.java
 java MissingDependencyDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 missing-class-not-found=true
@@ -948,39 +948,39 @@ missing-runtime-dependency=true
 dependent-defined=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. JDK compiler tạo `tests.Requirement` và `tests.Dependent`.
-2. Demo xóa file `Requirement.class` **trong thư mục tạm**, không xóa source/project file.
-3. `loader.loadClass("tests.Unknown")` báo `ClassNotFoundException`: class được yêu cầu theo tên không tồn tại.
-4. `tests.Dependent` vẫn được load.
-5. Lúc gọi `Dependent.read()`, JVM cần `Requirement` nhưng không còn binary representation. Error gốc `NoClassDefFoundError` được reflection bọc trong `InvocationTargetException`.
-6. Đây là lỗi dependency/runtime linkage, **không phải một lỗi truy cập resource path thông thường**.
+1. The JDK compiler creates `tests.Requirement` and `tests.Dependent`.
+2. The demo deletes `Requirement.class` **in the temporary directory**, without deleting source/project files.
+3. `loader.loadClass("tests.Unknown")` reports `ClassNotFoundException`: the class requested by name does not exist.
+4. `tests.Dependent` still loads.
+5. When calling `Dependent.read()`, the JVM needs `Requirement`, which no longer has a binary representation. The underlying `NoClassDefFoundError` is wrapped by reflection inside `InvocationTargetException`.
+6. This is a dependency/runtime linkage error, **not an ordinary resource path access error**.
 
-### 14.2. Cách khắc phục
+### 14.2. How to Fix
 
-- Kiểm tra dependency graph và class loader visibility, không chỉ top-level JAR.
-- So binary versions và chỗ shared APIs được định nghĩa.
-- Với `ServiceLoader`, kiểm tra provider subtype identity và service descriptor.
-- Đừng sửa bằng cách copy trùng API JAR vào mọi plugin khi class identity là nguyên nhân.
-- Không ẩn lỗi bằng `catch(Throwable ignored)` rồi cố dùng plugin ở trạng thái không xác định.
+- Inspect the dependency graph and class loader visibility, not just the top-level JAR.
+- Compare binary versions and where shared APIs are defined.
+- With `ServiceLoader`, check provider subtype identity and the service descriptor.
+- Do not “fix” it by copying duplicate API JARs into every plugin when class identity is the cause.
+- Do not hide errors with `catch(Throwable ignored)` and then try to use the plugin in an undefined state.
 
-## 15. JPMS: tài nguyên trong named modules có thể bị encapsulate
+## 15. JPMS: Resources in Named Modules Can Be Encapsulated
 
-Từ Java 9, module boundaries tạo một mức quy tắc mới. **Resource path tồn tại** không bảo đảm mọi loader/caller đều tìm được nó.
+Since Java 9, module boundaries introduce a new level of rules. **A resource path existing** does not guarantee every loader/caller can find it.
 
-Các API cần phân biệt:
+APIs to distinguish:
 
-- `ClassLoader.getResource(name)` / `getResources(name)`: với named modules, API có giới hạn rất chặt: non-`.class` resource trong package của named module thường chỉ discover được khi package **open unconditionally**.
-- `Class.getResourceAsStream(name)` trên một class thuộc named module: truy xuất module resource theo caller và **module encapsulation**.
-- `Module.getResourceAsStream(name)`: đọc resource của module được chọn, xét package có **open tới caller module** hay không; resource `.class` có ngoại lệ quan trọng.
-- `exports` public API packages **không giống** `opens` package cho deep resource/reflection access.
+- `ClassLoader.getResource(name)` / `getResources(name)`: with named modules, the API has strict limits: non-`.class` resources in a named module's package can typically only be discovered when the package is **open unconditionally**.
+- `Class.getResourceAsStream(name)` on a class belonging to a named module: accesses module resources based on the caller and **module encapsulation**.
+- `Module.getResourceAsStream(name)`: reads a resource of the selected module, checking whether the package is **open to the caller module**; `.class` resources have an important exception.
+- `exports` on public API packages **is not the same as** `opens` on a package for deep resource/reflection access.
 
-**Không kết luận** “nếu `ClassLoader.getResource` trả null thì file chắc chắn không được đóng gói”. Nó còn có thể bị module encapsulation, loader scope hoặc custom lookup policy chặn.
+**Do not conclude** “if `ClassLoader.getResource` returns null, the file is definitely not packaged.” It can also be blocked by module encapsulation, loader scope, or a custom lookup policy.
 
-### 15.1. Resource thuộc package và module boundary
+### 15.1. Resources Belonging to a Package and Module Boundary
 
-Với module `example.library` có resource `com/example/lib/config.properties` trong package `com.example.lib`:
+With module `example.library` containing resource `com/example/lib/config.properties` in package `com.example.lib`:
 
 ```java
 module example.library {
@@ -989,13 +989,13 @@ module example.library {
 }
 ```
 
-Đây là **snippet module-info.java**, không phải chương trình độc lập; yêu cầu module `example.app` tồn tại và được khai báo đúng. `opens` có chủ ý cho phép module app deep resource/reflection access theo rules. `ClassLoader.getResource` còn có yêu cầu **open unconditionally** cho non-class resources nằm trong named module package, do vậy *qualified opens* không tự làm mọi classloader-wide resource lookup nhìn thấy resource.
+This is a **`module-info.java` snippet**, not a standalone program; it requires module `example.app` to exist and be declared properly. `opens` intentionally grants the app module deep resource/reflection access according to the rules. `ClassLoader.getResource` also requires **open unconditionally** for non-class resources inside a named module package, so *qualified opens* does not automatically make every classloader-wide resource lookup see the resource.
 
-Đây là khác biệt dễ bỏ qua nếu bạn chỉ thử classpath/unnamed module.
+This is an easy difference to miss if you only test classpath/unnamed modules.
 
-### 15.2. Chương trình: `java.base` exports `java.lang` nhưng không opens package này
+### 15.2. Program: `java.base` Exports `java.lang` but Does Not Open This Package
 
-Lưu `ModuleResourceDemo.java`:
+Save `ModuleResourceDemo.java`:
 
 ```java
 import java.io.*;
@@ -1021,7 +1021,7 @@ javac -encoding UTF-8 -Xlint:all ModuleResourceDemo.java
 java ModuleResourceDemo
 ```
 
-**stdout đã kiểm thử với Java 17 classpath mặc định, không dùng `--add-opens`:**
+**Tested stdout with Java 17 default classpath, without `--add-opens`:**
 
 ```text
 java-base-named=true
@@ -1031,21 +1031,21 @@ class-resource-visible=true
 app-unnamed-module=true
 ```
 
-Tại sao `String.class` có thể đọc dù `java.lang` không opened? Với `Module.getResourceAsStream`, resource name kết thúc bằng `.class` là **trường hợp đặc biệt không bị encapsulate** theo quy tắc resource. Điều này **không** có nghĩa đã có quyền thực thi arbitrary code hay đọc mọi private resources trong `java.base`.
+Why can `String.class` be read even though `java.lang` is not opened? For `Module.getResourceAsStream`, resource names ending in `.class` are **a special case that is not encapsulated** per the resource rules. This does **not** mean you have permission to execute arbitrary code or read all private resources in `java.base`.
 
-**Không hard-code** output về opens nếu JVM được chạy với module-opening flags. Những flags đó có thể thay đổi kết quả. Bài dùng default JVM configuration đã kiểm thử.
+**Do not hard-code** opens output if the JVM is launched with module-opening flags. Those flags can alter the result. The lesson uses the tested default JVM configuration.
 
-### 15.3. META-INF/services là trường hợp đặc thù
+### 15.3. META-INF/services Is a Special Case
 
-Trong classpath, `META-INF/services/com.example.Plugin` là một file descriptor, không phải một Java package hợp lệ để suy ra kiểu package export thông thường. Service provider discovery của named modules còn dựa vào `provides`/`uses` trong `module-info.java`. Không tùy tiện áp dụng rules của `ClassLoader.getResource` cho mọi service discovery mode của `ServiceLoader`.
+On the classpath, `META-INF/services/com.example.Plugin` is a descriptor file, not a valid Java package to reason about like ordinary package exports. Service provider discovery for named modules also relies on `provides`/`uses` in `module-info.java`. Do not arbitrarily apply `ClassLoader.getResource` rules to every `ServiceLoader` discovery mode.
 
-## 16. URLClassLoader và JAR resources
+## 16. URLClassLoader and JAR Resources
 
-`URLClassLoader` có thể tìm class/resource từ một thư mục hoặc JAR trên `URL[]`. Đối với resource từ JAR, `URL` thường có protocol `jar`; không được xem nó như file OS có path trùng resource name.
+`URLClassLoader` can locate classes/resources from a directory or JAR on `URL[]`. For a resource from a JAR, the `URL` usually has protocol `jar`; do not treat it as an OS file whose path matches the resource name.
 
-### 16.1. Chương trình: tạo JAR nhỏ, đọc resource và đóng đúng cách
+### 16.1. Program: Creating a Small JAR, Reading a Resource, and Closing Properly
 
-Lưu `JarResourceDemo.java`:
+Save `JarResourceDemo.java`:
 
 ```java
 import java.io.*;
@@ -1089,7 +1089,7 @@ javac -encoding UTF-8 -Xlint:all JarResourceDemo.java
 java JarResourceDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 resource-protocol=jar
@@ -1097,30 +1097,30 @@ resource-text=jar-data
 missing-jar-resource=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `JarOutputStream` chỉ tạo JAR nhỏ chứa `config/app.txt` trong thư mục tạm.
-- `URLClassLoader` cung cấp resource qua URL protocol `jar`.
-- Code dùng `loader.getResourceAsStream` và try-with-resources để đọc.
-- `URLClassLoader.close()` đóng các file handles/JAR files mà loader quản lý, cho phép xóa JAR trong thử nghiệm trên Windows.
+- `JarOutputStream` creates only a small JAR containing `config/app.txt` in a temporary directory.
+- `URLClassLoader` serves the resource via the `jar` URL protocol.
+- The code uses `loader.getResourceAsStream` and try-with-resources to read it.
+- `URLClassLoader.close()` closes the file handles/JAR files managed by the loader, allowing JAR deletion in testing on Windows.
 
-### 16.2. Một bẫy thực tế: URL.openStream và cache của JarURLConnection
+### 16.2. A Practical Trap: URL.openStream and JarURLConnection Caching
 
-`URL.openStream()` trên `jar:` URL có thể tương tác với `JarURLConnection` và **caching** ở mức URL handler. Trong một số tình huống, stream đã đóng nhưng **JAR file vẫn bị giữ mở bởi cache**, khiến Windows không cho xóa JAR ngay cả khi `URLClassLoader` đã close.
+`URL.openStream()` on a `jar:` URL can interact with `JarURLConnection` and URL-handler-level **caching**. In some situations, the stream is closed yet the **JAR file remains held open by the cache**, preventing Windows from deleting the JAR even after `URLClassLoader` has closed.
 
-Khi đọc resource của URLClassLoader và muốn loader kiểm soát lifecycle, ưu tiên `loader.getResourceAsStream(name)` và close stream/loader. Nếu code cần dùng `URLConnection` trực tiếp, cân nhắc `setUseCaches(false)` trước khi mở stream trong ngữ cảnh có hot reload/delete, nhưng test theo JDK/container cụ thể. **Không coi `close()` là cơ chế ép mọi URL ngoài loader lập tức mất file handles.**
+When reading a resource from `URLClassLoader` and wanting the loader to control the lifecycle, prefer `loader.getResourceAsStream(name)` and close the stream/loader. If code must use `URLConnection` directly, consider `setUseCaches(false)` before opening the stream in hot-reload/delete contexts, but test against the specific JDK/container. **Do not treat `close()` as a mechanism that immediately forces all external URLs to drop file handles.**
 
-### 16.3. Multi-release JARs
+### 16.3. Multi-Release JARs
 
-Java hỗ trợ multi-release JAR cho bytecode/version-specific entries. Khi đóng gói resources/classes theo release, đừng tự giả định mọi `java -jar`/custom loader luôn chọn cùng path version mà không xem metadata JAR và runtime behavior. Với plugin có resource/schema theo version, test chính JDK/version và packaging strategy đang dùng.
+Java supports multi-release JARs for bytecode/version-specific entries. When packaging resources/classes by release, do not assume every `java -jar`/custom loader always picks the same path version without checking JAR metadata and runtime behavior. For plugins with versioned resources/schemas, test the exact JDK/version and packaging strategy in use.
 
-## 17. Đóng loader không đồng nghĩa “unload” ngay classes đã định nghĩa
+## 17. Closing a Loader Does Not Mean Immediately “Unloading” Defined Classes
 
-`URLClassLoader.close()` ngăn một số thao tác nạp thêm và giải phóng resources như JAR handles, nhưng **không xóa ngay Class objects đã được load**. Các class đã nạp vẫn có thể được dùng khi còn references và dependencies thích hợp.
+`URLClassLoader.close()` prevents certain further loading operations and releases resources such as JAR handles, yet it **does not immediately delete loaded Class objects**. Already-loaded classes can still be used while references and appropriate dependencies remain.
 
-### 17.1. Chương trình: class vẫn dùng được sau close()
+### 17.1. Program: Class Remains Usable After close()
 
-Lưu `CloseLoaderDemo.java`:
+Save `CloseLoaderDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -1161,44 +1161,44 @@ javac -encoding UTF-8 -Xlint:all CloseLoaderDemo.java
 java CloseLoaderDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 closed-loader-reference-retained=true
 previously-loaded-class-callable=still-running
 ```
 
-**Không suy luận:** khi loader close xong, tất cả methods đã loaded phải thất bại. Handle/Class/objects vẫn có thể sống. Để unload được một plugin:
+**Do not infer:** once the loader closes, all loaded methods must fail. Handles/Classes/objects can remain alive. To unload a plugin:
 
-- Dừng tác vụ và threads của plugin.
-- Khôi phục TCCL.
-- Đóng resource streams/JAR/loader.
-- Xóa references từ registries, static caches, thread locals, scheduled callbacks.
-- Giải phóng class objects, instances và method handles đang được host giữ.
-- Dùng công cụ GC/classloader metrics để **quan sát**, không coi `System.gc()` là lệnh bảo đảm unload.
-- Đừng giữ strong references tới plugin classloader trong `ServiceLoader` hoặc host-level caches mãi mãi.
+- Stop the plugin's tasks and threads.
+- Restore TCCL.
+- Close resource streams/JAR/loader.
+- Remove references from registries, static caches, thread locals, and scheduled callbacks.
+- Release class objects, instances, and method handles held by the host.
+- Use GC/classloader metrics tools to **observe**, rather than treating `System.gc()` as a guaranteed unload command.
+- Do not retain strong references to the plugin classloader in `ServiceLoader` or host-level caches forever.
 
-### 17.2. Vì sao hot reload hay rò bộ nhớ?
+### 17.2. Why Does Hot Reload Often Leak Memory?
 
-Mỗi lần reload có thể tạo một defining loader mới, từ đó tạo class identities mới. Nếu cache của host vẫn giữ instance/class từ loader cũ, loader cũ không được thu gom, class metadata và plugin data có thể tích lũy. Chúng ta cần quản lý lifecycle, không chỉ gọi `close()`.
+Each reload can create a new defining loader, thereby creating new class identities. If the host's cache still holds an instance/class from an old loader, the old loader is not collected, and class metadata and plugin data can accumulate. We need lifecycle management, not just calling `close()`.
 
-## 18. Resource name không phải path do user tùy ý chỉ định
+## 18. Resource Name Is Not an Arbitrary User-Specified Path
 
-`ClassLoader.getResourceAsStream(name)` nhận một resource path trong namespace của loader, không phải một policy bảo mật. Nếu bạn nối trực tiếp input của user vào path mà không kiểm tra, người dùng có thể yêu cầu tài nguyên ngoài danh sách được phép — tùy loader và layout.
+`ClassLoader.getResourceAsStream(name)` takes a resource path within the loader's namespace, not a security policy. If you concatenate user input directly into the path without validation, users may request resources outside the permitted list — depending on the loader and layout.
 
-Một policy an toàn hơn:
+A safer policy:
 
-1. **Allowlist** resource identifiers hợp lệ, không nhận một path bất kỳ.
-2. Chuẩn hóa/investigate tên, không cho `../` hoặc path separators nếu API chỉ cho simple identifiers.
-3. Không chấp nhận user-controlled JAR URLs hoặc directories mà không có trust policy.
-4. Áp giới hạn kích thước resource trước khi `readAllBytes()` trong hệ thống sản phẩm.
-5. Parse dữ liệu như untrusted input; với XML/JSON/YAML áp dụng parser security configurations tương ứng.
-6. Đừng lấy resource tồn tại làm bằng chứng caller có quyền access business secret.
-7. Không dùng class loader để chạy bytecode không tin cậy trong cùng JVM rồi gọi đó là sandbox.
+1. **Allowlist** valid resource identifiers; do not accept arbitrary paths.
+2. Normalize/inspect names; disallow `../` or path separators if the API only allows simple identifiers.
+3. Do not accept user-controlled JAR URLs or directories without a trust policy.
+4. Enforce a resource size limit before `readAllBytes()` in production systems.
+5. Parse data as untrusted input; for XML/JSON/YAML apply the corresponding parser security configurations.
+6. Do not treat resource existence as proof that the caller has permission to access a business secret.
+7. Do not use a class loader to run untrusted bytecode in the same JVM and call it a sandbox.
 
-### 18.1. Chương trình: validate resource identifier trước khi ghép
+### 18.1. Program: Validating a Resource Identifier Before Concatenation
 
-Lưu `ResourceNameGuardDemo.java`:
+Save `ResourceNameGuardDemo.java`:
 
 ```java
 public class ResourceNameGuardDemo {
@@ -1226,7 +1226,7 @@ javac -encoding UTF-8 -Xlint:all ResourceNameGuardDemo.java
 java ResourceNameGuardDemo
 ```
 
-**stdout đã kiểm thử:**
+**Tested stdout:**
 
 ```text
 safe-resource-path=profiles/default.properties
@@ -1234,11 +1234,11 @@ blocked-names=5
 name-validation-not-a-sandbox=true
 ```
 
-Regex trong demo áp chính sách **tên cố định kết thúc bằng `.properties`**, không cho dấu slash hoặc dot-dot path. Đây là một lớp validation, **không có tác dụng cô lập bytecode**. Nếu resource chứa secrets thì secrets vẫn cần ACL, encryption hoặc separate process/storage boundary.
+The regex in the demo enforces a policy of **fixed names ending in `.properties`**, disallowing slashes or dot-dot paths. This is a validation layer and **has no effect on isolating bytecode**. If resources contain secrets, those secrets still need ACLs, encryption, or a separate process/storage boundary.
 
-## 19. Thiết kế plugin thực tế và nguyên tắc nạp lớp an toàn
+## 19. Practical Plugin Design and Principles of Secure Class Loading
 
-Một thiết kế nên có:
+A design should look like:
 
 ```text
                          HOST
@@ -1260,90 +1260,90 @@ Một thiết kế nên có:
            No arbitrary plugin-to-plugin cast
 ```
 
-### 19.1. Shared API phải do ai định nghĩa?
+### 19.1. Who Should Define the Shared API?
 
-Chọn một authority rõ ràng:
+Choose a clear authority:
 
-- Host classloader hoặc shared module định nghĩa service interface.
-- Plugins **delegate** tới authority đó khi load interface/API contracts.
-- Plugins có thể giữ implementation/dependencies riêng nếu policy cho phép.
-- Tránh duplicate resources/classes gây shadowing ở đúng paths của API.
-- Host xác minh subtype bằng `isAssignableFrom` hoặc `ServiceLoader`, không so class names thuần túy.
-- Với modules, đọc `requires`/`exports`/`opens`, không mặc nhiên mọi classloader có quyền thấy mọi provider.
+- The host classloader or shared module defines the service interface.
+- Plugins **delegate** to that authority when loading interface/API contracts.
+- Plugins can keep private implementations/dependencies if policy permits.
+- Avoid duplicate resources/classes causing shadowing at the exact API paths.
+- The host verifies subtypes with `isAssignableFrom` or `ServiceLoader`, rather than comparing raw class names.
+- With modules, check `requires`/`exports`/`opens`; do not assume every classloader has permission to see every provider.
 
-### 19.2. Khi nào cần custom class loader?
+### 19.2. When Is a Custom Class Loader Needed?
 
-Chỉ khi yêu cầu thực sự gồm plugin isolation, multiple versions, dynamic code generation, in-memory definitions hoặc reload. Nếu ứng dụng nhỏ không có những nhu cầu này, classpath/module path với build dependency graph rõ ràng thường đáng tin hơn.
+Only when requirements genuinely include plugin isolation, multiple versions, dynamic code generation, in-memory definitions, or reload. If a small application lacks these needs, a classpath/module path with a clear build dependency graph is usually more reliable.
 
-### 19.3. An toàn không đồng nghĩa “bất kỳ plugin nào cũng có thể chạy trong cùng JVM”
+### 19.3. Security Does Not Mean “Any Plugin Can Run in the Same JVM”
 
-Class loader boundaries giúp **class namespace isolation**, không phải một security boundary hoàn chỉnh. Java không còn coi `SecurityManager` là lựa chọn tiêu chuẩn để sandbox ứng dụng mới. Nếu code là **không tin cậy**, ưu tiên tách process/container và cấp phép OS/network/filesystem rõ, ký/verifying artifacts và supply-chain policy.
+Class loader boundaries provide **class namespace isolation**, not a complete security boundary. Java no longer considers `SecurityManager` a standard option for sandboxing new applications. If code is **untrusted**, prefer process/container isolation and explicit OS/network/filesystem permissions, signing/verifying artifacts, and supply-chain policies.
 
-## 20. Các vấn đề cấu hình resource trong ứng dụng thực
+## 20. Resource Configuration Issues in Real Applications
 
-### 20.1. Classpath và working directory
+### 20.1. Classpath and Working Directory
 
-`ClassLoader.getResource("app/config.properties")` tìm trong resource roots của loader, **không tự tìm** `./app/config.properties` dưới working directory. Nếu file là configuration bên ngoài JAR và do operator thay đổi, nên có **external config path** rõ, dùng `Files.newInputStream`/`Path` với quyền OS thích hợp, không lẫn với packaged resources.
+`ClassLoader.getResource("app/config.properties")` searches the loader's resource roots; it **does not automatically search** `./app/config.properties` under the working directory. If a file is external configuration outside the JAR and modified by operators, provide an explicit **external config path**, using `Files.newInputStream`/`Path` with appropriate OS permissions, without mixing it with packaged resources.
 
-### 20.2. Absolute resource path không có nghĩa filesystem absolute
+### 20.2. An Absolute Resource Path Does Not Mean a Filesystem Absolute Path
 
-Trong `MyClass.class.getResource("/config/app.properties")`, dấu `/` là **root resource namespace**, không phải root directory của ổ đĩa. Trên Windows/Linux, API vẫn dùng `/` làm separator.
+In `MyClass.class.getResource("/config/app.properties")`, the `/` is the **root of the resource namespace**, not the root directory of a disk drive. On Windows/Linux, the API still uses `/` as the separator.
 
-### 20.3. Khi resource không tồn tại hoặc bị module encapsulation
+### 20.3. When a Resource Does Not Exist or Is Module-Encapsulated
 
-`getResourceAsStream` trả null cho cả tình huống không tìm được **và** có thể khi bị từ chối access. Thay vì đoán “file bị mất”, kiểm:
+`getResourceAsStream` returns null both when not found **and** potentially when access is denied. Instead of guessing “the file is missing,” check:
 
-- Có đúng resource path/name casing không?
-- Build có copy resources vào JAR/module output không?
-- Anchor class có ở package bạn tưởng không?
-- Loader nào thực hiện resource lookup?
-- Có resource trùng tên ở parent không?
-- Có named module và `opens`/resource encapsulation không?
-- URLClassLoader đã bị đóng trước khi mở resource không?
-- Có security restrictions/custom loader implementation không?
-- Dữ liệu đến từ bản JAR/version nào?
+- Are the resource path/name casing exact?
+- Did the build copy resources into the JAR/module output?
+- Is the anchor class in the package you think it is?
+- Which loader performs the resource lookup?
+- Is there a duplicate-named resource in the parent?
+- Is there a named module and `opens`/resource encapsulation?
+- Was the URLClassLoader closed before opening the resource?
+- Are there security restrictions/custom loader implementations?
+- Which JAR/version did the data come from?
 
-### 20.4. Khi đi từ IDE sang packaged JAR
+### 20.4. Moving from IDE to Packaged JAR
 
-Một resource có thể chạy trong IDE do IDE đưa `src/main/resources` vào classpath. Khi build JAR, nó chỉ chạy nếu build thực sự đóng gói resource tại đúng path. **Đừng dựa vào đường dẫn source-tree** trong production; dùng `getResourceAsStream` và kiểm artifact output.
+A resource can work in an IDE because the IDE puts `src/main/resources` on the classpath. When building a JAR, it only works if the build actually packages the resource at the right path. **Do not rely on source-tree paths** in production; use `getResourceAsStream` and inspect the artifact output.
 
-## 21. Phân biệt class resource và artifact provenance
+## 21. Distinguishing Class Resources from Artifact Provenance
 
-`URLClassLoader.getResource` có thể trả `file:` hoặc `jar:` URL, nhưng URL này **không phải chữ ký tin cậy của code**.
+`URLClassLoader.getResource` can return a `file:` or `jar:` URL, but this URL **is not a trust signature of the code**.
 
-Nếu plugin lấy từ một kho dữ liệu không tin cậy, ứng dụng cần:
+If a plugin comes from an untrusted repository, the application must:
 
-- Verify artifact digest/signature theo policy trước khi load.
-- Áp exact version constraints của host-plugin contract.
-- Kiểm các dependencies và transitive dependencies.
-- Tránh load một file JAR đang được ghi dở hoặc tự động thay đổi.
-- Có staging/atomic publish để không nạp binary corrupt.
-- Không tin resource content chỉ vì nó nằm trong cùng package với một class.
-- Pin code source và audit artifact provenance khi có yêu cầu.
-- Chạy unknown plugins trong isolated process nếu threat model cần.
+- Verify artifact digest/signature according to policy before loading.
+- Enforce exact version constraints of the host-plugin contract.
+- Inspect dependencies and transitive dependencies.
+- Avoid loading a JAR file that is still being written or automatically changing.
+- Use staging/atomic publishing to avoid loading corrupt binaries.
+- Do not trust resource content merely because it is in the same package as a class.
+- Pin code sources and audit artifact provenance when required.
+- Run unknown plugins in an isolated process if the threat model requires it.
 
-**Cùng package name không bảo đảm cùng runtime package**: JVM xem package identity theo package name **và defining loader**. Modules thêm các ràng buộc package placement; package-private access không xuyên qua hai loaders chỉ vì chuỗi package text giống nhau.
+**Same package name does not guarantee same runtime package:** the JVM considers package identity by package name **and defining loader**. Modules add package placement constraints; package-private access does not cross two loaders merely because the package text string is identical.
 
-## 22. Một số vấn đề liên quan đến class loader và native/JVM state
+## 22. Issues Related to Class Loaders and Native/JVM State
 
-- **Static fields:** một class được hai loaders định nghĩa có **static state riêng** theo runtime Class. Đừng hiểu static singleton là một singleton toàn JVM.
-- **Class literals:** `Widget.class` trong bytecode của plugin được resolve theo loader constraints của code đó. Nó không tự là Widget của host.
-- **Arrays:** array class identity còn liên quan component type; các arrays của hai component classes khác defining loaders không tự assignable.
-- **Reflection/MethodHandles:** cần đúng `Class<?>` object; lookup quyền Java access còn phụ thuộc module visibility.
-- **ServiceLoader:** service interface must be the shared parent-defined type; provider loader có thể khác.
-- **Serialization:** deserializing một binary class name cần resolver loader và compatibility policy rõ; không nhận arbitrary serialized objects từ untrusted source.
-- **Thread context:** worker threads có thể giữ TCCL của plugin cũ và gây retention leak.
-- **Native libraries:** nạp native libraries có lifecycle/linking constraints riêng, không nên copy một JNI binary vào nhiều loaders rồi dự đoán nó độc lập.
-- **GC/unloading:** không bảo đảm immediate class unloading khi close loader; chỉ có thể quan sát khi không còn strong refs và JVM quyết định GC.
-- **Hot reload:** update JAR trên disk không thay thế **đã định nghĩa** Class objects; thường cần loader mới và chuyển ownership.
+- **Static fields:** a class defined by two loaders has **separate static state** per runtime Class. Do not treat a static singleton as a JVM-wide singleton.
+- **Class literals:** `Widget.class` in plugin bytecode is resolved according to that code's loader constraints. It is not automatically the host's Widget.
+- **Arrays:** array class identity also involves the component type; arrays of two component classes with different defining loaders are not automatically assignable.
+- **Reflection/MethodHandles:** require the exact `Class<?>` object; Java access lookup permissions also depend on module visibility.
+- **ServiceLoader:** the service interface must be the shared parent-defined type; the provider loader may differ.
+- **Serialization:** deserializing a binary class name requires a clear resolver loader and compatibility policy; do not accept arbitrary serialized objects from untrusted sources.
+- **Thread context:** worker threads can retain an old plugin's TCCL and cause a retention leak.
+- **Native libraries:** loading native libraries has its own lifecycle/linking constraints; do not copy a JNI binary into multiple loaders and expect it to be independent.
+- **GC/unloading:** no guarantee of immediate class unloading upon closing a loader; observable only when no strong refs remain and the JVM decides to run GC.
+- **Hot reload:** updating a JAR on disk does not replace **already-defined** Class objects; a new loader and ownership transition are usually required.
 
-## 23. Phân tích ba lỗi thực tế
+## 23. Analyzing Three Real-World Errors
 
-### 23.1. ClassCastException với cùng tên class
+### 23.1. ClassCastException with Identical Class Names
 
-**Triệu chứng:** hai class names giống nhau trong exception message.
+**Symptom:** two identical class names in the exception message.
 
-**Điều tra:**
+**Investigation:**
 
 ```java
 System.out.println(first.getClass().getName());
@@ -1352,170 +1352,170 @@ System.out.println(second.getClass().getName());
 System.out.println(second.getClass().getClassLoader());
 ```
 
-Đây là snippet trong ngữ cảnh có `first`/`second`. Kết luận phải dựa vào **Class identity và defining loader**, không đoán chỉ từ class name. Kiểm xem shared interface/DTO có bị plugin đóng gói trùng vào JAR không.
+This is a snippet in a context having `first`/`second`. Conclusions must be based on **Class identity and defining loader**, not guessed from class name alone. Check whether the shared interface/DTO was duplicately packaged into the plugin JAR.
 
-### 23.2. getResourceAsStream trả null dù JAR chứa file
+### 23.2. getResourceAsStream Returns null Even Though the JAR Contains the File
 
-**Triệu chứng:** kiểm JAR thấy file `config/app.properties`, app vẫn nhận null.
+**Symptom:** inspecting the JAR shows `config/app.properties`, yet the app still receives null.
 
-**Điều tra:** xác nhận caller dùng `Class` hay `ClassLoader`; có leading slash không; JAR có nằm trong loader URLs không; có parent resource shadow; module resource encapsulation; TCCL có phải plugin loader không; plugin đã close chưa.
+**Investigation:** confirm whether the caller uses `Class` or `ClassLoader`; whether there is a leading slash; whether the JAR is in the loader URLs; whether a parent resource shadows it; module resource encapsulation; whether TCCL is the plugin loader; whether the plugin was already closed.
 
-**Khắc phục:** chọn anchor/loader phù hợp, path root đúng, module opens khi có chủ ý, build packaging đúng; không mở cả JDK modules vô tội vạ.
+**Fix:** choose the right anchor/loader, proper root path, intentional module opens, and proper build packaging; do not indiscriminately open all JDK modules.
 
-### 23.3. Hot reload plugin nhưng hành vi vẫn từ version cũ
+### 23.3. Hot-Reloading a Plugin Yet Behavior Still Comes from the Old Version
 
-**Triệu chứng:** reload JAR mới, class name giống cũ nhưng method vẫn xuất hiện hành vi cũ hoặc cached resource cũ.
+**Symptom:** reloaded the new JAR, same class name as before, yet methods still exhibit old behavior or cached old resources.
 
-**Điều tra:** code có còn giữ `Class<?>`, `MethodHandle` hoặc instance từ loader cũ? TCCL còn trỏ loader cũ? URL connection cache giữ JAR file? Provider cache/registry còn tham chiếu plugin cũ? Resource search đang lấy parent copy?
+**Investigation:** does code still retain `Class<?>`, `MethodHandle`, or instances from the old loader? Does TCCL still point to the old loader? Is the URL connection cache holding the JAR file? Does a provider cache/registry still reference the old plugin? Is resource search picking up a parent copy?
 
-**Khắc phục:** dùng lifecycle rõ, stop plugin tasks, detach registries/TCCL, close URLClassLoader, release references rồi tạo loader mới; không yêu cầu JVM tự redefine một class thông thường từ file đã thay đổi.
+**Fix:** use a clear lifecycle, stop plugin tasks, detach registries/TCCL, close `URLClassLoader`, release references, and then create a new loader; do not expect the JVM to automatically redefine an ordinary class from a modified file.
 
-## 24. Lỗi thường gặp và cách sửa
+## 24. Common Mistakes and Fixes
 
-| Anti-pattern | Vì sao sai | Cách đúng |
+| Anti-pattern | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| So class identity chỉ qua `getName()` | Bỏ qua defining loader | So `Class<?>`, `isAssignableFrom` và SPI |
-| Thấy cùng bytecode, suy cast được | Defining loaders khác nhau tạo types khác | Chia sẻ loader cho contract types |
-| Tin `child.loadClass` tức child tự định nghĩa | Delegation có thể cho parent define | Kiểm `Class.getClassLoader` |
-| Dùng child-first cho cả shared API | Hai bản SPI/DTO không cast được | Parent-first/consistent shared API |
-| Custom child-first `loadClass` nhưng quên `getResource` | Có thể class CHILD, resource PARENT | Thiết kế cả hai lookup policies |
-| Gọi `ClassLoader.getResource("/x")` | Leading slash không được xử lý như Class API | Tên root path không có `/` đầu |
-| Gọi `MyClass.class.getResource("x")` rồi tưởng ở root | Class API tự prefix package | Dùng `"/x"` nếu muốn root |
-| Coi resource URL luôn là `file:` | JAR/JRT/custom schemes | Dùng stream/URL.openConnection đúng cách |
-| Không close InputStream | JAR/file handles có thể bị giữ | try-with-resources |
-| Không close URLClassLoader | Leak resource handles | Close theo lifecycle |
-| Close loader rồi chờ class unload ngay | Class objects/instances còn refs | Stop tasks, release refs, observe GC |
-| Không restore TCCL | Thread pool context leakage | finally restore old TCCL |
-| Cache `ServiceLoader` JVM-wide | TCCL/module layer thay đổi | Cache theo plugin context/lifecycle |
-| Nhét shared interface vào mọi plugin | Type identity split | Host-defined SPI |
-| Gọi `Class.forName` với arbitrary input | Có thể kích hoạt initialization | Allowlist + trust boundary |
-| Catch `ClassNotFoundException` cho mọi linkage | `NoClassDefFoundError` là Error | Phân loại lỗi đúng nguyên nhân |
-| Mặc định `getResourceAsStream` null nghĩa file vắng | Module encapsulation/loader mismatch | Kiểm module/loader/path |
-| Chỉ dựa `exports` để đọc non-class resources | Qualified opens/resource rules khác | `Module.getResourceAsStream` và opens policy |
-| Mở `--add-opens` mọi package | Gia tăng access, che thiết kế sai | Qualified opens/public APIs |
-| Dùng custom class loader làm sandbox | Namespace không phải security boundary | Process/OS isolation cho untrusted bytecode |
-| Dùng bytecode/JAR từ URL chưa được verify | Supply chain/code execution risk | Verify artifacts, allowlist origins |
-| Không giới hạn resource size | Memory abuse qua `readAllBytes` | Streaming + quotas |
-| Dùng `ClassLoader` làm arbitrary file browser | Có thể lộ packaged resources | Resource allowlist |
-| Dùng default charset | Kết quả khác OS | `UTF_8` |
-| Dùng static singleton như global across loaders | Class copies có static state riêng | Host-owned shared singleton |
-| Dùng `System.gc()` để ép unload | GC không bảo đảm như vậy | Detach refs, monitor metrics |
-| So class names trong log mà không log loader | Khó debug same-name types | Log loader identity an toàn |
-| Suy tài nguyên theo class binary name là file cùng JAR | Delegation có thể khác | Kiểm URL origin, package resource policy |
+| Comparing class identity solely via `getName()` | Ignores defining loader | Compare `Class<?>`, `isAssignableFrom`, and SPI |
+| Seeing identical bytecode and assuming cast works | Different defining loaders create different types | Share loader for contract types |
+| Assuming `child.loadClass` means child defines it | Delegation may let parent define it | Check `Class.getClassLoader` |
+| Using child-first for shared API too | Two copies of SPI/DTO cannot cast | Parent-first/consistent shared API |
+| Custom child-first `loadClass` but forgetting `getResource` | Can end up with CHILD class, PARENT resource | Design both lookup policies |
+| Calling `ClassLoader.getResource("/x")` | Leading slash is not handled like the Class API | Root path name without leading `/` |
+| Calling `MyClass.class.getResource("x")` expecting root | Class API automatically prefixes package | Use `"/x"` if root is desired |
+| Assuming resource URL is always `file:` | JAR/JRT/custom schemes exist | Use streams/`URL.openConnection` properly |
+| Not closing InputStream | JAR/file handles can be held | try-with-resources |
+| Not closing URLClassLoader | Leaks resource handles | Close according to lifecycle |
+| Closing loader and expecting immediate class unload | Class objects/instances still have refs | Stop tasks, release refs, observe GC |
+| Not restoring TCCL | Thread pool context leakage | finally restore old TCCL |
+| Caching `ServiceLoader` JVM-wide | TCCL/module layer changes | Cache per plugin context/lifecycle |
+| Putting shared interface into every plugin | Type identity split | Host-defined SPI |
+| Calling `Class.forName` with arbitrary input | Can trigger initialization | Allowlist + trust boundary |
+| Catching `ClassNotFoundException` for all linkage issues | `NoClassDefFoundError` is an Error | Classify errors by actual cause |
+| Assuming `getResourceAsStream` null means missing file | Module encapsulation/loader mismatch | Check module/loader/path |
+| Relying only on `exports` to read non-class resources | Qualified opens/resource rules differ | `Module.getResourceAsStream` and opens policy |
+| Opening `--add-opens` on every package | Expands access, hides bad design | Qualified opens/public APIs |
+| Using custom class loader as a sandbox | Namespace is not a security boundary | Process/OS isolation for untrusted bytecode |
+| Using bytecode/JAR from unverified URL | Supply chain/code execution risk | Verify artifacts, allowlist origins |
+| Not limiting resource size | Memory abuse via `readAllBytes` | Streaming + quotas |
+| Using `ClassLoader` as an arbitrary file browser | Can expose packaged resources | Resource allowlist |
+| Using default charset | Result varies by OS | `UTF_8` |
+| Using static singleton as global across loaders | Class copies have separate static state | Host-owned shared singleton |
+| Calling `System.gc()` to force unload | GC makes no such guarantee | Detach refs, monitor metrics |
+| Comparing class names in logs without logging loader | Hard to debug same-name types | Log loader identity safely |
+| Inferring resource by class binary name is in same JAR | Delegation may differ | Check URL origin, package resource policy |
 
-## 25. Checklist code review cho nạp lớp và tài nguyên
+## 25. Code Review Checklist for Class and Resource Loading
 
-1. Class nào định nghĩa shared interfaces/DTOs giữa host và plugins?
-2. Có tránh duplicate shared API JARs trong plugin loaders không?
-3. Có biết **binary name + defining loader** quyết định runtime identity không?
-4. Có phân biệt **initiating** với **defining** loader không?
-5. Có xác minh `Class.getClassLoader()` thay vì đoán từ đối tượng gọi `loadClass` không?
-6. Delegation policy parent-first/child-first có được document rõ không?
-7. Nếu child-first, resources có được kiểm tra consistency riêng không?
-8. Class loading có thể kích hoạt static initializer lúc nào?
-9. Có tránh `Class.forName(name,true,loader)` từ untrusted names không?
-10. Khi reload, có thực sự dùng loader mới và release mọi refs loader cũ không?
-11. URLClassLoader có được close theo lifecycle không?
-12. Resource streams có được đóng không?
-13. JAR URLs có bị cache khiến file handles còn sống trên Windows không?
-14. Resource path có đúng dấu `/` theo Class-vs-ClassLoader API không?
-15. Resource có được đóng gói vào deployment artifact đúng thư mục không?
-16. Có phân biệt classpath resources với filesystem external config không?
-17. Có xử lý `null` khi resource không tồn tại hay không truy cập được không?
-18. Resource bytes có được decode bằng charset rõ và kiểm size/format không?
-19. Có nhiều resources trùng tên trong parent/child/JARs không?
-20. Có tránh giả định search order giữa các named modules không?
-21. Nếu dùng JPMS, `exports`/`opens`/caller module đã đúng chưa?
-22. Nếu dùng `Module.getResourceAsStream`, có hiểu encapsulation của resource không?
-23. Nếu dùng ServiceLoader, service type có cùng Class identity ở parent không?
-24. Service descriptor có đúng binary name của interface/provider không?
-25. TCCL được set trong scope hẹp và restore bằng finally không?
-26. Có tránh cache `ServiceLoader`/Class objects vượt plugin lifetime không?
-27. Có phân biệt `ClassNotFoundException`/`NoClassDefFoundError`/`ClassCastException` không?
-28. Có kiểm tra dependency graph và loader constraints khi linkage thất bại không?
-29. Có không chạy bytecode không tin cậy chỉ vì custom loader “cô lập” không?
-30. Có verify plugin JAR integrity/signatures, version policy và provenance không?
-31. Có test trên Windows khi cần xóa/reload JAR không?
-32. Có test packaged JAR và named module chứ không chỉ IDE classpath không?
-33. Có metrics cho số loader/class, heap/metaspace, file handles và TCCL không?
-34. Có tránh mở JDK internals với flags tùy tiện không?
-35. Có áp dụng Java 17+ public APIs hiện hành theo Special Note không?
+1. Which class defines shared interfaces/DTOs between the host and plugins?
+2. Are duplicate shared API JARs avoided inside plugin loaders?
+3. Is it understood that **binary name + defining loader** determines runtime identity?
+4. Are **initiating** and **defining** loaders distinguished?
+5. Is `Class.getClassLoader()` verified rather than guessed from the object on which `loadClass` was called?
+6. Is the parent-first/child-first delegation policy clearly documented?
+7. If child-first, are resources separately checked for consistency?
+8. When can class loading trigger static initializers?
+9. Is `Class.forName(name,true,loader)` avoided on untrusted names?
+10. On reload, is a genuinely new loader used and are all refs to the old loader released?
+11. Is `URLClassLoader` closed according to lifecycle?
+12. Are resource streams closed?
+13. Are JAR URLs cached in a way that keeps file handles alive on Windows?
+14. Does the resource path use `/` appropriately for the Class-vs-ClassLoader API?
+15. Are resources packaged into the deployment artifact in the right directory?
+16. Are classpath resources distinguished from filesystem external configs?
+17. Is `null` handled when a resource does not exist or is inaccessible?
+18. Are resource bytes decoded with an explicit charset and checked for size/format?
+19. Are there duplicate-named resources in parent/child/JARs?
+20. Is assuming a search order among named modules avoided?
+21. If using JPMS, are `exports`/`opens`/caller module correct?
+22. If using `Module.getResourceAsStream`, is resource encapsulation understood?
+23. If using `ServiceLoader`, does the service type have the same Class identity in the parent?
+24. Do service descriptors have the exact binary name of the interface/provider?
+25. Is TCCL set in a narrow scope and restored in finally?
+26. Is caching `ServiceLoader`/Class objects beyond plugin lifetime avoided?
+27. Are `ClassNotFoundException`/`NoClassDefFoundError`/`ClassCastException` distinguished?
+28. Are the dependency graph and loader constraints checked when linkage fails?
+29. Is running untrusted bytecode avoided even if a custom loader “isolates” it?
+30. Are plugin JAR integrity/signatures, version policy, and provenance verified?
+31. Is testing performed on Windows when JAR deletion/reload is needed?
+32. Are packaged JARs and named modules tested rather than only the IDE classpath?
+33. Are there metrics for loader/class counts, heap/metaspace, file handles, and TCCL?
+34. Is opening JDK internals with arbitrary flags avoided?
+35. Are current Java 17+ public APIs applied per the Special Note?
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-**Bài 1 — Loader hierarchy.** Chạy `LoaderHierarchyDemo`, in thêm loader của một class từ platform module. Giải thích tại sao bootstrap thường hiển thị null.
+**Exercise 1 — Loader hierarchy.** Run `LoaderHierarchyDemo`, and also print the loader of a class from a platform module. Explain why bootstrap usually displays as null.
 
-**Bài 2 — Initiating vs defining.** Chạy `InitiatingVsDefiningDemo`, thêm một `URLClassLoader` con nữa và kiểm class vẫn do parent định nghĩa.
+**Exercise 2 — Initiating vs defining.** Run `InitiatingVsDefiningDemo`, add one more child `URLClassLoader`, and verify the class is still defined by the parent.
 
-**Bài 3 — Same name, different class.** Chạy `ClassIdentityDemo`; nêu đầy đủ cặp (binary name, defining loader) của từng Widget.
+**Exercise 3 — Same name, different class.** Run `ClassIdentityDemo`; state the full pair (binary name, defining loader) for each Widget.
 
-**Bài 4 — isAssignableFrom.** Thêm `one.isAssignableFrom(two)` vào demo identity; vì sao không cast được dù tên class giống nhau?
+**Exercise 4 — isAssignableFrom.** Add `one.isAssignableFrom(two)` to the identity demo; why can they not be cast even though the class names are identical?
 
-**Bài 5 — Parent-first.** Chạy `ParentFirstResourceDemo` và giải thích vì sao `getResource` trả PARENT.
+**Exercise 5 — Parent-first.** Run `ParentFirstResourceDemo` and explain why `getResource` returns PARENT.
 
-**Bài 6 — Multiple resources.** Dùng `getResources("config/mode.txt")`, đọc cả hai nội dung và lý giải khi nào nên cho phép merge.
+**Exercise 6 — Multiple resources.** Use `getResources("config/mode.txt")`, read both contents, and explain when merging should be allowed.
 
-**Bài 7 — Class vs ClassLoader resource name.** Chạy `ResourceNamesDemo` và thay đổi các tên có/không có `/` đầu; ghi kết quả.
+**Exercise 7 — Class vs ClassLoader resource name.** Run `ResourceNamesDemo` and change names with/without leading `/`; record the results.
 
-**Bài 8 — Resource bytes/charset.** Chạy `ResourceStreamDemo` với nội dung UTF-8 tiếng Việt, đọc lại qua `StandardCharsets.UTF_8`.
+**Exercise 8 — Resource bytes/charset.** Run `ResourceStreamDemo` with Vietnamese UTF-8 content, reading it back via `StandardCharsets.UTF_8`.
 
-**Bài 9 — Missing resource.** Thay path bằng file không tồn tại và xử lý `null` thành một thông báo có đường dẫn an toàn.
+**Exercise 9 — Missing resource.** Replace the path with a non-existent file and handle `null` into a message with a safe path.
 
-**Bài 10 — Child-first mismatch.** Chạy `ChildFirstMismatchDemo`, xác nhận class CHILD và resource PARENT. Nêu thay đổi policy nào phải được kiểm thử.
+**Exercise 10 — Child-first mismatch.** Run `ChildFirstMismatchDemo`, confirming the CHILD class and PARENT resource. State what policy changes must be tested.
 
-**Bài 11 — TCCL.** Chạy `ContextClassLoaderDemo`; cố bỏ `finally` trong sandbox để hiểu context leakage (sau đó khôi phục ngay).
+**Exercise 11 — TCCL.** Run `ContextClassLoaderDemo`; try removing `finally` in a sandbox to understand context leakage (then restore it immediately).
 
-**Bài 12 — ServiceLoader.** Chạy `ServiceContextDemo`, thêm một provider và kiểm thứ tự/identity mà không phụ thuộc provider object string.
+**Exercise 12 — ServiceLoader.** Run `ServiceContextDemo`, add another provider, and verify order/identity without relying on the provider object string.
 
-**Bài 13 — Initialization.** Chạy `ClassInitializationDemo`, thử thêm method call của Probe và xác định khi nào static block chạy.
+**Exercise 13 — Initialization.** Run `ClassInitializationDemo`, try adding a method call on Probe, and determine when the static block runs.
 
-**Bài 14 — Missing dependency.** Chạy `MissingDependencyDemo`, phân biệt `ClassNotFoundException` và `NoClassDefFoundError`.
+**Exercise 14 — Missing dependency.** Run `MissingDependencyDemo`, distinguishing `ClassNotFoundException` and `NoClassDefFoundError`.
 
-**Bài 15 — Module resource.** Chạy `ModuleResourceDemo` trên classpath và một named-module test, giải thích `exports`/`opens` và exception của `.class`.
+**Exercise 15 — Module resource.** Run `ModuleResourceDemo` on the classpath and in a named-module test, explaining `exports`/`opens` and the `.class` exception.
 
-**Bài 16 — JAR URL.** Chạy `JarResourceDemo`; vì sao URL là `jar:` nhưng không phải `File` tương ứng với `config/app.txt`?
+**Exercise 16 — JAR URL.** Run `JarResourceDemo`; why is the URL `jar:` rather than a `File` corresponding to `config/app.txt`?
 
-**Bài 17 — Loader close.** Chạy `CloseLoaderDemo`; giải thích tại sao class vẫn callable sau close, và liệt kê refs giữ loader sống.
+**Exercise 17 — Loader close.** Run `CloseLoaderDemo`; explain why the class is still callable after close, and list refs keeping the loader alive.
 
-**Bài 18 — Resource allowlist.** Chạy `ResourceNameGuardDemo`, cho thêm case sai và mở rộng chính sách một cách có kiểm soát.
+**Exercise 18 — Resource allowlist.** Run `ResourceNameGuardDemo`, add invalid cases, and expand the policy in a controlled way.
 
-**Bài 19 — Plugin SPI boundary.** Thiết kế host/plugin contract trong đó interface do parent định nghĩa còn implementation do child định nghĩa; viết integration test `instanceof`.
+**Exercise 19 — Plugin SPI boundary.** Design a host/plugin contract where the interface is defined by the parent and the implementation is defined by the child; write an `instanceof` integration test.
 
-**Bài 20 — Hot reload.** Lập runbook: stop threads, restore TCCL, detach registries, close streams/JAR loader, create new loader, validate new resources/provider, monitor old-loader retention.
+**Exercise 20 — Hot reload.** Draft a runbook: stop threads, restore TCCL, detach registries, close streams/JAR loader, create new loader, validate new resources/provider, monitor old-loader retention.
 
-**Bài 21 — Security architecture.** Đề xuất process-isolated execution cho plugins không tin cậy, không dùng class loaders làm sandbox.
+**Exercise 21 — Security architecture.** Propose process-isolated execution for untrusted plugins without using class loaders as a sandbox.
 
-**Bài 22 — Diagnosing duplicate classes.** Cho hai classloaders tạo cùng binary class name từ cùng bytecode; giải thích vì sao không thể ép cast bằng reflection.
+**Exercise 22 — Diagnosing duplicate classes.** Given two classloaders creating the same binary class name from the same bytecode, explain why reflection cannot force a cast.
 
-**Bài 23 — Java resource packaging.** Tạo một JAR chứa `assets/banner.txt` và `META-INF/services/...`. Đọc bằng ClassLoader API sau khi packaged.
+**Exercise 23 — Java resource packaging.** Create a JAR containing `assets/banner.txt` and `META-INF/services/...`. Read via the ClassLoader API after packaging.
 
-**Bài 24 — Conflict handling.** Tạo hai resources `config/defaults.properties` ở parent/child; xây chính sách tránh đọc nhầm config bất chấp phiên bản.
+**Exercise 24 — Conflict handling.** Create two `config/defaults.properties` resources in parent/child; build a policy to avoid reading the wrong config regardless of version.
 
-## 27. Tổng kết
+## 27. Summary
 
-- **Runtime class identity không chỉ là class name.** Nó được xác định bởi **binary name + defining class loader**; hai classes tên giống nhau do hai loaders định nghĩa là hai types khác nhau.
-- **Initiating loader không nhất thiết là defining loader.** Default delegation thường parent-first nhưng custom loader có thể thay đổi.
-- **Resource lookup tách biệt class lookup.** Custom child-first classes không tự biến `getResource` thành child-first; có thể class đến từ CHILD, resource đến từ PARENT.
-- **`Class.getResource` và `ClassLoader.getResource` dùng quy tắc tên khác nhau.** Class-relative resource không giống loader-root resource; tránh leading slash trong loader API.
-- **Resources có thể nằm trong JAR/JRT/module, không phải file OS.** Đọc bằng stream, dùng UTF-8 và đóng streams/`URLClassLoader`.
-- **TCCL giúp libraries tìm resources/service providers của plugin**, nhưng phải restore trong `finally` để tránh leakage khi thread được tái sử dụng.
-- **`ServiceLoader` cần shared service type identity**. Parent-defined SPI giúp plugin implementations được host chấp nhận.
-- **JPMS resource encapsulation còn phân biệt `exports` với `opens`**; không phải resource tồn tại là mọi caller thấy được.
-- **`Class.forName(...,false,loader)` không initialize ngay**, nhưng loading vẫn có thể dẫn đến code execution về sau; trust/authorization là vấn đề riêng.
-- **`URLClassLoader.close` không lập tức unload Class objects**; hot reload cần giải phóng references và quản lý lifecycle.
-- **ClassLoader không phải security sandbox.** Với code không tin cậy, dùng process/OS isolation và artifact verification.
-- Các APIs trong bài **vẫn còn phù hợp cho Java 17+**, không cần các kỹ thuật legacy hoặc undocumented internals.
+- **Runtime class identity is not just the class name.** It is determined by **binary name + defining class loader**; two classes with the same name defined by two loaders are two distinct types.
+- **The initiating loader is not necessarily the defining loader.** Default delegation is usually parent-first, though custom loaders can change it.
+- **Resource lookup is separate from class lookup.** Custom child-first classes do not automatically make `getResource` child-first; the class can come from CHILD while the resource comes from PARENT.
+- **`Class.getResource` and `ClassLoader.getResource` use different naming rules.** Class-relative resources are not the same as loader-root resources; avoid leading slashes in the loader API.
+- **Resources can reside in JARs/JRT/modules, not OS files.** Read via streams, use UTF-8, and close streams/`URLClassLoader`.
+- **TCCL helps libraries find plugin resources/service providers**, but must be restored in `finally` to avoid leakage when threads are reused.
+- **`ServiceLoader` requires shared service type identity.** Parent-defined SPI lets plugin implementations be accepted by the host.
+- **JPMS resource encapsulation also distinguishes `exports` from `opens`**; a resource existing does not mean every caller can see it.
+- **`Class.forName(...,false,loader)` does not initialize immediately**, yet loading can still lead to code execution later; trust/authorization is a separate concern.
+- **`URLClassLoader.close` does not immediately unload Class objects**; hot reload requires releasing references and managing lifecycle.
+- **ClassLoader is not a security sandbox.** For untrusted code, use process/OS isolation and artifact verification.
+- The APIs in this lesson **remain suitable for Java 17+**, without needing legacy techniques or undocumented internals.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [ClassLoader — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html): class delegation, defining/initiating behavior, `getResource`, `getResources`, named-module resource restrictions.
-- [Class — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html): `getClassLoader`, `forName`, `getResource`/`getResourceAsStream`, class-relative và absolute names.
+- [Class — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html): `getClassLoader`, `forName`, `getResource`/`getResourceAsStream`, class-relative and absolute names.
 - [URLClassLoader — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLClassLoader.html): URL/JAR class paths, `close()`, resource streams.
 - [Module — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Module.html): `getResourceAsStream`, `isOpen`, `isExported`.
 - [ServiceLoader — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ServiceLoader.html): provider discovery, TCCL convenience overload, named modules/`uses`/`provides`.
 - [Thread — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `getContextClassLoader`/`setContextClassLoader`.
-- [JavaCompiler — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.compiler/javax/tools/JavaCompiler.html): JDK compiler trong test harness.
-- [JarURLConnection — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/JarURLConnection.html): JAR URL caching và cách mở streams.
+- [JavaCompiler — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.compiler/javax/tools/JavaCompiler.html): JDK compiler in the test harness.
+- [JarURLConnection — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/JarURLConnection.html): JAR URL caching and how streams are opened.
 - [Java Virtual Machine Specification `5.3 — Creation of Classes and Interfaces](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3): binary name, defining loader, initiating loader, runtime identity.
-- [Java Virtual Machine Specification `5.4 — Linking](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4): verification, preparation, resolution và loader constraints.
+- [Java Virtual Machine Specification `5.4 — Linking](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4): verification, preparation, resolution, and loader constraints.
 - [Java Language Specification `12 — Execution](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html): loading/linking/initialization.

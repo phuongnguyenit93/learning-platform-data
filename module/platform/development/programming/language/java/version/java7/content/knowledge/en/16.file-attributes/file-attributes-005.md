@@ -1,57 +1,57 @@
-# Chủ sở hữu tệp và `UserPrincipal` trong Java NIO.2
+# File Owner and `UserPrincipal` in Java NIO.2
 
-## 1. Vì sao cần biết chủ sở hữu?
+## 1. Why Know the Owner?
 
-Một file hoặc thư mục không chỉ có tên, đường dẫn và nội dung. File system còn quản lý **thuộc tính** (*metadata*), trong đó có **chủ sở hữu** (*owner*). Chủ sở hữu thường là một danh tính người dùng hoặc tài khoản hệ thống mà hệ điều hành/file system gắn với đối tượng tệp để phục vụ quản lý và kiểm soát truy cập.
+A file or directory has more than a name, path, and contents. A file system also manages **attributes** (*metadata*), including **the owner**. The owner is typically a user identity or system account that the operating system / file system associates with the file object for administration and access control.
 
-Ví dụ: trong một dịch vụ lưu file, ứng dụng có thể muốn ghi nhận ai đang sở hữu file báo cáo, xác minh metadata sau khi tạo file, hoặc quản trị việc bàn giao ownership của tài nguyên do mình quản lý. Tuy nhiên, **đọc được chủ sở hữu** và **có quyền thay đổi chủ sở hữu** là hai việc hoàn toàn khác.
+For example, in a file storage service, an application might want to record who owns a report file, verify metadata after creating a file, or manage ownership handover of resources it administers. However, **being able to read the owner** and **having permission to change the owner** are two completely different things.
 
-Từ Java 7, Java NIO.2 cung cấp các API chuẩn hiện vẫn được hỗ trợ:
+Since Java 7, Java NIO.2 provides standard APIs that remain supported today:
 
 ~~~java
 UserPrincipal owner = Files.getOwner(path);
 String ownerName = owner.getName();
 ~~~
 
-Đoạn minh họa cần `Path path` và import `java.nio.file.Files`, `java.nio.file.attribute.UserPrincipal`. Hai lệnh này truy vấn danh tính chủ sở hữu của tệp tại thời điểm gọi; chúng **không tự cấp quyền** cho chương trình.
+This illustrative snippet requires `Path path` and imports for `java.nio.file.Files` and `java.nio.file.attribute.UserPrincipal`. These two statements query the file's owner identity at call time; they **do not grant permissions** to the program.
 
-Các thành phần quan trọng:
+Key components:
 
-- `java.nio.file.Files.getOwner(Path, LinkOption...)` — đọc chủ sở hữu file.
-- `java.nio.file.Files.setOwner(Path, UserPrincipal)` — yêu cầu cập nhật chủ sở hữu; chỉ có thể thành công nếu file system và quyền của tiến trình cho phép.
-- `java.nio.file.attribute.UserPrincipal` — đối tượng **danh tính** chủ sở hữu, không chỉ là một chuỗi.
-- `java.nio.file.attribute.FileOwnerAttributeView` — một *attribute view* hỗ trợ đọc/đổi owner.
-- `java.nio.file.attribute.UserPrincipalLookupService` — phân giải tên tài khoản thành đối tượng `UserPrincipal`.
-- `PosixFileAttributeView` / `AclFileAttributeView` — các view liên quan đến owner nhưng có những mô hình phân quyền khác nhau.
+- `java.nio.file.Files.getOwner(Path, LinkOption...)` — reads the file's owner.
+- `java.nio.file.Files.setOwner(Path, UserPrincipal)` — requests updating the owner; succeeds only if the file system and process privileges permit it.
+- `java.nio.file.attribute.UserPrincipal` — the owner **identity** object, not merely a string.
+- `java.nio.file.attribute.FileOwnerAttributeView` — an *attribute view* supporting reading/changing the owner.
+- `java.nio.file.attribute.UserPrincipalLookupService` — resolves account names into `UserPrincipal` objects.
+- `PosixFileAttributeView` / `AclFileAttributeView` — owner-related views with different authorization models.
 
-**Mục tiêu bài học:** đọc owner, hiểu `UserPrincipal`, so sánh với group/permissions/ACL, biết cách lookup và yêu cầu đổi owner có kiểm soát, xử lý provider không hỗ trợ, sự khác biệt Windows/Linux và symbolic link, đồng thời tránh dùng metadata owner như lời bảo đảm quyền truy cập hoặc an ninh.
+**Lesson objectives:** read the owner, understand `UserPrincipal`, compare with group/permissions/ACL, know how to look up and request controlled owner changes, handle unsupported providers, Windows/Linux differences, and symbolic links, and avoid using owner metadata as an access-permission or security guarantee.
 
-**Phiên bản:** các API chủ đề thuộc Java NIO.2 từ Java 7 và **vẫn áp dụng trên các JDK hiện đại**. Ví dụ đầy đủ biên dịch và chạy với **Java 21**; bài không dựa vào API lỗi thời hoặc workflow legacy.
+**Version note:** these APIs belong to Java NIO.2 since Java 7 and **remain applicable on modern JDKs**. The complete example compiles and runs on **Java 21**; the lesson does not rely on deprecated APIs or legacy workflows.
 
-## 2. Chủ sở hữu là thuộc tính của file, không phải nội dung file
+## 2. Owner Is a File Attribute, Not File Content
 
-Đặt một tình huống:
+Consider a scenario:
 
 ~~~text
 project/
   report.txt
-    nội dung: "Hello owner"
-    metadata: owner = <danh tính tài khoản trong file system>
+    content: "Hello owner"
+    metadata: owner = <account identity in the file system>
 ~~~
 
-Dòng metadata chỉ mô tả ý tưởng, không phải cú pháp file hay kết quả thực tế của mọi hệ điều hành. Cùng nội dung byte `"Hello owner"` có thể có owner khác nhau sau khi copy sang filesystem khác, được tạo bởi process khác, hoặc được quản trị viên chuyển ownership.
+The metadata line only illustrates the concept, not file syntax or actual output across operating systems. The exact same `"Hello owner"` bytes can have a different owner after being copied to another file system, created by a different process, or having ownership transferred by an administrator.
 
-Những điều cần phân biệt:
+Things to distinguish:
 
-1. **`Path`** — đường dẫn dùng để tìm file trong filesystem. Nó không chứa một trường “owner bất biến” trong chính đối tượng `Path`.
-2. **`UserPrincipal`** — danh tính do filesystem/provider biểu diễn; có thể là account trong hệ điều hành, domain hoặc hệ quản lý danh tính khác.
-3. **Quyền truy cập (permissions)** — các quy tắc quyết định đọc/ghi/thực thi hoặc thao tác quản lý được phép hay không. Chủ sở hữu có thể là một yếu tố trong quy tắc đó, **không phải toàn bộ**.
-4. **Principal của process hiện tại** — tài khoản mà process chạy dưới quyền; không nhất thiết bằng owner của mọi file process đọc.
-5. **Tên tài khoản dạng text** — kết quả của `getName()`, hữu ích để hiển thị/log có kiểm soát, nhưng không tự thay thế đối tượng danh tính được provider phân giải.
+1. **`Path`** — the path used to locate a file in a file system. It does not hold an “immutable owner” field inside the `Path` object itself.
+2. **`UserPrincipal`** — an identity represented by the file system/provider; it may be an OS account, domain account, or another identity system.
+3. **Permissions** — rules deciding whether reading, writing, executing, or administrative operations are allowed. Ownership may be one factor in those rules, **not the entirety**.
+4. **Current process principal** — the account under which the process runs; not necessarily the owner of every file the process reads.
+5. **Textual account name** — the result of `getName()`, useful for controlled display/logging, but not a substitute for an identity object resolved by the provider.
 
-Trên nhiều hệ thống, file mới có thể thuộc tài khoản tạo file, nhưng Java **không cam kết** mọi provider, mount và chính sách tạo file đều gán owner theo một quy tắc duy nhất. Không hard-code giả định “chủ file chính là user đang đăng nhập”.
+On many systems, newly created files belong to the creating account, yet Java **does not promise** every provider, mount, and file-creation policy assigns ownership under one uniform rule. Never hardcode the assumption “the file owner is always the currently logged-in user”.
 
-## 3. `UserPrincipal`: đối tượng danh tính, không phải String
+## 3. `UserPrincipal`: An Identity Object, Not a `String`
 
 Interface:
 
@@ -59,57 +59,57 @@ Interface:
 import java.nio.file.attribute.UserPrincipal;
 ~~~
 
-`UserPrincipal` là interface biểu diễn một danh tính người dùng cho các hệ thống file có quản lý owner/access control. Nó có `getName()` (thông qua hợp đồng principal) để lấy **tên mà implementation cung cấp**.
+`UserPrincipal` is an interface representing a user identity for file systems that manage owners or access control. It has `getName()` (via the principal contract) to obtain the **implementation-supplied name**.
 
-Ví dụ:
+Example:
 
 ~~~java
 UserPrincipal owner = Files.getOwner(path);
 System.out.println(owner.getName());
 ~~~
 
-Đây là đoạn minh họa — output không nên bị cố định là `"alice"`, `"root"` hoặc `"DOMAIN\\Alice"`, vì tên phụ thuộc người dùng, hệ điều hành và provider.
+This is an illustrative snippet—output should never be hardcoded to `"alice"`, `"root"`, or `"DOMAIN\\Alice"`, because the name depends on the user, operating system, and provider.
 
-### 3.1. Vì sao không dùng chuỗi thay `UserPrincipal`?
+### 3.1. Why Not Use a String Instead of `UserPrincipal`?
 
-Chữ ký phương thức đổi owner là:
+The signature of the owner-changing method is:
 
 ~~~java
 Path updatedPath = Files.setOwner(path, desiredOwner);
 ~~~
 
-Ở đây `desiredOwner` phải là **`UserPrincipal`**, không phải `String`. Điều này cho phép filesystem provider quản lý cách phân giải danh tính và kiểm tra tính hợp lệ của principal.
+Here `desiredOwner` must be a **`UserPrincipal`**, not a `String`. This lets the file-system provider handle identity resolution and principal validation.
 
-Không nên ép một tên từ cấu hình trực tiếp thành `UserPrincipal` bằng implementation tự viết rồi trông chờ mọi provider chấp nhận. Hãy dùng `UserPrincipalLookupService` phù hợp với **filesystem của file đích** nếu cần phân giải tên.
+Do not force a name from configuration directly into a custom-written `UserPrincipal` implementation and expect every provider to accept it. Use `UserPrincipalLookupService` from the **target file's file system** when a name needs to be resolved.
 
-### 3.2. Tên tài khoản không phải ID phổ quát
+### 3.2. An Account Name Is Not a Universal ID
 
-`getName()` có thể trả tên theo quy tắc khác nhau:
+`getName()` can return names formatted under different rules:
 
-- Linux/Unix-like: có thể hiển thị tên user của hệ thống.
-- Windows: có thể hiển thị dạng có domain hoặc thành phần nhận diện khác.
-- Filesystem provider chuyên dụng: có thể dùng định danh riêng.
+- Linux/Unix-like: may show the system user name.
+- Windows: may include a domain or other identifying component.
+- Specialized file-system providers: may use custom identifiers.
 
-Không giả định:
+Do not assume:
 
-- Hai chuỗi tên giống nhau trên hai filesystem khác nhau nhất định là **cùng một danh tính**.
-- `System.getProperty("user.name")` nhất định bằng `owner.getName()`.
-- Thay đổi tên hiển thị đồng nghĩa thay đổi owner của file.
-- Mọi owner nhất thiết là một người dùng đang đăng nhập tương tác.
+- Two identical name strings on two different file systems necessarily refer to **the same identity**.
+- `System.getProperty("user.name")` necessarily equals `owner.getName()`.
+- Changing a display name means changing the file's owner.
+- Every owner is necessarily an interactively logged-in human user.
 
-Trong ứng dụng cần xác minh owner thật, dùng principal lấy trực tiếp từ provider đích và chính sách danh tính/ủy quyền phù hợp. `UserPrincipal.equals(...)` có ý nghĩa theo implementation; không biến việc so sánh tên thành một hệ thống xác thực tài khoản xuyên nền tảng.
+In applications that genuinely need to verify an owner, use principals obtained directly from the target provider and appropriate identity/authorization policies. `UserPrincipal.equals(...)` has implementation-defined semantics; do not turn name comparisons into a cross-platform account verification system.
 
-## 4. Đọc owner nhanh bằng `Files.getOwner`
+## 4. Quick Owner Read with `Files.getOwner`
 
-API cơ bản:
+Basic API:
 
 ~~~java
 UserPrincipal owner = Files.getOwner(file);
 ~~~
 
-Với `file` trỏ tới một file hoặc thư mục thực sự và provider hỗ trợ owner, Java trả về principal của chủ sở hữu. Phương thức có thể thực hiện I/O và khai báo `throws IOException`. Nó cũng có thể ném `UnsupportedOperationException` nếu filesystem của path không hỗ trợ `FileOwnerAttributeView`; truy cập bị từ chối có thể biểu hiện bằng lỗi quyền/I/O phù hợp.
+When `file` points to an existing file or directory and the provider supports ownership, Java returns the owner's principal. The method can perform I/O and declares `throws IOException`. It can also throw `UnsupportedOperationException` if the path's file system does not support `FileOwnerAttributeView`; denied access can manifest as an appropriate permission/I/O error.
 
-### 4.1. Chính sách symbolic link
+### 4.1. Symbolic Link Policy
 
 Overload:
 
@@ -118,19 +118,19 @@ UserPrincipal targetOwner = Files.getOwner(file);
 UserPrincipal entryOwner = Files.getOwner(file, LinkOption.NOFOLLOW_LINKS);
 ~~~
 
-Đoạn minh họa cần import `java.nio.file.LinkOption`.
+This illustrative snippet requires importing `java.nio.file.LinkOption`.
 
-- Không truyền `NOFOLLOW_LINKS`: mặc định **đi theo symbolic link** nếu `file` là symlink, đọc owner của **target**.
-- Truyền `NOFOLLOW_LINKS`: yêu cầu đọc thuộc tính của **chính symlink** thay vì target (nếu provider hỗ trợ thao tác đó).
-- Với file bình thường không phải symlink, hai lời gọi thường đọc cùng owner.
-- Một số filesystem không hỗ trợ quản lý owner của symlink theo cách bạn mong đợi; cần xử lý ngoại lệ/provider-specific behavior.
-- Kết quả chỉ là metadata tại **thời điểm đọc**, không giữ link/file bất biến cho bước tiếp theo.
+- Without `NOFOLLOW_LINKS`: by default **follows symbolic links** if `file` is a symlink, reading the **target**'s owner.
+- With `NOFOLLOW_LINKS`: requests reading the owner of **the symlink itself** instead of the target (if supported by the provider).
+- For an ordinary non-symlink file, both calls generally read the same owner.
+- Some file systems do not support managing symlink ownership in the way you might expect; handle exceptions/provider-specific behavior.
+- The result is only metadata at **read time**, and does not keep the link/file immutable for subsequent steps.
 
-**Quan trọng:** `Files.setOwner(Path, UserPrincipal)` **không có overload nhận `LinkOption`**. Đừng suy ra rằng truyền `NOFOLLOW_LINKS` vào `getOwner` rồi gọi `setOwner` sẽ cập nhật owner **của chính link**. Nếu phải thay owner của symlink, cần nghiên cứu semantics của `FileOwnerAttributeView` và provider đang dùng, thay vì giả định một hành vi thống nhất.
+**Important:** `Files.setOwner(Path, UserPrincipal)` **has no overload accepting `LinkOption`**. Do not infer that passing `NOFOLLOW_LINKS` to `getOwner` and then calling `setOwner` updates the owner **of the link itself**. If symlink ownership must be changed, check the semantics of `FileOwnerAttributeView` and the provider in use rather than assuming uniform behavior.
 
-### 4.2. Đọc trực tiếp hay đọc qua view?
+### 4.2. Direct Read or Read via View?
 
-Hai cách đều sử dụng cơ chế owner attribute:
+Both approaches use the owner attribute mechanism:
 
 ~~~java
 UserPrincipal one = Files.getOwner(file);
@@ -143,23 +143,23 @@ if (view != null) {
 }
 ~~~
 
-Đây là đoạn minh họa cần các import tương ứng.
+This is an illustrative snippet requiring the corresponding imports.
 
-`Files.getOwner` thường ngắn gọn và dễ đọc. `FileOwnerAttributeView` thích hợp khi code quản lý nhiều thuộc tính cùng nhóm hoặc cần truy cập API `setOwner` tương ứng trên một view đã chọn.
+`Files.getOwner` is usually concise and readable. `FileOwnerAttributeView` is fitting when code manages multiple attributes in the same group or needs access to the corresponding `setOwner` API on a selected view.
 
-**Phải kiểm tra null của view:** `Files.getFileAttributeView(file, FileOwnerAttributeView.class)` có thể trả `null` nếu provider không hỗ trợ loại view yêu cầu. Đừng gọi `view.getOwner()` ngay mà không kiểm tra.
+**Must check the view for null:** `Files.getFileAttributeView(file, FileOwnerAttributeView.class)` can return `null` if the provider does not support the requested view type. Never call `view.getOwner()` immediately without checking.
 
-## 5. Chương trình Java 21 hoàn chỉnh: đọc owner bằng ba API và không sửa quyền hệ thống
+## 5. Complete Java 21 Program: Reading Owner with Three APIs Without Modifying System Permissions
 
-Ví dụ này **không đổi chủ sở hữu**. Nó tạo một file tạm riêng, ghi nội dung, kiểm tra support của owner view, đọc owner qua ba API và kiểm tra kết quả **mà không in thông tin tài khoản thật của máy**.
+This example **does not change ownership**. It creates an isolated temp file, writes content, checks owner view support, reads the owner via three APIs, and verifies the results **without printing real machine account info**:
 
 - `Files.getOwner(document)`.
 - `FileOwnerAttributeView.getOwner()`.
 - `Files.getAttribute(document, "owner:owner")`.
-- `Files.getOwner(document, NOFOLLOW_LINKS)` trên **file thường**.
-- Một helper **chỉ minh họa cách đổi owner nếu đã được cấp quyền**, được compiler kiểm tra nhưng **không gọi trong main**.
+- `Files.getOwner(document, NOFOLLOW_LINKS)` on a **regular file**.
+- A helper **only illustrating how to change owner if authorized**, checked by the compiler but **not called in `main`**.
 
-Tạo file `src/main/java/demo/OwnerPrincipalExample.java`:
+Create `src/main/java/demo/OwnerPrincipalExample.java`:
 
 ~~~java
 package demo;
@@ -176,7 +176,7 @@ import java.nio.file.attribute.UserPrincipalLookupService;
 public final class OwnerPrincipalExample {
     private OwnerPrincipalExample() {}
 
-    // Chỉ dùng sau khi ứng dụng đã kiểm tra quyền quản trị và chính sách.
+    // Use only after the application has verified administrative privilege and policy.
     static void changeOwnerIfAuthorized(Path file, String accountName)
             throws IOException {
         UserPrincipalLookupService lookup =
@@ -223,14 +223,14 @@ public final class OwnerPrincipalExample {
 }
 ~~~
 
-Từ thư mục chứa `src/`, dùng JDK 21:
+From the directory containing `src/`, using JDK 21:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/OwnerPrincipalExample.java
 java -cp out demo.OwnerPrincipalExample
 ~~~
 
-**Stdout chính xác trên default Windows file system của môi trường đã kiểm thử:**
+**Exact stdout on the default Windows file system in the tested environment:**
 
 ~~~text
 view-name=owner
@@ -241,50 +241,50 @@ owner-is-userprincipal=true
 no-link-same-owner=true
 ~~~
 
-Nếu provider **không hỗ trợ** `FileOwnerAttributeView`, chương trình có thể in một dòng:
+If the provider **does not support** `FileOwnerAttributeView`, the program can print a single line:
 
 ~~~text
 owner-view=unsupported
 ~~~
 
-Đó là **nhánh tương thích**, không phải stdout được quan sát ở môi trường đã kiểm thử. Nếu tài khoản thiếu quyền đọc metadata, hoặc I/O bị lỗi, `IOException`/lỗi truy cập vẫn có thể xảy ra; không nên biến tất cả lỗi đó thành thông báo “unsupported”.
+That is the **compatibility branch**, not the stdout observed in the tested environment. If the account lacks permission to read metadata, or I/O fails, an `IOException`/access error can still occur; do not turn all those errors into an “unsupported” message.
 
-### 5.1. Diễn giải từng dòng
+### 5.1. Line-by-Line Interpretation
 
-- **`view-name=owner`:** tên chính thức của `FileOwnerAttributeView` là `"owner"`.
-- **`owner-name-nonempty=true`:** account của owner trong môi trường thử có tên không rỗng. Không in tên thật để output không phụ thuộc user/OS và không rò rỉ danh tính hệ thống trong log.
-- **`files-view-same-owner=true`:** `Files.getOwner` và `view.getOwner` trả cùng danh tính trong tình huống tệp thử không đổi và cùng provider.
-- **`attribute-same-owner=true`:** `Files.getAttribute(path, "owner:owner")` trả giá trị tương ứng với principal của owner. Cú pháp là **`viewName:attributeName`**.
-- **`owner-is-userprincipal=true`:** principal nhận được là một `UserPrincipal`. Biến `directOwner` đã có kiểu `UserPrincipal`, nên phép kiểm tra này chủ yếu củng cố khái niệm kiểu dữ liệu, không phải xác thực tài khoản.
-- **`no-link-same-owner=true`:** tài nguyên thử là **file thường**, không phải symbolic link, nên hai chế độ đọc owner cho cùng kết quả trong môi trường thử.
+- **`view-name=owner`:** the official name of `FileOwnerAttributeView` is `"owner"`.
+- **`owner-name-nonempty=true`:** the owner account in the test environment has a non-empty name. The actual name is omitted so output does not depend on user/OS and does not leak system identities into logs.
+- **`files-view-same-owner=true`:** `Files.getOwner` and `view.getOwner` return the same identity when the test file does not change and uses the same provider.
+- **`attribute-same-owner=true`:** `Files.getAttribute(path, "owner:owner")` returns the value corresponding to the owner principal. The syntax is **`viewName:attributeName`**.
+- **`owner-is-userprincipal=true`:** the obtained principal is a `UserPrincipal`. `directOwner` already has static type `UserPrincipal`, so this check primarily reinforces the type concept, not account validation.
+- **`no-link-same-owner=true`:** the test resource is a **regular file**, not a symbolic link, so both owner-read modes yield the same result in the test environment.
 
-Điểm quan trọng nhất là **đọc metadata** khác **thay đổi metadata**. Chương trình không gọi `changeOwnerIfAuthorized` để tránh thao tác đổi owner ngoài ý muốn.
+The most important point is that **reading metadata** differs from **modifying metadata**. The program does not call `changeOwnerIfAuthorized` so no unintended owner change occurs.
 
-### 5.2. Tại sao code không cố thay owner của file tạm?
+### 5.2. Why Does the Code Not Attempt to Change the Temp File's Owner?
 
-`Files.setOwner` là hành động thay đổi quyền sở hữu file thực. Kể cả khi muốn gán lại đúng principal hiện tại, filesystem/OS vẫn có thể từ chối do chính sách bảo mật. Một tutorial nên **không mặc nhiên yêu cầu chạy với quyền quản trị** hoặc cố chuyển file cho tài khoản khác để kiểm thử một API đọc thuộc tính.
+`Files.setOwner` is an action that modifies real file ownership. Even when trying to reassign the current principal, the file system/OS may still reject it due to security policy. A tutorial should **not implicitly require administrative privileges** or attempt to transfer a file to another account just to test an attribute-reading API.
 
-Vì vậy chương trình:
+Therefore the program:
 
-- Tạo file tạm có tên riêng.
-- Kiểm thử thao tác đọc owner thật.
-- Kiểm tra biên dịch của helper lookup + setOwner.
-- **Không gọi helper thay ownership**.
-- Dọn file và thư mục của chính ví dụ bằng `finally`.
+- Creates an isolated temp file.
+- Tests real owner-reading operations.
+- Compiles and type-checks the lookup + `setOwner` helper.
+- **Does not invoke the ownership-changing helper**.
+- Cleans up its own file and directory in `finally`.
 
-Đây là cách kiểm thử kiến thức về `UserPrincipal` mà không sửa quyền sở hữu của file thực ngoài phạm vi bài.
+This tests understanding of `UserPrincipal` without altering ownership on real files outside the lesson's scope.
 
-## 6. `FileOwnerAttributeView`: vì sao API dùng một view?
+## 6. `FileOwnerAttributeView`: Why Does the API Use a View?
 
-`FileOwnerAttributeView` là interface hỗ trợ **đọc và cập nhật owner**. Nó có:
+`FileOwnerAttributeView` is an interface supporting **reading and updating the owner**. It has:
 
-| Thành phần | Vai trò |
+| Member | Role |
 | --- | --- |
-| `getOwner()` | Đọc `UserPrincipal` của file |
-| `setOwner(UserPrincipal)` | Yêu cầu cập nhật chủ sở hữu file |
-| `name()` | Trả tên attribute view: `"owner"` |
+| `getOwner()` | Reads the file's `UserPrincipal` |
+| `setOwner(UserPrincipal)` | Requests updating the file owner |
+| `name()` | Returns the attribute view name: `"owner"` |
 
-Lấy một view:
+Obtaining a view:
 
 ~~~java
 FileOwnerAttributeView view = Files.getFileAttributeView(
@@ -298,36 +298,36 @@ if (view == null) {
 UserPrincipal owner = view.getOwner();
 ~~~
 
-Đây là đoạn minh họa cần import tương ứng, xử lý `IOException` và xác định `Path path`. Việc truyền `NOFOLLOW_LINKS` làm view áp dụng chính sách không đi theo symbolic link theo hỗ trợ của provider; điều đó **khác** việc gọi `Files.setOwner` trực tiếp (không có option).
+This is an illustrative snippet requiring the matching imports, `IOException` handling, and a defined `Path path`. Passing `NOFOLLOW_LINKS` instructs the view to apply a do-not-follow-symlinks policy as supported by the provider; that **differs** from calling `Files.setOwner` directly (which has no option parameter).
 
-### 6.1. Thuộc tính có tên `"owner:owner"`
+### 6.1. The Attribute Named `"owner:owner"`
 
-Nếu muốn đọc bằng cú pháp attribute name:
+To read using attribute-name syntax:
 
 ~~~java
 UserPrincipal owner = (UserPrincipal) Files.getAttribute(
         path, "owner:owner");
 ~~~
 
-`"owner"` trước dấu `:` là **tên view**, `"owner"` sau dấu `:` là **tên thuộc tính**. Kết quả là `Object`, vì vậy cần ép kiểu `UserPrincipal` khi lấy thông qua `Files.getAttribute`.
+`"owner"` before `:` is the **view name**, and `"owner"` after `:` is the **attribute name**. The return type is `Object`, so casting to `UserPrincipal` is necessary when retrieving via `Files.getAttribute`.
 
-Không nhầm `"owner:owner"` là một thuộc tính trả chuỗi tài khoản. Giá trị mà API cung cấp theo contract là **principal**, còn tên text lấy bằng `owner.getName()`.
+Do not mistake `"owner:owner"` for an attribute returning an account string. The value provided by the API contract is a **principal**, while the text name is obtained via `owner.getName()`.
 
-Có thể đọc hàng loạt thuộc tính bằng `Files.readAttributes(path, "owner:owner")` theo contract string-based của `Files`, nhưng bài này không cần dùng map vì `Files.getOwner` và view đã rõ ràng hơn.
+Attributes can also be read in bulk via `Files.readAttributes(path, "owner:owner")` under `Files`'s string-based contract, though this lesson skips the map because `Files.getOwner` and the view are clearer.
 
-### 6.2. Các interface liên quan
+### 6.2. Related Interfaces
 
-`PosixFileAttributeView` và `AclFileAttributeView` đều mở rộng khả năng truy cập owner từ `FileOwnerAttributeView`, nhưng **chính sách phân quyền** của chúng khác nhau:
+`PosixFileAttributeView` and `AclFileAttributeView` both extend owner access from `FileOwnerAttributeView`, yet their **authorization models** differ:
 
-- POSIX có owner, group và bộ bit quyền đọc/ghi/thực thi.
-- ACL có danh sách entry/quy tắc truy cập, thường dùng trên những filesystem tương ứng.
-- Chúng không bảo đảm tồn tại trên mọi provider, và không đồng nghĩa `FileOwnerAttributeView` sẽ hỗ trợ đầy đủ cả POSIX lẫn ACL.
+- POSIX has owner, group, and read/write/execute permission bits.
+- ACL has a list of access entries/rules, typically used on file systems supporting ACLs.
+- They are not guaranteed to exist on every provider, and supporting `FileOwnerAttributeView` does not mean supporting both POSIX and ACLs.
 
-Do đó, nếu chỉ cần owner mà muốn code dễ di chuyển, hãy ưu tiên interface chung `FileOwnerAttributeView` hoặc `Files.getOwner`, kiểm tra hỗ trợ của provider và xử lý ngoại lệ.
+Hence, if only the owner is needed and you want portable code, prefer the common `FileOwnerAttributeView` interface or `Files.getOwner`, check provider support, and handle exceptions.
 
-## 7. `UserPrincipalLookupService`: chuyển tên tài khoản thành principal hợp lệ
+## 7. `UserPrincipalLookupService`: Resolving Account Names into Valid Principals
 
-Khi cần đổi owner, người quản trị có thể cung cấp **tên tài khoản** từ cấu hình hoặc workflow đã được xác thực. API phù hợp để phân giải tên đó là:
+When an owner change is required, an administrator may provide an **account name** from configuration or an authenticated workflow. The appropriate API to resolve that name is:
 
 ~~~java
 UserPrincipalLookupService lookup =
@@ -336,53 +336,53 @@ UserPrincipalLookupService lookup =
 UserPrincipal desired = lookup.lookupPrincipalByName(accountName);
 ~~~
 
-Đây là hai lệnh minh họa với `Path path`, `String accountName` và import từ `java.nio.file.attribute`.
+These are two illustrative statements with `Path path`, `String accountName`, and imports from `java.nio.file.attribute`.
 
-**Điểm dễ bỏ sót:** lấy lookup service từ **`path.getFileSystem()`**, không ngầm lấy default filesystem rồi dùng principal đó cho một path từ provider khác. Các hệ thống file có thể biểu diễn và chấp nhận principal theo cách khác nhau.
+**Easily missed point:** obtain the lookup service from **`path.getFileSystem()`**, rather than implicitly using the default file system and passing that principal to a path from another provider. File systems can represent and accept principals differently.
 
-### 7.1. Khi lookup không thành công
+### 7.1. When Lookup Fails
 
-- Tên account không tồn tại/không thể phân giải: có thể ném `UserPrincipalNotFoundException`, là subtype của `IOException`.
-- Lỗi hệ thống danh tính hoặc I/O: có thể ném `IOException`.
-- Filesystem không hỗ trợ dịch vụ lookup: có thể ném `UnsupportedOperationException`.
-- Một môi trường có thể áp dụng kiểm tra quyền, security constraints hoặc quy tắc danh tính riêng.
+- Account name does not exist / cannot be resolved: may throw `UserPrincipalNotFoundException`, a subtype of `IOException`.
+- Identity system or I/O error: may throw `IOException`.
+- File system does not support lookup service: may throw `UnsupportedOperationException`.
+- An environment may enforce permissions, security constraints, or custom identity rules.
 
-**Không tự suy diễn** rằng `lookupPrincipalByName("alice")` chạy được trên mọi máy hoặc cùng chỉ đến một tài khoản trên các domain/provider khác nhau. Đừng đưa account cố định từ hệ điều hành này vào bài test cross-platform.
+**Do not assume** `lookupPrincipalByName("alice")` works on every machine or refers to the same account across domains/providers. Never put hardcoded OS account names into cross-platform tests.
 
-### 7.2. Nhóm là `GroupPrincipal`, không phải mọi `UserPrincipal` đều giống nhau
+### 7.2. Groups Are `GroupPrincipal`; Not All `UserPrincipal`s Are Alike
 
-`GroupPrincipal` kế thừa `UserPrincipal` nhưng biểu diễn **một nhóm**. Có API:
+`GroupPrincipal` extends `UserPrincipal` but represents **a group**. There is an API:
 
 ~~~java
 GroupPrincipal group = lookup.lookupPrincipalByGroupName(groupName);
 ~~~
 
-Đây là đoạn minh họa, cần import `java.nio.file.attribute.GroupPrincipal` và `UserPrincipalLookupService`.
+This is an illustrative snippet requiring imports for `java.nio.file.attribute.GroupPrincipal` and `UserPrincipalLookupService`.
 
-**Không dùng group principal tùy tiện để gọi `Files.setOwner`.** Javadoc `FileOwnerAttributeView` giải thích việc có thể dùng group như owner hay không là **implementation-specific**, và khuyến nghị chỉ gán file owner bằng **user principal không phải group** để có hành vi nhất quán giữa các hệ thống.
+**Do not casually pass a group principal to `Files.setOwner`.** The Javadoc for `FileOwnerAttributeView` explains that whether a group can be used as an owner is **implementation-specific**, and recommends setting file owners only to **non-group user principals** for consistent behavior across systems.
 
-Trong môi trường POSIX, **owner** và **group-owner** là hai thuộc tính liên quan nhưng khác nhau. Đổi group nên dùng API POSIX phù hợp (`PosixFileAttributeView.setGroup`) khi provider hỗ trợ và chính sách cho phép, không dùng `setOwner` để “đổi group”.
+In POSIX environments, **owner** and **group-owner** are two related yet distinct attributes. Changing the group should use the proper POSIX API (`PosixFileAttributeView.setGroup`) when supported by the provider and permitted by policy, not `setOwner` to “change group”.
 
-## 8. Thay đổi chủ sở hữu: `Files.setOwner` cần quyền thực tế
+## 8. Changing Owner: `Files.setOwner` Requires Real Privileges
 
-Chữ ký:
+Signature:
 
 ~~~java
 Path result = Files.setOwner(path, desiredOwner);
 ~~~
 
-Khi thành công, phương thức trả lại `path` và yêu cầu cập nhật chủ sở hữu file. Tuy nhiên, đây **không phải** thao tác mà bất kỳ chương trình Java nào cũng làm được.
+When successful, the method returns `path` and requests updating the file's owner. However, this is **not** an operation any Java program can perform arbitrarily.
 
-### 8.1. Quy trình phù hợp trong ứng dụng quản trị
+### 8.1. Suitable Workflow in an Administrative Application
 
-1. Xác định rõ **file đích** và **filesystem provider**.
-2. Kiểm tra workflow có quyền quản trị và được phép chuyển owner theo chính sách.
-3. Phân giải tài khoản đích qua `UserPrincipalLookupService` của đúng filesystem.
-4. Thực hiện `Files.setOwner(path, principal)` trong khối xử lý `IOException`/lỗi quyền và `UnsupportedOperationException`.
-5. Nếu nghiệp vụ cần xác nhận, đọc lại owner bằng `Files.getOwner(path)`.
-6. Ghi audit log không tiết lộ dữ liệu bí mật, và xử lý tình huống target bị thay thế hoặc owner lại đổi sau bước đọc.
+1. Clearly identify the **target file** and **file-system provider**.
+2. Verify the workflow holds administrative authorization and is permitted to transfer ownership per policy.
+3. Resolve the target account via `UserPrincipalLookupService` of the exact file system.
+4. Execute `Files.setOwner(path, principal)` inside handling for `IOException`/permission errors and `UnsupportedOperationException`.
+5. If business rules require confirmation, read back the owner with `Files.getOwner(path)`.
+6. Write an audit log without exposing secret data, and handle cases where the target is replaced or ownership changes again after the read.
 
-Ví dụ minh họa **chỉ dành cho môi trường có quyền hợp lệ**:
+Illustrative example **strictly for environments with valid privileges**:
 
 ~~~java
 static void changeOwnerIfAuthorized(Path file, String accountName)
@@ -394,43 +394,43 @@ static void changeOwnerIfAuthorized(Path file, String accountName)
 }
 ~~~
 
-Phương thức này nằm trong class ví dụ đã biên dịch ở phần 5 nhưng **không được gọi trong bài thử**. Nó không có bước phân quyền nghiệp vụ bên trong; tên `IfAuthorized` nhắc rằng **caller phải xác thực, phân quyền và quản lý file target trước**. Không sao chép hàm này như API public cho người dùng không được tin cậy.
+This method appears in the compiled example class in Section 5 but **is not invoked in the test**. It performs no internal business authorization check; the `IfAuthorized` name reminds callers that **the caller must authenticate, authorize, and confine the target file beforehand**. Do not copy this function as a public API exposed to untrusted users.
 
-### 8.2. Kết quả bị từ chối là tình huống bình thường
+### 8.2. Rejection Is Normal Behavior
 
-Tùy hệ điều hành và policy, đổi owner có thể cần quyền đặc biệt. Một tài khoản có quyền sửa nội dung file **chưa chắc** có quyền chuyển quyền sở hữu file đó cho người khác. Thậm chí chuyển từ owner hiện tại sang cùng principal vẫn có thể bị từ chối bởi provider.
+Depending on the OS and policy, changing ownership can require special privileges. An account with permission to edit file contents **does not necessarily** have permission to transfer file ownership to someone else. Even reassigning from the current owner to the same principal can be rejected by a provider.
 
-Các kiểu thất bại cần xử lý:
+Failure types to handle:
 
-- `AccessDeniedException` hoặc một `IOException` khác khi không có quyền.
-- `UnsupportedOperationException` nếu attribute view/lookup không được provider hỗ trợ.
-- `UserPrincipalNotFoundException` khi không phân giải được tên cần gán.
-- File bị xóa/thay đổi giữa thời điểm lookup, xác minh và setOwner.
-- Provider từ chối principal thuộc hệ thống danh tính không tương thích.
+- `AccessDeniedException` or another `IOException` when lacking permission.
+- `UnsupportedOperationException` if attribute view/lookup is unsupported by the provider.
+- `UserPrincipalNotFoundException` when the target name cannot be resolved.
+- File deleted/swapped between lookup, verification, and `setOwner`.
+- Provider rejects a principal belonging to an incompatible identity system.
 
-**Không dùng `Files.setOwner` như công cụ “tạo quyền đọc” chung.** Mục đích của API là thay đổi owner metadata; hệ quả về quyền tùy thuộc chính sách của hệ điều hành/file system.
+**Do not use `Files.setOwner` as a general “grant read access” tool.** The API's purpose is changing owner metadata; resulting permissions depend on OS/file-system policies.
 
-### 8.3. Không cần đặc quyền để học phần đọc
+### 8.3. Special Privileges Are Not Needed to Learn Reading
 
-Đọc owner bằng `Files.getOwner` trên file do chương trình tạo, trong môi trường cho phép, là đủ cho phần lớn bài thực hành. Đổi owner của file hệ thống hoặc file dùng chung chỉ nên thử khi có quyền admin được cấp rõ ràng và file thí nghiệm được chọn có chủ đích.
+Reading the owner with `Files.getOwner` on a file created by the program, in a permitted environment, suffices for most hands-on exercises. Changing ownership of system or shared files should only be tested when explicit admin privileges are granted and the test file is chosen deliberately.
 
-## 9. Chủ sở hữu và quyền truy cập: khác nhau thế nào?
+## 9. Owner and Access Permissions: How Do They Differ?
 
-Câu “file thuộc user X” **không tương đương** với câu “chỉ user X mới được đọc file” hay “user X được làm mọi thao tác”.
+The statement “the file belongs to user `X`” **is not equivalent** to “only user `X` can read the file” or “user `X` can perform every operation”.
 
-Mô hình có thể gồm:
+The model may include:
 
-- Owner của file.
-- Nhóm sở hữu (*group owner*) trên hệ thống kiểu POSIX.
-- Quyền đọc/ghi/thực thi cho owner, group và others.
-- ACL entries cấp/deny quyền cho các principal cụ thể.
-- Quyền quản trị, policy hệ thống, mount options, inheritance và security controls khác.
+- The file's owner.
+- The *group owner* on POSIX-style systems.
+- Read/write/execute permissions for owner, group, and others.
+- ACL entries granting/denying permissions to specific principals.
+- Administrative privileges, system policies, mount options, inheritance, and other security controls.
 
-`UserPrincipal` chỉ biểu diễn danh tính. Không được biến `owner.getName()` thành một phép **authorization** duy nhất.
+`UserPrincipal` only represents an identity. Never turn `owner.getName()` into a sole **authorization** check.
 
-### 9.1. POSIX: owner, group, permissions
+### 9.1. POSIX: Owner, Group, Permissions
 
-Trên filesystem có `PosixFileAttributeView`, có thể đọc chung:
+On file systems with `PosixFileAttributeView`, you can read all three together:
 
 ~~~java
 PosixFileAttributeView posix = Files.getFileAttributeView(
@@ -444,72 +444,72 @@ if (posix != null) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần import `PosixFileAttributeView`, `PosixFileAttributes`, `GroupPrincipal`, `PosixFilePermission`, `Set` và xử lý `IOException`.
+This is an **illustrative snippet**, requiring imports for `PosixFileAttributeView`, `PosixFileAttributes`, `GroupPrincipal`, `PosixFilePermission`, `Set`, and `IOException` handling.
 
-- `attrs.owner()` là principal của owner.
-- `attrs.group()` là principal của group-owner.
-- `attrs.permissions()` là quyền POSIX dưới dạng tập `PosixFilePermission`.
+- `attrs.owner()` is the owner's principal.
+- `attrs.group()` is the group-owner's principal.
+- `attrs.permissions()` is the POSIX permissions as a `Set<PosixFilePermission>`.
 
-Trên Windows default filesystem, `PosixFileAttributeView` thường không được hỗ trợ. Đừng gọi `Files.getPosixFilePermissions(...)` rồi coi một exception là lỗi Java. Dùng mô hình thuộc tính thực mà provider hỗ trợ.
+On the Windows default file system, `PosixFileAttributeView` is typically unsupported. Do not call `Files.getPosixFilePermissions(...)` and treat an exception as a Java bug. Use the actual attribute model supported by the provider.
 
-### 9.2. ACL: owner và quyền chi tiết
+### 9.2. ACL: Owner and Fine-Grained Permissions
 
-`AclFileAttributeView` cung cấp `getAcl()` và `setAcl(...)` cho những provider hỗ trợ ACL. Nó mở rộng `FileOwnerAttributeView`, vì vậy cũng có `getOwner()` / `setOwner(...)`.
+`AclFileAttributeView` provides `getAcl()` and `setAcl(...)` on providers supporting ACLs. It extends `FileOwnerAttributeView`, so it also provides `getOwner()` / `setOwner(...)`.
 
-Nhưng **đổi owner** và **đổi ACL** là hai thao tác khác nhau. ACL có thể cho hoặc từ chối quyền đối với nhiều principal; đổi owner chưa chắc đặt lại toàn bộ ACL theo một chính sách bạn giả định.
+However, **changing the owner** and **changing the ACL** are two distinct operations. ACLs can allow or deny permissions for multiple principals; changing the owner does not necessarily reset the entire ACL to a policy you assume.
 
-Nếu bài toán là “người dùng A có quyền đọc file này không?”, chỉ biết owner chưa đủ. `Files.isReadable(path)` là một kiểm tra best-effort tại thời điểm gọi, nhưng quyết định cuối cùng vẫn là kết quả thao tác mở/đọc thật, dưới quyền process hiện tại và policy của hệ thống.
+If the question is “can user `A` read this file?”, knowing only the owner is not enough. `Files.isReadable(path)` is a best-effort check at call time, while the final arbiter remains attempting the actual open/read under the current process's privileges and system policies.
 
-## 10. Quy tắc hỗ trợ theo filesystem provider
+## 10. Support Rules by File-System Provider
 
-Đây là khác biệt rất thực tế giữa máy phát triển, máy chạy dịch vụ và một provider ảo như ZIP filesystem.
+This is a very practical difference across developer machines, service hosts, and virtual providers like ZIP file systems.
 
-| API/view | Tính di động và lỗi cần xét |
+| API / View | Portability and Errors to Consider |
 | --- | --- |
-| `Files.getOwner(path)` | Cần provider hỗ trợ owner view; có thể ném `UnsupportedOperationException` hoặc `IOException` |
-| `Files.getFileAttributeView(path, FileOwnerAttributeView.class)` | Có thể trả `null` khi không hỗ trợ |
-| `view.getOwner()` | Có thể ném `IOException` hoặc lỗi quyền truy cập |
-| `UserPrincipalLookupService.lookupPrincipalByName(...)` | Tên/khả năng lookup phụ thuộc filesystem, có thể gặp `UserPrincipalNotFoundException` |
-| `Files.setOwner(path, owner)` | Cần hỗ trợ ghi owner và đủ quyền; không bảo đảm thành công trên mọi OS/provider |
-| `PosixFileAttributeView` | Chỉ phù hợp filesystem hỗ trợ mô hình POSIX |
-| `AclFileAttributeView` | Chỉ phù hợp provider có ACL tương ứng |
+| `Files.getOwner(path)` | Requires provider support for owner view; may throw `UnsupportedOperationException` or `IOException` |
+| `Files.getFileAttributeView(path, FileOwnerAttributeView.class)` | May return `null` when unsupported |
+| `view.getOwner()` | May throw `IOException` or access-permission error |
+| `UserPrincipalLookupService.lookupPrincipalByName(...)` | Name/lookup capability depends on file system; may throw `UserPrincipalNotFoundException` |
+| `Files.setOwner(path, owner)` | Requires owner-write support and sufficient privilege; not guaranteed to succeed on every OS/provider |
+| `PosixFileAttributeView` | Only suitable on file systems supporting the POSIX model |
+| `AclFileAttributeView` | Only suitable on providers with corresponding ACLs |
 
-### 10.1. Kiểm tra support rồi vẫn phải xử lý lỗi
+### 10.1. Still Handle Errors After Checking Support
 
-Ví dụ:
+Example:
 
 ~~~java
 FileOwnerAttributeView view = Files.getFileAttributeView(
         path, FileOwnerAttributeView.class);
 
 if (view == null) {
-    // Provider không hỗ trợ kiểu view này.
+    // Provider does not support this view type.
 } else {
     UserPrincipal owner = view.getOwner();
-    // Thao tác getOwner vẫn có thể thất bại vì I/O/quyền.
+    // getOwner may still fail due to I/O or permissions.
 }
 ~~~
 
-**Kiểm tra `view != null` không phải lời bảo đảm phép đọc owner chắc chắn thành công.** File có thể bị xóa, permissions bị đổi, hoặc provider gặp lỗi giữa hai bước.
+**Checking `view != null` does not guarantee reading the owner will succeed.** The file may be deleted, permissions changed, or the provider fail between the two steps.
 
-Bạn cũng có thể hỏi `Files.getFileStore(path).supportsFileAttributeView("owner")`. Nhưng filesystem metadata và trạng thái của file vẫn có thể đổi; không thay thế bắt lỗi tại thao tác thật.
+You can also query `Files.getFileStore(path).supportsFileAttributeView("owner")`. Still, file-system metadata and file state can change; do not replace error handling at the actual operation.
 
-### 10.2. Không in tên thật của tài khoản trong mọi log
+### 10.2. Do Not Print Real Account Names in Every Log
 
-Tên owner có thể chứa định danh cá nhân/tài khoản doanh nghiệp hoặc domain. Khi debug, có thể ghi **trạng thái success/failure**, loại exception và đường dẫn đã được kiểm soát thay vì mặc định in mọi tên principal công khai.
+Owner names can contain personal identities, enterprise accounts, or domains. During debugging, you can log **success/failure status**, exception type, and controlled path info rather than printing every principal name publicly by default.
 
-Nếu một nghiệp vụ cần audit chính xác ai đổi ownership, log nên tuân thủ chính sách dữ liệu/retention và xác thực actor độc lập với `owner.getName()`, không dựa vào một tên hiển thị đơn lẻ.
+If business rules require accurately auditing who changed ownership, logs should follow data/retention policies and authenticate the actor independently of `owner.getName()`, rather than relying on a single display name.
 
-## 11. Symbolic link, race và đối tượng tệp thực sự
+## 11. Symbolic Links, Races, and the Actual File Object
 
-Giả sử:
+Suppose:
 
 ~~~text
 workspace/
   item.txt -> /shared/report.txt
 ~~~
 
-Đây là sơ đồ symlink. Với `item.txt`:
+This is a symlink diagram. For `item.txt`:
 
 ~~~java
 UserPrincipal targetOwner = Files.getOwner(linkPath);
@@ -517,13 +517,13 @@ UserPrincipal linkOwner = Files.getOwner(
         linkPath, LinkOption.NOFOLLOW_LINKS);
 ~~~
 
-Đoạn minh họa cần có `Path linkPath`.
+This illustrative snippet requires `Path linkPath`.
 
-Hai principal **có thể khác** vì đối tượng link và file đích là hai đối tượng metadata khác nhau. Tuy nhiên, việc hệ thống hỗ trợ đọc owner của link hay không là do provider quyết định.
+The two principals **can differ** because the link object and target file are two distinct metadata objects. Whether the system supports reading the link's own owner, however, is decided by the provider.
 
-### 11.1. Quyền sở hữu tại thời điểm kiểm tra không phải bảo đảm cho lần mở tiếp theo
+### 11.1. Ownership at Check Time Is Not a Guarantee for the Next Open
 
-Một quy trình dễ mắc TOCTOU:
+A workflow vulnerable to TOCTOU:
 
 ~~~java
 UserPrincipal checked = Files.getOwner(path);
@@ -532,140 +532,140 @@ if (checked.equals(allowedOwner)) {
 }
 ~~~
 
-Đây là **phản ví dụ** nếu code cho rằng lần kiểm tra owner bảo đảm file vẫn là cùng đối tượng cho lần đọc. Nếu một tác nhân có thể thay đường dẫn/symlink giữa `getOwner` và `readString`, nội dung mở sau đó có thể không thuộc file được kiểm tra.
+This is a **counterexample** if code assumes the owner check ensures the file remains the same object for the read. If an actor can swap the path/symlink between `getOwner` and `readString`, the content opened afterward may not belong to the checked file.
 
-**Không dùng `getOwner` + `equals` như một sandbox chống truy cập trái phép.** Nếu có yêu cầu kiểm soát an ninh mạnh, cần cơ chế quyền file system, handle-based access, kiểm tra policy và phòng TOCTOU phù hợp môi trường.
+**Do not use `getOwner` + `equals` as a sandbox against unauthorized access.** When strong security controls are needed, use file-system permissions, handle-based access, policy checks, and TOCTOU defenses suited to the environment.
 
-### 11.2. Owner của file có thể thay đổi khi đang chạy
+### 11.2. A File's Owner Can Change While Running
 
-`Path` object không tự chứa snapshot metadata. Lần gọi `Files.getOwner(path)` thứ hai có thể cho kết quả khác nếu file được thay bằng file mới, owner được quản trị viên đổi hoặc link đổi target.
+A `Path` object does not store a metadata snapshot. A second `Files.getOwner(path)` call can return a different result if the file is replaced by a new file, ownership is changed by an administrator, or a link target changes.
 
-Nếu nghiệp vụ yêu cầu audit/vận hành dựa trên owner cố định, cần xác định **thời điểm quan sát**, danh tính của đối tượng file và concurrency policy, chứ không khẳng định một lần đọc metadata mang giá trị vĩnh viễn.
+If business logic requires auditing or operations tied to a fixed owner, record the **observation instant**, file object identity, and concurrency policy rather than asserting that a single metadata read holds forever.
 
-## 12. Khi nào nên dùng owner, khi nào không?
+## 12. When to Use Owner, When Not To
 
-| Nhu cầu | Nên dùng | Không nên suy diễn |
+| Need | Should Use | Should Not Assume |
 | --- | --- | --- |
-| Hiển thị chủ sở hữu một file | `Files.getOwner(path).getName()` khi được phép | Tên có định dạng giống nhau trên mọi OS |
-| Kiểm tra hai cách đọc metadata owner cho cùng file | `Files.getOwner` và `FileOwnerAttributeView.getOwner` | Kết quả sẽ giữ nguyên nếu file đổi sau đó |
-| Đổi owner của file được quản lý có chủ đích | Lookup principal của đúng filesystem rồi `Files.setOwner` với quyền hợp lệ | Mọi caller đều có quyền thay |
-| Đọc group và quyền POSIX | `PosixFileAttributeView` nếu provider hỗ trợ | POSIX luôn có trên Windows |
-| Làm việc với ACL phức tạp | `AclFileAttributeView` nếu provider hỗ trợ | Owner và ACL là cùng một thứ |
-| Hỏi quyền đọc hiện tại | Tôn trọng OS ACL/permissions, thử thao tác thật và xử lý lỗi | Owner bằng process user thì chắc chắn đọc được |
-| Kiểm tra đường dẫn không thoát thư mục cho phép | Thiết kế path/handle/permissions chống TOCTOU | So owner là đủ chống traversal |
-| Ghi log vận hành | Trạng thái, nguyên nhân thất bại, principal cần thiết theo policy | Tên principal luôn là thông tin có thể công khai |
-| Quản lý file tạo mới | Tạo file với ownership/perms theo OS/provider | Java mặc định cho owner/perms giống nhau trên mọi filesystem |
+| Display a file's owner | `Files.getOwner(path).getName()` when permitted | Name format is identical across all OSes |
+| Compare two ways of reading owner metadata for one file | `Files.getOwner` and `FileOwnerAttributeView.getOwner` | Result stays the same if the file changes later |
+| Deliberately change owner of a managed file | Look up principal on the exact file system, then `Files.setOwner` with valid privilege | Every caller has privilege to change it |
+| Read POSIX group and permissions | `PosixFileAttributeView` if provider supports it | POSIX is always present on Windows |
+| Work with complex ACLs | `AclFileAttributeView` if provider supports it | Owner and ACL are the same thing |
+| Check current read permission | Respect OS ACLs/permissions, attempt real operation and handle errors | Owner matching process user guarantees readability |
+| Ensure a path does not escape allowed directory | Path/handle/permission design resisting TOCTOU | Comparing owner suffices against traversal |
+| Write operational logs | Status, failure reason, needed principal per policy | Principal names are always public information |
+| Manage newly created files | Create files with ownership/perms per OS/provider | Java defaults to identical owner/perms on every file system |
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-**Lỗi 1: Coi owner là một chuỗi account đơn giản.**  
-`UserPrincipal` là đối tượng danh tính. `getName()` là tên do provider cấp, không phải ID toàn cầu để tự tạo principal mới.
+**Mistake 1: Treating owner as a simple account string.**  
+`UserPrincipal` is an identity object. `getName()` is a provider-supplied name, not a global ID for constructing principals yourself.
 
-**Lỗi 2: Không kiểm tra owner view có được hỗ trợ không.**  
-`Files.getFileAttributeView(...)` có thể trả `null`. `Files.getOwner(...)` có thể ném `UnsupportedOperationException`; hãy xử lý theo contract.
+**Mistake 2: Failing to check whether the owner view is supported.**  
+`Files.getFileAttributeView(...)` can return `null`. `Files.getOwner(...)` can throw `UnsupportedOperationException`; handle per contract.
 
-**Lỗi 3: Nghĩ chương trình đọc được owner thì chắc chắn đổi được owner.**  
-Đọc metadata và chuyển quyền sở hữu cần quyền khác nhau. `setOwner` có thể bị từ chối.
+**Mistake 3: Thinking a program that can read the owner can surely change the owner.**  
+Reading metadata and transferring ownership require different privileges. `setOwner` can be denied.
 
-**Lỗi 4: Dùng `System.getProperty("user.name")` làm owner chắc chắn của file.**  
-Process user không nhất thiết là owner. Đọc từ filesystem khi thật sự cần metadata file.
+**Mistake 4: Using `System.getProperty("user.name")` as the guaranteed file owner.**  
+The process user is not necessarily the owner. Read from the file system when file metadata is actually needed.
 
-**Lỗi 5: Chuyển chuỗi từ người dùng thành principal tùy ý mà không lookup.**  
-Tên phải được phân giải bởi `UserPrincipalLookupService` của filesystem liên quan.
+**Mistake 5: Turning arbitrary user strings into principals without lookup.**  
+Names must be resolved by `UserPrincipalLookupService` of the relevant file system.
 
-**Lỗi 6: Giả định `Files.setOwner` có overload `NOFOLLOW_LINKS`.**  
-Không có. Chính sách link của thao tác qua view/provider cần được nghiên cứu riêng.
+**Mistake 6: Assuming `Files.setOwner` has a `NOFOLLOW_LINKS` overload.**  
+It does not. Link semantics through views/providers must be investigated separately.
 
-**Lỗi 7: Dùng GroupPrincipal để đổi owner một cách mặc định.**  
-Javadoc cho biết group có thể/không thể được chấp nhận tùy implementation. Hãy dùng user principal đúng mục đích.
+**Mistake 7: Using `GroupPrincipal` to set owner by default.**  
+The Javadoc states whether a group is accepted is implementation-specific. Use a proper user principal for that purpose.
 
-**Lỗi 8: Coi `FileOwnerAttributeView`, `PosixFileAttributeView` và `AclFileAttributeView` là tương đương.**  
-Owner view là khái niệm chung; POSIX và ACL bổ sung các mô hình quyền riêng.
+**Mistake 8: Treating `FileOwnerAttributeView`, `PosixFileAttributeView`, and `AclFileAttributeView` as equivalent.**  
+Owner view is a general concept; POSIX and ACL add distinct permission models.
 
-**Lỗi 9: So tên principal rồi mở file, coi đó là bảo đảm security.**  
-Đường dẫn/file/symlink có thể thay giữa check và use. Cần xử lý TOCTOU và bảo vệ filesystem.
+**Mistake 9: Comparing principal names then opening the file, treating it as a security guarantee.**  
+Paths/files/symlinks can change between check and use. Address TOCTOU and file-system protections.
 
-**Lỗi 10: Bắt mọi `IOException` rồi coi file không có owner.**  
-Có thể che lỗi quyền, lỗi thiết bị hoặc file biến mất; phân loại chính xác thay vì đánh đồng.
+**Mistake 10: Catching every `IOException` and assuming the file has no owner.**  
+This can hide permission errors, device errors, or vanished files; classify accurately instead of conflating them.
 
-**Lỗi 11: Ghi đè owner của file system để test tutorial.**  
-Không nên. Bài thực hành đọc metadata trên file tạm đã đủ; chỉ thử setOwner khi được cấp quyền và có mục tiêu rõ.
+**Mistake 11: Overwriting system file owners to test a tutorial.**  
+Do not do this. Practicing reading metadata on temp files is enough; test `setOwner` only when authorized and with a clear goal.
 
-**Lỗi 12: Coi một owner là đồng nghĩa một ACL duy nhất.**  
-ACL có thể cấp/deny quyền cho nhiều principal. Ownership chỉ là một phần mô hình access control.
+**Mistake 12: Treating one owner as equivalent to a single ACL.**  
+ACLs can grant/deny access to many principals. Ownership is only one part of access control.
 
-## 14. Bài tập có đáp án
+## 14. Practice Exercises with Answers
 
-**Bài 1.** `Files.getOwner(path)` trả `String` hay `UserPrincipal`?
+**Exercise 1.** Does `Files.getOwner(path)` return `String` or `UserPrincipal`?
 
-**Đáp án:** Trả `UserPrincipal`. Muốn lấy tên hiển thị, gọi `owner.getName()`.
+**Answer:** Returns `UserPrincipal`. To get the display name, call `owner.getName()`.
 
-**Bài 2.** Có thể dùng `Files.setOwner(path, "alice")` trực tiếp không?
+**Exercise 2.** Can you call `Files.setOwner(path, "alice")` directly?
 
-**Đáp án:** Không. API nhận `UserPrincipal`, không phải string. Cần lookup tên qua `UserPrincipalLookupService` nếu ứng dụng được phép đổi owner.
+**Answer:** No. The API expects `UserPrincipal`, not a string. You must look up the name via `UserPrincipalLookupService` if the application is authorized to change owners.
 
-**Bài 3.** Lấy `FileOwnerAttributeView` bằng `Files.getFileAttributeView` mà nhận `null` có nghĩa gì?
+**Exercise 3.** Obtaining `FileOwnerAttributeView` via `Files.getFileAttributeView` returns `null`. What does that mean?
 
-**Đáp án:** Filesystem provider không hỗ trợ attribute view yêu cầu cho path tương ứng. Không gọi `getOwner()` trên null; cần xử lý thiếu hỗ trợ.
+**Answer:** The file-system provider does not support the requested attribute view for that path. Do not call `getOwner()` on `null`; handle lack of support.
 
-**Bài 4.** `Files.getOwner(path, LinkOption.NOFOLLOW_LINKS)` khác gì mặc định khi `path` là symbolic link?
+**Exercise 4.** How does `Files.getOwner(path, LinkOption.NOFOLLOW_LINKS)` differ from the default when `path` is a symbolic link?
 
-**Đáp án:** Mặc định theo link để đọc owner target. Với `NOFOLLOW_LINKS`, yêu cầu đọc owner chính link nếu provider hỗ trợ.
+**Answer:** Default follows the link to read the target's owner. With `NOFOLLOW_LINKS`, it requests reading the link's own owner if supported by the provider.
 
-**Bài 5.** Một file thuộc tài khoản `A`. Có thể kết luận mọi tiến trình chạy dưới `A` đều có toàn quyền không?
+**Exercise 5.** A file belongs to account `A`. Can you conclude every process running under `A` has full access?
 
-**Đáp án:** Không. Quyền thực phụ thuộc permissions, ACL, OS security policy, privilege và thao tác cụ thể.
+**Answer:** No. Actual access depends on permissions, ACLs, OS security policies, privileges, and the specific operation.
 
-**Bài 6.** `GroupPrincipal` có phải `UserPrincipal` không? Có nên mặc định dùng nó làm owner?
+**Exercise 6.** Is `GroupPrincipal` a `UserPrincipal`? Should it be used as an owner by default?
 
-**Đáp án:** `GroupPrincipal` mở rộng `UserPrincipal`. Nhưng sử dụng group làm owner của file là implementation-specific; không mặc định làm vậy.
+**Answer:** `GroupPrincipal` extends `UserPrincipal`. However, using a group as a file owner is implementation-specific; do not do so by default.
 
-**Bài 7.** Một ứng dụng chạy trên Windows không hỗ trợ `PosixFileAttributeView`. Có nhất thiết không đọc được owner không?
+**Exercise 7.** An application running on Windows does not support `PosixFileAttributeView`. Does that necessarily mean it cannot read the owner?
 
-**Đáp án:** Không. Provider có thể hỗ trợ `FileOwnerAttributeView` hoặc `AclFileAttributeView` mà không hỗ trợ POSIX permissions. Hãy kiểm tra đúng view cần dùng.
+**Answer:** No. A provider can support `FileOwnerAttributeView` or `AclFileAttributeView` without supporting POSIX permissions. Check the specific view you need.
 
-**Bài 8.** `Files.getAttribute(file, "owner:owner")` trả kiểu gì và vì sao có dấu hai chấm?
+**Exercise 8.** What type does `Files.getAttribute(file, "owner:owner")` return and why is there a colon?
 
-**Đáp án:** Trả `Object` chứa `UserPrincipal` theo contract. Cú pháp `view:attribute` là `"owner:owner"`.
+**Answer:** Returns `Object` containing a `UserPrincipal` per contract. The `view:attribute` syntax is `"owner:owner"`.
 
-**Bài 9.** Vì sao không gọi `Files.setOwner` trong chương trình demo?
+**Exercise 9.** Why was `changeOwnerIfAuthorized` not called in the demo program?
 
-**Đáp án:** Đổi ownership là thao tác metadata cần quyền thực. Tùy hệ điều hành, nó có thể bị từ chối hoặc gây thay đổi không mong muốn; bài demo chỉ cần chứng minh đọc owner.
+**Answer:** Changing ownership is a metadata operation requiring real privileges. Depending on the OS, it may be denied or cause unwanted changes; the demo only needs to demonstrate reading the owner.
 
-**Bài 10.** Nếu file bị thay qua symlink sau khi đọc owner, có thể dùng kết quả owner cũ để ủy quyền mở file mới không?
+**Exercise 10.** If a file is swapped via a symlink after reading the owner, can you use the old owner result to authorize opening the new file?
 
-**Đáp án:** Không. Đây là TOCTOU; object đã mở ở thời điểm sau có thể khác object được kiểm tra. Cần thiết kế bảo mật dựa trên OS/file handles/permission policy phù hợp.
+**Answer:** No. That is TOCTOU; the object opened later may differ from the object checked. Security design must rely on appropriate OS/file handles/permission policies.
 
-**Bài 11.** Tại sao không nên dùng tên account `"root"` hoặc `"Administrator"` làm expected output trong tutorial Java cross-platform?
+**Exercise 11.** Why shouldn't account names `"root"` or `"Administrator"` be used as expected output in a cross-platform Java tutorial?
 
-**Đáp án:** Các tên đó phụ thuộc OS và cấu hình. Chương trình nên chỉ kiểm tra semantics ổn định, không giả định một account cụ thể.
+**Answer:** Those names depend on OS and configuration. Programs should test stable semantics rather than assuming a specific account.
 
-## 15. Checklist và tài liệu chính thức
+## 15. Checklist and Official Documentation
 
-- [ ] Dùng `Files.getOwner(path)` khi cần đọc owner theo provider.
-- [ ] Hiểu `UserPrincipal` là **danh tính**, `getName()` chỉ là tên do implementation cung cấp.
-- [ ] Với view, kiểm tra `Files.getFileAttributeView(path, FileOwnerAttributeView.class) != null`.
-- [ ] Phân biệt `Files.getOwner`, `view.getOwner` và `Files.getAttribute(path, "owner:owner")`.
-- [ ] Nhớ chính sách mặc định theo symbolic link; dùng `LinkOption.NOFOLLOW_LINKS` nếu có chủ đích và được hỗ trợ.
-- [ ] Không coi đọc owner tương đương có quyền sửa owner.
-- [ ] Khi thật sự cần chuyển owner, lookup principal bằng service của đúng filesystem và yêu cầu quyền quản trị hợp lệ.
-- [ ] Không gán group principal cho file owner một cách mặc định.
-- [ ] Dùng `PosixFileAttributeView` cho POSIX owner/group/permissions khi hỗ trợ; dùng `AclFileAttributeView` cho ACL khi hỗ trợ.
-- [ ] Xử lý `IOException`, `UnsupportedOperationException`, trường hợp thiếu principal và lỗi quyền.
-- [ ] Không log tên user/domain nếu không cần hoặc không được phép theo chính sách.
-- [ ] Không xem kết quả owner/permission check là snapshot bất biến trước TOCTOU.
-- [ ] Không dựa vào API legacy; sử dụng các NIO.2 API còn hỗ trợ trên JDK hiện đại.
-- [ ] Kiểm thử trên filesystem thực sự triển khai vì Windows/POSIX/providers khác nhau.
+- [ ] Use `Files.getOwner(path)` when reading owner per provider.
+- [ ] Understand `UserPrincipal` is an **identity**, and `getName()` is only an implementation-supplied name.
+- [ ] For views, check `Files.getFileAttributeView(path, FileOwnerAttributeView.class) != null`.
+- [ ] Distinguish `Files.getOwner`, `view.getOwner`, and `Files.getAttribute(path, "owner:owner")`.
+- [ ] Remember the default policy follows symbolic links; use `LinkOption.NOFOLLOW_LINKS` intentionally when supported.
+- [ ] Do not equate reading the owner with having permission to change the owner.
+- [ ] When ownership really must be transferred, look up the principal with the exact file system's service and require valid administrative privileges.
+- [ ] Do not assign a group principal as file owner by default.
+- [ ] Use `PosixFileAttributeView` for POSIX owner/group/permissions when supported; use `AclFileAttributeView` for ACLs when supported.
+- [ ] Handle `IOException`, `UnsupportedOperationException`, missing principals, and permission errors.
+- [ ] Do not log user/domain names when unnecessary or disallowed by policy.
+- [ ] Do not treat owner/permission check results as immutable snapshots against TOCTOU.
+- [ ] Do not rely on legacy APIs; use NIO.2 APIs still supported on modern JDKs.
+- [ ] Test on the real deployment file systems because Windows/POSIX/providers differ.
 
-**Tài liệu chính thức Java SE 21:**
+**Official Java SE 21 Documentation:**
 
-- [Files.getOwner / setOwner](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): hai phương thức lấy/đổi chủ sở hữu và giới hạn hỗ trợ.
-- [FileOwnerAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/FileOwnerAttributeView.html): `getOwner`, `setOwner`, tên view `"owner"`.
-- [UserPrincipal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipal.html): interface đại diện danh tính.
-- [UserPrincipalLookupService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipalLookupService.html): phân giải tài khoản/group thành principal.
-- [UserPrincipalNotFoundException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipalNotFoundException.html): khi không tìm được principal theo tên.
-- [PosixFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html) và [PosixFileAttributes](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributes.html): owner, group và POSIX permissions.
-- [AclFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): ACL và các khả năng liên quan owner.
-- [LinkOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` khi truy cập thuộc tính qua symlink.
+- [Files.getOwner / setOwner](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): both methods for getting/setting owner and support limits.
+- [FileOwnerAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/FileOwnerAttributeView.html): `getOwner`, `setOwner`, view name `"owner"`.
+- [UserPrincipal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipal.html): identity interface.
+- [UserPrincipalLookupService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipalLookupService.html): resolving accounts/groups to principals.
+- [UserPrincipalNotFoundException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipalNotFoundException.html): when a principal cannot be found by name.
+- [PosixFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html) and [PosixFileAttributes](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributes.html): owner, group, and POSIX permissions.
+- [AclFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): ACLs and owner-related capabilities.
+- [LinkOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` when accessing attributes through symlinks.
 
-**Kết luận:** chủ sở hữu file là **một danh tính do filesystem quản lý**, được Java biểu diễn bằng `UserPrincipal`. `Files.getOwner` và `FileOwnerAttributeView` cho phép đọc metadata đó; `UserPrincipalLookupService` hỗ trợ phân giải tên khi thực sự cần thay owner bằng `Files.setOwner`. Nhưng ownership **không phải toàn bộ quyền truy cập**, và thao tác thay owner phải được cấp quyền, kiểm tra provider, xử lý lỗi cũng như tính biến động của hệ thống tệp. Những nguyên tắc này vẫn còn nguyên giá trị trên Java hiện đại.
+**Conclusion:** A file's owner is **an identity managed by the file system**, represented in Java by `UserPrincipal`. `Files.getOwner` and `FileOwnerAttributeView` let you read that metadata; `UserPrincipalLookupService` resolves names when changing the owner with `Files.setOwner` is genuinely required. Yet ownership **is not the entirety of access permissions**, and changing ownership requires proper authorization, provider checking, error handling, and accounting for file-system mutability. These principles remain fully valid on modern Java.

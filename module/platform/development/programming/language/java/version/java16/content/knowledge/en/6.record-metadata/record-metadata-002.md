@@ -1,68 +1,68 @@
-# Đọc danh sách component theo thứ tự bằng `Class.getRecordComponents()`
+# Reading the Component List in Order with `Class.getRecordComponents()`
 
-Một **record** định nghĩa cấu trúc dữ liệu ngay trong phần khai báo, ví dụ `record Product(String sku, int quantity, BigDecimal price) {}`. Khi viết công cụ tạo schema, kiểm tra hợp đồng dữ liệu, sinh tài liệu hay ánh xạ dữ liệu bằng reflection, ta cần đọc **các record component theo đúng thứ tự mà người lập trình đã khai báo**.
+A **record** defines its data structure directly in its declaration, for example `record Product(String sku, int quantity, BigDecimal price) {}`. When writing schema generators, data contract validators, documentation generators, or reflection-based data mappers, you need to read **the record components in the exact order the programmer declared them**.
 
-Từ Java 16, record đã là tính năng chính thức của ngôn ngữ. API `Class.getRecordComponents()` trong Java Reflection cho phép làm việc này một cách trực tiếp và vẫn hữu ích trong Java hiện đại. Bài học thuộc chương **Metadata record** của module **JAVA_VERSION_JAVA16**, tập trung vào hành vi ổn định của API thay vì các kỹ thuật thử nghiệm đã lỗi thời.
+Since Java 16, records have been a standard language feature. The `Class.getRecordComponents()` API in Java Reflection lets you do this directly and remains useful in modern Java. This lesson belongs to the **Record Metadata** chapter of the **JAVA_VERSION_JAVA16** module, focusing on stable API behavior rather than outdated preview techniques.
 
-## 1. Record component là gì?
+## 1. What is a record component?
 
-Hãy xem khai báo:
+Consider the declaration:
 
 ```java
 record Product(String sku, int quantity, java.math.BigDecimal price) {}
 ```
 
-Ba khai báo trong dấu ngoặc `( ... )` của record header là **record component**:
+The three declarations inside the parentheses `( ... )` of the record header are **record components**:
 
-| Vị trí | Component | Kiểu khai báo |
+| Position | Component | Declared type |
 | ---: | --- | --- |
 | 0 | `sku` | `String` |
 | 1 | `quantity` | `int` |
 | 2 | `price` | `BigDecimal` |
 
-Mỗi component biểu diễn một phần trong trạng thái được khai báo của record. Đối với mỗi component, Java cung cấp metadata qua lớp `java.lang.reflect.RecordComponent`, chẳng hạn tên, kiểu, kiểu generic, annotation và phương thức accessor.
+Each component represents a part of the record's declared state. For each component, Java provides metadata via `java.lang.reflect.RecordComponent`, such as its name, type, generic type, annotations, and accessor method.
 
-**Thứ tự component là một phần của cấu trúc record.** Với `Product`, thứ tự là `sku` → `quantity` → `price`; không phải thứ tự chữ cái, tên kiểu hay thứ tự của bất kỳ collection nào mà ứng dụng tự tạo.
+**Component order is part of the record's structure.** For `Product`, the order is `sku` → `quantity` → `price`; it is not alphabetical order, type-name order, or the order of any collection created by the application.
 
-## 2. API `Class.getRecordComponents()`
+## 2. The `Class.getRecordComponents()` API
 
-Phương thức thuộc `java.lang.Class`:
+Method in `java.lang.Class`:
 
 ```java
 public RecordComponent[] getRecordComponents()
 ```
 
-Đây là một trong các API reflection ổn định của Java 16 trở lên. Nó trả về:
+This is one of the stable reflection APIs available from Java 16 onward. It returns:
 
-| Kiểu được kiểm tra | Kết quả |
+| Inspected type | Result |
 | --- | --- |
-| Một lớp record có component | Mảng `RecordComponent[]` chứa các component theo **thứ tự xuất hiện trong record header** |
-| Một record không có component, ví dụ `record Empty() {}` | **Mảng rỗng** có độ dài `0` |
-| Một kiểu không phải record: lớp thông thường, interface, enum, mảng, kiểu nguyên thủy hoặc `java.lang.Record` | `null` |
+| A record class with components | A `RecordComponent[]` array containing the components in **the order they appear in the record header** |
+| A record with no components, such as `record Empty() {}` | An **empty array** of length `0` |
+| A non-record type: ordinary class, interface, enum, array, primitive type, or `java.lang.Record` | `null` |
 
-Quy tắc cốt lõi: **`null` và mảng rỗng có ý nghĩa khác nhau**. `null` nghĩa là đối tượng `Class<?>` không đại diện cho một lớp record; mảng rỗng nghĩa là đây **vẫn là record**, chỉ không khai báo component nào.
+Core rule: **`null` and an empty array have different meanings**. `null` means the `Class<?>` object does not represent a record class; an empty array means it **is still a record**, just one that declares no components.
 
-Khi không chắc kiểu đầu vào có phải record hay không, có thể kiểm tra trước bằng `Class.isRecord()`:
+When unsure whether an input type is a record, you can check first with `Class.isRecord()`:
 
 ```java
 static void inspect(Class<?> type) {
     if (type == null || !type.isRecord()) {
-        System.out.println("Không phải kiểu record");
+        System.out.println("Not a record type");
         return;
     }
 
-    // isRecord() == true: getRecordComponents() trả về mảng không null.
+    // isRecord() == true: getRecordComponents() returns a non-null array.
     java.lang.reflect.RecordComponent[] components =
             type.getRecordComponents();
-    System.out.println("Số component: " + components.length);
+    System.out.println("Number of components: " + components.length);
 }
 ```
 
-Lưu ý: `Class.isRecord()` và `Class.getRecordComponents()` là hai API phục vụ hai mục đích khác nhau: một API nhận diện loại lớp, API còn lại trả về metadata các component.
+Note: `Class.isRecord()` and `Class.getRecordComponents()` are two APIs serving two different purposes: one identifies the class kind, while the other returns component metadata.
 
-## 3. Ví dụ hoàn chỉnh: Duyệt theo thứ tự khai báo
+## 3. Complete Example: Iterating in Declaration Order
 
-Lưu thành tệp `RecordComponentsOrderDemo.java`:
+Save as `RecordComponentsOrderDemo.java`:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -78,11 +78,11 @@ public class RecordComponentsOrderDemo {
 
         RecordComponent[] components = type.getRecordComponents();
         if (components == null) {
-            System.out.println("  Không phải record");
+            System.out.println("  Not a record");
             return;
         }
         if (components.length == 0) {
-            System.out.println("  Record không có component");
+            System.out.println("  Record has no components");
             return;
         }
 
@@ -105,14 +105,14 @@ public class RecordComponentsOrderDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 16 trở lên:
+Compile and run with JDK 16 or later:
 
 ```bash
 javac RecordComponentsOrderDemo.java
 java RecordComponentsOrderDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Type: Product
@@ -120,29 +120,29 @@ Type: Product
   [1] quantity: int (accessor: quantity())
   [2] price: java.math.BigDecimal (accessor: price())
 Type: Empty
-  Record không có component
+  Record has no components
 Type: String
-  Không phải record
+  Not a record
 ```
 
-Ở đây, phần tử `components[0]` luôn tương ứng với `sku`, `components[1]` với `quantity` và `components[2]` với `price` trong chính khai báo `Product`. Không cần sắp xếp thêm; API đã trả về đúng thứ tự record header.
+Here, element `components[0]` always corresponds to `sku`, `components[1]` to `quantity`, and `components[2]` to `price` from the `Product` declaration itself. No extra sorting is needed; the API already returns them in record header order.
 
-**Điểm cần nhớ:** Mỗi `RecordComponent` mô tả một component. Bản thân đối tượng metadata này không chứa giá trị `sku`, `quantity` hay `price` của một *instance* cụ thể. Muốn lấy giá trị từ một instance, cần gọi accessor trên đối tượng đó.
+**Point to remember:** Each `RecordComponent` describes a component. This metadata object itself does not hold the `sku`, `quantity`, or `price` value of a specific *instance*. To get the value from an instance, you need to invoke the accessor on that object.
 
-## 4. Những metadata hữu ích có thể đọc từ mỗi component
+## 4. Useful Metadata Readable from Each Component
 
-Các phương thức chính của `RecordComponent`:
+Key methods of `RecordComponent`:
 
-| API | Giá trị cung cấp |
+| API | Provided value |
 | --- | --- |
-| `getName()` | Tên component trong record header |
-| `getType()` | `Class<?>` biểu diễn kiểu của component sau khi xét erasure |
-| `getGenericType()` | `Type` mô tả kiểu khai báo, có thể bao gồm tham số generic |
-| `getAccessor()` | `Method` biểu diễn accessor tương ứng, chẳng hạn `sku()` |
-| `getAnnotations()` / `getAnnotation(...)` | Các annotation có thể đọc được tại runtime và áp dụng cho component |
-| `getAnnotatedType()` | `AnnotatedType` nếu cần metadata annotation trên kiểu của component |
+| `getName()` | Component name in the record header |
+| `getType()` | `Class<?>` representing the component type after erasure |
+| `getGenericType()` | `Type` describing the declared type, which may include generic parameters |
+| `getAccessor()` | `Method` representing the corresponding accessor, such as `sku()` |
+| `getAnnotations()` / `getAnnotation(...)` | Annotations readable at runtime applied to the component |
+| `getAnnotatedType()` | `AnnotatedType` if annotation metadata on the component's type is needed |
 
-Ví dụ, với:
+For example, with:
 
 ```java
 record TaggedProduct(
@@ -151,22 +151,22 @@ record TaggedProduct(
 ) {}
 ```
 
-Đối với component `tags`:
+For the `tags` component:
 
-- `getName()` trả về `"tags"`.
-- `getType().getTypeName()` trả về `"java.util.List"`.
-- `getGenericType().getTypeName()` trả về `"java.util.List<java.lang.String>"`.
-- `getAccessor().getName()` trả về `"tags"`.
+- `getName()` returns `"tags"`.
+- `getType().getTypeName()` returns `"java.util.List"`.
+- `getGenericType().getTypeName()` returns `"java.util.List<java.lang.String>"`.
+- `getAccessor().getName()` returns `"tags"`.
 
-**`getType()` và `getGenericType()` không luôn giống nhau.** Khi tạo schema hoặc kiểm tra kiểu có tham số như `List<String>`, nên cân nhắc `getGenericType()` để giữ được thông tin kiểu generic có trong khai báo.
+**`getType()` and `getGenericType()` are not always identical.** When generating schemas or inspecting parameterized types such as `List<String>`, consider `getGenericType()` to preserve the generic type information present in the declaration.
 
-Đối với type variable, thông tin runtime vẫn chịu cơ chế *type erasure* của Java; reflection không thể tự suy ra mọi tham số kiểu từ một đối tượng generic cụ thể.
+For type variables, runtime information is still subject to Java's *type erasure* mechanism; reflection cannot automatically infer all type arguments from a specific generic object.
 
-## 5. Xây dựng danh sách có thứ tự bằng Stream API
+## 5. Building an Ordered List with the Stream API
 
-Java 16 đồng thời giới thiệu `Stream.toList()`, một API vẫn được sử dụng trong Java hiện đại. Ta có thể kết hợp `getRecordComponents()` với Stream để xây dựng danh sách metadata mà **giữ nguyên thứ tự component**.
+Java 16 also introduced `Stream.toList()`, an API still used in modern Java. You can combine `getRecordComponents()` with Stream to build a metadata list that **preserves component order**.
 
-Ví dụ sau trả về danh sách thông tin component, kèm vị trí trong record header:
+The following example returns a list of component details along with their positions in the record header:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -202,7 +202,7 @@ public class RecordSchemaDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 0 - sku: java.lang.String
@@ -210,13 +210,13 @@ Kết quả:
 2 - price: java.math.BigDecimal
 ```
 
-Vì `IntStream.range(0, components.length)` tạo ra các chỉ số tăng dần và pipeline trên giữ thứ tự, danh sách `FieldInfo` duy trì đúng vị trí của từng component. `Stream.toList()` trả về danh sách không cho phép sửa cấu trúc; muốn danh sách thay đổi được, có thể tạo collection phù hợp từ kết quả.
+Because `IntStream.range(0, components.length)` produces ascending indices and the pipeline above preserves encounter order, the `FieldInfo` list maintains the exact position of each component. `Stream.toList()` returns an unmodifiable list; if you need a mutable list, you can create an appropriate collection from the result.
 
-Ví dụ trên phù hợp để làm cơ sở sinh schema, trình bày thông tin cấu trúc hoặc kiểm tra vị trí component. Đây chỉ là bước trích xuất metadata: nó **không tự động** đảm bảo tương thích định dạng dữ liệu của một thư viện serialization cụ thể.
+The example above is suitable as a foundation for schema generation, displaying structural information, or checking component positions. This is only the metadata extraction step: it **does not automatically** guarantee data-format compatibility with a specific serialization library.
 
-## 6. Đừng nhầm component với field, constructor hoặc method
+## 6. Do Not Confuse Components with Fields, Constructors, or Methods
 
-Record component có liên hệ với nhiều thành phần được Java tạo ra hoặc cho phép khai báo, nhưng các API reflection tương ứng phục vụ mục đích khác nhau.
+Record components are related to several members generated or permitted in a record, but the corresponding reflection APIs serve different purposes.
 
 ```java
 record Invoice(String number, long totalCents) {
@@ -228,25 +228,25 @@ record Invoice(String number, long totalCents) {
 }
 ```
 
-Với `Invoice`:
+For `Invoice`:
 
-- `Invoice.class.getRecordComponents()` trả về **hai** component `number` và `totalCents`, theo thứ tự đó.
-- Trường `static final CURRENCY` **không** phải record component vì không nằm trong record header.
-- Phương thức `summary()` **không** phải record component.
-- Các accessor `number()` và `totalCents()` tương ứng với component, nhưng liệt kê tất cả method qua `getDeclaredMethods()` không phải là cách xác định danh sách component.
+- `Invoice.class.getRecordComponents()` returns **two** components: `number` and `totalCents`, in that order.
+- The `static final CURRENCY` field is **not** a record component because it is not in the record header.
+- The `summary()` method is **not** a record component.
+- The accessors `number()` and `totalCents()` correspond to the components, but listing all methods via `getDeclaredMethods()` is not the way to determine the component list.
 
-| API reflection | Dữ liệu biểu diễn | Có dùng để lấy danh sách component theo thứ tự header? |
+| Reflection API | Data represented | Used to get the component list in header order? |
 | --- | --- | --- |
-| `getRecordComponents()` | Các component được khai báo trong record header | **Có** |
-| `getDeclaredFields()` | Các field khai báo trong lớp, bao gồm field `static` | Không |
-| `getDeclaredMethods()` | Các method khai báo trong lớp, có thể bao gồm accessor và method khác | Không |
-| `getDeclaredConstructors()` | Các constructor khai báo trong lớp | Không |
+| `getRecordComponents()` | Components declared in the record header | **Yes** |
+| `getDeclaredFields()` | Fields declared in the class, including `static` fields | No |
+| `getDeclaredMethods()` | Methods declared in the class, which may include accessors and other methods | No |
+| `getDeclaredConstructors()` | Constructors declared in the class | No |
 
-Không nên suy ra cấu trúc record bằng cách tìm field `private final`, tìm accessor theo tên hoặc đoán từ constructor. Chúng có thể cho thông tin liên quan nhưng không thể thay thế danh sách component do `getRecordComponents()` cung cấp.
+You should not infer record structure by searching for `private final` fields, matching accessors by name, or guessing from constructors. They may provide related information, but they cannot replace the component list provided by `getRecordComponents()`.
 
-## 7. Đọc annotation trên record component
+## 7. Reading Annotations on a Record Component
 
-Một ứng dụng tạo schema có thể muốn lấy nhãn hiển thị của các component. Ta có thể định nghĩa annotation chỉ áp dụng cho `RECORD_COMPONENT` và đọc lại qua reflection.
+A schema-generation application may want to retrieve display labels for components. You can define an annotation targeting only `RECORD_COMPONENT` and read it back via reflection.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -264,8 +264,8 @@ public class RecordAnnotationDemo {
     }
 
     record Customer(
-            @DisplayName("Mã khách hàng") long id,
-            @DisplayName("Tên khách hàng") String name
+            @DisplayName("Customer ID") long id,
+            @DisplayName("Customer Name") String name
     ) {}
 
     public static void main(String[] args) {
@@ -284,81 +284,81 @@ public class RecordAnnotationDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-id -> Mã khách hàng
-name -> Tên khách hàng
+id -> Customer ID
+name -> Customer Name
 ```
 
-Ở đây, `@Target(ElementType.RECORD_COMPONENT)` cho phép annotation áp dụng cho chính record component; `@Retention(RetentionPolicy.RUNTIME)` cho phép reflection đọc annotation lúc chạy. Với annotation khác, cần kiểm tra `@Target` và `@Retention` trước khi kỳ vọng `getAnnotation(...)` trả về giá trị.
+Here, `@Target(ElementType.RECORD_COMPONENT)` allows the annotation to be applied directly to the record component; `@Retention(RetentionPolicy.RUNTIME)` allows reflection to read the annotation at runtime. For other annotations, check `@Target` and `@Retention` before expecting `getAnnotation(...)` to return a value.
 
-## 8. Tình huống biên và lỗi phổ biến
+## 8. Edge Cases and Common Mistakes
 
-| Tình huống | Điều nên làm |
+| Situation | What to do |
 | --- | --- |
-| Kiểu đầu vào là `null` | Kiểm tra `type != null` trước khi gọi phương thức trên `Class<?>` |
-| Kiểu không phải record | Kiểm tra `isRecord()` hoặc xử lý kết quả `getRecordComponents() == null` |
-| `record Empty() {}` | Xử lý mảng độ dài `0` như một record hợp lệ |
-| Mảng của record, ví dụ `Product[].class` | `getRecordComponents()` trên kiểu mảng trả về `null`; cần `getComponentType()` nếu muốn kiểm tra kiểu phần tử |
-| Record có tham số generic | Xem `getGenericType()` khi cần thông tin khai báo generic |
-| Cần duy trì thứ tự trong kết quả | Duyệt mảng theo index, hoặc sử dụng collection/pipeline giữ thứ tự; tránh tự sắp xếp theo tên |
-| Một component bị đổi vị trí trong record header | Danh sách reflection sẽ phản ánh thứ tự mới; cần xem xét ảnh hưởng lên schema hay hợp đồng dữ liệu phụ thuộc vị trí |
+| Input type is `null` | Check `type != null` before calling methods on `Class<?>` |
+| Non-record type | Check `isRecord()` or handle `getRecordComponents() == null` |
+| `record Empty() {}` | Handle an array of length `0` as a valid record |
+| Array of records, e.g., `Product[].class` | `getRecordComponents()` on an array type returns `null`; use `getComponentType()` if you want to inspect the element type |
+| Record with generic parameters | Check `getGenericType()` when generic declaration info is needed |
+| Need to preserve order in results | Iterate the array by index, or use an order-preserving collection/pipeline; avoid sorting by name |
+| A component changes position in the record header | The reflection list reflects the new order; review impacts on position-dependent schemas or data contracts |
 
-### Câu hỏi thường gặp
+### Frequently Asked Questions
 
-**1. `getRecordComponents()` có trả về danh sách theo bảng chữ cái không?**
+**1. Does `getRecordComponents()` return the list in alphabetical order?**
 
-Không. Thứ tự trả về là thứ tự khai báo các component trong record header.
+No. The returned order is the declaration order of components in the record header.
 
-**2. Hai lần gọi `getRecordComponents()` có thể dùng để suy ra thứ tự khai báo không?**
+**2. Can two calls to `getRecordComponents()` be used to infer the declaration order?**
 
-Có. Mỗi kết quả phản ánh cùng thứ tự component của định nghĩa record đó. Tuy nhiên, không nên viết logic phụ thuộc vào việc hai mảng trả về có cùng danh tính đối tượng; điều cần dựa vào là metadata và thứ tự phần tử.
+Yes. Each result reflects the same component order of that record definition. However, you should not write logic that depends on the two returned arrays having the same object identity; what you should rely on is the metadata and element order.
 
-**3. Có cần gọi `getDeclaredFields()` để bảo đảm đủ component không?**
+**3. Is it necessary to call `getDeclaredFields()` to make sure all components are found?**
 
-Không. `getRecordComponents()` đã mô tả toàn bộ component của record header; field `static` hoặc thành phần triển khai không phải là record component.
+No. `getRecordComponents()` already describes all components in the record header; `static` fields or implementation members are not record components.
 
-**4. Record không có component có phải một kiểu hợp lệ không?**
+**4. Is a record with no components a valid type?**
 
-Có. `record Empty() {}` là khai báo record hợp lệ. `Empty.class.isRecord()` trả về `true`, còn `Empty.class.getRecordComponents().length` bằng `0`.
+Yes. `record Empty() {}` is a valid record declaration. `Empty.class.isRecord()` returns `true`, and `Empty.class.getRecordComponents().length` equals `0`.
 
-**5. Phương thức này có đọc giá trị một bản ghi cụ thể không?**
+**5. Does this method read the values of a specific record instance?**
 
-Không. API làm việc trên **kiểu** (`Class<?>`) và trả về metadata. Để lấy giá trị, cần một instance và có thể gọi accessor tương ứng; khi dùng reflection để gọi accessor, cần xử lý các yêu cầu về quyền truy cập và ngoại lệ của `Method.invoke(...)`.
+No. The API operates on the **type** (`Class<?>`) and returns metadata. To get values, you need an instance and can call the corresponding accessor; when invoking an accessor via reflection, you must handle access requirements and exceptions from `Method.invoke(...)`.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Xét khai báo:
+Consider the declarations:
 
 ```java
 record Measurement(double value, String unit, long timestamp) {}
 record Empty() {}
 ```
 
-Hãy dự đoán:
+Predict the results:
 
-1. `Measurement.class.getRecordComponents()[0].getName()` trả về gì?
-2. `Measurement.class.getRecordComponents()[2].getType()` trả về đối tượng `Class` nào?
-3. `Empty.class.getRecordComponents()` trả về `null` hay mảng rỗng?
-4. `Measurement[].class.getRecordComponents()` trả về gì?
-5. Khi đổi khai báo thành `record Measurement(long timestamp, double value, String unit) {}` thì vị trí các component thay đổi như thế nào?
+1. What does `Measurement.class.getRecordComponents()[0].getName()` return?
+2. Which `Class` object does `Measurement.class.getRecordComponents()[2].getType()` return?
+3. Does `Empty.class.getRecordComponents()` return `null` or an empty array?
+4. What does `Measurement[].class.getRecordComponents()` return?
+5. When changing the declaration to `record Measurement(long timestamp, double value, String unit) {}`, how do the component positions change?
 
-**Đáp án:**
+**Answers:**
 
 1. `"value"`.
-2. `long.class` (kiểu nguyên thủy `long`).
-3. Mảng rỗng, độ dài bằng `0`.
-4. `null`, vì kiểu mảng không phải record.
-5. Thứ tự trả về là `timestamp`, `value`, `unit`; chỉ số mới tương ứng `0`, `1`, `2`.
+2. `long.class` (the primitive `long` type).
+3. An empty array, with length `0`.
+4. `null`, because an array type is not a record.
+5. The returned order is `timestamp`, `value`, `unit`; their new indices are `0`, `1`, `2` respectively.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`Class.getRecordComponents()` trả về các record component đúng thứ tự xuất hiện trong record header.** Với record rỗng, kết quả là mảng rỗng; với kiểu không phải record, kết quả là `null`. Mỗi `RecordComponent` cung cấp metadata như tên, kiểu khai báo, accessor và annotation. Đây là API reflection chuẩn, ổn định từ Java 16, đặc biệt hữu ích khi xây dựng các công cụ xử lý record mà kiểu dữ liệu chỉ được biết ở runtime.
+**`Class.getRecordComponents()` returns record components in the exact order they appear in the record header.** For an empty record, the result is an empty array; for a non-record type, the result is `null`. Each `RecordComponent` provides metadata such as name, declared type, accessor, and annotations. This is a standard reflection API, stable since Java 16, particularly useful when building tools that process records whose types are only known at runtime.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE API — `Class.getRecordComponents()` và `Class.isRecord()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getRecordComponents())
+- [Oracle Java SE API — `Class.getRecordComponents()` and `Class.isRecord()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getRecordComponents())
 - [Oracle Java SE API — `RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html)
 - [Oracle Java SE — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html)
 - [Oracle Java SE API — `Stream.toList()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#toList())

@@ -1,175 +1,175 @@
-# Ví dụ mã ngắn, có phiên bản JDK và điều kiện chạy
+# Short Code Examples with JDK Version and Execution Conditions
 
-## 1. Mục tiêu của tài liệu kỹ thuật có thể kiểm chứng
+## 1. Goal of verifiable technical documentation
 
-Một ví dụ mã trong Javadoc hay tài liệu Markdown không chỉ để **trông giống Java**. Ví dụ tốt phải trả lời được: **mã này chạy bằng JDK nào, có cần bật tính năng đặc biệt không, người học tạo file ở đâu, chạy lệnh gì và nhận kết quả nào?** Nếu thiếu các điều kiện đó, một đoạn mã đúng trên máy tác giả có thể khiến người đọc gặp lỗi khi sao chép.
+A code example in Javadoc or Markdown documentation is not just meant to **look like Java**. A good example must answer: **which JDK runs this code, are any special flags required, where does the learner create the file, what commands are run, and what result is expected?** Without those conditions, code that works on the author's machine can cause errors when copied by readers.
 
-Bài thuộc chương **Chất lượng tài liệu** trong học phần **`JAVA_VERSION_JAVA23`**. Học phần khảo sát những khả năng có giá trị từ Java 23 tới JDK hiện đại, nhất là **Javadoc Markdown**, công cụ, thư viện và sự phát triển ngôn ngữ. Vì vậy bài tập trung vào **những nguyên tắc tài liệu còn áp dụng hiện nay**, không yêu cầu duy trì một cú pháp preview đã thay đổi chỉ để mô phỏng quá khứ.
+This lesson belongs to the **Documentation Quality** chapter in the **`JAVA_VERSION_JAVA23`** module. The module explores capabilities introduced around Java 23 that remain valuable in modern JDKs, especially **Javadoc Markdown**, tooling, libraries, and language evolution. Accordingly, the lesson focuses on **documentation principles still applicable today**, without requiring adherence to outdated preview syntaxes just to mimic the past.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết một **ví dụ Java nhỏ, độc lập, có mục tiêu rõ và output dự kiến**.
-2. Ghi rõ **JDK tối thiểu**, bản JDK thử nghiệm, compiler target và yêu cầu về **preview/incubator/native access** khi thật sự cần.
-3. Phân biệt code fragment **chỉ minh họa** với **file Java chạy được**; tránh để người đọc đoán các import hay class wrapper còn thiếu.
-4. Dùng **`///` Javadoc Markdown**, Markdown code fence và **`{@snippet}`** đúng mục đích.
-5. Kiểm tra ví dụ bằng `javac`, `java`, `jshell`, `javadoc` và test âm phù hợp.
-6. Tránh phụ thuộc ngầm vào locale, múi giờ, mạng, OS path, file secrets hoặc thứ tự không xác định.
-7. Tổ chức code examples theo CI để phát hiện tài liệu và mã nguồn lệch nhau.
-8. Di trú các ví dụ từng dùng preview Java 23 sang API đã chuẩn hóa trên JDK mới khi có thể.
+1. Write a **small, self-contained Java example with a clear goal and expected output**.
+2. State the **minimum JDK**, tested JDK build, compiler target, and any genuinely required **preview/incubator/native access** flags.
+3. Distinguish **illustrative** code fragments from **runnable Java files**, avoiding leaving readers guessing missing imports or wrapper classes.
+4. Use **`///` Javadoc Markdown**, Markdown code fences, and **`{@snippet}`** for their intended purposes.
+5. Verify examples with `javac`, `java`, `jshell`, `javadoc`, and appropriate negative tests.
+6. Avoid hidden dependencies on locale, time zone, network, OS paths, secret files, or non-deterministic ordering.
+7. Organize code examples in CI to catch documentation-versus-source drift.
+8. Migrate examples that previously used Java 23 preview features to standardized APIs on newer JDKs when possible.
 
-### 1.1. Tiêu chí tối thiểu: người khác phải tái hiện được
+### 1.1. Minimum criteria: others must be able to reproduce it
 
-| Thông tin | Cần ghi gì? | Vì sao? |
+| Information | What to state? | Why? |
 | --- | --- | --- |
-| **Mục tiêu** | Một hành vi cụ thể của API | Tránh ví dụ dài nhưng không rõ bài học |
-| **JDK** | Ví dụ **JDK 23+**, đã kiểm thử với **OpenJDK 25.0.1** | Không đoán sai phiên bản |
-| **Tính ổn định** | **Standard**, **preview** hoặc **incubator** | Không dùng cờ sai và không hứa hẹn API ổn định |
-| **File** | Tên file, package/class, vị trí làm việc | Tránh `public class` lệch tên file |
-| **Dependencies** | Chỉ JDK hoặc nêu đủ thư viện và version | Không thiếu JAR/module |
-| **Lệnh** | Copy được trên Bash/PowerShell | Không dùng cú pháp shell bất tương thích |
-| **Dữ liệu** | Input cố định, encoding/locale/zone nếu liên quan | Output tái lập |
-| **Kỳ vọng** | Stdout, stderr, exit status hoặc ngoại lệ | Người học biết thế nào là PASS |
-| **Giới hạn** | Demo không phải security sandbox/benchmark | Không khái quát quá mức |
+| **Goal** | One concrete API behavior | Avoids long examples without a clear lesson |
+| **JDK** | E.g., **JDK 23+**, verified on **OpenJDK 25.0.1** | Prevents guessing the wrong version |
+| **Stability** | **Standard**, **preview**, or **incubator** | Prevents wrong flags and false stability promises |
+| **File** | Filename, package/class, working location | Avoids `public class` vs filename mismatch |
+| **Dependencies** | JDK-only or full library coordinates and version | Prevents missing JARs/modules |
+| **Commands** | Copyable on Bash/PowerShell | Avoids incompatible shell syntax |
+| **Data** | Fixed inputs, encoding/locale/zone if relevant | Ensures reproducible output |
+| **Expectation** | Stdout, stderr, exit status, or exception | Readers know what PASS looks like |
+| **Limitations** | Demo is not a security sandbox or benchmark | Avoids overgeneralization |
 
-**Quy tắc:** một đoạn mã chỉ có `System.out.println(...)` **không hẳn là ví dụ hoàn chỉnh** nếu người đọc cần biết kiểu, import, wrapper class và cách chạy. Nếu đó là đoạn minh họa trong một method, **ghi rõ**: “đoạn trích, không biên dịch độc lập”.
+**Rule:** a code snippet containing only `System.out.println(...)` **is not a complete example** if readers need types, imports, a wrapper class, and run instructions. If it is an illustrative fragment inside a method, **state explicitly**: "excerpt, does not compile standalone."
 
-## 2. Phiên bản JDK: ghi đúng tính năng, đúng giai đoạn
+## 2. JDK versions: record the right feature and the right stage
 
-### 2.1. Những mốc còn quan trọng
+### 2.1. Milestones that still matter
 
-| Khả năng | Trạng thái ở Java 23 | Giá trị trên JDK mới | Hệ quả với ví dụ |
+| Capability | Status in Java 23 | Value on modern JDKs | Impact on examples |
 | --- | --- | --- | --- |
-| **Markdown documentation comments — JEP 467** | **Chuẩn hóa từ Java 23** | Vẫn dùng được | Dùng `///`, không cần `--enable-preview` |
-| **Code Snippets in Java API Documentation — JEP 413** | Đã là tính năng Javadoc chuẩn từ **JDK 18** | Vẫn có trong Javadoc | `{@snippet}` không phải preview Java 23 |
-| **Records** | Đã chuẩn hóa từ Java 16 | Vẫn dùng được | Có thể làm ví dụ mà không bật preview |
-| **Module Import Declarations — JEP 476** | **Preview tại Java 23** | **Chuẩn hóa Java 25 — JEP 511** | Cần phân biệt flags khi tái hiện Java 23 và khi dùng JDK 25+ |
-| **Class-File API — JEP 466** | Second Preview tại Java 23 | **Chuẩn hóa Java 24 — JEP 484** | Viết ví dụ mới theo API chuẩn của JDK mục tiêu |
-| **Stream Gatherers — JEP 473** | Second Preview tại Java 23 | **Chuẩn hóa Java 24 — JEP 485** | Không copy code preview cũ khi không còn phù hợp |
-| **Scoped Values — JEP 481** | Preview tại Java 23 | **Chuẩn hóa Java 25 — JEP 506** | Kiểm tra thay đổi signature/API trước khi dùng |
+| **Markdown documentation comments — JEP 467** | **Standardized in Java 23** | Still supported | Use `///`, no `--enable-preview` needed |
+| **Code Snippets in Java API Documentation — JEP 413** | Standard Javadoc feature since **JDK 18** | Still present in Javadoc | `{@snippet}` is not a Java 23 preview |
+| **Records** | Standardized in Java 16 | Still supported | Usable in examples without enabling preview |
+| **Module Import Declarations — JEP 476** | **Preview in Java 23** | **Standardized in Java 25 — JEP 511** | Distinguish flags for reproducing Java 23 vs targeting JDK 25+ |
+| **Class-File API — JEP 466** | Second Preview in Java 23 | **Standardized in Java 24 — JEP 484** | Write new examples using the target JDK's standard API |
+| **Stream Gatherers — JEP 473** | Second Preview in Java 23 | **Standardized in Java 24 — JEP 485** | Do not copy old preview code when no longer appropriate |
+| **Scoped Values — JEP 481** | Preview in Java 23 | **Standardized in Java 25 — JEP 506** | Check signature/API changes before use |
 
-**Không lấy năm phát hành làm bằng chứng một feature còn là preview**. Ví dụ `import module java.base;` từng là preview ở Java 23 nhưng **đã final ở Java 25**. Khi tài liệu hướng tới JDK 25+, không thêm `--enable-preview` chỉ vì ví dụ bắt nguồn từ JEP 476.
+**Do not use release year as proof a feature is still preview**. For instance, `import module java.base;` was preview in Java 23 yet **became final in Java 25**. When documentation targets JDK 25+, do not add `--enable-preview` just because the feature originated in JEP 476.
 
-**Mặt khác**, muốn **tái hiện đúng preview ở Java 23**, compiler và runtime cần **JDK 23**; compiler JDK mới **không tái tạo được preview ngôn ngữ của release cũ** chỉ bằng `--release 23`.
+**On the other hand**, to **reproduce a Java 23 preview feature accurately**, both compiler and runtime must be **JDK 23**; a newer JDK compiler **cannot recreate preview language features of an older release** merely via `--release 23`.
 
-### 2.2. Phân biệt ba khái niệm thường bị gộp
+### 2.2. Distinguishing three commonly conflated concepts
 
 ```text
-JDK đang chạy công cụ  !=  mức source/API --release  !=  JVM chạy chương trình
+JDK running the tool  !=  --release source/API level  !=  JVM running the program
 
-Ví dụ:
-  javac JDK 25 --release 23      -> kiểm source/API level 23
-  class file major 67, minor 0   -> class thông thường target Java 23
-  java JDK 25                    -> chạy trên Java 25, không tự chứng minh
-                                    đã chạy thử Java 23
+Example:
+  javac JDK 25 --release 23      -> checks source/API level 23
+  class file major 67, minor 0   -> normal class targeting Java 23
+  java JDK 25                    -> runs on Java 25; does not by itself prove
+                                    it was tested on Java 23
 ```
 
-Một source có thể **biên dịch với `--release 23` trên JDK 25** và chạy ổn trên JDK 25 nhưng **chưa được chạy thực nghiệm trên JVM 23**. Nếu tài liệu nói **“đã kiểm thử runtime Java 23”**, cần thực sự có kết quả từ JVM 23.
+Source can **compile with `--release 23` on JDK 25** and run cleanly on JDK 25 without **ever having been tested on JVM 23**. If documentation claims **"verified on Java 23 runtime"**, you need actual execution results from JVM 23.
 
-### 2.3. Cú pháp chuẩn cho ba tình huống
+### 2.3. Standard commands for three scenarios
 
-**Ví dụ chỉ dùng Java 23 stable features:**
+**Example using only Java 23 stable features:**
 
 ```bash
-# Cần JDK mà javac còn hỗ trợ --release 23.
+# Requires a JDK whose javac still supports --release 23.
 javac --release 23 Example.java
 java Example
 ```
 
-**Ví dụ dùng Java 23 preview, chỉ dành cho nghiên cứu lịch sử:**
+**Example using Java 23 preview, for historical study only:**
 
 ```bash
-# BẮT BUỘC dùng javac VÀ java của JDK 23.
+# MUST use javac AND java from JDK 23.
 javac --enable-preview --release 23 Example.java
 java --enable-preview Example
 ```
 
-**Ví dụ dùng một tính năng đã final trên JDK 25:**
+**Example using a feature finalized in JDK 25:**
 
 ```bash
-# Dùng JDK 25+, biên dịch lại source phù hợp Java 25.
+# Use JDK 25+, compile source suited for Java 25.
 javac --release 25 Example.java
 java Example
 ```
 
-Ba khối mã trên chỉ mô tả **mẫu lệnh**. `Example.java` phải dùng đúng các API/cú pháp của tình huống tương ứng, không có nghĩa một file bất kỳ sẽ chạy được ở cả ba chế độ.
+These three blocks show **command patterns**. `Example.java` must actually use the APIs/syntax of the corresponding scenario; not every arbitrary file will run across all three modes.
 
-### 2.4. `--enable-preview` không phải công tắc “bật mọi thứ”
+### 2.4. `--enable-preview` is not an "enable everything" switch
 
-- **Standard feature**: không dùng cờ preview chỉ vì feature xuất hiện ở một Java version gần đây.
-- **Preview language/API**: cần đúng compiler/JVM release và các cờ tương ứng theo tài liệu JDK.
-- **Incubator module**: thường cần `--add-modules jdk.incubator...`, **không tương đương preview**.
-- **Native access controls** hoặc cấu hình JVM/runtime khác: có flags riêng, không được bật tự động bằng `--enable-preview`.
-- **Javadoc** và `///`: một **công cụ/tính năng tài liệu chuẩn**, không mặc định làm ứng dụng phải chạy với preview.
+- **Standard feature**: do not pass the preview flag merely because a feature appeared in a recent Java version.
+- **Preview language/API**: requires the exact compiler/JVM release and flags per JDK documentation.
+- **Incubator module**: usually requires `--add-modules jdk.incubator...`, **not equivalent to preview**.
+- **Native access controls** or other JVM/runtime configs: have dedicated flags, not enabled automatically by `--enable-preview`.
+- **Javadoc** and `///`: a **standard documentation feature/tool**, not forcing the application to run with preview enabled.
 
-Trước khi thêm cờ vào một ví dụ, đọc JEP/Javadoc **đúng bản JDK** và ghi rõ *lý do* dùng cờ.
+Before adding any flag to an example, read the JEP/Javadoc for **that exact JDK version** and state *why* the flag is used.
 
-## 3. Công thức soạn một ví dụ chất lượng
+## 3. Recipe for writing a quality example
 
-Mỗi ví dụ nên có tối thiểu năm phần theo thứ tự:
+Every example should have at least five parts in order:
 
-1. **Ngữ cảnh/mục tiêu:** ví dụ kiểm tra một hàm định dạng hoặc cách dùng một API.
-2. **Điều kiện chạy:** JDK, OS khi cần, file name, dependencies, preview flags và input.
-3. **Mã nguồn ngắn, độc lập:** không dùng `...` làm Java executable, không giấu import quan trọng.
-4. **Lệnh chạy + kết quả dự kiến:** stdout/exception/exit code, quy tắc xác định PASS.
-5. **Giới hạn + phép thử khác:** dữ liệu biên, lỗi input, khả năng không áp dụng cho môi trường thật.
+1. **Context/goal:** what formatting function or API usage the example tests.
+2. **Run conditions:** JDK, OS when needed, filename, dependencies, preview flags, and inputs.
+3. **Short, self-contained source:** no `...` in executable Java, no hidden critical imports.
+4. **Run commands + expected output:** stdout/exception/exit code, rule for PASS.
+5. **Limitations + negative checks:** boundary data, invalid inputs, non-applicability to production environments.
 
-### 3.1. Mẫu tài liệu nên áp dụng trong dự án
+### 3.1. Documentation template to adopt in projects
 
 ```text
-Tên ví dụ: <một hành vi cụ thể>
-JDK tối thiểu: <bản đủ tính năng>
-JDK đã kiểm chứng: <vendor + build cụ thể>
-Trạng thái tính năng: standard / preview / incubator
-OS/shell: <chỉ ghi nếu có khác biệt đáng kể>
-Thư viện ngoài: none / group:artifact:version
-File: <ClassName.java hoặc relative/path>
-Input: <giá trị cụ thể, không chứa secrets>
+Example name: <one specific behavior>
+Minimum JDK: <version supporting required features>
+Verified JDK: <specific vendor + build>
+Feature status: standard / preview / incubator
+OS/shell: <note only if significant differences exist>
+External libraries: none / group:artifact:version
+File: <ClassName.java or relative/path>
+Input: <fixed values, no secrets>
 
-  [code block hoàn chỉnh]
+  [complete code block]
 
-Compile: <lệnh chính xác>
-Run: <lệnh chính xác>
-Expected stdout: <đầu ra cố định>
-Expected stderr/exit code: <nếu có>
+Compile: <exact command>
+Run: <exact command>
+Expected stdout: <fixed output>
+Expected stderr/exit code: <if applicable>
 
-Giới hạn: <điều mà đoạn mã KHÔNG chứng minh>
+Limitations: <what this snippet DOES NOT prove>
 ```
 
-Bạn không nhất thiết phải trình bày toàn bộ mẫu cho **mỗi dòng code trong Javadoc**, nhưng ví dụ copy/chạy được phải có đủ các thông tin ở **ngay gần nó hoặc trong tài liệu được liên kết rõ ràng**. Không bắt người đọc dò qua nhiều trang mới tìm ra phiên bản và dependencies.
+You do not have to repeat the full template for **every line of code in Javadoc**, yet copy/runnable examples must have all of this info **right beside them or in a clearly linked document**. Do not force readers to hunt across multiple pages to find versions and dependencies.
 
-### 3.2. Thế nào là “ngắn”?
+### 3.2. What does "short" mean?
 
-“Ngắn” không có nghĩa **bỏ mọi kiểm tra lỗi**. Hãy chọn một hành vi, vài dòng setup tối thiểu và một hoặc hai assertions dễ xác minh. Với API có nhiều điều kiện (network, TLS, database, concurrency), một **ví dụ nhỏ kèm điều kiện môi trường thật rõ** thường tốt hơn 50 dòng dựng mọi thứ một cách nửa vời.
+"Short" does not mean **omitting all error checks**. Pick one behavior, minimal setup lines, and one or two easily verified assertions. For APIs with heavy prerequisites (network, TLS, database, concurrency), a **small example with explicit environment conditions** beats 50 lines of half-baked scaffolding.
 
-| Ví dụ | Chất lượng | Lý do |
+| Example | Quality | Reason |
 | --- | --- | --- |
-| `var value = service.fetch();`, không có `service` | Chỉ là fragment | Không biên dịch độc lập |
-| File `Example.java` có main + input cụ thể | Có thể chạy | Tái hiện được |
-| File có main, JDK version, lệnh và output | **Đáng tin cậy hơn** | Phân biệt lỗi môi trường và lỗi logic |
-| File có kiểm thử input sai và giới hạn áp dụng | **Hoàn chỉnh về minh họa** | Không đánh đồng happy path với toàn bộ contract |
+| `var value = service.fetch();` without `service` | Fragment only | Cannot compile standalone |
+| `Example.java` with `main` + fixed input | Runnable | Reproducible |
+| File with `main`, JDK version, commands, and output | **More trustworthy** | Separates environment failures from logic bugs |
+| File also testing bad inputs and stating limits | **Illustrationally complete** | Avoids equating happy path with full contract |
 
-### 3.3. Kết quả cố định tốt hơn kết quả phụ thuộc máy
+### 3.3. Fixed results beat machine-dependent results
 
-Tránh kiểu:
+Avoid patterns like:
 
 ```java
-// Không nên dùng làm expected output cố định:
+// Should not be used for fixed expected output:
 System.out.println(System.currentTimeMillis());
 System.out.println(java.util.Locale.getDefault());
 System.out.println(System.getenv("TOKEN"));
 ```
 
-Timestamp, locale và secrets thuộc môi trường của người chạy. Thay bằng **input cố định** hoặc truyền `Clock`, `ZoneId`, `Locale` được xác định minh bạch. **Không bao giờ** in API tokens/credentials vào hướng dẫn hay CI logs.
+Timestamps, locales, and secrets belong to the runner's environment. Replace them with **fixed inputs** or explicitly supplied `Clock`, `ZoneId`, and `Locale`. **Never** print API tokens/credentials in guides or CI logs.
 
-## 4. Ví dụ chuẩn đầu tiên: file chạy được trên Java 23+
+## 4. First standard example: runnable file on Java 23+
 
-### 4.1. Bài toán và điều kiện
+### 4.1. Problem and prerequisites
 
-Tạo một nhãn hiển thị từ text, loại khoảng trắng đầu/cuối và chuyển sang chữ hoa theo **`Locale.ROOT`**, để kết quả không thay đổi khi máy người học có locale khác. Ví dụ này **không** truy cập mạng, filesystem hoặc dữ liệu thật.
+Build a display label from text, stripping leading/trailing whitespace and converting to uppercase under **`Locale.ROOT`**, so output does not vary when a learner's machine uses another locale. This example **does not** access the network, filesystem, or live data.
 
-**Điều kiện:** **JDK 23 trở lên**; phần API xử lý chuỗi đã ổn định từ trước Java 23, còn ví dụ dùng **`///` Javadoc Markdown**, được chuẩn hóa bởi **JEP 467/Java 23**. Không có dependency ngoài JDK, không cần `--enable-preview`.
+**Prerequisites:** **JDK 23 or newer**; string handling APIs were already stable before Java 23, while the example uses **`///` Javadoc Markdown**, standardized by **JEP 467/Java 23**. No external dependencies beyond the JDK, and no `--enable-preview`.
 
-### 4.2. Tạo `VerifiedExample.java`
+### 4.2. Creating `VerifiedExample.java`
 
 ```java
 import java.util.Locale;
@@ -210,20 +210,20 @@ public final class VerifiedExample {
 }
 ```
 
-Đây là **một file hoàn chỉnh**: mọi import, class name, constructor, method và `main` đều có. Không cần tạo `package-info.java`, không cần database, không đọc environment variables.
+This is a **complete file**: all imports, class name, constructor, method, and `main` are present. No `package-info.java`, database, or environment variables are needed.
 
-**Các chi tiết đáng học:**
+**Details worth learning:**
 
-- `import java.util.Locale;` nêu rõ dependency trong Java SE.
-- `///` tạo **Markdown documentation comments**; fenced code block mô tả cách gọi method.
-- `[Locale#ROOT]` là Javadoc Markdown link tới field của `Locale` (standard doclet sẽ phân giải khi sinh docs).
-- `raw == null || raw.isBlank()` xử lý null bằng short-circuit, rồi mới xử lý chuỗi rỗng/whitespace.
-- `Locale.ROOT` giúp tránh thay đổi case conversion do default locale; ví dụ chỉ dùng input ASCII để output dễ dự đoán.
-- `@throws` và `@return` mô tả điều kiện quan sát được của method, không chỉ lời khẳng định chung chung.
+- `import java.util.Locale;` makes the Java SE dependency explicit.
+- `///` creates **Markdown documentation comments**; the fenced code block shows how to call the method.
+- `[Locale#ROOT]` is a Javadoc Markdown link to `Locale`'s field (resolved by the standard doclet when generating docs).
+- `raw == null || raw.isBlank()` handles null via short-circuiting before checking empty/whitespace strings.
+- `Locale.ROOT` prevents default-locale case conversion surprises; the example uses ASCII input for predictable output.
+- `@throws` and `@return` describe observable method conditions rather than vague claims.
 
-### 4.3. Biên dịch và chạy
+### 4.3. Compiling and running
 
-Trên Bash:
+On Bash:
 
 ```bash
 javac --version
@@ -233,7 +233,7 @@ javac --release 23 -encoding UTF-8 VerifiedExample.java
 java VerifiedExample
 ```
 
-Trên Windows PowerShell 5.1:
+On Windows PowerShell 5.1:
 
 ```powershell
 javac --version
@@ -248,33 +248,33 @@ java VerifiedExample
 [JAVA 23]
 ```
 
-**Expected stderr:** rỗng trong điều kiện bình thường. **Exit code:** `0`. Trên JDK mới, `javac --release 23` chỉ dùng được nếu compiler còn hỗ trợ target 23 (kiểm tra `javac --help`); nếu một JDK tương lai bỏ target này, dùng toolchain phù hợp.
+**Expected stderr:** empty under normal conditions. **Exit code:** `0`. On newer JDKs, `javac --release 23` works only if the compiler still supports target 23 (check `javac --help`); if a future JDK drops that target, use an appropriate toolchain.
 
-### 4.4. Dùng source-file mode khi chỉ cần chạy nhanh
+### 4.4. Using source-file mode for quick runs
 
 ```bash
 java VerifiedExample.java
 ```
 
-Lệnh `java <file>.java` có từ trước Java 23; Java launcher biên dịch nguồn trong bộ nhớ để chạy main. Nó **không tương đương** với sinh các file `.class` để xuất bản. Nếu cần xác minh class-file target của `javac --release 23`, dùng:
+`java <file>.java` predates Java 23; the Java launcher compiles source in memory to run main. It is **not equivalent** to producing `.class` files for distribution. To verify the class-file target of `javac --release 23`, run:
 
 ```bash
 javap -verbose VerifiedExample
 ```
 
-Với output của compiler target Java 23 **không dùng preview**, version class thường là **major `67`, minor `0`**. Java 23 preview class file có thể là **`67.65535`** với quy tắc chạy khác; **không** đánh đồng hai trường hợp.
+For compiler output targeting Java 23 **without preview**, class-file version is typically **major `67`, minor `0`**. Java 23 preview class files can be **`67.65535`** with different runtime rules; **do not** conflate the two.
 
-### 4.5. Vì sao code fence trong Javadoc chưa phải một phép thử?
+### 4.5. Why a code fence in Javadoc is not a test
 
-Một **fenced code block** trong `///` comment được **render thành code HTML**, nhưng standard doclet **không tự biên dịch và chạy nó**. Ví dụ có thể được render đẹp dù gọi một method không tồn tại.
+A **fenced code block** inside a `///` comment is **rendered as HTML code**, yet the standard doclet **does not compile or run it**. An example can render nicely even while calling a non-existent method.
 
-Để kiểm chứng, hãy dùng **file `VerifiedExample.java` thực sự** và một test. Bạn có thể biên dịch bài kiểm thử ở phần tiếp theo, hoặc dùng chính `main` để smoke test. **Đừng tuyên bố “Javadoc build PASS nên ví dụ chạy đúng”.**
+To verify, use the **actual `VerifiedExample.java` file** and a test. You can compile the test in the next section or use `main` itself as a smoke test. **Never claim "Javadoc build PASSES so the example runs cleanly."**
 
-## 5. Thêm test nhỏ, bao phủ cả dữ liệu sai
+## 5. Adding small tests covering invalid inputs too
 
-### 5.1. `VerifiedExampleTest.java` không cần framework ngoài
+### 5.1. `VerifiedExampleTest.java` without external frameworks
 
-Bài test có hai mục tiêu: xác nhận đầu ra với input hợp lệ và xác nhận **`IllegalArgumentException`** khi input null/blank. Tạo file `VerifiedExampleTest.java` **bên cạnh file `VerifiedExample.java`**:
+The test has two goals: verify output for valid inputs and verify **`IllegalArgumentException`** for null/blank inputs. Create `VerifiedExampleTest.java` **beside `VerifiedExample.java`**:
 
 ```java
 public final class VerifiedExampleTest {
@@ -306,7 +306,7 @@ public final class VerifiedExampleTest {
 }
 ```
 
-Chạy với **JDK có hỗ trợ `--release 23`**:
+Run with a **JDK supporting `--release 23`**:
 
 ```bash
 javac --release 23 -encoding UTF-8 \
@@ -314,7 +314,7 @@ javac --release 23 -encoding UTF-8 \
 java VerifiedExampleTest
 ```
 
-Trên PowerShell dùng một dòng cho `javac`:
+On PowerShell, put `javac` on a single line:
 
 ```powershell
 javac --release 23 -encoding UTF-8 VerifiedExample.java VerifiedExampleTest.java
@@ -327,33 +327,33 @@ java VerifiedExampleTest
 ALL_EXAMPLE_TESTS_PASSED
 ```
 
-Nếu một check không đạt, chương trình ném `AssertionError` và kết thúc với exit code khác 0. Đây là **test chạy độc lập với `-ea`** vì ta tự ném lỗi; không phụ thuộc liệu Java assertions được bật hay không.
+If any check fails, the program throws `AssertionError` and exits with a non-zero code. This **test runs independently of `-ea`** because we throw directly rather than relying on whether Java assertions are enabled.
 
-### 5.2. Một ví dụ âm có kết quả dự kiến
+### 5.2. A negative example with expected outcome
 
-**Đừng chỉ viết “null sẽ bị từ chối” mà không cho người học cách kiểm chứng.** Có thể dùng JShell:
+**Do not merely write "null is rejected" without showing readers how to verify it.** JShell can be used:
 
 ```java
 VerifiedExample.format(null);
 ```
 
-**Đây là snippet để chạy trong JShell** sau khi class đã có trên classpath. Khi dùng JShell mặc định, class không package cần được nhìn thấy trong classpath; bạn có thể chạy:
+**This is a snippet to run in JShell** once the class is on the classpath. In default JShell, unnamed-package classes must be visible on the classpath; you can run:
 
 ```bash
 jshell --class-path .
 ```
 
-Tuy nhiên **JShell có những giới hạn riêng khi tham chiếu classes thuộc unnamed package**. Để có phép thử ổn định, **ưu tiên `VerifiedExampleTest.java`** ở mục 5.1 thay vì dựa vào các câu lệnh JShell tùy môi trường.
+However, **JShell has its own limitations when referencing classes in the unnamed package**. For a stable test, **prefer `VerifiedExampleTest.java`** in section 5.1 over environment-sensitive JShell snippets.
 
-**Expected failure của method `format(null)`:** `IllegalArgumentException` với message `raw must not be blank`. Trong một automated negative test, **PASS** có nghĩa là bắt được **đúng loại exception**; không phải mọi lỗi runtime đều là tín hiệu tốt.
+**Expected failure of `format(null)`:** `IllegalArgumentException` with message `raw must not be blank`. In an automated negative test, **PASS** means catching **the exact expected exception type**; not every runtime error is a good sign.
 
-### 5.3. Không biến ví dụ thành bộ benchmark
+### 5.3. Do not turn examples into microbenchmarks
 
-`VerifiedExampleTest` chỉ xác nhận **correctness** của một hàm định dạng trên vài inputs. Nó không đo throughput, latency hoặc garbage collection. Với bài toán hiệu năng, cần JMH hoặc một công cụ đo thích hợp, warmup, nhiều iterations và môi trường kiểm soát; không lấy một lần gọi `System.nanoTime` làm benchmark đáng tin cậy.
+`VerifiedExampleTest` only verifies **correctness** of a formatting function on a few inputs. It does not measure throughput, latency, or garbage collection. For performance work, use JMH or an appropriate benchmarking harness with warmup, multiple iterations, and controlled environments; never treat a single `System.nanoTime` call as a reliable benchmark.
 
-## 6. Sinh Javadoc để kiểm tra cả tài liệu
+## 6. Generating Javadoc to verify the documentation too
 
-Với cùng `VerifiedExample.java`:
+With the same `VerifiedExample.java`:
 
 ```bash
 javadoc -d docs \
@@ -370,34 +370,34 @@ PowerShell:
 javadoc -d docs -encoding UTF-8 -docencoding UTF-8 -charset UTF-8 -Xdoclint:all VerifiedExample.java
 ```
 
-**Điều kiện:** chạy trong **project thực hành riêng**, có quyền ghi thư mục `docs`; Javadoc dùng **standard doclet** từ JDK 23 trở lên. Không cần `--enable-preview` chỉ vì `///` Markdown comments.
+**Prerequisites:** run in a **separate practice project** with write permission for `docs`; Javadoc uses the **standard doclet** from JDK 23 or newer. No `--enable-preview` is needed for `///` Markdown comments.
 
-Kiểm tra trang `docs/VerifiedExample.html`:
+Inspect `docs/VerifiedExample.html`:
 
-1. Summary của class và method phải xuất hiện.
-2. Tiêu đề **Example** được render và cấp heading hợp lý trong page.
-3. Code fence có ngôn ngữ `java` không bị gộp vào paragraph.
-4. Link tới `Locale.ROOT` được phân giải đúng.
-5. `@param`, `@return` và `@throws` của `format(String)` xuất hiện rõ.
-6. Không có lỗi doclint, dangling documentation comments hoặc link target không tồn tại.
+1. Class and method summaries must appear.
+2. The **Example** heading renders at a sensible heading level on the page.
+3. The `java`-tagged code fence does not collapse into a paragraph.
+4. The link to `Locale.ROOT` resolves cleanly.
+5. `@param`, `@return`, and `@throws` for `format(String)` appear clearly.
+6. Zero doclint errors, dangling documentation comments, or broken link targets.
 
-**`javadoc -Xdoclint:all` không tự đảm bảo code trong Markdown fence biên dịch được.** Vì vậy pipeline chất lượng cần cả **build source/tests** và **build docs**. Khi docs phức tạp, kiểm tra HTML bằng trình duyệt/accessibility tooling theo yêu cầu.
+**`javadoc -Xdoclint:all` does not guarantee code inside Markdown fences compiles.** Hence a quality pipeline needs both **source/test builds** and **docs builds**. For complex docs, inspect HTML in a browser and with accessibility tooling as required.
 
-## 7. Chọn cách biểu diễn code trong Javadoc
+## 7. Choosing how to represent code in Javadoc
 
-### 7.1. Ba hình thức có ý nghĩa khác nhau
+### 7.1. Three forms with different semantics
 
-| Hình thức | Khi nào dùng | Có tự được biên dịch/kiểm thử? |
+| Form | When to use | Automatically compiled/tested? |
 | --- | --- | --- |
-| **Code span** ``value`` trong `///` | Một biểu thức/token ngắn | **Không** |
-| **Markdown fenced block** | Vài dòng Java hoặc shell minh họa rõ ràng | **Không**; doclet chỉ render |
-| **JavaDoc `{@snippet}` — JEP 413** | Ví dụ có nhu cầu highlight/link/region, nguồn riêng để test | **Không tự chạy**, nhưng external/hybrid snippet dễ đưa vào test |
+| **Code span** ``value`` in `///` | A short expression/token | **No** |
+| **Markdown fenced block** | A few lines of illustrative Java or shell | **No**; doclet only renders |
+| **JavaDoc `{@snippet}` — JEP 413** | Examples needing highlights/links/regions, or separate testable source | **Not auto-run**, yet external/hybrid snippets integrate easily into tests |
 
-JavaDoc `{@snippet}` đã xuất hiện từ **JDK 18 (JEP 413)**, trước Javadoc Markdown Java 23. **Không gọi đây là “preview Java 23”** và không bật `--enable-preview` để dùng tag này.
+JavaDoc `{@snippet}` has existed since **JDK 18 (JEP 413)**, before Java 23 Javadoc Markdown. **Do not call this "Java 23 preview"** and do not pass `--enable-preview` to use it.
 
-Một nguyên tắc khác: nếu mẫu **chỉ là đoạn method body**, phải ghi rõ “fragment”; nếu ví dụ yêu cầu **copy thành file**, hãy ghi đầy đủ `import`, `public class` và `main`.
+Another rule: if a sample is **only a method-body fragment**, label it "fragment"; if readers are meant to **copy it into a file**, include complete `import`, `public class`, and `main`.
 
-### 7.2. Fenced block trong `///`: đơn giản, dễ đọc
+### 7.2. Fenced block in `///`: simple and readable
 
 ```java
 /// Creates a normalized display label.
@@ -413,13 +413,13 @@ Một nguyên tắc khác: nếu mẫu **chỉ là đoạn method body**, phải
 class FencedExampleGuide { }
 ```
 
-Fenced block rất phù hợp khi chỉ có một hai lời gọi và **không cần markup của snippet**. Standard doclet nhận CommonMark code fences; các `{@link}` đặt bên trong code span/fence được coi là **text literal**, không được resolve thành link.
+Fenced blocks fit well when showing just one or two calls without needing snippet markup. The standard doclet accepts CommonMark code fences; `{@link}` inside code spans/fences is treated as **literal text**, not resolved as a link.
 
-**Điều kiện còn thiếu nếu copy 2 dòng ở trên:** chúng cần đặt trong một method/JShell và `VerifiedExample` phải tồn tại. Bởi vậy tài liệu chất lượng nên chỉ rõ **đây là đoạn trích**, đồng thời có một file runnable như mục 4 để làm nguồn kiểm chứng.
+**Missing prerequisites if copying those 2 lines:** they must sit inside a method/JShell and `VerifiedExample` must exist. Quality docs therefore clearly mark **this is an excerpt**, alongside a runnable file like section 4 as the verified source.
 
-### 7.3. `{@snippet}` nội tuyến: có định dạng và khả năng tham chiếu
+### 7.3. Inline `{@snippet}`: structured with referencing support
 
-Một comment Java 23+ có thể chứa:
+A Java 23+ comment can contain:
 
 ```java
 /// Shows how a normalized value can be printed.
@@ -431,20 +431,20 @@ Một comment Java 23+ có thể chứa:
 public final class InlineSnippetGuide { }
 ```
 
-Cú pháp:
+Syntax:
 
-- `{@snippet :` bắt đầu inline snippet; cần dấu **colon `:` và newline** trước nội dung.
-- `/// }` đóng **inline JavaDoc tag** ở comment tương ứng.
-- Nội dung snippet có thể dùng dấu ngoặc nhọn cân đối; không cần escape `<`, `>` và `&` thành HTML entities.
-- Cần **đọc Javadoc thực tế** để xác nhận indentation và trình bày.
+- `{@snippet :` starts an inline snippet; requires a **colon `:` and newline** before content.
+- `/// }` closes the **inline JavaDoc tag** in the corresponding comment.
+- Snippet content may contain balanced braces; `<`, `>`, and `&` do not need HTML entity escaping.
+- **Read the actual Javadoc output** to confirm indentation and presentation.
 
-Đoạn code bên trong `{@snippet}` ở trên vẫn **không tự compile/run**. Muốn kiểm thử, đưa cùng logic vào test executable hoặc chọn **external snippet** từ source thật. Không cố biến một snippet fragment thành file Java độc lập nếu thiếu class/method wrapper.
+Code inside the inline `{@snippet}` above still **does not auto-compile/run**. To test it, put the same logic in an executable test or choose an **external snippet** from real source. Do not pretend a snippet fragment is a standalone Java file without class/method wrappers.
 
-### 7.4. External snippet: giữ code mẫu trong file có thể test
+### 7.4. External snippet: keeping sample code in a testable file
 
-Với ví dụ có vòng đời dài, thư viện có thể lưu **source của ví dụ** trong thư mục `snippet-files` cùng package source và gọi từ Javadoc bằng tag `{@snippet file="..." region="..."}`.
+For long-lived examples, libraries can store **example sources** in a `snippet-files` directory beside package sources and pull them into Javadoc via `{@snippet file="..." region="..."}`.
 
-Một cấu trúc mẫu **người học tạo trong project riêng**:
+A sample layout **learners create in their own project**:
 
 ```text
 example-project/
@@ -454,7 +454,7 @@ example-project/
     FormatSnippet.java
 ```
 
-Nội dung `SnippetReference.java`:
+Contents of `SnippetReference.java`:
 
 ```java
 /// Provides an externally maintained, testable example.
@@ -463,7 +463,7 @@ Nội dung `SnippetReference.java`:
 public final class SnippetReference { }
 ```
 
-Nội dung `snippet-files/FormatSnippet.java`:
+Contents of `snippet-files/FormatSnippet.java`:
 
 ```java
 public final class FormatSnippet {
@@ -477,7 +477,7 @@ public final class FormatSnippet {
 }
 ```
 
-**Đây là mã mẫu cho một project của người học, không phải file đang được tạo bởi Worker.** Có thể biên dịch/kiểm chứng cả source ví dụ:
+**This is sample code for a learner's project, not files being created by the Worker.** You can compile and verify the example source itself:
 
 ```bash
 javac --release 23 -d out \
@@ -491,36 +491,36 @@ java -cp out FormatSnippet
 [JAVA 23]
 ```
 
-Khi sinh Javadoc:
+When generating Javadoc:
 
 ```bash
 javadoc -d docs -Xdoclint:all \
     VerifiedExample.java SnippetReference.java
 ```
 
-Standard doclet tìm external snippets qua thư mục `snippet-files` theo quy tắc `@snippet`, hoặc qua `--snippet-path` khi bạn chủ động đặt snippet sources vào vị trí khác. Marker `// @start region="use"` và `// @end` giúp hiển thị **chỉ vùng liên quan**, thay vì cả wrapper class.
+The standard doclet finds external snippets via `snippet-files` per `@snippet` rules, or via `--snippet-path` when storing snippet sources elsewhere. Markers `// @start region="use"` and `// @end` display **only the relevant region**, rather than the entire wrapper class.
 
-**Cần phân biệt:**
+**Distinguish:**
 
-- **Ví dụ chạy thật** là `FormatSnippet.main`, có thể test trong CI.
-- **Ví dụ hiển thị trong docs** là vùng `use` được `@snippet` chọn.
-- Một file snippet có thể có nhiều regions cho nhiều use cases, nhưng phải giữ tên vùng và code đồng bộ.
-- **Không giả định doclet tự compile file external snippet**: tự thêm `javac`/tests vào pipeline.
-- Cấu hình `--snippet-path` thuộc **đầu vào của doclet**, không phải classpath cho JVM khi chạy test.
+- **Actual runnable example** is `FormatSnippet.main`, testable in CI.
+- **Documentation-displayed example** is the `use` region selected by `@snippet`.
+- One snippet file can hold multiple regions for multiple use cases, keeping region names and code synchronized.
+- **Never assume the doclet compiles external snippet files**: add `javac`/tests to the pipeline explicitly.
+- `--snippet-path` is a **doclet input**, not a JVM classpath when running tests.
 
-### 7.5. Hybrid snippet và tính nhất quán
+### 7.5. Hybrid snippets and consistency
 
-JavaDoc cũng cho phép **hybrid snippets**: cùng một tag vừa chứa nội dung inline vừa trỏ đến file external. Doclet kiểm tra sự tương đương của hai phần hiển thị theo quy tắc snippet, nhưng **không kiểm chứng hành vi runtime**.
+JavaDoc also permits **hybrid snippets**: a single tag containing both inline text and a pointer to an external file. The doclet verifies equivalence of both displayed portions under snippet rules, though it **does not verify runtime behavior**.
 
-Hybrid hữu ích khi người đọc cần thấy code ngay trong source comment **và** có một nguồn code có thể test. Tuy nhiên nó tăng chi phí bảo trì vì phải giữ hai bản phù hợp. Với ví dụ mới, thường nên chọn:
+Hybrids are useful when readers want code visible right inside source comments **and** backed by testable code. However, they raise maintenance cost since two copies must stay in sync. For new examples, usually choose:
 
-- **Inline snippet** cho ví dụ cực ngắn, ít thay đổi và có một test khác bảo vệ logic.
-- **External snippet** khi độ tin cậy thực thi quan trọng, code cần imports/wrapper hoặc thường được refactor.
-- **Fenced block** khi chỉ muốn trình bày 2–3 lời gọi mà không có chức năng snippet bổ sung.
+- **Inline snippet** for ultra-short examples that rarely change and have separate tests guarding the logic.
+- **External snippet** when execution reliability matters, code needs imports/wrappers, or code is frequently refactored.
+- **Fenced block** when displaying 2–3 calls without needing snippet directives.
 
-### 7.6. Dùng inline code cho token, không cho cả chương trình
+### 7.6. Use inline code for tokens, not entire programs
 
-Ví dụ một contract có thể viết:
+A contract might state:
 
 ```java
 /// Returns `null` only when the supplied value is missing.
@@ -529,17 +529,17 @@ Ví dụ một contract có thể viết:
 class TokenGuide { }
 ```
 
-Trong comment này:
+In this comment:
 
-- Backticks đánh dấu **literal Java token**.
-- `[String#isBlank()]` là JavaDoc-aware link.
-- Không cần fenced block dài nếu chỉ muốn nói về **một phương thức**.
+- Backticks mark **literal Java tokens**.
+- `[String#isBlank()]` is a JavaDoc-aware link.
+- A long fenced block is unnecessary when referencing **a single method**.
 
-**Giới hạn của `@snippet`:** markup comments và region selectors phải viết đúng cú pháp; đừng tự chế thêm `@highlight`/`@replace` vào một Markdown code fence rồi mong Javadoc diễn giải chúng như snippet directives.
+**`@snippet` limits:** markup comments and region selectors must follow exact syntax; do not invent `@highlight`/`@replace` inside a Markdown code fence expecting Javadoc to interpret them as snippet directives.
 
-## 8. Ví dụ thứ hai: cùng ý tưởng nhưng khác trạng thái theo JDK
+## 8. Second example: same idea, different status across JDKs
 
-Để viết docs bền vững, bạn cần phân biệt **source còn giữ được** với **binary của preview cũ không dùng lại được**.
+To write durable docs, distinguish **source that can be kept** from **old preview binaries that cannot be reused**.
 
 ### 8.1. `ModuleImportExample.java`
 
@@ -562,52 +562,52 @@ public final class ModuleImportExample {
 sum=12
 ```
 
-### 8.2. Hai cách chạy, hai trạng thái tính năng
+### 8.2. Two ways to run, two feature statuses
 
-| Tái hiện lịch sử Java 23 | Dùng JDK 25+ đã final |
+| Reproducing Java 23 history | Using JDK 25+ where finalized |
 | --- | --- |
-| **JDK 23** của compiler và runtime | **JDK 25+**, cả compiler/runtime |
+| **JDK 23** compiler and runtime | **JDK 25+**, both compiler/runtime |
 | **JEP 476 — preview** | **JEP 511 — standard** |
 | `javac --enable-preview --release 23 ModuleImportExample.java` | `javac --release 25 ModuleImportExample.java` |
 | `java --enable-preview ModuleImportExample` | `java ModuleImportExample` |
-| Class có thể mang **67.65535** | Class **69.0** trên target Java 25 |
+| Class file may carry **67.65535** | Class **69.0** targeting Java 25 |
 
-**Không** lấy class preview 67.65535 đã build ở Java 23 rồi đưa nguyên sang JVM 25: JVM không load preview class file của release khác, dù có bật `--enable-preview` ở JVM 25. **Biên dịch lại từ source** với API/cú pháp của release đích.
+**Do not** take a 67.65535 preview class built on Java 23 and run it directly on JVM 25: the JVM refuses preview class files from a different release, even with `--enable-preview` on JVM 25. **Recompile from source** with the target release's API/syntax.
 
-### 8.3. Cách ghi chú phiên bản chuẩn trong tài liệu
+### 8.3. How to document versions accurately
 
-Một mô tả chính xác:
+An accurate note:
 
-> “Ví dụ dùng module import, từng là **preview ở Java 23 (JEP 476)**; từ **Java 25 (JEP 511)** cú pháp đã **chuẩn hóa**. Các lệnh dưới đây dành cho JDK 25+. Muốn tái hiện Java 23, dùng JDK 23 và bật preview ở cả compile/run.”
+> "Example uses module imports, which were **preview in Java 23 (JEP 476)** and **standardized in Java 25 (JEP 511)**. Commands below target JDK 25+. To reproduce Java 23, use JDK 23 and enable preview at both compile and run time."
 
-Mô tả **không chính xác**:
+An **inaccurate** note:
 
-> “Java 23 có `import module`, nên trên mọi Java mới đều phải thêm `--enable-preview`.”
+> "Java 23 introduced `import module`, so every newer Java requires `--enable-preview`."
 
-**Nguyên tắc giữ lại lâu dài:** kiểm tra **JEP cuối cùng, JavaDoc hiện hành và bản JDK mục tiêu**, không xem các bài hướng dẫn preview cũ là cấu hình production mặc định.
+**Long-term principle:** verify the **final JEP, current JavaDoc, and target JDK**, rather than treating outdated preview guides as default production configs.
 
-## 9. Ghi rõ điều kiện môi trường khi ví dụ không thuần Java
+## 9. Stating environmental conditions when examples are not pure Java
 
-### 9.1. Các điều kiện thường bị bỏ sót
+### 9.1. Frequently overlooked conditions
 
-| Yếu tố môi trường | Khi cần ghi | Cách để ví dụ tái lập |
+| Environmental factor | When to document | How to make reproducible |
 | --- | --- | --- |
-| **Locale** | Sắp xếp, uppercase/lowercase, format số/ngày | `Locale.ROOT` hoặc locale cụ thể |
-| **Timezone** | Parse/format thời gian, lịch | `ZoneId.of("UTC")` hoặc zone tường minh |
-| **Encoding** | Đọc/ghi text, Unicode, shell console | `StandardCharsets.UTF_8`, `-encoding UTF-8` |
-| **Randomness** | Shuffle, IDs, thử nghiệm xác suất | Seed cố định **chỉ trong tests**, không cho security tokens |
-| **Wall clock** | Expiry, scheduling, TTL | `Clock.fixed(...)` trong tests |
-| **Network** | HTTP, TLS, proxy, DNS | Mock/local server hoặc URL/ports/timeout rõ |
-| **Filesystem** | File paths, permissions, symlinks | Thư mục demo riêng và paths tương đối |
-| **Native code** | JNI/FFM, shared libraries | OS/architecture, native-access policy, library location |
-| **External dependencies** | Maven/Gradle libraries | Version cụ thể, repository, license, dependency resolution |
-| **Concurrency** | Virtual threads, scheduling, cancellation | Assertions về kết quả, không cố định thứ tự chạy |
+| **Locale** | Sorting, uppercase/lowercase, number/date formatting | `Locale.ROOT` or explicit locale |
+| **Timezone** | Parsing/formatting timestamps, calendars | `ZoneId.of("UTC")` or explicit zone |
+| **Encoding** | Reading/writing text, Unicode, shell console | `StandardCharsets.UTF_8`, `-encoding UTF-8` |
+| **Randomness** | Shuffling, IDs, probabilistic tests | Fixed seed **only in tests**, never for security tokens |
+| **Wall clock** | Expiry, scheduling, TTL | `Clock.fixed(...)` in tests |
+| **Network** | HTTP, TLS, proxy, DNS | Mock/local server or explicit URLs/ports/timeouts |
+| **Filesystem** | File paths, permissions, symlinks | Dedicated demo directory and relative paths |
+| **Native code** | JNI/FFM, shared libraries | OS/architecture, native-access policy, library path |
+| **External dependencies** | Maven/Gradle libraries | Exact version, repository, license, dependency resolution |
+| **Concurrency** | Virtual threads, scheduling, cancellation | Result assertions, no fixed execution-order assumptions |
 
-**Tránh đưa ví dụ sử dụng credentials vào bài học.** Nếu cần authentication, dùng fake tokens hoặc test doubles, không yêu cầu người học copy secrets vào source code. **Không** bật `trust-all` TLS hoặc bỏ kiểm tra certificate chỉ để demo “chạy nhanh”.
+**Avoid examples using real credentials in lessons.** When authentication is needed, use fake tokens or test doubles rather than asking learners to paste secrets into source. **Never** enable `trust-all` TLS or skip certificate validation just to make a demo "run quickly".
 
-### 9.2. Giữ ngày giờ cố định
+### 9.2. Fixing dates and times
 
-Ví dụ Java 23+ có kết quả không phụ thuộc đồng hồ máy:
+A Java 23+ example whose output does not depend on the machine clock:
 
 ```java
 import java.time.Clock;
@@ -625,56 +625,56 @@ public final class FixedClockExample {
 }
 ```
 
-**JDK:** Java 23+ (toàn bộ APIs dùng ở đây đã chuẩn hóa trước Java 23). **Thư viện ngoài:** không. **Expected stdout:**
+**JDK:** Java 23+ (all APIs used here were standardized before Java 23). **External libraries:** none. **Expected stdout:**
 
 ```text
 2026-01-02T03:04:05Z
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 23 FixedClockExample.java
 java FixedClockExample
 ```
 
-**Đừng đưa `Instant.now()` không tham số vào một expected-output test cố định.** `Clock.fixed(...)` biến đầu vào thời gian thành một dependency được kiểm soát rõ.
+**Do not put parameterless `Instant.now()` inside a fixed expected-output test.** `Clock.fixed(...)` turns time input into an explicitly controlled dependency.
 
-### 9.3. Có nên ghi cả OS/shell?
+### 9.3. Should OS/shell details be documented too?
 
-Nếu ví dụ chỉ dùng `javac` và `java` một dòng, lệnh có thể giống nhau trên Bash/PowerShell. Khi cần:
+If an example only uses single-line `javac` and `java`, commands look alike on Bash and PowerShell. When needed:
 
-- **Bash**: dấu `\` ở cuối dòng để nối lệnh.
-- **PowerShell**: nên dùng **một dòng** (hoặc backtick continuation theo PowerShell, vốn dễ sai khi có trailing space).
-- **Windows paths**: `C:\...` khác đường dẫn POSIX; dùng paths tương đối khi có thể.
-- **Exit code**: Bash dùng `$?`; PowerShell dùng `$LASTEXITCODE` cho chương trình ngoài, cần hiểu khác biệt với `$?` trong PowerShell.
+- **Bash**: trailing `\` for line continuation.
+- **PowerShell**: use a **single line** (or PowerShell backtick continuation, which easily breaks with trailing spaces).
+- **Windows paths**: `C:\...` differs from POSIX paths; use relative paths whenever possible.
+- **Exit code**: Bash uses `$?`; PowerShell uses `$LASTEXITCODE` for external executables—understand how that differs from PowerShell's `$?`.
 
-Không hiển thị một block Bash nhiều dòng rồi gắn nhãn “dùng cho mọi terminal”. **Lệnh được copy không chạy chính là lỗi tài liệu**, dù mã Java đúng.
+Never display a multi-line Bash block labeled "works in every terminal". **Copyable commands that fail to run are a documentation bug**, even when the Java code is valid.
 
-## 10. Chẩn đoán các ví dụ “chạy trên máy tôi”
+## 10. Diagnosing "works on my machine" examples
 
-| Triệu chứng | Nguyên nhân có thể | Điều cần sửa trong tài liệu |
+| Symptom | Likely cause | Fix in documentation |
 | --- | --- | --- |
-| `cannot find symbol` ở `List` hoặc `Collectors` | Thiếu `import` hoặc dùng module imports với target chưa hỗ trợ | Cung cấp **import đầy đủ**, ghi rõ module-import preview/final |
-| `class X is public, should be declared in a file named X.java` | Tên file khác `public class` | Ghi chính xác **tên file** |
-| `Could not find or load main class` | `-cp` sai, package hoặc output directory sai | Chỉ rõ **classpath root** và binary class name |
-| Java 21 biên dịch nguồn `///` nhưng docs không như mong đợi | JavaDoc Markdown chưa được hỗ trợ như JDK 23+ | Dùng toolchain **JDK 23+** để sinh Javadoc Markdown |
-| `@snippet` hiện chữ thô/không thấy code | Tag trong code span, syntax sai hoặc tài liệu không qua standard doclet | Di chuyển tag ra khỏi literal code, kiểm tra `{@snippet}` |
-| `cannot find snippet file` | Thiếu `snippet-files` hoặc `--snippet-path` sai | Publish/include snippet source và kiểm tra đường dẫn |
-| Markdown fence hiển thị đẹp nhưng test không chạy | Code trong fence **không được Javadoc compile** | Thêm file runnable hoặc external snippet có tests |
-| `invalid source release ... with --enable-preview` | Compiler và target Java preview không cùng release | Chọn đúng JDK hoặc cập nhật source sang final API |
-| `UnsupportedClassVersionError` cho `67.65535` | Class preview Java 23 chạy trên JVM sai version/chưa bật preview | Biên dịch lại hoặc dùng đúng JDK 23 + cờ runtime |
-| Expected output chứa ngày hiện tại | Dùng wall clock trực tiếp | Inject `Clock.fixed(...)` |
-| Expected output khác theo máy | Locale, zone, encoding, file path hoặc thứ tự iteration | Làm rõ những dependencies này |
-| Test chạy nhưng warning Javadoc tăng | Thiếu `@param`, link lỗi, documentation comments bị tách | Bật doclint, sửa trước khi publish |
-| Lệnh Bash `\` xuống dòng không chạy PowerShell | Dùng sai cú pháp shell | Cung cấp một dòng tương đương cho Windows |
-| Ví dụ yêu cầu token thực hoặc tắt TLS verify | Thiết kế demo không an toàn | Thay bằng test double/local mock, giữ validation |
+| `cannot find symbol` on `List` or `Collectors` | Missing `import` or module import used on unsupported target | Supply **full imports**; state module-import preview/final status |
+| `class X is public, should be declared in a file named X.java` | Filename differs from `public class` | State exact **filename** |
+| `Could not find or load main class` | Wrong `-cp`, package, or output directory | Specify **classpath root** and binary class name |
+| Java 21 compiles `///` sources yet docs fail | JavaDoc Markdown unsupported before JDK 23+ | Require **JDK 23+** toolchain to build Markdown Javadoc |
+| `@snippet` shows raw text / missing code | Tag in code span, bad syntax, or not processed by standard doclet | Move tag outside literal code, check `{@snippet}` |
+| `cannot find snippet file` | Missing `snippet-files` or wrong `--snippet-path` | Publish/include snippet source and verify path |
+| Markdown fence looks good yet test does not run | Code in fence is **not compiled by Javadoc** | Add runnable file or tested external snippet |
+| `invalid source release ... with --enable-preview` | Compiler and preview release target mismatch | Pick matching JDK or update source to final API |
+| `UnsupportedClassVersionError` for `67.65535` | Java 23 preview class run on wrong JVM or without preview flag | Recompile or use exact JDK 23 + runtime flag |
+| Expected output prints today's date | Directly calling wall clock | Inject `Clock.fixed(...)` |
+| Expected output differs across machines | Locale, zone, encoding, file path, or iteration order | Make those dependencies explicit |
+| Tests pass yet Javadoc warnings grow | Missing `@param`, broken links, split doc comments | Enable doclint and fix before publishing |
+| Bash `\` multiline command fails in PowerShell | Wrong shell syntax | Provide single-line Windows equivalent |
+| Example asks for real token or disables TLS verify | Unsafe demo design | Replace with test double/local mock; keep validation |
 
-### 10.1. Lỗi Java source và lỗi Javadoc là hai loại khác nhau
+### 10.1. Java source errors and Javadoc errors are two different categories
 
-**Java compiler** trả lời “chương trình có hợp lệ dưới source/API level này không?”. **Javadoc standard doclet** trả lời “documentation comment có thể sinh HTML không, các tags/links có đúng ở mức nó kiểm tra không?”.
+The **Java compiler** answers "is this program valid under this source/API level?". The **Javadoc standard doclet** answers "can documentation comments render HTML, and are tags/links valid to the degree it checks?".
 
-Ví dụ:
+Example:
 
 ```java
 /// Example:
@@ -685,11 +685,11 @@ Ví dụ:
 public class DocOnlyExample { }
 ```
 
-Source ở trên **có thể biên dịch bình thường** (vì `DoesNotExist.calculate` chỉ là **text trong doc comment**), và Javadoc **có thể render được code fence**. Tuy nhiên phép gọi không chạy vì `DoesNotExist` không có. Đây là lý do tài liệu cần **liên kết với file/test thật**, không chỉ “xem HTML có code”.
+The source above **compiles normally** (since `DoesNotExist.calculate` is just **text in a doc comment**), and Javadoc **renders the code fence**. Yet the call cannot execute because `DoesNotExist` does not exist. That is why docs must **tie to real files/tests**, not merely "look at HTML to see code".
 
-### 10.2. Lỗi block tag trong JavaDoc Markdown
+### 10.2. Block tag errors in JavaDoc Markdown
 
-Một `///` documentation comment **phải liền dòng**. Muốn tạo khoảng trắng **trong cùng comment**, viết một dòng có tiền tố `///`:
+A `///` documentation comment **must be line-contiguous**. To insert blank space **within the same comment**, write a line prefixed with `///`:
 
 ```java
 /// Returns the parsed value.
@@ -703,35 +703,35 @@ public static int parse(String raw) {
 }
 ```
 
-Đoạn này là **method fragment**, phải đặt trong một class để biên dịch; nó minh họa bố cục `///` comment và `@param`/`@return`. **Không** đặt dòng trống không có `///` giữa hai phần: lúc đó comment bị tách, phần trước có thể không còn gắn với declaration.
+This is a **method fragment** that must sit inside a class to compile; it illustrates `///` layout and `@param`/`@return`. **Do not** leave an unprefixed blank line between the two sections: that splits the comment, and the top part may detach from the declaration.
 
-**Thứ tự:** main description trước, block tags `@param`/`@return`/`@throws` sau. Nội dung ở sau block tag đầu tiên thuộc block-tag section, không tự trở thành một paragraph mới của main description.
+**Ordering:** main description first, `@param`/`@return`/`@throws` block tags afterward. Content after the first block tag belongs to the block-tag section rather than starting a new main-description paragraph.
 
-### 10.3. Lỗi phép thử âm không xác định kỳ vọng
+### 10.3. Unspecified expectations in negative tests
 
-Một hướng dẫn “thử input null và thấy lỗi” **quá mơ hồ**:
+Saying "try null input and see an error" is **too vague**:
 
-- Nên kỳ vọng **`IllegalArgumentException`**, không phải bất kỳ `Throwable` nào.
-- Nên biết **message** nếu contract kiểm soát nó.
-- Nên giữ input cố định.
-- Nên phân biệt lỗi **do ứng dụng cố tình phát hiện** với lỗi **do thiếu classpath, JVM flags hoặc phiên bản JDK**.
+- Specify **`IllegalArgumentException`**, not just any `Throwable`.
+- State the **message** if the contract controls it.
+- Keep the input fixed.
+- Distinguish errors **intentionally detected by the application** from errors caused by **missing classpath, JVM flags, or JDK version**.
 
-Trong `VerifiedExampleTest`, nhánh `rejects(...)` là **test âm thành công** khi phương thức ném đúng `IllegalArgumentException`. Một `NullPointerException` bất ngờ hoặc `NoClassDefFoundError` không phải PASS của test này.
+In `VerifiedExampleTest`, `rejects(...)` is a **passing negative test** when the method throws `IllegalArgumentException`. An unexpected `NullPointerException` or `NoClassDefFoundError` is not a PASS for this test.
 
-### 10.4. Lỗi tài liệu về quyền truy cập
+### 10.4. Access-permission documentation bugs
 
-Code `Files.readString(Path.of("config.txt"))` có thể hoàn toàn hợp lệ mà ví dụ **không chạy được** vì không có file `config.txt`. Nếu tài liệu bắt buộc dùng file, hãy đưa **nội dung mẫu**, đường dẫn và nơi chạy lệnh. Tương tự cho:
+`Files.readString(Path.of("config.txt"))` can be completely valid code yet **fail to run** because `config.txt` does not exist. If docs require a file, supply **sample content**, path, and where to run the command. Same for:
 
-- JDBC: database URL/schema, credentials giả lập và quyền truy cập.
-- TLS: certificate, truststore, hostname và policy.
+- JDBC: database URL/schema, mock credentials, and permissions.
+- TLS: certificate, truststore, hostname, and policy.
 - HTTP: local server/port, timeout, mock, proxy.
-- JNI/FFM: native library, OS/architecture, native access flags.
+- JNI/FFM: native library, OS/architecture, native-access flags.
 
-Đối với bài hướng dẫn cơ bản, **chọn ví dụ thuần JDK và không I/O** giúp người học tập trung vào một API thay vì giải quyết sự cố hạ tầng.
+For introductory tutorials, **choosing pure-JDK, zero-I/O examples** helps learners focus on one API rather than debugging infrastructure.
 
-## 11. Quy trình CI kiểm tra tính tái lập
+## 11. CI workflow for verifying reproducibility
 
-### 11.1. Một pipeline nhỏ nhưng có ba cổng kiểm soát
+### 11.1. A small pipeline with three control gates
 
 ```text
          README / Javadoc / code examples
@@ -750,10 +750,10 @@ Code `Files.readString(Path.of("config.txt"))` có thể hoàn toàn hợp lệ 
                   READY TO MERGE
 ```
 
-Để tái hiện ví dụ `VerifiedExample` trong project bài tập:
+To reproduce the `VerifiedExample` case in a practice project:
 
 ```bash
-# Bash: dừng khi một lệnh thất bại.
+# Bash: stop when any command fails.
 set -e
 javac --release 23 -encoding UTF-8 \
     VerifiedExample.java VerifiedExampleTest.java
@@ -763,7 +763,7 @@ javadoc -d docs -Xdoclint:all \
     VerifiedExample.java
 ```
 
-Trên **Windows PowerShell 5.1**, nên kiểm tra `$LASTEXITCODE` cho mỗi công cụ ngoài:
+On **Windows PowerShell 5.1**, check `$LASTEXITCODE` after each external tool:
 
 ```powershell
 javac --release 23 -encoding UTF-8 VerifiedExample.java VerifiedExampleTest.java
@@ -776,59 +776,59 @@ javadoc -d docs -Xdoclint:all -encoding UTF-8 -docencoding UTF-8 -charset UTF-8 
 if ($LASTEXITCODE -ne 0) { throw 'javadoc failed' }
 ```
 
-**Điều kiện:** đây là **lệnh dành cho project thực hành có quyền ghi file**, không phải nhiệm vụ Worker phải chạy tại repository hiện tại. Nếu Javadoc đã có thư mục output, bạn có thể chọn `docs-new` để tránh vô tình trộn artifacts cũ. Nếu cần **fail build khi có warnings**, xem `javadoc -Werror` và phân loại warning phù hợp; tránh tắt hàng loạt kiểm tra chỉ để xuất bản được.
+**Prerequisites:** these are **commands for a practice project with file write access**, not a task for the Worker to run in the current repository. If an output directory already exists for Javadoc, pick `docs-new` to avoid mixing stale artifacts. To **fail builds on warnings**, evaluate `javadoc -Werror` and triage warnings properly instead of turning off checks wholesale just to publish.
 
-### 11.2. Ba môi trường test thường cần tách
+### 11.2. Three test lanes that often need separation
 
-| Lane | Toolchain | Mục tiêu |
+| Lane | Toolchain | Goal |
 | --- | --- | --- |
-| **API floor** | Compiler `javac --release 23` (nếu được hỗ trợ) | Chứng minh source không dùng Java SE API sau 23 |
-| **Runtime floor** | **JVM 23 thực** nếu sản phẩm hỗ trợ Java 23 | Chứng minh chạy thật trên bản tối thiểu |
-| **Current JDK** | JDK 25/26/27 theo chính sách của tổ chức | Phát hiện regression, API changes, warnings/docs differences |
+| **API floor** | `javac --release 23` compiler (if supported) | Proves source uses no Java SE API newer than 23 |
+| **Runtime floor** | **Actual JVM 23** if product supports Java 23 | Proves live execution on the minimum release |
+| **Current JDK** | JDK 25/26/27 per organization policy | Catches regressions, API changes, warning/doc differences |
 
-Không gộp **API floor** và **runtime floor** thành một assertion. `--release 23` kiểm compiler target; **không thay thế** phép chạy chương trình trên một JVM 23 thật.
+Do not merge **API floor** and **runtime floor** into one assertion. `--release 23` verifies the compiler target; **it does not replace** running the program on an actual JVM 23.
 
-Nếu Java 23 không còn thuộc runtime được hỗ trợ của sản phẩm, **không nhất thiết giữ một production CI lane Java 23**; lúc đó tài liệu có thể ghi rõ “cú pháp bắt đầu từ Java 23, kiểm thử runtime trên JDK 25+”. Sự rõ ràng này tốt hơn việc duy trì runtime cũ không có yêu cầu thực.
+If Java 23 is no longer among the product's supported runtimes, **you do not need to keep a production Java 23 CI lane**; state clearly "syntax requires Java 23+, runtime verified on JDK 25+". Clarity beats maintaining an unsupported old runtime without real demand.
 
-### 11.3. Không chỉ test `main`, hãy test cả nội dung “nhìn thấy”
+### 11.3. Test not only `main`, test what is "visible"
 
-Với `javadoc`, các mục cần xác minh:
+For `javadoc`, verify:
 
-1. Summary và mô tả API có đúng và không bị mất do comment `///` bị tách.
-2. Link như `[Locale#ROOT]` mở đúng API.
-3. Code fence và `{@snippet}` được render theo kỳ vọng.
-4. `@param`, `@return`, `@throws` không bị đặt sai vị trí.
-5. External snippet file, region markers và `--snippet-path` được cấu hình đúng.
-6. Không có HTML markup không an toàn hoặc dữ liệu bí mật trong docs.
+1. Summary and API descriptions are accurate and not lost from split `///` comments.
+2. Links such as `[Locale#ROOT]` open the right API.
+3. Code fences and `{@snippet}` render as expected.
+4. `@param`, `@return`, `@throws` are not misplaced.
+5. External snippet files, region markers, and `--snippet-path` are configured properly.
+6. No unsafe HTML markup or secret data enters the docs.
 
-Tránh snapshot **toàn bộ HTML byte-for-byte** khi không cần: CSS, cấu trúc navigation và mức heading có thể đổi theo JDK/doclet. Kiểm **nội dung và cấu trúc logic** trước, sau đó kiểm hình thức nếu sản phẩm có yêu cầu giao diện.
+Avoid **byte-for-byte full-HTML snapshots** unnecessarily: CSS, navigation structure, and heading levels can change across JDK/doclet versions. Check **content and logical structure** first, then check visual styling if the product mandates UI conformance.
 
-### 11.4. Bảng nghiệm thu có thể tự chấm
+### 11.4. Self-grading acceptance table
 
-| ID | Phép thử | Điều kiện PASS |
+| ID | Check | PASS condition |
 | --- | --- | --- |
-| **D01** | Có ghi phiên bản JDK và tính ổn định? | Rõ Java 23+ stable, preview ở nơi cần |
-| **D02** | Tên file và `public class` khớp? | `VerifiedExample.java` chứa `VerifiedExample` |
-| **D03** | `javac --release 23` | Biên dịch thành công bằng JDK hỗ trợ target |
-| **D04** | Chạy `java VerifiedExample` | Stdout chính xác `[JAVA 23]` |
-| **D05** | Chạy `java VerifiedExampleTest` | `ALL_EXAMPLE_TESTS_PASSED` |
-| **D06** | Input null/blank | `IllegalArgumentException` đúng contract |
-| **D07** | Tạo Javadoc Markdown | Có HTML mô tả class/method |
-| **D08** | Code fence và link | Có code block và `Locale.ROOT` link |
-| **D09** | External snippet trong project mẫu | `FormatSnippet` chạy ra `[JAVA 23]` |
-| **D10** | Test với source JDK25 final module imports | `sum=12`, không preview |
-| **D11** | Đọc `javap` khi cần target version | Nhận biết `67.0` và `67.65535` khác nhau |
-| **D12** | Ghi giới hạn và assumptions | Không coi demo là security/benchmark |
-| **D13** | Lệnh Windows | Có hướng dẫn PowerShell tương đương |
-| **D14** | Quản lý output và test artifacts | Không ghi đè file thật/không đưa secrets vào docs |
+| **D01** | JDK version and stability stated? | Clear Java 23+ stable, preview where needed |
+| **D02** | Filename and `public class` match? | `VerifiedExample.java` contains `VerifiedExample` |
+| **D03** | `javac --release 23` | Compiles cleanly with a target-supporting JDK |
+| **D04** | Run `java VerifiedExample` | Stdout is exact `[JAVA 23]` |
+| **D05** | Run `java VerifiedExampleTest` | `ALL_EXAMPLE_TESTS_PASSED` |
+| **D06** | Null/blank inputs | `IllegalArgumentException` per contract |
+| **D07** | Generate Markdown Javadoc | HTML displays class/method docs |
+| **D08** | Code fence and link | Code block and `Locale.ROOT` link present |
+| **D09** | External snippet in sample project | `FormatSnippet` prints `[JAVA 23]` |
+| **D10** | Test JDK 25 final module imports source | `sum=12`, no preview flag |
+| **D11** | Read `javap` when checking target version | Distinguishes `67.0` from `67.65535` |
+| **D12** | Document limits and assumptions | Does not treat demo as security/benchmark |
+| **D13** | Windows commands | Equivalent PowerShell guidance included |
+| **D14** | Output and test artifact hygiene | No overwriting real files or leaking secrets |
 
-**D07–D09** cần người học có project riêng để sinh HTML/compile snippet source. Chỉ kiểm tra text Markdown hoặc `javadoc` exit code không đủ để kết luận toàn bộ giao diện docs là hoàn hảo.
+**D07–D09** require learners to have a separate project to generate HTML and compile snippet sources. Checking Markdown text or `javadoc` exit codes alone is insufficient to declare documentation UX flawless.
 
-## 12. Một quy tắc biên tập giúp tránh lỗi về lâu dài
+## 12. Editorial rule to prevent long-term rot
 
-### 12.1. Mã và lời giải phải cùng một nguồn sự thật
+### 12.1. Code and explanation must share a single source of truth
 
-Nếu một library API có method:
+If a library API has:
 
 ```java
 public static String format(String raw) {
@@ -836,81 +836,81 @@ public static String format(String raw) {
 }
 ```
 
-Thì code sample phải gọi đúng **`format(String)`** trên class có thật, và test phải chạy **chính lời gọi đó**. Khi library đổi method name, docs cần được review/compile theo cùng commit; tránh copy một ví dụ vào nhiều README, blog và JavaDoc rồi để chúng khác nhau.
+then the code sample must call **`format(String)`** on the real class, and tests must execute **that exact call**. When the library renames a method, docs should be reviewed/compiled in the same commit; avoid duplicating one example across multiple READMEs, blogs, and JavaDocs where they inevitably diverge.
 
-**Ưu tiên:** external `@snippet` từ source thực, test trong CI, và link từ docs tới example file khi có thể. Nhưng không ép một fragment nhỏ thành một repository subproject lớn chỉ để tạo hình thức “tự động hóa”.
+**Prefer:** external `@snippet` from real sources, tested in CI, linking docs to example files where possible. Yet do not force a two-line fragment into a heavyweight repository subproject solely for the appearance of "automation".
 
-### 12.2. Comment “works everywhere” là quá mạnh
+### 12.2. "Works everywhere" comments are too broad
 
-Thay vì:
+Instead of:
 
-> “Works on any Java and any operating system.”
+> "Works on any Java and any operating system."
 
-Hãy viết:
+Write:
 
-> “Dùng Java SE APIs và `///` Markdown docs được hỗ trợ từ **JDK 23**. Ví dụ đã kiểm thử với **OpenJDK 25.0.1**, không có external dependencies và dùng input cố định. Chưa chứng minh hành vi trên mọi JDK vendor/OS.”
+> "Uses Java SE APIs and `///` Markdown docs supported from **JDK 23**. Verified on **OpenJDK 25.0.1**, with zero external dependencies and fixed inputs. Behavior across all JDK vendors/OSes is not claimed."
 
-Ghi **phạm vi đã kiểm chứng**, không dự đoán cho mọi môi trường. Nếu user cần kiến trúc đa hệ điều hành, bổ sung matrix test trong CI.
+State **the verified scope**, rather than projecting onto every environment. If users need multi-OS support, add a matrix test in CI.
 
-### 12.3. Khi ví dụ trở nên dài
+### 12.3. When examples grow long
 
-Nếu code gồm quá nhiều setup TLS/database/config, tách thành:
+If code requires heavy TLS/database/config setup, split it into:
 
-- **Ví dụ ngắn trong Javadoc** chỉ minh họa method.
-- **Một project mẫu riêng** có test, dependencies, README và scripts.
-- **Liên kết** từ API docs tới project mẫu với version tag/commit đáng tin cậy.
+- **Short Javadoc examples** demonstrating only the method.
+- **A separate sample project** with tests, dependencies, README, and scripts.
+- **Links** from API docs to the sample project pinned by a reliable version tag/commit.
 
-Trong Javadoc Markdown, người đọc thường muốn hiểu **API contract**. Một đoạn 100 dòng startup scaffolding có thể làm thông tin chính bị chìm, gây khó duy trì.
+In Markdown Javadoc, readers primarily want to understand the **API contract**. A 100-line startup scaffold buries the core information and increases maintenance burden.
 
-### 12.4. Cập nhật ví dụ khi JDK thay đổi
+### 12.4. Updating examples when the JDK changes
 
-Khi đổi JDK mục tiêu:
+When changing the target JDK:
 
-1. Kiểm tra JEP/Javadoc/release notes của tính năng.
-2. Xác định code đang dùng stable, preview hay incubator.
-3. Biên dịch với `--release` mới phù hợp.
-4. Chạy lại unit tests và negative tests.
-5. Sinh Javadoc bằng standard doclet mới và kiểm links/snippets.
-6. Ghi lại **JDK đã kiểm thử** và giữ thông tin về bản tối thiểu **đúng**.
-7. Nếu preview đã final, loại bỏ cờ preview **sau khi cập nhật source/logic**, không chỉ đổi lời chú thích.
-8. Nếu feature bị rút, không tuyên bố snippet vẫn là production-ready.
+1. Check JEPs/Javadoc/release notes for the feature.
+2. Determine whether the code uses stable, preview, or incubator APIs.
+3. Recompile with the new appropriate `--release`.
+4. Re-run unit tests and negative tests.
+5. Generate Javadoc with the new standard doclet and inspect links/snippets.
+6. Update **Verified JDK** while keeping minimum-version info **accurate**.
+7. If a preview feature finalized, remove preview flags **after updating source/logic**, not merely changing explanatory text.
+8. If a feature was withdrawn, never advertise the snippet as production-ready.
 
-Các bước này áp dụng cả cho những tính năng Java khác, không chỉ Javadoc Markdown.
+These steps apply to all Java features, not only Javadoc Markdown.
 
-## 13. Bài tập thực hành và đáp án định hướng
+## 13. Practical exercises and guided answers
 
-### Bài 1 — Bổ sung điều kiện chạy
+### Exercise 1 — Supplying run conditions
 
-Một tài liệu chỉ có:
+Documentation contains only:
 
 ```java
 System.out.println("hello".toUpperCase());
 ```
 
-Hãy viết lại **thông tin tối thiểu** để người học chạy được một chương trình hoàn chỉnh.
+Rewrite the **minimum information** so learners can run a complete program.
 
-**Gợi ý:** khai báo file `GreetingExample.java`, tạo `public final class GreetingExample` với `public static void main`, ghi JDK tối thiểu, không có thư viện ngoài, `javac`/`java` commands và stdout `HELLO`. Đoạn một dòng ở trên **không phải full source file**.
+**Hint:** declare file `GreetingExample.java`, create `public final class GreetingExample` with `public static void main`, state minimum JDK, zero external libraries, `javac`/`java` commands, and stdout `HELLO`. The one-liner above **is not a full source file**.
 
-### Bài 2 — Kiểm tra phiên bản đúng sự thật
+### Exercise 2 — Truthful version claims
 
-Tác giả biên dịch bằng **JDK 25 `javac --release 23`** và chạy bằng JVM 25. Có thể ghi “verified on Java 23 runtime” không?
+An author compiles with **JDK 25 `javac --release 23`** and runs on JVM 25. Can they write "verified on Java 23 runtime"?
 
-**Đáp án:** **không**. Compiler kiểm tra source/API level 23, nhưng JVM thực tế là 25. Ghi “source compiled with `--release 23` on JDK 25; runtime tested JDK 25”, hoặc chạy thêm JVM 23 thực nếu cần bằng chứng tương thích runtime tối thiểu.
+**Answer:** **no**. The compiler checks source/API level 23, yet the actual JVM is 25. Write "source compiled with `--release 23` on JDK 25; runtime tested on JDK 25", or actually run on JVM 23 if minimum-runtime proof is required.
 
-### Bài 3 — Chọn flag đúng
+### Exercise 3 — Picking the right flags
 
-Hai ví dụ:
+Two examples:
 
-1. Javadoc `///`, `String.strip` và `Locale.ROOT`.
-2. `import module java.base;` dùng compiler/JVM **JDK 23**.
+1. `///` Javadoc, `String.strip`, and `Locale.ROOT`.
+2. `import module java.base;` using **JDK 23** compiler/JVM.
 
-Ví dụ nào cần `--enable-preview`?
+Which example needs `--enable-preview`?
 
-**Đáp án:** ví dụ 1 **không cần**; ví dụ 2 **cần** `javac --enable-preview --release 23` và `java --enable-preview` khi tái hiện Java 23 preview. Nếu dùng module import trên **JDK 25+** đã final, không cần cờ preview.
+**Answer:** example 1 **does not**; example 2 **needs** `javac --enable-preview --release 23` and `java --enable-preview` when reproducing Java 23 preview. When using module imports on **JDK 25+** where finalized, no preview flag is needed.
 
-### Bài 4 — Code fence không phải test
+### Exercise 4 — Code fences are not tests
 
-Tài liệu có đoạn:
+Documentation contains:
 
 ```java
 /// ```java
@@ -919,115 +919,115 @@ Tài liệu có đoạn:
 class DocumentationOnly { }
 ```
 
-Vì sao `javac` và `javadoc` có thể thành công, nhưng ví dụ vẫn sai?
+Why might `javac` and `javadoc` succeed even though the example is broken?
 
-**Đáp án:** `MissingApi.doWork()` chỉ là **text Markdown trong comment**, không phải lời gọi Java executable. Phải đưa logic vào một source file/test biên dịch và chạy được, hoặc ghi rõ đây là pseudocode không runnable.
+**Answer:** `MissingApi.doWork()` is only **Markdown text inside a comment**, not an executable Java call. Move the logic into a compilable/runnable source file or test, or label it explicitly as non-runnable pseudocode.
 
-### Bài 5 — Làm output có thể dự đoán
+### Exercise 5 — Making output predictable
 
-Đổi ví dụ:
+Convert:
 
 ```java
 System.out.println(java.time.Instant.now());
 ```
 
-thành một chương trình có **stdout cố định**.
+into a program with **deterministic stdout**.
 
-**Gợi ý:** dùng `Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC)` và `Instant.now(clock)` như mục 9.2. Ghi điều kiện JDK và expected stdout.
+**Hint:** use `Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC)` and `Instant.now(clock)` as in section 9.2. Record JDK requirements and expected stdout.
 
-### Bài 6 — Viết test âm có mục đích
+### Exercise 6 — Writing intentional negative tests
 
-Hãy thử `VerifiedExample.format(null)` và `VerifiedExample.format("  ")`.
+Test `VerifiedExample.format(null)` and `VerifiedExample.format("  ")`.
 
-**Đáp án:** cả hai phải ném **`IllegalArgumentException`** với message `raw must not be blank`. Test PASS khi bắt đúng exception; một lỗi `ClassNotFoundException` do classpath sai không được tính PASS.
+**Answer:** both must throw **`IllegalArgumentException`** with message `raw must not be blank`. The test PASSES when catching the exact exception; a `ClassNotFoundException` from a bad classpath must not count as a PASS.
 
-### Bài 7 — Chọn external snippet
+### Exercise 7 — Choosing external snippets
 
-Một team thường xuyên thay đổi implementation của `VerifiedExample.format`. Họ đặt code mẫu lặp trong 5 trang Javadoc và chỉ kiểm HTML có render được. Nên cải thiện thế nào?
+A team frequently changes the implementation of `VerifiedExample.format`. They duplicated sample code across 5 Javadoc pages and only checked that HTML rendered. How should they improve?
 
-**Gợi ý:** dùng **source ví dụ duy nhất** trong `snippet-files` hoặc project tests, chia regions để các trang Javadoc dẫn chiếu; compile và test ví dụ trong CI. Với đoạn chỉ 1–2 dòng, có thể vẫn dùng inline snippet nhưng phải có **test bảo vệ logic**.
+**Hint:** keep a **single example source** in `snippet-files` or project tests, define regions for the Javadoc pages to reference, and compile/test the example in CI. For 1–2 line fragments, inline snippets can remain if **tests protect the logic**.
 
-### Bài 8 — Phân biệt snippet path và classpath
+### Exercise 8 — Distinguishing snippet path from classpath
 
-`javadoc --snippet-path samples` tìm được ví dụ external nhưng `java FormatSnippet` báo không tìm thấy class. Vì sao?
+`javadoc --snippet-path samples` finds the external example, yet `java FormatSnippet` reports class not found. Why?
 
-**Đáp án:** `--snippet-path` chỉ giúp **doclet tìm source snippet**; JVM cần `.class` được biên dịch và **classpath/module-path đúng**, ví dụ `javac -d out ...` rồi `java -cp out FormatSnippet`.
+**Answer:** `--snippet-path` only helps **the doclet locate snippet sources**; the JVM needs compiled `.class` files and a proper **classpath/module-path**, e.g., `javac -d out ...` then `java -cp out FormatSnippet`.
 
-### Bài 9 — Lệnh chạy trên hai hệ điều hành
+### Exercise 9 — Commands across two operating systems
 
-Một câu lệnh Bash có ba dòng, mỗi dòng nối bằng `\`. Team copy vào PowerShell 5.1 và thất bại. Có cần sửa Java source không?
+A Bash command spans three lines connected with `\`. A team copies it into PowerShell 5.1 and it fails. Does the Java source need fixing?
 
-**Đáp án:** không nhất thiết. Sửa **shell instructions**, cung cấp lệnh `javac`/`javadoc` trên **một dòng** cho PowerShell và ghi rõ nơi chạy. Không nhầm lỗi shell parsing với lỗi Java API.
+**Answer:** not necessarily. Fix the **shell instructions**, provide a **single-line** `javac`/`javadoc` command for PowerShell, and note where each runs. Do not confuse shell parsing errors with Java API bugs.
 
-### Bài 10 — Trạng thái preview và binary compatibility
+### Exercise 10 — Preview status and binary compatibility
 
-Một class Java 23 preview có class-file version **67.65535**. Sau khi tính năng final ở Java 25, mang class cũ lên JVM 25 và thêm `--enable-preview` có làm chạy được không?
+A Java 23 preview class has class-file version **67.65535**. After the feature finalizes in Java 25, will copying the old class to JVM 25 with `--enable-preview` work?
 
-**Đáp án:** không. JVM 25 không nhận preview class file của **release 23**. Cần **biên dịch lại từ source** theo API/cú pháp Java 25 và test; nếu ứng dụng chỉ dùng final features, không bật preview chỉ để mang dấu vết cũ.
+**Answer:** no. JVM 25 rejects preview class files from **release 23**. **Recompile from source** under Java 25 syntax/APIs and test; if the app uses only final features, do not enable preview just to carry old artifacts forward.
 
-### Bài 11 — Điều kiện hạ tầng
+### Exercise 11 — Infrastructure prerequisites
 
-Bạn phải đưa một ví dụ TLS handshake vào API docs. Hãy liệt kê những điều kiện không được bỏ qua.
+You must include a TLS handshake example in API docs. List prerequisites that must not be omitted.
 
-**Gợi ý:** JVM/JDK/provider, TLS version, hostname/SNI, truststore và certificate hợp lệ, TLS termination point, port, timeout, native/provider flags nếu liên quan, expected handshake result và cách không đưa private key/credentials vào docs. Nếu bài chỉ cần giải thích Javadoc Markdown, ưu tiên ví dụ không yêu cầu dựng hạ tầng TLS.
+**Hint:** JVM/JDK/provider, TLS version, hostname/SNI, truststore and valid certificate, TLS termination point, port, timeout, native/provider flags if applicable, expected handshake outcome, and how to avoid exposing private keys/credentials in docs. If the lesson only illustrates Javadoc Markdown, prefer an example without TLS infrastructure setup.
 
-### Bài 12 — Kiểm thử documentation khi nâng JDK
+### Exercise 12 — Testing documentation across JDK upgrades
 
-Tài liệu API được tạo bằng JDK 23, sau đó nâng doclet lên JDK 27. Bạn có nên coi thay đổi CSS class, thứ tự attributes hoặc HTML whitespace là lỗi chức năng ngay không?
+API docs were generated with JDK 23, then the doclet was upgraded to JDK 27. Should CSS class, attribute ordering, or HTML whitespace differences immediately be treated as functional bugs?
 
-**Đáp án:** không. Kiểm tra **summary, headings, code blocks/snippets, Java API links, tags, accessibility và tính đúng của ví dụ chạy thật**. Ghi version JDK dùng generate docs, và chỉ dùng golden HTML snapshots ở mức thực sự cần thiết.
+**Answer:** no. Verify **summaries, headings, code blocks/snippets, Java API links, tags, accessibility, and live example correctness**. Record the JDK version used to build docs, and reserve golden HTML snapshots for cases where they are truly needed.
 
-### 13.1. Thang điểm đánh giá tài liệu ví dụ
+### 13.1. Scoring rubric for example documentation
 
-| Thành phần | Điểm | Tiêu chí |
+| Component | Points | Criteria |
 | --- | ---: | --- |
-| **Phiên bản và điều kiện** | 20 | JDK tối thiểu, JDK đã thử, feature status, dependencies, flags |
-| **Mã nguồn** | 20 | Ngắn, hoàn chỉnh khi yêu cầu runnable, imports/file name đúng |
-| **Lệnh chạy** | 15 | Copy được, shell/path/classpath rõ |
-| **Output và lỗi** | 15 | Stdout/exception/exit code dự kiến, input cố định |
-| **Kiểm thử và Javadoc** | 15 | Source/tests chạy, `javadoc` + doclint, links/snippets |
-| **Giới hạn và an toàn** | 10 | Không hứa quá phạm vi, không lộ secrets/bỏ TLS verification |
-| **Bảo trì theo JDK** | 5 | Preview/final được cập nhật, không trộn runtime target |
-| **Tổng** | **100** | Có thể kiểm độc lập bằng bảng D01–D14 |
+| **Versions and conditions** | 20 | Minimum JDK, tested JDK, feature status, dependencies, flags |
+| **Source code** | 20 | Short, complete when marked runnable, accurate imports/filename |
+| **Run commands** | 15 | Copyable, clear shell/paths/classpath |
+| **Output and errors** | 15 | Expected stdout/exception/exit code, fixed inputs |
+| **Tests and Javadoc** | 15 | Source/tests run, `javadoc` + doclint, links/snippets |
+| **Limits and safety** | 10 | Does not overclaim scope, no leaked secrets or disabled TLS verify |
+| **JDK maintenance** | 5 | Preview/final updated, no conflated runtime targets |
+| **Total** | **100** | Independently verifiable via table D01–D14 |
 
-## 14. Checklist gửi pull request
+## 14. Pull request submission checklist
 
 ```text
-[ ] Nêu rõ một hành vi mà ví dụ cần chứng minh
-[ ] Ghi rõ JDK tối thiểu, JDK đã chạy thực nghiệm và vendor/build
-[ ] Phân loại feature: standard, preview hay incubator
-[ ] Nếu JDK 23+ Markdown Javadoc, không bật preview chỉ vì ///
-[ ] Mọi class source runnable có đúng file name, imports, package, main
-[ ] Fragment không runnable được ghi nhãn minh họa rõ ràng
-[ ] Có input cố định, expected stdout và kỳ vọng với lỗi/exit code
-[ ] Không dùng wall clock, default locale hoặc randomness ngầm khi so output
-[ ] Không dùng secrets thật, trust-all TLS hoặc file system ngoài ý muốn
-[ ] Lệnh Bash và PowerShell không dùng lẫn syntax nối dòng
-[ ] java --version, javac --version và --release được phân biệt
-[ ] Có test dương và test âm cho hợp đồng quan trọng
-[ ] Source/external snippet đã compile/test, không chỉ render đẹp
-[ ] javadoc sinh được output; doclint, JavaDoc links và snippet regions đúng
-[ ] Documentation comment /// liên tục, không mất nội dung do dòng trống
-[ ] CI chạy trên JDK được dự án hỗ trợ, test runtime floor nếu cần
-[ ] Không copy binary preview cũ sang JVM phát hành khác
-[ ] Có giới hạn áp dụng, không coi demo là benchmark hay sandbox
-[ ] Khi API/JDK thay đổi, cập nhật source, tests, docs và ghi chú phiên bản
+[ ] Clearly states one behavior the example proves
+[ ] Records minimum JDK, tested JDK, and vendor/build
+[ ] Classifies feature: standard, preview, or incubator
+[ ] For JDK 23+ Markdown Javadoc, does not enable preview just for ///
+[ ] Every runnable class has exact filename, imports, package, main
+[ ] Non-runnable fragments are explicitly labeled as illustrative
+[ ] Has fixed inputs, expected stdout, and error/exit-code expectations
+[ ] Avoids wall clock, default locale, or unseeded randomness in output checks
+[ ] Avoids real secrets, trust-all TLS, or unintended filesystem side effects
+[ ] Bash and PowerShell commands do not mix line-continuation syntax
+[ ] Distinguishes java --version, javac --version, and --release
+[ ] Has positive and negative tests for key contract rules
+[ ] Source/external snippet compiled and tested, not merely rendered nicely
+[ ] javadoc generates output; doclint, JavaDoc links, and snippet regions work
+[ ] /// documentation comments are contiguous, losing no content to blank lines
+[ ] CI runs on a supported JDK, testing runtime floor if required
+[ ] Does not copy old preview binaries across major JVM releases
+[ ] Documents applicability limits; does not treat demo as benchmark or sandbox
+[ ] Updates source, tests, docs, and version notes when API/JDK changes
 ```
 
-## 15. Tài liệu chính thức và cách đối chiếu
+## 15. Authoritative references and verification sources
 
-- [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467): Javadoc Markdown `///` được chuẩn hóa từ **Java 23**.
-- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): CommonMark code fences, JavaDoc links và `{@snippet}` trong comment `///`.
-- [Oracle JDK 23 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): quy tắc JavaDoc tags, snippets, links, comments và output structure.
-- [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): `{@snippet}` đã được hỗ trợ từ **JDK 18**, không phải preview Java 23.
-- [Oracle JDK 23 — Programmer's Guide to Snippets](https://docs.oracle.com/en/java/javase/23/javadoc/snippets.html): inline, external, hybrid, `snippet-files`, regions và nguyên tắc kiểm thử snippets.
-- [Oracle JDK 23 — `javadoc` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): `-d`, encoding, `-Xdoclint`, `-Werror` và standard doclet.
-- [Oracle JDK 23 — `javac` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `--release`, `--enable-preview` và compiler behavior.
-- [Oracle JDK 23 — `java` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html): source-file mode và cách chạy chương trình.
-- [OpenJDK — JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476): trạng thái module import **preview tại Java 23**.
-- [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511): module import **chuẩn hóa tại Java 25**.
-- [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) và [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485): hai API quanh Java 23 được chuẩn hóa tại **Java 24**, giúp cập nhật code examples cũ.
-- [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): đối chiếu `{@snippet}` và Markdown docs trên JDK hiện hành.
-- [Oracle JDK 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): kiểm tra mốc standard/preview trước khi ghi flags trong tài liệu.
+- [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467): `///` Javadoc Markdown standardized in **Java 23**.
+- [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): CommonMark code fences, JavaDoc links, and `{@snippet}` inside `///` comments.
+- [Oracle JDK 23 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): rules for JavaDoc tags, snippets, links, comments, and output structure.
+- [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): `{@snippet}` supported since **JDK 18**, not a Java 23 preview.
+- [Oracle JDK 23 — Programmer's Guide to Snippets](https://docs.oracle.com/en/java/javase/23/javadoc/snippets.html): inline, external, hybrid, `snippet-files`, regions, and snippet testing principles.
+- [Oracle JDK 23 — `javadoc` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): `-d`, encoding, `-Xdoclint`, `-Werror`, and standard doclet.
+- [Oracle JDK 23 — `javac` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `--release`, `--enable-preview`, and compiler behavior.
+- [Oracle JDK 23 — `java` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html): source-file mode and launching programs.
+- [OpenJDK — JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476): module import **preview status in Java 23**.
+- [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511): module import **standardized in Java 25**.
+- [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) and [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485): two Java 23-era APIs standardized in **Java 24**, helping update older code examples.
+- [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): reference for `{@snippet}` and Markdown docs on current JDKs.
+- [Oracle JDK 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): verify standard/preview milestones before documenting flags.
 
-**Tổng kết:** Một ví dụ Java đáng tin cậy phải **ngắn nhưng tái hiện được**: tên file, JDK tối thiểu, JDK đã thử, dependencies, flags, lệnh biên dịch/chạy và **expected output** cần rõ ràng. Với Java 23, `///` Markdown Javadoc đã **chuẩn** (JEP 467); `{@snippet}` đã có từ JDK 18 (JEP 413). **Fenced code và snippets chỉ giúp hiển thị code**, không tự bảo đảm khả năng thực thi; muốn chứng minh phải có source/test thật. Khi di trú preview như module import Java 23 sang bản final Java 25, cần **biên dịch lại và kiểm thử theo JDK mới**, không mang nguyên class preview cũ hay tiếp tục thêm flags không cần thiết.
+**Summary:** A trustworthy Java example must be **short yet reproducible**: filename, minimum JDK, tested JDK, dependencies, flags, compile/run commands, and **expected output** must all be explicit. In Java 23, `///` Markdown Javadoc is **standard** (JEP 467); `{@snippet}` has existed since JDK 18 (JEP 413). **Fenced code and snippets only present code** without guaranteeing execution; proving correctness requires real source and tests. When migrating previews like Java 23 module imports to final Java 25, **recompile and test under the newer JDK** rather than carrying old preview classes or unnecessary flags forward.

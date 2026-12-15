@@ -1,28 +1,28 @@
-# Mô-đun có tên, mô-đun tự động và mô-đun không tên trong Java (JPMS)
+# Named Modules, Automatic Modules, and Unnamed Modules in Java (JPMS)
 
-JPMS (Java Platform Module System) được đưa vào Java 9 và vẫn là một phần của nền tảng Java hiện hành. Module gom các package thành một đơn vị có tên, khai báo phụ thuộc và xác định package nào được cung cấp cho module khác. Nhờ đó, ứng dụng có thể mô tả đồ thị phụ thuộc rõ ràng và giới hạn truy cập vào phần triển khai nội bộ.
+JPMS (Java Platform Module System) was introduced in Java 9 and remains part of the current Java platform. Modules group packages into a named unit, declare dependencies, and specify which packages are exposed to other modules. As a result, an application can describe a clear dependency graph and restrict access to internal implementation details.
 
-Ba dạng cần phân biệt là **named module được khai báo tường minh**, **automatic module** và **unnamed module**. Dạng module mà một JAR tham gia phụ thuộc vào vị trí đặt JAR: module path hay classpath.
+The three kinds to distinguish are **explicitly declared named modules**, **automatic modules**, and **unnamed modules**. Which module kind a JAR participates as depends on where the JAR is placed: the module path or the classpath.
 
-## 1. So sánh ba dạng module
+## 1. Comparing the Three Module Kinds
 
-| Dạng | Khi nào được tạo | Tên và descriptor | Khả năng đọc module khác | Khả năng truy cập package |
+| Kind | When Created | Name and Descriptor | Ability to Read Other Modules | Package Accessibility |
 |---|---|---|---|---|
-| Named module tường minh | Module có descriptor và được đặt trên module path hoặc trong runtime image | Có tên; khai báo trong module-info.java và được biên dịch thành module-info.class | Chỉ đọc các module được khai báo bằng requires và các quan hệ đọc được suy ra | Chỉ package được exports mới là API truy cập thông thường; opens cấp quyền reflection lúc chạy |
-| Automatic module | JAR không có module descriptor được đặt trên module path | Có tên tự động; lấy từ Automatic-Module-Name trong manifest hoặc suy ra từ tên JAR | Đọc tất cả module quan sát được trong cấu hình, kể cả unnamed module | Tự động exports và opens tất cả package |
-| Unnamed module | Các lớp và JAR được nạp từ classpath | Không có tên và không có module descriptor | Đọc tất cả module quan sát được | Tự động exports và opens tất cả package thuộc module đó |
+| Explicit named module | Module has a descriptor and is placed on the module path or in a runtime image | Has a name; declared in `module-info.java` and compiled to `module-info.class` | Reads only modules declared via `requires` and inferred readability relations | Only `exports`ed packages are regular API; `opens` grants runtime reflection access |
+| Automatic module | JAR without a module descriptor is placed on the module path | Has an automatic name; taken from `Automatic-Module-Name` in the manifest or derived from the JAR filename | Reads all observable modules in the configuration, including the unnamed module | Automatically `exports` and `opens` all packages |
+| Unnamed module | Classes and JARs loaded from the classpath | Has no name and no module descriptor | Reads all observable modules | Automatically `exports` and `opens` all packages belonging to that module |
 
-Một JAR không có module-info.class trên **module path** trở thành automatic module. Cùng JAR đó trên **classpath** thuộc unnamed module. Một modular JAR có module-info.class khi được đặt trên classpath cũng được xử lý như nội dung classpath; descriptor không tham gia vào đồ thị module trong lần chạy đó.
+A JAR without `module-info.class` on the **module path** becomes an automatic module. That same JAR on the **classpath** belongs to the unnamed module. A modular JAR with `module-info.class`, when placed on the classpath, is also treated as classpath content; its descriptor does not participate in the module graph for that run.
 
-Các dạng này đều thuộc mô hình JPMS hiện hành. Automatic module hỗ trợ chuyển đổi từng bước sang module path; unnamed module duy trì khả năng chạy ứng dụng và thư viện qua classpath.
+All three forms belong to the current JPMS model. Automatic modules support incremental migration to the module path; the unnamed module preserves the ability to run applications and libraries via the classpath.
 
-## 2. Named module được khai báo tường minh
+## 2. Explicitly Declared Named Modules
 
-Named module tường minh có descriptor tên là module-info.java ở thư mục gốc của module nguồn. Descriptor khai báo tên module, phụ thuộc và ranh giới package. Khi biên dịch, descriptor trở thành module-info.class trong module đã biên dịch hoặc modular JAR.
+An explicit named module has a descriptor named `module-info.java` at the root directory of the source module. The descriptor declares the module name, dependencies, and package boundaries. When compiled, the descriptor becomes `module-info.class` inside the compiled module or modular JAR.
 
-### Cấu trúc ví dụ
+### Example Structure
 
-Ví dụ có hai module: module thư viện cung cấp API Greeting và module ứng dụng sử dụng API đó.
+The example has two modules: a library module providing the `Greeting` API and an application module using that API.
 
 ~~~text
 src/
@@ -34,7 +34,7 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-Descriptor của module thư viện:
+Descriptor of the library module:
 
 ~~~java
 module com.example.greeter {
@@ -42,9 +42,9 @@ module com.example.greeter {
 }
 ~~~
 
-Dòng exports công bố package com.example.greeter cho module khác. Các package không được export vẫn thuộc phần triển khai nội bộ.
+The `exports` line exposes package `com.example.greeter` to other modules. Unexported packages remain part of the internal implementation.
 
-Lớp API:
+API class:
 
 ~~~java
 package com.example.greeter;
@@ -56,7 +56,7 @@ public class Greeting {
 }
 ~~~
 
-Descriptor của ứng dụng:
+Descriptor of the application:
 
 ~~~java
 module com.example.app {
@@ -64,9 +64,9 @@ module com.example.app {
 }
 ~~~
 
-Dòng requires tạo quan hệ đọc từ com.example.app đến com.example.greeter. Ứng dụng có thể dùng các kiểu public trong package được module thư viện export.
+The `requires` line establishes a readability relationship from `com.example.app` to `com.example.greeter`. The application can use `public` types in packages exported by the library module.
 
-Lớp chạy ứng dụng:
+Application runner class:
 
 ~~~java
 package com.example.app;
@@ -80,64 +80,64 @@ public class Main {
 }
 ~~~
 
-Biên dịch cả hai module từ thư mục chứa src:
+Compile both modules from the directory containing `src`:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.greeter,com.example.app
 ~~~
 
-Chạy module ứng dụng:
+Run the application module:
 
 ~~~bash
 java --module-path out -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Hello from a named module
 ~~~
 
-Ví dụ dùng cú pháp JPMS ổn định từ Java 9 và chạy được trên Java 17 trở lên. Module path trỏ đến thư mục out chứa các module đã biên dịch; tùy chọn -m chỉ rõ module và lớp main.
+The example uses JPMS syntax stable since Java 9 and runs on Java 17 or later. The module path points to the `out` directory containing the compiled modules; the `-m` option specifies the module and the main class.
 
-### Các directive quan trọng trong module-info.java
+### Key Directives in `module-info.java`
 
-- **requires module.name**: khai báo phụ thuộc trực tiếp và cho phép module hiện tại đọc module được nêu tên. Mọi module thông thường đều có phụ thuộc ngầm định vào java.base.
-- **requires transitive module.name**: ngoài việc đọc module phụ thuộc, module hiện tại truyền quan hệ đọc đó cho module khác phụ thuộc vào mình. Dùng khi kiểu trong API công khai của module hiện tại phụ thuộc vào kiểu của module kia.
-- **requires static module.name**: phụ thuộc cần có lúc biên dịch nhưng có thể không cần hiện diện lúc chạy. Chỉ dùng khi thiết kế thực sự cho phép dependency đó vắng mặt ở runtime.
-- **exports package.name**: công bố package cho các module đọc module hiện tại. Có thể giới hạn người nhận bằng exports package.name to module.a, module.b.
-- **opens package.name**: mở package cho truy cập reflection lúc chạy. Có thể dùng opens package.name to framework.module để giới hạn framework được phép truy cập sâu.
-- **open module module.name**: mở tất cả package của module cho reflection lúc chạy. Điều này không thay thế exports và không tự làm package trở thành API có thể import khi biên dịch.
-- **uses service.Type**: khai báo module sử dụng một service thông qua ServiceLoader.
-- **provides service.Type with implementation.Type**: khai báo implementation cung cấp cho service đó.
+- **`requires module.name`**: declares a direct dependency and allows the current module to read the named module. Every ordinary module has an implicit dependency on `java.base`.
+- **`requires transitive module.name`**: in addition to reading the dependency module, the current module passes that readability relationship to other modules that depend on it. Used when types in the current module's public API depend on types from that other module.
+- **`requires static module.name`**: a dependency required at compile time that may be absent at runtime. Use only when the design genuinely permits that dependency to be absent at runtime.
+- **`exports package.name`**: exposes a package to modules that read the current module. Recipients can be restricted via `exports package.name to module.a, module.b`.
+- **`opens package.name`**: opens a package for runtime reflective access. `opens package.name to framework.module` can be used to restrict which framework is allowed deep access.
+- **`open module module.name`**: opens all packages of the module for runtime reflective access. This does not replace `exports` and does not automatically make packages importable APIs at compile time.
+- **`uses service.Type`**: declares that the module consumes a service via `ServiceLoader`.
+- **`provides service.Type with implementation.Type`**: declares an implementation provided for that service.
 
-### exports và opens khác nhau thế nào?
+### How Do `exports` and `opens` Differ?
 
-exports phục vụ truy cập API thông thường. Khi module khác đọc module hiện tại, các kiểu public và protected trong package được export có thể được truy cập theo quy tắc Java.
+`exports` serves ordinary API access. When another module reads the current module, `public` and `protected` types in the exported package can be accessed according to Java rules.
 
-opens phục vụ reflection lúc chạy. Nó cho phép framework hoặc thư viện truy cập sâu vào kiểu và thành viên trong package, kể cả thành viên không public, theo quyền truy cập reflection của JPMS. opens không cho phép mã nguồn module khác import package đó như một API thông thường.
+`opens` serves runtime reflection. It allows frameworks or libraries deep access to types and members in the package, including non-public members, under JPMS reflection access rules. `opens` does not allow another module's source code to import that package as an ordinary API.
 
-Không nên export hoặc open toàn bộ package chỉ để làm lỗi truy cập biến mất. Hãy công bố API cần thiết và mở đúng package cho framework thực sự cần reflection.
+Do not export or open all packages just to make access errors disappear. Expose the necessary APIs and open the exact packages for frameworks that genuinely need reflection.
 
-## 3. Automatic module
+## 3. Automatic Modules
 
-Automatic module được tạo khi một JAR không có module descriptor được đặt trên module path. Nó là **named module** trong đồ thị JPMS, vì vậy module khác có thể viết requires để phụ thuộc vào nó.
+An automatic module is created when a JAR without a module descriptor is placed on the module path. It is a **named module** in the JPMS graph, so other modules can write `requires` to depend on it.
 
-### Cách đặt tên
+### Naming Rules
 
-Tên module được xác định theo thứ tự:
+The module name is determined in order:
 
-1. Nếu manifest của JAR có thuộc tính Automatic-Module-Name, giá trị đó được dùng làm tên module.
-2. Nếu không có thuộc tính này, tên module được suy ra từ tên file JAR theo quy tắc đặt tên automatic module.
+1. If the JAR's manifest has the `Automatic-Module-Name` attribute, that value is used as the module name.
+2. Without this attribute, the module name is derived from the JAR filename according to automatic module naming rules.
 
-Ví dụ manifest:
+Manifest example:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.example.legacy
 ~~~
 
-Nếu JAR trên module path có tên module com.example.legacy, một named module tường minh có thể khai báo:
+If a JAR on the module path has module name `com.example.legacy`, an explicit named module can declare:
 
 ~~~java
 module com.example.app {
@@ -145,105 +145,105 @@ module com.example.app {
 }
 ~~~
 
-JAR phải nằm trên module path để được nhận diện là automatic module. Nếu đặt trên classpath, nó thuộc unnamed module và tên Automatic-Module-Name không tạo ra một module riêng trong đồ thị JPMS.
+The JAR must be on the module path to be recognized as an automatic module. If placed on the classpath, it belongs to the unnamed module and `Automatic-Module-Name` does not create a separate module in the JPMS graph.
 
-### Quyền đọc và package
+### Readability and Packages
 
-Automatic module có ba đặc điểm quan trọng:
+An automatic module has three important characteristics:
 
-- Nó đọc tất cả module quan sát được trong cấu hình, bao gồm cả unnamed module. Vì vậy, nó có thể đóng vai trò cầu nối khi một phần ứng dụng đã chuyển sang module path nhưng phần khác vẫn ở classpath.
-- Nó tự động export tất cả package, nên module đọc nó có thể truy cập các API public theo quy tắc Java.
-- Nó tự động open tất cả package cho reflection lúc chạy.
+- It reads all observable modules in the configuration, including the unnamed module. Thus, it can act as a bridge when part of an application has moved to the module path while another part remains on the classpath.
+- It automatically exports all packages, so modules reading it can access public APIs according to Java rules.
+- It automatically opens all packages for runtime reflection.
 
-Automatic module vẫn chịu các quy tắc kiểm tra của module system, chẳng hạn các xung đột package trong đồ thị module. Việc tự động export và open mọi package khiến ranh giới đóng gói của nó rộng hơn named module tường minh.
+Automatic modules are still subject to module system validation rules, such as package conflicts in the module graph. Automatically exporting and opening every package gives it a broader encapsulation boundary than an explicit named module.
 
-### Khi nào dùng?
+### When to Use?
 
-Automatic module hữu ích khi một dependency hiện chưa cung cấp module descriptor nhưng ứng dụng cần đặt dependency đó trên module path. Đây là cách chuyển đổi từng bước mà không phải modular hóa mọi thư viện cùng lúc.
+An automatic module is useful when a dependency does not yet provide a module descriptor, yet the application needs to place that dependency on the module path. This enables incremental migration without having to modularize every library at once.
 
-Nếu bạn phát triển thư viện, nên công bố Automatic-Module-Name ổn định để người dùng module path có thể phụ thuộc vào một tên rõ ràng. Khi thư viện chuyển sang named module tường minh, tên module và các package được export có thể được tác giả điều chỉnh; vì vậy không nên coi hành vi export toàn bộ của automatic module là hợp đồng API lâu dài. Đặc biệt, hãy cân nhắc kỹ trước khi dùng requires transitive với automatic module.
+If you develop a library, you should publish a stable `Automatic-Module-Name` so module-path users can depend on a clear name. When a library transitions to an explicit named module, the module name and exported packages may be adjusted by the author; therefore, do not treat the export-everything behavior of an automatic module as a long-term API contract. In particular, think carefully before using `requires transitive` with an automatic module.
 
-Có thể kiểm tra descriptor hoặc tên module mà JDK nhận diện bằng lệnh:
+You can inspect the descriptor or module name recognized by the JDK with:
 
 ~~~bash
 jar --describe-module --file path/to/library.jar
 ~~~
 
-## 4. Unnamed module
+## 4. Unnamed Modules
 
-Unnamed module là module mà JVM tạo cho các lớp được nạp từ classpath. Nó không có tên để module khác tham chiếu trong directive requires và không cần module-info.java.
+The unnamed module is the module the JVM creates for classes loaded from the classpath. It has no name for other modules to reference in a `requires` directive and requires no `module-info.java`.
 
-Trong cách chạy ứng dụng thông thường, các lớp trên classpath được nạp bởi cùng một class loader thuộc unnamed module của class loader đó. Mỗi class loader có unnamed module riêng. Vì vậy, không nên hiểu unnamed module là một tên chung có thể dùng trong module-info.java.
+In typical application execution, classes on the classpath loaded by the same class loader belong to that class loader's unnamed module. Each class loader has its own unnamed module. Therefore, do not think of the unnamed module as a single shared name usable in `module-info.java`.
 
-### Quyền đọc và package
+### Readability and Packages
 
-Unnamed module:
+The unnamed module:
 
-- Đọc tất cả module quan sát được trong cấu hình.
-- Export tất cả package thuộc unnamed module.
-- Open tất cả package thuộc unnamed module cho reflection lúc chạy.
+- Reads all observable modules in the configuration.
+- Exports all packages belonging to the unnamed module.
+- Opens all packages belonging to the unnamed module for runtime reflection.
 
-Điểm quan trọng là **chiều truy cập không đối xứng**: mã trong unnamed module có thể đọc các named module và sử dụng package mà các named module export. Ngược lại, named module không thể khai báo requires để đọc unnamed module vì unnamed module không có tên. Theo mặc định, mã trong named module vì thế không nhìn thấy lớp chỉ có trên classpath.
+The key point is **asymmetric access direction**: code in the unnamed module can read named modules and use packages exported by named modules. Conversely, a named module cannot declare `requires` to read the unnamed module because the unnamed module has no name. By default, code in a named module therefore cannot see classes that exist only on the classpath.
 
-Trong một bước chuyển đổi tạm thời, có thể bổ sung quan hệ đọc lúc chạy bằng tùy chọn:
+During a temporary migration step, a readability edge can be added at runtime with the option:
 
 ~~~bash
 java --add-reads com.example.app=ALL-UNNAMED --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Tùy chọn này cho named module com.example.app đọc các lớp thuộc unnamed module. Chỉ nên dùng khi cần tích hợp trong giai đoạn chuyển đổi; cách thiết kế rõ ràng hơn là đưa dependency phù hợp lên module path để nó trở thành named module hoặc automatic module.
+This option lets the named module `com.example.app` read classes belonging to the unnamed module. Use this only when integration is needed during a transition phase; the cleaner design is to move the appropriate dependency onto the module path so it becomes a named module or automatic module.
 
-### Khi nào dùng?
+### When to Use?
 
-Classpath và unnamed module vẫn phù hợp với ứng dụng chưa cần ranh giới module tường minh, công cụ chạy mã classpath và quá trình chuyển đổi dần một hệ thống lớn. Không cần thêm module-info.java chỉ để chương trình Java thông thường tiếp tục chạy.
+The classpath and the unnamed module remain suitable for applications that do not yet need explicit module boundaries, tools running classpath code, and gradual migrations of large systems. There is no need to add `module-info.java` just to keep ordinary Java programs running.
 
-## 5. Quan hệ giữa ba dạng module
+## 5. Relationships Among the Three Module Kinds
 
-| Module đang chạy mã | Có thể đọc named module tường minh | Có thể đọc automatic module | Có thể đọc unnamed module |
+| Code Executing In | Can Read Explicit Named Module | Can Read Automatic Module | Can Read Unnamed Module |
 |---|---|---|---|
-| Named module tường minh | Có, khi khai báo requires phù hợp | Có, khi khai báo requires bằng tên automatic module | Không theo mặc định; không thể khai báo requires cho unnamed module |
-| Automatic module | Có, vì automatic module đọc mọi module quan sát được | Có, vì nó đọc mọi module quan sát được | Có |
-| Unnamed module | Có, vì nó đọc mọi module quan sát được | Có | Có |
+| Explicit named module | Yes, with appropriate `requires` | Yes, with `requires` using the automatic module name | Not by default; cannot declare `requires` for the unnamed module |
+| Automatic module | Yes, because an automatic module reads all observable modules | Yes, because it reads all observable modules | Yes |
+| Unnamed module | Yes, because it reads all observable modules | Yes | Yes |
 
-Khả năng đọc module không đồng nghĩa với quyền truy cập mọi kiểu trong module đó. Để truy cập API thông thường, module hiện tại phải đọc module đích và package đích phải được export. Để framework truy cập sâu bằng reflection, package đích phải được open cho module thực hiện reflection.
+Module readability does not equate to permission to access every type in that module. For regular API access, the current module must read the target module and the target package must be exported. For a framework to gain deep reflective access, the target package must be opened to the module performing reflection.
 
-Có thể ghi nhớ ba quy tắc:
+Three rules to remember:
 
-1. **requires tạo quan hệ đọc** giữa các named module.
-2. **exports xác định API package** có thể được module khác sử dụng bình thường.
-3. **opens cấp quyền reflection lúc chạy** cho package được mở.
+1. **`requires` creates readability** between named modules.
+2. **`exports` defines API packages** that other modules can use normally.
+3. **`opens` grants runtime reflection access** to the opened package.
 
-## 6. Chọn dạng module cho dự án
+## 6. Choosing a Module Kind for a Project
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable Choice | Reason |
 |---|---|---|
-| Ứng dụng hoặc thư viện mới cần ranh giới phụ thuộc rõ ràng | Named module tường minh | Chủ động khai báo dependency, API và package nội bộ |
-| Dependency là JAR chưa có module descriptor nhưng cần đặt trên module path | Automatic module | Có thể tham gia đồ thị module trong khi chờ dependency được modular hóa |
-| Ứng dụng hoặc thư viện tiếp tục chạy trên classpath | Unnamed module | Giữ cách nạp classpath và khả năng tương thích hiện có |
-| Chuyển đổi hệ thống lớn theo từng phần | Kết hợp các dạng module | Có thể đưa một số thành phần lên module path trước, sau đó thay automatic module bằng descriptor tường minh |
+| New application or library needing clear dependency boundaries | Explicit named module | Proactively declare dependencies, APIs, and internal packages |
+| Dependency is a JAR without a module descriptor that must sit on the module path | Automatic module | Can participate in the module graph while waiting for the dependency to be modularized |
+| Application or library continues running on the classpath | Unnamed module | Preserves classpath loading and existing compatibility |
+| Migrating a large system incrementally | Mix of module kinds | Can move some components to the module path first, then replace automatic modules with explicit descriptors |
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-- Với module mới, khai báo dependency trực tiếp và chỉ export package thực sự là API.
-- Dùng requires transitive khi dependency xuất hiện trong API công khai và người dùng module hiện tại cần đọc dependency đó.
-- Chỉ dùng opens cho package mà framework cần reflection; ưu tiên mở có giới hạn bằng opens ... to ....
-- Với thư viện chưa modular, kiểm tra tên module mà JAR cung cấp trước khi viết requires.
-- Nếu bạn là tác giả thư viện, khai báo Automatic-Module-Name ổn định để hỗ trợ người dùng chuyển đổi.
-- Không cần chuyển toàn bộ dự án sang JPMS trong một lần. Classpath vẫn là cách chạy hợp lệ; module path mang lại lợi ích khi cần quản lý phụ thuộc và đóng gói rõ ràng.
+- For new modules, declare direct dependencies and export only packages that are genuinely API.
+- Use `requires transitive` when a dependency appears in the public API and users of the current module need to read that dependency.
+- Use `opens` only for packages where a framework needs reflection; prefer scoped opening with `opens ... to ...`.
+- For unmodularized libraries, check the module name provided by the JAR before writing `requires`.
+- If you are a library author, declare a stable `Automatic-Module-Name` to support users who are migrating.
+- You do not need to convert the entire project to JPMS at once. The classpath remains a valid way to run; the module path pays off when explicit dependency management and encapsulation are needed.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Module not found | JAR hoặc module chưa có trên module path, hoặc tên trong requires không khớp tên module thực tế | Kiểm tra module path và dùng jar --describe-module để xem tên module |
-| Package is not visible hoặc package không được truy cập | Module hiện tại chưa đọc module đích, hoặc package đích chưa export | Bổ sung requires và kiểm tra exports trong module-info.java |
-| Framework không truy cập được field hoặc constructor khi reflection | Package chưa được mở cho module framework | Dùng opens package to framework.module với đúng package và module |
-| Named module không tìm thấy lớp chỉ nằm trên classpath | Named module không đọc unnamed module theo mặc định | Đưa dependency lên module path hoặc dùng --add-reads ...=ALL-UNNAMED trong giai đoạn chuyển đổi |
-| Split package hoặc xung đột package | Cùng package xuất hiện trong nhiều named module được giải quyết vào cùng cấu hình | Gộp package về một module hoặc điều chỉnh ranh giới module |
+| Module not found | JAR or module is missing from the module path, or the name in `requires` does not match the actual module name | Check the module path and run `jar --describe-module` to inspect the module name |
+| Package is not visible or package not accessible | Current module does not read the target module, or target package is not exported | Add `requires` and check `exports` in `module-info.java` |
+| Framework cannot access fields or constructors via reflection | Package is not opened to the framework module | Use `opens package to framework.module` with the right package and module |
+| Named module cannot find a class present only on the classpath | Named modules do not read the unnamed module by default | Move the dependency onto the module path or use `--add-reads ...=ALL-UNNAMED` during migration |
+| Split package or package conflict | The same package appears in multiple named modules resolved into the same configuration | Consolidate the package into one module or adjust module boundaries |
 
-## 8. Tài liệu tham khảo
+## 8. References
 
-- [Dev.java — Modules](https://dev.java/learn/organizing/modules/): tổng quan JPMS, module path, classpath, dịch vụ và cách xây dựng module.
-- [Dev.java — Automatic Modules](https://dev.java/learn/organizing/modules/automatic-module/): quy tắc tên, khả năng đọc, exports và opens của automatic module.
-- [Dev.java — The Unnamed Module](https://dev.java/learn/organizing/modules/unnamed-module/): hành vi của mã trên classpath và chiều đọc giữa unnamed module với named module.
-- [Java Language Specification, Java SE 26 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): đặc tả chính thức về module declaration, dependencies, exports, opens và unnamed modules.
+- [Dev.java — Modules](https://dev.java/learn/organizing/modules/): overview of JPMS, module path, classpath, services, and how to build modules.
+- [Dev.java — Automatic Modules](https://dev.java/learn/organizing/modules/automatic-module/): naming rules, readability, `exports`, and `opens` of automatic modules.
+- [Dev.java — The Unnamed Module](https://dev.java/learn/organizing/modules/unnamed-module/): behavior of classpath code and read direction between the unnamed module and named modules.
+- [Java Language Specification, Java SE 26 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): official specification for module declarations, dependencies, exports, opens, and unnamed modules.

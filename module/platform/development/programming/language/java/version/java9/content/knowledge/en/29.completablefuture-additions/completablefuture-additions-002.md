@@ -1,25 +1,25 @@
-# Hoàn tất CompletableFuture bất đồng bộ bằng completeAsync và lựa chọn Executor
+# Completing CompletableFuture Asynchronously with completeAsync and Choosing an Executor
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng hai overload \`CompletableFuture.completeAsync\` được bổ sung trong Java 9.
-- Phân biệt hoàn tất một future đã tồn tại với việc tạo future mới bằng \`supplyAsync\`.
-- Chọn executor phù hợp với công việc CPU-bound, I/O blocking và yêu cầu cô lập tài nguyên.
-- Hiểu cách supplier trả về giá trị, ném exception hoặc cạnh tranh với một thao tác hoàn tất khác.
-- Xử lý executor bị từ chối nhận task và quản lý vòng đời của executor.
-- Tránh giả định các stage nối tiếp tự động chạy trên cùng executor.
+- Use the two `CompletableFuture.completeAsync` overloads added in Java 9.
+- Distinguish completing an existing future from creating a new future with `supplyAsync`.
+- Choose an executor suited for CPU-bound work, blocking I/O, and resource isolation requirements.
+- Understand how a supplier returns a value, throws an exception, or races with another completion operation.
+- Handle executor task rejection and manage the executor lifecycle.
+- Avoid assuming chained stages automatically run on the same executor.
 
-## 1. completeAsync dùng để làm gì?
+## 1. What Is completeAsync Used For?
 
-Thông thường, một \`CompletableFuture<T>\` được hoàn tất bằng một trong các cách:
+Normally, a `CompletableFuture<T>` is completed in one of the following ways:
 
-- \`complete(value)\`: đặt giá trị trực tiếp.
-- \`completeExceptionally(error)\`: hoàn tất bằng lỗi.
-- \`completeAsync(supplier)\`: tính giá trị trong một task được gửi đến executor rồi dùng kết quả để hoàn tất future.
+- `complete(value)`: sets the value directly.
+- `completeExceptionally(error)`: completes with an error.
+- `completeAsync(supplier)`: computes the value in a task submitted to an executor and uses the result to complete the future.
 
-Java 9 bổ sung hai overload:
+Java 9 adds two overloads:
 
 ~~~java
 CompletableFuture<T> completeAsync(
@@ -30,7 +30,7 @@ CompletableFuture<T> completeAsync(
         Executor executor);
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> result = new CompletableFuture<>();
@@ -38,34 +38,34 @@ CompletableFuture<String> result = new CompletableFuture<>();
 result.completeAsync(() -> loadConfiguration(), executor);
 ~~~
 
-Điểm quan trọng là \`completeAsync\` làm việc trên future đã tồn tại và trả về chính future đó. Supplier được gọi trong task do executor thực thi. Khi supplier trả về giá trị, future được hoàn tất bằng giá trị ấy; nếu supplier ném exception, future được hoàn tất exceptional.
+The key point is that `completeAsync` operates on an existing future and returns that same future. The supplier is invoked inside a task executed by the executor. When the supplier returns a value, the future is completed with that value; if the supplier throws an exception, the future is completed exceptionally.
 
-Method không trả về một future mới đại diện cho supplier. Nó trả về object \`CompletableFuture\` ban đầu để caller tiếp tục nối các stage hoặc chờ kết quả.
+The method does not return a new future representing the supplier. It returns the original `CompletableFuture` object so the caller can continue chaining stages or wait for the result.
 
-## 2. Phân biệt completeAsync và supplyAsync
+## 2. Distinguishing completeAsync and supplyAsync
 
-Hai method có mục đích gần nhau nhưng khác điểm bắt đầu:
+The two methods have similar purposes but different starting points:
 
 ~~~java
 CompletableFuture<String> existing = new CompletableFuture<>();
 
-// Hoàn tất object đã có.
+// Complete an already existing object.
 existing.completeAsync(() -> loadConfiguration(), executor);
 
-// Tạo một CompletableFuture mới từ Supplier.
+// Create a new CompletableFuture from a Supplier.
 CompletableFuture<String> created =
         CompletableFuture.supplyAsync(
                 () -> loadConfiguration(), executor);
 ~~~
 
-| Method | Future đầu vào | Kết quả trả về |
+| Method | Input future | Returned result |
 |---|---|---|
-| \`existing.completeAsync(supplier, executor)\` | Một future đã tồn tại | Chính future đó |
-| \`CompletableFuture.supplyAsync(supplier, executor)\` | Không cần future có sẵn | Một future mới |
+| `existing.completeAsync(supplier, executor)` | An existing future | That same future |
+| `CompletableFuture.supplyAsync(supplier, executor)` | No existing future needed | A new future |
 
-Dùng \`completeAsync\` khi một API hoặc object đã tạo future và một thành phần khác chịu trách nhiệm cung cấp kết quả sau đó. Dùng \`supplyAsync\` khi muốn tạo future mới trực tiếp từ một tác vụ có kết quả.
+Use `completeAsync` when an API or object has already created the future and another component is responsible for providing the result later. Use `supplyAsync` when you want to create a new future directly from a value-producing task.
 
-Nếu tác vụ không trả về giá trị, \`runAsync\` thường phù hợp hơn:
+If the task does not return a value, `runAsync` is usually a better fit:
 
 ~~~java
 CompletableFuture<Void> saved =
@@ -73,27 +73,27 @@ CompletableFuture<Void> saved =
                 () -> saveData(), executor);
 ~~~
 
-## 3. Lựa chọn executor
+## 3. Choosing an Executor
 
-Overload không truyền executor:
+The overload without an executor parameter:
 
 ~~~java
 future.completeAsync(() -> calculate());
 ~~~
 
-sử dụng default async execution facility của \`CompletableFuture\`. Thông thường đó là \`ForkJoinPool.commonPool()\`. Nếu common pool không hỗ trợ mức parallelism tối thiểu là hai, implementation có thể tạo một thread mới cho từng task. Không dựa vào tên thread hoặc số lượng thread cụ thể của default facility.
+uses the default async execution facility of `CompletableFuture`. Typically that is `ForkJoinPool.commonPool()`. If the common pool does not support a parallelism level of at least two, the implementation may create a new thread for each task. Do not rely on specific thread names or thread counts of the default facility.
 
-Overload truyền executor:
+The overload taking an executor:
 
 ~~~java
 future.completeAsync(() -> loadData(), executor);
 ~~~
 
-cho phép ứng dụng kiểm soát nơi task được thực thi. Có thể dùng một thread pool dùng chung, một pool chuyên cho I/O hoặc executor có chính sách giới hạn riêng.
+lets the application control where the task is executed. You can use a shared thread pool, a dedicated pool for I/O, or an executor with its own bounding policy.
 
-### 3.1. Công việc CPU-bound
+### 3.1. CPU-bound work
 
-Với phép tính CPU ngắn, không blocking, common pool thường là lựa chọn phù hợp nếu workload của ứng dụng cho phép chia sẻ tài nguyên:
+For short, non-blocking CPU computations, the common pool is often an appropriate choice if the application's workload allows sharing resources:
 
 ~~~java
 CompletableFuture<Long> total = new CompletableFuture<>();
@@ -101,11 +101,11 @@ CompletableFuture<Long> total = new CompletableFuture<>();
 total.completeAsync(() -> calculateChecksum(data));
 ~~~
 
-Không nên mặc định mọi tác vụ đều phù hợp với common pool. Một lượng lớn tác vụ blocking có thể chiếm worker thread và làm chậm những công việc khác đang dùng chung pool.
+Do not assume every task is suitable for the common pool. A large number of blocking tasks can occupy worker threads and slow down other work sharing the pool.
 
-### 3.2. Công việc I/O blocking
+### 3.2. Blocking I/O work
 
-Đọc file, gọi hệ thống bên ngoài hoặc chờ network có thể block trong thời gian dài. Hãy cân nhắc executor riêng để cô lập những tác vụ này:
+Reading files, calling external systems, or waiting on the network can block for a long time. Consider a dedicated executor to isolate these tasks:
 
 ~~~java
 ExecutorService ioExecutor =
@@ -119,11 +119,11 @@ response.completeAsync(
         ioExecutor);
 ~~~
 
-Kích thước pool phải dựa trên tải, giới hạn kết nối, bộ nhớ và thời gian chờ thực tế. Pool quá lớn có thể làm cạn thread hoặc tài nguyên hệ thống; pool quá nhỏ có thể tạo hàng đợi dài.
+Pool size should be based on actual load, connection limits, memory, and wait times. A pool that is too large can exhaust threads or system resources; a pool that is too small can cause long queues.
 
-### 3.3. Executor quyết định chính sách chạy
+### 3.3. The executor determines the execution policy
 
-\`Executor\` chỉ định cách nhận và thực thi task. Interface này không bảo đảm task luôn chạy trên một thread khác. Ví dụ executor trực tiếp:
+`Executor` specifies how a task is accepted and executed. This interface does not guarantee that a task always runs on a different thread. For example, a direct executor:
 
 ~~~java
 Executor directExecutor = Runnable::run;
@@ -131,17 +131,17 @@ Executor directExecutor = Runnable::run;
 future.completeAsync(() -> "done", directExecutor);
 ~~~
 
-thực thi \`Runnable\` ngay trong lời gọi \`execute\`, vì vậy supplier có thể chạy ngay trên thread gọi \`completeAsync\`. Nếu cần ranh giới bất đồng bộ thực sự, hãy truyền executor có cơ chế lập lịch phù hợp, chẳng hạn \`ExecutorService\`.
+executes the `Runnable` immediately within the `execute` call, so the supplier may run directly on the thread calling `completeAsync`. If you need a true asynchronous boundary, pass an executor with an appropriate scheduling mechanism, such as an `ExecutorService`.
 
-## 4. Điều gì xảy ra khi supplier chạy?
+## 4. What Happens When the Supplier Runs?
 
-Có ba kết quả thường gặp:
+There are three common outcomes:
 
-1. **Supplier trả về giá trị:** future được hoàn tất bình thường bằng giá trị đó.
-2. **Supplier ném exception:** future được hoàn tất exceptional; khi gọi \`join()\`, caller thường nhận \`CompletionException\` với nguyên nhân là exception của supplier.
-3. **Một thao tác khác hoàn tất future trước:** kết quả đã được đặt không bị ghi đè bởi lần hoàn tất sau. \`CompletableFuture\` dùng quy tắc first-completion-wins cho các thao tác hoàn tất thông thường.
+1. **The supplier returns a value:** the future is completed normally with that value.
+2. **The supplier throws an exception:** the future is completed exceptionally; when calling `join()`, the caller typically receives a `CompletionException` whose cause is the supplier's exception.
+3. **Another operation completes the future first:** an already set result is not overwritten by a later completion. `CompletableFuture` uses a first-completion-wins rule for normal completion operations.
 
-Ví dụ supplier lỗi:
+Example of a failing supplier:
 
 ~~~java
 CompletableFuture<String> failed = new CompletableFuture<>();
@@ -164,11 +164,11 @@ Output:
 IllegalStateException
 ~~~
 
-Không dùng supplier như nơi thực hiện side effect không thể lặp lại hoặc không thể bỏ qua. Nếu \`complete\`, \`completeExceptionally\` hoặc \`cancel\` cạnh tranh với task, supplier có thể đã bắt đầu chạy nhưng kết quả của nó không còn thắng được lần hoàn tất trước. Hãy để supplier tập trung tạo kết quả; quản lý side effect bằng cơ chế có tính nhất quán riêng.
+Do not use the supplier as a place to perform non-repeatable or non-ignorable side effects. If `complete`, `completeExceptionally`, or `cancel` races with the task, the supplier may have already started running while its result can no longer win against the earlier completion. Keep the supplier focused on producing the result; manage side effects with a mechanism that has its own consistency guarantees.
 
-## 5. Xử lý executor bị từ chối task
+## 5. Handling Executor Task Rejection
 
-Executor có thể từ chối task, chẳng hạn thread pool đã shutdown hoặc hàng đợi có giới hạn đã đầy. Khi việc gọi \`execute\` ném \`RejectedExecutionException\`, lời gọi \`completeAsync\` có thể ném exception ngay tại chỗ và task không được lập lịch.
+An executor may reject a task, for example when a thread pool has already shut down or a bounded queue is full. When calling `execute` throws `RejectedExecutionException`, the `completeAsync` call may throw the exception on the spot and the task is not scheduled.
 
 ~~~java
 Executor rejectingExecutor = command -> {
@@ -180,23 +180,23 @@ CompletableFuture<String> pending = new CompletableFuture<>();
 try {
     pending.completeAsync(() -> "value", rejectingExecutor);
 } catch (RejectedExecutionException ex) {
-    // Chưa có task nào được nhận để hoàn tất future.
+    // No task has been accepted to complete the future.
     System.out.println("task rejected");
 }
 ~~~
 
-Trong trường hợp executor từ chối đồng bộ như ví dụ trên, future vẫn chưa hoàn tất. Caller cần quyết định retry, chuyển sang executor khác hoặc hoàn tất future bằng lỗi:
+When the executor rejects synchronously as in the example above, the future remains incomplete. The caller needs to decide whether to retry, switch to another executor, or complete the future with an error:
 
 ~~~java
 pending.completeExceptionally(
         new IllegalStateException("No executor available"));
 ~~~
 
-Không nên retry vô hạn khi executor đã shutdown hoặc hệ thống đang quá tải. Hãy có chính sách giới hạn retry, backoff và xử lý lỗi phù hợp với ứng dụng.
+Do not retry indefinitely when the executor has shut down or the system is overloaded. Have a retry limit, backoff, and error-handling policy suited to the application.
 
-## 6. Ví dụ hoàn chỉnh với Executor riêng
+## 6. Complete Example with a Dedicated Executor
 
-Tạo file **CompleteAsyncDemo.java**:
+Create the file **CompleteAsyncDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -270,14 +270,14 @@ public class CompleteAsyncDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out CompleteAsyncDemo.java
 java -cp out CompleteAsyncDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 same future = true
@@ -288,19 +288,19 @@ executor rejection thrown = true
 rejected future still pending = true
 ~~~
 
-Ví dụ cho thấy:
+The example shows:
 
-- Method trả về đúng object future đã tạo.
-- Supplier chạy trên thread do executor riêng quản lý.
-- Exception từ supplier được lưu trong future và xuất hiện dưới dạng nguyên nhân của \`CompletionException\`.
-- Executor từ chối task có thể làm lời gọi \`completeAsync\` ném \`RejectedExecutionException\` đồng bộ; future chưa được task đó hoàn tất.
-- Executor được shutdown sau khi tác vụ đã hoàn tất.
+- The method returns the exact future object that was created.
+- The supplier runs on a thread managed by the dedicated executor.
+- An exception from the supplier is stored in the future and appears as the cause of `CompletionException`.
+- An executor rejecting a task can cause the `completeAsync` call to throw `RejectedExecutionException` synchronously; the future is not completed by that task.
+- The executor is shut down after the tasks have completed.
 
-## 7. Nối các stage và chọn executor cho từng bước
+## 7. Chaining Stages and Choosing an Executor for Each Step
 
-Executor dùng để chạy supplier của \`completeAsync\` không tự động trở thành executor mặc định cho mọi stage nối tiếp.
+The executor used to run the supplier of `completeAsync` does not automatically become the default executor for all chained stages.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> result = new CompletableFuture<>();
@@ -310,70 +310,69 @@ result.completeAsync(() -> loadUser(), ioExecutor)
       .thenApplyAsync(user -> enrichUser(user), cpuExecutor);
 ~~~
 
-Cần phân biệt:
+Distinguish among:
 
-- \`thenApply\` là stage không có hậu tố \`Async\`; action có thể chạy trên thread hoàn tất stage trước đó hoặc thread gọi đăng ký stage nếu future đã hoàn tất.
-- \`thenApplyAsync\` lập lịch action bất đồng bộ bằng default async facility nếu không truyền executor.
-- \`thenApplyAsync(action, executor)\` dùng executor được chỉ định cho stage đó.
+- `thenApply` is a stage without the `Async` suffix; the action may run on the thread that completed the previous stage or on the thread registering the stage if the future is already completed.
+- `thenApplyAsync` schedules the action asynchronously using the default async facility if no executor is passed.
+- `thenApplyAsync(action, executor)` uses the specified executor for that stage.
 
-Nếu bước tiếp theo cũng cần chạy trên một pool cụ thể, hãy truyền executor ở chính stage đó. Không suy luận rằng toàn bộ pipeline sẽ chạy trên \`ioExecutor\` chỉ vì supplier đầu tiên được gửi vào executor này.
+If the next step also needs to run on a specific pool, pass the executor at that stage itself. Do not infer that the entire pipeline will run on `ioExecutor` simply because the first supplier was submitted to it.
 
-## 8. Quản lý vòng đời executor
+## 8. Managing the Executor Lifecycle
 
-Executor có thể là tài nguyên dùng chung của ứng dụng. Cần xác định rõ ai sở hữu và ai có quyền shutdown:
+An executor can be a shared application resource. Clearly define who owns it and who has the authority to shut it down:
 
-- Nếu method tạo \`ExecutorService\` riêng, method hoặc thành phần sở hữu nó phải shutdown khi không còn cần dùng.
-- Nếu executor được inject từ bên ngoài hoặc dùng chung toàn ứng dụng, không shutdown nó sau một tác vụ đơn lẻ.
-- \`shutdown()\` ngừng nhận task mới nhưng cho task đã nhận cơ hội hoàn tất.
-- \`shutdownNow()\` yêu cầu dừng task đang chạy và trả về task đang chờ; việc dừng thực tế phụ thuộc vào khả năng phản hồi interrupt của tác vụ.
-- Luôn xử lý trường hợp task bị từ chối sau khi executor đã shutdown.
+- If a method creates its own `ExecutorService`, that method or its owning component must shut it down when it is no longer needed.
+- If the executor is injected from outside or shared across the application, do not shut it down after a single task.
+- `shutdown()` stops accepting new tasks while giving already accepted tasks a chance to finish.
+- `shutdownNow()` requests stopping running tasks and returns waiting tasks; whether tasks actually stop depends on how they respond to interrupts.
+- Always handle the case where a task is rejected after the executor has shut down.
 
-Không tạo một thread pool mới cho từng request nếu không có chính sách vòng đời và giới hạn rõ ràng. Việc tạo quá nhiều pool làm tăng chi phí thread, khó giám sát và có thể khiến ứng dụng quá tải.
+Do not create a new thread pool per request without an explicit lifecycle and bounding policy. Creating too many pools increases thread overhead, complicates monitoring, and can overload the application.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-### Dùng completeAsync khi cần tạo future mới
+### Using completeAsync when you need to create a new future
 
-\`completeAsync\` hoàn tất future đã có. Dùng \`supplyAsync\` nếu cần tạo future mới từ supplier.
+`completeAsync` completes an existing future. Use `supplyAsync` if you need to create a new future from a supplier.
 
-### Nghĩ rằng completeAsync luôn chạy trên thread khác
+### Thinking completeAsync always runs on another thread
 
-Executor trực tiếp có thể thực thi task ngay trong thread gọi. Chọn executor có cơ chế lập lịch nếu cần tách luồng.
+A direct executor can execute the task immediately on the calling thread. Choose an executor with scheduling if thread separation is required.
 
-### Đưa tác vụ blocking lớn vào common pool
+### Putting large blocking work on the common pool
 
-Các worker của common pool có thể bị chiếm bởi I/O blocking. Cân nhắc pool chuyên dụng và giới hạn concurrency.
+Common pool workers can become occupied by blocking I/O. Consider a dedicated pool and concurrency limits.
 
-### Nghĩ supplier lỗi sẽ ném trực tiếp tại nơi gọi join
+### Thinking a failing supplier throws directly at the join call site
 
-Exception của supplier được lưu trong future. \`join()\` ném \`CompletionException\`; kiểm tra \`getCause()\` để tìm lỗi gốc.
+The supplier's exception is stored in the future. `join()` throws `CompletionException`; inspect `getCause()` to find the original error.
 
-### Bỏ qua RejectedExecutionException
+### Ignoring RejectedExecutionException
 
-Executor có thể từ chối task ngay khi gọi \`completeAsync\`. Xử lý rejection tại ranh giới gửi task và quyết định cách hoàn tất hoặc retry future.
+An executor can reject a task immediately when `completeAsync` is called. Handle rejection at the task submission boundary and decide how to complete or retry the future.
 
-### Giả định future chưa hoàn tất thì supplier chắc chắn sẽ thắng
+### Assuming an incomplete future guarantees the supplier will win
 
-Một thao tác khác có thể hoàn tất hoặc cancel future trước khi supplier chạy xong. Thiết kế pipeline theo quy tắc first-completion-wins và tránh side effect không an toàn khi có race.
+Another operation may complete or cancel the future before the supplier finishes running. Design the pipeline around the first-completion-wins rule and avoid side effects that are unsafe under races.
 
-### Nghĩ các stage nối tiếp dùng cùng executor
+### Thinking chained stages use the same executor
 
-Executor của một stage không tự động áp dụng cho stage sau. Chỉ định executor riêng ở từng stage \`Async\` khi cần kiểm soát.
+One stage's executor does not automatically apply to subsequent stages. Specify an executor on each `Async` stage where control is needed.
 
-### Shutdown executor dùng chung
+### Shutting down a shared executor
 
-Chỉ thành phần sở hữu executor mới nên quản lý shutdown. Không gọi \`shutdown()\` trên pool được chia sẻ bởi các thành phần khác.
+Only the component that owns an executor should manage its shutdown. Do not call `shutdown()` on a pool shared by other components.
 
 ## 10. Checklist
 
-- [ ] Đã xác định future cần hoàn tất đã tồn tại hay cần tạo mới.
-- [ ] Đã chọn \`completeAsync\` hoặc \`supplyAsync\` đúng mục đích.
-- [ ] Đã hiểu overload không truyền executor dùng default async facility.
-- [ ] Đã chọn executor phù hợp với CPU-bound hoặc I/O blocking.
-- [ ] Đã kiểm tra supplier trả về giá trị và xử lý exception.
-- [ ] Đã tính đến race giữa supplier, complete, completeExceptionally và cancel.
-- [ ] Đã xử lý \`RejectedExecutionException\` khi executor từ chối task.
-- [ ] Đã chỉ định executor ở từng stage \`Async\` cần kiểm soát.
-- [ ] Đã xác định ai sở hữu và shutdown ExecutorService.
-- [ ] Đã biên dịch và chạy ví dụ với JDK 17.
-
+- [ ] Determined whether the future to complete already exists or needs to be created.
+- [ ] Chose `completeAsync` or `supplyAsync` for the right purpose.
+- [ ] Understood that the overload without an executor uses the default async facility.
+- [ ] Selected an executor suitable for CPU-bound or blocking I/O work.
+- [ ] Verified how the supplier returns values and handles exceptions.
+- [ ] Accounted for races between the supplier, complete, completeExceptionally, and cancel.
+- [ ] Handled `RejectedExecutionException` when the executor rejects a task.
+- [ ] Specified an executor on each `Async` stage that requires control.
+- [ ] Identified who owns and shuts down the ExecutorService.
+- [ ] Compiled and run the example with JDK 17.

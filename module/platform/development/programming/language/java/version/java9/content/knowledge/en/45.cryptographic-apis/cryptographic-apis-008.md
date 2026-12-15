@@ -1,161 +1,161 @@
-# PKCS12 cho kho khóa và chứng thư — Java 9+ và các JDK hiện đại
+# PKCS12 for Keystores and Certificates — Java 9+ and Modern JDKs
 
-## 1. PKCS#12 là gì và giải quyết bài toán nào?
+## 1. What Is PKCS#12 and What Problem Does It Solve?
 
-Ứng dụng Java dùng mật mã thường cần lưu **khóa riêng (private key)**, **chứng thư số X.509 (certificate)** và **chuỗi chứng thư (certificate chain)** để chứng minh danh tính hoặc kiểm tra danh tính bên đối tác. Ví dụ, một dịch vụ HTTPS phải dùng khóa riêng tương ứng với chứng thư TLS của chính nó; một ứng dụng gọi HTTPS cần tập chứng thư gốc/tổ chức phát hành đáng tin để xác minh máy chủ.
+Java applications using cryptography often need to store **private keys**, **X.509 certificates**, and **certificate chains** to prove their own identity or verify a peer's identity. For example, an HTTPS service must use the private key matching its TLS certificate; an application making HTTPS calls needs trusted root/issuer certificates to verify the server.
 
-**PKCS#12** (trong Java, tên loại keystore là `PKCS12`) là định dạng đóng gói được chuẩn hóa để lưu và trao đổi khóa cùng chứng thư. Tệp thường dùng phần mở rộng `.p12` hoặc `.pfx`. Ở cấp Java, ta truy cập qua API chuẩn `java.security.KeyStore`; `PKCS12` là **loại kho lưu trữ**, không phải thuật toán tạo khóa, giao thức TLS hay loại chứng thư.
+**PKCS#12** (in Java, the keystore type name is `PKCS12`) is a standardized packaging format for storing and exchanging keys and certificates. Files typically use the `.p12` or `.pfx` extension. At the Java level, you access them via the standard `java.security.KeyStore` API; `PKCS12` is a **store format**, not a key-generation algorithm, TLS protocol, or certificate type.
 
 ```text
-service.p12 — PKCS#12 keystore phục vụ danh tính
+service.p12 — PKCS#12 identity keystore
 └── alias: service-tls
     └── PrivateKeyEntry
-        ├── Private key (bí mật)
-        └── Certificate chain (chứng thư công khai + đường dẫn tin cậy)
+        ├── Private key (secret)
+        └── Certificate chain (public certificate + trust path)
 
-trust.p12 — PKCS#12 truststore phục vụ xác minh đối tác
+trust.p12 — PKCS#12 truststore for peer verification
 └── alias: service-local
     └── TrustedCertificateEntry
-        └── Chứng thư công khai được chủ động tin cậy
+        └── Public certificate explicitly trusted
 ```
 
-Một tệp PKCS#12 về mặt kỹ thuật có thể chứa nhiều mục (entries) mang alias riêng. Cách chia **keystore** và **truststore** trong sơ đồ là cách tổ chức theo mục đích: cả hai đều có thể là tệp PKCS#12, nhưng thành phần dùng tệp và quyền truy cập cần thiết rất khác nhau.
+A PKCS#12 file can technically hold multiple entries under distinct aliases. Splitting **keystore** and **truststore** in the diagram reflects organization by role: both can be PKCS#12 files, yet the components consuming them and the required access permissions differ sharply.
 
-### Điều thay đổi từ Java 9
+### What Changed in Java 9
 
-Từ **JDK 9, định dạng keystore mặc định là PKCS12** (JEP 229). Kiểu keystore được chọn bởi thuộc tính bảo mật `keystore.type`, thường là `pkcs12`, và có thể thay đổi tùy cấu hình môi trường/provider. Vì vậy:
+Starting in **JDK 9, the default keystore format is PKCS12** (JEP 229). The keystore type is controlled by the `keystore.type` security property, typically `pkcs12`, and can vary with environment/provider configuration. Therefore:
 
-- `KeyStore.getDefaultType()` trả về kiểu mặc định đang được cấu hình, **không phải cam kết luôn trả về PKCS12**.
-- `KeyStore.getInstance("PKCS12")` yêu cầu rõ ràng đúng định dạng PKCS#12, phù hợp cho mã nguồn cần hợp đồng lưu trữ nhất quán.
-- `keytool -storetype PKCS12` xác định rõ định dạng được tạo/đọc, giảm phụ thuộc vào cấu hình máy.
-- Java 9 đã thay đổi **giá trị mặc định cho kho mới**; không có nghĩa mọi keystore tồn tại từ trước tự động được chuyển sang PKCS12.
+- `KeyStore.getDefaultType()` returns the currently configured default type, **not a guarantee that it will always be PKCS12**.
+- `KeyStore.getInstance("PKCS12")` explicitly requests PKCS#12, suitable for code needing a consistent storage contract.
+- `keytool -storetype PKCS12` explicitly specifies the format to create or read, reducing dependence on machine configuration.
+- Java 9 changed the **default for new stores**; it did not automatically convert pre-existing keystores to PKCS12.
 
-PKCS12 vẫn là định dạng được khuyến nghị trên JDK hiện đại. Nội dung bài tập trung vào `KeyStore`, `keytool` và JSSE còn đang sử dụng, thay vì các mô hình kho khóa độc quyền cũ.
+PKCS12 remains the recommended format on modern JDKs. This lesson focuses on `KeyStore`, `keytool`, and JSSE as used today rather than legacy proprietary keystore formats.
 
-## 2. Phân biệt các loại dữ liệu trong kho
+## 2. Distinguishing Entry Types Inside a Store
 
-`KeyStore` định nghĩa các loại mục chính:
+`KeyStore` defines three primary entry types:
 
-| Loại mục Java | Chứa gì? | Tình huống sử dụng |
+| Java Entry Type | Contents | Typical Use Case |
 | --- | --- | --- |
-| `KeyStore.PrivateKeyEntry` | **Private key** và chuỗi chứng thư xác nhận public key tương ứng. | Danh tính máy chủ TLS, danh tính client khi mTLS, khóa ký. |
-| `KeyStore.TrustedCertificateEntry` | **Một chứng thư công khai** được người quản trị quyết định tin cậy; không có private key. | Truststore xác minh chứng thư của đối tác. |
-| `KeyStore.SecretKeyEntry` | Khóa bí mật đối xứng, ví dụ khóa AES. | Một số mục đích mật mã nội bộ; khả năng tương thích khi xuất/nhập qua công cụ khác cần kiểm tra. |
+| `KeyStore.PrivateKeyEntry` | **Private key** and the certificate chain confirming its public key. | TLS server identity, mTLS client identity, signing keys. |
+| `KeyStore.TrustedCertificateEntry` | **One public certificate** explicitly trusted by an administrator; no private key. | Truststore for verifying peer certificates. |
+| `KeyStore.SecretKeyEntry` | Symmetric secret key, e.g., an AES key. | Certain internal cryptographic uses; interoperability when exporting/importing with other tools must be verified. |
 
-Các mục được truy cập qua **alias**. Alias là tên để tìm bản ghi, không phải Common Name, subject của chứng thư hay định danh người dùng được DB bảo đảm. Một alias sai có thể khiến ứng dụng nhận `null` hoặc dùng nhầm chứng thư/khóa.
+Entries are accessed by **alias**. An alias is a lookup key in the store, not a Common Name, certificate subject, or DB-enforced user ID. A wrong alias can cause an application to receive `null` or pick the wrong key/certificate.
 
-### Chứng thư, chuỗi chứng thư và khóa riêng
+### Certificates, Certificate Chains, and Private Keys
 
-Chứng thư X.509 chứa **public key**, tên chủ thể, bên phát hành, khoảng thời gian hiệu lực, chữ ký và các phần mở rộng như SAN (Subject Alternative Name) hay Key Usage. **Chứng thư không chứa private key**.
+An X.509 certificate holds a **public key**, subject name, issuer, validity period, signature, and extensions such as SAN (Subject Alternative Name) or Key Usage. **A certificate never contains a private key.**
 
-Một `PrivateKeyEntry` thường có:
+A `PrivateKeyEntry` typically contains:
 
 ```text
-Khóa riêng của service
-    ↕ tương ứng với public key ở chứng thư đầu tiên
+Service private key
+    ↕ matches public key in the first certificate
 Leaf certificate (service.example)
     → Intermediate CA certificate
-    → (Root CA là trust anchor tại phía kiểm tra, thường không cần gửi trong chain)
+    → (Root CA acts as trust anchor on the verifier; usually omitted from chain)
 ```
 
-Chuỗi thực tế phụ thuộc cách CA cấp và cách ứng dụng đóng gói; chứng thư gốc được tin cậy thuộc **chính sách trust của phía xác minh**, chứ không tự trở nên đáng tin chỉ vì server gửi kèm nó.
+Actual chains depend on CA issuance and packaging; a root certificate is trusted by the **verifier's trust policy**, never merely because a server sent it.
 
-**Xuất chứng thư công khai** bằng `keytool -exportcert` không làm lộ private key. Ngược lại, sao chép `service.p12` có private key là hành vi rất nhạy cảm, ngay cả khi tệp có mật khẩu.
+**Exporting a public certificate** with `keytool -exportcert` never exposes the private key. By contrast, copying `service.p12` containing a private key is highly sensitive, even when password-protected.
 
-## 3. Keystore và truststore có thể cùng là PKCS12, nhưng khác trách nhiệm
+## 3. Keystores and Truststores Can Both Be PKCS12, Yet Have Different Responsibilities
 
-Trong Java TLS/JSSE:
+In Java TLS/JSSE:
 
-- **Keystore danh tính**: chứa khóa riêng và chuỗi chứng thư mà ứng dụng sẽ xuất trình khi cần xác thực chính mình; `KeyManagerFactory` là thành phần điển hình đọc các key entries.
-- **Truststore**: chứa các chứng thư công khai (thường là CA/trust anchors) được bên ứng dụng chủ động tin cậy; `TrustManagerFactory` cung cấp logic xác minh chuỗi chứng thư đối tác.
-- **Không nên nhập “mọi chứng thư nhận được” vào truststore**: nhập chứng thư là quyết định tin cậy, không đơn thuần là lưu file.
-- JDK có truststore mặc định `cacerts` cho các CA được phân phối cùng runtime; khi cấu hình một truststore riêng, cần hiểu cách cấu hình đó thay thế/ảnh hưởng đến tập CA mặc định trong ứng dụng.
+- **Identity keystore**: holds the private key and certificate chain the application presents to authenticate itself; `KeyManagerFactory` typically reads key entries.
+- **Truststore**: holds public certificates (typically CAs/trust anchors) explicitly trusted by the application; `TrustManagerFactory` supplies peer certificate-chain verification logic.
+- **Never import “every certificate you receive” into a truststore**: importing a certificate is a trust decision, not merely saving a file.
+- The JDK ships a default `cacerts` truststore containing runtime-bundled CAs; when configuring a custom truststore, understand how it replaces or affects the default CA set in your application.
 
-Ví dụ sử dụng:
+Usage examples:
 
-| Trường hợp | Kho cần có | Đối tượng đọc |
+| Scenario | Store Needed | Consumer |
 | --- | --- | --- |
-| Server HTTPS xuất trình danh tính | `service.p12` có `PrivateKeyEntry` + chain | `KeyManagerFactory` |
-| Java client kiểm tra server dùng CA riêng | `trust.p12` có `TrustedCertificateEntry` của CA được duyệt | `TrustManagerFactory` |
-| mTLS: client xuất trình chứng thư, đồng thời kiểm tra server | Có thể cần **cả** identity keystore và truststore | Cả key manager và trust manager |
-| Chỉ xác minh chứng thư bên ngoài với tập CA mặc định | Không nhất thiết cần identity keystore riêng | Trust manager mặc định |
+| HTTPS server presenting identity | `service.p12` with `PrivateKeyEntry` + chain | `KeyManagerFactory` |
+| Java client verifying a server signed by an internal CA | `trust.p12` with `TrustedCertificateEntry` of approved CA | `TrustManagerFactory` |
+| mTLS: client presents cert and verifies server | May require **both** identity keystore and truststore | Both key manager and trust manager |
+| Verifying external certs against default CAs only | Custom identity keystore not necessarily required | Default trust manager |
 
-Keystore PKCS12 **không tự kích hoạt TLS**: ứng dụng hoặc framework phải nạp tệp, khởi tạo key/trust manager và gắn chúng với `SSLContext` hoặc cấu hình TLS của server/client.
+A PKCS12 keystore **does not automatically enable TLS**: the application or framework must load the store, initialize key/trust managers, and bind them to an `SSLContext` or server/client TLS configuration.
 
-## 4. Thực hành bằng `keytool`: tạo kho khóa PKCS12
+## 4. Hands-On with `keytool`: Creating a PKCS12 Keystore
 
-Bài thực hành dưới đây tạo một danh tính **tự ký chỉ dành cho môi trường học tập trên máy local**, sau đó trích chứng thư công khai để tạo truststore riêng. Cần JDK 17+ có `keytool`, `javac` và `java`. Thực hiện trong **thư mục trống** để tránh ghi trùng alias/file.
+This lab creates a **self-signed identity strictly for local learning**, then extracts its public certificate to build a separate truststore. You need JDK 17+ with `keytool`, `javac`, and `java`. Run in an **empty directory** to avoid colliding with existing aliases or files.
 
-Lệnh tạo `service.p12` (một dòng, dùng được khi gọi trong terminal có `keytool` trên `PATH`):
+Command to create `service.p12` (single line, runnable in a terminal with `keytool` on `PATH`):
 
 ```bash
 keytool -genkeypair -alias service-tls -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -dname "CN=localhost, OU=Dev, O=Example, C=VN" -ext "SAN=dns:localhost,ip:127.0.0.1" -validity 365 -keystore service.p12 -storetype PKCS12 -storepass changeit -keypass changeit
 ```
 
-Giải thích tham số:
+Option breakdown:
 
-- `-genkeypair`: sinh cặp public/private key và **chứng thư tự ký X.509** làm chứng thư đầu tiên của mục khóa.
-- `-alias service-tls`: tên mục để truy cập khóa/chứng thư.
-- `-keyalg RSA -keysize 3072`: dùng RSA 3072-bit cho ví dụ tương thích rộng. Ứng dụng thực có thể dùng thuật toán khác phù hợp chính sách TLS/CA.
-- `-sigalg SHA256withRSA`: dùng chữ ký dựa trên SHA-256 cho chứng thư tự ký trong ví dụ.
-- `-dname ...`: subject của chứng thư; `CN=localhost` để minh họa.
-- `-ext "SAN=dns:localhost,ip:127.0.0.1"`: tạo SAN tương ứng tên máy/địa chỉ sẽ kết nối. Trong TLS hiện đại, phải kiểm tra hostname theo SAN, không coi CN là thay thế chung.
-- `-validity 365`: hiệu lực 365 ngày kể từ thời điểm tạo. Không suy ra một chứng thư có thời hạn này sẽ được CA công cộng chấp nhận.
-- `-keystore service.p12 -storetype PKCS12`: đích là tệp PKCS#12.
-- `-storepass changeit -keypass changeit`: mật khẩu **cố ý chỉ dùng cho demo**. Trên một số công cụ PKCS#12, dùng một mật khẩu chung cho kho và khóa giúp tương thích.
+- `-genkeypair`: generates a public/private key pair and a **self-signed X.509 certificate** as the entry's first certificate.
+- `-alias service-tls`: entry name for accessing the key/certificate.
+- `-keyalg RSA -keysize 3072`: uses 3072-bit RSA for broad compatibility in this example. Real applications may use other algorithms per TLS/CA policy.
+- `-sigalg SHA256withRSA`: signs the self-signed certificate using SHA-256 in this example.
+- `-dname ...`: certificate subject; `CN=localhost` is illustrative.
+- `-ext "SAN=dns:localhost,ip:127.0.0.1"`: adds SANs matching the hostnames/IPs clients will connect to. In modern TLS, hostnames must be verified against SAN rather than treating CN as a general substitute.
+- `-validity 365`: valid for 365 days from creation. Do not assume a certificate with this duration will be accepted by public CAs.
+- `-keystore service.p12 -storetype PKCS12`: targets a PKCS#12 file.
+- `-storepass changeit -keypass changeit`: password **strictly for demo use**. On some PKCS#12 tools, sharing one password for both store and key improves compatibility.
 
-**Không đưa mật khẩu thật vào dòng lệnh, lịch sử terminal, file script/CI log hoặc source code.** Trong môi trường thực tế, nên bỏ `-storepass`/`-keypass` để tương tác nhập bảo mật hoặc lấy thông tin từ cơ chế quản lý secrets của môi trường. Dùng mật khẩu dài, ngẫu nhiên, và đặt quyền truy cập hệ điều hành tối thiểu cho file chứa private key.
+**Never put real passwords on command lines, shell history, CI scripts/logs, or source code.** In real environments, omit `-storepass`/`-keypass` to prompt securely or pull secrets from your environment's secret manager. Use long random passwords and restrict OS file permissions on files holding private keys.
 
-Kiểm tra nội dung bằng:
+Inspect contents with:
 
 ```bash
 keytool -list -v -keystore service.p12 -storetype PKCS12 -storepass changeit
 ```
 
-Tìm alias `service-tls`, kiểu mục `PrivateKeyEntry`, chuỗi chứng thư, issuer/subject, dấu vân tay (fingerprint), thời gian hiệu lực và SAN. Output `keytool -list -v` phụ thuộc phiên bản JDK và thời gian chạy; **không dùng một ví dụ output cố định để kết luận chứng thư đã đúng**.
+Look for alias `service-tls`, entry type `PrivateKeyEntry`, certificate chain, issuer/subject, fingerprint, validity dates, and SANs. `keytool -list -v` output varies by JDK version and execution time; **do not use a fixed sample output to conclude a certificate is valid**.
 
-## 5. Xuất chứng thư công khai và tạo truststore PKCS12
+## 5. Exporting the Public Certificate and Creating a PKCS12 Truststore
 
-Trước tiên, xuất **chỉ chứng thư** từ `service.p12` ra dạng PEM:
+First, export **only the certificate** from `service.p12` in PEM format:
 
 ```bash
 keytool -exportcert -rfc -alias service-tls -keystore service.p12 -storetype PKCS12 -storepass changeit -file service-cert.pem
 ```
 
-Tệp `service-cert.pem` có khung `-----BEGIN CERTIFICATE-----` / `-----END CERTIFICATE-----`, chứa chứng thư X.509 công khai. `-exportcert` không xuất khóa riêng.
+`service-cert.pem` contains `-----BEGIN CERTIFICATE-----` / `-----END CERTIFICATE-----` framing around the public X.509 certificate. `-exportcert` never exports the private key.
 
-Sau đó tạo `trust.p12` bằng cách nhập chứng thư vừa xuất:
+Next, create `trust.p12` by importing the exported certificate:
 
 ```bash
 keytool -importcert -noprompt -alias service-local -file service-cert.pem -keystore trust.p12 -storetype PKCS12 -storepass changeit
 ```
 
-Ở lần nhập này, `service-local` chưa tồn tại, nên `keytool` tạo **TrustedCertificateEntry**. `-noprompt` bỏ bước hỏi xác nhận chỉ để script demo chạy tự động; **không dùng để tự động tin một chứng thư chưa xác minh trong production**. Trong hệ thống thực, cần kiểm tra nguồn cấp, fingerprint hoặc chuỗi tin cậy ngoài kênh trước khi thêm CA/trust anchor vào truststore.
+Since `service-local` does not exist yet, `keytool` creates a **TrustedCertificateEntry**. `-noprompt` skips the confirmation prompt solely so the demo script runs unattended; **never use it to auto-trust unverified certificates in production**. In real systems, verify the issuer, fingerprint, or trust chain out-of-band before adding any CA/trust anchor to a truststore.
 
-Xem kết quả:
+Inspect the result:
 
 ```bash
 keytool -list -v -keystore trust.p12 -storetype PKCS12 -storepass changeit
 ```
 
-Đến đây có hai tệp độc lập:
+You now have two independent files:
 
 ```text
 service.p12
-  alias: service-tls → PrivateKeyEntry (có private key + cert)
+  alias: service-tls → PrivateKeyEntry (private key + cert)
 
 service-cert.pem
-  chứng thư công khai, không có private key
+  public certificate, no private key
 
 trust.p12
-  alias: service-local → TrustedCertificateEntry (chỉ có cert)
+  alias: service-local → TrustedCertificateEntry (cert only)
 ```
 
-**Ranh giới quan trọng:** trong demo, certificate được tự ký nên ta trực tiếp tin chứng thư ấy (certificate pinning theo chính sách minh họa). Khi dùng TLS production, thông thường truststore chứa CA được phê duyệt hoặc dùng trust anchors của hệ điều hành/JDK theo chính sách; server có chứng thư do CA cấp với chain phù hợp. **Không copy private key của server sang truststore/client** chỉ để “TLS hoạt động”.
+**Important boundary:** in this demo, the certificate is self-signed so we trust it directly (illustrative certificate pinning). In production TLS, a truststore typically holds approved CAs or uses OS/JDK trust anchors per policy; servers present CA-issued certificates with full chains. **Never copy the server's private key into a truststore or to clients** just to “make TLS work”.
 
-## 6. Ví dụ Java hoàn chỉnh: đọc hai kho và kiểm tra loại entry
+## 6. Complete Java Example: Loading Both Stores and Checking Entry Types
 
-Sau khi chạy các lệnh `keytool` ở phần 4–5, tạo `Pkcs12Demo.java` trong **cùng thư mục**. Chương trình dùng API `java.security.KeyStore` chuẩn, không cần thư viện ngoài hoặc dịch vụ TLS. Nó kiểm tra chính xác nội dung vừa sinh.
+After running the `keytool` commands in Sections 4–5, create `Pkcs12Demo.java` in the **same directory**. The program uses standard `java.security.KeyStore` APIs with no external libraries or TLS server required, verifying the exact entries just created.
 
 ```java
 import java.io.InputStream;
@@ -167,7 +167,7 @@ import java.util.Arrays;
 
 public class Pkcs12Demo {
     public static void main(String[] args) throws Exception {
-        // Password minh hoa duy nhat cho thu nghiem local.
+        // Illustrative password strictly for local testing.
         char[] password = "changeit".toCharArray();
         try {
             KeyStore keys = load(Path.of("service.p12"), password);
@@ -202,14 +202,14 @@ public class Pkcs12Demo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 Pkcs12Demo.java
 java Pkcs12Demo
 ```
 
-**Stdout chính xác** với đúng hai tệp tạo theo lệnh ở trên:
+**Exact stdout** for the two files created with the commands above:
 
 ```text
 Key store type: PKCS12
@@ -221,36 +221,36 @@ service-local is trusted certificate: true
 service-local is key entry: false
 ```
 
-Chú ý chuỗi chứng thư dài **1** trong demo vì `keytool -genkeypair` tạo chứng thư **tự ký** duy nhất; với chứng thư do CA cấp, `getCertificateChain(alias)` thường trả nhiều phần tử nếu đã nhập chain đầy đủ.
+Notice the certificate chain length is **1** in the demo because `keytool -genkeypair` generates a single **self-signed** certificate; for CA-issued certificates, `getCertificateChain(alias)` typically returns multiple elements when the full chain is imported.
 
-Cơ chế quan trọng:
+Key mechanisms:
 
-1. `KeyStore.getInstance("PKCS12")` chọn đúng provider/định dạng theo API chuẩn; **chưa đọc dữ liệu file**.
-2. `store.load(in, password)` đọc nội dung và kiểm tra các thông tin bảo vệ tương ứng; nếu mật khẩu sai, file hỏng hoặc định dạng không được hỗ trợ, việc nạp có thể thất bại.
-3. `isKeyEntry(alias)` kiểm tra mục chứa khóa; `isCertificateEntry(alias)` kiểm tra mục chứng thư tin cậy. Hai hàm cho phép phân biệt identity store và trust store.
-4. `getCertificateChain(alias)` chỉ có nghĩa với mục có chuỗi chứng thư. Tại demo chúng ta đã tạo alias chính xác, nên không có `null`; trong mã ứng dụng phải kiểm tra alias tồn tại để tránh `NullPointerException`.
-5. `getCertificate(alias) instanceof X509Certificate` cho biết chứng thư đầu tiên là X.509. **Không thay cho xác minh tin cậy**, hạn hiệu lực, SAN hay mục đích sử dụng.
-6. `Arrays.fill(password, '\0')` xóa buffer `char[]` sau khi dùng; chỉ giảm thời gian tồn tại của bản sao trong buffer, **không bảo đảm xóa mọi bản sao bí mật trong bộ nhớ JVM**. Mã demo vẫn cố ý chứa chuỗi `"changeit"` để tái lập, tuyệt đối không đưa mật khẩu production vào source.
+1. `KeyStore.getInstance("PKCS12")` selects the provider/format via standard API; **it has not read file data yet**.
+2. `store.load(in, password)` reads the contents and verifies integrity protections; if the password is wrong, the file is corrupted, or an algorithm is unsupported, loading fails.
+3. `isKeyEntry(alias)` checks for a key entry; `isCertificateEntry(alias)` checks for a trusted certificate entry. Both distinguish identity stores from truststores.
+4. `getCertificateChain(alias)` applies only to entries holding a certificate chain. In the demo we created the exact alias so it is not `null`; production code must check alias existence to avoid `NullPointerException`.
+5. `getCertificate(alias) instanceof X509Certificate` confirms the first certificate is X.509. **It does not substitute for trust verification**, validity checks, SAN checks, or key-usage checks.
+6. `Arrays.fill(password, '\0')` clears the `char[]` buffer after use; this limits buffer exposure time, **not a guarantee that every secret copy in JVM memory is erased**. The demo intentionally contains `"changeit"` for reproducibility; never put production passwords in source code.
 
-Đã kiểm tra toàn bộ chuỗi thao tác với `keytool` và Java biên dịch bằng `javac --release 17`, chạy trên OpenJDK 24. Lệnh Java và 7 dòng stdout ở trên khớp kết quả thực tế.
+Verified end-to-end with `keytool` and Java compiled via `javac --release 17`, executed on OpenJDK 24. The Java commands and 7 stdout lines above match observed output.
 
-## 7. Lưu và đọc mục khóa bằng API `KeyStore`
+## 7. Reading and Storing Entries via the `KeyStore` API
 
-Ngoài `getCertificate()` và `getCertificateChain()`, API có:
+Beyond `getCertificate()` and `getCertificateChain()`, the API provides:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `containsAlias(alias)` | Có tên mục hay không. |
-| `isKeyEntry(alias)` | Mục chứa private key/secret key. |
-| `isCertificateEntry(alias)` | Mục là chứng thư công khai được tin cậy. |
-| `getEntry(alias, protection)` | Lấy mục `PrivateKeyEntry`/`SecretKeyEntry`/`TrustedCertificateEntry`. |
-| `getKey(alias, password)` | Phục hồi `Key`, cần quyền và mật khẩu mục khóa phù hợp. |
-| `getCertificateChain(alias)` | Chuỗi chứng thư gắn với private-key entry. |
-| `setEntry(alias, entry, protection)` | Đặt mục bằng API chung, tùy hỗ trợ provider. |
-| `load(input, password)` | Nạp kho từ stream, hoặc khởi tạo kho rỗng khi input là `null`. |
-| `store(output, password)` | Ghi nội dung kho ra stream với cơ chế bảo vệ của provider. |
+| `containsAlias(alias)` | Whether an alias exists in the store. |
+| `isKeyEntry(alias)` | Entry holds a private key or secret key. |
+| `isCertificateEntry(alias)` | Entry is a trusted public certificate. |
+| `getEntry(alias, protection)` | Retrieve `PrivateKeyEntry`/`SecretKeyEntry`/`TrustedCertificateEntry`. |
+| `getKey(alias, password)` | Recover a `Key`, requiring permission and matching entry password. |
+| `getCertificateChain(alias)` | Certificate chain attached to a private-key entry. |
+| `setEntry(alias, entry, protection)` | Store an entry via the generic API, subject to provider support. |
+| `load(input, password)` | Load store from stream, or initialize an empty store when input is `null`. |
+| `store(output, password)` | Write store contents to stream using provider protections. |
 
-Ví dụ ngắn sau **chỉ minh họa API** (giả sử `keys` đã được nạp từ `service.p12` và `password` là `char[]` hợp lệ):
+The short snippet below **illustrates the API only** (assuming `keys` is already loaded from `service.p12` and `password` is a valid `char[]`):
 
 ```java
 KeyStore.PasswordProtection protection =
@@ -268,26 +268,26 @@ try {
 }
 ```
 
-Đây là trích đoạn **không độc lập**, cần `import java.security.KeyStore;` và hai biến đã khởi tạo. Chỉ truy xuất private key hoặc `PrivateKeyEntry` trong thành phần thực sự cần ký/xác thực; không in ra log, không xuất nội dung PEM, không trả private key trong API.
+This is a **non-standalone snippet** requiring `import java.security.KeyStore;` and both variables initialized. Retrieve private keys or `PrivateKeyEntry` only in components that genuinely sign or authenticate; never log them, export private-key PEMs, or return private keys from APIs.
 
-### Tạo kho mới bằng Java
+### Creating a New Store in Java
 
-Khi chương trình cần tạo kho trống, mẫu chuẩn là:
+When a program needs to create an empty store, the standard pattern is:
 
 ```java
 KeyStore store = KeyStore.getInstance("PKCS12");
-store.load(null, password);  // Kho trong bo nho moi, rong.
-// Them cac entry hop le truoc khi luu.
+store.load(null, password);  // New empty in-memory store.
+// Add valid entries before saving.
 try (var output = Files.newOutputStream(Path.of("new-store.p12"))) {
     store.store(output, password);
 }
 ```
 
-Đây là **trích đoạn minh họa**, giả sử `password` hợp lệ và đã import `KeyStore`, `Files`, `Path`. Kho mới không tự có khóa/chứng thư; phải đặt entry bằng API phù hợp trước khi dùng làm identity/truststore. Nếu thay thế file sản xuất, nên lưu tới file tạm với quyền thích hợp và triển khai thay thế có kiểm soát để tránh lỗi ghi dở hoặc mất dữ liệu.
+This is an **illustrative snippet**, assuming valid `password` and imports for `KeyStore`, `Files`, and `Path`. An empty store has no keys or certificates until entries are added via appropriate APIs. When replacing production files, write to a temporary file with proper permissions and perform controlled replacement to prevent partial writes or data loss.
 
-## 8. PKCS12 trong TLS/JSSE: nơi dùng identity và trust
+## 8. PKCS12 in TLS/JSSE: Applying Identity and Trust
 
-Khi có các `KeyStore` đã load (tương tự `keys` và `trust` trong bài), có thể khởi tạo quản lý danh tính và độ tin cậy theo chuẩn Java:
+Once `KeyStore` objects are loaded (like `keys` and `trust` above), initialize identity and trust managers using standard Java APIs:
 
 ```java
 import javax.net.ssl.KeyManagerFactory;
@@ -306,95 +306,95 @@ SSLContext context = SSLContext.getInstance("TLS");
 context.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
 ```
 
-**Đây là trích đoạn tích hợp**, giả định đã có `keys`, `trust` và `password`, cần đặt trong một phương thức khai báo exception hoặc xử lý chúng. Không phải chương trình độc lập và bản thân việc khởi tạo `SSLContext` **chưa tạo kết nối mạng**.
+**This is an integration snippet**, assuming `keys`, `trust`, and `password` exist, and must sit inside a method declaring or handling exceptions. It is not standalone, and initializing `SSLContext` **does not establish a network connection**.
 
-- `kmf.init(keys, password)` nạp thông tin khóa cho identity dùng trong handshake khi phía đối tác yêu cầu/xác thực.
-- `tmf.init(trust)` nạp bộ chứng thư tin cậy do ứng dụng lựa chọn.
-- `SSLContext.getInstance("TLS")` để runtime đàm phán phiên bản TLS được cấu hình/hỗ trợ theo chính sách hiện hành; tránh ép giao thức cũ hoặc bật thuật toán bị vô hiệu.
-- `context.init(...)` xây dựng context cho `SSLSocketFactory`, `SSLEngine` hoặc framework/server tương ứng. Không tự tạo ra đường truyền an toàn khi ứng dụng chưa dùng context ấy.
-- Demo import chứng thư self-signed vào `trust.p12` để học; trong sản phẩm thật cần thiết kế tập CA/trust anchors, kiểm tra hostname/SAN, EKU, thời hạn, chain và chính sách revocation phù hợp.
+- `kmf.init(keys, password)` loads identity key material for TLS handshakes when requested/authenticated by the peer.
+- `tmf.init(trust)` loads the application-chosen trusted certificates.
+- `SSLContext.getInstance("TLS")` lets the runtime negotiate enabled/supported TLS versions per current policy; avoid pinning legacy protocols or re-enabling disabled algorithms.
+- `context.init(...)` prepares the context for `SSLSocketFactory`, `SSLEngine`, or server/client frameworks. It creates no secure channel until actually used.
+- The demo imports a self-signed certificate into `trust.p12` for learning; production systems need properly designed CA/trust anchors, hostname/SAN checks, EKU checks, validity checks, chain validation, and revocation policies.
 
-Đối với ứng dụng dùng system properties của JSSE, các tên cấu hình liên quan gồm `javax.net.ssl.keyStore`, `javax.net.ssl.keyStoreType`, `javax.net.ssl.keyStorePassword` và các thuộc tính tương ứng `trustStore`, `trustStoreType`, `trustStorePassword`. Những thuộc tính này điều khiển đường cấu hình mặc định của một số client/framework; việc tạo một `SSLContext` riêng có cấu hình tường minh có thể dùng tập manager khác. **Không đặt mật khẩu thật lộ trong tham số dòng lệnh `-D...Password=...`** vì có thể xuất hiện trong lịch sử hoặc danh sách tiến trình; dùng cơ chế secrets phù hợp của ứng dụng.
+For applications using JSSE system properties, relevant property names include `javax.net.ssl.keyStore`, `javax.net.ssl.keyStoreType`, `javax.net.ssl.keyStorePassword`, and the corresponding `trustStore`, `trustStoreType`, and `trustStorePassword` properties. These govern default configuration for some clients/frameworks, whereas an explicit `SSLContext` can use different managers. **Never expose real passwords on command lines via `-D...Password=...`** because they can appear in shell history or process listings; use proper secret-management mechanisms.
 
-## 9. Chứng thư production: CA, SAN và chuỗi tin cậy
+## 9. Production Certificates: CAs, SANs, and Trust Chains
 
-`keytool -genkeypair` trong thực hành sinh chứng thư tự ký, thuận tiện để mô phỏng format và API. Với một server thực tế, thông thường cần:
+`keytool -genkeypair` in the lab generates a self-signed certificate convenient for exploring formats and APIs. Production servers typically require:
 
-1. Tạo/private key trong kho được bảo vệ; xác định tên host/dịch vụ.
-2. Tạo CSR để CA cấp chứng thư theo chính sách tổ chức. `keytool -certreq` là một cách tạo CSR từ alias có private key.
-3. Sau khi nhận chứng thư do CA cấp, kiểm tra subject/SAN, public key khớp khóa riêng, thời gian hiệu lực, mục đích sử dụng và chain.
-4. Nhập **certificate reply/chain** đúng alias chứa private key, không tạo alias tách rời khiến private key không gắn được với chứng thư mới.
-5. Cấu hình identity keystore ở server và trust anchors phù hợp tại client; kiểm tra handshake thực tế, hostname verification và chính sách certificate renewal.
+1. Generate/store the private key in a protected store; identify service hostnames.
+2. Create a CSR so a CA can issue a certificate per organizational policy. `keytool -certreq` generates a CSR from an alias holding a private key.
+3. Upon receiving the CA-issued certificate, verify subject/SAN, public key matching the private key, validity window, key usages, and chain.
+4. Import the **certificate reply/chain** into the exact alias containing the private key, never into a separate alias that leaves the private key detached from the new certificate.
+5. Configure the server's identity keystore and appropriate client trust anchors; test real handshakes, hostname verification, and certificate renewal procedures.
 
-Mô hình:
+Model:
 
 ```text
 service.p12 (server)                 truststore (client)
 --------------------                 -------------------
 private key service-tls              trusted Root CA
-leaf cert service.example          hoặc CA nội bộ đã duyệt
-intermediate CA(s)                   (không giữ private key server)
+leaf cert service.example            or approved internal CA
+intermediate CA(s)                   (does not hold server private key)
           │                                    │
-          └── TLS server đưa chain ────────────┤
-                                               └── xác minh chain,
-                                                   SAN, hiệu lực, policy
+          └── TLS server sends chain ──────────┤
+                                               └── verify chain,
+                                                   SAN, validity, policy
 ```
 
-Đừng nhầm thao tác nhập chứng thư vào một keystore chứa key entry với thao tác nhập **trusted certificate** vào một truststore: `keytool -importcert` dựa trên trạng thái alias. Nếu alias đã chỉ tới key entry, thao tác là **nhập chứng thư phản hồi cho khóa đó**; nếu alias mới, thao tác là **nhập một chứng thư được tin cậy**. Cần xác nhận alias trước khi chạy.
+Do not confuse importing a certificate reply into a keystore holding a key entry with importing a **trusted certificate** into a truststore: `keytool -importcert` behaves differently depending on alias state. If the alias already points to a key entry, it **imports the certificate reply for that key**; if the alias is new, it **imports a trusted certificate**. Always verify the alias before running the command.
 
-## 10. Mật khẩu và giới hạn bảo mật của PKCS12
+## 10. Passwords and Security Boundaries of PKCS12
 
-PKCS12 hỗ trợ bảo vệ private keys và tính toàn vẹn qua các cơ chế mã hóa/MAC phụ thuộc provider, phiên bản JDK và chính sách bảo mật. Không đánh giá một tệp an toàn chỉ vì phần mở rộng `.p12` hoặc vì `keytool` yêu cầu mật khẩu.
+PKCS12 supports protecting private keys and integrity via encryption/MAC mechanisms that depend on provider, JDK version, and security policy. Never judge a file secure solely because it ends in `.p12` or because `keytool` asks for a password.
 
-Các nguyên tắc còn phù hợp:
+Continuing best practices:
 
-- **Bảo vệ private key bằng nhiều lớp:** mật khẩu mạnh, phân quyền file/volume, hạn chế tài khoản đọc, secret manager, mã hóa ổ đĩa/secret at rest, quy trình backup và rotation.
-- **Không đóng gói mật khẩu production trong source**, mã ví dụ hay image container. Không truyền mật khẩu qua log, exception message hoặc endpoint.
-- **Tránh ghi private key ra file không bảo vệ**. Một tệp PEM certificate công khai khác hẳn PEM private key hay PKCS12 có private key.
-- **Không tắt certificate validation** bằng trust-all manager hoặc hostname verifier trả `true` chỉ để giải quyết lỗi chứng thư. Sửa đúng truststore, chain, SAN và thời gian hệ thống.
-- **Khả năng tương thích liên nền tảng không tuyệt đối:** PKCS#12 là format chuẩn, nhưng ứng dụng ngoài Java có thể hỗ trợ tập thuật toán mã hóa/MAC hoặc cơ chế mật khẩu khác nhau. Kiểm tra với phiên bản OpenSSL, hệ điều hành, trình duyệt hay thiết bị đích trước khi phân phối.
-- **Kiểm toán và thay đổi có kiểm soát:** ghi nhận alias, fingerprint/serial/issuer, chủ sở hữu, ngày hết hạn, nơi được dùng; lên lịch thay thế trước hạn.
-- **Ứng dụng có HSM hoặc cloud KMS** có thể cần provider/phương án lưu khóa không xuất private key. Không nên ép xuất private key vào PKCS12 khi yêu cầu bảo mật không cho phép.
+- **Protect private keys in depth:** strong passwords, file/volume permissions, restricted read accounts, secret managers, encryption at rest, and controlled backup/rotation procedures.
+- **Never bundle production passwords in source code**, sample code, or container images. Never leak passwords in logs, exception messages, or endpoints.
+- **Avoid writing unprotected private keys to files**. A public PEM certificate is fundamentally different from a PEM private key or a PKCS12 store holding a private key.
+- **Never disable certificate validation** with trust-all managers or a hostname verifier returning `true` just to silence certificate errors. Fix the truststore, chain, SAN, or system clock instead.
+- **Cross-platform compatibility is not guaranteed:** PKCS#12 is a standard format, yet non-Java tools may support different encryption/MAC algorithms or password encodings. Test against target OpenSSL, OS, browser, or device versions before distributing files.
+- **Audit and control changes:** track alias, fingerprint/serial/issuer, owner, expiration date, and usage sites; schedule renewals ahead of expiry.
+- **Applications using HSMs or cloud KMS** may require providers/key stores where private keys are non-exportable. Never force exporting private keys into PKCS12 when security policy forbids it.
 
-Việc gọi `Arrays.fill(password, '\0')` giúp hạn chế bản sao `char[]` còn sống lâu, nhưng Java không cho phép cam kết xóa sạch mọi bản sao của bí mật trong heap và không thay thế quy trình quản lý secret.
+Calling `Arrays.fill(password, '\0')` reduces how long a `char[]` copy lingers, yet Java cannot guarantee erasing every secret copy from the heap and does not replace proper secret management.
 
-## 11. Lỗi phổ biến và cách phân tích
+## 11. Common Errors and Diagnostics
 
-| Triệu chứng hoặc nhầm lẫn | Nguyên nhân điển hình / cách xử lý |
+| Symptom or Confusion | Typical Cause / Resolution |
 | --- | --- |
-| `FileNotFoundException` hoặc `NoSuchFileException` khi load | Sai đường dẫn/thư mục làm việc, file không mount trong container, hoặc quyền truy cập file không đúng. |
-| Nạp kho thất bại với thông báo mật khẩu/giải mã | Sai `storepass`, file hỏng, provider hoặc thuật toán PKCS12 không tương thích. Xác nhận file nguồn và môi trường thay vì thử mật khẩu trong log. |
-| `UnrecoverableKeyException` khi truy xuất khóa | Mật khẩu bảo vệ key entry không đúng hoặc cách quản lý password không khớp công cụ/provider. |
-| `containsAlias` trả `false` | Alias sai, trường hợp khác chữ hoa/chữ thường, hoặc đang nạp nhầm file. In danh sách alias an toàn (không in private key). |
-| `isCertificateEntry("service-tls") == false` | Đây là `PrivateKeyEntry`, có chứa certificate chain nhưng không phải `TrustedCertificateEntry`. |
-| `getCertificateChain(alias) == null` | Alias không tồn tại hoặc không gắn với entry có chain. Kiểm tra `containsAlias` và `isKeyEntry`. |
-| TLS báo `PKIX path building failed` | Chưa có trust anchor phù hợp, chain không đầy đủ, CA không được duyệt; việc có file .p12 không tự tạo lòng tin. |
-| TLS báo lỗi hostname | Chứng thư không có SAN khớp host thực tế hoặc ứng dụng dùng sai DNS/IP. |
-| `keytool -importcert` không tạo identity | Nhập chứng thư vào alias mới chỉ tạo trusted certificate, không tạo private key; cần tạo/import key entry và gắn certificate reply đúng alias. |
-| Chạy được trên JDK này nhưng không mở được bằng công cụ khác | Provider/thuật toán bảo vệ PBES/MAC hoặc chính sách mật khẩu khác nhau. Kiểm tra bằng công cụ phiên bản đích và cân nhắc cấu hình xuất tương thích theo chính sách. |
-| `keyStore.getType()` không theo mong muốn | Chương trình chọn kiểu từ `KeyStore.getDefaultType()` hoặc cấu hình provider khác; dùng `getInstance("PKCS12")` khi cần rõ ràng. |
-| Mật khẩu có vẻ đúng nhưng không thể handshake | Mật khẩu chỉ mở kho; vẫn cần private key đúng alias, cert chain và quyền/thuộc tính chứng thư phù hợp với TLS. |
+| `FileNotFoundException` or `NoSuchFileException` on load | Wrong path/working directory, missing container mount, or insufficient file permissions. |
+| Store load fails with password/decryption error | Wrong `storepass`, corrupted file, incompatible provider or PKCS12 algorithm. Verify source file and environment instead of logging passwords. |
+| `UnrecoverableKeyException` when retrieving key | Incorrect key-entry password or password handling mismatch across tools/providers. |
+| `containsAlias` returns `false` | Wrong alias, case mismatch, or wrong file loaded. Safely list aliases (never log private keys). |
+| `isCertificateEntry("service-tls") == false` | It is a `PrivateKeyEntry`, which includes a certificate chain but is not a `TrustedCertificateEntry`. |
+| `getCertificateChain(alias) == null` | Alias missing or not a key entry with a chain. Check `containsAlias` and `isKeyEntry`. |
+| TLS reports `PKIX path building failed` | Missing matching trust anchor, incomplete chain, or unapproved CA; possessing a `.p12` file does not establish trust. |
+| TLS reports hostname mismatch | Certificate lacks a SAN matching the actual host or application connects to the wrong DNS/IP. |
+| `keytool -importcert` does not create an identity | Importing into a new alias creates a trusted certificate, not a private key; create/import a key entry and attach the certificate reply to that alias. |
+| Opens on this JDK but fails in another tool | Different PBES/MAC protection algorithms or password policies. Test with target tool versions and adjust export settings per policy. |
+| `keyStore.getType()` is unexpected | Code relied on `KeyStore.getDefaultType()` or another provider setting; use `getInstance("PKCS12")` when explicitness is needed. |
+| Password works yet TLS handshake fails | Password only unlocks the store; you still need the right alias private key, cert chain, and TLS-valid extensions. |
 
-Một quy trình kiểm tra có thứ tự: **(1) xác nhận loại và file kho → (2) liệt kê alias và entry type → (3) kiểm tra cert chain/SAN/expiry → (4) nạp bằng `KeyStore` → (5) cấu hình key/trust manager → (6) kiểm tra handshake và chính sách trust thực tế**. Quy trình này giúp không nhầm lỗi mật khẩu với lỗi xác minh chứng thư.
+An ordered diagnostic checklist: **(1) verify store type and file → (2) list aliases and entry types → (3) inspect cert chain/SAN/expiry → (4) load via `KeyStore` → (5) configure key/trust managers → (6) test actual handshakes and trust policies**. This prevents confusing password errors with certificate-verification failures.
 
-## 12. Ôn tập tình huống
+## 12. Scenario Review
 
-**Tình huống 1.** Một backend có `service.p12` chứa `PrivateKeyEntry` và `trust.p12` chứa root CA công ty. Khi backend triển khai mTLS, kho nào cấp danh tính và kho nào xác minh đối tác? **`service.p12` cấp private key/chứng thư cho `KeyManagerFactory`; `trust.p12` cấp trust anchors cho `TrustManagerFactory`**.
+**Scenario 1.** A backend has `service.p12` holding a `PrivateKeyEntry` and `trust.p12` holding the company root CA. When configuring mTLS, which supplies identity and which verifies peers? **`service.p12` supplies the private key/cert to `KeyManagerFactory`; `trust.p12` supplies trust anchors to `TrustManagerFactory`**.
 
-**Tình huống 2.** Bạn chạy `keytool -exportcert -rfc` và gửi `service-cert.pem` cho client. Client có thể dùng tệp đó để ký thay server không? **Không**: file xuất chỉ có chứng thư/public key, không có private key.
+**Scenario 2.** You run `keytool -exportcert -rfc` and send `service-cert.pem` to a client. Can the client use that file to impersonate the server's signature? **No**: the exported file contains only the public certificate/public key, never the private key.
 
-**Tình huống 3.** Một file `mykeys.p12` có alias `service-tls` kiểu `PrivateKeyEntry`. `isCertificateEntry("service-tls")` là `false`. Điều đó chứng tỏ không có chứng thư? **Không**: entry chứa certificate chain; phải kiểm tra `getCertificateChain` / `getCertificate`.
+**Scenario 3.** `mykeys.p12` has alias `service-tls` of type `PrivateKeyEntry`. `isCertificateEntry("service-tls")` is `false`. Does that mean it has no certificate? **No**: the entry holds a certificate chain; inspect `getCertificateChain` / `getCertificate`.
 
-**Tình huống 4.** Trên JDK 21, `KeyStore.getDefaultType()` trả ra tên không phải PKCS12. Có mâu thuẫn với JEP 229? **Không hẳn**: đây là giá trị cấu hình bảo mật tại runtime. Dùng `getInstance("PKCS12")` nếu ứng dụng yêu cầu loại kho này.
+**Scenario 4.** On JDK 21, `KeyStore.getDefaultType()` returns something other than PKCS12. Does that contradict JEP 229? **Not necessarily**: that reflects runtime security configuration. Call `getInstance("PKCS12")` when the application requires PKCS12.
 
-**Tình huống 5.** Certificate server đã hết hạn nhưng mật khẩu PKCS12 vẫn mở đúng. Có thể bỏ kiểm tra ngày hiệu lực? **Không**: mở kho là một bước; TLS vẫn cần xác minh chứng thư hợp lệ theo chính sách và thời gian thực tế.
+**Scenario 5.** The server certificate expired, yet the PKCS12 password still opens the store. Can expiration checks be skipped? **No**: unlocking the store is one step; TLS must still validate certificate validity against policy and current time.
 
-## 13. Tài liệu chuẩn để tra cứu tiếp
+## 13. Standard References for Further Lookup
 
-- OpenJDK [JEP 229: Create PKCS12 Keystores by Default](https://openjdk.org/jeps/229) — thay đổi mặc định từ Java 9, tương thích khi đọc kho.
-- Java SE [`java.security.KeyStore` (JDK 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html) — API chuẩn, phân loại `PrivateKeyEntry`, `TrustedCertificateEntry`, `SecretKeyEntry`, `load/store/getEntry`.
-- Oracle [Java Cryptography Architecture (JCA) Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — định dạng PKCS12, key management và kiến trúc provider.
-- Oracle [`keytool` — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/keytool.html) — tham số `-genkeypair`, `-exportcert`, `-importcert`, `-list`, mật khẩu và chứng thư.
-- Java [JDK Trust Management](https://ops.java/security/trust/) — phân biệt keystore/truststore và trust anchors.
+- OpenJDK [JEP 229: Create PKCS12 Keystores by Default](https://openjdk.org/jeps/229) — default change in Java 9 and store-reading compatibility.
+- Java SE [`java.security.KeyStore` (JDK 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html) — standard API, `PrivateKeyEntry`, `TrustedCertificateEntry`, `SecretKeyEntry`, `load/store/getEntry`.
+- Oracle [Java Cryptography Architecture (JCA) Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — PKCS12 format, key management, and provider architecture.
+- Oracle [`keytool` — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/keytool.html) — `-genkeypair`, `-exportcert`, `-importcert`, `-list`, passwords, and certificates.
+- Java [JDK Trust Management](https://ops.java/security/trust/) — distinguishing keystores/truststores and trust anchors.
 
-**Điều cần nhớ:** **PKCS12** là định dạng kho khóa/chứng thư chuẩn và là **mặc định từ JDK 9**. Dùng `KeyStore.getInstance("PKCS12")` khi cần hợp đồng định dạng rõ ràng; giữ **private key và chain ở identity keystore**, giữ **chứng thư được duyệt ở truststore**, và kết hợp xác minh TLS đúng cách với quản lý secrets nghiêm túc.
+**Key takeaway:** **PKCS12** is the standard keystore/truststore format and the **default since JDK 9**. Use `KeyStore.getInstance("PKCS12")` when an explicit format contract is needed; keep **private keys and chains in identity keystores**, keep **approved certificates in truststores**, and pair proper TLS verification with disciplined secret management.

@@ -1,129 +1,129 @@
-# Tách cấu hình preview và incubator khỏi cấu hình phát hành mặc định
+# Separating Preview and Incubator Configuration from Default Release Configuration
 
-Một dự án Java 25 có thể dùng đồng thời API ổn định, preview feature và incubator module. Ba nhóm này có vòng đời và cách bật khác nhau. Nếu đưa mọi cờ vào cấu hình build mặc định, artifact phát hành có thể vô tình phụ thuộc vào API chưa ổn định hoặc module thử nghiệm; nếu chỉ bật cờ lúc compile mà quên runtime, ứng dụng hoặc test sẽ không khởi chạy.
+A Java 25 project may simultaneously use stable APIs, preview features, and incubator modules. These three groups have different lifecycles and activation mechanisms. Putting all flags into the default build configuration risks making the release artifact accidentally depend on unstable APIs or experimental modules; enabling flags only at compile time while forgetting runtime prevents the application or tests from starting.
 
-Bài này thuộc chương **Build và triển khai** của module **JAVA_VERSION_JAVA25**. Mục tiêu là tạo cấu hình phát hành mặc định chỉ dùng Java SE API ổn định, đồng thời cung cấp các cấu hình opt-in riêng cho preview và incubator khi nhóm phát triển chủ động thử nghiệm. Cấu hình compile, test, đóng gói và runtime phải nhất quán; artifact thử nghiệm phải được nhận diện rõ trước khi triển khai.
+This lesson belongs to the **Build and Deployment** chapter of the **JAVA_VERSION_JAVA25** module. The goal is to establish a default release configuration that uses only stable Java SE APIs, while providing separate opt-in configurations for preview and incubator features when the development team intentionally experiments. Compile, test, packaging, and runtime configurations must remain consistent; experimental artifacts must be clearly identified before deployment.
 
-> **Phạm vi:** các ví dụ sử dụng JDK 25. Preview feature phải được biên dịch và chạy bằng JDK 25. Incubator module được bật riêng bằng module system. Khi chuyển sang JDK khác, hãy kiểm tra JEP và API của release đích, rồi biên dịch lại source bằng toolchain đích.
+> **Scope:** examples use JDK 25. Preview features must be compiled and run with JDK 25. Incubator modules are enabled separately via the module system. When moving to another JDK, check the target release's JEPs and APIs, then recompile source using the target toolchain.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt API ổn định, preview feature, incubator module và experimental feature.
-2. Nhận diện các preview feature và incubator module có trong JDK 25.
-3. Giữ cấu hình phát hành mặc định không bật preview và không thêm incubator module.
-4. Bật preview đúng ở cả compiler và runtime.
-5. Bật incubator module đúng ở compile time và runtime.
-6. Kết hợp preview và incubator mà không trộn lẫn ý nghĩa của hai loại cờ.
-7. Tổ chức profile Maven và property Gradle cho cấu hình opt-in.
-8. Tách source set, output directory, artifact và container image theo mục đích.
-9. Đóng gói custom runtime bằng jlink/jpackage khi cần.
-10. Thiết kế CI kiểm tra cấu hình mặc định và cấu hình thử nghiệm riêng.
-11. Phát hiện class file preview bị đưa nhầm vào artifact phát hành.
-12. Lập kế hoạch chuyển khỏi preview/incubator khi API thay đổi hoặc trở thành stable.
+1. Distinguish stable APIs, preview features, incubator modules, and experimental features.
+2. Identify the preview features and incubator modules present in JDK 25.
+3. Keep the default release configuration free of preview flags and incubator modules.
+4. Enable preview properly at both compiler and runtime.
+5. Enable incubator modules properly at compile time and runtime.
+6. Combine preview and incubator without mixing up the meaning of the two flags.
+7. Organize Maven profiles and Gradle properties for opt-in configurations.
+8. Separate source sets, output directories, artifacts, and container images by purpose.
+9. Package custom runtimes with jlink/jpackage when needed.
+10. Design CI to test default configuration and experimental configurations separately.
+11. Detect preview class files accidentally included in a release artifact.
+12. Plan migration away from preview/incubator when APIs change or become stable.
 
-## 2. Bốn loại tính năng cần phân biệt
+## 2. Four feature categories to distinguish
 
-Không phải tính năng mới nào trong JDK cũng cần bật cùng một cờ.
+Not every new feature in the JDK is enabled with the same flag.
 
-| Loại | Ý nghĩa | Cách dùng | Mức ổn định |
+| Category | Meaning | How to use | Stability level |
 |---|---|---|---|
-| **Stable API/feature** | Đã được chuẩn hóa và đưa vào nền tảng Java SE | Dùng theo API bình thường; không cần preview flag | Permanent trong release |
-| **Preview feature** | Đã có thiết kế và implementation nhưng còn có thể thay đổi hoặc bị loại bỏ | **--enable-preview** lúc compile và runtime | Gắn với một JDK release |
-| **Incubator module** | API/module được đưa vào để thử nghiệm, thu thập phản hồi và có thể thay đổi hoặc bị loại bỏ | Chủ động thêm module, ví dụ **--add-modules** | Không phải API ổn định |
-| **Experimental feature** | Tính năng thử nghiệm ở cấp triển khai/JVM, có cơ chế bật riêng theo tài liệu của tính năng | Dùng tùy chọn cụ thể được JEP/JDK mô tả | Không đồng nghĩa với preview hoặc incubator |
+| **Stable API/feature** | Standardized and integrated into the Java SE platform | Use normal APIs; no preview flag needed | Permanent in the release |
+| **Preview feature** | Designed and implemented, but subject to change or removal | **--enable-preview** at compile and runtime | Tied to a single JDK release |
+| **Incubator module** | API/module included for experimentation, feedback gathering, and subject to change or removal | Explicitly add the module, e.g., **--add-modules** | Not a stable API |
+| **Experimental feature** | Experimental feature at the implementation/JVM level, with its own activation mechanism per feature documentation | Use the specific options described by the JEP/JDK | Not synonymous with preview or incubator |
 
-### 2.1. Preview không đồng nghĩa với incubator
+### 2.1. Preview is not synonymous with incubator
 
-Preview feature có thể là tính năng ngôn ngữ hoặc API preview thuộc Java SE. Trong JDK 25, ví dụ gồm Structured Concurrency và PEM Encodings of Cryptographic Objects.
+A preview feature can be a language feature or preview API belonging to Java SE. In JDK 25, examples include Structured Concurrency and PEM Encodings of Cryptographic Objects.
 
-Incubator module là một module riêng trong module graph. JDK 25 có **jdk.incubator.vector**. Việc thêm module này vào module graph không biến nó thành preview API, và **--enable-preview** không tự thêm module này vào ứng dụng.
+An incubator module is a separate module in the module graph. JDK 25 includes **jdk.incubator.vector**. Adding this module to the module graph does not turn it into a preview API, and **--enable-preview** does not automatically add this module to the application.
 
-### 2.2. Experimental là nhóm riêng
+### 2.2. Experimental is a separate category
 
-JDK 25 còn có JEP 509 — JFR CPU-Time Profiling (Experimental). Không phân loại JEP này thành preview feature hay incubator module. Nếu ứng dụng cần tính năng experimental, hãy đọc tùy chọn bật riêng của JEP và ghi nó trong inventory runtime; không tự suy ra rằng cần **--enable-preview** hoặc **--add-modules**.
+JDK 25 also includes JEP 509 — JFR CPU-Time Profiling (Experimental). Do not classify this JEP as a preview feature or an incubator module. If an application needs an experimental feature, read that JEP's specific activation options and record them in the runtime inventory; do not assume **--enable-preview** or **--add-modules** is required.
 
-## 3. Danh sách preview feature trong JDK 25
+## 3. List of preview features in JDK 25
 
-JDK 25 có bốn preview feature chính:
+JDK 25 has four main preview features:
 
-| JEP | Tên | Loại preview | Lưu ý khi build |
+| JEP | Name | Preview type | Build notes |
 |---|---|---|---|
-| **JEP 470** | PEM Encodings of Cryptographic Objects | Preview API | Các API **PEMEncoder**, **PEMDecoder**, **PEMRecord**, **DEREncodable** và một số method mã hóa khóa cần preview |
-| **JEP 502** | Stable Values | Preview API | API **StableValue** của JDK 25 là preview; khi nhắm tới JDK mới hơn phải kiểm tra API thay thế |
-| **JEP 505** | Structured Concurrency (Fifth Preview) | Preview API | **StructuredTaskScope** và các kiểu liên quan cần preview |
-| **JEP 507** | Primitive Types in Patterns, instanceof, and switch (Third Preview) | Preview ngôn ngữ | Cú pháp pattern matching cho primitive cần preview |
+| **JEP 470** | PEM Encodings of Cryptographic Objects | Preview API | **PEMEncoder**, **PEMDecoder**, **PEMRecord**, **DEREncodable**, and certain key encoding methods require preview |
+| **JEP 502** | Stable Values | Preview API | JDK 25's **StableValue** API is preview; when targeting newer JDKs, check replacement APIs |
+| **JEP 505** | Structured Concurrency (Fifth Preview) | Preview API | **StructuredTaskScope** and related types require preview |
+| **JEP 507** | Primitive Types in Patterns, instanceof, and switch (Third Preview) | Language preview | Pattern matching syntax for primitives requires preview |
 
-Các tính năng trên là snapshot của JDK 25. Một preview feature có thể được preview lại với thay đổi, trở thành permanent hoặc bị loại bỏ ở release sau. Không mang class file preview của JDK 25 sang JDK khác và kỳ vọng nó vẫn chạy.
+The features above are a snapshot of JDK 25. A preview feature may be re-previewed with changes, become permanent, or be removed in a subsequent release. Do not carry JDK 25 preview class files to another JDK expecting them to run.
 
-### 3.1. Kiểm tra preview API từ JDK
+### 3.1. Checking preview APIs from the JDK
 
-JDK 25 cung cấp Preview API List trong tài liệu Java SE API. Trang này liệt kê các kiểu và method được đánh dấu preview, ví dụ:
+JDK 25 provides a Preview API List in the Java SE API documentation. This page lists types and methods marked as preview, such as:
 
 - **java.lang.StableValue**.
 - **java.security.DEREncodable**, **PEMEncoder**, **PEMDecoder**, **PEMRecord**.
-- **java.util.concurrent.StructuredTaskScope** và các kiểu lồng bên trong.
-- Một số method preview trong **javax.crypto.EncryptedPrivateKeyInfo**.
+- **java.util.concurrent.StructuredTaskScope** and nested types.
+- Certain preview methods in **javax.crypto.EncryptedPrivateKeyInfo**.
 
-Khi review source, kiểm tra cả import và lời gọi method preview. Không phải mọi preview feature đều xuất hiện dưới dạng một class có tên dễ nhận ra; JEP 507 là thay đổi ngôn ngữ.
+When reviewing source code, check both imports and preview method calls. Not every preview feature appears as an easily recognizable class name; JEP 507 is a language change.
 
-### 3.2. Không bật preview cho tính năng đã final
+### 3.2. Do not enable preview for finalized features
 
-JDK 25 cũng có nhiều tính năng đã trở thành permanent. Ví dụ:
+JDK 25 also has many features that became permanent. For example:
 
-| JEP | Tính năng | Cần preview flag? |
+| JEP | Feature | Needs preview flag? |
 |---|---|---|
-| JEP 506 | Scoped Values | Không |
-| JEP 510 | Key Derivation Function API | Không |
-| JEP 511 | Module Import Declarations | Không |
-| JEP 512 | Compact Source Files and Instance Main Methods | Không |
-| JEP 513 | Flexible Constructor Bodies | Không |
-| JEP 514/515 | Ahead-of-Time Command-Line Ergonomics / Method Profiling | Không phải preview API |
+| JEP 506 | Scoped Values | No |
+| JEP 510 | Key Derivation Function API | No |
+| JEP 511 | Module Import Declarations | No |
+| JEP 512 | Compact Source Files and Instance Main Methods | No |
+| JEP 513 | Flexible Constructor Bodies | No |
+| JEP 514/515 | Ahead-of-Time Command-Line Ergonomics / Method Profiling | Not a preview API |
 
-Nếu source chỉ dùng các tính năng đã final này, cấu hình release mặc định vẫn biên dịch bằng **--release 25** mà không cần **--enable-preview**.
+If source only uses these finalized features, the default release configuration still compiles with **--release 25** without needing **--enable-preview**.
 
-## 4. Incubator module trong JDK 25
+## 4. Incubator module in JDK 25
 
-JDK 25 cung cấp **Vector API (Tenth Incubator)** theo JEP 508 trong module:
+JDK 25 provides **Vector API (Tenth Incubator)** via JEP 508 in module:
 
 ```text
 jdk.incubator.vector
 ```
 
-Vector API biểu diễn phép tính trên các lane dữ liệu để runtime có thể biên dịch thành lệnh SIMD phù hợp với phần cứng, ví dụ AVX trên x64 hoặc NEON trên AArch64.
+The Vector API expresses computations over data lanes so the runtime can compile them into hardware-appropriate SIMD instructions, such as AVX on x64 or NEON on AArch64.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Đây là incubator module, không phải preview feature.
-- Module có tên **jdk.incubator.vector**.
-- API có thể thay đổi hoặc bị loại bỏ ở release tương lai.
-- Hiệu năng phụ thuộc CPU, vector species, JIT compiler và workload.
-- Có scalar fallback khi runtime không thể biên dịch phép toán thành vector instruction.
-- Cần benchmark trên phần cứng triển khai; không giả định dùng Vector API luôn nhanh hơn code scalar.
+- This is an incubator module, not a preview feature.
+- The module is named **jdk.incubator.vector**.
+- The API may change or be removed in a future release.
+- Performance depends on CPU, vector species, JIT compiler, and workload.
+- A scalar fallback exists when the runtime cannot compile operations into vector instructions.
+- Benchmark on deployment hardware; do not assume Vector API is always faster than scalar code.
 
-Tài liệu JDK 25 ghi rõ module này là incubating feature và có thể bị loại bỏ trong một release tương lai. Vì vậy, hãy cô lập phần phụ thuộc Vector API và duy trì đường thực thi thay thế phù hợp.
+JDK 25 documentation states clearly that this module is an incubating feature and may be removed in a future release. Therefore, isolate Vector API dependencies and maintain an appropriate fallback execution path.
 
-## 5. Nguyên tắc cấu hình phát hành mặc định
+## 5. Default release configuration principles
 
-Cấu hình mặc định phải phản ánh artifact mà nhóm muốn phát hành thường xuyên.
+The default configuration should reflect the artifact the team intends to release regularly.
 
 **Default release profile:**
 
-- Compile với **--release 25**.
-- Không truyền **--enable-preview**.
-- Không thêm **jdk.incubator.vector** vào module graph nếu ứng dụng không dùng module đó.
-- Không dùng source hoặc dependency phụ thuộc preview/incubator.
-- Test và runtime chạy với cấu hình bình thường.
-- Artifact được đóng gói trong output directory riêng của cấu hình release.
+- Compile with **--release 25**.
+- Do not pass **--enable-preview**.
+- Do not add **jdk.incubator.vector** to the module graph if the application does not use that module.
+- Do not use sources or dependencies relying on preview/incubator.
+- Tests and runtime execute under normal configuration.
+- Artifacts are packaged into the release configuration's own output directory.
 
-Cấu hình này vẫn sử dụng được các tính năng đã final của Java 25.
+This configuration can still use all finalized Java 25 features.
 
-### 5.1. Vì sao phải tách output directory?
+### 5.1. Why separate output directories?
 
-Nếu build preview ghi class file vào cùng thư mục với build release, file cũ có thể còn sót lại sau khi đổi profile. Artifact sau đó có thể chứa class preview dù lệnh build hiện tại không bật preview.
+If a preview build writes class files into the same directory as the release build, old files may remain after switching profiles. The resulting artifact might then contain preview classes even though the current build command does not enable preview.
 
-Dùng output directory riêng, ví dụ:
+Use separate output directories, for example:
 
 ```text
 build/
@@ -141,24 +141,24 @@ build/
     app-vector.jar
 ```
 
-Với Maven, có thể dùng module hoặc profile/source layout riêng và luôn clean khi đổi chế độ build. Với Gradle, dùng source set/task/output riêng khi dự án có nhiều artifact. Không tái sử dụng output của một chế độ cho chế độ khác.
+With Maven, you can use separate modules or profiles/source layouts and always run clean when switching build modes. With Gradle, use separate source sets/tasks/outputs when a project produces multiple artifacts. Never reuse one mode's output for another mode.
 
-### 5.2. Đặt tên artifact thể hiện mức ổn định
+### 5.2. Naming artifacts to reflect stability level
 
-Ví dụ:
+Example:
 
-| Artifact | Nội dung | Cách sử dụng |
+| Artifact | Contents | Usage |
 |---|---|---|
-| **orders-service.jar** | Chỉ API ổn định | Artifact phát hành mặc định |
-| **orders-service-preview25.jar** | Có preview feature JDK 25 | Chỉ thử nghiệm trên JDK 25 có bật preview |
-| **orders-service-vector25.jar** | Có phụ thuộc Vector API incubator | Chỉ chạy trên runtime có module Vector |
-| **orders-service-preview-vector25.jar** | Có cả preview và incubator | Chỉ dùng cho test/benchmark có cấu hình rõ |
+| **orders-service.jar** | Stable APIs only | Default release artifact |
+| **orders-service-preview25.jar** | Uses JDK 25 preview features | Only for testing on JDK 25 with preview enabled |
+| **orders-service-vector25.jar** | Depends on Vector API incubator | Only runs on runtimes containing the Vector module |
+| **orders-service-preview-vector25.jar** | Uses both preview and incubator | Only for explicitly configured testing/benchmarking |
 
-Tên chỉ là quy ước minh họa. Điều quan trọng là registry, image tag và deployment manifest thể hiện chính xác artifact phụ thuộc tính năng nào.
+Names are illustrative conventions only. What matters is that the registry, image tag, and deployment manifest accurately express which features an artifact depends on.
 
-## 6. Cấu hình mặc định bằng javac và java
+## 6. Default configuration with javac and java
 
-Với source chỉ dùng API ổn định:
+For source using only stable APIs:
 
 ```bash
 javac --release 25 \
@@ -168,13 +168,13 @@ javac --release 25 \
 java -cp build/release/classes example.Main
 ```
 
-Không thêm **--enable-preview** hoặc **--add-modules jdk.incubator.vector** nếu source không cần chúng.
+Do not add **--enable-preview** or **--add-modules jdk.incubator.vector** if source does not need them.
 
-**--release 25** đặt ngôn ngữ, API Java SE và bytecode target theo Java 25. Nó không bật preview và cũng không tự thêm incubator module.
+**--release 25** sets language, Java SE API, and bytecode target to Java 25. It neither enables preview nor automatically adds incubator modules.
 
-## 7. Cấu hình preview riêng cho JDK 25
+## 7. Separate preview configuration for JDK 25
 
-Để biên dịch source sử dụng preview feature của JDK 25, phải dùng compiler JDK 25 và bật preview:
+To compile source using a JDK 25 preview feature, you must use the JDK 25 compiler and enable preview:
 
 ```bash
 javac --enable-preview --release 25 -Xlint:preview \
@@ -182,7 +182,7 @@ javac --enable-preview --release 25 -Xlint:preview \
       src/preview25/java/example/PreviewMain.java
 ```
 
-Chạy bằng runtime JDK 25 với cùng chế độ preview:
+Run with the JDK 25 runtime using the same preview mode:
 
 ```bash
 java --enable-preview \
@@ -190,32 +190,32 @@ java --enable-preview \
      example.PreviewMain
 ```
 
-### 7.1. Ý nghĩa từng tùy chọn
+### 7.1. Meaning of each option
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 |---|---|
-| **--enable-preview** | Bật hỗ trợ preview feature của release JDK đang dùng |
-| **--release 25** | Giới hạn source/API/bytecode theo Java SE 25 |
-| **-Xlint:preview** | Hiển thị chi tiết cảnh báo về việc dùng preview |
-| **-d** | Đưa class file vào output directory riêng |
+| **--enable-preview** | Enables preview feature support for the JDK release in use |
+| **--release 25** | Restricts source/API/bytecode to Java SE 25 |
+| **-Xlint:preview** | Shows detailed warnings about preview usage |
+| **-d** | Places class files into a separate output directory |
 
-Preview phải được bật ở cả compiler và runtime. Nếu chỉ bật khi compile, JVM có thể từ chối class file phụ thuộc preview khi chạy.
+Preview must be enabled at both compiler and runtime. If enabled only at compile time, the JVM will reject preview-dependent class files at execution.
 
-### 7.2. Preview gắn với release
+### 7.2. Preview is tied to the release
 
-Dùng compiler JDK 25 để biên dịch preview của JDK 25. Không dùng compiler JDK 26 hoặc JDK mới hơn với **--enable-preview --release 25** để tái tạo preview của JDK 25. **--enable-preview** chỉ bật preview của chính release mà compiler hiện tại hỗ trợ.
+Use the JDK 25 compiler to compile JDK 25 preview features. Do not use JDK 26 or newer compilers with **--enable-preview --release 25** to reproduce JDK 25 previews. **--enable-preview** only enables preview features of the release supported by the current compiler.
 
-Class file phụ thuộc preview có minor version **65535**. Theo JVM Specification, class file như vậy gắn với release đã định nghĩa preview đó và không được tải bởi một release khác, kể cả khi runtime mới hơn cũng bật preview.
+Preview-dependent class files have minor version **65535**. Per the JVM Specification, such class files are bound to the release that defined that preview and cannot be loaded by another release, even if the newer runtime also has preview enabled.
 
-### 7.3. Không bật preview toàn cục
+### 7.3. Do not enable preview globally
 
-Tránh đặt **--enable-preview** trong các biến môi trường toàn cục như **JDK_JAVA_OPTIONS** cho mọi tiến trình trên máy hoặc container. Cách này khiến test, tool quản trị và ứng dụng không liên quan đều nhận cấu hình preview.
+Avoid placing **--enable-preview** in global environment variables such as **JDK_JAVA_OPTIONS** for every process on a host or container. Doing so forces unrelated tests, administrative tools, and applications to receive preview settings.
 
-Hãy truyền flag qua task/profile cụ thể để có thể audit và tắt dễ dàng.
+Pass the flag through specific tasks/profiles so it can be audited and disabled easily.
 
-## 8. Cấu hình incubator module riêng
+## 8. Separate incubator module configuration
 
-Với ứng dụng dùng Vector API trên classpath hoặc unnamed module, thêm module khi compile:
+For applications using the Vector API on the classpath or unnamed module, add the module during compilation:
 
 ```bash
 javac --release 25 \
@@ -224,7 +224,7 @@ javac --release 25 \
       src/vector25/java/example/VectorMain.java
 ```
 
-Khi chạy, cũng thêm module:
+When running, also add the module:
 
 ```bash
 java --add-modules jdk.incubator.vector \
@@ -232,11 +232,11 @@ java --add-modules jdk.incubator.vector \
      example.VectorMain
 ```
 
-**--add-modules** yêu cầu module system đưa module được chỉ định vào module graph. Compiler có thể cần tùy chọn này khi source không nằm trong một named module nhưng tham chiếu API của module bổ sung.
+**--add-modules** instructs the module system to include the specified module in the module graph. The compiler may need this option when source is not inside a named module yet references APIs of the additional module.
 
-### 8.1. Với ứng dụng modular
+### 8.1. With modular applications
 
-Nếu ứng dụng có module descriptor, khai báo dependency trực tiếp:
+If the application has a module descriptor, declare the dependency directly:
 
 ```java
 module com.example.vectorapp {
@@ -244,19 +244,19 @@ module com.example.vectorapp {
 }
 ```
 
-Khi biên dịch named module, module descriptor thể hiện dependency. Khi chạy, module system giải quyết module theo quan hệ requires. Nếu source nằm trong classpath/unnamed module, dùng **--add-modules jdk.incubator.vector** như ví dụ trước.
+When compiling a named module, the module descriptor expresses the dependency. At runtime, the module system resolves the module via the requires relationship. If source lives on the classpath/unnamed module, use **--add-modules jdk.incubator.vector** as in the prior example.
 
-Không thêm requires Vector API vào module mặc định nếu phần code phát hành không dùng Vector API.
+Do not add requires for the Vector API to the default module if the release code does not use the Vector API.
 
-### 8.2. Cảnh báo incubator
+### 8.2. Incubator warnings
 
-Compiler/runtime có thể thông báo đang sử dụng incubator module. Giữ cảnh báo này trong log build và test để reviewer nhận biết artifact có phụ thuộc thử nghiệm.
+The compiler/runtime may emit warnings about using an incubator module. Keep these warnings in build and test logs so reviewers recognize that the artifact carries an experimental dependency.
 
-Không tắt warning một cách toàn cục chỉ để log sạch hơn. Nếu có suppression cần thiết, giới hạn đúng scope và vẫn ghi nhận module trong inventory.
+Do not globally suppress warnings just to keep logs cleaner. If suppression is necessary, limit its exact scope and still record the module in the inventory.
 
-## 9. Kết hợp preview và incubator khi thật sự cần
+## 9. Combining preview and incubator when genuinely needed
 
-Một ứng dụng có thể vừa dùng preview API vừa dùng Vector API. Khi đó, bật cả hai cơ chế riêng biệt:
+An application might use both a preview API and the Vector API. In that case, enable both separate mechanisms:
 
 ```bash
 javac --enable-preview --release 25 \
@@ -275,21 +275,22 @@ java --enable-preview \
      example.Main
 ```
 
-Hai cờ có mục đích khác nhau:
+The two flags serve different purposes:
 
-| Cờ | Bật điều gì? | Không làm gì? |
+| Flag | What does it enable? | What does it NOT do? |
 |---|---|---|
-| **--enable-preview** | Preview feature của JDK 25 | Không tự thêm Vector module |
-| **--add-modules jdk.incubator.vector** | Đưa incubator module vào module graph | Không bật preview API |
+| **--enable-preview** | JDK 25 preview features | Does not automatically add the Vector module |
+| **--add-modules jdk.incubator.vector** | Adds the incubator module to the module graph | Does not enable preview APIs |
 
-Không dùng **--enable-preview** thay cho **--add-modules**, và cũng không dùng **--add-modules** thay cho preview flag.
-## 10. Tách profile trong Maven
+Do not use **--enable-preview** in place of **--add-modules**, and do not use **--add-modules** in place of the preview flag.
 
-Maven nên có một cấu hình mặc định dùng API ổn định và các profile chỉ kích hoạt khi developer hoặc CI yêu cầu.
+## 10. Separating profiles in Maven
 
-### 10.1. Cấu hình mặc định
+Maven should have a default configuration using stable APIs and profiles activated only when developers or CI request them.
 
-Phần cấu hình cơ sở trong pom.xml:
+### 10.1. Default configuration
+
+Base configuration section in pom.xml:
 
 ```xml
 <properties>
@@ -309,13 +310,13 @@ Phần cấu hình cơ sở trong pom.xml:
 </build>
 ```
 
-Không đặt **--enable-preview** hoặc **--add-modules jdk.incubator.vector** trong cấu hình cơ sở.
+Do not place **--enable-preview** or **--add-modules jdk.incubator.vector** in the base configuration.
 
-Ghim phiên bản tương thích của Maven Compiler Plugin, Surefire và Failsafe trong dự án thật; không phụ thuộc vào phiên bản plugin cũ được kế thừa ngầm từ super POM. Đồng thời xác nhận Maven đang chạy với JDK 25 hoặc compiler toolchain trỏ đúng JDK 25.
+Pin compatible versions of Maven Compiler Plugin, Surefire, and Failsafe in a real project; do not rely on old plugin versions implicitly inherited from the super POM. Also verify that Maven runs on JDK 25 or that the compiler toolchain points to JDK 25.
 
-### 10.2. Profile preview
+### 10.2. Preview profile
 
-Thêm profile opt-in:
+Add an opt-in profile:
 
 ```xml
 <profiles>
@@ -356,17 +357,17 @@ Thêm profile opt-in:
 </profiles>
 ```
 
-Kích hoạt có chủ đích:
+Activate intentionally:
 
 ```bash
 mvn -Ppreview-jdk25 clean verify
 ```
 
-Compiler và test JVM đều cần preview. Nếu dùng plugin khác để khởi chạy ứng dụng hoặc integration test, truyền **--enable-preview** cho JVM do plugin đó tạo ra.
+Both compiler and test JVMs need preview. If using another plugin to launch the application or integration tests, pass **--enable-preview** to the JVM spawned by that plugin.
 
-### 10.3. Profile incubator Vector API
+### 10.3. Vector API incubator profile
 
-Profile riêng cho Vector API:
+Separate profile for the Vector API:
 
 ```xml
 <profile>
@@ -405,17 +406,17 @@ Profile riêng cho Vector API:
 </profile>
 ```
 
-Kích hoạt:
+Activate:
 
 ```bash
 mvn -Pvector-jdk25 clean verify
 ```
 
-Nếu một build cần cả preview và Vector API, hãy tạo profile tổng hợp hoặc hợp nhất các compiler arguments và runtime arguments thành một cấu hình rõ ràng. Không để cấu hình của profile này ghi đè mất cờ cần thiết của profile kia. Kiểm tra effective POM và command line thực tế của test JVM.
+If a build needs both preview and the Vector API, create a combined profile or merge compiler arguments and runtime arguments into one explicit configuration. Do not let one profile's configuration overwrite flags needed by the other. Inspect the effective POM and the actual test JVM command line.
 
-### 10.4. Profile tổng hợp preview + incubator
+### 10.4. Combined preview + incubator profile
 
-Khi có use case cần cả hai, có thể khai báo profile riêng:
+When a use case requires both, declare a dedicated profile:
 
 ```xml
 <profile>
@@ -456,13 +457,13 @@ Khi có use case cần cả hai, có thể khai báo profile riêng:
 </profile>
 ```
 
-Đây là profile thử nghiệm. Không kích hoạt nó trong pipeline release mặc định.
+This is an experimental profile. Do not activate it in the default release pipeline.
 
-## 11. Tách cấu hình trong Gradle
+## 11. Separating configuration in Gradle
 
-Gradle có thể bật từng nhóm bằng project property. Cấu hình dưới đây dùng Kotlin DSL trong build.gradle.kts.
+Gradle can toggle each group via project properties. The configuration below uses Kotlin DSL in build.gradle.kts.
 
-### 11.1. Cấu hình mặc định và opt-in properties
+### 11.1. Default configuration and opt-in properties
 
 ```kotlin
 java {
@@ -513,71 +514,71 @@ tasks.withType<JavaExec>().configureEach {
 }
 ```
 
-Không truyền property nào thì build dùng cấu hình release mặc định: chỉ **--release 25**.
+When no property is passed, the build uses the default release configuration: only **--release 25**.
 
-### 11.2. Chạy từng chế độ
+### 11.2. Running each mode
 
-Build/test release mặc định:
+Default release build/test:
 
 ```bash
 ./gradlew clean test
 ```
 
-Build/test preview:
+Preview build/test:
 
 ```bash
 ./gradlew clean test -Pjdk25Preview
 ```
 
-Build/test Vector API:
+Vector API build/test:
 
 ```bash
 ./gradlew clean test -Pjdk25Vector
 ```
 
-Build/test cả hai:
+Combined build/test:
 
 ```bash
 ./gradlew clean test -Pjdk25Preview -Pjdk25Vector
 ```
 
-Với Groovy DSL, dùng cùng nguyên tắc: đọc project property, thêm compiler args vào JavaCompile, thêm JVM args vào Test và JavaExec. Không đưa hai cờ thử nghiệm vào cấu hình global nếu không phải mọi task đều cần chúng.
+With Groovy DSL, apply the same principle: read project properties, add compiler args to JavaCompile, and add JVM args to Test and JavaExec. Do not place the two experimental flags into global configuration if not all tasks need them.
 
-### 11.3. Kiểm tra task do plugin tạo
+### 11.3. Checking tasks created by plugins
 
-Một số plugin tạo JVM riêng để chạy integration test, application, benchmark hoặc code generator. **Test** và **JavaExec** không bao phủ mọi launcher của plugin bên thứ ba. Kiểm tra task graph, command line và log để xác nhận JVM thực tế nhận đúng cờ.
+Some plugins spawn their own JVMs to run integration tests, applications, benchmarks, or code generators. **Test** and **JavaExec** do not cover every third-party plugin launcher. Inspect the task graph, command lines, and logs to confirm the actual JVM receives the right flags.
 
-## 12. Tách source set và module theo tính ổn định
+## 12. Separating source sets and modules by stability
 
-Nếu dự án có nhiều loại code, tách source để cấu hình release không vô tình compile phần thử nghiệm.
+If a project has multiple categories of code, separate sources so the release configuration does not accidentally compile experimental parts.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 src/
   main/
-    java/                 # API ổn định, artifact mặc định
+    java/                 # Stable APIs, default artifact
   preview25/
-    java/                 # Source dùng preview của JDK 25
+    java/                 # Sources using JDK 25 preview features
   vector25/
-    java/                 # Source dùng jdk.incubator.vector
+    java/                 # Sources using jdk.incubator.vector
   preview-vector25/
-    java/                 # Source cần cả hai
+    java/                 # Sources needing both
 ```
 
-Cách tổ chức này giúp:
+This organization helps:
 
-- Reviewer nhận ra source phụ thuộc preview/incubator.
-- CI build từng cấu hình riêng.
-- Release artifact không compile nhầm source thử nghiệm.
-- Có thể thay adapter Vector API hoặc preview API mà không đổi public API của ứng dụng.
-- Dễ xóa source thử nghiệm khi tính năng final hoặc khi nhóm quyết định không tiếp tục.
+- Reviewers recognize sources depending on preview/incubator.
+- CI build each configuration separately.
+- Release artifacts avoid compiling experimental sources by mistake.
+- Vector API or preview API adapters can be swapped without changing the application's public API.
+- Experimental sources can be easily removed once features finalize or the team decides not to proceed.
 
-Với dự án lớn, cân nhắc tách thành Maven/Gradle subproject riêng. Module thử nghiệm có thể phụ thuộc module lõi ổn định, còn module lõi không phụ thuộc ngược vào preview/incubator module.
+For large projects, consider separating into distinct Maven/Gradle subprojects. Experimental modules can depend on the stable core module, while the core module must not depend back on preview/incubator modules.
 
-### 12.1. Giữ API thử nghiệm sau adapter
+### 12.1. Keeping experimental APIs behind an adapter
 
-Ví dụ phần xử lý số học có thể có interface ổn định:
+For example, numeric processing might have a stable interface:
 
 ```java
 public interface DistanceCalculator {
@@ -585,15 +586,15 @@ public interface DistanceCalculator {
 }
 ```
 
-Một implementation dùng scalar Java bình thường có thể nằm trong artifact mặc định. Implementation khác dùng Vector API nằm trong module thử nghiệm. Application chọn implementation qua wiring/configuration khi chạy benchmark.
+One implementation using ordinary scalar Java can live in the default artifact. Another implementation using the Vector API lives in the experimental module. The application selects the implementation via wiring/configuration when running benchmarks.
 
-Không để kiểu FloatVector, VectorSpecies hoặc StructuredTaskScope xuất hiện trong public API của module lõi nếu consumer không thể chấp nhận dependency thử nghiệm.
+Do not expose FloatVector, VectorSpecies, or StructuredTaskScope types in the public API of the core module if consumers cannot accept experimental dependencies.
 
-## 13. Đóng gói module incubator bằng jlink
+## 13. Packaging incubator modules with jlink
 
-Với modular application có module-info.java khai báo **requires jdk.incubator.vector**, jlink có thể tạo runtime image chứa module cần thiết.
+For a modular application with module-info.java declaring **requires jdk.incubator.vector**, jlink can create a runtime image containing the required modules.
 
-Ví dụ:
+Example:
 
 ```bash
 jlink \
@@ -602,9 +603,9 @@ jlink \
   --output build/runtime-vector25
 ```
 
-Vì module ứng dụng khai báo **requires jdk.incubator.vector**, module dependency được giải quyết trong graph và được đưa vào runtime image.
+Because the application module declares **requires jdk.incubator.vector**, the module dependency is resolved in the graph and included in the runtime image.
 
-Nếu ứng dụng dùng classpath/unnamed module thay vì module descriptor, khai báo rõ module cần thêm vào root set của jlink:
+If the application uses the classpath/unnamed module instead of a module descriptor, explicitly declare the modules to add to jlink's root set:
 
 ```bash
 jlink \
@@ -613,15 +614,15 @@ jlink \
   --output build/runtime-vector25
 ```
 
-Ví dụ thứ hai chỉ minh họa module set tối thiểu; ứng dụng thật còn cần các module JDK khác như java.logging, java.sql hoặc java.net.http nếu dùng chúng. Xác định module cần thiết bằng dependency analysis và test runtime image.
+The second example only illustrates a minimal module set; real applications also need other JDK modules such as java.logging, java.sql, or java.net.http if used. Determine required modules via dependency analysis and test the runtime image.
 
-Không đưa jdk.incubator.vector vào runtime image phát hành mặc định nếu artifact đó không sử dụng module.
+Do not include jdk.incubator.vector in the default release runtime image if that artifact does not use the module.
 
-## 14. Đóng gói ứng dụng bằng jpackage
+## 14. Packaging applications with jpackage
 
-jpackage có thể tạo application image hoặc installer và sử dụng runtime image đã tạo.
+jpackage can create an application image or installer using a generated runtime image.
 
-Artifact mặc định:
+Default artifact:
 
 ```bash
 jpackage \
@@ -632,7 +633,7 @@ jpackage \
   --runtime-image build/runtime-release
 ```
 
-Artifact thử nghiệm có preview:
+Experimental artifact with preview:
 
 ```bash
 jpackage \
@@ -644,7 +645,7 @@ jpackage \
   --java-options "--enable-preview"
 ```
 
-Artifact dùng Vector API:
+Artifact using the Vector API:
 
 ```bash
 jpackage \
@@ -656,20 +657,21 @@ jpackage \
   --java-options "--add-modules=jdk.incubator.vector"
 ```
 
-Nếu ứng dụng cần cả hai, truyền cả **--enable-preview** và **--add-modules=jdk.incubator.vector** trong java options của launcher. Kiểm thử launcher được tạo ra trên đúng OS/architecture; installer hoặc app image không tự làm preview/incubator API trở nên stable.
-## 15. Cấu hình runtime khi triển khai
+If the application needs both, pass both **--enable-preview** and **--add-modules=jdk.incubator.vector** in the launcher's java options. Test the generated launcher on the exact target OS/architecture; an installer or app image does not make preview/incubator APIs stable.
 
-Compile thành công không đảm bảo runtime được cấu hình đúng. Deployment manifest, service manager hoặc launcher phải giữ đúng cờ cho artifact tương ứng.
+## 15. Runtime configuration at deployment
+
+Compile success does not guarantee proper runtime configuration. Deployment manifests, service managers, or launchers must preserve the right flags for the corresponding artifact.
 
 ### 15.1. Default release
 
-Ví dụ chạy artifact ổn định:
+Example running the stable artifact:
 
 ```bash
 java -Xms512m -Xmx2g -jar orders.jar
 ```
 
-Không có preview flag và không thêm incubator module.
+No preview flags and no extra incubator modules.
 
 ### 15.2. Preview artifact
 
@@ -679,7 +681,7 @@ java --enable-preview \
      -jar orders-preview25.jar
 ```
 
-Runtime phải thuộc JDK 25. Kiểm tra cờ trong process command line và startup log.
+The runtime must be JDK 25. Check the flag in the process command line and startup logs.
 
 ### 15.3. Vector artifact
 
@@ -689,7 +691,7 @@ java --add-modules=jdk.incubator.vector \
      -jar orders-vector25.jar
 ```
 
-Đảm bảo runtime image có module **jdk.incubator.vector**. Nếu chạy từ custom runtime thiếu module, JVM sẽ không thể giải quyết module dependency.
+Ensure the runtime image contains **jdk.incubator.vector**. If running from a custom runtime missing the module, the JVM will be unable to resolve the module dependency.
 
 ### 15.4. Preview + Vector artifact
 
@@ -700,222 +702,222 @@ java --enable-preview \
      -jar orders-preview-vector25.jar
 ```
 
-Không gộp cờ thử nghiệm vào deployment manifest chung của mọi service. Mỗi workload chỉ nhận các cờ cần thiết cho artifact của nó.
+Do not merge experimental flags into a shared deployment manifest across all services. Each workload should only receive the flags needed by its own artifact.
 
-## 16. Thiết kế CI pipeline theo ma trận
+## 16. Designing a matrix CI pipeline
 
-Một pipeline có thể tách thành các job sau:
+A pipeline can be split into the following jobs:
 
 | Job | Compiler | Compile args | Runtime args | Artifact |
 |---|---|---|---|---|
-| **release-default** | JDK 25 | **--release 25** | Không preview/incubator | **app.jar** |
+| **release-default** | JDK 25 | **--release 25** | No preview/incubator | **app.jar** |
 | **preview-jdk25** | JDK 25 | **--enable-preview --release 25** | **--enable-preview** | **app-preview25.jar** |
 | **vector-jdk25** | JDK 25 | **--release 25 --add-modules jdk.incubator.vector** | **--add-modules jdk.incubator.vector** | **app-vector25.jar** |
-| **preview-vector-jdk25** | JDK 25 | Cả hai nhóm cờ | Cả hai nhóm cờ | **app-preview-vector25.jar** |
+| **preview-vector-jdk25** | JDK 25 | Both flag groups | Both flag groups | **app-preview-vector25.jar** |
 
-Job **release-default** phải là job bắt buộc trước khi publish artifact mặc định. Các job preview/incubator là opt-in hoặc chạy trong pipeline thử nghiệm riêng.
+The **release-default** job must be mandatory before publishing the default artifact. The preview/incubator jobs are opt-in or run in a separate experimental pipeline.
 
-### 16.1. Những gì cần kiểm tra trong CI
+### 16.1. What to check in CI
 
-- Ghi **java --version** và **javac --version**.
-- Ghi compiler args và runtime args thực tế.
-- Không dùng chung output directory giữa các job.
-- Chạy unit test và integration test bằng đúng JDK 25.
-- Kiểm tra warning preview/incubator.
-- Kiểm tra artifact name, checksum và metadata.
-- Kiểm tra deployment launcher/container có nhận đúng cờ.
-- Giữ artifact thử nghiệm trong registry hoặc repository riêng nếu chính sách yêu cầu.
-- Không publish preview/incubator artifact dưới tag stable mặc định.
+- Log **java --version** and **javac --version**.
+- Log actual compiler args and runtime args.
+- Do not share output directories across jobs.
+- Run unit tests and integration tests with exact JDK 25.
+- Check preview/incubator warnings.
+- Verify artifact name, checksum, and metadata.
+- Verify deployment launchers/containers receive the right flags.
+- Keep experimental artifacts in a separate registry or repository if policy requires.
+- Do not publish preview/incubator artifacts under the default stable tag.
 
-### 16.2. Kiểm tra class file preview
+### 16.2. Checking preview class files
 
-Class file phụ thuộc preview có minor version **65535**. Có thể dùng **javap -verbose** để kiểm tra class đại diện trong artifact:
+Preview-dependent class files have minor version **65535**. You can use **javap -verbose** to inspect representative classes in an artifact:
 
 ```bash
 javap -verbose -classpath target/app.jar com.example.Main
 ```
 
-Đọc phần **minor version**. Với class file release bình thường, minor version không phải **65535**. Nếu artifact mặc định chứa class preview, kiểm tra lại source set và output directory trước khi publish.
+Read the **minor version** field. For normal release class files, minor version is not **65535**. If the default artifact contains preview classes, re-check source sets and output directories before publishing.
 
-Không chỉ kiểm tra class main. Nếu class khác trong dependency graph được biên dịch bằng preview, ứng dụng vẫn có thể phụ thuộc preview.
+Do not inspect only the main class. If another class in the dependency graph was compiled with preview, the application may still depend on preview.
 
-### 16.3. Kiểm tra incubator dependency
+### 16.3. Checking incubator dependencies
 
-Dùng **jdeps** để xem dependency module của artifact:
+Use **jdeps** to inspect module dependencies of an artifact:
 
 ```bash
 jdeps --multi-release 25 --list-deps --recursive target/app-vector25.jar
 ```
 
-Nếu artifact mặc định không chủ ý dùng Vector API, kiểm tra để bảo đảm **jdk.incubator.vector** không xuất hiện trong module/dependency graph của nó.
+If the default artifact does not intentionally use the Vector API, verify that **jdk.incubator.vector** does not appear in its module/dependency graph.
 
-Với classpath app hoặc artifact có dependency động, kết hợp dependency scan với integration test và runtime log.
+For classpath applications or artifacts with dynamic dependencies, combine dependency scanning with integration tests and runtime logs.
 
-## 17. Quy tắc khi nâng cấp sang JDK khác
+## 17. Rules when upgrading to another JDK
 
-Preview và incubator là các điểm phụ thuộc có thể thay đổi theo release.
+Preview and incubator features are dependency points that can change across releases.
 
-### 17.1. Preview API
+### 17.1. Preview APIs
 
-Khi chuyển từ JDK 25 sang release mới:
+When moving from JDK 25 to a new release:
 
-1. Kiểm tra JEP của preview feature trong release đích.
-2. Xác định feature đã final, được preview lại, đổi API hay bị loại bỏ.
-3. Sửa source theo API của release đích.
-4. Biên dịch lại bằng compiler của release đích.
-5. Chạy test bằng runtime của release đích.
-6. Bỏ **--enable-preview** nếu feature đã final và source không dùng preview khác.
+1. Check the preview feature's JEP in the target release.
+2. Determine whether the feature became final, was re-previewed, changed APIs, or was removed.
+3. Update source code to match the target release's API.
+4. Recompile using the target release's compiler.
+5. Run tests using the target release's runtime.
+6. Remove **--enable-preview** if the feature finalized and source uses no other previews.
 
-Không mang class file preview JDK 25 sang runtime JDK 26 hoặc JDK mới hơn.
+Do not carry JDK 25 preview class files to JDK 26 or newer runtimes.
 
-### 17.2. Incubator module
+### 17.2. Incubator modules
 
-Khi chuyển Vector API sang JDK mới:
+When moving the Vector API to a new JDK:
 
-- Đọc JEP mới nhất của Vector API.
-- So sánh method, vector species và module name.
-- Cập nhật code và benchmark.
-- Kiểm tra CPU architecture được triển khai.
-- Build lại custom runtime image.
-- Kiểm tra scalar fallback và hiệu năng trên workload thật.
-- Giữ adapter để có thể thay implementation khi API thay đổi.
+- Read the latest Vector API JEP.
+- Compare methods, vector species, and module name.
+- Update code and benchmarks.
+- Check deployed CPU architectures.
+- Rebuild custom runtime images.
+- Check scalar fallback and performance on real workloads.
+- Keep an adapter so implementations can be swapped when the API changes.
 
-Không giả định module incubator giữ nguyên signature hoặc tên package qua mọi release.
+Do not assume an incubator module keeps the same signatures or package names across all releases.
 
-### 17.3. Xóa cấu hình thử nghiệm khi không còn cần
+### 17.3. Removing experimental configuration when no longer needed
 
-Khi preview API đã final hoặc module incubator không còn được dùng:
+When a preview API has finalized or an incubator module is no longer used:
 
-- Xóa profile không còn cần.
-- Xóa runtime flag tương ứng.
-- Xóa module khỏi module descriptor và custom runtime image.
-- Xóa source set và artifact thử nghiệm đã hết vòng đời.
-- Bổ sung test xác nhận artifact mặc định không còn phụ thuộc.
-- Cập nhật tài liệu vận hành và CI.
+- Remove unneeded profiles.
+- Remove corresponding runtime flags.
+- Remove the module from module descriptors and custom runtime images.
+- Remove end-of-life experimental source sets and artifacts.
+- Add tests confirming the default artifact no longer carries the dependency.
+- Update operational documentation and CI.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| javac báo preview feature disabled | Thiếu **--enable-preview** | Chỉ thêm flag trong profile preview |
-| Compile được nhưng runtime từ chối class | Runtime thiếu **--enable-preview** | Bật preview cho đúng JVM khởi chạy |
-| Preview class chạy trên JDK mới bị lỗi | Class file preview gắn với release cũ | Biên dịch lại và cập nhật API |
-| package jdk.incubator.vector does not exist | Compiler chưa resolve incubator module | Thêm **--add-modules jdk.incubator.vector** hoặc khai báo **requires** |
-| Runtime báo module vector không được tìm thấy | Runtime image thiếu module hoặc module graph chưa resolve | Thêm module vào jlink image và runtime graph |
-| Chỉ test fail, compile pass | Surefire/Failsafe/Test JVM thiếu runtime args | Cấu hình JVM args cho test task |
-| Local chạy nhưng CI fail | JDK compiler/runtime không cùng release | Ghim JDK toolchain và in version trong log |
-| Release artifact chứa class preview | Dùng chung output directory hoặc source set | Tách output và clean build |
-| Artifact stable phát warning incubator | Dependency thử nghiệm lọt vào graph | Rà soát source/dependency và module descriptor |
-| Chỉ một service cần preview nhưng mọi service đều bật | Dùng cờ JVM toàn cục | Cấu hình theo process/artifact |
-| Vector API không nhanh hơn scalar | CPU không hỗ trợ shape, workload quá nhỏ hoặc JIT không vectorize | Dùng preferred species và benchmark thực tế |
-| Maven profile preview làm mất cờ vector | Plugin configuration bị merge/ghi đè | Dùng profile tổng hợp và kiểm tra effective POM |
-| Gradle test pass nhưng JavaExec fail | Runtime task không nhận cờ | Cấu hình riêng **JavaExec** và task do plugin tạo |
-| jpackage app khởi động lỗi preview | Launcher thiếu Java option | Thêm **--java-options "--enable-preview"** |
+| javac reports preview feature disabled | Missing **--enable-preview** | Add the flag only in the preview profile |
+| Compile succeeds but runtime rejects class | Runtime lacks **--enable-preview** | Enable preview for the launching JVM |
+| Preview class fails on a newer JDK | Preview class file is tied to the older release | Recompile and update APIs |
+| package jdk.incubator.vector does not exist | Compiler did not resolve incubator module | Add **--add-modules jdk.incubator.vector** or declare **requires** |
+| Runtime reports vector module not found | Runtime image lacks module or module graph not resolved | Add module to jlink image and runtime graph |
+| Only tests fail, compile passes | Surefire/Failsafe/Test JVM lacks runtime args | Configure JVM args on test tasks |
+| Runs locally but fails in CI | Compiler/runtime JDKs are not the same release | Pin JDK toolchain and print versions in logs |
+| Release artifact contains preview classes | Shared output directory or source set | Separate outputs and run clean builds |
+| Stable artifact emits incubator warning | Experimental dependency leaked into graph | Audit sources/dependencies and module descriptors |
+| Only one service needs preview yet all enable it | Global JVM flags used | Configure per process/artifact |
+| Vector API is no faster than scalar | CPU lacks shape support, workload too small, or JIT did not vectorize | Use preferred species and run real benchmarks |
+| Maven preview profile drops vector flags | Plugin configurations merged/overwritten | Use a combined profile and check effective POM |
+| Gradle tests pass but JavaExec fails | Runtime task did not receive flags | Configure **JavaExec** and plugin-created tasks separately |
+| jpackage app fails on preview at startup | Launcher lacks Java option | Add **--java-options "--enable-preview"** |
 
-## 19. Ma trận nghiệm thu
+## 19. Acceptance matrix
 
-| Mã | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected result |
 |---|---|---|
-| BUILD-FLAG-01 | Build mặc định bằng **--release 25** | Thành công mà không cần preview/incubator |
-| BUILD-FLAG-02 | Kiểm tra compiler command của release | Không có **--enable-preview** |
-| BUILD-FLAG-03 | Kiểm tra runtime command của release | Không có preview/incubator flag không cần thiết |
-| BUILD-FLAG-04 | Compile source preview không có flag | Compiler từ chối preview usage |
-| BUILD-FLAG-05 | Compile preview với JDK 25 và **--enable-preview** | Thành công |
-| BUILD-FLAG-06 | Chạy preview class không bật preview | Runtime từ chối class phụ thuộc preview |
-| BUILD-FLAG-07 | Chạy preview class với JDK 25 và preview flag | Thành công |
-| BUILD-FLAG-08 | Compile Vector API không resolve module | Compiler không tìm thấy module/package |
-| BUILD-FLAG-09 | Compile Vector API với **--add-modules** | Thành công và có incubator warning |
-| BUILD-FLAG-10 | Chạy Vector API với module đã resolve | Runtime tìm thấy module |
-| BUILD-FLAG-11 | Modular app khai báo **requires jdk.incubator.vector** | Dependency module được resolve |
-| BUILD-FLAG-12 | Build có cả preview và Vector API | Có đủ hai nhóm cờ ở compile/runtime |
-| BUILD-FLAG-13 | Maven default profile | Không bật preview/incubator |
-| BUILD-FLAG-14 | Maven preview profile | Compiler và Surefire/Failsafe đều bật preview |
-| BUILD-FLAG-15 | Maven vector profile | Compiler và test JVM resolve Vector module |
-| BUILD-FLAG-16 | Gradle default task | Không thêm cờ thử nghiệm |
-| BUILD-FLAG-17 | Gradle preview/vector properties | Chỉ task tương ứng nhận cờ |
-| BUILD-FLAG-18 | jlink runtime image | Chỉ chứa module cần thiết |
-| BUILD-FLAG-19 | jpackage preview launcher | Launcher có preview runtime option |
-| BUILD-FLAG-20 | Kiểm tra class file trong release artifact | Không có class preview minor version **65535** |
-| BUILD-FLAG-21 | Kiểm tra dependency module release artifact | Không có Vector module nếu không chủ ý dùng |
-| BUILD-FLAG-22 | Chuyển JDK release | Preview/incubator source được đánh giá và build lại |
+| BUILD-FLAG-01 | Default build with **--release 25** | Succeeds without preview/incubator |
+| BUILD-FLAG-02 | Inspect release compiler command | No **--enable-preview** |
+| BUILD-FLAG-03 | Inspect release runtime command | No unnecessary preview/incubator flags |
+| BUILD-FLAG-04 | Compile preview source without flag | Compiler rejects preview usage |
+| BUILD-FLAG-05 | Compile preview with JDK 25 and **--enable-preview** | Succeeds |
+| BUILD-FLAG-06 | Run preview class without preview enabled | Runtime rejects preview-dependent class |
+| BUILD-FLAG-07 | Run preview class with JDK 25 and preview flag | Succeeds |
+| BUILD-FLAG-08 | Compile Vector API without resolving module | Compiler does not find module/package |
+| BUILD-FLAG-09 | Compile Vector API with **--add-modules** | Succeeds with incubator warning |
+| BUILD-FLAG-10 | Run Vector API with module resolved | Runtime finds the module |
+| BUILD-FLAG-11 | Modular app declaring **requires jdk.incubator.vector** | Module dependency is resolved |
+| BUILD-FLAG-12 | Build with both preview and Vector API | Both flag groups present at compile/runtime |
+| BUILD-FLAG-13 | Maven default profile | Neither preview nor incubator enabled |
+| BUILD-FLAG-14 | Maven preview profile | Compiler and Surefire/Failsafe all enable preview |
+| BUILD-FLAG-15 | Maven vector profile | Compiler and test JVM resolve Vector module |
+| BUILD-FLAG-16 | Gradle default task | No experimental flags added |
+| BUILD-FLAG-17 | Gradle preview/vector properties | Only corresponding tasks receive flags |
+| BUILD-FLAG-18 | jlink runtime image | Contains only required modules |
+| BUILD-FLAG-19 | jpackage preview launcher | Launcher has preview runtime option |
+| BUILD-FLAG-20 | Inspect class files in release artifact | No preview classes with minor version **65535** |
+| BUILD-FLAG-21 | Inspect module dependencies of release artifact | No Vector module unless intentionally used |
+| BUILD-FLAG-22 | Switch JDK release | Preview/incubator sources are evaluated and rebuilt |
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive hands-on exercises
 
-### Bài A — Tạo cấu hình release mặc định
+### Exercise A — Create default release configuration
 
-1. Tạo một chương trình Java 25 chỉ dùng API ổn định.
-2. Cấu hình Maven hoặc Gradle với **--release 25**.
-3. Không bật preview và không thêm incubator module.
-4. Build, test và đóng gói artifact.
-5. Lưu compiler/runtime command line làm bằng chứng.
+1. Create a Java 25 program using only stable APIs.
+2. Configure Maven or Gradle with **--release 25**.
+3. Do not enable preview and do not add incubator modules.
+4. Build, test, and package the artifact.
+5. Save compiler/runtime command lines as evidence.
 
-**Sản phẩm:** artifact release mặc định và build log.
+**Deliverable:** default release artifact and build log.
 
-### Bài B — Tạo profile preview
+### Exercise B — Create preview profile
 
-1. Tạo một source riêng dùng một preview feature của JDK 25.
-2. Build không có preview flag và xác nhận compile thất bại.
-3. Bật **--enable-preview** cho compiler.
-4. Bật cùng flag cho test/runtime.
-5. Kiểm tra class file preview và tên artifact.
+1. Create a separate source using a JDK 25 preview feature.
+2. Build without the preview flag and confirm compilation fails.
+3. Enable **--enable-preview** for the compiler.
+4. Enable the same flag for test/runtime.
+5. Inspect the preview class files and artifact name.
 
-**Sản phẩm:** artifact preview riêng, profile build và test report.
+**Deliverable:** separate preview artifact, build profile, and test report.
 
-### Bài C — Tạo profile Vector API
+### Exercise C — Create Vector API profile
 
-1. Tạo một implementation dùng **jdk.incubator.vector**.
-2. Thêm **--add-modules jdk.incubator.vector** khi compile và chạy.
-3. Nếu dùng named module, khai báo **requires**.
-4. So sánh kết quả với scalar implementation.
-5. Benchmark trên CPU mục tiêu và lưu JDK/CPU metadata.
+1. Create an implementation using **jdk.incubator.vector**.
+2. Add **--add-modules jdk.incubator.vector** at compile and run time.
+3. If using a named module, declare **requires**.
+4. Compare results against a scalar implementation.
+5. Benchmark on the target CPU and record JDK/CPU metadata.
 
-**Sản phẩm:** artifact vector riêng, benchmark và module graph.
+**Deliverable:** separate vector artifact, benchmark, and module graph.
 
-### Bài D — Tạo profile kết hợp
+### Exercise D — Create combined profile
 
-1. Kết hợp source preview và Vector API.
-2. Truyền cả hai nhóm cờ ở compile/test/runtime.
-3. Xác nhận default release không nhận cờ thử nghiệm.
-4. Dùng output directory riêng.
-5. Đóng gói runtime image phù hợp.
+1. Combine preview source and the Vector API.
+2. Pass both flag groups at compile/test/runtime.
+3. Confirm default release receives no experimental flags.
+4. Use a separate output directory.
+5. Package an appropriate runtime image.
 
-**Sản phẩm:** artifact thử nghiệm kết hợp và deployment manifest.
+**Deliverable:** combined experimental artifact and deployment manifest.
 
-### Bài E — Kiểm tra CI và rollback
+### Exercise E — Verify CI and rollback
 
-1. Tạo job release-default, preview-jdk25 và vector-jdk25.
-2. Chạy test độc lập.
-3. Kiểm tra class file preview và module dependency.
-4. Publish artifact theo tên/tag riêng.
-5. Diễn tập rollback về artifact stable mặc định.
-6. Ghi lại owner và điều kiện cho phép chạy artifact thử nghiệm.
+1. Create release-default, preview-jdk25, and vector-jdk25 jobs.
+2. Run independent tests.
+3. Inspect preview class files and module dependencies.
+4. Publish artifacts with distinct names/tags.
+5. Rehearse rolling back to the default stable artifact.
+6. Record the owner and conditions permitting execution of experimental artifacts.
 
-**Sản phẩm:** CI pipeline, artifact inventory và quy trình rollback.
+**Deliverable:** CI pipeline, artifact inventory, and rollback procedure.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-1. Preview feature và incubator module khác nhau ở điểm nào?
-2. JDK 25 có những preview feature nào?
-3. Vector API trong JDK 25 thuộc module nào và có trạng thái gì?
-4. Vì sao **--enable-preview** không tự resolve **jdk.incubator.vector**?
-5. Vì sao **--add-modules** không làm incubator API trở thành stable?
-6. **--release 25** có tự bật preview không?
-7. Vì sao compiler và runtime đều cần preview flag?
-8. Preview class file có minor version đặc biệt nào?
-9. Vì sao preview class file gắn với release đã biên dịch?
-10. Khi nào ứng dụng modular nên khai báo **requires jdk.incubator.vector**?
-11. Vì sao phải tách output directory giữa release và preview build?
-12. Maven Surefire/Failsafe cần cấu hình gì khi chạy preview code?
-13. Gradle cần cấu hình những task runtime nào?
-14. Khi nào cần một profile kết hợp preview và incubator?
-15. jlink cần đưa module nào vào runtime image của ứng dụng dùng Vector API?
-16. Vì sao artifact thử nghiệm phải có tên và tag riêng?
-17. Làm thế nào kiểm tra release artifact không chứa preview class?
-18. Khi JDK mới được phát hành, cần làm gì với preview/incubator source?
+1. How do preview features and incubator modules differ?
+2. Which preview features are in JDK 25?
+3. Which module does the Vector API belong to in JDK 25, and what is its status?
+4. Why does **--enable-preview** not automatically resolve **jdk.incubator.vector**?
+5. Why does **--add-modules** not make an incubator API stable?
+6. Does **--release 25** automatically enable preview?
+7. Why do both compiler and runtime need the preview flag?
+8. What special minor version do preview class files have?
+9. Why are preview class files tied to the release that compiled them?
+10. When should a modular application declare **requires jdk.incubator.vector**?
+11. Why must output directories be separated between release and preview builds?
+12. What configuration do Maven Surefire/Failsafe need when running preview code?
+13. Which runtime tasks does Gradle need configured?
+14. When is a combined preview and incubator profile needed?
+15. Which modules does jlink need to include in the runtime image of an application using the Vector API?
+16. Why must experimental artifacts have distinct names and tags?
+17. How do you verify a release artifact does not contain preview classes?
+18. When a new JDK is released, what needs to be done with preview/incubator sources?
 
-**Tiêu chí hoàn thành:** Bạn tạo được cấu hình phát hành mặc định chỉ dùng API ổn định, bật preview và incubator bằng profile riêng, cấu hình compile/test/runtime nhất quán, đóng gói đúng module và kiểm tra được artifact không mang dependency thử nghiệm ngoài chủ đích.
+**Completion criteria:** You can establish a default release configuration using only stable APIs, enable preview and incubator via separate profiles, configure compile/test/runtime consistently, package the right modules, and verify that artifacts do not carry unintended experimental dependencies.
 
-## 22. Nguồn tham khảo chính thức
+## 22. Official references
 
 - [Oracle Java SE 25 — Preview API List](https://docs.oracle.com/en/java/javase/25/docs/api/preview-list.html)
 - [Oracle Java SE 25 — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html)
@@ -933,4 +935,4 @@ Khi preview API đã final hoặc module incubator không còn được dùng:
 - [Oracle Java SE 25 — jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html)
 - [Oracle JDK 25 Migration Guide — Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html)
 
-**Điểm cần nhớ:** Cấu hình phát hành mặc định không nên bật preview hoặc thêm incubator module. Với JDK 25, preview cần **--enable-preview** ở cả compile và runtime; Vector API cần resolve **jdk.incubator.vector** bằng module system. Tách profile, source set, output directory, artifact và deployment option giúp nhóm thử nghiệm có chủ đích mà không làm thay đổi cấu hình phát hành ổn định.
+**Key takeaway:** The default release configuration should not enable preview or add incubator modules. On JDK 25, preview requires **--enable-preview** at both compile and runtime; the Vector API requires resolving **jdk.incubator.vector** via the module system. Separating profiles, source sets, output directories, artifacts, and deployment options allows teams to experiment intentionally without altering the stable release configuration.

@@ -1,16 +1,16 @@
-# Đọc bản ghi JFR: `RecordedThread`, `RecordedClass` và stack trace (Java 11+)
+# Reading JFR Recordings: `RecordedThread`, `RecordedClass`, and Stack Traces (Java 11+)
 
-## 1. Tại sao cần xem thread, class và stack trace trong một event JFR?
+## 1. Why Inspect Thread, Class, and Stack Trace in a JFR Event?
 
-Khi đọc một file `.jfr`, bản ghi sự kiện (*event*) không chỉ cho biết **điều gì đã xảy ra** và **khi nào**. Nó có thể chứa đủ metadata để trả lời:
+When reading a `.jfr` file, an event record does not just state **what happened** and **when**. It can contain enough metadata to answer:
 
-- **Thread nào** đã phát ra sự kiện? Tên Java của nó là gì? ID nào dùng để liên hệ các events trong cùng JVM?
-- **Class nào** được nhắc đến trong sự kiện? Class ấy do class loader nào định nghĩa?
-- **Code đang thực thi ở đâu** khi event được ghi? Method, source line, bytecode index và các frames liên quan là gì?
-- **Stack trace có thật sự được ghi không**, hay bị tắt/chỉ được giữ một phần?
-- Có thể **nhóm các sự kiện theo thread, class và call site** để điều tra contention, allocations hoặc latency không?
+- **Which thread** emitted the event? What is its Java name? Which ID is used to correlate events within the same JVM?
+- **Which class** is referenced by the event? Which class loader defined that class?
+- **Where was code executing** when the event was recorded? What are the method, source line, bytecode index, and related frames?
+- **Was a stack trace actually recorded**, or was it disabled / only partially captured?
+- Can events be **grouped by thread, class, and call site** to investigate contention, allocations, or latency?
 
-Trong Java 11, package `jdk.jfr.consumer` cung cấp:
+In Java 11, the `jdk.jfr.consumer` package provides:
 
 ```java
 jdk.jfr.consumer.RecordedEvent
@@ -24,13 +24,13 @@ jdk.jfr.consumer.RecordedMethod
 jdk.jfr.consumer.RecordingFile
 ```
 
-Những đối tượng này là **biểu diễn dữ liệu đã ghi trong JFR**, **không phải** đối tượng `Thread`, `Class<?>` hay `StackTraceElement` đang sống của JVM hiện tại. Có thể đọc một file JFR sau khi tiến trình đã kết thúc hoặc trên một máy khác; không cần tải class gốc để xem tên được ghi.
+These objects are **representations of data recorded in JFR**, **not** live `Thread`, `Class<?>`, or `StackTraceElement` objects of the current JVM. A JFR file can be read after the process has exited or on another machine; there is no need to load the original classes to view the recorded names.
 
-**Điểm cần ghi nhớ từ đầu:** `RecordedEvent.getThread()` và `RecordedEvent.getStackTrace()` **có thể trả `null`**. `RecordedClass` thường có được qua **một event field kiểu `Class`** hoặc qua `RecordedMethod.getType()`, chứ không phải mọi event đều có trực tiếp một class field.
+**Point to remember from the start:** `RecordedEvent.getThread()` and `RecordedEvent.getStackTrace()` **can return `null`**. `RecordedClass` is typically obtained via **an event field of type `Class`** or via `RecordedMethod.getType()`, rather than every event directly having a class field.
 
-Bài sử dụng những API đã tồn tại ở **Java 11** và còn hợp lệ trên các JDK hiện hành, theo giới hạn chỉ trình bày kiến thức còn áp dụng. Có ghi chú rõ những bổ sung của JDK mới hơn như `RecordedThread.isVirtual()` (từ Java 21), nhưng không dùng chúng trong code biên dịch `--release 11`.
+This lesson uses APIs that already existed in **Java 11** and remain valid on current JDKs, adhering to the constraint of presenting only still-applicable knowledge. Newer JDK additions such as `RecordedThread.isVirtual()` (since Java 21) are explicitly noted, but are not used in code compiled with `--release 11`.
 
-## 2. Mô hình dữ liệu: từ `RecordingFile` đến stack frame
+## 2. Data Model: From `RecordingFile` to Stack Frame
 
 ```text
 file.jfr
@@ -81,24 +81,24 @@ RecordingFile
                                                        RecordedClass
 ```
 
-Sơ đồ này chỉ minh họa những thuộc tính có thể dùng, không khẳng định **mọi event** đều có cả ba nhánh. Một event có thể thiếu thread, thiếu stack trace, thiếu class field, hoặc chỉ có một số metadata.
+This diagram illustrates available attributes, without claiming that **every event** has all three branches. An event may lack a thread, lack a stack trace, lack a class field, or contain only partial metadata.
 
-### Ba lớp không nên nhầm lẫn
+### Three Classes Not to Confuse
 
-| Đối tượng JFR | Đại diện cho | Không phải |
+| JFR Object | Represents | Not |
 | --- | --- | --- |
-| `RecordedThread` | Thông tin **một thread được ghi** trong file JFR | `java.lang.Thread` đang chạy |
-| `RecordedClass` | Metadata **một class/interface/type được ghi** | `java.lang.Class<?>` có thể gọi reflection trực tiếp |
-| `RecordedStackTrace` | Stack frames **được chụp cho một event** | Exception stack trace/live stack của mọi thread |
-| `RecordedFrame` | Một frame trong captured stack | `StackTraceElement` của Java exception |
-| `RecordedMethod` | Thông tin method trong recorded frame | `java.lang.reflect.Method` hoặc `MethodHandle` |
-| `RecordedEvent` | Một event có timestamp, type và fields | Một log line hoặc một transaction audit đầy đủ |
+| `RecordedThread` | Information about **a recorded thread** in the JFR file | A running `java.lang.Thread` |
+| `RecordedClass` | Metadata of **a recorded class/interface/type** | A `java.lang.Class<?>` supporting direct reflection calls |
+| `RecordedStackTrace` | Stack frames **captured for an event** | An exception stack trace / live stacks of all threads |
+| `RecordedFrame` | A frame in the captured stack | A Java exception `StackTraceElement` |
+| `RecordedMethod` | Method info in a recorded frame | `java.lang.reflect.Method` or `MethodHandle` |
+| `RecordedEvent` | An event with timestamp, type, and fields | A log line or a complete transaction audit |
 
-Một API consumer được thiết kế đúng phải **có null checks, kiểm tra event type, kiểm tra field schema và xử lý dữ liệu bị thiếu**, thay vì nghĩ JFR đã bảo đảm mọi thông tin luôn tồn tại.
+A properly designed API consumer must **include null checks, check event types, validate field schemas, and handle missing data**, rather than assuming JFR guarantees all information is always present.
 
-## 3. Đọc `RecordedEvent` từ file `.jfr`
+## 3. Reading `RecordedEvent` from a `.jfr` File
 
-### 3.1. `RecordingFile.readAllEvents` cho file nhỏ
+### 3.1. `RecordingFile.readAllEvents` for Small Files
 
 ```java
 import java.nio.file.Path;
@@ -114,37 +114,37 @@ for (RecordedEvent event : events) {
 }
 ```
 
-Đây là **đoạn mã bên trong một phương thức** có khai báo/handle `throws IOException`. `readAllEvents` đưa toàn bộ các events vào một `List` nên phù hợp cho **file nhỏ hoặc bài tập**. Không dùng nó không kiểm soát với file JFR lớn có thể gây áp lực heap.
+This is a **code snippet inside a method** that declares/handles `throws IOException`. `readAllEvents` loads all events into a `List`, making it suitable for **small files or exercises**. Do not use it unchecked on large JFR files, which can cause heap pressure.
 
-### 3.2. Đọc tuần tự để tiết kiệm bộ nhớ
+### 3.2. Sequential Reading to Save Memory
 
 ```java
 try (RecordingFile input = new RecordingFile(file)) {
     while (input.hasMoreEvents()) {
         RecordedEvent event = input.readEvent();
-        inspect(event); // Hàm do ứng dụng định nghĩa.
+        inspect(event); // Application-defined helper.
     }
 }
 ```
 
-Đây là **snippet**, `inspect` không phải method JDK. `RecordingFile` implement `AutoCloseable`, nên `try-with-resources` giúp đóng reader. Với phân tích hàng triệu events, vẫn cần quản lý kích thước kết quả tổng hợp và I/O, nhưng tránh materialize toàn bộ event objects đồng thời.
+This is a **snippet**; `inspect` is not a JDK method. `RecordingFile` implements `AutoCloseable`, so `try-with-resources` ensures the reader is closed. When analyzing millions of events, you still need to manage aggregated result size and I/O, while avoiding materializing all event objects simultaneously.
 
-### 3.3. Lọc event type trước khi đọc field
+### 3.3. Filtering by Event Type Before Reading Fields
 
 ```java
 if ("demo.MetadataTrace".equals(
         event.getEventType().getName())) {
-    // Chỉ bây giờ đọc các field đặc thù của demo.MetadataTrace.
+    // Only now read fields specific to demo.MetadataTrace.
 }
 ```
 
-Một số event types có field tên `"observedType"`, số khác không. Nếu gọi `event.getClass("observedType")` khi không có field này, API `RecordedObject` có thể ném `IllegalArgumentException`.
+Some event types have a field named `"observedType"`, while others do not. Calling `event.getClass("observedType")` when that field is absent may cause the `RecordedObject` API to throw `IllegalArgumentException`.
 
-**Khuyến nghị cho công cụ phân tích:** dựa vào `getEventType().getName()`, `hasField(name)` và `getFields()` để bảo vệ khi event schema khác nhau giữa JDK versions, ứng dụng hoặc nhà cung cấp.
+**Recommendation for analysis tools:** rely on `getEventType().getName()`, `hasField(name)`, and `getFields()` to guard against event schema differences across JDK versions, applications, or vendors.
 
-## 4. `RecordedThread`: thread nào phát ra event?
+## 4. `RecordedThread`: Which Thread Emitted the Event?
 
-### 4.1. Lấy thread từ `RecordedEvent`
+### 4.1. Getting the Thread from `RecordedEvent`
 
 ```java
 RecordedThread thread = event.getThread();
@@ -153,9 +153,9 @@ if (thread != null) {
 }
 ```
 
-Theo Javadoc, `RecordedEvent.getThread()` trả thread **nơi event được commit**, hoặc **`null` nếu thông tin thread không được ghi**. Đừng coi đây luôn là “thread bắt đầu operation”: một event có thể `begin()` ở một thread và `commit()` ở thread khác nếu code/giao thức cho phép, hoặc một JVM event có cấu trúc fields khác.
+Per Javadoc, `RecordedEvent.getThread()` returns the thread **where the event was committed**, or **`null` if thread info was not recorded**. Do not assume this is always the "thread that started the operation": an event may call `begin()` on one thread and `commit()` on another if code/protocol allows, or a JVM event may have a different field layout.
 
-Một số event có **field kiểu `Thread` riêng**, chẳng hạn một thread liên quan hay đối tượng thread được quan sát. Dùng:
+Some events have a **separate field of type `Thread`**, such as a related thread or observed thread object. Use:
 
 ```java
 if (event.hasField("observedThread")) {
@@ -163,43 +163,43 @@ if (event.hasField("observedThread")) {
 }
 ```
 
-`getThread("observedThread")` là phương thức **kế thừa từ `RecordedObject`**, đọc **một field kiểu `Thread` có tên chỉ định**. Nó **không đồng nghĩa** `RecordedEvent.getThread()` (phương thức **không tham số** trả thread commit event).
+`getThread("observedThread")` is a method **inherited from `RecordedObject`**, reading **a `Thread`-typed field with the specified name**. It is **not the same** as `RecordedEvent.getThread()` (the **zero-argument** method returning the committing thread).
 
-### 4.2. Các phương thức của `RecordedThread` trong Java 11
+### 4.2. `RecordedThread` Methods in Java 11
 
-| Phương thức | Trả về | Ý nghĩa và khả năng thiếu |
+| Method | Returns | Meaning and Absence Handling |
 | --- | --- | --- |
-| `getId()` | `long` | ID của recorded thread, duy nhất đối với các native/Java threads trong vòng đời JVM nguồn; dùng để liên hệ JFR records |
-| `getJavaThreadId()` | `long` | ID ứng với Java thread identity; trả **`-1`** khi không phải Java thread |
-| `getJavaName()` | `String` | Tên Java của thread; **`null`** nếu không có Java representation |
-| `getOSThreadId()` | `long` | ID thread do OS cung cấp; có thể không khả dụng (`-1`) |
-| `getOSName()` | `String` | Tên thread theo OS; **`null`** nếu không tồn tại |
-| `getThreadGroup()` | `RecordedThreadGroup` | Thread group trong JFR, có thể **`null`** |
+| `getId()` | `long` | Recorded thread ID, unique across native/Java threads within the source JVM lifetime; used to correlate JFR records |
+| `getJavaThreadId()` | `long` | ID corresponding to Java thread identity; returns **`-1`** if not a Java thread |
+| `getJavaName()` | `String` | Java name of the thread; **`null`** if there is no Java representation |
+| `getOSThreadId()` | `long` | Thread ID provided by the OS; may be unavailable (`-1`) |
+| `getOSName()` | `String` | Thread name per OS; **`null`** if nonexistent |
+| `getThreadGroup()` | `RecordedThreadGroup` | Thread group in JFR; may be **`null`** |
 
-**Ba ID không được dùng thay nhau:**
+**Three IDs must not be used interchangeably:**
 
-- `getId()` là **JFR recorded-thread ID**, có ngữ nghĩa duy nhất trong vòng đời JVM được ghi.
-- `getJavaThreadId()` đại diện **Java thread ID** tương ứng với `Thread.getId()` trong Java 11.
-- `getOSThreadId()` thuộc **OS/native thread identifier**, không phải Java thread ID.
+- `getId()` is the **JFR recorded-thread ID**, uniquely meaningful within the recorded JVM's lifetime.
+- `getJavaThreadId()` represents the **Java thread ID** corresponding to `Thread.getId()` in Java 11.
+- `getOSThreadId()` is the **OS/native thread identifier**, not the Java thread ID.
 
-Đừng lấy `getId()` rồi so sánh trực tiếp với `Thread.currentThread().getId()`. Kết quả đôi khi tình cờ có thể bằng nhau trên một môi trường, nhưng **không có hợp đồng** hai loại ID này luôn trùng.
+Do not take `getId()` and compare it directly against `Thread.currentThread().getId()`. They may occasionally coincide in one environment, but there is **no contract** that these two ID types always match.
 
-Không dùng ID thread của một file JFR ở JVM A như thể nó nhận diện duy nhất một thread trong JVM B; khi xuất dữ liệu tập trung, cần khóa nhóm gồm application instance/JVM identity và ID tương ứng.
+Do not treat a thread ID from a JFR file of JVM A as uniquely identifying a thread in JVM B; when exporting data centrally, include the application instance/JVM identity alongside the respective ID in the grouping key.
 
-### 4.3. Tên thread không phải định danh duy nhất
+### 4.3. Thread Names Are Not Unique Identifiers
 
-Hai Java threads có thể cùng tên `"pool-1-thread-1"` ở những thời điểm khác nhau, hoặc ứng dụng đổi tên thread. `getJavaName()` giúp hiển thị và tìm kiếm, **không đủ làm primary key**.
+Two Java threads can share the name `"pool-1-thread-1"` at different times, or an application can rename a thread. `getJavaName()` helps with display and searching, **not as a primary key**.
 
-Ví dụ khi thống kê:
+Example when aggregating:
 
 ```text
-Sai:    groupBy(event.getThread().getJavaName())
-Đúng hơn:
-        groupBy(jvmInstance, recordedThread.getId())
-        rồi dùng tên chỉ làm display label
+Wrong:    groupBy(event.getThread().getJavaName())
+Better:
+          groupBy(jvmInstance, recordedThread.getId())
+          then use the name only as a display label
 ```
 
-Với file JFR của một JVM duy nhất, `RecordedThread.getId()` hữu ích hơn tên cho việc đối chiếu events. Nếu cần so với thread dump/OS telemetry, dùng đúng loại ID cùng thời điểm và chú ý khả năng ID được tái sử dụng ở OS sau khi thread kết thúc.
+Within a single JVM's JFR file, `RecordedThread.getId()` is more reliable than the name for correlating events. If comparing against thread dumps/OS telemetry, use the matching ID type at the same point in time and note that OS IDs may be reused after a thread exits.
 
 ### 4.4. `RecordedThreadGroup`
 
@@ -211,19 +211,19 @@ if (group != null) {
 }
 ```
 
-Đây là **snippet**. Thread group metadata có thể bị thiếu. `getParent()` có thể `null` ở root group. Thread group không phải một cơ chế phân quyền/sandbox đáng tin cậy; dùng làm metadata chẩn đoán nếu hữu ích.
+This is a **snippet**. Thread group metadata may be missing. `getParent()` can be `null` on the root group. Thread groups are not a reliable permission/sandboxing mechanism; use them as diagnostic metadata when helpful.
 
-### 4.5. Virtual threads trên JDK mới
+### 4.5. Virtual Threads on Newer JDKs
 
-Trong **Java 21 trở lên**, `RecordedThread` có thêm `isVirtual()`, dùng để phân biệt virtual thread với platform thread khi runtime và recorded metadata hỗ trợ. **Method này không có trong Java 11** nên không gọi nó trong code biên dịch bằng `javac --release 11`.
+In **Java 21 and later**, `RecordedThread` adds `isVirtual()` to distinguish virtual threads from platform threads when supported by the runtime and recorded metadata. **This method does not exist in Java 11**, so do not call it in code compiled with `javac --release 11`.
 
-Nếu đang xây analyzer phải chạy cả Java 11 và Java 21+, thiết kế theo tập API baseline Java 11; tính năng phân loại virtual threads có thể được bổ sung theo nhánh runtime/JDK version hoặc bằng một build riêng phù hợp.
+If building an analyzer that must run on both Java 11 and Java 21+, design against the Java 11 baseline API; virtual-thread classification can be added via a runtime/JDK-version branch or an appropriate separate build.
 
-## 5. `RecordedClass`: hiểu class nào được ghi, không load lại class đó
+## 5. `RecordedClass`: Knowing Which Class Was Recorded Without Reloading It
 
-### 5.1. Từ event field kiểu `Class<?>`
+### 5.1. From an Event Field of Type `Class<?>`
 
-Ví dụ custom JFR event định nghĩa:
+For example, a custom JFR event defines:
 
 ```java
 @Name("demo.MetadataTrace")
@@ -232,7 +232,7 @@ public static class MetadataTrace extends Event {
 }
 ```
 
-Khi producer gán:
+When the producer sets:
 
 ```java
 MetadataTrace e = new MetadataTrace();
@@ -240,7 +240,7 @@ e.observedType = java.lang.String.class;
 e.commit();
 ```
 
-thì consumer của file `.jfr` có thể đọc:
+the `.jfr` file consumer can read:
 
 ```java
 RecordedClass recorded =
@@ -250,18 +250,18 @@ if (recorded != null) {
 }
 ```
 
-`event.getClass(String)` là API chuyên biệt của `RecordedObject`, **khác `event.getClass()` không tham số** vốn trả **Java class của đối tượng wrapper consumer**. Cần phân biệt rõ overload khi gọi hoặc tìm trong IDE.
+`event.getClass(String)` is a specialized API on `RecordedObject`, **distinct from zero-argument `event.getClass()`**, which returns the **Java class of the consumer wrapper object**. Distinguish the overloads carefully when calling or navigating in an IDE.
 
-### 5.2. Các phương thức `RecordedClass`
+### 5.2. `RecordedClass` Methods
 
-| API | Nội dung trả về |
+| API | Returned Content |
 | --- | --- |
-| `getName()` | Tên class/type đã ghi, ví dụ `"java.lang.String"` |
-| `getId()` | JFR ID cho class ở JVM nguồn; không cam kết giống nhau giữa JVM instances |
-| `getModifiers()` | Modifier bitmask của type, có thể diễn giải bằng `java.lang.reflect.Modifier` khi phù hợp |
-| `getClassLoader()` | `RecordedClassLoader` định nghĩa class; có thể `null` khi bootstrap loader được JVM biểu diễn bằng null |
+| `getName()` | Recorded class/type name, e.g., `"java.lang.String"` |
+| `getId()` | JFR ID for the class in the source JVM; not guaranteed identical across JVM instances |
+| `getModifiers()` | Type modifier bitmask, interpretable with `java.lang.reflect.Modifier` where appropriate |
+| `getClassLoader()` | `RecordedClassLoader` that defined the class; may be `null` when the bootstrap loader is represented as null by the JVM |
 
-`RecordedClass` là **metadata**. Nó **không chứa trực tiếp class bytecode** và không có API gọi constructor hoặc static method của type đó. `Class.forName(recorded.getName())` là một thao tác hoàn toàn khác: nó tìm/tải class trong **JVM đang phân tích**, có thể không tồn tại, có thể là phiên bản khác hoặc đến từ class loader khác. Không làm vậy chỉ để đọc metadata JFR.
+`RecordedClass` is **metadata**. It **does not directly contain class bytecode** and has no API to invoke constructors or static methods of that type. `Class.forName(recorded.getName())` is a completely different operation: it looks up/loads a class in the **analyzing JVM**, which may not exist, may be a different version, or may come from a different class loader. Do not do that merely to inspect JFR metadata.
 
 ### 5.3. `RecordedClassLoader`
 
@@ -275,19 +275,19 @@ if (type != null) {
 }
 ```
 
-`RecordedClassLoader` cung cấp:
+`RecordedClassLoader` provides:
 
-- `getId()`: recorded class-loader ID, chỉ có ý nghĩa trong phạm vi JVM nguồn;
-- `getName()`: tên loader, có thể `null`;
-- `getType()`: class/type của chính class loader, có thể `null`, đặc biệt với bootstrap loader.
+- `getId()`: recorded class-loader ID, meaningful only within the source JVM;
+- `getName()`: loader name, may be `null`;
+- `getType()`: class/type of the class loader itself, may be `null`, especially for the bootstrap loader.
 
-**Cẩn thận:** `loader.getType()` là `RecordedClass` mô tả **class của class-loader object**, **không phải** type đang được loader ấy load. Type gốc vẫn là đối tượng `RecordedClass` mà bạn đã có.
+**Be careful:** `loader.getType()` is a `RecordedClass` describing the **class of the class-loader object**, **not** the type loaded by that loader. The target type is still the `RecordedClass` object you already had.
 
-Hai classes có cùng `getName()` nhưng do class loaders khác nhau định nghĩa có thể là **hai runtime types khác nhau**. Khi phân tích sự cố class-loader leaks hoặc collisions, đừng nhóm theo class name một cách mù quáng; xem thêm loader ID/name và JVM identity.
+Two classes with the same `getName()` defined by different class loaders can be **two distinct runtime types**. When diagnosing class-loader leaks or collisions, do not group blindly by class name; also inspect loader ID/name and JVM identity.
 
-### 5.4. `RecordedClass` từ một stack frame
+### 5.4. `RecordedClass` from a Stack Frame
 
-Không phải event nào cũng có field `Class<?>`. Nhưng nếu có stack frame Java, bạn có thể tìm class khai báo method tại frame:
+Not every event has a `Class<?>` field. However, if there is a Java stack frame, you can find the class declaring the method at that frame:
 
 ```java
 RecordedStackTrace trace = event.getStackTrace();
@@ -304,11 +304,11 @@ if (trace != null) {
 }
 ```
 
-**Đây là class của method trong stack frame**, không nhất thiết là class **được event mô tả** hoặc type của object đang bị allocation. Ví dụ một allocation event có thể có một field class về object được cấp phát, nhưng stack frame đầu lại nằm trong phương thức tạo đối tượng thuộc class khác.
+**This is the class of the method in the stack frame**, not necessarily the class **described by the event** or the type of an allocated object. For instance, an allocation event may carry a class field for the allocated object, while the top stack frame resides inside a factory method belonging to a different class.
 
-## 6. `RecordedStackTrace`: đọc danh sách frames
+## 6. `RecordedStackTrace`: Reading the Frame List
 
-### 6.1. Lấy stack trace an toàn
+### 6.1. Safely Retrieving the Stack Trace
 
 ```java
 RecordedStackTrace trace = event.getStackTrace();
@@ -321,19 +321,19 @@ if (trace == null) {
 }
 ```
 
-Theo Javadoc:
+Per Javadoc:
 
-- `getStackTrace()` trả `null` nếu event **không có stack trace**.
-- `RecordedStackTrace.getFrames()` trả `List<RecordedFrame>`, **không `null`**.
-- `isTruncated()` trả `true` khi stack trace **bị cắt ngắn do kích thước**, `false` nếu không.
+- `getStackTrace()` returns `null` if the event **has no stack trace**.
+- `RecordedStackTrace.getFrames()` returns `List<RecordedFrame>`, **never `null`**.
+- `isTruncated()` returns `true` when the stack trace **was truncated due to size limits**, `false` otherwise.
 
-Một trace không-null có thể có số frames nhỏ hoặc thậm chí không có frame hữu ích cho chẩn đoán. Đừng viết `trace.getFrames().get(0)` mà không kiểm tra `isEmpty()`.
+A non-null trace may have few frames or even no diagnostically useful frames. Do not write `trace.getFrames().get(0)` without checking `isEmpty()`.
 
-### 6.2. Stack được chụp tại thời điểm nào?
+### 6.2. When Is the Stack Captured?
 
-Đối với custom `jdk.jfr.Event`, setting `stackTrace` áp dụng cho stack **lúc `Event.commit()` được thực hiện**. Vì vậy nó không nhất thiết là stack tại `begin()` hoặc tại thời điểm đầu của một operation dài.
+For custom `jdk.jfr.Event`, the `stackTrace` setting captures the stack **when `Event.commit()` executes**. Thus it is not necessarily the stack at `begin()` or at the start of a long operation.
 
-Ví dụ:
+Example:
 
 ```java
 event.begin();
@@ -342,11 +342,11 @@ event.end();
 event.commit();
 ```
 
-Trace mô tả **đường thực thi đến `commit()`**, không phải một lịch sử các method đã gọi trong `doWork()`. Với những JVM-generated events, vị trí capture phụ thuộc event semantics/implementation. Không suy ra toàn bộ business call path chỉ từ một snapshot tại event commit.
+The trace describes the **execution path leading to `commit()`**, not a history of methods called inside `doWork()`. For JVM-generated events, the capture point depends on the event's semantics/implementation. Do not infer an entire business call path from a single snapshot at event commit.
 
-### 6.3. `isTruncated()` giải quyết điều gì?
+### 6.3. What Does `isTruncated()` Address?
 
-Một stack có thể sâu hơn giới hạn ghi được cấu hình trong JFR. Khi JVM phải cắt ngắn vì giới hạn kích thước, `isTruncated()` cho bạn biết có thể còn các frames không được ghi.
+A stack can be deeper than the recording limit configured in JFR. When the JVM has to truncate due to size constraints, `isTruncated()` tells you that deeper frames may have been omitted.
 
 ```java
 if (trace != null && trace.isTruncated()) {
@@ -354,36 +354,36 @@ if (trace != null && trace.isTruncated()) {
 }
 ```
 
-**Không kết luận** `isTruncated()==false` đồng nghĩa “đã có toàn bộ stack của request từ tầng load balancer tới database”: trace chỉ gồm stack của thread tại **thời điểm capture**, với giới hạn của các events/sampling cơ chế liên quan. Nếu asynchronous work chuyển sang thread khác, call path logic có thể không nằm trên cùng Java stack.
+**Do not conclude** that `isTruncated()==false` means "you have the entire request stack from the load balancer to the database": the trace only contains the thread's stack at **capture time**, within the limits of the relevant event/sampling mechanism. If asynchronous work hops to another thread, the logical call path may not sit on the same Java stack.
 
-### 6.4. Stack trace JFR không phải `Throwable.getStackTrace()`
+### 6.4. JFR Stack Traces Are Not `Throwable.getStackTrace()`
 
 | `RecordedStackTrace` | `Throwable.getStackTrace()` |
 | --- | --- |
-| Metadata được ghi trong `.jfr` | Stack của một `Throwable` |
-| Có `isTruncated()` | Không có marker tương ứng theo API |
-| `RecordedFrame` có Java/non-Java marker, BCI, frame type | `StackTraceElement` có thông tin class/method/file/line |
-| Có thể đọc offline sau JVM chết | Thường tồn tại trong object Throwable của JVM hoặc serialized form |
-| Có thể mang class-loader metadata qua `RecordedMethod/RecordedClass` | Không cung cấp cùng mô hình recorded-type của JFR |
-| `null` khi event không ghi stack trace | `Throwable` có thể cấu hình không ghi/ghi stack riêng |
+| Metadata recorded in `.jfr` | Stack of a `Throwable` |
+| Has `isTruncated()` | No equivalent API marker |
+| `RecordedFrame` has Java/non-Java marker, BCI, frame type | `StackTraceElement` has class/method/file/line info |
+| Readable offline after the JVM dies | Typically lives inside a JVM Throwable object or serialized form |
+| Can carry class-loader metadata via `RecordedMethod/RecordedClass` | Does not provide JFR's recorded-type model |
+| `null` when the event did not record a stack trace | `Throwable` can independently configure capturing/omitting stacks |
 
-Không ép/cast một `RecordedStackTrace` thành `Throwable` hay giả định mọi method trả về cùng field.
+Do not cast a `RecordedStackTrace` to `Throwable` or assume all methods return the same fields.
 
-## 7. `RecordedFrame`: method, line, BCI và kiểu frame
+## 7. `RecordedFrame`: Method, Line, BCI, and Frame Type
 
-### 7.1. Các method quan trọng
+### 7.1. Important Methods
 
-| API | Ý nghĩa | Giá trị đặc biệt |
+| API | Meaning | Special Values |
 | --- | --- | --- |
-| `isJavaFrame()` | Frame có thuộc một Java method hay không; Java native method vẫn được coi là Java frame | `false` với non-Java frame |
-| `getMethod()` | `RecordedMethod` ở vị trí capture | Javadoc nói method object không null |
-| `getLineNumber()` | Source line nếu có | **-1** nếu không tồn tại |
-| `getBytecodeIndex()` | Offset instruction theo bytecode nếu có | **-1** nếu không tồn tại |
-| `getType()` | Mô tả cách thực thi frame, ví dụ `"Interpreted"`, `"JIT compiled"`, `"Inlined"` | Có thể **null** |
+| `isJavaFrame()` | Whether the frame belongs to a Java method; Java native methods still count as Java frames | `false` for non-Java frames |
+| `getMethod()` | `RecordedMethod` at the capture point | Javadoc states the method object is non-null |
+| `getLineNumber()` | Source line if available | **-1** if unavailable |
+| `getBytecodeIndex()` | Bytecode instruction offset if available | **-1** if unavailable |
+| `getType()` | Describes how the frame executed, e.g., `"Interpreted"`, `"JIT compiled"`, `"Inlined"` | May be **null** |
 
-**Không biến `getType()` thành một enum cố định do chính mình nghĩ ra:** danh sách các chuỗi frame type có thể phụ thuộc JVM/provider và cách biểu diễn JFR data. Hiển thị giá trị nếu có, xử lý `null`.
+**Do not turn `getType()` into an invented fixed enum:** the set of frame type strings can depend on the JVM/provider and JFR data representation. Display the value if present, and handle `null`.
 
-### 7.2. Đọc method/type đúng ngữ cảnh
+### 7.2. Reading Method/Type in the Right Context
 
 ```java
 for (RecordedFrame frame : trace.getFrames()) {
@@ -406,16 +406,16 @@ for (RecordedFrame frame : trace.getFrames()) {
 }
 ```
 
-Đây là **snippet** bên trong một phương thức với `trace` non-null. Kiểm tra `isJavaFrame()` trước khi diễn giải `RecordedMethod.getName/getDescriptor/getType` là quan trọng: Javadoc nói ý nghĩa các method này có thể **không xác định** với frame không thuộc Java method.
+This is a **snippet** inside a method with a non-null `trace`. Checking `isJavaFrame()` before interpreting `RecordedMethod.getName/getDescriptor/getType` is important: Javadoc states that the meaning of these methods may be **undefined** for frames not belonging to a Java method.
 
-### 7.3. Source line và bytecode index có gì khác?
+### 7.3. How Do Source Line and Bytecode Index Differ?
 
-- `getLineNumber()` là **dòng mã nguồn** nếu class có metadata line numbers thích hợp.
-- `getBytecodeIndex()` là **vị trí bytecode instruction** được ghi cho frame, không phải số dòng Java.
-- Compiler optimizations, inlining, native/JIT execution hoặc class files thiếu debug info có thể khiến line/BCI không tồn tại (`-1`), hoặc một dòng source tương ứng nhiều vị trí bytecode.
-- Không lấy BCI làm offset trong file `.jfr`; nó là metadata của vị trí thực thi trong method bytecode.
+- `getLineNumber()` is the **source code line** if the class has appropriate line-number metadata.
+- `getBytecodeIndex()` is the **bytecode instruction position** recorded for the frame, not a Java source line number.
+- Compiler optimizations, inlining, native/JIT execution, or class files lacking debug info can make line/BCI unavailable (`-1`), or map one source line to multiple bytecode positions.
+- Do not treat BCI as an offset inside the `.jfr` file; it is execution-location metadata within method bytecode.
 
-Nếu cần map BCI về source, cần class artifact/debug info **đúng phiên bản**; một file `.class` mới biên dịch từ source tương tự có thể có BCI/line mappings khác.
+If you need to map BCI back to source, you need the **exact matching version** of the class artifact/debug info; a `.class` file recompiled from similar source may have different BCI/line mappings.
 
 ### 7.4. `RecordedMethod`
 
@@ -428,35 +428,35 @@ boolean hidden = method.isHidden();
 RecordedClass declaringType = method.getType();
 ```
 
-Đây là **đoạn minh họa với `frame.isJavaFrame()==true`** và imports phù hợp.
+This is an **illustrative snippet when `frame.isJavaFrame()==true`** with appropriate imports.
 
-| Method | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `getName()` | Tên method, ví dụ `"service"` hoặc `"run"` |
-| `getDescriptor()` | JVM method descriptor, ví dụ `"(Ljava/lang/String;)V"` |
+| `getName()` | Method name, e.g., `"service"` or `"run"` |
+| `getDescriptor()` | JVM method descriptor, e.g., `"(Ljava/lang/String;)V"` |
 | `getModifiers()` | Modifier bitmask |
-| `isHidden()` | Method thuộc dạng hidden theo JVM/JFR semantics, ví dụ wrapper cho lambda |
-| `getType()` | `RecordedClass` khai báo method; có thể **null** nếu không phải Java frame |
+| `isHidden()` | Whether the method is hidden per JVM/JFR semantics, e.g., lambda wrappers |
+| `getType()` | `RecordedClass` declaring the method; may be **null** if not a Java frame |
 
-**Method descriptor** không phải human-readable Java method declaration. Ví dụ `(Ljava/lang/String;)V` nghĩa là method nhận một `String` và trả `void`; `I` là `int`, `J` là `long`, `[I` là `int[]`, `Lpkg/Type;` là reference type.
+A **method descriptor** is not a human-readable Java method declaration. For example, `(Ljava/lang/String;)V` means the method takes a `String` and returns `void`; `I` is `int`, `J` is `long`, `[I` is `int[]`, and `Lpkg/Type;` is a reference type.
 
-Khi nhóm hot methods để dựng flame graph/call tree, chỉ dựa vào tên `getName()` là chưa đủ: các overloads có cùng tên nhưng descriptor khác. Nên dùng **class name + loader/context + method name + descriptor**, cộng frame type nếu có lý do chẩn đoán.
+When grouping hot methods to build a flame graph/call tree, relying solely on `getName()` is insufficient: overloads share the same name with different descriptors. Use **class name + loader/context + method name + descriptor**, plus frame type if diagnostically relevant.
 
-## 8. Java 11 demo đầy đủ: tạo file JFR rồi đọc Thread, Class và stack trace
+## 8. Complete Java 11 Demo: Create a JFR File Then Read Thread, Class, and Stack Trace
 
-Chương trình này hoạt động **offline**, không cần một dịch vụ hoặc file `.jfr` chuẩn bị sẵn. Nó:
+This program runs **offline**, requiring no external service or pre-made `.jfr` file. It:
 
-1. Kiểm tra JVM có JFR hay không.
-2. Tạo một custom JFR event `demo.MetadataTrace` có hai fields kiểu `Class<?>` và `Thread`.
-3. Bật event với `withoutThreshold()` và `withStackTrace()`.
-4. Ghi event trong thread Java có tên `"jfr-demo-worker"`, qua method `callSite()` rồi `emitEvent()`.
-5. Stop recording và dump ra file `.jfr` tạm.
-6. Đọc file bằng `RecordingFile.readAllEvents`, lọc đúng event type.
-7. Truy cập `RecordedEvent.getThread()`, `getThread("observedThread")`, `getClass("observedType")` và `getStackTrace()`.
-8. Kiểm tra class-loader metadata, method `emitEvent` trong captured Java frames và line number.
-9. Dọn file tạm sau khi kiểm tra.
+1. Checks whether the JVM has JFR available.
+2. Creates a custom JFR event `demo.MetadataTrace` with two fields of types `Class<?>` and `Thread`.
+3. Enables the event with `withoutThreshold()` and `withStackTrace()`.
+4. Records the event on a Java thread named `"jfr-demo-worker"`, via `callSite()` then `emitEvent()`.
+5. Stops the recording and dumps to a temporary `.jfr` file.
+6. Reads the file with `RecordingFile.readAllEvents`, filtering for the target event type.
+7. Accesses `RecordedEvent.getThread()`, `getThread("observedThread")`, `getClass("observedType")`, and `getStackTrace()`.
+8. Verifies class-loader metadata, the `emitEvent` method in captured Java frames, and line numbers.
+9. Cleans up the temporary file after verification.
 
-**Lưu file:** `JfrRecordedMetadataDemo.java`.
+**Save file:** `JfrRecordedMetadataDemo.java`.
 
 ```java
 import java.nio.file.Files;
@@ -628,14 +628,14 @@ public final class JfrRecordedMetadataDemo {
 }
 ```
 
-### Biên dịch và chạy trên Java 11
+### Compiling and Running on Java 11
 
 ```bash
 javac --release 11 --add-modules jdk.jfr JfrRecordedMetadataDemo.java
 java --add-modules jdk.jfr JfrRecordedMetadataDemo
 ```
 
-**Stdout đã được biên dịch và chạy kiểm chứng:**
+**Compiled and verified stdout:**
 
 ```text
 matchingEvents=1
@@ -650,34 +650,34 @@ containsJavaFrame=true
 stackTruncated=false
 ```
 
-**Giải thích lần lượt:**
+**Line-by-line explanation:**
 
-- `matchingEvents=1`: filter đếm đúng một custom event `demo.MetadataTrace`. Nếu JFR ghi các event khác thì cũng không ảnh hưởng count này.
-- `eventThread=jfr-demo-worker`: event được commit trên thread có tên xác định trong fixture.
-- `threadIDsMatch=true`: thread commit và field `observedThread` trỏ cùng recorded identity trong JVM nguồn. Ở ứng dụng khác, hai fields kiểu Thread không bắt buộc trỏ một thread.
-- `className=JfrRecordedMetadataDemo`: field `observedType` chứa `Class<?>` của chính class demo, đọc ra thành `RecordedClass`.
-- `classLoaderKnown=true`: ứng dụng mẫu được load bởi class loader có metadata, nên có `RecordedClassLoader`. Đừng suy rộng rằng `String.class` hoặc class của bootstrap loader cũng phải có object này.
-- `stackPresent=true`: event settings bật capture stack trace.
-- `containsEmitEvent=true`: captured frames chứa method `emitEvent` trong class mẫu.
-- `sourceLineAvailable=true`: compiler trong thử nghiệm đã đưa line-number metadata vào class file, nên frame có source line hợp lệ.
-- `containsJavaFrame=true`: ít nhất một frame thuộc Java method.
-- `stackTruncated=false`: trace của lần chạy ngắn này không bị báo cắt ngắn; không đồng nghĩa mọi trace ở mọi ứng dụng đều đầy đủ.
+- `matchingEvents=1`: the filter counts exactly one `demo.MetadataTrace` custom event. If JFR records other events, they do not affect this count.
+- `eventThread=jfr-demo-worker`: the event was committed on the thread with the fixed name in the fixture.
+- `threadIDsMatch=true`: the committing thread and the `observedThread` field point to the same recorded identity in the source JVM. In other applications, two Thread-typed fields need not point to the same thread.
+- `className=JfrRecordedMetadataDemo`: the `observedType` field holds `Class<?>` of the demo class itself, read back as `RecordedClass`.
+- `classLoaderKnown=true`: the sample app was loaded by a class loader with metadata, so `RecordedClassLoader` is present. Do not generalize that `String.class` or bootstrap loader classes must also have this object.
+- `stackPresent=true`: event settings enabled stack trace capture.
+- `containsEmitEvent=true`: captured frames contain the `emitEvent` method in the sample class.
+- `sourceLineAvailable=true`: the compiler in the test included line-number metadata in the class file, so the frame has a valid source line.
+- `containsJavaFrame=true`: at least one frame belongs to a Java method.
+- `stackTruncated=false`: the trace in this short run was not reported as truncated; this does not mean every trace in every application is complete.
 
-**Kết quả không phải cam kết tuyệt đối cho mọi runtime/JDK:** Khi VM không có JFR, chương trình in `jfrAvailable=false` rồi kết thúc. Trong một cấu hình bị giảm stack depth, tắt debug line numbers, custom provider hoặc môi trường bị giới hạn, boolean liên quan trace/line và số events có thể khác. Mục tiêu là minh họa **cơ chế JFR consumer**, không phải test tính xác định của scheduler/profiler trên mọi máy.
+**Results are not an absolute guarantee for every runtime/JDK:** When the VM lacks JFR, the program prints `jfrAvailable=false` and exits. Under reduced stack depth, stripped debug line numbers, custom providers, or restricted environments, trace/line booleans and event counts may differ. The goal is to illustrate the **JFR consumer mechanism**, not to test scheduler/profiler determinism on every machine.
 
-### Tại sao chọn custom event?
+### Why Choose a Custom Event?
 
-Nếu demo dựa vào JVM event như GC hoặc File I/O, workload nhỏ có thể không phát ra đúng event mong muốn. Custom event tạo trong một thread cố định giúp minh họa quan hệ thread/class/stack rõ ràng và có kết quả quan sát được.
+If the demo relied on JVM events like GC or File I/O, a tiny workload might fail to emit the desired event. Creating a custom event on a fixed thread illustrates thread/class/stack relationships clearly with observable output.
 
-### Tại sao không dùng `Throwable.getStackTrace()` trong demo?
+### Why Not Use `Throwable.getStackTrace()` in the Demo?
 
-Đề bài yêu cầu **đọc dữ liệu JFR thật**. Việc tự gọi `new Throwable().getStackTrace()` sẽ cho một stack ở runtime hiện tại nhưng **không chứng minh** file JFR có `RecordedStackTrace`. Chương trình này đã đi qua `Recording.dump()` và `RecordingFile` để kiểm tra dữ liệu từ artifact `.jfr`.
+The goal requires **reading real JFR data**. Calling `new Throwable().getStackTrace()` gives a stack in the current runtime, which **does not prove** the JFR file holds a `RecordedStackTrace`. This program goes through `Recording.dump()` and `RecordingFile` to verify data from a `.jfr` artifact.
 
-## 9. Demo 2: tắt stack trace nhưng vẫn còn thread và class
+## 9. Demo 2: Disabling Stack Trace While Retaining Thread and Class
 
-Một lỗi phân tích hay gặp là thấy `getStackTrace()==null` rồi kết luận **“event đã bị hỏng”**. Thực tế stack trace là một **setting độc lập**: event vẫn có thể ghi thread, class fields và thời gian bình thường.
+A common analysis mistake is seeing `getStackTrace()==null` and concluding **"the event is corrupted"**. In fact, stack trace capture is an **independent setting**: the event can still record thread, class fields, and timing normally.
 
-**Lưu file:** `JfrStackSwitchDemo.java`.
+**Save file:** `JfrStackSwitchDemo.java`.
 
 ```java
 import java.nio.file.Files;
@@ -738,14 +738,14 @@ public final class JfrStackSwitchDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 11 --add-modules jdk.jfr JfrStackSwitchDemo.java
 java --add-modules jdk.jfr JfrStackSwitchDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 type=java.lang.String
@@ -753,29 +753,29 @@ traceNull=true
 threadPresent=true
 ```
 
-Điều rút ra: `withoutStackTrace()` **không phải tắt việc ghi toàn bộ event**, cũng không tắt mặc định mọi metadata thread/class. `getStackTrace()==null` có thể chỉ là event không được cấu hình capture stack. Nếu event có `@StackTrace(false)`, hoặc settings của recording tắt stack, kết quả tương tự có thể xuất hiện.
+Takeaway: `withoutStackTrace()` **does not disable recording the entire event**, nor does it disable thread/class metadata by default. `getStackTrace()==null` may simply mean the event was not configured to capture stacks. Similar results occur if the event has `@StackTrace(false)` or if recording settings disable stacks.
 
-**Quan trọng:** Không cố “khôi phục” toàn bộ call stack của một event cũ bằng cách bật `withStackTrace()` sau khi file đã được ghi. Thông tin chưa được capture **không thể dựng lại đầy đủ** chỉ từ thread name/class metadata.
+**Important:** Do not try to "recover" the full call stack of an old event by enabling `withStackTrace()` after the file was already recorded. Uncaptured information **cannot be fully reconstructed** solely from thread names/class metadata.
 
-## 10. Phân tích thực tế: thread và class không luôn là một quan hệ một-một
+## 10. Real-World Analysis: Thread and Class Are Not Always One-to-One
 
-### 10.1. Thread phát event và thread được event nói đến có thể khác
+### 10.1. The Emitting Thread and the Referenced Thread May Differ
 
-Ví dụ một event của JVM có field `eventThread` (thread gắn với event) và một field riêng `parkedThread` hoặc `targetThread` tùy schema. **Không** giả định luôn có field `parkedThread`: tên field tùy loại event và JDK version.
+For example, a JVM event has an `eventThread` field (the thread associated with the event) and a separate `parkedThread` or `targetThread` field depending on the schema. **Do not** assume `parkedThread` always exists: field names depend on the event type and JDK version.
 
-Một worker có thể phát event nói về một thread khác, hoặc một event tương ứng với một class được allocate/load bởi thread ấy.
+One worker may emit an event describing another thread, or an event may correspond to a class allocated/loaded by that thread.
 
-Để giữ đúng ý nghĩa:
+To preserve exact meaning:
 
-1. Kiểm tra `event.getEventType().getName()`.
-2. Tìm metadata của event fields.
-3. Dùng `event.getThread()` cho thread commit (nếu có).
-4. Dùng `event.getThread("fieldName")` cho field kiểu `Thread` có tên tương ứng.
-5. Đặt tên cột hiển thị rõ `commitThread` và `relatedThread`, không trộn hai loại.
+1. Check `event.getEventType().getName()`.
+2. Inspect the event fields' metadata.
+3. Use `event.getThread()` for the committing thread (if present).
+4. Use `event.getThread("fieldName")` for a named `Thread`-typed field.
+5. Label display columns clearly as `commitThread` and `relatedThread`; do not mix the two.
 
-### 10.2. Class của object và class của stack frame có thể khác
+### 10.2. Object Class and Stack Frame Class May Differ
 
-Ví dụ một allocation event:
+For example, an allocation event:
 
 ```text
 Allocated type: java.util.HashMap
@@ -785,19 +785,19 @@ Stack:
   ...
 ```
 
-`java.util.HashMap` là **type của object được cấp phát** nếu event schema cung cấp field đó. `InventoryService` là **class của method** tại stack frame. Cả hai đều là `RecordedClass` trong metadata nhưng trả lời hai câu hỏi khác nhau: **“cái gì được tạo?”** và **“code nào gây ra?”**.
+`java.util.HashMap` is the **type of the allocated object** if the event schema provides that field. `InventoryService` is the **class of the method** at the stack frame. Both are `RecordedClass` in metadata, but answer two different questions: **"what was created?"** and **"what code caused it?"**.
 
-Muốn làm dashboard “top allocated classes”, nhóm theo **class field mô tả allocation**; muốn flame graph “allocation sites”, nhóm theo **stack frames**. Không lấy class của stack frame đầu làm type của object được allocate.
+To build a "top allocated classes" dashboard, group by the **class field describing the allocation**; to build an "allocation sites" flame graph, group by **stack frames**. Do not use the top stack frame's class as the allocated object type.
 
-### 10.3. Event time khác stack capture time
+### 10.3. Event Time Differs from Stack Capture Time
 
-`event.getStartTime()` cho biết thời điểm bắt đầu event. Với custom events có `begin/end/commit`, `getStackTrace()` thường chụp tại `commit`. Nếu một event kéo dài 5 giây, stack tại commit không phải toàn bộ trace của công việc đã chạy suốt 5 giây.
+`event.getStartTime()` gives the event start time. For custom events with `begin/end/commit`, `getStackTrace()` is normally captured at `commit`. If an event lasts 5 seconds, the stack at commit is not the entire trace of work executed throughout those 5 seconds.
 
-Đối với CPU sampling events, stack lại thể hiện điểm sampling; không được đọc nó như một call graph đầy đủ, deterministic cho một request.
+For CPU sampling events, the stack represents the sampling point; it must not be read as a complete, deterministic call graph for a request.
 
-## 11. Viết code đọc an toàn với null và field schema
+## 11. Writing Null-Safe and Schema-Aware Reading Code
 
-Một parser đơn giản có thể bảo vệ theo event type:
+A simple parser can guard by event type:
 
 ```java
 static void inspectMetadata(RecordedEvent event) {
@@ -815,7 +815,7 @@ static void inspectMetadata(RecordedEvent event) {
             + threadName + ", frames=" + frameCount);
 
     if (event.hasField("observedType")) {
-        // Chỉ gọi getClass khi schema bảo đảm field thuộc type Class.
+        // Only call getClass when schema guarantees field is of type Class.
         RecordedClass type = event.getClass("observedType");
         if (type != null) {
             System.out.println("type=" + type.getName());
@@ -824,11 +824,11 @@ static void inspectMetadata(RecordedEvent event) {
 }
 ```
 
-Đây là **method minh họa** với các imports `jdk.jfr.consumer.*`. Để dùng với nhiều event types của một JDK bất kỳ, nên kiểm tra **cả type của field**, vì `hasField("observedType")` chỉ chứng minh tên tồn tại, **không** chứng minh field thuộc `Class`. Nếu field là `String`, `getClass(String)` vẫn có thể ném `IllegalArgumentException`.
+This is an **illustrative method** with `jdk.jfr.consumer.*` imports. To use across multiple event types of an arbitrary JDK, check **the field type as well**, because `hasField("observedType")` only proves the name exists, **not** that the field is a `Class`. If the field is a `String`, `getClass(String)` can still throw `IllegalArgumentException`.
 
-### 11.1. Đọc generic field qua `getValue`
+### 11.1. Reading Generic Fields via `getValue`
 
-`RecordedObject` hỗ trợ:
+`RecordedObject` supports:
 
 ```java
 if (event.hasField("observedType")) {
@@ -840,39 +840,39 @@ if (event.hasField("observedType")) {
 }
 ```
 
-Điều này giảm nguy cơ ép sai field type, nhưng **không tự xác định ngữ nghĩa** của field. Cần xem `ValueDescriptor` hoặc tài liệu schema event nếu muốn hiểu ý nghĩa.
+This reduces the risk of mis-casting a field type, though it **does not automatically determine the field's semantics**. Consult `ValueDescriptor` or event schema documentation to understand its meaning.
 
-### 11.2. Dotted property path
+### 11.2. Dotted Property Paths
 
-Theo `RecordedObject`, `getValue(String)` có thể truy cập **nested fields** bằng dotted name như `"thread.group.parent.name"` nếu cấu trúc field ấy thực sự tồn tại.
+Per `RecordedObject`, `getValue(String)` can access **nested fields** using dotted names such as `"thread.group.parent.name"` if that field structure actually exists.
 
-Đừng hard-code dotted path từ một file JFR/JDK rồi giả định mọi event type có cùng layout. Với công cụ tổng quát:
+Do not hardcode dotted paths from one JFR/JDK file and assume every event type shares the same layout. For general-purpose tools:
 
-- kiểm tra `event.getFields()`;
-- kiểm tra field có tồn tại và có đúng type trước khi đọc;
-- xử lý các giá trị null ở từng cấp;
-- ghi log lỗi parse có đủ event name/schema version để tìm nguyên nhân;
-- không “fallback” bằng cách coi sai field type là bằng 0 hoặc bằng chuỗi trống một cách im lặng.
+- inspect `event.getFields()`;
+- verify field existence and exact type before reading;
+- handle null values at every level;
+- log parse errors with enough event name/schema version context to diagnose;
+- do not "fall back" by silently treating a mistyped field as 0 or an empty string.
 
-## 12. Mẫu phân tích top methods và threads
+## 12. Patterns for Analyzing Top Methods and Threads
 
-### 12.1. Group theo thread ID
+### 12.1. Grouping by Thread ID
 
-Một nguyên tắc grouping:
+A grouping rule:
 
 ```text
 key = (jvmInstanceId, recordedThread.getId())
 label = recordedThread.getJavaName()
-metric = count(events) hoặc sum(event.duration)
+metric = count(events) or sum(event.duration)
 ```
 
-Nếu file chỉ đến từ một JVM và bạn chắc chắn provenance, có thể dùng recorded thread ID trực tiếp. Khi nhiều files được merge, **giữ JVM identity** hoặc một cách xác thực tương đương; không trộn các thread có cùng số ID từ những tiến trình khác nhau.
+If the file comes from a single JVM and provenance is certain, you can use the recorded thread ID directly. When multiple files are merged, **preserve JVM identity** or an equivalent qualifier; do not merge threads sharing the same numeric ID from different processes.
 
-**Đừng dùng event count để kết luận thread sử dụng CPU nhiều nhất.** Các loại JFR events khác nhau có sampling rate/threshold khác nhau; cần dùng đúng metric và trọng số theo loại event (CPU samples, allocation events, duration...) mới đưa ra kết luận hiệu năng hợp lý.
+**Do not use event counts to conclude which thread uses the most CPU.** Different JFR event types have different sampling rates/thresholds; use the right metric and weights per event type (CPU samples, allocation events, durations...) to draw sound performance conclusions.
 
-### 12.2. Group theo method key
+### 12.2. Grouping by Method Key
 
-Đối với Java frame:
+For Java frames:
 
 ```text
 methodKey = (
@@ -884,9 +884,9 @@ methodKey = (
 )
 ```
 
-Đây là **pseudo-code mô hình key**, không phải cú pháp Java 11 chạy độc lập. Nó phân biệt các overloads, lớp cùng tên từ loaders khác nhau và nhiều JVMs.
+This is **pseudo-code modeling the key**, not standalone Java 11 syntax. It distinguishes overloads, identically named classes from different loaders, and multiple JVMs.
 
-Một ví dụ sử dụng an toàn:
+A safe usage example:
 
 ```java
 RecordedStackTrace trace = event.getStackTrace();
@@ -901,46 +901,46 @@ if (trace != null) {
             String methodKey = owner.getName()
                     + "#" + m.getName()
                     + m.getDescriptor();
-            // Tăng counter cho key hoặc ghi ra bảng tổng hợp.
+            // Increment counter for key or write to summary table.
         }
     }
 }
 ```
 
-Đây là **snippet**, phải khai báo imports và xác định key có cần include class-loader ID không trong ứng dụng. Nếu muốn một bảng “top call sites”, nên dùng thêm line number/BCI khi có. Nếu muốn flame graph, giữ thứ tự **toàn bộ stack frames**, đừng chỉ lấy một frame để thay toàn call tree.
+This is a **snippet**; declare imports and decide whether the application needs to include class-loader ID in the key. For a "top call sites" table, include line number/BCI when available. For a flame graph, preserve the order of **all stack frames**; do not pick a single frame to represent the whole call tree.
 
-### 12.3. Bảo vệ memory khi aggregate
+### 12.3. Protecting Memory During Aggregation
 
-Nếu xử lý hàng chục GB dữ liệu JFR:
+When processing tens of GBs of JFR data:
 
-- đọc bằng `RecordingFile` iterator thay vì `readAllEvents`;
-- giới hạn số lượng nhóm/counters, có eviction hoặc top-k;
-- tránh lưu raw `RecordedEvent` trong list kéo dài mãi;
-- có thể tách phần parse và phần aggregate, xử lý backpressure;
-- gắn metadata về file/time range/JDK version để giải thích kết quả;
-- không tạo một map key từ hàng chục field có cardinality không kiểm soát như request URL/UUID.
+- read via the `RecordingFile` iterator instead of `readAllEvents`;
+- cap the number of groups/counters, using eviction or top-k;
+- avoid keeping raw `RecordedEvent` objects in a perpetually growing list;
+- separate parsing and aggregation if needed, handling backpressure;
+- attach metadata on file/time range/JDK version to explain results;
+- do not construct a map key from dozens of fields with unbounded cardinality like request URLs/UUIDs.
 
-## 13. Stack traces có thể bị thiếu hoặc ít frames: xác định đúng nguyên nhân
+## 13. Stack Traces May Be Missing or Short: Identifying the Exact Cause
 
-Khi `event.getStackTrace()==null`, những nguyên nhân thực tế gồm:
+When `event.getStackTrace()==null`, practical causes include:
 
-1. Event type không được cấu hình ghi stack trace (`stackTrace=false`).
-2. `Recording.enable(...).withoutStackTrace()` đã tắt capture cho loại event.
-3. Event schema/JVM runtime không cung cấp stack trace cho event đó.
-4. Metadata đã không được ghi/không còn trong recording file theo đặc điểm của loại event.
-5. Event không tồn tại trong file được chọn (lỗi filter/event type), không phải lỗi riêng của stack.
+1. The event type is configured not to record stack traces (`stackTrace=false`).
+2. `Recording.enable(...).withoutStackTrace()` disabled capture for that event type.
+3. The event schema/JVM runtime does not provide stack traces for that event.
+4. Metadata was not recorded / is absent in the recording file per the event type's characteristics.
+5. The event does not exist in the selected file (filter/event type issue), rather than a stack-specific error.
 
-Khi trace có nhưng frames ít:
+When a trace exists but has few frames:
 
-- `isTruncated()==true`: JVM báo stack bị cắt ngắn do giới hạn kích thước.
-- `isTruncated()==false` nhưng frames ngắn: call path thực tế ngắn, sampling/capture tại điểm khác mong đợi, async boundary hoặc JVM-specific frame representation.
-- `getLineNumber()==-1`: không có source line metadata cho frame, có thể do class được build thiếu debug lines hoặc frame không map được.
-- `getBytecodeIndex()==-1`: không có BCI; không tự đoán ra dòng source.
-- `getType()==null`: implementation không cung cấp chuỗi frame type, vẫn có thể có method name.
+- `isTruncated()==true`: the JVM reports the stack was truncated due to size limits.
+- `isTruncated()==false` yet few frames: the actual call path was short, sampling/capture occurred at an unexpected point, an async boundary occurred, or a JVM-specific frame representation was used.
+- `getLineNumber()==-1`: no source line metadata for the frame, possibly because the class was built without debug lines or the frame cannot be mapped.
+- `getBytecodeIndex()==-1`: no BCI available; do not guess the source line.
+- `getType()==null`: the implementation did not supply a frame type string; method name may still be present.
 
-### Tắt stack khác tắt event
+### Disabling Stack vs. Disabling Event
 
-Hai phương thức điều khiển một JFR event khác nhau:
+Two methods control a JFR event differently:
 
 ```java
 recording.enable(MyEvent.class)
@@ -948,238 +948,238 @@ recording.enable(MyEvent.class)
         .withoutThreshold();
 ```
 
-Điều trên vẫn **bật event**, chỉ không ghi stack trace và không dùng duration threshold. Ngược lại:
+This still **enables the event**, simply omitting stack traces and duration thresholds. Conversely:
 
 ```java
 recording.disable(MyEvent.class);
 ```
 
-là yêu cầu tắt event type cho recording ấy. Không dùng `disable` chỉ để giảm overhead stack nếu vẫn cần dữ liệu thread/class fields.
+disables that event type for the recording. Do not use `disable` merely to reduce stack overhead if you still need thread/class fields.
 
-### Stack depth là một giới hạn, không phải toàn bộ lịch sử
+### Stack Depth Is a Limit, Not Complete History
 
-Khi JVM chỉ giữ một số lượng frames nhất định, JFR có thể báo `isTruncated`. Đừng tưởng tăng depth sẽ làm một event chứa đầy đủ call chain xuyên các asynchronous handoffs. Mỗi thread chỉ có call stack riêng tại thời điểm snapshot; async causality cần thêm correlation IDs/events và một mô hình tracing phù hợp.
+When the JVM keeps only a fixed number of frames, JFR may report `isTruncated`. Do not think increasing depth will make one event contain the complete call chain across asynchronous handoffs. Each thread only has its own call stack at snapshot time; async causality requires adding correlation IDs/events and a proper tracing model.
 
-## 14. Tính tương thích giữa Java 11 và JDK mới hơn
+## 14. Compatibility Between Java 11 and Newer JDKs
 
-Các lớp **`RecordedThread`, `RecordedClass`, `RecordedStackTrace`, `RecordedFrame`, `RecordedMethod` và `RecordingFile`** đã có public API trong Java 11 và tiếp tục hữu ích.
+The classes **`RecordedThread`, `RecordedClass`, `RecordedStackTrace`, `RecordedFrame`, `RecordedMethod`, and `RecordingFile`** have public APIs in Java 11 and continue to be useful.
 
-Nhưng khi đọc file từ JVM mới bằng ứng dụng build cho Java 11, hãy nhớ:
+However, when reading files from a newer JVM with an application built for Java 11, remember:
 
-- Một JDK mới có thể thêm **event types, fields, annotations và metadata**.
-- JFR file parser của runtime cũ **không được bảo đảm** tương thích với mọi format extension của file do runtime tương lai ghi. Kiểm thử analyzer với đúng versions sẽ sử dụng, đặc biệt khi công cụ consumer chạy trên JDK cũ.
-- Event names và fields của JVM có thể thay đổi theo phiên bản; không tin mù quáng một event schema mà không kiểm tra.
-- `RecordedThread.isVirtual()` là API **thêm từ Java 21**, không có trên baseline Java 11; nếu cần phân tích virtual threads chuyên sâu, dùng runtime tương ứng với API mới, không đặt method ấy trong source bắt buộc `--release 11`.
-- `Thread.threadId()` là API mới hơn; ở Java 11 khi muốn Java thread ID trong ứng dụng dùng `Thread.getId()`. Nhưng đừng gọi `Thread.getId()` trên consumer `RecordedThread`; API có `getJavaThreadId()` riêng.
+- A newer JDK may add **event types, fields, annotations, and metadata**.
+- An older runtime's JFR file parser is **not guaranteed** to be compatible with every format extension written by future runtimes. Test your analyzer against the exact versions you will use, especially when the consumer tool runs on an older JDK.
+- JVM event names and fields can change across versions; do not blindly trust an event schema without checking.
+- `RecordedThread.isVirtual()` is an API **added in Java 21**, absent from the Java 11 baseline; if deep virtual-thread analysis is needed, use a runtime supporting the new API, and do not put that method in source requiring `--release 11`.
+- `Thread.threadId()` is a newer API; in Java 11 use `Thread.getId()` to get the Java thread ID inside an application. Do not call `Thread.getId()` on the `RecordedThread` consumer; that API has its own `getJavaThreadId()`.
 
-**Không viết code mới phụ thuộc vào API không có trong Java 11 nhưng vẫn ghi tiêu đề “compiles with --release 11”.** Ví dụ chính chỉ sử dụng những methods được khai báo trong Java SE 11 JFR docs.
+**Do not write new code depending on APIs absent from Java 11 while labeling it "compiles with --release 11".** The main examples use only methods declared in Java SE 11 JFR docs.
 
-## 15. An toàn thông tin và giới hạn của JFR metadata
+## 15. Information Security and Limits of JFR Metadata
 
-### 15.1. Không đồng nhất JFR với business audit
+### 15.1. Do Not Equate JFR with a Business Audit
 
-JFR là cơ chế chẩn đoán/profiling. Nó có thể:
+JFR is a diagnostic/profiling mechanism. It may:
 
-- lấy mẫu hoặc chỉ phát events theo threshold;
-- bỏ qua/không giữ event trong điều kiện buffering/retention;
-- cắt ngắn stack hoặc không ghi stack;
-- lưu một số metadata đủ để điều tra nhưng không phải toàn bộ request context;
-- chứa class/method names, file paths và thread names nhạy cảm.
+- sample or emit events only above a threshold;
+- drop/not retain events under buffering/retention conditions;
+- truncate stacks or omit stacks;
+- store metadata sufficient for investigation, not full request context;
+- contain sensitive class/method names, file paths, and thread names.
 
-Không dùng chỉ một file JFR để khẳng định nghiệp vụ X đã xử lý thành công 100% hoặc một user đã truy cập đúng tài nguyên. Một audit log có integrity/retention policy riêng mới phù hợp cho mục đích này.
+Do not use a single JFR file to assert that business operation X succeeded 100% or that a user accessed a specific resource. An audit log with its own integrity/retention policy is appropriate for that purpose.
 
-### 15.2. Tên class/method và stack traces cũng là dữ liệu có thể nhạy cảm
+### 15.2. Class/Method Names and Stack Traces Can Also Be Sensitive Data
 
-Dù JFR không lưu trực tiếp password, metadata có thể tiết lộ:
+Although JFR does not directly store passwords, metadata can reveal:
 
-- tên lớp về thanh toán, xác thực hoặc dữ liệu nội bộ;
-- thread names chứa tenant/user IDs nếu app đặt như vậy;
-- đường dẫn source/resources qua annotations và metadata;
-- call path tới những phần xử lý bảo mật;
-- class-loader naming conventions và application architecture.
+- class names related to payments, authentication, or internal data;
+- thread names containing tenant/user IDs if set by the app;
+- source/resource paths via annotations and metadata;
+- call paths into security-sensitive handling;
+- class-loader naming conventions and application architecture.
 
-Không đưa raw file `.jfr` hay hàng nghìn stack frames vào hệ thống/third-party không được phép. Khi làm dashboard, hạn chế data retention, redact hoặc aggregate names khi cần.
+Do not send raw `.jfr` files or thousands of stack frames to unauthorized systems/third parties. For dashboards, restrict data retention, and redact or aggregate names when necessary.
 
-### 15.3. Stack-trace capture có overhead
+### 15.3. Stack-Trace Capture Has Overhead
 
-`withStackTrace()` và các event types có tần suất lớn có thể tăng CPU/memory/disk overhead. Khi một event phát hàng triệu lần, việc ghi đầy đủ stack frames cho mọi event sẽ tạo khối lượng đáng kể.
+`withStackTrace()` and high-frequency event types can increase CPU/memory/disk overhead. When an event fires millions of times, recording full stack frames for every event creates significant volume.
 
-Chọn:
+Choose:
 
-- event types thật sự cần;
-- threshold phù hợp với latency;
-- sampling period thay vì ghi tất cả nếu event hỗ trợ;
-- bật stack trace trong cửa sổ điều tra ngắn;
-- retention/maxSize/disk quota và quyền đọc file đúng mức.
+- only the event types truly needed;
+- thresholds appropriate for latency;
+- sampling periods rather than capturing everything if the event supports it;
+- enabling stack traces during short investigation windows;
+- appropriate retention/maxSize/disk quotas and file read permissions.
 
-Không tối ưu mù bằng cách tắt mọi stack trace rồi đòi phân tích call sites. Phải cân bằng độ chi tiết, chi phí và câu hỏi điều tra.
+Do not optimize blindly by turning off all stack traces and then expecting call-site analysis. Balance detail, cost, and the investigative question.
 
-## 16. Lỗi phổ biến và cách khắc phục
+## 16. Common Pitfalls and How to Fix Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `event.getThread()` trả `null` | Thread metadata không được ghi cho event | Null check; đọc event schema và event type |
-| Tên Java thread là `null` | Recorded native thread không có Java representation | Dùng `getOSName`/`getId` nếu phù hợp |
-| `getJavaThreadId()==-1` | Không phải Java thread/không có Java ID | Không ép thành Java `Thread` |
-| Lẫn `getId` với Java Thread ID | Hai loại ID khác nhau | Đọc `getJavaThreadId` khi cần so với `Thread.getId` |
-| Thống kê gộp sai threads cùng tên | Thread names không duy nhất | Key theo JVM + recorded-thread ID |
-| `event.getClass()` in `RecordedEvent.class` | Gọi `Object.getClass()` không tham số | Dùng `getClass("fieldName")` |
-| `getClass("field")` báo `IllegalArgumentException` | Field thiếu hoặc không phải `Class` | Filter type, `hasField/getFields` |
-| `type.getClassLoader()==null` | Bootstrap loader representation/metadata không khả dụng | Null check, không coi là lỗi mặc định |
-| Hai classes cùng name bị gộp | Nhiều class loaders | Thêm loader ID/context |
-| Stack trace là `null` | Event không có stack setting/data | Bật `withStackTrace()` trước khi ghi; xử lý null |
-| Frames rỗng | Trace có nhưng không có frames để đọc | Kiểm tra `isEmpty` |
-| `isTruncated()==true` | Trace bị cắt do size/depth | Đánh dấu thiếu thông tin, điều chỉnh cấu hình nếu cần |
-| `getLineNumber()==-1` | Không có source line info | Không gán số dòng giả |
-| `getBytecodeIndex()==-1` | BCI không khả dụng | Không xem -1 là bytecode index thật |
-| `RecordedMethod.getType()==null` | Frame không thuộc Java method hoặc type thiếu | Kiểm tra `isJavaFrame`/null |
-| Gọi `RecordedThread.isVirtual()` bằng `--release 11` | API chỉ có từ Java 21 | Không dùng trong Java 11 source |
-| File parser quá tải RAM | Dùng `readAllEvents` cho file lớn | `RecordingFile` iterator |
-| Cùng class-name method-key trùng các overloads | Không dùng method descriptor | Include `getDescriptor` |
-| Stack trace không chứa logic trước một CompletableFuture | Async boundary chuyển call stack | Gắn correlation ID/event riêng nếu cần |
-| Event count bằng 0 nhưng recording có file | Event type không phát/không enabled/threshold | Kiểm tra event settings và filter |
-| Mở file JFR không tin cậy | Parser/file nhị phân từ nguồn không rõ | Chỉ đọc file từ nguồn tin cậy hoặc môi trường cách ly |
-| Người khác truy cập file JFR | Export/download không có quyền | RBAC, encryption, retention, audit |
+| `event.getThread()` returns `null` | Thread metadata not recorded for event | Null-check; inspect event schema and event type |
+| Java thread name is `null` | Recorded native thread has no Java representation | Use `getOSName`/`getId` if appropriate |
+| `getJavaThreadId()==-1` | Not a Java thread / no Java ID | Do not treat as a Java `Thread` |
+| Confusing `getId` with Java Thread ID | Two different ID kinds | Read `getJavaThreadId` when comparing to `Thread.getId` |
+| Wrongly aggregating threads with same name | Thread names are not unique | Key by JVM + recorded-thread ID |
+| `event.getClass()` prints `RecordedEvent.class` | Called zero-arg `Object.getClass()` | Use `getClass("fieldName")` |
+| `getClass("field")` throws `IllegalArgumentException` | Missing field or not of type `Class` | Filter type, `hasField/getFields` |
+| `type.getClassLoader()==null` | Bootstrap loader representation/metadata unavailable | Null-check; do not assume error by default |
+| Two classes with same name merged | Multiple class loaders | Include loader ID/context |
+| Stack trace is `null` | Event lacks stack setting/data | Enable `withStackTrace()` before recording; handle null |
+| Empty frames | Trace exists but has no frames to read | Check `isEmpty` |
+| `isTruncated()==true` | Trace cut due to size/depth | Flag incomplete info; adjust config if needed |
+| `getLineNumber()==-1` | No source line info | Do not assign fake line numbers |
+| `getBytecodeIndex()==-1` | BCI unavailable | Do not treat -1 as a real bytecode index |
+| `RecordedMethod.getType()==null` | Non-Java frame or missing type | Check `isJavaFrame`/null |
+| Calling `RecordedThread.isVirtual()` with `--release 11` | API exists only since Java 21 | Do not use in Java 11 source |
+| File parser exhausts RAM | Used `readAllEvents` for large file | Use `RecordingFile` iterator |
+| Class-name + method-key collides across overloads | Omitted method descriptor | Include `getDescriptor` |
+| Stack trace lacks logic before a CompletableFuture | Async boundary switched call stacks | Attach separate correlation ID/event if needed |
+| Event count is 0 while recording has a file | Event type didn't fire / disabled / threshold | Check event settings and filter |
+| Opening untrusted JFR file | Binary file/parser from unknown source | Read only from trusted sources or isolated environments |
+| Others accessing JFR files | Unauthorized export/download | RBAC, encryption, retention, auditing |
 
-## 17. Câu hỏi tự kiểm tra có đáp án
+## 17. Self-Check Questions with Answers
 
-**1.** `RecordedThread` có phải `java.lang.Thread` của JVM đang phân tích không?
+**1.** Is `RecordedThread` a `java.lang.Thread` of the analyzing JVM?
 
-**Đáp án:** Không. Nó là metadata đã ghi trong JFR, có thể đọc offline sau khi JVM nguồn đã kết thúc.
+**Answer:** No. It is metadata recorded in JFR, readable offline after the source JVM has exited.
 
-**2.** Khác biệt giữa `event.getThread()` và `event.getThread("observedThread")` là gì?
+**2.** What is the difference between `event.getThread()` and `event.getThread("observedThread")`?
 
-**Đáp án:** Phương thức không tham số lấy thread nơi event được commit (nếu có); phương thức có tên field đọc một giá trị kiểu `Thread` từ event schema.
+**Answer:** The zero-argument method gets the thread where the event was committed (if present); the named-field method reads a `Thread`-typed value from the event schema.
 
-**3.** `RecordedThread.getId()` có đồng nghĩa `Thread.getId()` trong Java 11 không?
+**3.** Is `RecordedThread.getId()` equivalent to `Thread.getId()` in Java 11?
 
-**Đáp án:** Không. Muốn Java thread ID dùng `RecordedThread.getJavaThreadId()`. `RecordedThread.getId()` là JFR recorded-thread ID.
+**Answer:** No. For the Java thread ID, use `RecordedThread.getJavaThreadId()`. `RecordedThread.getId()` is the JFR recorded-thread ID.
 
-**4.** Khi `getJavaThreadId()` trả `-1`, có nên coi đây là thread ID thật không?
+**4.** When `getJavaThreadId()` returns `-1`, should it be treated as a real thread ID?
 
-**Đáp án:** Không. `-1` là sentinel cho trường hợp không phải Java thread.
+**Answer:** No. `-1` is a sentinel indicating it is not a Java thread.
 
-**5.** `getJavaName()` có thể null dù một event có thread metadata không?
+**5.** Can `getJavaName()` be null even when an event has thread metadata?
 
-**Đáp án:** Có. Native thread không có Java representation có thể không có Java name.
+**Answer:** Yes. A native thread without a Java representation may not have a Java name.
 
-**6.** Vì sao không group events toàn công ty chỉ theo `RecordedThread.getId()`?
+**6.** Why shouldn't events across an entire company be grouped solely by `RecordedThread.getId()`?
 
-**Đáp án:** ID chỉ có phạm vi trong JVM nguồn; nhiều JVMs có thể dùng cùng số ID. Cần thêm JVM/application instance identity.
+**Answer:** The ID is scoped only to the source JVM; multiple JVMs can reuse the same numeric IDs. Include JVM/application instance identity.
 
-**7.** `event.getClass("observedType")` trả đối tượng gì?
+**7.** What object does `event.getClass("observedType")` return?
 
-**Đáp án:** `RecordedClass`, với điều kiện field tồn tại và thuộc type `Class`. Nó không phải `Class<?>` để invoke methods trực tiếp.
+**Answer:** `RecordedClass`, provided the field exists and has type `Class`. It is not a `Class<?>` for invoking methods directly.
 
-**8.** `event.getClass()` không tham số có tương đương `getClass("observedType")` không?
+**8.** Is zero-arg `event.getClass()` equivalent to `getClass("observedType")`?
 
-**Đáp án:** Không. `getClass()` không tham số là `Object.getClass()` của wrapper.
+**Answer:** No. Zero-arg `getClass()` is `Object.getClass()` on the wrapper.
 
-**9.** `RecordedClass.getClassLoader()==null` có luôn nghĩa file JFR bị lỗi không?
+**9.** Does `RecordedClass.getClassLoader()==null` always mean the JFR file is corrupted?
 
-**Đáp án:** Không. Bootstrap class loader có thể được JVM biểu diễn bằng null.
+**Answer:** No. The bootstrap class loader may be represented as null by the JVM.
 
-**10.** Tên class giống nhau có chứng minh hai runtime types giống nhau không?
+**10.** Does having the same class name prove two runtime types are identical?
 
-**Đáp án:** Không nếu do class loaders khác nhau định nghĩa. Khi phân tích cần xét class-loader metadata.
+**Answer:** No if defined by different class loaders. Inspect class-loader metadata during analysis.
 
-**11.** `RecordedStackTrace.getFrames()` có thể `null` không?
+**11.** Can `RecordedStackTrace.getFrames()` be `null`?
 
-**Đáp án:** Theo Javadoc, không. Nhưng chính `event.getStackTrace()` có thể `null`.
+**Answer:** Per Javadoc, no. However, `event.getStackTrace()` itself can be `null`.
 
-**12.** `isTruncated()==true` nghĩa là gì?
+**12.** What does `isTruncated()==true` mean?
 
-**Đáp án:** Stack trace bị cắt do giới hạn kích thước/depth; thông tin frame phía sâu hơn có thể thiếu.
+**Answer:** The stack trace was cut due to size/depth limits; deeper frame info may be missing.
 
-**13.** `getLineNumber()==-1` nghĩa là dòng `-1` trong source code?
+**13.** Does `getLineNumber()==-1` mean line `-1` in source code?
 
-**Đáp án:** Không. Nó có nghĩa source line không khả dụng cho frame.
+**Answer:** No. It means the source line is unavailable for that frame.
 
-**14.** `getBytecodeIndex()` là số dòng Java?
+**14.** Is `getBytecodeIndex()` a Java source line number?
 
-**Đáp án:** Không. Đó là vị trí bytecode instruction, khác với source line.
+**Answer:** No. It is the bytecode instruction position, distinct from a source line.
 
-**15.** Vì sao phải kiểm tra `frame.isJavaFrame()` trước khi dùng `method.getType().getName()`?
+**15.** Why check `frame.isJavaFrame()` before using `method.getType().getName()`?
 
-**Đáp án:** `RecordedMethod` của non-Java frame có thể không có declaring Java type hoặc tên/descriptor không xác định.
+**Answer:** `RecordedMethod` of a non-Java frame may lack a declaring Java type or have an undefined name/descriptor.
 
-**16.** `RecordedMethod.getDescriptor()` cần làm gì khi group methods?
+**16.** What role does `RecordedMethod.getDescriptor()` play when grouping methods?
 
-**Đáp án:** Dùng cùng method name và declaring class để phân biệt overloads có cùng tên nhưng tham số khác.
+**Answer:** Used alongside method name and declaring class to distinguish overloads sharing a name but having different parameters.
 
-**17.** Event có duration 10 giây thì stack trace có lưu đủ mọi method đã chạy trong 10 giây không?
+**17.** If an event has a 10-second duration, does its stack trace store every method run during those 10 seconds?
 
-**Đáp án:** Không. Thường là snapshot tại commit/event capture, không phải lịch sử call path liên tục.
+**Answer:** No. It is usually a snapshot at commit/event capture, not a continuous call-path history.
 
-**18.** `withoutStackTrace()` có làm event không còn thread/class metadata không?
+**18.** Does `withoutStackTrace()` strip thread/class metadata from an event?
 
-**Đáp án:** Không nhất thiết. Demo thứ hai cho thấy thread và class vẫn có trong khi stack trace null.
+**Answer:** Not necessarily. The second demo shows thread and class remain present while stack trace is null.
 
-**19.** Nếu file JFR không chứa stack trace, bật `withStackTrace()` khi đọc có bổ sung được không?
+**19.** If a JFR file lacks stack traces, can turning on `withStackTrace()` while reading add them?
 
-**Đáp án:** Không. Phải bật khi ghi; thông tin không được capture không thể tái tạo từ file chỉ chứa event/thread/class metadata.
+**Answer:** No. It must be enabled during recording; uncaptured info cannot be reconstructed from a file containing only event/thread/class metadata.
 
-**20.** Tại sao không dùng `RecordingFile.readAllEvents()` cho file cực lớn?
+**20.** Why avoid `RecordingFile.readAllEvents()` for huge files?
 
-**Đáp án:** Nó đọc mọi event vào `List` và có thể làm hết heap. Dùng iterator streaming cho các tác vụ tổng hợp.
+**Answer:** It loads all events into a `List` and can exhaust the heap. Use streaming iteration for aggregation tasks.
 
-**21.** `RecordedThread.isVirtual()` có biên dịch với `--release 11` không?
+**21.** Does `RecordedThread.isVirtual()` compile with `--release 11`?
 
-**Đáp án:** Không. API này xuất hiện từ Java 21.
+**Answer:** No. This API was introduced in Java 21.
 
-**22.** `frame.isJavaFrame()` có chắc trả false cho mọi Java method có modifier `native` không?
+**22.** Is `frame.isJavaFrame()` guaranteed to return false for every Java method with the `native` modifier?
 
-**Đáp án:** Không. Theo Javadoc, một Java method mang `native` vẫn được coi là Java frame.
+**Answer:** No. Per Javadoc, a Java method marked `native` is still considered a Java frame.
 
-**23.** Có thể suy ra class được cấp phát từ class của stack frame đầu không?
+**23.** Can you deduce the allocated class from the top stack frame's class?
 
-**Đáp án:** Không. Class của frame là nơi method chạy; allocated type nếu có nằm trong event field riêng.
+**Answer:** No. The frame's class is where the method executes; the allocated type, if any, resides in a separate event field.
 
-**24.** Vì sao các chương trình demo xóa file `.jfr` khi kết thúc?
+**24.** Why do the demo programs delete `.jfr` files at the end?
 
-**Đáp án:** Để tránh tạo artifact tạm. Trong hệ thống thật, nên áp dụng retention và bảo vệ file theo mục đích điều tra, không xóa file khi vẫn cần phân tích.
+**Answer:** To avoid leaving temporary artifacts behind. In real systems, apply retention and protect files for investigation rather than deleting files still needed for analysis.
 
-## 18. Bài tập thực hành mở rộng
+## 18. Extended Practice Exercises
 
-### Bài tập A — Nhóm events theo Java thread
+### Exercise A — Group Events by Java Thread
 
-Thay vì in `matchingEvents=1`, phát một số events từ hai workers có tên khác nhau. Đọc lại file, group theo `RecordedThread.getId()` trong một JVM và hiển thị `getJavaName()`. Nếu có hai threads cùng tên, kiểm tra cách group theo tên tạo kết quả sai.
+Instead of printing `matchingEvents=1`, emit several events from two differently named workers. Read back the file, group by `RecordedThread.getId()` within one JVM, and display `getJavaName()`. If two threads share the same name, observe how grouping by name produces wrong results.
 
-### Bài tập B — Thêm field `Class<?>` khác
+### Exercise B — Add Another `Class<?>` Field
 
-Trong `MetadataTrace` thêm một field `public Class<?> handlerType;`, gán `String.class`. Sau khi ghi, dùng `event.getClass("handlerType").getName()` và so sánh với class xuất hiện trong captured frames. Hai loại class metadata có nhiệm vụ khác nhau.
+In `MetadataTrace`, add a field `public Class<?> handlerType;` assigned `String.class`. After recording, use `event.getClass("handlerType").getName()` and compare it with the classes appearing in captured frames. These two kinds of class metadata serve different roles.
 
-### Bài tập C — Ghi stack trace có/không
+### Exercise C — Record Stack Trace On/Off
 
-Dùng `withStackTrace()` và `withoutStackTrace()` trong hai recordings độc lập. So sánh `event.getStackTrace()`, `getThread()` và `getClass("observedType")` để thấy các settings độc lập.
+Use `withStackTrace()` and `withoutStackTrace()` in two independent recordings. Compare `event.getStackTrace()`, `getThread()`, and `getClass("observedType")` to see that settings are independent.
 
-### Bài tập D — Line number không khả dụng
+### Exercise D — Unavailable Line Numbers
 
-Biên dịch một class với tuỳ chọn bỏ line-number debug info trong môi trường thử, ghi JFR event và đọc frame. Quan sát `getLineNumber()==-1` (nếu JVM không có cách tái tạo từ metadata khác). Không viết assertion tuyệt đối cho tất cả frame types.
+Compile a class with an option omitting line-number debug info in a test environment, record a JFR event, and read the frame. Observe `getLineNumber()==-1` (unless the JVM has another way to reconstruct it from other metadata). Do not write absolute assertions across all frame types.
 
-### Bài tập E — Viết phân tích stack-depth
+### Exercise E — Write a Stack-Depth Analysis
 
-Đếm `trace.getFrames().size()` và `trace.isTruncated()` trên một chương trình gọi đệ quy có giới hạn. So sánh với JFR stack-depth configuration và lưu ý mức sâu có thể thay đổi theo JIT/inlining/provider.
+Count `trace.getFrames().size()` and `trace.isTruncated()` on a bounded recursive program. Compare with the JFR stack-depth configuration and note that depth may vary due to JIT/inlining/provider.
 
-### Bài tập F — Stream một file JFR lớn
+### Exercise F — Stream a Large JFR File
 
-Thay `readAllEvents` bằng `try (RecordingFile input = new RecordingFile(path))`, aggregate số events theo method key, chỉ giữ top-k counters. Thêm test bảo đảm bộ nhớ không tỷ lệ trực tiếp với tổng số events.
+Replace `readAllEvents` with `try (RecordingFile input = new RecordingFile(path))`, aggregate event counts by method key, and retain only top-k counters. Add a test verifying memory does not scale linearly with total event count.
 
-## 19. Tài liệu chính thức còn áp dụng
+## 19. Still-Applicable Official Documentation
 
-- [Oracle Java SE 11 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getThread()`, `getStackTrace()`, timestamp/event type và điều kiện trả `null`.
-- [Oracle Java SE 11 — `RecordedThread`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): JFR ID, Java ID, OS ID, names và thread group.
-- [Oracle Java SE 11 — `RecordedClass`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedClass.html): class name/ID/modifiers và class loader.
-- [Oracle Java SE 11 — `RecordedClassLoader`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedClassLoader.html): loader ID/name/type và trường hợp bootstrap null.
+- [Oracle Java SE 11 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getThread()`, `getStackTrace()`, timestamp/event type, and `null` return conditions.
+- [Oracle Java SE 11 — `RecordedThread`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): JFR ID, Java ID, OS ID, names, and thread group.
+- [Oracle Java SE 11 — `RecordedClass`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedClass.html): class name/ID/modifiers and class loader.
+- [Oracle Java SE 11 — `RecordedClassLoader`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedClassLoader.html): loader ID/name/type and null bootstrap case.
 - [Oracle Java SE 11 — `RecordedThreadGroup`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThreadGroup.html): thread-group name/parent.
-- [Oracle Java SE 11 — `RecordedStackTrace`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedStackTrace.html): `getFrames()` và `isTruncated()`.
-- [Oracle Java SE 11 — `RecordedFrame`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedFrame.html): Java frame, source line, BCI, frame type và method.
-- [Oracle Java SE 11 — `RecordedMethod`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedMethod.html): method name/descriptor/modifiers, hidden và declaring type.
-- [Oracle Java SE 11 — `RecordedObject`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `hasField`, `getClass(String)`, `getThread(String)`, `getValue(String)`, field type validation.
-- [Oracle Java SE 11 — `RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc file JFR bằng stream hoặc `readAllEvents` cho file nhỏ.
+- [Oracle Java SE 11 — `RecordedStackTrace`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedStackTrace.html): `getFrames()` and `isTruncated()`.
+- [Oracle Java SE 11 — `RecordedFrame`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedFrame.html): Java frame, source line, BCI, frame type, and method.
+- [Oracle Java SE 11 — `RecordedMethod`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedMethod.html): method name/descriptor/modifiers, hidden flag, and declaring type.
+- [Oracle Java SE 11 — `RecordedObject`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `hasField`, `getClass(String)`, `getThread(String)`, `getValue(String)`, and field type validation.
+- [Oracle Java SE 11 — `RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading JFR files via stream or `readAllEvents` for small files.
 - [Oracle Java SE 11 — `EventSettings`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withStackTrace`, `withoutStackTrace`, `withoutThreshold`.
-- [Oracle Java SE 11 — `StackTrace` annotation](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/StackTrace.html): thiết lập mặc định việc capture stack ở `Event.commit()`.
-- [Oracle Java SE 26 — `RecordedThread`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): xác nhận các API tiếp tục áp dụng và ghi chú `isVirtual()` được bổ sung từ Java 21.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR trong OpenJDK 11 và các nguyên tắc ghi sự kiện để chẩn đoán.
+- [Oracle Java SE 11 — `StackTrace` annotation](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/StackTrace.html): default stack capture setting at `Event.commit()`.
+- [Oracle Java SE 26 — `RecordedThread`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): confirms continuing API applicability and notes `isVirtual()` added since Java 21.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR in OpenJDK 11 and diagnostic event recording principles.
 
-**Ghi nhớ:** Khi đọc file JFR, xem `RecordedThread` là **identity metadata của thread trong JVM nguồn**, `RecordedClass` là **type metadata**, và `RecordedStackTrace` là **ảnh chụp những frames đã được ghi**. Ba lớp khác nhau và có thể thiếu độc lập. Luôn lọc đúng event type, kiểm tra field schema/null, phân biệt ID/tên thread, phân biệt class của event field với class của frame, đánh dấu trace bị cắt, và tránh dùng dữ liệu JFR như một audit trail đầy đủ.
+**Remember:** When reading a JFR file, treat `RecordedThread` as **thread identity metadata from the source JVM**, `RecordedClass` as **type metadata**, and `RecordedStackTrace` as a **snapshot of recorded frames**. The three classes are distinct and may be absent independently. Always filter by exact event type, check field schemas/nulls, distinguish thread IDs/names, distinguish event-field classes from frame classes, flag truncated traces, and avoid treating JFR data as a complete audit trail.

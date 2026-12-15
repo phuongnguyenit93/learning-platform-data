@@ -1,60 +1,60 @@
-# Runnable, Callable và Comparator như kiểu đích của lambda trong Java
+# Runnable, Callable, and Comparator as Lambda Target Types in Java
 
-## Mục tiêu học tập
+## Learning objectives
 
-Khi đọc một lambda như \`() -> ...\` hoặc \`(a, b) -> ...\`, chỉ nhìn vào dấu mũi tên chưa đủ để biết tham số, kết quả hay ngoại lệ hợp lệ. **Kiểu đích (target type)**, cụ thể là một **giao diện hàm (functional interface)**, mới quyết định hợp đồng mà lambda phải thực hiện.
+When reading a lambda such as `() -> ...` or `(a, b) -> ...`, looking only at the arrow token is not enough to know its valid parameters, result, or exceptions. The **target type**, specifically a **functional interface**, determines the contract that the lambda must fulfill.
 
-Bài này dùng ba giao diện phổ biến, vẫn được dùng rộng rãi trong Java hiện đại: \`Runnable\`, \`Callable<V>\` và \`Comparator<T>\`. Sau khi học, bạn sẽ:
+This lesson uses three common interfaces that remain widely used in modern Java: `Runnable`, `Callable<V>`, and `Comparator<T>`. After studying it, you will be able to:
 
-- Nhận diện phương thức trừu tượng duy nhất của từng giao diện và suy luận chữ ký tương ứng cho lambda.
-- Phân biệt một tác vụ không trả kết quả với tác vụ trả kết quả, cũng như một hành vi so sánh hai giá trị.
-- Hiểu sự khác nhau giữa **gọi trực tiếp** phương thức chức năng và **gửi tác vụ cho executor**.
-- Dùng \`Comparator\` để sắp xếp đúng quy tắc, tránh phép trừ có thể tràn số và các bộ so sánh không nhất quán.
-- Đọc lỗi biên dịch liên quan đến số tham số, kiểu trả về, checked exception, suy luận kiểu và ngữ cảnh thiếu kiểu đích.
+- Identify the single abstract method of each interface and deduce the corresponding signature for a lambda.
+- Distinguish a task that returns no result from a task that returns a result, as well as a behavior that compares two values.
+- Understand the difference between **calling** the functional method **directly** and **submitting a task to an executor**.
+- Use `Comparator` to sort properly, avoiding subtraction that can overflow and inconsistent comparators.
+- Interpret compile errors involving parameter counts, return types, checked exceptions, type inference, and contexts lacking a target type.
 
-Các ví dụ hoàn chỉnh chỉ dùng API có từ Java 8, nên cũng chạy trên JDK 17, 21 và các JDK mới hơn. Những công cụ bổ sung trên JDK mới không làm thay đổi nguyên tắc kiểu đích được giải thích ở đây.
+The complete examples use only APIs available since Java 8, so they also run on JDK 17, 21, and newer JDKs. Newer JDK additions do not alter the target-typing principles explained here.
 
-## 1. Lambda luôn được hiểu trong một ngữ cảnh kiểu
+## 1. A lambda is always understood within a type context
 
-Một biểu thức lambda mô tả cách triển khai phương thức trừu tượng của giao diện hàm. Nó không tự mang một kiểu hàm độc lập như \`(int) -> String\` có thể đứng một mình trong cú pháp khai báo Java.
+A lambda expression describes an implementation of a functional interface's abstract method. It does not carry a standalone function type like `(int) -> String` that can stand alone in Java declaration syntax.
 
-Cùng một biểu thức có thể phù hợp nhiều giao diện hàm, tùy **kiểu đích**:
+The same expression can fit multiple functional interfaces depending on the **target type**:
 
 ~~~java
 Runnable first = () -> System.out.println("Chạy");
 java.util.concurrent.Callable<String> second = () -> "Kết quả";
 ~~~
 
-Đây là hai đoạn minh họa để đặt bên trong phương thức hoặc lớp phù hợp; không phải chương trình độc lập. Cả hai cùng có **0 tham số**, nhưng \`Runnable\` yêu cầu kết quả \`void\`, còn \`Callable<String>\` yêu cầu kết quả \`String\`.
+These are two illustrative snippets to place inside an appropriate method or class; they are not standalone programs. Both have **0 parameters**, yet `Runnable` requires a `void` result whereas `Callable<String>` requires a `String` result.
 
-Thông tin kiểu đích thường xuất hiện ở:
+Target type information typically appears in:
 
-1. **Vế trái phép gán hoặc khai báo:** \`Runnable task = () -> ...;\`
-2. **Tham số phương thức:** \`executor.execute(() -> ...);\` với \`execute(Runnable)\`.
-3. **Ngữ cảnh trả về:** phương thức khai báo trả về \`Comparator<String>\` có thể \`return (a, b) -> ...;\`.
-4. **Phép ép kiểu rõ ràng:** \`(Runnable) () -> ...\` giúp chỉ định đích khi cần làm rõ.
+1. **The left-hand side of an assignment or declaration:** `Runnable task = () -> ...;`
+2. **A method parameter:** `executor.execute(() -> ...);` with `execute(Runnable)`.
+3. **A return context:** a method declared to return `Comparator<String>` can `return (a, b) -> ...;`.
+4. **An explicit cast:** `(Runnable) () -> ...` specifies the target when disambiguation is needed.
 
-Do đó, cách đọc đúng là: **xác định giao diện đích → tìm phương thức trừu tượng duy nhất (SAM) → đối chiếu số tham số, kiểu tham số, kiểu trả về và ngoại lệ được phép ném**.
+Therefore, the proper way to read one is: **identify the target interface → locate the single abstract method (SAM) → match parameter count, parameter types, return type, and permitted exceptions**.
 
-Đặt \`@FunctionalInterface\` lên một giao diện do bạn định nghĩa sẽ khiến trình biên dịch kiểm tra hợp đồng SAM. Annotation này không bắt buộc đối với những giao diện vốn đã là functional interface, nhưng hữu ích khi thiết kế API.
+Placing `@FunctionalInterface` on an interface you define makes the compiler verify the SAM contract. This annotation is not mandatory for interfaces that are already functional interfaces, but it is helpful when designing APIs.
 
-## 2. Ba hợp đồng cần nhớ
+## 2. Three contracts to remember
 
-| Giao diện | Phương thức trừu tượng cần triển khai | Số tham số lambda | Kết quả | Checked exception |
+| Interface | Abstract method to implement | Lambda parameter count | Result | Checked exceptions |
 | --- | --- | ---: | --- | --- |
-| \`java.lang.Runnable\` | \`void run()\` | 0 | \`void\` | \`run()\` không khai báo \`throws\` |
-| \`java.util.concurrent.Callable<V>\` | \`V call() throws Exception\` | 0 | Giá trị kiểu \`V\` | \`call()\` được phép ném checked exception phù hợp |
-| \`java.util.Comparator<T>\` | \`int compare(T a, T b)\` | 2 | Số nguyên thể hiện thứ tự | \`compare()\` không khai báo checked exception |
+| `java.lang.Runnable` | `void run()` | 0 | `void` | `run()` declares no `throws` |
+| `java.util.concurrent.Callable<V>` | `V call() throws Exception` | 0 | Value of type `V` | `call()` is allowed to throw suitable checked exceptions |
+| `java.util.Comparator<T>` | `int compare(T a, T b)` | 2 | Integer expressing ordering | `compare()` declares no checked exceptions |
 
-**Runnable** mô tả một hành động có thể chạy; **Callable** mô tả một phép xử lý trả kết quả và có thể báo lỗi; **Comparator** mô tả quy tắc xác định thứ tự hai đối tượng. Dù đều là giao diện hàm, chúng không hoán đổi cho nhau vì **chữ ký SAM khác nhau**.
+**Runnable** describes a runnable action; **Callable** describes a computation that returns a result and can report errors; **Comparator** describes a rule for ordering two objects. Even though all three are functional interfaces, they are not interchangeable because their **SAM signatures differ**.
 
-Với \`Callable<Integer>\`, kiểu \`V\` là \`Integer\`. Trình biên dịch chấp nhận biểu thức tính ra \`int\` khi kết quả có thể được boxing thành \`Integer\`. Với \`Comparator<String>\`, hai tham số có kiểu \`String\`, và lambda cần tạo ra \`int\` diễn tả quan hệ thứ tự.
+For `Callable<Integer>`, type `V` is `Integer`. The compiler accepts an expression producing `int` when the result can be boxed into `Integer`. For `Comparator<String>`, both parameters have type `String`, and the lambda must produce an `int` expressing the ordering relationship.
 
-\`Comparator\` cũng định nghĩa các phương thức \`default\` và \`static\` để kết hợp bộ so sánh. Các phương thức đó **không làm mất tính chất functional interface**. Các phương thức tương ứng với những phương thức \`public\` của \`Object\` cũng không được tính thêm như SAM độc lập.
+`Comparator` also defines `default` and `static` methods for composing comparators. Those methods **do not take away its functional-interface nature**. Methods matching `public` methods of `Object` also do not count as additional independent SAMs.
 
-## 3. Runnable là kiểu đích cho lambda không tham số, không có kết quả
+## 3. `Runnable` as a target type for zero-parameter, void-result lambdas
 
-Phương thức \`Runnable.run()\` nhận 0 đối số và trả về \`void\`. Vì thế, lambda thường có dạng:
+`Runnable.run()` takes 0 arguments and returns `void`. Consequently, lambdas typically look like:
 
 ~~~java
 Runnable log = () -> System.out.println("Bắt đầu");
@@ -64,38 +64,38 @@ Runnable multiLine = () -> {
 };
 ~~~
 
-Đoạn này minh họa cách khai báo trong phương thức. Với dạng khối, các câu lệnh nằm trong \`{ }\`; không trả về giá trị.
+This snippet illustrates declarations inside a method. In block form, statements sit inside `{ }`; no value is returned.
 
-**Một việc rất dễ nhầm:** tạo \`Runnable\` không có nghĩa là tác vụ đã chạy, càng không có nghĩa JVM tự khởi tạo luồng. Chỉ khi ai đó gọi \`run()\`, hoặc một API như \`Thread\` hay \`Executor\` gọi \`run()\`, phần thân mới thực thi.
+**A very common misconception:** creating a `Runnable` does not mean the task has already run, nor does it mean the JVM automatically starts a thread. Only when someone calls `run()`, or an API like `Thread` or `Executor` calls `run()`, does the body execute.
 
 ~~~java
 Runnable task = () -> System.out.println("Đã thực hiện");
-task.run(); // Gọi trực tiếp trên luồng hiện tại.
+task.run(); // Called directly on the current thread.
 ~~~
 
-\`task.run()\` là lời gọi phương thức bình thường, thực thi trên **luồng hiện tại**. Nếu muốn giao việc cho bộ thực thi, có thể dùng \`executor.execute(task)\` hoặc \`executor.submit(task)\` tùy API và yêu cầu lấy trạng thái hoàn thành.
+`task.run()` is an ordinary method call executing on the **current thread**. To hand the work off to an executor, you can use `executor.execute(task)` or `executor.submit(task)` depending on the API and whether you need completion status.
 
-Vì \`Runnable.run()\` không khai báo checked exception, lambda gán cho \`Runnable\` không thể ném thẳng checked exception chưa được xử lý như \`IOException\`. Cần xử lý ngay bên trong, hoặc dùng một API/giao diện phù hợp cho công việc có thể ném lỗi đã kiểm tra.
+Because `Runnable.run()` declares no checked exceptions, a lambda assigned to `Runnable` cannot directly throw an unhandled checked exception like `IOException`. You must handle it inside, or use an API/interface suited to work that can throw checked errors.
 
-Ví dụ đoạn sau **không biên dịch**:
+For example, the following snippet **does not compile**:
 
 ~~~java
 // Runnable invalid = () -> { throw new java.io.IOException("I/O"); };
 ~~~
 
-Đây là dòng lỗi được đặt trong chú thích để minh họa. \`IOException\` là checked exception; chữ ký \`run()\` không cho phép khai báo \`throws IOException\`. Không nên chỉ thay mọi checked exception thành RuntimeException mà không cân nhắc hợp đồng xử lý lỗi của ứng dụng.
+This erroneous line is commented out for illustration. `IOException` is a checked exception; the `run()` signature does not permit `throws IOException`. Do not blindly convert every checked exception into `RuntimeException` without considering the application's error-handling contract.
 
-### Khi nào Runnable phù hợp?
+### When is `Runnable` appropriate?
 
-- Chạy tác vụ không yêu cầu trả về một giá trị, như gửi thông báo hoặc thực hiện một thao tác cập nhật đã được kiểm soát.
-- Truyền công việc cho \`Executor.execute(Runnable)\` hoặc tạo \`Thread\` khi thực sự cần quản lý một luồng.
-- Đăng ký callback mà API chỉ quan tâm hành động hoàn thành.
+- Running a task that does not need to return a value, such as sending a notification or performing a controlled update operation.
+- Submitting work to `Executor.execute(Runnable)` or creating a `Thread` when actually managing a thread is needed.
+- Registering a callback where the API only cares that the action runs to completion.
 
-Khi cần một kết quả hoặc muốn dùng hợp đồng cho phép checked exception, \`Callable<V>\` thường phù hợp hơn.
+When a result is needed or you want a contract permitting checked exceptions, `Callable<V>` is usually a better fit.
 
-## 4. Callable<V> là kiểu đích cho lambda không tham số, có kết quả
+## 4. `Callable<V>` as a target type for zero-parameter, result-returning lambdas
 
-\`Callable<V>\` nằm trong gói \`java.util.concurrent\`; phương thức chức năng là \`V call() throws Exception\`. Lambda vẫn bắt đầu bằng \`() ->\`, nhưng cần tạo giá trị trả về tương thích với \`V\`.
+`Callable<V>` resides in `java.util.concurrent`; its functional method is `V call() throws Exception`. The lambda still begins with `() ->`, but must produce a return value compatible with `V`.
 
 ~~~java
 java.util.concurrent.Callable<Integer> count = () -> 40 + 2;
@@ -106,18 +106,18 @@ java.util.concurrent.Callable<String> buildMessage = () -> {
 };
 ~~~
 
-Đây là các đoạn minh họa; bên ngoài chúng cần ngữ cảnh khai báo Java phù hợp. Lambda biểu thức trả giá trị ngầm định; lambda khối dùng \`return\` trên những đường đi kết thúc bình thường.
+These are illustrative snippets; outside a demo they require an appropriate Java declaration context. Expression lambdas return a value implicitly; block lambdas use `return` on normal completion paths.
 
-\`call()\` có thể được gọi trực tiếp, nhưng việc gọi trực tiếp **không tự chạy ở luồng khác**:
+`call()` can be invoked directly, though calling it directly **does not automatically run on another thread**:
 
 ~~~java
 java.util.concurrent.Callable<String> work = () -> "Xong";
-String result = work.call(); // Chạy đồng bộ trên luồng gọi.
+String result = work.call(); // Runs synchronously on the calling thread.
 ~~~
 
-Vì \`call()\` khai báo \`throws Exception\`, lời gọi trực tiếp phải được xử lý ngoại lệ hoặc được gọi trong phương thức có khai báo throws thích hợp.
+Because `call()` declares `throws Exception`, a direct call must either handle the exception or occur inside a method with a suitable `throws` declaration.
 
-Một \`Callable\` có thể ném checked exception bên trong:
+A `Callable` can throw a checked exception inside:
 
 ~~~java
 java.util.concurrent.Callable<String> read = () -> {
@@ -125,19 +125,19 @@ java.util.concurrent.Callable<String> read = () -> {
 };
 ~~~
 
-Đoạn này chỉ minh họa khả năng khai báo ngoại lệ; không được gọi trong một chương trình chưa có xử lý lỗi. Kiểu kết quả \`String\` vẫn phù hợp: lambda luôn ném ngoại lệ nên không có đường đi bình thường cần trả giá trị.
+This snippet only illustrates the exception-declaration capability; do not invoke it in a program without error handling. The return type `String` remains valid: the lambda always throws, so there is no normal completion path needing to return a value.
 
-### Khi nào Callable phù hợp?
+### When is `Callable` appropriate?
 
-- Một tác vụ nền cần trả về giá trị: truy vấn, tính toán, đọc dữ liệu hoặc dựng báo cáo.
-- Một tác vụ có thể ném checked exception và bạn muốn báo lỗi cho nơi chờ kết quả.
-- Giao việc qua \`ExecutorService.submit(Callable<V>)\`, nhận \`Future<V>\` để lấy giá trị khi hoàn thành.
+- A background task that needs to return a value: querying, computing, reading data, or building a report.
+- A task that may throw a checked exception and you want to report the failure to whoever awaits the result.
+- Submitting work via `ExecutorService.submit(Callable<V>)`, receiving a `Future<V>` to retrieve the value upon completion.
 
-**Callable không đồng nghĩa “bất đồng bộ”.** Tính bất đồng bộ phụ thuộc cách gọi hoặc nơi lên lịch tác vụ. Chỉ khai báo biến kiểu \`Callable\` chưa tạo ra bất kỳ luồng hay công việc chạy nền nào.
+**`Callable` does not mean "asynchronous."** Asynchrony depends on how or where the task is scheduled. Merely declaring a `Callable` variable creates neither a thread nor background execution.
 
-### Callable<Void> khác Runnable như thế nào?
+### How does `Callable<Void>` differ from `Runnable`?
 
-Khi muốn dùng hợp đồng \`Callable\` nhưng không có giá trị có ý nghĩa, có thể dùng \`Callable<Void>\` và trả về \`null\`:
+When you want the `Callable` contract without a meaningful return value, you can use `Callable<Void>` and return `null`:
 
 ~~~java
 java.util.concurrent.Callable<Void> save = () -> {
@@ -146,13 +146,13 @@ java.util.concurrent.Callable<Void> save = () -> {
 };
 ~~~
 
-\`Void\` không phải \`void\`: \`Callable<Void>.call()\` vẫn là phương thức **trả về tham chiếu**, nên lambda khối phải trả về \`null\` trên đường đi bình thường. Nếu chỉ cần một hành động không kết quả và không cần hợp đồng checked exception, \`Runnable\` thường đơn giản hơn.
+`Void` is not `void`: `Callable<Void>.call()` is still a method **returning a reference**, so a block lambda must return `null` on normal paths. If you only need an action with no result and do not need a checked-exception contract, `Runnable` is usually simpler.
 
-## 5. ExecutorService: cùng mô tả tác vụ, khác kết quả Future
+## 5. `ExecutorService`: same task description syntax, different `Future` result
 
-Java 8 cung cấp \`ExecutorService\` để giao tác vụ cho worker. Khi gọi \`submit(Runnable)\`, bạn nhận \`Future<?>\` có thể chờ hoàn thành; sau khi hoàn thành bình thường, \`get()\` trả \`null\` nếu dùng overload một tham số \`submit(Runnable)\`. Khi gọi \`submit(Callable<V>)\`, bạn nhận \`Future<V>\` với giá trị do \`call()\` trả về.
+Java 8 provides `ExecutorService` for handing tasks to workers. When calling `submit(Runnable)`, you receive a `Future<?>` you can wait on for completion; after normal completion, `get()` returns `null` when using the single-parameter overload `submit(Runnable)`. When calling `submit(Callable<V>)`, you receive a `Future<V>` holding the value returned by `call()`.
 
-Ví dụ hoàn chỉnh **RunnableCallableDemo.java**:
+Complete example **`RunnableCallableDemo.java`**:
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -186,14 +186,14 @@ public class RunnableCallableDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 RunnableCallableDemo.java
 java RunnableCallableDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Runnable: đã chạy
@@ -201,29 +201,29 @@ Runnable.get(): null
 Callable.get(): 42
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. \`newSingleThreadExecutor()\` xử lý các tác vụ đã được chấp nhận lần lượt trên một worker, nên ví dụ có thứ tự in xác định.
-2. \`executor.submit(log)\` trả về \`Future<?>.\` Tác vụ in câu thông báo nhưng không trả giá trị.
-3. \`executor.submit(calculate)\` trả về \`Future<Integer>\`; \`call()\` trả 42.
-4. \`Future.get()\` có thể **chặn luồng gọi** cho đến khi tác vụ hoàn thành. Nếu tác vụ ném lỗi, \`get()\` có thể ném \`ExecutionException\`; nếu bị ngắt khi chờ, có thể ném \`InterruptedException\`.
-5. \`shutdown()\` yêu cầu executor ngừng nhận tác vụ mới và cho phép tác vụ đã nhận kết thúc; nó **không đồng nghĩa chờ đến khi mọi tác vụ hoàn thành**. Ở chương trình này cả hai \`get()\` đã chờ xong trước \`shutdown()\`.
+1. `newSingleThreadExecutor()` processes accepted tasks sequentially on a single worker, so the example has deterministic output order.
+2. `executor.submit(log)` returns `Future<?>`. The task prints a message without returning a value.
+3. `executor.submit(calculate)` returns `Future<Integer>`; `call()` returns 42.
+4. `Future.get()` can **block the calling thread** until the task finishes. If the task throws an error, `get()` can throw `ExecutionException`; if interrupted while waiting, it can throw `InterruptedException`.
+5. `shutdown()` instructs the executor to stop accepting new tasks and lets accepted tasks finish; it **does not mean waiting until all tasks finish**. In this program both `get()` calls already waited to completion before `shutdown()`.
 
-Với ứng dụng thật, cần cân nhắc timeout, hủy tác vụ, kích thước pool và xử lý ngắt đúng cách. Ví dụ cố ý đơn giản để làm rõ **kiểu đích** và **kiểu kết quả**, không phải hướng dẫn thiết kế toàn bộ hệ thống xử lý nền.
+In real applications, consider timeouts, task cancellation, pool sizing, and proper interruption handling. The example is intentionally simple to clarify **target type** and **result type**, not a guide to designing an entire background-processing system.
 
-### Khác nhau giữa execute và submit
+### Difference between `execute` and `submit`
 
-| API | Chấp nhận | Trả ngay cho nơi gọi | Điểm quan sát lỗi/kết quả |
+| API | Accepts | Returns immediately to caller | Error/result observation point |
 | --- | --- | --- | --- |
-| \`Executor.execute(Runnable)\` | Runnable | \`void\` | Không có Future do phương thức này trả về; cách báo lỗi phụ thuộc executor/worker |
-| \`ExecutorService.submit(Runnable)\` | Runnable | \`Future<?>\` | \`get()\` để chờ và nhận lỗi; kết quả bình thường là \`null\` |
-| \`ExecutorService.submit(Callable<V>)\` | Callable<V> | \`Future<V>\` | \`get()\` để chờ, nhận giá trị V hoặc lỗi |
+| `Executor.execute(Runnable)` | `Runnable` | `void` | No `Future` returned by this method; error reporting depends on executor/worker |
+| `ExecutorService.submit(Runnable)` | `Runnable` | `Future<?>` | `get()` to wait and receive errors; normal result is `null` |
+| `ExecutorService.submit(Callable<V>)` | `Callable<V>` | `Future<V>` | `get()` to wait, receive value `V` or error |
 
-Ngoài ra còn overload \`submit(Runnable, T result)\`: nó trả \`Future<T>\` với kết quả được cung cấp riêng nếu tác vụ hoàn thành bình thường. Điều đó **không biến \`Runnable.run()\` thành phương thức trả T**. Kiểu đích của lambda vẫn là Runnable.
+There is also the overload `submit(Runnable, T result)`: it returns `Future<T>` with the separately supplied result if the task completes normally. That **does not turn `Runnable.run()` into a method returning `T`**. The lambda's target type is still `Runnable`.
 
-## 6. Checked exception đi từ Callable đến Future như thế nào?
+## 6. How does a checked exception travel from `Callable` to `Future`?
 
-Ví dụ hoàn chỉnh **CallableFailureDemo.java**:
+Complete example **`CallableFailureDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -258,65 +258,65 @@ public class CallableFailureDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 CallableFailureDemo.java
 java CallableFailureDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Lỗi gốc: IOException
 Thông báo: Thiếu dữ liệu
 ~~~
 
-\`Callable.call()\` cho phép ném \`IOException\`. Khi giao qua \`submit\`, ngoại lệ được giữ trong kết quả tác vụ; \`Future.get()\` báo bằng \`ExecutionException\`, và \`getCause()\` là ngoại lệ gốc. Đừng nhầm \`ExecutionException\` là loại lỗi mà lambda trực tiếp ném. Một chương trình sản xuất cũng nên xử lý/hủy đúng khi bị ngắt, và có thể dùng \`get(timeout, unit)\` nếu không được phép chờ vô hạn.
+`Callable.call()` allows throwing `IOException`. When submitted via `submit`, the exception is captured in the task result; `Future.get()` reports it via `ExecutionException`, and `getCause()` holds the original exception. Do not confuse `ExecutionException` with the exception type directly thrown by the lambda. A production program should also handle/cancel properly on interruption, and can use `get(timeout, unit)` if unbounded waiting is unacceptable.
 
-**Với Runnable được gửi bằng submit:** lỗi không được chứng minh là “biến mất”. Nó có thể được ghi nhận trong Future và xuất hiện khi gọi \`get()\`. Nhưng \`Runnable\` không có hợp đồng trả giá trị hay ném checked exception trực tiếp.
+**For a `Runnable` submitted via `submit`:** errors do not "vanish." They can be recorded in the `Future` and surface when calling `get()`. However, `Runnable` has no contract for returning a value or throwing checked exceptions directly.
 
-## 7. Comparator<T>: kiểu đích cho lambda hai tham số, trả int
+## 7. `Comparator<T>`: target type for two-parameter, `int`-returning lambdas
 
-\`Comparator<T>\` cung cấp quy tắc thứ tự giữa hai giá trị kiểu \`T\`. SAM là:
+`Comparator<T>` supplies an ordering rule between two values of type `T`. Its SAM is:
 
 ~~~java
 int compare(T left, T right);
 ~~~
 
-Đây là chữ ký minh họa, không phải định nghĩa lớp Java độc lập. Khi \`T\` là \`String\`, lambda có hai tham số \`String\` và phải trả một số \`int\`:
+This is an illustrative signature, not a standalone Java class definition. When `T` is `String`, the lambda takes two `String` parameters and must return an `int`:
 
 ~~~java
 java.util.Comparator<String> byLength =
     (left, right) -> Integer.compare(left.length(), right.length());
 ~~~
 
-- Giá trị **âm**: \`left\` đứng trước \`right\`.
-- Giá trị **0**: hai giá trị được coi là tương đương **theo quy tắc so sánh này**, không nhất thiết \`equals()\`.
-- Giá trị **dương**: \`left\` đứng sau \`right\`.
+- **Negative** value: `left` comes before `right`.
+- **0**: the two values are considered equivalent **under this comparison rule**, not necessarily `equals()`.
+- **Positive** value: `left` comes after `right`.
 
-Không có yêu cầu phải trả đúng \`-1\`, \`0\`, \`1\`; chỉ **dấu** là thông tin thứ tự. Nếu dùng Comparator cho sắp xếp, thuật toán dựa vào dấu đó để sắp xếp các phần tử.
+There is no requirement to return specifically `-1`, `0`, or `1`; only the **sign** conveys ordering. When `Comparator` is used for sorting, the algorithm relies on that sign to order elements.
 
-### Tránh phép trừ khi so sánh số nguyên
+### Avoid subtraction when comparing integers
 
-Cách viết \`(a, b) -> a - b\` có thể gây **tràn số nguyên** khi a, b khác nhau nhiều, làm sai dấu kết quả. Dùng \`Integer.compare(a, b)\`, \`Long.compare(a, b)\` hoặc phương thức comparator phù hợp.
+Writing `(a, b) -> a - b` can cause **integer overflow** when `a` and `b` differ greatly, flipping the result's sign. Use `Integer.compare(a, b)`, `Long.compare(a, b)`, or an appropriate comparator method.
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.Comparator<Integer> safe =
     (a, b) -> Integer.compare(a, b);
 ~~~
 
-Khi đang so sánh một khóa kiểu nguyên thủy trong đối tượng, \`Comparator.comparingInt(...)\` vừa rõ mục đích vừa tránh boxing không cần thiết ở bước trích khóa.
+When comparing a primitive key on an object, `Comparator.comparingInt(...)` both expresses intent clearly and avoids unnecessary boxing during key extraction.
 
-### Comparator là quy tắc thứ tự, không phải kiểm tra lớn hơn
+### `Comparator` is an ordering rule, not a greater-than check
 
-Không nên viết \`(a, b) -> a > b\` để gán vào \`Comparator<Integer>\` vì biểu thức trả về **boolean**, trong khi \`compare\` bắt buộc trả **int**. Cũng không thể dùng \`Comparator<String>\` với lambda không tham số, vì \`compare\` cần đúng hai đối số.
+Do not write `(a, b) -> a > b` to assign to `Comparator<Integer>` because the expression returns **`boolean`**, whereas `compare` must return **`int`**. Nor can you use `Comparator<String>` with a zero-parameter lambda, since `compare` requires exactly two arguments.
 
-## 8. Sắp xếp bằng lambda và API Comparator hiện đại
+## 8. Sorting with lambdas and the modern `Comparator` API
 
-Ví dụ hoàn chỉnh **ComparatorTargetDemo.java**:
+Complete example **`ComparatorTargetDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -349,14 +349,14 @@ public class ComparatorTargetDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ComparatorTargetDemo.java
 java ComparatorTargetDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 Theo độ dài: [fig, pear, kiwi, apple]
@@ -364,136 +364,136 @@ Theo độ dài: [fig, pear, kiwi, apple]
 Đảo thứ tự: [apple, pear, kiwi, fig]
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- \`words.sort(byLength)\` sửa danh sách tại chỗ theo độ dài tăng dần. \`List.sort\` bảo đảm **ổn định (stable)**: nếu hai phần tử được comparator coi tương đương, thứ tự tương đối ban đầu của chúng được giữ. Vì vậy pear đứng trước kiwi khi cùng độ dài 4.
-- \`Comparator.comparingInt(String::length)\` xây comparator từ khóa độ dài kiểu \`int\`.
-- \`thenComparing(Comparator.naturalOrder())\` dùng thứ tự chữ cái tự nhiên của String khi độ dài bằng nhau. Kiwi đứng trước pear.
-- \`reversed()\` đảo **toàn bộ** quy tắc ghép, vì vậy độ dài trở thành giảm dần và tiêu chí chữ cái cũng bị đảo khi bằng độ dài. Nếu chỉ muốn giảm theo độ dài nhưng tăng theo chữ cái, cần ghép tiêu chí theo chiều mong muốn một cách tường minh.
+- `words.sort(byLength)` mutates the list in place in ascending length order. `List.sort` guarantees **stability**: if two elements are considered equivalent by the comparator, their original relative order is preserved. Hence `pear` stays before `kiwi` when both have length 4.
+- `Comparator.comparingInt(String::length)` builds a comparator from an `int` length key.
+- `thenComparing(Comparator.naturalOrder())` uses `String`'s natural alphabetical order when lengths are equal. `kiwi` comes before `pear`.
+- `reversed()` reverses the **entire** composite rule, so length becomes descending and the alphabetical tie-breaker is also reversed when lengths match. If you only want descending length yet ascending alphabetical order, compose each criterion in its desired direction explicitly.
 
-Đây là tính năng Java 8 vẫn hợp lệ trên JDK hiện đại. Với danh sách không cho sửa, việc gọi \`sort\` có thể ném \`UnsupportedOperationException\`; nên dùng danh sách sửa được hoặc tạo bản sao trước khi sắp xếp.
+This is a Java 8 feature that remains valid on modern JDKs. On an unmodifiable list, calling `sort` may throw `UnsupportedOperationException`; use a modifiable list or make a copy before sorting.
 
-### So sánh nhiều trường trong mã ứng dụng
+### Comparing multiple fields in application code
 
-Một trường hợp thực tế là sắp xếp người dùng theo tuổi rồi tên. Nếu có lớp \`Person\` với phương thức \`getAge()\` và \`getName()\`, ta có thể xây quy tắc:
+A practical case is sorting users by age then name. Given a `Person` class with `getAge()` and `getName()`, you can construct the rule:
 
 ~~~java
-// Đoạn minh họa, cần lớp Person thích hợp:
+// Illustrative snippet, requires an appropriate Person class:
 Comparator<Person> byAgeThenName =
     Comparator.comparingInt(Person::getAge)
               .thenComparing(Person::getName);
 ~~~
 
-Điểm chính: cách chọn thứ tự đến từ **Comparator<Person>** là kiểu đích; các method reference trong \`comparingInt\` và \`thenComparing\` cũng được suy luận kiểu từ chữ ký của API. Với một ứng dụng thật, cần quy định cách xử lý khóa null, quy tắc chuẩn hóa chữ hoa/chữ thường và tính ổn định của tiêu chí.
+The key point: the ordering choice comes from **`Comparator<Person>`** as the target type; the method references inside `comparingInt` and `thenComparing` also have their types inferred from the API signatures. In a real application, specify how null keys, case normalization rules, and criterion stability are handled.
 
-## 9. Hợp đồng Comparator: đúng thứ tự mới quan trọng
+## 9. The `Comparator` contract: consistent ordering is what matters
 
-Một comparator phải cung cấp quan hệ so sánh nhất quán. Các nguyên tắc căn bản trong hợp đồng \`Comparator.compare\` là:
+A comparator must provide a consistent ordering relation. The fundamental rules in the `Comparator.compare` contract are:
 
-1. **Đối xứng dấu:** \`sign(compare(a,b))\` bằng dấu đối của \`compare(b,a)\`.
-2. **Bắc cầu:** nếu a đứng sau b và b đứng sau c, a phải đứng sau c (tương tự cho chiều ngược).
-3. **Nhất quán về nhóm tương đương:** nếu \`compare(a,b)==0\`, a và b phải có quan hệ so sánh cùng dấu với mọi phần tử khác theo hợp đồng.
-4. Comparator có thể xem hai đối tượng tương đương dù \`equals()\` trả false. Tuy nhiên, khi dùng với \`TreeSet\` hoặc \`TreeMap\`, điều này ảnh hưởng đến cách cấu trúc dữ liệu coi các khóa là trùng nhau. Nếu cần hành vi tương thích với \`Set\`/Map theo \`equals\`, hãy thiết kế comparator nhất quán với equals.
+1. **Sign symmetry:** `sign(compare(a,b))` equals the opposite sign of `compare(b,a)`.
+2. **Transitivity:** if `a` comes after `b` and `b` comes after `c`, then `a` must come after `c` (and similarly in reverse).
+3. **Consistency across equivalence classes:** if `compare(a,b) == 0`, `a` and `b` must have the same comparison sign with any other element under the contract.
+4. A comparator may treat two objects as equivalent even if `equals()` returns `false`. However, when used with `TreeSet` or `TreeMap`, this affects whether the data structure treats keys as duplicates. If compatibility with `Set`/`Map` semantics under `equals` is required, design the comparator to be consistent with `equals`.
 
-Ví dụ chỉ so sánh độ dài:
+Example comparing only by length:
 
 ~~~java
 Comparator<String> byLength =
     (a, b) -> Integer.compare(a.length(), b.length());
 ~~~
 
-\`byLength.compare("cat","dog") == 0\` nhưng \`"cat".equals("dog")\` là false. Nếu đưa cả hai vào một TreeSet dùng \`byLength\`, tập hợp coi chúng trùng nhau về thứ tự và chỉ giữ một phần tử đại diện. Đây là hệ quả của quy tắc so sánh, **không phải lỗi của lambda**.
+`byLength.compare("cat","dog") == 0`, yet `"cat".equals("dog")` is `false`. If you insert both into a `TreeSet` using `byLength`, the set treats them as duplicates in ordering and keeps only one representative element. That is a consequence of the comparison rule, **not a bug in the lambda**.
 
-**Không sửa trạng thái khiến tiêu chí so sánh thay đổi khi phần tử đang nằm trong cấu trúc dữ liệu dựa trên thứ tự**, đặc biệt trong \`TreeSet\` hoặc \`TreeMap\`. Việc thay đổi khóa có thể làm cấu trúc không còn hoạt động theo thứ tự mong đợi.
+**Do not mutate state that alters comparison criteria while an element resides in an ordering-based data structure**, especially inside `TreeSet` or `TreeMap`. Mutating keys can break the data structure's expected ordering behavior.
 
-### Null và Comparator
+### `null` and `Comparator`
 
-Một comparator gọi \`left.length()\` không xử lý \`null\`. Nếu dữ liệu có thể null và yêu cầu đặt null trước, Java 8 có:
+A comparator calling `left.length()` does not handle `null`. If data can be null and nulls should come first, Java 8 provides:
 
 ~~~java
 Comparator<String> nullFirstByLength =
     Comparator.nullsFirst(Comparator.comparingInt(String::length));
 ~~~
 
-Đoạn này minh họa; cần import Comparator và đặt trong vị trí khai báo hợp lệ. \`Comparator.nullsLast(...)\` đặt null sau. Lưu ý \`List.of\` trên JDK 9+ không cho phép phần tử null, trong khi nhiều nguồn danh sách khác có thể cho phép; hãy xác định điều kiện dữ liệu thực tế trước khi chọn quy tắc.
+This snippet is illustrative; it requires importing `Comparator` and placing it in a valid declaration context. `Comparator.nullsLast(...)` places nulls last. Note that `List.of` on JDK 9+ disallows null elements, whereas many other list sources may allow them; verify actual data conditions before choosing a rule.
 
-## 10. Cùng một lambda, ngữ cảnh kiểu khác nhau
+## 10. Same lambda, different type contexts
 
-### 10.1 Không dùng lambda tự do khi thiếu kiểu đích
+### 10.1 No free-standing lambda when a target type is missing
 
-Không hợp lệ:
+Invalid:
 
 ~~~java
 // Object job = () -> System.out.println("Chạy");
 ~~~
 
-Dòng được chú thích vì \`Object\` không phải functional interface. Lambda chỉ được chấp nhận trong ngữ cảnh phù hợp với một giao diện hàm.
+This line is commented out because `Object` is not a functional interface. A lambda is accepted only in a context compatible with a functional interface.
 
-Viết đúng:
+Correct form:
 
 ~~~java
 Runnable job = () -> System.out.println("Chạy");
 Object stored = job;
 ~~~
 
-Giá trị \`stored\` ở đây là đối tượng đã được tạo ra theo kiểu đích Runnable; \`Object\` không thể trực tiếp làm kiểu đích khi tạo lambda.
+Here `stored` holds an object already created under the `Runnable` target type; `Object` cannot directly serve as the target type when creating the lambda.
 
-### 10.2 Số tham số của SAM quyết định cú pháp
+### 10.2 The SAM's parameter count dictates syntax
 
-| Biểu thức | Runnable | Callable<String> | Comparator<String> |
+| Expression | `Runnable` | `Callable<String>` | `Comparator<String>` |
 | --- | --- | --- | --- |
-| \`() -> System.out.println("OK")\` | Hợp lệ | Không hợp lệ (không trả String) | Không hợp lệ (thiếu hai tham số) |
-| \`() -> "OK"\` | Không hợp lệ | Hợp lệ | Không hợp lệ |
-| \`(a,b) -> a.compareTo(b)\` | Không hợp lệ | Không hợp lệ | Hợp lệ |
-| \`() -> { return "OK"; }\` | Không hợp lệ | Hợp lệ | Không hợp lệ |
-| \`() -> { System.out.println("OK"); }\` | Hợp lệ | Không hợp lệ (không trả String) | Không hợp lệ |
+| `() -> System.out.println("OK")` | Valid | Invalid (does not return `String`) | Invalid (missing two parameters) |
+| `() -> "OK"` | Invalid | Valid | Invalid |
+| `(a,b) -> a.compareTo(b)` | Invalid | Invalid | Valid |
+| `() -> { return "OK"; }` | Invalid | Valid | Invalid |
+| `() -> { System.out.println("OK"); }` | Valid | Invalid (does not return `String`) | Invalid |
 
-Lưu ý: \`Runnable\` có thể chấp nhận một **phương thức gọi dạng biểu thức** có trả giá trị nhưng được dùng như một câu lệnh trong một số ngữ cảnh void-compatible; điều đó không làm \`run()\` có kiểu trả về khác \`void\`. Chẳng hạn \`() -> someList.size()\` có thể tương thích với Runnable vì lời gọi phương thức là *statement expression*; giá trị trả về bị bỏ qua. Ngược lại, **chuỗi literal** \`() -> "OK"\` không phải statement expression hợp lệ cho thân void.
+Note: `Runnable` can accept a **method-invocation expression** that returns a value when used as a statement in certain void-compatible contexts; that does not give `run()` a return type other than `void`. For example, `() -> someList.size()` can be compatible with `Runnable` because a method call is a *statement expression*; its return value is discarded. Conversely, the **string literal** `() -> "OK"` is not a valid statement expression for a void body.
 
-Đây là điểm quan trọng khi đọc lời gọi phương thức có overload nhận nhiều giao diện hàm: đôi khi cần chỉ rõ kiểu đích để người đọc và trình biên dịch hiểu ý định.
+This matters when reading overloaded method calls accepting multiple functional interfaces: sometimes you must state the target type explicitly so both readers and the compiler understand your intent.
 
-### 10.3 Làm rõ overload bằng biến trung gian
+### 10.3 Disambiguating overloads with an intermediate variable
 
-Giả sử có hai overload:
+Suppose there are two overloads:
 
 ~~~java
 void submitWork(Runnable task) { /* ... */ }
 void submitWork(java.util.concurrent.Callable<String> task) { /* ... */ }
 ~~~
 
-Đây chỉ là khai báo minh họa cho một lớp; **không phải chương trình chạy độc lập**. Thay vì dựa vào những quy tắc suy luận phức tạp khi truyền lambda trực tiếp, có thể viết:
+These are merely illustrative declarations for a class; **not a standalone runnable program**. Rather than relying on intricate inference rules when passing a lambda directly, you can write:
 
 ~~~java
 Runnable log = () -> System.out.println("Đã ghi");
 java.util.concurrent.Callable<String> load = () -> "Dữ liệu";
 
-submitWork(log);  // Chọn overload Runnable.
-submitWork(load); // Chọn overload Callable<String>.
+submitWork(log);  // Selects the Runnable overload.
+submitWork(load); // Selects the Callable<String> overload.
 ~~~
 
-Biến trung gian giúp hợp đồng được bộc lộ rõ ràng. Một số lambda vốn tương thích nhiều đích có thể khiến lời gọi overload mơ hồ hoặc có kết quả chọn overload không như người mới học mong đợi. Hãy kiểm tra thông báo biên dịch cụ thể rồi khai báo kiểu chính xác; không cần đoán chỉ từ số tham số.
+Intermediate variables make the contract explicit. Certain lambdas compatible with multiple targets can make overloaded calls ambiguous or resolve to a different overload than a beginner expects. Inspect the specific compiler message and declare the exact type rather than guessing from parameter count alone.
 
-### 10.4 Khai báo rõ kiểu tham số nếu cần
+### 10.4 Declaring parameter types explicitly when needed
 
-Với Comparator<String>, Java thường suy luận được kiểu của hai tham số:
+With `Comparator<String>`, Java normally infers both parameter types:
 
 ~~~java
 Comparator<String> leftFirst =
     (a, b) -> a.compareTo(b);
 ~~~
 
-Có thể ghi tường minh:
+You can write them explicitly:
 
 ~~~java
 Comparator<String> explicit =
     (String a, String b) -> a.compareTo(b);
 ~~~
 
-Không được trộn \`(String a, b) -> ...\` vì hai tham số không cùng kiểu khai báo tường minh hoặc suy luận. Đặt biến rõ tên như \`left\`, \`right\` thường dễ đọc hơn \`a\`, \`b\` trong comparator phức tạp.
+Do not mix `(String a, b) -> ...` because the two parameters are not uniformly explicitly typed or inferred. Choosing clear variable names like `left` and `right` is often easier to read than `a` and `b` in complex comparators.
 
-## 11. Method reference cũng cần kiểu đích
+## 11. Method references also need a target type
 
-Cú pháp \`::\` là **method reference**, có thể thay lambda khi đã có phương thức phù hợp chữ ký SAM. Tương tự lambda, method reference cần ngữ cảnh kiểu đích:
+The `::` syntax is a **method reference**, which can replace a lambda when an existing method matches the SAM signature. Like lambdas, method references require a target type context:
 
 ~~~java
 Runnable printLine = System.out::println;
@@ -501,48 +501,48 @@ java.util.concurrent.Callable<Double> randomValue = Math::random;
 Comparator<String> natural = String::compareTo;
 ~~~
 
-Ba dòng này là ví dụ khai báo trong ngữ cảnh thích hợp (với Comparator cần import). Tương ứng:
+These three lines are example declarations in an appropriate context (`Comparator` requires an import). Correspondingly:
 
-- \`System.out::println\` chọn overload không tham số khi kiểu đích là \`Runnable\`: gọi \`println()\`, trả \`void\`.
-- \`Math::random\` phù hợp \`Callable<Double>\`: không tham số, trả \`double\` được boxing thành \`Double\`.
-- \`String::compareTo\` có thể dùng theo dạng method reference của phương thức thể hiện (unbound instance method reference) cho hai chuỗi: tham số thứ nhất là đối tượng nhận lời gọi, tham số thứ hai là đối số; kết quả là int.
+- `System.out::println` selects the zero-parameter overload when the target type is `Runnable`: it calls `println()`, returning `void`.
+- `Math::random` matches `Callable<Double>`: no parameters, returning `double` boxed into `Double`.
+- `String::compareTo` can serve as an unbound instance method reference for two strings: the first parameter is the receiver of the call, the second parameter is the argument, and the result is `int`.
 
-Ví dụ \`Comparator.comparingInt(String::length)\` minh họa một method reference một tham số; kiểu đích bên trong API \`comparingInt\` là giao diện hàm trích khóa kiểu int. Không nên kết luận từ riêng dấu \`::\` rằng có bao nhiêu tham số; phải nhìn chữ ký giao diện đích và cách liên kết receiver.
+The example `Comparator.comparingInt(String::length)` illustrates a one-parameter method reference; the target type inside `comparingInt` is a functional interface extracting an `int` key. Do not deduce parameter count from `::` alone; check the target interface signature and how the receiver is bound.
 
-Method reference không luôn thay được lambda, chẳng hạn khi bạn cần thêm điều kiện, kết hợp nhiều thao tác hoặc xử lý ngoại lệ bên trong một khối. Chọn cách viết rõ nghĩa hơn với người đọc.
+A method reference cannot always replace a lambda—for example, when you need extra conditions, multiple operations, or exception handling inside a block. Choose whichever form is clearer to readers.
 
-## 12. Chọn đúng kiểu đích trong bài toán thực tế
+## 12. Choosing the right target type in real problems
 
-**Trường hợp 1 — Thực hiện một hành động không cần giá trị trả về:** chọn \`Runnable\` nếu API nhận Runnable. Mã sẽ được thực thi khi API gọi \`run()\`. Nếu chỉ dùng \`run()\` trực tiếp, đó là lời gọi đồng bộ trên luồng hiện tại.
+**Case 1 — Perform an action needing no return value:** choose `Runnable` if the API takes `Runnable`. Your code runs when the API calls `run()`. If you merely call `run()` directly, it is a synchronous call on the current thread.
 
-**Trường hợp 2 — Lấy kết quả tính toán từ một tác vụ có thể chạy trên executor:** chọn \`Callable<V>\`; dùng \`Future<V>\` để đợi hoặc lấy kết quả. Quyết định executor, cơ chế timeout và xử lý lỗi là trách nhiệm của thiết kế thực thi, không do cú pháp lambda tự quyết định.
+**Case 2 — Obtain a computed result from a task that may run on an executor:** choose `Callable<V>`; use `Future<V>` to wait for or retrieve the result. Choosing the executor, timeout mechanism, and error handling is the responsibility of execution design, not something lambda syntax decides on its own.
 
-**Trường hợp 3 — Định nghĩa thứ tự sắp xếp:** chọn \`Comparator<T>\`; trả về số nguyên biểu diễn dấu của quan hệ thứ tự. Ưu tiên các công cụ \`comparing\`, \`comparingInt\`, \`thenComparing\`, \`reversed\`, \`nullsFirst\` và \`nullsLast\` khi chúng biểu diễn rõ yêu cầu.
+**Case 3 — Define a sort order:** choose `Comparator<T>`; return an integer whose sign expresses the ordering relation. Prefer utilities like `comparing`, `comparingInt`, `thenComparing`, `reversed`, `nullsFirst`, and `nullsLast` when they express the requirement clearly.
 
-**Trường hợp 4 — Một API yêu cầu một chức năng khác:** đừng ép dùng ba giao diện trên nếu hợp đồng thực sự là \`Supplier<T>\`, \`Consumer<T>\`, \`Function<T,R>\`, \`Predicate<T>\`, \`BiFunction<T,U,R>\`, v.v. Số tham số/kiểu trả về của SAM luôn là tiêu chí chọn đúng.
+**Case 4 — An API requires a different capability:** do not force these three interfaces when the true contract is `Supplier<T>`, `Consumer<T>`, `Function<T,R>`, `Predicate<T>`, `BiFunction<T,U,R>`, and so on. The SAM's parameter count and return type are always the right selection criteria.
 
-Khi một phương thức nhận \`Runnable\`, việc viết lambda \`() -> ...\` không khiến nó tự chuyển thành Callable. Khi một phương thức nhận Comparator, không thể trả \`boolean\` chỉ vì logic “a nhỏ hơn b” trông đơn giản hơn.
+When a method accepts `Runnable`, writing `() -> ...` does not turn it into a `Callable`. When a method accepts `Comparator`, you cannot return `boolean` just because "a less than b" looks simpler.
 
-## 13. Những lỗi phổ biến và cách sửa
+## 13. Common errors and how to fix them
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Gán \`() -> 42\` cho Runnable | Literal trả giá trị, không hợp đồng \`void run()\` | Dùng \`Callable<Integer>\` hoặc \`Supplier<Integer>\` |
-| Gán \`() -> { System.out.println("Hi"); }\` cho Callable<String> | Thiếu kết quả String trên đường chạy bình thường | Thêm \`return "..." \` hoặc chọn Runnable |
-| Gán \`(a,b) -> a > b\` cho Comparator<Integer> | compare phải trả \`int\`, không phải boolean | \`(a,b) -> Integer.compare(a,b)\` |
-| Gán \`() -> ...\` cho Comparator | SAM cần hai tham số | Viết \`(left,right) -> ...\` |
-| Viết \`(a,b) -> a-b\` để so sánh int | Có thể tràn số làm sai thứ tự | Dùng \`Integer.compare(a,b)\` |
-| Tưởng \`Runnable.run()\` khởi tạo thread | Gọi trực tiếp chạy trên thread hiện tại | Giao Runnable cho Executor/Thread khi thực sự cần |
-| Tưởng \`Callable.call()\` tự chạy bất đồng bộ | Callable chỉ mô tả tác vụ | Dùng \`ExecutorService.submit\` nếu muốn lên lịch |
-| Bỏ qua \`Future.get()\` khi cần kết quả hoặc lỗi | Chưa quan sát trạng thái hoàn thành | Lấy Future và xử lý kết quả/ngoại lệ đúng điểm |
-| Ném IOException trực tiếp từ Runnable | \`run()\` không cho checked exception | Xử lý trong thân hoặc chọn Callable đúng hợp đồng |
-| Dùng comparator thay đổi theo thời gian | Vi phạm tính nhất quán của thứ tự | Dùng khóa ổn định và comparator có quy tắc rõ ràng |
-| Dùng comparator chỉ xét một trường trong TreeSet mà mong giữ tất cả giá trị \`equals\` khác nhau | \`compare == 0\` được TreeSet coi là trùng | Bổ sung tiêu chí phân biệt phù hợp |
-| Dựa vào lambda mà bỏ qua kiểu đích | Thiếu thông tin về tham số/kết quả | Đọc chữ ký SAM hoặc khai báo biến giao diện rõ ràng |
+| Assigning `() -> 42` to `Runnable` | A value-returning literal violates `void run()` | Use `Callable<Integer>` or `Supplier<Integer>` |
+| Assigning `() -> { System.out.println("Hi"); }` to `Callable<String>` | Missing `String` result on normal completion path | Add `return "..."` or choose `Runnable` |
+| Assigning `(a,b) -> a > b` to `Comparator<Integer>` | `compare` must return `int`, not `boolean` | `(a,b) -> Integer.compare(a,b)` |
+| Assigning `() -> ...` to `Comparator` | SAM requires two parameters | Write `(left,right) -> ...` |
+| Writing `(a,b) -> a-b` to compare `int` | Can overflow and invert ordering | Use `Integer.compare(a,b)` |
+| Thinking `Runnable.run()` starts a thread | Direct invocation runs on the current thread | Pass `Runnable` to an `Executor`/`Thread` when actually needed |
+| Thinking `Callable.call()` runs asynchronously | `Callable` only describes a task | Use `ExecutorService.submit` to schedule it |
+| Ignoring `Future.get()` when results or errors matter | Completion state is never observed | Retrieve the `Future` and handle the result/exceptions properly |
+| Throwing `IOException` directly from `Runnable` | `run()` disallows checked exceptions | Handle inside the body or pick a `Callable` with the right contract |
+| Using a comparator that changes over time | Violates ordering consistency | Use stable keys and a comparator with clear rules |
+| Using a single-field comparator in `TreeSet` while expecting all `equals`-distinct values to stay | `compare == 0` is treated as duplicate by `TreeSet` | Add an appropriate tie-breaking criterion |
+| Reading only the lambda while ignoring the target type | Missing parameter/result information | Read the SAM signature or declare the interface variable explicitly |
 
-## 14. Thực hành có đáp án
+## 14. Practice exercises with answers
 
-**Bài 1 — Dự đoán kiểu đích và kết quả.**
+**Exercise 1 — Predict target types and results.**
 
 ~~~java
 Runnable r = () -> System.out.println("A");
@@ -550,23 +550,23 @@ java.util.concurrent.Callable<String> c = () -> "B";
 java.util.Comparator<String> order = (x, y) -> x.compareTo(y);
 ~~~
 
-Đây là đoạn minh họa trong phương thức. Hỏi: ba lambda lần lượt có bao nhiêu tham số, trả về loại gì? **Đáp án:** Runnable: 0 và void; Callable<String>: 0 và String; Comparator<String>: 2 tham số String và int. Việc tạo các biến không tự in A hay trả B; cần gọi SAM hoặc giao cho API phù hợp.
+This is an illustrative snippet inside a method. Question: how many parameters do the three lambdas take and what do they return? **Answer:** `Runnable`: 0 and `void`; `Callable<String>`: 0 and `String`; `Comparator<String>`: 2 `String` parameters and `int`. Creating these variables does not print `A` or return `B` by itself; the SAM must be called or passed to an appropriate API.
 
-**Bài 2 — Sửa lỗi Comparator.** Thay \`(a,b) -> a-b\` bằng phép so sánh an toàn cho hai \`Integer\`. **Đáp án:** \`(a,b) -> Integer.compare(a,b)\`. Khi muốn sắp xếp chuỗi theo độ dài, dùng \`Comparator.comparingInt(String::length)\`, có thể ghép \`thenComparing(Comparator.naturalOrder())\` để phân biệt các chuỗi cùng độ dài.
+**Exercise 2 — Fix the `Comparator` bug.** Replace `(a,b) -> a-b` with a safe comparison for two `Integer` values. **Answer:** `(a,b) -> Integer.compare(a,b)`. To sort strings by length, use `Comparator.comparingInt(String::length)`, optionally chaining `thenComparing(Comparator.naturalOrder())` to distinguish strings of equal length.
 
-**Bài 3 — Chọn giao diện.** Một tác vụ trả số lượng bản ghi và có thể ném IOException, sau đó được gửi qua \`ExecutorService.submit\`. Nên dùng \`Runnable\` hay \`Callable<Integer>\`? **Đáp án:** Callable<Integer> vì cần giá trị và hợp đồng ném checked exception; \`Future<Integer>.get()\` nhận giá trị hoặc \`ExecutionException\` nếu tác vụ thất bại.
+**Exercise 3 — Pick the interface.** A task returns the count of records and may throw `IOException`, then is submitted via `ExecutorService.submit`. Should you use `Runnable` or `Callable<Integer>`? **Answer:** `Callable<Integer>` because a return value and checked-exception contract are needed; `Future<Integer>.get()` receives the value or an `ExecutionException` if the task fails.
 
-**Bài 4 — Phân biệt thời điểm thực thi.** Với \`Runnable r = () -> log();\`, câu lệnh nào khởi động luồng mới: \`r.run()\`, \`new Thread(r).start()\`, hay chỉ khai báo r? **Đáp án:** \`new Thread(r).start()\` yêu cầu tạo và bắt đầu một luồng mới; \`r.run()\` chỉ gọi phương thức trên luồng hiện tại; chỉ khai báo r chưa chạy phần thân. Trong ứng dụng thực tế, thường ưu tiên executor có quản lý tài nguyên phù hợp thay vì tạo vô hạn luồng thủ công.
+**Exercise 4 — Distinguish execution timing.** Given `Runnable r = () -> log();`, which statement starts a new thread: `r.run()`, `new Thread(r).start()`, or just declaring `r`? **Answer:** `new Thread(r).start()` requests creating and starting a new thread; `r.run()` merely invokes the method on the current thread; declaring `r` does not run the body at all. In real applications, an executor with proper resource management is usually preferred over spawning unbounded threads manually.
 
-**Bài 5 — Kiểm tra số tham số.** \`Comparator<String> c = (x) -> x.length();\` có hợp lệ không? **Đáp án:** không, vì compare(String,String) nhận **hai** đối số. Lambda một tham số kiểu String trả về int có thể phù hợp \`ToIntFunction<String>\` hoặc \`Function<String,Integer>\`, nhưng không phù hợp Comparator<String>.
+**Exercise 5 — Check parameter count.** Is `Comparator<String> c = (x) -> x.length();` valid? **Answer:** No, because `compare(String,String)` takes **two** arguments. A single-`String`-parameter lambda returning `int` can fit `ToIntFunction<String>` or `Function<String,Integer>`, but not `Comparator<String>`.
 
-## Ghi nhớ
+## Key takeaways
 
-- \`Runnable\` → \`() -> ...\`, SAM \`void run()\`: **không tham số, không giá trị trả về**.
-- \`Callable<V>\` → \`() -> ...\`, SAM \`V call() throws Exception\`: **không tham số, có kết quả kiểu V, có thể ném checked exception**.
-- \`Comparator<T>\` → \`(left, right) -> ...\`, SAM \`int compare(T,T)\`: **hai tham số và kết quả int diễn tả thứ tự**.
-- Lambda/method reference cần **kiểu đích** để suy luận kiểu và kiểm tra sự tương thích; số tham số tương tự chưa đủ để coi hai giao diện có cùng hợp đồng.
-- \`run()\` hoặc \`call()\` gọi trực tiếp đều chạy trên luồng gọi. Chỉ cơ chế lên lịch như \`ExecutorService\` mới quyết định cách tác vụ được thực thi.
-- Comparator đúng phải có quy tắc thứ tự nhất quán. Sử dụng \`Integer.compare\` và các phương thức ghép comparator rõ ràng; kiểm tra hệ quả của \`compare == 0\` với cấu trúc cây.
+- `Runnable` → `() -> ...`, SAM `void run()`: **zero parameters, no return value**.
+- `Callable<V>` → `() -> ...`, SAM `V call() throws Exception`: **zero parameters, returns `V`, may throw checked exceptions**.
+- `Comparator<T>` → `(left, right) -> ...`, SAM `int compare(T,T)`: **two parameters and an `int` result expressing ordering**.
+- Lambdas/method references need a **target type** for type inference and compatibility checking; matching parameter count alone is not enough to treat two interfaces as sharing a contract.
+- Calling `run()` or `call()` directly runs on the calling thread. Only a scheduling mechanism such as `ExecutorService` determines how a task is executed.
+- A valid `Comparator` must define a consistent ordering rule. Use `Integer.compare` and clear comparator combinators; watch out for the impact of `compare == 0` on tree-based structures.
 
-Khi gặp một lambda trong mã thực tế, hãy bắt đầu bằng câu hỏi **“Phương thức nào của giao diện đích sẽ được triển khai?”**. Từ đó việc hiểu tham số, kết quả, ngoại lệ và cách dùng sẽ có cơ sở rõ ràng.
+Whenever you encounter a lambda in real code, start by asking **"Which method of the target interface is being implemented?"**. From there, understanding its parameters, result, exceptions, and usage rests on solid ground.

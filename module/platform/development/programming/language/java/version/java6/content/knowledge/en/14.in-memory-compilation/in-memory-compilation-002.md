@@ -1,32 +1,32 @@
-# ForwardingJavaFileManager và chặn đầu ra class khi biên dịch trong bộ nhớ
+# ForwardingJavaFileManager and Intercepting Class Output During In-Memory Compilation
 
-## Mục tiêu
+## Objectives
 
-Khi ứng dụng dùng Java Compiler API để biên dịch một chuỗi mã Java, việc đặt **mã nguồn** trong RAM chưa đủ để gọi là **biên dịch hoàn toàn trong bộ nhớ**. Nếu vẫn dùng file manager tiêu chuẩn mà không xử lý đầu ra, trình biên dịch có thể ghi `.class` xuống ổ đĩa. Muốn nhận bytecode dưới dạng `byte[]` để lưu trữ, kiểm thử, nạp class hoặc chuyển sang bước xử lý khác, ứng dụng cần **chặn nơi compiler yêu cầu ghi class file**.
+When an application uses the Java Compiler API to compile a Java source string, placing the **source code** in RAM is not enough to call it **fully in-memory compilation**. If you still use the standard file manager without handling output, the compiler can write `.class` files to disk. To receive bytecode as `byte[]` for storage, testing, class loading, or passing to another processing step, the application must **intercept where the compiler requests to write class files**.
 
-`ForwardingJavaFileManager<M extends JavaFileManager>` trong `javax.tools` giải quyết việc này: nó **ủy quyền (delegate)** hầu hết hoạt động của `JavaFileManager` cho manager nền, đồng thời cho phép override đúng phương thức cần thay đổi. Đối với class bytecode, điểm chặn chính là `getJavaFileForOutput(...)`.
+`ForwardingJavaFileManager<M extends JavaFileManager>` in `javax.tools` solves this: it **delegates** most `JavaFileManager` operations to the underlying manager, while allowing you to override only the methods that need to change. For class bytecode, the main interception point is `getJavaFileForOutput(...)`.
 
-Bài học thuộc nhóm **Biên dịch trong bộ nhớ** và tập trung vào cách kết hợp:
+This lesson belongs to the **In-Memory Compilation** topic and focuses on combining:
 
-- `ToolProvider.getSystemJavaCompiler()` và `JavaCompiler.CompilationTask` để biên dịch trong cùng tiến trình JVM.
-- `StandardJavaFileManager` để giữ cơ chế phân giải thư viện, platform classes, classpath/module path bình thường.
-- `ForwardingJavaFileManager` để chuyển yêu cầu ghi `JavaFileObject.Kind.CLASS` tại `StandardLocation.CLASS_OUTPUT` sang vùng nhớ.
-- `SimpleJavaFileObject` và `ByteArrayOutputStream` để nhận từng class file.
-- `DiagnosticCollector` để thu thập lỗi thay vì âm thầm kết luận biên dịch thành công.
-- Một `ClassLoader` riêng khi cần **sử dụng** bytecode đã biên dịch.
+- `ToolProvider.getSystemJavaCompiler()` and `JavaCompiler.CompilationTask` to compile within the same JVM process.
+- `StandardJavaFileManager` to preserve normal resolution of libraries, platform classes, and classpath/module path.
+- `ForwardingJavaFileManager` to redirect write requests for `JavaFileObject.Kind.CLASS` at `StandardLocation.CLASS_OUTPUT` to memory.
+- `SimpleJavaFileObject` and `ByteArrayOutputStream` to capture each class file.
+- `DiagnosticCollector` to collect errors instead of silently assuming compilation succeeded.
+- A dedicated `ClassLoader` when you need to **use** the compiled bytecode.
 
-Ví dụ độc lập sử dụng **Java 17 trở lên**, là API còn được hỗ trợ trong các JDK hiện hành. Không dựa vào class nội bộ `com.sun.tools.javac.*`, đường dẫn tạm bị hard-code, hoặc API cũ đã lỗi thời.
+The standalone example uses **Java 17 or later**, using APIs still supported in current JDKs. It does not rely on internal `com.sun.tools.javac.*` classes, hard-coded temporary paths, or outdated legacy APIs.
 
-## 1. Vì sao chặn đầu ra class?
+## 1. Why Intercept Class Output?
 
-### 1.1. Mã nguồn trong RAM không đồng nghĩa bytecode ở RAM
+### 1.1. Source Code in RAM Does Not Mean Bytecode in RAM
 
-Ví dụ:
+Example:
 
 ```java
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
 
-JavaFileObject source = /* một SOURCE object được tạo từ String */;
+JavaFileObject source = /* a SOURCE object created from a String */;
 JavaCompiler.CompilationTask task = compiler.getTask(
         null, standardFileManager, diagnostics,
         List.of("--release", "17"), null, List.of(source));
@@ -34,12 +34,12 @@ JavaCompiler.CompilationTask task = compiler.getTask(
 Boolean success = task.call();
 ```
 
-*Đây là mã minh họa; `standardFileManager`, `diagnostics` và `source` phải được khởi tạo.* Một `JavaFileObject` nguồn tùy biến có thể đọc nội dung từ `String`, nhưng đối tượng `standardFileManager` vẫn quản lý cách tạo sản phẩm đầu ra. Nếu không chuyển hướng việc ghi class, Java compiler có thể tạo `.class` ở vị trí output tương ứng của nó trên filesystem.
+*This is illustrative code; `standardFileManager`, `diagnostics`, and `source` must be initialized.* A custom source `JavaFileObject` can read content from a `String`, but the `standardFileManager` object still manages how output artifacts are created. Without redirecting class writes, the Java compiler may create `.class` files at its corresponding output location on the filesystem.
 
-Luồng xử lý khi **chặn đầu ra**:
+Processing flow when **intercepting output**:
 
 ```text
-String chứa Java source
+String containing Java source
    │
    ▼
 SimpleJavaFileObject (Kind.SOURCE)
@@ -47,13 +47,13 @@ SimpleJavaFileObject (Kind.SOURCE)
    ▼
 JavaCompiler.getTask(...).call()
    │
-   ├── hỏi JavaFileManager về classpath, module path, dependency...
+   ├── asks JavaFileManager about classpath, module path, dependencies...
    │         │
    │         ▼
    │    ForwardingJavaFileManager
-   │         └── delegate đến StandardJavaFileManager
+   │         └── delegates to StandardJavaFileManager
    │
-   └── yêu cầu JavaFileObject cho output .class
+   └── requests JavaFileObject for .class output
               │
               ▼
        getJavaFileForOutput(...)
@@ -62,29 +62,29 @@ JavaCompiler.getTask(...).call()
               │      └─ BytecodeFile (Kind.CLASS)
               │             └─ openOutputStream()
               │                    └─ ByteArrayOutputStream
-              │                           └─ byte[] theo binary class name
+              │                           └─ byte[] by binary class name
               │
-              └─ các yêu cầu không chặn
-                     └─ delegate đến manager nền
+              └─ non-intercepted requests
+                     └─ delegates to underlying manager
 ```
 
-Lợi ích cốt lõi: **chỉ thay cách ghi những class output cần kiểm soát**, còn phần còn lại của hệ thống compiler tiếp tục dựa trên manager tiêu chuẩn. Đây là cách tận dụng khả năng sẵn có của JDK mà không phải tự xây toàn bộ file manager.
+Core benefit: **only change how the targeted class outputs are written**, while the rest of the compiler system continues relying on the standard manager. This leverages built-in JDK capabilities without having to build an entire file manager from scratch.
 
-### 1.2. Phân biệt bốn đối tượng
+### 1.2. Distinguishing Four Components
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `JavaCompiler` | Tạo và chạy compilation task. |
-| `JavaFileManager` | Giao diện trừu tượng tìm nguồn, đọc dependency, yêu cầu file đầu ra. |
-| `StandardJavaFileManager` | Implementation tiêu chuẩn cho filesystem, JAR, classpath và module locations. |
-| `ForwardingJavaFileManager` | Wrapper ủy quyền; có thể đổi hành vi chọn lọc như tạo file object đầu ra. |
-| `JavaFileObject` | Mô tả **một** source/class file, cung cấp phương thức đọc hoặc ghi thực tế. |
+| `JavaCompiler` | Creates and runs the compilation task. |
+| `JavaFileManager` | Abstract interface for finding sources, reading dependencies, and requesting output files. |
+| `StandardJavaFileManager` | Standard implementation for filesystem, JAR, classpath, and module locations. |
+| `ForwardingJavaFileManager` | Delegating wrapper; can selectively change behavior such as creating output file objects. |
+| `JavaFileObject` | Describes **one** source/class file, providing actual read or write methods. |
 
-`ForwardingJavaFileManager` không tự tạo vùng nhớ để ghi. Muốn chặn đầu ra thật sự, nó phải trả về một `JavaFileObject` có `openOutputStream()` ghi vào bộ đệm byte.
+`ForwardingJavaFileManager` does not allocate memory for writing on its own. To actually intercept output, it must return a `JavaFileObject` whose `openOutputStream()` writes into a byte buffer.
 
-## 2. Tại sao dùng forwarding thay vì thay thế toàn bộ file manager?
+## 2. Why Use Forwarding Instead of Replacing the Entire File Manager?
 
-`StandardJavaFileManager` thường được tạo qua:
+`StandardJavaFileManager` is typically created via:
 
 ```java
 StandardJavaFileManager standard =
@@ -92,7 +92,7 @@ StandardJavaFileManager standard =
                 diagnostics, Locale.ROOT, StandardCharsets.UTF_8);
 ```
 
-JDK cung cấp **đối tượng đã cấu hình** chứ không yêu cầu ứng dụng kế thừa class implementation của nó. Java Compiler API khuyến nghị mô hình wrapper `ForwardingJavaFileManager`, tương tự ý tưởng decorator/delegation:
+The JDK provides a **configured object** rather than requiring applications to subclass its internal implementation class. The Java Compiler API recommends the `ForwardingJavaFileManager` wrapper pattern, similar to the decorator/delegation pattern:
 
 ```java
 final class CapturingFileManager
@@ -102,23 +102,23 @@ final class CapturingFileManager
         super(standard);
     }
 
-    // Override đúng điểm chặn cần thiết.
+    // Override only the required interception points.
 }
 ```
 
-Phần lớn các lời gọi khác, chẳng hạn tìm class trên classpath, truy vấn location hoặc đóng manager, sẽ được forwarding manager chuyển đến manager nền. Điều đó giúp giữ hành vi chuẩn khi giải quyết dependency và module.
+Most other calls, such as locating classes on the classpath, querying locations, or closing the manager, are forwarded by the forwarding manager to the underlying manager. This preserves standard behavior when resolving dependencies and modules.
 
-Có thể so sánh:
+By comparison:
 
-- **Kế thừa một implementation javac nội bộ:** phụ thuộc chi tiết không thuộc Java Compiler API công khai; không nên dùng.
-- **Tự triển khai đầy đủ `JavaFileManager`:** phải xử lý nhiều loại location, module, input, output và lifecycle; phức tạp khi chỉ muốn chặn `.class`.
-- **`ForwardingJavaFileManager`:** chỉ override những hoạt động cần chuyển hướng và delegate mọi trường hợp khác.
+- **Subclassing an internal javac implementation:** depends on details outside the public Java Compiler API; should not be used.
+- **Implementing `JavaFileManager` completely from scratch:** requires handling many location types, modules, inputs, outputs, and lifecycle methods; overly complex when you only want to intercept `.class` files.
+- **`ForwardingJavaFileManager`:** overrides only the operations that need redirection and delegates everything else.
 
-Wrapper không tự làm manager hoặc bản đồ bytecode an toàn đa luồng. Thiết kế vòng đời và ownership vẫn là trách nhiệm của ứng dụng.
+The wrapper does not automatically make the manager or the bytecode map thread-safe. Lifecycle and ownership design remain the application's responsibility.
 
-## 3. Điểm chặn quan trọng: `getJavaFileForOutput(...)`
+## 3. The Key Interception Point: `getJavaFileForOutput(...)`
 
-Hợp đồng của `JavaFileManager`:
+The `JavaFileManager` contract:
 
 ```java
 JavaFileObject getJavaFileForOutput(
@@ -129,16 +129,16 @@ JavaFileObject getJavaFileForOutput(
 ) throws IOException;
 ```
 
-Các tham số có ý nghĩa:
+Parameter meanings:
 
-| Tham số | Ý nghĩa | Trong bài |
+| Parameter | Meaning | In this lesson |
 | --- | --- | --- |
-| `location` | Location mục tiêu do compiler quản lý. | Chỉ can thiệp `StandardLocation.CLASS_OUTPUT`. |
-| `className` | **Binary name** của class cần ghi. | `demo.dynamic.Hello`, `demo.dynamic.Hello$Nested`. |
-| `kind` | Loại file được yêu cầu. | Chặn đúng `JavaFileObject.Kind.CLASS`. |
-| `sibling` | File liên quan để giúp manager quyết định vị trí output; có thể `null`. | Không cần cho bộ đệm RAM; **giữ nguyên khi delegate**. |
+| `location` | Target location managed by the compiler. | Intervene only on `StandardLocation.CLASS_OUTPUT`. |
+| `className` | **Binary name** of the class to write. | `demo.dynamic.Hello`, `demo.dynamic.Hello$Nested`. |
+| `kind` | Requested file kind. | Intercept only `JavaFileObject.Kind.CLASS`. |
+| `sibling` | Related file helping the manager decide output placement; may be `null`. | Not needed for a RAM buffer; **preserve when delegating**. |
 
-Override đơn giản:
+Simple override:
 
 ```java
 @Override
@@ -160,36 +160,36 @@ public JavaFileObject getJavaFileForOutput(
 }
 ```
 
-*Đoạn trên thuộc lớp `CapturingFileManager` ở ví dụ đầy đủ, trong đó `ClassBytes` và `compiled` được định nghĩa bên dưới.*
+*The snippet above belongs to `CapturingFileManager` in the full example, where `ClassBytes` and `compiled` are defined below.*
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. **`getJavaFileForOutput` là điểm yêu cầu file object**; bytes thực sự được ghi khi compiler gọi `openOutputStream()` trên object được trả về.
-2. Phải lưu target theo **`className`**. Một nguồn Java có thể sinh **nhiều file `.class`**, ví dụ class bao ngoài và nested class, anonymous class hoặc các class khác cùng compilation unit.
-3. Phân biệt `CLASS_OUTPUT` với `SOURCE_OUTPUT`. Annotation processor có thể sinh `.java` hoặc resource ở những nơi khác; chặn `CLASS_OUTPUT` chưa bao phủ chúng.
-4. Chỉ chặn `kind == CLASS` tại location yêu cầu. Với output không thuộc phạm vi, trả về kết quả `super.getJavaFileForOutput(...)` để giữ khả năng chuẩn.
-5. `className` là tên binary, không phải đường dẫn file. Dùng `replace('.', '/') + ".class"` để tạo URI tượng trưng.
+1. **`getJavaFileForOutput` is where the file object is requested**; actual bytes are written when the compiler calls `openOutputStream()` on the returned object.
+2. Targets must be stored by **`className`**. One Java source can produce **multiple `.class` files**, such as an outer class and nested classes, anonymous classes, or other classes in the same compilation unit.
+3. Distinguish `CLASS_OUTPUT` from `SOURCE_OUTPUT`. Annotation processors can generate `.java` files or resources elsewhere; intercepting `CLASS_OUTPUT` does not cover them.
+4. Only intercept `kind == CLASS` at the desired location. For out-of-scope outputs, return the result of `super.getJavaFileForOutput(...)` to preserve standard capability.
+5. `className` is a binary name, not a file path. Use `replace('.', '/') + ".class"` to construct a symbolic URI.
 
-### API output theo originating files ở JDK hiện đại
+### Output API by Originating Files in Modern JDKs
 
-Từ Java 18, `JavaFileManager` có thêm `getJavaFileForOutputForOriginatingFiles(...)`. Theo hợp đồng của `ForwardingJavaFileManager` hiện hành, khi subclass đã override `getJavaFileForOutput(...)` như trên, phiên bản nhận originating files sẽ delegate về override đó (sử dụng một originating file đầu tiên làm sibling nếu có).
+Since Java 18, `JavaFileManager` also has `getJavaFileForOutputForOriginatingFiles(...)`. According to the current `ForwardingJavaFileManager` contract, when a subclass overrides `getJavaFileForOutput(...)` as above, the version accepting originating files delegates to that override (using the first originating file as `sibling` if present).
 
-Điều này giúp interception trên ví dụ tiếp tục áp dụng với đường gọi output mới; **không mặc định mọi API output đều đi qua nó**. Với yêu cầu ghi resource hoặc generated source, cần xét thêm các phương thức như `getFileForOutput(...)` và location tương ứng. Các lời gọi của annotation processor là chủ đề riêng, cần kiểm tra theo tình huống thực tế.
+This keeps the interception in our example effective with the newer output call path; **do not assume every output API goes through it**. For resource write requests or generated sources, you must also consider methods such as `getFileForOutput(...)` and their corresponding locations. Annotation processor calls are a separate topic and must be tested for your specific case.
 
-## 4. Đối tượng giữ bytecode: `SimpleJavaFileObject`
+## 4. The Object Holding Bytecode: `SimpleJavaFileObject`
 
-### 4.1. Tạo đúng URI và Kind
+### 4.1. Creating the Right URI and Kind
 
-Class file không bắt buộc có `Path`. Ta có thể dùng URI giả lập, ví dụ:
+A class file does not require a `Path`. We can use a synthetic URI, for example:
 
 ```text
 mem:///demo/dynamic/Hello.class
 mem:///demo/dynamic/Hello$Nested.class
 ```
 
-Đây là những URI **định danh object**, không phải đường dẫn tệp phải tồn tại trên ổ đĩa.
+These are URIs **identifying objects**, not file paths that must exist on disk.
 
-`SimpleJavaFileObject` nhận URI và `Kind` ở constructor. Để nhận bytecode, tạo subtype của nó:
+`SimpleJavaFileObject` accepts a URI and a `Kind` in its constructor. To capture bytecode, create a subtype of it:
 
 ```java
 private static final class ClassBytes extends SimpleJavaFileObject {
@@ -213,17 +213,17 @@ private static final class ClassBytes extends SimpleJavaFileObject {
 }
 ```
 
-Trong chương trình hoàn chỉnh bên dưới, những class import `ByteArrayOutputStream`, `OutputStream` và `URI` đã được cung cấp.
+In the complete program below, the imports `ByteArrayOutputStream`, `OutputStream`, and `URI` are already provided.
 
-**Tại sao override `openOutputStream()`?** Implementation mặc định của `SimpleJavaFileObject.openOutputStream()` ném `UnsupportedOperationException`. Nếu chỉ tạo `new SimpleJavaFileObject(uri, Kind.CLASS)` mà không override method ghi, compiler không có cách nhận một output stream để lưu bytecode vào RAM.
+**Why override `openOutputStream()`?** The default implementation of `SimpleJavaFileObject.openOutputStream()` throws `UnsupportedOperationException`. If you just instantiate `new SimpleJavaFileObject(uri, Kind.CLASS)` without overriding the write method, the compiler has no way to obtain an output stream to store bytecode in RAM.
 
-**Tại sao `copy()` trả `byte[]` mới?** `ByteArrayOutputStream.toByteArray()` trả một bản sao của nội dung đã viết. Người tiêu thụ không thể trực tiếp sửa bộ đệm đang được file object quản lý. Tuy nhiên `byte[]` vẫn là mutable, nên registry lâu dài nên tiếp tục quản lý ownership và sao chép tại ranh giới tin cậy khi cần.
+**Why does `copy()` return a new `byte[]`?** `ByteArrayOutputStream.toByteArray()` returns a copy of the written content. Consumers cannot directly mutate the buffer managed by the file object. However, `byte[]` itself is still mutable, so a long-lived registry should still manage ownership and copy at trust boundaries when needed.
 
-**Tại sao không đặt tên file theo simple class name?** Source có thể sinh class `demo.dynamic.Hello$Nested`. Nếu chỉ dùng `Hello.class` hoặc lấy phần cuối trước dấu `$`, nhiều sản phẩm sẽ đè nhau. Lưu theo **binary name đầy đủ**.
+**Why not name the file using the simple class name?** A source can produce classes like `demo.dynamic.Hello$Nested`. Using only `Hello.class` or taking the part before `$` causes multiple outputs to overwrite one another. Store by **full binary name**.
 
-### 4.2. Input source cũng có thể ở RAM
+### 4.2. Input Source Can Also Be in RAM
 
-Input source là một `JavaFileObject.Kind.SOURCE` với `getCharContent(...)`:
+Input source is a `JavaFileObject.Kind.SOURCE` with `getCharContent(...)`:
 
 ```java
 private static final class SourceCode extends SimpleJavaFileObject {
@@ -243,19 +243,19 @@ private static final class SourceCode extends SimpleJavaFileObject {
 }
 ```
 
-Đầu vào và đầu ra là hai vai trò độc lập:
+Input and output are two independent roles:
 
-- **`SourceCode`:** compiler đọc source qua `getCharContent(...)`.
-- **`ClassBytes`:** compiler ghi bytes qua `openOutputStream()`.
-- **`CapturingFileManager`:** kết nối yêu cầu file output của compiler tới `ClassBytes`.
+- **`SourceCode`:** the compiler reads source via `getCharContent(...)`.
+- **`ClassBytes`:** the compiler writes bytes via `openOutputStream()`.
+- **`CapturingFileManager`:** connects the compiler's output file request to `ClassBytes`.
 
-Có thể dùng source nằm trên đĩa qua `standard.getJavaFileObjectsFromPaths(List.of(path))` và **vẫn chặn class output vào RAM**. Việc input ở đâu và output ở đâu là hai quyết định riêng.
+You can use source files on disk via `standard.getJavaFileObjectsFromPaths(List.of(path))` and **still intercept class output into RAM**. Where the input lives and where the output goes are two separate decisions.
 
-## 5. Ví dụ hoàn chỉnh: compile Java trong RAM và thu toàn bộ `.class`
+## 5. Complete Example: Compile Java in RAM and Capture All `.class` Outputs
 
-Ví dụ tạo một class `demo.dynamic.Hello` có nested class `Nested`. Một source tạo **hai** class files. Khi compilation task thành công, chương trình xuất danh sách binary names và tải `Hello` bằng class loader riêng để gọi method `message()`.
+The example creates a `demo.dynamic.Hello` class with a nested class `Nested`. One source produces **two** class files. When the compilation task succeeds, the program prints the list of binary names and loads `Hello` with a custom class loader to invoke the `message()` method.
 
-### 5.1. Lưu thành `InMemoryCompileDemo.java`
+### 5.1. Save as `InMemoryCompileDemo.java`
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -282,7 +282,7 @@ import javax.tools.ToolProvider;
 
 public class InMemoryCompileDemo {
 
-    // Input: mã nguồn Java có trong String.
+    // Input: Java source code held in a String.
     private static final class SourceCode extends SimpleJavaFileObject {
         private final String code;
 
@@ -299,7 +299,7 @@ public class InMemoryCompileDemo {
         }
     }
 
-    // Output: nơi trình biên dịch ghi bytecode của một class.
+    // Output: where the compiler writes bytecode for one class.
     private static final class ClassBytes extends SimpleJavaFileObject {
         private final ByteArrayOutputStream buffer =
                 new ByteArrayOutputStream();
@@ -320,8 +320,8 @@ public class InMemoryCompileDemo {
         }
     }
 
-    // Wrapper: mọi thao tác bình thường ủy quyền cho standard manager,
-    // riêng class output chuyển thành ClassBytes trong bộ nhớ.
+    // Wrapper: delegates normal operations to standard manager,
+    // while redirecting class output to ClassBytes in memory.
     private static final class CapturingFileManager
             extends ForwardingJavaFileManager<StandardJavaFileManager> {
         private final Map<String, ClassBytes> compiled =
@@ -349,7 +349,7 @@ public class InMemoryCompileDemo {
                     location, className, kind, sibling);
         }
 
-        // Chỉ lấy snapshot sau khi compilation task trả kết quả thành công.
+        // Only take a snapshot after the compilation task returns success.
         Map<String, byte[]> snapshot() {
             Map<String, byte[]> result = new TreeMap<>();
             compiled.forEach((name, file) ->
@@ -358,7 +358,7 @@ public class InMemoryCompileDemo {
         }
     }
 
-    // Loading là một bước riêng: file manager không tự execute class.
+    // Loading is a separate step: the file manager does not execute classes.
     private static final class MemoryClassLoader extends ClassLoader {
         private final Map<String, byte[]> classes;
 
@@ -439,18 +439,18 @@ public class InMemoryCompileDemo {
 }
 ```
 
-### 5.2. Chạy trên JDK 17+
+### 5.2. Running on JDK 17+
 
-Lưu tệp đúng tên `InMemoryCompileDemo.java`, mở terminal tại thư mục chứa tệp và thực thi:
+Save the file with the exact name `InMemoryCompileDemo.java`, open a terminal in the directory containing the file, and execute:
 
 ```bash
 javac --release 17 InMemoryCompileDemo.java
 java InMemoryCompileDemo
 ```
 
-Trên Windows dùng lệnh tương tự trong PowerShell nếu `javac` và `java` nằm trong `PATH`.
+On Windows, run the same commands in PowerShell if `javac` and `java` are in `PATH`.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 compiled=true
@@ -461,32 +461,32 @@ bytecode nonempty=true
 loaded method=from memory
 ```
 
-**Giải thích output:**
+**Output explanation:**
 
-1. `compiled=true`: `CompilationTask.call()` trả `true`, tức lần biên dịch thành công.
-2. `errors=0`: không có `Diagnostic.Kind.ERROR`.
-3. `class files=2`: nguồn có class bao ngoài `Hello` và nested class `Hello.Nested`; chúng tạo hai bytecode riêng.
-4. `classes=[...]`: `TreeMap` sắp tên binary để output có thứ tự ổn định. `$` trong `Hello$Nested` là một phần của **binary name** của nested class.
-5. `bytecode nonempty=true`: mỗi entry có bytes khác rỗng.
-6. `loaded method=from memory`: class loader đọc `byte[]`, định nghĩa class và reflection gọi phương thức thành công.
+1. `compiled=true`: `CompilationTask.call()` returned `true`, meaning the compilation succeeded.
+2. `errors=0`: there were no `Diagnostic.Kind.ERROR` entries.
+3. `class files=2`: the source has the outer class `Hello` and the nested class `Hello.Nested`; they produce two separate bytecode outputs.
+4. `classes=[...]`: `TreeMap` sorts binary names so the output order is deterministic. The `$` in `Hello$Nested` is part of the nested class's **binary name**.
+5. `bytecode nonempty=true`: every entry has non-empty bytes.
+6. `loaded method=from memory`: the class loader read `byte[]`, defined the class, and reflection invoked the method successfully.
 
-Trong lệnh CLI, `javac` tạo các `.class` của **chương trình demo** bên cạnh tệp `InMemoryCompileDemo.java`. Nhưng các class **`demo.dynamic.Hello` và `demo.dynamic.Hello$Nested` do compilation task bên trong tạo** được chặn tại `CLASS_OUTPUT` và chỉ được lưu trong `Map<String, byte[]>` của ví dụ. Đó là hai cấp biên dịch khác nhau.
+In the CLI command, `javac` writes the `.class` files for the **demo program itself** next to `InMemoryCompileDemo.java`. However, the classes **`demo.dynamic.Hello` and `demo.dynamic.Hello$Nested` produced by the inner compilation task** are intercepted at `CLASS_OUTPUT` and stored only in the example's `Map<String, byte[]>`. Those are two distinct compilation levels.
 
-Options `List.of("--release", "17", "-proc:none")` áp dụng cho **lần biên dịch động bên trong JVM**: chọn mục tiêu Java 17 và tắt annotation processing trong demo. Đây là lựa chọn có chủ đích để đầu ra chỉ gồm class bytecode cơ bản; không đại diện mọi cấu hình cần có của công cụ build thực tế.
+The options `List.of("--release", "17", "-proc:none")` apply to the **dynamic compilation inside the JVM**: selecting target Java 17 and disabling annotation processing in the demo. This is an intentional choice so that the output consists only of basic class bytecode; it does not represent every configuration needed by a real build tool.
 
-## 6. Những chi tiết quan trọng của interception
+## 6. Important Details of Interception
 
-### 6.1. Vì sao chặn `CLASS_OUTPUT` thay vì mọi `Kind.CLASS`?
+### 6.1. Why Intercept `CLASS_OUTPUT` Instead of Every `Kind.CLASS`?
 
-Compiler có nhiều lý do để yêu cầu file object, bao gồm đọc input class từ classpath hoặc module path, tạo class output, ghi generated source hoặc resource. Chỉ khi **`location == StandardLocation.CLASS_OUTPUT` và `kind == CLASS`**, ta mới biết request phù hợp chính xác mục tiêu của wrapper này: nhận bytecode class ở location đầu ra thông thường.
+The compiler requests file objects for many reasons, including reading input classes from the classpath or module path, generating class outputs, and writing generated sources or resources. Only when **`location == StandardLocation.CLASS_OUTPUT` and `kind == CLASS`** do we know the request matches the exact goal of this wrapper: capturing class bytecode at the standard output location.
 
-Nếu bất kỳ request nào khác cũng bị trả về một object RAM sai loại, có thể làm hỏng cách compiler tìm dependency, ghi generated source, hoặc ghi resource. `super.getJavaFileForOutput(...)` là nơi delegate request không thuộc phạm vi.
+Returning a wrong in-memory object for any other request can break how the compiler looks up dependencies, writes generated sources, or writes resources. `super.getJavaFileForOutput(...)` is where out-of-scope requests are delegated.
 
-Trong compiler hỗ trợ nhiều module, còn có **module-specific output locations** được manager xác định từ `CLASS_OUTPUT`. Một wrapper dùng cho JPMS nhiều module cần khảo sát các location thực tế mà compiler gửi đến và xác định từng output location nào cần chặn. Điều kiện so sánh `location == CLASS_OUTPUT` trong demo tối giản là phù hợp bài biên dịch source **không có `module-info.java`**.
+In multi-module compiler setups, there are also **module-specific output locations** determined by the manager from `CLASS_OUTPUT`. A wrapper used for multi-module JPMS needs to inspect the actual locations sent by the compiler and determine which output locations to intercept. The `location == CLASS_OUTPUT` comparison in the minimal demo is appropriate for compiling sources **without `module-info.java`**.
 
-### 6.2. Một source không tương đương một class
+### 6.2. One Source Does Not Equal One Class
 
-Các cấu trúc sau có thể phát sinh nhiều `.class`:
+The following constructs can emit multiple `.class` files:
 
 ```java
 public class Outer {
@@ -497,31 +497,31 @@ public class Outer {
 }
 ```
 
-Đoạn trên chỉ minh họa nguồn có nested/anonymous classes; số lượng và tên output có thể phụ thuộc cấu trúc mã nguồn. **Không viết implementation chỉ giữ một `ByteArrayOutputStream` duy nhất** hoặc chỉ map theo simple name. Mỗi lần compiler gọi `getJavaFileForOutput(...)` cần target phù hợp với **binary name đầy đủ**, và bản đồ cần thu **tất cả** output sau khi task thành công.
+The snippet above only illustrates a source with nested/anonymous classes; the number and names of outputs depend on the source code structure. **Do not write an implementation that keeps only a single `ByteArrayOutputStream`** or maps only by simple name. Each time the compiler calls `getJavaFileForOutput(...)`, it needs a target matching the **full binary name**, and the map must collect **all** outputs after the task succeeds.
 
-Trong ví dụ, `compiled.put(className, target)` phù hợp với một task độc lập tạo output một lần cho mỗi binary name. Nếu quản lý nhiều lần compile chung một manager, cần chủ động quyết định policy cho trùng class name: ghi đè, versioning, hoặc tạo namespace theo từng task. Không công bố kết quả chưa biên dịch xong.
+In the example, `compiled.put(className, target)` works for an independent task producing one output per binary name. If managing multiple compiles with one manager, actively decide on a policy for duplicate class names: overwrite, version, or namespace per task. Never publish unfinished compilation results.
 
-### 6.3. `SimpleJavaFileObject` không tự sở hữu dữ liệu
+### 6.3. `SimpleJavaFileObject` Does Not Own Data by Default
 
-Constructor của `SimpleJavaFileObject` chỉ giữ URI và kind, cung cấp mặc định cho các phương thức. Các method chưa hỗ trợ mặc định có thể ném `UnsupportedOperationException`:
+The `SimpleJavaFileObject` constructor only stores a URI and kind, providing default method implementations. Default unsupported methods may throw `UnsupportedOperationException`:
 
-- Với source trong RAM, phải cung cấp `getCharContent(...)` hoặc cơ chế đọc phù hợp.
-- Với class output trong RAM, phải cung cấp `openOutputStream()`.
-- Nếu muốn compiler đọc class đã được tạo trước đó như một dependency cho lần compile sau, file object cần **cơ chế đọc bytes** như `openInputStream()` và file manager phải biết cách liệt kê/tìm những class này.
+- For source in RAM, you must provide `getCharContent(...)` or a suitable read mechanism.
+- For class output in RAM, you must provide `openOutputStream()`.
+- If you want the compiler to read previously generated classes as dependencies for a later compile, the file object needs a **byte reading mechanism** such as `openInputStream()`, and the file manager must know how to list/find those classes.
 
-URI `mem:///...` chỉ là tên logic; nó **không tự có nội dung** và không kích hoạt I/O tới filesystem.
+A `mem:///...` URI is only a logical name; it **has no built-in content** and triggers no filesystem I/O.
 
-### 6.4. `ByteArrayOutputStream` và đóng output stream
+### 6.4. `ByteArrayOutputStream` and Closing the Output Stream
 
-Compiler thường gọi `openOutputStream()`, ghi bytes và đóng stream. `ByteArrayOutputStream.close()` không có tác dụng giải phóng tài nguyên native như stream file nên bytes vẫn có thể được đọc qua `toByteArray()` sau khi task kết thúc.
+The compiler typically calls `openOutputStream()`, writes bytes, and closes the stream. `ByteArrayOutputStream.close()` has no effect on releasing native resources like a file stream, so the bytes can still be read via `toByteArray()` after the task finishes.
 
-Ví dụ này giữ một buffer cho mỗi output object. Nếu tự xây hệ thống có khả năng ghi song song, đọc snapshot giữa lúc đang viết, hoặc mở lại cùng một output object cho nhiều lần ghi, cần thiết kế giao thức ownership rõ ràng; `ByteArrayOutputStream` và `TreeMap` không tự an toàn đa luồng.
+This example keeps one buffer per output object. If building a system capable of concurrent writes, reading snapshots mid-write, or reopening the same output object for multiple writes, you must design a clear ownership protocol; `ByteArrayOutputStream` and `TreeMap` are not thread-safe on their own.
 
-Đừng kết luận thành công chỉ vì `compiled` có entries. Compiler có thể đã tạo một hoặc nhiều output **trước khi gặp lỗi**. Phải kiểm tra `task.call() == true` rồi mới công bố map.
+Do not conclude compilation succeeded merely because `compiled` has entries. The compiler may have created one or more outputs **before encountering an error**. You must check `task.call() == true` before publishing the map.
 
-### 6.5. Diagnostic và lỗi biên dịch
+### 6.5. Diagnostics and Compilation Errors
 
-`DiagnosticCollector<JavaFileObject>` nhận cảnh báo và lỗi. Khi biên dịch không thành công, cần trình bày diagnostics có ngữ cảnh:
+`DiagnosticCollector<JavaFileObject>` receives warnings and errors. When compilation fails, present diagnostics with context:
 
 ```java
 boolean ok = Boolean.TRUE.equals(task.call());
@@ -542,21 +542,21 @@ if (!ok) {
 }
 ```
 
-Đây là **đoạn mã ghép vào một luồng biên dịch đã có** `task` và `diagnostics`, không phải chương trình độc lập. Dòng/cột có thể là `Diagnostic.NOPOS` khi không có vị trí. Đừng assert nguyên văn diagnostic message trong test dùng nhiều phiên bản JDK vì wording/locale có thể đổi.
+This is a **snippet to integrate into a compilation flow that already has** `task` and `diagnostics`, not a standalone program. Line/column can be `Diagnostic.NOPOS` when no position is available. Do not assert exact diagnostic message text across JDK versions because wording/locale can change.
 
-Ngoài lỗi source Java thông thường, các thao tác file manager có thể ném `IOException`, còn API compiler có thể gặp lỗi từ configuration, processor hoặc runtime. Không biến mọi exception thành `false` rồi bỏ diagnostics.
+In addition to normal Java source errors, file manager operations can throw `IOException`, and the compiler API can encounter errors from configuration, processors, or the runtime. Do not turn every exception into `false` and discard diagnostics.
 
-## 7. Giữ các tính năng của StandardJavaFileManager
+## 7. Preserving `StandardJavaFileManager` Capabilities
 
-Ưu điểm quan trọng nhất của `ForwardingJavaFileManager` là phần **delegate**:
+The most important advantage of `ForwardingJavaFileManager` is **delegation**:
 
-- Tìm API lớp nền tảng trong JDK và các class phụ thuộc.
-- Đọc resource/JAR/classpath qua file manager chuẩn.
-- Tôn trọng cấu hình options, locations và module path.
-- Quản lý các file object không nằm trong nhóm class output bị chặn.
-- Chuyển tiếp `flush()` và `close()` khi không override.
+- Finding JDK platform APIs and dependent classes.
+- Reading resources/JARs/classpath via the standard file manager.
+- Respecting options, locations, and module path configurations.
+- Managing file objects outside the intercepted class output group.
+- Forwarding `flush()` and `close()` when not overridden.
 
-Nếu source động cần tham chiếu tới một thư viện ngoài JDK, ứng dụng phải cấu hình classpath hoặc module path thích hợp. Ví dụ, với một `StandardJavaFileManager standard` chưa đưa vào wrapper:
+If dynamic source needs to reference a library outside the JDK, the application must configure the appropriate classpath or module path. For example, on a `StandardJavaFileManager standard` before wrapping it:
 
 ```java
 standard.setLocationFromPaths(
@@ -564,98 +564,98 @@ standard.setLocationFromPaths(
         List.of(Path.of("libs/library.jar")));
 ```
 
-Đây là **minh họa cấu hình**, giả sử JAR ở đường dẫn đó thực sự tồn tại; không phải phần bắt buộc trong demo độc lập. `setLocationFromPaths` thay location đã cấu hình, do đó phải truyền đủ dependency cần dùng. Nếu định dùng module path, cần thiết lập đúng JPMS và output location riêng theo module.
+This is a **configuration illustration**, assuming the JAR at that path actually exists; it is not required in the standalone demo. `setLocationFromPaths` replaces the configured location, so you must pass all required dependencies. If using the module path, you must set up JPMS and per-module output locations properly.
 
-Một hiểu lầm dễ gặp: thấy đầu ra được chặn trong RAM rồi cho rằng **mọi thao tác I/O compiler đều ở RAM**. Standard manager vẫn có thể đọc JDK modules, JAR và các file trên filesystem. Bài toán ở đây là **class output in-memory**; muốn hoàn toàn cô lập mọi I/O phải triển khai phạm vi lớn hơn nhiều.
+A common misconception: seeing output intercepted in RAM and assuming **all compiler I/O stays in RAM**. The standard manager can still read JDK modules, JARs, and files on the filesystem. The scope here is **in-memory class output**; fully isolating all I/O requires a much broader implementation.
 
-## 8. Tách capture bytecode và nạp class
+## 8. Separating Bytecode Capture and Class Loading
 
-Sau khi task hoàn thành, ta có `Map<String, byte[]>`. **Compiler API không tự tạo class loader và không tự chạy mã vừa biên dịch**. Có thể giữ bytes làm artifact, ghi tệp khi thật sự cần hoặc nạp bằng class loader tùy biến.
+After the task finishes, we have `Map<String, byte[]>`. **The Compiler API does not create a class loader and does not automatically execute newly compiled code**. You can keep the bytes as artifacts, write files only when actually needed, or load them with a custom class loader.
 
-Trong demo, `MemoryClassLoader.findClass(String name)`:
+In the demo, `MemoryClassLoader.findClass(String name)`:
 
-1. Tìm bytes theo binary name.
-2. Nếu không có, ném `ClassNotFoundException` để phù hợp hợp đồng class loader.
-3. Nếu có, gọi `defineClass(name, bytes, 0, bytes.length)`.
-4. `loadClass(...)` còn dùng cơ chế delegation mặc định; trong ví dụ, tên `demo.dynamic.Hello` được chọn để không đụng các class ứng dụng đã có.
+1. Looks up bytes by binary name.
+2. If absent, throws `ClassNotFoundException` to satisfy the class loader contract.
+3. If present, calls `defineClass(name, bytes, 0, bytes.length)`.
+4. `loadClass(...)` still uses the default delegation mechanism; in the example, the name `demo.dynamic.Hello` was chosen to avoid colliding with existing application classes.
 
-Lưu ý:
+Notes:
 
-- Dữ liệu của nested class cũng phải được lưu, dù chương trình demo chỉ trực tiếp gọi method của class bao ngoài.
-- Class loader thường theo mô hình **parent-first**. Nếu parent loader đã nạp class cùng tên, `loadClass` có thể trả class của parent thay vì bytes mới; khi xây hệ thống plugin thực tế cần chính sách tên và isolation rõ ràng.
-- Một class đã được định nghĩa trong một class loader không thể tùy ý định nghĩa lại cùng tên trong loader đó. Nếu cần nhiều phiên bản code, có thể cần quản lý **class loader mới** cùng vòng đời của phiên bản.
-- Class loader không làm code không tin cậy trở nên an toàn. Với mã có thể do người dùng hoặc nguồn bên ngoài đưa vào, phải thiết kế cô lập quyền/tài nguyên ở mức tiến trình hoặc môi trường chạy phù hợp; đóng góp của file manager chỉ là chuyển hướng dữ liệu biên dịch.
-- Đừng lưu bytes trong một static map không có cơ chế dọn dẹp; nó có thể giữ lượng dữ liệu lớn, class loader và các object liên quan lâu hơn mong muốn.
+- Nested class data must also be saved, even though the demo program only invokes a method on the outer class directly.
+- Class loaders typically follow **parent-first** delegation. If the parent loader has already loaded a class with the same name, `loadClass` may return the parent's class instead of the new bytes; real plugin systems need clear naming and isolation policies.
+- A class already defined in a class loader cannot be arbitrarily redefined with the same name in that loader. If multiple code versions are needed, you may need to manage a **new class loader** along with the version's lifecycle.
+- A class loader does not make untrusted code safe. For code coming from users or external sources, you must design permission/resource isolation at the process or runtime environment level; the file manager's role is solely redirecting compilation output data.
+- Do not store bytes in an unbounded static map with no cleanup mechanism; it can retain large amounts of data, class loaders, and related objects longer than desired.
 
-## 9. Chặn output khác: generated source và resource
+## 9. Intercepting Other Outputs: Generated Sources and Resources
 
-Ví dụ thực hành tắt annotation processing bằng `-proc:none` để giới hạn đối tượng cần xử lý. Trong ứng dụng có annotation processors, compiler/processor có thể tạo:
+The hands-on example disables annotation processing with `-proc:none` to limit the types of objects handled. In an application with annotation processors, the compiler/processors can produce:
 
-- `JavaFileObject.Kind.SOURCE` tại `StandardLocation.SOURCE_OUTPUT`.
-- Class output tại `CLASS_OUTPUT`.
-- Resource qua `JavaFileManager.getFileForOutput(...)` hoặc biến thể originating files.
+- `JavaFileObject.Kind.SOURCE` at `StandardLocation.SOURCE_OUTPUT`.
+- Class output at `CLASS_OUTPUT`.
+- Resources via `JavaFileManager.getFileForOutput(...)` or its originating-files variant.
 
-Chặn `getJavaFileForOutput(...)` cho `CLASS_OUTPUT/CLASS` **không có nghĩa tất cả `.java` và tài nguyên cũng vào RAM**. Nếu yêu cầu của hệ thống là không ghi bất kỳ generated file nào xuống filesystem, cần mở rộng interception cho chính xác các location/kind và method output mà task sẽ sử dụng.
+Intercepting `getJavaFileForOutput(...)` for `CLASS_OUTPUT/CLASS` **does not send generated `.java` files or resources to RAM**. If a system requirement is to write zero generated files to the filesystem, you must extend interception to the exact location/kind pairs and output methods the task will use.
 
-Khi dùng JDK 18+, API còn cung cấp:
+When using JDK 18+, the API also provides:
 
 ```java
 getJavaFileForOutputForOriginatingFiles(...)
 getFileForOutputForOriginatingFiles(...)
 ```
 
-Trong `ForwardingJavaFileManager` hiện hành, overload nhận originating files có quy tắc forward phù hợp đến override cũ nếu subclass đã override method tương ứng. Dù vậy, không nhầm giữa **file Java** (source/class) và **resource tùy ý**: hai nhóm có extension points khác nhau.
+In the current `ForwardingJavaFileManager`, overloads taking originating files have appropriate forwarding rules to the older overrides when a subclass has overridden the corresponding method. Even so, do not confuse **Java files** (source/class) with **arbitrary resources**: the two groups have different extension points.
 
-Không nên override mọi output bằng cùng một `JavaFileObject.Kind.CLASS`; nếu processor ghi text `.java` qua `openWriter()` thì object class chỉ có `openOutputStream()` có thể không đáp ứng hợp đồng đúng.
+Do not intercept every output with the same `JavaFileObject.Kind.CLASS`; if a processor writes `.java` text via `openWriter()`, a class object providing only `openOutputStream()` may fail the contract.
 
-## 10. Biên dịch lần hai phụ thuộc bytecode RAM của lần một
+## 10. A Second Compilation Depending on First-Pass RAM Bytecode
 
-Ví dụ đã triển khai đủ để **thu bytecode** sau một task và **nạp class để chạy**. Một mục tiêu khác là biên dịch `B.java` mà nó `import` class `A` vừa biên dịch trước đó chỉ tồn tại trong map bytes.
+The example implements enough to **capture bytecode** after one task and **load classes to run**. Another goal is compiling `B.java` which `import`s class `A` compiled earlier that exists only in the byte map.
 
-Khi đó, chỉ override `getJavaFileForOutput(...)` là **chưa đủ**. Trong compilation task tiếp theo, compiler phải có cách **tìm và đọc** class `A` như dependency. Một thiết kế file manager RAM đầy đủ cần xem xét:
+In that case, overriding only `getJavaFileForOutput(...)` is **not enough**. In the subsequent compilation task, the compiler must have a way to **find and read** class `A` as a dependency. A complete in-RAM file manager design needs to consider:
 
-- `getJavaFileForInput(location, className, kind)` để tìm `Kind.CLASS` theo binary name.
-- `list(location, packageName, kinds, recurse)` để liệt kê các class trong package mà compiler cần resolve.
-- `inferBinaryName(location, JavaFileObject)` khi compiler yêu cầu suy ra class name từ một file object tùy biến.
-- `hasLocation(...)`/location mapping, `getClassLoader(...)` và các phương thức module-specific nếu kiến trúc dùng JPMS.
-- `openInputStream()` của object bytecode để trả đúng dữ liệu đã capture; trong trường hợp có nhiều compilation tasks, cần đồng bộ vòng đời và quản lý snapshot của outputs.
+- `getJavaFileForInput(location, className, kind)` to locate `Kind.CLASS` by binary name.
+- `list(location, packageName, kinds, recurse)` to list classes in a package that the compiler needs to resolve.
+- `inferBinaryName(location, JavaFileObject)` when the compiler asks to derive the class name from a custom file object.
+- `hasLocation(...)`/location mapping, `getClassLoader(...)`, and module-specific methods if the architecture uses JPMS.
+- `openInputStream()` on the bytecode object to return the captured data; across multiple compilation tasks, you need to synchronize lifecycles and manage output snapshots.
 
-Không nhất thiết override tất cả phương thức cho mọi tình huống; hãy xác định cách compiler truy vấn dependency trong workflow đang làm và kiểm tra bằng test có **hai tác vụ biên dịch liên tiếp**. Việc map chứa `A.class` không tự khiến standard manager tìm thấy nó vì standard manager không biết map đó tồn tại.
+You do not necessarily have to override every method for all cases; determine how the compiler queries dependencies in your workflow and verify with a test running **two consecutive compilation tasks**. Having `A.class` in your map does not automatically make the standard manager find it, because the standard manager does not know that map exists.
 
-Nếu sản phẩm chỉ cần một lượt compile rồi nạp/run hoặc lưu bytecode, thiết kế tối giản trong bài là đủ và dễ bảo trì.
+If the product only needs a single compile pass followed by loading/running or saving bytecode, the minimal design in this lesson is sufficient and easier to maintain.
 
-## 11. Kết nối với module system (JPMS)
+## 11. Integration with the Module System (JPMS)
 
-Java 9+ hỗ trợ compile các named modules với `module-info.java`. Khi đó compiler có thể yêu cầu **module-specific output location** thay vì một `CLASS_OUTPUT` đơn giản.
+Java 9+ supports compiling named modules with `module-info.java`. In that case, the compiler may request a **module-specific output location** rather than a plain `CLASS_OUTPUT`.
 
-Ví dụ đã kiểm thử chỉ biên dịch một source **không khai báo module**. Nếu hệ thống của bạn cần compile nhiều modules trong RAM:
+The tested example only compiles a source **without a module declaration**. If your system needs to compile multiple modules in RAM:
 
-1. Xác định module source path, module path và module graph.
-2. Đọc các location được compiler sử dụng, bao gồm những location được xác định theo module.
-3. Xây quy tắc interception không chỉ dựa vào identity `StandardLocation.CLASS_OUTPUT` nếu output thực tế là module-specific location.
-4. Đảm bảo binary name và module identity được lưu đúng để không nhầm các class thuộc module khác nhau.
-5. Kiểm thử sản phẩm `module-info.class`, class files của từng module và cách class loader/module layer nhận artifacts.
+1. Identify module source path, module path, and module graph.
+2. Inspect the locations used by the compiler, including module-specific locations.
+3. Build interception rules that do not rely solely on `StandardLocation.CLASS_OUTPUT` identity if actual output uses module-specific locations.
+4. Ensure binary names and module identities are stored accurately so classes from different modules are not confused.
+5. Test `module-info.class` artifacts, per-module class files, and how class loaders/module layers consume the artifacts.
 
-Không nên áp dụng code demo classpath cho JPMS rồi mặc định mọi output đều bị chặn: phạm vi `location == CLASS_OUTPUT` cố ý giới hạn cho trường hợp không module.
+Do not apply the classpath demo code to JPMS and assume all outputs are intercepted: the `location == CLASS_OUTPUT` scope is intentionally limited to the non-modular case.
 
-## 12. Kiểm thử đúng hành vi của bộ ghi class trong RAM
+## 12. Properly Testing the In-Memory Class Writer
 
-Các phép kiểm thử nên tập trung vào hợp đồng công khai và kết quả có thể quan sát:
+Tests should focus on the public contract and observable results:
 
-| Test | Dữ liệu | Kết quả cần kiểm tra |
+| Test | Input | Expected verification |
 | --- | --- | --- |
-| Source duy nhất | Một class `Hello` đơn giản | `task.call() == true`; map chứa `Hello`; bytes không rỗng. |
-| Nhiều class từ một source | Class `Hello` có `static class Nested` | Map có cả `Hello` và `Hello$Nested`; mỗi class có bytes riêng. |
-| Package | `package demo.dynamic` | Key dùng binary name đầy đủ, URI output tương ứng đường dẫn logic. |
-| Lỗi cú pháp | Source thiếu dấu `}` | Task thất bại, collector chứa `ERROR`; không công bố snapshot như thành công. |
-| Không có compiler | Runtime không cung cấp `jdk.compiler` | Báo lỗi rõ ràng từ `getSystemJavaCompiler() == null`. |
-| Dependency trên JDK | Source dùng `java.util.List` | Standard manager tiếp tục resolve JDK class bình thường. |
-| Thư viện ngoài | Source cần class từ một JAR được cấu hình | Manager delegate đúng classpath; class output vẫn ở map. |
-| Không rò ra filesystem | Kiểm tra đường output được quản lý bởi test | Không có `Hello.class` của target sinh ở folder output vật lý. |
-| Load class | Dùng class loader map bytes | `loadClass` và gọi method thành công với input đã biên dịch. |
-| Trùng tên class giữa nhiều task | Hai phiên bản cùng binary name | Có quy tắc version/snapshot và class loader phù hợp; không công bố dữ liệu cũ nhầm phiên bản mới. |
+| Single source | Simple `Hello` class | `task.call() == true`; map contains `Hello`; bytes non-empty. |
+| Multiple classes from one source | `Hello` class with `static class Nested` | Map has both `Hello` and `Hello$Nested`; each class has its own bytes. |
+| Package | `package demo.dynamic` | Key uses full binary name; output URI reflects logical path. |
+| Syntax error | Source missing `}` | Task fails, collector has `ERROR`; snapshot is not published as success. |
+| Missing compiler | Runtime lacks `jdk.compiler` | Clear error reported from `getSystemJavaCompiler() == null`. |
+| JDK dependency | Source uses `java.util.List` | Standard manager continues resolving JDK classes normally. |
+| External library | Source needs a class from a configured JAR | Manager delegates classpath properly; class output stays in the map. |
+| No filesystem leak | Check test-managed output path | No target `Hello.class` created in the physical output folder. |
+| Class loading | Use class loader backed by byte map | `loadClass` and method invocation succeed on compiled input. |
+| Duplicate class name across tasks | Two versions with the same binary name | Version/snapshot policy and separate class loader work; old data is not mispublished as new version. |
 
-Ví dụ kiểu JUnit Jupiter để khẳng định nội dung output của fixture có kiểm soát (đây là **đoạn minh họa**, phụ thuộc `bytes` từ demo và JUnit trong test classpath):
+JUnit Jupiter-style example asserting output contents for a controlled fixture (this is an **illustrative snippet**, depending on `bytes` from the demo and JUnit on the test classpath):
 
 ```java
 assertTrue(bytes.containsKey("demo.dynamic.Hello"));
@@ -664,125 +664,125 @@ assertTrue(bytes.values().stream().allMatch(v -> v.length > 0));
 assertEquals(2, bytes.size());
 ```
 
-Không assert đúng **độ dài bytecode** hoặc toàn bộ byte array theo một phiên bản JDK: compiler có thể tạo metadata/classfile khác theo bản JDK, options và debug information dù chương trình có cùng ngữ nghĩa.
+Do not assert exact **bytecode length** or entire byte arrays tied to a specific JDK version: the compiler can emit different metadata/classfile structures across JDK versions, options, and debug information even for semantically identical programs.
 
-Một kiểm thử bổ sung tốt là cố tình làm source sai rồi khẳng định compiler trả `false` và diagnostics chứa ít nhất một `Diagnostic.Kind.ERROR`. Sau lỗi, đừng yêu cầu map rỗng tuyệt đối: tùy tình huống compiler có thể đã tạo một phần output trước khi thất bại.
+A good complementary test intentionally breaks the source and asserts that the compiler returns `false` and diagnostics contain at least one `Diagnostic.Kind.ERROR`. After a failure, do not strictly require the map to be empty: depending on the situation, the compiler may have created partial outputs before failing.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common Errors and Fixes
 
-### 13.1. Dùng mặc định `SimpleJavaFileObject.openOutputStream()`
+### 13.1. Using the Default `SimpleJavaFileObject.openOutputStream()`
 
-**Hiện tượng:** compiler phát sinh `UnsupportedOperationException` hoặc không tạo được bytecode.
+**Symptom:** the compiler throws `UnsupportedOperationException` or fails to produce bytecode.
 
-**Nguyên nhân:** `SimpleJavaFileObject` không tự cung cấp nơi ghi bytes. **Cách sửa:** override `openOutputStream()` bằng stream thực tế như `ByteArrayOutputStream`.
+**Cause:** `SimpleJavaFileObject` does not provide a byte destination by itself. **Fix:** override `openOutputStream()` with a real stream such as `ByteArrayOutputStream`.
 
-### 13.2. Override đúng tên method nhưng không truyền wrapper vào `getTask(...)`
+### 13.2. Overriding the Right Method Name but Not Passing the Wrapper to `getTask(...)`
 
-**Hiện tượng:** output vẫn được ghi vào filesystem.
+**Symptom:** output is still written to the filesystem.
 
-**Nguyên nhân:** code vô tình truyền `standard` thay vì `capturingManager` khi tạo task:
+**Cause:** the code accidentally passed `standard` instead of `capturingManager` when creating the task:
 
 ```java
-// Sai với mục tiêu capture: bỏ qua wrapper.
+// Wrong for capturing: bypasses the wrapper.
 compiler.getTask(null, standard, issues, options, null, units);
 
-// Đúng: truyền wrapper đã override getJavaFileForOutput.
+// Right: pass the wrapper that overrides getJavaFileForOutput.
 compiler.getTask(null, capturingManager, issues, options, null, units);
 ```
 
-Đây là đoạn minh họa với các biến có sẵn. Cần đảm bảo compiler luôn thấy đúng instance file manager.
+This is an illustrative snippet using existing variables. Ensure the compiler always receives the wrapped file manager instance.
 
-### 13.3. Lưu tất cả class files vào một buffer
+### 13.3. Writing All Class Files into a Single Buffer
 
-**Hiện tượng:** chỉ còn bytecode của class cuối hoặc dữ liệu bị nối/trộn.
+**Symptom:** only the last class's bytecode remains, or data is concatenated/corrupted.
 
-**Cách sửa:** tạo một `ClassBytes` cho **mỗi `className`** và map theo binary name. Một file source không bảo đảm một file class.
+**Fix:** create one `ClassBytes` per **`className`** and map by binary name. One source file does not guarantee one class file.
 
-### 13.4. Chặn cả source và resource bằng `Kind.CLASS`
+### 13.4. Intercepting Sources and Resources as `Kind.CLASS`
 
-**Hiện tượng:** annotation processing hoặc ghi file khác thất bại.
+**Symptom:** annotation processing or other file writes fail.
 
-**Cách sửa:** chặn đúng cặp location/kind, delegate phần còn lại. Nếu cần chặn `SOURCE_OUTPUT` hay resource, triển khai object và các thao tác ghi phù hợp riêng.
+**Fix:** intercept only the right location/kind pair and delegate the rest. If you need to intercept `SOURCE_OUTPUT` or resources, implement dedicated objects and appropriate write operations.
 
-### 13.5. Coi `compiled.size() > 0` là compile thành công
+### 13.5. Treating `compiled.size() > 0` as Compilation Success
 
-**Hiện tượng:** chấp nhận bytecode thiếu hoặc artifact từ task lỗi.
+**Symptom:** accepting incomplete bytecode or artifacts from a failed task.
 
-**Cách sửa:** kiểm tra `Boolean.TRUE.equals(task.call())` và diagnostics, chỉ công bố bytes sau khi thành công. Để tách trạng thái, tạo map riêng cho mỗi task và thay snapshot sau khi hoàn tất.
+**Fix:** check `Boolean.TRUE.equals(task.call())` and diagnostics, publishing bytes only after success. To isolate state, create a separate map per task and swap the snapshot after completion.
 
-### 13.6. Quên xử lý class loader và classpath
+### 13.6. Forgetting Class Loader and Classpath Handling
 
-**Hiện tượng:** biên dịch thành công nhưng `loadClass` thất bại hoặc trả về bản class cũ.
+**Symptom:** compilation succeeds, but `loadClass` fails or returns an older version of the class.
 
-**Cách sửa:** nạp bytes bằng class loader phù hợp, quản lý parent delegation và giải quyết dependency khi compile/load. `ForwardingJavaFileManager` không tự tải class.
+**Fix:** load bytes with an appropriate class loader, manage parent delegation, and resolve dependencies at both compile and load time. `ForwardingJavaFileManager` does not load classes automatically.
 
-### 13.7. Định nghĩa lại cùng binary name trong một ClassLoader
+### 13.7. Redefining the Same Binary Name in One `ClassLoader`
 
-**Hiện tượng:** `LinkageError` hoặc không quan sát được phiên bản code mới.
+**Symptom:** `LinkageError` or new code versions are not observed.
 
-**Cách sửa:** thiết kế quản lý phiên bản class loader; không dựa vào `getJavaFileForOutput` như cơ chế hot swap class đã nạp.
+**Fix:** design class loader version management; do not rely on `getJavaFileForOutput` as a hot-swap mechanism for already-loaded classes.
 
-### 13.8. Mở rộng từ demo đơn luồng sang nhiều task song song mà không cô lập state
+### 13.8. Scaling from a Single-Threaded Demo to Parallel Tasks Without Isolating State
 
-**Hiện tượng:** output bị lẫn giữa task hoặc map nhận trạng thái chưa hoàn thành.
+**Symptom:** outputs mix across tasks or the map exposes incomplete state.
 
-**Cách sửa:** tạo mỗi compilation task một manager/map riêng hoặc thực hiện tuần tự có đồng bộ hóa rõ ràng. Java Compiler API không cam kết `TreeMap` và `ByteArrayOutputStream` tự thread-safe.
+**Fix:** create a separate manager/map per compilation task, or run tasks sequentially with explicit synchronization. The Java Compiler API does not guarantee `TreeMap` and `ByteArrayOutputStream` are thread-safe.
 
-### 13.9. Quên đóng manager
+### 13.9. Forgetting to Close the Manager
 
-**Hiện tượng:** file handles/cache của standard manager còn giữ.
+**Symptom:** file handles/caches held by the standard manager remain open.
 
-**Cách sửa:** dùng `try-with-resources`. `ForwardingJavaFileManager.close()` forward đến manager nền nếu không override; ví dụ đóng wrapper bao quanh standard manager.
+**Fix:** use `try-with-resources`. `ForwardingJavaFileManager.close()` forwards to the underlying manager if not overridden; the example closes the wrapper enclosing the standard manager.
 
-### 13.10. Cho rằng `-proc:none` đã sandbox hóa compiler
+### 13.10. Assuming `-proc:none` Sandboxes the Compiler
 
-**Hiện tượng:** đưa source không tin cậy vào cùng tiến trình và cho phép chạy bytecode trực tiếp.
+**Symptom:** feeding untrusted source in the same process and allowing generated bytecode to run directly.
 
-**Cách sửa:** tách rõ compile, load, execute; cân nhắc process isolation và hạn mức tài nguyên cho code không tin cậy. `-proc:none` chỉ tắt annotation processing theo option, không cung cấp sandbox cho code được nạp/chạy.
+**Fix:** separate compile, load, and execute; consider process isolation and resource limits for untrusted code. `-proc:none` only disables annotation processing via option; it does not sandbox loaded/executed code.
 
-## 14. Checklist triển khai thực tế
+## 14. Practical Implementation Checklist
 
-1. Tạo `JavaCompiler` bằng `ToolProvider.getSystemJavaCompiler()` và kiểm tra `null`.
-2. Tạo `DiagnosticCollector`, `StandardJavaFileManager` với charset rõ ràng.
-3. Định nghĩa `SourceCode` (`Kind.SOURCE` + `getCharContent`) hoặc lấy source từ filesystem.
-4. Định nghĩa `ClassBytes` (`Kind.CLASS` + `openOutputStream`) cho từng binary name.
-5. Bọc standard manager bằng `ForwardingJavaFileManager` và override `getJavaFileForOutput` cho location/kind mong muốn.
-6. Truyền **wrapper** vào `compiler.getTask(...)`; đặt options có chủ đích.
-7. Gọi `task.call()` đúng một lần, kiểm tra thành công trước khi công bố bytecode.
-8. Lấy map bytes dạng snapshot, đóng manager; quản lý memory/ownership rõ ràng.
-9. Nếu cần chạy, tạo class loader phù hợp; nếu cần compile tiếp phụ thuộc class RAM, bổ sung các phương thức input/list/inferBinaryName.
-10. Test nested class, lỗi cú pháp, classpath, không ghi ra đĩa và vòng đời của class loader.
+1. Obtain `JavaCompiler` via `ToolProvider.getSystemJavaCompiler()` and check for `null`.
+2. Create `DiagnosticCollector` and `StandardJavaFileManager` with an explicit charset.
+3. Define `SourceCode` (`Kind.SOURCE` + `getCharContent`) or read sources from the filesystem.
+4. Define `ClassBytes` (`Kind.CLASS` + `openOutputStream`) per binary name.
+5. Wrap the standard manager with `ForwardingJavaFileManager` and override `getJavaFileForOutput` for the target location/kind.
+6. Pass the **wrapper** to `compiler.getTask(...)`; configure options deliberately.
+7. Call `task.call()` once and verify success before publishing bytecode.
+8. Take a snapshot of the byte map and close the manager; manage memory/ownership explicitly.
+9. If execution is needed, create an appropriate class loader; if subsequent compiles depend on RAM classes, implement `getJavaFileForInput`/`list`/`inferBinaryName`.
+10. Test nested classes, syntax errors, classpath, zero disk writes, and class loader lifecycle.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Đã dùng `SimpleJavaFileObject` làm source RAM; compiler có tự trả bytes trong RAM không?**  
-Không. Source object chỉ thay đổi cách đọc input. Cần intercept đầu ra qua `JavaFileManager`.
+**1. We already used `SimpleJavaFileObject` as a RAM source; will the compiler automatically return bytes in RAM?**  
+No. The source object only changes how input is read. You must intercept output via `JavaFileManager`.
 
-**2. Vì sao phải override `getJavaFileForOutput(...)`?**  
-Đây là điểm compiler yêu cầu `JavaFileObject` đại diện cho class output. Object được trả về quyết định nơi `openOutputStream()` ghi bytecode.
+**2. Why must we override `getJavaFileForOutput(...)`?**  
+This is where the compiler requests the `JavaFileObject` representing a class output. The returned object determines where `openOutputStream()` writes bytecode.
 
-**3. Nếu một `.java` sinh 3 class, map cần bao nhiêu entry?**  
-Thông thường ba entry với ba binary names tương ứng, vì mỗi file `.class` được yêu cầu riêng.
+**3. If one `.java` source produces 3 classes, how many entries does the map need?**  
+Typically three entries with their three corresponding binary names, because each `.class` file is requested individually.
 
-**4. `ForwardingJavaFileManager` có tự thay ClassLoader không?**  
-Không. Nó chỉ tham gia compile I/O. Loading và execution là trách nhiệm riêng.
+**4. Does `ForwardingJavaFileManager` replace the `ClassLoader`?**  
+No. It participates only in compile I/O. Loading and execution are separate responsibilities.
 
-**5. Muốn compile `B` phụ thuộc `A` đã được compile trong RAM ở task trước thì chỉ map output có đủ không?**  
-Không. Compiler ở lượt sau cần các phương thức tìm/đọc class đầu vào từ bộ nhớ, chẳng hạn `getJavaFileForInput`, `list`, `inferBinaryName` tùy trường hợp.
+**5. To compile `B` depending on `A` compiled in RAM in an earlier task, is an output map alone enough?**  
+No. The compiler in the later pass needs methods to find and read input classes from memory, such as `getJavaFileForInput`, `list`, and `inferBinaryName` depending on the scenario.
 
-**6. Khi compiler thất bại nhưng map đã có bytes thì có công bố kết quả không?**  
-Không. Chỉ sử dụng snapshot chính thức khi `task.call()` thành công và dữ liệu đáp ứng kiểm tra cần thiết.
+**6. When the compiler fails but the map already contains some bytes, should we publish the result?**  
+No. Only use an official snapshot when `task.call()` succeeds and the data passes required checks.
 
-**7. `getJavaFileForOutputForOriginatingFiles(...)` ở JDK hiện đại có làm override `getJavaFileForOutput(...)` luôn bị bỏ qua không?**  
-Không. Hợp đồng `ForwardingJavaFileManager` hiện hành chuyển tiếp qua override tương ứng khi subclass đã override method này. Nhưng các output khác như resource cần kiểm tra điểm chặn riêng.
+**7. Does `getJavaFileForOutputForOriginatingFiles(...)` in modern JDKs always bypass an override of `getJavaFileForOutput(...)`?**  
+No. The current `ForwardingJavaFileManager` contract forwards through the corresponding override when the subclass overrides that method. However, other outputs such as resources require checking separate interception points.
 
-## Tài liệu API chính thức, còn hiệu lực
+## Official, Current API Documentation
 
-- [Java SE 26 — `ForwardingJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): wrapper và quy tắc delegate, bao gồm các overload output.
-- [Java SE 26 — `JavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileManager.html): `getJavaFileForOutput`, `getJavaFileForInput`, `list`, locations, originating files.
-- [Java SE 26 — `SimpleJavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): mặc định `openOutputStream`, `getCharContent` và yêu cầu override.
-- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): API compiler và forwarding file manager.
-- [Java SE 26 — `StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): khả năng đọc filesystem, classpath và module path.
-- [Java SE 26 — `JavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileObject.html) và [`DiagnosticCollector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): hợp đồng file source/class và thu thập chẩn đoán.
+- [Java SE 26 — `ForwardingJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): wrapper and delegation rules, including output overloads.
+- [Java SE 26 — `JavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileManager.html): `getJavaFileForOutput`, `getJavaFileForInput`, `list`, locations, and originating files.
+- [Java SE 26 — `SimpleJavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): default `openOutputStream`, `getCharContent`, and override requirements.
+- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): compiler API and forwarding file manager usage.
+- [Java SE 26 — `StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): filesystem, classpath, and module path reading capabilities.
+- [Java SE 26 — `JavaFileObject`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileObject.html) and [`DiagnosticCollector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): source/class file contracts and diagnostic collection.
 
-**Ghi nhớ:** chặn đầu ra class trong RAM bằng `ForwardingJavaFileManager` nghĩa là thay **đích của `getJavaFileForOutput(CLASS_OUTPUT, ..., CLASS, ...)`** thành object có `openOutputStream()` ghi vào bộ đệm. Toàn bộ cơ chế tìm dependency có thể tiếp tục được `StandardJavaFileManager` xử lý; chỉ khi workflow cần thêm nguồn phụ thuộc trong RAM, generated source/resource hoặc JPMS phức tạp thì mới mở rộng các điểm chặn khác.
+**Key takeaway:** Intercepting class output in RAM with `ForwardingJavaFileManager` means changing **the target of `getJavaFileForOutput(CLASS_OUTPUT, ..., CLASS, ...)`** to an object whose `openOutputStream()` writes into a buffer. The entire dependency lookup mechanism can continue to be handled by `StandardJavaFileManager`; only when a workflow needs in-RAM dependent inputs, generated sources/resources, or complex JPMS setups should you extend additional interception points.

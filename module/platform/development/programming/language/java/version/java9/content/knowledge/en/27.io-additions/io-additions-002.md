@@ -1,44 +1,44 @@
-# Đọc tối đa số byte vào bộ đệm bằng `InputStream.readNBytes(byte[], int, int)`
+# Reading Up to N Bytes into a Buffer with `InputStream.readNBytes(byte[], int, int)`
 
-`InputStream.readNBytes(byte[], int, int)` đọc tối đa số byte được yêu cầu từ một luồng và ghi trực tiếp vào một vùng của mảng `byte` do chương trình cung cấp. Phương thức trả về số byte thực tế đã đọc, vì vậy caller biết chính xác phần nào của bộ đệm chứa dữ liệu mới.
+`InputStream.readNBytes(byte[], int, int)` reads up to the requested number of bytes from a stream and writes them directly into a region of a `byte` array provided by the program. The method returns the actual number of bytes read, so the caller knows exactly which part of the buffer contains new data.
 
-Phương thức này được bổ sung từ Java 9 và vẫn là API hiện hành. Nó phù hợp khi đã có sẵn bộ đệm, cần giới hạn số byte đọc, hoặc muốn tránh tạo một mảng mới cho mỗi lần đọc. Điểm quan trọng là phương thức cố gắng lấp đầy vùng yêu cầu; nếu gặp EOF trước khi đủ byte, nó trả về số byte đã đọc được.
+This method was added in Java 9 and remains a current API. It is suitable when a buffer already exists, when you need to limit the number of bytes read, or when you want to avoid allocating a new array for every read. The key point is that the method attempts to fill the requested region; if it hits EOF before enough bytes are read, it returns the number of bytes it was able to read.
 
-## 1. Chữ ký và ý nghĩa tham số
+## 1. Signature and Parameter Meanings
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 public int readNBytes(byte[] b, int off, int len) throws IOException
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `b` | Mảng đích nhận dữ liệu byte |
-| `off` | Chỉ số bắt đầu ghi trong mảng |
-| `len` | Số byte tối đa cần đọc và ghi |
+| `b` | Destination array receiving the byte data |
+| `off` | Starting index for writing in the array |
+| `len` | Maximum number of bytes to read and write |
 
-Giá trị trả về là số byte thực tế đã ghi vào mảng, nằm trong khoảng từ `0` đến `len`. Vùng được phép ghi là đoạn nửa mở `[off, off + len)`. Phương thức không ghi ra ngoài vùng này và không tự xóa các phần tử còn lại của mảng.
+The return value is the actual number of bytes written into the array, in the range from `0` to `len`. The writable region is the half-open interval `[off, off + len)`. The method does not write outside this region and does not clear the remaining elements of the array.
 
-Ví dụ, với `off = 2` và `len = 4`, dữ liệu chỉ có thể được ghi vào các vị trí 2, 3, 4 và 5. Nếu chỉ đọc được 3 byte trước EOF, phương thức trả về `3`; caller chỉ nên xử lý các vị trí từ 2 đến 4.
+For example, with `off = 2` and `len = 4`, data can only be written at indices 2, 3, 4, and 5. If only 3 bytes are read before EOF, the method returns `3`; the caller should only process indices 2 through 4.
 
-## 2. Cơ chế đọc và xử lý EOF
+## 2. Reading Mechanism and EOF Handling
 
-Với `len` lớn hơn 0, phương thức chặn (blocking) cho đến khi xảy ra một trong các điều kiện:
+When `len` is greater than 0, the method blocks until one of the following conditions occurs:
 
-- Đã đọc đủ `len` byte.
-- Phát hiện kết thúc luồng (EOF).
-- Có lỗi I/O và một `IOException` được ném ra.
+- `len` bytes have been read.
+- End of stream (EOF) is detected.
+- An I/O error occurs and an `IOException` is thrown.
 
-Điều này khác với một lần gọi `read(byte[], off, len)`: phương thức `read` có thể trả về ít byte hơn `len` ngay cả khi luồng chưa kết thúc. `readNBytes` tiếp tục đọc để lấp đầy vùng yêu cầu nếu dữ liệu vẫn còn, cho đến khi đủ số byte hoặc gặp EOF.
+This differs from a single call to `read(byte[], off, len)`: `read` may return fewer than `len` bytes even when the stream has not ended. `readNBytes` keeps reading to fill the requested region as long as data remains, until the byte count is reached or EOF is encountered.
 
-Ví dụ: nếu yêu cầu 8 byte nhưng luồng chỉ còn 5 byte, `readNBytes` ghi 5 byte và trả về `5`. Nó không ném `EOFException` chỉ vì chưa đủ 8 byte. Nếu luồng đã ở EOF trước khi bắt đầu đọc, kết quả là `0`.
+For example, if 8 bytes are requested but the stream only has 5 bytes left, `readNBytes` writes 5 bytes and returns `5`. It does not throw `EOFException` merely because fewer than 8 bytes were available. If the stream is already at EOF before reading begins, the result is `0`.
 
-Với `len == 0`, không có byte nào được đọc và phương thức trả về `0`. Trường hợp này không cần chờ dữ liệu từ luồng.
+When `len == 0`, no bytes are read and the method returns `0`. This case does not need to wait for data from the stream.
 
-## 3. Dùng offset để ghi vào một phần của bộ đệm
+## 3. Using an Offset to Write into Part of a Buffer
 
-Ví dụ sau dùng một mảng có giá trị đánh dấu `-1`. Dữ liệu được đọc bắt đầu tại vị trí 1, còn phần ngoài vùng ghi giữ nguyên:
+The following example uses an array initialized with sentinel values `-1`. Data is read starting at index 1, while the rest outside the write region remains unchanged:
 
 ```java
 byte[] buffer = {-1, -1, -1, -1, -1};
@@ -49,32 +49,32 @@ try (InputStream input = new ByteArrayInputStream(new byte[] {10, 20, 30})) {
 }
 ```
 
-Luồng chỉ có 3 byte, trong khi lời gọi yêu cầu tối đa 4 byte. Kết quả:
+The stream only has 3 bytes, while the call requests at most 4 bytes. Output:
 
 ```text
 Bytes read: 3
 Buffer: [-1, 10, 20, 30, -1]
 ```
 
-Giá trị `-1` ở vị trí 0 và 4 không bị thay đổi. Chỉ ba vị trí bắt đầu từ `off = 1` nhận dữ liệu. Trong Java, kiểu `byte` là kiểu số nguyên có dấu; các giá trị âm khi hiển thị bằng `Arrays.toString()` vẫn đại diện cho byte có cùng bit pattern.
+The `-1` values at indices 0 and 4 are untouched. Only the three positions starting at `off = 1` receive data. In Java, `byte` is a signed integer type; negative values when displayed by `Arrays.toString()` still represent bytes with the same bit pattern.
 
-## 4. Đọc tối đa không đồng nghĩa với đọc đủ
+## 4. Reading Up To N Does Not Mean Reading Exactly N
 
-`readNBytes` được thiết kế để đọc *tối đa* số byte yêu cầu. Nếu luồng kết thúc sớm, số byte trả về nhỏ hơn `len`. Caller phải luôn kiểm tra kết quả khi nghiệp vụ yêu cầu đủ dữ liệu.
+`readNBytes` is designed to read *at most* the requested number of bytes. If the stream ends early, the returned byte count is less than `len`. The caller must always check the result when the business logic requires the full amount of data.
 
-Ví dụ, khi đọc một header có độ dài cố định 4 byte:
+For example, when reading a fixed-length 4-byte header:
 
 ```java
 byte[] header = new byte[4];
 int count = input.readNBytes(header, 0, header.length);
 if (count != header.length) {
-    throw new EOFException("Header không đủ 4 byte");
+    throw new EOFException("Header has fewer than 4 bytes");
 }
 ```
 
-Không được giả định rằng toàn bộ `header` đã được ghi chỉ vì lời gọi kết thúc bình thường. Nếu chỉ đọc được 2 byte, hai byte còn lại có thể vẫn giữ giá trị cũ trong mảng. Chỉ vùng `[off, off + count)` chắc chắn chứa dữ liệu mới từ lần gọi đó.
+You must not assume the entire `header` was written just because the call returned normally. If only 2 bytes were read, the remaining two bytes may still hold old values in the array. Only the range `[off, off + count)` is guaranteed to contain new data from that call.
 
-Có thể đóng gói quy tắc đọc đủ vào một helper:
+You can encapsulate the exact-read rule into a helper:
 
 ```java
 static void readExactly(InputStream input, byte[] buffer,
@@ -88,13 +88,13 @@ static void readExactly(InputStream input, byte[] buffer,
 }
 ```
 
-Helper này biến trường hợp EOF sớm thành lỗi rõ ràng theo yêu cầu của ứng dụng. `readNBytes` tự nó vẫn giữ hợp đồng đọc tối đa và trả về số lượng thực tế.
+This helper turns early EOF into an explicit error as required by the application. `readNBytes` itself preserves its contract of reading up to N bytes and returning the actual count.
 
-## 5. Ví dụ Java hoàn chỉnh
+## 5. Complete Java Example
 
-Chương trình sau minh họa đọc vào offset, EOF trước khi đủ byte, yêu cầu độ dài bằng 0, đọc đủ dữ liệu và kiểm tra vùng chỉ số không hợp lệ.
+The following program demonstrates reading at an offset, EOF before enough bytes, a zero-length request, reading exact data, and rejecting an invalid index range.
 
-Tạo tệp `ReadNBytesBufferDemo.java`:
+Create the file `ReadNBytesBufferDemo.java`:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -147,14 +147,14 @@ public class ReadNBytesBufferDemo {
 }
 ```
 
-Biên dịch bằng JDK 9 trở lên:
+Compile with JDK 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all ReadNBytesBufferDemo.java
 java ReadNBytesBufferDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Bytes read: 3
@@ -166,40 +166,40 @@ Short input rejected
 Invalid range rejected
 ```
 
-`ByteArrayInputStream` giúp ví dụ có kết quả xác định và không phụ thuộc file hoặc mạng. Với file, socket hoặc một nguồn I/O khác, thời gian chờ và khả năng phát sinh `IOException` còn phụ thuộc nguồn thực tế.
+`ByteArrayInputStream` keeps the example deterministic and independent of files or the network. With a file, socket, or another I/O source, wait time and the likelihood of an `IOException` depend on the actual source.
 
-## 6. Kiểm tra tham số và các exception
+## 6. Parameter Validation and Exceptions
 
-- Nếu `b` là `null`, phương thức ném `NullPointerException`.
-- Nếu `off` âm, `len` âm hoặc đoạn `[off, off + len)` vượt quá độ dài mảng, phương thức ném `IndexOutOfBoundsException`.
-- Nếu có lỗi trong quá trình đọc, phương thức có thể ném `IOException`.
-- Nếu `len == 0` và vùng chỉ số hợp lệ, phương thức trả về `0` mà không đọc dữ liệu.
+- If `b` is `null`, the method throws `NullPointerException`.
+- If `off` is negative, `len` is negative, or the range `[off, off + len)` exceeds the array length, the method throws `IndexOutOfBoundsException`.
+- If an error occurs during reading, the method may throw `IOException`.
+- If `len == 0` and the index range is valid, the method returns `0` without reading data.
 
-Không tự tính `off + len` rồi chỉ kiểm tra kết quả bằng một phép so sánh đơn giản nếu phép cộng có thể tràn số nguyên. Hợp đồng của API kiểm tra đoạn chỉ số; khi tự viết validation, có thể dùng `Objects.checkFromIndexSize(off, len, b.length)` từ Java 9 để kiểm tra cùng quy tắc.
+Do not compute `off + len` and check it with a single naive comparison if the addition could overflow an integer. The API contract validates the index range; when writing your own validation, you can use `Objects.checkFromIndexSize(off, len, b.length)` from Java 9 to enforce the same rule.
 
-Nếu `IOException` xảy ra sau khi một phần dữ liệu đã được đọc, luồng có thể đã tiến lên và bộ đệm có thể đã bị thay đổi một phần. Không giả định thao tác thất bại sẽ khôi phục vị trí đọc hoặc nội dung mảng như trước.
+If an `IOException` occurs after some data has been read, the stream may have advanced and the buffer may have been partially modified. Do not assume a failed operation restores the previous read position or array contents.
 
-## 7. So sánh với các phương thức đọc khác
+## 7. Comparison with Other Read Methods
 
-| Phương thức | Kết quả | Khi phù hợp |
+| Method | Result | When suitable |
 | --- | --- | --- |
-| `read(byte[], off, len)` | Số byte của một lần đọc; có thể ít hơn `len` | Đọc từng bước và tự quản lý vòng lặp |
-| `readNBytes(byte[], off, len)` | Số byte thực đọc vào vùng mảng có sẵn, cố gắng đọc đủ `len` hoặc đến EOF | Đọc có giới hạn vào buffer đã cấp phát |
-| `readNBytes(len)` | Mảng mới chứa tối đa `len` byte | Muốn nhận một mảng mới với dữ liệu đọc được |
-| `readAllBytes()` | Mảng mới chứa toàn bộ byte còn lại đến EOF | Nguồn có kích thước hữu hạn, đủ nhỏ để giữ trong bộ nhớ |
+| `read(byte[], off, len)` | Byte count of a single read; may be less than `len` | Reading step by step and managing the loop yourself |
+| `readNBytes(byte[], off, len)` | Actual byte count read into an existing array region, attempting to read `len` or until EOF | Bounded read into a pre-allocated buffer |
+| `readNBytes(len)` | New array containing up to `len` bytes | Wanting a new array with the read data |
+| `readAllBytes()` | New array containing all remaining bytes until EOF | Finite source small enough to hold in memory |
 
-`readNBytes(byte[], off, len)` không cấp phát mảng kết quả mới, nhưng caller phải tự quản lý bộ đệm và số byte hợp lệ. `readNBytes(len)` tiện hơn khi muốn một mảng riêng, còn `readAllBytes()` có thể dùng nhiều bộ nhớ nếu nguồn lớn hoặc không có giới hạn rõ ràng.
+`readNBytes(byte[], off, len)` does not allocate a new result array, but the caller must manage the buffer and the valid byte count. `readNBytes(len)` is more convenient when you want a separate array, while `readAllBytes()` can consume a lot of memory if the source is large or has no clear bound.
 
-Phương thức không đóng luồng. Caller quản lý vòng đời của `InputStream`, thường bằng try-with-resources khi caller sở hữu luồng đó. Nó cũng không đặt timeout; với socket, hãy cấu hình timeout ở socket hoặc nguồn tương ứng nếu cần giới hạn thời gian chờ.
+The method does not close the stream. The caller manages the lifecycle of the `InputStream`, typically with try-with-resources when the caller owns that stream. It also does not set a timeout; for sockets, configure a timeout on the socket or corresponding source if you need to bound waiting time.
 
-## 8. Lưu ý khi đọc dữ liệu nhị phân
+## 8. Notes When Reading Binary Data
 
-**Luôn dùng số byte trả về.** Khi tái sử dụng một buffer, không xử lý toàn bộ mảng nếu lần đọc chỉ trả về một phần. Ví dụ với `off = 4` và `count = 3`, chỉ ba byte từ vị trí 4 đến 6 thuộc dữ liệu mới.
+**Always use the returned byte count.** When reusing a buffer, do not process the entire array if the read returned only a partial count. For example, with `off = 4` and `count = 3`, only the three bytes at indices 4 through 6 belong to the new data.
 
-**Không nhầm byte với ký tự.** `readNBytes` đọc byte thô. Nếu dữ liệu là văn bản UTF-8, cần giải mã bằng charset phù hợp; giới hạn byte có thể cắt giữa một ký tự nhiều byte, nên không được mặc định mỗi byte tương ứng một ký tự.
+**Do not confuse bytes with characters.** `readNBytes` reads raw bytes. If the data is UTF-8 text, it must be decoded with the appropriate charset; a byte limit may split a multi-byte character in the middle, so you must not assume each byte corresponds to one character.
 
-**Không coi EOF sớm là dữ liệu đầy đủ.** Với định dạng có trường độ dài cố định hoặc length-prefix, kiểm tra `count` trước khi phân tích header hoặc payload. Nếu cần đúng số byte, chuyển EOF sớm thành `EOFException` như helper ở trên.
+**Do not treat early EOF as complete data.** For formats with fixed-length fields or length prefixes, check `count` before parsing headers or payloads. If an exact number of bytes is required, turn early EOF into `EOFException` as in the helper above.
 
-**Cân nhắc kích thước yêu cầu.** `readNBytes` ghi vào mảng có sẵn nên không tự cấp phát mảng theo `len`, nhưng vùng đích vẫn phải hợp lệ và đủ chỗ. Nếu `len` đến từ dữ liệu bên ngoài, hãy xác thực giới hạn nghiệp vụ trước khi đọc để tránh chờ quá lâu hoặc xử lý lượng dữ liệu không mong muốn.
+**Consider the requested size.** `readNBytes` writes into an existing array so it does not allocate an array of size `len` itself, but the destination region must still be valid and large enough. If `len` comes from external input, validate business limits before reading to avoid waiting too long or processing unintended amounts of data.
 
-`InputStream.readNBytes(byte[], int, int)` là lựa chọn hiện hành từ Java 9 để đọc có giới hạn vào một vùng buffer. Hãy dùng giá trị trả về làm ranh giới dữ liệu hợp lệ, kiểm tra EOF khi cần đủ byte, và để caller quản lý việc đóng luồng cùng timeout của nguồn I/O.
+`InputStream.readNBytes(byte[], int, int)` is the current choice since Java 9 for bounded reads into a buffer region. Use the return value as the valid data boundary, check for EOF when exact bytes are required, and let the caller manage stream closing and I/O source timeouts.

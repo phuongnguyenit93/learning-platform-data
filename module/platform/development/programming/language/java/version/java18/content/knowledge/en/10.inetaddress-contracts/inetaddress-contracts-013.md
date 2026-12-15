@@ -1,75 +1,75 @@
-# java.net.preferIPv4Stack và java.net.preferIPv6Addresses: ảnh hưởng cần kiểm chứng theo JDK
+# java.net.preferIPv4Stack and java.net.preferIPv6Addresses: Effects to Verify per JDK
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học phân biệt hai system properties điều khiển lựa chọn socket family và thứ tự ưu tiên địa chỉ IPv4/IPv6 trong networking stack của JDK. Cả hai vẫn được tài liệu hóa trên Java 18 và JDK hiện đại. Hành vi thực tế còn phụ thuộc hệ điều hành, resolver, cấu hình mạng và thư viện client.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson distinguishes two system properties controlling socket family selection and IPv4/IPv6 address priority ordering in the JDK's networking stack. Both remain documented in Java 18 and modern JDKs. Actual behavior also depends on the OS, resolver, network configuration, and client libraries.
 
-Hai thuộc tính có tên gần giống nhau nhưng điều khiển hai quyết định khác nhau:
+Two similarly named properties control two different decisions:
 
-- `java.net.preferIPv4Stack` quyết định ứng dụng dùng socket IPv4-only hay socket IPv6 có khả năng dual-stack khi hệ điều hành hỗ trợ IPv6.
-- `java.net.preferIPv6Addresses` quyết định thứ tự ưu tiên IPv4/IPv6 khi hostname có cả hai loại địa chỉ và cả hai family đều khả dụng.
+- `java.net.preferIPv4Stack` determines whether the application uses IPv4-only sockets or IPv6 sockets capable of dual-stack when the OS supports IPv6.
+- `java.net.preferIPv6Addresses` determines IPv4/IPv6 priority ordering when a hostname has both address types and both families are available.
 
-Cả hai có mặc định `false` và được kiểm tra **một lần khi JVM khởi động**. Vì vậy, hãy cấu hình bằng tham số launcher `-D` hoặc cấu hình khởi chạy tương ứng; thay đổi `System.setProperty` sau khi JVM đã khởi tạo networking không phải cách đáng tin cậy để đổi hành vi.
+Both default to `false` and are checked **once when the JVM starts**. Therefore, configure them via the `-D` launcher flag or corresponding startup configuration; mutating `System.setProperty` after the JVM has initialized networking is not a reliable way to change behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt socket family với thứ tự địa chỉ trả về khi phân giải hostname.
-2. Đọc đúng ba chế độ của `java.net.preferIPv6Addresses`: `false`, `true` và `system`.
-3. Dự đoán ảnh hưởng của `java.net.preferIPv4Stack=true` tới kết nối IPv6-only và dual-stack server.
-4. Cấu hình hai system properties trước khi JVM khởi động.
-5. Quan sát địa chỉ qua `InetAddress.getAllByName` và phân biệt kết quả lookup với khả năng kết nối TCP.
-6. Thiết kế phép thử riêng cho từng cấu hình, trên đúng JDK và môi trường mạng cần triển khai.
+1. Distinguish socket family from the order of addresses returned when resolving a hostname.
+2. Accurately interpret the three modes of `java.net.preferIPv6Addresses`: `false`, `true`, and `system`.
+3. Predict the impact of `java.net.preferIPv4Stack=true` on IPv6-only and dual-stack server connections.
+4. Configure both system properties before the JVM starts.
+5. Observe addresses via `InetAddress.getAllByName` and distinguish lookup results from TCP connectivity.
+6. Design separate tests for each configuration on the exact target JDK and deployment network environment.
 
-## 2. Hai thuộc tính điều khiển hai lớp khác nhau
+## 2. Two Properties Control Two Different Layers
 
-| Thuộc tính | Quyết định chính | Mặc định | Thời điểm đọc |
+| Property | Primary decision | Default | When read |
 |---|---|---:|---|
-| `java.net.preferIPv4Stack` | Dùng socket IPv4-only hay socket IPv6 có khả năng dual-stack | `false` | Một lần lúc JVM khởi động |
-| `java.net.preferIPv6Addresses` | Ưu tiên địa chỉ IPv4 hay IPv6 khi cả hai cùng khả dụng | `false` | Một lần lúc JVM khởi động |
+| `java.net.preferIPv4Stack` | Use IPv4-only sockets or dual-stack-capable IPv6 sockets | `false` | Once at JVM startup |
+| `java.net.preferIPv6Addresses` | Prefer IPv4 or IPv6 addresses when both are available | `false` | Once at JVM startup |
 
-Không dùng hai tên này thay thế cho nhau. Một thuộc tính liên quan đến loại socket native mà networking stack sử dụng; thuộc tính còn lại liên quan đến thứ tự ưu tiên địa chỉ trong kết quả phân giải tên.
+Do not use these two names interchangeably. One property governs the native socket type used by the networking stack; the other governs address priority ordering in name resolution results.
 
-## 3. java.net.preferIPv4Stack: lựa chọn socket IPv4-only hay dual-stack
+## 3. `java.net.preferIPv4Stack`: Choosing IPv4-Only or Dual-Stack Sockets
 
-### 3.1. Mặc định false
+### 3.1. Default `false`
 
-Khi IPv6 khả dụng trên hệ điều hành, mặc định JDK sử dụng socket IPv6. Trên nền tảng hỗ trợ dual-stack, socket này có thể kết nối tới và chấp nhận kết nối từ cả máy chủ IPv4 lẫn IPv6.
+When IPv6 is available on the operating system, the JDK defaults to using IPv6 sockets. On platforms supporting dual-stack, these sockets can connect to and accept connections from both IPv4 and IPv6 hosts.
 
-Đây là cách giúp một socket phục vụ hoặc kết nối tới cả hai họ địa chỉ mà không cần ứng dụng tạo riêng một socket IPv4 và một socket IPv6. Khả năng dual-stack cuối cùng vẫn phụ thuộc hỗ trợ của hệ điều hành và cấu hình socket trên nền tảng đó.
+This enables a single socket to serve or connect to both address families without the application having to create separate IPv4 and IPv6 sockets. Actual dual-stack capability still depends on OS support and socket configuration on that platform.
 
-### 3.2. Đặt true
+### 3.2. Setting `true`
 
-Nếu đặt `java.net.preferIPv4Stack=true`, ứng dụng yêu cầu sử dụng socket IPv4-only khi IPv4 khả dụng. Hệ quả quan trọng là ứng dụng không thể giao tiếp với host chỉ có IPv6 thông qua các socket đó.
+If `java.net.preferIPv4Stack=true` is set, the application requests IPv4-only sockets when IPv4 is available. An important consequence is that the application cannot communicate with IPv6-only hosts through those sockets.
 
-Ví dụ:
+Example:
 
 ```text
 java -Djava.net.preferIPv4Stack=true -jar app.jar
 ```
 
-Không bật tùy chọn này chỉ vì một hostname có địa chỉ IPv4. Nó là lựa chọn phạm vi giao thức của socket cho tiến trình, có thể ảnh hưởng cả client lẫn server trong cùng JVM.
+Do not enable this option merely because a hostname has an IPv4 address. It is a process-wide socket protocol-scope choice that can affect both clients and servers inside the same JVM.
 
-### 3.3. Những gì thuộc tính này không làm
+### 3.3. What This Property Does Not Do
 
-- Không bật IPv4 trên một hệ điều hành không có IPv4.
-- Không sửa cấu hình interface, route, firewall hoặc NAT.
-- Không tạo thêm bản ghi A cho hostname.
-- Không làm một dịch vụ IPv6-only trở thành dịch vụ IPv4.
-- Không thay thế việc kiểm tra khả năng dual-stack thực tế của hệ điều hành.
+- Does not enable IPv4 on an OS without IPv4.
+- Does not fix interface configuration, routes, firewalls, or NAT.
+- Does not add A records for a hostname.
+- Does not turn an IPv6-only service into an IPv4 service.
+- Does not replace verifying the OS's actual dual-stack capability.
 
-Nếu môi trường không có IPv4 hoặc IPv6, kết quả còn phụ thuộc các family mà hệ điều hành cung cấp và implementation JDK. Đừng hiểu tên thuộc tính là một lệnh cấu hình lại network stack của hệ điều hành.
+If the environment lacks IPv4 or IPv6, results also depend on the address families provided by the OS and the JDK implementation. Do not interpret the property name as a command that reconfigures the OS network stack.
 
-## 4. java.net.preferIPv6Addresses: ưu tiên thứ tự địa chỉ
+## 4. `java.net.preferIPv6Addresses`: Prioritizing Address Order
 
-Thuộc tính này áp dụng khi một hostname có cả địa chỉ IPv4 và IPv6, và IPv6 khả dụng trên hệ điều hành.
+This property applies when a hostname has both IPv4 and IPv6 addresses and IPv6 is available on the OS.
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `false` (mặc định) | Ưu tiên địa chỉ IPv4 trước để duy trì tương thích với ứng dụng cũ |
-| `true` | Ưu tiên địa chỉ IPv6 trước khi có thể |
-| `system` | Giữ thứ tự địa chỉ do system-wide resolver trả về |
+| `false` (default) | Prefer IPv4 addresses first to maintain compatibility with legacy applications |
+| `true` | Prefer IPv6 addresses first when possible |
+| `system` | Preserve the address order returned by the system-wide resolver |
 
-Ví dụ hostname có hai bản ghi:
+Example hostname with two records:
 
 ```text
 service.example.test
@@ -77,74 +77,74 @@ service.example.test
     AAAA  -> 2001:db8::40
 ```
 
-Với `false`, JDK mặc định ưu tiên IPv4 trước. Với `true`, JDK ưu tiên IPv6 trước nếu family này khả dụng. Với `system`, thứ tự từ system-wide resolver được giữ nguyên.
+With `false`, the JDK defaults to prioritizing IPv4 first. With `true`, the JDK prioritizes IPv6 first if that family is available. With `system`, the order from the system-wide resolver is preserved.
 
-`192.0.2.0/24` và `2001:db8::/32` là các dải địa chỉ dành cho tài liệu; ví dụ không đại diện máy chủ công cộng có thể kết nối.
+`192.0.2.0/24` and `2001:db8::/32` are address ranges reserved for documentation; examples do not represent reachable public servers.
 
-### 4.1. Thuộc tính này không bật IPv6
+### 4.1. This Property Does Not Enable IPv6
 
-Đặt `java.net.preferIPv6Addresses=true` không tự bật IPv6 trên máy, không cấp IPv6 cho interface và không tạo bản ghi AAAA. Nếu OS không hỗ trợ IPv6 hoặc hostname không có địa chỉ IPv6, JDK không thể ưu tiên một địa chỉ IPv6 không tồn tại.
+Setting `java.net.preferIPv6Addresses=true` does not enable IPv6 on the machine, assign an IPv6 address to an interface, or create AAAA records. If the OS does not support IPv6 or the hostname has no IPv6 address, the JDK cannot prioritize a nonexistent IPv6 address.
 
-Nó cũng không bảo đảm kết nối TCP sẽ thành công qua IPv6. Route, firewall, dịch vụ đích, chính sách mạng và cách client thử các địa chỉ vẫn quyết định kết quả kết nối.
+It also does not guarantee that TCP connections will succeed over IPv6. Routes, firewalls, the target service, network policies, and how the client tries addresses still determine connection outcomes.
 
-### 4.2. system là giữ thứ tự resolver, không phải ưu tiên IPv6
+### 4.2. `system` Means Keeping the Resolver's Order, Not Preferring IPv6
 
-`java.net.preferIPv6Addresses=system` không có nghĩa “ưu tiên IPv6 theo cấu hình hệ điều hành”. Nó yêu cầu giữ thứ tự địa chỉ mà system-wide resolver trả về. Resolver có thể trả IPv4 trước hoặc IPv6 trước tùy hệ điều hành và cấu hình của nó.
+`java.net.preferIPv6Addresses=system` does not mean "prefer IPv6 according to OS config". It instructs the JDK to preserve the address order returned by the system-wide resolver. The resolver may return IPv4 first or IPv6 first depending on the OS and its configuration.
 
-## 5. Cách hai thuộc tính tương tác
+## 5. How the Two Properties Interact
 
-`java.net.preferIPv4Stack` giới hạn family socket; `java.net.preferIPv6Addresses` sắp thứ tự family địa chỉ khi cần cả hai. Khi cấu hình đồng thời, cần đọc chúng theo thứ tự:
+`java.net.preferIPv4Stack` constrains the socket family; `java.net.preferIPv6Addresses` orders address families when both are needed. When configured together, read them in order:
 
-1. Xác định OS có hỗ trợ IPv4 và IPv6 hay không.
-2. Xác định socket stack có bị giới hạn IPv4-only bởi `preferIPv4Stack` hay không.
-3. Chỉ khi cả hai family cùng được dùng, `preferIPv6Addresses` mới quyết định thứ tự ưu tiên.
+1. Determine whether the OS supports IPv4 and IPv6.
+2. Determine whether the socket stack is restricted to IPv4-only by `preferIPv4Stack`.
+3. Only when both families are usable does `preferIPv6Addresses` govern priority order.
 
-| `preferIPv4Stack` | `preferIPv6Addresses` | Cách hiểu |
+| `preferIPv4Stack` | `preferIPv6Addresses` | Interpretation |
 |---|---|---|
-| `false` | `false` | Mặc định dual-stack khi OS hỗ trợ; IPv4 được ưu tiên trước |
-| `false` | `true` | Dual-stack khi OS hỗ trợ; IPv6 được ưu tiên trước |
-| `false` | `system` | Dual-stack khi OS hỗ trợ; giữ thứ tự resolver hệ thống |
-| `true` | `false` | Yêu cầu socket IPv4-only; không thể dùng IPv6-only host |
-| `true` | `true` | Yêu cầu IPv4-only; ưu tiên IPv6 không thể mở rộng family đã bị giới hạn |
-| `true` | `system` | Yêu cầu IPv4-only; thứ tự resolver không biến socket thành dual-stack |
+| `false` | `false` | Dual-stack default when OS supports it; IPv4 prioritized first |
+| `false` | `true` | Dual-stack when OS supports it; IPv6 prioritized first |
+| `false` | `system` | Dual-stack when OS supports it; preserve system resolver order |
+| `true` | `false` | Request IPv4-only sockets; cannot reach IPv6-only hosts |
+| `true` | `true` | Request IPv4-only; IPv6 preference cannot expand a restricted family |
+| `true` | `system` | Request IPv4-only; resolver order does not make sockets dual-stack |
 
-Nếu `preferIPv4Stack=true` và OS có IPv4, lựa chọn IPv4-only chi phối nhu cầu socket. Đặt thêm `preferIPv6Addresses=true` không khôi phục khả năng kết nối IPv6-only.
+If `preferIPv4Stack=true` and the OS has IPv4, the IPv4-only socket requirement dominates. Also setting `preferIPv6Addresses=true` does not restore IPv6-only connectivity.
 
-## 6. Cấu hình đúng thời điểm: trước khi JVM khởi động
+## 6. Configuring at the Right Time: Before JVM Startup
 
-Tài liệu Networking Properties quy định cả hai thuộc tính chỉ được kiểm tra một lần khi khởi động. Vì vậy, cách cấu hình thông thường là tham số `-D` của launcher.
+Networking Properties specifies that both properties are checked only once at startup. Therefore, the standard way to configure them is via the launcher's `-D` flag.
 
-Ví dụ từng cấu hình:
+Examples of each configuration:
 
 ```text
-# Mặc định: dual-stack khi hệ điều hành hỗ trợ, IPv4 trước
+# Default: dual-stack when OS supports it, IPv4 first
 java -Djava.net.preferIPv4Stack=false -Djava.net.preferIPv6Addresses=false -jar app.jar
 
-# Dual-stack, ưu tiên IPv6 trước
+# Dual-stack, prefer IPv6 first
 java -Djava.net.preferIPv4Stack=false -Djava.net.preferIPv6Addresses=true -jar app.jar
 
-# Yêu cầu socket IPv4-only
+# Request IPv4-only sockets
 java -Djava.net.preferIPv4Stack=true -jar app.jar
 
-# Dual-stack, giữ thứ tự system resolver
+# Dual-stack, preserve system resolver order
 java -Djava.net.preferIPv6Addresses=system -jar app.jar
 ```
 
-### 6.1. System.setProperty sau startup không phải cách đổi chính sách
+### 6.1. `System.setProperty` After Startup Is Not How to Change Policy
 
-Ví dụ sau không bảo đảm thay đổi networking policy:
+The following is not guaranteed to change networking policy:
 
 ```java
 System.setProperty("java.net.preferIPv6Addresses", "true");
 ```
 
-Nếu thuộc tính đã được JDK đọc trong giai đoạn startup, thay đổi sau đó không làm policy được khởi tạo đọc lại. Tương tự, đọc `System.getProperty` sau khi gọi setter chỉ cho biết giá trị trong system properties; nó không chứng minh networking stack đã thay đổi lựa chọn family hoặc thứ tự địa chỉ.
+If the property was already read by the JDK during startup, changing it later does not make the initialized policy re-read it. Similarly, reading `System.getProperty` after calling the setter only reports the value in system properties; it does not prove the networking stack changed its family choice or address ordering.
 
-Để so sánh các giá trị, chạy mỗi cấu hình trong một JVM mới. Không cần dùng `Security.setProperty` cho hai thuộc tính này: chúng là **system properties**, khác với `networkaddress.cache.ttl` và `networkaddress.cache.negative.ttl` vốn là security properties.
+To compare values, run each configuration in a fresh JVM. Do not use `Security.setProperty` for these two properties: they are **system properties**, unlike `networkaddress.cache.ttl` and `networkaddress.cache.negative.ttl` which are security properties.
 
-## 7. Quan sát giá trị cấu hình trong tiến trình
+## 7. Observing Configured Values in the Process
 
-Đoạn code sau in giá trị tường minh của hai system properties:
+The following code prints the explicit values of the two system properties:
 
 ```java
 public class IpPreferenceSettings {
@@ -161,11 +161,11 @@ public class IpPreferenceSettings {
 }
 ```
 
-Nếu một property trả về `null`, nghĩa là chưa có giá trị tường minh trong System Properties; tài liệu JDK mô tả mặc định của cả hai là `false`. Giá trị đọc được không chứng minh OS có IPv6, dual-stack đang được bật hoặc route thực tế hoạt động.
+If a property returns `null`, it means no explicit value is present in System Properties; JDK documentation specifies the default of both as `false`. The read value does not prove the OS has IPv6, dual-stack is enabled, or actual routes work.
 
-## 8. Kiểm tra thứ tự địa chỉ từ resolver
+## 8. Checking Address Order from the Resolver
 
-Dùng `InetAddress.getAllByName` để xem toàn bộ địa chỉ mà JVM trả về cho một hostname:
+Use `InetAddress.getAllByName` to inspect all addresses returned by the JVM for a hostname:
 
 ```java
 import java.net.Inet4Address;
@@ -176,7 +176,7 @@ import java.net.UnknownHostException;
 public class AddressOrderProbe {
     public static void main(String[] args) throws UnknownHostException {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Cần truyền hostname");
+            throw new IllegalArgumentException("Hostname required");
         }
 
         InetAddress[] addresses = InetAddress.getAllByName(args[0]);
@@ -193,19 +193,19 @@ public class AddressOrderProbe {
 }
 ```
 
-Chạy với một hostname thử nghiệm có cả A và AAAA record:
+Run with a test hostname that has both A and AAAA records:
 
 ```text
 java AddressOrderProbe.java service.example.test
 ```
 
-Kết quả phụ thuộc DNS, system resolver, network stack, JDK và cấu hình startup. Để kiểm tra `preferIPv6Addresses`, so sánh thứ tự của danh sách trong các JVM riêng chạy với `false`, `true` và `system`. Một hostname chỉ có A record hoặc chỉ có AAAA record không đủ để kiểm tra thứ tự ưu tiên giữa hai family.
+Results depend on DNS, the system resolver, network stack, JDK, and startup configuration. To test `preferIPv6Addresses`, compare list ordering across separate JVMs run with `false`, `true`, and `system`. A hostname with only A records or only AAAA records is insufficient to test priority ordering between the two families.
 
-`InetAddress.getByName` chỉ trả về một địa chỉ; khi kiểm tra thứ tự, hãy dùng `getAllByName`. Không hard-code thứ tự hoặc địa chỉ IP cụ thể làm kỳ vọng cho mọi máy.
+`InetAddress.getByName` returns only one address; when testing order, use `getAllByName`. Do not hardcode a specific order or IP address as an expectation across all machines.
 
-## 9. Kiểm tra khả năng kết nối thực tế
+## 9. Testing Actual Connectivity
 
-Danh sách địa chỉ được phân giải và khả năng kết nối TCP là hai bước khác nhau. Sau khi quan sát địa chỉ, hãy thử kết nối tới endpoint dual-stack mà bạn quản lý hoặc được phép kiểm thử.
+The resolved address list and TCP connectivity are two separate steps. After observing addresses, attempt connecting to a dual-stack endpoint you manage or are permitted to probe.
 
 ```java
 import java.io.IOException;
@@ -216,7 +216,7 @@ import java.net.Socket;
 public class ConnectEachAddress {
     public static void main(String[] args) throws IOException {
         if (args.length != 2) {
-            throw new IllegalArgumentException("Cần hostname và port");
+            throw new IllegalArgumentException("Hostname and port required");
         }
 
         String host = args[0];
@@ -239,70 +239,70 @@ public class ConnectEachAddress {
 }
 ```
 
-Ví dụ chạy:
+Example run:
 
 ```text
 java ConnectEachAddress.java service.example.test 443
 ```
 
-Đây là phép thử từng địa chỉ tuần tự, không phải triển khai Happy Eyeballs. Một ứng dụng HTTP hoặc thư viện client có thể có chiến lược thử lại, timeout hoặc kết nối song song riêng. Đừng dùng kết quả của đoạn probe này để kết luận mọi client Java sẽ chọn cùng một địa chỉ.
+This is a sequential per-address probe, not a Happy Eyeballs implementation. An HTTP application or client library may have its own retry, timeout, or parallel connection strategy. Do not use this probe's output to conclude every Java client will pick the same address.
 
-## 10. Ảnh hưởng khi tạo server socket
+## 10. Impact When Creating Server Sockets
 
-`java.net.preferIPv4Stack` cũng có thể ảnh hưởng socket phía server:
+`java.net.preferIPv4Stack` can also affect server-side sockets:
 
-- Với dual-stack socket và OS hỗ trợ, một socket IPv6 wildcard có thể nhận kết nối IPv4 lẫn IPv6.
-- Với `preferIPv4Stack=true`, socket IPv4-only không thể nhận kết nối tới địa chỉ IPv6-only.
+- With dual-stack sockets and a supporting OS, an IPv6 wildcard socket can accept both IPv4 and IPv6 connections.
+- With `preferIPv4Stack=true`, an IPv4-only socket cannot accept connections to an IPv6-only address.
 
-Nếu server phải phục vụ cả client IPv4 và IPv6, hãy kiểm tra socket bind thực tế, OS và firewall. Đừng chỉ dựa vào giá trị system property hoặc giả định mọi hệ điều hành xử lý dual-stack giống hệt nhau.
+If a server must serve both IPv4 and IPv6 clients, verify actual socket binds, the OS, and firewalls. Do not rely solely on the system property value or assume every OS handles dual-stack identically.
 
-Một phép kiểm thử phù hợp là chạy server trong JVM với từng cấu hình, ghi địa chỉ bind, rồi thử kết nối từ client IPv4 và client IPv6 độc lập. Nếu dùng container, kiểm tra network namespace và port mapping của container; property của JVM không tự mở IPv6 cho container.
+An appropriate test is to start the server in a JVM under each configuration, log the bound address, and test connecting independently from an IPv4 client and an IPv6 client. If using containers, check the container's network namespace and port mappings; a JVM property does not enable IPv6 for a container on its own.
 
-## 11. Những điều hai thuộc tính không kiểm soát
+## 11. What the Two Properties Do Not Control
 
-| Thành phần | Hai thuộc tính có điều khiển không? |
+| Component | Controlled by the two properties? |
 |---|---|
-| DNS có bản ghi A/AAAA nào | Không |
-| Interface có IPv4/IPv6 được cấu hình hay không | Không |
-| Route tới mạng IPv4/IPv6 | Không |
-| Firewall, security group, NAT | Không |
-| DNS positive/negative cache TTL | Không |
-| Thứ tự resolver trả địa chỉ (trong phạm vi `preferIPv6Addresses`) | Có ảnh hưởng theo lựa chọn ưu tiên |
-| Socket family mà JDK yêu cầu (trong phạm vi `preferIPv4Stack`) | Có ảnh hưởng |
-| Chiến lược retry/Happy Eyeballs của mọi thư viện client | Không bảo đảm |
+| Which A/AAAA records DNS has | No |
+| Whether interfaces have IPv4/IPv6 configured | No |
+| Routes to IPv4/IPv6 networks | No |
+| Firewalls, security groups, NAT | No |
+| DNS positive/negative cache TTL | No |
+| Order in which the resolver returns addresses (within `preferIPv6Addresses` scope) | Influenced per preference choice |
+| Socket family requested by the JDK (within `preferIPv4Stack` scope) | Influenced |
+| Retry/Happy Eyeballs strategy of every client library | Not guaranteed |
 
-Đặc biệt, `java.net.preferIPv6Addresses` không thay thế việc thiết kế fallback. Nếu địa chỉ IPv6 được ưu tiên nhưng đường IPv6 không hoạt động, ứng dụng cần có chiến lược kết nối phù hợp; chỉ đổi thứ tự địa chỉ không bảo đảm fallback đủ nhanh.
+In particular, `java.net.preferIPv6Addresses` does not replace designing fallback. If IPv6 addresses are prioritized but the IPv6 path is down, the application needs a proper connection strategy; merely changing address order does not guarantee fast enough fallback.
 
-## 12. Quy trình kiểm chứng theo JDK và môi trường
+## 12. Verification Procedure by JDK and Environment
 
-1. **Ghi nhận runtime:** lưu `java.vendor`, `java.runtime.version`, `java.vm.version` và `java.home`.
-2. **Ghi nhận OS/network:** kiểm tra OS hỗ trợ IPv4/IPv6, interface, route và firewall trong môi trường chạy thật.
-3. **Tạo endpoint dual-stack thử nghiệm:** bảo đảm cùng hostname có A và AAAA record, cả hai đầu cuối có dịch vụ lắng nghe.
-4. **Chạy JVM mới cho từng cấu hình:** mặc định, IPv6 preference, system order và IPv4-only nếu cần.
-5. **Quan sát resolver:** dùng `InetAddress.getAllByName` để ghi family và thứ tự.
-6. **Thử TCP từng family:** kết nối tới endpoint IPv4 và IPv6 bằng cùng port hoặc port tương ứng.
-7. **Thử server bind:** xác nhận server nhận được kết nối qua các family được yêu cầu.
-8. **Lặp trong container/VM:** nếu triển khai ở đó, thực hiện phép thử ngay trong network namespace thực tế.
-9. **Ghi nhận kết quả:** lưu tham số JVM, output địa chỉ, kết quả TCP và cấu hình OS để tái lập.
+1. **Record runtime:** save `java.vendor`, `java.runtime.version`, `java.vm.version`, and `java.home`.
+2. **Record OS/network:** verify OS IPv4/IPv6 support, interfaces, routes, and firewalls in the real runtime environment.
+3. **Prepare a dual-stack test endpoint:** ensure the same hostname has both A and AAAA records and a listening service on both endpoints.
+4. **Run fresh JVMs for each configuration:** default, IPv6 preference, system order, and IPv4-only if needed.
+5. **Observe resolver:** use `InetAddress.getAllByName` to record families and order.
+6. **Test TCP per family:** connect to IPv4 and IPv6 endpoints on the same port or respective ports.
+7. **Test server bind:** confirm the server accepts connections over the required families.
+8. **Repeat inside container/VM:** if deployed there, perform tests directly inside the actual network namespace.
+9. **Record results:** save JVM flags, address output, TCP results, and OS configuration for reproducibility.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. `java.net.preferIPv4Stack` khác `java.net.preferIPv6Addresses` ở quyết định nào?
-2. Vì sao `preferIPv4Stack=true` có thể làm ứng dụng không kết nối được tới IPv6-only host?
-3. `preferIPv6Addresses=true` có bật IPv6 trên OS không?
-4. Giá trị `system` của `preferIPv6Addresses` giữ thứ tự nào?
-5. Vì sao cả hai thuộc tính phải được đặt trước khi JVM khởi động?
-6. Vì sao `System.setProperty` sau startup không phải phép thử hợp lệ cho hai thuộc tính này?
-7. Vì sao phải dùng `InetAddress.getAllByName` thay vì `getByName` để quan sát thứ tự?
-8. Nếu resolver trả IPv6 trước nhưng TCP connect thất bại, cần kiểm tra thêm những lớp nào?
-9. Nếu server bind IPv4-only, điều gì xảy ra với client chỉ có IPv6?
+1. On what decision do `java.net.preferIPv4Stack` and `java.net.preferIPv6Addresses` differ?
+2. Why can `preferIPv4Stack=true` prevent an application from connecting to an IPv6-only host?
+3. Does `preferIPv6Addresses=true` enable IPv6 on the OS?
+4. Which order does the `system` value of `preferIPv6Addresses` preserve?
+5. Why must both properties be set before the JVM starts?
+6. Why is `System.setProperty` after startup not a valid test for these two properties?
+7. Why must `InetAddress.getAllByName` be used instead of `getByName` to observe ordering?
+8. If the resolver returns IPv6 first but TCP connect fails, which additional layers should you inspect?
+9. If a server binds IPv4-only, what happens to an IPv6-only client?
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được socket family với thứ tự địa chỉ, cấu hình hai system properties lúc startup, quan sát được kết quả lookup và xác minh riêng khả năng TCP trên IPv4/IPv6 trong đúng môi trường triển khai.
+**Completion criteria:** You distinguish socket family from address ordering, configure both system properties at startup, observe lookup results, and separately verify TCP connectivity over IPv4/IPv6 in the actual deployment environment.
 
-## 14. Tài liệu chuẩn
+## 14. Authoritative References
 
-- [Networking Properties — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/doc-files/net-properties.html): hợp đồng, mặc định và quy tắc chỉ đọc hai thuộc tính một lần khi startup.
-- [Networking Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): xác nhận hành vi hiện hành của IPv4/IPv6 protocol properties.
-- [Java Networking — Java SE 18](https://docs.oracle.com/en/java/javase/18/core/java-networking.html): mô tả socket dual-stack và lựa chọn địa chỉ IPv4/IPv6.
-- [InetAddress — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): API phân giải tên và danh sách địa chỉ.
-- [OpenJDK InetAddress source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/net/InetAddress.java): cách JDK hiện đại khởi tạo lookup policy từ hai system properties và trạng thái hỗ trợ của hệ điều hành.
+- [Networking Properties — Java SE 18](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/doc-files/net-properties.html): contract, defaults, and the rule that both properties are read once at startup.
+- [Networking Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): confirms current behavior of IPv4/IPv6 protocol properties.
+- [Java Networking — Java SE 18](https://docs.oracle.com/en/java/javase/18/core/java-networking.html): description of dual-stack sockets and IPv4/IPv6 address selection.
+- [InetAddress — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): name resolution APIs and address lists.
+- [OpenJDK InetAddress source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/net/InetAddress.java): how modern JDKs initialize lookup policy from both system properties and OS support state.

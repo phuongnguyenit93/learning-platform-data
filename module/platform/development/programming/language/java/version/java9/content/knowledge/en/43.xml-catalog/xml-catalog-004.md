@@ -1,14 +1,14 @@
-# Ánh xạ public identifier, system identifier và URI bằng XML Catalog (Java 9+)
+# Mapping Public Identifiers, System Identifiers, and URIs with XML Catalog (Java 9+)
 
-XML Catalog là bảng ánh xạ **định danh tài nguyên XML** sang một địa chỉ thay thế, thường là tệp được đóng gói cùng ứng dụng. Từ Java 9, JDK cung cấp API chuẩn `javax.xml.catalog` trong module `java.xml`. API này vẫn có trong các phiên bản Java hiện đại và được các bộ xử lý XML của JDK hỗ trợ. Chủ đề ở đây là **cách ba loại định danh được nhận diện, so khớp và ưu tiên khi phân giải**, không phải cách thay đổi nội dung XML.
+XML Catalog is a table mapping **XML resource identifiers** to an alternative location, usually a file packaged with the application. Since Java 9, the JDK provides the standard `javax.xml.catalog` API in the `java.xml` module. This API remains available in modern Java versions and is supported by JDK XML processors. The topic here is **how the three identifier types are recognized, matched, and prioritized during resolution**, not how to modify XML content.
 
-Sau bài này, bạn có thể đọc một khai báo `DOCTYPE` hoặc tham chiếu XSD/XSLT, xác định cần viết mục `public`, `system` hay `uri`, giải thích vì sao một mục được chọn, và cấu hình bộ phân giải trong Java.
+After this lesson, you will be able to read a `DOCTYPE` declaration or XSD/XSLT reference, determine whether to write a `public`, `system`, or `uri` entry, explain why a particular entry is selected, and configure the resolver in Java.
 
-## 1. Tại sao cần ánh xạ?
+## 1. Why Is Mapping Needed?
 
-Một tệp XML có thể tham chiếu tài nguyên ngoài: DTD, thực thể ngoài, XSD được `xs:include`/`xs:import`, hoặc XSLT được `xsl:include`/`xsl:import`. Địa chỉ xuất hiện trong tài liệu có thể là URL được quy định bởi đối tác, trong khi ứng dụng muốn dùng bản sao đã kiểm soát trong thư mục triển khai.
+An XML file may reference external resources: DTDs, external entities, XSDs via `xs:include`/`xs:import`, or XSLTs via `xsl:include`/`xsl:import`. The address appearing in the document might be a URL specified by a partner, whereas the application wants to use a controlled copy in its deployment directory.
 
-Ví dụ, XML ghi:
+For example, the XML states:
 
 ```xml
 <!DOCTYPE report PUBLIC "-//EXAMPLE//DTD Report 1.0//EN"
@@ -16,23 +16,23 @@ Ví dụ, XML ghi:
 <report>&where;</report>
 ```
 
-Thay vì truy cập URL trong `DOCTYPE`, catalog có thể chỉ bộ phân giải tới `system.dtd` ngay cạnh ứng dụng. Chuỗi `https://example.invalid/report.dtd` ở đây là **định danh được dùng để tra cứu**; không bắt buộc phải có một máy chủ hoạt động ở địa chỉ đó. Catalog tạo sự độc lập giữa tên tài nguyên mà XML tham chiếu và nơi tài nguyên thực sự được lưu.
+Instead of accessing the URL in `DOCTYPE`, the catalog can point the resolver to `system.dtd` right next to the application. The string `https://example.invalid/report.dtd` here is **the identifier used for lookup**; a running server at that address is not required. Catalog decouples the resource name referenced by the XML from where the resource is actually stored.
 
-Lợi ích thực tế: hoạt động ổn định khi offline, dựng bản build lặp lại được, giảm phụ thuộc mạng, kiểm soát phiên bản DTD/XSD/XSLT và tránh tải tài nguyên không mong muốn. Catalog chỉ có tác dụng đối với tham chiếu mà bộ xử lý thực sự đưa qua cơ chế phân giải; bản thân việc có file catalog không tự chặn mọi kết nối.
+Practical benefits: reliable offline operation, reproducible builds, reduced network dependency, version control of DTD/XSD/XSLT files, and avoiding unwanted resource downloads. Catalog only applies to references that the processor actually passes through the resolution mechanism; merely having a catalog file does not block all connections.
 
-## 2. Ba định danh: khác nhau ở đâu?
+## 2. Three Identifiers: How Do They Differ?
 
-| Khái niệm | Xuất hiện ở đâu | Ví dụ | Cách ánh xạ chính |
+| Concept | Where It Appears | Example | Primary Mapping Entry |
 | --- | --- | --- | --- |
-| **Public identifier** (`publicId`) | Chuỗi sau từ khóa `PUBLIC` trong DTD/entity | `-//EXAMPLE//DTD Report 1.0//EN` | `<public publicId="..." uri="..."/>` |
-| **System identifier** (`systemId`) | URI sau `SYSTEM`, hoặc URI thứ hai sau `PUBLIC` | `https://example.invalid/report.dtd` | `<system systemId="..." uri="..."/>` |
-| **URI reference** | Địa chỉ `href`/`schemaLocation`/tài nguyên khác của XML | `https://example.invalid/report.xsd` | `<uri name="..." uri="..."/>` |
+| **Public identifier** (`publicId`) | String after the `PUBLIC` keyword in a DTD/entity | `-//EXAMPLE//DTD Report 1.0//EN` | `<public publicId="..." uri="..."/>` |
+| **System identifier** (`systemId`) | URI after `SYSTEM`, or the second URI after `PUBLIC` | `https://example.invalid/report.dtd` | `<system systemId="..." uri="..."/>` |
+| **URI reference** | `href`/`schemaLocation`/other resource address in XML | `https://example.invalid/report.xsd` | `<uri name="..." uri="..."/>` |
 
-**Public identifier** là tên công khai mang tính quy ước, không phải địa chỉ tải xuống. **System identifier** là URI tham chiếu thực thể, có thể tương đối hoặc tuyệt đối. Với `DOCTYPE ... PUBLIC "P" "S"`, XML cung cấp **cả P lẫn S**, không phải chỉ P. **URI reference** là chuỗi dùng để xác định một tài nguyên khác, phổ biến trong XSD/XSLT.
+A **public identifier** is a conventional public name, not a download address. A **system identifier** is a URI referencing an entity, and may be relative or absolute. With `DOCTYPE ... PUBLIC "P" "S"`, the XML provides **both P and S**, not just P. A **URI reference** is a string identifying another resource, common in XSD/XSLT.
 
-Phân biệt hai thuộc tính của mục catalog: `systemId`/`publicId`/`name` là **khóa tìm kiếm**, còn `uri` là **đích thay thế**. Không nhầm `<uri name="...">` với thuộc tính `uri="..."` trên các mục `<system>` và `<public>`.
+Distinguish the two attributes of a catalog entry: `systemId`/`publicId`/`name` is the **lookup key**, whereas `uri` is the **replacement target**. Do not confuse `<uri name="...">` with the `uri="..."` attribute on `<system>` and `<public>` entries.
 
-Ví dụ XSD:
+XSD example:
 
 ```xml
 <xs:import xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -40,11 +40,11 @@ Ví dụ XSD:
            schemaLocation="https://example.invalid/schemas/types.xsd"/>
 ```
 
-Ở đây `schemaLocation` chứa **URI của tài nguyên cần nạp**; `namespace="urn:example:types"` định danh không gian tên của lược đồ. Namespace URI không nhất thiết trỏ tới một tệp có thể tải, nên không được mặc định coi nó là địa chỉ cần rewrite. Hãy ánh xạ giá trị mà bộ xử lý yêu cầu tìm (trong ví dụ là `schemaLocation`).
+Here `schemaLocation` holds **the URI of the resource to load**; `namespace="urn:example:types"` identifies the schema's namespace. A namespace URI does not necessarily point to a downloadable file, so do not assume it is an address to rewrite. Map the value the processor actually asks to look up (in this example, `schemaLocation`).
 
-## 3. Tạo catalog đúng chuẩn OASIS XML Catalogs 1.1
+## 3. Creating a Valid OASIS XML Catalogs 1.1 Catalog
 
-Tệp `catalog.xml`:
+File `catalog.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -64,7 +64,7 @@ Tệp `catalog.xml`:
 </catalog>
 ```
 
-Cấu trúc thư mục ví dụ:
+Example directory structure:
 
 ```text
 project/
@@ -78,43 +78,43 @@ project/
     └── common.xsl
 ```
 
-Những điểm cần nhớ:
+Points to remember:
 
-- Phần tử gốc phải thuộc namespace `urn:oasis:names:tc:entity:xmlns:xml:catalog`. Thiếu namespace này là lỗi dễ khiến catalog không được hiểu đúng.
-- Mỗi mục nói: **khi thấy khóa X thì dùng URI Y**. `uri="dtd/system.dtd"` là đường dẫn tương đối, được giải theo URI nền của catalog (hoặc `xml:base` nếu khai báo). Nó không phụ thuộc vào thư mục làm việc hiện tại theo cách đọc path thông thường.
-- `prefer="public"` cho phép dùng public identifier khi không có ánh xạ system phù hợp; **không** có nghĩa public được ưu tiên trước một mục system đã khớp.
-- Tên, chữ hoa/thường, dấu gạch, dấu `/`, encoding URI và đường dẫn phải khớp theo quy tắc của catalog. Đừng dựa vào “gần giống” hoặc tự suy đoán tên file.
-- Với dự án thực tế, đặt catalog và các bản sao DTD/XSD/XSLT trong cùng tài nguyên triển khai; quản lý nội dung các tệp này như một dependency có phiên bản.
+- The root element must belong to the `urn:oasis:names:tc:entity:xmlns:xml:catalog` namespace. Omitting this namespace is a common mistake that prevents the catalog from being recognized properly.
+- Each entry says: **when seeing key X, use URI Y**. `uri="dtd/system.dtd"` is a relative path, resolved against the catalog's base URI (or `xml:base` if declared). It does not depend on the current working directory the way regular file paths do.
+- `prefer="public"` allows using the public identifier when no suitable system mapping exists; it **does not** mean public takes precedence over a matching system entry.
+- Names, letter casing, hyphens, `/` slashes, URI encoding, and paths must match according to catalog rules. Do not rely on "close enough" matches or guess filenames.
+- In real projects, place the catalog and copies of DTD/XSD/XSLT in the same deployment resources; manage the contents of these files like a versioned dependency.
 
-## 4. Cơ chế chọn giữa system, public và URI
+## 4. Selection Mechanism Between System, Public, and URI
 
-Một `CatalogResolver` của JDK nhận tham chiếu từ XML processor, tra catalog hiện tại, rồi mới xét các catalog được ủy quyền hoặc catalog dự phòng khi cần. Với tham chiếu có `systemId` và có thể có `publicId`, thứ tự chính là:
+A JDK `CatalogResolver` receives a reference from the XML processor, queries the current catalog, and only then consults delegated or fallback catalogs if needed. For a reference with a `systemId` and possibly a `publicId`, the main order is:
 
-1. **System:** tìm mục `system` khớp chính xác, rồi các cơ chế `rewriteSystem`/`systemSuffix` phù hợp. Nếu tìm thấy, kết thúc; mục `public` tương ứng không được chọn.
-2. **Public:** khi chưa tìm thấy system và chính sách `prefer` cho phép (thường là `public`, cũng là giá trị mặc định), thử `public`/`delegatePublic` theo `publicId`.
-3. **URI:** nếu chưa tìm thấy, Java resolver có thể thử các mục `uri`/`rewriteURI`/`uriSuffix` đối với URI đang được hỏi hoặc `systemId`. Với lời gọi kiểu `URIResolver` (ví dụ tham chiếu XSLT), `href` là đầu vào chủ yếu.
-4. **Không có kết quả:** áp dụng chính sách `resolve`: `strict`, `continue` hoặc `ignore` (phần 8).
+1. **System:** look for an exact `system` match, then applicable `rewriteSystem`/`systemSuffix` mechanisms. If found, stop; the corresponding `public` entry is not chosen.
+2. **Public:** if system was not found and the `prefer` policy allows it (usually `public`, which is also the default), try `public`/`delegatePublic` by `publicId`.
+3. **URI:** if still not found, the Java resolver may try `uri`/`rewriteURI`/`uriSuffix` entries for the queried URI or `systemId`. For `URIResolver`-style calls (such as XSLT references), `href` is the primary input.
+4. **No result:** apply the `resolve` policy: `strict`, `continue`, or `ignore` (Section 8).
 
-Các cơ chế `delegateSystem`/`delegateURI`, `delegatePublic` và `nextCatalog` cho phép tra thêm catalog khác. Thứ tự các bước cụ thể có quy tắc theo loại entry, nhóm catalog và độ dài tiền tố/hậu tố; không nên suy từ thứ tự hiển thị của các dòng XML rằng dòng đầu luôn thắng. Một kết quả đã tìm được trong catalog chính không cần đi tìm lại ở catalog dự phòng.
+Mechanisms such as `delegateSystem`/`delegateURI`, `delegatePublic`, and `nextCatalog` allow querying additional catalogs. The specific step ordering follows rules by entry type, catalog group, and prefix/suffix length; do not infer from XML line order that the first line always wins. A result already found in the primary catalog does not trigger searching fallback catalogs.
 
-**Hai tình huống dễ nhầm:**
+**Two easily confused scenarios:**
 
-| Tham chiếu đầu vào | Mục đã có | Kết quả |
+| Input Reference | Existing Entries | Result |
 | --- | --- | --- |
-| `PUBLIC "P" "S"` | Có cả `system(S)` và `public(P)` | **system(S)** thắng |
-| `PUBLIC "P" "S2"` | Không có `system(S2)`; có `public(P)` và `prefer=public` | **public(P)** được chọn |
-| `SYSTEM "S"` | Có `system(S)`, không có `publicId` | **system(S)** được chọn |
-| Một `href` hoặc `schemaLocation` là `U` | Có `uri(name=U)` | Có thể chọn **uri(U)** khi thành phần XML ấy được đưa qua catalog |
+| `PUBLIC "P" "S"` | Both `system(S)` and `public(P)` exist | **system(S)** wins |
+| `PUBLIC "P" "S2"` | No `system(S2)`; `public(P)` exists and `prefer=public` | **public(P)** is selected |
+| `SYSTEM "S"` | `system(S)` exists, no `publicId` | **system(S)** is selected |
+| An `href` or `schemaLocation` is `U` | `uri(name=U)` exists | **uri(U)** can be selected when that XML component is routed through the catalog |
 
-Giá trị `prefer="system"` có ý nghĩa khác: khi tham chiếu có system identifier, bộ giải không dùng public fallback chỉ vì system không khớp; public hữu ích trong trường hợp không có system identifier. Với tài liệu vừa có `PUBLIC` vừa có `SYSTEM`, `prefer="public"` thường dễ đáp ứng kỳ vọng hơn.
+The value `prefer="system"` has a different meaning: when the reference has a system identifier, the resolver does not use public fallback just because system did not match; public is useful when there is no system identifier. For documents having both `PUBLIC` and `SYSTEM`, `prefer="public"` usually meets expectations more easily.
 
-**API tra cứu trực tiếp và API resolver không đồng nghĩa.** `Catalog.matchSystem(id)` chỉ tra các mục kiểu system; `matchPublic(id)` chỉ tra kiểu public; `matchURI(uri)` chỉ tra kiểu URI. Chúng trả lại URI đích (`String`) khi khớp hoặc `null` khi không khớp. `CatalogResolver` tổng hợp các quy tắc và giao tiếp với DOM/SAX, StAX, schema validation và XSLT.
+**Direct lookup APIs and the resolver API are not synonymous.** `Catalog.matchSystem(id)` only queries system-type entries; `matchPublic(id)` only queries public-type entries; `matchURI(uri)` only queries URI-type entries. They return the target URI (`String`) on match or `null` when unmatched. `CatalogResolver` combines the rules and integrates with DOM/SAX, StAX, schema validation, and XSLT.
 
-## 5. Ví dụ Java 17+ chạy độc lập, kiểm chứng đủ ba loại
+## 5. Standalone Java 17+ Example Verifying All Three Types
 
-Chương trình dưới đây **tự tạo các file thử nghiệm trong một thư mục tạm**, xây một catalog, gọi ba phương thức tra cứu trực tiếp và parse hai tài liệu XML. Hai file DTD cùng khai báo thực thể `where` nhưng có giá trị khác nhau, nhờ đó ta thấy rõ quy tắc ưu tiên. Tất cả URL `example.invalid` chỉ là khóa tra cứu, không cần kết nối mạng.
+The program below **creates test files in a temporary directory**, builds a catalog, invokes all three direct lookup methods, and parses two XML documents. Both DTD files declare the `where` entity with different values, making the precedence rule clearly visible. All `example.invalid` URLs are lookup keys only and require no network connection.
 
-Lưu toàn bộ vào `CatalogIdentifiersDemo.java`:
+Save everything as `CatalogIdentifiersDemo.java`:
 
 ```java
 import java.io.StringReader;
@@ -193,14 +193,14 @@ public class CatalogIdentifiersDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa mã nguồn:
+Compile and run from the directory containing the source code:
 
 ```bash
 javac -encoding UTF-8 CatalogIdentifiersDemo.java
 java CatalogIdentifiersDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 system=system.dtd
@@ -210,45 +210,45 @@ both=SYSTEM
 publicFallback=PUBLIC
 ```
 
-**Giải thích từng dòng:**
+**Line-by-line explanation:**
 
-- `matchSystem` chọn `system.dtd` từ `systemId`; `matchPublic` độc lập chọn `public.dtd` từ `publicId`; `matchURI` chọn `report.xsd` từ URI. Đây là ba phép tra cứu trực tiếp, chưa phải thực thi xử lý XSD.
-- Trường hợp `both`: XML mang cùng lúc public ID và system ID; catalog có cả hai mục. DOM parser nhờ `CatalogResolver` nạp DTD của **system**, nên `&where;` trở thành `SYSTEM`.
-- Trường hợp `publicFallback`: system ID được đổi thành `.../unlisted.dtd` không khớp; `prefer=public` cho phép tìm theo public ID và nạp DTD còn lại, nên kết quả là `PUBLIC`.
-- `ACCESS_EXTERNAL_DTD=""` hạn chế truy cập DTD không được phân giải qua tài nguyên đã kiểm soát; resolver ánh xạ tới file cục bộ. Đây là lớp bảo vệ bên cạnh catalog, không phải chính sách tra cứu `prefer`.
+- `matchSystem` picks `system.dtd` from `systemId`; `matchPublic` independently picks `public.dtd` from `publicId`; `matchURI` picks `report.xsd` from the URI. These are three direct lookups, not XSD processing execution.
+- Case `both`: the XML carries both a public ID and a system ID; the catalog has both entries. Through `CatalogResolver`, the DOM parser loads the **system** DTD, so `&where;` becomes `SYSTEM`.
+- Case `publicFallback`: the system ID is changed to the unmatched `.../unlisted.dtd`; `prefer=public` allows falling back to the public ID and loading the other DTD, resulting in `PUBLIC`.
+- `ACCESS_EXTERNAL_DTD=""` restricts accessing DTDs that are not resolved through controlled resources; the resolver maps to local files. This is a protection layer alongside the catalog, not the `prefer` lookup policy.
 
-Nếu chạy với Java 9–16, thay cú pháp text block `"""` và suy luận biến `var` bằng cú pháp tương thích phiên bản đó; **API XML Catalog đã có từ Java 9**, còn ví dụ này cố ý dùng ngôn ngữ Java 17+.
+If running on Java 9–16, replace the text block syntax `"""` and `var` type inference with syntax compatible with that version; **the XML Catalog API has existed since Java 9**, while this example intentionally uses Java 17+ language features.
 
-## 6. Tích hợp với bộ xử lý XML trong ứng dụng
+## 6. Integrating with XML Processors in Applications
 
-Có hai cách chuẩn: **gắn `CatalogResolver` trực tiếp** (đã dùng trong ví dụ), hoặc **cấu hình vị trí catalog trên XML processor của JDK** để processor tự dùng resolver. Các đoạn sau là **mảnh mã tích hợp**, được ghép vào phương thức đang có các import và biến cần thiết, không phải chương trình độc lập.
+There are two standard ways: **attach `CatalogResolver` directly** (as used in the example), or **configure the catalog location on the JDK XML processor** so the processor uses the resolver automatically. The following snippets are **integration fragments** to be placed inside a method that already has the required imports and variables, not standalone programs.
 
-Giả sử `catalogFile` là một `Path` trỏ tới catalog. Lấy URI tuyệt đối:
+Suppose `catalogFile` is a `Path` pointing to the catalog. Obtain the absolute URI:
 
 ```java
 String catalogUri = catalogFile.toAbsolutePath().toUri().toString();
 String catalogProperty = CatalogFeatures.Feature.FILES.getPropertyName();
 ```
 
-| Bộ xử lý | Đăng ký catalog trên đối tượng | Loại tham chiếu tiêu biểu |
+| Processor | Register Catalog on Object | Typical Reference Type |
 | --- | --- | --- |
 | DOM | `DocumentBuilderFactory.setAttribute(catalogProperty, catalogUri)` | DTD, entity |
 | SAX | `SAXParser.setProperty(catalogProperty, catalogUri)` | DTD, entity |
-| StAX | `XMLInputFactory.setProperty(catalogProperty, catalogUri)` | Tham chiếu từ luồng XML |
+| StAX | `XMLInputFactory.setProperty(catalogProperty, catalogUri)` | References from XML stream |
 | XSD | `SchemaFactory.setProperty(catalogProperty, catalogUri)` | `xs:include`, `xs:import` |
 | XSLT | `TransformerFactory.setAttribute(catalogProperty, catalogUri)` | `xsl:include`, `xsl:import` |
 
-Ví dụ sử dụng DOM mà không tự tạo resolver:
+Example using DOM without creating a resolver manually:
 
 ```java
 DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
 dbf.setNamespaceAware(true);
 dbf.setAttribute(CatalogFeatures.Feature.FILES.getPropertyName(), catalogUri);
 var builder = dbf.newDocumentBuilder();
-// builder.parse(xmlSource); // xmlSource là InputSource/File do ứng dụng cung cấp
+// builder.parse(xmlSource); // xmlSource is an InputSource/File supplied by the application
 ```
 
-Với XSD, dùng API tương ứng:
+For XSD, use the corresponding API:
 
 ```java
 SchemaFactory sf = SchemaFactory.newInstance(
@@ -257,7 +257,7 @@ sf.setProperty(CatalogFeatures.Feature.FILES.getPropertyName(), catalogUri);
 // Schema schema = sf.newSchema(schemaFile);
 ```
 
-Với XSLT:
+For XSLT:
 
 ```java
 TransformerFactory tf = TransformerFactory.newInstance();
@@ -265,22 +265,22 @@ tf.setAttribute(CatalogFeatures.Feature.FILES.getPropertyName(), catalogUri);
 // Transformer transformer = tf.newTransformer(stylesheetSource);
 ```
 
-Khi dùng resolver tường minh, các điểm tích hợp tương đương gồm `DocumentBuilder.setEntityResolver(resolver)`, `XMLReader.setEntityResolver(resolver)`, `XMLInputFactory.setXMLResolver(resolver)`, `SchemaFactory.setResourceResolver(resolver)` và `TransformerFactory.setURIResolver(resolver)`. Chọn điểm cấu hình phù hợp với tài nguyên thực sự cần tải. Nhà cung cấp bộ xử lý XML khác JDK có thể có cách hỗ trợ khác; cần kiểm thử với implementation được dùng thực tế.
+When using an explicit resolver, the equivalent integration points are `DocumentBuilder.setEntityResolver(resolver)`, `XMLReader.setEntityResolver(resolver)`, `XMLInputFactory.setXMLResolver(resolver)`, `SchemaFactory.setResourceResolver(resolver)`, and `TransformerFactory.setURIResolver(resolver)`. Choose the configuration point matching the resource actually being loaded. Non-JDK XML processor providers may have different support mechanisms; test against the implementation actually used.
 
-Các tùy chọn chuẩn trong `CatalogFeatures`:
+Standard options in `CatalogFeatures`:
 
-| Feature | Giá trị | Ý nghĩa |
+| Feature | Values | Meaning |
 | --- | --- | --- |
-| `FILES` | URI tuyệt đối của một/nhiều catalog (phân cách bằng `;`) | Khai báo vị trí catalog |
-| `PREFER` | `public` (mặc định), `system` | Điều kiện xét public fallback |
-| `DEFER` | `true` (mặc định), `false` | Hoãn/tải sớm các catalog phụ |
-| `RESOLVE` | `strict` (mặc định), `continue`, `ignore` | Hành động khi không có ánh xạ |
+| `FILES` | Absolute URI(s) of one or more catalogs (separated by `;`) | Declares catalog locations |
+| `PREFER` | `public` (default), `system` | Condition for public fallback lookup |
+| `DEFER` | `true` (default), `false` | Defers or eagerly loads secondary catalogs |
+| `RESOLVE` | `strict` (default), `continue`, `ignore` | Action when no mapping exists |
 
-Ngoài cấu hình theo từng processor, có thể đặt system property `javax.xml.catalog.files` với **URI file tuyệt đối**, ví dụ `-Djavax.xml.catalog.files=file:///opt/app/catalog.xml` (đường dẫn này chỉ là minh họa, phải thay theo hệ điều hành và nơi triển khai). `XMLConstants.USE_CATALOG` là cờ cho phép sử dụng catalog trên processor JDK; thông thường mặc định bật khi có cấu hình catalog. Cần phân biệt `javax.xml.catalog.resolve` của catalog người dùng với `jdk.xml.jdkcatalog.resolve` của **catalog dựng sẵn trong JDK**: đây là hai cấu hình khác nhau.
+In addition to per-processor configuration, you can set the `javax.xml.catalog.files` system property with an **absolute file URI**, e.g., `-Djavax.xml.catalog.files=file:///opt/app/catalog.xml` (this path is illustrative and must be adjusted to the OS and deployment location). `XMLConstants.USE_CATALOG` is the flag enabling catalog usage on JDK processors; it is normally enabled by default when catalog configuration is present. Distinguish the user catalog's `javax.xml.catalog.resolve` from `jdk.xml.jdkcatalog.resolve` of the **JDK built-in catalog**: these are two separate settings.
 
-## 7. Ánh xạ khi có nhiều tên hoặc đường dẫn biến đổi
+## 7. Mapping When Many Names or Varying Paths Exist
 
-Với nhiều DTD/XSD cùng thư mục, không nhất thiết tạo hàng trăm mục `system`/`uri`. OASIS XML Catalog hỗ trợ các quy tắc sau (chỉ thêm những mục phù hợp với dữ liệu thực):
+With many DTDs/XSDs in the same directory, you do not have to write hundreds of `system`/`uri` entries. OASIS XML Catalog supports the following rules (add only the entries that fit your actual data):
 
 ```xml
 <rewriteSystem systemIdStartString="https://example.invalid/dtd/"
@@ -292,60 +292,60 @@ Với nhiều DTD/XSD cùng thư mục, không nhất thiết tạo hàng trăm 
 <uriSuffix uriSuffix="/shared.xsd" uri="xsd/shared.xsd"/>
 ```
 
-- `rewriteSystem`/`rewriteURI` thay tiền tố URI khớp bằng `rewritePrefix`; phần đuôi còn lại được nối vào để xác định đích. Nếu nhiều prefix phù hợp, ưu tiên **prefix khớp dài nhất**.
-- `systemSuffix`/`uriSuffix` nhận biết đuôi URI; nếu nhiều suffix khớp thì ưu tiên **suffix khớp dài nhất**. Quy tắc suffix hữu ích khi parser biến `common.dtd` tương đối thành URI tuyệt đối có đường dẫn nền khác nhau; nhưng dễ đụng tên nếu mọi dự án đều có `common.dtd`.
-- `delegateSystem`, `delegatePublic`, `delegateURI` chuyển phần việc sang catalog khác; `nextCatalog` thêm catalog dự phòng. Hãy dùng khi tổ chức nhiều gói schema độc lập, không cần thiết cho một vài ánh xạ đơn giản.
-- `xml:base` trên `catalog`/`group` điều chỉnh URI nền cho đích tương đối. Khi chuyển catalog sang một vị trí mới, kiểm tra lại các URI đích và việc đóng gói tệp.
+- `rewriteSystem`/`rewriteURI` replaces the matching URI prefix with `rewritePrefix`; the remaining suffix is appended to determine the target. If multiple prefixes match, the **longest matching prefix** wins.
+- `systemSuffix`/`uriSuffix` matches the URI tail; if multiple suffixes match, the **longest matching suffix** wins. Suffix rules are useful when a parser resolves a relative `common.dtd` into an absolute URI with varying base paths, though name collisions are easy if every project has a `common.dtd`.
+- `delegateSystem`, `delegatePublic`, and `delegateURI` hand off work to another catalog; `nextCatalog` adds a fallback catalog. Use them when organizing multiple independent schema packages; they are unnecessary for a handful of simple mappings.
+- `xml:base` on `catalog`/`group` adjusts the base URI for relative targets. When moving a catalog to a new location, re-verify target URIs and file packaging.
 
-Các mục rewrite và suffix cũng tuân thủ thứ tự/độ ưu tiên của resolver; một mapping `system` chính xác thường giải quyết ngay tài nguyên đó trước khi cần quy tắc tổng quát. Tránh tạo quy tắc rộng khiến các URI từ nguồn không tin cậy bị điều hướng tới tài nguyên ngoài ý muốn.
+Rewrite and suffix entries also follow resolver ordering and precedence; an exact `system` mapping usually resolves the resource directly before general rules are needed. Avoid creating broad rules that redirect URIs from untrusted sources to unintended resources.
 
-## 8. Không khớp catalog, xử lý lỗi và an toàn
+## 8. Catalog Misses, Error Handling, and Safety
 
-Nếu không có ánh xạ, `RESOLVE` quyết định hành vi của `CatalogResolver`:
+If no mapping exists, `RESOLVE` determines the behavior of `CatalogResolver`:
 
-- **`strict`:** báo `CatalogException` khi không tìm được tài nguyên. Phù hợp khi ứng dụng yêu cầu mọi tham chiếu ngoài được khai báo và không muốn fallback im lặng.
-- **`continue`:** trả quyền điều khiển cho XML processor tiếp tục xử lý theo cơ chế thông thường; nếu chính sách truy cập ngoài cho phép, nó có thể thử URI gốc.
-- **`ignore`:** yêu cầu bỏ qua tham chiếu trong những API có hỗ trợ. Không được giả định mọi bộ phân giải đều có thể bỏ qua: trong giao diện StAX `XMLResolver` và DOM LS `LSResourceResolver`, hành vi của `ignore` có thể tương đương `continue`.
+- **`strict`:** throws `CatalogException` when the resource cannot be found. Suitable when the application requires every external reference to be declared and does not want silent fallback.
+- **`continue`:** returns control to the XML processor to continue normal resolution; if the external access policy allows, it may try the original URI.
+- **`ignore`:** requests skipping the reference in APIs that support it. Do not assume every resolver can skip: in StAX `XMLResolver` and DOM LS `LSResourceResolver`, `ignore` behavior may be equivalent to `continue`.
 
-**Catalog không thay thế biện pháp bảo mật XML.** Khi xử lý dữ liệu không tin cậy, hãy xác định có thực sự cần DTD/entity ngoài hay không; nếu không cần, vô hiệu hóa chúng theo API parser phù hợp. Nếu cần, chỉ ánh xạ sang tài nguyên đã kiểm soát, ưu tiên `strict` khi yêu cầu toàn bộ tham chiếu phải nằm trong catalog, bật xử lý an toàn và giới hạn giao thức truy cập ngoài qua:
+**Catalog does not replace XML security measures.** When handling untrusted data, determine whether external DTDs/entities are truly needed; if not, disable them via the appropriate parser API. If needed, map only to controlled resources, prefer `strict` when all references must be in the catalog, enable secure processing, and restrict external access protocols via:
 
-- `XMLConstants.FEATURE_SECURE_PROCESSING` trên factory có hỗ trợ.
-- `XMLConstants.ACCESS_EXTERNAL_DTD` đối với DTD/entity.
-- `XMLConstants.ACCESS_EXTERNAL_SCHEMA` đối với schema.
-- `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` đối với stylesheet.
+- `XMLConstants.FEATURE_SECURE_PROCESSING` on factories that support it.
+- `XMLConstants.ACCESS_EXTERNAL_DTD` for DTDs/entities.
+- `XMLConstants.ACCESS_EXTERNAL_SCHEMA` for schemas.
+- `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` for stylesheets.
 
-Giá trị rỗng `""` cho thuộc tính external access thường mang nghĩa không cho giao thức ngoài nào; một danh sách như `"file"` chỉ cho phép giao thức đó khi cần. Hãy kiểm tra cấu hình cụ thể của DOM/SAX/StAX/XSD/XSLT; các cơ chế hạn chế của từng loại không hoàn toàn đồng nhất. Đặc biệt, **`continue` không đồng nghĩa “không dùng mạng”**, và ánh xạ sai hoặc file đích không tồn tại có thể vẫn gây lỗi parse.
+An empty value `""` for external access properties usually means no external protocols are allowed; a list such as `"file"` allows only that protocol when needed. Check the specific configuration of DOM/SAX/StAX/XSD/XSLT; restriction mechanisms across them are not completely uniform. In particular, **`continue` does not mean "no network usage"**, and an incorrect mapping or missing target file can still cause parsing errors.
 
-## 9. Chẩn đoán các lỗi thường gặp
+## 9. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân hay gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Parser vẫn tìm URL trên mạng | Catalog không được đăng ký, URI lookup không khớp, hoặc dùng `continue` | Xác minh `CatalogFeatures.Feature.FILES`, resolver đang gắn và chính sách khi miss |
-| Có mục `public` nhưng DTD khác được chọn | Có mục `system` khớp; system thắng public | Xem **cả hai** giá trị trong `DOCTYPE PUBLIC "P" "S"` |
-| `public` không được chọn khi system miss | `prefer=system` hoặc `publicId` thực tế khác | Kiểm tra chính tả public ID và `prefer=public` |
-| `systemId` có vẻ đúng mà không match | Parser đã chuẩn hóa đường dẫn tương đối thành URI tuyệt đối | Log system ID thực tế; dùng `systemSuffix` có phạm vi hẹp nếu phù hợp |
-| Catalog có XML hợp lệ nhưng không hoạt động | Sai namespace của catalog, URI catalog không tuyệt đối, hoặc entry sai cú pháp | So sánh namespace chuẩn, dùng `Path.toUri()`, kiểm tra `matchSystem`/`matchPublic`/`matchURI` |
-| Match được nhưng vẫn báo không nạp được tệp | URI đích tương đối sai base, file chưa được đóng gói hoặc không có quyền đọc | Xem `xml:base`, đường dẫn tính từ vị trí catalog, tồn tại và quyền truy cập của tệp |
-| XSD import hay XSLT include chưa được ánh xạ | Đang map namespace thay vì `schemaLocation`/`href` hoặc cấu hình nhầm parser | Xác định giá trị lookup thật và cấu hình `SchemaFactory`/`TransformerFactory` tương ứng |
+| Parser still looks up the URL on the network | Catalog not registered, lookup URI mismatch, or using `continue` | Verify `CatalogFeatures.Feature.FILES`, attached resolver, and miss policy |
+| `public` entry exists, but another DTD is selected | A `system` entry matches; system beats public | Inspect **both** values in `DOCTYPE PUBLIC "P" "S"` |
+| `public` is not chosen when system misses | `prefer=system` or the actual `publicId` differs | Check exact public ID spelling and `prefer=public` |
+| `systemId` looks right but does not match | Parser normalized a relative path into an absolute URI | Log the actual system ID; use a narrowly scoped `systemSuffix` if appropriate |
+| Catalog is valid XML but does not work | Wrong catalog namespace, non-absolute catalog URI, or invalid entry syntax | Compare against standard namespace, use `Path.toUri()`, check `matchSystem`/`matchPublic`/`matchURI` |
+| Matches, yet still reports failure to load file | Target URI relative to wrong base, file not packaged, or missing read permission | Check `xml:base`, path relative to catalog location, file existence, and access permissions |
+| XSD import or XSLT include is unmapped | Mapping namespace instead of `schemaLocation`/`href`, or configuring the wrong parser | Identify the real lookup value and configure the corresponding `SchemaFactory`/`TransformerFactory` |
 
-Một quy trình debug gọn: (1) ghi lại `publicId`, `systemId` hoặc `href` thực tế; (2) thử `Catalog.matchXxx(...)` trên từng loại tương ứng; (3) xác định quy tắc ưu tiên với `prefer`; (4) kiểm tra URI đích tuyệt đối sau khi phân giải base; (5) kiểm tra chính sách `RESOLVE`, external access và bộ xử lý XML.
+A concise debugging workflow: (1) log the actual `publicId`, `systemId`, or `href`; (2) test `Catalog.matchXxx(...)` for each corresponding type; (3) determine precedence rules with `prefer`; (4) check the absolute target URI after base resolution; (5) check the `RESOLVE` policy, external access, and XML processor.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Bài 1.** XML có `PUBLIC "P" "S"`; catalog chứa cả `system(S) -> a.dtd` và `public(P) -> b.dtd`; `prefer=public`. File nào được chọn? **Đáp án:** `a.dtd`, vì có system match.
+**Exercise 1.** An XML has `PUBLIC "P" "S"`; the catalog contains both `system(S) -> a.dtd` and `public(P) -> b.dtd`; `prefer=public`. Which file is chosen? **Answer:** `a.dtd`, because there is a system match.
 
-**Bài 2.** Giữ nguyên public ID nhưng đổi system ID sang `S2` không khớp; `prefer=public`. File nào? **Đáp án:** `b.dtd` nếu mục public khớp và tài nguyên tồn tại.
+**Exercise 2.** Keep the same public ID, but change the system ID to an unmatched `S2`; `prefer=public`. Which file? **Answer:** `b.dtd` if the public entry matches and the resource exists.
 
-**Bài 3.** Một `xs:include schemaLocation="https://example.invalid/schemas/common.xsd"` cần bản sao local. Mục nào biểu đạt trực tiếp nhất? **Đáp án:** `<uri name="https://example.invalid/schemas/common.xsd" uri="xsd/common.xsd"/>`; cấu hình catalog trên thành phần xử lý XSD. Không lấy namespace URI làm khóa trừ khi đó thực sự là URI mà resolver đang tra.
+**Exercise 3.** An `xs:include schemaLocation="https://example.invalid/schemas/common.xsd"` needs a local copy. Which entry expresses this most directly? **Answer:** `<uri name="https://example.invalid/schemas/common.xsd" uri="xsd/common.xsd"/>`; configure the catalog on the XSD processing component. Do not use the namespace URI as the key unless that is actually the URI the resolver looks up.
 
-**Bài 4.** Mục `systemId="common.dtd"` không khớp khi parser truyền `file:/data/input/common.dtd`. Khắc phục? **Đáp án:** ưu tiên dùng khóa systemId tuyệt đối đúng với URI thực tế, hoặc cân nhắc `systemSuffix` đủ đặc thù; không nên sửa XML gốc chỉ để che lỗi cấu hình base.
+**Exercise 4.** A `systemId="common.dtd"` entry fails to match when the parser passes `file:/data/input/common.dtd`. How to fix it? **Answer:** prefer using an absolute `systemId` key matching the real URI, or consider a sufficiently specific `systemSuffix`; do not edit the source XML merely to mask a base configuration issue.
 
-## Tài liệu tham khảo đang được hỗ trợ
+## Supported References
 
-- [JDK 26 — `javax.xml.catalog` package](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/package-summary.html): API chuẩn được giới thiệu từ Java 9.
-- [JDK 26 — `Catalog`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/Catalog.html): các kiểu entry và quy tắc khớp.
-- [JDK 26 — `CatalogResolver`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html): thứ tự tìm và hành vi khi không khớp.
-- [JDK 21 — dùng catalog với XML processors](https://docs.oracle.com/en/java/javase/21/core/use-catalog-xml-processors.html): ví dụ cấu hình DOM/SAX/StAX/XSD/XSLT vẫn dùng được trong Java hiện đại.
-- [JDK 26 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html): xử lý an toàn và giới hạn truy cập tài nguyên ngoài.
+- [JDK 26 — `javax.xml.catalog` package](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/package-summary.html): standard API introduced in Java 9.
+- [JDK 26 — `Catalog`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/Catalog.html): entry types and matching rules.
+- [JDK 26 — `CatalogResolver`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html): lookup order and behavior when unmatched.
+- [JDK 21 — Use Catalog with XML Processors](https://docs.oracle.com/en/java/javase/21/core/use-catalog-xml-processors.html): DOM/SAX/StAX/XSD/XSLT configuration examples still applicable in modern Java.
+- [JDK 26 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html): secure processing and restricting external resource access.
 
-Mấu chốt cần vận dụng: **xác định đúng loại khóa mà parser đang gửi, viết mapping đến URI đích thật, hiểu rằng system match được xét trước public fallback, rồi kiểm tra hành vi miss và chính sách truy cập ngoài.**
+Key takeaway to apply: **identify the exact key type the parser sends, write a mapping to a real target URI, understand that system matches are checked before public fallback, then verify miss behavior and external access policy.**

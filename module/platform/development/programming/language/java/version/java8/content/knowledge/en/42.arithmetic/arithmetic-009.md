@@ -1,14 +1,14 @@
-# Java số học: `sum`, `min`, `max` dùng như toán tử hàm
+# Java Arithmetic: `sum`, `min`, and `max` as Functional Operators
 
-**Chủ đề cha:** Số học. **Đề bài:** Hiểu và dùng đúng các phương thức tĩnh `sum`, `min`, `max` của `Integer`, `Long`, `Double` và `Float` như các **hàm nhận hai toán hạng**. Trọng tâm là method reference (`Integer::sum`, `Long::max`, `Double::min`…), functional interface `IntBinaryOperator`/`LongBinaryOperator`/`DoubleBinaryOperator`/`BinaryOperator<T>`, `Stream.reduce`, toán tử gộp trong `Map.merge`/`Collectors.toMap` và `Arrays.parallelPrefix`; chọn identity đúng, tránh lỗi với tập rỗng, tràn số nguyên và số thực dấu phẩy động.
+**Parent topic:** Arithmetic. **Subject:** Understand and properly use the static methods `sum`, `min`, and `max` on `Integer`, `Long`, `Double`, and `Float` as **binary operator functions**. The focus is on method references (`Integer::sum`, `Long::max`, `Double::min`…), the functional interfaces `IntBinaryOperator`/`LongBinaryOperator`/`DoubleBinaryOperator`/`BinaryOperator<T>`, `Stream.reduce`, merge functions in `Map.merge`/`Collectors.toMap`, and `Arrays.parallelPrefix`; choosing the right identity, avoiding empty-set pitfalls, integer overflow, and floating-point arithmetic nuances.
 
-**Phạm vi phiên bản:** Những phương thức tĩnh `sum`/`min`/`max` trên các wrapper số nguyên/thực được bổ sung từ **Java 8**, hiện vẫn là API chuẩn được hỗ trợ. Tất cả ví dụ Java độc lập trong bài biên dịch bằng **JDK 17+**. Mục đích là nắm các cơ chế còn áp dụng trong Java hiện hành, không sử dụng API lỗi thời.
+**Version scope:** The static `sum`/`min`/`max` methods on integer/floating-point wrappers were added in **Java 8** and remain standard supported APIs today. All standalone Java examples in this lesson compile with **JDK 17+**. The goal is to master mechanisms still applicable in current Java without relying on deprecated APIs.
 
-> **Tóm tắt:** `Integer::sum` là cách viết ngắn của hàm hai tham số `(a,b) -> a+b`; `Integer::min` là `(a,b) -> Math.min(a,b)`; `Integer::max` tương đương `(a,b) -> Math.max(a,b)`. Chúng **không tự duyệt collection, không giữ trạng thái, không tạo thread**. Chính `reduce`, `merge` hay `parallelPrefix` gọi toán tử đó để tích lũy/gộp. Chọn **đúng kiểu**, **đúng identity** và hiểu **ngữ nghĩa số học** quyết định kết quả; method reference chỉ là cú pháp truyền một thao tác vào nơi cần callback.
+> **Summary:** `Integer::sum` is shorthand for the two-parameter function `(a,b) -> a+b`; `Integer::min` is `(a,b) -> Math.min(a,b)`; `Integer::max` is equivalent to `(a,b) -> Math.max(a,b)`. They **do not iterate collections on their own, hold state, or spawn threads**. Rather, `reduce`, `merge`, or `parallelPrefix` invokes that operator to accumulate or combine values. Choosing the **right type**, the **right identity**, and understanding **arithmetic semantics** determines the outcome; a method reference is merely syntax for passing an operation where a callback is expected.
 
-## 1. Hàm hai ngôi: Từ cú pháp thường tới method reference
+## 1. Binary functions: from ordinary syntax to method references
 
-Nếu hai giá trị `a`, `b` đều là `int`, Java có thể tính:
+If two values `a` and `b` are both `int`, Java can compute:
 
 ```java
 int add = a + b;
@@ -16,9 +16,9 @@ int smaller = Math.min(a, b);
 int larger = Math.max(a, b);
 ```
 
-Đây là **đoạn minh họa trong một phương thức**; `a` và `b` cần được khai báo.
+This is an **illustrative snippet inside a method**; `a` and `b` must be declared.
 
-Từ Java 8, có thêm các phương thức tĩnh:
+Since Java 8, static methods are also available:
 
 ```java
 int add = Integer.sum(a, b);
@@ -26,7 +26,7 @@ int smaller = Integer.min(a, b);
 int larger = Integer.max(a, b);
 ```
 
-Ba lời gọi trả kết quả giống các phép tương ứng. Lợi thế lớn của phương thức tĩnh không nằm ở tốc độ tính `a + b`, mà ở khả năng **truyền tham chiếu phương thức**:
+These three calls return the same results as their operator/`Math` counterparts. The major advantage of these static methods is not speed when computing `a + b`, but the ability to **pass a method reference**:
 
 ```java
 IntBinaryOperator addOperator = Integer::sum;
@@ -34,9 +34,9 @@ IntBinaryOperator minOperator = Integer::min;
 IntBinaryOperator maxOperator = Integer::max;
 ```
 
-Lúc này `addOperator`, `minOperator`, `maxOperator` là các **đối tượng hàm** có thể đưa cho API nhận `IntBinaryOperator`.
+Here `addOperator`, `minOperator`, and `maxOperator` are **function objects** that can be passed to any API expecting `IntBinaryOperator`.
 
-Đồng nghĩa với:
+They are equivalent to:
 
 ```java
 IntBinaryOperator addOperator = (left, right) -> left + right;
@@ -46,24 +46,24 @@ IntBinaryOperator maxOperator =
         (left, right) -> Math.max(left, right);
 ```
 
-**Không phải closure chứa một accumulator:** `Integer::sum` **không nhớ** các giá trị trước đó; mỗi lần được gọi nó tính kết quả từ đúng hai toán hạng hiện tại. `IntStream.reduce` mới là nơi quản lý chuỗi các phép gộp.
+**Not a closure holding an accumulator:** `Integer::sum` **does not remember** previous values; each time it is called, it computes a result solely from its two current operands. `IntStream.reduce` is what orchestrates the chain of combinations.
 
-### 1.1. Chữ ký mà compiler dựa vào
+### 1.1. Signatures the compiler relies on
 
-| Wrapper | `sum` | `min` | `max` | Kiểu kết quả |
+| Wrapper | `sum` | `min` | `max` | Result type |
 | --- | --- | --- | --- | --- |
 | `Integer` | `static int sum(int,int)` | `static int min(int,int)` | `static int max(int,int)` | `int` |
 | `Long` | `static long sum(long,long)` | `static long min(long,long)` | `static long max(long,long)` | `long` |
 | `Double` | `static double sum(double,double)` | `static double min(double,double)` | `static double max(double,double)` | `double` |
 | `Float` | `static float sum(float,float)` | `static float min(float,float)` | `static float max(float,float)` | `float` |
 
-Cả bốn wrapper đều có các phương thức này trong Java hiện hành. Không tồn tại một bộ `Byte::sum` hay `Short::sum` tương tự; với `byte`/`short`, phép số học Java thường được **numeric promotion** lên `int`, nên có thể chuyển sang `IntStream`/`IntBinaryOperator` tùy yêu cầu.
+All four wrappers provide these methods in current Java. No equivalent `Byte::sum` or `Short::sum` exists; with `byte`/`short`, Java arithmetic typically performs **numeric promotion** to `int`, so you can convert to `IntStream`/`IntBinaryOperator` as needed.
 
-**Lưu ý về `Math`:** `Math.min`/`Math.max` cũng có các overload cho kiểu nguyên thủy; hai cách đều hợp lệ. `Integer::sum` giúp tham chiếu rõ phép cộng kiểu `int`, còn `Math::addExact` là phép cộng **kiểm tra overflow**, **không** cùng hành vi như `Integer::sum`.
+**Note on `Math`:** `Math.min`/`Math.max` also have primitive overloads; both forms are valid. `Integer::sum` cleanly references `int` addition, whereas `Math::addExact` is **overflow-checked** addition, **not** identical in behavior to `Integer::sum`.
 
-### 1.2. Ý nghĩa của `::`
+### 1.2. Meaning of `::`
 
-`Integer::sum` **không gọi** `sum` ngay tại vị trí viết. Nó là method-reference expression được compiler ghép với một **target functional interface**. Ví dụ:
+`Integer::sum` **does not invoke** `sum` at the site where it is written. It is a method-reference expression matched by the compiler to a **target functional interface**. For example:
 
 ```java
 IntBinaryOperator op = Integer::sum;
@@ -71,23 +71,23 @@ IntBinaryOperator op = Integer::sum;
 int result = op.applyAsInt(7, 5); // 12
 ```
 
-Đây là mã trong phương thức. Nếu viết `Integer.sum(7,5)`, phép tính xảy ra ngay; nếu viết `Integer::sum`, hàm được **truyền để gọi sau**.
+This is code inside a method. Writing `Integer.sum(7,5)` computes immediately; writing `Integer::sum` **passes a function to be called later**.
 
-Thông thường không thể viết `var op = Integer::sum;` vì method reference cần target type để suy luận kiểu hàm (Java 17 vẫn yêu cầu ngữ cảnh phù hợp). Hãy khai báo `IntBinaryOperator`, `BinaryOperator<Integer>` hoặc truyền trực tiếp cho method có tham số functional interface rõ ràng.
+Ordinarily you cannot write `var op = Integer::sum;` because a method reference requires a target type for functional type inference (Java 17 still requires an appropriate target context). Declare `IntBinaryOperator`, `BinaryOperator<Integer>`, or pass it directly to a method with a clear functional interface parameter.
 
-## 2. Các functional interface thích hợp
+## 2. Matching functional interfaces
 
-| Interface | Phương thức trừu tượng | Dạng dữ liệu | Ví dụ |
+| Interface | Abstract method | Data shape | Example |
 | --- | --- | --- | --- |
-| `IntBinaryOperator` | `int applyAsInt(int,int)` | Hai `int`, trả `int` | `Integer::sum` |
-| `LongBinaryOperator` | `long applyAsLong(long,long)` | Hai `long` | `Long::min` |
-| `DoubleBinaryOperator` | `double applyAsDouble(double,double)` | Hai `double` | `Double::max` |
-| `BinaryOperator<T>` | `T apply(T,T)` | Hai object cùng kiểu `T` | `Integer::sum` khi `T=Integer` |
-| `BiFunction<T,U,R>` | `R apply(T,U)` | Hai kiểu đầu vào có thể khác | Có thể nhận tham chiếu phương thức tương thích |
+| `IntBinaryOperator` | `int applyAsInt(int,int)` | Two `int`s, returns `int` | `Integer::sum` |
+| `LongBinaryOperator` | `long applyAsLong(long,long)` | Two `long`s | `Long::min` |
+| `DoubleBinaryOperator` | `double applyAsDouble(double,double)` | Two `double`s | `Double::max` |
+| `BinaryOperator<T>` | `T apply(T,T)` | Two objects of same type `T` | `Integer::sum` when `T=Integer` |
+| `BiFunction<T,U,R>` | `R apply(T,U)` | Two potentially different input types | Can accept a compatible method reference |
 
-Các primitive-specialized interfaces hạn chế **boxing/unboxing**, nhất là khi tính trên mảng số lớn hoặc primitive streams. `BinaryOperator<Integer>` hoạt động với object `Integer`; các phương thức `Integer.sum(int,int)` vẫn có thể được thích nghi qua unboxing đầu vào và boxing kết quả.
+Primitive-specialized interfaces avoid **boxing/unboxing** overhead, especially over large numeric arrays or primitive streams. `BinaryOperator<Integer>` works with `Integer` objects; `Integer.sum(int,int)` can still be adapted via input unboxing and result boxing.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.function.BinaryOperator;
@@ -100,23 +100,23 @@ int x = primitive.applyAsInt(2, 3);
 Integer y = boxed.apply(2, 3);
 ```
 
-**Đây là đoạn bên trong class/method** (không đặt `import` trong thân method khi dùng thực tế). Kết quả `x == 5` và `y == 5`.
+**This snippet sits inside a class/method** (do not place `import` statements inside a method body in real code). The results are `x == 5` and `y == 5`.
 
-### 2.1. Không nhầm BinaryOperator với Comparator
+### 2.1. Do not confuse `BinaryOperator` with `Comparator`
 
-`BinaryOperator<Integer> max = Integer::max` trả **một giá trị lớn hơn** trong hai giá trị. `Comparator<Integer>` thì trả một `int` **âm/0/dương** để thể hiện quan hệ thứ tự giữa hai object. Hai giao diện có chữ ký logic khác nhau dù cả hai có thể nhận hai đầu vào.
+`BinaryOperator<Integer> max = Integer::max` returns **the larger value** of two values. `Comparator<Integer>` returns a **negative/0/positive** `int` indicating the ordering relation between two objects. The two interfaces have different logical contracts even though both take two inputs.
 
-`Integer::compare` phù hợp với `Comparator<Integer>`; `Integer::max` phù hợp với `BinaryOperator<Integer>` hoặc `IntBinaryOperator`. Không thay thế ngẫu nhiên.
+`Integer::compare` fits `Comparator<Integer>`; `Integer::max` fits `BinaryOperator<Integer>` or `IntBinaryOperator`. Never substitute one for the other casually.
 
-### 2.2. Method reference không đồng nghĩa hoàn toàn với mọi lambda có side effect
+### 2.2. A method reference is not equivalent to an arbitrary stateful lambda
 
-`Integer::sum` không có side effect và không giữ mutable state. Một lambda như `(a,b) -> { counter++; return a+b; }` **không tương đương về tính an toàn**, đặc biệt khi đưa vào parallel stream. Các accumulator của `reduce` phải đáp ứng contract stateless/non-interfering/associative; side effect dùng biến chung có thể gây race và kết quả phụ thuộc lịch chạy.
+`Integer::sum` has no side effects and holds no mutable state. A lambda such as `(a,b) -> { counter++; return a+b; }` is **not equivalent in safety**, especially in parallel streams. `reduce` accumulators must satisfy the stateless/non-interfering/associative contract; side effects on shared variables cause data races and schedule-dependent outcomes.
 
-Nếu chỉ cần phép cộng, min, max trên số nguyên thủy, phương thức có sẵn thường rõ ý và dễ kiểm tra hơn một callback tự viết.
+When you only need primitive addition, min, or max, built-in methods are cleaner and easier to verify than custom callbacks.
 
-## 3. Ví dụ Java 17+: Các toán tử primitive và boxed
+## 3. Java 17+ example: primitive and boxed operators
 
-Tạo file **`ArithmeticOperatorsDemo.java`**:
+Create **`ArithmeticOperatorsDemo.java`**:
 
 ```java
 import java.util.function.BinaryOperator;
@@ -165,14 +165,14 @@ public class ArithmeticOperatorsDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 17 ArithmeticOperatorsDemo.java
 java ArithmeticOperatorsDemo
 ```
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ```text
 Integer sum: 20
@@ -184,20 +184,20 @@ Boxed max: 12
 Float sum: 3.75
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- Tổng `8 + (-3) + 5 + 10 = 20`.
-- Min là `-3`; max là `10`.
-- Hai số `2_000_000_000L` được cộng thành `4_000_000_000L`, vượt `int` nhưng còn trong `long`.
-- Tổng `3.5 - 2.0 + 4.25 = 5.75` là giá trị có thể biểu diễn chính xác trong ví dụ nhỏ này.
-- `BinaryOperator<Integer>` nhận hai `Integer`, còn `IntBinaryOperator` dùng `int`. Cả hai có thể dùng `Integer::max` đúng ngữ cảnh.
-- `Float::sum` cũng là API hiện hành; dòng cuối gọi trực tiếp `Float.sum` để cho thấy overload `float` tồn tại.
+- Sum `8 + (-3) + 5 + 10 = 20`.
+- Min is `-3`; max is `10`.
+- Two `2_000_000_000L` values sum to `4_000_000_000L`, exceeding `int` yet fitting within `long`.
+- Sum `3.5 - 2.0 + 4.25 = 5.75` is exact in this small binary-representable example.
+- `BinaryOperator<Integer>` accepts two `Integer`s, while `IntBinaryOperator` uses `int`. Both work with `Integer::max` in the right context.
+- `Float::sum` is also a current API; the last line calls `Float.sum` directly to show the `float` overload exists.
 
-**Đây là ví dụ về hợp đồng toán tử và reducer**, không phải benchmark chứng minh method reference nhanh hơn lambda. Compiler/runtime có thể tối ưu khác nhau, nên chọn theo độ rõ nghĩa và kiểu dữ liệu phù hợp trước.
+**This example demonstrates operator contracts and reducers**, not a benchmark claiming method references outperform lambdas. Compiler/runtime optimizations vary, so prioritize clarity and appropriate data types first.
 
-## 4. `reduce`: Operator, identity và tính kết hợp
+## 4. `reduce`: operators, identities, and associativity
 
-`IntStream.reduce(identity, op)` ghép nhiều phần tử thành một kết quả bằng hàm hai ngôi `op`. Khi stream có phần tử `x1, x2, x3`, cách hiểu tuần tự điển hình của tổng là:
+`IntStream.reduce(identity, op)` combines elements into one result using binary operator `op`. For a stream of `x1, x2, x3`, the typical sequential evaluation of a sum is:
 
 ```text
 result = identity
@@ -207,22 +207,22 @@ result = op(result, x3)
 ...
 ```
 
-Tuy nhiên **Stream API không bắt buộc mọi reduction được thực thi tuần tự**, đặc biệt khi gọi `parallel()`. Vì thế cần các tính chất đại số:
+However, **the Stream API does not require reductions to run sequentially**, especially with `parallel()`. Hence algebraic properties matter:
 
-1. **Associative:** `op(op(a,b),c)` phải có kết quả tương thích với `op(a,op(b,c))`.
-2. **Identity:** `op(identity,x) == x` cho mọi `x` của miền giá trị, và theo hợp đồng hai chiều của phép toán.
-3. **Stateless/non-interfering:** Hàm không dựa vào hoặc sửa dữ liệu shared mutable ngoài stream.
-4. **Kiểu dữ liệu và ngữ nghĩa đúng:** Phép cộng có thể overflow hoặc trôi sai số, dù code đúng kiểu.
+1. **Associative:** `op(op(a,b),c)` must yield results compatible with `op(a,op(b,c))`.
+2. **Identity:** `op(identity,x) == x` for every `x` in the domain, symmetrically per the operator's contract.
+3. **Stateless/non-interfering:** the function neither depends on nor mutates shared external mutable state.
+4. **Right type and semantics:** addition can overflow or accumulate floating-point rounding drift even when the types compile cleanly.
 
-`sum`, `min`, `max` trên `int` là các phép gộp hợp lý, miễn là chấp nhận ngữ nghĩa overflow của `int`. Với số thực `double`, phép cộng **không kết hợp tuyệt đối** do rounding; xem phần riêng để không hứa các kết quả bit-for-bit giống nhau khi song song.
+`sum`, `min`, and `max` on `int` are valid combiners provided `int` overflow semantics are acceptable. For `double`, addition is **not strictly associative** due to rounding; see the dedicated section below rather than expecting bitwise-identical parallel results.
 
-### 4.1. Chọn identity đúng
+### 4.1. Choosing the right identity
 
-| Phép toán | Kiểu | Identity phù hợp cho `reduce(identity, op)` |
+| Operation | Type | Appropriate identity for `reduce(identity, op)` |
 | --- | --- | --- |
-| Tổng | `int` | `0` |
-| Tổng | `long` | `0L` |
-| Tổng | `double` | Thông thường `0.0` về giá trị số học; chú ý dấu `±0.0` |
+| Sum | `int` | `0` |
+| Sum | `long` | `0L` |
+| Sum | `double` | Ordinarily `0.0` numerically; mind signed `±0.0` |
 | Min | `int` | `Integer.MAX_VALUE` |
 | Max | `int` | `Integer.MIN_VALUE` |
 | Min | `long` | `Long.MAX_VALUE` |
@@ -231,53 +231,53 @@ Tuy nhiên **Stream API không bắt buộc mọi reduction được thực thi 
 | Max | `double` | `Double.NEGATIVE_INFINITY` |
 | Min/Max | `float` | `Float.POSITIVE_INFINITY` / `Float.NEGATIVE_INFINITY` |
 
-Vì sao min không dùng 0? Với tập các số dương `[4,7,2]`, gọi `reduce(0,Integer::min)` sẽ trả **0**, mặc dù **0 không xuất hiện** trong dữ liệu. Identity đúng là `Integer.MAX_VALUE`, vì `min(MAX_VALUE,x)==x` với mọi giá trị `int`.
+Why shouldn't `min` use 0? For positive numbers `[4,7,2]`, `reduce(0,Integer::min)` returns **0**, even though **0 does not appear** in the data. The true identity is `Integer.MAX_VALUE`, since `min(MAX_VALUE,x)==x` for every `int`.
 
-Vì sao max không dùng 0? Với tập toàn âm `[-7,-2,-5]`, `reduce(0,Integer::max)` sẽ trả **0** dù max thực tế là `-2`. Identity đúng là `Integer.MIN_VALUE`.
+Why shouldn't `max` use 0? For all-negative numbers `[-7,-2,-5]`, `reduce(0,Integer::max)` returns **0** even though the real maximum is `-2`. The true identity is `Integer.MIN_VALUE`.
 
-### 4.2. Min và max là các phép có tính idempotent
+### 4.2. `min` and `max` are idempotent
 
-`min(x,x)==x` và `max(x,x)==x`. Ngoài tính kết hợp, min/max còn có tính **giao hoán** đối với `int/long`: `min(a,b)==min(b,a)`. Những tính chất đó làm chúng phù hợp cho phép gộp kết quả từ nhiều partition.
+`min(x,x)==x` and `max(x,x)==x`. Besides associativity, `min`/`max` are also **commutative** on `int`/`long`: `min(a,b)==min(b,a)`. These properties make them ideal for merging partial results across partitions.
 
-`sum` giao hoán trên toán học số nguyên, nhưng `int/long` của Java có overflow. Với phép cộng thường, kết quả là **wrap-around theo độ rộng bit cố định**, nên phép cộng vẫn có tính kết hợp theo số học modulo tương ứng; dù vậy kết quả có thể **không bằng tổng toán học chính xác**. Không biến tính chất kỹ thuật của wrap-around thành lý do dùng `Integer::sum` cho kế toán cần kết quả không tràn.
+Mathematical integer `sum` is commutative, though Java `int`/`long` can overflow. Ordinary addition **wraps modulo fixed bit width**, so it remains associative in modular arithmetic even though the result may **not equal the exact mathematical sum**. Never use the modular associativity of wrap-around as an excuse to use `Integer::sum` for accounting that forbids overflow.
 
-### 4.3. Reduce có identity và không có identity
+### 4.3. `reduce` with and without an identity
 
 ```java
 int total = IntStream.of(4, 7, 2)
         .reduce(0, Integer::sum); // 13
 
 OptionalInt minimum = IntStream.of(4, 7, 2)
-        .reduce(Integer::min);    // Có giá trị 2
+        .reduce(Integer::min);    // Present: 2
 
 OptionalInt nothing = IntStream.empty()
         .reduce(Integer::min);    // OptionalInt.empty()
 ```
 
-Đây là mã trong method (import `OptionalInt` và `IntStream` nếu cần). Overload `reduce(IntBinaryOperator)` không yêu cầu identity, trả `OptionalInt` vì stream có thể **rỗng**.
+This code belongs inside a method (import `OptionalInt` and `IntStream` as needed). The `reduce(IntBinaryOperator)` overload requires no identity and returns `OptionalInt` because the stream may be **empty**.
 
-**Khuyến nghị:** Khi làm min/max trên dữ liệu có thể rỗng, `IntStream.min()`/`max()` hoặc `reduce(Integer::min/max)` trả `OptionalInt` thường **diễn đạt tốt hơn** so với dùng sentinel `MAX_VALUE`/`MIN_VALUE` rồi đoán stream rỗng.
+**Recommendation:** When computing min/max over data that may be empty, `IntStream.min()`/`max()` or `reduce(Integer::min/max)` returning `OptionalInt` usually **expresses intent much better** than passing a `MAX_VALUE`/`MIN_VALUE` sentinel and guessing whether the stream was empty.
 
-## 5. Tập rỗng: Không đánh đồng "không có dữ liệu" với một giá trị số
+## 5. Empty sets: never confuse "no data" with a numeric value
 
-Đây là điểm nghiệp vụ dễ sai:
+This is a common business mistake:
 
-- Tổng của tập rỗng theo định nghĩa reducer có identity 0 là **0**.
-- Min/max của tập rỗng **không có phần tử để chọn**, nên các terminal operations chuẩn `IntStream.min`/`max` trả `OptionalInt.empty()`.
-- `reduce(Integer.MAX_VALUE, Integer::min)` trên tập rỗng trả `Integer.MAX_VALUE` **theo hợp đồng identity**, không phải "minimum thực sự" của một tập không có dữ liệu.
-- Tương tự `reduce(Double.POSITIVE_INFINITY, Double::min)` trả `+Infinity` cho tập rỗng; đây là **sentinel**, không phải một minimum phát hiện từ dữ liệu.
+- The sum of an empty set under a reducer with identity 0 is **0**.
+- Min/max of an empty set **has no element to select**, so standard `IntStream.min`/`max` terminal operations return `OptionalInt.empty()`.
+- `reduce(Integer.MAX_VALUE, Integer::min)` on an empty set returns `Integer.MAX_VALUE` **by the identity contract**, not a "real minimum" observed in the data.
+- Similarly, `reduce(Double.POSITIVE_INFINITY, Double::min)` returns `+Infinity` for an empty set; this is a **sentinel**, not a minimum discovered from observations.
 
-Nếu dữ liệu có thể chứa thật `Integer.MAX_VALUE` hoặc `Double.POSITIVE_INFINITY`, chỉ nhìn giá trị sentinel **không thể phân biệt** tập rỗng với tập có phần tử tương ứng.
+If the data can legitimately contain `Integer.MAX_VALUE` or `Double.POSITIVE_INFINITY`, inspecting the sentinel alone **cannot distinguish** an empty set from a set containing that boundary element.
 
-### 5.1. Chọn API trực tiếp khi đơn giản hơn
+### 5.1. Prefer direct APIs when simpler
 
-`IntStream` có `sum()`, `min()`, `max()`, `summaryStatistics()`. Nếu chỉ cần một tổng, viết `data.sum()` thường rõ ràng hơn `data.reduce(0,Integer::sum)`. Method reference đặc biệt có ích khi **API khác** cần một toán tử gộp được truyền vào, hoặc khi bạn đang học cách biểu diễn generic reduction.
+`IntStream` has `sum()`, `min()`, `max()`, and `summaryStatistics()`. When you simply need a sum, `data.sum()` is clearer than `data.reduce(0,Integer::sum)`. Method references shine when **another API** accepts a combiner operator, or when expressing generic reductions.
 
-Không thể dùng **cùng một đối tượng stream** cho cả ba terminal operations; muốn ba kết quả, tạo stream mới hoặc dùng `summaryStatistics` khi phù hợp.
+You cannot reuse **the same stream instance** for three separate terminal operations; to get multiple metrics, create fresh streams or use `summaryStatistics` where appropriate.
 
-### 5.2. Java 17+ runnable: Identity đúng và sai
+### 5.2. Runnable Java 17+: right and wrong identities
 
-Tạo file **`ReductionIdentityDemo.java`**:
+Create **`ReductionIdentityDemo.java`**:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -322,7 +322,7 @@ public class ReductionIdentityDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ReductionIdentityDemo.java
@@ -343,11 +343,11 @@ Empty double min identity: Infinity
 Empty double max identity: -Infinity
 ```
 
-**Ý nghĩa:** Hai dòng `Wrong` là **lỗi cố ý** để chứng minh identity sai làm thay đổi kết quả. `OptionalInt` giữ được sự khác biệt giữa "có min" và "không có phần tử". Nếu muốn cung cấp giá trị mặc định cho tập rỗng, hãy quyết định **ở tầng nghiệp vụ**, ví dụ `orElse(fallback)`, và giải thích fallback đó là chính sách của ứng dụng chứ không phải min từ dữ liệu.
+**Meaning:** Both `Wrong` lines are **intentional bugs** proving that a bad identity corrupts the output. `OptionalInt` preserves the distinction between "has a min" and "no elements". If you want a default for empty inputs, decide it **at the business layer**—e.g. `orElse(fallback)`—and document that fallback as application policy rather than a data-derived minimum.
 
-## 6. Khi truyền vào Stream, không cần tự viết vòng lặp gộp
+## 6. Passing to Streams instead of writing manual accumulation loops
 
-Một số cách tính tổng `int` cùng mang ý nghĩa:
+Several equivalent ways to compute an `int` sum:
 
 ```java
 int a = IntStream.of(1, 2, 3).sum();
@@ -359,9 +359,9 @@ int c = IntStream.of(1, 2, 3)
         .reduce(0, (x, y) -> x + y);
 ```
 
-Cả ba đều trả 6. `sum()` ngắn gọn nhất cho yêu cầu chỉ tính tổng; `reduce` cho thấy cách truyền toán tử hai ngôi.
+All three return 6. `sum()` is the most concise when you simply want a sum; `reduce` illustrates passing a binary operator.
 
-Tương tự:
+Similarly:
 
 ```java
 OptionalInt a = IntStream.of(1, 2, 3).min();
@@ -373,21 +373,21 @@ OptionalInt d = IntStream.of(1, 2, 3)
         .reduce(Integer::max);
 ```
 
-Về mặt kết quả trên dữ liệu không có side effects, từng cặp tương ứng có cùng giá trị.
+On side-effect-free data, each corresponding pair yields the same value.
 
-### 6.1. So sánh primitive stream và boxed stream
+### 6.1. Comparing primitive streams vs. boxed streams
 
-| Kịch bản | Dạng đơn giản | Đặc điểm |
+| Scenario | Simple form | Characteristics |
 | --- | --- | --- |
-| Mảng `int[]` | `Arrays.stream(a).sum()` | `IntStream`, không boxing từng phần tử |
-| `List<Integer>` | `list.stream().mapToInt(Integer::intValue).sum()` | Chuyển từ object stream sang primitive |
-| `Stream<Integer>` | `stream.reduce(0,Integer::sum)` | `BinaryOperator<Integer>`, có thể boxing |
-| Cần min int và xét rỗng | `IntStream.min()` | Trả `OptionalInt` |
-| Cần max đối tượng theo thuộc tính | `stream.max(Comparator.comparing(...))` | Không dùng `Integer::max` cho object tùy ý |
+| `int[]` array | `Arrays.stream(a).sum()` | `IntStream`, no per-element boxing |
+| `List<Integer>` | `list.stream().mapToInt(Integer::intValue).sum()` | Converts object stream to primitive stream |
+| `Stream<Integer>` | `stream.reduce(0,Integer::sum)` | `BinaryOperator<Integer>`, may box/unbox |
+| Need `int` min and empty check | `IntStream.min()` | Returns `OptionalInt` |
+| Need object with max numeric property | `stream.max(Comparator.comparing(...))` | Do not use `Integer::max` on arbitrary objects |
 
-Với object có thuộc tính số, dùng `Comparator` để chọn **object**, không dùng `Integer::max` rồi mất các field khác.
+For objects with a numeric field, use `Comparator` to select the **object**, rather than `Integer::max` which discards all other fields.
 
-### 6.2. Ví dụ boxed và primitive
+### 6.2. Boxed and primitive example
 
 ```java
 int boxedSum = Stream.of(2, 3, 4)
@@ -404,29 +404,29 @@ int primitiveMax = IntStream.of(2, 3, 4)
         .max().orElseThrow();     // 4
 ```
 
-Đây là mã trong phương thức; import `java.util.stream.*`. `orElseThrow()` phù hợp vì các stream ở đây có phần tử; với tập rỗng, cần chính sách xử lý Optional.
+This is code inside a method; import `java.util.stream.*`. `orElseThrow()` works here because these streams are non-empty; for potentially empty sets, handle `Optional` appropriately.
 
-## 7. `Integer::sum` và vấn đề overflow
+## 7. `Integer::sum` and overflow issues
 
-`Integer.sum(a,b)` chỉ cộng như `a+b`. Nó **không kiểm tra overflow**. Với `int`:
+`Integer.sum(a,b)` simply computes `a+b`. It **does not check for overflow**. With `int`:
 
 ```java
 int wrapped = Integer.sum(Integer.MAX_VALUE, 1);
-// -2147483648, do wrap-around 32-bit.
+// -2147483648, due to 32-bit wrap-around.
 ```
 
-Nếu nghiệp vụ đòi tổng toán học chính xác, wrap-around là dữ liệu sai. Các cách xử lý:
+If business logic demands an exact mathematical sum, wrap-around produces corrupted data. Mitigations:
 
-1. **Widen trước khi cộng**: với phần tử `int` nhưng tổng có thể lớn hơn int, dùng `asLongStream()` hoặc `mapToLong`, rồi `Long::sum`.
-2. **Checked addition**: `Math.addExact(int,int)`/`Math.addExact(long,long)` ném `ArithmeticException` khi phép cộng tràn.
-3. **BigInteger**: khi tổng có thể vượt `long`, dùng `BigInteger::add` trên `Stream<BigInteger>` với `BigInteger.ZERO`.
-4. **Domain validation**: kiểm tra số phần tử, giới hạn dải giá trị và policy khi overflow, không âm thầm ép về kiểu nhỏ.
+1. **Widen before adding**: for `int` elements whose sum can exceed `int`, use `asLongStream()` or `mapToLong`, followed by `Long::sum`.
+2. **Checked addition**: `Math.addExact(int,int)`/`Math.addExact(long,long)` throw `ArithmeticException` on overflow.
+3. **BigInteger**: when totals can exceed `long`, use `BigInteger::add` on `Stream<BigInteger>` with `BigInteger.ZERO`.
+4. **Domain validation**: bound element counts, value ranges, and overflow policies rather than silently narrowing.
 
-**Cẩn thận:** `Long.sum` cũng có thể overflow nếu vượt phạm vi `long`. Việc widen từ int sang long chỉ giải quyết khi tổng thật sự vừa trong long.
+**Caution:** `Long.sum` can also overflow if the total exceeds `long`. Widening `int` to `long` helps only when the sum genuinely fits in `long`.
 
-### 7.1. Widen phải xảy ra trước phép cộng bị tràn
+### 7.1. Widening must happen before the overflowing addition
 
-Đúng:
+Correct:
 
 ```java
 long total = IntStream.of(Integer.MAX_VALUE, 1)
@@ -435,32 +435,32 @@ long total = IntStream.of(Integer.MAX_VALUE, 1)
 // 2147483648
 ```
 
-Sai về ý nghĩa:
+Semantically wrong:
 
 ```java
 long wrong = (long) IntStream.of(
         Integer.MAX_VALUE, 1).reduce(0, Integer::sum);
-// -2147483648 rồi mới chuyển sang long.
+// -2147483648 before casting to long.
 ```
 
-Một phép cast `(long)` sau khi `int` đã overflow **không phục hồi** các bit đã mất.
+Casting `(long)` after `int` has overflowed **cannot recover** the lost bits.
 
-### 7.2. Checked addition không thay thế BigInteger trong mọi tình huống
+### 7.2. Checked addition does not replace `BigInteger` in all cases
 
-`Math::addExact` có thể dùng như `IntBinaryOperator`:
+`Math::addExact` can serve as an `IntBinaryOperator`:
 
 ```java
 int checked = IntStream.of(1_000, 2_000)
         .reduce(0, Math::addExact); // 3000
 ```
 
-Nếu một phép cộng trung gian overflow, exception được ném. Tuy nhiên với phép reduce song song, thứ tự nhóm phần tử có thể khác nhau. Có các tập dữ liệu **tổng cuối vừa kiểu** nhưng một cách nhóm trung gian lại overflow; vì vậy checked addition có thể phát hiện overflow theo **thứ tự thực thi**, chứ không là lời hứa rằng chỉ tổng toán học cuối mới được xét.
+If any intermediate addition overflows, an exception is thrown. However, in parallel reductions, element grouping order can vary. For some datasets where the **final sum fits the type**, one intermediate grouping can still overflow; thus checked addition detects overflow according to **execution order**, rather than guaranteeing that only the final mathematical sum matters.
 
-Nếu yêu cầu chính xác không phụ thuộc cách grouping, dùng `BigInteger` hoặc một giải pháp số học có kiểm tra miền đầu vào, không đổi tất cả phép cộng thành `Math.addExact` rồi mặc định tương đương tổng toán học tùy thứ tự.
+If exactness independent of grouping order is required, use `BigInteger` or input-range validation rather than swapping every addition for `Math.addExact` and assuming order-invariance.
 
-## 8. Java 17+ runnable: Wrap-around, widen và checked sum
+## 8. Runnable Java 17+: wrap-around, widening, and checked sum
 
-Tạo file **`ArithmeticOverflowDemo.java`**:
+Create **`ArithmeticOverflowDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -498,7 +498,7 @@ public class ArithmeticOverflowDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ArithmeticOverflowDemo.java
@@ -514,35 +514,35 @@ BigInteger exact: 2147483649
 Checked overflow: true
 ```
 
-**Phân tích:** Trong phép int đầu, `MAX_VALUE + 1` vượt miền 32-bit, wrap về `MIN_VALUE`. Với long, tổng `2147483648` còn hợp lệ; với BigInteger, thêm một phần tử 1 nữa tạo `2147483649` chính xác. `Math.addExact` phát hiện overflow và ném exception như đã dự kiến.
+**Analysis:** In the first `int` sum, `MAX_VALUE + 1` exceeds 32 bits and wraps to `MIN_VALUE`. In `long`, `2147483648` is valid; with `BigInteger`, adding another `1` yields `2147483649` accurately. `Math.addExact` catches the overflow and throws as expected.
 
-**Đừng nhầm hiệu năng:** BigInteger cấp phát object và có chi phí cao hơn primitive; chỉ dùng khi miền dữ liệu/độ chính xác yêu cầu. Đừng vì muốn tránh boxing mà chấp nhận số liệu nghiệp vụ sai.
+**Do not confuse performance trade-offs:** `BigInteger` allocates objects and costs more than primitives; use it when range or precision demands it. Never accept wrong business totals just to avoid boxing.
 
-## 9. Min/max của double: NaN, infinity và ±0.0
+## 9. `double` min/max: `NaN`, infinity, and `±0.0`
 
-`Double.min` và `Double.max` về hành vi tương đương `Math.min`/`Math.max` trên `double`. Chúng **không** chỉ là phép so sánh ngây thơ:
+`Double.min` and `Double.max` behave identically to `Math.min`/`Math.max` on `double`. They are **not** a naive ternary comparison:
 
 ```java
 double smaller = a < b ? a : b;
 ```
 
-Dòng trên là **mã minh họa** nhưng không mô phỏng đúng mọi trường hợp `NaN` và `-0.0`.
+That line is an **illustrative snippet**, yet fails to match `NaN` and `-0.0` edge cases.
 
-### 9.1. Quy tắc IEEE 754 cần nhớ
+### 9.1. IEEE 754 rules to remember
 
-- Nếu **một toán hạng là NaN**, `Double.min`/`Double.max` trả NaN.
-- Giữa `+0.0` và `-0.0`, min là **-0.0**, max là **+0.0**.
-- `Double.POSITIVE_INFINITY` lớn hơn mọi số hữu hạn; `Double.NEGATIVE_INFINITY` nhỏ hơn mọi số hữu hạn.
-- `Double.sum` dùng cộng dấu phẩy động thông thường, có quy tắc infinity, NaN, rounding của Java.
-- `Float.min/max/sum` có ngữ nghĩa tương ứng trên kiểu `float`, với độ chính xác thấp hơn `double`.
+- If **either operand is `NaN`**, `Double.min`/`Double.max` returns `NaN`.
+- Between `+0.0` and `-0.0`, min is **`-0.0`** and max is **`+0.0`**.
+- `Double.POSITIVE_INFINITY` is greater than every finite number; `Double.NEGATIVE_INFINITY` is less than every finite number.
+- `Double.sum` performs standard floating-point addition, following Java's infinity, `NaN`, and rounding rules.
+- `Float.min/max/sum` have matching semantics on `float`, with lower precision than `double`.
 
-Trong Java, `-0.0 == +0.0` là true khi dùng `==`, nhưng hai giá trị **khác nhau về raw sign bit**, dễ nhận ra qua phép nghịch đảo: `1.0 / -0.0` là `-Infinity`, còn `1.0 / +0.0` là `Infinity`.
+In Java, `-0.0 == +0.0` evaluates to `true` under `==`, yet the two **differ in raw sign bit**, observable via reciprocals: `1.0 / -0.0` is `-Infinity`, whereas `1.0 / +0.0` is `Infinity`.
 
-### 9.2. Không bỏ NaN âm thầm bằng một quy tắc ngây thơ
+### 9.2. Do not silently drop `NaN` using a naive rule
 
-Nếu dữ liệu có NaN, `Double::min` và `Double::max` sẽ lan truyền NaN. Một ứng dụng có thể chọn policy **bỏ qua NaN**, **từ chối input**, hoặc **báo metric dữ liệu không hợp lệ**, nhưng phải diễn đạt policy rõ trước khi reduce.
+If inputs contain `NaN`, `Double::min` and `Double::max` propagate `NaN`. An application may choose to **ignore `NaN`**, **reject the input**, or **emit an invalid-data metric**, but must decide that policy before reducing.
 
-Nếu tự filter:
+If filtering manually:
 
 ```java
 double minFiniteOrNonNaN = values
@@ -551,17 +551,17 @@ double minFiniteOrNonNaN = values
         .orElseThrow();
 ```
 
-Đây là đoạn trong một phương thức với `values` là **một `DoubleStream` chưa được sử dụng**. Kết quả có thể vẫn là `±Infinity`; filter này chỉ bỏ NaN. Nếu yêu cầu **chỉ số hữu hạn**, dùng thêm `Double.isFinite(v)`. Khi tất cả phần tử bị lọc, `orElseThrow()` sẽ ném do tập rỗng; ứng dụng phải xử lý phù hợp.
+This snippet belongs in a method with an unconsumed **`DoubleStream` `values`**. The result can still be `±Infinity`; this filter removes only `NaN`. To allow **finite numbers only**, filter with `Double.isFinite(v)` instead. If all elements are filtered out, `orElseThrow()` throws on emptiness; handle that appropriately.
 
-### 9.3. Identity double min/max
+### 9.3. `double` min/max identities
 
-`Double.POSITIVE_INFINITY` là identity của `Double::min`; `Double.NEGATIVE_INFINITY` là identity của `Double::max` trên cách gộp này, với NaN được lan truyền. Nhưng một kết quả Infinity sau reduce có identity **không chứng minh** có dữ liệu thực. Nếu cần phân biệt absent, dùng overload không identity của `reduce` để nhận `OptionalDouble` hoặc `DoubleStream.min()/max()`.
+`Double.POSITIVE_INFINITY` is the identity of `Double::min`; `Double.NEGATIVE_INFINITY` is the identity of `Double::max` for this combiner, propagating `NaN`. Yet an `Infinity` outcome from an identity-based reduction **does not prove** real data was present. To distinguish absence, use the identity-free `reduce` overload returning `OptionalDouble`, or `DoubleStream.min()/max()`.
 
-## 10. Phép cộng số thực không kết hợp tuyệt đối
+## 10. Floating-point addition is not strictly associative
 
-Trên toán học thực, `(a+b)+c == a+(b+c)`. Với IEEE 754 `double`, rounding ở mỗi phép cộng khiến đẳng thức này có thể **không đúng**.
+In real arithmetic, `(a+b)+c == a+(b+c)`. With IEEE 754 `double`, rounding after each addition can break this equality.
 
-Chọn:
+Choose:
 
 ```text
 a = 1e16
@@ -569,38 +569,38 @@ b = -1e16
 c = 1.0
 ```
 
-- `Double.sum(Double.sum(a,b),c)`: trước hết `a+b = 0.0`, rồi +1.0 → **1.0**.
-- `Double.sum(a, Double.sum(b,c))`: `b+1.0` không giữ nổi phần 1 ở độ lớn đó, vẫn gần `-1e16`; cộng lại với `a` → **0.0**.
+- `Double.sum(Double.sum(a,b),c)`: first `a+b = 0.0`, then `+1.0` → **1.0**.
+- `Double.sum(a, Double.sum(b,c))`: `b+1.0` loses the `1` at that magnitude, remaining near `-1e16`; adding `a` → **0.0**.
 
-Đó là lý do phép `Double::sum` **không đáp ứng tính kết hợp bit-for-bit** mà một reducer song song thường cần để cho ra kết quả hoàn toàn giống nhau giữa mọi cách partition.
+This is why `Double::sum` **is not bitwise-associative** as a parallel reducer would need in order to guarantee identical results under arbitrary partitioning.
 
-**Không kết luận "parallel stream bị lỗi".** Scheduler được phép gộp theo thứ tự khác; giới hạn nằm ở số học dấu phẩy động. Nếu nghiệp vụ đòi tính tái lập chính xác, phải chọn thuật toán tổng, thứ tự xử lý, miền dữ liệu và mức độ song song thích hợp.
+**Do not conclude "parallel streams are buggy".** The scheduler is permitted to combine in different orders; the limitation comes from floating-point arithmetic itself. If strict reproducibility is required, choose an appropriate summation algorithm, ordering, numeric domain, and parallelism model.
 
-### 10.1. `DoubleStream.sum()` không luôn tương đương `reduce(0,Double::sum)`
+### 10.1. `DoubleStream.sum()` is not always identical to `reduce(0,Double::sum)`
 
-Tài liệu `DoubleStream.sum` nêu rõ phép sum có thể dùng **compensated summation** hoặc cách gộp khác để cải thiện sai số. Vì vậy không mặc định:
+The `DoubleStream.sum` documentation explicitly notes that `sum` may use **compensated summation** or other techniques to reduce rounding error. Therefore, never assume:
 
 ```java
 stream.sum()
 ```
 
-và
+and
 
 ```java
 stream.reduce(0.0, Double::sum)
 ```
 
-luôn cho cùng các bit kết quả. Đây là **hai đoạn minh họa**, biến `stream` là một DoubleStream dùng **một lần**; trong thực tế phải tạo hai stream riêng để so sánh.
+always return identical bit patterns. These are **two illustrative fragments** (`stream` is a single-use `DoubleStream`; in practice create two separate streams to compare).
 
-### 10.2. Identity zero và signed zero
+### 10.2. Zero identity and signed zero
 
-Với phép cộng double, `+0.0` là identity **theo giá trị số học thông thường**, nhưng IEEE 754 có phân biệt dấu zero: ví dụ cộng `+0.0` với `-0.0` có thể tạo `+0.0` thay vì giữ `-0.0`. Nếu chương trình yêu cầu giữ sign bit của zero, cần xử lý rõ, không dựa vào reduce với identity để bảo toàn tất cả đặc tính bit-level.
+For `double` addition, `+0.0` is the **numeric** identity, yet IEEE 754 distinguishes zero signs: adding `+0.0` and `-0.0` yields `+0.0` rather than preserving `-0.0`. If your program requires preserving zero's sign bit, handle it explicitly rather than relying on an identity reduction to preserve bit-level details.
 
-Một số hệ thống tính toán chấp nhận sai khác nhỏ; một số hệ thống ledger, signature, scientific reproducibility thì không. Không có phương thức `sum` duy nhất đáp ứng mọi hợp đồng độ chính xác.
+Some computations tolerate small rounding drift; ledgers, cryptographic signatures, and exact scientific reproducibility do not. No single `sum` method satisfies every precision contract.
 
-## 11. Java 17+ runnable: NaN, signed zero và thứ tự cộng
+## 11. Runnable Java 17+: `NaN`, signed zero, and addition order
 
-Tạo file **`FloatingOperatorsDemo.java`**:
+Create **`FloatingOperatorsDemo.java`**:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -650,7 +650,7 @@ public class FloatingOperatorsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 FloatingOperatorsDemo.java
@@ -673,13 +673,13 @@ Empty max identity: -Infinity
 Empty min optional: false
 ```
 
-**Ý nghĩa:** Các kết quả về signed zero, NaN và nhóm phép cộng là tính chất số học, không phải scheduler. Ví dụ gọi từng phép trực tiếp để stdout ổn định. Trong parallel reduction thực tế, cách nhóm có thể khác và có thể cho kết quả bit-level khác. Nên test bằng dung sai/thuật toán thích hợp nếu yêu cầu chấp nhận sai số, hoặc chọn cách tính exact nếu không chấp nhận.
+**Meaning:** Signed zero, `NaN`, and grouping effects are arithmetic properties, not scheduler artifacts. The example invokes each operation directly so stdout is deterministic. In actual parallel reductions, grouping can differ and yield different bit-level results. Test with appropriate tolerances/algorithms if approximation is allowed, or use exact arithmetic otherwise.
 
-## 12. `Map.merge`: Dùng sum/min/max để gộp theo khóa
+## 12. `Map.merge`: using `sum`/`min`/`max` to aggregate by key
 
-`Map.merge(key, value, remappingFunction)` nhận một `BiFunction` để gộp **giá trị cũ** với **giá trị mới đi vào** khi khóa đã tồn tại.
+`Map.merge(key, value, remappingFunction)` takes a `BiFunction` to combine the **old value** with the **new incoming value** when the key already exists.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Integer> scores = new HashMap<>();
@@ -688,49 +688,49 @@ scores.merge("java", 1, Integer::sum);
 scores.merge("java", 1, Integer::sum); // "java" -> 2
 ```
 
-Đây là đoạn trong method, import `java.util.Map` và `HashMap`.
+This snippet runs inside a method; import `java.util.Map` and `HashMap`.
 
-Với `Integer::max`:
+With `Integer::max`:
 
 ```java
 scores.merge("java", 10, Integer::max);
-// Giữ giá trị lớn hơn giữa old và 10.
+// Keeps the larger of old and 10.
 ```
 
-Với `Integer::min`:
+With `Integer::min`:
 
 ```java
 scores.merge("java", 3, Integer::min);
-// Giữ giá trị nhỏ hơn giữa old và 3.
+// Keeps the smaller of old and 3.
 ```
 
-### 12.1. Callback merge KHÔNG chạy khi khóa absent
+### 12.1. The merge callback does NOT run when the key is absent
 
-Nếu `key` chưa có mapping hoặc đang map tới null trong một `Map` cho phép null, `merge` có thể gắn trực tiếp `value` mà **không gọi callback**. Vì vậy:
+If `key` has no mapping yet, or is mapped to `null` in a `Map` permitting null values, `merge` associates `value` directly **without invoking the callback**. Thus:
 
 ```java
 scores.merge("new", 10, Integer::min);
 ```
 
-trên khóa absent sẽ lưu **10**, không dùng một identity toàn cục nào như Integer.MAX_VALUE. Đây là cơ chế **gộp hai giá trị khi cùng khóa**, khác với `Stream.reduce(identity, op)` trên toàn tập.
+on an absent key stores **10**, without needing any global identity like `Integer.MAX_VALUE`. This is **combining two values per key**, distinct from `Stream.reduce(identity, op)` over an entire collection.
 
-### 12.2. Không gộp kiểu sai
+### 12.2. Do not mix types when merging
 
-`Map<String, Long>` cần `Long::sum` chứ không nên ép `Integer::sum` rồi cast. `Map<String, Double>` có thể dùng `Double::max`, nhưng phải hiểu NaN, -0.0 và precision.
+`Map<String, Long>` requires `Long::sum`, not forcing `Integer::sum` and casting. `Map<String, Double>` can use `Double::max`, provided you account for `NaN`, `-0.0`, and precision.
 
-**Bản chất thread safety phụ thuộc loại map:** `HashMap.merge` không an toàn khi nhiều thread cùng sửa map mà không đồng bộ. `ConcurrentHashMap.merge` có contract cập nhật **nguyên tử theo khóa** và yêu cầu callback ngắn, không sửa chính map; method reference thuần như `Integer::sum` rất phù hợp. Tuy nhiên, toàn phép gộp nhiều khóa **không** thành giao dịch nguyên tử.
+**Thread safety depends on the map implementation:** `HashMap.merge` is unsafe under concurrent unsynchronized modification. `ConcurrentHashMap.merge` guarantees **per-key atomic updates** and requires a short callback that does not modify the map itself; pure method references like `Integer::sum` fit nicely. However, merging across multiple keys does **not** form a multi-key atomic transaction.
 
-### 12.3. Ví dụ tính thống kê theo nhãn
+### 12.3. Examples of label-based aggregation
 
-- Đếm mỗi sự kiện: `map.merge(category, 1, Integer::sum)`.
-- Điểm cao nhất của một nhóm: `map.merge(category, score, Integer::max)`.
-- Giá thấp nhất của một nhóm: `map.merge(category, price, Integer::min)`.
+- Event counting: `map.merge(category, 1, Integer::sum)`.
+- Highest score per group: `map.merge(category, score, Integer::max)`.
+- Lowest price per group: `map.merge(category, price, Integer::min)`.
 
-Khi dữ liệu có thể vượt `Integer.MAX_VALUE`, cần chọn `Long` hoặc cấu trúc chính xác hơn. Khi nhóm có giá trị missing/null, phải xác định policy trước khi merge, thay vì mong `Integer::min` hiểu null.
+When counts can exceed `Integer.MAX_VALUE`, choose `Long` or a safer structure. When groups can contain missing/`null` values, define a policy before merging rather than expecting `Integer::min` to accept `null`.
 
-## 13. `Collectors.toMap`: Dùng toán tử để giải quyết khóa trùng
+## 13. `Collectors.toMap`: resolving duplicate keys with an operator
 
-`Collectors.toMap(keyMapper, valueMapper, mergeFunction)` nhận toán tử gộp khi **hai phần tử nguồn sinh cùng key**.
+`Collectors.toMap(keyMapper, valueMapper, mergeFunction)` takes a merge function invoked whenever **two source elements map to the same key**.
 
 ```java
 Map<String, Integer> best = rows.stream()
@@ -740,21 +740,21 @@ Map<String, Integer> best = rows.stream()
                 Integer::max));
 ```
 
-Đây là **đoạn minh họa trong class** có kiểu `Row` và biến `rows` giả định; không phải chương trình độc lập. Ý nghĩa là với cùng key, giữ **score lớn nhất**.
+This is an **illustrative snippet inside a class** assuming type `Row` and variable `rows`; it is not a standalone program. For identical keys, it keeps the **highest score**.
 
-### 13.1. Phải hiểu dữ liệu trùng key
+### 13.1. Handle duplicate keys explicitly
 
-Nếu không truyền merge function mà dữ liệu sinh khóa trùng, `Collectors.toMap` có thể ném `IllegalStateException`. Đó là một lỗi hợp đồng thường gặp khi tổ chức dữ liệu từ stream.
+Omitting the merge function when source elements produce duplicate keys causes `Collectors.toMap` to throw `IllegalStateException`. That is a frequent contract error when collecting streams into maps.
 
-`Integer::sum`/`min`/`max` là các merge functions rõ nghĩa và có tính kết hợp phù hợp cho kiểu `int`. Với parallel stream, các kết quả gộp khi duplicate keys phải độc lập với side effect của callback. Dùng `TreeMap::new` như supplier để có thứ tự key ổn định khi **in ra demo**, không có nghĩa `Collectors.toMap` mặc định luôn trả TreeMap.
+`Integer::sum`/`min`/`max` are clean, associative merge functions for `int`. With parallel streams, duplicate-key merging must have no callback side effects. Passing `TreeMap::new` as the map supplier ensures deterministic key order for **demo printing**, though `Collectors.toMap` does not return a `TreeMap` by default.
 
-### 13.2. Bản chất `toMap` không phải `groupingBy`
+### 13.2. `toMap` is not `groupingBy`
 
-`Collectors.groupingBy(keyMapper)` gom toàn bộ các giá trị cùng key thành danh sách (theo collector được chọn), còn `toMap(..., Integer::max)` chỉ giữ **một giá trị** đại diện là max. Nếu muốn nhiều số đo như min/max/sum/count cùng lúc, có thể dùng `IntSummaryStatistics` làm downstream collector hoặc một record state kết hợp, thay vì quét/boxing nhiều lần không cần thiết.
+`Collectors.groupingBy(keyMapper)` groups all values sharing a key into a list (or downstream collector), whereas `toMap(..., Integer::max)` retains **only one representative value**—the maximum. When you need min, max, sum, and count together, use `IntSummaryStatistics` as a downstream collector or a combined record accumulator instead of scanning or boxing multiple times.
 
-## 14. Java 17+ runnable: Merge và Collectors
+## 14. Runnable Java 17+: `merge` and `Collectors`
 
-Tạo file **`ArithmeticMapMergeDemo.java`**:
+Create **`ArithmeticMapMergeDemo.java`**:
 
 ```java
 import java.util.Map;
@@ -796,7 +796,7 @@ public class ArithmeticMapMergeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ArithmeticMapMergeDemo.java
@@ -812,19 +812,19 @@ Boxed sum: 9
 Boxed max: 4
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `java` được cộng 3 và 4 thành 7, sau đó gộp max với 5 vẫn là 7.
-2. `go` có giá trị đầu 6, sau đó min với 2 tạo 2.
-3. `Collectors.toMap` gặp key `a` hai lần nên giữ max của 3/7 là 7; key `b` giữ max của 5/1 là 5.
-4. `TreeMap` sắp thứ tự key để stdout ổn định, **không phải** vì phép merge yêu cầu dữ liệu có thứ tự.
-5. `Stream<Integer>.reduce` có thể nhận `Integer::sum` và `Integer::max` qua `BinaryOperator<Integer>`.
+1. `java` adds 3 and 4 to get 7, then `max` with 5 remains 7.
+2. `go` starts at 6, then `min` with 2 produces 2.
+3. `Collectors.toMap` encounters key `a` twice and keeps the max of 3 and 7 (7); key `b` keeps the max of 5 and 1 (5).
+4. `TreeMap` orders keys for deterministic stdout, **not** because `merge` requires sorted keys.
+5. `Stream<Integer>.reduce` accepts `Integer::sum` and `Integer::max` via `BinaryOperator<Integer>`.
 
-## 15. `Arrays.parallelPrefix`: Tính tổng/min/max lũy tích
+## 15. `Arrays.parallelPrefix`: computing cumulative sum/min/max
 
-`Arrays.parallelPrefix(int[], IntBinaryOperator)` tính **prefix accumulation tại mỗi chỉ số**. Mỗi phần tử sau phép biến đổi là kết quả gộp tất cả phần tử từ đầu mảng đến vị trí đó.
+`Arrays.parallelPrefix(int[], IntBinaryOperator)` computes **prefix accumulation at each index**. After the operation, each element holds the combination of all elements from the start of the array up to that position.
 
-Ví dụ với mảng:
+Array example:
 
 ```text
 Input: [2, 5, -1, 3]
@@ -834,23 +834,23 @@ prefix min: [2, 2, -1, -1]
 prefix max: [2, 5, 5, 5]
 ```
 
-Khác với `IntStream.reduce` (một kết quả tổng hợp), `parallelPrefix` **sửa mảng tại chỗ** để chứa các kết quả ở **mọi tiền tố**. Hàm gộp phải không có side effects và phù hợp tính kết hợp; số thực `double` có thể cho kết quả khác phép duyệt tuần tự do rounding.
+Unlike `IntStream.reduce` (one aggregate result), `parallelPrefix` **mutates the array in place** to hold results at **every prefix**. The combiner must be side-effect-free and associative; floating-point `double` results can differ from a sequential loop due to rounding.
 
-### 15.1. Không tái dùng mảng đã bị thay
+### 15.1. Do not reuse an array that was mutated in place
 
-Nếu muốn so sánh prefix sum, min, max trên **cùng dữ liệu gốc**, hãy tạo ba mảng độc lập hoặc `clone()` trước khi gọi, vì mỗi lời gọi `parallelPrefix` **mutate chính mảng**.
+If you want to compare prefix sum, min, and max on **the same original data**, create three separate arrays or call `clone()` beforehand, because each `parallelPrefix` call **mutates the array itself**.
 
-### 15.2. Phạm vi chỉ số
+### 15.2. Index ranges
 
-Các overload nhận `fromIndex, toIndex` dùng khoảng **[fromIndex, toIndex)** (đầu bao gồm, cuối không bao gồm). Khi tính prefix trên một vùng con, phép tích lũy bắt đầu từ phần tử đầu **trong vùng đó**, phần ngoài vùng giữ nguyên.
+The overloads taking `fromIndex, toIndex` use the half-open interval **`[fromIndex, toIndex)`** (inclusive start, exclusive end). When computing prefixes over a subrange, accumulation begins at the first element **within that range**, leaving elements outside untouched.
 
-### 15.3. Vì sao không dùng cho phép trừ?
+### 15.3. Why not use subtraction?
 
-Phép trừ không kết hợp: `(10-3)-2=5` nhưng `10-(3-2)=9`. Vì `parallelPrefix` có thể phân nhóm kết quả, một toán tử như `(a,b)->a-b` **không phù hợp contract associative**. `Integer::sum/min/max` trên `int` lại thích hợp khi chấp nhận giới hạn overflow đã nói.
+Subtraction is not associative: `(10-3)-2=5`, whereas `10-(3-2)=9`. Because `parallelPrefix` can regroup sub-computations, an operator like `(a,b)->a-b` **violates the associativity contract**. `Integer::sum/min/max` on `int` works properly as long as the overflow limits noted earlier are respected.
 
-## 16. Java 17+ runnable: Ba kiểu parallel prefix
+## 16. Runnable Java 17+: three kinds of parallel prefix
 
-Tạo file **`ParallelPrefixOperatorsDemo.java`**:
+Create **`ParallelPrefixOperatorsDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -875,7 +875,7 @@ public class ParallelPrefixOperatorsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ParallelPrefixOperatorsDemo.java
@@ -890,18 +890,18 @@ Min prefix: [8, 3, 3, 2]
 Max prefix: [2, 7, 7, 9]
 ```
 
-**Cách tính:** 
+**Calculation:** 
 - Sum: `2`, `2+5=7`, `7-1=6`, `6+3=9`.
 - Min: `min(8) = 8`; `min(8,3)=3`; `min(3,6)=3`; `min(3,2)=2`.
 - Max: `max(2)=2`; `max(2,7)=7`; `max(7,1)=7`; `max(7,9)=9`.
 
-Việc API có chữ "parallel" không bảo đảm mảng nhỏ dùng nhiều thread; implementation có thể chọn xử lý tuần tự khi kích thước nhỏ. Demo nhằm minh họa **ý nghĩa prefix**, không đo speedup.
+Having "parallel" in the API name does not guarantee multiple threads are used on small arrays; implementations may run sequentially below a size threshold. The demo illustrates **prefix semantics**, not parallel speedup.
 
-## 17. Parallel reduce: Vì sao toán tử thuần và associative quan trọng?
+## 17. Parallel reduce: why pure and associative operators matter
 
-`parallel()` cho phép stream chia input thành nhiều phần, tính reduction một phần rồi gộp kết quả. Với `Integer::sum/min/max`, việc không có side effect giúp giảm nguy cơ data race. Mỗi task có thể gộp một nhóm rồi các nhóm tiếp tục được gộp.
+`parallel()` allows a stream to split input into chunks, compute partial reductions, and merge them. With `Integer::sum/min/max`, having no side effects eliminates data races inside the operator. Each task reduces a sub-slice and the partial results are combined.
 
-Ví dụ:
+Example:
 
 ```java
 int result = IntStream.rangeClosed(1, 10_000)
@@ -909,9 +909,9 @@ int result = IntStream.rangeClosed(1, 10_000)
         .reduce(0, Integer::sum);
 ```
 
-Kết quả là `50_005_000`, nằm trong phạm vi int; toán tử cộng int phù hợp khi không overflow ảnh hưởng ý nghĩa nghiệp vụ.
+The result is `50_005_000`, within `int` range; `int` addition is appropriate when overflow cannot corrupt business meaning.
 
-**Không làm như sau:**
+**Never do this:**
 
 ```java
 int[] total = {0};
@@ -921,23 +921,23 @@ IntStream.rangeClosed(1, 10_000)
         .forEach(value -> total[0] += value);
 ```
 
-Đây là **phản ví dụ**, không phải code an toàn. Các worker có thể cùng ghi `total[0]` mà không đồng bộ; `+=` là read-modify-write, có thể mất cập nhật. `reduce` phù hợp hơn vì API quản lý việc gộp các kết quả cục bộ theo hợp đồng.
+This is an **anti-pattern**, not safe code. Multiple workers write to `total[0]` unsynchronized; `+=` is a read-modify-write operation that loses updates. `reduce` is the right tool because the API manages combining local partial results per contract.
 
-### 17.1. Vì sao `Integer::max` dễ song song hóa?
+### 17.1. Why is `Integer::max` easy to parallelize?
 
-`max` trên `int`:
-- **Associative:** max(max(a,b),c) = max(a,max(b,c)).
-- **Commutative:** max(a,b) = max(b,a).
-- **Idempotent:** max(a,a) = a.
-- **Không có state bên ngoài.**
+`max` on `int`:
+- **Associative:** `max(max(a,b),c) = max(a,max(b,c))`.
+- **Commutative:** `max(a,b) = max(b,a)`.
+- **Idempotent:** `max(a,a) = a`.
+- **No external state.**
 
-Các tính chất giúp kết quả không phụ thuộc thứ tự gộp. Tương tự `min`. Với `Integer::sum`, cần nhớ overflow wrap-around, nhưng phép cộng int vẫn kết hợp theo modulo 2^32.
+These properties make the result independent of combination order. The same holds for `min`. For `Integer::sum`, keep wrap-around overflow in mind, though `int` addition remains associative modulo 2^32.
 
-### 17.2. Sum double và kết quả song song
+### 17.2. `double` sum and parallel outcomes
 
-`Double::sum` **không kết hợp bitwise**. Vì thế khi stream parallel, kết quả double có thể khác một phép vòng lặp tuần tự. `DoubleStream.sum()` còn có thể sử dụng kỹ thuật compensated summation và thứ tự không được định nghĩa để cải thiện sai số.
+`Double::sum` is **not bitwise-associative**. Hence in a parallel stream, the `double` result can differ from a sequential loop. `DoubleStream.sum()` may also employ compensated summation and unspecified summation ordering to reduce rounding error.
 
-Không bảo đảm hai cách cho kết quả bit-for-bit giống nhau:
+Do not assume two approaches produce bitwise-identical results:
 
 ```java
 double a = DoubleStream.of(values)
@@ -947,21 +947,21 @@ double b = DoubleStream.of(values)
         .parallel().sum();
 ```
 
-Đây là **đoạn trong phương thức**, với `values` là `double[]`. Sử dụng hai stream riêng đúng, nhưng không nên assert `Double.doubleToLongBits(a) == Double.doubleToLongBits(b)` cho mọi input.
+This is a **method snippet** where `values` is a `double[]`. Using two separate streams is proper, yet you should not assert `Double.doubleToLongBits(a) == Double.doubleToLongBits(b)` for arbitrary inputs.
 
-### 17.3. Khi nào tự dùng reduce?
+### 17.3. When should you use `reduce` explicitly?
 
-Nếu chỉ cần sum, min, max trên primitive stream, các terminal methods chuẩn thường ngắn và được thiết kế chuyên biệt. `reduce(..., Integer::sum)` hữu ích khi:
-- Muốn truyền một toán tử thống nhất vào API tổng quát.
-- Có rule gộp riêng nhưng vẫn thỏa contract.
-- Tích hợp với `Map.merge`/`Collectors.toMap`/`Arrays.parallelPrefix`.
-- Muốn phân tích, kiểm thử tính kết hợp và identity của một phép gộp.
+When you simply need sum, min, or max on a primitive stream, standard terminal methods are shorter and purpose-built. `reduce(..., Integer::sum)` is useful when:
+- Passing a uniform combiner into a generic API.
+- Implementing custom merge rules satisfying the reduction contract.
+- Integrating with `Map.merge`/`Collectors.toMap`/`Arrays.parallelPrefix`.
+- Analyzing and testing associativity and identity properties of an aggregation.
 
-Không dùng `reduce` chỉ để thay mọi API chuẩn cho "đẹp" nếu làm code khó hiểu hơn.
+Do not force `reduce` in place of standard APIs just for style if it makes code harder to read.
 
-## 18. Java 17+ runnable: Parallel reduction đúng
+## 18. Runnable Java 17+: proper parallel reduction
 
-Tạo file **`ParallelArithmeticReduceDemo.java`**:
+Create **`ParallelArithmeticReduceDemo.java`**:
 
 ```java
 import java.util.stream.IntStream;
@@ -989,7 +989,7 @@ public class ParallelArithmeticReduceDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ParallelArithmeticReduceDemo.java
@@ -1004,11 +1004,11 @@ Parallel min: 1
 Parallel max: 10000
 ```
 
-Vì input là dải `1..10000` và không có overflow, kết quả không phụ thuộc cách partition hay thứ tự worker. Không dựa vào việc một parallel stream phải nhanh hơn sequential stream với 10.000 số; CPU, granularity và scheduler thực tế có thể khiến overhead lớn hơn lợi ích.
+Because the input is `1..10000` with no overflow, the results are independent of partitioning or worker scheduling. Do not assume a parallel stream is faster than sequential for 10,000 numbers; CPU count, task granularity, and scheduler overhead can outweigh parallelism gains.
 
-## 19. Kết hợp sum/min/max cho thống kê: Không duyệt một stream ba lần
+## 19. Combining sum/min/max for statistics: avoid scanning a stream three times
 
-Nếu muốn **count, sum, min, max, average** của một nguồn số nguyên, `IntSummaryStatistics` có thể gom trong **một terminal operation**:
+When you want **count, sum, min, max, and average** from an integer source, `IntSummaryStatistics` collects them in **one terminal operation**:
 
 ```java
 IntSummaryStatistics stats =
@@ -1021,92 +1021,92 @@ int max = stats.getMax();      // 7
 double average = stats.getAverage();
 ```
 
-Đây là đoạn trong method, import `java.util.IntSummaryStatistics` và `java.util.stream.IntStream`.
+This snippet runs inside a method; import `java.util.IntSummaryStatistics` and `java.util.stream.IntStream`.
 
-**Lưu ý:**
+**Notes:**
 
-- `IntSummaryStatistics.getSum()` trả `long`, nên giảm nguy cơ overflow so với `IntStream.sum()` trên int; nhưng `long` vẫn có thể overflow với dải quá lớn.
-- Với **dữ liệu rỗng**, `getMin()` có thể là `Integer.MAX_VALUE` và `getMax()` có thể là `Integer.MIN_VALUE` theo trạng thái ban đầu; hãy kiểm tra `getCount()` trước khi coi chúng là minimum/maximum thật.
-- `IntSummaryStatistics` là object accumulator có state; khi dùng trong collector có cơ chế kết hợp riêng theo contract, không tự đồng thời gọi `accept` lên **cùng một instance** từ nhiều thread mà không đồng bộ.
-- `DoubleSummaryStatistics` có tính chất số học floating point; không dùng cho ledger tiền cần precision exact.
+- `IntSummaryStatistics.getSum()` returns `long`, reducing overflow risk compared to `IntStream.sum()` on `int`; however, `long` can still overflow on enormous ranges.
+- On **empty data**, `getMin()` defaults to `Integer.MAX_VALUE` and `getMax()` defaults to `Integer.MIN_VALUE` as initial sentinels; always check `getCount()` before treating them as real observations.
+- `IntSummaryStatistics` is a stateful accumulator object; while collectors combine instances per contract, never call `accept` concurrently on **the same instance** from multiple threads without synchronization.
+- `DoubleSummaryStatistics` follows floating-point semantics; do not use it for monetary ledgers requiring exact decimal precision.
 
-### 19.1. Đọc tên `min/max` không đủ để biết null/empty semantics
+### 19.1. Method names `min`/`max` alone do not reveal null/empty semantics
 
-Các API khác nhau có thể dùng:
-- `OptionalInt.empty()` để biểu diễn không có phần tử.
-- Sentinel identity (`MAX_VALUE`/`MIN_VALUE`).
-- Exception nếu không có dữ liệu.
-- Giá trị mặc định do caller chọn.
+Different APIs represent absence differently:
+- `OptionalInt.empty()` for no elements.
+- Identity sentinels (`MAX_VALUE`/`MIN_VALUE`).
+- Throwing an exception on empty input.
+- Returning a caller-chosen default.
 
-Khi thiết kế API public, hãy ghi rõ điều kiện empty và miền giá trị; đừng lấy sentinel rồi ghi vào database như một số đo thật.
+When designing public APIs, document empty behavior and value domains explicitly; never write sentinels to a database as real measurements.
 
-## 20. Lỗi phổ biến khi dùng `sum/min/max` như hàm
+## 20. Common pitfalls when using `sum`/`min`/`max` as functions
 
-1. **Nghĩ `Integer::sum` tự lưu biến tích lũy:** nó chỉ nhận hai toán hạng và trả kết quả, reduce/merge mới quản lý việc lặp.
-2. **Nhầm `Integer::sum` với `Integer.sum(...)`:** method reference khác lời gọi thực thi ngay.
-3. **Dùng `var op = Integer::sum` không có target functional type:** compiler cần biết interface hàm.
-4. **Dùng `IntUnaryOperator` cho `Integer::sum`:** sum có hai tham số, cần `IntBinaryOperator`.
-5. **Dùng `DoubleBinaryOperator` cho `Long::sum`:** không tương thích kiểu, phải chọn đúng wrapper/interface.
-6. **Dùng `BinaryOperator<Integer>` cho dữ liệu primitive lớn mà không xét boxing:** cân nhắc `IntBinaryOperator`/`IntStream`.
-7. **Dùng `Integer::compare` để lấy max/min:** Comparator trả kết quả so sánh, không trả một trong hai giá trị.
-8. **Dùng `reduce(0,Integer::min)` với toàn số dương:** min có thể thành 0 giả.
-9. **Dùng `reduce(0,Integer::max)` với toàn số âm:** max có thể thành 0 giả.
-10. **Dùng sentinel làm câu trả lời với tập rỗng:** identity trả về nhưng không có phần tử.
-11. **Dùng `orElseThrow` cho min/max khi tập có thể rỗng mà không có policy:** exception có thể ngoài ý muốn.
-12. **Gọi `sum`, `min`, `max` trên cùng một `IntStream` instance:** terminal operation chỉ được dùng một lần.
-13. **Dùng `Integer::sum` cho tổng lớn không xét overflow:** int wrap-around.
-14. **Cast sang long sau khi đã reduce int:** dữ liệu đã overflow không được phục hồi.
-15. **Dùng `Long::sum` và nghĩ không bao giờ overflow:** long vẫn có giới hạn 64-bit.
-16. **Dùng `Math::addExact` mà nghĩ kết quả reduce parallel nhất thiết phụ thuộc chỉ vào tổng cuối:** grouping trung gian có thể ném exception.
-17. **Dùng `Double::sum` và khẳng định tính kết hợp tuyệt đối:** IEEE 754 rounding làm kết quả khác cách nhóm.
-18. **Khẳng định `DoubleStream.sum() == reduce(0.0,Double::sum)` bit-for-bit:** API có thể dùng compensated sum.
-19. **Đưa NaN vào `Double::min/max` rồi mong nó bị bỏ qua:** NaN được lan truyền.
-20. **Dùng toán tử điều kiện `a<b?a:b` thay cho `Double::min` mà bỏ qua NaN và signed zero:** không tương đương trong mọi case.
-21. **Giả định `+0.0` và `-0.0` giống nhau hoàn toàn:** sign bit có ý nghĩa.
-22. **Dùng `Float::sum` cho phép đo cần nhiều chữ số chính xác:** float có precision hạn chế.
-23. **Dùng `Integer::max` để lấy object có score cao nhất:** nó trả integer, không trả entity; cần Comparator cho object.
-24. **Dùng `Map.merge` mà quên callback không chạy khi absent:** incoming value được chèn trực tiếp.
-25. **Dùng `HashMap.merge` từ nhiều thread và tin nó atomic:** HashMap không thread-safe; CHM có contract riêng theo khóa.
-26. **Gộp nhiều key trong CHM rồi nghĩ là một transaction:** tính atomic không trải qua nhiều key.
-27. **Dùng `Collectors.toMap` với key trùng mà không có merge function:** có thể ném IllegalStateException.
-28. **Dùng `Collectors.toMap` và mong thứ tự iteration mặc định cố định:** chọn supplier/order nếu test cần.
-29. **Dùng một lambda gộp có side effect trong parallel reduce:** có thể race, vi phạm stateless/non-interfering contract.
-30. **Dùng phép trừ trong `Arrays.parallelPrefix` rồi kỳ vọng thứ tự tính tuần tự:** trừ không associative.
-31. **Gọi nhiều phép prefix trên cùng mảng rồi nghĩ mọi phép xuất phát từ input gốc:** `parallelPrefix` mutate mảng.
-32. **Tưởng phép prefix luôn cần nhiều worker:** mảng nhỏ có thể xử lý tuần tự.
-33. **Tự xây `(a,b)-> a+b` với logic giữ trạng thái thừa:** method ref thuần ngắn và dễ kiểm tra.
-34. **Tưởng method reference nhanh hơn lambda trong mọi runtime:** cần benchmark đo thật.
-35. **Không kiểm tra empty trước khi dùng `IntSummaryStatistics.getMin/getMax`:** giá trị mặc định có thể chỉ là sentinel.
-36. **Dùng `Double::sum` cho số tiền:** nên biểu diễn đơn vị nguyên/BigDecimal và có policy rounding đúng domain.
-37. **Không xác định giới hạn dải số trước khi chọn int/long/double/BigInteger:** mỗi kiểu có semantic khác nhau.
-38. **Tin hoạt động parallel luôn nhanh hơn sequential:** scheduling overhead và kích thước dữ liệu có thể chi phối.
+1. **Thinking `Integer::sum` maintains an internal running total:** it only takes two operands and returns a result; `reduce`/`merge` drives iteration.
+2. **Confusing `Integer::sum` with `Integer.sum(...)`:** a method reference differs from immediate invocation.
+3. **Writing `var op = Integer::sum` without a target functional type:** the compiler needs a functional interface context.
+4. **Using `IntUnaryOperator` for `Integer::sum`:** `sum` takes two parameters and requires `IntBinaryOperator`.
+5. **Using `DoubleBinaryOperator` for `Long::sum`:** incompatible types; match the wrapper and operator interface.
+6. **Using `BinaryOperator<Integer>` on huge primitive datasets without considering boxing:** prefer `IntBinaryOperator`/`IntStream`.
+7. **Using `Integer::compare` to find max/min:** `Comparator` returns an ordering int, not one of the two values.
+8. **Using `reduce(0,Integer::min)` with all-positive numbers:** min can falsely become 0.
+9. **Using `reduce(0,Integer::max)` with all-negative numbers:** max can falsely become 0.
+10. **Treating a sentinel as an answer for an empty set:** the identity is returned even when no elements existed.
+11. **Calling `orElseThrow` on min/max when emptiness is possible without a policy:** unexpected exceptions may result.
+12. **Calling `sum`, `min`, and `max` on the same `IntStream` instance:** a stream supports only one terminal operation.
+13. **Using `Integer::sum` for large sums without checking overflow:** `int` wraps around silently.
+14. **Casting to `long` after an `int` reduction already overflowed:** lost bits cannot be recovered.
+15. **Using `Long::sum` assuming it can never overflow:** `long` still has a 64-bit limit.
+16. **Using `Math::addExact` assuming parallel `reduce` depends solely on the final sum:** intermediate groupings can throw early.
+17. **Using `Double::sum` and assuming strict associativity:** IEEE 754 rounding depends on grouping order.
+18. **Asserting `DoubleStream.sum() == reduce(0.0,Double::sum)` bitwise:** `sum()` may use compensated summation.
+19. **Passing `NaN` to `Double::min/max` expecting it to be ignored:** `NaN` propagates.
+20. **Writing `a<b?a:b` instead of `Double::min` ignoring `NaN` and signed zero:** they are not equivalent in all cases.
+21. **Assuming `+0.0` and `-0.0` are completely indistinguishable:** the sign bit has semantic effects.
+22. **Using `Float::sum` for measurements needing high precision:** `float` has limited precision.
+23. **Using `Integer::max` to find the object with the highest score:** it returns an integer, not the entity; use a `Comparator` over objects.
+24. **Forgetting that `Map.merge` skips the callback when the key is absent:** the incoming value is inserted directly.
+25. **Calling `HashMap.merge` from multiple threads thinking it is atomic:** `HashMap` is not thread-safe; `ConcurrentHashMap` has per-key atomicity.
+26. **Merging multiple keys in `ConcurrentHashMap` thinking it is one transaction:** atomicity does not span multiple keys.
+27. **Using `Collectors.toMap` with duplicate keys without a merge function:** throws `IllegalStateException`.
+28. **Using `Collectors.toMap` assuming deterministic iteration order by default:** pass a supplier like `TreeMap::new` if tests require ordering.
+29. **Using a side-effecting merge lambda in a parallel reduce:** risks data races and breaks the stateless/non-interfering contract.
+30. **Using subtraction in `Arrays.parallelPrefix` expecting left-to-right order:** subtraction is not associative.
+31. **Calling multiple `parallelPrefix` passes on the same array thinking each reads original input:** `parallelPrefix` mutates the array in place.
+32. **Assuming `parallelPrefix` always spawns multiple workers:** small arrays may execute sequentially.
+33. **Writing `(a,b)-> a+b` with extraneous stateful logic:** pure method references are concise and easy to verify.
+34. **Assuming method references always beat lambdas in speed across every runtime:** benchmark realistically.
+35. **Reading `IntSummaryStatistics.getMin/getMax` without checking emptiness:** defaults are sentinels, not real data.
+36. **Using `Double::sum` for monetary amounts:** use integer minor units or `BigDecimal` with a domain rounding policy.
+37. **Failing to check value ranges before picking `int`/`long`/`double`/`BigInteger`:** each type carries distinct semantics.
+38. **Assuming parallel execution always beats sequential:** scheduling overhead and data size often dominate.
 
-## 21. Checklist thiết kế và review
+## 21. Design and review checklist
 
-- [ ] Tôi đang xử lý **hai giá trị** hay **một tập số**? Phương thức tĩnh hai tham số và API reduce có vai trò khác nhau.
-- [ ] Loại dữ liệu là `int`, `long`, `float` hay `double`? Có chọn wrapper/operator đúng không?
-- [ ] Nếu dùng primitive stream, có ưu tiên `IntBinaryOperator`/`LongBinaryOperator`/`DoubleBinaryOperator` khi phù hợp?
-- [ ] Nếu chỉ cần sum/min/max, API `sum()/min()/max()` có rõ hơn một reduce thủ công?
-- [ ] Nếu dùng `reduce(identity, op)`, identity có thật sự đúng cho **mọi giá trị trong miền** không?
-- [ ] Nếu min/max có thể rỗng, có dùng Optional hoặc kiểm tra count rõ?
-- [ ] Nếu tính tổng số nguyên, có kiểm tra overflow và lựa chọn int/long/BigInteger/Math.addExact đúng yêu cầu?
-- [ ] Nếu dùng `Double::sum` trên parallel stream, có hiểu kết quả có thể khác thứ tự nhóm vì rounding?
-- [ ] Nếu dùng `Double::min/max`, đã quyết định policy cho NaN, signed zero, infinity?
-- [ ] Nếu đòi so sánh bitwise double, có kiểm tra sign zero và NaN đúng chưa?
-- [ ] Nếu dùng `Map.merge`, hiểu callback chỉ chạy khi key đã có mapping?
-- [ ] Nếu dùng collector toMap, hiểu duplicate key và merge semantics?
-- [ ] Nếu dùng ConcurrentHashMap, có hiểu tính nguyên tử **theo khóa** và callback không được sửa map?
-- [ ] Nếu dùng `Arrays.parallelPrefix`, toán tử có associative, side-effect-free không?
-- [ ] Có clone mảng trước khi thử các toán tử khác nhau?
-- [ ] Nếu cần nhiều chỉ số trong một lần duyệt, đã cân nhắc `summaryStatistics()` chưa?
-- [ ] Có test giá trị âm/toàn dương, tập rỗng, MAX/MIN, overflow, NaN, ±0.0, infinity?
-- [ ] Có test parallel reduce theo bất biến toán học thay vì đòi thứ tự thread?
-- [ ] Code có giữ nguyên dữ liệu đầu vào, không lạm dụng mutable shared accumulator trong parallel stream?
-- [ ] Đã kiểm tra stdout ví dụ trên JDK phù hợp, không nhầm một snippet cần scope với chương trình độc lập?
+- [ ] Am I combining **two values** or **a collection of numbers**? Static two-arg methods and reduction APIs serve different roles.
+- [ ] Is the data `int`, `long`, `float`, or `double`? Did I select the matching wrapper and operator?
+- [ ] When using primitive streams, did I prefer `IntBinaryOperator`/`LongBinaryOperator`/`DoubleBinaryOperator` where appropriate?
+- [ ] When only a simple sum/min/max is needed, is `sum()`/`min()`/`max()` clearer than manual `reduce`?
+- [ ] When using `reduce(identity, op)`, is the identity valid across **the entire domain**?
+- [ ] If min/max inputs can be empty, am I using `Optional` or checking `count` explicitly?
+- [ ] When summing integers, have I checked overflow risk and chosen `int`/`long`/`BigInteger`/`Math.addExact` appropriately?
+- [ ] When using `Double::sum` in parallel streams, am I accounting for grouping-dependent rounding?
+- [ ] When using `Double::min/max`, is there an explicit policy for `NaN`, signed zero, and infinity?
+- [ ] If bitwise `double` comparison is required, are signed zero and `NaN` handled properly?
+- [ ] When using `Map.merge`, do I remember the callback only runs when a key already exists?
+- [ ] When using `Collectors.toMap`, are duplicate keys and merge semantics handled?
+- [ ] When using `ConcurrentHashMap`, is atomicity understood as **per-key** with no map mutation inside callbacks?
+- [ ] When using `Arrays.parallelPrefix`, is the operator associative and side-effect-free?
+- [ ] Did I clone the array before testing different prefix operators?
+- [ ] When multiple metrics are needed in one pass, did I consider `summaryStatistics()`?
+- [ ] Have negative/all-positive values, empty sets, `MAX`/`MIN`, overflow, `NaN`, `±0.0`, and infinities been tested?
+- [ ] Are parallel reductions tested via mathematical invariants rather than thread ordering?
+- [ ] Does the code preserve input immutability and avoid mutable shared accumulators in parallel streams?
+- [ ] Was demo stdout verified on an appropriate JDK, distinguishing scoped snippets from standalone programs?
 
-## 22. Bộ kiểm thử Java 17+ không cần `-ea`
+## 22. Java 17+ test suite without `-ea`
 
-Tạo file **`ArithmeticOperatorChecks.java`**. Dùng hàm `check` tự ném `AssertionError` nếu sai, không phụ thuộc cờ bật Java assertions:
+Create **`ArithmeticOperatorChecks.java`**. It uses a custom `check` helper that throws `AssertionError` on failure without depending on Java `-ea` assertions:
 
 ```java
 import java.util.Arrays;
@@ -1192,7 +1192,7 @@ public class ArithmeticOperatorChecks {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 ArithmeticOperatorChecks.java
@@ -1213,50 +1213,50 @@ OptionalDouble: PASS
 All checks: PASS
 ```
 
-**Tính xác định:** Không dựa vào tên worker, thread ID hay thứ tự thực thi của parallel stream. Kết quả `int` test nằm trong phạm vi không overflow ở đoạn song song; `Double.min/max` được kiểm tra bằng quy tắc NaN và signed zero. Những trường hợp rỗng được kiểm tra qua Optional thay vì đánh đồng sentinel với giá trị thật.
+**Determinism:** Does not depend on worker names, thread IDs, or parallel stream execution order. The `int` values in the parallel check stay well within non-overflow range; `Double.min/max` are verified against `NaN` and signed zero rules. Empty cases are verified via `Optional` rather than equating sentinels with real values.
 
-## 23. Câu hỏi ôn tập
+## 23. Review questions
 
-1. `Integer::sum` có phải một accumulator tự lưu tổng trước đó không?
-2. `Integer.sum(a,b)` và `Integer::sum` khác nhau ở điểm nào?
-3. Nếu một API yêu cầu `IntBinaryOperator`, vì sao `Integer::sum` phù hợp?
-4. `BinaryOperator<Integer>` và `IntBinaryOperator` khác nhau về boxing thế nào?
-5. Khi nào nên ưu tiên `IntStream.sum()` thay cho `reduce(0,Integer::sum)`?
-6. Identity đúng cho `Integer::min` và `Integer::max` là gì?
-7. Vì sao `reduce(0,Integer::min)` cho tập toàn số dương có thể sai?
-8. Tại sao `IntStream.min()` trả `OptionalInt` thay vì int?
-9. `reduce(Integer::min)` khi rỗng trả gì?
-10. `Double::min` chọn gì giữa `+0.0` và `-0.0`?
-11. `Double::max` có bỏ qua NaN không?
-12. Có thể khẳng định `Double::sum` là associative bit-for-bit trên mọi double không?
-13. `DoubleStream.sum()` luôn cho cùng bit pattern với `reduce(0,Double::sum)` không?
-14. `Integer::sum` có phát hiện overflow không?
-15. Chuyển sang long **sau** một tổng int bị tràn có sửa được lỗi không?
-16. Nếu phép cộng vượt long, có thể dùng kiểu chính xác nào?
-17. Khi gọi `Map.merge` trên key absent, callback `Integer::sum` có chạy không?
-18. Dùng `Collectors.toMap` với key trùng mà không merge function có thể xảy ra gì?
-19. `Arrays.parallelPrefix` khác `IntStream.reduce` về số kết quả và việc thay đổi input?
-20. Vì sao không dùng phép trừ làm toán tử cho `parallelPrefix`?
-21. Một mapper/reducer có side effect lên shared ArrayList có an toàn trong parallel stream không?
-22. Vì sao `IntSummaryStatistics.getMin` có thể gây hiểu lầm khi count=0?
-23. `Integer::compare` có thay thế trực tiếp `Integer::max` như `IntBinaryOperator` để tính max không?
-24. Nếu muốn chọn object có price lớn nhất thay vì chỉ trả number, cần dùng phương thức nào?
-25. Khi dùng `Double::min/max` để xử lý dữ liệu khoa học, những trường hợp biên nào phải test?
+1. Is `Integer::sum` an accumulator that stores a running total?
+2. How do `Integer.sum(a,b)` and `Integer::sum` differ?
+3. If an API takes an `IntBinaryOperator`, why does `Integer::sum` fit?
+4. How do `BinaryOperator<Integer>` and `IntBinaryOperator` differ regarding boxing?
+5. When should `IntStream.sum()` be preferred over `reduce(0,Integer::sum)`?
+6. What are the proper identities for `Integer::min` and `Integer::max`?
+7. Why can `reduce(0,Integer::min)` fail on an all-positive set?
+8. Why does `IntStream.min()` return `OptionalInt` instead of `int`?
+9. What does `reduce(Integer::min)` return when empty?
+10. Which value does `Double::min` pick between `+0.0` and `-0.0`?
+11. Does `Double::max` ignore `NaN`?
+12. Can `Double::sum` be claimed bitwise-associative for all `double` values?
+13. Does `DoubleStream.sum()` always match `reduce(0,Double::sum)` bit-for-bit?
+14. Does `Integer::sum` detect overflow?
+15. Does casting to `long` **after** an `int` sum overflows fix the error?
+16. If a sum exceeds `long`, which exact type can be used?
+17. When calling `Map.merge` on an absent key, does the `Integer::sum` callback execute?
+18. What happens if `Collectors.toMap` encounters duplicate keys without a merge function?
+19. How does `Arrays.parallelPrefix` differ from `IntStream.reduce` in number of outputs and input mutation?
+20. Why shouldn't subtraction be used as the operator for `parallelPrefix`?
+21. Is a mapper or reducer with side effects on a shared `ArrayList` safe in a parallel stream?
+22. Why can `IntSummaryStatistics.getMin` be misleading when `count=0`?
+23. Can `Integer::compare` directly replace `Integer::max` as an `IntBinaryOperator` to find the maximum?
+24. To select the object with the highest `price` rather than just returning a number, which method should be used?
+25. When using `Double::min/max` on scientific data, which edge cases must be tested?
 
-**Gợi ý đáp án:** (1) Không, là hàm thuần hai toán hạng. (2) Lời gọi tính ngay vs tham chiếu truyền cho callback. (3) Chữ ký int,int→int khớp. (4) BinaryOperator dùng object, có thể box/unbox; IntBinaryOperator dùng primitive. (5) Khi chỉ cần tổng đơn giản. (6) `MAX_VALUE` cho min, `MIN_VALUE` cho max. (7) Identity 0 nhỏ hơn mọi phần tử nên kéo min về 0. (8) Vì có thể rỗng. (9) `OptionalInt.empty()`. (10) `-0.0`. (11) Không, NaN được lan truyền. (12) Không. (13) Không. (14) Không. (15) Không, phải widen trước. (16) `BigInteger`. (17) Không, incoming value được chèn trực tiếp. (18) Ném IllegalStateException. (19) Prefix sửa mảng và cho mọi kết quả lũy tích; reduce trả một kết quả. (20) Phép trừ không kết hợp. (21) Không, có thể data race. (22) Giá trị min mặc định là sentinel, không phải phần tử thật. (23) Không, compare trả quan hệ thứ tự chứ không trả max. (24) `Stream.max(Comparator.comparing(...))`. (25) NaN, ±0.0, ±Infinity, tập rỗng, rounding và thứ tự gộp.
+**Suggested answers:** (1) No, it is a pure two-operand function. (2) Immediate invocation vs. passing a method reference to a callback. (3) Its signature `(int,int)->int` matches. (4) `BinaryOperator` uses objects and may box/unbox; `IntBinaryOperator` uses primitives. (5) When you just need a straightforward sum. (6) `MAX_VALUE` for min, `MIN_VALUE` for max. (7) Identity 0 is smaller than all elements, pulling the min down to 0. (8) Because the stream might be empty. (9) `OptionalInt.empty()`. (10) `-0.0`. (11) No, `NaN` propagates. (12) No. (13) No. (14) No. (15) No, you must widen beforehand. (16) `BigInteger`. (17) No, the incoming value is inserted directly. (18) Throws `IllegalStateException`. (19) `parallelPrefix` mutates the array and writes all prefix results; `reduce` returns a single result. (20) Subtraction is not associative. (21) No, data races can occur. (22) The default min is a sentinel, not a real element. (23) No, `compare` returns an ordering relation rather than the maximum value. (24) `Stream.max(Comparator.comparing(...))`. (25) `NaN`, `±0.0`, `±Infinity`, empty sets, rounding, and combination order.
 
-**Kết luận:** `Integer::sum`, `Long::sum`, `Double::sum`, `Integer::min/max` và các biến thể tương ứng là các **toán tử hàm hai ngôi** rất tiện cho `reduce`, `Map.merge`, `Collectors.toMap` và `Arrays.parallelPrefix`. Sử dụng chúng đúng đòi hỏi nhận diện **kiểu dữ liệu**, **identity**, **tập rỗng**, **tính kết hợp**, **tràn số nguyên** và **quy tắc IEEE 754**. Với bài toán tổng/min/max nguyên thủy đơn giản, terminal methods chuyên dụng của Stream thường rõ hơn; với API cần callback, method reference biểu diễn quy tắc gộp ngắn, thuần và dễ kiểm thử. Không xem method reference là phép đồng bộ hay công cụ bảo vệ dữ liệu ngoài map/stream.
+**Conclusion:** `Integer::sum`, `Long::sum`, `Double::sum`, `Integer::min/max`, and their counterparts are convenient **binary functional operators** for `reduce`, `Map.merge`, `Collectors.toMap`, and `Arrays.parallelPrefix`. Using them correctly requires identifying the **data type**, **identity**, **empty-set handling**, **associativity**, **integer overflow**, and **IEEE 754 rules**. For simple primitive sums, mins, or maxes, specialized `Stream` terminal methods are often clearer; when an API expects a callback, method references provide concise, pure, easily tested combination rules. Never mistake a method reference for synchronization or cross-key transaction protection.
 
-## Tài liệu chính thức Java — API còn áp dụng
+## Official Java documentation — still applicable APIs
 
 - `Integer` — static `sum`, `min`, `max` (Since Java 8): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Integer.html
 - `Long` — static `sum`, `min`, `max`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Long.html
-- `Double` — static `sum`, `min`, `max`; NaN/signed zero: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Double.html
+- `Double` — static `sum`, `min`, `max`; `NaN`/signed zero: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Double.html
 - `Float` — static `sum`, `min`, `max`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Float.html
 - `IntBinaryOperator`, `LongBinaryOperator`, `DoubleBinaryOperator`, `BinaryOperator`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/IntBinaryOperator.html
-- `IntStream`, `LongStream`, `DoubleStream` — reduce, sum, min, max, Optional, numerical behavior: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html và https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html
+- `IntStream`, `LongStream`, `DoubleStream` — `reduce`, `sum`, `min`, `max`, `Optional`, numerical behavior: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html and https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html
 - `java.util.stream` — reduction/associativity/statelessness/parallelism: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
-- `Map.merge`, `ConcurrentHashMap.merge` — gộp giá trị theo khóa: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html và https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
-- `Collectors.toMap` — xử lý duplicate keys với merge function: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html
-- `Arrays.parallelPrefix` — phép tính lũy tích song song: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html
-- `Math.addExact` và `BigInteger.add` — cộng có phát hiện tràn / số nguyên độ lớn không giới hạn thực tế: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html và https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html
+- `Map.merge`, `ConcurrentHashMap.merge` — per-key value merging: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html and https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
+- `Collectors.toMap` — handling duplicate keys with a merge function: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html
+- `Arrays.parallelPrefix` — parallel prefix accumulation: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html
+- `Math.addExact` and `BigInteger.add` — overflow-checked addition / practically unbounded integers: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html and https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html

@@ -1,12 +1,12 @@
-# `requires transitive` khi API công khai làm lộ kiểu của mô-đun khác
+# `requires transitive` When a Public API Exposes Types from Another Module
 
-`requires transitive` dùng khi một mô-đun phụ thuộc vào mô-đun khác và kiểu của mô-đun phụ thuộc xuất hiện trong API công khai của nó. Chỉ cần mô-đun ứng dụng khai báo `requires` tới mô-đun API, JPMS sẽ cho phép ứng dụng đọc cả mô-đun chứa kiểu được API đó công khai sử dụng.
+`requires transitive` is used when a module depends on another module and a type from the dependent module appears in its public API. As long as the application module declares `requires` on the API module, JPMS also allows the application to read the module containing the type publicly used by that API.
 
-Ví dụ: `com.example.api` cung cấp `CustomerService.findCustomer()` với kiểu trả về là `Customer` thuộc `com.example.model`. Nếu API chỉ khai báo `requires com.example.model`, ứng dụng chỉ `requires com.example.api` sẽ không tự động đọc được `com.example.model`. Dùng `requires transitive` giải quyết đúng quan hệ phụ thuộc này.
+For example: `com.example.api` provides `CustomerService.findCustomer()` with return type `Customer` belonging to `com.example.model`. If the API only declares `requires com.example.model`, an application that only has `requires com.example.api` will not automatically read `com.example.model`. Using `requires transitive` cleanly resolves this dependency relationship.
 
-## 1. Cơ chế đọc mô-đun được truyền tiếp
+## 1. Mechanism of Propagated Module Readability
 
-Giả sử có ba mô-đun:
+Suppose there are three modules:
 
 ```text
 com.example.app
@@ -14,40 +14,40 @@ com.example.app
               └── requires transitive com.example.model
 ```
 
-`com.example.api` đọc được `com.example.model` vì nó khai báo dependency. Từ khóa `transitive` yêu cầu JPMS truyền khả năng đọc đó tới các mô-đun đọc `com.example.api`. Vì vậy `com.example.app` đọc được cả `com.example.api` và `com.example.model`, dù descriptor của ứng dụng chỉ khai báo `requires com.example.api`.
+`com.example.api` reads `com.example.model` because it declares the dependency. The `transitive` keyword instructs JPMS to propagate that readability to modules that read `com.example.api`. Therefore, `com.example.app` reads both `com.example.api` and `com.example.model`, even though the application's descriptor only declares `requires com.example.api`.
 
-Điều này giúp người dùng API biên dịch được mã có nhắc đến các kiểu mà API công khai trả về, nhận vào hoặc kế thừa từ mô-đun phụ thuộc.
+This allows API consumers to compile code that references types returned, accepted, or inherited by the public API from the dependent module.
 
-`requires transitive` chỉ truyền **readability** trong đồ thị mô-đun. Nó không sao chép class, không đóng gói dependency vào JAR API và không tự động export package của mô-đun phụ thuộc. Package chứa kiểu cần dùng vẫn phải được mô-đun sở hữu export phù hợp.
+`requires transitive` only propagates **readability** in the module graph. It does not copy classes, does not bundle the dependency into the API JAR, and does not automatically export packages of the dependent module. The package containing the required type must still be appropriately exported by its owning module.
 
-## 2. Khi nào nên dùng?
+## 2. When Should You Use It?
 
-Dùng `requires transitive` khi dependency là một phần trong hợp đồng API mà người tiêu dùng cần đọc được. Các trường hợp thường gặp:
+Use `requires transitive` when the dependency is part of the API contract that consumers need to read. Common cases include:
 
-- Kiểu trả về hoặc kiểu tham số của phương thức `public` thuộc mô-đun khác.
-- Kiểu generic trong chữ ký API, chẳng hạn `List<Customer>` hoặc `Optional<Customer>`.
-- Lớp công khai kế thừa một lớp, triển khai interface hoặc công khai kiểu thành viên từ mô-đun khác.
-- API công khai sử dụng annotation hoặc kiểu khác mà mã phía người dùng phải tham chiếu trực tiếp.
+- Return types or parameter types of `public` methods belonging to another module.
+- Generic types in API signatures, such as `List<Customer>` or `Optional<Customer>`.
+- Public classes that extend a class, implement an interface, or expose member types from another module.
+- Public APIs that use annotations or other types that consumer code must reference directly.
 
-Dùng `requires` thông thường khi dependency chỉ phục vụ phần triển khai nội bộ. Ví dụ, mô-đun API dùng thư viện logging trong thân phương thức nhưng không để lộ kiểu logging trong API công khai thì không cần truyền dependency đó cho mọi người dùng.
+Use regular `requires` when the dependency only serves the internal implementation. For example, if an API module uses a logging library inside method bodies without exposing logging types in the public API, it does not need to propagate that dependency to every consumer.
 
-| Tình huống | Khai báo phù hợp |
+| Situation | Appropriate Declaration |
 | --- | --- |
-| Kiểu của dependency xuất hiện trong API công khai và người dùng cần tham chiếu kiểu đó | `requires transitive` |
-| Dependency chỉ được dùng bên trong implementation | `requires` |
-| Dependency là tùy chọn lúc chạy nhưng cần khi biên dịch | Cân nhắc `requires static`; chỉ kết hợp `transitive` khi hợp đồng API thực sự cần truyền readability |
+| A type from the dependency appears in the public API and consumers need to reference that type | `requires transitive` |
+| The dependency is only used inside the implementation | `requires` |
+| The dependency is optional at runtime but required at compile time | Consider `requires static`; combine with `transitive` only when the API contract truly needs to propagate readability |
 
-Không nên đánh dấu mọi dependency là `transitive`. Mỗi khai báo như vậy mở rộng tập mô-đun mà người dùng API có thể đọc, làm tăng liên kết giữa các mô-đun và khiến dependency trở thành một phần của hợp đồng công khai.
+Do not mark every dependency as `transitive`. Every such declaration expands the set of modules that API consumers can read, increases coupling between modules, and makes the dependency part of the public contract.
 
-## 3. Cú pháp trong `module-info.java`
+## 3. Syntax in `module-info.java`
 
-Cú pháp:
+Syntax:
 
 ```java
-requires transitive ten.module;
+requires transitive module.name;
 ```
 
-Ví dụ descriptor của mô-đun cung cấp API:
+Example descriptor of a module providing an API:
 
 ```java
 module com.example.api {
@@ -56,20 +56,20 @@ module com.example.api {
 }
 ```
 
-`exports com.example.api` cho phép mô-đun khác truy cập các kiểu công khai trong package API. `requires transitive com.example.model` bảo đảm các mô-đun đọc `com.example.api` cũng đọc được `com.example.model`.
+`exports com.example.api` allows other modules to access public types in the API package. `requires transitive com.example.model` ensures that modules reading `com.example.api` also read `com.example.model`.
 
-Hai khai báo có vai trò khác nhau:
+The two declarations have different roles:
 
-- `requires transitive` điều khiển quan hệ đọc giữa các mô-đun.
-- `exports` điều khiển package nào được phép truy cập từ mô-đun khác.
+- `requires transitive` controls readability relationships between modules.
+- `exports` controls which packages are accessible from other modules.
 
-Nếu `com.example.model` không export package `com.example.model`, người dùng vẫn không thể truy cập `Customer` chỉ nhờ `requires transitive`. Readability và quyền truy cập package đều phải thỏa mãn.
+If `com.example.model` does not export the package `com.example.model`, consumers still cannot access `Customer` solely through `requires transitive`. Both readability and package accessibility must be satisfied.
 
-## 4. Ví dụ chạy được với ba mô-đun
+## 4. Runnable Example with Three Modules
 
-Ta tạo một mô-đun dữ liệu, một mô-đun API và một mô-đun ứng dụng. API công khai phương thức trả về `Customer`; ứng dụng chỉ khai báo phụ thuộc vào API nhưng vẫn dùng được `Customer` nhờ `requires transitive`.
+We create a data module, an API module, and an application module. The API exposes a method returning `Customer`; the application only declares a dependency on the API yet can still use `Customer` thanks to `requires transitive`.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 src/
@@ -84,7 +84,7 @@ src/
     └── com/example/app/Main.java
 ```
 
-### Mô-đun `com.example.model`
+### Module `com.example.model`
 
 `src/com.example.model/module-info.java`:
 
@@ -112,9 +112,9 @@ public final class Customer {
 }
 ```
 
-Package `com.example.model` được export để các mô-đun đọc `com.example.model` có thể sử dụng `Customer`.
+The package `com.example.model` is exported so modules reading `com.example.model` can use `Customer`.
 
-### Mô-đun `com.example.api`
+### Module `com.example.api`
 
 `src/com.example.api/module-info.java`:
 
@@ -139,9 +139,9 @@ public final class CustomerService {
 }
 ```
 
-Chữ ký `public Customer findCustomer()` để lộ kiểu `Customer` của mô-đun `com.example.model`. Đây là lý do API cần `requires transitive`.
+The signature `public Customer findCustomer()` exposes the `Customer` type from module `com.example.model`. This is why the API needs `requires transitive`.
 
-### Mô-đun `com.example.app`
+### Module `com.example.app`
 
 `src/com.example.app/module-info.java`:
 
@@ -151,7 +151,7 @@ module com.example.app {
 }
 ```
 
-Ứng dụng không khai báo `requires com.example.model`.
+The application does not declare `requires com.example.model`.
 
 `src/com.example.app/com/example/app/Main.java`:
 
@@ -169,11 +169,11 @@ public class Main {
 }
 ```
 
-Ứng dụng import trực tiếp `Customer` và sử dụng kết quả của `CustomerService`, dù descriptor của ứng dụng chỉ yêu cầu `com.example.api`.
+The application directly imports `Customer` and uses the result of `CustomerService`, even though the application's descriptor only requires `com.example.api`.
 
-### Biên dịch, đóng gói và chạy
+### Compile, Package, and Run
 
-Chạy các lệnh từ thư mục gốc chứa `src/` bằng JDK 9 trở lên:
+Run the commands from the root directory containing `src/` using JDK 9 or later:
 
 ```bash
 mkdir out
@@ -187,23 +187,23 @@ jar --create --file jars/com.example.app.jar -C out/com.example.app .
 java --module-path jars --module com.example.app/com.example.app.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 Ada
 ```
 
-Ví dụ dùng các cú pháp mô-đun có từ Java 9 và chỉ dùng các tính năng ngôn ngữ cơ bản, nên mã nguồn minh họa có thể biên dịch trên JDK 9 trở lên.
+The example uses module syntax available since Java 9 and only basic language features, so the sample source code can compile on JDK 9 or later.
 
-## 5. Kiểm tra descriptor đã đóng gói
+## 5. Inspecting the Packaged Descriptor
 
-Sau khi tạo JAR, dùng `jar --describe-module` để xem dependency thực sự được ghi trong `module-info.class`:
+After creating the JAR, use `jar --describe-module` to view the dependencies actually recorded in `module-info.class`:
 
 ```bash
 jar --describe-module --file jars/com.example.api.jar
 ```
 
-Kết quả tiêu biểu:
+Typical output:
 
 ```text
 com.example.api jar:file:///.../com.example.api.jar!/module-info.class
@@ -212,13 +212,13 @@ requires com.example.model transitive
 requires java.base mandated
 ```
 
-Đường dẫn JAR ở dòng đầu thay đổi theo máy. Dòng `requires com.example.model transitive` xác nhận descriptor của JAR API đã ghi modifier `transitive`. Dòng `requires java.base mandated` là dependency ngầm định của mọi named module khác `java.base`.
+The JAR path on the first line varies by machine. The line `requires com.example.model transitive` confirms that the API JAR descriptor has recorded the `transitive` modifier. The line `requires java.base mandated` is the implicit dependency of every named module other than `java.base`.
 
-Việc kiểm tra JAR đặc biệt hữu ích khi cần xác nhận artifact được phát hành có descriptor đúng như mã nguồn. Nếu chỉ nhìn `module-info.java` nhưng đang chạy một JAR cũ, kết quả thực tế có thể khác.
+Inspecting the JAR is especially useful when you need to confirm that a released artifact has the descriptor matching the source code. If you only look at `module-info.java` while running an old JAR, the actual behavior may differ.
 
-## 6. Điều gì xảy ra nếu chỉ dùng `requires`?
+## 6. What Happens If Only `requires` Is Used?
 
-Thử đổi descriptor của `com.example.api` thành:
+Try changing the descriptor of `com.example.api` to:
 
 ```java
 module com.example.api {
@@ -227,7 +227,7 @@ module com.example.api {
 }
 ```
 
-Khi biên dịch lại cả ba mô-đun trong một thư mục output sạch, `com.example.app` không còn readability tới `com.example.model`. Lệnh biên dịch báo lỗi tại dòng `import com.example.model.Customer;`, với thông báo tương tự:
+When recompiling all three modules into a clean output directory, `com.example.app` no longer has readability to `com.example.model`. The compiler reports an error on the line `import com.example.model.Customer;`, with a message similar to:
 
 ```text
 error: package com.example.model is not visible
@@ -235,28 +235,28 @@ error: package com.example.model is not visible
  but module com.example.app does not read it)
 ```
 
-Nguyên nhân là `requires com.example.model` chỉ tạo quan hệ đọc từ `com.example.api` tới `com.example.model`. Nó không truyền quan hệ đọc đó tới mô-đun ứng dụng. Đổi lại thành `requires transitive com.example.model` và biên dịch lại sẽ khôi phục kết quả `Ada`.
+The reason is that `requires com.example.model` only creates a readability relationship from `com.example.api` to `com.example.model`. It does not propagate that readability to the application module. Changing it back to `requires transitive com.example.model` and recompiling restores the `Ada` output.
 
-## 7. Những điểm cần phân biệt
+## 7. Points to Distinguish
 
-**`requires transitive` không thay thế `exports`.** Ứng dụng có thể đọc một mô-đun nhưng vẫn không truy cập được package mà mô-đun đó không export. Với qualified export, package chỉ được export cho đúng các mô-đun được liệt kê.
+**`requires transitive` does not replace `exports`.** An application may read a module and still not be able to access a package that the module does not export. With qualified exports, a package is only exported to the exact listed modules.
 
-**`requires transitive` không đóng gói hoặc tải dependency thay cho build tool.** Các JAR cần thiết vẫn phải có mặt trên module path lúc biên dịch và chạy. Nếu thiếu `com.example.model.jar`, việc truyền readability không thể tạo ra mô-đun còn thiếu; JVM vẫn báo không tìm thấy mô-đun.
+**`requires transitive` does not package or download dependencies in place of a build tool.** The required JARs must still be present on the module path at compile time and runtime. If `com.example.model.jar` is missing, propagating readability cannot conjure the missing module; the JVM still reports that the module cannot be found.
 
-**Không đồng nhất với dependency transitive của Maven hoặc Gradle.** Build tool quản lý artifact và classpath/module path; JPMS quản lý readability và quyền truy cập package trong module graph. Hai lớp cấu hình có liên quan nhưng không thay thế nhau.
+**Do not equate it with Maven or Gradle transitive dependencies.** Build tools manage artifacts and the classpath/module path; JPMS manages readability and package access in the module graph. The two configuration layers are related but do not replace each other.
 
-**Không dùng chỉ vì implementation gọi một thư viện.** Hãy xem chữ ký API công khai trước. Nếu người dùng API không cần tham chiếu kiểu của dependency, `requires` thông thường giữ hợp đồng mô-đun gọn hơn.
+**Do not use it just because the implementation calls a library.** Inspect the public API signatures first. If API consumers do not need to reference the dependency's types, regular `requires` keeps the module contract cleaner.
 
-## 8. Quy trình quyết định
+## 8. Decision Workflow
 
-1. Xác định package API nào được export bởi mô-đun đang viết.
-2. Kiểm tra chữ ký public/protected trong các kiểu thuộc package đó: kiểu trả về, tham số, generic, lớp cha, interface và annotation.
-3. Nếu các chữ ký đó làm lộ kiểu thuộc mô-đun khác, xác nhận mô-đun sở hữu kiểu đã export package tương ứng.
-4. Khai báo `requires transitive` cho dependency cần thiết để người dùng API đọc được kiểu đó.
-5. Biên dịch một mô-đun tiêu thụ chỉ `requires` mô-đun API, rồi kiểm tra nó có thể tham chiếu kiểu dependency hay không.
-6. Dùng `jar --describe-module --file ...` trên JAR được đóng gói để xác nhận descriptor phát hành có modifier `transitive`.
+1. Identify which API packages are exported by the module being written.
+2. Inspect public/protected signatures in types belonging to those packages: return types, parameters, generics, superclasses, interfaces, and annotations.
+3. If those signatures expose types belonging to another module, verify that the module owning the type exports the corresponding package.
+4. Declare `requires transitive` for the required dependency so API consumers can read that type.
+5. Compile a consumer module that only `requires` the API module, then verify whether it can reference the dependency type.
+6. Run `jar --describe-module --file ...` on the packaged JAR to confirm the released descriptor contains the `transitive` modifier.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — Dependences between Modules (JLS §7.7.1)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html#jls-7.7.1)
 - [Java Platform Module System — ModuleDescriptor.Requires.Modifier](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/module/ModuleDescriptor.Requires.Modifier.html)

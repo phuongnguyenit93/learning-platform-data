@@ -1,24 +1,24 @@
-# count(), min() và max() trong Stream API (Java 8+)
+# count(), min(), and max() in the Stream API (Java 8+)
 
-`count()`, `min()` và `max()` là ba **terminal operation (phép toán kết thúc)** của Java Stream. Chúng tạo kết quả từ các phần tử sau khi pipeline đã áp dụng những bước như `filter`, `map`, `distinct` hoặc `limit`. Khi một terminal operation kết thúc, stream đó đã được tiêu thụ; muốn tính một kết quả khác từ cùng nguồn dữ liệu, cần tạo stream mới.
+`count()`, `min()`, and `max()` are three **terminal operations** of Java Stream. They produce results from elements after the pipeline has applied stages such as `filter`, `map`, `distinct`, or `limit`. Once a terminal operation completes, that stream has been consumed; to compute another result from the same data source, a new stream must be created.
 
-Bài này tập trung vào cách **đếm phần tử**, **tìm phần tử nhỏ nhất/lớn nhất theo tiêu chí**, xử lý nguồn rỗng, và chọn cách tính phù hợp khi cần cả ba thống kê. Đây đều là API còn được hỗ trợ và sử dụng trong Java hiện đại.
+This lesson focuses on **counting elements**, **finding the minimum/maximum element by criteria**, handling empty sources, and choosing the right approach when all three statistics are needed. All of these are APIs still supported and used in modern Java.
 
-## 1. Phân biệt nhanh ba phép toán
+## 1. Quick Distinction Among the Three Operations
 
-| Phép toán | Đối với `Stream<T>` | Ý nghĩa |
+| Operation | For `Stream<T>` | Meaning |
 | --- | --- | --- |
-| `count()` | Trả về `long` | Số phần tử đi tới phép toán kết thúc sau các bước trung gian |
-| `min(comparator)` | Trả về `Optional<T>` | Phần tử nhỏ nhất theo `Comparator` được truyền vào |
-| `max(comparator)` | Trả về `Optional<T>` | Phần tử lớn nhất theo `Comparator` được truyền vào |
+| `count()` | Returns `long` | Number of elements reaching the terminal operation after intermediate stages |
+| `min(comparator)` | Returns `Optional<T>` | Minimum element according to the supplied `Comparator` |
+| `max(comparator)` | Returns `Optional<T>` | Maximum element according to the supplied `Comparator` |
 
-Đối với các stream số nguyên thủy, `IntStream`, `LongStream` và `DoubleStream` đều có `count()` trả về `long`; `min()` và `max()` **không cần comparator** và trả về lần lượt `OptionalInt`, `OptionalLong`, `OptionalDouble`.
+For primitive numeric streams, `IntStream`, `LongStream`, and `DoubleStream` all have `count()` returning `long`; `min()` and `max()` **require no comparator** and return `OptionalInt`, `OptionalLong`, and `OptionalDouble`, respectively.
 
-Điểm cần nhớ: với `Stream<T>`, **không có** lời gọi `stream.min()` hay `stream.max()` không tham số; phải cung cấp tiêu chí so sánh. Với `IntStream` thì `intStream.min()`/`max()` là hợp lệ.
+Point to remember: on `Stream<T>`, **there is no** zero-argument `stream.min()` or `stream.max()`; you must provide comparison criteria. On `IntStream`, `intStream.min()`/`max()` is valid.
 
-## 2. `count()`: đếm kết quả của pipeline
+## 2. `count()`: Counting Pipeline Results
 
-`count()` đếm số phần tử còn lại sau khi các intermediate operation được áp dụng. Nó trả về `long`, kể cả khi số đếm nhỏ.
+`count()` counts the elements remaining after intermediate operations are applied. It returns `long`, even when the count is small.
 
 ```java
 List<Integer> numbers = Arrays.asList(5, 2, 9, 2, 7);
@@ -29,47 +29,47 @@ long unique = numbers.stream().distinct().count();      // 4
 long firstTwo = numbers.stream().limit(2).count();       // 2
 ```
 
-*Các dòng trên là đoạn minh họa; chương trình độc lập có thể chạy nằm ở mục 7.*
+*The lines above are illustrative snippets; a standalone runnable program is in section 7.*
 
-- `filter(predicate).count()` là cách đếm các phần tử **thỏa điều kiện**; bản thân `count()` không nhận predicate.
-- `distinct()` làm số đếm phản ánh các giá trị khác nhau theo `equals`/`hashCode`; không tự đếm "bản ghi duy nhất" theo một khóa nghiệp vụ nếu không định nghĩa đúng tiêu chí.
-- `flatMap(...)` có thể làm số phần tử tăng hoặc giảm; `limit(n)` có thể cắt bớt số phần tử đi tới `count()`.
-- `count()` tính phần tử chứ không tính tổng giá trị của chúng. Để tính tổng số, dùng các phép tổng hợp như `sum()` trên primitive stream.
+- `filter(predicate).count()` is the way to count elements **matching a condition**; `count()` itself does not take a predicate.
+- `distinct()` makes the count reflect distinct values by `equals`/`hashCode`; it does not automatically count "unique records" by a business key unless the equality criteria are defined properly.
+- `flatMap(...)` can increase or decrease the element count; `limit(n)` can truncate the number of elements reaching `count()`.
+- `count()` counts elements, not the sum of their values. To sum numbers, use aggregation operations such as `sum()` on a primitive stream.
 
-Nếu chỉ cần số phần tử của một `Collection` đã có trong bộ nhớ và **không có phép biến đổi nào**, `collection.size()` thường trực tiếp, rõ nghĩa hơn việc tạo stream để gọi `count()`. Khi cần đếm sau bước lọc hoặc tổ hợp pipeline, `filter(...).count()` phù hợp.
+If you only need the element count of an in-memory `Collection` with **no transformations**, `collection.size()` is usually more direct and expressive than creating a stream just to call `count()`. When counting after filtering or pipeline composition, `filter(...).count()` is appropriate.
 
-### Tối ưu hóa và tác dụng phụ
+### Optimization and Side Effects
 
-Ở các bản Java hiện đại, `count()` có thể suy ra số phần tử từ nguồn đã biết kích thước mà **không duyệt từng phần tử**. Do đó, không được trông chờ `peek(...)`, `map(...)` có tác dụng phụ, hoặc callback trung gian được gọi chỉ vì phía sau có `count()`. Ví dụ sau **không đảm bảo** in ra từng chuỗi:
+In modern Java versions, `count()` can compute the element count directly from a known-sized source **without traversing each element**. Consequently, you must not expect `peek(...)`, a `map(...)` with side effects, or intermediate callbacks to run merely because `count()` follows. The following example **is not guaranteed** to print each string:
 
 ```java
 long size = Arrays.asList("A", "B", "C").stream()
-    .peek(System.out::println) // Có thể không chạy
+    .peek(System.out::println) // May not run
     .count();
 ```
 
-Hãy dùng stream để biến đổi và tổng hợp dữ liệu, giữ các lambda **stateless** và **không can thiệp nguồn**; đừng gắn hành vi nghiệp vụ bắt buộc vào tác dụng phụ của intermediate operation.
+Use streams to transform and aggregate data, keeping lambdas **stateless** and **non-interfering**; never attach mandatory business behavior to side effects in intermediate operations.
 
-## 3. `min(comparator)` và `max(comparator)`: so sánh theo thứ tự
+## 3. `min(comparator)` and `max(comparator)`: Comparing by Order
 
-Hai phép toán này chọn **phần tử**, không chỉ chọn một giá trị số. Với object stream, tiêu chí nhỏ/lớn được định nghĩa bởi `Comparator`.
+These two operations select an **element**, not merely a numeric value. For object streams, the smaller/larger criterion is defined by a `Comparator`.
 
 ```java
 List<Integer> numbers = Arrays.asList(5, 2, 9, 2, 7);
 
 Optional<Integer> smallest = numbers.stream()
-    .min(Comparator.naturalOrder());  // Optional chứa 2
+    .min(Comparator.naturalOrder());  // Optional containing 2
 
 Optional<Integer> largest = numbers.stream()
-    .max(Comparator.naturalOrder());  // Optional chứa 9
+    .max(Comparator.naturalOrder());  // Optional containing 9
 ```
 
-- `Comparator.naturalOrder()` dùng thứ tự tự nhiên của các phần tử có thể so sánh, chẳng hạn `Integer`, `Long`, `String`. Đối với chuỗi, đây là thứ tự so sánh chuỗi, **không phải** thứ tự số học của chữ số trong chuỗi.
-- `Comparator.comparingInt(Product::getPrice)` so sánh đối tượng `Product` bằng thuộc tính `price` kiểu `int`. Với `long`/`double`, dùng `comparingLong`/`comparingDouble` phù hợp.
-- `Comparator.reverseOrder()` **đảo chiều** thứ tự, nên `min(reverseOrder())` sẽ lấy giá trị lớn nhất theo thứ tự tự nhiên. Hãy xác định comparator trước rồi mới diễn giải "nhỏ nhất/lớn nhất".
-- Khi nhiều phần tử có cùng khóa so sánh, không nên dựa vào việc `min`/`max` chọn một phần tử cụ thể trong nhóm bằng nhau. Thêm tiêu chí phá hòa bằng `thenComparing(...)` nếu việc chọn kết quả cần rõ ràng và lặp lại được.
+- `Comparator.naturalOrder()` uses the natural order of comparable elements, such as `Integer`, `Long`, or `String`. For strings, this is lexicographical string comparison, **not** numeric order of digits inside strings.
+- `Comparator.comparingInt(Product::getPrice)` compares `Product` objects using the `int` property `price`. For `long`/`double`, use `comparingLong`/`comparingDouble` accordingly.
+- `Comparator.reverseOrder()` **reverses** the order, so `min(reverseOrder())` selects the largest value under natural order. Determine the comparator first before interpreting "smallest/largest".
+- When multiple elements share the same comparison key, do not rely on `min`/`max` picking a specific element from the tied group. Add a tie-breaker with `thenComparing(...)` if element selection must be deterministic and repeatable.
 
-Ví dụ nghiệp vụ: chọn sản phẩm rẻ nhất và đắt nhất, phá hòa bằng tên:
+Business example: pick the cheapest and most expensive product, breaking ties by name:
 
 ```java
 Comparator<Product> byPriceThenName =
@@ -80,15 +80,15 @@ Optional<Product> cheapest = products.stream().min(byPriceThenName);
 Optional<Product> mostExpensive = products.stream().max(byPriceThenName);
 ```
 
-Đoạn này sử dụng kiểu `Product` được định nghĩa trong chương trình đầy đủ bên dưới. Nếu yêu cầu chỉ là giá thấp nhất chứ không phải **sản phẩm** rẻ nhất, phép `mapToInt(Product::getPrice).min()` sẽ thể hiện ý định rõ hơn.
+This snippet uses the `Product` type defined in the full program below. If the requirement is only the lowest price rather than the cheapest **product**, `mapToInt(Product::getPrice).min()` expresses the intent more clearly.
 
-### Comparator và dữ liệu bất thường
+### Comparator and Anomalous Data
 
-Comparator nên nhất quán, không giữ trạng thái thay đổi giữa các lần so sánh, và xác định thứ tự phù hợp dữ liệu. Nếu nguồn chứa `null`, hãy xác định quy tắc xử lý trước khi gọi `min`/`max`: ví dụ lọc bằng `filter(Objects::nonNull)`. `Optional` không thể biểu diễn kết quả là `null`; theo hợp đồng API, `Stream.min/max` có thể ném `NullPointerException` nếu phần tử được chọn là `null`. Không dùng kết quả so sánh theo chuỗi cho dữ liệu số đang lưu dưới dạng văn bản nếu mục tiêu là giá trị số.
+A comparator should be consistent, hold no mutable state between comparisons, and define an order suitable for the data. If the source may contain `null`, define a handling rule before calling `min`/`max`: for example, filtering with `filter(Objects::nonNull)`. `Optional` cannot represent a `null` result; by API contract, `Stream.min/max` may throw `NullPointerException` if the selected element is `null`. Do not use string comparison results for numeric data stored as text when numeric value comparison is intended.
 
-## 4. Nguồn rỗng: tại sao `Optional` rất quan trọng?
+## 4. Empty Sources: Why `Optional` Matters So Much
 
-`count()` trên stream rỗng trả về **0**. Nhưng không có phần tử nào để coi là nhỏ nhất hay lớn nhất, vì vậy `min()`/`max()` trả về `Optional.empty()` hoặc optional nguyên thủy rỗng.
+`count()` on an empty stream returns **0**. However, there is no element to consider the smallest or largest, so `min()`/`max()` returns `Optional.empty()` or an empty primitive optional.
 
 ```java
 long count = Stream.<Integer>empty().count(); // 0
@@ -96,22 +96,22 @@ long count = Stream.<Integer>empty().count(); // 0
 Optional<Integer> min = Stream.<Integer>empty()
     .min(Comparator.naturalOrder());          // Optional.empty()
 
-int safeMin = min.orElse(-1);                  // -1 chỉ là giá trị mặc định do ta chọn
+int safeMin = min.orElse(-1);                  // -1 is simply a default value we chose
 boolean hasMin = min.isPresent();              // false
 ```
 
-Chọn một trong các cách theo nhu cầu:
-- `ifPresent(...)` hoặc `isPresent()` khi kết quả không bắt buộc có.
-- `orElse(defaultValue)` khi **có giá trị mặc định hợp lý về nghiệp vụ**.
-- `orElseThrow(...)` khi không có dữ liệu là lỗi cần thông báo.
+Choose one of the approaches according to your needs:
+- `ifPresent(...)` or `isPresent()` when a result is optional.
+- `orElse(defaultValue)` when **there is a sensible business default**.
+- `orElseThrow(...)` when missing data is an error that must be reported.
 
-Không gọi `get()` hoặc `getAsInt()` khi chưa chắc chắn có giá trị: với optional rỗng, thao tác đó ném `NoSuchElementException`. Không mặc định rằng min/max của nguồn rỗng là `0`; đó là quyết định của ứng dụng, không phải ngữ nghĩa của API.
+Do not call `get()` or `getAsInt()` without being certain a value exists: on an empty optional, that throws `NoSuchElementException`. Never assume the min/max of an empty source is `0`; that is an application decision, not the semantics of the API.
 
-## 5. Dùng primitive stream khi so sánh giá trị số
+## 5. Using Primitive Streams When Comparing Numeric Values
 
-Với các giá trị số, `IntStream`, `LongStream` và `DoubleStream` cho phép tính min/max trực tiếp, tránh boxing thành `Integer`/`Long`/`Double` khi không cần giữ cả đối tượng.
+For numeric values, `IntStream`, `LongStream`, and `DoubleStream` allow computing min/max directly, avoiding boxing into `Integer`/`Long`/`Double` when you do not need to retain the full object.
 
-| Loại stream | `count()` | `min()` và `max()` |
+| Stream type | `count()` | `min()` and `max()` |
 | --- | --- | --- |
 | `IntStream` | `long` | `OptionalInt` |
 | `LongStream` | `long` | `OptionalLong` |
@@ -126,21 +126,21 @@ OptionalInt minPrice = products.stream()
     .min();
 ```
 
-Mỗi dòng tạo stream riêng. Nếu dùng `DoubleStream`, hãy lưu ý dữ liệu `NaN` hoặc vô cực có thể ảnh hưởng tới thứ tự và kết quả; làm sạch hoặc quy định dữ liệu số đầu vào trước khi áp dụng cho báo cáo nghiệp vụ.
+Each line creates a separate stream. When using `DoubleStream`, note that `NaN` or infinity values can affect ordering and results; sanitize or constrain input numbers before using them for business reporting.
 
-## 6. Cần cả `count`, `min`, `max`: tránh tiêu thụ cùng stream nhiều lần
+## 6. Needing `count`, `min`, and `max` Together: Avoid Reusing the Same Stream
 
-Đây là lỗi phổ biến:
+This is a common mistake:
 
 ```java
 Stream<Integer> stream = numbers.stream();
 long count = stream.count();
-// stream.min(Comparator.naturalOrder()); // Sai: stream đã được tiêu thụ
+// stream.min(Comparator.naturalOrder()); // Wrong: stream has already been consumed
 ```
 
-Một stream chỉ được dùng một lần cho terminal operation. Nếu dữ liệu nằm trong `List` có thể đọc lại, hãy gọi `numbers.stream()` **mới** cho mỗi phép toán. Mỗi lời gọi khi đó độc lập và có thể duyệt nguồn thêm một lượt.
+A stream can only be used once for a terminal operation. If the data lives in a re-readable `List`, call `numbers.stream()` **fresh** for each operation. Each call is then independent and may traverse the source in an additional pass.
 
-Nếu phải lấy cùng lúc **số lượng, giá trị nhỏ nhất và lớn nhất của một thuộc tính số**, dùng `summaryStatistics()` trên primitive stream hoặc `Collectors.summarizingInt/Long/Double(...)` trên object stream để tổng hợp trong một lần duyệt:
+If you need the **count, minimum, and maximum of a numeric property** all at once, use `summaryStatistics()` on a primitive stream or `Collectors.summarizingInt/Long/Double(...)` on an object stream to aggregate in a single pass:
 
 ```java
 IntSummaryStatistics stats = products.stream()
@@ -153,11 +153,11 @@ if (stats.getCount() > 0) {
 }
 ```
 
-`IntSummaryStatistics` cũng cung cấp tổng và trung bình. Tuy nhiên **cần kiểm tra `getCount() > 0`** trước khi diễn giải min/max: với nguồn rỗng, `getMin()` là `Integer.MAX_VALUE` và `getMax()` là `Integer.MIN_VALUE` (giá trị sentinel), không phải kết quả min/max thực của dữ liệu. Bộ thống kê nguyên thủy cho ra **giá trị thuộc tính** cực trị; nếu cần giữ lại **đối tượng** tương ứng, dùng `min(comparator)`/`max(comparator)` hoặc thiết kế phép gom phù hợp.
+`IntSummaryStatistics` also provides sum and average. However, **you must check `getCount() > 0`** before interpreting min/max: on an empty source, `getMin()` is `Integer.MAX_VALUE` and `getMax()` is `Integer.MIN_VALUE` (sentinel values), not real min/max results of the data. Primitive statistics produce the extreme **property values**; if you need to retain the corresponding **objects**, use `min(comparator)`/`max(comparator)` or design an appropriate collector.
 
-## 7. Chương trình Java hoàn chỉnh, chạy được
+## 7. Complete, Runnable Java Program
 
-Tạo file `StreamCountMinMaxDemo.java` với nội dung sau. Chương trình dùng API Stream đã có từ Java 8 và chạy được với JDK hiện đại (bao gồm Java 17+).
+Create the file `StreamCountMinMaxDemo.java` with the following content. The program uses Stream APIs available since Java 8 and runs on modern JDKs (including Java 17+).
 
 ```java
 import java.util.*;
@@ -233,14 +233,14 @@ public class StreamCountMinMaxDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 StreamCountMinMaxDemo.java
 java StreamCountMinMaxDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 count >= 5: 3
@@ -254,29 +254,29 @@ empty stream count: 0
 empty stream min present: false
 ```
 
-Giải thích: danh sách `[5, 2, 9, 2, 7]` có ba phần tử lớn hơn hoặc bằng 5 và có cực trị 2/9. `Product` được so sánh bằng giá rồi bằng tên; sản phẩm giá 200 là rẻ nhất, giá 3000 là đắt nhất. Bộ `IntSummaryStatistics` tính 3 bản ghi, giá thấp nhất 200 và cao nhất 3000 trong một phép gom. Trường hợp nguồn rỗng cho count bằng 0 và không có minimum.
+Explanation: the list `[5, 2, 9, 2, 7]` has three elements greater than or equal to 5 and extrema 2/9. `Product` is compared by price then by name; the product priced at 200 is cheapest, and 3000 is most expensive. `IntSummaryStatistics` computes 3 records, minimum price 200, and maximum price 3000 in one collection pass. The empty source case gives count 0 and no minimum.
 
-## 8. Sai lầm thường gặp và cách chọn API
+## 8. Common Mistakes and How to Choose the API
 
-| Tình huống | Cách xử lý |
+| Situation | How to handle |
 | --- | --- |
-| Đếm số phần tử thỏa điều kiện | `stream.filter(condition).count()` |
-| Đếm số giá trị duy nhất | `stream.distinct().count()` (theo `equals`/`hashCode`) |
-| Cần đối tượng có thuộc tính nhỏ nhất/lớn nhất | `stream.min(Comparator.comparingInt(...))` / `max(...)` |
-| Chỉ cần giá trị cực trị kiểu `int` | `stream.mapToInt(...).min()` / `max()` |
-| Nguồn có thể rỗng | Xử lý `Optional`; không gọi `get()` thiếu kiểm tra |
-| Cần count/min/max của một thuộc tính số trong một lượt | `summaryStatistics()` hoặc `Collectors.summarizingInt(...)`; kiểm tra count trước khi đọc extrema |
-| Gọi hai terminal operation trên cùng một stream | Tạo stream mới từ nguồn hoặc gom thành một kết quả tổng hợp |
-| Dùng `min` với comparator đảo chiều | Kết quả là cực trị theo **thứ tự đã đảo**, có thể khác ý định |
-| Cần thứ tự rõ ràng khi giá bằng nhau | Bổ sung `thenComparing(...)` để xác định tiêu chí phá hòa |
-| Chèn cập nhật trạng thái trong `peek`/`map` và đợi `count()` kích hoạt | Bỏ lệ thuộc tác dụng phụ; pipeline có thể được tối ưu không gọi callback |
+| Count elements matching a condition | `stream.filter(condition).count()` |
+| Count distinct values | `stream.distinct().count()` (by `equals`/`hashCode`) |
+| Need the object with smallest/largest property | `stream.min(Comparator.comparingInt(...))` / `max(...)` |
+| Only need extreme `int` value | `stream.mapToInt(...).min()` / `max()` |
+| Source may be empty | Handle `Optional`; do not call `get()` unchecked |
+| Need count/min/max of a numeric property in one pass | `summaryStatistics()` or `Collectors.summarizingInt(...)`; check count before reading extrema |
+| Calling two terminal operations on the same stream | Create a new stream from the source or aggregate into one combined result |
+| Using `min` with a reversed comparator | Result is the extreme under the **reversed order**, which may differ from intent |
+| Need clear order when prices tie | Add `thenComparing(...)` to define a tie-breaker |
+| Putting state updates in `peek`/`map` and expecting `count()` to trigger them | Drop reliance on side effects; pipeline may optimize away callback execution |
 
-Về độ phức tạp, tìm min/max của stream hữu hạn thông thường cần duyệt các phần tử phù hợp (thường `O(n)`); `count()` cũng có thể cần duyệt, nhưng được phép tối ưu khi biết kích thước nguồn. Mỗi terminal operation tự nó không đòi hỏi giữ tất cả phần tử trong bộ nhớ; chi phí thực tế còn phụ thuộc các intermediate operation như `sorted` hoặc `distinct`. Với nguồn không giới hạn, một phép `count/min/max` không có điều kiện kết thúc có thể chạy mãi; dùng nguồn hữu hạn hoặc giới hạn pipeline khi cần.
+Regarding complexity, finding min/max on a normal finite stream requires traversing the eligible elements (typically `O(n)`); `count()` may also require traversal, though it is allowed to optimize when source size is known. Each terminal operation by itself does not require holding all elements in memory; actual cost also depends on intermediate operations like `sorted` or `distinct`. On an unbounded source, an unconstrained `count/min/max` can run forever; use a finite source or bound the pipeline when needed.
 
-**Tự kiểm tra:** Với `List<Integer> values = Arrays.asList(8, 2, 2, 7);`, kết quả `values.stream().distinct().count()` là **3**, `min(Comparator.naturalOrder())` là **2**, `max(...)` là **8**; mỗi phép phải nhận một stream mới.
+**Self-check:** Given `List<Integer> values = Arrays.asList(8, 2, 2, 7);`, `values.stream().distinct().count()` yields **3**, `min(Comparator.naturalOrder())` is **2**, and `max(...)` is **8**; each operation must receive a fresh stream.
 
-### Tài liệu tham khảo hiện hành
+### Current Reference Documentation
 
-- [`Stream` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): hợp đồng `count`, `min`, `max` và khả năng tối ưu hóa pipeline.
-- [`IntStream` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html): terminal operation với primitive `int`.
-- [`IntSummaryStatistics` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IntSummaryStatistics.html): count/min/max và giá trị trên nguồn rỗng.
+- [`Stream` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): contracts of `count`, `min`, `max`, and pipeline optimization capabilities.
+- [`IntStream` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html): terminal operations on primitive `int`.
+- [`IntSummaryStatistics` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IntSummaryStatistics.html): count/min/max and values on empty sources.

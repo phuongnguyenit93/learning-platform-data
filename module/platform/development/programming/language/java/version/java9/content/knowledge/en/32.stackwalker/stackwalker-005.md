@@ -1,27 +1,27 @@
-# Giữ tham chiếu `Class<?>` trong StackWalker bằng `RETAIN_CLASS_REFERENCE`
+# Retaining `Class<?>` References in StackWalker with `RETAIN_CLASS_REFERENCE`
 
-`StackWalker` là API được bổ sung trong Java 9 để duyệt các stack frame của thread hiện tại theo cách có kiểm soát. Theo mặc định, một `StackWalker` cung cấp thông tin như tên lớp, tên phương thức và vị trí mã nguồn, nhưng không giữ tham chiếu `Class<?>` trong mỗi frame. Khi cần lấy đối tượng `Class` thực tế từ stack frame hoặc cần dùng `getCallerClass()`, hãy tạo walker với tùy chọn `StackWalker.Option.RETAIN_CLASS_REFERENCE`.
+`StackWalker` is an API introduced in Java 9 to traverse the stack frames of the current thread in a controlled manner. By default, a `StackWalker` provides information such as the class name, method name, and source location, without retaining a `Class<?>` reference in each frame. When you need the actual `Class` object from a stack frame or need to use `getCallerClass()`, create the walker with the `StackWalker.Option.RETAIN_CLASS_REFERENCE` option.
 
-Tùy chọn này hữu ích cho framework, thư viện, công cụ chẩn đoán hoặc logic cần nhận diện chính xác lớp đang gọi. Nó cung cấp class identity thực tế thay vì chỉ một chuỗi tên lớp. Việc giữ tham chiếu lớp cần được dùng có chủ đích vì tham chiếu `Class<?>` cũng liên quan đến class loader đang định nghĩa lớp đó.
+This option is useful for frameworks, libraries, diagnostic tools, or logic that needs to identify the calling class accurately. It provides true class identity rather than just a class name string. Retaining class references should be used intentionally because a `Class<?>` reference is also tied to the class loader that defines that class.
 
-## 1. StackWalker và StackFrame
+## 1. StackWalker and StackFrame
 
-Một stack trace mô tả chuỗi lời gọi phương thức của một thread tại một thời điểm. `StackWalker` cho phép duyệt các frame này bằng API có thể dừng sớm hoặc chỉ trích xuất phần thông tin cần thiết, thay vì luôn tạo toàn bộ stack trace.
+A stack trace describes a thread's chain of method calls at a given moment. `StackWalker` lets you walk these frames using an API that can stop early or extract only the needed subset of information, rather than always building a full stack trace.
 
-Mỗi `StackFrame` mô tả một lời gọi phương thức và cung cấp các thông tin như:
+Each `StackFrame` describes a method invocation and provides information such as:
 
-- `getClassName()`: tên đầy đủ của lớp khai báo phương thức.
-- `getMethodName()`: tên phương thức.
-- `getFileName()`: tên file nguồn nếu thông tin có sẵn.
-- `getLineNumber()`: số dòng nếu thông tin có sẵn.
-- `isNativeMethod()`: cho biết frame có thuộc phương thức native hay không.
-- `getDeclaringClass()`: đối tượng `Class<?>` của lớp khai báo frame; cần bật `RETAIN_CLASS_REFERENCE`.
+- `getClassName()`: fully qualified name of the class declaring the method.
+- `getMethodName()`: method name.
+- `getFileName()`: source file name, if available.
+- `getLineNumber()`: line number, if available.
+- `isNativeMethod()`: indicates whether the frame belongs to a native method.
+- `getDeclaringClass()`: `Class<?>` object of the class declaring the frame; requires enabling `RETAIN_CLASS_REFERENCE`.
 
-StackWalker chỉ duyệt stack của thread đang thực hiện lời gọi. Nó không đọc stack của một thread tùy ý khác, cũng không cung cấp biến local, giá trị tham số hoặc trạng thái heap của phương thức.
+StackWalker only walks the stack of the thread making the call. It does not read the stack of an arbitrary other thread, nor does it expose local variables, parameter values, or method heap state.
 
-## 2. Vì sao mặc định không giữ Class reference?
+## 2. Why Are Class References Not Retained by Default?
 
-Walker mặc định được tạo bằng `StackWalker.getInstance()` không bật `RETAIN_CLASS_REFERENCE`. Bạn vẫn có thể đọc tên lớp qua `StackFrame.getClassName()`, nhưng không thể lấy đối tượng `Class<?>` từ frame.
+The default walker created via `StackWalker.getInstance()` does not enable `RETAIN_CLASS_REFERENCE`. You can still read the class name via `StackFrame.getClassName()`, but you cannot obtain the `Class<?>` object from a frame.
 
 ```java
 StackWalker walker = StackWalker.getInstance();
@@ -32,13 +32,13 @@ walker.walk(frames -> frames
         .orElse("unknown"));
 ```
 
-Với walker mặc định, gọi `StackFrame.getDeclaringClass()` ném `UnsupportedOperationException`. Gọi `StackWalker.getCallerClass()` cũng ném `UnsupportedOperationException`, vì cả hai thao tác đều cần class reference được giữ lại.
+With the default walker, calling `StackFrame.getDeclaringClass()` throws `UnsupportedOperationException`. Calling `StackWalker.getCallerClass()` also throws `UnsupportedOperationException`, since both operations require retained class references.
 
-Việc chỉ cung cấp tên lớp theo mặc định giúp tránh giữ tham chiếu lớp không cần thiết trong quá trình duyệt stack. Nếu ứng dụng chỉ cần ghi log hoặc hiển thị tên lớp/phương thức, không cần bật tùy chọn này.
+Providing only class names by default avoids holding unnecessary class references during stack traversal. If the application only needs to log or display class/method names, there is no need to enable this option.
 
-## 3. Bật `RETAIN_CLASS_REFERENCE`
+## 3. Enabling `RETAIN_CLASS_REFERENCE`
 
-Tạo walker với tùy chọn:
+Create a walker with the option:
 
 ```java
 StackWalker walker = StackWalker.getInstance(
@@ -46,7 +46,7 @@ StackWalker walker = StackWalker.getInstance(
 );
 ```
 
-Hoặc khi cần nhiều tùy chọn, truyền một `Set<StackWalker.Option>`:
+Or when multiple options are needed, pass a `Set<StackWalker.Option>`:
 
 ```java
 Set<StackWalker.Option> options = EnumSet.of(
@@ -55,7 +55,7 @@ Set<StackWalker.Option> options = EnumSet.of(
 StackWalker walker = StackWalker.getInstance(options);
 ```
 
-Sau khi bật tùy chọn, `StackFrame.getDeclaringClass()` trả về `Class<?>` tương ứng với frame:
+Once the option is enabled, `StackFrame.getDeclaringClass()` returns the `Class<?>` corresponding to the frame:
 
 ```java
 Class<?> declaringClass = walker.walk(frames ->
@@ -65,11 +65,11 @@ Class<?> declaringClass = walker.walk(frames ->
 );
 ```
 
-Đối tượng `Class<?>` này có thể dùng cho các thao tác cần class identity, ví dụ so sánh lớp bằng `==`, lấy class loader hoặc truy cập metadata được phép qua Reflection. `RETAIN_CLASS_REFERENCE` không tự cấp quyền truy cập private member, không bỏ qua kiểm tra truy cập của Java và không biến stack inspection thành cơ chế phân quyền.
+This `Class<?>` object can be used for operations requiring class identity, such as comparing classes with `==`, obtaining the class loader, or accessing permitted metadata via Reflection. `RETAIN_CLASS_REFERENCE` does not grant access to private members, does not bypass Java access checks, and does not turn stack inspection into an authorization mechanism.
 
-## 4. Dùng `getCallerClass()`
+## 4. Using `getCallerClass()`
 
-`StackWalker.getCallerClass()` trả về lớp của caller trực tiếp của phương thức hiện tại. Nó thường hữu ích khi một API cần biết lớp nào đã gọi vào một phương thức thư viện.
+`StackWalker.getCallerClass()` returns the class of the direct caller of the current method. It is often useful when an API needs to know which class called into a library method.
 
 ```java
 private static final StackWalker WALKER =
@@ -80,15 +80,15 @@ static Class<?> callerClass() {
 }
 ```
 
-Nếu `callerClass()` được gọi từ `Service.execute()`, kết quả là lớp khai báo `Service.execute()` gọi `callerClass()`. Nói cách khác, `getCallerClass()` nhìn qua chính phương thức gọi nó để trả về caller của phương thức đó. Khi bọc lời gọi trong helper, hãy nhớ rằng caller được xác định theo vị trí gọi thực tế; helper có thể làm thay đổi lớp mà API trả về so với điều bạn mong đợi.
+If `callerClass()` is called from `Service.execute()`, the result is the class declaring `Service.execute()` that invoked `callerClass()`. In other words, `getCallerClass()` looks past the method calling it to return that method's caller. When wrapping the call in a helper, remember that the caller is determined by the actual call site; a helper may change the class returned by the API compared to what you expect.
 
-`getCallerClass()` yêu cầu walker có `RETAIN_CLASS_REFERENCE`. Nếu dùng walker mặc định, phương thức ném `UnsupportedOperationException`. Nếu không thể xác định caller theo hợp đồng API, phương thức có thể ném `IllegalCallerException`; vì vậy không nên gọi nó từ một ngữ cảnh mà caller frame không được bảo đảm.
+`getCallerClass()` requires a walker with `RETAIN_CLASS_REFERENCE`. Using the default walker throws `UnsupportedOperationException`. If the caller cannot be determined under the API contract, the method may throw `IllegalCallerException`; therefore, do not call it from a context where a caller frame is not guaranteed.
 
-## 5. Duyệt stack bằng `walk()`
+## 5. Walking the Stack with `walk()`
 
-`walk(Function<Stream<StackFrame>, T>)` đưa một stream các frame cho hàm xử lý và trả về kết quả do hàm đó tạo ra. Frame đầu tiên là frame của phương thức gọi `walk()`, tiếp theo là caller của nó.
+`walk(Function<Stream<StackFrame>, T>)` supplies a stream of frames to the handler function and returns the result produced by that function. The first frame is the frame of the method calling `walk()`, followed by its caller.
 
-Ví dụ lấy lớp khai báo frame hiện tại:
+Example retrieving the class declaring the current frame:
 
 ```java
 Class<?> currentFrameClass = WALKER.walk(frames ->
@@ -98,7 +98,7 @@ Class<?> currentFrameClass = WALKER.walk(frames ->
 );
 ```
 
-Ví dụ lấy tối đa ba frame và chuyển thành chuỗi dễ ghi log:
+Example retrieving up to three frames and formatting them as log-friendly strings:
 
 ```java
 List<String> frames = WALKER.walk(stream -> stream
@@ -108,50 +108,50 @@ List<String> frames = WALKER.walk(stream -> stream
         .collect(Collectors.toList()));
 ```
 
-Stream do `walk()` cung cấp chỉ có hiệu lực trong hàm callback. Stream được đóng khi callback trả về; không lưu stream để duyệt sau hoặc trả trực tiếp stream ra ngoài. Nếu cần giữ kết quả, hãy materialize thành dữ liệu độc lập như `List<String>`, tên lớp hoặc một vài đối tượng `Class<?>` có chủ đích.
+The stream provided by `walk()` is valid only inside the callback function. The stream is closed when the callback returns; do not store the stream for later traversal or return the stream directly. If you need to keep results, materialize them into independent data such as `List<String>`, class names, or a deliberate handful of `Class<?>` objects.
 
-Ưu tiên `limit()`, `findFirst()` hoặc các thao tác ngắn mạch khác khi chỉ cần một phần stack. Duyệt toàn bộ stack khi không cần thiết có thể tạo thêm công việc và giữ các tham chiếu lâu hơn.
+Prefer `limit()`, `findFirst()`, or other short-circuiting operations when only part of the stack is needed. Walking the entire stack unnecessarily can incur extra work and retain references longer.
 
-## 6. Khác biệt giữa tên lớp và Class identity
+## 6. Difference Between Class Name and Class Identity
 
-`getClassName()` trả về một chuỗi. Hai lớp được định nghĩa bởi hai class loader khác nhau có thể có cùng tên đầy đủ, nhưng vẫn là hai kiểu khác nhau trong JVM. Khi logic cần phân biệt class identity thực sự, so sánh `Class<?>` là chính xác hơn:
+`getClassName()` returns a string. Two classes defined by two different class loaders can share the same fully qualified name yet still be two distinct types in the JVM. When logic needs to distinguish true class identity, comparing `Class<?>` is more accurate:
 
 ```java
 if (frame.getDeclaringClass() == ExpectedService.class) {
-    // Frame thuộc đúng Class object ExpectedService.
+    // The frame belongs to the exact ExpectedService Class object.
 }
 ```
 
-Không nên thay so sánh class identity bằng `getClassName().equals(...)` nếu ứng dụng có plugin, application server, module loader hoặc nhiều class loader. Tên giống nhau không đảm bảo hai lớp là cùng một kiểu runtime.
+Do not replace class identity comparison with `getClassName().equals(...)` if your application involves plugins, application servers, module loaders, or multiple class loaders. Matching names do not guarantee that two classes are the same runtime type.
 
-Ngược lại, nếu chỉ hiển thị log hoặc xuất dữ liệu chẩn đoán, tên lớp thường đủ dùng và ít ràng buộc vòng đời class loader hơn. Chỉ bật `RETAIN_CLASS_REFERENCE` khi thực sự cần đối tượng `Class<?>`.
+Conversely, if you only display logs or emit diagnostic output, the class name is usually sufficient and imposes fewer constraints on class loader lifetimes. Enable `RETAIN_CLASS_REFERENCE` only when you actually need the `Class<?>` object.
 
-## 7. Vòng đời Class và class loader
+## 7. Class and Class Loader Lifecycle
 
-Đối tượng `Class<?>` gắn với lớp đã được một class loader định nghĩa. Khi ứng dụng giữ một tham chiếu mạnh đến `Class<?>`, nó cũng có thể gián tiếp giữ class loader và các lớp được loader quản lý còn sống lâu hơn dự kiến.
+A `Class<?>` object is tied to the class defined by a class loader. When an application holds a strong reference to a `Class<?>`, it can also indirectly keep the class loader and the classes managed by that loader alive longer than intended.
 
-Do đó:
+Therefore:
 
-- Không lưu vô thời hạn các `Class<?>` lấy từ stack nếu chỉ cần tên lớp để log.
-- Tránh đưa class reference vào cache toàn cục mà không có chính sách xóa phù hợp.
-- Với hệ thống plugin hoặc hot reload, chú ý tham chiếu từ singleton, listener, thread-local hoặc cache có thể giữ class loader cũ.
-- Chỉ giữ class reference trong phạm vi cần thiết; nếu cần cache, thiết kế vòng đời cache phù hợp với vòng đời module/class loader.
+- Do not indefinitely store `Class<?>` objects obtained from the stack if you only need class names for logging.
+- Avoid placing class references into global caches without an appropriate eviction policy.
+- In plugin or hot-reload systems, watch out for references from singletons, listeners, thread-locals, or caches that might keep old class loaders alive.
+- Keep class references only within the necessary scope; if caching is required, align cache lifetime with module/class loader lifetime.
 
-`RETAIN_CLASS_REFERENCE` không tự gây rò rỉ bộ nhớ. Rủi ro phát sinh khi ứng dụng lưu và giữ các tham chiếu đó lâu hơn vòng đời dự kiến. Dùng tùy chọn này có chủ đích và chỉ materialize những kết quả thật sự cần.
+`RETAIN_CLASS_REFERENCE` does not cause memory leaks by itself. The risk arises when applications store and retain those references past their intended lifetime. Use this option deliberately and materialize only the results genuinely needed.
 
-## 8. Không dùng StackWalker làm ranh giới bảo mật
+## 8. Do Not Use StackWalker as a Security Boundary
 
-Stack inspection có thể hỗ trợ framework nhận diện caller, thêm thông tin chẩn đoán hoặc điều chỉnh hành vi theo ngữ cảnh. Tuy nhiên, không nên xem tên lớp hay caller class là bằng chứng xác thực danh tính hoặc quyền của người dùng.
+Stack inspection can help frameworks identify callers, enrich diagnostics, or adjust contextual behavior. However, a class name or caller class should not be treated as proof of user identity or permissions.
 
-Stack có thể thay đổi khi thêm wrapper, proxy, reflection, callback hoặc refactor mã nguồn. Các lớp ẩn và frame nội bộ cũng có thể ảnh hưởng cách quan sát tùy cấu hình walker. Nếu một quyết định bảo mật phụ thuộc vào caller, hãy thiết kế API và quyền truy cập tường minh; không dựa duy nhất vào vị trí frame trong stack.
+The stack can change when wrappers, proxies, reflection, callbacks, or code refactorings are introduced. Hidden classes and internal frames can also affect what is observed depending on walker configuration. If a security decision depends on the caller, design explicit APIs and access controls; do not rely solely on frame positions on the stack.
 
-Không dùng `StackWalker` để thay thế xác thực, authorization, kiểm tra quyền hệ điều hành hoặc kiểm soát truy cập dữ liệu. Nó chỉ cung cấp thông tin về call stack của thread hiện tại.
+Do not use `StackWalker` to replace authentication, authorization, OS permission checks, or data access control. It only provides information about the current thread's call stack.
 
-## 9. Ví dụ hoàn chỉnh: giữ Class reference và lấy caller
+## 9. Complete Example: Retaining Class References and Retrieving the Caller
 
-Chương trình dưới đây so sánh walker mặc định với walker bật `RETAIN_CLASS_REFERENCE`. Một lớp lồng `Service` gọi API; chương trình in caller class, lớp của frame hiện tại và hai frame đầu. Sau đó nó xác nhận walker mặc định không hỗ trợ `getDeclaringClass()` và `getCallerClass()`.
+The program below compares the default walker with a walker that enables `RETAIN_CLASS_REFERENCE`. A nested `Service` class calls the API; the program prints the caller class, the current frame's class, and the top two frames. It then confirms that the default walker does not support `getDeclaringClass()` or `getCallerClass()`.
 
-Tạo tệp `RetainClassReferenceDemo.java`:
+Create the file `RetainClassReferenceDemo.java`:
 
 ```java
 public class RetainClassReferenceDemo {
@@ -196,14 +196,14 @@ public class RetainClassReferenceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all RetainClassReferenceDemo.java
 java RetainClassReferenceDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Caller class: RetainClassReferenceDemo
@@ -213,33 +213,33 @@ Default walker retains Class: false
 Default walker supports getCallerClass: false
 ```
 
-Kết quả cho thấy `getCallerClass()` trong `Service.execute()` trả về lớp đã gọi `execute()`, tức `RetainClassReferenceDemo`. Ngược lại, frame đầu tiên của lời gọi `walk()` nằm trong `Service.execute()`, vì vậy `getDeclaringClass()` của frame đó là `Service`.
+The output shows that `getCallerClass()` inside `Service.execute()` returns the class that called `execute()`, which is `RetainClassReferenceDemo`. In contrast, the first frame of the `walk()` call is inside `Service.execute()`, so `getDeclaringClass()` for that frame is `Service`.
 
-## 10. Khi nào nên bật `RETAIN_CLASS_REFERENCE`?
+## 10. When Should `RETAIN_CLASS_REFERENCE` Be Enabled?
 
-**Nên bật khi:**
+**Enable it when:**
 
-- Framework cần xác định chính xác lớp gọi một API.
-- Công cụ phân tích stack cần đối chiếu frame với `Class<?>` đã biết.
-- Cần phân biệt hai lớp cùng tên nhưng do class loader khác nhau định nghĩa.
-- Logic cần metadata hoặc class loader của lớp khai báo frame.
+- A framework needs to identify the exact class calling an API.
+- A stack analysis tool needs to match a frame against a known `Class<?>`.
+- You need to distinguish two classes with the same name defined by different class loaders.
+- Logic needs the metadata or class loader of a frame's declaring class.
 
-**Không cần bật khi:**
+**No need to enable it when:**
 
-- Chỉ ghi tên lớp và tên phương thức vào log.
-- Chỉ cần số dòng hoặc tên file nguồn.
-- Stack chỉ được hiển thị cho người dùng hoặc hệ thống giám sát.
-- Không có thao tác nào cần class identity.
+- Only logging class and method names.
+- Only source line numbers or file names are needed.
+- The stack is only displayed to users or monitoring systems.
+- No operation requires class identity.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-- **Dùng walker mặc định rồi gọi `getDeclaringClass()`:** sẽ nhận `UnsupportedOperationException`; tạo walker với `RETAIN_CLASS_REFERENCE`.
-- **Gọi `getCallerClass()` trên walker không giữ class reference:** thao tác này cũng ném `UnsupportedOperationException`.
-- **Nhầm frame đầu tiên với caller class:** frame đầu tiên trong `walk()` là phương thức gọi `walk()`; `getCallerClass()` trả về caller của phương thức đang gọi nó.
-- **Bọc `getCallerClass()` trong helper mà không xét call site:** caller được xác định theo vị trí gọi helper, nên kết quả có thể khác mong muốn.
-- **Giữ stream từ `walk()` để dùng sau:** stream chỉ có hiệu lực trong callback; hãy trích xuất kết quả trước khi callback kết thúc.
-- **So sánh tên lớp thay cho class identity:** hai class loader có thể định nghĩa hai lớp cùng tên nhưng khác `Class<?>`.
-- **Giữ Class reference trong cache toàn cục:** có thể kéo dài vòng đời class loader; chỉ giữ khi cần và quản lý vòng đời tham chiếu.
-- **Dùng stack frame làm cơ chế authorization:** call stack là dữ liệu chẩn đoán/runtime, không thay thế thiết kế quyền truy cập tường minh.
+- **Using the default walker and calling `getDeclaringClass()`:** throws `UnsupportedOperationException`; create the walker with `RETAIN_CLASS_REFERENCE`.
+- **Calling `getCallerClass()` on a walker that does not retain class references:** this operation also throws `UnsupportedOperationException`.
+- **Confusing the first frame with the caller class:** the first frame in `walk()` is the method calling `walk()`; `getCallerClass()` returns the caller of the method invoking it.
+- **Wrapping `getCallerClass()` in a helper without considering the call site:** the caller is determined by where the helper is called, so the result may differ from what you intended.
+- **Retaining the stream from `walk()` for later use:** the stream is valid only inside the callback; extract the result before the callback returns.
+- **Comparing class names instead of class identity:** two class loaders can define two classes with the same name but different `Class<?>` instances.
+- **Keeping Class references in a global cache:** can prolong class loader lifetimes; retain only when needed and manage reference lifecycles.
+- **Using stack frames as an authorization mechanism:** the call stack is diagnostic/runtime data and does not replace explicit access control design.
 
-`StackWalker.Option.RETAIN_CLASS_REFERENCE` mở rộng stack inspection để lấy `Class<?>` từ frame và dùng `getCallerClass()`. Hãy bật tùy chọn khi thật sự cần class identity; nếu chỉ cần thông tin văn bản để chẩn đoán, walker mặc định nhẹ và phù hợp hơn.
+`StackWalker.Option.RETAIN_CLASS_REFERENCE` extends stack inspection to obtain `Class<?>` from frames and use `getCallerClass()`. Enable this option only when class identity is genuinely required; if you only need textual information for diagnostics, the default walker is lighter and more appropriate.

@@ -1,27 +1,27 @@
-# Break, continue và điều kiện kết thúc vòng lặp
+# Break, continue, and loop termination conditions
 
-Trong Java 27, vòng lặp cho phép thực hiện một khối lệnh nhiều lần. Điều kiện của vòng lặp quyết định khi nào việc lặp tiếp tục hoặc kết thúc; hai câu lệnh **break** và **continue** cho phép thay đổi luồng thực thi ngay trong thân vòng lặp.
+In Java 27, loops allow executing a block of statements multiple times. The loop condition determines when repetition continues or stops; the two statements **break** and **continue** allow altering execution flow directly inside the loop body.
 
-- **break** kết thúc vòng lặp hoặc câu lệnh **switch** gần nhất phù hợp.
-- **continue** bỏ qua phần còn lại của lần lặp hiện tại và chuyển sang bước kiểm tra hoặc lần lặp tiếp theo.
-- **break** và **continue** có thể đi kèm nhãn (label) để điều khiển câu lệnh được gắn nhãn, thường là một vòng lặp bên ngoài trong cấu trúc lồng nhau.
+- **break** terminates the nearest matching loop or **switch** statement.
+- **continue** skips the remainder of the current iteration and proceeds to the next check or iteration.
+- **break** and **continue** can be paired with a label to control a labeled statement, typically an outer loop in a nested structure.
 
-Bài viết trình bày cách sử dụng các câu lệnh này với **for**, **while**, **do-while**, enhanced **for** và **switch**, đồng thời giải thích cách thiết kế điều kiện dừng để tránh vòng lặp vô hạn ngoài ý muốn.
+This article presents how to use these statements with **for**, **while**, **do-while**, enhanced **for**, and **switch**, and explains how to design termination conditions to avoid unintended infinite loops.
 
-## 1. Vòng lặp kết thúc như thế nào?
+## 1. How do loops terminate?
 
-Một vòng lặp thông thường tiếp tục khi điều kiện lặp còn đúng và kết thúc khi điều kiện trở thành sai. Java có bốn dạng vòng lặp thường dùng:
+A typical loop continues while the loop condition remains true and terminates when the condition becomes false. Java has four commonly used loop forms:
 
-| Loại vòng lặp | Thời điểm kiểm tra điều kiện | Số lần thân vòng lặp có thể chạy |
+| Loop type | When the condition is checked | How many times the body can run |
 |---|---|---|
-| **while** | Trước mỗi lần chạy thân vòng lặp | Có thể là 0 lần |
-| **do-while** | Sau mỗi lần chạy thân vòng lặp | Ít nhất 1 lần |
-| **for** | Trước mỗi lần chạy thân vòng lặp | Có thể là 0 lần |
-| Enhanced **for** | Theo từng phần tử của mảng hoặc đối tượng **Iterable** | 0 lần nếu không có phần tử |
+| **while** | Before each run of the loop body | Can be 0 times |
+| **do-while** | After each run of the loop body | At least 1 time |
+| **for** | Before each run of the loop body | Can be 0 times |
+| Enhanced **for** | Per element of an array or **Iterable** object | 0 times if there are no elements |
 
 ### while
 
-Vòng lặp **while** kiểm tra điều kiện trước khi chạy thân vòng lặp. Nếu điều kiện ban đầu là **false**, thân vòng lặp không chạy lần nào.
+The **while** loop checks the condition before running the loop body. If the initial condition is **false**, the loop body runs zero times.
 
 ~~~java
 int count = 0;
@@ -32,7 +32,7 @@ while (count < 3) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 0
@@ -40,11 +40,11 @@ Kết quả:
 2
 ~~~
 
-Mỗi lần lặp, **count** tăng lên 1. Khi **count** đạt 3, điều kiện **count < 3** sai và vòng lặp kết thúc.
+Each iteration, **count** increases by 1. When **count** reaches 3, the condition **count < 3** is false and the loop terminates.
 
 ### do-while
 
-Vòng lặp **do-while** chạy thân vòng lặp trước rồi mới kiểm tra điều kiện. Vì vậy, thân vòng lặp luôn chạy ít nhất một lần.
+The **do-while** loop executes the loop body first and then checks the condition. Therefore, the loop body always runs at least once.
 
 ~~~java
 int count = 0;
@@ -55,11 +55,11 @@ do {
 } while (count < 3);
 ~~~
 
-Điểm cú pháp cần nhớ: câu lệnh **do-while** kết thúc bằng dấu chấm phẩy sau biểu thức điều kiện.
+Syntax detail to remember: the **do-while** statement ends with a semicolon after the condition expression.
 
 ### for
 
-Vòng lặp **for** truyền thống gồm ba phần: khởi tạo, điều kiện và cập nhật:
+The traditional **for** loop consists of three parts: initialization, condition, and update:
 
 ~~~java
 for (int index = 0; index < 3; index++) {
@@ -67,19 +67,19 @@ for (int index = 0; index < 3; index++) {
 }
 ~~~
 
-Thứ tự thực thi:
+Execution order:
 
-1. Phần khởi tạo chạy một lần trước vòng lặp.
-2. Điều kiện được kiểm tra.
-3. Nếu điều kiện đúng, thân vòng lặp chạy.
-4. Phần cập nhật chạy sau thân vòng lặp.
-5. Quay lại bước kiểm tra điều kiện.
+1. The initialization part runs once before the loop.
+2. The condition is checked.
+3. If the condition is true, the loop body runs.
+4. The update part runs after the loop body.
+5. Control returns to checking the condition.
 
-Nếu điều kiện sai ngay từ đầu, thân vòng lặp không chạy. Phần khởi tạo và cập nhật có thể chứa nhiều biểu thức, nhưng nên giữ mã đơn giản để dễ hiểu thứ tự thực thi.
+If the condition is false from the start, the loop body does not run. The initialization and update parts can contain multiple expressions, though keeping code simple makes the execution order easier to understand.
 
 ### Enhanced for
 
-Enhanced **for** duyệt lần lượt các phần tử của mảng hoặc đối tượng triển khai **Iterable**:
+Enhanced **for** iterates sequentially over elements of an array or an object implementing **Iterable**:
 
 ~~~java
 String[] languages = {"Java", "Kotlin", "Scala"};
@@ -89,15 +89,15 @@ for (String language : languages) {
 }
 ~~~
 
-Vòng lặp kết thúc tự nhiên khi đã duyệt hết phần tử. Dùng **break** để dừng sớm hoặc **continue** để bỏ qua phần còn lại của lần xử lý phần tử hiện tại.
+The loop ends naturally once all elements have been traversed. Use **break** to stop early or **continue** to skip the remainder of processing for the current element.
 
-## 2. break: kết thúc vòng lặp hoặc switch
+## 2. break: terminating a loop or switch
 
-Câu lệnh **break** không có nhãn kết thúc câu lệnh **switch** hoặc vòng lặp gần nhất đang chứa nó. Chương trình tiếp tục tại câu lệnh ngay sau cấu trúc vừa kết thúc.
+An unlabeled **break** statement terminates the nearest enclosing **switch** statement or loop. Program execution resumes at the statement immediately following the terminated construct.
 
-### break trong vòng lặp
+### break in a loop
 
-Ví dụ tìm phần tử đầu tiên thỏa mãn điều kiện:
+Example finding the first element that satisfies a condition:
 
 ~~~java
 int[] numbers = {4, 8, 15, 16, 23, 42};
@@ -114,18 +114,18 @@ for (int number : numbers) {
 System.out.println(found);
 ~~~
 
-Khi tìm thấy **15**, câu lệnh **break** kết thúc vòng lặp. Các phần tử còn lại không được duyệt. Nếu không có phần tử phù hợp, vòng lặp kết thúc tự nhiên và **found** vẫn giữ giá trị **-1**.
+When **15** is found, the **break** statement terminates the loop. The remaining elements are not visited. If no matching element exists, the loop finishes naturally and **found** keeps the value **-1**.
 
-Dùng **break** khi đã có đủ kết quả hoặc không cần tiếp tục thực hiện các lần lặp còn lại, ví dụ:
+Use **break** when you already have a sufficient result or do not need to perform the remaining iterations, for example:
 
-- Tìm thấy phần tử cần tìm.
-- Đã đạt giới hạn số lần thử.
-- Phát hiện điều kiện khiến các bước tiếp theo không còn cần thiết.
-- Đã đọc được dấu hiệu kết thúc trong một luồng dữ liệu.
+- Found the target element.
+- Reached the retry limit.
+- Detected a condition making subsequent steps unnecessary.
+- Read an end-of-stream marker in a data stream.
 
-### break trong switch statement
+### break in a switch statement
 
-Trong dạng **switch** dùng nhãn **case** và dấu hai chấm, **break** thường được dùng để kết thúc nhánh hiện tại và thoát khỏi câu lệnh **switch**:
+In a **switch** form using **case** labels and colons, **break** is typically used to end the current branch and exit the **switch** statement:
 
 ~~~java
 int statusCode = 404;
@@ -142,9 +142,9 @@ switch (statusCode) {
 }
 ~~~
 
-Nếu bỏ **break** trong switch dạng này, luồng thực thi có thể đi tiếp sang nhãn **case** kế tiếp (fall-through), trừ những trường hợp mà quy tắc của Java không cho phép. Đây có thể là hành vi có chủ ý, nhưng thường là nguyên nhân gây lỗi khi người viết quên **break**.
+If **break** is omitted in this form of switch, execution can continue into the next **case** label (fall-through), except in cases disallowed by Java's rules. This can be intentional behavior, but it is often a source of bugs when the author forgets **break**.
 
-Java hiện cũng hỗ trợ switch dùng nhãn mũi tên:
+Java now also supports switch using arrow labels:
 
 ~~~java
 switch (statusCode) {
@@ -154,9 +154,9 @@ switch (statusCode) {
 }
 ~~~
 
-Mỗi switch rule dạng mũi tên chỉ thực thi nhánh tương ứng, không tự động fall-through sang nhánh tiếp theo; do đó không cần thêm **break** chỉ để ngăn chạy xuyên qua các nhánh.
+Each arrow-form switch rule executes only its matching branch and does not automatically fall through to the next branch; therefore, you do not need to add **break** merely to prevent running across branches.
 
-Với switch expression dùng để tạo ra một giá trị, dùng **yield** trong khối của nhánh khi cần trả về giá trị của nhánh:
+For a switch expression used to produce a value, use **yield** inside a branch block when you need to return the branch's value:
 
 ~~~java
 String description = switch (statusCode) {
@@ -169,12 +169,12 @@ String description = switch (statusCode) {
 };
 ~~~
 
-**yield** cung cấp kết quả cho switch expression. Nó không phải câu lệnh thay thế chung cho **break** trong vòng lặp hoặc switch statement.
+**yield** provides the result for a switch expression. It is not a general replacement for **break** in loops or switch statements.
 
-Khi **switch** nằm bên trong vòng lặp, cần phân biệt đích của hai câu lệnh:
+When a **switch** is nested inside a loop, distinguish the targets of the two statements:
 
-- **break** không nhãn thoát khỏi **switch** gần nhất; vòng lặp bao quanh vẫn tiếp tục.
-- **continue** không nhãn tìm vòng lặp gần nhất đang bao quanh, vì **switch** không phải là vòng lặp. Do đó, **continue** trong một nhánh switch có thể chuyển sang lần lặp kế tiếp của vòng lặp chứa switch.
+- An unlabeled **break** exits the nearest **switch**; the enclosing loop continues.
+- An unlabeled **continue** finds the nearest enclosing loop, because **switch** is not a loop. Therefore, **continue** inside a switch branch can advance to the next iteration of the loop containing the switch.
 
 ~~~java
 int[] values = {0, 1, 2};
@@ -195,13 +195,13 @@ for (int value : values) {
 }
 ~~~
 
-Trong ví dụ này, **break** trong nhánh switch statement kết thúc switch cho **value** bằng 0 rồi chạy câu lệnh **After switch**. **continue** trong nhánh switch với **value** bằng 1 chuyển tới phần tử tiếp theo của vòng lặp, nên câu lệnh **After switch** bị bỏ qua ở lượt đó.
+In this example, **break** in the switch statement branch exits the switch for **value** equal to 0 and then runs the **After switch** statement. **continue** in the switch branch for **value** equal to 1 jumps to the next element of the loop, so the **After switch** statement is skipped on that iteration.
 
-## 3. continue: bỏ qua phần còn lại của lần lặp
+## 3. continue: skipping the remainder of an iteration
 
-Câu lệnh **continue** bỏ qua các câu lệnh còn lại trong thân vòng lặp hiện tại và chuyển sang bước tiếp theo của chính vòng lặp đó. Nó không kết thúc toàn bộ vòng lặp.
+The **continue** statement skips the remaining statements in the current loop body and proceeds to the next step of that loop. It does not terminate the entire loop.
 
-### continue trong while
+### continue in while
 
 ~~~java
 int number = 0;
@@ -217,7 +217,7 @@ while (number < 6) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 1
@@ -225,11 +225,11 @@ Kết quả:
 5
 ~~~
 
-Khi **number** là số chẵn, **continue** bỏ qua lệnh in. Luồng thực thi quay lại kiểm tra điều kiện **while**.
+When **number** is even, **continue** skips the print statement. Execution returns to checking the **while** condition.
 
-Với **while**, cần cập nhật biến điều khiển trước một lệnh **continue** nếu việc cập nhật đó cần thiết để vòng lặp tiến tới điều kiện kết thúc. Nếu đặt lệnh cập nhật sau **continue**, lần lặp có thể không bao giờ tiến triển.
+With **while**, you must update the control variable before a **continue** statement if that update is necessary for the loop to progress toward its termination condition. If the update is placed after **continue**, the iteration may never advance.
 
-Ví dụ sai về logic:
+Logically incorrect example:
 
 ~~~java
 int number = 0;
@@ -243,9 +243,9 @@ while (number < 5) {
 }
 ~~~
 
-Khi **number** bằng 2, chương trình liên tục quay lại đầu vòng lặp mà không tăng **number**. Điều kiện **number < 5** luôn đúng và vòng lặp không kết thúc.
+When **number** equals 2, the program repeatedly returns to the top of the loop without incrementing **number**. The condition **number < 5** remains true and the loop never terminates.
 
-Có thể sửa bằng cách cập nhật trước khi kiểm tra:
+This can be fixed by updating before checking:
 
 ~~~java
 int number = 0;
@@ -261,9 +261,9 @@ while (number < 5) {
 }
 ~~~
 
-### continue trong for
+### continue in for
 
-Với vòng lặp **for** truyền thống, **continue** chuyển tới phần cập nhật rồi mới kiểm tra điều kiện tiếp theo:
+In a traditional **for** loop, **continue** jumps to the update part before checking the next condition:
 
 ~~~java
 for (int number = 0; number < 6; number++) {
@@ -275,7 +275,7 @@ for (int number = 0; number < 6; number++) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 1
@@ -283,11 +283,11 @@ Kết quả:
 5
 ~~~
 
-Trong ví dụ này, khi **continue** được thực thi, biểu thức **number++** vẫn chạy. Đây là điểm khác biệt quan trọng khi so sánh với ví dụ **while**: phần cập nhật của **for** nằm trong cấu trúc điều khiển của vòng lặp.
+In this example, when **continue** executes, the expression **number++** still runs. This is an important difference compared to the **while** example: the update part of **for** lives in the loop's control header.
 
-### continue trong do-while
+### continue in do-while
 
-Với **do-while**, **continue** chuyển tới bước kiểm tra điều kiện ở cuối vòng lặp:
+With **do-while**, **continue** jumps to the condition check at the end of the loop:
 
 ~~~java
 int number = 0;
@@ -303,11 +303,11 @@ do {
 } while (number < 5);
 ~~~
 
-Ngay cả khi gặp **continue**, điều kiện **number < 5** vẫn được kiểm tra. Nếu biến điều khiển không được cập nhật trước **continue**, cần xem xét liệu điều kiện có thể trở thành sai hay không để tránh lặp vô hạn.
+Even when **continue** is hit, the condition **number < 5** is still checked. If the control variable is not updated before **continue**, verify whether the condition can become false to avoid an infinite loop.
 
-### continue trong enhanced for
+### continue in enhanced for
 
-Trong enhanced **for**, **continue** bỏ qua phần còn lại của lần xử lý phần tử hiện tại và chuyển sang phần tử kế tiếp:
+In enhanced **for**, **continue** skips the remainder of processing for the current element and moves to the next element:
 
 ~~~java
 String[] names = {"An", "", "Binh", "Chi"};
@@ -321,7 +321,7 @@ for (String name : names) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 An
@@ -329,11 +329,11 @@ Binh
 Chi
 ~~~
 
-## 4. break và continue trong vòng lặp lồng nhau
+## 4. break and continue in nested loops
 
-Khi một vòng lặp nằm bên trong vòng lặp khác, **break** và **continue** không có nhãn chỉ tác động tới vòng lặp gần nhất đang chứa câu lệnh đó.
+When one loop is inside another loop, unlabeled **break** and **continue** only affect the nearest enclosing loop.
 
-### break không nhãn chỉ thoát vòng lặp trong cùng
+### Unlabeled break only exits the innermost loop
 
 ~~~java
 for (int row = 1; row <= 3; row++) {
@@ -347,7 +347,7 @@ for (int row = 1; row <= 3; row++) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 1:1
@@ -355,9 +355,9 @@ Kết quả:
 3:1
 ~~~
 
-Mỗi lần **column** đạt 2, vòng lặp trong kết thúc. Vòng lặp ngoài tiếp tục với giá trị **row** tiếp theo.
+Each time **column** reaches 2, the inner loop terminates. The outer loop continues with the next value of **row**.
 
-### continue không nhãn chỉ tiếp tục vòng lặp trong cùng
+### Unlabeled continue only continues the innermost loop
 
 ~~~java
 for (int row = 1; row <= 2; row++) {
@@ -371,7 +371,7 @@ for (int row = 1; row <= 2; row++) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 1:1
@@ -380,13 +380,13 @@ Kết quả:
 2:3
 ~~~
 
-Ở đây, **continue** bỏ qua phần còn lại của lần lặp có **column** bằng 2, rồi vòng lặp trong tiếp tục với cột kế tiếp. Vòng lặp ngoài vẫn hoạt động bình thường.
+Here, **continue** skips the rest of the iteration where **column** equals 2, and the inner loop proceeds to the next column. The outer loop continues running normally.
 
-## 5. Nhãn và break có nhãn
+## 5. Labels and labeled break
 
-Nhãn (label) là tên được đặt trước một câu lệnh và kết thúc bằng dấu hai chấm. Trong cấu trúc lồng nhau, nhãn cho phép chỉ rõ câu lệnh cần thoát.
+A label is a name placed before a statement and terminated by a colon. In nested structures, labels allow specifying which statement to exit.
 
-### break label để thoát vòng lặp bên ngoài
+### break label to exit an outer loop
 
 ~~~java
 search:
@@ -403,9 +403,9 @@ for (int row = 0; row < 3; row++) {
 System.out.println("Search finished");
 ~~~
 
-Khi điều kiện tìm kiếm đúng, **break search** kết thúc vòng lặp được gắn nhãn **search**, tức toàn bộ cấu trúc vòng lặp ngoài. Chương trình tiếp tục ở câu lệnh sau vòng lặp đó.
+When the search condition is true, **break search** terminates the loop labeled **search**, meaning the entire outer loop construct. Execution continues at the statement after that loop.
 
-Lệnh **break label** có thể thoát khỏi câu lệnh được gắn nhãn đang bao quanh nó, kể cả một block thông thường:
+A **break label** statement can exit any enclosing labeled statement, including a plain block:
 
 ~~~java
 String input = "Java";
@@ -425,15 +425,15 @@ validation: {
 System.out.println("Validation finished");
 ~~~
 
-Ở ví dụ này, nhãn **validation** gắn với một block. **break validation** thoát block đó. Vì vậy, nhãn của **break** không bắt buộc phải gắn với vòng lặp; nó phải xác định một câu lệnh được gắn nhãn đang bao quanh vị trí **break**.
+In this example, the label **validation** is attached to a block. **break validation** exits that block. Thus, a **break** label does not have to be attached to a loop; it must identify an enclosing labeled statement at the site of the **break**.
 
-Không nên xem nhãn là một dạng **goto** tùy ý. **break label** chỉ chuyển luồng ra khỏi câu lệnh được gắn nhãn theo quy tắc của Java; nó không thể nhảy vào bên trong một block hoặc tới một vị trí tùy ý trong phương thức.
+Do not view labels as an arbitrary **goto**. **break label** only transfers control out of the labeled statement according to Java's rules; it cannot jump into a block or to an arbitrary location in a method.
 
-## 6. continue có nhãn để tiếp tục vòng lặp bên ngoài
+## 6. Labeled continue to continue an outer loop
 
-**continue label** chuyển sang lần lặp tiếp theo của vòng lặp được gắn nhãn. Nhãn đích của **continue** phải gắn với một câu lệnh lặp như **for**, **while**, **do-while** hoặc enhanced **for**.
+**continue label** advances to the next iteration of the labeled loop. The target label of **continue** must be attached to a loop statement such as **for**, **while**, **do-while**, or enhanced **for**.
 
-Ví dụ: duyệt một ma trận và bỏ qua phần còn lại của hàng hiện tại khi gặp giá trị không hợp lệ:
+Example: traversing a matrix and skipping the rest of the current row when encountering an invalid value:
 
 ~~~java
 int[][] matrix = {
@@ -454,7 +454,7 @@ for (int row = 0; row < matrix.length; row++) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 1
@@ -465,36 +465,36 @@ Kết quả:
 9
 ~~~
 
-Khi gặp **-1**, **continue rows** kết thúc phần còn lại của lần lặp hàng hiện tại và chuyển tới bước tiếp theo của vòng lặp **rows**. Với vòng lặp **for** được gắn nhãn, phần cập nhật của vòng lặp ngoài được thực hiện trước khi kiểm tra điều kiện của lần lặp tiếp theo.
+When **-1** is encountered, **continue rows** ends the remainder of the current row iteration and moves to the next step of the **rows** loop. For a labeled **for** loop, the outer loop's update part is executed before checking the condition of the next iteration.
 
-Một điểm quan trọng: nhãn phải đặt trực tiếp trước vòng lặp muốn tiếp tục. Nếu nhãn gắn với một block bao quanh vòng lặp, **continue** không thể dùng nhãn block đó làm đích.
+One important point: the label must be placed directly before the loop you want to continue. If the label is attached to a block enclosing the loop, **continue** cannot target that block label.
 
 ~~~java
 outerBlock: {
-    // continue outerBlock; // Không hợp lệ: outerBlock không gắn với vòng lặp
+    // continue outerBlock; // Invalid: outerBlock is not attached to a loop
     for (int i = 0; i < 3; i++) {
         System.out.println(i);
     }
 }
 ~~~
 
-Thông thường, chỉ nên dùng nhãn khi cần điều khiển rõ ràng một vòng lặp lồng nhau. Nếu có thể biểu đạt ý định bằng cách tách phương thức hoặc dùng một cấu trúc dữ liệu phù hợp, mã thường dễ đọc hơn.
+Normally, labels should only be used when explicit control over a nested loop is needed. If the intent can be expressed by extracting a method or using an appropriate data structure, the code is often easier to read.
 
-## 7. Phân biệt break, continue, return và điều kiện vòng lặp
+## 7. Distinguishing break, continue, return, and loop conditions
 
-Các cách kết thúc luồng thực thi có phạm vi ảnh hưởng khác nhau:
+Different ways of ending execution flow have different scopes of effect:
 
-| Câu lệnh hoặc tình huống | Tác động |
+| Statement or situation | Effect |
 |---|---|
-| Điều kiện vòng lặp trở thành **false** | Kết thúc vòng lặp hiện tại theo cách tự nhiên |
-| **break** | Thoát vòng lặp hoặc switch gần nhất |
-| **break label** | Thoát câu lệnh được gắn nhãn đang bao quanh |
-| **continue** | Bỏ phần còn lại của lần lặp hiện tại và chuyển sang bước tiếp theo của vòng lặp gần nhất |
-| **continue label** | Chuyển sang lần lặp tiếp theo của vòng lặp được gắn nhãn |
-| **return** | Kết thúc phương thức hiện tại; nếu nằm trong thân vòng lặp thì vòng lặp cũng kết thúc theo |
-| **throw** | Chuyển luồng sang xử lý ngoại lệ phù hợp; nếu không được xử lý tại phương thức hiện tại, phương thức kết thúc bất thường |
+| Loop condition becomes **false** | Terminates the current loop naturally |
+| **break** | Exits the nearest loop or switch |
+| **break label** | Exits the enclosing labeled statement |
+| **continue** | Skips the remainder of the current iteration and moves to the next step of the nearest loop |
+| **continue label** | Advances to the next iteration of the labeled loop |
+| **return** | Terminates the current method; if inside a loop body, the loop terminates as well |
+| **throw** | Transfers control to a matching exception handler; if unhandled in the current method, the method completes abruptly |
 
-Ví dụ **return** kết thúc cả phương thức, không chỉ vòng lặp:
+Example showing **return** ends the entire method, not just the loop:
 
 ~~~java
 int findFirstPositive(int[] values) {
@@ -508,9 +508,9 @@ int findFirstPositive(int[] values) {
 }
 ~~~
 
-Khi tìm thấy số dương đầu tiên, **return** trả kết quả và kết thúc phương thức ngay lập tức. Không cần thêm **break** sau **return** vì câu lệnh phía sau sẽ không được thực thi.
+When the first positive number is found, **return** returns the result and exits the method immediately. There is no need to add **break** after **return** because any statement after it will not execute.
 
-Nếu chỉ muốn dừng vòng lặp nhưng vẫn cần chạy các câu lệnh phía sau vòng lặp, hãy dùng **break**:
+If you only want to stop the loop while still needing to run statements after the loop, use **break**:
 
 ~~~java
 boolean found = false;
@@ -525,13 +525,13 @@ for (int value : values) {
 System.out.println("Found: " + found);
 ~~~
 
-## 8. Thiết kế điều kiện kết thúc vòng lặp
+## 8. Designing loop termination conditions
 
-Một vòng lặp có thể kết thúc tự nhiên khi điều kiện không còn đúng, hoặc kết thúc sớm bằng **break**. Để vòng lặp hoạt động đúng, cần xác định rõ điều kiện tiếp tục, biến điều khiển và cách tiến tới trạng thái kết thúc.
+A loop can terminate naturally when the condition is no longer true, or terminate early with **break**. For a loop to work correctly, clearly identify the continuation condition, the control variable, and how execution progresses toward the termination state.
 
-### Bảo đảm biến điều khiển có tiến triển
+### Ensure the control variable makes progress
 
-Với vòng lặp dựa trên bộ đếm, cần cập nhật bộ đếm theo hướng làm điều kiện cuối cùng trở thành sai:
+For counter-based loops, update the counter in the direction that makes the condition eventually become false:
 
 ~~~java
 for (int attempt = 1; attempt <= 3; attempt++) {
@@ -539,7 +539,7 @@ for (int attempt = 1; attempt <= 3; attempt++) {
 }
 ~~~
 
-Với **while**, cần tự cập nhật biến điều khiển trong thân vòng lặp:
+With **while**, update the control variable yourself inside the loop body:
 
 ~~~java
 int remaining = 3;
@@ -550,11 +550,11 @@ while (remaining > 0) {
 }
 ~~~
 
-Nếu biến điều khiển không thay đổi, hoặc thay đổi theo hướng khiến điều kiện luôn đúng, vòng lặp có thể chạy vô hạn.
+If the control variable does not change, or changes in a direction that keeps the condition true, the loop may run indefinitely.
 
-### Dùng break cho điều kiện kết thúc sớm
+### Use break for early termination conditions
 
-Có thể dùng **while (true)** khi điểm kết thúc phụ thuộc vào sự kiện xảy ra trong thân vòng lặp:
+You can use **while (true)** when the termination point depends on an event occurring inside the loop body:
 
 ~~~java
 int[] values = {3, 6, 9, 12};
@@ -574,7 +574,7 @@ while (true) {
 System.out.println(total);
 ~~~
 
-Vòng lặp kết thúc khi **index** bằng độ dài mảng. Tuy nhiên, với ví dụ đơn giản này, vòng lặp **for** hoặc enhanced **for** thường ngắn gọn và ít có nguy cơ bỏ sót cập nhật hơn:
+The loop terminates when **index** equals the array length. However, for this simple example, a **for** or enhanced **for** loop is usually more concise and carries less risk of missing an update:
 
 ~~~java
 int total = 0;
@@ -586,11 +586,11 @@ for (int value : values) {
 System.out.println(total);
 ~~~
 
-Chọn **while (true)** khi điều kiện kết thúc khó biểu đạt ở đầu vòng lặp, chẳng hạn một vòng xử lý sự kiện hoặc đọc dữ liệu cho tới khi nhận được dấu hiệu kết thúc. Khi dùng cách này, cần bảo đảm mọi đường thực thi phù hợp đều có khả năng đi tới điểm thoát.
+Choose **while (true)** when the termination condition is awkward to express at the top of the loop, such as an event loop or reading input until an end marker is received. When using this pattern, ensure every valid execution path can reach an exit point.
 
-### Dùng giá trị sentinel
+### Use sentinel values
 
-Sentinel là một giá trị hoặc tín hiệu được quy ước để báo kết thúc dữ liệu. Ví dụ, xử lý một dãy số và dừng khi gặp giá trị âm:
+A sentinel is an agreed-upon value or signal indicating the end of data. For example, processing a sequence of numbers and stopping upon encountering a negative value:
 
 ~~~java
 int[] inputs = {10, 20, 30, -1, 40};
@@ -607,11 +607,11 @@ for (int input : inputs) {
 System.out.println(total); // 60
 ~~~
 
-Giá trị sentinel cần được chọn sao cho không nhầm với dữ liệu hợp lệ theo quy ước của bài toán. Nếu dữ liệu không có giá trị sentinel phù hợp, có thể dùng một trạng thái riêng, chẳng hạn **Optional**, kết quả đọc dữ liệu hoặc một cờ kết thúc.
+The sentinel value must be chosen so it cannot be confused with valid data under the problem's rules. If the data has no suitable sentinel value, you can use a separate state representation, such as **Optional**, a read result, or a termination flag.
 
-### Dùng continue để lọc phần tử
+### Use continue to filter elements
 
-Khi muốn bỏ qua một số phần tử nhưng vẫn xử lý các phần tử còn lại, **continue** có thể làm rõ ý định:
+When you want to skip certain elements while still processing the remaining ones, **continue** can clarify intent:
 
 ~~~java
 int[] scores = {8, -1, 9, 0, 10};
@@ -632,33 +632,33 @@ if (validCount > 0) {
 }
 ~~~
 
-Các điểm số âm bị bỏ qua; các phần tử còn lại được cộng và đếm. Điều kiện kiểm tra **validCount > 0** tránh phép chia cho 0 khi không có dữ liệu hợp lệ.
+Negative scores are skipped; remaining elements are summed and counted. Checking **validCount > 0** avoids division by zero when there is no valid data.
 
-## 9. Lỗi thường gặp khi dùng break và continue
+## 9. Common mistakes when using break and continue
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| **break** chỉ thoát vòng lặp trong cùng | **break** không nhãn luôn chọn vòng lặp hoặc switch gần nhất | Dùng **break label** nếu thật sự cần thoát cấu trúc bên ngoài |
-| **continue** chỉ bỏ qua lần lặp của vòng lặp trong | **continue** không nhãn tác động lên vòng lặp gần nhất | Dùng **continue label** nếu cần chuyển sang lần lặp của vòng ngoài |
-| Vòng lặp chạy vô hạn sau **continue** | Biến điều khiển trong **while** hoặc **do-while** không được cập nhật trước khi quay lại kiểm tra | Đưa cập nhật lên trước nhánh **continue** hoặc thiết kế lại điều kiện |
-| Switch dạng dấu hai chấm chạy xuyên qua nhánh sau | Thiếu **break** khi không chủ ý fall-through | Thêm **break** hoặc dùng switch rule dạng mũi tên khi phù hợp |
-| **continue label** không biên dịch | Nhãn đích không gắn với một câu lệnh lặp bao quanh | Gắn nhãn trực tiếp với vòng lặp cần tiếp tục |
-| Dùng **break** sau **return** | **return** đã kết thúc phương thức | Xóa câu lệnh không thể được thực thi |
-| Vòng lặp kết thúc trước khi xử lý đủ dữ liệu | Điều kiện dừng hoặc vị trí **break** quá rộng | Kiểm tra lại điều kiện và luồng xử lý của từng nhánh |
+| **break** only exits the innermost loop | Unlabeled **break** always selects the nearest loop or switch | Use **break label** if you genuinely need to exit an outer construct |
+| **continue** only skips the inner loop's iteration | Unlabeled **continue** targets the nearest loop | Use **continue label** if you need to move to the outer loop's next iteration |
+| Loop runs infinitely after **continue** | The control variable in **while** or **do-while** is not updated before re-checking | Move the update before the **continue** branch or redesign the condition |
+| Colon-style switch falls through to the next branch | Missing **break** when fall-through is unintended | Add **break** or use arrow-form switch rules where appropriate |
+| **continue label** does not compile | Target label is not attached to an enclosing loop statement | Attach the label directly to the loop to continue |
+| Using **break** after **return** | **return** already terminates the method | Remove the unreachable statement |
+| Loop exits before processing all required data | Termination condition or **break** placement is too broad | Re-check the condition and branch flow |
 
-### Một số nguyên tắc thực hành
+### Practical guidelines
 
-- Ưu tiên điều kiện vòng lặp thể hiện rõ khi nào cần tiếp tục.
-- Dùng **break** khi đã tìm được kết quả hoặc không cần xử lý phần còn lại.
-- Dùng **continue** khi muốn bỏ qua một lần xử lý và tiếp tục với phần tử hoặc lượt kế tiếp.
-- Với vòng lặp lồng nhau, chỉ dùng nhãn khi nó làm rõ mục tiêu điều khiển; tránh đặt nhãn chung chung hoặc lạm dụng.
-- Đảm bảo mọi nhánh **continue** trong **while** và **do-while** không bỏ qua thao tác cập nhật cần thiết.
-- Kiểm tra trường hợp dữ liệu rỗng, không có phần tử phù hợp và điều kiện dừng xảy ra ngay ở lần đầu.
-- Nếu logic thoát lặp trở nên khó đọc, cân nhắc tách phần xử lý thành phương thức có giá trị trả về rõ ràng.
+- Prefer loop conditions that clearly express when to continue.
+- Use **break** when a result has been found or processing the remainder is unnecessary.
+- Use **continue** when you want to skip one processing pass and proceed to the next element or iteration.
+- With nested loops, only use labels when they clarify the control target; avoid generic label names or overuse.
+- Ensure no **continue** branch in **while** or **do-while** skips a required state update.
+- Test cases with empty data, no matching elements, and termination occurring on the very first iteration.
+- If loop exit logic becomes hard to read, consider extracting the processing into a method with a clear return value.
 
-## 10. Ví dụ tổng hợp: tìm kiếm trong ma trận
+## 10. Complete example: searching in a matrix
 
-Ví dụ sau tìm một giá trị trong ma trận. Khi tìm thấy, chương trình thoát cả hai vòng lặp bằng **break label**; các giá trị âm được bỏ qua bằng **continue**:
+The following example searches for a value in a matrix. When found, the program exits both loops using **break label**; negative values are skipped using **continue**:
 
 ~~~java
 int[][] matrix = {
@@ -697,17 +697,17 @@ if (foundRow >= 0) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Found at row 1, column 2
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Hai vòng **for** duyệt lần lượt từng hàng và cột.
-- **continue** bỏ qua giá trị âm và tiếp tục duyệt cột tiếp theo.
-- Khi tìm thấy giá trị cần tìm, chương trình lưu vị trí rồi dùng **break search** để thoát vòng lặp ngoài cùng.
-- Sau vòng lặp, chương trình kiểm tra kết quả tìm kiếm và in thông tin tương ứng.
+- The two **for** loops iterate row by row and column by column.
+- **continue** skips negative values and continues checking the next column.
+- When the target value is found, the program saves the coordinates and uses **break search** to exit the outermost loop.
+- After the loop, the program checks the search result and prints the corresponding message.
 
-Khi sử dụng **break**, **continue** và điều kiện kết thúc, hãy luôn xác định câu lệnh nào là đích của luồng điều khiển, biến nào quyết định lần lặp tiếp theo và trường hợp nào bảo đảm vòng lặp dừng. Nắm rõ các quy tắc này giúp chương trình Java 27 xử lý vòng lặp chính xác, tránh bỏ sót dữ liệu và hạn chế lỗi lặp vô hạn.
+When using **break**, **continue**, and termination conditions, always identify which statement is the control-flow target, which variable determines the next iteration, and which case guarantees the loop stops. Mastering these rules helps Java 27 programs handle loops accurately, avoid missing data, and prevent infinite-loop bugs.

@@ -1,76 +1,76 @@
-# Java 10 — Handshake theo luồng: phân biệt cơ chế nội bộ JVM với API đồng bộ cho mã Java
+# Java 10 — Thread-Local Handshakes: Distinguishing Internal JVM Mechanisms from Java Synchronization APIs
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Thread-Local Handshakes** là một cải tiến **bên trong HotSpot JVM**, được đưa vào Java 10 qua **JEP 312 — Thread-Local Handshakes**. Mục đích chính là cho phép JVM thực hiện một số thao tác liên quan đến **một JavaThread cụ thể**, hoặc phối hợp các JavaThreads theo từng luồng, **không luôn phải đưa tất cả Java threads vào cùng một global safepoint**.
+**Thread-Local Handshakes** are an enhancement **inside the HotSpot JVM**, introduced in Java 10 via **JEP 312 — Thread-Local Handshakes**. The main goal is enabling the JVM to perform certain operations involving **a specific JavaThread**, or coordinate JavaThreads individually per thread, **without always having to bring all Java threads into the same global safepoint**.
 
-Đây **không phải** một API Java mới để đồng bộ các biến dùng chung trong ứng dụng.
+This is **not** a new Java API for synchronizing shared variables in an application.
 
-Hai mệnh đề cần ghi nhớ ngay từ đầu:
+Two statements to keep in mind from the start:
 
-- **JVM-side handshake:** cơ chế phối hợp giữa những phần của **JVM** và JavaThreads để thực hiện các thao tác nội bộ khi thread ở trạng thái an toàn cho VM.
-- **Java application synchronization:** lập trình viên dùng `synchronized`, `Lock`, `volatile`, `AtomicInteger`, `CountDownLatch`, `Future` và các API `java.util.concurrent` để bảo đảm tính đúng đắn khi các tác vụ Java chạy đồng thời.
+- **JVM-side handshake:** coordination mechanism between parts of the **JVM** and JavaThreads to execute internal operations when a thread is in a VM-safe state.
+- **Java application synchronization:** developers use `synchronized`, `Lock`, `volatile`, `AtomicInteger`, `CountDownLatch`, `Future`, and `java.util.concurrent` APIs to ensure correctness when Java tasks run concurrently.
 
-Không có public method `Thread.handshake(Runnable)` trong Java SE. `ThreadLocal<T>` cũng **không phải** Thread-Local Handshake.
+There is no public method `Thread.handshake(Runnable)` in Java SE. `ThreadLocal<T>` is also **not** Thread-Local Handshakes.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu JEP 312 và tại sao HotSpot cần cơ chế handshake theo luồng.
-2. Phân biệt **global safepoint**, **thread-local handshake**, **Java monitor**, **lock** và **task-completion signal**.
-3. Hiểu handshake callback là **JVM operation**, không phải một `Runnable` tùy ý trong ứng dụng.
-4. Phân biệt atomicity, visibility, ordering/happens-before và coordination.
-5. Chọn `synchronized`/`ReentrantLock`/atomics/volatile đúng với từng loại shared state.
-6. Dùng `CountDownLatch`, `Future.get` và `Thread.join` để chờ đúng, không dùng `Thread.sleep` như một phép đồng bộ.
-7. Hiểu các giới hạn khi xem thread dump, safepoint log và handshake log.
-8. Tránh các suy luận sai về virtual threads trên Java 21+.
-9. Chạy ba chương trình Java 17+ và đối chiếu stdout thật.
-10. Áp dụng checklist code review cho những lỗi concurrency liên quan.
+1. Understand JEP 312 and why HotSpot needed a per-thread handshake mechanism.
+2. Distinguish **global safepoint**, **thread-local handshake**, **Java monitor**, **lock**, and **task-completion signal**.
+3. Understand handshake callbacks are **JVM operations**, not arbitrary `Runnable`s in an application.
+4. Distinguish atomicity, visibility, ordering/happens-before, and coordination.
+5. Choose `synchronized`/`ReentrantLock`/atomics/`volatile` appropriately for each kind of shared state.
+6. Use `CountDownLatch`, `Future.get`, and `Thread.join` to wait properly, avoiding `Thread.sleep` as synchronization.
+7. Understand limitations when inspecting thread dumps, safepoint logs, and handshake logs.
+8. Avoid incorrect inferences regarding virtual threads in Java 21+.
+9. Run three Java 17+ programs and verify real stdout.
+10. Apply a code review checklist for related concurrency bugs.
 
-**Special Note:** chỉ sử dụng các kiến thức **vẫn còn áp dụng trên Java hiện đại**. Vì đây là tính năng nội bộ JVM, không coi tên hàm C++ hoặc một diagnostic flag cũ là Java SE public API ổn định. Các ví dụ dùng Java 17+ thay cho lệnh/technique đã legacy.
+**Special Note:** use only knowledge **still applicable in modern Java**. Because this is an internal JVM feature, do not treat C++ function names or old diagnostic flags as stable Java SE public APIs. Examples use Java 17+ instead of legacy commands/techniques.
 
-## 2. Thread-Local Handshake thực chất là gì?
+## 2. What Actually Is a Thread-Local Handshake?
 
-Trong JVM, một số nhiệm vụ liên quan đến thread cần quan sát hoặc thay đổi trạng thái JVM theo cách **an toàn**. Ví dụ khái niệm: VM muốn xử lý một số thông tin liên quan đến **JavaThread A**.
+In the JVM, certain thread-related tasks need to observe or modify JVM state **safely**. Conceptual example: the VM wants to process information related to **JavaThread A**.
 
-Theo phương án sử dụng global safepoint, JVM phải phối hợp để **tất cả JavaThreads liên quan** đạt một trạng thái đồng bộ toàn cục trước khi tiến hành VM operation.
+Under the global safepoint approach, the JVM had to coordinate **all relevant JavaThreads** to reach a globally synchronized state before proceeding with the VM operation.
 
-JEP 312 bổ sung hạ tầng để:
-- Nhắm thao tác VM tới **một target JavaThread**;
-- Hoặc lên lịch một thao tác cho **nhiều JavaThreads**, mỗi luồng tham gia theo cơ chế riêng;
-- Hoàn tất từng thao tác khi target ở trạng thái được coi là **handshake-safe**;
-- Tránh phải dùng một global safepoint cho **mọi** thao tác nhỏ cần dữ liệu một luồng.
+JEP 312 added infrastructure to:
+- Target a VM operation to **one target JavaThread**;
+- Or schedule an operation for **multiple JavaThreads**, each participating via its own mechanism;
+- Complete each operation when the target is in a state deemed **handshake-safe**;
+- Avoid using a global safepoint for **every** small task needing one thread's data.
 
-### 2.1. JVM callback khác Java application callback
+### 2.1. JVM callback differs from Java application callback
 
-JEP 312 mô tả **handshake operation** là một callback do hạ tầng JVM quản lý, được thực hiện khi target ở trạng thái an toàn theo quy tắc VM.
+JEP 312 describes a **handshake operation** as a callback managed by JVM infrastructure, executed when the target is in a safe state under VM rules.
 
-Callback này có thể được thực hiện:
-- Bởi **chính target JavaThread** khi nó tới một điểm kiểm tra/an toàn;
-- Hoặc bởi **VM thread/handshaker thích hợp** khi target đã ở trạng thái an toàn và bị giữ lại để không thay đổi trạng thái cần quan sát.
+This callback can be executed:
+- By **the target JavaThread itself** when it reaches a poll/safe point;
+- Or by an appropriate **VM thread/handshaker** when the target is already in a safe state and held so it cannot alter the observed state.
 
-**Không suy rằng callback nhất thiết chạy trong target JavaThread.** Việc ai thực hiện phụ thuộc thiết kế HotSpot và target state. Quan trọng hơn, callback này **không** phải `Consumer<Thread>` hoặc `Runnable` do ứng dụng gọi trực tiếp.
+**Do not assume the callback necessarily runs inside the target JavaThread.** Who executes it depends on HotSpot design and target state. More importantly, this callback is **not** a `Consumer<Thread>` or `Runnable` directly invoked by the application.
 
-### 2.2. “An toàn cho VM” khác “thread-safe cho shared Java object”
+### 2.2. "Safe for the VM" differs from "thread-safe for a shared Java object"
 
-Một target JavaThread đang **handshake-safe** chỉ có nghĩa **JVM có thể xử lý một loại VM operation phù hợp trong điều kiện đó**. Nó không chứng minh:
+A target JavaThread being **handshake-safe** only means **the JVM can handle an eligible VM operation under those conditions**. It does not prove:
 
-- Một đối tượng `Order` đang được khóa;
-- Một chuyển tiền giữa hai tài khoản đã hoàn tất;
-- Mọi shared fields đều được publish theo Java Memory Model;
-- Không có data race ở `counter++`;
-- Các Java threads khác đã chờ cùng một `CountDownLatch`;
-- Tất cả locks của ứng dụng đã được giải phóng.
+- An `Order` object is locked;
+- A transfer between two accounts is complete;
+- All shared fields are published under the Java Memory Model;
+- There is no data race on `counter++`;
+- Other Java threads waited on the same `CountDownLatch`;
+- All application locks have been released.
 
-**VM internal safety** và **application data safety** phục vụ hai bài toán khác nhau.
+**VM-internal safety** and **application data safety** address two different problems.
 
-## 3. Global safepoint và thread-local handshake
+## 3. Global Safepoints and Thread-Local Handshakes
 
 ### 3.1. Global safepoint
 
-Một global safepoint phối hợp các JavaThreads để thực hiện VM operation cần trạng thái toàn cục thích hợp.
+A global safepoint coordinates JavaThreads to perform a VM operation requiring an appropriate global state.
 
 ```text
-Thời gian ---------------------------------------------------->
+Time --------------------------------------------------------->
 
 JavaThread A: [RUN] ----- | VM-SAFE / WAIT | ----- [RUN]
 JavaThread B: [RUN] ----- | VM-SAFE / WAIT | ----- [RUN]
@@ -81,96 +81,96 @@ VM operation:              [ GLOBAL OP ]
                            Global safepoint
 ```
 
-Sơ đồ khái niệm, không phải timeline thực tế chính xác của một GC. Những JVM/VM threads nhất định vẫn có thể làm việc khi Java mutators đã ở safepoint.
+Conceptual diagram, not an exact timeline of a real GC. Certain JVM/VM threads can still work while Java mutators are at the safepoint.
 
-### 3.2. Handshake cho một thread
+### 3.2. Handshake for one thread
 
 ```text
-Thời gian ---------------------------------------------------->
+Time --------------------------------------------------------->
 
 JavaThread A: [RUN] ---- | HANDSHAKE | --------- [RUN]
 JavaThread B: [RUN] ---------------------------- [RUN]
 JavaThread C: [RUN] ---------------------------- [RUN]
 
 VM request:          [operation for A]
-                      không bắt B/C vào
-                      cùng global safepoint
+                     does not force B/C into
+                     the same global safepoint
 ```
 
-Nếu chỉ cần thao tác lên A, B/C **không phải đồng loạt dừng chỉ vì handshake này**. Tuy nhiên, B/C vẫn có thể bị tạm dừng vì:
-- Một global safepoint khác;
-- GC/VM operation độc lập;
-- Đang chờ một Java monitor hoặc lock;
-- OS scheduler hoặc I/O;
-- Các nguyên nhân riêng của mỗi thread.
+If only A needs work, B/C **do not have to stop en masse solely for this handshake**. Still, B/C can be paused due to:
+- Another global safepoint;
+- An independent GC/VM operation;
+- Waiting on a Java monitor or lock;
+- OS scheduler or I/O;
+- Each thread's own causes.
 
-Do đó không nói “handshake bảo đảm mọi thread khác luôn chạy không gián đoạn”.
+Therefore never say "handshakes guarantee all other threads always run uninterrupted."
 
-### 3.3. Handshake cho nhiều threads
+### 3.3. Handshake for multiple threads
 
-JEP 312 cũng cho phép phối hợp trên nhiều threads mà mỗi thread **hoàn tất thao tác riêng và có thể tiếp tục**, không phải buộc tất cả cùng chờ tại một global barrier giống toàn bộ global safepoint.
+JEP 312 also allows coordination across multiple threads where each thread **completes its own operation and can resume**, without forcing all to wait together at a global barrier as in a full global safepoint.
 
-Điều này giúp JVM linh hoạt hơn trong những hoạt động liên quan thông tin per-thread. Nhưng nó không loại bỏ nhu cầu sử dụng **global safepoints** khi một VM operation thật sự cần tính nhất quán toàn cục.
+This gives the JVM greater flexibility for per-thread information tasks. Yet it does not remove the need for **global safepoints** when a VM operation genuinely needs global consistency.
 
-### 3.4. Polling và trạng thái handshake-safe
+### 3.4. Polling and handshake-safe state
 
-HotSpot có những cơ chế **polling/safepoint checks** được thực thi tại các điểm thích hợp. Khi có handshake request, VM phải xác định target đã ở trạng thái phù hợp trước khi xử lý operation.
+HotSpot has **polling/safepoint checks** executed at suitable locations. When a handshake request exists, the VM must verify the target is in an appropriate state before executing the operation.
 
-Một JavaThread có thể:
-- Tự đạt điểm polling khi chạy Java code;
-- Đang ở trạng thái blocked/native mà VM xác định có thể xử lý an toàn;
-- Chưa đạt điều kiện xử lý ngay; handshake phải chờ thích hợp.
+A JavaThread can:
+- Reach a polling point on its own while running Java code;
+- Be in a blocked/native state that the VM verifies can be safely handled;
+- Not yet satisfy execution conditions; the handshake must wait appropriately.
 
-**Không được coi** handshake như việc CPU bắt đầu chạy một đoạn mã tùy ý chen vào bất kỳ bytecode nào. Đây là cơ chế phối hợp có điều kiện an toàn do HotSpot kiểm soát.
+**Do not view** a handshake as the CPU arbitrarily injecting code between any random bytecode instructions. It is a safety-conditioned coordination mechanism controlled by HotSpot.
 
-## 4. JEP 312 cải thiện điều gì và không cải thiện điều gì?
+## 4. What Does JEP 312 Improve and What Does It Not Improve?
 
-### Có thể cải thiện
+### Can improve
 
-- Giảm nhu cầu global safepoint ở những VM operations chỉ cần một số threads.
-- Giảm mức độ phối hợp không cần thiết với threads không liên quan.
-- Hỗ trợ những công việc VM/tooling cần truy cập thread state phù hợp.
-- Cho phép các threads đã xử lý xong handshake tiếp tục theo chính sách VM, thay vì nhất thiết chờ tất cả cùng vào một trạng thái global.
+- Reduces need for global safepoints in VM operations needing only certain threads.
+- Reduces unnecessary coordination with unrelated threads.
+- Supports VM/tooling tasks needing access to suitable thread state.
+- Lets threads that completed their handshake continue per VM policy, rather than forcing all into a single global state together.
 
-### Không tự động làm được
+### Does not automatically do
 
-- Loại bỏ mọi STW GC pause.
-- Bảo đảm handshake luôn xong trong thời gian cố định.
-- Thay đổi Java Memory Model.
-- Biến `int counter++` thành atomic.
-- Tạo ra một public `Thread.handshake` API.
-- Bảo vệ invariants của đối tượng nghiệp vụ.
-- Đảm bảo ứng dụng không còn deadlock.
-- Khiến mọi lệnh đọc thread state mặc nhiên là handshake.
-- Cho phép người dùng tự gọi các hàm HotSpot C++ nội bộ trong Java thông thường.
+- Eliminate all STW GC pauses.
+- Guarantee handshakes always finish in a fixed time.
+- Change the Java Memory Model.
+- Make `int counter++` atomic.
+- Create a public `Thread.handshake` API.
+- Protect business object invariants.
+- Guarantee applications are deadlock-free.
+- Make every thread-state read a handshake by default.
+- Allow users to call internal HotSpot C++ functions from normal Java.
 
-Một HotSpot version có thể thay đổi cách các subsystems dùng handshake. Kiến thức cần giữ lâu dài là **phân biệt mục tiêu và ranh giới của VM-side protocol với Java-level synchronization**.
+A HotSpot version may change how subsystems use handshakes. The durable knowledge to keep is **distinguishing the goals and boundaries of VM-side protocols from Java-level synchronization**.
 
-## 5. Bảng phân biệt trực tiếp
+## 5. Direct Comparison Table
 
-| Tiêu chí | JVM Thread-Local Handshakes | `synchronized`, `Lock`, atomics và synchronizers |
+| Criterion | JVM Thread-Local Handshakes | `synchronized`, `Lock`, atomics, and synchronizers |
 |---|---|---|
-| Tầng hệ thống | **HotSpot VM internals** | **Java language/Java SE APIs** |
-| Ai yêu cầu? | VM internal subsystems | Application code |
-| Đối tượng | JavaThread/VM thread state | Shared Java objects, variables, tasks |
-| Điều kiện an toàn | Handshake-safe theo VM implementation | Mutual exclusion, memory ordering, completion contract |
-| Có Java public API? | **Không có public `Thread.handshake`** | Có `synchronized`, `ReentrantLock`, `AtomicInteger`... |
-| Bảo vệ `counter++`? | Không | Lock/atomic thích hợp có thể |
-| Tạo happens-before cho user fields? | Không phải contract của application | Theo JMM và `java.util.concurrent` |
-| Có thể nhắm một thread? | Có, ở JVM level | Lock/task orchestration theo thiết kế code |
-| Liên quan global safepoint? | Có thể tránh global stop cho một số work | Không phải safepoint API |
-| Portability | Phụ thuộc JVM implementation | API Java SE có contract tương thích |
-| Cách kiểm tra | JVM logs/source/JFR/JVMTI phù hợp | Unit/concurrency tests và code review |
+| System layer | **HotSpot VM internals** | **Java language/Java SE APIs** |
+| Who requests? | VM internal subsystems | Application code |
+| Subject | JavaThread/VM thread state | Shared Java objects, variables, tasks |
+| Safety condition | Handshake-safe per VM implementation | Mutual exclusion, memory ordering, completion contract |
+| Public Java API? | **No public `Thread.handshake`** | Has `synchronized`, `ReentrantLock`, `AtomicInteger`, etc. |
+| Protects `counter++`? | No | Appropriate lock/atomic can |
+| Creates happens-before for user fields? | Not an application contract | Per JMM and `java.util.concurrent` |
+| Can target one thread? | Yes, at JVM level | Lock/task orchestration by code design |
+| Related to global safepoint? | Can avoid global stop for some work | Not a safepoint API |
+| Portability | Depends on JVM implementation | Java SE APIs with compatible contracts |
+| How to verify | Appropriate JVM logs/source/JFR/JVMTI | Unit/concurrency tests and code review |
 
-**Câu cần nhớ:** “Java có Thread-Local Handshakes nên không cần lock” là **sai**. JVM cần handshake để an toàn khi **JVM** thực hiện công việc; ứng dụng cần synchronization để an toàn khi **ứng dụng** đọc/ghi shared state.
+**Sentence to remember:** "Java has Thread-Local Handshakes so locks are unnecessary" is **false**. The JVM needs handshakes to be safe when the **JVM** performs work; applications need synchronization to be safe when the **application** reads/writes shared state.
 
-## 6. Java Memory Model: những gì code Java thực sự cần
+## 6. Java Memory Model: What Java Code Actually Needs
 
-**Java Language Specification `17.4** định nghĩa *happens-before* và các memory effects cho tương tác giữa threads. Khi chọn công cụ đồng bộ, cần trả lời ba câu hỏi:
+**Java Language Specification `17.4`** defines *happens-before* and memory effects for thread interactions. When picking synchronization tools, answer three questions:
 
-1. **Atomicity:** Một cập nhật phức hợp có bị xen vào giữa không?
-2. **Visibility:** Thread B có thấy những giá trị A đã ghi không?
-3. **Ordering / happens-before:** Những actions nào được bảo đảm xảy ra trước/được thấy theo contract?
+1. **Atomicity:** Can a compound update be interleaved?
+2. **Visibility:** Will Thread B see values Thread A wrote?
+3. **Ordering / happens-before:** Which actions are guaranteed to happen before / be visible under contract?
 
 ### 6.1. Atomicity
 
@@ -178,51 +178,51 @@ Một HotSpot version có thể thay đổi cách các subsystems dùng handshak
 counter++;
 ```
 
-Đây là biểu thức Java trong method, không phải thao tác tăng nguyên tử chỉ vì biến là `int`. Nó là phép đọc → tính toán → ghi. Nếu hai threads cùng tăng một biến không bảo vệ, các increments có thể bị mất.
+This is a Java expression inside a method, not an atomic increment merely because the variable is `int`. It is read → compute → write. If two threads increment an unprotected variable concurrently, increments can be lost.
 
-Giải pháp theo yêu cầu:
-- `synchronized` bảo vệ critical section;
-- `ReentrantLock` khi cần các đặc tính lock bổ sung;
-- `AtomicInteger.incrementAndGet()` cho bộ đếm đơn giản;
-- Cấu trúc immutable/CAS khi invariant phức tạp và thiết kế phù hợp.
+Solutions as needed:
+- `synchronized` protecting the critical section;
+- `ReentrantLock` when extra lock features are needed;
+- `AtomicInteger.incrementAndGet()` for a simple counter;
+- Immutable/CAS structures when invariants are complex and design fits.
 
-**Không** có cách “gọi JEP 312” từ Java application để tự động bảo vệ `counter++`.
+There is **no** way to "invoke JEP 312" from a Java application to automatically protect `counter++`.
 
 ### 6.2. Visibility
 
-Thread A có thể ghi `data=42`, thread B cần đọc một giá trị chính xác sau khi được báo “ready”.
+Thread A can write `data=42`, and Thread B needs to read the accurate value once signaled "ready."
 
-`volatile` có thể bảo đảm visibility/ordering:
-- A ghi dữ liệu thường;
-- A ghi `volatile ready = true`;
-- B đọc `ready == true`;
-- B đọc dữ liệu.
+`volatile` can ensure visibility/ordering:
+- A writes regular data;
+- A writes `volatile ready = true`;
+- B reads `ready == true`;
+- B reads the data.
 
-Quan hệ volatile write/read tương ứng thiết lập **happens-before** theo JMM. Việc thấy dữ liệu đã công bố đến từ **memory model**, không phải vì JVM handshake có chạy hay không.
+The corresponding volatile write/read pair establishes **happens-before** under JMM. Seeing published data comes from the **memory model**, not whether a JVM handshake ran.
 
 ### 6.3. Ordering
 
-Những bảo đảm tiêu biểu:
+Typical guarantees:
 
-| Tình huống | Happens-before |
+| Situation | Happens-before |
 |---|---|
-| Cùng một thread | Action trước trong program order trước action sau |
-| `synchronized` | Unlock của monitor trước lần lock tiếp theo của **cùng monitor** |
-| `volatile` | Volatile write trước volatile read tương ứng sau đó |
-| `Thread.start()` | Actions trước khi start xảy ra trước actions của thread được start |
-| `Thread.join()` | Actions của worker đã kết thúc trước actions sau `join()` thành công |
-| `CountDownLatch` | Actions trước `countDown()` trước actions sau `await()` thành công |
-| `Executor` | Actions trước submit theo các bảo đảm `java.util.concurrent` trước execution task |
-| `Future.get()` | Actions của asynchronous task trước actions sau lấy kết quả bằng get |
-| `Lock` | Release/acquire của cùng lock theo contract lock |
+| Same thread | Earlier action in program order before later action |
+| `synchronized` | Unlock of a monitor before subsequent lock of the **same monitor** |
+| `volatile` | Volatile write before subsequent corresponding volatile read |
+| `Thread.start()` | Actions before `start` happen before actions of the started thread |
+| `Thread.join()` | Worker actions before termination happen before actions after successful `join()` |
+| `CountDownLatch` | Actions before `countDown()` before actions after successful `await()` |
+| `Executor` | Actions before submission per `java.util.concurrent` guarantees before task execution |
+| `Future.get()` | Asynchronous task actions before actions after retrieving result via `get` |
+| `Lock` | Release/acquire of the same lock per lock contract |
 
-Không có quy tắc “JVM handshake occurred, therefore every field in every Java object becomes synchronized”.
+There is no rule "a JVM handshake occurred, therefore every field in every Java object becomes synchronized."
 
-## 7. Khi nào chọn `synchronized`?
+## 7. When to Choose `synchronized`?
 
-`synchronized` thích hợp nếu nhiều threads cùng sửa **shared mutable state** và cần bảo vệ critical section.
+`synchronized` is appropriate when multiple threads modify **shared mutable state** and critical sections need protection.
 
-Ví dụ mảnh class:
+Class snippet example:
 
 ```java
 final class Counter {
@@ -238,12 +238,12 @@ final class Counter {
 }
 ```
 
-Cả hai methods dùng **monitor của cùng Counter instance**:
-- Không có hai threads cùng chạy phần thân `increment()` trên cùng instance một lúc;
-- Đọc/ghi trong lock có memory-order semantics thích hợp;
-- Một monitor release trước lock tiếp theo tạo happens-before theo JMM.
+Both methods use **the same Counter instance's monitor**:
+- No two threads execute the `increment()` body on the same instance simultaneously;
+- Reads/writes inside the lock have appropriate memory-order semantics;
+- A monitor release before the next lock establishes happens-before under JMM.
 
-### 7.1. Chọn đúng cùng lock
+### 7.1. Choosing the exact same lock
 
 Anti-pattern:
 
@@ -253,9 +253,9 @@ synchronized (new Object()) {
 }
 ```
 
-Mỗi lần thực thi tạo một monitor mới, **không** bảo vệ shared variable khỏi threads khác dùng các monitor khác.
+Each execution creates a new monitor, failing to **protect** the shared variable from other threads using different monitors.
 
-Mẫu phù hợp trong class:
+Proper pattern in a class:
 
 ```java
 private final Object lock = new Object();
@@ -267,17 +267,17 @@ void increment() {
 }
 ```
 
-Mọi code paths truy cập `sharedCounter` phải tuân thủ chính sách lock tương ứng.
+All code paths accessing `sharedCounter` must obey the corresponding locking policy.
 
-### 7.2. Khóa ứng dụng không phải JVM safepoint
+### 7.2. An application lock is not a JVM safepoint
 
-`synchronized(lock)` là Java monitor operation, không có ý nghĩa “đề nghị HotSpot dừng tất cả Java threads” hoặc “gửi một thread-local handshake đến target thread”.
+`synchronized(lock)` is a Java monitor operation; it does not mean "ask HotSpot to stop all Java threads" or "send a thread-local handshake to a target thread."
 
-Một JVM có thể thực hiện các công việc nội bộ ở những thời điểm liên quan đến monitor, nhưng **contract public của `synchronized`** vẫn là mutual exclusion và memory ordering, không phải một internal handshake protocol.
+A JVM may perform internal work at monitor-related points, yet **the public contract of `synchronized`** remains mutual exclusion and memory ordering, not an internal handshake protocol.
 
-## 8. Ví dụ Java đầy đủ 1 — synchronized counter
+## 8. Complete Java Example 1 — Synchronized Counter
 
-Tệp **`SynchronizedCounterDemo.java`**:
+File **`SynchronizedCounterDemo.java`**:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -333,7 +333,7 @@ javac --release 17 -encoding UTF-8 SynchronizedCounterDemo.java
 java SynchronizedCounterDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 expected=40000
@@ -341,32 +341,32 @@ actual=40000
 correct=true
 ```
 
-### 8.1. Vì sao kết quả chắc chắn đúng trong lần chạy bình thường?
+### 8.1. Why is the result guaranteed right in normal runs?
 
-- Bốn worker threads, mỗi thread tăng `value` 10.000 lần.
-- `CountDownLatch start` giúp các worker đợi một tín hiệu để bắt đầu; nó **không** tự khóa biến `value`.
-- `synchronized` trên cùng Counter instance bảo vệ phép tăng.
-- `Thread.join()` giúp main chỉ tiếp tục sau khi từng worker kết thúc.
-- `get()` cũng sử dụng cùng monitor.
-- Tổng đúng là `4 × 10000 = 40000`.
+- Four worker threads each increment `value` 10,000 times.
+- `CountDownLatch start` lets workers wait for a start signal; it does **not** lock `value` itself.
+- `synchronized` on the same Counter instance protects increments.
+- `Thread.join()` ensures `main` proceeds only after each worker terminates.
+- `get()` also uses the same monitor.
+- The exact sum is `4 × 10000 = 40000`.
 
-Nếu bỏ `synchronized` khỏi các accesses, code có **data race** và có thể mất increments. **Một lần test vẫn in 40.000 không chứng minh code không khóa là đúng**: concurrency scheduling biến động.
+Removing `synchronized` from accesses introduces a **data race** and can lose increments. **One test run still printing 40,000 does not prove unlocked code is correct**: concurrency scheduling varies.
 
-### 8.2. Demo này không mô phỏng Handshake::execute
+### 8.2. This demo does not simulate Handshake::execute
 
-Không có public `Handshake::execute` trong Java SE. Chương trình này chỉ kiểm chứng **contract của Java synchronization**. Không gán kết quả `correct=true` cho một JVM handshake vô hình.
+There is no public `Handshake::execute` in Java SE. This program only verifies the **Java synchronization contract**. Do not attribute `correct=true` to an invisible JVM handshake.
 
-## 9. Khi nào chọn `ReentrantLock`?
+## 9. When to Choose `ReentrantLock`?
 
-`java.util.concurrent.locks.ReentrantLock` cung cấp mutual exclusion tương tự monitor nhưng có thêm:
+`java.util.concurrent.locks.ReentrantLock` provides mutual exclusion similar to monitors, plus:
 
-- `tryLock()` nếu muốn thử lấy lock;
-- `tryLock(timeout, unit)` nếu cần timeout;
-- `lockInterruptibly()` khi cần xử lý interruption trong lúc đợi;
-- `Condition` để phối hợp đợi/signaling với lock cụ thể;
-- Một fairness policy tùy chọn (có throughput trade-off).
+- `tryLock()` when trying to acquire the lock without blocking;
+- `tryLock(timeout, unit)` when a timeout is needed;
+- `lockInterruptibly()` when handling interruption while waiting;
+- `Condition` to coordinate waiting/signaling on a specific lock;
+- Optional fairness policy (with a throughput trade-off).
 
-Mẫu mảnh code trong class:
+Class snippet pattern:
 
 ```java
 private final java.util.concurrent.locks.ReentrantLock lock =
@@ -387,26 +387,26 @@ void reserve() {
 }
 ```
 
-`unlock()` phải nằm trong `finally`. Mọi phương thức khác sửa/đọc `stock` cần tuân thủ cùng lock policy.
+`unlock()` must be in `finally`. All other methods reading/modifying `stock` must follow the same lock policy.
 
-**Không nhầm `ReentrantLock.lock()` với JVM thread-local handshake**. Một cái bảo vệ shared application state, cái kia phục vụ VM internal coordination.
+**Do not confuse `ReentrantLock.lock()` with a JVM thread-local handshake**. One protects shared application state; the other serves VM-internal coordination.
 
-### 9.1. Deadlock vẫn là trách nhiệm ứng dụng
+### 9.1. Deadlocks remain the application's responsibility
 
-A giữ `lock1` chờ `lock2`, B giữ `lock2` chờ `lock1`: đây là nguy cơ **deadlock** của application. JVM handshake không làm hai locks tự động được sắp đúng thứ tự.
+A holds `lock1` waiting for `lock2`, while B holds `lock2` waiting for `lock1`: that is an application **deadlock** risk. JVM handshakes do not automatically order two locks properly.
 
-Các biện pháp đúng:
-- Chọn lock ordering nhất quán;
-- Giữ critical section ngắn;
-- Dùng timeout/cancellation khi phù hợp;
-- Giảm số lượng shared mutable invariants;
-- Dùng concurrent collections/immutable data khi phù hợp.
+Proper measures:
+- Choose consistent lock ordering;
+- Keep critical sections short;
+- Use timeouts/cancellation where appropriate;
+- Minimize shared mutable invariants;
+- Use concurrent collections/immutable data where suitable.
 
-## 10. `volatile` bảo đảm gì và không bảo đảm gì?
+## 10. What Does `volatile` Guarantee and Not Guarantee?
 
-`volatile` hỗ trợ **memory visibility và ordering** cho một số shared state, nhưng **không tạo mutual exclusion**.
+`volatile` provides **memory visibility and ordering** for certain shared state, yet **does not create mutual exclusion**.
 
-Mẫu:
+Pattern:
 
 ```java
 final class Publication {
@@ -415,27 +415,27 @@ final class Publication {
 }
 ```
 
-Nếu producer ghi `payload=42` rồi `ready=true`, consumer thấy `ready==true` bằng volatile read rồi đọc `payload`, JMM cung cấp happens-before phù hợp.
+If a producer writes `payload=42` then `ready=true`, and a consumer observes `ready==true` via volatile read then reads `payload`, the JMM provides the appropriate happens-before relationship.
 
-**Không đúng:** cho rằng `volatile int counter; counter++;` là phép tăng atomic. Phép tăng vẫn gồm nhiều bước.
+**Incorrect:** assuming `volatile int counter; counter++;` is an atomic increment. The increment still consists of multiple steps.
 
-Các API khác:
-- `AtomicBoolean` cho một số flags cập nhật atomically;
-- `AtomicInteger` cho counters;
-- `AtomicReference<T>` để công bố một immutable snapshot hoặc cập nhật CAS;
-- `VarHandle` cho các memory access modes có semantics chính thức.
+Other APIs:
+- `AtomicBoolean` for atomically updated flags;
+- `AtomicInteger` for counters;
+- `AtomicReference<T>` to publish an immutable snapshot or perform CAS updates;
+- `VarHandle` for memory access modes with formal semantics.
 
-Không có API nào ở đây yêu cầu “gửi HotSpot handshake” từ user code.
+None of these APIs ask user code to "send a HotSpot handshake."
 
-### 10.1. `Thread.onSpinWait()` cũng không phải handshake
+### 10.1. `Thread.onSpinWait()` is not a handshake either
 
-`Thread.onSpinWait()` là **CPU/runtime hint** cho vòng chờ bận. Nó không đảm bảo visibility, không tự xác nhận producer đã publish và không cung cấp mutex.
+`Thread.onSpinWait()` is a **CPU/runtime hint** for busy-wait loops. It does not ensure visibility, confirm producer publication, or provide a mutex.
 
-Chỉ dùng busy-spin khi có lý do rất rõ về latency/CPU. Với tác vụ đợi dữ liệu, thường nên dùng `CountDownLatch`, `Future`, `BlockingQueue` hoặc synchronizer thích hợp.
+Use busy-spinning only with a very clear latency/CPU reason. For waiting on data, typically prefer `CountDownLatch`, `Future`, `BlockingQueue`, or an appropriate synchronizer.
 
-## 11. `AtomicInteger` xử lý increment; không tự bảo vệ invariant đa biến
+## 11. `AtomicInteger` Handles Increments; Does Not Auto-Protect Multi-Variable Invariants
 
-`AtomicInteger.incrementAndGet()` là atomic update của **một biến số nguyên**.
+`AtomicInteger.incrementAndGet()` is an atomic update of **one integer variable**.
 
 ```java
 java.util.concurrent.atomic.AtomicInteger total =
@@ -445,18 +445,18 @@ total.incrementAndGet();
 int result = total.get();
 ```
 
-Mảnh code trong method. Những phương thức này được Java SE đặc tả, không cần JVM handshake công khai.
+Snippet inside a method. These methods are specified by Java SE and need no public JVM handshake.
 
-Nếu cần duy trì invariant `available + reserved == 100`:
-- Tăng/giảm **hai AtomicInteger khác nhau** không tạo một giao dịch atomic trên cả hai;
-- Thread khác có thể nhìn thấy trạng thái giữa hai updates;
-- Nên bảo vệ invariant bằng **một critical section**, hoặc dùng **immutable aggregate** được publish atomically qua `AtomicReference` nếu thiết kế phù hợp.
+If maintaining invariant `available + reserved == 100`:
+- Incrementing/decrementing **two separate AtomicIntegers** does not form an atomic transaction across both;
+- Another thread can observe intermediate state between the two updates;
+- Protect the invariant with **a single critical section**, or publish an **immutable aggregate** atomically via `AtomicReference` if the design fits.
 
-Đừng dùng số lượng handshakes/JVM safepoints làm tiêu chí kết luận invariant đã được đảm bảo.
+Never use handshake/JVM safepoint counts as proof that invariants are preserved.
 
-## 12. Ví dụ Java đầy đủ 2 — volatile publication và atomic counter
+## 12. Complete Java Example 2 — Volatile Publication and Atomic Counter
 
-Tệp **`VolatileAtomicDemo.java`**:
+File **`VolatileAtomicDemo.java`**:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -520,7 +520,7 @@ javac --release 17 -encoding UTF-8 VolatileAtomicDemo.java
 java VolatileAtomicDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 publishedPayload=42
@@ -528,63 +528,63 @@ atomicCounter=10000
 atomicCorrect=true
 ```
 
-### 12.1. Vì sao thấy payload 42?
+### 12.1. Why is payload 42 observed?
 
-Producer thực hiện:
+The producer performs:
 1. `shared.payload = 42`;
 2. `shared.ready = true` (volatile write).
 
-Consumer chỉ đọc payload **sau khi** thấy volatile flag là true. Theo JMM, volatile write/read theo thứ tự tương ứng **tạo happens-before** cho dữ liệu trước đó. Không có nhu cầu gọi JVM handshake từ Java.
+The consumer reads `payload` **only after** seeing the volatile flag is `true`. Under JMM, corresponding volatile write/read in order **establishes happens-before** for prior data. There is no need to invoke a JVM handshake from Java.
 
-### 12.2. Vì sao tổng atomic là 10.000?
+### 12.2. Why is the atomic total 10,000?
 
-Hai threads cùng tăng `AtomicInteger` 5.000 lần; phương thức tăng là atomic. Main dùng `join()` để đợi cả hai kết thúc trước khi đọc giá trị. Kết quả là 10.000.
+Two threads each increment `AtomicInteger` 5,000 times; the increment method is atomic. Main calls `join()` to wait for both to finish before reading the value. The result is 10,000.
 
-### 12.3. Vì sao có deadline?
+### 12.3. Why have a deadline?
 
-Vòng lặp spin được dùng **chỉ để minh họa visibility** và có deadline tránh chờ mãi. Nếu producer bị scheduler trì hoãn quá mức, ví dụ có thể ném timeout. Ứng dụng thật nên sử dụng blocking synchronizers nếu không có yêu cầu latency chuyên biệt.
+The spin loop is used **solely to illustrate visibility** and has a deadline to avoid waiting forever. If the producer is severely delayed by the scheduler, the example can throw a timeout. Real apps should use blocking synchronizers unless specialized latency requirements apply.
 
-**Không suy:** `Thread.onSpinWait()` là thread-local handshake. Từ “spin” trong ứng dụng không nói gì về cách JVM phối hợp với JavaThreads ở cấp VM.
+**Do not infer:** `Thread.onSpinWait()` is a thread-local handshake. The word "spin" in the app says nothing about how the JVM coordinates JavaThreads at the VM level.
 
-## 13. `CountDownLatch` dùng khi nào?
+## 13. When to Use `CountDownLatch`?
 
-`CountDownLatch` là synchronizer một lần (*one-shot*):
+`CountDownLatch` is a one-time (*one-shot*) synchronizer:
 
-- Tạo với count N;
-- `countDown()` giảm count;
-- `await()` chờ count về zero;
-- Sau khi zero, những `await()` tiếp theo trả ngay;
-- **Không** reset count để dùng lại như `CyclicBarrier`.
+- Created with count N;
+- `countDown()` decrements the count;
+- `await()` waits for the count to reach zero;
+- Once zero, subsequent `await()` calls return immediately;
+- Does **not** reset its count for reuse like `CyclicBarrier`.
 
-Theo Javadoc, actions trước `countDown()` happens-before actions sau `await()` thành công trong thread khác.
+Per Javadoc, actions before `countDown()` happen-before actions after a successful `await()` in another thread.
 
-Ví dụ use case:
-- N worker tasks bắt đầu sau một tín hiệu;
-- Một main thread chờ nhiều workers chuẩn bị resource;
-- Đợi một nhóm asynchronous tasks kết thúc.
+Use cases:
+- N worker tasks starting upon a signal;
+- A main thread waiting for multiple workers to prepare resources;
+- Waiting for a group of asynchronous tasks to finish.
 
-**Lưu ý:** latch **phối hợp completion/ordering**, không tự mutual-exclude một phép ghi vào `int counter` nếu các workers vẫn cùng tăng biến thường mà không khóa.
+**Note:** a latch **coordinates completion/ordering**; it does not mutually exclude writes to an `int counter` if workers still increment a plain variable without locking.
 
-## 14. `Future.get()` và `Thread.join()` là completion synchronization
+## 14. `Future.get()` and `Thread.join()` Are Completion Synchronization
 
-`Thread.join()` chờ thread **kết thúc**.
+`Thread.join()` waits for a thread to **terminate**.
 
-`Future.get()` chờ result của asynchronous computation, hoặc có thể ném `ExecutionException` nếu task lỗi. Nó tạo memory consistency guarantee cho các actions của task trước retrieval.
+`Future.get()` waits for an asynchronous computation's result, or throws `ExecutionException` if the task failed. It provides memory consistency guarantees for task actions prior to retrieval.
 
-`ExecutorService` cho phép submit tasks và quản lý pool.
+`ExecutorService` lets you submit tasks and manage pools.
 
-Phân biệt:
-- `submit()`: task đã được đưa vào thực thi/queue, **chưa chắc đã hoàn thành**;
-- `future.get()`: đợi task có kết quả, nhận exception qua contract;
-- `shutdown()`: yêu cầu pool không nhận task mới;
-- `isShutdown()`: pool đã nhận yêu cầu shutdown;
-- `isTerminated()`: mọi tasks hoàn tất và pool kết thúc theo contract.
+Distinguish:
+- `submit()`: task was submitted for execution/queueing, **not necessarily finished yet**;
+- `future.get()`: waits for task result and receives exceptions per contract;
+- `shutdown()`: instructs pool to accept no new tasks;
+- `isShutdown()`: pool received shutdown request;
+- `isTerminated()`: all tasks finished and pool terminated per contract.
 
-**Không thay `join/get` bằng `Thread.sleep(100)`** vì ngủ 100 ms không chứng minh worker đã xong.
+**Do not replace `join/get` with `Thread.sleep(100)`** because sleeping 100 ms does not prove workers finished.
 
-## 15. Ví dụ Java đầy đủ 3 — CountDownLatch + ExecutorService + Future
+## 15. Complete Java Example 3 — CountDownLatch + ExecutorService + Future
 
-Tệp **`LatchExecutorDemo.java`**:
+File **`LatchExecutorDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -637,7 +637,7 @@ javac --release 17 -encoding UTF-8 LatchExecutorDemo.java
 java LatchExecutorDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 tasks=4
@@ -645,23 +645,23 @@ sumOfSquares=30
 shutdownRequested=true
 ```
 
-Bốn tasks tính bình phương của 1, 2, 3, 4. Tổng là `1 + 4 + 9 + 16 = 30`.
+Four tasks compute squares of 1, 2, 3, and 4. The sum is `1 + 4 + 9 + 16 = 30`.
 
-### 15.1. Vì sao `Future.get` quan trọng?
+### 15.1. Why does `Future.get` matter?
 
-Main không giả định workers hoàn tất trong một thời gian tùy ý. Nó **đợi kết quả thật** của từng task qua `get()`.
+Main does not assume workers finish within an arbitrary sleep duration. It **waits for actual results** of each task via `get()`.
 
-`CountDownLatch` chỉ quyết định khi nào tasks được phép bắt đầu; nó không bảo vệ các shared mutable variables bên trong mỗi task nếu task có ghi chung.
+`CountDownLatch` only determines when tasks are allowed to begin; it does not protect shared mutable variables inside each task if tasks write to shared state.
 
-### 15.2. Vì sao `shutdownRequested=true`?
+### 15.2. Why `shutdownRequested=true`?
 
-Pool đã nhận `shutdown()` trong `finally`. `isShutdown()` trả true, nhưng không đồng nghĩa `isTerminated()` ngay lập tức true. Đây là hai trạng thái khác nhau.
+The pool received `shutdown()` in `finally`. `isShutdown()` returns `true`, though that does not mean `isTerminated()` is immediately `true`. Those are two different states.
 
-**Tất cả đều là API Java SE**, không phải một wrapper của HotSpot handshake mà người dùng có thể điều khiển.
+**Everything here uses Java SE APIs**, not a user-controllable wrapper around HotSpot handshakes.
 
-## 16. `ThreadLocal` không phải Thread-Local Handshakes
+## 16. `ThreadLocal` Is Not Thread-Local Handshakes
 
-Hai khái niệm chỉ trùng chữ “thread-local”.
+The two concepts only share the phrase "thread-local."
 
 ### `ThreadLocal<T>`
 
@@ -674,31 +674,31 @@ String id = requestContext.get();
 requestContext.remove();
 ```
 
-Mảnh code trong method, cần `java.lang.ThreadLocal`. Mỗi thread có giá trị thread-local riêng, thay vì tự chia sẻ một field duy nhất.
+Snippet inside a method, needing `java.lang.ThreadLocal`. Each thread has its own thread-local value instead of sharing a single field.
 
-Dùng để giữ request context hoặc dữ liệu gắn với thread cần hiểu:
-- Thread pools **tái sử dụng threads**, có thể làm context leak nếu không `remove()` đúng lúc;
-- `ThreadLocal` không phải synchronization giữa threads;
-- Một `ThreadLocal` không tạo mutex cho shared object;
-- Nó không khiến VM chạy handshake operation.
+When used to hold request context or thread-bound data, remember:
+- Thread pools **reuse threads**, which can leak context if `remove()` is not called timely;
+- `ThreadLocal` is not synchronization between threads;
+- A `ThreadLocal` creates no mutex for shared objects;
+- It does not cause the VM to run a handshake operation.
 
 ### Thread-Local Handshakes
 
-HotSpot dùng handshake để **phối hợp VM operation với JavaThread**. Không có đối tượng `ThreadLocal<String>` nào là cách đăng ký VM callback. Bạn không thể thêm `ThreadLocal` rồi kỳ vọng global safepoint không còn xảy ra.
+HotSpot uses handshakes to **coordinate VM operations with a JavaThread**. No `ThreadLocal<String>` object is a way to register a VM callback. You cannot add a `ThreadLocal` and expect global safepoints to stop occurring.
 
-## 17. `Thread.sleep()`, `interrupt()` và `LockSupport.park()` khác handshake ra sao?
+## 17. How Do `Thread.sleep()`, `interrupt()`, and `LockSupport.park()` Differ from Handshakes?
 
-| API | Ý nghĩa trong ứng dụng | Không nên hiểu thành |
+| API | Meaning in applications | Should not be mistaken for |
 |---|---|---|
-| `Thread.sleep(...)` | Chờ một khoảng thời gian | Completion guarantee hoặc JVM handshake |
-| `Thread.join()` | Chờ thread kết thúc | VM callback trên thread khác |
-| `Thread.interrupt()` | Yêu cầu interruption, với behavior tùy operation | Kill thread ngay hoặc VM handshake |
-| `Thread.onSpinWait()` | Hint trong vòng lặp chờ bận | Memory barrier tự bảo vệ shared state |
-| `LockSupport.park()` | Primitive parking cho synchronizers | JVM global safepoint |
-| `Object.wait()/notifyAll()` | Chờ/tín hiệu với monitor | Thread-local handshake |
-| `CountDownLatch.await()` | Đợi count hoàn thành | JVM internal handshake callback |
+| `Thread.sleep(...)` | Wait for a duration | Completion guarantee or JVM handshake |
+| `Thread.join()` | Wait for thread termination | VM callback on another thread |
+| `Thread.interrupt()` | Interruption request, behavior per operation | Immediate thread kill or VM handshake |
+| `Thread.onSpinWait()` | Hint inside busy-wait loops | Memory barrier protecting shared state itself |
+| `LockSupport.park()` | Parking primitive for synchronizers | JVM global safepoint |
+| `Object.wait()/notifyAll()` | Monitor wait/signal | Thread-local handshake |
+| `CountDownLatch.await()` | Wait for count completion | JVM-internal handshake callback |
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ```java
 while (!done) {
@@ -706,79 +706,79 @@ while (!done) {
 }
 ```
 
-Đây là **mảnh code minh họa lỗi**, giả định `done` có thể được ghi từ thread khác; cần xử lý `InterruptedException`. Nếu `done` không có synchronization/volatile phù hợp, việc sleep không tạo một happens-before guarantee tổng quát để B thấy cập nhật của A.
+This is a **faulty illustrative snippet**, assuming `done` can be written from another thread; `InterruptedException` must be handled. If `done` lacks proper synchronization/volatile, sleeping provides no general happens-before guarantee for B to observe A's update.
 
-Nếu cần wait cho completion, dùng `join`/`Future.get`/`CountDownLatch`. Nếu cần visibility của trạng thái, dùng `volatile`, lock hoặc primitive thích hợp. Hai mục đích có thể kết hợp nhưng không trùng nhau.
+If waiting for completion, use `join`/`Future.get`/`CountDownLatch`. If needing state visibility, use `volatile`, locks, or appropriate primitives. The two goals can be combined, yet they do not overlap.
 
-## 18. Thread dump, ThreadMXBean, JFR và JVMTI
+## 18. Thread Dumps, ThreadMXBean, JFR, and JVMTI
 
-Trong JVM hiện đại, lập trình viên hoặc công cụ có thể xem trạng thái thread bằng:
+In a modern JVM, developers or tools can inspect thread state via:
 
-- `Thread.getState()` hoặc `Thread.getStackTrace()`;
+- `Thread.getState()` or `Thread.getStackTrace()`;
 - `java.lang.management.ThreadMXBean`;
-- `jcmd` thread dump / các lệnh diagnostics;
+- `jcmd` thread dumps / diagnostic commands;
 - Java Flight Recorder (JFR);
-- Java Virtual Machine Tool Interface (JVMTI) cho native agents.
+- Java Virtual Machine Tool Interface (JVMTI) for native agents.
 
-Những công cụ này giúp **quan sát hoặc chẩn đoán**, không phải bảo đảm ứng dụng đã khóa dữ liệu.
+These tools help **observe or diagnose**, not guarantee the application has locked its data.
 
-**Không khẳng định** mỗi lần gọi `Thread.getStackTrace()` hay `ThreadMXBean.dumpAllThreads` đều kích hoạt **đúng một thread-local handshake**. Public Java API không hứa một mapping 1:1 sang implementation HotSpot nào; cách JVM thu thập thông tin có thể thay đổi.
+**Do not claim** every call to `Thread.getStackTrace()` or `ThreadMXBean.dumpAllThreads` triggers **strictly one thread-local handshake**. Public Java APIs promise no 1:1 mapping to any HotSpot implementation; how the JVM collects data can change.
 
-Thread dump cho biết một thread `BLOCKED` có thể là do đang chờ monitor. Điều đó **không tự chứng minh** một handshake JEP 312 đã xảy ra. Cần phân biệt:
+A thread dump showing a `BLOCKED` thread may mean it is waiting on a monitor. That **does not prove by itself** a JEP 312 handshake occurred. Distinguish:
 
-- **Thread state** của ứng dụng;
+- Application **thread state**;
 - **VM safepoint/handshake events**;
 - **Lock contention**;
 - **Race conditions**;
 - **Lifecycle/completion**.
 
-Không dùng một diagnostic command để “ép JVM đồng bộ mọi biến Java”.
+Never use a diagnostic command to "force the JVM to synchronize all Java variables."
 
-## 19. Quan sát handshake bằng HotSpot Unified Logging
+## 19. Observing Handshakes with HotSpot Unified Logging
 
-Trên OpenJDK 24.0.2 đã kiểm chứng `java -Xlog:help` có **tag `handshake`**. Để tìm các tags hợp lệ trên runtime hiện tại:
+On verified OpenJDK 24.0.2, `java -Xlog:help` lists the **`handshake` tag**. To find valid tags on the current runtime:
 
 ```bash
 java -Xlog:help
 ```
 
-Với HotSpot/JDK hỗ trợ, có thể bật log diagnostic trong môi trường test:
+On supporting HotSpot/JDKs, diagnostic logging can be enabled in a test environment:
 
 ```bash
 java -Xlog:handshake=debug -cp . MyApp
 ```
 
-**Lưu ý:** `MyApp` là main class đã có sẵn; đây là **lệnh minh họa**, không phải chương trình độc lập.
+**Note:** `MyApp` is an existing main class; this is an **illustrative command**, not a standalone program.
 
-Điều kiện:
-1. Không phải mọi lần chạy đều có log handshake rõ ràng.
-2. Không thấy log **không chứng minh** hạ tầng handshake không được dùng.
-3. `-Xlog:safepoint=info` và `-Xlog:handshake=debug` là hai góc nhìn **khác nhau**.
-4. Format/tag levels có thể thay đổi giữa các bản HotSpot.
-5. Bật `trace/debug` quá nhiều có overhead, không nên giữ trong production khi chưa đánh giá.
-6. Không lấy sự xuất hiện của handshake log làm bằng chứng `counter++` đã atomic hoặc dữ liệu Java đã được publish đúng.
+Conditions:
+1. Not every run produces obvious handshake logs.
+2. Absence of logs **does not prove** handshake infrastructure is unused.
+3. `-Xlog:safepoint=info` and `-Xlog:handshake=debug` are two **different** perspectives.
+4. Formats/tag levels can vary across HotSpot builds.
+5. Excessive `trace/debug` incurs overhead; do not leave it on in production without evaluation.
+6. Never treat the presence of handshake logs as proof that `counter++` is atomic or Java data was properly published.
 
-Một global safepoint có thể có log riêng; một thread-local handshake không nhất thiết cần global safepoint. **Quan sát JVM internal events** và **kiểm thử business concurrency correctness** là hai việc khác nhau.
+A global safepoint may have its own logs; a thread-local handshake does not necessarily require a global safepoint. **Observing internal JVM events** and **testing business concurrency correctness** are two separate tasks.
 
-## 20. Java 21+ virtual threads có làm thay đổi sự phân biệt này không?
+## 20. Do Java 21+ Virtual Threads Change This Distinction?
 
-**Không.** Virtual threads (Java 21+) giúp chương trình có nhiều tác vụ đồng thời với chi phí thread thấp hơn trong những workload phù hợp. Chúng thường được runtime thực thi trên platform carrier threads.
+**No.** Virtual threads (Java 21+) let programs run many concurrent tasks with lower thread cost in suitable workloads. They are typically executed by the runtime on platform carrier threads.
 
-Nhưng:
-- Virtual threads **không bỏ Java Memory Model**;
-- `synchronized`/`Lock` vẫn có contract;
-- `volatile`/atomics vẫn cần khi shared state yêu cầu;
-- `CountDownLatch`/`Future` vẫn cần khi cần completion;
-- `ThreadLocal` là abstraction cho dữ liệu theo thread, **không** phải Java 10 JEP 312 handshake;
-- Chi tiết target JavaThread/carrier và handshake của HotSpot có thể khác nhau theo JDK version.
+However:
+- Virtual threads **do not abolish the Java Memory Model**;
+- `synchronized`/`Lock` still retain their contracts;
+- `volatile`/atomics remain necessary when shared state demands them;
+- `CountDownLatch`/`Future` remain necessary for completion;
+- `ThreadLocal` is an abstraction for per-thread data, **not** Java 10 JEP 312 handshakes;
+- HotSpot target JavaThread/carrier and handshake details can differ across JDK versions.
 
-**Không suy rằng** gọi một API `Thread` trên virtual thread sẽ gửi một HotSpot handshake tương ứng với một JavaThread nội bộ; đó không phải public API contract.
+**Do not assume** calling a `Thread` API on a virtual thread dispatches a HotSpot handshake corresponding to an internal JavaThread; that is not a public API contract.
 
-Với virtual threads, cần tiếp tục xem xét lock contention, blocking, cancellation và resource management. Không áp một mô tả cơ chế JVM 2018 cho mọi implementation mới mà không kiểm chứng.
+With virtual threads, continue examining lock contention, blocking, cancellation, and resource management. Do not apply a 2018 JVM mechanism description to every new implementation without verification.
 
-## 21. Tình huống thực tế: invariant đa biến
+## 21. Practical Scenario: Multi-Variable Invariant
 
-Giả sử ứng dụng quản lý tồn kho:
+Suppose an application manages inventory:
 
 ```java
 int available = 100;
@@ -790,161 +790,161 @@ void reserveOne() {
 }
 ```
 
-Đây là **mảnh code không thread-safe**. Giả định nghiệp vụ yêu cầu `available + reserved == 100` trong mỗi snapshot mà reader quan sát.
+This is a **non-thread-safe snippet**. Business rules require `available + reserved == 100` in every snapshot a reader observes.
 
-Hai phép cập nhật riêng lẻ không phải một atomic transaction. Tăng/giảm các biến dùng chung không được bảo vệ có thể tạo **lost updates** hoặc reader thấy trạng thái trung gian.
+Two separate updates are not an atomic transaction. Unprotected increments/decrements of shared variables can cause **lost updates** or readers seeing intermediate states.
 
-Giải pháp hợp lệ:
-- Một monitor/`ReentrantLock` chung cho cả update và đọc snapshot;
-- Một immutable state tổng hợp được publish qua `AtomicReference` với CAS;
-- Một thiết kế tránh shared mutable state.
+Valid solutions:
+- A shared monitor/`ReentrantLock` covering both updates and snapshot reads;
+- A combined immutable state published via `AtomicReference` with CAS;
+- A design avoiding shared mutable state.
 
-**Không giải quyết** bằng:
-- Đặt `ThreadLocal` cho vài trường rồi kỳ vọng shared state đồng bộ;
-- Gọi `Thread.sleep()` giữa hai phép gán;
-- Chạy `jcmd` để lấy thread dump;
-- Bật `-Xlog:handshake`;
-- Tin rằng VM handshake đã tạm dừng đúng thread và ngăn reader.
+**Do not solve this** by:
+- Putting a couple of fields in `ThreadLocal` expecting shared state synchronization;
+- Calling `Thread.sleep()` between two assignments;
+- Running `jcmd` to take a thread dump;
+- Enabling `-Xlog:handshake`;
+- Believing a VM handshake paused the exact thread and blocked readers.
 
-## 22. Sai lầm phổ biến
+## 22. Common Misconceptions
 
-| Khẳng định sai | Sửa lại |
+| False claim | Correction |
 |---|---|
-| “JEP 312 thêm public `Thread.handshake` API.” | Không, đó là HotSpot internal mechanism. |
-| “Thread-Local Handshake chính là `ThreadLocal`.” | Không, `ThreadLocal` lưu dữ liệu per-thread. |
-| “Handshake là một monitor lock.” | Không, VM internal coordination khác Java mutual exclusion. |
-| “VM handshake giúp `counter++` thread-safe.” | Không, cần lock/atomic. |
-| “Có handshake sẽ không bao giờ có global safepoints.” | Không, các global VM operations phù hợp vẫn cần safepoint. |
-| “Mọi handshake callback do target tự chạy.” | Không, VM có thể xử lý khi target ở trạng thái an toàn. |
-| “Không có safepoint log nghĩa không có handshake.” | Không, logging categories và events khác nhau. |
-| “Gọi thread dump đồng bộ mọi biến Java.” | Không, đó là diagnostic. |
-| “`volatile int x` làm `x++` atomic.” | Không, volatile không đủ cho compound update. |
-| “`Thread.sleep(100)` bảo đảm worker đã hoàn tất.” | Không, dùng join/future/latch. |
-| “`CountDownLatch` tự bảo vệ mutable counter.” | Không, latch điều phối thời điểm; counter vẫn cần synchronization. |
-| “`ExecutorService.shutdown` nghĩa mọi tasks đã done.” | Không, shutdown request khác termination. |
-| “AtomicInteger bảo vệ invariant gồm nhiều fields.” | Không tự động. |
-| “`ReentrantLock` là API gọi handshake trong HotSpot.” | Không, nó là Java mutual exclusion API. |
-| “Virtual threads nghĩa không còn cần happens-before.” | Không, JMM vẫn áp dụng. |
-| “Một lần concurrency test PASS chứng minh không có data race.” | Không, cần thiết kế và test đúng semantics. |
-| “JEP 312 bảo đảm latency luôn giảm.” | Không có mức bảo đảm; phụ thuộc workload/VM. |
+| "JEP 312 added a public `Thread.handshake` API." | No, it is a HotSpot internal mechanism. |
+| "Thread-Local Handshake is `ThreadLocal`." | No, `ThreadLocal` stores per-thread data. |
+| "A handshake is a monitor lock." | No, VM-internal coordination differs from Java mutual exclusion. |
+| "VM handshakes make `counter++` thread-safe." | No, locks/atomics are required. |
+| "With handshakes there are never global safepoints." | No, eligible global VM operations still need safepoints. |
+| "Every handshake callback is run by the target itself." | No, the VM can handle it when the target is in a safe state. |
+| "No safepoint log means no handshakes." | No, logging categories and events differ. |
+| "Taking a thread dump synchronizes all Java variables." | No, it is diagnostic. |
+| "`volatile int x` makes `x++` atomic." | No, `volatile` is insufficient for compound updates. |
+| "`Thread.sleep(100)` guarantees a worker finished." | No, use `join`/future/latch. |
+| "`CountDownLatch` protects a mutable counter itself." | No, the latch coordinates timing; the counter still needs synchronization. |
+| "`ExecutorService.shutdown` means all tasks are done." | No, shutdown request differs from termination. |
+| "AtomicInteger protects an invariant across multiple fields." | Not automatically. |
+| "`ReentrantLock` is the API to call HotSpot handshakes." | No, it is a Java mutual exclusion API. |
+| "Virtual threads mean happens-before is no longer needed." | No, the JMM still applies. |
+| "One passing concurrency test proves no data race exists." | No, proper semantic design and testing are required. |
+| "JEP 312 guarantees latency always decreases." | No guarantee; depends on workload/VM. |
 
-## 23. Checklist trước khi review hoặc merge
+## 23. Checklist Before Review or Merge
 
-- [ ] Có nêu đúng JEP 312 được đưa vào **Java 10** và là **JVM internal improvement**?
-- [ ] Có phân biệt global safepoint với thread-targeted handshake?
-- [ ] Có tránh khẳng định mọi callback luôn chạy trực tiếp trên target thread?
-- [ ] Có tránh khẳng định handshakes loại bỏ mọi STW pauses?
-- [ ] Không tạo ra API `Thread.handshake(...)` không tồn tại?
-- [ ] Shared mutable state có lock/atomic/happens-before đúng không?
-- [ ] Các methods truy cập shared fields có dùng **cùng monitor**?
-- [ ] `volatile` có bị lạm dụng cho compound increments không?
-- [ ] Những invariants đa biến có được bảo vệ theo một policy nhất quán?
-- [ ] `ReentrantLock.unlock()` có nằm trong `finally` không?
-- [ ] Completion dùng `join`/`Future.get`/`CountDownLatch` thay vì sleep-based guessing?
-- [ ] Có xử lý interruption/timeout khi chờ lâu?
-- [ ] `ExecutorService.shutdown` có bị nhầm với `isTerminated` không?
-- [ ] `ThreadLocal` có được dọn đúng khi dùng thread pools?
-- [ ] Diagnostic log/JFR/JVMTI có được dùng để **quan sát**, không thay synchronization?
-- [ ] Java 21+ virtual threads có được phân biệt với HotSpot internal JavaThread?
-- [ ] Các Java examples có biên dịch/chạy và stdout được kiểm chứng?
-- [ ] Các kiến thức vẫn đúng với Java hiện đại, không dùng API legacy để “dừng” threads?
+- [ ] Accurately state JEP 312 was introduced in **Java 10** and is a **JVM internal improvement**?
+- [ ] Distinguish global safepoints from thread-targeted handshakes?
+- [ ] Avoid claiming every callback always runs directly on the target thread?
+- [ ] Avoid claiming handshakes eliminate all STW pauses?
+- [ ] Avoid inventing a nonexistent `Thread.handshake(...)` API?
+- [ ] Shared mutable state has proper lock/atomic/happens-before?
+- [ ] Methods accessing shared fields use the **same monitor**?
+- [ ] Avoided misusing `volatile` for compound increments?
+- [ ] Multi-variable invariants protected under a consistent policy?
+- [ ] `ReentrantLock.unlock()` placed inside `finally`?
+- [ ] Completion uses `join`/`Future.get`/`CountDownLatch` rather than sleep-based guessing?
+- [ ] Interruption/timeouts handled during long waits?
+- [ ] Avoided confusing `ExecutorService.shutdown` with `isTerminated`?
+- [ ] `ThreadLocal` cleaned up properly when using thread pools?
+- [ ] Diagnostic logs/JFR/JVMTI used for **observation**, not replacing synchronization?
+- [ ] Java 21+ virtual threads distinguished from HotSpot internal `JavaThread`?
+- [ ] Java examples compiled/run and stdout verified?
+- [ ] Knowledge still valid for modern Java, without using legacy APIs to "stop" threads?
 
-Một nhận xét code review tốt:
+A good code review comment:
 
-> “JEP 312 giúp HotSpot phối hợp với một target JavaThread khi cần VM operation. Nó **không làm `counter++` an toàn**. Nếu nhiều threads cập nhật cùng counter, hãy chọn `AtomicInteger.incrementAndGet()` hoặc monitor bảo vệ shared state.”
+> "JEP 312 helps HotSpot coordinate with a target JavaThread when a VM operation is needed. It **does not make `counter++` safe**. If multiple threads update the same counter, choose `AtomicInteger.incrementAndGet()` or a monitor protecting the shared state."
 
-Nhận xét khác:
+Another comment:
 
-> “Đừng dùng `Thread.sleep` để đợi tác vụ. Nó không xác nhận completion và không bảo đảm visibility. Dùng `Future.get`, `CountDownLatch` hoặc `join`, có xử lý timeout/cancellation hợp lý.”
+> "Do not use `Thread.sleep` to wait for a task. It does not confirm completion and does not guarantee visibility. Use `Future.get`, `CountDownLatch`, or `join`, with proper timeout/cancellation handling."
 
-## 24. Câu hỏi ôn tập và đáp án
+## 24. Review Questions and Answers
 
-**1.** Thread-Local Handshakes được thêm trong Java nào?
+**1.** In which Java release were Thread-Local Handshakes added?
 
-**Đáp án:** **Java 10**, qua **JEP 312**.
+**Answer:** **Java 10**, via **JEP 312**.
 
-**2.** Đây là public Java API hay HotSpot VM internal mechanism?
+**2.** Is this a public Java API or a HotSpot VM internal mechanism?
 
-**Đáp án:** **HotSpot internal mechanism**.
+**Answer:** **HotSpot internal mechanism**.
 
-**3.** Có Java SE `Thread.handshake(Runnable)` không?
+**3.** Is there a Java SE `Thread.handshake(Runnable)`?
 
-**Đáp án:** **Không**.
+**Answer:** **No**.
 
-**4.** Global safepoint khác handshake cho một thread ở điểm nào?
+**4.** How does a global safepoint differ from a handshake for one thread?
 
-**Đáp án:** Global safepoint phối hợp nhiều JavaThreads theo điều kiện toàn cục; một thread-local handshake có thể phối hợp với một target mà không cần tất cả threads vào cùng safepoint.
+**Answer:** A global safepoint coordinates multiple JavaThreads under a global condition; a thread-local handshake can coordinate with one target without forcing all threads into the same safepoint.
 
-**5.** Handshake callback luôn chạy bởi target JavaThread?
+**5.** Does a handshake callback always run on the target JavaThread?
 
-**Đáp án:** **Không**; VM có thể xử lý khi target đã ở trạng thái an toàn.
+**Answer:** **No**; the VM can handle it when the target is already in a safe state.
 
-**6.** JVM handshake có làm `counter++` atomic không?
+**6.** Does a JVM handshake make `counter++` atomic?
 
-**Đáp án:** **Không**; dùng synchronization/atomic operation phù hợp.
+**Answer:** **No**; use appropriate synchronization/atomic operations.
 
-**7.** Vì sao `synchronized` hữu ích?
+**7.** Why is `synchronized` useful?
 
-**Đáp án:** Nó cung cấp mutual exclusion của cùng monitor và memory-ordering guarantees.
+**Answer:** It provides mutual exclusion on the same monitor and memory-ordering guarantees.
 
-**8.** `volatileCounter++` có phải atomic không?
+**8.** Is `volatileCounter++` atomic?
 
-**Đáp án:** **Không**, vì đó là read–modify–write gồm nhiều bước.
+**Answer:** **No**, because it is a multi-step read–modify–write.
 
-**9.** `AtomicInteger.incrementAndGet()` bảo đảm gì?
+**9.** What does `AtomicInteger.incrementAndGet()` guarantee?
 
-**Đáp án:** Tăng nguyên tử một giá trị với memory effects được Java SE quy định.
+**Answer:** Atomic increment of a value with Java SE-specified memory effects.
 
-**10.** `ThreadLocal<T>` có phải Thread-Local Handshakes không?
+**10.** Is `ThreadLocal<T>` Thread-Local Handshakes?
 
-**Đáp án:** **Không**.
+**Answer:** **No**.
 
-**11.** `Thread.sleep` có bảo đảm một task hoàn tất?
+**11.** Does `Thread.sleep` guarantee a task completed?
 
-**Đáp án:** **Không**; dùng `join`/`Future.get`/latch.
+**Answer:** **No**; use `join`/`Future.get`/latch.
 
-**12.** Khi nào `CountDownLatch.await()` trả thành công?
+**12.** When does `CountDownLatch.await()` return successfully?
 
-**Đáp án:** Khi count bằng zero theo contract, hoặc đã zero từ trước.
+**Answer:** When the count reaches zero per contract, or was already zero.
 
-**13.** `Future.get()` cung cấp điều gì?
+**13.** What does `Future.get()` provide?
 
-**Đáp án:** Chờ task result và memory consistency guarantees cho task actions.
+**Answer:** Waiting for the task result and memory consistency guarantees for task actions.
 
-**14.** `ExecutorService.shutdown` có làm `isTerminated()` lập tức true?
+**14.** Does `ExecutorService.shutdown` immediately make `isTerminated()` true?
 
-**Đáp án:** Không nhất thiết.
+**Answer:** Not necessarily.
 
-**15.** `-Xlog:handshake=debug` có phải API đồng bộ business data không?
+**15.** Is `-Xlog:handshake=debug` an API to synchronize business data?
 
-**Đáp án:** **Không**, nó chỉ bật VM diagnostic logging.
+**Answer:** **No**, it only enables VM diagnostic logging.
 
-**16.** Thread dump có `BLOCKED` có chứng minh JEP 312 handshake không?
+**16.** Does a thread dump showing `BLOCKED` prove a JEP 312 handshake?
 
-**Đáp án:** **Không**, có thể là monitor contention.
+**Answer:** **No**, it may be monitor contention.
 
-**17.** Virtual threads có cho phép bỏ locks và JMM?
+**17.** Do virtual threads allow dropping locks and the JMM?
 
-**Đáp án:** **Không**; shared mutable state vẫn cần đúng synchronization.
+**Answer:** **No**; shared mutable state still requires proper synchronization.
 
-**18.** Vì sao không dùng JVM handshakes để bảo vệ invariant tồn kho?
+**18.** Why shouldn't JVM handshakes be used to protect an inventory invariant?
 
-**Đáp án:** Handshakes xử lý VM operations; invariant phải được bảo vệ ở application level bằng lock/atomic snapshot/thiết kế không chia sẻ state.
+**Answer:** Handshakes handle VM operations; invariants must be protected at the application level via locks, atomic snapshots, or designs avoiding shared state.
 
-## 25. Tài liệu chính thức
+## 25. Official Documentation
 
-- [OpenJDK JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312): đặc tả mục đích và giới hạn thiết kế trong Java 10.
-- [OpenJDK HotSpot `handshake.hpp`](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.hpp): ví dụ nội bộ HotSpot hiện đại; **không phải Java SE API**.
-- [OpenJDK HotSpot `safepoint.hpp`](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.hpp): cơ chế global safepoint trong VM.
-- [JLS `17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): Java Memory Model và happens-before.
+- [OpenJDK JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312): specification of purpose and design limits in Java 10.
+- [OpenJDK HotSpot `handshake.hpp`](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.hpp): modern HotSpot-internal example; **not a Java SE API**.
+- [OpenJDK HotSpot `safepoint.hpp`](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.hpp): global safepoint mechanism in the VM.
+- [JLS `17 — Threads and Locks`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): Java Memory Model and happens-before.
 - [Oracle Java SE 25 — `java.util.concurrent` package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html): memory consistency effects.
 - [Oracle Java SE 25 — `Thread`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): platform/virtual threads, join/start/interruption.
-- [Oracle Java SE 25 — `ReentrantLock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): lock semantics và cách dùng.
+- [Oracle Java SE 25 — `ReentrantLock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): lock semantics and usage.
 - [Oracle Java SE 25 — `AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): atomic access.
-- [Oracle Java SE 25 — `CountDownLatch`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): task coordination và happens-before.
+- [Oracle Java SE 25 — `CountDownLatch`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): task coordination and happens-before.
 - [Oracle Java SE 25 — `ExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit/shutdown/lifecycle.
-- [Oracle Java SE 25 — `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): completion và result visibility.
+- [Oracle Java SE 25 — `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): completion and result visibility.
 - [Oracle Java SE 25 — `ThreadLocal`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html): per-thread variables.
-- [Oracle Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): Unified Logging options như `-Xlog:help`.
+- [Oracle Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): Unified Logging options such as `-Xlog:help`.
 
-**Tóm tắt:** **Java 10 JEP 312** cho HotSpot phối hợp nội bộ với một số JavaThreads ở trạng thái an toàn mà không phải lúc nào cũng yêu cầu global safepoint. Nó **không** thêm API đồng bộ Java. Với chương trình đa luồng, hãy tiếp tục bảo vệ shared state bằng **`synchronized`, `ReentrantLock`, `volatile`, `AtomicInteger` và các synchronizers** dựa trên **Java Memory Model**.
+**Summary:** **Java 10 JEP 312** lets HotSpot coordinate internally with specific JavaThreads in a safe state without always requiring a global safepoint. It **does not** add a Java synchronization API. For multithreaded programs, continue protecting shared state using **`synchronized`, `ReentrantLock`, `volatile`, `AtomicInteger`, and synchronizers** grounded in the **Java Memory Model**.

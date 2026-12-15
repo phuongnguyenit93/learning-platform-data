@@ -1,37 +1,37 @@
-# Xử lý lỗi, timeout và giới hạn của cancellation
+# Error Handling, Timeouts, and the Limits of Cancellation
 
-Trong Java 27, một tác vụ bất đồng bộ có thể hoàn tất với **giá trị thành công**, hoàn tất bằng **ngoại lệ**, bị **hủy** hoặc vẫn đang thực thi sau khi người gọi đã **hết thời gian chờ**. Những trạng thái này liên quan nhưng không đồng nghĩa. Đặc biệt, một **CompletableFuture** đã hoàn tất với **TimeoutException** không chứng minh rằng công việc nền đã dừng, và **CompletableFuture.cancel(true)** không bảo đảm ngắt thread thực hiện công việc.
+In Java 27, an asynchronous task can complete with a **success value**, complete with an **exception**, be **cancelled**, or still be executing after the caller has **timed out**. These states are related but not synonymous. In particular, a **CompletableFuture** completing with **TimeoutException** does not prove that the background work has stopped, and **CompletableFuture.cancel(true)** does not guarantee interrupting the thread executing the work.
 
-Bài thuộc chương **Tác vụ bất đồng bộ** và tập trung vào API **CompletableFuture**, **CompletionStage**, **Future**, **ExecutorService** và cơ chế hủy hợp tác trong Java hiện đại. Các ví dụ sử dụng tính năng vẫn áp dụng trong Java 27, không phụ thuộc vào API legacy.
+This lesson belongs to the **Asynchronous Tasks** chapter and focuses on **CompletableFuture**, **CompletionStage**, **Future**, **ExecutorService**, and cooperative cancellation mechanisms in modern Java. The examples use features applicable in Java 27 without relying on legacy APIs.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Phân biệt **lỗi của tác vụ**, **lỗi của callback** và **lỗi tại phía chờ kết quả**.
-- Chọn đúng **exceptionally()**, **handle()**, **whenComplete()**, **exceptionallyCompose()**.
-- Hiểu **join()**, **get()**, **get(timeout)** và việc đóng gói ngoại lệ.
-- Sử dụng **orTimeout()**, **completeOnTimeout()** mà không hiểu sai khả năng dừng tác vụ.
-- Biết giới hạn của **Future.cancel(...)**, cancellation giữa các stage, interruption và cleanup.
-- Thiết kế deadline, retry, fallback và backpressure có chủ đích.
+- Distinguish **task errors**, **callback errors**, and **caller-side waiting errors**.
+- Choose appropriately among **exceptionally()**, **handle()**, **whenComplete()**, and **exceptionallyCompose()**.
+- Understand **join()**, **get()**, **get(timeout)**, and exception wrapping.
+- Use **orTimeout()** and **completeOnTimeout()** without misunderstanding their ability to stop tasks.
+- Know the limits of **Future.cancel(...)**, cross-stage cancellation, interruption, and cleanup.
+- Intentionally design deadlines, retries, fallbacks, and backpressure.
 
-## 1. Trạng thái kết thúc của CompletableFuture
+## 1. Terminal states of CompletableFuture
 
-Một **CompletableFuture<T>** đại diện cho kết quả có thể chưa sẵn sàng. Nó triển khai **Future<T>** và **CompletionStage<T>**, nhờ đó vừa có thể chờ kết quả, vừa nối thêm các bước xử lý.
+A **CompletableFuture<T>** represents a result that may not yet be ready. It implements **Future<T>** and **CompletionStage<T>**, enabling both waiting for the result and chaining subsequent processing steps.
 
 ~~~text
-                      CHƯA HOÀN TẤT
-                             |
-               +-------------+-------------+
-               |                           |
-               v                           v
-      HOÀN TẤT BÌNH THƯỜNG          HOÀN TẤT NGOẠI LỆ
-      kết quả T (có thể null)      Throwable, cancellation
-               |                           |
-               +-------------+-------------+
-                             |
-                         ĐÃ HOÀN TẤT
+                           INCOMPLETE
+                               |
+                 +-------------+-------------+
+                 |                           |
+                 v                           v
+         NORMAL COMPLETION         EXCEPTIONAL COMPLETION
+       result T (may be null)       Throwable, cancellation
+                 |                           |
+                 +-------------+-------------+
+                               |
+                           COMPLETED
 ~~~
 
-Trạng thái kết thúc chỉ được thiết lập một lần qua các thao tác thông thường. Nếu nhiều bên cùng cố hoàn tất, chỉ một bên thắng:
+The terminal state is set only once under normal operations. If multiple parties attempt to complete it concurrently, only one wins:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -43,7 +43,7 @@ System.out.println(future.complete("second"));  // false
 System.out.println(future.join());              // first
 ~~~
 
-**isDone()** là true nếu future đã hoàn tất theo bất kỳ đường nào, bao gồm thành công, ngoại lệ hoặc cancellation. Không được coi **isDone()** là bằng chứng nghiệp vụ đã thành công.
+**isDone()** is true if the future has completed by any path, including success, exception, or cancellation. Do not treat **isDone()** as proof of business success.
 
 ~~~java
 CompletableFuture<String> failed =
@@ -54,18 +54,18 @@ System.out.println(failed.isDone());                  // true
 System.out.println(failed.isCompletedExceptionally()); // true
 ~~~
 
-**CompletableFuture.failedFuture(Throwable)** tạo một future đã hoàn tất ngoại lệ, rất hữu ích để biểu diễn lỗi hoặc viết ví dụ kiểm thử mà không cần tạo thread nền.
+**CompletableFuture.failedFuture(Throwable)** creates an already exceptionally completed future, very useful for representing failures or writing test examples without spawning background threads.
 
-## 2. Nguồn lỗi trong chuỗi tác vụ
+## 2. Sources of errors in a task chain
 
-Lỗi có thể xuất hiện ở nhiều chỗ:
+Errors can arise in several places:
 
-1. **Trước khi tạo được future:** dữ liệu đầu vào sai hoặc executor từ chối nhận task.
-2. **Trong công việc nền:** lambda của **supplyAsync()** hoặc **runAsync()** ném ngoại lệ.
-3. **Trong stage xử lý:** **thenApply()**, **thenCompose()**, callback chuyển đổi hoặc callback phục hồi có lỗi.
-4. **Trong thao tác I/O:** network timeout, lỗi đọc tệp, kết nối không sẵn sàng.
-5. **Ở phía chờ:** thread gọi **get()** bị interrupt hoặc **get(timeout)** hết thời gian.
-6. **Khi dọn dẹp:** đóng kết nối, stream hoặc executor phát sinh lỗi.
+1. **Before future creation:** invalid input data or executor task rejection.
+2. **During background work:** the lambda in **supplyAsync()** or **runAsync()** throws an exception.
+3. **In processing stages:** **thenApply()**, **thenCompose()**, a transformation callback, or a recovery callback fails.
+4. **During I/O operations:** network timeout, file read error, unavailable connection.
+5. **On the waiting side:** the thread calling **get()** is interrupted or **get(timeout)** expires.
+6. **During cleanup:** closing connections, streams, or executors raises errors.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -75,9 +75,9 @@ CompletableFuture<Integer> pipeline =
                 .thenApply(value -> 100 / (value - 24));
 ~~~
 
-Stage đầu có thể thành công với giá trị 24. Stage thứ hai ném **ArithmeticException**, nên future trả về từ **thenApply()** hoàn tất ngoại lệ. Điều đó **không** có nghĩa stage đầu bị thay đổi thành lỗi.
+The first stage can succeed with value 24. The second stage throws **ArithmeticException**, so the future returned by **thenApply()** completes exceptionally. This does **not** retroactively turn the first stage into an error.
 
-### Các stage bình thường bỏ qua đường lỗi
+### Normal stages skip the error path
 
 ~~~java
 CompletableFuture<String> source =
@@ -91,20 +91,20 @@ CompletableFuture<String> next =
         });
 ~~~
 
-Hàm trong **thenApply()** không chạy vì source không có kết quả thành công. **next** hoàn tất ngoại lệ và có thể được xử lý tại một stage phục hồi tiếp theo.
+The function inside **thenApply()** does not execute because `source` has no successful result. **next** completes exceptionally and can be handled at a downstream recovery stage.
 
-Một pipeline cần xác định rõ **lỗi nào phục hồi được, lỗi nào cần truyền tiếp**. Không nên coi mọi exception là lỗi tạm thời có thể thử lại.
+A pipeline must clearly define **which errors are recoverable and which must propagate**. Do not treat every exception as a transient error safe to retry.
 
-## 3. Executor và vị trí thực thi callback
+## 3. Executors and where callbacks execute
 
 ~~~java
 CompletableFuture<String> result =
         CompletableFuture.supplyAsync(() -> "data");
 ~~~
 
-Nếu không truyền executor, các tác vụ async thường được chạy qua executor mặc định của CompletableFuture (thông thường liên quan đến **ForkJoinPool.commonPool()**, với quy tắc dự phòng của JDK).
+Without an executor, async tasks normally run through `CompletableFuture`'s default executor (typically associated with **ForkJoinPool.commonPool()**, subject to JDK fallback rules).
 
-Nếu cần kiểm soát nơi chạy:
+If you need control over where work runs:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -118,7 +118,7 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ~~~
 
-Các method không có hậu tố **Async** như **thenApply()**, **handle()**, **whenComplete()** có thể chạy callback trong thread hoàn tất stage hoặc một thread khác tham gia quá trình hoàn tất. Chúng **không nhất thiết tạo thread mới**.
+Methods without the **Async** suffix such as **thenApply()**, **handle()**, and **whenComplete()** may run callbacks on the thread completing the stage or another thread participating in completion. They **do not necessarily create a new thread**.
 
 ~~~java
 CompletableFuture<String> converted =
@@ -128,27 +128,27 @@ CompletableFuture<String> converted =
         );
 ~~~
 
-Ví dụ trên giả định **source**, **transform(...)** và **executor** đã được định nghĩa. Biến thể **Async** cho phép chỉ định executor để chạy callback. Nên tách công việc chặn lâu khỏi thread đang hoàn tất stage khi cần.
+The snippet above assumes **source**, **transform(...)**, and **executor** are defined. The **Async** variant lets you specify the executor for the callback. Offload long-blocking work from the stage-completing thread when needed.
 
-Virtual thread giúp giảm chi phí chờ I/O trong nhiều tình huống nhưng **không tự bảo vệ dữ liệu dùng chung, không tạo backpressure và không sửa giới hạn cancellation**.
+Virtual threads reduce I/O waiting overhead in many scenarios, but **they do not automatically protect shared data, provide backpressure, or fix cancellation limits**.
 
-## 4. join() và get(): khác biệt về cách biểu diễn lỗi
+## 4. join() and get(): differences in error representation
 
-Khi chờ một CompletableFuture, hai phương thức thường gặp là:
+When waiting on a `CompletableFuture`, two common methods are:
 
 ~~~java
 String value = future.join();
-// hoặc
+// or
 String value = future.get();
 ~~~
 
-| Trạng thái | **join()** | **get()** |
+| State | **join()** | **get()** |
 |---|---|---|
-| Thành công | Trả kết quả T | Trả kết quả T |
-| Hoàn tất ngoại lệ thông thường | Thường ném **CompletionException** chứa cause | Ném **ExecutionException** chứa cause |
-| Bị cancel | Có thể ném **CancellationException** trực tiếp | Ném **CancellationException** cho future bị cancel |
-| Thread chờ bị interrupt | Không khai báo InterruptedException | Có thể ném **InterruptedException** |
-| Chờ có thời hạn | Không có overload timeout | **get(timeout, unit)** |
+| Success | Returns result T | Returns result T |
+| Normal exceptional completion | Typically throws **CompletionException** wrapping cause | Throws **ExecutionException** wrapping cause |
+| Cancelled | May throw **CancellationException** directly | Throws **CancellationException** for cancelled futures |
+| Waiting thread interrupted | Does not declare InterruptedException | Can throw **InterruptedException** |
+| Timed wait | No timeout overload | **get(timeout, unit)** |
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -166,13 +166,13 @@ try {
 }
 ~~~
 
-**get()** yêu cầu caller xử lý hoặc khai báo **InterruptedException** và **ExecutionException**. **join()** không khai báo các checked exception đó nên tiện cho composition, nhưng không phải một cơ chế xử lý lỗi tự động.
+**get()** requires the caller to handle or declare **InterruptedException** and **ExecutionException**. **join()** does not declare those checked exceptions, making it convenient for composition, though it is not an automatic error-handling mechanism.
 
-### Không giả định lỗi luôn có cùng lớp bọc
+### Do not assume errors always have the same wrapper depth
 
-Tại callback xử lý lỗi, **Throwable** có thể là exception gốc hoặc một **CompletionException** chứa exception gốc, tùy cách stage được tạo và hoàn tất. Không nên phân loại lỗi chỉ dựa trên chuỗi tên lớp bọc.
+Inside error-handling callbacks, **Throwable** may be the original exception or a **CompletionException** wrapping it, depending on how the stage was created and completed. Do not classify errors solely by checking a single outer wrapper class.
 
-Nếu cần lấy nguyên nhân để quyết định retry hoặc fallback:
+If you need the underlying cause to decide retries or fallbacks:
 
 ~~~java
 import java.util.concurrent.CompletionException;
@@ -191,11 +191,11 @@ static Throwable rootCause(Throwable error) {
 }
 ~~~
 
-Khi ghi log, hãy giữ toàn bộ chuỗi **cause** và thông tin stack trace, không chỉ giữ thông điệp từ nguyên nhân cuối cùng.
+When logging, preserve the full **cause** chain and stack trace information rather than keeping only the innermost message.
 
-## 5. exceptionally(): khôi phục bằng một giá trị
+## 5. exceptionally(): recovering with a value
 
-**exceptionally(...)** chỉ gọi hàm xử lý khi stage trước hoàn tất ngoại lệ. Nó tạo stage kết quả kiểu T, thường dùng để chuyển lỗi thành **fallback** hợp lệ.
+**exceptionally(...)** invokes its handler only when the previous stage completes exceptionally. It produces a stage of type T, typically used to turn an error into a valid **fallback**.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -208,7 +208,7 @@ CompletableFuture<String> answer =
 System.out.println(answer.join()); // cached-value
 ~~~
 
-Nếu source thành công, hàm fallback không chạy:
+If the source succeeds, the fallback function does not run:
 
 ~~~java
 CompletableFuture<String> answer =
@@ -218,11 +218,11 @@ CompletableFuture<String> answer =
 System.out.println(answer.join()); // live
 ~~~
 
-Nên dùng fallback khi hợp đồng nghiệp vụ chấp nhận dữ liệu thay thế: ví dụ cấu hình không bắt buộc, dữ liệu cache còn hiệu lực hoặc chế độ giảm chức năng đã được công bố.
+Use fallbacks when the business contract accepts substitute data: for example, optional configuration, still-valid cached data, or a documented degraded mode.
 
-**Tránh âm thầm biến mọi lỗi thành null hoặc chuỗi rỗng.** Nếu caller không phân biệt được “kết quả thật” và “thất bại đã bị che”, lỗi dữ liệu có thể xuất hiện muộn hơn ở nơi khó chẩn đoán.
+**Avoid silently turning every error into null or an empty string.** If the caller cannot distinguish a "real result" from a "masked failure," data bugs may surface later in hard-to-diagnose places.
 
-### Hàm fallback có thể gây lỗi mới
+### Fallback functions can throw new errors
 
 ~~~java
 CompletableFuture<String> answer =
@@ -234,11 +234,11 @@ CompletableFuture<String> answer =
                 });
 ~~~
 
-Stage mới hoàn tất ngoại lệ do callback. Việc bọc lỗi có thể hợp lý để chuyển ngữ nghĩa giữa các tầng API, nhưng không nên bọc nhiều lần không có mục đích.
+The new stage completes exceptionally due to the callback. Wrapping an error can make sense to translate semantics across API layers, though pointless repeated wrapping should be avoided.
 
-## 6. handle(): hợp nhất đường thành công và thất bại
+## 6. handle(): unifying success and failure paths
 
-**handle((value, error) -> ...)** được gọi sau khi source hoàn tất, bất kể thành công hay lỗi, và có thể đổi kiểu kết quả từ T sang U.
+**handle((value, error) -> ...)** is invoked once the source completes, whether with a value or an error, and can change the result type from T to U.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -252,9 +252,9 @@ CompletableFuture<Integer> result =
 System.out.println(result.join()); // 0
 ~~~
 
-Khi thành công, **error == null**; khi thất bại, callback nhận thông tin lỗi. Giá trị thành công **value** có thể là null theo hợp đồng của future, nên hãy kiểm tra **error**, không chỉ kiểm tra **value != null**.
+On success, **error == null**; on failure, the callback receives the error. The success **value** may be `null` under the future's contract, so check **error**, not merely **value != null**.
 
-### Biểu diễn lỗi thành dữ liệu nghiệp vụ
+### Representing errors as business data
 
 ~~~java
 sealed interface LookupResult permits Found, Unavailable {}
@@ -271,13 +271,13 @@ CompletableFuture<LookupResult> result =
                                 : new Unavailable("lookup failed"));
 ~~~
 
-Kiểu **LookupResult** giúp caller xử lý cả hai khả năng tường minh. Tuy nhiên, nếu hệ thống cần alert hoặc phân tích nguyên nhân, hãy ghi nhận Throwable ở tầng thích hợp; đừng biến toàn bộ lỗi thành một lý do chung rồi mất dấu lỗi gốc.
+**LookupResult** forces callers to handle both possibilities explicitly. However, if the system needs alerting or root-cause analysis, log the `Throwable` at the appropriate layer; do not collapse every error into one generic reason and lose the original failure.
 
-**handle() cũng có thể ném exception**, ví dụ khi phần thân callback tự thất bại. Nó không bảo đảm pipeline từ đó trở đi luôn thành công.
+**handle() can also throw exceptions**, for instance if the callback body fails. It does not guarantee the pipeline succeeds from that point onward.
 
-## 7. whenComplete(): quan sát, không phải fallback
+## 7. whenComplete(): observation, not fallback
 
-**whenComplete(...)** phù hợp cho log, telemetry hoặc cleanup nhẹ khi không có ý định đổi kết quả của source.
+**whenComplete(...)** suits logging, telemetry, or lightweight cleanup when there is no intent to alter the source's outcome.
 
 ~~~java
 CompletableFuture<String> observed =
@@ -293,16 +293,16 @@ CompletableFuture<String> observed =
 System.out.println(observed.join());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 completed=OK
 OK
 ~~~
 
-Nếu source đã lỗi, **whenComplete** không tự biến lỗi thành giá trị thành công. Nếu callback quan sát ném exception khi source thành công, stage kết quả có thể bị lỗi do callback; nếu source đã lỗi, lỗi source được ưu tiên theo hợp đồng **whenComplete**.
+If the source failed, **whenComplete** does not turn the error into a success value. If the observation callback throws an exception when the source succeeded, the resulting stage can fail due to the callback; if the source already failed, the source error takes precedence per **whenComplete**'s contract.
 
-Đừng thực hiện I/O chặn lâu trong callback mà không hiểu thread thực thi nó. Nếu cần tách logging nặng:
+Do not perform long-blocking I/O inside the callback without understanding which thread executes it. If heavy logging must be offloaded:
 
 ~~~java
 future.whenCompleteAsync(
@@ -311,11 +311,11 @@ future.whenCompleteAsync(
 );
 ~~~
 
-Ví dụ giả định **logResult(...)** và **loggingExecutor** đã được định nghĩa.
+The example assumes **logResult(...)** and **loggingExecutor** are already defined.
 
-## 8. exceptionallyCompose(): phục hồi bằng một stage khác
+## 8. exceptionallyCompose(): recovering with another stage
 
-Khi fallback cần một tác vụ bất đồng bộ khác, **exceptionallyCompose(...)** nhận một hàm trả **CompletionStage<T>** rồi nối nó vào pipeline.
+When recovery requires another asynchronous task, **exceptionallyCompose(...)** accepts a function returning **CompletionStage<T>** and chains it into the pipeline.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -335,34 +335,34 @@ static CompletableFuture<String> fetchWithBackup() {
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~java
 System.out.println(fetchWithBackup().join()); // backup-value
 ~~~
 
-**exceptionallyCompose() không tự retry tác vụ đã lỗi.** Nó chỉ chạy hàm phục hồi mà bạn truyền vào. Trong ví dụ, hàm đó gọi **fetchBackup()**.
+**exceptionallyCompose() does not automatically retry the failed task.** It simply runs the recovery function you supply. In this example, that function calls **fetchBackup()**.
 
-So sánh:
+Comparison:
 
-- **thenCompose(fn)** chạy khi source thành công, nhận giá trị rồi nối stage tiếp theo.
-- **exceptionallyCompose(fn)** chạy trên đường lỗi và nối stage phục hồi.
-- **exceptionally(fn)** chuyển lỗi thành **giá trị T**, không phải stage mới.
+- **thenCompose(fn)** runs when the source succeeds, taking the value and chaining the next stage.
+- **exceptionallyCompose(fn)** runs on the error path and chains a recovery stage.
+- **exceptionally(fn)** converts an error into a **value T**, not a new stage.
 
-Các biến thể **Async** có thể thích hợp khi callback cần một executor cụ thể.
+**Async** variants can be appropriate when the callback requires a specific executor.
 
-## 9. Bảng chọn API xử lý lỗi
+## 9. Error-handling API selection table
 
-| Phương thức | Khi source thành công | Khi source thất bại | Mục tiêu |
+| Method | When source succeeds | When source fails | Goal |
 |---|---|---|---|
-| **exceptionally(fn)** | Bỏ qua fn, giữ giá trị | Gọi fn để cung cấp T | Fallback trực tiếp |
-| **handle(fn)** | Gọi fn với value và error=null | Gọi fn với thông tin lỗi | Chuyển cả hai đường thành U |
-| **whenComplete(action)** | Quan sát giá trị | Quan sát lỗi | Logging/telemetry, giữ ngữ nghĩa kết quả nguồn |
-| **exceptionallyCompose(fn)** | Giữ giá trị | Gọi fn trả CompletionStage<T> | Fallback bất đồng bộ |
-| **thenApply(fn)** | Chuyển T thành U | Không gọi fn, truyền đường lỗi | Xử lý giá trị thành công |
-| **thenCompose(fn)** | Nối tác vụ bất đồng bộ tiếp | Không gọi fn, truyền đường lỗi | Composition đường thành công |
+| **exceptionally(fn)** | Skips fn, keeps value | Calls fn to provide T | Direct fallback |
+| **handle(fn)** | Calls fn with value and error=null | Calls fn with error info | Transform either path into U |
+| **whenComplete(action)** | Observes value | Observes error | Logging/telemetry, preserves source outcome semantics |
+| **exceptionallyCompose(fn)** | Keeps value | Calls fn returning CompletionStage<T> | Asynchronous fallback |
+| **thenApply(fn)** | Transforms T to U | Skips fn, propagates error path | Success value processing |
+| **thenCompose(fn)** | Chains next async task | Skips fn, propagates error path | Success-path composition |
 
-Có thể kết hợp chúng theo những ranh giới nghiệp vụ cụ thể:
+They can be combined at specific business boundaries:
 
 ~~~java
 CompletableFuture<String> result =
@@ -373,35 +373,35 @@ CompletableFuture<String> result =
                 .thenApply(String::strip);
 ~~~
 
-Ví dụ giả định **fetch()** và **recordMetric(...)** đã tồn tại. Đây là một pipeline **quan sát → phục hồi → chuyển đổi**. Nếu mục đích là “caller phải biết hệ thống bị lỗi”, bỏ fallback ở tầng này và truyền lỗi lên caller.
+This example assumes **fetch()** and **recordMetric(...)** exist. It forms an **observe → recover → transform** pipeline. If the goal is "callers must know the system failed," omit the fallback at this layer and let the error propagate upward.
 
-## 10. Phân loại lỗi trước khi retry hoặc fallback
+## 10. Classify errors before retrying or falling back
 
-Không phải lỗi nào cũng khắc phục bằng cùng một cách.
+Not all errors are handled the same way.
 
-| Loại tình huống | Cách xử lý nên cân nhắc |
+| Situation type | Handling to consider |
 |---|---|
-| Dữ liệu đầu vào không hợp lệ | Trả lỗi có cấu trúc; thường không retry cùng dữ liệu |
-| Lỗi kết nối tạm thời | Retry có giới hạn, backoff và deadline |
-| Hết quota hoặc bị từ chối quá tải | Backpressure, xử lý theo chính sách của dịch vụ |
-| Timeout | Xác nhận trạng thái thực; xem xét dừng chờ, dừng tác vụ hoặc fallback |
-| **CancellationException** | Thường tôn trọng ý định hủy; không mặc nhiên đổi thành thành công |
-| **NullPointerException** do lỗi chương trình | Sửa lỗi; không che bằng fallback chung |
-| Lỗi môi trường nghiêm trọng | Không biến mọi Error thành kết quả nghiệp vụ bình thường |
+| Invalid input data | Return a structured error; usually do not retry the same input |
+| Transient connection error | Bounded retry with backoff and deadline |
+| Quota exhausted or overload rejection | Backpressure; handle according to service policy |
+| Timeout | Verify actual state; consider stopping wait, stopping task, or fallback |
+| **CancellationException** | Typically honor cancellation intent; do not blindly convert to success |
+| **NullPointerException** from a bug | Fix the bug; do not mask with a generic fallback |
+| Severe environment error | Do not turn every `Error` into a normal business result |
 
-Một handler như:
+A handler like:
 
 ~~~java
 future.exceptionally(error -> "default");
 ~~~
 
-có thể chuyển cả đường **cancellation** thành thành công nếu không có điều kiện phân loại. Khi caller yêu cầu hủy, hành vi đó có thể không đúng.
+can turn even a **cancellation** path into success unless filtered by condition. When a caller explicitly requested cancellation, that behavior is often wrong.
 
-**Không phân loại lỗi chỉ theo message.** Dựa trên loại exception, cause chain, mã lỗi ổn định và hợp đồng của dịch vụ được gọi.
+**Do not classify errors solely by message text.** Rely on exception types, cause chains, stable error codes, and the called service's contract.
 
-## 11. Timeout khi chờ: get(timeout, unit)
+## 11. Waiting timeout: get(timeout, unit)
 
-**Future.get(timeout, unit)** giới hạn thời gian **thread đang chờ kết quả**. Nó không tự hoàn tất hay hủy future.
+**Future.get(timeout, unit)** bounds how long **the calling thread waits for a result**. It does not complete or cancel the future itself.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -419,15 +419,15 @@ try {
 System.out.println(pending.isDone()); // false
 ~~~
 
-Đây là một future chưa có ai hoàn tất, vì thế chờ có thời hạn sẽ hết thời gian. Sau **TimeoutException** của **get(timeout)**, future vẫn ở trạng thái chưa hoàn tất.
+This future has not been completed by anyone, so a timed wait expires. After **TimeoutException** from **get(timeout)**, the future remains incomplete.
 
-Ngoài TimeoutException, lời gọi **get(timeout)** có thể ném **InterruptedException**, **ExecutionException** hoặc **CancellationException** theo tình huống.
+Besides `TimeoutException`, **get(timeout)** may throw **InterruptedException**, **ExecutionException**, or **CancellationException** depending on circumstances.
 
-**Kết luận:** timeout tại điểm chờ là chính sách của caller, không phải lệnh dừng công việc.
+**Conclusion:** a timeout at the wait point is a caller policy, not an order to halt the work.
 
-## 12. orTimeout(): hoàn tất chính CompletableFuture bằng lỗi
+## 12. orTimeout(): completing the CompletableFuture itself with an error
 
-**CompletableFuture.orTimeout(timeout, unit)** sắp xếp hoàn tất **chính future đang nhận lời gọi** với **TimeoutException** nếu nó vẫn chưa hoàn tất khi hết hạn.
+**CompletableFuture.orTimeout(timeout, unit)** arranges to complete **the target future itself** with **TimeoutException** if it is still incomplete when the deadline expires.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -450,15 +450,15 @@ try {
 }
 ~~~
 
-Những hệ quả:
+Consequences:
 
-- Nếu source hoàn tất trước hạn, kết quả của source được giữ.
-- Nếu timeout thắng, future hoàn tất ngoại lệ.
-- **orTimeout() trả về cùng đối tượng CompletableFuture**, không tạo một future độc lập.
-- Các dependent stage có thể nhận đường lỗi timeout.
-- **Tác vụ chạy bên dưới không tự bị interrupt hoặc dừng** chỉ vì future đã timed out.
+- If the source completes before the deadline, the source result is preserved.
+- If the timeout wins, the future completes exceptionally.
+- **orTimeout() returns the same CompletableFuture instance**, not an independent future.
+- Dependent stages can receive the timeout error path.
+- **The underlying running task is not automatically interrupted or stopped** just because the future timed out.
 
-### Khi dùng một future chia sẻ
+### When using a shared future
 
 ~~~java
 CompletableFuture<String> shared = fetchShared();
@@ -466,11 +466,11 @@ CompletableFuture<String> shared = fetchShared();
 shared.orTimeout(1, TimeUnit.SECONDS);
 ~~~
 
-Nếu **shared** được nhiều caller sử dụng, timeout đặt bởi caller A có thể ảnh hưởng tới caller B. Khi mỗi caller có timeout riêng, nên tạo một ranh giới kết quả riêng; nhưng ngay cả stage phụ thuộc hoặc bản sao completion cũng **không mặc nhiên dừng công việc nguồn** khi hết hạn.
+If **shared** is used by multiple callers, a timeout set by caller A can affect caller B. When callers have separate timeouts, create separate result boundaries; even then, a dependent stage or copied completion **does not automatically stop the source work** upon expiration.
 
-## 13. completeOnTimeout(): hoàn tất bằng fallback
+## 13. completeOnTimeout(): completing with a fallback
 
-**completeOnTimeout(value, timeout, unit)** đưa ra **giá trị thành công dự phòng** nếu future chưa hoàn tất khi thời hạn tới.
+**completeOnTimeout(value, timeout, unit)** supplies a **fallback success value** if the future has not completed by the deadline.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -487,45 +487,45 @@ pending.completeOnTimeout(
 System.out.println(pending.join()); // temporarily unavailable
 ~~~
 
-Phương thức này cũng trả lại **chính future nguồn**.
+This method also returns **the same source future**.
 
-| Cơ chế | Khi hết thời gian | Có thay đổi trạng thái future? | Có tự dừng tác vụ nền? |
+| Mechanism | On expiration | Mutates future state? | Stops background task? |
 |---|---|---|---|
-| **get(timeout, unit)** | Caller nhận TimeoutException | Không | Không |
-| **orTimeout(...)** | Future hoàn tất ngoại lệ TimeoutException | Có | Không |
-| **completeOnTimeout(...)** | Future hoàn tất bình thường với fallback | Có | Không |
+| **get(timeout, unit)** | Caller receives TimeoutException | No | No |
+| **orTimeout(...)** | Future completes exceptionally with TimeoutException | Yes | No |
+| **completeOnTimeout(...)** | Future completes normally with fallback | Yes | No |
 
-Chọn **completeOnTimeout()** khi giá trị thay thế là hợp đồng hợp lệ. Với thanh toán, tạo đơn hàng hoặc ghi dữ liệu có side effect, timeout không có nghĩa “chắc chắn chưa làm” hay “có thể coi là thành công với default”.
+Choose **completeOnTimeout()** when a replacement value is valid under the contract. For payments, order creation, or writes with side effects, timing out does not mean "definitely not executed" or "safe to treat as default success."
 
-## 14. Timeout không đồng nghĩa công việc đã dừng
+## 14. Timeout does not mean work has stopped
 
-Hình dung một request đang được gửi:
+Consider an outgoing request:
 
 ~~~text
-Tác vụ nền: gọi hệ thống ngoài ------------------> có thể vẫn chạy
+Background task: calling external system ----------> may still be running
                    |
-                   +-- Sau 500 ms: CompletableFuture timeout
+                   +-- After 500 ms: CompletableFuture times out
                    |
-Caller: ngừng chờ và trả phản hồi fallback
+Caller: stops waiting and returns fallback response
 ~~~
 
-Tác vụ nền có thể tiếp tục ghi dữ liệu, gửi email hoặc hoàn tất một giao dịch sau khi caller không còn chờ kết quả.
+The background task may continue writing data, sending emails, or completing a transaction after the caller has moved on.
 
-Hệ quả đối với thiết kế:
+Design consequences:
 
-1. Retry sau timeout có thể tạo **side effect trùng lặp**.
-2. Timeout tại tầng CompletableFuture không thay thế timeout tại socket, HTTP client hoặc driver.
-3. Cần quy định rõ ai sở hữu tài nguyên và ai có quyền đóng.
-4. Với thao tác quan trọng, dùng **idempotency key**, trạng thái yêu cầu hoặc cơ chế xác nhận kết quả thực tế trước khi retry.
-5. Nếu một callback không còn cần thiết, có thể không phải tiếp tục xử lý kết quả, nhưng việc bỏ kết quả **khác** với dừng công việc đã khởi chạy.
+1. Retrying after a timeout can cause **duplicate side effects**.
+2. Timeouts at the `CompletableFuture` layer do not replace socket, HTTP client, or driver timeouts.
+3. Resource ownership and closing authority must be clearly defined.
+4. For critical operations, use an **idempotency key**, request state, or actual outcome verification before retrying.
+5. When a callback is no longer needed, you may skip processing its result, but ignoring a result **differs** from stopping already-started work.
 
-Đừng dùng trạng thái **isCompletedExceptionally()** của future để suy ra một giao dịch ngoài hệ thống đã rollback.
+Never use **isCompletedExceptionally()** on a future to infer that an external transaction rolled back.
 
-## 15. Future.cancel(...) và CompletableFuture.cancel(...)
+## 15. Future.cancel(...) and CompletableFuture.cancel(...)
 
-**Future.cancel(boolean mayInterruptIfRunning)** biểu diễn yêu cầu hủy theo hợp đồng Future. Với những Future được **ExecutorService.submit(...)** trả về, **cancel(true)** có thể yêu cầu interrupt thread thực thi tác vụ nếu nó đang chạy; vẫn không bảo đảm việc tác vụ thật sự ngừng ngay.
+**Future.cancel(boolean mayInterruptIfRunning)** expresses a cancellation request under the `Future` contract. For futures returned by **ExecutorService.submit(...)**, **cancel(true)** may request interrupting the thread executing the task if it is running; even then, immediate termination is not guaranteed.
 
-**CompletableFuture.cancel(mayInterruptIfRunning)** khác ở điểm quan trọng: tham số boolean **không được sử dụng để điều khiển interruption** của computation. Nó hoàn tất future theo trạng thái hủy bằng **CancellationException** nếu future chưa hoàn tất theo cách khác.
+**CompletableFuture.cancel(mayInterruptIfRunning)** differs crucially: the boolean parameter **is not used to control interruption** of the computation. It completes the future in a cancelled state with **CancellationException** if not already completed otherwise.
 
 ~~~java
 import java.util.concurrent.CancellationException;
@@ -546,19 +546,19 @@ try {
 }
 ~~~
 
-Kết quả **cancelled=true** mô tả trạng thái của future; **không chứng minh một thread nền đã bị ngắt**.
+The result **cancelled=true** describes the future's state; **it does not prove a background thread was interrupted**.
 
-| Khía cạnh | Future thực thi từ executor (tùy implementation) | CompletableFuture |
+| Aspect | Executor-submitted Future (implementation-dependent) | CompletableFuture |
 |---|---|---|
-| **cancel(false)** | Hủy không yêu cầu interrupt thread chạy | Hoàn tất theo cancellation |
-| **cancel(true)** | Có thể yêu cầu interrupt nếu task đang chạy | Boolean không điều khiển interrupt |
-| Có bảo đảm task dừng ngay? | Không | Không |
-| Caller đọc future đã cancel | Thường nhận CancellationException | Nhận CancellationException |
-| Muốn dừng công việc thật | Tác vụ cần hợp tác với tín hiệu | Cần cơ chế hủy tác vụ thực sự bên ngoài future nếu muốn dừng |
+| **cancel(false)** | Cancels without requesting thread interrupt | Completes with cancellation |
+| **cancel(true)** | May request interrupt if task is running | Boolean does not control interruption |
+| Guarantees immediate task stop? | No | No |
+| Caller reading cancelled future | Typically receives CancellationException | Receives CancellationException |
+| To truly stop work | Task must cooperate with signal | Needs an external cancellation mechanism outside the future |
 
-Không suy diễn hành vi cancellation của một thư viện hay framework cụ thể thành quy tắc chung cho tất cả Future.
+Do not generalize one library's or framework's cancellation behavior as a universal rule for every `Future`.
 
-## 16. Cancellation giữa các stage không truyền hai chiều hoàn toàn
+## 16. Cancellation across stages does not propagate fully in both directions
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -571,7 +571,7 @@ CompletableFuture<Integer> dependent =
 source.cancel(false);
 ~~~
 
-Khi source bị cancel, **thenApply(String::length)** không thực hiện chuyển đổi giá trị. Dependent stage hoàn tất ngoại lệ theo đường cancellation của source. Khi gọi **dependent.join()**, lỗi có thể được biểu diễn bằng **CompletionException** chứa **CancellationException** làm cause:
+When `source` is cancelled, **thenApply(String::length)** does not run its value transformation. The dependent stage completes exceptionally along `source`'s cancellation path. Calling **dependent.join()** may represent the failure as a **CompletionException** wrapping **CancellationException** as its cause:
 
 ~~~java
 import java.util.concurrent.CancellationException;
@@ -586,24 +586,24 @@ try {
 }
 ~~~
 
-**Hủy dependent không mặc nhiên hủy source**. Tương tự, hủy một future tổng hợp không đồng nghĩa hủy tất cả các task thành phần.
+**Cancelling the dependent does not automatically cancel the source.** Likewise, cancelling an aggregate future does not automatically cancel all component tasks.
 
-Nếu cần hủy một nhóm công việc, hãy giữ handle của từng tác vụ thực sự có khả năng hủy và xây dựng chính sách cancellation xuyên suốt pipeline.
+If you need to cancel a group of tasks, retain handles to each genuinely cancellable task and establish a cancellation policy across the pipeline.
 
-### Tôn trọng cancellation khi phục hồi lỗi
+### Respecting cancellation during error recovery
 
 ~~~java
 CompletableFuture<String> recovered =
         source.exceptionally(error -> "fallback");
 ~~~
 
-Một handler chung như vậy có thể che ý định hủy bằng cách tạo ra kết quả thành công. Nếu cancellation phải được chuyển tới caller, hãy phân loại nguyên nhân và giữ đường hủy thay vì trả fallback không điều kiện.
+Such a broad handler can mask cancellation intent by producing a normal success value. If cancellation must reach the caller, classify the cause and preserve the cancellation path instead of returning an unconditional fallback.
 
-## 17. InterruptedException và cooperative cancellation
+## 17. InterruptedException and cooperative cancellation
 
-Một số thao tác chờ như **Thread.sleep()**, **BlockingQueue.take()** hoặc **Future.get()** có thể ném **InterruptedException** khi thread bị interrupt.
+Certain waiting operations such as **Thread.sleep()**, **BlockingQueue.take()**, or **Future.get()** can throw **InterruptedException** when the thread is interrupted.
 
-Ví dụ với Future được tạo bằng executor:
+Example with an executor-created `Future`:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -627,9 +627,9 @@ try (ExecutorService executor =
 }
 ~~~
 
-Nếu task bắt đầu và đang chờ trong **sleep()**, yêu cầu interrupt có thể làm sleep ném InterruptedException. Nếu cancellation xảy ra trước khi task bắt đầu, phần thân task có thể không chạy; thứ tự và số dòng log không cố định.
+If the task has started and is waiting inside **sleep()**, the interrupt request can cause `sleep` to throw `InterruptedException`. If cancellation happens before the task starts, the task body may not run at all; log order and line count are non-deterministic.
 
-Mẫu khi không truyền InterruptedException lên được:
+Pattern when `InterruptedException` cannot be propagated directly:
 
 ~~~java
 try {
@@ -640,13 +640,13 @@ try {
 }
 ~~~
 
-Đoạn trên giả định **performBlockingOperation()** khai báo InterruptedException. Nếu có thể khai báo **throws InterruptedException**, truyền ngoại lệ lên caller thường rõ ràng hơn.
+The snippet assumes **performBlockingOperation()** declares `InterruptedException`. Whenever **throws InterruptedException** can be declared, propagating the exception to the caller is usually clearer.
 
-**Không nuốt InterruptedException** trong vòng lặp vô hạn: điều đó có thể khiến hệ thống không thể tắt đúng cách.
+**Never swallow InterruptedException** in an infinite loop: doing so can prevent the system from shutting down cleanly.
 
-## 18. Khi công việc không hợp tác với interrupt
+## 18. When work does not cooperate with interruption
 
-Một chương trình CPU-bound hoặc lời gọi I/O không phản hồi interruption có thể tiếp tục chạy dù một Future đã bị cancel.
+A CPU-bound loop or an I/O call that ignores interruption can continue running even after a `Future` has been cancelled.
 
 ~~~java
 static long calculateUntilInterrupted() {
@@ -660,15 +660,15 @@ static long calculateUntilInterrupted() {
 }
 ~~~
 
-Ví dụ chỉ minh họa kiểm tra cờ interrupt. Trong chương trình thật, vòng lặp cần một mục tiêu tính toán và điều kiện hoàn thành; không nên dùng busy loop để chờ tín hiệu.
+This example only illustrates checking the interrupt flag. In real programs, loops need an actual computational goal and termination condition; avoid busy loops just to wait for signals.
 
-**Thread.interrupted()** đọc đồng thời xóa cờ interrupt của thread hiện tại, còn **Thread.currentThread().isInterrupted()** kiểm tra mà không xóa nó.
+**Thread.interrupted()** reads and clears the current thread's interrupt flag, whereas **Thread.currentThread().isInterrupted()** checks it without clearing it.
 
-Với I/O, nên chọn API có **connection timeout**, **read timeout** hoặc phương thức đóng tài nguyên phù hợp. Interrupt là cơ chế hữu ích nhưng không thay thế hợp đồng của hệ thống ngoài.
+For I/O, choose APIs offering **connection timeouts**, **read timeouts**, or explicit resource-closing methods. Interruption is a useful mechanism, not a substitute for external system contracts.
 
-## 19. Dọn dẹp tài nguyên và sở hữu executor
+## 19. Resource cleanup and executor ownership
 
-Nếu một tác vụ mở stream hoặc kết nối, chính tác vụ hoặc thành phần sở hữu phải đóng tài nguyên theo hợp đồng.
+If a task opens a stream or connection, the task itself or the owning component must close that resource per contract.
 
 ~~~java
 import java.io.IOException;
@@ -691,11 +691,11 @@ static CompletableFuture<String> loadFile(
 }
 ~~~
 
-**Files.readString(...)** xử lý tài nguyên đọc tệp theo hợp đồng của nó. Khi tự mở **BufferedReader** hoặc stream, nên dùng **try-with-resources bên trong task**.
+**Files.readString(...)** manages its file-reading resource internally per contract. When opening a **BufferedReader** or stream yourself, use **try-with-resources inside the task**.
 
-**Cancel CompletableFuture trả về không chứng minh tác vụ đọc tệp đã dừng.** Muốn dừng I/O, phải dựa vào cơ chế hỗ trợ của tác vụ và tài nguyên thực sự.
+**Cancelling the returned CompletableFuture does not prove file reading has stopped.** Stopping I/O requires relying on mechanisms supported by the actual task and resource.
 
-### Tránh đóng executor trong method trả future
+### Avoid closing an executor inside a method that returns a future
 
 ~~~java
 static CompletableFuture<String> startWork() {
@@ -706,13 +706,13 @@ static CompletableFuture<String> startWork() {
 }
 ~~~
 
-Ví dụ giả định **slowOperation()** tồn tại. Cách tổ chức này có thể phá ý định trả về ngay: **ExecutorService.close() chờ tác vụ kết thúc** trước khi thoát khỏi try-with-resources. Với API bất đồng bộ, nên quản lý executor ở cấp service hoặc thành phần có vòng đời dài hơn một lời gọi.
+This example assumes **slowOperation()** exists. This structure defeats immediate return: **ExecutorService.close() waits for tasks to finish** before leaving the `try-with-resources` block. For async APIs, manage the executor at the service level or in a component whose lifetime outlives a single call.
 
-Đóng tài nguyên sau timeout cần có chính sách rõ về những task vẫn đang sử dụng tài nguyên; đóng một connection được mượn từ component khác mà không có quyền sở hữu cũng có thể gây lỗi.
+Closing resources after a timeout requires a clear policy for tasks still using them; closing a connection borrowed from another component without ownership can also cause errors.
 
-## 20. Retry có giới hạn, backoff và idempotency
+## 20. Bounded retry, backoff, and idempotency
 
-**Retry là tạo một lần thực thi mới**, không phải chỉ gắn một callback fallback lên cùng future đã lỗi.
+**Retry means creating a new execution attempt**, not attaching a fallback callback onto the already-failed future.
 
 ~~~java
 CompletableFuture<String> failed =
@@ -723,16 +723,16 @@ CompletableFuture<String> fallback =
         failed.exceptionally(error -> "cached");
 ~~~
 
-**fallback** trả giá trị dự phòng, **không chạy lại tác vụ đã thất bại**.
+**fallback** returns a substitute value; **it does not rerun the failed task**.
 
-Retry nên có các yếu tố:
+Retries should include:
 
-- **Giới hạn số lần thử** và deadline tổng.
-- **Phân loại lỗi** để tránh retry lỗi đầu vào không hợp lệ.
-- **Backoff**, có thể thêm jitter khi nhiều caller cùng retry.
-- **Idempotency** đối với thao tác có side effect.
-- **Tín hiệu hủy** để không tạo thêm lần thử mới sau khi caller đã bỏ yêu cầu.
-- **Giới hạn concurrency** để retry không gây quá tải ngược.
+- **Maximum attempt limits** and an overall deadline.
+- **Error classification** to avoid retrying invalid inputs.
+- **Backoff**, potentially with jitter when many callers retry concurrently.
+- **Idempotency** for operations with side effects.
+- **Cancellation checks** to stop scheduling new attempts once the caller abandons the request.
+- **Concurrency limits** so retries do not amplify overload.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -746,13 +746,13 @@ CompletableFuture<String> later =
         CompletableFuture.supplyAsync(() -> "next-attempt", delayed);
 ~~~
 
-**delayedExecutor(...)** chỉ giúp trì hoãn lịch bắt đầu task; nó không tự xác định khi nào retry, không tự quản lý deadline hoặc hủy những attempt trước.
+**delayedExecutor(...)** only delays scheduling the start of a task; it does not decide when to retry, manage deadlines, or cancel previous attempts.
 
-Đặc biệt, timeout một yêu cầu ghi dữ liệu **không chứng minh lần ghi trước chưa thực hiện**. Retry cần cơ chế kiểm tra trạng thái/idempotency key nếu không muốn tạo bản ghi trùng.
+In particular, a timeout on a write request **does not prove the earlier write never executed**. Retries require status verification or idempotency keys to avoid duplicate records.
 
-## 21. allOf(), anyOf() và nhiều tác vụ cùng lúc
+## 21. allOf(), anyOf(), and multiple concurrent tasks
 
-**CompletableFuture.allOf(...)** tạo một stage tổng hợp kết thúc sau khi các future thành phần đều kết thúc. Nếu có thành phần lỗi, stage tổng hợp cũng hoàn tất ngoại lệ theo hợp đồng.
+**CompletableFuture.allOf(...)** creates an aggregate stage completing once all component futures complete. If any component fails, the aggregate stage completes exceptionally per contract.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -770,16 +770,16 @@ all.join();
 System.out.println(first.join() + second.join()); // AB
 ~~~
 
-**allOf()** trả **CompletableFuture<Void>**, không tự tạo danh sách kết quả. Nếu tổng hợp thành công, có thể đọc các future thành phần sau đó.
+**allOf()** returns **CompletableFuture<Void>** and does not construct a result list itself. Once the aggregate succeeds, component futures can be read afterward.
 
-**anyOf(...)** hoàn tất theo **future đầu tiên hoàn tất**, có thể là thành công hoặc lỗi. Nó **không** tự bỏ qua lỗi để tìm thành công đầu tiên.
+**anyOf(...)** completes with **the first future to complete**, whether success or error. It **does not** automatically skip errors to find the first success.
 
 ~~~java
 CompletableFuture<Object> earliest =
         CompletableFuture.anyOf(first, second);
 ~~~
 
-Nếu đặt timeout lên stage tổng hợp:
+If a timeout is attached to the aggregate stage:
 
 ~~~java
 CompletableFuture<Void> combined =
@@ -788,46 +788,46 @@ CompletableFuture<Void> combined =
 combined.orTimeout(1, TimeUnit.SECONDS);
 ~~~
 
-Việc combined timeout **không tự hủy những task thành phần**. Tác vụ có thể vẫn chạy và gây side effect. Với workload có nhiều nhánh, hãy xác định khi nào bỏ kết quả, khi nào yêu cầu hủy các nhánh và cách giải phóng tài nguyên.
+Timing out `combined` **does not automatically cancel component tasks**. Those tasks can still run and produce side effects. For multi-branch workloads, define when to discard results, how to request branch cancellation, and how to release resources.
 
-## 22. Deadline tổng và giới hạn tải
+## 22. Overall deadlines and load limits
 
-Giả sử một request có deadline 2 giây:
+Suppose a request has a 2-second deadline:
 
 ~~~text
-Deadline của caller: 2 giây
+Caller deadline: 2 seconds
        |
-       +-- Tra cache
+       +-- Check cache
        |
-       +-- Gọi dịch vụ A
+       +-- Call service A
        |
-       +-- Nếu cần, gọi dịch vụ B
+       +-- If needed, call service B
        |
-       +-- Tổng hợp kết quả
+       +-- Aggregate results
 ~~~
 
-Nếu từng bước tự chờ 2 giây, tổng thời gian có thể vượt deadline của caller. Nên truyền **thời gian còn lại** hoặc một deadline xuyên suốt các bước.
+If each step waits 2 full seconds on its own, total elapsed time can exceed the caller's deadline. Propagate **remaining time** or a shared deadline across steps.
 
-**System.nanoTime()** phù hợp để đo **khoảng thời gian** theo đồng hồ đơn điệu, không phải để làm timestamp lịch. Khi chuyển deadline sang timeout của một API, cần tính lại ngân sách còn lại và xử lý trường hợp đã hết hạn.
+**System.nanoTime()** is suitable for measuring **elapsed durations** on a monotonic clock, not as a calendar timestamp. When converting a deadline into an API timeout, recalculate the remaining budget and handle already-expired cases.
 
-### Timeout không thay thế backpressure
+### Timeouts do not replace backpressure
 
-Ngay cả khi mọi CompletableFuture có **orTimeout(...)**, các task nền vẫn có thể chạy sau khi caller đã bỏ kết quả. Khi số lượng task tăng nhanh, timeout ở phía kết quả có thể không giảm tải hệ thống ngoài.
+Even if every `CompletableFuture` has **orTimeout(...)**, background tasks may continue running after callers abandon their results. Under rapidly increasing task volume, result-side timeouts may fail to reduce load on external systems.
 
-Cần phối hợp:
+Combine:
 
-- **Giới hạn concurrency**, ví dụ bằng Semaphore hoặc pool giới hạn kết nối.
-- **Queue có sức chứa hữu hạn** hoặc chính sách từ chối.
-- **Timeout tại tầng I/O** (network, database, HTTP client).
-- **Cooperative cancellation** và cleanup.
-- **Deadline của yêu cầu**.
-- **Metrics** cho success, failure, timeout, cancel và task còn chạy sau timeout.
+- **Concurrency limits**, such as via `Semaphore` or bounded connection pools.
+- **Bounded queues** or rejection policies.
+- **I/O-layer timeouts** (network, database, HTTP client).
+- **Cooperative cancellation** and cleanup.
+- **Request deadlines**.
+- **Metrics** for successes, failures, timeouts, cancellations, and tasks still running post-timeout.
 
-Virtual thread có thể làm chi phí chờ nhẹ hơn nhưng **không làm tài nguyên ngoài như socket, database connection hoặc rate limit trở nên vô hạn**.
+Virtual threads reduce waiting costs, yet **they do not make external resources like sockets, database connections, or rate limits infinite**.
 
-## 23. Ví dụ tổng hợp chạy độc lập
+## 23. Standalone comprehensive example
 
-Lưu chương trình dưới đây thành **AsyncFailureDemo.java**. Ví dụ dùng những future chưa hoàn tất thay cho một tác vụ ngủ lâu để mô phỏng timeout có kết quả dự đoán được, không phụ thuộc timing của thread nền.
+Save the program below as **AsyncFailureDemo.java**. The example uses incomplete futures instead of long-sleeping tasks to simulate timeouts with deterministic output independent of background thread timing.
 
 ~~~java
 import java.util.concurrent.CancellationException;
@@ -840,7 +840,7 @@ public final class AsyncFailureDemo {
     private AsyncFailureDemo() {}
 
     public static void main(String[] args) throws Exception {
-        // 1. Phục hồi khi source lỗi.
+        // 1. Recover when source fails.
         CompletableFuture<String> recovered =
                 CompletableFuture.<String>failedFuture(
                                 new IllegalStateException("service down"))
@@ -849,7 +849,7 @@ public final class AsyncFailureDemo {
 
         System.out.println("recovered=" + recovered.join());
 
-        // 2. handle() chuyển lỗi thành kiểu kết quả khác.
+        // 2. handle() maps error to a different result type.
         CompletableFuture<Integer> handled =
                 CompletableFuture.<String>failedFuture(
                                 new IllegalArgumentException("bad input"))
@@ -858,7 +858,7 @@ public final class AsyncFailureDemo {
 
         System.out.println("handled=" + handled.join());
 
-        // 3. whenComplete() quan sát, giữ giá trị ban đầu.
+        // 3. whenComplete() observes and preserves initial value.
         CompletableFuture<String> observed =
                 CompletableFuture.completedFuture("OK")
                         .whenComplete((value, error) ->
@@ -866,7 +866,7 @@ public final class AsyncFailureDemo {
 
         System.out.println("result=" + observed.join());
 
-        // 4. Phục hồi bằng một future khác.
+        // 4. Recover using another future.
         CompletableFuture<String> backup =
                 CompletableFuture.<String>failedFuture(
                                 new IllegalStateException("remote down"))
@@ -875,7 +875,7 @@ public final class AsyncFailureDemo {
 
         System.out.println("backup=" + backup.join());
 
-        // 5. Timeout tại get() không hoàn tất future.
+        // 5. Timeout on get() does not complete the future.
         CompletableFuture<String> waiting = new CompletableFuture<>();
 
         try {
@@ -884,7 +884,7 @@ public final class AsyncFailureDemo {
             System.out.println("get timeout, done=" + waiting.isDone());
         }
 
-        // 6. orTimeout() hoàn tất chính future bằng TimeoutException.
+        // 6. orTimeout() completes the future itself with TimeoutException.
         CompletableFuture<String> timed = new CompletableFuture<>();
         boolean sameInstance =
                 timed.orTimeout(20, TimeUnit.MILLISECONDS) == timed;
@@ -898,7 +898,7 @@ public final class AsyncFailureDemo {
                     + (exception.getCause() instanceof TimeoutException));
         }
 
-        // 7. completeOnTimeout() cung cấp giá trị dự phòng.
+        // 7. completeOnTimeout() supplies a fallback value.
         CompletableFuture<String> fallback = new CompletableFuture<>();
 
         fallback.completeOnTimeout(
@@ -906,7 +906,7 @@ public final class AsyncFailureDemo {
 
         System.out.println("completeOnTimeout=" + fallback.join());
 
-        // 8. Cancel source và quan sát dependent stage.
+        // 8. Cancel source and observe dependent stage.
         CompletableFuture<String> source = new CompletableFuture<>();
         CompletableFuture<Integer> dependent =
                 source.thenApply(String::length);
@@ -930,7 +930,7 @@ public final class AsyncFailureDemo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 recovered=cached
@@ -947,63 +947,63 @@ source cancelled
 dependent-cause-is-cancellation=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **thenApply(...)** không chạy khi source lỗi; **exceptionally(...)** cung cấp fallback.
-2. **handle(...)** có thể chuyển lỗi thành giá trị thành công kiểu khác.
-3. **whenComplete(...)** chỉ quan sát, không làm thay đổi giá trị thành công.
-4. **exceptionallyCompose(...)** cung cấp một stage phục hồi riêng.
-5. **get(timeout)** hết thời gian nhưng future nguồn vẫn chưa hoàn tất.
-6. **orTimeout()** và **completeOnTimeout()** sửa trạng thái **chính future đó** nếu timeout thắng.
-7. **cancel(true)** đánh dấu source là bị hủy, không chứng minh tác vụ nền nào đã bị interrupt.
-8. Stage phụ thuộc không chạy hàm thành công và nhận đường hoàn tất ngoại lệ từ source.
+1. **thenApply(...)** is skipped when the source fails; **exceptionally(...)** provides the fallback.
+2. **handle(...)** can convert an error into a success value of another type.
+3. **whenComplete(...)** only observes without altering the success value.
+4. **exceptionallyCompose(...)** supplies a separate recovery stage.
+5. **get(timeout)** expires, yet the source future remains incomplete.
+6. **orTimeout()** and **completeOnTimeout()** mutate **the future itself** if the timeout wins.
+7. **cancel(true)** marks `source` as cancelled without proving any background task was interrupted.
+8. The dependent stage skips its success function and inherits exceptional completion from `source`.
 
-Ví dụ không thực hiện mạng hoặc database. Trong hệ thống thật, phải bổ sung timeout I/O, quản lý task thực thi, quan sát lỗi và giải quyết side effect đúng theo hợp đồng.
+The example involves no network or database calls. Real systems must add I/O timeouts, task execution management, error observability, and contract-driven side-effect handling.
 
-## 24. Những sai lầm thường gặp
+## 24. Common mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| **exceptionally(error -> null)** cho mọi lỗi | Lỗi bị che, null gây hỏng ở stage sau | Dùng fallback có nghĩa hoặc kiểu Result |
-| Dùng **whenComplete()** để phục hồi | Không chuyển lỗi thành thành công | Dùng exceptionally/handle/exceptionallyCompose |
-| Chỉ log message của exception | Mất cause và stack trace | Giữ Throwable cùng chuỗi nguyên nhân |
-| Tưởng **get(timeout)** dừng task | Caller hết chờ nhưng task vẫn chạy | Dùng cơ chế cancellation/I/O timeout riêng |
-| Áp **orTimeout()** lên future chia sẻ | Một caller có thể gây timeout cho caller khác | Tạo ranh giới completion riêng |
-| Dùng **completeOnTimeout()** cho thao tác cần xác nhận chính xác | Biến “chưa biết kết quả” thành giá trị thành công giả | Thiết kế trạng thái unknown/pending |
-| Tưởng **CompletableFuture.cancel(true)** ngắt thread | Boolean bị bỏ qua trong cơ chế interruption của CompletableFuture | Quản lý Future task hoặc cancellation token |
-| Tưởng hủy một dependent stage sẽ hủy source | Không có propagation hai chiều tự động | Quản lý vòng đời toàn nhóm tác vụ |
-| Retry ngay sau timeout ghi dữ liệu | Side effect có thể bị lặp | Dùng idempotency và kiểm tra trạng thái |
-| Nuốt InterruptedException | Tác vụ khó dừng | Propagate hoặc restore interrupt |
-| Dùng virtual thread để sửa race | Kiểu thread không thay đổi an toàn dữ liệu | Dùng đồng bộ và cấu trúc concurrent thích hợp |
-| Đóng executor trong method trả future | **close()** có thể chờ tác vụ khiến API mất tính bất đồng bộ | Quản lý executor ở cấp service |
-| Callback không Async thực hiện I/O chặn lâu | Làm chậm thread hoàn tất stage | Tách việc nặng qua executor phù hợp |
-| Dùng **Thread.sleep()** để đợi hoàn tất | Không chứng minh công việc đã xong | Dùng Future.get/join/latch |
-| Bỏ qua lỗi executor từ chối task | Callback/task không được lên lịch | Xử lý từ chối và vòng đời shutdown |
+| **exceptionally(error -> null)** for all errors | Failures are masked; `null` breaks later stages | Use meaningful fallbacks or a `Result` type |
+| Using **whenComplete()** to recover | Does not convert failures to successes | Use `exceptionally`/`handle`/`exceptionallyCompose` |
+| Logging only the exception message | Loses cause chain and stack trace | Preserve the `Throwable` and cause chain |
+| Assuming **get(timeout)** stops the task | Caller stops waiting while task continues | Use dedicated cancellation/I/O timeouts |
+| Applying **orTimeout()** to a shared future | One caller can trigger timeout for others | Create separate completion boundaries |
+| Using **completeOnTimeout()** for operations needing exact confirmation | Turns "unknown outcome" into a fake success | Design explicit unknown/pending states |
+| Assuming **CompletableFuture.cancel(true)** interrupts threads | Boolean is ignored for interruption in `CompletableFuture` | Manage execution `Future` handles or cancellation tokens |
+| Assuming cancelling a dependent stage cancels the source | No automatic bidirectional propagation | Manage lifecycles across the whole task group |
+| Retrying immediately after a write timeout | Side effects may duplicate | Use idempotency and status checks |
+| Swallowing `InterruptedException` | Tasks fail to stop promptly | Propagate or restore interrupt flag |
+| Using virtual threads to fix data races | Thread kind does not change data safety | Use proper synchronization and concurrent structures |
+| Closing executor inside a future-returning method | **close()** may wait for tasks, breaking asynchrony | Manage executors at the service level |
+| Running long blocking I/O in non-Async callbacks | Stalls the stage-completing thread | Offload heavy work to an appropriate executor |
+| Using **Thread.sleep()** to wait for completion | Does not prove work finished | Use `Future.get`/`join`/latches |
+| Ignoring executor task rejection errors | Callbacks/tasks never get scheduled | Handle rejections and shutdown lifecycle |
 
-## 25. Checklist cho API bất đồng bộ Java 27
+## 25. Checklist for Java 27 asynchronous APIs
 
-Trước khi công khai một method trả về **CompletableFuture<T>** hoặc dùng nó trong pipeline, kiểm tra:
+Before exposing a method returning **CompletableFuture<T>** or using it in a pipeline, verify:
 
-- Kết quả thành công có được mô tả rõ? Null có hợp lệ không?
-- Lỗi được phân loại thành **có thể khôi phục**, **không thể khôi phục** và **cancellation** chưa?
-- Có dùng đúng **exceptionally()**, **handle()**, **whenComplete()**, **exceptionallyCompose()** theo mục đích?
-- Các callback có giữ nguyên cause chain và thông tin chẩn đoán không?
-- Timeout là giới hạn **thời gian chờ của caller** hay **trạng thái completion của future**?
-- Có vô tình áp timeout lên một **future dùng chung** giữa nhiều caller không?
-- Sau timeout, task nền và side effect có thể vẫn tiếp tục không?
-- Nếu cần dừng tác vụ thật, có **Future thực thi**, cancellation token, interrupt hoặc I/O API phù hợp không?
-- Task có kiểm tra tín hiệu hủy, giải phóng tài nguyên và tôn trọng InterruptedException không?
-- Retry có **giới hạn, backoff, deadline và idempotency** không?
-- allOf/anyOf có được dùng đúng semantics, không giả định tự hủy các task con không?
-- Có giới hạn concurrency và backlog, ngay cả khi sử dụng virtual threads không?
-- Executor nào chạy task và callback; ai sở hữu và đóng executor?
-- Có timeout tương ứng trong tầng HTTP/database/file I/O không?
-- Đã kiểm thử các đường thành công, lỗi, timeout, cancel, retry và shutdown chưa?
+- Are success outcomes clearly specified? Is `null` valid?
+- Are errors classified into **recoverable**, **non-recoverable**, and **cancellation**?
+- Are **exceptionally()**, **handle()**, **whenComplete()**, and **exceptionallyCompose()** chosen for their intended roles?
+- Do callbacks preserve cause chains and diagnostic context?
+- Does timeout limit **caller wait time** or **future completion state**?
+- Could a timeout accidentally be applied to a **shared future** across multiple callers?
+- After a timeout, can background tasks and side effects continue running?
+- If real task stopping is required, is there an **execution `Future`**, cancellation token, interrupt, or appropriate I/O API?
+- Do tasks check cancellation signals, release resources, and honor `InterruptedException`?
+- Do retries have **bounds, backoff, deadlines, and idempotency**?
+- Are `allOf`/`anyOf` used with accurate semantics without assuming automatic child cancellation?
+- Are concurrency and backlogs bounded, even when using virtual threads?
+- Which executor runs tasks and callbacks; who owns and closes it?
+- Are corresponding timeouts configured at the HTTP/database/file I/O layer?
+- Have success, failure, timeout, cancellation, retry, and shutdown paths been tested?
 
-## Kết luận
+## Conclusion
 
-Trong Java 27, **xử lý lỗi**, **timeout** và **cancellation** là ba cơ chế riêng. **exceptionally()** tạo giá trị phục hồi, **handle()** xử lý cả hai đường, **whenComplete()** quan sát, còn **exceptionallyCompose()** cho phép fallback bằng một tác vụ bất đồng bộ khác.
+In Java 27, **error handling**, **timeouts**, and **cancellation** are three distinct mechanisms. **exceptionally()** supplies a recovery value, **handle()** processes both paths, **whenComplete()** observes, and **exceptionallyCompose()** allows fallback via another asynchronous task.
 
-**get(timeout)** chỉ giới hạn thời gian chờ. **orTimeout()** và **completeOnTimeout()** có thể hoàn tất chính CompletableFuture sau thời hạn nhưng **không bảo đảm dừng công việc đang chạy**. Quan trọng hơn, **CompletableFuture.cancel(true)** không gửi interrupt tới thread tác vụ theo ý nghĩa của tham số boolean.
+**get(timeout)** limits only wait duration. **orTimeout()** and **completeOnTimeout()** can complete the `CompletableFuture` itself after a deadline, yet **do not guarantee stopping running work**. Crucially, **CompletableFuture.cancel(true)** does not send an interrupt to the task thread based on the boolean parameter.
 
-Một hệ thống bất đồng bộ đáng tin cần kết hợp **deadline, timeout thực ở tầng I/O, cancellation hợp tác, quản lý tài nguyên, giới hạn tải, retry an toàn và quan sát lỗi**. Trạng thái của CompletableFuture không phải là bằng chứng cuối cùng về những side effect đã hoặc chưa xảy ra ở hệ thống bên ngoài.
+A reliable asynchronous system combines **deadlines, real I/O-layer timeouts, cooperative cancellation, resource management, load limits, safe retries, and error observability**. The state of a `CompletableFuture` is not final proof of which side effects did or did not occur in external systems.

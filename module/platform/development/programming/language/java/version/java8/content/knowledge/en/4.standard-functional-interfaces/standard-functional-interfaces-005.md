@@ -1,50 +1,50 @@
-# UnaryOperator và BinaryOperator trong Java
+# UnaryOperator and BinaryOperator in Java
 
-## Mục tiêu học tập
+## Learning objectives
 
-`UnaryOperator<T>` và `BinaryOperator<T>` thuộc gói `java.util.function`, được cung cấp từ **Java 8** và vẫn là hai functional interface chuẩn trong Java hiện đại. Chúng mô tả các phép biến đổi hoặc phép kết hợp **giữ nguyên kiểu dữ liệu**: đầu vào và kết quả đều thuộc cùng một kiểu `T`. Chúng thường xuất hiện trong xử lý dữ liệu, chuẩn hóa chuỗi, cập nhật phần tử danh sách, kết hợp kết quả và phép rút gọn (`reduce`).
+`UnaryOperator<T>` and `BinaryOperator<T>` belong to the `java.util.function` package, provided since **Java 8** and still two standard functional interfaces in modern Java. They describe **type-preserving** transformations or combinations: both input(s) and result share the same type `T`. They commonly appear in data processing, string normalization, updating list elements, combining results, and reductions (`reduce`).
 
-Sau bài này, bạn có thể:
-- Phân biệt `UnaryOperator<T>` với `Function<T,R>`, và `BinaryOperator<T>` với `BiFunction<T,U,R>`.
-- Dùng lambda, method reference và các factory `UnaryOperator.identity()`, `BinaryOperator.minBy()`, `BinaryOperator.maxBy()`.
-- Giải thích vì sao toán tử chỉ có **một generic type parameter** `T` và hệ quả đối với kiểu kết quả.
-- Dùng đúng `List.replaceAll`, `Stream.reduce` và các chuyên biệt nguyên thủy như `IntUnaryOperator`, `IntBinaryOperator`.
-- Nhận diện lỗi về kiểu, `null`, side effect, overflow và phép toán **không kết hợp** khi giảm song song.
+After this lesson, you will be able to:
+- Distinguish `UnaryOperator<T>` from `Function<T,R>`, and `BinaryOperator<T>` from `BiFunction<T,U,R>`.
+- Use lambdas, method references, and the factories `UnaryOperator.identity()`, `BinaryOperator.minBy()`, `BinaryOperator.maxBy()`.
+- Explain why these operators have only **one generic type parameter** `T` and its implication for the return type.
+- Properly use `List.replaceAll`, `Stream.reduce`, and primitive specializations such as `IntUnaryOperator` and `IntBinaryOperator`.
+- Recognize errors involving types, `null`, side effects, overflow, and **non-associative** operations in parallel reductions.
 
-## 1. Operator là gì trong ngữ cảnh functional interface?
+## 1. What is an Operator in the context of functional interfaces?
 
-Trong Java, “operator” ở đây là một **hành vi được biểu diễn bằng đối tượng functional interface**, không phải một từ khóa hay toán tử cú pháp mới. Bạn có thể truyền hành vi đó vào phương thức khác, lưu nó trong biến, hoặc viết lambda để triển khai phương thức trừu tượng duy nhất (SAM).
+In Java, an "operator" here is a **behavior represented by a functional interface object**, not a new keyword or syntactic operator. You can pass that behavior to another method, store it in a variable, or write a lambda to implement its single abstract method (SAM).
 
-Hai định nghĩa quan trọng:
+Two key definitions:
 
 ~~~java
 @FunctionalInterface
 public interface UnaryOperator<T> extends Function<T, T> {
-    // Kế thừa R apply(T t) với R cũng chính là T.
+    // Inherits R apply(T t) with R also being T.
 }
 
 @FunctionalInterface
 public interface BinaryOperator<T> extends BiFunction<T, T, T> {
-    // Kế thừa R apply(T t, U u), cả T, U, R đều là T.
+    // Inherits R apply(T t, U u), where T, U, and R are all T.
 }
 ~~~
 
-Đây là **minh họa hình dạng generic**, không phải mã nguồn đầy đủ của JDK: hai interface còn có những thành phần được API định nghĩa; bạn không cần và không nên tự khai báo lại chúng để sử dụng.
+This is an **illustration of the generic shape**, not the complete JDK source code: both interfaces have additional API-defined members; you do not need to and should not redeclare them yourself to use them.
 
-| Functional interface | Số tham số của SAM | Chữ ký sau khi thay generic | Mục đích |
+| Functional interface | SAM parameter count | Signature after generic substitution | Purpose |
 | --- | --- | --- | --- |
-| `Function<T,R>` | 1 | `R apply(T value)` | Chuyển `T` thành `R`, có thể khác kiểu |
-| **`UnaryOperator<T>`** | **1** | **`T apply(T value)`** | Biến đổi `T` thành `T` |
-| `BiFunction<T,U,R>` | 2 | `R apply(T left, U right)` | Kết hợp hai kiểu đầu vào có thể khác nhau |
-| **`BinaryOperator<T>`** | **2** | **`T apply(T left, T right)`** | Kết hợp hai giá trị `T` thành `T` |
+| `Function<T,R>` | 1 | `R apply(T value)` | Transforms `T` to `R`, possibly different types |
+| **`UnaryOperator<T>`** | **1** | **`T apply(T value)`** | Transforms `T` to `T` |
+| `BiFunction<T,U,R>` | 2 | `R apply(T left, U right)` | Combines two possibly different input types |
+| **`BinaryOperator<T>`** | **2** | **`T apply(T left, T right)`** | Combines two `T` values into `T` |
 
-**Nhớ nhanh:**
+**Quick mnemonic:**
 - `UnaryOperator<T>`: **`T -> T`**.
 - `BinaryOperator<T>`: **`(T, T) -> T`**.
 
-Một điểm quan trọng: “giữ nguyên kiểu” **không có nghĩa giữ nguyên giá trị** hoặc **trả về chính đối tượng đầu vào**. `UnaryOperator<String>` có thể trả về một `String` mới đã được chuẩn hóa; `UnaryOperator<List<String>>` có thể trả về một danh sách khác. Điều cốt lõi là **kiểu kết quả** được ràng buộc bởi `T`.
+An important point: "preserving the type" **does not mean preserving the value** or **returning the exact input object**. `UnaryOperator<String>` can return a new normalized `String`; `UnaryOperator<List<String>>` can return a different list. The core constraint is that the **return type** is bound by `T`.
 
-## 2. UnaryOperator<T>: phép biến đổi một đầu vào, cùng kiểu đầu ra
+## 2. UnaryOperator<T>: single-input transformation with same-type output
 
 Import:
 
@@ -52,37 +52,37 @@ Import:
 import java.util.function.UnaryOperator;
 ~~~
 
-Ví dụ chuyển một chuỗi sang chữ hoa:
+Example converting a string to uppercase:
 
 ~~~java
 UnaryOperator<String> upper = text -> text.toUpperCase();
 String result = upper.apply("java"); // "JAVA"
 ~~~
 
-Ở đây compiler xác định `text` là `String` từ target type `UnaryOperator<String>`; kết quả `apply` cũng là `String`.
+Here the compiler determines `text` is `String` from the target type `UnaryOperator<String>`; the return value of `apply` is also `String`.
 
-Ví dụ với kiểu số:
+Example with numeric types:
 
 ~~~java
 UnaryOperator<Integer> twice = n -> n * 2;
 Integer result = twice.apply(7); // 14
 ~~~
 
-`Integer` là lớp bao (`wrapper`), nên phép nhân tự mở hộp (`unboxing`) thành `int` và kết quả được boxing trở lại `Integer`. Đây là cơ chế quen thuộc của Java; bản thân `UnaryOperator<T>` không biến `T` thành một kiểu nguyên thủy.
+`Integer` is a wrapper class, so multiplication automatically unboxes to `int` and the result is boxed back to `Integer`. This is standard Java behavior; `UnaryOperator<T>` itself does not turn `T` into a primitive type.
 
-### Có thể triển khai bằng method reference
+### Can be implemented with a method reference
 
-Khi phương thức phù hợp với chữ ký `T -> T`:
+When a method matches the `T -> T` signature:
 
 ~~~java
 UnaryOperator<String> withoutEdges = String::strip;
 ~~~
 
-`String.strip()` được bổ sung từ **Java 11** và vẫn có trong JDK hiện đại. Nó phù hợp vì `String::strip` tương ứng một phép gọi trên một đối tượng `String`, trả về `String`.
+`String.strip()` was added in **Java 11** and remains in modern JDKs. It fits because `String::strip` corresponds to a call on a `String` object returning a `String`.
 
-Nếu dự án cần `--release 8`, dùng API có trong baseline đó, chẳng hạn `String::trim` **chỉ khi** quy tắc xử lý khoảng trắng `trim` đáp ứng đúng yêu cầu. Không nên coi `trim` và `strip` hoàn toàn đồng nghĩa đối với mọi ký tự Unicode.
+If a project requires `--release 8`, use an API present in that baseline, such as `String::trim` **only if** `trim`'s whitespace handling rules meet the requirements. Do not treat `trim` and `strip` as completely synonymous for all Unicode characters.
 
-### Phân biệt với Function<T,R>
+### Distinguishing from Function<T,R>
 
 ~~~java
 UnaryOperator<String> normalize = String::strip;
@@ -90,21 +90,21 @@ java.util.function.Function<String, Integer> countUnits =
         String::length;
 ~~~
 
-`normalize` trả về `String` nên phù hợp `UnaryOperator<String>`. `countUnits` trả về `Integer`/`int` nên phù hợp `Function<String, Integer>`, **không** phải `UnaryOperator<String>`.
+`normalize` returns `String` so it fits `UnaryOperator<String>`. `countUnits` returns `Integer`/`int` so it fits `Function<String, Integer>`, **not** `UnaryOperator<String>`.
 
-Ví dụ sai:
+Invalid example:
 
 ~~~java
-// KHÔNG BIÊN DỊCH: kết quả length() là int,
-// không tương thích kiểu String của UnaryOperator<String>.
+// DOES NOT COMPILE: length() returns int,
+// incompatible with the String type of UnaryOperator<String>.
 // UnaryOperator<String> invalid = String::length;
 ~~~
 
-Nếu muốn một phép biến đổi trả về kiểu khác, chọn `Function<T,R>`. Cố dùng operator chỉ vì nó có tên ngắn sẽ làm sai ý nghĩa kiểu.
+If you want a transformation returning a different type, choose `Function<T,R>`. Forcing an operator just because its name is shorter distorts type semantics.
 
-## 3. UnaryOperator.identity(): phép đồng nhất
+## 3. UnaryOperator.identity(): the identity operation
 
-`UnaryOperator.identity()` trả về một unary operator nhận giá trị và trả lại giá trị đó, tức **`x -> x`**.
+`UnaryOperator.identity()` returns a unary operator that takes a value and returns that same value, i.e. **`x -> x`**.
 
 ~~~java
 UnaryOperator<String> unchanged = UnaryOperator.identity();
@@ -112,34 +112,34 @@ UnaryOperator<String> unchanged = UnaryOperator.identity();
 System.out.println(unchanged.apply("Java")); // Java
 ~~~
 
-Nó hữu ích khi cần một default transformation nhưng không muốn thay đổi dữ liệu, ví dụ cấu hình một pipeline có bước biến đổi tùy chọn.
+It is useful when you need a default transformation that does not alter data, such as configuring a pipeline with an optional transformation step.
 
-Vì `UnaryOperator<T>` cũng là `Function<T,T>` nên có thể dùng nó ở vị trí API nhận `Function<T,T>`:
+Because `UnaryOperator<T>` is also a `Function<T,T>`, you can pass it where an API expects `Function<T,T>`:
 
 ~~~java
 java.util.function.Function<String, String> noChange =
         UnaryOperator.identity();
 ~~~
 
-**Lưu ý:** `Function.identity()` cũng tồn tại và trả về `Function<T,T>`. Nếu khai báo mục tiêu là `UnaryOperator<T>`, dùng `UnaryOperator.identity()` để có đúng kiểu chuyên biệt:
+**Note:** `Function.identity()` also exists and returns `Function<T,T>`. If the target declaration is `UnaryOperator<T>`, use `UnaryOperator.identity()` to get the exact specialized type:
 
 ~~~java
 UnaryOperator<String> operator = UnaryOperator.identity();
 
-// Phép gán sau không hợp lệ nếu không có chuyển đổi thích hợp:
+// The following assignment is invalid without an appropriate conversion:
 // UnaryOperator<String> wrong = java.util.function.Function.identity();
 ~~~
 
-Hệ thống kiểu Java không tự coi mọi đối tượng có kiểu `Function<T,T>` là `UnaryOperator<T>`, bởi `UnaryOperator` là interface **con**, dù hai interface có cùng hình dạng SAM trong trường hợp đó.
+Java's type system does not treat every object of type `Function<T,T>` as a `UnaryOperator<T>`, because `UnaryOperator` is a **sub-interface**, even though both have the same SAM shape in that case.
 
-## 4. Ghép các phép biến đổi: compose và andThen
+## 4. Composing transformations: compose and andThen
 
-`UnaryOperator<T>` kế thừa hai phương thức default từ `Function<T,R>`:
+`UnaryOperator<T>` inherits two default methods from `Function<T,R>`:
 
-- `andThen(after)`: áp dụng phép hiện tại **trước**, rồi áp dụng `after`.
-- `compose(before)`: áp dụng `before` **trước**, sau đó mới phép hiện tại.
+- `andThen(after)`: applies the current operation **first**, then applies `after`.
+- `compose(before)`: applies `before` **first**, then the current operation.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.function.Function;
@@ -155,25 +155,25 @@ Function<Integer, Integer> b = doubleIt.compose(addThree);
 // b.apply(4) == 14: (4 + 3) * 2
 ~~~
 
-**Cẩn thận về kiểu trả về:** hai phương thức này được **kế thừa từ `Function`**, và kiểu trả về được khai báo là `Function<...>`, **không phải `UnaryOperator<T>`**. Vì vậy, không nên viết:
+**Be careful with the return type:** these two methods are **inherited from `Function`**, and their declared return type is `Function<...>`, **not `UnaryOperator<T>`**. Therefore, you cannot write:
 
 ~~~java
-// Không hợp lệ: andThen trả về Function<Integer, Integer>,
-// không có bảo đảm trả về UnaryOperator<Integer>.
+// Invalid: andThen returns Function<Integer, Integer>,
+// with no guarantee of returning UnaryOperator<Integer>.
 // UnaryOperator<Integer> bad = doubleIt.andThen(addThree);
 ~~~
 
-Thay vào đó khai báo biến `Function<Integer,Integer>` như ví dụ trên, hoặc viết một lambda mới nếu API đòi hỏi chính xác `UnaryOperator<T>`:
+Instead, declare a `Function<Integer,Integer>` variable as shown above, or write a new lambda if an API strictly requires `UnaryOperator<T>`:
 
 ~~~java
 UnaryOperator<Integer> composed = n -> addThree.apply(doubleIt.apply(n));
 ~~~
 
-Đây là khác biệt nhỏ nhưng thực tế quan trọng khi làm việc với generic và tổ hợp hàm. Thứ tự ghép cũng có thể làm thay đổi kết quả, đặc biệt với phép làm tròn, làm sạch dữ liệu hoặc phép toán không giao hoán.
+This is a small but practically important distinction when working with generics and function composition. Composition order can also change results, especially with rounding, data cleaning, or non-commutative operations.
 
-### UnaryOperator và List.replaceAll
+### UnaryOperator and List.replaceAll
 
-`List<E>.replaceAll(UnaryOperator<E>)` (có từ Java 8) áp dụng operator cho **mỗi phần tử** và **thay thế phần tử trong danh sách**:
+`List<E>.replaceAll(UnaryOperator<E>)` (since Java 8) applies the operator to **each element** and **replaces the element in the list**:
 
 ~~~java
 java.util.List<String> labels =
@@ -181,12 +181,12 @@ java.util.List<String> labels =
                 java.util.Arrays.asList(" java ", " stream "));
 
 labels.replaceAll(String::strip);
-// labels là ["java", "stream"] sau khi gọi.
+// labels is ["java", "stream"] after the call.
 ~~~
 
-Phương thức này **sửa danh sách tại chỗ**; đó là side effect của API `List.replaceAll`, không có nghĩa `UnaryOperator` luôn bắt buộc đột biến dữ liệu. Phải dùng danh sách cho phép thay thế phần tử; `List.of(...)` tạo danh sách không sửa được, nên `replaceAll` không phải thao tác phù hợp trên đó.
+This method **mutates the list in place**; that is a side effect of the `List.replaceAll` API, not a rule that `UnaryOperator` always requires mutating data. You must use a list that allows replacing elements; `List.of(...)` creates an unmodifiable list, so `replaceAll` is not suitable on it.
 
-## 5. BinaryOperator<T>: hai đầu vào cùng kiểu, một kết quả cùng kiểu
+## 5. BinaryOperator<T>: two same-type inputs, one same-type result
 
 Import:
 
@@ -194,7 +194,7 @@ Import:
 import java.util.function.BinaryOperator;
 ~~~
 
-Ví dụ cộng hai số nguyên:
+Example adding two integers:
 
 ~~~java
 BinaryOperator<Integer> add = (a, b) -> a + b;
@@ -202,7 +202,7 @@ BinaryOperator<Integer> add = (a, b) -> a + b;
 System.out.println(add.apply(7, 5)); // 12
 ~~~
 
-Có thể dùng method reference cho phương thức hai tham số phù hợp:
+Method references can be used for matching two-parameter methods:
 
 ~~~java
 BinaryOperator<Integer> add = Integer::sum;
@@ -210,31 +210,31 @@ BinaryOperator<Integer> max = Integer::max;
 BinaryOperator<String> concatenate = (left, right) -> left + right;
 ~~~
 
-- `Integer::sum` nhận hai `int` và trả về `int`; Java thực hiện boxing/unboxing khi làm việc với `BinaryOperator<Integer>`.
-- `Integer::max` trả về số lớn hơn.
-- Phép nối chuỗi nhận hai `String` và trả về `String`.
+- `Integer::sum` takes two `int`s and returns `int`; Java performs boxing/unboxing when working with `BinaryOperator<Integer>`.
+- `Integer::max` returns the larger number.
+- String concatenation takes two `String`s and returns a `String`.
 
-Các phép cộng, lấy max, nối chuỗi đều là **trường hợp sử dụng**, không phải yêu cầu bắt buộc của `BinaryOperator<T>`. Một binary operator có thể là phép trừ, chọn phần tử hoặc hợp nhất hai đối tượng, miễn đầu vào/đầu ra thỏa `(T,T)->T`.
+Addition, max, and string concatenation are all **use cases**, not mandatory requirements of `BinaryOperator<T>`. A binary operator can be subtraction, selecting an element, or merging two objects, as long as inputs/output satisfy `(T,T)->T`.
 
-### Phân biệt với BiFunction<T,U,R>
+### Distinguishing from BiFunction<T,U,R>
 
 ~~~java
 java.util.function.BiFunction<String, Integer, String> repeat =
         (text, count) -> text.repeat(count);
 ~~~
 
-`repeat` nhận `String` và `Integer`, rồi trả `String`: hai loại đầu vào **khác nhau**. Nó phù hợp `BiFunction<String,Integer,String>`, **không** phải `BinaryOperator<String>`.
+`repeat` takes `String` and `Integer`, then returns `String`: the two input types are **different**. It fits `BiFunction<String,Integer,String>`, **not** `BinaryOperator<String>`.
 
-`String.repeat(int)` có từ **Java 11**; ví dụ chỉ dùng trong chương trình chạy với API mức Java 11+. Khi cần Java 8, tránh sử dụng phương thức này hoặc cài đặt logic lặp khác phù hợp.
+`String.repeat(int)` was added in **Java 11**; the example only works in programs running with Java 11+ APIs. When targeting Java 8, avoid this method or implement suitable repetition logic.
 
-## 6. BinaryOperator.minBy và maxBy
+## 6. BinaryOperator.minBy and maxBy
 
-`BinaryOperator.minBy(Comparator<? super T>)` và `BinaryOperator.maxBy(Comparator<? super T>)` là hai static factory chuẩn:
+`BinaryOperator.minBy(Comparator<? super T>)` and `BinaryOperator.maxBy(Comparator<? super T>)` are two standard static factories:
 
-- `minBy` tạo operator chọn phần tử **nhỏ hơn theo comparator**.
-- `maxBy` tạo operator chọn phần tử **lớn hơn theo comparator**.
+- `minBy` creates an operator picking the **smaller element according to the comparator**.
+- `maxBy` creates an operator picking the **larger element according to the comparator**.
 
-Ví dụ chọn chuỗi ngắn/dài theo độ dài:
+Example selecting shorter/longer strings by length:
 
 ~~~java
 import java.util.Comparator;
@@ -253,9 +253,9 @@ BinaryOperator<String> longer =
 // longer.apply("lambda", "java") == "lambda"
 ~~~
 
-Kết quả phụ thuộc **quy tắc comparator**, không nhất thiết tương ứng `Comparable.compareTo` của kiểu `T`. Bạn có thể chọn theo độ dài, giá, mức ưu tiên, thời gian hoặc những thuộc tính nghiệp vụ khác.
+The result depends on the **comparator rule**, not necessarily on `T`'s `Comparable.compareTo`. You can choose by length, price, priority, time, or other business attributes.
 
-Nếu comparator coi hai phần tử là **bằng nhau** (`compare(a,b)==0`), về mặt hợp đồng chọn min/max thì cả hai đều là đáp án phù hợp; nếu thứ tự phụ ổn định là quan trọng, hãy **thêm tiêu chí tie-break vào comparator**:
+If the comparator considers two elements **equal** (`compare(a,b)==0`), by contract for min/max either is a valid answer; if stable tie-breaking matters, **add a tie-breaker criterion to the comparator**:
 
 ~~~java
 Comparator<String> byLengthThenName =
@@ -263,30 +263,30 @@ Comparator<String> byLengthThenName =
                   .thenComparing(Comparator.naturalOrder());
 ~~~
 
-Với comparator này, hai chuỗi cùng độ dài vẫn được phân biệt theo thứ tự từ điển khi cần. Đừng dựa vào chi tiết chọn “phần tử đầu”/“phần tử sau” khi các phần tử so sánh bằng nhau nếu đặc tả ứng dụng cần một quyết định rõ ràng.
+With this comparator, two strings of equal length are still distinguished lexicographically when needed. Do not rely on implementation details of picking the "first"/"second" element on ties if application specs require a deterministic decision.
 
-### Điều kiện để comparator đáng tin cậy
+### Requirements for a reliable comparator
 
-Theo hợp đồng `Comparator`, kết quả so sánh cần có tính nhất quán (đối xứng về dấu, tính bắc cầu và xử lý `compare(a,b)==0` phù hợp). Một comparator không đúng có thể khiến chọn min/max hoặc sắp xếp cho ra kết quả khó dự đoán.
+Per the `Comparator` contract, comparison results must be consistent (sign symmetry, transitivity, and proper handling of `compare(a,b)==0`). An incorrect comparator can cause min/max selection or sorting to produce unpredictable results.
 
-Tránh dạng:
+Avoid forms like:
 
 ~~~java
-// Không nên: phép trừ có thể overflow.
+// Avoid: subtraction can overflow.
 // Comparator<Integer> unsafe = (a, b) -> a - b;
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~java
 Comparator<Integer> ascending = Integer::compare;
 ~~~
 
-Nếu dữ liệu có `null`, hãy quyết định rõ chính sách `null` và sử dụng comparator hỗ trợ điều đó (ví dụ `Comparator.nullsFirst(...)` hoặc `nullsLast(...)`) khi phù hợp. `minBy` và `maxBy` không tự đặt ra quy tắc xử lý `null` thay cho bạn.
+If data may contain `null`, explicitly decide the `null` policy and use a comparator that supports it (e.g. `Comparator.nullsFirst(...)` or `nullsLast(...)`) when appropriate. `minBy` and `maxBy` do not impose a `null` handling rule for you.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: cả UnaryOperator và BinaryOperator
+## 7. Complete Java 17+ program: both UnaryOperator and BinaryOperator
 
-Tạo tệp **`OperatorsDemo.java`**:
+Create the file **`OperatorsDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -362,14 +362,14 @@ public class OperatorsDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc bản mới hơn có hỗ trợ `--release 17`:
+Compile and run with JDK 17 or a newer version supporting `--release 17`:
 
 ~~~bash
 javac --release 17 OperatorsDemo.java
 java OperatorsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 normalize=JAVA
@@ -385,60 +385,60 @@ triple=15
 primitive-max=11
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `trimSpace` và `upper` là hai `UnaryOperator<String>`; `andThen` tạo **`Function<String,String>`** thực hiện lần lượt hai bước.
-2. `UnaryOperator.identity()` giữ nguyên `hello`.
-3. `names.replaceAll(trimSpace)` dùng phép biến đổi một-đầu-vào cho từng phần tử danh sách có thể thay đổi.
-4. `BinaryOperator<Integer>` áp dụng phép cộng và max; `apply(7,5)` trả kết quả đúng theo từng toán tử.
-5. `minBy` và `maxBy` chọn theo comparator độ dài (và tên khi độ dài bằng nhau).
-6. `Stream.reduce` nhận hành vi `BinaryOperator<Integer>` để gộp nhiều phần tử thành một giá trị; `0` là identity của phép cộng, `1` là identity của phép nhân.
-7. `IntUnaryOperator` và `IntBinaryOperator` làm việc trực tiếp với `int`, giảm nhu cầu boxing/unboxing trong các luồng tính toán nguyên thủy.
+1. `trimSpace` and `upper` are two `UnaryOperator<String>` instances; `andThen` creates a **`Function<String,String>`** executing both steps sequentially.
+2. `UnaryOperator.identity()` leaves `hello` unchanged.
+3. `names.replaceAll(trimSpace)` applies a single-input transformation to each element of a modifiable list.
+4. `BinaryOperator<Integer>` applies addition and max; `apply(7,5)` returns the exact result per operator.
+5. `minBy` and `maxBy` select according to the length comparator (and name when lengths are equal).
+6. `Stream.reduce` accepts a `BinaryOperator<Integer>` behavior to combine many elements into one value; `0` is the additive identity, `1` is the multiplicative identity.
+7. `IntUnaryOperator` and `IntBinaryOperator` work directly with `int`, reducing boxing/unboxing in primitive computational streams.
 
-Ví dụ dùng `String.strip()` (Java 11+) và `Locale.ROOT` để tránh phụ thuộc locale hệ thống khi chuyển chữ hoa; còn hai operator cùng API `Stream.reduce` và `List.replaceAll` đã hiện diện từ Java 8. Không đánh đồng **tên chủ đề Java 8** với yêu cầu phải chạy trên runtime Java 8 trong một ứng dụng mới.
+The example uses `String.strip()` (Java 11+) and `Locale.ROOT` to avoid system locale dependence when uppercasing; meanwhile the two operators along with `Stream.reduce` and `List.replaceAll` have existed since Java 8. Do not conflate the **Java 8 topic title** with a requirement to run on an old Java 8 runtime in a new application.
 
-## 8. BinaryOperator và Stream.reduce: cần hiểu tính kết hợp
+## 8. BinaryOperator and Stream.reduce: understanding associativity
 
-`Stream<T>.reduce(T identity, BinaryOperator<T> accumulator)` nhận:
-- Một **identity**: giá trị trung tính với phép kết hợp.
-- Một **BinaryOperator<T>`: gộp hai giá trị `T` thành một `T`.
+`Stream<T>.reduce(T identity, BinaryOperator<T> accumulator)` takes:
+- An **identity**: a neutral value for the combining operation.
+- A **BinaryOperator<T>**: combines two `T` values into one `T`.
 
-Ví dụ:
+Example:
 
 ~~~java
 int total = java.util.stream.Stream.of(2, 3, 4)
         .reduce(0, Integer::sum); // 9
 ~~~
 
-Phép cộng thỏa:
+Addition satisfies:
 
 ~~~text
 0 + x = x + 0 = x
 (a + b) + c = a + (b + c)
 ~~~
 
-Nhờ có identity và tính kết hợp (**associativity**), các phần tử có thể được nhóm lại mà không đổi kết quả toán học, một điều đặc biệt quan trọng khi thực hiện **parallel stream**.
+Thanks to having an identity and **associativity**, elements can be grouped without changing the mathematical result, which is especially important when running a **parallel stream**.
 
-### BinaryOperator<T> không tự bảo đảm associative
+### BinaryOperator<T> does not guarantee associativity on its own
 
-Interface chỉ yêu cầu chữ ký `(T,T)->T`. Nó **không** tự kiểm tra tính kết hợp. Ví dụ phép trừ:
+The interface only requires the `(T,T)->T` signature. It **does not** verify associativity. Take subtraction:
 
 ~~~java
 BinaryOperator<Integer> subtract = (a, b) -> a - b;
 ~~~
 
-Phép trừ có thể có:
+Subtraction gives:
 
 ~~~text
 (10 - 3) - 2 = 5
 10 - (3 - 2) = 9
 ~~~
 
-Hai kết quả khác nhau, nên phép trừ **không kết hợp**. Không dùng nó như phép reduction đòi hỏi kết hợp trong một parallel stream và mong kết quả giống cách tính tuần tự. Việc code biên dịch không chứng minh phép reduce có ý nghĩa toán học đúng.
+The two results differ, so subtraction is **not associative**. Do not use it as a reduction requiring associativity in a parallel stream expecting the same result as sequential execution. Code compiling does not prove a reduction is mathematically valid.
 
-### Identity phải thật sự trung tính
+### Identity must truly be neutral
 
-Ví dụ:
+Example:
 
 ~~~java
 BinaryOperator<Integer> multiply = (a, b) -> a * b;
@@ -447,37 +447,37 @@ int product = java.util.stream.Stream.of(2, 3, 4)
         .reduce(1, multiply); // 24
 ~~~
 
-`1` là identity của phép nhân; `0` **không** phải identity của phép nhân vì `0 * x = 0`. Với tổng số nguyên, `0` là identity cộng; với phép nối chuỗi, chuỗi rỗng có thể là identity.
+`1` is the multiplicative identity; `0` is **not** the multiplicative identity because `0 * x = 0`. For integer summation, `0` is the additive identity; for string concatenation, the empty string can be the identity.
 
-**Một lỗi phổ biến:** dùng giá trị khởi tạo là phần tử đầu tiên trong `reduce(identity, op)` để “bắt đầu tính”. Khi stream không rỗng, identity được xem là giá trị trung tính tham gia reduction, không phải giá trị mẫu tùy ý. Nếu không có identity phù hợp, hãy xét overload `reduce(BinaryOperator<T>)`:
+**A common mistake:** using the first element as an initial seed in `reduce(identity, op)` just to "start computing". When a stream is non-empty, identity is treated as a neutral value participating in the reduction, not an arbitrary sample value. If no suitable identity exists, consider the `reduce(BinaryOperator<T>)` overload:
 
 ~~~java
 java.util.Optional<Integer> result =
         java.util.stream.Stream.of(2, 3, 4)
                 .reduce(Integer::max);
 
-// result có giá trị 4; stream rỗng -> Optional.empty().
+// result holds 4; empty stream -> Optional.empty().
 ~~~
 
-`Optional<T>` biểu đạt rằng có thể không có kết quả trên stream rỗng. Khi dùng overload trả `Optional`, phép kết hợp vẫn cần phù hợp hợp đồng reduce; riêng null result có các ràng buộc từ API, nên tránh phép kết hợp trả `null`.
+`Optional<T>` expresses that an empty stream may have no result. When using the `Optional`-returning overload, the combining operation must still satisfy the reduce contract; null results also have API constraints, so avoid combiners that return `null`.
 
-### Stateless và không can thiệp vào nguồn
+### Stateless and non-interfering with the source
 
-Accumulator dùng cho reduce nên **không có side effect tác động vào dữ liệu nguồn** và tuân thủ yêu cầu non-interfering, stateless mà Stream API áp đặt. Đừng xây phép reduce bằng cách ghi vào một `ArrayList` ngoài luồng từ nhiều thread. Với bài toán tạo collection, dùng `collect` với collector phù hợp thay vì lạm dụng `reduce`.
+An accumulator used in reduce should **have no side effects altering the source data** and follow the non-interfering, stateless requirements imposed by the Stream API. Do not build a reduction by writing to an external `ArrayList` from multiple threads. For building collections, use `collect` with an appropriate collector instead of misusing `reduce`.
 
-Nếu dùng overload ba tham số `reduce(identity, accumulator, combiner)` của stream, chữ ký và quy tắc kết hợp phức tạp hơn; các giá trị identity và combiner phải tương thích với accumulator. Bài học này tập trung vào overload đúng với `BinaryOperator<T>`, nhưng nguyên tắc associative/non-interfering vẫn cần chú ý.
+If using the three-argument `reduce(identity, accumulator, combiner)` overload on Stream, the signatures and combining rules are more complex; identity and combiner must be compatible with the accumulator. This lesson focuses on the overload matching `BinaryOperator<T>`, though associativity/non-interference principles still apply.
 
-## 9. Chuyên biệt primitive: Int/Long/Double UnaryOperator và BinaryOperator
+## 9. Primitive specializations: Int/Long/Double UnaryOperator and BinaryOperator
 
-Generic `UnaryOperator<Integer>` hay `BinaryOperator<Integer>` làm việc qua wrapper `Integer`. Khi xử lý lượng lớn số nguyên thủy trong vòng lặp hoặc primitive streams, Java cung cấp các interface chuyên biệt:
+Generic `UnaryOperator<Integer>` or `BinaryOperator<Integer>` works via the `Integer` wrapper. When processing large volumes of primitives in loops or primitive streams, Java provides specialized interfaces:
 
-| Loại | Unary | Binary | Phương thức SAM |
+| Type | Unary | Binary | SAM method |
 | --- | --- | --- | --- |
 | `int` | `IntUnaryOperator` | `IntBinaryOperator` | `int applyAsInt(int)` / `int applyAsInt(int,int)` |
 | `long` | `LongUnaryOperator` | `LongBinaryOperator` | `long applyAsLong(long)` / `long applyAsLong(long,long)` |
 | `double` | `DoubleUnaryOperator` | `DoubleBinaryOperator` | `double applyAsDouble(double)` / `double applyAsDouble(double,double)` |
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.IntUnaryOperator square =
@@ -490,17 +490,17 @@ int a = square.applyAsInt(4); // 16
 int b = sum.applyAsInt(4, 5); // 9
 ~~~
 
-Các kiểu nguyên thủy chuyên biệt sử dụng `applyAsInt`, `applyAsLong` hoặc `applyAsDouble`, **không phải `apply`**. Sử dụng chúng đúng cách giúp tránh nhiều chuyển đổi boxing/unboxing, đặc biệt trong `IntStream`, `LongStream`, `DoubleStream` và các thao tác tính toán thường xuyên.
+Primitive specializations use `applyAsInt`, `applyAsLong`, or `applyAsDouble`, **not `apply`**. Using them properly avoids many boxing/unboxing conversions, especially in `IntStream`, `LongStream`, `DoubleStream`, and frequent calculations.
 
-**Không có** các cặp `FloatUnaryOperator` hay `BooleanBinaryOperator` tương ứng trong `java.util.function` chuẩn; không tự suy ra tên interface dựa trên mẫu đặt tên. Với kiểu khác, dùng functional interface sẵn có phù hợp hoặc định nghĩa interface riêng nếu hợp đồng thực sự cần.
+**There are no** corresponding `FloatUnaryOperator` or `BooleanBinaryOperator` pairs in standard `java.util.function`; do not guess interface names from naming patterns. For other types, use a suitable existing functional interface or define a custom one if the contract truly needs it.
 
-### Chuyển từ boxed sang primitive: cần cân nhắc null
+### Switching from boxed to primitive: null considerations
 
-`UnaryOperator<Integer>` có thể nhận `null` ở mức kiểu tham chiếu, nhưng phép toán số thường sẽ unbox và có thể ném `NullPointerException`. `IntUnaryOperator` nhận `int` nên bản thân tham số không thể là `null`. Khi dữ liệu đầu vào cho phép thiếu giá trị, nên xác định cách biểu diễn/trả lỗi rõ ràng, thay vì dựa vào unboxing vô tình.
+`UnaryOperator<Integer>` can accept `null` at the reference-type level, yet arithmetic operations typically unbox and can throw `NullPointerException`. `IntUnaryOperator` accepts `int`, so the parameter itself cannot be `null`. When input data allows missing values, define an explicit representation/error strategy rather than relying on accidental unboxing.
 
-## 10. Generic, type inference và lựa chọn đúng interface
+## 10. Generics, type inference, and choosing the right interface
 
-Với một operator generic:
+Given a generic operator:
 
 ~~~java
 static <T> T applyOnce(
@@ -510,15 +510,15 @@ static <T> T applyOnce(
 }
 ~~~
 
-Nếu gọi:
+If called as:
 
 ~~~java
 String result = applyOnce("java", String::toUpperCase);
 ~~~
 
-compiler suy ra `T` là `String` (trong ngữ cảnh phù hợp) và kiểm tra `String::toUpperCase` có chữ ký tương ứng `String -> String`.
+the compiler infers `T` as `String` (in a suitable context) and verifies `String::toUpperCase` has a signature matching `String -> String`.
 
-Tương tự:
+Similarly:
 
 ~~~java
 static <T> T combine(
@@ -529,74 +529,74 @@ static <T> T combine(
 }
 ~~~
 
-Chọn tên tham số có ý nghĩa sẽ giúp người đọc hiểu `op` là phép cộng, phép min, phép hợp nhất hay phép nối. Interface **không** quy định tên thuật toán, tính kết hợp, tính giao hoán hay độ thuần của một phép toán.
+Choosing meaningful parameter names helps readers tell whether `op` is addition, min, merging, or concatenation. The interface **does not** specify the algorithm name, associativity, commutativity, or purity of an operation.
 
-### T không bắt buộc là immutable
+### T is not required to be immutable
 
-Ví dụ:
+Example:
 
 ~~~java
 UnaryOperator<StringBuilder> appendMark =
         builder -> builder.append("!");
 ~~~
 
-Đây là toán tử hợp lệ theo kiểu vì nhận và trả `StringBuilder`. Tuy nhiên nó **mutate** đối tượng đầu vào rồi trả lại chính đối tượng đó. Nếu áp dụng nhiều lần, kết quả phụ thuộc trạng thái; việc gọi đồng thời trên cùng `StringBuilder` còn có rủi ro thread-safety.
+This is a type-valid operator because it takes and returns `StringBuilder`. However, it **mutates** the input object and returns the same object. Applied multiple times, the result depends on state; concurrent calls on the same `StringBuilder` also carry thread-safety risks.
 
-Đây là lý do trong xử lý stream và pipeline, bạn phải xét hợp đồng **side effect** chứ không mặc định mọi operator là hàm thuần. Với dữ liệu immutable và phép biến đổi thuần, lập luận và kiểm thử thường dễ hơn, nhưng không phải mọi use case đều buộc phải immutable.
+That is why in streams and pipelines, you must consider the **side-effect** contract rather than assuming every operator is a pure function. With immutable data and pure transformations, reasoning and testing are usually easier, though not every use case requires immutability.
 
-## 11. Những lỗi phổ biến và cách sửa
+## 11. Common mistakes and fixes
 
-1. **Nhầm UnaryOperator<T> với Function<T,R>:** `UnaryOperator<String> length = String::length` sai vì trả `int`; dùng `Function<String,Integer>`.
-2. **Nhầm BinaryOperator<T> với BiFunction<T,U,R>:** hai tham số khác kiểu không thể biểu diễn bằng `BinaryOperator<T>` chung nếu kết quả không cùng kiểu.
-3. **Gán nhầm kết quả andThen/compose:** hai phương thức kế thừa trả `Function<...>`, không tự biến thành `UnaryOperator<T>`.
-4. **Tưởng identity() là “khởi tạo mặc định một giá trị”:** `UnaryOperator.identity()` đơn giản trả lại đầu vào, không tạo ra `new T()`.
-5. **Dùng minBy/maxBy mà không hiểu Comparator:** kết quả được quyết định theo comparator, không mặc nhiên theo giá trị số/tên tự nhiên.
-6. **Dùng `a - b` để làm Comparator<Integer>:** có thể overflow; thay bằng `Integer.compare(a,b)`.
-7. **Dùng operator không associative trong parallel reduce:** đầu ra phụ thuộc cách nhóm; chọn phép gộp đáp ứng hợp đồng reduce.
-8. **Dùng sai identity trong reduce:** `0` không phải identity của phép nhân; `1` không phải identity của phép cộng.
-9. **Dùng phép cộng số nguyên không kiểm soát overflow:** `Integer::sum` có kiểu `int` và có thể overflow; khi nghiệp vụ cần báo lỗi, cân nhắc `Math.addExact` hoặc kiểu số thích hợp.
-10. **Quên null và boxing:** wrapper `Integer` có thể null, phép toán nguyên thủy có thể gây NPE khi unbox.
-11. **Không nhận biết List.replaceAll có thay đổi danh sách:** đừng dùng trên danh sách không hỗ trợ thay thế phần tử; cân nhắc `stream().map(...)` nếu muốn tạo collection mới.
-12. **Dựa vào hành vi chia nhánh/tie không được đặc tả:** với `minBy/maxBy` có hai giá trị comparator coi bằng nhau, bổ sung tie-break khi cần quy tắc lựa chọn rõ ràng.
-13. **Mặc định Java 8 có mọi API trong ví dụ Java mới:** `String.strip()`/`String.repeat()` thuộc Java 11+, trong khi chính `UnaryOperator`, `BinaryOperator` và các phương thức static quan trọng của chúng đã có từ Java 8.
+1. **Confusing UnaryOperator<T> with Function<T,R>:** `UnaryOperator<String> length = String::length` is wrong because it returns `int`; use `Function<String,Integer>`.
+2. **Confusing BinaryOperator<T> with BiFunction<T,U,R>:** two parameters of different types cannot be represented by a common `BinaryOperator<T>` if the result is not of that same type.
+3. **Misassigning the result of andThen/compose:** the two inherited methods return `Function<...>`, and do not automatically become `UnaryOperator<T>`.
+4. **Assuming identity() means "default-initialize a value":** `UnaryOperator.identity()` simply returns its input, without creating `new T()`.
+5. **Using minBy/maxBy without understanding the Comparator:** results are governed by the comparator, not automatically by numeric or natural name order.
+6. **Using `a - b` as a Comparator<Integer>:** can overflow; replace with `Integer.compare(a,b)`.
+7. **Using a non-associative operator in parallel reduce:** output depends on grouping; choose a combiner satisfying the reduce contract.
+8. **Using the wrong identity in reduce:** `0` is not the multiplicative identity; `1` is not the additive identity.
+9. **Using integer addition without checking overflow:** `Integer::sum` works on `int` and can overflow; when business logic must report errors, consider `Math.addExact` or a wider numeric type.
+10. **Forgetting null and boxing:** wrapper `Integer` can be null, and primitive arithmetic can cause NPE upon unboxing.
+11. **Not realizing List.replaceAll mutates the list:** do not use it on lists that do not support element replacement; consider `stream().map(...)` if you want a new collection.
+12. **Relying on unspecified tie-breaking behavior:** with `minBy/maxBy` when two values compare equal, add a tie-breaker when deterministic selection rules are needed.
+13. **Assuming Java 8 has every API shown in modern Java examples:** `String.strip()`/`String.repeat()` belong to Java 11+, while `UnaryOperator`, `BinaryOperator`, and their key static methods have existed since Java 8.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài 1.** Khai báo `UnaryOperator<String>` chuẩn hóa chuỗi bằng cách bỏ khoảng trắng ở hai đầu và chuyển sang chữ thường không phụ thuộc locale. Test với `"  JAVA  "`. Giải thích vì sao `String::length` không thể thay thế operator này.
+**Exercise 1.** Declare a `UnaryOperator<String>` that normalizes a string by stripping leading/trailing whitespace and converting to lowercase independently of locale. Test with `"  JAVA  "`. Explain why `String::length` cannot replace this operator.
 
-**Bài 2.** Viết `BinaryOperator<Integer>` chọn số nhỏ hơn bằng lambda và bằng `BinaryOperator.minBy(Integer::compare)`. So sánh kết quả với các cặp `(7, 3)`, `(-5, 4)`, `(0, 0)`.
+**Exercise 2.** Write a `BinaryOperator<Integer>` picking the smaller number using a lambda and using `BinaryOperator.minBy(Integer::compare)`. Compare results for pairs `(7, 3)`, `(-5, 4)`, and `(0, 0)`.
 
-**Bài 3.** Cho `UnaryOperator<Integer> minusOne = n -> n - 1` và `UnaryOperator<Integer> square = n -> n * n`. Tính kết quả khi áp dụng lần lượt **square rồi minusOne** cho `5` và chiều ngược lại. Lưu ý kiểu của `andThen`.
+**Exercise 3.** Given `UnaryOperator<Integer> minusOne = n -> n - 1` and `UnaryOperator<Integer> square = n -> n * n`, compute the result when applying **square then minusOne** to `5`, and the reverse order. Note the return type of `andThen`.
 
-**Bài 4.** Dùng `List.replaceAll` để biến `[" An ", " Binh "]` thành `["An", "Binh"]`. Phân biệt thao tác này với `stream().map(String::strip).toList()` về việc tạo collection mới; `Stream.toList()` chỉ được bổ sung từ Java 16.
+**Exercise 4.** Use `List.replaceAll` to turn `[" An ", " Binh "]` into `["An", "Binh"]`. Contrast this operation with `stream().map(String::strip).toList()` regarding creating a new collection; `Stream.toList()` was added in Java 16.
 
-**Bài 5.** Dùng `Stream.of(2,3,4)` tính tổng, tích và max bằng `reduce`. Chọn identity đúng khi dùng overload có identity; giải thích vì sao reduction trên stream rỗng cần được xét riêng.
+**Exercise 5.** Using `Stream.of(2,3,4)`, compute the sum, product, and max via `reduce`. Choose the right identity when using the identity overload; explain why reducing an empty stream needs separate consideration.
 
-**Bài 6.** Cho `BinaryOperator<Integer> subtract = (a,b) -> a-b`. Nêu một bộ ba số cho thấy không associative. Giải thích tại sao không nên dựa vào kết quả reduce song song với toán tử đó.
+**Exercise 6.** Given `BinaryOperator<Integer> subtract = (a,b) -> a-b`, give a triple of numbers showing it is not associative. Explain why you must not rely on parallel reduce results with this operator.
 
-**Bài 7.** Thay `UnaryOperator<Integer>` và `BinaryOperator<Integer>` bằng `IntUnaryOperator` và `IntBinaryOperator`. Nêu sự khác biệt về tên phương thức SAM và khả năng nhận `null`.
+**Exercise 7.** Replace `UnaryOperator<Integer>` and `BinaryOperator<Integer>` with `IntUnaryOperator` and `IntBinaryOperator`. State the differences in SAM method names and `null` acceptance.
 
-**Bài 8.** Viết một comparator chọn chuỗi có độ dài ngắn nhất, nếu bằng nhau chọn chuỗi nhỏ hơn theo thứ tự từ điển, rồi tạo `BinaryOperator.minBy(comparator)`. Thử `"cat"` và `"ant"`.
+**Exercise 8.** Write a comparator picking the shortest string, breaking ties by smaller lexicographical order, then create `BinaryOperator.minBy(comparator)`. Test with `"cat"` and `"ant"`.
 
-## Tổng kết
+## Summary
 
-- **`UnaryOperator<T>` là `Function<T,T>`:** một đầu vào `T`, một kết quả `T`, SAM `apply(T)`.
-- **`BinaryOperator<T>` là `BiFunction<T,T,T>`:** hai đầu vào cùng `T`, một kết quả `T`, SAM `apply(T,T)`.
-- Dùng **`UnaryOperator.identity()`** khi cần phép giữ nguyên, **`BinaryOperator.minBy/maxBy`** khi cần chọn theo comparator.
-- `UnaryOperator` hợp với các phép biến đổi từng phần tử như **`List.replaceAll`**; `BinaryOperator` hợp với phép kết hợp như **`Stream.reduce`**.
-- **Kiểu cùng T không kéo theo tính thuần, associative, commutative hay thread-safe**. Những tính chất này phụ thuộc hợp đồng phép toán và cách API sử dụng nó.
-- Với dữ liệu primitive, cân nhắc **`Int/Long/DoubleUnaryOperator`** và **`Int/Long/DoubleBinaryOperator`**.
-- Các interface trên vẫn là phần chuẩn của Java hiện đại; chỉ khác biệt rõ baseline giữa tính năng từ Java 8 và API như `String.strip`/`repeat` từ Java 11 hoặc `Stream.toList` từ Java 16.
+- **`UnaryOperator<T>` is `Function<T,T>`:** one input `T`, one result `T`, SAM `apply(T)`.
+- **`BinaryOperator<T>` is `BiFunction<T,T,T>`:** two inputs both of type `T`, one result `T`, SAM `apply(T,T)`.
+- Use **`UnaryOperator.identity()`** when a no-op transformation is needed, and **`BinaryOperator.minBy/maxBy`** when selecting by comparator.
+- `UnaryOperator` fits element-wise transformations such as **`List.replaceAll`**; `BinaryOperator` fits combining operations such as **`Stream.reduce`**.
+- **Same type T does not imply purity, associativity, commutativity, or thread safety.** Those properties depend on the operation's contract and how the API uses it.
+- For primitive data, consider **`Int/Long/DoubleUnaryOperator`** and **`Int/Long/DoubleBinaryOperator`**.
+- These interfaces remain standard parts of modern Java; just distinguish the Java 8 baseline from APIs like `String.strip`/`repeat` in Java 11 or `Stream.toList` in Java 16.
 
-## Tài liệu chuẩn để tra cứu
+## Official references
 
 - Java SE 17, `UnaryOperator<T>`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/UnaryOperator.html
 - Java SE 17, `BinaryOperator<T>`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/BinaryOperator.html
 - Java SE 17, `Function<T,R>` (`compose`, `andThen`): https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Function.html
 - Java SE 17, `BiFunction<T,U,R>`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/BiFunction.html
-- Java SE 17, `IntUnaryOperator` và `IntBinaryOperator`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/IntUnaryOperator.html và https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/IntBinaryOperator.html
+- Java SE 17, `IntUnaryOperator` and `IntBinaryOperator`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/IntUnaryOperator.html and https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/IntBinaryOperator.html
 - Java SE 17, `List.replaceAll`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#replaceAll(java.util.function.UnaryOperator)
 - Java SE 17, `Stream.reduce`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html
 - Java SE 17, `Comparator`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Comparator.html
 
-Khi cần viết phần mềm chạy trên baseline khác, đối chiếu Javadoc và `@since` của **chính API được sử dụng**; không coi mọi API xuất hiện trong bài minh họa JDK 17 là API đã có ở Java 8.
+When targeting a different baseline, check the Javadoc and `@since` tag of the **exact API used**; do not assume every API appearing in a JDK 17 illustrative lesson existed in Java 8.

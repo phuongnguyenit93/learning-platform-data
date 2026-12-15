@@ -1,31 +1,31 @@
-# Quy tắc null đối với giá trị mặc định và Supplier
+# Null Rules for Default Values and Suppliers
 
-## 1. Bài toán chọn giá trị thay thế
+## 1. The Fallback Value Selection Problem
 
-Trong Java, một tham chiếu có thể mang giá trị `null`. Khi chương trình cần một giá trị dự phòng, cần xác định rõ hai điều: giá trị đầu vào có được ưu tiên hay không, và giá trị dự phòng có bắt buộc khác null hay không.
+In Java, a reference can hold the value `null`. When a program needs a fallback value, two things must be clearly determined: whether the input value takes precedence, and whether the fallback value is required to be non-null.
 
-Từ Java 9, lớp `java.util.Objects` cung cấp hai phương thức liên quan:
+Starting in Java 9, the `java.util.Objects` class provides two related methods:
 
-- `Objects.requireNonNullElse(obj, defaultObj)`: nhận một giá trị mặc định đã có sẵn.
-- `Objects.requireNonNullElseGet(obj, supplier)`: nhận một `Supplier` để tạo giá trị mặc định khi cần.
+- `Objects.requireNonNullElse(obj, defaultObj)`: takes an already-available default value.
+- `Objects.requireNonNullElseGet(obj, supplier)`: takes a `Supplier` to create the default value when needed.
 
-Cả hai đều trả về giá trị khác null nếu hoàn tất bình thường. Nếu giá trị đầu vào null và giá trị thay thế cũng không cung cấp được một giá trị khác null, phương thức ném `NullPointerException`.
+Both return a non-null value if they complete normally. If the input value is null and the fallback also fails to provide a non-null value, the method throws `NullPointerException`.
 
-## 2. Quy tắc của requireNonNullElse
+## 2. Rules of requireNonNullElse
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 public static <T> T requireNonNullElse(T obj, T defaultObj)
 ```
 
-Quy tắc:
+Rules:
 
-1. Nếu `obj` khác null, trả về chính `obj`.
-2. Nếu `obj` là null và `defaultObj` khác null, trả về `defaultObj`.
-3. Nếu cả hai đều null, ném `NullPointerException`.
+1. If `obj` is non-null, return `obj` itself.
+2. If `obj` is null and `defaultObj` is non-null, return `defaultObj`.
+3. If both are null, throw `NullPointerException`.
 
-Giá trị mặc định có thể là hằng số, biến đã tính sẵn hoặc kết quả của một lời gọi phương thức.
+The default value can be a constant, a precomputed variable, or the result of a method call.
 
 ```java
 String configuredName = "Ada";
@@ -37,35 +37,35 @@ String fallbackName =
         Objects.requireNonNullElse(missingName, "Guest");
 ```
 
-Kết quả tương ứng là `"Ada"` và `"Guest"`. Trong trường hợp đầu, giá trị mặc định không được chọn. Trong trường hợp thứ hai, nó được trả về vì giá trị chính là null.
+The results are `"Ada"` and `"Guest"`, respectively. In the first case, the default value is not chosen. In the second case, it is returned because the primary value is null.
 
-Một điểm quan trọng: Java đánh giá tất cả biểu thức đối số trước khi gọi phương thức. Vì vậy, nếu viết:
+An important point: Java evaluates all argument expressions before invoking a method. Therefore, if you write:
 
 ```java
 String name = Objects.requireNonNullElse(
         configuredName, loadDefaultName());
 ```
 
-thì `loadDefaultName()` vẫn chạy ngay cả khi `configuredName` khác null. Đây là đánh giá eager (đánh giá trước). Nếu việc tạo mặc định tốn tài nguyên hoặc có tác dụng phụ, chương trình có thể thực hiện công việc không cần thiết.
+then `loadDefaultName()` still runs even when `configuredName` is non-null. This is eager evaluation. If creating the default consumes resources or has side effects, the program may perform unnecessary work.
 
-## 3. Quy tắc của requireNonNullElseGet
+## 3. Rules of requireNonNullElseGet
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 public static <T> T requireNonNullElseGet(
         T obj, Supplier<? extends T> supplier)
 ```
 
-`Supplier` là functional interface trong `java.util.function`. Phương thức `get()` không nhận đối số và trả về một giá trị. Lambda không tham số như `() -> loadDefaultName()` có thể được dùng làm Supplier.
+`Supplier` is a functional interface in `java.util.function`. Its `get()` method takes no arguments and returns a value. A parameterless lambda such as `() -> loadDefaultName()` can be used as a Supplier.
 
-Quy tắc:
+Rules:
 
-1. Nếu `obj` khác null, trả về `obj` và không gọi supplier.
-2. Nếu `obj` là null, gọi `supplier.get()` và trả về kết quả nếu kết quả khác null.
-3. Nếu `obj` là null nhưng supplier là null, hoặc supplier trả về null, ném `NullPointerException`.
+1. If `obj` is non-null, return `obj` and do not call the supplier.
+2. If `obj` is null, call `supplier.get()` and return the result if the result is non-null.
+3. If `obj` is null and the supplier is null, or the supplier returns null, throw `NullPointerException`.
 
-Ví dụ:
+Example:
 
 ```java
 String displayName = Objects.requireNonNullElseGet(
@@ -73,28 +73,28 @@ String displayName = Objects.requireNonNullElseGet(
         () -> loadDefaultName());
 ```
 
-Nếu `configuredName` có giá trị, lambda không được thực thi. Nếu `configuredName` là null, lambda chạy để tạo giá trị thay thế. Đây là đánh giá lazy (chỉ đánh giá khi cần).
+If `configuredName` has a value, the lambda is not executed. If `configuredName` is null, the lambda runs to produce the fallback value. This is lazy evaluation (evaluating only when needed).
 
-Supplier không tự bảo đảm kết quả khác null. Chính hợp đồng của `requireNonNullElseGet` yêu cầu kết quả supplier phải khác null khi supplier được gọi. Nếu supplier ném một unchecked exception, ngoại lệ đó được truyền ra cho bên gọi.
+A supplier does not by itself guarantee a non-null result. The contract of `requireNonNullElseGet` itself requires the supplier's result to be non-null when the supplier is called. If the supplier throws an unchecked exception, that exception propagates to the caller.
 
-## 4. So sánh hai cách cung cấp giá trị mặc định
+## 4. Comparing the Two Ways of Providing a Default Value
 
-| Tiêu chí | `requireNonNullElse` | `requireNonNullElseGet` |
+| Criterion | `requireNonNullElse` | `requireNonNullElseGet` |
 |---|---|---|
-| Đối số thứ hai | Giá trị `T` | `Supplier<? extends T>` |
-| Cách đánh giá | Biểu thức mặc định được đánh giá trước lời gọi | Supplier chỉ chạy khi `obj` là null |
-| Khi `obj` khác null | Trả về `obj`; giá trị mặc định đã được tính | Trả về `obj`; supplier không được gọi |
-| Khi `obj` là null | Dùng `defaultObj` | Gọi `supplier.get()` |
-| Giá trị thay thế null | Ném `NullPointerException` nếu cả hai giá trị null | Ném `NullPointerException` nếu supplier null hoặc trả null khi cần |
-| Trường hợp phù hợp | Mặc định đơn giản, rẻ và có sẵn | Mặc định cần tính toán, truy cập dữ liệu hoặc chỉ nên tạo khi cần |
+| Second argument | Value `T` | `Supplier<? extends T>` |
+| Evaluation behavior | Default expression is evaluated before the call | Supplier only runs when `obj` is null |
+| When `obj` is non-null | Returns `obj`; default value has already been computed | Returns `obj`; supplier is not called |
+| When `obj` is null | Uses `defaultObj` | Calls `supplier.get()` |
+| Null fallback value | Throws `NullPointerException` if both values are null | Throws `NullPointerException` if supplier is null or returns null when needed |
+| Suitable case | Simple, cheap, and already-available default | Default needs computation, data access, or should only be created when needed |
 
-Dùng `requireNonNullElse` khi giá trị dự phòng đã có sẵn và không gây chi phí đáng kể. Dùng `requireNonNullElseGet` khi muốn trì hoãn việc tạo giá trị, tránh I/O hoặc tránh tác dụng phụ không cần thiết.
+Use `requireNonNullElse` when the fallback value is already available and incurs no significant cost. Use `requireNonNullElseGet` when you want to defer value creation, avoid I/O, or avoid unnecessary side effects.
 
-Không nên tạo Supplier chỉ để bọc một hằng số đơn giản. Lambda không làm cho mã tốt hơn nếu không có lợi ích về đánh giá trì hoãn hoặc cách tổ chức logic.
+Do not create a Supplier just to wrap a simple constant. A lambda does not make code better if there is no benefit in lazy evaluation or logic organization.
 
-## 5. Ví dụ chạy được: eager, lazy và các trường hợp null
+## 5. Runnable Example: Eager, Lazy, and Null Cases
 
-Chương trình sau kiểm tra giá trị đầu vào, cách đánh giá mặc định và các trường hợp không thể tạo giá trị thay thế hợp lệ.
+The following program tests input values, default evaluation behavior, and cases where a valid fallback value cannot be produced.
 
 ```java
 import java.util.Objects;
@@ -146,14 +146,14 @@ public class RequireDefaultSupplierDemo {
 }
 ```
 
-Lưu mã nguồn trong `RequireDefaultSupplierDemo.java`, sau đó biên dịch và chạy bằng Java 17 trở lên:
+Save the source code in `RequireDefaultSupplierDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all RequireDefaultSupplierDemo.java
 java RequireDefaultSupplierDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 present = Ada
@@ -168,13 +168,13 @@ both values null = NullPointerException
 supplier returned null = NullPointerException
 ```
 
-Bộ đếm cho thấy `loadFallback` được gọi một lần khi truyền trực tiếp vào `requireNonNullElse`, dù giá trị chính đã là `"ready"`. Với `requireNonNullElseGet`, supplier chưa được gọi khi giá trị chính khác null; nó chỉ được gọi khi đầu vào là null.
+The counters show that `loadFallback` is called once when passed directly to `requireNonNullElse`, even though the primary value is already `"ready"`. With `requireNonNullElseGet`, the supplier is not called when the primary value is non-null; it is only called when the input is null.
 
-## 6. Supplier được gọi khi nào và bao nhiêu lần?
+## 6. When and How Many Times Is the Supplier Called?
 
-`requireNonNullElseGet` không lưu cache kết quả của supplier. Mỗi lần gọi phương thức với đối số đầu tiên là null, supplier được gọi trong lần gọi đó.
+`requireNonNullElseGet` does not cache the supplier's result. Each time the method is called with a null first argument, the supplier is invoked during that call.
 
-Ví dụ:
+Example:
 
 ```java
 Supplier<String> supplier = this::loadFromDatabase;
@@ -183,42 +183,42 @@ String first = Objects.requireNonNullElseGet(null, supplier);
 String second = Objects.requireNonNullElseGet(null, supplier);
 ```
 
-Nếu cả hai lời gọi đều đi vào nhánh dự phòng, `loadFromDatabase` chạy hai lần. Nếu cần tái sử dụng một giá trị đã tính, hãy lưu kết quả vào biến hoặc một cache có vòng đời được thiết kế rõ ràng.
+If both calls take the fallback branch, `loadFromDatabase` runs twice. If you need to reuse a computed value, store the result in a variable or a cache with a clearly designed lifecycle.
 
-Supplier cũng có thể chứa I/O hoặc logic có tác dụng phụ. Chỉ đặt các thao tác đó trong supplier khi chúng thực sự cần được trì hoãn và khi việc gọi lại chúng là an toàn theo thiết kế.
+A supplier can also contain I/O or logic with side effects. Only place such operations in a supplier when they truly need to be deferred and when invoking them repeatedly is safe by design.
 
-## 7. So sánh với Optional và requireNonNull
+## 7. Comparison with Optional and requireNonNull
 
-Có thể dùng `Optional` để biểu diễn giá trị có thể vắng mặt:
+`Optional` can be used to represent a value that may be absent:
 
 ```java
 String name = Optional.ofNullable(configuredName)
         .orElse("Guest");
 ```
 
-`Optional.orElse(defaultValue)` cũng đánh giá biểu thức mặc định trước lời gọi. Nếu cần đánh giá trì hoãn, dùng `orElseGet(supplier)`.
+`Optional.orElse(defaultValue)` also evaluates the default expression before the call. If lazy evaluation is needed, use `orElseGet(supplier)`.
 
-Tuy nhiên, `Optional.orElse` có thể trả về null nếu Optional rỗng và giá trị mặc định là null. `Optional.orElseGet` cũng có thể trả về null nếu supplier trả null. Trong khi đó, `Objects.requireNonNullElse` và `requireNonNullElseGet` yêu cầu kết quả thay thế khác null khi cần dùng giá trị đó.
+However, `Optional.orElse` can return null if the Optional is empty and the default value is null. `Optional.orElseGet` can also return null if the supplier returns null. In contrast, `Objects.requireNonNullElse` and `requireNonNullElseGet` require the fallback result to be non-null when that value is needed.
 
-Nếu null là dữ liệu không hợp lệ và không có giá trị mặc định phù hợp, dùng `Objects.requireNonNull(value)` để ném ngoại lệ tại điểm kiểm tra. Phương thức này kiểm tra điều kiện bắt buộc khác null, không tạo giá trị thay thế.
+If null is invalid data and there is no appropriate default value, use `Objects.requireNonNull(value)` to throw an exception at the check point. That method checks a mandatory non-null precondition rather than producing a fallback value.
 
-## 8. Lỗi thường gặp và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-- **Truyền hai giá trị null:** `requireNonNullElse(null, null)` không thể chọn giá trị hợp lệ và ném `NullPointerException`.
-- **Supplier trả null:** khi giá trị đầu vào null, supplier phải trả về một giá trị khác null.
-- **Nhầm eager với lazy:** truyền `loadDefault()` trực tiếp vào `requireNonNullElse` không trì hoãn lời gọi; cần lambda hoặc method reference với `requireNonNullElseGet`.
-- **Tạo Supplier không cần thiết:** nếu giá trị mặc định là hằng số hoặc đã có sẵn, dùng phương thức nhận giá trị trực tiếp.
-- **Cho rằng Supplier được cache:** supplier có thể được gọi lại ở mỗi lần cần fallback; API không ghi nhớ kết quả.
-- **Che giấu lỗi cấu hình:** nếu fallback cũng không hợp lệ, đừng dùng một giá trị giả để che lỗi. Hãy để ngoại lệ hoặc xác thực dữ liệu theo hợp đồng của ứng dụng.
+- **Passing two null values:** `requireNonNullElse(null, null)` cannot choose a valid value and throws `NullPointerException`.
+- **Supplier returning null:** when the input value is null, the supplier must return a non-null value.
+- **Confusing eager with lazy:** passing `loadDefault()` directly into `requireNonNullElse` does not defer the call; a lambda or method reference with `requireNonNullElseGet` is required.
+- **Creating an unnecessary Supplier:** if the default value is a constant or already available, use the method that accepts a direct value.
+- **Assuming the Supplier is cached:** the supplier can be called again each time a fallback is needed; the API does not memoize results.
+- **Masking configuration errors:** if the fallback is also invalid, do not use a dummy value to hide the error. Let the exception propagate or validate the data according to the application's contract.
 
-## 9. Checklist lựa chọn API
+## 9. API Selection Checklist
 
-1. Giá trị chính có thể null không?
-2. Nếu giá trị chính null, có một fallback chắc chắn khác null không?
-3. Fallback đã có sẵn hay phải tính toán?
-4. Việc tạo fallback có tốn chi phí hoặc có tác dụng phụ không?
-5. Nếu fallback cần trì hoãn, supplier có trả về giá trị khác null không?
-6. Supplier có an toàn khi được gọi nhiều lần không?
-7. Nếu không có fallback hợp lệ, ứng dụng có nên ném ngoại lệ ngay tại điểm kiểm tra không?
+1. Can the primary value be null?
+2. If the primary value is null, is there a fallback guaranteed to be non-null?
+3. Is the fallback already available or does it have to be computed?
+4. Is creating the fallback expensive or does it have side effects?
+5. If the fallback needs to be lazy, does the supplier return a non-null value?
+6. Is the supplier safe when called multiple times?
+7. If there is no valid fallback, should the application throw an exception immediately at the check point?
 
-`Objects.requireNonNullElse` và `Objects.requireNonNullElseGet` đều là API Java 9 để chọn giá trị thay thế khác null. Khác biệt cốt lõi nằm ở cách cung cấp fallback: một bên nhận giá trị đã được đánh giá, bên kia nhận Supplier để chỉ tạo giá trị khi đầu vào thực sự null.
+`Objects.requireNonNullElse` and `Objects.requireNonNullElseGet` are both Java 9 APIs for selecting a non-null fallback value. The core difference lies in how the fallback is provided: one accepts an already-evaluated value, while the other accepts a Supplier to create the value only when the input is actually null.

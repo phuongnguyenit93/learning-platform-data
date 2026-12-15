@@ -1,92 +1,92 @@
-# Lập tiêu chí nghiệm thu khi áp dụng tính năng Java 16 vào ứng dụng
+# Defining Acceptance Criteria When Adopting Java 16 Features in an Application
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Chuyển các tính năng Java 16 đã chính thức thành tiêu chí nghiệm thu có thể kiểm chứng trước khi phát hành. Nội dung tập trung vào record, pattern matching cho instanceof, Stream API, đóng gói ứng dụng và thay đổi nền tảng vẫn có ý nghĩa trên JDK hiện đại.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Turn finalized Java 16 features into verifiable pre-release acceptance criteria. Focuses on records, pattern matching for `instanceof`, the Stream API, application packaging, and platform changes that remain relevant on modern JDKs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Viết tiêu chí nghiệm thu có điều kiện, hành động và kết quả quan sát được.
-2. Đặt tiêu chí riêng cho record, pattern matching và Stream API.
-3. Xác minh baseline Java, tương thích mã nguồn/nhị phân/hành vi và runtime được hỗ trợ.
-4. Đánh giá đóng gói bằng jpackage và runtime image theo nhu cầu triển khai.
-5. Kiểm tra truy cập API nội bộ, bảo mật, hiệu năng và khả năng vận hành.
-6. Tạo release gate trong CI để chỉ phát hành khi các tiêu chí quan trọng đều đạt.
+1. Write acceptance criteria with explicit preconditions, actions, and observable outcomes.
+2. Define specific criteria for records, pattern matching, and the Stream API.
+3. Verify the Java baseline, source/binary/behavioral compatibility, and supported runtimes.
+4. Evaluate packaging with `jpackage` and runtime images according to deployment needs.
+5. Audit internal API access, security, performance, and operational readiness.
+6. Establish CI release gates so releases proceed only when critical criteria pass.
 
-## 1. Nghiệm thu tính năng có nghĩa là gì?
+## 1. What Does Feature Acceptance Mean?
 
-Một tính năng được áp dụng thành công khi nó giải quyết đúng nhu cầu, giữ đúng hợp đồng của ứng dụng và có thể vận hành an toàn trong môi trường đích. Việc mã nguồn biên dịch được chỉ là một điều kiện ban đầu.
+A feature is successfully adopted when it solves the intended requirement, upholds the application's contracts, and operates safely in the target environment. Source code compiling cleanly is only an initial condition.
 
-Với một thay đổi dựa trên Java 16, cần trả lời:
+For any change relying on Java 16 features, answer:
 
-- **Đúng chức năng:** kết quả và ngoại lệ có khớp yêu cầu nghiệp vụ không?
-- **Đúng nền tảng:** JDK, ngôn ngữ, API và runtime tối thiểu có được xác định rõ không?
-- **Tương thích:** mã nguồn, thư viện đã biên dịch và hành vi ứng dụng có còn phù hợp không?
-- **Đóng gói được:** artifact cài đặt có chứa đúng ứng dụng, runtime và tài nguyên cần thiết không?
-- **An toàn:** không dựa vào API nội bộ hoặc cấu hình mở quyền truy cập không cần thiết?
-- **Vận hành được:** có log, health check, khả năng cập nhật và rollback không?
+- **Functional correctness:** do outputs and exceptions match business requirements?
+- **Platform clarity:** are the JDK, language level, API baseline, and minimum runtime explicitly defined?
+- **Compatibility:** do source code, pre-compiled libraries, and application behavior remain valid?
+- **Packagability:** does the distributable artifact include the right app, runtime, and resources?
+- **Security:** does it avoid internal APIs or unnecessary access-opening flags?
+- **Operability:** are logging, health checks, updates, and rollback covered?
 
-Tiêu chí nghiệm thu nên viết sao cho một người khác có thể thực hiện và kết luận PASS/FAIL mà không cần đoán ý định của tác giả.
+Acceptance criteria should be written so someone else can execute them and reach a clear PASS/FAIL verdict without guessing the author's intent.
 
-### Mẫu viết tiêu chí
+### Criterion Template
 
-Một tiêu chí rõ ràng có ba phần:
+A clear criterion has three parts:
 
-1. **Điều kiện:** trạng thái hoặc dữ liệu đầu vào.
-2. **Hành động:** thao tác người dùng hoặc hệ thống thực hiện.
-3. **Kết quả quan sát:** giá trị trả về, trạng thái, ngoại lệ hoặc bằng chứng kiểm tra.
+1. **Condition (Given):** input state or data.
+2. **Action (When):** action performed by a user or system.
+3. **Observable outcome (Then):** return value, state, exception, or verification evidence.
 
-Ví dụ:
+Example:
 
 ```text
-Given: Một OrderLine có sku hợp lệ, quantity = 2 và unitPrice = 10.00.
-When: Ứng dụng tạo record và tính subtotal.
-Then: sku được chuẩn hóa, subtotal bằng 20.00 và dữ liệu không bị thay đổi ngoài ý muốn.
+Given: An OrderLine with a valid sku, quantity = 2, and unitPrice = 10.00.
+When: The application constructs the record and computes subtotal.
+Then: sku is normalized, subtotal equals 20.00, and the data cannot be mutated unexpectedly.
 ```
 
-Tránh tiêu chí như “record hoạt động tốt” hoặc “Stream chạy nhanh”. Các câu này không xác định dữ liệu, hành vi hay ngưỡng để nghiệm thu.
+Avoid vague criteria such as "record works well" or "Stream runs fast." Those statements lack data, behavior, or thresholds to evaluate.
 
-## 2. Xác định phạm vi và baseline trước khi áp dụng
+## 2. Defining Scope and Baseline Before Adoption
 
-Java 16 là feature release không thuộc nhóm LTS và đã hết vòng đời cập nhật. Những tính năng chính thức của nó vẫn hữu ích trên JDK mới, nhưng không nên chọn runtime Java 16 làm mặc định cho hệ thống mới.
+Java 16 was a non-LTS feature release and is past its update lifecycle. Its finalized features remain useful on newer JDKs, though a Java 16 runtime should not be the default for new systems.
 
-Trước khi triển khai:
+Before implementation:
 
-1. Ghi rõ JDK LTS và nhà cung cấp được tổ chức hỗ trợ.
-2. Ghi rõ baseline ngôn ngữ/API và runtime nhỏ nhất mà ứng dụng thực sự cần hỗ trợ.
-3. Nếu cần kiểm tra mã theo Java 16, dùng compiler JDK hiện đại với `--release 16`.
-4. Xác minh framework, thư viện, agent, build tool và môi trường triển khai hỗ trợ JDK đã chọn.
-5. Không bật preview hoặc incubator API để nghiệm thu những tính năng đã final ở Java 16.
+1. Specify the LTS JDK and vendor supported by your organization.
+2. Specify the language/API baseline and the minimum runtime the application genuinely needs to support.
+3. If validating code against Java 16, use a modern JDK compiler with `--release 16`.
+4. Verify that frameworks, libraries, agents, build tools, and deployment environments support the chosen JDK.
+5. Do not enable preview or incubator APIs to sign off on features finalized in Java 16.
 
-### Bảng xác định môi trường
+### Environment Specification Table
 
-| Thành phần | Thông tin cần ghi | Bằng chứng |
+| Component | Information to Record | Evidence |
 | --- | --- | --- |
-| JDK dùng để build | Vendor, major version, bản cập nhật | `java --version`, `javac --version` |
-| Baseline compile | Java release mục tiêu | Log compiler có `--release` |
-| Bytecode | Major version tương ứng baseline | `javap -verbose` |
-| Test runtime | JDK thực thi unit/integration test | Log JVM của test process |
-| Production runtime | JDK thực tế trên server/container/desktop | `java.home`, `java.version` khi ứng dụng khởi động |
-| Dependencies | Phiên bản và JDK tối thiểu | Dependency tree, release notes, ma trận hỗ trợ |
-| Đóng gói | Runtime image hoặc gói cài đặt | Kiểm thử artifact trên môi trường đích |
+| Build JDK | Vendor, major version, update level | `java --version`, `javac --version` |
+| Compile baseline | Target Java release | Compiler log showing `--release` |
+| Bytecode | Major version matching baseline | `javap -verbose` |
+| Test runtime | JDK executing unit/integration tests | Test process JVM logs |
+| Production runtime | Actual JDK on server/container/desktop | `java.home`, `java.version` at app startup |
+| Dependencies | Versions and minimum JDK requirements | Dependency tree, release notes, support matrix |
+| Packaging | Runtime image or installer package | Artifact verification on target environment |
 
-Không mặc định rằng `--release 16` chứng minh ứng dụng chạy được trên mọi runtime Java 16. Tùy chọn này kiểm tra ngôn ngữ, API nền tảng và class file của mã nguồn đang biên dịch; dependency, native library, reflection và hành vi JVM vẫn cần được kiểm tra riêng.
+Do not assume `--release 16` proves an application runs on every Java 16 runtime. That flag validates language, platform APIs, and class files of the compiled source; dependencies, native libraries, reflection, and JVM behavior must still be verified independently.
 
-## 3. Tiêu chí nghiệm thu cho record
+## 3. Acceptance Criteria for Records
 
-Record phù hợp với kiểu dữ liệu mô tả giá trị, có thành phần dữ liệu xác định và không cần danh tính thay đổi theo thời gian. Record đã chính thức từ Java 16.
+Records fit value-oriented data types with defined components and no need for mutable identity over time. Records were finalized in Java 16.
 
-### Tiêu chí thiết kế
+### Design Criteria
 
-- Thành phần record thể hiện đúng dữ liệu tạo nên giá trị của đối tượng.
-- Compact constructor xác thực các invariant ngay khi tạo đối tượng.
-- Dữ liệu bắt buộc được kiểm tra null; dữ liệu chuỗi được chuẩn hóa theo quy tắc nghiệp vụ.
-- Không dùng record cho entity cần identity và trạng thái thay đổi liên tục chỉ vì cú pháp ngắn.
-- Nếu thành phần chứa collection mutable, tạo defensive copy khi hợp đồng yêu cầu tính bất biến.
-- Không giả định record tự tạo deep immutability cho mọi object được tham chiếu.
+- Record components accurately represent the data forming the object's value.
+- Compact constructors validate invariants immediately upon construction.
+- Required values are null-checked; strings are normalized per business rules.
+- Records are not chosen for mutable-state entities needing lifecycle identity merely for concise syntax.
+- If a component holds a mutable collection, make a defensive copy when the contract requires immutability.
+- Do not assume a record automatically provides deep immutability for all referenced objects.
 
-### Ví dụ
+### Example
 
 ```java
 import java.math.BigDecimal;
@@ -114,27 +114,27 @@ public record OrderLine(String sku, int quantity, BigDecimal unitPrice) {
 }
 ```
 
-### Tiêu chí nghiệm thu record
+### Record Acceptance Criteria
 
-| ID | Tiêu chí PASS | Cách kiểm chứng |
+| ID | PASS Criterion | Verification Method |
 | --- | --- | --- |
-| REC-01 | Mọi thành phần biểu diễn dữ liệu thuộc hợp đồng của record | Review tên, kiểu và tài liệu thành phần |
-| REC-02 | Dữ liệu null/không hợp lệ bị từ chối theo hợp đồng đã công bố | Unit test constructor với dữ liệu hợp lệ, null và biên |
-| REC-03 | Giá trị được chuẩn hóa nhất quán | Test accessor sau khi tạo record |
-| REC-04 | Hai record có cùng thành phần theo quy tắc miền dữ liệu so sánh bằng nhau | Test equals/hashCode |
-| REC-05 | Collection đầu vào không thể bị caller sửa để thay đổi trạng thái record | Test defensive copy và danh sách đầu ra |
-| REC-06 | Không vô tình thay đổi public constructor/accessor gây lỗi caller hiện có | Compile caller và kiểm tra binary compatibility khi record là API công khai |
-| REC-07 | Quy tắc số học và scale tiền tệ được xác định rõ | Test BigDecimal theo chính sách scale/rounding |
+| REC-01 | All components represent data belonging to the record's contract | Review names, types, and component docs |
+| REC-02 | Null/invalid inputs are rejected per documented contract | Unit test constructor with valid, null, and boundary inputs |
+| REC-03 | Values are normalized consistently | Test accessors after construction |
+| REC-04 | Two records with matching components per domain rules compare equal | Test `equals` and `hashCode` |
+| REC-05 | Input collections cannot be mutated by callers to alter record state | Test defensive copy and exposed collection |
+| REC-06 | Public constructors/accessors are not inadvertently changed to break callers | Compile callers and check binary compatibility when record is public API |
+| REC-07 | Numeric rules and monetary scale are explicitly defined | Test `BigDecimal` per scale/rounding policy |
 
-### Lưu ý về tương thích
+### Compatibility Note
 
-Thêm, xóa hoặc đổi thứ tự/kiểu record component có thể ảnh hưởng constructor, accessor, equality và caller đã biên dịch. Nếu record là public API hoặc được serialize qua ranh giới hệ thống, cần có tiêu chí riêng cho schema, phiên bản dữ liệu và chiến lược chuyển đổi. Không xem việc thêm một component là thay đổi nội bộ vô hại.
+Adding, removing, or changing the order or type of record components affects constructors, accessors, equality, and pre-compiled callers. If a record is part of a public API or serialized across system boundaries, define explicit criteria for schemas, data versioning, and migration strategies. Do not treat adding a component as a harmless internal edit.
 
-## 4. Tiêu chí nghiệm thu cho pattern matching với instanceof
+## 4. Acceptance Criteria for Pattern Matching with `instanceof`
 
-Pattern matching cho `instanceof` đã chính thức ở Java 16. Nó kết hợp kiểm tra kiểu và khai báo biến pattern, giúp giảm ép kiểu thủ công.
+Pattern matching for `instanceof` became finalized in Java 16. It combines type checking with declaring a pattern variable, reducing manual casts.
 
-Ví dụ:
+Example:
 
 ```java
 public final class OrderFormatter {
@@ -149,42 +149,42 @@ public final class OrderFormatter {
 }
 ```
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| ID | Tiêu chí PASS | Cách kiểm chứng |
+| ID | PASS Criterion | Verification Method |
 | --- | --- | --- |
-| PAT-01 | Nhánh đúng kiểu sử dụng biến pattern và trả kết quả chính xác | Unit test với instance của kiểu đích |
-| PAT-02 | Kiểu không phù hợp đi vào nhánh dự phòng | Test với String hoặc object khác |
-| PAT-03 | Giá trị null được xử lý đúng; `null instanceof Type` cho kết quả false | Unit test null |
-| PAT-04 | Biến pattern chỉ được dùng ở vùng flow scope hợp lệ | Biên dịch với release 16 |
-| PAT-05 | Điều kiện phức hợp có ngoặc và thứ tự logic rõ ràng | Review và test từng nhánh boolean |
-| PAT-06 | Không giữ cast thủ công dư thừa sau pattern matching | Static review hoặc kiểm tra code |
-| PAT-07 | Hành vi với subtype/interface đúng theo hợp đồng | Test các lớp triển khai thực tế |
+| PAT-01 | Matching branch uses the pattern variable and returns the right result | Unit test with target type instance |
+| PAT-02 | Unrelated types enter the fallback branch | Test with `String` or other objects |
+| PAT-03 | `null` is handled properly; `null instanceof Type` evaluates to `false` | Unit test with `null` |
+| PAT-04 | Pattern variable is used only within valid flow scope | Compile with release 16 |
+| PAT-05 | Compound conditions use clear parentheses and logical order | Code review and test each boolean branch |
+| PAT-06 | No redundant manual casts remain after pattern matching | Static review or code inspection |
+| PAT-07 | Subtype/interface behavior matches contract | Test concrete implementations |
 
-Khi kết hợp `&&`, `||` hoặc phủ định, cần đọc kỹ flow scoping và đặt ngoặc để điều kiện không nhập nhằng. Pattern matching cho `instanceof` không đồng nghĩa với pattern matching trong `switch`; không đưa preview switch pattern của Java 16 vào tiêu chí ổn định.
+When combining `&&`, `||`, or negation, carefully verify flow scoping and parenthesize compound conditions to avoid ambiguity. Pattern matching for `instanceof` is not pattern matching in `switch`; do not put Java 16's preview switch pattern syntax into stable acceptance criteria.
 
-## 5. Tiêu chí nghiệm thu cho Stream API
+## 5. Acceptance Criteria for the Stream API
 
-Java 16 bổ sung `Stream.toList()` và `Stream.mapMulti()`. Khi dùng chúng, tiêu chí quan trọng nhất là hợp đồng kết quả, thứ tự, khả năng sửa đổi và xử lý dữ liệu biên.
+Java 16 added `Stream.toList()` and `Stream.mapMulti()`. The most important acceptance criteria govern result contracts, order, mutability, and boundary inputs.
 
-### Tiêu chí cho `Stream.toList()`
+### Criteria for `Stream.toList()`
 
-- Danh sách kết quả chứa đúng các phần tử mong đợi.
-- Nếu nguồn có encounter order, kết quả giữ thứ tự đó.
-- Kết quả không thể sửa qua các thao tác thêm, xóa hoặc thay thế.
-- Nếu nghiệp vụ cần danh sách mutable, tạo bản sao như `new ArrayList<>(stream.toList())`.
-- Không kiểm tra lớp triển khai nội bộ của danh sách.
+- The resulting list contains the exact expected elements.
+- If the source has encounter order, the result preserves that order.
+- The result cannot be modified via add, remove, or replace operations.
+- If business logic needs a mutable list, copy it explicitly, e.g., `new ArrayList<>(stream.toList())`.
+- Tests do not assert on the internal list implementation class.
 
-### Tiêu chí cho `Stream.mapMulti()`
+### Criteria for `Stream.mapMulti()`
 
-- Callback phát đúng 0, 1 hoặc nhiều phần tử cho mỗi phần tử đầu vào.
-- Không phát phần tử khi điều kiện lọc không đạt.
-- Thứ tự phát phần tử đúng với quy tắc nghiệp vụ và ordered source.
-- Đầu vào rỗng, nhóm rỗng và dữ liệu biên được kiểm thử.
-- Không dùng side effect hoặc state dùng chung để thu thập kết quả.
-- Chọn `mapMulti()` hay `flatMap()` theo tính dễ đọc; chỉ tuyên bố cải thiện hiệu năng sau benchmark có kiểm soát.
+- The callback emits exactly 0, 1, or many elements per input element.
+- No element is emitted when filter conditions fail.
+- Emission order conforms to business rules and ordered sources.
+- Empty inputs, empty groups, and boundary data are tested.
+- No side effects or shared mutable state are used to collect results.
+- Choose `mapMulti()` vs. `flatMap()` for readability; claim performance gains only after controlled benchmarking.
 
-### Ví dụ pipeline
+### Pipeline Example
 
 ```java
 import java.util.List;
@@ -204,55 +204,55 @@ public final class OrderQueries {
 }
 ```
 
-### Tiêu chí nghiệm thu Stream
+### Stream Acceptance Criteria
 
-| ID | Tiêu chí PASS | Cách kiểm chứng |
+| ID | PASS Criterion | Verification Method |
 | --- | --- | --- |
-| STR-01 | Tập phần tử đầu ra chính xác | Unit test so sánh nội dung |
-| STR-02 | Ordered source giữ encounter order | Test với danh sách có thứ tự |
-| STR-03 | Mỗi input phát đúng 0..n output | Test trường hợp không phát, một phần tử, nhiều phần tử |
-| STR-04 | Stream rỗng cho kết quả theo hợp đồng | Test empty list và phép reduce |
-| STR-05 | Kết quả từ `toList()` không thể sửa | Test UnsupportedOperationException |
-| STR-06 | Không có side effect làm sai kết quả khi chạy song song | Review pipeline và test nếu dùng parallel |
-| STR-07 | Hiệu năng đạt ngưỡng đã xác định trên dữ liệu đại diện | Benchmark có warmup, nhiều lần đo và môi trường ghi nhận |
+| STR-01 | Output elements are exact | Unit tests asserting contents |
+| STR-02 | Ordered sources preserve encounter order | Test with ordered lists |
+| STR-03 | Each input emits 0..n outputs accurately | Test zero, single, and multiple emissions |
+| STR-04 | Empty streams return contract-compliant results | Test empty list and reductions |
+| STR-05 | `toList()` results are unmodifiable | Test `UnsupportedOperationException` |
+| STR-06 | No side effects corrupt parallel execution | Review pipeline and test if parallel is used |
+| STR-07 | Performance meets defined thresholds on representative data | Benchmark with warmup, multiple runs, and recorded environment |
 
-Không mặc định mọi Stream là ordered. Nếu nguồn hoặc pipeline không bảo đảm thứ tự, tiêu chí cần so sánh nội dung theo tập hợp hoặc định nghĩa thứ tự đầu ra riêng.
+Do not assume every Stream is ordered. If the source or pipeline does not guarantee ordering, criteria should compare contents as sets/bags or define explicit sorting.
 
-## 6. Tiêu chí nghiệm thu đóng gói ứng dụng
+## 6. Acceptance Criteria for Application Packaging
 
-Java 16 đưa `jpackage` thành công cụ đóng gói chính thức (JEP 392). Công cụ này có thể tạo application image hoặc gói cài đặt native phù hợp nền tảng. `jlink` tạo runtime image tùy biến và đã có từ Java 9; không nhầm hai công cụ này là cùng một tính năng mới của Java 16.
+Java 16 finalized `jpackage` as an official packaging tool (JEP 392). It builds platform-specific application images or native installers. `jlink` builds custom runtime images and has existed since Java 9; do not confuse the two as the same new Java 16 feature.
 
-Trước khi chọn cách đóng gói, xác định ứng dụng cần:
+Before choosing a packaging format, determine whether the application needs to:
 
-- Chạy trên máy đã cài JDK/JRE được quản trị tập trung.
-- Mang theo runtime image riêng để giảm phụ thuộc vào Java cài trên máy.
-- Cài đặt như ứng dụng desktop/native package theo hệ điều hành.
-- Phân phối container image cho môi trường server.
+- Run on machines with a centrally managed JDK/JRE.
+- Bundle its own runtime image to reduce reliance on system-installed Java.
+- Install as a native OS desktop package.
+- Distribute as a container image for server deployments.
 
-### Tiêu chí cho jpackage
+### Criteria for `jpackage`
 
-| ID | Tiêu chí PASS | Cách kiểm chứng |
+| ID | PASS Criterion | Verification Method |
 | --- | --- | --- |
-| PKG-01 | Gói chứa đúng phiên bản ứng dụng và tài nguyên cần thiết | Cài trên máy sạch và mở ứng dụng |
-| PKG-02 | Runtime đi kèm hoặc runtime prerequisite được khai báo rõ | Kiểm tra image và chạy khi máy đích không có JDK toàn cục nếu gói tự chứa runtime |
-| PKG-03 | Gói được tạo cho đúng hệ điều hành/kiến trúc | Build và test trên từng nền tảng mục tiêu |
-| PKG-04 | Điểm vào, tên ứng dụng, version, icon và metadata đúng | Kiểm tra installer/app image sau khi tạo |
-| PKG-05 | Cài đặt, khởi chạy, nâng cấp và gỡ cài đặt thành công | Test lifecycle trên máy thử sạch |
-| PKG-06 | File cấu hình, log và dữ liệu người dùng nằm đúng vị trí | Kiểm tra quyền và đường dẫn sau cài đặt |
-| PKG-07 | Gói được ký theo chính sách phân phối của nền tảng khi cần | Xác minh chữ ký và cảnh báo hệ điều hành |
-| PKG-08 | Có thể xác định runtime và phiên bản ứng dụng khi chẩn đoán | Log phiên bản lúc khởi động |
+| PKG-01 | Package includes the intended app version and required resources | Install on a clean machine and launch the app |
+| PKG-02 | Bundled runtime or runtime prerequisite is explicitly declared | Inspect image and run without global JDK when self-contained |
+| PKG-03 | Package is built for the right OS and architecture | Build and test on each target platform |
+| PKG-04 | Entry point, app name, version, icon, and metadata are accurate | Inspect generated installer/app image |
+| PKG-05 | Install, launch, upgrade, and uninstall succeed | Test full lifecycle on a clean test machine |
+| PKG-06 | Config files, logs, and user data reside in proper directories | Verify permissions and paths after install |
+| PKG-07 | Package is signed per platform distribution policy when required | Verify signatures and OS prompts |
+| PKG-08 | Runtime and app version can be identified during diagnostics | Log version info at startup |
 
-### Phân biệt application image và installer
+### Distinguishing Application Images and Installers
 
-- **Application image:** thư mục ứng dụng có launcher và thành phần cần để chạy; phù hợp để kiểm thử hoặc phân phối theo cách tổ chức quản lý.
-- **Native installer:** gói cài đặt theo định dạng của nền tảng, ví dụ định dạng installer tương ứng trên Windows, macOS hoặc Linux.
-- **Runtime image:** tập thành phần runtime được tạo bằng `jlink` hoặc được cung cấp cho công cụ đóng gói; cần có đúng module ứng dụng sử dụng.
+- **Application image:** a directory containing a launcher and components needed to run; suitable for testing or organization-managed distribution.
+- **Native installer:** an OS-native package format, such as the corresponding installer formats on Windows, macOS, or Linux.
+- **Runtime image:** a set of runtime components built with `jlink` or passed to packaging tools; must contain all modules the application uses.
 
-`jpackage` tạo đầu ra theo nền tảng đích. Hãy build trên hệ điều hành/kiến trúc phù hợp và kiểm thử gói trên môi trường sạch tương ứng; không giả định một installer native có thể tạo một lần rồi chạy nguyên trạng trên mọi hệ điều hành.
+`jpackage` produces output for the target platform. Build on the corresponding OS/architecture and test the package on a matching clean environment; do not assume one native installer can be built once and run unmodified across every OS.
 
-### Ví dụ lệnh đóng gói
+### Example Packaging Commands
 
-Ví dụ tạo application image từ JAR:
+Example creating an application image from a JAR:
 
 ```bash
 jpackage \
@@ -263,7 +263,7 @@ jpackage \
   --main-class vn.example.orders.Main
 ```
 
-Ví dụ tạo runtime image tối thiểu trước:
+Example building a minimal runtime image first:
 
 ```bash
 jlink \
@@ -271,45 +271,45 @@ jlink \
   --output runtime-image
 ```
 
-Danh sách module ở đây chỉ là ví dụ; cần xác định module thực tế từ ứng dụng và dependency. Nếu dùng runtime image riêng, cấu hình đóng gói để sử dụng đúng image đó, rồi test toàn bộ luồng khởi động và chức năng. Không thêm hoặc bỏ module chỉ dựa trên ví dụ.
+The module list here is only an example; determine actual modules from your application and dependencies. When using a custom runtime image, configure packaging to bundle that exact image and test the entire startup and feature flow. Do not add or omit modules solely by copying examples.
 
-### Tiêu chí cho jlink/runtime image
+### Criteria for `jlink` / Runtime Images
 
-- Tất cả module cần thiết của ứng dụng và dependency đều có trong image.
-- Không loại module đang được nạp động, dùng qua service loading hoặc reflection.
-- Kích thước image đạt ngân sách đã đặt nhưng vẫn giữ đầy đủ chức năng.
-- Ứng dụng khởi chạy trên máy sạch không dựa vào JDK khác ngoài runtime đã đóng gói.
-- Cập nhật JDK/runtime image được thực hiện theo quy trình vá bảo mật.
+- All modules required by the application and its dependencies are present in the image.
+- Modules loaded dynamically, via service loading, or via reflection are not stripped out.
+- Image size fits within budget while keeping full functionality.
+- The application starts on a clean machine without relying on any external JDK.
+- JDK/runtime image updates follow security patching procedures.
 
-Không xem runtime image nhỏ nhất là mục tiêu duy nhất. Ưu tiên tính đầy đủ, khả năng cập nhật và khả năng chẩn đoán.
+Do not make smallest image size the sole goal. Prioritize completeness, patchability, and diagnosability.
 
-## 7. Tiêu chí nghiệm thu thay đổi nền tảng và đóng gói mạnh
+## 7. Acceptance Criteria for Platform Changes and Strong Encapsulation
 
-Java 16 thay đổi mặc định về đóng gói mạnh các thành phần nội bộ JDK theo JEP 396; Java 17 tiếp tục siết chặt theo JEP 403. Ứng dụng và thư viện nên dựa vào API công khai, có tài liệu thay vì truy cập nội bộ.
+Java 16 changed the default to strongly encapsulate internal JDK components under JEP 396; Java 17 tightened it further under JEP 403. Applications and libraries should rely on public, documented APIs instead of internal access.
 
-### Tiêu chí
+### Criteria
 
-| ID | Tiêu chí PASS | Cách kiểm chứng |
+| ID | PASS Criterion | Verification Method |
 | --- | --- | --- |
-| JVM-01 | Không còn phụ thuộc ngoài ý muốn vào API nội bộ JDK | Chạy `jdeps --jdk-internals` trên artifact |
-| JVM-02 | Reflection vào package của module khác chỉ diễn ra khi có hợp đồng và quyền rõ ràng | Integration test trên JDK đích, kiểm tra `InaccessibleObjectException` |
-| JVM-03 | Không cần mở rộng quyền truy cập toàn cục để ứng dụng hoạt động | Kiểm tra JVM arguments và cấu hình module |
-| JVM-04 | Các dependency/agent hỗ trợ JDK mục tiêu | Ma trận tương thích và test với agent bật |
-| JVM-05 | Không phụ thuộc cờ mở khóa truy cập đã lỗi thời hoặc chỉ dùng tạm | Kiểm tra script khởi chạy và cấu hình deployment |
+| JVM-01 | No unintended dependencies on internal JDK APIs | Run `jdeps --jdk-internals` on artifacts |
+| JVM-02 | Reflection into other modules occurs only with explicit contracts and permissions | Integration tests on target JDK checking for `InaccessibleObjectException` |
+| JVM-03 | No global access-opening flags are needed to run the app | Review JVM arguments and module config |
+| JVM-04 | Dependencies and agents support the target JDK | Support matrix and tests with agents enabled |
+| JVM-05 | No reliance on obsolete or temporary access-opening flags | Audit launch scripts and deployment config |
 
-Chạy:
+Run:
 
 ```bash
 jdeps --jdk-internals application.jar
 ```
 
-`jdeps` giúp phát hiện một số phụ thuộc tĩnh vào API nội bộ. Nó không tìm được mọi truy cập reflection, tên lớp được tạo động hoặc hành vi native. Vì vậy, cần kết hợp kiểm tra tĩnh với integration test và log trên runtime thực tế.
+`jdeps` detects static references to internal APIs. It cannot catch every reflective access, dynamically constructed class name, or native behavior. Combine static scans with integration tests and logs on the real runtime.
 
-Nếu một thư viện cũ yêu cầu mở package bằng tùy chọn module, hãy xác định package và module cụ thể, ghi lại lý do, giới hạn phạm vi, kiểm thử trên JDK đích và có kế hoạch nâng thư viện. Không coi việc thêm nhiều cờ mở quyền truy cập là tiêu chí nghiệm thu đạt.
+If a legacy library requires opening a package via module flags, specify the exact module and package, document the reason, scope it tightly, test on the target JDK, and schedule a library upgrade. Never treat piling on access-opening flags as passing acceptance criteria.
 
-### Charset và dữ liệu
+### Charsets and Data
 
-JEP 400 chuẩn hóa charset mặc định thành UTF-8 từ Java 18. Ứng dụng cần định dạng dữ liệu ổn định nên chỉ rõ charset thay vì phụ thuộc môi trường.
+JEP 400 standardized the default charset to UTF-8 starting in Java 18. Applications requiring stable data formats should specify charsets explicitly rather than depending on environment defaults.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -322,90 +322,90 @@ String content = Files.readString(
 );
 ```
 
-Tiêu chí nghiệm thu:
+Acceptance criteria:
 
-- Encoding của file, giao thức và dữ liệu được ghi rõ trong hợp đồng.
-- Test có ký tự tiếng Việt và ký tự ngoài ASCII.
-- Đọc/ghi trên môi trường Windows, Linux và macOS cho kết quả nhất quán nếu ứng dụng hỗ trợ các nền tảng đó.
-- Không thay đổi dữ liệu cũ khi nâng JDK hoặc thay đổi môi trường triển khai.
+- File, protocol, and data encodings are documented explicitly in contracts.
+- Tests include Vietnamese characters and non-ASCII text.
+- Read/write operations produce identical results across Windows, Linux, and macOS where supported.
+- Legacy data is not altered across JDK upgrades or deployment environment changes.
 
-## 8. Tiêu chí bảo mật, hiệu năng và khả năng vận hành
+## 8. Security, Performance, and Operability Criteria
 
-Tính năng ngôn ngữ có thể đúng nhưng ứng dụng vẫn không đạt yêu cầu sản phẩm nếu tạo rủi ro bảo mật, hiệu năng hoặc vận hành.
+Language usage may be valid while the application still fails production standards if it introduces security, performance, or operational risks.
 
-### Bảo mật
+### Security
 
-- Không log dữ liệu nhạy cảm từ record hoặc `toString()` nếu record chứa thông tin cá nhân, token hay bí mật.
-- Kiểm tra đầu vào và invariant trước khi đưa dữ liệu vào Stream pipeline.
-- Không dùng side effect không kiểm soát trong pipeline, đặc biệt khi chuyển sang parallel stream.
-- Dependency và JDK runtime nhận bản vá theo chính sách hỗ trợ.
-- Gói cài đặt và artifact được lưu trữ, ký và phân phối theo quy trình tin cậy của tổ chức.
-- Quyền file, thư mục dữ liệu và quyền tiến trình ở mức tối thiểu cần thiết.
+- Do not log sensitive data from records or `toString()` when a record contains personal data, tokens, or secrets.
+- Validate inputs and invariants before passing data into Stream pipelines.
+- Avoid uncontrolled side effects inside pipelines, especially when switching to parallel streams.
+- Keep dependencies and the JDK runtime patched under support policies.
+- Store, sign, and distribute installers and artifacts through your organization's trusted pipeline.
+- Enforce least-privilege permissions on files, data directories, and processes.
 
-### Hiệu năng
+### Performance
 
-Đặt ngưỡng dựa trên workload thật, không dựa trên nhận định rằng cú pháp mới chắc chắn nhanh hơn.
+Set thresholds from realistic workloads rather than assuming newer syntax is automatically faster.
 
-| Chỉ số | Tiêu chí mẫu | Bằng chứng |
+| Metric | Sample Criterion | Evidence |
 | --- | --- | --- |
-| Latency | P95/P99 không vượt ngân sách của endpoint | Benchmark/load test trước và sau |
-| Throughput | Đạt tải mục tiêu với dữ liệu đại diện | Load test có ghi nhận cấu hình |
-| Memory | Heap và allocation không vượt ngân sách | Profiling/JFR hoặc công cụ quan sát phù hợp |
-| Startup | Thời gian khởi động đạt SLO | Đo nhiều lần trong môi trường tương đương |
-| Package size | Runtime image nằm trong giới hạn phân phối | Đo artifact cuối, không chỉ JAR |
+| Latency | P95/P99 stays within endpoint budget | Before/after benchmarks or load tests |
+| Throughput | Meets target load with representative data | Load test with recorded configuration |
+| Memory | Heap and allocation stay within budget | Profiling/JFR or suitable observability tools |
+| Startup | Startup duration meets SLO | Measured repeatedly in a comparable environment |
+| Package size | Runtime image fits distribution limits | Measured on final artifact, not just the JAR |
 
-Khi benchmark `mapMulti()` so với `flatMap()`, dùng cùng dữ liệu, cùng JDK, cùng cấu hình, warmup phù hợp và nhiều lần đo. Không biến một microbenchmark đơn lẻ thành cam kết hiệu năng sản phẩm.
+When benchmarking `mapMulti()` against `flatMap()`, use identical data, JDK, configuration, proper warmup, and multiple iterations. Never turn a single microbenchmark into a production performance guarantee.
 
-### Khả năng vận hành
+### Operability
 
-- Log phiên bản ứng dụng, vendor/JDK version và runtime location khi khởi động.
-- Có health check phản ánh trạng thái phụ thuộc quan trọng.
-- Có hướng dẫn cập nhật runtime và ứng dụng.
-- Có phương án rollback artifact và cấu hình.
-- Có dashboard hoặc log đủ để phát hiện lỗi khởi động, lỗi liên kết và suy giảm hiệu năng.
-- Gói cài đặt không ghi đè dữ liệu người dùng khi nâng cấp hoặc gỡ cài đặt.
+- Log application version, JDK vendor/version, and runtime location on startup.
+- Provide health checks reflecting critical dependencies.
+- Document runtime and application update procedures.
+- Maintain artifact and configuration rollback procedures.
+- Provide dashboards or logs sufficient to detect startup failures, linkage errors, and performance regressions.
+- Ensure installers do not overwrite user data during upgrades or uninstalls.
 
-## 9. Release gate trong CI
+## 9. Release Gates in CI
 
-Đưa tiêu chí quan trọng vào pipeline để kết quả nghiệm thu có thể lặp lại. Mỗi gate cần có lệnh hoặc báo cáo cụ thể; không đánh dấu PASS chỉ vì một bước build kết thúc thành công.
+Automate critical criteria in your pipeline so sign-off is repeatable. Every gate needs a concrete command or report; never mark PASS simply because a build step exited zero.
 
-### Các gate đề xuất
+### Proposed Gates
 
-| Gate | Kiểm tra | Điều kiện PASS |
+| Gate | Check | PASS Condition |
 | --- | --- | --- |
-| GATE-01 — Compile | Build sạch với JDK/toolchain đã phê duyệt và release mục tiêu | Không có lỗi compiler; release được ghi nhận trong log |
-| GATE-02 — Unit tests | Test record, pattern matching và Stream | Tất cả test bắt buộc đạt; không có test bị bỏ qua ngoài kế hoạch |
-| GATE-03 — Compatibility | API baseline, dependency bytecode, source/binary compatibility | Không có dependency vượt runtime tối thiểu; thay đổi public API được đánh giá |
-| GATE-04 — Static checks | `jdeps`, cảnh báo compiler, dependency/security scan | Không còn vi phạm blocker hoặc có ngoại lệ được phê duyệt và theo dõi |
-| GATE-05 — Integration | Chạy với database, filesystem, network, reflection và agent thực tế | Hợp đồng tích hợp đạt trên JDK runtime mục tiêu |
-| GATE-06 — Packaging | Tạo app image/installer/runtime image | Cài, khởi chạy, cập nhật và gỡ cài đặt đạt trên nền tảng hỗ trợ |
-| GATE-07 — Security | Kiểm tra dependency, chữ ký artifact, quyền file và cấu hình runtime | Không còn lỗ hổng blocker; artifact được phát hành từ nguồn tin cậy |
-| GATE-08 — Performance | Benchmark/load test theo SLO | Latency, throughput, memory và startup nằm trong ngân sách |
-| GATE-09 — Operations | Kiểm tra log, health check, rollback và cập nhật runtime | Có thể chẩn đoán, triển khai và quay lui theo runbook |
+| GATE-01 — Compile | Clean build with approved JDK/toolchain and target release | Zero compiler errors; release recorded in logs |
+| GATE-02 — Unit tests | Tests for records, pattern matching, and Streams | All required tests pass; no unplanned skips |
+| GATE-03 — Compatibility | API baseline, dependency bytecode, source/binary compatibility | No dependency exceeds min runtime; public API changes reviewed |
+| GATE-04 — Static checks | `jdeps`, compiler warnings, dependency/security scans | Zero blocker violations or only approved, tracked exceptions |
+| GATE-05 — Integration | Tests with real database, filesystem, network, reflection, and agents | Integration contracts pass on target JDK runtime |
+| GATE-06 — Packaging | Build app image/installer/runtime image | Install, launch, upgrade, and uninstall succeed on supported platforms |
+| GATE-07 — Security | Dependency scan, artifact signature, file permissions, runtime config | Zero blocker vulnerabilities; artifacts built from trusted source |
+| GATE-08 — Performance | Benchmarks/load tests against SLOs | Latency, throughput, memory, and startup within budget |
+| GATE-09 — Operations | Verify logs, health checks, rollback, and runtime updates | Diagnosable, deployable, and reversible per runbook |
 
-### Sơ đồ pipeline
+### Pipeline Diagram
 
 ```mermaid
 flowchart TD
-    A["Commit / Pull Request"] --> B["Build sạch với JDK đã chọn"]
-    B --> C["Compile theo --release"]
+    A["Commit / Pull Request"] --> B["Clean build with chosen JDK"]
+    B --> C["Compile with --release"]
     C --> D["Unit tests"]
-    D --> E["Dependency, API và static checks"]
-    E --> F["Integration tests trên runtime đích"]
-    F --> G["Đóng gói app/runtime image"]
-    G --> H["Test cài đặt và khởi chạy"]
-    H --> I["Security và performance gates"]
-    I --> J{"Tất cả gate bắt buộc đạt?"}
-    J -->|Không| K["Chặn phát hành và lưu bằng chứng lỗi"]
-    J -->|Có| L["Phê duyệt phát hành theo quy trình"]
-    L --> M["Triển khai có quan sát và rollback"]
+    D --> E["Dependency, API, and static checks"]
+    E --> F["Integration tests on target runtime"]
+    F --> G["Package app/runtime image"]
+    G --> H["Install and launch tests"]
+    H --> I["Security and performance gates"]
+    I --> J{"Do all required gates pass?"}
+    J -->|No| K["Block release and archive failure evidence"]
+    J -->|Yes| L["Approve release per workflow"]
+    L --> M["Deploy with observability and rollback"]
 ```
 
-Nếu một gate không áp dụng, ghi rõ lý do và người chịu trách nhiệm chấp nhận rủi ro. Không xóa gate chỉ vì nó đang làm pipeline thất bại.
+If a gate does not apply, record the rationale and who approved the risk acceptance. Never delete a gate merely because it is failing the pipeline.
 
-### Ví dụ cấu hình release trong Maven
+### Example Maven Release Configuration
 
-Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính release:
+With a `maven-compiler-plugin` version supporting the `release` property:
 
 ```xml
 <properties>
@@ -413,7 +413,7 @@ Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính release:
 </properties>
 ```
 
-Build và test:
+Build and verify:
 
 ```bash
 mvn clean verify
@@ -421,99 +421,99 @@ javap -verbose -classpath target/classes vn.example.orders.OrderLine
 jdeps --jdk-internals target/java16-application.jar
 ```
 
-Các lệnh cuối là bước kiểm tra bổ sung sau khi artifact tương ứng đã được tạo. Thay tên JAR và lớp bằng artifact thực tế của dự án. Nếu JAR không được tạo ở lifecycle đang chạy, thực hiện package trước khi phân tích artifact.
+The final commands serve as follow-up checks after the corresponding artifacts are built. Replace the JAR and class names with your project's actual artifacts. If the JAR is not produced during the active lifecycle, run `package` before analyzing the artifact.
 
-### Bằng chứng cần lưu cho mỗi lần nghiệm thu
+### Evidence to Archive for Each Sign-Off
 
-- Commit/revision và phiên bản build tool.
-- JDK vendor, version và toolchain thực tế.
-- Giá trị release và major version class file.
-- Báo cáo unit/integration test.
-- Dependency tree và kết quả phân tích API nội bộ.
-- Artifact đóng gói, checksum/chữ ký và nền tảng build.
-- Kết quả cài đặt, smoke test, security scan và performance test.
-- Người phê duyệt ngoại lệ cùng thời hạn xử lý.
+- Commit/revision and build tool versions.
+- Actual JDK vendor, version, and toolchain.
+- Release target and class file major version.
+- Unit and integration test reports.
+- Dependency tree and internal API analysis output.
+- Packaged artifacts, checksums/signatures, and build platform.
+- Installation, smoke test, security scan, and performance test results.
+- Exception approvers and remediation deadlines.
 
-## 10. Ma trận nghiệm thu tổng hợp
+## 10. Consolidated Acceptance Matrix
 
-Bảng này có thể dùng làm checklist review cho một thay đổi Java 16. Điều chỉnh ngưỡng theo yêu cầu sản phẩm và runtime thực tế.
+Use this table as a review checklist for a Java 16 change. Adjust thresholds to match product requirements and actual runtimes.
 
-| Nhóm | Tiêu chí bắt buộc | Bằng chứng tối thiểu |
+| Area | Mandatory Criteria | Minimum Evidence |
 | --- | --- | --- |
-| Phạm vi | Tính năng được chọn đã final và phù hợp nhu cầu | JEP/API specification và mô tả thay đổi |
-| Baseline | JDK build, release và runtime tối thiểu được ghi rõ | Build log và cấu hình CI |
-| Record | Invariant, equality, collection semantics và compatibility được kiểm tra | Unit tests và review API |
-| Pattern matching | Nhánh đúng kiểu, sai kiểu, null và flow scope được kiểm tra | Unit tests và compile |
-| Stream | Nội dung, order, empty, zero-to-many và mutability được kiểm tra | Unit tests; benchmark nếu có yêu cầu hiệu năng |
-| Dependency | Mọi dependency hỗ trợ JDK/runtime mục tiêu | Dependency tree và vendor compatibility matrix |
-| JVM/module | Không phụ thuộc API nội bộ không được hỗ trợ | `jdeps`, integration test, JVM arguments review |
-| Charset/dữ liệu | Encoding được xác định rõ; dữ liệu không đổi ngoài ý muốn | Test dữ liệu đa ngôn ngữ và regression |
-| Packaging | Runtime/module/resource đầy đủ; lifecycle cài đặt đạt | App image/installer được test trên máy sạch |
-| Security | Dependency và artifact đạt chính sách bảo mật | Scan, chữ ký, quyền file và cấu hình |
-| Performance | Đạt SLO đã định | Benchmark/load test có thể tái lập |
-| Operations | Log, health check, cập nhật và rollback sẵn sàng | Runbook và diễn tập triển khai |
+| Scope | Chosen features are finalized and fit requirements | JEP/API specification and change description |
+| Baseline | Build JDK, release, and minimum runtime documented | Build logs and CI configuration |
+| Record | Invariants, equality, collection semantics, and compatibility tested | Unit tests and API review |
+| Pattern matching | Matching, mismatch, `null`, and flow scope verified | Unit tests and compilation |
+| Stream | Contents, order, empty cases, zero-to-many, and mutability tested | Unit tests; benchmarks if performance-critical |
+| Dependencies | Every dependency supports target JDK/runtime | Dependency tree and vendor compatibility matrix |
+| JVM/module | No unsupported internal API dependencies | `jdeps`, integration tests, JVM args review |
+| Charset/data | Encoding explicitly defined; data unchanged unintentionally | Multilingual data and regression tests |
+| Packaging | Runtime/modules/resources complete; install lifecycle passes | App image/installer tested on clean machine |
+| Security | Dependencies and artifacts meet security policy | Scans, signatures, file permissions, config |
+| Performance | Meets defined SLOs | Reproducible benchmarks/load tests |
+| Operations | Logging, health checks, updates, and rollback ready | Runbook and deployment drill |
 
-## 11. Quyết định GO / NO-GO
+## 11. GO / NO-GO Decision
 
-### GO khi
+### GO When
 
-- Các tính năng được sử dụng đã chính thức và không phụ thuộc preview/incubator.
-- Build dùng JDK còn được hỗ trợ; baseline và runtime được ghi rõ.
-- Unit, integration và regression tests đạt.
-- Không có dependency bytecode vượt runtime nhỏ nhất được hỗ trợ.
-- Các thay đổi public API có đánh giá tương thích.
-- Gói ứng dụng chạy trên môi trường đích và có runtime/module/resource cần thiết.
-- Security, performance và operations gates đạt ngưỡng đã thống nhất.
-- Có artifact, log và báo cáo đủ để tái lập quyết định nghiệm thu.
+- All used features are finalized and do not rely on preview/incubator APIs.
+- Builds use a currently supported JDK; baseline and runtimes are explicitly documented.
+- Unit, integration, and regression tests pass.
+- No dependency bytecode exceeds the minimum supported runtime.
+- Public API changes have undergone compatibility review.
+- Packaged apps run on the target environment with all needed runtime/modules/resources.
+- Security, performance, and operations gates meet agreed thresholds.
+- Artifacts, logs, and reports are sufficient to reproduce the sign-off decision.
 
-### NO-GO khi
+### NO-GO When
 
-- Chỉ build thành công trên máy lập trình viên nhưng CI hoặc runtime đích chưa được xác minh.
-- Còn lỗi test, lỗi liên kết, truy cập API nội bộ không được kiểm soát hoặc dependency không hỗ trợ JDK mục tiêu.
-- Gói cài đặt thiếu runtime/module/tài nguyên hoặc chưa kiểm thử cài đặt trên nền tảng hỗ trợ.
-- Dữ liệu thay đổi encoding/format ngoài hợp đồng.
-- Hiệu năng hoặc bảo mật vượt ngưỡng chặn.
-- Chưa có phương án cập nhật runtime, quan sát sau phát hành hoặc rollback.
+- It builds only on a developer laptop while CI or target runtime remains unverified.
+- Test failures, linkage errors, unmanaged internal API access, or unsupported dependencies exist.
+- Installers omit runtime/modules/resources or have not been tested on a supported platform.
+- Data encoding or format changes outside the contract.
+- Performance or security violates blocking thresholds.
+- No plan exists for runtime updates, post-release monitoring, or rollback.
 
-Ngoại lệ chỉ được chấp nhận khi có phạm vi, lý do, người chịu trách nhiệm, biện pháp giảm thiểu và thời hạn xử lý. Một ngoại lệ không được biến thành mặc định không thời hạn.
+Exceptions may be granted only with defined scope, rationale, owner, mitigation, and expiration date. An exception must never become a permanent default.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Viết tiêu chí cho record
+### Exercise 1 — Write Record Criteria
 
-Chọn một record trong ứng dụng. Viết ít nhất năm tiêu chí nghiệm thu cho validation, equality, defensive copy, dữ liệu biên và tương thích constructor/accessor.
+Pick a record in your application. Write at least five acceptance criteria covering validation, equality, defensive copying, boundary values, and constructor/accessor compatibility.
 
-### Bài 2 — Viết tiêu chí cho pattern matching
+### Exercise 2 — Write Pattern Matching Criteria
 
-Chọn một hàm nhận `Object`. Viết test cho kiểu đúng, kiểu sai, null và các nhánh điều kiện. Ghi rõ kết quả mong đợi cho từng trường hợp.
+Pick a method taking `Object`. Write tests for matching types, mismatched types, `null`, and conditional branches. State the expected outcome for each case.
 
-### Bài 3 — Viết tiêu chí cho Stream
+### Exercise 3 — Write Stream Criteria
 
-Tạo pipeline dùng `mapMulti()` và `toList()`. Xác định trường hợp phát 0, 1 và nhiều phần tử; kiểm tra thứ tự, stream rỗng và việc sửa danh sách đầu ra.
+Build a pipeline using `mapMulti()` and `toList()`. Define cases emitting 0, 1, and many elements; test ordering, empty streams, and attempts to mutate the output list.
 
-### Bài 4 — Nghiệm thu gói ứng dụng
+### Exercise 4 — Validate an Application Package
 
-Tạo application image bằng `jpackage`. Viết checklist cho máy sạch, runtime, launcher, tài nguyên, chữ ký, cập nhật và gỡ cài đặt. Nếu ứng dụng không phải desktop, giải thích vì sao cách đóng gói khác phù hợp hơn.
+Create an application image with `jpackage`. Write a checklist covering clean machine, runtime, launcher, resources, signing, upgrades, and uninstallation. If the application is not a desktop app, explain why a different packaging approach fits better.
 
-### Bài 5 — Tạo release gate
+### Exercise 5 — Define CI Release Gates
 
-Đưa build, unit test, dependency scan, integration test và packaging test vào CI. Xác định gate nào chặn phát hành và báo cáo nào phải được lưu.
+Add build, unit tests, dependency scans, integration tests, and packaging tests to CI. Identify which gates block release and which reports must be archived.
 
-### Bài 6 — Ra quyết định
+### Exercise 6 — Make a Release Decision
 
-Một dự án biên dịch với `--release 16` và toàn bộ unit test đạt, nhưng dependency có class file Java 21 và installer chưa được thử trên máy sạch. Hãy đưa ra quyết định GO/NO-GO và liệt kê bằng chứng còn thiếu.
+A project compiles with `--release 16` and passes all unit tests, yet a dependency has Java 21 class files and the installer has not been tested on a clean machine. Make a GO/NO-GO decision and list the missing evidence.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [JEP 395 — Records](https://openjdk.org/jeps/395) — record trở thành tính năng ngôn ngữ chính thức ở Java 16.
-- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) — pattern matching cho `instanceof` trở thành chính thức ở Java 16.
-- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — hợp đồng `mapMulti()` và `toList()`.
-- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — `jpackage` trở thành công cụ chính thức ở Java 16.
-- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) và [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — thay đổi đóng gói API nội bộ.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) — charset mặc định UTF-8 từ Java 18.
-- [The `jpackage` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) — tùy chọn đóng gói ứng dụng.
-- [The `jlink` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html) — tạo runtime image tùy biến.
-- [The `jdeps` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — phân tích dependency và API nội bộ.
-- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release` và compiler options.
+- [JEP 395 — Records](https://openjdk.org/jeps/395) — records became a finalized language feature in Java 16.
+- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) — pattern matching for `instanceof` became finalized in Java 16.
+- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — contracts for `mapMulti()` and `toList()`.
+- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — `jpackage` became an official tool in Java 16.
+- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) and [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — internal API encapsulation changes.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) — UTF-8 default charset starting in Java 18.
+- [The `jpackage` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) — application packaging options.
+- [The `jlink` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html) — building custom runtime images.
+- [The `jdeps` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — analyzing dependencies and internal APIs.
+- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release` and compiler options.
 
-**Nguyên tắc áp dụng:** Chỉ nghiệm thu khi có bằng chứng cho chức năng, baseline, tương thích, đóng gói, bảo mật, hiệu năng và vận hành. Dùng các tính năng Java 16 đã final trên JDK hiện được hỗ trợ; đưa tiêu chí vào CI để kết quả có thể lặp lại và quyết định phát hành có căn cứ.
+**Rule of thumb:** Grant sign-off only with evidence covering functionality, baseline, compatibility, packaging, security, performance, and operations. Use finalized Java 16 features on a currently supported JDK, and automate criteria in CI so verification is repeatable and release decisions rest on solid evidence.
